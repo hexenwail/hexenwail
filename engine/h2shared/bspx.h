@@ -74,4 +74,60 @@ long BSPX_RGBLighting (const bspx_t *bx, long monolen, const unsigned char **rgb
  * the same map lit with both would. */
 void BSPX_RGBToMono (const unsigned char *rgb, unsigned char *mono, long numsamples);
 
+/* The per-face lightmap lumps (#1304 L4), as FTEQW reads them
+ * (gl_model.c Mod_LoadLighting, Mod_LoadFaces):
+ *
+ *	LMSHIFT		uint8 a face: log2 of the texture units between luxels,
+ *			in place of vanilla's fixed 4 (16 units)
+ *	LMOFFSET	int32 a face: where those luxels start in the lighting,
+ *			in place of the face's own lightofs
+ *	LMSTYLE16	uint16 * N a face, else LMSTYLE uint8 * N a face: the
+ *			face's styles, in place of its own four
+ *	DECOUPLED_LM	40 bytes a face: uint16 size[2], uint32 lightofs,
+ *			float vecs[2][4], a lightmap on axes of the face's own
+ *
+ * Each must be exactly the size the face count makes it, or it is dropped;
+ * an LMSHIFT of the wrong size drops LMOFFSET and the styles with it, since
+ * they describe the lightmaps it would have scaled. */
+#define BSPX_DECOUPLED_SIZE	40
+#define BSPX_LM_DECOUPLED	-1	/* bspx_facelm_t.shift of a DECOUPLED_LM face */
+
+typedef struct
+{
+	const unsigned char	*shifts;	/* LMSHIFT */
+	const unsigned char	*offsets;	/* LMOFFSET */
+	const unsigned char	*styles;	/* LMSTYLE16 or LMSTYLE */
+	int			stylebytes;	/* 2 or 1 */
+	int			stylesperface;
+	const unsigned char	*decoupled;	/* DECOUPLED_LM */
+} bspx_lmlumps_t;
+
+/* A mask of the lumps that were there but the wrong size, and so dropped. */
+#define BSPX_BAD_LMSHIFT	1
+#define BSPX_BAD_LMOFFSET	2
+#define BSPX_BAD_LMSTYLE	4
+#define BSPX_BAD_DECOUPLED	8
+
+/* Finds the lumps for a map of numfaces faces.  Returns the mask; lm says
+ * which survived (all NULL for a map with none). */
+int BSPX_LightmapLumps (const bspx_t *bx, long numfaces, bspx_lmlumps_t *lm);
+
+/* What the lumps say about one face. */
+typedef struct
+{
+	int		shift;		/* log2 texture units a luxel, or BSPX_LM_DECOUPLED */
+	long long	lightofs;	/* first sample, -1 for none */
+	int		size[2];	/* DECOUPLED_LM: luxels across and down */
+	float		vecs[2][4];	/* DECOUPLED_LM: world -> luxel coordinates */
+	int		hasstyles;	/* styles[] replaces the face's own */
+	unsigned char	styles[4];	/* 255 ends the list */
+} bspx_facelm_t;
+
+/* face must be below the numfaces the lumps were found for; lightofs is the
+ * face's own.  A face the lumps say nothing about comes back as vanilla:
+ * shift 4, its own lightofs, hasstyles 0.  A style the engine cannot hold
+ * (LMSTYLE16 above 254) ends the face's list, as 255 does: the samples for
+ * the styles before it are where they would be either way. */
+void BSPX_FaceLightmap (const bspx_lmlumps_t *lm, long face, int lightofs, bspx_facelm_t *out);
+
 #endif	/* BSPX_H */

@@ -2,6 +2,24 @@
 #ifndef GL_LIGHTPROBE_H
 #define GL_LIGHTPROBE_H
 
+/* Where p falls on a BSPX DECOUPLED_LM face's lightmap (#1304 L4), in
+ * sixteenths of a luxel from luxel (0,0)'s centre, the unit a vanilla face's
+ * texture-space ds/dt are in.  False off the lightmap, as a vanilla face is
+ * off its extents. */
+static qboolean R_DecoupledLuxel (const msurface_t *surf, const vec3_t p, int *ds, int *dt)
+{
+	const msurflm_t	*lm = surf->lm;
+	const float	u = DotProduct (p, lm->vecs[0]) + lm->vecs[0][3];
+	const float	v = DotProduct (p, lm->vecs[1]) + lm->vecs[1][3];
+
+	/* negated so that a NaN is off the lightmap */
+	if (!(u >= 0 && v >= 0 && u <= lm->size[0] - 1 && v <= lm->size[1] - 1))
+		return false;
+	*ds = (int)(u * 16);
+	*dt = (int)(v * 16);
+	return true;
+}
+
 /* Lightmap rectangles can overlap, even across an opening. Test the convex
  * display polygons in the plane's dominant projection (including all the
  * pieces of a subdivided sky or water face). */
@@ -96,6 +114,8 @@ static int LightProbe_Walk (const qmodel_t *world, const mnode_t *node,
 			    !!(surf->flags & SURF_PLANEBACK) != side || !surf->samples || surf->styles[0] == 255)
 				return -1;
 
+			if (surf->lm && surf->lm->decoupled)
+				return R_DecoupledLuxel (surf, mid, ds, dt) ? (int)index + 1 : -1;
 			s = DotProduct (mid, surf->texinfo->vecs[0]) + surf->texinfo->vecs[0][3];
 			t = DotProduct (mid, surf->texinfo->vecs[1]) + surf->texinfo->vecs[1][3];
 			if (s < surf->texturemins[0] || s - surf->texturemins[0] > surf->extents[0] ||
@@ -104,6 +124,11 @@ static int LightProbe_Walk (const qmodel_t *world, const mnode_t *node,
 			/* Truncate before subtracting the origin, as in the floor sample. */
 			*ds = (int)s - surf->texturemins[0];
 			*dt = (int)t - surf->texturemins[1];
+			if (surf->lm)	/* LMSHIFT: texture units -> sixteenths of a luxel */
+			{
+				*ds = (*ds << 4) >> surf->lm->shift;
+				*dt = (*dt << 4) >> surf->lm->shift;
+			}
 			return (int)index + 1;
 		}
 

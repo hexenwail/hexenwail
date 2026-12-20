@@ -399,6 +399,9 @@ jobs:
       - name: BSPX lumps and RGBLIGHTING never read outside the map
         run: python3 tools/test_bspx.py
 
+      - name: BSPX lightmap scale (LMSHIFT, DECOUPLED_LM) reads and draws as FTEQW does
+        run: python3 tools/test_bspx_lightmaps.py
+
       - name: r_speeds 2 rings its timestamp queries
         run: python3 tools/test_rprof_ring.py
 

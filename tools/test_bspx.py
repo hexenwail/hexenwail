@@ -63,11 +63,12 @@ import bspx_tool  # noqa: E402
 BSPXC = "engine/h2shared/bspx.c"
 BSPXH = "engine/h2shared/bspx.h"
 GLMOD = "engine/h2shared/gl_model.c"
+GLMODH = "engine/h2shared/gl_model.h"
 SWMOD = "engine/h2shared/model.c"
 SVMOD = "engine/h2shared/sv_model.c"
 CMAKE = "engine/CMakeLists.txt"
 USAGE = "USAGE.md"
-FILES = (BSPXC, BSPXH, GLMOD, SWMOD, SVMOD, CMAKE, USAGE)
+FILES = (BSPXC, BSPXH, GLMOD, GLMODH, SWMOD, SVMOD, CMAKE, USAGE)
 
 
 class Fail(Exception):
@@ -402,7 +403,8 @@ typedef int qboolean;
 #define q_min(a, b)	(((a) < (b)) ? (a) : (b))
 #define q_max(a, b)	(((a) > (b)) ? (a) : (b))
 typedef struct { int fileofs, filelen; } lump_t;
-typedef struct { int extents[2]; byte styles[MAXLIGHTMAPS]; } msurface_t;
+@MSURFLM@
+typedef struct { int extents[2]; byte styles[MAXLIGHTMAPS]; const msurflm_t *lm; } msurface_t;
 typedef struct { char name[MAX_QPATH]; byte *lightdata; qboolean haslit; } qmodel_t;
 static struct { int integer; } gl_coloredlight;
 static qmodel_t	model, *loadmodel = &model;
@@ -598,7 +600,9 @@ def check_gl(cc, td, texts):
              block(g, "static void Mod_BlendColoredLight (", GLMOD),
              block(g, "static qboolean Mod_LoadBSPXLighting (", GLMOD)]
     src = Path(td) / "glmod.c"
-    src.write_text(GL_SHIM + "\n".join(parts) + GL_DRIVER)
+    h = texts[GLMODH]
+    lm = h[h.index("typedef struct msurflm_s"):h.index("typedef struct msurface_s")]
+    src.write_text(GL_SHIM.replace("@MSURFLM@", lm) + "\n".join(parts) + GL_DRIVER)
     exe = Path(td) / "glmod"
     bx = Path(td) / "bspx.c"
     bx.write_text(texts[BSPXC])
@@ -631,10 +635,11 @@ def check_pins(texts):
     light = bm.find("Mod_LoadLighting (&header->lumps[LUMP_LIGHTING]);")
     swap = bm.find("is outside the file")
     expect(0 < swap < setup < light, "gl_model.c: BSPX must be set up after the lump checks, before the lighting")
-    expect(bm.rstrip("}\n\t ").endswith("memset (&mod_bspx, 0, sizeof(mod_bspx));"),
+    expect("\tmemset (&mod_bspx, 0, sizeof(mod_bspx));" in bm[bm.rindex("Mod_LoadLighting"):],
            "gl_model.c: the directory must be forgotten when the load ends")
-    expect(g.count("out->samples = Mod_FaceSamples (out, LittleLong(in->lightofs));") == 2,
-           "gl_model.c: both face loaders must go through Mod_FaceSamples")
+    fl = block(g, "static void Mod_FaceLighting (", GLMOD)
+    expect(fl.count("s->samples = Mod_FaceSamples (s, ") == 3,
+           "gl_model.c: every face's samples must go through Mod_FaceSamples")
     for rel in (SWMOD, SVMOD):
         t = texts[rel]
         ml = block(t, "static void Mod_LoadLighting (", rel)
@@ -706,10 +711,10 @@ MUTANTS = [
     (BSPXC, "mono: average", "		if (rgb[2] > m)\n			m = rgb[2];\n", ""),
     (GLMOD, "faces: no bound", "	if (lightofs < 0 || lightofs > mod_lightsamples || size > mod_lightsamples - lightofs)",
      "	if (lightofs < 0)"),
-    (GLMOD, "faces: one style", "	size = (long long)((s->extents[0] >> 4) + 1) * ((s->extents[1] >> 4) + 1) * maps;",
-     "	size = (long long)((s->extents[0] >> 4) + 1) * ((s->extents[1] >> 4) + 1);"),
-    (GLMOD, "faces: 32-bit size", "	size = (long long)((s->extents[0] >> 4) + 1) * ((s->extents[1] >> 4) + 1) * maps;",
-     "	size = (int)(((s->extents[0] >> 4) + 1) * ((s->extents[1] >> 4) + 1) * maps);"),
+    (GLMOD, "faces: one style", "	size = (long long)SURF_LMWIDTH (s) * SURF_LMHEIGHT (s) * maps;",
+     "	size = (long long)SURF_LMWIDTH (s) * SURF_LMHEIGHT (s);"),
+    (GLMOD, "faces: 32-bit size", "	size = (long long)SURF_LMWIDTH (s) * SURF_LMHEIGHT (s) * maps;",
+     "	size = (int)(SURF_LMWIDTH (s) * SURF_LMHEIGHT (s) * maps);"),
     (GLMOD, "faces: styles past 255", "	for (maps = 0; maps < MAXLIGHTMAPS && s->styles[maps] != 255; maps++)",
      "	for (maps = 0; maps < MAXLIGHTMAPS && s->styles[maps] != 255 + 1; maps++)"),
     (GLMOD, "light: white kept despite colour", "	if (!gl_coloredlight.integer && l->filelen)\n		return false;\n", ""),
@@ -723,8 +728,8 @@ MUTANTS = [
      "		rgb[0] = (byte) q_min (q_max(r*l2lc, min_light), 255);"),
     (GLMOD, "wiring: BSPX before .lit", "  _load_internal:\n	if (Mod_LoadBSPXLighting (l))\n		return;\n",
      "  _load_internal:\n"),
-    (GLMOD, "wiring: directory kept", "	/* The directory points into the load buffer, which the caller frees. */\n	memset (&mod_bspx, 0, sizeof(mod_bspx));\n}",
-     "}"),
+    (GLMOD, "wiring: directory kept", "	/* The directory points into the load buffer, which the caller frees. */\n	memset (&mod_bspx, 0, sizeof(mod_bspx));\n",
+     "	/* The directory points into the load buffer, which the caller frees. */\n"),
     (SWMOD, "software: no white from RGB", "			BSPX_RGBToMono (rgb, loadmodel->lightdata, n);\n", ""),
     (SVMOD, "server: no setup", "	if (BSPX_Setup (&mod_bspx, buffer, filesize, (const int *) header->lumps,",
      "	if (0 && BSPX_Setup (&mod_bspx, buffer, filesize, (const int *) header->lumps,"),

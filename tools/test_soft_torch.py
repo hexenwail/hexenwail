@@ -18,6 +18,12 @@ client = CL_MAIN.read_text()
 surface = (ROOT / "engine/hexen2/gl_rsurf.c").read_text()
 wall_start = surface.index("static void R_AddDynamicLights (msurface_t *surf)")
 wall = surface[wall_start:surface.index("\n}\n", wall_start) + 3]
+# GL's BSPX lightmap geometry (#1304 L4) is not in the software msurface_t;
+# the wall here is a vanilla face, which is a NULL one
+wall = ("#define SURF_LMWIDTH(s) (((s)->extents[0] >> 4) + 1)\n"
+        "#define SURF_LMHEIGHT(s) (((s)->extents[1] >> 4) + 1)\n"
+        "typedef struct { int shift; int decoupled; float vecs[2][4]; float unitsper[2]; } msurflm_t;\n"
+        + wall.replace("surf->lm", "((const msurflm_t *) 0)"))
 helpers = client[client.index("static void CL_ProfileLight"):client.index("/*\n===============\nCL_PimpCastLight")]
 start = client.index("qexlights = QuakeEffects_ClientLights", client.index("static void CL_RelinkEntities"))
 lights = client[start:client.index("ent->forcelink = false;", start)]

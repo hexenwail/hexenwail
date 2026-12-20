@@ -470,7 +470,7 @@ static void InterpolateLightmap (vec3_t color, msurface_t *surf, int ds, int dt)
 
 	/* A hit on the final luxel has zero fractional weight beyond it.
 	 * Repeat that tap rather than reading past the row or style. */
-	int width = (surf->extents[0] >> 4) + 1;
+	int width = SURF_LMWIDTH (surf);
 	step = dsfrac ? 3 : 0;
 	line3 = dtfrac ? width * 3 : 0;
 	lightmap = surf->samples + ((dt >> 4) * width + (ds >> 4)) * 3;
@@ -489,7 +489,7 @@ static void InterpolateLightmap (vec3_t color, msurface_t *surf, int ds, int dt)
 		r11 += (float) lightmap[line3+step+0] * scale;
 		g11 += (float) lightmap[line3+step+1] * scale;
 		b11 += (float) lightmap[line3+step+2] * scale;
-		lightmap += width * ((surf->extents[1] >> 4) + 1) * 3;
+		lightmap += width * SURF_LMHEIGHT (surf) * 3;
 	}
 
 	color[0] += (float) ((int) ((((((((r11-r10) * dsfrac) >> 4) + r10)-((((r01-r00) * dsfrac) >> 4) + r00)) * dtfrac) >> 4) + ((((r01-r00) * dsfrac) >> 4) + r00)));
@@ -543,16 +543,29 @@ loc0:
 		{
 			if (surf->flags & SURF_DRAWTILED)
 				continue;	// no lightmaps
-			ds = (int) ((float) DotProduct(mid, surf->texinfo->vecs[0]) + surf->texinfo->vecs[0][3]);
-			dt = (int) ((float) DotProduct(mid, surf->texinfo->vecs[1]) + surf->texinfo->vecs[1][3]);
-			if (ds < surf->texturemins[0] || dt < surf->texturemins[1])
-				continue;
+			if (surf->lm && surf->lm->decoupled)
+			{
+				if (!R_DecoupledLuxel (surf, mid, &ds, &dt))
+					continue;
+			}
+			else
+			{
+				ds = (int) ((float) DotProduct(mid, surf->texinfo->vecs[0]) + surf->texinfo->vecs[0][3]);
+				dt = (int) ((float) DotProduct(mid, surf->texinfo->vecs[1]) + surf->texinfo->vecs[1][3]);
+				if (ds < surf->texturemins[0] || dt < surf->texturemins[1])
+					continue;
 
-			ds -= surf->texturemins[0];
-			dt -= surf->texturemins[1];
+				ds -= surf->texturemins[0];
+				dt -= surf->texturemins[1];
 
-			if (ds > surf->extents[0] || dt > surf->extents[1])
-				continue;
+				if (ds > surf->extents[0] || dt > surf->extents[1])
+					continue;
+				if (surf->lm)	/* LMSHIFT: texture units -> sixteenths of a luxel */
+				{
+					ds = (ds << 4) >> surf->lm->shift;
+					dt = (dt << 4) >> surf->lm->shift;
+				}
+			}
 			/* Store the trace result instead of the colour: the
 			 * caller replays InterpolateLightmap() every frame so
 			 * lightstyle animation survives a cache hit.

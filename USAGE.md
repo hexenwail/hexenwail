@@ -966,6 +966,32 @@ The 8-bit software renderer in the web build draws white light only. On a
 into a map (`add-lit MAP.bsp MAP.lit OUT.bsp`) or remove the white lighting,
 as `-novanilla` would.
 
+### Lightmap scale: `LMSHIFT` and `DECOUPLED_LM`
+
+A vanilla map has one lightmap sample (a luxel) every 16 texture units. A
+compiler can write finer or coarser lightmaps in BSPX lumps:
+
+- `LMSHIFT`, with `LMOFFSET` and `LMSTYLE`: a luxel every 2, 4, 8, 32 ...
+  texture units, chosen per face. ericw-tools' `light -lmscale` and the
+  `_lmscale` key on a brush entity write these.
+- `DECOUPLED_LM`: each face gets its own lightmap axes, a set number of
+  world units apart, whatever the texture's scale or rotation. ericw-tools
+  2.0's `-world_units_per_luxel` writes this. If a map has both, this one wins.
+
+The OpenGL, GLES and `-gpu` renderers draw these lightmaps. They are used for
+the static light, the light on models, dynamic lights and the light probes.
+The rules follow FTEQW; Ironwail does not read these lumps.
+
+Most compilers also write the normal 16-unit lightmap. The engine falls back
+to that one for any face whose BSPX lightmap it cannot use, for example a
+face more than 255 luxels across, or a lump of the wrong size, which the
+console reports. The 8-bit software renderer and the server always use the
+normal lightmap. A map compiled with `-novanilla` has no normal lightmap, so
+those faces have no light in the software renderer.
+
+`developer 1` prints how many faces used each kind when a map loads.
+`tools/bspx_light.py` writes these lumps into a map for testing.
+
 ## Moving settings from jsHexen2
 
 Start with a clean Hexenwail config. Copy individual settings you want,
