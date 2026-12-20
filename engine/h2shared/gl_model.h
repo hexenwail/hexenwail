@@ -1023,7 +1023,7 @@ void	Mod_TouchModel (const char *name);
 void	Mod_ReloadTextures (void);
 void	Mod_UploadPendingTexture (texture_t *tx);
 void	Mod_ReuploadAliasSkins (qmodel_t *mod);
-void	Mod_WaterAlphaChanged (struct cvar_s *var);	/* r_wateralpha callback, #124 */
+void	Mod_WaterAlphaChanged (struct cvar_s *var);	/* model opacity or water fallback */
 void	Mod_WaterAlphaFrame (void);	/* applies it once the value settles */
 
 mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *model);

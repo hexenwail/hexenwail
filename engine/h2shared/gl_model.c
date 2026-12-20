@@ -4056,7 +4056,7 @@ Mod_RestoreIndexAlpha
 
 Hexen II does not store an alias model's translucency in its skin COLOURS, it
 stores it in the palette INDEX of every texel, and GL_Upload8 turns that index
-into alpha: 0 is a hole, an odd index is r_wateralpha, everything else is
+into alpha: 0 is a hole, an odd index uses model opacity, everything else is
 solid, and EF_SPECIAL_TRANS reads a ramp out of ColorPercent[].  An RGBA
 replacement has no indices left, so the external branch of Mod_LoadAllSkins
 carries only EF_HOLEY across and the other two modes are dropped: those models
@@ -4585,13 +4585,10 @@ restore:
 
 /*
 =================
-Mod_WaterAlphaChanged -- r_wateralpha callback
+Mod_WaterAlphaChanged -- r_model_alpha and r_wateralpha callback
 
-An EF_TRANSPARENT alias skin carries r_wateralpha baked into its alpha: an
-odd palette index becomes that alpha in GL_Upload8, and Mod_RestoreIndexAlpha
-does the same for a replacement skin rebuilt from the indices.  World water
-reads the cvar per frame, so before this a change reached the water at once
-and those models never, until something reloaded them.  #124
+GL_Upload8 and Mod_RestoreIndexAlpha bake model opacity into odd palette
+indices. Only follow water changes while the model override is off.
 
 Re-upload the skins of every EF_TRANSPARENT alias model that is loaded now.
 The texture cache keys an indexed TEX_TRANSPARENT skin on the baked byte too
@@ -4618,7 +4615,8 @@ static double	wateralpha_changed = -1;	/* realtime of a change not yet applied *
 
 void Mod_WaterAlphaChanged (cvar_t *var)
 {
-	(void) var;
+	if (var == &r_wateralpha && r_model_alpha.value >= 0)
+		return;
 
 	/* Fires for config.cfg before anything is loaded. */
 	if (!host_initialized)
@@ -4661,7 +4659,7 @@ void Mod_WaterAlphaFrame (void)
 		count++;
 	}
 
-	Con_DPrintf ("r_wateralpha: re-uploaded %d EF_TRANSPARENT model(s) at alpha %d\n",
+	Con_DPrintf ("Model opacity: re-uploaded %d EF_TRANSPARENT model(s) at alpha %d\n",
 		     count, now);
 }
 

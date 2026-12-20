@@ -3531,7 +3531,11 @@ GL_WaterAlphaByte
 */
 byte GL_WaterAlphaByte (void)
 {
-	float	a = r_wateralpha.value;
+	float	a = R_TranslucentAlpha (r_model_alpha.value);
+
+	/* Explicit model opacity can reach zero; only water has a floor. */
+	if (r_model_alpha.value >= 0)
+		return (byte)(255.0f * a);
 
 	/* The same [0.1, 1] that R_RenderView and the world liquid path clamp
 	 * the cvar to before they read it.  Unclamped, a value above 1 wrapped
@@ -3777,7 +3781,7 @@ static GLuint GL_LoadTextureEx (const char *identifier, byte *data, int width, i
 		crc = CRC_Block (data, size);
 	}
 
-	/* An indexed EF_TRANSPARENT skin has r_wateralpha baked into it, and the
+	/* An indexed EF_TRANSPARENT skin has model opacity baked into it, and the
 	 * indices it is baked from do not change when the cvar does.  Without
 	 * this a re-upload after the cvar moved found its own stale entry and
 	 * kept the old translucency.  #124 */

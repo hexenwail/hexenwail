@@ -446,6 +446,7 @@ void R_Init (void)
 	Cvar_RegisterVariable (&gl_shadowstencil);
 	Cvar_RegisterVariable (&r_brush_alpha);
 	Cvar_RegisterVariable (&r_model_alpha);
+	Cvar_SetCallback (&r_model_alpha, Mod_WaterAlphaChanged);
 	Cvar_RegisterVariable (&r_fx_alpha);
 	Cvar_RegisterVariable (&gl_spritealpha);
 	Cvar_RegisterVariable (&r_force_liquid_transparency);

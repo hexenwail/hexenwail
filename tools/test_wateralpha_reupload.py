@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""r_wateralpha reaches EF_TRANSPARENT alias skins when it changes (#124).
+"""Model opacity and its water fallback reach EF_TRANSPARENT alias skins (#124, #1330).
 
-An EF_TRANSPARENT alias skin has r_wateralpha baked into its alpha at upload:
+An EF_TRANSPARENT alias skin has model opacity baked into its alpha at upload:
 GL_Upload8 gives every odd palette index that alpha, and Mod_RestoreIndexAlpha
 does the same for a replacement skin rebuilt from the indices.  World water
 reads the cvar per frame, so a change used to reach the water and never the
@@ -82,9 +82,11 @@ enum { false, true };
 ''' + "".join(f"#define {k} {v}\n" for k, v in DEFS.items()) + r'''
 typedef struct cvar_s { float value; int integer; } cvar_t;
 cvar_t r_wateralpha = { 1.0f, 1 };
+cvar_t r_model_alpha = { -1.0f, -1 };
 '''
 
-HELPER = function(draw, "byte GL_WaterAlphaByte (void)")
+HELPER = function(glq, "static inline float R_TranslucentAlpha (") + "\n" + \
+    function(draw, "byte GL_WaterAlphaByte (void)")
 
 # --------------------------------------------------------------------------
 # Parts 1 and 2: the helper, and the cache test in GL_LoadTextureEx.
@@ -183,6 +185,16 @@ int main (void)
 	set (0.9f);
 	b = GL_LoadTexture ("models/y_0", opaque, 8, 8, TEX_MIPMAP);
 	assert (a == b && uploads8 == 3);
+
+	r_model_alpha.value = 0.25f;
+	GL_LoadTexture ("models/fresh_0", skin, 16, 16, TEX_MIPMAP | TEX_TRANSPARENT);
+	assert (uploads8 == 4 && last_baked == 63);
+	assert (GL_LoadTexture ("models/y_0", opaque, 8, 8, TEX_MIPMAP) == b);
+	r_model_alpha.value = 0;
+	assert (GL_WaterAlphaByte () == 0);
+	r_model_alpha.value = 1.5f;
+	assert (GL_WaterAlphaByte () == 255);
+	r_model_alpha.value = -1;
 
 	/* An RGBA texture carries its own alpha; the crc decides, not the cvar. */
 	set (0.5f);
@@ -304,6 +316,20 @@ int main (void)
 	realtime += 1.0; Mod_WaterAlphaFrame ();
 	assert (hit->reuploads == 3);
 
+	r_model_alpha.value = 1;
+	Mod_WaterAlphaChanged (&r_model_alpha);
+	realtime += 1;
+	Mod_WaterAlphaFrame ();
+	assert (hit->reuploads == 4 && GL_WaterAlphaByte () == 255);
+	set (0.33f);
+	assert (hit->reuploads == 4 && GL_WaterAlphaByte () == 255);
+	r_model_alpha.value = -1;
+	Mod_WaterAlphaChanged (&r_model_alpha);
+	realtime += 1;
+	Mod_WaterAlphaFrame ();
+	assert (hit->reuploads == 5 && GL_WaterAlphaByte () == 84);
+	assert (opq->reuploads == 0);
+
 	puts ("ok   Mod_WaterAlphaChanged picks the loaded EF_TRANSPARENT alias models");
 	return 0;
 }
@@ -326,6 +352,11 @@ static int gl_max_size = 16384;	/* the embedded-mip path's fit test (#1274) */
 static void GL_Upload32(unsigned *rgba, gltexture_t *tex)
 {
     assert(tex->flags & TEX_ALPHA);
+    if (tex->flags & TEX_TRANSPARENT) {
+        assert((rgba[0] >> SHIFT_a) == 0 && (rgba[2] >> SHIFT_a) == 255);
+        assert((rgba[1] >> SHIFT_a) == 90 && (rgba[3] >> SHIFT_a) == 90);
+        return;
+    }
     assert((rgba[0] >> SHIFT_a) == 0 && (rgba[3] >> SHIFT_a) == 0);
     assert((rgba[1] >> SHIFT_a) == 255 && (rgba[2] >> SHIFT_a) == 255);
 }
@@ -335,6 +366,8 @@ int main(void)
     byte indices[] = {0, 17, 32, 255};
     gltexture_t tex = {4, 1, TEX_ALPHA | TEX_MIPMAP | TEX_HOLEY, 90};
     d_8to24table[0] = d_8to24table[17] = d_8to24table[32] = MASK_a;
+    GL_Upload8(indices, &tex);
+    tex.flags = TEX_TRANSPARENT;
     GL_Upload8(indices, &tex);
     puts("ok   both sprite holes survive; visible indices retain full coverage");
     return 0;

@@ -190,7 +190,7 @@ typedef struct
 	int		width, height;
 	int		flags;
 	unsigned short	crc;
-	/* TEX_TRANSPARENT only: the r_wateralpha byte GL_Upload8 baked into the
+	/* TEX_TRANSPARENT only: the model opacity byte GL_Upload8 baked into the
 	 * odd-index texels.  Part of the cache identity, because the index data
 	 * (and so the crc) is the same whatever value it was baked with.  #124 */
 	byte		wateralpha;
@@ -676,7 +676,7 @@ GLuint GL_LoadReplacement (const char *identifier, const struct imgreplace_s *r,
 GLuint GL_LoadPicTexture (qpic_t *pic);
 
 /* The alpha byte an odd palette index of an EF_TRANSPARENT alias skin gets:
- * r_wateralpha as GL_Upload8 and Mod_RestoreIndexAlpha both bake it.  One
+ * r_model_alpha or its r_wateralpha fallback, shared by both upload paths. One
  * definition, so the texture cache's change test and the two writers cannot
  * disagree about what "the current value" is.  #124 */
 byte GL_WaterAlphaByte (void);

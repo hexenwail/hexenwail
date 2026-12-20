@@ -731,8 +731,10 @@ shadows, not the shadows cast by individual light sources.
 for translucent non-liquid brushes, translucent alias models and translucent
 sprites. Use 0–1, or reset to −1 for `r_wateralpha` on GL and the original
 palette blending on web software. Software draws partial overrides with
-a 4×4 dot pattern. Explicit entity alpha takes priority. The overrides
-don't repaint indexed skins or holes.
+a 4×4 dot pattern. Explicit entity alpha takes priority over whole-model opacity.
+On GL, `r_model_alpha` also controls odd palette indices in translucent
+model skins, including Force Cube beams. Zero stays a hole and nonzero
+even indices stay opaque. This changes opacity, not glow.
 
 Set `gl_spritealpha 90` for jsHexen2's indexed sprite opacity (0–255,
 −1 restores native rendering). It affects embedded frames, not replacement
