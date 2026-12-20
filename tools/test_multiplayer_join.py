@@ -135,7 +135,14 @@ static void CL_Muzzle_HWAck(int ack) { (void)ack; }	/* cl_muzzle_hw, #574 */
 static void HWCL_UpdateTempEntities(void) {}
 static void CL_AdvanceTime(void) {}
 static int CL_GetMessage(void) { assert(readpos < 4); return reads[readpos++]; }
-static void CL_ParseServerMessage(void) { if (parse_signon) cls.signon=1; }
+static void CL_ParseServerMessage(void)
+{
+    if (parse_signon) {
+        memset(&cl, 0, sizeof(cl)); /* serverinfo clears map state */
+        realtime += 0.1;
+        cls.signon=1;
+    }
+}
 static void CL_RelinkEntities(void) {}
 static void CL_UpdateEffects(void) {}
 static void CL_Muzzle_ApplyEffects(void) {}
@@ -195,6 +202,7 @@ int main(void) {
     cl_auto_h2_started=90; q_strlcpy(cl_auto_h2_host,"queued",sizeof(cl_auto_h2_host));
     reads[0]=1; reads[1]=0; parse_signon=1; CL_ReadFromServer();
     assert(cls.signon==1 && !cl_auto_h2_pending && hw_calls==0 && readpos==2);
+    assert(cl.last_received_message == 100); /* arrival, not load completion */
     reset(); cls.netcon=&cls; cls.state=ca_connected; cl_auto_h2_pending=true;
     cl_auto_h2_started=90; q_strlcpy(cl_auto_h2_host,"nop",sizeof(cl_auto_h2_host));
     reads[0]=1; reads[1]=0; CL_ReadFromServer();

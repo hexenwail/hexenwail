@@ -659,6 +659,9 @@ static void HWCL_ParseServerData (void)
 		return;
 
 	CL_ClearState ();
+	/* Serverdata resets the map, not the connection. Keep SCR_DrawNet's
+	 * clock on the accepted packet until the next one arrives. */
+	cl.last_received_message = hwcl_last_received;
 	/* The table lived on the hunk CL_ClearState just freed; HWCL_LoadModels
 	 * loads the new map's.  Until then an indexed print shows nothing
 	 * rather than reading freed memory. */
