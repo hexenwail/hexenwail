@@ -212,6 +212,9 @@ static int RTL_Submodel (const char *name)
 
 	if (!name || name[0] != '*')
 		return 0;
+	/* Both model loaders register "*%i", never zero-padded aliases. */
+	if (name[1] == '0')
+		return 0;
 	while (*++name)
 	{
 		if (*name < '0' || *name > '9')

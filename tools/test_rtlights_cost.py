@@ -90,7 +90,8 @@ static rtlight_t out[64];
 static rtworld_t w;
 static void show (const char *tag, const char *lump)
 {
-	static const char *names[] = { "*1", "*2", "*3", "*4", "*5", "*0", "*", "maps/x.bsp", "*4095", "*4096", "*-1", "15", "*1.bsp", "*+5", "* 1", "*4294967297", NULL };
+	static const char *names[] = { "*1", "*2", "*3", "*4", "*5", "*0", "*", "maps/x.bsp",
+		"*4095", "*4096", "*-1", "15", "*1.bsp", "*+5", "* 1", "*4294967297", "*01", NULL };
 	int i;
 	RTL_ParseEntities (lump, 0, out, 64, &w);
 	printf ("%s %d", tag, w.numcasters);
@@ -110,6 +111,7 @@ int main (void)
 	      "{ \"classname\" \"func_wall\" \"model\" \"*4095\" \"_shadow\" \"2\" }\n"
 	      "{ \"classname\" \"func_wall\" \"model\" \"*4096\" \"_shadow\" \"1\" }\n"
 	      "{ \"classname\" \"func_wall\" \"model\" \"*2.bsp\" \"_shadow\" \"1\" }\n"
+	      "{ \"classname\" \"func_wall\" \"model\" \"*002\" \"_shadow\" \"1\" }\n"
 	      "{ \"classname\" \"func_wall\" \"model\" \"*1\" \"_shadow\" \"1\" }\n"
 	      "{ \"classname\" \"func_wall\" \"model\" \"*4095\" \"_shadow\" \"1\" }\n"
 	      "{ \"classname\" \"info_null\" \"_shadow\" \"1\" }\n"
@@ -122,8 +124,8 @@ int main (void)
 }
 """
 
-PARSE_WANT = """modern 3 1 0 0 0 1 0 0 0 1 0 0 0 0 0 0 0
-retail 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+PARSE_WANT = """modern 3 1 0 0 0 1 0 0 0 1 0 0 0 0 0 0 0 0
+retail 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 """
 
 
@@ -436,6 +438,7 @@ MUTANTS = [
     (PARSE, "casters: accept numeric prefix", "if (*name < '0' || *name > '9')\n\t\t\treturn 0;",
      "if (*name < '0' || *name > '9')\n\t\t\treturn n;"),
     (PARSE, "casters: name not a submodel", "if (!name || name[0] != '*')", "if (!name)"),
+    (PARSE, "casters: accept padded aliases", "if (name[1] == '0')", "if (0)"),
     (SH, "gate: map lights take every brush shadow",
      "\tif (key == SH_KEY_MAPLIGHT && !R_RTLights_BrushCasts (m->name))\n\t\treturn false;\n", ""),
     (SH, "gate: dynamic lights lose brush shadows",
