@@ -3905,6 +3905,12 @@ static void Mod_FloodFillSkin (byte *skin, int skinwidth, int skinheight, const 
 		return;
 	}
 
+	/* A single-colour skin has no background edge to bleed into it.
+	 * Filling it would erase the entire skin, including every colour
+	 * of the Force Cube beam (stclrbm.mdl). */
+	if (!memcmp (skin, skin + 1, (size_t)skinwidth * skinheight - 1))
+		return;
+
 	fifo[inpt].x = 0, fifo[inpt].y = 0;
 	inpt = (inpt + 1) & FLOODFILL_FIFO_MASK;
 
@@ -4362,7 +4368,7 @@ static void Mod_UploadAliasSkin (qmodel_t *mod, aliashdr_t *hdr, int i, int slot
 static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 					    daliasskintype_t *start, qboolean defer)
 {
-	int		i, j, count, size = hdr->skinwidth * hdr->skinheight;
+	int		i, j, count, size;
 	/* Deferred uploads can run long after loadmodel has changed. */
 	int		palette = Mod_UsesQuakePalette (mod) ? TEX_QUAKE_PALETTE : 0;
 	int		tex_mode = TEX_DEFAULT | TEX_MIPMAP | palette;
@@ -4372,6 +4378,10 @@ static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 
 	if (hdr->numskins < 1 || hdr->numskins > MAX_SKINS)
 		Sys_Error ("%s: Invalid # of skins: %d", __thisfunc__, hdr->numskins);
+	if (hdr->skinheight <= 0 || hdr->skinwidth <= 0 ||
+	    hdr->skinwidth > INT_MAX / hdr->skinheight)
+		Sys_Error ("model %s has invalid skin dimensions", mod->name);
+	size = hdr->skinwidth * hdr->skinheight;
 	if (!mod->pending_skins)
 		player = Mod_PlayerSkin (mod->name, size);
 	if (!defer)
