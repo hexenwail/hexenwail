@@ -98,9 +98,10 @@ int main (int argc, char **argv)
 		char *ents = slurp (stdin);
 		rtworld_t w;
 		int i, n;
-		if (argc > 1 && !strcmp (argv[1], "file"))
+		if (argc > 1 && (!strcmp (argv[1], "file") || !strcmp (argv[1], "sidecar-only")))
 		{
-			RTL_ParseEntities ("{ \"classname\" \"worldspawn\" \"light\" \"42\" }\n"
+			RTL_ParseEntities (!strcmp (argv[1], "sidecar-only") ? NULL :
+					   "{ \"classname\" \"worldspawn\" \"light\" \"42\" }\n"
 					   "{ \"classname\" \"light\" \"light\" \"99\" }", 0, lights, max, &w);
 			RTL_ImportLights (ents, lights, max, &w);
 			n = w.numlights;
@@ -242,6 +243,12 @@ def check_rules(exe):
     expect("diagnose fallback", w, badrows=2, firstbad=1)
     w, _ = run_parse(exe, " \t\r\n  // comment\n # directive\n/* comment */", "file")
     expect("non-records", w, badrows=0, firstbad=0)
+    w, lights = run_parse(exe, "1 2 3 400", "sidecar-only")
+    expect("sidecar without a BSP entity lump", w, n=1, numentities=0, minlight=0)
+    expect("standalone sidecar light", lights[0], radius=400)
+    w, _ = run_parse(exe, "invalid", "sidecar-only")
+    expect("no BSP fallback lights", w, n=0, numentities=0, badrows=1)
+
     rows = ('1 2 3 40 /* disabled\r\n4 5 6 90\r\n*/ 7 8 9 60\n'
             '// /* ignored\n1 2 3 70 1 1 1 0 "/*" .5\n'
             '/* same row */ invalid\n/*\n1 2 3 80')

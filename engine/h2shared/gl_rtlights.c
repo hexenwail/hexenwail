@@ -186,7 +186,8 @@ static void RTL_LoadLights (rtl_source_t source)
 	rtl_insolid = 0;
 	rtl_model = NULL;
 	memset (&rtl_world, 0, sizeof(rtl_world));
-	if (!cl.worldmodel || !cl.worldmodel->entities)
+	/* A BSP with an empty entity lump can still have a .rtlights file. */
+	if (!cl.worldmodel)
 		return;
 
 	RTL_ParseEntities (cl.worldmodel->entities, cl.worldmodel->haslit,
