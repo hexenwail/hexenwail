@@ -1,0 +1,43 @@
+name: Monthly development report
+on:
+  schedule:
+    - cron: '43 5 1 * *'
+  workflow_dispatch:
+    inputs:
+      month:
+        description: 'Completed UTC month (YYYY-MM); leave blank for last month'
+        type: string
+        required: false
+      dry_run:
+        description: 'Preview only in the run summary'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  discussions: write
+  issues: read
+  pull-requests: read
+
+# Every month shares the same website archive.
+concurrency: hexenwail-monthly-report
+
+jobs:
+  report:
+    if: github.repository == 'hexenwail/hexenwail' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/roadmap.py
+            scripts/monthly-report.py
+          sparse-checkout-cone-mode: false
+      - name: Generate monthly report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MONTH: ${{ inputs.month }}
+          MODE: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && '--publish' || '--dry-run' }}
+        run: python3 scripts/monthly-report.py --month "$MONTH" "$MODE" >> "$GITHUB_STEP_SUMMARY"

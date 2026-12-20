@@ -1,0 +1,62 @@
+name: Renderer history
+
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [master]
+    types: [completed]
+  workflow_dispatch:
+
+# Each job also catches up missed comparisons. Never race a branch update.
+concurrency: renderer-history
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'hexenwail/hexenwail' && github.ref == 'refs/heads/master' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Only run code from master. The event is a wake-up, not an artifact URL.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/heads/master
+          persist-credentials: false
+          sparse-checkout: scripts/renderer-history.py
+          sparse-checkout-cone-mode: false
+      - name: Publish master comparisons without rebuilding the engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A separate, initially orphan branch. Keep existing content-addressed
+          # PNGs in the index without ever checking out the data branch.
+          cd "$(mktemp -d)"
+          git init -q -b renderer-history
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config credential.helper '!gh auth git-credential'
+          git remote add origin https://github.com/hexenwail/hexenwail.git
+          ref=refs/heads/renderer-history
+          previous=$(git ls-remote origin "$ref")
+          if [[ -n $previous ]]; then
+            git fetch --depth=1 --filter=blob:none origin "$ref"
+            git update-ref HEAD FETCH_HEAD
+            git read-tree HEAD
+            git show HEAD:history.json > history.json
+          fi
+          python3 -I "$GITHUB_WORKSPACE/scripts/renderer-history.py" .
+          if [[ -d images ]]; then
+            git add --ignore-removal -- history.json images/
+            if ! git diff --cached --quiet; then
+              git commit -m 'Refresh master renderer comparisons'
+              git push origin "HEAD:$ref"
+            fi
+          fi
