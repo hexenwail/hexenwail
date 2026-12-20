@@ -90,7 +90,7 @@ static rtlight_t out[64];
 static rtworld_t w;
 static void show (const char *tag, const char *lump)
 {
-	static const char *names[] = { "*1", "*2", "*3", "*4", "*5", "*0", "*", "maps/x.bsp", "*4095", "*4096", "*-1", "15.bsp", NULL };
+	static const char *names[] = { "*1", "*2", "*3", "*4", "*5", "*0", "*", "maps/x.bsp", "*4095", "*4096", "*-1", "15", "*1.bsp", "*+5", "* 1", "*4294967297", NULL };
 	int i;
 	RTL_ParseEntities (lump, 0, out, 64, &w);
 	printf ("%s %d", tag, w.numcasters);
@@ -109,6 +109,7 @@ int main (void)
 	      "{ \"classname\" \"func_wall\" \"_shadow\" \"1\" \"model\" \"*5\" }\n"
 	      "{ \"classname\" \"func_wall\" \"model\" \"*4095\" \"_shadow\" \"2\" }\n"
 	      "{ \"classname\" \"func_wall\" \"model\" \"*4096\" \"_shadow\" \"1\" }\n"
+	      "{ \"classname\" \"func_wall\" \"model\" \"*2.bsp\" \"_shadow\" \"1\" }\n"
 	      "{ \"classname\" \"info_null\" \"_shadow\" \"1\" }\n"
 	      "{ \"classname\" \"light\" \"origin\" \"0 0 64\" \"light\" \"200\" }\n");
 	show ("retail",
@@ -119,8 +120,8 @@ int main (void)
 }
 """
 
-PARSE_WANT = """modern 3 1 0 0 0 1 0 0 0 1 0 0 0
-retail 0 0 0 0 0 0 0 0 0 0 0 0 0
+PARSE_WANT = """modern 3 1 0 0 0 1 0 0 0 1 0 0 0 0 0 0 0
+retail 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 """
 
 
@@ -427,9 +428,10 @@ MUTANTS = [
     (SH, "faces: stale alias depth after bias edit",
      "h = SH_Fnv (h, &r_shadow_bias.value, sizeof(r_shadow_bias.value));", ""),
     (PARSE, "casters: _shadow 0 casts", "e->shadow = RTL_Number (value) > 0.0f;", "e->shadow = 1;"),
-    (PARSE, "casters: no model read", "e->submodel = value[0] == '*' ? RTL_Integer (value + 1) : 0;", "e->submodel = 1;"),
-    (PARSE, "casters: past the bit set", "e->submodel > 0 && e->submodel < RTL_MAX_SUBMODELS",
-     "e->submodel > 0 && e->submodel <= RTL_MAX_SUBMODELS"),
+    (PARSE, "casters: no model read", "e->submodel = RTL_Submodel (value);", "e->submodel = 1;"),
+    (PARSE, "casters: past the bit set", "if (n >= RTL_MAX_SUBMODELS)", "if (n > RTL_MAX_SUBMODELS)"),
+    (PARSE, "casters: accept numeric prefix", "if (*name < '0' || *name > '9')\n\t\t\treturn 0;",
+     "if (*name < '0' || *name > '9')\n\t\t\treturn n;"),
     (PARSE, "casters: name not a submodel", "if (!name || name[0] != '*')", "if (!name)"),
     (SH, "gate: map lights take every brush shadow",
      "\tif (key == SH_KEY_MAPLIGHT && !R_RTLights_BrushCasts (m->name))\n\t\treturn false;\n", ""),

@@ -181,11 +181,29 @@ static int RTL_Finite (float value)
 }
 
 /* Keep atoi's decimal prefix rules without wrapping oversized map fields
- * into a valid style, attenuation formula, flag mask or brush index. */
+ * into a valid style, attenuation formula or flag mask. */
 static int RTL_Integer (const char *value)
 {
 	long long n = strtoll (value, NULL, 10);
 	return n >= INT_MIN && n <= INT_MAX ? (int)n : 0;
+}
+
+/* Inline model names are identifiers, not numeric prefixes. */
+static int RTL_Submodel (const char *name)
+{
+	int n = 0;
+
+	if (!name || name[0] != '*')
+		return 0;
+	while (*++name)
+	{
+		if (*name < '0' || *name > '9')
+			return 0;
+		n = n * 10 + (*name - '0');
+		if (n >= RTL_MAX_SUBMODELS)
+			return 0;
+	}
+	return n;
 }
 
 /* Match atof's zero for malformed fields, including overflow on narrowing. */
@@ -307,7 +325,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 		else if (!strcmp (key, "_surface"))
 			e->surface = value[0] != 0;
 		else if (!strcmp (key, "model"))
-			e->submodel = value[0] == '*' ? RTL_Integer (value + 1) : 0;
+			e->submodel = RTL_Submodel (value);
 		else if (!strcmp (key, "_shadow"))
 			e->shadow = RTL_Number (value) > 0.0f;
 		else if (!strcmp (key, "light"))
@@ -677,7 +695,7 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 	{
 		const rtl_ent_t	*e = &rtl_ents[i];
 
-		if (e->shadow && e->submodel > 0 && e->submodel < RTL_MAX_SUBMODELS)
+		if (e->shadow && e->submodel)
 		{
 			world->casters[e->submodel >> 3] |= (unsigned char)(1 << (e->submodel & 7));
 			world->numcasters++;
@@ -898,12 +916,9 @@ float RTL_Contribution (const rtlight_t *l, const float p[3], const float n[3])
 
 int RTL_BrushCasts (const rtworld_t *world, const char *name)
 {
-	int	n;
+	int	n = RTL_Submodel (name);
 
-	if (!name || name[0] != '*')
-		return 0;
-	n = RTL_Integer (name + 1);
-	if (n <= 0 || n >= RTL_MAX_SUBMODELS)
+	if (!n)
 		return 0;
 	return (world->casters[n >> 3] >> (n & 7)) & 1;
 }
