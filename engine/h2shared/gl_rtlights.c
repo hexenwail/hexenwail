@@ -283,7 +283,7 @@ static void R_EditLights_Reload_f (void)
 		Con_Printf ("usage: r_editlights_reload [bsp|none]\n");
 		return;
 	}
-	if (!rtl_model || rtl_model != cl.worldmodel)
+	if (cls.state != ca_active || !rtl_model || rtl_model != cl.worldmodel)
 	{
 		Con_Printf ("rtlights: no map\n");
 		return;
@@ -495,7 +495,7 @@ static void R_RTLights_List_f (void)
 {
 	int	i;
 
-	if (!R_RTLights_Count () && !rtl_model)
+	if (cls.state != ca_active || !rtl_model || rtl_model != cl.worldmodel)
 	{
 		Con_Printf ("rtlights: no map\n");
 		return;
