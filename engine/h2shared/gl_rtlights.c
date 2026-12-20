@@ -512,6 +512,10 @@ static void R_RTLights_List_f (void)
 			Con_Printf (" dark");
 		if (l->flags & RTL_LITTINT)
 			Con_Printf (" lit-tint");
+		if (l->fademin || l->fademax)
+			Con_Printf (" fademin=%g fademax=%g", l->fademin, l->fademax);
+		if (l->corona > 0.0f)
+			Con_Printf (" corona %g coronasize %g", l->corona, l->coronasize);
 		Con_Printf (" reach %.0f\n", l->radius);
 	}
 	Con_Printf ("rtlights: %d lights, %d in solid dropped, %d past the cap, "
