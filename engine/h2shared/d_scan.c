@@ -132,7 +132,8 @@ static int D_LiquidZSpan (const espan_t *span, int coverage, byte *mask)
 	int izistep = (int)(d_zistepu * 0x8000 * 0x10000);
 	int i, blocked = 0;
 
-	for (i = 0; i < span->count; i++, izi += izistep)
+	/* The unused step beyond the last sample can exceed signed range. */
+	for (i = 0; i < span->count; i++, izi = (int)((unsigned)izi + izistep))
 	{
 		short z = (short)(izi >> 16);
 		byte mode = LIQUID_TINT;
@@ -782,7 +783,7 @@ void D_DrawSpans8T (const surf_t *surf)
 					btemp = *(pbase + (s >> 16) + (t >> 16) * cachewidth);
 					D_BlendBrushPixel (pdest, btemp, row, pspan->v, surf->coverage);
 				}
-				izi += izistep;
+				izi = (int)((unsigned)izi + izistep);
 				pdest++;
 				pz++;
 
@@ -833,7 +834,7 @@ void D_DrawZSpans (espan_t *pspan)
 		if ((intptr_t)pdest & 0x02)
 		{
 			*pdest++ = (short)(izi >> 16);
-			izi += izistep;
+			izi = (int)((unsigned)izi + izistep);
 			count--;
 		}
 
@@ -842,9 +843,9 @@ void D_DrawZSpans (espan_t *pspan)
 			do
 			{
 				ltemp = izi >> 16;
-				izi += izistep;
+				izi = (int)((unsigned)izi + izistep);
 				ltemp |= izi & 0xFFFF0000;
-				izi += izistep;
+				izi = (int)((unsigned)izi + izistep);
 				*(int *)pdest = ltemp;
 				pdest += 2;
 			} while (--doublecount > 0);
