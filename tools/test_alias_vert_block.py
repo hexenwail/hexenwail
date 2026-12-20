@@ -25,7 +25,7 @@ from pathlib import Path
 import re
 import sys
 
-from alias_variants import model_program_builds
+from alias_variants import check_builds, model_program_builds
 
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
@@ -135,12 +135,9 @@ if re.search(r"static const char salias_vert\[\]", src):
     errors.append("the inline salias_vert literal is back in gl_shader.c")
 # The OIT twin must use the same vertex stage as its non-OIT counterpart.
 builds = model_program_builds("alias")
-for row, call in builds.values():
-    if not re.search(row, src):
-        errors.append(f"alias program row not found: {row[:70]}...")
-    if not re.search(call, src):
-        errors.append(f"alias build not found: {call[:60]}...")
-if len(re.findall(r"\bsalias_vert\b", strip(src))) != len(builds):
+gsc = strip(src)
+check_builds(gsc, builds, errors)
+if len(re.findall(r"\bsalias_vert\b", gsc)) != len(builds):
     errors.append(f"salias_vert must be the vertex stage of exactly the {len(builds)} alias rows")
 
 vbo = (ROOT / "engine/h2shared/gl_vbo.c").read_text()

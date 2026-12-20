@@ -707,6 +707,10 @@ static int RP_NumStages (const rprog_def_t *def)
 	return (def->link == RPROG_LINK_COMPUTE) ? 1 : 2;
 }
 
+#ifndef USE_GLES
+#include "gl_programcache.h"
+#endif
+
 /* Keep the stage names for diagnostics until link completion. A status
  * query here would serialize the driver's compiler workers. */
 static GLuint RP_Submit (rprog_id_t id, GLuint *sh)
@@ -724,6 +728,14 @@ static GLuint RP_Submit (rprog_id_t id, GLuint *sh)
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
 		return RG_ProgramCreate (id);
+#endif
+#ifndef USE_GLES
+	prog = RP_CacheLoad (def);
+	if (prog)
+	{
+		sh[0] = 0;	/* already linked; no source stages to release */
+		return prog;
+	}
 #endif
 	n = RP_NumStages (def);
 	for (i = 0; i < n; i++)
@@ -744,6 +756,9 @@ static GLuint RP_Submit (rprog_id_t id, GLuint *sh)
 	}
 	else if (def->link == RPROG_LINK_TEXCOORD)
 		glBindAttribLocation_fp (prog, ATTR_TEXCOORD, "a_texcoord");
+#ifndef USE_GLES
+	RP_CachePrepare (prog);
+#endif
 	glLinkProgram_fp (prog);
 	return prog;
 }
@@ -759,6 +774,10 @@ static GLuint RP_Finish (rprog_id_t id, GLuint prog, const GLuint *sh)
 		return 0;
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
+		return prog;
+#endif
+#ifndef USE_GLES
+	if (!sh[0])
 		return prog;
 #endif
 	def = RP_Def (id);
@@ -789,15 +808,39 @@ static GLuint RP_Finish (rprog_id_t id, GLuint prog, const GLuint *sh)
 		glDeleteProgram_fp (prog);
 		return 0;
 	}
+#ifndef USE_GLES
+	RP_CacheStore (def, prog);
+#endif
 	if (developer.integer)
 		Con_SafePrintf ("[SHADER] program '%s' linked OK (id=%u)\n", def->name, prog);
 	return prog;
 }
 
+/* Outstanding links belong to this context, never to the draw globals.
+ * A map can start at any point, including before the first menu frame. */
+typedef struct {
+	GLuint program, stages[RPROG_MAX_STAGES];
+} pending_program_t;
+
+static pending_program_t pending[RPROG_COUNT];
+
+static void RP_Queue (rprog_id_t id)
+{
+	pending[id].program = RP_Submit (id, pending[id].stages);
+}
+
 GLuint R_Program_Create (rprog_id_t id)
 {
 	GLuint sh[RPROG_MAX_STAGES];
-	GLuint prog = RP_Submit (id, sh);
+	GLuint prog;
+
+	if ((unsigned int)id < RPROG_COUNT && pending[id].program)
+	{
+		prog = pending[id].program;
+		pending[id].program = 0;
+		return RP_Finish (id, prog, pending[id].stages);
+	}
+	prog = RP_Submit (id, sh);
 	return RP_Finish (id, prog, sh);
 }
 
@@ -1078,6 +1121,8 @@ static void GL_BuildBatch (const shader_job_t *jobs, size_t count)
 	}
 }
 
+static qboolean parallel_compile;
+
 #ifndef USE_GLES
 static qboolean oit_shaders_attempted;
 
@@ -1087,26 +1132,24 @@ static void GL_EnableParallelCompile (void)
 	threads_fn set_threads = NULL;
 
 #ifdef USE_SDL_GPU
-	if (R_GPU ())
-		return;
+	if (!R_GPU ())
 #endif
-	if (SDL_GL_ExtensionSupported ("GL_KHR_parallel_shader_compile"))
-		set_threads = (threads_fn) SDL_GL_GetProcAddress ("glMaxShaderCompilerThreadsKHR");
-	if (!set_threads && SDL_GL_ExtensionSupported ("GL_ARB_parallel_shader_compile"))
-		set_threads = (threads_fn) SDL_GL_GetProcAddress ("glMaxShaderCompilerThreadsARB");
+	{
+		if (SDL_GL_ExtensionSupported ("GL_KHR_parallel_shader_compile"))
+			set_threads = (threads_fn) SDL_GL_GetProcAddress ("glMaxShaderCompilerThreadsKHR");
+		if (!set_threads && SDL_GL_ExtensionSupported ("GL_ARB_parallel_shader_compile"))
+			set_threads = (threads_fn) SDL_GL_GetProcAddress ("glMaxShaderCompilerThreadsARB");
+	}
 	if (set_threads)
 	{
 		set_threads (~0u); /* driver-selected worker count */
+		parallel_compile = true;
 		Con_SafePrintf ("  parallel shader compilation requested\n");
 	}
 }
 #endif
 
-void GL_Shaders_Init (void)
-{
-	static const shader_job_t jobs[] = {
-		{ &gl_shader_2d, RPROG_2D },
-		{ &gl_shader_flat, RPROG_FLAT },
+static const shader_job_t gameplay_jobs[] = {
 		{ &gl_shader_world, RPROG_WORLD },
 		{ &gl_shader_world_water, RPROG_WORLD_WATER },
 		{ &gl_shader_alias_water, RPROG_ALIAS_WATER },
@@ -1154,21 +1197,95 @@ void GL_Shaders_Init (void)
 		{ &gl_shader_sky_layers, RPROG_SKY_LAYERS },
 		{ &gl_shader_sky_boxside, RPROG_SKY_BOXSIDE },
 		{ &gl_shader_sky_cubemap, RPROG_SKY_CUBEMAP },
-		{ &gl_shader_corona, RPROG_CORONA }
+		{ &gl_shader_corona, RPROG_CORONA },
+#ifndef USE_GLES
+		/* These have dedicated uniform and buffer setup below. */
+		{ NULL, RPROG_PARTICLE_GPU },
+		{ NULL, RPROG_ALIAS_INSTANCED_NP },
+		{ NULL, RPROG_ALIAS_INSTANCED }
+#endif
+};
+
+static size_t warm_submitted, warm_finished;
+static qboolean gameplay_ready;
+
+/* After presentation, feed one link per frame and never wait on an
+ * asynchronous compiler. A direct +map or vid_restart instead submits
+ * the remaining batch together and waits before the first 3-D draw. */
+void GL_WarmupShaders (qboolean required)
+{
+	const size_t count = sizeof(gameplay_jobs) / sizeof(gameplay_jobs[0]);
+	double start;
+
+	if (gameplay_ready)
+		return;
+	start = Sys_DoubleTime ();
+	while (warm_submitted < count)
+	{
+		RP_Queue (gameplay_jobs[warm_submitted].id);
+		warm_submitted++;
+		if (!required)
+			break;
+	}
+	while (warm_finished < warm_submitted)
+	{
+		const shader_job_t *job = &gameplay_jobs[warm_finished];
+		const pending_program_t *link = &pending[job->id];
+		if (!required && parallel_compile && link->program && link->stages[0])
+		{
+			GLint done;
+			glGetProgramiv_fp (link->program, 0x91B1 /* GL_COMPLETION_STATUS_ARB */, &done);
+			if (!done)
+				return;
+		}
+		if (job->target)
+		{
+			job->target->program = R_Program_Create (job->id);
+			GL_InitProgramSplit (job->target, job->id);
+		}
+		warm_finished++;
+	}
+	if (warm_finished != count)
+		return;
+#ifndef USE_GLES
+	GL_InitParticleGPUProgram(&gl_shader_particle_gpu);
+#endif
+	GL_AliasInst_Init();
+	gl_shader_world_base = gl_shader_world;
+	gl_shader_world_opaque_base = gl_shader_world_opaque;
+	world_texeff_selected = false;
+	gameplay_ready = true;
+	Sys_Printf ("[STARTUP] Gameplay shaders ready (first-view wait %.1f ms)\n",
+		    required ? (Sys_DoubleTime () - start) * 1000 : 0.0);
+#ifndef USE_GLES
+	if (rp_cache.enabled)
+		Sys_Printf ("[STARTUP] Shader cache: %u hits, %u misses, %u rejected, %u stored, %u write failures\n",
+			    rp_cache.hits, rp_cache.misses, rp_cache.rejected, rp_cache.stores, rp_cache.write_failures);
+#endif
+}
+
+void GL_Shaders_Init (void)
+{
+	static const shader_job_t jobs[] = {
+		{ &gl_shader_2d, RPROG_2D },
+		{ &gl_shader_flat, RPROG_FLAT }
 	};
 	size_t i;
 
 	Con_SafePrintf("Initializing shaders...\n");
+	warm_submitted = warm_finished = 0;
+	gameplay_ready = parallel_compile = false;
 #ifndef USE_GLES
 	oit_shaders_attempted = false;
+#ifdef USE_SDL_GPU
+	if (!R_GPU ())
+#endif
+		RP_CacheInit ();
 	GL_EnableParallelCompile ();
 #endif
 	GL_BuildBatch (jobs, sizeof(jobs) / sizeof(jobs[0]));
 	for (i = 0; i < sizeof(jobs) / sizeof(jobs[0]); i++)
 		GL_InitProgramSplit (jobs[i].target, jobs[i].id);
-	gl_shader_world_base = gl_shader_world;
-	gl_shader_world_opaque_base = gl_shader_world_opaque;
-	world_texeff_selected = false;
 
 	/* Create the 1x1 black sentinel texture used as u_texture2 in
 	 * gl_shader_world for surfaces with no fullbright pixels.  Sampled
@@ -1227,11 +1344,6 @@ void GL_Shaders_Init (void)
 	}
 	/* The cubemap chrome's cube when the sky is not a skybox (#31). */
 	R_EnvMap_CreateFallback ();
-
-#ifndef USE_GLES
-	GL_InitParticleGPUProgram(&gl_shader_particle_gpu);
-#endif
-	GL_AliasInst_Init();
 }
 
 #ifndef USE_GLES
@@ -1272,18 +1384,19 @@ void GL_EnsureOITShaders (void)
  * d2c46f078. */
 void GL_ReportShaderStatus (void)
 {
+	const char *missing = gameplay_ready ? "FAILED" : "pending";
 	Con_Printf("[RENDERER] shaders: 2d=%s flat=%s world=%s world_opaque=%s "
 		   "alias=%s particle=%s sky_layers=%s sky_boxside=%s sky_cubemap=%s "
 		   "skeletal=%s OIT=%s/%s/%s\n",
 		   gl_shader_2d.program ? "ok" : "FAILED",
 		   gl_shader_flat.program ? "ok" : "FAILED",
-		   gl_shader_world.program ? "ok" : "FAILED",
-		   gl_shader_world_opaque.program ? "ok" : "FAILED",
-		   gl_shader_alias.program ? "ok" : "FAILED",
-		   gl_shader_particle.program ? "ok" : "FAILED",
-		   gl_shader_sky_layers.program ? "ok" : "FAILED",
-		   gl_shader_sky_boxside.program ? "ok" : "FAILED",
-		   gl_shader_sky_cubemap.program ? "ok" : "FAILED",
+		   gl_shader_world.program ? "ok" : missing,
+		   gl_shader_world_opaque.program ? "ok" : missing,
+		   gl_shader_alias.program ? "ok" : missing,
+		   gl_shader_particle.program ? "ok" : missing,
+		   gl_shader_sky_layers.program ? "ok" : missing,
+		   gl_shader_sky_boxside.program ? "ok" : missing,
+		   gl_shader_sky_cubemap.program ? "ok" : missing,
 		   gl_shader_skeletal.program ? "ok" : "disabled",
 		   gl_shader_world_oit.program ? "ok" : "disabled",
 		   gl_shader_alias_oit.program ? "ok" : "disabled",
@@ -1331,6 +1444,22 @@ void GL_Shaders_Shutdown (void)
 		&gl_shader_alias_np_texeff_oit, &gl_shader_skeletal_np_texeff_oit
 	};
 	int i;
+
+	/* A restart in the menu can discard unfinished links without waiting.
+	 * All queued gameplay programs have two stages unless loaded as binaries. */
+	for (i = 0; i < RPROG_COUNT; i++)
+	{
+		pending_program_t *link = &pending[i];
+		if (!link->program)
+			continue;
+		if (link->stages[0])
+		{
+			glDeleteShader_fp (link->stages[0]);
+			glDeleteShader_fp (link->stages[1]);
+		}
+		glDeleteProgram_fp (link->program);
+		link->program = 0;
+	}
 
 	/* gl_shader_world / _opaque back to the plain pair first, so each
 	 * program name below is deleted exactly once (#809) */

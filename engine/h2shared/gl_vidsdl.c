@@ -2487,7 +2487,7 @@ static void GL_Init_NullGL (void)
 	 * the light cluster's froxel grid (P5b) and the world cull, whose
 	 * indirect draws are SDL_DrawGPUIndexedPrimitivesIndirect (P5c), its
 	 * Hi-Z pyramid (P5d) and SSAO (P5e).  The GPU particles stay off on
-	 * every tier.  Before GL_PostProcess_Init, which builds the LUT. */
+	 * every tier. */
 	gl_renderer_caps.compute_shaders = true;
 	gl_renderer_caps.indirect_draw = true;
 	/* RG_TexParameter carries GL_TEXTURE_LOD_BIAS into the sampler's
@@ -2685,11 +2685,18 @@ static void GL_Init (void)
 	 * and reports whether the driver agrees with the C mirror's size, and
 	 * that check wants the buffers to already exist.  uhexen2-p4ln. */
 	R_Uniforms_Init();
-	GL_Shaders_Init();
-	GL_VBO_Init();
-	GL_PostProcess_Init();
-	gl_renderer_caps.postprocess = GL_PostProcess_Available();
-	GL_RunFramebufferSelfTest();
+	{
+		double start = Sys_DoubleTime (), menu, post;
+		GL_Shaders_Init();
+		menu = Sys_DoubleTime ();
+		GL_VBO_Init();
+		GL_PostProcess_Init();
+		gl_renderer_caps.postprocess = GL_PostProcess_Available();
+		post = Sys_DoubleTime ();
+		GL_RunFramebufferSelfTest();
+		Sys_Printf ("[STARTUP] GL: menu shaders %.1f ms, buffers/postprocess %.1f ms, framebuffer test %.1f ms\n",
+			    (menu - start) * 1000, (post - menu) * 1000, (Sys_DoubleTime () - post) * 1000);
+	}
 
 	/* Init does a lot of texture and shader work; drain before the first
 	 * frame so anything it raised is attributed here rather than to the

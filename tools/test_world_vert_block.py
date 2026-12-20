@@ -17,10 +17,10 @@ Checks the pieces that have to move together:
   * its outputs match sworld_frag.glsl's and sworld_opaque_frag.glsl's inputs
     by name, type, interpolation, precision and location (FRAG_IN = VERT_OUT,
     for SPIR-V), and their VERT_OUT locations are distinct and 0..n-1;
-  * the literal is gone, the three world programs' rows in gl_shader.c's
+  * the literal is gone, the world programs' rows in gl_shader.c's
     program table (#340 P1b) compile the file through GLSL_VERT_HEADER with
-    GLSL_WORLD_FRAG_HEADER for their fragment files (world_oit desktop-only,
-    built by GL_InitOITProgramSplit as the same file with GLSL_OIT_TWIN,
+    GLSL_WORLD_FRAG_HEADER for their fragment files (the OIT twins desktop-only,
+    built in GL_EnsureOITShaders as the same file with GLSL_OIT_TWIN,
     "#define OIT 1", after the header, #450 W3), the WebGL smoke still builds
     both ES world programs, and no
     glprogram_t field, lookup or C identifier for the old loose u_mvp /
@@ -67,6 +67,8 @@ Checks the pieces that have to move together:
 from pathlib import Path
 import re
 import sys
+
+from alias_variants import check_builds, job_pattern
 
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
@@ -291,59 +293,21 @@ if sorted(locs) != list(range(len(vo))) or len(re.findall(r"\bout\b", vcode)) !=
 # ------------------------------------------------------------ the C side's builds
 if re.search(r"static const char sworld_vert\[\]", gl_shader):
     errors.append("the inline sworld_vert literal is back in gl_shader.c")
-# (row in the program table, #340 P1b; its build in GL_Shaders_Init)
-BUILDS = {
-    "world_water": (r'\[RPROG_WORLD_WATER\] = \{ "world_water", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" \},'
-                    r'\s*\{ GLSL_WORLD_FRAG_HEADER GLSL_WATER, sworld_frag, "sworld_water.frag" \} \} \},',
-                    r"GL_InitProgramSplit\(&gl_shader_world_water, RPROG_WORLD_WATER\);"),
-    "world_water_oit": (r'\[RPROG_WORLD_WATER_OIT\] = \{ "world_water_oit", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" \},'
-                        r'\s*\{ GLSL_WORLD_FRAG_HEADER GLSL_WATER GLSL_OIT_TWIN, sworld_frag, "sworld_water_oit.frag" \} \} \},',
-                        r"GL_InitOITProgramSplit\(&gl_shader_world_water_oit, RPROG_WORLD_WATER_OIT\);"),
-    "world": (r'\[RPROG_WORLD\] = \{ "world", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" \},'
-              r'\s*\{ GLSL_WORLD_FRAG_HEADER, sworld_frag, "sworld.frag" \} \} \},',
-              r"GL_InitProgramSplit\(&gl_shader_world, RPROG_WORLD\);"),
-    "world_opaque": (r'\[RPROG_WORLD_OPAQUE\] = \{ "world_opaque", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" \},'
-                     r'\s*\{ GLSL_WORLD_FRAG_HEADER, sworld_opaque_frag, "sworld_opaque.frag" \} \} \},',
-                     r"GL_InitProgramSplit\(&gl_shader_world_opaque, RPROG_WORLD_OPAQUE\);"),
-    "world_oit": (r'\[RPROG_WORLD_OIT\] = \{ "world_oit", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER, sworld_vert, "sworld.vert" \},'
-                  r'\s*\{ GLSL_WORLD_FRAG_HEADER GLSL_OIT_TWIN, sworld_frag, "sworld_oit.frag" \} \} \},',
-                  r"GL_InitOITProgramSplit\(&gl_shader_world_oit, RPROG_WORLD_OIT\);"),
-    # the jsHexen2 TextEff twins (#809): both tiers, swapped in per view by
-    # GL_SelectWorldTexEff
-    "world_texeff": (r'\[RPROG_WORLD_TEXEFF\] = \{ "world_texeff", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER GLSL_TEXEFF, sworld_vert, "sworld_texeff.vert" \},'
-                     r'\s*\{ GLSL_WORLD_FRAG_HEADER GLSL_TEXEFF, sworld_frag, "sworld_texeff.frag" \} \} \},',
-                     r"GL_InitProgramSplit\(&gl_shader_world_texeff, RPROG_WORLD_TEXEFF\);"),
-    "world_opaque_texeff": (r'\[RPROG_WORLD_OPAQUE_TEXEFF\] = \{ "world_opaque_texeff", RPROG_LINK_ATTRIBS, \{\s*\{ GLSL_VERT_HEADER GLSL_TEXEFF, sworld_vert, "sworld_texeff.vert" \},'
-                            r'\s*\{ GLSL_WORLD_FRAG_HEADER GLSL_TEXEFF, sworld_opaque_frag, "sworld_opaque_texeff.frag" \} \} \},',
-                            r"GL_InitProgramSplit\(&gl_shader_world_opaque_texeff, RPROG_WORLD_OPAQUE_TEXEFF\);"),
-}
-
-
-def desktop_only(code, pos):
-    stack = []
-    for m in re.finditer(r"^\s*#\s*(ifndef|ifdef|if|else|elif|endif)\b(.*)$", code[:pos], re.M):
-        d, rest = m.group(1), m.group(2).strip()
-        if d in ("ifndef", "ifdef", "if"):
-            stack.append([d == "ifndef" and rest == "USE_GLES"])
-        elif d in ("else", "elif") and stack:
-            stack[-1][0] = False
-        elif d == "endif" and stack:
-            stack.pop()
-    return any(s[0] for s in stack)
-
-
-gs_lit = strip(gl_shader)   # literals kept: the build calls quote names
-init = body_of(gs_lit, r"\nvoid GL_Shaders_Init \(void\)\s*\{") or ""
-init_at = gs_lit.find("{", gs_lit.find("\nvoid GL_Shaders_Init (void)"))
-for name, (row, b) in BUILDS.items():
-    for what, rx, text, at in (("row", row, gs_lit, 0), ("build in GL_Shaders_Init", b, init, init_at)):
-        found = list(re.finditer(rx, text))
-        if len(found) != 1:
-            errors.append(f"{name}: expected one {what} {rx[:70]}..., found {len(found)}")
-        elif name.endswith("_oit") and not desktop_only(gs_lit, at + found[0].start()):
-            errors.append(f"world_oit's {what} is outside #ifndef USE_GLES; the OIT programs are desktop-only")
-        elif not name.endswith("_oit") and desktop_only(gs_lit, at + found[0].start()):
-            errors.append(f"{name}'s {what} is inside #ifndef USE_GLES; the ES tier needs it")
+# Each world program has one row and a matching gameplay or desktop-only OIT job.
+BUILDS = {}
+for name in ("world", "world_opaque", "world_water", "world_oit", "world_water_oit",
+             "world_texeff", "world_opaque_texeff"):
+    texeff = name.endswith("_texeff")
+    vertex = "sworld_texeff" if texeff else "sworld"
+    fragment = "sworld_opaque_frag" if "_opaque" in name else "sworld_frag"
+    vdefs = " GLSL_TEXEFF" if texeff else ""
+    fdefs = vdefs + (" GLSL_WATER" if "_water" in name else "") + (" GLSL_OIT_TWIN" if name.endswith("_oit") else "")
+    row = (rf'\[RPROG_{name.upper()}\] = \{{ "{name}", RPROG_LINK_ATTRIBS, \{{\s*'
+           rf'\{{ GLSL_VERT_HEADER{vdefs}, sworld_vert, "{vertex}\.vert" \}},\s*'
+           rf'\{{ GLSL_WORLD_FRAG_HEADER{fdefs}, {fragment}, "s{name}\.frag" \}} \}} \}},')
+    BUILDS[name] = (row, job_pattern(name))
+gs_lit = strip(gl_shader)
+check_builds(gs_lit, BUILDS, errors)
 if len(re.findall(r"\bsworld_vert\b", gsc)) != len(BUILDS):
     errors.append(f"sworld_vert must be the vertex stage of exactly the {len(BUILDS)} world rows")
 if re.search(r"\bGL_CompileOITFragShader\w*\b", gsc):
@@ -1128,6 +1092,11 @@ for f in [c for d in SRC_DIRS for c in sorted(d.glob("*.c"))]:
                         fn.err = str(e)
                     INDEX.setdefault(fn.name, []).append(fn)
                     ALL.append(fn)
+                elif rel == "engine/h2shared/gl_shader.c" and re.search(
+                        r"\bshader_job_t\s+gameplay_jobs\[\]\s*=\s*$", text[last:start]) and \
+                        not re.search(GLDRAW + "|" + BINDS_RE, expand(text[start:i + 1], macros, mrx)):
+                    # The checked job table above holds addresses, not draw calls.
+                    pass
                 elif re.search(WORLD_PROG + "|" + GLDRAW + "|" + BINDS_RE, text[start:i + 1]) or \
                         re.search(WORLD_PROG + "|" + GLDRAW + "|" + BINDS_RE, expand(text[start:i + 1], macros, mrx)):
                     errors.append(f"{rel}:{text.count(chr(10), 0, start) + 1}: a file-scope block names a world "
@@ -1583,8 +1552,8 @@ while moved:
 CACHE_OK = {("engine/h2shared/gl_vbo.c", "GL_ImmEnd", "imm_cache_shader"),
             # the plain world pair, kept for GL_SelectWorldTexEff to copy back
             # into gl_shader_world / _opaque between views (#809)
-            ("engine/h2shared/gl_shader.c", "GL_Shaders_Init", "gl_shader_world_base"),
-            ("engine/h2shared/gl_shader.c", "GL_Shaders_Init", "gl_shader_world_opaque_base")}
+            ("engine/h2shared/gl_shader.c", "GL_WarmupShaders", "gl_shader_world_base"),
+            ("engine/h2shared/gl_shader.c", "GL_WarmupShaders", "gl_shader_world_opaque_base")}
 vbo_c = strip_c(read("engine/h2shared/gl_vbo.c"))
 uses = re.findall(r"[^;{}]*\bimm_cache_shader\b[^;{}]*", vbo_c)
 # Gone since #450 W2 took the last per-program cache with it; if it comes

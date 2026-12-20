@@ -32,8 +32,8 @@ one ivec4.  Checks the pieces that have to move together:
     twins are rows of gl_shader.c's program table (#340 P1b), desktop-only,
     whose fragment header ends in GLSL_OIT_TWIN -- exactly "#define OIT 1\\n",
     spelled once -- on exactly the three stages that carry the arm, and every
-    such row is built by GL_InitOITProgramSplit, which refuses a twin without
-    OitFrag and points the moment samplers at MBOIT_TMU_*;
+    such row is batched in GL_EnsureOITShaders and passed to GL_InitOITProgramSplit,
+    which refuses a twin without OitFrag and points the moment samplers at MBOIT_TMU_*;
     GL_InitProgramUniforms binds the block on every program; nothing else
     spells "#define OIT".
 """
@@ -41,7 +41,7 @@ from pathlib import Path
 import re
 import sys
 
-from alias_variants import model_program_builds
+from alias_variants import desktop_only, model_program_builds
 from test_rg_sampler_units import preprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -435,11 +435,9 @@ gipu = body(sc, r"static void GL_InitProgramUniforms \(glprogram_t \*p\)\s*\{") 
 if "p->ub_ofrag = R_BindOITFragBlock(p->program);" not in gipu:
     errors.append("GL_InitProgramUniforms must bind OitFrag on every program (p->ub_ofrag)")
 ip = body(sc, r"static void GL_InitOITProgramSplit \([^)]*\)\s*\{") or ""
-for w, why in ((r"p->program = R_Program_Create \(id\);", "build the twin by its id"),
-               (r"GL_InitProgramUniforms \(p\);\s*if \(p->ub_ofrag < 0\)\s*\{[^}]*glDeleteProgram_fp \(p->program\);"
-                r"\s*p->program = 0;", "refuse a twin that declares no OitFrag")):
-    if not re.search(w, ip):
-        errors.append(f"GL_InitOITProgramSplit must {why}")
+if not re.search(r"if \(p->program\)\s*\{\s*GL_InitProgramUniforms \(p\);\s*"
+                 r"if \(p->ub_ofrag < 0\)\s*\{[^}]*glDeleteProgram_fp \(p->program\);\s*p->program = 0;", ip):
+    errors.append("GL_InitOITProgramSplit must refuse a linked twin that declares no OitFrag")
 for s_, u in (("u_mboit_b0", "MBOIT_TMU_B0"), ("u_mboit_mom", "MBOIT_TMU_MOM"),
               ("u_mboit_b0_ms", "MBOIT_TMU_B0_MS"), ("u_mboit_mom_ms", "MBOIT_TMU_MOM_MS")):
     if not re.search(rf'R_ProgramSamplerUnit \(p->program, p->{s_}, "{s_}", {u}\);', ip):
@@ -448,51 +446,48 @@ if not re.search(r'#define GLSL_OIT_TWIN\t"#define OIT 1\\n"\n', sc):
     errors.append('GLSL_OIT_TWIN must be exactly "#define OIT 1\\n"')
 
 
-def conds(text):
-    """The #if stack in force at each line of text."""
-    stack, out = [], []
-    for line in text.splitlines():
-        t = line.strip()
-        if re.match(r"#\s*if", t):
-            stack.append(t)
-        elif re.match(r"#\s*else", t) and stack:
-            stack[-1] = "else:" + stack[-1]
-        elif re.match(r"#\s*endif", t) and stack:
-            stack.pop()
-        out.append(list(stack))
-    return out
-
-
-at = conds(sc)
+ensure = body(sc, r"void GL_EnsureOITShaders \(void\)\s*\{") or ""
+jobs = re.search(r"static const shader_job_t jobs\[\]\s*=\s*\{([^;]*)\};", ensure)
+count = r"sizeof\(jobs\) / sizeof\(jobs\[0\]\)"
+if not jobs or not re.search(rf"GL_BuildBatch \(jobs, {count}\);\s*"
+                             rf"for \(i = 0; i < {count}; i\+\+\)\s*"
+                             r"GL_InitOITProgramSplit \(jobs\[i\].target, jobs\[i\].id\);", ensure[jobs.end():]):
+    errors.append("GL_EnsureOITShaders must build the whole batch and initialize each linked twin by target and id")
 ROW = re.compile(r'\[(RPROG_\w+)\] = \{ "\w+", \w+, \{\s*\{ [^{}]*?, \w+, "[\w.]+" \},\s*'
                  r'\{ ([^{}]*?), (\w+), "[\w.]+" \} \} \},')
 twins = {}
 for m in ROW.finditer(sc):
     if re.search(r"\bGLSL_OIT_TWIN\s*$", m.group(2)):
-        twins[m.group(1)] = (m.group(3), at[sc.count("\n", 0, m.start())])
+        twins[m.group(1)] = (m.group(3), m.start())
 builds = {}
-for m in re.finditer(r"GL_InitOITProgramSplit\s*\(&(\w+), (RPROG_\w+)\);", sc):
-    builds[m.group(2)] = (m.group(1), at[sc.count("\n", 0, m.start())])
+if jobs:
+    offset = sc.index(ensure) + jobs.start(1)
+    for m in re.finditer(r"\{\s*&(\w+),\s*(RPROG_\w+)\s*\}", jobs.group(1)):
+        prog, rid = m.groups()
+        if rid in builds:
+            errors.append(f"duplicate OIT job for {rid}")
+        if prog != "gl_shader_" + rid[6:].lower():
+            errors.append(f"{rid} is built into the wrong target {prog}")
+        builds[rid] = (prog, offset + m.start())
 expected = {"RPROG_WORLD_OIT", "RPROG_WORLD_WATER_OIT", "RPROG_PARTICLE_OIT"}
 for family in ("alias", "skeletal"):
     expected.update("RPROG_" + name.upper() for name in model_program_builds(family) if name.endswith("_oit"))
 if set(twins) != expected:
     errors.append(f"wrong OIT programs: missing {sorted(expected - twins.keys())}, extra {sorted(twins.keys() - expected)}")
-for rid, (src, st) in twins.items():
-    if "#ifndef USE_GLES" not in st:
+for rid, (src, pos) in twins.items():
+    if not desktop_only(sc, pos):
         errors.append(f"{rid}'s row is outside #ifndef USE_GLES; OIT is desktop-only")
     if src + ".glsl" not in STAGES:
         errors.append(f"{rid} is built from {src}, which carries no OIT arm")
     if rid not in builds:
-        errors.append(f"{rid} carries GLSL_OIT_TWIN but GL_InitOITProgramSplit does not build it, so "
-                      "nothing refuses it without OitFrag")
-for rid, (prog, st) in builds.items():
+        errors.append(f"{rid} carries GLSL_OIT_TWIN but has no job in GL_EnsureOITShaders")
+for rid, (prog, pos) in builds.items():
     if rid not in twins:
         errors.append(f"{prog} is built from {rid}, whose fragment header carries no GLSL_OIT_TWIN")
-    if "#ifndef USE_GLES" not in st:
+    if not desktop_only(sc, pos):
         errors.append(f"{prog} is built outside #ifndef USE_GLES; OIT is desktop-only")
-if len(re.findall(r"GL_InitOITProgramSplit\s*\(&\w+, RPROG_\w+\);", sc)) != len(expected):
-    errors.append("the OIT twins must be built once each")
+if len(re.findall(r"\{\s*&\w+,\s*RPROG_\w+_OIT\s*\}", sc)) != len(expected):
+    errors.append("the OIT twins must be batched once each")
 if sorted({src for src, _ in twins.values()}) != sorted(s_[:-5] for s_ in STAGES):
     errors.append(f"the OIT twins cover {sorted({src for src, _ in twins.values()})}; every arm-carrying "
                   "stage needs one")

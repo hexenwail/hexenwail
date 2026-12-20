@@ -1027,7 +1027,7 @@ void R_BuildHiZForNextFrame (void)
 #endif
 
 	hiz_pyramid_valid = false;
-	if (!R_HiZ_Available())
+	if (!cl.worldmodel || !R_HiZ_Available())
 		return;
 
 	scene_depth_tex = GL_PostProcess_GetSceneDepthTex();

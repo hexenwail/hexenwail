@@ -576,6 +576,23 @@ def setup_functions(root, rows):
         for name in out:
             for _, a in calls(body, name):
                 ids = [x for x in a if re.fullmatch(r"RPROG_\w+", x)]
+                # Draw setup obtains its id and target from the same job row.
+                if a == ["jobs[i].target", "jobs[i].id"] or a == ["job->target", "job->id"]:
+                    source = body
+                    if a[0] == "job->target":
+                        table = re.search(r"const\s+shader_job_t\s*\*job\s*=\s*&(\w+)\[", body)
+                        if not table:
+                            fail("%s: cannot trace shader job table" % caller)
+                            continue
+                        source = files[rel]
+                        tab = table.group(1)
+                    else:
+                        tab = "jobs"
+                    match = re.search(r"\bshader_job_t\s+%s\[\]\s*=\s*\{(.*?)\};" % tab, source, re.S)
+                    if not match:
+                        fail("%s: missing shader table %s" % (caller, tab))
+                        continue
+                    ids = re.findall(r"\{\s*&\w+\s*,\s*(RPROG_\w+)\s*\}", match.group(1))
                 out[name][3].update(ids)
     return out, allfns
 

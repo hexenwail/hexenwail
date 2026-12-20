@@ -1555,6 +1555,10 @@ void Host_Frame (float time)
 }
 
 //============================================================================
+/* Wall-clock bounds for gl_screen.c.  host_initialized is set *before*
+ * the startup script, which can itself trigger several screen updates. */
+double	host_init_start, host_init_end = -1.0;
+
 
 /*
 ====================
@@ -1563,10 +1567,13 @@ Host_Init
 */
 void Host_Init (void)
 {
+	double	core, files, setup, assets = 0, video = 0, draw = 0, renderer = 0, audio = 0;
+	double	client, scripts;
 #ifdef GLQUAKE
 	int config_status;
 #endif
 
+	host_init_start = Sys_DoubleTime ();
 	Sys_Printf ("Host_Init\n");
 
 	Memory_Init (host_parms->membase, host_parms->memsize);
@@ -1574,7 +1581,9 @@ void Host_Init (void)
 	Cmd_Init ();
 	COM_Init ();
 	SV_Init ();
+	core = Sys_DoubleTime ();
 	FS_Init ();
+	files = Sys_DoubleTime ();
 	CL_Cmd_Init ();
 	Host_RemoveGIPFiles(NULL);
 #ifdef GLQUAKE
@@ -1594,6 +1603,7 @@ void Host_Init (void)
 
 	R_InitTextures ();		// needed even for dedicated servers
 
+	setup = Sys_DoubleTime ();
 	if (cls.state != ca_dedicated)	// decided in Host_InitLocal() by calling Host_FindMaxClients()
 	{
 		V_Init ();
@@ -1622,9 +1632,12 @@ void Host_Init (void)
 					fs_filesize, 256 * VID_GRADES);
 		host_colormapsize = fs_filesize;
 
+		assets = Sys_DoubleTime ();
 		VID_Init (host_basepal);
+		video = Sys_DoubleTime ();
 		Draw_Init ();
 		SCR_Init ();
+		draw = Sys_DoubleTime ();
 		R_Init ();
 #ifdef GLQUAKE
 		/* First run only, after renderer registration but before hexen.rc,
@@ -1633,11 +1646,13 @@ void Host_Init (void)
 			M_Display_DefaultPreset ();
 #endif
 		Sbar_Init();
+		renderer = Sys_DoubleTime ();
 
 		S_Init ();
 		CDAudio_Init();
 		MIDI_Init();
 		BGM_Init();
+		audio = Sys_DoubleTime ();
 
 		CL_Init();
 		IN_Init();
@@ -1659,6 +1674,7 @@ void Host_Init (void)
 
 	host_initialized = true;
 	Con_Printf("\n======== Hexen II Initialized =========\n\n");
+	client = Sys_DoubleTime ();
 
 /* execute the hexen.rc file: a valid file runs default.cfg, config.cfg
  * and autoexec.cfg in this order, then processes the cmdline arguments
@@ -1673,6 +1689,7 @@ void Host_Init (void)
 	}
 
 	Cvar_UnlockAll ();				/* unlock the early-set cvars after init */
+	scripts = Sys_DoubleTime ();
 
 	if (cls.state == ca_dedicated)
 	{
@@ -1696,6 +1713,17 @@ void Host_Init (void)
 		else if (cls.state == ca_disconnected && !sv.active && !cls.demoplayback)
 			BGM_PlayStartupMusic ();
 #endif
+
+		host_init_end = Sys_DoubleTime ();
+		Sys_Printf ("[STARTUP] Host_Init: %.1f ms (core %.1f, filesystem %.1f, setup %.1f, "
+			    "assets %.1f, video %.1f, draw %.1f, renderer %.1f, audio %.1f, "
+			    "client %.1f, scripts %.1f, map/music %.1f)\n",
+			    (host_init_end - host_init_start) * 1000,
+			    (core - host_init_start) * 1000, (files - core) * 1000,
+			    (setup - files) * 1000, (assets - setup) * 1000,
+			    (video - assets) * 1000, (draw - video) * 1000, (renderer - draw) * 1000,
+			    (audio - renderer) * 1000, (client - audio) * 1000,
+			    (scripts - client) * 1000, (host_init_end - scripts) * 1000);
 	}
 }
 

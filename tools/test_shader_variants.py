@@ -29,10 +29,10 @@ the C:
     under engine/h2shared and engine/hexen2 must have been consumed by a
     row, every shaders_gen.h stage symbol named in the C must be a row's
     body, glShaderSource may be called only inside RP_CompileStage, and
-    RP_CompileStage only by R_Program_Create -- not through a macro, a
+    RP_CompileStage only by RP_Submit -- not through a macro, a
     function pointer or a file the parser could not read.
-    tools/test_program_routing.py holds the rest: no other file creates,
-    compiles or links a program, and every row has its offline blobs.
+    tools/test_program_routing.py checks both immediate and batch requests,
+    the binary cache, and that every row has its offline blobs.
   * Every `variant` and `const` line, and every OIT twin EmbedShaders
     writes, is needed by some program; stale ones fail.
   * CompileSpirv.cmake does not pass --invert-y: glslang implements it in
@@ -66,12 +66,11 @@ UNDEFINED = {"USE_GLES", "H2W", "SERVERONLY", "WEBSOFT", "__EMSCRIPTEN__"}
 
 # Every program the renderer builds is a row of this table, and this is the
 # one function that hands source to glShaderSource: a row's two chunks.
-# tools/test_program_routing.py holds the rest of that (no other file
-# creates or links a program, every R_Program_Create argument is an id).
+# tools/test_program_routing.py checks that every submission is by id.
 TABLE_FILE = "engine/h2shared/gl_shader.c"
 TABLE_NAME = "rprog_defs"
 LEAF = "RP_CompileStage"
-CREATOR = "R_Program_Create"
+CREATOR = "RP_Submit"
 # Names glslang reserves or predefines; a variant may not set them.
 RESERVED = re.compile(r"^(VULKAN|GL_\w+|__\w+)$")
 

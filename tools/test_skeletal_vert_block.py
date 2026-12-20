@@ -48,7 +48,7 @@ from pathlib import Path
 import re
 import sys
 
-from alias_variants import model_program_builds
+from alias_variants import check_builds, model_program_builds
 
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
@@ -452,33 +452,10 @@ if re.search(r"static const char sskeletal_vert\[\]", gl_shader):
 for gone in ("GL_SpliceDefines", "GLSL_ALIAS_DLIGHT_VS_OUT", "GLSL_ALIAS_DLIGHT_VS_CALC"):
     if re.search(rf"\b{gone}\b", strip(gl_shader)):
         errors.append(f"{gone} is back in gl_shader.c; its last user was the skeletal literal")
-# Each program is a row of gl_shader.c's program table (#340 P1b) and a call
-# that builds it by id; both must be desktop-only.
+# Both the program table row and the job that builds it must be desktop-only.
 BUILDS = model_program_builds("skeletal")
 gsc = strip(gl_shader)
-
-
-def desktop_only(pos):
-    """True when `pos` sits inside an #ifndef USE_GLES region (no #else between)."""
-    stack = []
-    for m in re.finditer(r"^\s*#\s*(ifndef|ifdef|if|else|elif|endif)\b(.*)$", gsc[:pos], re.M):
-        d, rest = m.group(1), m.group(2).strip()
-        if d in ("ifndef", "ifdef", "if"):
-            stack.append([d == "ifndef" and rest == "USE_GLES"])
-        elif d in ("else", "elif") and stack:
-            stack[-1][0] = False
-        elif d == "endif" and stack:
-            stack.pop()
-    return any(s[0] for s in stack)
-
-
-for name, pair in BUILDS.items():
-    for what, b in zip(("row", "build"), pair):
-        found = list(re.finditer(b, gsc))
-        if len(found) != 1:
-            errors.append(f"{name}: expected one {what} {b[:70]}..., found {len(found)}")
-        elif not desktop_only(found[0].start()):
-            errors.append(f"{name}'s {what} is outside #ifndef USE_GLES; shader storage blocks are not ES 3.00")
+check_builds(gsc, BUILDS, errors)
 if len(re.findall(r"\bsskeletal_vert\b", gsc)) != len(BUILDS):
     errors.append(f"sskeletal_vert must be the vertex stage of exactly the {len(BUILDS)} skeletal rows")
 

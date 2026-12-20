@@ -8583,6 +8583,7 @@ void R_RenderView (void)
 {
 	if (r_norefresh.integer)
 		return;
+	GL_WarmupShaders (true);
 	CL_VisEdictsForRender ();
 
 	/* clamp alpha cvars — match gl_rsurf.c floor of 0.1 to prevent invisible water */

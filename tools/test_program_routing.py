@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every GPU program is built by id, through R_Program_Create, from a row of
+"""Every GPU program is built by id, through RP_Submit, from a row of
 gl_shader.c's program table (GitHub #340, phase P1b).
 
 GL builds a program from GLSL at run time.  SDL_GPU cannot compile GLSL: it
@@ -10,7 +10,7 @@ per stage -- and it needs no other way for a program to come into being.
 gl_progid.h's rprog_id_t is that name and gl_shader.c's rprog_defs[] the
 table; this lint holds the shape:
 
-  * No raw program-building GL call outside gl_shader.c: glCreateShader,
+  * No raw program-building GL call outside the shader module: glCreateShader,
     glShaderSource, glCompileShader, glCreateProgram, glAttachShader,
     glDetachShader, glLinkProgram, glBindAttribLocation,
     glBindFragDataLocation(Indexed), glCreateShaderProgramv,
@@ -19,23 +19,25 @@ table; this lint holds the shape:
     through a pointer or a #define, or taken as a value (the same patterns
     as tools/test_texture_create_routing.py).  Inside gl_shader.c, the stage
     calls only in RP_CompileStage and the program calls only in
-    R_Program_Create.  Exempt: the loader table gl_func.h, the null-GL table
+    RP_Submit.  Its private gl_programcache.h may create a program in
+    RP_CacheLoad to restore the same row's binary.  Exempt: the loader table gl_func.h,
     rg_null.c, and web_canvas_gl2.c -- WEBSOFT's raw-GLES presenter, a
     separate renderer that never runs SDL_GPU.
   * The only compile is a row: RP_CompileStage hands glShaderSource exactly
-    its stage's header and body, R_Program_Create gets the stage from
+    its stage's header and body, RP_Submit gets the stage from
     RP_Def (rprog_defs[id]) and only it calls RP_CompileStage.
-  * Every R_Program_Create argument is an id: an RPROG_* enumerator, an
+  * Every immediate or queued argument is an id: an RPROG_* enumerator, an
     element of a `static const rprog_id_t x[] = { RPROG_* ... }` array in
     the same file, or an rprog_id_t parameter of the calling function whose
-    own callers pass one of those.  R_Program_Create named any other way (a
-    function pointer, a macro) fails.
-  * No program-family entry point looked up by name (GetProcAddress with
-    its string) outside the loader gl_vidsdl.c.
+    own callers pass one of those. Batch and warmup ids come from the
+    static const shader_job_t arrays passed to the builders. Naming a
+    builder any other way (a function pointer, a macro) fails.
+  * No program-family lookup by name outside the loader gl_vidsdl.c and
+    RP_CacheInit's three binary-cache entry points.
   * Each graphics row links as its builder did before ids: RPROG_LINK_PLAIN
     for programs requested from gl_postprocess.c, RPROG_LINK_TEXCOORD for
     the instanced alias pair, RPROG_LINK_ATTRIBS (all four ATTR_* bindings,
-    each still in R_Program_Create) for the rest.
+    each still in RP_Submit) for the rest.
   * The index -> id maps whose order is the variant -- gl_ssao.c's eval_id
     (QUALITY = index + 1), gl_postprocess.c's pp_palette_init_id (MODE =
     softemu_metric_t) -- are pinned element by element.
@@ -52,7 +54,7 @@ table; this lint holds the shape:
     tools/gen_program_reflection.py, checked against the SPIR-V in
     shaders-spirv.yml) has exactly one row per offline copy, its stage kind
     matching the copy's, and is included by gl_shader.c only.
-  * No stale id: every enumerator reaches some R_Program_Create call.
+  * No stale id: every enumerator reaches an immediate or batched request.
 
 The table is read desktop-side (USE_GLES undefined), as test_shader_variants
 reads it; the ES tier's rows are a subset, compiled by
@@ -71,6 +73,7 @@ import test_shader_variants as tsv  # noqa: E402
 import test_texture_create_routing as ttr  # noqa: E402
 
 MODULE = "engine/h2shared/gl_shader.c"
+CACHE = "engine/h2shared/gl_programcache.h"
 ENUM_FILE = "engine/h2shared/gl_progid.h"
 REFL_FILE = "engine/h2shared/gl_progid_refl.h"
 EXEMPT = {
@@ -80,15 +83,18 @@ EXEMPT = {
 }
 SUFFIXES = (".c", ".h", ".inc")
 
-# GL program-family entry points -> the gl_shader.c function allowed to call it.
+# GL program-family entry points -> the shader function allowed to call each.
 STAGE_CALLS = ("CreateShader", "ShaderSource", "CompileShader")
 PROGRAM_CALLS = ("CreateProgram", "AttachShader", "BindAttribLocation", "LinkProgram")
 FORBIDDEN = ("DetachShader", "BindFragDataLocation", "BindFragDataLocationIndexed",
-             "CreateShaderProgramv", "ProgramBinary", "ShaderBinary", "SpecializeShader",
+             "CreateShaderProgramv", "ProgramBinary", "GetProgramBinary", "ShaderBinary", "SpecializeShader",
              "ProgramParameteri", "CreateShaderObject", "CreateProgramObject",
              "AttachObject", "ShaderSourceARB", "CreateShaderProgramEXT")
 ALLOWED_IN = {n: "RP_CompileStage" for n in STAGE_CALLS}
-ALLOWED_IN.update({n: "R_Program_Create" for n in PROGRAM_CALLS})
+ALLOWED_IN.update({n: "RP_Submit" for n in PROGRAM_CALLS})
+CACHE_API = {"glProgramBinary": ("binary", "RP_CacheLoad"),
+             "glGetProgramBinary": ("get_binary", "RP_CacheStore"),
+             "glProgramParameteri": ("parameter", "RP_CachePrepare")}
 
 NAMES = "|".join(sorted(STAGE_CALLS + PROGRAM_CALLS + FORBIDDEN, key=len, reverse=True))
 NAME = r"\b(gl(" + NAMES + r")(?:ARB|EXT|OES|KHR|NV|AMD)?(?:_fp)?)\b"
@@ -179,11 +185,15 @@ def call_args(text, pos):
 def scan_raw(rel, text, funcs, errors):
     for m in CALL_RE.finditer(text):
         full, name = m.group(1), m.group(2)
+        if rel == CACHE and full == "glCreateProgram_fp":
+            f = enclosing(funcs, m.start())
+            if f and f[0] == "RP_CacheLoad":
+                continue
         if rel == MODULE and name in ALLOWED_IN:
             f = enclosing(funcs, m.start())
             if f is not None and f[0] == ALLOWED_IN[name]:
                 continue
-            errors.append("%s:%d: %s outside %s -- every program is built by R_Program_Create "
+            errors.append("%s:%d: %s outside %s -- every program is built by RP_Submit "
                           "from its rprog_defs row" % (rel, line_of(text, m.start()), full,
                                                        ALLOWED_IN[name]))
             continue
@@ -224,7 +234,7 @@ def read_enum(text, errors):
 
 
 class Resolver:
-    """Proves each R_Program_Create argument is an id, collecting which."""
+    """Proves each immediate or batch request uses table ids, collecting which."""
 
     def __init__(self, texts, enum, errors):
         self.texts, self.enum, self.errors = texts, set(enum), errors
@@ -240,6 +250,26 @@ class Resolver:
             items = [v.strip() for v in vals.split(",") if v.strip()]
             out[m.group(1)] = items
         return out
+
+    def resolve_jobs(self, name, f, where):
+        """Only count rows of an array actually used by the calling function."""
+        text = self.texts[MODULE]
+        decl = r"\bstatic\s+const\s+shader_job_t\s+%s\s*\[\s*\]\s*=\s*\{" % re.escape(name)
+        # Menu and OIT have distinct local arrays with the same name.
+        arrays = {enclosing(self.funcs[MODULE], m.start()): m.end() - 1
+                  for m in re.finditer(decl, text)}
+        start = arrays.get(f, arrays.get(None))
+        if start is None:
+            self.errors.append("%s: %s is not a static const shader_job_t array" % (where, name))
+            return
+        body = text[start + 1:matching_brace(text, start)]
+        body = re.sub(r"^[ \t]*#\s*(?:ifndef|ifdef|if|else|elif|endif)\b.*", "", body, flags=re.M)
+        for row in split_top(body):
+            m = re.fullmatch(r"\{\s*(?:&\s*\w+|NULL)\s*,\s*(\w+)\s*\}", row)
+            if not m or m[1] not in self.enum:
+                self.errors.append("%s: %s job must be { target, RPROG_* }, got %s" % (where, name, row))
+            else:
+                self.reached.setdefault(m[1], set()).add(MODULE)
 
     def resolve(self, rel, expr, pos, where, depth=0):
         expr = expr.strip()
@@ -288,36 +318,67 @@ class Resolver:
                     self.errors.append("%s: %s's id parameter %s has no caller in %s to take it "
                                        "from (an extern helper is not followed)" % (where, f[0], expr, rel))
                 return
-        self.errors.append("%s: R_Program_Create (%s) -- not an RPROG_* id, a const rprog_id_t "
+        self.errors.append("%s: program request (%s) -- not an RPROG_* id, a const rprog_id_t "
                            "array of them, or an rprog_id_t parameter whose callers pass one; a "
                            "program built from a run-time value is not a table row"
                            % (where, expr))
 
     def run(self):
         for rel, text in sorted(self.texts.items()):
-            for m in re.finditer(r"\bR_Program_Create\b", text):
+            for m in re.finditer(r"\b(R_Program_Create|GL_BuildBatch|RP_Queue|RP_Submit|RP_Finish|RP_CacheLoad)\b", text):
+                name = m[1]
                 where = "%s:%d" % (rel, line_of(text, m.start()))
                 rest = text[m.end():]
                 if not re.match(r"\s*\(", rest):
-                    self.errors.append("%s: R_Program_Create named other than as a call (a pointer, a "
+                    self.errors.append("%s: %s named other than as a call (a pointer, a "
                                        "macro?); a program built through it would escape this lint"
-                                       % where)
+                                       % (where, name))
                     continue
                 f = enclosing(self.funcs[rel], m.start())
                 args, close = call_args(text, m.start())
                 if f is None:
                     after = text[close + 1:].lstrip()
-                    if rel == ENUM_FILE and after.startswith(";"):
+                    if name == "R_Program_Create" and rel == ENUM_FILE and after.startswith(";"):
                         continue    # the prototype
-                    if rel == MODULE and after.startswith("{"):
+                    owner = CACHE if name == "RP_CacheLoad" else MODULE
+                    if rel == owner and after.startswith("{"):
                         continue    # the definition
-                    self.errors.append("%s: R_Program_Create outside a function" % where)
+                    self.errors.append("%s: %s outside a function" % (where, name))
                     continue
-                if len(args) != 1:
-                    self.errors.append("%s: R_Program_Create takes one id" % where)
+                if name != "R_Program_Create" and rel != MODULE:
+                    self.errors.append("%s: private builder %s outside %s" % (where, name, MODULE))
+                    continue
+                if name == "RP_CacheLoad":
+                    if f[0] != "RP_Submit" or args != ["def"]:
+                        self.errors.append("%s: only RP_Submit may restore its row from cache" % where)
+                    continue
+                if name in ("RP_Submit", "RP_Finish"):
+                    # The public wrapper and queue forward their id unchanged;
+                    # the batch submits and finishes the same indexed job.
+                    expected = {"R_Program_Create": "id", "RP_Queue": "id",
+                                "GL_BuildBatch": "jobs[i].id"}.get(f[0])
+                    if not args or re.sub(r"\s+", "", args[0]) != expected:
+                        self.errors.append("%s: %s must forward the builder's id" % (where, name))
                     continue
                 self.sites += 1
-                self.resolve(rel, args[0], m.start(), where)
+                if name == "GL_BuildBatch":
+                    if len(args) != 2 or not re.fullmatch(r"\w+", args[0]) or \
+                            re.sub(r"\s+", "", args[1]) != "sizeof(%s)/sizeof(%s[0])" % (args[0], args[0]):
+                        self.errors.append("%s: GL_BuildBatch must take a whole job array" % where)
+                    else:
+                        self.resolve_jobs(args[0], f, where)
+                elif len(args) != 1:
+                    self.errors.append("%s: %s takes one id" % (where, name))
+                elif rel == MODULE and f[0] == "GL_WarmupShaders" and name == "RP_Queue" and \
+                        re.fullmatch(r"gameplay_jobs\s*\[\s*\w+\s*\]\s*\.\s*id", args[0]):
+                    self.resolve_jobs("gameplay_jobs", f, where)
+                elif rel == MODULE and f[0] == "GL_WarmupShaders" and name == "R_Program_Create" and \
+                        re.fullmatch(r"job\s*->\s*id", args[0]) and re.search(
+                            r"const\s+shader_job_t\s*\*\s*job\s*=\s*&gameplay_jobs\s*\[\s*\w+\s*\]",
+                            text[f[2]:m.start()]):
+                    self.resolve_jobs("gameplay_jobs", f, where)
+                else:
+                    self.resolve(rel, args[0], m.start(), where)
 
 
 def check_module_shape(text, funcs, errors):
@@ -332,11 +393,15 @@ def check_module_shape(text, funcs, errors):
             errors.append("%s: RP_CompileStage must %s" % (MODULE, why))
     if len(re.findall(r"\bglShaderSource_fp\b", leaf)) != 1:
         errors.append("%s: RP_CompileStage must call glShaderSource_fp exactly once" % MODULE)
-    create = byname.get("R_Program_Create", "")
-    if not re.search(r"=\s*RP_Def\s*\(\s*id\s*\)", create):
-        errors.append("%s: R_Program_Create must take its row from RP_Def (id)" % MODULE)
-    if not re.search(r"RP_CompileStage\s*\(\s*def\s*,[^;]*&def->stage\[i\]\s*\)", create):
-        errors.append("%s: R_Program_Create must compile &def->stage[i] of that row" % MODULE)
+    for name in ("RP_Submit", "RP_Finish"):
+        if not re.search(r"=\s*RP_Def\s*\(\s*id\s*\)", byname.get(name, "")):
+            errors.append("%s: %s must take its row from RP_Def (id)" % (MODULE, name))
+    submit = byname.get("RP_Submit", "")
+    if not re.search(r"RP_CompileStage\s*\([^;]*,\s*&def->stage\[i\]\s*\)", submit):
+        errors.append("%s: RP_Submit must compile &def->stage[i] of that row" % MODULE)
+    for name in ("R_Program_Create", "GL_BuildBatch", "RP_Queue"):
+        if not re.search(r"\bRP_Submit\s*\(", byname.get(name, "")):
+            errors.append("%s: %s must submit its requests through RP_Submit" % (MODULE, name))
     rpdef = byname.get("RP_Def", "")
     if not re.search(r"&rprog_defs\[id\]", rpdef):
         errors.append("%s: RP_Def must return &rprog_defs[id]" % MODULE)
@@ -346,9 +411,9 @@ def check_module_shape(text, funcs, errors):
             f = enclosing(funcs, u)
             if f is None:
                 continue    # its definition
-            if f[0] != "R_Program_Create" and not (name == "RP_Def" and f[0] in
-                                                    ("R_Program_Name", "R_Program_Blob")):
-                errors.append("%s:%d: %s called from %s; only R_Program_Create compiles a row"
+            if f[0] != "RP_Submit" and not (name == "RP_Def" and f[0] in
+                                            ("RP_Finish", "R_Program_Name", "R_Program_Blob")):
+                errors.append("%s:%d: %s called from %s; only RP_Submit compiles a row"
                               % (MODULE, line_of(text, u), name, f[0]))
 
 
@@ -391,10 +456,10 @@ def check_link_modes(rows, reached, texts, errors):
             errors.append("%s: %s links with %s; a program built from %s linked with %s before ids"
                           % (row.where, row.id, row.link, ", ".join(sorted(files)), want))
     module = texts.get(MODULE, "")
-    create = next((module[f[2]:f[3]] for f in functions(module) if f[0] == "R_Program_Create"), "")
+    submit = next((module[f[2]:f[3]] for f in functions(module) if f[0] == "RP_Submit"), "")
     for slot, name in ATTRIB_BINDS:
-        if not re.search(r"glBindAttribLocation_fp\s*\(\s*prog\s*,\s*%s\s*," % slot, create):
-            errors.append("%s: R_Program_Create no longer binds %s (%s) for RPROG_LINK_ATTRIBS"
+        if not re.search(r"glBindAttribLocation_fp\s*\(\s*prog\s*,\s*%s\s*," % slot, submit):
+            errors.append("%s: RP_Submit no longer binds %s (%s) for RPROG_LINK_ATTRIBS"
                           % (MODULE, slot, name))
     for (rel, name), want in PINNED_MAPS.items():
         m = re.search(r"\bconst\s+rprog_id_t\s+%s\s*\[[^\]]*\]\s*=\s*\{([^}]*)\}" % name,
@@ -406,7 +471,7 @@ def check_link_modes(rows, reached, texts, errors):
 
 
 # A GL entry point looked up by name hands the call to a pointer the scan
-# above cannot see.  Only the loader may do that for the program family.
+# above cannot see. Only the loader and the private binary cache may do that.
 LOOKUP_RE = re.compile(r'GetProcAddress\w*\s*\(\s*"(gl(?:%s)\w*)"' % NAMES)
 LOADERS = {"engine/h2shared/gl_vidsdl.c"}
 
@@ -417,7 +482,16 @@ def check_lookups(root, errors):
         if rel in LOADERS or rel in EXEMPT:
             continue
         text = path.read_text(errors="replace")
+        if rel == CACHE:
+            funcs = functions(ttr.blank(text))
         for m in LOOKUP_RE.finditer(text):
+            if rel == CACHE and m[1] in CACHE_API:
+                f = enclosing(funcs, m.start())
+                field, _owner = CACHE_API[m[1]]
+                if f and f[0] == "RP_CacheInit" and re.search(
+                        r"\brp_cache\s*\.\s*%s\s*=\s*(?:\(\w+\)\s*)?SDL_GL_$" % field,
+                        text[f[2]:m.start()]):
+                    continue
             errors.append("%s:%d: looks %s up by name -- program creation outside R_Program_Create"
                           % (rel, line_of(text, m.start()), m.group(1)))
 
@@ -523,12 +597,23 @@ def main(argv=None):
     for rel, text in texts.items():
         if rel in EXEMPT:
             continue
-        scan_raw(rel, text, funcs_module if rel == MODULE else [], errors)
+        funcs = funcs_module if rel == MODULE else functions(text) if rel == CACHE else []
+        scan_raw(rel, text, funcs, errors)
+        if rel in (MODULE, CACHE):
+            for field, owner in CACHE_API.values():
+                for m in re.finditer(r"\brp_cache\s*\.\s*%s\s*\(" % field, text):
+                    f = enclosing(funcs, m.start())
+                    if not f or f[0] != owner:
+                        errors.append("%s:%d: rp_cache.%s called outside %s"
+                                      % (rel, line_of(text, m.start()), field, owner))
     check_module_shape(texts[MODULE], funcs_module, errors)
     # An #include names its file in a string, which blank() removed: read raw.
     for path in sorted(p for p in (root / "engine").rglob("*") if p.suffix in SUFFIXES):
         rel = path.relative_to(root).as_posix()
-        inc = re.search(r'^\s*#\s*include\s*"gl_progid_refl\.h"', path.read_text(errors="replace"), re.M)
+        source = path.read_text(errors="replace")
+        if rel != MODULE and re.search(r'^\s*#\s*include\s*"gl_programcache\.h"', source, re.M):
+            errors.append("%s includes gl_programcache.h; only %s may restore programs" % (rel, MODULE))
+        inc = re.search(r'^\s*#\s*include\s*"gl_progid_refl\.h"', source, re.M)
         if rel != MODULE and inc:
             errors.append("%s includes gl_progid_refl.h; only %s does (it defines a static table)"
                           % (rel, MODULE))
@@ -555,7 +640,7 @@ def main(argv=None):
     check_lookups(root, errors)
     for e in enum:
         if e not in res.reached:
-            errors.append("%s: %s reaches no R_Program_Create call; a stale id keeps its blobs, "
+            errors.append("%s: %s reaches no immediate or batch request; a stale id keeps its blobs, "
                           "variants and reflection rows alive -- delete it, its row and its "
                           "variants" % (ENUM_FILE, e))
 
@@ -566,8 +651,8 @@ def main(argv=None):
         return 1
     nstages = sum(len(r.stages) for r in rows)
     print("PASS program routing: %d ids, one row each (%d stage builds, %d distinct blobs), %d "
-          "reflection rows, %d R_Program_Create call sites, no program built outside "
-          "gl_shader.c (#340 P1b)" % (len(enum), nstages, len(blobs_used), nrefl, res.sites))
+          "reflection rows, %d immediate or batch request sites, no program built outside "
+          "the shader module (#340 P1b)" % (len(enum), nstages, len(blobs_used), nrefl, res.sites))
     return 0
 
 

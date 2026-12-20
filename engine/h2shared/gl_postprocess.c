@@ -127,6 +127,7 @@ static GLuint	bloom_tex[BLOOM_LEVELS];
 static int	bloom_w[BLOOM_LEVELS], bloom_h[BLOOM_LEVELS];
 
 /* Bloom shader programs */
+static qboolean bloom_attempted, dof_attempted, exposure_attempted;
 static GLuint	bloom_bright_prog;	/* threshold extraction */
 static GLuint	bloom_down_prog;	/* downsample 4-tap box */
 static GLuint	bloom_up_prog;		/* upsample 3x3 tent + additive blend */
@@ -297,6 +298,7 @@ static qboolean	pp_lut_built;
 /* Which metric pp_palette_lut currently holds.  COUNT is the "nothing valid
  * yet" sentinel, so the first PP_UpdatePaletteLUT always builds. */
 static softemu_metric_t	pp_lut_metric = SOFTEMU_METRIC_COUNT;
+static void PP_BuildPaletteLUT (void);
 
 static qboolean	pp_initialized;
 static qboolean	pp_active;		/* true when scene is being rendered to FBO this frame */
@@ -540,7 +542,8 @@ static GLint	oit_resolve_msaa_loc_accum;
 static GLint	oit_resolve_msaa_loc_reveal;
 static int	oit_samples;		/* >1 when accum/revealage are multisampled */
 static int	oit_width, oit_height;
-static qboolean	oit_available;		/* true if FBO + shader created OK */
+static qboolean	oit_available;		/* scene attachments are ready */
+static qboolean	oit_resolve_attempted;
 static qboolean	oit_in_pass;		/* true between Begin/EndTranslucency */
 /* Moment-based OIT (r_oit 2, GitHub #87).  The moment pass accumulates b0 and
  * four power moments of depth into these; the composite pass then re-draws
@@ -709,15 +712,6 @@ static void PP_FormatChanged (cvar_t *var)
 	pp_rebuild_pending = true;
 }
 
-/* r_dof rebuilds like r_bloom, and says so where it cannot run (GLES/WebGL2,
- * -gpu), rather than be set and silently do nothing.  Only once the chain is
- * up: before that dof_prog is not built yet anywhere. */
-static void PP_DofChanged (cvar_t *var)
-{
-	PP_FormatChanged (var);
-	if (var->integer && pp_initialized && !dof_prog)
-		Con_Printf ("r_dof: depth of field is unavailable on this renderer (desktop OpenGL only)\n");
-}
 
 static void PP_DeleteFBO (void)
 {
@@ -1245,6 +1239,7 @@ static void PP_PushParams (void)
  * like bloom: a failure costs the effect, not the chain. */
 static void PP_InitDofShader (void)
 {
+	dof_attempted = true;
 	dof_prog = 0;
 #ifndef USE_GLES
 #ifdef USE_SDL_GPU
@@ -1272,6 +1267,17 @@ static void PP_InitDofShader (void)
 #endif	/* !USE_GLES */
 }
 
+/* r_dof rebuilds like r_bloom, and says so where it cannot run (GLES/WebGL2,
+ * -gpu), rather than be set and silently do nothing.  Only once the chain is
+ * up: before that dof_prog is not built yet anywhere. */
+static void PP_DofChanged (cvar_t *var)
+{
+	PP_FormatChanged (var);
+	if (var->integer && pp_initialized && !dof_attempted)
+		PP_InitDofShader ();
+	if (var->integer && pp_initialized && !dof_prog)
+		Con_Printf ("r_dof: depth of field is unavailable on this renderer (desktop OpenGL only)\n");
+}
 static void PP_PushDofParams (void)
 {
 #ifdef USE_SDL_GPU
@@ -1539,6 +1545,7 @@ static qboolean PP_InitShader (void)
 	{
 		RG_UniformBlockRegister ("PpVert", pp_vert_mvp, sizeof(pp_vert_mvp));
 		RG_UniformBlockRegister ("PpParams", &pp_params, sizeof(pp_params));
+		RG_UniformBlockRegister ("BloomParams", &bloom_params, sizeof(bloom_params));
 	}
 	else
 #endif
@@ -1563,24 +1570,26 @@ static qboolean PP_InitShader (void)
 	R_ProgramSamplerUnit(pp_program, pp_loc_exposure, "u_exposure", PP_EXPOSURE_UNIT);
 	R_UseProgram (0);
 
-	PP_InitDofShader ();
-	PP_InitAutoExposureShader ();
+	return true;
+}
 
-	/* Bloom shaders; bloom is optional, so a failure still returns true */
+static void PP_InitBloomShaders (void)
+{
+	bloom_attempted = true;
 	bloom_bright_prog = R_Program_Create(RPROG_BLOOM_BRIGHT);
-	if (!bloom_bright_prog) return true;
+	if (!bloom_bright_prog) return;
 
 	bloom_bright_loc_scene = R_ProgramSamplerLoc(bloom_bright_prog, "u_scene");
 	PP_BindUniformBlock(bloom_bright_prog, "BloomParams", BLOOM_PARAMS_UBO_BINDING, sizeof(bloom_params_t));
 
 	bloom_down_prog = R_Program_Create(RPROG_BLOOM_DOWN);
-	if (!bloom_down_prog) return true;
+	if (!bloom_down_prog) return;
 
 	bloom_down_loc_scene = R_ProgramSamplerLoc(bloom_down_prog, "u_scene");
 	PP_BindUniformBlock(bloom_down_prog, "BloomParams", BLOOM_PARAMS_UBO_BINDING, sizeof(bloom_params_t));
 
 	bloom_up_prog = R_Program_Create(RPROG_BLOOM_UP);
-	if (!bloom_up_prog) return true;
+	if (!bloom_up_prog) return;
 
 	bloom_up_loc_scene = R_ProgramSamplerLoc(bloom_up_prog, "u_scene");
 	PP_BindUniformBlock(bloom_up_prog, "BloomParams", BLOOM_PARAMS_UBO_BINDING, sizeof(bloom_params_t));
@@ -1591,9 +1600,7 @@ static qboolean PP_InitShader (void)
 	/* BloomParams storage; same lifetime as the programs and VAO above.
 	 * Under -gpu the block is bloom_params itself (#340 P4e). */
 #ifdef USE_SDL_GPU
-	if (R_GPU ())
-		RG_UniformBlockRegister ("BloomParams", &bloom_params, sizeof(bloom_params));
-	else
+	if (!R_GPU ())
 #endif
 	{
 		glGenBuffers_fp(1, &bloom_ubo);
@@ -1601,8 +1608,6 @@ static qboolean PP_InitShader (void)
 		glBufferData_fp(GL_UNIFORM_BUFFER, sizeof(bloom_params_t), NULL, GL_DYNAMIC_DRAW);
 		GL_BindBuffer(GL_UNIFORM_BUFFER, 0);
 	}
-
-	return true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2320,6 +2325,8 @@ static void PP_LutCheck_f (void)
 	unsigned long	live_crc, cpu_crc;
 	int		i, diff = 0;
 
+	if (pp_initialized && pp_lut_metric == SOFTEMU_METRIC_COUNT)
+		PP_BuildPaletteLUT ();
 	if (!pp_lut_built || !pp_palette_lut || pp_lut_metric >= SOFTEMU_METRIC_COUNT)
 	{
 		Con_Printf ("r_softemu_lutcheck: no palette LUT has been built\n");
@@ -2821,6 +2828,14 @@ void OIT_BeginTranslucency (void)
 	if (!OIT_Active ())
 		return;
 
+	if (!oit_resolve_attempted)
+	{
+		oit_resolve_attempted = true;
+		if (glDrawBuffers_fp && glClearBufferfv_fp)
+			OIT_InitShader ();
+	}
+	if (!(OIT_MsTextures () ? oit_resolve_prog_msaa : oit_resolve_prog))
+		return;
 #ifndef USE_GLES
 	GL_EnsureOITShaders ();
 #endif
@@ -3400,15 +3415,12 @@ void GL_PostProcess_Init (void)
 		return;
 	}
 
-	/* build the palette LUT for software rendering emulation */
-	PP_BuildPaletteLUT();
-
 	pp_initialized = true;
 	Con_SafePrintf("PostProcess: gamma/contrast shader ready\n");
-
-	/* Init OIT resolve shader (FBO created lazily when scene FBO is ready) */
-	if (HW_OIT_HAS_BLEND_FUNCI && glDrawBuffers_fp && glClearBufferfv_fp)
-		OIT_InitShader();
+	oit_resolve_attempted = false;
+	bloom_attempted = dof_attempted = exposure_attempted = false;
+	/* A restart keeps the cvar but loses the context and its program. */
+	PP_DofChanged (&r_dof);
 }
 
 void GL_PostProcess_Shutdown (void)
@@ -3419,6 +3431,10 @@ void GL_PostProcess_Shutdown (void)
 	if (oit_resolve_prog_msaa) { glDeleteProgram_fp(oit_resolve_prog_msaa); oit_resolve_prog_msaa = 0; }
 	if (oit_ubo) { GL_ForgetBuffer(oit_ubo); glDeleteBuffers_fp(1, &oit_ubo); oit_ubo = 0; }
 	if (bloom_ubo) { GL_ForgetBuffer(bloom_ubo); glDeleteBuffers_fp(1, &bloom_ubo); bloom_ubo = 0; }
+	if (bloom_bright_prog) { glDeleteProgram_fp(bloom_bright_prog); bloom_bright_prog = 0; }
+	if (bloom_down_prog) { glDeleteProgram_fp(bloom_down_prog); bloom_down_prog = 0; }
+	if (bloom_up_prog) { glDeleteProgram_fp(bloom_up_prog); bloom_up_prog = 0; }
+	if (bloom_dummy_vao) { R_DeleteVertexArrays(1, &bloom_dummy_vao); bloom_dummy_vao = 0; }
 	if (dof_ubo) { GL_ForgetBuffer(dof_ubo); glDeleteBuffers_fp(1, &dof_ubo); dof_ubo = 0; }
 	if (dof_prog) { glDeleteProgram_fp(dof_prog); dof_prog = 0; }
 	if (dof_vao) { R_DeleteVertexArrays(1, &dof_vao); dof_vao = 0; }
@@ -3534,6 +3550,18 @@ void GL_PostProcess_BeginFrame (void)
 	pp_active = false;
 	pp_native_active = false;
 	pp_js_display = r_js_display.integer != 0;
+	if (!pp_initialized)
+		return;
+	/* Config can enable a pass before its change callback is installed.
+	 * Build only the passes this frame can use, once per context. */
+	if (!exposure_attempted && r_hdr_irisadaptation.integer && PP_HDRActive ())
+	{
+		exposure_attempted = true;
+		PP_InitAutoExposureShader ();
+	}
+	if (!bloom_attempted && (PP_BloomOn () ||
+	    (pp_js_display && gl_bloom.integer && gl_bloom_alpha.value > 0)))
+		PP_InitBloomShaders ();
 
 	if (!PP_NeedsPostProcess())
 		return;
@@ -4094,7 +4122,7 @@ void GL_PostProcess_EndFrame (void)
 	glheight = pp_saved_glheight;
 
 	/* Bloom post-process pass */
-	/* All three programs: PP_InitShader stops at the first that fails, before
+	/* All three programs: PP_InitBloomShaders stops at the first that fails, before
 	 * the VAO and BloomParams exist. */
 	if (PP_BloomOn () && bloom_fbo[0] && bloom_bright_prog && bloom_down_prog && bloom_up_prog)
 	{
@@ -4166,7 +4194,12 @@ apply_shader:
 	/* Before anything is bound: this may dispatch a compute pass and will
 	 * clobber unit 0.  No-op unless the metric actually changed. */
 	if ((int)r_softemu.value > 0)
-		PP_UpdatePaletteLUT();
+	{
+		if (pp_lut_metric == SOFTEMU_METRIC_COUNT)
+			PP_BuildPaletteLUT ();
+		else
+			PP_UpdatePaletteLUT ();
+	}
 
 	/* disable depth test, blending, etc. for the blit */
 	R_SetDepthTest (false);

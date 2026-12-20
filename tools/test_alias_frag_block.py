@@ -37,7 +37,7 @@ from pathlib import Path
 import re
 import sys
 
-from alias_variants import model_program_builds
+from alias_variants import check_builds, model_program_builds
 
 
 def gles_desk_blocks(code, upto_else=True):
@@ -396,9 +396,10 @@ def row(rid, vhdr, vsym, vblob, fhdr, fblob, link="RPROG_LINK_ATTRIBS"):
 
 
 H, NP = "GLSL_ALIAS_FRAG_HEADER", "GLSL_ALIAS_FRAG_HEADER GLSL_NOPERSP"
-builds = {
-    **model_program_builds("alias"),
-    **model_program_builds("skeletal"),
+models = {**model_program_builds("alias"), **model_program_builds("skeletal")}
+shader_code = strip(gl_shader)
+check_builds(shader_code, models, errors)
+instanced = {
     "alias_instanced": (row("RPROG_ALIAS_INSTANCED", "GLSL_ALIAS_INST_VERT_HEADER", "salias_inst_vert",
                             "salias_inst.vert", H, "salias.frag", "RPROG_LINK_TEXCOORD"),
                         r"GL_InitAliasInstProgram\(&gl_shader_alias_inst, RPROG_ALIAS_INSTANCED\)"),
@@ -407,14 +408,15 @@ builds = {
                                "RPROG_LINK_TEXCOORD"),
                            r"GL_InitAliasInstProgram\(&gl_shader_alias_inst_np, RPROG_ALIAS_INSTANCED_NP\);"),
 }
-for name, (r, call) in builds.items():
+for name, (r, call) in instanced.items():
     if len(re.findall(r, gl_shader)) != 1:
         errors.append(f"program row of {name} not found once: {r[:90]}...")
     if not re.search(call, gl_shader):
         errors.append(f"build of {name} not found: {call[:70]}...")
-if len(re.findall(r"\bsalias_frag\b", strip(gl_shader))) != len(builds):
-    errors.append(f"salias_frag is named {len(re.findall(r'salias_frag', strip(gl_shader)))} times in "
-                  f"gl_shader.c code, expected the {len(builds)} rows")
+expected_rows = len(models) + len(instanced)
+if len(re.findall(r"\bsalias_frag\b", shader_code)) != expected_rows:
+    errors.append(f"salias_frag is named {len(re.findall(r'salias_frag', shader_code))} times in "
+                  f"gl_shader.c code, expected the {expected_rows} rows")
 if not re.search(r'#define GLSL_NOPERSP\t"#define NOPERSP 1\\n"\n', gl_shader):
     errors.append('GLSL_NOPERSP must be "#define NOPERSP 1\\n"')
 inst = body_of(gl_shader, r"static qboolean GL_InitAliasInstProgram \([^)]*\)\s*\{") or ""

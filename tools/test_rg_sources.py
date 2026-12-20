@@ -3000,7 +3000,7 @@ PP_RAW_FUNCS = {}
 # (function, GL entry point) -> (calls, why) that stay raw in the rest.
 PP_RAW_OK = {
     ("GL_PostProcess_Shutdown", "glDeleteProgram"):
-        (5, "programs at shutdown, restart-only under -gpu (P4 decision 9); r_dof's is desktop GL only (#181); "
+        (8, "programs at shutdown including the three lazy bloom stages; r_dof's is desktop GL only (#181); "
             "auto exposure's (#1304 P1) is every tier's, like bloom's"),
     ("GL_PostProcess_Shutdown", "glDeleteBuffers"):
         (6, "each under `if (*_ubo)`: -gpu creates none of the six (dof_ubo: desktop GL only, #181; "
