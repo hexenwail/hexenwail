@@ -469,10 +469,22 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 				l->spotcos = (float)cos (fov * (M_PI / 360.0));
 				l->flags |= RTL_SPOT;
 			}
-			break;
+			else
+				l->flags &= ~RTL_SPOT;
+		}
+		else if (!strncmp (token, "fademin=", 8) || !strncmp (token, "fademax=", 8))
+		{
+			float	dist = strtof (token + 8, &end);
+
+			if (end == token + 8 || *end || !isfinite (dist) || dist < 0)
+				return 0;
+			if (!strncmp (token, "fademin=", 8))
+				l->fademin = dist;
+			else
+				l->fademax = dist;
 		}
 	}
-	return 1;
+	return !l->fademax || l->fademin <= l->fademax;
 }
 
 int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *world)

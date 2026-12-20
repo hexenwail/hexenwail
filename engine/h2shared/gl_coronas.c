@@ -98,7 +98,8 @@ static qboolean Corona_Traced (const vec3_t org, float dist, float bias)
 
 /* One light's flare onto the batch, or the reason it is left out.  `color`
  * is the light's colour with its corona, style and the cvars folded in. */
-static qboolean Corona_Add (const vec3_t org, const float color[3], float radius, qboolean trace)
+static qboolean Corona_Add (const vec3_t org, const float color[3], float radius,
+			    qboolean trace, const rtlight_t *maplight)
 {
 	static const float	corner[4][2] = { {-1, -1}, {-1, 1}, {1, 1}, {1, -1} };
 	vec3_t	d;
@@ -122,6 +123,12 @@ static qboolean Corona_Add (const vec3_t org, const float color[3], float radius
 	{
 		cor_stat.too_close++;
 		return false;
+	}
+	if (maplight)
+	{
+		f *= RTL_DistanceFade (maplight, dist);
+		if (f <= 0.0f)
+			return false;
 	}
 	if (trace && Corona_Traced (org, dist, CORONA_BIAS))
 	{
@@ -184,7 +191,7 @@ static void Corona_MapLights (float scale, qboolean trace)
 		c[0] = l->color[0] * s;
 		c[1] = l->color[1] * s;
 		c[2] = l->color[2] * s;
-		if (Corona_Add (l->origin, c, l->radius * l->coronasize, trace))
+		if (Corona_Add (l->origin, c, l->radius * l->coronasize, trace, l))
 			cor_mapflares[cor_stat.maplights++] = l;
 	}
 }
@@ -226,7 +233,7 @@ static void Corona_DynamicLights (float scale, qboolean trace)
 		if (!dl->color[0] && !dl->color[1] && !dl->color[2])
 			continue;
 		VectorScale (dl->color, s, c);
-		if (Corona_Add (dl->origin, c, dl->radius * CORONA_DLIGHT_SIZE, trace))
+		if (Corona_Add (dl->origin, c, dl->radius * CORONA_DLIGHT_SIZE, trace, NULL))
 			cor_stat.dlights++;
 	}
 }
