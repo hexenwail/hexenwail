@@ -3558,6 +3558,22 @@ static int M_Display_SoftPreset (void)
 	return -1;
 }
 #else
+/* Keep the classic looks intact; reserve the extra refraction pass and
+ * relief mapping for Ultra. HDR and realtime world lighting stay opt-in. */
+static const struct
+{
+	int planar, refract, parallax;
+} display_preset_effects[] = {
+	{0, 0, 0},	/* User (not applied) */
+	{0, 0, 0},	/* Crunchy */
+	{0, 0, 0},	/* Retro */
+	{0, 0, 0},	/* Authentic */
+	{0, 0, 0},	/* Faithful */
+	{1, 0, 0},	/* Clean */
+	{2, 0, 1},	/* Modern */
+	{3, 1, 2},	/* Ultra */
+};
+
 /* Detect the active display preset by matching key cvars.
  * Returns 0=User, 1=Crunchy, 2=Retro, 3=Authentic, 4=Faithful, 5=Clean,
  * 6=Modern, 7=Ultra. */
@@ -3568,22 +3584,26 @@ static int M_Display_DetectPreset (void)
 	int glow = (int)Cvar_VariableValue("gl_glows");
 	float mb = Cvar_VariableValue("r_motionblur");
 	int lmb = r_lightmap_bicubic.integer;
+	int preset = 0;
 
 	if (sc <= 0.25f && se == 1 && !lmb)
-		return 1;	/* Crunchy */
-	if (sc <= 0.5f && se == 2 && !lmb)
-		return 2;	/* Retro */
-	if (sc <= 0.5f && se == 3 && !lmb)
-		return 3;	/* Authentic */
-	if (sc >= 1.0f && se == 0 && gl_filter_idx <= 1 && glow && !lmb)
-		return 4;	/* Faithful */
-	if (sc >= 1.0f && se == 0 && gl_filter_idx == 2 && glow && !lmb)
-		return 5;	/* Clean */
-	if (sc >= 1.0f && se == 0 && gl_filter_idx >= 3 && mb <= 0 && lmb)
-		return 6;	/* Modern */
-	if (sc >= 1.0f && se == 0 && gl_filter_idx >= 3 && mb > 0 && lmb)
-		return 7;	/* Ultra */
-	return 0;	/* User — custom settings, no preset matches */
+		preset = 1;	/* Crunchy */
+	else if (sc <= 0.5f && se == 2 && !lmb)
+		preset = 2;	/* Retro */
+	else if (sc <= 0.5f && se == 3 && !lmb)
+		preset = 3;	/* Authentic */
+	else if (sc >= 1.0f && se == 0 && gl_filter_idx <= 1 && glow && !lmb)
+		preset = 4;	/* Faithful */
+	else if (sc >= 1.0f && se == 0 && gl_filter_idx == 2 && glow && !lmb)
+		preset = 5;	/* Clean */
+	else if (sc >= 1.0f && se == 0 && gl_filter_idx >= 3 && lmb)
+		preset = mb > 0 ? 7 : 6;
+
+	if (r_water_planar.integer != display_preset_effects[preset].planar ||
+	    r_water_refract.integer != display_preset_effects[preset].refract ||
+	    r_offsetmapping.integer != display_preset_effects[preset].parallax)
+		return 0;	/* User */
+	return preset;
 }
 #endif
 
@@ -3786,6 +3806,9 @@ static void M_Display_AdjustSliders (int dir)
 			PRESET_COMMON
 		}
 #undef PRESET_COMMON
+		Cvar_SetValue ("r_water_planar", display_preset_effects[preset].planar);
+		Cvar_SetValue ("r_water_refract", display_preset_effects[preset].refract);
+		Cvar_SetValue ("r_offsetmapping", display_preset_effects[preset].parallax);
 		Con_Printf ("Preset applied. Reload map for full effect.\n");
 #endif
 		break;
@@ -3905,6 +3928,7 @@ static const char *M_Display_Note (int row)
 	switch (row)
 	{
 #ifdef GLQUAKE
+	case DISP_PRESET:	return "Resolution, textures, lighting and water";
 	case DISP_PIXELASPECT:	return "5:6 is 320x200 pixels on a 4:3 screen";	/* scr_pixelaspect */
 #elif defined(WEBSOFT)
 	case DISP_PRESET:	return "Resolution, filter, particles, lights";
