@@ -307,7 +307,9 @@ int R_RTLights_Sun (float tosun[3], float color[3], float *anglescale)
 	if (r_rtsun.string[0])
 	{
 		n = sscanf (r_rtsun.string, "%f %f %f %f %f %f", &m[0], &m[1], &light, &c[0], &c[1], &c[2]);
-		if (n < 3)
+		/* IS_NAN also catches infinity under -ffast-math. Keep invalid
+		 * angles out of the shadow cascade transforms. */
+		if (n < 3 || IS_NAN (m[0]) || IS_NAN (m[1]) || IS_NAN (light))
 			return 0;
 		if (n < 6)
 			c[0] = c[1] = c[2] = 1.0f;
@@ -343,6 +345,8 @@ int R_RTLights_Sun (float tosun[3], float color[3], float *anglescale)
 	{
 		tosun[i] = -dir[i];
 		color[i] = s * c[i];
+		if (IS_NAN (color[i]))
+			return 0;
 	}
 	return 1;
 }

@@ -94,7 +94,8 @@ def build_run(cc, td, name, prog, stdin="", lang="c"):
     src, exe = Path(td) / (name + (".cpp" if lang == "c++" else ".c")), Path(td) / name
     src.write_text(prog)
     std = "-std=c++11" if lang == "c++" else "-std=gnu99"
-    r = subprocess.run([cc, std, "-O1", "-w", "-o", str(exe), str(src), "-lm"], capture_output=True, text=True)
+    opt = ["-O2", "-ffast-math"] if name == "sun" else ["-O1"]
+    r = subprocess.run([cc, std, *opt, "-w", "-o", str(exe), str(src), "-lm"], capture_output=True, text=True)
     if r.returncode:
         raise Fail("does not build (%s):\n%s" % (name, r.stderr[-1500:]))
     r = subprocess.run([str(exe)], input=stdin, capture_output=True, text=True, timeout=60)
@@ -397,7 +398,9 @@ def check_sun(cc, td):
     rtw = re.search(r"typedef struct \{[^{}]*\} rtworld_t;", hdr)
     if not rtw:
         raise Fail("r_rtlights.h: no rtworld_t")
-    prog = (SUN_PRE + define(hdr, "RTL_RANGESCALE") + define(hdr, "RTW_SUN") +
+    mathlib = read("engine/h2shared/mathlib.h")
+    finite_check = mathlib[mathlib.index("#define\tnanmask"):mathlib.index("int Q_isnan")]
+    prog = (SUN_PRE + finite_check + define(hdr, "RTL_RANGESCALE") + define(hdr, "RTW_SUN") +
             define(hdr, "RTL_MAX_SUBMODELS") + rtw.group(0) +
             "\nstatic rtworld_t rtl_world;\n" +
             c_function(rt, "int R_RTLights_Sun (float tosun[3], float color[3], float *anglescale)") + SUN_MAIN)
@@ -415,6 +418,11 @@ def check_sun(cc, td):
         (1, 1, 256, 600, d, (1, 1, 1), 0.3, "0 0 200 255 128 0"),   # 0-255 colour
         (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 200 0.5 0.25 1"),
         (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30"),     # too few: off
+        (1, 1, 256, 600, d, (1, 1, 1), 0.3, "nan -30 200"),
+        (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 inf 200"),
+        (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 inf"),
+        (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 200 1 nan 0"),
+        (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 1e30 1 1 1e20"),
         (0, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 200"),  # override, r_rtworld off
     ]
     stdin = ""
@@ -428,7 +436,7 @@ def check_sun(cc, td):
         want_on, wdir, wcol, wl = 0, None, col, light
         if ov:
             parts = [float(x) for x in ov.split()]
-            if len(parts) >= 3 and sh:
+            if len(parts) >= 3 and sh and all(map(math.isfinite, parts)):
                 yaw, pitch = math.radians(parts[0]), math.radians(parts[1])
                 wdir = [math.cos(yaw) * math.cos(pitch), math.sin(yaw) * math.cos(pitch), math.sin(pitch)]
                 wl = parts[2]
@@ -438,7 +446,7 @@ def check_sun(cc, td):
         elif sh and fl:
             wdir = dd
         if wdir is not None and wl > 0:
-            want_on = 1
+            want_on = int(all(abs(wl * rs * sty / 256 * c) <= 3.4028235e38 for c in wcol))
         if int(got[0]) != want_on:
             errors.append("sun %s/%s: on %d, want %d" % (line, ov, got[0], want_on))
             continue
