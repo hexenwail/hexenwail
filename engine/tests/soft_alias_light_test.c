@@ -811,6 +811,19 @@ int main (void)
 	/* The gun uses the general path. Clip both right vertices, so the
 	 * rasterizer also receives interpolated light from the clipper. */
 	currententity = &cl.viewent;
+	/* Keep the projection fixed while moving to depth 5.5. The gun's
+	 * triple depth must survive both projection paths and subdivision. */
+	for (i = 0; i < 3; i++)
+		mesh.mdl.scale[i] = 5.5f / 16;
+	for (i = 0; i <= 3; i = 2 * i + 1)
+	{
+		currententity->trivial_accept = i;
+		Draw (0, 0, MLS_NONE);
+		assert (depth[4][464] == 17873);
+	}
+	for (i = 0; i < 3; i++)
+		mesh.mdl.scale[i] = 1;
+	currententity->trivial_accept = 0;
 	r_refdef.aliasvrectright = 480;
 	CheckLighting ();
 	assert (pixels[4][500] == BACKGROUND);

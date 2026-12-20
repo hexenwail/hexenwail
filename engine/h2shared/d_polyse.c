@@ -390,7 +390,8 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
-	new_p[5] = (lp1[5] + lp2[5]) >> 1;
+	/* Near gun-space depths fit individually but not as a signed sum. */
+	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
 	if (lp2[1] > lp1[1])
@@ -466,7 +467,7 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
-	new_p[5] = (lp1[5] + lp2[5]) >> 1;
+	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
 	if (lp2[1] > lp1[1])
@@ -540,7 +541,7 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
-	new_p[5] = (lp1[5] + lp2[5]) >> 1;
+	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
 	if (lp2[1] > lp1[1])
@@ -631,7 +632,7 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
-	new_p[5] = (lp1[5] + lp2[5]) >> 1;
+	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
 	if (lp2[1] > lp1[1])
@@ -712,7 +713,7 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
-	new_p[5] = (lp1[5] + lp2[5]) >> 1;
+	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
 	if (lp2[1] > lp1[1])

@@ -668,10 +668,9 @@ static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv, stvert_t *pst
 		zi = 1.0 / (DotProduct(pverts->v, aliastransform[2]) +
 						aliastransform[2][3]);
 
-	// x, y, and z are scaled down by 1/2**31 in the transform, so 1/z is
-	// scaled up by 1/2**31, and the scaling cancels out for x and y in the
-	// projection
-		fv->v[5] = zi;
+	// Transform already supplies 2^31 / z. Apply the gun-space depth
+	// bias only to the stored depth, never to the screen projection.
+		fv->v[5] = zi * (ziscale / 2147483648.0f);
 
 		fv->v[0] = ((DotProduct(pverts->v, aliastransform[0]) +
 				aliastransform[0][3]) * zi) + aliasxcenter;
