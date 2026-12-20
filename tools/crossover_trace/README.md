@@ -290,9 +290,9 @@ Stage 3: in quake-cross every monster matches pure Quake's, and every
 map's counts do.  In quake-maps every monster spawns where Quake's does,
 falls to the damage rounds, and counts as a kill, and every secret and
 item is found as in Quake; the stand-ins' own size, health and
-toughness are the #1175 table's (allowlisted), and so is the monster
-count, which Hexen II's imp doubles (#1283).  Chthon dies to the bolts
-in all three modes.
+toughness are the #1175 table's (allowlisted).  The monster total must
+match even on maps where fire imps replace scrags (#1283).  Chthon
+dies to the bolts in all three modes.
 
 Fixed, and gone from the sweep: a key door's unlock sound (#1228), a
 train's stop sound at a `wait -1` corner (#1229), a fired once-trigger
