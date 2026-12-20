@@ -68,6 +68,11 @@ float BSPX_ReadFloat (const unsigned char *p);
  * there is one of the wrong size, which the caller reports and ignores. */
 long BSPX_RGBLighting (const bspx_t *bx, long monolen, const unsigned char **rgb);
 
+/* LIGHTING_E5BGR9: same count contract as RGBLIGHTING, four bytes per
+ * sample. Decode into the renderer's RGB bytes or one mono byte per sample. */
+long BSPX_PackedLighting (const bspx_t *bx, long monolen, const unsigned char **packed);
+void BSPX_UnpackLighting (const unsigned char *packed, unsigned char *out, long count, int mono);
+
 /* A mono sample from RGB ones: the largest channel, which is what
  * ericw-tools writes to the LIGHTING lump beside its RGB data (ltface.cc,
  * "This must be max()"), so a map lit -novanilla reads in a mono renderer as

@@ -142,6 +142,54 @@ long BSPX_RGBLighting (const bspx_t *bx, long monolen, const unsigned char **rgb
 	return size / 3;
 }
 
+long BSPX_PackedLighting (const bspx_t *bx, long monolen, const unsigned char **packed)
+{
+	long	size;
+	const unsigned char *p = BSPX_FindLump (bx, "LIGHTING_E5BGR9", &size);
+
+	*packed = NULL;
+	if (!p)
+		return 0;
+	if (size % 4 || (monolen > 0 && size / 4 != monolen))
+		return -1;
+	*packed = p;
+	return size / 4;
+}
+
+/* RGB9E5 stores mantissa * 2^(exponent - 24). As in FTE's r_surf.c,
+ * 1.0 is byte 128. Round to nearest and saturate at the byte boundary. */
+static unsigned char BSPX_LightByte (unsigned int m, unsigned int exponent)
+{
+	unsigned int v;
+
+	if (exponent < 17)
+		v = (m + (1u << (16 - exponent))) >> (17 - exponent);
+	else
+		v = m << (exponent - 17);
+	return v > 255 ? 255 : (unsigned char)v;
+}
+
+void BSPX_UnpackLighting (const unsigned char *packed, unsigned char *out, long count, int mono)
+{
+	for (; count > 0; count--, packed += 4)
+	{
+		unsigned int word = BSPX_ReadU32 (packed), exponent = word >> 27;
+		unsigned int r = word & 511, g = (word >> 9) & 511, b = (word >> 18) & 511;
+
+		if (mono)
+		{
+			unsigned int maxrg = r > g ? r : g;
+			*out++ = BSPX_LightByte (maxrg > b ? maxrg : b, exponent);
+		}
+		else
+		{
+			*out++ = BSPX_LightByte (r, exponent);
+			*out++ = BSPX_LightByte (g, exponent);
+			*out++ = BSPX_LightByte (b, exponent);
+		}
+	}
+}
+
 void BSPX_RGBToMono (const unsigned char *rgb, unsigned char *mono, long numsamples)
 {
 	long	i;
