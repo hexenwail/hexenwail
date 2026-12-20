@@ -127,7 +127,7 @@ void rider_die(void);
 void riderpath_move(float move_speed)
 {
 float distance, altitude, temp;
-vector displace;
+vector displace, before_move;
 entity save_ent;
 
 	if(self.velocity!='0 0 0')
@@ -192,10 +192,20 @@ entity save_ent;
 
 	if(!walkmove(self.angles_y, move_speed, TRUE))
 	{
+		before_move = self.origin;
 		save_ent=self.goalentity;
 		self.goalentity=self.path_current;
 		movetogoal(move_speed);
 		self.goalentity=save_ent;
+
+		// movetogoal can turn without stepping. War's slow turn is
+		// undone next frame when he aims at the same blocked waypoint.
+		// Keep the original impact trace for damage below.
+		if (self.classname == "rider_war" && self.origin == before_move)
+		{
+			if (!walkmove(self.angles_y - 90, move_speed, FALSE))
+				walkmove(self.angles_y + 90, move_speed, FALSE);
+		}
 	}
 	
 	if (self.classname != "rider_famine")  // Famine doesn't do radius pain
