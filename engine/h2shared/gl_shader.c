@@ -126,7 +126,6 @@ static void GL_InitOITProgramSplit (glprogram_t *p, rprog_id_t id)
 {
 	const char	*name = R_Program_Name (id);
 
-	p->program = R_Program_Create (id);
 	if (p->program)
 	{
 		GL_InitProgramUniforms (p);
@@ -683,29 +682,16 @@ static const char *RP_StageKind (GLenum type)
 
 /* The only glShaderSource in the renderer: a stage is its row's two chunks
  * and nothing else. */
-static GLuint RP_CompileStage (const rprog_def_t *def, GLenum type, const rprog_stage_t *st)
+static GLuint RP_CompileStage (GLenum type, const rprog_stage_t *st)
 {
 	const char	*chunks[2];
 	GLuint		shader;
-	GLint		status;
-	char		log[2048];
 
 	chunks[0] = st->header;
 	chunks[1] = st->body;
 	shader = glCreateShader_fp (type);
 	glShaderSource_fp (shader, 2, chunks, NULL);
 	glCompileShader_fp (shader);
-	glGetShaderiv_fp (shader, GL_COMPILE_STATUS, &status);
-	if (!status)
-	{
-		glGetShaderInfoLog_fp (shader, sizeof(log), NULL, log);
-		Con_Printf ("[SHADER] %s %s COMPILE ERROR:\n%s\n", def->name, RP_StageKind (type), log);
-		Con_Printf ("[SHADER] First 300 chars of source:\n%.300s\n", st->body);
-		glDeleteShader_fp (shader);
-		return 0;
-	}
-	if (developer.integer)
-		Con_SafePrintf ("[SHADER] %s shader compiled OK (id=%u)\n", RP_StageKind (type), shader);
 	return shader;
 }
 
@@ -721,25 +707,13 @@ static int RP_NumStages (const rprog_def_t *def)
 	return (def->link == RPROG_LINK_COMPUTE) ? 1 : 2;
 }
 
-/*
-===============
-R_Program_Create
-
-Compile the id's stages in order, then create, attach, bind, link and drop the
-shaders -- the same GL call sequence each program's builder made before ids,
-so GL hands out the same names.  SDL_GPU ARM (#340 P1c): the one place the
-create path branches.  RG_ProgramCreate builds the id's stages from its
-offline blobs (R_Program_Blob) with rprog_refl's counts, and hands back a
-GL-shaped name the rest of the renderer treats exactly like a GL program.
-===============
-*/
-GLuint R_Program_Create (rprog_id_t id)
+/* Keep the stage names for diagnostics until link completion. A status
+ * query here would serialize the driver's compiler workers. */
+static GLuint RP_Submit (rprog_id_t id, GLuint *sh)
 {
 	static const GLenum	graphics[2] = { GL_VERTEX_SHADER, GL_FRAGMENT_SHADER };
 	const rprog_def_t	*def = RP_Def (id);
-	GLuint			sh[RPROG_MAX_STAGES], prog;
-	GLint			status;
-	char			log[2048];
+	GLuint			prog;
 	int			i, n;
 
 	if (!def)
@@ -753,15 +727,7 @@ GLuint R_Program_Create (rprog_id_t id)
 #endif
 	n = RP_NumStages (def);
 	for (i = 0; i < n; i++)
-	{
-		sh[i] = RP_CompileStage (def, (n == 1) ? GL_COMPUTE_SHADER : graphics[i], &def->stage[i]);
-		if (!sh[i])
-		{
-			while (i--)
-				glDeleteShader_fp (sh[i]);
-			return 0;
-		}
-	}
+		sh[i] = RP_CompileStage ((n == 1) ? GL_COMPUTE_SHADER : graphics[i], &def->stage[i]);
 	if (developer.integer && n == 2)
 		Con_SafePrintf ("[SHADER] Linking program (vert=%u, frag=%u)\n", sh[0], sh[1]);
 
@@ -779,10 +745,43 @@ GLuint R_Program_Create (rprog_id_t id)
 	else if (def->link == RPROG_LINK_TEXCOORD)
 		glBindAttribLocation_fp (prog, ATTR_TEXCOORD, "a_texcoord");
 	glLinkProgram_fp (prog);
-	for (i = 0; i < n; i++)
-		glDeleteShader_fp (sh[i]);	/* flagged for deletion; the program holds them */
+	return prog;
+}
 
+static GLuint RP_Finish (rprog_id_t id, GLuint prog, const GLuint *sh)
+{
+	const rprog_def_t *def;
+	GLint status;
+	char log[2048];
+	int i, n;
+
+	if (!prog)
+		return 0;
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		return prog;
+#endif
+	def = RP_Def (id);
+	n = RP_NumStages (def);
 	glGetProgramiv_fp (prog, GL_LINK_STATUS, &status);
+	for (i = 0; i < n; i++)
+	{
+		if (!status || developer.integer)
+		{
+			GLenum type = n == 1 ? GL_COMPUTE_SHADER : (i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+			GLint compiled;
+			glGetShaderiv_fp (sh[i], GL_COMPILE_STATUS, &compiled);
+			if (!compiled)
+			{
+				glGetShaderInfoLog_fp (sh[i], sizeof(log), NULL, log);
+				Con_Printf ("[SHADER] %s %s COMPILE ERROR:\n%s\n", def->name, RP_StageKind (type), log);
+				Con_Printf ("[SHADER] First 300 chars of source:\n%.300s\n", def->stage[i].body);
+			}
+			else if (developer.integer)
+				Con_SafePrintf ("[SHADER] %s shader compiled OK (id=%u)\n", RP_StageKind (type), sh[i]);
+		}
+		glDeleteShader_fp (sh[i]);
+	}
 	if (!status)
 	{
 		glGetProgramInfoLog_fp (prog, sizeof(log), NULL, log);
@@ -793,6 +792,13 @@ GLuint R_Program_Create (rprog_id_t id)
 	if (developer.integer)
 		Con_SafePrintf ("[SHADER] program '%s' linked OK (id=%u)\n", def->name, prog);
 	return prog;
+}
+
+GLuint R_Program_Create (rprog_id_t id)
+{
+	GLuint sh[RPROG_MAX_STAGES];
+	GLuint prog = RP_Submit (id, sh);
+	return RP_Finish (id, prog, sh);
 }
 
 /*
@@ -872,7 +878,6 @@ static qboolean GL_InitProgramSplit (glprogram_t *p, rprog_id_t id)
 {
 	const char	*name = R_Program_Name (id);
 
-	p->program = R_Program_Create (id);
 	if (!p->program)
 	{
 		Con_Printf("Failed to load shader: %s\n", name);
@@ -1052,27 +1057,61 @@ void GL_AliasInst_Shutdown (void)
 	memset(&gl_shader_alias_inst_np, 0, sizeof(gl_shader_alias_inst_np));
 }
 
+typedef struct {
+	glprogram_t *target;
+	rprog_id_t id;
+} shader_job_t;
+
+/* Queue every link before the first blocking query. GL calls stay on
+ * the context thread; drivers without parallel compilation run inline. */
+static void GL_BuildBatch (const shader_job_t *jobs, size_t count)
+{
+	GLuint stages[RPROG_COUNT][RPROG_MAX_STAGES];
+	size_t i;
+
+	for (i = 0; i < count; i++)
+		jobs[i].target->program = RP_Submit (jobs[i].id, stages[i]);
+	for (i = 0; i < count; i++)
+	{
+		glprogram_t *p = jobs[i].target;
+		p->program = RP_Finish (jobs[i].id, p->program, stages[i]);
+	}
+}
+
 #ifndef USE_GLES
 static qboolean oit_shaders_attempted;
+
+static void GL_EnableParallelCompile (void)
+{
+	typedef void (APIENTRY *threads_fn)(GLuint);
+	threads_fn set_threads = NULL;
+
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		return;
+#endif
+	if (SDL_GL_ExtensionSupported ("GL_KHR_parallel_shader_compile"))
+		set_threads = (threads_fn) SDL_GL_GetProcAddress ("glMaxShaderCompilerThreadsKHR");
+	if (!set_threads && SDL_GL_ExtensionSupported ("GL_ARB_parallel_shader_compile"))
+		set_threads = (threads_fn) SDL_GL_GetProcAddress ("glMaxShaderCompilerThreadsARB");
+	if (set_threads)
+	{
+		set_threads (~0u); /* driver-selected worker count */
+		Con_SafePrintf ("  parallel shader compilation requested\n");
+	}
+}
 #endif
 
 void GL_Shaders_Init (void)
 {
-#ifndef USE_GLES
-	oit_shaders_attempted = false;
-#endif
-	Con_SafePrintf("Initializing shaders...\n");
-
-	/* Each program's stages are its rprog_defs row, above. */
-	GL_InitProgramSplit(&gl_shader_2d, RPROG_2D);
-	GL_InitProgramSplit(&gl_shader_flat, RPROG_FLAT);
-	/* All three stages are files (#450, world slices W1 and W2). */
-	GL_InitProgramSplit(&gl_shader_world, RPROG_WORLD);
-	GL_InitProgramSplit(&gl_shader_world_water, RPROG_WORLD_WATER);
-	GL_InitProgramSplit(&gl_shader_alias_water, RPROG_ALIAS_WATER);
-	GL_InitProgramSplit(&gl_shader_world_opaque, RPROG_WORLD_OPAQUE);
-	/* Both stages are files (#450, alias slices S1 and S2). */
-	GL_InitProgramSplit(&gl_shader_alias, RPROG_ALIAS);
+	static const shader_job_t jobs[] = {
+		{ &gl_shader_2d, RPROG_2D },
+		{ &gl_shader_flat, RPROG_FLAT },
+		{ &gl_shader_world, RPROG_WORLD },
+		{ &gl_shader_world_water, RPROG_WORLD_WATER },
+		{ &gl_shader_alias_water, RPROG_ALIAS_WATER },
+		{ &gl_shader_world_opaque, RPROG_WORLD_OPAQUE },
+		{ &gl_shader_alias, RPROG_ALIAS },
 #ifndef USE_GLES
 	/* Affine-mapping twin (uhexen2-ktjv).  Same sources, NOPERSP defined:
 	 * an interpolation qualifier cannot be switched by a uniform, so this
@@ -1088,10 +1127,8 @@ void GL_Shaders_Init (void)
 	 * which is the same answer the ES tier already gives for skeletal
 	 * models (uhexen2-dfay). */
 	/* NOPERSP reaches both file-backed stages through their header chunks. */
-	GL_InitProgramSplit(&gl_shader_alias_np, RPROG_ALIAS_NP);
-	GL_InitProgramSplit(&gl_shader_alias_np_texeff, RPROG_ALIAS_NP_TEXEFF);
-#endif
-#ifndef USE_GLES
+		{ &gl_shader_alias_np, RPROG_ALIAS_NP },
+		{ &gl_shader_alias_np_texeff, RPROG_ALIAS_NP_TEXEFF },
 	/* Skipped on the ES tier: sskeletal_vert reads its bone matrices from a
 	 * `layout(std430) buffer`, and shader storage blocks are GLSL ES 3.10,
 	 * not 3.00 — WebGL2 has none at all.  Compiling it there only produced a
@@ -1103,24 +1140,35 @@ void GL_Shaders_Init (void)
 	 * uhexen2-dfay. */
 	/* Both stages are files (#450, alias slices S4 and S2); NOPERSP reaches
 	 * the affine twin's two through their header chunks. */
-	GL_InitProgramSplit(&gl_shader_skeletal, RPROG_SKELETAL);
-	GL_InitProgramSplit(&gl_shader_skeletal_np, RPROG_SKELETAL_NP);
-	GL_InitProgramSplit(&gl_shader_skeletal_texeff, RPROG_SKELETAL_TEXEFF);
-	GL_InitProgramSplit(&gl_shader_skeletal_np_texeff, RPROG_SKELETAL_NP_TEXEFF);
+		{ &gl_shader_skeletal, RPROG_SKELETAL },
+		{ &gl_shader_skeletal_np, RPROG_SKELETAL_NP },
+		{ &gl_shader_skeletal_texeff, RPROG_SKELETAL_TEXEFF },
+		{ &gl_shader_skeletal_np_texeff, RPROG_SKELETAL_NP_TEXEFF },
 #endif
 	/* The TextEff twins (#809).  Built up front like the affine twins, so
 	 * turning an effect on never compiles inside a frame. */
-	GL_InitProgramSplit(&gl_shader_world_texeff, RPROG_WORLD_TEXEFF);
-	GL_InitProgramSplit(&gl_shader_world_opaque_texeff, RPROG_WORLD_OPAQUE_TEXEFF);
-	GL_InitProgramSplit(&gl_shader_alias_texeff, RPROG_ALIAS_TEXEFF);
+		{ &gl_shader_world_texeff, RPROG_WORLD_TEXEFF },
+		{ &gl_shader_world_opaque_texeff, RPROG_WORLD_OPAQUE_TEXEFF },
+		{ &gl_shader_alias_texeff, RPROG_ALIAS_TEXEFF },
+		{ &gl_shader_particle, RPROG_PARTICLE },
+		{ &gl_shader_sky_layers, RPROG_SKY_LAYERS },
+		{ &gl_shader_sky_boxside, RPROG_SKY_BOXSIDE },
+		{ &gl_shader_sky_cubemap, RPROG_SKY_CUBEMAP },
+		{ &gl_shader_corona, RPROG_CORONA }
+	};
+	size_t i;
+
+	Con_SafePrintf("Initializing shaders...\n");
+#ifndef USE_GLES
+	oit_shaders_attempted = false;
+	GL_EnableParallelCompile ();
+#endif
+	GL_BuildBatch (jobs, sizeof(jobs) / sizeof(jobs[0]));
+	for (i = 0; i < sizeof(jobs) / sizeof(jobs[0]); i++)
+		GL_InitProgramSplit (jobs[i].target, jobs[i].id);
 	gl_shader_world_base = gl_shader_world;
 	gl_shader_world_opaque_base = gl_shader_world_opaque;
 	world_texeff_selected = false;
-	GL_InitProgramSplit(&gl_shader_particle, RPROG_PARTICLE);
-	GL_InitProgramSplit(&gl_shader_sky_layers, RPROG_SKY_LAYERS);
-	GL_InitProgramSplit(&gl_shader_sky_boxside, RPROG_SKY_BOXSIDE);
-	GL_InitProgramSplit(&gl_shader_sky_cubemap, RPROG_SKY_CUBEMAP);
-	GL_InitProgramSplit(&gl_shader_corona, RPROG_CORONA);
 
 	/* Create the 1x1 black sentinel texture used as u_texture2 in
 	 * gl_shader_world for surfaces with no fullbright pixels.  Sampled
@@ -1191,22 +1239,29 @@ void GL_Shaders_Init (void)
  * Remember failures too: never retry a broken shader every frame. */
 void GL_EnsureOITShaders (void)
 {
+	static const shader_job_t jobs[] = {
+		{ &gl_shader_world_oit, RPROG_WORLD_OIT },
+		{ &gl_shader_world_water_oit, RPROG_WORLD_WATER_OIT },
+		{ &gl_shader_alias_water_oit, RPROG_ALIAS_WATER_OIT },
+		{ &gl_shader_alias_oit, RPROG_ALIAS_OIT },
+		{ &gl_shader_alias_np_oit, RPROG_ALIAS_NP_OIT },
+		{ &gl_shader_skeletal_oit, RPROG_SKELETAL_OIT },
+		{ &gl_shader_skeletal_np_oit, RPROG_SKELETAL_NP_OIT },
+		{ &gl_shader_alias_texeff_oit, RPROG_ALIAS_TEXEFF_OIT },
+		{ &gl_shader_alias_np_texeff_oit, RPROG_ALIAS_NP_TEXEFF_OIT },
+		{ &gl_shader_skeletal_texeff_oit, RPROG_SKELETAL_TEXEFF_OIT },
+		{ &gl_shader_skeletal_np_texeff_oit, RPROG_SKELETAL_NP_TEXEFF_OIT },
+		{ &gl_shader_particle_oit, RPROG_PARTICLE_OIT }
+	};
+	size_t i;
+
 	if (oit_shaders_attempted)
 		return;
 	oit_shaders_attempted = true;
 
-	GL_InitOITProgramSplit(&gl_shader_world_oit, RPROG_WORLD_OIT);
-	GL_InitOITProgramSplit(&gl_shader_world_water_oit, RPROG_WORLD_WATER_OIT);
-	GL_InitOITProgramSplit(&gl_shader_alias_water_oit, RPROG_ALIAS_WATER_OIT);
-	GL_InitOITProgramSplit(&gl_shader_alias_oit, RPROG_ALIAS_OIT);
-	GL_InitOITProgramSplit(&gl_shader_alias_np_oit, RPROG_ALIAS_NP_OIT);
-	GL_InitOITProgramSplit(&gl_shader_skeletal_oit, RPROG_SKELETAL_OIT);
-	GL_InitOITProgramSplit(&gl_shader_skeletal_np_oit, RPROG_SKELETAL_NP_OIT);
-	GL_InitOITProgramSplit(&gl_shader_alias_texeff_oit, RPROG_ALIAS_TEXEFF_OIT);
-	GL_InitOITProgramSplit(&gl_shader_alias_np_texeff_oit, RPROG_ALIAS_NP_TEXEFF_OIT);
-	GL_InitOITProgramSplit(&gl_shader_skeletal_texeff_oit, RPROG_SKELETAL_TEXEFF_OIT);
-	GL_InitOITProgramSplit(&gl_shader_skeletal_np_texeff_oit, RPROG_SKELETAL_NP_TEXEFF_OIT);
-	GL_InitOITProgramSplit(&gl_shader_particle_oit, RPROG_PARTICLE_OIT);
+	GL_BuildBatch (jobs, sizeof(jobs) / sizeof(jobs[0]));
+	for (i = 0; i < sizeof(jobs) / sizeof(jobs[0]); i++)
+		GL_InitOITProgramSplit (jobs[i].target, jobs[i].id);
 }
 #endif
 
