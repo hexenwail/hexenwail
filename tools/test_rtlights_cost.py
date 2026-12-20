@@ -155,7 +155,9 @@ typedef struct mnode_s { int dummy; } mnode_t;
 typedef struct qmodel_s {
 	char name[64]; int type, flags, nummodelsurfaces; float radius; vec3_t mins, maxs; mnode_t *nodes;
 } qmodel_t;
-typedef struct entity_s { qmodel_t *model; vec3_t origin, angles; } entity_t;
+#define SCALE_TYPE_MASKIN 24
+#define SCALE_ORIGIN_MASKIN 96
+typedef struct entity_s { qmodel_t *model; vec3_t origin, angles; int scale, drawflags; } entity_t;
 typedef struct { int visible, translucent; } brush_render_state_t;
 enum { BRUSH_SURFACE_REGULAR };
 static brush_render_state_t R_BrushEntityRenderState (entity_t *e, int k, float a)
@@ -171,6 +173,8 @@ static qboolean SH_AliasOn (void) { return true; }
 static qboolean R_AliasShadowCaster (entity_t *e, r_aliascaster_t *c)
 {
 	c->gm = e->model;
+	c->spins = e->model->flags != 0;
+	c->model[0] = e->angles[1];
 	memcpy (c->model + 12, e->origin, sizeof(vec3_t));
 	return c->gm->type == mod_alias;
 }
@@ -229,7 +233,7 @@ static void showw (const char *tag, shworld_t *w)
 int main (void)
 {
 	static shworld_t w;
-	qmodel_t other;
+	qmodel_t other = {0};
 	shslot_t sl;
 	unsigned int h[6];
 	vec3_t L = {0, 0, 0}, P;
@@ -255,6 +259,36 @@ int main (void)
 	sh_alias[0].posed = false;
 	SH_EntityHash (L, 224, 5, h);
 	printf (" stable %d\n", changed (h, sl.enthash));
+	/* Ordinary rotations matter; a clock-driven pickup instead tracks
+	 * origin and effective scaling, not the changing model matrix. */
+	sh_alias[0].posed = false;
+	ed.angles[1] = 45;
+	SH_EntityHash (L, 224, 5, sl.enthash);
+	printf ("rotate %d", changed (h, sl.enthash));
+	other.flags = 1;
+	sh_alias[0].posed = false;
+	SH_EntityHash (L, 224, 5, h);
+	ed.angles[1] = 90;
+	ed.scale = 100;
+	sh_alias[0].posed = false;
+	SH_EntityHash (L, 224, 5, sl.enthash);
+	printf (" spin %d", changed (h, sl.enthash));
+	ed.scale = 150;
+	sh_alias[0].posed = false;
+	SH_EntityHash (L, 224, 5, h);
+	printf (" scale %d", changed (h, sl.enthash));
+	ed.drawflags = 8;
+	sh_alias[0].posed = false;
+	SH_EntityHash (L, 224, 5, sl.enthash);
+	printf (" axes %d", changed (h, sl.enthash));
+	ed.drawflags |= 32;
+	sh_alias[0].posed = false;
+	SH_EntityHash (L, 224, 5, h);
+	printf (" pivot %d", changed (h, sl.enthash));
+	ed.origin[0]++;
+	sh_alias[0].posed = false;
+	SH_EntityHash (L, 224, 5, sl.enthash);
+	printf (" move %d\n", changed (h, sl.enthash));
 	sh_nalias = 0;
 	model (&door, "*2"); model (&wall, "*1");
 	cl_visedicts[0] = &ed; cl_visedicts[1] = &ew; cl_numvisedicts = 2;
@@ -302,6 +336,7 @@ int main (void)
 """
 
 SH_WANT = """bias 1 stable 0
+rotate 1 spin 0 scale 1 axes 1 pivot 1 move 1
 H 1 1 5 0 20 16 | 0 2 0 5
 S 0 0 63 63 63 0 40 40
 W1 walks 1 first 1 3 15 count 1 6 gen 1 ok 1

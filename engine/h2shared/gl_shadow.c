@@ -1078,7 +1078,16 @@ static qboolean SH_AliasPosed (shalias_t *a)
 			 * from lights that moved; its shadow keeps the angle it was drawn
 			 * at until something else redraws the map. */
 			if (a->c.spins)
+			{
 				h = SH_Fnv (h, a->ent->origin, sizeof(vec3_t));
+				/* Ignore clock motion, not changes to the entity's scale. */
+				if (a->ent->scale != 0 && a->ent->scale != 100)
+				{
+					int mode = a->ent->drawflags & (SCALE_TYPE_MASKIN | SCALE_ORIGIN_MASKIN);
+					h = SH_Fnv (h, &a->ent->scale, sizeof(a->ent->scale));
+					h = SH_Fnv (h, &mode, sizeof(mode));
+				}
+			}
 			else
 				h = SH_Fnv (h, a->c.model, sizeof(a->c.model));
 			h = SH_Fnv (h, &a->c.pose0, sizeof(a->c.pose0));

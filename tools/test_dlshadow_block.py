@@ -637,9 +637,6 @@ if re.search(r"R_AliasResolveLerp \(e\b|R_RotateForEntity2 \(&tmp\b|R_AliasModel
     errors.append("R_AliasShadowCaster: the lerp on the copy, the transform on the entity")
 if not re.search(r"if \(R_IsMenuPanel \(\(entity_t \*\)e\)\)\s*return false;", el):
     errors.append("SH_AliasEligible must refuse a menu panel (UI pinned in front of the eye)")
-if not re.search(r"if \(a->c\.spins\)\s*h = SH_Fnv \(h, a->ent->origin, sizeof\(vec3_t\)\);\s*else\s*"
-                 r"h = SH_Fnv \(h, a->c\.model, sizeof\(a->c\.model\)\);", ps):
-    errors.append("SH_AliasPosed must key a clock-driven model by origin, every other by its matrix")
 if "Mod_Extradata" in rc or "Cache_Check (&e->model->cache)" not in rc:
     errors.append("R_AliasShadowCaster must take the resident header (Cache_Check), never load a model mid-frame")
 
