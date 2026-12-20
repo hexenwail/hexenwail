@@ -1624,8 +1624,11 @@ int CL_ReadFromServer (void)
 		if (!ret)
 			break;
 
-		cl.last_received_message = realtime;
+		/* Serverinfo clears cl during parsing. Publish the arrival time
+		 * afterwards so the network indicator survives a map change. */
+		const double received = realtime;
 		CL_ParseServerMessage ();
+		cl.last_received_message = received;
 		CL_DemoKeyframe ();	/* demo rewind, GitHub #76 */
 #if defined(H2W_INTEGRATED)
 		/* Control traffic and svc_nop do not prove the server will speak H2.
