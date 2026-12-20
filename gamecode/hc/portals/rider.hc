@@ -133,7 +133,10 @@ entity save_ent;
 	if(self.velocity!='0 0 0')
 		self.velocity='0 0 0';
 
-	self.ideal_yaw = vectoyaw(self.path_current.origin - self.origin);
+	// movetogoal can choose a clear heading but defer the step until War
+	// turns far enough. Aiming at the path again would undo that turn.
+	if (self.classname != "rider_war" || self.turn_time <= time)
+		self.ideal_yaw = vectoyaw(self.path_current.origin - self.origin);
 	self.rider_last_y_change = self.rider_y_change;
 	self.rider_y_change = ChangeYaw();
 
@@ -192,20 +195,13 @@ entity save_ent;
 
 	if(!walkmove(self.angles_y, move_speed, TRUE))
 	{
-		before_move = self.origin;
 		save_ent=self.goalentity;
 		self.goalentity=self.path_current;
+		before_move = self.origin;
 		movetogoal(move_speed);
-		self.goalentity=save_ent;
-
-		// movetogoal can turn without stepping. War's slow turn is
-		// undone next frame when he aims at the same blocked waypoint.
-		// Keep the original impact trace for damage below.
 		if (self.classname == "rider_war" && self.origin == before_move)
-		{
-			if (!walkmove(self.angles_y - 90, move_speed, FALSE))
-				walkmove(self.angles_y + 90, move_speed, FALSE);
-		}
+			self.turn_time = time + 1;
+		self.goalentity=save_ent;
 	}
 	
 	if (self.classname != "rider_famine")  // Famine doesn't do radius pain
@@ -240,7 +236,11 @@ entity save_ent;
 
 	distance = vhlen(self.origin - self.path_current.origin);
 	if (distance < self.rider_path_distance)
+	{
+		if (self.classname == "rider_war")
+			self.turn_time = 0;
 		riderpath_findnext();
+	}
 }
 
 
