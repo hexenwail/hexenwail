@@ -65,6 +65,7 @@ static int		rtl_leafbytes;
 
 /* The last selection's counts, for r_rtworld_stats. */
 static int		rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum, rtl_stat_kept, rtl_stat_dropped;
+static int		rtl_stat_empty, rtl_stat_faded;
 
 int R_RTLights_Count (void)
 {
@@ -395,6 +396,7 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 	int		i, j, n = 0;
 
 	rtl_stat_off = rtl_stat_pvs = rtl_stat_frustum = rtl_stat_kept = rtl_stat_dropped = 0;
+	rtl_stat_empty = rtl_stat_faded = 0;
 	if (!R_RTLights_Shading () || max <= 0)
 		return 0;
 	if (!r_novis.integer && r_viewleaf && rtl_leafbits)
@@ -405,9 +407,14 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 		rtlight_t	*l = &rtl_lights[i];
 		float		d[3], dist;
 
-		if (d_lightstylevalue[l->style] <= 0 || !RTL_HasOutput (l))
+		if (d_lightstylevalue[l->style] <= 0)
 		{
 			rtl_stat_off++;
+			continue;
+		}
+		if (!RTL_HasOutput (l))
+		{
+			rtl_stat_empty++;
 			continue;
 		}
 		if (pvs)
@@ -436,7 +443,7 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 		l->viewfade = RTL_DistanceFade (l, dist);
 		if (l->viewfade <= 0.0f)
 		{
-			rtl_stat_off++;
+			rtl_stat_faded++;
 			continue;
 		}
 		rank[n].light = i;
@@ -456,9 +463,9 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 
 	if (r_rtworld_stats.integer)
 		Con_Printf ("rtworld: %d lights, %d active, %d dropped past the cap; "
-			    "culled %d style off, %d PVS, %d frustum\n",
+			    "culled %d style off, %d PVS, %d frustum, %d no output, %d faded\n",
 			    rtl_numlights, rtl_stat_kept, rtl_stat_dropped,
-			    rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum);
+			    rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum, rtl_stat_empty, rtl_stat_faded);
 	return n;
 }
 

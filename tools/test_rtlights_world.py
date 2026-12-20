@@ -403,6 +403,7 @@ static const qmodel_t *rtl_model;
 static byte *rtl_leafbits;
 static int rtl_leafbytes;
 static int rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum, rtl_stat_kept, rtl_stat_dropped;
+static int rtl_stat_empty, rtl_stat_faded;
 """
 
 SELECT_MAIN = r"""
@@ -426,6 +427,8 @@ static void sel (const char *tag, int max)
             rtl_stat_frustum, rtl_stat_kept, rtl_stat_dropped);
     for (i = 0; i < n; i++) printf (" %d", (int)(out[i] - rtl_lights));
     printf ("\n");
+    if (rtl_stat_empty || rtl_stat_faded)
+        printf ("no output %d faded %d\n", rtl_stat_empty, rtl_stat_faded);
 }
 int main (void)
 {
@@ -527,10 +530,13 @@ mark -150 60 -> 2
 centre 1 lit 2
 all n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 cap n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
-output n=2 off=2 pvs=0 fr=0 kept=2 drop=1 : 2 3
-fade n=4 off=1 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
+output n=2 off=0 pvs=0 fr=0 kept=2 drop=1 : 2 3
+no output 2 faded 0
+fade n=4 off=0 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
+no output 0 faded 1
 brightness 1 0.5 0
-fadecap n=3 off=1 pvs=0 fr=0 kept=3 drop=1 : 0 1 4
+fadecap n=3 off=0 pvs=0 fr=0 kept=3 drop=1 : 0 1 4
+no output 0 faded 1
 reach n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 4
 near n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
 styleoff n=4 off=1 pvs=0 fr=0 kept=4 drop=0 : 0 1 3 4
@@ -708,9 +714,9 @@ MUTANTS = [
      "float	on = R_RTLights_Shading () ? 1.0f : 0.0f;"),
     (LC, "bind: minlight unscaled", "				minlight[c] *= tolm;\n", ""),
     # selection
-    (GLUE, "select: style off kept", "d_lightstylevalue[l->style] <= 0 || !RTL_HasOutput (l)",
-     "d_lightstylevalue[l->style] < 0 || !RTL_HasOutput (l)"),
-    (GLUE, "select: empty lights take slots", " || !RTL_HasOutput (l)", ""),
+    (GLUE, "select: style off kept", "if (d_lightstylevalue[l->style] <= 0)",
+     "if (d_lightstylevalue[l->style] < 0)"),
+    (GLUE, "select: empty lights take slots", "if (!RTL_HasOutput (l))", "if (0)"),
     (GLUE, "select: no PVS cull", "			if (j == rtl_leafbytes)\n			{\n				rtl_stat_pvs++;",
      "			if (j == rtl_leafbytes + 1)\n			{\n				rtl_stat_pvs++;"),
     (GLUE, "select: r_novis ignored", "	if (!r_novis.integer && r_viewleaf && rtl_leafbits)",
