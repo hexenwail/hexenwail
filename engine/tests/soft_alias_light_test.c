@@ -808,6 +808,17 @@ int main (void)
 	mesh.vertices[2].v[1] = 240;
 	mesh.vertices[2].v[2] = 0;
 
+	/* Near clipping leaves a quad with only its fourth point off the
+	 * left edge. Clamping that point instead of clipping loses pixels. */
+	currententity->trivial_accept = 0;
+	mesh.vertices[0].v[0] = 4;
+	mesh.vertices[0].v[2] = 6;
+	mesh.vertices[2].v[0] = 8;
+	Draw (0, 0, MLS_NONE);
+	assert (pixels[25][10] == TRANSLATED && pixels[17][10] == BACKGROUND);
+	mesh.vertices[0].v[0] = mesh.vertices[2].v[0] = 16;
+	mesh.vertices[0].v[2] = 32;
+
 	/* The gun uses the general path. Clip both right vertices, so the
 	 * rasterizer also receives interpolated light from the clipper. */
 	currententity = &cl.viewent;
