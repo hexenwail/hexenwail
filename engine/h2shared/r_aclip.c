@@ -50,7 +50,9 @@ static void R_Alias_clip_z (finalvert_t *pfv0, finalvert_t *pfv1, finalvert_t *o
 	pav0 = &av[pfv0 - &fv[0][0]];
 	pav1 = &av[pfv1 - &fv[0][0]];
 
-	if (pfv0->v[1] >= pfv1->v[1])
+	/* The endpoint behind the near plane has no projected screen Y.
+	 * Start at the visible end regardless of triangle winding. */
+	if (pav0->fv[2] >= ALIAS_Z_CLIP_PLANE)
 	{
 		scale = (ALIAS_Z_CLIP_PLANE - pav0->fv[2]) / (pav1->fv[2] - pav0->fv[2]);
 
@@ -251,7 +253,10 @@ void R_AliasClipTriangle (mtriangle_t *ptri)
 			return;
 
 		pingpong = 1;
-		clipflags = fv[1][0].flags | fv[1][1].flags | fv[1][2].flags;
+		/* One rejected vertex leaves a quad, not a triangle. */
+		clipflags = 0;
+		for (i = 0; i < k; i++)
+			clipflags |= fv[1][i].flags;
 	}
 	else
 	{

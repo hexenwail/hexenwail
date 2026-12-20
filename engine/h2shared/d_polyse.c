@@ -147,13 +147,18 @@ static inline void D_PolysetTranslucentPixel (byte *dest, short *zbuf, int z,
 #ifdef WEBSOFT
 	if (r_alias_coverage >= 0)
 	{
-		/* Index zero is a hole in DRF_TRANSLUCENT skins, but a real
-		 * colour on ordinary models faded by per-entity alpha. */
-		if (!texel && (currententity->drawflags & DRF_TRANSLUCENT))
+		/* Preserve cutout holes even without the legacy drawflag. */
+		if (!texel && ((currententity->drawflags & DRF_TRANSLUCENT) ||
+			      (currententity->model->flags & (EF_HOLEY | EF_TRANSPARENT))))
 			return;
 		if (r_alias_coverage < 16 && !Stipple_Passes (x, y, r_alias_coverage))
 			return;
-		*dest = lightmap[texel];
+		/* T2 skins blend odd palette indices even during an entity fade. */
+		if ((texel & 1) && (currententity->model->flags & EF_TRANSPARENT) &&
+		    !(currententity->drawflags & DRF_TRANSLUCENT))
+			*dest = mainTransTable[(lightmap[texel] << 8) + *dest];
+		else
+			*dest = lightmap[texel];
 		if (r_alias_coverage == 16 || currententity == &cl.viewent)
 			*zbuf = z;
 		return;
@@ -307,6 +312,13 @@ void D_PolysetDrawFinalVertsT2 (finalvert_t *pv1, finalvert_t *pv2, finalvert_t 
 
 void D_PolysetDrawFinalVertsT3 (finalvert_t *pv1, finalvert_t *pv2, finalvert_t *pv3)
 {
+#ifdef WEBSOFT
+	if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+	{
+		D_PolysetDrawFinalVertsT (pv1, pv2, pv3);
+		return;
+	}
+#endif
 	do_PolysetDrawFinalVertsT3 (pv1);
 	do_PolysetDrawFinalVertsT3 (pv2);
 	do_PolysetDrawFinalVertsT3 (pv3);
@@ -327,6 +339,12 @@ D_PolysetRecursiveTriangle
 ================
 */
 #if !id68k
+/* Keep the fractional light grade through every subdivision. */
+static inline byte *D_MidpointColormap (const int *p)
+{
+	return (byte *)acolormap + (p[4] & 0xFF00);
+}
+
 static void D_PolysetRecursiveTriangle (int *lp1, int *lp2, int *lp3)
 {
 	int		*temp;
@@ -378,7 +396,9 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
-	new_p[5] = (lp1[5] + lp2[5]) >> 1;
+	new_p[4] = (lp1[4] + lp2[4]) >> 1;
+	/* Near gun-space depths fit individually but not as a signed sum. */
+	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
 	if (lp2[1] > lp1[1])
@@ -393,7 +413,7 @@ split:
 		unsigned int	pix;
 
 		*zbuf = z;
-		pix = d_pcolormap[skintable[new_p[3]>>16][new_p[2]>>16]];
+		pix = D_MidpointColormap (new_p)[skintable[new_p[3]>>16][new_p[2]>>16]];
 		d_viewbuffer[d_scantable[new_p[1]] + new_p[0]] = pix;
 	}
 
@@ -454,7 +474,8 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
-	new_p[5] = (lp1[5] + lp2[5]) >> 1;
+	new_p[4] = (lp1[4] + lp2[4]) >> 1;
+	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
 	if (lp2[1] > lp1[1])
@@ -468,7 +489,7 @@ split:
 	{
 		D_PolysetTranslucentPixel (d_viewbuffer + d_scantable[new_p[1]] + new_p[0],
 				zbuf, z, skintable[new_p[3]>>16][new_p[2]>>16],
-				d_pcolormap, new_p[0], new_p[1]);
+				D_MidpointColormap (new_p), new_p[0], new_p[1]);
 	}
 
 nodraw:
@@ -528,7 +549,8 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
-	new_p[5] = (lp1[5] + lp2[5]) >> 1;
+	new_p[4] = (lp1[4] + lp2[4]) >> 1;
+	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
 	if (lp2[1] > lp1[1])
@@ -547,7 +569,7 @@ split:
 			unsigned int	pix, pix2;
 
 			*zbuf = z;
-			pix = d_pcolormap[color_map_idx];
+			pix = D_MidpointColormap (new_p)[color_map_idx];
 
 			if (!(color_map_idx & 0x1))
 			{
@@ -619,7 +641,8 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
-	new_p[5] = (lp1[5] + lp2[5]) >> 1;
+	new_p[4] = (lp1[4] + lp2[4]) >> 1;
+	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
 	if (lp2[1] > lp1[1])
@@ -638,7 +661,7 @@ split:
 			unsigned int	pix;
 
 			*zbuf = z;
-			pix = d_pcolormap[color_map_idx];
+			pix = D_MidpointColormap (new_p)[color_map_idx];
 			d_viewbuffer[d_scantable[new_p[1]] + new_p[0]] = pix;
 		}
 	}
@@ -700,7 +723,7 @@ split:
 	new_p[1] = (lp1[1] + lp2[1]) >> 1;
 	new_p[2] = (lp1[2] + lp2[2]) >> 1;
 	new_p[3] = (lp1[3] + lp2[3]) >> 1;
-	new_p[5] = (lp1[5] + lp2[5]) >> 1;
+	new_p[5] = ((unsigned)lp1[5] + lp2[5]) >> 1;
 
 // draw the point if splitting a leading edge
 	if (lp2[1] > lp1[1])
@@ -759,7 +782,11 @@ static void D_DrawSubdiv (void)
 			continue;
 		}
 
+		/* Only emit original corners after rejecting backfaces and zero-area triangles. */
+		D_PolysetDrawFinalVerts (index0, index1, index2);
+#if id68k
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
+#endif
 
 		if (ptri[i].facesfront)
 		{
@@ -811,7 +838,10 @@ static void D_DrawSubdivT (void)
 			continue;
 		}
 
+		D_PolysetDrawFinalVertsT (index0, index1, index2);
+#if id68k
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
+#endif
 
 		if (ptri[i].facesfront)
 		{
@@ -863,7 +893,10 @@ static void D_DrawSubdivT2 (void)
 			continue;
 		}
 
+		D_PolysetDrawFinalVertsT2 (index0, index1, index2);
+#if id68k
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
+#endif
 
 		if (ptri[i].facesfront)
 		{
@@ -915,7 +948,10 @@ static void D_DrawSubdivT3 (void)
 			continue;
 		}
 
+		D_PolysetDrawFinalVertsT3 (index0, index1, index2);
+#if id68k
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
+#endif
 
 		if (ptri[i].facesfront)
 		{
@@ -967,6 +1003,7 @@ static void D_DrawSubdivT5 (void)
 			continue;
 		}
 
+		D_PolysetDrawFinalVertsT5 (index0, index1, index2);
 		if (ptri[i].facesfront)
 		{
 			D_PolysetRecursiveTriangleT5(index0->v, index1->v, index2->v);
@@ -1135,6 +1172,11 @@ void D_PolysetDrawT3 (void)
 
 	if (r_affinetridesc.drawtype)
 	{
+#ifdef WEBSOFT
+		if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+			D_DrawSubdivT ();
+		else
+#endif
 		D_DrawSubdivT3 ();
 	}
 	else
@@ -1237,7 +1279,7 @@ static void D_PolysetScanLeftEdge (int height)
 				d_tfrac &= 0xFFFF;
 			}
 			d_light += d_lightextrastep;
-			d_zi += d_ziextrastep;
+			d_zi = (int)((unsigned)d_zi + d_ziextrastep);
 			errorterm -= erroradjustdown;
 		}
 		else
@@ -1256,7 +1298,7 @@ static void D_PolysetScanLeftEdge (int height)
 				d_tfrac &= 0xFFFF;
 			}
 			d_light += d_lightbasestep;
-			d_zi += d_zibasestep;
+			d_zi = (int)((unsigned)d_zi + d_zibasestep);
 		}
 	} while (--height);
 }
@@ -1355,8 +1397,11 @@ static void D_PolysetCalcGradients (int skin_width)
 
 	t0 = r_p0[5] - r_p2[5];
 	t1 = r_p1[5] - r_p2[5];
-	r_zistepx = (int)((t1 * p01_minus_p21 - t0 * p11_minus_p21) * xstepdenominv);
-	r_zistepy = (int)((t1 * p00_minus_p20 - t0 * p10_minus_p20) * ystepdenominv);
+	/* A thin triangle can have gradients outside signed 32-bit range
+	 * even when all samples fit. Truncate before taking the low bits
+	 * used by the wrapping fixed-point edge and span steps. */
+	r_zistepx = (int)(int64_t)((t1 * p01_minus_p21 - t0 * p11_minus_p21) * xstepdenominv);
+	r_zistepy = (int)(int64_t)((t1 * p00_minus_p20 - t0 * p10_minus_p20) * ystepdenominv);
 
 //	a_sstepxfrac = r_sstepx << 16;	// was #if id386 code
 //	a_tstepxfrac = r_tstepx << 16;	// was #if id386 code
@@ -1455,7 +1500,7 @@ static void D_PolysetDrawSpans8 (spanpackage_t *pspanpackage)
 					*lpz = lzi >> 16;
 				}
 				lpdest++;
-				lzi += r_zistepx;
+				lzi = (int)((unsigned)lzi + r_zistepx);
 				lpz++;
 				llight += r_lstepx;
 				lptex += a_ststepxwhole;
@@ -1521,7 +1566,7 @@ static void D_PolysetDrawSpans8T (spanpackage_t *pspanpackage)
 							(byte *)acolormap + D_PolysetLightOffset(llight), x, y);
 				x++;
 				lpdest++;
-				lzi += r_zistepx;
+				lzi = (int)((unsigned)lzi + r_zistepx);
 				lpz++;
 				llight += r_lstepx;
 				lptex += a_ststepxwhole;
@@ -1553,6 +1598,13 @@ static void D_PolysetDrawSpans8T2 (spanpackage_t *pspanpackage)
 	short		*lpz;
 	byte		btemp;
 
+#ifdef WEBSOFT
+	if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+	{
+		D_PolysetDrawSpans8T (pspanpackage);
+		return;
+	}
+#endif
 	do
 	{
 		lcount = d_aspancount - pspanpackage->count;
@@ -1591,7 +1643,7 @@ static void D_PolysetDrawSpans8T2 (spanpackage_t *pspanpackage)
 					}
 				}
 				lpdest++;
-				lzi += r_zistepx;
+				lzi = (int)((unsigned)lzi + r_zistepx);
 				lpz++;
 				llight += r_lstepx;
 				lptex += a_ststepxwhole;
@@ -1621,6 +1673,13 @@ static void D_PolysetDrawSpans8T3 (spanpackage_t *pspanpackage)
 	int		lzi;
 	short		*lpz;
 
+#ifdef WEBSOFT
+	if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+	{
+		D_PolysetDrawSpans8T (pspanpackage);
+		return;
+	}
+#endif
 	do
 	{
 		lcount = d_aspancount - pspanpackage->count;
@@ -1658,7 +1717,7 @@ static void D_PolysetDrawSpans8T3 (spanpackage_t *pspanpackage)
 					}
 				}
 				lpdest++;
-				lzi += r_zistepx;
+				lzi = (int)((unsigned)lzi + r_zistepx);
 				lpz++;
 				llight += r_lstepx;
 				lptex += a_ststepxwhole;
@@ -1723,7 +1782,7 @@ static void D_PolysetDrawSpans8T5 (spanpackage_t *pspanpackage)
 					}
 				}
 				lpdest++;
-				lzi += r_zistepx;
+				lzi = (int)((unsigned)lzi + r_zistepx);
 				lpz++;
 				lptex += a_ststepxwhole;
 				lsfrac += a_sstepxfrac;
@@ -1891,7 +1950,9 @@ void D_RasterizeAliasPolySmooth (void)
 	// Use the span's X gradient on both left edges. Biasing negative X
 	// steps darkens even a flat triangle by one grade per 256 pixels.
 		d_lightbasestep = r_lstepy + r_lstepx * ubasestep;
-		d_zibasestep = r_zistepy + r_zistepx * ubasestep;
+		/* A steep edge's horizontal term can exceed signed range
+		 * before the vertical gradient cancels it. */
+		d_zibasestep = (int)(r_zistepy + (unsigned)r_zistepx * ubasestep);
 
 		d_ptexextrastep = ((r_sstepy + r_sstepx * d_countextrastep) >> 16) +
 				((r_tstepy + r_tstepx * d_countextrastep) >> 16) * r_affinetridesc.skinwidth;
@@ -1903,7 +1964,7 @@ void D_RasterizeAliasPolySmooth (void)
 		d_tfracextrastep = (r_tstepy + r_tstepx*d_countextrastep) & 0xFFFF;
 #endif
 		d_lightextrastep = d_lightbasestep + r_lstepx;
-		d_ziextrastep = d_zibasestep + r_zistepx;
+		d_ziextrastep = (int)((unsigned)d_zibasestep + r_zistepx);
 
 		if (currententity->model->flags & EF_SPECIAL_TRANS)
 			D_PolysetScanLeftEdgeT5 (initialleftheight);
@@ -1985,7 +2046,7 @@ void D_RasterizeAliasPolySmooth (void)
 			d_tfracbasestep = (r_tstepy + r_tstepx * ubasestep) & 0xFFFF;
 #endif
 			d_lightbasestep = r_lstepy + r_lstepx * ubasestep;
-			d_zibasestep = r_zistepy + r_zistepx * ubasestep;
+			d_zibasestep = (int)(r_zistepy + (unsigned)r_zistepx * ubasestep);
 
 			d_ptexextrastep = ((r_sstepy + r_sstepx * d_countextrastep) >> 16) +
 					((r_tstepy + r_tstepx * d_countextrastep) >> 16) * r_affinetridesc.skinwidth;
@@ -1997,7 +2058,7 @@ void D_RasterizeAliasPolySmooth (void)
 			d_tfracextrastep = (r_tstepy+r_tstepx*d_countextrastep) & 0xFFFF;
 #endif
 			d_lightextrastep = d_lightbasestep + r_lstepx;
-			d_ziextrastep = d_zibasestep + r_zistepx;
+			d_ziextrastep = (int)((unsigned)d_zibasestep + r_zistepx);
 
 			if (currententity->model->flags & EF_SPECIAL_TRANS)
 				D_PolysetScanLeftEdgeT5 (height);

@@ -134,7 +134,10 @@ static void Draw (int clipped, float opacity, byte alpha, int coverage)
 			int expected_z = TransCount ? (blocked ? 16384 : 1024) : inside && coverage == 16 ? 8192 : 0;
 			if (inside && !blocked && TransCount && (face.flags & SURF_DRAWTURB))
 			{
-				if (coverage == -8)
+				if (coverage == -12 || coverage == -11)
+					covered = (!(x & 1) && !(y & 1)) ||
+						(coverage == -11 && x % 4 == 1 && y % 4 == 1);
+				else if (coverage == -8)
 					covered = (x+y) % 2 == 0;
 				else
 				{
@@ -207,14 +210,21 @@ int main (void)
 		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
 		Draw (clipped, 0, 128, 8);
 		face.flags = SURF_TRANSLUCENT;
-		Draw (clipped, 0, ENTALPHA_DEFAULT, -1);
+		Draw (clipped, -1, ENTALPHA_DEFAULT, -1);
+		Draw (clipped, 0, ENTALPHA_DEFAULT, 0);
+		Draw (clipped, 0.5f, ENTALPHA_DEFAULT, 8);
 		brush.drawflags = DRF_TRANSLUCENT;
 		face.flags = 0;
 		texture.header.name[0] = '{';
 		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
-		Draw (clipped, 0, 128, -1);
+		Draw (clipped, 0, 128, 8);
 		texture.header.name[0] = 'r';
 	}
+	face.flags = SURF_TRANSLUCENT;
+	Draw (WORLD, -1, ENTALPHA_DEFAULT, -1);
+	Draw (WORLD, 0, ENTALPHA_DEFAULT, 0);
+	Draw (WORLD, 0.5f, ENTALPHA_DEFAULT, 8);
+	Draw (WORLD, 1, ENTALPHA_DEFAULT, 16);
 
 	/* Use the loader's flags through both edge passes, including for world
 	 * geometry. Mod substrings are case-sensitive, stock prefixes aren't. */
@@ -248,7 +258,7 @@ int main (void)
 			Draw (clipped, 0, 128, 4);
 			Draw (clipped, 0, ENTALPHA_ZERO, 0);
 			r_wateralpha.value = 0.1f;
-			Draw (clipped, 0, 255, 16);
+			Draw (clipped, 0, 255, -11);
 		}
 		r_wateralpha.value = 0.1f;
 		LoadFace ("*rtex346");
@@ -283,9 +293,9 @@ int main (void)
 		r_transwater.integer = 1;
 		if (clipped != WORLD)
 		{
-			/* Entity alpha replaces the material default either way. */
-			Draw (clipped, 0, 128, 4);
-			Draw (clipped, 0, 255, 16);
+			/* Entity opacity scales the material's half-tint coverage. */
+			Draw (clipped, 0, 128, -12);
+			Draw (clipped, 0, 255, -8);
 			Draw (clipped, 0, ENTALPHA_ZERO, 0);
 			r_lavaalpha.value = 0;
 			Draw (clipped, 0, 128, 4);
@@ -315,7 +325,7 @@ int main (void)
 		r_telealpha.value = 0.165f;
 		Draw (clipped, 0, ENTALPHA_DEFAULT, -8);
 		if (clipped != WORLD)
-			Draw (clipped, 0, 255, 16);
+			Draw (clipped, 0, 255, -8);
 		r_telealpha.value = 2;
 		Draw (clipped, 0, ENTALPHA_DEFAULT, 16);
 		LoadLiquid ("*rtex400", 0);

@@ -118,7 +118,7 @@ static void D_DrawSolidSurfaceT (surf_t *surf, int color)
 			{
 				D_BlendBrushPixel (pdest, color, row, pspan->v, surf->coverage);
 			}
-			izi += izistep;
+			izi = (int)((unsigned)izi + izistep);
 			pdest++;
 			pz++;
 		} while (--count > 0);

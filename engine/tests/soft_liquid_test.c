@@ -126,5 +126,22 @@ int main (void)
 	CheckOpacity (0.5f, 12, 4);
 	CheckOpacity (0.665f, 8, 8);
 	CheckOpacity (0.9f, 2, 14);
+
+	/* The four samples fit; the unused fifth step reaches 1.0. */
+	{
+		espan_t span = {.count = 4};
+		surf_t surface = {.flags = SURF_DRAWTURB | SURF_TRANSLUCENT, .spans = &span};
+		d_ziorigin = 0.5f;
+		d_zistepu = 0.125f;
+		d_sdivzorigin = d_tdivzorigin = d_sdivzstepu = 0;
+		memset (depth, 0, sizeof(depth));
+		Turbulent8 (&surface);
+		for (i = 0; i < 4; i++)
+			assert (depth[i] == 16384 + 4096 * i);
+		memset (depth, 0, sizeof(depth));
+		D_DrawZSpans (&span);
+		for (i = 0; i < 4; i++)
+			assert (depth[i] == 16384 + 4096 * i);
+	}
 	return 0;
 }

@@ -421,10 +421,8 @@ void R_RenderFace (msurface_t *fa, int clipflags)
 	}
 
 #ifdef WEBSOFT
-	/* Unclipped submodels and world liquids need the same pass decision:
-	 * any liquid can be translucent, and a solid one must participate in
-	 * the first edge scan. */
-	if (insubmodel || (fa->flags & SURF_DRAWTURB))
+	/* Classify marked world faces before posting edges, just like submodels. */
+	if (insubmodel || (fa->flags & (SURF_DRAWTURB | SURF_TRANSLUCENT)))
 	{
 		if (!R_SetBrushSurface (fa).visible)
 			return;

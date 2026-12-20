@@ -27,9 +27,9 @@ typedef struct {
 	newmdl_t mdl;
 	maliasskindesc_t skin;
 	trivertx_t vertices[3];
-	stvert_t st[3];
-	mtriangle_t triangle;
+	mtriangle_t triangle[2];
 	byte texels[MAX_SKIN_HEIGHT];
+	stvert_t st[3];
 } testmdl_t;
 
 /* At depth 16 these project to (512,0), (512,32), (32,32). The top
@@ -47,7 +47,7 @@ static testmdl_t mesh = {
 	},
 	.skin = {.skin = offsetof(testmdl_t, texels)},
 	.vertices = {{{16, 0, 32}, 52}, {{16, 0, 0}, 143}, {{16, 240, 0}, 143}},
-	.triangle = {.facesfront = 1, .vertindex = {0, 1, 2}, .stindex = {0, 1, 2}},
+	.triangle = {{.facesfront = 1, .vertindex = {0, 1, 2}, .stindex = {0, 1, 2}}},
 	.texels = {TEXEL}
 };
 static qmodel_t model = {.cache = {.data = &mesh}};
@@ -181,12 +181,28 @@ static void CheckOpacity (int path)
 	assert (currententity->alpha == 128 && currententity->drawflags == DRF_TRANSLUCENT);
 	Draw (0, 0, MLS_NONE);
 	CheckCoverage (8, TRANSLATED);
+	Draw (EF_HOLEY, 0, MLS_NONE);
+	CheckCoverage (8, TRANSLATED);
+	Draw (EF_TRANSPARENT, 0, MLS_NONE);
+	CheckCoverage (8, BLENDED);
+	mesh.texels[0] = 0;
+	Draw (EF_TRANSPARENT, 0, MLS_NONE);
+	CheckCoverage (0, BLENDED);
+	Draw (EF_HOLEY, 0, MLS_NONE);
+	CheckCoverage (0, TRANSLATED);
+	mesh.texels[0] = TEXEL;
 	currententity->alpha = ENTALPHA_ONE;
 	Draw (0, 0, DRF_TRANSLUCENT);
 	CheckCoverage (16, TRANSLATED);
 	r_model_alpha.value = 1;
 	currententity->alpha = ENTALPHA_ZERO;
 	Draw (0, 0, DRF_TRANSLUCENT);
+	CheckCoverage (0, TRANSLATED);
+	Draw (EF_SPECIAL_TRANS, 0, DRF_TRANSLUCENT);
+	CheckCoverage (0, TINTED);
+	Draw (EF_TRANSPARENT, 0, MLS_NONE);
+	CheckCoverage (0, BLENDED);
+	Draw (EF_HOLEY, 0, MLS_NONE);
 	CheckCoverage (0, TRANSLATED);
 	currententity->alpha = ENTALPHA_DEFAULT;
 	Draw (0, 0, DRF_TRANSLUCENT);
@@ -768,19 +784,106 @@ int main (void)
 	currententity->trivial_accept = 1;
 	r_model_alpha.value = 0;
 	r_fullbright.integer = 1;
-	currententity->alpha = ENTALPHA_ZERO;
+	currententity->alpha = ENTALPHA_DEFAULT;
 	CheckFlat (EF_SPECIAL_TRANS, 0, DRF_TRANSLUCENT, TINTED);
 	CheckFlat (EF_TRANSPARENT, 0, MLS_NONE, BLENDED);
 	CheckFlat (EF_HOLEY, 0, MLS_NONE, TRANSLATED);
-	currententity->alpha = ENTALPHA_DEFAULT;
 	r_model_alpha.value = -1;
 	CheckFlat (0, 0, DRF_TRANSLUCENT, BLENDED);
 
+	/* The left edge advances two columns per row. Its horizontal
+	 * depth contribution is 18/16, but the net step is only 5/32. */
+	{
+		finalvert_t verts[3] = {
+			{.v = {10, 0, 0, 0, 0, 1 << 27}},
+			{.v = {15, 2, 0, 0, 0, 15 << 27}},
+			{.v = {14, 2, 0, 0, 0, 6 << 27}}
+		};
+		Draw (0, 0, MLS_NONE);
+		r_affinetridesc.pfinalverts = verts;
+		D_PolysetDraw ();
+		assert (pixels[1][12] == TRANSLATED && depth[1][12] == 7168);
+
+		/* Three columns per row pushes the vertical gradient out of
+		 * range in either direction. The midpoint depth still fits. */
+		verts[1].v[0] = 17;
+		verts[2].v[0] = 16;
+		D_PolysetDraw ();
+		assert (pixels[1][13] == TRANSLATED && depth[1][13] == 7168);
+		verts[1].v[5] = 6 << 27;
+		verts[2].v[5] = 15 << 27;
+		D_PolysetDraw ();
+		assert (depth[1][13] == 16384);
+	}
+
 	/* Recursive subdivision draws the original vertices separately. */
-	r_fullbright.integer = 1;
 	currententity->trivial_accept = 3;
+	r_fullbright.integer = 0;
+	{
+		const int flags[] = {0, EF_HOLEY, EF_TRANSPARENT, 0};
+		for (i = 0; i < 4; i++)
+		{
+			Draw (flags[i], 0, i == 3 ? DRF_TRANSLUCENT : MLS_NONE);
+			assert (pixels[4][464] >= (i < 2 ? TRANSLATED : BLENDED));
+			assert (pixels[4][464] < pixels[28][110]);
+		}
+	}
+	r_fullbright.integer = 1;
+	/* Only the first blend over BACKGROUND produces the expected color. */
+	CheckFlat (EF_TRANSPARENT, 0, MLS_NONE, BLENDED);
+	CheckFlat (EF_SPECIAL_TRANS, 0, MLS_NONE, TINTED);
+	CheckFlat (0, 0, DRF_TRANSLUCENT, BLENDED);
 	Draw (0, 0, MLS_NONE);
 	assert (pixels[0][512] == TRANSLATED && pixels[32][32] == TRANSLATED);
+
+	/* One RAPO UV shared by three positions, at the end of the model
+	 * so ASan catches projection reading beyond the texture array. */
+	mesh.header.stverts = offsetof(testmdl_t, st[2]);
+	mesh.mdl.num_st_verts = 1;
+	mesh.triangle[0].stindex[1] = mesh.triangle[0].stindex[2] = 0;
+	Draw (0, 0, MLS_NONE);
+	assert (pixels[4][464] == TRANSLATED);
+	mesh.header.stverts = offsetof(testmdl_t, st);
+	mesh.mdl.num_st_verts = 3;
+
+	/* Back-skin seam: the original corner and subdivided interior
+	 * must both use the second texel, not the transparent first. */
+	mesh.mdl.skinwidth = 2;
+	mesh.triangle[0].facesfront = 0;
+	mesh.st[0].onseam = ALIAS_ONSEAM;
+	mesh.texels[0] = 0;
+	mesh.texels[1] = TEXEL;
+	Draw (EF_HOLEY, 0, MLS_NONE);
+	assert (pixels[0][512] == TRANSLATED && pixels[4][464] == TRANSLATED);
+	mesh.st[0].onseam = 0;
+	mesh.texels[0] = TEXEL;
+
+	/* A culled triangle uses seam coordinates on all three shared
+	 * vertices. The visible back skin face uses only non-seam UVs. */
+	mesh.mdl.numtris = 2;
+	mesh.st[1].onseam = ALIAS_ONSEAM;
+	mesh.texels[1] = 0;
+	mesh.triangle[1] = (mtriangle_t){.vertindex = {0, 1, 2}};
+	mesh.triangle[0] = (mtriangle_t){.facesfront = 1, .vertindex = {0, 2, 1},
+		.stindex = {1, 1, 1}};
+	for (i = 0; i <= 1; i++)
+	{
+		currententity->trivial_accept = i;
+		Draw (0, 0, MLS_NONE);
+		assert (pixels[4][464] == TRANSLATED);
+	}
+	/* Recursive subdivision must not leave isolated corner pixels. */
+	currententity->trivial_accept = 3;
+	mesh.mdl.numtris = 1;
+	Draw (0, 0, MLS_NONE);
+	assert (pixels[0][512] == BACKGROUND && !depth[0][512]);
+	mesh.triangle[0].vertindex[1] = 1;
+	Draw (EF_TRANSPARENT, 0, MLS_NONE);
+	assert (pixels[32][512] == BACKGROUND && !depth[32][512]);
+	mesh.triangle[0] = (mtriangle_t){.facesfront = 1, .vertindex = {0, 1, 2},
+		.stindex = {0, 1, 2}};
+	mesh.st[1].onseam = 0;
+	mesh.mdl.numtris = mesh.mdl.skinwidth = 1;
 
 	/* Put the long negative-X slope on the second left edge. */
 	currententity->trivial_accept = 1;
@@ -793,9 +896,33 @@ int main (void)
 	mesh.vertices[2].v[1] = 240;
 	mesh.vertices[2].v[2] = 0;
 
+	/* Near clipping leaves a quad with only its fourth point off the
+	 * left edge. Clamping that point instead of clipping loses pixels. */
+	currententity->trivial_accept = 0;
+	mesh.vertices[0].v[0] = 4;
+	mesh.vertices[0].v[2] = 6;
+	mesh.vertices[2].v[0] = 8;
+	Draw (0, 0, MLS_NONE);
+	assert (pixels[25][10] == TRANSLATED && pixels[17][10] == BACKGROUND);
+	mesh.vertices[0].v[0] = mesh.vertices[2].v[0] = 16;
+	mesh.vertices[0].v[2] = 32;
+
 	/* The gun uses the general path. Clip both right vertices, so the
 	 * rasterizer also receives interpolated light from the clipper. */
 	currententity = &cl.viewent;
+	/* Keep the projection fixed while moving to depth 5.5. The gun's
+	 * triple depth must survive both projection paths and subdivision. */
+	for (i = 0; i < 3; i++)
+		mesh.mdl.scale[i] = 5.5f / 16;
+	for (i = 0; i <= 3; i = 2 * i + 1)
+	{
+		currententity->trivial_accept = i;
+		Draw (0, 0, MLS_NONE);
+		assert (depth[4][464] == 17873);
+	}
+	for (i = 0; i < 3; i++)
+		mesh.mdl.scale[i] = 1;
+	currententity->trivial_accept = 0;
 	r_refdef.aliasvrectright = 480;
 	CheckLighting ();
 	assert (pixels[4][500] == BACKGROUND);

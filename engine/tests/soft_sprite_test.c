@@ -136,11 +136,62 @@ int main (void)
 	tint[3 << 8] = 42;
 	gl_spritealpha.value = r_fx_alpha.value = -1;
 	assert (Draw (3, true) == 16);
+	/* Invalid projection must not touch either buffer, even with
+	 * soft particles disabled and the legacy blend walkers active. */
+	for (int mode = 0; mode < 3; mode++)
+	{
+		sprite.drawflags = mode == 1 ? DRF_TRANSLUCENT : 0;
+		model.flags = mode == 2 ? EF_TRANSPARENT : 0;
+		d_zistepu = 0;
+		/* Extreme projections clamp to opposite corners of a 2x2 skin. */
+		byte skin[] = {255, 3, 3, 255};
+		cacheblock = skin;
+		cachewidth = 2;
+		bbextents = bbextentt = (2 << 16) - 1;
+		d_ziorigin = 0.25f;
+		d_sdivzorigin = 16384;
+		d_tdivzorigin = -16384;
+		assert (Draw (mode ? 42 : 3, !mode) == 16);
+		d_sdivzorigin = -16384;
+		d_tdivzorigin = 16384;
+		assert (Draw (mode ? 42 : 3, !mode) == 16);
+		/* An origin beyond either 16.16 limit cancels in projection. */
+		sprite_sadjust = 4294967296.0;
+		sprite_tadjust = -4294967296.0;
+		assert (Draw (0, false) == 0);
+		sprite_sadjust = sprite_tadjust = 0;
+		d_sdivzorigin = d_tdivzorigin = 0;
+		cacheblock = &texel;
+		cachewidth = 1;
+		bbextents = bbextentt = (1 << 16) - 1;
+		sspan_t clipped[] = {{1, 0, 4}, {2, 1, 1}, {0, 0, DS_SPAN_LIST_END}};
+		d_ziorigin = 0.25f;
+		memset (pixels, 0, sizeof(pixels));
+		memset (depth, 0, sizeof(depth));
+		D_SpriteDrawSpans (clipped);
+		assert (pixels[1][2] == (mode ? 42 : 3));
+		assert (!pixels[1][1] && !pixels[1][3]);
+		assert (depth[1][2] == (mode ? 0 : 8192));
+		d_ziorigin = NAN;
+		assert (DrawAgainst (0, 0, false) == 0);
+		d_ziorigin = 0;
+		assert (DrawAgainst (0, 0, false) == 0);
+		d_zistepu = 0.25f;
+		assert (DrawAgainst (0, 0, false) == 0);
+		d_zistepu = 1;
+		assert (DrawAgainst (0, 0, false) == 0);
+	}
+	model.flags = 0;
+	/* Pixels 1..4 have valid inverse depths 6/16..15/16, but the
+	 * unused step to pixel 5 exceeds signed fixed-point range. */
+	d_ziorigin = d_zistepu = 3.0f / 16;
 	sprite.drawflags = DRF_TRANSLUCENT;
 	assert (Draw (42, false) == 16);
 	sprite.drawflags = 0;
 	model.flags = EF_TRANSPARENT;
 	assert (Draw (42, false) == 16);
+	d_zistepu = 0;
+	d_ziorigin = 0.25f;
 	texel = 2;
 	assert (Draw (2, false) == 16);
 

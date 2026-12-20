@@ -460,6 +460,25 @@ int main(void)
     r_brush_alpha.value = -1;
     r_transwater.integer = 1;
 
+    /* A surface can request blending without an entity drawflag. */
+    {
+        entity_t wall = {0, ENTALPHA_DEFAULT, NULL};
+        surface.flags = SURF_TRANSLUCENT;
+        state = R_SoftwareBrushRenderState(&wall, &surface, &coverage);
+        assert(state.visible && state.translucent && coverage == -1);
+        r_brush_alpha.value = 0;
+        state = R_SoftwareBrushRenderState(&wall, &surface, &coverage);
+        assert(!state.visible && coverage == 0);
+        r_brush_alpha.value = 1;
+        state = R_SoftwareBrushRenderState(&wall, &surface, &coverage);
+        assert(state.visible && !state.translucent && coverage == 16);
+        wall.alpha = 128;
+        state = R_SoftwareBrushRenderState(&wall, &surface, &coverage);
+        assert(state.visible && state.translucent && coverage == 8);
+        r_brush_alpha.value = -1;
+        surface.flags = 0;
+    }
+
     for (i = 0; i < sizeof(water_values)/sizeof(water_values[0]); i++)
     {
         r_wateralpha.value = water_values[i];
@@ -504,6 +523,13 @@ int main(void)
     portal.alpha = 128;
     state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
     assert(state.visible && state.translucent && state.alpha == 0.5f);
+    r_transwater.integer = 1;
+    r_wateralpha.value = 0.33f;
+    state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
+    assert(state.visible && state.translucent && state.alpha == 0.165f);
+    assert(coverage == R_WaterCoverage(0.165f));
+    r_transwater.integer = 0;
+    r_wateralpha.value = -1;
     portal.alpha = ENTALPHA_DEFAULT;
 
     /* Name fallback still runs where content_class is 0 (brush submodels and
@@ -560,30 +586,40 @@ int main(void)
     check_soft_liquid("*lava1", 0, 1.0f);
     r_lavaalpha.value = 0;
 
-    /* Explicit entity alpha wins on every surface kind, and survives the
-     * water slider. */
+    /* Entity fades scale liquid opacity but replace regular and cutout defaults. */
     for (i = BRUSH_SURFACE_REGULAR; i <= BRUSH_SURFACE_CUTOUT; i++)
     {
+        const float full = i == BRUSH_SURFACE_LIQUID ? 0.33f : 1.0f;
         portal.alpha = 1;
         state = R_BrushEntityRenderState(&portal, i, 0.33f);
         assert(state.has_explicit_alpha && !state.visible && state.alpha == 0.0f);
         portal.alpha = 128;
         state = R_BrushEntityRenderState(&portal, i, 0.33f);
-        assert(state.visible && state.translucent && state.alpha == 0.5f);
+        assert(state.visible && state.translucent && state.alpha == 0.5f * full);
         portal.alpha = 255;
         state = R_BrushEntityRenderState(&portal, i, 0.33f);
-        assert(state.visible && state.alpha == 1.0f);
+        assert(state.visible && state.alpha == full);
+        if (i == BRUSH_SURFACE_LIQUID)
+            assert(state.translucent);
     }
 
     /* Cutouts keep their hole semantics and stay opaque by default. */
     portal.alpha = ENTALPHA_DEFAULT;
     strcpy(regular.name, "{fence");
+    r_brush_alpha.value = 0;
     surface.flags = 0;
     state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
     assert(state.cutout && !state.translucent && state.alpha == 1.0f);
     portal.alpha = 128;
     state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
     assert(state.cutout && state.translucent && state.alpha == 0.5f);
+    assert(coverage == 8);
+    portal.alpha = 2;
+    state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
+    assert(state.cutout && !state.visible && coverage == 0);
+    portal.alpha = 255;
+    state = R_SoftwareBrushRenderState(&portal, &surface, &coverage);
+    assert(state.cutout && state.visible && !state.translucent && coverage == 16);
 
     puts("PASS: brush, sprite and liquid alpha, mixed PVS, OIT passes and palette path");
     return 0;

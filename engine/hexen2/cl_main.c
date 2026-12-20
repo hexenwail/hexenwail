@@ -1492,16 +1492,17 @@ static void CL_RelinkEntities (void)
 			continue;
 
 #ifndef GLQUAKE
-		/* Brush entities keep canonical alpha until R_DrawBEntitiesOnList,
-		 * where the shared render-state classifier selects the opaque,
-		 * translucent, or skipped edge pass.  Other software model types still
-		 * use the palette renderer's established DRF_TRANSLUCENT bridge. */
+		/* Brushes select their edge pass later. WEBSOFT also reads sprite
+		 * and alias alpha directly: synthesizing a persistent drawflag
+		 * would change skin blending and survive the end of a fade. */
 		if (!ent->model || ent->model->type != mod_brush)
 		{
 			if (ent->alpha == ENTALPHA_ZERO)
 				continue;
+#ifndef WEBSOFT
 			if (ent->alpha != ENTALPHA_DEFAULT && !ENTALPHA_OPAQUE(ent->alpha))
 				ent->drawflags |= DRF_TRANSLUCENT;
+#endif
 		}
 #endif
 

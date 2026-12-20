@@ -82,9 +82,6 @@ static aedge_t	aedges[12] =
 };
 
 
-#if !id386 && !id68k
-static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv, stvert_t *pstverts);
-#endif
 static void R_AliasSetUpTransform (int trivial_accept, int pimp_flags);
 #if !id68k
 static void R_AliasTransformVector (vec3_t in, vec3_t out);
@@ -312,8 +309,6 @@ static void R_AliasPreparePoints (void)
 
 	for (i = 0 ; i < r_anumverts ; i++, fv++, av++, r_apverts++)
 	{
-//		fv->v[2] = pstverts->s;
-//		fv->v[3] = pstverts->t;
 		fv->flags = 0;
 		R_AliasTransformFinalVert (fv, av, r_apverts);
 		if (av->fv[2] < ALIAS_Z_CLIP_PLANE)
@@ -348,18 +343,15 @@ static void R_AliasPreparePoints (void)
 		if ( pfv[0]->flags & pfv[1]->flags & pfv[2]->flags & (ALIAS_XY_CLIP_MASK | ALIAS_Z_CLIP) )
 			continue;		// completely clipped
 
-		//jfm: fill in the triangles s and t into the finalvert
-		pfv[0]->v[2] = pstverts[ptri->stindex[0]].s;
-		pfv[0]->v[3] = pstverts[ptri->stindex[0]].t;
-		pfv[0]->flags |= pstverts[ptri->stindex[0]].onseam;
-
-		pfv[1]->v[2] = pstverts[ptri->stindex[1]].s;
-		pfv[1]->v[3] = pstverts[ptri->stindex[1]].t;
-		pfv[1]->flags |= pstverts[ptri->stindex[1]].onseam;
-
-		pfv[2]->v[2] = pstverts[ptri->stindex[2]].s;
-		pfv[2]->v[3] = pstverts[ptri->stindex[2]].t;
-		pfv[2]->flags |= pstverts[ptri->stindex[2]].onseam;
+		/* Clip flags belong to the vertex; the seam belongs to this
+		 * triangle's texture coordinate, not the previous triangle's. */
+		for (int j = 0; j < 3; j++)
+		{
+			const stvert_t *st = &pstverts[ptri->stindex[j]];
+			pfv[j]->v[2] = st->s;
+			pfv[j]->v[3] = st->t;
+			pfv[j]->flags = (pfv[j]->flags & ~ALIAS_ONSEAM) | st->onseam;
+		}
 
 		if ( ! ( (pfv[0]->flags | pfv[1]->flags | pfv[2]->flags) & (ALIAS_XY_CLIP_MASK | ALIAS_Z_CLIP) ) )
 		{	// totally unclipped
@@ -654,7 +646,7 @@ static void R_AliasTransformFinalVert (finalvert_t *fv, auxvert_t *av, trivertx_
 R_AliasTransformAndProjectFinalVerts
 ================
 */
-static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv, stvert_t *pstverts)
+static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv)
 {
 	int			i;
 	float		zi;
@@ -662,25 +654,21 @@ static void R_AliasTransformAndProjectFinalVerts (finalvert_t *fv, stvert_t *pst
 
 	pverts = r_apverts;
 
-	for (i = 0 ; i < r_anumverts ; i++, fv++, pverts++, pstverts++)
+	for (i = 0 ; i < r_anumverts ; i++, fv++, pverts++)
 	{
 	// transform and project
 		zi = 1.0 / (DotProduct(pverts->v, aliastransform[2]) +
 						aliastransform[2][3]);
 
-	// x, y, and z are scaled down by 1/2**31 in the transform, so 1/z is
-	// scaled up by 1/2**31, and the scaling cancels out for x and y in the
-	// projection
-		fv->v[5] = zi;
+	// Transform already supplies 2^31 / z. Apply the gun-space depth
+	// bias only to the stored depth, never to the screen projection.
+		fv->v[5] = zi * (ziscale / 2147483648.0f);
 
 		fv->v[0] = ((DotProduct(pverts->v, aliastransform[0]) +
 				aliastransform[0][3]) * zi) + aliasxcenter;
 		fv->v[1] = ((DotProduct(pverts->v, aliastransform[1]) +
 				aliastransform[1][3]) * zi) + aliasycenter;
 
-		fv->v[2] = pstverts->s;
-		fv->v[3] = pstverts->t;
-		fv->flags = pstverts->onseam;
 		fv->v[4] = R_AliasVertexLight (pverts);
 	}
 }
@@ -715,16 +703,16 @@ R_AliasPrepareUnclippedPoints
 void R_AliasPrepareUnclippedPoints (void)
 {
 	stvert_t	*pstverts;
-	finalvert_t	*fv;
 	mtriangle_t	*ptri;
 	int	i;
 
 	pstverts = (stvert_t *)((byte *)paliashdr + paliashdr->stverts);
 	r_anumverts = pmdl->numverts;
-// FIXME: just use pfinalverts directly?
-	fv = pfinalverts;
-
-	R_AliasTransformAndProjectFinalVerts (fv, pstverts);
+#if !id386 && !id68k
+	R_AliasTransformAndProjectFinalVerts (pfinalverts);
+#else
+	R_AliasTransformAndProjectFinalVerts (pfinalverts, pstverts);
+#endif
 
 	r_affinetridesc.pfinalverts = pfinalverts;
 	r_affinetridesc.ptriangles = (mtriangle_t *)
@@ -740,62 +728,31 @@ void R_AliasPrepareUnclippedPoints (void)
 		pfv[1] = &pfinalverts[ptri->vertindex[1]];
 		pfv[2] = &pfinalverts[ptri->vertindex[2]];
 
-		//jfm: fill in the triangles s and t into the finalvert
-		pfv[0]->v[2] = pstverts[ptri->stindex[0]].s;
-		pfv[0]->v[3] = pstverts[ptri->stindex[0]].t;
-		pfv[0]->flags = pstverts[ptri->stindex[0]].onseam;
-
-		pfv[1]->v[2] = pstverts[ptri->stindex[1]].s;
-		pfv[1]->v[3] = pstverts[ptri->stindex[1]].t;
-		pfv[1]->flags = pstverts[ptri->stindex[1]].onseam;
-
-		pfv[2]->v[2] = pstverts[ptri->stindex[2]].s;
-		pfv[2]->v[3] = pstverts[ptri->stindex[2]].t;
-		pfv[2]->flags = pstverts[ptri->stindex[2]].onseam;
+		/* RAPO can have fewer texture coordinates than positions. */
+		for (int j = 0; j < 3; j++)
+		{
+			const stvert_t *st = &pstverts[ptri->stindex[j]];
+			pfv[j]->v[2] = st->s;
+			pfv[j]->v[3] = st->t;
+			/* Recursive drawing samples the corners before subdivision.
+			 * Resolve the seam once here for both corners and interiors. */
+			if (!ptri->facesfront && (st->onseam & ALIAS_ONSEAM))
+				pfv[j]->v[2] += r_affinetridesc.seamfixupX16;
+			pfv[j]->flags = 0;
+		}
 
 		r_affinetridesc.ptriangles = ptri;
 
-		if (r_affinetridesc.drawtype)
-		{
-			if (currententity->model->flags & EF_SPECIAL_TRANS)
-			{
-				D_PolysetDrawFinalVertsT5 (pfv[0],pfv[1],pfv[2]);
-				D_PolysetDrawT5 ();
-			}
-			else if (currententity->drawflags & DRF_TRANSLUCENT)
-			{
-				D_PolysetDrawFinalVertsT (pfv[0],pfv[1],pfv[2]);
-				D_PolysetDrawT ();
-			}
-			else if (currententity->model->flags & EF_TRANSPARENT)
-			{
-				D_PolysetDrawFinalVertsT2 (pfv[0],pfv[1],pfv[2]);
-				D_PolysetDrawT2 ();
-			}
-			else if (currententity->model->flags & EF_HOLEY)
-			{
-				D_PolysetDrawFinalVertsT3 (pfv[0],pfv[1],pfv[2]);
-				D_PolysetDrawT3 ();
-			}
-			else
-			{
-				D_PolysetDrawFinalVerts (pfv[0],pfv[1],pfv[2]);
-				D_PolysetDraw ();
-			}
-		}
+		if (currententity->model->flags & EF_SPECIAL_TRANS)
+			D_PolysetDrawT5 ();
+		else if (currententity->drawflags & DRF_TRANSLUCENT)
+			D_PolysetDrawT ();
+		else if (currententity->model->flags & EF_TRANSPARENT)
+			D_PolysetDrawT2 ();
+		else if (currententity->model->flags & EF_HOLEY)
+			D_PolysetDrawT3 ();
 		else
-		{
-			if (currententity->model->flags & EF_SPECIAL_TRANS)
-				D_PolysetDrawT5 ();
-			else if (currententity->drawflags & DRF_TRANSLUCENT)
-				D_PolysetDrawT ();
-			else if (currententity->model->flags & EF_TRANSPARENT)
-				D_PolysetDrawT2 ();
-			else if (currententity->model->flags & EF_HOLEY)
-				D_PolysetDrawT3 ();
-			else
-				D_PolysetDraw ();
-		}
+			D_PolysetDraw ();
 	}
 }
 
@@ -1018,6 +975,14 @@ void R_AliasDrawModel (alight_t *plighting, qboolean panel)
 
 	r_affinetridesc.drawtype =
 		(trivial_accept == 3) && r_recursiveaffinetriangles;
+#ifdef WEBSOFT
+	/* Subdivision revisits pixels. Use spans whenever a texel can
+	 * blend with the destination, including odd transparent indices. */
+	if ((currententity->model->flags & EF_SPECIAL_TRANS) ||
+	    ((currententity->drawflags & DRF_TRANSLUCENT)
+	     ? r_alias_coverage < 0 : (currententity->model->flags & EF_TRANSPARENT)))
+		r_affinetridesc.drawtype = false;
+#endif
 
 	if (r_affinetridesc.drawtype)
 	{
