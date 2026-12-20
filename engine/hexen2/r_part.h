@@ -86,6 +86,30 @@ void R_DarkFieldParticles (entity_t *ent);
 
 void R_EntityParticles (entity_t *ent);
 
+/* r_partscript.c: r_particledesc, FTEQW-syntax scripted effects (#1304 R1).
+ * r_partscript_live is 0 unless a config defined at least one effect; every
+ * hook tests it first, so with r_particledesc "" none of them do anything.
+ * Each R_PartScript_* that returns qboolean is true when a scripted effect
+ * took the call, and the built-in effect must then not run. */
+extern int	r_partscript_live;
+void	R_PartScript_Init (void);
+void	R_PartScript_Clear (void);
+void	R_PartScript_Update (float frametime);
+qboolean R_PartScript_Effect (const char *name, const vec3_t org, const vec3_t dir, float count, int color);
+qboolean R_PartScript_ColorEffect (const char *prefix, const vec3_t org, const vec3_t dir, float count, int color);
+qboolean R_PartScript_RunParticleEffect (const vec3_t org, const vec3_t dir, int color, int count);
+qboolean R_PartScript_RunParticleEffectN (int kind, const vec3_t org, const vec3_t a, const vec3_t b,
+					  float radius, int color, int effect, int count);
+qboolean R_PartScript_Trail (const vec3_t start, const vec3_t end, int type);
+qboolean R_PartScript_Weather (const char *prefix, const vec3_t mins, const vec3_t maxs, const vec3_t dir,
+			       int count, int color);
+#ifdef GLQUAKE
+void	R_PartScript_Draw (qboolean showtris);
+void	R_PartScript_TexturesPurged (void);	/* from D_ClearOpenGLTextures */
+#else
+void	R_PartScript_DrawSoft (void);
+#endif
+
 /*
  * NOTES: R_EntityParticles and R_ParticleExplosion2
  *	actually are not used; R_BlobExplosion draws Quake's tarbaby (#1213).

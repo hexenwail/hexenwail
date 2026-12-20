@@ -186,8 +186,11 @@ static qboolean HWCL_ParseTempEntity (void)
 			if (count)
 				R_AddDecal (pos, type == HWTE_GUNSHOT ? DECAL_IMPACT : DECAL_BLOOD);
 #endif
-			R_RunParticleEffect (pos, vec3_origin,
-					type == HWTE_GUNSHOT ? 0 : 73, 20 * count);
+			if (!(r_partscript_live &&
+			      R_PartScript_Effect (type == HWTE_GUNSHOT ? "te_gunshot" : "te_blood",
+						   pos, NULL, count, -1)))
+				R_RunParticleEffect (pos, vec3_origin,
+						type == HWTE_GUNSHOT ? 0 : 73, 20 * count);
 		}
 		return true;
 
@@ -198,7 +201,9 @@ static qboolean HWCL_ParseTempEntity (void)
 #ifdef GLQUAKE
 			R_AddDecal (pos, DECAL_BLOOD);
 #endif
-			R_RunParticleEffect (pos, vec3_origin, 225, 50);
+			if (!(r_partscript_live &&
+			      R_PartScript_Effect ("te_lightningblood", pos, NULL, 1, -1)))
+				R_RunParticleEffect (pos, vec3_origin, 225, 50);
 		}
 		return true;
 

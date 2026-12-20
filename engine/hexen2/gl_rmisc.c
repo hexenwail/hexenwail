@@ -871,6 +871,8 @@ void D_ClearOpenGLTextures (int last_tex)
 	SbarQ_TexturesPurged ();
 	/* ...and so do the Quake menus' (#1227) */
 	MQ_ArtPurged ();
+	/* ...and r_particledesc's textures (#1304 R1) */
+	R_PartScript_TexturesPurged ();
 
 	Con_DPrintf ("Purged OpenGL textures\n");
 }
