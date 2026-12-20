@@ -1270,14 +1270,8 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 	{	// warp texture — apply per-liquid alpha + light tinting
 		float turb_alpha = render_state.alpha;
 		qboolean turb_blend = render_state.translucent;
-		/* R_LiquidAlpha is authoritative for turb surfaces unless the entity
-		 * carries an explicit protocol alpha.  The translucent prelude otherwise
-		 * uses the regular brush alpha and enables BLEND; for a
-		 * turb surface
-		 * (e.g. func_illusionary over a lava pit) we override with the
-		 * per-liquid alpha so default lava stays opaque even though
-		 * the brush ent is flagged translucent.  uhexen2-gbmv,
-		 * continuation of 479f1304f. */
+		/* The classifier combines the liquid material with any entity
+		 * fade. DRF_TRANSLUCENT alone must not dim opaque lava. */
 		if (turb_blend)
 		{
 			R_SetBlend (true);

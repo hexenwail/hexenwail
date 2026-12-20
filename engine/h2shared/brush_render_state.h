@@ -50,6 +50,10 @@ static inline brush_render_state_t R_ClassifyBrushRenderState (
 	state.has_explicit_alpha = input->has_explicit_alpha;
 	state.alpha = input->has_explicit_alpha ? input->explicit_alpha :
 		input->default_alpha;
+	/* Liquid opacity belongs to the material, unlike the fallback for
+	 * DRF_TRANSLUCENT on ordinary brushes. Entity fades scale it. */
+	if (input->has_explicit_alpha && input->surface_kind == BRUSH_SURFACE_LIQUID)
+		state.alpha *= input->default_alpha;
 	state.visible = state.alpha > 0.0f;
 	state.cutout = input->surface_kind == BRUSH_SURFACE_CUTOUT;
 	state.translucent = false;
