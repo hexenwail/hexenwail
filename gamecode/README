@@ -237,8 +237,8 @@ Hexenwail fork (diverges from 1.29c):
 =====================================
 
 2026-12-20 [#1355]:
-- War sidesteps when stuck running against a pillar in the Coliseum
-  of War (romeric6), in both h2 and portals.
+- War turns around pillars in the Coliseum of War (romeric6) instead
+  of repeatedly sidestepping against them, in both h2 and portals.
 
 2026-12-20 [jsHexen2-progs 352c55b..0beb5d6]:
 - ef1be84 (merged in c2aa77a) brings the variant our trigger relinking
