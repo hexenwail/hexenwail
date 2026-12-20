@@ -756,6 +756,8 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 				switchnames[nswitch++] = e->targetname;
 			if (j < nswitch)
 				e->style = RTL_FIRST_SWITCH_STYLE + j;
+			else
+				world->flags |= RTW_STYLE_OVERFLOW;
 		}
 	}
 

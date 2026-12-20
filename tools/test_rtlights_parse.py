@@ -138,6 +138,7 @@ WFIELDS = ["n", "numentities", "overflow", "flags", "numsuns", "minlight", "mr",
 SPOT, COLORED, TORCH, DARK, NOSHADOW = 1, 2, 4, 8, 32
 RTW_SUN, RTW_MINLIGHT, RTW_EXTRAS, RTW_MODERN = 1, 2, 4, 8
 RTW_TRUNCATED = 16
+RTW_STYLE_OVERFLOW = 32
 MAXR = 4096.0
 
 
@@ -395,6 +396,17 @@ def check_rules(exe):
                      + ent(("classname", "light"), ("style", "300")))
     for i, v in enumerate([32, 33, 32, 5, 34, 0]):
         expect("switch style %d" % i, L[i], style=v)
+
+    switches = WORLD + "".join(ent(("classname", "light"), ("targetname", str(i)))
+                                for i in range(224))
+    switches += ent(("classname", "light"), ("targetname", "0"))
+    w, L = run_parse(exe, switches)
+    expect("full switch table can reuse a name", w, flags=0)
+    expect("last automatic style", L[223], style=255)
+    expect("reused style", L[224], style=32)
+    w, L = run_parse(exe, switches + ent(("classname", "light"), ("targetname", "extra")))
+    expect("switch exhaustion is not light overflow", w, flags=RTW_STYLE_OVERFLOW, overflow=0)
+    expect("no style wraparound", L[225], style=0)
 
     # MatchTargets: a light takes the style of the first entity its target
     # names, when that one has one; and it becomes a spotlight toward it
@@ -752,6 +764,8 @@ def oracle(text, lit, maxl=2048):
                     switch.append(e["targetname"])
                 if e["targetname"] in switch:
                     e["style"] = 32 + switch.index(e["targetname"])
+                else:
+                    world["flags"] |= RTW_STYLE_OVERFLOW
     if modern:
         world["flags"] |= RTW_MODERN
     world["numsuns"] = 0

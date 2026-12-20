@@ -249,6 +249,10 @@ static void RTL_LoadLights (rtl_source_t source)
 		}
 	}
 
+	if (rtl_world.flags & RTW_STYLE_OVERFLOW)
+		Con_Printf ("rtlights: %s exhausted automatic light styles %d-%d; "
+			    "additional BSP switches may not control their lights\n",
+			    cl.worldmodel->name, RTL_FIRST_SWITCH_STYLE, RTL_MAX_STYLE);
 	if (rtl_world.flags & RTW_TRUNCATED)
 		Con_Printf ("rtlights: %s has more than %d entities; later lights, targets "
 			    "and shadow casters ignored\n", cl.worldmodel->name, RTL_MAX_ENTITIES);
