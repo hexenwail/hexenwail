@@ -143,6 +143,14 @@ int main (void)
 		sprite.drawflags = mode == 1 ? DRF_TRANSLUCENT : 0;
 		model.flags = mode == 2 ? EF_TRANSPARENT : 0;
 		d_zistepu = 0;
+		sspan_t clipped[] = {{1, 0, 4}, {2, 1, 1}, {0, 0, DS_SPAN_LIST_END}};
+		d_ziorigin = 0.25f;
+		memset (pixels, 0, sizeof(pixels));
+		memset (depth, 0, sizeof(depth));
+		D_SpriteDrawSpans (clipped);
+		assert (pixels[1][2] == (mode ? 42 : 3));
+		assert (!pixels[1][1] && !pixels[1][3]);
+		assert (depth[1][2] == (mode ? 0 : 8192));
 		d_ziorigin = NAN;
 		assert (DrawAgainst (0, 0, false) == 0);
 		d_ziorigin = 0;

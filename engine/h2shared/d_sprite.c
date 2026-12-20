@@ -105,8 +105,6 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 	}
 #endif
 
-	sstep = 0;	// keep compiler happy
-	tstep = 0;	// ditto
 
 	pbase = cacheblock;
 
@@ -165,7 +163,15 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 
 			count -= spancount;
 
-			if (count)
+			/* A one-pixel tail already has its final coordinates.
+			 * Don't project it again or reuse the previous span's step. */
+			if (spancount == 1)
+			{
+				snext = s;
+				tnext = t;
+				sstep = tstep = 0;
+			}
+			else if (count)
 			{
 			// calculate s/z, t/z, zi->fixed s and t at far end of span,
 			// calculate s and t steps across span by shifting
@@ -216,11 +222,8 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 				else if (tnext < 8)
 					tnext = 8;	// guard against round-off error on <0 steps
 
-				if (spancount > 1)
-				{
-					sstep = (snext - s) / (spancount - 1);
-					tstep = (tnext - t) / (spancount - 1);
-				}
+				sstep = (snext - s) / (spancount - 1);
+				tstep = (tnext - t) / (spancount - 1);
 			}
 
 			do
@@ -281,8 +284,6 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 	byte		btemp;
 	short		*pz;
 
-	sstep = 0;	// keep compiler happy
-	tstep = 0;	// ditto
 
 	pbase = cacheblock;
 
@@ -340,7 +341,13 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 
 			count -= spancount;
 
-			if (count)
+			if (spancount == 1)
+			{
+				snext = s;
+				tnext = t;
+				sstep = tstep = 0;
+			}
+			else if (count)
 			{
 			// calculate s/z, t/z, zi->fixed s and t at far end of span,
 			// calculate s and t steps across span by shifting
@@ -391,11 +398,8 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 				else if (tnext < 8)
 					tnext = 8;	// guard against round-off error on <0 steps
 
-				if (spancount > 1)
-				{
-					sstep = (snext - s) / (spancount - 1);
-					tstep = (tnext - t) / (spancount - 1);
-				}
+				sstep = (snext - s) / (spancount - 1);
+				tstep = (tnext - t) / (spancount - 1);
 			}
 
 			do
@@ -440,8 +444,6 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 	byte		btemp;
 	short		*pz;
 
-	sstep = 0;	// keep compiler happy
-	tstep = 0;	// ditto
 
 	pbase = cacheblock;
 
@@ -499,7 +501,13 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 
 			count -= spancount;
 
-			if (count)
+			if (spancount == 1)
+			{
+				snext = s;
+				tnext = t;
+				sstep = tstep = 0;
+			}
+			else if (count)
 			{
 			// calculate s/z, t/z, zi->fixed s and t at far end of span,
 			// calculate s and t steps across span by shifting
@@ -550,11 +558,8 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 				else if (tnext < 8)
 					tnext = 8;	// guard against round-off error on <0 steps
 
-				if (spancount > 1)
-				{
-					sstep = (snext - s) / (spancount - 1);
-					tstep = (tnext - t) / (spancount - 1);
-				}
+				sstep = (snext - s) / (spancount - 1);
+				tstep = (tnext - t) / (spancount - 1);
 			}
 
 			do
