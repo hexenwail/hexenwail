@@ -255,6 +255,13 @@ def check_rules(exe):
     w, lights = run_parse(exe, normal + ' fov=180\n' + normal + ' fademin=50 fademax=10', "file")
     expect("invalid normal-only rows", w, badrows=2, firstbad=1)
     expect("invalid modes cannot suppress entity fallback", lights[0], light=99)
+    w, lights = run_parse(exe, '1 2 3 42 1 1 1 0 "unfinished\n'
+                          '1 2 3 42 1 1 1 0 "fov=60\n'
+                          '4 5 6 120 // "ignored\n', "file")
+    expect("unterminated fields stay on their rows", w, n=1, badrows=2, firstbad=1)
+    expect("quote in comment is harmless", lights[0], entnum=3, radius=120)
+    w, lights = run_parse(exe, '1 2 3 "42', "file")
+    expect("truncated radius keeps entity fallback", lights[0], light=99)
     row = '1 2 3 420 1 .5 .25 3 "" 0 30 90 15 .25 0 1 1 2 nearclip=4 fov='
     w, lights = run_parse(exe, "\n".join(row + v for v in
                           ("nan", "180", "60bad", "-10", "60", "0")), "file")

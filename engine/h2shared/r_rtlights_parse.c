@@ -514,13 +514,15 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	return ((int)v[MODES] & 2) ? 1 : -1;
 }
 
-/* RTL_Token sees one sidecar row at a time. Blank block comments without
- * joining records or losing the physical line numbers used in diagnostics. */
-static int RTL_FileComments (char *p, int inblock)
+/* Block comments can span records, quoted fields cannot. Strip comments
+ * in place and reject an unterminated field on its own physical line. */
+static int RTL_PrepareFileRow (char *p, int *inblock)
 {
+	if (!*inblock && !strpbrk (p, "\"/"))
+		return 1;
 	while (*p)
 	{
-		if (inblock)
+		if (*inblock)
 		{
 			char *end = strstr (p, "*/");
 			if (!end)
@@ -530,7 +532,7 @@ static int RTL_FileComments (char *p, int inblock)
 			}
 			memset (p, ' ', end + 2 - p);
 			p = end + 2;
-			inblock = 0;
+			*inblock = 0;
 			continue;
 		}
 		p += strspn (p, " \t");
@@ -540,19 +542,20 @@ static int RTL_FileComments (char *p, int inblock)
 		{
 			*p++ = ' ';
 			*p++ = ' ';
-			inblock = 1;
+			*inblock = 1;
 		}
 		else if (*p == '"')
 		{
 			p++;
 			p += strcspn (p, "\"");
-			if (*p)
-				p++;
+			if (!*p)
+				return 0;
+			p++;
 		}
 		else
 			p += strcspn (p, " \t");
 	}
-	return inblock;
+	return 1;
 }
 
 int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *world)
@@ -577,9 +580,7 @@ int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *worl
 		if (*text == '\n')
 			*text++ = 0;
 		line++;
-		if (inblock || strstr (row, "/*"))
-			inblock = RTL_FileComments (row, inblock);
-		status = RTL_FileLight (row, &l);
+		status = RTL_PrepareFileRow (row, &inblock) ? RTL_FileLight (row, &l) : 0;
 		if (!status)
 		{
 			row += strspn (row, " \t");
