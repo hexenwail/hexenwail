@@ -452,6 +452,26 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	l->style = (int)v[STYLE];
 	l->corona = fmaxf (0, v[CORONA]);
 	l->coronasize = fmaxf (0, v[SIZE]);
+	/* FTE appends named options after the mode bits. Its AngleVectors
+	 * pitch is positive down, the opposite of a compiler mangle. */
+	while ((row = RTL_Token (row, token)) != NULL)
+	{
+		if (!strncmp (token, "fov=", 4))
+		{
+			float	fov = strtof (token + 4, &end);
+			float	mangle[3] = {v[YAW], -v[PITCH], 0};
+
+			if (end == token + 4 || *end || !isfinite (fov) || fov < 0 || fov >= 180)
+				return 0;
+			if (fov > 0)
+			{
+				RTL_MangleDir (mangle, l->spotdir);
+				l->spotcos = (float)cos (fov * (M_PI / 360.0));
+				l->flags |= RTL_SPOT;
+			}
+			break;
+		}
+	}
 	return 1;
 }
 

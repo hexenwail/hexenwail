@@ -222,6 +222,13 @@ def check_rules(exe):
     expect("entity fallback", lights[0], light=99)
     w, lights = run_parse(exe, '1 2 3 42 1 1 1 0 "" 0 0 0 0 1 0 1 1 1', "file")
     expect("normal mode only", w, n=0)
+    row = '1 2 3 420 1 .5 .25 3 "" 0 30 90 15 .25 0 1 1 2 nearclip=4 fov='
+    w, lights = run_parse(exe, "\n".join(row + v for v in
+                          ("nan", "180", "60bad", "-10", "60", "0")), "file")
+    expect("valid cones only", w, n=2)
+    expect("FTE pitch down, yaw left", lights[0], flags=COLORED | SPOT,
+           sx=0, sy=math.sqrt(.75), sz=-.5, spotcos=math.sqrt(.75))
+    expect("zero fov is omnidirectional", lights[1], flags=COLORED)
 
     # classname prefix, case-sensitive, and the default intensity
     w, L = run_parse(exe, WORLD
