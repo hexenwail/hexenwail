@@ -1068,6 +1068,37 @@ static void compare_case (void)
 		st_crease++;
 }
 
+/* A swoop uses SV_PushEntity rather than the QuakeC movestep path. */
+static void flight_case (void)
+{
+	edict_t	*ent = &edicts[1];
+	vec3_t	push = {4, 0, 0};
+	trace_t	trace;
+
+	gen_world ();
+	gen_corner ();
+	SV_ClearWorld ();
+	ent->v.solid = SOLID_SLIDEBOX;
+	ent->v.movetype = MOVETYPE_FLY;
+	ent->v.flags = FL_MONSTER | FL_FLY;
+	ent->v.hull = 2;
+	VectorSet (ent->v.mins, -16, -16, 0);
+	VectorSet (ent->v.maxs, 16, 16, 36);
+	VectorSet (ent->v.size, 32, 32, 36);
+	VectorCopy (ent->v.mins, models[1].hulls[1].clip_mins);
+	VectorSet (ent->v.origin, 66, 0, 32);
+	SV_LinkEdict (ent, false);
+	trace = SV_PushEntity (ent, push);
+	if (!trace.allsolid || ent->v.origin[0] != 66 || trace.endpos[0] != 66)
+		report (n_cases, "flight", "velocity moved the monster deeper into the wall");
+	ent->v.origin[0] = 66;
+	SV_LinkEdict (ent, false);
+	push[0] = -4;
+	trace = SV_PushEntity (ent, push);
+	if (!trace.startsolid || trace.allsolid || ent->v.origin[0] != 62)
+		report (n_cases, "flight", "velocity could not move the monster out of the wall");
+}
+
 static void floor_check (const char *name, long have, long want)
 {
 	if (have < want)
@@ -1118,6 +1149,7 @@ int main (void)
 		for (k = 0; k < 60; k++)
 			compare_case ();
 	}
+	flight_case ();
 
 	printf ("outcomes: calls by helper:");
 	for (k = 0; k < NKINDS; k++)

@@ -12,8 +12,7 @@
 # real engine/rust/world_target.c with the variant's headers.  The C original
 # goes in once, as plain IEEE C (see diff_harness.c for why no engine-flags
 # build), and the run is repeated with --coverage, where every line of the
-# original must run, but the one line proven unreachable below.  Both runs
-# are under a timeout.
+# original must run.  Both runs are under a timeout.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -84,35 +83,14 @@ cov_pass() {
 	gcov_file="$OUT/cov/$fixture.gcov"
 	[ -f "$gcov_file" ] || { echo "FAIL: gcov produced no $fixture.gcov" >&2; ls "$OUT/cov" >&2; exit 1; }
 
-	# One line is exempt, by position, because no input reaches it: the body of
-	# SV_ClipToLinks's `else if (trace.startsolid)`.  The `if` just before it
-	# takes every trace with allsolid, startsolid or a nearer fraction, so a trace
-	# reaching the `else` has startsolid clear.  The line is found from its own
-	# text inside that else-if, which must occur exactly once.
-	anchor_if='else if (trace.startsolid)'
-	mapfile -t at_if < <(grep -nF -- "$anchor_if" "$here/$fixture" | cut -d: -f1)
-	if [ "${#at_if[@]}" -ne 1 ]; then
-		echo "FAIL: the exemption anchor occurs ${#at_if[@]} times in $fixture; expected 1" >&2
-		exit 1
-	fi
-	at=("$((at_if[0] + 1))")
-	[ "$(sed -n "${at[0]}p" "$here/$fixture" | tr -d '\t ')" = 'clip->trace.startsolid=true;' ] || {
-		echo "FAIL: the line after the anchor in $fixture is not the dead startsolid store" >&2
-		exit 1
-	}
-	grep -B1 -F -- "$anchor_if" "$here/$fixture" | head -1 | grep -qF 'trace.allsolid || trace.startsolid' || \
-		grep -B12 -F -- "$anchor_if" "$here/$fixture" | grep -qF 'if (trace.allsolid || trace.startsolid || trace.fraction < clip->trace.fraction)' || {
-		echo "FAIL: the test before the anchor in $fixture no longer takes startsolid; the proof no longer holds" >&2
-		exit 1
-	}
-	unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" | awk -F: -v a="${at[0]}" '{ if ($2 + 0 != a) print }' || true)
+	unrun=$(grep -E '^ *(#####|=====):' "$gcov_file" || true)
 	if [ -n "$unrun" ]; then
 		echo "FAIL: lines of $fixture the harness never ran:" >&2
 		printf '%s\n' "$unrun" >&2
 		exit 1
 	fi
 	lines=$(grep -cE '^ *[0-9]+\*?:' "$gcov_file" || true)
-	echo "coverage: every executable line of $fixture ran ($lines), except the unreachable startsolid store"
+	echo "coverage: every executable line of $fixture ran ($lines)"
 }
 
 # The coverage pass shares no file with the optimized one (its own $OUT/cov:

@@ -13,8 +13,8 @@
 // fliers and swimmers, a step-up-then-down trace for walkers, then
 // SV_CheckBottom to refuse a step that leaves a corner over a ledge.
 // SV_MoveToGoal and SV_NewChaseDir are the QuakeC movetogoal builtin's chase
-// logic over them.  The C originals moved verbatim into
-// engine/rust/sv_move/tests/.
+// logic over them. The C references in engine/rust/sv_move/tests/ include
+// the allsolid flight fix (#1323).
 //
 // THE DIAGNOSTICS STAY C
 //
@@ -391,7 +391,10 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
                 }
             }
 
-            if trace.fraction == 1.0 {
+            // A wholly solid sweep can still have the initial fraction 1
+            // and requested endpos. Allow escaping a starting overlap, but
+            // never step farther through solid (#1323).
+            if trace.fraction == 1.0 && trace.allsolid == 0 {
                 #[cfg(feature = "world_trace_hw")]
                 if (flags(ent) & f.fl_swim) != 0 && SV_PointContents(trace.endpos.as_mut_ptr()) == CONTENTS_EMPTY {
                     SV_DebugMoveStep_Log(ent, &trace, c"swim monster left water (frac=%.2f)".as_ptr(), trace.fraction as f64);
