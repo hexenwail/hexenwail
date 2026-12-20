@@ -397,7 +397,7 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 
 	rtl_stat_off = rtl_stat_pvs = rtl_stat_frustum = rtl_stat_kept = rtl_stat_dropped = 0;
 	rtl_stat_empty = rtl_stat_faded = 0;
-	if (!R_RTLights_Shading () || max <= 0)
+	if (!R_RTLights_Shading () || max < 0 || (!max && !r_rtworld_stats.integer))
 		return 0;
 	if (!r_novis.integer && r_viewleaf && rtl_leafbits)
 		pvs = Mod_LeafPVS (r_viewleaf, cl.worldmodel);
@@ -444,6 +444,13 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 		if (l->viewfade <= 0.0f)
 		{
 			rtl_stat_faded++;
+			continue;
+		}
+		/* Dynamic lights filled the grid. Count only lights that survived
+		 * culling, without building or sorting a list we cannot use. */
+		if (!max)
+		{
+			rtl_stat_dropped++;
 			continue;
 		}
 		rank[n].light = i;

@@ -396,7 +396,14 @@ int d_lightstylevalue[256];
 static byte pvsbits[8];
 static int pvscalls;
 byte *Mod_LeafPVS (mleaf_t *leaf, qmodel_t *model) { (void)leaf; (void)model; pvscalls++; return pvsbits; }
-void Con_Printf (const char *fmt, ...) { (void)fmt; }
+#include <stdarg.h>
+void Con_Printf (const char *fmt, ...)
+{
+    va_list args;
+    va_start (args, fmt);
+    vprintf (fmt, args);
+    va_end (args);
+}
 static rtlight_t rtl_lights[RTL_MAX_LIGHTS];
 static int rtl_numlights;
 static const qmodel_t *rtl_model;
@@ -485,6 +492,9 @@ int main (void)
     /* Light 2 has twice the apparent radius of 4 but only 1/6 brightness. */
     rtl_lights[2].fademax = 22;
     sel ("fadecap", 3);
+    r_rtworld_stats.integer = 1;
+    sel ("saturated", 0);
+    r_rtworld_stats.integer = 0;
     for (i = 1; i <= 3; i++) rtl_lights[i].fademax = 0;
     rtl_lights[4].radius = 1000;          /* farthest, but reaches far: ranks first */
     sel ("reach", 2);
@@ -536,6 +546,9 @@ fade n=4 off=0 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
 no output 0 faded 1
 brightness 1 0.5 0
 fadecap n=3 off=0 pvs=0 fr=0 kept=3 drop=1 : 0 1 4
+no output 0 faded 1
+rtworld: 5 lights, 0 active, 4 dropped past the cap; culled 0 style off, 0 PVS, 0 frustum, 0 no output, 1 faded
+saturated n=0 off=0 pvs=0 fr=0 kept=0 drop=4 :
 no output 0 faded 1
 reach n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 4
 near n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
