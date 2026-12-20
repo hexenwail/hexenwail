@@ -81,6 +81,7 @@ qboolean R_Coronas_WantDepth (void)
  * it: a miss writes nothing. */
 static qboolean Corona_Traced (const vec3_t org, float dist, float bias)
 {
+	hull_t	*hull = &cl.worldmodel->hulls[0];
 	trace_t	trace;
 	vec3_t	end, d;
 
@@ -92,7 +93,7 @@ static qboolean Corona_Traced (const vec3_t org, float dist, float bias)
 	trace.fraction = 1;
 	trace.allsolid = true;
 	VectorCopy (end, trace.endpos);
-	SV_RecursiveHullCheck (cl.worldmodel->hulls, 0, 0, 1, r_origin, end, &trace);
+	SV_RecursiveHullCheck (hull, hull->firstclipnode, 0, 1, r_origin, end, &trace);
 	return trace.fraction < 1;
 }
 
