@@ -301,6 +301,10 @@ int main (void)
     cl_dlights[7].color[0] = 1; cl_dlights[7].color[1] = 0.5f; cl_dlights[7].color[2] = 0;
     cl_dlights[5].die = 9; cl_dlights[5].radius = 200;
     cl_dlights[9].die = 11; cl_dlights[9].radius = 0;
+    /* Live, positive-radius black lights must not reserve slots or shift
+       the source indices of the two contributing dynamic lights. */
+    cl_dlights[1].die = 11; cl_dlights[1].radius = 500;
+    cl_dlights[6].die = 11; cl_dlights[6].radius = 500; cl_dlights[6].dark = 1;
     r_dynamic.integer = 1;
     R_LightCluster_GatherLights ();
     dump ("A");
@@ -311,7 +315,10 @@ int main (void)
     R_LightCluster_GatherLights ();
     dump ("C");
     gl_flashblend.integer = 0;
-    for (i = 0; i < MAX_DLIGHTS; i++) { cl_dlights[i].die = 11; cl_dlights[i].radius = 10 + i; }
+    for (i = 0; i < MAX_DLIGHTS; i++) {
+        cl_dlights[i].die = 11; cl_dlights[i].radius = 10 + i;
+        cl_dlights[i].color[i % 3] = 1;
+    }
     R_LightCluster_GatherLights ();
     printf ("D n=%d d=%d asked=%d first=%d last=%d\n", lc_numlights, lc_numdlights, asked, lc_src[0], lc_src[127]);
     /* a map light's name is its index in the map's list, whatever order
@@ -692,7 +699,9 @@ MUTANTS = [
      "		out->origin[0] = dl->origin[0];"),
     (LC, "gather: r_dynamic 0 drops map lights too", "	n = 0;\n	if (r_dynamic.integer && !gl_flashblend.integer)\n	{",
      "	n = 0;\n	if (!r_dynamic.integer || gl_flashblend.integer)\n		return;\n	{"),
-    (LC, "gather: dlights not counted", "		lc_numdlights++;\n", ""),
+    (LC, "gather: dlights not counted", "lc_numdlights = n;", "lc_numdlights = 0;"),
+    (LC, "gather: black lights take slots", "if (!dl->color[0] && !dl->color[1] && !dl->color[2])",
+     "if (0)"),
     (LC, "alias lookups for map lights", "	       lc_numdlights > 0 && !r_fullbright.integer;",
      "	       lc_numlights > 0 && !r_fullbright.integer;"),
     (LC, "bind: on without a grid", "float	on = (lc_valid_this_frame && R_RTLights_Shading ()) ? 1.0f : 0.0f;",
