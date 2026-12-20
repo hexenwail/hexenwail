@@ -47,6 +47,8 @@ const PROGRAM_SPECS = [
   ['sky_layers', 'RPROG_SKY_LAYERS', 'ssky_layers_vert', 'ssky_layers_frag'],
   ['sky_boxside', 'RPROG_SKY_BOXSIDE', 'ssky_side_vert', 'ssky_side_frag'],
   ['sky_cubemap', 'RPROG_SKY_CUBEMAP', 'ssky_cube_vert', 'ssky_cube_frag'],
+  // r_coronas' flares (#1304 L6), every tier; flat varyings are ES 3.00.
+  ['corona', 'RPROG_CORONA', 'scorona_vert', 'scorona_frag'],
   ['postprocess', 'RPROG_POSTPROCESS', 'spp_vert', 'spp_frag'],
   // The bloom and OIT-resolve stages are engine/shaders files since #450.
   ['bloom_bright', 'RPROG_BLOOM_BRIGHT', 'sbloom_vert', 'sbloom_bright_frag'],
@@ -490,6 +492,69 @@ function checkSurfaceEffects(gl, program, name) {
   }
 }
 
+// A light at z=32 in a 17x17 viewport offset within a larger depth texture.
+// Occluding the source should dim even the part of the halo away from it.
+function checkCorona(gl, program) {
+  const vao = gl.createVertexArray();
+  const corners = gl.createBuffer();
+  const ubo = gl.createBuffer();
+  const depth = gl.createTexture();
+  gl.bindVertexArray(vao);
+  gl.useProgram(program);
+  gl.viewport(4, 7, 17, 17);
+  gl.disable(gl.DITHER);
+  gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+  gl.vertexAttrib3f(0, 0, 0, -32);
+  gl.vertexAttrib2f(2, 24, 8);
+  gl.vertexAttrib4f(3, 1, .5, 0, 8);
+  const id = gl.getUniformBlockIndex(program, 'VertParams');
+  const data = new Float32Array(gl.getActiveUniformBlockParameter(program, id, gl.UNIFORM_BLOCK_DATA_SIZE) / 4);
+  data[0] = data[5] = 1;
+  data[11] = -1; // clip w = -eye z
+  gl.uniformBlockBinding(program, id, 0);
+  gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, depth);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.uniform1i(gl.getUniformLocation(program, 'u_soft_depth'), 1);
+  const pixels = new Uint32Array(32 * 32);
+  const pixel = new Uint8Array(4);
+  for (const reverse of [false, true]) {
+    const d = z => Math.round(0xffffffff * (reverse ? 4 / z : 1 - 4 / z));
+    for (const [side, expected] of [['none', 160], ['left', 80], ['both', 0], ['off', 160]]) {
+      // Only the patch around the source is clear. Its own fixture at
+      // z=28 should not occlude the light, but a wall at z=8 must.
+      pixels.fill(d(8));
+      for (let y = 13; y <= 17; ++y) {
+        if (side === 'none' || side === 'left')
+          pixels.fill(d(28), 32 * y + (side === 'left' ? 13 : 10), 32 * y + 15);
+      }
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 32, 32, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, pixels);
+      data.set([8.5,0,0,0, 0,8.5,0,0, 0,0,side === 'off' ? 0 : reverse ? 4 : -4,0,
+                12.5,15.5,reverse ? 0 : 1,1], 48);
+      gl.bufferData(gl.UNIFORM_BUFFER, data, gl.DYNAMIC_DRAW);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.readPixels(12, 15, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      if (Math.abs(pixel[0] - expected) > 1 || Math.abs(pixel[1] - expected / 2) > 1)
+        throw new Error(`corona ${side} reverse=${reverse}: expected red ${expected}, got ${pixel}`);
+      gl.readPixels(16, 15, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      if (Math.abs(pixel[0] - expected * .205) > 1)
+        throw new Error(`corona falloff ${side} reverse=${reverse}: got ${pixel}`);
+    }
+  }
+  gl.deleteTexture(depth);
+  gl.deleteBuffer(ubo);
+  gl.deleteBuffer(corners);
+  gl.deleteVertexArray(vao);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.useProgram(null);
+}
+
 // Run the engine programs (not stand-ins) on generated grayscale and
 // highlight fixtures. No art or client build is required for this check.
 function checkDisplay(gl, name, program) {
@@ -594,6 +659,7 @@ export function renderEngineShaderSmokePage(programs) {
 <script>
 const sources = ${serialized};
 ${checkSurfaceEffects}
+${checkCorona}
 const output = document.getElementById('result');
 function compile(gl, type, source, family, stage) {
   const shader = gl.createShader(type);
@@ -631,6 +697,7 @@ try {
     }
     if (['world', 'world_opaque', 'world_texeff', 'world_opaque_texeff', 'alias'].includes(source.name))
       checkSurfaceEffects(gl, program, source.name);
+    if (source.name === 'corona') checkCorona(gl, program);
     checkDisplay(gl, source.name, program);
     gl.deleteProgram(program);
   }

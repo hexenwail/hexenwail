@@ -27,6 +27,7 @@
 #include "gl_lightcluster.h"
 #include "gl_shadow.h"
 #include "r_rtlights.h"
+#include "gl_coronas.h"	/* r_coronas (#1304 L6) */
 #include "gl_ssao.h"
 #include "hashindex.h"
 #include "img_load.h"
@@ -458,6 +459,7 @@ void R_Init (void)
 	R_LightCluster_Init ();	/* uhexen2-a5nn.1 phase A */
 	R_Shadow_Init ();	/* GitHub #97, the cube shadow maps */
 	R_RTLights_Init ();	/* GitHub #158, the map's realtime lights */
+	R_Coronas_Init ();	/* r_coronas, #1304 L6 */
 	R_SSAO_Init ();		/* GitHub #188 */
 	R_WaterReflect_Init ();	/* GitHub #30 */
 	Cvar_RegisterVariable (&r_lerplightstyles);

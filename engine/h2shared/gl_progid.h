@@ -85,6 +85,7 @@ typedef enum {
 	RPROG_ALIAS_NP_TEXEFF_OIT,
 	RPROG_SKELETAL_TEXEFF_OIT,
 	RPROG_SKELETAL_NP_TEXEFF_OIT,
+	RPROG_CORONA,			/* r_coronas, every tier (#1304 L6) */
 	/* gl_postprocess.c */
 	RPROG_POSTPROCESS,
 	RPROG_BLOOM_BRIGHT,

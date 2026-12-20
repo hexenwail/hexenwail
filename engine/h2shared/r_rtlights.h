@@ -42,6 +42,19 @@
 /* Farthest any light reaches (tyrlite's 1/x lights never reach zero). */
 #define RTL_MAX_RADIUS		4096.0f
 
+/* r_coronas (#1304 L6).  A light's corona is its flare's intensity, 0 for
+ * none; its corona size the flare's radius as a fraction of the light's
+ * reach.  "_corona" and "_coronasize" set them, as DarkPlaces' .rtlights
+ * columns do; "pflags" bit 2 (DarkPlaces' and FTE's PFLAGS_CORONA) asks for
+ * corona 1.  A light with neither "_corona" nor that flag gets RTL_CORONA_SOURCE when its
+ * classname is a light the player can see burning (RTL_CoronaClass: the
+ * torches, flames, gems and globes), and 0 when it is not -- a plain "light"
+ * is a mapper's invisible fill, and a flare in mid-air would mark it.
+ * RTL_CORONA_SIZE is FTE's default coronascale. */
+#define RTL_CORONA_SOURCE	1.0f
+#define RTL_CORONA_SIZE		0.25f
+#define RTL_PFLAGS_CORONA	2
+
 /* rtlight_t.formula: tyrlite / ericw-tools "delay", modern lumps only. */
 #define RTL_FORMULA_LINEAR	0	/* light - d */
 #define RTL_FORMULA_INVERSE	1	/* light * 128 / d */
@@ -69,6 +82,9 @@ typedef struct {
 	int	style;		/* lightstyle, 0..RTL_MAX_STYLE */
 	int	flags;
 	int	entnum;		/* entity index in the lump, 0 = worldspawn */
+	int	leaf;		/* PVS bit for the origin, set by R_RTLights_NewMap */
+	float	corona;		/* flare intensity, 0 = none (r_coronas) */
+	float	coronasize;	/* flare radius over `radius` */
 	char	classname[RTL_NAME];
 } rtlight_t;
 

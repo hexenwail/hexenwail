@@ -439,6 +439,13 @@ int main (void)
     for (i = 0; i < 4; i++) { frustum[i].normal[i & 1 ? 1 : 0] = i < 2 ? 1 : -1; frustum[i].dist = -1000; }
     for (i = 0; i < 256; i++) d_lightstylevalue[i] = 264;
     rtl_numlights = 5; rtl_leafbytes = 1; rtl_leafbits = bits;
+    /* The light straddles both empty leaves, but its centre is in leaf 2,
+       which sees only itself. The corona and the shaded sphere must agree. */
+    rtl_lights[0].origin[0] = -50;
+    rtl_lights[0].radius = 60;
+    pvsbits[0] = 2;
+    RTL_LightLeaves (&rtl_lights[0], &leafs[2], bits);
+    printf ("centre %d lit %d\n", rtl_lights[0].leaf, bits[0]);
     for (i = 0; i < 5; i++)
     {
         rtl_lights[i].origin[0] = 10.0f * i; rtl_lights[i].origin[1] = 0; rtl_lights[i].origin[2] = 0;
@@ -490,6 +497,7 @@ mark 50 60 -> 3
 mark -50 40 -> 2
 mark -50 60 -> 3
 mark -150 60 -> 2
+centre 1 lit 2
 all n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 cap n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
 reach n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 4
@@ -510,6 +518,7 @@ zero n=0 off=0 pvs=0 fr=0 kept=0 drop=0 :
 def check_select(cc, cxx, td):
     g = TEXTS[GLUE]
     parts = [c_function(g, "static void RTL_MarkLeaves ("),
+             c_function(g, "static void RTL_LightLeaves ("),
              c_function(g, "int R_RTLights_Shading (void)"),
              re.search(r"typedef struct \{\s*int\s+light;\s*float\s+score;\s*\} rtlrank_t;", g).group(0) + "\n",
              c_function(g, "static int RTL_RankCompare ("),
@@ -596,11 +605,6 @@ def check_pins():
     for name, val in (("r_rtworld", "0"), ("r_rtworld_lightmaps", "0"), ("r_rtworld_stats", "0")):
         if not re.search(r'cvar_t\s+%s\s*=\s*\{"%s",\s*"%s"' % (name, name, val), g):
             errors.append("%s must default to %s" % (name, val))
-    if not re.search(r"RTL_MarkLeaves \(cl\.worldmodel, cl\.worldmodel->nodes, rtl_lights\[i\]\.origin,\s*"
-                     r"rtl_lights\[i\]\.radius, bits\);\s*lpvs = Mod_LeafPVS \(Mod_PointInLeaf "
-                     r"\(rtl_lights\[i\]\.origin, cl\.worldmodel\),\s*cl\.worldmodel\);\s*"
-                     r"for \(j = 0; j < rtl_leafbytes; j\+\+\)\s*bits\[j\] &= lpvs\[j\];", g):
-        errors.append("R_RTLights_NewMap: each light's leaves are its sphere's, cut to its own PVS")
     nm = c_function(g, "void R_RTLights_NewMap (void)")
     if not re.search(r"if \(cl\.worldmodel->haslit\)\s*\{\s*for \(i = 0; i < rtl_numlights; i\+\+\)\s*\{\s*"
                      r"rtlight_t\s*\*l = &rtl_lights\[i\];\s*float\s+m;\s*"
@@ -691,7 +695,7 @@ MUTANTS = [
      "		if (d >= r - 15.0f)\n			node = node->children[0];"),
     (GLUE, "leaves: solid marked", "	if (node->contents != CONTENTS_SOLID)\n	{\n		int	leaf",
      "	if (1)\n	{\n		int	leaf"),
-    (GLUE, "leaves: no light PVS", "				bits[j] &= lpvs[j];", "				bits[j] |= lpvs[j];"),
+    (GLUE, "leaves: no light PVS", "bits[j] &= lpvs[j];", "bits[j] |= lpvs[j];"),
     (GLUE, "minlight: post-rangescale", "m = rtl_world.minlight * RTL_RANGESCALE * (float)d_lightstylevalue[0]",
      "m = rtl_world.minlight * (float)d_lightstylevalue[0]"),
     (GLUE, "lit tint without a .lit", "	if (cl.worldmodel->haslit)\n	{\n		for", "	if (1)\n	{\n		for"),
