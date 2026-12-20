@@ -772,6 +772,8 @@ static void D_DrawSubdiv (void)
 			continue;
 		}
 
+		/* Only emit original corners after rejecting backfaces and zero-area triangles. */
+		D_PolysetDrawFinalVerts (index0, index1, index2);
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
 
 		if (ptri[i].facesfront)
@@ -824,6 +826,7 @@ static void D_DrawSubdivT (void)
 			continue;
 		}
 
+		D_PolysetDrawFinalVertsT (index0, index1, index2);
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
 
 		if (ptri[i].facesfront)
@@ -876,6 +879,7 @@ static void D_DrawSubdivT2 (void)
 			continue;
 		}
 
+		D_PolysetDrawFinalVertsT2 (index0, index1, index2);
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
 
 		if (ptri[i].facesfront)
@@ -928,6 +932,7 @@ static void D_DrawSubdivT3 (void)
 			continue;
 		}
 
+		D_PolysetDrawFinalVertsT3 (index0, index1, index2);
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
 
 		if (ptri[i].facesfront)
@@ -980,6 +985,7 @@ static void D_DrawSubdivT5 (void)
 			continue;
 		}
 
+		D_PolysetDrawFinalVertsT5 (index0, index1, index2);
 		if (ptri[i].facesfront)
 		{
 			D_PolysetRecursiveTriangleT5(index0->v, index1->v, index2->v);

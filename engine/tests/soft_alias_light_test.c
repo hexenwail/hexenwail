@@ -833,6 +833,14 @@ int main (void)
 		Draw (0, 0, MLS_NONE);
 		assert (pixels[4][464] == TRANSLATED);
 	}
+	/* Recursive subdivision must not leave isolated corner pixels. */
+	currententity->trivial_accept = 3;
+	mesh.mdl.numtris = 1;
+	Draw (0, 0, MLS_NONE);
+	assert (pixels[0][512] == BACKGROUND && !depth[0][512]);
+	mesh.triangle[0].vertindex[1] = 1;
+	Draw (EF_TRANSPARENT, 0, MLS_NONE);
+	assert (pixels[32][512] == BACKGROUND && !depth[32][512]);
 	mesh.triangle[0] = (mtriangle_t){.facesfront = 1, .vertindex = {0, 1, 2},
 		.stindex = {0, 1, 2}};
 	mesh.st[1].onseam = 0;
