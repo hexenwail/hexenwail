@@ -6659,9 +6659,10 @@ static void R_SetupGL (void)
 			GL_Scalef(-1, 1, 1);
 		R_SetCullFace (GL_BACK);
 	}
-	else if (r_waterpass)
+	else if (r_waterpass && !R_WaterReflect_RefractPass ())
 	{
-		/* A floor mirror's flip (#30) */
+		/* A floor mirror's flip (#30); the refraction (#1304 W2) is
+		 * the eye's own view, unflipped. */
 		GL_Scalef(1, -1, 1);
 		R_SetCullFace (GL_BACK);
 	}
@@ -7037,6 +7038,13 @@ view's again on the way out, as R_Mirror does it, and so are the translucent
 lists the view's OIT loop has yet to draw.
 
 No particles: they would cost as much again for a few pixels each.
+
+With r_water_refract (#1304 W2) the same pass runs again into the target's
+second column, from the view's own eye and with the view's entities (the
+player the mirror added taken back off): what is under the water, for the
+translucent faces of the chosen plane to show.  Every entity, at every
+level: those faces now cover what is under them, so a monster missing here
+would vanish from the pool.
 =============
 */
 static void R_WaterReflect (void)
@@ -7091,6 +7099,21 @@ static void R_WaterReflect (void)
 	R_DrawTransEntitiesOnList (true);	/* restores the depth mask */
 	R_DrawWaterSurfaces (WATER_PHASE_ALL);	/* outside OIT, as the mirror */
 	R_DrawTransEntitiesOnList (false);
+
+	if (R_WaterReflect_WantRefraction ())
+	{
+		VectorCopy (vieworg, r_refdef.vieworg);
+		VectorCopy (viewangles, r_refdef.viewangles);
+		cl_numvisedicts = numvisedicts;
+		r_waterpass_entities = true;
+		R_WaterReflect_BeginRefraction ();
+		r_framecount--;
+		R_RenderScene ();
+		R_SetDepthMask (false);
+		R_DrawTransEntitiesOnList (true);
+		R_DrawWaterSurfaces (WATER_PHASE_ALL);
+		R_DrawTransEntitiesOnList (false);
+	}
 
 	R_WaterReflect_End ();
 

@@ -35,6 +35,7 @@
 #include "lm_ceiling.h"
 #include "texteff.h"
 #include "gl_texteff.h"		/* R_TextEff_BindWorldTexture (#809) */
+#include "gl_waterreflect.h"	/* R_WaterReflect_Refracts (#1304 W2) */
 
 /* fog globals from gl_fog.c */
 extern float r_fog_density;
@@ -1763,6 +1764,52 @@ static void R_DrawBlockedLiquids (texture_t *t)
 	}
 }
 
+float R_LiquidDrawAlpha (const texture_t *t)
+{
+	float	a = R_LiquidAlpha (t);
+
+	return a >= 1.0f ? R_ForcedLiquidAlpha (t) : a;
+}
+
+/* r_water_refract (#1304 W2): the refracting faces show what is under them
+ * from the refraction target, so they cover it, alpha 1 out of the shader,
+ * and are drawn with the opaque liquids, writing depth.  Behind a blended
+ * surface the scene under it would show twice, and a translucent entity or
+ * particle above the water, drawn before the translucent liquids, would be
+ * painted over.  Like R_DrawBlockedLiquids, only those faces leave the
+ * chain: the texture's others draw translucent as before.  The shader
+ * still gets the liquid's alpha a, to mix the surface over the refraction
+ * as the blend would have mixed it over the scene. */
+static void R_DrawRefractingLiquids (texture_t *t, float a)
+{
+	msurface_t **link = &t->texturechain;
+	qboolean bound = false;
+	while (*link)
+	{
+		msurface_t *s = *link;
+		if (!R_WaterReflect_Refracts (s))
+		{
+			link = &s->texturechain;
+			continue;
+		}
+		if (!bound)
+		{
+			R_OpaqueWaterState ();
+			GL_ImmColor4f (1, 1, 1, a);
+			R_BindTextureSlot (0, t->gl_texturenum);
+			R_WaterReflect_RefractDraw (true);
+			bound = true;
+		}
+		EmitWaterPolys (s);
+		*link = s->texturechain;
+	}
+	if (bound)
+	{
+		R_WaterReflect_RefractDraw (false);
+		GL_ImmColor4f (1, 1, 1, 1);
+	}
+}
+
 void R_DrawWaterSurfaces (int phase)
 {
 	int			i;
@@ -1850,6 +1897,13 @@ void R_DrawWaterSurfaces (int phase)
 			}
 		}
 		is_opaque = (a >= 1.0f);
+		if (!is_opaque && phase != WATER_PHASE_TRANSLUCENT && R_WaterReflect_RefractReady ())
+		{
+			R_DrawRefractingLiquids (t, a);
+			s = t->texturechain;
+			if (!s)
+				continue;
+		}
 
 		/* Phase gate: opaque liquids draw BEFORE OIT_BeginTranslucency
 		 * (writes depth, no blend, scene FBO).  Translucent liquids

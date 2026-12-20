@@ -722,6 +722,10 @@ void R_DrawSkyChain (msurface_t *s);
 #define WATER_PHASE_OPAQUE	1
 #define WATER_PHASE_TRANSLUCENT	2
 void R_DrawWaterSurfaces (int phase);
+/* A world liquid texture's alpha as R_DrawWaterSurfaces draws it: its
+ * per-liquid cvar, or r_force_liquid_transparency's (#1304 W2 asks it
+ * whether a refraction would show). */
+float R_LiquidDrawAlpha (const texture_t *t);
 
 int R_GetPimpFlags (entity_t *e, float **gsettings_out);
 int R_GetEntityModelFlags (entity_t *e);

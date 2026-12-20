@@ -9,6 +9,7 @@ cvar_t r_bloodscreen = {"r_bloodscreen"}, r_caustics = {"r_caustics"};
 cvar_t r_bloom = {"r_bloom"}, r_shadows = {"r_shadows"};
 cvar_t r_skychrome = {"r_skychrome"};
 cvar_t r_water_planar = {"r_water_planar"};
+cvar_t r_water_refract = {"r_water_refract"};
 cvar_t r_offsetmapping = {"r_offsetmapping"};
 cvar_t r_hdr_irisadaptation = {"r_hdr_irisadaptation"};
 static float density;
@@ -173,6 +174,24 @@ int main (void)
 		r_water_planar.integer = -1;
 		assert (!strcmp (M_Advanced_Note (ADV_PLANAR), said[0]));
 	}
+	Press (K_GP_B);
+	assert (m_state == m_advanced);
+	/* Refraction: an on/off row under Planar Water, found by its label and
+	 * by the console name, that says when the reflection it rides is off
+	 * (#1304 W2). */
+	Search ("refract");
+	assert (!M_Advanced_IsSkip (ADV_REFRACT) && advanced_cursor == ADV_REFRACT);
+	assert (ADV_REFRACT == ADV_PLANAR + 1);
+	r_water_refract.integer = 0;
+	Press (K_RIGHTARROW);
+	assert (r_water_refract.integer == 1);
+	Press (K_LEFTARROW);
+	assert (r_water_refract.integer == 0);
+	r_water_planar.integer = 0;
+	assert (!strcmp (M_Advanced_Note (ADV_REFRACT), "Needs Planar Water"));
+	r_water_planar.integer = 2;
+	assert (!strcmp (M_Advanced_Note (ADV_REFRACT), "Ripples what is under clear water"));
+	assert (strlen (M_Advanced_Note (ADV_REFRACT)) <= M_ROWNOTE_MAX);
 	Press (K_GP_B);
 	assert (m_state == m_advanced);
 	/* Parallax: off, offset, relief, wrapping both ways, a stray value

@@ -397,6 +397,12 @@ void main() {
     }
     float fog = FogVisibility(v_fogdist, 1.0 / gl_FragCoord.w, u_fog_start, u_fog_density);
     color.rgb = mix(u_fog_color, color.rgb, fog);
+#if defined(WATER_REFLECTION) && !defined(OIT)
+    /* The refraction (#1304 W2), after the fog: the scene it shows was
+     * fogged when the refraction drew it. */
+    if (u_water_refract > 0.0)
+        color = WaterRefractBlend(color, WaterRefractSample(u_watertex, v_texcoord));
+#endif
     /* Texture-space dither.  Two noises blended by how much world space one
      * pixel covers: up close, white noise keyed to the LIGHTMAP coordinate,
      * so the grain sticks to the surface the way the software renderer's

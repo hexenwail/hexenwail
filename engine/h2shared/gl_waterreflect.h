@@ -11,6 +11,9 @@
  *                             intrusive
  *   R_WaterReflect_Begin      binds and clears the target; r_waterpass on
  *     ... R_RenderScene from the mirrored eye (gl_rmain.c) ...
+ *   R_WaterReflect_BeginRefraction   when R_WaterReflect_WantRefraction:
+ *                             the second column, chains emptied (#1304 W2)
+ *     ... R_RenderScene from the eye itself (gl_rmain.c) ...
  *   R_WaterReflect_End        r_waterpass off, the previous framebuffer back
  *   R_WaterReflect_Unstash    the view's liquid chains back, in order
  *
@@ -22,7 +25,17 @@
  * face and draws the chosen plane's water faces through the WATER_REFLECTION
  * programs with the texture on u_watertex's unit (waterreflect.inc).
  *
- * r_water_planar is 0 by default: off, every frame as it was.
+ * The refraction (#1304 W2) is the same pass again from the view's own
+ * eye, unflipped, into the target's second column, with the oblique near
+ * plane a unit above the water instead of under it (waterreflect.h).
+ * R_DrawWaterSurfaces then draws the chosen plane's translucent faces with
+ * the opaque liquids (R_WaterReflect_Refracts), and the shader mixes the
+ * liquid over the refraction by its alpha, as the blend mixed it over the
+ * scene.
+ *
+ * r_water_planar is 0 by default: off, every frame as it was.  So is
+ * r_water_refract, and with it 0 the target and every draw are #30's.
+ *
  *
  * Copyright (C) 2026  Hexenwail contributors
  *
@@ -35,6 +48,8 @@
 #define GL_WATERREFLECT_H
 
 extern cvar_t	r_water_planar;
+extern cvar_t	r_water_refract;
+extern cvar_t	r_water_refractdistort;
 
 /* r_waterpass (glquake.h, beside `mirror') is true only while the mirrored
  * view renders. */
@@ -62,6 +77,24 @@ void	R_WaterReflect_Unstash (void);
  * False, with nothing bound, when the target cannot be made. */
 qboolean R_WaterReflect_Begin (void);
 void	R_WaterReflect_End (void);
+
+/* After the reflection's R_RenderScene: whether R_WaterReflect_Begin made
+ * room for a refraction this frame, and the switch into it.  The mirrored
+ * pass's leftovers come off every texture chain first, since the
+ * refraction's world walk links the same surfaces again. */
+qboolean R_WaterReflect_WantRefraction (void);
+void	R_WaterReflect_BeginRefraction (void);
+/* R_SetupGL: true while the refraction renders, which takes no mirror flip
+ * and the other side's clip plane. */
+qboolean R_WaterReflect_RefractPass (void);
+
+/* R_DrawWaterSurfaces, the view's own liquids: whether this frame has a
+ * refraction to show (not in either pass, nor the mirror's), and whether a
+ * face shows it.  R_WaterReflect_RefractDraw brackets the faces drawn that
+ * way, so R_WaterReflect_Surface writes the refraction lanes for them. */
+qboolean R_WaterReflect_RefractReady (void);
+qboolean R_WaterReflect_Refracts (const msurface_t *fa);
+void	R_WaterReflect_RefractDraw (qboolean on);
 
 /* R_SetupGL, during the pass: the view's viewport, scaled into the target. */
 void	R_WaterReflect_Viewport (int x, int y, int w, int h);

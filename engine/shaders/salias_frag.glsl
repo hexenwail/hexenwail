@@ -273,6 +273,12 @@ void main() {
     }
     float fog = FogVisibility(v_fogdist, 1.0 / gl_FragCoord.w, u_fog_start, u_fog_density);
     color.rgb = mix(u_fog_color, color.rgb, fog);
+#if defined(WATER_REFLECTION) && !defined(OIT)
+    /* The refraction (#1304 W2), after the fog: the scene it shows was
+     * fogged when the refraction drew it. */
+    if (u_water_refract > 0.0)
+        color = WaterRefractBlend(color, WaterRefractSample(u_watertex, v_texcoord));
+#endif
     /* Soft particles (uhexen2-mf9u).  A view-parallel billboard whose origin
      * sits on an impact surface has up to half its quad behind that surface at
      * any oblique view angle; depth-testing it per fragment slices the sprite

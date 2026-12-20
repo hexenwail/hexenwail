@@ -132,9 +132,24 @@ static msurface_t *last;
 #define R_LightmapRebuildIfDirty(s) abort()
 #define R_UpdateLightmaps(v) abort()
 static float drawn;
+/* r_water_refract (#1304 W2): which face the frame's refraction covers, and
+ * the bracket R_DrawRefractingLiquids puts around it. */
+static int refract_ready, refract_draw, refracted;
+static msurface_t *refract_face;
+#define R_WaterReflect_RefractReady() refract_ready
+#define R_WaterReflect_Refracts(s) (refract_ready && (s) == refract_face)
+#define R_WaterReflect_RefractDraw(on) (refract_draw = (on))
 static void EmitWaterPolys(msurface_t *s)
 {
-    assert(blend == (alpha < 1) && depth == !blend && forced == !blend);
+    if (refract_draw)
+    {
+        /* Covers what is under it: depth, no blend, opaque out, with the
+         * liquid's own alpha still handed to the shader. */
+        assert(s == refract_face && !blend && depth && forced && alpha < 1);
+        refracted++;
+    }
+    else
+        assert(blend == (alpha < 1) && depth == !blend && forced == !blend);
     last = s;
     drawn = alpha;
     emitted++;
@@ -234,6 +249,115 @@ static void check_sprites(void)
     assert(R_SpriteAlpha(&sprite, &embedded) == 0);
 }
 
+/* r_water_refract (#1304 W2): a refracting face leaves its translucent
+ * texture's chain in the opaque phase, at the liquid's alpha, and the rest
+ * of the chain stays translucent; an opaque liquid is never refracted, and
+ * neither phase changes while the frame has no refraction. */
+static void check_refraction(void)
+{
+    texture_t pool = {.name="*rtex078", .content_class=CONTENTS_WATER, .gl_texturenum=5};
+    texture_t gold = {.name="*rtex346", .content_class=CONTENTS_WATER, .gl_texturenum=5};
+    texture_t *tex[2] = {&pool, &gold};
+    mtexinfo_t info = {&pool}, ginfo = {&gold};
+    mplane_t level = {{0,0,1},0};
+    glpoly_t poly = {NULL, 3, {{1,0,0},{3,0,0},{1,2,0}}};
+    msurface_t near = {SURF_DRAWTURB, &info, NULL, &level, &poly, 0};
+    msurface_t far = {SURF_DRAWTURB, &info, &near, &level, &poly, 0};
+    msurface_t gpool = {SURF_DRAWTURB, &ginfo, NULL, &level, &poly, 0};
+    qmodel_t world = {NULL, "pools", 0, NULL, 2, tex, 0};
+    mleaf_t here = {.contents=CONTENTS_EMPTY};
+
+    pool.translucent_turb = Mod_TranslucentTurb(&pool);
+    gold.translucent_turb = Mod_TranslucentTurb(&gold);
+    cl.worldmodel = &world;
+    r_viewleaf = &here;
+    r_wateralpha.value = 0.4f;
+    r_force_liquid_transparency.integer = 0;
+    assert(R_LiquidDrawAlpha(&pool) == 0.4f && R_LiquidDrawAlpha(&gold) == 1);
+    {
+        /* Forced transparency counts too: an opaque-by-default slime pool
+         * the force switch makes see-through can refract. */
+        byte pvs = 1;
+        texture_t slime = {.name="*slime", .content_class=CONTENTS_SLIME};
+        here.compressed_vis = &pvs;
+        r_slimealpha.value = 0;
+        r_brush_alpha.value = 0;
+        r_force_liquid_transparency.integer = 1;
+        assert(R_LiquidDrawAlpha(&slime) == 0.4f);
+        r_force_liquid_transparency.integer = 0;
+        assert(R_LiquidDrawAlpha(&slime) == 1);
+        here.compressed_vis = NULL;
+    }
+
+    /* No refraction this frame: the opaque phase leaves the pool alone. */
+    refract_ready = 0;
+    refract_face = &near;
+    emitted = refracted = 0;
+    pool.texturechain = &far;
+    gold.texturechain = &gpool;
+    R_DrawWaterSurfaces(WATER_PHASE_OPAQUE);
+    assert(emitted == 1 && last == &gpool && drawn == 1 && pool.texturechain == &far);
+    R_DrawWaterSurfaces(WATER_PHASE_TRANSLUCENT);
+    assert(emitted == 3 && !refracted && fabsf(drawn - 0.4f) < 1e-6f && !pool.texturechain);
+
+    for (oit = 0; oit <= 1; oit++) {
+        /* The refracting face goes with the opaque liquids, the other
+         * face of its texture waits for the translucent phase. */
+        refract_ready = 1;
+        emitted = refracted = 0;
+        near.texturechain = NULL;
+        far.texturechain = &near;
+        pool.texturechain = &far;
+        gold.texturechain = &gpool;
+        R_DrawWaterSurfaces(WATER_PHASE_OPAQUE);
+        assert(refracted == 1 && emitted == 2 && !refract_draw);
+        assert(pool.texturechain == &far && !far.texturechain && !gold.texturechain);
+        R_DrawWaterSurfaces(WATER_PHASE_TRANSLUCENT);
+        assert(refracted == 1 && emitted == 3 && last == &far && fabsf(drawn - 0.4f) < 1e-6f);
+        assert(!pool.texturechain);
+    }
+    oit = 0;
+
+    /* Inside OIT the translucent phase never switches to the opaque state:
+     * a refracting face still on the chain there (none should be) is drawn
+     * translucent, not through the refraction. */
+    refract_ready = 1;
+    emitted = refracted = 0;
+    near.texturechain = NULL;
+    pool.texturechain = &near;
+    oit = 1;
+    R_DrawWaterSurfaces(WATER_PHASE_TRANSLUCENT);
+    assert(emitted == 1 && !refracted && fabsf(drawn - 0.4f) < 1e-6f);
+    oit = 0;
+
+    /* The gold pool is opaque: even named as the refracting face it is
+     * drawn as it always was, never through the refraction. */
+    refract_face = &gpool;
+    emitted = refracted = 0;
+    gold.texturechain = &gpool;
+    R_DrawWaterSurfaces(WATER_PHASE_OPAQUE);
+    assert(emitted == 1 && !refracted && drawn == 1);
+
+    /* Every face refracting: the chain empties in the opaque phase. */
+    refract_face = &near;
+    emitted = refracted = 0;
+    near.texturechain = NULL;
+    pool.texturechain = &near;
+    R_DrawWaterSurfaces(WATER_PHASE_OPAQUE);
+    assert(emitted == 1 && refracted == 1 && !pool.texturechain);
+    R_DrawWaterSurfaces(WATER_PHASE_TRANSLUCENT);
+    assert(emitted == 1);
+
+    /* The mirror's and the passes' own WATER_PHASE_ALL never see a ready
+     * refraction (R_WaterReflect_RefractReady), so ALL draws as before. */
+    refract_ready = 0;
+    emitted = refracted = 0;
+    pool.texturechain = &near;
+    R_DrawWaterSurfaces(WATER_PHASE_ALL);
+    assert(emitted == 1 && !refracted && fabsf(drawn - 0.4f) < 1e-6f);
+    refract_face = NULL;
+}
+
 static void check_pools(void)
 {
     byte pvs = 3, below = 3;
@@ -327,6 +451,7 @@ int main(void)
     msurface_t surface = {.texinfo=&texinfo};
     check_sprites();
     check_pools();
+    check_refraction();
 
     r_lavaalpha.value = 0.8f;
     r_slimealpha.value = 0.6f;
@@ -520,7 +645,8 @@ def main():
     ) + function("engine/hexen2/r_markleaves.inc", "static void R_MarkLeaves") + liquid + "".join(
         function("engine/hexen2/gl_rsurf.c", sig) for sig in
         ("static float R_ForcedLiquidAlpha", "static qboolean R_LiquidVisible",
-         "static void R_OpaqueWaterState", "static void R_DrawBlockedLiquids", "void R_DrawWaterSurfaces")
+         "static void R_OpaqueWaterState", "static void R_DrawBlockedLiquids",
+         "float R_LiquidDrawAlpha", "static void R_DrawRefractingLiquids", "void R_DrawWaterSurfaces")
     ) + function(
         "engine/hexen2/gl_rsurf.c", "brush_render_state_t R_BrushEntityRenderState"
     ) + "\n#define WEBSOFT\n" + "".join(
