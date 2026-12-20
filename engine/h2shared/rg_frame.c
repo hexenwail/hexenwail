@@ -303,8 +303,11 @@ static qboolean			rgf_quad_uploaded;
 /* RG_SSBO_STANDIN_BYTES of zeros, for a storage slot with nothing bound */
 static SDL_GPUBuffer		*rgf_ssbo;
 static qboolean			rgf_ssbo_uploaded;
-static SDL_GPUTransferBuffer	*rgf_tbuf;
-static Uint32			rgf_tbuf_size;
+/* Mapping with cycle=true can duplicate the entire buffer for each pending
+ * copy pass. Keep small uploads (notably shadow-face indirect commands)
+ * independent of the largest texture batch seen during map load. */
+#define RGF_UPLOAD_SHIFT 12
+static SDL_GPUTransferBuffer	*rgf_uploads[32 - RGF_UPLOAD_SHIFT];
 static SDL_GPUBuffer		*rgf_retired_bufs[8];
 static int			rgf_numretired_bufs;
 
@@ -1596,7 +1599,7 @@ static qboolean RGF_EnsureBuffer (SDL_GPUBuffer **buf, Uint32 *size, Uint32 need
 				  SDL_GPUBufferUsageFlags usage)
 {
 	SDL_GPUBufferCreateInfo	ci;
-	Uint32			n = *size ? *size : 1u << 20;
+	Uint32			n = *size ? *size : (usage == SDL_GPU_BUFFERUSAGE_INDIRECT ? 4096u : 1u << 20);
 
 	if (*buf && need <= *size)
 		return true;
@@ -1613,26 +1616,27 @@ static qboolean RGF_EnsureBuffer (SDL_GPUBuffer **buf, Uint32 *size, Uint32 need
 	return *buf != NULL;
 }
 
-static qboolean RGF_EnsureTransfer (Uint32 need)
+static SDL_GPUTransferBuffer *RGF_Transfer (Uint32 need)
 {
 	SDL_GPUTransferBufferCreateInfo	ci;
-	Uint32				n = rgf_tbuf_size ? rgf_tbuf_size : 1u << 20;
+	unsigned int			shift = RGF_UPLOAD_SHIFT;
+	SDL_GPUTransferBuffer		**slot;
 
-	if (rgf_tbuf && need <= rgf_tbuf_size)
-		return true;
-	while (n < need)
-		n *= 2;
-	if (rgf_tbuf)
-		SDL_ReleaseGPUTransferBuffer (rg_dev, rgf_tbuf);
+	while (shift < 31 && (1u << shift) < need)
+		shift++;
+	if ((1u << shift) < need)
+		return NULL;
+	slot = &rgf_uploads[shift - RGF_UPLOAD_SHIFT];
+	if (*slot)
+		return *slot;
 	SDL_zero (ci);
 	ci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-	ci.size = n;
-	rgf_tbuf = SDL_CreateGPUTransferBuffer (rg_dev, &ci);
-	rgf_tbuf_size = rgf_tbuf ? n : 0;
-	if (!rgf_tbuf)
+	ci.size = 1u << shift;
+	*slot = SDL_CreateGPUTransferBuffer (rg_dev, &ci);
+	if (!*slot)
 		RGF_Warn ("SDL_GPU: cannot create a %u-byte transfer buffer (%s)\n",
-			    (unsigned int)n, SDL_GetError ());
-	return rgf_tbuf != NULL;
+			    (unsigned int)ci.size, SDL_GetError ());
+	return *slot;
 }
 
 static qboolean RGF_EnsureCmd (void)
@@ -1719,6 +1723,7 @@ static qboolean RGF_CopyPass (void)
 	Uint32			bufs = RG_Buf_PendingBytes ();
 	Uint32			runs = (Uint32) rgf_numruns * RGF_RUN_CMD_BYTES;
 	Uint32			total = stream + quad + ssbo + tex + bufs + runs;
+	SDL_GPUTransferBuffer	*rgf_tbuf;
 	Uint8			*map;
 	Uint8			*cpu = rgf_stream;
 	SDL_GPUCopyPass		*copy;
@@ -1731,7 +1736,8 @@ static qboolean RGF_CopyPass (void)
 	RGF_StreamUnmap ();
 	if (!total && !svb)
 		return true;
-	if (total && !RGF_EnsureTransfer (total))
+	rgf_tbuf = total ? RGF_Transfer (total) : NULL;
+	if (total && !rgf_tbuf)
 		return false;
 	/* Not fatal: without it the runs are drawn one call each. */
 	if (runs && !RGF_EnsureBuffer (&rgf_runbuf, &rgf_runbuf_size, runs, SDL_GPU_BUFFERUSAGE_INDIRECT))
@@ -3226,7 +3232,15 @@ void RG_Frame_Shutdown (void)
 	rgf_runbuf = NULL;
 	rgf_runbuf_size = 0;
 	rgf_runs_indirect = false;
-	if (rgf_tbuf)	SDL_ReleaseGPUTransferBuffer (rg_dev, rgf_tbuf);
+	{
+		unsigned int i;
+		for (i = 0; i < SDL_arraysize (rgf_uploads); i++)
+		{
+			if (rgf_uploads[i])
+				SDL_ReleaseGPUTransferBuffer (rg_dev, rgf_uploads[i]);
+			rgf_uploads[i] = NULL;
+		}
+	}
 	RGF_StreamUnmap ();
 	if (rgf_stbuf)	SDL_ReleaseGPUTransferBuffer (rg_dev, rgf_stbuf);
 	rgf_stbuf = NULL;
@@ -3234,9 +3248,8 @@ void RG_Frame_Shutdown (void)
 	if (rgf_color)	SDL_ReleaseGPUTexture (rg_dev, rgf_color);
 	if (rgf_depth)	SDL_ReleaseGPUTexture (rg_dev, rgf_depth);
 	rgf_vbuf = rgf_quadbuf = NULL;
-	rgf_tbuf = NULL;
 	rgf_color = rgf_depth = NULL;
-	rgf_vbuf_size = rgf_tbuf_size = 0;
+	rgf_vbuf_size = 0;
 	rgf_tw = rgf_th = 0;
 	free (rgf_draws); rgf_draws = NULL;
 	free (rgf_stream_cpu); rgf_stream_cpu = NULL; rgf_stream_cpumax = 0;
