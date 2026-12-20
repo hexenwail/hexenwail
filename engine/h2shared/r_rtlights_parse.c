@@ -235,17 +235,22 @@ static void RTL_MangleDir (const float m[3], float dir[3])
 
 /* Finite float coordinates can overflow on subtraction or squaring.
  * Narrow only the unit vector, not the displacement. */
-static void RTL_TargetDir (const float from[3], const float to[3], float dir[3])
+static int RTL_TargetDir (const float from[3], const float to[3], float dir[3])
 {
 	double x = (double)to[0] - from[0];
 	double y = (double)to[1] - from[1];
 	double z = (double)to[2] - from[2];
 	double len = sqrt (x*x + y*y + z*z);
-	double scale = len > 0.0 ? 1.0 / len : 0.0;
+	double scale;
+
+	if (len == 0.0)
+		return 0;	/* no axis: use mangle or the untargeted light */
+	scale = 1.0 / len;
 
 	dir[0] = (float)(x * scale);
 	dir[1] = (float)(y * scale);
 	dir[2] = (float)(z * scale);
+	return 1;
 }
 
 static int RTL_KeyNonzero (const char *value)
@@ -733,12 +738,7 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 				if (!strcmp (rtl_ents[j].targetname, e->target))
 					break;
 			if (j < n)
-			{
-				RTL_TargetDir (e->origin, rtl_ents[j].origin, dir);
-				/* A coincident target cannot orient the sun. Fall back to
-				 * mangle or the world direction, without changing legacy spots. */
-				aimed = !e->sun || dir[0] || dir[1] || dir[2];
-			}
+				aimed = RTL_TargetDir (e->origin, rtl_ents[j].origin, dir);
 		}
 		if (!aimed && e->hasmangle)
 		{

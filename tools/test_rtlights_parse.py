@@ -409,6 +409,13 @@ def check_rules(exe):
     expect("target with no style", L[1], style=3, flags=SPOT, sx=0, sy=0, sz=-1,
            spotcos=math.cos(math.radians(30)))
     expect("unmatched target", L[2], style=0, flags=0, spotcos=0)
+    same = (("classname", "light"), ("origin", "1 2 3"), ("target", "here"))
+    _, lights = run_parse(exe, WORLD
+                          + ent(("classname", "info_null"), ("targetname", "here"),
+                                ("origin", "1 2 3"), ("style", "7"))
+                          + ent(*same) + ent(*same, ("mangle", "90 0 0")))
+    expect("coincident target retains style but no cone", lights[0], style=7, flags=0)
+    expect("coincident target uses angles", lights[1], style=7, flags=SPOT, sx=0, sy=1, sz=0)
     for start, end in (("-2e38 0 0", "2e38 0 0"), ("0 0 0", "1e-30 0 0")):
         _, lights = run_parse(exe, WORLD
                               + ent(("classname", "info_null"), ("targetname", "aim"), ("origin", end))
@@ -747,8 +754,6 @@ def oracle(text, lit, maxl=2048):
                 ln = math.sqrt(sum(x * x for x in d))
                 if ln > 0:
                     aim = [x / ln for x in d]
-                elif not e["sun"]:
-                    aim = d
         if aim is None and e["mangle"]:
             aim = mangle(e["mangle"])
         if modern and e["sun"]:
