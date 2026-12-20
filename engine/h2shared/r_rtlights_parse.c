@@ -75,7 +75,19 @@
 
 #define RTL_TOKEN	1024
 
-static const char *RTL_Token (const char *data, char *tok)
+/* Target names must match in full. Borrow their bytes from the entity lump
+ * for the duration of parsing rather than copying into fixed-size names. */
+typedef struct {
+	const char *text;
+	size_t len;
+} rtl_name_t;
+
+static int RTL_NameEqual (rtl_name_t a, rtl_name_t b)
+{
+	return a.len == b.len && !memcmp (a.text, b.text, a.len);
+}
+
+static const char *RTL_Token (const char *data, char *tok, rtl_name_t *span)
 {
 	int	c, len = 0;
 
@@ -104,6 +116,8 @@ skipwhite:
 			data += 2;
 		goto skipwhite;
 	}
+	if (span)
+		span->text = data + (c == '"');
 	if (c == '\"')
 	{
 		data++;
@@ -113,6 +127,8 @@ skipwhite:
 				data++;
 			if (c == '\"' || !c)
 			{
+				if (span)
+					span->len = data - span->text - (c != 0);
 				tok[len] = 0;
 				return data;
 			}
@@ -127,6 +143,8 @@ skipwhite:
 		data++;
 		c = (unsigned char)*data;
 	} while (c > ' ');
+	if (span)
+		span->len = data - span->text;
 	tok[len] = 0;
 	return data;
 }
@@ -136,8 +154,7 @@ skipwhite:
 
 typedef struct {
 	char	classname[RTL_NAME];
-	char	target[RTL_NAME];
-	char	targetname[RTL_NAME];
+	rtl_name_t target, targetname;
 	float	origin[3];
 	float	light;	/* exact "light" */
 	float	ulight;	/* "_light" */
@@ -282,16 +299,17 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 				   rtworld_t *world, float *world_anglescale, int *modern)
 {
 	static char	key[RTL_TOKEN], value[RTL_TOKEN];
+	rtl_name_t span;
 	float		v[3];
 
 	memset (e, 0, sizeof(*e));
 	e->anglescale = -1.0f;
 	for (;;)
 	{
-		data = RTL_Token (data, key);
+		data = RTL_Token (data, key, NULL);
 		if (!data || !strcmp (key, "}"))
 			return data;
-		data = RTL_Token (data, value);
+		data = RTL_Token (data, value, &span);
 		if (!data)
 			return NULL;
 		if (key[0] == '_')
@@ -300,9 +318,9 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 		if (!strcmp (key, "classname"))
 			RTL_Copy (e->classname, value);
 		else if (!strcmp (key, "target"))
-			RTL_Copy (e->target, value);
+			e->target = span;
 		else if (!strcmp (key, "targetname"))
-			RTL_Copy (e->targetname, value);
+			e->targetname = span;
 		else if (!strcmp (key, "origin"))
 			RTL_Vec3 (value, e->origin);
 		else if (!strcmp (key, "style"))
@@ -478,8 +496,8 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 		l->flags |= RTL_NOSHADOW;
 		row++;
 	}
-	row = RTL_Token (row, token);
-	for (i = 0; row && i < COLUMNS; i++, row = RTL_Token (row, token))
+	row = RTL_Token (row, token, NULL);
+	for (i = 0; row && i < COLUMNS; i++, row = RTL_Token (row, token, NULL))
 	{
 		/* FTE can append options directly after style or roll, including
 		 * flags we don't render before a cone or fade. Match known keys:
@@ -515,7 +533,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	l->corona = fmaxf (0, v[CORONA]);
 	l->coronasize = fmaxf (0, v[SIZE]);
 	/* FTE's AngleVectors pitch is positive down, unlike a compiler mangle. */
-	for (; row; row = RTL_Token (row, token))
+	for (; row; row = RTL_Token (row, token, NULL))
 	{
 		if (!strncmp (token, "fov=", 4))
 		{
@@ -658,7 +676,7 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		       rtlight_t *out, int maxlights, rtworld_t *world)
 {
 	static char	tok[RTL_TOKEN];
-	static char	switchnames[RTL_MAX_STYLE + 1][RTL_NAME];
+	rtl_name_t switchnames[RTL_MAX_STYLE + 1];
 	float		world_anglescale = RTL_SCALECOS, sun_anglescale = -1.0f;
 	int		n = 0, i, j, nswitch = 0, modern = 0;
 
@@ -670,7 +688,7 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		rtl_ent_t	*e = &rtl_ents[n];
 		int entity_modern = 0;
 
-		ents = RTL_Token (ents, tok);
+		ents = RTL_Token (ents, tok, NULL);
 		if (!ents || strcmp (tok, "{"))
 			break;
 		ents = RTL_ReadEntity (ents, e, n == 0, world, &world_anglescale, &entity_modern);
@@ -701,7 +719,7 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 	}
 	world->numentities = n;
 	/* A full table followed only by whitespace or comments is complete. */
-	if (n == RTL_MAX_ENTITIES && RTL_Token (ents, tok) && !strcmp (tok, "{"))
+	if (n == RTL_MAX_ENTITIES && RTL_Token (ents, tok, NULL) && !strcmp (tok, "{"))
 		world->flags |= RTW_TRUNCATED;
 	if (modern)
 		world->flags |= RTW_MODERN;
@@ -729,13 +747,13 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		}
 		if (e->light == 0.0f)
 			e->light = RTL_DEFAULT_LIGHT;
-		if (e->targetname[0] && !e->style)
+		if (e->targetname.len && !e->style)
 		{
 			for (j = 0; j < nswitch; j++)
-				if (!strcmp (switchnames[j], e->targetname))
+				if (RTL_NameEqual (switchnames[j], e->targetname))
 					break;
 			if (j == nswitch && RTL_FIRST_SWITCH_STYLE + nswitch <= RTL_MAX_STYLE)
-				RTL_Copy (switchnames[nswitch++], e->targetname);
+				switchnames[nswitch++] = e->targetname;
 			if (j < nswitch)
 				e->style = RTL_FIRST_SWITCH_STYLE + j;
 		}
@@ -753,10 +771,10 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		/* MatchTargets propagates styles through non-lights too. Reuse
 		 * the first match for aiming, even when its style is zero. */
 		j = n;
-		if (e->target[0])
+		if (e->target.len)
 		{
 			for (j = 0; j < n; j++)
-				if (!strcmp (rtl_ents[j].targetname, e->target))
+				if (RTL_NameEqual (rtl_ents[j].targetname, e->target))
 					break;
 			if (j < n && rtl_ents[j].style)
 				e->style = rtl_ents[j].style;

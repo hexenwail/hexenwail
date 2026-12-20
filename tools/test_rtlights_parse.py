@@ -410,6 +410,14 @@ def check_rules(exe):
     expect("target with no style", L[1], style=3, flags=SPOT, sx=0, sy=0, sz=-1,
            spotcos=math.cos(math.radians(30)))
     expect("unmatched target", L[2], style=0, flags=0, spotcos=0)
+    prefix = "shared_target_" * 4
+    _, lights = run_parse(exe, WORLD
+                          + ent(("classname", "light"), ("targetname", prefix + "a"), ("origin", "10 0 0"))
+                          + ent(("classname", "light"), ("targetname", prefix + "b"), ("origin", "0 10 0"))
+                          + ent(("classname", "light"), ("target", prefix + "b")))
+    expect("first long switch", lights[0], style=32)
+    expect("distinct long switch", lights[1], style=33)
+    expect("target suffix selects style and direction", lights[2], style=33, flags=SPOT, sx=0, sy=1)
     _, chain = run_parse(exe, WORLD
                          + ent(("classname", "info_null"), ("targetname", "source"), ("style", "9"))
                          + ent(("classname", "info_null"), ("targetname", "relay"),
@@ -675,9 +683,9 @@ def oracle(text, lit, maxl=2048):
             if k == "classname":
                 e["classname"] = v[:31]
             elif k == "target":
-                e["target"] = v[:31]
+                e["target"] = v
             elif k == "targetname":
-                e["targetname"] = v[:31]
+                e["targetname"] = v
             elif k == "origin":
                 o = vec3(v)
                 if o:
@@ -1002,8 +1010,8 @@ MUTANTS = [
      'e->islight = !strncmp (e->classname, "light", 5) || !strncmp (e->classname, "Light", 5);'),
     (PARSE_C, "switch styles from 33", "e->style = RTL_FIRST_SWITCH_STYLE + j;",
      "e->style = RTL_FIRST_SWITCH_STYLE + j + 1;"),
-    (PARSE_C, "a styled light takes a switch style", "if (e->targetname[0] && !e->style)",
-     "if (e->targetname[0])"),
+    (PARSE_C, "a styled light takes a switch style", "if (e->targetname.len && !e->style)",
+     "if (e->targetname.len)"),
     (PARSE_C, "MatchTargets dropped", "if (j < n && rtl_ents[j].style)\n\t\t\t\te->style = rtl_ents[j].style;",
      ""),
     (PARSE_C, "MatchTargets copies a zero style", "if (j < n && rtl_ents[j].style)\n", "if (j < n)\n"),
