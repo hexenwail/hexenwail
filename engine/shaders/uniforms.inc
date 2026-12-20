@@ -89,7 +89,9 @@ FRAG_UBO(0) uniform FragParams {
                                  *     z detail strength, w repeats per 256 texels or negative per tile */
     highp vec4 u_fwater;        /* 160 planar water reflection (#30): x target scale (0 off),
                                  *     y eye height above the water, z warp offset, w warp phase */
-};                              /* 176 bytes */
+    highp vec4 u_frefract;      /* 176 water refraction (#1304 W2): x 1 on this face, y ripple
+                                 *     offset, z 2 with a refraction column (0 one column) */
+};                              /* 192 bytes */
 
 #define u_eyepos              u_fscene.xyz
 #define u_time                u_fscene.w
@@ -114,4 +116,7 @@ FRAG_UBO(0) uniform FragParams {
 #define u_water_eyeheight     u_fwater.y
 #define u_water_offset        u_fwater.z
 #define u_water_phase         u_fwater.w
+#define u_water_refract       u_frefract.x
+#define u_water_refract_offset u_frefract.y
+#define u_water_columns       u_frefract.z
 #endif  /* UNIFORMS_FRAG */

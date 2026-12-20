@@ -27,9 +27,17 @@
 /* Off by default, so the vanilla look is unchanged.  The preset table is
  * WaterReflect_Quality's. */
 cvar_t		r_water_planar = {"r_water_planar", "0", CVAR_ARCHIVE};
+/* Refraction (#1304 W2), off by default: it changes how translucent water
+ * looks.  FTEQW's r_waterstyle 2 and 3, DarkPlaces' r_water; the strength
+ * is DarkPlaces' r_water_refractdistort, a fraction of the screen, and
+ * rides gl_waterwarp_amount as the reflection's ripple does. */
+cvar_t		r_water_refract = {"r_water_refract", "0", CVAR_ARCHIVE};
+cvar_t		r_water_refractdistort = {"r_water_refractdistort", "0.01", CVAR_ARCHIVE};
 
 static GLuint	wr_fbo, wr_color, wr_depth;
 static int	wr_w, wr_h;
+/* The target's columns this frame, 2 with a refraction, each wr_colw wide. */
+static int	wr_cols = 1, wr_colw;
 static GLenum	wr_fmt;
 /* A target the driver would not complete stays off until the context is
  * made again, instead of failing, and saying so, every frame. */
@@ -39,6 +47,11 @@ static qboolean	wr_failed;
 static const mplane_t	*wr_plane;
 static float		wr_height, wr_scale;
 static qboolean		wr_ready;
+/* The refraction: whether the chosen plane has a translucent face, and the
+ * eye's height over it, from Choose; the pass in progress; rendered this
+ * frame; and the faces R_DrawWaterSurfaces is drawing through it. */
+static qboolean		wr_translucent, wr_refract_pass, wr_refract_ready, wr_refract_draw;
+static float		wr_eyeheight;
 
 static GLuint	wr_prev_draw, wr_prev_read;
 
@@ -52,6 +65,8 @@ static int		wr_stash_textures;
 void R_WaterReflect_Init (void)
 {
 	Cvar_RegisterVariable (&r_water_planar);
+	Cvar_RegisterVariable (&r_water_refract);
+	Cvar_RegisterVariable (&r_water_refractdistort);
 }
 
 static void WR_DeleteTarget (void)
@@ -81,6 +96,8 @@ void R_WaterReflect_Shutdown (void)
 	wr_failed = false;	/* a vid_restart may bring another device */
 	wr_ready = false;
 	wr_plane = NULL;
+	wr_refract_pass = wr_refract_ready = wr_refract_draw = false;
+	wr_cols = 1;
 	free (wr_stash);
 	free (wr_stash_count);
 	wr_stash = NULL;
@@ -92,6 +109,8 @@ void R_WaterReflect_BeginFrame (void)
 {
 	wr_ready = false;
 	wr_plane = NULL;
+	wr_refract_pass = wr_refract_ready = wr_refract_draw = false;
+	wr_cols = 1;
 }
 
 /* Water, not lava, slime or a teleporter: the liquid's leaf says so, or for
@@ -116,7 +135,7 @@ static qboolean WR_WorldFace (const msurface_t *s)
 
 qboolean R_WaterReflect_Choose (const float eye[3], float *height, float *scale, int *entities)
 {
-	struct { const mplane_t *plane; float h, score; } cand[16];
+	struct { const mplane_t *plane; float h, score; qboolean translucent; } cand[16];
 	qmodel_t	*m = cl.worldmodel;
 	int		ncand = 0, best = -1, i, k;
 
@@ -151,9 +170,12 @@ qboolean R_WaterReflect_Choose (const float eye[3], float *height, float *scale,
 				cand[k].plane = s->plane;
 				cand[k].h = s->plane->dist / s->plane->normal[2];
 				cand[k].score = 0;
+				cand[k].translucent = false;
 				ncand++;
 			}
 			cand[k].score += score;
+			if (!cand[k].translucent && R_LiquidDrawAlpha (t) < 1.0f)
+				cand[k].translucent = true;
 		}
 	}
 	for (k = 0; k < ncand; k++)
@@ -163,6 +185,8 @@ qboolean R_WaterReflect_Choose (const float eye[3], float *height, float *scale,
 		return false;
 	wr_plane = cand[best].plane;
 	wr_height = cand[best].h;
+	wr_translucent = cand[best].translucent;
+	wr_eyeheight = eye[2] - wr_height;
 	wr_scale = *scale;
 	*height = wr_height;
 	return true;
@@ -231,6 +255,24 @@ void R_WaterReflect_Unstash (void)
 	wr_stash_n = 0;
 }
 
+/* Immutable storage, as gl_ssao.c's targets: no client format or type to
+ * name, which the Windows GL 1.1 headers lack for D24S8.  Not on the ES
+ * tier, where glTexStorage2D_fp is a no-op stub (gl_func.h): the textures
+ * got no storage at all, the target was incomplete (0x8cd6) and planar
+ * water was off on GLES and WebGL2.  ES 3.0 names both formats. */
+static void WR_Storage (GLuint tex, GLenum fmt, int w, int h)
+{
+#ifdef USE_GLES
+	if (fmt == GL_DEPTH24_STENCIL8)
+		R_TexImage2D (GL_TEXTURE_2D, tex, 0, fmt, w, h, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+	else
+		R_TexImage2D (GL_TEXTURE_2D, tex, 0, fmt, w, h, GL_RGBA,
+			      fmt == GL_RGBA16F ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, NULL);
+#else
+	R_TexStorage2D (GL_TEXTURE_2D, tex, 1, fmt, w, h);
+#endif
+}
+
 static qboolean WR_EnsureTarget (int w, int h, GLenum fmt)
 {
 	GLuint	prev_draw, prev_read;
@@ -242,15 +284,13 @@ static qboolean WR_EnsureTarget (int w, int h, GLenum fmt)
 
 	R_GenTextures (1, &wr_color);
 	R_BindTextureForEdit (GL_TEXTURE_2D, wr_color);
-	/* Immutable storage, as gl_ssao.c's targets: no client format or
-	 * type to name, which the Windows GL 1.1 headers lack for D24S8. */
-	R_TexStorage2D (GL_TEXTURE_2D, wr_color, 1, fmt, w, h);
+	WR_Storage (wr_color, fmt, w, h);
 	R_TexSetFilter (GL_TEXTURE_2D, wr_color, GL_LINEAR, GL_LINEAR);
 	R_TexSetWrap (GL_TEXTURE_2D, wr_color, GL_CLAMP_TO_EDGE);
 	/* Depth and stencil: the classic sky stencils its faces (gl_sky.c). */
 	R_GenTextures (1, &wr_depth);
 	R_BindTextureForEdit (GL_TEXTURE_2D, wr_depth);
-	R_TexStorage2D (GL_TEXTURE_2D, wr_depth, 1, GL_DEPTH24_STENCIL8, w, h);
+	WR_Storage (wr_depth, GL_DEPTH24_STENCIL8, w, h);
 	R_TexSetFilter (GL_TEXTURE_2D, wr_depth, GL_NEAREST, GL_NEAREST);
 	R_TexSetWrap (GL_TEXTURE_2D, wr_depth, GL_CLAMP_TO_EDGE);
 	R_BindTextureForEdit (GL_TEXTURE_2D, 0);
@@ -293,8 +333,14 @@ qboolean R_WaterReflect_Begin (void)
 	WaterReflect_TargetSize (fw, fh, wr_scale, &tw, &th);
 	/* The scene's own range, so an HDR highlight reflects as bright. */
 	fmt = (r_hdr.integer && gl_renderer_caps.float_color_buffer) ? GL_RGBA16F : GL_RGBA8;
-	if (!WR_EnsureTarget (tw, th, fmt))
+	wr_cols = WaterReflect_RefractWanted (r_water_refract.value, wr_translucent, wr_eyeheight,
+					      tw, gl_hardware_max_size) ? 2 : 1;
+	if (!WR_EnsureTarget (tw * wr_cols, th, fmt))
+	{
+		wr_cols = 1;
 		return false;
+	}
+	wr_colw = tw;
 
 	wr_prev_draw = R_FramebufferBinding (GL_DRAW_FRAMEBUFFER_BINDING);
 	wr_prev_read = R_FramebufferBinding (GL_READ_FRAMEBUFFER_BINDING);
@@ -312,6 +358,29 @@ void R_WaterReflect_End (void)
 	R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, wr_prev_draw);
 	R_BindFramebuffer (GL_READ_FRAMEBUFFER, wr_prev_read);
 	wr_ready = true;
+	wr_refract_ready = wr_refract_pass;
+	wr_refract_pass = false;
+}
+
+qboolean R_WaterReflect_WantRefraction (void)
+{
+	return r_waterpass && !wr_refract_pass && wr_cols == 2;
+}
+
+void R_WaterReflect_BeginRefraction (void)
+{
+	qmodel_t	*m = cl.worldmodel;
+	int		i;
+
+	for (i = 0; i < m->numtextures; i++)
+		if (m->textures[i])
+			m->textures[i]->texturechain = NULL;
+	wr_refract_pass = true;
+}
+
+qboolean R_WaterReflect_RefractPass (void)
+{
+	return r_waterpass && wr_refract_pass;
 }
 
 void R_WaterReflect_Viewport (int x, int y, int w, int h)
@@ -319,17 +388,23 @@ void R_WaterReflect_Viewport (int x, int y, int w, int h)
 	const int	rect[4] = {x, y, w, h};
 	int		out[4];
 
-	WaterReflect_ScaleRect (rect, wr_scale, wr_w, wr_h, out);
+	WaterReflect_AtlasRect (rect, wr_scale, wr_colw, wr_h, wr_refract_pass ? 1 : 0, out);
 	R_SetViewport (out[0], out[1], out[2], out[3]);
 }
 
 void R_WaterReflect_Oblique (void)
 {
 	float	proj[16], c[4];
+	int	ok;
 
 	/* A plane wholly behind the mirrored view leaves the projection as it
-	 * was: nothing above the water is in view, so nothing can be wrong. */
-	if (!WaterReflect_EyePlane (r_world_matrix, wr_height - WATERREFLECT_CLIP_BIAS, c))
+	 * was: nothing above the water is in view, so nothing can be wrong.
+	 * The refraction keeps what is under the water, from a unit above it. */
+	if (wr_refract_pass)
+		ok = WaterReflect_EyePlaneBelow (r_world_matrix, wr_height + WATERREFLECT_CLIP_BIAS, c);
+	else
+		ok = WaterReflect_EyePlane (r_world_matrix, wr_height - WATERREFLECT_CLIP_BIAS, c);
+	if (!ok)
 		return;
 	GL_GetProjection (proj);
 	if (!WaterReflect_Oblique (proj, c, gl_clipcontrol_able))
@@ -344,9 +419,25 @@ qboolean R_WaterReflect_Hidden (const msurface_t *fa)
 	return r_waterpass && fa->plane == wr_plane;
 }
 
+qboolean R_WaterReflect_RefractReady (void)
+{
+	return wr_refract_ready && !r_waterpass && !mirror;
+}
+
+qboolean R_WaterReflect_Refracts (const msurface_t *fa)
+{
+	return R_WaterReflect_RefractReady () && fa->plane == wr_plane &&
+	       WR_WorldFace (fa) && WR_Water (fa->texinfo->texture);
+}
+
+void R_WaterReflect_RefractDraw (qboolean on)
+{
+	wr_refract_draw = on;
+}
+
 qboolean R_WaterReflect_Surface (const msurface_t *fa)
 {
-	float	phase;
+	float	phase, distort;
 
 	if (!wr_ready || r_waterpass || !wr_plane || fa->plane != wr_plane ||
 	    !WR_WorldFace (fa) || !WR_Water (fa->texinfo->texture))
@@ -357,10 +448,18 @@ qboolean R_WaterReflect_Surface (const msurface_t *fa)
 	/* A few thousandths of the screen at the stock warp: enough to ripple,
 	 * not enough to tear the image off the shore. */
 	R_SetWaterReflectU (wr_scale, r_origin[2] - wr_height, 0.004f * R_WaterWarpAmount (), phase);
+	/* Every face on the plane reads its reflection out of the first of
+	 * two columns; only a face R_DrawRefractingLiquids draws shows the
+	 * second. */
+	distort = r_water_refractdistort.value;
+	distort = distort > 0.0f ? (distort < 0.1f ? distort : 0.1f) : 0.0f;	/* NaN too */
+	R_SetWaterRefractU ((wr_refract_draw && wr_refract_ready) ? 1.0f : 0.0f,
+			    distort * R_WaterWarpAmount (), wr_cols == 2 ? 2.0f : 0.0f);
 	return true;
 }
 
 void R_WaterReflect_Release (void)
 {
 	R_SetWaterReflectU (0.0f, 0.0f, 0.0f, 0.0f);
+	R_SetWaterRefractU (0.0f, 0.0f, 0.0f);
 }

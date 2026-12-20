@@ -104,6 +104,40 @@ int	WaterReflect_EyePlane (const float mv[16], float h, float out[4]);
  */
 int	WaterReflect_Oblique (float proj[16], const float c[4], int reversed01);
 
+/*
+ * Refraction (#1304 W2): with r_water_refract on, the frame also draws the
+ * scene under the chosen plane from the eye itself, clipped by an oblique
+ * near plane a unit ABOVE the water (the reflection's bias, the other way),
+ * into a second column of the reflection's target.  The liquid shader shows
+ * it, rippled, where r_wateralpha lets the scene through, so a pillar that
+ * stands out of the pool is never smeared into the water below it.
+ */
+
+/*
+ * Whether this frame refracts: r_water_refract on (NaN and anything below 1
+ * off), a translucent face on the chosen plane (an opaque liquid shows
+ * nothing under it, so the pass would be wasted), the eye more than twice
+ * WATERREFLECT_CLIP_BIAS above the water (an oblique near plane needs the
+ * eye on its clipped side), and the two columns, 2 * tw texels, inside the
+ * driver's texture limit.
+ */
+int	WaterReflect_RefractWanted (float cvar, int translucent, float eyeheight, int tw, int maxsize);
+
+/*
+ * The viewport for column col (0 the reflection, 1 the refraction) of a
+ * target cols columns wide, each tw x th: WaterReflect_ScaleRect into one
+ * column, then moved col columns right.  Side by side rather than stacked,
+ * because the SDL_GPU backends number rows from the top and GL from the
+ * bottom, and columns agree everywhere.
+ */
+void	WaterReflect_AtlasRect (const int rect[4], float scale, int tw, int th, int col, int out[4]);
+
+/*
+ * The plane z <= h in eye space, the refraction's visible side, as
+ * WaterReflect_EyePlane is the reflection's z >= h.
+ */
+int	WaterReflect_EyePlaneBelow (const float mv[16], float h, float out[4]);
+
 /* Column-major 4x4 inverse; 0 when singular.  Exposed for the test. */
 int	WaterReflect_Invert (const float m[16], float out[16]);
 

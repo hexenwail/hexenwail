@@ -452,6 +452,146 @@ static void TestEyePlane (void)
 	       c[0] * pe[0] + c[1] * pe[1] + c[2] * pe[2] + c[3]);
 }
 
+/* Refraction (#1304 W2): the eye's own view, clipped to what lies under the
+ * water.  The same construction as the reflection's, with the plane facing
+ * down and no mirror, so this is TestOblique with the sides swapped. */
+static void TestRefractOblique (int reversed)
+{
+	int	n, kept = 0, cut = 0, refused = 0;
+
+	for (n = 0; n < 300; n++)
+	{
+		float	h = Rand (-100, 100);
+		float	eye[3] = {Rand (-300, 300), Rand (-300, 300), h + Rand (16, 300)};
+		float	ang[3] = {Rand (-10, 80), Rand (-180, 180), Rand (-10, 10)};
+		float	proj[16], obl[16], mv[16], c[4];
+		int	k, i;
+
+		Frustum (proj, 4 * 1.2f, 4 * 0.7f, 4, 8192, reversed);
+		View (mv, eye, ang);
+		if (!WaterReflect_EyePlaneBelow (mv, h, c))
+		{
+			CHECK (0, "a view matrix is invertible");
+			continue;
+		}
+		/* mutant: the plane facing up -- the eye is then on its visible
+		 * side and nothing about the view is clipped right */
+		CHECK (c[3] < 0, "the eye, above the water, is on the clipped side (w %g)", c[3]);
+		memcpy (obl, proj, sizeof(proj));
+		if (!WaterReflect_Oblique (obl, c, reversed))
+		{
+			refused++;
+			continue;	/* looking up: no water in view */
+		}
+		for (i = 0; i < 16; i++)
+			if ((i & 3) != 2 && obl[i] != proj[i])
+			{
+				CHECK (0, "refraction: only the depth row may change (entry %d)", i);
+				break;
+			}
+		for (k = 0; k < 400; k++)
+		{
+			float	pw[4], pe[4], co[4], cn[4];
+
+			pw[0] = eye[0] + Rand (-4000, 4000);
+			pw[1] = eye[1] + Rand (-4000, 4000);
+			pw[2] = h + Rand (-1500, 1500);
+			pw[3] = 1;
+			Xform (mv, pw, pe);
+			Xform (proj, pe, co);
+			if (!Inside (co, reversed, 0))
+				continue;
+			Xform (obl, pe, cn);
+			if (pw[2] < h - 0.05f)
+			{
+				kept++;
+				if (!Inside (cn, reversed, 1e-3f))
+				{
+					CHECK (0, "%s refraction: a point %g under the water was clipped",
+					       reversed ? "reversed" : "GL", h - pw[2]);
+					return;
+				}
+			}
+			else if (pw[2] > h + 0.05f)
+			{
+				cut++;
+				if (NearOK (cn, reversed))
+				{
+					CHECK (0, "%s refraction: a point %g above the water survived",
+					       reversed ? "reversed" : "GL", pw[2] - h);
+					return;
+				}
+			}
+		}
+	}
+	CHECK (kept > 1000 && cut > 1000 && refused < 150,
+	       "%s refraction: too few samples (%d kept, %d cut, %d refused)",
+	       reversed ? "reversed" : "GL", kept, cut, refused);
+}
+
+static void TestEyePlaneBelow (void)
+{
+	const float	eye[3] = {10, 20, 300}, ang[3] = {30, 45, 5};
+	float		mv[16], c[4], pw[4] = {50, -70, 123, 1}, pe[4];
+
+	View (mv, eye, ang);
+	CHECK (WaterReflect_EyePlaneBelow (mv, 100, c), "eye plane below");
+	Xform (mv, pw, pe);
+	/* mutant: the reflection's sign, or the height dropped */
+	CHECK (fabsf (c[0] * pe[0] + c[1] * pe[1] + c[2] * pe[2] + c[3] - (100 - 123)) < 1e-2f,
+	       "eye-space plane below keeps the depth under the water, got %g",
+	       c[0] * pe[0] + c[1] * pe[1] + c[2] * pe[2] + c[3]);
+}
+
+static void TestRefractWanted (void)
+{
+	/* mutant: any of the four conditions dropped, or the limit halved
+	 * the wrong way */
+	CHECK (WaterReflect_RefractWanted (1, 1, 40, 960, 16384), "on, translucent, eye high: refract");
+	CHECK (WaterReflect_RefractWanted (7, 1, 40, 960, 16384), "values above 1 are on");
+	CHECK (!WaterReflect_RefractWanted (0, 1, 40, 960, 16384), "off");
+	CHECK (!WaterReflect_RefractWanted (0.5f, 1, 40, 960, 16384), "below 1 is off");
+	CHECK (!WaterReflect_RefractWanted (NAN, 1, 40, 960, 16384), "NaN is off");
+	CHECK (!WaterReflect_RefractWanted (1, 0, 40, 960, 16384), "an opaque liquid is never refracted");
+	CHECK (!WaterReflect_RefractWanted (1, 1, 2.0f * WATERREFLECT_CLIP_BIAS, 960, 16384),
+	       "an eye at the clip plane's height is not on its clipped side");
+	CHECK (WaterReflect_RefractWanted (1, 1, 2.0f * WATERREFLECT_CLIP_BIAS + 0.5f, 960, 16384),
+	       "an eye just above the clip plane refracts");
+	CHECK (!WaterReflect_RefractWanted (1, 1, NAN, 960, 16384), "a NaN eye height does not refract");
+	CHECK (WaterReflect_RefractWanted (1, 1, 40, 2048, 4096), "two columns that just fit");
+	CHECK (!WaterReflect_RefractWanted (1, 1, 40, 2049, 4096), "two columns past the limit");
+	CHECK (!WaterReflect_RefractWanted (1, 1, 40, 0, 4096), "an empty target");
+}
+
+static void TestAtlasRect (void)
+{
+	int	n;
+
+	for (n = 0; n < 2000; n++)
+	{
+		const float	scale = (n & 1) ? 1.0f : 0.5f;
+		int		fw = 1 + rand () % 3840, fh = 1 + rand () % 2160, tw, th, col;
+		int		rect[4], plain[4], out[4];
+
+		rect[0] = rand () % fw;
+		rect[1] = rand () % fh;
+		rect[2] = 1 + rand () % (fw - rect[0]);
+		rect[3] = 1 + rand () % (fh - rect[1]);
+		WaterReflect_TargetSize (fw, fh, scale, &tw, &th);
+		WaterReflect_ScaleRect (rect, scale, tw, th, plain);
+		for (col = 0; col < 2; col++)
+		{
+			WaterReflect_AtlasRect (rect, scale, tw, th, col, out);
+			/* mutant: the column offset dropped, or by the full width */
+			CHECK (out[0] == plain[0] + col * tw && out[1] == plain[1] &&
+			       out[2] == plain[2] && out[3] == plain[3],
+			       "column %d is the scaled viewport moved %d right", col, col * tw);
+			CHECK (out[0] >= col * tw && out[0] + out[2] <= (col + 1) * tw,
+			       "column %d's viewport stays in its column", col);
+		}
+	}
+}
+
 int main (void)
 {
 	srand (1);
@@ -463,6 +603,11 @@ int main (void)
 	TestEyePlane ();
 	TestOblique (1);
 	TestOblique (0);
+	TestEyePlaneBelow ();
+	TestRefractWanted ();
+	TestAtlasRect ();
+	TestRefractOblique (1);
+	TestRefractOblique (0);
 	if (failures)
 	{
 		fprintf (stderr, "waterreflect: %d failure(s)\n", failures);

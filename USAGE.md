@@ -785,6 +785,37 @@ The reflection draws the scene a second time, so it costs frame rate.
 Lower the setting if it does. It works on desktop GL, GLES/WebGL2 and
 `-gpu`. The 8-bit software renderer has no reflections.
 
+#### Water refraction
+
+`r_water_refract 1` makes clear water bend what is under it. With Planar
+Water on, the floor of a pool, the steps going down into it and anything
+swimming there ripple with the surface, as in FTEQW (`r_waterstyle 2` and
+`3`) and DarkPlaces (`r_water`). It is off by default, so water looks as it
+always did. Turn it on in **Options > Display > Advanced Graphics >
+Refraction**, or from the console:
+
+```
+r_water_planar 2           // refraction needs Planar Water on
+r_water_refract 1
+r_water_refractdistort 0.01   // how far it ripples, a fraction of the screen
+```
+
+It applies to the same surface Planar Water reflects, and only where that
+water is see-through. `r_wateralpha` still decides how much of the floor
+shows, so at the stock 0.33 the water stays as murky as it was, just
+rippling. Opaque liquids stay opaque: the Castle gold pool (`*rtex346`),
+lava and slime never refract, and nor does any water you have made opaque
+with `r_wateralpha 1`. The ripple follows `gl_waterwarp_amount`; set it to
+`0` or `r_water_refractdistort 0` for a still image. Above the waterline
+nothing is bent, so a pillar standing in a pool keeps its straight edge.
+
+Under the stock resolutions (Planar Water `1` and `2`) the view under the
+water is drawn at half resolution, and is a little softer than without
+refraction; `3` draws it at full resolution. Particles under the water, such
+as bubbles, are not drawn through it. It draws the scene once more, so it
+costs frame rate, a little less than the reflection itself. It works on desktop
+GL, GLES/WebGL2 and `-gpu`; the 8-bit software renderer has none.
+
 #### Shiny surfaces, rust and chrome
 
 jsHexen2 makes some walls and floors shine, puts rust, cracks or scratches

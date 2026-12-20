@@ -72,7 +72,10 @@ typedef struct {
 	float	water[4];	/* 160  planar water reflection (#30): x target scale
 				 *      (0 off), y eye height above the water, z warp
 				 *      offset, w warp phase */
-} r_fragparams_t;		/* 176 */
+	float	refract[4];	/* 176  water refraction (#1304 W2): x 1 on this face,
+				 *      y ripple offset, z 2 when the target holds a
+				 *      refraction column (0 one column), w 0 */
+} r_fragparams_t;		/* 192 */
 
 /* AliasFrag (engine/shaders/alias.inc), salias_frag's own block, at
  * UBO_BINDING_ALIAS_FRAG (#450, alias slice S2).  A block member is GLOBAL,
@@ -281,6 +284,7 @@ void	R_SetSkyCubeWind (const float *dir3, float yaw);
 /* Planar water reflection (#30), around one liquid batch: scale 0 is off,
  * which is where every other draw must find it. */
 void	R_SetWaterReflectU (float scale, float eyeheight, float offset, float phase);
+void	R_SetWaterRefractU (float on, float offset, float columns);
 void	R_SetLightDebug (float fullbright, float lightmapdbg);
 
 /* AliasFrag; R_SetAliasLightGrid writes AliasVert's copy of the view too */

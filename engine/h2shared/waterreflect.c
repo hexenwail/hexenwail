@@ -160,6 +160,32 @@ int WaterReflect_EyePlane (const float mv[16], float h, float out[4])
 	return 1;
 }
 
+int WaterReflect_EyePlaneBelow (const float mv[16], float h, float out[4])
+{
+	const float	world[4] = {0.0f, 0.0f, -1.0f, h};
+	float		inv[16];
+
+	if (!WaterReflect_Invert (mv, inv))
+		return 0;
+	RowTimes (world, inv, out);
+	return 1;
+}
+
+int WaterReflect_RefractWanted (float cvar, int translucent, float eyeheight, int tw, int maxsize)
+{
+	if (!(cvar >= 1.0f) || !translucent)
+		return 0;
+	if (!(eyeheight > 2.0f * WATERREFLECT_CLIP_BIAS))
+		return 0;
+	return tw >= 1 && tw <= maxsize / 2;
+}
+
+void WaterReflect_AtlasRect (const int rect[4], float scale, int tw, int th, int col, int out[4])
+{
+	WaterReflect_ScaleRect (rect, scale, tw, th, out);
+	out[0] += col * tw;
+}
+
 static float Sign (float x)
 {
 	return x > 0.0f ? 1.0f : x < 0.0f ? -1.0f : 0.0f;

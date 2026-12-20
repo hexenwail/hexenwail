@@ -4265,7 +4265,7 @@ static void M_Display_Key (int k)
 enum
 {
 	ADV_CROSSHAIR, ADV_SIZE, ADV_OPACITY, ADV_BLOOD, ADV_DETAIL, ADV_FOG,
-	ADV_BLOOM, ADV_CAUSTICS, ADV_REFLECTIONS, ADV_PLANAR, ADV_SHADOWS, ADV_RUST,
+	ADV_BLOOM, ADV_CAUSTICS, ADV_REFLECTIONS, ADV_PLANAR, ADV_REFRACT, ADV_SHADOWS, ADV_RUST,
 	ADV_SHINE, ADV_CHROME, ADV_ENVMAP, ADV_PARALLAX, ADV_AUTOEXPOSURE, ADV_ITEMS
 };
 
@@ -4287,6 +4287,7 @@ static const struct
 	{"Caustics", &r_caustics, "Underwater light patterns"},
 	{"Reflections", &r_water_reflection, "Needs TextEff/Shinywater"},
 	{"Planar Water", &r_water_planar, NULL},	/* M_Advanced_Note, per level */
+	{"Refraction", &r_water_refract, "Ripples what is under clear water"},
 	{"Shadows", &r_shadows, "Projected model shadows; session only"},
 	{"Rust", &r_rusty, "Needs TextEff surface maps"},
 	{"Shine", &r_shiny, "Needs TextEff surface maps"},
@@ -4425,6 +4426,9 @@ static const char *M_Advanced_Note (int row)
 		return "Uses the built-in underwater pattern";
 	if (row == ADV_PLANAR)
 		return planar[CLAMP (0, r_water_planar.integer, 3)];
+	/* The refraction rides the reflection's pass and target (#1304 W2). */
+	if (row == ADV_REFRACT && r_water_planar.integer <= 0)
+		return "Needs Planar Water";
 	return advanced_rows[row].note;
 }
 
