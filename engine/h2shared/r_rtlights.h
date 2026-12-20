@@ -116,6 +116,8 @@ static inline float RTL_DistanceFade (const rtlight_t *l, float dist)
 #define RTW_MINLIGHT	2	/* worldspawn light / _minlight */
 #define RTW_EXTRAS	4
 #define RTW_MODERN	8	/* a key starts with '_': tyrlite / ericw-tools rules */
+#define RTW_TRUNCATED	16	/* more BSP entities than the target table holds */
+#define RTW_STYLE_OVERFLOW 32	/* ran out of automatic switch styles */
 
 typedef struct {
 	int	numlights;
@@ -135,7 +137,7 @@ typedef struct {
 	 * Raven's light.exe and jsh2color traced the world model alone, and
 	 * ericw-tools a brush entity only when it says _shadow. */
 	unsigned char	casters[RTL_MAX_SUBMODELS / 8];
-	int	numcasters;
+	int	numcasters;	/* distinct inline models marked in casters */
 } rtworld_t;
 
 /* Parses `ents`, writing at most `maxlights` lights to `out` and the

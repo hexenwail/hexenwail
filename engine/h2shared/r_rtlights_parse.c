@@ -58,6 +58,7 @@
  * jsh2color's exclusion (Hipnotic particle fields) and is never read.
  */
 
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,7 +75,19 @@
 
 #define RTL_TOKEN	1024
 
-static const char *RTL_Token (const char *data, char *tok)
+/* Target names must match in full. Borrow their bytes from the entity lump
+ * for the duration of parsing rather than copying into fixed-size names. */
+typedef struct {
+	const char *text;
+	size_t len;
+} rtl_name_t;
+
+static int RTL_NameEqual (rtl_name_t a, rtl_name_t b)
+{
+	return a.len == b.len && !memcmp (a.text, b.text, a.len);
+}
+
+static const char *RTL_Token (const char *data, char *tok, rtl_name_t *span)
 {
 	int	c, len = 0;
 
@@ -90,7 +103,7 @@ skipwhite:
 	}
 	if (c == '/' && data[1] == '/')
 	{
-		while (*data && *data != '\n')
+		while (*data && *data != '\r' && *data != '\n')
 			data++;
 		goto skipwhite;
 	}
@@ -103,6 +116,8 @@ skipwhite:
 			data += 2;
 		goto skipwhite;
 	}
+	if (span)
+		span->text = data + (c == '"');
 	if (c == '\"')
 	{
 		data++;
@@ -112,6 +127,8 @@ skipwhite:
 				data++;
 			if (c == '\"' || !c)
 			{
+				if (span)
+					span->len = data - span->text - (c != 0);
 				tok[len] = 0;
 				return data;
 			}
@@ -126,6 +143,8 @@ skipwhite:
 		data++;
 		c = (unsigned char)*data;
 	} while (c > ' ');
+	if (span)
+		span->len = data - span->text;
 	tok[len] = 0;
 	return data;
 }
@@ -135,8 +154,7 @@ skipwhite:
 
 typedef struct {
 	char	classname[RTL_NAME];
-	char	target[RTL_NAME];
-	char	targetname[RTL_NAME];
+	rtl_name_t target, targetname;
 	float	origin[3];
 	float	light;	/* exact "light" */
 	float	ulight;	/* "_light" */
@@ -177,6 +195,32 @@ static int RTL_Finite (float value)
 	unsigned int bits;
 	memcpy (&bits, &value, sizeof(bits));
 	return (bits & 0x7f800000u) != 0x7f800000u;
+}
+
+/* Keep atoi's decimal prefix rules without wrapping oversized map fields
+ * into a valid style, attenuation formula or flag mask. */
+static int RTL_Integer (const char *value)
+{
+	long long n = strtoll (value, NULL, 10);
+	return n >= INT_MIN && n <= INT_MAX ? (int)n : 0;
+}
+
+/* Inline model names are identifiers, not numeric prefixes. */
+static int RTL_Submodel (const char *name)
+{
+	int n = 0;
+
+	if (!name || name[0] != '*')
+		return 0;
+	while (*++name)
+	{
+		if (*name < '0' || *name > '9')
+			return 0;
+		n = n * 10 + (*name - '0');
+		if (n >= RTL_MAX_SUBMODELS)
+			return 0;
+	}
+	return n;
 }
 
 /* Match atof's zero for malformed fields, including overflow on narrowing. */
@@ -224,14 +268,24 @@ static void RTL_MangleDir (const float m[3], float dir[3])
 	dir[2] = (float)sin (p);
 }
 
-static void RTL_Normalize (float v[3])
+/* Finite float coordinates can overflow on subtraction or squaring.
+ * Narrow only the unit vector, not the displacement. */
+static int RTL_TargetDir (const float from[3], const float to[3], float dir[3])
 {
-	float	len = sqrtf (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+	double x = (double)to[0] - from[0];
+	double y = (double)to[1] - from[1];
+	double z = (double)to[2] - from[2];
+	double len = sqrt (x*x + y*y + z*z);
+	double scale;
 
-	if (len > 0.0f)
-	{
-		v[0] /= len; v[1] /= len; v[2] /= len;
-	}
+	if (len == 0.0)
+		return 0;	/* no axis: use mangle or the untargeted light */
+	scale = 1.0 / len;
+
+	dir[0] = (float)(x * scale);
+	dir[1] = (float)(y * scale);
+	dir[2] = (float)(z * scale);
+	return 1;
 }
 
 static int RTL_KeyNonzero (const char *value)
@@ -245,16 +299,17 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 				   rtworld_t *world, float *world_anglescale, int *modern)
 {
 	static char	key[RTL_TOKEN], value[RTL_TOKEN];
+	rtl_name_t span;
 	float		v[3];
 
 	memset (e, 0, sizeof(*e));
 	e->anglescale = -1.0f;
 	for (;;)
 	{
-		data = RTL_Token (data, key);
+		data = RTL_Token (data, key, NULL);
 		if (!data || !strcmp (key, "}"))
 			return data;
-		data = RTL_Token (data, value);
+		data = RTL_Token (data, value, &span);
 		if (!data)
 			return NULL;
 		if (key[0] == '_')
@@ -263,14 +318,14 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 		if (!strcmp (key, "classname"))
 			RTL_Copy (e->classname, value);
 		else if (!strcmp (key, "target"))
-			RTL_Copy (e->target, value);
+			e->target = span;
 		else if (!strcmp (key, "targetname"))
-			RTL_Copy (e->targetname, value);
+			e->targetname = span;
 		else if (!strcmp (key, "origin"))
 			RTL_Vec3 (value, e->origin);
 		else if (!strcmp (key, "style"))
 		{
-			e->style = atoi (value);
+			e->style = RTL_Integer (value);
 			if (e->style < 0 || e->style > RTL_MAX_STYLE)
 				e->style = 0;	/* light.exe stops the compile here */
 		}
@@ -288,7 +343,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 		else if (!strcmp (key, "_surface"))
 			e->surface = value[0] != 0;
 		else if (!strcmp (key, "model"))
-			e->submodel = value[0] == '*' ? atoi (value + 1) : 0;
+			e->submodel = RTL_Submodel (value);
 		else if (!strcmp (key, "_shadow"))
 			e->shadow = RTL_Number (value) > 0.0f;
 		else if (!strcmp (key, "light"))
@@ -312,7 +367,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 		else if (!strcmp (key, "wait"))
 			e->wait = RTL_Number (value);
 		else if (!strcmp (key, "delay"))
-			e->delay = atoi (value);
+			e->delay = RTL_Integer (value);
 		else if (!strcmp (key, "_falloff"))
 			e->falloff = RTL_Number (value);
 		else if (!strcmp (key, "_sun"))
@@ -328,7 +383,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 			e->hascoronasize = 1;
 		}
 		else if (!strcmp (key, "pflags"))
-			e->pflags = atoi (value);
+			e->pflags = RTL_Integer (value);
 
 		if (!isworld)
 			continue;
@@ -431,6 +486,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	       PITCH, YAW, ROLL, SIZE, AMBIENT, DIFFUSE, SPECULAR, MODES, COLUMNS };
 	float	v[COLUMNS] = {0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0,
 			      RTL_CORONA_SIZE, 0, 1, 1, 2};
+	float	fov = 0;
 	char	token[RTL_TOKEN], *end;
 	int	i;
 
@@ -441,14 +497,19 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 		l->flags |= RTL_NOSHADOW;
 		row++;
 	}
-	row = RTL_Token (row, token);
-	for (i = 0; row && i < COLUMNS; i++, row = RTL_Token (row, token))
+	row = RTL_Token (row, token, NULL);
+	for (i = 0; row && i < COLUMNS; i++, row = RTL_Token (row, token, NULL))
 	{
-		/* FTE can append options directly after style or roll. Keep
-		 * the first option for the named-field loop below. */
+		/* FTE can append options directly after style or roll, including
+		 * flags we don't render before a cone or fade. Match known keys:
+		 * a cubemap name can itself contain '='. */
 		if ((i == CUBE || i == SIZE) &&
 		    (!strncmp (token, "fademin=", 8) || !strncmp (token, "fademax=", 8) ||
-		     !strncmp (token, "nearclip=", 9)))
+		     !strncmp (token, "nearclip=", 9) || !strncmp (token, "fov=", 4) ||
+		     !strncmp (token, "nostencil=", 10) || !strncmp (token, "crepuscular=", 12) ||
+		     !strncmp (token, "ortho=", 6) || !strncmp (token, "stylestring=", 12) ||
+		     !strncmp (token, "rotx=", 5) || !strncmp (token, "roty=", 5) ||
+		     !strncmp (token, "rotz=", 5)))
 			break;
 		if (i == CUBE)
 			continue;
@@ -459,8 +520,6 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	if (i < RED || v[RADIUS] <= 0 || v[STYLE] < 0 || v[STYLE] > RTL_MAX_STYLE ||
 	    v[STYLE] != (int)v[STYLE] || v[MODES] < 0 || v[MODES] != (int)v[MODES])
 		return 0;
-	if (!((int)v[MODES] & 2))	/* not for realtime world lighting */
-		return -1;
 
 	RTL_Copy (l->classname, ".rtlights");
 	for (i = 0; i < 3; i++)
@@ -475,23 +534,13 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	l->corona = fmaxf (0, v[CORONA]);
 	l->coronasize = fmaxf (0, v[SIZE]);
 	/* FTE's AngleVectors pitch is positive down, unlike a compiler mangle. */
-	for (; row; row = RTL_Token (row, token))
+	for (; row; row = RTL_Token (row, token, NULL))
 	{
 		if (!strncmp (token, "fov=", 4))
 		{
-			float	fov = strtof (token + 4, &end);
-			float	mangle[3] = {v[YAW], -v[PITCH], 0};
-
+			fov = strtof (token + 4, &end);
 			if (end == token + 4 || *end || !RTL_Finite (fov) || fov < 0 || fov >= 180)
 				return 0;
-			if (fov > 0)
-			{
-				RTL_MangleDir (mangle, l->spotdir);
-				l->spotcos = (float)cos (fov * (M_PI / 360.0));
-				l->flags |= RTL_SPOT;
-			}
-			else
-				l->flags &= ~RTL_SPOT;
 		}
 		else if (!strncmp (token, "fademin=", 8) || !strncmp (token, "fademax=", 8))
 		{
@@ -505,14 +554,80 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 				l->fademax = dist;
 		}
 	}
-	return !l->fademax || l->fademin <= l->fademax;
+	if (l->fademax && l->fademin > l->fademax)
+		return 0;
+	/* Even an excluded row disables entity fallback, so validate it first. */
+	if (!((int)v[MODES] & 2))
+		return -1;
+	if (fov > 0)
+	{
+		float	mangle[3] = {v[YAW], -v[PITCH], 0};
+
+		RTL_MangleDir (mangle, l->spotdir);
+		l->spotcos = (float)cos (fov * (M_PI / 360.0));
+		l->flags |= RTL_SPOT;
+	}
+	return 1;
+}
+
+/* Block comments can span records, quoted fields cannot. Strip comments
+ * in place and reject an unterminated field on its own physical line. */
+static int RTL_PrepareFileRow (char *p, int *inblock)
+{
+	if (!*inblock && !strpbrk (p, "\"/#"))
+		return 1;
+	while (*p)
+	{
+		if (*inblock)
+		{
+			char *end = strstr (p, "*/");
+			if (!end)
+			{
+				*p = 0;
+				return 1;
+			}
+			memset (p, ' ', end + 2 - p);
+			p = end + 2;
+			*inblock = 0;
+			continue;
+		}
+		p += strspn (p, " \t");
+		if (*p == '#' || !strncmp (p, "//", 2))
+		{
+			*p = 0;
+			break;
+		}
+		if (!*p)
+			break;
+		if (!strncmp (p, "/*", 2))
+		{
+			*p++ = ' ';
+			*p++ = ' ';
+			*inblock = 1;
+		}
+		else if (*p == '"')
+		{
+			p++;
+			p += strcspn (p, "\"");
+			if (!*p)
+				return 0;
+			p++;
+		}
+		else
+			p += strcspn (p, " \t");
+	}
+	return 1;
 }
 
 int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *world)
 {
 	int	n = 0, valid = 0, overflow = 0, line = 0;
+	int	inblock = 0;
 
 	world->badrows = world->firstbad = 0;
+	/* A UTF-8 signature belongs to the file, not the first coordinate. */
+	if (!strncmp (text, "\xEF\xBB\xBF", 3))
+		text += 3;
 
 	while (*text)
 	{
@@ -526,11 +641,11 @@ int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *worl
 		if (*text == '\n')
 			*text++ = 0;
 		line++;
-		status = RTL_FileLight (row, &l);
+		status = RTL_PrepareFileRow (row, &inblock) ? RTL_FileLight (row, &l) : 0;
 		if (!status)
 		{
 			row += strspn (row, " \t");
-			if (*row && *row != '#' && strncmp (row, "//", 2) && strncmp (row, "/*", 2))
+			if (*row)
 			{
 				if (!world->badrows)
 					world->firstbad = line;
@@ -555,44 +670,68 @@ int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *worl
 	return valid;
 }
 
-int RTL_ParseEntities (const char *ents, int litcolors,
-		       rtlight_t *out, int maxlights, rtworld_t *world)
+static void RTL_ResetWorld (rtworld_t *world)
 {
-	static char	tok[RTL_TOKEN];
-	static char	switchnames[RTL_MAX_STYLE + 1][RTL_NAME];
-	float		world_anglescale = RTL_SCALECOS, sun_anglescale = -1.0f;
-	int		n = 0, i, j, nswitch = 0, modern = 0;
-
 	memset (world, 0, sizeof(*world));
 	world->sun_dir[2] = -1.0f;	/* tyrlite and ericw: 0 -90 0, straight down */
 	world->sun_color[0] = world->sun_color[1] = world->sun_color[2] = 1.0f;
 	world->minlight_color[0] = world->minlight_color[1] = world->minlight_color[2] = 1.0f;
+}
+
+int RTL_ParseEntities (const char *ents, int litcolors,
+		       rtlight_t *out, int maxlights, rtworld_t *world)
+{
+	static char	tok[RTL_TOKEN];
+	rtl_name_t switchnames[RTL_MAX_STYLE + 1];
+	float		world_anglescale = RTL_SCALECOS, sun_anglescale = -1.0f;
+	int		n = 0, i, j, nswitch = 0, modern = 0;
+
+	RTL_ResetWorld (world);
+
+	if (ents && !strncmp (ents, "\xEF\xBB\xBF", 3))
+		ents += 3;
 
 	/* Pass 1: every entity, in lump order. */
 	while (ents && n < RTL_MAX_ENTITIES)
 	{
 		rtl_ent_t	*e = &rtl_ents[n];
+		int entity_modern = 0;
 
-		ents = RTL_Token (ents, tok);
+		ents = RTL_Token (ents, tok, NULL);
 		if (!ents || strcmp (tok, "{"))
 			break;
-		ents = RTL_ReadEntity (ents, e, n == 0, world, &world_anglescale, &modern);
+		ents = RTL_ReadEntity (ents, e, n == 0, world, &world_anglescale, &entity_modern);
+		if (!ents)
+		{
+			/* Only worldspawn writes global settings while being read. */
+			if (!n)
+			{
+				RTL_ResetWorld (world);
+				world_anglescale = RTL_SCALECOS;
+			}
+			break;
+		}
+		modern |= entity_modern;
 		e->islight = !strncmp (e->classname, "light", 5);
+		if (e->shadow && e->submodel)
+		{
+			unsigned char *bits = &world->casters[e->submodel >> 3];
+			unsigned char mask = (unsigned char)(1 << (e->submodel & 7));
+
+			if (!(*bits & mask))
+			{
+				*bits |= mask;
+				world->numcasters++;
+			}
+		}
 		n++;
 	}
 	world->numentities = n;
+	/* A full table followed only by whitespace or comments is complete. */
+	if (n == RTL_MAX_ENTITIES && RTL_Token (ents, tok, NULL) && !strcmp (tok, "{"))
+		world->flags |= RTW_TRUNCATED;
 	if (modern)
 		world->flags |= RTW_MODERN;
-	for (i = 0; i < n; i++)
-	{
-		const rtl_ent_t	*e = &rtl_ents[i];
-
-		if (e->shadow && e->submodel > 0 && e->submodel < RTL_MAX_SUBMODELS)
-		{
-			world->casters[e->submodel >> 3] |= (unsigned char)(1 << (e->submodel & 7));
-			world->numcasters++;
-		}
-	}
 
 	/* Intensity, which needs the dialect, so after the whole lump; then
 	 * LightStyleForTargetname, in entity order. */
@@ -617,39 +756,40 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		}
 		if (e->light == 0.0f)
 			e->light = RTL_DEFAULT_LIGHT;
-		if (e->targetname[0] && !e->style)
+		if (e->targetname.len && !e->style)
 		{
 			for (j = 0; j < nswitch; j++)
-				if (!strcmp (switchnames[j], e->targetname))
+				if (RTL_NameEqual (switchnames[j], e->targetname))
 					break;
 			if (j == nswitch && RTL_FIRST_SWITCH_STYLE + nswitch <= RTL_MAX_STYLE)
-				RTL_Copy (switchnames[nswitch++], e->targetname);
+				switchnames[nswitch++] = e->targetname;
 			if (j < nswitch)
 				e->style = RTL_FIRST_SWITCH_STYLE + j;
+			else
+				world->flags |= RTW_STYLE_OVERFLOW;
 		}
 	}
 
-	/* MatchTargets, in place and in order, exactly as light.exe ran it. */
-	for (i = 0; i < n; i++)
-	{
-		if (!rtl_ents[i].target[0])
-			continue;
-		for (j = 0; j < n; j++)
-			if (!strcmp (rtl_ents[j].targetname, rtl_ents[i].target))
-				break;
-		if (j < n && rtl_ents[j].style)
-			rtl_ents[i].style = rtl_ents[j].style;
-	}
-
-	/* Pass 2: the lights. */
+	/* Pass 2: match targets in entity order, then emit each light. */
 	world->numlights = 0;
 	for (i = 0; i < n; i++)
 	{
-		const rtl_ent_t	*e = &rtl_ents[i];
+		rtl_ent_t	*e = &rtl_ents[i];
 		rtlight_t	*l;
 		float		half, dir[3] = {0, 0, 0};
 		int		aimed = 0;
 
+		/* MatchTargets propagates styles through non-lights too. Reuse
+		 * the first match for aiming, even when its style is zero. */
+		j = n;
+		if (e->target.len)
+		{
+			for (j = 0; j < n; j++)
+				if (RTL_NameEqual (rtl_ents[j].targetname, e->target))
+					break;
+			if (j < n && rtl_ents[j].style)
+				e->style = rtl_ents[j].style;
+		}
 		if (!e->islight)
 			continue;
 		if (e->surface)
@@ -659,20 +799,8 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		}
 
 		/* Aim: toward a matched target, else along mangle. */
-		if (e->target[0])
-		{
-			for (j = 0; j < n; j++)
-				if (!strcmp (rtl_ents[j].targetname, e->target))
-					break;
-			if (j < n)
-			{
-				dir[0] = rtl_ents[j].origin[0] - e->origin[0];
-				dir[1] = rtl_ents[j].origin[1] - e->origin[1];
-				dir[2] = rtl_ents[j].origin[2] - e->origin[2];
-				RTL_Normalize (dir);
-				aimed = 1;
-			}
-		}
+		if (j < n)
+			aimed = RTL_TargetDir (e->origin, rtl_ents[j].origin, dir);
 		if (!aimed && e->hasmangle)
 		{
 			RTL_MangleDir (e->mangle, dir);
@@ -821,12 +949,9 @@ float RTL_Contribution (const rtlight_t *l, const float p[3], const float n[3])
 
 int RTL_BrushCasts (const rtworld_t *world, const char *name)
 {
-	int	n;
+	int	n = RTL_Submodel (name);
 
-	if (!name || name[0] != '*')
-		return 0;
-	n = atoi (name + 1);
-	if (n <= 0 || n >= RTL_MAX_SUBMODELS)
+	if (!n)
 		return 0;
 	return (world->casters[n >> 3] >> (n & 7)) & 1;
 }

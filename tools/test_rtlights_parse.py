@@ -98,9 +98,10 @@ int main (int argc, char **argv)
 		char *ents = slurp (stdin);
 		rtworld_t w;
 		int i, n;
-		if (argc > 1 && !strcmp (argv[1], "file"))
+		if (argc > 1 && (!strcmp (argv[1], "file") || !strcmp (argv[1], "sidecar-only")))
 		{
-			RTL_ParseEntities ("{ \"classname\" \"worldspawn\" \"light\" \"42\" }\n"
+			RTL_ParseEntities (!strcmp (argv[1], "sidecar-only") ? NULL :
+					   "{ \"classname\" \"worldspawn\" \"light\" \"42\" }\n"
 					   "{ \"classname\" \"light\" \"light\" \"99\" }", 0, lights, max, &w);
 			RTL_ImportLights (ents, lights, max, &w);
 			n = w.numlights;
@@ -137,6 +138,8 @@ WFIELDS = ["n", "numentities", "overflow", "flags", "numsuns", "minlight", "mr",
 
 SPOT, COLORED, TORCH, DARK, NOSHADOW = 1, 2, 4, 8, 32
 RTW_SUN, RTW_MINLIGHT, RTW_EXTRAS, RTW_MODERN = 1, 2, 4, 8
+RTW_TRUNCATED = 16
+RTW_STYLE_OVERFLOW = 32
 MAXR = 4096.0
 
 
@@ -219,6 +222,12 @@ def check_rules(exe):
     expect("nonfinite lamp fields", lights[0], ox=1, oy=2, oz=3, flags=0,
            light=300, radius=300, r=1, g=1, b=1, corona=0)
 
+    w, lights = run_parse(exe, WORLD + ent(("classname", "light"), ("_light", "300"),
+                                          ("style", "4294967297"), ("delay", "-4294967294"),
+                                          ("pflags", "4294967298")))
+    expect("oversized integers cannot select real light settings", lights[0],
+           style=0, formula=0, corona=0)
+
     rows = ('# lightmaps 0\r\n// comment\n1 2\n'
             ' !1 2 3 420 .2 .4 .8 7 "cube name" .6 0 0 0 .3 0 1 1 2\r\n'
             '1 2 3 nan\n0 0 0 12 1 1 1 256\ninf 0 0 100\n4 5 6 120')
@@ -234,9 +243,52 @@ def check_rules(exe):
     expect("diagnose fallback", w, badrows=2, firstbad=1)
     w, _ = run_parse(exe, " \t\r\n  // comment\n # directive\n/* comment */", "file")
     expect("non-records", w, badrows=0, firstbad=0)
-    w, lights = run_parse(exe, '1 2 3 42 1 1 1 0 "" 0 0 0 0 1 0 1 1 1', "file")
-    expect("normal mode only", w, n=0)
+    w, lights = run_parse(exe, "1 2 3 400", "sidecar-only")
+    expect("sidecar without a BSP entity lump", w, n=1, numentities=0, minlight=0)
+    expect("standalone sidecar light", lights[0], radius=400)
+    w, _ = run_parse(exe, "invalid", "sidecar-only")
+    expect("no BSP fallback lights", w, n=0, numentities=0, badrows=1)
+
+    rows = ('1 2 3 40 /* disabled\r\n4 5 6 90\r\n*/ 7 8 9 60\n'
+            '// /* ignored\n1 2 3 70 1 1 1 0 "/*" .5\n'
+            '/* same row */ invalid\n/*\n1 2 3 80')
+    w, lights = run_parse(exe, rows, "file")
+    expect("block comments preserve physical lines", w, n=3, badrows=1, firstbad=6)
+    expect("before comment", lights[0], entnum=1, radius=40)
+    expect("after comment", lights[1], entnum=3, radius=60)
+    expect("quoted delimiter", lights[2], entnum=5, radius=70, corona=.5)
+    rows = ('1 2 3 80 # wall light\n'
+            '1 2 3 90 1 1 1 0 "#cube" .5 # fov=60\n'
+            '1 2 3 100 1 1 1 0 fov=45 # fov=0\n')
+    w, lights = run_parse(exe, rows, "file")
+    expect("inline hash comments", w, n=3, badrows=0)
+    expect("comment after radius", lights[0], radius=80)
+    expect("quoted hash is data", lights[1], corona=.5, flags=COLORED)
+    expect("comment cannot override cone", lights[2], flags=COLORED | SPOT)
+    bom = "\xef\xbb\xbf"  # run_parse passes bytes through Latin-1
+    w, lights = run_parse(exe, bom + "!1 2 3 420\r\ninvalid", "file")
+    expect("UTF-8 signature", w, n=1, badrows=1, firstbad=2)
+    expect("first row survives", lights[0], entnum=1, flags=COLORED | NOSHADOW, radius=420)
+    w, lights = run_parse(exe, bom, "file")
+    expect("signature alone", w, badrows=0, firstbad=0)
+    expect("empty sidecar keeps entity light", lights[0], light=99)
+    normal = '1 2 3 42 1 1 1 0 "" 0 0 0 0 1 0 1 1 1'
+    w, lights = run_parse(exe, normal, "file")
+    expect("normal mode only", w, n=0, badrows=0)
+    w, lights = run_parse(exe, normal + ' fov=180\n' + normal + ' fademin=50 fademax=10', "file")
+    expect("invalid normal-only rows", w, badrows=2, firstbad=1)
+    expect("invalid modes cannot suppress entity fallback", lights[0], light=99)
+    w, lights = run_parse(exe, '1 2 3 42 1 1 1 0 "unfinished\n'
+                          '1 2 3 42 1 1 1 0 "fov=60\n'
+                          '4 5 6 120 // "ignored\n', "file")
+    expect("unterminated fields stay on their rows", w, n=1, badrows=2, firstbad=1)
+    expect("quote in comment is harmless", lights[0], entnum=3, radius=120)
+    w, lights = run_parse(exe, '1 2 3 "42', "file")
+    expect("truncated radius keeps entity fallback", lights[0], light=99)
     row = '1 2 3 420 1 .5 .25 3 "" 0 30 90 15 .25 0 1 1 2 nearclip=4 fov='
+    _, cones = run_parse(exe, row + '45 fov=0\n' + row + '0 fov=60', "file")
+    expect("last fov clears cone", cones[0], flags=COLORED, spotcos=0, sx=0, sy=0, sz=0)
+    expect("last fov enables cone", cones[1], flags=COLORED | SPOT, spotcos=math.sqrt(.75))
     w, lights = run_parse(exe, "\n".join(row + v for v in
                           ("nan", "180", "60bad", "-10", "60", "0")), "file")
     expect("valid cones only", w, n=2)
@@ -254,6 +306,23 @@ def check_rules(exe):
     expect("both compact layouts", w, n=2)
     expect("after style", lights[0], style=3, corona=0, fademin=50, fademax=200)
     expect("after roll", lights[1], corona=.6, coronasize=.25, fademin=50, fademax=200)
+    w, lights = run_parse(exe, base + ' "fov=60"' + fade + '\n'
+                          + base + ' "" .6 30 90 0 fov=90\n'
+                          + base + ' fov=180', "file")
+    expect("compact cones reject invalid angles", w, n=2)
+    expect("cone after style", lights[0], flags=COLORED | SPOT, sx=1,
+           spotcos=math.sqrt(.75), fademin=50, fademax=200)
+    expect("cone after roll", lights[1], flags=COLORED | SPOT, corona=.6,
+           sy=math.sqrt(.75), sz=-.5, spotcos=math.sqrt(.5))
+    # FTE writes flags and cubemap rotation before the cone, custom style
+    # before fades. Unsupported effects must not swallow the light.
+    for option in ("nostencil=1", "crepuscular=1", "ortho=1",
+                   "rotx=2 roty=3 rotz=4", '"stylestring=abc"'):
+        w, lights = run_parse(exe, base + ' ' + option + fade + '\n'
+                              + base + ' "" .6 30 90 0 ' + option + ' fov=60', "file")
+        expect(option, w, n=2)
+        expect(option, lights[0], fademin=50, fademax=200)
+        expect(option, lights[1], flags=COLORED | SPOT, corona=.6, spotcos=math.sqrt(.75))
 
     # classname prefix, case-sensitive, and the default intensity
     w, L = run_parse(exe, WORLD
@@ -346,6 +415,17 @@ def check_rules(exe):
     for i, v in enumerate([32, 33, 32, 5, 34, 0]):
         expect("switch style %d" % i, L[i], style=v)
 
+    switches = WORLD + "".join(ent(("classname", "light"), ("targetname", str(i)))
+                                for i in range(224))
+    switches += ent(("classname", "light"), ("targetname", "0"))
+    w, L = run_parse(exe, switches)
+    expect("full switch table can reuse a name", w, flags=0)
+    expect("last automatic style", L[223], style=255)
+    expect("reused style", L[224], style=32)
+    w, L = run_parse(exe, switches + ent(("classname", "light"), ("targetname", "extra")))
+    expect("switch exhaustion is not light overflow", w, flags=RTW_STYLE_OVERFLOW, overflow=0)
+    expect("no style wraparound", L[225], style=0)
+
     # MatchTargets: a light takes the style of the first entity its target
     # names, when that one has one; and it becomes a spotlight toward it
     w, L = run_parse(exe, WORLD
@@ -360,6 +440,32 @@ def check_rules(exe):
     expect("target with no style", L[1], style=3, flags=SPOT, sx=0, sy=0, sz=-1,
            spotcos=math.cos(math.radians(30)))
     expect("unmatched target", L[2], style=0, flags=0, spotcos=0)
+    prefix = "shared_target_" * 4
+    _, lights = run_parse(exe, WORLD
+                          + ent(("classname", "light"), ("targetname", prefix + "a"), ("origin", "10 0 0"))
+                          + ent(("classname", "light"), ("targetname", prefix + "b"), ("origin", "0 10 0"))
+                          + ent(("classname", "light"), ("target", prefix + "b")))
+    expect("first long switch", lights[0], style=32)
+    expect("distinct long switch", lights[1], style=33)
+    expect("target suffix selects style and direction", lights[2], style=33, flags=SPOT, sx=0, sy=1)
+    _, chain = run_parse(exe, WORLD
+                         + ent(("classname", "info_null"), ("targetname", "source"), ("style", "9"))
+                         + ent(("classname", "info_null"), ("targetname", "relay"),
+                               ("target", "source"), ("origin", "0 0 10"))
+                         + ent(("classname", "light"), ("target", "relay")))
+    expect("relay passes style but supplies its own aim", chain[0], style=9, flags=SPOT, sz=1)
+    same = (("classname", "light"), ("origin", "1 2 3"), ("target", "here"))
+    _, lights = run_parse(exe, WORLD
+                          + ent(("classname", "info_null"), ("targetname", "here"),
+                                ("origin", "1 2 3"), ("style", "7"))
+                          + ent(*same) + ent(*same, ("mangle", "90 0 0")))
+    expect("coincident target retains style but no cone", lights[0], style=7, flags=0)
+    expect("coincident target uses angles", lights[1], style=7, flags=SPOT, sx=0, sy=1, sz=0)
+    for start, end in (("-2e38 0 0", "2e38 0 0"), ("0 0 0", "1e-30 0 0")):
+        _, lights = run_parse(exe, WORLD
+                              + ent(("classname", "info_null"), ("targetname", "aim"), ("origin", end))
+                              + ent(("classname", "light"), ("target", "aim"), ("origin", start)))
+        expect("unit direction across float range", lights[0], flags=SPOT, sx=1, sy=0, sz=0)
 
     # mangle (tyrlite / ericw-tools), only without a matched target
     w, L = run_parse(exe, WORLD
@@ -424,6 +530,12 @@ def check_rules(exe):
     w, L = run_parse(exe, WORLD + ent(("classname", "light"), ("_sun", "1"), ("light", "150")))
     expect("_sun alone makes the lump modern; no aim is straight down", w, n=0, numsuns=1,
            sunlight=150, flags=RTW_SUN | RTW_MODERN, dx=0, dy=0, dz=-1)
+    target = ent(("classname", "info_null"), ("targetname", "here"), ("origin", "1 2 3"))
+    sun = (("classname", "light"), ("_sun", "1"), ("origin", "1 2 3"), ("target", "here"))
+    w, _ = run_parse(exe, WORLD + target + ent(*sun))
+    expect("coincident sun keeps default direction", w, numsuns=1, dx=0, dy=0, dz=-1)
+    w, _ = run_parse(exe, WORLD + target + ent(*sun, ("mangle", "90 0 0")))
+    expect("coincident sun uses explicit angles", w, numsuns=1, dx=0, dy=1, dz=0)
     w, L = run_parse(exe, WORLD + ent(("classname", "light"), ("sun", "1"), ("light", "150")))
     expect("sun without the underscore is nothing", w, n=1, numsuns=0, flags=0)
 
@@ -460,9 +572,36 @@ def check_rules(exe):
     if len(L) != 2:
         raise Fail("cap: %d lights" % len(L))
 
-    # truncated lumps do not crash
-    for cut in ('{ "classname" "light" "origin" "1 2', '{ "classname"', '{', '"', ''):
-        run_parse(exe, cut)
+    signature = "\xef\xbb\xbf"
+    lump = WORLD + ent(("classname", "light"), ("light", "123"))
+    w, lights = run_parse(exe, signature + lump)
+    expect("UTF-8 entity lump", w, numentities=2, n=1)
+    expect("light after signature", lights[0], light=123, entnum=1)
+    w, _ = run_parse(exe, signature)
+    expect("signature without entities", w, numentities=0, n=0)
+
+    for newline in ("\r", "\r\n", "\n"):
+        lump = WORLD + '// {"classname" "light"}\n' + ent(("classname", "light"), ("light", "123"))
+        w, lights = run_parse(exe, lump.replace("\n", newline))
+        expect("line comment before light", w, numentities=2, n=1)
+        expect("light after %r" % newline, lights[0], light=123)
+
+    full = WORLD + "{ }\n" * 8191 + "// end of table\n"
+    w, _ = run_parse(exe, full)
+    expect("full table with trailing comment", w, numentities=8192, flags=0)
+    w, _ = run_parse(exe, full + ent(("classname", "light")))
+    expect("entity truncation is distinct from light overflow", w, numentities=8192,
+           flags=RTW_TRUNCATED, n=0, overflow=0)
+
+    # Only closed records may contribute lights or change the lump dialect.
+    for cut in ('{ "classname" "light" "origin" "1 2', '{ "classname"', '{', '"', '',
+                '{ "classname" "worldspawn" "_sunlight" "120" "_anglescale" "1"'):
+        w, _ = run_parse(exe, cut)
+        expect("incomplete world", w, n=0, numentities=0, flags=0, sunlight=0, dz=-1, sas=.5)
+    w, L = run_parse(exe, WORLD + ent(("classname", "light"), ("delay", "2"))
+                     + '{ "classname" "light" "_light" "500"')
+    expect("discard partial trailing light", w, n=1, numentities=2, flags=0)
+    expect("partial light cannot change earlier falloff", L[0], formula=0)
 
 
 def check_contrib(exe):
@@ -511,6 +650,7 @@ def check_contrib(exe):
 
 # --------------------------------------------------------------- the oracle
 def tokens(s):
+    s = s.removeprefix("\xef\xbb\xbf")
     i, n = 0, len(s)
     while True:
         while i < n and ord(s[i]) <= 32:
@@ -518,7 +658,7 @@ def tokens(s):
         if i >= n:
             return
         if s.startswith("//", i):
-            while i < n and s[i] != "\n":
+            while i < n and s[i] not in "\r\n":
                 i += 1
             continue
         if s.startswith("/*", i):
@@ -588,9 +728,9 @@ def oracle(text, lit, maxl=2048):
             if k == "classname":
                 e["classname"] = v[:31]
             elif k == "target":
-                e["target"] = v[:31]
+                e["target"] = v
             elif k == "targetname":
-                e["targetname"] = v[:31]
+                e["targetname"] = v
             elif k == "origin":
                 o = vec3(v)
                 if o:
@@ -657,6 +797,8 @@ def oracle(text, lit, maxl=2048):
                     switch.append(e["targetname"])
                 if e["targetname"] in switch:
                     e["style"] = 32 + switch.index(e["targetname"])
+                else:
+                    world["flags"] |= RTW_STYLE_OVERFLOW
     if modern:
         world["flags"] |= RTW_MODERN
     world["numsuns"] = 0
@@ -685,7 +827,8 @@ def oracle(text, lit, maxl=2048):
             if j is not None:
                 d = [E[j]["origin"][k] - e["origin"][k] for k in range(3)]
                 ln = math.sqrt(sum(x * x for x in d))
-                aim = [x / ln for x in d] if ln > 0 else d
+                if ln > 0:
+                    aim = [x / ln for x in d]
         if aim is None and e["mangle"]:
             aim = mangle(e["mangle"])
         if modern and e["sun"]:
@@ -914,9 +1057,9 @@ MUTANTS = [
      'e->islight = !strncmp (e->classname, "light", 5) || !strncmp (e->classname, "Light", 5);'),
     (PARSE_C, "switch styles from 33", "e->style = RTL_FIRST_SWITCH_STYLE + j;",
      "e->style = RTL_FIRST_SWITCH_STYLE + j + 1;"),
-    (PARSE_C, "a styled light takes a switch style", "if (e->targetname[0] && !e->style)",
-     "if (e->targetname[0])"),
-    (PARSE_C, "MatchTargets dropped", "if (j < n && rtl_ents[j].style)\n\t\t\trtl_ents[i].style = rtl_ents[j].style;",
+    (PARSE_C, "a styled light takes a switch style", "if (e->targetname.len && !e->style)",
+     "if (e->targetname.len)"),
+    (PARSE_C, "MatchTargets dropped", "if (j < n && rtl_ents[j].style)\n\t\t\t\te->style = rtl_ents[j].style;",
      ""),
     (PARSE_C, "MatchTargets copies a zero style", "if (j < n && rtl_ents[j].style)\n", "if (j < n)\n"),
     (PARSE_C, "spot angle read as the half-angle", "e->angle * 0.5f :", "e->angle :"),
@@ -924,8 +1067,8 @@ MUTANTS = [
      "e->angle * 0.5f : 40.0f;"),
     (PARSE_C, "mangle ignored", "if (!aimed && e->hasmangle)", "if (0)"),
     (PARSE_C, "mangle beats a target", "if (!aimed && e->hasmangle)", "if (e->hasmangle)"),
-    (PARSE_C, "spot points away from the target", "dir[0] = rtl_ents[j].origin[0] - e->origin[0];",
-     "dir[0] = e->origin[0] - rtl_ents[j].origin[0];"),
+    (PARSE_C, "spot points away from the target", "RTL_TargetDir (e->origin, rtl_ents[j].origin, dir);",
+     "RTL_TargetDir (rtl_ents[j].origin, e->origin, dir);"),
     (PARSE_C, "_color scale judged on red alone", "if (c[0] > 1.0f || c[1] > 1.0f || c[2] > 1.0f)",
      "if (c[0] > 1.0f)"),
     (PARSE_C, "torches orange without a .lit", "else if (litcolors && RTL_TorchClass", "else if (RTL_TorchClass"),
@@ -936,7 +1079,8 @@ MUTANTS = [
     (PARSE_C, "dark flag lost", "\t\t\tl->flags |= RTL_DARK;", "\t\t\t;"),
     (PARSE_C, "style out of range kept", "\t\t\t\te->style = 0;\t/* light.exe", "\t\t\t\te->style = RTL_MAX_STYLE;\t/* light.exe"),
     (PARSE_C, "worldspawn light not minlight", "\t\t\t\tworld->minlight = e->light;", "\t\t\t\tworld->minlight = 0.0f;"),
-    (PARSE_C, "spot without a matched target's style", "\t\tif (j < n && rtl_ents[j].style)\n\t\t\trtl_ents[i].style", "\t\tif (0)\n\t\t\trtl_ents[i].style"),
+    (PARSE_C, "non-light relays lose inherited styles", "if (j < n && rtl_ents[j].style)",
+     "if (e->islight && j < n && rtl_ents[j].style)"),
     (PARSE_C, "sun default points up", "world->sun_dir[2] = -1.0f;", "world->sun_dir[2] = 1.0f;"),
     (PARSE_C, "sun dir loses pitch", "dir[2] = (float)sin (p);", "dir[2] = 0.0f;"),
     (PARSE_C, "overflow not counted", "\t\t\tworld->overflow++;", "\t\t\t;"),

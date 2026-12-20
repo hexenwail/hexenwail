@@ -186,7 +186,8 @@ static void RTL_LoadLights (rtl_source_t source)
 	rtl_insolid = 0;
 	rtl_model = NULL;
 	memset (&rtl_world, 0, sizeof(rtl_world));
-	if (!cl.worldmodel || !cl.worldmodel->entities)
+	/* A BSP with an empty entity lump can still have a .rtlights file. */
+	if (!cl.worldmodel)
 		return;
 
 	RTL_ParseEntities (cl.worldmodel->entities, cl.worldmodel->haslit,
@@ -249,6 +250,13 @@ static void RTL_LoadLights (rtl_source_t source)
 		}
 	}
 
+	if (rtl_world.flags & RTW_STYLE_OVERFLOW)
+		Con_Printf ("rtlights: %s exhausted automatic light styles %d-%d; "
+			    "additional BSP switches may not control their lights\n",
+			    cl.worldmodel->name, RTL_FIRST_SWITCH_STYLE, RTL_MAX_STYLE);
+	if (rtl_world.flags & RTW_TRUNCATED)
+		Con_Printf ("rtlights: %s has more than %d entities; later lights, targets "
+			    "and shadow casters ignored\n", cl.worldmodel->name, RTL_MAX_ENTITIES);
 	if (rtl_world.overflow)
 		Con_Printf ("rtlights: %d lights past the %d kept, ignored\n",
 			    rtl_world.overflow, RTL_MAX_LIGHTS);
@@ -276,7 +284,7 @@ static void R_EditLights_Reload_f (void)
 		Con_Printf ("usage: r_editlights_reload [bsp|none]\n");
 		return;
 	}
-	if (!rtl_model || rtl_model != cl.worldmodel)
+	if (cls.state != ca_active || !rtl_model || rtl_model != cl.worldmodel)
 	{
 		Con_Printf ("rtlights: no map\n");
 		return;
@@ -488,7 +496,7 @@ static void R_RTLights_List_f (void)
 {
 	int	i;
 
-	if (!R_RTLights_Count () && !rtl_model)
+	if (cls.state != ca_active || !rtl_model || rtl_model != cl.worldmodel)
 	{
 		Con_Printf ("rtlights: no map\n");
 		return;
@@ -510,6 +518,8 @@ static void R_RTLights_List_f (void)
 			Con_Printf (" delay %d wait %g", l->formula, l->atten);
 		if (l->flags & RTL_DARK)
 			Con_Printf (" dark");
+		if (l->flags & RTL_NOSHADOW)
+			Con_Printf (" noshadow");
 		if (l->flags & RTL_LITTINT)
 			Con_Printf (" lit-tint");
 		if (l->fademin || l->fademax)
