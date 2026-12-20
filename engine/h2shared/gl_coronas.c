@@ -306,6 +306,9 @@ void R_DrawCoronas (void)
 
 static void R_Coronas_Info_f (void)
 {
+	/* Disconnect stops world rendering, so no new frame clears the counters. */
+	if (cls.state != ca_active || !cl.worldmodel || !R_Coronas_Active ())
+		memset (&cor_stat, 0, sizeof(cor_stat));
 	Con_Printf ("r_coronas: %d map lights, %d dynamic lights submitted; occlusion %s; "
 		    "left out %d style off, %d PVS, %d frustum, %d near, %d faded, "
 		    "%d traced, %d on a map light\n",
