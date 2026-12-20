@@ -12,8 +12,8 @@
 //
 // SV_Move is the engine's one swept-box query: clip the move against the
 // world, then against every entity linked in the area nodes the move's box
-// crosses, and return the nearest impact.  The C originals moved verbatim
-// into engine/rust/world_move/tests/.
+// crosses, and return the nearest impact. The C references in
+// engine/rust/world_move/tests/ include the overlap fix (#1323).
 //
 // THE TWO C ORIGINALS
 //
@@ -381,7 +381,13 @@ unsafe fn sv_clip_to_links(mut node: *mut AreaNode, clip: *mut MoveClip) {
                 sv_clip_move_to_entity(touch, (*clip).start, (*clip).mins, (*clip).maxs, (*clip).end, touch)
             };
             let mut trace = trace;
-            if trace.allsolid != 0 || trace.startsolid != 0 || trace.fraction < (*clip).trace.fraction {
+            // Leaving an overlap reports startsolid, often with fraction 1.
+            // Keep that flag, but never let the exit erase a nearer impact
+            // (e.g. a flier peeling away from another actor into a wall, #1323).
+            if trace.allsolid != 0
+                || trace.fraction < (*clip).trace.fraction
+                || (trace.startsolid != 0 && (*clip).trace.fraction == 1.0)
+            {
                 trace.ent = touch.cast::<c_void>();
                 if (*clip).trace.startsolid != 0 {
                     (*clip).trace = trace;
@@ -390,8 +396,6 @@ unsafe fn sv_clip_to_links(mut node: *mut AreaNode, clip: *mut MoveClip) {
                     (*clip).trace = trace;
                 }
             } else if trace.startsolid != 0 {
-                // Unreachable, as in the C: the test above already took every
-                // trace with startsolid set.  Kept as the source has it.
                 (*clip).trace.startsolid = 1;
             }
             l = next;

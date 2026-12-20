@@ -245,7 +245,9 @@ loc0: // optimized recursion
 			trace = SV_ClipMoveToEntity (touch, clip->start, clip->mins2, clip->maxs2, clip->end, touch);
 		else
 			trace = SV_ClipMoveToEntity (touch, clip->start, clip->mins, clip->maxs, clip->end, touch);
-		if (trace.allsolid || trace.startsolid || trace.fraction < clip->trace.fraction)
+		// #1323: an exit from a starting overlap must not erase a nearer hit.
+		if (trace.allsolid || trace.fraction < clip->trace.fraction ||
+		    (trace.startsolid && clip->trace.fraction == 1))
 		{
 			trace.ent = touch;
 			if (clip->trace.startsolid)

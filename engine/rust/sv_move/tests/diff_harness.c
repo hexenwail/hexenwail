@@ -1096,6 +1096,57 @@ static void boarding_case (int deck_top)
 	}
 }
 
+/* #1323: x >= 8 is solid in the monster's world hull. The other
+ * slidebox overlaps its back by four units; leaving it used to replace
+ * the wall hit with a fraction-1 startsolid trace. */
+static void flight_cases (void)
+{
+	edict_t		*ent = &edicts[BOARD_MONSTER], *other = &edicts[3];
+	hull_t		*hull;
+	mclipnode_t	*wall;
+	vec3_t		move = {12, 0, 0};
+
+	gen_boarding_world (BOARD_DECK_TOP_FLUSH);
+	SV_UnlinkEdict (&edicts[BOARD_DECK]);
+	ent->v.movetype = MOVETYPE_FLY;
+	ent->v.flags = FL_MONSTER | FL_FLY;
+	hull = &models[1].hulls[(int)ent->v.hull - 1];
+	VectorCopy (ent->v.mins, hull->clip_mins);
+	wall = hull->clipnodes;
+	board_plane (&hull->planes[0], 0, 8);
+	wall->children[0] = CONTENTS_SOLID;
+	wall->children[1] = CONTENTS_EMPTY;
+
+	other->v.solid = SOLID_SLIDEBOX;
+	VectorCopy (ent->v.mins, other->v.mins);
+	VectorCopy (ent->v.maxs, other->v.maxs);
+	VectorCopy (ent->v.size, other->v.size);
+	other->v.origin[0] = -28;
+	SV_LinkEdict (other, false);
+	if (SV_movestep (ent, move, true, true, true) || ent->v.origin[0] != 0 ||
+	    !g.trace_startsolid || g.trace_allsolid || g.trace_fraction >= 1 ||
+	    g.trace_ent != EDICT_TO_PROG (sv.edicts) || g.trace_endpos[0] >= 8)
+		report (n_cases, "flight", "exiting an actor masked the wall hit");
+
+	/* An escape into open space must still work. */
+	ent->v.origin[0] = 0;
+	SV_LinkEdict (ent, false);
+	move[0] = 6;
+	if (!SV_movestep (ent, move, true, true, true) || ent->v.origin[0] != 6 ||
+	    !g.trace_startsolid || g.trace_allsolid)
+		report (n_cases, "flight", "could not separate from another actor");
+
+	ent->v.origin[0] = 10;
+	SV_LinkEdict (ent, false);
+	if (SV_movestep (ent, move, true, true, true) || ent->v.origin[0] != 10 || !g.trace_allsolid)
+		report (n_cases, "flight", "advanced inside the wall");
+	ent->v.origin[0] = 10;
+	SV_LinkEdict (ent, false);
+	move[0] = -6;
+	if (!SV_movestep (ent, move, true, true, true) || ent->v.origin[0] != 4)
+		report (n_cases, "flight", "could not move back out of the wall");
+}
+
 #ifndef SV_HW
 /* Advanced pursuit has no C reference.  Run it after the parity cases,
  * checking where the monster actually gets with the same world and VM. */
@@ -1328,6 +1379,7 @@ int main (void)
 		for (k = 0; k < 60; k++)
 			compare_case ();
 	}
+	flight_cases ();
 #ifndef SV_HW
 	pursuit_cases ();
 #endif

@@ -12,10 +12,8 @@
 // These are what every movetype's physics is built from: bound a velocity,
 // run a think, run two entities' touch functions, slide a velocity off a
 // plane, slide a box along up to four planes (SV_FlyMove), hover, fall, and
-// push an entity through the world (SV_PushEntity).  The rest of sv_phys.c
-// -- the pushers, walking, and the per-movetype dispatch -- stays C for now
-// and calls these.  The C originals moved verbatim into
-// engine/rust/sv_phys/tests/.
+// push an entity through the world (SV_PushEntity). The C references in
+// engine/rust/sv_phys/tests/ include the allsolid flight fix (#1323).
 //
 // THE TWO C ORIGINALS
 //
@@ -596,8 +594,16 @@ pub unsafe extern "C" fn SV_PushEntity(ent: *mut u8, push: *const f32) -> Trace 
     };
 
     // the C reads ent->v.solid and movetype again here, after the move
+    let movetype = *v(ent, f.v_movetype);
     if *v(ent, f.v_solid) != p.solid_phase as f32 {
-        if *v(ent, f.v_movetype) != p.movetype_bounce as f32 || (trace.allsolid == 0 && trace.startsolid == 0) {
+        if trace.allsolid != 0
+            && (movetype == p.movetype_fly as f32 || movetype == p.movetype_swim as f32)
+            && (cvt_c(*v(ent, f.v_flags)) & f.fl_monster) != 0
+        {
+            // Velocity-driven flight bypasses movestep (#1323). Stay put
+            // but still link and fire the impact at the actual position.
+            trace.endpos = *origin.cast::<[f32; 3]>();
+        } else if movetype != p.movetype_bounce as f32 || (trace.allsolid == 0 && trace.startsolid == 0) {
             for i in 0..3 {
                 *origin.add(i) = trace.endpos[i];
             }

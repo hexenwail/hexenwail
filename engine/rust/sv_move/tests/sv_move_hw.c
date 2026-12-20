@@ -204,7 +204,8 @@ qboolean SV_movestep (edict_t *ent, vec3_t move, qboolean relink, qboolean noene
 				set_move_trace(&trace);
 			}
 
-			if (trace.fraction == 1)
+			// #1323: allow escape from solid, not travel within it.
+			if (trace.fraction == 1 && !trace.allsolid)
 			{
 				if ( ((int)ent->v.flags & FL_SWIM) && SV_PointContents(trace.endpos) == CONTENTS_EMPTY )
 				{
