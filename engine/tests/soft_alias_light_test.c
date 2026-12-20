@@ -807,10 +807,21 @@ int main (void)
 	mesh.header.stverts = offsetof(testmdl_t, st);
 	mesh.mdl.num_st_verts = 3;
 
+	/* Back-skin seam: the original corner and subdivided interior
+	 * must both use the second texel, not the transparent first. */
+	mesh.mdl.skinwidth = 2;
+	mesh.triangle[0].facesfront = 0;
+	mesh.st[0].onseam = ALIAS_ONSEAM;
+	mesh.texels[0] = 0;
+	mesh.texels[1] = TEXEL;
+	Draw (EF_HOLEY, 0, MLS_NONE);
+	assert (pixels[0][512] == TRANSLATED && pixels[4][464] == TRANSLATED);
+	mesh.st[0].onseam = 0;
+	mesh.texels[0] = TEXEL;
+
 	/* A culled triangle uses seam coordinates on all three shared
 	 * vertices. The visible back skin face uses only non-seam UVs. */
 	mesh.mdl.numtris = 2;
-	mesh.mdl.skinwidth = 2;
 	mesh.st[1].onseam = ALIAS_ONSEAM;
 	mesh.texels[1] = 0;
 	mesh.triangle[1] = (mtriangle_t){.vertindex = {0, 1, 2}};

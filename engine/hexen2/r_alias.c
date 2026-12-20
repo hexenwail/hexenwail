@@ -734,7 +734,11 @@ void R_AliasPrepareUnclippedPoints (void)
 			const stvert_t *st = &pstverts[ptri->stindex[j]];
 			pfv[j]->v[2] = st->s;
 			pfv[j]->v[3] = st->t;
-			pfv[j]->flags = st->onseam;
+			/* Recursive drawing samples the corners before subdivision.
+			 * Resolve the seam once here for both corners and interiors. */
+			if (!ptri->facesfront && (st->onseam & ALIAS_ONSEAM))
+				pfv[j]->v[2] += r_affinetridesc.seamfixupX16;
+			pfv[j]->flags = 0;
 		}
 
 		r_affinetridesc.ptriangles = ptri;
