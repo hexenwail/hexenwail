@@ -686,21 +686,22 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 		}
 		modern |= entity_modern;
 		e->islight = !strncmp (e->classname, "light", 5);
+		if (e->shadow && e->submodel)
+		{
+			unsigned char *bits = &world->casters[e->submodel >> 3];
+			unsigned char mask = (unsigned char)(1 << (e->submodel & 7));
+
+			if (!(*bits & mask))
+			{
+				*bits |= mask;
+				world->numcasters++;
+			}
+		}
 		n++;
 	}
 	world->numentities = n;
 	if (modern)
 		world->flags |= RTW_MODERN;
-	for (i = 0; i < n; i++)
-	{
-		const rtl_ent_t	*e = &rtl_ents[i];
-
-		if (e->shadow && e->submodel)
-		{
-			world->casters[e->submodel >> 3] |= (unsigned char)(1 << (e->submodel & 7));
-			world->numcasters++;
-		}
-	}
 
 	/* Intensity, which needs the dialect, so after the whole lump; then
 	 * LightStyleForTargetname, in entity order. */

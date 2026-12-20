@@ -110,6 +110,8 @@ int main (void)
 	      "{ \"classname\" \"func_wall\" \"model\" \"*4095\" \"_shadow\" \"2\" }\n"
 	      "{ \"classname\" \"func_wall\" \"model\" \"*4096\" \"_shadow\" \"1\" }\n"
 	      "{ \"classname\" \"func_wall\" \"model\" \"*2.bsp\" \"_shadow\" \"1\" }\n"
+	      "{ \"classname\" \"func_wall\" \"model\" \"*1\" \"_shadow\" \"1\" }\n"
+	      "{ \"classname\" \"func_wall\" \"model\" \"*4095\" \"_shadow\" \"1\" }\n"
 	      "{ \"classname\" \"info_null\" \"_shadow\" \"1\" }\n"
 	      "{ \"classname\" \"light\" \"origin\" \"0 0 64\" \"light\" \"200\" }\n");
 	show ("retail",
@@ -429,6 +431,7 @@ MUTANTS = [
      "h = SH_Fnv (h, &r_shadow_bias.value, sizeof(r_shadow_bias.value));", ""),
     (PARSE, "casters: _shadow 0 casts", "e->shadow = RTL_Number (value) > 0.0f;", "e->shadow = 1;"),
     (PARSE, "casters: no model read", "e->submodel = RTL_Submodel (value);", "e->submodel = 1;"),
+    (PARSE, "casters: count repeated models twice", "if (!(*bits & mask))", "if (1)"),
     (PARSE, "casters: past the bit set", "if (n >= RTL_MAX_SUBMODELS)", "if (n > RTL_MAX_SUBMODELS)"),
     (PARSE, "casters: accept numeric prefix", "if (*name < '0' || *name > '9')\n\t\t\treturn 0;",
      "if (*name < '0' || *name > '9')\n\t\t\treturn n;"),

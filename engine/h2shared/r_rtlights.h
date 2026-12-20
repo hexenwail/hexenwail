@@ -135,7 +135,7 @@ typedef struct {
 	 * Raven's light.exe and jsh2color traced the world model alone, and
 	 * ericw-tools a brush entity only when it says _shadow. */
 	unsigned char	casters[RTL_MAX_SUBMODELS / 8];
-	int	numcasters;
+	int	numcasters;	/* distinct inline models marked in casters */
 } rtworld_t;
 
 /* Parses `ents`, writing at most `maxlights` lights to `out` and the
