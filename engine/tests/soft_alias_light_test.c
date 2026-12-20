@@ -791,6 +791,20 @@ int main (void)
 	r_model_alpha.value = -1;
 	CheckFlat (0, 0, DRF_TRANSLUCENT, BLENDED);
 
+	/* The left edge advances two columns per row. Its horizontal
+	 * depth contribution is 18/16, but the net step is only 5/32. */
+	{
+		finalvert_t verts[3] = {
+			{.v = {10, 0, 0, 0, 0, 1 << 27}},
+			{.v = {15, 2, 0, 0, 0, 15 << 27}},
+			{.v = {14, 2, 0, 0, 0, 6 << 27}}
+		};
+		Draw (0, 0, MLS_NONE);
+		r_affinetridesc.pfinalverts = verts;
+		D_PolysetDraw ();
+		assert (pixels[1][12] == TRANSLATED && depth[1][12] == 7168);
+	}
+
 	/* Recursive subdivision draws the original vertices separately. */
 	currententity->trivial_accept = 3;
 	r_fullbright.integer = 0;

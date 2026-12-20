@@ -1279,7 +1279,7 @@ static void D_PolysetScanLeftEdge (int height)
 				d_tfrac &= 0xFFFF;
 			}
 			d_light += d_lightextrastep;
-			d_zi += d_ziextrastep;
+			d_zi = (int)((unsigned)d_zi + d_ziextrastep);
 			errorterm -= erroradjustdown;
 		}
 		else
@@ -1298,7 +1298,7 @@ static void D_PolysetScanLeftEdge (int height)
 				d_tfrac &= 0xFFFF;
 			}
 			d_light += d_lightbasestep;
-			d_zi += d_zibasestep;
+			d_zi = (int)((unsigned)d_zi + d_zibasestep);
 		}
 	} while (--height);
 }
@@ -1497,7 +1497,7 @@ static void D_PolysetDrawSpans8 (spanpackage_t *pspanpackage)
 					*lpz = lzi >> 16;
 				}
 				lpdest++;
-				lzi += r_zistepx;
+				lzi = (int)((unsigned)lzi + r_zistepx);
 				lpz++;
 				llight += r_lstepx;
 				lptex += a_ststepxwhole;
@@ -1563,7 +1563,7 @@ static void D_PolysetDrawSpans8T (spanpackage_t *pspanpackage)
 							(byte *)acolormap + D_PolysetLightOffset(llight), x, y);
 				x++;
 				lpdest++;
-				lzi += r_zistepx;
+				lzi = (int)((unsigned)lzi + r_zistepx);
 				lpz++;
 				llight += r_lstepx;
 				lptex += a_ststepxwhole;
@@ -1640,7 +1640,7 @@ static void D_PolysetDrawSpans8T2 (spanpackage_t *pspanpackage)
 					}
 				}
 				lpdest++;
-				lzi += r_zistepx;
+				lzi = (int)((unsigned)lzi + r_zistepx);
 				lpz++;
 				llight += r_lstepx;
 				lptex += a_ststepxwhole;
@@ -1714,7 +1714,7 @@ static void D_PolysetDrawSpans8T3 (spanpackage_t *pspanpackage)
 					}
 				}
 				lpdest++;
-				lzi += r_zistepx;
+				lzi = (int)((unsigned)lzi + r_zistepx);
 				lpz++;
 				llight += r_lstepx;
 				lptex += a_ststepxwhole;
@@ -1779,7 +1779,7 @@ static void D_PolysetDrawSpans8T5 (spanpackage_t *pspanpackage)
 					}
 				}
 				lpdest++;
-				lzi += r_zistepx;
+				lzi = (int)((unsigned)lzi + r_zistepx);
 				lpz++;
 				lptex += a_ststepxwhole;
 				lsfrac += a_sstepxfrac;
@@ -1947,7 +1947,9 @@ void D_RasterizeAliasPolySmooth (void)
 	// Use the span's X gradient on both left edges. Biasing negative X
 	// steps darkens even a flat triangle by one grade per 256 pixels.
 		d_lightbasestep = r_lstepy + r_lstepx * ubasestep;
-		d_zibasestep = r_zistepy + r_zistepx * ubasestep;
+		/* A steep edge's horizontal term can exceed signed range
+		 * before the vertical gradient cancels it. */
+		d_zibasestep = (int)(r_zistepy + (unsigned)r_zistepx * ubasestep);
 
 		d_ptexextrastep = ((r_sstepy + r_sstepx * d_countextrastep) >> 16) +
 				((r_tstepy + r_tstepx * d_countextrastep) >> 16) * r_affinetridesc.skinwidth;
@@ -1959,7 +1961,7 @@ void D_RasterizeAliasPolySmooth (void)
 		d_tfracextrastep = (r_tstepy + r_tstepx*d_countextrastep) & 0xFFFF;
 #endif
 		d_lightextrastep = d_lightbasestep + r_lstepx;
-		d_ziextrastep = d_zibasestep + r_zistepx;
+		d_ziextrastep = (int)((unsigned)d_zibasestep + r_zistepx);
 
 		if (currententity->model->flags & EF_SPECIAL_TRANS)
 			D_PolysetScanLeftEdgeT5 (initialleftheight);
@@ -2041,7 +2043,7 @@ void D_RasterizeAliasPolySmooth (void)
 			d_tfracbasestep = (r_tstepy + r_tstepx * ubasestep) & 0xFFFF;
 #endif
 			d_lightbasestep = r_lstepy + r_lstepx * ubasestep;
-			d_zibasestep = r_zistepy + r_zistepx * ubasestep;
+			d_zibasestep = (int)(r_zistepy + (unsigned)r_zistepx * ubasestep);
 
 			d_ptexextrastep = ((r_sstepy + r_sstepx * d_countextrastep) >> 16) +
 					((r_tstepy + r_tstepx * d_countextrastep) >> 16) * r_affinetridesc.skinwidth;
@@ -2053,7 +2055,7 @@ void D_RasterizeAliasPolySmooth (void)
 			d_tfracextrastep = (r_tstepy+r_tstepx*d_countextrastep) & 0xFFFF;
 #endif
 			d_lightextrastep = d_lightbasestep + r_lstepx;
-			d_ziextrastep = d_zibasestep + r_zistepx;
+			d_ziextrastep = (int)((unsigned)d_zibasestep + r_zistepx);
 
 			if (currententity->model->flags & EF_SPECIAL_TRANS)
 				D_PolysetScanLeftEdgeT5 (height);
