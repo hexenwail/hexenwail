@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """The Display presets' dynamic-light occlusion tiers, and the menu row (GitHub #97, P5).
 
-On GL, engine/hexen2/menu.c, M_Display_AdjustSliders, gives each preset a shadow-map
-tier through PRESET_SHADOWS (res, lights, filter, updates, casters):
+GL presets give each setting a shadow-map tier:
 
   preset      r_shadow_resolution  maxlights  filter  updates  casters
   Crunchy     64                   8          0       2        1
@@ -12,6 +11,7 @@ tier through PRESET_SHADOWS (res, lights, filter, updates, casters):
   Clean       128                  16         1       4        1
   Modern      256                  16         1       8        2
   Ultra       512                  16         1       16       2
+  Cinematic   1024                 16         1       16       2
 
 and every preset sets r_dlight_occlusion to M_DLOCCLUSION_MAX, the most the
 tier renders: 2 (the cube shadow maps) on desktop GL, 1 on the ES tier and the
@@ -22,11 +22,9 @@ software renderer, where a 2 renders as 1.  Checked here:
   * every value inside what gl_shadow.c accepts (the resolution clamp, the
     maxlights clamp to SHADOW_MAX_MAPS, casters 1 or 2), and the cvars it
     names registered there;
-  * DETECTION: each preset's own writes -- its block, PRESET_COMMON,
-    PRESET_SHADOWS -- run through M_Display_DetectPreset's conditions, parsed
-    out of the source and evaluated, return that preset (a player on a preset
-    is not shown as "User"), and every cvar the detection reads is written by
-    every preset, so the answer cannot hang on whatever came before;
+  * compile the menu's preset code and cycle both ways on desktop and ES.
+    Custom overrides should show User; motion blur and depth of field are
+    not preset settings.
   * the Misc menu's "DLight Occlusion" row: placed after "Wall Torch DLs", a
     soft-ok row, stepping r_dlight_occlusion through 0..M_DlightOcclusionMax ()
     with wrap, drawn through M_DlightOcclusion (which reads a 2 as 1 where 2
@@ -83,13 +81,13 @@ shadow = strip(read("engine/h2shared/gl_shadow.c"))
 shadow_h = strip(read("engine/h2shared/gl_shadow.h"))
 draw = strip(read("engine/h2shared/gl_draw.c"))
 
-NAMES = ["Crunchy", "Retro", "Authentic", "Faithful", "Clean", "Modern", "Ultra"]
+NAMES = ["Crunchy", "Retro", "Authentic", "Faithful", "Clean", "Modern", "Ultra", "Cinematic"]
 TABLE = {
     1: (64, 8, 0, 2, 1), 2: (64, 8, 0, 2, 1), 3: (64, 8, 0, 2, 1),
     4: (128, 16, 1, 4, 1), 5: (128, 16, 1, 4, 1),
     6: (256, 16, 1, 8, 2), 7: (512, 16, 1, 16, 2),
+    8: (1024, 16, 1, 16, 2),
 }
-ARGS = ["res", "lights", "filter", "updates", "casters"]
 CVARS = ["r_shadow_resolution", "r_shadow_maxlights", "r_shadow_filter", "r_shadow_updates", "r_shadow_casters"]
 
 # ------------------------------------------------------------------ the tier ceiling
@@ -97,21 +95,6 @@ m = re.search(r"#if defined\(GLQUAKE\) && !defined\(USE_GLES\)\s*#define\s+M_DLO
               r"#else\s*#define\s+M_DLOCCLUSION_MAX\s+(\d+)\s*#endif", menu)
 if not m or (m.group(1), m.group(2)) != ("2", "1"):
     errors.append("M_DLOCCLUSION_MAX must be 2 under defined(GLQUAKE) && !defined(USE_GLES), else 1")
-
-# ------------------------------------------------------------------ the macro
-mac = re.search(r"#ifdef GLQUAKE\s*#define PRESET_SHADOWS\((\w+), (\w+), (\w+), (\w+), (\w+)\)((?:[^\n]*\\\n)*[^\n]*)\n"
-                r"#endif", menu)
-if not mac:
-    errors.append("menu.c: missing GL-only PRESET_SHADOWS definition")
-    gl_sets, params = [], ARGS
-else:
-    params = list(mac.group(1, 2, 3, 4, 5))
-    gl_sets = re.findall(r'Cvar_SetValue \("(\w+)", (\w+)\);', mac.group(6))
-if params != ARGS:
-    errors.append(f"PRESET_SHADOWS takes {params}, not {ARGS}")
-want_gl = [("r_dlight_occlusion", "M_DLOCCLUSION_MAX")] + list(zip(CVARS, ARGS))
-if gl_sets != want_gl:
-    errors.append(f"PRESET_SHADOWS' GL arm writes {gl_sets}; it must write {want_gl}, in that order")
 
 # ------------------------------------------------------------------ the table
 adj = body_of(menu, r"static void M_Display_AdjustSliders \(int dir\)\s*\{") or ""
@@ -121,41 +104,87 @@ soft_case = case.partition("#else")[0]
 if ('Cvar_SetValue ("r_dlight_occlusion", M_DLOCCLUSION_MAX);' not in soft_case
         or "r_shadow_" in soft_case or "PRESET_SHADOWS" in soft_case):
     errors.append("software presets must use wall occlusion without GPU shadow maps")
-common = re.search(r"#define PRESET_COMMON((?:[^\n]*\\\n)*[^\n]*)\n", case)
-common_sets = re.findall(r'Cvar_Set(?:Value)? \("(\w+)", ([^)]+)\);', common.group(1)) if common else []
-if not common:
-    errors.append("M_Display_AdjustSliders: no PRESET_COMMON")
-blocks = {}
-for m in re.finditer(r"if \(preset == (\d)\)\s*\{(.*?)\n\t\t\}", case, re.S):
-    n = int(m.group(1))
-    if n in blocks:
-        errors.append(f"preset {n} has two blocks")
-    blocks[n] = m.group(2)
-if sorted(blocks) != list(range(1, 8)):
-    errors.append(f"presets found {sorted(blocks)}, want 1..7")
-raw_case = re.search(r"case DISP_PRESET:(.*?)#undef PRESET_COMMON", menu_raw, re.S)
-for n, name in enumerate(NAMES, 1):
-    if raw_case and not re.search(r"preset == %d\)\s*/\* %s\b" % (n, name), raw_case.group(1)):
-        errors.append(f"preset {n} is not commented as {name}; the table's order is the menu's")
 
-states = {}
-for n, blk in sorted(blocks.items()):
-    calls = re.findall(r"PRESET_SHADOWS \(([^)]*)\)", blk)
-    if len(calls) != 1:
-        errors.append(f"{NAMES[n - 1]} must call PRESET_SHADOWS exactly once, has {len(calls)}")
-        continue
-    vals = tuple(int(v) for v in re.split(r"\s*,\s*", calls[0].strip()))
-    if vals != TABLE[n]:
-        errors.append(f"{NAMES[n - 1]}: PRESET_SHADOWS {vals}, the table says {TABLE[n]}")
-    if "PRESET_COMMON" not in blk:
-        errors.append(f"{NAMES[n - 1]} lost PRESET_COMMON")
-    st = {}
-    for k, v in re.findall(r'Cvar_Set(?:Value)? \("(\w+)", ([^;]+)\);', blk) + common_sets:
-        st[k] = v.strip()
-    for k, v in zip(CVARS, vals):
-        st[k] = str(v)
-    st["r_dlight_occlusion"] = "2"     # the desktop arm; detection does not read it
-    states[n] = st
+def exercise_presets(gles):
+    """Compile the real picker against an in-memory console, not a Python copy of its logic."""
+    start = menu.index("static const char *const display_preset_names")
+    step = menu.index("static void M_Display_StepPreset", start)
+    code = menu[start:menu.index("\n}", step) + 2]
+    harness = r"""
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct { const char *name; float value; } cvar_t;
+static cvar_t vars[128];
+static int count, gl_filter_idx;
+static float gl_max_anisotropy = 16;
+static const struct { const char *name; } gl_texmodes[] = { FILTERS };
+static cvar_t *Cvar_FindVar(const char *name) {
+    for (int i = 0; i < count; ++i)
+        if (!strcmp(vars[i].name, name)) return &vars[i];
+    assert(count < 128);
+    vars[count].name = name;
+    vars[count].value = -99;
+    return &vars[count++];
+}
+static void Cvar_SetValueQuick(cvar_t *var, float value) { var->value = value; }
+static void Cvar_Set(const char *name, const char *value) {
+    assert(!strcmp(name, "gl_texturemode"));
+    for (int i = 0; i < 6; ++i)
+        if (!strcmp(value, gl_texmodes[i].name)) { gl_filter_idx = i; return; }
+    assert(0);
+}
+PICKER
+#define CV(name) Cvar_FindVar(name)->value
+int main(void) {
+    int current = 5;
+    const int filters[] = {1, 1, 1, 1, 2, 4, 5, 5};
+    for (int dir = 1; dir >= -1; dir -= 2) {
+        for (int n = 0; n < LEVELS; ++n) {
+            current = (current + dir + LEVELS) % LEVELS;
+            CV("r_motionblur") = dir > 0;
+            CV("r_dof") = dir < 0;
+            M_Display_StepPreset(dir);
+            assert(M_Display_DetectPreset() == current);
+            assert(gl_filter_idx == filters[current]);
+            assert(CV("r_motionblur") == (dir > 0) && CV("r_dof") == (dir < 0));
+            assert(CV("r_water_planar") == (current < 4 ? 0 : current < 6 ? 2 : 3));
+            assert(CV("r_lerpmodels") == (current >= 4));
+            assert(CV("r_water_refract") == (current >= 5));
+            assert(CV("r_hdr") == (current >= 6));
+            assert(CV("r_hdr_irisadaptation") == (current >= 6));
+            assert(CV("r_dlight_occlusion") == M_DLOCCLUSION_MAX);
+#ifdef USE_GLES
+            assert(CV("r_lightclusters") == -99 && CV("r_rtworld") == -99);
+#else
+            assert(CV("r_lightclusters") == 1 && CV("r_lightclusters_models") == 1);
+            assert(CV("r_rtworld") == (current == 7));
+            assert(CV("r_ssao") == (current == 7 ? 3 : 0));
+#endif
+            printf("%s %g %g %g %g %g\n", display_preset_names[current],
+                   CV("r_shadow_resolution"), CV("r_shadow_maxlights"),
+                   CV("r_shadow_filter"), CV("r_shadow_updates"), CV("r_shadow_casters"));
+            CV("r_water_planar") = 1;
+            assert(M_Display_DetectPreset() == -1);
+        }
+    }
+}
+"""
+    levels = 7 if gles else 8
+    defines = ["-DUSE_GLES", "-DM_DLOCCLUSION_MAX=1"] if gles else ["-DM_DLOCCLUSION_MAX=2"]
+    source = harness.replace("FILTERS", ", ".join('{"%s"}' % m for m in modes))
+    source = source.replace("PICKER", code)
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = Path(tmp) / "presets"
+        subprocess.run(["cc", "-std=c99", *defines, f"-DLEVELS={levels}", "-x", "c", "-", "-o", exe],
+                       input=source, text=True, check=True)
+        lines = subprocess.check_output([exe], text=True).splitlines()
+    for line in lines:
+        name, *values = line.split()
+        if tuple(map(int, values)) != TABLE[NAMES.index(name) + 1]:
+            errors.append(f"{name}: wrong shadow tier {values}")
+    if sorted(line.split()[0] for line in lines) != sorted(NAMES[:levels] * 2):
+        errors.append(f"incorrect preset cycle on {'ES' if gles else 'desktop'}")
 
 # what gl_shadow.c accepts
 for c in CVARS + ["r_shadow_bias", "r_shadow_cache", "r_shadow_debug"]:
@@ -181,58 +210,17 @@ for n, vals in TABLE.items():
         errors.append(f"{NAMES[n - 1]}: {lights} lights, SHADOW_MAX_MAPS is {smax}")
     if filt not in (0, 1) or cas not in (1, 2) or upd < 1:
         errors.append(f"{NAMES[n - 1]}: filter {filt}, casters {cas}, updates {upd} out of range")
-if [TABLE[n][4] for n in range(1, 8)] != [1, 1, 1, 1, 1, 2, 2]:
-    errors.append("alias casters are Modern and Ultra only (the plan's P6)")
+if [vals[4] for vals in TABLE.values()] != [1, 1, 1, 1, 1, 2, 2, 2]:
+    errors.append("alias casters start at Modern")
 
 # ------------------------------------------------------------------ detection
 modes = re.search(r"glmode_t gl_texmodes\[NUM_GL_FILTERS\] =\s*\{(.*?)\};", draw, re.S)
 modes = re.findall(r'\{\s*"(\w+)"', modes.group(1)) if modes else []
 if len(modes) != 6:
     errors.append(f"gl_draw.c: gl_texmodes parsed as {modes}")
-det = body_of(menu, r"static int M_Display_DetectPreset \(void\)\s*\{") or ""
-locs = {}
-for ty, var, expr in re.findall(r"\b(int|float)\s+(\w+)\s*=\s*([^;]+);", det):
-    m = re.fullmatch(r'(?:\(int\))?\s*(?:Cvar_VariableValue\s*\(\s*"(\w+)"\s*\)|(\w+)\.(?:value|integer))', expr.strip())
-    if not m:
-        errors.append(f"DetectPreset reads `{expr.strip()}`, which this test cannot model")
-        continue
-    locs[var] = (ty, m.group(1) or m.group(2))
-conds = re.findall(r"if \(([^)]*)\)\s*return (\d);", det)
-if [int(r) for _, r in conds] != list(range(1, 8)) or not re.search(r"return 0;\s*$", det.strip()):
-    errors.append(f"DetectPreset must test presets 1..7 in order, then return 0 (User); found {[r for _, r in conds]}")
-read_cvars = {c for _, c in locs.values()} | ({"gl_texturemode"} if "gl_filter_idx" in det else set())
-
-
-def num(s):
-    s = s.strip().strip('"')
-    return float(s.rstrip("f"))
-
-
-def detect(st):
-    env = {}
-    for var, (ty, cv) in locs.items():
-        v = num(st.get(cv, "nan"))
-        env[var] = int(v) if ty == "int" and v == v else v
-    env["gl_filter_idx"] = modes.index(st.get("gl_texturemode", '""').strip('"')) \
-        if st.get("gl_texturemode", '""').strip('"') in modes else -1
-    for expr, ret in conds:
-        e = expr.replace("&&", " and ").replace("||", " or ")
-        e = re.sub(r"!(?!=)", " not ", e)
-        e = re.sub(r"(\d+\.\d+)f\b", r"\1", e)
-        if eval(e, {"__builtins__": {}}, env):
-            return int(ret)
-    return 0
-
-
-for n, st in sorted(states.items()):
-    missing = sorted(c for c in read_cvars if c not in st)
-    if missing:
-        errors.append(f"{NAMES[n - 1]} does not set {missing}, which DetectPreset reads: "
-                      "its detection would depend on the state before it")
-        continue
-    got = detect(st)
-    if got != n:
-        errors.append(f"{NAMES[n - 1]} applied is detected as {NAMES[got - 1] if got else 'User'}")
+else:
+    exercise_presets(False)
+    exercise_presets(True)
 
 # ------------------------------------------------------------------ the row
 gfx_enum = re.search(r"enum\s*\{\s*GFX_CENTERPRINTBG = 0,(.*?)GFX_ITEMS", menu, re.S)
@@ -330,5 +318,5 @@ if errors:
     for e in errors:
         print("  " + e)
     sys.exit(1)
-print("ok: 7 presets carry their shadow-map tier and are detected as themselves; the occlusion row "
+print("ok: desktop and ES presets carry their shadow-map tier and are detected as themselves; the occlusion row "
       "and defaults follow the tier (#97 P5)")
