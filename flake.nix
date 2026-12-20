@@ -938,9 +938,9 @@
                   exit 1
                 fi
               done <<'EOF'
-              095ad192f20a607b08d2ee01a80eda83ff09b05366d5e95bbdd55584515895e5 gamecode/hc/h2/progs.dat
-              b85bb62f7c0229f66dc6c22c27de1ca1f82db3207aaf3de4efd3eaa68d33cfef gamecode/hc/h2/progs2.dat
-              747fad47ecf911fedd8d2406e3d7afa597e63d5bc2c105e0ea376375fe6d05b5 gamecode/hc/portals/progs.dat
+              ef9e511d92615aceddc7dc7be1c6007e5b6de6dcb3b1a1dd4ca75ba8462934eb gamecode/hc/h2/progs.dat
+              6f2395f8389a332e2fa81ba332696351b2ff44dec5998abc5903d7c58550bd64 gamecode/hc/h2/progs2.dat
+              9893cc95b6eeaab9b70cb8abdbd80d5fa7d737014295b62e3c88cca77acd8daf gamecode/hc/portals/progs.dat
               EOF
 
               # Our engine loads version 6 and 7 progs, Raven's only version
@@ -1125,13 +1125,13 @@
           # run under Wine): both compile fbbfb36 to the same bytes.
           jshexen2-hcc = pkgs.stdenv.mkDerivation {
             pname = "jshexen2-hcc";
-            version = "1.0.6";
+            version = "1.0.7";
 
             src = pkgs.fetchFromGitHub {
               owner = "KoMiKoZa";
               repo = "jsHexen2-hcc";
-              rev = "8488abe9dd52cd0af4420abe15ef938a70e033fe";	# v1.0.6
-              hash = "sha256-NlCLXD0f1fItNuiBTihUMuJHwrTwtlDN9hfTQelJcYY=";
+              rev = "c4ff14f0c5a29fdb348b9af99bb48ac439389fbb";	# v1.0.7
+              hash = "sha256-PdyGChosvVXlRapdu9hzLyH2BgMjmVz+19U0OLMvAxM=";
             };
 
             dontConfigure = true;
@@ -1245,7 +1245,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=df7b47079bc12af45292424bbb58591225cf7300bada6f263ae92a6a20e60762
+              want=d4194581e65eedd16ae0eccf1be8e165c07c4e63502b4c8a98f888f32d83f1c1
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2
@@ -1264,7 +1264,7 @@
               {
                 echo "jsHexen2-progs, built unmodified for Hexenwail (sv_gamecode 3)."
                 echo "Source:   https://github.com/KoMiKoZa/jsHexen2-progs commit ${rev}"
-                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v1.0.6 (8488abe)"
+                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v1.0.7 (c4ff14f)"
                 echo "GPL v2 (LICENSE).  portals/progs.dat plays the original campaign"
                 echo "and Portal of Praevus, and needs Portal of Praevus data (pak3.pak)."
               } > $d/SOURCE.txt
