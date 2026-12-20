@@ -1936,6 +1936,15 @@ static float SUN_Cascade (const float L[3], const float eye[3], float tx, float 
 	return texel;
 }
 
+/* Beyond the world diagonal a larger projection only wastes shadow
+ * resolution and can overflow the cascade radius calculation. */
+static float SUN_Distance (float requested, float diagonal)
+{
+	if (IS_NAN (requested) || requested <= 0.0f || requested > diagonal)
+		requested = diagonal;
+	return requested < SUN_NEAR * 4.0f ? SUN_NEAR * 4.0f : requested;
+}
+
 /* The far view depth of cascade i of n, from SUN_NEAR to far. */
 static float SUN_Split (int i, int n, float farz)
 {
@@ -2292,14 +2301,11 @@ static void SUN_Prepare (void)
 	/* Whole units, so a map's cascades key the same every frame. */
 	dmin = floorf (dmin) - 16.0f;
 	dmax = ceilf (dmax) + 16.0f;
-	farz = r_rtsun_distance.value;
-	if (farz <= 0.0f)
 	{
 		vec3_t	d;
 		VectorSubtract (w->maxs, w->mins, d);
-		farz = VectorLength (d);
+		farz = SUN_Distance (r_rtsun_distance.value, VectorLength (d));
 	}
-	farz = q_max (farz, SUN_NEAR * 4.0f);
 	tx = tanf (r_refdef.fov_x * (float)(M_PI / 360.0));
 	ty = tanf (r_refdef.fov_y * (float)(M_PI / 360.0));
 

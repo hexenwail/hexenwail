@@ -374,6 +374,13 @@ int main (void)
 {
 	char buf[128];
 	float L[3], C[3], as;
+	float distance, diagonal;
+	while (scanf ("%f %f", &distance, &diagonal) == 2)
+	{
+		if (diagonal < 0)
+			break;
+		printf ("%g\n", SUN_Distance (distance, diagonal));
+	}
 	int n;
 	while (scanf ("%d %d %d %f %f %f %f %f %f %f %f %d %127[^\n]", &shading, &rtl_world.flags,
 		      &d_lightstylevalue[0], &rtl_world.sunlight, &rtl_world.sun_dir[0], &rtl_world.sun_dir[1],
@@ -401,6 +408,8 @@ def check_sun(cc, td):
     mathlib = read("engine/h2shared/mathlib.h")
     finite_check = mathlib[mathlib.index("#define\tnanmask"):mathlib.index("int Q_isnan")]
     prog = (SUN_PRE + finite_check + define(hdr, "RTL_RANGESCALE") + define(hdr, "RTW_SUN") +
+            define(TEXTS[SH], "SUN_NEAR") +
+            c_function(TEXTS[SH], "static float SUN_Distance (float requested, float diagonal)") +
             define(hdr, "RTL_MAX_SUBMODELS") + rtw.group(0) +
             "\nstatic rtworld_t rtl_world;\n" +
             c_function(rt, "int R_RTLights_Sun (float tosun[3], float color[3], float *anglescale)") + SUN_MAIN)
@@ -425,12 +434,20 @@ def check_sun(cc, td):
         (1, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 1e30 1 1 1e20"),
         (0, 1, 256, 600, d, (1, 1, 1), 0.3, "45 -30 200"),  # override, r_rtworld off
     ]
-    stdin = ""
+    distances = [(0, 500, 500), (-1, 500, 500), (1, 500, 32), (125, 500, 125),
+                 (0, 12, 32), (1e38, 500, 500), ("inf", 500, 500), ("nan", 500, 500)]
+    stdin = "".join(f"{v} {d}\n" for v, d, _ in distances) + "0 -1\n"
     for sh, fl, sty, light, dd, col, a, ov in cases:
         stdin += "%d %d %d %r %r %r %r %r %r %r %r %d %s\n" % (sh, fl, sty, float(light), *dd, *col, a,
                                                               1 if ov else 0, ov or "-")
     rows = build_run(cc, td, "sun", prog, stdin).strip().split("\n")
     errors = []
+    for (v, d, expected), line in zip(distances, rows):
+        if float(line) != expected:
+            errors.append(f"sun distance {v} on diagonal {d}: got {line}, want {expected}")
+    rows = rows[len(distances):]
+    if len(rows) != len(cases):
+        raise Fail("incomplete sun output")
     for (sh, fl, sty, light, dd, col, a, ov), line in zip(cases, rows):
         got = list(map(float, line.split()))
         want_on, wdir, wcol, wl = 0, None, col, light
