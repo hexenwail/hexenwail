@@ -478,6 +478,12 @@ def check_rules(exe):
     w, L = run_parse(exe, WORLD + ent(("classname", "light"), ("_sun", "1"), ("light", "150")))
     expect("_sun alone makes the lump modern; no aim is straight down", w, n=0, numsuns=1,
            sunlight=150, flags=RTW_SUN | RTW_MODERN, dx=0, dy=0, dz=-1)
+    target = ent(("classname", "info_null"), ("targetname", "here"), ("origin", "1 2 3"))
+    sun = (("classname", "light"), ("_sun", "1"), ("origin", "1 2 3"), ("target", "here"))
+    w, _ = run_parse(exe, WORLD + target + ent(*sun))
+    expect("coincident sun keeps default direction", w, numsuns=1, dx=0, dy=0, dz=-1)
+    w, _ = run_parse(exe, WORLD + target + ent(*sun, ("mangle", "90 0 0")))
+    expect("coincident sun uses explicit angles", w, numsuns=1, dx=0, dy=1, dz=0)
     w, L = run_parse(exe, WORLD + ent(("classname", "light"), ("sun", "1"), ("light", "150")))
     expect("sun without the underscore is nothing", w, n=1, numsuns=0, flags=0)
 
@@ -739,7 +745,10 @@ def oracle(text, lit, maxl=2048):
             if j is not None:
                 d = [E[j]["origin"][k] - e["origin"][k] for k in range(3)]
                 ln = math.sqrt(sum(x * x for x in d))
-                aim = [x / ln for x in d] if ln > 0 else d
+                if ln > 0:
+                    aim = [x / ln for x in d]
+                elif not e["sun"]:
+                    aim = d
         if aim is None and e["mangle"]:
             aim = mangle(e["mangle"])
         if modern and e["sun"]:

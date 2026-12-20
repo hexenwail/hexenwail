@@ -735,7 +735,9 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 			if (j < n)
 			{
 				RTL_TargetDir (e->origin, rtl_ents[j].origin, dir);
-				aimed = 1;
+				/* A coincident target cannot orient the sun. Fall back to
+				 * mangle or the world direction, without changing legacy spots. */
+				aimed = !e->sun || dir[0] || dir[1] || dir[2];
 			}
 		}
 		if (!aimed && e->hasmangle)
