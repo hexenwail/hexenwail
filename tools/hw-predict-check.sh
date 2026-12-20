@@ -34,7 +34,7 @@
 #   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick \
 #     nixpkgs#bubblewrap nixpkgs#python3 nixpkgs#iproute2 --command \
 #     env -u LD_LIBRARY_PATH DELAY=50ms ./tools/hw-predict-check.sh /tmp/out-pred
-set -u
+set -eu -o pipefail
 
 [ $# -ge 1 ] || { sed -n '6p' "$0" >&2; exit 2; }
 OUT=$1; shift
@@ -45,7 +45,8 @@ case "$PREDICT" in 0|1) ;; *) echo "hw-predict-check: PREDICT is 0 or 1" >&2; ex
 mkdir -p "$OUT"
 OUT=$(readlink -f "$OUT")
 # hw-drive.sh wipes its outdir, so the step file lives beside it.
-STEPFILE="$OUT.steps"
+STEPFILE=$(mktemp -- "$OUT.steps.XXXXXXXX")
+trap 'rm -f -- "$STEPFILE"' EXIT
 cp "${WALK:-$HERE/hw-predict-walk.steps}" "$STEPFILE"
 # On the command line, not in the steps: see hw-predict-walk.steps.
 set -- +hw_predict "$PREDICT" +hw_predict_trace 1 "$@"
@@ -61,13 +62,8 @@ if [ -n "${DELAY:-}" ]; then
 else
   STEPS="$STEPFILE" "$HERE/hw-drive.sh" "$OUT" "$@"
 fi
-rc=$?
-rm -f "$STEPFILE"
-[ "$rc" = 0 ] || exit "$rc"
 
 LOG="$OUT/client/qconsole.log"
-if [ "$PREDICT" = 1 ]; then
-  python3 "$HERE/hw_predict_trace.py" "$LOG" --check ${FACE:+--face "$FACE"} | tee "$OUT/predict.txt"
-  exit "${PIPESTATUS[0]}"
-fi
-python3 "$HERE/hw_predict_trace.py" "$LOG" ${FACE:+--face "$FACE"} | tee "$OUT/predict.txt"
+check=()
+if [ "$PREDICT" = 1 ]; then check+=(--check); fi
+python3 "$HERE/hw_predict_trace.py" "$LOG" "${check[@]}" ${FACE:+--face "$FACE"} | tee "$OUT/predict.txt"
