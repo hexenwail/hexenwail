@@ -248,12 +248,21 @@ void CL_ParseTEntType(int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_IMPACT);
 #endif
-		if (type == TE_WIZSPIKE)
-			R_RunParticleEffect (pos, vec3_origin, 20, 30);
-		else if (type == TE_KNIGHTSPIKE)
-			R_RunParticleEffect (pos, vec3_origin, 226, 20);
-		else
-			R_RunParticleEffect (pos, vec3_origin, 0, type == TE_SPIKE ? 10 : 20);
+		/* r_particledesc (#1304 R1): FTEQW's te_ names, before the pe_ ones */
+		if (!r_partscript_live ||
+		    !R_PartScript_Effect (type == TE_WIZSPIKE ? "te_wizspike" :
+					  type == TE_KNIGHTSPIKE ? "te_knightspike" :
+					  type == TE_SPIKE ? "te_spike" :
+					  type == TE_SUPERSPIKE ? "te_superspike" : "te_gunshot",
+					  pos, NULL, 1, -1))
+		{
+			if (type == TE_WIZSPIKE)
+				R_RunParticleEffect (pos, vec3_origin, 20, 30);
+			else if (type == TE_KNIGHTSPIKE)
+				R_RunParticleEffect (pos, vec3_origin, 226, 20);
+			else
+				R_RunParticleEffect (pos, vec3_origin, 0, type == TE_SPIKE ? 10 : 20);
+		}
 		/* Quake's scrag and death knight hits have their own sound
 		 * (Ironwail Quake/cl_tent.c); Hexen II never played one. */
 		if (quake && type == TE_WIZSPIKE && cl_qsfx.wizhit)

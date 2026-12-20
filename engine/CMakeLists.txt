@@ -694,6 +694,9 @@ set(GL_RENDERER_SOURCES
     ${ENGINE_TOP}/hexen2/gl_rsurf.c
     ${ENGINE_TOP}/hexen2/gl_decal.c
     ${ENGINE_TOP}/hexen2/r_part.c
+    # r_particledesc (#1304 R1): engine glue, and the engine-free core
+    ${ENGINE_TOP}/hexen2/r_partscript.c
+    ${COMMONDIR}/partscript.c
     # From h2shared
     ${COMMONDIR}/gl_refrag.c
     ${COMMONDIR}/gl_rlight.c
@@ -757,6 +760,8 @@ set(SOFT_RENDERER_SOURCES
     ${ENGINE_TOP}/hexen2/r_alias.c
     ${ENGINE_TOP}/hexen2/r_misc.c
     ${ENGINE_TOP}/hexen2/r_part.c
+    ${ENGINE_TOP}/hexen2/r_partscript.c
+    ${COMMONDIR}/partscript.c
     ${ENGINE_TOP}/hexen2/r_soft_web.c
     # From h2shared -- scene traversal
     ${COMMONDIR}/r_aclip.c

@@ -1091,6 +1091,195 @@ to a positive brightness or set the `2` flag in `pflags`. An explicit `_corona 0
 turns a map light's halo off. `_coronasize` sets the radius as a fraction
 of the light's reach (default `0.25`).
 
+## Scripted particles (`r_particledesc`)
+
+`r_particledesc` replaces selected built-in effects with FTEQW `r_part`
+scripts or a DarkPlaces `effectinfo.txt`. The default is empty: all
+effects stay built in. Name up to eight configs, separated by spaces
+or commas. Ordinary names load `particles/<name>.cfg` from the game
+directory or a pak. `effectinfo` or `effectinfo.txt` loads
+`effectinfo.txt` from the **root** of the game directory or pak:
+
+```
+r_particledesc hexenwail-demo
+r_particledesc effectinfo
+r_particledesc "effectinfo hexenwail-demo"
+r_particledesc "mysmoke myblood"
+r_particledesc ""                 // back to the built-in effects
+```
+
+`classic` and `none` are skipped, as in FTEQW. A later config
+overrides an earlier one, effect by effect. An effect no config
+names stays built in, so a config can replace just the explosion.
+Configs reload when the cvar changes, when you switch game
+directory, and on `r_partreload`. `r_partlist` lists the loaded
+effects with their live particle counts. The scripted particles
+have their own pool of 32768, apart from the built-in ones.
+
+A small original example ships as
+[`docs/particles/hexenwail-demo.cfg`](docs/particles/hexenwail-demo.cfg).
+It replaces the explosion, the red blood spray, the rocket trail and
+the blood trail. Copy it to `<userdir>/data1/particles/` (on Linux,
+`~/.hexen2/data1/particles/`). You can also copy FTEQW's
+`h2part.cfg` there and set `r_particledesc h2part`. Its particle
+bursts, trails and rain work without the optional
+`particles/fteparticlefont.tga` atlas. Its `ce_` model and sprite
+effects are not particle replacements here and stay built in.
+
+To compare effects without hunting for monsters, use `testeffect`.
+Like `testparticles`, it works only in single player at skill 2 or
+under.
+`testeffect explosion` sets one off 128 units ahead. The kinds are
+`explosion`, `tarexplosion`, `lavasplash`, `teleport`, `blood` (the
+red flesh puff, `pe4_2`) and `gunshot` (`te_gunshot`, then `pe_0`). `testeffect trail 0`
+draws a rocket trail across the view, and any `rt_` number from 0 to
+19 works. An optional last number sets the distance. Each command
+calls the same function the game does, so it shows whichever version
+is live.
+
+### Effect names
+
+Names are case-insensitive in both formats. These are the names
+Hexenwail looks up:
+
+| Built-in effect | Config name |
+|---|---|
+| `R_RunParticleEffect` (bullet puffs, sparks) | `pe_<colour>`, then `pe_default` tinted with the colour; the rocket explosion sentinel uses `te_explosion` |
+| `R_RunParticleEffect2`/`3`/`4` | `pe2_<type>_<colour>`, then `pe2_<type>` tinted (likewise `pe3_`, `pe4_`); `<type>` is the particle type number, so `pe4_2` is the fast-falling blood |
+| `R_ParticleExplosion` | `te_explosion` |
+| `R_ParticleExplosion2` | `te_explosion2_<colour>`, then `te_explosion2` tinted |
+| `R_BlobExplosion` | `te_tarexplosion` |
+| `R_LavaSplash` | `te_lavasplash` |
+| `R_TeleportSplash` | `te_teleport` |
+| `R_ColoredParticleExplosion` | `te_coloredexplosion_<colour>`, then `te_coloredexplosion` tinted |
+| Rain | `te_rain_<colour>`, then `te_rain` tinted |
+| Snow | `te_snow` |
+| Spike, gunshot and wizard hits | `te_spike`, `te_superspike`, `te_gunshot`, `te_wizspike`, `te_knightspike` (then the `pe_` names above) |
+| HexenWorld hits | `te_gunshot`, `te_blood`, `te_lightningblood` |
+| Trails, `rt_` 0 to 19 in order | `tr_rocket`, `tr_grenade`, `tr_blood`, `tr_wizspike`, `tr_slightblood`, `tr_knightspike`, `tr_vorespike`, `tr_fireball`, `tr_ice`, `tr_spit`, `tr_spell`, `tr_vorpmissile`, `tr_setstaff`, `tr_magicmissile`, `tr_boneshard`, `tr_scarab`, `tr_acidball`, `tr_bloodshot`, `tr_grensmoke`, `tr_purify` |
+
+`te_explosion2`, `te_coloredexplosion`, `te_snow`, `tr_grensmoke` and
+`tr_purify` are Hexenwail's names; FTEQW's config has no effect for
+them. A "tinted" fallback draws its first block in that palette
+colour. Colours past 255 are Hexen II's translucent ones and draw at
+half alpha. Extra layers and `assoc` effects keep their own colours.
+
+### DarkPlaces `effectinfo.txt`
+
+For example, save this as `<userdir>/data1/effectinfo.txt`, set
+`r_particledesc effectinfo` and try `testeffect explosion`:
+
+```
+effect TE_EXPLOSION
+type static
+count 48
+size 4 8
+color 0x00CCFF 0xFFFFFF
+alpha 256 256 128
+velocityjitter 80 80 80
+
+effect TE_EXPLOSION
+type alphastatic
+countabsolute 1
+size 16 16
+sizeincrease 32
+color 0x0077FF 0x0077FF
+alpha 160 160 160
+```
+
+Each `effect NAME` starts a layer, ending at the next `effect` or
+end of file. Repeating a name in the same file adds another layer,
+even after other effects. A later config replaces the whole group.
+There are no braces. Supported directives:
+
+- `count` multiplies the incoming count; `countabsolute` adds a fixed
+  amount. `trailspacing` is the distance between trail particles.
+  `underwater` and `notunderwater` select layers by the contents at the
+  spawn point or trail start (water, slime and lava count as submerged).
+- `type` accepts `alphastatic`, `static`, `smoke`, `spark`, `bubble`,
+  `blood`, `beam`, `snow` and `entityparticle`. `blend` accepts
+  `alpha`, `add` and `invmod`; `orientation` accepts `billboard`,
+  `spark` and `beam`. Beams span the two ends of a trail.
+- `color` picks between two `0xRRGGBB` colours. `alpha min max fade`
+  uses 256 for opaque and fades by `fade` units per second.
+  `time min max` sets lifetime in seconds; without it the fade sets
+  the lifetime, or 15 seconds if there is no fade.
+- `size min max`, `sizeincrease`, `stretchfactor`, `rotate` (start
+  angle range and speed range, in degrees), `originoffset`, `originjitter`,
+  `velocityoffset`, `velocityjitter`, `velocitymultiplier`, `airfriction`
+  and `gravity` (1 is 800 units per second squared).
+- `tex first end` picks a sprite starting at `first`, stopping before
+  `end`; equal numbers select a single sprite. The default is cell 63
+  on the 8-by-8 `particles/particlefont` atlas; cell 60 uses
+  `particles/nexbeam`. `particles/particlefont.txt` can override cells
+  0–255 with `index image` or `index s1 t1 s2 t2 [image]`, using
+  normalised coordinates. Keep random runs evenly spaced on one atlas.
+  Missing images use generated sprites.
+
+This is a particle reader, not a DarkPlaces gamecode interface. Only
+the names in the table above have game hooks. Lights, stains, decals,
+oriented surfaces, bounce, liquid friction and relative offsets are
+unsupported. Snow draws as ordinary particles.
+
+### FTEQW `r_part` keywords
+
+One statement per line, or several separated by `;`. `//` and
+`/* */` comments work. Keywords are case-sensitive and effect names
+are not. Lines that are not `r_part` blocks are skipped, as are the
+console commands FTEQW configs carry. `r_part +name` adds a block to
+`name`; naming an effect again replaces it, along with its `+` blocks.
+
+Supported, with FTEQW's meaning:
+
+- **Texture:** `texture`, `nearest_texture`, `tcoords`, `atlas`.
+  Give a game-relative path such as `particles/glow.tga`. Images
+  load as PNG, TGA, JPG or PCX, not compressed DDS or KTX.
+  If an image is missing, the effect gets a built-in
+  sprite instead: a soft ball when the texture name contains `ball`
+  or `glow` (and for `texturedspark`), a fuzzy puff otherwise.
+- **Spawning:** `count`, `step`, `spawnchance`, `spawnmode` (`box`,
+  `circle`, `ball`, `spiral`, `tracer`, `telebox`, `lavasplash`,
+  `uniformcircle`, `distball`; `syncfield` spawns as `box`),
+  `spawnorg`, `spawnvel`, `orgadd`, `orgbias`, `orgwrand`, `assoc`,
+  `underwater`, `notunderwater`.
+- **Motion:** `veladd`, `randomvel`, `velbias`, `velwrand`,
+  `gravity`, `friction`, `rotation`, `rotationstart`, `rotationspeed`.
+- **Life and size:** `die`, `scale`, `scalerand`, `scalefactor`,
+  `scaledelta`, `stretchfactor`, `alpha`, `alpharand`, `alphadelta`.
+- **Colour:** `rgb`, `rgbf`, `red`/`green`/`blue`, `rgbdelta`,
+  `rgbdeltaf`, the per-channel `*delta`, `rgbdeltatime`, `rgbrand`,
+  `rgbrandf`, the per-channel `*rand`, `rgbrandsync` and its
+  per-channel forms, `colorindex`, `colorrand`, `citracer`,
+  `rampmode` (`none`, `nearest`/`absolute`, `lerp`, `delta`),
+  `ramp`, `rampindex`, `rampindexlist`.
+- **Look:** `type` (`normal`, `spark`/`linespark`,
+  `sparkfan`/`trianglefan`, `texturedspark`, `beam`/`vbeam`),
+  `blend` (`blendalpha`, `add`/`adda`, `addc`, `blendcolour`,
+  `subtract`, `invmoda`, `invmodc`, `premul_blend`, `premul_add`,
+  `premul_subtract`; `rtsmoke` draws as `premul_blend`),
+  `beamtexstep`, `beamtexspeed`.
+
+Recognised but ignored. They are counted in the load message, and
+`developer 1` names each:
+dynamic lights (`light*`), `model`, `sound`, `emit` and the other
+`emit*` keywords, `bounce` and the `clip*` keywords, stains,
+`inwater`, `if`, `shader`, `spawntime`,
+`viewspace`, `perframe`, `averageout`, `nostate`, `up`, and the
+`areaspread`/`offsetspread` aliases. Decals (`type decal`,
+`cdecal`, `udecal`) load but are not drawn. Hexenwail's own decals
+are `r_decals`.
+
+### Limits for both formats
+
+512 effect blocks, 64 layers per chain, 16 ramp entries per block,
+64 texture variants, 32768 live particles. A beam joins the particles
+of one spawn, and a trail starts fresh each frame. Inside the
+order-independent transparency
+pass (`r_oit 1`), every blend mode draws as ordinary alpha blending.
+The 8bpp software renderer draws each particle as the nearest palette
+colour, translucent below alpha 0.6 or when additive, and skips
+`invmod` effects.
+
 ## Moving settings from jsHexen2
 
 Start with a clean Hexenwail config. Copy individual settings you want,
