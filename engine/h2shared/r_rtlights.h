@@ -83,7 +83,7 @@ typedef struct {
 	int	formula;	/* RTL_FORMULA_* */
 	int	style;		/* lightstyle, 0..RTL_MAX_STYLE */
 	int	flags;
-	int	entnum;		/* entity index in the lump, 0 = worldspawn */
+	int	entnum;		/* BSP entity index or one-based .rtlights line */
 	int	leaf;		/* PVS bit for the origin, set by R_RTLights_NewMap */
 	float	corona;		/* flare intensity, 0 = none (r_coronas) */
 	float	coronasize;	/* flare radius over `radius` */
@@ -114,6 +114,7 @@ typedef struct {
 	int	numlights;
 	int	numentities;
 	int	overflow;	/* lights past maxlights, not kept */
+	int	badrows, firstbad;	/* malformed .rtlights records, first line */
 	int	flags;
 	int	numsuns;	/* ericw-tools _sun lights; the first is the sun */
 	float	minlight;	/* in light.exe units, pre-rangescale */

@@ -158,9 +158,17 @@ static void RTL_LoadSidecar (const qmodel_t *model)
 	text = FS_LoadMallocFile (path, &path_id);
 	if (!text)
 		return;
-	if (path_id >= model->path_id &&
-	    RTL_ImportLights ((char *)text, rtl_lights, RTL_MAX_LIGHTS, &rtl_world))
-		Con_DPrintf ("rtlights: using %s\n", path);
+	if (path_id >= model->path_id)
+	{
+		int imported = RTL_ImportLights ((char *)text, rtl_lights, RTL_MAX_LIGHTS, &rtl_world);
+
+		if (rtl_world.badrows)
+			Con_Printf ("%s:%d: skipped %d malformed light row(s)%s\n",
+				    path, rtl_world.firstbad, rtl_world.badrows,
+				    imported ? "" : "; using BSP lights");
+		if (imported)
+			Con_DPrintf ("rtlights: using %s\n", path);
+	}
 	free (text);
 }
 
@@ -470,9 +478,9 @@ static void R_RTLights_List_f (void)
 	{
 		const rtlight_t	*l = &rtl_lights[i];
 
-		Con_Printf ("%4d ent %4d %-26s (%5.0f %5.0f %5.0f) light %4.0f style %3d "
+		Con_Printf ("%4d %s %4d %-26s (%5.0f %5.0f %5.0f) light %4.0f style %3d "
 			    "color %.2f %.2f %.2f",
-			    i, l->entnum, l->classname,
+			    i, !strcmp (l->classname, ".rtlights") ? "line" : "ent", l->entnum, l->classname,
 			    l->origin[0], l->origin[1], l->origin[2],
 			    l->light, l->style, l->color[0], l->color[1], l->color[2]);
 		if (l->flags & RTL_SPOT)

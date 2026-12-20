@@ -107,11 +107,11 @@ int main (int argc, char **argv)
 		}
 		else
 			n = RTL_ParseEntities (ents, lit, lights, max, &w);
-		printf ("W %d %d %d %d %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f\n",
+		printf ("W %d %d %d %d %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %d %d\n",
 			n, w.numentities, w.overflow, w.flags, w.numsuns, w.minlight,
 			w.minlight_color[0], w.minlight_color[1], w.minlight_color[2],
 			w.sunlight, w.sun_color[0], w.sun_color[1], w.sun_color[2],
-			w.sun_dir[0], w.sun_dir[1], w.sun_dir[2], w.sun_anglescale);
+			w.sun_dir[0], w.sun_dir[1], w.sun_dir[2], w.sun_anglescale, w.badrows, w.firstbad);
 		for (i = 0; i < n; i++)
 		{
 			const rtlight_t *l = &lights[i];
@@ -133,7 +133,7 @@ FIELDS = ["entnum", "classname", "ox", "oy", "oz", "light", "radius", "style", "
           "r", "g", "b", "sx", "sy", "sz", "spotcos", "anglescale", "formula", "atten",
           "corona", "coronasize", "fademin", "fademax"]
 WFIELDS = ["n", "numentities", "overflow", "flags", "numsuns", "minlight", "mr", "mg", "mb",
-           "sunlight", "sr", "sg", "sb", "dx", "dy", "dz", "sas"]
+           "sunlight", "sr", "sg", "sb", "dx", "dy", "dz", "sas", "badrows", "firstbad"]
 
 SPOT, COLORED, TORCH, DARK, NOSHADOW = 1, 2, 4, 8, 32
 RTW_SUN, RTW_MINLIGHT, RTW_EXTRAS, RTW_MODERN = 1, 2, 4, 8
@@ -156,7 +156,7 @@ def build(cc, src, td, werror=True):
     (d / "driver.c").write_text(DRIVER)
     exe = d / "rtl"
     warn = ["-Wall", "-Wextra", "-Werror"] if werror else ["-w"]
-    r = subprocess.run([cc, "-std=c99", "-O1"] + warn + ["-I", str(d),
+    r = subprocess.run([cc, "-std=c99", "-O2", "-ffast-math"] + warn + ["-I", str(d),
                         "-o", str(exe), str(d / "parse.c"), str(d / "driver.c"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
@@ -209,18 +209,31 @@ def expect(name, got, **want):
 
 
 def check_rules(exe):
+    w, lights = run_parse(exe, ent(("classname", "worldspawn"), ("_sunlight", "nan"),
+                              ("_minlight", "1e50"), ("_bounce", "inf"))
+                          + ent(("classname", "light"), ("origin", "1 2 3"),
+                                ("origin", "4 inf 6"), ("_color", "nan 0 1"),
+                                ("light", "-inf"), ("_corona", "1e50"),
+                                ("mangle", "0 0 nan"), ("wait", "inf")))
+    expect("nonfinite world lighting", w, sunlight=0, minlight=0, flags=RTW_MODERN)
+    expect("nonfinite lamp fields", lights[0], ox=1, oy=2, oz=3, flags=0,
+           light=300, radius=300, r=1, g=1, b=1, corona=0)
+
     rows = ('# lightmaps 0\r\n// comment\n1 2\n'
             ' !1 2 3 420 .2 .4 .8 7 "cube name" .6 0 0 0 .3 0 1 1 2\r\n'
-            '1 2 3 nan\n0 0 0 12 1 1 1 256\n4 5 6 120')
+            '1 2 3 nan\n0 0 0 12 1 1 1 256\ninf 0 0 100\n4 5 6 120')
     w, lights = run_parse(exe, rows, "file")
-    expect("sidecar keeps worldspawn", w, n=2, minlight=42)
-    expect("extended", lights[0], flags=COLORED | NOSHADOW, ox=1, radius=420,
+    expect("mixed file", w, n=2, minlight=42, badrows=4, firstbad=3)
+    expect("extended", lights[0], entnum=4, flags=COLORED | NOSHADOW, ox=1, radius=420,
            r=.2, g=.4, b=.8, style=7, corona=.6, coronasize=.3)
     expect("short", lights[1], flags=COLORED, ox=4, light=120, r=1, g=1, b=1, style=0)
     w, lights = run_parse(exe, rows, "file", 1)
     expect("file cap", w, n=1, overflow=1)
     w, lights = run_parse(exe, "invalid\n0 0 0 -1", "file")
     expect("entity fallback", lights[0], light=99)
+    expect("diagnose fallback", w, badrows=2, firstbad=1)
+    w, _ = run_parse(exe, " \t\r\n  // comment\n # directive\n/* comment */", "file")
+    expect("non-records", w, badrows=0, firstbad=0)
     w, lights = run_parse(exe, '1 2 3 42 1 1 1 0 "" 0 0 0 0 1 0 1 1 1', "file")
     expect("normal mode only", w, n=0)
     row = '1 2 3 420 1 .5 .25 3 "" 0 30 90 15 .25 0 1 1 2 nearclip=4 fov='

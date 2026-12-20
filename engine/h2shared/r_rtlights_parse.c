@@ -171,6 +171,21 @@ static void RTL_Copy (char *dst, const char *src)
 	dst[i] = 0;
 }
 
+/* Release builds use -ffast-math, which can fold isfinite to true. */
+static int RTL_Finite (float value)
+{
+	unsigned int bits;
+	memcpy (&bits, &value, sizeof(bits));
+	return (bits & 0x7f800000u) != 0x7f800000u;
+}
+
+/* Match atof's zero for malformed fields, including overflow on narrowing. */
+static float RTL_Number (const char *value)
+{
+	float f = (float)atof (value);
+	return RTL_Finite (f) ? f : 0.0f;
+}
+
 static int RTL_Vec3 (const char *s, float v[3])
 {
 	double	a, b, c;
@@ -182,6 +197,8 @@ static int RTL_Vec3 (const char *s, float v[3])
 	if (end == s) return 0;
 	s = end; c = strtod (s, &end);
 	if (end == s) return 0;
+	if (!RTL_Finite ((float)a) || !RTL_Finite ((float)b) || !RTL_Finite ((float)c))
+		return 0;
 	v[0] = (float)a; v[1] = (float)b; v[2] = (float)c;
 	return 1;
 }
@@ -219,7 +236,7 @@ static void RTL_Normalize (float v[3])
 
 static int RTL_KeyNonzero (const char *value)
 {
-	return atof (value) != 0.0;
+	return RTL_Number (value) != 0.0f;
 }
 
 /* Reads one entity's key/value pairs, up to and including its '}'.
@@ -258,7 +275,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 				e->style = 0;	/* light.exe stops the compile here */
 		}
 		else if (!strcmp (key, "angle"))
-			e->angle = (float)atof (value);
+			e->angle = RTL_Number (value);
 		else if (!strcmp (key, "mangle"))
 			e->hasmangle = RTL_Vec3 (value, e->mangle);
 		else if (!strcmp (key, "_color"))
@@ -267,47 +284,47 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 				e->hascolor = 1;
 		}
 		else if (!strcmp (key, "_anglescale") || !strcmp (key, "_anglesense"))
-			e->anglescale = (float)atof (value);
+			e->anglescale = RTL_Number (value);
 		else if (!strcmp (key, "_surface"))
 			e->surface = value[0] != 0;
 		else if (!strcmp (key, "model"))
 			e->submodel = value[0] == '*' ? atoi (value + 1) : 0;
 		else if (!strcmp (key, "_shadow"))
-			e->shadow = atof (value) > 0.0;
+			e->shadow = RTL_Number (value) > 0.0f;
 		else if (!strcmp (key, "light"))
 		{
-			e->light = (float)atof (value);
+			e->light = RTL_Number (value);
 			e->haslight = 1;
 		}
 		else if (!strcmp (key, "_light"))
 		{
-			e->ulight = (float)atof (value);
+			e->ulight = RTL_Number (value);
 			e->hasulight = 1;
 		}
 		else if (!strncmp (key, "light", 5))
 		{
 			if (!e->hasplight)
 			{
-				e->plight = (float)atof (value);
+				e->plight = RTL_Number (value);
 				e->hasplight = 1;
 			}
 		}
 		else if (!strcmp (key, "wait"))
-			e->wait = (float)atof (value);
+			e->wait = RTL_Number (value);
 		else if (!strcmp (key, "delay"))
 			e->delay = atoi (value);
 		else if (!strcmp (key, "_falloff"))
-			e->falloff = (float)atof (value);
+			e->falloff = RTL_Number (value);
 		else if (!strcmp (key, "_sun"))
 			e->sun = RTL_KeyNonzero (value);
 		else if (!strcmp (key, "_corona"))
 		{
-			e->corona = (float)atof (value);
+			e->corona = RTL_Number (value);
 			e->hascorona = 1;
 		}
 		else if (!strcmp (key, "_coronasize"))
 		{
-			e->coronasize = (float)atof (value);
+			e->coronasize = RTL_Number (value);
 			e->hascoronasize = 1;
 		}
 		else if (!strcmp (key, "pflags"))
@@ -317,7 +334,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 			continue;
 
 		if (!strcmp (key, "_sunlight"))
-			world->sunlight = (float)atof (value);
+			world->sunlight = RTL_Number (value);
 		else if (!strcmp (key, "_sun_mangle") || !strcmp (key, "_sunlight_mangle"))
 		{
 			if (RTL_Vec3 (value, v))
@@ -332,7 +349,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 			}
 		}
 		else if (!strcmp (key, "_minlight"))
-			world->minlight = (float)atof (value);
+			world->minlight = RTL_Number (value);
 		else if (!strcmp (key, "_minlight_color"))
 		{
 			if (RTL_Vec3 (value, v))
@@ -342,7 +359,7 @@ static const char *RTL_ReadEntity (const char *data, rtl_ent_t *e, int isworld,
 			}
 		}
 		else if (!strcmp (key, "_anglescale") || !strcmp (key, "_anglesense"))
-			*world_anglescale = (float)atof (value);
+			*world_anglescale = e->anglescale;
 		else if (!strcmp (key, "_sunlight2") || !strcmp (key, "_sunlight3") ||
 			 !strcmp (key, "_bounce"))
 		{
@@ -405,6 +422,7 @@ static float RTL_Reach (float light, int formula, float atten)
 	return r < RTL_MAX_RADIUS ? r : RTL_MAX_RADIUS;
 }
 
+
 /* DarkPlaces/FTE positional columns. Split lines before tokenizing so
  * omitted trailing columns cannot consume the next light's origin. */
 static int RTL_FileLight (const char *row, rtlight_t *l)
@@ -435,7 +453,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 		if (i == CUBE)
 			continue;
 		v[i] = strtof (token, &end);
-		if (end == token || *end || !isfinite (v[i]) || fabsf (v[i]) > 1e7f)
+		if (end == token || *end || !RTL_Finite (v[i]) || fabsf (v[i]) > 1e7f)
 			return 0;
 	}
 	if (i < RED || v[RADIUS] <= 0 || v[STYLE] < 0 || v[STYLE] > RTL_MAX_STYLE ||
@@ -464,7 +482,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 			float	fov = strtof (token + 4, &end);
 			float	mangle[3] = {v[YAW], -v[PITCH], 0};
 
-			if (end == token + 4 || *end || !isfinite (fov) || fov < 0 || fov >= 180)
+			if (end == token + 4 || *end || !RTL_Finite (fov) || fov < 0 || fov >= 180)
 				return 0;
 			if (fov > 0)
 			{
@@ -479,7 +497,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 		{
 			float	dist = strtof (token + 8, &end);
 
-			if (end == token + 8 || *end || !isfinite (dist) || dist < 0)
+			if (end == token + 8 || *end || !RTL_Finite (dist) || dist < 0)
 				return 0;
 			if (!strncmp (token, "fademin=", 8))
 				l->fademin = dist;
@@ -493,6 +511,8 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *world)
 {
 	int	n = 0, valid = 0, overflow = 0, line = 0;
+
+	world->badrows = world->firstbad = 0;
 
 	while (*text)
 	{
@@ -508,7 +528,16 @@ int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *worl
 		line++;
 		status = RTL_FileLight (row, &l);
 		if (!status)
+		{
+			row += strspn (row, " \t");
+			if (*row && *row != '#' && strncmp (row, "//", 2) && strncmp (row, "/*", 2))
+			{
+				if (!world->badrows)
+					world->firstbad = line;
+				world->badrows++;
+			}
 			continue;
+		}
 		valid = 1;
 		if (status < 0)
 			continue;
