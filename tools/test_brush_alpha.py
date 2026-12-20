@@ -102,6 +102,7 @@ typedef struct {
     mnode_t *nodes; const char *name;
     int numleafs; mleaf_t *leafs;
     int numtextures; texture_t **textures; int haslitwater;
+    int numnodes; struct { int firstclipnode; } hulls[1];
 } qmodel_t;
 #include "bsp_liquid.h"
 static struct { qmodel_t *worldmodel; } cl;
@@ -264,7 +265,7 @@ static void check_refraction(void)
     msurface_t near = {SURF_DRAWTURB, &info, NULL, &level, &poly, 0};
     msurface_t far = {SURF_DRAWTURB, &info, &near, &level, &poly, 0};
     msurface_t gpool = {SURF_DRAWTURB, &ginfo, NULL, &level, &poly, 0};
-    qmodel_t world = {NULL, "pools", 0, NULL, 2, tex, 0};
+    qmodel_t world = {NULL, "pools", 0, NULL, 2, tex, 0, 0, {{0}}};
     mleaf_t here = {.contents=CONTENTS_EMPTY};
 
     pool.translucent_turb = Mod_TranslucentTurb(&pool);
@@ -373,7 +374,8 @@ static void check_pools(void)
     glpoly_t left = {NULL, 3, {{-1,0,0},{-3,0,0},{-1,2,0}}};
     msurface_t hidden = {SURF_DRAWTURB, &info, NULL, &level, &left, 0};
     msurface_t seen = {SURF_DRAWTURB, &info, &hidden, &level, &right, 0};
-    qmodel_t world = {&root, "pools", 3, leaves, 1, &tex, 0};
+    mnode_t nodes[2] = {{0}, root};
+    qmodel_t world = {nodes, "pools", 3, leaves, 1, &tex, 0, 2, {{1}}};
     cl.worldmodel = &world;
     r_viewleaf = leaves+1;
     R_MarkLeaves();
