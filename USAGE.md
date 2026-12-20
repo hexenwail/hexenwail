@@ -989,6 +989,7 @@ rows also supply corona intensity, corona size and the realtime mode bit.
 Append `fov=60` after the mode bits for a 60-degree spotlight. Pitch
 points down for positive angles, yaw turns left, and roll has no effect
 on a circular cone. Omit `fov` or use `fov=0` for a point light.
+Fade options can follow the style, the three angles or the mode bits.
 `fademin=512 fademax=1024` keeps the light and its corona at full
 strength up to 512 units from the camera, then fades both linearly to
 zero at 1024. Omit `fademax` or set it to zero to disable distance fading.

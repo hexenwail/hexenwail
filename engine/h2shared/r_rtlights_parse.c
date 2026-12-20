@@ -423,10 +423,14 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 		l->flags |= RTL_NOSHADOW;
 		row++;
 	}
-	for (i = 0; i < COLUMNS; i++)
+	row = RTL_Token (row, token);
+	for (i = 0; row && i < COLUMNS; i++, row = RTL_Token (row, token))
 	{
-		row = RTL_Token (row, token);
-		if (!row)
+		/* FTE can append options directly after style or roll. Keep
+		 * the first option for the named-field loop below. */
+		if ((i == CUBE || i == SIZE) &&
+		    (!strncmp (token, "fademin=", 8) || !strncmp (token, "fademax=", 8) ||
+		     !strncmp (token, "nearclip=", 9)))
 			break;
 		if (i == CUBE)
 			continue;
@@ -452,9 +456,8 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	l->style = (int)v[STYLE];
 	l->corona = fmaxf (0, v[CORONA]);
 	l->coronasize = fmaxf (0, v[SIZE]);
-	/* FTE appends named options after the mode bits. Its AngleVectors
-	 * pitch is positive down, the opposite of a compiler mangle. */
-	while ((row = RTL_Token (row, token)) != NULL)
+	/* FTE's AngleVectors pitch is positive down, unlike a compiler mangle. */
+	for (; row; row = RTL_Token (row, token))
 	{
 		if (!strncmp (token, "fov=", 4))
 		{

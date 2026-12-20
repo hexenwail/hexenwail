@@ -234,6 +234,13 @@ def check_rules(exe):
                           + row + '0 fademin=30 fademax=10\n' + row + '0 fademax=nan', "file")
     expect("valid range only", w, n=1)
     expect("fade after cone", lights[0], flags=COLORED | SPOT, fademin=50, fademax=200)
+    # R_SaveRTLights_f writes fades even when it omits the extended columns.
+    base = '1 2 3 420 1 .5 .25 3'
+    fade = ' "fademin=50" "fademax=200"'
+    w, lights = run_parse(exe, base + fade + '\n' + base + ' "env=a" .6 30 90 0' + fade, "file")
+    expect("both compact layouts", w, n=2)
+    expect("after style", lights[0], style=3, corona=0, fademin=50, fademax=200)
+    expect("after roll", lights[1], corona=.6, coronasize=.25, fademin=50, fademax=200)
 
     # classname prefix, case-sensitive, and the default intensity
     w, L = run_parse(exe, WORLD
