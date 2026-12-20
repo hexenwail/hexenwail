@@ -243,6 +243,11 @@ def check_rules(exe):
     expect("diagnose fallback", w, badrows=2, firstbad=1)
     w, _ = run_parse(exe, " \t\r\n  // comment\n # directive\n/* comment */", "file")
     expect("non-records", w, badrows=0, firstbad=0)
+    for space in ("\v", "\f"):
+        rows = space + "\n" + space + "!1 2 3 80" + space + "# lamp\n"
+        w, lights = run_parse(exe, rows, "file")
+        expect("blank row and inline comment after %r" % space, w, n=1, badrows=0)
+        expect("indented shadow marker", lights[0], entnum=2, flags=COLORED | NOSHADOW, radius=80)
     w, lights = run_parse(exe, "1 2 3 400", "sidecar-only")
     expect("sidecar without a BSP entity lump", w, n=1, numentities=0, minlight=0)
     expect("standalone sidecar light", lights[0], radius=400)

@@ -74,6 +74,7 @@
  * strings, // and slash-star comments, and braces as ordinary words. */
 
 #define RTL_TOKEN	1024
+#define RTL_ROW_SPACE	" \t\v\f"	/* CR and LF already split physical rows */
 
 /* Target names must match in full. Borrow their bytes from the entity lump
  * for the duration of parsing rather than copying into fixed-size names. */
@@ -494,7 +495,7 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 	rtl_name_t span;
 	int	i;
 
-	row += strspn (row, " \t");
+	row += strspn (row, RTL_ROW_SPACE);
 	l->flags = RTL_COLORED;
 	if (*row == '!')
 	{
@@ -608,7 +609,7 @@ static int RTL_PrepareFileRow (char *p, int *inblock)
 			*inblock = 0;
 			continue;
 		}
-		p += strspn (p, " \t");
+		p += strspn (p, RTL_ROW_SPACE);
 		if (*p == '#' || !strncmp (p, "//", 2))
 		{
 			*p = 0;
@@ -631,7 +632,7 @@ static int RTL_PrepareFileRow (char *p, int *inblock)
 			p++;
 		}
 		else
-			p += strcspn (p, " \t");
+			p += strcspn (p, RTL_ROW_SPACE);
 	}
 	return 1;
 }
@@ -661,7 +662,7 @@ int RTL_ImportLights (char *text, rtlight_t *out, int maxlights, rtworld_t *worl
 		status = RTL_PrepareFileRow (row, &inblock) ? RTL_FileLight (row, &l) : 0;
 		if (!status)
 		{
-			row += strspn (row, " \t");
+			row += strspn (row, RTL_ROW_SPACE);
 			if (*row)
 			{
 				if (!world->badrows)
