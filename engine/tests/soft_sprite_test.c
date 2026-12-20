@@ -136,11 +136,16 @@ int main (void)
 	tint[3 << 8] = 42;
 	gl_spritealpha.value = r_fx_alpha.value = -1;
 	assert (Draw (3, true) == 16);
+	/* Pixels 1..4 have valid inverse depths 6/16..15/16, but the
+	 * unused step to pixel 5 exceeds signed fixed-point range. */
+	d_ziorigin = d_zistepu = 3.0f / 16;
 	sprite.drawflags = DRF_TRANSLUCENT;
 	assert (Draw (42, false) == 16);
 	sprite.drawflags = 0;
 	model.flags = EF_TRANSPARENT;
 	assert (Draw (42, false) == 16);
+	d_zistepu = 0;
+	d_ziorigin = 0.25f;
 	texel = 2;
 	assert (Draw (2, false) == 16);
 

@@ -251,12 +251,8 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 					}
 				}
 
-#ifdef WEBSOFT
 				/* The unused step past the last pixel can overflow. */
 				izi = (int)((unsigned)izi + izistep);
-#else
-				izi += izistep;
-#endif
 				pdest++;
 				pz++;
 				s += sstep;
@@ -411,7 +407,7 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 					}
 				}
 
-				izi += izistep;
+				izi = (int)((unsigned)izi + izistep);
 				pdest++;
 				pz++;
 				s += sstep;
@@ -566,7 +562,7 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 					}
 				}
 
-				izi += izistep;
+				izi = (int)((unsigned)izi + izistep);
 				pdest++;
 				pz++;
 				s += sstep;
