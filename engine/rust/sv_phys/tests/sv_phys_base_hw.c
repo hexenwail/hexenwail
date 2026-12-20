@@ -413,7 +413,13 @@ trace_t SV_PushEntity (edict_t *ent, vec3_t push)
 
 	if (ent->v.solid != SOLID_PHASE)
 	{
-		if (ent->v.movetype != MOVETYPE_BOUNCE || (trace.allsolid == 0 && trace.startsolid == 0))
+		// #1323: don't advance within solid, but still dispatch the impact.
+		if (trace.allsolid && (ent->v.movetype == MOVETYPE_FLY || ent->v.movetype == MOVETYPE_SWIM)
+		    && ((int)ent->v.flags & FL_MONSTER))
+		{
+			VectorCopy (ent->v.origin, trace.endpos);
+		}
+		else if (ent->v.movetype != MOVETYPE_BOUNCE || (trace.allsolid == 0 && trace.startsolid == 0))
 		{
 			VectorCopy (trace.endpos, ent->v.origin);   // Macro - watchout
 		}
