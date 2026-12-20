@@ -47,6 +47,7 @@ static cvar_t	m_rawinput = {"m_rawinput", "1", CVAR_ARCHIVE};
  * nothing" cannot otherwise tell a key the engine never saw from a key it saw
  * and mapped somewhere else, and neither can we.  uhexen2-a5nn.36 */
 static cvar_t	in_debugkeys = {"in_debugkeys", "0", CVAR_NONE};
+static cvar_t	in_debugmouse = {"in_debugmouse", "0", CVAR_NONE};
 extern cvar_t	ui_mouse;	/* declared in menu.c, next to the menus it governs */
 extern cvar_t	mwheelthreshold;	/* declared in cl_main.c, with the other mouse knobs */
 static qboolean	rawinput_active;
@@ -1612,6 +1613,7 @@ void IN_Init (void)
 #endif
 	Cvar_RegisterVariable (&m_rawinput);
 	Cvar_RegisterVariable (&in_debugkeys);
+	Cvar_RegisterVariable (&in_debugmouse);
 
 	Cvar_RegisterVariable (&joystick);
 	Cvar_SetCallback (&joystick, IN_JoystickChanged);
@@ -2277,15 +2279,13 @@ void IN_SendKeyEvents (void)
 
 		case SDL_EVENT_MOUSE_BUTTON_DOWN:
 		case SDL_EVENT_MOUSE_BUTTON_UP:
+		{
+			const char *reason = NULL;
 			in_lastactive = IN_LAST_MOUSE;
 			if (event.button.button < 1 ||
 			    event.button.button > sizeof(buttonremap) / sizeof(buttonremap[0]))
 				break;
 			key = buttonremap[event.button.button - 1];
-			if (in_debugkeys.integer)
-				Con_Printf ("in_debugkeys: %s mouse button %d -> %s (dest %d, captured %d)\n",
-					    event.button.down ? "down" : "up", (int)event.button.button,
-					    Key_KeynumToString (key), (int)Key_GetDest(), (int)mouseactive);
 			/* A release always clears, whoever it is routed to, so a press
 			 * that began in the menu can never stay held after it. */
 			if (!event.button.down)
@@ -2300,11 +2300,15 @@ void IN_SendKeyEvents (void)
 					if (Key_GetDest() != key_menubind)
 					{
 						if (key != K_MOUSE1)
-							break;
-						IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
-						menu_mouse_moved = true;
+							reason = "menu navigation";
+						else
+						{
+							IN_MenuPointer (&menu_mouse_x, &menu_mouse_y);
+							menu_mouse_moved = true;
+						}
 					}
-					menu_mouse_buttons |= MENU_MOUSE_BUTTON(event.button.button);
+					if (!reason)
+						menu_mouse_buttons |= MENU_MOUSE_BUTTON(event.button.button);
 				}
 			}
 			/* In console mode, route mouse to console */
@@ -2315,7 +2319,7 @@ void IN_SendKeyEvents (void)
 				Con_MouseMove((int)mx, (int)my);
 				con_mouse_button_down = event.button.down;
 				if (event.button.down)
-					break;
+					reason = "console selection";
 			}
 			/* Releases are delivered even while the mouse is inactive: the
 			 * press may have gone through before it was deactivated (a
@@ -2323,9 +2327,17 @@ void IN_SendKeyEvents (void)
 			 * its binding held and its key_repeats count, which turns the
 			 * next menu click into a dropped auto-repeat. */
 			else if (event.button.down && (!mouseactive || in_mode_set))
-				break;
-			Key_Event(key, event.button.down);
+				reason = in_mode_set ? "video mode change" : "mouse inactive";
+			if (in_debugkeys.integer || in_debugmouse.integer)
+				Con_Printf ("%s: %s mouse button %d -> %s (dest %d, captured %d) %s%s\n",
+					    in_debugkeys.integer ? "in_debugkeys" : "in_debugmouse",
+					    event.button.down ? "down" : "up", (int)event.button.button,
+					    Key_KeynumToString (key), (int)Key_GetDest(), (int)mouseactive,
+					    reason ? "not sent to Key_Event: " : "sent to Key_Event", reason ? reason : "");
+			if (!reason)
+				Key_Event(key, event.button.down);
 			break;
+		}
 
 		case SDL_EVENT_MOUSE_WHEEL:
 			in_lastactive = IN_LAST_MOUSE;

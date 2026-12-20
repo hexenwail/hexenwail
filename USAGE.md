@@ -1346,6 +1346,12 @@ restart commands have no equivalent.
   `bind MOUSE2 +mlook` for hold-to-look. `lookspring 1` recentres on
   release when free look is off. `lookstrafe 1` turns horizontal mouse
   motion into strafing while looking. `+klook` uses forward/back for pitch.
+- To diagnose missing mouse clicks, leave `in_debugkeys 0` and set
+  `in_debugmouse 1`. Each press and release shows the SDL button number,
+  binding name (right is `MOUSE2`, middle is `MOUSE3`), input destination
+  and capture state. The trace says whether SDL input reached `Key_Event`
+  or why it was withheld. Share just those lines. `in_debugmouse 0` stops the
+  trace. The broader `in_debugkeys 1` also logs typed text.
 - `cl_minpitch -70` and `cl_maxpitch 80` are the normal limits.
   `m_fullangles 1` allows ±90° on keyboard, mouse, stick, gyro and touch;
   0 restores your limits. `m_accel 1` adds mouse speed times `m_accelscale`
