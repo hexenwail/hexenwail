@@ -519,12 +519,21 @@ static int RTL_FileLight (const char *row, rtlight_t *l)
 			continue;
 		if (span.len >= sizeof(token))
 			return 0;
+		if (i == STYLE || i == MODES)
+		{
+			/* A fractional style or mask can round to an integer in float. */
+			double value = strtod (token, &end);
+			if (end == token || *end || !(value >= 0 && value <= 1e7) ||
+			    value != (int)value)
+				return 0;
+			v[i] = (float)value;
+			continue;
+		}
 		v[i] = strtof (token, &end);
 		if (end == token || *end || !RTL_Finite (v[i]) || fabsf (v[i]) > 1e7f)
 			return 0;
 	}
-	if (i < RED || v[RADIUS] <= 0 || v[STYLE] < 0 || v[STYLE] > RTL_MAX_STYLE ||
-	    v[STYLE] != (int)v[STYLE] || v[MODES] < 0 || v[MODES] != (int)v[MODES])
+	if (i < RED || v[RADIUS] <= 0 || v[STYLE] > RTL_MAX_STYLE)
 		return 0;
 
 	RTL_Copy (l->classname, ".rtlights");

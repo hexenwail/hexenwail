@@ -294,6 +294,13 @@ def check_rules(exe):
     w, lights = run_parse(exe, "\n".join(rows), "file")
     expect("numeric suffixes beyond token buffer", w, badrows=3, firstbad=1)
     expect("oversized numbers preserve BSP fallback", lights[0], light=99)
+    rows = ['1 2 3 42 1 1 1 255.000001', normal[:-1] + '1.99999999',
+            normal[:-1] + '8388608.25']
+    w, lights = run_parse(exe, "\n".join(rows), "file")
+    expect("fractional styles and masks before float rounding", w, badrows=3, firstbad=1)
+    expect("fractional mode cannot suppress BSP fallback", lights[0], light=99)
+    _, lights = run_parse(exe, '1 2 3 42 1 1 1 255.0 "" 0 0 0 0 1 0 1 1 2e0', "file")
+    expect("integral decimal style and exponential mode", lights[0], style=255, radius=42)
     row = '1 2 3 420 1 .5 .25 3 "" 0 30 90 15 .25 0 1 1 2 nearclip=4 fov='
     _, cones = run_parse(exe, row + '45 fov=0\n' + row + '0 fov=60', "file")
     expect("last fov clears cone", cones[0], flags=COLORED, spotcos=0, sx=0, sy=0, sz=0)
