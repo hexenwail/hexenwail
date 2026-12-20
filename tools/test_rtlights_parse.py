@@ -572,6 +572,14 @@ def check_rules(exe):
     if len(L) != 2:
         raise Fail("cap: %d lights" % len(L))
 
+    signature = "\xef\xbb\xbf"
+    lump = WORLD + ent(("classname", "light"), ("light", "123"))
+    w, lights = run_parse(exe, signature + lump)
+    expect("UTF-8 entity lump", w, numentities=2, n=1)
+    expect("light after signature", lights[0], light=123, entnum=1)
+    w, _ = run_parse(exe, signature)
+    expect("signature without entities", w, numentities=0, n=0)
+
     for newline in ("\r", "\r\n", "\n"):
         lump = WORLD + '// {"classname" "light"}\n' + ent(("classname", "light"), ("light", "123"))
         w, lights = run_parse(exe, lump.replace("\n", newline))
@@ -642,6 +650,7 @@ def check_contrib(exe):
 
 # --------------------------------------------------------------- the oracle
 def tokens(s):
+    s = s.removeprefix("\xef\xbb\xbf")
     i, n = 0, len(s)
     while True:
         while i < n and ord(s[i]) <= 32:

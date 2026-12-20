@@ -688,6 +688,9 @@ int RTL_ParseEntities (const char *ents, int litcolors,
 
 	RTL_ResetWorld (world);
 
+	if (ents && !strncmp (ents, "\xEF\xBB\xBF", 3))
+		ents += 3;
+
 	/* Pass 1: every entity, in lump order. */
 	while (ents && n < RTL_MAX_ENTITIES)
 	{
