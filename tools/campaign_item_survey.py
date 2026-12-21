@@ -23,6 +23,8 @@ def inventory(entities):
             for field, value in ent.items():
                 if field.startswith('cnt_'):
                     rows['spawner', name, f'{field}={value}'] += 1
+        elif name == 'puzzle_static_piece':
+            rows['display', name, ent.get('puzzle_id', '')] += 1
         elif name.lower().startswith(('art_', 'ring_', 'wp_weapon', 'item_', 'puzzle_')):
             rows['placement', name, ent.get('puzzle_id', '')] += 1
         elif ent.get('puzzle_id'):
