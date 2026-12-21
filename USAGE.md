@@ -366,14 +366,26 @@ crossover** in **Mods > Quake**, or use
 `hexenwail -quakemaps /path/to/ID1/PAK0.PAK -quakeplayer +map demo1`.
 This experimental mode runs the Quake player, weapons, armor and damage
 rules from the archive's gamecode against Hexen II's monsters, triggers
-and puzzles. You start with the axe only. Hexen II's weapon pieces,
-mana, armor and health become Quake's (the four weapon pieces are the
-super shotgun, nailgun, grenade and rocket launchers; blue, green and
-combined mana are shells, nails and rockets), the Tome of Power, Ring of
-Invincibility and Invisibility become Quad, Pentagram and Ring of
-Shadows, and the other artifacts are gone. The status bar is Quake's; the
-end-of-level screens stay Hexen II's. Load these saves with the same
-gamecode, Quake PAK and `-quakeplayer` option.
+and puzzles. You start with the axe only. Map pickups change as follows:
+
+| Hexen II placement | What the Quake player finds |
+|---|---|
+| Second weapon (`wp_weapon2`) | Super shotgun |
+| Third weapon (`wp_weapon3`) | Nailgun |
+| Fourth weapon head / staff | Grenade launcher / rocket launcher, respectively. Each is a complete weapon; no assembly needed. |
+| Blue / green / combined mana | Shells / nails / rockets, respectively. Large mana pickups give large ammo boxes. |
+| Armor amulet, bracer or helmet | Green armor |
+| Breastplate | Yellow armor |
+| Instant health or Health Boost | Regular Quake health pickup, not a stored flask |
+| Super Health Boost | Megahealth |
+| Tome of Power / invincibility artifact / invisibility artifact | Quad Damage / Pentagram of Protection / Ring of Shadows |
+
+Puzzle pieces and keys placed as `puzzle_piece` or `puzzle_static_piece`
+stay under Hexen II's puzzle rules; they do not become Quake silver or
+gold keys. This does not guarantee that every campaign gate works in this
+experimental mode. The status bar is Quake's; the end-of-level screens stay
+Hexen II's. Load saves with the same gamecode, Quake PAK and `-quakeplayer`
+option.
 
 The Quake player has no Hexen II class, so he collects the placements
 meant for every class. Returning to a hub level puts him at the entrance
@@ -382,9 +394,10 @@ keys and powerups at each level change. Dying in single player restarts
 the level as he entered it, as it does for a Hexen II class.
 
 Some of Quake isn't there, by design. Hexen II's maps hold nothing that
-becomes the plain shotgun, super nailgun, lightning gun or cells. The
-artifacts with no Quake match are removed, not replaced, and pickups
-that Hexen II's code drops while you play (from broken pots, for
+becomes the plain shotgun, super nailgun, lightning gun or cells. Placed
+torches, blast radius, mana boosts, teleport, summon, glyphs, haste,
+polymorph and cubes of force are removed rather than stored for later use.
+Pickups that Hexen II's code drops while you play (from broken pots, for
 instance) stay Hexen II's. Hexen II experience and levels do nothing
 for the Quake player. He crouches with Hexen II's crouch key, into a
 Hexen II class's crouching size and speed, so he fits where they do:
