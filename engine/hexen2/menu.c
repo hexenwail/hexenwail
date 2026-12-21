@@ -3380,11 +3380,11 @@ static void M_Options_Enter (int opt)
 		Con_ToggleConsole_f ();
 		break;
 	case OPT_DEFAULTS:
-		/* Re-bind keys from default.cfg, then enable mouse-look —
-		 * default.cfg only sets bindings, not the mlook state, so
-		 * a fresh install hitting Reset Defaults still gets
-		 * classic mouse-turn-only without the +mlook here. */
-		Cbuf_AddText ("unbindall\nexec default.cfg\n+mlook\n");
+		/* Some loose default.cfg files set _cl_playerclass to zero.
+		 * Restore the selection after exec without sending a class
+		 * change to the server. Keep mouselook on for older configs. */
+		Cbuf_AddText (va ("unbindall\nexec default.cfg\n_cl_playerclass %d\n+mlook\n",
+				  cl_playerclass.integer));
 		M_QueueModBinds ();
 		vid.recalc_refdef = 1;
 		break;
