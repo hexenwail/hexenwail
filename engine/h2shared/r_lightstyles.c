@@ -20,24 +20,10 @@ cvar_t	r_flatlightstyles = {"r_flatlightstyles", "0", CVAR_NONE};	/* 0 animate, 
 
 void R_AnimateLight (void)
 {
-	int	i, frame[3];
+	int	i, frame[3] = {-1, -1, -1};
 	float	frac[3];
 	int	mode = r_flatlightstyles.integer;
 	qboolean flat = mode == 1 || mode == 2;
-
-	/* Keep GL's float frame boundaries at 10, 20 and 30 Hz. Before the
-	 * start, or with an invalid clock, stay on the first frame. */
-	if (!flat)
-	{
-		for (i = 0; i < 3; i++)
-		{
-			float ticks = cl.time * (10 * (i + 1));
-			if (IS_NAN (ticks) || ticks < 0 || (double)ticks > INT_MAX)
-				ticks = 0;
-			frame[i] = (int)ticks;
-			frac[i] = r_lerplightstyles.integer ? ticks - frame[i] : 0;
-		}
-	}
 
 	for (i = 0; i < MAX_LIGHTSTYLES; i++)
 	{
@@ -55,8 +41,20 @@ void R_AnimateLight (void)
 		{
 			const char *map = ls->map + first;
 			int rate = first ? ls->map[0] - '1' : 0;
-			int pos = frame[rate] % len;
-			int level = (map[pos] - 'a') * 22;
+			int pos, level;
+
+			/* Only animated styles need a clock. Share the first
+			 * conversion at each rate among its users this frame. */
+			if (frame[rate] < 0)
+			{
+				float ticks = cl.time * (10 * (rate + 1));
+				if (IS_NAN (ticks) || ticks < 0 || (double)ticks > INT_MAX)
+					ticks = 0;
+				frame[rate] = (int)ticks;
+				frac[rate] = r_lerplightstyles.integer ? ticks - frame[rate] : 0;
+			}
+			pos = frame[rate] % len;
+			level = (map[pos] - 'a') * 22;
 
 			if (frac[rate])
 			{
