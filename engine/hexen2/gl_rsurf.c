@@ -484,6 +484,8 @@ static void R_AddDynamicLights (msurface_t *surf)
 	for (word = 0; word < DLIGHTBITS_WORDS; word++)
 	for (pending = surf->dlightbits[word]; pending; pending &= pending - 1)
 	{
+		int first = 0, end = smax;
+
 		lnum = word * 32 + R_FirstDlightBit (pending);
 
 		rad = cl_dlights[lnum].radius;
@@ -527,8 +529,16 @@ static void R_AddDynamicLights (msurface_t *surf)
 			local[1] -= surf->texturemins[1];
 		}
 
-		// lit support (LordHavoc)
-		bl = blocklightscolor;
+		/* Every row uses the same horizontal distances. Trim columns
+		 * that cannot contribute even on the nearest row, truncating
+		 * before comparison just as the luxel loop does. */
+		while (first < end && (int)(local[0] - first * step[0]) >= minlight)
+			first++;
+		while (end > first && (int)((end - 1) * step[0] - local[0]) >= minlight)
+			end--;
+		if (first == end)
+			continue;
+
 		cred = cl_dlights[lnum].color[0] * 256.0f;
 		cgreen = cl_dlights[lnum].color[1] * 256.0f;
 		cblue = cl_dlights[lnum].color[2] * 256.0f;
@@ -540,11 +550,9 @@ static void R_AddDynamicLights (msurface_t *surf)
 				td = -td;
 			/* The distance below is at least td across the entire row. */
 			if (td >= minlight)
-			{
-				bl += 3 * smax;
 				continue;
-			}
-			for (s = 0; s < smax; s++)
+			bl = blocklightscolor + 3 * (t * smax + first);
+			for (s = first; s < end; s++)
 			{
 				sd = local[0] - s*step[0];
 				if (sd < 0)
