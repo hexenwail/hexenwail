@@ -3586,18 +3586,12 @@ static int M_Display_SoftPreset (void)
 /* Display presets own quality settings, not motion blur, depth of field,
  * texture packs or the user's display mode. Apply and match the same rows. */
 static const char *const display_preset_names[] = {
-	"Crunchy", "Retro", "Authentic", "Faithful", "Clean", "Modern", "Ultra", "Cinematic"
+	"Crunchy", "Retro", "Authentic", "Faithful", "Clean", "Modern", "Ultra"
 };
 #define NUM_DISPLAY_PRESETS ((int)(sizeof(display_preset_names) / sizeof(display_preset_names[0])))
-#ifdef USE_GLES
-/* Cinematic requires the desktop clustered world-light path. */
-#define NUM_AVAILABLE_PRESETS (NUM_DISPLAY_PRESETS - 1)
-#else
-#define NUM_AVAILABLE_PRESETS NUM_DISPLAY_PRESETS
-#endif
 
 enum { DISPLAY_CLEAN = 4 };
-static const int display_filters[NUM_DISPLAY_PRESETS] = {1, 1, 1, 1, 2, 5, 5, 5};
+static const int display_filters[NUM_DISPLAY_PRESETS] = {1, 1, 1, 1, 2, 5, 5};
 
 typedef struct
 {
@@ -3606,60 +3600,57 @@ typedef struct
 	cvar_t *var;
 } display_setting_t;
 
-#define ALL_LEVELS(v) {v, v, v, v, v, v, v, v}
+#define ALL_LEVELS(v) {v, v, v, v, v, v, v}
 #define MAX_ANISO (-1)
 static display_setting_t display_settings[] = {
-	/*                            Crunchy Retro Auth Faith Clean Modern Ultra Cine */
-	{"r_scale",                    {0.25f, 0.5f, 0.5f, 1, 1, 1, 1, 1}},
-	{"r_softemu",                  {1, 2, 3, 0, 0, 0, 0, 0}},
-	{"r_dither",                   {1, 0.5f, 0.5f, 0, 0, 0, 0, 0}},
-	{"gl_texture_anisotropy",      {1, 1, 1, 1, 1, MAX_ANISO, MAX_ANISO, MAX_ANISO}},
+	/*                            Crunchy Retro Auth Faith Clean Modern Ultra */
+	{"r_scale",                    {0.25f, 0.5f, 0.5f, 1, 1, 1, 1}},
+	{"r_softemu",                  {1, 2, 3, 0, 0, 0, 0}},
+	{"r_dither",                   {1, 0.5f, 0.5f, 0, 0, 0, 0}},
+	{"gl_texture_anisotropy",      {1, 1, 1, 1, 1, MAX_ANISO, MAX_ANISO}},
 	{"gl_fullbrights",             ALL_LEVELS(1)},
-	{"gl_fxaa",                    {0, 0, 0, 0, 0, 1, 1, 1}},
-	{"r_lightmap_bicubic",         {0, 0, 0, 0, 0, 1, 1, 1}},
-	{"r_lerpmodels",               {0, 0, 0, 0, 1, 1, 1, 1}},
-	{"r_watercolor",               {0, 0, 0, 0, 0, 1, 1, 1}},
-	{"r_waterwarp",                {0, 1, 1, 0, 1, 1, 1, 1}},
+	{"gl_fxaa",                    {0, 0, 0, 0, 0, 1, 1}},
+	{"r_lightmap_bicubic",         {0, 0, 0, 0, 0, 1, 1}},
+	{"r_lerpmodels",               {0, 0, 0, 0, 1, 1, 1}},
+	{"r_watercolor",               {0, 0, 0, 0, 0, 1, 1}},
+	{"r_waterwarp",                {0, 1, 1, 0, 1, 1, 1}},
 	/* World-only planar reflections (1) remain a manual option. */
-	{"r_water_planar",             {0, 0, 0, 0, 2, 2, 3, 3}},
-	{"r_water_refract",            {0, 0, 0, 0, 0, 1, 1, 1}},
-	{"r_caustics",                 {0, 0, 0, 0, 1, 1, 1, 1}},
-	{"r_offsetmapping",            {0, 0, 0, 0, 0, 1, 2, 2}},
-	{"r_detail",                   {0, 0, 0, 0, 0, 1, 1, 1}},
-	{"r_skychrome",                {0, 0, 0, 0, 0, 1, 1, 1}},
-	{"r_softparticles",            {0, 0, 0, 0, 0, 1, 1, 1}},
-	{"r_bloom",                    {0, 0, 0, 0, 0, 1, 1, 1}},
-	{"r_bloom_intensity",          {1, 1, 1, 1, 1, 0.5f, 0.75f, 1}},
-	{"r_hdr",                      {0, 0, 0, 0, 0, 0, 1, 1}},
-	{"r_hdr_irisadaptation",       {0, 0, 0, 0, 0, 0, 1, 1}},
-	{"gl_glows",                   {0, 0, 0, 1, 1, 1, 1, 1}},
-	{"gl_missile_glows",           {0, 0, 0, 1, 1, 1, 1, 1}},
-	{"gl_other_glows",             {0, 0, 0, 1, 1, 1, 1, 1}},
-	{"gl_glow_intensity",          {0.4f, 0.4f, 0.4f, 0.2f, 0.4f, 0.6f, 1, 1}},
-	{"r_coronas",                  {0, 0, 0, 0, 0, 1, 1, 1}},
-	/* Realtime map lights add their own halos to Cinematic's torches. */
-	{"r_coronas_intensity",        {1, 1, 1, 1, 1, 0.5f, 0.75f, 0.1f}},
+	{"r_water_planar",             {0, 0, 0, 0, 2, 2, 3}},
+	{"r_water_refract",            {0, 0, 0, 0, 0, 1, 1}},
+	{"r_caustics",                 {0, 0, 0, 0, 1, 1, 1}},
+	{"r_offsetmapping",            {0, 0, 0, 0, 0, 1, 2}},
+	{"r_detail",                   {0, 0, 0, 0, 0, 1, 1}},
+	{"r_skychrome",                {0, 0, 0, 0, 0, 1, 1}},
+	{"r_softparticles",            {0, 0, 0, 0, 0, 1, 1}},
+	{"r_bloom",                    {0, 0, 0, 0, 0, 1, 1}},
+	{"r_bloom_intensity",          {1, 1, 1, 1, 1, 0.5f, 0.75f}},
+	{"r_hdr",                      {0, 0, 0, 0, 0, 0, 1}},
+	{"r_hdr_irisadaptation",       {0, 0, 0, 0, 0, 0, 1}},
+	{"gl_glows",                   {0, 0, 0, 1, 1, 1, 1}},
+	{"gl_missile_glows",           {0, 0, 0, 1, 1, 1, 1}},
+	{"gl_other_glows",             {0, 0, 0, 1, 1, 1, 1}},
+	{"gl_glow_intensity",          {0.4f, 0.4f, 0.4f, 0.2f, 0.4f, 0.6f, 1}},
+	{"r_coronas",                  {0, 0, 0, 0, 0, 1, 1}},
+	{"r_coronas_intensity",        {1, 1, 1, 1, 1, 0.5f, 0.75f}},
 	{"gl_flashblend",              ALL_LEVELS(0)},
 	{"gl_torch_dlight",            ALL_LEVELS(1)},
 	{"r_dynamic",                  ALL_LEVELS(1)},
 	{"r_dlight_occlusion",         ALL_LEVELS(M_DLOCCLUSION_MAX)},
-	{"r_shadow_resolution",        {64, 64, 64, 128, 128, 256, 512, 512}},
-	{"r_shadow_maxlights",         {8, 8, 8, 16, 16, 16, 16, 16}},
-	{"r_shadow_filter",            {0, 0, 0, 1, 1, 1, 1, 1}},
-	{"r_shadow_updates",           {2, 2, 2, 4, 4, 8, 16, 16}},
-	{"r_shadow_casters",           {1, 1, 1, 1, 2, 2, 2, 2}},
+	{"r_shadow_resolution",        {64, 64, 64, 128, 128, 256, 512}},
+	{"r_shadow_maxlights",         {8, 8, 8, 16, 16, 16, 16}},
+	{"r_shadow_filter",            {0, 0, 0, 1, 1, 1, 1}},
+	{"r_shadow_updates",           {2, 2, 2, 4, 4, 8, 16}},
+	{"r_shadow_casters",           {1, 1, 1, 1, 2, 2, 2}},
 #ifndef USE_GLES
 	{"r_lightclusters",            ALL_LEVELS(1)},
 	{"r_lightclusters_models",     ALL_LEVELS(1)},
-	{"r_ssao",                     {0, 0, 0, 0, 0, 1, 2, 3}},
-	/* Cinematic: 16 dynamic + 48 map lights at 512 fit the 256 MiB
-	 * cube budget. Allow two frames to refresh all map lights. */
+	{"r_ssao",                     {0, 0, 0, 0, 0, 1, 2}},
 	{"r_rtworld_shadows",          ALL_LEVELS(1)},
-	{"r_rtworld_shadow_maps",      {56, 56, 56, 56, 56, 56, 56, 48}},
-	{"r_rtworld_shadow_updates",   {16, 16, 16, 16, 16, 16, 16, 24}},
+	{"r_rtworld_shadow_maps",      ALL_LEVELS(56)},
+	{"r_rtworld_shadow_updates",   ALL_LEVELS(16)},
 	{"r_rtsun_cascades",           ALL_LEVELS(4)},
-	{"r_rtsun_resolution",         {1024, 1024, 1024, 1024, 1024, 1024, 1024, 4096}},
-	{"r_rtworld",                  {0, 0, 0, 0, 0, 0, 0, 1}},
+	{"r_rtsun_resolution",         ALL_LEVELS(1024)},
+	{"r_rtworld",                  ALL_LEVELS(0)},
 #endif
 };
 #undef ALL_LEVELS
@@ -3679,7 +3670,7 @@ static int M_Display_DetectPreset (void)
 {
 	int preset;
 	size_t i;
-	for (preset = 0; preset < NUM_AVAILABLE_PRESETS; preset++)
+	for (preset = 0; preset < NUM_DISPLAY_PRESETS; preset++)
 	{
 		if (gl_filter_idx != display_filters[preset])
 			continue;
@@ -3721,7 +3712,7 @@ static void M_Display_StepPreset (int dir)
 
 	if (detected >= 0)
 		preset = detected;
-	preset = (preset + dir + NUM_AVAILABLE_PRESETS) % NUM_AVAILABLE_PRESETS;
+	preset = (preset + dir + NUM_DISPLAY_PRESETS) % NUM_DISPLAY_PRESETS;
 	M_Display_ApplyPreset (preset);
 }
 #endif
