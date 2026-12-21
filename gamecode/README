@@ -260,7 +260,8 @@ Hexenwail fork (diverges from 1.29c):
 2026-12-21 [#1453]:
 - Pestilence checks both flanks at the same distance. Imps no longer
   slow down for small turns across yaw zero.
-- Archers use the arrow and repeat-fire chances for the correct range.
+- Archers select arrows by range without changing volley length.
+  Eidolon judges turns by the direction to each waypoint's origin.
   Monsters judge sight angles in degrees; the Demoness lightning weapon
   retains its original distance-dependent targeting cone.
 - War's horse and Pestilence's boar can whinny and snort while moving.

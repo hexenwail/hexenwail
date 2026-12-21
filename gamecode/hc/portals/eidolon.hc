@@ -426,7 +426,9 @@ vector displace,step_end;
 		self.path_current=next_path;
 		self.turn_time=time+1;//Change points only once every second
 	}
-	if(fov(self.path_current,self,30)||self.scale==1)
+	self.ideal_yaw = vectoyaw(self.path_current.origin - self.origin);
+	// Path points have no linked bounds. Use the same bearing as ChangeYaw.
+	if(self.scale==1 || fabs(anglemod(self.ideal_yaw - self.angles_y + 180) - 180)<=30)
 	{
 		self.yaw_speed=10;
 		move_speed=self.speed*self.scale;
@@ -437,7 +439,6 @@ vector displace,step_end;
 		move_speed=self.speed*self.scale/2;
 	}
 
-	self.ideal_yaw = vectoyaw(self.path_current.origin - self.origin);
 	ChangeYaw();
 	self.yaw_speed=10;
 

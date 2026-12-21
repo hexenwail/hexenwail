@@ -368,7 +368,7 @@ void archerdrawdone () [-- $tranA7..$tranA1]
   -----------------------------------------*/
 void archermissile () [++ $fire1..$fire4]
 {
-float target_range,chance,ok,tspeed;
+float target_range,chance,repeat_chance,ok,tspeed;
 vector spot1, spot2;
 
 	self.attack_state = AS_MISSILE;
@@ -413,13 +413,25 @@ vector spot1, spot2;
 		{	
 			target_range = range(self.enemy);
 			if (target_range == RANGE_MELEE)   // Which arrow to use?
+			{
 				chance = 0.80;
+				repeat_chance = 0.50;
+			}
 			else if (target_range == RANGE_NEAR)
+			{
 				chance = 0.50;
+				repeat_chance = 0.30;
+			}
 			else if (target_range == RANGE_MID)
+			{
 				chance = 0.30;
+				repeat_chance = 0.10;
+			}
 			else
+			{
 				chance = 0.10;
+				repeat_chance = 0;
+			}
 
 			if (self.classname=="monster_archer")
 			{
@@ -437,11 +449,11 @@ vector spot1, spot2;
 			}
 			self.attack_finished = time + random(.5,1);
 			if(!self.skin)
-				chance-=0.3;
-			chance+=skill/10;
+				repeat_chance-=0.3;
+			repeat_chance+=skill/10;
 
 			// Reattack?
-			if (random () > chance)	// Is he done?
+			if (random () > repeat_chance)	// Is he done?
 				archerdrawdone();
 		}
 		else
