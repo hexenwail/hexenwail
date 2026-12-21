@@ -173,8 +173,6 @@ static void Corona_MapLights (float scale, qboolean trace)
 
 	if (!R_RTLights_Shading ())
 		return;
-	if (!r_novis.integer && r_viewleaf)
-		pvs = Mod_LeafPVS (r_viewleaf, cl.worldmodel);
 	for (i = 0; i < n; i++)
 	{
 		const rtlight_t	*l = R_RTLights_Get (i);
@@ -189,6 +187,9 @@ static void Corona_MapLights (float scale, qboolean trace)
 			cor_stat.style++;
 			continue;
 		}
+		/* Maps without an enabled flare need no visibility row. */
+		if (!pvs && !r_novis.integer && r_viewleaf)
+			pvs = Mod_LeafPVS (r_viewleaf, cl.worldmodel);
 		if (pvs)
 		{
 			leaf = l->leaf;
