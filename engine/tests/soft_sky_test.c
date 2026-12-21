@@ -135,9 +135,14 @@ int main (void)
 	R_InitSky (&sky.texture);
 	CheckOpacity (0.5f, 112);
 
+	sky.texels[0][129] = 255;
+	R_InitSky (&sky.texture);
+	CheckOpacity (0.5f, 112); /* A hole passes through even index 255. */
+
 	memset (sky.texels, 0, sizeof(sky.texels));
 	sky.texels[0][128] = 7;
 	R_InitSky (&sky.texture);
+	CheckOpacity (0.5f, 7);
 	CheckFlat (5); /* No opaque clouds: nearest black, not the back layer. */
 	return 0;
 }

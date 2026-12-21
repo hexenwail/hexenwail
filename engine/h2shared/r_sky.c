@@ -34,6 +34,7 @@ cvar_t	r_skyspeed_front = {"r_skyspeed_front", "16", CVAR_ARCHIVE};
 fixed16_t	r_skyphase;
 byte		r_skyflatcolor;
 static float	lastalpha;
+static qboolean sky_has_clouds;
 static byte	skyblend[256][256];
 #else
 static int	iskyspeed = 4;
@@ -94,12 +95,10 @@ static byte R_SkyPaletteColor (double r, double g, double b, int count)
  * TRANSPARENT_COLOR is never returned by the palette search. */
 static byte R_SkyBlend (byte front, byte back, float alpha)
 {
-	byte *color;
+	byte *color = &skyblend[front][back];
 
-	if (!front)
-		return back;
-	color = &skyblend[front][back];
-	if (*color == TRANSPARENT_COLOR)
+	/* A hole over index 255 is a valid cached 255, not a miss. */
+	if (*color == TRANSPARENT_COLOR && front)
 	{
 		const byte *fg = host_basepal + 3 * front;
 		const byte *bg = host_basepal + 3 * back;
@@ -170,6 +169,7 @@ void R_InitSky (texture_t *mt)
 	}
 #ifdef WEBSOFT
 	r_skyflatcolor = R_SkyPaletteColor (r, g, b, count);
+	sky_has_clouds = count != 0;
 	lastalpha = -1;	/* A new map can bring a new palette. */
 #endif
 #if !id68k
@@ -200,7 +200,7 @@ void R_MakeSky (void)
 	 * with the other's fractional phase. The span sampler adds the back
 	 * phase to both axes, so the tile needs only the relative offset. */
 	r_skyphase = back << 16;
-	if (!R_SkyFinite (alpha) || alpha <= 0)
+	if (!sky_has_clouds || !R_SkyFinite (alpha) || alpha <= 0)
 	{
 		/* Sample the right half directly, leaving the cached tile intact. */
 		r_skysource = newsky + SKYSIZE;
@@ -211,7 +211,13 @@ void R_MakeSky (void)
 	if (alpha != lastalpha)
 	{
 		if (alpha < 1)
+		{
 			memset (skyblend, TRANSPARENT_COLOR, sizeof(skyblend));
+			/* Cache holes as the identity row so mixed clouds and
+			 * clear sky take the same path on every cache hit. */
+			for (x = 0; x < 256; x++)
+				skyblend[0][x] = x;
+		}
 		lastalpha = alpha;
 		lastshift = -1;
 	}
