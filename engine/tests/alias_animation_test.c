@@ -420,11 +420,37 @@ static void check_instance_order (void)
 	assert (draw[0].blend == 0.75f && draw[1].blend == 0.5f && draw[2].blend == 1);
 }
 
+static void check_box_culling (void)
+{
+	vec3_t mins = {-8, -3, 2}, maxs = {1, 7, 13};
+	int f, bits, axis, d;
+
+	for (f = 0; f < 4; f++)
+	{
+		mplane_t *p = &frustum[f];
+		for (bits = 0; bits < 8; bits++)
+		{
+			for (axis = 0; axis < 3; axis++)
+				p->normal[axis] = (bits & (1 << axis)) ? -1 : 1;
+			p->signbits = SignbitsForPlane (p);
+			/* Integer coordinates include exact contact on both sides. */
+			for (d = -32; d <= 32; d++)
+			{
+				p->dist = d;
+				assert (R_CullBox (mins, maxs) == (BoxOnPlaneSide (mins, maxs, p) == 2));
+				assert (R_CullBox (mins, mins) == (BoxOnPlaneSide (mins, mins, p) == 2));
+			}
+		}
+		memset (p, 0, sizeof(*p));
+	}
+}
+
 int main (void)
 {
 	/* the shared test models stand for Hexen II's; Quake's are checked
 	 * on their own */
 	model.path_id = replacement.path_id = 1;
+	check_box_culling ();
 	check_instance_order ();
 	check_quake_models ();
 	check_timing ();
