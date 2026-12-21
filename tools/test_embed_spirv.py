@@ -34,6 +34,7 @@ from pathlib import Path
 import argparse
 import os
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -137,7 +138,7 @@ def parse_generated(text, native=None):
     return out, order
 
 
-def compile_and_dump(root, gen, work):
+def compile_and_dump(root, gen, work, cc):
     """Build the generated file with rg_spirv.h and dump what C sees."""
     main = work / "dump.c"
     main.write_text(
@@ -149,9 +150,8 @@ def compile_and_dump(root, gen, work):
         "\t\tfor (w = 0; w < rg_spirv[i].size / 4; w++)\n"
         '\t\t\tprintf (" %08x", (unsigned) rg_spirv[i].code[w]);\n'
         '\t\tprintf ("\\n");\n\t}\n\treturn 0;\n}\n')
-    cc = os.environ.get("CC", "cc")
     exe = work / "dump"
-    r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-DUSE_SDL_GPU",
+    r = subprocess.run([*cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-DUSE_SDL_GPU",
                         "-I", str(root / "engine/h2shared"), str(gen), str(main), "-o", str(exe)],
                        capture_output=True, text=True)
     if r.returncode:
@@ -175,7 +175,7 @@ def fnv(data):
     return h
 
 
-def compile_and_dump_native(root, gen, work):
+def compile_and_dump_native(root, gen, work, cc):
     """What C sees of each row's DXIL and MSL: size, FNV-1a of the bytes,
     and for MSL whether the byte past its size is a NUL.  SDL's Metal driver
     takes the size (initWithBytes:length:), so the NUL is only there to make
@@ -193,9 +193,8 @@ def compile_and_dump_native(root, gen, work):
         "\t\t\te->dxil != NULL, (unsigned) e->dxil_size, e->dxil ? fnv (e->dxil, e->dxil_size) : 0u,\n"
         "\t\t\te->msl != NULL, (unsigned) e->msl_size, e->msl ? fnv (e->msl, e->msl_size) : 0u,\n"
         "\t\t\te->msl ? e->msl[e->msl_size] == 0 : -1);\n\t}\n\treturn 0;\n}\n")
-    cc = os.environ.get("CC", "cc")
     exe = work / "dumpn"
-    r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-DUSE_SDL_GPU",
+    r = subprocess.run([*cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-DUSE_SDL_GPU",
                         "-I", str(root / "engine/h2shared"), str(gen), str(main), "-o", str(exe)],
                        capture_output=True, text=True)
     if r.returncode:
@@ -209,7 +208,7 @@ def compile_and_dump_native(root, gen, work):
     return seen
 
 
-def native_checks(root, names, refl, spv, tmp):
+def native_checks(root, names, refl, spv, tmp, cc):
     """#340 P7b: DXIL_DIR / MSL_DIR embed every row's bytes exactly."""
     dx, ms = tmp / "dxil-fixture-dir", tmp / "msl-fixture-dir"
     dx.mkdir()
@@ -245,7 +244,7 @@ def native_checks(root, names, refl, spv, tmp):
         # The MSL array carries one NUL past the source; the size leaves it out.
         if row["msl"] != want[n][1] + b"\0" or row["msl_size"] != len(want[n][1]):
             fail("rg_spirv[] %s: MSL is not the file plus a NUL, with the file's size" % n)
-    seen = compile_and_dump_native(root, gen, tmp)
+    seen = compile_and_dump_native(root, gen, tmp, cc)
     if seen is not None:
         for n in names:
             d, m = want[n]
@@ -292,9 +291,14 @@ def fixture_checks(root):
     if not shutil.which("cmake"):
         fail("cmake not on PATH -- run under `nix develop`")
         return
-    cc = os.environ.get("CC", "cc")
-    if not shutil.which(cc):
-        fail(f"C compiler {cc!r} not found -- check CC or run under `nix develop`")
+    command = os.environ.get("CC", "cc")
+    try:
+        cc = [command] if shutil.which(command) else shlex.split(command)
+    except ValueError as exc:
+        fail(f"Invalid CC: {exc}")
+        return
+    if not cc or not shutil.which(cc[0]):
+        fail(f"C compiler {command!r} not found -- check CC or run under `nix develop`")
         return
     names = refl_names(root / "engine/h2shared/gl_progid_refl.h")
     if len(names) < 10:
@@ -330,7 +334,7 @@ def fixture_checks(root):
         if any(r["dxil"] is not None or r["msl"] is not None or r["dxil_size"] or r["msl_size"]
                for r in native.values()):
             fail("EmbedSpirv with no DXIL_DIR / MSL_DIR must give every row NULL, 0 for both")
-        native_checks(root, names, refl, spv, tmp)
+        native_checks(root, names, refl, spv, tmp, cc)
         if order != sorted(names):
             missing = sorted(set(names) - set(order))
             extra = sorted(set(order) - set(names))
@@ -339,7 +343,7 @@ def fixture_checks(root):
         for n in names:
             if n in got and got[n] != expect[n]:
                 fail("rg_spirv[] %s: words differ from the .vk.spv" % n)
-        seen = compile_and_dump(root, gen1, tmp)
+        seen = compile_and_dump(root, gen1, tmp, cc)
         if seen is not None:
             if sorted(seen) != sorted(names):
                 fail("compiled table has %d entries, gl_progid_refl.h %d rows"
