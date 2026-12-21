@@ -105,6 +105,8 @@ def inventory(entities, excluded_flag=0, puzzle=None):
                 detail += ' at-spawn'
             if puzzle is not None and ent.get('origin'):
                 detail += ' origin=' + ent['origin']
+            if ent.get('netname'):
+                detail += ' name=' + ent['netname']
             rows['placement', name, detail] += 1
         elif name in ROUTES:
             target, flags = ROUTES[name]
