@@ -1643,6 +1643,20 @@ ddef_t *ED_FieldDefAt (int i)
 	return &pr_fielddefs[i];
 }
 
+/* Hash only a bounded prefix, even for long, overlapping strings in a
+ * progs image. Both lookups compare the whole name on a hash hit. */
+static unsigned int ED_NameHash (const char *name, int *length)
+{
+	unsigned int hash = 2166136261u;
+	int len;
+
+	for (len = 0; len < MAX_FIELD_LEN && name[len]; len++)
+		hash = (hash ^ (byte)name[len]) * 16777619u;
+	if (length)
+		*length = len;
+	return hash;
+}
+
 /*
 ============
 ED_FindField
@@ -1651,7 +1665,7 @@ ED_FindField
 static ddef_t *ED_FindField (const char *name)
 {
 	field_cache_t *entry = last_field;
-	unsigned int hash = 2166136261u;
+	unsigned int hash;
 	ddef_t *def = NULL;
 	int i, len;
 
@@ -1662,8 +1676,7 @@ static ddef_t *ED_FindField (const char *name)
 	if (previous_field->owner == pr_fielddefs && !strcmp (previous_field->field, name))
 		return previous_field->def;
 
-	for (len = 0; len < MAX_FIELD_LEN && name[len]; len++)
-		hash = (hash ^ (byte)name[len]) * 16777619u;
+	hash = ED_NameHash (name, &len);
 	if (len < MAX_FIELD_LEN)
 	{
 		entry = &field_cache[hash & (FIELD_CACHE_SIZE - 1)];
@@ -1728,6 +1741,36 @@ static ddef_t *ED_FindGlobal (const char *name)
 }
 
 
+#define FUNCTION_BUCKETS 1024
+static int function_heads[FUNCTION_BUCKETS];
+static int *function_next;
+static const dfunction_t *indexed_functions;
+
+static void ED_IndexFunctions (int *next)
+{
+	int i;
+
+	indexed_functions = NULL;
+	memset (function_heads, -1, sizeof(function_heads));
+	/* Prepend in reverse so duplicate names still find the first function,
+	 * notably Hexen II's rather than the appended Quake definition. */
+	for (i = progs->numfunctions - 1; i >= 0; i--)
+	{
+		int offset = pr_functions[i].s_name;
+		unsigned int bucket;
+
+		/* Only index immutable image strings. Leave other offsets to
+		 * PR_GetString if and when a linear lookup reaches them. */
+		if ((unsigned int)offset >= (unsigned int)pr_stringssize)
+			return;
+		bucket = ED_NameHash (pr_strings + offset, NULL) & (FUNCTION_BUCKETS - 1);
+		next[i] = function_heads[bucket];
+		function_heads[bucket] = i;
+	}
+	function_next = next;
+	indexed_functions = pr_functions;
+}
+
 /*
 ============
 ED_FindFunction
@@ -1738,6 +1781,18 @@ static dfunction_t *ED_FindFunction (const char *fn_name)
 	dfunction_t		*func;
 	int				i;
 
+	/* A different VM or an image still being linked has no index. */
+	if (pr_functions == indexed_functions)
+	{
+		unsigned int bucket = ED_NameHash (fn_name, NULL) & (FUNCTION_BUCKETS - 1);
+		for (i = function_heads[bucket]; i >= 0; i = function_next[i])
+		{
+			func = &pr_functions[i];
+			if (!strcmp (pr_strings + func->s_name, fn_name))
+				return func;
+		}
+		return NULL;
+	}
 	for (i = 0; i < progs->numfunctions; i++)
 	{
 		func = &pr_functions[i];
@@ -7138,7 +7193,8 @@ void PR_LoadProgs (void)
 	dfunction_t	*f;
 	#endif
 
-	/* A new image can reuse the previous field table's address. */
+	/* A new image can reuse the previous tables' addresses. */
+	indexed_functions = NULL;
 	memset (field_cache, 0, sizeof(field_cache));
 
 	/* What extensions a mod asks about is a property of that mod, so the
@@ -7575,6 +7631,9 @@ load_image:
 			PR_QuakePlayerLink ();
 	}
 #endif
+	/* The final function table and its links live in the same map hunk. */
+	ED_IndexFunctions (Hunk_AllocName (progs->numfunctions * sizeof(int), "prfuncs"));
+
 	pr_edict_size = progs->entityfields * 4 + sizeof(edict_t) - sizeof(entvars_t);
 	// round off to next highest whole word address (esp for Alpha)
 	// this ensures that pointers in the engine data area are always
