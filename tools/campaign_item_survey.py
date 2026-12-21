@@ -31,14 +31,22 @@ GATE_BITS = {'func_door': (64, 128), 'func_door_rotating': (64, 128),
 
 # Read the same checkout's routing table rather than maintaining a second
 # list of which artifacts are removed and which weapons replace the pieces.
-def pickup_routes():
-    header = Path(__file__).resolve().parents[1] / 'engine/h2shared/qplayer_route.h'
-    body = header.read_text().split('qp_pickups[] = {', 1)[1].split('};', 1)[0]
+def pickup_routes(header=None):
+    if header is None:
+        header = Path(__file__).resolve().parents[1] / 'engine/h2shared/qplayer_route.h'
+    text = re.sub(r'/\*.*?\*/|//[^\n]*', ' ', header.read_text(), flags=re.S)
+    table = re.search(r'\bqp_pickups\s*\[\s*\]\s*=\s*\{(.*?)\}\s*;', text, re.S)
+    if not table:
+        raise ValueError(f'{header}: missing qp_pickups table')
+    body = table[1].strip()
+    entry = re.compile(r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\w+)\s*\}\s*(?:,\s*|$)')
     routes = {}
-    for line in body.strip().splitlines():
-        row = re.fullmatch(r'\s*\{\s*"([^"]+)",\s*"([^"]+)",\s*(\w+)\s*\},?\s*(?:/\*.*\*/)?\s*', line)
+    pos = 0
+    while pos < len(body):
+        row = entry.match(body, pos)
         if not row:
-            raise ValueError(f'{header}: unrecognized pickup route: {line}')
+            raise ValueError(f'{header}: unrecognized pickup route: {body[pos:pos + 80]}')
+        pos = row.end()
         source, target, flags = row.groups()
         routes[source] = target, flags
     return routes
