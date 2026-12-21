@@ -20,6 +20,9 @@
  */
 
 #include "quakedef.h"
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 #define	PAINTBUFFER_SIZE	2048
 ASM_LINKAGE_BEGIN /* global vars referenced by asm */
@@ -108,27 +111,22 @@ static void S_UnderwaterFilterExtra (int count, int nextra)
 #if	!id386
 static void Snd_WriteLinearBlastStereo16 (void)
 {
-	int		i;
-	int		val;
+	int	i = 0;
 
-	for (i = 0; i < snd_linear_count; i += 2)
+#ifdef __SSE2__
+	/* Four interleaved frames: shift in 32 bits, then saturate to signed
+	 * 16-bit samples. Either end of a ring wrap can be unaligned. */
+	for (; i + 8 <= snd_linear_count; i += 8)
 	{
-		val = snd_p[i] >> 8;
-		if (val > 0x7fff)
-			snd_out[i] = 0x7fff;
-		else if (val < (short)0x8000)
-			snd_out[i] = (short)0x8000;
-		else
-			snd_out[i] = val;
-
-		val = snd_p[i+1] >> 8;
-		if (val > 0x7fff)
-			snd_out[i+1] = 0x7fff;
-		else if (val < (short)0x8000)
-			snd_out[i+1] = (short)0x8000;
-		else
-			snd_out[i+1] = val;
+		__m128i a = _mm_loadu_si128 ((const __m128i *) (snd_p + i));
+		__m128i b = _mm_loadu_si128 ((const __m128i *) (snd_p + i + 4));
+		a = _mm_srai_epi32 (a, 8);
+		b = _mm_srai_epi32 (b, 8);
+		_mm_storeu_si128 ((__m128i *) (snd_out + i), _mm_packs_epi32 (a, b));
 	}
+#endif
+	for (; i < snd_linear_count; i++)
+		snd_out[i] = (short) SND_ClampSample16 (snd_p[i] >> 8);
 }
 #endif
 
