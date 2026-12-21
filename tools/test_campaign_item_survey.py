@@ -87,7 +87,7 @@ class CampaignSurveyTest(unittest.TestCase):
             { "classname" "puzzle_static_piece" "puzzle_id" "lens" }
             { "classname" "puzzle_piece" "puzzle_id" "lens" "netname" "Lens of Seeing" "spawnflags" "32771.0" "targetname" "t18" }
             { "classname" "puzzle_piece" "puzzle_id" "lens" "spawnflags" "" }
-            { "classname" "trigger_once" "puzzle_piece_2" "lens" "puzzle_piece_5" "unused" "spawnflags" "1.6e1" }
+            { "classname  " "trigger_once" "puzzle_piece_2 " "lens" "puzzle_piece_5" "unused" "spawnflags" "1.6e1" }
             { "classname" "func_door" "puzzle_piece_1" "lens" "spawnflags" "16" }
             { "classname" "art_HealthBoost" "spawnflags" "2" }
             { "classname" "art_SuperHBoost" }

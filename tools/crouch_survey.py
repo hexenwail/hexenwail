@@ -160,7 +160,7 @@ def parse_entities(text):
             if cur is None:
                 continue
             if key is None:
-                key = tok
+                key = tok.rstrip(' ')  # ED_ParseEdict trims spaces on keys, not values.
             else:
                 cur[key] = tok
                 key = None
