@@ -29,6 +29,7 @@ first frame that wants it.  So this runs the real script against fixtures
 
       Add --native-dir DIR to compare embedded DXIL and MSL with their files.
 """
+from itertools import zip_longest
 from pathlib import Path
 import argparse
 import os
@@ -411,9 +412,12 @@ def generated_checks(gen, spv_dir, root, native):
         fail("%s: no shader reflection rows found" % header)
     elif len(names) != len(expected):
         fail("%s: duplicate shader reflection name" % header)
-    elif order != sorted(names):
-        fail("%s: rg_spirv[] is not gl_progid_refl.h's %d rows, sorted (has %d)"
-             % (gen, len(names), len(order)))
+    else:
+        for i, (want, got_name) in enumerate(zip_longest(sorted(names), order), 1):
+            if want != got_name:
+                fail(f"{gen}: rg_spirv[] row {i}: expected {want or '<end>'}, "
+                     f"found {got_name or '<end>'}")
+                break
     for blob in sorted(spv_dir.glob("*.vk.spv")):
         if blob.name.removesuffix(".vk.spv") not in expected:
             fail("%s: shader is not listed in %s" % (blob, header))
