@@ -433,24 +433,24 @@ def main(argv=None):
     ap.add_argument("--native-dir", type=Path,
                     help="with --generated: also check the DXIL / MSL against this directory")
     a = ap.parse_args(argv)
-    root = a.root.resolve()
-    if a.generated or a.spirv_dir or a.native_dir:
-        if not (a.generated and a.spirv_dir):
-            ap.error("checking generated shaders requires both --generated and --spirv-dir")
-        try:
+    try:
+        root = a.root.resolve()
+        if a.generated or a.spirv_dir or a.native_dir:
+            if not (a.generated and a.spirv_dir):
+                ap.error("checking generated shaders requires both --generated and --spirv-dir")
             native = {} if a.native_dir else None
             n, total = generated_checks(a.generated, a.spirv_dir, root, native)
             what = "%s: %d blobs, %d bytes, each the .vk.spv beside it" % (a.generated, n, total)
             if a.native_dir:
                 k = native_generated_checks(a.generated, a.native_dir, native)
                 what += "; %d DXIL/MSL blobs, each the file in %s" % (k, a.native_dir)
-        except (OSError, UnicodeError) as exc:
-            fail(str(exc))
-    else:
-        fixture_checks(root)
-        what = ("EmbedSpirv.cmake embeds every gl_progid_refl.h row, sorted, word-exact in both "
-                "byte orders, deterministically, and refuses the four broken inputs; DXIL / MSL "
-                "byte-exact per row when asked for, NULL / 0 when not (#340 P7b)")
+        else:
+            fixture_checks(root)
+            what = ("EmbedSpirv.cmake embeds every gl_progid_refl.h row, sorted, word-exact in both "
+                    "byte orders, deterministically, and refuses the four broken inputs; DXIL / MSL "
+                    "byte-exact per row when asked for, NULL / 0 when not (#340 P7b)")
+    except (OSError, UnicodeError) as exc:
+        fail(str(exc))
     for e in errors:
         print("FAIL: " + e)
     if errors:
