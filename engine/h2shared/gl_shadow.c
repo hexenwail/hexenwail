@@ -2151,27 +2151,30 @@ static qboolean SUN_EnsureList (void)
  * direction (a map's sun does not move; r_rtsun may). */
 static void SUN_ProjectList (const float L[3])
 {
-	float	u[3], v[3];
-	int	i, j;
+	float	axis[2][3];
+	int	i, j, k;
 
 	if (!memcmp (sun_uvL, L, sizeof(sun_uvL)))
 		return;
-	SUN_Basis (L, u, v);
-	for (i = 0; i < sun_nlist; i++)
+	SUN_Basis (L, axis[0], axis[1]);
+	for (k = 0; k < 2; k++)
 	{
-		const float	*b = &sh_sbox[sun_list[i] * 6];
-		float		*o = &sun_uv[i * 4];
+		const float *d = axis[k];
+		int lo[3], hi[3];
 
-		o[0] = o[2] = 1e30f;
-		o[1] = o[3] = -1e30f;
-		for (j = 0; j < 8; j++)
+		/* Each component's sign selects the box corner that
+		 * minimizes the dot product. The opposite corner maximizes it. */
+		for (j = 0; j < 3; j++)
 		{
-			float x = (j & 1) ? b[3] : b[0], y = (j & 2) ? b[4] : b[1], z = (j & 4) ? b[5] : b[2];
-			float pu = x * u[0] + y * u[1] + z * u[2], pv = x * v[0] + y * v[1] + z * v[2];
-			o[0] = q_min (o[0], pu);
-			o[1] = q_max (o[1], pu);
-			o[2] = q_min (o[2], pv);
-			o[3] = q_max (o[3], pv);
+			lo[j] = j + (d[j] < 0 ? 3 : 0);
+			hi[j] = j + (d[j] < 0 ? 0 : 3);
+		}
+		for (i = 0; i < sun_nlist; i++)
+		{
+			const float *b = &sh_sbox[sun_list[i] * 6];
+			float *o = &sun_uv[i * 4 + k * 2];
+			o[0] = b[lo[0]]*d[0] + b[lo[1]]*d[1] + b[lo[2]]*d[2];
+			o[1] = b[hi[0]]*d[0] + b[hi[1]]*d[1] + b[hi[2]]*d[2];
 		}
 	}
 	memcpy (sun_uvL, L, sizeof(sun_uvL));
