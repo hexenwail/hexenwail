@@ -77,7 +77,11 @@ static void CheckOpacity (float alpha, int tinted, int solid)
 				int blocked = n == 2 || (n == 1 && x % 7 == 3);
 				int covered = !blocked && x >= span.u && x < span.u + span.count &&
 					Stipple_Passes (x, y, tinted + solid);
-				int color = Stipple_Passes (x, y, solid) ? 41 : 214;
+				int s = Sample (125.5 + x, 127, 127, 8);
+				int t = Sample (127, 125 + x, 127, 8);
+				int color = texture[64 * t + s];
+				if (!Stipple_Passes (x, y, solid))
+					color = 255 - color;
 				assert (pixels[i] == (covered ? color : BACKGROUND));
 				assert (depth[i] == (blocked ? 24576 : covered ? 16384 : 0));
 			}
@@ -117,7 +121,6 @@ int main (void)
 	Check (1.125, 10, 10, 64, 52);
 	Check (6.375, 0.5f, 0.5f, 8, 127); /* restore after live changes */
 
-	memset (texture, 41, sizeof(texture));
 	CheckOpacity (0.1f, 5, 0);
 	CheckOpacity (0.165f, 8, 0);
 	CheckOpacity (0.32f, 16, 0);

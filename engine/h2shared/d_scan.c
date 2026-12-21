@@ -100,25 +100,6 @@ void D_WarpScreen (void)
 
 
 #if	!id386 && !id68k
-/*
-=============
-D_DrawTurbulent8Span
-=============
-*/
-static void D_DrawTurbulent8Span (void)
-{
-	int		sturb, tturb;
-
-	do
-	{
-		sturb = ((r_turb_s + r_turb_turb[(r_turb_t>>16)&(CYCLE-1)])>>16)&63;
-		tturb = ((r_turb_t + r_turb_turb[(r_turb_s>>16)&(CYCLE-1)])>>16)&63;
-		*r_turb_pdest++ = *(r_turb_pbase + (tturb<<6) + sturb);
-		r_turb_s += r_turb_sstep;
-		r_turb_t += r_turb_tstep;
-	} while (--r_turb_spancount > 0);
-}
-
 enum { LIQUID_SKIP, LIQUID_TINT, LIQUID_SOLID };
 
 /* Combine coverage with the depth test before sampling. A clear pixel
@@ -154,43 +135,33 @@ static int D_LiquidZSpan (const espan_t *span, int coverage, byte *mask)
 	return blocked;
 }
 
-static void D_DrawTurbulent8TSpan (const byte *mask)
+/* Only the destination advances across subdivisions; the caller resets
+ * s and t to the projected endpoint. Keep the pixel walk local so byte
+ * stores don't force reloads of the assembly-facing globals. */
+static inline void D_DrawLiquidSpan (int mode, const byte *mask)
 {
-	int		sturb, tturb;
-	unsigned char	temp;
+	const byte	*base = r_turb_pbase;
+	const int	*turb = r_turb_turb;
+	byte		*dest = r_turb_pdest;
+	fixed16_t	s = r_turb_s, t = r_turb_t;
+	const fixed16_t	sstep = r_turb_sstep, tstep = r_turb_tstep;
+	const int	count = r_turb_spancount;
+	int		i;
 
-	do
+	for (i = 0; i < count; i++, s += sstep, t += tstep)
 	{
-		if (*mask != LIQUID_SKIP)
-		{
-			sturb = ((r_turb_s + r_turb_turb[(r_turb_t>>16)&(CYCLE-1)])>>16)&63;
-			tturb = ((r_turb_t + r_turb_turb[(r_turb_s>>16)&(CYCLE-1)])>>16)&63;
-			temp = r_turb_pbase[(tturb<<6) + sturb];
-			*r_turb_pdest = *mask == LIQUID_SOLID ? temp :
-				mainTransTable[(temp<<8) + *r_turb_pdest];
-		}
-		mask++;
-		r_turb_pdest++;
-		r_turb_s += r_turb_sstep;
-		r_turb_t += r_turb_tstep;
-	} while (--r_turb_spancount > 0);
-}
+		int draw = mask ? mask[i] : mode;
+		int sturb, tturb;
+		byte texel;
 
-static void D_DrawTurbulent8TQuickSpan (void)
-{
-	int		sturb, tturb;
-	unsigned char	temp;
-
-	do
-	{
-		sturb = ((r_turb_s + r_turb_turb[(r_turb_t>>16)&(CYCLE-1)])>>16)&63;
-		tturb = ((r_turb_t + r_turb_turb[(r_turb_s>>16)&(CYCLE-1)])>>16)&63;
-		temp = *(r_turb_pbase + (tturb<<6) + sturb);
-		*r_turb_pdest = mainTransTable[(temp<<8) + (*r_turb_pdest)];
-		r_turb_pdest++;
-		r_turb_s += r_turb_sstep;
-		r_turb_t += r_turb_tstep;
-	} while (--r_turb_spancount > 0);
+		if (draw == LIQUID_SKIP)
+			continue;
+		sturb = ((s + turb[(t >> 16) & (CYCLE-1)]) >> 16) & 63;
+		tturb = ((t + turb[(s >> 16) & (CYCLE-1)]) >> 16) & 63;
+		texel = base[(tturb << 6) + sturb];
+		dest[i] = draw == LIQUID_SOLID ? texel : mainTransTable[(texel << 8) + dest[i]];
+	}
+	r_turb_pdest = dest + count;
 }
 
 #endif	/* !id386 && !id68k */
@@ -312,7 +283,11 @@ static void D_DrawTurbulent8 (espan_t *pspan)
 			r_turb_s = r_turb_s & ((CYCLE<<16)-1);
 			r_turb_t = r_turb_t & ((CYCLE<<16)-1);
 
+#if id386
 			D_DrawTurbulent8Span ();
+#else
+			D_DrawLiquidSpan (LIQUID_SOLID, NULL);
+#endif
 
 			r_turb_s = snext;
 			r_turb_t = tnext;
@@ -463,12 +438,12 @@ static void D_DrawTurbulent8T (const surf_t *surf)
 				memcpy(scanList,&origscanList[count],r_turb_spancount);
 				D_DrawTurbulent8TSpan ();
 			}
-#else
-			if (blocked || surf->coverage > 0)
-				D_DrawTurbulent8TSpan (mask + (pspan->count - count - r_turb_spancount));
-#endif
 			else
 				D_DrawTurbulent8TQuickSpan ();
+#else
+			D_DrawLiquidSpan (LIQUID_TINT, blocked || surf->coverage > 0 ?
+				mask + (pspan->count - count - r_turb_spancount) : NULL);
+#endif
 
 			r_turb_s = snext;
 			r_turb_t = tnext;
