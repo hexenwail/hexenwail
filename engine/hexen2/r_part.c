@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "bsp_point.h"
 #include "particle_profile.h"
 #if defined(WEBSOFT)
 #include "r_local.h"	/* D_DrawParticle and the software particle state */
@@ -555,6 +556,8 @@ static particle_t *AllocParticle (void)
 	free_particles = p->next;
 	p->next = active_particles;
 	active_particles = p;
+	/* Rain reuses snow's Z bounds. Invalidate recycled intervals. */
+	p->min_org[2] = p->max_org[2] = 0;
 
 	return p;
 }
@@ -2491,8 +2494,12 @@ void R_UpdateParticles (void)
 			 * goes for both.  uhexen2-km0d. */
 			if (r_raincollide.integer)
 			{
-				mleaf_t	*l = Mod_PointInLeaf (p->org, cl.worldmodel);
-				if (l->contents != CONTENTS_EMPTY)
+				if (p->vel[0] || p->vel[1])
+				{
+					if (Mod_PointInLeaf (p->org, cl.worldmodel)->contents != CONTENTS_EMPTY)
+						p->die = -1;
+				}
+				else if (!BSP_RainInEmpty (p->org, cl.worldmodel, &p->min_org[2], &p->max_org[2]))
 					p->die = -1;
 			}
 		}

@@ -83,7 +83,7 @@ typedef struct { int flags; } model_t;
 typedef struct { int drawflags; uint8_t alpha; model_t *model; } entity_t;
 typedef struct { qboolean indexed; } mspriteframe_t;
 typedef struct { texture_t *texture; } mtexinfo_t;
-typedef struct { vec3_t normal; float dist; } mplane_t;
+typedef struct { vec3_t normal; float dist; byte type; } mplane_t;
 typedef struct glpoly_s { struct glpoly_s *next; int numverts; vec3_t verts[3]; } glpoly_t;
 struct msurface_s {
     int flags; mtexinfo_t *texinfo; msurface_t *texturechain;
@@ -112,6 +112,7 @@ static int r_visframecount, mirror, r_waterpass;
 static cvar_t r_novis, r_litwater;
 static byte mod_novis[(MAX_MAP_LEAFS+7)/8];
 #define Sys_Error(...) abort()
+#include "bsp_point.h"
 
 /* Record the world pass at its geometry submission boundary. */
 #define WATER_PHASE_ALL 0
@@ -261,7 +262,7 @@ static void check_refraction(void)
     texture_t gold = {.name="*rtex346", .content_class=CONTENTS_WATER, .gl_texturenum=5};
     texture_t *tex[2] = {&pool, &gold};
     mtexinfo_t info = {&pool}, ginfo = {&gold};
-    mplane_t level = {{0,0,1},0};
+    mplane_t level = {{0,0,1},0,2};
     glpoly_t poly = {NULL, 3, {{1,0,0},{3,0,0},{1,2,0}}};
     msurface_t near = {SURF_DRAWTURB, &info, NULL, &level, &poly, 0};
     msurface_t far = {SURF_DRAWTURB, &info, &near, &level, &poly, 0};
@@ -395,7 +396,7 @@ static void check_pools(void)
     byte pvs = 3, below = 3;
     mleaf_t leaves[4] = {{0}, {.contents=CONTENTS_EMPTY, .compressed_vis=&pvs},
         {.contents=CONTENTS_WATER, .compressed_vis=&below}, {.contents=CONTENTS_WATER}};
-    mplane_t level = {{0,0,1},0}, divider = {{1,0,0},0};
+    mplane_t level = {{0,0,1},0,2}, divider = {{1,0,0},0,0};
     mnode_t lower = {.plane=&divider, .children={leaves+2, leaves+3}};
     mnode_t root = {.plane=&level, .children={leaves+1, &lower}};
     texture_t pool = {.name="*pool", .content_class=CONTENTS_WATER, .pending_bsp="pools"};
@@ -407,6 +408,27 @@ static void check_pools(void)
     msurface_t seen = {SURF_DRAWTURB, &info, &hidden, &level, &right, 0};
     mnode_t nodes[2] = {{0}, root};
     qmodel_t world = {nodes, "pools", 3, leaves, 1, &tex, 0, 2, {{1}}};
+    /* Start at the inline root, taking the back child on both splits. */
+    vec3_t point = {0, 1, 0};
+    assert(Mod_PointInLeaf(point, &world) == leaves+3);
+    mplane_t slope = {{0.6f,0.8f,0},0.5f,4};
+    lower.plane = &slope;
+    assert(Mod_PointInLeaf(point, &world) == leaves+2);
+    lower.plane = &divider;
+    float lo = 0, hi = 0;
+    point[2] = 1;
+    assert(BSP_RainInEmpty(point, &world, &lo, &hi));
+    point[2] = 0.5f;
+    assert(BSP_RainInEmpty(point, &world, &lo, &hi));
+    point[2] = 0;
+    assert(!BSP_RainInEmpty(point, &world, &lo, &hi));
+    assert(!BSP_RainInEmpty(point, &world, &lo, &hi));
+    mplane_t incline = {{0,0.6f,0.8f},0.5f,5};
+    nodes[1].plane = &incline;
+    assert(BSP_RainInEmpty(point, &world, &lo, &hi));
+    point[2] = -1;
+    assert(!BSP_RainInEmpty(point, &world, &lo, &hi));
+    nodes[1].plane = &level;
     cl.worldmodel = &world;
     r_viewleaf = leaves+1;
     R_MarkLeaves();
