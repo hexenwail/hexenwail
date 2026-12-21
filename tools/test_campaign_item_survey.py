@@ -13,6 +13,28 @@ from test_crouch_survey import Builder
 
 
 class CampaignSurveyTest(unittest.TestCase):
+    def test_placement_totals_count_pickups_not_gate_or_display_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for name, entities in (
+                    ('hub', '{ classname puzzle_piece puzzle_id key }\n' * 2
+                     + '{ classname puzzle_static_piece puzzle_id key }'),
+                    ('keep', '{ classname puzzle_piece puzzle_id other }\n'
+                     '{ classname puzzle_piece puzzle_id coop spawnflags 131072 }\n'
+                     '{ classname trigger_once puzzle_piece_1 key }\n'
+                     '{ classname item_spawner cnt_tome 1 }\n'
+                     '{ classname item_mana_blue }')):
+                path = Path(tmp) / (name + '.bsp')
+                path.write_bytes(Builder().write([], entities))
+                paths.append(path)
+            output = subprocess.check_output([
+                sys.executable, Path(__file__).with_name('campaign_item_survey.py'),
+                *paths, '--placement-totals', '--single-player',
+            ], text=True)
+        rows = csv.DictReader(output.splitlines(), delimiter='\t')
+        self.assertCountEqual([(r['classname'], int(r['records'])) for r in rows],
+                              [('puzzle_piece', 3), ('item_mana_blue', 1)])
+
     def test_ammo_box_size_survives_new_routing_targets(self):
         entities = [{'classname': 'blue', 'spawnflags': '1'}, {'classname': 'green', 'spawnflags': '3'}]
         routes = {'blue': ('item_cells', 'QP_SF_KEEP_BIG'), 'green': ('mod_ammo', 'QP_SF_KEEP_BIG')}
