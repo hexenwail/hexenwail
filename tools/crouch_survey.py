@@ -93,19 +93,29 @@ WAIST, EYE = 28.0, 50.0     # waterlevel 2 is the box's middle, feet + 28
 
 # ----------------------------------------------------------------- input
 
-def read_pak(path):
+def pak_maps(path, only):
     with open(path, 'rb') as f:
-        data = f.read()
-    if data[:4] != b'PACK':
-        raise ValueError('%s: not a PAK' % path)
-    dirofs, dirlen = struct.unpack_from('<ii', data, 4)
-    out = {}
-    for i in range(dirlen // 64):
-        off = dirofs + i * 64
-        name = data[off:off + 56].split(b'\0')[0].decode('latin-1')
-        filepos, filelen = struct.unpack_from('<ii', data, off + 56)
-        out[name] = data[filepos:filepos + filelen]
-    return out
+        if f.read(4) != b'PACK':
+            raise ValueError('%s: not a PAK' % path)
+        header = f.read(8)
+        if len(header) != 8:
+            raise ValueError('%s: incomplete PAK header' % path)
+        dirofs, dirlen = struct.unpack('<ii', header)
+        end = f.seek(0, 2)
+        if dirofs < 0 or (dirlen and dirofs < 12) or dirlen < 0 or dirlen % 64 or dirofs + dirlen > end:
+            raise ValueError('%s: invalid PAK directory' % path)
+        f.seek(dirofs)
+        directory = f.read(dirlen)
+        for raw, pos, size in struct.iter_unpack('<56sii', directory):
+            name = raw.partition(b'\0')[0].lower().decode('latin-1')
+            if not (name.startswith('maps/') and name.endswith('.bsp')):
+                continue
+            name = name[5:-4]
+            if not only or name in only:
+                if pos < 0 or size < 0 or pos + size > end:
+                    raise ValueError('%s: invalid map entry %s' % (path, name))
+                f.seek(pos)
+                yield name, f.read(size)
 
 
 def collect_maps(paths, only=None):
@@ -113,44 +123,75 @@ def collect_maps(paths, only=None):
     maps = {}
     for p in paths:
         if p.lower().endswith('.bsp'):
-            name = p.replace('\\', '/').rsplit('/', 1)[-1][:-4]
+            name = p.replace('\\', '/').rsplit('/', 1)[-1][:-4].lower()
+            if only and name not in only:
+                continue
             with open(p, 'rb') as f:
                 maps[name] = (p, f.read())
             continue
-        for name, data in read_pak(p).items():
-            if name.startswith('maps/') and name.endswith('.bsp'):
-                maps[name[5:-4]] = (p, data)
-    if only:
-        maps = {k: v for k, v in maps.items() if k in only}
+        for name, data in pak_maps(p, only):
+            maps[name] = (p, data)
     return maps
 
 
 def parse_entities(text):
     ents, cur, key = [], None, None
-    i, n = 0, len(text)
+    i = 0
+    n = text.find('\0')  # The engine reads the entity lump as a C string.
+    if n < 0:
+        n = len(text)
     while i < n:
         c = text[i]
+        if c == '/' and text.startswith('//', i):
+            newline = text.find('\n', i + 2, n)
+            if newline < 0:
+                break
+            i = newline + 1
+            continue
+        if c == '/' and text.startswith('/*', i):
+            end = text.find('*/', i + 2, n)
+            if end < 0:
+                break
+            i = end + 2
+            continue
         if c == '{':
+            if cur is not None:
+                raise ValueError('unexpected opening brace inside entity')
             cur, key = {}, None
             i += 1
+            continue
         elif c == '}':
-            if cur is not None:
-                ents.append(cur)
+            if cur is None:
+                raise ValueError('unexpected closing brace outside entity')
+            if key is not None:
+                raise ValueError(f'missing value for entity key {key!r}')
+            ents.append(cur)
             cur = None
             i += 1
+            continue
         elif c == '"':
-            j = text.index('"', i + 1)
+            j = text.find('"', i + 1, n)
+            if j < 0:
+                raise ValueError('unterminated quoted entity token')
             tok = text[i + 1:j]
             i = j + 1
-            if cur is None:
-                continue
-            if key is None:
-                key = tok
-            else:
-                cur[key] = tok
-                key = None
-        else:
+        elif c <= ' ':
             i += 1
+            continue
+        else:
+            start = i
+            while i < n and text[i] > ' ':
+                i += 1
+            tok = text[start:i]
+        if cur is None:
+            raise ValueError('expected opening brace before entity data')
+        if key is None:
+            key = tok.rstrip(' ')  # ED_ParseEdict trims spaces on keys, not values.
+        else:
+            cur[key] = tok
+            key = None
+    if cur is not None:
+        raise ValueError('missing closing brace for entity')
     return ents
 
 
@@ -169,24 +210,30 @@ class Bsp:
             raise ValueError('BSP version %d, want %d' % (version, BSPVERSION))
         lumps = [struct.unpack_from('<ii', data, 4 + 8 * i) for i in range(15)]
 
-        def lump(i):
+        def lump(i, record_size=1):
             ofs, ln = lumps[i]
+            if ofs < 0 or ln < 0 or ofs + ln > len(data) or (ln and ofs < 124):
+                raise ValueError(f'BSP lump {i} lies outside the payload')
+            if ln % record_size:
+                raise ValueError(f'incomplete record in BSP lump {i}')
             return data[ofs:ofs + ln]
 
-        pl = lump(LUMP_PLANES)
+        pl = lump(LUMP_PLANES, 20)
         self.planes = [struct.unpack_from('<4fi', pl, o) for o in range(0, len(pl), 20)]
-        cn = lump(LUMP_CLIPNODES)
+        cn = lump(LUMP_CLIPNODES, 8)
         self.clipnodes = [struct.unpack_from('<ihh', cn, o) for o in range(0, len(cn), 8)]
-        nd = lump(LUMP_NODES)
+        nd = lump(LUMP_NODES, 24)
         self.nodes = [struct.unpack_from('<ihh', nd, o) for o in range(0, len(nd), 24)]
-        lf = lump(LUMP_LEAFS)
+        lf = lump(LUMP_LEAFS, 28)
         self.leaf_contents = [struct.unpack_from('<i', lf, o)[0] for o in range(0, len(lf), 28)]
-        md = lump(LUMP_MODELS)
+        md = lump(LUMP_MODELS, H2_MODEL_SIZE)
+        if not md:
+            raise ValueError('BSP has no world model')
         self.models = []
-        for o in range(0, len(md) - H2_MODEL_SIZE + 1, H2_MODEL_SIZE):
+        for o in range(0, len(md), H2_MODEL_SIZE):
             f = struct.unpack_from('<9f8i3i', md, o)
             self.models.append({'mins': f[0:3], 'maxs': f[3:6], 'headnode': f[9:17]})
-        self.entities = parse_entities(lump(LUMP_ENTITIES).decode('latin-1').rstrip('\0'))
+        self.entities = parse_entities(lump(LUMP_ENTITIES).decode('latin-1'))
 
     # The free (non-solid) z intervals of hull `hull` of model `m` along the
     # vertical line at (x, y), z0..z1: the clipnode tree splits the segment
@@ -803,7 +850,10 @@ def survey_bsp(name, data, step=8, objsizes=None):
 
 def _job(args):
     name, src, data, step, objsizes = args
-    r = survey_bsp(name, data, step, objsizes)
+    try:
+        r = survey_bsp(name, data, step, objsizes)
+    except (struct.error, ValueError) as exc:
+        raise ValueError(f'{src}: {name}: {exc}') from exc
     r['source'] = src
     return r
 
@@ -859,15 +909,31 @@ def main(argv=None):
                     help='hide entity-free areas smaller than this (default 16)')
     ap.add_argument('--format', choices=('table', 'json', 'md'), default='table')
     a = ap.parse_args(argv)
-    only = set(a.map.split(',')) if a.map else None
-    maps = collect_maps(a.inputs, only)
+    if a.step < 1:
+        ap.error('--step must be positive')
+    if a.jobs < 1:
+        ap.error('--jobs must be positive')
+    if a.min_cells < 0:
+        ap.error('--min-cells must be nonnegative')
+    only = None if a.map is None else {name.strip().lower() for name in a.map.split(',')}
+    if only and '' in only:
+        ap.error('--map requires nonempty map names')
+    try:
+        maps = collect_maps(a.inputs, only)
+    except (OSError, ValueError) as exc:
+        ap.error(str(exc))
+    if only and (missing := only.difference(maps)):
+        ap.error('map not found: ' + ', '.join(sorted(missing)))
     objsizes = object_sizes(a.gamecode.split(',') if a.gamecode else default_gamecode())
     jobs = [(n, s, d, a.step, objsizes) for n, (s, d) in sorted(maps.items())]
-    if a.jobs > 1:
-        with ProcessPoolExecutor(a.jobs) as ex:
-            results = list(ex.map(_job, jobs))
-    else:
-        results = [_job(j) for j in jobs]
+    try:
+        if a.jobs > 1:
+            with ProcessPoolExecutor(a.jobs) as ex:
+                results = list(ex.map(_job, jobs))
+        else:
+            results = [_job(j) for j in jobs]
+    except ValueError as exc:
+        ap.error(str(exc))
     if a.format == 'json':
         print(json.dumps(results, indent=1))
     elif a.format == 'md':

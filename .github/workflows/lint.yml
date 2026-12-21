@@ -131,6 +131,9 @@ jobs:
       - name: The crouch survey reads a map's hulls right (#1203)
         run: python3 tools/test_crouch_survey.py
 
+      - name: Campaign pickup survey on synthetic maps and archives (#1264)
+        run: python3 tools/test_campaign_item_survey.py
+
       - name: The Quake player crouches into Hexen II's crouch hull (#1203)
         run: python3 tools/test_quake_player_crouch.py
 
