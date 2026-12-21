@@ -32,6 +32,7 @@ first frame that wants it.  So this runs the real script against fixtures
 from itertools import zip_longest
 from pathlib import Path
 import argparse
+import filecmp
 import os
 import re
 import shlex
@@ -244,7 +245,7 @@ def compile_and_dump_native(root, gen, work, cc):
     return seen
 
 
-def native_checks(root, names, refl, spv, tmp, cc):
+def native_checks(root, names, refl, spv, tmp, cc, spv_only):
     """#340 P7b: DXIL_DIR / MSL_DIR embed every row's bytes exactly."""
     dx, ms = tmp / "dxil-fixture-dir", tmp / "msl-fixture-dir"
     dx.mkdir()
@@ -304,6 +305,13 @@ def native_checks(root, names, refl, spv, tmp, cc):
             if only.get(n) != {kind: expected, kind + "_size": len(data),
                                other: None, other + "_size": 0}:
                 fail("%s alone: incorrect native shader entry for %s" % (kind, n))
+    # Disabling the last native format must restore the SPIR-V-only output,
+    # including removal of now-unreferenced native arrays.
+    rc, log = embed(root, spv, refl, gen)
+    if rc:
+        fail("EmbedSpirv failed after disabling native formats:\n" + log[-1500:])
+    elif not filecmp.cmp(gen, spv_only, shallow=False):
+        fail("Disabling native formats did not restore the SPIR-V-only table")
     # Refusals: a row whose DXIL or MSL is missing, an empty file.
     victim = names[len(names) // 3]
     for kind, d in (("dxil", dx), ("msl", ms)):
@@ -387,7 +395,7 @@ def fixture_checks(root):
         if any(r["dxil"] is not None or r["msl"] is not None or r["dxil_size"] or r["msl_size"]
                for r in native.values()):
             fail("EmbedSpirv with no DXIL_DIR / MSL_DIR must give every row NULL, 0 for both")
-        native_checks(root, names, refl, spv, tmp, cc)
+        native_checks(root, names, refl, spv, tmp, cc, gen1)
         if order != sorted(names):
             missing = sorted(set(names) - set(order))
             extra = sorted(set(order) - set(names))
