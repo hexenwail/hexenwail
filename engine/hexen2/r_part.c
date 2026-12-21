@@ -2251,16 +2251,7 @@ static void R_DrawParticles_Real (qboolean showtris)
                 }
             }
 
-            GL_ImmTexCoord2f(ptex_coord[i][0][0], ptex_coord[i][0][1]);
-            GL_ImmVertex3f(p->org[0], p->org[1], p->org[2]);
-            GL_ImmTexCoord2f(ptex_coord[i][1][0], ptex_coord[i][1][1]);
-            GL_ImmVertex3f(p->org[0] + pup[0]*scale,
-                           p->org[1] + pup[1]*scale,
-                           p->org[2] + pup[2]*scale);
-            GL_ImmTexCoord2f(ptex_coord[i][2][0], ptex_coord[i][2][1]);
-            GL_ImmVertex3f(p->org[0] + pright[0]*scale,
-                           p->org[1] + pright[1]*scale,
-                           p->org[2] + pright[2]*scale);
+            GL_ImmParticleTriangle (p->org, pup, pright, scale, ptex_coord[i]);
         }
         GL_ImmEnd(GL_TRIANGLES, prog);
     }
