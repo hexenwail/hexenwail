@@ -400,6 +400,9 @@ def generated_checks(gen, spv_dir, root):
         if len(data) % 4:
             fail("%s: SPIR-V length %d is not a multiple of four bytes" % (f, len(data)))
             continue
+        if len(data) < 20:
+            fail("%s: truncated SPIR-V header (%d bytes, need 20)" % (f, len(data)))
+            continue
         if data[:4] == b"\x03\x02\x23\x07":
             endian = "<"
         elif data[:4] == b"\x07\x23\x02\x03":
