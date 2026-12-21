@@ -205,7 +205,8 @@ class CampaignSurveyTest(unittest.TestCase):
             keep = Path(tmp) / 'keep.bsp'
             hub = Path(tmp) / 'hub.bsp'
             keep.write_bytes(Builder().write([], '''
-                { "classname" "obj_corpse2" "target" "t58" }
+                { "classname" "obj_corpse2" "target" "t58" "origin" "-32 16 8" }
+                { "classname" "obj_corpse2" "target" "t58" "origin" "32 16 8" }
                 { "classname" "trigger_multiple" "target" "first" "nexttarget" "t58" }
                 { "classname" "trigger_once" "nexttarget" "t58" }
                 { "classname" "trigger_multiple" "target" "t58" "spawnflags" "131072" }
@@ -226,7 +227,8 @@ class CampaignSurveyTest(unittest.TestCase):
             ], text=True)
         rows = csv.DictReader(output.splitlines(), delimiter='\t')
         self.assertCountEqual([(r['map'], r['kind'], r['classname'], r['detail']) for r in rows], [
-            ('keep', 'target_link', 'obj_corpse2', 'target=t58'),
+            ('keep', 'target_link', 'obj_corpse2', 'target=t58 origin=-32 16 8'),
+            ('keep', 'target_link', 'obj_corpse2', 'target=t58 origin=32 16 8'),
             ('keep', 'target_link', 'trigger_multiple', 'nexttarget=t58'),
             ('keep', 'placement', 'puzzle_piece', 'key triggered targetname=t58 origin=-16 24 32'),
             ('keep', 'placement', 'puzzle_piece', 'key triggered targetname=t58 origin=16 24 32'),

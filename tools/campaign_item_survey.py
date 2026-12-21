@@ -88,13 +88,16 @@ def inventory(entities, routes, excluded_flag=0, puzzle=None):
                 detail += ' model=' + ent['model']
             rows['gate_destination', ent.get('classname', ''), detail] += 1
         if puzzle is not None and ent.get('target'):
-            target = ent['target']
-            if target in targets:
-                rows['target_link', ent.get('classname', ''), 'target=' + target] += 1
             # SUB_UseTargets can switch to nexttarget after firing target.
-            later = ent.get('nexttarget')
-            if later != target and later in targets:
-                rows['target_link', ent.get('classname', ''), 'nexttarget=' + later] += 1
+            for field in ('target', 'nexttarget'):
+                target = ent.get(field)
+                if target not in targets or (field == 'nexttarget' and target == ent['target']):
+                    continue
+                detail = f'{field}={target}'
+                for key in ('origin', 'model'):
+                    if ent.get(key):
+                        detail += f' {key}={ent[key]}'
+                rows['target_link', ent.get('classname', ''), detail] += 1
         if puzzle is not None and ent.get('puzzle_id') != puzzle and not any(
                 ent.get(slot) == puzzle for slot in PUZZLE_SLOTS):
             continue
