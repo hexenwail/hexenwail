@@ -64,6 +64,9 @@ on:
       - 'tools/test_rg_compute_reflect.py'
       - 'engine/h2shared/gl_shader.c'
       - 'engine/h2shared/rg_shader.c'
+      - 'engine/h2shared/gl_progid.h'
+      - 'engine/h2shared/gl_lightcluster.h'
+      - 'engine/h2shared/gl_model.h'
       - 'engine/h2shared/gl_progid_refl.h'
       - 'engine/h2shared/rg_internal.h'
   push:
@@ -90,6 +93,9 @@ on:
       - 'tools/test_rg_compute_reflect.py'
       - 'engine/h2shared/gl_shader.c'
       - 'engine/h2shared/rg_shader.c'
+      - 'engine/h2shared/gl_progid.h'
+      - 'engine/h2shared/gl_lightcluster.h'
+      - 'engine/h2shared/gl_model.h'
       - 'engine/h2shared/gl_progid_refl.h'
       - 'engine/h2shared/rg_internal.h'
 
