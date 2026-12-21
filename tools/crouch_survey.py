@@ -900,6 +900,12 @@ def main(argv=None):
                     help='hide entity-free areas smaller than this (default 16)')
     ap.add_argument('--format', choices=('table', 'json', 'md'), default='table')
     a = ap.parse_args(argv)
+    if a.step < 1:
+        ap.error('--step must be positive')
+    if a.jobs < 1:
+        ap.error('--jobs must be positive')
+    if a.min_cells < 0:
+        ap.error('--min-cells must be nonnegative')
     only = None if a.map is None else {name.strip().lower() for name in a.map.split(',')}
     if only and '' in only:
         ap.error('--map requires nonempty map names')
