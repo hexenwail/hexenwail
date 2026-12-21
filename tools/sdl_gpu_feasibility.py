@@ -51,10 +51,10 @@ REQUIRED = [
 
 # (what #77 recorded as missing, a pattern that would mean it now exists)
 CEILING = [
-    ("GPU timer / timestamp queries (#451)", r"SDL_\w*(Timestamp|TimerQuery|QueryPool)\w*"),
-    ("bindless / descriptor indexing", r"SDL_\w*(Bindless|DescriptorIndexing)\w*"),
-    ("mesh shaders", r"SDL_\w*MeshShader\w*|SDL_GPU_SHADERSTAGE_MESH"),
-    ("ray tracing", r"SDL_\w*(RayTracing|AccelerationStructure)\w*"),
+    ("GPU timer / timestamp queries (#451)", r"SDL_\w*(Timestamp|Timer_?Query|Query_?Pool)\w*"),
+    ("bindless / descriptor indexing", r"SDL_\w*(Bindless|Descriptor_?Indexing)\w*"),
+    ("mesh shaders", r"SDL_\w*Mesh_?Shader\w*|SDL_GPU_SHADERSTAGE_MESH"),
+    ("ray tracing", r"SDL_\w*(Ray_?Tracing|Acceleration_?Structure)\w*"),
     ("WebGPU driver (web build)", r'"webgpu"|SDL_\w*WEBGPU\w*'),
 ]
 
@@ -82,7 +82,7 @@ def check(code):
     for label, names in REQUIRED:
         missing = [n for n in names if not re.search(rf"\b{re.escape(n)}\b", code)]
         req.append((label, missing))
-    ceil = [(label, sorted(set(m.group(0) for m in re.finditer(pat, code))))
+    ceil = [(label, sorted(set(m.group(0) for m in re.finditer(rf"(?<!\w)(?:{pat})", code, re.I))))
             for label, pat in CEILING]
     return req, ceil
 
