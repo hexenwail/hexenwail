@@ -58,9 +58,18 @@ PUZZLE_SLOTS = ('puzzle_piece_1', 'puzzle_piece_2', 'puzzle_piece_3', 'puzzle_pi
 
 def inventory(entities, excluded_flag=0, puzzle=None):
     rows = Counter()
+    # A hidden pickup's incoming target links are map-local. Only collect
+    # them for a puzzle lookup, not for the ordinary placement census.
+    if puzzle is not None:
+        targets = {ent['targetname'] for ent in entities
+                   if ent.get('classname') == 'puzzle_piece' and ent.get('puzzle_id') == puzzle
+                   and ent.get('targetname') and spawnflags(ent) & 1
+                   and not (spawnflags(ent) & excluded_flag)}
     for ent in entities:
         if excluded_flag and spawnflags(ent) & excluded_flag:
             continue
+        if puzzle is not None and ent.get('target') in targets:
+            rows['target_link', ent.get('classname', ''), 'target=' + ent['target']] += 1
         if puzzle is not None and ent.get('puzzle_id') != puzzle and not any(
                 ent.get(slot) == puzzle for slot in PUZZLE_SLOTS):
             continue
@@ -120,7 +129,7 @@ def main():
     parser.add_argument('inputs', nargs='+', help='PAKs in mount order or loose BSPs')
     parser.add_argument('--map', help='limit the survey to a comma-separated list of campaign map names')
     parser.add_argument('--puzzle', metavar='ID',
-                        help='show entities placing or referencing this exact puzzle ID, including their other required pieces')
+                        help='show placements and gates for this exact ID, their other required pieces, and direct target links to hidden pickups')
     parser.add_argument('--skill', type=int, choices=range(4),
                         help='apply the skill exclusion flags (2 and 3 share a flag)')
     parser.add_argument('--single-player', action='store_true',
