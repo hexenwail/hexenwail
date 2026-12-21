@@ -416,6 +416,16 @@ static void Host_Map_f (void)
 	 * uhexen2-vbnx. */
 	PR_LatchGamecode ();
 
+	/* A console map bypasses the class menu. Worldspawn needs a class
+	 * for precaching before the local client sends its choice at signon. */
+	if (svs.maxclients == 1 && !coop.integer && !deathmatch.integer &&
+	    (cl_playerclass.integer < CLASS_PALADIN || cl_playerclass.integer > MAX_PLAYER_CLASS ||
+	     cl_playerclass.value != cl_playerclass.integer))
+	{
+		Con_Printf ("Invalid single-player class; using Paladin.\n");
+		Cvar_SetValue ("_cl_playerclass", CLASS_PALADIN);
+	}
+
 	SV_SpawnServer (name, NULL);
 
 	if (!sv.active)
