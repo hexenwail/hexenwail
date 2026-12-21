@@ -93,6 +93,28 @@ static void CheckAlphaSort (void)
 	opaque_alias.alpha = 128;
 	CheckOrder (1, 0, overridden);
 	assert (close.alpha == ENTALPHA_DEFAULT && opaque_alias.alpha == 128);
+
+	/* A late inversion must not lose the leading distances. Two
+	 * equidistant sprites straddle it; retain their submission order. */
+	{
+		sortedent_t list[96];
+		int i, n;
+		for (n = 12; n <= 96; n *= 2)
+		{
+			for (i = 0; i < n; i++)
+			{
+				list[i].ent = &cl_entities[i+2];
+				VectorCopy (r_origin, list[i].ent->origin);
+				list[i].ent->origin[2] += i == n-1 ? n-1 : n-i;
+			}
+			R_AlphaSortRadix (list, n);
+			assert (list[0].ent == &cl_entities[2]);
+			assert (list[1].ent == &cl_entities[3]);
+			assert (list[2].ent == &cl_entities[n+1]);
+			for (i = 3; i < n; i++)
+				assert (list[i].ent == &cl_entities[i+1]);
+		}
+	}
 }
 
 static void Check (entity_t *ent, float radius, int expected)

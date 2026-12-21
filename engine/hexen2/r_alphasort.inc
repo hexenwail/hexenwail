@@ -18,6 +18,14 @@ static uint32_t R_AlphaDistanceKey (sortedent_t *entry)
 	return ~bits;
 }
 
+static inline void R_AlphaCountKey (uint32_t hist[4][256], uint32_t key)
+{
+	hist[0][key & 0xFF]++;
+	hist[1][(key >> 8) & 0xFF]++;
+	hist[2][(key >> 16) & 0xFF]++;
+	hist[3][key >> 24]++;
+}
+
 /*
  * R_AlphaSortRadix
  *
@@ -31,8 +39,8 @@ static void R_AlphaSortRadix (sortedent_t *ents, int n)
 {
 	static sortedent_t	tmp[MAX_VISEDICTS];
 	uint32_t		hist[4][256];
+	enum { INSERTION_LIMIT = 32 };
 	uint32_t		lastkey = 0;
-	int			unordered = 0;
 	int			i, b;
 	sortedent_t		*src, *dst, *swap;
 
@@ -41,9 +49,9 @@ static void R_AlphaSortRadix (sortedent_t *ents, int n)
 
 	/* For short lists, shifting a few entries costs less than clearing
 	 * and prefix-summing 1024 histogram bins. Keep equal keys stable. */
-	if (n <= 8)
+	if (n <= INSERTION_LIMIT)
 	{
-		uint32_t keys[8];
+		uint32_t keys[INSERTION_LIMIT];
 		for (i = 0; i < n; i++)
 		{
 			uint32_t key = R_AlphaDistanceKey (&ents[i]);
@@ -61,19 +69,32 @@ static void R_AlphaSortRadix (sortedent_t *ents, int n)
 		return;
 	}
 
-	memset (hist, 0, sizeof (hist));
+	/* Already back-to-front (including ties): avoid touching the
+	 * histogram at all. Stop at the first inversion, leaving the
+	 * computed distances in place for the radix pass. */
 	for (i = 0; i < n; i++)
 	{
 		uint32_t key = R_AlphaDistanceKey (&ents[i]);
-		unordered |= key < lastkey;
+		if (key < lastkey)
+			break;
 		lastkey = key;
-		hist[0][(lastkey      ) & 0xFF]++;
-		hist[1][(lastkey >>  8) & 0xFF]++;
-		hist[2][(lastkey >> 16) & 0xFF]++;
-		hist[3][(lastkey >> 24) & 0xFF]++;
 	}
-	if (!unordered)
+	if (i == n)
 		return;
+
+	memset (hist, 0, sizeof (hist));
+	for (b = 0; b <= i; b++)
+	{
+		uint32_t bits;
+		memcpy (&bits, &ents[b].len, sizeof (bits));
+		lastkey = ~bits;
+		R_AlphaCountKey (hist, lastkey);
+	}
+	for (i++; i < n; i++)
+	{
+		lastkey = R_AlphaDistanceKey (&ents[i]);
+		R_AlphaCountKey (hist, lastkey);
+	}
 
 	src = ents;
 	dst = tmp;
