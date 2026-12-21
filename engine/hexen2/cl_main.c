@@ -775,6 +775,18 @@ static dlight_t *CL_AllocDlightAt (int key, const float *org)
 	 * it was NOT in R_PushDlights (uhexen2-137k): this only ranks
 	 * candidates, so a frame of lag can pick a slightly wrong victim but
 	 * can never make a light wink out on its own. */
+	/* A distant newcomer cannot displace any live light, regardless of
+	 * the victim's score. Skip ranking the pool in that case. */
+	if (org)
+	{
+		VectorSubtract (org, r_origin, delta);
+		if (VectorLength (delta) > DLIGHT_NEAR)
+		{
+			dl = &cl_dlight_discard;
+			goto done;
+		}
+	}
+
 	victim = 0;
 	VectorSubtract (cl_dlights[0].origin, r_origin, delta);
 	worst_dist = VectorLength (delta);
@@ -810,14 +822,10 @@ static dlight_t *CL_AllocDlightAt (int key, const float *org)
 	 * org NULL: never refused.  That is key 0, a temporary entity
 	 * (explosions, impacts), brief and always near something the player
 	 * just did, and a key with no client entity. */
-	if (org)
+	if (org && worst_dist < DLIGHT_FAR)
 	{
-		VectorSubtract (org, r_origin, delta);
-		if (VectorLength (delta) > DLIGHT_NEAR || worst_dist < DLIGHT_FAR)
-		{
-			dl = &cl_dlight_discard;
-			goto done;
-		}
+		dl = &cl_dlight_discard;
+		goto done;
 	}
 
 	dl = &cl_dlights[victim];
@@ -852,7 +860,7 @@ void CL_DecayLights (void)
 	dl = cl_dlights;
 	for (i = 0; i < MAX_DLIGHTS; i++, dl++)
 	{
-		if (dl->die < cl.time || !dl->radius)
+		if (dl->die < cl.time || !dl->decay || !dl->radius)
 			continue;
 
 		if (dl->radius > 0)
