@@ -71,8 +71,8 @@ static cvar_t	gl_max_size_cvar = {"gl_max_size", "0", CVAR_NONE};
  * path to switch off, which upstream also does (#if defined(USE_SIMD)); a cvar
  * that could only ever read 0 would be worse than absent.
  *
- * Our one SIMD path is the mipmap reduction in GL_MipMap_W / GL_MipMap_H, and
- * the two implementations are meant to be bit-identical: _mm_avg_epu8 computes
+ * SIMD accelerates mipmap generation. The scalar and vector paths below
+ * are meant to be bit-identical: _mm_avg_epu8 computes
  * (a + b + 1) >> 1 per byte, which is exactly what the scalar loops below it
  * write out.  So this is a bisection tool -- if turning it off changes a
  * rendered pixel, the SIMD path has a bug -- not a quality or compatibility
@@ -2844,6 +2844,18 @@ static void GL_ResampleTexture (unsigned int *in, int inwidth, int inheight, uns
 	Hunk_FreeToLowMark(mark);
 }
 
+#ifdef __SSE2__
+/* Eight RGBA pixels to four, rounding each adjacent pair up. */
+static inline __m128i GL_MipPairs (const byte *in)
+{
+	__m128i a = _mm_loadu_si128 ((const __m128i *)in);
+	__m128i b = _mm_loadu_si128 ((const __m128i *)(in + 16));
+	a = _mm_shuffle_epi32 (a, _MM_SHUFFLE (3, 1, 2, 0));
+	b = _mm_shuffle_epi32 (b, _MM_SHUFFLE (3, 1, 2, 0));
+	return _mm_avg_epu8 (_mm_unpacklo_epi64 (a, b), _mm_unpackhi_epi64 (a, b));
+}
+#endif
+
 /*
 ================
 GL_MipMap_W
@@ -2863,16 +2875,7 @@ static void GL_MipMap_W (byte *data, int width, int height)
 #ifdef __SSE2__
 	while (r_simd.integer && total >= 4)
 	{
-		__m128i v0 = _mm_loadu_si128 ((const __m128i *) in);
-		__m128i v1 = _mm_loadu_si128 ((const __m128i *) (in + 16));
-		__m128i v2, v3;
-
-		v0 = _mm_shuffle_epi32 (v0, _MM_SHUFFLE (3, 1, 2, 0));
-		v1 = _mm_shuffle_epi32 (v1, _MM_SHUFFLE (3, 1, 2, 0));
-		v2 = _mm_unpacklo_epi64 (v0, v1);
-		v3 = _mm_unpackhi_epi64 (v0, v1);
-		v0 = _mm_avg_epu8 (v2, v3);
-		_mm_storeu_si128 ((__m128i *) out, v0);
+		_mm_storeu_si128 ((__m128i *)out, GL_MipPairs (in));
 
 		total -= 4;
 		in += 32;
@@ -2934,32 +2937,59 @@ static void GL_MipMap_H (byte *data, int width, int height)
 ================
 GL_MipMap
 
-Quarters the size of the texture.  Operates in-place — both `in` and
-`out` are expected to alias the same buffer (preserved from the prior
-Darkplaces API for caller compatibility).  Width and height update
-in place to reflect the new dimensions.
-
-SSE2 fast-paths in GL_MipMap_W / GL_MipMap_H.  Bit pattern matches
-Ironwail (`(a + b + 1) >> 1` per channel) — not bit-identical to the
-prior `(a + b + c + d) >> 2` two-row box on a single pass, but
-visually equivalent, and faster for both single-axis and combined
-downsamples.  Odd width/height discards the last row/column (same as
-before).
+Reduce one level in place. Match Ironwail's rounded horizontal average
+followed by a rounded vertical average, not a single four-pixel average.
+Fence and holey uploads need binary alpha before the next level reads it.
 ================
 */
-static void GL_MipMap (const byte *in, byte *out, int *width, int *height, int destwidth, int destheight)
+static void GL_MipMap (byte *out, int *width, int *height, qboolean binary_alpha)
 {
-	(void) in;	/* in-place: only `out` is touched */
+#ifdef __SSE2__
+	/* For complete groups, keep both horizontal results in registers
+	 * instead of writing and rereading the half-width image. */
+	if (r_simd.integer && (*width & 7) == 0 && *height > 1)
+	{
+		const int stride = *width * 4;
+		const byte *row = out;
+		int x, y;
 
-	if (*width > destwidth)
+		*width >>= 1;
+		*height >>= 1;
+		for (y = 0; y < *height; y++, row += 2 * stride)
+		{
+			for (x = 0; x < stride; x += 32, out += 16)
+			{
+				__m128i a = GL_MipPairs (row + x);
+				__m128i b = GL_MipPairs (row + stride + x);
+				__m128i v = _mm_avg_epu8 (a, b);
+				if (binary_alpha)
+				{
+					/* Bit 31 is the high bit of the RGBA alpha byte. */
+					__m128i mask = _mm_srai_epi32 (v, 31);
+					v = _mm_or_si128 (_mm_and_si128 (v, _mm_set1_epi32 (0x00ffffff)),
+							  _mm_slli_epi32 (mask, 24));
+				}
+				_mm_storeu_si128 ((__m128i *)out, v);
+			}
+		}
+		return;
+	}
+#endif
+	if (*width > 1)
 	{
 		GL_MipMap_W (out, *width, *height);
 		*width >>= 1;
 	}
-	if (*height > destheight)
+	if (*height > 1)
 	{
 		GL_MipMap_H (out, *width, *height);
 		*height >>= 1;
+	}
+	if (binary_alpha)
+	{
+		int i, pixels = *width * *height;
+		for (i = 0; i < pixels; i++)
+			out[i * 4 + 3] = out[i * 4 + 3] >= 128 ? 255 : 0;
 	}
 }
 
@@ -3191,19 +3221,9 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 		miplevel = 0;
 		while (scaled_width > 1 || scaled_height > 1)
 		{
-			GL_MipMap ((byte *)scaled, (byte *)scaled, &scaled_width, &scaled_height, 1, 1);
+			GL_MipMap ((byte *)scaled, &scaled_width, &scaled_height,
+				   (glt->flags & (TEX_FENCE | TEX_HOLEY)) != 0);
 			miplevel++;
-
-			/* Re-binarize alpha in mipmaps for alpha-tested textures.
-			 * GL_MipMap averages alpha values, creating intermediate
-			 * values that would leak through the alpha test. */
-			if (glt->flags & (TEX_FENCE | TEX_HOLEY))
-			{
-				int ii, mipsize = scaled_width * scaled_height;
-				byte *miprgba = (byte *)scaled;
-				for (ii = 0; ii < mipsize; ii++)
-					miprgba[ii * 4 + 3] = (miprgba[ii * 4 + 3] >= 128) ? 255 : 0;
-			}
 
 			R_TexImage2D (GL_TEXTURE_2D, glt->texnum, miplevel, samples, scaled_width, scaled_height, GL_RGBA, GL_UNSIGNED_BYTE, scaled);
 		}
@@ -3419,7 +3439,7 @@ static void GL_Upload8_EmbeddedMips (byte *data, gltexture_t *glt)
 	/* generate remaining levels below mip3 using box filter */
 	while (cur_w > 1 || cur_h > 1)
 	{
-		GL_MipMap((byte *)conv, (byte *)conv, &cur_w, &cur_h, 1, 1);
+		GL_MipMap ((byte *)conv, &cur_w, &cur_h, false);
 		R_TexImage2D(GL_TEXTURE_2D, glt->texnum, gl_level, samples, cur_w, cur_h,
 				GL_RGBA, GL_UNSIGNED_BYTE, conv);
 		gl_level++;
