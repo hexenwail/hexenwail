@@ -118,14 +118,22 @@ def inventory(entities, routes, excluded_flag=0, puzzle=None):
         name = ent.get('classname', '')
         if name == 'item_spawner':
             for field, value in ent.items():
-                # DropBackpack copies armor only when the piece is at full strength.
-                if ((field in SPAWNER_CONTENTS and numeric_field(ent, field) > 0)
-                        or (field in ('armor_amulet', 'armor_bracer', 'armor_breastplate', 'armor_helmet')
-                            and numeric_field(ent, field) == 20)):
+                if field in SPAWNER_CONTENTS:
+                    amount = numeric_field(ent, field)
+                    if amount <= 0:
+                        continue
                     detail = f'{field}={value}'
-                    if ent.get('targetname'):
-                        detail += ' targetname=' + ent['targetname']
-                    rows['spawner', name, detail] += 1
+                    if field.startswith('cnt_') and amount > 3:
+                        detail += ' backpack_cap=3'
+                elif field in ('armor_amulet', 'armor_bracer', 'armor_breastplate', 'armor_helmet'):
+                    if numeric_field(ent, field) != 20:
+                        continue
+                    detail = f'{field}={value}'
+                else:
+                    continue
+                if ent.get('targetname'):
+                    detail += ' targetname=' + ent['targetname']
+                rows['spawner', name, detail] += 1
         elif name == 'puzzle_piece':
             detail = ent.get('puzzle_id', '')
             if spawnflags(ent) & 1:  # puzzle_piece: SPAWN
