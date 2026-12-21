@@ -684,7 +684,7 @@ void R_LerpEntity (entity_t *e, vec3_t out_origin, vec3_t out_angles)
 =================
 R_CullBox
 
-Returns true if the box is completely outside the frustom
+Returns true if the box is completely outside the frustum.
 =================
 */
 qboolean R_CullBox (vec3_t mins, vec3_t maxs)
@@ -693,7 +693,15 @@ qboolean R_CullBox (vec3_t mins, vec3_t maxs)
 
 	for (i = 0; i < 4; i++)
 	{
-		if (BoxOnPlaneSide (mins, maxs, &frustum[i]) == 2)
+		/* As in Ironwail, only the corner farthest along the normal
+		 * matters. A box touching the plane must remain visible. */
+		const mplane_t *p = &frustum[i];
+		vec3_t corner;
+
+		corner[0] = (p->signbits & 1) ? mins[0] : maxs[0];
+		corner[1] = (p->signbits & 2) ? mins[1] : maxs[1];
+		corner[2] = (p->signbits & 4) ? mins[2] : maxs[2];
+		if (DotProduct (p->normal, corner) < p->dist)
 			return true;
 	}
 	return false;
