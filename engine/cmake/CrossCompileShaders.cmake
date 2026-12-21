@@ -36,7 +36,7 @@
 if(NOT SPV_DIR OR NOT CROSS_DIR OR NOT SHADERCROSS)
     message(FATAL_ERROR "CrossCompileShaders: SPV_DIR, CROSS_DIR and SHADERCROSS are required")
 endif()
-if(NOT DESTS)
+if("${DESTS}" STREQUAL "")
     set(DESTS DXIL MSL JSON)
 endif()
 foreach(dest IN LISTS DESTS)
