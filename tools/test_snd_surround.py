@@ -983,6 +983,26 @@ int main (void)
 	S_ToggleMute ();
 	S_ToggleMute ();
 	CHECK (midi_volume.value == -1 && S_MidiVolume () == 0.5f, "mute broke linked mode");
+	/* Native PCM crossing the ring boundary: unsigned bytes are centred,
+	 * signed shorts are not, and mono must reach both speakers. */
+	for (int w = 1; w <= 2; w++)
+	for (int c = 1; c <= 2; c++)
+	{
+		short signed_pcm[] = {-32768, 32767, 0, -1, 1234, -5678};
+		byte unsigned_pcm[] = {0, 255, 128, 127, 64, 192};
+		paintedtime = MAX_RAW_SAMPLES - 1;
+		s_rawend = 0;
+		S_RawSamples (3, shm->speed, w, c, w == 1 ? unsigned_pcm : (byte *)signed_pcm, 0.5f);
+		CHECK (s_rawend == paintedtime + 3, "native PCM frame count");
+		for (int j = 0; j < 3; j++)
+		{
+			int a = j*c, b = a+c-1;
+			portable_samplepair_t pair = s_rawsamples[(paintedtime+j) & (MAX_RAW_SAMPLES-1)];
+			CHECK (pair.left == (w == 1 ? (unsigned_pcm[a]-128)*256 : signed_pcm[a])*128 &&
+			       pair.right == (w == 1 ? (unsigned_pcm[b]-128)*256 : signed_pcm[b])*128,
+			       "native PCM %d-byte %d-channel frame %d", w, c, j);
+		}
+	}
 	nprints = 0;	/* don't count mute/unmute feedback as stream warnings */
 	/* S_RawSamples itself, for a stream no caller sends today: it must
 	 * still advance (silently), or the next codec that does hangs. */

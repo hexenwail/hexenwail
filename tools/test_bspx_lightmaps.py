@@ -758,6 +758,7 @@ typedef float vec3_t[3];
 #define SURF_DRAWTURB 0x10
 #define SURF_UNDERWATER 0x80
 #define MAX_DLIGHTS 128
+#define DLIGHTBITS_WORDS ((MAX_DLIGHTS + 31) / 32)
 #define DLIGHT_PLANE_EPSILON 2.0f
 #define DLIGHTBIT_TEST(b,i) ((b)[(i) >> 5] & (1u << ((i) & 31)))
 @BLOCK@
@@ -995,6 +996,16 @@ int main (void)
 		Lights (&d8, b);
 		CHECK (Same (a, b, 13 * 7 * 3), "LMSHIFT 3 and DECOUPLED_LM at 8 are lit differently");
 
+		/* Cross a word boundary, skip a word and visit the last slot. */
+		cl_dlights[31] = cl_dlights[0];
+		cl_dlights[32] = cl_dlights[1];
+		cl_dlights[127] = cl_dlights[2];
+		v.dlightbits[0] = v.dlightbits[3] = 1u << 31;
+		v.dlightbits[1] = 1;
+		Lights (&v, a);
+		CHECK (Same (a, ref, 7 * 4 * 3), "sparse light mask changed vanilla lighting");
+		v.dlightbits[1] = v.dlightbits[3] = 0;
+
 		/* one light straight over luxel (5, 3) of the 8-unit grid */
 		v.dlightbits[0] = s3.dlightbits[0] = d8.dlightbits[0] = 1;
 		cl_dlights[0].origin[0] = 40; cl_dlights[0].origin[1] = 24; cl_dlights[0].origin[2] = 30;
@@ -1025,7 +1036,9 @@ def check_render(cc, td, texts):
     r = texts[RSURF]
     blk = "\n".join(m.group(0) for m in re.finditer(r"#define\s+BLOCK_(WIDTH|HEIGHT)\s+\d+", r))
     expect(blk.count("BLOCK_") == 2, "gl_rsurf.c: no BLOCK_WIDTH / BLOCK_HEIGHT")
-    parts = [defn(r, "static void R_AddDynamicLights (", RSURF),
+    marks = "engine/h2shared/r_dlightmark.h"
+    parts = [defn((ROOT / marks).read_text(), "static inline int R_FirstDlightBit (", marks),
+             defn(r, "static void R_AddDynamicLights (", RSURF),
              defn(r, "static void LM_SurfaceLightmapUV (", RSURF)]
     shim = RENDER_SHIM.replace("@BLOCK@", blk).replace("@MSURFLM@", msurflm(texts))
     (d / "t.c").write_text(shim + "\n".join(parts) + RENDER_DRIVER)

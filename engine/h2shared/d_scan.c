@@ -781,10 +781,9 @@ D_DrawZSpans
 */
 void D_DrawZSpans (espan_t *pspan)
 {
-	int			count, doublecount, izistep;
-	int			izi;
+	int			count, i, izistep;
+	unsigned int		izi;
 	short			*pdest;
-	unsigned int		ltemp;
 	double			zi;
 	float			du, dv;
 
@@ -809,25 +808,22 @@ void D_DrawZSpans (espan_t *pspan)
 		if ((intptr_t)pdest & 0x02)
 		{
 			*pdest++ = (short)(izi >> 16);
-			izi = (int)((unsigned)izi + izistep);
+			izi += izistep;
 			count--;
 		}
 
-		if ((doublecount = count >> 1) > 0)
+		/* Each pair is independent, so the compiler can vectorize the
+		 * stores. Keep the original sign extension for background spans
+		 * and unsigned wrap for decreasing depth. */
+		for (i = 0; i < (count >> 1); i++)
 		{
-			do
-			{
-				ltemp = izi >> 16;
-				izi = (int)((unsigned)izi + izistep);
-				ltemp |= izi & 0xFFFF0000;
-				izi = (int)((unsigned)izi + izistep);
-				*(int *)pdest = ltemp;
-				pdest += 2;
-			} while (--doublecount > 0);
+			unsigned int pair = ((int)izi >> 16) | ((izi + izistep) & 0xffff0000u);
+			memcpy (pdest + 2*i, &pair, sizeof(pair));
+			izi += 2u * izistep;
 		}
 
 		if (count & 1)
-			*pdest = (short)(izi >> 16);
+			pdest[2*i] = (short)(izi >> 16);
 
 	} while ((pspan = pspan->pnext) != NULL);
 }

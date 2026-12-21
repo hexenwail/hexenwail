@@ -1085,33 +1085,58 @@ void S_RawSamples (int samples, int rate, int width, int channels, byte *data, f
 	if (s_rawend < paintedtime)
 		s_rawend = paintedtime;
 
-	scale = (float) rate / shm->speed;
 	intVolume = (int) (256 * volume);
 
-	if (channels == 2 && width == 2)
+	/* Native-rate PCM needs volume scaling but no resampling.
+	 * Process contiguous ring spans so the inner loop has no wrap. */
+	if (rate == shm->speed && (channels == 1 || channels == 2) && (width == 1 || width == 2))
 	{
-		/* Native-rate stereo PCM needs volume scaling but no resampling.
-		 * Process contiguous ring spans so the inner loop has no wrap. */
-		if (rate == shm->speed)
+		if (width == 1)
+			intVolume *= 256;
+		while (samples > 0)
 		{
-			const short *pcm = (const short *)data;
-			while (samples > 0)
+			int slot = s_rawend & (MAX_RAW_SAMPLES - 1);
+			int span = MAX_RAW_SAMPLES - slot;
+			if (span > samples)
+				span = samples;
+			if (width == 2 && channels == 2)
 			{
-				int slot = s_rawend & (MAX_RAW_SAMPLES - 1);
-				int span = MAX_RAW_SAMPLES - slot;
-				if (span > samples)
-					span = samples;
+				const short *pcm = (const short *)data;
 				for (i = 0; i < span; i++)
 				{
 					s_rawsamples[slot+i].left = pcm[2*i] * intVolume;
 					s_rawsamples[slot+i].right = pcm[2*i+1] * intVolume;
 				}
-				pcm += 2 * span;
-				s_rawend += span;
-				samples -= span;
 			}
-			return;
+			else if (width == 2)
+			{
+				const short *pcm = (const short *)data;
+				for (i = 0; i < span; i++)
+					s_rawsamples[slot+i].left = s_rawsamples[slot+i].right = pcm[i] * intVolume;
+			}
+			else if (channels == 2)
+			{
+				for (i = 0; i < span; i++)
+				{
+					s_rawsamples[slot+i].left = (data[2*i] - 128) * intVolume;
+					s_rawsamples[slot+i].right = (data[2*i+1] - 128) * intVolume;
+				}
+			}
+			else
+			{
+				for (i = 0; i < span; i++)
+					s_rawsamples[slot+i].left = s_rawsamples[slot+i].right = (data[i] - 128) * intVolume;
+			}
+			data += span * width * channels;
+			s_rawend += span;
+			samples -= span;
 		}
+		return;
+	}
+
+	scale = (float) rate / shm->speed;
+	if (channels == 2 && width == 2)
+	{
 		for (i = 0; ; i++)
 		{
 			src = i * scale;

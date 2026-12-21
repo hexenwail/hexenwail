@@ -781,10 +781,11 @@ void(float dist) ai_run =
 		return;
 	}
 		
-// head straight in
-//	if(self.netname=="spider")
-//		check_climb();
-	ai_pursue(dist, self.think == self.th_run || self.think == mezzo_run_loop);
+	// Keep the classic approach to a spider's jump, including summoned spiders.
+	if (self.th_missile == SpiderJumpBegin)
+		movetogoal(dist);
+	else
+		ai_pursue(dist, self.think == self.th_run || self.think == mezzo_run_loop);
 };
 
 

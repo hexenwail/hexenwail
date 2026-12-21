@@ -71,7 +71,8 @@ R_AddDynamicLights
 */
 static void R_AddDynamicLights (void)
 {
-	int			lnum;
+	int			word, lnum;
+	unsigned int	pending;
 	int			sd, td;
 	float		dist, rad, minlight, lightval;
 	vec3_t		impact, lorg;
@@ -92,17 +93,10 @@ static void R_AddDynamicLights (void)
 	tmax = (surf->extents[1]>>4)+1;
 	tex = surf->texinfo;
 
-	/* Word-at-a-time skip; see the matching note in gl_rsurf.c.
-	 * uhexen2-liqz */
-	for (lnum = 0; lnum < MAX_DLIGHTS; lnum++)
+	for (word = 0; word < DLIGHTBITS_WORDS; word++)
+	for (pending = surf->dlightbits[word]; pending; pending &= pending - 1)
 	{
-		if (!(lnum & 31) && !surf->dlightbits[lnum >> 5])
-		{
-			lnum += 31;		// whole word empty
-			continue;
-		}
-		if ( !DLIGHTBIT_TEST (surf->dlightbits, lnum) )
-			continue;		// not lit by this light
+		lnum = word * 32 + R_FirstDlightBit (pending);
 
 		rad = fabs(cl_dlights[lnum].radius);
 		/* In the surface's model space, through the entity that brought
@@ -136,6 +130,12 @@ static void R_AddDynamicLights (void)
 			td = local1 - t*16;
 			if (td < 0)
 				td = -td;
+			/* The distance below is at least td across the entire row. */
+			if (td >= minlight)
+			{
+				pos += smax;
+				continue;
+			}
 			for (s = 0; s < smax; s++, pos++)
 			{
 				sd = local0 - s*16;

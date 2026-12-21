@@ -14,6 +14,23 @@
 struct msurface_s;
 struct entity_s;
 
+/* Lowest marked light in a nonempty mask word. Visit low bits first:
+ * subtractive lights clamp to zero, so accumulation order matters. */
+static inline int R_FirstDlightBit (unsigned int bits)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	return __builtin_ctz (bits);
+#else
+	int bit = 0;
+	while (!(bits & 1u))
+	{
+		bits >>= 1;
+		++bit;
+	}
+	return bit;
+#endif
+}
+
 /* One entity's lights on one surface, this frame.  Only made when a second
  * entity marks a surface another already marked: two entities sharing a `*N`
  * submodel share its surfaces.  See r_dlightmark.c. */

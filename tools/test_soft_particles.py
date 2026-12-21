@@ -15,7 +15,7 @@ HARNESS = r'''
 extern particle_t *active_particles;
 static particle_t particle;
 static byte palette[65536];
-byte *transTable = palette, *d_viewbuffer;
+byte *transTable = palette, *d_viewbuffer, *host_basepal;
 short *d_pzbuffer;
 viddef_t vid;
 refdef_t r_refdef;
@@ -87,6 +87,9 @@ int main (void)
     for (int style = 0; style <= 2; style++) {
         for (int t = 0; t <= 1; t++) {
             check(320, 1, 512, 1, 1, style, t, 0);
+            check(320, 1, 512, 1, 1, style, t, -1);
+            check(320, 1, 512, 1, 1, style, t, 1);
+            check(320, 2, 512, 1, 2, style, t, 0);
             check(320, 1, 128, 2, 2, style, t, 0);
             check(320, 1, 80, 3, 3, style, t, 0);
             check(320, 1, 64, 4, 4, style, t, 0);
@@ -117,6 +120,7 @@ def main():
                         '-fdata-sections', '-Wl,--gc-sections',
                         *shlex.split(os.environ.get('CFLAGS', '')),
                         '-x', 'c', '-', 'engine/hexen2/r_part.c', 'engine/hexen2/r_soft_web.c',
+                        'engine/hexen2/r_partscript.c',
                         'engine/h2shared/d_part.c', 'engine/h2shared/d_modech.c',
                         '-o', exe, '-lm'], input=HARNESS, text=True, check=True, cwd=ROOT)
         subprocess.run([exe], check=True)

@@ -148,9 +148,6 @@ void D_DrawParticle (particle_t *pparticle)
 	if (x < r_refdef.vrect.x - pix + 1 || y < r_refdef.vrect.y - count + 1)
 		return;
 
-	u = (int)floorf (x);
-	v = (int)floorf (y);
-
 	/* clamp color to 0-511: particle->type 10 and 11 (pt_c_explode
 	 * and pt_c_explode2, e.g. Crusader's ice particles hitting a
 	 * wall) lead to negative values, because R_UpdateParticles ()
@@ -159,6 +156,17 @@ void D_DrawParticle (particle_t *pparticle)
 	if ((is_trans = (color >= 256)))
 		color = (color - 256) << 8;	/* << 8 for transTable idx */
 
+	/* A single pixel that survived footprint clipping is fully visible.
+	 * Its coordinates are nonnegative, so truncation is floor. */
+	if (pix == 1 && count == 1)
+	{
+		u = (int)x;
+		D_ParticleSpan ((int)y, u, u + 1, izi, color, is_trans);
+		return;
+	}
+
+	u = (int)floorf (x);
+	v = (int)floorf (y);
 	if (gl_particles.integer && pix >= 3 && count >= 3)
 		D_DrawRoundParticle (u, v, pix, count, izi, color, is_trans);
 	else

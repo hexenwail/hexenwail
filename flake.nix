@@ -938,9 +938,9 @@
                   exit 1
                 fi
               done <<'EOF'
-              235c6ed0f9bdaf0bf02ed94d956a9bb858ee680d2253a41b030e81d8d8411c69 gamecode/hc/h2/progs.dat
+              715af7d4547d7cfa1947ba2ffdea55e4abedfeab4df099bfea291dcc3fbd6665 gamecode/hc/h2/progs.dat
               cd280d4d4101c688b63e2049675769fa3f285ba5a1840aee5297d9e93a3ad78a gamecode/hc/h2/progs2.dat
-              d2066b7e8a341fe4906f8dad6bcaa3352db09e583f992fc9bf6c1929a20f190d gamecode/hc/portals/progs.dat
+              9ac34cdb6ba595aa4e76b553c9ab73570c14c13e537650724ecbd9af46e098aa gamecode/hc/portals/progs.dat
               EOF
 
               # Our engine loads version 6 and 7 progs, Raven's only version

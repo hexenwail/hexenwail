@@ -1031,38 +1031,36 @@ void R_PartScript_Draw (qboolean showtris)
 
 #else	/* !GLQUAKE: the 8bpp renderer */
 
-static byte	ps_rgb15to8[32768];
-static qboolean	ps_rgb15to8_ready;
-
-static void PS_BuildPaletteMap (void)
+/* Resolve only colours that visible effects use. Index 255 is transparent
+ * and never selected, so index + 1 fits in a byte and zero means unseen. */
+static int PS_PaletteIndex (int rgb)
 {
-	int	i, c, best, bestd;
+	static byte	cache[32768];
+	int		r, g, b, c, best = 0, bestd = 0x7fffffff;
 
-	for (i = 0; i < 32768; i++)
+	if (cache[rgb])
+		return cache[rgb] - 1;
+
+	r = (rgb >> 10) * 255 / 31;
+	g = ((rgb >> 5) & 31) * 255 / 31;
+	b = (rgb & 31) * 255 / 31;
+	for (c = 0; c < 255; c++)
 	{
-		int	r = ((i >> 10) & 31) * 255 / 31;
-		int	g = ((i >> 5) & 31) * 255 / 31;
-		int	b = (i & 31) * 255 / 31;
+		int	dr = r - host_basepal[c * 3 + 0];
+		int	dg = g - host_basepal[c * 3 + 1];
+		int	db = b - host_basepal[c * 3 + 2];
+		int	d = dr * dr + dg * dg + db * db;
 
-		best = 0;
-		bestd = 0x7fffffff;
-		/* 255 is the transparent index in Hexen II's art */
-		for (c = 0; c < 255; c++)
+		if (d < bestd)
 		{
-			int	dr = r - host_basepal[c * 3 + 0];
-			int	dg = g - host_basepal[c * 3 + 1];
-			int	db = b - host_basepal[c * 3 + 2];
-			int	d = dr * dr + dg * dg + db * db;
-
-			if (d < bestd)
-			{
-				bestd = d;
-				best = c;
-			}
+			bestd = d;
+			best = c;
+			if (!d)
+				break;
 		}
-		ps_rgb15to8[i] = (byte) best;
 	}
-	ps_rgb15to8_ready = true;
+	cache[rgb] = (byte) (best + 1);
+	return best;
 }
 
 /* The software renderer draws particles one palette colour each, opaque or
@@ -1075,8 +1073,6 @@ void R_PartScript_DrawSoft (void)
 
 	if (!r_partscript_live || !ps_st.active || !host_basepal)
 		return;
-	if (!ps_rgb15to8_ready)
-		PS_BuildPaletteMap ();
 	memset (&tmp, 0, sizeof(tmp));
 
 	for (ei = 0; ei < ps_cfg->numeffects; ei++)
@@ -1100,7 +1096,7 @@ void R_PartScript_DrawSoft (void)
 			r = (int) (fminf (1, fmaxf (0, p->rgba[0] * k)) * 31 + 0.5f);
 			g = (int) (fminf (1, fmaxf (0, p->rgba[1] * k)) * 31 + 0.5f);
 			b = (int) (fminf (1, fmaxf (0, p->rgba[2] * k)) * 31 + 0.5f);
-			c = ps_rgb15to8[(r << 10) | (g << 5) | b];
+			c = PS_PaletteIndex ((r << 10) | (g << 5) | b);
 			if (additive || a < 0.6f)
 				c += 256;
 			VectorCopy (p->org, tmp.org);
