@@ -485,7 +485,7 @@ class Analysis:
         self.sources = {}
         self.enums = {}
         self.funcs = []
-        self.shader_syms = {p.stem for p in (root / "engine/shaders").glob("*.glsl")}
+        self.shader_syms = {p.stem for p in (root / "engine/shaders").glob("*.glsl") if p.is_file()}
         for d in SCAN_DIRS:
             for p in sorted(list((root / d).rglob("*.c")) + list((root / d).rglob("*.h"))):
                 rel = p.relative_to(root).as_posix()
@@ -503,6 +503,8 @@ class Analysis:
                     self.global_macros.setdefault(k, []).extend(v)
         # engine/shaders/glonly/*.glsl reach the C as string macros (TIER_CORE).
         for p in sorted((root / "engine/shaders/glonly").glob("*.glsl")):
+            if not p.is_file():
+                continue
             body = p.read_text().replace("\r", "")
             self.global_macros[p.stem.upper()] = [
                 Macro(p.stem.upper(), None, [Tok("str", body, "engine/shaders/glonly/" + p.name, 1)],
@@ -946,6 +948,8 @@ def offline_copies(shader_dir, variants, consts, errors):
     and vfiles the variant copies to (stage, defines, where)."""
     bodies = {}
     for p in sorted(shader_dir.glob("*.glsl")):
+        if not p.is_file():
+            continue
         st = stage_file(p.stem)
         if st:
             bodies[st] = expand_includes(shader_dir, p.read_text())
@@ -1080,6 +1084,8 @@ def main(argv=None):
                 errors.append("%s: const %s is passed by no program the C builds; remove it" % (where, k))
         # Every shader-side default of a const agrees with it.
         for p in sorted(list(shader_dir.glob("*.glsl")) + list(shader_dir.glob("*.inc"))):
+            if not p.is_file():
+                continue
             for m in re.finditer(r"^\s*#\s*define\s+([A-Z_][A-Z0-9_]*)\s+(\S+)", p.read_text(), re.M):
                 if m.group(1) in consts and m.group(2) != consts[m.group(1)][0]:
                     errors.append("engine/shaders/%s defaults %s to %s, %s pins %s"
@@ -1087,7 +1093,7 @@ def main(argv=None):
                                      consts[m.group(1)][0]))
 
     if args.vk_dir is not None:
-        have = {p.name for p in args.vk_dir.iterdir() if p.suffix in (".vert", ".frag", ".comp")} \
+        have = {p.name for p in args.vk_dir.iterdir() if p.suffix in (".vert", ".frag", ".comp") and p.is_file()} \
             if args.vk_dir.is_dir() else set()
         want = set(offline.values())
         for n in sorted(want - have):
