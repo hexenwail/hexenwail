@@ -19,7 +19,7 @@ static void R_MarkLeaves (void)
 	static qboolean was_novis;
 	qboolean novis = r_novis.integer != 0;
 	const byte *vis;
-	int i;
+	int i, numleafs;
 
 #ifdef GLQUAKE
 	if (mirror || r_waterpass)
@@ -35,21 +35,42 @@ static void R_MarkLeaves (void)
 	was_novis = novis;
 	r_visframecount++;
 	vis = novis ? NULL : Mod_LeafPVS (r_viewleaf, cl.worldmodel);
-	for (i = 0; i < cl.worldmodel->numleafs; i += 8)
+	numleafs = cl.worldmodel->numleafs;
+	for (i = 0; i < numleafs; i += 32)
 	{
-		unsigned int bits = vis ? vis[i >> 3] : 0xff;
-		int j;
+		unsigned int bits = ~0u;
+		int remaining = numleafs - i;
 
-		/* Stop at the last visible bit in each byte. The final byte can
-		 * have set padding bits; PVS bit zero names leaf one. */
-		for (j = i; bits && j < cl.worldmodel->numleafs; j++, bits >>= 1)
+		/* PVS bytes need not be aligned. Bit zero names leaf one. */
+		if (vis && remaining >= 32)
+		{
+			memcpy (&bits, vis + (i >> 3), sizeof(bits));
+			bits = LittleLong (bits);
+		}
+		else if (vis)
+		{
+			int j;
+			bits = 0;
+			for (j = 0; j < remaining; j += 8)
+				bits |= (unsigned int)vis[(i + j) >> 3] << j;
+		}
+		/* Ignore set padding bits, including the implicit ones for novis. */
+		if (remaining < 32)
+			bits &= (1u << remaining) - 1;
+
+		for (; bits; bits &= bits - 1)
 		{
 			mleaf_t *leaf;
 			mnode_t *node;
 
-			if (!(bits & 1))
-				continue;
-			leaf = &cl.worldmodel->leafs[j + 1];
+#if defined(__GNUC__) || defined(__clang__)
+			int bit = __builtin_ctz (bits);
+#else
+			int bit = 0;
+			while (!(bits & (1u << bit)))
+				bit++;
+#endif
+			leaf = &cl.worldmodel->leafs[i + bit + 1];
 			leaf->visframe = r_visframecount;
 			for (node = leaf->parent; node && node->visframe != r_visframecount; node = node->parent)
 				node->visframe = r_visframecount;

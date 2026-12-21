@@ -43,6 +43,7 @@ PRELUDE = r'''
 #include <strings.h>
 #include "brush_render_state.h"
 #include "bspfile.h"
+#include "q_endian.h"
 #define ASM_LINKAGE_BEGIN
 #define ASM_LINKAGE_END
 #include "mathlib.h"
@@ -359,6 +360,36 @@ static void check_refraction(void)
     refract_face = NULL;
 }
 
+static void check_leaf_marks(void)
+{
+    /* First and last bits of a word, a hidden word, then 11 bits and
+     * set padding. Leave space for the padding so bad marks are observable. */
+    byte pvs[] = {1, 0, 2, 0x80, 0, 4, 2, 0xfc};
+    mleaf_t leaves[97] = {{0}};
+    mnode_t root = {0}, visible = {.parent=&root}, hidden = {.parent=&root};
+    qmodel_t world = {.numleafs=75, .leafs=leaves};
+    cl.worldmodel = &world;
+    r_oldviewleaf = NULL;
+    r_viewleaf = leaves+1;
+    r_viewleaf->compressed_vis = pvs;
+    leaves[32].parent = &visible;
+    leaves[64].parent = &hidden;
+    R_MarkLeaves();
+    for (int i = 0; i <= 96; i++)
+        assert((leaves[i].visframe == r_visframecount) ==
+               (i == 1 || i == 32 || i == 66 || i == 75));
+    assert(visible.visframe == r_visframecount && root.visframe == r_visframecount);
+    assert(hidden.visframe != r_visframecount);
+    r_novis.integer = 1;
+    R_MarkLeaves();
+    for (int i = 0; i <= 96; i++)
+        assert((leaves[i].visframe == r_visframecount) == (i >= 1 && i <= 75));
+    assert(hidden.visframe == r_visframecount);
+    r_novis.integer = 0;
+    r_viewleaf = NULL;
+    cl.worldmodel = NULL;
+}
+
 static void check_pools(void)
 {
     byte pvs = 3, below = 3;
@@ -452,6 +483,7 @@ int main(void)
     mtexinfo_t texinfo = {&regular};
     msurface_t surface = {.texinfo=&texinfo};
     check_sprites();
+    check_leaf_marks();
     check_pools();
     check_refraction();
 
