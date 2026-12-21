@@ -12,6 +12,23 @@ from test_crouch_survey import Builder
 
 
 class CampaignSurveyTest(unittest.TestCase):
+    def test_entity_directory_requires_a_known_bsp_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'format.bsp'
+            data = bytearray(Builder().write([], '{ classname item_health }'))
+            cmd = [sys.executable, Path(__file__).with_name('campaign_item_survey.py'), path]
+            # BSP2 retains the entity directory layout; an unrelated version
+            # must not gain a plausible pickup count from those same bytes.
+            data[:4] = b'BSP2'
+            path.write_bytes(data)
+            self.assertIn('item_health', subprocess.check_output(cmd, text=True))
+            struct.pack_into('<i', data, 0, 30)
+            path.write_bytes(data)
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('unsupported BSP version 30', result.stderr)
+            self.assertNotIn('item_health', result.stdout)
+
     def test_missing_or_truncated_pak_reports_input_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'campaign.pak'

@@ -21,7 +21,7 @@ import re
 import struct
 import sys
 
-from crouch_survey import collect_maps, parse_entities
+from crouch_survey import BSPVERSION, collect_maps, parse_entities
 
 
 # HexenC doors.hc DOOR_REMOVE_PP/DOOR_NO_PP and triggers.hc
@@ -181,7 +181,9 @@ def main():
         header_size = 4 + 15 * 8  # version and fifteen lump descriptors
         if len(bsp) < header_size:
             parser.error(f'{source}: {name}: incomplete BSP header')
-        offset, size = struct.unpack_from('<ii', bsp, 4)  # entities: lump zero
+        version, offset, size = struct.unpack_from('<iii', bsp)  # entities: lump zero
+        if version not in (BSPVERSION, int.from_bytes(b'BSP2', 'little')):
+            parser.error(f'{source}: {name}: unsupported BSP version {version}')
         if size < 0 or offset < 0 or (size and offset < header_size) or offset + size > len(bsp):
             parser.error(f'{source}: {name}: invalid BSP entity lump')
         try:
