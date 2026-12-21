@@ -507,6 +507,12 @@ extern	cvar_t	r_alphasort;
 extern	cvar_t	r_vm_watch;	/* log viewmodel draw-state transitions (uhexen2-ac4c) */
 extern	cvar_t	r_external_textures;
 extern	cvar_t	r_texture_streaming;
+/* Texture choices baked into the loaded world and its model skins. */
+#define R_TEX_PENDING_EXTERNAL		(1u << 0)
+#define R_TEX_PENDING_LEGACY_ALPHA	(1u << 1)
+#define R_TEX_PENDING_FULLBRIGHTS	(1u << 2)
+unsigned int R_TextureSettingsPending (void);
+qboolean R_TextureSettingsCanRestart (void);
 extern	cvar_t	gl_finish;
 void R_TextureExternal_Deprecated (cvar_t *var);	/* uhexen2-yz1b */
 extern	cvar_t	r_texture_external;

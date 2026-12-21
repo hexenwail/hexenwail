@@ -37,6 +37,9 @@
 #include "gl_texteff.h"		/* R_TextEff_Apply for per-map packs */
 #include "mdl_warp_math.h"
 #include "bspx.h"
+#ifdef USE_SDL_GPU
+#include "rg_device.h"
+#endif
 
 static qmodel_t*	loadmodel;
 static char	loadname[MAX_QPATH];	/* for hunk tags */
@@ -102,6 +105,41 @@ static cvar_t	r_replacement_restore_alpha = {"r_replacement_restore_alpha", "1",
  * Set 0 for a pack authored against current semantics.  uhexen2-4y6w */
 static cvar_t	r_legacy_special_trans_alpha = {"r_legacy_special_trans_alpha", "1", CVAR_ARCHIVE};
 
+/* A streamed texture can be first seen long after the map was loaded.
+ * Keep it on the same settings as its neighbours until the whole set is
+ * rebuilt, even if the player changes a setting and then changes it back. */
+static unsigned int mod_texture_settings;
+
+static unsigned int Mod_TextureSettings (void)
+{
+	return (r_external_textures.integer ? R_TEX_PENDING_EXTERNAL : 0) |
+	       (r_legacy_special_trans_alpha.integer ? R_TEX_PENDING_LEGACY_ALPHA : 0) |
+	       (gl_fullbrights.integer ? R_TEX_PENDING_FULLBRIGHTS : 0);
+}
+
+static unsigned int Mod_ActiveTextureSettings (void)
+{
+	return mod_texture_world ? mod_texture_settings : Mod_TextureSettings ();
+}
+
+unsigned int R_TextureSettingsPending (void)
+{
+	return mod_texture_world ? mod_texture_settings ^ Mod_TextureSettings () : 0;
+}
+
+qboolean R_TextureSettingsCanRestart (void)
+{
+#ifdef __EMSCRIPTEN__
+	return false;	/* the browser owns the canvas */
+#else
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		return false;	/* vid_restart changes the window, not the textures */
+#endif
+	return true;
+#endif
+}
+
 static byte	mod_novis[(MAX_MAP_LEAFS+7)/8];
 
 // 650 should be enough with model handle recycling, but.. (Pa3PyX)
@@ -121,7 +159,7 @@ static qboolean	spr_reload_only = false;
 
 static qboolean Mod_StreamAliasSkins (void)
 {
-	return r_texture_streaming.integer && r_external_textures.integer;
+	return r_texture_streaming.integer && (Mod_ActiveTextureSettings () & R_TEX_PENDING_EXTERNAL);
 }
 
 static void Mod_FreePendingSkins (qmodel_t *mod)
@@ -951,16 +989,20 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 		if (!mod_texture_world && !q_strncasecmp (mod->name, "maps/", 5))
 		{
 			unsigned int previous = mod_mapdirs;
+			unsigned int settings = Mod_TextureSettings ();
+			qboolean changed = settings != mod_texture_settings;
 
 			mod_texture_world = mod;
+			mod_texture_settings = settings;
 			mod_mapdirs = IMG_SetTextureMap (mod->name);
 			Mod_LoadBrushModel (mod, buf, filesize);
 
-			/* A cache can survive a map change with gl_purge_maptex 0.
+			/* Cached skins survive a same-map reload or gl_purge_maptex 0,
+			 * but not a change to the settings they were uploaded with.
 			 * TextEff was loaded at startup or at the preceding purge,
 			 * before the new map was known. Refresh only on entering
 			 * or leaving a map that can change those images. */
-			if (mod_mapdirs & IMG_MAP_MODELS)
+			if (changed || (mod_mapdirs & IMG_MAP_MODELS))
 				Mod_InvalidateAliasModels ();
 			if ((previous | mod_mapdirs) & IMG_MAP_TEXTEFF)
 				R_TextEff_Apply ();
@@ -1140,7 +1182,7 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 			 * and fence surfaces never get the additive pass. */
 			if (tx->name[0] != '*' && tx->name[0] != '{' &&
 			    strncmp(tx->name, "sky", 3) != 0 &&
-			    gl_fullbrights.integer)
+			    (Mod_ActiveTextureSettings () & R_TEX_PENDING_FULLBRIGHTS))
 			{
 				imgreplace_t	glow;
 
@@ -1225,7 +1267,7 @@ static void Mod_PrepareBrushTexture (texture_t *tx, const char *modelname)
 	tx->gl_gloss_texturenum = 0;
 	tx->gl_orm = false;
 
-	if (r_texture_streaming.integer && r_external_textures.integer &&
+	if (r_texture_streaming.integer && (Mod_ActiveTextureSettings () & R_TEX_PENDING_EXTERNAL) &&
 	    strncmp (tx->name, "sky", 3))
 	{
 		/* mod_known owns the name for the lifetime of this texture, also
@@ -1355,7 +1397,7 @@ static void Mod_LoadTextures (lump_t *l)
 		}
 
 #ifdef WAL_TEXTURES
-		if (!r_external_textures.integer)
+		if (!(Mod_ActiveTextureSettings () & R_TEX_PENDING_EXTERNAL))
 			goto bsp_tex_internal;
 		// try an external wal texture file first
 		q_snprintf (texname, sizeof(texname), "textures/%.16s.wal", mt->name);
@@ -1576,6 +1618,7 @@ void Mod_ReloadTextures (void)
 {
 	int			j;
 
+	mod_texture_settings = Mod_TextureSettings ();
 	if (mod_texture_world)
 		mod_mapdirs = IMG_SetTextureMap (mod_texture_world->name);
 
@@ -1830,7 +1873,8 @@ static void Mod_LoadLighting (lump_t *l)
 	// bound the gl_coloredlight value
 	if (gl_coloredlight.integer < 0)
 		Cvar_Set ("gl_coloredlight", "0");
-	gl_coloredstatic = gl_coloredlight.integer;
+	if (loadmodel == mod_texture_world)
+		gl_coloredstatic = gl_coloredlight.integer;
 
 	loadmodel->lightdata = NULL;
 	mod_lightsamples = 0;
@@ -3977,7 +4021,7 @@ static GLuint Mod_LoadFullbrightTexture (const char *name, const byte *data, int
 	int	first = flags & TEX_QUAKE_PALETTE ? 224 : vid.fullbright;
 	int	end = flags & TEX_QUAKE_PALETTE ? 256 : 255;
 
-	if (first < 1 || first > 255 || !gl_fullbrights.integer)
+	if (first < 1 || first > 255 || !(Mod_ActiveTextureSettings () & R_TEX_PENDING_FULLBRIGHTS))
 		return 0;
 
 	s = width * height;
@@ -4163,7 +4207,7 @@ static void Mod_LegacySpecialTransAlpha (imgreplace_t *rep, int mdl_flags)
 {
 	int	i, n;
 
-	if (!r_legacy_special_trans_alpha.integer)
+	if (!(Mod_ActiveTextureSettings () & R_TEX_PENDING_LEGACY_ALPHA))
 		return;
 	if (!(mdl_flags & EF_SPECIAL_TRANS))
 		return;
@@ -4365,7 +4409,8 @@ static void Mod_UploadAliasSkin (qmodel_t *mod, aliashdr_t *hdr, int i, int slot
 
 		/* The palette fullbrights are gone. Only a sidecar can glow. */
 		hdr->gl_fb_texturenum[i][slot] = 0;
-		if (gl_fullbrights.integer && IMG_LoadReplacementGlow (name, NULL, &rep))
+		if ((Mod_ActiveTextureSettings () & R_TEX_PENDING_FULLBRIGHTS) &&
+		    IMG_LoadReplacementGlow (name, NULL, &rep))
 		{
 			hdr->gl_fb_texturenum[i][slot] =
 				GL_LoadReplacement (fbname, &rep, TEX_MIPMAP | TEX_ALPHA);

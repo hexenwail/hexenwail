@@ -124,6 +124,8 @@ Planned:
 </tr>
 </table>
 
+In **Options > Display**, a `*` beside a changed value means it has not taken effect yet. Highlight the row for the next step: **Apply Changes** restarts video in place, **next map load** rebuilds map data, and changing **Renderer** requires quitting and reopening the game. Live settings do not need Apply.
+
 ### SDL_GPU renderer (opt-in, experimental)
 OpenGL stays the default. The Linux and Windows clients also carry a second backend on SDL_GPU, started with `-gpu` on the command line or with Options > Display > Rendering > Renderer (`r_renderer`, takes effect at the next start). The choice belongs to the machine, not the mod: it is saved in `renderer.cfg` at the root of the user directory and every game and mod starts with it, whatever its own `config.cfg` says:
 - Vulkan on Linux and Windows; Direct3D 12 on Windows (picked in the menu, or tried when Vulkan cannot start). A macOS build exists in CI only: it has no OpenGL and draws through Metal.

@@ -14,6 +14,8 @@ cvar_t r_offsetmapping = {"r_offsetmapping"};
 cvar_t r_hdr_irisadaptation = {"r_hdr_irisadaptation"};
 static float density;
 static int writes;
+static qboolean mode_pending, can_restart;
+static unsigned int texture_pending;
 
 void Key_SetDest (keydest_t dest) { assert (dest == key_menu); }
 /* menu.c routes its sounds through M_LocalSound with an S_LocalSound macro
@@ -27,7 +29,9 @@ int FS_QuakeMode (void) { return 0; }
 int FS_QuakeModeForGame (const char *dir) { (void)dir; return 0; }
 qboolean MQ_Ready (void) { return false; }
 int q_strcasecmp (const char *s1, const char *s2) { return strcasecmp (s1, s2); }
-qboolean VID_MenuNeedApply (void) { return false; }
+qboolean VID_MenuNeedApply (void) { return mode_pending; }
+qboolean R_TextureSettingsCanRestart (void) { return can_restart; }
+unsigned int R_TextureSettingsPending (void) { return texture_pending; }
 
 void Cvar_SetValueQuick (cvar_t *var, float value)
 {
@@ -116,6 +120,18 @@ int main (void)
 	cross_count = 0;
 	Press (K_GP_B);
 	assert (m_state == m_display);
+	/* A mode change always offers Apply. A texture-only change offers
+	 * it only if this backend's video restart actually reloads textures. */
+	assert (M_Display_IsSkip (DISP_APPLY));
+	texture_pending = R_TEX_PENDING_FULLBRIGHTS;
+	assert (M_Display_IsSkip (DISP_APPLY));
+	can_restart = true;
+	assert (!M_Display_IsSkip (DISP_APPLY));
+	can_restart = false;
+	mode_pending = true;
+	assert (!M_Display_IsSkip (DISP_APPLY));
+	mode_pending = false;
+	texture_pending = 0;
 	Search ("Image");
 	assert (!M_Display_IsSkip (DISP_ADVANCED));
 	M_Menu_Advanced_f ();

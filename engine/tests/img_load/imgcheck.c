@@ -459,6 +459,16 @@ static void Case_LegacyPaths (void)
 	data = IMG_LoadExternalTexture ("TextEff/grain", &w, &h, &a);
 	Check (data && data[0] == 120, "legacy: direct TextEff wins");
 	free (data);
+	/* A later streaming lookup must not see a different pack halfway
+	 * through a map, but reloading the same map must pick up the change. */
+	r_external_textures.integer = 0;
+	Check (IMG_LoadReplacement ("*stream", map, true, &rep) && rep.rgba && rep.rgba[0] == 110,
+	       "legacy: pending HD toggle keeps streamed textures consistent");
+	IMG_FreeReplacement (&rep);
+	IMG_SetTextureMap (map);
+	Check (!IMG_LoadReplacement ("*stream", map, true, &rep),
+	       "legacy: reloading textures applies HD toggle");
+	r_external_textures.integer = 1;
 	IMG_SetTextureMap ("maps/another.bsp");
 	Check (!IMG_LoadSpriteFrameReplacement ("models/spark.spr", 1, &rep),
 	       "legacy: map-local sprite not carried over");
