@@ -1121,8 +1121,8 @@
           # `typedef enum { false, true } qboolean` is not valid C23, and
           # strcmpi as strcasecmp.  Its sources #include "hcc.h" etc. while
           # the files are HCC.H-cased, so the build adds lowercase links.
-          # Checked against upstream's own win32 hcc.exe (v1.0.6 release,
-          # run under Wine): both compile fbbfb36 to the same bytes.
+          # Checked against upstream's own win32 hcc.exe (v1.0.7 release,
+          # run under Wine): both compile b8cd927 to the same bytes.
           jshexen2-hcc = pkgs.stdenv.mkDerivation {
             pname = "jshexen2-hcc";
             version = "1.0.7";
@@ -1186,7 +1186,7 @@
           # them in lowercase; the build copies each one under the name
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
-            rev = "0beb5d62c6e34c22da241180a63fba8fc0606ef3";
+            rev = "b8cd927349f897f08082abe093e09478899b3ded";
             compiler = self.packages.${system}.jshexen2-hcc;
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
@@ -1206,7 +1206,7 @@
               owner = "KoMiKoZa";
               repo = "jsHexen2-progs";
               inherit rev;
-              hash = "sha256-P/82959m0hwZC8SLRjp4cUtoE/hGRoo39c7HNZALJVg=";
+              hash = "sha256-OJlAv5AFUceQ//Jg/g+nSYhZhYm4x/8A92JBDvHbaJo=";
             };
 
             nativeBuildInputs = [ compiler pkgs.python3 ];
@@ -1246,7 +1246,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=d4194581e65eedd16ae0eccf1be8e165c07c4e63502b4c8a98f888f32d83f1c1
+              want=c39a7075e228ae97205e98adbb7ad1a28348f048e24b8d1c21a6c309172f771d
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2
