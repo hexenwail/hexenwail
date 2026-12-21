@@ -1359,6 +1359,13 @@ restart commands have no equivalent.
 
 ### Controls
 
+**Options → Reset to Defaults** restores keyboard, mouse and gamepad
+bindings, clears custom double taps, and resets mouse settings, HUD layout
+and sound levels. The modern defaults use the Full HUD and All Codecs music,
+with MIDI volume linked to music volume. A mod's own controls, HUD and
+audio defaults take precedence. Your name, colour, class, screen mode and
+device selections stay unchanged.
+
 - `cl_alwaysrun 1` makes `+speed` **walk** while held. With 0 it runs while
   held. Unlike jsHexen2, holding the speed key isn't always a request to run.
 - Use `freelook 1` for continuous mouse look, or `freelook 0` and

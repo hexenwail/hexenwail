@@ -3300,21 +3300,53 @@ static void M_Options_Draw (void)
 }
 
 
-/* Filter in place so resetting controls doesn't replay a mod's startdemos
- * or video settings. A saved profile can also contain an explicit unbindall. */
-static char *M_BindingScript (const char *name, qboolean saved)
+static void M_SnapshotMusic (void)
 {
-	unsigned int	path_id;
-	char		*text, *cmd, *end, *out;
+	if (!old_bgmtype[0])
+	{
+		q_strlcpy (old_bgmtype, bgmtype.string, sizeof(old_bgmtype));
+		old_extmusic = (bgm_extmusic.value != 0);
+	}
+}
 
-	text = (char *) FS_LoadTempFile (name, &path_id);
-	if (!text || path_id != FS_GetGamedirPathID ())
-		return NULL;
-	out = cmd = text;
+/* Reset owns these settings, not everything a legacy default.cfg happens
+ * to contain. Use the same list for the engine baseline and mod overrides. */
+static const char *const reset_settings[] =
+{
+	"sensitivity", "m_pitch", "m_yaw", "m_forward", "m_side",
+	"lookspring", "lookstrafe", "freelook", "m_filter", "m_accel",
+	"viewsize", "volume", "bgmvolume", "midi_volume", "bgmtype", "bgm_extmusic"
+};
+
+typedef enum { RESET_BINDS, RESET_SETTINGS, SAVED_BINDS } bindscript_t;
+
+static qboolean M_KeepBindingCommand (const char *name, bindscript_t mode)
+{
+	size_t i;
+
+	if (!q_strcasecmp (name, "bind") || !q_strcasecmp (name, "bind2") ||
+	    !q_strcasecmp (name, "unbind") || !q_strcasecmp (name, "unbind2"))
+		return true;
+	if (mode == SAVED_BINDS)
+		return !q_strcasecmp (name, "unbindall");
+	if (mode == RESET_SETTINGS)
+		for (i = 0; i < sizeof(reset_settings) / sizeof(reset_settings[0]); i++)
+			if (!q_strcasecmp (name, reset_settings[i]))
+				return true;
+	return false;
+}
+
+/* Compact a temporary script in place. Never replay startup commands,
+ * player identity, video mode or device selection on a menu reset. */
+static char *M_FilterBindings (char *text, bindscript_t mode)
+{
+	char *cmd = text, *out = text, *end;
 
 	while (*cmd)
 	{
 		qboolean quoted = false;
+		char *sep, saved;
+		qboolean keep;
 
 		/* Match Cbuf_Execute: a quoted binding can itself contain ';'. */
 		for (end = cmd; *end && *end != '\n' && (*end != ';' || quoted); end++)
@@ -3324,8 +3356,12 @@ static char *M_BindingScript (const char *name, qboolean saved)
 			*end++ = '\0';
 		while (*cmd == ' ' || *cmd == '\t')
 			cmd++;
-		if ((!q_strncasecmp (cmd, "bind", 4) && (cmd[4] == ' ' || cmd[4] == '\t')) ||
-		    (saved && !q_strcasecmp (cmd, "unbindall")))
+		sep = cmd + strcspn (cmd, " \t\r");
+		saved = *sep;
+		*sep = '\0';
+		keep = M_KeepBindingCommand (cmd, mode);
+		*sep = saved;
+		if (keep)
 		{
 			size_t len = strlen (cmd);
 			if (out != cmd)
@@ -3340,18 +3376,59 @@ static char *M_BindingScript (const char *name, qboolean saved)
 	return text;
 }
 
-static void M_QueueModBinds (void)
+static char *M_ModBindings (const char *name, bindscript_t mode)
 {
-	char *binds;
-	if (FS_GetGamedirPathID () == 1U || FS_GetGamedirPathID () == FS_GetPortalsPathID () ||
-	    FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg"))
-		return;
-	binds = M_BindingScript ("autoexec.cfg", false);
+	unsigned int source;
+	char *text = (char *) FS_LoadTempFile (name, &source);
+	if (!text || source != FS_GetGamedirPathID ())
+		return NULL;
+	return M_FilterBindings (text, mode);
+}
+
+static void M_QueueBindings (const char *binds)
+{
 	if (binds && *binds)
 	{
 		Cbuf_AddText (binds);
 		Cbuf_AddText ("\n");
 	}
+}
+
+static void M_ResetDefaults (void)
+{
+	unsigned int source;
+	qboolean modern = Cvar_VariableValue ("cfg_enginedefaults") != 0;
+	qboolean base;
+	char *text;
+	size_t i;
+
+	M_SnapshotMusic ();
+	Key_ResetBindings ();
+	for (i = 0; i < sizeof(reset_settings) / sizeof(reset_settings[0]); i++)
+		if (Cvar_FindVar (reset_settings[i]))
+			Cvar_Reset (reset_settings[i]);
+#ifndef _NO_SOUND
+	/* Don't let the next mute toggle restore pre-reset volumes. */
+	Cvar_Reset ("sfx_mutedvol");
+	Cvar_Reset ("bgm_mutedvol");
+	Cvar_Reset ("midi_mutedvol");
+#endif
+
+	/* Base bindings supply function keys and secondary controls. Apply
+	 * modern controls over them, but underneath a mod's own choices. */
+	text = (char *) FS_LoadTempFile ("default.cfg", &source);
+	base = !text || source == 1U || source == FS_GetPortalsPathID ();
+	if (modern && !base)
+		Cbuf_AddText ("defaultcontrols\n");
+	if (text)
+		M_QueueBindings (M_FilterBindings (text, modern && base ? RESET_BINDS : RESET_SETTINGS));
+	if (modern && base)
+		Cbuf_AddText ("defaultcontrols\n");
+
+	if (FS_GetGamedirPathID () != 1U && FS_GetGamedirPathID () != FS_GetPortalsPathID () &&
+	    !FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg"))
+		M_QueueBindings (M_ModBindings ("autoexec.cfg", RESET_SETTINGS));
+	vid.recalc_refdef = 1;
 }
 
 /* What Enter on an Options row does; the Quake options page (#1227) runs
@@ -3380,13 +3457,7 @@ static void M_Options_Enter (int opt)
 		Con_ToggleConsole_f ();
 		break;
 	case OPT_DEFAULTS:
-		/* Some loose default.cfg files set _cl_playerclass to zero.
-		 * Restore the selection after exec without sending a class
-		 * change to the server. Keep mouselook on for older configs. */
-		Cbuf_AddText (va ("unbindall\nexec default.cfg\n_cl_playerclass %d\n+mlook\n",
-				  cl_playerclass.integer));
-		M_QueueModBinds ();
-		vid.recalc_refdef = 1;
+		M_ResetDefaults ();
 		break;
 	}
 }
@@ -5849,12 +5920,7 @@ static void M_Menu_Sound_f (void)
 	Key_SetDest (key_menu);
 	m_state = m_sound;
 	m_entersound = true;
-
-	if (old_bgmtype[0] == 0)
-	{
-		q_strlcpy(old_bgmtype, bgmtype.string, sizeof(old_bgmtype));
-		old_extmusic = (bgm_extmusic.value != 0);
-	}
+	M_SnapshotMusic ();
 }
 
 /* Music Type, in the order Right steps through it.  Every state sets both
@@ -7644,7 +7710,7 @@ static void M_DefaultControls_f (void)
 			return;
 		if (FS_UserdirHasFile (fs_gamedir_nopath, "config.cfg"))
 		{
-			char *saved = M_BindingScript ("config.cfg", true);
+			char *saved = M_ModBindings ("config.cfg", SAVED_BINDS);
 			if (saved && *saved)
 				Cbuf_InsertText (saved);
 			return;
@@ -7658,7 +7724,14 @@ static void M_DefaultControls_f (void)
 	if (profile != KB_SOT)
 		Key_SetBinding (K_MOUSE2, "+jump");
 	else
+	{
 		Key_SetBinding ('5', NULL);
+		Key_SetBinding (K_GP_X, "impulse 5");
+		Key_SetBinding (K_GP_Y, "invuse");
+		Key_SetBinding (K_GP_LTRIGGER, "+impulseuse");
+		Key_SetBinding (K_GP_DPAD_UP, "+showmap");
+		Key_SetBinding (K_GP_DPAD_DOWN, "impulse 22");
+	}
 	if (profile == KB_QUAKE)
 	{
 		Key_SetBinding (K_ENTER, NULL);
@@ -7668,6 +7741,11 @@ static void M_DefaultControls_f (void)
 		Key_SetBinding ('q', "impulse 12");
 		Key_SetBinding ('e', "impulse 10");
 		Key_SetBinding (K_MOUSE3, NULL);
+		Key_SetBinding (K_GP_B, "+movedown");
+		Key_SetBinding (K_GP_X, "+showinfo");
+		Key_SetBinding (K_GP_LTHUMB, "+speed");
+		Key_SetBinding (K_GP_DPAD_LEFT, "impulse 12");
+		Key_SetBinding (K_GP_DPAD_RIGHT, "impulse 10");
 	}
 	for (i = 0; i < NUM_CONTROLS; i++)
 		if ((controls[i].profiles & profile) && controls[i].key)

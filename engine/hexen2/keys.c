@@ -176,6 +176,10 @@ static keyname_t keynames[] =
 	{"GP_RTHUMB", K_GP_RTHUMB},
 	{"GP_BACK", K_GP_BACK},
 	{"GP_START", K_GP_START},
+	{"GP_DPAD_UP", K_GP_DPAD_UP},
+	{"GP_DPAD_DOWN", K_GP_DPAD_DOWN},
+	{"GP_DPAD_LEFT", K_GP_DPAD_LEFT},
+	{"GP_DPAD_RIGHT", K_GP_DPAD_RIGHT},
 
 	{"GP_A_ALT", K_GP_A_ALT},
 	{"GP_B_ALT", K_GP_B_ALT},
@@ -1208,6 +1212,44 @@ void Key_WriteBindings (FILE *f)
 }
 
 
+/* A menu reset clears both layers. Plain unbindall remains the normal
+ * layer only, as expected by existing configs and mod scripts. */
+void Key_ResetBindings (void)
+{
+	int i;
+
+	for (i = 0; i < MAX_KEYS; i++)
+	{
+		if (keybindings[i])
+			Key_SetBinding (i, NULL);
+		if (doublebindings[i])
+		{
+			Z_Free (doublebindings[i]);
+			doublebindings[i] = NULL;
+		}
+	}
+
+// default gamepad bindings
+	Key_SetBinding (K_GP_RTRIGGER, "+attack");
+	Key_SetBinding (K_GP_LTRIGGER, "+jump");
+	Key_SetBinding (K_GP_RSHOULDER, "impulse 10");	/* next weapon */
+	Key_SetBinding (K_GP_LSHOULDER, "impulse 12");	/* prev weapon */
+	Key_SetBinding (K_GP_A, "+jump");
+	Key_SetBinding (K_GP_B, "+crouch");
+	Key_SetBinding (K_GP_X, "impulse 23");		/* use artifact */
+	Key_SetBinding (K_GP_Y, "+jump");
+	Key_SetBinding (K_GP_LTHUMB, "impulse 13");	/* lift object */
+	Key_SetBinding (K_GP_RTHUMB, "+altmodifier");	/* hold for second layer */
+	Key_SetBinding (K_GP_START, "togglemenu");
+	Key_SetBinding (K_GP_BACK, "toggleconsole");
+	Key_SetBinding (K_GP_DPAD_LEFT, "invleft");	/* prev inventory item */
+	Key_SetBinding (K_GP_DPAD_RIGHT, "invright");	/* next inventory item */
+
+// default keyboard bindings — inventory cycle on classic Doom/Heretic/Hexen keys
+	Key_SetBinding ('[', "invleft");
+	Key_SetBinding (']', "invright");
+}
+
 /*
 ===================
 Key_Init
@@ -1299,25 +1341,7 @@ void Key_Init (void)
 	keyreserved[K_KP_NUMLOCK] = true;
 	keyreserved[K_PAUSE] = true;
 
-// default gamepad bindings
-	Key_SetBinding (K_GP_RTRIGGER, "+attack");
-	Key_SetBinding (K_GP_LTRIGGER, "+jump");
-	Key_SetBinding (K_GP_RSHOULDER, "impulse 10");	/* next weapon */
-	Key_SetBinding (K_GP_LSHOULDER, "impulse 12");	/* prev weapon */
-	Key_SetBinding (K_GP_A, "+jump");
-	Key_SetBinding (K_GP_B, "+crouch");
-	Key_SetBinding (K_GP_X, "impulse 23");		/* use artifact */
-	Key_SetBinding (K_GP_Y, "+jump");
-	Key_SetBinding (K_GP_LTHUMB, "impulse 13");	/* lift object */
-	Key_SetBinding (K_GP_RTHUMB, "+altmodifier");	/* hold for second layer */
-	Key_SetBinding (K_GP_START, "togglemenu");
-	Key_SetBinding (K_GP_BACK, "toggleconsole");
-	Key_SetBinding (K_GP_DPAD_LEFT, "invleft");	/* prev inventory item */
-	Key_SetBinding (K_GP_DPAD_RIGHT, "invright");	/* next inventory item */
-
-// default keyboard bindings — inventory cycle on classic Doom/Heretic/Hexen keys
-	Key_SetBinding ('[', "invleft");
-	Key_SetBinding (']', "invright");
+	Key_ResetBindings ();
 
 // register our functions
 	Cmd_AddCommand ("bind",Key_Bind_f);
