@@ -214,10 +214,22 @@ def measure(out, shots):
 
     rows = []
     for k, (name, _extra) in enumerate(VARIANTS):
-        fr = np.stack([lum(np.asarray(Image.open(os.path.join(shots, f)).convert('RGB'),
-                                      dtype=np.float64))
-                       for f in files[FRAMES * k:FRAMES * (k + 1)]])
-        h, w = fr.shape[1:]
+        # Welford's per-pixel mean and sum of squared deviations: keep only
+        # image-sized arrays, not all 64 float64 luminance frames.
+        for n, f in enumerate(files[FRAMES * k:FRAMES * (k + 1)], 1):
+            with Image.open(os.path.join(shots, f)) as image:
+                frame = lum(np.asarray(image.convert('RGB')))
+            if n == 1:
+                mean = frame
+                m2 = np.zeros_like(mean)
+                continue
+            if frame.shape != mean.shape:
+                sys.exit('scanline_probe: inconsistent screenshot dimensions: %s' % f)
+            delta = frame - mean
+            mean += delta / n
+            frame -= mean
+            m2 += np.multiply(delta, frame, out=delta)
+        h, w = mean.shape
         # The floor from below the horizon's churn (the vanishing point is
         # about 37% down at pitch 12; far-distance aliasing and the light
         # pools sweeping past dominate the next few rows in every variant)
@@ -225,12 +237,13 @@ def measure(out, shots):
         # the side walls.  It has to reach well up: the near floor is
         # magnified, mip 0, and every mip switch is farther out.
         y0, y1, x0, x1 = int(h * 0.45), int(h * 0.90), int(w * 0.35), int(w * 0.65)
-        mean, std = fr.mean(axis=0), fr.std(axis=0)
+        m2 /= FRAMES
+        std = np.sqrt(m2, out=m2)
         fixed, frow = step_score(mean, y0, y1, x0, x1)
         seam, srow = step_score(std, y0, y1, x0, x1)
         save(mean, os.path.join(out, 'mean-%s.png' % name))
         save(std, os.path.join(out, 'std-%s.png' % name))
-        rows.append((name, fixed, frow, seam, srow, float(fr[:, y0:y1, x0:x1].mean())))
+        rows.append((name, fixed, frow, seam, srow, float(mean[y0:y1, x0:x1].mean())))
     return rows
 
 
