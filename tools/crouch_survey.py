@@ -900,8 +900,15 @@ def main(argv=None):
                     help='hide entity-free areas smaller than this (default 16)')
     ap.add_argument('--format', choices=('table', 'json', 'md'), default='table')
     a = ap.parse_args(argv)
-    only = set(a.map.lower().split(',')) if a.map else None
-    maps = collect_maps(a.inputs, only)
+    only = None if a.map is None else {name.strip().lower() for name in a.map.split(',')}
+    if only and '' in only:
+        ap.error('--map requires nonempty map names')
+    try:
+        maps = collect_maps(a.inputs, only)
+    except (OSError, ValueError) as exc:
+        ap.error(str(exc))
+    if only and (missing := only.difference(maps)):
+        ap.error('map not found: ' + ', '.join(sorted(missing)))
     objsizes = object_sizes(a.gamecode.split(',') if a.gamecode else default_gamecode())
     jobs = [(n, s, d, a.step, objsizes) for n, (s, d) in sorted(maps.items())]
     if a.jobs > 1:
