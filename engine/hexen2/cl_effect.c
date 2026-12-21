@@ -67,8 +67,8 @@ static int	EffectEntityCount;
 //
 //==========================================================================
 
-/* Demo rewind (cl_demo.c, GitHub #76).  cl.Effects rides in the cl snapshot;
- * the entities its effects index, and the HexenWorld effect RNG, are here. */
+/* Demo rewind (cl_demo.c, GitHub #76).  cl.Effects and its active bits ride
+ * in the cl snapshot; the entities they index and the HW RNG are here. */
 void CL_Effects_SaveState (demostate_t *s)
 {
 	DemoState_Put (s, EffectEntities, sizeof(EffectEntities));
@@ -92,6 +92,7 @@ void CL_InitEffects (void)
 void CL_ClearEffects (void)
 {
 	memset(cl.Effects, 0, sizeof(cl.Effects));
+	memset(cl.active_effects, 0, sizeof(cl.active_effects));
 	memset(EntityUsed, 0, sizeof(EntityUsed));
 	EffectEntityCount = 0;
 }
@@ -233,6 +234,16 @@ static void CL_FreeEffect (int idx)
 	}
 
 	memset(&cl.Effects[idx], 0, sizeof(struct EffectT));
+	cl.active_effects[idx >> 5] &= ~(1u << (idx & 31));
+}
+
+static void CL_StartEffect (int idx, int type)
+{
+	/* Clear and free both leave the whole slot zeroed. */
+	if (cl.Effects[idx].type)
+		CL_FreeEffect (idx);
+	cl.Effects[idx].type = type;
+	cl.active_effects[idx >> 5] |= 1u << (idx & 31);
 }
 
 //==========================================================================
@@ -334,12 +345,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 	/* -1 is MSG_ReadByte's truncated-packet sentinel, not a slot. */
 	if (idx < 0 || idx >= MAX_EFFECTS)
 		return;
-	if (cl.Effects[idx].type)
-		CL_FreeEffect(idx);
-
-	memset(&cl.Effects[idx], 0, sizeof(struct EffectT));
-
-	cl.Effects[idx].type = override_type >= 0 ? override_type : wire_type;
+	CL_StartEffect (idx, override_type >= 0 ? override_type : wire_type);
 
 	switch (cl.Effects[idx].type)
 	{
@@ -1559,17 +1565,14 @@ void CL_MultiHWEffect (const vec3_t origin, const vec3_t velocity,
 	for (i = 0; i < 3; ++i)
 	{
 		idx = slots[i];
-		if (cl.Effects[idx].type)
-			CL_FreeEffect (idx);
-		memset (&cl.Effects[idx], 0, sizeof(cl.Effects[idx]));
-		cl.Effects[idx].type = CE_HW_RAVENPOWER;
+		CL_StartEffect (idx, CE_HW_RAVENPOWER);
 		VectorCopy (origin, cl.Effects[idx].ef.Missile.origin);
 		VectorCopy (velocity, cl.Effects[idx].ef.Missile.velocity);
 		CL_VectorToAngles (velocity, cl.Effects[idx].ef.Missile.angle);
 		cl.Effects[idx].ef.Missile.entity_index = NewEffectEntity ();
 		if (cl.Effects[idx].ef.Missile.entity_index == -1)
 		{
-			memset (&cl.Effects[idx], 0, sizeof(cl.Effects[idx]));
+			CL_FreeEffect (idx);
 			continue;
 		}
 		ent = &EffectEntities[cl.Effects[idx].ef.Missile.entity_index];
@@ -1588,10 +1591,27 @@ static void CL_LinkEntity (entity_t *ent)
 	}
 }
 
+/* Index of the lowest set bit in a nonempty word. */
+static int CL_FirstEffectBit (unsigned int bits)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	return __builtin_ctz (bits);
+#else
+	int bit = 0;
+	while (!(bits & 1u))
+	{
+		bits >>= 1;
+		++bit;
+	}
+	return bit;
+#endif
+}
+
 void CL_UpdateEffects (void)
 {
 	int		i;
-	int		idx, cur_frame;
+	int		base, idx, cur_frame;
+	unsigned int	pending;
 	vec3_t		mymin, mymax;
 	float		frametime;
 //	edict_t		test;
@@ -1610,10 +1630,12 @@ void CL_UpdateEffects (void)
 		return;
 //	Con_Printf("Here at %f\n",cl.time);
 
-	for (idx = 0 ; idx < MAX_EFFECTS ; idx++)
+	/* Preserve slot order for RNG and visible entities. An effect may
+	 * free itself during the update, so walk a local copy of each word. */
+	for (base = 0; base < MAX_EFFECTS; base += 32)
+	for (pending = cl.active_effects[base >> 5]; pending; pending &= pending - 1)
 	{
-		if (!cl.Effects[idx].type)
-			continue;
+		idx = base + CL_FirstEffectBit (pending);
 
 		switch (cl.Effects[idx].type)
 		{
