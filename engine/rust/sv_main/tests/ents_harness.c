@@ -1112,6 +1112,11 @@ static void gen_case (scenario_t *sc, int directed)
 	for (fi = 0; fi < MAX_FRAMES + 2; fi++)
 	{
 		gen_frame (sc, &st->frames[fi], fi);
+		/* A final shed update for a new entity leaves one speculative
+		 * state past the count. Vary which frames have one so that
+		 * promoting and reusing a frame must copy or clear it too. */
+		if (((fi + sc->k) & 1) && sc->fill[fi] < MAX_CLIENT_STATES)
+			st->frames[fi].states[sc->fill[fi]].frame = (byte) (fi + 1);
 		sc->hreg[fi] = sc->fill[fi] + 2;
 		/* The build frame takes one entry per edict -- whatever the
 		 * reference held, and whether or not the reference had the

@@ -552,6 +552,14 @@ unsafe fn st(frames: *mut ClientFrames, i: usize) -> *mut EntityState2 {
     (&raw mut (*frames).states).cast::<EntityState2>().add(i)
 }
 
+// Frames start zeroed. The writer appends at bcount and can back up one
+// slot when it sheds a new entity. Thus states[count] can hold that last
+// candidate, but everything beyond it is still zero. Preserve even that
+// slot when copying a frame, without moving all 8192 entries every tick.
+fn frame_extent(count: c_int) -> usize {
+    (count as usize + 1).min(MAX_CLIENT_STATES)
+}
+
 /// SV_PrepareClientEntities.
 #[no_mangle]
 pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u8, msg: *mut SizeBufC) {
@@ -594,8 +602,16 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
         *current_frame = 1;
         *current_sequence = (*current_sequence).wrapping_add(1);
     } else if *last_frame >= 1 && *last_frame <= *current_frame {
-        // Got a valid frame
-        core::ptr::copy(frame(state, *last_frame as usize), reference, 1);
+        // Promote the acknowledged frame before reusing its storage. If
+        // the reference shrinks, clear only the part left over from it.
+        let ack = frame(state, *last_frame as usize);
+        let n = frame_extent((*ack).count);
+        let old = frame_extent((*reference).count);
+        core::ptr::copy_nonoverlapping(st(ack, 0), st(reference, 0), n);
+        if old > n {
+            core::ptr::write_bytes(st(reference, n), 0, old - n);
+        }
+        (*reference).count = (*ack).count;
 
         let mut i: c_int = 0;
         while i < (*reference).count {
@@ -642,7 +658,8 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     }
 
     let build: *mut ClientFrames = frame(state, *current_frame as usize);
-    core::ptr::write_bytes(build, 0, 1);
+    core::ptr::write_bytes(st(build, 0), 0, frame_extent((*build).count));
+    (*build).count = 0;
     *last_frame = CLIENT_FRAME_RESET;
 
     MSG_WriteByte(msg, f.msg_reference);
