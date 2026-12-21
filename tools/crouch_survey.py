@@ -155,17 +155,24 @@ def parse_entities(text):
             i = end + 2
             continue
         if c == '{':
+            if cur is not None:
+                raise ValueError('unexpected opening brace inside entity')
             cur, key = {}, None
             i += 1
             continue
         elif c == '}':
-            if cur is not None:
-                ents.append(cur)
+            if cur is None:
+                raise ValueError('unexpected closing brace outside entity')
+            if key is not None:
+                raise ValueError(f'missing value for entity key {key!r}')
+            ents.append(cur)
             cur = None
             i += 1
             continue
         elif c == '"':
-            j = text.index('"', i + 1, n)
+            j = text.find('"', i + 1, n)
+            if j < 0:
+                raise ValueError('unterminated quoted entity token')
             tok = text[i + 1:j]
             i = j + 1
         elif c <= ' ':
@@ -183,6 +190,8 @@ def parse_entities(text):
         else:
             cur[key] = tok
             key = None
+    if cur is not None:
+        raise ValueError('missing closing brace for entity')
     return ents
 
 

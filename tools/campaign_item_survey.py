@@ -181,7 +181,10 @@ def main():
         offset, size = struct.unpack_from('<ii', bsp, 4)  # entities: lump zero
         if size < 0 or offset < 0 or (size and offset < header_size) or offset + size > len(bsp):
             parser.error(f'{source}: {name}: invalid BSP entity lump')
-        entities = parse_entities(bsp[offset:offset + size].decode('latin-1'))
+        try:
+            entities = parse_entities(bsp[offset:offset + size].decode('latin-1'))
+        except ValueError as exc:
+            parser.error(f'{source}: {name}: {exc}')
         for key, count in sorted(inventory(entities, excluded_flag, args.puzzle).items()):
             writer.writerow((name, *key, count))
 
