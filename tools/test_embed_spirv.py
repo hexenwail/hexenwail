@@ -17,7 +17,7 @@ first frame that wants it.  So this runs the real script against fixtures
   * a little-endian and a big-endian file give the same words;
   * two runs write the same bytes, and no fixture path reaches the output;
   * the script FAILS on a row with no blob, a blob with no row, a size that is
-    not whole words, and a file without the SPIR-V magic number;
+    not whole words, a truncated header, and a file without the SPIR-V magic number;
   * #340 P7b: with DXIL_DIR / MSL_DIR every row carries its .dxil bytes
     exactly and its .msl plus one NUL the size leaves out, as C sees them
     too; with one dir the other format is NULL / 0 on every row, with none
@@ -391,7 +391,7 @@ def fixture_checks(root):
                     fail("compiled rg_spirv[] %s: size %d / words do not match the file" % (n, size))
 
         # Refusals.
-        def refuses(label, mutate, want):
+        def refuses(label, mutate, want, diagnostic=""):
             d = tmp / ("bad-" + label)
             shutil.copytree(spv, d)
             mutate(d)
@@ -404,7 +404,8 @@ def fixture_checks(root):
             inspection = subprocess.run(
                 [sys.executable, __file__, "--root", str(root), "--generated", str(gen1),
                  "--spirv-dir", str(d)], capture_output=True, text=True)
-            if inspection.returncode != 1 or want not in inspection.stdout:
+            if (inspection.returncode != 1 or want not in inspection.stdout
+                    or diagnostic not in inspection.stdout):
                 fail("generated inspection did not report %s:\n%s" %
                      (label, (inspection.stdout + inspection.stderr)[-800:]))
         victim = names[len(names) // 2]
@@ -414,6 +415,9 @@ def fixture_checks(root):
         refuses("a size that is not whole words",
                 lambda d: (d / (victim + ".vk.spv")).write_bytes(
                     (d / (victim + ".vk.spv")).read_bytes() + b"\0\0"), victim)
+        refuses("a truncated header",
+                lambda d: write_spv(d / (victim + ".vk.spv"), fake_words(victim)[:4]),
+                victim, "truncated SPIR-V header")
         refuses("a file with no magic number",
                 lambda d: write_spv(d / (victim + ".vk.spv"), [0x12345678] * 8), victim)
 
@@ -511,7 +515,7 @@ def main(argv=None):
         else:
             fixture_checks(root)
             what = ("EmbedSpirv.cmake embeds every gl_progid_refl.h row, sorted, word-exact in both "
-                    "byte orders, deterministically, and refuses the four broken inputs; DXIL / MSL "
+                    "byte orders, deterministically, and rejects malformed shader inputs; DXIL / MSL "
                     "byte-exact per row when asked for, NULL / 0 when not (#340 P7b)")
     except subprocess.CalledProcessError as exc:
         fail(f"{exc}\n{exc.stderr[-2000:]}".rstrip())
