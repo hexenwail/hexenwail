@@ -112,12 +112,19 @@ def inventory(entities, excluded_flag=0):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('inputs', nargs='+', help='PAKs in mount order or loose BSPs')
+    parser.add_argument('--map', help='limit the survey to a comma-separated list of campaign map names')
     parser.add_argument('--skill', type=int, choices=range(4),
                         help='apply the skill exclusion flags (2 and 3 share a flag)')
     parser.add_argument('--single-player', action='store_true',
                         help='omit entities excluded from solo play; keep all class placements for the Quake player')
     args = parser.parse_args()
-    maps = collect_maps(args.inputs)
+    only = None if args.map is None else {name.strip() for name in args.map.split(',')}
+    deathmatch_maps = {'ravdm1', 'ravdm2', 'ravdm3', 'ravdm4', 'ravdm5'}
+    if only and ('' in only or only & deathmatch_maps):
+        parser.error('--map requires nonempty campaign map names, not deathmatch maps')
+    maps = collect_maps(args.inputs, only)
+    if only and (missing := only.difference(maps)):
+        parser.error('map not found: ' + ', '.join(sorted(missing)))
     # server.h: SPAWNFLAG_NOT_EASY, NOT_MEDIUM, NOT_HARD.
     excluded_flag = 0 if args.skill is None else (0x1000, 0x2000, 0x4000, 0x4000)[args.skill]
     if args.single_player:
@@ -125,7 +132,7 @@ def main():
     writer = csv.writer(sys.stdout, delimiter='\t', lineterminator='\n')
     writer.writerow(('map', 'kind', 'classname', 'detail', 'records'))
     for name, (source, bsp) in sorted(maps.items()):
-        if name in ('ravdm1', 'ravdm2', 'ravdm3', 'ravdm4', 'ravdm5'):
+        if name in deathmatch_maps:
             continue
         header_size = 4 + 15 * 8  # version and fifteen lump descriptors
         if len(bsp) < header_size:
