@@ -273,19 +273,18 @@ def native_checks(root, names, refl, spv, tmp):
     for kind, d in (("dxil", dx), ("msl", ms)):
         bad = tmp / ("bad-" + kind)
         shutil.copytree(d, bad)
-        (bad / ("%s.%s" % (victim, kind))).unlink()
+        blob = bad / ("%s.%s" % (victim, kind))
+        blob.unlink()
         args = {"dxil_dir": bad if kind == "dxil" else dx, "msl_dir": bad if kind == "msl" else ms}
-        rc, log = embed(root, spv, refl, tmp / ("bad-%s.c" % kind), **args)
-        if rc == 0:
-            fail("EmbedSpirv accepted a row with no .%s" % kind)
-        elif "%s.%s" % (victim, kind) not in log:
-            fail("EmbedSpirv refused a missing .%s without naming it:\n%s" % (kind, log[-800:]))
-    empty = tmp / "bad-empty"
-    shutil.copytree(dx, empty)
-    (empty / (victim + ".dxil")).write_bytes(b"")
-    rc, log = embed(root, spv, refl, tmp / "bad-empty.c", dxil_dir=empty)
-    if rc == 0:
-        fail("EmbedSpirv accepted an empty .dxil")
+        for state in ("missing", "empty"):
+            if state == "empty":
+                blob.touch()
+            rc, log = embed(root, spv, refl, tmp / ("bad-%s-%s.c" % (state, kind)), **args)
+            if rc == 0:
+                fail("EmbedSpirv accepted %s shader %s" % (state, blob.name))
+            elif blob.name not in log:
+                fail("EmbedSpirv refused %s shader %s without naming it:\n%s" %
+                     (state, blob.name, log[-800:]))
 
 
 def fixture_checks(root):
