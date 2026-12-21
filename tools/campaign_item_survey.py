@@ -50,7 +50,11 @@ AMMO = {'item_shells': 'shells', 'item_spikes': 'nails', 'item_rockets': 'rocket
 
 def spawnflags(ent):
     # HexenC stores entity fields such as spawnflags as floats.
-    return int(float(ent.get('spawnflags') or 0))
+    value = ent.get('spawnflags') or 0
+    try:
+        return int(float(value))
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(f'invalid spawnflags {value!r} on {ent.get("classname", "unnamed entity")}') from exc
 
 
 PUZZLE_SLOTS = ('puzzle_piece_1', 'puzzle_piece_2', 'puzzle_piece_3', 'puzzle_piece_4')
@@ -188,9 +192,10 @@ def main():
             parser.error(f'{source}: {name}: invalid BSP entity lump')
         try:
             entities = parse_entities(bsp[offset:offset + size].decode('latin-1'))
+            rows = inventory(entities, excluded_flag, args.puzzle)
         except ValueError as exc:
             parser.error(f'{source}: {name}: {exc}')
-        for key, count in sorted(inventory(entities, excluded_flag, args.puzzle).items()):
+        for key, count in sorted(rows.items()):
             writer.writerow((name, *key, count))
 
 
