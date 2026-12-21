@@ -6,6 +6,8 @@ GitHub #340, under the decision in #447: SDL_GPU is the route to Vulkan, D3D12 a
 
 ## Done
 
+The table records what worked when each phase landed. In particular, P7b predates the Metal-only macOS client: [macOS CI](../.github/workflows/macos.yml) now compiles that client with MSL shaders, but does not test rendering.
+
 | Phase | What | Where |
 |---|---|---|
 | Prereqs | Draw state routed (#337), texture binds routed (#338), uniforms in std140 blocks (#19), every stage in `engine/shaders` with an offline SPIR-V gate (#339/#450) | master |
@@ -68,9 +70,9 @@ The first five are provisional: the code is built on them, and any of them can s
 Settled:
 
 6. **Shader packaging, decided 2026-11-19:**
-   - Builds with `USE_SDL_GPU` embed the SPIR-V in the binary, SPIR-V only for now.
+   - Builds with `USE_SDL_GPU` embed SPIR-V in the binary.
    - `glslangValidator` becomes a build input only where `USE_SDL_GPU` is on.
-   - DXIL and Metal come at P7. Since P7b a Windows build embeds DXIL beside the SPIR-V (an Apple one would embed MSL), and `shadercross` is a build input exactly there.
+   - Windows builds also embed DXIL for Direct3D 12; the macOS client embeds MSL for Metal. Both use `shadercross` at build time.
    - Lookup order: `-gpushaders <dir>` (the developer override, no relink), then the embedded table. P1c's implicit `<exe>/spirv`, `<basedir>/spirv` and build-tree search is gone: ahead of the table a stale directory could replace the blobs the binary was built with, and behind it nothing could reach them.
    - `.#h2ded`, `.#hwsv` and `.#h2ded-win64` configure with `-DUSE_SDL_GPU=OFF`, so their configure needs no `glslang`.
 

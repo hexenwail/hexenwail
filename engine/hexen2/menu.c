@@ -4556,12 +4556,9 @@ static const char *rend_labels[REND_ITEMS] = {
 	"Renderer      :",	/* REND_RENDERER */
 };
 
-/* Backends this binary was compiled with, in menu order.  The first entry
- * is the backend this binary runs; the rest are alternatives it can switch
- * to.  One entry today on every build -- desktop GL, GLES, software -- so
- * the Renderer row stays hidden; when #340 lands the SDL_GPU backend it
- * adds "sdl-gpu" to the desktop GL arm (the GLES tier stays WebGL2, per
- * #77) and the row appears with no further menu work.  GitHub #103. */
+/* Startup choices, not a list of detected drivers.  Show the Renderer row
+ * only when this build offers a choice; the active driver can differ from
+ * the saved choice (auto selection or fallback). */
 static const char *available_renderers[] = {
 #if defined(WEBSOFT)
 	"software",

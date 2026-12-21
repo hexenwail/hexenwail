@@ -60,8 +60,9 @@ There are three living branches of the Hexen II engine, depending on what you wa
 
 | Platform | Renderer | Packaging | Status |
 |----------|----------|-----------|--------|
-| 64-bit Linux / SDL3 | OpenGL 4.3 | Nix, Flatpak, AppImage, ZIP | Supported |
-| 64-bit Windows / SDL3 | OpenGL 4.3 | ZIP (cross-compiled from Nix) | Supported |
+| 64-bit Linux / SDL3 | OpenGL 4.3 (default); Vulkan (experimental) | Nix, Flatpak, AppImage, ZIP | Supported |
+| 64-bit Windows / SDL3 | OpenGL 4.3 (default); Vulkan or Direct3D 12 (experimental) | ZIP (cross-compiled from Nix) | Supported |
+| Intel macOS / SDL3 | Metal (SDL_GPU) | No release package | [CI builds the client](.github/workflows/macos.yml) but does not run it. [Port status (#32)](https://github.com/hexenwail/hexenwail/issues/32) |
 | Web / WASM (Emscripten) | WebGL2, or the classic 8bpp software rasterizer | PWA, deployed to GitHub Pages | Supported — [play it in a browser](https://hexenwail.github.io/hexenwail/) |
 | 64-bit Linux / SDL3, GLES tier | OpenGL ES 3.0 (the WebGL2 path, natively) | Nix (`.#gles`), built in CI | Build from source |
 | Dedicated servers | — | Nix: `.#h2ded` (Hexen II), `.#hwsv` (HexenWorld), `.#h2ded-win64` | Supported |
@@ -127,7 +128,8 @@ Planned:
 OpenGL stays the default. The Linux and Windows clients also carry a second backend on SDL_GPU, started with `-gpu` on the command line or with Options > Display > Rendering > Renderer (`r_renderer`, takes effect at the next start). The choice belongs to the machine, not the mod: it is saved in `renderer.cfg` at the root of the user directory and every game and mod starts with it, whatever its own `config.cfg` says:
 - Vulkan on Linux and Windows; Direct3D 12 on Windows (picked in the menu, or tried when Vulkan cannot start). A macOS build exists in CI only: it has no OpenGL and draws through Metal.
 - `r_renderer auto` (the menu's "Auto") prefers SDL_GPU where it can: at startup it opens a Vulkan device and checks that it gives the engine everything OpenGL 4.3 would (textures to 16384, a depth-stencil format it can sample, filtered shadow maps, blending into the HDR and OIT float targets, the compute storage formats, 4x MSAA). It starts on Vulkan if the device passes and on OpenGL if not; `renderer_status` prints which, and why. Software Vulkan drivers (lavapipe, SwiftShader) count as not passing. `-gpu` and an explicit `r_renderer` value always win over it. The web builds have no SDL_GPU, so auto is not offered there.
-- If the device cannot be created at startup, the client starts on OpenGL instead. If it keeps failing while running, the game saves its config and exits with a message saying how to start on OpenGL: run without `-gpu`, and set `+r_renderer opengl` if the menu chose the SDL_GPU driver or auto.
+- On Linux and Windows, if SDL_GPU cannot start, the client tries OpenGL unless OpenGL already failed. To select OpenGL after repeated runtime failures, restart without `-gpu` and set `+r_renderer opengl` if the menu selected an SDL_GPU driver or Auto.
+- The macOS client has no OpenGL fallback. If Metal cannot start or reports repeated frame failures, relaunch with `-condebug` to capture the device error in `qconsole.log`. Include that error in your [macOS report (#32)](https://github.com/hexenwail/hexenwail/issues/32); changing `r_renderer` cannot select another backend.
 - Not at parity yet: on a real GPU it is still slower than OpenGL, and Direct3D 12 (tested under Wine only) and Metal have not been run on native hardware. Status and known gaps: [docs/SDL_GPU_PLAN.md](docs/SDL_GPU_PLAN.md).
 
 ### Input
