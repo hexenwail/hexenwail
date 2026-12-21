@@ -370,6 +370,7 @@ typedef struct
 	int		num_statics;		// held in cl_staticentities array
 	entity_t	viewent;		// the gun model
 	struct EffectT	Effects[MAX_EFFECTS];
+	unsigned int	active_effects[(MAX_EFFECTS + 31) / 32];	// nonzero types, in slot order
 
 	int		cdtrack, looptrack;	// cd audio
 	char		midi_name[128];		// midi file name
