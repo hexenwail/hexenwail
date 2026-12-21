@@ -2659,11 +2659,11 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 	oit_available = true;
 #ifdef USE_SDL_GPU
 	if (oit_gpu_resolve)
-		Con_SafePrintf("OIT: %dx%d FBO ready, %dx multisampled targets resolved for the composite "
-			       "(-gpu)\n", width, height, oit_samples);
+		Sys_Printf("OIT: %dx%d FBO ready, %dx multisampled targets resolved for the composite "
+			   "(-gpu)\n", width, height, oit_samples);
 	else
 #endif
-	Con_SafePrintf("OIT: %dx%d FBO ready\n", width, height);
+	Sys_Printf("OIT: %dx%d FBO ready\n", width, height);
 
 #ifndef USE_GLES
 	/* The MBOIT moment targets (#87), sharing the scene depth like the WBOIT
@@ -2789,7 +2789,7 @@ static qboolean OIT_InitShader (void)
 	/* GL 4.3 core profile requires a VAO bound for any draw call. */
 	R_GenVertexArrays(1, &oit_resolve_vao);
 
-	Con_SafePrintf("OIT: resolve shader OK\n");
+	Sys_Printf("OIT: resolve shader OK\n");
 	return true;
 }
 
