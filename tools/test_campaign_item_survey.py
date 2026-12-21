@@ -20,7 +20,8 @@ class CampaignSurveyTest(unittest.TestCase):
                 { "classname" "trigger_multiple" "target" "first" "nexttarget" "t58" }
                 { "classname" "trigger_once" "nexttarget" "t58" }
                 { "classname" "trigger_multiple" "target" "t58" "spawnflags" "131072" }
-                { "classname" "puzzle_piece" "puzzle_id" "key" "targetname" "t58" "spawnflags" "1" }
+                { "classname" "puzzle_piece" "puzzle_id" "key" "targetname" "t58" "spawnflags" "1" "origin" "-16 24 32" }
+                { "classname" "puzzle_piece" "puzzle_id" "key" "targetname" "t58" "spawnflags" "1" "origin" "16 24 32" }
             '''))
             hub.write_bytes(Builder().write([], '''
                 { "classname" "trigger_multiple" "target" "t58" }
@@ -38,7 +39,8 @@ class CampaignSurveyTest(unittest.TestCase):
         self.assertCountEqual([(r['map'], r['kind'], r['classname'], r['detail']) for r in rows], [
             ('keep', 'target_link', 'obj_corpse2', 'target=t58'),
             ('keep', 'target_link', 'trigger_multiple', 'nexttarget=t58'),
-            ('keep', 'placement', 'puzzle_piece', 'key triggered targetname=t58'),
+            ('keep', 'placement', 'puzzle_piece', 'key triggered targetname=t58 origin=-16 24 32'),
+            ('keep', 'placement', 'puzzle_piece', 'key triggered targetname=t58 origin=16 24 32'),
             ('hub', 'requirement', 'trigger_once', 'puzzle_piece_1=lens has-all keep model=*12 target=open'),
             ('hub', 'requirement', 'trigger_once', 'puzzle_piece_2=key has-all keep model=*12 target=open'),
             ('hub', 'gate_destination', 'func_door', 'targetname=open model=*13'),
