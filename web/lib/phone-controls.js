@@ -37,14 +37,6 @@ function actionForTarget(target) {
   return target?.closest?.('[data-phone-action]')?.dataset?.phoneAction ?? target?.dataset?.phoneAction ?? null;
 }
 
-function rectCenter(element, fallback) {
-  const rect = element?.getBoundingClientRect?.();
-  if (!rect || (!rect.width && !rect.height)) {
-    return fallback;
-  }
-  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-}
-
 export class PhoneControls {
   constructor(root, bridge, options = {}) {
     this.root = root;
@@ -55,7 +47,6 @@ export class PhoneControls {
     this.pointerOwners = new Map();
     this.heldKeys = new Set();
     this.stickKeys = new Set();
-    this.stickCenter = null;
     this.lastLookPoint = null;
 
     this.bound = {
@@ -115,9 +106,15 @@ export class PhoneControls {
     }
 
     if (action === 'stick') {
-      this.pointerOwners.set(event.pointerId, { type: 'stick', action });
-      this.stickCenter = rectCenter(event.target, eventPoint(event));
-      this.updateStick(event);
+      const pad = event.target?.closest?.('[data-phone-action="stick"]') ?? event.target;
+      const rect = pad?.getBoundingClientRect?.();
+      const center = rect && (rect.width || rect.height)
+        ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+        : eventPoint(event);
+      const radius = Math.max(32, Math.min(rect?.width || 96, rect?.height || 96) / 2);
+      const owner = { type: 'stick', action, center, radius };
+      this.pointerOwners.set(event.pointerId, owner);
+      this.updateStick(event, owner);
       return;
     }
 
@@ -141,7 +138,7 @@ export class PhoneControls {
     event.stopPropagation?.();
 
     if (owner.type === 'stick') {
-      this.updateStick(event);
+      this.updateStick(event, owner);
       return;
     }
     if (owner.type === 'look') {
@@ -170,7 +167,6 @@ export class PhoneControls {
 
     if (owner.type === 'stick') {
       this.releaseStick();
-      this.stickCenter = null;
     } else if (owner.type === 'look') {
       this.lastLookPoint = null;
     } else if (owner.type === 'button' && owner.key) {
@@ -178,12 +174,8 @@ export class PhoneControls {
     }
   }
 
-  updateStick(event) {
-    const center = this.stickCenter ?? eventPoint(event);
+  updateStick(event, { center, radius }) {
     const point = eventPoint(event);
-    const target = event.target?.closest?.('[data-phone-action="stick"]') ?? event.target;
-    const rect = target?.getBoundingClientRect?.();
-    const radius = Math.max(32, Math.min(rect?.width || 96, rect?.height || 96) / 2);
     const x = clamp((point.x - center.x) / radius, -1, 1);
     const y = clamp((point.y - center.y) / radius, -1, 1);
     const nextKeys = new Set();
