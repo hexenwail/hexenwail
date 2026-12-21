@@ -81,7 +81,7 @@ Planned:
 | Platform | Renderer | Status |
 |----------|----------|--------|
 | Flathub listing | OpenGL 4.3 | Not started |
-| Android / SDL3 | GLES3 | Not started — builds on the WASM/GLES render path |
+| Android (native SDL3 APK) | GLES3 | [Planned (#157)](https://github.com/hexenwail/hexenwail/issues/157); no APK yet. On Android, [play in the browser](https://hexenwail.github.io/hexenwail/) or [install the web app to the home screen](docs/PWA.md#mobile-installation). |
 
 ## Features
 

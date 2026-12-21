@@ -5,7 +5,7 @@ This repository now includes a GitHub-Pages-deployable, installable PWA shell fo
 ## Goals
 
 - same-origin deployment (no CDN/runtime fetches)
-- installable on iPadOS/iOS via **Add to Home Screen**
+- [home-screen installation](#mobile-installation) on Android, iPadOS and iOS
 - fully offline play after the first online load plus local asset import
 - no cross-origin isolation requirement (single-threaded WASM; no pthreads / SharedArrayBuffer)
 
@@ -183,11 +183,18 @@ All launcher URLs are relative (`./...`) so the site works under project Pages p
 
 - `https://<user>.github.io/hexenwail/`
 
-## Installing on iPadOS / iOS
+<a name="installing-on-ipados--ios"></a>
+<a name="mobile-installation"></a>
 
-1. Open the deployed site in Safari.
+## Installing on Android or iPadOS / iOS
+
+1. Open the [deployed site](https://hexenwail.github.io/hexenwail/) in Chrome
+   on Android or Safari on iPadOS / iOS.
 2. Wait for the first online load to finish.
-3. Use **Share → Add to Home Screen**.
+3. On Android, open Chrome's menu and choose **Add to home screen** or
+   **Install app**, then confirm. This installs the web app, not the native
+   SDL3 port tracked in [#157](https://github.com/hexenwail/hexenwail/issues/157).
+   On iPadOS / iOS, use **Share → Add to Home Screen**.
 4. Launch the installed app.
 5. With nothing imported it fetches the free demo. For the full game, add your
    legally acquired Hexen II assets with **files** (or drop them on the page):
@@ -229,8 +236,11 @@ In auto mode, touch controls are shown only when the launcher believes the devic
 is a touch-only phone environment: a coarse pointer with no hover/fine pointer,
 no connected gamepad, and a viewport short side no larger than 820 CSS pixels.
 If a touchpad/mouse, physical keyboard activity, pen, wheel, or controller is
-detected, auto mode hides the overlay and releases all held touch inputs. The
-launcher setting can choose auto/on/off behavior, left- or right-handed layout,
+detected, auto mode hides the overlay and releases all held touch inputs. To
+resume touch play, stop using the hardware input for more than two seconds,
+then touch the screen. If the device meets the auto-mode conditions above,
+the controls return without reloading. The launcher setting can choose
+auto/on/off behavior, left- or right-handed layout,
 and look sensitivity; **Always show** displays the controls on any running
 device. Held touch input is released only when the controls actually go away,
 never on a touch that merely re-evaluates the environment.
