@@ -113,11 +113,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('inputs', nargs='+', help='PAKs in mount order or loose BSPs')
     parser.add_argument('--skill', type=int, choices=range(4),
-                        help='apply only the skill exclusion flags (2 and 3 share a flag)')
+                        help='apply the skill exclusion flags (2 and 3 share a flag)')
+    parser.add_argument('--single-player', action='store_true',
+                        help='omit entities excluded from solo play; keep all class placements for the Quake player')
     args = parser.parse_args()
     maps = collect_maps(args.inputs)
     # server.h: SPAWNFLAG_NOT_EASY, NOT_MEDIUM, NOT_HARD.
     excluded_flag = 0 if args.skill is None else (0x1000, 0x2000, 0x4000, 0x4000)[args.skill]
+    if args.single_player:
+        excluded_flag |= 0x20000  # SPAWNFLAG_NOT_SINGLE
     writer = csv.writer(sys.stdout, delimiter='\t', lineterminator='\n')
     writer.writerow(('map', 'kind', 'classname', 'detail', 'records'))
     for name, (source, bsp) in sorted(maps.items()):
