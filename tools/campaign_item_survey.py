@@ -126,6 +126,10 @@ def inventory(entities, excluded_flag=0, puzzle=None):
                     check = 'missing-any' if flags & inverse else 'has-all'
                     action = 'consume' if flags & remove else 'keep'
                     detail += f' {check} {action}'
+                if puzzle is not None:
+                    for key in ('model', 'target'):
+                        if ent.get(key):
+                            detail += f' {key}={ent[key]}'
                 rows['requirement', name, detail] += 1
     return rows
 

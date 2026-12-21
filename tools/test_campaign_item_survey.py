@@ -25,7 +25,7 @@ class CampaignSurveyTest(unittest.TestCase):
             hub.write_bytes(Builder().write([], '''
                 { "classname" "trigger_multiple" "target" "t58" }
                 { "classname" "puzzle_piece" "puzzle_id" "key2" "targetname" "t58" "spawnflags" "1" }
-                { "classname" "trigger_once" "puzzle_piece_1" "lens" "puzzle_piece_2" "key" }
+                { "classname" "trigger_once" "model" "*12" "target" "open" "puzzle_piece_1" "lens" "puzzle_piece_2" "key" }
             '''))
             output = subprocess.check_output([
                 sys.executable, Path(__file__).with_name('campaign_item_survey.py'),
@@ -36,8 +36,8 @@ class CampaignSurveyTest(unittest.TestCase):
             ('keep', 'target_link', 'obj_corpse2', 'target=t58'),
             ('keep', 'target_link', 'trigger_multiple', 'nexttarget=t58'),
             ('keep', 'placement', 'puzzle_piece', 'key triggered targetname=t58'),
-            ('hub', 'requirement', 'trigger_once', 'puzzle_piece_1=lens has-all keep'),
-            ('hub', 'requirement', 'trigger_once', 'puzzle_piece_2=key has-all keep'),
+            ('hub', 'requirement', 'trigger_once', 'puzzle_piece_1=lens has-all keep model=*12 target=open'),
+            ('hub', 'requirement', 'trigger_once', 'puzzle_piece_2=key has-all keep model=*12 target=open'),
         ])
 
     def test_effective_map_and_puzzle_roles(self):
