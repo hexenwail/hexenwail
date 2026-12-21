@@ -17,7 +17,7 @@ first frame that wants it.  So this runs the real script against fixtures
   * a little-endian and a big-endian file give the same words;
   * two runs write the same bytes, and no fixture path reaches the output;
   * the script FAILS on a row with no blob, a blob with no row, a size that is
-    not whole words, and a file without the SPIR-V magic number;
+    not whole words, a truncated header, and a file without the SPIR-V magic number;
   * #340 P7b: with DXIL_DIR / MSL_DIR every row carries its .dxil bytes
     exactly and its .msl plus one NUL the size leaves out, as C sees them
     too; with one dir the other format is NULL / 0 on every row, with none
@@ -27,12 +27,14 @@ first frame that wants it.  So this runs the real script against fixtures
       instead check a real build's spirv_gen.c against the .vk.spv beside it
       (shaders-spirv.yml, after shaders_spirv): same names, same words.
 
-Usage: test_embed_spirv.py [--root DIR] [--generated FILE --spirv-dir DIR]
+      Add --native-dir DIR to compare embedded DXIL and MSL with their files.
 """
+from itertools import zip_longest
 from pathlib import Path
 import argparse
 import os
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -48,8 +50,24 @@ def fail(msg):
     errors.append(msg)
 
 
+def read_shader_table(path):
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise UnicodeError(f"{path}: invalid UTF-8 at byte {exc.start}") from exc
+
+
 def refl_names(path):
-    return REFL_ROW.findall(path.read_text())
+    names = REFL_ROW.findall(read_shader_table(path))
+    seen = set()
+    for name in names:
+        if name in seen:
+            fail(f"{path}: duplicate shader reflection name: {name}")
+            return []
+        seen.add(name)
+    if not names:
+        fail(f"{path}: no shader reflection rows found")
+    return names
 
 
 def fake_words(name, n=12):
@@ -86,7 +104,24 @@ def fake_native(name, kind):
     return b"DXBC" + bytes((seed + i * 7) & 0xFF for i in range(300 + seed % 13))
 
 
-ROW = re.compile(r'\{ "([^"]+)", (\w+), sizeof\((\w+)\), (\w+), (\d+), (\w+), (\d+) \}')
+ROW = re.compile(r'\s*\{ "([^"]+)", (\w+), sizeof\((\w+)\), (\w+), (\d+), (\w+), (\d+) \}\s*(?:,|$)')
+
+
+def array_values(match, token):
+    body = match.group(2)
+    pos = 0
+    while pos < len(body):
+        item = token.match(body, pos)
+        if not item:
+            if body[pos:].strip():
+                fail("generated table: malformed initializer for " + match.group(1))
+            return
+        yield int(item.group(1), 16)
+        pos = item.end()
+
+
+WORD = re.compile(r"\s*(0x[0-9a-fA-F]{8})\s*(?:,|$)")
+BYTE = re.compile(r"\s*(0x[0-9a-fA-F]{2})\s*(?:,|$)")
 
 
 def parse_generated(text, native=None):
@@ -95,17 +130,28 @@ def parse_generated(text, native=None):
     "dxil_size": n, "msl": ..., "msl_size": n} from the byte arrays."""
     arrays, barrays = {}, {}
     for m in re.finditer(r"static const uint32_t (\w+)\[\] = \{(.*?)\};", text, re.S):
-        arrays[m.group(1)] = [int(w, 16) for w in re.findall(r"0x[0-9a-fA-F]{8}", m.group(2))]
-    for m in re.finditer(r"static const unsigned char (\w+)\[\] = \{(.*?)\};", text, re.S):
-        barrays[m.group(1)] = bytes(int(b, 16) for b in re.findall(r"0x[0-9a-fA-F]{2}\b", m.group(2)))
+        if m.group(1) in arrays:
+            fail("generated table: duplicate array definition: " + m.group(1))
+            continue
+        arrays[m.group(1)] = list(array_values(m, WORD))
+    if native is not None:
+        for m in re.finditer(r"static const unsigned char (\w+)\[\] = \{(.*?)\};", text, re.S):
+            if m.group(1) in arrays or m.group(1) in barrays:
+                fail("generated table: duplicate array definition: " + m.group(1))
+                continue
+            barrays[m.group(1)] = bytes(array_values(m, BYTE))
     table = re.search(r"const rg_spirv_t rg_spirv\[\] = \{(.*?)\n\};", text, re.S)
     body = table.group(1) if table else ""
-    rows = ROW.findall(body)
-    if table and len(rows) != body.count("{ \""):
-        fail("generated table: %d rows, %d parse as { name, spv, sizeof, dxil, size, msl, size }"
-             % (body.count("{ \""), len(rows)))
+    pos = 0
     out, order = {}, []
-    for name, sym, sym2, dsym, dsize, msym, msize in rows:
+    while pos < len(body):
+        row_match = ROW.match(body, pos)
+        if not row_match:
+            if body[pos:].strip():
+                fail("generated table: malformed rg_spirv[] row %d" % (len(order) + 1))
+            break
+        pos = row_match.end()
+        name, sym, sym2, dsym, dsize, msym, msize = row_match.groups()
         order.append(name)
         if sym != sym2 or sym not in arrays:
             fail("generated table: %s points at %s / sizeof(%s)" % (name, sym, sym2))
@@ -128,7 +174,7 @@ def parse_generated(text, native=None):
     return out, order
 
 
-def compile_and_dump(root, gen, work):
+def compile_and_dump(root, gen, work, cc):
     """Build the generated file with rg_spirv.h and dump what C sees."""
     main = work / "dump.c"
     main.write_text(
@@ -140,9 +186,8 @@ def compile_and_dump(root, gen, work):
         "\t\tfor (w = 0; w < rg_spirv[i].size / 4; w++)\n"
         '\t\t\tprintf (" %08x", (unsigned) rg_spirv[i].code[w]);\n'
         '\t\tprintf ("\\n");\n\t}\n\treturn 0;\n}\n')
-    cc = os.environ.get("CC", "cc")
     exe = work / "dump"
-    r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-DUSE_SDL_GPU",
+    r = subprocess.run([*cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-DUSE_SDL_GPU",
                         "-I", str(root / "engine/h2shared"), str(gen), str(main), "-o", str(exe)],
                        capture_output=True, text=True)
     if r.returncode:
@@ -166,7 +211,7 @@ def fnv(data):
     return h
 
 
-def compile_and_dump_native(root, gen, work):
+def compile_and_dump_native(root, gen, work, cc):
     """What C sees of each row's DXIL and MSL: size, FNV-1a of the bytes,
     and for MSL whether the byte past its size is a NUL.  SDL's Metal driver
     takes the size (initWithBytes:length:), so the NUL is only there to make
@@ -184,9 +229,8 @@ def compile_and_dump_native(root, gen, work):
         "\t\t\te->dxil != NULL, (unsigned) e->dxil_size, e->dxil ? fnv (e->dxil, e->dxil_size) : 0u,\n"
         "\t\t\te->msl != NULL, (unsigned) e->msl_size, e->msl ? fnv (e->msl, e->msl_size) : 0u,\n"
         "\t\t\te->msl ? e->msl[e->msl_size] == 0 : -1);\n\t}\n\treturn 0;\n}\n")
-    cc = os.environ.get("CC", "cc")
     exe = work / "dumpn"
-    r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-DUSE_SDL_GPU",
+    r = subprocess.run([*cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-DUSE_SDL_GPU",
                         "-I", str(root / "engine/h2shared"), str(gen), str(main), "-o", str(exe)],
                        capture_output=True, text=True)
     if r.returncode:
@@ -200,7 +244,7 @@ def compile_and_dump_native(root, gen, work):
     return seen
 
 
-def native_checks(root, names, refl, spv, tmp):
+def native_checks(root, names, refl, spv, tmp, cc):
     """#340 P7b: DXIL_DIR / MSL_DIR embed every row's bytes exactly."""
     dx, ms = tmp / "dxil-fixture-dir", tmp / "msl-fixture-dir"
     dx.mkdir()
@@ -218,8 +262,11 @@ def native_checks(root, names, refl, spv, tmp):
     text = gen.read_text()
     if "dxil-fixture-dir" in text or "msl-fixture-dir" in text:
         fail("EmbedSpirv writes a DXIL/MSL fixture path into spirv_gen.c")
-    rc2, _ = embed(root, spv, refl, tmp / "gen-native2.c", dxil_dir=dx, msl_dir=ms)
-    if rc2 or gen.read_bytes() != (tmp / "gen-native2.c").read_bytes():
+    rc, log = embed(root, spv, refl, tmp / "gen-native2.c", dxil_dir=dx, msl_dir=ms)
+    if rc:
+        fail("Repeat EmbedSpirv run with DXIL/MSL failed:\n" + log[-2000:])
+        return
+    if gen.read_bytes() != (tmp / "gen-native2.c").read_bytes():
         fail("EmbedSpirv with DXIL/MSL is not deterministic")
     native = {}
     parse_generated(text, native)
@@ -233,7 +280,7 @@ def native_checks(root, names, refl, spv, tmp):
         # The MSL array carries one NUL past the source; the size leaves it out.
         if row["msl"] != want[n][1] + b"\0" or row["msl_size"] != len(want[n][1]):
             fail("rg_spirv[] %s: MSL is not the file plus a NUL, with the file's size" % n)
-    seen = compile_and_dump_native(root, gen, tmp)
+    seen = compile_and_dump_native(root, gen, tmp, cc)
     if seen is not None:
         for n in names:
             d, m = want[n]
@@ -241,43 +288,61 @@ def native_checks(root, names, refl, spv, tmp):
             if seen.get(n) != exp:
                 fail("compiled rg_spirv[] %s: DXIL/MSL seen as %s, expected %s" % (n, seen.get(n), exp))
     # One format alone: the other is NULL / 0 on every row.
-    rc, log = embed(root, spv, refl, tmp / "gen-dxil.c", dxil_dir=dx)
-    if rc:
-        fail("EmbedSpirv failed with DXIL_DIR alone:\n" + log[-1500:])
-    else:
+    for kind, other, directory, index in (("dxil", "msl", dx, 0), ("msl", "dxil", ms, 1)):
+        out = tmp / ("gen-%s.c" % kind)
+        rc, log = embed(root, spv, refl, out, **{kind + "_dir": directory})
+        if rc:
+            fail("EmbedSpirv failed with %s alone:\n%s" % (kind, log[-1500:]))
+            continue
         only = {}
-        parse_generated((tmp / "gen-dxil.c").read_text(), only)
-        if any(r["msl"] is not None or r["msl_size"] or r["dxil"] is None for r in only.values()):
-            fail("DXIL_DIR alone: every row must have DXIL and MSL NULL / 0")
+        _, order = parse_generated(out.read_text(), only)
+        if order != sorted(names):
+            fail("%s alone: shader inventory differs from the reflection header" % kind)
+        for n in names:
+            data = want[n][index]
+            expected = data + b"\0" if kind == "msl" else data
+            if only.get(n) != {kind: expected, kind + "_size": len(data),
+                               other: None, other + "_size": 0}:
+                fail("%s alone: incorrect native shader entry for %s" % (kind, n))
     # Refusals: a row whose DXIL or MSL is missing, an empty file.
     victim = names[len(names) // 3]
     for kind, d in (("dxil", dx), ("msl", ms)):
         bad = tmp / ("bad-" + kind)
         shutil.copytree(d, bad)
-        (bad / ("%s.%s" % (victim, kind))).unlink()
+        blob = bad / ("%s.%s" % (victim, kind))
+        blob.unlink()
         args = {"dxil_dir": bad if kind == "dxil" else dx, "msl_dir": bad if kind == "msl" else ms}
-        rc, log = embed(root, spv, refl, tmp / ("bad-%s.c" % kind), **args)
-        if rc == 0:
-            fail("EmbedSpirv accepted a row with no .%s" % kind)
-        elif "%s.%s" % (victim, kind) not in log:
-            fail("EmbedSpirv refused a missing .%s without naming it:\n%s" % (kind, log[-800:]))
-    empty = tmp / "bad-empty"
-    shutil.copytree(dx, empty)
-    (empty / (victim + ".dxil")).write_bytes(b"")
-    rc, log = embed(root, spv, refl, tmp / "bad-empty.c", dxil_dir=empty)
-    if rc == 0:
-        fail("EmbedSpirv accepted an empty .dxil")
+        for state in ("missing", "empty"):
+            if state == "empty":
+                blob.touch()
+            rc, log = embed(root, spv, refl, tmp / ("bad-%s-%s.c" % (state, kind)), **args)
+            if rc == 0:
+                fail("EmbedSpirv accepted %s shader %s" % (state, blob.name))
+            elif blob.name not in log:
+                fail("EmbedSpirv refused %s shader %s without naming it:\n%s" %
+                     (state, blob.name, log[-800:]))
 
 
 def fixture_checks(root):
     if not shutil.which("cmake"):
         fail("cmake not on PATH -- run under `nix develop`")
         return
-    names = refl_names(root / "engine/h2shared/gl_progid_refl.h")
+    command = os.environ.get("CC", "cc")
+    try:
+        cc = [command] if shutil.which(command) else shlex.split(command)
+    except ValueError as exc:
+        fail(f"Invalid CC: {exc}")
+        return
+    if not cc or not shutil.which(cc[0]):
+        fail(f"C compiler {command!r} not found -- check CC or run under `nix develop`")
+        return
+    refl = root / "engine/h2shared/gl_progid_refl.h"
+    names = refl_names(refl)
+    if not names:
+        return
     if len(names) < 10:
         fail("gl_progid_refl.h: only %d rows parsed" % len(names))
         return
-    refl = root / "engine/h2shared/gl_progid_refl.h"
     with tempfile.TemporaryDirectory(prefix="embed-spirv-") as tmp:
         tmp = Path(tmp)
         spv = tmp / "spirv-fixture-dir"
@@ -293,7 +358,10 @@ def fixture_checks(root):
         if rc:
             fail("EmbedSpirv failed on a complete fixture:\n" + log[-2000:])
             return
-        embed(root, spv, refl, gen2)
+        rc, log = embed(root, spv, refl, gen2)
+        if rc:
+            fail("Repeat EmbedSpirv run failed:\n" + log[-2000:])
+            return
         b1 = gen1.read_bytes()
         if b1 != gen2.read_bytes():
             fail("EmbedSpirv is not deterministic: two runs on one input differ")
@@ -304,7 +372,7 @@ def fixture_checks(root):
         if any(r["dxil"] is not None or r["msl"] is not None or r["dxil_size"] or r["msl_size"]
                for r in native.values()):
             fail("EmbedSpirv with no DXIL_DIR / MSL_DIR must give every row NULL, 0 for both")
-        native_checks(root, names, refl, spv, tmp)
+        native_checks(root, names, refl, spv, tmp, cc)
         if order != sorted(names):
             missing = sorted(set(names) - set(order))
             extra = sorted(set(order) - set(names))
@@ -313,7 +381,7 @@ def fixture_checks(root):
         for n in names:
             if n in got and got[n] != expect[n]:
                 fail("rg_spirv[] %s: words differ from the .vk.spv" % n)
-        seen = compile_and_dump(root, gen1, tmp)
+        seen = compile_and_dump(root, gen1, tmp, cc)
         if seen is not None:
             if sorted(seen) != sorted(names):
                 fail("compiled table has %d entries, gl_progid_refl.h %d rows"
@@ -323,7 +391,7 @@ def fixture_checks(root):
                     fail("compiled rg_spirv[] %s: size %d / words do not match the file" % (n, size))
 
         # Refusals.
-        def refuses(label, mutate, want):
+        def refuses(label, mutate, want, diagnostic=""):
             d = tmp / ("bad-" + label)
             shutil.copytree(spv, d)
             mutate(d)
@@ -332,21 +400,30 @@ def fixture_checks(root):
                 fail("EmbedSpirv accepted %s" % label)
             elif want not in log:
                 fail("EmbedSpirv refused %s without naming %r:\n%s" % (label, want, log[-800:]))
+            # A stale generated table must not mask a broken shader directory.
+            inspection = subprocess.run(
+                [sys.executable, __file__, "--root", str(root), "--generated", str(gen1),
+                 "--spirv-dir", str(d)], capture_output=True, text=True)
+            if (inspection.returncode != 1 or want not in inspection.stdout
+                    or diagnostic not in inspection.stdout):
+                fail("generated inspection did not report %s:\n%s" %
+                     (label, (inspection.stdout + inspection.stderr)[-800:]))
         victim = names[len(names) // 2]
         refuses("a row with no blob", lambda d: (d / (victim + ".vk.spv")).unlink(), victim)
         refuses("a blob with no row",
-                lambda d: write_spv(d / "zz_stray.frag.vk.spv", fake_words("zz")), "zz_stray.frag")
+                lambda d: write_spv(d / "OFF.vk.spv", fake_words("OFF")), "OFF")
         refuses("a size that is not whole words",
                 lambda d: (d / (victim + ".vk.spv")).write_bytes(
                     (d / (victim + ".vk.spv")).read_bytes() + b"\0\0"), victim)
+        refuses("a truncated header",
+                lambda d: write_spv(d / (victim + ".vk.spv"), fake_words(victim)[:4]),
+                victim, "truncated SPIR-V header")
         refuses("a file with no magic number",
                 lambda d: write_spv(d / (victim + ".vk.spv"), [0x12345678] * 8), victim)
 
 
-def native_generated_checks(gen, native_dir):
+def native_generated_checks(gen, native_dir, native):
     """A real build's DXIL / MSL arrays against <native_dir>/<name>.dxil|.msl."""
-    native = {}
-    parse_generated(gen.read_text(), native)
     n = 0
     for name, row in sorted(native.items()):
         for kind in ("dxil", "msl"):
@@ -359,8 +436,12 @@ def native_generated_checks(gen, native_dir):
                 fail("%s: %s embeds %s with no %s beside it" % (gen, name, kind, f))
                 continue
             data = f.read_bytes()
-            emb = row[kind][:-1] if kind == "msl" else row[kind]
-            if emb != data or row[kind + "_size"] != len(data):
+            emb = row[kind]
+            valid = (len(emb) == len(data) + 1 and emb.endswith(b"\0") and emb.startswith(data)
+                     if kind == "msl" else emb == data)
+            if not data:
+                fail("%s: empty native shader" % f)
+            elif not valid or row[kind + "_size"] != len(data):
                 fail("%s: %s's %s differs from %s" % (gen, name, kind, f))
             n += 1
     if not n:
@@ -368,12 +449,22 @@ def native_generated_checks(gen, native_dir):
     return n
 
 
-def generated_checks(gen, spv_dir, root):
-    got, order = parse_generated(gen.read_text())
-    names = refl_names(root / "engine/h2shared/gl_progid_refl.h")
-    if order != sorted(names):
-        fail("%s: rg_spirv[] is not gl_progid_refl.h's %d rows, sorted (has %d)"
-             % (gen, len(names), len(order)))
+def generated_checks(gen, spv_dir, root, native):
+    got, order = parse_generated(read_shader_table(gen), native)
+    header = root / "engine/h2shared/gl_progid_refl.h"
+    names = refl_names(header)
+    expected = set(names)
+    if not names:
+        return 0, 0
+    else:
+        for i, (want, got_name) in enumerate(zip_longest(sorted(names), order), 1):
+            if want != got_name:
+                fail(f"{gen}: rg_spirv[] row {i}: expected {want or '<end>'}, "
+                     f"found {got_name or '<end>'}")
+                break
+    for blob in sorted(spv_dir.glob("*.vk.spv")):
+        if blob.name.removesuffix(".vk.spv") not in expected:
+            fail("%s: shader is not listed in %s" % (blob, header))
     total = 0
     for n in order:
         f = spv_dir / (n + ".vk.spv")
@@ -382,7 +473,19 @@ def generated_checks(gen, spv_dir, root):
             continue
         data = f.read_bytes()
         total += len(data)
-        endian = "<" if data[:4] == b"\x03\x02\x23\x07" else ">"
+        if len(data) % 4:
+            fail("%s: SPIR-V length %d is not a multiple of four bytes" % (f, len(data)))
+            continue
+        if len(data) < 20:
+            fail("%s: truncated SPIR-V header (%d bytes, need 20)" % (f, len(data)))
+            continue
+        if data[:4] == b"\x03\x02\x23\x07":
+            endian = "<"
+        elif data[:4] == b"\x07\x23\x02\x03":
+            endian = ">"
+        else:
+            fail("%s: invalid SPIR-V magic" % f)
+            continue
         words = list(struct.unpack(endian + "%dI" % (len(data) // 4), data))
         if got.get(n) != words:
             fail("%s: %s differs from %s" % (gen, n, f))
@@ -390,27 +493,34 @@ def generated_checks(gen, spv_dir, root):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    ap.add_argument("--root", type=Path, default=ROOT)
-    ap.add_argument("--generated", type=Path)
-    ap.add_argument("--spirv-dir", type=Path)
+    errors.clear()
+    ap = argparse.ArgumentParser(description="Test SDL_GPU shader embedding with fixtures, or inspect an existing build.")
+    ap.add_argument("--root", type=Path, default=ROOT, help="source checkout containing the reflection header")
+    ap.add_argument("--generated", type=Path, metavar="FILE", help="inspect this generated C table instead of running fixtures; requires --spirv-dir")
+    ap.add_argument("--spirv-dir", type=Path, metavar="DIR", help="directory of .vk.spv files to compare with --generated")
     ap.add_argument("--native-dir", type=Path,
                     help="with --generated: also check the DXIL / MSL against this directory")
     a = ap.parse_args(argv)
-    root = a.root.resolve()
-    if a.generated or a.spirv_dir:
-        if not (a.generated and a.spirv_dir):
-            ap.error("--generated and --spirv-dir go together")
-        n, total = generated_checks(a.generated, a.spirv_dir, root)
-        what = "%s: %d blobs, %d bytes, each the .vk.spv beside it" % (a.generated, n, total)
-        if a.native_dir:
-            k = native_generated_checks(a.generated, a.native_dir)
-            what += "; %d DXIL/MSL blobs, each the file in %s" % (k, a.native_dir)
-    else:
-        fixture_checks(root)
-        what = ("EmbedSpirv.cmake embeds every gl_progid_refl.h row, sorted, word-exact in both "
-                "byte orders, deterministically, and refuses the four broken inputs; DXIL / MSL "
-                "byte-exact per row when asked for, NULL / 0 when not (#340 P7b)")
+    try:
+        root = a.root.resolve()
+        if a.generated or a.spirv_dir or a.native_dir:
+            if not (a.generated and a.spirv_dir):
+                ap.error("checking generated shaders requires both --generated and --spirv-dir")
+            native = {} if a.native_dir else None
+            n, total = generated_checks(a.generated, a.spirv_dir, root, native)
+            what = "%s: %d blobs, %d bytes, each the .vk.spv beside it" % (a.generated, n, total)
+            if a.native_dir:
+                k = native_generated_checks(a.generated, a.native_dir, native)
+                what += "; %d DXIL/MSL blobs, each the file in %s" % (k, a.native_dir)
+        else:
+            fixture_checks(root)
+            what = ("EmbedSpirv.cmake embeds every gl_progid_refl.h row, sorted, word-exact in both "
+                    "byte orders, deterministically, and rejects malformed shader inputs; DXIL / MSL "
+                    "byte-exact per row when asked for, NULL / 0 when not (#340 P7b)")
+    except subprocess.CalledProcessError as exc:
+        fail(f"{exc}\n{exc.stderr[-2000:]}".rstrip())
+    except (OSError, UnicodeError) as exc:
+        fail(str(exc))
     for e in errors:
         print("FAIL: " + e)
     if errors:
