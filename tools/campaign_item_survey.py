@@ -5,6 +5,8 @@ Run on retail data1/pak0.pak data1/pak1.pak, in that order. Excludes the
 five retail ravdm maps. Counts map records, before skill/class/spawn filters;
 not a playthrough or a count of pickups actually awarded. Spawner rows count
 configured entities, not the number of items the gamecode will generate.
+Puzzle pickup rows distinguish pieces available at spawn from pieces hidden
+until used, with the latter's map-local targetname when supplied.
 Requirement rows for doors and triggers include their authored check: require
 all listed pieces or require at least one missing, then keep or consume pieces
 on success. These flags do not prove that a gate is reachable or activated.
@@ -32,6 +34,15 @@ def inventory(entities):
             for field, value in ent.items():
                 if field.startswith('cnt_'):
                     rows['spawner', name, f'{field}={value}'] += 1
+        elif name == 'puzzle_piece':
+            detail = ent.get('puzzle_id', '')
+            if int(ent.get('spawnflags', 0)) & 1:  # puzzle_piece: SPAWN
+                detail += ' triggered'
+                if ent.get('targetname'):
+                    detail += ' targetname=' + ent['targetname']
+            else:
+                detail += ' at-spawn'
+            rows['placement', name, detail] += 1
         elif name == 'puzzle_static_piece':
             rows['display', name, ent.get('puzzle_id', '')] += 1
         elif name.lower().startswith(('art_', 'ring_', 'wp_weapon', 'item_', 'puzzle_')):
