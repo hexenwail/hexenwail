@@ -991,8 +991,8 @@ static void S_UpdateAmbientSounds (void)
 	if (!cl.worldmodel || cls.state != ca_active)
 		return;
 
-	l = Mod_PointInLeaf (listener_origin, cl.worldmodel);
-	if (!l || !ambient_level.value)
+	l = ambient_level.value ? Mod_PointInLeaf (listener_origin, cl.worldmodel) : NULL;
+	if (!l)
 	{
 		for (ambient_channel = 0; ambient_channel < NUM_AMBIENTS; ambient_channel++)
 			snd_channels[ambient_channel].sfx = NULL;
@@ -1028,16 +1028,13 @@ static void S_UpdateAmbientSounds (void)
 	/* Underwater audio filter: ramp intensity based on leaf contents */
 	{
 		float uw = 0.f;
-		if (l)
+		switch (l->contents)
 		{
-			switch (l->contents)
-			{
-			case CONTENTS_WATER:
-			case CONTENTS_SLIME:
-			case CONTENTS_LAVA:
-				uw = 1.f;
-				break;
-			}
+		case CONTENTS_WATER:
+		case CONTENTS_SLIME:
+		case CONTENTS_LAVA:
+			uw = 1.f;
+			break;
 		}
 		S_SetUnderwaterIntensity(uw);
 	}
