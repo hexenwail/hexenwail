@@ -371,6 +371,23 @@ int main (void)
 	CL_PimpSelfLights ();
 	printf ("poolnear %d\n", find (10) != NULL);
 
+	/* A controller keeps its slot even if an earlier one expired first.
+	 * After the pool is cleared and refilled, the old slot belongs to
+	 * somebody else and the first expired slot must win instead. */
+	fill (100, 300);
+	cl_dlights[1].die = cl_dlights[MAX_DLIGHTS - 1].die = 0;
+	cl_dlights[MAX_DLIGHTS - 1].key = 10;
+	CL_PimpSelfLights ();
+	printf ("poolowner %d\n", find (10) == &cl_dlights[MAX_DLIGHTS - 1]);
+	fill (100, 300);
+	cl.time = 1;
+	cl_dlights[0].die = 1;
+	cl_dlights[1].die = cl_dlights[2].die = 0;
+	CL_PimpSelfLights ();
+	printf ("poolexpired %d\n", find (10) == &cl_dlights[1]);
+	cl_dlights[0].key = 0;
+	printf ("pooltemp %d\n", CL_AllocDlight (0) == &cl_dlights[2]);
+
 	/* The same contest for every other light, through CL_AllocDlight: an
 	 * EF_DIMLIGHT entity far from the eye is refused, one at the eye gets a
 	 * slot.  Driven through CL_RelinkEntities' own block. */
@@ -436,7 +453,8 @@ WANT = {
     "failmissing": [],
 }
 SCALARS = {"match": "1", "poolfar": "0", "poolnear": "1", "entfar": "0",
-           "entnear": "1", "callok": "1"}
+           "entnear": "1", "callok": "1", "poolowner": "1", "poolexpired": "1",
+           "pooltemp": "1"}
 
 # The head of PF_pimpmodel, up to the point a call has succeeded, runs against
 # these: edict 10's .model names a string; 1 loads, 2 does not.

@@ -726,29 +726,44 @@ entity, which a self-only misc_modelpimp controller does not have.  #522
 */
 static dlight_t *CL_AllocDlightAt (int key, const float *org)
 {
+	/* Relinks usually refresh the same owners.  Keep the table sparse to
+	 * limit collisions, and always check the key: a slot can be reused
+	 * or the whole pool cleared without invalidating these hints. */
+	enum { NUM_HINTS = 4 * MAX_DLIGHTS };
+	static unsigned short hints[NUM_HINTS];
+	unsigned int	hash = (unsigned int)key % NUM_HINTS;
+	dlight_t	*end = cl_dlights + MAX_DLIGHTS;
 	int		i;
 	dlight_t	*dl;
 	int		victim;
 	float		worst_score, worst_dist;
 	vec3_t		delta;
 
-// first look for an exact key match
-	dl = cl_dlights;
 	if (key)
 	{
-		for (i = 0; i < MAX_DLIGHTS; i++, dl++)
-		{
-			if (dl->key == key)
-				goto done;
-		}
+		dl = &cl_dlights[hints[hash]];
+		if (dl->key == key)
+			goto done;
 	}
 
-// then look for anything else
-	dl = cl_dlights;
-	for (i = 0; i < MAX_DLIGHTS; i++, dl++)
+	for (dl = cl_dlights; dl < end; dl++)
 	{
+		if (key && dl->key == key)
+			goto found;
 		if (dl->die < cl.time)
-			goto done;
+		{
+			dlight_t *expired = dl;
+			if (!key)
+				goto done;
+
+			/* Only a matching key can beat the first expired
+			 * slot, even if that owner's slot has expired too. */
+			while (++dl < end)
+				if (dl->key == key)
+					goto found;
+			dl = expired;
+			goto found;
+		}
 	}
 
 	/* Every slot is live.  The historical behaviour here was
@@ -829,6 +844,9 @@ static dlight_t *CL_AllocDlightAt (int key, const float *org)
 	}
 
 	dl = &cl_dlights[victim];
+found:
+	if (key)
+		hints[hash] = dl - cl_dlights;
 done:
 	memset (dl, 0, sizeof(*dl));
 	dl->key = key;
