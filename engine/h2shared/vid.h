@@ -200,6 +200,7 @@ void VID_MenuReset (void);		/* revert pending changes */
 const char *VID_MenuGetResolution (qboolean *is_current);
 const char *VID_MenuGetAspect (void);
 int VID_MenuGetWindowMode (void);	/* 0=windowed, 1=borderless, 2=fullscreen */
+qboolean VID_MenuWindowModePending (void);	/* selected mode still needs Apply */
 int VID_MenuGetMultisample (qboolean *is_current, qboolean *available);
 int VID_MenuGetVSync (void);
 qboolean VID_MenuGetTexFilter (void);	/* true = smooth */

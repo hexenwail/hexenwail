@@ -24,6 +24,8 @@ and checks:
   * modestate follows the window in every case;
   * the write is engine-made (vid_internal_change set, then restored), so no
     "applied after a vid_restart" reminder;
+  * cycling through exclusive leaves Apply available until the selection
+    matches the running mode, as does a rejected instant toggle.
 
 and, from the source:
 
@@ -65,6 +67,8 @@ static qboolean vid_internal_change;
 static cvar_t vid_fullscreen = {"vid_fullscreen"}, vid_config_fscr = {"vid_config_fscr"},
 	vid_desktopfullscreen = {"vid_desktopfullscreen"};
 static int writes, external_writes;
+static int vid_menu_fs, vid_menunum, vid_modenum, vid_menu_fsaa;
+static cvar_t vid_config_fsaa;
 static unsigned SDL_GetWindowFlags (SDL_Window *w) { (void)w; return fake_flags; }
 static void Con_DPrintf (const char *fmt, ...) { (void)fmt; }
 /* VID_MirrorFullscreen_f's vid_fullscreen arm, as a model */
@@ -90,6 +94,7 @@ static void setup (unsigned flags, int fscr, int desktop)
 	modestate = MS_UNINIT;
 	vid_internal_change = false;
 	vid_config_fscr.integer = fscr;
+	vid_menu_fs = fscr;
 	vid_fullscreen.integer = fscr != 0;
 	vid_desktopfullscreen.integer = desktop;
 	writes = external_writes = 0;
@@ -136,6 +141,32 @@ int main (void)
 	CHECK (writes == 0, "windowed agreed: %d writes", writes);
 	CHECK (modestate == MS_WINDOWED, "windowed agreed: modestate %d", modestate);
 
+	/* Windowed -> exclusive -> borderless used to strand the borderless
+	 * choice with neither a live switch nor an Apply row. */
+	CHECK (!VID_MenuStepWindowMode (-1) && VID_MenuWindowModePending () &&
+	       VID_MenuNeedApply (), "exclusive not staged");
+	CHECK (!VID_MenuStepWindowMode (-1) && vid_menu_fs == 1 &&
+	       VID_MenuWindowModePending () && VID_MenuNeedApply (), "borderless lost Apply");
+	CHECK (!VID_MenuStepWindowMode (-1) && !VID_MenuWindowModePending () &&
+	       !VID_MenuNeedApply (), "cycling back to windowed left Apply");
+
+	/* The driver can refuse a direct toggle: until fullscreen actually
+	 * changes the selected mode still has to be actionable. */
+	CHECK (VID_MenuStepWindowMode (1), "direct borderless switch not live");
+	VID_AdoptFullscreen ();
+	CHECK (VID_MenuWindowModePending () && VID_MenuNeedApply (), "refused toggle lost Apply");
+	fake_flags = SDL_WINDOW_FULLSCREEN;
+	VID_AdoptFullscreen ();
+	CHECK (!VID_MenuWindowModePending () && !VID_MenuNeedApply (), "live toggle needs Apply");
+	vid_menunum = vid_modenum + 1;
+	CHECK (!VID_MenuWindowModePending () && VID_MenuNeedApply (), "pending resolution lost Apply");
+	vid_menunum = vid_modenum;
+
+	setup (SDL_WINDOW_FULLSCREEN, 2, 0);
+	CHECK (!VID_MenuStepWindowMode (1) && !VID_MenuStepWindowMode (1) &&
+	       VID_MenuNeedApply (), "staged windowed -> borderless left exclusive live");
+	CHECK (!VID_MenuStepWindowMode (1) && !VID_MenuNeedApply (), "return to exclusive needs Apply");
+
 	return fails ? 1 : 0;
 }
 '''
@@ -154,17 +185,21 @@ def compiler():
 
 
 def extract(src, name):
-    m = re.search(r"^static void %s \(void\)\n\{\n.*?^\}\n" % re.escape(name), src, re.S | re.M)
+    m = re.search(r"^(?:static )?(?:void|qboolean) %s \([^)]*\)\n\{\n.*?^\}\n" % re.escape(name), src, re.S | re.M)
     return m.group(0) if m else None
 
 
 def run_unit(vidsdl, cc, work):
-    body = extract(vidsdl, "VID_AdoptFullscreen")
-    if body is None:
-        return ["VID_AdoptFullscreen not found in gl_vidsdl.c"]
+    bodies = []
+    for name in ("VID_AdoptFullscreen", "VID_MenuWindowModePending", "VID_MenuNeedApply",
+                 "VID_MenuStepWindowMode"):
+        body = extract(vidsdl, name)
+        if body is None:
+            return [name + " not found in gl_vidsdl.c"]
+        bodies.append(body)
     c = Path(work) / "t.c"
     exe = Path(work) / "t"
-    c.write_text(HARNESS.replace("@@BODY@@", body))
+    c.write_text(HARNESS.replace("@@BODY@@", "\n".join(bodies)))
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Werror", "-Wno-unused-function", "-o", str(exe), str(c)],
                        capture_output=True, text=True)
     if r.returncode:

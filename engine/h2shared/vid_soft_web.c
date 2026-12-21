@@ -686,6 +686,7 @@ const char *VID_MenuGetAspect (void)
 }
 
 int VID_MenuGetWindowMode (void) { return 1; }
+qboolean VID_MenuWindowModePending (void) { return false; }
 
 int VID_MenuGetMultisample (qboolean *is_current, qboolean *available)
 {

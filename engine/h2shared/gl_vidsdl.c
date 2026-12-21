@@ -269,7 +269,6 @@ static qboolean		vid_gpu_tried;
 static char		vid_gl_refused[256];
 #endif
 static int	vid_menu_fs;	/* 0=windowed, 1=borderless, 2=fullscreen */
-static qboolean	fs_toggle_works = true;
 
 // vars for vid state
 viddef_t	vid;			// global video state
@@ -4009,9 +4008,9 @@ and brings the mouse to a proper state afterwards
 */
 void VID_ToggleFullscreen (void)
 {
-	/* This is now only used for instant borderless toggle from the menu.
-	 * Full mode changes (windowed/borderless/exclusive) go through VID_Restart_f. */
+	qboolean toggled;
 
+	/* Alt+Enter and the menu's instant windowed/borderless switch. */
 	if (!window) return;
 #ifdef __EMSCRIPTEN__
 	/* The page owns fullscreen (see VID_SetMode); ask it, rather than have
@@ -4025,24 +4024,26 @@ void VID_ToggleFullscreen (void)
 	});
 	return;
 #endif
-	if (!fs_toggle_works)
-		return;
+	/* Alt+Enter doesn't step the menu first. Never apply a stale staged
+	 * exclusive choice as if it were an instant windowed switch. */
+	vid_menu_fs = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? 0 : 1;
 
 	S_ClearBuffer ();
 
 	if (vid_menu_fs == 1)	/* borderless */
 	{
-		SDL_SetWindowFullscreenMode(window, NULL);
-		fs_toggle_works = SDL_SetWindowFullscreen(window, true);
+		toggled = SDL_SetWindowFullscreenMode(window, NULL) &&
+			SDL_SetWindowFullscreen(window, true);
 	}
 	else	/* windowed */
 	{
-		fs_toggle_works = SDL_SetWindowFullscreen(window, false);
+		toggled = SDL_SetWindowFullscreen(window, false);
 	}
 
-	if (fs_toggle_works)
+	if (toggled)
 	{
 		int dw, dh;
+		qboolean saved = vid_internal_change;
 		SDL_SyncWindow(window);
 
 		if (vid_menu_fs == 0)
@@ -4058,8 +4059,12 @@ void VID_ToggleFullscreen (void)
 		vid.width = vid.conwidth = WRWidth;
 		vid.height = vid.conheight = WRHeight;
 		VID_RecalcInterfaceSize ();
+		/* This change is already live; don't arm vid_test or print a
+		 * reminder that it still needs vid_restart. */
+		vid_internal_change = true;
 		VID_WriteSizeCvars ();
 		Cvar_SetValueQuick(&vid_config_fscr, vid_menu_fs);
+		vid_internal_change = saved;
 		modestate = (vid_menu_fs > 0) ? MS_FULLDIB : MS_WINDOWED;
 		vid.recalc_refdef = 1;
 		glViewport_fp(0, 0, WRWidth, WRHeight);
@@ -4224,9 +4229,7 @@ static void VID_MenuDraw (void)
 		vid_menu_firsttime = false;
 	}
 
-	need_apply = (vid_menunum != vid_modenum) ||
-			(vid_menu_fs != vid_config_fscr.integer) ||
-			(vid_menu_fsaa != vid_config_fsaa.integer);
+	need_apply = VID_MenuNeedApply ();
 
 	M_Print (76, 92 + 8*VID_FULLSCREEN, "Window Mode   :");
 	M_PrintWhite (76+16*8, 92 + 8*VID_FULLSCREEN,
@@ -4339,12 +4342,7 @@ static void VID_MenuKey (int key)
 			break;
 		case VID_APPLY:
 			if (need_apply)
-			{
-				Cvar_SetValueQuick(&vid_mode, vid_menunum);
-				Cvar_SetValueQuick(&vid_config_fscr, vid_menu_fs);
-				Cvar_SetValueQuick(&vid_config_fsaa, vid_menu_fsaa);
-				VID_Restart_f();
-			}
+				VID_MenuApply ();
 			vid_cursor = (num_fmodes) ? 0 : VID_RESOLUTION;
 			break;
 		}
@@ -4471,24 +4469,31 @@ void VID_MenuInit (void)
 	vid_menu_fsaa = vid_config_fsaa.integer;
 }
 
+qboolean VID_MenuWindowModePending (void)
+{
+	/* A successful live toggle writes the mode back immediately. Any
+	 * remaining difference, including a refused SDL toggle, needs Apply. */
+	return vid_menu_fs != vid_config_fscr.integer;
+}
+
 qboolean VID_MenuNeedApply (void)
 {
-	qboolean fs_changed = (vid_menu_fs != vid_config_fscr.integer);
-	if (vid_menunum != vid_modenum)
-		return true;	/* any resolution change needs restart */
-	if (fs_changed && (vid_menu_fs == 2 || vid_config_fscr.integer == 2))
-		return true;	/* switching to/from exclusive needs restart */
-	if (vid_menu_fsaa != vid_config_fsaa.integer)
-		return true;	/* scene FBO is reallocated at the new sample count */
-	return false;
+	return VID_MenuWindowModePending () || vid_menunum != vid_modenum ||
+		vid_menu_fsaa != vid_config_fsaa.integer;
 }
 
 void VID_MenuApply (void)
 {
-	Cvar_SetValueQuick(&vid_mode, vid_menunum);
-	Cvar_SetValueQuick(&vid_config_fscr, vid_menu_fs);
-	Cvar_SetValueQuick(&vid_config_fsaa, vid_menu_fsaa);
-	VID_Restart_f();
+	if (!vid_locked)
+	{
+		qboolean saved = vid_internal_change;
+		vid_internal_change = true;	/* restarting now, not a pending request */
+		Cvar_SetValueQuick (&vid_mode, vid_menunum);
+		Cvar_SetValueQuick (&vid_config_fscr, vid_menu_fs);
+		Cvar_SetValueQuick (&vid_config_fsaa, vid_menu_fsaa);
+		vid_internal_change = saved;
+	}
+	VID_Restart_f ();
 }
 
 void VID_MenuReset (void)
@@ -4511,7 +4516,14 @@ const char *VID_MenuGetAspect (void)
 
 int VID_MenuGetWindowMode (void)
 {
-	return vid_menu_fs;	/* 0=windowed, 1=borderless, 2=fullscreen */
+#ifdef __EMSCRIPTEN__
+	/* The page can leave fullscreen (Esc) or decline the request. */
+	return EM_ASM_INT({
+		return (document.fullscreenElement || document.webkitFullscreenElement) ? 1 : 0;
+	});
+#else
+	return vid_menu_fs;
+#endif
 }
 
 int VID_MenuGetMultisample (qboolean *is_current, qboolean *available)
@@ -4539,17 +4551,32 @@ int VID_MenuGetAnisotropy (qboolean *available)
 	return (int)gl_texture_anisotropy.value;
 }
 
-void VID_MenuAdjustWindowMode (int dir)
+#ifndef __EMSCRIPTEN__
+/* Only a direct step between live windowed and borderless modes can
+ * toggle in place. Cycling through exclusive must not switch a window
+ * whose current mode is different from the previous menu selection. */
+static qboolean VID_MenuStepWindowMode (int dir)
 {
-	int old_fs = vid_menu_fs;
+	qboolean live = !VID_MenuWindowModePending () && vid_menu_fs != 2;
+
 	vid_menu_fs += dir;
 	if (vid_menu_fs < 0) vid_menu_fs = 2;
 	if (vid_menu_fs > 2) vid_menu_fs = 0;
+	return live && vid_menu_fs != 2;
+}
+#endif
 
-	/* instant toggle between windowed and borderless */
-	if ((old_fs <= 1 && vid_menu_fs <= 1) && fs_toggle_works)
-		VID_ToggleFullscreen();
-	/* switching to/from exclusive fullscreen requires Apply */
+void VID_MenuAdjustWindowMode (int dir)
+{
+#ifdef __EMSCRIPTEN__
+	/* The browser only offers the page's fullscreen toggle, never an
+	 * exclusive mode that a video restart could apply. */
+	(void)dir;
+	VID_ToggleFullscreen ();
+#else
+	if (VID_MenuStepWindowMode (dir))
+		VID_ToggleFullscreen ();
+#endif
 }
 
 void VID_MenuAdjustAspect (int dir)
