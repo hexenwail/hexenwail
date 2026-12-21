@@ -93,10 +93,8 @@
         #                   the tier-2 MIDI fallback codec when
         #                   USE_CODEC_TIMIDITY is on (always, for WASM and for
         #                   any build without FluidSynth) -- uhexen2-unvi
-        #   oslibs          NOT optional despite no literal path in any
-        #                   CMakeLists: engine/CMakeLists.txt reaches it as
-        #                   ${UHEXEN2_TOP}/oslibs for the codecs, and for the
-        #                   prebuilt Windows SDL3 used by .#win64
+        #   oslibs          Windows compatibility headers and the upstream
+        #                   SDL3 SDK linked and shipped by .#win64
         #
         # Deliberately absent, and the reason it is safe: flake.nix,
         # flake.lock and shell-wasm.nix (a source copy of the recipe is not a
