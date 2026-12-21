@@ -52,7 +52,7 @@ def pickup_routes(header=None):
     return routes
 
 
-AMMO = {'item_shells': 'shells', 'item_spikes': 'nails', 'item_rockets': 'rockets'}
+AMMO = {'item_shells': 'shells', 'item_spikes': 'nails', 'item_rockets': 'rockets', 'item_cells': 'cells'}
 
 
 def spawnflags(ent):
@@ -123,7 +123,7 @@ def inventory(entities, routes, excluded_flag=0, puzzle=None):
             target, flags = routes[name]
             if flags == 'QP_SF_KEEP_BIG':
                 size = 'large' if spawnflags(ent) & 2 else 'small'
-                detail = f'{size} {AMMO[target]}'
+                detail = f'{size} {AMMO.get(target, target)}'
             elif target == 'SUB_Remove':
                 detail = 'removed'
             elif target == 'item_health' and flags == '2':

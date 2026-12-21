@@ -8,11 +8,19 @@ import sys
 import tempfile
 import unittest
 
-from campaign_item_survey import pickup_routes
+from campaign_item_survey import inventory, pickup_routes
 from test_crouch_survey import Builder
 
 
 class CampaignSurveyTest(unittest.TestCase):
+    def test_ammo_box_size_survives_new_routing_targets(self):
+        entities = [{'classname': 'blue', 'spawnflags': '1'}, {'classname': 'green', 'spawnflags': '3'}]
+        routes = {'blue': ('item_cells', 'QP_SF_KEEP_BIG'), 'green': ('mod_ammo', 'QP_SF_KEEP_BIG')}
+        self.assertEqual(inventory(entities, routes), {
+            ('placement', 'blue', 'small cells'): 1,
+            ('placement', 'green', 'large mod_ammo'): 1,
+        })
+
     def test_first_matching_pickup_controls_the_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             header = Path(tmp) / 'routes.h'
