@@ -457,6 +457,13 @@ vec3_t			lightspot;
  * in r_light.c.  GitHub #174 (h). */
 
 
+static int LightmapBilinear (int tl, int tr, int bl, int br, int x, int y)
+{
+	int top = tl + (((tr - tl) * x) >> 4);
+	int bottom = bl + (((br - bl) * x) >> 4);
+	return top + (((bottom - top) * y) >> 4);
+}
+
 /*
 =============
 InterpolateLightmap
@@ -470,43 +477,51 @@ Ironwail e2f39505.
 */
 static void InterpolateLightmap (vec3_t color, msurface_t *surf, int ds, int dt)
 {
-	byte	*lightmap;
-	float	scale;
-	int	maps, line3, step,
-		dsfrac = ds & 15,
-		dtfrac = dt & 15,
-		r00 = 0, g00 = 0, b00 = 0,
-		r01 = 0, g01 = 0, b01 = 0,
-		r10 = 0, g10 = 0, b10 = 0,
-		r11 = 0, g11 = 0, b11 = 0;
+	int dsfrac = ds & 15, dtfrac = dt & 15;
+	int c, scale;
 
 	/* A hit on the final luxel has zero fractional weight beyond it.
 	 * Repeat that tap rather than reading past the row or style. */
 	int width = SURF_LMWIDTH (surf);
-	step = dsfrac ? 3 : 0;
-	line3 = dtfrac ? width * 3 : 0;
-	lightmap = surf->samples + ((dt >> 4) * width + (ds >> 4)) * 3;
-	for (maps = 0; maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++)
-	{
-		scale = (float) d_lightstylevalue[surf->styles[maps]] * 1.0 / 256.0;
-		r00 += (float) lightmap[0] * scale;
-		g00 += (float) lightmap[1] * scale;
-		b00 += (float) lightmap[2] * scale;
-		r01 += (float) lightmap[step+0] * scale;
-		g01 += (float) lightmap[step+1] * scale;
-		b01 += (float) lightmap[step+2] * scale;
-		r10 += (float) lightmap[line3+0] * scale;
-		g10 += (float) lightmap[line3+1] * scale;
-		b10 += (float) lightmap[line3+2] * scale;
-		r11 += (float) lightmap[line3+step+0] * scale;
-		g11 += (float) lightmap[line3+step+1] * scale;
-		b11 += (float) lightmap[line3+step+2] * scale;
-		lightmap += width * SURF_LMHEIGHT (surf) * 3;
-	}
+	int step = dsfrac ? 3 : 0;
+	int line = dtfrac ? width * 3 : 0;
+	const byte *lightmap = surf->samples + ((dt >> 4) * width + (ds >> 4)) * 3;
 
-	color[0] += (float) ((int) ((((((((r11-r10) * dsfrac) >> 4) + r10)-((((r01-r00) * dsfrac) >> 4) + r00)) * dtfrac) >> 4) + ((((r01-r00) * dsfrac) >> 4) + r00)));
-	color[1] += (float) ((int) ((((((((g11-g10) * dsfrac) >> 4) + g10)-((((g01-g00) * dsfrac) >> 4) + g00)) * dtfrac) >> 4) + ((((g01-g00) * dsfrac) >> 4) + g00)));
-	color[2] += (float) ((int) ((((((((b11-b10) * dsfrac) >> 4) + b10)-((((b01-b00) * dsfrac) >> 4) + b00)) * dtfrac) >> 4) + ((((b01-b00) * dsfrac) >> 4) + b00)));
+	if (surf->styles[0] == 255)
+		return;
+	scale = d_lightstylevalue[surf->styles[0]];
+	if (surf->styles[1] == 255 && scale >= 0)
+	{
+		/* Most faces have one style. Its 8.8 product fits in an int;
+		 * truncate each tap before filtering, just like the sum below. */
+		for (c = 0; c < 3; c++)
+			color[c] += LightmapBilinear (lightmap[c] * scale >> 8,
+						      lightmap[step+c] * scale >> 8,
+						      lightmap[line+c] * scale >> 8,
+						      lightmap[line+step+c] * scale >> 8,
+						      dsfrac, dtfrac);
+	}
+	else
+	{
+		/* Each addition truncates the running sum toward zero. This
+		 * matters for custom style strings with negative levels. */
+		int tl[3] = {0}, tr[3] = {0}, bl[3] = {0}, br[3] = {0};
+		int maps;
+		for (maps = 0; maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++)
+		{
+			float factor = d_lightstylevalue[surf->styles[maps]] * (1.0f / 256);
+			for (c = 0; c < 3; c++)
+			{
+				tl[c] += lightmap[c] * factor;
+				tr[c] += lightmap[step+c] * factor;
+				bl[c] += lightmap[line+c] * factor;
+				br[c] += lightmap[line+step+c] * factor;
+			}
+			lightmap += width * SURF_LMHEIGHT (surf) * 3;
+		}
+		for (c = 0; c < 3; c++)
+			color[c] += LightmapBilinear (tl[c], tr[c], bl[c], br[c], dsfrac, dtfrac);
+	}
 }
 
 static int RecursiveLightPointColor (lightcache_t *cache, mnode_t *node, vec3_t start, vec3_t end)
