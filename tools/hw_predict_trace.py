@@ -40,9 +40,9 @@ origin): once the server's record is within a unit of it, the summary adds
 how far past it the client ever drew the player.  --check then also wants
 that under 2 units.  tools/hw-predict-door.steps says which plane.
 
---check exits 1 unless at least 95% of walk frames advanced, the p95
-post-ack error is under 1 unit, and the held distance is under 2 units; that
-is what #650 asks of the replay on a local server.
+--check requires at least one walk frame drawn by replay, at least 95% of
+walk frames advanced, p95 post-ack error under 1 unit, and held distance
+under 2 units. Omit --check to measure the single-step baseline.
 """
 import math
 import re
@@ -183,6 +183,9 @@ def main():
                                               else "%.2f units at most" % r["past_face"]))
     if "--check" in sys.argv:
         ok = r["advanced"] >= 0.95 * r["frames"] and r["err_p95"] < 1.0 and r["held"] < 2.0
+        if not r["replay_frames"]:
+            print("no walk frame used replay; measured only the single-step fallback")
+            ok = False
         if face:
             ok = ok and r["past_face"] is not None and r["past_face"] < 2.0
         print("CHECK " + ("PASS" if ok else "FAIL"))
