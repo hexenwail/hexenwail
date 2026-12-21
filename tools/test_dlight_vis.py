@@ -707,24 +707,26 @@ def mark_loop(rel):
 
 def gl_alias_loops():
     text = read(GL_RMAIN)
-    head = "for (lnum = 0; !model_dlight_gpu && lnum < MAX_DLIGHTS; lnum++)"
-    loops = [braced(text, m.start()) for m in re.finditer(re.escape(head), text)]
-    if len(loops) != 2:
-        errors.append("gl_rmain.c: want the two alias dlight loops (`%s`), found %d" % (head, len(loops)))
-        return []
-    return loops
+    calls = []
+    for name in ("R_DrawAliasModel", "R_CollectAliasInstance"):
+        fn = body_of(text, rf"static \w+ {name} \(entity_t \*e\)\s*\{{") or ""
+        call = re.search(r"if \(!model_dlight_gpu\)\s*R_AddAliasLights \(e\);", fn)
+        if not call:
+            errors.append(f"gl_rmain.c: {name} has no CPU alias light pass")
+            return []
+        calls.append(call.group())
+    return calls
 
 
 def sw_alias_loop():
-    fn = body_of(read(SW_MAIN), r"static void R_PrepareAlias \(void\)\s*\{")
+    fn = body_of(read(SW_MAIN), r"static void R_PrepareAlias \(aliaslights_t \*lights\)\s*\{")
     if not fn:
         errors.append("r_main.c: no R_PrepareAlias")
         return None
-    m = re.search(r"for \(lnum = 0; lnum < MAX_DLIGHTS; lnum\+\+\)", fn)
-    if not m:
+    loop = body_of(fn, r"if \(r_dynamic.integer\)\s*\{")
+    if not loop:
         errors.append("r_main.c: R_PrepareAlias has no dlight loop")
-        return None
-    return braced(fn, m.start())
+    return loop
 
 
 HOOK_PRELUDE = r"""
@@ -793,9 +795,10 @@ static int mark_%(name)s (dlight_t *light, int lnum, float h, float lateral, con
 HOOK_GL_ALIAS = r"""
 static float gl_alias_%(n)d (entity_t *e, float *amb_out)
 {
-	int lnum, i; vec3_t dist; float add, ambientlight = *amb_out, lightcolor[3] = {0, 0, 0};
 	qboolean model_dlight_gpu = 0;
-	(void)i;
+	ambientlight = *amb_out;
+	memset (lightcolor, 0, sizeof(lightcolor));
+	alias_light_count = -1;
 %(body)s
 	*amb_out = ambientlight;
 	return lightcolor[0];
@@ -804,7 +807,8 @@ static float gl_alias_%(n)d (entity_t *e, float *amb_out)
 HOOK_SW_ALIAS = r"""
 static int sw_alias (entity_t *currententity, int amb)
 {
-	int lnum; vec3_t dist; float add;
+	int lnum, j; vec3_t dist; float add;
+	struct { int count, slots[MAX_DLIGHTS]; } list = {-1}, *lights = &list;
 	struct { int ambientlight; } lighting;
 	lighting.ambientlight = amb;
 %(body)s
@@ -819,6 +823,10 @@ def run_hooks():
     if any(v is None for v in marks.values()) or sw is None or len(gls) != 2:
         return None
     prog = [HOOK_PRELUDE]
+    text = read(GL_RMAIN)
+    helper = text.index("static void R_AddAliasLights (")
+    prog.append("static float ambientlight, lightcolor[3];")
+    prog.append(text[text.index("static int alias_light_count;"):helper] + braced(text, helper))
     for k, v in marks.items():
         # GL's luxel offsets are s and t; the harness's surface is `s` only inside the macro
         prog.append(HOOK_MARK % dict(name=k, body=v))
