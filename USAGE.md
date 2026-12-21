@@ -1935,8 +1935,9 @@ Ironwail's defaults, taken in #1273:
   so turn it back off with `r_novis 0` when you are done.
 
 `r_simd` (default `1`) is the one Ironwail saves and this engine does not. It
-only exists to check the SSE2 mipmap code against the plain code, and a saved
-`0` would keep that test running silently after a restart.
+compares SSE2 and scalar rendering: set it to `0` to disable SIMD for mipmap
+generation and CPU dynamic lightmap updates. A saved `0` would keep that test
+running silently after a restart.
 
 ## Server tick rate
 

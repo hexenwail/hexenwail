@@ -31,6 +31,10 @@ lights = client[start:client.index("ent->forcelink = false;", start)]
 
 HARNESS = r'''
 #include <assert.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+static struct { int integer; } r_simd = {1};
+#endif
 #include "model.c"
 #include "r_dlightmark.h"
 #include "texteff.h"

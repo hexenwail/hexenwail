@@ -71,13 +71,13 @@ static cvar_t	gl_max_size_cvar = {"gl_max_size", "0", CVAR_NONE};
  * path to switch off, which upstream also does (#if defined(USE_SIMD)); a cvar
  * that could only ever read 0 would be worse than absent.
  *
- * SIMD accelerates mipmap generation. The scalar and vector paths below
+ * SIMD accelerates mipmaps and CPU lightmaps. The mipmap paths below
  * are meant to be bit-identical: _mm_avg_epu8 computes
  * (a + b + 1) >> 1 per byte, which is exactly what the scalar loops below it
  * write out.  So this is a bisection tool -- if turning it off changes a
  * rendered pixel, the SIMD path has a bug -- not a quality or compatibility
- * setting, and there is no reason for a player to touch it.  Read at upload
- * time, so set it before the map loads.  Not archived, unlike upstream: a
+ * setting. Set it before the map loads to include texture uploads.
+ * Not archived, unlike upstream: a
  * saved 0 would quietly keep a debugging state across restarts (#1273). */
 cvar_t		r_simd = {"r_simd", "1", CVAR_NONE};
 #endif
