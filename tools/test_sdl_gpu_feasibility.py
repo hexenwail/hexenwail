@@ -43,6 +43,15 @@ if any(hits for _, hits in ceil):
 _, ceil = feas.check(code + "\nextern SDL_DECLSPEC void SDLCALL SDL_CreateGPUMeshShader(void);\n")
 if not any(hits for label, hits in ceil if label == "mesh shaders"):
     failures.append("a real mesh-shader declaration was not reported")
+for label, token in (("GPU timer / timestamp queries (#451)", "SDL_GPU_TIMESTAMP_QUERY"),
+                     ("bindless / descriptor indexing", "SDL_GPU_DESCRIPTOR_INDEXING"),
+                     ("ray tracing", "SDL_GPU_ACCELERATION_STRUCTURE"),
+                     ("WebGPU driver (web build)", '"webgpu"')):
+    _, ceil = feas.check("#define PRIVATE_SDL_GPU_TIMESTAMP_QUERY 1\n"
+                         + "#define SDL_GPU_FEATURE " + token)
+    if dict(ceil)[label] != [token] or (label != "GPU timer / timestamp queries (#451)"
+                                       and dict(ceil)["GPU timer / timestamp queries (#451)"]):
+        failures.append(f"incorrect ceiling report for {token}: {ceil}")
 
 # 4. the function diff sees an added declaration
 added = feas.functions(code + "\nextern SDL_DECLSPEC int SDLCALL SDL_NewForTest(int x);\n")
