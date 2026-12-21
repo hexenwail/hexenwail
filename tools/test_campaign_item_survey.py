@@ -84,6 +84,8 @@ class CampaignSurveyTest(unittest.TestCase):
             old = '{ "classname" "item_health" }'
             current = '''
             // Disabled placement: { "classname" "wp_weapon2" }
+            /* Disabled across lines:
+               { "classname" "wp_weapon3" } */
             { "classname" "puzzle_static_piece" "puzzle_id" "lens" }
             { "classname" "puzzle_piece" "puzzle_id" "lens" "netname" "Lens of Seeing" "spawnflags" "32771.0" "targetname" "t18" }
             { "classname" "puzzle_piece" "puzzle_id" "lens" "spawnflags" "" }

@@ -148,6 +148,12 @@ def parse_entities(text):
                 break
             i = newline + 1
             continue
+        if c == '/' and text.startswith('/*', i):
+            end = text.find('*/', i + 2, n)
+            if end < 0:
+                break
+            i = end + 2
+            continue
         if c == '{':
             cur, key = {}, None
             i += 1
