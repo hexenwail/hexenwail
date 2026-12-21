@@ -27,8 +27,6 @@ VENDORED = ROOT / "oslibs/windows/SDL3/include/SDL3/SDL_gpu.h"
 
 # (what #77 relies on it for, the identifiers that must all be declared)
 REQUIRED = [
-    ("per-target blend state (OIT accum/revealage MRT)",
-     ["SDL_GPUColorTargetBlendState", "SDL_GPUColorTargetDescription"]),
     ("compute pipelines (gl_worldcull.c, SSAO, Hi-Z)",
      ["SDL_CreateGPUComputePipeline", "SDL_BeginGPUComputePass",
       "SDL_DispatchGPUCompute"]),
@@ -78,7 +76,12 @@ def version_of(header):
 
 def check(code):
     """[(label, missing identifiers)] and [(label, ceiling hits)]."""
-    req = []
+    # rg_pipeline.c configures blend state per color attachment. Both types
+    # can still exist if SDL moves that state to the pipeline instead.
+    target = re.search(r"\bstruct\s+SDL_GPUColorTargetDescription\s*\{([^{}]*)\}", code)
+    blend = target and re.search(r"\bSDL_GPUColorTargetBlendState\s+blend_state\s*;", target[1])
+    req = [("per-target blend state (OIT accum/revealage MRT)",
+            [] if blend else ["SDL_GPUColorTargetDescription.blend_state"])]
     for label, names in REQUIRED:
         missing = [n for n in names if not re.search(rf"\b{re.escape(n)}\b", code)]
         req.append((label, missing))
@@ -124,9 +127,9 @@ def main(argv):
             print(f"  + {f}")
 
     if bad:
-        print(f"FAIL: {bad} of {len(REQUIRED)} required capabilities missing (#77)")
+        print(f"FAIL: {bad} of {len(req)} required capabilities missing (#77)")
         return 1
-    print(f"PASS all {len(REQUIRED)} required capabilities present (#77)")
+    print(f"PASS all {len(req)} required capabilities present (#77)")
     return 0
 
 
