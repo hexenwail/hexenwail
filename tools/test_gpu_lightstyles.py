@@ -73,8 +73,8 @@ for cond in checks:
 
 blm = rs[rs.index("static void R_BuildLightMap (msurface_t *surf, byte *dest, int stride)"):]
 blm = blm[:blm.index("\n}\n")]
-for need in ("const qboolean	layered = lm_gpu_styles;", "if (layered)\n				scale = 256;",
-             "if (layered)\n				break;", "if (!layered && r_dynamic.integer",
+for need in ("const qboolean	layered = lm_gpu_styles;", "if (layered && surf->styles[0] != 255",
+             "LM_BuildRawLayer (surf, 0, block, stride);\n\t\treturn;", "if (!layered && r_dynamic.integer",
              "const int lmshift = layered ? 8 : 7 + (gl_overbright.integer ? 1 : 0);"):
     if need not in blm:
         errors.append(f"R_BuildLightMap lacks: {need!r}")

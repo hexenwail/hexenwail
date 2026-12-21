@@ -676,6 +676,38 @@ static void LM_FillGutter (byte *block, int stride, int smax, int tmax)
 		memcpy (last + (size_t)g * stride, last, padw);
 }
 
+/* One style's raw samples for a surface, at 1x, into a block that has the
+ * LM_GUTTER border around it, then the gutter itself.  The shape of
+ * R_BuildLightMap's layer 0, for map index `map`. */
+static void LM_BuildRawLayer (const msurface_t *surf, int map, byte *block, int stride)
+{
+	const int	smax = SURF_LMWIDTH (surf);
+	const int	tmax = SURF_LMHEIGHT (surf);
+	const byte	*src = surf->samples ? surf->samples + (size_t)map * smax * tmax * 3 : NULL;
+	byte		*dest;
+	int		i, j, r, g, b;
+
+	for (i = 0; i < tmax; i++)
+	{
+		dest = block + (size_t)i * stride;
+		for (j = 0; j < smax; j++, dest += 4)
+		{
+			r = src ? src[0] : 0;
+			g = src ? src[1] : 0;
+			b = src ? src[2] : 0;
+			if (src)
+				src += 3;
+			if (!gl_coloredlight.integer)
+				r = g = b = (r + g + b) / 3;
+			dest[0] = r;
+			dest[1] = g;
+			dest[2] = b;
+			dest[3] = surf->styles[map];
+		}
+	}
+	LM_FillGutter (block, stride, smax, tmax);
+}
+
 static void R_BuildLightMap (msurface_t *surf, byte *dest, int stride)
 {
 	byte		*block = dest;	/* dest is walked by the writers below */
@@ -719,6 +751,16 @@ static void R_BuildLightMap (msurface_t *surf, byte *dest, int stride)
 		goto store;
 	}
 
+	/* The shader applies the style scale and dynamic lights. Write layer
+	 * zero just like the other raw layers, without an 8.8 round trip. */
+	if (layered && surf->styles[0] != 255 && gl_lightmap_format == GL_RGBA)
+	{
+		if (lightmap)
+			surf->cached_light[0] = d_lightstylevalue[surf->styles[0]];
+		LM_BuildRawLayer (surf, 0, block, stride);
+		return;
+	}
+
 // clear to no light
 	memset(blocklightscolor, 0, size * 3 * sizeof(unsigned int));
 
@@ -729,8 +771,6 @@ static void R_BuildLightMap (msurface_t *surf, byte *dest, int stride)
 		{
 			scale = d_lightstylevalue[surf->styles[maps]];
 			surf->cached_light[maps] = scale;	// 8.8 fraction
-			if (layered)
-				scale = 256;
 
 			for (i = 0, j = 0; i < size; i++)
 			{
@@ -741,8 +781,6 @@ static void R_BuildLightMap (msurface_t *surf, byte *dest, int stride)
 			}
 
 			lightmap += size * 3;
-			if (layered)
-				break;		/* styles 2-4 live in the layer atlases */
 		}
 	}
 
@@ -4611,38 +4649,6 @@ static qboolean LM_GpuStylesWanted (void)
 	return r_gpulightstyles.integer != 0 && lm_atlas_enabled &&
 	       R_LightCluster_ShadesWorld ();
 #endif
-}
-
-/* One style's raw samples for a surface, at 1x, into a block that has the
- * LM_GUTTER border around it, then the gutter itself.  The shape of
- * R_BuildLightMap's layer 0, for map index `map`. */
-static void LM_BuildRawLayer (const msurface_t *surf, int map, byte *block, int stride)
-{
-	const int	smax = SURF_LMWIDTH (surf);
-	const int	tmax = SURF_LMHEIGHT (surf);
-	const byte	*src = surf->samples ? surf->samples + (size_t)map * smax * tmax * 3 : NULL;
-	byte		*dest;
-	int		i, j, r, g, b;
-
-	for (i = 0; i < tmax; i++)
-	{
-		dest = block + (size_t)i * stride;
-		for (j = 0; j < smax; j++, dest += 4)
-		{
-			r = src ? src[0] : 0;
-			g = src ? src[1] : 0;
-			b = src ? src[2] : 0;
-			if (src)
-				src += 3;
-			if (!gl_coloredlight.integer)
-				r = g = b = (r + g + b) / 3;
-			dest[0] = r;
-			dest[1] = g;
-			dest[2] = b;
-			dest[3] = surf->styles[map];
-		}
-	}
-	LM_FillGutter (block, stride, smax, tmax);
 }
 
 /* Create the three layer atlases, cleared to "no style" (alpha 255), with
