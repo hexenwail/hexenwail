@@ -273,6 +273,10 @@ def fixture_checks(root):
     if not shutil.which("cmake"):
         fail("cmake not on PATH -- run under `nix develop`")
         return
+    cc = os.environ.get("CC", "cc")
+    if not shutil.which(cc):
+        fail(f"C compiler {cc!r} not found -- check CC or run under `nix develop`")
+        return
     names = refl_names(root / "engine/h2shared/gl_progid_refl.h")
     if len(names) < 10:
         fail("gl_progid_refl.h: only %d rows parsed" % len(names))
