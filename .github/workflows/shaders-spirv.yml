@@ -42,15 +42,19 @@ name: Shaders SPIR-V
 # it with the cross-compile gate.
 on:
   pull_request:
-    paths:
+    paths: &shader_paths
       - 'engine/shaders/**'
       - 'engine/cmake/CompileSpirv.cmake'
       - 'engine/cmake/CrossCompileShaders.cmake'
       - 'engine/cmake/EmbedShaders.cmake'
       - 'engine/cmake/EmbedSpirv.cmake'
+      - 'engine/cmake/spirv_gen.c.in'
       - 'engine/h2shared/rg_spirv.h'
+      - '.github/actions/setup-nix/**'
+      - 'CMakeLists.txt'
       - 'engine/CMakeLists.txt'
       - 'flake.nix'
+      - 'flake.lock'
       - '.github/workflows/shaders-spirv.yml'
       - 'tools/test_sdlgpu_bindings.py'
       - 'tools/test_shader_variants.py'
@@ -58,30 +62,16 @@ on:
       - 'tools/gen_program_reflection.py'
       - 'tools/test_embed_spirv.py'
       - 'tools/test_rg_compute_reflect.py'
+      - 'engine/h2shared/gl_shader.c'
       - 'engine/h2shared/rg_shader.c'
+      - 'engine/h2shared/gl_progid.h'
+      - 'engine/h2shared/gl_lightcluster.h'
+      - 'engine/h2shared/gl_model.h'
       - 'engine/h2shared/gl_progid_refl.h'
       - 'engine/h2shared/rg_internal.h'
   push:
     branches: [master]
-    paths:
-      - 'engine/shaders/**'
-      - 'engine/cmake/CompileSpirv.cmake'
-      - 'engine/cmake/CrossCompileShaders.cmake'
-      - 'engine/cmake/EmbedShaders.cmake'
-      - 'engine/cmake/EmbedSpirv.cmake'
-      - 'engine/h2shared/rg_spirv.h'
-      - 'engine/CMakeLists.txt'
-      - 'flake.nix'
-      - '.github/workflows/shaders-spirv.yml'
-      - 'tools/test_sdlgpu_bindings.py'
-      - 'tools/test_shader_variants.py'
-      - 'tools/test_vk_flip_y.py'
-      - 'tools/gen_program_reflection.py'
-      - 'tools/test_embed_spirv.py'
-      - 'tools/test_rg_compute_reflect.py'
-      - 'engine/h2shared/rg_shader.c'
-      - 'engine/h2shared/gl_progid_refl.h'
-      - 'engine/h2shared/rg_internal.h'
+    paths: *shader_paths
 
 # Builds and throws the result away; nothing here writes to the repository.
 permissions:
@@ -195,10 +185,11 @@ jobs:
       - name: Check a Windows client's embedded DXIL
         run: |
           set -euo pipefail
-          nix develop -c bash -c '
+          nix develop -c bash -euo pipefail -c '
             spv=/tmp/shader-build/engine/generated/spirv
             out=/tmp/shader-build/dxil-embed
-            rm -rf "$out" && mkdir -p "$out/native"
+            rm -rf "$out"
+            mkdir -p "$out/native"
             cmake -DSPV_DIR="$spv" -DCROSS_DIR="$out/native" -DSHADERCROSS="$(command -v shadercross)" \
                   -DDESTS=DXIL -P engine/cmake/CrossCompileShaders.cmake
             cmake -DSPV_DIR="$spv" -DREFL=engine/h2shared/gl_progid_refl.h -DOUT_FILE="$out/spirv_gen.c" \

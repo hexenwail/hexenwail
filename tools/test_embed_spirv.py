@@ -32,6 +32,7 @@ first frame that wants it.  So this runs the real script against fixtures
 from itertools import zip_longest
 from pathlib import Path
 import argparse
+import filecmp
 import os
 import re
 import shlex
@@ -244,7 +245,7 @@ def compile_and_dump_native(root, gen, work, cc):
     return seen
 
 
-def native_checks(root, names, refl, spv, tmp, cc):
+def native_checks(root, names, refl, spv, tmp, cc, spv_only):
     """#340 P7b: DXIL_DIR / MSL_DIR embed every row's bytes exactly."""
     dx, ms = tmp / "dxil-fixture-dir", tmp / "msl-fixture-dir"
     dx.mkdir()
@@ -287,15 +288,15 @@ def native_checks(root, names, refl, spv, tmp, cc):
             exp = (1, len(d), fnv(d), 1, len(m), fnv(m), 1)
             if seen.get(n) != exp:
                 fail("compiled rg_spirv[] %s: DXIL/MSL seen as %s, expected %s" % (n, seen.get(n), exp))
-    # One format alone: the other is NULL / 0 on every row.
+    # Reconfigure the existing output: both -> DXIL only -> MSL only.
+    # A disabled format must become NULL / 0 even if its input files still exist.
     for kind, other, directory, index in (("dxil", "msl", dx, 0), ("msl", "dxil", ms, 1)):
-        out = tmp / ("gen-%s.c" % kind)
-        rc, log = embed(root, spv, refl, out, **{kind + "_dir": directory})
+        rc, log = embed(root, spv, refl, gen, **{kind + "_dir": directory})
         if rc:
             fail("EmbedSpirv failed with %s alone:\n%s" % (kind, log[-1500:]))
             continue
         only = {}
-        _, order = parse_generated(out.read_text(), only)
+        _, order = parse_generated(gen.read_text(), only)
         if order != sorted(names):
             fail("%s alone: shader inventory differs from the reflection header" % kind)
         for n in names:
@@ -304,6 +305,13 @@ def native_checks(root, names, refl, spv, tmp, cc):
             if only.get(n) != {kind: expected, kind + "_size": len(data),
                                other: None, other + "_size": 0}:
                 fail("%s alone: incorrect native shader entry for %s" % (kind, n))
+    # Disabling the last native format must restore the SPIR-V-only output,
+    # including removal of now-unreferenced native arrays.
+    rc, log = embed(root, spv, refl, gen)
+    if rc:
+        fail("EmbedSpirv failed after disabling native formats:\n" + log[-1500:])
+    elif not filecmp.cmp(gen, spv_only, shallow=False):
+        fail("Disabling native formats did not restore the SPIR-V-only table")
     # Refusals: a row whose DXIL or MSL is missing, an empty file.
     victim = names[len(names) // 3]
     for kind, d in (("dxil", dx), ("msl", ms)):
@@ -353,26 +361,41 @@ def fixture_checks(root):
             # Every third file big-endian: the words must come out the same.
             write_spv(spv / (n + ".vk.spv"), expect[n], big=(i % 3 == 1))
             write_spv(spv / (n + ".gl.spv"), [0x07230203, 0xDEADBEEF, 0, 0, 0])
-        gen1, gen2 = tmp / "gen1.c", tmp / "gen2.c"
+        gen1 = tmp / "gen1.c"
         rc, log = embed(root, spv, refl, gen1)
         if rc:
             fail("EmbedSpirv failed on a complete fixture:\n" + log[-2000:])
             return
-        rc, log = embed(root, spv, refl, gen2)
+        b1 = gen1.read_bytes()
+        # Backdate the output so even coarse filesystem clocks detect a rewrite.
+        os.utime(gen1, (946684800, 946684800))
+        stamp = gen1.stat().st_mtime_ns
+        rc, log = embed(root, spv, refl, gen1)
         if rc:
             fail("Repeat EmbedSpirv run failed:\n" + log[-2000:])
             return
-        b1 = gen1.read_bytes()
-        if b1 != gen2.read_bytes():
+        if gen1.stat().st_mtime_ns != stamp:
+            fail("EmbedSpirv touched an unchanged output")
+        if b1 != gen1.read_bytes():
             fail("EmbedSpirv is not deterministic: two runs on one input differ")
         if str(tmp).encode() in b1 or b"spirv-fixture-dir" in b1:
             fail("EmbedSpirv writes a build path into spirv_gen.c")
+        # Same path and byte count, different payload: the output must refresh.
+        changed = names[0]
+        expect[changed][-1] ^= 1
+        write_spv(spv / (changed + ".vk.spv"), expect[changed])
+        rc, log = embed(root, spv, refl, gen1)
+        if rc:
+            fail("EmbedSpirv failed after a shader changed:\n" + log[-2000:])
+            return
+        if gen1.stat().st_mtime_ns == stamp:
+            fail("EmbedSpirv preserved the timestamp after a shader changed")
         native = {}
         got, order = parse_generated(gen1.read_text(), native)
         if any(r["dxil"] is not None or r["msl"] is not None or r["dxil_size"] or r["msl_size"]
                for r in native.values()):
             fail("EmbedSpirv with no DXIL_DIR / MSL_DIR must give every row NULL, 0 for both")
-        native_checks(root, names, refl, spv, tmp, cc)
+        native_checks(root, names, refl, spv, tmp, cc, gen1)
         if order != sorted(names):
             missing = sorted(set(names) - set(order))
             extra = sorted(set(order) - set(names))

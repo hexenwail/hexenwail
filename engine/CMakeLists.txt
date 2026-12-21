@@ -462,7 +462,7 @@ if(USE_SDL_GPU)
         endforeach()
         add_custom_command(
             OUTPUT ${RG_NATIVE_STAMP}
-            COMMAND ${CMAKE_COMMAND} -E rm -rf ${RG_NATIVE_DIR}
+            COMMAND ${CMAKE_COMMAND} -E remove_directory ${RG_NATIVE_DIR}
             ${cross_cmds}
             COMMAND ${CMAKE_COMMAND} -E touch ${RG_NATIVE_STAMP}
             DEPENDS ${SPIRV_STAMP}
@@ -484,6 +484,7 @@ if(USE_SDL_GPU)
         DEPENDS ${SPIRV_STAMP}
                 ${RG_EMBED_DEPENDS}
                 ${CMAKE_CURRENT_LIST_DIR}/cmake/EmbedSpirv.cmake
+                ${CMAKE_CURRENT_LIST_DIR}/cmake/spirv_gen.c.in
                 ${COMMONDIR}/gl_progid_refl.h
         COMMENT "Embedding the SDL_GPU shaders"
         VERBATIM
