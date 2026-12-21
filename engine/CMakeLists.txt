@@ -462,7 +462,7 @@ if(USE_SDL_GPU)
         endforeach()
         add_custom_command(
             OUTPUT ${RG_NATIVE_STAMP}
-            COMMAND ${CMAKE_COMMAND} -E rm -rf ${RG_NATIVE_DIR}
+            COMMAND ${CMAKE_COMMAND} -E remove_directory ${RG_NATIVE_DIR}
             ${cross_cmds}
             COMMAND ${CMAKE_COMMAND} -E touch ${RG_NATIVE_STAMP}
             DEPENDS ${SPIRV_STAMP}
