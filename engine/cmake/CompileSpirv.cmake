@@ -21,7 +21,7 @@ if(NOT VK_DIR OR NOT SPV_DIR OR NOT GLSLANG)
 endif()
 
 file(MAKE_DIRECTORY "${SPV_DIR}")
-file(GLOB VK_SOURCES "${VK_DIR}/*.vert" "${VK_DIR}/*.frag" "${VK_DIR}/*.comp")
+file(GLOB VK_SOURCES LIST_DIRECTORIES false "${VK_DIR}/*.vert" "${VK_DIR}/*.frag" "${VK_DIR}/*.comp")
 list(SORT VK_SOURCES)
 
 if(NOT VK_SOURCES)
