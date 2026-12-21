@@ -76,15 +76,17 @@ void R_InitBubble (void)
 }
 
 
-static void R_RenderDlight (dlight_t *light)
+typedef struct
+{
+	vec3_t dir[DLIGHT_BUBBLE_WEDGES+1];
+	qboolean ready;
+} bubble_view_t;
+
+static void R_RenderDlight (dlight_t *light, bubble_view_t *view)
 {
 	int		i, j;
 	vec3_t	v;
 	float	rad;
-	float	*bub_sin, *bub_cos;
-
-	bub_sin = bubble_sintable;
-	bub_cos = bubble_costable;
 	rad = light->radius * 0.35;
 
 	VectorSubtract (light->origin, r_origin, v);
@@ -115,14 +117,19 @@ static void R_RenderDlight (dlight_t *light)
 	GL_ImmVertex3f(v[0], v[1], v[2]);
 	GL_ImmColor3f(0, 0, 0);
 
-	for (i = DLIGHT_BUBBLE_WEDGES; i >= 0; i--)
+	/* Every bubble in this view faces the same camera. Lights that
+	 * only tint the screen never need the rim. */
+	if (!view->ready)
+	{
+		for (i = 0; i <= DLIGHT_BUBBLE_WEDGES; i++)
+			for (j = 0; j < 3; j++)
+				view->dir[i][j] = vright[j] * bubble_costable[i] + vup[j] * bubble_sintable[i];
+		view->ready = true;
+	}
+	for (i = 0; i <= DLIGHT_BUBBLE_WEDGES; i++)
 	{
 		for (j = 0; j < 3; j++)
-			v[j] = light->origin[j] + (vright[j] * (*bub_cos) + vup[j] * (*bub_sin)) * rad;
-
-		bub_sin++;
-		bub_cos++;
-
+			v[j] = light->origin[j] + view->dir[i][j] * rad;
 		GL_ImmVertex3f(v[0], v[1], v[2]);
 	}
 	GL_ImmEnd(GL_TRIANGLE_FAN, &gl_shader_flat);
@@ -137,6 +144,7 @@ void R_RenderDlights (void)
 {
 	int		i;
 	dlight_t	*l;
+	bubble_view_t view;
 
 	/* r_coronas draws the dlights as flares instead, as FTEQW's overrides
 	 * its flashblends (#1304 L6). */
@@ -150,12 +158,13 @@ void R_RenderDlights (void)
 	GL_SetAlphaThreshold(0.0f);
 	R_SetBlendFunc (GL_ONE, GL_ONE);
 
+	view.ready = false;
 	l = cl_dlights;
 	for (i = 0; i < MAX_DLIGHTS; i++, l++)
 	{
 		if (l->die < cl.time || !l->radius)
 			continue;
-		R_RenderDlight (l);
+		R_RenderDlight (l, &view);
 	}
 
 	GL_SetAlphaThreshold(0.01f);
