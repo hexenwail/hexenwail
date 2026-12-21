@@ -55,6 +55,7 @@ FILES = {
     "mix": H2 / "snd_mix.c",
     "dma": H2 / "snd_dma.c",
     "pan": H2 / "snd_pan_math.h",
+    "math": H2 / "mathlib.h",
     "qs": H2 / "q_sound.h",
     "sdl": H2 / "snd_sdl.c",
     "alsa": H2 / "snd_alsa.c",
@@ -403,18 +404,7 @@ static struct { int viewentity; } cl = { 1 };
 vec3_t	listener_origin, listener_forward, listener_right, listener_up;
 volatile dma_t	*shm;
 static dma_t	dma;
-#define VectorSubtract(a,b,c)	((c)[0] = (a)[0] - (b)[0], (c)[1] = (a)[1] - (b)[1], (c)[2] = (a)[2] - (b)[2])
-#define DotProduct(x,y)		((x)[0] * (y)[0] + (x)[1] * (y)[1] + (x)[2] * (y)[2])
-static float VectorNormalize (vec3_t v)
-{
-	float length = sqrtf (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-	if (length)
-	{
-		float ilength = 1 / length;
-		v[0] *= ilength; v[1] *= ilength; v[2] *= ilength;
-	}
-	return length;
-}
+typedef int fixed16_t;
 '''
 
 SPAT_MAIN = r'''
@@ -484,7 +474,7 @@ int main (void)
 			for (k = 0; k < 3; k++)
 				a.origin[k] = listener_origin[k] + rnd (-1500, 1500);
 			if (trial % 50 == 0)
-				VectorCopy3 (listener_origin, a.origin);
+				VectorCopy (listener_origin, a.origin);
 			b = a;
 			SND_Spatialize (&a);
 			REF_SND_Spatialize (&b);
@@ -566,8 +556,9 @@ int main (void)
 		SND_Spatialize (&a);
 		CHECK (a.leftvol == 180 && a.rightvol == 180 && !SND_AnyNonzero (a.extravol, SND_EXTRA_CHANNELS),
 		       "%d ch: the view entity plays %d/%d on the front pair, extras %d", n, a.leftvol, a.rightvol, a.extravol[0]);
-		/* past the clip distance: silent everywhere */
-		memset (&a, 0, sizeof(a));
+		/* A previously audible source must clear every slot when clipped. */
+		for (k = 0; k < SND_EXTRA_CHANNELS; k++)
+			a.extravol[k] = 77;
 		a.entnum = 5;
 		a.master_vol = 255;
 		a.dist_mult = 0.001f;
@@ -575,6 +566,18 @@ int main (void)
 		SND_Spatialize (&a);
 		CHECK (!a.leftvol && !a.rightvol && !SND_AnyNonzero (a.extravol, SND_EXTRA_CHANNELS),
 		       "%d ch: a source past the clip distance sounds", n);
+		/* At the listener, a directionless source sounds straight ahead. */
+		VectorSet (listener_forward, 1, 0, 0);
+		VectorSet (listener_right, 0, 1, 0);
+		VectorCopy (listener_origin, a.origin);
+		b = a;
+		b.origin[0] += 1;
+		b.dist_mult = 0;
+		SND_Spatialize (&a);
+		SND_Spatialize (&b);
+		for (k = 0; k < SND_MAX_OUTPUT_CHANNELS; k++)
+			CHECK (slot_vol (&a, k) == slot_vol (&b, k),
+			       "%d ch: zero-distance source differs from straight ahead in slot %d", n, k);
 	}
 
 	CHECK (!strcmp (SND_ChannelLayoutName (2), "stereo") && !strcmp (SND_ChannelLayoutName (1), "mono"),
@@ -1048,8 +1051,7 @@ def check(cc, s, ref_mix, ref_spat, td):
         spat_ref = ref_spat.replace("void SND_Spatialize (channel_t *ch)", "static void REF_SND_Spatialize (channel_t *ch)")
         if spat_ref == ref_spat:
             return "frozen SND_Spatialize reference not recognised"
-        spat = build(cc, td, "spat", head + SPAT_STUBS
-                     + "#define VectorCopy3(a,b) ((b)[0] = (a)[0], (b)[1] = (a)[1], (b)[2] = (a)[2])\n"
+        spat = build(cc, td, "spat", head + SPAT_STUBS + s["math"]
                      + function_body(s["dma"], "SND_SpatializeSurround")
                      + function_body(s["dma"], "SND_Spatialize") + spat_ref + SPAT_MAIN)
         proc = build(cc, td, "proc", head + PROC_STUBS + function_body(s["dma"], "S_ParseMixSpeed")
@@ -1089,7 +1091,7 @@ MUTANTS = [
     ("quad: front and back swapped", "pan",
      "{ -45.f, 45.f, -135.f, 135.f }", "{ -135.f, 135.f, -45.f, 45.f }", 1),
     ("left and right swapped", "dma",
-     "SND_SpatializeSurround (ch, dist, dot,", "SND_SpatializeSurround (ch, dist, -dot,", 1),
+     "SND_LayoutFor (channels), DotProduct(listener_right,", "SND_LayoutFor (channels), -DotProduct(listener_right,", 1),
     ("the transfer drops the last channel", "pan",
      "\t\tfor (k = 0; k < channels; k++)\n", "\t\tfor (k = 0; k < channels - 1; k++)\n", 1),
     ("the transfer skips the clamp", "pan",

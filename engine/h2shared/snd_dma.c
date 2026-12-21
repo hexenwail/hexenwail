@@ -675,12 +675,31 @@ SND_Spatialize for a 4.0 / 5.1 / 7.1 device: the same distance falloff,
 panned across the layout's speakers by azimuth (snd_pan_math.h).
 =================
 */
-static void SND_SpatializeSurround (channel_t *ch, vec_t dist, vec_t right, vec_t forward)
+static void SND_SpatializeSurround (channel_t *ch, int channels, vec3_t source_vec)
 {
 	int	vols[SND_MAX_OUTPUT_CHANNELS];
+	float	length = VectorLength(source_vec);
+	vec_t	dist = length * ch->dist_mult;
+	float	scale = 1.0 - dist;
+	float	volume = ch->master_vol * scale;
 
-	SND_PanVolumes (SND_LayoutFor (shm->channels), right, forward,
-			1.0 - dist, ch->master_vol, vols);
+	/* All speaker gains are nonnegative. Skip even the direction
+	 * calculation when every slot will clamp to silence. */
+	if (volume <= 0.f)
+	{
+		memset (ch->extravol, 0, sizeof(ch->extravol));
+		ch->leftvol = ch->rightvol = 0;
+		return;
+	}
+
+	/* Match VectorNormalize's rounding and zero-length handling. */
+	if (length)
+	{
+		float	ilength = 1.0 / length;
+		VectorScale (source_vec, ilength, source_vec);
+	}
+	SND_PanVolumes (SND_LayoutFor (channels), DotProduct(listener_right, source_vec),
+			DotProduct(listener_forward, source_vec), volume, vols);
 	ch->leftvol = vols[0];
 	ch->rightvol = vols[1];
 	memcpy (ch->extravol, vols + 2, sizeof(ch->extravol));
@@ -699,6 +718,7 @@ void SND_Spatialize (channel_t *ch)
 	vec_t	dist;
 	vec_t	lscale, rscale, scale;
 	vec3_t	source_vec;
+	int	channels;
 
 // anything coming from the view entity will always be full volume
 	if (ch->entnum == cl.viewentity)
@@ -710,18 +730,18 @@ void SND_Spatialize (channel_t *ch)
 		return;
 	}
 
-// calculate stereo seperation and distance attenuation
+// calculate distance attenuation and speaker separation
 	VectorSubtract(ch->origin, listener_origin, source_vec);
-	dist = VectorNormalize(source_vec) * ch->dist_mult;
-	dot = DotProduct(listener_right, source_vec);
-
-	if (shm->channels > 2)
+	channels = shm->channels;
+	if (channels > 2)
 	{
-		SND_SpatializeSurround (ch, dist, dot, DotProduct(listener_forward, source_vec));
+		SND_SpatializeSurround (ch, channels, source_vec);
 		return;
 	}
 
-	if (shm->channels == 1)
+	dist = VectorNormalize(source_vec) * ch->dist_mult;
+	dot = DotProduct(listener_right, source_vec);
+	if (channels == 1)
 	{
 		rscale = 1.0;
 		lscale = 1.0;
