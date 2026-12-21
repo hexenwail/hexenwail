@@ -58,7 +58,16 @@ def read_shader_table(path):
 
 
 def refl_names(path):
-    return REFL_ROW.findall(read_shader_table(path))
+    names = REFL_ROW.findall(read_shader_table(path))
+    seen = set()
+    for name in names:
+        if name in seen:
+            fail(f"{path}: duplicate shader reflection name: {name}")
+            return []
+        seen.add(name)
+    if not names:
+        fail(f"{path}: no shader reflection rows found")
+    return names
 
 
 def fake_words(name, n=12):
@@ -300,11 +309,13 @@ def fixture_checks(root):
     if not cc or not shutil.which(cc[0]):
         fail(f"C compiler {command!r} not found -- check CC or run under `nix develop`")
         return
-    names = refl_names(root / "engine/h2shared/gl_progid_refl.h")
+    refl = root / "engine/h2shared/gl_progid_refl.h"
+    names = refl_names(refl)
+    if not names:
+        return
     if len(names) < 10:
         fail("gl_progid_refl.h: only %d rows parsed" % len(names))
         return
-    refl = root / "engine/h2shared/gl_progid_refl.h"
     with tempfile.TemporaryDirectory(prefix="embed-spirv-") as tmp:
         tmp = Path(tmp)
         spv = tmp / "spirv-fixture-dir"
@@ -413,9 +424,7 @@ def generated_checks(gen, spv_dir, root, native):
     names = refl_names(header)
     expected = set(names)
     if not names:
-        fail("%s: no shader reflection rows found" % header)
-    elif len(names) != len(expected):
-        fail("%s: duplicate shader reflection name" % header)
+        return 0, 0
     else:
         for i, (want, got_name) in enumerate(zip_longest(sorted(names), order), 1):
             if want != got_name:
