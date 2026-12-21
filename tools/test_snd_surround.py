@@ -374,6 +374,19 @@ int main (void)
 			}
 			run_case ("interleave", n, bits, s8, 2, scs, pos0, 0, 0);
 
+			/* Both front gains round to zero, but the surround mix
+			 * and the playback cursor must still progress. */
+			for (i = 0; i < 2; i++)
+			{
+				channel_t *ch = &snd_channels[i];
+				ch->pos = pos0[i];
+				ch->leftvol = ch->rightvol = i ? 7 : 1;
+				ch->extravol[0] = ch->leftvol;
+			}
+			run_case ("silent fronts", n, bits, s8, 2, scs, pos0, 0, 0);
+			for (i = 0; i < 2; i++)
+				CHECK (snd_channels[i].pos == pos0[i] + 1500, "silent front cursor %d", i);
+
 			/* clamp: three loud channels overflow every slot */
 			reset_channels ();
 			for (i = 0; i < 3; i++)

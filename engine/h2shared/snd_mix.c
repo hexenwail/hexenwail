@@ -402,6 +402,13 @@ static void SND_PaintChannelFrom8 (channel_t *ch, sfxcache_t *sc, int count)
 
 	lscale = snd_scaletable[ch->leftvol >> 3];
 	rscale = snd_scaletable[ch->rightvol >> 3];
+	/* Entry 1 is the row's gain. A silent front pair still consumes
+	 * samples, including when only the surround speakers are audible. */
+	if (!lscale[1] && !rscale[1])
+	{
+		ch->pos += count;
+		return;
+	}
 	sfx = (unsigned char *)sc->data + ch->pos;
 
 	for (i = 0; i < count; i++)
@@ -429,6 +436,11 @@ static void SND_PaintChannelFrom16 (channel_t *ch, sfxcache_t *sc, int count)
 	rightvol = ch->rightvol * snd_vol;
 	leftvol >>= 8;
 	rightvol >>= 8;
+	if (!leftvol && !rightvol)
+	{
+		ch->pos += count;
+		return;
+	}
 	sfx = (signed short *)sc->data + ch->pos;
 
 	for (i = 0; i < count; i++)
@@ -467,6 +479,8 @@ static void SND_PaintExtra (channel_t *ch, sfxcache_t *sc, int count, int nextra
 			if (vol > 255)
 				vol = 255;
 			scale = snd_scaletable[vol >> 3];
+			if (!scale[1])
+				continue;
 			for (i = 0; i < count; i++)
 				paintextra[i][k] += scale[sfx[i]];
 		}
@@ -475,6 +489,8 @@ static void SND_PaintExtra (channel_t *ch, sfxcache_t *sc, int count, int nextra
 			signed short	*sfx = (signed short *)sc->data + ch->pos;
 
 			vol = (ch->extravol[k] * snd_vol) >> 8;
+			if (!vol)
+				continue;
 			for (i = 0; i < count; i++)
 				paintextra[i][k] += sfx[i] * vol;
 		}
