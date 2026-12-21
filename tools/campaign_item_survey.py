@@ -161,6 +161,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('inputs', nargs='+', help='PAKs in mount order or loose BSPs')
     parser.add_argument('--map', help='limit the survey to a comma-separated list of campaign map names')
+    parser.add_argument('--placement-totals', action='store_true',
+                        help='report pickup placement counts by original classname across selected maps; exclude displays, gates and spawners')
     parser.add_argument('--puzzle', metavar='ID',
                         help='show placements and gates for this exact ID, their other required pieces, and direct target links to hidden pickups')
     parser.add_argument('--skill', type=int, choices=range(4),
@@ -193,7 +195,9 @@ def main():
     excluded_flag = 0 if args.skill is None else (0x1000, 0x2000, 0x4000, 0x4000)[args.skill]
     excluded_flag |= args.mode_mask or 0
     writer = csv.writer(sys.stdout, delimiter='\t', lineterminator='\n')
-    writer.writerow(('map', 'kind', 'classname', 'detail', 'records'))
+    totals = Counter() if args.placement_totals else None
+    writer.writerow(('classname', 'records') if totals is not None else
+                    ('map', 'kind', 'classname', 'detail', 'records'))
     for name, (source, bsp) in sorted(maps.items()):
         header_size = 4 + 15 * 8  # version and fifteen lump descriptors
         if len(bsp) < header_size:
@@ -208,8 +212,15 @@ def main():
             rows = inventory(entities, routes, excluded_flag, args.puzzle)
         except ValueError as exc:
             parser.error(f'{source}: {name}: {exc}')
-        for key, count in sorted(rows.items()):
-            writer.writerow((name, *key, count))
+        if totals is not None:
+            for (kind, classname, _), count in rows.items():
+                if kind == 'placement':
+                    totals[classname] += count
+        else:
+            for key, count in sorted(rows.items()):
+                writer.writerow((name, *key, count))
+    if totals is not None:
+        writer.writerows(sorted(totals.items()))
 
 
 if __name__ == '__main__':
