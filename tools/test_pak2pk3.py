@@ -200,8 +200,16 @@ def main():
         # It converts, and is named as the demo, not as a v1.11 pak0.
         demo3 = work / "demo3" / "data1"
         demo3.mkdir(parents=True)
-        make_pak(demo3 / "pak0.pak", marks("data1 pak0") + marks("data1 demo"))
-        check(pak2pk3.identify(marks("data1 pak0") + marks("data1 demo")) == "data1 demo",
+        demo_members = marks("data1 pak0") + marks("data1 demo")
+        demo_members.extend(("extra/%d" % i, b"") for i in range(797 - len(demo_members)))
+        for changed in (demo_members[:-1], demo_members + [("extra/added", b"x")]):
+            make_pak(demo3 / "pak0.pak", changed)
+            refused = run(demo3, work / "out3d", "--force")
+            check(refused.returncode != 0 and "797" in refused.stderr
+                  and not (work / "out3d").exists(),
+                  "refuse demo with %d members even with --force" % len(changed))
+        make_pak(demo3 / "pak0.pak", demo_members)
+        check(pak2pk3.identify(demo_members) == "data1 demo",
               "the demo pak0 is identified as the demo, not as a v1.11 pak0")
         r3d = run(demo3, work / "out3d")
         check(r3d.returncode == 0 and (work / "out3d" / "000-pak0.pk3").exists(),

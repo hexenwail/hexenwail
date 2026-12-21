@@ -450,6 +450,12 @@ def main(argv=None):
         # but a whole Raven pak repacked counts as modified: a zz-loose.pk3,
         # or a converted mod pak, would stop it starting.  Not overridable.
         if "data1 demo" in found:
+            for name, members, key in plan:
+                if key == "data1 demo" and len(members) != 797:
+                    raise PakError(
+                        "%s has the Nov. 1997 demo markers but %d members, "
+                        "not the original 797. Restore the original demo pak "
+                        "before converting." % (name, len(members)))
             if args.loose:
                 raise PakError(
                     "%s is the demo, which runs no modified content, and %s "
@@ -573,9 +579,10 @@ def main(argv=None):
             kept = sorted(n for n in present if n.lower() in LOOSE_GAME_FILES)
             if kept:
                 lines.append("note: %s stay loose in %s; the game needs them, so "
-                             "keep them, or rerun with --loose"
+                             "keep them%s"
                              % (", ".join(printable(n) for n in kept),
-                                printable(args.gamedir)))
+                                printable(args.gamedir), "" if "data1 demo" in found
+                                else ", or rerun with --loose"))
         lines.append("total %.1f MB -> %.1f MB" % (total_in / 1e6, total_out / 1e6))
         print("\n".join(lines))
     except (PakError, OSError, UnicodeError) as err:
