@@ -139,6 +139,12 @@ def parse_entities(text):
     i, n = 0, len(text)
     while i < n:
         c = text[i]
+        if c == '/' and text.startswith('//', i):
+            newline = text.find('\n', i + 2)
+            if newline < 0:
+                break
+            i = newline + 1
+            continue
         if c == '{':
             cur, key = {}, None
             i += 1
