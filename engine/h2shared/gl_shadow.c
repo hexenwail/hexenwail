@@ -1680,6 +1680,8 @@ static void SH_Select (void)
 			continue;
 		if (dlight <= -2 && !rtmaps)
 			continue;
+		if (dlight >= 0 && r_shadow_maxlights.integer <= 0)
+			continue;
 		if (dlight <= -2)
 		{
 			const rtlight_t *l = R_RTLights_Get (-2 - dlight);
