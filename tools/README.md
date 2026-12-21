@@ -395,7 +395,9 @@ normal play. Record the client version, server, map and scoreboard ping.
 1. Check that the crossbow is visible in first person. With a hidden weapon
    (`r_drawviewmodel 0` or `viewsize` at least 140), the client deliberately
    skips the correction. Note your current settings, then set `cl_muzzle 1`,
-   `cl_muzzle_hw 1` and `cl_muzzle_debug 1` in the client console.
+   `cl_muzzle_hw 1`, `cl_muzzle_time 0.1` and `cl_muzzle_debug 1` in the client
+   console. Keep the duration at 0.1 seconds for both volleys: zero disables
+   the correction even when both muzzle switches are on.
    Close the console and fire one crossbow volley. Look for one `accept` per
    bolt and a `first frame on screen` line with `apart` near zero: the visible
    bolt started at the weapon tip. Save any rejection reason rather than
