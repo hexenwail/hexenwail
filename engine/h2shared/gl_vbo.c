@@ -415,6 +415,31 @@ void GL_ImmWaterVertex (float x, float y, float z, float s, float t)
 	imm_buffer[imm_count - 1].color[2] = t;
 }
 
+/* Submit a billboard in one call instead of three texcoord/vertex pairs.
+ * Like GL_ImmVertex3f, inherit the current lightmap coordinates and colour,
+ * and leave the last texture coordinate current across batch boundaries. */
+void GL_ImmParticleTriangle (const float *org, const float *up, const float *right,
+			     float scale, const float uv[3][2])
+{
+	immvert_t *v;
+	int i;
+
+	if (imm_count > GL_IMM_MAX_VERTS - 3)
+		return;
+	v = &imm_buffer[imm_count];
+	imm_count += 3;
+	VectorCopy (org, v[0].pos);
+	VectorMA (org, scale, up, v[1].pos);
+	VectorMA (org, scale, right, v[2].pos);
+	for (i = 0; i < 3; ++i)
+	{
+		memcpy (v[i].texcoord, uv[i], sizeof(v[i].texcoord));
+		memcpy (v[i].lmcoord, imm_cur_lm, sizeof(v[i].lmcoord));
+		memcpy (v[i].color, imm_cur_color, sizeof(v[i].color));
+	}
+	GL_ImmTexCoord2f (uv[2][0], uv[2][1]);
+}
+
 void GL_ImmVertex2f (float x, float y)
 {
 	GL_ImmVertex3f(x, y, 0.0f);
