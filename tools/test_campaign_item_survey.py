@@ -35,6 +35,29 @@ class CampaignSurveyTest(unittest.TestCase):
         self.assertCountEqual([(r['classname'], int(r['records'])) for r in rows],
                               [('puzzle_piece', 3), ('item_mana_blue', 1)])
 
+    def test_outcome_totals_merge_replacements_but_preserve_ammo_sizes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'hall.bsp'
+            path.write_bytes(Builder().write([], '''
+                { classname item_health }
+                { classname art_HealthBoost }
+                { classname art_SuperHBoost }
+                { classname art_torch }
+                { classname art_teleport }
+                { classname item_mana_blue }
+                { classname item_mana_blue spawnflags 2 }
+                { classname puzzle_piece puzzle_id key }
+                { classname puzzle_static_piece puzzle_id key }
+            '''))
+            output = subprocess.check_output([
+                sys.executable, Path(__file__).with_name('campaign_item_survey.py'),
+                path, '--outcome-totals',
+            ], text=True)
+        rows = csv.DictReader(output.splitlines(), delimiter='\t')
+        self.assertCountEqual([(r['outcome'], int(r['records'])) for r in rows],
+                              [('item_health', 2), ('megahealth', 1), ('removed', 2),
+                               ('small shells', 1), ('large shells', 1), ('puzzle_piece', 1)])
+
     def test_ammo_box_size_survives_new_routing_targets(self):
         entities = [{'classname': 'blue', 'spawnflags': '1'}, {'classname': 'green', 'spawnflags': '3'}]
         routes = {'blue': ('item_cells', 'QP_SF_KEEP_BIG'), 'green': ('mod_ammo', 'QP_SF_KEEP_BIG')}
