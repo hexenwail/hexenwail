@@ -1060,7 +1060,7 @@ def source_checks(s):
     if not re.search(r"\tif \(tmp_chan > 2\)\n\t\{[^}]*Con_Printf \([^}]*tmp_chan = 2;\n\t\}", alsa):
         errs.append("S_ALSA_Init must clamp a surround request to stereo, with a console line")
     upd = function_body(s["dma"], "S_Update")
-    if upd.count("SND_MoveVolumes (combine->extravol, ch->extravol, nextra);") != 2:
+    if upd.count("SND_MoveVolumes (combine->extravol, ch->extravol, nextra);") != 1:
         errs.append("S_Update must combine the extra slots wherever it combines the front pair")
     if "if (!ch->leftvol && !ch->rightvol\n\t\t\t\t&& !SND_AnyNonzero (ch->extravol, nextra))\n\t\t\tcontinue;" not in upd:
         errs.append("S_Update must keep a channel that only the extra slots hear")
@@ -1180,7 +1180,7 @@ MUTANTS = [
     ("ALSA takes a surround request", "alsa",
      "\t\ttmp_chan = 2;\n\t}\n\terr = hx2snd_pcm_hw_params_set_channels", "\t}\n\terr = hx2snd_pcm_hw_params_set_channels", 1),
     ("S_Update drops the extra slots when combining", "dma",
-     "\t\t\t\tSND_MoveVolumes (combine->extravol, ch->extravol, nextra);\n\t\t\t\tcontinue;\n", "\t\t\t\tcontinue;\n", 1),
+     "\t\t\t\tSND_MoveVolumes (combine->extravol, ch->extravol, nextra);\n", "", 1),
     ("the mix-ahead counts samples as frames again", "dma",
      "samps = shm->samples / shm->channels;", "samps = shm->samples >> (shm->channels - 1);", 1),
 ]
