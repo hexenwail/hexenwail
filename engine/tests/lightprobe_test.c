@@ -210,6 +210,39 @@ static void IndirectColour (void)
 	CHECK (R_AddLightProbe (centre, 0) == 0);
 }
 
+static void StyledColour (void)
+{
+	static byte layers[] = {
+		15,231,45, 199,7,200, 80,137,146, 73,16,9,
+		236,39,67, 64,185,92, 217,217,108, 80,71,239
+	};
+	vec3_t p = {5,11,8};
+	lightcache_t cache = {0};
+	InitWorld ();
+	cl.worldmodel = &world;
+	faces[0].samples = layers;
+
+	/* Fractional style scales truncate per tap, before each row is
+	 * interpolated. A falling gradient rounds down, not toward zero. */
+	d_lightstylevalue[0] = 165;
+	R_LightPointColor (p, &cache);
+	CHECK (lightcolor[0] == 48 && lightcolor[1] == 75 && lightcolor[2] == 63);
+	d_lightstylevalue[0] = -165;
+	R_LightPointColor (p, &cache);
+	CHECK (lightcolor[0] == -50 && lightcolor[1] == -77 && lightcolor[2] == -65);
+
+	/* Style additions truncate the sum, not the incoming term. */
+	faces[0].styles[1] = 1;
+	faces[0].styles[2] = 255;
+	d_lightstylevalue[0] = 165;
+	d_lightstylevalue[1] = 264;
+	R_LightPointColor (p, &cache);
+	CHECK (lightcolor[0] == 229 && lightcolor[1] == 223 && lightcolor[2] == 193);
+	d_lightstylevalue[1] = -110;
+	R_LightPointColor (p, &cache);
+	CHECK (lightcolor[0] == -28 && lightcolor[1] == 13 && lightcolor[2] == 9);
+}
+
 /* BSPX lightmap geometry (#1304 L4).  The floor's 16x16 square, lit three
  * ways that must agree: an LMSHIFT 3 face (a luxel every 8 texture units,
  * 3x3 of them), and a DECOUPLED_LM face whose axes say the same thing; and a
@@ -317,6 +350,7 @@ int main (void)
 	OrderedCrossings ();
 	Occlusion ();
 	IndirectColour ();
+	StyledColour ();
 	BSPXGeometry ();
 	return failures != 0;
 }
