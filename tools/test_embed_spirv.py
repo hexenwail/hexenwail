@@ -449,6 +449,8 @@ def main(argv=None):
             what = ("EmbedSpirv.cmake embeds every gl_progid_refl.h row, sorted, word-exact in both "
                     "byte orders, deterministically, and refuses the four broken inputs; DXIL / MSL "
                     "byte-exact per row when asked for, NULL / 0 when not (#340 P7b)")
+    except subprocess.CalledProcessError as exc:
+        fail(f"{exc}\n{exc.stderr[-2000:]}".rstrip())
     except (OSError, UnicodeError) as exc:
         fail(str(exc))
     for e in errors:
