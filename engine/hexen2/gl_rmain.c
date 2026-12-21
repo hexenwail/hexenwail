@@ -3670,7 +3670,8 @@ Instanced alias model rendering (ES 3.0 compatible)
 =============
 */
 
-static alias_instance_t	alias_instances[MAX_ALIAS_INSTANCES];
+static alias_instance_t	collected_instances[MAX_ALIAS_INSTANCES];
+static alias_instance_t	*alias_instances;
 static int		num_alias_instances;
 /* alias_inst_view_proj — staging for the per-frame view-projection
  * uniform.  Was an SSBO header in the inst_ssbo prefix until uhexen2-8pc2
@@ -4610,20 +4611,35 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	return true;
 }
 
-/*
-=============
-R_BuildAliasBatches
-
-Sort collected instances by (model, skin) and build batch list.
-=============
-*/
 static inst_sort_t inst_sort_keys[MAX_ALIAS_INSTANCES];
+
+/* Collection writes keys and instances in lockstep. Only gather into the
+ * second buffer if the batch order changes; both draw passes can consume
+ * that buffer directly. Shadow entities stay in collection order. */
+static alias_instance_t *R_OrderAliasInstances (int count)
+{
+	static alias_instance_t sorted[MAX_ALIAS_INSTANCES];
+	int i;
+
+	for (i = 1; i < count; i++)
+	{
+		if (inst_sort_cmp (&inst_sort_keys[i-1], &inst_sort_keys[i]) > 0)
+		{
+			qsort (inst_sort_keys, count, sizeof(inst_sort_t), inst_sort_cmp);
+			for (i = 0; i < count; i++)
+				sorted[i] = collected_instances[inst_sort_keys[i].instance_idx];
+			return sorted;
+		}
+	}
+	return collected_instances;
+}
 
 static void R_CollectAndBatchAliasInstances (void)
 {
 	int	i;
 	entity_t *e;
 
+	alias_instances = collected_instances;
 	num_alias_instances = 0;
 	num_alias_batches = 0;
 	num_inst_entities = 0;
@@ -4671,16 +4687,7 @@ static void R_CollectAndBatchAliasInstances (void)
 	/* Save entity count for shadow pass (before sort reorders instances) */
 	num_inst_entities = num_alias_instances;
 
-	/* Sort by (model, skin) for batching */
-	qsort(inst_sort_keys, num_alias_instances, sizeof(inst_sort_t), inst_sort_cmp);
-
-	/* Reorder instance data to match sort order */
-	{
-		static alias_instance_t sorted[MAX_ALIAS_INSTANCES];
-		for (i = 0; i < num_alias_instances; i++)
-			sorted[i] = alias_instances[inst_sort_keys[i].instance_idx];
-		memcpy(alias_instances, sorted, num_alias_instances * sizeof(alias_instance_t));
-	}
+	alias_instances = R_OrderAliasInstances (num_alias_instances);
 
 	/* Build batch list */
 	{

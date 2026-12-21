@@ -376,11 +376,44 @@ static void check_quake_models (void)
 	r_lerpmodels.integer = saved_lerpmodels;
 }
 
+static void check_instance_order (void)
+{
+	static qmodel_t models[2];
+	static const int order[] = {2, 1, 0};
+	alias_instance_t *draw;
+	int i;
+
+	for (i = 0; i < 3; i++)
+	{
+		inst_sort_keys[i].instance_idx = i;
+		inst_sort_keys[i].model = &models[i == 0];
+		inst_sort_keys[i].skin_tex = 3 - i;
+		collected_instances[i].blend = i * 0.25f;
+	}
+	draw = R_OrderAliasInstances (3);
+	for (i = 0; i < 3; i++)
+	{
+		assert (inst_sort_keys[i].instance_idx == order[i]);
+		assert (draw[i].blend == order[i] * 0.25f);
+	}
+	/* A subsequent already-grouped frame must not draw stale sorted data. */
+	for (i = 0; i < 3; i++)
+	{
+		inst_sort_keys[i].instance_idx = i;
+		inst_sort_keys[i].skin_tex = 1;
+		collected_instances[i].blend = 1 - i * 0.25f;
+	}
+	draw = R_OrderAliasInstances (3);
+	for (i = 0; i < 3; i++)
+		assert (draw[i].blend == 1 - i * 0.25f);
+}
+
 int main (void)
 {
 	/* the shared test models stand for Hexen II's; Quake's are checked
 	 * on their own */
 	model.path_id = replacement.path_id = 1;
+	check_instance_order ();
 	check_quake_models ();
 	check_timing ();
 	check_flash ();
