@@ -18,6 +18,10 @@
 #define H2_SND_PAN_MATH_H
 
 #include <math.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#include <string.h>
+#endif
 
 #define SND_MAX_OUTPUT_CHANNELS	8
 /* Output slots beyond the front pair; channel_t keeps leftvol/rightvol for
@@ -227,6 +231,37 @@ static inline void SND_TransferFrames (const int *front, const int *extra, int e
 		for (i = 0; i < nframes; i++)
 		{
 			short *out = (short *)buffer + ((frame_pos + i) & (ring_frames - 1)) * channels;
+#ifdef __SSE2__
+			/* Assemble one complete frame, shift before saturating, and
+			 * never read or store padding at the end of a 5.1 frame. */
+			if (channels == 4 || channels == 6 || channels == 8)
+			{
+				const int *tail = extra + i * extra_stride;
+				__m128i lr = _mm_loadl_epi64 ((const __m128i *)(front + 2*i));
+				__m128i pair = _mm_loadl_epi64 ((const __m128i *)tail);
+				__m128i lo = _mm_srai_epi32 (_mm_unpacklo_epi64 (lr, pair), 8);
+				__m128i hi = _mm_setzero_si128 ();
+				__m128i samples;
+
+				if (channels == 8)
+					hi = _mm_loadu_si128 ((const __m128i *)(tail + 2));
+				else if (channels == 6)
+					hi = _mm_loadl_epi64 ((const __m128i *)(tail + 2));
+				samples = _mm_packs_epi32 (lo, _mm_srai_epi32 (hi, 8));
+				if (channels == 8)
+					_mm_storeu_si128 ((__m128i *)out, samples);
+				else
+				{
+					_mm_storel_epi64 ((__m128i *)out, samples);
+					if (channels == 6)
+					{
+						int rear = _mm_cvtsi128_si32 (_mm_srli_si128 (samples, 8));
+						memcpy (out + 4, &rear, sizeof(rear));
+					}
+				}
+				continue;
+			}
+#endif
 			out[0] = (short) SND_ClampSample16 (front[2*i] >> 8);
 			out[1] = (short) SND_ClampSample16 (front[2*i+1] >> 8);
 			for (k = 2; k < channels; k++)
