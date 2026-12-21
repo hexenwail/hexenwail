@@ -29,7 +29,7 @@ class CampaignSurveyTest(unittest.TestCase):
     def test_selected_archive_map_uses_last_mounted_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = []
-            for index, maps in enumerate(([('hall', 'old'), ('yard', 'other')], [('hall', 'new')])):
+            for index, maps in enumerate(([('hall', 'old'), ('yard', 'other')], [('HALL', 'new')])):
                 path = Path(tmp) / f'pak{index}.pak'
                 paths.append(path)
                 data = bytearray(12)
@@ -41,7 +41,7 @@ class CampaignSurveyTest(unittest.TestCase):
                 struct.pack_into('<4sii', data, 0, b'PACK', len(data), len(directory))
                 path.write_bytes(data + directory)
             cmd = [sys.executable, Path(__file__).with_name('campaign_item_survey.py'), *paths, '--map']
-            rows = csv.DictReader(subprocess.check_output(cmd + ['hall'], text=True).splitlines(), delimiter='\t')
+            rows = csv.DictReader(subprocess.check_output(cmd + ['Hall'], text=True).splitlines(), delimiter='\t')
             self.assertEqual([(r['map'], r['detail']) for r in rows], [('hall', 'new at-spawn')])
             missing = subprocess.run(cmd + ['hall,absent'], capture_output=True, text=True)
             self.assertNotEqual(missing.returncode, 0)

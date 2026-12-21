@@ -107,7 +107,7 @@ def pak_maps(path, only):
         f.seek(dirofs)
         directory = f.read(dirlen)
         for raw, pos, size in struct.iter_unpack('<56sii', directory):
-            name = raw.partition(b'\0')[0].decode('latin-1')
+            name = raw.partition(b'\0')[0].lower().decode('latin-1')
             if not (name.startswith('maps/') and name.endswith('.bsp')):
                 continue
             name = name[5:-4]
@@ -123,7 +123,7 @@ def collect_maps(paths, only=None):
     maps = {}
     for p in paths:
         if p.lower().endswith('.bsp'):
-            name = p.replace('\\', '/').rsplit('/', 1)[-1][:-4]
+            name = p.replace('\\', '/').rsplit('/', 1)[-1][:-4].lower()
             if only and name not in only:
                 continue
             with open(p, 'rb') as f:
@@ -900,7 +900,7 @@ def main(argv=None):
                     help='hide entity-free areas smaller than this (default 16)')
     ap.add_argument('--format', choices=('table', 'json', 'md'), default='table')
     a = ap.parse_args(argv)
-    only = set(a.map.split(',')) if a.map else None
+    only = set(a.map.lower().split(',')) if a.map else None
     maps = collect_maps(a.inputs, only)
     objsizes = object_sizes(a.gamecode.split(',') if a.gamecode else default_gamecode())
     jobs = [(n, s, d, a.step, objsizes) for n, (s, d) in sorted(maps.items())]
