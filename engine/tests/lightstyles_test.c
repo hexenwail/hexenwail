@@ -83,5 +83,17 @@ int main (void)
 	assert (d_lightstylevalue[0] == 264 && d_lightstylevalue[3] == 264);
 	Sample (NAN, 1, 0);
 	assert (d_lightstylevalue[0] == 264 && d_lightstylevalue[3] == 264);
+
+	/* Dropping the highest style must clear the previous map's value
+	 * without skipping the last remaining style. */
+	SetStyle (MAX_LIGHTSTYLES - 1, "");
+	R_AnimateLight ();
+	assert (d_lightstylevalue[9] == 264);
+	for (i = 10; i < MAX_LIGHTSTYLES; i++)
+		assert (d_lightstylevalue[i] == 256);
+	memset (cl_lightstyle, 0, sizeof(cl_lightstyle));
+	R_AnimateLight ();
+	for (i = 0; i < MAX_LIGHTSTYLES; i++)
+		assert (d_lightstylevalue[i] == 256);
 	return 0;
 }
