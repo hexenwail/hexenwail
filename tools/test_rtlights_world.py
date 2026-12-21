@@ -581,6 +581,16 @@ int main (void)
     sel ("nomap", 8);
     rtl_model = &world;
     sel ("zero", 0);
+    /* Late winners, ties across the cutoff, and no reordering at capacity. */
+    r_novis.integer = 1;
+    for (i = 0; i < 5; i++)
+    {
+        rtl_lights[i] = rtl_lights[0];
+        rtl_lights[i].radius = 100 + i / 2;
+    }
+    sel ("last", 1);
+    sel ("tied", 2);
+    sel ("fits", 5);
     return 0;
 }
 """
@@ -622,6 +632,9 @@ off n=0 off=0 pvs=0 fr=0 kept=0 drop=0 :
 fullbright n=0 off=0 pvs=0 fr=0 kept=0 drop=0 :
 nomap n=0 off=0 pvs=0 fr=0 kept=0 drop=0 :
 zero n=0 off=0 pvs=0 fr=0 kept=0 drop=0 :
+last n=1 off=0 pvs=0 fr=0 kept=1 drop=4 : 4
+tied n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 4 2
+fits n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 """
 
 
@@ -631,7 +644,8 @@ def check_select(cc, cxx, td):
              c_function(g, "static void RTL_LightLeaves ("),
              c_function(g, "int R_RTLights_Shading (void)"),
              re.search(r"typedef struct \{[^{}]*\} rtlrank_t;", g).group(0) + "\n",
-             c_function(g, "static int RTL_RankCompare ("),
+             c_function(g, "static qboolean RTL_Better ("),
+             c_function(g, "static void RTL_Sift ("),
              c_function(g, "static qboolean RTL_LeafSetsOverlap ("),
              c_function(g, "int R_RTLights_Select (")]
     out = compile_and_run(cc, cxx, td, {"select.c": ("c", SELECT_PRE + "\n".join(parts) + SELECT_MAIN)})
@@ -805,8 +819,8 @@ MUTANTS = [
      "rank[n].score = (double)l->radius / (dist > 1.0f ? dist : 1.0f);"),
     (GLUE, "select: near clamp", "rank[n].score = (double)l->radius * l->viewfade / (dist > 1.0f ? dist : 1.0f);",
      "rank[n].score = (double)l->radius * l->viewfade / (dist > 0.1f ? dist : 0.1f);"),
-    (GLUE, "select: ties by index reversed", "	return ((const rtlrank_t *)a)->light - ((const rtlrank_t *)b)->light;",
-     "	return ((const rtlrank_t *)b)->light - ((const rtlrank_t *)a)->light;"),
+    (GLUE, "select: ties by index reversed", "	return a->light < b->light;",
+     "	return a->light > b->light;"),
     (GLUE, "select: drops uncounted", "		rtl_stat_dropped = n - max;\n", ""),
     (GLUE, "select: ignores r_fullbright", "	return r_rtworld.integer != 0 && !r_fullbright.integer &&",
      "	return r_rtworld.integer != 0 &&"),

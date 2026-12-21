@@ -393,13 +393,29 @@ typedef struct {
 	double	score;
 } rtlrank_t;
 
-static int RTL_RankCompare (const void *a, const void *b)
+static qboolean RTL_Better (const rtlrank_t *a, const rtlrank_t *b)
 {
-	double	sa = ((const rtlrank_t *)a)->score, sb = ((const rtlrank_t *)b)->score;
+	if (a->score != b->score)
+		return a->score > b->score;
+	return a->light < b->light;
+}
 
-	if (sa != sb)
-		return sa > sb ? -1 : 1;
-	return ((const rtlrank_t *)a)->light - ((const rtlrank_t *)b)->light;
+/* Keep the weakest selected light at the root. Move the worse child
+ * up until the replacement belongs in the hole. */
+static void RTL_Sift (rtlrank_t *rank, int size, int hole, rtlrank_t replacement)
+{
+	int child;
+
+	while ((child = 2 * hole + 1) < size)
+	{
+		if (child + 1 < size && RTL_Better (&rank[child], &rank[child+1]))
+			child++;
+		if (!RTL_Better (&replacement, &rank[child]))
+			break;
+		rank[hole] = rank[child];
+		hole = child;
+	}
+	rank[hole] = replacement;
 }
 
 static qboolean RTL_LeafSetsOverlap (const byte *a, const byte *b, int bytes)
@@ -511,7 +527,20 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 
 	if (n > max)
 	{
-		qsort (rank, (size_t)n, sizeof(rank[0]), RTL_RankCompare);
+		/* Only overflow frames use score order. Heapify the available
+		 * slots, reject weaker candidates in one comparison, then drain
+		 * worst to best so the GPU sees the same strongest-first order. */
+		for (i = max / 2 - 1; i >= 0; i--)
+			RTL_Sift (rank, max, i, rank[i]);
+		for (i = max; i < n; i++)
+			if (RTL_Better (&rank[i], &rank[0]))
+				RTL_Sift (rank, max, 0, rank[i]);
+		for (i = max - 1; i > 0; i--)
+		{
+			rtlrank_t worst = rank[0];
+			RTL_Sift (rank, i, 0, rank[i]);
+			rank[i] = worst;
+		}
 		rtl_stat_dropped = n - max;
 		n = max;
 	}
