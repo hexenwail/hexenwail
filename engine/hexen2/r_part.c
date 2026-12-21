@@ -2156,7 +2156,10 @@ static void R_DrawParticles_Real (qboolean showtris)
     }
     else
     {
-        /* Billboard mode: CPU-built triangles, flush in batches */
+        /* Atlas sprites use the shared quad indices; classic sprites are
+         * single triangles. A batch never mixes the two. */
+        const GLenum mode = atlas ? GL_QUADS : GL_TRIANGLES;
+        const int vertices = atlas ? 4 : 3;
         GL_ImmBegin();
         for (p = active_particles; p; p = p->next)
         {
@@ -2167,9 +2170,9 @@ static void R_DrawParticles_Real (qboolean showtris)
             const float *pup = r_pup, *pright = r_pright;
             vec3_t rain_up, rain_side;
 
-            if (GL_ImmCount() >= GL_IMM_MAX_VERTS - (atlas ? 6 : 3))
+            if (GL_ImmCount() > GL_IMM_MAX_VERTS - vertices)
             {
-                GL_ImmEnd(GL_TRIANGLES, prog);
+                GL_ImmEnd(mode, prog);
                 GL_ImmBegin();
             }
 
@@ -2188,7 +2191,8 @@ static void R_DrawParticles_Real (qboolean showtris)
             {
                 /* Clockwise quad. Rain rotates the strip through 90 degrees;
                  * every flake uses the same scale and sprite. */
-                static const int corners[6] = {0, 1, 3, 0, 3, 2};
+                /* Indices 012,023 reproduce the original 013,032 split. */
+                static const int corners[4] = {0, 1, 3, 2};
                 static const float uv[3][4][2] = {
                     {{.95f,.05f}, {.95f,.45f}, {.55f,.05f}, {.55f,.45f}},
                     {{.45f,.05f}, {.45f,.45f}, {.05f,.05f}, {.05f,.45f}},
@@ -2201,7 +2205,7 @@ static void R_DrawParticles_Real (qboolean showtris)
                 VectorMA(p->org, scale, pup, v[1]);
                 VectorMA(p->org, scale, pright, v[2]);
                 VectorMA(v[1], scale, pright, v[3]);
-                for (i = 0; i < 6; ++i)
+                for (i = 0; i < 4; ++i)
                 {
                     int k = corners[i];
                     GL_ImmTexCoord2f(uv[tile][k][0], uv[tile][k][1]);
@@ -2253,7 +2257,7 @@ static void R_DrawParticles_Real (qboolean showtris)
 
             GL_ImmParticleTriangle (p->org, pup, pright, scale, ptex_coord[i]);
         }
-        GL_ImmEnd(GL_TRIANGLES, prog);
+        GL_ImmEnd(mode, prog);
     }
     }
 
