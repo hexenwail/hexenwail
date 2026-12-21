@@ -1106,7 +1106,7 @@
           # compiler, so building with it is what "unmodified" means for
           # the variant.  A bump changes four pinned images (the three in
           # packages.gamecode and the variant's) and needs one audit
-          # covering all of them, as #796's did.  Pinned at 1.0.6.  1.0.3
+          # covering all of them, as #796's did.  1.0.3
           # fixed the three miscompiles we reported upstream (jsHexen2-hcc
           # issues #1 to #3: temporaries across recursion, arguments 3+
           # overwritten by a later call, field parameters named like fields),
