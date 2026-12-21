@@ -461,7 +461,7 @@ void warhorse_move(void)
 		riderpath_init();
 	}
 
-	if(random(100)==1)
+	if (random(100) < 1)
 		sound(self,CHAN_ITEM,"war/whinny.wav",1,ATTN_NORM);
 
 	riderpath_move(self.speed);

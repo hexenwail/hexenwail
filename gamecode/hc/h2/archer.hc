@@ -412,13 +412,13 @@ vector spot1, spot2;
 		if(ok)
 		{	
 			target_range = range(self.enemy);
-			if (target_range < RANGE_MELEE)   // Which arrow to use?
+			if (target_range == RANGE_MELEE)   // Which arrow to use?
 				chance = 0.80;
-			else if (target_range < RANGE_NEAR)
+			else if (target_range == RANGE_NEAR)
 				chance = 0.50;
-			else if (target_range < RANGE_MID)
+			else if (target_range == RANGE_MID)
 				chance = 0.30;
-			else if (target_range < RANGE_FAR)
+			else
 				chance = 0.10;
 
 			if (self.classname=="monster_archer")

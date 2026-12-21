@@ -549,14 +549,9 @@ float dot;
 	else
 		makevectors(from.angles);
 
-//	scope=1 - (scope/180);//converts angles into %
 	dot=normalize(spot2-spot1)*v_forward;
-	dot=180 - (dot*180);
-//	dprintf("FOV value : %s\n",dot);
-	if(dot<=scope)
-		return TRUE;
-
-	return FALSE;
+	// cos(scope), expressed as sine so a 90-degree limit includes dot zero.
+	return dot >= sin(90 - scope);
 }
 
 /*
@@ -1147,9 +1142,9 @@ vector checkdir,org,new_angle;
 float vert_size,horz_size;
 	makevectors(self.angles);
 	checkdir=v_right;
-	org=self.origin+checkdir*self.size_x;
 	vert_size=self.size_z/2;
 	horz_size=(self.size_x+self.size_y)/4;
+	org=self.origin+checkdir*horz_size;
 	traceline(org,org+v_forward*horz_size,FALSE,self);
 	if(trace_fraction==1&&!trace_allsolid)
 	{

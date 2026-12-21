@@ -314,7 +314,7 @@ entity oself;
 		if(!self.goalentity)
 			self.goalentity=self.enemy;
 
-		if (random(100)==1)
+		if (random(100) < 1)
 			if(self.monster_stage>=PB_STAGE_CHARGE&&self.monster_stage<PB_STAGE_STAND)
 				sound(self,CHAN_BODY,"pest/snort2.wav",1,ATTN_NORM);	
 			else

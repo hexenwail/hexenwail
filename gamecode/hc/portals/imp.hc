@@ -399,6 +399,8 @@ float anglediff,dist;
 		dist=8;	//Movement distance this turn
 
 	anglediff=	fabs(self.angles_y - self.ideal_yaw);	//How far we're trying to turn
+	if (anglediff > 180)
+		anglediff = 360 - anglediff;
 
 	if (anglediff > 20)   // If it is a big distance to turn, then don't move as far forward
 	   dist = dist / 1.5;
