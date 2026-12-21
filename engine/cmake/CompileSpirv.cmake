@@ -42,16 +42,29 @@ foreach(src ${VK_SOURCES})
             set(args -G)
             set(suffix "gl.spv")
         endif()
+        set(output "${SPV_DIR}/${base}.${suffix}")
+        set(staged "${output}.tmp")
+        file(REMOVE "${staged}")
         execute_process(
-            COMMAND "${GLSLANG}" ${args} -o "${SPV_DIR}/${base}.${suffix}" "${src}"
+            COMMAND "${GLSLANG}" ${args} -o "${staged}" "${src}"
             RESULT_VARIABLE rc
             OUTPUT_VARIABLE out
             ERROR_VARIABLE err)
         math(EXPR total "${total} + 1")
         if(NOT rc STREQUAL "0")
             message(SEND_ERROR "SPIR-V (${dialect}) failed for ${base}: ${GLSLANG}: ${rc}\n${out}${err}")
-            math(EXPR failed "${failed} + 1")
+        elseif(NOT EXISTS "${staged}" OR IS_DIRECTORY "${staged}")
+            message(SEND_ERROR "SPIR-V (${dialect}) produced no file for ${base}")
+        else()
+            file(SIZE "${staged}" size)
+            if(size GREATER 0)
+                file(RENAME "${staged}" "${output}")
+                continue()
+            endif()
+            message(SEND_ERROR "SPIR-V (${dialect}) produced empty output for ${base}")
         endif()
+        file(REMOVE "${staged}")
+        math(EXPR failed "${failed} + 1")
     endforeach()
 endforeach()
 
