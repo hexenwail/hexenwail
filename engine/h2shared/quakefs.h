@@ -52,6 +52,13 @@ const char *FS_GetUserbase (void);
 const char *FS_GetGamedir (void);
 const char *FS_GetUserdir (void);
 
+#ifndef SERVERONLY
+#define FS_GAMENAMES_LEN	1024
+#define FS_GAME_MAXDIRS		16
+/* Semicolon-separated mount order, base first, as reported by `game`. */
+void FS_GameNames (char out[FS_GAMENAMES_LEN]);
+#endif
+
 unsigned int FS_GetPortalsPathID (void);
 	/* path_id the "portals" gamedir was assigned, or 0 if portals was never
 	 * added.  data1's id is the constant 1U, but portals' depends on what

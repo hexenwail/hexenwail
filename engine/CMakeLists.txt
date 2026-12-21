@@ -1604,6 +1604,13 @@ if(BUILD_TESTING)
     # Menu pointer geometry (issue #137): header-only, same cheap shape.
     add_executable(menu_pointer_test tests/menu_pointer_test.c)
     add_test(NAME menu_pointer COMMAND menu_pointer_test)
+    # Real loose-file lookup in temporary install/user trees (mkdtemp).
+    if(UNIX)
+        add_executable(mod_package_test tests/mod_package_test.c
+            h2shared/sys_fopen.c ${UHEXEN2_SHARED}/qsnprint.c)
+        target_compile_definitions(mod_package_test PRIVATE SERVERONLY)
+        add_test(NAME mod_package COMMAND mod_package_test)
+    endif()
     # scr_conchars_yellow's per-glyph swap: draw_charset.c includes no engine
     # header, so the test links the real file.
     add_executable(draw_charset_test tests/draw_charset_test.c h2shared/draw_charset.c)

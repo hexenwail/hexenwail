@@ -157,16 +157,9 @@ void PR_LoadProgs (void);
 const char *PR_BundleDir (void);
 
 #if !defined(H2W)
-/* Gamecode SOURCE selection -- which file, never whose code.  sv_gamecode
- * holds one of four states: the install's own gamedir (0), the copy bundled
- * beside the engine (1), the pak copy specifically, stepping over a loose
- * file that would otherwise hide it (2), or a vendored variant bundled beside
- * the engine under variants/<name>/ (3, jsHexen2-progs, GitHub #164).  See
- * sv_gamecode's own comment in pr_edict.c for why the first three labels name
- * a place and not an author.  Any other value reads as 1.
- * PR_LatchGamecode is called when a NEW GAME starts and nowhere else -- see
- * its definition for why changelevel and savegame loads must not re-latch.
- * uhexen2-vbnx, uhexen2-nt96. */
+/* The gamecode packages are one exclusive group. These are archived
+ * sv_gamecode IDs, not filesystem priorities. Unknown IDs mean Bundled.
+ * Only a new game latches the choice; changelevel and loads must not. */
 #define	GAMECODE_INSTALL	0
 #define	GAMECODE_BUNDLE		1
 #define	GAMECODE_PAKONLY	2
@@ -182,15 +175,22 @@ qboolean PR_GamecodeAvailable (void);	/* is there a bundle to switch to? */
  * PR_GamecodeAvailable, it does not answer per gamedir -- GitHub #163. */
 qboolean PR_GamecodeVariantAvailable (int state);
 
-/* Menu-facing pair.  The first says whether state 2 is worth offering at all:
- * where no loose file shadows a pak copy of the base game's gamecode it
- * resolves the identical file state 0 does, and an inert rotation step is
- * exactly what PR_GamecodeAvailable exists to prevent.  The second says which
- * of the two state 0 will get, so the row can read "Loose" or "Pak" rather
- * than making a claim about authorship it cannot support.  Both are recomputed
- * per call and answer for progs.dat by proxy -- see their definitions. */
+/* Both use progs.dat as a proxy, recomputed after searchpath changes. */
 qboolean PR_GamecodePakOnlyAvailable (void);
 qboolean PR_GamecodeLooseShadowsPak (void);
+
+/* Menus show the reachable choice for the NEXT new game, independent of
+ * the current latch. Step and Package take that shown ID. */
+typedef struct {
+	const char	*label;
+	const char	*description;
+	const char	*detail;
+} pr_gamecode_package_t;
+
+qboolean PR_GamecodeHasChoice (void);
+int PR_GamecodeShown (int raw);
+int PR_GamecodeStep (int shown, int dir);
+const pr_gamecode_package_t *PR_GamecodePackage (int shown);
 
 /* Origin of the gamecode actually loaded -- "Raven 1.11", "hexenwail-2026-08-15",
  * "hexenwail (undated)" or "Third-party" -- or NULL if PR_LoadProgs has not run

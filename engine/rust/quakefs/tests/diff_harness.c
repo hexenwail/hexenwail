@@ -93,6 +93,7 @@
 #define FS_GetUserbase		CAT(IMPL, FS_GetUserbase)
 #define FS_GetPortalsPathID	CAT(IMPL, FS_GetPortalsPathID)
 #define FS_GetGamedirPathID	CAT(IMPL, FS_GetGamedirPathID)
+#define FS_GameNames		CAT(IMPL, FS_GameNames)
 #define FS_OpenFile		CAT(IMPL, FS_OpenFile)
 #define FS_OpenFile_Silent	CAT(IMPL, FS_OpenFile_Silent)
 #define FS_FileExists		CAT(IMPL, FS_FileExists)
@@ -2122,10 +2123,13 @@ static void scenario_game_dirs(void)
  * named; the old trailing number still parses as the flag, never a dir. */
 static void scenario_game_portals(void)
 {
+	char mounted[FS_GAMENAMES_LEN];
 	game_setup();
 	game_cmd("game moda -portals");
 	check(game_said("\"game\" changed to \"data1;portals;moda\""), "game: -portals: %s", con_log);
 	check(FS_GetPortalsPathID() != 0, "game: -portals mounted no portals path id");
+	FS_GameNames(mounted);
+	check(!strcmp(mounted, "data1;portals;moda"), "package order: %s", mounted);
 	game_cmd("game moda portals");
 	check(game_said("\"game\" is already \"data1;portals;moda\""),
 	      "game: portals is hoisted below the mod: %s", con_log);

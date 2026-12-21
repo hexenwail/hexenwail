@@ -107,14 +107,14 @@ def source_checks(s):
         errs.append("messages only the C prints: %s" % missing)
 
     # what is reported is read off the search path, after the mount
-    if "fs_game_names(&mut current);" not in rs or "FS_GameNames (current, sizeof(current));" not in c:
+    if "fs_game_names(&mut current);" not in rs or "FS_GameNames (current);" not in c:
         errs.append("the current list is not read off the search path")
     if not ordered(rs, ["fs_add_game_directory(dir, base_fs);", "fs_game_names(&mut names);\n    CON_Printf("]):
         errs.append("Rust: the report is not read after the mount")
-    if not ordered(c, ["FS_AddGameDirectory (dirs[j], base_fs);", "FS_GameNames (names, sizeof(names));\n\tCon_Printf"]):
+    if not ordered(c, ["FS_AddGameDirectory (dirs[j], base_fs);", "FS_GameNames (names);\n\tCon_Printf"]):
         errs.append("C: the report is not read after the mount")
-    names_c = block(s["c"], "static void FS_GameNames (char *out, size_t size)")
-    names_rs = block(s["rs"], "unsafe fn fs_game_names(out: &mut [c_char; FS_GAMENAMES_LEN])")
+    names_c = block(s["c"], "void FS_GameNames (char out[FS_GAMENAMES_LEN])")
+    names_rs = block(s["rs"], 'unsafe extern "C" fn fs_game_names(out: &mut [c_char; FS_GAMENAMES_LEN])')
     if "search->pack || search->zip || !search->path_id" not in names_c:
         errs.append("C: FS_GameNames counts archives or the Quake PAK as gamedirs")
     if "s.pack.is_null() && s.zip.is_null() && s.path_id != 0" not in names_rs:
@@ -162,7 +162,7 @@ def source_checks(s):
     mods = s["menu"]
     if 'va("game \\"%s\\" %d\\n"' in mods:
         errs.append("the Mods menu still sends the numeric flag")
-    if '(e->kind == MOD_CUSTOM && mods_have_portals &&\n\t\t\t\t mods_portals_toggle) ? " -portals" : ""' not in mods:
+    if 'with_portals ? " -portals\\n" : "\\n"' not in mods:
         errs.append("the Mods menu does not send -portals for a custom mod")
     if 'Cbuf_AddText (va("game %s\\n", m->game));' not in mods:
         errs.append("Mods > Quake does not send a bare `game <mode>`")
@@ -212,8 +212,8 @@ MUTANTS = [
     ("Rust lists the Quake PAK as a gamedir", "rs",
      "s.pack.is_null() && s.zip.is_null() && s.path_id != 0", "s.pack.is_null() && s.zip.is_null()", 1),
     ("C lists both halves of a gamedir", "c", "\t\tif (i < n)\n\t\t\tcontinue;\n\t\tids[n]", "\t\tids[n]", 1),
-    ("the menu sends the number", "menu", '(e->kind == MOD_CUSTOM && mods_have_portals &&\n\t\t\t\t mods_portals_toggle) ? " -portals" : ""',
-     'mods_portals_toggle ? " 1" : " 0"', 1),
+    ("the menu sends the number", "menu", 'with_portals ? " -portals\\n" : "\\n"',
+     'with_portals ? " 1\\n" : " 0\\n"', 1),
     ("Mods > Quake sends a trailing 0", "menu", 'va("game %s\\n", m->game)', 'va("game %s 0\\n", m->game)', 1),
     ("the harness drops the path case", "harness", '\t\trun_case("game-paths", scenario_game_paths);\n', "", 1),
     ("one arm does not wrap the startup script", "run", "-Wl,--wrap=readdir -Wl,--wrap=Cmd_StartupScript -o \"$OUT/h_c\"",

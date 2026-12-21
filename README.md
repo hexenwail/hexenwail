@@ -150,7 +150,9 @@ OpenGL stays the default. The Linux and Windows clients also carry a second back
 - [PimpModel](http://earthday.free.fr/Inkys-Hexen-II-Mapping-Corner/mapping-tricks-pimp.html) entity overrides
 - Extended QuakeC builtins (`SOLID_GHOST`, entity alpha)
 - Up to 32000 entities in Hexen II (`max_edicts`, default 16384, applied at the next map load), 2048 sound channels
-- Mods menu (up to 128 entries, scrollable with PgUp/PgDn/Home/End/mousewheel), per-mod config, portals data toggle
+- **Mods → Local packages** lists installed content from both the game and user directories. Press **Enter** to play a single mod, or choose **Hexen II** or **Portal of Praevus** to unload mods without deleting them. On either campaign, **Left/Right** selects one gamecode source for the next new game. A mod's own gamecode takes precedence.
+  - **Tab** adds or removes a mod from the current stack. Numbers show mount order: the last mod wins file conflicts and owns saves and config. **Enter** applies the stack; **Esc** leaves without applying it (clear search first). An empty stack returns to Hexen II.
+  - **Left/Right** on a mod toggles optional Portals data. Mod authors can put one line in `<mod>/hexenwail.package`: `portals required`, `portals forbidden` or `portals optional` (default). The user directory's file takes precedence. The menu refuses invalid declarations, conflicting requirements and missing required `portals/pak3.pak` before switching. Console and command-line mounts remain manual.
 - Per-liquid alpha (`r_wateralpha`, `r_lavaalpha`, `r_slimealpha`, `r_telealpha`) + `r_turbalpha` catch-all for custom-named mod liquids
 - Maps compiled with ericw-tools `-litwater` can shade water, lava and slime with the surrounding light. If lava looks too dark, `r_litwater 0` restores full brightness for all liquids without changing their transparency. The default is `1`.
 - TrueLightning (`cl_truelightning`)

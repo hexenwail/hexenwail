@@ -785,63 +785,41 @@ static const char def_progname[] = "hwprogs.dat";
 #endif
 
 #if !defined(H2W)
-/* WHERE the gamecode about to load should come from.  The first three states name a
- * SOURCE, not an author, and that is the whole point of the naming: the first
- * cut called 0 "Classic" and 1 "Updated", which is a claim about whose code
- * runs, and it is false on any install that has a loose copy of OURS sitting in
- * data1/ -- the pre-bundle install method under uhexen2-8qp3 told players to
- * put it there, and one such install is what filed uhexen2-nt96.  "Classic"
- * there loads Hexenwail gamecode and the menu said so with a straight face.
- * A source is something the engine can state truthfully in every case.
- *
- *   GAMECODE_INSTALL (0) -- whatever the install's own gamedir resolves to.
- *                           Loose file if one is there, the pak copy if not;
- *                           the menu reads back which of the two it is.
- *   GAMECODE_BUNDLE  (1) -- the copy shipped beside the engine.  Default,
- *                           which is what the engine did before any of this.
- *   GAMECODE_PAKONLY (2) -- the pak copy specifically, stepping over a loose
- *                           file that would otherwise hide it.  Offered only
- *                           where something IS hiding it, because everywhere
- *                           else it resolves the identical file state 0 does.
- *   GAMECODE_JSHEXEN2 (3) -- a vendored VARIANT shipped beside the engine:
- *                           jsHexen2-progs, built unmodified from
- *                           gamecode/vendor (GitHub #731, #164).  This one
- *                           does name an author, because choosing whose code
- *                           runs is the point of it.  It ships for portals/
- *                           only; every other gamedir falls back to state 1's
- *                           file, out loud -- see PR_BundledProgsPath.
- *
- * 0 and 1 keep the meanings they were written with, so a config from an older
- * build still says what it always said.  2 and 3 were synonyms for 1 before
- * (any nonzero meant "bundle").  Any value this build does not know still
- * reads as 1, so a config written by a later build with more states selects
- * our own gamecode rather than a variant that is not here.  The numbers live
- * in progs.h, where the menu can see them.
- *
- * PR_BundledProgsPath's -vanillaprogs comment argued against ever making this
- * a cvar, on two grounds.  The first still stands and is handled below by
- * latching: PR_LoadProgs runs on every map spawn, so a live cvar would let the
- * gamecode change between levels of one campaign.  The second -- that
- * CVAR_ARCHIVE writes an engine-packaging decision into the player's config --
- * no longer applies now that it is a deliberate player choice with a menu
- * entry rather than something the packager decided for them.  -vanillaprogs
- * still wins outright over all three. */
-/* The variant states, and where each one's images live: the bundle's
- * variants/<dir>/<gamedir>/<progname>.  GAMECODE_BUNDLE is the flat layout
- * and has no entry; that keeps every path packagers already ship unchanged.
- * `scope' is the line PR_BundledProgsPath prints when the variant ships no
- * image for the gamedir being played, and it is the variant's to say: only it
- * knows what it covers.  GitHub #164, #163. */
+/* One package at a time, indexed by persistent sv_gamecode ID in rotation
+ * order. The source selects a search policy, not an author: a loose file
+ * in data1/ may even be a hand-installed copy of ours (uhexen2-nt96).
+ * All bundle variants inherit the same mod and user-directory precedence
+ * and fall back to the flat bundle. Only their variants/<dir>/ and scope
+ * differ. No package path comes from the cvar. */
 static const struct {
-	int		state;
-	const char	*dir;
-	const char	*label;
-	const char	*scope;
-} pr_gamecode_variants[] = {
-	{ GAMECODE_JSHEXEN2, "jshexen2", "jsHexen2",
-	  "jsHexen2 plays both campaigns from Portal of Praevus' gamedir:\n"
-	  "launch with -portals (needs portals/pak3.pak) to run it.\n" },
+	int			source;
+	const char		*dir;
+	pr_gamecode_package_t	menu;
+	const char		*scope;
+} pr_gamecode_packages[] = {
+	[GAMECODE_INSTALL] = {
+		GAMECODE_INSTALL, NULL,
+		{ "Loose", "Custom gamecode in your game folder", NULL },
+		NULL
+	},
+	[GAMECODE_BUNDLE] = {
+		GAMECODE_BUNDLE, NULL,
+		{ "Bundled", "Hexenwail: Raven code with bug fixes", "Recommended for most players" },
+		NULL
+	},
+	[GAMECODE_PAKONLY] = {
+		GAMECODE_PAKONLY, NULL,
+		{ "Pak", "Gamecode from PAKs, usually Raven's", NULL },
+		NULL
+	},
+	[GAMECODE_JSHEXEN2] = {
+		GAMECODE_BUNDLE, "jshexen2",
+		{ "jsHexen2", "Many fixes, optional gameplay tweaks", "Plays with -portals; else Bundled" },
+		"jsHexen2 plays both campaigns from Portal of Praevus' gamedir:\n"
+		"launch with -portals (needs portals/pak3.pak) to run it.\n"
+	}
 };
+#define PR_GAMECODE_COUNT ((int)(sizeof(pr_gamecode_packages) / sizeof(pr_gamecode_packages[0])))
 
 cvar_t	sv_gamecode = {"sv_gamecode", "1", CVAR_ARCHIVE};
 
@@ -858,7 +836,7 @@ static const char *PR_FindBundleDir (void);
 ===============
 PR_GamecodeWanted
 
-The cvar's raw integer clamped onto one of the four states.  Anything else
+The cvar's raw integer clamped onto the package catalog. Anything else
 nonzero is GAMECODE_BUNDLE: that is what every nonzero value meant while this
 was a boolean, and it is the safe reading of a value from a build with more
 states than this one -- our own gamecode, never a variant that is not here.
@@ -867,22 +845,7 @@ Public so the menu folds an archived value exactly the way the loader does.
 */
 int PR_GamecodeWanted (int raw)
 {
-	if (raw == GAMECODE_PAKONLY || raw == GAMECODE_JSHEXEN2)
-		return raw;
-	return (raw != 0) ? GAMECODE_BUNDLE : GAMECODE_INSTALL;
-}
-
-/* The variants table entry for `state', or -1 if it is not a variant. */
-static int PR_GamecodeVariantIndex (int state)
-{
-	int	i;
-
-	for (i = 0; i < (int)(sizeof(pr_gamecode_variants) / sizeof(pr_gamecode_variants[0])); i++)
-	{
-		if (pr_gamecode_variants[i].state == state)
-			return i;
-	}
-	return -1;
+	return raw >= 0 && raw < PR_GAMECODE_COUNT ? raw : GAMECODE_BUNDLE;
 }
 
 /*
@@ -963,9 +926,7 @@ asking about the bundle specifically.
 */
 qboolean PR_GamecodeIsUpdated (void)
 {
-	int	state = PR_GamecodeState ();
-
-	return (state == GAMECODE_BUNDLE || PR_GamecodeVariantIndex (state) >= 0);
+	return pr_gamecode_packages[PR_GamecodeState()].source == GAMECODE_BUNDLE;
 }
 
 /*
@@ -977,7 +938,7 @@ Should the loader step over a loose progs.dat and take the pak copy?
 */
 qboolean PR_GamecodeIsPakOnly (void)
 {
-	return (PR_GamecodeState() == GAMECODE_PAKONLY);
+	return pr_gamecode_packages[PR_GamecodeState()].source == GAMECODE_PAKONLY;
 }
 
 /*
@@ -1018,12 +979,11 @@ GitHub #163.
 qboolean PR_GamecodeVariantAvailable (int state)
 {
 	char	path[MAX_OSPATH];
-	int	v = PR_GamecodeVariantIndex (state);
+	const char *dir = pr_gamecode_packages[PR_GamecodeWanted(state)].dir;
 
-	if (v < 0 || !PR_GamecodeAvailable())
+	if (!dir || !PR_GamecodeAvailable())
 		return false;
-	q_snprintf (path, sizeof(path), "%s/variants/%s",
-		    PR_FindBundleDir(), pr_gamecode_variants[v].dir);
+	q_snprintf (path, sizeof(path), "%s/variants/%s", PR_FindBundleDir(), dir);
 	return (Sys_FileType(path) == FS_ENT_DIRECTORY);
 }
 
@@ -1109,6 +1069,56 @@ qboolean PR_GamecodePakOnlyAvailable (void)
 		return false;			/* a mod owns this file */
 
 	return true;
+}
+
+/* The menu asks about a package, not a specific map's file. Keep the
+ * loader's raw variant intent intact so a missing image is reported. */
+static qboolean PR_GamecodeSelectable (int state)
+{
+	switch (pr_gamecode_packages[state].source)
+	{
+	case GAMECODE_BUNDLE:
+		return pr_gamecode_packages[state].dir
+			? PR_GamecodeVariantAvailable (state) : PR_GamecodeAvailable ();
+	case GAMECODE_PAKONLY:
+		return PR_GamecodePakOnlyAvailable ();
+	default:
+		return true;	/* ordinary install resolution */
+	}
+}
+
+int PR_GamecodeShown (int raw)
+{
+	int state = PR_GamecodeWanted (raw);
+
+	while (!PR_GamecodeSelectable (state))
+		state = pr_gamecode_packages[state].dir ? GAMECODE_BUNDLE : GAMECODE_INSTALL;
+	return state;
+}
+
+int PR_GamecodeStep (int shown, int dir)
+{
+	int state = shown;
+
+	do
+	{
+		state = (state + (dir < 0 ? PR_GAMECODE_COUNT - 1 : 1)) % PR_GAMECODE_COUNT;
+	} while (!PR_GamecodeSelectable (state));
+	return state;
+}
+
+qboolean PR_GamecodeHasChoice (void)
+{
+	return PR_GamecodeStep (GAMECODE_INSTALL, 1) != GAMECODE_INSTALL;
+}
+
+const pr_gamecode_package_t *PR_GamecodePackage (int shown)
+{
+	/* The install and pak choices describe the same file when there is
+	 * no loose override. Show the actual source without changing the ID. */
+	if (shown == GAMECODE_INSTALL && !PR_GamecodeLooseShadowsPak ())
+		shown = GAMECODE_PAKONLY;
+	return &pr_gamecode_packages[shown].menu;
 }
 
 /* WHOSE gamecode is loaded, as opposed to WHICH FILE it came from.  The two
@@ -6364,11 +6374,11 @@ static qboolean PR_BundledProgsPath (const char *progname, char *out, size_t out
 	if (FS_UserdirHasFile (gamedir, progname))
 		return false;
 
-	v = PR_GamecodeVariantIndex (PR_GamecodeState());
-	if (v >= 0)
+	v = PR_GamecodeState ();
+	if (pr_gamecode_packages[v].dir)
 	{
 		q_snprintf (out, outsz, "%s/variants/%s/%s/%s",
-			    bundle, pr_gamecode_variants[v].dir, gamedir, progname);
+			    bundle, pr_gamecode_packages[v].dir, gamedir, progname);
 		if (Sys_FileType(out) == FS_ENT_FILE)
 		{
 			PR_NoteVariantFallback (-1, NULL, NULL);
@@ -6411,20 +6421,20 @@ static void PR_NoteVariantFallback (int v, const char *gamedir, const char *prog
 		return;
 	}
 	q_snprintf (note, sizeof(note), "%s/%s/%s",
-		    pr_gamecode_variants[v].dir, gamedir, progname);
+		    pr_gamecode_packages[v].dir, gamedir, progname);
 	if (!strcmp (note, last))
 		return;
 	q_strlcpy (last, note, sizeof(last));
 
-	if (!PR_GamecodeVariantAvailable (pr_gamecode_variants[v].state))
+	if (!PR_GamecodeVariantAvailable (v))
 	{
 		Con_Printf ("Gamecode %s is not included in this build: running the bundled Updated copy.\n",
-			    pr_gamecode_variants[v].label);
+			    pr_gamecode_packages[v].menu.label);
 		return;
 	}
 	Con_Printf ("Gamecode %s ships no %s for %s: running the bundled Updated copy.\n",
-		    pr_gamecode_variants[v].label, progname, gamedir);
-	Con_Printf ("%s", pr_gamecode_variants[v].scope);
+		    pr_gamecode_packages[v].menu.label, progname, gamedir);
+	Con_Printf ("%s", pr_gamecode_packages[v].scope);
 }
 #endif	/* !H2W */
 
