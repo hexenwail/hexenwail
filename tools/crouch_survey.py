@@ -102,7 +102,7 @@ def pak_maps(path, only):
             raise ValueError('%s: incomplete PAK header' % path)
         dirofs, dirlen = struct.unpack('<ii', header)
         end = f.seek(0, 2)
-        if dirofs < 0 or dirlen < 0 or dirlen % 64 or dirofs + dirlen > end:
+        if dirofs < 0 or (dirlen and dirofs < 12) or dirlen < 0 or dirlen % 64 or dirofs + dirlen > end:
             raise ValueError('%s: invalid PAK directory' % path)
         f.seek(dirofs)
         directory = f.read(dirlen)

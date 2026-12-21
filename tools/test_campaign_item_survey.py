@@ -114,7 +114,8 @@ class CampaignSurveyTest(unittest.TestCase):
     def test_missing_or_truncated_pak_reports_input_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'campaign.pak'
-            for contents in (None, b'PACK', struct.pack('<4sii', b'PACK', 12, 64)):
+            overlapping = struct.pack('<4sii', b'PACK', 4, 64) + bytes(56)
+            for contents in (None, b'PACK', struct.pack('<4sii', b'PACK', 12, 64), overlapping):
                 with self.subTest(contents=contents):
                     if contents is not None:
                         path.write_bytes(contents)
@@ -123,6 +124,8 @@ class CampaignSurveyTest(unittest.TestCase):
                     ], capture_output=True, text=True)
                     self.assertEqual(result.returncode, 2)
                     self.assertIn(str(path), result.stderr)
+                    if contents == overlapping:
+                        self.assertIn('invalid PAK directory', result.stderr)
                     self.assertNotIn('Traceback', result.stderr)
                     self.assertEqual(result.stdout, '')
 
