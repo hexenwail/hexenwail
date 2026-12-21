@@ -154,8 +154,11 @@ def main():
                         help='show placements and gates for this exact ID, their other required pieces, and direct target links to hidden pickups')
     parser.add_argument('--skill', type=int, choices=range(4),
                         help='apply the skill exclusion flags (2 and 3 share a flag)')
-    parser.add_argument('--single-player', action='store_true',
-                        help='omit entities excluded from solo play; keep all class placements for the Quake player')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--single-player', dest='mode_mask', action='store_const', const=0x20000,
+                      help='omit entities excluded from solo play; keep all class placements for the Quake player')
+    mode.add_argument('--coop', dest='mode_mask', action='store_const', const=0x10000,
+                      help='omit campaign entities excluded from cooperative play')
     args = parser.parse_args()
     only = None if args.map is None else {name.strip() for name in args.map.split(',')}
     deathmatch_maps = {'ravdm1', 'ravdm2', 'ravdm3', 'ravdm4', 'ravdm5'}
@@ -166,8 +169,7 @@ def main():
         parser.error('map not found: ' + ', '.join(sorted(missing)))
     # server.h: SPAWNFLAG_NOT_EASY, NOT_MEDIUM, NOT_HARD.
     excluded_flag = 0 if args.skill is None else (0x1000, 0x2000, 0x4000, 0x4000)[args.skill]
-    if args.single_player:
-        excluded_flag |= 0x20000  # SPAWNFLAG_NOT_SINGLE
+    excluded_flag |= args.mode_mask or 0
     writer = csv.writer(sys.stdout, delimiter='\t', lineterminator='\n')
     writer.writerow(('map', 'kind', 'classname', 'detail', 'records'))
     for name, (source, bsp) in sorted(maps.items()):
