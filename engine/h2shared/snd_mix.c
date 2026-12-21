@@ -275,31 +275,27 @@ void S_PaintChannels (int endtime)
 			end = paintedtime + PAINTBUFFER_SIZE;
 
 	// clear the paint buffer
-		if (s_rawend < paintedtime)
+		if (s_rawend <= paintedtime)
 		{	// clear
 			memset(paintbuffer, 0, (end - paintedtime) * sizeof(portable_samplepair_t));
 		}
 		else
 		{	// copy from the streaming sound source
-			int		s;
-			int		stop;
-
-			stop = (end < s_rawend) ? end : s_rawend;
-
-			for (i = paintedtime; i < stop; i++)
+			int stop = (end < s_rawend) ? end : s_rawend;
+			int copied = 0;
+			int available = stop - paintedtime;
+			while (copied < available)
 			{
-				s = i & (MAX_RAW_SAMPLES - 1);
-				paintbuffer[i - paintedtime] = s_rawsamples[s];
+				int slot = (paintedtime + copied) & (MAX_RAW_SAMPLES - 1);
+				int span = MAX_RAW_SAMPLES - slot;
+				if (span > available - copied)
+					span = available - copied;
+				memcpy (paintbuffer + copied, s_rawsamples + slot,
+					span * sizeof (*paintbuffer));
+				copied += span;
 			}
-		//	if (i != end)
-		//		Con_Printf ("partial stream\n");
-		//	else
-		//		Con_Printf ("full stream\n");
-			for ( ; i < end; i++)
-			{
-				paintbuffer[i - paintedtime].left =
-				paintbuffer[i - paintedtime].right = 0;
-			}
+			if (stop < end)
+				memset (paintbuffer + copied, 0, (end - stop) * sizeof (*paintbuffer));
 		}
 		/* streamed music is stereo: it stays on the front pair */
 		if (nextra)
