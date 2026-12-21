@@ -26,6 +26,9 @@ class CampaignSurveyTest(unittest.TestCase):
                 { "classname" "trigger_multiple" "target" "t58" }
                 { "classname" "puzzle_piece" "puzzle_id" "key2" "targetname" "t58" "spawnflags" "1" }
                 { "classname" "trigger_once" "model" "*12" "target" "open" "puzzle_piece_1" "lens" "puzzle_piece_2" "key" }
+                { "classname" "func_door" "model" "*13" "targetname" "open" }
+                { "classname" "func_door" "model" "*14" "targetname" "open" }
+                { "classname" "func_door" "model" "*15" "targetname" "open" "spawnflags" "131072" }
             '''))
             output = subprocess.check_output([
                 sys.executable, Path(__file__).with_name('campaign_item_survey.py'),
@@ -38,6 +41,8 @@ class CampaignSurveyTest(unittest.TestCase):
             ('keep', 'placement', 'puzzle_piece', 'key triggered targetname=t58'),
             ('hub', 'requirement', 'trigger_once', 'puzzle_piece_1=lens has-all keep model=*12 target=open'),
             ('hub', 'requirement', 'trigger_once', 'puzzle_piece_2=key has-all keep model=*12 target=open'),
+            ('hub', 'gate_destination', 'func_door', 'targetname=open model=*13'),
+            ('hub', 'gate_destination', 'func_door', 'targetname=open model=*14'),
         ])
 
     def test_effective_map_and_puzzle_roles(self):

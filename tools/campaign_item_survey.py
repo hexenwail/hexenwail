@@ -65,9 +65,17 @@ def inventory(entities, excluded_flag=0, puzzle=None):
                    if ent.get('classname') == 'puzzle_piece' and ent.get('puzzle_id') == puzzle
                    and ent.get('targetname') and spawnflags(ent) & 1
                    and not (spawnflags(ent) & excluded_flag)}
+        gate_targets = {ent['target'] for ent in entities
+                        if ent.get('target') and any(ent.get(slot) == puzzle for slot in PUZZLE_SLOTS)
+                        and not (spawnflags(ent) & excluded_flag)}
     for ent in entities:
         if excluded_flag and spawnflags(ent) & excluded_flag:
             continue
+        if puzzle is not None and ent.get('targetname') in gate_targets:
+            detail = 'targetname=' + ent['targetname']
+            if ent.get('model'):
+                detail += ' model=' + ent['model']
+            rows['gate_destination', ent.get('classname', ''), detail] += 1
         if puzzle is not None and ent.get('target'):
             target = ent['target']
             if target in targets:
