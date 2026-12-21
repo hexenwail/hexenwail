@@ -288,7 +288,8 @@ entity loser, lastloser,firstloser;
 					if(fov_check>1)
 						fov_check=1;
 					fov_check*=10;//at further distances, cone is smaller
-					if(!fov(loser,self,fov_check))
+					// Keep the weapon's distance-scaled score, not an angle in degrees.
+					if(180 - (facing_dot(loser,self)*180) > fov_check)
 						trace_fraction=0;
 				}
 			}

@@ -563,6 +563,21 @@ entity oldtarget;
 	}
 }
 
+float facing_dot(entity targ,entity from)
+{
+vector spot1,spot2;
+	spot1=from.origin+from.proj_ofs;
+
+	spot2=(targ.absmin+targ.absmax)*0.5;
+
+	if(from.classname=="player")
+		makevectors(from.v_angle);
+	else
+		makevectors(from.angles);
+
+	return normalize(spot2-spot1)*v_forward;
+}
+
 /*
 ================================================================
 float fov(entity targ,entity from,float scope)
@@ -575,25 +590,10 @@ within "scope" degrees of entity "from"'s forward angle.
 */
 float fov(entity targ,entity from,float scope)
 {
-vector spot1,spot2;
-float dot;
-	spot1=from.origin+from.proj_ofs;
-
-	spot2=(targ.absmin+targ.absmax)*0.5;
-
-	if(from.classname=="player")
-		makevectors(from.v_angle);
-	else
-		makevectors(from.angles);
-
-//	scope=1 - (scope/180);//converts angles into %
-	dot=normalize(spot2-spot1)*v_forward;
-	dot=180 - (dot*180);
-//	dprintf("FOV value : %s\n",dot);
-	if(dot<=scope)
-		return TRUE;
-
-	return FALSE;
+	float dot;
+	dot = facing_dot(targ,from);
+	// cos(scope), expressed as sine so a 90-degree limit includes dot zero.
+	return dot >= sin(90 - scope);
 }
 
 /*
@@ -1190,9 +1190,9 @@ vector checkdir,org,new_angle;
 float vert_size,horz_size;
 	makevectors(self.angles);
 	checkdir=v_right;
-	org=self.origin+checkdir*self.size_x;
 	vert_size=self.size_z/2;
 	horz_size=(self.size_x+self.size_y)/4;
+	org=self.origin+checkdir*horz_size;
 	traceline(org,org+v_forward*horz_size,FALSE,self);
 	if(trace_fraction==1&&!trace_allsolid)
 	{
