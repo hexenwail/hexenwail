@@ -6082,14 +6082,28 @@ static void R_DrawGlow (entity_t *e, int entnum)
 
 			GL_ImmColor4f (0.0f, 0.0f, 0.0f, 1.0f);
 
-			for (i = 16; i >= 0; i--)
+			/* The rim angles are shared by every glow. Keep the same
+			 * float angle and double coefficients as the direct path. */
 			{
-				float a = i / 16.0f * M_PI * 2;
+				static double rim[17][2];
+				static qboolean ready;
+				if (!ready)
+				{
+					for (i = 0; i < 17; i++)
+					{
+						float a = i / 16.0f * M_PI * 2;
+						rim[i][0] = cos(a);
+						rim[i][1] = sin(a);
+					}
+					ready = true;
+				}
+				for (i = 16; i >= 0; i--)
+				{
+					for (j = 0; j < 3; j++)
+						glow_vect[j] = lightorigin[j] + vright[j]*rim[i][0]*radius + vup[j]*rim[i][1]*radius;
 
-				for (j = 0; j < 3; j++)
-					glow_vect[j] = lightorigin[j] + vright[j]*cos(a)*radius + vup[j]*sin(a)*radius;
-
-				GL_ImmVertex3f (glow_vect[0], glow_vect[1], glow_vect[2]);
+					GL_ImmVertex3f (glow_vect[0], glow_vect[1], glow_vect[2]);
+				}
 			}
 
 			GL_ImmEnd (GL_TRIANGLE_FAN, &gl_shader_flat);
