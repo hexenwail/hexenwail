@@ -117,10 +117,8 @@ if(EMSCRIPTEN)
 elseif(WIN32)
     if(CMAKE_SIZEOF_VOID_P EQUAL 8)
         set(TARGET_OS "win64")
-        set(ARCH_DIR "x64")
     else()
         set(TARGET_OS "win32")
-        set(ARCH_DIR "x86")
     endif()
 elseif(APPLE)
     # Ahead of UNIX deliberately: CMake sets both APPLE and UNIX on macOS, so
@@ -310,17 +308,24 @@ endif()
 #============================================================================
 # SDL3 is required
 if(WIN32)
-    # Use prebuilt SDL3 from oslibs for Windows
-    set(SDL_INCLUDE_DIR ${OSLIBS}/windows/SDL3/include)
-    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-        set(SDL_LIBRARY
-            ${OSLIBS}/windows/SDL3/lib64/libSDL3.dll.a
-        )
-    else()
-        set(SDL_LIBRARY
-            ${OSLIBS}/windows/SDL3/lib/libSDL3.dll.a
-        )
+    # The vendored MinGW SDK contains only x86 and x86-64 binaries.
+    # Test the compiler target rather than pointer size or the build host.
+    include(CheckCSourceCompiles)
+    check_c_source_compiles("
+        #if !defined(__i386__) && !defined(__x86_64__)
+        #error unsupported vendored SDL3 target
+        #endif
+        int main(void) { return 0; }
+    " OSLIBS_SDL3_X86)
+    if(NOT MINGW OR NOT OSLIBS_SDL3_X86)
+        message(FATAL_ERROR "The vendored Windows SDL3 SDK requires MinGW targeting x86 or x86-64")
     endif()
+    set(SDL_INCLUDE_DIR ${OSLIBS}/windows/SDL3/include)
+    set(SDL_LIB_DIR ${OSLIBS}/windows/SDL3/lib)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(SDL_LIB_DIR ${OSLIBS}/windows/SDL3/lib64)
+    endif()
+    set(SDL_LIBRARY ${SDL_LIB_DIR}/libSDL3.dll.a)
     set(SDL_FOUND TRUE)
 else()
     if(EMSCRIPTEN)
@@ -657,10 +662,8 @@ endif()
 # of simply dropping that codec.  Only auto-disable when pkg-config actually
 # ran and reported the module missing; if pkg-config itself is unavailable we
 # cannot conclude anything and leave the user's choice alone.
-if(NOT EMSCRIPTEN AND PKG_CONFIG_FOUND)
-    # Vorbis is exempt on Windows: the oslibs prebuilt fallback just below
-    # supplies it without pkg-config.
-    if(USE_CODEC_VORBIS AND NOT VORBIS_FOUND AND NOT WIN32)
+if(NOT EMSCRIPTEN AND (PKG_CONFIG_FOUND OR WIN32))
+    if(USE_CODEC_VORBIS AND NOT VORBIS_FOUND)
         message(STATUS "Vorbis dev files not found - disabling USE_CODEC_VORBIS")
         set(USE_CODEC_VORBIS OFF)
     endif()
@@ -675,14 +678,6 @@ if(NOT EMSCRIPTEN AND PKG_CONFIG_FOUND)
 endif()
 # MP3/FLAC/UMX are deliberately not listed: dr_mp3/dr_flac are header-only and
 # UMX is built in, so they have no external dev files that can go missing.
-
-if(WIN32 AND NOT VORBIS_FOUND)
-    # Fallback: use prebuilt codecs from oslibs for Windows
-    set(CODEC_INCLUDE_DIR ${OSLIBS}/windows/codecs/include)
-    set(CODEC_LIB_DIR ${OSLIBS}/windows/codecs/${ARCH_DIR})
-    include_directories(${CODEC_INCLUDE_DIR})
-    link_directories(${CODEC_LIB_DIR})
-endif()
 
 #============================================================================
 # Source Files
@@ -1715,14 +1710,10 @@ elseif(WIN32)
         shell32     # CommandLineToArgvW (sys_cmdline.c)
     )
 
-    # Codec libraries for Windows (pkg-config or oslibs fallback)
-    if(USE_CODEC_VORBIS)
-        if(VORBIS_FOUND)
-            target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${VORBIS_LIBRARIES})
-            target_include_directories(${EXECUTABLE_NAME} PRIVATE ${VORBIS_INCLUDE_DIRS})
-        else()
-            target_link_libraries(${EXECUTABLE_NAME} PRIVATE vorbisfile vorbis ogg)
-        endif()
+    # Target codec packages discovered via pkg-config.
+    if(USE_CODEC_VORBIS AND VORBIS_FOUND)
+        target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${VORBIS_LIBRARIES})
+        target_include_directories(${EXECUTABLE_NAME} PRIVATE ${VORBIS_INCLUDE_DIRS})
     endif()
     if(USE_CODEC_XMP AND XMP_FOUND)
         target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${XMP_LIBRARIES})
@@ -1788,6 +1779,9 @@ install(TARGETS ${EXECUTABLE_NAME}
     LIBRARY DESTINATION lib
     ARCHIVE DESTINATION lib
 )
+if(WIN32)
+    install(FILES "${SDL_LIB_DIR}/SDL3.dll" DESTINATION bin)
+endif()
 
 #============================================================================
 # Dedicated Server (h2ded)

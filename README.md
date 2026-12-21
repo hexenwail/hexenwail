@@ -275,7 +275,7 @@ Vendored in this tree and compiled into the binary, so their notices ship with i
 
 ### Linked at build time
 
-Resolved from the system or the Nix flake rather than vendored:
+Resolved from the system or the Nix flake, except for Windows SDL3:
 
 - [SDL3](https://www.libsdl.org/) (Zlib) — platform abstraction
 - [libogg/libvorbis](https://xiph.org/) (BSD-3) — OGG Vorbis audio
@@ -286,7 +286,23 @@ Resolved from the system or the Nix flake rather than vendored:
 - [ALSA](https://www.alsa-project.org/) (LGPL-2.1) — Linux audio output
 - zlib (Zlib) and the system OpenGL loader
 
-Windows builds link prebuilt SDL3 and ogg/vorbis from `oslibs/windows/`, each shipped with its own license file. The Nix package additionally installs `soundfont-fluid` (MIT) as a General MIDI soundfont for FluidSynth — data rather than code, and not linked into the binary.
+Windows MinGW builds use the upstream [SDL3 3.4.12 SDK](https://github.com/libsdl-org/SDL/releases/download/release-3.4.12/SDL3-devel-3.4.12-mingw.tar.gz)
+(revision `f87239e71e42da91ca317a12eefb82cfbf3393eb`, archive SHA-256
+`ea8071241b934e1feec0337f7d78807a5004de9a500dba1942aaf615a988d7a2`).
+To update `oslibs/windows/SDL3`, verify the upstream archive, replace `include/SDL3`
+from the x86_64 tree and `LICENSE.txt` from the archive root, then copy each
+target's `bin/SDL3.dll` and `lib/libSDL3.dll.a` into `lib` (i686) or `lib64`
+(x86_64). Update the revision and digest here and run the Windows SDL smoke check.
+
+`nix build .#win64` ships that SDL DLL and codecs built from the nixpkgs revision
+in `flake.lock`. Plain Windows CMake installs the matching `SDL3.dll` beside the
+client. For Vorbis, Opus and tracker playback, make the target's `vorbisfile`,
+`vorbis`, `ogg`, `opusfile` and `libxmp` packages visible to `pkg-config` before
+configuring. Missing codecs are disabled. Put their matching runtime DLLs and
+dependencies beside the executable or on `PATH`; the old prebuilt codec fallback
+is no longer used.
+
+The Linux Nix package additionally installs `soundfont-fluid` (MIT) as a General MIDI soundfont for FluidSynth — data rather than code, and not linked into the binary.
 
 ## Credits
 

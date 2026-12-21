@@ -433,6 +433,22 @@ jobs:
   # nightly and on demand, not on every push and PR: on hosted runners they
   # were the slowest jobs here and only ever advisory (continue-on-error).
 
+  windows-sdl:
+    name: Windows SDL SDK smoke
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Link and launch against the shipped MinGW DLL
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk=oslibs/windows/SDL3
+          cp "$sdk/lib64/SDL3.dll" .
+          gcc -I"$sdk/include" tools/test_windows_sdl.c "$sdk/lib64/libSDL3.dll.a" -o sdl-smoke.exe
+          ./sdl-smoke.exe
+
   cross:
     name: Windows, tools and gamecode
     runs-on: ubuntu-latest
