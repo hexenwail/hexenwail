@@ -1106,7 +1106,7 @@
           # compiler, so building with it is what "unmodified" means for
           # the variant.  A bump changes four pinned images (the three in
           # packages.gamecode and the variant's) and needs one audit
-          # covering all of them, as #796's did.  Pinned at 1.0.6.  1.0.3
+          # covering all of them, as #796's did.  1.0.3
           # fixed the three miscompiles we reported upstream (jsHexen2-hcc
           # issues #1 to #3: temporaries across recursion, arguments 3+
           # overwritten by a later call, field parameters named like fields),
@@ -1187,6 +1187,7 @@
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
             rev = "0beb5d62c6e34c22da241180a63fba8fc0606ef3";
+            compiler = self.packages.${system}.jshexen2-hcc;
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
               src = ./.;
@@ -1208,7 +1209,7 @@
               hash = "sha256-P/82959m0hwZC8SLRjp4cUtoE/hGRoo39c7HNZALJVg=";
             };
 
-            nativeBuildInputs = [ self.packages.${system}.jshexen2-hcc pkgs.python3 ];
+            nativeBuildInputs = [ compiler pkgs.python3 ];
             dontConfigure = true;
 
             buildPhase = ''
@@ -1264,7 +1265,7 @@
               {
                 echo "jsHexen2-progs, built unmodified for Hexenwail (sv_gamecode 3)."
                 echo "Source:   https://github.com/KoMiKoZa/jsHexen2-progs commit ${rev}"
-                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v1.0.7 (c4ff14f)"
+                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v${compiler.version} (${compiler.src.rev})"
                 echo "GPL v2 (LICENSE).  portals/progs.dat plays the original campaign"
                 echo "and Portal of Praevus, and needs Portal of Praevus data (pak3.pak)."
               } > $d/SOURCE.txt

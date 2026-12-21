@@ -58,11 +58,13 @@ The pinned commit also ships unmodified, as the `jsHexen2` game-code setting
 (`sv_gamecode 3`, GitHub #731). `packages.gamecode-jshexen2` fetches the
 pinned commit by hash, so a flake fetched without submodules still builds. It
 compiles `portals/` the way upstream's README says, with upstream's compiler,
-jsHexen2-hcc 1.0.6 (`packages.jshexen2-hcc`, built from source with no
+jsHexen2-hcc (`packages.jshexen2-hcc`, built from source with no
 patches, and the compiler of our own `h2` and `portals` images too). The result installs as
-`share/hexenwail/variants/jshexen2/portals/progs.dat`. The only change at
-build time is copies of the Windows-cased files under the lowercase names
-`Progs.src` uses, because Linux is case-sensitive. No file content changes.
+`share/hexenwail/variants/jshexen2/portals/progs.dat`. To identify the source
+and compiler used for an installed image, read
+`share/hexenwail/variants/jshexen2/SOURCE.txt`. It records the gamecode commit
+and the compiler version and revision. The build copies Windows-cased files
+under the lowercase names `Progs.src` uses on Linux; no file content changes.
 
 There is one pointer, and it means both things: our trees are synced to here,
 and the variant ships this. `tools/test_gamecode_variant.py` fails unless the
