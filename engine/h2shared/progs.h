@@ -204,6 +204,7 @@ qboolean PR_GamecodeLooseShadowsPak (void);
  * two disagree.  uhexen2-8r3e. */
 const char *PR_GamecodeIdent (void);
 void PR_ChangePlayerWeapon (void);
+void PR_RestoreTorchSound (void);
 void PR_InitSpawnParms (void);
 
 /* Up to 32 markers in one progs, not a limit on saved settings. */

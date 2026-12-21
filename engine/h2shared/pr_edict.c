@@ -1753,6 +1753,28 @@ void PR_ChangePlayerWeapon (void)
 	PR_ExecuteProgram (*sv_globals.ClassChangeWeapon, "ClassChangeWeapon");
 }
 
+/* Loading restores the torch's next callback, not the looping sound that
+ * FullTorch started. Wait for begin: earlier datagrams skip this client.
+ * Replaying FullTorch itself would reset the burn time and light effects. */
+void PR_RestoreTorchSound (void)
+{
+	edict_t *player = host_client->edict;
+	eval_t *think, *until;
+	const int torch_flag = 4; /* AFL_TORCH */
+
+	if (!sv.loadgame || host_client->spawned || progs->crc == 5927 ||
+	    progs == pr_qplayer_image || !((int)player->v.artifact_flags & torch_flag))
+		return;
+
+	think = GetEdictFieldValue (player, "torchthink");
+	if (!think || think->function <= 0 || think->function >= progs->numfunctions ||
+	    strcmp (PR_GetString (pr_functions[think->function].s_name), "DimTorch"))
+		return;
+	until = GetEdictFieldValue (player, "torchtime");
+	if (until && until->_float > sv.time)
+		SV_StartSound (player, 4 /* CHAN_BODY */, "raven/fire1.wav", 255, 1 /* ATTN_NORM */);
+}
+
 void PR_InitSpawnParms (void)
 {
 	if (PR_QuakePlayerSpawnParms ())
