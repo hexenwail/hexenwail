@@ -745,6 +745,10 @@ def check_loader(cc, td, texts):
 
 RENDER_SHIM = r"""
 #include <math.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+static struct { int integer; } r_simd;
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -884,8 +888,18 @@ static unsigned int	ref[BLOCK_WIDTH * BLOCK_HEIGHT * 3];
 static void Lights (msurface_t *s, unsigned int *out)
 {
 	int	n = SURF_LMWIDTH (s) * SURF_LMHEIGHT (s) * 3;
+#ifdef __SSE2__
+	r_simd.integer = 0;
 	memset (blocklightscolor, 0, sizeof(blocklightscolor));
 	R_AddDynamicLights (s);
+	memcpy (out, blocklightscolor, n * sizeof(unsigned int));
+	r_simd.integer = 1;
+#endif
+	memset (blocklightscolor, 0, sizeof(blocklightscolor));
+	R_AddDynamicLights (s);
+#ifdef __SSE2__
+	CHECK (!memcmp (out, blocklightscolor, n * sizeof(unsigned int)), "SIMD and scalar luxels differ");
+#endif
 	memcpy (out, blocklightscolor, n * sizeof(unsigned int));
 }
 

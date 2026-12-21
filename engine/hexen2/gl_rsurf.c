@@ -36,6 +36,10 @@
 #include "texteff.h"
 #include "gl_texteff.h"		/* R_TextEff_BindWorldTexture (#809) */
 #include "gl_waterreflect.h"	/* R_WaterReflect_Refracts (#1304 W2) */
+#ifdef __SSE2__
+#include <emmintrin.h>
+extern cvar_t r_simd;
+#endif
 
 /* fog globals from gl_fog.c */
 extern float r_fog_density;
@@ -552,7 +556,40 @@ static void R_AddDynamicLights (msurface_t *surf)
 			if (td >= minlight)
 				continue;
 			bl = blocklightscolor + 3 * (t * smax + first);
-			for (s = first; s < end; s++)
+			s = first;
+#ifdef __SSE2__
+			/* Four additive luxels occupy exactly three RGB vectors.
+			 * Leave subtractive lights on the clamping path below. */
+			if (r_simd.integer && !cl_dlights[lnum].dark && end - first >= 4)
+			{
+				const __m128i dy = _mm_set1_epi32 (td);
+				const __m128 rgb0 = _mm_setr_ps (cred, cgreen, cblue, cred);
+				const __m128 rgb1 = _mm_setr_ps (cgreen, cblue, cred, cgreen);
+				const __m128 rgb2 = _mm_setr_ps (cblue, cred, cgreen, cblue);
+				__m128 cols = _mm_setr_ps (s, s+1, s+2, s+3);
+
+				for (; s + 4 <= end; s += 4, bl += 12, cols = _mm_add_ps (cols, _mm_set1_ps (4)))
+				{
+					/* Truncate before halving the minor axis, as in the
+					 * scalar distance. Select the larger axis with a mask. */
+					__m128 delta = _mm_sub_ps (_mm_set1_ps (local[0]), _mm_mul_ps (cols, _mm_set1_ps (step[0])));
+					__m128i dx = _mm_cvttps_epi32 (_mm_and_ps (delta, _mm_castsi128_ps (_mm_set1_epi32 (0x7fffffff))));
+					__m128i swap = _mm_and_si128 (_mm_cmpgt_epi32 (dx, dy), _mm_xor_si128 (dx, dy));
+					__m128i major = _mm_xor_si128 (dy, swap);
+					__m128i minor = _mm_xor_si128 (dx, swap);
+					__m128 d = _mm_cvtepi32_ps (_mm_add_epi32 (major, _mm_srli_epi32 (minor, 1)));
+					__m128 v = _mm_and_ps (_mm_cmplt_ps (d, _mm_set1_ps (minlight)), _mm_sub_ps (_mm_set1_ps (rad), d));
+					__m128i *dst = (__m128i *)bl;
+					__m128 a = _mm_shuffle_ps (v, v, _MM_SHUFFLE (1, 0, 0, 0));
+					__m128 b = _mm_shuffle_ps (v, v, _MM_SHUFFLE (2, 2, 1, 1));
+					__m128 c = _mm_shuffle_ps (v, v, _MM_SHUFFLE (3, 3, 3, 2));
+					_mm_storeu_si128 (dst, _mm_add_epi32 (_mm_loadu_si128 (dst), _mm_cvttps_epi32 (_mm_mul_ps (a, rgb0))));
+					_mm_storeu_si128 (dst+1, _mm_add_epi32 (_mm_loadu_si128 (dst+1), _mm_cvttps_epi32 (_mm_mul_ps (b, rgb1))));
+					_mm_storeu_si128 (dst+2, _mm_add_epi32 (_mm_loadu_si128 (dst+2), _mm_cvttps_epi32 (_mm_mul_ps (c, rgb2))));
+				}
+			}
+#endif
+			for (; s < end; s++)
 			{
 				sd = local[0] - s*step[0];
 				if (sd < 0)
