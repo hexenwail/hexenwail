@@ -112,7 +112,7 @@ def inventory(entities, routes, excluded_flag=0, puzzle=None):
         if name == 'item_spawner':
             for field, value in ent.items():
                 # DropBackpack copies armor only when the piece is at full strength.
-                if (field in SPAWNER_CONTENTS
+                if ((field in SPAWNER_CONTENTS and float(value or 0) > 0)
                         or (field in ('armor_amulet', 'armor_bracer', 'armor_breastplate', 'armor_helmet')
                             and float(value or 0) == 20)):
                     detail = f'{field}={value}'

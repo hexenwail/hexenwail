@@ -272,6 +272,7 @@ class CampaignSurveyTest(unittest.TestCase):
             { "classname  " "trigger_once" "puzzle_piece_2 " "lens" "puzzle_piece_5" "unused" "spawnflags" "1.6e1" }
             { "classname" "func_door" "puzzle_piece_1" "lens" "spawnflags" "16" }
             { classname item_spawner bluemana 10 greenmana 5 spawn_health 1 cnt_tome 2 cnt_tmoe 9 targetname cache }
+            { classname item_spawner cnt_tome 0 bluemana 0.0 greenmana 0e2 spawn_health "" targetname empty }
             { classname item_spawner armor_amulet 20 armor_bracer 20.0 armor_breastplate 2e1 armor_helmet 19 }
             { classname item_spawner armor_helmet 20 armor_amulet 21 }
             { "classname" "art_HealthBoost" "spawnflags" "2" }
