@@ -41,9 +41,6 @@ float Fog_GetDensity (void);
 #include "sbar.h"
 #include "menu_pointer.h"
 #include "menu_quake.h"
-#ifdef USE_UPDATE_CHECK
-#include "update.h"
-#endif
 #include "sdl_inc.h"
 #include <sys/stat.h>
 #include <time.h>
@@ -1305,20 +1302,6 @@ static int M_MainHover (int first)
 	return row;
 }
 
-#ifdef USE_UPDATE_CHECK
-/* Beside Options in both menus; the footer already has two owners. */
-static void M_UpdateNotice (int y)
-{
-	const char *version = Update_Available ();
-
-	if (version)
-	{
-		M_Print (192, y + 2, "New release");
-		M_PrintWhite (192, y + 10, version);
-	}
-}
-#endif
-
 static void M_Main_Draw (void)
 {
 	int		f;
@@ -1334,9 +1317,6 @@ static void M_Main_Draw (void)
 	M_DrawBigString (72, first, "SINGLE PLAYER");
 	M_DrawBigString (72, first + 20, "MULTIPLAYER");
 	M_DrawBigString (72, first + 40, "OPTIONS");
-#ifdef USE_UPDATE_CHECK
-	M_UpdateNotice (first + 40);
-#endif
 	/* The demo cannot run mods: FS_Init refuses -game and Host_Game_f the
 	 * game command without the full game.  Show the row dimmed and say why
 	 * beside it, rather than offer a menu whose every choice fails.
@@ -10902,9 +10882,6 @@ static void M_QMain_Draw (void)
 		M_DrawTransPicCropped (72, QMENU_TOP, p);
 	if ((p = MQ_CachePicRows ("gfx/mainmenu.lmp", 40, 20)) != NULL)
 		M_DrawTransPicCropped (72, QMENU_TOP + 20, p);
-#ifdef USE_UPDATE_CHECK
-	M_UpdateNotice (QMENU_TOP + 20);
-#endif
 	/* M_PrintEx (74, 32 + split + 1, 16, "MODS"): the coloured half */
 	if ((p = MQ_BigText ("\xcd\xcf\xc4\xd3")) != NULL)
 		M_DrawTransPicCropped (74, QMENU_TOP + 40 + 1, p);
