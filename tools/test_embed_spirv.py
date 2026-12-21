@@ -416,11 +416,14 @@ def main(argv=None):
     if a.generated or a.spirv_dir or a.native_dir:
         if not (a.generated and a.spirv_dir):
             ap.error("checking generated shaders requires both --generated and --spirv-dir")
-        n, total = generated_checks(a.generated, a.spirv_dir, root)
-        what = "%s: %d blobs, %d bytes, each the .vk.spv beside it" % (a.generated, n, total)
-        if a.native_dir:
-            k = native_generated_checks(a.generated, a.native_dir)
-            what += "; %d DXIL/MSL blobs, each the file in %s" % (k, a.native_dir)
+        try:
+            n, total = generated_checks(a.generated, a.spirv_dir, root)
+            what = "%s: %d blobs, %d bytes, each the .vk.spv beside it" % (a.generated, n, total)
+            if a.native_dir:
+                k = native_generated_checks(a.generated, a.native_dir)
+                what += "; %d DXIL/MSL blobs, each the file in %s" % (k, a.native_dir)
+        except OSError as exc:
+            fail(str(exc))
     else:
         fixture_checks(root)
         what = ("EmbedSpirv.cmake embeds every gl_progid_refl.h row, sorted, word-exact in both "
