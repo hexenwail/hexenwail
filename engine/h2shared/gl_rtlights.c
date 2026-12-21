@@ -402,6 +402,19 @@ static int RTL_RankCompare (const void *a, const void *b)
 
 static qboolean RTL_LeafSetsOverlap (const byte *a, const byte *b, int bytes)
 {
+	/* Most rejected lights scan the entire row. Test 128 leaves per
+	 * branch without requiring alignment or reading into the next row. */
+	while (bytes >= 16)
+	{
+		uint64_t x[2], y[2];
+		memcpy (x, a, sizeof (x));
+		memcpy (y, b, sizeof (y));
+		if ((x[0] & y[0]) | (x[1] & y[1]))
+			return true;
+		a += 16;
+		b += 16;
+		bytes -= 16;
+	}
 	while (bytes >= 4)
 	{
 		uint32_t x, y;
