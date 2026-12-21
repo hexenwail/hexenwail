@@ -2492,6 +2492,57 @@ static void R_EmitSkyStencilRuns (skyrun_t *runs, int n_runs, qboolean *bound)
 	}
 }
 
+/* Stable VBO order lets adjacent surfaces share a draw. Keep insertion
+ * sort for small groups, but bound the work on a full 4096-surface queue.
+ * The partitioned input queue is now free to hold the left merge run. */
+static void R_SortDeferred (msurface_t **surfs, int count, msurface_t **scratch)
+{
+	int i, left, right, mid;
+
+	for (i = 1; i < count; i++)
+		if (surfs[i-1]->vbo_firstindex > surfs[i]->vbo_firstindex)
+			break;
+	if (i >= count)
+		return;
+
+	if (count <= 16)
+	{
+		for (; i < count; i++)
+		{
+			msurface_t *key = surfs[i];
+			int j = i;
+			while (j && surfs[j-1]->vbo_firstindex > key->vbo_firstindex)
+			{
+				surfs[j] = surfs[j-1];
+				j--;
+			}
+			surfs[j] = key;
+		}
+		return;
+	}
+
+	mid = count / 2;
+	if (i < mid)
+		R_SortDeferred (surfs, mid, scratch);
+	R_SortDeferred (surfs + mid, count - mid, scratch);
+	if (surfs[mid-1]->vbo_firstindex <= surfs[mid]->vbo_firstindex)
+		return;
+
+	memcpy (scratch, surfs, mid * sizeof(*scratch));
+	left = 0;
+	right = mid;
+	for (i = 0; left < mid && right < count; i++)
+	{
+		if (scratch[left]->vbo_firstindex <= surfs[right]->vbo_firstindex)
+			surfs[i] = scratch[left++];
+		else
+			surfs[i] = surfs[right++];
+	}
+	/* Any remaining right-hand surfaces are already in place. */
+	if (left < mid)
+		memcpy (surfs + i, scratch + left, (mid - left) * sizeof(*scratch));
+}
+
 /*
 =================
 DrawTextureChains_DrawDeferred
@@ -2555,34 +2606,8 @@ static void DrawTextureChains_DrawDeferred (entity_t *e, msurface_t **deferred, 
 		if (fence_n > 0 || water_n > 0)
 		{
 			float mvp[16], mv[16];
-			/* Sort each group by vbo_firstindex so contiguous
-			 * runs collapse into single glDrawElements calls. */
-#define DEF_LESS(a,b) ((a)->vbo_firstindex < (b)->vbo_firstindex)
-			/* tiny insertion sort — N is small (typ. <300) */
-			int j;
-			for (j = 1; j < fence_n; j++)
-			{
-				msurface_t *key = fence_buf[j];
-				int i2 = j - 1;
-				while (i2 >= 0 && DEF_LESS(key, fence_buf[i2]))
-				{
-					fence_buf[i2+1] = fence_buf[i2];
-					i2--;
-				}
-				fence_buf[i2+1] = key;
-			}
-			for (j = 1; j < water_n; j++)
-			{
-				msurface_t *key = water_buf[j];
-				int i2 = j - 1;
-				while (i2 >= 0 && DEF_LESS(key, water_buf[i2]))
-				{
-					water_buf[i2+1] = water_buf[i2];
-					i2--;
-				}
-				water_buf[i2+1] = key;
-			}
-#undef DEF_LESS
+			R_SortDeferred (fence_buf, fence_n, deferred);
+			R_SortDeferred (water_buf, water_n, deferred);
 
 			/* Bind world VBO + shader once. */
 			R_BindVertexArray(world_vao);
