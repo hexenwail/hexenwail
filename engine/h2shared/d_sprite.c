@@ -209,10 +209,11 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 
 			do
 			{
-				btemp = *(pbase + (s >> 16) + (t >> 16) * cachewidth);
-				if (btemp != 255)
+				/* Occluded pixels need no texture fetch or palette work. */
+				if (*pz <= (izi >> 16))
 				{
-					if (*pz <= (izi >> 16))
+					btemp = pbase[(s >> 16) + (t >> 16) * cachewidth];
+					if (btemp != 255)
 					{
 #ifdef WEBSOFT
 						if (softscale)
@@ -354,14 +355,11 @@ static void D_SpriteDrawSpansT (sspan_t *pspan)
 
 			do
 			{
-				btemp = *(pbase + (s >> 16) + (t >> 16) * cachewidth);
-				if (btemp != 255)
+				if (*pz <= (izi >> 16))
 				{
-					if (*pz <= (izi >> 16))
-					{
-						//*pz = izi >> 16;
+					btemp = pbase[(s >> 16) + (t >> 16) * cachewidth];
+					if (btemp != 255)
 						*pdest = mainTransTable[(btemp<<8) + (*pdest)];
-					}
 				}
 
 				izi = (int)((unsigned)izi + izistep);
@@ -483,14 +481,11 @@ static void D_SpriteDrawSpansT2 (sspan_t *pspan)
 
 			do
 			{
-				btemp = *(pbase + (s >> 16) + (t >> 16) * cachewidth);
-				if (btemp != 255)
+				if (*pz <= (izi >> 16))
 				{
-					if (*pz <= (izi >> 16))
-					{
-						//*pz = izi >> 16;
+					btemp = pbase[(s >> 16) + (t >> 16) * cachewidth];
+					if (btemp != 255)
 						*pdest = (btemp & 0x1) ? mainTransTable[(btemp<<8) + (*pdest)] : btemp;
-					}
 				}
 
 				izi = (int)((unsigned)izi + izistep);
