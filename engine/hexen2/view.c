@@ -818,6 +818,7 @@ void V_UpdatePalette (void)
 	byte	*basepal, *newpal;
 	byte	pal[768];
 	int		weight[NUM_CSHIFTS];
+	int		active[NUM_CSHIFTS], nactive = 0;
 	int		r, g, b;
 
 	if (cls.state == ca_active)
@@ -903,6 +904,8 @@ void V_UpdatePalette (void)
 		if (cshiftpercent[i])
 			amount *= cshiftpercent[i]->value / 100.0;
 		weight[i] = !(amount > 0) ? 0 : amount >= 256 ? 256 : (int)amount;
+		if (weight[i])
+			active[nactive++] = i;
 	}
 
 	basepal = host_basepal;
@@ -914,22 +917,21 @@ void V_UpdatePalette (void)
 		g = basepal[1];
 		b = basepal[2];
 
-		for (j = 0; j < NUM_CSHIFTS; j++)
+		for (j = 0; j < nactive; j++)
 		{
 			int dr, dg, db;
-			if (!weight[j])
-				continue;
-			if (cl.cshifts[j].percent > 10000)
+			int shift = active[j];
+			if (cl.cshifts[shift].percent > 10000)
 				dr = dg = db = (r*76 + g*141 + b*38) / 256;
 			else
 			{
-				dr = cl.prev_cshifts[j].destcolor[0];
-				dg = cl.prev_cshifts[j].destcolor[1];
-				db = cl.prev_cshifts[j].destcolor[2];
+				dr = cl.prev_cshifts[shift].destcolor[0];
+				dg = cl.prev_cshifts[shift].destcolor[1];
+				db = cl.prev_cshifts[shift].destcolor[2];
 			}
-			r += (weight[j] * (dr - r)) >> 8;
-			g += (weight[j] * (dg - g)) >> 8;
-			b += (weight[j] * (db - b)) >> 8;
+			r += (weight[shift] * (dr - r)) >> 8;
+			g += (weight[shift] * (dg - g)) >> 8;
+			b += (weight[shift] * (db - b)) >> 8;
 		}
 
 		/* Fade the combined result, including grayscale, before gamma. */
