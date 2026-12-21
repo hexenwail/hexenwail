@@ -16,6 +16,7 @@ on success. These flags do not prove that a gate is reachable or activated.
 import argparse
 from collections import Counter
 import csv
+import math
 from pathlib import Path
 import re
 import struct
@@ -55,13 +56,19 @@ def pickup_routes(header=None):
 AMMO = {'item_shells': 'shells', 'item_spikes': 'nails', 'item_rockets': 'rockets', 'item_cells': 'cells'}
 
 
-def spawnflags(ent):
-    # HexenC stores entity fields such as spawnflags as floats.
-    value = ent.get('spawnflags') or 0
+def numeric_field(ent, field):
+    value = ent.get(field) or 0
     try:
-        return int(float(value))
-    except (ValueError, OverflowError) as exc:
-        raise ValueError(f'invalid spawnflags {value!r} on {ent.get("classname", "unnamed entity")}') from exc
+        number = float(value)
+    except ValueError:
+        number = math.nan
+    if not math.isfinite(number):
+        raise ValueError(f'invalid {field} {value!r} on {ent.get("classname", "unnamed entity")}')
+    return number
+
+
+def spawnflags(ent):
+    return int(numeric_field(ent, 'spawnflags'))
 
 
 PUZZLE_SLOTS = ('puzzle_piece_1', 'puzzle_piece_2', 'puzzle_piece_3', 'puzzle_piece_4')
@@ -112,9 +119,9 @@ def inventory(entities, routes, excluded_flag=0, puzzle=None):
         if name == 'item_spawner':
             for field, value in ent.items():
                 # DropBackpack copies armor only when the piece is at full strength.
-                if ((field in SPAWNER_CONTENTS and float(value or 0) > 0)
+                if ((field in SPAWNER_CONTENTS and numeric_field(ent, field) > 0)
                         or (field in ('armor_amulet', 'armor_bracer', 'armor_breastplate', 'armor_helmet')
-                            and float(value or 0) == 20)):
+                            and numeric_field(ent, field) == 20)):
                     detail = f'{field}={value}'
                     if ent.get('targetname'):
                         detail += ' targetname=' + ent['targetname']

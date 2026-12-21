@@ -77,18 +77,21 @@ class CampaignSurveyTest(unittest.TestCase):
             };''')
             self.assertEqual(pickup_routes(header)['flask'], ('item_health', '2'))
 
-    def test_invalid_spawnflags_name_map_and_entity(self):
+    def test_invalid_numeric_fields_name_map_and_entity(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'flags.bsp'
-            for value in ('bad', 'NaN', '1e999'):
-                with self.subTest(value=value):
-                    path.write_bytes(Builder().write([], f'{{ classname item_mana_blue spawnflags {value} }}'))
+            for classname, field, value in (
+                    ('item_mana_blue', 'spawnflags', 'bad'), ('item_mana_blue', 'spawnflags', 'NaN'),
+                    ('item_mana_blue', 'spawnflags', '1e999'), ('item_spawner', 'cnt_tome', 'inf'),
+                    ('item_spawner', 'armor_helmet', 'NaN'), ('item_spawner', 'greenmana', 'bad')):
+                with self.subTest(field=field, value=value):
+                    path.write_bytes(Builder().write([], f'{{ classname {classname} {field} {value} }}'))
                     result = subprocess.run([
                         sys.executable, Path(__file__).with_name('campaign_item_survey.py'), path,
                     ], capture_output=True, text=True)
                     self.assertEqual(result.returncode, 2)
                     self.assertIn(str(path), result.stderr)
-                    self.assertIn(f'invalid spawnflags {value!r} on item_mana_blue', result.stderr)
+                    self.assertIn(f'invalid {field} {value!r} on {classname}', result.stderr)
                     self.assertNotIn('Traceback', result.stderr)
 
     def test_entity_directory_requires_a_known_bsp_format(self):
