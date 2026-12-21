@@ -146,5 +146,21 @@ int main (void)
 		for (i = 0; i < 4; i++)
 			assert (depth[i] == 16384 + 4096 * i);
 	}
+	/* A decreasing depth ramp with both alignments and odd/even tails.
+	 * Neither the leading pixel nor the final pair may escape the span. */
+	d_ziorigin = 0.75f;
+	d_zistepu = -1.0f / 256;
+	for (int start = 1; start <= 2; start++)
+	{
+		for (int n = 1; n <= 128; n++)
+		{
+			espan_t span = {.u = start, .count = n};
+			memset (depth, 0, sizeof(depth));
+			D_DrawZSpans (&span);
+			assert (!depth[start - 1] && !depth[start + n]);
+			for (i = start; i < start + n; i++)
+				assert (depth[i] == 24576 - 128 * i);
+		}
+	}
 	return 0;
 }
