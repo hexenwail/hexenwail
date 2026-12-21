@@ -11,11 +11,12 @@ from test_crouch_survey import Builder
 
 
 class CampaignSurveyTest(unittest.TestCase):
-    def test_solo_skill_filters_preserve_class_placements(self):
+    def test_mode_and_skill_filters_preserve_class_placements(self):
         # Distinct puzzle IDs catch swapped exclusion flags even when the
         # number of surviving pickups happens to be the same.
         flags = {'class': 0xF00, 'not_easy': 0x1000, 'not_medium': 0x2000,
-                 'not_hard': 0x4000, 'multiplayer': 0x20000}
+                 'not_hard': 0x4000, 'not_coop': 0x10000, 'not_solo': 0x20000,
+                 'neither_mode': 0x30000}
         entities = '\n'.join(
             f'{{ "classname" "puzzle_piece" "puzzle_id" "{piece}" "spawnflags" "{mask}" }}'
             for piece, mask in flags.items())
@@ -23,14 +24,15 @@ class CampaignSurveyTest(unittest.TestCase):
             path = Path(tmp) / 'hall.bsp'
             path.write_bytes(Builder().write([], entities))
             for skill, omitted in enumerate(('not_easy', 'not_medium', 'not_hard', 'not_hard')):
-                with self.subTest(skill=skill):
-                    output = subprocess.check_output([
-                        sys.executable, Path(__file__).with_name('campaign_item_survey.py'),
-                        path, '--single-player', '--skill', str(skill),
-                    ], text=True)
-                    rows = csv.DictReader(output.splitlines(), delimiter='\t')
-                    self.assertCountEqual([r['detail'].split()[0] for r in rows],
-                                          flags.keys() - {omitted, 'multiplayer'})
+                for mode, excluded in (('--single-player', 'not_solo'), ('--coop', 'not_coop')):
+                    with self.subTest(skill=skill, mode=mode):
+                        output = subprocess.check_output([
+                            sys.executable, Path(__file__).with_name('campaign_item_survey.py'),
+                            path, mode, '--skill', str(skill),
+                        ], text=True)
+                        rows = csv.DictReader(output.splitlines(), delimiter='\t')
+                        self.assertCountEqual([r['detail'].split()[0] for r in rows],
+                                              flags.keys() - {omitted, excluded, 'neither_mode'})
 
     def test_puzzle_links_stay_in_their_map_and_game_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
