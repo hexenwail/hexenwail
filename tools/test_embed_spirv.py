@@ -96,8 +96,9 @@ def parse_generated(text, native=None):
     arrays, barrays = {}, {}
     for m in re.finditer(r"static const uint32_t (\w+)\[\] = \{(.*?)\};", text, re.S):
         arrays[m.group(1)] = [int(w, 16) for w in re.findall(r"0x[0-9a-fA-F]{8}", m.group(2))]
-    for m in re.finditer(r"static const unsigned char (\w+)\[\] = \{(.*?)\};", text, re.S):
-        barrays[m.group(1)] = bytes(int(b, 16) for b in re.findall(r"0x[0-9a-fA-F]{2}\b", m.group(2)))
+    if native is not None:
+        for m in re.finditer(r"static const unsigned char (\w+)\[\] = \{(.*?)\};", text, re.S):
+            barrays[m.group(1)] = bytes(int(b, 16) for b in re.findall(r"0x[0-9a-fA-F]{2}\b", m.group(2)))
     table = re.search(r"const rg_spirv_t rg_spirv\[\] = \{(.*?)\n\};", text, re.S)
     body = table.group(1) if table else ""
     rows = ROW.findall(body)
@@ -347,10 +348,8 @@ def fixture_checks(root):
                 lambda d: write_spv(d / (victim + ".vk.spv"), [0x12345678] * 8), victim)
 
 
-def native_generated_checks(gen, native_dir):
+def native_generated_checks(gen, native_dir, native):
     """A real build's DXIL / MSL arrays against <native_dir>/<name>.dxil|.msl."""
-    native = {}
-    parse_generated(gen.read_text(), native)
     n = 0
     for name, row in sorted(native.items()):
         for kind in ("dxil", "msl"):
@@ -376,8 +375,8 @@ def native_generated_checks(gen, native_dir):
     return n
 
 
-def generated_checks(gen, spv_dir, root):
-    got, order = parse_generated(gen.read_text())
+def generated_checks(gen, spv_dir, root, native):
+    got, order = parse_generated(gen.read_text(), native)
     header = root / "engine/h2shared/gl_progid_refl.h"
     names = refl_names(header)
     expected = set(names)
@@ -431,10 +430,11 @@ def main(argv=None):
         if not (a.generated and a.spirv_dir):
             ap.error("checking generated shaders requires both --generated and --spirv-dir")
         try:
-            n, total = generated_checks(a.generated, a.spirv_dir, root)
+            native = {} if a.native_dir else None
+            n, total = generated_checks(a.generated, a.spirv_dir, root, native)
             what = "%s: %d blobs, %d bytes, each the .vk.spv beside it" % (a.generated, n, total)
             if a.native_dir:
-                k = native_generated_checks(a.generated, a.native_dir)
+                k = native_generated_checks(a.generated, a.native_dir, native)
                 what += "; %d DXIL/MSL blobs, each the file in %s" % (k, a.native_dir)
         except OSError as exc:
             fail(str(exc))
