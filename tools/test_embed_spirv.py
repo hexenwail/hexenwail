@@ -353,17 +353,22 @@ def fixture_checks(root):
             # Every third file big-endian: the words must come out the same.
             write_spv(spv / (n + ".vk.spv"), expect[n], big=(i % 3 == 1))
             write_spv(spv / (n + ".gl.spv"), [0x07230203, 0xDEADBEEF, 0, 0, 0])
-        gen1, gen2 = tmp / "gen1.c", tmp / "gen2.c"
+        gen1 = tmp / "gen1.c"
         rc, log = embed(root, spv, refl, gen1)
         if rc:
             fail("EmbedSpirv failed on a complete fixture:\n" + log[-2000:])
             return
-        rc, log = embed(root, spv, refl, gen2)
+        b1 = gen1.read_bytes()
+        # Backdate the output so even coarse filesystem clocks detect a rewrite.
+        os.utime(gen1, (946684800, 946684800))
+        stamp = gen1.stat().st_mtime_ns
+        rc, log = embed(root, spv, refl, gen1)
         if rc:
             fail("Repeat EmbedSpirv run failed:\n" + log[-2000:])
             return
-        b1 = gen1.read_bytes()
-        if b1 != gen2.read_bytes():
+        if gen1.stat().st_mtime_ns != stamp:
+            fail("EmbedSpirv touched an unchanged output")
+        if b1 != gen1.read_bytes():
             fail("EmbedSpirv is not deterministic: two runs on one input differ")
         if str(tmp).encode() in b1 or b"spirv-fixture-dir" in b1:
             fail("EmbedSpirv writes a build path into spirv_gen.c")
