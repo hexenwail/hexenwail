@@ -131,6 +131,22 @@ static void check_overlay (void)
 	fields[3] = (ddef_t){.type = ev_string, .ofs = offsetof(entvars_t, classname)/4, .s_name = 17};
 	ents[7].v.classname = 27;
 	program.numfielddefs = 4;
+	/* A second VM can omit a server field or assign it another offset. */
+	{
+		ddef_t other[4] = {0};
+		char name[16] = "health";
+		assert (GetEdictFieldValue (&ents[7], name) == (eval_t *)&ents[7].v.health);
+		strcpy (name, "classname");
+		assert (GetEdictFieldValue (&ents[7], name) == (eval_t *)&ents[7].v.classname);
+		other[1] = fields[2];
+		other[1].ofs = fields[1].ofs;
+		pr_fielddefs = other;
+		assert (!GetEdictFieldValue (&ents[7], "classname"));
+		assert (GetEdictFieldValue (&ents[7], "health") == (eval_t *)&ents[7].v.origin);
+		pr_fielddefs = fields;
+		assert (GetEdictFieldValue (&ents[7], "health") == (eval_t *)&ents[7].v.health);
+		assert (GetEdictFieldValue (&ents[7], "classname") == (eval_t *)&ents[7].v.classname);
+	}
 	r_showfields_align.integer = 0;
 	assert (R_PickEdict (false, NULL) == &ents[7]);
 	ents[7].free = true;
