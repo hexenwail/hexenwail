@@ -26,6 +26,11 @@ GATE_BITS = {'func_door': (64, 128), 'func_door_rotating': (64, 128),
              'trigger_once': (16, 32), 'trigger_multiple': (16, 32)}
 
 
+def spawnflags(ent):
+    # HexenC stores entity fields such as spawnflags as floats.
+    return int(float(ent.get('spawnflags') or 0))
+
+
 def inventory(entities):
     rows = Counter()
     for ent in entities:
@@ -36,7 +41,7 @@ def inventory(entities):
                     rows['spawner', name, f'{field}={value}'] += 1
         elif name == 'puzzle_piece':
             detail = ent.get('puzzle_id', '')
-            if int(ent.get('spawnflags', 0)) & 1:  # puzzle_piece: SPAWN
+            if spawnflags(ent) & 1:  # puzzle_piece: SPAWN
                 detail += ' triggered'
                 if ent.get('targetname'):
                     detail += ' targetname=' + ent['targetname']
@@ -55,7 +60,7 @@ def inventory(entities):
                 detail = f'{field}={value}'
                 if name in GATE_BITS:
                     remove, inverse = GATE_BITS[name]
-                    flags = int(ent.get('spawnflags', 0))
+                    flags = spawnflags(ent)
                     check = 'missing-any' if flags & inverse else 'has-all'
                     action = 'consume' if flags & remove else 'keep'
                     detail += f' {check} {action}'
