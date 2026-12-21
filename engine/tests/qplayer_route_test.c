@@ -179,6 +179,11 @@ static void test_pickup_table (void)
 		j += !strncmp (qp_pickups[i].quake, "weapon_", 7);
 	CHECK(j == 4, "%d weapon rows, want the four Hexen II weapon pieces", j);
 
+	i = QP_PickupIndex ("Ring_WaterBreathing");
+	CHECK(i >= 0 && !strcmp (qp_pickups[i].quake, "item_artifact_envirosuit")
+	      && QP_PickupSpawnflags (&qp_pickups[i], 1 | 512) == 512,
+	      "water breathing becomes a Quake biosuit, preserving the skill filter");
+
 	i = QP_PickupIndex ("item_mana_blue");
 	CHECK(i >= 0 && !strcmp (qp_pickups[i].quake, "item_shells"), "blue mana is shells");
 	p = &qp_pickups[i];
