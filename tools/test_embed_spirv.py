@@ -287,15 +287,15 @@ def native_checks(root, names, refl, spv, tmp, cc):
             exp = (1, len(d), fnv(d), 1, len(m), fnv(m), 1)
             if seen.get(n) != exp:
                 fail("compiled rg_spirv[] %s: DXIL/MSL seen as %s, expected %s" % (n, seen.get(n), exp))
-    # One format alone: the other is NULL / 0 on every row.
+    # Reconfigure the existing output: both -> DXIL only -> MSL only.
+    # A disabled format must become NULL / 0 even if its input files still exist.
     for kind, other, directory, index in (("dxil", "msl", dx, 0), ("msl", "dxil", ms, 1)):
-        out = tmp / ("gen-%s.c" % kind)
-        rc, log = embed(root, spv, refl, out, **{kind + "_dir": directory})
+        rc, log = embed(root, spv, refl, gen, **{kind + "_dir": directory})
         if rc:
             fail("EmbedSpirv failed with %s alone:\n%s" % (kind, log[-1500:]))
             continue
         only = {}
-        _, order = parse_generated(out.read_text(), only)
+        _, order = parse_generated(gen.read_text(), only)
         if order != sorted(names):
             fail("%s alone: shader inventory differs from the reflection header" % kind)
         for n in names:
