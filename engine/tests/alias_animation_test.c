@@ -379,33 +379,45 @@ static void check_quake_models (void)
 static void check_instance_order (void)
 {
 	static qmodel_t models[2];
+	static entity_t entities[3];
 	static const int order[] = {2, 1, 0};
 	alias_instance_t *draw;
 	int i;
 
 	for (i = 0; i < 3; i++)
 	{
-		inst_sort_keys[i].instance_idx = i;
-		inst_sort_keys[i].model = &models[i == 0];
-		inst_sort_keys[i].skin_tex = 3 - i;
+		entities[i].model = &models[i == 0];
+		inst_entities[i].ent = &entities[i];
+		inst_entities[i].skin_tex = 3 - i;
 		collected_instances[i].blend = i * 0.25f;
 	}
 	draw = R_OrderAliasInstances (3);
 	for (i = 0; i < 3; i++)
 	{
-		assert (inst_sort_keys[i].instance_idx == order[i]);
 		assert (draw[i].blend == order[i] * 0.25f);
 	}
+	/* Same ordering, different poses. */
+	for (i = 0; i < 3; i++)
+		collected_instances[i].blend = i * 0.125f;
+	draw = R_OrderAliasInstances (3);
+	for (i = 0; i < 3; i++)
+		assert (draw[i].blend == order[i] * 0.125f);
 	/* A subsequent already-grouped frame must not draw stale sorted data. */
 	for (i = 0; i < 3; i++)
 	{
-		inst_sort_keys[i].instance_idx = i;
-		inst_sort_keys[i].skin_tex = 1;
+		entities[i].model = &models[0];
+		inst_entities[i].skin_tex = 1;
 		collected_instances[i].blend = 1 - i * 0.25f;
 	}
 	draw = R_OrderAliasInstances (3);
 	for (i = 0; i < 3; i++)
 		assert (draw[i].blend == 1 - i * 0.25f);
+	/* Shrink and restore the list with a different skin sort. */
+	inst_entities[0].skin_tex = 2;
+	draw = R_OrderAliasInstances (2);
+	assert (draw[0].blend == 0.75f && draw[1].blend == 1);
+	draw = R_OrderAliasInstances (3);
+	assert (draw[0].blend == 0.75f && draw[1].blend == 0.5f && draw[2].blend == 1);
 }
 
 int main (void)

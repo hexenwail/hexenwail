@@ -3700,16 +3700,8 @@ typedef struct {
 static inst_entity_t	inst_entities[MAX_ALIAS_INSTANCES];
 static int		num_inst_entities;
 
-/* Sort key for batch grouping */
-typedef struct {
-	int	instance_idx;
-	qmodel_t *model;
-	GLuint	skin_tex;
-	GLuint	fb_tex;
-	GLuint	norm_tex;	/* uhexen2-4kcb */
-	GLuint	gloss_tex;
-	qboolean orm;
-} inst_sort_t;
+/* Only the permutation persists between frames, never models or textures. */
+static int inst_order[MAX_ALIAS_INSTANCES];
 
 /*
 =============
@@ -4201,13 +4193,14 @@ qboolean R_BrushInst_NeedsLegacy (int visedict_idx)
 
 static int inst_sort_cmp (const void *a, const void *b)
 {
-	const inst_sort_t *sa = (const inst_sort_t *)a;
-	const inst_sort_t *sb = (const inst_sort_t *)b;
-	if (sa->model != sb->model)
-		return (sa->model < sb->model) ? -1 : 1;
+	int ia = *(const int *)a, ib = *(const int *)b;
+	const inst_entity_t *sa = &inst_entities[ia], *sb = &inst_entities[ib];
+	if (sa->ent->model != sb->ent->model)
+		return (uintptr_t)sa->ent->model < (uintptr_t)sb->ent->model ? -1 : 1;
 	if (sa->skin_tex != sb->skin_tex)
-		return (sa->skin_tex < sb->skin_tex) ? -1 : 1;
-	return 0;
+		return sa->skin_tex < sb->skin_tex ? -1 : 1;
+	/* Equal keys must retain collection order, not last frame's order. */
+	return ia - ib;
 }
 
 /*
@@ -4611,27 +4604,38 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	return true;
 }
 
-static inst_sort_t inst_sort_keys[MAX_ALIAS_INSTANCES];
-
-/* Collection writes keys and instances in lockstep. Only gather into the
- * second buffer if the batch order changes; both draw passes can consume
- * that buffer directly. Shadow entities stay in collection order. */
+/* Most frames change poses but not batch order. Validate the previous
+ * permutation against current keys before paying for another sort. */
 static alias_instance_t *R_OrderAliasInstances (int count)
 {
 	static alias_instance_t sorted[MAX_ALIAS_INSTANCES];
+	static int previous_count;
 	int i;
 
+	if (count != previous_count)
+	{
+		for (i = 0; i < count; i++)
+			inst_order[i] = i;
+		previous_count = count;
+	}
 	for (i = 1; i < count; i++)
 	{
-		if (inst_sort_cmp (&inst_sort_keys[i-1], &inst_sort_keys[i]) > 0)
+		if (inst_sort_cmp (&inst_order[i-1], &inst_order[i]) > 0)
 		{
-			qsort (inst_sort_keys, count, sizeof(inst_sort_t), inst_sort_cmp);
-			for (i = 0; i < count; i++)
-				sorted[i] = collected_instances[inst_sort_keys[i].instance_idx];
-			return sorted;
+			qsort (inst_order, count, sizeof(*inst_order), inst_sort_cmp);
+			break;
 		}
 	}
-	return collected_instances;
+
+	/* Shadow entities stay in collection order. Always gather fresh poses
+	 * for reordered draws, even when the permutation was already valid. */
+	for (i = 0; i < count && inst_order[i] == i; i++)
+		;
+	if (i == count)
+		return collected_instances;
+	for (i = 0; i < count; i++)
+		sorted[i] = collected_instances[inst_order[i]];
+	return sorted;
 }
 
 static void R_CollectAndBatchAliasInstances (void)
@@ -4660,25 +4664,8 @@ static void R_CollectAndBatchAliasInstances (void)
 			continue;	/* drawn alone, in the gun's slice */
 
 		int old_count = num_alias_instances;
-		if (R_CollectAliasInstance(e))
-		{
-			/* Record sort key only if instance was actually collected */
-			if (num_alias_instances > old_count)
-			{
-				int idx = num_alias_instances - 1;
-				inst_collected[i] = true;
-				/* Uploading the next instance's skin can move or evict
-				 * any cached header. Key by the stable model, and keep
-				 * the texture names resolved during collection. */
-				inst_sort_keys[idx].instance_idx = idx;
-				inst_sort_keys[idx].model = e->model;
-				inst_sort_keys[idx].skin_tex = inst_entities[idx].skin_tex;
-				inst_sort_keys[idx].fb_tex = inst_entities[idx].fb_tex;
-				inst_sort_keys[idx].norm_tex = inst_entities[idx].norm_tex;
-				inst_sort_keys[idx].gloss_tex = inst_entities[idx].gloss_tex;
-				inst_sort_keys[idx].orm = inst_entities[idx].orm;
-			}
-		}
+		if (R_CollectAliasInstance (e) && num_alias_instances > old_count)
+			inst_collected[i] = true;
 	}
 
 	if (num_alias_instances == 0)
@@ -4689,42 +4676,27 @@ static void R_CollectAndBatchAliasInstances (void)
 
 	alias_instances = R_OrderAliasInstances (num_alias_instances);
 
-	/* Build batch list */
+	for (i = 0; i < num_alias_instances; i++)
 	{
-		alias_batch_t *batch = &alias_batches[0];
+		const inst_entity_t *item = &inst_entities[inst_order[i]];
+		alias_batch_t *batch = num_alias_batches ? &alias_batches[num_alias_batches - 1] : NULL;
 
-		batch->model = inst_sort_keys[0].model;
-		batch->skin_tex = inst_sort_keys[0].skin_tex;
-		batch->fb_tex = inst_sort_keys[0].fb_tex;
-		batch->norm_tex = inst_sort_keys[0].norm_tex;
-		batch->gloss_tex = inst_sort_keys[0].gloss_tex;
-		batch->orm = inst_sort_keys[0].orm;
-		batch->first = 0;
-		batch->count = 1;
-		num_alias_batches = 1;
-
-		for (i = 1; i < num_alias_instances; i++)
+		if (batch && batch->model == item->ent->model && batch->skin_tex == item->skin_tex)
 		{
-			if (inst_sort_keys[i].model == inst_sort_keys[i-1].model &&
-			    inst_sort_keys[i].skin_tex == inst_sort_keys[i-1].skin_tex)
-			{
-				batch->count++;
-			}
-			else
-			{
-				if (num_alias_batches >= MAX_ALIAS_BATCHES)
-					break;
-				batch = &alias_batches[num_alias_batches++];
-				batch->model = inst_sort_keys[i].model;
-				batch->skin_tex = inst_sort_keys[i].skin_tex;
-				batch->fb_tex = inst_sort_keys[i].fb_tex;
-				batch->norm_tex = inst_sort_keys[i].norm_tex;
-				batch->gloss_tex = inst_sort_keys[i].gloss_tex;
-				batch->orm = inst_sort_keys[i].orm;
-				batch->first = i;
-				batch->count = 1;
-			}
+			batch->count++;
+			continue;
 		}
+		if (num_alias_batches >= MAX_ALIAS_BATCHES)
+			break;
+		batch = &alias_batches[num_alias_batches++];
+		batch->model = item->ent->model;
+		batch->skin_tex = item->skin_tex;
+		batch->fb_tex = item->fb_tex;
+		batch->norm_tex = item->norm_tex;
+		batch->gloss_tex = item->gloss_tex;
+		batch->orm = item->orm;
+		batch->first = i;
+		batch->count = 1;
 	}
 }
 
