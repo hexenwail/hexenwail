@@ -372,6 +372,7 @@ SELECT_PRE = r"""
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <stdint.h>
 #include "r_rtlights.h"
 typedef unsigned char byte;
 typedef int qboolean;
@@ -440,6 +441,20 @@ static void sel (const char *tag, int max)
 int main (void)
 {
     int i;
+    /* Unaligned PVS rows, including partial words and a matching
+       sentinel just past each row that must not make it visible. */
+    for (int n = 0; n <= 65; n++)
+    {
+        byte a[67] = {0}, b[69] = {0};
+        a[n+1] = b[n+3] = 1;
+        if (RTL_LeafSetsOverlap (a+1, b+3, n)) return 1;
+        for (i = 0; i < n; i++)
+        {
+            a[i+1] = b[i+3] = 128;
+            if (!RTL_LeafSetsOverlap (a+1, b+3, n)) return 1;
+            a[i+1] = b[i+3] = 0;
+        }
+    }
     /* node 0: x = 0, front leaf 1; back node 1: x = -100, front leaf 2, back leaf 3 (solid) */
     planes[0].normal[0] = 1; planes[0].dist = 0;
     planes[1].normal[0] = 1; planes[1].dist = -100;
@@ -608,6 +623,7 @@ def check_select(cc, cxx, td):
              c_function(g, "int R_RTLights_Shading (void)"),
              re.search(r"typedef struct \{[^{}]*\} rtlrank_t;", g).group(0) + "\n",
              c_function(g, "static int RTL_RankCompare ("),
+             c_function(g, "static qboolean RTL_LeafSetsOverlap ("),
              c_function(g, "int R_RTLights_Select (")]
     out = compile_and_run(cc, cxx, td, {"select.c": ("c", SELECT_PRE + "\n".join(parts) + SELECT_MAIN)})
     if out != SELECT_WANT:
@@ -766,8 +782,8 @@ MUTANTS = [
     (GLUE, "select: style off kept", "if (d_lightstylevalue[l->style] <= 0)",
      "if (d_lightstylevalue[l->style] < 0)"),
     (GLUE, "select: empty lights take slots", "if (!RTL_HasOutput (l))", "if (0)"),
-    (GLUE, "select: no PVS cull", "			if (j == rtl_leafbytes)\n			{\n				rtl_stat_pvs++;",
-     "			if (j == rtl_leafbytes + 1)\n			{\n				rtl_stat_pvs++;"),
+    (GLUE, "select: no PVS cull", "if (!RTL_LeafSetsOverlap (bits, pvs, rtl_leafbytes))",
+     "if (!RTL_LeafSetsOverlap (bits, pvs, rtl_leafbytes) && 0)"),
     (GLUE, "select: r_novis ignored", "	if (!r_novis.integer && r_viewleaf && rtl_leafbits)",
      "	if (r_viewleaf && rtl_leafbits)"),
     (GLUE, "select: frustum boundary", "frustum[j].dist <= -l->radius)", "frustum[j].dist < -l->radius)"),
