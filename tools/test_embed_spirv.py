@@ -113,9 +113,15 @@ def parse_generated(text, native=None):
     "dxil_size": n, "msl": ..., "msl_size": n} from the byte arrays."""
     arrays, barrays = {}, {}
     for m in re.finditer(r"static const uint32_t (\w+)\[\] = \{(.*?)\};", text, re.S):
+        if m.group(1) in arrays:
+            fail("generated table: duplicate array definition: " + m.group(1))
+            continue
         arrays[m.group(1)] = [int(w, 16) for w in re.findall(r"0x[0-9a-fA-F]{8}", m.group(2))]
     if native is not None:
         for m in re.finditer(r"static const unsigned char (\w+)\[\] = \{(.*?)\};", text, re.S):
+            if m.group(1) in arrays or m.group(1) in barrays:
+                fail("generated table: duplicate array definition: " + m.group(1))
+                continue
             barrays[m.group(1)] = bytes(int(b, 16) for b in re.findall(r"0x[0-9a-fA-F]{2}\b", m.group(2)))
     table = re.search(r"const rg_spirv_t rg_spirv\[\] = \{(.*?)\n\};", text, re.S)
     body = table.group(1) if table else ""
