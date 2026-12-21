@@ -503,6 +503,7 @@ static qboolean IMG_MapBaseName (char *dst, size_t dstsize, const char *modelnam
 
 static char	img_mapname[MAX_QPATH];
 static qboolean	img_mapdir, img_nested;
+static qboolean	img_map_external;
 static unsigned int img_mapdirs;
 
 static qboolean IMG_MapSubdir (const char *dir)
@@ -525,6 +526,9 @@ unsigned int IMG_SetTextureMap (const char *worldname)
 {
 	char	path[IMG_PATH_SIZE];
 
+	/* Streamed replacements must follow the same HD setting as textures
+	 * loaded immediately. A new map or texture rebuild samples it again. */
+	img_map_external = r_external_textures.integer != 0;
 	img_mapname[0] = '\0';
 	img_mapdir = img_nested = false;
 	img_mapdirs = 0;
@@ -866,7 +870,7 @@ qboolean IMG_LoadReplacement (const char *name, const char *modelname,
 	 * config.cfg already holding the old meaningless 0 silently lost every
 	 * replacement texture in that gamedir.  Renamed here, because an archived
 	 * value cannot be told apart from a deliberate one.  uhexen2-yz1b */
-	if (!r_external_textures.integer)
+	if (!(img_mapname[0] ? img_map_external : r_external_textures.integer))
 	{
 		/* Say so, once.  The predecessor of this cvar spent seven months
 		 * silently refusing every replacement pack on installs whose

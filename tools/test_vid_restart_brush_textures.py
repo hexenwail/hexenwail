@@ -31,6 +31,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = (ROOT / "engine/h2shared/gl_model.c").read_text()
+GLQUAKE = (ROOT / "engine/h2shared/glquake.h").read_text()
 
 
 def function(signature):
@@ -75,7 +76,9 @@ typedef struct {
 	unsigned gl_texturenum, gl_fb_texturenum, gl_norm_texturenum, gl_gloss_texturenum;
 	bool gl_orm;
 } texture_t;
-static struct { int integer; } r_texture_streaming, r_external_textures = {1};
+static struct { int integer; } r_texture_streaming, r_external_textures = {1},
+	r_legacy_special_trans_alpha, gl_fullbrights;
+static unsigned int mod_texture_settings;
 static bool gl_materialmaps_present;
 typedef struct { char name[64]; int type, needload, numtextures; texture_t **textures; } qmodel_t;
 static qmodel_t mod_known[16];
@@ -92,7 +95,11 @@ static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 	if (!strcmp(tx->name, "crate"))
 		tx->gl_gloss_texturenum = tx->gl_orm = 1;
 }
-''' + "\n".join(function(sig) for sig in (
+''' + "\n".join(line for line in GLQUAKE.splitlines() if line.startswith("#define R_TEX_PENDING_"))
+harness += "\n" + "\n".join(function(sig) for sig in (
+    "static unsigned int Mod_TextureSettings (void)",
+    "static unsigned int Mod_ActiveTextureSettings (void)",
+    "unsigned int R_TextureSettingsPending (void)",
     "static void Mod_PrepareBrushTexture (texture_t *tx, const char *modelname)",
     "void Mod_UploadPendingTexture (texture_t *tx)",
     "static void Mod_ReloadBrushTextures (qmodel_t *mod)",
@@ -121,20 +128,39 @@ int main (void)
 	}
 	if (!gl_materialmaps_present)
 		return 2;
+	gl_fullbrights.integer = r_legacy_special_trans_alpha.integer = 1;
+	if (R_TextureSettingsPending () != (R_TEX_PENDING_FULLBRIGHTS | R_TEX_PENDING_LEGACY_ALPHA))
+		return 6;
+	gl_fullbrights.integer = 0;
+	if (R_TextureSettingsPending () != R_TEX_PENDING_LEGACY_ALPHA)
+		return 7;
 	log_[0] = 0;
 	r_texture_streaming.integer = 1;
 	Mod_ReloadTextures ();
 	if (strcmp (log_, "maps/demo1.bsp:sky1 ") || w0.gl_texturenum || b0.gl_orm ||
 	    gl_materialmaps_present || !w0.pending_bsp || !b0.pending_bsp || w1.pending_bsp)
 		return 3;
+	if (R_TextureSettingsPending ())
+		return 8;
+	r_external_textures.integer = 0;
+	if (R_TextureSettingsPending () != R_TEX_PENDING_EXTERNAL)
+		return 9;
 	Mod_UploadPendingTexture (&b0);
 	if (strcmp (log_, "maps/demo1.bsp:sky1 models/crate.bsp:crate ") ||
 	    b0.pending_bsp || !b0.gl_texturenum || !b0.gl_orm || !Mod_MaterialMapsPresent ())
 		return 4;
+	Mod_ReloadTextures ();
+	if (R_TextureSettingsPending () || w0.pending_bsp || !w0.gl_texturenum)
+		return 10;
+	r_external_textures.integer = 1;
 	r_texture_streaming.integer = 0;
 	Mod_ReloadTextures ();
-	if (w0.pending_bsp || !w0.gl_texturenum || !gl_materialmaps_present)
+	if (R_TextureSettingsPending () || w0.pending_bsp || !w0.gl_texturenum || !gl_materialmaps_present)
 		return 5;
+	mod_texture_world = NULL;
+	gl_fullbrights.integer = 1;
+	if (R_TextureSettingsPending ())
+		return 11;
 	return 0;
 }
 '''
