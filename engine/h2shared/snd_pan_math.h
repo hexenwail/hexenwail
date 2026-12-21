@@ -232,6 +232,19 @@ static inline void SND_TransferFrames (const int *front, const int *extra, int e
 {
 	int	i, k, val, idx;
 
+	if (samplebits == 16)
+	{
+		for (i = 0; i < nframes; i++)
+		{
+			short *out = (short *)buffer + ((frame_pos + i) & (ring_frames - 1)) * channels;
+			out[0] = (short) SND_ClampSample16 (front[2*i] >> 8);
+			out[1] = (short) SND_ClampSample16 (front[2*i+1] >> 8);
+			for (k = 2; k < channels; k++)
+				out[k] = (short) SND_ClampSample16 (extra[i * extra_stride + k - 2] >> 8);
+		}
+		return;
+	}
+
 	for (i = 0; i < nframes; i++)
 	{
 		idx = ((frame_pos + i) & (ring_frames - 1)) * channels;
@@ -239,9 +252,7 @@ static inline void SND_TransferFrames (const int *front, const int *extra, int e
 		{
 			val = (k < 2) ? front[2 * i + k] : extra[i * extra_stride + (k - 2)];
 			val = SND_ClampSample16 (val >> 8);
-			if (samplebits == 16)
-				((short *) buffer)[idx + k] = (short) val;
-			else if (signed8)
+			if (signed8)
 				((signed char *) buffer)[idx + k] = (signed char) (val >> 8);
 			else
 				buffer[idx + k] = (unsigned char) ((val >> 8) + 128);
