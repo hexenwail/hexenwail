@@ -797,17 +797,63 @@ void V_UpdatePalette (void)
 
 #else	/* !GLQUAKE */
 
+/* Apply one shift to the entire palette at a time. Each fixed-point mix
+ * rounds down to a byte, so subsequent shifts can read pal in place. */
+static const byte *V_ApplyShifts (byte *pal)
+{
+	const byte	*src = host_basepal;
+	int		i, j;
+
+	for (i = 0; i < NUM_CSHIFTS; i++)
+	{
+		int percent = cl.cshifts[i].percent;
+		double amount = percent > 10000 ? 256 : percent;
+		int weight, keep;
+
+		/* Scale after decay, never the stored flash or grayscale marker. */
+		if (cshiftpercent[i])
+			amount *= cshiftpercent[i]->value / 100.0;
+		weight = !(amount > 0) ? 0 : amount >= 256 ? 256 : (int)amount;
+		if (!weight)
+			continue;
+		keep = 256 - weight;
+
+		if (percent > 10000)
+		{
+			for (j = 0; j < 768; j += 3)
+			{
+				int gray = (src[j]*76 + src[j+1]*141 + src[j+2]*38) >> 8;
+				int tint = gray * weight;
+				pal[j]   = (src[j]   * keep + tint) >> 8;
+				pal[j+1] = (src[j+1] * keep + tint) >> 8;
+				pal[j+2] = (src[j+2] * keep + tint) >> 8;
+			}
+		}
+		else
+		{
+			int r = cl.prev_cshifts[i].destcolor[0] * weight;
+			int g = cl.prev_cshifts[i].destcolor[1] * weight;
+			int b = cl.prev_cshifts[i].destcolor[2] * weight;
+			for (j = 0; j < 768; j += 3)
+			{
+				pal[j]   = (src[j]   * keep + r) >> 8;
+				pal[j+1] = (src[j+1] * keep + g) >> 8;
+				pal[j+2] = (src[j+2] * keep + b) >> 8;
+			}
+		}
+		src = pal;
+	}
+	return src;
+}
+
 void V_UpdatePalette (void)
 {
 	int		i, j;
 	qboolean	is_new;
 	qboolean	master_changed;
 	double		master = gl_cshiftpercent.value;
-	byte	*basepal, *newpal;
-	byte	pal[768];
-	int		weight[NUM_CSHIFTS];
-	int		active[NUM_CSHIFTS], nactive = 0;
-	int		r, g, b;
+	const byte	*shifted;
+	byte		pal[768];
 
 	if (cls.state == ca_active)
 		V_CalcPowerupCshift ();
@@ -875,66 +921,20 @@ void V_UpdatePalette (void)
 	if (!is_new)
 		return;
 
-	if (!master)
+	shifted = master ? V_ApplyShifts (pal) : host_basepal;
+	/* Fade the combined result, including grayscale, before gamma. */
+	if (master && master < 100)
 	{
 		for (i = 0; i < 768; i++)
-			pal[i] = gammatable[host_basepal[i]];
-		VID_ShiftPalette (pal);
-		return;
-	}
-
-	/* Scale after decay, never the stored flash or the grayscale marker.
-	 * Bound the 8-bit fixed-point mix before converting to int. */
-	for (i = 0; i < NUM_CSHIFTS; i++)
-	{
-		int percent = cl.cshifts[i].percent;
-		double amount = percent > 10000 ? 256 : percent;
-		if (cshiftpercent[i])
-			amount *= cshiftpercent[i]->value / 100.0;
-		weight[i] = !(amount > 0) ? 0 : amount >= 256 ? 256 : (int)amount;
-		if (weight[i])
-			active[nactive++] = i;
-	}
-
-	basepal = host_basepal;
-	newpal = pal;
-
-	for (i = 0; i < 256; i++)
-	{
-		r = basepal[0];
-		g = basepal[1];
-		b = basepal[2];
-
-		for (j = 0; j < nactive; j++)
 		{
-			int dr, dg, db;
-			int shift = active[j];
-			if (cl.cshifts[shift].percent > 10000)
-				dr = dg = db = (r*76 + g*141 + b*38) / 256;
-			else
-			{
-				dr = cl.prev_cshifts[shift].destcolor[0];
-				dg = cl.prev_cshifts[shift].destcolor[1];
-				db = cl.prev_cshifts[shift].destcolor[2];
-			}
-			r += (weight[shift] * (dr - r)) >> 8;
-			g += (weight[shift] * (dg - g)) >> 8;
-			b += (weight[shift] * (db - b)) >> 8;
+			int value = (host_basepal[i] * (100 - master) + shifted[i] * master) / 100;
+			pal[i] = gammatable[value];
 		}
-
-		/* Fade the combined result, including grayscale, before gamma. */
-		if (master < 100)
-		{
-			r = (basepal[0] * (100 - master) + r * master) / 100;
-			g = (basepal[1] * (100 - master) + g * master) / 100;
-			b = (basepal[2] * (100 - master) + b * master) / 100;
-		}
-		basepal += 3;
-
-		newpal[0] = gammatable[r];
-		newpal[1] = gammatable[g];
-		newpal[2] = gammatable[b];
-		newpal += 3;
+	}
+	else
+	{
+		for (i = 0; i < 768; i++)
+			pal[i] = gammatable[shifted[i]];
 	}
 
 	VID_ShiftPalette (pal);
