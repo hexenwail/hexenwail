@@ -377,6 +377,7 @@ static const char cmd_config_music_post[] = "bgm_cfgmigrate\n";
  * that chooses a viewsize keeps it.  #1252. */
 static const char cmd_engine_view_defaults[] =
 	"viewsize 110\n"
+	"defaultcontrols\n"
 ;
 
 /* Raven's default.cfg bodies, by length and FNV-1a 32 of the exact bytes:
@@ -500,6 +501,8 @@ static void Cmd_Exec_f (void)
 
 		if (retail)
 			Cbuf_InsertText (cmd_engine_view_defaults);
+		else
+			Cbuf_InsertText ("defaultcontrols inherited\n");
 #endif
 #if !defined(SERVERONLY) && !defined(_NO_SOUND)
 		if (retail)
@@ -507,6 +510,10 @@ static void Cmd_Exec_f (void)
 #endif
 		Cbuf_InsertText (cmd_engine_defaults);
 	}
+#ifndef SERVERONLY
+	if (cfg_enginedefaults.integer && !q_strcasecmp (Cmd_Argv(1), "autoexec.cfg"))
+		Cbuf_InsertText ("defaultcontrols autoexec\n");
+#endif
 #if !defined(SERVERONLY) && !defined(_NO_SOUND)
 	if (cfg_enginedefaults.integer && !q_strcasecmp(Cmd_Argv(1), "config.cfg"))
 	{	/* pre -> config.cfg -> post, inserted in reverse */

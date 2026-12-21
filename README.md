@@ -135,7 +135,7 @@ OpenGL stays the default. The Linux and Windows clients also carry a second back
 - Not at parity yet: on a real GPU it is still slower than OpenGL, and Direct3D 12 (tested under Wine only) and Metal have not been run on native hardware. Status and known gaps: [docs/SDL_GPU_PLAN.md](docs/SDL_GPU_PLAN.md).
 
 ### Input
-- WASD + mouselook defaults
+- WASD + mouselook, Space to jump, Shift to run/walk, Mouse1 to attack and the wheel to change weapons. Options → Reset to Defaults applies the modern layout to an existing profile.
 - Scancode-based bindings (works on AZERTY, Dvorak, etc.)
 - Mouse-driven menus with hover, click, and scroll wheel
 - Key bindings menu with type-to-search (includes weapon impulses)
@@ -156,7 +156,7 @@ OpenGL stays the default. The Linux and Windows clients also carry a second back
 - TrueLightning (`cl_truelightning`)
 - Ships its own rebuilt `progs.dat`/`progs2.dat`/`portals/progs.dat` beside the executable and prefers it to your Hexen II install's copy — nothing is copied or overwritten on either platform, and a mod's own `progs.dat` (or anything you place in your user directory: `~/.local/share/hexen2`, or `~/.hexen2` if you already have one) always wins over ours. **Options → Game → Gamecode from** picks the source by *place*: `Bundled`, `Loose` (your install's own gamedir) or `Pak` (the pak copy specifically, offered when a loose file is shadowing it), plus `jsHexen2`: [jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs) built unmodified, which plays both campaigns through `-portals` and falls back to `Bundled` without Portal of Praevus (see [USAGE.md](USAGE.md)). **Options → Game → jsHexen2 Progs** sets jsHexen2's optional redesigns (the `jsp_*` switches), which our gamecode reads too, with a Classic / Full / Custom preset; a switch is offered only when the loaded gamecode defines it (see [USAGE.md](USAGE.md#jshexen2-progs-switches)). `-vanillaprogs` outranks all of them and opts back out to Raven's 1997 gamecode. The console names both the file and whose code it turned out to be at every map load. See `gamecode/README.txt`.
 - Your own missiles are drawn leaving the weapon's muzzle, not your eye: **Options → Game → Shots From** (`cl_muzzle`, default on). Client-side and cosmetic only, so aim and hits stay stock and it works with any gamecode. In HexenWorld it is opt-in with `cl_muzzle_hw 1` (**Options → Game → HW Shots From**) and covers every shot that leaves the gun. See [USAGE.md](USAGE.md#shots-from-the-weapon)
-- Mods can add their own rows to the Key Setup menu via `bindlist.lst`, merged alongside the engine's own key bindings
+- Key Setup follows the player: Hexen II inventory (E to use, Q/R to cycle), Quake weapons 1–8 and Tab scoreboard, or Storm over Thyrion's E Use, Mouse2 alt fire, Alt sneak, Tab map and F inventory use. Mods can add or relabel actions with `bindlist.lst`.
 - Loads Quake (id1) BSP29 / BSP2 maps as a proof of concept: the map draws and the player collides with it, under Hexen II gamecode. Quake textures go through Hexen II's palette, Quake entities with no Hexen II spawn function are dropped, and every clip hull but the point one is the player's. A Quake player start sits 24 units higher for Hexen II's player (Quake's origin is the box centre, Hexen II's the feet), so a start under a low ceiling is unstuck to the map origin. Quake gameplay is out of scope ([#169](https://github.com/hexenwail/hexenwail/issues/169))
 
 ### Mod showcase
