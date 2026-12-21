@@ -125,7 +125,8 @@ static void Draw (int clipped, float opacity, byte alpha, int coverage)
 		for (x = 0; x < WIDTH; x++)
 		{
 			int i = y * WIDTH + x;
-			int inside = x >= 1 && x < 13;
+			int inside = x >= 1 && x < 13 &&
+				y >= -verts[0].position[1] && y < -verts[2].position[1];
 			int blocked = i == BLOCKER && TransCount;
 			int covered = coverage == 16 || coverage < 0 ||
 				(coverage == 8 && (x+y) % 2 == 0) ||
@@ -225,6 +226,19 @@ int main (void)
 	Draw (WORLD, 0, ENTALPHA_DEFAULT, 0);
 	Draw (WORLD, 0.5f, ENTALPHA_DEFAULT, 8);
 	Draw (WORLD, 1, ENTALPHA_DEFAULT, 16);
+
+	/* Replay a single translucent row at either scan boundary, then a
+	 * middle band with opaque-only rows before and after it. */
+	verts[2].position[1] = verts[3].position[1] = -1;
+	Draw (WORLD, -1, ENTALPHA_DEFAULT, -1);
+	verts[0].position[1] = verts[1].position[1] = 1 - HEIGHT;
+	verts[2].position[1] = verts[3].position[1] = -HEIGHT;
+	Draw (WORLD, -1, ENTALPHA_DEFAULT, -1);
+	verts[0].position[1] = verts[1].position[1] = -1;
+	verts[2].position[1] = verts[3].position[1] = 1 - HEIGHT;
+	Draw (WORLD, -1, ENTALPHA_DEFAULT, -1);
+	verts[0].position[1] = verts[1].position[1] = 0;
+	verts[2].position[1] = verts[3].position[1] = -HEIGHT;
 
 	/* Use the loader's flags through both edge passes, including for world
 	 * geometry. Mod substrings are case-sensitive, stock prefixes aren't. */
