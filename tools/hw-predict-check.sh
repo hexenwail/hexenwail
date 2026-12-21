@@ -25,7 +25,7 @@
 # Output: hw-drive.sh's <outdir>, plus <outdir>/predict.txt, the summary of
 # tools/hw_predict_trace.py over <outdir>/client/qconsole.log.  Exit status is
 # hw-drive.sh's if it failed, else (PREDICT=1 only) that of the trace check:
-# at least 95% of walk frames drew the player somewhere new, the p95
+# replay drew at least one walk frame, at least 95% of walk frames advanced, the p95
 # post-ack error is under 1 unit, and where both stand still (stopped, or
 # held by a door) the drawn and server origins are within 2 units.
 #
