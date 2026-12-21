@@ -378,13 +378,17 @@ def generated_checks(gen, spv_dir, root):
     got, order = parse_generated(gen.read_text())
     header = root / "engine/h2shared/gl_progid_refl.h"
     names = refl_names(header)
+    expected = set(names)
     if not names:
         fail("%s: no shader reflection rows found" % header)
-    elif len(names) != len(set(names)):
+    elif len(names) != len(expected):
         fail("%s: duplicate shader reflection name" % header)
     elif order != sorted(names):
         fail("%s: rg_spirv[] is not gl_progid_refl.h's %d rows, sorted (has %d)"
              % (gen, len(names), len(order)))
+    for blob in sorted(spv_dir.glob("*.vk.spv")):
+        if blob.name.removesuffix(".vk.spv") not in expected:
+            fail("%s: shader is not listed in %s" % (blob, header))
     total = 0
     for n in order:
         f = spv_dir / (n + ".vk.spv")
