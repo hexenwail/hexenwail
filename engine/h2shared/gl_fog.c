@@ -68,6 +68,9 @@ typedef struct {
 
 static fog_volume_t fog_volumes[MAX_MODELS];
 static int num_fog_volumes;
+static qboolean fog_eye_valid;
+static vec3_t fog_eye;
+static const fog_volume_t *fog_eye_volume;
 
 typedef struct {
 	cvar_t red, green, blue, end;
@@ -329,14 +332,25 @@ static const fog_volume_t *Fog_ViewVolume (void)
 {
 	int i;
 
+	if (!num_fog_volumes)
+		return NULL;
+	if (fog_eye_valid && !memcmp (fog_eye, r_origin, sizeof(fog_eye)))
+		return fog_eye_volume;
+	VectorCopy (r_origin, fog_eye);
+	fog_eye_valid = true;
+	fog_eye_volume = NULL;
+
 	/* Last matching brush wins, so a later room can override a hall. */
 	for (i = num_fog_volumes - 1; i >= 0; --i)
 	{
 		const fog_volume_t *v = &fog_volumes[i];
 		if (FogVolume_Contains (cl.worldmodel, v->model, v->origin, r_origin))
-			return v;
+		{
+			fog_eye_volume = v;
+			break;
+		}
 	}
-	return NULL;
+	return fog_eye_volume;
 }
 
 /*
@@ -353,6 +367,7 @@ void Fog_ParseWorldspawn (void)
 
 	//initially no fog
 	num_fog_volumes = 0;
+	fog_eye_valid = false;
 	fog_density = DEFAULT_DENSITY;
 	fog_red = DEFAULT_GRAY;
 	fog_green = DEFAULT_GRAY;
