@@ -387,6 +387,29 @@ an invisible player walks, and the first `walk-*.png` frames must show pale
 blue specks around a translucent footprint. Red specks mean wire particle type
 28 is being drawn as red fire again.
 
+### Checking HexenWorld muzzle placement on a remote server (#574)
+
+`hw-drive.sh` starts a local server. For the remaining real-network check,
+join a remote HexenWorld server as an Assassin and obtain the crossbow through
+normal play. Record the client version, server, map and scoreboard ping.
+
+1. Check that the crossbow is visible in first person. With a hidden weapon
+   (`r_drawviewmodel 0` or `viewsize` at least 140), the client deliberately
+   skips the correction. Note your current settings, then set `cl_muzzle 1`,
+   `cl_muzzle_hw 1`, `cl_muzzle_time 0.1` and `cl_muzzle_debug 1` in the client
+   console. Keep the duration at 0.1 seconds for both volleys: zero disables
+   the correction even when both muzzle switches are on.
+   Close the console and fire one crossbow volley. Look for one `accept` per
+   bolt and a `first frame on screen` line with `apart` near zero: the visible
+   bolt started at the weapon tip. Save any rejection reason rather than
+   counting a stock-looking bolt as a pass.
+2. Set `cl_muzzle_hw 0`, leave debugging enabled and repeat the same shot.
+   This volley should produce no `cl_muzzle:` lines. Restore your original
+   settings after the comparison.
+3. Post the two shot results and their relevant console lines to
+   [#574](https://github.com/hexenwail/hexenwail/issues/574). This checks the
+   client visual, not the server's hit detection.
+
 ### hw-predict-check.sh: prediction on a walk, with optional latency
 
 ```sh
