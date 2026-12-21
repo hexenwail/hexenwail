@@ -210,21 +210,27 @@ class Bsp:
             raise ValueError('BSP version %d, want %d' % (version, BSPVERSION))
         lumps = [struct.unpack_from('<ii', data, 4 + 8 * i) for i in range(15)]
 
-        def lump(i):
+        def lump(i, record_size=1):
             ofs, ln = lumps[i]
+            if ofs < 0 or ln < 0 or ofs + ln > len(data) or (ln and ofs < 124):
+                raise ValueError(f'BSP lump {i} lies outside the payload')
+            if ln % record_size:
+                raise ValueError(f'incomplete record in BSP lump {i}')
             return data[ofs:ofs + ln]
 
-        pl = lump(LUMP_PLANES)
+        pl = lump(LUMP_PLANES, 20)
         self.planes = [struct.unpack_from('<4fi', pl, o) for o in range(0, len(pl), 20)]
-        cn = lump(LUMP_CLIPNODES)
+        cn = lump(LUMP_CLIPNODES, 8)
         self.clipnodes = [struct.unpack_from('<ihh', cn, o) for o in range(0, len(cn), 8)]
-        nd = lump(LUMP_NODES)
+        nd = lump(LUMP_NODES, 24)
         self.nodes = [struct.unpack_from('<ihh', nd, o) for o in range(0, len(nd), 24)]
-        lf = lump(LUMP_LEAFS)
+        lf = lump(LUMP_LEAFS, 28)
         self.leaf_contents = [struct.unpack_from('<i', lf, o)[0] for o in range(0, len(lf), 28)]
-        md = lump(LUMP_MODELS)
+        md = lump(LUMP_MODELS, H2_MODEL_SIZE)
+        if not md:
+            raise ValueError('BSP has no world model')
         self.models = []
-        for o in range(0, len(md) - H2_MODEL_SIZE + 1, H2_MODEL_SIZE):
+        for o in range(0, len(md), H2_MODEL_SIZE):
             f = struct.unpack_from('<9f8i3i', md, o)
             self.models.append({'mins': f[0:3], 'maxs': f[3:6], 'headnode': f[9:17]})
         self.entities = parse_entities(lump(LUMP_ENTITIES).decode('latin-1'))
