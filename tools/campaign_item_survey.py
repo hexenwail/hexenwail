@@ -174,14 +174,16 @@ def main():
         parser.error(str(exc))
     if only and (missing := only.difference(maps)):
         parser.error('map not found: ' + ', '.join(sorted(missing)))
+    for name in deathmatch_maps:
+        maps.pop(name, None)
+    if not maps:
+        parser.error('no campaign maps found in: ' + ', '.join(args.inputs))
     # server.h: SPAWNFLAG_NOT_EASY, NOT_MEDIUM, NOT_HARD.
     excluded_flag = 0 if args.skill is None else (0x1000, 0x2000, 0x4000, 0x4000)[args.skill]
     excluded_flag |= args.mode_mask or 0
     writer = csv.writer(sys.stdout, delimiter='\t', lineterminator='\n')
     writer.writerow(('map', 'kind', 'classname', 'detail', 'records'))
     for name, (source, bsp) in sorted(maps.items()):
-        if name in deathmatch_maps:
-            continue
         header_size = 4 + 15 * 8  # version and fifteen lump descriptors
         if len(bsp) < header_size:
             parser.error(f'{source}: {name}: incomplete BSP header')

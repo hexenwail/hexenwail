@@ -58,6 +58,23 @@ class CampaignSurveyTest(unittest.TestCase):
                     self.assertNotIn('Traceback', result.stderr)
                     self.assertEqual(result.stdout, '')
 
+    def test_no_campaign_maps_is_not_an_empty_campaign_map(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / 'empty.pak'
+            archive.write_bytes(struct.pack('<4sii', b'PACK', 12, 0))
+            dm = root / 'ravdm1.bsp'
+            dm.write_bytes(Builder().write([], '{ classname worldspawn }'))
+            cmd = [sys.executable, Path(__file__).with_name('campaign_item_survey.py')]
+            result = subprocess.run(cmd + [archive, dm], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('no campaign maps', result.stderr)
+            self.assertEqual(result.stdout, '')
+            hall = root / 'hall.bsp'
+            dm.rename(hall)
+            output = subprocess.check_output(cmd + [archive, hall], text=True)
+            self.assertEqual(output.splitlines(), ['map\tkind\tclassname\tdetail\trecords'])
+
     def test_invalid_map_does_not_emit_partial_pickup_counts(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'broken.bsp'
