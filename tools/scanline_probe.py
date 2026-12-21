@@ -76,7 +76,6 @@ LD_LIBRARY_PATH is dropped for the engine run.  The PNGs stay in
 import argparse
 import importlib.util
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -237,7 +236,7 @@ def measure(out, shots):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('outdir')
+    ap.add_argument('outdir', help='new directory for this run; must not already exist')
     ap.add_argument('--scene', choices=sorted(SCENES), default='synth')
     ap.add_argument('--engine', default='./result/bin/hexenwail')
     ap.add_argument('--basedir', default=os.path.expanduser('~/hexen2'))
@@ -250,9 +249,11 @@ def main():
     basedir = Path(a.basedir)
     if not (basedir / 'sot/maps/Arena.bsp').is_file():
         sys.exit('scanline_probe: no sot/maps/Arena.bsp under %s' % basedir)
-    out = Path(a.outdir).resolve()
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
+    out = Path(a.outdir).absolute()
+    try:
+        out.mkdir(parents=True)
+    except FileExistsError:
+        ap.error('output path already exists: %s; choose a new directory for this run' % out)
     mapname, game = SCENES[a.scene][:2]
     if a.scene == 'synth':
         utils = Path(a.utils) if a.utils else Path(subprocess.run(
