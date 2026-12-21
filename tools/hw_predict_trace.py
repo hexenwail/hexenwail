@@ -44,6 +44,7 @@ that under 2 units.  tools/hw-predict-door.steps says which plane.
 post-ack error is under 1 unit, and the held distance is under 2 units; that
 is what #650 asks of the replay on a local server.
 """
+import argparse
 import math
 import re
 import sys
@@ -153,21 +154,26 @@ def summarise(lines, face=None):
     }
 
 
+def parse_face(text):
+    try:
+        axis, value = text.split(":")
+        plane = float(value)
+        if axis in ("x", "y", "z") and math.isfinite(plane):
+            return axis, plane
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("expected x:VALUE, y:VALUE or z:VALUE with a finite coordinate")
+
+
 def main():
-    argv = sys.argv[1:]
-    face = None
-    if "--face" in argv:
-        i = argv.index("--face")
-        axis, value = argv[i + 1].split(":")
-        if axis not in ("x", "y", "z"):
-            sys.exit("--face AXIS:VALUE, AXIS one of x y z")
-        face = (axis, float(value))
-        del argv[i:i + 2]
-    args = [a for a in argv if not a.startswith("--")]
-    if len(args) != 1:
-        sys.exit(__doc__.split("\n\n")[1])
-    with open(args[0], encoding="utf-8", errors="replace") as f:
-        r = summarise(f.read().splitlines(), face)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    parser.add_argument("log", help="client qconsole.log")
+    parser.add_argument("--check", action="store_true", help="fail if the walk misses the prediction thresholds")
+    parser.add_argument("--face", type=parse_face, metavar="AXIS:VALUE", help="measure overshoot past a door face")
+    args = parser.parse_args()
+    face = args.face
+    with open(args.log, encoding="utf-8", errors="replace") as f:
+        r = summarise(f, face)
     if r is None:
         sys.exit("no hwpred lines: was hw_predict_trace 1 set while walking?")
     if r.get("walk") == 0:
@@ -181,7 +187,7 @@ def main():
     if face:
         print("past the %s = %g face: %s" % (face[0], face[1], "never reached" if r["past_face"] is None
                                               else "%.2f units at most" % r["past_face"]))
-    if "--check" in sys.argv:
+    if args.check:
         ok = r["advanced"] >= 0.95 * r["frames"] and r["err_p95"] < 1.0 and r["held"] < 2.0
         if face:
             ok = ok and r["past_face"] is not None and r["past_face"] < 2.0
