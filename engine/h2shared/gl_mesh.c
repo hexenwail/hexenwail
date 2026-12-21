@@ -37,7 +37,12 @@ ALIAS MODEL DISPLAY LIST GENERATION
  * model that strips badly emits 7 command ints per triangle (14337 > 8192),
  * and any strip or fan past 126 triangles overran stripverts[128].  GitHub
  * #174 (e). */
-static int		used[MAXALIASTRIS];
+static byte		used[MAXALIASTRIS];
+
+/* Directed edges starting at each vertex. Edge 3*i+k starts at corner k
+ * of triangle i. Both MDL loaders range-check the vertex indices. */
+static int		firstedge[MAXALIASVERTS];
+static int		nextedge[MAXALIASTRIS * 3];
 
 // the command list holds counts and s/t values that are valid for
 // every frame: per strip a count and two s/t ints per vertex, worst case a
@@ -53,178 +58,70 @@ static int		numorder;
 static int		stripverts[MAX_ALIAS_STRIP_VERTS];
 static int		striptris[MAXALIASTRIS];
 static int		stripstverts[MAX_ALIAS_STRIP_VERTS];
-static int		stripcount;
 
-/*
-================
-StripLength
-================
-*/
-static int StripLength (int starttri, int startv)
+/* Try a strip or fan. The first matching edge in file order wins, even
+ * when its triangle is already used (which ends this run). */
+static int StripLength (int starttri, int startv, qboolean strip)
 {
-	int			m1, m2;
-	int			st1, st2;
-	int			j;
-	mtriangle_t	*last, *check;
-	int			k;
+	const mtriangle_t *start = &triangles[starttri];
+	int		m1, m2, st1, st2;
+	int		j, k, edge, count;
 
-	used[starttri] = 2;
-
-	last = &triangles[starttri];
-
-	stripverts[0] = last->vertindex[(startv)%3];
-	stripstverts[0] = last->stindex[(startv)%3];
-
-	stripverts[1] = last->vertindex[(startv+1)%3];
-	stripstverts[1] = last->stindex[(startv+1)%3];
-
-	stripverts[2] = last->vertindex[(startv+2)%3];
-	stripstverts[2] = last->stindex[(startv+2)%3];
-
+	for (j = 0; j < 3; j++)
+	{
+		k = (startv + j) % 3;
+		stripverts[j] = start->vertindex[k];
+		stripstverts[j] = start->stindex[k];
+	}
 	striptris[0] = starttri;
-	stripcount = 1;
+	count = 1;
 
-	m1 = last->vertindex[(startv+2)%3];
-	st1 = last->stindex[(startv+2)%3];
-	m2 = last->vertindex[(startv+1)%3];
-	st2 = last->stindex[(startv+1)%3];
+	m1 = stripverts[strip ? 2 : 0];
+	m2 = stripverts[strip ? 1 : 2];
+	/* Legacy fans seed their ST pair just like strips, NOT from the
+	 * fan's vertex pair. Keep that distinction for identical commands. */
+	st1 = stripstverts[2];
+	st2 = stripstverts[1];
 
-	// look for a matching triangle
-nexttri:
-	for (j = starttri+1, check = &triangles[starttri+1]; j < pheader->numtris; j++, check++)
+	for (;;)
 	{
-		if (check->facesfront != last->facesfront)
-			continue;
-		for (k = 0; k < 3; k++)
+		const mtriangle_t *check;
+
+		for (edge = firstedge[m1]; edge >= 0; edge = nextedge[edge])
 		{
-			if (check->vertindex[k] != m1)
-				continue;
-			if (check->stindex[k] != st1)
-				continue;
-			if (check->vertindex[ (k+1)%3 ] != m2)
-				continue;
-			if (check->stindex[ (k+1)%3 ] != st2)
-				continue;
-
-			// this is the next part of the fan
-
-			// if we can't use this triangle, this tristrip is done
-			if (used[j])
-				goto done;
-
-			// the new edge
-			if (stripcount & 1)
-			{
-				m2 = check->vertindex[ (k+2)%3 ];
-				st2 = check->stindex[ (k+2)%3 ];
-			}
-			else
-			{
-				m1 = check->vertindex[ (k+2)%3 ];
-				st1 = check->stindex[ (k+2)%3 ];
-			}
-
-			stripverts[stripcount+2] = check->vertindex[ (k+2)%3 ];
-			stripstverts[stripcount+2] = check->stindex[ (k+2)%3 ];
-			striptris[stripcount] = j;
-			stripcount++;
-
-			used[j] = 2;
-			goto nexttri;
+			j = edge / 3;
+			k = edge % 3;
+			check = &triangles[j];
+			if (check->facesfront == start->facesfront &&
+			    check->stindex[k] == st1 &&
+			    check->vertindex[(k+1)%3] == m2 &&
+			    check->stindex[(k+1)%3] == st2)
+				break;
 		}
-	}
+		if (edge < 0 || used[j])
+			break;
 
-done:
-	// clear the temp used flags
-	for (j = starttri+1; j < pheader->numtris; j++)
-	{
-		if (used[j] == 2)
-			used[j] = 0;
-	}
-
-	return stripcount;
-}
-
-/*
-===========
-FanLength
-===========
-*/
-static int FanLength (int starttri, int startv)
-{
-	int		m1, m2;
-	int		st1, st2;
-	int		j;
-	mtriangle_t	*last, *check;
-	int		k;
-
-	used[starttri] = 2;
-
-	last = &triangles[starttri];
-
-	stripverts[0] = last->vertindex[(startv)%3];
-	stripstverts[0] = last->stindex[(startv)%3];
-
-	stripverts[1] = last->vertindex[(startv+1)%3];
-	stripstverts[1] = last->stindex[(startv+1)%3];
-
-	stripverts[2] = last->vertindex[(startv+2)%3];
-	stripstverts[2] = last->stindex[(startv+2)%3];
-
-	striptris[0] = starttri;
-	stripcount = 1;
-
-	m1 = last->vertindex[(startv+0)%3];
-	st1 = last->stindex[(startv+2)%3];
-	m2 = last->vertindex[(startv+2)%3];
-	st2 = last->stindex[(startv+1)%3];
-
-	// look for a matching triangle
-nexttri:
-	for (j = starttri+1, check = &triangles[starttri+1]; j < pheader->numtris; j++, check++)
-	{
-		if (check->facesfront != last->facesfront)
-			continue;
-		for (k = 0; k < 3; k++)
+		k = (k+2) % 3;
+		stripverts[count+2] = check->vertindex[k];
+		stripstverts[count+2] = check->stindex[k];
+		if (strip && !(count & 1))
 		{
-			if (check->vertindex[k] != m1)
-				continue;
-			if (check->stindex[k] != st1)
-				continue;
-			if (check->vertindex[ (k+1)%3 ] != m2)
-				continue;
-			if (check->stindex[ (k+1)%3 ] != st2)
-				continue;
-
-			// this is the next part of the fan
-
-			// if we can't use this triangle, this tristrip is done
-			if (used[j])
-				goto done;
-
-			// the new edge
-			m2 = check->vertindex[ (k+2)%3 ];
-			st2 = check->stindex[ (k+2)%3 ];
-
-			stripverts[stripcount+2] = m2;
-			stripstverts[stripcount+2] = st2;
-			striptris[stripcount] = j;
-			stripcount++;
-
-			used[j] = 2;
-			goto nexttri;
+			m1 = check->vertindex[k];
+			st1 = check->stindex[k];
 		}
+		else
+		{
+			m2 = check->vertindex[k];
+			st2 = check->stindex[k];
+		}
+		striptris[count++] = j;
+		used[j] = 1;
 	}
 
-done:
-	// clear the temp used flags
-	for (j = starttri+1; j < pheader->numtris; j++)
-	{
-		if (used[j] == 2)
-			used[j] = 0;
-	}
-
-	return stripcount;
+	/* Only this trial's extensions were temporarily marked. */
+	for (j = 1; j < count; j++)
+		used[striptris[j]] = 0;
+	return count;
 }
 
 
@@ -252,9 +149,27 @@ static void BuildTris (void)
 	//
 	numorder = 0;
 	numcommands = 0;
-	memset (used, 0, sizeof(used));
+	memset (used, 0, pheader->numtris * sizeof(*used));
+
+	/* Prepend in reverse so each chain preserves triangle and corner order. */
+	memset (firstedge, -1, pheader->numverts * sizeof(*firstedge));
+	for (i = pheader->numtris - 1; i >= 0; i--)
+	{
+		for (j = 2; j >= 0; j--)
+		{
+			k = triangles[i].vertindex[j];
+			nextedge[3*i+j] = firstedge[k];
+			firstedge[k] = 3*i+j;
+		}
+	}
+
 	for (i = 0; i < pheader->numtris; i++)
 	{
+		/* Every search starts strictly after i, even on later edges of
+		 * the same run. Pop i's edges before trying any of its starts. */
+		for (j = 0; j < 3; j++)
+			firstedge[triangles[i].vertindex[j]] = nextedge[3*i+j];
+
 		// pick an unused triangle and start the trifan
 		if (used[i])
 			continue;
@@ -265,10 +180,7 @@ static void BuildTris (void)
 		{
 			for (startv = 0; startv < 3; startv++)
 			{
-				if (type == 1)
-					len = StripLength (i, startv);
-				else
-					len = FanLength (i, startv);
+				len = StripLength (i, startv, type == 1);
 				if (len > bestlen)
 				{
 					besttype = type;

@@ -467,10 +467,15 @@ jobs:
       - name: Test HexenWorld local presentation state
         run: nix develop -c python3 tools/test_hw_viewmodel_feedback.py
 
-      - name: Test alias animation, lighting and decal projection on both GL tiers
+      - name: Test alias meshes, animation, lighting and decal projection on both GL tiers
         run: |
           nix develop -c bash -ec '
             for mode in GL_DLSYM USE_GLES; do
+              cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -D$mode \
+                -Iengine/hexen2 -Iengine/h2shared -Icommon \
+                -ffunction-sections -fdata-sections -Wl,--gc-sections \
+                -o alias_mesh_test engine/tests/alias_mesh_test.c -lm
+              ./alias_mesh_test
               cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -D$mode \
                 -Iengine/hexen2 -Iengine/h2shared -Icommon \
                 -ffunction-sections -fdata-sections -Wl,--gc-sections \
