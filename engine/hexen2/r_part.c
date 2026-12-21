@@ -2024,8 +2024,8 @@ static void R_DrawParticles_Real (qboolean showtris)
 {
     particle_t      *p;
     int             color;
-    qboolean        square = !gl_particles.integer && !showtris;
-    GLuint          atlas = square ? 0 : R_JSParticleTexture ();
+    qboolean        square;
+    GLuint          atlas;
 #define SCALE_BASE  ((p->type == pt_snow) ? p->count/10 : 1)
 
     if (!active_particles)
@@ -2039,6 +2039,9 @@ static void R_DrawParticles_Real (qboolean showtris)
      * is skipped. */
     if (!r_drawparticles.integer)
         return;
+
+    square = !gl_particles.integer && !showtris;
+    atlas = square ? 0 : R_JSParticleTexture ();
 
     /* Square mode draws flat colour, so it must NOT sample particletexture.
      * That texture is a 2x2 atlas of four flake/spark sprites, and the one
@@ -2120,11 +2123,9 @@ static void R_DrawParticles_Real (qboolean showtris)
                 c[k][1] = p->org[1] + vright[1] * r + vup[1] * u;
                 c[k][2] = p->org[2] + vright[2] * r + vup[2] * u;
             }
+            GL_ImmTexCoord2f(0.5f, 0.5f);
             for (k = 0; k < 6; k++)
-            {
-                GL_ImmTexCoord2f(0.5f, 0.5f);
                 GL_ImmVertex3f(c[order[k]][0], c[order[k]][1], c[order[k]][2]);
-            }
         }
         GL_ImmEnd(GL_TRIANGLES, prog);
     }
@@ -2135,6 +2136,7 @@ static void R_DrawParticles_Real (qboolean showtris)
         /* Square/point mode: batch points, flush when buffer nears full */
         GL_SetPointSize(2.0f);
         GL_ImmBegin();
+        GL_ImmTexCoord2f(0.5f, 0.5f);  /* retained across batch flushes */
         for (p = active_particles; p; p = p->next)
         {
             if (GL_ImmCount() >= GL_IMM_MAX_VERTS - 1)
@@ -2147,7 +2149,6 @@ static void R_DrawParticles_Real (qboolean showtris)
                 GL_ImmColor3ubv((byte *)&d_8to24table[color]);
             else
                 GL_ImmColor4ubv((byte *)&d_8to24TranslucentTable[color-256]);
-            GL_ImmTexCoord2f(0.5f, 0.5f);
             GL_ImmVertex3f(p->org[0], p->org[1], p->org[2]);
         }
         GL_ImmEnd(GL_POINTS, prog);
