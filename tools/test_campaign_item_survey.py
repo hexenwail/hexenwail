@@ -94,6 +94,7 @@ class CampaignSurveyTest(unittest.TestCase):
             { "classname" "item_mana_blue" "spawnflags" "1" }
             { "classname" "item_mana_blue" "spawnflags" "3" }
             '''
+            current += '\0{ "classname" "wp_weapon2" }'
             paths = [map_file('base', 'hall', old), map_file('patch', 'hall', current),
                      map_file('patch', 'ravdm1', old)]
             output = subprocess.check_output([sys.executable, Path(__file__).with_name('campaign_item_survey.py'),

@@ -136,11 +136,14 @@ def collect_maps(paths, only=None):
 
 def parse_entities(text):
     ents, cur, key = [], None, None
-    i, n = 0, len(text)
+    i = 0
+    n = text.find('\0')  # The engine reads the entity lump as a C string.
+    if n < 0:
+        n = len(text)
     while i < n:
         c = text[i]
         if c == '/' and text.startswith('//', i):
-            newline = text.find('\n', i + 2)
+            newline = text.find('\n', i + 2, n)
             if newline < 0:
                 break
             i = newline + 1
@@ -154,7 +157,7 @@ def parse_entities(text):
             cur = None
             i += 1
         elif c == '"':
-            j = text.index('"', i + 1)
+            j = text.index('"', i + 1, n)
             tok = text[i + 1:j]
             i = j + 1
             if cur is None:
@@ -201,7 +204,7 @@ class Bsp:
         for o in range(0, len(md) - H2_MODEL_SIZE + 1, H2_MODEL_SIZE):
             f = struct.unpack_from('<9f8i3i', md, o)
             self.models.append({'mins': f[0:3], 'maxs': f[3:6], 'headnode': f[9:17]})
-        self.entities = parse_entities(lump(LUMP_ENTITIES).decode('latin-1').rstrip('\0'))
+        self.entities = parse_entities(lump(LUMP_ENTITIES).decode('latin-1'))
 
     # The free (non-solid) z intervals of hull `hull` of model `m` along the
     # vertical line at (x, y), z0..z1: the clipnode tree splits the segment
