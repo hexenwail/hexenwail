@@ -1968,7 +1968,9 @@ function bindUi() {
     returnToLauncher().catch((error) => setStatus(`Exit failed: ${error.message}`, 'error'));
   });
   ui.touchControlsSetting?.addEventListener('change', () => {
+    const wasShown = touchControlsShown();
     state.preferences.touchControls = ui.touchControlsSetting.value;
+    if (wasShown && !touchControlsShown()) releasePhoneInputs();
     savePreferences();
     applyPreferences();
   });
