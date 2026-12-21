@@ -280,8 +280,9 @@ include_directories(
 set(SHADER_SRC_DIR ${ENGINE_TOP}/shaders)
 set(SHADERS_GEN_H ${CMAKE_CURRENT_BINARY_DIR}/generated/shaders_gen.h)
 set(SHADERS_VK_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated/vk)
-file(GLOB SHADER_SOURCES ${SHADER_SRC_DIR}/*.glsl ${SHADER_SRC_DIR}/*.inc
-                         ${SHADER_SRC_DIR}/glonly/*.glsl ${SHADER_SRC_DIR}/variants.txt)
+file(GLOB SHADER_SOURCES LIST_DIRECTORIES false CONFIGURE_DEPENDS
+     ${SHADER_SRC_DIR}/*.glsl ${SHADER_SRC_DIR}/*.inc ${SHADER_SRC_DIR}/glonly/*.glsl)
+list(APPEND SHADER_SOURCES ${SHADER_SRC_DIR}/variants.txt)
 
 add_custom_command(
     OUTPUT ${SHADERS_GEN_H}
