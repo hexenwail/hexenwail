@@ -400,6 +400,26 @@ static int RTL_RankCompare (const void *a, const void *b)
 	return ((const rtlrank_t *)a)->light - ((const rtlrank_t *)b)->light;
 }
 
+static qboolean RTL_LeafSetsOverlap (const byte *a, const byte *b, int bytes)
+{
+	while (bytes >= 4)
+	{
+		uint32_t x, y;
+		/* Rows are byte-packed; neither start need be word aligned. */
+		memcpy (&x, a, sizeof (x));
+		memcpy (&y, b, sizeof (y));
+		if (x & y)
+			return true;
+		a += 4;
+		b += 4;
+		bytes -= 4;
+	}
+	while (bytes-- > 0)
+		if (*a++ & *b++)
+			return true;
+	return false;
+}
+
 int R_RTLights_Select (const rtlight_t **out, int max)
 {
 	static rtlrank_t	rank[RTL_MAX_LIGHTS];
@@ -432,10 +452,7 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 		{
 			const byte	*bits = rtl_leafbits + i * rtl_leafbytes;
 
-			for (j = 0; j < rtl_leafbytes; j++)
-				if (bits[j] & pvs[j])
-					break;
-			if (j == rtl_leafbytes)
+			if (!RTL_LeafSetsOverlap (bits, pvs, rtl_leafbytes))
 			{
 				rtl_stat_pvs++;
 				continue;
