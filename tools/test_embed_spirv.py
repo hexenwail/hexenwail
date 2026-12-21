@@ -363,8 +363,10 @@ def native_generated_checks(gen, native_dir):
                 fail("%s: %s embeds %s with no %s beside it" % (gen, name, kind, f))
                 continue
             data = f.read_bytes()
-            emb = row[kind][:-1] if kind == "msl" else row[kind]
-            if emb != data or row[kind + "_size"] != len(data):
+            emb = row[kind]
+            valid = (len(emb) == len(data) + 1 and emb.endswith(b"\0") and emb.startswith(data)
+                     if kind == "msl" else emb == data)
+            if not valid or row[kind + "_size"] != len(data):
                 fail("%s: %s's %s differs from %s" % (gen, name, kind, f))
             n += 1
     if not n:
