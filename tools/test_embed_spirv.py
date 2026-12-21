@@ -388,7 +388,16 @@ def generated_checks(gen, spv_dir, root):
             continue
         data = f.read_bytes()
         total += len(data)
-        endian = "<" if data[:4] == b"\x03\x02\x23\x07" else ">"
+        if len(data) % 4:
+            fail("%s: SPIR-V length %d is not a multiple of four bytes" % (f, len(data)))
+            continue
+        if data[:4] == b"\x03\x02\x23\x07":
+            endian = "<"
+        elif data[:4] == b"\x07\x23\x02\x03":
+            endian = ">"
+        else:
+            fail("%s: invalid SPIR-V magic" % f)
+            continue
         words = list(struct.unpack(endian + "%dI" % (len(data) // 4), data))
         if got.get(n) != words:
             fail("%s: %s differs from %s" % (gen, n, f))
