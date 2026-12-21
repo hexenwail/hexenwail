@@ -330,12 +330,13 @@ int main (void)
 	{
 		const msurface_t *s = &surfs[i];
 		float sgn = (s->flags & SURF_PLANEBACK) ? -1 : 1;
-		vec3_t far;
+		vec3_t far, offset;
 		for (k = 0; k < 3; k++) far[k] = dv_samp[dv_sampfirst[i + 1] - 1][k] + 1000 * sgn * s->plane->normal[k];
+		DV_SampleOffset (s, far, offset);
 		n = dv_sampfirst[i + 1] - dv_sampfirst[i];
 		for (k = 0; k < n; k++)
 		{
-			DV_Sample (i, s, far, k, p);
+			VectorAdd (dv_samp[dv_sampfirst[i] + k], offset, p);
 			printf ("sample %%d %%d %%.5f %%.5f %%.5f\n", i, k, p[0], p[1], p[2]);
 		}
 		for (k = dv_leaffirst[i]; k < dv_leaffirst[i + 1]; k++)

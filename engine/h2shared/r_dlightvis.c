@@ -110,21 +110,20 @@ static qboolean DV_Blocked (mnode_t *node, const vec3_t p1, const vec3_t p2)
 {
 	mplane_t	*plane;
 	float		t1, t2, frac;
-	vec3_t		a, mid;
+	vec3_t		start, mid;
 	int		side;
 
-	VectorCopy (p1, a);
 	while (node->contents >= 0)
 	{
 		plane = node->plane;
 		if (plane->type < 3)
 		{
-			t1 = a[plane->type] - plane->dist;
+			t1 = p1[plane->type] - plane->dist;
 			t2 = p2[plane->type] - plane->dist;
 		}
 		else
 		{
-			t1 = DotProduct (a, plane->normal) - plane->dist;
+			t1 = DotProduct (p1, plane->normal) - plane->dist;
 			t2 = DotProduct (p2, plane->normal) - plane->dist;
 		}
 		if (t1 >= 0 && t2 >= 0)
@@ -133,15 +132,26 @@ static qboolean DV_Blocked (mnode_t *node, const vec3_t p1, const vec3_t p2)
 			node = node->children[1];
 		else
 		{
+			mnode_t *first;
+
 			side = (t1 < 0);
-			frac = t1 / (t1 - t2);
-			mid[0] = a[0] + frac * (p2[0] - a[0]);
-			mid[1] = a[1] + frac * (p2[1] - a[1]);
-			mid[2] = a[2] + frac * (p2[2] - a[2]);
-			if (DV_Blocked (node->children[side], a, mid))
-				return true;
+			first = node->children[side];
 			node = node->children[side ^ 1];
-			VectorCopy (mid, a);
+			/* The segment visits both children. A blocking leaf on
+			 * either side settles it without computing a midpoint. */
+			if (first->contents == CONTENTS_SOLID || first->contents == CONTENTS_SKY ||
+			    node->contents == CONTENTS_SOLID || node->contents == CONTENTS_SKY)
+				return true;
+			if (first->contents < 0 && node->contents < 0)
+				return false;
+			frac = t1 / (t1 - t2);
+			mid[0] = p1[0] + frac * (p2[0] - p1[0]);
+			mid[1] = p1[1] + frac * (p2[1] - p1[1]);
+			mid[2] = p1[2] + frac * (p2[2] - p1[2]);
+			if (first->contents >= 0 && DV_Blocked (first, p1, mid))
+				return true;
+			VectorCopy (mid, start);
+			p1 = start;
 		}
 	}
 	return node->contents == CONTENTS_SOLID || node->contents == CONTENTS_SKY;
@@ -164,9 +174,9 @@ static qboolean DV_InPVS (const byte *pvs, int idx)
 	return false;
 }
 
-/* Sample k of world surface idx, lifted a unit off the face: off its front,
+/* All samples on a face share the same one-unit offset: off its front,
  * or for a liquid, which is lit from both sides, toward the light. */
-static void DV_Sample (int idx, const msurface_t *surf, const vec3_t org, int k, vec3_t out)
+static void DV_SampleOffset (const msurface_t *surf, const vec3_t org, vec3_t out)
 {
 	const float	*n = surf->plane->normal;
 	float		lift = (surf->flags & SURF_PLANEBACK) ? -1.0f : 1.0f;
@@ -174,24 +184,23 @@ static void DV_Sample (int idx, const msurface_t *surf, const vec3_t org, int k,
 	if ((surf->flags & SURF_DRAWTURB) &&
 	    lift * (DotProduct (org, n) - surf->plane->dist) < 0)
 		lift = -lift;
-	out[0] = dv_samp[dv_sampfirst[idx] + k][0] + lift * n[0];
-	out[1] = dv_samp[dv_sampfirst[idx] + k][1] + lift * n[1];
-	out[2] = dv_samp[dv_sampfirst[idx] + k][2] + lift * n[2];
+	VectorScale (n, lift, out);
 }
 
 /* The cascade below the one-sided test: PVS (pvs NULL: no PVS to use), then
  * the samples, first clear one wins. */
 static qboolean DV_SeesSurface (const vec3_t org, const byte *pvs, int idx, const msurface_t *surf)
 {
-	int	k, n;
-	vec3_t	p;
+	int	k, end;
+	vec3_t	p, offset;
 
 	if (pvs && !DV_InPVS (pvs, idx))
 		return false;
-	n = dv_sampfirst[idx + 1] - dv_sampfirst[idx];
-	for (k = 0; k < n; k++)
+	DV_SampleOffset (surf, org, offset);
+	end = dv_sampfirst[idx + 1];
+	for (k = dv_sampfirst[idx]; k < end; k++)
 	{
-		DV_Sample (idx, surf, org, k, p);
+		VectorAdd (dv_samp[k], offset, p);
 		dv_stats.traces++;
 		if (!DV_Blocked (cl.worldmodel->nodes, org, p))
 			return true;
@@ -565,7 +574,7 @@ static void DV_DumpLight (const char *what, const vec3_t org, float radius, qboo
 	int		reached = 0, behind = 0, nopvs = 0, occluded = 0, visible = 0, fblocked = 0, pvsseen = 0;
 	qboolean	inpvs, novis;
 	mleaf_t		*leaf = Mod_PointInLeaf ((float *) org, cl.worldmodel);
-	vec3_t		p;
+	vec3_t		p, offset;
 
 	novis = !DV_LightPVS (org, row);
 	radius = fabs (radius);
@@ -586,9 +595,10 @@ static void DV_DumpLight (const char *what, const vec3_t org, float radius, qboo
 			continue;
 		}
 		nblock = 0;
+		DV_SampleOffset (surf, org, offset);
 		for (k = 0; k < n; k++)
 		{
-			DV_Sample (i, surf, org, k, p);
+			VectorAdd (dv_samp[dv_sampfirst[i] + k], offset, p);
 			nblock += DV_Blocked (cl.worldmodel->nodes, org, p);
 		}
 		fblocked += (nblock == n);
