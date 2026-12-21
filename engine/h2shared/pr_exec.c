@@ -902,9 +902,19 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 //
 //==========================================================================
 
+/* Locals can hold any VM word, not just floats. Keep single-word
+ * frames inline and let memcpy handle larger non-overlapping ranges. */
+static inline void CopyLocals (void *dst, const void *src, int words)
+{
+	if (words == 1)
+		memcpy (dst, src, sizeof(*localstack));
+	else if (words)
+		memcpy (dst, src, words * sizeof(*localstack));
+}
+
 static int EnterFunction (dfunction_t *f)
 {
-	int	i, j, c, o;
+	int	i, c, o;
 
 	pr_stack[pr_depth].s = pr_xstatement;
 	pr_stack[pr_depth].f = pr_xfunction;
@@ -921,21 +931,23 @@ static int EnterFunction (dfunction_t *f)
 		PR_RunError ("%s: locals stack overflow", __thisfunc__);
 	}
 
-	for (i = 0; i < c ; i++)
-	{
-		localstack[localstack_used + i] = ((int *)pr_globals)[f->parm_start + i];
-	}
+	CopyLocals (localstack + localstack_used, pr_globals + f->parm_start, c);
 	localstack_used += c;
 
 	// copy parameters
 	o = f->parm_start;
 	for (i = 0; i < f->numparms; i++)
 	{
-		for (j = 0; j < f->parm_size[i]; j++)
-		{
-			((int *)pr_globals)[o] = ((int *)pr_globals)[OFS_PARM0 + i*3 + j];
-			o++;
-		}
+		/* PR_ValidateBytecode limits each argument to three words.
+		 * Keep forward word order even if the two ranges overlap. */
+		const int *src = (int *)pr_globals + OFS_PARM0 + i*3;
+		int *dst = (int *)pr_globals + o;
+		int width = f->parm_size[i];
+
+		if (width >= 1) dst[0] = src[0];
+		if (width >= 2) dst[1] = src[1];
+		if (width >= 3) dst[2] = src[2];
+		o += width;
 	}
 
 	pr_xfunction = f;
@@ -951,7 +963,7 @@ static int EnterFunction (dfunction_t *f)
 
 static int LeaveFunction (void)
 {
-	int	i, c;
+	int	c;
 
 	if (pr_depth <= 0)
 	{
@@ -966,10 +978,7 @@ static int LeaveFunction (void)
 		PR_RunError("%s: locals stack underflow", __thisfunc__);
 	}
 
-	for (i = 0; i < c; i++)
-	{
-		((int *)pr_globals)[pr_xfunction->parm_start + i] = localstack[localstack_used + i];
-	}
+	CopyLocals (pr_globals + pr_xfunction->parm_start, localstack + localstack_used, c);
 
 	// up stack
 	pr_depth--;
