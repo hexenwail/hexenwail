@@ -27,7 +27,7 @@ class CampaignSurveyTest(unittest.TestCase):
             { "classname" "puzzle_static_piece" "puzzle_id" "lens" }
             { "classname" "puzzle_piece" "puzzle_id" "lens" "spawnflags" "32771" "targetname" "t18" }
             { "classname" "puzzle_piece" "puzzle_id" "lens" "spawnflags" "2" }
-            { "classname" "trigger_once" "puzzle_piece_2" "lens" "spawnflags" "16" }
+            { "classname" "trigger_once" "puzzle_piece_2" "lens" "puzzle_piece_5" "unused" "spawnflags" "16" }
             { "classname" "func_door" "puzzle_piece_1" "lens" "spawnflags" "16" }
             '''
             paths = [map_file('base', 'hall', old), map_file('patch', 'hall', current),

@@ -49,8 +49,9 @@ def inventory(entities):
             rows['placement', name, ent.get('puzzle_id', '')] += 1
         elif ent.get('puzzle_id'):
             rows['puzzle_id', name, ent['puzzle_id']] += 1
-        for field, value in ent.items():
-            if field.startswith('puzzle_piece_') and value:
+        for field in ('puzzle_piece_1', 'puzzle_piece_2', 'puzzle_piece_3', 'puzzle_piece_4'):
+            value = ent.get(field)
+            if value:
                 detail = f'{field}={value}'
                 if name in GATE_BITS:
                     remove, inverse = GATE_BITS[name]
