@@ -5712,10 +5712,13 @@ static void R_DrawTransEntitiesOnList (qboolean inwater)
 	/* map_checks turns the sort off so a mapper sees the draw order their
 	 * translucent brushwork actually produces, rather than the one the
 	 * engine rescued.  uhexen2-a5nn.34 */
-	if (r_alphasort.integer && !map_checks.integer)
+	if (numents > 1 && r_alphasort.integer && !map_checks.integer)
 		R_AlphaSortRadix (theents, numents);
 
-	R_SetDepthMask (false);
+	/* An empty ordinary pass only needs the final writable mask below.
+	 * OIT leaves writes disabled even when there is nothing to draw. */
+	if (numents || OIT_InPass())
+		R_SetDepthMask (false);
 	for (i = 0; i < numents; i++)
 	{
 		e = theents[i].ent;
