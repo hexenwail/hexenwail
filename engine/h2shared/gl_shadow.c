@@ -1132,8 +1132,7 @@ static void SH_GatherAlias (const shcand_t *cand, int n)
 	{
 		entity_t	*e = cl_visedicts[i];
 		shalias_t	*a;
-		float		s, r2 = 0.0f;
-		vec3_t		lo, hi;
+		float		s, extent, r2 = 0.0f;
 
 		if (!SH_AliasEligible (e))
 			continue;
@@ -1142,9 +1141,8 @@ static void SH_GatherAlias (const shcand_t *cand, int n)
 		{
 			float m = q_max (fabsf (e->model->mins[c]), fabsf (e->model->maxs[c])) * s;
 			r2 += m * m;
-			lo[c] = e->origin[c] + e->model->mins[c] * s;
-			hi[c] = e->origin[c] + e->model->maxs[c] * s;
 		}
+		extent = sqrtf (r2);
 		for (j = 0; j < n; j++)
 		{
 			float	org[3], radius, reach;
@@ -1154,7 +1152,7 @@ static void SH_GatherAlias (const shcand_t *cand, int n)
 			R_LightCluster_GetLight (cand[j].light, org, &radius, &dl);
 			if (dl <= -2)
 				continue;	/* a map light takes no model's shadow */
-			reach = SH_MapRadius (radius) + SH_RBAND + SH_SLOP + sqrtf (r2) + 8.0f;
+			reach = SH_MapRadius (radius) + SH_RBAND + SH_SLOP + extent + 8.0f;
 			VectorSubtract (e->origin, org, d);
 			if (DotProduct (d, d) <= reach * reach)
 				break;
@@ -1170,11 +1168,14 @@ static void SH_GatherAlias (const shcand_t *cand, int n)
 		memset (a, 0, sizeof(*a));
 		a->ent = e;
 		a->num = (e >= cl_entities && e < cl_entities + MAX_EDICTS) ? (int)(e - cl_entities) : -1;
-		VectorCopy (lo, a->mins);
-		VectorCopy (hi, a->maxs);
+		for (c = 0; c < 3; c++)
+		{
+			a->mins[c] = e->origin[c] + e->model->mins[c] * s;
+			a->maxs[c] = e->origin[c] + e->model->maxs[c] * s;
+		}
 		VectorCopy (e->origin, a->center);
 		/* + the bob R_AliasModelTransform gives a floating model */
-		a->radius = sqrtf (r2) + 8.0f;
+		a->radius = extent + 8.0f;
 	}
 }
 
