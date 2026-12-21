@@ -1633,6 +1633,7 @@ void PS_Clear (ps_state_t *st)
 	}
 	st->freelist = 0;
 	st->active = 0;
+	st->numactiveeffects = 0;
 	if (st->cfg)
 		for (i = 0; i < st->cfg->numeffects; i++)
 		{
@@ -1654,6 +1655,18 @@ static ps_particle_t *PS_Alloc (ps_state_t *st, int effect, int *index)
 	p = &st->particles[i];
 	st->freelist = p->next;
 	p->next = st->cfg->effects[effect].first;
+	if (p->next < 0)
+	{
+		/* Only the first spawn activates an effect. Keep definition order
+		 * for blending and for deterministic particle recycling. */
+		int slot = st->numactiveeffects++;
+		while (slot > 0 && st->activeeffects[slot - 1] > effect)
+		{
+			st->activeeffects[slot] = st->activeeffects[slot - 1];
+			slot--;
+		}
+		st->activeeffects[slot] = (short) effect;
+	}
 	st->cfg->effects[effect].first = i;
 	p->effect = (short) effect;
 	p->prev = -1;
@@ -2243,7 +2256,7 @@ static void PS_Free (ps_state_t *st, int index)
 void PS_Update (ps_state_t *st, float now, float frametime)
 {
 	ps_config_t	*cfg;
-	int		ei;
+	int		slot, kept = 0;
 
 	if (!st || !st->cfg || !st->particles)
 		return;
@@ -2252,8 +2265,9 @@ void PS_Update (ps_state_t *st, float now, float frametime)
 	if (frametime < 0)
 		frametime = 0;
 
-	for (ei = 0; ei < cfg->numeffects; ei++)
+	for (slot = 0; slot < st->numactiveeffects; slot++)
 	{
+		int		ei = st->activeeffects[slot];
 		ps_effect_t	*e = &cfg->effects[ei];
 		float		grav = e->gravity * frametime;
 		float		friction[3];
@@ -2344,7 +2358,14 @@ void PS_Update (ps_state_t *st, float now, float frametime)
 			}
 			link = &p->next;
 		}
+		if (e->first >= 0)
+		{
+			if (kept != slot)
+				st->activeeffects[kept] = (short) ei;
+			kept++;
+		}
 	}
+	st->numactiveeffects = kept;
 }
 
 float PS_BillboardScale (const ps_effect_t *e, const ps_particle_t *p, float depth)
