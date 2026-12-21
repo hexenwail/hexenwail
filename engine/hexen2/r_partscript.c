@@ -997,12 +997,10 @@ void R_PartScript_Draw (qboolean showtris)
 		R_SetBlend (true);
 		GL_SetAlphaThreshold (0.0f);
 	}
-	for (i = 0; i < ps_cfg->numeffects; i++)
+	for (i = 0; i < ps_st.numactiveeffects; i++)
 	{
-		const ps_effect_t	*e = &ps_cfg->effects[i];
+		const ps_effect_t	*e = &ps_cfg->effects[ps_st.activeeffects[i]];
 
-		if (e->first < 0 || e->type == PS_TYPE_INVISIBLE)
-			continue;
 		if (!showtris)
 		{
 			R_BindTextureSlot (0, PS_EffectTexture (e));
@@ -1071,14 +1069,13 @@ void R_PartScript_DrawSoft (void)
 		return;
 	memset (&tmp, 0, sizeof(tmp));
 
-	for (ei = 0; ei < ps_cfg->numeffects; ei++)
+	for (ei = 0; ei < ps_st.numactiveeffects; ei++)
 	{
-		const ps_effect_t	*e = &ps_cfg->effects[ei];
+		const ps_effect_t	*e = &ps_cfg->effects[ps_st.activeeffects[ei]];
 		qboolean		additive = (e->blend == PS_BLEND_ADDA || e->blend == PS_BLEND_ADDC || e->premul == 2);
 		int			i;
 
-		if (e->first < 0 || e->type == PS_TYPE_INVISIBLE ||
-		    e->blend == PS_BLEND_INVMODA || e->blend == PS_BLEND_INVMODC)
+		if (e->blend == PS_BLEND_INVMODA || e->blend == PS_BLEND_INVMODC)
 			continue;
 		for (i = e->first; i >= 0; i = ps_pool[i].next)
 		{

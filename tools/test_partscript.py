@@ -226,6 +226,22 @@ static int sim (const char *what, int argc, char **argv)
 static unsigned int fz = 1;
 static unsigned int frnd (void) { fz ^= fz << 13; fz ^= fz >> 17; fz ^= fz << 5; return fz; }
 
+/* Both renderers must visit each live particle list exactly once, in
+ * definition order, even if effects spawn between simulation ticks. */
+static void check_draw_order (const ps_state_t *s)
+{
+	int slot = 0;
+	for (int j = 0; j < s->cfg->numeffects; j++)
+		if (s->cfg->effects[j].first >= 0)
+		{
+			if (slot >= s->numactiveeffects || s->activeeffects[slot] != j)
+				abort ();
+			slot++;
+		}
+	if (slot != s->numactiveeffects)
+		abort ();
+}
+
 static void exercise (const char *buf, size_t len)
 {
 	static ps_config_t	c;
@@ -246,9 +262,14 @@ static void exercise (const char *buf, size_t len)
 	{
 		PS_RunEffect (&s, i, o, (i & 1) ? d : NULL, 1 + (frnd () % 3), (i & 2) ? (int) (frnd () % 512) : -1);
 		PS_RunTrail (&s, i, o, e2, 0.02f, -1);
+		check_draw_order (&s);
 		PS_Update (&s, 0.05f * i, 0.05f);
+		check_draw_order (&s);
 	}
 	PS_Update (&s, 1000, 0.1f);
+	check_draw_order (&s);
+	PS_Clear (&s);
+	check_draw_order (&s);
 	(void) PS_Find (&c, "pe_default");
 }
 

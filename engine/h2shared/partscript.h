@@ -216,6 +216,8 @@ typedef struct
 	int		maxparticles;
 	int		freelist;
 	int		active;		/* live particles, all effects */
+	int		numactiveeffects;
+	short		activeeffects[PS_MAX_EFFECTS]; /* nonempty lists in draw order */
 	unsigned int	nextserial;
 	unsigned int	rng;
 	float		time;		/* the clock die is measured against */
