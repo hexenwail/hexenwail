@@ -374,11 +374,8 @@ unsafe fn client_byte(client: *mut u8, member: usize) -> *mut u8 {
 
 // --- the fat PVS ------------------------------------------------------------
 
-/// sv_main.c's `static int fatbytes`.
-static mut FATBYTES: c_int = 0;
-
 /// SV_AddToFatPVS: OR in the PVS of every leaf within 8 units of `org`.
-unsafe fn add_to_fat_pvs(org: &[f32; 3], mut node: *mut u8) {
+unsafe fn add_to_fat_pvs(org: &[f32; 3], mut node: *mut u8, fat: &mut [u8], mut filled: bool) -> bool {
     let f = facts();
     loop {
         // if this is a leaf, accumulate the pvs bits
@@ -386,15 +383,19 @@ unsafe fn add_to_fat_pvs(org: &[f32; 3], mut node: *mut u8) {
         if contents < 0 {
             if contents != ef().contents_solid {
                 let pvs = Mod_LeafPVS(node, SvMain_WorldModel());
-                let fat = SvMain_FatPvs();
-                let n = *(&raw const FATBYTES);
-                let mut i: c_int = 0;
-                while i < n {
-                    *fat.add(i as usize) |= *pvs.add(i as usize);
-                    i += 1;
+                // Mod_LeafPVS returns separate scratch storage. Consume it
+                // before the next leaf overwrites it. The first row replaces
+                // both the initial clear and an OR into zeroes.
+                let row = core::slice::from_raw_parts(pvs, fat.len());
+                if !filled {
+                    fat.copy_from_slice(row);
+                    return true;
+                }
+                for (dst, src) in fat.iter_mut().zip(row) {
+                    *dst |= *src;
                 }
             }
-            return;
+            return filled;
         }
 
         let plane = *node.add(f.node_plane).cast::<*const f32>();
@@ -409,7 +410,7 @@ unsafe fn add_to_fat_pvs(org: &[f32; 3], mut node: *mut u8) {
             node = *children.add(1);
         } else {
             // go down both
-            add_to_fat_pvs(org, *children);
+            filled = add_to_fat_pvs(org, *children, fat, filled);
             node = *children.add(1);
         }
     }
@@ -421,10 +422,12 @@ unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
     let world = SvMain_WorldModel();
     let numleafs = *world.add(ef().model_numleafs).cast::<c_int>();
     let n = (numleafs + 31) >> 3;
-    *(&raw mut FATBYTES) = n;
-    core::ptr::write_bytes(SvMain_FatPvs(), 0, n as usize);
-    add_to_fat_pvs(org, *world.add(facts().model_nodes).cast::<*mut u8>());
-    SvMain_FatPvs()
+    let fat = core::slice::from_raw_parts_mut(SvMain_FatPvs(), n as usize);
+    let root = *world.add(facts().model_nodes).cast::<*mut u8>();
+    if !add_to_fat_pvs(org, root, fat, false) {
+        fat.fill(0); // only solid leaves
+    }
+    fat.as_mut_ptr()
 }
 
 // --- sizes and priorities ---------------------------------------------------

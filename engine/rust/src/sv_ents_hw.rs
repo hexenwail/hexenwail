@@ -566,11 +566,8 @@ unsafe fn vf(ent: *mut u8, member: usize) -> f32 {
 
 // --- the fat PVS --------------------------------------------------------------
 
-/// sv_ents.c's `static int fatbytes`.
-static mut FATBYTES: c_int = 0;
-
 /// SV_AddToFatPVS: OR in the PVS of every leaf within 8 units of `org`.
-unsafe fn add_to_fat_pvs(org: *const f32, mut node: *mut u8) {
+unsafe fn add_to_fat_pvs(org: *const f32, mut node: *mut u8, fat: &mut [u8], mut filled: bool) -> bool {
     let f = facts();
     loop {
         // if this is a leaf, accumulate the pvs bits
@@ -578,15 +575,19 @@ unsafe fn add_to_fat_pvs(org: *const f32, mut node: *mut u8) {
         if contents < 0 {
             if contents != hf().contents_solid {
                 let pvs = Mod_LeafPVS(node, World_SvWorldModel());
-                let fat = SvEntsHw_FatPvs();
-                let n = *(&raw const FATBYTES);
-                let mut i: c_int = 0;
-                while i < n {
-                    *fat.add(i as usize) |= *pvs.add(i as usize);
-                    i += 1;
+                // Mod_LeafPVS returns separate scratch storage. Consume it
+                // before the next leaf overwrites it. The first row replaces
+                // both the initial clear and an OR into zeroes.
+                let row = core::slice::from_raw_parts(pvs, fat.len());
+                if !filled {
+                    fat.copy_from_slice(row);
+                    return true;
+                }
+                for (dst, src) in fat.iter_mut().zip(row) {
+                    *dst |= *src;
                 }
             }
-            return;
+            return filled;
         }
 
         let plane = *node.add(f.node_plane).cast::<*const f32>();
@@ -600,7 +601,7 @@ unsafe fn add_to_fat_pvs(org: *const f32, mut node: *mut u8) {
             node = *children.add(1);
         } else {
             // go down both
-            add_to_fat_pvs(org, *children);
+            filled = add_to_fat_pvs(org, *children, fat, filled);
             node = *children.add(1);
         }
     }
@@ -622,10 +623,12 @@ pub unsafe extern "C" fn SV_FatPVS(org: *const f32) -> *mut u8 {
             hf().fatpvs_size as c_int,
         );
     }
-    *(&raw mut FATBYTES) = n;
-    core::ptr::write_bytes(SvEntsHw_FatPvs(), 0, n as usize);
-    add_to_fat_pvs(org, *world.add(facts().model_nodes).cast::<*mut u8>());
-    SvEntsHw_FatPvs()
+    let fat = core::slice::from_raw_parts_mut(SvEntsHw_FatPvs(), n as usize);
+    let root = *world.add(facts().model_nodes).cast::<*mut u8>();
+    if !add_to_fat_pvs(org, root, fat, false) {
+        fat.fill(0); // only solid leaves
+    }
+    fat.as_mut_ptr()
 }
 
 // --- the packed missiles and ravens -------------------------------------------
