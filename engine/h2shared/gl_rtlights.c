@@ -62,6 +62,7 @@ static const qmodel_t	*rtl_model;	/* the world the set was built for */
  * Mod_LeafPVS's layout (bit i is leaf i + 1), so the PVS test is a byte AND. */
 static byte		*rtl_leafbits;
 static int		rtl_leafbytes;
+static const mleaf_t	*rtl_pvsleaf;
 
 /* The last selection's counts, for r_rtworld_stats. */
 static int		rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum, rtl_stat_kept, rtl_stat_dropped;
@@ -180,6 +181,7 @@ static void RTL_LoadLights (rtl_source_t source)
 {
 	int	i, kept;
 
+	rtl_pvsleaf = NULL;
 	free (rtl_leafbits);
 	rtl_leafbits = NULL;
 	rtl_leafbytes = 0;
@@ -436,7 +438,8 @@ static qboolean RTL_LeafSetsOverlap (const byte *a, const byte *b, int bytes)
 int R_RTLights_Select (const rtlight_t **out, int max)
 {
 	static rtlrank_t	rank[RTL_MAX_LIGHTS];
-	const byte	*pvs = NULL;
+	static byte	visible[RTL_MAX_LIGHTS];
+	qboolean	use_pvs = false;
 	int		i, j, n = 0;
 
 	rtl_stat_off = rtl_stat_pvs = rtl_stat_frustum = rtl_stat_kept = rtl_stat_dropped = 0;
@@ -444,7 +447,19 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 	if (!R_RTLights_Shading () || max < 0 || (!max && !r_rtworld_stats.integer))
 		return 0;
 	if (!r_novis.integer && r_viewleaf && rtl_leafbits)
-		pvs = Mod_LeafPVS (r_viewleaf, cl.worldmodel);
+	{
+		use_pvs = true;
+		/* Both leaf sets are fixed until the next light load. Cache only
+		 * their intersection, never the shared decompression buffer.
+		 * Include switched-off lights so style changes need no rebuild. */
+		if (rtl_pvsleaf != r_viewleaf)
+		{
+			const byte *pvs = Mod_LeafPVS (r_viewleaf, cl.worldmodel);
+			for (i = 0; i < rtl_numlights; i++)
+				visible[i] = RTL_LeafSetsOverlap (rtl_leafbits + i * rtl_leafbytes, pvs, rtl_leafbytes);
+			rtl_pvsleaf = r_viewleaf;
+		}
+	}
 
 	for (i = 0; i < rtl_numlights; i++)
 	{
@@ -461,15 +476,10 @@ int R_RTLights_Select (const rtlight_t **out, int max)
 			rtl_stat_empty++;
 			continue;
 		}
-		if (pvs)
+		if (use_pvs && !visible[i])
 		{
-			const byte	*bits = rtl_leafbits + i * rtl_leafbytes;
-
-			if (!RTL_LeafSetsOverlap (bits, pvs, rtl_leafbytes))
-			{
-				rtl_stat_pvs++;
-				continue;
-			}
+			rtl_stat_pvs++;
+			continue;
 		}
 		for (j = 0; j < 4; j++)
 			if (DotProduct (l->origin, frustum[j].normal) - frustum[j].dist <= -l->radius)

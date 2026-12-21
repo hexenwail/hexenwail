@@ -410,6 +410,7 @@ static int rtl_numlights;
 static const qmodel_t *rtl_model;
 static byte *rtl_leafbits;
 static int rtl_leafbytes;
+static const mleaf_t *rtl_pvsleaf;
 static int rtl_stat_off, rtl_stat_pvs, rtl_stat_frustum, rtl_stat_kept, rtl_stat_dropped;
 static int rtl_stat_empty, rtl_stat_faded;
 """
@@ -492,10 +493,10 @@ int main (void)
         rtl_lights[i].origin[0] = 10.0f * i; rtl_lights[i].origin[1] = 0; rtl_lights[i].origin[2] = 0;
         rtl_lights[i].radius = 100; rtl_lights[i].style = i;
         rtl_lights[i].color[0] = 1;
-        bits[i] = 1;            /* leaf 1 */
+        bits[i] = i == 3 ? 2 : 1;
     }
     r_origin[0] = 0;
-    pvsbits[0] = 1;
+    pvsbits[0] = 3;
     sel ("all", 8);                       /* ranked by radius / distance, nearest first */
     sel ("cap", 2);
     /* 4141/4142 beats 4140/4141 for the last slot, but both round to
@@ -553,12 +554,19 @@ int main (void)
     d_lightstylevalue[2] = 0;
     sel ("styleoff", 8);
     d_lightstylevalue[2] = 264;
-    bits[3] = 2;                          /* leaf 2 only, not in the PVS */
+    r_viewleaf = &leafs[2];
+    d_lightstylevalue[3] = 0;
+    /* Change leaves while light 3 is switched off. Its old visibility
+       must not survive when the style turns back on in the same leaf. */
+    pvsbits[0] = 1;
+    sel ("offleaf", 8);
+    d_lightstylevalue[3] = 264;
     sel ("pvs", 8);
     r_novis.integer = 1;
     sel ("novis", 8);
     r_novis.integer = 0;
-    bits[3] = 3;
+    r_viewleaf = &leafs[1];
+    pvsbits[0] = 3;
     sel ("pvs2", 8);
     rtl_lights[1].origin[0] = -1100;      /* exactly radius behind the plane: culled */
     sel ("frustum", 8);
@@ -604,6 +612,7 @@ no output 0 faded 1
 reach n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 4
 near n=2 off=0 pvs=0 fr=0 kept=2 drop=3 : 0 1
 styleoff n=4 off=1 pvs=0 fr=0 kept=4 drop=0 : 0 1 3 4
+offleaf n=4 off=1 pvs=0 fr=0 kept=4 drop=0 : 0 1 2 4
 pvs n=4 off=0 pvs=1 fr=0 kept=4 drop=0 : 0 1 2 4
 novis n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
 pvs2 n=5 off=0 pvs=0 fr=0 kept=5 drop=0 : 0 1 2 3 4
@@ -782,8 +791,8 @@ MUTANTS = [
     (GLUE, "select: style off kept", "if (d_lightstylevalue[l->style] <= 0)",
      "if (d_lightstylevalue[l->style] < 0)"),
     (GLUE, "select: empty lights take slots", "if (!RTL_HasOutput (l))", "if (0)"),
-    (GLUE, "select: no PVS cull", "if (!RTL_LeafSetsOverlap (bits, pvs, rtl_leafbytes))",
-     "if (!RTL_LeafSetsOverlap (bits, pvs, rtl_leafbytes) && 0)"),
+    (GLUE, "select: no PVS cull", "if (use_pvs && !visible[i])",
+     "if (use_pvs && !visible[i] && 0)"),
     (GLUE, "select: r_novis ignored", "	if (!r_novis.integer && r_viewleaf && rtl_leafbits)",
      "	if (r_viewleaf && rtl_leafbits)"),
     (GLUE, "select: frustum boundary", "frustum[j].dist <= -l->radius)", "frustum[j].dist < -l->radius)"),
