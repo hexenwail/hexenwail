@@ -8,10 +8,22 @@ import sys
 import tempfile
 import unittest
 
+from campaign_item_survey import pickup_routes
 from test_crouch_survey import Builder
 
 
 class CampaignSurveyTest(unittest.TestCase):
+    def test_first_matching_pickup_controls_the_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            header = Path(tmp) / 'routes.h'
+            header.write_text('''static const qp_pickup_t qp_pickups[] = {
+                /* An inactive rule: {"flask", "SUB_Remove", 0}, */
+                {"flask",
+                 "item_health", 2},
+                {"flask", "SUB_Remove", 0},
+            };''')
+            self.assertEqual(pickup_routes(header)['flask'], ('item_health', '2'))
+
     def test_invalid_spawnflags_name_map_and_entity(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'flags.bsp'

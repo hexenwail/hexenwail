@@ -48,7 +48,7 @@ def pickup_routes(header=None):
             raise ValueError(f'{header}: unrecognized pickup route: {body[pos:pos + 80]}')
         pos = row.end()
         source, target, flags = row.groups()
-        routes[source] = target, flags
+        routes.setdefault(source, (target, flags))  # QP_PickupIndex returns the first match.
     return routes
 
 
