@@ -4165,20 +4165,31 @@ static unsigned int AllocBlock (int w, int h, int *x, int *y)
 		 * is what must not overlap anything else. */
 		for (i = 0; i <= BLOCK_WIDTH - padw; i++)
 		{
+			/* Scan from the right. A column at least as high as best
+			 * rules out every start through that column, ties included.
+			 * On success the rightmost peak does the same for the new
+			 * best. The loop increment resumes just beyond it. */
+			int peak = i;
 			best2 = 0;
-
-			for (j = 0; j < padw; j++)
+			for (j = i + padw - 1; j >= i; j--)
 			{
-				if (allocated[texnum][i+j] >= best)
-					break;
-				if (allocated[texnum][i+j] > best2)
-					best2 = allocated[texnum][i+j];
+				int height = allocated[texnum][j];
+				if (height > best2)
+				{
+					peak = j;
+					best2 = height;
+					if (best2 >= best)
+						break;
+				}
 			}
-			if (j == padw)
-			{	// this is a valid spot
+			if (best2 < best)
+			{
 				*x = i;
 				*y = best = best2;
+				if (!best)
+					break;
 			}
+			i = peak;
 		}
 
 		if (best + padh > BLOCK_HEIGHT)
