@@ -3300,6 +3300,60 @@ static void M_Options_Draw (void)
 }
 
 
+/* Filter in place so resetting controls doesn't replay a mod's startdemos
+ * or video settings. A saved profile can also contain an explicit unbindall. */
+static char *M_BindingScript (const char *name, qboolean saved)
+{
+	unsigned int	path_id;
+	char		*text, *cmd, *end, *out;
+
+	text = (char *) FS_LoadTempFile (name, &path_id);
+	if (!text || path_id != FS_GetGamedirPathID ())
+		return NULL;
+	out = cmd = text;
+
+	while (*cmd)
+	{
+		qboolean quoted = false;
+
+		/* Match Cbuf_Execute: a quoted binding can itself contain ';'. */
+		for (end = cmd; *end && *end != '\n' && (*end != ';' || quoted); end++)
+			if (*end == '"')
+				quoted = !quoted;
+		if (*end)
+			*end++ = '\0';
+		while (*cmd == ' ' || *cmd == '\t')
+			cmd++;
+		if ((!q_strncasecmp (cmd, "bind", 4) && (cmd[4] == ' ' || cmd[4] == '\t')) ||
+		    (saved && !q_strcasecmp (cmd, "unbindall")))
+		{
+			size_t len = strlen (cmd);
+			if (out != cmd)
+				memmove (out, cmd, len);
+			out += len;
+			if (*end)
+				*out++ = '\n';
+		}
+		cmd = end;
+	}
+	*out = '\0';
+	return text;
+}
+
+static void M_QueueModBinds (void)
+{
+	char *binds;
+	if (FS_GetGamedirPathID () == 1U || FS_GetGamedirPathID () == FS_GetPortalsPathID () ||
+	    FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg"))
+		return;
+	binds = M_BindingScript ("autoexec.cfg", false);
+	if (binds && *binds)
+	{
+		Cbuf_AddText (binds);
+		Cbuf_AddText ("\n");
+	}
+}
+
 /* What Enter on an Options row does; the Quake options page (#1227) runs
  * the same actions. */
 static void M_Options_Enter (int opt)
@@ -3331,6 +3385,7 @@ static void M_Options_Enter (int opt)
 		 * a fresh install hitting Reset Defaults still gets
 		 * classic mouse-turn-only without the +mlook here. */
 		Cbuf_AddText ("unbindall\nexec default.cfg\n+mlook\n");
+		M_QueueModBinds ();
 		vid.recalc_refdef = 1;
 		break;
 	}
@@ -7464,42 +7519,76 @@ static void M_Gamepad_Key (int k)
 //=============================================================================
 /* KEYS MENU */
 
-/* Engine defaults. These seed the runtime row list built by M_BuildBindList();
- * a mod's bindlist.lst is appended after them, never in place of them. */
-static const char *bindnames[][2] =
+/* The player, not the map, determines which impulses are meaningful. */
+enum { KB_HEXEN = 1, KB_SOT = 2, KB_QUAKE = 4, KB_H2 = KB_HEXEN | KB_SOT,
+       KB_ALL = KB_H2 | KB_QUAKE };
+
+static int M_ControlProfile (void)
 {
-	{"+attack",		"attack"},
-	{"impulse 10",		"next weapon"},
-	{"impulse 12",		"prev.weapon"},
-	{"impulse 1",		"weapon 1"},
-	{"impulse 2",		"weapon 2"},
-	{"impulse 3",		"weapon 3"},
-	{"impulse 4",		"weapon 4"},
-	{"+jump",		"jump / swim up"},
-	{"+forward",		"walk forward"},
-	{"+back",		"backpedal"},
-	{"+left",		"turn left"},
-	{"+right",		"turn right"},
-	{"+speed",		"run"},
-	{"+moveleft",		"step left"},
-	{"+moveright",		"step right"},
-	{"+strafe",		"sidestep"},
-	{"+crouch",		"crouch"},
-	{"+lookup",		"look up"},
-	{"+lookdown",		"look down"},
-	{"centerview",		"center view"},
-	{"togglechase",		"3rd person"},
-	{"+moveup",		"swim up"},
-	{"+movedown",		"swim down"},
-	{"impulse 13",		"lift object"},
-	{"invuse",		"use inv item"},
-	{"impulse 44",		"drop inv item"},
-	{"+showinfo",		"full inventory"},
-	{"+showdm",		"info / frags"},
-	{"toggle_dm",		"toggle frags"},
-	{"+infoplaque",		"objectives"},	/* command to display the mission pack's objectives */
-	{"invleft",		"inv move left"},
-	{"invright",		"inv move right"},
+	int mode = FS_QuakeMode ();
+	if (mode == FS_QUAKE_PROGS || mode == FS_QUAKE_PLAYER)
+		return KB_QUAKE;
+	return !q_strcasecmp (fs_gamedir_nopath, "sot") ? KB_SOT : KB_HEXEN;
+}
+
+/* One source of truth for Key Setup order and modern keyboard/mouse binds.
+ * A zero key leaves the shipped binding alone. */
+static const struct
+{
+	int profiles, key;
+	const char *command, *label;
+} controls[] =
+{
+	{KB_ALL, 'w', "+forward", "move forward"},
+	{KB_ALL, 's', "+back", "move back"},
+	{KB_ALL, 'a', "+moveleft", "strafe left"},
+	{KB_ALL, 'd', "+moveright", "strafe right"},
+	{KB_ALL, K_SPACE, "+jump", "jump / swim up"},
+	{KB_ALL, K_SHIFT, "+speed", "run / walk"},
+	{KB_H2, K_CTRL, "+crouch", "crouch"},
+	{KB_QUAKE, K_CTRL, "+movedown", "swim down"},
+	{KB_ALL, K_MOUSE1, "+attack", "attack"},
+	{KB_SOT, K_MOUSE2, "+impulseuse", "alt fire"},
+	{KB_SOT, 'e', "impulse 5", "use"},
+	{KB_SOT, K_ALT, "impulse 22", "sneak"},
+	{KB_SOT, K_TAB, "+showmap", "map / items"},
+	{KB_HEXEN, 'e', "invuse", "use inv item"},
+	{KB_SOT, 'f', "invuse", "use inv item"},
+	{KB_HEXEN, K_TAB, "+showinfo", "full inventory"},
+	{KB_QUAKE, K_TAB, "+showinfo", "scoreboard"},
+	{KB_ALL, K_MWHEELUP, "impulse 10", "next weapon"},
+	{KB_ALL, K_MWHEELDOWN, "impulse 12", "prev weapon"},
+	{KB_ALL, '1', "impulse 1", "weapon 1"},
+	{KB_ALL, '2', "impulse 2", "weapon 2"},
+	{KB_ALL, '3', "impulse 3", "weapon 3"},
+	{KB_ALL, '4', "impulse 4", "weapon 4"},
+	{KB_QUAKE, '5', "impulse 5", "weapon 5"},
+	{KB_QUAKE, '6', "impulse 6", "weapon 6"},
+	{KB_QUAKE, '7', "impulse 7", "weapon 7"},
+	{KB_QUAKE, '8', "impulse 8", "weapon 8"},
+	{KB_H2, 'q', "invleft", "prev item"},
+	{KB_H2, 'r', "invright", "next item"},
+	{KB_HEXEN, 'f', "impulse 13", "lift object"},
+	{KB_SOT, K_MOUSE3, "impulse 13", "lift object"},
+	{KB_H2, 'g', "impulse 44", "drop inv item"},
+	{KB_H2, 0, "+showdm", "info / frags"},
+	{KB_H2, 0, "toggle_dm", "toggle frags"},
+	{KB_H2, 'o', "+infoplaque", "objectives"},
+	{KB_ALL, 0, "+left", "turn left"},
+	{KB_ALL, 0, "+right", "turn right"},
+	{KB_ALL, 0, "+strafe", "sidestep"},
+	{KB_ALL, 0, "+lookup", "look up"},
+	{KB_ALL, 0, "+lookdown", "look down"},
+	{KB_ALL, 0, "centerview", "center view"},
+	{KB_ALL, 0, "togglechase", "3rd person"},
+	{KB_ALL, K_F11, "togglezoom", "zoom"},
+	{KB_ALL, 't', "messagemode", "chat"},
+	{KB_ALL, 0, "+moveup", "swim up"},
+	{KB_H2, 0, "+movedown", "swim down"}
+};
+
+static const char *const artifacts[][2] =
+{
 	{"impulse 100",		"inv:torch"},
 	{"impulse 101",		"inv:qrtz flask"},
 	{"impulse 102",		"inv:mystic urn"},
@@ -7517,7 +7606,67 @@ static const char *bindnames[][2] =
 	{"impulse 114",		"inv:icon defn"}
 };
 
-#define	NUM_ENGINE_BINDS	(sizeof(bindnames)/sizeof(bindnames[0]))
+#define NUM_CONTROLS (sizeof(controls) / sizeof(controls[0]))
+#define NUM_ARTIFACTS (sizeof(artifacts) / sizeof(artifacts[0]))
+
+static void M_DefaultControls_f (void)
+{
+	int profile = M_ControlProfile ();
+	size_t i;
+
+	if (!strcmp (Cmd_Argv (1), "inherited"))
+	{
+		unsigned int source;
+
+		/* Modernize inherited base controls (including loose Portals
+		 * defaults), never a mod's own default.cfg or a user's copy. */
+		if (!FS_FileExists ("default.cfg", &source) || source == FS_GetGamedirPathID ())
+			return;
+		if (source == 1U)
+		{
+			if (FS_UserdirHasFile ("data1", "default.cfg"))
+				return;
+		}
+		else if (source != FS_GetPortalsPathID () || FS_UserdirHasFile ("portals", "default.cfg"))
+			return;
+	}
+	else if (!strcmp (Cmd_Argv (1), "autoexec"))
+	{
+		/* SoT ships a config.cfg starting with unbindall, then assigns
+		 * special keys again in autoexec. Saved controls take priority. */
+		if (profile != KB_SOT || FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg"))
+			return;
+		if (FS_UserdirHasFile (fs_gamedir_nopath, "config.cfg"))
+		{
+			char *saved = M_BindingScript ("config.cfg", true);
+			if (saved && *saved)
+				Cbuf_InsertText (saved);
+			return;
+		}
+	}
+
+	/* Remove retail duplicates that crowd the current keys off the row. */
+	Key_SetBinding (',', NULL);
+	Key_SetBinding ('.', NULL);
+	Key_SetBinding ('/', NULL);
+	if (profile != KB_SOT)
+		Key_SetBinding (K_MOUSE2, "+jump");
+	else
+		Key_SetBinding ('5', NULL);
+	if (profile == KB_QUAKE)
+	{
+		Key_SetBinding (K_ENTER, NULL);
+		Key_SetBinding ('[', NULL);
+		Key_SetBinding (']', NULL);
+		Key_SetBinding ('\\', NULL);
+		Key_SetBinding ('q', "impulse 12");
+		Key_SetBinding ('e', "impulse 10");
+		Key_SetBinding (K_MOUSE3, NULL);
+	}
+	for (i = 0; i < NUM_CONTROLS; i++)
+		if ((controls[i].profiles & profile) && controls[i].key)
+			Key_SetBinding (controls[i].key, controls[i].command);
+}
 
 /* Mod-supplied rows, parsed from the gamedir's bindlist.lst. Caps are hard:
  * a malformed or hostile file must degrade to "engine binds only", not crash.
@@ -7536,9 +7685,8 @@ typedef struct
 static modbind_t	modbinds[MAX_MOD_BINDS];
 
 /* The list the menu actually renders: engine rows, then mod rows. Entries
- * point either at the bindnames literals or into modbinds, so nothing here
- * is dynamically allocated and nothing can leak across rebuilds. */
-static const char	*keys_bindlist[NUM_ENGINE_BINDS + MAX_MOD_BINDS][2];
+ * point either at literals or into modbinds. */
+static const char	*keys_bindlist[NUM_CONTROLS + NUM_ARTIFACTS + MAX_MOD_BINDS][2];
 static int		keys_numcommands;
 
 #define KEYS_SIZE 14
@@ -7623,14 +7771,22 @@ void M_BuildBindList (void)
 {
 	const char	*data;
 	size_t		i;
-	int		n;
+	int		n, profile = M_ControlProfile ();
 
-	for (i = 0; i < NUM_ENGINE_BINDS; i++)
+	keys_numcommands = 0;
+	for (i = 0; i < NUM_CONTROLS; i++)
 	{
-		keys_bindlist[i][0] = bindnames[i][0];
-		keys_bindlist[i][1] = bindnames[i][1];
+		if (!(controls[i].profiles & profile))
+			continue;
+		keys_bindlist[keys_numcommands][0] = controls[i].command;
+		keys_bindlist[keys_numcommands++][1] = controls[i].label;
 	}
-	keys_numcommands = (int) NUM_ENGINE_BINDS;
+	if (profile & KB_H2)
+		for (i = 0; i < NUM_ARTIFACTS; i++)
+		{
+			keys_bindlist[keys_numcommands][0] = artifacts[i][0];
+			keys_bindlist[keys_numcommands++][1] = artifacts[i][1];
+		}
 
 	memset (modbinds, 0, sizeof(modbinds));
 
@@ -7663,9 +7819,13 @@ void M_BuildBindList (void)
 			continue;		/* nothing here would run it; reuse the slot */
 		}
 
-		keys_bindlist[keys_numcommands][0] = modbinds[n].command;
-		keys_bindlist[keys_numcommands][1] = modbinds[n].label;
-		keys_numcommands++;
+		for (i = 0; i < (size_t) keys_numcommands; i++)
+			if (!q_strcasecmp (keys_bindlist[i][0], modbinds[n].command))
+				break;
+		if (i == (size_t) keys_numcommands)
+			keys_numcommands++;
+		keys_bindlist[i][0] = modbinds[n].command;
+		keys_bindlist[i][1] = modbinds[n].label;
 		n++;
 	}
 
@@ -7722,17 +7882,14 @@ static void M_FindKeysForCommand (const char *command, int *twokeys)
 static void M_UnbindCommand (const char *command)
 {
 	int		j;
-	int		l;
 	char	*b;
-
-	l = strlen(command);
 
 	for (j = 0; j < MAX_KEYS; j++)
 	{
 		b = keybindings[j];
 		if (!b)
 			continue;
-		if (!strncmp (b, command, l) )
+		if (!strcmp (b, command))
 			Key_SetBinding (j, NULL);
 	}
 }
@@ -7770,18 +7927,15 @@ static void M_FindDoubleKeysForCommand (const char *command, int *twokeys)
 static void M_UnbindDoubleCommand (const char *command)
 {
 	int		j;
-	int		l;
 	char	*b;
 	char	cmd[80];
-
-	l = strlen(command);
 
 	for (j = 0; j < MAX_KEYS; j++)
 	{
 		b = doublebindings[j];
 		if (!b)
 			continue;
-		if (!strncmp (b, command, l))
+		if (!strcmp (b, command))
 		{
 			q_snprintf (cmd, sizeof(cmd), "unbind2 \"%s\"\n", Key_KeynumToString(j));
 			Cbuf_InsertText (cmd);
@@ -13391,6 +13545,7 @@ void M_Init (void)
 	Cmd_AddCommand ("menu_setup", M_Menu_Setup_f);
 	Cmd_AddCommand ("menu_options", M_Menu_Options_f);
 	Cmd_AddCommand ("menu_keys", M_Menu_Keys_f);
+	Cmd_AddCommand ("defaultcontrols", M_DefaultControls_f);
 	Cmd_AddCommand ("menu_video", M_Menu_Video_f);
 	Cmd_AddCommand ("help", M_Menu_Help_f);
 	Cmd_AddCommand ("menu_mods", M_Menu_Mods_f);
