@@ -200,7 +200,8 @@ def main():
     summary.add_argument('--outcome-totals', action='store_true',
                          help='count placements by Quake replacement or removal; keep the original classname for unrouted pickups')
     parser.add_argument('--puzzle', metavar='ID',
-                        help='show placements and gates for this exact ID, their other required pieces, and direct target links to hidden pickups')
+                        help='trace this exact puzzle ID: pickups, displays, entities that target hidden pickups, '
+                             'gates, other pieces those gates require, and entities the gates target')
     parser.add_argument('--skill', type=int, choices=range(4),
                         help='apply the skill exclusion flags (2 and 3 share a flag)')
     mode = parser.add_mutually_exclusive_group()
