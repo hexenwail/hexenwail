@@ -175,6 +175,8 @@ def main():
                       help='omit entities excluded from solo play; keep all class placements for the Quake player')
     mode.add_argument('--coop', dest='mode_mask', action='store_const', const=0x10000,
                       help='omit campaign entities excluded from cooperative play')
+    mode.add_argument('--deathmatch', dest='mode_mask', action='store_const', const=0x8000,
+                      help='apply deathmatch spawn flags to campaign maps; dedicated ravdm maps remain excluded')
     args = parser.parse_args()
     if args.puzzle is not None and not args.puzzle.strip():
         parser.error('--puzzle requires a nonempty puzzle ID')
