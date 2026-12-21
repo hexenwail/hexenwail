@@ -483,7 +483,9 @@ check_tree() {
 			echo "FAIL: $rs cites $sha, which no upstream branch contains -- a local"
 			echo "      commit has no URL; push it to quake-srp or cite one that is there"
 			bad=1
-		elif [ "$(srp_git cat-file -t "$sha:$srp" 2>/dev/null)" != blob ]; then
+		# A symlink is a Git blob too, but contains a path, not the cited source.
+		elif ! srp_git --literal-pathspecs ls-tree "$sha" -- "$srp" |
+			grep -Eq '^100(644|755) blob '; then
 			echo "FAIL: $rs cites $srp at $sha, which is not a file in quake-srp there"
 			bad=1
 		else
@@ -727,6 +729,7 @@ srp_repo=$scratch/quake-srp
 mkdir -p "$srp_repo/quake-rs/src/server"
 printf '[package]\nname = "quake-rs"\nlicense = "GPL-2.0-or-later"\n' >"$srp_repo/quake-rs/Cargo.toml"
 printf '//! SV_Move.\n' >"$srp_repo/quake-rs/src/server/sv_world.rs"
+ln -s sv_world.rs "$srp_repo/quake-rs/src/server/world_link.rs"
 git -C "$srp_repo" init -q
 git -C "$srp_repo" add -A
 srp_gpl=$(srp_commit "$srp_repo" gpl)
@@ -912,6 +915,11 @@ fresh_copy
 borrow engine/rust/src/crc.rs quake-rs/src/server/sv_phys.rs "$srp_gpl"
 QUAKE_SRP_DIR=$srp_repo expect fail "cited path absent at the cited commit" \
 	'crc\.rs cites quake-rs/src/server/sv_phys\.rs at [0-9a-f]{40}, which is not a file in quake-srp there'
+
+fresh_copy
+borrow engine/rust/src/crc.rs quake-rs/src/server/world_link.rs "$srp_gpl"
+QUAKE_SRP_DIR=$srp_repo expect fail "citation names a symlink rather than source bytes" \
+	'crc\.rs cites quake-rs/src/server/world_link\.rs at [0-9a-f]{40}, which is not a file in quake-srp there'
 
 fresh_copy
 borrow engine/rust/src/crc.rs quake-rs/src/server "$srp_gpl"
