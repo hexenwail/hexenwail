@@ -4180,7 +4180,8 @@ const FS_GAME_MAXDIRS: usize = 16;
 /// folds in and a runtime switch all report what is actually mounted.  Each
 /// gamedir is one path_id (its basedir and userdir halves share it), and the
 /// Quake PAK's path_id 0 is no gamedir.
-unsafe fn fs_game_names(out: &mut [c_char; FS_GAMENAMES_LEN]) {
+#[export_name = "FS_GameNames"]
+unsafe extern "C" fn fs_game_names(out: &mut [c_char; FS_GAMENAMES_LEN]) {
     let mut names: [*const c_char; 32] = [core::ptr::null(); 32];
     let mut ids = [0 as c_uint; 32];
     let mut n = 0usize;

@@ -3301,10 +3301,7 @@ userdir halves share it), and the Quake PAK's path_id 0 is no gamedir.
 ================
 */
 #if !defined(SERVERONLY)
-#define	FS_GAMENAMES_LEN	1024
-#define	FS_GAME_MAXDIRS		16
-
-static void FS_GameNames (char *out, size_t size)
+void FS_GameNames (char out[FS_GAMENAMES_LEN])
 {
 	const char	*names[32];
 	unsigned int	ids[32];
@@ -3330,8 +3327,8 @@ static void FS_GameNames (char *out, size_t size)
 	while (n--)
 	{
 		if (*out)
-			q_strlcat (out, ";", size);
-		q_strlcat (out, names[n], size);
+			q_strlcat (out, ";", FS_GAMENAMES_LEN);
+		q_strlcat (out, names[n], FS_GAMENAMES_LEN);
 	}
 }
 
@@ -3359,7 +3356,7 @@ static void Host_Game_f (void)
 	qboolean	legacy_portals = false;
 	cvar_t		*var;
 
-	FS_GameNames (current, sizeof(current));
+	FS_GameNames (current);
 	if (Cmd_Argc() < 2)
 	{
 		Con_Printf ("\"game\" is \"%s\"\n", current);
@@ -3617,7 +3614,7 @@ static void Host_Game_f (void)
 	Cbuf_AddText ("unbindall\nunaliasall\n");
 	Cbuf_AddText (Cmd_StartupScript ());
 	Cbuf_AddText ("vid_unlock\n");
-	FS_GameNames (names, sizeof(names));
+	FS_GameNames (names);
 	Con_Printf ("\n\"game\" changed to \"%s\"\n", names);
 }
 #endif	/* !SERVERONLY */

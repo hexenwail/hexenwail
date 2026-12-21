@@ -6178,87 +6178,25 @@ static const char *game_labels[GAME_ITEMS] = {
 };
 
 /*
-===============
-M_Game_GamecodeShown
-
-sv_gamecode folded onto what this install can actually reach: the state the
-Gamecode row names, the one its note describes and the one its rotation
-starts from.  One function for all three, so a press can never move to the
-state the row already shows.
-
-A config carrying state 1 from a bundled build, read on a build that ships
-no bundle, would otherwise read "Bundled" for a load that cannot happen:
-PR_BundledProgsPath gates on the same three conditions PR_GamecodeAvailable
-tests, so with it false the install's own file is what loads.  Rotating the
-row is not what makes this true, so the fold cannot live in the rotation --
-the row has to read correctly before it is ever touched.  Likewise a variant
-this build did not ship loads state 1's file, so it reads as that.
-===============
-*/
+ * Both gamecode selectors start from the reachable package the player
+ * sees, not a stale archived ID or the running campaign's latch. */
 static int M_Game_GamecodeShown (void)
 {
-	int	gc = PR_GamecodeWanted ((int)Cvar_VariableValue("sv_gamecode"));
-
-	if (gc == GAMECODE_JSHEXEN2 && !PR_GamecodeVariantAvailable(gc))
-		gc = GAMECODE_BUNDLE;
-	if (gc != GAMECODE_INSTALL && gc != GAMECODE_PAKONLY && !PR_GamecodeAvailable())
-		gc = GAMECODE_INSTALL;
-	if (gc == GAMECODE_PAKONLY && !PR_GamecodePakOnlyAvailable())
-		gc = GAMECODE_INSTALL;
-	return gc;
+	return PR_GamecodeShown ((int)Cvar_VariableValue("sv_gamecode"));
 }
 
-/*
-===============
-M_Game_RotateGamecode
+static const char *M_Game_GamecodeLabel (void)
+{
+	return PR_GamecodePackage (M_Game_GamecodeShown ())->label;
+}
 
-A rotation, not a flip, and how far it rotates depends on the install: state
-2 (the pak copy specifically) is only a distinct outcome where a loose file
-is hiding that copy.  Everywhere else it resolves the identical file state 0
-does, and stepping through a setting that changes nothing is the inert
-control M_Game_IsSkip hides the whole row to avoid.  uhexen2-nt96.
-===============
-*/
 static void M_Game_RotateGamecode (int dir)
 {
-	int	avail[4];
-	int	n = 0, cur = 0, i;
-	int	v;
+	int shown = M_Game_GamecodeShown ();
+	int next = PR_GamecodeStep (shown, dir);
 
-	/* Build the reachable states rather than assuming a count.  State 1 and
-	 * state 2 are independently available -- a bundle-less install can offer
-	 * 0 and 2, which the old fixed "2 states, and a 3rd if pak-only" shape
-	 * could not express and would have rotated into the unreachable state 1. */
-	avail[n++] = GAMECODE_INSTALL;		/* the install's own file */
-	if (PR_GamecodeAvailable())
-		avail[n++] = GAMECODE_BUNDLE;	/* the bundle beside the engine */
-	if (PR_GamecodePakOnlyAvailable())
-		avail[n++] = GAMECODE_PAKONLY;	/* the pak copy specifically */
-	/* A variant only where this build shipped it: a rotation step that names
-	 * a variant that is not there would load state 1's file under another
-	 * name.  GitHub #164. */
-	if (PR_GamecodeVariantAvailable(GAMECODE_JSHEXEN2))
-		avail[n++] = GAMECODE_JSHEXEN2;	/* jsHexen2-progs */
-
-	/* Start from the state the row shows, folded exactly as it is drawn:
-	 * CVAR_ARCHIVE means the config may come from an install with different
-	 * answers above, or from a build with other states, and starting from
-	 * anything else spends the first press moving to the state already on
-	 * screen.  Every folded state is in avail[], so cur always lands. */
-	v = M_Game_GamecodeShown ();
-	for (i = 0; i < n; i++)
-	{
-		if (avail[i] == v)
-		{
-			cur = i;
-			break;
-		}
-	}
-
-	cur = (cur + dir) % n;
-	if (cur < 0)
-		cur += n;
-	Cvar_SetValue ("sv_gamecode", avail[cur]);
+	if (next != shown)
+		Cvar_SetValue ("sv_gamecode", next);
 }
 
 static qboolean M_Game_IsSkip (int i)
@@ -6280,16 +6218,7 @@ static qboolean M_Game_IsSkip (int i)
 #else
 	if (i == GAME_CONTRANS) return true;	/* only the rasterizer uses contrans */
 #endif
-	/* Hidden only when there is genuinely nothing to choose between.  A
-	 * bundle is one way to have a second state, not the only one: on a
-	 * bundle-less build a loose progs.dat hiding the pak copy makes "Loose"
-	 * and "Pak" distinct loads, and gating on the bundle alone hid the row
-	 * from exactly the player who needed it -- one carrying a stale
-	 * hand-copied gamecode, whose only other remedy was to delete the file
-	 * by hand.  -vanillaprogs still hides it outright, since both predicates
-	 * answer false under it.  uhexen2-vbnx, uhexen2-uw6y. */
-	if (i == GAME_GAMECODE &&
-	    !PR_GamecodeAvailable() && !PR_GamecodePakOnlyAvailable()) return true;
+	if (i == GAME_GAMECODE && !PR_GamecodeHasChoice ()) return true;
 	return M_Filter_Active() && !M_Filter_Matches(game_labels[i]);
 }
 
@@ -6442,13 +6371,6 @@ static void M_Game_AdjustSliders (int dir)
 	}
 }
 
-/* Below the loaded code, reserve two help lines and the search prompt. */
-/* jsHexen2-progs ships for portals/ only; everywhere else the bundled Updated
- * copy runs (PR_BundledProgsPath).  tools/test_gamecode_variant.py holds it
- * to M_ROWNOTE_MAX, which test_menu_row_notes.py cannot see through the
- * conditional. */
-#define	M_GAMECODE_JSHEXEN2_NOTE	"Plays with -portals; else Bundled"
-
 static const char *M_Game_Note (int row)
 {
 	switch (row)
@@ -6456,11 +6378,6 @@ static const char *M_Game_Note (int row)
 	case GAME_MUZZLE:	return "Looks only: aim and hits are vanilla";	/* cl_muzzle */
 	case GAME_MUZZLE_HW:	return "Own HW shots: looks only, hits vanilla";	/* cl_muzzle_hw */
 	case GAME_LANGUAGE:	return "Next map; Russian needs gfx/language";	/* language */
-	case GAME_GAMECODE:
-		/* Only while the row reads jsHexen2: the row cannot say which
-		 * gamedirs a variant covers (GitHub #163), so this does. */
-		return (M_Game_GamecodeShown () == GAMECODE_JSHEXEN2)
-			? M_GAMECODE_JSHEXEN2_NOTE : NULL;
 	case GAME_JSHEXEN2:	return "Optional redesigns from jsHexen2-progs";
 	default:		return NULL;
 	}
@@ -6635,43 +6552,16 @@ static void M_Game_Draw (void)
 			cl_language.value == 1 ? "Russian" : "English");
 	}
 
-	/* Names WHERE the gamecode comes from, never whose it is.  The first cut
-	 * read "Classic" / "Updated", which is a claim about authorship, and it is
-	 * wrong on any install carrying a loose copy of OUR progs.dat in data1/ --
-	 * put there by the pre-bundle install instructions, and loaded by
-	 * "Classic".  A source is something this row can state truthfully every
-	 * time.  The value column starts at x=220 on a 320-unit canvas, so 12
-	 * characters; the longest of these, "jsHexen2" (state 3, GitHub #164), is 8.
-	 * uhexen2-nt96. */
+	/* The package names the source; the loaded code below names the author. */
 	if (!M_Game_IsSkip(GAME_GAMECODE))
 	{
-		int		gc = M_Game_GamecodeShown ();
-		const char	*src;
+		const pr_gamecode_package_t *package = PR_GamecodePackage (M_Game_GamecodeShown ());
 
-		if (gc == GAMECODE_JSHEXEN2)
-		{
-			src = "jsHexen2";
-			description = "Many fixes, optional gameplay tweaks";
-		}
-		else if (gc == GAMECODE_BUNDLE)
-		{
-			src = "Bundled";
-			description = "Hexenwail: Raven code with bug fixes";
-			detail = "Recommended for most players";
-		}
-		else if (gc == GAMECODE_INSTALL && PR_GamecodeLooseShadowsPak())
-		{
-			src = "Loose";
-			description = "Custom gamecode in your game folder";
-		}
-		else
-		{
-			src = "Pak";
-			description = "Gamecode from PAKs, usually Raven's";
-		}
+		description = package->description;
+		detail = package->detail;
 
 		M_Print (76, first + 8*GAME_GAMECODE, game_labels[GAME_GAMECODE]);
-		M_PrintWhite (220, first + 8*GAME_GAMECODE, src);
+		M_PrintWhite (220, first + 8*GAME_GAMECODE, package->label);
 	}
 
 	if (!M_Game_IsSkip(GAME_JSHEXEN2))
@@ -6716,8 +6606,6 @@ static void M_Game_Draw (void)
 	}
 	else
 		M_DrawRowNote (first + 8*(GAME_ITEMS + 1), M_Filter_Active () ? "No matches" : NULL);
-	if (game_cursor == GAME_GAMECODE && description && !detail)
-		detail = M_Game_Note (GAME_GAMECODE);
 	M_DrawRowNote (first + 8*(GAME_ITEMS + 2), game_cursor == GAME_GAMECODE ? detail : NULL);
 	M_Filter_Draw (76, first + 8*(GAME_ITEMS + 3));
 }
@@ -8279,13 +8167,15 @@ static void M_Video_Key (int key)
 
 //=============================================================================
 /* MODS MENU */
+#include "mod_package.h"
 
 #define	MODS_MAX		256
-#define	MODS_LIST_TOP		60
+#define	MODS_LIST_TOP		76
 #define	MODS_LIST_X		64
 #define	MODS_CURSOR_X		56
+#define	MODS_NOTE_X		48
 #define	MODS_SCROLLBAR_X	252
-#define	MODS_FOOTER_RESERVE	32	/* px reserved below the list: portals toggle + search line */
+#define	MODS_FOOTER_RESERVE	48	/* dependency, actions, search and spacing */
 
 /* Status tags ("<-", "[HW]") are right-aligned to end here, which keeps them
  * clear of the scrollbar at MODS_SCROLLBAR_X.  Labels get everything to the
@@ -8308,6 +8198,7 @@ typedef struct
 	modkind_t	kind;
 	qboolean	installed;		/* false only for a missing portals row */
 	qboolean	hexenworld;		/* hwprogs.dat gamecode: not playable here */
+	mod_dependency_t dependency;
 } modentry_t;
 
 static modentry_t	mods_list[MODS_MAX];
@@ -8329,6 +8220,82 @@ static int	mods_top;		/* first visible view row — scroll offset */
 static qboolean	mods_portals_toggle;	/* "with Portals" for custom mods */
 static qboolean	mods_have_portals;
 static qboolean	mods_truncated;		/* scan ran out of MODS_MAX slots */
+
+/* Indices into the sorted catalog, never into the filtered view. The last
+ * package is the highest priority and owns the game's config and saves. */
+static int mods_stack[FS_GAME_MAXDIRS], mods_depth;
+static qboolean mods_editing;
+static const char *mods_error;
+
+static int M_Mods_Position (int index)
+{
+	int i;
+	for (i = 0; i < mods_depth; i++)
+		if (mods_stack[i] == index)
+			return i + 1;
+	return 0;
+}
+
+static void M_Mods_Toggle (int index)
+{
+	int pos = M_Mods_Position (index);
+	if (pos)
+	{
+		memmove (&mods_stack[pos-1], &mods_stack[pos],
+			 (mods_depth - pos) * sizeof(mods_stack[0]));
+		mods_depth--;
+	}
+	else if (mods_depth < FS_GAME_MAXDIRS)
+		mods_stack[mods_depth++] = index;
+	else
+	{
+		mods_error = "Too many packages";
+		return;
+	}
+	mods_editing = true;
+}
+
+/* Resolve the entire selection before queuing anything. No partial mount
+ * on conflict, overflow or an argument the game command would reinterpret. */
+static const char *M_Mods_Resolve (char command[CMD_LINE_SIZE], int single)
+{
+	int i, count = mods_editing ? mods_depth : 1;
+	qboolean required = false, forbidden = false, with_portals;
+
+	q_strlcpy (command, count ? "game" : "game data1", CMD_LINE_SIZE);
+	for (i = 0; i < count; i++)
+	{
+		const modentry_t *e = &mods_list[mods_editing ? mods_stack[i] : single];
+		const char *dir = e->dir;
+		if (e->kind == MOD_CUSTOM)
+		{
+			if (e->dependency == MOD_DEP_INVALID || e->hexenworld)
+				return "Invalid package";
+			if (e->dependency == MOD_DEP_REQUIRED)
+				required = true;
+			if (e->dependency == MOD_DEP_FORBIDDEN)
+				forbidden = true;
+		}
+		if (*dir == '-' || strpbrk(dir, "\";\r\n:\\/") || strstr(dir, "..") ||
+		    (i && strspn(dir, "0123456789") == strlen(dir)))
+			return "Unsupported folder name";
+		if (q_strlcat(command, " \"", CMD_LINE_SIZE) >= CMD_LINE_SIZE ||
+		    q_strlcat(command, dir, CMD_LINE_SIZE) >= CMD_LINE_SIZE ||
+		    q_strlcat(command, "\"", CMD_LINE_SIZE) >= CMD_LINE_SIZE)
+			return "Package list too long";
+	}
+	if (required && forbidden)
+		return "Conflicting Portals requirements";
+	if (required && !mods_have_portals)
+		return "Needs portals/pak3.pak";
+	with_portals = required || (!forbidden && mods_portals_toggle &&
+			(mods_editing ? count > 0 : mods_list[single].kind == MOD_CUSTOM));
+	if (count + with_portals > FS_GAME_MAXDIRS)
+		return "Too many packages with Portals";
+	if (q_strlcat(command, with_portals ? " -portals\n" : "\n", CMD_LINE_SIZE) >= CMD_LINE_SIZE)
+		return "Package list too long";
+	return NULL;
+}
 
 /* Display names for the hexenworld.org add-on corpus, transcribed from that
  * archive's readme -- see docs/MODS_CORPUS.md, which is the authority for this
@@ -8615,9 +8582,14 @@ static void M_ScanMods (void)
 	userbase = FS_GetUserbase ();
 	mods_truncated = false;
 
-	/* check if portals directory exists */
-	q_snprintf (path, sizeof(path), "%s/portals", basedir);
-	mods_have_portals = (Sys_FileType(path) == FS_ENT_DIRECTORY);
+	/* An empty config/save directory is not the expansion. */
+	q_snprintf (path, sizeof(path), "%s/portals/pak3.pak", basedir);
+	mods_have_portals = Sys_FileType(path) == FS_ENT_FILE;
+	if (!mods_have_portals && strcmp(basedir, userbase))
+	{
+		q_snprintf (path, sizeof(path), "%s/portals/pak3.pak", userbase);
+		mods_have_portals = Sys_FileType(path) == FS_ENT_FILE;
+	}
 
 	/* fixed entries — labelled by hand, they are not "mods" the player installed */
 	mods_count = 0;
@@ -8642,6 +8614,12 @@ static void M_ScanMods (void)
 	if (strcmp(basedir, userbase))
 		M_Mods_ScanRoot (userbase);
 
+
+	{
+		int i;
+		for (i = MODS_FIXED_COUNT; i < mods_count; i++)
+			mods_list[i].dependency = M_ModDependency (basedir, userbase, mods_list[i].dir);
+	}
 	/* sort only the custom mods (after the fixed entries) */
 	if (mods_count - MODS_FIXED_COUNT > 1)
 		qsort (&mods_list[MODS_FIXED_COUNT], mods_count - MODS_FIXED_COUNT,
@@ -8817,6 +8795,7 @@ static void M_Mods_DrawTag (int y, const char *tag, qboolean white)
 static void M_Menu_Mods_f (void)
 {
 	int	i;
+	char mounted[FS_GAMENAMES_LEN], *dir, *next;
 
 	Key_SetDest (key_menu);
 	m_state = m_mods;
@@ -8842,7 +8821,23 @@ static void M_Menu_Mods_f (void)
 	M_Mods_SnapSelectable (1);
 	M_Mods_EnsureVisible ();
 
-	mods_portals_toggle = mods_have_portals;
+	mods_depth = 0;
+	FS_GameNames (mounted);
+	for (dir = mounted; dir; dir = next)
+	{
+		next = strchr (dir, ';');
+		if (next)
+			*next++ = '\0';
+		for (i = MODS_FIXED_COUNT; i < mods_count; i++)
+			if (!q_strcasecmp (dir, mods_list[i].dir))
+			{
+				M_Mods_Toggle (i);
+				break;
+			}
+	}
+	mods_editing = false;
+	mods_error = NULL;
+	mods_portals_toggle = mods_have_portals && (!mods_depth || (gameflags & GAME_PORTALS));
 }
 
 /* Does a separator follow view row `i'?  One rule, read by both the layout
@@ -9008,6 +9003,7 @@ static void M_Mods_Draw (void)
 	const modentry_t	*e;
 
 	ScrollTitle("gfx/menu/title0.lmp");
+	M_PrintWhite (MODS_LIST_X, MODS_LIST_TOP - 12, "Local packages");
 
 	visible = M_Mods_VisibleRows ();
 	M_Mods_EnsureVisible ();
@@ -9038,10 +9034,16 @@ static void M_Mods_Draw (void)
 			M_Print (MODS_LIST_X, y, M_Mods_FitLabel(e->label));
 
 		if (!e->installed)
-			M_Mods_DrawTag (y, "(none)", false);
+			M_Mods_DrawTag (y, "N/A", false);
 		else if (e->hexenworld)
 			M_Mods_DrawTag (y, "[HW]", false);
-		else if (M_Mods_IsActive(e))
+		else if (e->kind == MOD_CUSTOM && M_Mods_Position(mods_view[i]))
+			M_Mods_DrawTag (y, va("#%d", M_Mods_Position(mods_view[i])), true);
+		else if (e->kind == MOD_CUSTOM && e->dependency == MOD_DEP_INVALID)
+			M_Mods_DrawTag (y, "ERR", false);
+		else if (e->kind == MOD_CUSTOM && e->dependency == MOD_DEP_REQUIRED && !mods_have_portals)
+			M_Mods_DrawTag (y, "MP?", false);
+		else if (!mods_editing && M_Mods_IsActive(e))
 			M_Mods_DrawTag (y, "<-", true);
 
 		/* separator between the fixed rows and the scanned ones, drawn only
@@ -9092,18 +9094,31 @@ static void M_Mods_Draw (void)
 
 	yf = list_bottom + 8;
 
-	/* portals toggle — only for custom mods, and only when portals is installed */
-	if (mods_have_portals && mods_view_count > 0 &&
-	    mods_list[mods_view[mods_cursor]].kind == MOD_CUSTOM)
+	e = mods_view_count ? &mods_list[mods_view[mods_cursor]] : NULL;
+	if (mods_error)
+		M_PrintWhite (MODS_NOTE_X, yf, mods_error);
+	else if (e && e->kind == MOD_CUSTOM)
 	{
-		M_Print (MODS_LIST_X, yf, "Portals data:");
-		if (mods_portals_toggle)
-			M_PrintWhite (176, yf, "ON");
-		else
-			M_Print (176, yf, "off");
+		const char *note = !mods_have_portals ? "Portals: not installed" :
+			mods_portals_toggle ? "< > Optional Portals: on" : "< > Optional Portals: off";
+		if (e->dependency == MOD_DEP_REQUIRED)
+			note = mods_have_portals ? "Portals: required" : "Needs portals/pak3.pak";
+		else if (e->dependency == MOD_DEP_FORBIDDEN)
+			note = "Portals: incompatible";
+		else if (e->dependency == MOD_DEP_INVALID)
+			note = "Invalid hexenwail.package";
+		M_PrintWhite (MODS_NOTE_X, yf, note);
 	}
-
-	M_Filter_Draw (MODS_LIST_X, yf + 10);
+	else if (e && e->kind != MOD_QUAKE && PR_GamecodeHasChoice())
+		M_PrintWhite (MODS_NOTE_X, yf, va("< > Gamecode: %s", M_Game_GamecodeLabel()));
+	if (mods_editing)
+		M_Print (MODS_NOTE_X, yf + 10, "Tab: toggle  Enter: apply");
+	else if (e && e->kind == MOD_CUSTOM)
+		M_Print (MODS_NOTE_X, yf + 10, "Tab: toggle  Enter: play alone");
+	else if (e && e->kind != MOD_QUAKE)
+		M_Print (MODS_NOTE_X, yf + 10, M_Game_GamecodeShown() == GAMECODE_JSHEXEN2 &&
+			 e->kind == MOD_BASE ? "jsHexen2 needs Portals" : "Enter: play without mods");
+	M_Filter_Draw (MODS_LIST_X, yf + 20);
 
 	/* blinking cursor on the active row */
 	if (cursor_y >= 0)
@@ -9114,6 +9129,9 @@ static void M_Mods_Key (int key)
 {
 	int	visible = M_Mods_VisibleRows ();
 	const modentry_t	*e;
+	char command[CMD_LINE_SIZE];
+
+	mods_error = NULL;
 
 	/* Search input first.  M_Filter_HandleKey only claims printable ASCII and
 	 * backspace, so escape (27), enter (13), the arrows (128+) and the gamepad
@@ -9179,11 +9197,25 @@ static void M_Mods_Key (int key)
 		M_Mods_EnsureVisible ();
 		break;
 
+	case K_TAB:
+		if (M_Mods_Selectable(mods_cursor) && mods_list[mods_view[mods_cursor]].kind == MOD_CUSTOM)
+		{
+			M_Mods_Toggle (mods_view[mods_cursor]);
+			S_LocalSound ("raven/menu1.wav");
+		}
+		break;
+
 	case K_LEFTARROW:
 	case K_RIGHTARROW:
-		/* toggle portals for custom mods only */
-		if (mods_have_portals && mods_view_count > 0 &&
-		    mods_list[mods_view[mods_cursor]].kind == MOD_CUSTOM)
+		if (!M_Mods_Selectable(mods_cursor))
+			break;
+		e = &mods_list[mods_view[mods_cursor]];
+		if ((e->kind == MOD_BASE || e->kind == MOD_PORTALS) && PR_GamecodeHasChoice())
+		{
+			M_Game_RotateGamecode (key == K_LEFTARROW ? -1 : 1);
+			S_LocalSound ("raven/menu1.wav");
+		}
+		else if (mods_have_portals && e->kind == MOD_CUSTOM && e->dependency == MOD_DEP_OPTIONAL)
 		{
 			S_LocalSound ("raven/menu1.wav");
 			mods_portals_toggle = !mods_portals_toggle;
@@ -9195,23 +9227,20 @@ static void M_Mods_Key (int key)
 		if (!M_Mods_Selectable(mods_cursor))
 			break;
 		e = &mods_list[mods_view[mods_cursor]];
-		if (e->kind == MOD_QUAKE)
+		if (!mods_editing && e->kind == MOD_QUAKE)
 		{
 			M_Filter_Clear ();
 			M_Menu_QuakeModes_f ();
 			break;
 		}
-		if (M_Mods_IsActive(e))
-			break;	/* already running */
+		mods_error = M_Mods_Resolve (command, mods_view[mods_cursor]);
+		if (mods_error)
+			break;
 		m_entersound = true;
 		Key_SetDest (key_game);
 		m_state = m_none;
 		M_Filter_Clear ();
-		/* Ironwail's spelling (#1272): the mission pack as a -name
-		 * argument, and only under a custom mod, where the toggle shows */
-		Cbuf_AddText (va("game \"%s\"%s\n", e->dir,
-				(e->kind == MOD_CUSTOM && mods_have_portals &&
-				 mods_portals_toggle) ? " -portals" : ""));
+		Cbuf_AddText (command);
 		break;
 	}
 }
