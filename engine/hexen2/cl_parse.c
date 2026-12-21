@@ -1063,6 +1063,14 @@ static void CL_ParseUpdate (int bits)
 		// looks at most.  With r_lerpmove on, hand them to the render-
 		// time fixed-window lerp branch in CL_RelinkEntities by raising
 		// LERP_MOVESTEP; the msg_origins per-tick path is bypassed.
+		/* A wall spider falls as MOVETYPE_TOSS.  On landing, neither
+		 * the old step endpoints nor the time spent falling belong
+		 * to the new walk cycle. */
+		if (!(ent->lerpflags & LERP_MOVESTEP))
+		{
+			ent->lerpflags |= LERP_RESETMOVE;
+			ent->movethinktime = 0;
+		}
 		ent->lerpflags |= LERP_MOVESTEP;
 		if (!r_lerpmove.integer)
 			ent->forcelink = true;
