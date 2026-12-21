@@ -1,6 +1,12 @@
 /* HUD sampler changes and quad coverage at the renderer boundary (#941). */
 #include <assert.h>
 #include "gl_draw.c"
+/* Inspect the actual streaming vertices just before the driver upload. */
+#define GL_ImmBegin BeginUnchecked
+#define GL_ImmEnd DriverEnd
+#include "gl_vbo.c"
+#undef GL_ImmEnd
+#undef GL_ImmBegin
 
 viddef_t vid;
 int glwidth, glheight;
@@ -8,8 +14,8 @@ glprogram_t gl_shader_2d;
 
 static GLuint bound;
 static GLint filters[5];
-static int vertices, draws;
-static float uv[4][2], opacity, cutoff = 0.666f;
+static int draws;
+static int expected_quads = 1;
 static qboolean blending;
 
 void R_BindTextureSlot (GLuint slot, GLuint tex)
@@ -35,28 +41,27 @@ void GL_Ortho (double l, double r, double b, double t, double n, double f)
 	assert (l == 0 && t == 0 && r == UI_CANVAS_WIDTH && b == UI_SBAR_CANVAS_HEIGHT && n < f);
 }
 
-void GL_ImmBegin (void) { assert (vertices == 0); }
-void GL_ImmColor4f (float r, float g, float b, float a) { assert (r == 1 && g == 1 && b == 1); opacity = a; }
 void R_SetBlend (qboolean enabled) { blending = enabled; }
-void GL_SetAlphaThreshold (float a) { cutoff = a; }
 void Sys_Error (const char *error, ...) { fprintf (stderr, "%s\n", error); abort (); }
 
-void GL_ImmTexCoord2f (float s, float t)
+void GL_ImmBegin (void)
 {
-	assert (vertices < 4);
-	uv[vertices][0] = s;
-	uv[vertices][1] = t;
-}
-
-void GL_ImmVertex2f (float x, float y)
-{
-	assert (x >= 0 && x <= UI_CANVAS_WIDTH && y >= 0 && y <= UI_SBAR_CANVAS_HEIGHT);
-	vertices++;
+	assert (!imm_count);
+	BeginUnchecked ();
 }
 
 void GL_ImmEnd (GLenum mode, const glprogram_t *shader)
 {
-	assert (mode == GL_QUADS && shader == &gl_shader_2d && vertices == 4);
+	float opacity = imm_buffer[0].color[3], cutoff = GL_GetAlphaThreshold ();
+	assert (mode == GL_QUADS && shader == &gl_shader_2d);
+	assert (imm_count == 4 * expected_quads);
+	for (int i = 0; i < imm_count; ++i)
+	{
+		const immvert_t *v = &imm_buffer[i];
+		assert (v->color[0] == 1 && v->color[1] == 1 && v->color[2] == 1 && v->color[3] == opacity);
+		assert (v->pos[0] >= 0 && v->pos[0] <= UI_CANVAS_WIDTH);
+		assert (v->pos[1] >= 0 && v->pos[1] <= UI_SBAR_CANVAS_HEIGHT);
+	}
 	if (draws < 3)
 	{
 		/* Interleaved glyph / picture / glyph. All three should survive
@@ -69,7 +74,7 @@ void GL_ImmEnd (GLenum mode, const glprogram_t *shader)
 	else
 		assert (blending && opacity == 1 && cutoff < 0.25f);
 	draws++;
-	vertices = 0;
+	imm_count = 0;
 }
 
 static void Filters (void)
@@ -112,11 +117,60 @@ static void Digit (void)
 {
 	Draw_SmallCharacter (10, 110, '0'); /* first cell on second row */
 	Draw_FlushCharBatch ();
-	assert (!blending && cutoff == 0.666f);
+	assert (!blending && GL_GetAlphaThreshold () == 0.666f);
+}
+
+static void GlyphBoundary (void)
+{
+	char_texture = (drawatlas_t){2, CONCHARS_W, CONCHARS_H};
+	for (int i = 0; i < MAX_CHAR_BATCH_QUADS; ++i)
+		Draw_Character (i % 32 * 8, i % 16 * 8, 'A');
+	Draw_String (0, -8, "invisible");
+	Draw_String (0, 0, " ");
+	assert (draws == 8 && imm_count == 4 * MAX_CHAR_BATCH_QUADS);
+	expected_quads = MAX_CHAR_BATCH_QUADS;
+	Draw_RedString (12, 20, " ");
+	expected_quads = 1;
+	assert (draws == 9 && imm_count == 4 && bound == 2);
+	assert (imm_buffer[0].pos[0] == 12 && imm_buffer[0].pos[1] == 20);
+	assert (imm_buffer[2].pos[0] == 20 && imm_buffer[2].pos[1] == 28);
+	assert (imm_buffer[0].texcoord[1] >= 9.0f / 16 && imm_buffer[2].texcoord[1] <= 10.0f / 16);
+	Draw_FlushCharBatch ();
+	assert (draws == 10 && !imm_count);
+}
+
+static void QuadState (void)
+{
+	const float xy[4][2] = {{-2, -7}, {6, -7}, {6, 1}, {-2, 1}};
+	const float st[4][2] = {{.25f, .5f}, {.375f, .5f}, {.375f, 1}, {.25f, 1}};
+	const float rgba[] = {.5f, .25f, .75f, .125f};
+	GL_ImmBegin ();
+	GL_ImmLMCoord2f (0.125f, 0.875f);
+	GL_ImmColor4f (rgba[0], rgba[1], rgba[2], rgba[3]);
+	imm_count = GL_IMM_MAX_VERTS - 4;
+	GL_ImmQuad2f (-2, -7, 6, 1, .25f, .5f, .375f, 1);
+	assert (imm_count == GL_IMM_MAX_VERTS);
+	for (int i = 0; i < 4; ++i)
+	{
+		const immvert_t *v = &imm_buffer[imm_count - 4 + i];
+		assert (v->pos[0] == xy[i][0] && v->pos[1] == xy[i][1] && v->pos[2] == 0);
+		assert (!memcmp (v->texcoord, st[i], sizeof(st[i])));
+		assert (!memcmp (v->color, rgba, sizeof(rgba)));
+		assert (v->lmcoord[0] == .125f && v->lmcoord[1] == .875f);
+	}
+	imm_count = GL_IMM_MAX_VERTS - 3;
+	GL_ImmQuad2f (0, 0, 1, 1, 0, 0, 1, 1);
+	assert (imm_count == GL_IMM_MAX_VERTS - 3);
+	BeginUnchecked ();
+	GL_ImmVertex2f (7, 9);
+	assert (!memcmp (imm_buffer[0].texcoord, st[3], sizeof(st[3])));
+	assert (!memcmp (imm_buffer[0].color, rgba, sizeof(rgba)));
+	assert (imm_buffer[0].lmcoord[0] == .125f && imm_buffer[0].lmcoord[1] == .875f);
 }
 
 int main (void)
 {
+	const float *first = imm_buffer[0].texcoord, *third = imm_buffer[2].texcoord;
 	cachepic_t pic = {.pic = {.width = 32, .height = 32}};
 	glpic_t gl = {.texnum = 3, .sh = 1, .th = 1};
 	memcpy (pic.pic.data, &gl, sizeof(gl));
@@ -136,20 +190,22 @@ int main (void)
 	gl_menu_linear.integer = 1;
 	Draw_UIFilter_f (&gl_menu_linear);
 	Digit ();
-	assert (uv[0][0] == 0 && uv[0][1] == 0.25f && uv[2][0] == 0.0625f);
+	assert (first[0] == 0 && first[1] == 0.25f && third[0] == 0.0625f);
 	Canvas (800, 600, 2, 640, 386);
 	Digit ();
 	/* At 2x, first and last pixel centres still sample this glyph only. */
-	float step = (uv[2][0] - uv[0][0]) / 16;
-	assert (fabsf ((uv[0][0] + step / 2) * 128 - 0.5f) < 1e-5f);
-	assert (fabsf ((uv[2][0] - step / 2) * 128 - 7.5f) < 1e-5f);
+	float step = (third[0] - first[0]) / 16;
+	assert (fabsf ((first[0] + step / 2) * 128 - 0.5f) < 1e-5f);
+	assert (fabsf ((third[0] - step / 2) * 128 - 7.5f) < 1e-5f);
 	char_smalltexture = (drawatlas_t){1, 512, 128};
 	Digit ();
-	assert (uv[0][0] == 0 && uv[0][1] == 0.25f);
+	assert (first[0] == 0 && first[1] == 0.25f);
 	Canvas (800, 600, 1.5f, 480, 289);
 	Digit ();
-	assert (uv[0][0] == 0.5f / 512 && uv[0][1] == 0.25f + 0.5f / 128);
+	assert (first[0] == 0.5f / 512 && first[1] == 0.25f + 0.5f / 128);
 	Canvas (1280, 386, 4, 640, 386);
 	assert (draws == 8);
+	GlyphBoundary ();
+	QuadState ();
 	return 0;
 }

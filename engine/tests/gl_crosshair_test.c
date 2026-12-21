@@ -3,6 +3,13 @@
 #include <float.h>
 #include "gl_draw.c"
 #include "gl_texteff.c"
+#define GL_ImmBegin BeginUnchecked
+#define GL_SetAlphaThreshold SetUnchecked
+#define GL_ImmEnd DriverEnd
+#include "gl_vbo.c"
+#undef GL_ImmEnd
+#undef GL_SetAlphaThreshold
+#undef GL_ImmBegin
 
 viddef_t vid;
 vrect_t scr_vrect;
@@ -11,23 +18,34 @@ int glx, gly, glwidth, glheight;
 unsigned int d_8to24table[256];
 glprogram_t gl_shader_2d;
 
-static int vertices, draws, projections;
-static float xy[4][2];
+static int draws, projections;
 static GLuint texture;
-static float opacity;
 
-void GL_ImmVertex2f (float x, float y)
+void GL_ImmBegin (void)
 {
-	assert (vertices < 4);
-	xy[vertices][0] = x;
-	xy[vertices][1] = y;
-	vertices++;
+	assert (!imm_count);
+	BeginUnchecked ();
+}
+
+void GL_SetAlphaThreshold (float threshold)
+{
+	assert (threshold >= 0 && threshold <= 1);
+	SetUnchecked (threshold);
 }
 
 void GL_ImmEnd (GLenum mode, const glprogram_t *shader)
 {
 	assert (currentcanvas == CANVAS_CROSSHAIR || currentcanvas == CANVAS_MENU);
-	assert (mode == GL_QUADS && vertices == 4 && shader == &gl_shader_2d);
+	assert (mode == GL_QUADS && imm_count == 4 && shader == &gl_shader_2d);
+	for (int i = 0; i < imm_count; i++)
+	{
+		const immvert_t *v = &imm_buffer[i];
+		assert (v->texcoord[0] >= 0 && v->texcoord[0] <= 1);
+		assert (v->texcoord[1] >= 0 && v->texcoord[1] <= 1);
+		if (texture != cs_texture)
+			assert (v->color[0] == 1 && v->color[1] == 1 && v->color[2] == 1);
+	}
+	imm_count = 0;
 	draws++;
 }
 
@@ -45,17 +63,13 @@ void R_BindTextureSlot (GLuint slot, GLuint tex) { assert (!slot); texture = tex
 void R_SetViewport (int x, int y, int w, int h) { assert (!x && !y && w == glwidth && h == glheight); }
 void GL_MatrixMode (int mode) { assert (mode == GL_MAT_PROJECTION || mode == GL_MAT_MODELVIEW); }
 void GL_LoadIdentity (void) {}
-void GL_ImmBegin (void) { assert (!vertices); }
-void GL_ImmColor4ubv (const unsigned char *c) { assert (c); }
-void GL_ImmColor4f (float r, float g, float b, float a) { assert (r == 1 && g == 1 && b == 1); opacity = a; }
-void GL_ImmTexCoord2f (float s, float t) { assert (s >= 0 && s <= 1 && t >= 0 && t <= 1); }
 void R_TexSetWrap (GLenum target, GLuint tex, GLint wrap) { assert (target == GL_TEXTURE_2D && tex == texture && wrap == GL_CLAMP_TO_EDGE); }
 void R_SetBlend (qboolean enable) { (void)enable; }
-void GL_SetAlphaThreshold (float threshold) { assert (threshold >= 0 && threshold <= 1); }
 
 static void Draw (float dx, float dy)
 {
-	vertices = draws = projections = 0;
+	assert (!imm_count);
+	draws = projections = 0;
 	texture = 0;
 	cl_crossx.value = dx;
 	cl_crossy.value = dy;
@@ -67,30 +81,31 @@ static void Check (float dx, float dy, GLuint tex, int x, int y, int w, int h)
 {
 	Draw (dx, dy);
 	assert (draws == 1 && texture == tex);
-	assert (xy[0][0] == x && xy[0][1] == y);
-	assert (xy[1][0] == x + w && xy[1][1] == y);
-	assert (xy[2][0] == x + w && xy[2][1] == y + h);
-	assert (xy[3][0] == x && xy[3][1] == y + h);
+	assert (imm_buffer[0].pos[0] == x && imm_buffer[0].pos[1] == y);
+	assert (imm_buffer[1].pos[0] == x + w && imm_buffer[1].pos[1] == y);
+	assert (imm_buffer[2].pos[0] == x + w && imm_buffer[2].pos[1] == y + h);
+	assert (imm_buffer[3].pos[0] == x && imm_buffer[3].pos[1] == y + h);
 }
 
 static void Reject (float dx, float dy)
 {
 	Draw (dx, dy);
-	assert (!projections && !vertices && !draws);
+	assert (!projections && !imm_count && !draws);
 }
 
 static void Preview (GLuint tex, int w, int h, float alpha)
 {
 	currentcanvas = CANVAS_MENU;
-	vertices = draws = 0;
+	assert (!imm_count);
+	draws = 0;
 	Draw_CrosshairPreview (276, 140, 64);
 	Draw_FlushCharBatch ();
 	assert (currentcanvas == CANVAS_MENU);
 	assert (draws == 1 && texture == tex);
-	assert (xy[0][0] == 276 - w/2 && xy[0][1] == 140 - h/2);
-	assert (xy[2][0] == 276 + w/2 && xy[2][1] == 140 + h/2);
+	assert (imm_buffer[0].pos[0] == 276 - w/2 && imm_buffer[0].pos[1] == 140 - h/2);
+	assert (imm_buffer[2].pos[0] == 276 + w/2 && imm_buffer[2].pos[1] == 140 + h/2);
 	if (tex != char_texture.texnum)
-		assert (opacity == alpha);
+		assert (imm_buffer[0].color[3] == alpha);
 }
 
 int main (void)
@@ -164,7 +179,7 @@ int main (void)
 	scr_crosshairscale.value = 2;
 	Preview (3, 48, 48, 0.35f);
 	crosshair_image_alpha.value = 0;
-	vertices = draws = 0;
+	draws = 0;
 	Draw_CrosshairPreview (276, 140, 64);
 	assert (!draws);
 

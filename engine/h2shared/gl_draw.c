@@ -1627,14 +1627,7 @@ static void Draw_AddCharQuad (const drawatlas_t *atlas, int x, int y, int w, int
 	}
 
 	GL_ImmColor4f (1, 1, 1, char_batch_alpha);
-	GL_ImmTexCoord2f (fcol, frow);
-	GL_ImmVertex2f (x, y);
-	GL_ImmTexCoord2f (fcol + xsize, frow);
-	GL_ImmVertex2f (x + w, y);
-	GL_ImmTexCoord2f (fcol + xsize, frow + ysize);
-	GL_ImmVertex2f (x + w, y + h);
-	GL_ImmTexCoord2f (fcol, frow + ysize);
-	GL_ImmVertex2f (x, y + h);
+	GL_ImmQuad2f (x, y, x + w, y + h, fcol, frow, fcol + xsize, frow + ysize);
 	char_batch_count++;
 }
 
@@ -1784,14 +1777,7 @@ static void Draw_CrosshairAt (int x, int y, int canvas_w, int canvas_h, int prev
 		// have some of the pixels missing. Sigh...
 		GL_ImmBegin();
 		GL_ImmColor4ubv (pColor);
-		GL_ImmTexCoord2f (0, 0);
-		GL_ImmVertex2f (x - 7, y - 7);
-		GL_ImmTexCoord2f (1, 0);
-		GL_ImmVertex2f (x + 9, y - 7);
-		GL_ImmTexCoord2f (1, 1);
-		GL_ImmVertex2f (x + 9, y + 9);
-		GL_ImmTexCoord2f (0, 1);
-		GL_ImmVertex2f (x - 7, y + 9);
+		GL_ImmQuad2f (x - 7, y - 7, x + 9, y + 9, 0, 0, 1, 1);
 		GL_ImmEnd (GL_QUADS, &gl_shader_2d);
 	}
 	else if (crosshair.integer)
@@ -1964,14 +1950,7 @@ void Draw_Pic (int x, int y, qpic_t *pic)
 
 	GL_ImmBegin();
 	GL_ImmColor4f (1, 1, 1, pic_alpha);
-	GL_ImmTexCoord2f (gl->sl, gl->tl);
-	GL_ImmVertex2f (x, y);
-	GL_ImmTexCoord2f (gl->sh, gl->tl);
-	GL_ImmVertex2f (x+pic->width, y);
-	GL_ImmTexCoord2f (gl->sh, gl->th);
-	GL_ImmVertex2f (x+pic->width, y+pic->height);
-	GL_ImmTexCoord2f (gl->sl, gl->th);
-	GL_ImmVertex2f (x, y+pic->height);
+	GL_ImmQuad2f (x, y, x + pic->width, y + pic->height, gl->sl, gl->tl, gl->sh, gl->th);
 	Draw_EndUIQuads (pic_alpha, gl_hud_linear.integer > 0);
 
 	R_TexSetWrap(GL_TEXTURE_2D, gl->texnum, GL_REPEAT);
@@ -1996,14 +1975,7 @@ void Draw_AlphaPic (int x, int y, qpic_t *pic, float alpha)
 
 	GL_ImmBegin();
 	GL_ImmColor4f (1, 1, 1, alpha);
-	GL_ImmTexCoord2f (gl->sl, gl->tl);
-	GL_ImmVertex2f (x, y);
-	GL_ImmTexCoord2f (gl->sh, gl->tl);
-	GL_ImmVertex2f (x+pic->width, y);
-	GL_ImmTexCoord2f (gl->sh, gl->th);
-	GL_ImmVertex2f (x+pic->width, y+pic->height);
-	GL_ImmTexCoord2f (gl->sl, gl->th);
-	GL_ImmVertex2f (x, y+pic->height);
+	GL_ImmQuad2f (x, y, x + pic->width, y + pic->height, gl->sl, gl->tl, gl->sh, gl->th);
 	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
 	R_SetBlend (false);
 
@@ -2090,14 +2062,7 @@ void Draw_IntermissionPic (qpic_t *pic)
 
 	GL_ImmBegin();
 	GL_ImmColor4f (1, 1, 1, 1);
-	GL_ImmTexCoord2f (0.0f, 0.0f);
-	GL_ImmVertex2f (0.0f, 0.0f);
-	GL_ImmTexCoord2f (1.0f, 0.0f);
-	GL_ImmVertex2f (vid.width, 0.0f);
-	GL_ImmTexCoord2f (1.0f, 1.0f);
-	GL_ImmVertex2f (vid.width, vid.height);
-	GL_ImmTexCoord2f (0.0f, 1.0f);
-	GL_ImmVertex2f (0.0f, vid.height);
+	GL_ImmQuad2f (0, 0, vid.width, vid.height, 0, 0, 1, 1);
 	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
 
 	R_TexSetWrap(GL_TEXTURE_2D, gl->texnum, GL_REPEAT);
@@ -2129,14 +2094,7 @@ void Draw_SubPic (int x, int y, qpic_t *pic, int srcx, int srcy, int width, int 
 
 	GL_ImmBegin();
 	GL_ImmColor4f (1, 1, 1, 1);
-	GL_ImmTexCoord2f (newsl, newtl);
-	GL_ImmVertex2f (x, y);
-	GL_ImmTexCoord2f (newsh, newtl);
-	GL_ImmVertex2f (x+width, y);
-	GL_ImmTexCoord2f (newsh, newth);
-	GL_ImmVertex2f (x+width, y+height);
-	GL_ImmTexCoord2f (newsl, newth);
-	GL_ImmVertex2f (x, y+height);
+	GL_ImmQuad2f (x, y, x + width, y + height, newsl, newtl, newsh, newth);
 	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
 
 	R_TexSetWrap(GL_TEXTURE_2D, gl->texnum, GL_REPEAT);
@@ -2188,14 +2146,7 @@ void Draw_PicCropped (int x, int y, qpic_t *pic)
 
 	GL_ImmBegin();
 	GL_ImmColor4f (1, 1, 1, pic_alpha);
-	GL_ImmTexCoord2f (gl->sl, tl);
-	GL_ImmVertex2f (x, y);
-	GL_ImmTexCoord2f (gl->sh, tl);
-	GL_ImmVertex2f (x+pic->width, y);
-	GL_ImmTexCoord2f (gl->sh, th);
-	GL_ImmVertex2f (x+pic->width, y+height);
-	GL_ImmTexCoord2f (gl->sl, th);
-	GL_ImmVertex2f (x, y+height);
+	GL_ImmQuad2f (x, y, x + pic->width, y + height, gl->sl, tl, gl->sh, th);
 	Draw_EndUIQuads (pic_alpha, gl_hud_linear.integer > 0);
 
 	R_TexSetWrap(GL_TEXTURE_2D, gl->texnum, GL_REPEAT);
@@ -2252,14 +2203,7 @@ void Draw_SubPicCropped (int x, int y, int h, qpic_t *pic)
 
 	GL_ImmBegin();
 	GL_ImmColor4f (1, 1, 1, pic_alpha);
-	GL_ImmTexCoord2f (gl->sl, tl);
-	GL_ImmVertex2f (x, y);
-	GL_ImmTexCoord2f (gl->sh, tl);
-	GL_ImmVertex2f (x+pic->width, y);
-	GL_ImmTexCoord2f (gl->sh, th);
-	GL_ImmVertex2f (x+pic->width, y+height);
-	GL_ImmTexCoord2f (gl->sl, th);
-	GL_ImmVertex2f (x, y+height);
+	GL_ImmQuad2f (x, y, x + pic->width, y + height, gl->sl, tl, gl->sh, th);
 	Draw_EndUIQuads (pic_alpha, gl_hud_linear.integer > 0);
 
 	R_TexSetWrap(GL_TEXTURE_2D, gl->texnum, GL_REPEAT);
@@ -2336,14 +2280,8 @@ void Draw_TransPicTranslate (int x, int y, qpic_t *pic, byte *translation, int p
 
 	GL_ImmBegin();
 	GL_ImmColor3f (1, 1, 1);
-	GL_ImmTexCoord2f (0, 0);
-	GL_ImmVertex2f (x, y);
-	GL_ImmTexCoord2f (( float )PLAYER_PIC_WIDTH / PLAYER_DEST_WIDTH, 0);
-	GL_ImmVertex2f (x+pic->width, y);
-	GL_ImmTexCoord2f (( float )PLAYER_PIC_WIDTH / PLAYER_DEST_WIDTH, ( float )PLAYER_PIC_HEIGHT / PLAYER_DEST_HEIGHT);
-	GL_ImmVertex2f (x+pic->width, y+pic->height);
-	GL_ImmTexCoord2f (0, ( float )PLAYER_PIC_HEIGHT / PLAYER_DEST_HEIGHT);
-	GL_ImmVertex2f (x, y+pic->height);
+	GL_ImmQuad2f (x, y, x + pic->width, y + pic->height, 0, 0,
+		      (float)PLAYER_PIC_WIDTH / PLAYER_DEST_WIDTH, (float)PLAYER_PIC_HEIGHT / PLAYER_DEST_HEIGHT);
 	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
 }
 
@@ -2369,14 +2307,7 @@ static void Draw_ConsolePic (int lines, float ofs, GLuint num, float alpha)
 
 	GL_ImmBegin();
 	GL_ImmColor4f (bright, bright, bright, alpha);
-	GL_ImmTexCoord2f (0, 0 + ofs);
-	GL_ImmVertex2f (0, 0);
-	GL_ImmTexCoord2f (1, 0 + ofs);
-	GL_ImmVertex2f (vid.width, 0);
-	GL_ImmTexCoord2f (1, 1);
-	GL_ImmVertex2f (vid.width, lines);
-	GL_ImmTexCoord2f (0, 1);
-	GL_ImmVertex2f (0, lines);
+	GL_ImmQuad2f (0, 0, vid.width, lines, 0, 0 + ofs, 1, 1);
 	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
 
 	R_SetBlend (false);
@@ -2409,14 +2340,7 @@ void Draw_MenuBackdrop (void)
 
 	GL_ImmBegin();
 	GL_ImmColor4f (1, 1, 1, 1);
-	GL_ImmTexCoord2f (0, 0);
-	GL_ImmVertex2f (0, 0);
-	GL_ImmTexCoord2f (1, 0);
-	GL_ImmVertex2f (vid.width, 0);
-	GL_ImmTexCoord2f (1, 1);
-	GL_ImmVertex2f (vid.width, vid.height);
-	GL_ImmTexCoord2f (0, 1);
-	GL_ImmVertex2f (0, vid.height);
+	GL_ImmQuad2f (0, 0, vid.width, vid.height, 0, 0, 1, 1);
 	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
 
 	R_TexSetWrap(GL_TEXTURE_2D, conback, GL_REPEAT);
@@ -2509,14 +2433,7 @@ void Draw_TileClear (int x, int y, int w, int h)
 	R_BindTextureSlot (0, draw_backtile);
 	GL_ImmBegin();
 	GL_ImmColor3f (1, 1, 1);
-	GL_ImmTexCoord2f (x/64.0, y/64.0);
-	GL_ImmVertex2f (x, y);
-	GL_ImmTexCoord2f ( (x+w)/64.0, y/64.0);
-	GL_ImmVertex2f (x+w, y);
-	GL_ImmTexCoord2f ( (x+w)/64.0, (y+h)/64.0);
-	GL_ImmVertex2f (x+w, y+h);
-	GL_ImmTexCoord2f (x/64.0, (y+h)/64.0);
-	GL_ImmVertex2f (x, y+h);
+	GL_ImmQuad2f (x, y, x + w, y + h, x/64.0, y/64.0, (x+w)/64.0, (y+h)/64.0);
 	GL_ImmEnd (GL_QUADS, &gl_shader_2d);
 }
 
