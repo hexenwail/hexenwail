@@ -376,8 +376,11 @@ def native_generated_checks(gen, native_dir):
 
 def generated_checks(gen, spv_dir, root):
     got, order = parse_generated(gen.read_text())
-    names = refl_names(root / "engine/h2shared/gl_progid_refl.h")
-    if order != sorted(names):
+    header = root / "engine/h2shared/gl_progid_refl.h"
+    names = refl_names(header)
+    if not names:
+        fail("%s: no shader reflection rows found" % header)
+    elif order != sorted(names):
         fail("%s: rg_spirv[] is not gl_progid_refl.h's %d rows, sorted (has %d)"
              % (gen, len(names), len(order)))
     total = 0
