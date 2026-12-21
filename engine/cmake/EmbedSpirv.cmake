@@ -169,7 +169,7 @@ endforeach()
 string(APPEND out "const rg_spirv_t rg_spirv[] = {\n${table}};\n")
 string(APPEND out "const int rg_spirv_count = (int)(sizeof(rg_spirv) / sizeof(rg_spirv[0]));\n")
 
-file(WRITE "${OUT_FILE}" "${out}")
+file(CONFIGURE OUTPUT "${OUT_FILE}" CONTENT "@out@" @ONLY)
 set(extra "")
 if(NOT "${DXIL_DIR}" STREQUAL "")
     string(APPEND extra ", ${DXIL_total} of DXIL")
