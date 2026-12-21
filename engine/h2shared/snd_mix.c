@@ -56,6 +56,8 @@ void S_SetUnderwaterIntensity (float target)
 		underwater.intensity -= host_frametime * 4.f;
 		underwater.intensity = q_max (underwater.intensity, target);
 	}
+	else
+		return;	/* alpha already corresponds to this intensity */
 	underwater.alpha = exp (-underwater.intensity * log (12.f));
 }
 
