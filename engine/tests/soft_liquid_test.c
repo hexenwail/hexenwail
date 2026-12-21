@@ -102,6 +102,26 @@ int main (void)
 	d_pzbuffer = depth;
 	screenwidth = d_zwidth = WIDTH;
 
+	/* Opaque spans with decreasing S and increasing T, including
+	 * single-pixel tails and a final full eight-pixel subdivision. */
+	cachewidth = 64;
+	bbextents = bbextentt = (64 << 16) - 1;
+	d_ziorigin = 0.5f;
+	d_sdivzorigin = 30.0f;
+	d_sdivzstepu = -0.5f;
+	d_tdivzorigin = 1.0f;
+	d_tdivzstepu = 0.25f;
+	for (int n = 1; n <= 48; n++)
+	{
+		espan_t span = {.u = 3, .count = n};
+		memset (pixels, BACKGROUND, sizeof(pixels));
+		D_DrawSpans8 (&span);
+		assert (pixels[2] == BACKGROUND && pixels[3+n] == BACKGROUND);
+		for (i = 3; i < 3+n; i++)
+			assert (pixels[i] == texture[(2 + i/2) * 64 + 60 - i]);
+	}
+	d_tdivzstepu = 0;
+
 	/* Constant depth, one texel per pixel, crossing both the texture seam
 	 * and the phase wrap in a span with a short final subdivision. */
 	d_ziorigin = d_sdivzstepu = 0.5f;
