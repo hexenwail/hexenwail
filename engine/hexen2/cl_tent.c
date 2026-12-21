@@ -618,11 +618,15 @@ static stream_t *NewStream(int ent, int tag)
 	stream_t	*stream;
 	int	i;
 
-	// Search for a stream with matching entity and tag
+	/* Slots fill from the front and expiration leaves the model in place.
+	 * The first unused slot therefore ends both this search and the update
+	 * pass. Check the key first: a fresh slot also matches entity/tag 0/0. */
 	for (i = 0, stream = cl_Streams; i < MAX_STREAMS; i++, stream++)
 	{
 		if (stream->entity == ent && stream->tag == tag)
 			return stream;
+		if (!stream->models[0])
+			break;
 	}
 	// Search for a free stream
 	for (i = 0, stream = cl_Streams; i < MAX_STREAMS; i++, stream++)
@@ -631,6 +635,38 @@ static stream_t *NewStream(int ent, int tag)
 			return stream;
 	}
 	return NULL;
+}
+
+/* A bolt can span many frames. Only the exact displacement determines
+ * its angles, so slot reuse, demo rewind and even a trail moving the
+ * source need no invalidation. Vertical beams bypass the cache: they
+ * need no trig and a zero-initialized entry cannot match any other beam. */
+static void StreamAngles (int slot, const vec3_t dist, float *pitch, float *yaw)
+{
+	static struct
+	{
+		vec3_t	delta;
+		float	pitch, yaw;
+	} cache[MAX_STREAMS];
+
+	if (dist[1] == 0 && dist[0] == 0)
+	{
+		*yaw = 0;
+		*pitch = dist[2] > 0 ? 90 : 270;
+		return;
+	}
+	if (memcmp(dist, cache[slot].delta, sizeof(vec3_t)))
+	{
+		float forward = Q_sqrt(dist[0]*dist[0]+dist[1]*dist[1]);
+		int y = (int)(atan2(dist[1], dist[0])*180/M_PI);
+		int p = (int)(atan2(dist[2], forward)*180/M_PI);
+
+		VectorCopy(dist, cache[slot].delta);
+		cache[slot].yaw = y < 0 ? y + 360 : y;
+		cache[slot].pitch = p < 0 ? p + 360 : p;
+	}
+	*yaw = cache[slot].yaw;
+	*pitch = cache[slot].pitch;
 }
 
 //==========================================================================
@@ -646,7 +682,7 @@ void CL_UpdateTEnts(void)
 	vec3_t		dist, org;
 	float		d;
 	entity_t	*ent;
-	float	yaw, pitch, forward;
+	float		yaw, pitch;
 
 	// Update streams
 	/* devstats, handed over here rather than by exporting StreamEntityCount,
@@ -659,10 +695,8 @@ void CL_UpdateTEnts(void)
 	StreamEntityCount = 0;
 	for (i = 0, stream = cl_Streams; i < MAX_STREAMS; i++, stream++)
 	{
-		if (!stream->models[0])// || stream->endTime < cl.time)
-		{ // Inactive
-			continue;
-		}
+		if (!stream->models[0])
+			break;	// End of populated slots (see NewStream)
 		if (stream->endTime < cl.time)
 		{ // Inactive
 			if (stream->type != TE_STREAM_LIGHTNING && stream->type != TE_STREAM_LIGHTNING_SMALL)
@@ -694,23 +728,7 @@ void CL_UpdateTEnts(void)
 			VectorMA (stream->source, len, fwd, stream->dest);
 			VectorSubtract(stream->dest, stream->source, dist);
 		}
-		if (dist[1] == 0 && dist[0] == 0)
-		{
-			yaw = 0;
-			if (dist[2] > 0)
-				pitch = 90;
-			else	pitch = 270;
-		}
-		else
-		{
-			yaw = (int)(atan2(dist[1], dist[0])*180/M_PI);
-			if (yaw < 0)
-				yaw += 360;
-			forward = Q_sqrt(dist[0]*dist[0]+dist[1]*dist[1]);
-			pitch = (int)(atan2(dist[2], forward)*180/M_PI);
-			if (pitch < 0)
-				pitch += 360;
-		}
+		StreamAngles(i, dist, &pitch, &yaw);
 
 		VectorCopy(stream->source, org);
 		d = VectorNormalizeFast(dist);
