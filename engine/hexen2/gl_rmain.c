@@ -2896,12 +2896,63 @@ qboolean R_AliasShadowCaster (entity_t *e, r_aliascaster_t *out)
 }
 
 
+/* The light pool is stable across a render view, including its reflections.
+ * Build the CPU list only on demand. Keep original slot order for subtractive
+ * lights and original indices for the visibility cache. */
+static int alias_light_count;
+static int alias_light_slots[MAX_DLIGHTS];
+
+static void R_AddAliasLights (entity_t *e)
+{
+	int i, k;
+
+	if (alias_light_count < 0)
+	{
+		alias_light_count = 0;
+		for (i = 0; i < MAX_DLIGHTS; i++)
+			if (cl_dlights[i].die >= cl.time && cl_dlights[i].radius > 0)
+				alias_light_slots[alias_light_count++] = i;
+	}
+
+	for (i = 0; i < alias_light_count; i++)
+	{
+		int lnum = alias_light_slots[i];
+		const dlight_t *dl = &cl_dlights[lnum];
+		vec3_t dist;
+		float add;
+
+		VectorSubtract (e->origin, dl->origin, dist);
+		add = dl->radius - VectorLengthFast(dist);
+		if (!(add > 0))
+			continue;
+		/* Keep model visibility consistent with the GPU-lit world. */
+		if (r_dlight_occlusion.integer >= 1 && !R_LightCluster_ShadesWorld () &&
+		    !R_DlightVis_Entity (lnum, e))
+			continue;
+		if (dl->dark)
+		{
+			ambientlight -= add;
+			if (ambientlight < 0)
+				ambientlight = 0;
+			for (k = 0; k < 3; k++)
+			{
+				lightcolor[k] -= dl->color[k] * add;
+				if (lightcolor[k] < 0)
+					lightcolor[k] = 0;
+			}
+		}
+		else
+		{
+			ambientlight += add;
+			for (k = 0; k < 3; k++)
+				lightcolor[k] += dl->color[k] * add;
+		}
+	}
+}
+
 static void R_DrawAliasModel (entity_t *e)
 {
 	int		i;
-	int		lnum;
-	vec3_t		dist;
-	float		add;
 	qmodel_t	*clmodel;
 	vec3_t		mins, maxs;
 	aliashdr_t	*paliashdr;
@@ -2998,47 +3049,8 @@ static void R_DrawAliasModel (entity_t *e)
 		 * change exists to stop doing. */
 		model_dlight_gpu = R_LightCluster_ShadesAlias ();
 
-		for (lnum = 0; !model_dlight_gpu && lnum < MAX_DLIGHTS; lnum++)
-		{
-			if (cl_dlights[lnum].die >= cl.time)
-			{
-				VectorSubtract (e->origin, cl_dlights[lnum].origin, dist);
-				add = cl_dlights[lnum].radius - VectorLengthFast(dist);
-				/* not through a wall (GitHub #97 P2, r_dlightvis.c).  Not
-				 * while the GPU grid lights the world (r_lightclusters 1
-				 * with r_lightclusters_models 0): it still lights through
-				 * walls until P4, and a model must not disagree with it */
-				if (add > 0 && r_dlight_occlusion.integer >= 1 &&
-				    !R_LightCluster_ShadesWorld () &&
-				    !R_DlightVis_Entity (lnum, e))
-					add = 0;
-				if (add > 0)
-				{
-					if (cl_dlights[lnum].dark)
-					{
-						ambientlight -= add;
-						if (ambientlight < 0)
-							ambientlight = 0;
-						lightcolor[0] -= (cl_dlights[lnum].color[0] * add);
-						if (lightcolor[0] < 0)
-							lightcolor[0] = 0;
-						lightcolor[1] -= (cl_dlights[lnum].color[1] * add);
-						if (lightcolor[1] < 0)
-							lightcolor[1] = 0;
-						lightcolor[2] -= (cl_dlights[lnum].color[2] * add);
-						if (lightcolor[2] < 0)
-							lightcolor[2] = 0;
-					}
-					else
-					{
-						ambientlight += add;
-						lightcolor[0] += (cl_dlights[lnum].color[0] * add);
-						lightcolor[1] += (cl_dlights[lnum].color[1] * add);
-						lightcolor[2] += (cl_dlights[lnum].color[2] * add);
-					}
-				}
-			}
-		}
+		if (!model_dlight_gpu)
+			R_AddAliasLights (e);
 
 		// Ironwail-style: only clamp when overbright is OFF.  When ON
 		// (default), let alias lighting use its full natural range to
@@ -4226,17 +4238,16 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	aliashdr_t	*paliashdr;
 	qmodel_t	*clmodel;
 	vec3_t		mins, maxs;
-	int		mls, lnum, skinnum, anim;
+	int		mls, skinnum, anim;
 	int		pose, prevpose;
 	qboolean	sampled = false;
-	float		lerpfrac, add, entScale;
+	float		lerpfrac, entScale;
 	float		xyfact = 1.0, zfact = 1.0;
 	/* Switch fall-throughs below leave these uninitialized when
 	 * drawflags has unrecognized bits — gcc -Wmaybe-uninitialized
 	 * warns under aggressive inlining. */
 	float		tscale[3] = {0,0,0}, torigin[3] = {0,0,0};
 	float		world[16], saved_mv[16];
-	vec3_t		dist;
 	byte		cs;
 
 	if (num_alias_instances >= MAX_ALIAS_INSTANCES)
@@ -4362,43 +4373,8 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 		 * down and what that costs.  uhexen2-waum. */
 		model_dlight_gpu = R_LightCluster_ShadesAlias ();
 
-		for (lnum = 0; !model_dlight_gpu && lnum < MAX_DLIGHTS; lnum++)
-		{
-			if (cl_dlights[lnum].die >= cl.time)
-			{
-				VectorSubtract(e->origin, cl_dlights[lnum].origin, dist);
-				add = cl_dlights[lnum].radius - VectorLengthFast(dist);
-				/* not through a wall (GitHub #97 P2, r_dlightvis.c).  Not
-				 * while the GPU grid lights the world (r_lightclusters 1
-				 * with r_lightclusters_models 0): it still lights through
-				 * walls until P4, and a model must not disagree with it */
-				if (add > 0 && r_dlight_occlusion.integer >= 1 &&
-				    !R_LightCluster_ShadesWorld () &&
-				    !R_DlightVis_Entity (lnum, e))
-					add = 0;
-				if (add > 0)
-				{
-					if (cl_dlights[lnum].dark)
-					{
-						ambientlight -= add;
-						if (ambientlight < 0) ambientlight = 0;
-						lightcolor[0] -= cl_dlights[lnum].color[0] * add;
-						if (lightcolor[0] < 0) lightcolor[0] = 0;
-						lightcolor[1] -= cl_dlights[lnum].color[1] * add;
-						if (lightcolor[1] < 0) lightcolor[1] = 0;
-						lightcolor[2] -= cl_dlights[lnum].color[2] * add;
-						if (lightcolor[2] < 0) lightcolor[2] = 0;
-					}
-					else
-					{
-						ambientlight += add;
-						lightcolor[0] += cl_dlights[lnum].color[0] * add;
-						lightcolor[1] += cl_dlights[lnum].color[1] * add;
-						lightcolor[2] += cl_dlights[lnum].color[2] * add;
-					}
-				}
-			}
-		}
+		if (!model_dlight_gpu)
+			R_AddAliasLights (e);
 
 		/* Ironwail-style: only clamp when overbright is OFF.  uhexen2-f29y. */
 		if (!gl_overbright_models.integer)
@@ -8618,6 +8594,7 @@ void R_RenderView (void)
 		return;
 	GL_WarmupShaders (true);
 	CL_VisEdictsForRender ();
+	alias_light_count = -1;
 
 	/* clamp alpha cvars — match gl_rsurf.c floor of 0.1 to prevent invisible water */
 	if (r_wateralpha.value < 0.1f) r_wateralpha.value = 0.1f;
