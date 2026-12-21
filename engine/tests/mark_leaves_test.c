@@ -112,6 +112,25 @@ static void CheckBrushOrder (void)
 	R_SortBrushKeys (keys, 7);
 	for (i = 0; i < 7; i++)
 		assert (keys[i].first == order[i]);
+
+	/* A late inversion in a long sorted prefix, then a larger brush
+	 * with one shared texture. Move the counts with their index ranges. */
+	{
+		world_surf_key_t batch[96];
+		for (i = 0; i < 96; i++)
+		{
+			GLuint index = i < 24 ? (i + 1) % 24 : 95 - i;
+			batch[i] = (world_surf_key_t){.instance = i < 24 ? 1 : 2,
+				.tex = i < 24 ? 9 : 4, .first = 3 * index, .count = 3 * (index + 1)};
+		}
+		R_SortBrushKeys (batch, 96);
+		for (i = 0; i < 96; i++)
+		{
+			GLuint index = i < 24 ? i : i - 24;
+			assert (batch[i].instance == (i < 24 ? 1 : 2));
+			assert (batch[i].first == 3 * index && batch[i].count == 3 * (index + 1));
+		}
+	}
 }
 #endif
 #endif

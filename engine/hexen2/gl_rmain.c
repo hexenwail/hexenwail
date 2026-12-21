@@ -3836,14 +3836,40 @@ static void R_SortBrushKeys (world_surf_key_t *keys, int count)
 
 	for (first = 0; first < count; first = end)
 	{
-		qboolean sorted = true;
-		for (end = first + 1; end < count && keys[end].instance == keys[first].instance; end++)
+		int i;
+
+		/* Find the sorted prefix. Most brushes are small enough to
+		 * insert the remaining faces directly, without a qsort call. */
+		for (i = first + 1; i < count && keys[i].instance == keys[first].instance; i++)
+			if (world_surf_key_cmp (&keys[i-1], &keys[i]) > 0)
+				break;
+		for (end = i; end < count && keys[end].instance == keys[first].instance; end++)
+			;
+		if (i == end)
+			continue;
+		/* Cover typical doors and lifts, but bound quadratic work on
+		 * complex submodels with many interleaved textures. */
+		if (end - first > 64)
 		{
-			if (sorted && world_surf_key_cmp (&keys[end - 1], &keys[end]) > 0)
-				sorted = false;
-		}
-		if (!sorted)
 			qsort (keys + first, end - first, sizeof(*keys), world_surf_key_cmp);
+			continue;
+		}
+		for (; i < end; i++)
+		{
+			world_surf_key_t key;
+			int j;
+
+			if (world_surf_key_cmp (&keys[i-1], &keys[i]) <= 0)
+				continue;
+			key = keys[i];
+			j = i;
+			do
+			{
+				keys[j] = keys[j-1];
+				j--;
+			} while (j > first && world_surf_key_cmp (&keys[j-1], &key) > 0);
+			keys[j] = key;
+		}
 	}
 }
 #endif	/* !USE_GLES */
