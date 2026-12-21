@@ -176,6 +176,12 @@ static void R_AddDynamicLights (void)
 	}
 }
 
+static inline unsigned int R_LightMapShade (unsigned int light)
+{
+	int shade = (255*256 - (int)light) >> (8 - VID_CBITS);
+	return shade < 64 ? 64 : shade;
+}
+
 /*
 ===============
 R_BuildLightMap
@@ -186,10 +192,9 @@ Combine and scale multiple lightmaps into the 8.8 format in blocklights
 static void R_BuildLightMap (void)
 {
 	int		smax, tmax;
-	int		t;
 	int		i, size;
 	byte		*lightmap;
-	unsigned int	scale;
+	unsigned int	scale, ambient;
 	int		maps;
 	msurface_t	*surf;
 	int		light;
@@ -216,9 +221,20 @@ static void R_BuildLightMap (void)
 		return;
 	}
 
-// clear to ambient
+	ambient = r_refdef.ambientlight << 8;
+	/* With one style and no dynamic contribution, the accumulated light
+	 * is final immediately. Avoid two extra passes over blocklights. */
+	if (lightmap && surf->styles[0] != 255 && surf->styles[1] == 255 &&
+	    (surf->dlightframe != r_framecount || !r_dynamic.integer))
+	{
+		scale = r_drawsurf.lightadj[0];
+		for (i = 0; i < size; i++)
+			blocklights[i] = R_LightMapShade (ambient + lightmap[i] * scale);
+		return;
+	}
+
 	for (i = 0; i < size; i++)
-		blocklights[i] = r_refdef.ambientlight<<8;
+		blocklights[i] = ambient;
 
 // add all the lightmaps
 	if (lightmap)
@@ -238,14 +254,7 @@ static void R_BuildLightMap (void)
 
 // bound, invert, and shift
 	for (i = 0; i < size; i++)
-	{
-		t = (255*256 - (int)blocklights[i]) >> (8 - VID_CBITS);
-
-		if (t < (1 << 6))
-			t = (1 << 6);
-
-		blocklights[i] = t;
-	}
+		blocklights[i] = R_LightMapShade (blocklights[i]);
 }
 
 
