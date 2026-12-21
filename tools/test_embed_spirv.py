@@ -27,7 +27,7 @@ first frame that wants it.  So this runs the real script against fixtures
       instead check a real build's spirv_gen.c against the .vk.spv beside it
       (shaders-spirv.yml, after shaders_spirv): same names, same words.
 
-Usage: test_embed_spirv.py [--root DIR] [--generated FILE --spirv-dir DIR]
+      Add --native-dir DIR to compare embedded DXIL and MSL with their files.
 """
 from pathlib import Path
 import argparse
@@ -426,10 +426,10 @@ def generated_checks(gen, spv_dir, root, native):
 
 def main(argv=None):
     errors.clear()
-    ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    ap.add_argument("--root", type=Path, default=ROOT)
-    ap.add_argument("--generated", type=Path)
-    ap.add_argument("--spirv-dir", type=Path)
+    ap = argparse.ArgumentParser(description="Test SDL_GPU shader embedding with fixtures, or inspect an existing build.")
+    ap.add_argument("--root", type=Path, default=ROOT, help="source checkout containing the reflection header")
+    ap.add_argument("--generated", type=Path, metavar="FILE", help="inspect this generated C table instead of running fixtures; requires --spirv-dir")
+    ap.add_argument("--spirv-dir", type=Path, metavar="DIR", help="directory of .vk.spv files to compare with --generated")
     ap.add_argument("--native-dir", type=Path,
                     help="with --generated: also check the DXIL / MSL against this directory")
     a = ap.parse_args(argv)
