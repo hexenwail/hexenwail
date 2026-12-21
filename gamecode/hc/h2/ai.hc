@@ -781,11 +781,7 @@ void(float dist) ai_run =
 		return;
 	}
 		
-	// Keep the classic approach to a spider's jump, including summoned spiders.
-	if (self.th_missile == SpiderJumpBegin)
-		movetogoal(dist);
-	else
-		ai_pursue(dist, self.think == self.th_run || self.think == mezzo_run_loop);
+	ai_pursue(dist, self.think == self.th_run || self.think == mezzo_run_loop);
 };
 
 

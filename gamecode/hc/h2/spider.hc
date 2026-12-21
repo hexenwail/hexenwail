@@ -439,6 +439,9 @@ void SpiderJumpTouch ()
 
 void SpiderJumpBegin(void) [++ $sjump1..$sjump11]
 {
+	local vector launch, endpos;
+	local float stride;
+
 	if(self.frame==$sjump1)
 	{
 		if(!CheckJump()||self.level<20)
@@ -450,21 +453,47 @@ void SpiderJumpBegin(void) [++ $sjump1..$sjump11]
 		else
 			self.last_attack=time;
 	}
-	if(self.frame<$sjump5)
+	if(self.frame <= $sjump5)
 	{
-		self.angles_y=self.ideal_yaw = vectoyaw(self.enemy.origin - self.origin);
-		ai_charge(self.speed/2);
-	}
-	else if(self.frame==$sjump5)
-	{
-//FIXME: If land on someone, jump off!
-		self.last_attack=time;
-		self.touch=SpiderJumpTouch;
-		self.last_attack=time;
+		// CheckJump ran before the four charge steps. Keep room to rise
+		// over a low lip; movetogoal can take a second step or turn aside.
+		stride = 0;
+		if(self.frame < $sjump5)
+		{
+			self.angles_y = self.ideal_yaw = vectoyaw(self.enemy.origin - self.origin);
+			stride = self.speed / 2;
+		}
 		makevectors(self.angles);
-	    self.jump_flag=time + 7;        //Only try to jump once every 7 seconds
-	    self.velocity=v_forward*self.level*12*self.scale;
-	    self.velocity_z = self.level*10*self.scale;
+		launch = v_forward * self.level * 12 * self.scale;
+		launch_z = self.level * 10 * self.scale;
+		// Sweep the first tenth of a second, including the proposed stride.
+		endpos = self.origin + v_forward * stride + launch * 0.1;
+		endpos_z -= cvar("sv_gravity") * 0.005;
+		tracearea(self.origin, endpos, self.mins, self.maxs, TRUE, self);
+		if(self.frame < $sjump5)
+		{
+			if(!trace_startsolid && trace_fraction == 1)
+				walkmove(self.angles_y, stride, FALSE);
+			else if(!trace_startsolid && trace_plane_normal_z == 0)
+			{
+				// Already too close even without the stride? Back up half
+				// a body radius while there are still windup frames left.
+				tracearea(self.origin, endpos - v_forward * stride, self.mins, self.maxs, TRUE, self);
+				if(trace_fraction < 1)
+					walkmove(self.angles_y + 180, self.maxs_x / 2, FALSE);
+			}
+			return;
+		}
+		if(trace_startsolid || trace_fraction < 1)
+		{
+			self.think = SpiderRun;
+			self.nextthink = time;
+			return;
+		}
+		self.last_attack = time;
+		self.touch = SpiderJumpTouch;
+		self.jump_flag = time + 7;
+		self.velocity = launch;
 		self.flags(-)FL_ONGROUND;
 	}
 	else if(self.frame == $sjump11)
