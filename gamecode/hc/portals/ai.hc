@@ -795,9 +795,6 @@ string jsp_monstermovement (void)
 
 float ai_pursue(float dist)
 {
-	// Keep the classic approach to a spider's jump, including summoned spiders.
-	if (self.th_missile == SpiderJumpBegin)
-		return movetogoal(dist);
 	if (self.enemy != world && self.goalentity == self.enemy && dist > 0)
 	// [2026-12-16] Komi - A fresh chase can start in state zero, and the werecats switch to a second run cycle after their opening strides.
 	if ((self.think == self.th_run || self.think == mezzo_run_loop) && self.movetype == MOVETYPE_STEP)

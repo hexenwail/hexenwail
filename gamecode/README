@@ -331,6 +331,8 @@ Hexenwail fork (diverges from 1.29c):
   including h2's separate ai2.hc.  Hexenwail supports both extended
   calls to builtin 67 (#864).  The host can restore classic pursuit with
   jsp_monstermovement 0.  One-argument movetogoal always stays classic.
+  Spiders follow the selected pursuit mode and keep enough room during
+  their attack windup to clear low obstacles such as the demo1 brazier.
 - e537687, 9b7b1f3, 5a91351, 3bfa095, 4745483: staff animation timing
   no longer depends on input frequency.  Preserve the tomed Meteor's
   recovery across redraws and clear saved fire input.  A ready weapon
