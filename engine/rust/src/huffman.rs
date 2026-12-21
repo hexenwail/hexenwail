@@ -46,7 +46,8 @@
 //    its decode of the same packet with a zero tail, of which this module's
 //    bounded result must be a strict prefix (huffman/tests/replay.rs).
 //
-// Everything else is deliberately literal: Masks, PutBit, GetBit, FindTab,
+// HuffEncode batches the C's PutBit writes into words. The rest is literal:
+// Masks, GetBit, FindTab,
 // BuildTree's tie-breaking and node numbering, the Sys_Error fatal paths, the
 // `>= inlen + 1` raw fallback in HuffEncode, and the exact order of the
 // maxlen check and the store in HuffDecode.
@@ -125,19 +126,6 @@ extern "C" {
 //============================================================================
 // bit plumbing
 //============================================================================
-
-/// `PutBit`.  `pos` is always >= 0 at every call site: it is
-/// `bitat + len - j - 1` with `j < len`.
-unsafe fn put_bit(buf: *mut u8, pos: c_int, bit: c_int) {
-    let byte = (pos / 8) as usize;
-    let mask = MASKS[(pos % 8) as usize];
-
-    if bit != 0 {
-        *buf.add(byte) |= mask;
-    } else {
-        *buf.add(byte) &= !mask;
-    }
-}
 
 /// `GetBit`.  Unbounded, exactly as the C is: callers must keep `pos` inside
 /// the buffer they handed in.  HuffDecode is the only caller and does.
@@ -359,17 +347,38 @@ pub unsafe extern "C" fn HuffEncode(
     outlen: *mut c_int,
 ) {
     let mut bitat: c_int = 0;
+    let mut pending = 0u64;
+    let mut used = 0;
+    let mut dst = out.add(1);
 
     for i in 0..inlen {
         let tab = HUFF_LOOKUP[*input.add(i as usize) as usize];
-        let mut t = tab.bits;
-
-        for j in 0..tab.len {
-            put_bit(out.add(1), bitat + tab.len - j - 1, (t & 1) as c_int);
-            t >>= 1;
-        }
-
+        // Codes arrive most significant bit first. Fewer than 32 bits
+        // remain between symbols; FindTab limits each code to 32 bits.
+        pending = (pending << tab.len) | u64::from(tab.bits);
+        used += tab.len;
         bitat += tab.len;
+        if used >= 32 {
+            used -= 32;
+            // The wire numbers bits from the low end of each byte.
+            let word = (pending >> used) as u32;
+            dst.cast::<u32>().write_unaligned(word.reverse_bits().to_le());
+            dst = dst.add(4);
+        }
+    }
+
+    if used != 0 {
+        let mut tail = (pending as u32).reverse_bits() >> (32 - used);
+        while used >= 8 {
+            *dst = tail as u8;
+            dst = dst.add(1);
+            tail >>= 8;
+            used -= 8;
+        }
+        if used != 0 {
+            // PutBit left the unused high bits of the last byte untouched.
+            *dst = (*dst & (0xff << used)) | tail as u8;
+        }
     }
 
     *outlen = 1 + (bitat + 7) / 8;
