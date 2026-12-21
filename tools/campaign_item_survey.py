@@ -67,6 +67,10 @@ def spawnflags(ent):
 PUZZLE_SLOTS = ('puzzle_piece_1', 'puzzle_piece_2', 'puzzle_piece_3', 'puzzle_piece_4')
 
 
+def entity_location(ent):
+    return ''.join(f' {key}={ent[key]}' for key in ('origin', 'model') if ent.get(key))
+
+
 def inventory(entities, routes, excluded_flag=0, puzzle=None):
     rows = Counter()
     # A hidden pickup's incoming target links are map-local. Only collect
@@ -83,9 +87,7 @@ def inventory(entities, routes, excluded_flag=0, puzzle=None):
         if excluded_flag and spawnflags(ent) & excluded_flag:
             continue
         if puzzle is not None and ent.get('targetname') in gate_targets:
-            detail = 'targetname=' + ent['targetname']
-            if ent.get('model'):
-                detail += ' model=' + ent['model']
+            detail = 'targetname=' + ent['targetname'] + entity_location(ent)
             rows['gate_destination', ent.get('classname', ''), detail] += 1
         if puzzle is not None and ent.get('target'):
             # SUB_UseTargets can switch to nexttarget after firing target.
@@ -93,10 +95,7 @@ def inventory(entities, routes, excluded_flag=0, puzzle=None):
                 target = ent.get(field)
                 if target not in targets or (field == 'nexttarget' and target == ent['target']):
                     continue
-                detail = f'{field}={target}'
-                for key in ('origin', 'model'):
-                    if ent.get(key):
-                        detail += f' {key}={ent[key]}'
+                detail = f'{field}={target}' + entity_location(ent)
                 rows['target_link', ent.get('classname', ''), detail] += 1
         if puzzle is not None and ent.get('puzzle_id') != puzzle and not any(
                 ent.get(slot) == puzzle for slot in PUZZLE_SLOTS):

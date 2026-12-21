@@ -219,6 +219,8 @@ class CampaignSurveyTest(unittest.TestCase):
                 { "classname" "trigger_once" "model" "*12" "target" "open" "puzzle_piece_1" "lens" "puzzle_piece_2" "key" }
                 { "classname" "func_door" "model" "*13" "targetname" "open" }
                 { "classname" "func_door" "model" "*14" "targetname" "open" }
+                { "classname" "trigger_relay" "origin" "1 2 3" "targetname" "open" }
+                { "classname" "trigger_relay" "origin" "4 5 6" "targetname" "open" }
                 { "classname" "func_door" "model" "*15" "targetname" "open" "spawnflags" "131072" }
             '''))
             output = subprocess.check_output([
@@ -236,6 +238,8 @@ class CampaignSurveyTest(unittest.TestCase):
             ('hub', 'requirement', 'trigger_once', 'puzzle_piece_2=key has-all keep model=*12 target=open'),
             ('hub', 'gate_destination', 'func_door', 'targetname=open model=*13'),
             ('hub', 'gate_destination', 'func_door', 'targetname=open model=*14'),
+            ('hub', 'gate_destination', 'trigger_relay', 'targetname=open origin=1 2 3'),
+            ('hub', 'gate_destination', 'trigger_relay', 'targetname=open origin=4 5 6'),
         ])
 
     def test_effective_map_and_puzzle_roles(self):
