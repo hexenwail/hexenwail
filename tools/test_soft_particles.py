@@ -96,6 +96,10 @@ int main (void)
             check(320, 1, 7, 4, 4, style, t, 0);
             check(640, 1, 96, 5, 5, style, t, 0);
             check(640, 0.5, 64, 8, 4, style, t, 0);
+            /* Same width, changing pixel aspect and clipping on different rows. */
+            check(640, 2, 64, 8, 16, style, t, -3);
+            check(640, 1, 64, 8, 8, style, t, 0);
+            check(640, 0.5, 64, 8, 4, style, t, 1);
             check(1280, 2, 8, 16, 32, style, t, 0);
             check(1280, 2, 8, 16, 32, style, t, 1);
             check(240, 0.25, 512, 1, 1, style, t, 0);
