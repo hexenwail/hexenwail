@@ -187,6 +187,56 @@ static void check_overlay (void)
 	assert (!panel.width);
 }
 
+static void check_function_lookup (void)
+{
+	char names[][80] = {"", "light", "Light", "worldspawn"};
+	char query[80] = "light";
+	const char *known[] = {query};
+	dfunction_t functions[] = {{0}, {.s_name = 80}, {.s_name = 160}, {.s_name = 80},
+				   {.s_name = 240}};
+	dfunction_t other[] = {{0}, {.s_name = 240}, {.s_name = 80}};
+	int next[5];
+
+	progs = &program;
+	pr_strings = (char *)names;
+	pr_stringssize = sizeof(names);
+	program.numfunctions = 5;
+	pr_functions = functions;
+	ED_IndexFunctions (next);
+	assert (ED_FindFunction (query) == &functions[1]);
+	strcpy (query, "Light");
+	assert (ED_FindFunction (query) == &functions[2]);
+	assert (!ED_FindFunction ("LIGHT"));
+	assert (ED_FindFunction ("") == &functions[0]);
+
+	pr_functions = other;
+	program.numfunctions = 3;
+	assert (ED_FindFunction ("light") == &other[2]);
+	assert (!ED_FindFunction ("Light"));
+	pr_functions = functions;
+	program.numfunctions = 5;
+	assert (ED_FindFunction ("light") == &functions[1]);
+
+	/* Reload at the same addresses with two long, colliding names. */
+	memset (names[1], 'a', 70);
+	memset (names[2], 'a', 70);
+	names[2][69] = 'b';
+	ED_IndexFunctions (next);
+	assert (!ED_FindFunction ("light"));
+	assert (ED_FindFunction (names[1]) == &functions[1]);
+	assert (ED_FindFunction (names[2]) == &functions[2]);
+
+	/* An engine string can change after loading, including to the name
+	 * of a later function. Resolution must still follow table order. */
+	pr_knownstrings = known;
+	pr_numknownstrings = 1;
+	functions[1].s_name = -1;
+	ED_IndexFunctions (next);
+	assert (ED_FindFunction ("worldspawn") == &functions[4]);
+	strcpy (query, "worldspawn");
+	assert (ED_FindFunction ("worldspawn") == &functions[1]);
+}
+
 int main (void)
 {
 	sv.active = true;
@@ -208,5 +258,6 @@ int main (void)
 	cls.demoplayback = true; check_hidden (); cls.demoplayback = false;
 	svs.maxclients = 2; check_hidden (); svs.maxclients = 1;
 	check_overlay ();
+	check_function_lookup ();
 	return 0;
 }
