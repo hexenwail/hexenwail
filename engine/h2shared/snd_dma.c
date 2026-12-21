@@ -1069,6 +1069,28 @@ void S_RawSamples (int samples, int rate, int width, int channels, byte *data, f
 
 	if (channels == 2 && width == 2)
 	{
+		/* Native-rate stereo PCM needs volume scaling but no resampling.
+		 * Process contiguous ring spans so the inner loop has no wrap. */
+		if (rate == shm->speed)
+		{
+			const short *pcm = (const short *)data;
+			while (samples > 0)
+			{
+				int slot = s_rawend & (MAX_RAW_SAMPLES - 1);
+				int span = MAX_RAW_SAMPLES - slot;
+				if (span > samples)
+					span = samples;
+				for (i = 0; i < span; i++)
+				{
+					s_rawsamples[slot+i].left = pcm[2*i] * intVolume;
+					s_rawsamples[slot+i].right = pcm[2*i+1] * intVolume;
+				}
+				pcm += 2 * span;
+				s_rawend += span;
+				samples -= span;
+			}
+			return;
+		}
 		for (i = 0; ; i++)
 		{
 			src = i * scale;
