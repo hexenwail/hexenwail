@@ -164,7 +164,10 @@ def main():
     deathmatch_maps = {'ravdm1', 'ravdm2', 'ravdm3', 'ravdm4', 'ravdm5'}
     if only and ('' in only or only & deathmatch_maps):
         parser.error('--map requires nonempty campaign map names, not deathmatch maps')
-    maps = collect_maps(args.inputs, only)
+    try:
+        maps = collect_maps(args.inputs, only)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     if only and (missing := only.difference(maps)):
         parser.error('map not found: ' + ', '.join(sorted(missing)))
     # server.h: SPAWNFLAG_NOT_EASY, NOT_MEDIUM, NOT_HARD.

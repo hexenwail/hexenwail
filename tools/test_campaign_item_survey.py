@@ -12,6 +12,21 @@ from test_crouch_survey import Builder
 
 
 class CampaignSurveyTest(unittest.TestCase):
+    def test_missing_or_truncated_pak_reports_input_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'campaign.pak'
+            for contents in (None, b'PACK', struct.pack('<4sii', b'PACK', 12, 64)):
+                with self.subTest(contents=contents):
+                    if contents is not None:
+                        path.write_bytes(contents)
+                    result = subprocess.run([
+                        sys.executable, Path(__file__).with_name('campaign_item_survey.py'), path,
+                    ], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(str(path), result.stderr)
+                    self.assertNotIn('Traceback', result.stderr)
+                    self.assertEqual(result.stdout, '')
+
     def test_invalid_map_does_not_emit_partial_pickup_counts(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'broken.bsp'
