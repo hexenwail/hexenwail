@@ -484,6 +484,7 @@ if(USE_SDL_GPU)
         DEPENDS ${SPIRV_STAMP}
                 ${RG_EMBED_DEPENDS}
                 ${CMAKE_CURRENT_LIST_DIR}/cmake/EmbedSpirv.cmake
+                ${CMAKE_CURRENT_LIST_DIR}/cmake/spirv_gen.c.in
                 ${COMMONDIR}/gl_progid_refl.h
         COMMENT "Embedding the SDL_GPU shaders"
         VERBATIM

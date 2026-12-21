@@ -30,6 +30,8 @@
 #
 # Deterministic: names sorted, no timestamps, no paths in the output.
 
+cmake_minimum_required(VERSION 3.16)
+
 if("${SPV_DIR}" STREQUAL "" OR "${REFL}" STREQUAL "" OR "${OUT_FILE}" STREQUAL "")
     message(FATAL_ERROR "EmbedSpirv: SPV_DIR, REFL and OUT_FILE are required")
 endif()
@@ -167,9 +169,9 @@ foreach(name IN LISTS names)
 endforeach()
 
 string(APPEND out "const rg_spirv_t rg_spirv[] = {\n${table}};\n")
-string(APPEND out "const int rg_spirv_count = (int)(sizeof(rg_spirv) / sizeof(rg_spirv[0]));\n")
+string(APPEND out "const int rg_spirv_count = (int)(sizeof(rg_spirv) / sizeof(rg_spirv[0]));")
 
-file(CONFIGURE OUTPUT "${OUT_FILE}" CONTENT "@out@" @ONLY)
+configure_file("${CMAKE_CURRENT_LIST_DIR}/spirv_gen.c.in" "${OUT_FILE}" @ONLY)
 set(extra "")
 if(NOT "${DXIL_DIR}" STREQUAL "")
     string(APPEND extra ", ${DXIL_total} of DXIL")
