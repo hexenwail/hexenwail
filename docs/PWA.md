@@ -183,11 +183,15 @@ All launcher URLs are relative (`./...`) so the site works under project Pages p
 
 - `https://<user>.github.io/hexenwail/`
 
-## Installing on iPadOS / iOS
+## Installing on Android or iPadOS / iOS
 
-1. Open the deployed site in Safari.
+1. Open the [deployed site](https://hexenwail.github.io/hexenwail/) in Chrome
+   on Android or Safari on iPadOS / iOS.
 2. Wait for the first online load to finish.
-3. Use **Share → Add to Home Screen**.
+3. On Android, open Chrome's menu and choose **Add to home screen** or
+   **Install app**, then confirm. This installs the web app, not the native
+   SDL3 port tracked in [#157](https://github.com/hexenwail/hexenwail/issues/157).
+   On iPadOS / iOS, use **Share → Add to Home Screen**.
 4. Launch the installed app.
 5. With nothing imported it fetches the free demo. For the full game, add your
    legally acquired Hexen II assets with **files** (or drop them on the page):
