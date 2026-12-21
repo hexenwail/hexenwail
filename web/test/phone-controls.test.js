@@ -53,6 +53,19 @@ test('stick owns one pointer and transitions movement keys without sticking', ()
   ]);
 });
 
+test('an uncaptured stick drag uses the original pad radius over another control', () => {
+  const root = makeElement(null);
+  const stick = makeElement('stick');
+  stick.setPointerCapture = () => { throw new Error('InvalidStateError'); };
+  const look = makeElement('look', { left: 70, top: 0, width: 480, height: 480 });
+  const keys = [];
+  new PhoneControls(root, { key: (k, down) => keys.push([k, down]) }).attach();
+  root.dispatch('pointerdown', pointer(stick, 1, 60, 60));
+  root.dispatch('pointermove', pointer(look, 1, 80, 60));
+  root.dispatch('pointerup', pointer(look, 1, 80, 60));
+  assert.deepEqual(keys, [[PHONE_CONTROL_KEYCODES.right, true], [PHONE_CONTROL_KEYCODES.right, false]]);
+});
+
 test('multi-touch buttons and look region keep independent pointer ownership', () => {
   const root = makeElement(null);
   const attack = makeElement('attack');
