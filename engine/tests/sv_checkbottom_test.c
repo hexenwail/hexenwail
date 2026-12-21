@@ -522,7 +522,7 @@ static int CheckStripper (void)
  */
 #define	RUST_PATH		"rust/src/sv_move.rs"
 #define	RUST_HEAD		"pub unsafe extern \"C\" fn SV_CheckBottom(ent: *mut u8) -> c_int {"
-#define	RUST_CORNER_ANCHOR	"start[2] = mins[2] - 1.0;"
+#define	RUST_CORNER_ANCHOR	"corners_over_solid(&mins, &maxs)"
 
 /*
  * Writes to the variable `name' in [begin, end): the identifier on its own,

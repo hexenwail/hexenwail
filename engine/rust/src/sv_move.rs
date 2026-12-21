@@ -70,8 +70,8 @@ use core::ffi::{c_char, c_int};
 use crate::mathlib::anglemod;
 use crate::world_hull::{cvt_c, facts};
 use crate::world_link::SV_LinkEdict;
-use crate::world_move::{SV_Move, SV_PointContents};
-use crate::world_trace::Trace;
+use crate::world_move::{world_hull, SV_Move, SV_PointContents};
+use crate::world_trace::{Trace, SV_HullPointContents};
 
 #[cfg(not(feature = "world_trace_hw"))]
 #[path = "sv_pursuit.rs"]
@@ -168,6 +168,45 @@ unsafe fn point_trace_down(ent: *mut u8, start: &mut [f32; 3], stop: &mut [f32; 
     trace
 }
 
+/// Share the axial BSP path under all four feet. At a split or slope,
+/// resume the original point tests at that node, in the original order.
+unsafe fn corners_over_solid(mins: &[f32; 3], maxs: &[f32; 3]) -> bool {
+    let hull = world_hull(0);
+    let z = mins[2] - 1.0;
+    let mut num = 0;
+    while num >= 0 {
+        if num < (*hull).firstclipnode || num > (*hull).lastclipnode {
+            break; // let SV_HullPointContents report the bad node
+        }
+        let node = &*(*hull).clipnodes.offset(num as isize);
+        let plane = &*(*hull).planes.offset(node.planenum as isize);
+        let axis = plane.r#type as usize;
+        let back = match axis {
+            0 | 1 => {
+                let side = mins[axis] - plane.dist < 0.0;
+                if side != (maxs[axis] - plane.dist < 0.0) {
+                    break;
+                }
+                side
+            }
+            2 => z - plane.dist < 0.0,
+            _ => break,
+        };
+        num = node.children[back as usize];
+    }
+    if num < 0 {
+        return num == CONTENTS_SOLID;
+    }
+    for x in [mins[0], maxs[0]] {
+        for y in [mins[1], maxs[1]] {
+            if SV_HullPointContents(hull, num, [x, y, z].as_mut_ptr()) != CONTENTS_SOLID {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// `qboolean SV_CheckBottom (edict_t *ent)`.
 #[no_mangle]
 pub unsafe extern "C" fn SV_CheckBottom(ent: *mut u8) -> c_int {
@@ -192,21 +231,7 @@ pub unsafe extern "C" fn SV_CheckBottom(ent: *mut u8) -> c_int {
 
     // if all of the points under the corners are solid world, don't bother
     // with the tougher checks; the corners must be within 16 of the midpoint
-    start[2] = mins[2] - 1.0;
-    let mut easy = true;
-    for x in 0..2 {
-        for y in 0..2 {
-            // the C's `goto realcheck` on the first corner that is not solid
-            if easy {
-                start[0] = if x != 0 { maxs[0] } else { mins[0] };
-                start[1] = if y != 0 { maxs[1] } else { mins[1] };
-                if SV_PointContents(start.as_mut_ptr()) != CONTENTS_SOLID {
-                    easy = false;
-                }
-            }
-        }
-    }
-    if easy {
+    if corners_over_solid(&mins, &maxs) {
         // we got out easy
         return SV_DebugMoveStep_Call(ent, mins.as_ptr(), maxs.as_ptr(), 1, c"all corners over solid".as_ptr());
     }

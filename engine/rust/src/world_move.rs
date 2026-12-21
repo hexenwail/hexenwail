@@ -91,7 +91,7 @@ unsafe fn v(ent: *mut u8, member: usize) -> *mut f32 {
 }
 
 #[inline(always)]
-unsafe fn world_hull(i: usize) -> *mut Hull {
+pub(crate) unsafe fn world_hull(i: usize) -> *mut Hull {
     World_SvWorldModel()
         .add(facts().model_hulls + i * facts().hull_size)
         .cast::<Hull>()
