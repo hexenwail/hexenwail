@@ -112,6 +112,7 @@ GLuint currenttexture;
 int deleted;
 
 void TexMgr_Init (void);
+void TexMgr_ContextLost (void);
 int TexMgr_NumTextures (void);
 const gltexture_t *TexMgr_TextureAt (int i, int *texflags);
 enum srcformat {SRC_INDEXED, SRC_LIGHTMAP, SRC_RGBA, SRC_EXTERNAL};
@@ -211,6 +212,21 @@ int main (void)
 		for (i = 0; i < 6; i++)
 			TexMgr_FreeTexture (lf[i]);
 	}
+
+	/* Eviction order need not match pool order.  Refill the earliest
+	 * holes first, leaving the other live faces in place. */
+	TexMgr_FreeTexture (faces[4]);
+	TexMgr_FreeTexture (faces[1]);
+	assert (TexMgr_LoadImage (NULL, "first", 4, 4, SRC_RGBA,
+				  (byte *)face, "", 0, 0) == faces[1]);
+	assert (TexMgr_LoadImage (NULL, "second", 4, 4, SRC_RGBA,
+				  (byte *)face, "", 0, 0) == faces[4]);
+	assert (TexMgr_TextureAt (5, &flags) == faces[3]);
+
+	TexMgr_ContextLost ();
+	TexMgr_Init ();
+	t = TexMgr_LoadImage (NULL, "restored", 4, 4, SRC_RGBA, (byte *)face, "", 0, 0);
+	assert (TexMgr_TextureAt (2, &flags) == t && !strcmp (t->identifier, "restored"));
 
 	printf ("PASS: TexMgr pool enumeration\n");
 	return 0;
