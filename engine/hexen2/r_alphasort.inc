@@ -32,6 +32,7 @@ static void R_AlphaSortRadix (sortedent_t *ents, int n)
 	static sortedent_t	tmp[MAX_VISEDICTS];
 	uint32_t		hist[4][256];
 	uint32_t		lastkey = 0;
+	int			unordered = 0;
 	int			i, b;
 	sortedent_t		*src, *dst, *swap;
 
@@ -63,12 +64,16 @@ static void R_AlphaSortRadix (sortedent_t *ents, int n)
 	memset (hist, 0, sizeof (hist));
 	for (i = 0; i < n; i++)
 	{
-		lastkey = R_AlphaDistanceKey (&ents[i]);
+		uint32_t key = R_AlphaDistanceKey (&ents[i]);
+		unordered |= key < lastkey;
+		lastkey = key;
 		hist[0][(lastkey      ) & 0xFF]++;
 		hist[1][(lastkey >>  8) & 0xFF]++;
 		hist[2][(lastkey >> 16) & 0xFF]++;
 		hist[3][(lastkey >> 24) & 0xFF]++;
 	}
+	if (!unordered)
+		return;
 
 	src = ents;
 	dst = tmp;
