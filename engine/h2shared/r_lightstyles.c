@@ -25,7 +25,14 @@ void R_AnimateLight (void)
 	int	mode = r_flatlightstyles.integer;
 	qboolean flat = mode == 1 || mode == 2;
 
-	for (i = 0; i < MAX_LIGHTSTYLES; i++)
+	int count = MAX_LIGHTSTYLES;
+
+	/* Most maps use only the low slots. Reset the unused tail even
+	 * when the previous map animated those slots. */
+	while (count && !cl_lightstyle[count - 1].length)
+		d_lightstylevalue[--count] = 256;
+
+	for (i = 0; i < count; i++)
 	{
 		const lightstyle_t *ls = &cl_lightstyle[i];
 		int first = CL_LightstyleHasRate (ls);
