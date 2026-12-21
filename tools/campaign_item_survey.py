@@ -74,10 +74,15 @@ def main():
     maps = collect_maps(parser.parse_args().inputs)
     writer = csv.writer(sys.stdout, delimiter='\t', lineterminator='\n')
     writer.writerow(('map', 'kind', 'classname', 'detail', 'records'))
-    for name, (_, bsp) in sorted(maps.items()):
+    for name, (source, bsp) in sorted(maps.items()):
         if name in ('ravdm1', 'ravdm2', 'ravdm3', 'ravdm4', 'ravdm5'):
             continue
+        header_size = 4 + 15 * 8  # version and fifteen lump descriptors
+        if len(bsp) < header_size:
+            parser.error(f'{source}: {name}: incomplete BSP header')
         offset, size = struct.unpack_from('<ii', bsp, 4)  # entities: lump zero
+        if size < 0 or offset < 0 or (size and offset < header_size) or offset + size > len(bsp):
+            parser.error(f'{source}: {name}: invalid BSP entity lump')
         entities = parse_entities(bsp[offset:offset + size].decode('latin-1'))
         for key, count in sorted(inventory(entities).items()):
             writer.writerow((name, *key, count))
