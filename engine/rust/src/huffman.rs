@@ -111,6 +111,13 @@ const _: () = {
 // afterwards.  The engine is single-threaded, as it is for the C.
 static mut HUFF_MEM_BASE: *mut c_void = core::ptr::null_mut();
 static mut HUFF_TREE: *mut HuffNode = core::ptr::null_mut();
+
+// The shipped tree's longest code is ten bits. A zero length leaves a
+// longer prefix to the tree walker if the frequency table ever changes.
+const PREFIX_BITS: usize = 10;
+const PREFIX_COUNT: usize = 1 << PREFIX_BITS;
+static mut DECODE: [(u8, u8); PREFIX_COUNT] = [(0, 0); PREFIX_COUNT];
+
 static mut HUFF_LOOKUP: [HuffTab; 256] = [HuffTab { bits: 0, len: 0 }; 256];
 
 /// `static unsigned char const Masks[8]`.
@@ -238,6 +245,26 @@ unsafe fn build_tree(freq: &[f32; 256]) {
     let tree = tmp.sub(1);
     HUFF_TREE = tree;
     find_tab(tree, 0, 0);
+
+    // Input bytes are consumed low bit first. Fill every suffix of a
+    // short code with the same symbol and number of bits to consume.
+    for prefix in 0..PREFIX_COUNT {
+        let mut node = tree;
+        let mut len = 0;
+        while len < PREFIX_BITS && !(*node).zero.is_null() {
+            node = if prefix & (1 << len) == 0 {
+                (*node).zero
+            } else {
+                (*node).one
+            };
+            len += 1;
+        }
+        DECODE[prefix] = if (*node).zero.is_null() {
+            ((*node).val, len as u8)
+        } else {
+            (0, 0)
+        };
+    }
 }
 
 //============================================================================
@@ -295,6 +322,23 @@ pub unsafe extern "C" fn HuffDecode(
     let mut bits: c_int = 0;
     *outlen = 0;
     let mut out = out;
+
+    // Only load complete words inside the declared payload. Even at bit
+    // offset seven, the word contains the entire ten-bit prefix. Leave
+    // short tails and the first excess symbol to the bounded walk below.
+    while bits < tbits && (bits >> 3) <= inlen - 4 && *outlen < maxlen {
+        let src = input.add(1 + (bits >> 3) as usize);
+        let word = u32::from_le(src.cast::<u32>().read_unaligned());
+        let prefix = (word >> (bits & 7)) as usize & (PREFIX_COUNT - 1);
+        let (symbol, len) = DECODE[prefix];
+        if len == 0 {
+            break;
+        }
+        bits += c_int::from(len);
+        *out = symbol;
+        out = out.add(1);
+        *outlen += 1;
+    }
 
     while bits < tbits {
         let mut tmp = HUFF_TREE;
