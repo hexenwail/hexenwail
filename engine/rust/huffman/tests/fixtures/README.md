@@ -76,13 +76,12 @@ in 0..=7 for compressed packets, and `decode(encode(x)) == x` at maxlen == len.
 
     bash engine/rust/huffman/tests/mutants.sh
 
-Twenty-six mutants: Masks, PutBit, GetBit, FindTab, BuildTree (both tie-breaks,
+Twenty-six mutants: Masks, GetBit, FindTab, BuildTree (both tie-breaks,
 child order, merged frequency), a perturbed frequency, the Huffman_freq
-accessor, HuffEncode (bit position, advance, output offset, padding count,
+accessor, HuffEncode (padding bits, word reversal, advance, output offset, padding count,
 length rounding, raw-fallback threshold, marker, outlen), HuffDecode (inlen
 guard, raw copy size, padding count, the declared-end bound removed and one bit
-late, the maxlen check and its return, the payload offset). All die under this
-replay, and the same twenty-six died under the retired live harness.
+late, the maxlen check and its return, the payload offset).
 
 One candidate is not in the list because it is equivalent for this table: moving
 BuildTree's merged node into the other work slot. Slots only break frequency

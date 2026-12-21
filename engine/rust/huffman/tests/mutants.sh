@@ -38,7 +38,7 @@ if [ "${1:-}" = "--" ]; then shift; kill_cmd=("$@"); else kill_cmd=(replay); fi
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
 	'Masks 0x10 and 0x20 swapped|s/0x10, 0x20/0x20, 0x10/'
-	'PutBit xors instead of setting|s/\|= mask;/^= mask;/'
+	'HuffEncode clears unused padding bits|s/\(\*dst & \(0xff << used\)\) \| tail as u8/tail as u8/'
 	'GetBit inverted|s/!= 0 \{\n        1\n    \} else \{\n        0/!= 0 {\n        0\n    } else {\n        1/'
 	'FindTab one-branch code loses its 1 bit|s/\(bits << 1\) \| 1\)/(bits << 1))/'
 	'BuildTree min1 tie-break < becomes <=|s/\(\*w\)\.freq < min1/(*w).freq <= min1/'
@@ -47,9 +47,9 @@ mutants=(
 	'BuildTree subtracts the two frequencies|s/\(\*work\[minat2 as usize\]\)\.freq \+ /(*work[minat2 as usize]).freq - /'
 	'HuffInit perturbs one frequency|s/build_tree\(&HUFF_FREQ\);/{ let mut f = HUFF_FREQ; f[32] += 1.0; build_tree(&f); }/'
 	'Huffman_freq reads the neighbour|s/\n    HUFF_FREQ\[index\]\n/\n    HUFF_FREQ[index ^ 1]\n/'
-	'HuffEncode bit position off by one|s/bitat \+ tab\.len - j - 1/bitat + tab.len - j/'
+	'HuffEncode omits word bit reversal|s/word\.reverse_bits\(\)\.to_le\(\)/word.to_le()/'
 	'HuffEncode advances one bit too far|s/bitat \+= tab\.len;/bitat += tab.len + 1;/'
-	'HuffEncode writes at out, not out+1|s/put_bit\(out\.add\(1\), bitat/put_bit(out.add(2), bitat/'
+	'HuffEncode writes at out, not out+1|s/let mut dst = out\.add\(1\);/let mut dst = out;/'
 	'HuffEncode padding count off by one|s/\(8 \* \(\*outlen - 1\) - bitat\) as u8/(8 * (*outlen - 1) - bitat + 1) as u8/'
 	'HuffEncode rounds the length down a bit early|s/1 \+ \(bitat \+ 7\) \/ 8/1 + (bitat + 6) \/ 8/'
 	'HuffEncode raw fallback needs strictly larger|s/\*outlen >= inlen \+ 1/*outlen > inlen + 1/'
