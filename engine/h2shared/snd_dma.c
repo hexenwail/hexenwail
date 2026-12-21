@@ -53,6 +53,10 @@ int		total_channels;
 /* Static channels are appended until S_StopAllSounds. Remember the first
  * matching loop, whose playback position owns the combined sound. */
 static unsigned short static_owner[MAX_CHANNELS];
+/* The mixer can clamp the front pair, and combining consumes a duplicate's
+ * gains. Keep each static source's uncombined gains separately. */
+static int static_gains[MAX_CHANNELS][SND_MAX_OUTPUT_CHANNELS];
+static int static_gain_end;
 
 static int	snd_blocked = 0;
 static qboolean	snd_initialized = false;
@@ -899,6 +903,7 @@ void S_StopAllSounds (qboolean clear)
 		return;
 
 	total_channels = MAX_DYNAMIC_CHANNELS + NUM_AMBIENTS;	// no statics
+	static_gain_end = 0;
 
 	for (i = 0; i < MAX_CHANNELS; i++)
 	{
@@ -1231,6 +1236,8 @@ Called once each time through the main loop
 */
 void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 {
+	static int	last_channels, last_viewentity;
+	qboolean	cache_gains;
 	int			i;
 	int			total;
 	int			nextra;
@@ -1241,6 +1248,14 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 		return;
 
 	nextra = (shm->channels > 2) ? shm->channels - 2 : 0;
+	/* Don't populate a cache while moving. The first repeated pose
+	 * records gains and subsequent updates reuse them. */
+	cache_gains = last_channels == shm->channels && last_viewentity == cl.viewentity &&
+		      VectorCompare (origin, listener_origin) &&
+		      VectorCompare (right, listener_right) &&
+		      (!nextra || VectorCompare (forward, listener_forward));
+	last_channels = shm->channels;
+	last_viewentity = cl.viewentity;
 
 	VectorCopy(origin, listener_origin);
 	VectorCopy(forward, listener_forward);
@@ -1256,7 +1271,26 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 	{
 		if (!ch->sfx)
 			continue;
-		SND_Spatialize(ch);	// respatialize channel
+		if (cache_gains && i >= NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS && i < static_gain_end)
+		{
+			ch->leftvol = static_gains[i][0];
+			ch->rightvol = static_gains[i][1];
+			if (nextra)
+				memcpy (ch->extravol, static_gains[i] + 2, nextra * sizeof(int));
+		}
+		else
+		{
+			SND_Spatialize (ch);
+			if (i < NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS)
+				continue;
+			if (cache_gains)
+			{
+				static_gains[i][0] = ch->leftvol;
+				static_gains[i][1] = ch->rightvol;
+				if (nextra)
+					memcpy (static_gains[i] + 2, ch->extravol, nextra * sizeof(int));
+			}
+		}
 		if (!ch->leftvol && !ch->rightvol
 				&& !SND_AnyNonzero (ch->extravol, nextra))
 			continue;
@@ -1264,7 +1298,6 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 	// try to combine static sounds with a previous channel of the same
 	// sound effect so we don't mix five torches every frame
 
-		if (i >= MAX_DYNAMIC_CHANNELS + NUM_AMBIENTS)
 		{
 			/* Resolve on first use, or if the mixer retired the owner.
 			 * Even a silent earlier channel must win the search. */
@@ -1285,6 +1318,7 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 			}
 		}
 	}
+	static_gain_end = cache_gains ? total_channels : 0;
 
 //
 // debugging output
