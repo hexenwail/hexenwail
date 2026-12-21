@@ -116,9 +116,9 @@ static inline int SND_NegotiateChannels (int requested, int device_channels)
  * positioned speakers, which share it with cos/sin of the fraction of the
  * way across, so the gains' squares always sum to 1.  right and forward are
  * the source direction's components along the listener's right and forward
- * vectors (SND_Spatialize already has the first).  A source with no
- * horizontal component (overhead, or at the listener) reads as straight
- * ahead, as stereo's dot of 0 puts it in the middle.
+ * vectors.  A source with no horizontal component (overhead, or at the
+ * listener) reads as straight ahead, as stereo's dot of 0 puts it in
+ * the middle.
  */
 static inline void SND_PanGains (const snd_layout_t *l, float right, float forward,
 				 float gains[SND_MAX_OUTPUT_CHANNELS])
@@ -155,30 +155,20 @@ static inline void SND_PanGains (const snd_layout_t *l, float right, float forwa
 
 /*
  * The 0..255-ish per-slot volumes SND_Spatialize stores for a positioned
- * source: master volume, distance falloff (scale = 1 - dist, may go negative
- * past the clip distance, clamped to 0 like stereo), the pan gain, and
- * SND_PAN_NORM.  Like stereo's, a value can exceed 255; the 8-bit painter
- * clamps, the 16-bit one does not.
+ * source: distance-attenuated volume, pan gain and SND_PAN_NORM.
+ * Like stereo's, a value can exceed 255; the 8-bit painter clamps,
+ * the 16-bit one does not.
  */
 static inline void SND_PanVolumes (const snd_layout_t *l, float right, float forward,
-				   float scale, int master_vol,
-				   int vols[SND_MAX_OUTPUT_CHANNELS])
+				   float volume, int vols[SND_MAX_OUTPUT_CHANNELS])
 {
 	float	gains[SND_MAX_OUTPUT_CHANNELS];
 	int	i, v;
 
-	/* Speaker gains are nonnegative. If every slot will clamp to
-	 * silence, no azimuth or speaker-pair calculation is needed. */
-	if (master_vol * scale <= 0.f)
-	{
-		for (i = 0; i < SND_MAX_OUTPUT_CHANNELS; i++)
-			vols[i] = 0;
-		return;
-	}
 	SND_PanGains (l, right, forward, gains);
 	for (i = 0; i < SND_MAX_OUTPUT_CHANNELS; i++)
 	{
-		v = (int) (master_vol * scale * gains[i] * SND_PAN_NORM);
+		v = (int) (volume * gains[i] * SND_PAN_NORM);
 		vols[i] = (v < 0) ? 0 : v;
 	}
 }
