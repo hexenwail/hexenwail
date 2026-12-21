@@ -1463,8 +1463,10 @@ runs from `0` (hidden) to `1` (solid, default). At low resolutions try
 (`120`), Off (`130`) and Clean (`140`). A fresh install starts on Full.
 Raven's `default.cfg` sets `viewsize 100`, which ends the view above a
 strip of background under the status bar, so the engine follows it with
-`viewsize 110`, as Ironwail does. A mod's own `default.cfg` and your saved
-`config.cfg` still win. With `cfg_enginedefaults 0`, Reset Defaults keeps
+`viewsize 110`, as Ironwail does. Reset to Defaults also replaces `viewsize 100`
+from loose `data1` or `portals` defaults, including when a mod inherits them.
+A mod's own `default.cfg` and your saved `config.cfg` still win at startup.
+With `cfg_enginedefaults 0`, Reset Defaults keeps
 Raven's value. `viewsize 100` and below still work from the console.
 
 Set `r_decals 1` to leave impact marks, blood and scorch marks on nearby

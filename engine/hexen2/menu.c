@@ -7618,9 +7618,8 @@ static void M_DefaultControls_f (void)
 	{
 		unsigned int source;
 
-		/* Modernize inherited base controls (including loose Portals
-		 * defaults), never a mod's own default.cfg or a user's copy. */
-		if (!FS_FileExists ("default.cfg", &source) || source == FS_GetGamedirPathID ())
+		/* Only base-game defaults, not a mod's own or a user's copy. */
+		if (!FS_FileExists ("default.cfg", &source))
 			return;
 		if (source == 1U)
 		{
@@ -7629,6 +7628,13 @@ static void M_DefaultControls_f (void)
 		}
 		else if (source != FS_GetPortalsPathID () || FS_UserdirHasFile ("portals", "default.cfg"))
 			return;
+
+		/* Loose base configs can carry the same inset HUD as Raven's
+		 * PAKs. Apply Full before config.cfg restores any saved choice. */
+		if (scr_viewsize.value == 100)
+			Cvar_SetValue ("viewsize", 110);
+		if (source == FS_GetGamedirPathID ())
+			return;	/* only modernize controls inherited by another game */
 	}
 	else if (!strcmp (Cmd_Argv (1), "autoexec"))
 	{
