@@ -546,6 +546,12 @@ static void R_AddDynamicLights (msurface_t *surf)
 			td = local[1] - t*step[1];
 			if (td < 0)
 				td = -td;
+			/* The distance below is at least td across the entire row. */
+			if (td >= minlight)
+			{
+				bl += 3 * smax;
+				continue;
+			}
 			for (s = 0; s < smax; s++)
 			{
 				sd = local[0] - s*step[0];

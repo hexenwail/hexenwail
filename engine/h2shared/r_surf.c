@@ -136,6 +136,12 @@ static void R_AddDynamicLights (void)
 			td = local1 - t*16;
 			if (td < 0)
 				td = -td;
+			/* The distance below is at least td across the entire row. */
+			if (td >= minlight)
+			{
+				pos += smax;
+				continue;
+			}
 			for (s = 0; s < smax; s++, pos++)
 			{
 				sd = local0 - s*16;
