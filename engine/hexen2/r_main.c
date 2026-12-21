@@ -680,7 +680,13 @@ void R_ViewChanged (float aspect)
 #include "r_markleaves.inc"
 
 
-static void R_PrepareAlias (void)
+typedef struct
+{
+	int count;
+	int slots[MAX_DLIGHTS];
+} aliaslights_t;
+
+static void R_PrepareAlias (aliaslights_t *lights)
 {
 	int			j;
 	int			lnum;
@@ -725,28 +731,35 @@ static void R_PrepareAlias (void)
 
 		if (r_dynamic.integer)
 		{
-			for (lnum = 0; lnum < MAX_DLIGHTS; lnum++)
+			/* Both alias passes share one snapshot, built only if a
+			 * visible model actually needs dynamic lighting. */
+			if (lights->count < 0)
 			{
-				if (cl_dlights[lnum].die >= cl.time)
+				lights->count = 0;
+				for (lnum = 0; lnum < MAX_DLIGHTS; lnum++)
+					if (cl_dlights[lnum].die >= cl.time && cl_dlights[lnum].radius)
+						lights->slots[lights->count++] = lnum;
+			}
+			for (j = 0; j < lights->count; j++)
+			{
+				lnum = lights->slots[j];
+				VectorSubtract (currententity->origin, cl_dlights[lnum].origin, dist);
+
+				if (cl_dlights[lnum].radius > 0)
 				{
-					VectorSubtract (currententity->origin, cl_dlights[lnum].origin, dist);
+					add = cl_dlights[lnum].radius - VectorLengthFast(dist);
 
-					if (cl_dlights[lnum].radius> 0)
-					{
-						add = cl_dlights[lnum].radius - VectorLengthFast(dist);
+					if (add > 0 && !(r_dlight_occlusion.integer >= 1 &&
+					    !R_DlightVis_Entity (lnum, currententity)))
+						lighting.ambientlight += add;
+				}
+				else
+				{
+					add = VectorLengthFast(dist) + cl_dlights[lnum].radius;
 
-						if (add > 0 && !(r_dlight_occlusion.integer >= 1 &&
-						    !R_DlightVis_Entity (lnum, currententity)))
-							lighting.ambientlight += add;
-					}
-					else
-					{
-						add = VectorLengthFast(dist) + cl_dlights[lnum].radius;
-
-						if (add < 0 && !(r_dlight_occlusion.integer >= 1 &&
-						    !R_DlightVis_Entity (lnum, currententity)))
-							lighting.ambientlight += add;
-					}
+					if (add < 0 && !(r_dlight_occlusion.integer >= 1 &&
+					    !R_DlightVis_Entity (lnum, currententity)))
+						lighting.ambientlight += add;
 				}
 			}
 		}
@@ -788,10 +801,12 @@ static void R_DrawEntitiesOnList (void)
 	static sortedent_t	deferred[MAX_VISEDICTS];
 	int			count = 0;
 	int			i;
+	aliaslights_t lights;
 
 	if (!r_drawentities.integer)
 		return;
 
+	lights.count = -1;
 	for (i = 0; i < cl_numvisedicts; i++)
 	{
 		currententity = cl_visedicts[i];
@@ -836,7 +851,7 @@ static void R_DrawEntitiesOnList (void)
 				(currententity->drawflags & DRF_TRANSLUCENT))
 				break;
 #endif
-			R_PrepareAlias ();
+			R_PrepareAlias (&lights);
 			continue;
 
 		default:
@@ -861,7 +876,7 @@ static void R_DrawEntitiesOnList (void)
 			R_DrawSprite ();
 		}
 		else
-			R_PrepareAlias ();
+			R_PrepareAlias (&lights);
 	}
 }
 
