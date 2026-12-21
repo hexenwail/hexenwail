@@ -11,7 +11,6 @@ GL presets give each setting a shadow-map tier:
   Clean       128                  16         1       4        2
   Modern      256                  16         1       8        2
   Ultra       512                  16         1       16       2
-  Cinematic   512                  16         1       16       2
 
 and every preset sets r_dlight_occlusion to M_DLOCCLUSION_MAX, the most the
 tier renders: 2 (the cube shadow maps) on desktop GL, 1 on the ES tier and the
@@ -81,12 +80,11 @@ shadow = strip(read("engine/h2shared/gl_shadow.c"))
 shadow_h = strip(read("engine/h2shared/gl_shadow.h"))
 draw = strip(read("engine/h2shared/gl_draw.c"))
 
-NAMES = ["Crunchy", "Retro", "Authentic", "Faithful", "Clean", "Modern", "Ultra", "Cinematic"]
+NAMES = ["Crunchy", "Retro", "Authentic", "Faithful", "Clean", "Modern", "Ultra"]
 TABLE = {
     1: (64, 8, 0, 2, 1), 2: (64, 8, 0, 2, 1), 3: (64, 8, 0, 2, 1),
     4: (128, 16, 1, 4, 1), 5: (128, 16, 1, 4, 2),
     6: (256, 16, 1, 8, 2), 7: (512, 16, 1, 16, 2),
-    8: (512, 16, 1, 16, 2),
 }
 CVARS = ["r_shadow_resolution", "r_shadow_maxlights", "r_shadow_filter", "r_shadow_updates", "r_shadow_casters"]
 
@@ -138,7 +136,7 @@ PICKER
 #define CV(name) Cvar_FindVar(name)->value
 int main(void) {
     int current = 4;
-    const int filters[] = {1, 1, 1, 1, 2, 5, 5, 5};
+    const int filters[] = {1, 1, 1, 1, 2, 5, 5};
     M_Display_DefaultPreset();
     assert(M_Display_DetectPreset() == current);
     assert(!strcmp(display_preset_names[current], "Clean"));
@@ -155,9 +153,9 @@ int main(void) {
             assert(CV("r_lerpmodels") == (current >= 4));
             assert(CV("r_water_refract") == (current >= 5));
             if (current >= 5) {
-                float strength = current == 5 ? 0.5f : current == 6 ? 0.75f : 1;
+                float strength = current == 5 ? 0.5f : 0.75f;
                 assert(CV("r_bloom_intensity") == strength);
-                assert(CV("r_coronas_intensity") == (current == 7 ? 0.1f : strength));
+                assert(CV("r_coronas_intensity") == strength);
                 assert(CV("gl_glow_intensity") == (current == 5 ? 0.6f : 1));
             }
             assert(CV("r_hdr") == (current >= 6));
@@ -167,9 +165,9 @@ int main(void) {
             assert(CV("r_lightclusters") == -99 && CV("r_rtworld") == -99);
 #else
             assert(CV("r_lightclusters") == 1 && CV("r_lightclusters_models") == 1);
-            assert(CV("r_rtworld") == (current == 7));
+            assert(CV("r_rtworld") == 0);
             assert(CV("r_ssao") == (current > 4 ? current - 4 : 0));
-            assert(CV("r_rtworld_shadow_updates") == (current == 7 ? 24 : 16));
+            assert(CV("r_rtworld_shadow_updates") == 16);
 #endif
             printf("%s %g %g %g %g %g\n", display_preset_names[current],
                    CV("r_shadow_resolution"), CV("r_shadow_maxlights"),
@@ -180,7 +178,7 @@ int main(void) {
     }
 }
 """
-    levels = 7 if gles else 8
+    levels = len(NAMES)
     defines = ["-DUSE_GLES", "-DM_DLOCCLUSION_MAX=1"] if gles else ["-DM_DLOCCLUSION_MAX=2"]
     source = harness.replace("FILTERS", ", ".join('{"%s"}' % m for m in modes))
     source = source.replace("PICKER", code)
@@ -193,7 +191,7 @@ int main(void) {
         name, *values = line.split()
         if tuple(map(int, values)) != TABLE[NAMES.index(name) + 1]:
             errors.append(f"{name}: wrong shadow tier {values}")
-    if sorted(line.split()[0] for line in lines) != sorted(NAMES[:levels] * 2):
+    if sorted(line.split()[0] for line in lines) != sorted(NAMES * 2):
         errors.append(f"incorrect preset cycle on {'ES' if gles else 'desktop'}")
 
 # what gl_shadow.c accepts
@@ -220,7 +218,7 @@ for n, vals in TABLE.items():
         errors.append(f"{NAMES[n - 1]}: {lights} lights, SHADOW_MAX_MAPS is {smax}")
     if filt not in (0, 1) or cas not in (1, 2) or upd < 1:
         errors.append(f"{NAMES[n - 1]}: filter {filt}, casters {cas}, updates {upd} out of range")
-if [vals[4] for vals in TABLE.values()] != [1, 1, 1, 1, 2, 2, 2, 2]:
+if [vals[4] for vals in TABLE.values()] != [1, 1, 1, 1, 2, 2, 2]:
     errors.append("alias casters start at Clean")
 
 # ------------------------------------------------------------------ detection
