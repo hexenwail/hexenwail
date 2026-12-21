@@ -50,6 +50,9 @@ static void S_StopAllSoundsC (void);
 
 channel_t	snd_channels[MAX_CHANNELS];
 int		total_channels;
+/* Static channels are appended until S_StopAllSounds. Remember the first
+ * matching loop, whose playback position owns the combined sound. */
+static unsigned short static_owner[MAX_CHANNELS];
 
 static int	snd_blocked = 0;
 static qboolean	snd_initialized = false;
@@ -971,6 +974,7 @@ void S_StaticSound (sfx_t *sfx, vec3_t origin, float vol, float attenuation)
 		return;
 	}
 
+	static_owner[total_channels] = NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS;
 	ss = &snd_channels[total_channels];
 	total_channels++;
 
@@ -1202,7 +1206,7 @@ Called once each time through the main loop
 */
 void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 {
-	int			i, j;
+	int			i;
 	int			total;
 	int			nextra;
 	channel_t	*ch;
@@ -1221,8 +1225,6 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 // update general area ambient sound sources
 	S_UpdateAmbientSounds ();
 
-	combine = NULL;
-
 // update spatialization for static and dynamic sounds
 	ch = snd_channels + NUM_AMBIENTS;
 	for (i = NUM_AMBIENTS; i < total_channels; i++, ch++)
@@ -1239,37 +1241,22 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 
 		if (i >= MAX_DYNAMIC_CHANNELS + NUM_AMBIENTS)
 		{
-		// see if it can just use the last one
-			if (combine && combine->sfx == ch->sfx)
+			/* Resolve on first use, or if the mixer retired the owner.
+			 * Even a silent earlier channel must win the search. */
+			combine = &snd_channels[static_owner[i]];
+			if (combine->sfx != ch->sfx)
+			{
+				do
+					combine++;
+				while (combine->sfx != ch->sfx);	/* ch itself always matches */
+				static_owner[i] = combine - snd_channels;
+			}
+			if (combine != ch)
 			{
 				combine->leftvol += ch->leftvol;
 				combine->rightvol += ch->rightvol;
 				ch->leftvol = ch->rightvol = 0;
 				SND_MoveVolumes (combine->extravol, ch->extravol, nextra);
-				continue;
-			}
-		// search for one
-			combine = snd_channels + MAX_DYNAMIC_CHANNELS + NUM_AMBIENTS;
-			for (j = MAX_DYNAMIC_CHANNELS + NUM_AMBIENTS; j < i; j++, combine++)
-			{
-				if (combine->sfx == ch->sfx)
-					break;
-			}
-
-			if (j == total_channels)
-			{
-				combine = NULL;
-			}
-			else
-			{
-				if (combine != ch)
-				{
-					combine->leftvol += ch->leftvol;
-					combine->rightvol += ch->rightvol;
-					ch->leftvol = ch->rightvol = 0;
-					SND_MoveVolumes (combine->extravol, ch->extravol, nextra);
-				}
-				continue;
 			}
 		}
 	}
