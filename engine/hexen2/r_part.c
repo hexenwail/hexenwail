@@ -2191,26 +2191,14 @@ static void R_DrawParticles_Real (qboolean showtris)
             {
                 /* Clockwise quad. Rain rotates the strip through 90 degrees;
                  * every flake uses the same scale and sprite. */
-                /* Indices 012,023 reproduce the original 013,032 split. */
-                static const int corners[4] = {0, 1, 3, 2};
                 static const float uv[3][4][2] = {
-                    {{.95f,.05f}, {.95f,.45f}, {.55f,.05f}, {.55f,.45f}},
-                    {{.45f,.05f}, {.45f,.45f}, {.05f,.05f}, {.05f,.45f}},
-                    {{.45f,.55f}, {.05f,.55f}, {.45f,.95f}, {.05f,.95f}}
+                    {{.95f,.05f}, {.95f,.45f}, {.55f,.45f}, {.55f,.05f}},
+                    {{.45f,.05f}, {.45f,.45f}, {.05f,.45f}, {.05f,.05f}},
+                    {{.45f,.55f}, {.05f,.55f}, {.05f,.95f}, {.45f,.95f}}
                 };
                 int tile = p->type == pt_rain ? 2 : p->type == pt_snow ? 1 : 0;
-                vec3_t v[4];
                 scale = scale < 20 ? 1 : 1 + scale * 0.004;
-                VectorCopy(p->org, v[0]);
-                VectorMA(p->org, scale, pup, v[1]);
-                VectorMA(p->org, scale, pright, v[2]);
-                VectorMA(v[1], scale, pright, v[3]);
-                for (i = 0; i < 4; ++i)
-                {
-                    int k = corners[i];
-                    GL_ImmTexCoord2f(uv[tile][k][0], uv[tile][k][1]);
-                    GL_ImmVertex3f(v[k][0], v[k][1], v[k][2]);
-                }
+                GL_ImmParticleQuad (p->org, pup, pright, scale, uv[tile]);
                 continue;
             }
             if (scale < 20)
