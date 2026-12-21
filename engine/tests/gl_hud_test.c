@@ -197,6 +197,34 @@ static void ParticleQuadState (void)
 	assert (!memcmp (imm_buffer, &expected[3], sizeof(expected[3])));
 }
 
+static void CheckMipChain (int w, int h, qboolean cutout)
+{
+	byte storage[32 * 17 * 4 + 1], reference[32 * 17 * 4];
+	byte *pixels = storage + 1; /* deliberately unaligned */
+	int i, x, y, c;
+
+	for (i = 0; i < w * h * 4; i++)
+		pixels[i] = reference[i] = (byte)(i * 37 + i / 7);
+	while (w > 1 || h > 1)
+	{
+		int nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1;
+		for (y = 0; y < nh; y++)
+		for (x = 0; x < nw; x++)
+		for (c = 0; c < 4; c++)
+		{
+			const byte *p = reference + (2 * y * w + 2 * x) * 4 + c;
+			int dx = w > 1 ? 4 : 0, dy = h > 1 ? 4 * w : 0;
+			int top = (p[0] + p[dx] + 1) / 2;
+			int bottom = (p[dy] + p[dy + dx] + 1) / 2;
+			int v = (top + bottom + 1) / 2;
+			reference[(y * nw + x) * 4 + c] = cutout && c == 3 ? (v >= 128 ? 255 : 0) : v;
+		}
+		GL_MipMap (pixels, &w, &h, cutout);
+		assert (w == nw && h == nh);
+		assert (!memcmp (pixels, reference, w * h * 4));
+	}
+}
+
 int main (void)
 {
 	const float *first = imm_buffer[0].texcoord, *third = imm_buffer[2].texcoord;
@@ -204,6 +232,13 @@ int main (void)
 	glpic_t gl = {.texnum = 3, .sh = 1, .th = 1};
 	memcpy (pic.pic.data, &gl, sizeof(gl));
 	char_smalltexture = (drawatlas_t){1, 128, 32};
+#ifdef __SSE2__
+	r_simd.integer = 1;
+#endif
+	CheckMipChain (32, 17, false);
+	CheckMipChain (16, 16, true);
+	CheckMipChain (8, 2, true);
+	CheckMipChain (1, 16, false);
 	Filters ();
 	Canvas (320, 240, 8, 320, 193);
 	Draw_SetCharacterAlpha (0.25f);
