@@ -16,6 +16,8 @@ on success. These flags do not prove that a gate is reachable or activated.
 import argparse
 from collections import Counter
 import csv
+from pathlib import Path
+import re
 import struct
 import sys
 
@@ -27,9 +29,23 @@ from crouch_survey import collect_maps, parse_entities
 GATE_BITS = {'func_door': (64, 128), 'func_door_rotating': (64, 128),
              'trigger_once': (16, 32), 'trigger_multiple': (16, 32)}
 
-# Reverse crossover, qplayer_route.h: QP_SF_KEEP_BIG rows.
-MANA_AMMO = {'item_mana_blue': 'shells', 'item_mana_green': 'nails',
-             'item_mana_both': 'rockets'}
+# Read the same checkout's routing table rather than maintaining a second
+# list of which artifacts are removed and which weapons replace the pieces.
+def pickup_routes():
+    header = Path(__file__).resolve().parents[1] / 'engine/h2shared/qplayer_route.h'
+    body = header.read_text().split('qp_pickups[] = {', 1)[1].split('};', 1)[0]
+    routes = {}
+    for line in body.strip().splitlines():
+        row = re.fullmatch(r'\s*\{\s*"([^"]+)",\s*"([^"]+)",\s*(\w+)\s*\},?\s*(?:/\*.*\*/)?\s*', line)
+        if not row:
+            raise ValueError(f'{header}: unrecognized pickup route: {line}')
+        source, target, flags = row.groups()
+        routes[source] = target, flags
+    return routes
+
+
+ROUTES = pickup_routes()
+AMMO = {'item_shells': 'shells', 'item_spikes': 'nails', 'item_rockets': 'rockets'}
 
 
 def spawnflags(ent):
@@ -57,13 +73,22 @@ def inventory(entities):
             else:
                 detail += ' at-spawn'
             rows['placement', name, detail] += 1
-        elif name in MANA_AMMO:
-            size = 'large' if spawnflags(ent) & 2 else 'small'
-            rows['placement', name, f'{size} {MANA_AMMO[name]}'] += 1
+        elif name in ROUTES:
+            target, flags = ROUTES[name]
+            if flags == 'QP_SF_KEEP_BIG':
+                size = 'large' if spawnflags(ent) & 2 else 'small'
+                detail = f'{size} {AMMO[target]}'
+            elif target == 'SUB_Remove':
+                detail = 'removed'
+            elif flags != '0':
+                detail = f'{target} spawnflags={flags}'
+            else:
+                detail = target
+            rows['placement', name, detail] += 1
         elif name == 'puzzle_static_piece':
             rows['display', name, ent.get('puzzle_id', '')] += 1
         elif name.lower().startswith(('art_', 'ring_', 'wp_weapon', 'item_', 'puzzle_')):
-            rows['placement', name, ent.get('puzzle_id', '')] += 1
+            rows['placement', name, 'Hexen II'] += 1
         elif ent.get('puzzle_id'):
             rows['puzzle_id', name, ent['puzzle_id']] += 1
         for field in ('puzzle_piece_1', 'puzzle_piece_2', 'puzzle_piece_3', 'puzzle_piece_4'):
