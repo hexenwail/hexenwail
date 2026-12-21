@@ -382,25 +382,22 @@ void GL_ImmColor3ubv (const unsigned char *c)
 	imm_cur_color[3] = 1.0f;
 }
 
-void GL_ImmVertex3f (float x, float y, float z)
+static inline void GL_ImmStoreVertex (immvert_t *v, float x, float y, float z, float s, float t)
 {
-	immvert_t *v;
-
-	if (imm_count >= GL_IMM_MAX_VERTS)
-		return;
-
-	v = &imm_buffer[imm_count++];
 	v->pos[0] = x;
 	v->pos[1] = y;
 	v->pos[2] = z;
-	v->texcoord[0] = imm_cur_tc[0];
-	v->texcoord[1] = imm_cur_tc[1];
-	v->lmcoord[0] = imm_cur_lm[0];
-	v->lmcoord[1] = imm_cur_lm[1];
-	v->color[0] = imm_cur_color[0];
-	v->color[1] = imm_cur_color[1];
-	v->color[2] = imm_cur_color[2];
-	v->color[3] = imm_cur_color[3];
+	v->texcoord[0] = s;
+	v->texcoord[1] = t;
+	memcpy (v->lmcoord, imm_cur_lm, sizeof(v->lmcoord));
+	memcpy (v->color, imm_cur_color, sizeof(v->color));
+}
+
+void GL_ImmVertex3f (float x, float y, float z)
+{
+	if (imm_count >= GL_IMM_MAX_VERTS)
+		return;
+	GL_ImmStoreVertex (&imm_buffer[imm_count++], x, y, z, imm_cur_tc[0], imm_cur_tc[1]);
 }
 
 /* Liquid callers supply grey intensity and alpha. The reflection variants
@@ -443,6 +440,24 @@ void GL_ImmParticleTriangle (const float *org, const float *up, const float *rig
 void GL_ImmVertex2f (float x, float y)
 {
 	GL_ImmVertex3f(x, y, 0.0f);
+}
+
+/* One reservation for the four corners of a textured UI rectangle. Leave
+ * the bottom-left UV current, just like the four individual vertex calls. */
+void GL_ImmQuad2f (float x0, float y0, float x1, float y1,
+		   float s0, float t0, float s1, float t1)
+{
+	immvert_t *v;
+
+	if (imm_count > GL_IMM_MAX_VERTS - 4)
+		return;
+	v = &imm_buffer[imm_count];
+	imm_count += 4;
+	GL_ImmStoreVertex (&v[0], x0, y0, 0, s0, t0);
+	GL_ImmStoreVertex (&v[1], x1, y0, 0, s1, t0);
+	GL_ImmStoreVertex (&v[2], x1, y1, 0, s1, t1);
+	GL_ImmStoreVertex (&v[3], x0, y1, 0, s0, t1);
+	GL_ImmTexCoord2f (s0, t1);
 }
 
 /* ------------------------------------------------------------------ */
