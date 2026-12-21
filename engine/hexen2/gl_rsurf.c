@@ -43,7 +43,7 @@ extern float r_fog_color[3];
 
 int		gl_lightmap_format = GL_RGBA;
 cvar_t		gl_lightmapfmt = {"gl_lightmapfmt", "GL_RGBA", CVAR_NONE};
-int		lightmap_bytes = 4;		// 1, 2, or 4. default is 4 for GL_RGBA
+static const int lightmap_bytes = 4;	/* all atlas layers are RGBA8 */
 static int	lightmap_internalformat = 0x8058;	// GL_RGBA8: sized internal format for glTexImage2D
 GLuint		lightmap_textures[MAX_LIGHTMAPS];
 
@@ -622,7 +622,6 @@ void GL_SetupLightmapFmt (void)
 		Cvar_SetQuick (&gl_lightmapfmt, "GL_RGBA");
 
 	gl_lightmap_format = GL_RGBA;
-	lightmap_bytes = 4;
 	lightmap_internalformat = 0x8058;	/* GL_RGBA8 */
 }
 
@@ -725,7 +724,7 @@ static void R_BuildLightMap (msurface_t *surf, byte *dest, int stride)
 	byte		*lightmap;
 	unsigned int	scale;
 	int		maps;
-	unsigned int	*blcr, *blcg, *blcb;
+	unsigned int	*blcr;
 	/* GPU lightstyles: layer 0 is the first style's raw samples, at 1x
 	 * (scale 256, shift 8), with that style's index in alpha. */
 	const qboolean	layered = lm_gpu_styles;
@@ -769,28 +768,28 @@ static void R_BuildLightMap (msurface_t *surf, byte *dest, int stride)
 		return;
 	}
 
-// clear to no light
-	memset(blocklightscolor, 0, size * 3 * sizeof(unsigned int));
-
-// add all the lightmaps
-	if (lightmap)
+	/* Initialize directly from the first RGB style. Only surfaces with
+	 * no baked contribution need a clear before adding dynamic lights. */
+	if (lightmap && surf->styles[0] != 255)
 	{
-		for (maps = 0 ; maps < MAXLIGHTMAPS && surf->styles[maps] != 255 ; maps++)
+		const int channels = size * 3;
+
+		scale = d_lightstylevalue[surf->styles[0]];
+		surf->cached_light[0] = scale;
+		for (i = 0; i < channels; i++)
+			blocklightscolor[i] = lightmap[i] * scale;
+
+		for (maps = 1; maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++)
 		{
+			lightmap += channels;
 			scale = d_lightstylevalue[surf->styles[maps]];
-			surf->cached_light[maps] = scale;	// 8.8 fraction
-
-			for (i = 0, j = 0; i < size; i++)
-			{
-				blocklightscolor[i*3+0] += lightmap[j] * scale;
-				blocklightscolor[i*3+1] += lightmap[++j] * scale;
-				blocklightscolor[i*3+2] += lightmap[++j] * scale;
-				j++;
-			}
-
-			lightmap += size * 3;
+			surf->cached_light[maps] = scale;
+			for (i = 0; i < channels; i++)
+				blocklightscolor[i] += lightmap[i] * scale;
 		}
 	}
+	else
+		memset (blocklightscolor, 0, size * 3 * sizeof(unsigned int));
 
 // add all the dynamic lights (only when r_dynamic is enabled)
 	if (!layered && r_dynamic.integer && surf->dlightframe == r_framecount)
@@ -4577,7 +4576,7 @@ static qboolean LM_StitchAtlas (void)
 	 * they look identical on screen but need opposite fixes.  d2c46f078. */
 	for (i = 0; i + lightmap_bytes <= atlas_size; i += lightmap_bytes)
 	{
-		if (atlas[i] || (lightmap_bytes == 4 && (atlas[i + 1] || atlas[i + 2])))
+		if (atlas[i] || atlas[i + 1] || atlas[i + 2])
 			lm_atlas_lit_texels++;
 	}
 
