@@ -761,23 +761,11 @@ unsigned short	ramps[3][256];
 
 void V_UpdatePalette (void)
 {
-	int		i, j;
+	int		i;
 	unsigned int	t;
 
 	if (cls.state == ca_active)
 		V_CalcPowerupCshift ();
-
-	for (i = 0; i < NUM_CSHIFTS; i++)
-	{
-		if (cl.cshifts[i].percent != cl.prev_cshifts[i].percent)
-			cl.prev_cshifts[i].percent = cl.cshifts[i].percent;
-
-		for (j = 0; j < 3; j++)
-		{
-			if (cl.cshifts[i].destcolor[j] != cl.prev_cshifts[i].destcolor[j])
-				cl.prev_cshifts[i].destcolor[j] = cl.cshifts[i].destcolor[j];
-		}
-	}
 
 	// drop the damage value
 	cl.cshifts[CSHIFT_DAMAGE].percent -= host_frametime * 150;
