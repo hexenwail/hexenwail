@@ -48,6 +48,12 @@ GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
+Re-audit for 5fa3830 with jsHexen2-hcc 1.0.7:
+- Linux and the upstream Win32 release under Wine 11 produced identical
+  progs.dat (sha256 feabefa3...45154). Against 1bee815, hw_freeze.py
+  diff found changes only in monster_archer_lord, PutClientInServer,
+  ImpulseCommands, UseCubeOfForce, CubeThinkerB and cube_find_target.
+
 Re-audit for 1bee815 with jsHexen2-hcc 1.0.7:
 - Linux and the upstream Win32 release under Wine 11 produced identical
   progs.dat (sha256 466563fb...4f28d). Only riderpath_move changed
@@ -250,6 +256,16 @@ for jsHexen2-hcc 1.0.3:
 
 Hexenwail fork (diverges from 1.29c):
 =====================================
+
+2026-12-21 [jsHexen2-progs 1bee815..5fa3830]:
+- 7699d58: use the expansion sound precache for the ice archer growl
+  in portals. The ice archer is not in h2.
+- 77afd1c (random classes and impulses 175/177) and c668d32 (Cube of
+  Force sounds) guard expansion assets when one image serves both
+  campaigns. As 5fa3830 documents, these checks need pr_noportals.
+  Keep them in the unmodified variant only: Hexenwail runs portals
+  with expansion data and h2 already uses four classes, excludes those
+  impulses and never plays the expansion cube sounds.
 
 2026-12-21 [jsHexen2-progs b8cd927..1bee815]:
 - c00127f (merged in b4e8dee) replaces War's sidestep with the turn

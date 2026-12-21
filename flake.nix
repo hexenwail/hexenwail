@@ -940,7 +940,7 @@
               done <<'EOF'
               62e671e6b26d7ae6ce11640e8d92bd0cef7fb93e340fe79301d2b5ba38fb608f gamecode/hc/h2/progs.dat
               320444a4ae47c347a1f6db68d6d79fe091e5a96a7451f45655565f3fdf43b6af gamecode/hc/h2/progs2.dat
-              5b5c6288500828981650501ab385ce0a6112912686ad39627ba88d09463741a4 gamecode/hc/portals/progs.dat
+              778afbaca07652654a6330dc24dcc453f46d3ade13da1350b961c35906d2cfbd gamecode/hc/portals/progs.dat
               EOF
 
               # Our engine loads version 6 and 7 progs, Raven's only version
@@ -1122,7 +1122,7 @@
           # strcmpi as strcasecmp.  Its sources #include "hcc.h" etc. while
           # the files are HCC.H-cased, so the build adds lowercase links.
           # Checked against upstream's own win32 hcc.exe (v1.0.7 release,
-          # run under Wine): both compile 1bee815 to the same bytes.
+          # run under Wine): both compile 5fa3830 to the same bytes.
           jshexen2-hcc = pkgs.stdenv.mkDerivation {
             pname = "jshexen2-hcc";
             version = "1.0.7";
@@ -1186,7 +1186,7 @@
           # them in lowercase; the build copies each one under the name
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
-            rev = "1bee815d3fe2e558cf51c2b570ba87e8ffc7a4b5";
+            rev = "5fa3830dbf60c181a56d27b904a396d8ffb51f69";
             compiler = self.packages.${system}.jshexen2-hcc;
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
@@ -1206,7 +1206,7 @@
               owner = "KoMiKoZa";
               repo = "jsHexen2-progs";
               inherit rev;
-              hash = "sha256-SyjhPg2e52v9DVOmVpGS4rHDZ68qPmSM+uqEhq5sI3Q=";
+              hash = "sha256-aZXkwPrnXiQXncd5c3jYEbz9NWBR0oCRdcBbOjVoYuE=";
             };
 
             nativeBuildInputs = [ compiler pkgs.python3 ];
@@ -1246,7 +1246,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=466563fb5b64a82c7a2e7eaf630cb73a7d923d6f4f3fb725c32d933e3064f28d
+              want=feabefa3ca8a8ca393b4a964184e896fbeafed8c06323641df5ff2f8a8345154
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2
