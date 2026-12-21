@@ -104,7 +104,7 @@ def fake_native(name, kind):
     return b"DXBC" + bytes((seed + i * 7) & 0xFF for i in range(300 + seed % 13))
 
 
-ROW = re.compile(r'\{ "([^"]+)", (\w+), sizeof\((\w+)\), (\w+), (\d+), (\w+), (\d+) \}')
+ROW = re.compile(r'\s*\{ "([^"]+)", (\w+), sizeof\((\w+)\), (\w+), (\d+), (\w+), (\d+) \}\s*(?:,|$)')
 
 
 def array_values(match, token):
@@ -142,12 +142,16 @@ def parse_generated(text, native=None):
             barrays[m.group(1)] = bytes(array_values(m, BYTE))
     table = re.search(r"const rg_spirv_t rg_spirv\[\] = \{(.*?)\n\};", text, re.S)
     body = table.group(1) if table else ""
-    rows = ROW.findall(body)
-    if table and len(rows) != body.count("{ \""):
-        fail("generated table: %d rows, %d parse as { name, spv, sizeof, dxil, size, msl, size }"
-             % (body.count("{ \""), len(rows)))
+    pos = 0
     out, order = {}, []
-    for name, sym, sym2, dsym, dsize, msym, msize in rows:
+    while pos < len(body):
+        row_match = ROW.match(body, pos)
+        if not row_match:
+            if body[pos:].strip():
+                fail("generated table: malformed rg_spirv[] row %d" % (len(order) + 1))
+            break
+        pos = row_match.end()
+        name, sym, sym2, dsym, dsize, msym, msize = row_match.groups()
         order.append(name)
         if sym != sym2 or sym not in arrays:
             fail("generated table: %s points at %s / sizeof(%s)" % (name, sym, sym2))
