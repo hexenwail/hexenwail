@@ -176,6 +176,8 @@ def main():
     mode.add_argument('--coop', dest='mode_mask', action='store_const', const=0x10000,
                       help='omit campaign entities excluded from cooperative play')
     args = parser.parse_args()
+    if args.puzzle is not None and not args.puzzle.strip():
+        parser.error('--puzzle requires a nonempty puzzle ID')
     only = None if args.map is None else {name.strip().lower() for name in args.map.split(',')}
     deathmatch_maps = {'ravdm1', 'ravdm2', 'ravdm3', 'ravdm4', 'ravdm5'}
     if only and ('' in only or only & deathmatch_maps):
