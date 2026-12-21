@@ -66,6 +66,14 @@ def spawnflags(ent):
 
 PUZZLE_SLOTS = ('puzzle_piece_1', 'puzzle_piece_2', 'puzzle_piece_3', 'puzzle_piece_4')
 
+# Payload fields copied by DropBackpack in gamecode/hc/h2/items.hc.
+SPAWNER_CONTENTS = frozenset({
+    'cnt_torch', 'cnt_h_boost', 'cnt_sh_boost', 'cnt_mana_boost', 'cnt_teleport',
+    'cnt_tome', 'cnt_summon', 'cnt_invisibility', 'cnt_glyph', 'cnt_haste',
+    'cnt_blast', 'cnt_polymorph', 'cnt_flight', 'cnt_cubeofforce', 'cnt_invincibility',
+    'bluemana', 'greenmana', 'spawn_health',
+})
+
 
 def entity_location(ent):
     return ''.join(f' {key}={ent[key]}' for key in ('origin', 'model') if ent.get(key))
@@ -104,7 +112,7 @@ def inventory(entities, routes, excluded_flag=0, puzzle=None):
         if name == 'item_spawner':
             for field, value in ent.items():
                 # DropBackpack copies armor only when the piece is at full strength.
-                if (field.startswith('cnt_') or field in ('bluemana', 'greenmana', 'spawn_health')
+                if (field in SPAWNER_CONTENTS
                         or (field in ('armor_amulet', 'armor_bracer', 'armor_breastplate', 'armor_helmet')
                             and float(value or 0) == 20)):
                     detail = f'{field}={value}'
