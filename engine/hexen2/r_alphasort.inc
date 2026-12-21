@@ -8,6 +8,16 @@ typedef struct sortedent_s {
 	vec_t		len;
 } sortedent_t;
 
+static uint32_t R_AlphaDistanceKey (sortedent_t *entry)
+{
+	vec3_t delta;
+	uint32_t bits;
+	VectorSubtract (entry->ent->origin, r_origin, delta);
+	entry->len = DotProduct (delta, delta);
+	memcpy (&bits, &entry->len, sizeof (bits));
+	return ~bits;
+}
+
 /*
  * R_AlphaSortRadix
  *
@@ -27,15 +37,32 @@ static void R_AlphaSortRadix (sortedent_t *ents, int n)
 	if (n < 2)
 		return;
 
+	/* For short lists, shifting a few entries costs less than clearing
+	 * and prefix-summing 1024 histogram bins. Keep equal keys stable. */
+	if (n <= 8)
+	{
+		uint32_t keys[8];
+		for (i = 0; i < n; i++)
+		{
+			uint32_t key = R_AlphaDistanceKey (&ents[i]);
+			sortedent_t entry = ents[i];
+			int j = i;
+			while (j > 0 && keys[j-1] > key)
+			{
+				keys[j] = keys[j-1];
+				ents[j] = ents[j-1];
+				j--;
+			}
+			keys[j] = key;
+			ents[j] = entry;
+		}
+		return;
+	}
+
 	memset (hist, 0, sizeof (hist));
 	for (i = 0; i < n; i++)
 	{
-		vec3_t delta;
-		uint32_t bits;
-		VectorSubtract (ents[i].ent->origin, r_origin, delta);
-		ents[i].len = DotProduct (delta, delta);
-		memcpy (&bits, &ents[i].len, 4);
-		bits = ~bits;
+		uint32_t bits = R_AlphaDistanceKey (&ents[i]);
 		hist[0][(bits      ) & 0xFF]++;
 		hist[1][(bits >>  8) & 0xFF]++;
 		hist[2][(bits >> 16) & 0xFF]++;
