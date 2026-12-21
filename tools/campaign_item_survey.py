@@ -80,6 +80,8 @@ def inventory(entities):
                 detail = f'{size} {AMMO[target]}'
             elif target == 'SUB_Remove':
                 detail = 'removed'
+            elif target == 'item_health' and flags == '2':
+                detail = 'megahealth'
             elif flags != '0':
                 detail = f'{target} spawnflags={flags}'
             else:

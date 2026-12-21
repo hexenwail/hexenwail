@@ -29,6 +29,10 @@ class CampaignSurveyTest(unittest.TestCase):
             { "classname" "puzzle_piece" "puzzle_id" "lens" "spawnflags" "" }
             { "classname" "trigger_once" "puzzle_piece_2" "lens" "puzzle_piece_5" "unused" "spawnflags" "1.6e1" }
             { "classname" "func_door" "puzzle_piece_1" "lens" "spawnflags" "16" }
+            { "classname" "art_HealthBoost" "spawnflags" "2" }
+            { "classname" "art_SuperHBoost" }
+            { "classname" "item_mana_blue" "spawnflags" "1" }
+            { "classname" "item_mana_blue" "spawnflags" "3" }
             '''
             paths = [map_file('base', 'hall', old), map_file('patch', 'hall', current),
                      map_file('patch', 'ravdm1', old)]
@@ -41,6 +45,10 @@ class CampaignSurveyTest(unittest.TestCase):
             ('hall', 'placement', 'lens at-spawn', '1'),
             ('hall', 'requirement', 'puzzle_piece_2=lens has-all consume', '1'),
             ('hall', 'requirement', 'puzzle_piece_1=lens has-all keep', '1'),
+            ('hall', 'placement', 'item_health', '1'),
+            ('hall', 'placement', 'megahealth', '1'),
+            ('hall', 'placement', 'small shells', '1'),
+            ('hall', 'placement', 'large shells', '1'),
         ])
 
 
