@@ -701,6 +701,8 @@ typedef struct
 static vec3_t	ps_visible;	/* the normal a visible triangle has: vup x vright */
 static qboolean	ps_showtris;
 
+static const float ps_white[4] = {1, 1, 1, 1};
+
 /* One triangle, wound the way this engine draws a visible face.  The engine
  * culls GL_FRONT (GL_Init) and the built-in billboard (org, org+up,
  * org+right) is what it keeps, so a triangle is turned to match that one's
@@ -733,8 +735,7 @@ static void PS_Tri (const ps_vert_t *a, const ps_vert_t *b, const ps_vert_t *c, 
 	}
 	for (i = 0; i < 3; i++)
 	{
-		static const float white[4] = {1, 1, 1, 1};
-		GL_ImmColoredVertex (v[i]->xyz, v[i]->st, ps_showtris ? white : v[i]->rgba);
+		GL_ImmColoredVertex (v[i]->xyz, v[i]->st, ps_showtris ? ps_white : v[i]->rgba);
 	}
 }
 
@@ -812,8 +813,9 @@ static void PS_DrawEffect (const ps_effect_t *e, const glprogram_t *prog, float 
 		depth = (p->org[0] - r_origin[0]) * vpn[0] + (p->org[1] - r_origin[1]) * vpn[1] +
 			(p->org[2] - r_origin[2]) * vpn[2];
 		PS_Colour (e, p->rgba, rgba);
-		for (k = 0; k < 4; k++)
-			memcpy (q[k].rgba, rgba, sizeof(rgba));
+		if (e->type != PS_TYPE_NORMAL)
+			for (k = 0; k < 4; k++)
+				memcpy (q[k].rgba, rgba, sizeof(rgba));
 
 		switch (e->type)
 		{
@@ -833,7 +835,16 @@ static void PS_DrawEffect (const ps_effect_t *e, const glprogram_t *prog, float 
 				q[1].st[0] = p->s1; q[1].st[1] = p->t2;
 				q[2].st[0] = p->s2; q[2].st[1] = p->t2;
 				q[3].st[0] = p->s2; q[3].st[1] = p->t1;
-				PS_Quad (q, prog);
+				/* Unlike a beam, a rotated billboard always winds from
+				 * up toward right. The shared 012,023 indices reproduce
+				 * PS_Quad's triangles without emitting two corners twice. */
+				if (GL_ImmCount () > GL_IMM_MAX_VERTS - 4)
+				{
+					GL_ImmEnd (GL_QUADS, prog);
+					GL_ImmBegin ();
+				}
+				for (k = 0; k < 4; k++)
+					GL_ImmColoredVertex (q[k].xyz, q[k].st, ps_showtris ? ps_white : rgba);
 			}
 			break;
 
@@ -1011,7 +1022,7 @@ void R_PartScript_Draw (qboolean showtris)
 		}
 		GL_ImmBegin ();
 		PS_DrawEffect (e, prog, ppx);
-		GL_ImmEnd (GL_TRIANGLES, prog);
+		GL_ImmEnd (e->type == PS_TYPE_NORMAL ? GL_QUADS : GL_TRIANGLES, prog);
 	}
 	if (showtris)
 		return;
