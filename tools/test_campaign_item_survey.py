@@ -11,6 +11,32 @@ from test_crouch_survey import Builder
 
 
 class CampaignSurveyTest(unittest.TestCase):
+    def test_puzzle_links_stay_in_their_map_and_game_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            keep = Path(tmp) / 'keep.bsp'
+            hub = Path(tmp) / 'hub.bsp'
+            keep.write_bytes(Builder().write([], '''
+                { "classname" "obj_corpse2" "target" "t58" }
+                { "classname" "trigger_multiple" "target" "t58" "spawnflags" "131072" }
+                { "classname" "puzzle_piece" "puzzle_id" "key" "targetname" "t58" "spawnflags" "1" }
+            '''))
+            hub.write_bytes(Builder().write([], '''
+                { "classname" "trigger_multiple" "target" "t58" }
+                { "classname" "puzzle_piece" "puzzle_id" "key2" "targetname" "t58" "spawnflags" "1" }
+                { "classname" "trigger_once" "puzzle_piece_1" "lens" "puzzle_piece_2" "key" }
+            '''))
+            output = subprocess.check_output([
+                sys.executable, Path(__file__).with_name('campaign_item_survey.py'),
+                keep, hub, '--single-player', '--puzzle', 'key',
+            ], text=True)
+        rows = csv.DictReader(output.splitlines(), delimiter='\t')
+        self.assertCountEqual([(r['map'], r['kind'], r['classname'], r['detail']) for r in rows], [
+            ('keep', 'target_link', 'obj_corpse2', 'target=t58'),
+            ('keep', 'placement', 'puzzle_piece', 'key triggered targetname=t58'),
+            ('hub', 'requirement', 'trigger_once', 'puzzle_piece_1=lens has-all keep'),
+            ('hub', 'requirement', 'trigger_once', 'puzzle_piece_2=key has-all keep'),
+        ])
+
     def test_effective_map_and_puzzle_roles(self):
         # A later BSP replaces the whole earlier map. The same puzzle ID can
         # name a real pickup, its triggered display, and a consuming gate.
