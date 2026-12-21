@@ -474,9 +474,9 @@ void S_Init (void)
 
 	Cvar_SetCallback(&sfxvolume, SND_Callback_sfxvolume);
 
-	// lock the early-read cvars until Host_Init is finished
-	for (i = 0; i < num_readvars; i++)
-		Cvar_LockVar (read_vars[i]);
+	/* Only the device rate is fixed at startup. Let default.cfg, the
+	 * active profile, config.cfg and +commands set levels in that order. */
+	Cvar_LockVar ("snd_mixspeed");
 
 	SND_InitScaletable ();
 

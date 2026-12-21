@@ -3318,7 +3318,7 @@ static const char *const reset_settings[] =
 	"viewsize", "volume", "bgmvolume", "midi_volume", "bgmtype", "bgm_extmusic"
 };
 
-typedef enum { RESET_BINDS, RESET_SETTINGS, SAVED_BINDS } bindscript_t;
+typedef enum { RESET_BINDS, RESET_SETTINGS, SAVED_PROFILE } bindscript_t;
 
 static qboolean M_KeepBindingCommand (const char *name, bindscript_t mode)
 {
@@ -3327,9 +3327,9 @@ static qboolean M_KeepBindingCommand (const char *name, bindscript_t mode)
 	if (!q_strcasecmp (name, "bind") || !q_strcasecmp (name, "bind2") ||
 	    !q_strcasecmp (name, "unbind") || !q_strcasecmp (name, "unbind2"))
 		return true;
-	if (mode == SAVED_BINDS)
-		return !q_strcasecmp (name, "unbindall");
-	if (mode == RESET_SETTINGS)
+	if (mode == SAVED_PROFILE && !q_strcasecmp (name, "unbindall"))
+		return true;
+	if (mode != RESET_BINDS)
 		for (i = 0; i < sizeof(reset_settings) / sizeof(reset_settings[0]); i++)
 			if (!q_strcasecmp (name, reset_settings[i]))
 				return true;
@@ -3385,25 +3385,10 @@ static char *M_ModBindings (const char *name, bindscript_t mode)
 	return M_FilterBindings (text, mode);
 }
 
-static void M_QueueBindings (const char *binds)
+static void M_ResetSettings (void)
 {
-	if (binds && *binds)
-	{
-		Cbuf_AddText (binds);
-		Cbuf_AddText ("\n");
-	}
-}
-
-static void M_ResetDefaults (void)
-{
-	unsigned int source;
-	qboolean modern = Cvar_VariableValue ("cfg_enginedefaults") != 0;
-	qboolean base;
-	char *text;
 	size_t i;
 
-	M_SnapshotMusic ();
-	Key_ResetBindings ();
 	for (i = 0; i < sizeof(reset_settings) / sizeof(reset_settings[0]); i++)
 		if (Cvar_FindVar (reset_settings[i]))
 			Cvar_Reset (reset_settings[i]);
@@ -3413,21 +3398,47 @@ static void M_ResetDefaults (void)
 	Cvar_Reset ("bgm_mutedvol");
 	Cvar_Reset ("midi_mutedvol");
 #endif
+}
 
-	/* Base bindings supply function keys and secondary controls. Apply
-	 * modern controls over them, but underneath a mod's own choices. */
+static void M_InsertBindings (const char *text)
+{
+	if (text && *text)
+		Cbuf_InsertText (text);
+}
+
+/* Rebuild just the settings and bindings, never restart a mod's demo or
+ * execute its video setup. Insert in reverse so these finish before the
+ * next startup command, including any +commands on the command line. */
+static void M_ApplyDefaults (qboolean include_autoexec)
+{
+	unsigned int source;
+	qboolean modern = Cvar_VariableValue ("cfg_enginedefaults") != 0;
+	qboolean base;
+	char *text;
+
+	Key_ResetBindings ();
+	M_ResetSettings ();
+
+	if (include_autoexec && FS_GetGamedirPathID () != 1U &&
+	    FS_GetGamedirPathID () != FS_GetPortalsPathID () &&
+	    !FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg"))
+		M_InsertBindings (M_ModBindings ("autoexec.cfg", RESET_SETTINGS));
+
+	/* Modern controls override Raven's layout, not a mod's own choices. */
 	text = (char *) FS_LoadTempFile ("default.cfg", &source);
 	base = !text || source == 1U || source == FS_GetPortalsPathID ();
-	if (modern && !base)
-		Cbuf_AddText ("defaultcontrols\n");
-	if (text)
-		M_QueueBindings (M_FilterBindings (text, modern && base ? RESET_BINDS : RESET_SETTINGS));
 	if (modern && base)
-		Cbuf_AddText ("defaultcontrols\n");
+		Cbuf_InsertText ("defaultcontrols\n");
+	if (text)
+		M_InsertBindings (M_FilterBindings (text, modern && base ? RESET_BINDS : RESET_SETTINGS));
+	if (modern && !base)
+		Cbuf_InsertText ("defaultcontrols\n");
+}
 
-	if (FS_GetGamedirPathID () != 1U && FS_GetGamedirPathID () != FS_GetPortalsPathID () &&
-	    !FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg"))
-		M_QueueBindings (M_ModBindings ("autoexec.cfg", RESET_SETTINGS));
+static void M_ResetDefaults (void)
+{
+	M_SnapshotMusic ();
+	M_ApplyDefaults (true);
 	vid.recalc_refdef = 1;
 }
 
@@ -7675,46 +7686,65 @@ static const char *const artifacts[][2] =
 #define NUM_CONTROLS (sizeof(controls) / sizeof(controls[0]))
 #define NUM_ARTIFACTS (sizeof(artifacts) / sizeof(artifacts[0]))
 
+/* Only replace known bundled profiles. On single-directory installs a
+ * saved config lives at exactly the same path as the mod's original. */
+static qboolean M_BundledProfile (const char *text)
+{
+	size_t i, len = strlen (text);
+	unsigned int hash = 2166136261u;
+
+	if (len != 3251 && len != 3684)
+		return false;
+	for (i = 0; i < len; i++)
+		hash = (hash ^ (unsigned char)text[i]) * 16777619u;
+	return (len == 3251 && (hash == 0x273c8a47u || hash == 0xd8c0ec16u)) /* SoT, SoC */
+	    || (len == 3684 && hash == 0x28c5a5f2u); /* Karma 2 */
+}
+
 static void M_DefaultControls_f (void)
 {
 	int profile = M_ControlProfile ();
 	size_t i;
+	const char *stage = Cmd_Argv (1);
 
-	if (!strcmp (Cmd_Argv (1), "inherited"))
+	if (!strcmp (stage, "config") || !strcmp (stage, "autoexec"))
+	{
+		unsigned int source;
+		char *text;
+		qboolean config = !strcmp (stage, "config");
+
+		if (FS_GetGamedirPathID () == 1U || FS_GetGamedirPathID () == FS_GetPortalsPathID () ||
+		    (config ? FS_UserdirHasFile (fs_gamedir_nopath, "config.cfg")
+		            : FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg")))
+			return;
+		/* A shipped autoexec can bind keys after the saved config.
+		 * Restore the player's selections, including explicit unbinds. */
+		text = (char *) FS_LoadTempFile ("config.cfg", &source);
+		if (!text || source != FS_GetGamedirPathID ())
+			return;
+		if (M_BundledProfile (text) && !FS_UserdirHasFile (fs_gamedir_nopath, "config.cfg"))
+		{
+			if (config)
+				M_ApplyDefaults (false);
+		}
+		else if (!config)
+			M_InsertBindings (M_FilterBindings (text, SAVED_PROFILE));
+		return;
+	}
+	if (!strcmp (stage, "inherited"))
 	{
 		unsigned int source;
 
-		/* Only base-game defaults, not a mod's own or a user's copy. */
 		if (!FS_FileExists ("default.cfg", &source))
 			return;
-		if (source == 1U)
-		{
-			if (FS_UserdirHasFile ("data1", "default.cfg"))
-				return;
-		}
-		else if (source != FS_GetPortalsPathID () || FS_UserdirHasFile ("portals", "default.cfg"))
+		if ((source == 1U && FS_UserdirHasFile ("data1", "default.cfg")) ||
+		    (source == FS_GetPortalsPathID () && FS_UserdirHasFile ("portals", "default.cfg")))
 			return;
-
-		/* Loose base configs can carry the same inset HUD as Raven's
-		 * PAKs. Apply Full before config.cfg restores any saved choice. */
-		if (scr_viewsize.value == 100)
-			Cvar_SetValue ("viewsize", 110);
-		if (source == FS_GetGamedirPathID ())
-			return;	/* only modernize controls inherited by another game */
 	}
-	else if (!strcmp (Cmd_Argv (1), "autoexec"))
+	if (!strcmp (stage, "retail") || !strcmp (stage, "inherited"))
 	{
-		/* SoT ships a config.cfg starting with unbindall, then assigns
-		 * special keys again in autoexec. Saved controls take priority. */
-		if (profile != KB_SOT || FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg"))
-			return;
-		if (FS_UserdirHasFile (fs_gamedir_nopath, "config.cfg"))
-		{
-			char *saved = M_ModBindings ("config.cfg", SAVED_BINDS);
-			if (saved && *saved)
-				Cbuf_InsertText (saved);
-			return;
-		}
+		M_ApplyDefaults (false);
+		return;
 	}
 
 	/* Remove retail duplicates that crowd the current keys off the row. */
