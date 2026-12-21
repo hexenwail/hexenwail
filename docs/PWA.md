@@ -236,8 +236,11 @@ In auto mode, touch controls are shown only when the launcher believes the devic
 is a touch-only phone environment: a coarse pointer with no hover/fine pointer,
 no connected gamepad, and a viewport short side no larger than 820 CSS pixels.
 If a touchpad/mouse, physical keyboard activity, pen, wheel, or controller is
-detected, auto mode hides the overlay and releases all held touch inputs. The
-launcher setting can choose auto/on/off behavior, left- or right-handed layout,
+detected, auto mode hides the overlay and releases all held touch inputs. To
+resume touch play, stop using the hardware input for more than two seconds,
+then touch the screen. If the device meets the auto-mode conditions above,
+the controls return without reloading. The launcher setting can choose
+auto/on/off behavior, left- or right-handed layout,
 and look sensitivity; **Always show** displays the controls on any running
 device. Held touch input is released only when the controls actually go away,
 never on a touch that merely re-evaluates the environment.
