@@ -303,12 +303,49 @@ static void run_case (const char *what, int n, int bits, int signed8, int nch,
 	CHECK (!sentinel_bad, "%s: %d ch %d-bit: wrote outside the painted frames", what, n, bits);
 }
 
+/* Short stereo writes straddling the DMA wrap: vary the tail on both sides,
+ * including fractional negative samples and both saturation boundaries. */
+static void stereo16_wrap (void)
+{
+	static const int levels[] = {
+		-8388609, -8388608, -8388352, -257, -1, 0, 255, 256,
+		8388351, 8388607, 8388608, 16777216
+	};
+	int span, i, k;
+
+	reset_channels ();
+	for (span = 4; span <= 7; span++)
+	{
+		int start = RING_FRAMES - span;
+		setup_dma (2, 16, 0);
+		paintedtime = start;
+		s_rawend = start + 11;
+		for (i = 0; i < 11; i++)
+		{
+			int s = (start + i) & (MAX_RAW_SAMPLES - 1);
+			s_rawsamples[s].left = levels[2*i % 12];
+			s_rawsamples[s].right = levels[(2*i + 1) % 12];
+		}
+		S_PaintChannels (s_rawend);
+		for (i = -1; i <= 11; i++)
+		{
+			for (k = 0; k < 2; k++)
+			{
+				int want = (i == -1 || i == 11) ? 0x5a5a : conv (levels[(2*i + k) % 12], 16, 0);
+				CHECK (read_slot (start + i, k, 2, 16, 0) == want,
+					"stereo wrap: span %d frame %d slot %d expected %d", span, i, k, want);
+			}
+		}
+	}
+}
+
 int main (void)
 {
 	static const int ns[] = { 4, 6, 8 };
 	static const int fmts[][2] = { { 16, 0 }, { 8, 0 }, { 8, 1 } };
 	int ni, fi, k, i;
 
+	stereo16_wrap ();
 	sfxvolume.value = 0.7f;	/* not 1: the volume must reach every slot */
 	for (ni = 0; ni < 3; ni++)
 	{
