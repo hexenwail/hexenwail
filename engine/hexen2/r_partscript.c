@@ -733,12 +733,8 @@ static void PS_Tri (const ps_vert_t *a, const ps_vert_t *b, const ps_vert_t *c, 
 	}
 	for (i = 0; i < 3; i++)
 	{
-		GL_ImmTexCoord2f (v[i]->st[0], v[i]->st[1]);
-		if (ps_showtris)
-			GL_ImmColor4f (1, 1, 1, 1);
-		else
-			GL_ImmColor4f (v[i]->rgba[0], v[i]->rgba[1], v[i]->rgba[2], v[i]->rgba[3]);
-		GL_ImmVertex3f (v[i]->xyz[0], v[i]->xyz[1], v[i]->xyz[2]);
+		static const float white[4] = {1, 1, 1, 1};
+		GL_ImmColoredVertex (v[i]->xyz, v[i]->st, ps_showtris ? white : v[i]->rgba);
 	}
 }
 
