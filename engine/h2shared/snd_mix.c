@@ -453,11 +453,11 @@ static void SND_PaintChannelFrom8 (channel_t *ch, sfxcache_t *sc, int count)
 static void SND_PaintChannelFrom16 (channel_t *ch, sfxcache_t *sc, int count)
 {
 	int	data;
-	int	left, right;
 	int	leftvol, rightvol;
 	signed short	*sfx;
-	int	i;
+	int	i = 0;
 
+	/* Scale the gains before multiplying samples to avoid overflow. */
 	leftvol = ch->leftvol * snd_vol;
 	rightvol = ch->rightvol * snd_vol;
 	leftvol >>= 8;
@@ -469,17 +469,30 @@ static void SND_PaintChannelFrom16 (channel_t *ch, sfxcache_t *sc, int count)
 	}
 	sfx = (signed short *)sc->data + ch->pos;
 
-	for (i = 0; i < count; i++)
+#ifdef __SSE2__
+	/* Duplicate each mono sample into a stereo pair. Recombine both
+	 * halves of the signed products before adding to the 32-bit mix.
+	 * Combined static channels can have gains too large for a lane. */
+	if (count >= 4 && (unsigned)(leftvol | rightvol) <= 32767)
+	{
+		const __m128i gains = _mm_set1_epi32 (leftvol | (rightvol << 16));
+		for (; i + 4 <= count; i += 4)
+		{
+			__m128i mono = _mm_loadl_epi64 ((const __m128i *)(sfx + i));
+			__m128i pairs = _mm_unpacklo_epi16 (mono, mono);
+			__m128i lo = _mm_mullo_epi16 (pairs, gains);
+			__m128i hi = _mm_mulhi_epi16 (pairs, gains);
+			__m128i *dst = (__m128i *)(paintbuffer + i);
+			_mm_storeu_si128 (dst, _mm_add_epi32 (_mm_loadu_si128 (dst), _mm_unpacklo_epi16 (lo, hi)));
+			_mm_storeu_si128 (dst+1, _mm_add_epi32 (_mm_loadu_si128 (dst+1), _mm_unpackhi_epi16 (lo, hi)));
+		}
+	}
+#endif
+	for (; i < count; i++)
 	{
 		data = sfx[i];
-	// this was causing integer overflow as observed in quakespasm
-	// with the warpspasm mod moved >>8 to left/right volume above.
-	//	left = (data * leftvol) >> 8;
-	//	right = (data * rightvol) >> 8;
-		left = data * leftvol;
-		right = data * rightvol;
-		paintbuffer[i].left += left;
-		paintbuffer[i].right += right;
+		paintbuffer[i].left += data * leftvol;
+		paintbuffer[i].right += data * rightvol;
 	}
 
 	ch->pos += count;
