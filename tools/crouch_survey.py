@@ -93,19 +93,25 @@ WAIST, EYE = 28.0, 50.0     # waterlevel 2 is the box's middle, feet + 28
 
 # ----------------------------------------------------------------- input
 
-def read_pak(path):
+def pak_maps(path, only):
     with open(path, 'rb') as f:
-        data = f.read()
-    if data[:4] != b'PACK':
-        raise ValueError('%s: not a PAK' % path)
-    dirofs, dirlen = struct.unpack_from('<ii', data, 4)
-    out = {}
-    for i in range(dirlen // 64):
-        off = dirofs + i * 64
-        name = data[off:off + 56].split(b'\0')[0].decode('latin-1')
-        filepos, filelen = struct.unpack_from('<ii', data, off + 56)
-        out[name] = data[filepos:filepos + filelen]
-    return out
+        if f.read(4) != b'PACK':
+            raise ValueError('%s: not a PAK' % path)
+        dirofs, dirlen = struct.unpack('<ii', f.read(8))
+        if dirofs < 0 or dirlen < 0:
+            raise ValueError('%s: invalid PAK directory' % path)
+        f.seek(dirofs)
+        directory = f.read(dirlen)
+        for raw, pos, size in struct.iter_unpack('<56sii', directory):
+            name = raw.partition(b'\0')[0].decode('latin-1')
+            if not (name.startswith('maps/') and name.endswith('.bsp')):
+                continue
+            name = name[5:-4]
+            if not only or name in only:
+                if pos < 0 or size < 0:
+                    raise ValueError('%s: invalid map entry %s' % (path, name))
+                f.seek(pos)
+                yield name, f.read(size)
 
 
 def collect_maps(paths, only=None):
@@ -114,14 +120,13 @@ def collect_maps(paths, only=None):
     for p in paths:
         if p.lower().endswith('.bsp'):
             name = p.replace('\\', '/').rsplit('/', 1)[-1][:-4]
+            if only and name not in only:
+                continue
             with open(p, 'rb') as f:
                 maps[name] = (p, f.read())
             continue
-        for name, data in read_pak(p).items():
-            if name.startswith('maps/') and name.endswith('.bsp'):
-                maps[name[5:-4]] = (p, data)
-    if only:
-        maps = {k: v for k, v in maps.items() if k in only}
+        for name, data in pak_maps(p, only):
+            maps[name] = (p, data)
     return maps
 
 
