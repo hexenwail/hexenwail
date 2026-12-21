@@ -30,7 +30,7 @@
 #
 # Deterministic: names sorted, no timestamps, no paths in the output.
 
-if(NOT SPV_DIR OR NOT REFL OR NOT OUT_FILE)
+if("${SPV_DIR}" STREQUAL "" OR "${REFL}" STREQUAL "" OR "${OUT_FILE}" STREQUAL "")
     message(FATAL_ERROR "EmbedSpirv: SPV_DIR, REFL and OUT_FILE are required")
 endif()
 
@@ -54,6 +54,7 @@ foreach(name IN LISTS names)
     set(previous "${name}")
 endforeach()
 
+get_filename_component(SPV_DIR "${SPV_DIR}" ABSOLUTE)
 file(GLOB present RELATIVE "${SPV_DIR}" "${SPV_DIR}/*.vk.spv")
 set(have "")
 foreach(f IN LISTS present)
@@ -144,7 +145,7 @@ foreach(name IN LISTS names)
     set(native "")
     foreach(kind DXIL MSL)
         string(TOLOWER "${kind}" ext)
-        if(${kind}_DIR)
+        if(NOT "${${kind}_DIR}" STREQUAL "")
             set(f "${${kind}_DIR}/${name}.${ext}")
             if(NOT EXISTS "${f}")
                 message(FATAL_ERROR
@@ -173,10 +174,10 @@ string(APPEND out "const int rg_spirv_count = (int)(sizeof(rg_spirv) / sizeof(rg
 
 file(WRITE "${OUT_FILE}" "${out}")
 set(extra "")
-if(DXIL_DIR)
+if(NOT "${DXIL_DIR}" STREQUAL "")
     string(APPEND extra ", ${DXIL_total} of DXIL")
 endif()
-if(MSL_DIR)
+if(NOT "${MSL_DIR}" STREQUAL "")
     string(APPEND extra ", ${MSL_total} of MSL")
 endif()
 message(STATUS "EmbedSpirv: ${nrows} blobs, ${total} bytes of SPIR-V${extra}")
