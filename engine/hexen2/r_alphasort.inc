@@ -31,6 +31,7 @@ static void R_AlphaSortRadix (sortedent_t *ents, int n)
 {
 	static sortedent_t	tmp[MAX_VISEDICTS];
 	uint32_t		hist[4][256];
+	uint32_t		lastkey = 0;
 	int			i, b;
 	sortedent_t		*src, *dst, *swap;
 
@@ -62,28 +63,28 @@ static void R_AlphaSortRadix (sortedent_t *ents, int n)
 	memset (hist, 0, sizeof (hist));
 	for (i = 0; i < n; i++)
 	{
-		uint32_t bits = R_AlphaDistanceKey (&ents[i]);
-		hist[0][(bits      ) & 0xFF]++;
-		hist[1][(bits >>  8) & 0xFF]++;
-		hist[2][(bits >> 16) & 0xFF]++;
-		hist[3][(bits >> 24) & 0xFF]++;
-	}
-
-	for (b = 0; b < 4; b++)
-	{
-		uint32_t s = 0;
-		for (i = 0; i < 256; i++)
-		{
-			uint32_t c = hist[b][i];
-			hist[b][i] = s;
-			s += c;
-		}
+		lastkey = R_AlphaDistanceKey (&ents[i]);
+		hist[0][(lastkey      ) & 0xFF]++;
+		hist[1][(lastkey >>  8) & 0xFF]++;
+		hist[2][(lastkey >> 16) & 0xFF]++;
+		hist[3][(lastkey >> 24) & 0xFF]++;
 	}
 
 	src = ents;
 	dst = tmp;
 	for (b = 0; b < 4; b++)
 	{
+		uint32_t s = 0;
+		/* If every key shares the last key's byte, this stable pass
+		 * cannot change the order. Leave the buffers in place. */
+		if (hist[b][(lastkey >> (b * 8)) & 0xFF] == (uint32_t)n)
+			continue;
+		for (i = 0; i < 256; i++)
+		{
+			uint32_t c = hist[b][i];
+			hist[b][i] = s;
+			s += c;
+		}
 		for (i = 0; i < n; i++)
 		{
 			uint32_t bits;
@@ -93,5 +94,6 @@ static void R_AlphaSortRadix (sortedent_t *ents, int n)
 		}
 		swap = src; src = dst; dst = swap;
 	}
-	/* 4 swaps -> src is back at `ents`, which holds the final result. */
+	if (src != ents)
+		memcpy (ents, src, n * sizeof (*ents));
 }
