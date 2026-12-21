@@ -72,8 +72,10 @@ export class PhoneControls {
     this.enabled = true;
     this.root.addEventListener('pointerdown', this.bound.pointerdown);
     this.root.addEventListener('pointermove', this.bound.pointermove);
-    this.root.addEventListener('pointerup', this.bound.pointerup);
-    this.root.addEventListener('pointercancel', this.bound.pointercancel);
+    // Without pointer capture the gesture may end outside the controls.
+    const endTarget = this.root.ownerDocument ?? this.root;
+    endTarget.addEventListener('pointerup', this.bound.pointerup, true);
+    endTarget.addEventListener('pointercancel', this.bound.pointercancel, true);
     this.root.addEventListener('lostpointercapture', this.bound.lostpointercapture);
   }
 
@@ -83,8 +85,9 @@ export class PhoneControls {
     this.enabled = false;
     this.root.removeEventListener('pointerdown', this.bound.pointerdown);
     this.root.removeEventListener('pointermove', this.bound.pointermove);
-    this.root.removeEventListener('pointerup', this.bound.pointerup);
-    this.root.removeEventListener('pointercancel', this.bound.pointercancel);
+    const endTarget = this.root.ownerDocument ?? this.root;
+    endTarget.removeEventListener('pointerup', this.bound.pointerup, true);
+    endTarget.removeEventListener('pointercancel', this.bound.pointercancel, true);
     this.root.removeEventListener('lostpointercapture', this.bound.lostpointercapture);
   }
 
