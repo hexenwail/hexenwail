@@ -103,7 +103,7 @@ def inventory(entities, routes, excluded_flag=0, puzzle=None):
         name = ent.get('classname', '')
         if name == 'item_spawner':
             for field, value in ent.items():
-                if field.startswith('cnt_'):
+                if field.startswith('cnt_') or field in ('bluemana', 'greenmana', 'spawn_health'):
                     detail = f'{field}={value}'
                     if ent.get('targetname'):
                         detail += ' targetname=' + ent['targetname']
