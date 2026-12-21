@@ -760,18 +760,17 @@ static char field_name[256], class_name[256];
 static qboolean RemoveBadReferences;
 
 #define	MAX_FIELD_LEN	64
-#define	GEFV_CACHESIZE	2
+#define	FIELD_CACHE_SIZE	64
 
 typedef struct {
-	ddef_t	*pcache;
+	const ddef_t *owner;
+	ddef_t	*def;
 	char	field[MAX_FIELD_LEN];
-} gefv_cache;
+} field_cache_t;
 
-static gefv_cache	gefvCache[GEFV_CACHESIZE] =
-{
-		{ NULL,	"" },
-		{ NULL,	"" }
-};
+static field_cache_t field_cache[FIELD_CACHE_SIZE];
+static field_cache_t *last_field = field_cache;
+static field_cache_t *previous_field = field_cache;
 
 cvar_t	max_temp_edicts = {"max_temp_edicts", "30", CVAR_ARCHIVE};
 
@@ -1651,16 +1650,47 @@ ED_FindField
 */
 static ddef_t *ED_FindField (const char *name)
 {
-	ddef_t		*def;
-	int			i;
+	field_cache_t *entry = last_field;
+	unsigned int hash = 2166136261u;
+	ddef_t *def = NULL;
+	int i, len;
+
+	/* Avoid hashing for repeated alpha reads and HexenWorld's alternating
+	 * gravity/maxspeed pair. Server and CSQC offsets can differ. */
+	if (entry->owner == pr_fielddefs && !strcmp (entry->field, name))
+		return entry->def;
+	if (previous_field->owner == pr_fielddefs && !strcmp (previous_field->field, name))
+		return previous_field->def;
+
+	for (len = 0; len < MAX_FIELD_LEN && name[len]; len++)
+		hash = (hash ^ (byte)name[len]) * 16777619u;
+	if (len < MAX_FIELD_LEN)
+	{
+		entry = &field_cache[hash & (FIELD_CACHE_SIZE - 1)];
+		previous_field = last_field;
+		last_field = entry;
+		if (entry->owner == pr_fielddefs && !strcmp (entry->field, name))
+			return entry->def;
+	}
+	else
+		entry = NULL;
 
 	for (i = 0; i < progs->numfielddefs; i++)
 	{
-		def = &pr_fielddefs[i];
-		if ( !strcmp(PR_GetString(def->s_name), name) )
-			return def;
+		if (!strcmp (PR_GetString (pr_fielddefs[i].s_name), name))
+		{
+			def = &pr_fielddefs[i];
+			break;
+		}
 	}
-	return NULL;
+	/* Cache missing extension fields too. Parser names are transient. */
+	if (entry)
+	{
+		entry->owner = pr_fielddefs;
+		entry->def = def;
+		memcpy (entry->field, name, len + 1);
+	}
+	return def;
 }
 
 
@@ -2133,29 +2163,8 @@ const char *PR_JspSwitchName (int i)
 
 eval_t *GetEdictFieldValue(edict_t *ed, const char *field)
 {
-	ddef_t			*def = NULL;
-	int				i;
-	static int		rep = 0;
+	ddef_t *def = *field ? ED_FindField (field) : NULL;
 
-	for (i = 0; i < GEFV_CACHESIZE; i++)
-	{
-		if (!strcmp(field, gefvCache[i].field))
-		{
-			def = gefvCache[i].pcache;
-			goto Done;
-		}
-	}
-
-	def = ED_FindField (field);
-
-	if (strlen(field) < MAX_FIELD_LEN)
-	{
-		gefvCache[rep].pcache = def;
-		strcpy (gefvCache[rep].field, field);
-		rep ^= 1;
-	}
-
-Done:
 	if (!def)
 		return NULL;
 
@@ -7129,9 +7138,8 @@ void PR_LoadProgs (void)
 	dfunction_t	*f;
 	#endif
 
-	// flush the non-C variable lookup cache
-	for (i = 0; i < GEFV_CACHESIZE; i++)
-		gefvCache[i].field[0] = 0;
+	/* A new image can reuse the previous field table's address. */
+	memset (field_cache, 0, sizeof(field_cache));
 
 	/* What extensions a mod asks about is a property of that mod, so the
 	 * "already reported this one" set does not survive the next one.
