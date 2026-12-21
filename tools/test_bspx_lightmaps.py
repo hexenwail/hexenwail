@@ -1021,6 +1021,22 @@ int main (void)
 		}
 		Lights (&d8, b);
 		CHECK (Same (a, b, 13 * 7 * 3), "and the DECOUPLED_LM face agrees");
+
+		/* Sweep both edges with a fractional cutoff. A column 16.75
+		 * units away still contributes at a cutoff of 16.5. */
+		d16.dlightbits[0] = 1;
+		cl_dlights[0].radius = 50.5f;
+		cl_dlights[0].origin[1] = 16;
+		for (i = -3; i <= 9; i++)
+		{
+			cl_dlights[0].origin[0] = i * 16 + 0.75f;
+			memset (ref, 0, sizeof(ref));
+			OldDlights (&v, ref);
+			Lights (&v, a);
+			CHECK (Same (a, ref, 7 * 4 * 3), "fractional light cutoff at column %d", i);
+			Lights (&d16, b);
+			CHECK (Same (b, ref, 7 * 4 * 3), "decoupled light cutoff at column %d", i);
+		}
 	}
 
 	if (!fails)
