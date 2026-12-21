@@ -55,6 +55,8 @@ void	GL_ImmColoredVertex (const float xyz[3], const float st[2], const float rgb
 void	GL_ImmWaterVertex (float x, float y, float z, float s, float t);
 void	GL_ImmParticleTriangle (const float *org, const float *up, const float *right,
 				float scale, const float uv[3][2]);
+void	GL_ImmParticleQuad (const float *org, const float *up, const float *right,
+			    float scale, const float uv[4][2]);
 void	GL_ImmVertex2f (float x, float y);
 void	GL_ImmQuad2f (float x0, float y0, float x1, float y1,
 		      float s0, float t0, float s1, float t1);

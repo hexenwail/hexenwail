@@ -168,6 +168,35 @@ static void QuadState (void)
 	assert (imm_buffer[0].lmcoord[0] == .125f && imm_buffer[0].lmcoord[1] == .875f);
 }
 
+static void ParticleQuadState (void)
+{
+	const float org[] = {5, 7, 11}, up[] = {0, 1, 2}, right[] = {-1, 2, 0};
+	const float xyz[4][3] = {{5, 7, 11}, {5, 9, 15}, {3, 13, 15}, {3, 11, 11}};
+	const float uv[4][2] = {{.45f,.55f}, {.05f,.55f}, {.05f,.95f}, {.45f,.95f}};
+	immvert_t expected[4];
+
+	BeginUnchecked ();
+	GL_ImmColor4f (.25f, .5f, .75f, .25f);
+	GL_ImmLMCoord2f (.5f, .625f);
+	for (int i = 0; i < 4; ++i)
+	{
+		GL_ImmTexCoord2f (uv[i][0], uv[i][1]);
+		GL_ImmVertex3f (xyz[i][0], xyz[i][1], xyz[i][2]);
+	}
+	memcpy (expected, imm_buffer, sizeof(expected));
+	GL_ImmTexCoord2f (0, 0);
+	imm_count = GL_IMM_MAX_VERTS - 4;
+	GL_ImmParticleQuad (org, up, right, 2, uv);
+	assert (imm_count == GL_IMM_MAX_VERTS);
+	assert (!memcmp (&imm_buffer[imm_count - 4], expected, sizeof(expected)));
+	imm_count -= 3;
+	GL_ImmParticleQuad (org, up, right, 1, uv);
+	assert (imm_count == GL_IMM_MAX_VERTS - 3);
+	BeginUnchecked ();
+	GL_ImmVertex3f (3, 11, 11);
+	assert (!memcmp (imm_buffer, &expected[3], sizeof(expected[3])));
+}
+
 int main (void)
 {
 	const float *first = imm_buffer[0].texcoord, *third = imm_buffer[2].texcoord;
@@ -207,5 +236,6 @@ int main (void)
 	assert (draws == 8);
 	GlyphBoundary ();
 	QuadState ();
+	ParticleQuadState ();
 	return 0;
 }

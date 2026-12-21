@@ -446,6 +446,28 @@ void GL_ImmParticleTriangle (const float *org, const float *up, const float *rig
 	GL_ImmTexCoord2f (uv[2][0], uv[2][1]);
 }
 
+/* Atlas billboards use the shared 012,023 index pattern. Build the far
+ * corner from the upper one to preserve the original rounding. */
+void GL_ImmParticleQuad (const float *org, const float *up, const float *right,
+			 float scale, const float uv[4][2])
+{
+	immvert_t *v;
+	vec3_t top, opposite, side;
+
+	if (imm_count > GL_IMM_MAX_VERTS - 4)
+		return;
+	v = &imm_buffer[imm_count];
+	imm_count += 4;
+	VectorMA (org, scale, up, top);
+	VectorMA (top, scale, right, opposite);
+	VectorMA (org, scale, right, side);
+	GL_ImmStoreVertex (&v[0], org[0], org[1], org[2], uv[0][0], uv[0][1]);
+	GL_ImmStoreVertex (&v[1], top[0], top[1], top[2], uv[1][0], uv[1][1]);
+	GL_ImmStoreVertex (&v[2], opposite[0], opposite[1], opposite[2], uv[2][0], uv[2][1]);
+	GL_ImmStoreVertex (&v[3], side[0], side[1], side[2], uv[3][0], uv[3][1]);
+	GL_ImmTexCoord2f (uv[3][0], uv[3][1]);
+}
+
 void GL_ImmVertex2f (float x, float y)
 {
 	GL_ImmVertex3f(x, y, 0.0f);
