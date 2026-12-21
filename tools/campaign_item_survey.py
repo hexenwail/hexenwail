@@ -5,6 +5,9 @@ Run on retail data1/pak0.pak data1/pak1.pak, in that order. Excludes the
 five retail ravdm maps. Counts map records, before skill/class/spawn filters;
 not a playthrough or a count of pickups actually awarded. Spawner rows count
 configured entities, not the number of items the gamecode will generate.
+Requirement rows for doors and triggers include their authored check: require
+all listed pieces or require at least one missing, then keep or consume pieces
+on success. These flags do not prove that a gate is reachable or activated.
 """
 import argparse
 from collections import Counter
@@ -13,6 +16,12 @@ import struct
 import sys
 
 from crouch_survey import collect_maps, parse_entities
+
+
+# HexenC doors.hc DOOR_REMOVE_PP/DOOR_NO_PP and triggers.hc
+# SPAWNFLAG_REMOVE_PP/SPAWNFLAG_NO_PP occupy different low bits.
+GATE_BITS = {'func_door': (64, 128), 'func_door_rotating': (64, 128),
+             'trigger_once': (16, 32), 'trigger_multiple': (16, 32)}
 
 
 def inventory(entities):
@@ -31,7 +40,14 @@ def inventory(entities):
             rows['puzzle_id', name, ent['puzzle_id']] += 1
         for field, value in ent.items():
             if field.startswith('puzzle_piece_') and value:
-                rows['requirement', name, f'{field}={value}'] += 1
+                detail = f'{field}={value}'
+                if name in GATE_BITS:
+                    remove, inverse = GATE_BITS[name]
+                    flags = int(ent.get('spawnflags', 0))
+                    check = 'missing-any' if flags & inverse else 'has-all'
+                    action = 'consume' if flags & remove else 'keep'
+                    detail += f' {check} {action}'
+                rows['requirement', name, detail] += 1
     return rows
 
 
