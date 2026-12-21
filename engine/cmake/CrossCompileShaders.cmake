@@ -80,17 +80,30 @@ foreach(spv ${VK_SPV})
         if(dest STREQUAL "MSL")
             set(destopts --msl-version 2.1.0)
         endif()
+        set(output "${CROSS_DIR}/${base}.${ext}")
+        set(staged "${output}.tmp")
+        file(REMOVE "${staged}")
         execute_process(
             COMMAND "${SHADERCROSS}" "${spv}"
                     -s SPIRV -d ${dest} -t ${stage} -e main ${destopts}
-                    -o "${CROSS_DIR}/${base}.${ext}"
+                    -o "${staged}"
             RESULT_VARIABLE rc
             OUTPUT_VARIABLE out
             ERROR_VARIABLE err)
         if(NOT rc STREQUAL "0")
             message(SEND_ERROR "Cross-compile (${dest}) failed for ${name}: ${SHADERCROSS}: ${rc}\n${out}${err}")
-            math(EXPR failed "${failed} + 1")
+        elseif(NOT EXISTS "${staged}" OR IS_DIRECTORY "${staged}")
+            message(SEND_ERROR "Cross-compile (${dest}) produced no file for ${name}")
+        else()
+            file(SIZE "${staged}" size)
+            if(size GREATER 0)
+                file(RENAME "${staged}" "${output}")
+                continue()
+            endif()
+            message(SEND_ERROR "Cross-compile (${dest}) produced empty output for ${name}")
         endif()
+        file(REMOVE "${staged}")
+        math(EXPR failed "${failed} + 1")
     endforeach()
 endforeach()
 
