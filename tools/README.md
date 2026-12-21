@@ -392,7 +392,10 @@ blue specks around a translucent footprint. Red specks mean wire particle type
 join a remote HexenWorld server as an Assassin and obtain the crossbow through
 normal play. Record the client version, server, map and scoreboard ping.
 
-1. Set `cl_muzzle_debug 1` and `cl_muzzle_hw 1` in the client console.
+1. Check that the crossbow is visible in first person. With a hidden weapon
+   (`r_drawviewmodel 0` or `viewsize` at least 140), the client deliberately
+   skips the correction. Note your current settings, then set `cl_muzzle 1`,
+   `cl_muzzle_hw 1` and `cl_muzzle_debug 1` in the client console.
    Close the console and fire one crossbow volley. Look for one `accept` per
    bolt and a `first frame on screen` line with `apart` near zero: the visible
    bolt started at the weapon tip. Save any rejection reason rather than
