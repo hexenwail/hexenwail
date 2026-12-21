@@ -252,14 +252,22 @@ def native_checks(root, names, refl, spv, tmp):
             if seen.get(n) != exp:
                 fail("compiled rg_spirv[] %s: DXIL/MSL seen as %s, expected %s" % (n, seen.get(n), exp))
     # One format alone: the other is NULL / 0 on every row.
-    rc, log = embed(root, spv, refl, tmp / "gen-dxil.c", dxil_dir=dx)
-    if rc:
-        fail("EmbedSpirv failed with DXIL_DIR alone:\n" + log[-1500:])
-    else:
+    for kind, other, directory, index in (("dxil", "msl", dx, 0), ("msl", "dxil", ms, 1)):
+        out = tmp / ("gen-%s.c" % kind)
+        rc, log = embed(root, spv, refl, out, **{kind + "_dir": directory})
+        if rc:
+            fail("EmbedSpirv failed with %s alone:\n%s" % (kind, log[-1500:]))
+            continue
         only = {}
-        parse_generated((tmp / "gen-dxil.c").read_text(), only)
-        if any(r["msl"] is not None or r["msl_size"] or r["dxil"] is None for r in only.values()):
-            fail("DXIL_DIR alone: every row must have DXIL and MSL NULL / 0")
+        _, order = parse_generated(out.read_text(), only)
+        if order != sorted(names):
+            fail("%s alone: shader inventory differs from the reflection header" % kind)
+        for n in names:
+            data = want[n][index]
+            expected = data + b"\0" if kind == "msl" else data
+            if only.get(n) != {kind: expected, kind + "_size": len(data),
+                               other: None, other + "_size": 0}:
+                fail("%s alone: incorrect native shader entry for %s" % (kind, n))
     # Refusals: a row whose DXIL or MSL is missing, an empty file.
     victim = names[len(names) // 3]
     for kind, d in (("dxil", dx), ("msl", ms)):
