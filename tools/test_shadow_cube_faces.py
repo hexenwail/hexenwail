@@ -42,9 +42,12 @@ d = wp - origin).
 """
 from pathlib import Path
 import math
+import os
 import random
 import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
@@ -278,17 +281,9 @@ if "highp vec3 d = wp - o.xyz;" not in dls or "texture(u_dlshadowmap, vec4(d, fl
 # ------------------------------------------------------------ per-face culling
 # SH_FaceMask may let a box through to a face it misses (a clipped draw), but
 # must never keep one from a face it reaches: that face would lose a caster
-# and light would show through the wall.  Its planes are pinned here and the
-# same arithmetic is run against point samples of random boxes.
+# and light would show through the wall. Compare the compiled cull with
+# the five-plane reference, including ties at seams and corners.
 fm = re.search(r"static int SH_FaceMask \([^)]*\)\s*\{(.*?)\n\}", code, re.S)
-fm = fm.group(1) if fm else ""
-for want in ("const signed char *sc = sh_faceaxes[f][0], *tc = sh_faceaxes[f][1], *ma = sh_faceaxes[f][2];",
-             "n[c] = ma[c];", "if (p == 1) n[c] -= sc[c];", "if (p == 2) n[c] += sc[c];",
-             "if (p == 3) n[c] -= tc[c];", "if (p == 4) n[c] += tc[c];",
-             "best += n[c] * (n[c] > 0.0f ? hi[c] : lo[c]);", "if (best < 0.0f)", "if (p == 5)\n\t\t\tmask |= 1 << f;",
-             "lo[c] = mins[c] - org[c];", "hi[c] = maxs[c] - org[c];"):
-    if want.replace("\\n", "\n").replace("\\t", "\t") not in fm:
-        errors.append(f"SH_FaceMask no longer reads `{want}`")
 mw = re.search(r"static void SH_MarkWorld \([^)]*\)\s*\{(.*?)\n\}", code, re.S)
 cm = re.search(r"static qboolean SH_CollectMap \([^)]*\)\s*\{(.*?)\n\}", code, re.S)
 dmap = re.search(r"static void SH_DrawMap \([^)]*\)\s*\{(.*?)\n\}", code, re.S)
@@ -320,14 +315,29 @@ def face_mask(lo, hi):
     return mask
 
 
-if table:
+if not fm:
+    errors.append("missing SH_FaceMask")
+elif table:
+    cases = []
+
+    def add_case(lo, hi):
+        mask = face_mask(lo, hi)
+        org = (19, -27, 53)
+        fields = [*org, *(lo[k] + org[k] for k in range(3)), *(hi[k] + org[k] for k in range(3))]
+        cases.append(" ".join(map(str, [*fields, mask])))
+        return mask
+
+    for x in (-1, 0, 1):
+        for y in (-1, 0, 1):
+            for z in (-1, 0, 1):
+                add_case((x, y, z), (x, y, z))
     missed = 0
     for _ in range(3000):
         c0 = [rng.uniform(-200, 200) for _ in range(3)]
         ext = [rng.choice((0.0, rng.uniform(0, 40), rng.uniform(0, 300))) for _ in range(3)]
         lo = [c0[k] - ext[k] for k in range(3)]
         hi = [c0[k] + ext[k] for k in range(3)]
-        mask = face_mask(lo, hi)
+        mask = add_case(lo, hi)
         for _ in range(12):
             p = [rng.uniform(lo[k], hi[k]) for k in range(3)]
             if max(abs(x) for x in p) == 0:
@@ -337,6 +347,23 @@ if table:
                 missed += 1
     if missed:
         errors.append(f"SH_FaceMask kept {missed} sampled box points from the face the sampler reads them from")
+    source = "#include <stdio.h>\ntypedef float vec3_t[3];\n" + fm.group(0) + r"""
+int main(void)
+{
+    vec3_t org, lo, hi;
+    int expected;
+    while (scanf("%f%f%f%f%f%f%f%f%f%d", org, org+1, org+2, lo, lo+1, lo+2,
+                 hi, hi+1, hi+2, &expected) == 10)
+        if (SH_FaceMask(org, lo, hi) != expected)
+            return 1;
+    return !feof(stdin);
+}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = Path(tmp) / "mask"
+        subprocess.run([os.environ.get("CC", "cc"), "-O2", "-x", "c", "-", "-o", exe],
+                       input=source, text=True, check=True)
+        subprocess.run([exe], input="\n".join(cases), text=True, check=True)
 
 if errors:
     print("FAIL test_shadow_cube_faces:")
