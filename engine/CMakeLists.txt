@@ -1655,9 +1655,6 @@ if(BUILD_TESTING)
     target_compile_definitions(version_cvar_test PRIVATE
         VERSION_TEST_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME version_cvar COMMAND version_cvar_test)
-    add_executable(update_version_test tests/update_version_test.c)
-    target_include_directories(update_version_test PRIVATE hexen2)
-    add_test(NAME update_version COMMAND update_version_test)
     # HexenWorld wire particle types (issue #309): the map is header-only;
     # that cl_hw.c uses it is checked as source text.
     add_executable(hw_particle_map_test tests/hw_particle_map_test.c)
@@ -1681,20 +1678,6 @@ if(SDL_LIBRARY)
 endif()
 if(SDL_INCLUDE_DIR)
     target_include_directories(${EXECUTABLE_NAME} PRIVATE ${SDL_INCLUDE_DIR})
-endif()
-
-# Only installed desktop clients check for native updates. Never search
-# PATH (or a Windows game directory) for an executable to run.
-if(NOT EMSCRIPTEN)
-    target_sources(${EXECUTABLE_NAME} PRIVATE hexen2/update.c)
-    target_compile_definitions(${EXECUTABLE_NAME} PRIVATE USE_UPDATE_CHECK)
-    if(NOT WIN32)
-        set(UPDATE_CURL "/usr/bin/curl" CACHE FILEPATH "System curl for optional release checks")
-        if(NOT IS_ABSOLUTE "${UPDATE_CURL}")
-            message(FATAL_ERROR "UPDATE_CURL must be an absolute path")
-        endif()
-        target_compile_definitions(${EXECUTABLE_NAME} PRIVATE UPDATE_CURL="${UPDATE_CURL}")
-    endif()
 endif()
 
 # Platform-specific linking

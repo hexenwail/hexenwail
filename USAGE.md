@@ -34,8 +34,8 @@ the bar with `+showinfo`.
 
 ## Release notes
 
-On desktop, choose **Options → Release notes** to open the latest stable
-release in your browser. Hexenwail does not check for updates at startup.
+Find release notes and downloads on the [Hexenwail releases page](https://github.com/hexenwail/hexenwail/releases).
+The game does not check for updates.
 
 ## Screenshots
 
