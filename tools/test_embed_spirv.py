@@ -380,6 +380,8 @@ def generated_checks(gen, spv_dir, root):
     names = refl_names(header)
     if not names:
         fail("%s: no shader reflection rows found" % header)
+    elif len(names) != len(set(names)):
+        fail("%s: duplicate shader reflection name" % header)
     elif order != sorted(names):
         fail("%s: rg_spirv[] is not gl_progid_refl.h's %d rows, sorted (has %d)"
              % (gen, len(names), len(order)))
