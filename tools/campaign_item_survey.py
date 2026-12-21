@@ -6,6 +6,7 @@ five retail ravdm maps. Counts map records, before skill/class/spawn filters;
 not a playthrough or a count of pickups actually awarded. Spawner rows count
 configured entities, not items awarded; targetname identifies the map-local
 spawner that must be activated to drop its contents.
+Mana placements show the resulting Quake ammo box and its size.
 Puzzle pickup rows distinguish pieces available at spawn from pieces hidden
 until used, with the latter's map-local targetname when supplied.
 Requirement rows for doors and triggers include their authored check: require
@@ -25,6 +26,10 @@ from crouch_survey import collect_maps, parse_entities
 # SPAWNFLAG_REMOVE_PP/SPAWNFLAG_NO_PP occupy different low bits.
 GATE_BITS = {'func_door': (64, 128), 'func_door_rotating': (64, 128),
              'trigger_once': (16, 32), 'trigger_multiple': (16, 32)}
+
+# Reverse crossover, qplayer_route.h: QP_SF_KEEP_BIG rows.
+MANA_AMMO = {'item_mana_blue': 'shells', 'item_mana_green': 'nails',
+             'item_mana_both': 'rockets'}
 
 
 def spawnflags(ent):
@@ -52,6 +57,9 @@ def inventory(entities):
             else:
                 detail += ' at-spawn'
             rows['placement', name, detail] += 1
+        elif name in MANA_AMMO:
+            size = 'large' if spawnflags(ent) & 2 else 'small'
+            rows['placement', name, f'{size} {MANA_AMMO[name]}'] += 1
         elif name == 'puzzle_static_piece':
             rows['display', name, ent.get('puzzle_id', '')] += 1
         elif name.lower().startswith(('art_', 'ring_', 'wp_weapon', 'item_', 'puzzle_')):
