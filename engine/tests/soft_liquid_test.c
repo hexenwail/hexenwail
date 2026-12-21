@@ -145,6 +145,13 @@ int main (void)
 		D_DrawZSpans (&span);
 		for (i = 0; i < 4; i++)
 			assert (depth[i] == 16384 + 4096 * i);
+
+		/* A stipple hole must not interrupt the depth ramp. */
+		surface.coverage = -8;
+		memset (depth, 0, sizeof(depth));
+		Turbulent8 (&surface);
+		assert (depth[0] == 16384 && depth[1] == 0);
+		assert (depth[2] == 24576 && depth[3] == 0);
 	}
 	/* A decreasing depth ramp with both alignments and odd/even tails.
 	 * Neither the leading pixel nor the final pair may escape the span. */

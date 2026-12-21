@@ -112,23 +112,42 @@ static int D_LiquidZSpan (const espan_t *span, int coverage, byte *mask)
 	int izi = (int)(zi * 0x8000 * 0x10000);
 	int izistep = (int)(d_zistepu * 0x8000 * 0x10000);
 	int i, blocked = 0;
+	byte pattern[4] = { LIQUID_TINT, LIQUID_TINT, LIQUID_TINT, LIQUID_TINT };
+
+#ifdef WEBSOFT
+	/* Stipple repeats every four screen pixels, even across subdivisions. */
+	if (coverage)
+	{
+		int threshold = coverage < 0 ? 16 + coverage : coverage;
+		byte covered = coverage < 0 ? LIQUID_TINT : LIQUID_SOLID;
+		byte uncovered = coverage < 0 ? LIQUID_SKIP : LIQUID_TINT;
+		for (i = 0; i < 4; i++)
+			pattern[i] = Stipple_Passes (span->u + i, span->v, threshold) ? covered : uncovered;
+	}
+#else
+	coverage = 0;
+#endif
+	if (!coverage && !izistep)
+	{
+		/* Level water at native opacity: a single depth across the row. */
+		short z = (short)(izi >> 16);
+		for (i = 0; i < span->count; i++)
+		{
+			int hidden = depth[i] > z;
+			blocked += hidden;
+			mask[i] = hidden ? LIQUID_SKIP : LIQUID_TINT;
+			depth[i] = hidden ? depth[i] : z;
+		}
+		return blocked;
+	}
 
 	/* The unused step beyond the last sample can exceed signed range. */
 	for (i = 0; i < span->count; i++, izi = (int)((unsigned)izi + izistep))
 	{
 		short z = (short)(izi >> 16);
-		byte mode = LIQUID_TINT;
-		if (depth[i] > z)
-			mode = LIQUID_SKIP;
-#ifdef WEBSOFT
-		else if (coverage < 0 && !Stipple_Passes (span->u + i, span->v, 16 + coverage))
-			mode = LIQUID_SKIP;
-		else if (coverage > 0 && Stipple_Passes (span->u + i, span->v, coverage))
-			mode = LIQUID_SOLID;
-#endif
-		if (mode == LIQUID_SKIP)
-			blocked++;
-		else
+		byte mode = depth[i] > z ? LIQUID_SKIP : pattern[i & 3];
+		blocked += mode == LIQUID_SKIP;
+		if (mode != LIQUID_SKIP)
 			depth[i] = z;
 		mask[i] = mode;
 	}
