@@ -183,15 +183,18 @@ export class PhoneControls {
     const radius = Math.max(32, Math.min(rect?.width || 96, rect?.height || 96) / 2);
     const x = clamp((point.x - center.x) / radius, -1, 1);
     const y = clamp((point.y - center.y) / radius, -1, 1);
-    const threshold = this.stickKeys.size ? this.options.releaseZone : this.options.deadZone;
     const nextKeys = new Set();
-    if (y < -threshold) nextKeys.add(this.keys.forward);
-    if (y > threshold) nextKeys.add(this.keys.back);
-    if (x < -threshold) nextKeys.add(this.keys.left);
-    if (x > threshold) nextKeys.add(this.keys.right);
+    if (-y > this.stickThreshold(this.keys.forward)) nextKeys.add(this.keys.forward);
+    if (y > this.stickThreshold(this.keys.back)) nextKeys.add(this.keys.back);
+    if (-x > this.stickThreshold(this.keys.left)) nextKeys.add(this.keys.left);
+    if (x > this.stickThreshold(this.keys.right)) nextKeys.add(this.keys.right);
     this.setStickKeys(nextKeys);
     this.root?.style?.setProperty('--stick-x', `${clamp(x, -1, 1) * 2}rem`);
     this.root?.style?.setProperty('--stick-y', `${clamp(y, -1, 1) * 2}rem`);
+  }
+
+  stickThreshold(key) {
+    return this.stickKeys.has(key) ? this.options.releaseZone : this.options.deadZone;
   }
 
   setStickKeys(nextKeys) {

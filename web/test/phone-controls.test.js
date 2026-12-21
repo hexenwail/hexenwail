@@ -42,6 +42,9 @@ test('stick owns one pointer and transitions movement keys without sticking', ()
 
   root.dispatch('pointerdown', pointer(stick, 1, 60, 60));
   root.dispatch('pointermove', pointer(stick, 1, 60, 0));
+  // 12px is 20% of the radius: retain forward, but don't start strafing.
+  root.dispatch('pointermove', pointer(stick, 1, 72, 48));
+  root.dispatch('pointermove', pointer(stick, 1, 60, 0));
   root.dispatch('pointermove', pointer(stick, 1, 120, 60));
   root.dispatch('pointerup', pointer(stick, 1, 120, 60));
 
