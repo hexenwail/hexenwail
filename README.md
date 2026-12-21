@@ -60,8 +60,8 @@ There are three living branches of the Hexen II engine, depending on what you wa
 
 | Platform | Renderer | Packaging | Status |
 |----------|----------|-----------|--------|
-| 64-bit Linux / SDL3 | OpenGL 4.3 | Nix, Flatpak, AppImage, ZIP | Supported |
-| 64-bit Windows / SDL3 | OpenGL 4.3 | ZIP (cross-compiled from Nix) | Supported |
+| 64-bit Linux / SDL3 | OpenGL 4.3 (default); Vulkan (experimental) | Nix, Flatpak, AppImage, ZIP | Supported |
+| 64-bit Windows / SDL3 | OpenGL 4.3 (default); Vulkan or Direct3D 12 (experimental) | ZIP (cross-compiled from Nix) | Supported |
 | Intel macOS / SDL3 | Metal (SDL_GPU) | No release package | [CI builds the client](.github/workflows/macos.yml) but does not run it. [Port status (#32)](https://github.com/hexenwail/hexenwail/issues/32) |
 | Web / WASM (Emscripten) | WebGL2, or the classic 8bpp software rasterizer | PWA, deployed to GitHub Pages | Supported — [play it in a browser](https://hexenwail.github.io/hexenwail/) |
 | 64-bit Linux / SDL3, GLES tier | OpenGL ES 3.0 (the WebGL2 path, natively) | Nix (`.#gles`), built in CI | Build from source |
