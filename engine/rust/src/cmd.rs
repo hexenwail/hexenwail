@@ -374,7 +374,7 @@ static CMD_ENGINE_MUSIC_DEFAULTS: &[u8] = b"bgmtype midi\nbgm_extmusic 1\n\0";
 /// says this target compiles it (a client).  At 100 the view ends above a
 /// strip of backtile that the HUD Layout row calls "Full"; Ironwail's own
 /// default.cfg makes the same change.  #1252.
-static CMD_ENGINE_VIEW_DEFAULTS: &[u8] = b"viewsize 110\ndefaultcontrols\n\0";
+static CMD_ENGINE_VIEW_DEFAULTS: &[u8] = b"viewsize 110\ndefaultcontrols retail\n\0";
 
 /// `cmd_config_music_pre[]` / `cmd_config_music_post[]` -- around config.cfg,
 /// where the shim says this target has music: bgm_cfgversion reads 0 unless
@@ -705,6 +705,12 @@ unsafe extern "C" fn Cmd_Exec_f() {
         && q_strcasecmp(Cmd_Argv(1), c"autoexec.cfg".as_ptr()) == 0
     {
         Cbuf_InsertText(c"defaultcontrols autoexec\n".as_ptr());
+    }
+    if (*cfg).integer != 0
+        && Cmd_TargetHasViewDefaults() != 0
+        && q_strcasecmp(Cmd_Argv(1), c"config.cfg".as_ptr()) == 0
+    {
+        Cbuf_InsertText(c"defaultcontrols config\n".as_ptr());
     }
     if (*cfg).integer != 0
         && Cmd_TargetHasMusicDefaults() != 0

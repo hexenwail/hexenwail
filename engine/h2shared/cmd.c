@@ -316,10 +316,8 @@ void Cmd_StuffCmds_f (void)
  * default the engine has superseded stays superseded only in the repo unless
  * it is re-applied from here.
  *
- * Cmd_Exec_f injects this right after the default.cfg body and before whatever
- * hexen.rc queued next, so config.cfg and autoexec.cfg still override it and a
- * user's saved settings win.  It also lands on the two other paths that reach
- * default.cfg: "reset to defaults" in the options menu and a gamedir change.
+ * Apply the client profile after default.cfg, before config.cfg and
+ * autoexec.cfg. The same order applies on a gamedir change.
  *
  * Keep this minimal -- only defaults the engine has genuinely replaced.  Set
  * cfg_enginedefaults 0 for the unmodified retail defaults on the later
@@ -377,7 +375,7 @@ static const char cmd_config_music_post[] = "bgm_cfgmigrate\n";
  * that chooses a viewsize keeps it.  #1252. */
 static const char cmd_engine_view_defaults[] =
 	"viewsize 110\n"
-	"defaultcontrols\n"
+	"defaultcontrols retail\n"
 ;
 
 /* Raven's default.cfg bodies, by length and FNV-1a 32 of the exact bytes:
@@ -513,6 +511,8 @@ static void Cmd_Exec_f (void)
 #ifndef SERVERONLY
 	if (cfg_enginedefaults.integer && !q_strcasecmp (Cmd_Argv(1), "autoexec.cfg"))
 		Cbuf_InsertText ("defaultcontrols autoexec\n");
+	if (cfg_enginedefaults.integer && !q_strcasecmp (Cmd_Argv(1), "config.cfg"))
+		Cbuf_InsertText ("defaultcontrols config\n");
 #endif
 #if !defined(SERVERONLY) && !defined(_NO_SOUND)
 	if (cfg_enginedefaults.integer && !q_strcasecmp(Cmd_Argv(1), "config.cfg"))
