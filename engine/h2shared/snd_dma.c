@@ -26,6 +26,9 @@
 #include "snd_sys.h"
 #include "snd_codec.h"
 #include "bgmusic.h"
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 static snd_driver_t	*qsnd_driver;
 
@@ -1104,20 +1107,45 @@ void S_RawSamples (int samples, int rate, int width, int channels, byte *data, f
 			int span = MAX_RAW_SAMPLES - slot;
 			if (span > samples)
 				span = samples;
-			if (width == 2 && channels == 2)
+			if (width == 2)
 			{
 				const short *pcm = (const short *)data;
-				for (i = 0; i < span; i++)
+				i = 0;
+#ifdef __SSE2__
+				/* Each pair of signed lanes is multiplied by (gain, 0)
+				 * and added, giving one full-width product per sample. */
+				if (span >= 4 && (unsigned)intVolume <= 32767)
 				{
-					s_rawsamples[slot+i].left = pcm[2*i] * intVolume;
-					s_rawsamples[slot+i].right = pcm[2*i+1] * intVolume;
+					const __m128i gain = _mm_set1_epi32 (intVolume);
+					for (; i + 4 <= span; i += 4)
+					{
+						__m128i pairs;
+						__m128i *out = (__m128i *)(s_rawsamples + slot + i);
+						if (channels == 2)
+							pairs = _mm_loadu_si128 ((const __m128i *)(pcm + 2*i));
+						else
+						{
+							__m128i mono = _mm_loadl_epi64 ((const __m128i *)(pcm + i));
+							pairs = _mm_unpacklo_epi16 (mono, mono);
+						}
+						_mm_storeu_si128 (out, _mm_madd_epi16 (_mm_unpacklo_epi16 (pairs, pairs), gain));
+						_mm_storeu_si128 (out + 1, _mm_madd_epi16 (_mm_unpackhi_epi16 (pairs, pairs), gain));
+					}
 				}
-			}
-			else if (width == 2)
-			{
-				const short *pcm = (const short *)data;
-				for (i = 0; i < span; i++)
-					s_rawsamples[slot+i].left = s_rawsamples[slot+i].right = pcm[i] * intVolume;
+#endif
+				if (channels == 2)
+				{
+					for (; i < span; i++)
+					{
+						s_rawsamples[slot+i].left = pcm[2*i] * intVolume;
+						s_rawsamples[slot+i].right = pcm[2*i+1] * intVolume;
+					}
+				}
+				else
+				{
+					for (; i < span; i++)
+						s_rawsamples[slot+i].left = s_rawsamples[slot+i].right = pcm[i] * intVolume;
+				}
 			}
 			else if (channels == 2)
 			{

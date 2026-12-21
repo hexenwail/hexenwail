@@ -898,6 +898,9 @@ int main (void)
 # main loop (GitHub #22 review: snd_xmp.c and snd_timidity.c used to ask
 # their libraries for shm->channels).
 RAW_STUBS = r'''
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 typedef enum { STREAM_NONE = -1, STREAM_INIT, STREAM_PAUSE, STREAM_PLAY } stream_status_t;
 typedef struct { int rate, bits, width, channels; } snd_info_t;
 #define CODECTYPE_MID 1
@@ -1028,6 +1031,24 @@ int main (void)
 			CHECK (pair.left == (w == 1 ? (unsigned_pcm[a]-128)*256 : signed_pcm[a])*128 &&
 			       pair.right == (w == 1 ? (unsigned_pcm[b]-128)*256 : signed_pcm[b])*128,
 			       "native PCM %d-byte %d-channel frame %d", w, c, j);
+		}
+	}
+	/* Two unaligned spans, each with complete groups and a scalar tail. */
+	for (int c = 1; c <= 2; c++)
+	for (int gain = 32767; gain <= 32768; gain++)
+	{
+		short pcm[27];
+		for (int j = 0; j < 26; j++)
+			pcm[j+1] = j & 1 ? 32767 - j : -32768 + j;
+		paintedtime = MAX_RAW_SAMPLES - 6;
+		s_rawend = 0;
+		S_RawSamples (13, shm->speed, 2, c, (byte *)(pcm + 1), gain / 256.f);
+		CHECK (s_rawend == paintedtime + 13, "16-bit PCM frame count");
+		for (int j = 0; j < 13; j++)
+		{
+			portable_samplepair_t pair = s_rawsamples[(paintedtime+j) & (MAX_RAW_SAMPLES-1)];
+			CHECK (pair.left == pcm[1+j*c]*gain && pair.right == pcm[(j+1)*c]*gain,
+			       "16-bit PCM gain %d channels %d frame %d", gain, c, j);
 		}
 	}
 	nprints = 0;	/* don't count mute/unmute feedback as stream warnings */
