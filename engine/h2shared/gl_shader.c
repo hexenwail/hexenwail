@@ -161,7 +161,7 @@ static void GL_InitOITProgramSplit (glprogram_t *p, rprog_id_t id)
 		R_TextEff_InitProgram (p->program);	/* #808 */
 		R_EnvMap_InitProgram (p->program);	/* #31 */
 		R_UseProgram (0);
-		Con_SafePrintf ("  %s: OK (prog=%u)\n", name, p->program);
+		Sys_Printf ("  %s: OK (prog=%u)\n", name, p->program);
 	}
 	else
 	{

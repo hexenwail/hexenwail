@@ -812,7 +812,7 @@ static void RU_CheckBlockSize (GLuint program, const char *name, size_t expect)
 			    "C mirror is %d -- uniforms will be wrong\n",
 			    name, (int)size, (int)expect);
 	else
-		Con_SafePrintf ("  uniform block %s: %d bytes\n", name, (int)size);
+		Sys_Printf ("  uniform block %s: %d bytes\n", name, (int)size);
 }
 
 static GLint RU_BindOne (GLuint program, const char *name, GLuint binding)
