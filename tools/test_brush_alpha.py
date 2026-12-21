@@ -111,6 +111,7 @@ static mleaf_t *r_viewleaf, *r_oldviewleaf;
 static int r_visframecount, mirror, r_waterpass;
 static cvar_t r_novis, r_litwater;
 static byte mod_novis[(MAX_MAP_LEAFS+7)/8];
+#include "bsp_vis.h"
 #define Sys_Error(...) abort()
 
 /* Record the world pass at its geometry submission boundary. */
@@ -472,8 +473,22 @@ static void check_pools(void)
     assert(R_ForcedLiquidAlpha(&pool) == 1);
 }
 
+static void check_vis_rows(void)
+{
+    qmodel_t world = {.numleafs = 48};
+    byte mixed[] = {0x81, 0, 2, 0x42, 0, 255};
+    byte want[] = {0x81, 0, 0, 0x42, 0};
+    byte *row = Mod_DecompressVis(NULL, &world);
+    assert(row[0] == 255 && row[5] == 255);
+    world.numleafs = 33;
+    row = Mod_DecompressVis(mixed, &world);
+    assert(!memcmp(row, want, sizeof(want)));
+    assert(row[5] == 255); /* oversized final run stops at the partial byte */
+}
+
 int main(void)
 {
+    check_vis_rows();
     entity_t portal = {DRF_TRANSLUCENT, ENTALPHA_DEFAULT, NULL};
     brush_render_state_t state;
     int coverage;
@@ -711,7 +726,7 @@ def main():
         "engine/h2shared/glquake.h", "static inline float R_TranslucentAlpha"
     ) + function("engine/hexen2/gl_rmain.c", "static float R_SpriteAlpha") + "".join(
         function("engine/h2shared/gl_model.c", sig) for sig in
-        ("mleaf_t *Mod_PointInLeaf", "static byte *Mod_DecompressVis", "byte *Mod_LeafPVS")
+        ("mleaf_t *Mod_PointInLeaf", "byte *Mod_LeafPVS")
     ) + function("engine/hexen2/r_markleaves.inc", "static void R_MarkLeaves") + liquid + "".join(
         function("engine/hexen2/gl_rsurf.c", sig) for sig in
         ("static float R_ForcedLiquidAlpha", "static qboolean R_LiquidVisible",

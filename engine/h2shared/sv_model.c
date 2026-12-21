@@ -27,6 +27,7 @@
 
 #include "quakedef.h"
 #include "bsp_submodels.h"
+#include "bsp_vis.h"
 #include "bspx.h"
 
 static qmodel_t*	loadmodel;
@@ -87,60 +88,6 @@ mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *model)
 	return NULL;	// never reached
 }
 
-
-/*
-===================
-Mod_DecompressVis
-===================
-*/
-static byte *Mod_DecompressVis (byte *in, qmodel_t *model)
-{
-	static byte	decompressed[(MAX_MAP_LEAFS+7)/8];
-	int		c, numleafs, row;
-	byte	*out;
-
-	/* numleafs comes from the map (or a submodel record in it), and the
-	 * row it sizes lands in a fixed static buffer: clamp it to the
-	 * format's leaf cap before it sizes anything.  A map past the cap
-	 * was already unrepresentable here -- decompressed[] is the cap. */
-	numleafs = model->numleafs;
-	if (numleafs < 0)
-		numleafs = 0;
-	else if (numleafs > MAX_MAP_LEAFS)
-		numleafs = MAX_MAP_LEAFS;
-	row = (numleafs + 7) >> 3;
-	out = decompressed;
-
-	if (!in)
-	{	// no vis info, so make all visible
-		memset (decompressed, 0xff, row);
-		return decompressed;
-	}
-
-	/* The zero-run count is a file byte, so one run can claim up to 255
-	 * bytes past the row.  Bound each write by what the row still owes
-	 * instead of checking after a whole run has been written.  (The
-	 * input side has no end pointer to check against -- compressed_vis
-	 * is a bare offset into visdata -- so a truncated vis lump can
-	 * still be read past; the output can no longer be written past.) */
-	while (out - decompressed < row)
-	{
-		if (*in)
-		{
-			*out++ = *in++;
-			continue;
-		}
-
-		c = in[1];
-		in += 2;
-		if (c > row - (out - decompressed))
-			c = row - (out - decompressed);
-		memset (out, 0, c);
-		out += c;
-	}
-
-	return decompressed;
-}
 
 byte *Mod_LeafPVS (mleaf_t *leaf, qmodel_t *model)
 {
