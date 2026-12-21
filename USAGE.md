@@ -1701,8 +1701,9 @@ even when the host enables the switch.
 
 Set `jsp_monstermovement 0` for classic pursuit and flight. With it on,
 Eidolon can take a detour when you hide behind a pillar, and imps can pull
-out of a dive and back away after a hit. Patrols, scripted pickups and
-swimming keep their own movement rules.
+out of a dive and back away after a hit. In Hexenwail's gamecode, spiders
+always use classic pursuit to line up their jumps. Patrols, scripted pickups
+and swimming keep their own movement rules.
 
 Hexenwail deliberately keeps **six** of these ten switches on for a fresh
 install. Bag Contents, Iron Golem Box, Loose Drops and Smart Tornado stay
