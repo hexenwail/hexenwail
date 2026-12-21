@@ -48,8 +48,15 @@ def fail(msg):
     errors.append(msg)
 
 
+def read_shader_table(path):
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise UnicodeError(f"{path}: invalid UTF-8 at byte {exc.start}") from exc
+
+
 def refl_names(path):
-    return REFL_ROW.findall(path.read_text())
+    return REFL_ROW.findall(read_shader_table(path))
 
 
 def fake_words(name, n=12):
@@ -376,7 +383,7 @@ def native_generated_checks(gen, native_dir, native):
 
 
 def generated_checks(gen, spv_dir, root, native):
-    got, order = parse_generated(gen.read_text(), native)
+    got, order = parse_generated(read_shader_table(gen), native)
     header = root / "engine/h2shared/gl_progid_refl.h"
     names = refl_names(header)
     expected = set(names)
@@ -437,7 +444,7 @@ def main(argv=None):
             if a.native_dir:
                 k = native_generated_checks(a.generated, a.native_dir, native)
                 what += "; %d DXIL/MSL blobs, each the file in %s" % (k, a.native_dir)
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             fail(str(exc))
     else:
         fixture_checks(root)
