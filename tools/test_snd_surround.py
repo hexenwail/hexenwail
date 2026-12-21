@@ -212,6 +212,20 @@ int main (int argc, char **argv)
 		printf ("ch %d sfx %d pos %d end %d vol %d %d\n", i, snd_channels[i].sfx != NULL,
 			snd_channels[i].pos, snd_channels[i].end,
 			snd_channels[i].leftvol, snd_channels[i].rightvol);
+	/* Combined static gains can cross the signed 16-bit boundary.
+	 * Compare before clipping, with an odd start and a three-frame tail. */
+	snd_vol = 256;
+	for (i = 32767; i <= 32768; i++)
+	{
+		channel_t ch = {0};
+		ch.pos = 1;
+		ch.leftvol = i;
+		ch.rightvol = 173;
+		memset (paintbuffer, 0, sizeof(paintbuffer));
+		SND_PaintChannelFrom16 (&ch, (sfxcache_t *) sfxs[1].cache.data, 11);
+		printf ("gain %d pos %d hash %08x\n", i, ch.pos,
+			fnv ((const unsigned char *) paintbuffer, 12 * sizeof(*paintbuffer)));
+	}
 	return 0;
 }
 '''
