@@ -3084,9 +3084,6 @@ enum
 	OPT_GAMEPAD,
 	OPT_CONSOLE,
 	OPT_DEFAULTS,
-#ifdef USE_UPDATE_CHECK
-	OPT_RELEASES,
-#endif
 	OPTIONS_ITEMS
 };
 
@@ -3287,16 +3284,6 @@ void M_DrawCheckbox (int x, int y, int on)
 		M_Print (x, y, "off");
 }
 
-#ifdef USE_UPDATE_CHECK
-static void M_UpdateHint (int opt)
-{
-	const char *hint = "Open latest release in browser";
-
-	if (opt == OPT_RELEASES)
-		M_PrintWhite (160 - 4 * (int)strlen (hint), 188, hint);
-}
-#endif
-
 static void M_Options_Draw (void)
 {
 	/* This used to take the mouse back every frame (menu_disabled_mouse =
@@ -3320,9 +3307,6 @@ static void M_Options_Draw (void)
 	M_Print (76, 92 + 8*OPT_GAMEPAD,	"Controller");
 	M_Print (76, 92 + 8*OPT_CONSOLE,	"Go to Console");
 	M_Print (76, 92 + 8*OPT_DEFAULTS,	"Reset to Defaults");
-#ifdef USE_UPDATE_CHECK
-	M_Print (76, 92 + 8*OPT_RELEASES,	"Release notes");
-#endif
 
 	/* Mouse hover */
 	{
@@ -3333,9 +3317,6 @@ static void M_Options_Draw (void)
 
 	// cursor
 	M_DrawCharacter (64, 92 + 8*options_cursor, 12 + ((int)(realtime*4) & 1));
-#ifdef USE_UPDATE_CHECK
-	M_UpdateHint (options_cursor);
-#endif
 }
 
 
@@ -3364,11 +3345,6 @@ static void M_Options_Enter (int opt)
 		m_state = m_none;
 		Con_ToggleConsole_f ();
 		break;
-#ifdef USE_UPDATE_CHECK
-	case OPT_RELEASES:
-		Update_OpenReleases ();
-		break;
-#endif
 	case OPT_DEFAULTS:
 		/* Re-bind keys from default.cfg, then enable mouse-look —
 		 * default.cfg only sets bindings, not the mlook state, so
@@ -11101,9 +11077,6 @@ static const qoption_t	qoptions[] =
 	{ "",			QOPT_SPACER },
 	{ "Console",		OPT_CONSOLE },
 	{ "Reset All",		OPT_DEFAULTS },
-#ifdef USE_UPDATE_CHECK
-	{ "Release notes",	OPT_RELEASES },
-#endif
 };
 #define	QOPT_ITEMS	((int)(sizeof(qoptions) / sizeof(qoptions[0])))
 
@@ -11169,9 +11142,6 @@ static void M_QOptions_Draw (void)
 		m_qopt_cursor = hover;
 	/* M_DrawArrowCursor */
 	M_DrawCharacter (QOPT_MIDPOS - 20, QOPT_TOP + 8 * m_qopt_cursor, 12 + ((int)(realtime*4) & 1));
-#ifdef USE_UPDATE_CHECK
-	M_UpdateHint (qoptions[m_qopt_cursor].opt);
-#endif
 }
 
 /* M_AdjustSliders for this page's rows: the steps and clamps of the

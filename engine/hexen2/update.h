@@ -9,7 +9,6 @@ void Update_Init (void);
 void Update_Poll (void);
 void Update_Shutdown (void);
 void Update_Toggle (void);
-void Update_OpenReleases (void);
 qboolean Update_Enabled (void);
 const char *Update_Available (void);
 const char *Update_Status (void);

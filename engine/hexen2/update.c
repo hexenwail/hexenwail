@@ -192,7 +192,7 @@ void Update_Poll (void)
 		break;
 	case 1:
 		available = reply + sizeof(UPDATE_REDIRECT) - 1;
-		Con_Printf ("Hexenwail %s available. See Options > Release notes.\n", available);
+		Con_Printf ("Hexenwail %s available: " UPDATE_RELEASES "latest\n", available);
 		break;
 	}
 }
@@ -212,9 +212,4 @@ const char *Update_Status (void)
 	if (available)
 		return va ("New stable release: %s", available);
 	return status ? status : "Ask GitHub at startup. No installs.";
-}
-
-void Update_OpenReleases (void)
-{
-	Sys_OpenURL (UPDATE_RELEASES "latest");
 }
