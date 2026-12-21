@@ -5,7 +5,7 @@ This repository now includes a GitHub-Pages-deployable, installable PWA shell fo
 ## Goals
 
 - same-origin deployment (no CDN/runtime fetches)
-- installable on iPadOS/iOS via **Add to Home Screen**
+- [home-screen installation](#mobile-installation) on Android, iPadOS and iOS
 - fully offline play after the first online load plus local asset import
 - no cross-origin isolation requirement (single-threaded WASM; no pthreads / SharedArrayBuffer)
 
@@ -182,6 +182,9 @@ The workflow:
 All launcher URLs are relative (`./...`) so the site works under project Pages paths such as:
 
 - `https://<user>.github.io/hexenwail/`
+
+<a name="installing-on-ipados--ios"></a>
+<a name="mobile-installation"></a>
 
 ## Installing on Android or iPadOS / iOS
 
