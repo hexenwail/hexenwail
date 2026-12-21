@@ -2,7 +2,7 @@
 """Inventory BSP placements for the reverse crossover design (#1264).
 
 Run on retail data1/pak0.pak data1/pak1.pak, in that order. Excludes the
-five retail ravdm maps. Counts map records, before skill/class/spawn filters;
+five retail ravdm maps. Counts map records before spawn filters by default;
 not a playthrough or a count of pickups actually awarded. Spawner rows count
 configured entities, not items awarded; targetname identifies the map-local
 spawner that must be activated to drop its contents.
@@ -53,9 +53,11 @@ def spawnflags(ent):
     return int(float(ent.get('spawnflags') or 0))
 
 
-def inventory(entities):
+def inventory(entities, excluded_flag=0):
     rows = Counter()
     for ent in entities:
+        if excluded_flag and spawnflags(ent) & excluded_flag:
+            continue
         name = ent.get('classname', '')
         if name == 'item_spawner':
             for field, value in ent.items():
@@ -110,7 +112,12 @@ def inventory(entities):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('inputs', nargs='+', help='PAKs in mount order or loose BSPs')
-    maps = collect_maps(parser.parse_args().inputs)
+    parser.add_argument('--skill', type=int, choices=range(4),
+                        help='apply only the skill exclusion flags (2 and 3 share a flag)')
+    args = parser.parse_args()
+    maps = collect_maps(args.inputs)
+    # server.h: SPAWNFLAG_NOT_EASY, NOT_MEDIUM, NOT_HARD.
+    excluded_flag = 0 if args.skill is None else (0x1000, 0x2000, 0x4000, 0x4000)[args.skill]
     writer = csv.writer(sys.stdout, delimiter='\t', lineterminator='\n')
     writer.writerow(('map', 'kind', 'classname', 'detail', 'records'))
     for name, (source, bsp) in sorted(maps.items()):
@@ -123,7 +130,7 @@ def main():
         if size < 0 or offset < 0 or (size and offset < header_size) or offset + size > len(bsp):
             parser.error(f'{source}: {name}: invalid BSP entity lump')
         entities = parse_entities(bsp[offset:offset + size].decode('latin-1'))
-        for key, count in sorted(inventory(entities).items()):
+        for key, count in sorted(inventory(entities, excluded_flag).items()):
             writer.writerow((name, *key, count))
 
 
