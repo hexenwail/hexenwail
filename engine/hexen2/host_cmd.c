@@ -2130,6 +2130,7 @@ static void Host_Begin_f (void)
 		return;
 	}
 
+	PR_RestoreTorchSound ();
 	host_client->spawned = true;
 }
 
