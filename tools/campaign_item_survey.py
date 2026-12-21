@@ -52,7 +52,6 @@ def pickup_routes(header=None):
     return routes
 
 
-ROUTES = pickup_routes()
 AMMO = {'item_shells': 'shells', 'item_spikes': 'nails', 'item_rockets': 'rockets'}
 
 
@@ -68,7 +67,7 @@ def spawnflags(ent):
 PUZZLE_SLOTS = ('puzzle_piece_1', 'puzzle_piece_2', 'puzzle_piece_3', 'puzzle_piece_4')
 
 
-def inventory(entities, excluded_flag=0, puzzle=None):
+def inventory(entities, routes, excluded_flag=0, puzzle=None):
     rows = Counter()
     # A hidden pickup's incoming target links are map-local. Only collect
     # them for a puzzle lookup, not for the ordinary placement census.
@@ -120,8 +119,8 @@ def inventory(entities, excluded_flag=0, puzzle=None):
             if ent.get('netname'):
                 detail += ' name=' + ent['netname']
             rows['placement', name, detail] += 1
-        elif name in ROUTES:
-            target, flags = ROUTES[name]
+        elif name in routes:
+            target, flags = routes[name]
             if flags == 'QP_SF_KEEP_BIG':
                 size = 'large' if spawnflags(ent) & 2 else 'small'
                 detail = f'{size} {AMMO[target]}'
@@ -186,6 +185,10 @@ def main():
         maps.pop(name, None)
     if not maps:
         parser.error('no campaign maps found in: ' + ', '.join(args.inputs))
+    try:
+        routes = pickup_routes()
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     # server.h: SPAWNFLAG_NOT_EASY, NOT_MEDIUM, NOT_HARD.
     excluded_flag = 0 if args.skill is None else (0x1000, 0x2000, 0x4000, 0x4000)[args.skill]
     excluded_flag |= args.mode_mask or 0
@@ -202,7 +205,7 @@ def main():
             parser.error(f'{source}: {name}: invalid BSP entity lump')
         try:
             entities = parse_entities(bsp[offset:offset + size].decode('latin-1'))
-            rows = inventory(entities, excluded_flag, args.puzzle)
+            rows = inventory(entities, routes, excluded_flag, args.puzzle)
         except ValueError as exc:
             parser.error(f'{source}: {name}: {exc}')
         for key, count in sorted(rows.items()):
