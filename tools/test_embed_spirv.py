@@ -402,9 +402,9 @@ def main(argv=None):
                     help="with --generated: also check the DXIL / MSL against this directory")
     a = ap.parse_args(argv)
     root = a.root.resolve()
-    if a.generated or a.spirv_dir:
+    if a.generated or a.spirv_dir or a.native_dir:
         if not (a.generated and a.spirv_dir):
-            ap.error("--generated and --spirv-dir go together")
+            ap.error("checking generated shaders requires both --generated and --spirv-dir")
         n, total = generated_checks(a.generated, a.spirv_dir, root)
         what = "%s: %d blobs, %d bytes, each the .vk.spv beside it" % (a.generated, n, total)
         if a.native_dir:
