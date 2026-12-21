@@ -93,8 +93,8 @@ class CampaignSurveyTest(unittest.TestCase):
             { "classname" "func_door" "puzzle_piece_1" "lens" "spawnflags" "16" }
             { "classname" "art_HealthBoost" "spawnflags" "2" }
             { "classname" "art_SuperHBoost" }
-            { "classname" "item_mana_blue" "spawnflags" "1" }
-            { "classname" "item_mana_blue" "spawnflags" "3" }
+            { classname item_mana_blue "spawnflags" 1 }
+            { "classname" item_mana_blue spawnflags "3" }
             '''
             current += '\0{ "classname" "wp_weapon2" }'
             paths = [map_file('base', 'hall', old), map_file('patch', 'hall', current),

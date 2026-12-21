@@ -157,24 +157,32 @@ def parse_entities(text):
         if c == '{':
             cur, key = {}, None
             i += 1
+            continue
         elif c == '}':
             if cur is not None:
                 ents.append(cur)
             cur = None
             i += 1
+            continue
         elif c == '"':
             j = text.index('"', i + 1, n)
             tok = text[i + 1:j]
             i = j + 1
-            if cur is None:
-                continue
-            if key is None:
-                key = tok.rstrip(' ')  # ED_ParseEdict trims spaces on keys, not values.
-            else:
-                cur[key] = tok
-                key = None
-        else:
+        elif c <= ' ':
             i += 1
+            continue
+        else:
+            start = i
+            while i < n and text[i] > ' ':
+                i += 1
+            tok = text[start:i]
+        if cur is None:
+            continue
+        if key is None:
+            key = tok.rstrip(' ')  # ED_ParseEdict trims spaces on keys, not values.
+        else:
+            cur[key] = tok
+            key = None
     return ents
 
 
