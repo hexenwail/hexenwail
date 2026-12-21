@@ -40,10 +40,26 @@ static inline void LM_CeilLuxel (const unsigned int *bl, int shift, unsigned cha
 	if (c2 > peak)
 		peak = c2;
 	if (peak > 255)
-	{	/* rounded; 64-bit so no shift and sum can overflow the product */
-		c0 = (unsigned int)(((unsigned long long)c0 * 255u + peak / 2) / peak);
-		c1 = (unsigned int)(((unsigned long long)c1 * 255u + peak / 2) / peak);
-		c2 = (unsigned int)(((unsigned long long)c2 * 255u + peak / 2) / peak);
+	{
+		if (c0 == c1 && c1 == c2)
+			c0 = c1 = c2 = 255;
+		else if (peak < 4096)
+		{
+			/* Share one rounded-up reciprocal across RGB. Each rounded
+			 * numerator n is below 256*peak, so the quotient error is
+			 * less than n/2^32 < 1/peak. It cannot reach the next
+			 * integer, even when the exact remainder is peak - 1. */
+			const unsigned long long inv = 0xffffffffu / peak + 1u;
+			c0 = (unsigned int)(((c0 * 255u + peak / 2) * inv) >> 32);
+			c1 = (unsigned int)(((c1 * 255u + peak / 2) * inv) >> 32);
+			c2 = (unsigned int)(((c2 * 255u + peak / 2) * inv) >> 32);
+		}
+		else
+		{
+			c0 = (unsigned int)(((unsigned long long)c0 * 255u + peak / 2) / peak);
+			c1 = (unsigned int)(((unsigned long long)c1 * 255u + peak / 2) / peak);
+			c2 = (unsigned int)(((unsigned long long)c2 * 255u + peak / 2) / peak);
+		}
 	}
 	out[0] = (unsigned char)c0;
 	out[1] = (unsigned char)c1;

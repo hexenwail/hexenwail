@@ -73,11 +73,12 @@ MUTANTS = [
     (HEADER, "scales under the ceiling too", "\tif (peak > 255)\n", "\tif (peak > 0)\n"),
     (HEADER, "peak ignores blue", "\tif (c2 > peak)\n\t\tpeak = c2;\n", ""),
     (HEADER, "peak ignores green", "\tif (c1 > peak)\n\t\tpeak = c1;\n", ""),
-    (HEADER, "no rounding", "c1 * 255u + peak / 2) / peak", "c1 * 255u) / peak"),
+    (HEADER, "no rounding", "(c1 * 255u + peak / 2) * inv", "(c1 * 255u) * inv"),
     (HEADER, "32-bit product overflows",
      "(unsigned int)(((unsigned long long)c0 * 255u + peak / 2) / peak)",
      "(unsigned int)((c0 * 255u + peak / 2) / peak)"),
-    (HEADER, "ceiling one short", "c2 * 255u + peak / 2", "c2 * 254u + peak / 2"),
+    (HEADER, "ceiling one short", "(c2 * 255u + peak / 2) * inv", "(c2 * 254u + peak / 2) * inv"),
+    (HEADER, "reciprocal rounded down", "0xffffffffu / peak + 1u", "0xffffffffu / peak"),
     (HEADER, "shift ignored", "unsigned int\tc0 = bl[0] >> shift;", "unsigned int\tc0 = bl[0] >> 7;"),
     (RSURF, "store bypasses the helper", "\t\t\t\t\tLM_CeilLuxel (blcr, lmshift, dest);\n",
      "\t\t\t\t\tdest[0] = blcr[0] >> lmshift > 255 ? 255 : blcr[0] >> lmshift;\n"
@@ -170,6 +171,11 @@ def check_run(exe):
     add("torch", torch + (8,))
     big = 0xFFFFFFFF
     add("big", (big, big // 2, big // 4, 7))
+    for peak in (256, 4095, 4096, 4097, 0x1FFFFFF):
+        for channel in range(3):
+            rgb = [peak // 2, peak // 3, peak - 1]
+            rgb[channel] = peak
+            add("wide boundary", tuple(x << 7 for x in rgb) + (7,))
 
     out = run(exe, cases)
     for (b0, b1, b2, shift), kind, got in zip(cases, kinds, out):
