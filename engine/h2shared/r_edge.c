@@ -1005,11 +1005,15 @@ void R_ScanEdges (qboolean Translucent)
 //
 	bottom = r_refdef.vrectbottom - 1;
 
-	if (!Translucent)
+	if (Translucent)
 	{
-//		memset(TransList,0,sizeof(TransList));
-		TransCount = 0;
+		// Earlier rows still step and sort edges needed by later spans.
+		// After the last translucent row no edge state is reused.
+		while (bottom > r_refdef.vrect.y && !TransList[bottom])
+			bottom--;
 	}
+	else
+		TransCount = 0;
 
 	for (iv = r_refdef.vrect.y ; iv < bottom ; iv++)
 	{
