@@ -1341,6 +1341,9 @@ function touchControlsShown() {
 }
 
 function updateTouchOnlyEnvironment(forceOff = false) {
+  // Repeated hardware input extends the quiet period but cannot hide the
+  // controls twice. Viewport changes have their own media-query listeners.
+  if (forceOff && !state.touchOnlyEnvironment) return;
   const wasShown = touchControlsShown();
   state.phoneMode = isPhoneModeEnvironment();
   state.touchOnlyEnvironment = !forceOff && isLikelyTouchOnlyEnvironment();
