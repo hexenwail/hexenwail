@@ -683,9 +683,8 @@ float R_LightPointColor (vec3_t p, lightcache_t *cache)
 }
 
 /* A local probe samples the four walls and ceiling around a model. The
- * floor is already in lightcolor. Cache the hits, not their colours: a
- * flickering lightstyle must still animate on a stationary model. Keep
- * the cache bounded rather than growing every entity_t by five traces. */
+ * floor is already in lightcolor. The surrounding average depends only
+ * on the traced hits and their lightstyle levels, not on the floor. */
 typedef struct
 {
 	int surfidx, ds, dt;
@@ -700,6 +699,10 @@ typedef struct
 {
 	vec3_t pos;
 	qboolean valid;
+	vec3_t average;
+	int numstyles;
+	byte styles[PROBE_RAYS * MAXLIGHTMAPS];
+	int levels[PROBE_RAYS * MAXLIGHTMAPS];
 	int count;
 	probe_hit_t hits[PROBE_RAYS];
 } lightprobe_t;
@@ -711,10 +714,25 @@ void R_ClearLightProbes (void)
 	memset (lightprobes, 0, sizeof(lightprobes));
 }
 
+static void R_SampleLightProbe (lightprobe_t *probe)
+{
+	vec3_t sum = {0, 0, 0};
+	int i;
+
+	for (i = 0; i < probe->numstyles; i++)
+		probe->levels[i] = d_lightstylevalue[probe->styles[i]];
+	for (i = 0; i < probe->count; i++)
+	{
+		const probe_hit_t *hit = &probe->hits[i];
+		InterpolateLightmap (sum, cl.worldmodel->surfaces + hit->surfidx - 1, hit->ds, hit->dt);
+	}
+	for (i = 0; i < 3; i++)
+		probe->average[i] = sum[i] / probe->count;
+}
+
 float R_AddLightProbe (const vec3_t pos, float ambient)
 {
 	lightprobe_t *probe;
-	vec3_t sum = {0, 0, 0};
 	unsigned int key;
 	int i;
 	float weight;
@@ -729,6 +747,7 @@ float R_AddLightProbe (const vec3_t pos, float ambient)
 	{
 		probe->valid = true;
 		probe->count = 0;
+		probe->numstyles = 0;
 		VectorCopy (pos, probe->pos);
 		for (i = 0; i < PROBE_RAYS; i++)
 		{
@@ -736,24 +755,43 @@ float R_AddLightProbe (const vec3_t pos, float ambient)
 			probe_hit_t *hit = &probe->hits[probe->count];
 			VectorAdd (pos, probe_rays[i], end);
 			if (R_TraceLightProbe (cl.worldmodel, pos, end, &hit->surfidx, &hit->ds, &hit->dt))
+			{
+				const msurface_t *surf = cl.worldmodel->surfaces + hit->surfidx - 1;
+				int j, k;
 				probe->count++;
+				/* Several rays usually share the same base style. */
+				for (j = 0; j < MAXLIGHTMAPS && surf->styles[j] != 255; j++)
+				{
+					for (k = 0; k < probe->numstyles; k++)
+						if (probe->styles[k] == surf->styles[j])
+							break;
+					if (k == probe->numstyles)
+						probe->styles[probe->numstyles++] = surf->styles[j];
+				}
+			}
 		}
+		if (probe->count)
+			R_SampleLightProbe (probe);
+	}
+	else
+	{
+		for (i = 0; i < probe->numstyles; i++)
+			if (probe->levels[i] != d_lightstylevalue[probe->styles[i]])
+			{
+				R_SampleLightProbe (probe);
+				break;
+			}
 	}
 
 	if (!probe->count)
 		return ambient;
-	for (i = 0; i < probe->count; i++)
-	{
-		const probe_hit_t *hit = &probe->hits[i];
-		InterpolateLightmap (sum, cl.worldmodel->surfaces + hit->surfidx - 1, hit->ds, hit->dt);
-	}
 
 	/* Lift only channels darker than their surroundings. Fade the fill
 	 * out as the floor brightens, before adding any dynamic lights. */
 	weight = 0.3f * (1.0f - ambient / 96.0f);
 	for (i = 0; i < 3; i++)
 	{
-		float delta = sum[i] / probe->count - lightcolor[i];
+		float delta = probe->average[i] - lightcolor[i];
 		if (delta > 0)
 			lightcolor[i] += delta * weight;
 	}
