@@ -152,9 +152,9 @@ def inventory(entities, routes, excluded_flag=0, puzzle=None):
                     action = 'consume' if flags & remove else 'keep'
                     detail += f' {check} {action}'
                 if puzzle is not None:
-                    for key in ('model', 'target'):
-                        if ent.get(key):
-                            detail += f' {key}={ent[key]}'
+                    detail += entity_location(ent)
+                    if ent.get('target'):
+                        detail += ' target=' + ent['target']
                 rows['requirement', name, detail] += 1
     return rows
 
