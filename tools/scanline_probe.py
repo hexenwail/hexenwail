@@ -247,7 +247,7 @@ def main():
     a = ap.parse_args()
 
     engine = os.path.realpath(a.engine)
-    basedir = Path(a.basedir)
+    basedir = Path(a.basedir).resolve()
     if not (basedir / 'sot/maps/Arena.bsp').is_file():
         sys.exit('scanline_probe: no sot/maps/Arena.bsp under %s' % basedir)
     out = Path(a.outdir).resolve()
@@ -255,7 +255,7 @@ def main():
     out.mkdir(parents=True)
     mapname, game = SCENES[a.scene][:2]
     if a.scene == 'synth':
-        utils = Path(a.utils) if a.utils else Path(subprocess.run(
+        utils = Path(a.utils).resolve() if a.utils else Path(subprocess.run(
             ['nix', 'build', '%s#utils' % ROOT, '--no-link', '--print-out-paths'],
             capture_output=True, text=True, check=True).stdout.split()[0]) / 'bin'
         engine_base = build_synth(out, basedir, utils)
