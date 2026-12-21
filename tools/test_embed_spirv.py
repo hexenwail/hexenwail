@@ -358,6 +358,13 @@ def fixture_checks(root):
                 fail("EmbedSpirv accepted %s" % label)
             elif want not in log:
                 fail("EmbedSpirv refused %s without naming %r:\n%s" % (label, want, log[-800:]))
+            # A stale generated table must not mask a broken shader directory.
+            inspection = subprocess.run(
+                [sys.executable, __file__, "--root", str(root), "--generated", str(gen1),
+                 "--spirv-dir", str(d)], capture_output=True, text=True)
+            if inspection.returncode != 1 or want not in inspection.stdout:
+                fail("generated inspection did not report %s:\n%s" %
+                     (label, (inspection.stdout + inspection.stderr)[-800:]))
         victim = names[len(names) // 2]
         refuses("a row with no blob", lambda d: (d / (victim + ".vk.spv")).unlink(), victim)
         refuses("a blob with no row",
