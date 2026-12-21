@@ -166,6 +166,21 @@ test('the touch-only gate is two-way: a touch after quiet hardware brings the co
   assert.match(app, /event\.pointerType === 'touch' && !state\.touchOnlyEnvironment &&\s*performance\.now\(\) - state\.lastHardwareInputAt > TOUCH_REGATE_QUIET_MS\) \{\s*updateTouchOnlyEnvironment\(\);/);
 });
 
+test('ending an uncaptured attack outside the controls releases it for the next touch', () => {
+  const doc = makeElement(null);
+  const root = makeElement(null);
+  root.ownerDocument = doc;
+  const attack = makeElement('attack');
+  attack.setPointerCapture = () => { throw new Error('InvalidStateError'); };
+  const keys = [];
+  new PhoneControls(root, { key: (k, down) => keys.push([k, down]) }).attach();
+  for (const [id, end] of [[1, 'pointerup'], [2, 'pointercancel']]) {
+    root.dispatch('pointerdown', pointer(attack, id, 0, 0));
+    doc.dispatch(end, pointer(doc, id, 300, 300));
+  }
+  assert.deepEqual(keys, [true, false, true, false].map(down => [PHONE_CONTROL_KEYCODES.attack, down]));
+});
+
 test('a refused pointer capture does not end the look drag', () => {
   // Browsers throw InvalidStateError from setPointerCapture for a pointer they
   // no longer count as active; uncaught, it ended the gesture before the pad
