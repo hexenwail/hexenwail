@@ -197,6 +197,15 @@ pub unsafe extern "C" fn BoxOnPlaneSide(
 // Computes forward/right/up vectors from Euler angles (pitch, yaw, roll).
 // `angles[0]` = pitch, `angles[1]` = yaw, `angles[2]` = roll.
 
+#[inline]
+fn axis_sin_cos(angle: f32) -> (f32, f32) {
+    // Upright entities often rotate only in yaw. Keep the sign of sin(-0).
+    if angle == 0.0 {
+        return (angle, 1.0);
+    }
+    unsafe { (sin(angle as c_double) as c_float, cos(angle as c_double) as c_float) }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn AngleVectors(
     angles: *const f32,
@@ -215,17 +224,19 @@ pub unsafe extern "C" fn AngleVectors(
     let pitch = angles_slice[0] * (M_PI * 2.0 / 360.0);
     let roll = angles_slice[2] * (M_PI * 2.0 / 360.0);
 
-    let sy = sin(yaw as c_double) as c_float;
-    let cy = cos(yaw as c_double) as c_float;
-    let sp = sin(pitch as c_double) as c_float;
-    let cp = cos(pitch as c_double) as c_float;
-    let sr = sin(roll as c_double) as c_float;
-    let cr = cos(roll as c_double) as c_float;
+    let (sy, cy) = axis_sin_cos(yaw);
+    let (sp, cp) = axis_sin_cos(pitch);
 
     let forward_slice = core::slice::from_raw_parts_mut(forward, 3);
     forward_slice[0] = cp * cy;
     forward_slice[1] = cp * sy;
     forward_slice[2] = -sp;
+
+    // Roll rotates the other two axes around forward.
+    if right.is_null() && up.is_null() {
+        return;
+    }
+    let (sr, cr) = axis_sin_cos(roll);
 
     if !right.is_null() {
         let right_slice = core::slice::from_raw_parts_mut(right, 3);
