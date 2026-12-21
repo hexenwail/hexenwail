@@ -184,7 +184,7 @@ def parse_entities(text):
                 i += 1
             tok = text[start:i]
         if cur is None:
-            continue
+            raise ValueError('expected opening brace before entity data')
         if key is None:
             key = tok.rstrip(' ')  # ED_ParseEdict trims spaces on keys, not values.
         else:

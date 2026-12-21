@@ -12,6 +12,20 @@ from test_crouch_survey import Builder
 
 
 class CampaignSurveyTest(unittest.TestCase):
+    def test_invalid_map_does_not_emit_partial_pickup_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'broken.bsp'
+            valid = '{ "classname" "item_health" }\n'
+            for tail in ('classname item_health', '{ "classname" }', '{ "classname" "item_health"'):
+                with self.subTest(tail=tail):
+                    path.write_bytes(Builder().write([], valid + tail))
+                    result = subprocess.run([
+                        sys.executable, Path(__file__).with_name('campaign_item_survey.py'), path,
+                    ], capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(str(path), result.stderr)
+                    self.assertNotIn('item_health', result.stdout)
+
     def test_selected_archive_map_uses_last_mounted_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = []
