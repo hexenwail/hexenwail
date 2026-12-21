@@ -844,7 +844,10 @@ def survey_bsp(name, data, step=8, objsizes=None):
 
 def _job(args):
     name, src, data, step, objsizes = args
-    r = survey_bsp(name, data, step, objsizes)
+    try:
+        r = survey_bsp(name, data, step, objsizes)
+    except (struct.error, ValueError) as exc:
+        raise ValueError(f'{src}: {name}: {exc}') from exc
     r['source'] = src
     return r
 
@@ -917,11 +920,14 @@ def main(argv=None):
         ap.error('map not found: ' + ', '.join(sorted(missing)))
     objsizes = object_sizes(a.gamecode.split(',') if a.gamecode else default_gamecode())
     jobs = [(n, s, d, a.step, objsizes) for n, (s, d) in sorted(maps.items())]
-    if a.jobs > 1:
-        with ProcessPoolExecutor(a.jobs) as ex:
-            results = list(ex.map(_job, jobs))
-    else:
-        results = [_job(j) for j in jobs]
+    try:
+        if a.jobs > 1:
+            with ProcessPoolExecutor(a.jobs) as ex:
+                results = list(ex.map(_job, jobs))
+        else:
+            results = [_job(j) for j in jobs]
+    except ValueError as exc:
+        ap.error(str(exc))
     if a.format == 'json':
         print(json.dumps(results, indent=1))
     elif a.format == 'md':
