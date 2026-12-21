@@ -90,6 +90,30 @@ static void CheckCullMask (void)
 	WC_MarkLeaves (&world);
 	assert (bits[0] == 2 && bits[1] == 1);
 }
+
+#ifndef USE_GLES
+static void CheckBrushOrder (void)
+{
+	/* A single surface, a gap (no surfaces in this pass), a mixed
+	 * instance and a final already-sorted one. Shared textures still
+	 * need index order, and a low texture must not cross instances. */
+	world_surf_key_t keys[] = {
+		{.instance = 0, .tex = 9, .first = 3},
+		{.instance = 2, .tex = 7, .first = 6},
+		{.instance = 2, .tex = 2, .first = 12},
+		{.instance = 2, .tex = 7, .first = 18},
+		{.instance = 2, .tex = 2, .first = 24},
+		{.instance = 3, .tex = 1, .first = 30},
+		{.instance = 3, .tex = 1, .first = 36}
+	};
+	const GLuint order[] = {3, 12, 24, 6, 18, 30, 36};
+	int i;
+
+	R_SortBrushKeys (keys, 7);
+	for (i = 0; i < 7; i++)
+		assert (keys[i].first == order[i]);
+}
+#endif
 #endif
 
 int main (void)
@@ -149,6 +173,9 @@ int main (void)
 	Frame (1, 0, FIRST);
 #ifdef GLQUAKE
 	CheckCullMask ();
+#ifndef USE_GLES
+	CheckBrushOrder ();
+#endif
 #endif
 	return 0;
 }

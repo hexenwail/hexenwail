@@ -3806,19 +3806,32 @@ static int world_surf_key_cmp (const void *a, const void *b)
 {
 	const world_surf_key_t *sa = (const world_surf_key_t *)a;
 	const world_surf_key_t *sb = (const world_surf_key_t *)b;
-	/* Sort by (instance, texture, firstIndex).  Iterating per-instance
-	 * lets us upload mvp/modelview uniforms once per entity, then walk
-	 * its surfaces grouped by texture.  Critical: brush ents now run
-	 * through gl_shader_world (not _inst) so within-shader gl_Position
-	 * invariance covers BOTH world surfaces and brush-ent surfaces at
-	 * coplanar joins (uhexen2-mf45). */
-	if (sa->instance != sb->instance)
-		return (sa->instance < sb->instance) ? -1 : 1;
+	/* One instance at a time; firstIndex orders even surfaces sharing
+	 * an animated texture, so contiguous index ranges can coalesce. */
 	if (sa->tex != sb->tex)
 		return (sa->tex < sb->tex) ? -1 : 1;
 	if (sa->first != sb->first)
 		return (sa->first < sb->first) ? -1 : 1;
 	return 0;
+}
+
+/* Both passes append in instance order. Only sort within an instance,
+ * and skip the common case of surfaces already in texture/index order. */
+static void R_SortBrushKeys (world_surf_key_t *keys, int count)
+{
+	int first, end;
+
+	for (first = 0; first < count; first = end)
+	{
+		qboolean sorted = true;
+		for (end = first + 1; end < count && keys[end].instance == keys[first].instance; end++)
+		{
+			if (sorted && world_surf_key_cmp (&keys[end - 1], &keys[end]) > 0)
+				sorted = false;
+		}
+		if (!sorted)
+			qsort (keys + first, end - first, sizeof(*keys), world_surf_key_cmp);
+	}
 }
 #endif	/* !USE_GLES */
 
@@ -3858,8 +3871,8 @@ void R_CollectBrushInstances (void)
 	num_world_instances = 0;
 	num_world_surf_keys = 0;
 	num_world_surf_keys_fence = 0;
-	memset(world_inst_collected, 0, sizeof(world_inst_collected));
-	memset(world_inst_needs_legacy, 0, sizeof(world_inst_needs_legacy));
+	memset (world_inst_collected, 0, cl_numvisedicts * sizeof(world_inst_collected[0]));
+	memset (world_inst_needs_legacy, 0, cl_numvisedicts * sizeof(world_inst_needs_legacy[0]));
 
 	for (i = 0; i < cl_numvisedicts; i++)
 	{
@@ -4092,13 +4105,8 @@ void R_DrawBrushInstanced (void)
 	    (num_world_surf_keys == 0 && num_world_surf_keys_fence == 0))
 		return;
 
-	/* Sort by (instance, texture, firstIndex) — see world_surf_key_cmp. */
-	if (num_world_surf_keys > 0)
-		qsort (world_surf_keys, num_world_surf_keys,
-		       sizeof(world_surf_keys[0]), world_surf_key_cmp);
-	if (num_world_surf_keys_fence > 0)
-		qsort (world_surf_keys_fence, num_world_surf_keys_fence,
-		       sizeof(world_surf_keys_fence[0]), world_surf_key_cmp);
+	R_SortBrushKeys (world_surf_keys, num_world_surf_keys);
+	R_SortBrushKeys (world_surf_keys_fence, num_world_surf_keys_fence);
 
 	rprof_brush_inst_opaque = num_world_surf_keys;
 	rprof_brush_inst_fence  = num_world_surf_keys_fence;
@@ -4178,14 +4186,14 @@ void R_DrawBrushInstanced (void)
 
 qboolean R_BrushInst_WasCollected (int visedict_idx)
 {
-	if (visedict_idx < 0 || visedict_idx >= MAX_VISEDICTS)
+	if (visedict_idx < 0 || visedict_idx >= cl_numvisedicts)
 		return false;
 	return world_inst_collected[visedict_idx];
 }
 
 qboolean R_BrushInst_NeedsLegacy (int visedict_idx)
 {
-	if (visedict_idx < 0 || visedict_idx >= MAX_VISEDICTS)
+	if (visedict_idx < 0 || visedict_idx >= cl_numvisedicts)
 		return false;
 	return world_inst_needs_legacy[visedict_idx];
 }
@@ -4619,7 +4627,7 @@ static void R_CollectAndBatchAliasInstances (void)
 	num_alias_instances = 0;
 	num_alias_batches = 0;
 	num_inst_entities = 0;
-	memset(inst_collected, 0, sizeof(inst_collected));
+	memset (inst_collected, 0, cl_numvisedicts * sizeof(inst_collected[0]));
 
 	if (!r_drawentities.integer)
 		return;
