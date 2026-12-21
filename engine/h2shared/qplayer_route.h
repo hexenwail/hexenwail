@@ -232,6 +232,7 @@ static const qp_pickup_t qp_pickups[] = {
 	{ "item_health",	"item_health",			0 },
 	{ "art_HealthBoost",	"item_health",			0 },
 	{ "art_SuperHBoost",	"item_health",			2 },	/* megahealth */
+	{ "Ring_WaterBreathing", "item_artifact_envirosuit",	0 },
 	{ "art_invincibility",	"item_artifact_invulnerability", 0 },
 	{ "art_invisibility",	"item_artifact_invisibility",	0 },
 	{ "art_tomeofpower",	"item_artifact_super_damage",	0 },
