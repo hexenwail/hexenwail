@@ -938,9 +938,9 @@
                   exit 1
                 fi
               done <<'EOF'
-              ef9e511d92615aceddc7dc7be1c6007e5b6de6dcb3b1a1dd4ca75ba8462934eb gamecode/hc/h2/progs.dat
-              6f2395f8389a332e2fa81ba332696351b2ff44dec5998abc5903d7c58550bd64 gamecode/hc/h2/progs2.dat
-              9893cc95b6eeaab9b70cb8abdbd80d5fa7d737014295b62e3c88cca77acd8daf gamecode/hc/portals/progs.dat
+              62e671e6b26d7ae6ce11640e8d92bd0cef7fb93e340fe79301d2b5ba38fb608f gamecode/hc/h2/progs.dat
+              320444a4ae47c347a1f6db68d6d79fe091e5a96a7451f45655565f3fdf43b6af gamecode/hc/h2/progs2.dat
+              5b5c6288500828981650501ab385ce0a6112912686ad39627ba88d09463741a4 gamecode/hc/portals/progs.dat
               EOF
 
               # Our engine loads version 6 and 7 progs, Raven's only version
@@ -1122,7 +1122,7 @@
           # strcmpi as strcasecmp.  Its sources #include "hcc.h" etc. while
           # the files are HCC.H-cased, so the build adds lowercase links.
           # Checked against upstream's own win32 hcc.exe (v1.0.7 release,
-          # run under Wine): both compile b8cd927 to the same bytes.
+          # run under Wine): both compile 1bee815 to the same bytes.
           jshexen2-hcc = pkgs.stdenv.mkDerivation {
             pname = "jshexen2-hcc";
             version = "1.0.7";
@@ -1186,7 +1186,7 @@
           # them in lowercase; the build copies each one under the name
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
-            rev = "b8cd927349f897f08082abe093e09478899b3ded";
+            rev = "1bee815d3fe2e558cf51c2b570ba87e8ffc7a4b5";
             compiler = self.packages.${system}.jshexen2-hcc;
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
@@ -1206,7 +1206,7 @@
               owner = "KoMiKoZa";
               repo = "jsHexen2-progs";
               inherit rev;
-              hash = "sha256-OJlAv5AFUceQ//Jg/g+nSYhZhYm4x/8A92JBDvHbaJo=";
+              hash = "sha256-SyjhPg2e52v9DVOmVpGS4rHDZ68qPmSM+uqEhq5sI3Q=";
             };
 
             nativeBuildInputs = [ compiler pkgs.python3 ];
@@ -1246,7 +1246,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=c39a7075e228ae97205e98adbb7ad1a28348f048e24b8d1c21a6c309172f771d
+              want=466563fb5b64a82c7a2e7eaf630cb73a7d923d6f4f3fb725c32d933e3064f28d
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2
