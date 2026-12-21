@@ -48,7 +48,7 @@ foreach(dest IN LISTS DESTS)
 endforeach()
 
 file(MAKE_DIRECTORY "${CROSS_DIR}")
-file(GLOB VK_SPV "${SPV_DIR}/*.vk.spv")
+file(GLOB VK_SPV LIST_DIRECTORIES false "${SPV_DIR}/*.vk.spv")
 list(SORT VK_SPV)
 
 if(NOT VK_SPV)
