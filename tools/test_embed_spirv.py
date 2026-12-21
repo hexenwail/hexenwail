@@ -372,6 +372,16 @@ def fixture_checks(root):
             fail("EmbedSpirv is not deterministic: two runs on one input differ")
         if str(tmp).encode() in b1 or b"spirv-fixture-dir" in b1:
             fail("EmbedSpirv writes a build path into spirv_gen.c")
+        # Same path and byte count, different payload: the output must refresh.
+        changed = names[0]
+        expect[changed][-1] ^= 1
+        write_spv(spv / (changed + ".vk.spv"), expect[changed])
+        rc, log = embed(root, spv, refl, gen1)
+        if rc:
+            fail("EmbedSpirv failed after a shader changed:\n" + log[-2000:])
+            return
+        if gen1.stat().st_mtime_ns == stamp:
+            fail("EmbedSpirv preserved the timestamp after a shader changed")
         native = {}
         got, order = parse_generated(gen1.read_text(), native)
         if any(r["dxil"] is not None or r["msl"] is not None or r["dxil_size"] or r["msl_size"]
