@@ -3545,13 +3545,15 @@ static const char *disp_labels[DISP_ITEMS] = {
 
 static void M_Menu_Display_f (void)
 {
+#ifdef GLQUAKE
+	/* Returning from a Display subpage must not discard a staged mode. */
+	if (m_state != m_rendering && m_state != m_graphics && m_state != m_advanced)
+		VID_MenuInit ();
+#endif
 	Key_SetDest (key_menu);
 	m_state = m_display;
 	m_entersound = true;
 	M_Filter_Clear ();
-#ifdef GLQUAKE
-	VID_MenuInit ();
-#endif
 }
 
 #if defined(WEBSOFT)
@@ -3747,7 +3749,6 @@ static void M_Display_AdjustSliders (int dir)
 		VID_MenuApply ();
 #else
 		M_Display_StepPreset (dir);
-		Con_Printf ("Preset applied. Reload map for full effect.\n");
 #endif
 		break;
 	}
@@ -3859,6 +3860,19 @@ static void M_Display_AdjustSliders (int dir)
 	}
 }
 
+#ifdef GLQUAKE
+static qboolean M_DisplayNeedsApply (void)
+{
+	return VID_MenuNeedApply () || (R_TextureSettingsCanRestart () && R_TextureSettingsPending ());
+}
+
+static const char *M_TextureApplyNote (void)
+{
+	return R_TextureSettingsCanRestart () ? "* Video restart: Display > Apply"
+					     : "* Textures update on next map load";
+}
+#endif
+
 /* The notes.  Each says what the cvar behind the row does, read off the
  * code that consumes it, not off the label. */
 static const char *M_Display_Note (int row)
@@ -3866,7 +3880,18 @@ static const char *M_Display_Note (int row)
 	switch (row)
 	{
 #ifdef GLQUAKE
-	case DISP_PRESET:	return "Resolution, textures, lighting, water";
+	case DISP_PRESET:
+		return (R_TextureSettingsPending () & R_TEX_PENDING_FULLBRIGHTS) ? M_TextureApplyNote ()
+						: "Resolution, textures, lighting, water";
+	case DISP_FULLSCREEN:
+#ifdef __EMSCRIPTEN__
+		return "Switch browser fullscreen";
+#else
+		return VID_MenuWindowModePending () ? "* Video restart: select Apply Changes"
+						    : "Exclusive fullscreen needs Apply";
+#endif
+	case DISP_RESOLUTION:	return "Select Apply Changes to restart video";
+	case DISP_APPLY:	return "Restart video, not the game";
 	case DISP_PIXELASPECT:	return "5:6 is 320x200 pixels on a 4:3 screen";	/* scr_pixelaspect */
 #elif defined(WEBSOFT)
 	case DISP_PRESET:	return "Resolution, filter, particles, lights";
@@ -3921,6 +3946,10 @@ static void M_Display_Draw (void)
 #else
 		int i = M_Display_DetectPreset ();
 		const char *name = i < 0 ? "User" : display_preset_names[i];
+#endif
+#ifdef GLQUAKE
+		if (R_TextureSettingsPending () & R_TEX_PENDING_FULLBRIGHTS)
+			M_PrintWhite (204, 92 + 8*DISP_PRESET, "*");
 #endif
 		M_Print (76, 92 + 8*DISP_PRESET, disp_labels[DISP_PRESET]);
 		M_PrintWhite (220, 92 + 8*DISP_PRESET, name);
@@ -3984,6 +4013,8 @@ static void M_Display_Draw (void)
 		{
 			int wmode = VID_MenuGetWindowMode ();
 			M_Print (76, 92 + 8*DISP_FULLSCREEN, disp_labels[DISP_FULLSCREEN]);
+			if (VID_MenuWindowModePending ())
+				M_PrintWhite (204, 92 + 8*DISP_FULLSCREEN, "*");
 			M_PrintWhite (220, 92 + 8*DISP_FULLSCREEN,
 				wmode == 2 ? "Fullscreen" : wmode == 1 ? "Borderless" : "Windowed");
 		}
@@ -4000,6 +4031,10 @@ static void M_Display_Draw (void)
 			qboolean is_current;
 			const char *s = VID_MenuGetResolution (&is_current);
 			M_Print (76, 92 + 8*DISP_RESOLUTION, disp_labels[DISP_RESOLUTION]);
+#ifdef GLQUAKE
+			if (!is_current)
+				M_PrintWhite (204, 92 + 8*DISP_RESOLUTION, "*");
+#endif
 			if (is_current)
 				M_PrintWhite (220, 92 + 8*DISP_RESOLUTION, s);
 			else
@@ -4048,7 +4083,7 @@ static void M_Display_Draw (void)
 		}
 
 #ifdef GLQUAKE
-		if (!M_Display_IsSkip(DISP_APPLY) && VID_MenuNeedApply ())
+		if (!M_Display_IsSkip(DISP_APPLY))
 			M_Print (76, 92 + 8*DISP_APPLY, disp_labels[DISP_APPLY]);
 #endif
 	}
@@ -4125,7 +4160,7 @@ static qboolean M_Display_IsSkip (int cursor)
 	 * soft-nav: DISP_RENDERING, DISP_GRAPHICS, DISP_SEP */
 #endif
 #ifdef GLQUAKE
-	if (cursor == DISP_SEP2 || (cursor == DISP_APPLY && !VID_MenuNeedApply ()))
+	if (cursor == DISP_SEP2 || (cursor == DISP_APPLY && !M_DisplayNeedsApply ()))
 		return true;
 #endif
 	/* Nothing to dim when there is no backdrop at all -- style Off and no
@@ -4172,7 +4207,7 @@ static void M_Display_Key (int k)
 			M_Menu_Advanced_f ();
 			return;
 		}
-		if (display_cursor == DISP_APPLY && VID_MenuNeedApply ())
+		if (display_cursor == DISP_APPLY)
 		{
 			VID_MenuApply ();
 			/* Reset cursor to first valid item after apply, since some items may now be skipped */
@@ -4544,7 +4579,7 @@ static const char *rend_labels[REND_ITEMS] = {
 	"Motion Blur   :",	/* REND_MOTIONBLUR */
 	"HDR Tonemap   :",	/* REND_HDR */
 	"HDR Exposure  :",	/* REND_HDR_EXPOSURE */
-	"Renderer      :",	/* REND_RENDERER */
+	"Renderer *    :",	/* REND_RENDERER */
 };
 
 /* Startup choices, not a list of detected drivers.  Show the Renderer row
@@ -4863,8 +4898,7 @@ static void M_Rendering_AdjustSliders (int dir)
 		 * with: OpenGL and SDL_GPU's drivers on the desktop GL build; the
 		 * row is hidden where there is one.  The new value needs a quit +
 		 * relaunch -- vid_restart only re-inits the video mode, it cannot
-		 * change the renderer -- which is why the row draws "(restart)"
-		 * beside it.  GitHub #103. */
+		 * change the renderer. GitHub #103. */
 		int i, num = NUM_AVAILABLE_RENDERERS;
 		const char *cur = Cvar_VariableString ("r_renderer");
 		for (i = 0; i < num; i++)
@@ -4894,11 +4928,11 @@ static const char *M_Rendering_Note (int row)
 	case REND_MDLWARP:	return "Software-style model warping";		/* r_softemu_mdl_warp */
 	case REND_SPANS:	return "1997 spans: perspective every 8/320";	/* r_softemu_spans */
 	case REND_DITHER:	return "Dither strength in Retro Mode";		/* r_dither */
-	/* Both replacement-skin rows are read by Mod_LoadAllSkins, so toggling
-	 * one changes nothing until models are reloaded; without this the row
-	 * reads as broken.  uhexen2-b0kv */
+#ifdef GLQUAKE
 	case REND_EXTTEXTURES:
-	case REND_LEGACYALPHA:	return "applies on next map load";
+	case REND_LEGACYALPHA:
+	case REND_FULLBRIGHTS:	return M_TextureApplyNote ();
+#endif
 	case REND_LMBICUBIC:	return "Smoother lightmaps, at a small cost";	/* r_lightmap_bicubic */
 	case REND_SOFTPARTICLES: return "Fade sprites where they cut into walls";	/* r_softparticles */
 	case REND_WATERCOLOR:	return "Screen tint while underwater";		/* r_watercolor */
@@ -4917,10 +4951,10 @@ static const char *M_Rendering_Note (int row)
 			/* -gpu wins over auto, at the next start too */
 			if (COM_CheckParm ("-gpu"))
 				return "* -gpu overrides Auto at every start";
-			return "* restart: SDL_GPU if supported, else GL";
+			return "* Game restart: Auto picks the driver";
 		}
 #endif
-		return "* takes effect after restart";
+		return "* Game restart required: quit + reopen";
 	default:		return NULL;
 	}
 }
@@ -4931,6 +4965,9 @@ static void M_Rendering_Draw (void)
 	qboolean available;
 	int	aniso;
 	int	first = M_OptionsFirstRow (m_rendering);
+#ifdef GLQUAKE
+	unsigned int pending = R_TextureSettingsPending ();
+#endif
 
 	ScrollTitle("gfx/menu/title3.lmp");
 	M_PrintWhite (96, 72, "Rendering");
@@ -5022,6 +5059,10 @@ static void M_Rendering_Draw (void)
 	if (!M_Rendering_IsSkip(REND_EXTTEXTURES))
 	{
 		M_Print (76, first + 8*REND_EXTTEXTURES, rend_labels[REND_EXTTEXTURES]);
+#ifdef GLQUAKE
+		if (pending & R_TEX_PENDING_EXTERNAL)
+			M_PrintWhite (204, first + 8*REND_EXTTEXTURES, "*");
+#endif
 		M_DrawCheckbox (220, first + 8*REND_EXTTEXTURES,
 				(int)Cvar_VariableValue("r_external_textures"));
 	}
@@ -5029,6 +5070,10 @@ static void M_Rendering_Draw (void)
 	if (!M_Rendering_IsSkip(REND_LEGACYALPHA))
 	{
 		M_Print (76, first + 8*REND_LEGACYALPHA, rend_labels[REND_LEGACYALPHA]);
+#ifdef GLQUAKE
+		if (pending & R_TEX_PENDING_LEGACY_ALPHA)
+			M_PrintWhite (204, first + 8*REND_LEGACYALPHA, "*");
+#endif
 		M_DrawCheckbox (220, first + 8*REND_LEGACYALPHA,
 				(int)Cvar_VariableValue("r_legacy_special_trans_alpha"));
 	}
@@ -5036,6 +5081,10 @@ static void M_Rendering_Draw (void)
 	if (!M_Rendering_IsSkip(REND_FULLBRIGHTS))
 	{
 		M_Print (76, first + 8*REND_FULLBRIGHTS, rend_labels[REND_FULLBRIGHTS]);
+#ifdef GLQUAKE
+		if (pending & R_TEX_PENDING_FULLBRIGHTS)
+			M_PrintWhite (204, first + 8*REND_FULLBRIGHTS, "*");
+#endif
 		M_DrawCheckbox (220, first + 8*REND_FULLBRIGHTS, gl_fullbrights.integer);
 	}
 
@@ -5517,6 +5566,7 @@ static const char *M_Graphics_Note (int row)
 	case GFX_MENUSCALE:	return "Up to 8x where the menus fit";	/* scr_menuscale */
 	case GFX_CONMAXCOLS:	return "Wrap console text at this width";	/* con_maxcols */
 	case GFX_OVERBRIGHT:	return "Full lets models light up like walls";	/* gl_overbright_models */
+	case GFX_COLORED_LM:	return "* Static lighting: next map load";
 	case GFX_TORCH_DLIGHT:	return "Wall torches cast dynamic light";	/* gl_torch_dlight */
 	case GFX_DLOCCLUSION:	return "Keep dynamic light out past walls";	/* r_dlight_occlusion */
 #if defined(WEBSOFT)
@@ -5635,6 +5685,10 @@ static void M_Graphics_Draw (void)
 	if (!M_Graphics_IsSkip(GFX_COLORED_LM))
 	{
 		M_Print (76, first + 8*GFX_COLORED_LM, gfx_labels[GFX_COLORED_LM]);
+#ifdef GLQUAKE
+		if (cl.worldmodel && gl_coloredstatic != gl_coloredlight.integer)
+			M_PrintWhite (212, first + 8*GFX_COLORED_LM, "*");
+#endif
 		M_DrawCheckbox (220, first + 8*GFX_COLORED_LM, gl_coloredlight.integer);
 	}
 
