@@ -411,7 +411,7 @@ def fixture_checks(root):
         victim = names[len(names) // 2]
         refuses("a row with no blob", lambda d: (d / (victim + ".vk.spv")).unlink(), victim)
         refuses("a blob with no row",
-                lambda d: write_spv(d / "zz_stray.frag.vk.spv", fake_words("zz")), "zz_stray.frag")
+                lambda d: write_spv(d / "OFF.vk.spv", fake_words("OFF")), "OFF")
         refuses("a size that is not whole words",
                 lambda d: (d / (victim + ".vk.spv")).write_bytes(
                     (d / (victim + ".vk.spv")).read_bytes() + b"\0\0"), victim)
