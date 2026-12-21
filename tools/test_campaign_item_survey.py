@@ -2,6 +2,7 @@
 """Check reverse-crossover survey results without retail game data (#1264)."""
 import csv
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,28 @@ from test_crouch_survey import Builder
 
 
 class CampaignSurveyTest(unittest.TestCase):
+    def test_selected_archive_map_uses_last_mounted_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for index, maps in enumerate(([('hall', 'old'), ('yard', 'other')], [('hall', 'new')])):
+                path = Path(tmp) / f'pak{index}.pak'
+                paths.append(path)
+                data = bytearray(12)
+                directory = bytearray()
+                for name, piece in maps:
+                    bsp = Builder().write([], f'{{ "classname" "puzzle_piece" "puzzle_id" "{piece}" }}')
+                    directory.extend(struct.pack('<56sii', f'maps/{name}.bsp'.encode(), len(data), len(bsp)))
+                    data.extend(bsp)
+                struct.pack_into('<4sii', data, 0, b'PACK', len(data), len(directory))
+                path.write_bytes(data + directory)
+            cmd = [sys.executable, Path(__file__).with_name('campaign_item_survey.py'), *paths, '--map']
+            rows = csv.DictReader(subprocess.check_output(cmd + ['hall'], text=True).splitlines(), delimiter='\t')
+            self.assertEqual([(r['map'], r['detail']) for r in rows], [('hall', 'new at-spawn')])
+            missing = subprocess.run(cmd + ['hall,absent'], capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn('absent', missing.stderr)
+            self.assertEqual(missing.stdout, '')
+
     def test_mode_and_skill_filters_preserve_class_placements(self):
         # Distinct puzzle IDs catch swapped exclusion flags even when the
         # number of surviving pickups happens to be the same.
