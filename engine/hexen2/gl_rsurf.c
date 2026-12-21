@@ -453,7 +453,8 @@ R_AddDynamicLights
 */
 static void R_AddDynamicLights (msurface_t *surf)
 {
-	int			lnum;
+	int			word, lnum;
+	unsigned int	pending;
 	int			sd, td;
 	float		dist, rad, minlight;
 	vec3_t		impact, local, lorg;
@@ -480,19 +481,10 @@ static void R_AddDynamicLights (msurface_t *surf)
 	else
 		step[0] = step[1] = surf->lm ? (float)(1 << surf->lm->shift) : 16.0f;
 
-	/* Skip 32 lights at a time over empty words rather than testing every
-	 * bit: with MAX_DLIGHTS at 128 most surfaces are touched by a handful
-	 * of lights, so the scan should cost what the surface actually uses,
-	 * not what the pool could hold.  uhexen2-liqz */
-	for (lnum = 0; lnum < MAX_DLIGHTS; lnum++)
+	for (word = 0; word < DLIGHTBITS_WORDS; word++)
+	for (pending = surf->dlightbits[word]; pending; pending &= pending - 1)
 	{
-		if (!(lnum & 31) && !surf->dlightbits[lnum >> 5])
-		{
-			lnum += 31;		// whole word empty
-			continue;
-		}
-		if ( !DLIGHTBIT_TEST (surf->dlightbits, lnum) )
-			continue;		// not lit by this light
+		lnum = word * 32 + R_FirstDlightBit (pending);
 
 		rad = cl_dlights[lnum].radius;
 		/* The plane is in the surface's model space; so must the light
