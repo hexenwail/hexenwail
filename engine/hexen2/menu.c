@@ -3339,6 +3339,43 @@ static void M_Options_Draw (void)
 }
 
 
+/* Some mods ship their controls in autoexec.cfg rather than default.cfg.
+ * Queue only their binds: replaying the script would also start SoT's demo
+ * and change video settings. Never import a personal or inherited config. */
+static void M_QueueModBinds (void)
+{
+	unsigned int	path_id;
+	char		*cmd, *end;
+
+	if (FS_GetGamedirPathID () == 1U || FS_GetGamedirPathID () == FS_GetPortalsPathID () ||
+	    FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg"))
+		return;
+
+	cmd = (char *) FS_LoadTempFile ("autoexec.cfg", &path_id);
+	if (!cmd || path_id != FS_GetGamedirPathID ())
+		return;
+
+	while (*cmd)
+	{
+		qboolean quoted = false;
+
+		/* Match Cbuf_Execute: a quoted binding can itself contain ';'. */
+		for (end = cmd; *end && *end != '\n' && (*end != ';' || quoted); end++)
+			if (*end == '"')
+				quoted = !quoted;
+		if (*end)
+			*end++ = '\0';
+		while (*cmd == ' ' || *cmd == '\t')
+			cmd++;
+		if (!q_strncasecmp (cmd, "bind", 4) && (cmd[4] == ' ' || cmd[4] == '\t'))
+		{
+			Cbuf_AddText (cmd);
+			Cbuf_AddText ("\n");
+		}
+		cmd = end;
+	}
+}
+
 /* What Enter on an Options row does; the Quake options page (#1227) runs
  * the same actions. */
 static void M_Options_Enter (int opt)
@@ -3375,6 +3412,7 @@ static void M_Options_Enter (int opt)
 		 * a fresh install hitting Reset Defaults still gets
 		 * classic mouse-turn-only without the +mlook here. */
 		Cbuf_AddText ("unbindall\nexec default.cfg\n+mlook\n");
+		M_QueueModBinds ();
 		vid.recalc_refdef = 1;
 		break;
 	}
