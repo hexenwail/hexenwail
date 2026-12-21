@@ -418,6 +418,7 @@ def generated_checks(gen, spv_dir, root, native):
 
 
 def main(argv=None):
+    errors.clear()
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--root", type=Path, default=ROOT)
     ap.add_argument("--generated", type=Path)
