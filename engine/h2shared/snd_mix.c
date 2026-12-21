@@ -411,7 +411,33 @@ static void SND_PaintChannelFrom8 (channel_t *ch, sfxcache_t *sc, int count)
 	}
 	sfx = (unsigned char *)sc->data + ch->pos;
 
-	for (i = 0; i < count; i++)
+	i = 0;
+#ifdef __SSE2__
+	/* Column 1 of each row is the exact gain.
+	 * Split it into low byte and signed high part so pmaddwd computes
+	 * sample * lo + (sample * 256) * hi without narrowing the gain. */
+	if (count >= 8 && (unsigned)lscale[1] < (1u << 23) && (unsigned)rscale[1] < (1u << 23))
+	{
+		const __m128i lg = _mm_set1_epi32 ((lscale[1] & 255) | (lscale[1] >> 8 << 16));
+		const __m128i rg = _mm_set1_epi32 ((rscale[1] & 255) | (rscale[1] >> 8 << 16));
+		for (; i + 8 <= count; i += 8)
+		{
+			__m128i bytes = _mm_loadl_epi64 ((const __m128i *)(sfx + i));
+			__m128i high = _mm_unpacklo_epi8 (_mm_setzero_si128 (), bytes);
+			__m128i low = _mm_srai_epi16 (high, 8);
+			__m128i a = _mm_unpacklo_epi16 (low, high);
+			__m128i b = _mm_unpackhi_epi16 (low, high);
+			__m128i al = _mm_madd_epi16 (a, lg), ar = _mm_madd_epi16 (a, rg);
+			__m128i bl = _mm_madd_epi16 (b, lg), br = _mm_madd_epi16 (b, rg);
+			__m128i *dst = (__m128i *)(paintbuffer + i);
+			_mm_storeu_si128 (dst, _mm_add_epi32 (_mm_loadu_si128 (dst), _mm_unpacklo_epi32 (al, ar)));
+			_mm_storeu_si128 (dst+1, _mm_add_epi32 (_mm_loadu_si128 (dst+1), _mm_unpackhi_epi32 (al, ar)));
+			_mm_storeu_si128 (dst+2, _mm_add_epi32 (_mm_loadu_si128 (dst+2), _mm_unpacklo_epi32 (bl, br)));
+			_mm_storeu_si128 (dst+3, _mm_add_epi32 (_mm_loadu_si128 (dst+3), _mm_unpackhi_epi32 (bl, br)));
+		}
+	}
+#endif
+	for (; i < count; i++)
 	{
 		data = sfx[i];
 		paintbuffer[i].left += lscale[data];
