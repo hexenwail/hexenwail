@@ -34,6 +34,13 @@ req, _ = feas.check(mutant)
 if not any(victim in missing for _, missing in req):
     failures.append(f"removing {victim} was not detected")
 
+# A pipeline-wide blend state cannot give the two OIT targets different blends.
+mutant = code.replace("SDL_GPUColorTargetBlendState blend_state;", "")
+mutant += "\nstruct Pipeline { SDL_GPUColorTargetBlendState blend_state; };\n"
+req, _ = feas.check(mutant)
+if not any("SDL_GPUColorTargetDescription.blend_state" in missing for _, missing in req):
+    failures.append("moving blend state off the color target was not detected")
+
 # 3. prose is not API: the header's FAQ mentions ray tracing and mesh
 #    shaders, and a comment-only hit must not read as a new capability
 probe = code + "\n/* SDL_GPUMeshShaderPipeline SDL_RayTracingThing */\n"
