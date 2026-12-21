@@ -33,7 +33,9 @@
 # all three, which is the shaders_cross gate.  A list on the command line is
 # `-DDESTS=DXIL;MSL`.
 
-if(NOT SPV_DIR OR NOT CROSS_DIR OR NOT SHADERCROSS)
+cmake_minimum_required(VERSION 3.16)
+
+if("${SPV_DIR}" STREQUAL "" OR "${CROSS_DIR}" STREQUAL "" OR "${SHADERCROSS}" STREQUAL "")
     message(FATAL_ERROR "CrossCompileShaders: SPV_DIR, CROSS_DIR and SHADERCROSS are required")
 endif()
 if("${DESTS}" STREQUAL "")
