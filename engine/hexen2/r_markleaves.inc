@@ -41,7 +41,11 @@ static void R_MarkLeaves (void)
 		mnode_t *node;
 
 		if (vis && !(vis[i >> 3] & (1 << (i & 7))))
+		{
+			if (!vis[i >> 3])
+				i |= 7;	/* skip the rest of this invisible group */
 			continue;
+		}
 
 		/* PVS bit zero is leaf one; leaf zero is solid. */
 		leaf = &cl.worldmodel->leafs[i + 1];
