@@ -8,6 +8,16 @@ typedef struct sortedent_s {
 	vec_t		len;
 } sortedent_t;
 
+static uint32_t R_AlphaDistanceKey (sortedent_t *entry)
+{
+	vec3_t delta;
+	uint32_t bits;
+	VectorSubtract (entry->ent->origin, r_origin, delta);
+	entry->len = DotProduct (delta, delta);
+	memcpy (&bits, &entry->len, sizeof (bits));
+	return ~bits;
+}
+
 /*
  * R_AlphaSortRadix
  *
@@ -21,42 +31,60 @@ static void R_AlphaSortRadix (sortedent_t *ents, int n)
 {
 	static sortedent_t	tmp[MAX_VISEDICTS];
 	uint32_t		hist[4][256];
+	uint32_t		lastkey = 0;
 	int			i, b;
 	sortedent_t		*src, *dst, *swap;
 
 	if (n < 2)
 		return;
 
+	/* For short lists, shifting a few entries costs less than clearing
+	 * and prefix-summing 1024 histogram bins. Keep equal keys stable. */
+	if (n <= 8)
+	{
+		uint32_t keys[8];
+		for (i = 0; i < n; i++)
+		{
+			uint32_t key = R_AlphaDistanceKey (&ents[i]);
+			sortedent_t entry = ents[i];
+			int j = i;
+			while (j > 0 && keys[j-1] > key)
+			{
+				keys[j] = keys[j-1];
+				ents[j] = ents[j-1];
+				j--;
+			}
+			keys[j] = key;
+			ents[j] = entry;
+		}
+		return;
+	}
+
 	memset (hist, 0, sizeof (hist));
 	for (i = 0; i < n; i++)
 	{
-		vec3_t delta;
-		uint32_t bits;
-		VectorSubtract (ents[i].ent->origin, r_origin, delta);
-		ents[i].len = DotProduct (delta, delta);
-		memcpy (&bits, &ents[i].len, 4);
-		bits = ~bits;
-		hist[0][(bits      ) & 0xFF]++;
-		hist[1][(bits >>  8) & 0xFF]++;
-		hist[2][(bits >> 16) & 0xFF]++;
-		hist[3][(bits >> 24) & 0xFF]++;
-	}
-
-	for (b = 0; b < 4; b++)
-	{
-		uint32_t s = 0;
-		for (i = 0; i < 256; i++)
-		{
-			uint32_t c = hist[b][i];
-			hist[b][i] = s;
-			s += c;
-		}
+		lastkey = R_AlphaDistanceKey (&ents[i]);
+		hist[0][(lastkey      ) & 0xFF]++;
+		hist[1][(lastkey >>  8) & 0xFF]++;
+		hist[2][(lastkey >> 16) & 0xFF]++;
+		hist[3][(lastkey >> 24) & 0xFF]++;
 	}
 
 	src = ents;
 	dst = tmp;
 	for (b = 0; b < 4; b++)
 	{
+		uint32_t s = 0;
+		/* If every key shares the last key's byte, this stable pass
+		 * cannot change the order. Leave the buffers in place. */
+		if (hist[b][(lastkey >> (b * 8)) & 0xFF] == (uint32_t)n)
+			continue;
+		for (i = 0; i < 256; i++)
+		{
+			uint32_t c = hist[b][i];
+			hist[b][i] = s;
+			s += c;
+		}
 		for (i = 0; i < n; i++)
 		{
 			uint32_t bits;
@@ -66,5 +94,6 @@ static void R_AlphaSortRadix (sortedent_t *ents, int n)
 		}
 		swap = src; src = dst; dst = swap;
 	}
-	/* 4 swaps -> src is back at `ents`, which holds the final result. */
+	if (src != ents)
+		memcpy (ents, src, n * sizeof (*ents));
 }
