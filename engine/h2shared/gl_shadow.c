@@ -812,44 +812,30 @@ static qboolean SH_SphereBox (const vec3_t org, float radius, const float *mins,
 	return d2 <= radius * radius;
 }
 
-/* Which of the six faces a box (world space) can reach from a light at org:
- * face f's view is the pyramid ma.d >= |sc.d|, |tc.d|, so a box with every
- * corner behind one of its five planes cannot reach it.  Conservative -- a
- * box beside the pyramid's edge can pass all five -- which only costs a
- * clipped draw.  Drawing every caster into every face is what the faces
- * otherwise cost: six times the vertices and the multi-draw's per-run work. */
+/* A cube face is reachable if the box extends far enough in that
+ * direction to dominate both other axes. The smallest possible maximum
+ * absolute coordinate is the distance to the box in the infinity norm.
+ * This one threshold works for all six faces: moving from the closest
+ * point toward a face can only increase its major coordinate. */
 static int SH_FaceMask (const vec3_t org, const float *mins, const float *maxs)
 {
-	float	lo[3], hi[3];
-	int	f, p, c, mask = 0;
+	float	pos[3], neg[3], distance = 0.0f;
+	int	c;
 
 	for (c = 0; c < 3; c++)
 	{
-		lo[c] = mins[c] - org[c];
-		hi[c] = maxs[c] - org[c];
+		pos[c] = maxs[c] - org[c];
+		neg[c] = org[c] - mins[c];
+		if (-pos[c] > distance)
+			distance = -pos[c];
+		if (-neg[c] > distance)
+			distance = -neg[c];
 	}
-	for (f = 0; f < 6; f++)
-	{
-		const signed char *sc = sh_faceaxes[f][0], *tc = sh_faceaxes[f][1], *ma = sh_faceaxes[f][2];
-		for (p = 0; p < 5; p++)
-		{
-			float n[3], best = 0.0f;
-			for (c = 0; c < 3; c++)
-			{
-				n[c] = ma[c];
-				if (p == 1) n[c] -= sc[c];
-				if (p == 2) n[c] += sc[c];
-				if (p == 3) n[c] -= tc[c];
-				if (p == 4) n[c] += tc[c];
-				best += n[c] * (n[c] > 0.0f ? hi[c] : lo[c]);
-			}
-			if (best < 0.0f)
-				break;
-		}
-		if (p == 5)
-			mask |= 1 << f;
-	}
-	return mask;
+
+	/* Include ties on cube edges and corners, in GL face order. */
+	return ((pos[0] >= distance) << 0) | ((neg[0] >= distance) << 1) |
+	       ((pos[1] >= distance) << 2) | ((neg[1] >= distance) << 3) |
+	       ((pos[2] >= distance) << 4) | ((neg[2] >= distance) << 5);
 }
 
 /* A surface that can cast: in the world VBO and opaque to light. */
