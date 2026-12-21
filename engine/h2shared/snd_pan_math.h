@@ -167,6 +167,14 @@ static inline void SND_PanVolumes (const snd_layout_t *l, float right, float for
 	float	gains[SND_MAX_OUTPUT_CHANNELS];
 	int	i, v;
 
+	/* Speaker gains are nonnegative. If every slot will clamp to
+	 * silence, no azimuth or speaker-pair calculation is needed. */
+	if (master_vol * scale <= 0.f)
+	{
+		for (i = 0; i < SND_MAX_OUTPUT_CHANNELS; i++)
+			vols[i] = 0;
+		return;
+	}
 	SND_PanGains (l, right, forward, gains);
 	for (i = 0; i < SND_MAX_OUTPUT_CHANNELS; i++)
 	{
