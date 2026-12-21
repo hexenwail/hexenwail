@@ -212,6 +212,8 @@ class CampaignSurveyTest(unittest.TestCase):
                 { "classname" "trigger_multiple" "target" "t58" "spawnflags" "131072" }
                 { "classname" "puzzle_piece" "puzzle_id" "key" "targetname" "t58" "spawnflags" "1" "origin" "-16 24 32" }
                 { "classname" "puzzle_piece" "puzzle_id" "key" "targetname" "t58" "spawnflags" "1" "origin" "16 24 32" }
+                { "classname" "puzzle_static_piece" "puzzle_id" "key" "origin" "12 0 0" "targetname" "socket1" }
+                { "classname" "puzzle_static_piece" "puzzle_id" "key" "origin" "24 0 0" "targetname" "socket2" }
             '''))
             hub.write_bytes(Builder().write([], '''
                 { "classname" "trigger_multiple" "target" "t58" }
@@ -231,6 +233,8 @@ class CampaignSurveyTest(unittest.TestCase):
             ], text=True)
         rows = csv.DictReader(output.splitlines(), delimiter='\t')
         self.assertCountEqual([(r['map'], r['kind'], r['classname'], r['detail']) for r in rows], [
+            ('keep', 'display', 'puzzle_static_piece', 'key origin=12 0 0 targetname=socket1'),
+            ('keep', 'display', 'puzzle_static_piece', 'key origin=24 0 0 targetname=socket2'),
             ('keep', 'target_link', 'obj_corpse2', 'target=t58 origin=-32 16 8'),
             ('keep', 'target_link', 'obj_corpse2', 'target=t58 origin=32 16 8'),
             ('keep', 'target_link', 'trigger_multiple', 'nexttarget=t58'),

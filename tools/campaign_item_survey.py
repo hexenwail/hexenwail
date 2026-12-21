@@ -136,7 +136,12 @@ def inventory(entities, routes, excluded_flag=0, puzzle=None):
                 detail = target
             rows['placement', name, detail] += 1
         elif name == 'puzzle_static_piece':
-            rows['display', name, ent.get('puzzle_id', '')] += 1
+            detail = ent.get('puzzle_id', '')
+            if puzzle is not None:
+                detail += entity_location(ent)
+                if ent.get('targetname'):
+                    detail += ' targetname=' + ent['targetname']
+            rows['display', name, detail] += 1
         elif name.lower().startswith(('art_', 'ring_', 'wp_weapon', 'item_', 'puzzle_')):
             rows['placement', name, 'Hexen II'] += 1
         elif ent.get('puzzle_id'):
