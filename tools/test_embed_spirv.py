@@ -226,8 +226,11 @@ def native_checks(root, names, refl, spv, tmp):
     text = gen.read_text()
     if "dxil-fixture-dir" in text or "msl-fixture-dir" in text:
         fail("EmbedSpirv writes a DXIL/MSL fixture path into spirv_gen.c")
-    rc2, _ = embed(root, spv, refl, tmp / "gen-native2.c", dxil_dir=dx, msl_dir=ms)
-    if rc2 or gen.read_bytes() != (tmp / "gen-native2.c").read_bytes():
+    rc, log = embed(root, spv, refl, tmp / "gen-native2.c", dxil_dir=dx, msl_dir=ms)
+    if rc:
+        fail("Repeat EmbedSpirv run with DXIL/MSL failed:\n" + log[-2000:])
+        return
+    if gen.read_bytes() != (tmp / "gen-native2.c").read_bytes():
         fail("EmbedSpirv with DXIL/MSL is not deterministic")
     native = {}
     parse_generated(text, native)
@@ -305,7 +308,10 @@ def fixture_checks(root):
         if rc:
             fail("EmbedSpirv failed on a complete fixture:\n" + log[-2000:])
             return
-        embed(root, spv, refl, gen2)
+        rc, log = embed(root, spv, refl, gen2)
+        if rc:
+            fail("Repeat EmbedSpirv run failed:\n" + log[-2000:])
+            return
         b1 = gen1.read_bytes()
         if b1 != gen2.read_bytes():
             fail("EmbedSpirv is not deterministic: two runs on one input differ")
