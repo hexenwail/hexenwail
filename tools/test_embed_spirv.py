@@ -107,6 +107,23 @@ def fake_native(name, kind):
 ROW = re.compile(r'\{ "([^"]+)", (\w+), sizeof\((\w+)\), (\w+), (\d+), (\w+), (\d+) \}')
 
 
+def array_values(match, token):
+    body = match.group(2)
+    pos = 0
+    while pos < len(body):
+        item = token.match(body, pos)
+        if not item:
+            if body[pos:].strip():
+                fail("generated table: malformed initializer for " + match.group(1))
+            return
+        yield int(item.group(1), 16)
+        pos = item.end()
+
+
+WORD = re.compile(r"\s*(0x[0-9a-fA-F]{8})\s*(?:,|$)")
+BYTE = re.compile(r"\s*(0x[0-9a-fA-F]{2})\s*(?:,|$)")
+
+
 def parse_generated(text, native=None):
     """{name: [words]} from a spirv_gen.c, plus the table's names in order.
     With `native` a dict, also fills native[name] = {"dxil": bytes|None,
@@ -116,13 +133,13 @@ def parse_generated(text, native=None):
         if m.group(1) in arrays:
             fail("generated table: duplicate array definition: " + m.group(1))
             continue
-        arrays[m.group(1)] = [int(w, 16) for w in re.findall(r"0x[0-9a-fA-F]{8}", m.group(2))]
+        arrays[m.group(1)] = list(array_values(m, WORD))
     if native is not None:
         for m in re.finditer(r"static const unsigned char (\w+)\[\] = \{(.*?)\};", text, re.S):
             if m.group(1) in arrays or m.group(1) in barrays:
                 fail("generated table: duplicate array definition: " + m.group(1))
                 continue
-            barrays[m.group(1)] = bytes(int(b, 16) for b in re.findall(r"0x[0-9a-fA-F]{2}\b", m.group(2)))
+            barrays[m.group(1)] = bytes(array_values(m, BYTE))
     table = re.search(r"const rg_spirv_t rg_spirv\[\] = \{(.*?)\n\};", text, re.S)
     body = table.group(1) if table else ""
     rows = ROW.findall(body)
