@@ -61,11 +61,12 @@ gltexture_t *TexMgr_NewTexture (void)
 	return NULL;
 }
 
-/* Forward declarations for the pool symbols TexMgr_FreeTexture references —
- * defined a few lines below to keep storage adjacent to TexMgr_LoadImage. */
+/* Slots before first_candidate are live.  Keep the high-water mark
+ * separate so freeing a face never changes the enumeration order. */
 #define MAX_MANAGED_TEXTURES 128
 static gltexture_t managed_textures[MAX_MANAGED_TEXTURES];
 static int num_managed_textures = 0;
+static int first_candidate;
 
 void TexMgr_FreeTexture (gltexture_t *kill)
 {
@@ -80,6 +81,8 @@ void TexMgr_FreeTexture (gltexture_t *kill)
 	if (kill->texnum)
 	{
 		R_DeleteTextures (1, &kill->texnum);
+		if (kill < managed_textures + first_candidate)
+			first_candidate = kill - managed_textures;
 		kill->texnum = 0;	/* sentinel: TexMgr_LoadImage recycles slots
 					 * with texnum == 0.  glGenTextures never
 					 * returns 0, so this can't collide with a
@@ -169,6 +172,7 @@ void TexMgr_ContextLost (void)
 {
 	memset (managed_textures, 0, sizeof(managed_textures));
 	num_managed_textures = 0;
+	first_candidate = 0;
 
 	memset (&notexture_val, 0, sizeof(notexture_val));
 	memset (&nulltexture_val, 0, sizeof(nulltexture_val));
@@ -190,7 +194,7 @@ static void TexMgr_SetIdentifier (gltexture_t *tex, const char *name)
 
 	if (len < size)
 	{
-		q_strlcpy (tex->identifier, name, size);
+		memcpy (tex->identifier, name, len + 1);
 		return;
 	}
 	head = size - 1 - 1 - TEXMGR_ID_TAIL;
@@ -209,29 +213,18 @@ gltexture_t *TexMgr_LoadImage (qmodel_t *owner, char *name, int width, int heigh
 	unsigned int *rgba;
 	int i, pixels;
 
-	/* Recycle a freed slot before growing the pool.  TexMgr_FreeTexture
-	 * marks slots with texnum == 0; without this scan the pool would
-	 * grow monotonically and the skybox cache (up to 16 entries × 6
-	 * faces = 96 textures) would exhaust it after a handful of unique
-	 * skies (uhexen2-z7dj). */
-	tex = NULL;
-	for (i = 0; i < num_managed_textures; i++)
+	/* Recycle the lowest free slot before growing the pool.  A batch of
+	 * skybox faces only needs to scan past each live slot once. */
+	while (first_candidate < num_managed_textures && managed_textures[first_candidate].texnum)
+		first_candidate++;
+	if (first_candidate == MAX_MANAGED_TEXTURES)
 	{
-		if (managed_textures[i].texnum == 0)
-		{
-			tex = &managed_textures[i];
-			break;
-		}
+		Con_Printf("TexMgr_LoadImage: pool full\n");
+		return notexture;
 	}
-	if (!tex)
-	{
-		if (num_managed_textures >= MAX_MANAGED_TEXTURES)
-		{
-			Con_Printf("TexMgr_LoadImage: pool full\n");
-			return notexture;
-		}
-		tex = &managed_textures[num_managed_textures++];
-	}
+	if (first_candidate == num_managed_textures)
+		num_managed_textures++;
+	tex = &managed_textures[first_candidate];
 
 	/* Convert indexed data to RGBA through palette */
 	pixels = width * height;
