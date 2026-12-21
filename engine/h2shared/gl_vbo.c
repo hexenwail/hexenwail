@@ -400,6 +400,15 @@ void GL_ImmVertex3f (float x, float y, float z)
 	GL_ImmStoreVertex (&imm_buffer[imm_count++], x, y, z, imm_cur_tc[0], imm_cur_tc[1]);
 }
 
+/* Submit a complete vertex while retaining its UV and colour for the next
+ * immediate draw, just as the separate attribute setters would. */
+void GL_ImmColoredVertex (const float xyz[3], const float st[2], const float rgba[4])
+{
+	memcpy (imm_cur_tc, st, sizeof(imm_cur_tc));
+	memcpy (imm_cur_color, rgba, sizeof(imm_cur_color));
+	GL_ImmVertex3f (xyz[0], xyz[1], xyz[2]);
+}
+
 /* Liquid callers supply grey intensity and alpha. The reflection variants
  * read those from RA, leaving GB for a third UV pair without widening every
  * immediate vertex or disturbing the current colour. */
