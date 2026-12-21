@@ -525,14 +525,12 @@ D_DrawSpans8
 */
 void D_DrawSpans8 (espan_t *pspan)
 {
-	int				count, spancount;
+	int				count, i;
+	const int		stride = cachewidth;
 	unsigned char	*pbase, *pdest;
 	fixed16_t		s, t, snext, tnext, sstep, tstep;
 	float			sdivz, tdivz, zi, z, du, dv, spancountminus1;
 	float			sdivz8stepu, tdivz8stepu, zi8stepu;
-
-	sstep = 0;	// keep compiler happy
-	tstep = 0;	// ditto
 
 	pbase = (unsigned char *)cacheblock;
 
@@ -566,85 +564,74 @@ void D_DrawSpans8 (espan_t *pspan)
 		else if (t < 0)
 			t = 0;
 
-		do
+		/* Project at the next cell boundary, then sample exactly eight
+		 * pixels. Reset to the projected endpoint, not the rounded ramp. */
+		while (count > 8)
 		{
-		// calculate s and t at the far end of the span
-			if (count >= 8)
-				spancount = 8;
-			else
-				spancount = count;
+			sdivz += sdivz8stepu;
+			tdivz += tdivz8stepu;
+			zi += zi8stepu;
+			z = (float)0x10000 / zi;
 
-			count -= spancount;
+			/* The eight-unit floor guards negative steps against
+			 * fixed-point roundoff at the texture edge. */
+			snext = (int)(sdivz * z) + sadjust;
+			if (snext > bbextents)
+				snext = bbextents;
+			else if (snext < 8)
+				snext = 8;
+			tnext = (int)(tdivz * z) + tadjust;
+			if (tnext > bbextentt)
+				tnext = bbextentt;
+			else if (tnext < 8)
+				tnext = 8;
 
-			if (count)
+			sstep = (snext - s) >> 3;
+			tstep = (tnext - t) >> 3;
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 8)
+#pragma GCC unroll 8
+#endif
+			for (i = 0; i < 8; i++)
 			{
-			// calculate s/z, t/z, zi->fixed s and t at far end of span,
-			// calculate s and t steps across span by shifting
-				sdivz += sdivz8stepu;
-				tdivz += tdivz8stepu;
-				zi += zi8stepu;
-				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
-
-				snext = (int)(sdivz * z) + sadjust;
-				if (snext > bbextents)
-					snext = bbextents;
-				else if (snext < 8)
-					snext = 8;	// prevent round-off error on <0 steps from
-								//  from causing overstepping & running off the
-								//  edge of the texture
-
-				tnext = (int)(tdivz * z) + tadjust;
-				if (tnext > bbextentt)
-					tnext = bbextentt;
-				else if (tnext < 8)
-					tnext = 8;	// guard against round-off error on <0 steps
-
-				sstep = (snext - s) >> 3;
-				tstep = (tnext - t) >> 3;
-			}
-			else
-			{
-			// calculate s/z, t/z, zi->fixed s and t at last pixel in span (so
-			// can't step off polygon), clamp, calculate s and t steps across
-			// span by division, biasing steps low so we don't run off the
-			// texture
-				spancountminus1 = (float)(spancount - 1);
-				sdivz += d_sdivzstepu * spancountminus1;
-				tdivz += d_tdivzstepu * spancountminus1;
-				zi += d_zistepu * spancountminus1;
-				z = (float)0x10000 / zi;	// prescale to 16.16 fixed-point
-				snext = (int)(sdivz * z) + sadjust;
-				if (snext > bbextents)
-					snext = bbextents;
-				else if (snext < 8)
-					snext = 8;	// prevent round-off error on <0 steps from
-								//  from causing overstepping & running off the
-								//  edge of the texture
-
-				tnext = (int)(tdivz * z) + tadjust;
-				if (tnext > bbextentt)
-					tnext = bbextentt;
-				else if (tnext < 8)
-					tnext = 8;	// guard against round-off error on <0 steps
-
-				if (spancount > 1)
-				{
-					sstep = (snext - s) / (spancount - 1);
-					tstep = (tnext - t) / (spancount - 1);
-				}
-			}
-
-			do
-			{
-				*pdest++ = *(pbase + (s >> 16) + (t >> 16) * cachewidth);
+				pdest[i] = pbase[(s >> 16) + (t >> 16) * stride];
 				s += sstep;
 				t += tstep;
-			} while (--spancount > 0);
-
+			}
+			pdest += 8;
+			count -= 8;
 			s = snext;
 			t = tnext;
+		}
 
-		} while (count > 0);
+		/* Even a final cell of eight ends at its last pixel, not one
+		 * past it. One pixel needs no second projection or division. */
+		*pdest++ = pbase[(s >> 16) + (t >> 16) * stride];
+		if (--count == 0)
+			continue;
+		spancountminus1 = (float)count;
+		sdivz += d_sdivzstepu * spancountminus1;
+		tdivz += d_tdivzstepu * spancountminus1;
+		zi += d_zistepu * spancountminus1;
+		z = (float)0x10000 / zi;
+		snext = (int)(sdivz * z) + sadjust;
+		if (snext > bbextents)
+			snext = bbextents;
+		else if (snext < 8)
+			snext = 8;
+		tnext = (int)(tdivz * z) + tadjust;
+		if (tnext > bbextentt)
+			tnext = bbextentt;
+		else if (tnext < 8)
+			tnext = 8;
+
+		sstep = (snext - s) / count;
+		tstep = (tnext - t) / count;
+		for (i = 0; i < count; i++)
+		{
+			s += sstep;
+			t += tstep;
+			pdest[i] = pbase[(s >> 16) + (t >> 16) * stride];
+		}
 
 	} while ((pspan = pspan->pnext) != NULL);
 }
