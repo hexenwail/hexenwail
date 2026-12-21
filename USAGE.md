@@ -380,9 +380,10 @@ and puzzles. You start with the axe only. Map pickups change as follows:
 | Super Health Boost | Megahealth |
 | Tome of Power / invincibility artifact / invisibility artifact | Quad Damage / Pentagram of Protection / Ring of Shadows |
 
-Puzzle pieces and keys placed as `puzzle_piece` or `puzzle_static_piece`
-stay under Hexen II's puzzle rules; they do not become Quake silver or
-gold keys. This does not guarantee that every campaign gate works in this
+Collectible puzzle pieces and keys (`puzzle_piece`) stay under Hexen II's
+puzzle rules; they do not become Quake silver or gold keys. A
+`puzzle_static_piece` displays a model when triggered; it is not another
+pickup. This does not guarantee that every campaign gate works in this
 experimental mode. The status bar is Quake's; the end-of-level screens stay
 Hexen II's. Load saves with the same gamecode, Quake PAK and `-quakeplayer`
 option.
