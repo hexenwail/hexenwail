@@ -55,6 +55,10 @@ foreach(src ${VK_SOURCES})
     endforeach()
 endforeach()
 
+if(NOT failed EQUAL 0)
+    message(FATAL_ERROR "CompileSpirv: ${failed} of ${total} compiles failed")
+endif()
+
 # A .spv whose source EmbedShaders.cmake removed (a variant dropped from
 # engine/shaders/variants.txt) would stay in a reused build dir and still be
 # cross-compiled and binding-checked, both of which glob *.vk.spv.
@@ -74,8 +78,4 @@ foreach(spv ${spv_present})
     endif()
 endforeach()
 
-if(failed EQUAL 0)
-    message(STATUS "CompileSpirv: ${total} compiles -> SPIR-V")
-else()
-    message(FATAL_ERROR "CompileSpirv: ${failed} of ${total} compiles failed")
-endif()
+message(STATUS "CompileSpirv: ${total} compiles -> SPIR-V")
