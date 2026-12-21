@@ -860,7 +860,7 @@ void CL_DecayLights (void)
 	dl = cl_dlights;
 	for (i = 0; i < MAX_DLIGHTS; i++, dl++)
 	{
-		if (dl->die < cl.time || !dl->radius)
+		if (dl->die < cl.time || !dl->decay || !dl->radius)
 			continue;
 
 		if (dl->radius > 0)
