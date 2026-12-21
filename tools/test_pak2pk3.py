@@ -498,16 +498,17 @@ def main():
         r13 = run(slash, work / "out13")
         check(r13.returncode != 0 and "not a file name" in r13.stderr,
               "a member name ending in '/' is refused")
-        ragged = work / "ragged" / "data1"
+        ragged = work / "ragged"
         ragged.mkdir(parents=True)
         make_pak(ragged / "pak0.pak", marks("data1 pak0"))
         raw = bytearray((ragged / "pak0.pak").read_bytes())
         dirofs, dirlen = struct.unpack("<ii", raw[4:12])
         raw[8:12] = struct.pack("<i", dirlen - 10)    # the last entry is cut short
         (ragged / "pak0.pak").write_bytes(bytes(raw))
-        members = pak2pk3.read_pak(str(ragged / "pak0.pak"))
-        check(len(members) == len(marks("data1 pak0")) - 1,
-              "a ragged directory is rounded down, as the engine does")
+        out = work / "out-ragged"
+        r = run(ragged, out, "--force")
+        check(r.returncode != 0 and "corrupt directory" in r.stderr and not out.exists(),
+              "a partial directory entry stops conversion even with --force")
 
         # A failure mid-write leaves neither the output nor a temporary file.
         real_verify = pak2pk3.verify_pk3

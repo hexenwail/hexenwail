@@ -215,10 +215,10 @@ def read_pak(path):
     if len(data) < 12 or data[:4] != b"PACK":
         raise PakError("%s: not a pak file" % path)
     dirofs, dirlen = struct.unpack("<ii", data[4:12])
-    if dirofs < 12 or dirlen < 0 or dirofs + dirlen > len(data):
+    if dirofs < 12 or dirlen < 0 or dirlen % 64 or dirofs + dirlen > len(data):
         raise PakError("%s: corrupt directory (ofs %d, len %d, file %d bytes)"
                        % (path, dirofs, dirlen, len(data)))
-    count = dirlen // 64      # the engine rounds a ragged directory down too
+    count = dirlen // 64
     if count > MAX_FILES_IN_PACK:
         raise PakError("%s: %d members, over the engine's %d; it never mounts "
                        "this pak" % (path, count, MAX_FILES_IN_PACK))
