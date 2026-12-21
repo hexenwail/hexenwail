@@ -53,10 +53,16 @@ def spawnflags(ent):
     return int(float(ent.get('spawnflags') or 0))
 
 
-def inventory(entities, excluded_flag=0):
+PUZZLE_SLOTS = ('puzzle_piece_1', 'puzzle_piece_2', 'puzzle_piece_3', 'puzzle_piece_4')
+
+
+def inventory(entities, excluded_flag=0, puzzle=None):
     rows = Counter()
     for ent in entities:
         if excluded_flag and spawnflags(ent) & excluded_flag:
+            continue
+        if puzzle is not None and ent.get('puzzle_id') != puzzle and not any(
+                ent.get(slot) == puzzle for slot in PUZZLE_SLOTS):
             continue
         name = ent.get('classname', '')
         if name == 'item_spawner':
@@ -95,7 +101,7 @@ def inventory(entities, excluded_flag=0):
             rows['placement', name, 'Hexen II'] += 1
         elif ent.get('puzzle_id'):
             rows['puzzle_id', name, ent['puzzle_id']] += 1
-        for field in ('puzzle_piece_1', 'puzzle_piece_2', 'puzzle_piece_3', 'puzzle_piece_4'):
+        for field in PUZZLE_SLOTS:
             value = ent.get(field)
             if value:
                 detail = f'{field}={value}'
@@ -113,6 +119,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('inputs', nargs='+', help='PAKs in mount order or loose BSPs')
     parser.add_argument('--map', help='limit the survey to a comma-separated list of campaign map names')
+    parser.add_argument('--puzzle', metavar='ID',
+                        help='show entities placing or referencing this exact puzzle ID, including their other required pieces')
     parser.add_argument('--skill', type=int, choices=range(4),
                         help='apply the skill exclusion flags (2 and 3 share a flag)')
     parser.add_argument('--single-player', action='store_true',
@@ -141,7 +149,7 @@ def main():
         if size < 0 or offset < 0 or (size and offset < header_size) or offset + size > len(bsp):
             parser.error(f'{source}: {name}: invalid BSP entity lump')
         entities = parse_entities(bsp[offset:offset + size].decode('latin-1'))
-        for key, count in sorted(inventory(entities, excluded_flag).items()):
+        for key, count in sorted(inventory(entities, excluded_flag, args.puzzle).items()):
             writer.writerow((name, *key, count))
 
 
