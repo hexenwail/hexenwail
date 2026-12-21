@@ -35,22 +35,24 @@ static void R_MarkLeaves (void)
 	was_novis = novis;
 	r_visframecount++;
 	vis = novis ? NULL : Mod_LeafPVS (r_viewleaf, cl.worldmodel);
-	for (i = 0; i < cl.worldmodel->numleafs; i++)
+	for (i = 0; i < cl.worldmodel->numleafs; i += 8)
 	{
-		mleaf_t *leaf;
-		mnode_t *node;
+		unsigned int bits = vis ? vis[i >> 3] : 0xff;
+		int j;
 
-		if (vis && !(vis[i >> 3] & (1 << (i & 7))))
+		/* Stop at the last visible bit in each byte. The final byte can
+		 * have set padding bits; PVS bit zero names leaf one. */
+		for (j = i; bits && j < cl.worldmodel->numleafs; j++, bits >>= 1)
 		{
-			if (!vis[i >> 3])
-				i |= 7;	/* skip the rest of this invisible group */
-			continue;
-		}
+			mleaf_t *leaf;
+			mnode_t *node;
 
-		/* PVS bit zero is leaf one; leaf zero is solid. */
-		leaf = &cl.worldmodel->leafs[i + 1];
-		leaf->visframe = r_visframecount;
-		for (node = leaf->parent; node && node->visframe != r_visframecount; node = node->parent)
-			node->visframe = r_visframecount;
+			if (!(bits & 1))
+				continue;
+			leaf = &cl.worldmodel->leafs[j + 1];
+			leaf->visframe = r_visframecount;
+			for (node = leaf->parent; node && node->visframe != r_visframecount; node = node->parent)
+				node->visframe = r_visframecount;
+		}
 	}
 }
