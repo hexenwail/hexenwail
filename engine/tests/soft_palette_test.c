@@ -215,5 +215,23 @@ int main (void)
 	cshift_empty = (cshift_t){{INT_MAX, INT_MIN, 0}, 256};
 	V_SetContentsColor (CONTENTS_EMPTY);
 	Check (0, 256, 0, 0, 0, 48);
+
+	/* v_cshift can request grayscale before the stone powerup does it
+	 * again. Each pass computes intensity from the preceding RGB bytes. */
+	cshift_empty.percent = 11000;
+	V_SetContentsColor (CONTENTS_EMPTY);
+	Cvar_SetQuick (&gl_cshiftpercent_contents, "50");
+	Cvar_SetQuick (&gl_cshiftpercent_powerup, "100");
+	cl.cshifts[CSHIFT_INTERVENTION].percent = 0;
+	V_UpdatePalette ();
+	for (i = 0; i < 768; i += 3)
+	{
+		int gray = (76*base[i] + 141*base[i+1] + 38*base[i+2]) / 256;
+		int r = Mix (base[i], gray, 128);
+		int g = Mix (base[i+1], gray, 128);
+		int b = Mix (base[i+2], gray, 128);
+		gray = (76*r + 141*g + 38*b) / 256;
+		assert (displayed[i] == gray && displayed[i+1] == gray && displayed[i+2] == gray);
+	}
 	return 0;
 }
