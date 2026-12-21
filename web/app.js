@@ -1903,6 +1903,8 @@ function bindUi() {
     look: engineLook,
   }, { lookSensitivity: state.preferences.lookSensitivity });
   state.phoneControls.attach();
+  // A split-screen launcher can lose focus without becoming hidden.
+  addEventListener('blur', releasePhoneInputs);
 
   state.demoSupported = isDemoDecompressionSupported();
   ui.importButton?.addEventListener('click', () => ui.fileInput?.click());
