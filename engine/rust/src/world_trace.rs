@@ -259,6 +259,33 @@ pub unsafe extern "C" fn SV_HullPointContents(hull: *mut Hull, mut num: c_int, p
     num
 }
 
+// The far side needs a point-contents test before tracing the remaining
+// segment. Descend their common path just once. At the first split, test
+// only the midpoint's child and let the trace resume at that split.
+unsafe fn far_start(hull: *mut Hull, mut num: c_int, mid: *mut f32, end: *mut f32) -> c_int {
+    while num >= 0 {
+        if num < (*hull).firstclipnode || num > (*hull).lastclipnode {
+            bad_node_number(c"SV_HullPointContents".as_ptr());
+        }
+        let node = (*hull).clipnodes.offset(num as isize);
+        let plane = (*hull).planes.offset((*node).planenum as isize);
+        let a = plane_dist(plane, mid);
+        let b = plane_dist(plane, end);
+        if a >= 0.0 && b >= 0.0 {
+            num = (*node).children[0];
+        } else if a < 0.0 && b < 0.0 {
+            num = (*node).children[1];
+        } else {
+            let child = (*node).children[(a < 0.0) as usize];
+            if SV_HullPointContents(hull, child, mid) == CONTENTS_SOLID {
+                return CONTENTS_SOLID;
+            }
+            break;
+        }
+    }
+    num
+}
+
 /// `qboolean SV_RecursiveHullCheck (hull_t *hull, int num, float p1f,
 /// float p2f, vec3_t p1, vec3_t p2, trace_t *trace)`.
 ///
@@ -342,9 +369,9 @@ pub unsafe extern "C" fn SV_RecursiveHullCheck(
 
         // (PARANOID's mid-in-solid check is compiled out in both originals.)
 
-        if SV_HullPointContents(hull, (*node).children[side ^ 1], mid.as_mut_ptr()) != CONTENTS_SOLID {
-            // go past the node
-            return SV_RecursiveHullCheck(hull, (*node).children[side ^ 1], midf, p2f, mid.as_mut_ptr(), p2, trace);
+        let far = far_start(hull, (*node).children[side ^ 1], mid.as_mut_ptr(), p2);
+        if far != CONTENTS_SOLID {
+            return SV_RecursiveHullCheck(hull, far, midf, p2f, mid.as_mut_ptr(), p2, trace);
         }
 
         if (*trace).allsolid != 0 {
