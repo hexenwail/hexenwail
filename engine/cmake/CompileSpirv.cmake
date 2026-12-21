@@ -16,7 +16,9 @@
 #
 # Do not add -DVULKAN: glslang predefines it, and redefining it is an error.
 
-if(NOT VK_DIR OR NOT SPV_DIR OR NOT GLSLANG)
+cmake_minimum_required(VERSION 3.16)
+
+if("${VK_DIR}" STREQUAL "" OR "${SPV_DIR}" STREQUAL "" OR "${GLSLANG}" STREQUAL "")
     message(FATAL_ERROR "CompileSpirv: VK_DIR, SPV_DIR and GLSLANG are required")
 endif()
 
