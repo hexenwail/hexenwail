@@ -891,11 +891,53 @@ static void SH_MarkWorld (mnode_t *node, const vec3_t org, float radius)
 	}
 }
 
-static int SH_CompareFirstIndex (const void *a, const void *b)
+/* R_BuildWorldVBO emits triangles in surface-number order. The BSP walk
+ * often preserves that order, so check before doing any sorting. */
+static void SH_OrderCasters (void)
 {
-	int fa = sh_model->surfaces[*(const int *)a].vbo_firstindex;
-	int fb = sh_model->surfaces[*(const int *)b].vbo_firstindex;
-	return (fa > fb) - (fa < fb);
+	int i, shift;
+
+	for (i = 1; i < sh_nlist; i++)
+		if (sh_list[i-1] > sh_list[i])
+			break;
+	if (i >= sh_nlist)
+		return;
+
+	if (sh_nlist <= 48)
+	{
+		for (; i < sh_nlist; i++)
+		{
+			int key = sh_list[i], j = i;
+			while (j && sh_list[j-1] > key)
+			{
+				sh_list[j] = sh_list[j-1];
+				j--;
+			}
+			sh_list[j] = key;
+		}
+		return;
+	}
+
+	/* Two byte passes for classic maps, four for larger BSPs. Borrow
+	 * the unused run counts until SH_BuildRuns starts. An even number
+	 * of passes leaves the result in sh_list. */
+	for (shift = 0; shift < (sh_nsurf <= 65536 ? 16 : 32); shift += 8)
+	{
+		int bins[256] = {0}, sum = 0;
+		int *src = (shift & 8) ? sh_counts : sh_list;
+		int *dst = (shift & 8) ? sh_list : sh_counts;
+
+		for (i = 0; i < sh_nlist; i++)
+			bins[(src[i] >> shift) & 255]++;
+		for (i = 0; i < 256; i++)
+		{
+			int count = bins[i];
+			bins[i] = sum;
+			sum += count;
+		}
+		for (i = 0; i < sh_nlist; i++)
+			dst[bins[(src[i] >> shift) & 255]++] = src[i];
+	}
 }
 
 /* The surfaces of sorted sh_list[0..sh_nlist) that reach face f -> merged
@@ -1269,7 +1311,7 @@ static qboolean SH_WorldRuns (shworld_t *w, const vec3_t org, float radius)
 	w->model = NULL;
 	sh_nlist = 0;
 	SH_MarkWorld (sh_model->nodes, org, radius);
-	qsort (sh_list, sh_nlist, sizeof(int), SH_CompareFirstIndex);
+	SH_OrderCasters ();
 	for (f = 0; f < 6; f++)
 	{
 		w->first[f] = n;
@@ -2126,7 +2168,7 @@ static qboolean SUN_EnsureList (void)
 		if (SH_Caster (&m->surfaces[k]))
 			sun_list[sun_nlist++] = k;
 	}
-	qsort (sun_list, sun_nlist, sizeof(int), SH_CompareFirstIndex);
+	/* Already in R_BuildWorldVBO order: no BSP walk here. */
 	sun_uvL[0] = sun_uvL[1] = sun_uvL[2] = 0.0f;
 	SUN_BuildSky (m);
 	sun_model = m;

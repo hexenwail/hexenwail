@@ -215,10 +215,9 @@ static void model (qmodel_t *m, const char *name)
 	memset (m, 0, sizeof(*m)); strcpy (m->name, name); m->type = mod_brush; m->nummodelsurfaces = 6;
 	m->radius = 15; m->mins[0] = m->mins[1] = m->mins[2] = -10; m->maxs[0] = m->maxs[1] = m->maxs[2] = 10;
 }
-/* SH_WorldRuns' collaborators: the walk, the sort and the runs. */
+/* SH_WorldRuns' collaborators: the walk and the runs. */
 static int walks;
 static void SH_MarkWorld (mnode_t *node, const vec3_t org, float radius) { walks++; sh_nlist = 3; }
-static int SH_CompareFirstIndex (const void *a, const void *b) { return 0; }
 static int SH_BuildRuns (int base, int f)
 {
 	int i;
@@ -338,6 +337,29 @@ int main (void)
 
 	/* SH_WorldRuns: kept for the same origin, radius and world */
 	sh_counts = malloc (64 * sizeof(GLsizei)); sh_offsets = malloc (64 * sizeof(void *));
+	/* Interleave the high bytes so sorting only the low 16 bits fails
+	 * on large worlds. Include the insertion/radix crossover. */
+	{
+		int n, j;
+		for (n = 0; n <= 64; n++)
+		{
+			sh_nlist = n;
+			for (j = 0; j < n; j++)
+				sh_list[j] = (n - j - 1) * 65535;
+			sh_nsurf = 64 * 65535;
+			SH_OrderCasters ();
+			for (j = 0; j < n; j++)
+				if (sh_list[j] != j * 65535)
+					return 1;
+			sh_nsurf = 65536;
+			for (j = 0; j < n; j++)
+				sh_list[j] = 65535 - j * 255;
+			SH_OrderCasters ();
+			for (j = 0; j < n; j++)
+				if (sh_list[j] != 65535 - (n - j - 1) * 255)
+					return 1;
+		}
+	}
 	sh_model = &world;
 	SH_WorldRuns (&w, L, 256); showw ("W1", &w);
 	SH_WorldRuns (&w, L, 256); showw ("W2", &w);
@@ -377,8 +399,9 @@ def check_shadow(cc, td):
             c_function(sh, "static unsigned int SH_Fnv (unsigned int h, const void *p, size_t n)") +
             c_function(sh, "static qboolean SH_AliasCasts (const shalias_t *a, const vec3_t org, float radius, int key)") +
             c_function(sh, "static qboolean SH_AliasPosed (shalias_t *a)") +
-            "static qmodel_t *sh_model; static int sh_nlist; static int sh_list[8];\n"
+            "static qmodel_t *sh_model; static int sh_nlist, sh_nsurf; static int sh_list[64];\n"
             "static GLsizei *sh_counts; static const void **sh_offsets;\n" +
+            c_function(sh, "static void SH_OrderCasters (void)") +
             c_function(sh, "static void SH_AliasBox (const shalias_t *a, vec3_t lo, vec3_t hi)") +
             c_function(sh, "static qboolean SH_SphereBox (const vec3_t org, float radius, const float *mins, const float *maxs)") +
             c_function(sh, "static int SH_FaceMask (const vec3_t org, const float *mins, const float *maxs)") +
