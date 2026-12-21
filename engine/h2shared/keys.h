@@ -212,6 +212,7 @@ extern	int		key_insert;
 extern	qboolean	chat_team;
 
 void Key_Init (void);
+void Key_ResetBindings (void);
 void Key_ClearStates (void);
 
 void Key_Event (int key, qboolean down);
