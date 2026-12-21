@@ -35,7 +35,7 @@ if(NOT SPV_DIR OR NOT REFL OR NOT OUT_FILE)
 endif()
 
 file(READ "${REFL}" refl_text)
-string(REGEX MATCHALL "\n[\t ]*{ \"[a-z0-9_]+\\.(vert|frag|comp)\", RPROG_REFL_" refl_rows "${refl_text}")
+string(REGEX MATCHALL "\n[\t ]*{ \"[a-z0-9_]+\\.(vert|frag|comp)\", RPROG_REFL_" refl_rows "\n${refl_text}")
 set(names "")
 foreach(row IN LISTS refl_rows)
     string(REGEX REPLACE ".*\"([a-z0-9_]+\\.(vert|frag|comp))\".*" "\\1" name "${row}")
