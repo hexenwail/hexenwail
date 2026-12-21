@@ -48,6 +48,11 @@ GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
+Re-audit for b8cd927 with jsHexen2-hcc 1.0.7:
+- Linux and the upstream Win32 release under Wine 11 produced identical
+  progs.dat (sha256 c39a7075...f771d). Compared with 0beb5d6 built by
+  the same compiler, hw_freeze.py diff found only riderpath_move changed.
+
 Re-audit for jsHexen2-hcc 1.0.7 (c4ff14f), same source (0beb5d6):
 - The expected images were derived from the 1.0.6 outputs by changing only
   the compiler version string. The Nix builds check those bytes for h2
@@ -240,6 +245,12 @@ for jsHexen2-hcc 1.0.3:
 
 Hexenwail fork (diverges from 1.29c):
 =====================================
+
+2026-12-20 [jsHexen2-progs 0beb5d6..b8cd927]:
+- 4e7cbb4 (merged in b8cd927) lets War sidestep pillars in romeric6;
+  c597e64 credits the fix. The unmodified jsHexen2 variant gets it.
+  Keep the later turn fix (#1357) in h2 and portals: the sidestep
+  could still leave War oscillating on a westbound approach.
 
 2026-12-20 [#1355]:
 - War turns around pillars in the Coliseum of War (romeric6) instead
