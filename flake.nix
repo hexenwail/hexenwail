@@ -1265,7 +1265,7 @@
               {
                 echo "jsHexen2-progs, built unmodified for Hexenwail (sv_gamecode 3)."
                 echo "Source:   https://github.com/KoMiKoZa/jsHexen2-progs commit ${rev}"
-                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v${compiler.version} (${builtins.substring 0 7 compiler.src.rev})"
+                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v${compiler.version} (${compiler.src.rev})"
                 echo "GPL v2 (LICENSE).  portals/progs.dat plays the original campaign"
                 echo "and Portal of Praevus, and needs Portal of Praevus data (pak3.pak)."
               } > $d/SOURCE.txt
