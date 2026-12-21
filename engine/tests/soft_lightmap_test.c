@@ -78,7 +78,8 @@ int main (void)
 		for (i = 0; i < size * size; i++)
 			assert (pixels[i] == 31 + 63 - (i / size) * (32 / size));
 		pixels = Draw (mip, 0);
-		assert (pixels[0] == 96 + 63 && pixels[1] == 160 + 63);
+		for (i = 0; i < size * size; i++)
+			assert (pixels[i] == (i & 1 ? 160 : 96) + 63 - (i / size) * (32 / size));
 	}
 
 	currententity = &brush;
