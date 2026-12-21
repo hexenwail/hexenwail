@@ -203,10 +203,11 @@ jobs:
       - name: Check a Windows client's embedded DXIL
         run: |
           set -euo pipefail
-          nix develop -c bash -c '
+          nix develop -c bash -euo pipefail -c '
             spv=/tmp/shader-build/engine/generated/spirv
             out=/tmp/shader-build/dxil-embed
-            rm -rf "$out" && mkdir -p "$out/native"
+            rm -rf "$out"
+            mkdir -p "$out/native"
             cmake -DSPV_DIR="$spv" -DCROSS_DIR="$out/native" -DSHADERCROSS="$(command -v shadercross)" \
                   -DDESTS=DXIL -P engine/cmake/CrossCompileShaders.cmake
             cmake -DSPV_DIR="$spv" -DREFL=engine/h2shared/gl_progid_refl.h -DOUT_FILE="$out/spirv_gen.c" \
