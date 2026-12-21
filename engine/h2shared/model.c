@@ -26,6 +26,7 @@
 #include "bsp_submodels.h"
 #include "bsp_palette.h"
 #include "bsp_liquid.h"
+#include "bsp_point.h"
 #include "hashindex.h"
 #include "hwal.h"
 #include "r_local.h"	/* MAXALIASVERTS, ALIAS_BASE_SIZE_RATIO */
@@ -123,32 +124,7 @@ Mod_PointInLeaf
 */
 mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *model)
 {
-	mnode_t		*node;
-	float		d;
-	mplane_t	*plane;
-
-	if (!model)
-		Sys_Error ("%s: NULL model", __thisfunc__);
-	if (!model->nodes)
-		Sys_Error ("%s: model w/o nodes : %s", __thisfunc__, model->name);
-
-	/* Inline models share the node array, not the root of the tree. */
-	if ((unsigned)model->hulls[0].firstclipnode >= (unsigned)model->numnodes)
-		Sys_Error ("%s: invalid BSP root for %s", __thisfunc__, model->name);
-	node = model->nodes + model->hulls[0].firstclipnode;
-	while (1)
-	{
-		if (node->contents < 0)
-			return (mleaf_t *)node;
-		plane = node->plane;
-		d = DotProduct (p,plane->normal) - plane->dist;
-		if (d > 0)
-			node = node->children[0];
-		else
-			node = node->children[1];
-	}
-
-	return NULL;	// never reached
+	return BSP_PointLeaf (p, model, NULL);
 }
 
 
