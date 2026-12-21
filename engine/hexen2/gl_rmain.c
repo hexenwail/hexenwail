@@ -6135,7 +6135,9 @@ static void R_DrawAllGlows (void)
 	R_SetBlend (true);
 	R_SetBlendFunc (GL_ONE, GL_ONE);
 
-	memset (drawn, 0, sizeof(drawn));
+	n = R_GetPimpSelfOnly (&self);
+	if (n)
+		memset (drawn, 0, sizeof(drawn));
 	for (i = 0; i < cl_numvisedicts; i++)
 	{
 		e = cl_visedicts[i];
@@ -6144,7 +6146,7 @@ static void R_DrawAllGlows (void)
 		{
 			int	entnum = (int)(e - cl_entities);
 
-			if (entnum >= 0 && entnum < MAX_EDICTS)
+			if (n && entnum >= 0 && entnum < MAX_EDICTS)
 				drawn[entnum >> 3] |= 1 << (entnum & 7);
 			R_DrawGlow (e, entnum);
 		}
@@ -6154,7 +6156,6 @@ static void R_DrawAllGlows (void)
 	 * controller's origin: the controller is EF_NODRAW, so it is never sent
 	 * and there is no client entity for it.  One the client does draw (a
 	 * visible entity pimped 4+16) already had its orb above. */
-	n = R_GetPimpSelfOnly (&self);
 	for (i = 0; i < n; i++)
 	{
 		int		entnum = self[i];
