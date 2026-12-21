@@ -22,7 +22,7 @@ for each variant:
   control     clean + gl_texturemode GL_NEAREST_MIPMAP_NEAREST: the positive
               control.  Its mip switches are abrupt, and on a flat floor
               each one sits at a fixed distance, so on a fixed screen row;
-              its "fixed" ratio must stand well above clean's, or the probe
+              its "seam" score must be positive and at least 1.5x clean's, or the probe
               cannot see what it is looking for
 
 Scenes:
@@ -302,7 +302,7 @@ def main():
           "std), each as the sharpest row step over the median.  mean-*.png and "
           "std-*.png in %s are the images they are read from." % out)
     by = {r[0]: r for r in rows}
-    if a.scene == 'synth' and by['control'][3] < 1.5 * by['clean'][3]:
+    if a.scene == 'synth' and not (by['control'][3] > 0 and by['control'][3] >= 1.5 * by['clean'][3]):
         sys.exit('scanline_probe: the control (GL_NEAREST_MIPMAP_NEAREST) seam %.2f is not '
                  'clearly above clean\'s %.2f, so this run could not have seen a seam; '
                  'check the shots' % (by['control'][3], by['clean'][3]))
