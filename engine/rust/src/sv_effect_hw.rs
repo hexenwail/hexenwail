@@ -145,9 +145,12 @@
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
+#[path = "sv_effect_init.rs"]
+mod init;
 #[path = "sv_effect_wire.rs"]
 mod wire;
 
+use self::init::{copy_parm_vec, integer};
 use self::wire::{at, coords, vec3, Vec3};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
@@ -420,14 +423,12 @@ unsafe fn facts() -> &'static TargetFacts {
     &*ptr::addr_of!(SvEffectHw_TargetFacts)
 }
 
-/// The C's `(int) f` for a float: cvttss2si on x86, saturating elsewhere.
 #[inline(always)]
-fn integer(f: f32) -> c_int {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if f.is_nan() || f >= 2147483648.0 {
-        return c_int::MIN;
-    }
-    f as c_int
+unsafe fn parm(n: usize) -> *mut c_float {
+    const OFFSETS: [usize; 8] = [
+        OFS_PARM0, OFS_PARM1, OFS_PARM2, OFS_PARM3, OFS_PARM4, OFS_PARM5, OFS_PARM6, OFS_PARM7,
+    ];
+    (*facts().globals).add(OFFSETS[n])
 }
 
 #[inline(always)]
@@ -459,21 +460,6 @@ unsafe fn g_edictnum(ofs: usize) -> c_int {
 
 unsafe fn bad_type(function: &core::ffi::CStr) -> ! {
     PR_RunError(c"%s: bad type".as_ptr(), function.as_ptr())
-}
-
-/// The first slot that is unused or has expired, or max_effects.
-unsafe fn free_slot() -> c_int {
-    let f = facts();
-    let mut idx = 0;
-    while idx < f.max_effects {
-        let e = slot(idx);
-        let expire = *at::<c_float>(e, f.expire_time);
-        if *at::<c_int>(e, f.kind) == 0 || (expire != 0.0 && expire as c_double <= *f.time) {
-            break;
-        }
-        idx += 1;
-    }
-    idx
 }
 
 unsafe fn expire_in(e: *mut u8, seconds: c_double) {
@@ -622,81 +608,26 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
         return;
     }
 
-    let idx = free_slot();
-    if idx >= f.max_effects {
-        PR_RunError(c"MAX_EFFECTS reached".as_ptr());
-    }
-
-    let e = slot(idx);
-    ptr::write_bytes(e, 0, f.effect_size);
-
+    let (idx, e) = init::start(f.kind, f.expire_time);
     match effect as c_int {
-        CE_RAIN => {
-            *at::<Vec3>(e, f.rain_min_org) = g_vector(OFS_PARM1);
-            *at::<Vec3>(e, f.rain_max_org) = g_vector(OFS_PARM2);
-            *at::<Vec3>(e, f.rain_e_size) = g_vector(OFS_PARM3);
-            *at::<Vec3>(e, f.rain_dir) = g_vector(OFS_PARM4);
-            *at::<c_int>(e, f.rain_color) = integer(g_float(OFS_PARM5));
-            *at::<c_int>(e, f.rain_count) = integer(g_float(OFS_PARM6));
-            *at::<c_float>(e, f.rain_wait) = g_float(OFS_PARM7);
-            *at::<c_float>(e, f.rain_next_time) = 0.0;
-        }
-        CE_FOUNTAIN => {
-            *at::<Vec3>(e, f.fountain_pos) = g_vector(OFS_PARM1);
-            *at::<Vec3>(e, f.fountain_angle) = g_vector(OFS_PARM2);
-            *at::<Vec3>(e, f.fountain_movedir) = g_vector(OFS_PARM3);
-            *at::<c_int>(e, f.fountain_color) = integer(g_float(OFS_PARM4));
-            *at::<c_int>(e, f.fountain_cnt) = integer(g_float(OFS_PARM5));
-        }
-        CE_QUAKE => {
-            *at::<Vec3>(e, f.quake_origin) = g_vector(OFS_PARM1);
-            *at::<c_float>(e, f.quake_radius) = g_float(OFS_PARM2);
-        }
+        CE_RAIN => init::rain(e),
+        CE_FOUNTAIN => init::fountain(e),
+        CE_QUAKE => init::quake(e),
         CE_WHITE_SMOKE | CE_GREEN_SMOKE | CE_GREY_SMOKE | CE_RED_SMOKE | CE_SLOW_WHITE_SMOKE
-        | CE_TELESMK1 | CE_TELESMK2 | CE_GHOST | CE_REDCLOUD | CE_RIPPLE => {
-            *at::<Vec3>(e, f.smoke_origin) = g_vector(OFS_PARM1);
-            *at::<Vec3>(e, f.smoke_velocity) = g_vector(OFS_PARM2);
-            *at::<c_float>(e, f.smoke_framelength) = g_float(OFS_PARM3);
-            expire_in(e, 1.0);
-        }
+        | CE_TELESMK1 | CE_TELESMK2 | CE_GHOST | CE_REDCLOUD | CE_RIPPLE => init::smoke(e),
         CE_ACID_MUZZFL | CE_FLAMESTREAM | CE_FLAMEWALL | CE_FLAMEWALL2 | CE_ONFIRE => {
-            *at::<Vec3>(e, f.smoke_origin) = g_vector(OFS_PARM1);
-            *at::<Vec3>(e, f.smoke_velocity) = g_vector(OFS_PARM2);
-            *at::<c_float>(e, f.smoke_framelength) = 0.05;
-            *at::<c_float>(e, f.smoke_frame) = g_float(OFS_PARM3);
-            expire_in(e, 1.0);
+            init::smoke_mp(e)
         }
-        explosion!() => {
-            *at::<Vec3>(e, f.smoke_origin) = g_vector(OFS_PARM1);
-            expire_in(e, 1.0);
-        }
-        flash!() => {
-            *at::<Vec3>(e, f.flash_origin) = g_vector(OFS_PARM1);
-            expire_in(e, 1.0);
-        }
-        CE_RIDER_DEATH => *at::<Vec3>(e, f.rd_origin) = g_vector(OFS_PARM1),
-        CE_TELEPORTERPUFFS => {
-            *at::<Vec3>(e, f.teleporter_origin) = g_vector(OFS_PARM1);
-            expire_in(e, 1.0);
-        }
+        explosion!() => init::puff(e, f.smoke_origin),
+        flash!() => init::puff(e, f.flash_origin),
+        CE_RIDER_DEATH => copy_parm_vec(1, e, f.rd_origin),
+        CE_TELEPORTERPUFFS => init::puff(e, f.teleporter_origin),
         CE_TELEPORTERBODY => {
-            *at::<Vec3>(e, f.teleporter_origin) = g_vector(OFS_PARM1);
-            *at::<Vec3>(e, f.teleporter_velocity) = g_vector(OFS_PARM2);
-            *at::<c_float>(e, f.teleporter_skinnum) = g_float(OFS_PARM3);
-            expire_in(e, 1.0);
+            init::body(e, f.teleporter_origin, f.teleporter_velocity, f.teleporter_skinnum)
         }
-        CE_BONESHRAPNEL | CE_HWBONEBALL => {
-            *at::<Vec3>(e, f.missile_origin) = g_vector(OFS_PARM1);
-            *at::<Vec3>(e, f.missile_velocity) = g_vector(OFS_PARM2);
-            *at::<Vec3>(e, f.missile_angle) = g_vector(OFS_PARM3);
-            // PARM2, the velocity, on purpose: stock's spin (#1201, see
-            // the header)
-            *at::<Vec3>(e, f.missile_avelocity) = g_vector(OFS_PARM2);
-            expire_in(e, 10.0);
-        }
+        CE_BONESHRAPNEL | CE_HWBONEBALL => init::spinning_missile(e),
         missile!() => {
-            *at::<Vec3>(e, f.missile_origin) = g_vector(OFS_PARM1);
-            *at::<Vec3>(e, f.missile_velocity) = g_vector(OFS_PARM2);
+            init::motion(e, f.missile_origin, f.missile_velocity);
             expire_in(e, 10.0);
         }
         CE_DEATHBUBBLES => {
@@ -784,7 +715,7 @@ pub unsafe extern "C" fn SV_ParseMultiEffect(sb: *mut SizeBufC) {
     let velocity = g_vector(OFS_PARM2);
     coords(sb, velocity);
     for count in 0..3 {
-        let idx = free_slot();
+        let idx = init::free_slot(f.kind, f.expire_time);
         if idx >= f.max_effects {
             PR_RunError(c"MAX_EFFECTS reached".as_ptr());
         }

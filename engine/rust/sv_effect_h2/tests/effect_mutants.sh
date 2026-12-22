@@ -3,28 +3,32 @@
 # Copyright (C) 2026 Hexenwail contributors.
 #
 # Proves the sv_effect_h2 differential harness can fail (#1152).  Applies
-# each mutant to engine/rust/src/sv_effect_h2.rs in turn, rebuilds the
+# each mutant to sv_effect_h2.rs or sv_effect_init.rs in turn, rebuilds the
 # archive with sv_effect_h2, runs run_diff_harness.sh (h2ded, no coverage
 # pass), and requires it to fail for every mutant except the CONTROL, which
-# only edits a comment and must survive.  The file is restored on exit.
+# only edits a comment and must survive.  The files are restored on exit.
 #
 #   bash engine/rust/sv_effect_h2/tests/effect_mutants.sh        # all mutants
 #   bash engine/rust/sv_effect_h2/tests/effect_mutants.sh 3 7    # mutants 3 and 7
 #
-# Not part of any gate (it rewrites a tracked source); run it when
-# sv_effect_h2.rs or diff_harness.c changes.  MUTANT_SEEDS sets the seed
+# Not part of any gate (it rewrites tracked sources); run it when a
+# source or diff_harness.c changes.  MUTANT_SEEDS sets the seed
 # count per run (default 300).  Needs perl, cargo, cc: run inside
 # `nix develop`.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
-src="$crate/src/sv_effect_h2.rs"
+host="$crate/src/sv_effect_h2.rs"
+init="$crate/src/sv_effect_init.rs"
+sources=("$host" "$init")
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
-orig="$work/sv_effect_h2.rs.orig"
-cp "$src" "$orig"
-trap 'cp "$orig" "$src"' EXIT
+for file in "${sources[@]}"; do cp "$file" "$work/"; done
+restore() {
+	for file in "${sources[@]}"; do cp "$work/${file##*/}" "$file"; done
+}
+trap restore EXIT
 
 # kind|name|perl -0 substitution
 # shellcheck disable=SC2016  # perl code, not shell
@@ -40,10 +44,10 @@ mutants=(
 	'KILL|smoke frame sent at protocol 18|s/if \*f\.protocol > f\.raven_111 \{\n                    MSG_WriteFloat/if *f.protocol >= f.raven_111 {\n                    MSG_WriteFloat/'
 	'KILL|fountain float angles for any js client|s/\*f\.js_protocol19 != 0 && \*f\.protocol == f\.raven_112/*f.js_protocol19 != 0/'
 	'KILL|snow flags as a short|s/MSG_WriteByte\(sb, \*int_at\(e, f\.rain_flags\)\)/MSG_WriteShort(sb, *int_at(e, f.rain_flags))/'
-	'KILL|a slot expiring now is not free|s/expire as c_double <= \*f\.time/(expire as c_double) < *f.time/'
-	'KILL|NaN to int is not INT_MIN|s/if f\.is_nan\(\) \|\| f >= 2147483648\.0/if f >= 2147483648.0/'
-	'KILL|bone avelocity from PARM4 again (#1201)|s/copy_parm_vec\(2, e, f\.missile_avelocity\)/copy_parm_vec(4, e, f.missile_avelocity)/'
-	'KILL|bones expire after 1|s/\*expire = \(\*f\.time \+ 10\.0\) as c_float;/*expire = (*f.time + 1.0) as c_float;/'
+	'INIT|a slot expiring now is not free|s/expire as c_double <= \*f\.time/(expire as c_double) < *f.time/'
+	'INIT|NaN to int is not INT_MIN|s/if f\.is_nan\(\) \|\| f >= 2147483648\.0/if f >= 2147483648.0/'
+	'INIT|bone avelocity from PARM4 again (#1201)|s/copy_parm_vec\(2, e, f\.missile_avelocity\)/copy_parm_vec(4, e, f.missile_avelocity)/'
+	'INIT|bones expire after 1|s/expire_in\(e, 10\.0\);/expire_in(e, 1.0);/'
 	'KILL|loaded chunk type masked to 7 bits|s/\*e\.add\(f\.chunk_type\) = \(u & 0xff\) as u8;/*e.add(f.chunk_type) = (u \& 0x7f) as u8;/'
 	'KILL|smoke saved 1.12 style at protocol 18|s/if \*f\.protocol > f\.raven_111 \|\| float_set/if *f.protocol >= f.raven_111 || float_set/'
 	'KILL|protocol-18 save drops the smoke frame again (#1158)|s/ \|\| float_set\(e, f\.smoke_frame\)//'
@@ -61,12 +65,12 @@ mutants=(
 	'KILL|truncated lightstyles leave the file open|s/        if fscanf\(f_, c"%32767s\\n"\.as_ptr\(\), str_\) != 1 \{\n            fclose\(f_\);/        if fscanf(f_, c"%32767s\\n".as_ptr(), str_) != 1 {/'
 	'KILL|a chunk forgets the last u|s/            CE_CHUNK => \{\n                bad \|= load_vec\(fh, e, f\.chunk_origin, sp\);/            CE_CHUNK => {\n                u = 0;\n                bad |= load_vec(fh, e, f.chunk_origin, sp);/'
 	'KILL|QC gets the slot plus one|s/\*g_float\(f\.ofs_return\) = idx as c_float;/*g_float(f.ofs_return) = (idx + 1) as c_float;/'
-	'KILL|rain color saturates|s/\*int_at\(e, f\.rain_color\) = int_f\(\*parm\(5\)\);/*int_at(e, f.rain_color) = *parm(5) as c_int;/'
+	'INIT|rain color saturates|s/\*at::<c_int>\(e, f\.rain_color\) = integer\(\*parm\(5\)\);/*at::<c_int>(e, f.rain_color) = *parm(5) as c_int;/'
 	'KILL|effect type saturates|s/let effect = byte_f\(\*parm\(0\)\);/let effect = *parm(0) as u8;/'
 	'KILL|load does not clear the table|s/    clear_effects\(\);\n\n    if fscanf/    if fscanf/'
 	'KILL|teleporter body skin not sent|s/                MSG_WriteFloat\(sb, \*float_at\(e, f\.tele_skinnum\)\);\n//'
-	'KILL|bad starteffect type claims its slot (#1158)|s/(    let expire = float_at\(e, f\.e_expire_time\);\n    match effect as c_int \{)/    *int_at(e, f.e_type) = effect as c_int;\n$1/'
-	'KILL|bad starteffect type sets the return (#1158)|s/(    let expire = float_at\(e, f\.e_expire_time\);\n    match effect as c_int \{)/    *g_float(f.ofs_return) = idx as c_float;\n$1/'
+	'KILL|bad starteffect type claims its slot (#1158)|s/    match effect as c_int \{/    *int_at(e, f.e_type) = effect as c_int;\n    match effect as c_int {/'
+	'KILL|bad starteffect type sets the return (#1158)|s/    match effect as c_int \{/    *g_float(f.ofs_return) = idx as c_float;\n    match effect as c_int {/'
 	'KILL|a repeated load index keeps the old slot (#1158)|s/        \/\/ #1158: a repeated index starts from a clear slot\.\n        ptr::write_bytes\(e, 0, f\.effect_size\);\n//'
 	'KILL|bad load index leaves the file open (#1158)|s/        \{\n            fclose\(fh\);\n            Host_Error\(c"%s: bad index"/        {\n            Host_Error(c"%s: bad index"/'
 	'KILL|bad load type leaves the file open (#1158)|s/                fclose\(fh\);\n                Host_Error\(c"%s: bad type"/                Host_Error(c"%s: bad type"/'
@@ -83,7 +87,10 @@ killed=0 survived=0 total=0
 for i in "${!mutants[@]}"; do
 	if [ ${#pick[@]} -gt 0 ] && ! printf '%s\n' "${pick[@]}" | grep -qx "$i"; then continue; fi
 	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
-	cp "$orig" "$src"
+	restore
+	src=$host
+	if [ "$kind" = INIT ]; then src=$init; fi
+	orig="$work/${src##*/}"
 	perl -0pi -e "$subst" "$src"
 	if cmp -s "$orig" "$src"; then
 		echo "FAIL: mutant $i ($name) did not apply" >&2; exit 1
