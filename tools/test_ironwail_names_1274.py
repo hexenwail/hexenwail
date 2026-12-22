@@ -34,8 +34,8 @@ gl_finish (engine/hexen2/gl_rmain.c, gl_rmisc.c, engine/h2shared/rg_frame.c)
     under gl_finish ahead of R_RenderScene, and RG_Finish instead under
     USE_SDL_GPU when R_GPU ().
 
-fly (engine/hexen2/host_cmd.c, engine/hexen2/server/host_cmd.c)
-  * Host_Fly_f from both files, lifted and run: toggles MOVETYPE_FLY /
+fly (engine/hexen2/host_admin.inc and both host_cmd.c files)
+  * Host_Fly_f with each host's command routing, lifted and run: toggles MOVETYPE_FLY /
     MOVETYPE_WALK, `fly 1` / `fly 0` set it (any non-zero atof is on), more
     arguments print usage and change nothing, deathmatch, coop and skill 3
     change nothing, and a console-typed fly is forwarded (client) or ignored
@@ -65,9 +65,10 @@ RGFRAME = "engine/h2shared/rg_frame.c"
 RGDEV = "engine/h2shared/rg_device.h"
 HOST = "engine/hexen2/host_cmd.c"
 HOSTDED = "engine/hexen2/server/host_cmd.c"
+ADMIN = "engine/hexen2/host_admin.inc"
 SVINPUT = "engine/rust/src/sv_input_h2.rs"
 SCORECARD = "history/ARE_WE_IRONWAIL_YET.md"
-FILES = (VIEW, DRAW, VIDSDL, RSURF, RMAIN, RMISC, RGFRAME, RGDEV, HOST, HOSTDED, SVINPUT, SCORECARD)
+FILES = (VIEW, DRAW, VIDSDL, RSURF, RMAIN, RMISC, RGFRAME, RGDEV, HOST, HOSTDED, ADMIN, SVINPUT, SCORECARD)
 
 
 def compiler():
@@ -460,12 +461,15 @@ def check_fly(t, cc, work):
     errs = []
     for rel, define in ((HOST, "#define CLIENT\n"), (HOSTDED, "")):
         src = t[rel]
-        fly = function(src, r"static void Host_Fly_f \(void\)")
-        if not fly:
-            errs.append("%s: no Host_Fly_f" % rel)
+        player = function(src, r"static qboolean Host_PlayerCommand \(void\)")
+        gate = function(t[ADMIN], r"static qboolean Host_CheatAllowed \(qboolean allow_coop\)")
+        fly = function(t[ADMIN], r"static void Host_Fly_f \(void\)")
+        if not (player and gate and fly):
+            errs.append("%s: missing fly handler or command policy" % rel)
             continue
         errs += ["%s: %s" % (rel, e) for e in
-                 run_c(cc, work, "fly_" + ("client" if define else "ded"), define + FLY_HARNESS.replace("@@FLY@@", fly))]
+                 run_c(cc, work, "fly_" + ("client" if define else "ded"),
+                       define + FLY_HARNESS.replace("@@FLY@@", player + gate + fly))]
         init = function(src, r"void Host_InitCommands \(void\)") or ""
         if 'Cmd_AddCommand ("fly", Host_Fly_f);' not in init:
             errs.append("%s: Host_InitCommands does not register fly" % rel)
@@ -475,19 +479,15 @@ def check_fly(t, cc, work):
 
 
 FLY_MUTANTS = [
-    (HOST, "\tif (*sv_globals.deathmatch || *sv_globals.coop || skill.integer > 2)\n\t\treturn;\n\n\tswitch",
-     "\tif (*sv_globals.deathmatch || skill.integer > 2)\n\t\treturn;\n\n\tswitch", "coop allowed (client)"),
-    (HOSTDED, "\tif (*sv_globals.deathmatch || *sv_globals.coop || skill.integer > 2)\n\t\treturn;\n\n\tswitch",
-     "\tif (*sv_globals.deathmatch || *sv_globals.coop)\n\t\treturn;\n\n\tswitch", "skill 3 allowed (dedicated)"),
-    (HOST, "\tsv_player->v.movetype = on ? MOVETYPE_FLY : MOVETYPE_WALK;",
+    (ADMIN, "(allow_coop || !*sv_globals.coop)", "true", "coop allowed"),
+    (ADMIN, "skill.integer <= 2", "skill.integer <= 3", "skill 3 allowed"),
+    (ADMIN, "\tsv_player->v.movetype = on ? MOVETYPE_FLY : MOVETYPE_WALK;",
      "\tsv_player->v.movetype = on ? MOVETYPE_FLY : MOVETYPE_NOCLIP;", "off goes to noclip"),
-    (HOST, "\t\ton = (atof (Cmd_Argv(1)) != 0);", "\t\ton = (atoi (Cmd_Argv(1)) != 0);", "fly 0.5 read as off"),
-    (HOSTDED, "\t\ton = (sv_player->v.movetype != MOVETYPE_FLY);", "\t\ton = true;", "no toggle (dedicated)"),
+    (ADMIN, "\t\ton = (atof (Cmd_Argv(1)) != 0);", "\t\ton = (atoi (Cmd_Argv(1)) != 0);", "fly 0.5 read as off"),
+    (ADMIN, "\t\ton = (sv_player->v.movetype != MOVETYPE_FLY);", "\t\ton = true;", "no toggle"),
     (HOST, '\tCmd_AddCommand ("fly", Host_Fly_f);\n', "", "client never registers fly"),
     (HOSTDED, '\tCmd_AddCommand ("fly", Host_Fly_f);\n', "", "dedicated never registers fly"),
-    (HOST, "\tif (cmd_source == src_command)\n\t{\n\t\tCmd_ForwardToServer ();\n\t\treturn;\n\t}\n\n\tif (*sv_globals.deathmatch || *sv_globals.coop || skill.integer > 2)\n\t\treturn;\n\n\tswitch",
-     "\tif (*sv_globals.deathmatch || *sv_globals.coop || skill.integer > 2)\n\t\treturn;\n\n\tswitch",
-     "typed fly not forwarded"),
+    (HOST, "\tCmd_ForwardToServer ();\n\treturn false;\n}", "\treturn false;\n}", "typed fly not forwarded"),
 ]
 
 ITEMS = (

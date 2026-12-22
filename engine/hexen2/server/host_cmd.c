@@ -106,101 +106,28 @@ static void Host_Status_f (void)
 }
 
 
-/*
-==================
-Host_God_f
-
-Sets client to godmode
-==================
-*/
-static void Host_God_f (void)
+/* The dedicated console has no local player to forward commands for. */
+static qboolean Host_PlayerCommand (void)
 {
-	if (cmd_source == src_command)
-		return;
-
-	if (*sv_globals.deathmatch || *sv_globals.coop || skill.integer > 2)
-		return;
-
-	sv_player->v.flags = (int)sv_player->v.flags ^ FL_GODMODE;
-	if (!((int)sv_player->v.flags & FL_GODMODE) )
-		SV_ClientPrintf (0, "godmode OFF\n");
-	else
-		SV_ClientPrintf (0, "godmode ON\n");
+	return cmd_source != src_command;
 }
 
-static void Host_Notarget_f (void)
+static qboolean Host_DedicatedConsole (void)
 {
-	if (cmd_source == src_command)
-		return;
-
-	if (*sv_globals.deathmatch || skill.integer > 2)
-		return;
-
-	sv_player->v.flags = (int)sv_player->v.flags ^ FL_NOTARGET;
-	if (!((int)sv_player->v.flags & FL_NOTARGET) )
-		SV_ClientPrintf (0, "notarget OFF\n");
-	else
-		SV_ClientPrintf (0, "notarget ON\n");
+	return true;
 }
 
-static void Host_Noclip_f (void)
+static const char *Host_KickOperator (void)
 {
-	if (cmd_source == src_command)
-		return;
-
-	if (*sv_globals.deathmatch || *sv_globals.coop || skill.integer > 2)
-		return;
-
-	if (sv_player->v.movetype != MOVETYPE_NOCLIP)
+	if (!sv.active)
 	{
-		sv_player->v.movetype = MOVETYPE_NOCLIP;
-		SV_ClientPrintf (0, "noclip ON\n");
+		Con_Printf ("Server not active\n");
+		return NULL;
 	}
-	else
-	{
-		sv_player->v.movetype = MOVETYPE_WALK;
-		SV_ClientPrintf (0, "noclip OFF\n");
-	}
+	return "Console";
 }
 
-/*
-==================
-Host_Fly_f
-
-Ironwail's fly: toggle MOVETYPE_FLY, or set it with `fly 1` / `fly 0`.  Only
-the movetype changes, as upstream; Raven's own flight cheat (impulse 39,
-player_fly in impulse.hc) also gives a 100 upward push and a hover bob, and
-the Ring of Flight keeps its own timer, which still ends in MOVETYPE_WALK.
-Neither is touched here, so the three can be mixed without one stranding the
-other.  Cheat-gated like noclip and impulse 39, not like upstream's
-deathmatch-only test: single player, skill <= 2.  GitHub #1274.
-==================
-*/
-static void Host_Fly_f (void)
-{
-	qboolean	on;
-
-	if (cmd_source == src_command)
-		return;
-
-	if (*sv_globals.deathmatch || *sv_globals.coop || skill.integer > 2)
-		return;
-
-	switch (Cmd_Argc())
-	{
-	case 1:
-		on = (sv_player->v.movetype != MOVETYPE_FLY);
-		break;
-	case 2:
-		on = (atof (Cmd_Argv(1)) != 0);
-		break;
-	default:
-		SV_ClientPrintf (0, "fly [value] : toggle fly mode. values: 0 = off, 1 = on\n");
-		return;
-	}
-	sv_player->v.movetype = on ? MOVETYPE_FLY : MOVETYPE_WALK;
-	SV_ClientPrintf (0, "flymode %s\n", on ? "ON" : "OFF");
-}
+#include "host_admin.inc"
 
 
 /*
@@ -1230,152 +1157,6 @@ static void Host_Class_f (void)
 	MSG_WriteByte (&sv.reliable_datagram, (byte)newClass);
 }
 
-static void Host_Say (qboolean teamonly)
-{
-	int		j;
-	client_t	*client;
-	client_t	*save;
-	const char	*p;
-	char		text[64], *p2;
-	qboolean	quoted;
-	qboolean	fromServer = false;
-
-	if (cmd_source == src_command)
-	{
-		fromServer = true;
-		teamonly = false;
-	}
-
-	if (Cmd_Argc () < 2)
-		return;
-
-	save = host_client;
-
-	p = Cmd_Args();
-// remove quotes if present
-	quoted = false;
-	if (*p == '\"')
-	{
-		p++;
-		quoted = true;
-	}
-// turn on color set 1
-	if (!fromServer)
-		q_snprintf (text, sizeof(text), "\001%s: %s", save->name, p);
-	else
-		q_snprintf (text, sizeof(text), "\001<%s> %s", hostname.string, p);
-
-// check length & truncate if necessary
-	j = (int) strlen(text);
-	if (j >= (int) sizeof(text) - 1)
-	{
-		text[sizeof(text) - 2] = '\n';
-		text[sizeof(text) - 1] = '\0';
-	}
-	else
-	{
-		p2 = text + j;
-		while ((const char *)p2 > (const char *)text &&
-			(p2[-1] == '\r' || p2[-1] == '\n' || (p2[-1] == '\"' && quoted)) )
-		{
-			if (p2[-1] == '\"' && quoted)
-				quoted = false;
-			p2[-1] = '\0';
-			p2--;
-		}
-		p2[0] = '\n';
-		p2[1] = '\0';
-	}
-
-	for (j = 0, client = svs.clients; j < svs.maxclients; j++, client++)
-	{
-		if (!client || !client->active || !client->spawned)
-			continue;
-		if (teamplay.integer && teamonly && client->edict->v.team != save->edict->v.team)
-			continue;
-		host_client = client;
-		SV_ClientPrintf (0, "%s", text);
-	}
-	host_client = save;
-
-	Sys_Printf("%s", &text[1]);
-}
-
-
-static void Host_Say_f (void)
-{
-	Host_Say(false);
-}
-
-
-static void Host_Say_Team_f (void)
-{
-	Host_Say(true);
-}
-
-
-static void Host_Tell_f (void)
-{
-	int		j;
-	client_t	*client;
-	client_t	*save;
-	const char	*p;
-	char		text[64], *p2;
-	qboolean	quoted;
-
-	if (cmd_source == src_command)
-		return;
-
-	if (Cmd_Argc () < 3)
-		return;
-
-	p = Cmd_Args();
-// remove quotes if present
-	quoted = false;
-	if (*p == '\"')
-	{
-		p++;
-		quoted = true;
-	}
-	q_snprintf (text, sizeof(text), "%s: %s", host_client->name, p);
-
-// check length & truncate if necessary
-	j = (int) strlen(text);
-	if (j >= (int) sizeof(text) - 1)
-	{
-		text[sizeof(text) - 2] = '\n';
-		text[sizeof(text) - 1] = '\0';
-	}
-	else
-	{
-		p2 = text + j;
-		while ((const char *)p2 > (const char *)text &&
-			(p2[-1] == '\r' || p2[-1] == '\n' || (p2[-1] == '\"' && quoted)) )
-		{
-			if (p2[-1] == '\"' && quoted)
-				quoted = false;
-			p2[-1] = '\0';
-			p2--;
-		}
-		p2[0] = '\n';
-		p2[1] = '\0';
-	}
-
-	save = host_client;
-	for (j = 0, client = svs.clients; j < svs.maxclients; j++, client++)
-	{
-		if (!client->active || !client->spawned)
-			continue;
-		if (q_strcasecmp(client->name, Cmd_Argv(1)))
-			continue;
-		host_client = client;
-		SV_ClientPrintf (0, "%s", text);
-		break;
-	}
-	host_client = save;
-}
-
-
 /*
 ==================
 Host_Color_f
@@ -1413,59 +1194,6 @@ static void Host_Color_f (void)
 	MSG_WriteByte (&sv.reliable_datagram, svc_updatecolors);
 	MSG_WriteByte (&sv.reliable_datagram, host_client - svs.clients);
 	MSG_WriteByte (&sv.reliable_datagram, host_client->colors);
-}
-
-/*
-==================
-Host_Kill_f
-==================
-*/
-static void Host_Kill_f (void)
-{
-	if (cmd_source == src_command)
-		return;
-
-	if (sv_player->v.health <= 0 && sv_player->v.deadflag != DEAD_NO)
-	{
-		SV_ClientPrintf (0, "Can't suicide -- already dead!\n");
-		return;
-	}
-
-	*sv_globals.time = sv.time;
-	*sv_globals.self = EDICT_TO_PROG(sv_player);
-	PR_ExecuteProgram (*sv_globals.ClientKill, "ClientKill");
-}
-
-
-/*
-==================
-Host_Pause_f
-==================
-*/
-static void Host_Pause_f (void)
-{
-	if (cmd_source == src_command)
-		return;
-
-	if (!pausable.integer)
-		SV_ClientPrintf (0, "Pause not allowed.\n");
-	else
-	{
-		sv.paused ^= 1;
-
-		if (sv.paused)
-		{
-			SV_BroadcastPrintf ("%s paused the game\n", PR_GetString(sv_player->v.netname));
-		}
-		else
-		{
-			SV_BroadcastPrintf ("%s unpaused the game\n",PR_GetString(sv_player->v.netname));
-		}
-
-	// send notification to all clients
-		MSG_WriteByte (&sv.reliable_datagram, svc_setpause);
-		MSG_WriteByte (&sv.reliable_datagram, sv.paused);
-	}
 }
 
 //===========================================================================
@@ -1645,149 +1373,6 @@ static void Host_Begin_f (void)
 
 	PR_RestoreTorchSound ();
 	host_client->spawned = true;
-}
-
-//===========================================================================
-
-
-/*
-==================
-Host_Kick_f
-
-Kicks a user off of the server
-==================
-*/
-static void Host_Kick_f (void)
-{
-	const char	*who;
-	const char	*message = NULL;
-	client_t	*save;
-	int			i;
-	qboolean	byNumber = false;
-
-	if (cmd_source == src_command)
-	{
-		if (!sv.active)
-		{
-			Con_Printf("Server not active\n");
-			return;
-		}
-	}
-	else if (*sv_globals.deathmatch)
-		return;
-
-	save = host_client;
-
-	if (Cmd_Argc() > 2 && strcmp(Cmd_Argv(1), "#") == 0)
-	{
-		i = atof(Cmd_Argv(2)) - 1;
-		if (i < 0 || i >= svs.maxclients)
-			return;
-		if (!svs.clients[i].active)
-			return;
-		host_client = &svs.clients[i];
-		byNumber = true;
-	}
-	else
-	{
-		for (i = 0, host_client = svs.clients; i < svs.maxclients; i++, host_client++)
-		{
-			if (!host_client->active)
-				continue;
-			if (q_strcasecmp(host_client->name, Cmd_Argv(1)) == 0)
-				break;
-		}
-	}
-
-	if (i < svs.maxclients)
-	{
-		if (cmd_source == src_command)
-			who = "Console";
-		else
-			who = save->name;
-
-		// can't kick yourself!
-		if (host_client == save)
-			return;
-
-		if (Cmd_Argc() > 2)
-		{
-			message = COM_Parse(Cmd_Args());
-			if (byNumber)
-			{
-				message++;			// skip the #
-				while (*message == ' ')		// skip white space
-					message++;
-				message += strlen(Cmd_Argv(2));	// skip the number
-			}
-			while (*message && *message == ' ')
-				message++;
-		}
-		if (message)
-			SV_ClientPrintf (0, "Kicked by %s: %s\n", who, message);
-		else
-			SV_ClientPrintf (0, "Kicked by %s\n", who);
-		SV_DropClient (false);
-	}
-
-	host_client = save;
-}
-
-/*
-===============================================================================
-
-DEBUGGING TOOLS
-
-===============================================================================
-*/
-
-/*
-==================
-Host_Give_f
-==================
-*/
-static void Host_Give_f (void)
-{
-	const char	*t;
-	int	v;
-
-	if (cmd_source == src_command)
-		return;
-
-	if (*sv_globals.deathmatch || skill.integer > 2)
-		return;
-
-	t = Cmd_Argv(1);
-	v = atoi (Cmd_Argv(2));
-
-	switch (t[0])
-	{
-		case '0':
-		case '1':
-		case '2':
-		case '3':
-		case '4':
-		case '5':
-		case '6':
-		case '7':
-		case '8':
-		case '9':
-			if (t[0] >= '2')
-			   sv_player->v.items = (int)sv_player->v.items | (IT_SHOTGUN << (t[0] - '2'));
-			break;
-		case 's':
-		case 'n':
-		case 'l':
-		case 'r':
-		case 'm':
-			break;
-		case 'h':
-			sv_player->v.health = v;
-			break;
-		case 'c':
-		case 'p':
-			break;
-	}
 }
 
 //=============================================================================
