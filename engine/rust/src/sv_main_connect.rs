@@ -275,17 +275,9 @@ unsafe fn clmsg(client: *mut u8, member: usize) -> *mut SizeBufC {
     client.add(member) as *mut SizeBufC
 }
 
-/// A float entvars_t member, by offset from `v`.
-#[inline(always)]
-unsafe fn vf(ent: *mut u8, member: usize) -> f32 {
-    *ent.add(facts().edict_v + member).cast::<f32>()
-}
-
-/// An int entvars_t member (model, a string_t).
-#[inline(always)]
-unsafe fn vi(ent: *mut u8, member: usize) -> c_int {
-    *ent.add(facts().edict_v + member).cast::<c_int>()
-}
+#[path = "sv_edict_fields.rs"]
+mod fields;
+use fields::{vf, vi};
 
 /// edict_t's `free` qboolean at an absolute offset from the edict start
 /// (it is NOT in entvars_t).
