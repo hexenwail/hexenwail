@@ -17,11 +17,9 @@
  * signon state, and the two logs (network/console) -- to a file; the
  * parent compares the two files byte for byte.
  *
- * Sys_Error and Host_Error are capture-and-record stubs: they serialize
- * the logs to the output file, then abort.  A case both sides abort is a
- * pass only when both children exit with the same signal and their logs
- * match byte for byte -- the full-server and signon-overflow paths are
- * tested this way.
+ * Sys_Error and Host_Error record the logs and exit with status 42.
+ * Baseline errors also capture the edicts and signon buffers at the
+ * point of failure, before the next entity can be processed.
  *
  * The NET_* stubs are scripted per case.  MSG_Write* and SZ_* are the
  * already-ported Rust, held to their C by their own harnesses.
@@ -213,12 +211,16 @@ static void out_sizebuf (const sizebuf_t *sb)
 	out_int (sb->maxsize);
 	out_bytes (sb->data, (size_t)(sb->cursize < 0 ? 0 : sb->cursize));
 }
-/* write whatever we have so far (the logs) and abort: the error-path
- * stubs call this so both sides' abort cases can be compared.  Uses
+static int	case_kind;	/* 0..6, 7 = formatters (no fork) */
+static void out_baseline (void);
+
+/* Write the error snapshot so both sides' abort cases can be compared.
  * exit(42), not abort(), so the gcov exit handler dumps coverage. */
 static void out_write_and_abort (void)
 {
 	FILE *f = fopen (out_path, "wb");
+	if (case_kind == 5)
+		out_baseline ();
 	if (f) {
 		fwrite (outbuf, 1, outlen, f);
 		fclose (f);
@@ -590,7 +592,6 @@ static void setup_ex_items (int n)
 }
 
 /* ---- case setup ---- */
-static int	case_kind;	/* 0..6, 7 = formatters (no fork) */
 static int	case_client;	/* the client under test */
 static int	case_length;	/* SV_ReserveSignonSpace's length */
 static const char *case_name;	/* SV_ModelIndex's name */
@@ -636,7 +637,7 @@ char *va (const char *fmt, ...)
 	return buf;
 }
 
-static void setup_case (uint64_t seed)
+static void setup_base (uint64_t seed)
 {
 	int i;
 	rng_seed (seed);
@@ -689,6 +690,12 @@ static void setup_case (uint64_t seed)
 
 	for (i = 0; i < MAXHARNESSCLIENTS; i++)
 		setup_client (i);
+}
+
+static void setup_case (uint64_t seed)
+{
+	int i;
+	setup_base (seed);
 
 	if (case_kind == 1) {
 		/* pending sockets: 0..3, then NULL */
@@ -829,6 +836,17 @@ static void setup_case (uint64_t seed)
 /* ---- per-side serialization ---- */
 static int	case_retval;
 
+static void out_baseline (void)
+{
+	int i;
+	out_int (sv.num_signon_buffers);
+	out_bytes (sv.signon_size, sizeof sv.signon_size);
+	for (i = 0; i < sv.num_signon_buffers; i++)
+		out_bytes (sv.signon_bufs[i], sv.signon_size[i]);
+	out_sizebuf (&sv.signon);
+	out_bytes (edicts, sizeof edicts);
+}
+
 static void serialize_side (void)
 {
 	int i;
@@ -861,8 +879,7 @@ static void serialize_side (void)
 		out_int (c->signon_buffer);
 		out_int (c->sendsignon);
 	} else if (case_kind == 5) {
-		out_sizebuf (&sv.signon);
-		out_bytes (edicts, sizeof edicts);
+		out_baseline ();
 	} else if (case_kind == 6) {
 		out_int (sendtoall_called);
 		out_int (sendtoall_cursize);
@@ -941,8 +958,9 @@ static void run_child (void)
 /* ---- main: generate cases, fork both sides, compare ---- */
 static long	cases_run, cases_pass;
 
-static int run_one_case (uint64_t seed, int kind, const char *tmpdir)
+static int compare_case (uint64_t seed, const char *tmpdir)
 {
+	int kind = case_kind;
 	pid_t pid;
 	int status, c_status;
 	char path_c[300], path_r[300];
@@ -953,11 +971,6 @@ static int run_one_case (uint64_t seed, int kind, const char *tmpdir)
 
 	snprintf (path_c, sizeof path_c, "%s/case.out", tmpdir);
 	snprintf (path_r, sizeof path_r, "%s/rust.out", tmpdir);
-
-	case_kind = kind;
-	if (kind == 0 || kind == 4)
-		case_client = (int)(seed % MAXHARNESSCLIENTS);
-	setup_case (seed);
 
 	harness_side = 0;
 	snprintf (out_path, sizeof out_path, "%s", path_c);
@@ -974,12 +987,6 @@ static int run_one_case (uint64_t seed, int kind, const char *tmpdir)
 		return 1;
 	}
 	c_status = status;
-
-	/* rebuild the identical setup for the Rust side */
-	case_kind = kind;
-	if (kind == 0 || kind == 4)
-		case_client = (int)(seed % MAXHARNESSCLIENTS);
-	setup_case (seed);
 
 	harness_side = 1;
 	snprintf (out_path, sizeof out_path, "%s", path_r);
@@ -1050,6 +1057,15 @@ static int run_one_case (uint64_t seed, int kind, const char *tmpdir)
 	}
 	cases_pass++;
 	return 0;
+}
+
+static int run_one_case (uint64_t seed, int kind, const char *tmpdir)
+{
+	case_kind = kind;
+	if (kind == 0 || kind == 4)
+		case_client = (int)(seed % MAXHARNESSCLIENTS);
+	setup_case (seed);
+	return compare_case (seed, tmpdir);
 }
 
 /* ---- kind 7: the %4.2f / %i / %02d formatters, in-process ----
@@ -1136,6 +1152,128 @@ static int test_formatters (void)
 	return bad != 0;
 }
 
+static void setup_baseline (int room)
+{
+	int i;
+	entvars_t *world;
+
+	case_kind = 5;
+	setup_base (0xBA5E);
+	sv_protocol = PROTOCOL_RAVEN_112;
+	svs.maxclients = 3;
+	sv.num_edicts = 6;
+	for (i = 0; i < sv.num_edicts; i++)
+		memset (&edicts[i].baseline, 0xA5, sizeof edicts[i].baseline);
+	sv.signon.cursize = MAX_SIGNON_SIZE - room;
+	memset (sv.signon.data, 0x5A, sv.signon.cursize);
+
+	/* World and last player must survive a zero modelindex; the first
+	 * non-player must not. A player with a valid model still sends 0. */
+	setup_precache (1, 0);
+	world = &edicts[0].v;
+	world->model = sizeof ("puzzle1");
+	world->frame = 12;
+	world->skin = 34;
+	world->scale = 0.5f;
+	world->drawflags = 56;
+	world->abslight = 0.5f;
+	VectorSet (world->origin, 1.125f, -2.25f, 64.0f);
+	VectorSet (world->angles, -45.5f, 90.25f, 360.5f);
+
+	edicts[1].v.modelindex = 1;
+	edicts[1].v.model = world->model;
+	edicts[1].v.frame = 257.75f;
+	edicts[1].v.skin = -3.75f;
+	edicts[1].v.drawflags = 258.5f;
+	/* Both products round up to an integer in float, but not double. */
+	edicts[1].v.scale = 0.29f;
+	edicts[1].v.abslight = 257.0f / 255.0f;
+	edicts[2].free = true;
+	edicts[3].v.frame = NAN;
+	edicts[3].v.skin = INFINITY;
+	edicts[3].v.drawflags = -INFINITY;
+	edicts[3].v.scale = INFINITY;
+	edicts[3].v.abslight = NAN;
+	edicts[4].v.modelindex = -0.0f;
+
+	/* NaN is truthy. Look up a model requiring both bytes of the short. */
+	for (i = 2; i < 258; i++)
+		sv.model_precache[i] = "unused";
+	sv.model_precache[258] = "models/v_w1.mdl";
+	edicts[5].v.modelindex = NAN;
+	edicts[5].v.model = world->model + sizeof ("models/v_w0.mdl");
+	edicts[5].v.frame = 0x1p32f;
+	edicts[5].v.scale = -0x1p32f;
+	edicts[5].v.abslight = 0x1p32f;
+}
+
+static int directed_baselines (const char *tmpdir)
+{
+	/* Native records occupy 20 bytes but reserve 24. With 43 left in
+	 * the last buffer, the first record fits and the second must fail
+	 * after setting its baseline, alpha and ClearCount. */
+	static const struct {
+		int room, last, alpha_present;
+		float alpha;
+	} cases[] = {
+		{24, 0, 1, 0.25f}, {23, 0, 0, 0},
+		{44, 0, 1, -0.0f}, {43, 1, 1, 0.75f},
+		{100, 0, 1, -1.0f}, {100, 0, 1, 1.5f}, {100, 0, 1, NAN},
+	};
+	size_t i;
+	int bad = 0;
+	for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+		setup_baseline (cases[i].room);
+		if (cases[i].last) {
+			sv.num_signon_buffers = MAX_SIGNON_BUFFERS - 1;
+			sv.signon.data = sv.signon_bufs[sv.num_signon_buffers];
+			memset (sv.signon.data, 0x5A, sv.signon.cursize);
+		}
+		stub_alpha_present = cases[i].alpha_present;
+		stub_alpha_value = cases[i].alpha;
+		bad |= compare_case (0xBA5E1000ULL + i, tmpdir);
+	}
+	return bad;
+}
+
+/* The frozen C predates jsHexen2. Check its protocol-19 sibling against
+ * a wire example instead: float angles, no alpha byte, and two bytes
+ * left for the signon trailer. */
+static int test_js_baseline (void)
+{
+	static const byte record[] = {
+		svc_spawnbaseline, 0, 0, 1, 0, 12, 0, 34, 50, 56, 127,
+		9, 0, 0, 0, 0x36, 0xC2,		/* 1.125, -45.5 */
+		0xEE, 0xFF, 0, 0x80, 0xB4, 0x42,	/* -2.25, 90.25 */
+		0, 2, 0, 0x40, 0xB4, 0x43,	/* 64, 360.5 */
+	};
+	int roll;
+	for (roll = 0; roll <= 1; roll++) {
+		int prefix, start;
+		setup_baseline (sizeof record + 2 - roll);
+		svs.js_protocol19 = true;
+		sv.num_edicts = 1;
+		stub_alpha_present = 1;
+		stub_alpha_value = 0.25f;
+		prefix = sv.signon.cursize;
+		start = roll ? 0 : prefix;
+		SV_CreateBaseline ();
+		cases_run++;
+		if (sv.num_signon_buffers != roll ||
+		    sv.signon_size[0] != (roll ? prefix : 0) ||
+		    sv.signon.data != sv.signon_bufs[roll] ||
+		    sv.signon.cursize != start + (int)sizeof record ||
+		    sv.signon.overflowed || edicts[0].baseline.alpha != 65 ||
+		    memcmp (sv.signon.data + start, record, sizeof record)) {
+			printf ("jsHexen2 baseline mismatch with %d bytes free\n",
+				MAX_SIGNON_SIZE - prefix);
+			return 1;
+		}
+		cases_pass++;
+	}
+	return 0;
+}
+
 /* Directed cases the generator is unlikely to hit. */
 static int directed (const char *tmpdir)
 {
@@ -1162,6 +1300,8 @@ static int directed (const char *tmpdir)
 	for (seed = 0; seed < 20; seed++)
 		bad |= run_one_case (0x51610000ULL + seed, 4, tmpdir);
 	/* baseline edges */
+	bad |= directed_baselines (tmpdir);
+	bad |= test_js_baseline ();
 	for (seed = 0; seed < 20; seed++)
 		bad |= run_one_case (0xBA5E0000ULL + seed, 5, tmpdir);
 	/* reconnect */
