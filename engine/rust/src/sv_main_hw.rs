@@ -869,6 +869,7 @@
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
+use crate::c_cast::{cvt_c, cvt_c_f64};
 use crate::cvar::CvarC;
 use crate::info_str::{
     sv_highchars_integer, Info_RemoveKey, Info_RemovePrefixedKeys, Info_SetValueForKey, Info_SetValueForStarKey,
@@ -1247,42 +1248,6 @@ const INFO_BUF: usize = 512;
 #[inline(always)]
 unsafe fn f() -> &'static SvMainHwFacts {
     &*(&raw const SvMainHw_TargetFacts)
-}
-
-/// C's `(int) f` of a float as x86 performs it (as in c_cast.rs):
-/// cvttss2si, truncating, INT_MIN for NaN or anything past the int range;
-/// elsewhere Rust's saturating `as`, which is what wasm32 and aarch64 do.
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[inline(always)]
-fn cvt_c(x: f32) -> c_int {
-    if x.is_nan() || x >= 2147483648.0 || x < -2147483648.0 {
-        c_int::MIN
-    } else {
-        x as c_int
-    }
-}
-
-#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-#[inline(always)]
-fn cvt_c(x: f32) -> c_int {
-    x as c_int
-}
-
-/// C's `(int) d` of a double: cvttsd2si on x86, as cvt_c.
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[inline(always)]
-fn cvt_c_f64(x: f64) -> c_int {
-    if x.is_nan() || x >= 2147483648.0 || x <= -2147483649.0 {
-        c_int::MIN
-    } else {
-        x as c_int
-    }
-}
-
-#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-#[inline(always)]
-fn cvt_c_f64(x: f64) -> c_int {
-    x as c_int
 }
 
 #[inline(always)]

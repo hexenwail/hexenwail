@@ -78,7 +78,8 @@ use core::ffi::{c_char, c_int, c_long, c_uint};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sv_main_sound::{js_protocol19, write_angle};
 use crate::sizebuf::SizeBufC;
-use crate::c_cast::{cvt_c, cvt_c_f64};
+use crate::c_cast::cvt_c;
+use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::world_hull::facts;
 
 /// `MAX_CLIENT_STATES` and `MAX_FRAMES`, protocol.h; the harness checks the
@@ -449,30 +450,6 @@ unsafe fn entity_priority(ent: *mut u8, org: &[f32; 3], is_clent: bool) -> c_int
         return NETSORT_BINS - 1;
     }
     cvt_c(dist)
-}
-
-/// ENTALPHA_ENCODE: 0 stays the default; anything else maps 0..1 onto
-/// 1..255, through Q_rint.
-fn entalpha_encode(f: &SvMainEntsFacts, a: f32) -> u8 {
-    if a == 0.0 {
-        return f.entalpha_default as u8;
-    }
-    let x = a * 254.0 + 1.0;
-    // CLAMP(1, x, 255), a float
-    let c: f32 = if x < 1.0 {
-        1.0
-    } else if x > 255.0 {
-        255.0
-    } else {
-        x
-    };
-    // Q_rint
-    let r = if c > 0.0 {
-        cvt_c_f64(c as f64 + 0.5)
-    } else {
-        cvt_c_f64(c as f64 - 0.5)
-    };
-    r as u8
 }
 
 // --- the entity updates -----------------------------------------------------
@@ -860,8 +837,8 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 (*set_ent).modelindex = temp_index as i16;
             }
 
-            let scale = cvt_c_f64(vf(ent, f.v_scale) as f64 * 100.0) & 255;
-            let abslight = cvt_c_f64(vf(ent, f.v_abslight) as f64 * 255.0) & 255;
+            let scale = percent_byte(vf(ent, f.v_scale));
+            let abslight = light_byte(vf(ent, f.v_abslight));
             if (*ref_ent).scale as c_int != scale || (*ref_ent).abslight as c_int != abslight {
                 bits |= f.u_scale;
                 (*set_ent).scale = scale as u8;
@@ -877,7 +854,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 let newalpha = if val.is_null() {
                     f.entalpha_default as u8
                 } else {
-                    entalpha_encode(f, *val)
+                    entalpha_encode(f.entalpha_default, *val)
                 };
                 if (*ref_ent).alpha != newalpha {
                     bits |= f.u_alpha;
@@ -1014,9 +991,8 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 MSG_WriteByte(msg, (remaining * 255.0 + 0.5) as u8 as c_int);
             }
             if bits & f.u_scale != 0 {
-                // scale and abslight
-                MSG_WriteByte(msg, cvt_c_f64(vf(ent, f.v_scale) as f64 * 100.0) & 255);
-                MSG_WriteByte(msg, cvt_c_f64(vf(ent, f.v_abslight) as f64 * 255.0) & 255);
+                MSG_WriteByte(msg, scale);
+                MSG_WriteByte(msg, abslight);
             }
             if !js && bits & f.u_alpha != 0 {
                 MSG_WriteByte(msg, (*set_ent).alpha as c_int);

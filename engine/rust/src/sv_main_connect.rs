@@ -65,12 +65,12 @@
 
 use core::ffi::{c_char, c_double, c_int, c_uchar, c_uint, c_ushort, c_void};
 
-use crate::c_cast::cvt_c_f64;
 use crate::msg_io::{
     MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat,
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
+use crate::sv_appearance::entalpha_encode;
 use crate::sv_main_sound::{js_protocol19, write_angle, SvMain_JSProtocol19, SV_MaxDatagram, SV_MaxReliableMessage};
 
 #[path = "sv_model_index.rs"]
@@ -800,31 +800,6 @@ unsafe fn sv_connect_client(clientnum: c_int) {
     // The commented-out PR_ExecuteProgram block is dead code; not ported.
 
     SV_SendServerinfo(client);
-}
-
-/// ENTALPHA_ENCODE, as sv_main_ents.rs's `entalpha_encode` (slice B):
-/// 0 stays the default; anything else maps 0..1 onto 1..255, through
-/// Q_rint.
-fn entalpha_encode(default: c_int, a: f32) -> u8 {
-    if a == 0.0 {
-        return default as u8;
-    }
-    let x = a * 254.0 + 1.0;
-    // CLAMP(1, x, 255), a float
-    let c: f32 = if x < 1.0 {
-        1.0
-    } else if x > 255.0 {
-        255.0
-    } else {
-        x
-    };
-    // Q_rint
-    let r = if c > 0.0 {
-        cvt_c_f64(c as f64 + 0.5)
-    } else {
-        cvt_c_f64(c as f64 - 0.5)
-    };
-    r as u8
 }
 
 /// SV_CheckForNewClients: accept pending sockets into free client slots.

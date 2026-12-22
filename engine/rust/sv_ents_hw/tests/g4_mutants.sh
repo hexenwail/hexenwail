@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Proves the sv_ents_hw slice G4 differential harness can fail (#469).
-# Applies each mutant to sv_ents_hw.rs or sv_fat_pvs.rs, rebuilds the
+# Applies each mutant to sv_ents_hw.rs or a shared module, rebuilds the
 # archive with sv_ents_hw,world_trace_hw, runs run_g4_harness.sh without the
 # coverage pass, and requires a MISMATCH -- a difference between the Rust and
 # the C -- for every mutant except the CONTROL, which only edits a comment
@@ -41,7 +41,8 @@ host="$crate/src/sv_ents_hw.rs"
 visibility="$crate/src/sv_fat_pvs.rs"
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
-sources=("$host" "$visibility")
+appearance="$crate/src/sv_appearance.rs"
+sources=("$host" "$visibility" "$appearance")
 for file in "${sources[@]}"; do cp "$file" "$work/"; done
 restore() {
 	for file in "${sources[@]}"; do cp "$work/${file##*/}" "$file"; done
@@ -52,7 +53,7 @@ export HARNESS_FAIL_FAST=1
 g4_start=$(grep -n -- '^// --- the players and the entity frame (slice G4)' "$host" | cut -d: -f1)
 [ -n "$g4_start" ] || { echo "error: no G4 section marker in $host" >&2; exit 2; }
 
-# kind|name|perl -0 substitution. KILL and PVS must mismatch; CONTROL survives.
+# kind|name|perl -0 substitution. KILL, PVS and APPEARANCE must mismatch; CONTROL survives.
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
 	'CONTROL|a comment changes|s/\/\/ ZOID visibility tracking/\/\/ visibility tracking, after ZOID/'
@@ -96,8 +97,8 @@ mutants=(
 	'KILL|velocity as a coord|s/MSG_WriteShort\(msg, cvt_c\(vf3\(ent, h\.v_velocity, i\)\)\);/MSG_WriteCoord(msg, vf3(ent, h.v_velocity, i));/'
 	'KILL|modelindex as a byte|s/MSG_WriteShort\(msg, cvt_c\(modelindex\)\);/MSG_WriteByte(msg, cvt_c(modelindex));/'
 	'KILL|effects2 unshifted|s/\(\(effects & 0xff00\) >> 8\) as c_int/(effects \& 0xff00) as c_int/'
-	'KILL|player abslight by 255|s/MSG_WriteByte\(msg, cvt_c_f64\(abslight as f64 \* 100\.0\) & 255\);/MSG_WriteByte(msg, cvt_c_f64(abslight as f64 * 255.0) \& 255);/'
-	'KILL|player scale in float|s/MSG_WriteByte\(msg, cvt_c_f64\(scale as f64 \* 100\.0\) & 255\);/MSG_WriteByte(msg, cvt_c(scale * 100.0) \& 255);/'
+	'KILL|player abslight by 255|s~\Qpercent_byte(abslight)\E~light_byte(abslight)~'
+	'KILL|player scale in float|s~\Qpercent_byte(scale)\E~cvt_c(scale * 100.0) \& 255~'
 	'KILL|sound before abslight|s/(        if pflags & h\.pf_abslight != 0 \{\n.*?\n        \}\n)(        if pflags & h\.pf_sound != 0 \{\n.*?\n        \}\n)/$2$1/s'
 	# the entity frame
 	'KILL|the frame of the delta sequence|s/let sequence = \*client\.add\(h\.client_incoming_sequence\)/let sequence = *client.add(h.client_delta_sequence)/'
@@ -118,13 +119,13 @@ mutants=(
 	'KILL|state.flags not cleared|s/\n    state\.flags = 0;\n/\n/'
 	'KILL|origin from angles|s/state\.origin\[i\] = vf3\(ent, w\.v_origin, i\);/state.origin[i] = vf3(ent, w.v_angles, i);/'
 	'KILL|colormap from skin|s/state\.colormap = cvt_c\(vf\(ent, h\.v_colormap\)\);/state.colormap = cvt_c(vf(ent, h.v_skin));/'
-	'KILL|entity scale in float|s/state\.scale = cvt_c_f64\(vf\(ent, h\.v_scale\) as f64 \* 100\.0\) & 255;/state.scale = cvt_c(vf(ent, h.v_scale) * 100.0) \& 255;/'
-	'KILL|entity abslight by 100|s/state\.abslight = cvt_c_f64\(vf\(ent, h\.v_abslight\) as f64 \* 255\.0\) & 255;/state.abslight = cvt_c_f64(vf(ent, h.v_abslight) as f64 * 100.0) \& 255;/'
+	'KILL|entity scale in float|s~\Qpercent_byte(vf(ent, h.v_scale))\E~cvt_c(vf(ent, h.v_scale) * 100.0) \& 255~'
+	'KILL|entity abslight by 100|s~\Qlight_byte(vf(ent, h.v_abslight))\E~percent_byte(vf(ent, h.v_abslight))~'
 	'KILL|alpha field 0 ignored|s/state\.alpha = if ofs >= 0 \{/state.alpha = if ofs > 0 {/'
 	'KILL|alpha offset in bytes|s/wrapping_offset\(ofs\.wrapping_mul\(4\) as isize\)/wrapping_offset(ofs as isize)/'
-	'KILL|alpha rounded down|s/cvt_c_f64\(c as f64 \+ 0\.5\)/cvt_c_f64(c as f64)/'
-	'KILL|alpha clamped at 254|s/\} else if x > 255\.0 \{\n        255\.0/} else if x > 254.0 {\n        254.0/'
-	'KILL|alpha -0.0 encoded|s/fn entalpha_encode\(default: c_int, a: f32\) -> u8 \{\n    if a == 0\.0 \{/fn entalpha_encode(default: c_int, a: f32) -> u8 {\n    if a.to_bits() == 0 {/'
+	'APPEARANCE|alpha rounded down|s~\Qcvt_c_f64(c as f64 + 0.5)\E~cvt_c_f64(c as f64)~'
+	'APPEARANCE|alpha clamped at 254|s~\Q.clamp(1.0, 255.0)\E~.clamp(1.0, 254.0)~'
+	'APPEARANCE|alpha -0.0 encoded|s~\Qif a == 0.0 {\E~if a.to_bits() == 0 {~'
 	'KILL|entity sound cleared|s/state\.wpn_sound = cvt_c\(vf\(ent, h\.v_wpn_sound\)\);/state.wpn_sound = 0;/'
 	'KILL|packed before the packet entities|s/    SV_EmitPacketEntities\(client, pack, msg\);\n(.*?)    SV_EmitPackedEntities\(msg\);\n/    SV_EmitPackedEntities(msg);\n$1    SV_EmitPacketEntities(client, pack, msg);\n/s'
 	# the PVS test
@@ -149,6 +150,7 @@ for n in "${sel[@]}"; do
 	restore
 	src=$host
 	if [ "$kind" = PVS ]; then src=$visibility; kind=KILL; fi
+	if [ "$kind" = APPEARANCE ]; then src=$appearance; kind=KILL; fi
 	orig="$work/${src##*/}"
 	perl -0pe "$sub" "$orig" >"$src"
 	if cmp -s "$src" "$orig"; then
