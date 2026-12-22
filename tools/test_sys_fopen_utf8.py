@@ -258,7 +258,7 @@ def add(src, path, text):
 
 
 MUTANTS = [
-    ("bare fopen in host_cmd.c", lambda s: sub(s, "engine/hexen2/host_cmd.c", "Sys_fopen (", "fopen (")),
+    ("bare fopen in host_save.h", lambda s: sub(s, "engine/hexen2/host_save.h", "Sys_fopen (", "fopen (")),
     ("bare fopen in image.c", lambda s: sub(s, "engine/h2shared/image.c", "Sys_fopen(", "fopen(")),
     ("bare fopen in hwsv's sys_unix.c", lambda s: sub(s, "engine/hexenworld/server/sys_unix.c", "Sys_fopen (", "fopen (")),
     # hwsv's operator log files, sv_ccmds.c's until #1171

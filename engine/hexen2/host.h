@@ -110,7 +110,7 @@ extern	int		sv_kingofhill;		// mission pack king of the hill.
 
 extern	unsigned int	info_mask, info_mask2;	// mission pack objectives
 
-/* Snapshot of data needed by the background save worker.
+/* Snapshot for info.dat and the background save worker.
  * All fields are POD — no pointers into engine memory.
  * This must use hard-coded array sizes to avoid circular includes. */
 typedef struct {
@@ -119,7 +119,7 @@ typedef struct {
 	float        spawn_parms[16];  /* NUM_SPAWN_PARMS */
 	int          current_skill;
 	char         mapname[64];  /* MAX_QPATH */
-	float        sv_time;
+	double       sv_time;  /* h2ded writes a double; listen snapshots a float */
 	int          maxclients;
 	float        deathmatch_val;
 	float        coop_val;
@@ -132,6 +132,8 @@ typedef struct {
 	char         savedest[256];  /* MAX_OSPATH, destination save slot dir */
 	char         userdir[256];   /* MAX_OSPATH, FS_GetUserdir() snapshot */
 } savedata_t;
+
+void Host_WriteInfoDat (FILE *f, const savedata_t *sd);
 
 /* APC queue */
 void AsyncQueue_Init(void);
