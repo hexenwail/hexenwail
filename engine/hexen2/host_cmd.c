@@ -79,60 +79,16 @@ void Host_Quit_f (void)
 }
 
 
-/*
-==================
-Host_Status_f
-==================
-*/
+#include "host_status.inc"
+
 static void Host_Status_f (void)
 {
-	void	(*print_fn) (unsigned int, const char *, ...)
-						FUNCP_PRINTF(2,3);
-	client_t	*client;
-	int			seconds;
-	int			minutes;
-	int			hours = 0;
-	int			j;
-
-	if (cmd_source == src_command)
+	if (cmd_source == src_command && !sv.active)
 	{
-		if (!sv.active)
-		{
-			Cmd_ForwardToServer ();
-			return;
-		}
-		print_fn = CON_Printf;
+		Cmd_ForwardToServer ();
+		return;
 	}
-	else
-		print_fn = SV_ClientPrintf;
-
-	print_fn (_PRINT_NORMAL, "host:    %s\n", Cvar_VariableString ("hostname"));
-	print_fn (_PRINT_NORMAL, "version: %4.4f\n", ENGINE_VERSION);
-	if (tcpipAvailable)
-		print_fn (_PRINT_NORMAL, "tcp/ip:  %s\n", my_tcpip_address);
-	print_fn (_PRINT_NORMAL, "map:     %s\n", sv.name);
-	print_fn (_PRINT_NORMAL, "players: %i active (%i max)\n\n",
-					net_activeconnections, svs.maxclients);
-	for (j = 0, client = svs.clients; j < svs.maxclients; j++, client++)
-	{
-		if (!client->active)
-			continue;
-		seconds = (int)(net_time - NET_QSocketGetTime(client->netconnection));
-		minutes = seconds / 60;
-		if (minutes)
-		{
-			seconds -= (minutes * 60);
-			hours = minutes / 60;
-			if (hours)
-				minutes -= (hours * 60);
-		}
-		else
-			hours = 0;
-		print_fn (_PRINT_NORMAL, "#%-2u %-16.16s  %3i  %2i:%02i:%02i\n",
-					j + 1, client->name, (int)client->edict->v.frags,
-					hours, minutes, seconds);
-		print_fn (_PRINT_NORMAL, "   %s\n", NET_QSocketGetAddressString(client->netconnection));
-	}
+	Host_PrintStatus (cmd_source == src_command ? CON_Printf : SV_ClientPrintf, 4);
 }
 
 
@@ -322,27 +278,13 @@ Host_Ping_f
 */
 static void Host_Ping_f (void)
 {
-	int		i, j;
-	float		total;
-	client_t	*client;
-
 	if (cmd_source == src_command)
 	{
 		Cmd_ForwardToServer ();
 		return;
 	}
 
-	SV_ClientPrintf (0, "Client ping times:\n");
-	for (i = 0, client = svs.clients; i < svs.maxclients; i++, client++)
-	{
-		if (!client->active)
-			continue;
-		total = 0;
-		for (j = 0; j < NUM_PING_TIMES; j++)
-			total += client->ping_times[j];
-		total /= NUM_PING_TIMES;
-		SV_ClientPrintf (0, "%4i %s\n", (int)(total*1000), client->name);
-	}
+	Host_PrintPings ();
 }
 
 /*
