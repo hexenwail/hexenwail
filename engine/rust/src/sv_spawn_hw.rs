@@ -81,6 +81,8 @@ type BaselineModel = c_int;
 
 #[path = "sv_spawn_edicts.rs"]
 mod edicts;
+#[path = "sv_spawn_precache.rs"]
+mod precache;
 
 #[repr(C)]
 struct SpawnBuffer {
@@ -264,7 +266,6 @@ extern "C" {
     fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn memset(s: *mut c_void, c: c_int, n: usize) -> *mut c_void;
-    fn abort() -> !;
 }
 
 #[inline(always)]
@@ -548,20 +549,11 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
     // clear physics interaction links
     SV_ClearWorld();
 
-    *f.sound_precache = f.dummy;
-    *f.model_precache = f.dummy;
-    *f.model_precache.add(1) = f.modelname;
+    precache::seed(f.sound_precache, f.model_precache, f.dummy, f.modelname);
     *f.models.add(1) = *f.world;
-    let mut i: c_int = 1;
-    while i < *at::<c_int>(*f.world, f.model_submodels) {
-        if i + 1 >= f.max_models {
-            abort();
-        }
-        let local = f.localmodels.add(i as usize * f.localmodel_size);
-        *f.model_precache.add(1 + i as usize) = local;
-        *f.models.add(1 + i as usize) = Mod_ForName(local, 0);
-        i += 1;
-    }
+    precache::load_inline(f.model_precache, f.models, f.localmodels, || {
+        *at::<c_int>(*f.world, f.model_submodels)
+    });
 
     // spawn the rest of the entities on the map; precache and static
     // commands can be issued during map initialization

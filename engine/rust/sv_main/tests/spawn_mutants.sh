@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # The mutation run for sv_main_spawn.rs (E2 / slice E of #469) and its
-# shared edict setup: applies each mutant in turn, rebuilds the archive
+# shared spawn setup: applies each mutant in turn, rebuilds the archive
 # with sv_main_spawn, runs the differential harness (run_spawn_harness.sh,
 # all three configs, a shorter case count, no coverage pass), and requires
-# the harness to FAIL. Both files are restored on exit.
+# the harness to FAIL. All sources are restored on exit.
 #
 #   bash engine/rust/sv_main/tests/spawn_mutants.sh            # every mutant
 #   bash engine/rust/sv_main/tests/spawn_mutants.sh 'name re'  # matching ones
@@ -23,12 +23,15 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
 src="$crate/src/sv_main_spawn.rs"
 shared="$crate/src/sv_spawn_edicts.rs"
+precache="$crate/src/sv_spawn_precache.rs"
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
-orig="$work/sv_main_spawn.rs.orig"
-cp "$src" "$orig"
-cp "$shared" "$work/sv_spawn_edicts.rs.orig"
-trap 'cp "$orig" "$src"; cp "$work/sv_spawn_edicts.rs.orig" "$shared"' EXIT
+sources=("$src" "$shared" "$precache")
+for file in "${sources[@]}"; do cp "$file" "$work/${file##*/}.orig"; done
+restore() {
+	for file in "${sources[@]}"; do cp "$work/${file##*/}.orig" "$file"; done
+}
+trap restore EXIT
 filter="${1:-}"
 # the harness objects are built once per campaign (HARNESS_REUSE_OBJECTS)
 rm -rf "$work/h"
@@ -56,8 +59,8 @@ kill_cmd() {
 		bash "$here/run_spawn_harness.sh" >"$work/last.log" 2>&1
 }
 
-# name|perl substitution, applied once to sv_main_spawn.rs or, with
-# "shared: ", sv_spawn_edicts.rs. \Q..\E quotes the text being replaced.
+# name|perl substitution. "shared: " selects sv_spawn_edicts.rs and
+# "precache: " selects sv_spawn_precache.rs. \Q..\E quotes the text.
 # shellcheck disable=SC2016  # perl code, not shell
 mutants=(
 	# SV_SpawnServer: the prologue
@@ -154,14 +157,14 @@ mutants=(
 	'sky parse dropped|s~\Q    SV_ParseWorldspawnSky();\E~~'
 	'mod_name not copied|s~\QSvMainSpawn_GamedirNoPath(),\E~c"".as_ptr(),~'
 	'SV_ClearWorld dropped|s~\Q    SV_ClearWorld();\E~~'
-	'sound precache 0 is the model name|s~\Q*ptr_at::<c_char>(sv, f.sv_sound_precache) = dummy;\E~*ptr_at::<c_char>(sv, f.sv_sound_precache) = chars_at(sv, f.sv_modelname);~'
-	'model precache 0 is a fresh zero buffer|s~\Q*model_precache = dummy;\E~*model_precache = SvMainSpawn_PrecacheDummy().add(1);~'
-	'model precache 1 is the map name|s~\Q*model_precache.add(1) = chars_at(sv, f.sv_modelname);\E~*model_precache.add(1) = chars_at(sv, f.sv_name);~'
-	'submodels start at 2|s~\Qlet mut i: c_int = 1;\E~let mut i: c_int = 2;~'
-	'submodels run one long|s~\Qwhile i < *int_at(worldmodel(), f.qmodel_numsubmodels) {\E~while i <= *int_at(worldmodel(), f.qmodel_numsubmodels) {~'
-	'submodel slot index check dropped|s~\Qassert!(slot < max_models);\E~~'
-	'submodel precache name is the next one|s~\Qadd(i as usize * f.localmodel_size)\E~add((i as usize + 1) * f.localmodel_size)~'
-	'submodel loaded with crash true|s~\Q*models.add(slot) = Mod_ForName(name, 0);\E~*models.add(slot) = Mod_ForName(name, 1);~'
+	'precache: sound precache 0 is the model name|s~\Q*sounds = dummy;\E~*sounds = world_name;~'
+	'precache: model precache 0 is a fresh zero buffer|s~\Q*names = dummy;\E~*names = dummy.add(1);~'
+	'model precache 1 is the map name|s~(\QSvMainSpawn_PrecacheDummy(),\E\s*)\Qchars_at(sv, f.sv_modelname)\E~${1}chars_at(sv, f.sv_name)~'
+	'precache: submodels start at 2|s~\Qlet mut i: c_int = 1;\E~let mut i: c_int = 2;~'
+	'precache: submodels run one long|s~\Qwhile i < count() {\E~while i <= count() {~'
+	'precache: submodel slot index check dropped|s~\Qassert!(slot < max_models);\E~~'
+	'precache: submodel precache name is the next one|s~\Qadd(i as usize * f.localmodel_size)\E~add((i as usize + 1) * f.localmodel_size)~'
+	'precache: submodel loaded with crash true|s~\Q*models.add(slot) = Mod_ForName(name, 0);\E~*models.add(slot) = Mod_ForName(name, 1);~'
 	# the extended inventory
 	'num_ex_items starts at 1|s~\Q*int_at(sv, f.sv_num_ex_items) = 0;\E~*int_at(sv, f.sv_num_ex_items) = 1;~'
 	'ex_items always reallocated|s~\Qif (*ptr_at::<u8>(sv, f.sv_ex_items)).is_null() {\E~if true {~'
@@ -283,6 +286,9 @@ for m in "${mutants[@]}"; do
 	if [[ $name == 'shared: '* ]]; then
 		target=$shared
 		name=${name#shared: }
+	elif [[ $name == 'precache: '* ]]; then
+		target=$precache
+		name=${name#precache: }
 	fi
 	before="$work/${target##*/}.orig"
 	[ -n "$filter" ] && ! grep -qE -- "$filter" <<<"$name" && continue

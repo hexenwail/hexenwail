@@ -93,6 +93,8 @@ use crate::c_cast::cvt_c;
 
 #[path = "sv_spawn_edicts.rs"]
 mod edicts;
+#[path = "sv_spawn_precache.rs"]
+mod precache;
 
 /// sv_main_target.h's `sv_main_spawn_facts_t`.
 #[repr(C)]
@@ -971,22 +973,16 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
     // clear world interaction links
     SV_ClearWorld();
 
-    let dummy = SvMainSpawn_PrecacheDummy();
-    let model_precache = ptr_at::<c_char>(sv, f.sv_model_precache);
-    *ptr_at::<c_char>(sv, f.sv_sound_precache) = dummy;
-    *model_precache = dummy;
-    *model_precache.add(1) = chars_at(sv, f.sv_modelname);
-    let max_models = f.max_models as usize;
-    let mut i: c_int = 1;
-    while i < *int_at(worldmodel(), f.qmodel_numsubmodels) {
-        // The C indexes past localmodels[] and both lists here (above).
-        let slot = 1 + i as usize;
-        assert!(slot < max_models);
-        let name = SvMainSpawn_LocalModels().add(i as usize * f.localmodel_size);
-        *model_precache.add(slot) = name;
-        *models.add(slot) = Mod_ForName(name, 0);
-        i += 1;
-    }
+    let model_precache = ptr_at::<c_char>(sv, f.sv_model_precache).cast::<*const c_char>();
+    precache::seed(
+        ptr_at::<c_char>(sv, f.sv_sound_precache).cast(),
+        model_precache,
+        SvMainSpawn_PrecacheDummy(),
+        chars_at(sv, f.sv_modelname),
+    );
+    precache::load_inline(model_precache, models, SvMainSpawn_LocalModels(), || {
+        *int_at(worldmodel(), f.qmodel_numsubmodels)
+    });
 
     *int_at(sv, f.sv_num_ex_items) = 0;
     if (*ptr_at::<u8>(sv, f.sv_ex_items)).is_null() {
