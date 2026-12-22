@@ -534,6 +534,15 @@ def medusa_cases(img):
 
 
 def tornado_cases(img):
+    for fraction in (0.25, 1.0):
+        vm = img.vm()
+        vm.trace_fractions = [fraction]
+        img.setv(vm, OTHER, "absmax", [32, 0, 56])
+        img.run(vm, "storm_reaches", OTHER)
+        got = vm.f(OFS_RETURN)
+        yield ("storm contact, fraction %g" % fraction,
+               None if got == (fraction == 1) else "reachable %g" % got)
+
     for kind, alive, movement, priority in (
             ("fixed scenery", 0, 0, 0),
             ("loose object", 0, C["MOVETYPE_TOSS"], 1),
@@ -552,14 +561,14 @@ def tornado_cases(img):
         yield ("tornado priority: " + kind,
                None if got == priority else "priority %g, want %g" % (got, priority))
 
-    for fraction in (0.5, 1.0):
+    for point, hull in ((0.5, 1.0), (1.0, 0.5), (1.0, 1.0)):
         vm = img.vm()
-        vm.trace_fractions = [fraction]
+        vm.trace_fractions = [point, hull]
         dest = [8.0, 0.0, 72.0]
         vm.setvec(OFS_PARM0 + 3, dest)
         img.run(vm, "tornado_place", OTHER)
-        want = [(OTHER, dest)] if fraction == 1 else []
-        yield ("tornado passenger, fraction %g" % fraction,
+        want = [(OTHER, dest)] if point == hull == 1 else []
+        yield ("tornado passenger, point %g hull %g" % (point, hull),
                None if vm.origins == want else "setorigin calls %s" % vm.origins)
 
 

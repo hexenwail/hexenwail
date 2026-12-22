@@ -257,6 +257,10 @@ for jsHexen2-hcc 1.0.3:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-22 [#1576]:
+- Ice Storm and Tornado stop at walls. Walls block the storm's freezing
+  damage and the funnel's grabs and shoves in both campaigns.
+
 2026-12-21 [#1453]:
 - Pestilence checks both flanks at the same distance. Imps no longer
   slow down for small turns across yaw zero.
