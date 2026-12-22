@@ -363,11 +363,6 @@ unsafe fn baseline(ent: *mut u8) -> *mut EntityState {
 }
 
 #[inline(always)]
-unsafe fn next_edict(ent: *mut u8) -> *mut u8 {
-    ent.add(SvMain_EdictSize() as usize)
-}
-
-#[inline(always)]
 unsafe fn client_byte(client: *mut u8, member: usize) -> *mut u8 {
     client.add(member)
 }
@@ -671,9 +666,14 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
 
     // find the client's PVS
     let mut org = [0.0f32; 3];
+    // Snapshot generation does not run gamecode. Both the sizing and
+    // writing passes walk the same edict allocation and active range.
+    let edicts = SvMain_Edicts();
+    let stride = SvMain_EdictSize() as usize;
+    let count = SvMain_NumEdicts();
     let cameramode = vi(clent, f.v_cameramode);
     if cameramode != 0 {
-        let cam = SvMain_Edicts().offset(cameramode as isize);
+        let cam = edicts.offset(cameramode as isize);
         org = *vp(cam, w.v_origin).cast::<[f32; 3]>();
     } else {
         let o = &*vp(clent, w.v_origin).cast::<[f32; 3]>();
@@ -689,7 +689,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     // cannot overflow even if every edict sent its largest update.
     let mut netsort_cutoff: c_int = NETSORT_BINS;
     let mut measuring = SvMain_NetSort() != 0
-        && (*msg).cursize + SvMain_NumEdicts() * max_update + trailer_reserve_worst(f) > (*msg).maxsize;
+        && (*msg).cursize + count * max_update + trailer_reserve_worst(f) > (*msg).maxsize;
 
     let mut num_to_remove: i16;
     let mut num_deferred: c_int;
@@ -710,18 +710,11 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
         binbytes = [0; NETSORT_BINS as usize];
 
         // send over all entities (except the client) that touch the pvs
-        let mut ent = next_edict(SvMain_Edicts());
-        let mut e: c_int = 1;
-        while bcount < state_limit && e < SvMain_NumEdicts() {
-            // the loop's `e++, ent = NEXT_EDICT(ent)`, run on every
-            // `continue` below as the C's for-loop runs it
-            macro_rules! next {
-                () => {{
-                    e += 1;
-                    ent = next_edict(ent);
-                    continue;
-                }};
+        for e in 1..count {
+            if bcount >= state_limit {
+                break;
             }
+            let ent = edicts.add(e as usize * stride);
 
             let mut do_remove = false;
             // don't send if flagged for NODRAW and there are no lighting effects
@@ -733,18 +726,18 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                     do_remove = true;
                 } else {
                     let num_leafs = *ent.add(w.edict_num_leafs).cast::<c_int>();
-                    let leafnums = ent.add(w.edict_leafnums).cast::<c_int>();
-                    let mut i: c_int = 0;
-                    while i < num_leafs {
-                        let l = *leafnums.add(i as usize);
-                        if (*pvs.offset((l >> 3) as isize) as c_int) & (1 << (l & 7)) != 0 {
-                            break;
+                    // A full list may have overflowed: send without probing the PVS.
+                    if num_leafs < w.max_ent_leafs {
+                        let leafnums = ent.add(w.edict_leafnums).cast::<c_int>();
+                        let mut i = 0;
+                        while i < num_leafs {
+                            let l = *leafnums.add(i as usize);
+                            if (*pvs.offset((l >> 3) as isize) as c_int) & (1 << (l & 7)) != 0 {
+                                break;
+                            }
+                            i += 1;
                         }
-                        i += 1;
-                    }
-                    // A full leaf list may have overflowed: always send.
-                    if i == num_leafs && num_leafs < w.max_ent_leafs {
-                        do_remove = true;
+                        do_remove = i == num_leafs;
                     }
                 }
             }
@@ -788,7 +781,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                     if (num_to_remove as c_int) < f.max_clear_edicts_per_msg {
                         remove_list[num_to_remove as usize] = e as i16;
                         num_to_remove += 1;
-                        next!();
+                        continue;
                     }
                     // Remove list full: keep it in the build list as if
                     // ignored, so a later message removes it.
@@ -805,7 +798,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 }
             } else {
                 if do_remove || ignore_ent {
-                    next!();
+                    continue;
                 }
 
                 let b = &*baseline(ent);
@@ -850,7 +843,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
             *set_ent = *ref_ent;
 
             if ignore_ent {
-                next!();
+                continue;
             }
 
             // send an update
@@ -967,7 +960,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
             }
 
             if bits == 0 && found_in_list {
-                next!();
+                continue;
             }
 
             if e >= 256 {
@@ -1005,7 +998,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 // prio is always in [0, NETSORT_BINS) and this indexes
                 // safely (#471).
                 binbytes[prio as usize] += bytes;
-                next!();
+                continue;
             }
 
             // The size guard and the netsort cutoff: shed the entity, and
@@ -1022,14 +1015,14 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
 
                 if !found_in_list {
                     bcount -= 1;
-                    next!();
+                    continue;
                 }
 
                 *set_ent = saved_ref;
                 // no U_CLEAR_ENT went out
                 (*set_ent).flags &= !(f.ent_cleared as u8);
 
-                next!();
+                continue;
             }
 
             // write the message
@@ -1100,8 +1093,6 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
 
             // resync rather than add
             cursize = (*msg).cursize;
-
-            next!();
         }
 
         if measuring {
@@ -1204,12 +1195,11 @@ unsafe fn clear_count_now(ent: *mut u8, client_num: usize) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn SV_CleanupEnts() {
     let f = ef();
-    let mut ent = next_edict(SvMain_Edicts());
-    let mut e: c_int = 1;
-    while e < SvMain_NumEdicts() {
+    let edicts = SvMain_Edicts();
+    let stride = SvMain_EdictSize() as usize;
+    for e in 1..SvMain_NumEdicts() {
+        let ent = edicts.add(e as usize * stride);
         let effects = vp(ent, f.v_effects);
         *effects = (cvt_c(*effects) & !f.ef_muzzleflash) as f32;
-        e += 1;
-        ent = next_edict(ent);
     }
 }
