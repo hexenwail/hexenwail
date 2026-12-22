@@ -54,23 +54,31 @@ static inline void D_ParticleSpan (int y, int start, int end, int izi, int color
 	int	x;
 	byte	*pdest = d_viewbuffer + d_scantable[y];
 	short	*pz = d_pzbuffer + d_zwidth * y;
+	const byte *blend = is_trans ? transTable + color : NULL;
 
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 8)
+#pragma GCC unroll 4
+#endif
 	for (x = start; x < end; x++)
 	{
 		if (pz[x] <= izi)
 		{
 			pz[x] = izi;
-			pdest[x] = is_trans ? transTable[color + pdest[x]] : color;
+			pdest[x] = blend ? blend[pdest[x]] : color;
 		}
 	}
 }
 
-/* Walk from the middle to the edge, mirroring each span. Test pixel
- * centres in doubled coordinates against the aspect-corrected ellipse.
- * The inset only increases; no square roots or per-pixel mask tests.
- * At MAXWIDTH the largest footprint is 16 by 32. */
-static void D_DrawRoundParticle (int u, int v, int width, int height,
-				int izi, int color, qboolean is_trans)
+/* D_ViewChanged rounds the viewport width / 80 and can double the
+ * height for pixel aspect. Each width has one height in a given view. */
+enum { MAX_PARTICLE_WIDTH = (MAXWIDTH + 40) / 80 };
+typedef struct {
+	int height;
+	byte inset[2 * MAX_PARTICLE_WIDTH];
+} particle_shape_t;
+
+/* Test pixel centres in doubled coordinates, mirroring each span. */
+static void D_BuildParticleShape (particle_shape_t *shape, int width, int height)
 {
 	int	y, inset = 0;
 	int	h2 = height * height;
@@ -80,7 +88,6 @@ static void D_DrawRoundParticle (int u, int v, int width, int height,
 		int	dy = height - 1 - 2 * y;
 		int	limit = width * width * (h2 - dy * dy);
 		int	dx = width - 1 - 2 * inset;
-		int	x0, x1, row = v + y;
 
 		while (dx * dx * h2 > limit)
 		{
@@ -90,16 +97,38 @@ static void D_DrawRoundParticle (int u, int v, int width, int height,
 		/* A 3x3 disc otherwise includes all four corners. */
 		if (width == 3 && height == 3 && y == 0)
 			inset = 1;
+		shape->inset[y] = shape->inset[height - 1 - y] = inset;
+	}
+	shape->height = height;
+}
 
-		/* Clip after finding the original ellipse's endpoints. A clipped
-		 * row can still have a visible partner on the opposite side. */
-		x0 = q_max (r_refdef.vrect.x, u + inset);
-		x1 = q_min (r_refdef.vrectright, u + width - inset);
-		if (row >= r_refdef.vrect.y && row < r_refdef.vrectbottom)
-			D_ParticleSpan (row, x0, x1, izi, color, is_trans);
-		row += dy;
-		if (dy && row >= r_refdef.vrect.y && row < r_refdef.vrectbottom)
-			D_ParticleSpan (row, x0, x1, izi, color, is_trans);
+static void D_DrawRoundParticle (int u, int v, int width, int height,
+				int izi, int color, qboolean is_trans)
+{
+	static particle_shape_t shapes[MAX_PARTICLE_WIDTH + 1];
+	particle_shape_t *shape = &shapes[width];
+	int top = q_max (v, r_refdef.vrect.y);
+	int bottom = q_min (v + height, r_refdef.vrectbottom);
+	int y;
+
+	if (shape->height != height)
+		D_BuildParticleShape (shape, width, height);
+
+	if (u >= r_refdef.vrect.x && u + width <= r_refdef.vrectright)
+	{
+		for (y = top; y < bottom; y++)
+		{
+			int inset = shape->inset[y - v];
+			D_ParticleSpan (y, u + inset, u + width - inset, izi, color, is_trans);
+		}
+		return;
+	}
+	for (y = top; y < bottom; y++)
+	{
+		int inset = shape->inset[y - v];
+		int left = q_max (r_refdef.vrect.x, u + inset);
+		int right = q_min (r_refdef.vrectright, u + width - inset);
+		D_ParticleSpan (y, left, right, izi, color, is_trans);
 	}
 }
 
