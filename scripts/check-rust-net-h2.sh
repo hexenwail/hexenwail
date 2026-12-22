@@ -35,7 +35,7 @@ cc "${includes[@]}" -DSERVERONLY -D_GNU_SOURCE=1 -std=gnu11 \
   -c "$crate/net_udp_h2_target.c" -o "$work/udp-target-dedicated.o"
 cc "${includes[@]}" -DSERVERONLY -D_GNU_SOURCE=1 -std=gnu11 \
   "$crate/net_h2/tests/dedicated_tables.c" "$work/bsd-dedicated.o" \
-  "$work/udp-target-dedicated.o" \
+  "$crate/net_udp_socket_target.c" "$work/udp-target-dedicated.o" \
   "$work/dedicated-target/release/libengine_rs.a" -lm -o "$work/dedicated-tables"
 "$work/dedicated-tables" | tee "$work/dedicated.log"
 grep -q '^dedicated driver tables: 40 entries/layout/function-pointer checks passed$' "$work/dedicated.log" || {

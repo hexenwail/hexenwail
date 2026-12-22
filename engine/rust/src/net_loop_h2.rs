@@ -16,7 +16,7 @@
 /// Both are 16 bytes and the port and address bytes land in the same place
 /// either way, so only the family moves -- two bytes at offset 0, or one byte
 /// at offset 1.  Storage is therefore a fixed 16 bytes and the family's
-/// offset and width come from the C headers through net_udp_h2_target.c.
+/// offset and width come from the C headers through net_udp_socket_target.c.
 /// Keeping that out of here is the point: a `#[cfg(target_os = ...)]` list
 /// would have to name every BSD to stay right, and the one that got left off
 /// would silently read the wrong byte.
