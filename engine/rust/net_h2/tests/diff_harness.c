@@ -13,6 +13,8 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/wait.h>
 
@@ -206,11 +208,37 @@ static void udp_init(int c) {
 		UDP(Listen)(true);
 		UDP(Listen)(false);
 		UDP(Shutdown)();
+		verify(fcntl(fd,F_GETFD)==-1 && errno==EBADF);
 	}
+}
+static void udp_address_edges(int c) {
+	struct qsockaddr a={0},b={0};
+	struct sockaddr_in wire;
+
+	/* Fill the entire 22-byte presentation buffer, including its NUL. */
+	record_int(UDP(StringToAddr)("127.255.254.253:65535",&a));
+	record_str(UDP(AddrToString)(&a));
+	verify(UDP(GetSocketPort)(&a)==65535);
+	record_int(UDP(SetSocketPort)(&a,32769));
+	memcpy(&wire,&a,sizeof wire);
+	verify(wire.sin_family==AF_INET && wire.sin_port==htons(32769));
+	record_str(UDP(AddrToString)(&a));
+	record_int(UDP(SetSocketPort)(&a,65536));
+	verify(UDP(GetSocketPort)(&a)==0);
+
+	/* Before Init the local prefix is zero, independent of the test host. */
+	verify(UDP(GetAddrFromName)("254.255",&b)==0);
+	record_str(UDP(AddrToString)(&b));
+	verify(UDP(GetSocketPort)(&b)==net_hostport);
+	verify(UDP(AddrCompare)(&a,&b)==-1); /* IP mismatch takes priority over port */
+	b=a;
+	b.qsa_family=AF_UNSPEC;
+	verify(UDP(AddrCompare)(&a,&b)==-1);
 }
 static void udp(int c) {
 	struct qsockaddr a={0},b={0};
 	int port;
+	udp_address_edges(c);
 	record_int(UDP(StringToAddr)("127.0.0.1:26000", &a));
 	record_str(UDP(AddrToString)(&a));
 	record_int(UDP(GetSocketPort)(&a));
@@ -230,6 +258,13 @@ static void udp(int c) {
 	verify(port != INVALID_SOCKET);
 	if (port != INVALID_SOCKET) {
 		struct sockaddr_in actual; socklen_t len=sizeof actual;
+		int flags=fcntl(port,F_GETFL);
+		int nonblocking=flags!=-1 && (flags&O_NONBLOCK)!=0;
+		verify(nonblocking);
+		if (!nonblocking) {
+			UDP(CloseSocket)(port);
+			return;
+		}
 		getsockname(port,(struct sockaddr *)&actual,&len);
 		int other=UDP(OpenSocket)(ntohs(actual.sin_port));
 		verify(other == INVALID_SOCKET);
@@ -254,17 +289,31 @@ static void udp(int c) {
 		char buf[128]={0};
 		struct timeval tv={.tv_sec=1};
 		setsockopt(peer,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
-		int got=(int)recvfrom(peer,buf,sizeof buf,0,NULL,NULL);
+		struct sockaddr_in sender={0};
+		socklen_t sender_len=sizeof sender;
+		int got=(int)recvfrom(peer,buf,sizeof buf,0,(struct sockaddr *)&sender,&sender_len);
+		verify(got==(int)strlen(outgoing) && sender.sin_port==actual.sin_port);
+		verify(sender.sin_addr.s_addr==htonl(INADDR_LOOPBACK));
 		record_int(got); if(got>0) record(buf,(size_t)got);
-		sendto(peer,incoming,strlen(incoming),0,(struct sockaddr *)&target_addr,sizeof target_addr);
+		/* Truncating one datagram must leave the next one intact. */
+		byte binary[]={0,0xff,0x80,0,1};
+		verify(sendto(peer,binary,sizeof binary,0,(struct sockaddr *)&target_addr,
+			sizeof target_addr)==sizeof binary);
+		verify(sendto(peer,incoming,strlen(incoming),0,(struct sockaddr *)&target_addr,
+			sizeof target_addr)==(ssize_t)strlen(incoming));
 		struct qsockaddr from={0}; got=0;
 		for (int retries=0;retries<100 && got==0;retries++) {
-			got=UDP(Read)(port,(byte *)buf,sizeof buf,&from);
+			got=UDP(Read)(port,(byte *)buf,sizeof binary-1,&from);
 			if (got==0) usleep(1000);
 		}
 		record_int(got); if(got>0) record(buf,(size_t)got);
+		verify(got==sizeof binary-1 && memcmp(buf,binary,sizeof binary-1)==0);
+		got=UDP(Read)(port,(byte *)buf,sizeof buf,&from);
+		record_int(got); if(got>0) record(buf,(size_t)got);
+		verify(got==(int)strlen(incoming) && memcmp(buf,incoming,strlen(incoming))==0);
 		verify(UDP(GetSocketPort)(&from)==ntohs(peer_addr.sin_port));
 		verify(((struct sockaddr_in *)&from)->sin_addr.s_addr == peer_addr.sin_addr.s_addr);
+		verify(UDP(Read)(port,(byte *)buf,sizeof buf,&from)==0);
 		close(peer);
 		UDP(CloseSocket)(port);
 	}
