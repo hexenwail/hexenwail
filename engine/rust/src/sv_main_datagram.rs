@@ -338,11 +338,9 @@ unsafe fn sv_maxdatagram_floor() -> c_int {
     crate::sv_main_sound::max_datagram_old()
 }
 
-/// A float entvars_t member, by offset from `v`.
-#[inline(always)]
-unsafe fn vf(ent: *mut u8, member: usize) -> f32 {
-    *ent.add(facts().edict_v + member).cast::<f32>()
-}
+#[path = "sv_edict_fields.rs"]
+mod fields;
+use fields::{vf, vi, vp};
 
 /// A float member of an entvars_t* directly (client_t.old_v): no edict_v.
 #[inline(always)]
@@ -350,23 +348,10 @@ unsafe fn vf_ev(ev: *mut u8, member: usize) -> f32 {
     *ev.add(member).cast::<f32>()
 }
 
-/// A float entvars_t member's address, for writes and vector reads.
-#[inline(always)]
-unsafe fn vp(ent: *mut u8, member: usize) -> *mut f32 {
-    ent.add(facts().edict_v + member).cast::<f32>()
-}
-
 /// A float member's address in an entvars_t* directly.
 #[inline(always)]
 unsafe fn vp_ev(ev: *mut u8, member: usize) -> *mut f32 {
     ev.add(member).cast::<f32>()
-}
-
-/// An int entvars_t member (dmg_inflictor, weaponmodel, cameramode,
-/// puzzle_inv*): compared and passed as ints, never floats.
-#[inline(always)]
-unsafe fn vi(ent: *mut u8, member: usize) -> c_int {
-    *ent.add(facts().edict_v + member).cast::<c_int>()
 }
 
 /// An int member of an entvars_t* directly.

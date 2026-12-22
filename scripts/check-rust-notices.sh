@@ -134,6 +134,8 @@ derived_map() {
 	engine/rust/src/sv_fat_pvs.rs         engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
 	engine/rust/src/sv_main_datagram.rs   engine/hexen2/sv_main.c
 	engine/rust/src/sv_main_connect.rs    engine/hexen2/sv_main.c
+	engine/rust/src/sv_edict_fields.rs    engine/hexen2/sv_main.c
+	engine/rust/src/sv_edict_fields.rs    engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
 	engine/rust/src/sv_model_index.rs     engine/hexen2/sv_main.c
 	engine/rust/src/sv_model_index.rs     engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_baseline.rs        engine/hexen2/sv_main.c

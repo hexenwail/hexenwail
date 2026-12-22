@@ -6,6 +6,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 use core::ffi::c_int;
+#[cfg(any(feature = "sv_main_ents", feature = "sv_ents_hw"))]
+use core::ffi::c_long;
 
 /// C's `(int) f` as this target's C performs it: on x86,
 /// cvttss2si -- truncation toward zero, INT_MIN for NaN or any value outside
@@ -43,4 +45,18 @@ pub(crate) fn cvt_c_f64(d: f64) -> c_int {
         return c_int::MIN;
     }
     d as c_int
+}
+
+/// Entity flags and player effects use C long (64 bits on LP64, 32 on Windows).
+#[cfg(any(feature = "sv_main_ents", feature = "sv_ents_hw"))]
+#[inline(always)]
+pub(crate) fn cvt_c_long(f: f32) -> c_long {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        let lim = c_long::MAX as f64 + 1.0;
+        if f.is_nan() || f as f64 >= lim || (f as f64) < -lim {
+            return c_long::MIN;
+        }
+    }
+    f as c_long
 }

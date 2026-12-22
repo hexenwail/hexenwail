@@ -78,7 +78,7 @@ use core::ffi::{c_char, c_int, c_long, c_uint};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sv_main_sound::{js_protocol19, write_angle};
 use crate::sizebuf::SizeBufC;
-use crate::c_cast::cvt_c;
+use crate::c_cast::{cvt_c, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::world_hull::facts;
 
@@ -300,25 +300,6 @@ unsafe fn ef() -> &'static SvMainEntsFacts {
     &*(&raw const SvMainEnts_TargetFacts)
 }
 
-/// C's `(long) f` of a float on this target: as cvt_c, at the width of
-/// the target's `long`.
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[inline(always)]
-fn cvt_c_long(f: f32) -> c_long {
-    let lim = (c_long::MAX as f64) + 1.0;
-    if f.is_nan() || f as f64 >= lim || (f as f64) < -lim {
-        c_long::MIN
-    } else {
-        f as c_long
-    }
-}
-
-#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-#[inline(always)]
-fn cvt_c_long(f: f32) -> c_long {
-    f as c_long
-}
-
 /// A float stored to a byte or char: the low byte of the int conversion.
 #[inline(always)]
 fn f2b(f: f32) -> u8 {
@@ -327,20 +308,9 @@ fn f2b(f: f32) -> u8 {
 
 // --- field access -----------------------------------------------------------
 
-#[inline(always)]
-unsafe fn vf(ent: *mut u8, member: usize) -> f32 {
-    *ent.add(facts().edict_v + member).cast::<f32>()
-}
-
-#[inline(always)]
-unsafe fn vp(ent: *mut u8, member: usize) -> *mut f32 {
-    ent.add(facts().edict_v + member).cast::<f32>()
-}
-
-#[inline(always)]
-unsafe fn vi(ent: *mut u8, member: usize) -> c_int {
-    *ent.add(facts().edict_v + member).cast::<c_int>()
-}
+#[path = "sv_edict_fields.rs"]
+mod fields;
+use fields::{vf, vi, vp};
 
 #[inline(always)]
 unsafe fn baseline(ent: *mut u8) -> *mut EntityState {

@@ -233,14 +233,14 @@
 //     characters and skips the digit for a name under five; every name the C
 //     handles defined, it handles the same (g2_harness.c's directed cases).
 
-use core::ffi::{c_char, c_int, c_long};
+use core::ffi::{c_char, c_int};
 
 use crate::msg_io::{
     MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort,
     MSG_WriteString, MSG_WriteUsercmd, UsercmdC,
 };
 use crate::sizebuf::SizeBufC;
-use crate::c_cast::{cvt_c, cvt_c_f64};
+use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::world_hull::facts;
 
@@ -560,11 +560,9 @@ unsafe fn hf() -> &'static SvEntsHwFacts {
     &*(&raw const SvEntsHw_TargetFacts)
 }
 
-/// `ent->v.<member>` for a float member.
-#[inline(always)]
-unsafe fn vf(ent: *mut u8, member: usize) -> f32 {
-    *ent.add(facts().edict_v + member).cast::<f32>()
-}
+#[path = "sv_edict_fields.rs"]
+mod fields;
+use fields::{vf, vi, vp};
 
 // --- the fat PVS --------------------------------------------------------------
 
@@ -667,7 +665,7 @@ pub unsafe extern "C" fn SV_AddMissileUpdate(ent: *mut u8) -> c_int {
 /// on the wire, at two-unit resolution.
 #[inline(always)]
 unsafe fn packed_origin(ent: *mut u8) -> [c_int; 3] {
-    let o = ent.add(facts().edict_v + facts().v_origin).cast::<f32>();
+    let o = vp(ent, facts().v_origin);
     [
         cvt_c(*o + 4096.0) >> 1,
         cvt_c(*o.add(1) + 4096.0) >> 1,
@@ -678,7 +676,7 @@ unsafe fn packed_origin(ent: *mut u8) -> [c_int; 3] {
 /// `ent->v.angles[i]`.
 #[inline(always)]
 unsafe fn angle(ent: *mut u8, i: usize) -> f32 {
-    *ent.add(facts().edict_v + facts().v_angles).cast::<f32>().add(i)
+    *vp(ent, facts().v_angles).add(i)
 }
 
 /// The first five bytes of every packed record: x, y and z in 12 bits each,
@@ -875,7 +873,7 @@ unsafe fn write_delta(
     }
 
     let mut temp_index = to.modelindex;
-    let model = *ent.add(w.edict_v + h.v_model).cast::<c_int>();
+    let model = vi(ent, h.v_model);
     if (cvt_c(vf(ent, w.v_flags)) & h.fl_class_dependent) != 0 && model != 0 {
         temp_index = class_dependent_index(model, client);
     }
@@ -1274,29 +1272,10 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
 
 // --- the players and the entity frame (slice G4) ------------------------------
 
-/// C's `(long) f` of a float on this target: as cvt_c, at the width of the
-/// target's `long` (64 bits on LP64, 32 on Windows).
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[inline(always)]
-fn cvt_c_long(f: f32) -> c_long {
-    let lim = (c_long::MAX as f64) + 1.0;
-    if f.is_nan() || f as f64 >= lim || (f as f64) < -lim {
-        c_long::MIN
-    } else {
-        f as c_long
-    }
-}
-
-#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-#[inline(always)]
-fn cvt_c_long(f: f32) -> c_long {
-    f as c_long
-}
-
 /// `ent->v.<member>[i]` for a vec3_t member.
 #[inline(always)]
 unsafe fn vf3(ent: *mut u8, member: usize, i: usize) -> f32 {
-    *ent.add(facts().edict_v + member).cast::<f32>().add(i)
+    *vp(ent, member).add(i)
 }
 
 use visibility::touches_pvs;
@@ -1504,7 +1483,7 @@ unsafe fn add_to_frame(pack: *mut PacketEntitiesHw, e: c_int, ent: *mut u8, pvs:
 
     // ignore ents without visible models
     let modelindex = vf(ent, w.v_modelindex);
-    if modelindex == 0.0 || *PR_GetString(*ent.add(w.edict_v + h.v_model).cast::<c_int>()) == 0 {
+    if modelindex == 0.0 || *PR_GetString(vi(ent, h.v_model)) == 0 {
         return;
     }
 
