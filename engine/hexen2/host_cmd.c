@@ -23,9 +23,9 @@
  */
 
 #include "quakedef.h"
-#include "game_rules.h"
 #include "q_ctype.h"
 #include "cl_hw.h"
+#include "game_rules.h"
 
 static	double	old_svtime;
 	/* sv.time of prev. level when changing levels, saved by changelevel2().
