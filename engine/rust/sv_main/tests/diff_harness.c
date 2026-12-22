@@ -624,8 +624,9 @@ static void problem (long i, const call_t *c, const char *what)
 {
 	n_problems++;
 	if (n_problems <= 10)
-		printf ("MISMATCH case #%ld (%s): %s: %s\n", i, fn_name[c->fn], what,
-			may_be_fatal (c) ? "forked" : "in-process");
+		printf ("MISMATCH case #%ld (%s): %s: %s, cursize %d/%d, allowoverflow %d\n",
+			i, fn_name[c->fn], what, may_be_fatal (c) ? "forked" : "in-process",
+			c->cursize, c->maxsize, c->allowoverflow);
 }
 
 /* what the C side's output says happened, for the outcome floors */
@@ -689,12 +690,150 @@ static void floor_check (const char *what, long have, long want)
 	}
 }
 
-int main (void)
+/* Return the number of bytes appended in-process.  Only seeded cases
+ * contribute to the generator's outcome floors and case counts. */
+static int compare_call (long i, const call_t *c, int seeded)
 {
-	const long	NCASES = 120000;
 	static byte	out_c[sizeof (sv.datagram_buf)];
 	static char	log_c[sizeof (logbuf)];
 	static char	fork_c[sizeof (child_report) + 64], fork_r[sizeof (child_report) + 64];
+	outcome_t	oc, orr;
+
+	if (may_be_fatal (c))
+	{
+		int	okc = forked_side (0, c, fork_c, sizeof (fork_c));
+		int	okr = forked_side (1, c, fork_r, sizeof (fork_r));
+		if (!okc || !okr || strcmp (fork_c, fork_r) != 0)
+		{
+			problem (i, c, "forked");
+			if (n_problems <= 10)
+				printf ("    C    \"%.200s\"\n    Rust \"%.200s\"\n", fork_c, fork_r);
+		}
+		if (seeded)
+		{
+			n_forked++;
+			if (strstr (fork_c, "Host_Error|") || strstr (fork_c, "Sys_Error|"))
+				o_fatal++;
+			if (strstr (fork_c, "SZ_GetSpace"))
+				o_sz_overflow++;
+		}
+		return 0;
+	}
+
+	setup (c);
+	oc.ret = call_side (0, c);
+	oc.cursize = sv.datagram.cursize;
+	oc.overflowed = sv.datagram.overflowed;
+	oc.loglen = loglen;
+	memcpy (out_c, sv.datagram_buf, sizeof (out_c));
+	memcpy (log_c, logbuf, loglen);
+	log_c[loglen] = 0;
+	if (seeded)
+		count_outcome (c, c->cursize, log_c);
+
+	setup (c);
+	orr.ret = call_side (1, c);
+	orr.cursize = sv.datagram.cursize;
+	orr.overflowed = sv.datagram.overflowed;
+	orr.loglen = loglen;
+
+	if (oc.ret != orr.ret)
+		problem (i, c, "return value");
+	else if (oc.cursize != orr.cursize || oc.overflowed != orr.overflowed)
+		problem (i, c, "cursize/overflowed");
+	else if (memcmp (out_c, sv.datagram_buf, sizeof (out_c)) != 0)
+		problem (i, c, "datagram bytes");
+	else if (oc.loglen != orr.loglen || memcmp (log_c, logbuf, loglen) != 0)
+	{
+		problem (i, c, "console");
+		if (n_problems <= 10)
+			printf ("    C    \"%.200s\"\n    Rust \"%.*s\"\n", log_c, (int) (loglen > 200 ? 200 : loglen), logbuf);
+	}
+	return oc.cursize - c->cursize;
+}
+
+static void check_packets (void)
+{
+	static const call_t packets[] = {
+		{ .fn = F_P1, .a = { 7.9375f, -8.0625f, -1.99f } },
+		{ .fn = F_P1, .a = { NAN, INFINITY, 0x1p27f } },
+		{ .fn = F_P2, .a = { -0.0f, -INFINITY, 1.25f }, .b = { NAN, 0x1p-149f, -7.5f } },
+		{ .fn = F_P3, .a = { 257.75f, -3.5f, 0x1p31f } },
+		{ .fn = F_P3, .a = { NAN, INFINITY, -INFINITY } },
+		{ .fn = F_P4, .radius = -257.5f },
+		{ .fn = F_P4, .radius = INFINITY },
+		{ .fn = F_STOP, .protocol = 21, .ent = 8191, .channel = 5 },
+		{ .fn = F_STOP, .protocol = 100, .ent = 8192, .channel = 6 },
+		{ .fn = F_UPDATE, .protocol = 21, .ent = 8191, .channel = 3 },
+		{ .fn = F_UPDATE, .protocol = 100, .ent = 8192, .channel = 7 },
+		{ .fn = F_SOUND, .protocol = 18, .ent = 8191, .channel = 7,
+		  .sample = "s0255.wav", .volume = 255, .attn = 1.0f },
+		{ .fn = F_SOUND, .protocol = 19, .ent = 37, .channel = 2,
+		  .sample = "s0256.wav", .volume = 0, .attn = 1.0f },
+		{ .fn = F_SOUND, .protocol = 21, .ent = 37, .channel = 4,
+		  .sample = "s0512.wav", .volume = 255, .attn = 4.0f },
+		{ .fn = F_SOUND, .protocol = 21, .ent = 8191, .channel = 1,
+		  .sample = "s0768.wav", .volume = 127, .attn = NAN },
+		{ .fn = F_SOUND, .protocol = 100, .ent = 8192, .channel = 6,
+		  .sample = "s1023.wav", .volume = 173, .attn = 1.375f },
+	};
+	long	i = n_cases;
+	size_t	k;
+
+	for (k = 0; k < sizeof (packets) / sizeof (packets[0]); k++)
+	{
+		call_t	c = packets[k];
+		int	bytes, left;
+
+		c.org[0] = -17.875f;
+		c.org[1] = 4096.25f;
+		c.org[2] = 3.0625f;
+		c.color = 0x1abcd;
+		c.count = 0x123;
+		c.effect = -7;
+		c.nprecache = MAX_SOUNDS;
+		/* Rounding mins+maxs to float before halving gives x = 0.5,
+		 * not 0.375.  The difference survives MSG_WriteCoord. */
+		c.e_origin[0] = 0x1p23f;
+		c.e_mins[0] = -0x1p24f;
+		c.e_maxs[0] = 0.75f;
+		c.e_origin[1] = -11.25f;
+		c.e_mins[1] = -3.75f;
+		c.e_maxs[1] = 1.25f;
+		c.e_origin[2] = 129.875f;
+
+		/* Admission uses MAX_DATAGRAM, not the packet's encoded length
+		 * (notably the four-byte check for sound position updates). */
+		c.maxsize = sizeof (sv.datagram_buf);
+		c.cursize = MAX_DATAGRAM - fn_room[c.fn];
+		bytes = compare_call (i++, &c, 0);
+		if (bytes <= 0)
+		{
+			problem (i - 1, &c, "C did not emit packet");
+			continue;
+		}
+		c.cursize++;
+		compare_call (i++, &c, 0);
+
+		/* Leave every possible prefix of the packet free, including
+		 * cuts inside shorts and floats.  A merged write changes both
+		 * the partial packet at Sys_Error and the suffix after reset. */
+		c.maxsize = bytes + 1;
+		for (left = 0; left <= bytes; left++)
+		{
+			c.cursize = c.maxsize - left;
+			c.allowoverflow = 0;
+			compare_call (i++, &c, 0);
+			c.allowoverflow = 1;
+			compare_call (i++, &c, 0);
+		}
+	}
+	printf ("packet boundaries: %ld directed cases\n", i - n_cases);
+}
+
+int main (void)
+{
+	const long	NCASES = 120000;
 	long		i;
 	size_t		k;
 
@@ -711,61 +850,12 @@ int main (void)
 	for (i = 0; i < NCASES; i++)
 	{
 		call_t		c;
-		outcome_t	oc, orr;
-		int		before;
 
 		gen_call (&c);
+		compare_call (i, &c, 1);
 		n_cases++;
-
-		if (may_be_fatal (&c))
-		{
-			int	okc, okr;
-			n_forked++;
-			okc = forked_side (0, &c, fork_c, sizeof (fork_c));
-			okr = forked_side (1, &c, fork_r, sizeof (fork_r));
-			if (!okc || !okr || strcmp (fork_c, fork_r) != 0)
-			{
-				problem (i, &c, "forked");
-				if (n_problems <= 10)
-					printf ("    C    \"%.200s\"\n    Rust \"%.200s\"\n", fork_c, fork_r);
-			}
-			if (strstr (fork_c, "Host_Error|") || strstr (fork_c, "Sys_Error|"))
-				o_fatal++;
-			if (strstr (fork_c, "SZ_GetSpace"))
-				o_sz_overflow++;
-			continue;
-		}
-
-		setup (&c);
-		before = sv.datagram.cursize;
-		oc.ret = call_side (0, &c);
-		oc.cursize = sv.datagram.cursize;
-		oc.overflowed = sv.datagram.overflowed;
-		oc.loglen = loglen;
-		memcpy (out_c, sv.datagram_buf, sizeof (out_c));
-		memcpy (log_c, logbuf, loglen);
-		log_c[loglen] = 0;
-		count_outcome (&c, before, log_c);
-
-		setup (&c);
-		orr.ret = call_side (1, &c);
-		orr.cursize = sv.datagram.cursize;
-		orr.overflowed = sv.datagram.overflowed;
-		orr.loglen = loglen;
-
-		if (oc.ret != orr.ret)
-			problem (i, &c, "return value");
-		else if (oc.cursize != orr.cursize || oc.overflowed != orr.overflowed)
-			problem (i, &c, "cursize/overflowed");
-		else if (memcmp (out_c, sv.datagram_buf, sizeof (out_c)) != 0)
-			problem (i, &c, "datagram bytes");
-		else if (oc.loglen != orr.loglen || memcmp (log_c, logbuf, loglen) != 0)
-		{
-			problem (i, &c, "console");
-			if (n_problems <= 10)
-				printf ("    C    \"%.200s\"\n    Rust \"%.*s\"\n", log_c, (int) (loglen > 200 ? 200 : loglen), logbuf);
-		}
 	}
+	check_packets ();
 
 	printf ("outcomes: dropped (datagram full) %ld, large entity sent %ld, large dropped %ld,\n"
 		"          not precached %ld, protocol violation %ld, null.wav %ld, duplicate found %ld,\n"
