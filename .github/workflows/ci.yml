@@ -252,7 +252,7 @@ jobs:
       - name: Unit test the Quake player's HUD stats
         run: |
           set -euo pipefail
-          nix develop --command cc -Wall -Wextra -Werror \
+          nix develop --command cc -Wall -Wextra -Werror -O2 -ffast-math \
             -Iengine/hexen2 -o quake_stats_test \
             engine/tests/quake_stats_test.c -lm
           ./quake_stats_test

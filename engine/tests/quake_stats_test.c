@@ -206,6 +206,15 @@ static void TestValues (void)
 	CHECK (out[3] == 0, "an enormous negative count saturates before the byte cut");
 	CHECK (out[8] == 0, "NaN items is 0");
 	CHECK (QStat_Int (2147483648.0f) == 2147483647, "QStat_Int saturates high");
+	CHECK (QStat_Int (2147483520.0f) == 2147483520, "last float below 2^31 survives");
+	CHECK (QStat_Int (INFINITY) == INT32_MAX, "positive infinity saturates high");
+	CHECK (QStat_Int (-INFINITY) == INT32_MIN, "negative infinity saturates low");
+
+	s.weapon = -NAN;
+	s.serverflags = 2;
+	Compute (&s, out);
+	CHECK (out[7] == 0, "negative NaN weapon is 0");
+	CHECK (out[8] == (2 << 28), "NaN items preserve the episode sigil");
 
 	/* The Quake player on Hexen II's maps (#1174): the same bar, Hexen
 	 * II's intermission. */

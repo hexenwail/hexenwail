@@ -27,6 +27,9 @@
 #ifndef H2_QUAKE_STATS_H
 #define H2_QUAKE_STATS_H
 
+#include <stdint.h>
+#include <string.h>
+
 #define	STAT_HEALTH		0
 #define	STAT_AMMO		3
 #define	STAT_SHELLS		6
@@ -85,12 +88,18 @@ static inline int QStat_Index (int i)
  * floats can be anything. */
 static inline int QStat_Int (float f)
 {
-	if (!(f == f))
-		return 0;
-	if (f >= 2147483647.0f)
-		return 2147483647;
-	if (f <= -2147483648.0f)
-		return (-2147483647 - 1);
+	uint32_t bits, magnitude;
+
+	/* -ffast-math can discard floating-point NaN checks. Compare the
+	 * binary32 magnitude with 2^31 and infinity before casting (#1586). */
+	memcpy (&bits, &f, sizeof bits);
+	magnitude = bits & 0x7fffffffu;
+	if (magnitude >= 0x4f000000u)
+	{
+		if (magnitude > 0x7f800000u)
+			return 0;
+		return (bits >> 31) ? INT32_MIN : INT32_MAX;
+	}
 	return (int) f;
 }
 
