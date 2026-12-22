@@ -1252,7 +1252,7 @@ static void case_rename(const char *from, const char *to)
 
 /* One lookup across the searchpaths.  want is the path the file must come from,
  * relative to the gamedir, or NULL for a miss. */
-static void case_lookup(const char *name, const char *want)
+static void case_lookup_impl(const char *name, const char *want, int twin)
 {
 	FILE *f = NULL;
 	unsigned int path_id = 0;
@@ -1268,8 +1268,24 @@ static void case_lookup(const char *name, const char *want)
 		k = fread(buf, 1, sizeof buf - 1, f);
 		buf[k] = 0;
 		fclose(f);
-		rec_str(buf);
-		rec_str(FS_LastFileSource());
+		if (twin) {
+			/* Each arm gets a fresh directory. Its first match (and the
+			 * survivor after unlink) may have a different spelling. Check
+			 * both the payload and source against this arm's expectation,
+			 * then trace the result relative to it, not the spelling. */
+			char body[256], source[1024];
+			const char *rel = strchr(want, '/');
+			snprintf(body, sizeof body, "CaseTree%s", rel ? rel : "");
+			snprintf(source, sizeof source, "%s/data1/%s", user, want);
+			int match = k == strlen(body) && !memcmp(buf, body, k)
+				&& !strcmp(FS_LastFileSource(), source);
+			check(match, "case twin: %s gave %s (%s), want %s (%s)",
+				name, FS_LastFileSource(), buf, source, body);
+			rec_int(match);
+		} else {
+			rec_str(buf);
+			rec_str(FS_LastFileSource());
+		}
 		rec_int((int)path_id);
 	} else {
 		rec_int(-1);
@@ -1284,6 +1300,16 @@ static void case_lookup(const char *name, const char *want)
 	} else
 		check(!f && len < 0, "case-path: %s should miss, gave %s",
 			name, buf);
+}
+
+static void case_lookup(const char *name, const char *want)
+{
+	case_lookup_impl(name, want, 0);
+}
+
+static void case_lookup_twin(const char *name, const char *want)
+{
+	case_lookup_impl(name, want, 1);
 }
 
 /* What the walk calls the answer for a case twin: the first entry readdir
@@ -1303,7 +1329,7 @@ static void case_first_twin(const char *dirrel, const char *name, char *out,
 		return;
 	while ((e = readdir(d)) != NULL) {
 		if (!strcasecmp(e->d_name, name)) {
-			snprintf(out, n, "CaseTree/%s/%s", dirrel, e->d_name);
+			snprintf(out, n, "%s/%s%s", strrchr(case_top, '/') + 1, dirrel, e->d_name);
 			break;
 		}
 	}
@@ -1368,14 +1394,10 @@ static void scenario_case_path(void)
 	call("phase 1: settled tree");
 	for (i = 0; i < CASE_SETTLED; i++)
 		case_lookup(case_settled[i][0], case_settled[i][1]);
-	case_first_twin(".", "twin.txt", twin, sizeof twin);
-	/* "./" in the expectation is the harness's join, not a path the engine
-	 * sees: strip it so it reads CaseTree/<name>. */
-	if (!strncmp(twin, "CaseTree/./", 11))
-		memmove(twin + 9, twin + 11, strlen(twin + 11) + 1);
+	case_first_twin("", "twin.txt", twin, sizeof twin);
 	check(twin[0] != 0, "case-path: the harness found no twin");
-	case_lookup("casetree/twin.txt", twin);
-	case_lookup("CASETREE/TWIN.txt", twin);
+	case_lookup_twin("casetree/twin.txt", twin);
+	case_lookup_twin("CASETREE/TWIN.txt", twin);
 	call("FS_FileInGamedir");
 	rec_int(FS_FileInGamedir("casetree/subdir/file.txt"));
 	rec_int(FS_FileInGamedir("casetree/subdir/nope.txt"));
@@ -1386,7 +1408,7 @@ static void scenario_case_path(void)
 	before = opendir_calls;
 	for (i = 0; i < CASE_SETTLED; i++)
 		case_lookup(case_settled[i][0], case_settled[i][1]);
-	case_lookup("casetree/twin.txt", twin);
+	case_lookup_twin("casetree/twin.txt", twin);
 	check(!CASE_CACHED || opendir_calls == before,
 		"case-path: %d opendir calls repeating settled lookups, want 0",
 		opendir_calls - before);
@@ -1452,7 +1474,7 @@ static void scenario_case_path(void)
 		strncat(p, twin, sizeof p - strlen(p) - 1);
 		unlink(p);
 	}
-	case_lookup("casetree/twin.txt",
+	case_lookup_twin("casetree/twin.txt",
 		strcmp(twin, "CaseTree/Twin.txt") ? "CaseTree/Twin.txt"
 						  : "CaseTree/TWIN.TXT");
 
@@ -1543,18 +1565,9 @@ static void scenario_lookup_batch(void)
 	case_lookup("batchtree/fresh/here.txt", "BatchTree/Fresh/Here.txt");
 	case_lookup("batchtree//subdir/file.txt", NULL);
 	case_lookup("BatchTree//SubDir/File.TXT", "BatchTree//SubDir/File.TXT");
-	/* case_first_twin spells its answer under case-path's CaseTree/. */
-	case_first_twin("Twins", "twin.txt", twin, sizeof twin);
-	if (!strncmp(twin, "CaseTree/", 9))
-		memmove(twin, twin + 9, strlen(twin + 9) + 1);
-	else
-		twin[0] = 0;
-	{
-		char tmp[300];
-		snprintf(tmp, sizeof tmp, "BatchTree/%s", twin);
-		snprintf(twin, sizeof twin, "%s", tmp);
-	}
-	case_lookup("batchtree/twins/twin.txt", twin);
+	case_first_twin("Twins/", "twin.txt", twin, sizeof twin);
+	check(twin[0] != 0, "lookup-batch: the harness found no twin");
+	case_lookup_twin("batchtree/twins/twin.txt", twin);
 	case_lookup("BatchTree/Twins/TWIN.TXT", "BatchTree/Twins/TWIN.TXT");
 	case_lookup("BatchTree/Twins/Twin.txt", "BatchTree/Twins/Twin.txt");
 	case_lookup("batchtree/twins/nope.txt", NULL);
