@@ -180,16 +180,19 @@ SERVER TRANSITIONS
 ===============================================================================
 */
 
+static qboolean Host_CanChangelevel (void)
+{
+	if (!sv.active)
+	{
+		Con_Printf ("Server not active\n");
+		return false;
+	}
+	return true;
+}
 
-/*
-======================
-Host_Map_f
+#include "host_map.inc"
 
-handle a 
-map <servername>
-command from the console.  Active clients are kicked off.
-======================
-*/
+/* map <levelname> starts a new server, kicking off active clients. */
 static void Host_Map_f (void)
 {
 	char	name[MAX_QPATH];
@@ -210,118 +213,9 @@ static void Host_Map_f (void)
 
 	Host_ShutdownServer(false);
 
-	info_mask = 0;
-	if (!coop.integer && deathmatch.integer)
-		info_mask2 = 0x80000000;
-	else
-		info_mask2 = 0;
-
-	svs.serverflags = 0;		// haven't completed an episode yet
 	q_strlcpy (name, Cmd_Argv(1), sizeof(name));
-
-	/* Same latch point as the client's Host_Map_f: a new game, nothing
-	 * mid-campaign.  changelevel and loads stay unlatched so a campaign
-	 * finishes on the gamecode it began with.  GitHub #737. */
-	PR_LatchGamecode ();
-
+	Host_BeginMap ();
 	SV_SpawnServer (name, NULL);
-}
-
-/*
-==================
-Host_Changelevel_f
-
-Goes to a new map, taking all clients along
-==================
-*/
-static void Host_Changelevel_f (void)
-{
-	char	level[MAX_QPATH];
-	char	_startspot[MAX_QPATH];
-	char	*startspot;
-
-	if (Cmd_Argc() < 2)
-	{
-		Con_Printf ("changelevel <levelname> : continue game on a new level\n");
-		return;
-	}
-	if (!sv.active)
-	{
-		Con_Printf ("Server not active\n");
-		return;
-	}
-
-	q_snprintf (level, sizeof(level), "maps/%s.bsp", Cmd_Argv(1));
-	if (!FS_FileExists(level, NULL))
-		Host_Error ("%s: cannot find map %s", __thisfunc__, level);
-
-	q_strlcpy (level, Cmd_Argv(1), sizeof(level));
-	if (Cmd_Argc() == 2)
-		startspot = NULL;
-	else
-	{
-		q_strlcpy (_startspot, Cmd_Argv(2), sizeof(_startspot));
-		startspot = _startspot;
-	}
-
-	SV_SaveSpawnparms ();
-	SV_SpawnServer (level, startspot);
-	if (!sv.active)
-		Host_Error ("%s: cannot run map %s", __thisfunc__, level);
-}
-
-/*
-==================
-Host_Changelevel2_f
-
-changing levels within a unit
-==================
-*/
-static void Host_Changelevel2_f (void)
-{
-	char	level[MAX_QPATH];
-	char	_startspot[MAX_QPATH];
-	char	*startspot;
-
-	if (Cmd_Argc() < 2)
-	{
-		Con_Printf ("changelevel2 <levelname> : continue game on a new level in the unit\n");
-		return;
-	}
-	if (!sv.active)
-	{
-		Con_Printf ("Server not active\n");
-		return;
-	}
-
-	q_snprintf (level, sizeof(level), "maps/%s.bsp", Cmd_Argv(1));
-	if (!FS_FileExists(level, NULL))
-		Host_Error ("%s: cannot find map %s", __thisfunc__, level);
-
-	q_strlcpy (level, Cmd_Argv(1), sizeof(level));
-	if (Cmd_Argc() == 2)
-		startspot = NULL;
-	else
-	{
-		q_strlcpy (_startspot, Cmd_Argv(2), sizeof(_startspot));
-		startspot = _startspot;
-	}
-
-	SV_SaveSpawnparms ();
-
-	// save the current level's state
-	old_svtime = sv.time;
-	if (SaveGamestate(false) != 0)
-		return;
-
-	// try to restore the new level
-	if (LoadGamestate(level, startspot, 0) != 0)
-	{
-		SV_SpawnServer (level, startspot);
-		if (!sv.active)
-			Host_Error ("%s: cannot run map %s", __thisfunc__, level);
-		RestoreClients (0);
-	}
 }
 
 /*
@@ -333,37 +227,13 @@ Restarts the current server for a dead player
 */
 static void Host_Restart_f (void)
 {
-	char	mapname[MAX_QPATH];
-	char	startspot[MAX_QPATH];
-
 	if (cmd_source != src_command)
 		return;
 
-	if (!sv.active)
-	{
-		Con_Printf ("Server not active\n");
+	if (!Host_CanChangelevel ())
 		return;
-	}
 
-	q_strlcpy (mapname, sv.name, sizeof(mapname));	// mapname gets cleared in spawnserver
-	q_strlcpy (startspot, sv.startspot, sizeof(startspot));
-
-	if (Cmd_Argc() == 2 && q_strcasecmp(Cmd_Argv(1),"restore") == 0)
-	{
-		if (LoadGamestate(mapname, startspot, 3) != 0)
-		{
-			SV_SpawnServer (mapname, startspot);
-			if (!sv.active)
-				Host_Error ("%s: cannot restart map %s", __thisfunc__, mapname);
-			RestoreClients (0);
-		}
-	}
-	else
-	{
-		SV_SpawnServer (mapname, startspot);
-		if (!sv.active)
-			Host_Error ("%s: cannot restart map %s", __thisfunc__, mapname);
-	}
+	Host_Restart (__thisfunc__);
 }
 
 /*

@@ -295,16 +295,21 @@ SERVER TRANSITIONS
 ===============================================================================
 */
 
+static qboolean Host_AutoLoad (void);
 
-/*
-======================
-Host_Map_f
+static qboolean Host_CanChangelevel (void)
+{
+	if (!sv.active || cls.demoplayback)
+	{
+		Con_Printf ("Only the server may changelevel\n");
+		return false;
+	}
+	return true;
+}
 
-handle a 
-map <servername>
-command from the console.  Active clients are kicked off.
-======================
-*/
+#include "host_map.inc"
+
+/* map <levelname> starts a new server, kicking off active clients. */
 static void Host_Map_f (void)
 {
 	int		i;
@@ -343,22 +348,8 @@ static void Host_Map_f (void)
 	SCR_BeginLoadingPlaque ();
 	SCR_SetLoadingStatus ("Loading map %s", Cmd_Argv(1));
 
-	info_mask = 0;
-	if (!coop.integer && deathmatch.integer)
-		info_mask2 = 0x80000000;
-	else
-		info_mask2 = 0;
-
-	svs.serverflags = 0;		// haven't completed an episode yet
 	q_strlcpy (name, Cmd_Argv(1), sizeof(name));
-
-	/* The one place the gamecode choice is allowed to change.  This is the
-	 * "start a new server" command and it has just torn the old one down, so
-	 * nothing is mid-campaign.  changelevel and savegame loads deliberately
-	 * do NOT latch: a campaign has to finish on the gamecode it began with,
-	 * and a save's progdefs CRC is checked against whatever gets loaded.
-	 * uhexen2-vbnx. */
-	PR_LatchGamecode ();
+	Host_BeginMap ();
 
 	/* A console map bypasses the class menu. Worldspawn needs a class
 	 * for precaching before the local client sends its choice at signon. */
@@ -458,111 +449,6 @@ static qboolean Host_AutoLoad (void)
 
 /*
 ==================
-Host_Changelevel_f
-
-Goes to a new map, taking all clients along
-==================
-*/
-static void Host_Changelevel_f (void)
-{
-	char	level[MAX_QPATH];
-	char	_startspot[MAX_QPATH];
-	char	*startspot;
-
-	if (Cmd_Argc() < 2)
-	{
-		Con_Printf ("changelevel <levelname> : continue game on a new level\n");
-		return;
-	}
-	if (!sv.active || cls.demoplayback)
-	{
-		Con_Printf ("Only the server may changelevel\n");
-		return;
-	}
-
-	q_snprintf (level, sizeof(level), "maps/%s.bsp", Cmd_Argv(1));
-	if (!FS_FileExists(level, NULL))
-		Host_Error ("%s: cannot find map %s", __thisfunc__, level);
-
-	q_strlcpy (level, Cmd_Argv(1), sizeof(level));
-	/* Back to the same map is how a parm7 death restarts (client.hc). */
-	if (!q_strcasecmp (sv.name, level) && Host_AutoLoad ())
-		return;
-	if (Cmd_Argc() == 2)
-		startspot = NULL;
-	else
-	{
-		q_strlcpy (_startspot, Cmd_Argv(2), sizeof(_startspot));
-		startspot = _startspot;
-	}
-
-	SV_SaveSpawnparms ();
-	Host_WaitForSaveThread();
-	SV_SpawnServer (level, startspot);
-	if (!sv.active)
-		Host_Error ("%s: cannot run map %s", __thisfunc__, level);
-}
-
-/*
-==================
-Host_Changelevel2_f
-
-changing levels within a unit
-==================
-*/
-static void Host_Changelevel2_f (void)
-{
-	char	level[MAX_QPATH];
-	char	_startspot[MAX_QPATH];
-	char	*startspot;
-
-	if (Cmd_Argc() < 2)
-	{
-		Con_Printf ("changelevel2 <levelname> : continue game on a new level in the unit\n");
-		return;
-	}
-	if (!sv.active || cls.demoplayback)
-	{
-		Con_Printf ("Only the server may changelevel\n");
-		return;
-	}
-
-	q_snprintf (level, sizeof(level), "maps/%s.bsp", Cmd_Argv(1));
-	if (!FS_FileExists(level, NULL))
-		Host_Error ("%s: cannot find map %s", __thisfunc__, level);
-
-	q_strlcpy (level, Cmd_Argv(1), sizeof(level));
-	/* Back to the same map is how a parm7 death restarts (client.hc). */
-	if (!q_strcasecmp (sv.name, level) && Host_AutoLoad ())
-		return;
-	if (Cmd_Argc() == 2)
-		startspot = NULL;
-	else
-	{
-		q_strlcpy (_startspot, Cmd_Argv(2), sizeof(_startspot));
-		startspot = _startspot;
-	}
-
-	SV_SaveSpawnparms ();
-	Host_WaitForSaveThread();
-
-	// save the current level's state
-	old_svtime = sv.time;
-	if (SaveGamestate(false) != 0)
-		return;
-
-	// try to restore the new level
-	if (LoadGamestate(level, startspot, 0) != 0)
-	{
-		SV_SpawnServer (level, startspot);
-		if (!sv.active)
-			Host_Error ("%s: cannot run map %s", __thisfunc__, level);
-		RestoreClients (0);
-	}
-}
-
-/*
-==================
 Host_Restart_f
 
 Restarts the current server for a dead player
@@ -570,9 +456,6 @@ Restarts the current server for a dead player
 */
 static void Host_Restart_f (void)
 {
-	char	mapname[MAX_QPATH];
-	char	startspot[MAX_QPATH];
-
 	if (cls.demoplayback || !sv.active)
 		return;
 
@@ -582,25 +465,7 @@ static void Host_Restart_f (void)
 	if (Host_AutoLoad ())
 		return;
 
-	q_strlcpy (mapname, sv.name, sizeof(mapname));	// mapname gets cleared in spawnserver
-	q_strlcpy (startspot, sv.startspot, sizeof(startspot));
-
-	if (Cmd_Argc() == 2 && q_strcasecmp(Cmd_Argv(1),"restore") == 0)
-	{
-		if (LoadGamestate(mapname, startspot, 3) != 0)
-		{
-			SV_SpawnServer (mapname, startspot);
-			if (!sv.active)
-				Host_Error ("%s: cannot restart map %s", __thisfunc__, mapname);
-			RestoreClients (0);
-		}
-	}
-	else
-	{
-		SV_SpawnServer (mapname, startspot);
-		if (!sv.active)
-			Host_Error ("%s: cannot restart map %s", __thisfunc__, mapname);
-	}
+	Host_Restart (__thisfunc__);
 }
 
 /*
