@@ -286,6 +286,68 @@ static void CL_VectorToAngles (const vec3_t vec, vec3_t angles)
 	angles[2] = 0;
 }
 
+/* Point missiles send their contact position, not the plane. A view-facing
+ * blast centred there is half buried at oblique angles. Probe across the
+ * contact (wire rounding can put it just inside solid), then move only the
+ * sprite along the BSP normal. Never pull it toward a viewer behind a wall. */
+static void CL_ClearImpactSprite (int type, vec3_t origin)
+{
+	hull_t *hull;
+	vec3_t a, b, end;
+	trace_t hit, move;
+	int axis;
+
+	switch (type)
+	{
+	case CE_SM_EXPLOSION:	/* Raven Staff, including HW's translated shots */
+	case CE_LG_EXPLOSION:
+	case CE_BLUE_EXPLOSION:
+	case CE_XBOW_EXPLOSION:
+	case CE_NEW_EXPLOSION:
+	case CE_MEDUSA_HIT:
+		break;
+	default:
+		return;
+	}
+	if (!cl.worldmodel)
+		return;
+	hull = cl.worldmodel->hulls;
+	for (axis = 0; axis < 3; axis++)
+	{
+		VectorCopy (origin, a);
+		VectorCopy (origin, b);
+		a[axis] -= 0.5f;
+		b[axis] += 0.5f;
+		if (SV_HullPointContents (hull, 0, a) == CONTENTS_SOLID)
+		{
+			VectorCopy (a, end);
+			VectorCopy (b, a);
+			VectorCopy (end, b);
+		}
+		else if (SV_HullPointContents (hull, 0, b) != CONTENTS_SOLID)
+			continue;
+
+		memset (&hit, 0, sizeof(hit));
+		hit.fraction = 1;
+		hit.allsolid = true;
+		SV_RecursiveHullCheck (hull, 0, 0, 1, a, b, &hit);
+		if (hit.startsolid || hit.fraction == 1)
+			continue;
+
+		/* Half the Raven blast's 24-unit half-width. Stop at intervening
+		 * geometry in tight spaces instead of crossing a second wall. */
+		VectorMA (hit.endpos, 12, hit.plane.normal, end);
+		memset (&move, 0, sizeof(move));
+		move.fraction = 1;
+		move.allsolid = true;
+		VectorCopy (end, move.endpos);
+		SV_RecursiveHullCheck (hull, 0, 0, 1, hit.endpos, end, &move);
+		if (!move.startsolid && !move.allsolid)
+			VectorCopy (move.endpos, origin);
+		return;
+	}
+}
+
 #ifdef GLQUAKE
 /* Shared by Hexen II and the translated HW start_effect messages. Only
  * the one-shot hits and blasts, not flashes, sparks or animated flames. */
@@ -549,6 +611,8 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		{
 			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
 			VectorCopy(cl.Effects[idx].ef.Smoke.origin, ent->origin);
+			if (!msg_badread)
+				CL_ClearImpactSprite (cl.Effects[idx].type, ent->origin);
 
 			if (cl.Effects[idx].type == CE_BLUESPARK)
 				ent->model = Mod_ForName("models/bspark.spr", true);
