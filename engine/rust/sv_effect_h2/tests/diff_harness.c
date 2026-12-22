@@ -1118,6 +1118,39 @@ static void directed (void)
 			}
 }
 
+/* A non-empty datagram with exactly enough room, or a byte too little:
+ * the last scalar write must overflow on its own, not the whole payload.
+ * Exercise both protocol switches and the long H2 bone shard. */
+static void directed_wire (void)
+{
+	static const struct { int type, protocol, js, bytes; } cases[] = {
+		{ CE_FOUNTAIN, PROTOCOL_RAVEN_111, 1, 21 },
+		{ CE_FOUNTAIN, PROTOCOL_RAVEN_112, 0, 21 },
+		{ CE_FOUNTAIN, PROTOCOL_RAVEN_112, 1, 30 },
+		{ CE_WHITE_SMOKE, PROTOCOL_RAVEN_111, 0, 25 },
+		{ CE_WHITE_SMOKE, PROTOCOL_RAVEN_112, 0, 29 },
+		{ CE_BONESHARD, PROTOCOL_RAVEN_112, 0, 45 }
+	};
+	phase = "directed wire";
+	for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+		begin (i, UPDATE);
+		float_mode = 1;
+		fx.sb_choice = 1;
+		fx.directed_type = cases[i].type;
+		setup_server (0, fx.sb_choice);
+		sv_protocol = cases[i].protocol;
+		svs.js_protocol19 = cases[i].js;
+		fill_slot (MAX_EFFECTS - 1, cases[i].type, 0);
+		other_sb.allowoverflow = true;
+		other_sb.overflowed = false;
+		other_sb.cursize = 5;
+		other_sb.maxsize = other_sb.cursize + cases[i].bytes;
+		compare (i);
+		other_sb.maxsize--;
+		compare (i);
+	}
+}
+
 /* Clients on and either side of the range of every range-tested type: one
  * effect from sv.reliable_datagram, sixteen active clients along an axis at
  * each candidate range (250, 350, 600, 700) times sv_ce_scale, half a unit
@@ -1416,6 +1449,7 @@ int main (int argc, char **argv)
 	CHECK (shared != MAP_FAILED);
 
 	directed ();
+	directed_wire ();
 	directed_loads ();
 	directed_ranges ();
 	directed_specials ();

@@ -142,7 +142,11 @@
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
+#[path = "sv_effect_wire.rs"]
+mod wire;
+
+use self::wire::{at, coords, vec3};
+use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 
 /// sv_effect_h2_target.c's `sv_effect_h2_facts_t`, field for field.
@@ -405,12 +409,12 @@ unsafe fn slot(idx: c_int) -> *mut u8 {
 
 #[inline(always)]
 unsafe fn int_at(e: *mut u8, member: usize) -> *mut c_int {
-    e.add(member) as *mut c_int
+    at(e, member)
 }
 
 #[inline(always)]
 unsafe fn float_at(e: *mut u8, member: usize) -> *mut c_float {
-    e.add(member) as *mut c_float
+    at(e, member)
 }
 
 #[inline(always)]
@@ -454,22 +458,6 @@ unsafe fn sv_write_angle(sb: *mut SizeBufC, angle: c_float) {
     } else {
         MSG_WriteAngle(sb, angle);
     }
-}
-
-#[inline(always)]
-unsafe fn coords(sb: *mut SizeBufC, e: *mut u8, member: usize) {
-    let v = float_at(e, member);
-    MSG_WriteCoord(sb, *v);
-    MSG_WriteCoord(sb, *v.add(1));
-    MSG_WriteCoord(sb, *v.add(2));
-}
-
-#[inline(always)]
-unsafe fn floats(sb: *mut SizeBufC, e: *mut u8, member: usize) {
-    let v = float_at(e, member);
-    MSG_WriteFloat(sb, *v);
-    MSG_WriteFloat(sb, *v.add(1));
-    MSG_WriteFloat(sb, *v.add(2));
 }
 
 // ---- sending ----------------------------------------------------------------------
@@ -538,74 +526,43 @@ unsafe fn send_effect(mut sb: *mut SizeBufC, idx: c_int) {
             }
         }
 
-        MSG_WriteByte(sb, f.msg_start_effect);
-        MSG_WriteByte(sb, idx);
-        MSG_WriteByte(sb, etype(e));
+        wire::header(sb, f.msg_start_effect, idx, etype(e));
 
         match etype(e) {
-            CE_RAIN => {
-                coords(sb, e, f.rain_min_org);
-                coords(sb, e, f.rain_max_org);
-                coords(sb, e, f.rain_e_size);
-                coords(sb, e, f.rain_dir);
-                MSG_WriteShort(sb, *int_at(e, f.rain_color));
-                MSG_WriteShort(sb, *int_at(e, f.rain_count));
-                MSG_WriteFloat(sb, *float_at(e, f.rain_wait));
-            }
+            CE_RAIN => wire::rain(sb, e),
             CE_SNOW => {
-                coords(sb, e, f.rain_min_org);
-                coords(sb, e, f.rain_max_org);
+                coords(sb, vec3(e, f.rain_min_org));
+                coords(sb, vec3(e, f.rain_max_org));
                 MSG_WriteByte(sb, *int_at(e, f.rain_flags));
-                coords(sb, e, f.rain_dir);
+                coords(sb, vec3(e, f.rain_dir));
                 MSG_WriteByte(sb, *int_at(e, f.rain_count));
             }
-            CE_FOUNTAIN => {
-                coords(sb, e, f.fountain_pos);
-                let angle = float_at(e, f.fountain_angle);
-                sv_write_angle(sb, *angle);
-                sv_write_angle(sb, *angle.add(1));
-                sv_write_angle(sb, *angle.add(2));
-                coords(sb, e, f.fountain_movedir);
-                MSG_WriteShort(sb, *int_at(e, f.fountain_color));
-                MSG_WriteByte(sb, *int_at(e, f.fountain_cnt));
-            }
-            CE_QUAKE => {
-                coords(sb, e, f.quake_origin);
-                MSG_WriteFloat(sb, *float_at(e, f.quake_radius));
-            }
+            CE_FOUNTAIN => wire::fountain(sb, e, |angle| sv_write_angle(sb, angle)),
+            CE_QUAKE => wire::quake(sb, e),
             smoke!() => {
-                coords(sb, e, f.smoke_origin);
-                floats(sb, e, f.smoke_velocity);
-                MSG_WriteFloat(sb, *float_at(e, f.smoke_framelength));
+                wire::smoke(sb, e);
                 // smoke frame is a mission pack thing only
                 if *f.protocol > f.raven_111 {
                     MSG_WriteFloat(sb, *float_at(e, f.smoke_frame));
                 }
             }
-            explosion!() => coords(sb, e, f.smoke_origin),
-            flash!() => coords(sb, e, f.smoke_origin),
-            CE_RIDER_DEATH => coords(sb, e, f.rd_origin),
-            CE_TELEPORTERPUFFS => coords(sb, e, f.tele_origin),
+            explosion!() | flash!() => coords(sb, vec3(e, f.smoke_origin)),
+            CE_RIDER_DEATH => coords(sb, vec3(e, f.rd_origin)),
+            CE_TELEPORTERPUFFS => coords(sb, vec3(e, f.tele_origin)),
             CE_TELEPORTERBODY => {
-                coords(sb, e, f.tele_origin);
-                floats(sb, e, f.tele_velocity); // velocity[0]
+                wire::motion(sb, e, f.tele_origin, f.tele_velocity); // velocity[0]
                 MSG_WriteFloat(sb, *float_at(e, f.tele_skinnum));
             }
-            CE_BONESHARD | CE_BONESHRAPNEL => {
-                coords(sb, e, f.missile_origin);
-                floats(sb, e, f.missile_velocity);
-                floats(sb, e, f.missile_angle);
-                floats(sb, e, f.missile_avelocity);
-            }
+            CE_BONESHARD | CE_BONESHRAPNEL => wire::spinning_missile(sb, e),
             CE_GRAVITYWELL => {
-                coords(sb, e, f.rd_origin);
+                coords(sb, vec3(e, f.rd_origin));
                 MSG_WriteShort(sb, *int_at(e, f.rd_color));
                 MSG_WriteFloat(sb, *float_at(e, f.rd_lifetime));
             }
             CE_CHUNK => {
-                coords(sb, e, f.chunk_origin);
+                coords(sb, vec3(e, f.chunk_origin));
                 MSG_WriteByte(sb, *e.add(f.chunk_type) as c_int);
-                coords(sb, e, f.chunk_src_vel);
+                coords(sb, vec3(e, f.chunk_src_vel));
                 MSG_WriteByte(sb, *e.add(f.chunk_num_chunks) as c_int);
             }
             // The first match accepted exactly these types and the type
