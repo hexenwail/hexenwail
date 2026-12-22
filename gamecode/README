@@ -48,6 +48,12 @@ GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
+Synced to 4c52269 (jsHexen2-progs #20, Hexenwail #1453):
+- The unmodified variant picks up the Pestilence steering, archer range,
+  imp turning, monster sight and Rider ambient sound fixes.
+- Linux and the upstream Win32 jsHexen2-hcc 1.0.7 release produced
+  identical progs.dat (sha256 9e07847c...6b71a2).
+
 Re-audit for 5fa3830 with jsHexen2-hcc 1.0.7:
 - Linux and the upstream Win32 release under Wine 11 produced identical
   progs.dat (sha256 feabefa3...45154). Against 1bee815, hw_freeze.py

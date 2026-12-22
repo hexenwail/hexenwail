@@ -1116,7 +1116,7 @@
           # strcmpi as strcasecmp.  Its sources #include "hcc.h" etc. while
           # the files are HCC.H-cased, so the build adds lowercase links.
           # Checked against upstream's own win32 hcc.exe (v1.0.7 release,
-          # run under Wine): both compile 5fa3830 to the same bytes.
+          # run under Wine): both compile 4c52269 to the same bytes.
           jshexen2-hcc = pkgs.stdenv.mkDerivation {
             pname = "jshexen2-hcc";
             version = "1.0.7";
@@ -1180,7 +1180,7 @@
           # them in lowercase; the build copies each one under the name
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
-            rev = "5fa3830dbf60c181a56d27b904a396d8ffb51f69";
+            rev = "4c5226901b46c62578e024608e3a743ea48a990f";
             compiler = self.packages.${system}.jshexen2-hcc;
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
@@ -1200,7 +1200,7 @@
               owner = "KoMiKoZa";
               repo = "jsHexen2-progs";
               inherit rev;
-              hash = "sha256-aZXkwPrnXiQXncd5c3jYEbz9NWBR0oCRdcBbOjVoYuE=";
+              hash = "sha256-o0YXaI6RD3o07cByD/v1LaAMkM8utK55y2u2ImeiAHY=";
             };
 
             nativeBuildInputs = [ compiler pkgs.python3 ];
@@ -1240,7 +1240,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=feabefa3ca8a8ca393b4a964184e896fbeafed8c06323641df5ff2f8a8345154
+              want=9e07847cf6158343d0bffd01e962a6ed27460064d41cd2c31167e5fb146b71a2
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2
