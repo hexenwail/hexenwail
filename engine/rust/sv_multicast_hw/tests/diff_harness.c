@@ -3,6 +3,7 @@
  * Compare both senders with the same BSP answers, edicts and real sizebufs.
  */
 #include "quakedef.h"
+#include <math.h>
 #include <stdarg.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -222,9 +223,11 @@ enum operation {
 	SOLID_ALL, SOLID_PHS, TERMINAL_PVS, TERMINAL_PHS, VIA_TERMINAL, BEYOND_SOURCE, BEYOND_CLIENT,
 	STOP, STOP_BSP, UPDATE, UPDATE_BSP, START, VOLUME,
 	ATTENUATION, BOTH, OVERRIDE, NO_PHS, BOTH_FLAGS, FIRST, LAST, MISSING, OVERFLOW, GAP,
+	UPDATE_EDGE, START_EDGE, NAN_ATT, SOUND_WRAP, SOUND_R_WRAP,
+	DIR_SPECIAL, DIR_LIMIT, FLOAT_SPECIAL, BOX_SPECIAL, BOX_LIMIT, RADIUS_LIMIT,
 	PARTICLE, PARTICLE2, PARTICLE3, PARTICLE4, RAIN, DG_WRAP, REL_WRAP, STAGE_WRAP,
 	BAD_TO, LOW_VOLUME, HIGH_VOLUME, LOW_ATT, HIGH_ATT, LOW_CHAN, HIGH_CHAN,
-	STAGE_FATAL, CLIENT_FATAL, TOO_LARGE
+	INF_ATT, STAGE_FATAL, CLIENT_FATAL, TOO_LARGE, SOUND_R_FATAL
 };
 
 static void invoke(int rust, enum operation op)
@@ -276,10 +279,46 @@ static void invoke(int rust, enum operation op)
 	case UPDATE: case UPDATE_BSP:
 		if (op == UPDATE_BSP) ent->v.solid = SOLID_BSP;
 		CALL(SV_UpdateSoundPos, ent, 5); break;
+	case UPDATE_EDGE: case START_EDGE:
+		/* The centre at x=100 maps to leaf 1, not the origin's leaf 2.
+		 * On y, summing the bounds in double would round the wire coord to 0. */
+		phs[WIDTH] = 1;
+		ent->v.origin[0] = 99.5f;
+		ent->v.origin[1] = -3.9375f;
+		ent->v.mins[1] = -0x1p-22f;
+		ent->v.maxs[1] = 8;
+		if (op == UPDATE_EDGE)
+			CALL(SV_UpdateSoundPos, ent, 5);
+		else {
+			ent->v.solid = SOLID_BSP;
+			CALL(SV_StartSound, ent, 3, "bell.wav", 255, 1);
+		}
+		break;
 	case START: case VOLUME: case ATTENUATION: case BOTH:
 		if (op == BOTH) ent->v.solid = SOLID_BSP;
 		CALL(SV_StartSound, ent, 3, "bell.wav", op == BOTH || op == VOLUME ? 0 : 255,
 		     op == BOTH ? 4 : op == ATTENUATION ? 0.78125f : 1); break;
+	case NAN_ATT: case INF_ATT:
+		CALL(SV_StartSound, ent, 3, "bell.wav", 255, op == NAN_ATT ? NAN : INFINITY);
+		break;
+	case SOUND_WRAP: case SOUND_R_WRAP: case SOUND_R_FATAL: {
+		/* 14 staged bytes plus two bytes already on each client. Client 3
+		 * fits exactly, 9 is a byte short, and 7 must be skipped under PHS. */
+		client_t *cl = svs.clients;
+		sizebuf_t *short_buf;
+		if (op == SOUND_WRAP) {
+			cl[3].datagram.maxsize = 16;
+			cl[7].datagram.maxsize = 2;
+			short_buf = &cl[9].datagram;
+		} else {
+			cl[3].netchan.message.maxsize = 16;
+			short_buf = &cl[9].netchan.message;
+		}
+		short_buf->maxsize = 15;
+		short_buf->allowoverflow = op != SOUND_R_FATAL;
+		CALL(SV_StartSound, ent, op == SOUND_WRAP ? 3 : 11, "bell.wav", 254, 0.999f);
+		break;
+	}
 	case OVERRIDE: case NO_PHS: case BOTH_FLAGS:
 		sv_phs.integer = op == OVERRIDE;
 		CALL(SV_StartSound, ent, op == NO_PHS ? 0 : 15, "bell.wav", 255, 0); break;
@@ -295,6 +334,23 @@ static void invoke(int rust, enum operation op)
 	case PARTICLE2: CALL(SV_StartParticle2, org, lo, hi, 0x1234, 0x56, 257); break;
 	case PARTICLE3: CALL(SV_StartParticle3, org, box, 0x1234, 0x56, 257); break;
 	case PARTICLE4: CALL(SV_StartParticle4, org, 254.25f, 0x1234, 0x56, 257); break;
+	case DIR_SPECIAL: case DIR_LIMIT: case FLOAT_SPECIAL: case BOX_SPECIAL:
+	case BOX_LIMIT: case RADIUS_LIMIT: {
+		/* Let the host C casts decide out-of-range results. Straddle 2^31
+		 * after direction scaling, but before narrowing box/radius to bytes. */
+		vec3_t special = {NAN, INFINITY, -INFINITY};
+		vec3_t scaled = {0x1.fffffep26f, 0x1p27f, -0x1.000002p27f};
+		vec3_t limit = {0x1.fffffep30f, 0x1p31f, -0x1.000002p31f};
+		if (op == DIR_SPECIAL || op == DIR_LIMIT)
+			CALL(SV_StartParticle, org, op == DIR_SPECIAL ? special : scaled, -1, -2);
+		else if (op == FLOAT_SPECIAL)
+			CALL(SV_StartParticle2, org, special, limit, -1, -2, -3);
+		else if (op == RADIUS_LIMIT)
+			CALL(SV_StartParticle4, org, limit[1], -1, -2, -3);
+		else
+			CALL(SV_StartParticle3, org, op == BOX_SPECIAL ? special : limit, -1, -2, -3);
+		break;
+	}
 	case RAIN: CALL(SV_StartRainEffect, org, extent, -90, 450, 0x1234, 0x5678); break;
 	case DG_WRAP: case CLIENT_FATAL: case TOO_LARGE:
 		dg->allowoverflow = op != CLIENT_FATAL;
@@ -315,10 +371,14 @@ static void invoke(int rust, enum operation op)
 	}
 }
 
-static void run(int rust, enum operation op)
+static void run(int rust, enum operation op, int capacity)
 {
 	memset(obs, 0, sizeof *obs);
 	setup();
+	if (capacity) {
+		sv.multicast.maxsize = capacity;
+		sv.multicast.allowoverflow = true;
+	}
 	if (op < BAD_TO) {
 		invoke(rust, op);
 		capture();
@@ -336,13 +396,13 @@ static void run(int rust, enum operation op)
 	++children;
 }
 
-static void compare(enum operation op, const char *label)
+static void compare(enum operation op, const char *label, int capacity)
 {
 	phase = label;
 	struct observation *reference = obs;
-	run(0, op);
+	run(0, op, capacity);
 	++obs;
-	run(1, op);
+	run(1, op, capacity);
 	CHECK(obs->mask == reference->mask);
 	CHECK(obs->count == reference->count);
 	CHECK(!memcmp(obs->event, reference->event, sizeof obs->event));
@@ -353,24 +413,44 @@ static void compare(enum operation op, const char *label)
 	--obs;
 	++comparisons;
 }
-#define DIFF(op) compare(op, #op)
+#define DIFF(op) compare(op, #op, 0)
 
-static void packet(unsigned mask, int reliable, const char *data, int length)
+/* Split the staged packet at every byte through exact fit. The oracle
+ * captures each wrap diagnostic and the suffix delivered to each client. */
+static void stage_limits(enum operation op, const char *label, int length)
+{
+	char description[64];
+	for (int size = op == PARTICLE2 ? 4 : 2; size <= length; ++size) {
+		snprintf(description, sizeof description, "%s stage size %d", label, size);
+		compare(op, description, size);
+	}
+	phase = label;
+}
+
+static void packet(unsigned mask, int reliable, const char *data, int length, unsigned wrapped)
 {
 	CHECK(obs->mask == mask && !obs->stage.cursize && !obs->stage.overflowed);
 	for (int i = 0; i < MAX_CLIENTS; ++i) {
 		struct output *o = &obs->out[i];
 		int n = mask & BIT(i) ? length : 0;
-		CHECK(o->reliable.cursize == 2 + (reliable ? n : 0));
-		CHECK(o->datagram.cursize == 2 + (reliable ? 0 : n));
-		CHECK(!memcmp((reliable ? o->rbuf : o->dbuf) + 2, data, n));
+		int offset = wrapped & BIT(i) ? 0 : 2;
+		CHECK(o->reliable.cursize == (reliable ? offset + n : 2));
+		CHECK(o->datagram.cursize == (reliable ? 2 : offset + n));
+		CHECK((reliable ? o->reliable : o->datagram).overflowed == (offset == 0));
+		CHECK(!memcmp((reliable ? o->rbuf : o->dbuf) + offset, data, n));
 	}
 }
-#define PACKET(op, mask, rel, data) do { DIFF(op); packet(mask, rel, data, sizeof(data) - 1); } while (0)
+#define PACKET(op, mask, rel, data) do { DIFF(op); packet(mask, rel, data, sizeof(data) - 1, 0); } while (0)
+#define STAGED(op, mask, rel, data) do { \
+	stage_limits(op, #op, sizeof(data) - 1); \
+	PACKET(op, mask, rel, data); \
+} while (0)
 #define PREFIX "\x5a\x5a"
 #define POS "\x09\x00\xef\xff\x19\x00"
 #define CENTER "\x0d\x00\xeb\xff\x29\x00"
 #define TAIL "\x34\x12\x01\x56"
+#define EDGE_CENTER "\x20\x03\x01\x00\x29\x00"
+#define SOUND_PACKET PREFIX "\x06\x63\xc9\xfe\x1f\x02" POS
 
 static void expect_row(const byte *rows, int row, const int *leaf, int n)
 {
@@ -425,14 +505,25 @@ static void vectors(void)
 	PACKET(VIA_TERMINAL, BIT(0) | BIT(3) | BIT(17) | BIT(31), 1, PREFIX);
 	PACKET(BEYOND_SOURCE, SPAWNED & ~BIT(3), 0, PREFIX);
 	PACKET(BEYOND_CLIENT, VISIBLE | BIT(9), 0, PREFIX);
-	PACKET(STOP, SPAWNED, 1, PREFIX "\x10\x66\x09");
+	STAGED(STOP, SPAWNED, 1, PREFIX "\x10\x66\x09");
 	PACKET(STOP_BSP, SPAWNED, 1, PREFIX "\x10\x66\x09");
-	PACKET(UPDATE, HEARD, 0, PREFIX "\x47\x65\x09" CENTER);
+	STAGED(UPDATE, HEARD, 0, PREFIX "\x47\x65\x09" CENTER);
 	PACKET(UPDATE_BSP, HEARD, 0, PREFIX "\x47\x65\x09" CENTER);
+	PACKET(UPDATE_EDGE, HEARD, 0, PREFIX "\x47\x65\x09" EDGE_CENTER);
+	PACKET(START_EDGE, BIT(0) | BIT(31), 0, PREFIX "\x06\x63\x09\x02" EDGE_CENTER);
 	PACKET(START, HEARD, 0, PREFIX "\x06\x63\x09\x02" POS);
 	PACKET(VOLUME, HEARD, 0, PREFIX "\x06\x63\x89\x00\x02" POS);
 	PACKET(ATTENUATION, HEARD, 0, PREFIX "\x06\x63\x49\x19\x02" POS);
-	PACKET(BOTH, HEARD, 0, PREFIX "\x06\x63\xc9\x00\x80\x02" CENTER);
+	STAGED(BOTH, HEARD, 0, PREFIX "\x06\x63\xc9\x00\x80\x02" CENTER);
+	PACKET(NAN_ATT, HEARD, 0, PREFIX "\x06\x63\x49\x00\x02" POS);
+	DIFF(SOUND_WRAP);
+	packet(HEARD, 0, SOUND_PACKET, sizeof SOUND_PACKET - 1, BIT(9));
+	DIFF(SOUND_R_WRAP);
+	packet(SPAWNED, 1, SOUND_PACKET, sizeof SOUND_PACKET - 1, BIT(9));
+	DIFF(SOUND_R_FATAL);
+	CHECK(obs->mask == (BIT(0) | BIT(3) | BIT(7) | BIT(9)));
+	CHECK(obs->stage.cursize == sizeof SOUND_PACKET - 1);
+	CHECK(!memcmp(obs->data, SOUND_PACKET, sizeof SOUND_PACKET - 1));
 	PACKET(OVERRIDE, SPAWNED, 1, PREFIX "\x06\x67\x49\x00\x02" POS);
 	PACKET(NO_PHS, SPAWNED, 0, PREFIX "\x06\x60\x49\x00\x02" POS);
 	PACKET(BOTH_FLAGS, SPAWNED, 1, PREFIX "\x06\x67\x49\x00\x02" POS);
@@ -441,14 +532,16 @@ static void vectors(void)
 	DIFF(MISSING); CHECK(obs->event[0].arg == _PRINT_NORMAL);
 	DIFF(OVERFLOW); CHECK(obs->event[0].arg == _PRINT_DEVEL);
 	DIFF(GAP);
-	PACKET(PARTICLE, VISIBLE, 0, PREFIX "\x12" POS "\x80\x1e\x7f\x01\x34");
-	PACKET(PARTICLE2, VISIBLE, 0, PREFIX "\x3b" POS "\x00\x00\x80\xbf\x00\x00\x00\x80\x00\x00\xc0\x3f"
+	STAGED(PARTICLE, VISIBLE, 0, PREFIX "\x12" POS "\x80\x1e\x7f\x01\x34");
+	STAGED(PARTICLE2, VISIBLE, 0, PREFIX "\x3b" POS "\x00\x00\x80\xbf\x00\x00\x00\x80\x00\x00\xc0\x3f"
 	       "\x00\x00\x00\x40\x00\x00\x00\x41\x00\x00\x80\xc0" TAIL);
-	PACKET(PARTICLE3, VISIBLE, 0, PREFIX "\x3c" POS "\x01\xfe\x2c" TAIL);
-	PACKET(PARTICLE4, VISIBLE, 0, PREFIX "\x3d" POS "\xfe" TAIL);
+	STAGED(PARTICLE3, VISIBLE, 0, PREFIX "\x3c" POS "\x01\xfe\x2c" TAIL);
+	STAGED(PARTICLE4, VISIBLE, 0, PREFIX "\x3d" POS "\xfe" TAIL);
+	DIFF(DIR_SPECIAL); DIFF(DIR_LIMIT); DIFF(FLOAT_SPECIAL);
+	DIFF(BOX_SPECIAL); DIFF(BOX_LIMIT); DIFF(RADIUS_LIMIT);
 	PACKET(RAIN, VISIBLE, 0, PREFIX "\x42" POS "\x44\x00\xf4\xff\x01\x00\xc0\x40\x34\x12\x78\x56");
 	DIFF(DG_WRAP); DIFF(REL_WRAP); DIFF(STAGE_WRAP);
-	DIFF(BAD_TO); DIFF(LOW_VOLUME); DIFF(HIGH_VOLUME); DIFF(LOW_ATT); DIFF(HIGH_ATT);
+	DIFF(BAD_TO); DIFF(LOW_VOLUME); DIFF(HIGH_VOLUME); DIFF(LOW_ATT); DIFF(HIGH_ATT); DIFF(INF_ATT);
 	DIFF(LOW_CHAN); DIFF(HIGH_CHAN); DIFF(STAGE_FATAL); DIFF(CLIENT_FATAL); DIFF(TOO_LARGE);
 }
 
