@@ -53,7 +53,11 @@ def move(js=False, forward=320):
 
 
 HARNESS = r'''
+#include "q_stdinc.h"
+#include "arch_def.h"
+#include "net_sys.h"
 #include "quakedef.h"
+#include "net_defs.h"
 #include "cl_muzzle.h"
 #include "cl_steplerp.h"
 #include <assert.h>
@@ -75,6 +79,7 @@ client_t *host_client = &peer;
 server_t sv;
 server_static_t svs;
 sv_globals_t sv_globals;
+unsigned short pr_crc;
 int pr_edict_size = sizeof(edict_t);
 double host_frametime = .05;
 unsigned int info_mask, info_mask2;
@@ -110,6 +115,9 @@ void CON_Printf(unsigned int flags, const char *fmt, ...) {
 void SV_ClientPrintf(unsigned int unused, const char *fmt, ...) {
     va_list args;
     va_start(args, fmt); vfprintf(stderr, fmt, args); va_end(args);
+}
+qboolean NET_IsLocalConnection(struct qsocket_s *sock) {
+    return sock && IS_LOOP_DRIVER(sock->driver);
 }
 int NET_GetMessage(struct qsocket_s *sock) {
     net_message.cursize = fread(packet, 1, sizeof(packet), stdin);
