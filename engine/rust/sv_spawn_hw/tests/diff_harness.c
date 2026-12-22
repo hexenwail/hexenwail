@@ -107,6 +107,7 @@ static char world_name[MAX_QPATH];
 static char entity_text[64];
 
 enum kind { SPAWN, MODELINDEX, FLUSH, LEVELNAME, SAVEPARMS, CALCPHS, BASELINE, NKINDS };
+enum baseline_case { RANDOM_ENTS, PACKETS, NO_PALADIN, NO_MODEL, NO_BUFFER };
 static const char *const kind_name[NKINDS] = {
 	"spawn", "modelindex", "flush", "levelname", "saveparms", "calcphs", "baseline"
 };
@@ -114,6 +115,7 @@ static const char *const kind_name[NKINDS] = {
 /* everything a case decides, from its seed */
 struct fixture {
 	enum kind kind;
+	enum baseline_case baseline;
 	unsigned seed;
 	int numleafs, shape, density, numsubmodels, missing_world, strings_ok;
 	int edict_size, num_edicts, temp_edicts, max_edicts, hunklevel;
@@ -250,8 +252,15 @@ static void snapshot (void)
 	obs->realtime = realtime;
 	obs->frametime = host_frametime;
 	obs->pr_edict_size = pr_edict_size;
-	obs->arena_used = arena_high;
-	memcpy (obs->arena, arena, arena_high);
+	/* Direct baseline calls mutate the previous map's edicts, not the
+	 * hunk. Capture those writes even when a lookup or flush kills us. */
+	if (fx.kind == BASELINE) {
+		obs->arena_used = (size_t) sv.num_edicts * pr_edict_size;
+		memcpy (obs->arena, old_edicts, obs->arena_used);
+	} else {
+		obs->arena_used = arena_high;
+		memcpy (obs->arena, arena, arena_high);
+	}
 }
 
 /* ---- recorders ---- */
@@ -529,6 +538,46 @@ static void build_pvs (void)
 	}
 }
 
+/* Sparse slots give both shorts a nonzero high byte. A player with a
+ * visible model and one with no model must both use the paladin. */
+enum { LAST_ENTITY = 257, RECORD_BYTES = 20 };
+static void baseline_entities (void)
+{
+	int n;
+	for (n = 0; n <= LAST_ENTITY; n++) {
+		edict_t *e = (edict_t *) (old_edicts + n * pr_edict_size);
+		e->free = n != 0 && n != 1 && n != MAX_CLIENTS &&
+			  n != MAX_CLIENTS + 1 && n != LAST_ENTITY;
+		if (e->free)
+			continue;
+		e->v.model = n == LAST_ENTITY && fx.baseline == NO_MODEL ? 5 : 2;
+		e->v.modelindex = n == MAX_CLIENTS || n == MAX_CLIENTS + 1 ? -0.0f : 7;
+		e->v.frame = 259.75f;
+		e->v.skin = -2.5f;
+		e->v.scale = 0.29f;	/* 28 in double, 29 if multiplied in float */
+		e->v.drawflags = 0x156;
+		e->v.abslight = 1.5f;
+		e->v.origin[0] = 32.125f;
+		e->v.origin[1] = -1.25f;
+		e->v.origin[2] = 3;
+		e->v.angles[0] = 90;
+		e->v.angles[1] = -90;
+		e->v.angles[2] = 180;
+		/* Distinguish untouched fields from a zero assignment. */
+		e->baseline.colormap = e->baseline.modelindex = -1;
+		e->baseline.scale = e->baseline.drawflags = e->baseline.abslight = -1;
+		if (n == LAST_ENTITY && fx.baseline == PACKETS) {
+			e->v.modelindex = NAN;
+			e->v.frame = INFINITY;
+			e->v.skin = -INFINITY;
+			e->v.scale = NAN;
+			e->v.drawflags = 2147483648.0f;
+			e->v.abslight = 1e10f;
+		}
+	}
+	sv.model_precache[2] = names[2];
+}
+
 static void fill_entities (void)
 {
 	int e, i;
@@ -731,8 +780,13 @@ static void setup (void)
 	sv.model_precache[1] = world_name;
 	for (i = 1; i < world.numsubmodels && i + 1 < MAX_MODELS; i++)
 		sv.model_precache[1 + i] = localmodels[i];
-	fill_entities ();
-	fill_precache ();
+	if (fx.baseline == RANDOM_ENTS) {
+		fill_entities ();
+		fill_precache ();
+	} else {
+		fill_precache ();
+		baseline_entities ();
+	}
 	fill_signon ();
 	((edict_t *) old_edicts)->v.message = fx.message;
 	((edict_t *) old_edicts)->v.netname = fx.netname;
@@ -826,22 +880,23 @@ static const char *differs (const struct observation *c, const struct observatio
 	if (memcmp (&c->frametime, &r->frametime, sizeof c->frametime)) return "host_frametime";
 	if (c->pr_edict_size != r->pr_edict_size) return "pr_edict_size";
 	if (c->pvs_calls != r->pvs_calls || c->pvs_hash != r->pvs_hash) return "Mod_LeafPVS calls";
-	if (c->arena_used != r->arena_used || memcmp (c->arena, r->arena, c->arena_used)) return "hunk";
+	if (c->arena_used != r->arena_used || memcmp (c->arena, r->arena, c->arena_used))
+		return fx.kind == BASELINE ? "baseline edicts" : "hunk";
 	return NULL;
 }
 
 static int fastmath = 1;
 static unsigned long long fast_cases[3], fast_differ[3];	/* by float_mode */
 
-static void compare (enum kind kind, unsigned seed)
+static void compare_fixture (void)
 {
 	struct observation *c = shared, *r = shared + 1, *f = shared + 2;
 	const char *what;
 	int cs, rs;
-	make_fixture (kind, seed);
-	phase = kind_name[kind];
+	enum kind kind = fx.kind;
+	unsigned seed = fx.seed;
+	/* Each fork inherits the same fixture and RNG state. */
 	cs = run_child (C_SIDE, c);
-	make_fixture (kind, seed);
 	rs = run_child (RUST_SIDE, r);
 	what = cs != rs ? "exit status" : differs (c, r);
 	if (what) {
@@ -853,7 +908,6 @@ static void compare (enum kind kind, unsigned seed)
 	CHECK (!what);
 	if (fastmath) {
 		int fs;
-		make_fixture (kind, seed);
 		fs = run_child (FAST_SIDE, f);
 		fast_cases[fx.float_mode]++;
 		if (fs != rs || differs (f, r)) {
@@ -883,6 +937,62 @@ static void compare (enum kind kind, unsigned seed)
 	if (kind == SPAWN && !cs)
 		spawns++;
 }
+
+static void baseline_boundary (enum baseline_case which, int below)
+{
+	/* Opcode, entity and model shorts, six scalar bytes, then three
+	 * interleaved coord/angle triples. No alpha byte in HexenWorld. */
+	static const byte records[][RECORD_BYTES] = {
+		{22, 0,0, 1,0,     3,0,254,28,86,126,           1,1,64, 246,255,192, 24,0,128},
+		{22, 1,0, 255,1,   3,1,254,28,86,126,           1,1,64, 246,255,192, 24,0,128},
+		{22, MAX_CLIENTS,0, 255,1, 3,MAX_CLIENTS,254,28,86,126, 1,1,64, 246,255,192, 24,0,128},
+		{22, 1,1, 2,0,     0,0,0,0,0,0,                 1,1,64, 246,255,192, 24,0,128}
+	};
+	const server_t *s = &shared->sv;
+	const int before = which == NO_MODEL ? 3 : 1 + below;
+	int k;
+	make_fixture (BASELINE, 3 * which + below);
+	phase = "baseline at signon boundary";
+	fx.baseline = which;
+	fx.float_mode = which == PACKETS ? 0 : 1;
+	fx.num_edicts = LAST_ENTITY + 1;
+	fx.max_edicts = MAX_EDICTS;
+	fx.numsubmodels = 1;
+	fx.full_precache = 1;
+	fx.paladin_last = which != NO_PALADIN;
+	/* At the last buffer a missing model must win over flush failure. */
+	fx.start_signon = MAX_SIGNON_BUFFERS - (which == PACKETS ? 2 : 1);
+	fx.prefill = sizeof sv.signon_buffers[0] - 100 - (which == NO_MODEL ? 3 : 1) * RECORD_BYTES - below;
+	compare_fixture ();
+	k = fx.start_signon - 1;
+	CHECK (!memcmp (s->signon_buffers[k] + fx.prefill, records, before * RECORD_BYTES));
+	if (which == PACKETS) {
+		CHECK (!shared->fatal && s->num_signon_buffers == fx.start_signon + 1);
+		CHECK (s->signon_buffer_size[k] == fx.prefill + before * RECORD_BYTES);
+		CHECK (s->signon.cursize == (4 - before) * RECORD_BYTES);
+		CHECK (!memcmp (s->signon_buffers[k + 1], records + before, s->signon.cursize));
+	} else {
+		edict_t e;
+		int n = which == NO_MODEL ? LAST_ENTITY : 1;
+		CHECK (shared->fatal == 3 && s->num_signon_buffers == fx.start_signon);
+		CHECK (s->signon.cursize == fx.prefill + before * RECORD_BYTES);
+		CHECK (!s->signon_buffer_size[k]);
+		memcpy (&e, shared->arena + n * fx.edict_size, sizeof e);
+		CHECK (e.baseline.frame == 259 && e.baseline.skinnum == -2);
+		CHECK (e.baseline.colormap == (n == 1));
+		if (which == NO_BUFFER) {
+			CHECK (strstr (shared->log, "MAX_SIGNON_BUFFERS-1"));
+			CHECK (e.baseline.modelindex == MAX_MODELS - 1 && e.baseline.scale == 28);
+			CHECK (e.baseline.drawflags == 0x156 && e.baseline.abslight == 126);
+		} else {
+			CHECK (strstr (shared->log, which == NO_MODEL ?
+			       "model models/never.mdl not precached" : "model models/paladin.mdl not precached"));
+			CHECK (e.baseline.modelindex == -1 && e.baseline.scale == -1);
+			CHECK (e.baseline.drawflags == -1 && e.baseline.abslight == -1);
+		}
+	}
+}
+
 /* #1131's last-visible-leaf map, checked against the rows the multicast
  * fixture expects: the C and the Rust must both produce them. */
 static void expect_row (const byte *rows, int row, const int *leaf, int n)
@@ -1010,10 +1120,18 @@ int main (int argc, char **argv)
 
 	last_leaf ();
 	too_many_submodels ();
+	baseline_boundary (PACKETS, 0);
+	baseline_boundary (PACKETS, 1);
+	baseline_boundary (NO_PALADIN, 0);
+	baseline_boundary (NO_MODEL, 0);
+	baseline_boundary (NO_BUFFER, 0);
 	for (seed = 1; seed <= cases; seed++)
 		for (k = 0; k < NKINDS; k++)
-			if (k == SPAWN || seed <= cases / 3)
-				compare ((enum kind) k, seed);
+			if (k == SPAWN || seed <= cases / 3) {
+				make_fixture ((enum kind) k, seed);
+				phase = kind_name[k];
+				compare_fixture ();
+			}
 
 	printf ("%llu C/Rust comparisons in %llu children (%llu fatal on both sides), "
 		"%llu completed spawns, last-visible-leaf fixture ok, %llu Rust-only abort\n",
