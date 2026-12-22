@@ -225,47 +225,6 @@ SAVEGAME FILES HANDLING
 ===============================================================================
 */
 
-void Host_RemoveGIPFiles (const char *path)
-{
-	const char	*name;
-	char	tempdir[MAX_OSPATH], *p;
-	size_t	len;
-	fsfind_t	find;
-
-	if (path)
-		q_strlcpy(tempdir, path, MAX_OSPATH);
-	else	q_strlcpy(tempdir, FS_GetUserdir(), MAX_OSPATH);
-
-	len = strlen(tempdir);
-	p = tempdir + len;
-	len = sizeof(tempdir) - len;
-
-	name = Sys_FindFirstFile (&find, tempdir, "*.gip");
-	while (name)
-	{
-		q_snprintf (p, len, "/%s", name);
-		Sys_unlink (tempdir);
-		*p = '\0';
-		name = Sys_FindNextFile(&find);
-	}
-
-	Sys_FindClose(&find);
-}
-
-void Host_DeleteSave (const char *savepath)
-{
-	char	tmppath[MAX_OSPATH];
-
-	if (strstr(savepath, FS_GetUserdir()) != savepath)
-		return;
-
-	Host_RemoveGIPFiles (savepath);
-	q_snprintf (tmppath, sizeof(tmppath), "%s/info.dat", savepath);
-	Sys_unlink (tmppath);
-	Sys_rmdir (savepath);
-}
-
-
 /* NOTE: reachable from the background save worker (SaveThread_f), so it must
  * not touch the console directly and must not Host_Error — host_abort is the
  * main thread's setjmp target. Report through Host_PrintAsync and return the
