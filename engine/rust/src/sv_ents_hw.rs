@@ -661,21 +661,42 @@ unsafe fn add_to(list: *mut [*mut u8; MAX_MISSILES], count: *mut c_int, ent: *mu
     *count += 1;
 }
 
+enum PackedModel {
+    Missile,
+    Raven,
+    Raven2,
+}
+
+#[inline]
+unsafe fn packed_model(modelindex: f32) -> Option<PackedModel> {
+    if modelindex == *(&raw const sv_magicmissmodel) as f32 {
+        return Some(PackedModel::Missile);
+    }
+    if modelindex == *(&raw const sv_ravenmodel) as f32 {
+        return Some(PackedModel::Raven);
+    }
+    if modelindex == *(&raw const sv_raven2model) as f32 {
+        return Some(PackedModel::Raven2);
+    }
+    None
+}
+
+#[inline]
+unsafe fn add_packed(model: PackedModel, ent: *mut u8) {
+    match model {
+        PackedModel::Missile => add_to(&raw mut MISSILES, &raw mut NUMMISSILES, ent),
+        PackedModel::Raven => add_to(&raw mut RAVENS, &raw mut NUMRAVENS, ent),
+        PackedModel::Raven2 => add_to(&raw mut RAVEN2S, &raw mut NUMRAVEN2S, ent),
+    }
+}
+
 /// SV_AddMissileUpdate: true if `ent` is one of the three packed models,
 /// whether or not its list had room.
 #[no_mangle]
 pub unsafe extern "C" fn SV_AddMissileUpdate(ent: *mut u8) -> c_int {
     let modelindex = vf(ent, facts().v_modelindex);
-    if modelindex == *(&raw const sv_magicmissmodel) as f32 {
-        add_to(&raw mut MISSILES, &raw mut NUMMISSILES, ent);
-        return 1;
-    }
-    if modelindex == *(&raw const sv_ravenmodel) as f32 {
-        add_to(&raw mut RAVENS, &raw mut NUMRAVENS, ent);
-        return 1;
-    }
-    if modelindex == *(&raw const sv_raven2model) as f32 {
-        add_to(&raw mut RAVEN2S, &raw mut NUMRAVEN2S, ent);
+    if let Some(model) = packed_model(modelindex) {
+        add_packed(model, ent);
         return 1;
     }
     0
@@ -1574,6 +1595,7 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
 /// The body of SV_WriteEntitiesToClient's entity loop for edict `e`: skip it
 /// unless it has a model, is drawn and touches the PVS; offer it to the
 /// packed lists; otherwise append its state to `pack` while there is room.
+#[inline]
 unsafe fn add_to_frame(pack: *mut PacketEntitiesHw, e: c_int, ent: *mut u8, pvs: *const u8) {
     let h = hf();
     let w = facts();
@@ -1581,6 +1603,15 @@ unsafe fn add_to_frame(pack: *mut PacketEntitiesHw, e: c_int, ent: *mut u8, pvs:
     // ignore ents without visible models
     let modelindex = vf(ent, w.v_modelindex);
     if modelindex == 0.0 || *PR_GetString(*ent.add(w.edict_v + h.v_model).cast::<c_int>()) == 0 {
+        return;
+    }
+
+    // A full frame can still send packed projectiles. Keep the model
+    // string lookup above (it can report errors), but skip the effects
+    // and leaf walks for everything else.
+    let n = (*pack).num_entities;
+    let packed = packed_model(modelindex);
+    if n == h.max_packet_entities && packed.is_none() {
         return;
     }
 
@@ -1593,16 +1624,12 @@ unsafe fn add_to_frame(pack: *mut PacketEntitiesHw, e: c_int, ent: *mut u8, pvs:
         return; // not visible
     }
 
-    if SV_AddMissileUpdate(ent) != 0 {
+    if let Some(model) = packed {
+        add_packed(model, ent);
         return; // added to the special update list
     }
 
     // add to the packetentities
-    let n = (*pack).num_entities;
-    if n == h.max_packet_entities {
-        return; // all full
-    }
-
     let state = &mut (*pack).entities[n as usize];
     (*pack).num_entities = n + 1;
 
@@ -1667,7 +1694,9 @@ pub unsafe extern "C" fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut Siz
     let edict_size = SvEntsHw_EdictSize() as isize;
     let mut e = h.max_clients + 1;
     let mut ent = EDICT_NUM(e);
-    while e < SvEntsHw_NumEdicts() {
+    // Packet assembly does not run gamecode or change the edict arena.
+    let end = SvEntsHw_NumEdicts();
+    while e < end {
         add_to_frame(pack, e, ent, pvs);
         e += 1;
         ent = ent.wrapping_offset(edict_size);
