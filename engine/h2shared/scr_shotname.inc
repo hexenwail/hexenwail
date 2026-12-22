@@ -1,13 +1,8 @@
 /* GL and software captures use the same template and numbering. The image
  * writer decides the extension and whether it needs the relative or OS path. */
 
-#if !defined(H2W)
 static cvar_t cl_screenshotname = {"cl_screenshotname", "shots/%map%_%date%_%time%", CVAR_ARCHIVE};
 static const char scr_shotprefix[] = "shots/hexen";
-#else
-static cvar_t cl_screenshotname = {"cl_screenshotname", "shots/hw_%map%_%date%_%time%", CVAR_ARCHIVE};
-static const char scr_shotprefix[] = "shots/hw";
-#endif
 
 /* Keep '/' for subdirectories, but sanitize punctuation from mod map names. */
 static qboolean SCR_ExpandShotName (const char *tmpl, char *out, size_t outsize)

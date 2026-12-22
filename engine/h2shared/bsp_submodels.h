@@ -166,4 +166,20 @@ static inline void BSP_ReadSubmodel (const unsigned char *rec, int stride, dmode
 	out->numfaces = BSP_ReadLE32 (tail + 8);
 }
 
+/* Hexen II 1.11 shrank the fourth clip hull for the mission pack's
+ * pentacles. Only the HexenWorld server builds the earlier, larger box
+ * (#284); connecting to one does not change the client's model layout. */
+static inline void BSP_Hull4Bounds (vec3_t mins, vec3_t maxs)
+{
+#ifdef H2W
+	const int xy = 40, z = 42;
+#else
+	const int xy = 8, z = 8;
+#endif
+	mins[0] = mins[1] = -xy;
+	mins[2] = -z;
+	maxs[0] = maxs[1] = xy;
+	maxs[2] = z;
+}
+
 #endif	/* H2_BSP_SUBMODELS_H */

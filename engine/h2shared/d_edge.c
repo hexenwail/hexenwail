@@ -176,39 +176,6 @@ static void D_CalcGradients (msurface_t *pface)
 }
 
 
-#if defined (H2W)
-//color for sky given a certain light level 0 - 25
-static const int SiegeFlatSkyFadeTable[25] =
-{
-	0,	// 1
-	0,
-	0,
-	1,
-	2,	// 5
-	2,
-	3,
-	3,
-	3,
-	4,	// 10
-	4,
-	4,
-	32,
-	32,
-	32,	// 15
-	33,
-	33,
-	33,
-	34,
-	34,	// 20
-	35,
-	35,
-	36,
-	36,
-	37	// 25
-};
-#endif	/* H2W */
-
-
 /*
 ==============
 D_DrawSurfaces
@@ -276,12 +243,7 @@ void D_DrawSurfaces (qboolean Translucent)
 			//	if (!strncmp(pface->texinfo->texture->name,"*BLACK",6))
 				if (s->flags & SURF_DRAWBLACK)	// black vis-breaker, no turb
 				{
-#	if defined (H2W)
-					if (cl_siege)
-						D_DrawSolidSurface (s, SiegeFlatSkyFadeTable[(int)floor(d_lightstylevalue[0]/22)]);
-					else
-#	endif	/* H2W */
-						D_DrawSolidSurface (s, 0);
+					D_DrawSolidSurface (s, 0);
 					D_DrawZSpans (s->spans);
 					continue;
 				}
@@ -439,12 +401,7 @@ void D_DrawSurfaces (qboolean Translucent)
 			//	if (!strncmp(pface->texinfo->texture->name, "*BLACK", 6))
 				if (s->flags & SURF_DRAWBLACK)	// black vis-breaker, no turb
 				{
-#	if defined (H2W)
-					if (cl_siege)
-						D_DrawSolidSurface (s, SiegeFlatSkyFadeTable[(int)floor(d_lightstylevalue[0]/22)]);
-					else
-#	endif	/* H2W */
-						D_DrawSolidSurface (s, 0);
+					D_DrawSolidSurface (s, 0);
 					D_DrawZSpans (s->spans);
 					continue;
 				}

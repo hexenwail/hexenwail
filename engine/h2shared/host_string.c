@@ -145,28 +145,22 @@ char *Host_LoadGameTable (const char *name, qboolean use_malloc, unsigned int *p
 		*size = (long)len;
 	return (char *)memcpy (data, src, len + 1);
 }
-#endif
 
 void Host_LoadStrings (void)
 {
 	char	*data;
 
-#ifdef H2W
-	data = (char *)FS_LoadHunkFile ("strings.txt", NULL);
-#elif defined(SERVERONLY)
+#ifdef SERVERONLY
 	data = Host_LoadGameTable ("strings.txt", false, NULL, NULL);
 #else
 	data = CL_LoadGameStrings (false);
 #endif
 	if (!data)
 		Host_Error ("%s: couldn't load strings.txt", __thisfunc__);
-#if defined(H2W)
-	if (!Host_ParseStrings (data, true))
-#else
 	if (!Host_ParseStrings (data, false))
-#endif
 		Host_Error ("%s: no string lines found", __thisfunc__);
 }
+#endif /* !H2W */
 
 /* HexenWorld's strings.txt, for the integrated client and hwsv alike.  Its
  * indices are not Hexen II's -- STR_SUICIDES is 468 and the obituaries run

@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "pr_server.h"
 #include "quake_sound.h"
 #include "quake_tent.h"
 #ifndef H2W
@@ -34,30 +35,29 @@
 #include <unistd.h>
 #endif
 
-
-#if defined(H2W) && !defined(SERVERONLY)
-#error SERVERONLY not defined for HW server
-#endif
-
 #if !defined(H2W)
-#define SV_MAXCLIENTS	svs.maxclients
 #define SV_NETMSG(_c)	(_c)->message
 #define SV_CHECKCLTIME	0.1
-#define SV_CL_OK(_c)	(_c)->active || (_c)->spawned
 #else
-#define SV_MAXCLIENTS MAX_CLIENTS
 #define SV_NETMSG(_c)	(_c)->netchan.message
-#define SV_MAXSOUNDS	MAX_SOUNDS
 #define SV_CHECKCLTIME	HX_FRAME_TIME
-#define SV_CL_OK(_c)	(_c)->state == cs_spawned
 #endif
 
-static qboolean PF_QuakeProgs (void)
+static int PR_MaxSounds (void)
 {
-#ifndef H2W
-	return PR_InQuakeCode ();
+#ifdef H2W
+	return MAX_SOUNDS;
 #else
-	return false;
+	return SV_MaxSounds ();
+#endif
+}
+
+static qboolean PR_ByteAmbientSound (void)
+{
+#ifdef H2W
+	return true;
+#else
+	return sv_protocol == PROTOCOL_RAVEN_111;
 #endif
 }
 
@@ -135,6 +135,11 @@ static sizebuf_t *SV_BroadcastDest (void)
 		return &qc_datagram_bin;
 	}
 
+	return &sv.datagram;
+}
+#else
+static sizebuf_t *SV_BroadcastDest (void)
+{
 	return &sv.datagram;
 }
 #endif
@@ -590,12 +595,11 @@ static qboolean PF_PimpModelPrecached (const char *name)
 	}
 	return false;
 }
-#endif
 
 /* Renderer-only: pimp_override_t and the EF_* trail flags live in gl_model.h,
  * which SERVERONLY builds replace with sv_model.h.  See the stub below for what
  * h2ded does with the call instead. */
-#if !defined(H2W) && !defined(SERVERONLY)
+#ifndef SERVERONLY
 static void PF_pimpmodel (void)
 {
 	edict_t	*ref_ent;
@@ -829,7 +833,7 @@ static void PF_pimpmodel (void)
 
 	G_FLOAT(OFS_RETURN) = 1;
 }
-#elif !defined(H2W)
+#else
 /*
 Everything the client's PF_pimpmodel does is render state: per-entity glow and
 trail overrides, and the shared model flags the renderer reads back.  A
@@ -857,37 +861,37 @@ static void PF_pimpmodel (void)
 	G_FLOAT(OFS_RETURN) = model_name[0] && PF_PimpModelPrecached(model_name);
 }
 #endif
+#endif /* !H2W */
 
-/*
-=================
-PF_bprint
-
-broadcast print to everyone on server
-
-bprint(value)
-=================
-*/
-#ifndef H2W
-static void PF_bprint (void)
+#ifdef H2W
+static qboolean PF_SuppressPrint (int level)
 {
-	char		*s;
-
-	s = PF_VarString(0);
-	SV_BroadcastPrintf ("%s", s);
-}
-#else
-static void PF_bprint (void)
-{
-	char		*s;
-	int	level;
-
-	level = G_FLOAT(OFS_PARM0);
-	s = PF_VarString(1);
-	if (spartanPrint.integer && level < 2)
-		return;
-	SV_BroadcastPrintf (level, "%s", s);
+	return spartanPrint.integer && level < PRINT_HIGH;
 }
 #endif
+
+/* HexenWorld inserts a print level before the first string. */
+static void PF_bprint (void)
+{
+#ifdef H2W
+	int level = G_FLOAT(OFS_PARM0);
+	const char *s = PF_VarString (1);
+	if (!PF_SuppressPrint (level))
+		SV_BroadcastPrintf (level, "%s", s);
+#else
+	SV_BroadcastPrintf ("%s", PF_VarString (0));
+#endif
+}
+
+static client_t *PF_PrintClient (int entnum)
+{
+	if (entnum < 1 || entnum > SV_MAXCLIENTS)
+	{
+		Con_Printf ("tried to sprint to a non-client\n");
+		return NULL;
+	}
+	return &svs.clients[entnum-1];
+}
 
 /*
 =================
@@ -898,48 +902,29 @@ single print to a specific client
 sprint(clientent, value)
 =================
 */
-#ifndef H2W
 static void PF_sprint (void)
 {
-	char		*s;
-	client_t	*client;
-	int	entnum;
-
-	entnum = G_EDICTNUM(OFS_PARM0);
-	s = PF_VarString(1);
-
-	if (entnum < 1 || entnum > SV_MAXCLIENTS)
-	{
-		Con_Printf ("tried to sprint to a non-client\n");
-		return;
-	}
-	client = &svs.clients[entnum-1];
-	MSG_WriteChar (&SV_NETMSG(client),svc_print);
-	MSG_WriteString (&SV_NETMSG(client), s);
-}
+	int entnum = G_EDICTNUM(OFS_PARM0);
+#ifdef H2W
+	int level = G_FLOAT(OFS_PARM1);
+	const char *s = PF_VarString (2);
 #else
-static void PF_sprint (void)
-{
-	char		*s;
-	client_t	*client;
-	int	entnum;
-	int	level;
+	const char *s = PF_VarString (1);
+#endif
+	client_t *client = PF_PrintClient (entnum);
 
-	entnum = G_EDICTNUM(OFS_PARM0);
-	level = G_FLOAT(OFS_PARM1);
-	s = PF_VarString(2);
-
-	if (entnum < 1 || entnum > SV_MAXCLIENTS)
-	{
-		Con_Printf ("tried to sprint to a non-client\n");
+	if (!client)
 		return;
-	}
-	client = &svs.clients[entnum-1];
-	if (spartanPrint.integer && level < 2)
-		return;
-	SV_ClientPrintf (client, level, "%s", s);
+#ifdef H2W
+	if (!PF_SuppressPrint (level))
+		SV_ClientPrintf (client, level, "%s", s);
+#else
+	MSG_WriteChar (&SV_NETMSG(client), svc_print);
+	MSG_WriteString (&SV_NETMSG(client), s);
+#endif
 }
 
+#ifdef H2W
 /*
 =================
 PF_name_print
@@ -956,7 +941,7 @@ static void PF_name_print (void)
 	idx = (int) G_EDICTNUM(OFS_PARM2);
 	style = (int) G_FLOAT(OFS_PARM1);
 
-	if (spartanPrint.integer && style < 2)
+	if (PF_SuppressPrint (style))
 		return;
 
 	if (idx < 1 || idx > SV_MAXCLIENTS)
@@ -1013,7 +998,7 @@ static void PF_print_indexed (void)
 	idx = (int) G_FLOAT(OFS_PARM2);
 	style = (int) G_FLOAT(OFS_PARM1);
 
-	if (spartanPrint.integer && style < 2)
+	if (PF_SuppressPrint (style))
 		return;
 
 	if (idx < 1 || idx > host_string_count)
@@ -1059,20 +1044,12 @@ centerprint(clientent, value)
 */
 static void PF_centerprint (void)
 {
-	char		*s;
-	client_t	*client;
-	int	entnum;
+	int entnum = G_EDICTNUM(OFS_PARM0);
+	const char *s = PF_VarString (1);
+	client_t *client = PF_PrintClient (entnum);
 
-	entnum = G_EDICTNUM(OFS_PARM0);
-	s = PF_VarString(1);
-
-	if (entnum < 1 || entnum > SV_MAXCLIENTS)
-	{
-		Con_Printf ("tried to sprint to a non-client\n");
+	if (!client)
 		return;
-	}
-
-	client = &svs.clients[entnum-1];
 
 #ifndef H2W
 	if (sv_enttrace_on)
@@ -1107,36 +1084,6 @@ static void PF_bcenterprint2 (void)
 		MSG_WriteByte (&SV_NETMSG(cl), svc_centerprint);
 		MSG_WriteString (&SV_NETMSG(cl), s);
 	}
-}
-
-/*
-=================
-PF_centerprint2
-
-single print to a specific client
-
-centerprint(clientent, value, value)
-=================
-*/
-static void PF_centerprint2 (void)
-{
-	char		*s;
-	client_t	*client;
-	int	entnum;
-
-	entnum = G_EDICTNUM(OFS_PARM0);
-	s = PF_VarString(1);
-
-	if (entnum < 1 || entnum > SV_MAXCLIENTS)
-	{
-		Con_Printf ("tried to sprint to a non-client\n");
-		return;
-	}
-
-	client = &svs.clients[entnum-1];
-
-	MSG_WriteChar (&SV_NETMSG(client),svc_centerprint);
-	MSG_WriteString (&SV_NETMSG(client), s);
 }
 #endif /* H2W */
 
@@ -1481,10 +1428,10 @@ static void PF_particle4 (void)
  * the plain one, so a map can hold both copies of misc/secret.wav. */
 static qboolean PR_SoundPrecached (const char *name)
 {
-	const int	SV_MAXSOUNDS = SV_MaxSounds ();
+	const int	limit = PR_MaxSounds ();
 	int		i;
 
-	for (i = 0; i < SV_MAXSOUNDS && sv.sound_precache[i]; i++)
+	for (i = 0; i < limit && sv.sound_precache[i]; i++)
 	{
 		if (!strcmp (sv.sound_precache[i], name))
 			return true;
@@ -1541,9 +1488,7 @@ static void PF_ambientsound (void)
 	float		*pos;
 	float		vol, attenuation;
 	int		i, soundnum;
-	#ifndef H2W /* just to be on the safe side */
-	const int SV_MAXSOUNDS = SV_MaxSounds ();
-	#endif
+	const int	limit = PR_MaxSounds ();
 
 	pos = G_VECTOR (OFS_PARM0);
 	samp = PR_SoundToPlay (G_STRING(OFS_PARM1));
@@ -1552,13 +1497,13 @@ static void PF_ambientsound (void)
 
 // check to see if samp was properly precached
 	for (soundnum = 0, check = sv.sound_precache;
-	     soundnum < SV_MAXSOUNDS && *check; soundnum++, check++)
+	     soundnum < limit && *check; soundnum++, check++)
 	{
 		if (!strcmp(*check, samp))
 			break;
 	}
 
-	if (soundnum == SV_MAXSOUNDS || !*check)
+	if (soundnum == limit || !*check)
 	{
 		Con_Printf ("no precache: %s\n", samp);
 		return;
@@ -1574,14 +1519,10 @@ static void PF_ambientsound (void)
 	for (i = 0; i < 3; i++)
 		MSG_WriteCoord(&sv.signon, pos[i]);
 
-	#ifndef H2W
-	if (sv_protocol == PROTOCOL_RAVEN_111)
+	if (PR_ByteAmbientSound ())
 		MSG_WriteByte (&sv.signon, soundnum);
 	else
 		MSG_WriteShort(&sv.signon, soundnum);
-	#else
-	MSG_WriteByte (&sv.signon, soundnum);
-	#endif
 
 	MSG_WriteByte (&sv.signon, vol*255);
 	MSG_WriteByte (&sv.signon, attenuation*64);
@@ -2696,16 +2637,14 @@ static void PF_precache_file (void)
 static void PR_PrecacheSound (const char *s)
 {
 	int		i;
-	#ifndef H2W /* just to be on the safe side */
-	const int SV_MAXSOUNDS = SV_MaxSounds ();
-	#endif
+	const int	limit = PR_MaxSounds ();
 
 	if (sv.state != ss_loading && !ignore_precache)
 		PR_RunError ("%s: Precache can only be done in spawn functions", __thisfunc__);
 
 	PR_CheckEmptyString (s);
 
-	for (i = 0; i < SV_MAXSOUNDS; i++)
+	for (i = 0; i < limit; i++)
 	{
 		if (!sv.sound_precache[i])
 		{
@@ -2760,9 +2699,21 @@ static void PF_precache_sound (void)
 	G_INT(OFS_RETURN) = G_INT(OFS_PARM0);
 }
 
+/* The numbered precache builtins gate assets, not the chosen campaign.
+ * Quake bypasses the retail check only for the second pair. */
+static qboolean PR_CanPrecache2 (void)
+{
+	return registered.integer || PF_QuakeProgs ();
+}
+
+static qboolean PR_CanPrecache3 (void)
+{
+	return registered.integer || oem.integer;
+}
+
 static void PF_precache_sound2 (void)
 {
-	if (!registered.integer && !PF_QuakeProgs ())
+	if (!PR_CanPrecache2 ())
 		return;
 
 	PF_precache_sound();
@@ -2770,7 +2721,7 @@ static void PF_precache_sound2 (void)
 
 static void PF_precache_sound3 (void)
 {
-	if (!registered.integer && !oem.integer)
+	if (!PR_CanPrecache3 ())
 		return;
 
 	PF_precache_sound();
@@ -2852,7 +2803,7 @@ void PR_CrossPrecacheModel (const char *s)
 
 static void PF_precache_model2 (void)
 {
-	if (!registered.integer && !PF_QuakeProgs ())
+	if (!PR_CanPrecache2 ())
 		return;
 
 	PF_precache_model();
@@ -2860,7 +2811,7 @@ static void PF_precache_model2 (void)
 
 static void PF_precache_model3 (void)
 {
-	if (!registered.integer && !oem.integer)
+	if (!PR_CanPrecache3 ())
 		return;
 
 	PF_precache_model();
@@ -3014,6 +2965,36 @@ static void PF_droptofloor (void)
 	}
 }
 
+static qboolean PR_ReceivesLightStyle (const client_t *client)
+{
+#ifdef H2W
+	return client->state == cs_spawned;
+#else
+	return client->active || client->spawned;
+#endif
+}
+
+static void PR_SendLightStyle (int style, const char *val)
+{
+	client_t *client;
+	int i;
+
+	if (sv.state != ss_active)
+		return;
+#ifndef H2W
+	if (style >= SV_WireLightStyles ())
+		return;
+#endif
+	for (i = 0, client = svs.clients; i < SV_MAXCLIENTS; i++, client++)
+	{
+		if (!PR_ReceivesLightStyle (client))
+			continue;
+		MSG_WriteChar (&SV_NETMSG(client), svc_lightstyle);
+		MSG_WriteChar (&SV_NETMSG(client), style);
+		MSG_WriteString (&SV_NETMSG(client), val);
+	}
+}
+
 /*
 ===============
 PF_lightstyle
@@ -3025,8 +3006,6 @@ static void PF_lightstyle (void)
 {
 	int		style;
 	const char	*val;
-	client_t	*client;
-	int	j;
 
 	style = G_FLOAT(OFS_PARM0);
 	val = G_STRING(OFS_PARM1);
@@ -3037,24 +3016,7 @@ static void PF_lightstyle (void)
 
 // change the string in sv
 	sv.lightstyles[style] = val;
-
-// send message to all clients on this server
-	if (sv.state != ss_active)
-		return;
-#ifndef H2W
-	if (style >= SV_WireLightStyles ())
-		return;
-#endif
-
-	for (j = 0, client = svs.clients; j < SV_MAXCLIENTS; j++, client++)
-	{
-		if (SV_CL_OK(client))
-		{
-			MSG_WriteChar (&SV_NETMSG(client), svc_lightstyle);
-			MSG_WriteChar (&SV_NETMSG(client), style);
-			MSG_WriteString (&SV_NETMSG(client), val);
-		}
-	}
+	PR_SendLightStyle (style, val);
 }
 
 //==========================================================================
@@ -3102,9 +3064,8 @@ static const char *styleDefs[] =
 
 static void PF_lightstylestatic(void)
 {
-	int	i, value, styleNumber;
+	int	value, styleNumber;
 	const char	*styleString;
-	client_t	*client;
 
 	/* PF_lightstyle bounds-checks its style; this sibling never did, so a
 	 * QC-supplied styleNumber wrote a known pointer over whatever follows
@@ -3132,40 +3093,24 @@ static void PF_lightstylestatic(void)
 	#ifdef SERVERONLY
 	d_lightstylevalue[styleNumber] = value;
 	#endif
+	PR_SendLightStyle (styleNumber, styleString);
+}
 
-	if (sv.state != ss_active)
-		return;
-#ifndef H2W
-	if (styleNumber >= SV_WireLightStyles ())
-		return;
+/* Hexen II alone uses a tenth rather than rounding to nearest. */
+static double PR_RoundBias (void)
+{
+#ifdef H2W
+	return 0.5;
+#else
+	return PF_QuakeProgs () ? 0.5 : 0.1;
 #endif
-
-	// Send message to all clients on this server
-	for (i = 0, client = svs.clients; i < SV_MAXCLIENTS; i++, client++)
-	{
-		if (SV_CL_OK(client))
-		{
-			MSG_WriteChar(&SV_NETMSG(client), svc_lightstyle);
-			MSG_WriteChar(&SV_NETMSG(client), styleNumber);
-			MSG_WriteString(&SV_NETMSG(client), styleString);
-		}
-	}
 }
 
 static void PF_rint (void)
 {
-	float	f;
-
-	f = G_FLOAT(OFS_PARM0);
-#ifndef H2W
-	/* Hexen II alone uses a tenth rather than rounding to nearest. */
-	if (!PF_QuakeProgs ())
-	{
-		G_FLOAT(OFS_RETURN) = (f > 0) ? (int)(f + 0.1) : (int)(f - 0.1);
-		return;
-	}
-#endif
-	G_FLOAT(OFS_RETURN) = (f > 0) ? (int)(f + 0.5) : (int)(f - 0.5);
+	float f = G_FLOAT(OFS_PARM0);
+	double bias = PR_RoundBias ();
+	G_FLOAT(OFS_RETURN) = (f > 0) ? (int)(f + bias) : (int)(f - bias);
 }
 
 static void PF_floor (void)
@@ -3499,7 +3444,6 @@ static sizebuf_t *WriteDest (void)
 	switch (dest)
 	{
 	case MSG_BROADCAST:
-		#ifndef H2W
 		/* sv.datagram has allowoverflow false, so the first QC write past the
 		 * end is Sys_Error straight to desktop.  The engine's own datagram
 		 * writers all test cursize before writing (sv_main.c) and drop the
@@ -3518,9 +3462,6 @@ static sizebuf_t *WriteDest (void)
 		 * than the crash.  Dropping the whole frame's broadcast traffic is
 		 * one hitch of missing effects and is protocol-valid. */
 		return SV_BroadcastDest ();
-		#else
-		return &sv.datagram;
-		#endif
 
 	case MSG_ONE:
 		ent = PROG_TO_EDICT(*sv_globals.msg_entity);
@@ -4026,9 +3967,6 @@ static void PF_rain_go (void)
 	float	*min_org, *max_org, *e_size;
 	float	*dir;
 	vec3_t	org;
-	#ifdef H2W
-	vec3_t	org2;
-	#endif
 	int	color, count, x_dir, y_dir;
 
 	min_org = G_VECTOR (OFS_PARM0);
@@ -4041,12 +3979,6 @@ static void PF_rain_go (void)
 	org[0] = min_org[0];
 	org[1] = min_org[1];
 	org[2] = max_org[2];
-
-	#ifdef H2W
-	org2[0] = e_size[0];
-	org2[1] = e_size[1];
-	org2[2] = e_size[2];
-	#endif
 
 	x_dir = dir[0];
 	y_dir = dir[1];
@@ -4067,7 +3999,7 @@ static void PF_rain_go (void)
 	MSG_WriteShort (dg, count);
 	}
 	#else
-	SV_StartRainEffect (org,org2,x_dir,y_dir,color,count);
+	SV_StartRainEffect (org, e_size, x_dir, y_dir, color, count);
 	#endif
 }
 
@@ -4075,19 +4007,14 @@ static void PF_particleexplosion (void)
 {
 	float *org;
 	int color, radius, counter;
+	sizebuf_t *dg;
 
 	org = G_VECTOR(OFS_PARM0);
 	color = G_FLOAT(OFS_PARM1);
 	radius = G_FLOAT(OFS_PARM2);
 	counter = G_FLOAT(OFS_PARM3);
 
-	#ifndef H2W
-	{
-	sizebuf_t *dg = SV_BroadcastDest ();
-	#else
-	sizebuf_t *dg = &sv.datagram;
-	{
-	#endif
+	dg = SV_BroadcastDest ();
 	MSG_WriteByte(dg, svc_particle_explosion);
 	MSG_WriteCoord(dg, org[0]);
 	MSG_WriteCoord(dg, org[1]);
@@ -4095,7 +4022,6 @@ static void PF_particleexplosion (void)
 	MSG_WriteShort(dg, color);
 	MSG_WriteShort(dg, radius);
 	MSG_WriteShort(dg, counter);
-	}
 }
 
 #ifndef H2W
@@ -4196,92 +4122,53 @@ static void PF_Sin (void)
 	G_FLOAT(OFS_RETURN) = sin(angle);
 }
 
-static void PF_AdvanceFrame (void)
+/* #63 advances, #65 rewinds. Only HexenWorld's advance accepts a
+ * descending range, and it reports a wrap for every one-frame range. */
+static void PF_StepFrame (qboolean rewind)
 {
-	edict_t *ent;
-	float start, end, result;
+	edict_t *ent = PROG_TO_EDICT (*sv_globals.self);
+	float start = G_FLOAT(OFS_PARM0);
+	float end = G_FLOAT(OFS_PARM1);
+	float frame = ent->v.frame;
 
-	ent = PROG_TO_EDICT(*sv_globals.self);
-	start = G_FLOAT(OFS_PARM0);
-	end = G_FLOAT(OFS_PARM1);
-
-	#ifndef H2W
-	/* H2 and H2W versions differ from each other: Maybe
-	 * a change done with mission pack? (Because the H2W
-	 * code seem to have derived from H2 v1.11 code...) */
-	if (ent->v.frame < start || ent->v.frame > end)
-	#else
-	if ( (start < end && (ent->v.frame < start || ent->v.frame > end)) ||
-		(start > end && (ent->v.frame > start || ent->v.frame < end)) )
-	#endif
-	{ // Didn't start in the range
+#ifdef H2W
+	if (!rewind)
+	{
+		if (start > end)
+			rewind = true;
+		else if (!(start < end))
+		{
+			ent->v.frame = frame == end ? start : end;
+			G_FLOAT(OFS_RETURN) = 1;
+			return;
+		}
+	}
+#endif
+	if (rewind ? (frame > start || frame < end) : (frame < start || frame > end))
+	{
 		ent->v.frame = start;
-		result = 0;
+		G_FLOAT(OFS_RETURN) = 0;
 	}
-	else if (ent->v.frame == end)
-	{  // Wrapping
+	else if (frame == end)
+	{
 		ent->v.frame = start;
-		result = 1;
-	}
-	else
-	#ifdef H2W /* see comment above */
-	 if (end > start)
-	#endif
-	{  // Regular Advance
-		ent->v.frame++;
-		if (ent->v.frame == end)
-			result = 2;
-		else
-			result = 0;
-	}
-	#ifdef H2W /* see comment above */
-	else if (end < start)
-	{  // Reverse Advance
-		ent->v.frame--;
-		if (ent->v.frame == end)
-			result = 2;
-		else
-			result = 0;
+		G_FLOAT(OFS_RETURN) = 1;
 	}
 	else
 	{
-		ent->v.frame = end;
-		result = 1;
+		ent->v.frame += rewind ? -1 : 1;
+		G_FLOAT(OFS_RETURN) = ent->v.frame == end ? 2 : 0;
 	}
-	#endif /**/
+}
 
-	G_FLOAT(OFS_RETURN) = result;
+static void PF_AdvanceFrame (void)
+{
+	PF_StepFrame (false);
 }
 
 static void PF_RewindFrame (void)
 {
-	edict_t *ent;
-	float start, end, result;
-
-	ent = PROG_TO_EDICT(*sv_globals.self);
-	start = G_FLOAT(OFS_PARM0);
-	end = G_FLOAT(OFS_PARM1);
-
-	if (ent->v.frame > start || ent->v.frame < end)
-	{ // Didn't start in the range
-		ent->v.frame = start;
-		result = 0;
-	}
-	else if (ent->v.frame == end)
-	{  // Wrapping
-		ent->v.frame = start;
-		result = 1;
-	}
-	else
-	{  // Regular Advance
-		ent->v.frame--;
-		if (ent->v.frame == end)
-			result = 2;
-		else
-			result = 0;
-	}
-
-	G_FLOAT(OFS_RETURN) = result;
+	PF_StepFrame (true);
 }
 
 #define WF_NORMAL_ADVANCE	0
@@ -4353,17 +4240,15 @@ static void PF_setclass (void)
 	#ifndef H2W
 	Host_ClientCommands ("playerclass %i\n", (int)newclass);
 	host_client = old;
+	#else
+	if (newclass > CLASS_DEMON && (dmMode.integer != DM_SIEGE || !SV_PROGS_HAVE_SIEGE))
+		newclass = CLASS_PALADIN;
+	#endif
 
-	// These will get set again after the message has filtered its way
-	// but it wouldn't take affect right away
+	/* Apply immediately, before the client can echo the command. */
 	e->v.playerclass = newclass;
 	client->playerclass = newclass;
-	#else
-	if (newclass > CLASS_DEMON && (dmMode.integer != DM_SIEGE || !SV_PROGS_HAVE_SIEGE)) {
-		newclass = CLASS_PALADIN;
-	}
-	e->v.playerclass = newclass;
-	host_client->playerclass = newclass;
+	#ifdef H2W
 
 	sprintf(temp,"%d",(int)newclass);
 	Info_SetValueForKey (host_client->userinfo, "playerclass", temp, MAX_INFO_STRING);
@@ -4371,9 +4256,6 @@ static void PF_setclass (void)
 	// SV_ExtractFromUserinfo's, deduplicated, and the userinfo cannot always
 	// hold that name, so the copy brought a duplicate back on spawn (#679)
 	host_client->sendinfo = true;
-
-	// process any changed values
-	//SV_ExtractFromUserinfo (host_client);
 
 	//update everyone else about playerclass change
 	MSG_WriteByte (&sv.reliable_datagram, svc_updatepclass);
@@ -4454,6 +4336,7 @@ static void PF_starteffect (void)
 static void PF_endeffect (void)
 {
 	int idx;
+	sizebuf_t *msg;
 
 	/* The index handed back to QC by starteffect is trusted on return;
 	 * check it (as a float, before the cast) rather than indexing
@@ -4468,11 +4351,13 @@ static void PF_endeffect (void)
 
 	sv.Effects[idx].type = 0;
 	#ifndef H2W
-	MSG_WriteByte (&sv.reliable_datagram, svc_end_effect);
-	MSG_WriteByte (&sv.reliable_datagram, idx);
+	msg = &sv.reliable_datagram;
 	#else
-	MSG_WriteByte (&sv.multicast, svc_end_effect);
-	MSG_WriteByte (&sv.multicast, idx);
+	msg = &sv.multicast;
+	#endif
+	MSG_WriteByte (msg, svc_end_effect);
+	MSG_WriteByte (msg, idx);
+	#ifdef H2W
 	SV_Multicast (vec3_origin, MULTICAST_ALL_R);
 	#endif
 }
@@ -4894,6 +4779,26 @@ static void PF_weapon_sound(void)
 }
 #endif /* H2W */
 
+#ifndef H2W
+/* #107 and #108 still validate the QC call without a renderer. Only the
+ * GL client needs a model lookup or the remaining arguments. */
+static int PF_EffectModelIndex (void)
+{
+	const char *name = G_STRING(OFS_PARM0);
+
+	PR_CheckEmptyString (name);
+#if !defined(SERVERONLY) && defined(GLQUAKE)
+	if (!isDedicated)
+	{
+		int i;
+		for (i = 0; i < MAX_MODELS && sv.model_precache[i]; i++)
+			if (!strcmp (sv.model_precache[i], name))
+				return i;
+	}
+#endif
+	return -1;
+}
+
 /*
 =================
 PF_set_extra_flags
@@ -4903,34 +4808,18 @@ set_extra_flags(string model, int flags)
 */
 static void PF_set_extra_flags(void)
 {
-	const char	*s;
-	int		flags;
 	int		i;
 
 	if (sv.state != ss_loading && !ignore_precache)
 		PR_RunError("%s: Model Extra Flags can only be changed in spawn functions", __thisfunc__);
 
-	s = G_STRING(OFS_PARM0);
-	flags = (int)G_FLOAT(OFS_PARM1);
-	PR_CheckEmptyString(s);
-	if (isDedicated)
-		return;
-
-	for (i = 0; i < MAX_MODELS; i++)
-	{
-		if (sv.model_precache[i])
-		{
-			if (!strcmp(sv.model_precache[i], s))
-			{
+	i = PF_EffectModelIndex ();
 #if !defined(SERVERONLY) && defined(GLQUAKE)
-				sv.models[i]->ex_flags = flags;
-#endif	/* SERVERONLY */
-				return;
-			}
-		}
-		else
-			return;
-	}
+	if (i >= 0)
+		sv.models[i]->ex_flags = (int)G_FLOAT(OFS_PARM1);
+#else
+	(void)i;
+#endif
 }
 
 /*
@@ -4942,40 +4831,23 @@ set_fx_color(string model, float r, float g, float b, float a)
 */
 static void PF_set_fx_color(void)
 {
-	const char	*s;
 	int		i;
-	float j, k, l, m;
 
 	if (sv.state != ss_loading && !ignore_precache)
 		PR_RunError("%s: Model Effect Color can only be set in spawn functions", __thisfunc__);
 
-	s = G_STRING(OFS_PARM0);
-	j = G_FLOAT(OFS_PARM1);
-	k = G_FLOAT(OFS_PARM2);
-	l = G_FLOAT(OFS_PARM3);
-	m = G_FLOAT(OFS_PARM4);
-	PR_CheckEmptyString(s);
-	if (isDedicated)
-		return;
-
-	for (i = 0; i < MAX_MODELS; i++)
+	i = PF_EffectModelIndex ();
+#if !defined(SERVERONLY) && defined(GLQUAKE)
+	if (i >= 0)
 	{
-		if (sv.model_precache[i])
-		{
-			if (!strcmp(sv.model_precache[i], s))
-			{
-				#if !defined(SERVERONLY) && defined(GLQUAKE)
-				sv.models[i]->glow_settings[COLOR_R] = j;
-				sv.models[i]->glow_settings[COLOR_G] = k;
-				sv.models[i]->glow_settings[COLOR_B] = l;
-				sv.models[i]->glow_settings[COLOR_A] = m;
-				#endif	/* SERVERONLY */
-				return;
-			}
-		}
-		else
-			return;
+		sv.models[i]->glow_settings[COLOR_R] = G_FLOAT(OFS_PARM1);
+		sv.models[i]->glow_settings[COLOR_G] = G_FLOAT(OFS_PARM2);
+		sv.models[i]->glow_settings[COLOR_B] = G_FLOAT(OFS_PARM3);
+		sv.models[i]->glow_settings[COLOR_A] = G_FLOAT(OFS_PARM4);
 	}
+#else
+	(void)i;
+#endif
 }
 
 /*
@@ -5001,7 +4873,6 @@ static void PF_strhash(void)
 	G_FLOAT(OFS_RETURN) = (float)hash;
 }
 
-#if !defined(H2W)
 /* Extended inventory (protocol 21).  Hexen II only: HexenWorld has no
  * sv.ex_items, no client_t::ex_inventory, and its own builtin numbering --
  * see the H2W arm of pr_builtin[] below, which never names these. */
@@ -5265,9 +5136,6 @@ static builtin_t pr_builtin[] =
 	PF_WriteString,		// 58
 	PF_WriteEntity,		// 59
 
-#ifndef H2W
-//	PF_FindPath,		// 60
-#endif
 	PF_dprintf,		// void(string s1, string s2) dprint	= #60
 	PF_Cos,			// 61
 	PF_Sin,			// 62
@@ -5403,7 +5271,7 @@ static builtin_t pr_builtin[] =
 	PF_weapon_sound,	// 109
 	PF_bcenterprint2,	// 110
 	PF_print_indexed,	// 111
-	PF_centerprint2,	// 112
+	PF_centerprint,		// 112: same varargs and wire format as #73
 	PF_name_print,		// 113
 	PF_StopSound,		// 114
 	PF_UpdateSoundPos,	// 115

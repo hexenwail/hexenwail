@@ -174,7 +174,7 @@ MUTANTS = [
      "a dead player's speed is overwritten"),
     ("engine/h2shared/pr_qplayer.h", "\tVectorCopy (maxs, ent->v.maxs);\n",
      "\tVectorCopy (maxs, ent->v.maxs);\n\tent->v.mins[2] = ent->v.maxs[2] - 28;\n", "the crouch moves his feet"),
-    ("engine/h2shared/sv_model.c", "\thull->clip_maxs[2] = 16;\n\n//hydra", "\thull->clip_maxs[2] = 20;\n\n//hydra",
+    ("engine/h2shared/sv_model.c", "\thull->clip_maxs[2] = 16;", "\thull->clip_maxs[2] = 20;",
      "hull 3 grows past Hexen II's crouch box"),
     ("engine/hexen2/server.h", "#define\tFL2_CROUCHED\t\t4096", "#define\tFL2_CROUCHED\t\t2048",
      "the engine's bit moves away from the route's"),

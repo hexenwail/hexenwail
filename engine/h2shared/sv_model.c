@@ -1084,33 +1084,12 @@ static void Mod_MakeHulls (int count)
 	hull->clip_maxs[1] = 16;
 	hull->clip_maxs[2] = 16;
 
-//hydra -changing in MP to '-8 -8 -8', '8 8 8' for pentacles
-/* "MP" is Raven's mission pack, not multiplayer: Portals of Praevus's
- * pentacles take HULL_HYDRA, so the 1.11 Hexen II engine shrank this hull
- * from the original +-40 to +-8.  HexenWorld forked from the engine before
- * that and still builds +-40, hence the H2W arm keeping the old box.  Both
- * are each engine's shipped behaviour; gamecode's constant.hc says the same.
- * GitHub #284. */
 	hull = &loadmodel->hulls[4];
 	hull->clipnodes = loadmodel->clipnodes;
 	hull->firstclipnode = 0;
 	hull->lastclipnode = count-1;
 	hull->planes = loadmodel->planes;
-#ifdef H2W
-	hull->clip_mins[0] = -40;
-	hull->clip_mins[1] = -40;
-	hull->clip_mins[2] = -42;
-	hull->clip_maxs[0] = 40;
-	hull->clip_maxs[1] = 40;
-	hull->clip_maxs[2] = 42;
-#else
-	hull->clip_mins[0] = -8;
-	hull->clip_mins[1] = -8;
-	hull->clip_mins[2] = -8;
-	hull->clip_maxs[0] = 8;
-	hull->clip_maxs[1] = 8;
-	hull->clip_maxs[2] = 8;
-#endif
+	BSP_Hull4Bounds (hull->clip_mins, hull->clip_maxs);
 
 //golem - maybe change to '-28 -28 -40', '28 28 40' for Yakman
 	hull = &loadmodel->hulls[5];

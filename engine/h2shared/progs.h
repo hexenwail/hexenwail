@@ -136,12 +136,10 @@ void PR_RestoreVMState (const pr_vmstate_t *state);
  * When progs.dat exists (it usually does), uHexen2 accepts maplist.txt
  * only if it is from the same game directory as progs.dat itself or if
  * it is from a searchpath with a higher priority. */
-#define	USE_MULTIPLE_PROGS	1
-
-/* USE_MULTIPLE_PROGS is only for original hexen2. */
-#if defined(H2W)
-#undef	USE_MULTIPLE_PROGS
+#ifdef H2W
 #define	USE_MULTIPLE_PROGS	0
+#else
+#define	USE_MULTIPLE_PROGS	1
 #endif
 
 
