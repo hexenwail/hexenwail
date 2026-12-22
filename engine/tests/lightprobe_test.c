@@ -192,6 +192,10 @@ static void IndirectColour (void)
 	CHECK (fabsf (R_AddLightProbe (corner, 0) - 30) < 0.001f);
 	CHECK (fabsf (lightcolor[0] - 60) < 0.001f && lightcolor[2] == 0);
 
+	/* Same ceiling and style, different floor colour and fill weight. */
+	lightcolor[0] = lightcolor[1] = lightcolor[2] = 48;
+	CHECK (fabsf (R_AddLightProbe (corner, 48) - 58.2f) < 0.001f);
+
 	/* A cache hit must use the current style, not last frame's RGB. */
 	d_lightstylevalue[0] = 128;
 	VectorClear (lightcolor);
@@ -199,6 +203,22 @@ static void IndirectColour (void)
 	d_lightstylevalue[0] = 256;
 	VectorClear (lightcolor);
 	CHECK (fabsf (R_AddLightProbe (centre, 0) - 7.5f) < 0.001f);
+
+	/* A switchable second layer can change without the base style. */
+	{
+		static byte layers[2 * sizeof(samples)];
+		R_ClearLightProbes ();
+		memset (layers, 100, sizeof(layers));
+		faces[0].samples = layers;
+		faces[0].styles[1] = 7;
+		faces[0].styles[2] = 255;
+		d_lightstylevalue[7] = 0;
+		VectorClear (lightcolor);
+		CHECK (fabsf (R_AddLightProbe (centre, 0) - 30) < 0.001f);
+		d_lightstylevalue[7] = 256;
+		VectorClear (lightcolor);
+		CHECK (fabsf (R_AddLightProbe (centre, 0) - 60) < 0.001f);
+	}
 
 	/* A bright floor needs no fill. A new map at the same position
 	 * must not inherit a previous map's ceiling hit. */
