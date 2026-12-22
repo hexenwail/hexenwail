@@ -30,7 +30,7 @@
 // C SEMANTICS KEPT
 //
 //   * `(int)` of a float -- the baseline scale/abslight bytes -- goes
-//     through world_hull.rs's cvt_c, the target's own conversion.
+//     through c_cast.rs's cvt_c, the target's own conversion.
 //   * `!svent->v.modelindex` is a float truthiness test, as in C.
 //   * The `va("gfx/arti%02d.lmp", id)` comparison and the
 //     `sprintf(message, "%c\nVERSION %4.2f SERVER (%i CRC)", ...)` banner
@@ -71,7 +71,7 @@ use crate::msg_io::{
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_main_sound::{js_protocol19, write_angle, SvMain_JSProtocol19, SV_MaxDatagram, SV_MaxReliableMessage};
-use crate::world_hull::cvt_c;
+use crate::c_cast::cvt_c;
 
 /// sv_main_target.h's `sv_main_connect_facts_t`.
 #[repr(C)]

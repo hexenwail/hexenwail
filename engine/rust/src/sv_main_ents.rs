@@ -78,7 +78,8 @@ use core::ffi::{c_char, c_int, c_long, c_uint};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sv_main_sound::{js_protocol19, write_angle};
 use crate::sizebuf::SizeBufC;
-use crate::world_hull::{cvt_c, facts};
+use crate::c_cast::cvt_c;
+use crate::world_hull::facts;
 
 /// `MAX_CLIENT_STATES` and `MAX_FRAMES`, protocol.h; the harness checks the
 /// mirrored sizes against the header's.

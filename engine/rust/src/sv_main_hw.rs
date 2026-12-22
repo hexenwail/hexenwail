@@ -1249,7 +1249,7 @@ unsafe fn f() -> &'static SvMainHwFacts {
     &*(&raw const SvMainHw_TargetFacts)
 }
 
-/// C's `(int) f` of a float as x86 performs it (world_hull.rs's cvt_c):
+/// C's `(int) f` of a float as x86 performs it (as in c_cast.rs):
 /// cvttss2si, truncating, INT_MIN for NaN or anything past the int range;
 /// elsewhere Rust's saturating `as`, which is what wasm32 and aarch64 do.
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]

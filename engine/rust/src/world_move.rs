@@ -35,12 +35,13 @@
 //
 // FLOAT TO INT
 //
-// `(int)touch->v.flags` goes through world_hull.rs's cvt_c.
+// `(int)touch->v.flags` goes through c_cast.rs's cvt_c.
 
 use core::ffi::{c_char, c_int, c_void};
 
 use crate::movement::{rotate_pair, rotated};
-use crate::world_hull::{cvt_c, facts, SV_HullForEntity};
+use crate::c_cast::cvt_c;
+use crate::world_hull::{facts, SV_HullForEntity};
 use crate::world_link::{areanodes, AreaNode};
 use crate::world_trace::{Hull, Trace, TracePlane, SV_HullPointContents, SV_RecursiveHullCheck};
 

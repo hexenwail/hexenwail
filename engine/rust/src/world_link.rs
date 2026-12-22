@@ -41,14 +41,15 @@
 //
 // FLOAT TO INT
 //
-// `(int)ent->v.flags` goes through world_hull.rs's cvt_c, the conversion the
+// `(int)ent->v.flags` goes through c_cast.rs's cvt_c, the conversion the
 // target's C performs (see world_hull.rs).
 
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::link_ops::{ClearLink, InsertLinkBefore, LinkC, RemoveLink};
 use crate::mathlib::{BoxOnPlaneSide, MPlane};
-use crate::world_hull::{cvt_c, facts, SV_InitBoxHull};
+use crate::c_cast::cvt_c;
+use crate::world_hull::{facts, SV_InitBoxHull};
 
 /// `CONTENTS_SOLID`, common/bspfile.h.
 const CONTENTS_SOLID: c_int = -2;

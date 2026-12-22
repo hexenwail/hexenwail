@@ -51,7 +51,8 @@
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::movement::{clip_component, slide_velocity};
-use crate::world_hull::{cvt_c, facts};
+use crate::c_cast::cvt_c;
+use crate::world_hull::facts;
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_Move;
 use crate::world_trace::Trace;
