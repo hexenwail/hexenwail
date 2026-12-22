@@ -4,10 +4,10 @@ name: macOS
 # were ci.yml's slowest jobs, advisory only (continue-on-error), and held every
 # merge until they finished.  Moved out of ci.yml on 2026-12-13.
 #
-# Test both native ABIs on the same macOS release. The floating arm64
-# image repeatedly failed to acquire a runner before checkout (#1587).
-# Apple silicon caught the variadic fcntl declaration in net_udp_hw.rs;
-# the Intel fixture alone cannot cover that ABI.
+# Test both native ABIs. Apple silicon caught the variadic fcntl declaration
+# in net_udp_hw.rs; the Intel fixture alone cannot cover that ABI. Hosted
+# capacity failures affect both pools; macos-retry.yml handles unassigned
+# nightly jobs without retrying a failed fixture or build.
 
 on:
   schedule:
@@ -25,7 +25,7 @@ permissions:
 jobs:
   macos-arm64-transport:
     name: macOS arm64 transport fixture
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - name: Check native Apple silicon runner

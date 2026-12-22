@@ -1,0 +1,49 @@
+name: Retry unassigned macOS jobs
+
+on:
+  workflow_run:
+    workflows: [macOS]
+    branches: [master]
+    types: [completed]
+
+# No checkout or artifacts: only inspect GitHub's job and check metadata.
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Retry only if every unsuccessful job failed to acquire a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          jobs=$(gh api "$run/attempts/$ATTEMPT/jobs" --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | [.id, .conclusion, .runner_id, (.steps | length)] | @tsv')
+          if [[ -z "$jobs" ]]; then exit 0; fi
+          while read -r id result runner steps; do
+            if [[ "$result" != cancelled || "$runner" != 0 || "$steps" != 0 ]]; then
+              echo "Job $id was not an unassigned cancellation; keeping the original result."
+              exit 0
+            fi
+            messages=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" --jq '.[].message')
+            if ! grep -Fq 'The job was not acquired by Runner of type hosted' <<< "$messages"; then
+              echo "No hosted capacity error for job $id; not retrying."
+              exit 0
+            fi
+          done <<< "$jobs"
+          # A maintainer may already have started another attempt.
+          latest=$(gh api "$run" --jq '.run_attempt')
+          if [[ "$latest" == "$ATTEMPT" ]]; then
+            gh api --method POST "$run/rerun-failed-jobs"
+          fi
