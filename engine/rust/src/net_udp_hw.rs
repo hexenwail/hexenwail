@@ -184,18 +184,18 @@ mod imp {
     unsafe fn netadr_to_sockadr(a: *const NetAdrC, s: &mut sys::SockAddrIn) {
         *s = core::mem::zeroed();
         sys::set_inet_family(s);
-        core::ptr::copy_nonoverlapping(a.cast::<u8>(), &mut s.sin_addr as *mut u32 as *mut u8, 4);
+        s.sin_addr = u32::from_ne_bytes((*a).ip);
         s.sin_port = (*a).port;
     }
 
     /// `SockadrToNetadr`
     unsafe fn sockadr_to_netadr(s: &sys::SockAddrIn, a: *mut NetAdrC) {
-        core::ptr::copy_nonoverlapping(
-            &s.sin_addr as *const u32 as *const u8,
-            (*a).ip.as_mut_ptr(),
-            4,
-        );
+        (*a).ip = s.sin_addr.to_ne_bytes();
         (*a).port = s.sin_port;
+    }
+
+    unsafe fn endpoint(a: *const NetAdrC) -> crate::net_ipv4::Endpoint {
+        crate::net_ipv4::Endpoint { ip: (*a).ip, port: (*a).port }
     }
 
     /// `NET_CompareBaseAdr` -- the four address bytes, no port.
@@ -207,7 +207,7 @@ mod imp {
     /// `NET_CompareAdr` -- address and port.
     #[no_mangle]
     pub unsafe extern "C" fn HWNET_CompareAdr(a: *const NetAdrC, b: *const NetAdrC) -> c_int {
-        ((*a).ip == (*b).ip && (*a).port == (*b).port) as c_int
+        (endpoint(a).compare(&endpoint(b)) == 0) as c_int
     }
 
     /// `NET_AdrToString` -- into a `static char[64]`, as the C does, because
@@ -217,19 +217,7 @@ mod imp {
 
     #[no_mangle]
     pub unsafe extern "C" fn HWNET_AdrToString(a: *const NetAdrC) -> *const c_char {
-        let s = (&raw mut ADR_STRING).cast::<c_char>();
-        // Ports are stored in network order, so ntohs is what makes this print
-        // as a port number.
-        sprintf(
-            s,
-            c"%i.%i.%i.%i:%i".as_ptr(),
-            (*a).ip[0] as c_int,
-            (*a).ip[1] as c_int,
-            (*a).ip[2] as c_int,
-            (*a).ip[3] as c_int,
-            u16::from_be((*a).port) as c_int,
-        );
-        s
+        endpoint(a).format(&raw mut ADR_STRING)
     }
 
     /// `NET_BaseAdrToString`

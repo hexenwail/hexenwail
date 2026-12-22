@@ -70,7 +70,7 @@ cc "${INCS[@]}" "${CFLAGS[@]}" "${CDEFS[@]}" \
 echo "== linking both implementations into one binary =="
 cc -o "$OUT/diff_harness" "$OUT/diff_harness.o" "$OUT/net_udp_c.o" \
 	"$OUT/net_udp_socket.o" \
-	"$OUT/net_udp_target.o" "$RUST_LIB" -lm
+	"$OUT/net_udp_target.o" "$RUST_LIB" "$root/common/qsnprint.c" -lm
 
 echo "== running =="
 # The timeout is load-bearing: the round-trip case talks to a real socket, and

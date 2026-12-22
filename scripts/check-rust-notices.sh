@@ -113,6 +113,7 @@ derived_map() {
 	engine/rust/src/net_udp_socket.rs        engine/hexen2/net_udp.c
 	engine/rust/src/net_udp_socket.rs        engine/hexenworld/shared/net_udp.c
 	engine/rust/src/net_udp_hw.rs        engine/hexenworld/shared/net_udp.c
+	engine/rust/src/net_ipv4.rs          engine/hexenworld/shared/net_udp.c
 	engine/rust/src/movement.rs          engine/hexenworld/shared/pmove.c
 	engine/rust/src/pmove.rs             engine/hexenworld/shared/pmove.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
