@@ -320,6 +320,13 @@ local vector org,dir;
 		setorigin(newmis,org);
 }
 */	
+// Radius searches and trigger overlaps alone can reach through thin brushes.
+float storm_reaches (entity prey)
+{
+	traceline(self.origin,(prey.absmin+prey.absmax)*0.5,TRUE,self);
+	return !trace_startsolid && !trace_allsolid && trace_fraction == 1;
+}
+
 void() blizzard_think=
 {
 entity loser;
@@ -358,7 +365,9 @@ float beam_count;
 		beam_angle_y=self.angles_y+60*(6 - beam_count);
 		makevectors(beam_angle);
 		traceline(self.origin,self.origin+v_forward*self.level,TRUE,self);
-		dir=trace_endpos-v_forward*8;
+		dir=trace_endpos;
+		if (vlen(dir-self.origin) > 8)
+			dir-=v_forward*8;
 		traceline(dir,dir+'0 0 128',TRUE,self);
 		top=trace_endpos;
 		traceline(dir,dir-'0 0 128',TRUE,self);
@@ -396,6 +405,7 @@ float beam_count;
 	while(loser)
 	{
 		if(loser.takedamage&&loser.health&&loser.frozen<=0&&loser!=self.owner&&loser.solid!=SOLID_BSP)
+		if(storm_reaches(loser))
 			if(loser.flags2&FL2_COLDHEAL)
 				T_Damage(loser,self,self.owner,1);
 			else
@@ -414,11 +424,6 @@ float beam_count;
 
 void() make_blizzard =
 {
-//FIXME: check all sides to make correct size,
-//so won't go through walls.  Use tracelines and
-//use this info to set origin, size, and radius
-//length.
-//local vector sizeright,sizeleft,sizefront,sizeback,sizebottom,sizetop;
 //Note: Limit to 2 per player.  If 3rd made, erase first.
 //Sound
 entity found;
@@ -452,10 +457,13 @@ entity found;
 	thinktime self : 0;
 	
 	setmodel(self,"models/null.spr");
-	setsize(self,'-32 -32 -32','32 32 32');
-	self.hull=HULL_GOLEM;
+	// The impact point is clear for the missile, not a golem-sized hull.
+	// Keep the moving core on that point hull; the beams define the area.
+	setsize(self,'0 0 0','0 0 0');
+	self.hull=HULL_POINT;
 	if(other.takedamage)
-		setorigin(self,(other.absmax+other.absmin)*0.5);
+		if(storm_reaches(other))
+			setorigin(self,trace_endpos);
 //	self.pain_finished=time + 3;
 //	self.effects = EF_BRIGHTLIGHT;
 //	starteffect(18, self.origin);
@@ -499,7 +507,8 @@ void FireBlizzard (void)
 	setmodel(newmis,"models/ball.mdl");
 //	newmis.effects(+)EF_NODRAW;
 	setsize(newmis,'0 0 0','0 0 0');
-	setorigin(newmis,self.origin+self.proj_ofs+v_forward*16);
+	traceline(self.origin,self.origin+self.proj_ofs+v_forward*16,TRUE,self);
+	setorigin(newmis,trace_endpos);
 	newmis.scale = .1;
 }
 
