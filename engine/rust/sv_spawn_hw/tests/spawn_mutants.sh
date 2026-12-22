@@ -22,7 +22,8 @@ host="$crate/src/sv_spawn_hw.rs"
 baseline="$crate/src/sv_baseline.rs"
 index="$crate/src/sv_model_index.rs"
 level="$crate/src/sv_levelname.rs"
-sources=("$host" "$baseline" "$index" "$level")
+appearance="$crate/src/sv_appearance.rs"
+sources=("$host" "$baseline" "$index" "$level" "$appearance")
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
 for file in "${sources[@]}"; do cp "$file" "$work/"; done
@@ -39,7 +40,7 @@ mutants=(
 	'INDEX|SV_ModelIndex gives 1 for no name|s/\Qreturn Some(0);\E/return Some(1);/'
 	'KILL|SV_FlushSignon flushes one byte later|s/\(\*signon\)\.maxsize - 100/(*signon).maxsize - 99/'
 	'KILL|SV_FlushSignon allows one more buffer|s/if num == f\.max_signon - 1 \{/if num == f.max_signon {/'
-	'BASELINE|baseline scale multiplied in float|s/\Qscale as f64 * 100.0\E/(scale * 100.0) as f64/'
+	'APPEARANCE|baseline scale multiplied in float|s~\Qvalue as f64 * 100.0\E~(value * 100.0) as f64~'
 	'BASELINE|baseline frame by a saturating cast|s/\Qcvt_c(frame)\E/frame as c_int/'
 	'KILL|baseline for the first non-player too|s/if number > f\.max_clients && /if number > f.max_clients + 1 \&\& /'
 	'KILL|player colormap 0|s/\*at::<c_int>\(e, f\.es_colormap\) = number;/*at::<c_int>(e, f.es_colormap) = 0;/'
@@ -70,6 +71,7 @@ for i in "${!mutants[@]}"; do
 	if [ "$kind" = BASELINE ]; then src=$baseline; fi
 	if [ "$kind" = INDEX ]; then src=$index; fi
 	if [ "$kind" = LEVEL ]; then src=$level; fi
+	if [ "$kind" = APPEARANCE ]; then src=$appearance; fi
 	orig="$work/${src##*/}"
 	perl -0pi -e "$subst" "$src"
 	if cmp -s "$orig" "$src"; then

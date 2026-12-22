@@ -138,6 +138,9 @@ derived_map() {
 	engine/rust/src/sv_model_index.rs     engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_baseline.rs        engine/hexen2/sv_main.c
 	engine/rust/src/sv_baseline.rs        engine/rust/sv_spawn_hw/tests/original.c
+	engine/rust/src/sv_appearance.rs      engine/hexen2/sv_main.c
+	engine/rust/src/sv_appearance.rs      engine/rust/sv_spawn_hw/tests/original.c
+	engine/rust/src/sv_appearance.rs      engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
 	engine/rust/src/sv_main_inv.rs        engine/hexen2/sv_main.c
 	engine/rust/src/sv_levelname.rs       engine/hexen2/sv_main.c
 	engine/rust/src/sv_levelname.rs       engine/rust/sv_spawn_hw/tests/original.c
@@ -171,6 +174,8 @@ derived_map() {
 	engine/rust/src/c_cast.rs             engine/h2shared/world.c
 	engine/rust/src/c_cast.rs             engine/hexen2/sv_main.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_spawn_hw/tests/original.c
+	engine/rust/src/c_cast.rs             engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
+	engine/rust/src/c_cast.rs             engine/hexenworld/server/sv_main.c
 	engine/rust/src/world_hull.rs         engine/h2shared/world.c
 	engine/rust/src/world_link.rs         engine/h2shared/world.c
 	engine/rust/src/world_move.rs         engine/h2shared/world.c

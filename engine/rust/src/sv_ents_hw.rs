@@ -240,7 +240,8 @@ use crate::msg_io::{
     MSG_WriteString, MSG_WriteUsercmd, UsercmdC,
 };
 use crate::sizebuf::SizeBufC;
-use crate::c_cast::cvt_c;
+use crate::c_cast::{cvt_c, cvt_c_f64};
+use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::world_hull::facts;
 
 /// sv_ents.c's `MAX_MISSILES`: the length of each of the three lists.
@@ -1273,23 +1274,6 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
 
 // --- the players and the entity frame (slice G4) ------------------------------
 
-/// C's `(int) d` of a double on this target: as cvt_c, for cvttsd2si.
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[inline(always)]
-fn cvt_c_f64(d: f64) -> c_int {
-    if d.is_nan() || d >= 2147483648.0 || d <= -2147483649.0 {
-        c_int::MIN
-    } else {
-        d as c_int
-    }
-}
-
-#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-#[inline(always)]
-fn cvt_c_f64(d: f64) -> c_int {
-    d as c_int
-}
-
 /// C's `(long) f` of a float on this target: as cvt_c, at the width of the
 /// target's `long` (64 bits on LP64, 32 on Windows).
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -1307,30 +1291,6 @@ fn cvt_c_long(f: f32) -> c_long {
 #[inline(always)]
 fn cvt_c_long(f: f32) -> c_long {
     f as c_long
-}
-
-/// HexenWorld's protocol.h ENTALPHA_ENCODE of a float: 0 (and -0) stays
-/// ENTALPHA_DEFAULT; anything else is `Q_rint (CLAMP (1, a * 254.0f + 1,
-/// 255))`, the clamp in float (a NaN passes it) and Q_rint's `+ 0.5` in
-/// double, then stored to entity_state_t's byte.
-fn entalpha_encode(default: c_int, a: f32) -> u8 {
-    if a == 0.0 {
-        return default as u8;
-    }
-    let x = a * 254.0 + 1.0;
-    let c: f32 = if x < 1.0 {
-        1.0
-    } else if x > 255.0 {
-        255.0
-    } else {
-        x
-    };
-    let r = if c > 0.0 {
-        cvt_c_f64(c as f64 + 0.5)
-    } else {
-        cvt_c_f64(c as f64 - 0.5)
-    };
-    r as u8
 }
 
 /// `ent->v.<member>[i]` for a vec3_t member.
@@ -1523,10 +1483,10 @@ unsafe fn write_players_to_client(client: *mut u8, clent: *mut u8, pvs: *const u
             MSG_WriteByte(msg, cvt_c(vf(ent, h.v_drawflags)));
         }
         if pflags & h.pf_scale != 0 {
-            MSG_WriteByte(msg, cvt_c_f64(scale as f64 * 100.0) & 255);
+            MSG_WriteByte(msg, percent_byte(scale));
         }
         if pflags & h.pf_abslight != 0 {
-            MSG_WriteByte(msg, cvt_c_f64(abslight as f64 * 100.0) & 255);
+            MSG_WriteByte(msg, percent_byte(abslight));
         }
         if pflags & h.pf_sound != 0 {
             MSG_WriteShort(msg, cvt_c(wpn_sound));
@@ -1588,9 +1548,9 @@ unsafe fn add_to_frame(pack: *mut PacketEntitiesHw, e: c_int, ent: *mut u8, pvs:
     state.colormap = cvt_c(vf(ent, h.v_colormap));
     state.skinnum = cvt_c(vf(ent, h.v_skin));
     state.effects = cvt_c(vf(ent, h.v_effects));
-    state.scale = cvt_c_f64(vf(ent, h.v_scale) as f64 * 100.0) & 255;
+    state.scale = percent_byte(vf(ent, h.v_scale));
     state.drawflags = cvt_c(vf(ent, h.v_drawflags));
-    state.abslight = cvt_c_f64(vf(ent, h.v_abslight) as f64 * 255.0) & 255;
+    state.abslight = light_byte(vf(ent, h.v_abslight));
     // "alpha" is progs-declared, not an entvars_t member: read through the
     // offset in floats SV_ResolveAlphaField found at map load, for every
     // client, since SV_WriteDelta alone decides who is sent it.

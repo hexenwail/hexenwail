@@ -90,7 +90,12 @@ pub mod huffman;
 pub mod wad;
 
 // Match the native C conversion without pulling the world ABI into multicast.
-#[cfg(any(feature = "world_hull", feature = "sv_multicast_hw", feature = "sv_spawn_hw"))]
+#[cfg(any(
+    feature = "world_hull",
+    feature = "sv_multicast_hw",
+    feature = "sv_spawn_hw",
+    feature = "sv_main_hw"
+))]
 mod c_cast;
 
 // The hull-trace core of both world.c files (#455).  The module header says
@@ -139,6 +144,14 @@ pub mod sv_phys_move;
 
 #[cfg(any(feature = "sv_main_sound", feature = "sv_multicast_hw"))]
 mod sv_event_wire;
+
+#[cfg(any(
+    feature = "sv_main_connect",
+    feature = "sv_main_ents",
+    feature = "sv_ents_hw",
+    feature = "sv_spawn_hw"
+))]
+mod sv_appearance;
 
 // Hexen II's sv_main.c sound and particle messages and protocol limits
 // (#469 slice A).

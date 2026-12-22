@@ -11,9 +11,10 @@
 use core::ffi::c_int;
 
 use super::{facts, BaselineField, BaselineModel};
-use crate::c_cast::{cvt_c, cvt_c_f64};
+use crate::c_cast::cvt_c;
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
+use crate::sv_appearance::{light_byte, percent_byte};
 
 pub(super) unsafe fn init(vars: *const u8, state: *mut u8) {
     let f = facts();
@@ -32,9 +33,9 @@ pub(super) unsafe fn appearance(vars: *const u8, state: *mut u8) {
     let scale = *vars.add(f.v_scale).cast::<f32>();
     let flags = *vars.add(f.v_drawflags).cast::<f32>();
     let light = *vars.add(f.v_abslight).cast::<f32>();
-    *state.add(f.es_scale).cast::<BaselineField>() = (cvt_c_f64(scale as f64 * 100.0) & 255) as BaselineField;
+    *state.add(f.es_scale).cast::<BaselineField>() = percent_byte(scale) as BaselineField;
     *state.add(f.es_drawflags).cast::<BaselineField>() = cvt_c(flags) as BaselineField;
-    *state.add(f.es_abslight).cast::<BaselineField>() = (cvt_c_f64(light as f64 * 255.0) & 255) as BaselineField;
+    *state.add(f.es_abslight).cast::<BaselineField>() = light_byte(light) as BaselineField;
 }
 
 // Read back the stored fields after the host reserves or flushes signon space.

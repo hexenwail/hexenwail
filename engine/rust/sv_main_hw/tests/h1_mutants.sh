@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Proves the sv_main_hw differential harness can fail (#469 slice H1).
-# Applies each mutant to engine/rust/src/sv_main_hw.rs in turn, rebuilds the
+# Applies each mutant to sv_main_hw.rs or c_cast.rs, rebuilds the
 # archive with sv_main_hw, runs run_h1_harness.sh without the coverage pass,
 # and requires a MISMATCH -- a difference between the Rust and the C -- for
 # every mutant except the ones marked EQUIVALENT, whose proofs are below, and
-# the CONTROL, which only edits a comment and must survive.  The file is
+# the CONTROL, which only edits a comment and must survive. Both files are
 # restored on exit.
 #
 #   bash engine/rust/sv_main_hw/tests/h1_mutants.sh            # all mutants
@@ -42,24 +42,28 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
-src="$crate/src/sv_main_hw.rs"
+host="$crate/src/sv_main_hw.rs"
+casts="$crate/src/c_cast.rs"
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
-orig="$work/sv_main_hw.rs.orig"
-cp "$src" "$orig"
-trap 'cp "$orig" "$src"' EXIT
+sources=("$host" "$casts")
+for file in "${sources[@]}"; do cp "$file" "$work/"; done
+restore() {
+	for file in "${sources[@]}"; do cp "$work/${file##*/}" "$file"; done
+}
+trap restore EXIT
 export HARNESS_CASES="${HARNESS_CASES:-50000}"
 export HARNESS_FAIL_FAST=1
 
-# kind|name|perl -0 substitution.  kind is KILL (must be a MISMATCH),
+# kind|name|perl substitution. CAST: selects c_cast.rs. KILL must mismatch,
 # EQUIVALENT (must survive; proof above) or CONTROL (must survive).
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
 	'CONTROL|a comment changes|s/send server time upon connection/send the server time upon connection/'
 	# the conversions
-	'KILL|cvt_c saturates|s/    if x.is_nan\(\) \|\| x >= 2147483648.0 \|\| x < -2147483648.0 \{\n        c_int::MIN\n    \} else \{\n        x as c_int\n    \}/    x as c_int/'
-	'KILL|cvt_c_f64 saturates|s/    if x.is_nan\(\) \|\| x >= 2147483648.0 \|\| x <= -2147483649.0 \{\n        c_int::MIN\n    \} else \{\n        x as c_int\n    \}/    x as c_int/'
-	'EQUIVALENT|cvt_c_f64 lower bound strict|s/x <= -2147483649.0/x < -2147483648.0/'
+	'CAST:KILL|cvt_c saturates|s~\Qif f.is_nan() || f >= 2147483648.0 || f < -2147483648.0 {\E~if false {~'
+	'CAST:KILL|cvt_c_f64 saturates|s~\Qif d.is_nan() || d >= 2147483648.0 || d <= -2147483649.0 {\E~if false {~'
+	'CAST:EQUIVALENT|cvt_c_f64 lower bound strict|s~\Qd <= -2147483649.0\E~d < -2147483648.0~'
 	# SV_CalcPing
 	'KILL|a zero ping counts|s/if t > 0.0 \{/if t >= 0.0 {/'
 	'KILL|NaN pings count|s/if t > 0.0 \{/if !(t <= 0.0) {/'
@@ -160,6 +164,10 @@ for n in "${sel[@]}"; do
 	m="${mutants[$((n - 1))]}"
 	kind="${m%%|*}"; rest="${m#*|}"
 	name="${rest%%|*}"; sub="${rest#*|}"
+	restore
+	src=$host
+	if [[ $kind == CAST:* ]]; then src=$casts; kind=${kind#CAST:}; fi
+	orig="$work/${src##*/}"
 	perl -0pe "$sub" "$orig" >"$src"
 	if cmp -s "$src" "$orig"; then
 		echo "BROKEN MUTANT #$n (no change): $name" >&2
@@ -191,7 +199,6 @@ for n in "${sel[@]}"; do
 	*) bad=$((bad + 1)); echo "UNEXPECTED #$n [$kind]: $name -- $verdict ${why}" ;;
 	esac
 done
-cp "$orig" "$src"
 echo "mutants: ${#sel[@]} run, $killed killed, $bad unexpected"
 [ "$bad" -eq 0 ] || { echo "FAIL: $bad mutant(s) did not behave as declared" >&2; exit 1; }
 echo "PASS"

@@ -29,7 +29,13 @@ pub(crate) fn cvt_c(f: f32) -> c_int {
 
 /// C's double-to-int conversion. The negative limit is exclusive after
 /// truncation: -2147483648.5 still converts to INT_MIN.
-#[cfg(any(feature = "sv_main_connect", feature = "sv_main_ents", feature = "sv_spawn_hw"))]
+#[cfg(any(
+    feature = "sv_main_connect",
+    feature = "sv_main_ents",
+    feature = "sv_ents_hw",
+    feature = "sv_spawn_hw",
+    feature = "sv_main_hw"
+))]
 #[inline(always)]
 pub(crate) fn cvt_c_f64(d: f64) -> c_int {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
