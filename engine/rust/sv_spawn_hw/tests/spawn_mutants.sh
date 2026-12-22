@@ -48,6 +48,10 @@ mutants=(
 	'KILL|level name past the string count|s/idx > 0 && idx <= \*f\.string_count/idx > 0 \&\& idx < *f.string_count/'
 	'KILL|datagram may not overflow|s/\(\*f\.datagram\.buf\)\.allowoverflow = 1;/(*f.datagram.buf).allowoverflow = 0;/'
 	'KILL|spartanPrint without its check|s/    if !\(\*f\.g_spartan_print\)\.is_null\(\) \{/    if true {/'
+	'KILL|last client slot not reserved|s/\Q|| f.max_clients,\E/|| f.max_clients - 1,/'
+	'KILL|old frags not reset|s/\Q*at::<c_int>(cl, f.client_old_frags) = 0\E/*at::<c_int>(cl, f.client_old_frags) = 1/'
+	'KILL|world name uses server storage|s/\Qent, (*f.world).add(f.model_name).cast()\E/ent, f.modelname/'
+	'KILL|world cleared as in Hexen II|s/\Q    edicts::init_world\E/    memset(ent.cast(), 0, *f.edict_size as usize);\n    edicts::init_world/'
 )
 
 pick=("$@")

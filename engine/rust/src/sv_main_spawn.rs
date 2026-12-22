@@ -17,9 +17,9 @@
 // checklist.  The C originals moved verbatim into
 // engine/rust/sv_main/tests/sv_main_spawn_h2.c.
 //
-// Hexen II only: hwsv's SV_SpawnServer is HexenWorld's own sv_init.c.  The
-// layouts, constants and globals come through engine/rust/sv_main_target.c,
-// which is compiled per target.
+// Hexen II only: hwsv's SV_SpawnServer is in sv_spawn_hw.rs. Both use
+// sv_spawn_edicts.rs. Hexen II's layouts, constants and globals come through
+// engine/rust/sv_main_target.c, which is compiled per target.
 //
 // EVERYTHING ELSE IS THE ENGINE'S C, CALLED AS THE C CALLS IT
 //
@@ -90,6 +90,9 @@
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
 use crate::world_hull::cvt_c;
+
+#[path = "sv_spawn_edicts.rs"]
+mod edicts;
 
 /// sv_main_target.h's `sv_main_spawn_facts_t`.
 #[repr(C)]
@@ -907,17 +910,13 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
     SZ_Init(sv.add(f.sv_signon), sv.add(f.sv_signon_bufs), f.max_signon_size);
     *ptr_at::<c_char>(sv.add(f.sv_signon), f.sizebuf_name) = c"sv.signon".as_ptr().cast_mut();
 
-    // leave slots at start for clients only
-    *int_at(sv, f.sv_num_edicts) = maxclients()
-        .wrapping_add(1)
-        .wrapping_add(SvMainSpawn_MaxTempEdictsInteger());
-    let mut i: c_int = 0;
-    while i < maxclients() {
-        let ent = EDICT_NUM(i + 1);
-        *ptr_at::<u8>(client(i), f.client_edict) = ent;
-        *int_at(client(i), f.client_send_all_v) = 1;
-        i += 1;
-    }
+    edicts::reserve_clients(
+        int_at(sv, f.sv_num_edicts),
+        SvMainSpawn_MaxTempEdictsInteger(),
+        || maxclients(),
+        |i| client(i),
+        |cl| *int_at(cl, f.client_send_all_v) = 1,
+    );
 
     let mut i: c_int = 0;
     while i < SvMainSpawn_MaxTempEdictsInteger() {
@@ -1027,19 +1026,15 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
         i += 1;
     }
 
-    // load the rest of the entities
+    // Only H2 clears all the world entity's progs fields, including extensions.
     let ent = EDICT_NUM(0);
+    let vars = ent.add(f.edict_v);
     core::ptr::write_bytes(
-        ent.add(f.edict_v),
+        vars,
         0,
         (*int_at(SvMainSpawn_Progs(), f.progs_entityfields)).wrapping_mul(4) as usize,
     );
-    *int_at(ent, f.edict_free) = 0;
-    *int_at(ent, f.edict_v + f.v_model) =
-        PR_SetEngineString(chars_at(worldmodel(), f.qmodel_name));
-    *float_at(ent, f.edict_v + f.v_modelindex) = 1.0; // world model
-    *float_at(ent, f.edict_v + f.v_solid) = f.solid_bsp as c_float;
-    *float_at(ent, f.edict_v + f.v_movetype) = f.movetype_push as c_float;
+    edicts::init_world(int_at(ent, f.edict_free), vars, chars_at(worldmodel(), f.qmodel_name));
 
     let globals = SvMainSpawn_Globals();
     if SvMainSpawn_CoopInteger() != 0 {
