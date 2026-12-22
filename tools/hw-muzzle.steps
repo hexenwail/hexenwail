@@ -3,7 +3,7 @@
 # client argument:
 #
 #   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
-#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle.steps ./tools/hw-drive.sh /tmp/out-hwm +_cl_playerclass 4
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle.steps ./tools/hw-drive.sh /tmp/out-hwm +playerclass 4
 #
 # W=400 H=300 keeps llvmpipe's frames short.  A shot is judged where it is
 # first drawn, one frame of flight out, as in single player, so on a long

@@ -5,7 +5,7 @@
 # tap shows the tome's book top right.
 #
 #   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
-#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-crusader-tome.steps ./tools/hw-drive.sh /tmp/out-hwcrusader +_cl_playerclass 2
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-crusader-tome.steps ./tools/hw-drive.sh /tmp/out-hwcrusader +playerclass 2
 #
 # With cl_muzzle_hw 1 and cl_muzzle_debug 1, each tomed tap logs an accept
 # and "first frame on screen ... apart 0.000":

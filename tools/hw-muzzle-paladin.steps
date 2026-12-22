@@ -4,7 +4,7 @@
 # sword's shot (TE 72).  The companion of hw-muzzle.steps:
 #
 #   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
-#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-paladin.steps ./tools/hw-drive.sh /tmp/out-hwp +_cl_playerclass 1
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-paladin.steps ./tools/hw-drive.sh /tmp/out-hwp +playerclass 1
 #
 # impulse 43, the artifact cheat, gives 20 Tomes of Power (artifact.hc,
 # Artifact_Cheat), and impulse 105 uses one (inventory slot 6, INV_TOME,

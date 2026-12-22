@@ -3,7 +3,7 @@
 # Assassin's crossbow and scarab drill); pass the class as a client argument:
 #
 #   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
-#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-necro.steps ./tools/hw-drive.sh /tmp/out-hwn +_cl_playerclass 3
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-necro.steps ./tools/hw-drive.sh /tmp/out-hwn +playerclass 3
 #
 # A tap, then a held stream, with cl_muzzle_hw 1 and cl_muzzle_debug 1: each
 # shard the client attributes logs "cl_muzzle: effect N accept" after its

@@ -7,7 +7,7 @@
 # flag hwsv checks:
 #
 #   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
-#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-demoness.steps ./tools/hw-drive.sh /tmp/out-hwd -portals +_cl_playerclass 5
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-demoness.steps ./tools/hw-drive.sh /tmp/out-hwd -portals +playerclass 5
 #
 # With cl_muzzle_hw 1 and cl_muzzle_debug 1, the blood rain, acid orb and
 # lightning ball taps must each log a "cl_muzzle: hw tent N type ..." line

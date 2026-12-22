@@ -5,7 +5,7 @@
 # tap shows the tome's book top right.
 #
 #   nix shell nixpkgs#xorg-server nixpkgs#xdotool nixpkgs#imagemagick nixpkgs#bubblewrap --command \
-#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-necro-tome.steps ./tools/hw-drive.sh /tmp/out-hwnecro +_cl_playerclass 3
+#     env -u LD_LIBRARY_PATH W=400 H=300 STEPS=tools/hw-muzzle-necro-tome.steps ./tools/hw-drive.sh /tmp/out-hwnecro +playerclass 3
 #
 # With cl_muzzle_hw 1 and cl_muzzle_debug 1, each tomed tap logs its accepts
 # and "first frame on screen ... apart 0.000":
