@@ -4,18 +4,20 @@ name: macOS
 # were ci.yml's slowest jobs, advisory only (continue-on-error), and held every
 # merge until they finished.  Moved out of ci.yml on 2026-12-13.
 #
-# The Intel jobs run on macos-15-intel: GitHub's arm64 pool
-# (macos-latest) left them unacquired for capacity on every master run of
-# 2026-11-30, and a job cancelled that way turned the whole CI run red even
-# with continue-on-error.  Apple silicon still has its own ABI -- the variadic
-# fcntl declaration in engine/rust/src/net_udp_hw.rs is one arm64 caught --
-# so the transport fixture runs here too: nightly and on demand, in its own
-# workflow, where a capacity cancellation marks nothing on master red.
+# Test both native ABIs on the same macOS release. The floating arm64
+# image repeatedly failed to acquire a runner before checkout (#1587).
+# Apple silicon caught the variadic fcntl declaration in net_udp_hw.rs;
+# the Intel fixture alone cannot cover that ABI.
 
 on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
+    inputs:
+      transport_only:
+        description: Run both native transport fixtures without the Metal build
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,9 +25,11 @@ permissions:
 jobs:
   macos-arm64-transport:
     name: macOS arm64 transport fixture
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
+      - name: Check native Apple silicon runner
+        run: test "$(uname -m)" = arm64
       - uses: actions/checkout@v6
       # As macos-transport below: the pinned toolchain, and no Homebrew
       # watchdog (the harness falls back to perl's alarm).
@@ -101,6 +105,7 @@ jobs:
   # Metal client asks of it.
   macos-metal:
     name: macOS Metal client (build only)
+    if: ${{ !inputs.transport_only }}
     # Intel: a compile check needs no Apple silicon, and on 2026-11-30 the
     # arm64 pool (macos-latest) refused this job three times for capacity
     # ("not acquired by Runner of type hosted").
