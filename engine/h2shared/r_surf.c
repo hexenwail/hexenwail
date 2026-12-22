@@ -402,41 +402,47 @@ static inline void R_DrawSurfaceBlock8 (int shift, qboolean lightmap)
 	int		v, i, b, lightstep, light;
 	const int	size = 1 << shift;
 	const qboolean	fence = lightmap && r_drawsurf.texture->name[0] == '{';
-	unsigned char	pix, *psource, *prowdest;
+	/* Byte stores to the surface cache can alias the assembly globals
+	 * as far as the compiler knows. Snapshot the column's inputs once. */
+	const byte	*palette = (const byte *)vid.colormap;
+	const byte	*psource = pbasesource, *source_end = r_sourcemax;
+	const int	src_stride = sourcetstep, dst_stride = surfrowbytes;
+	const int	wrap = r_stepback, blocks = r_numvblocks;
+	const unsigned int *lights = r_lightptr;
+	const int	light_stride = r_lightwidth;
+	byte		*prowdest = prowdestbase;
 
-	psource = pbasesource;
-	prowdest = (unsigned char *) prowdestbase;
-
-	for (v = 0; v < r_numvblocks; v++)
+	for (v = 0; v < blocks; v++, lights += light_stride)
 	{
-		lightleft = r_lightptr[0];
-		lightright = r_lightptr[1];
-		r_lightptr += r_lightwidth;
-		lightleftstep = ((int)r_lightptr[0] - lightleft) >> shift;
-		lightrightstep = ((int)r_lightptr[1] - lightright) >> shift;
+		int left = lights[0], right = lights[1];
+		int leftstep = ((int)lights[light_stride] - left) >> shift;
+		int rightstep = ((int)lights[light_stride + 1] - right) >> shift;
 
 		for (i = 0; i < size; i++)
 		{
-			lightstep = (lightleft - lightright) >> shift;
-			light = lightright;
+			lightstep = (left - right) >> shift;
+			light = right;
 
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 8)
+#pragma GCC unroll 16
+#endif
 			for (b = size - 1; b >= 0; b--)
 			{
-				pix = psource[b];
+				byte pix = psource[b];
 				if (lightmap && pix != TRANSPARENT_COLOR && (!fence || pix))
 					pix = 31;
-				prowdest[b] = ((unsigned char *)vid.colormap)[(light & 0xFF00) + pix];
+				prowdest[b] = palette[(light & 0xFF00) + pix];
 				light += lightstep;
 			}
 
-			psource += sourcetstep;
-			lightright += lightrightstep;
-			lightleft += lightleftstep;
-			prowdest += surfrowbytes;
+			psource += src_stride;
+			right += rightstep;
+			left += leftstep;
+			prowdest += dst_stride;
 		}
 
-		if (psource >= r_sourcemax)
-			psource -= r_stepback;
+		if (psource >= source_end)
+			psource -= wrap;
 	}
 }
 
