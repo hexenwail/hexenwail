@@ -101,6 +101,8 @@ static size_t arena_used;
 enum { OUTMAX = 24 << 20, LOGMAX = 1 << 16 };
 struct shared {
 	size_t	len;
+	long	position;	/* after return, or immediately before fclose */
+	size_t	stream_at;
 	int	fatal;
 	unsigned violation;	/* #1158 invariants this side broke, check_1158() */
 	char	first_fatal[160];
@@ -311,18 +313,20 @@ __attribute__((noreturn)) static void finish (int fatal)
 	PUT (arena_used);
 	mark ("the stream");
 	PUT (case_file_closed);
-	if (case_file && !case_file_closed) {
-		long pos;
+	if (case_file_closed)
+		PUT (obs->position);
+	else if (case_file) {
 		int eof, err, c;
 		fflush (case_file);
-		pos = ftell (case_file);
+		obs->position = ftell (case_file);
 		eof = feof (case_file);
 		err = ferror (case_file);
-		PUT (pos); PUT (eof); PUT (err);
+		PUT (obs->position); PUT (eof); PUT (err);
 		if (case_kind == SAVE || case_kind == ROUNDTRIP) {
 			/* what was written: the whole file */
 			rewind (case_file);
 		}
+		obs->stream_at = obs->len;
 		while ((c = fgetc (case_file)) != EOF) {
 			byte b = (byte) c;
 			PUT (b);
@@ -404,8 +408,11 @@ int fclose (FILE *f)
 	if (!real)
 		real = (int (*) (FILE *)) dlsym (RTLD_NEXT, "fclose");
 	if (f == case_file) {
+		obs->position = ftell (f);
 		logf_ ("fclose (case file)\n");
 		case_file_closed = 1;
+		/* A later gcov stream can reuse this FILE address during leave(). */
+		case_file = NULL;
 	} else {
 		logf_ ("fclose (another stream)\n");
 	}
@@ -1293,7 +1300,7 @@ static int old_body_at_eof (void)
 /* per fixture: L must load, F must fail, - either */
 static const struct { char expect; int (*check) (void); } load_fixture_expect[] = {
 	{'F'}, {'L'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'-'}, {'F'},
-	{'L'}, {'F'}, {'L'}, {'L'}, {'L'}, {'L'}, {'-'}, {'L'},
+	{'L'}, {'F'}, {'L'}, {'L'}, {'L'}, {'L'}, {'L'}, {'L'},
 	{'F'}, {'F'}, {'L'}, {'L'},
 	{'L', repeat_smoke}, {'L', repeat_snow}, {'L'}, {'L', legacy_gravity_well}, {'L'}, {'L'},
 	{'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'}, {'F'},
@@ -1328,7 +1335,7 @@ static const char *const load_fixtures[] = {
 	"Effects: 1\nEffect: 3 55 0.0: 1 2 3 x 4 5 6 9 ",
 	"Effects: 1\nEffect: 3 55 0.0: 1 2 3 4294967295 4 5 6 300 ",
 	"Effects: 1\nEffect: 3 55 0.0: 1 2 3 -1 4 5 6 -300 ",
-	/* the same slot twice: the second keeps the first's other fields */
+	/* the same slot twice: the second replaces the first entirely */
 	"Effects: 2\nEffect: 5 40 3.0: 1 2 3 4 5 6 7 8 9 10 11 12 Effect: 5 4 1.0: 9 9 9 9 9 9 0.5 1.5\n",
 	"Effects: 2\nEffect: 5 1 3.0: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15\nEffect: 5 43 1.0: 1 2 3 4 5 6 7 8 9 10 11 ",
 	"Effects: 1\nEffect: 9 44 1.0: 1 2 3 5 2.5\n",
@@ -1391,6 +1398,99 @@ static void directed_loads (void)
 		}
 }
 
+static int saved_slots (void)
+{
+	return memcmp (sv.Effects, before_save, sizeof before_save);
+}
+
+/* Sparse slots, including an expired effect and the last slot. The chunk
+ * has no newline, a skin alone needs the full body tail, and only 1.11
+ * omits a zero smoke frame. All these values round-trip exactly. */
+static void directed_persistence (void)
+{
+	const struct shared *c = &shared[C_SIDE];
+	for (int old = 0; old <= 1; old++) {
+		begin (old, ROUNDTRIP);
+		float_mode = 1;
+		setup_server (0, 0);
+		sv_protocol = old ? PROTOCOL_RAVEN_111 : PROTOCOL_RAVEN_112;
+		sv.time = 50;
+		sv.Effects[0].type = CE_WHITE_SMOKE;
+		sv.Effects[0].expire_time = 5;
+		sv.Effects[0].ef.Smoke.framelength = 0.25f;
+		sv.Effects[2].type = CE_CHUNK;
+		sv.Effects[2].ef.Chunk.type = 129;
+		VectorSet (sv.Effects[2].ef.Chunk.srcVel, 1, -2, 3);
+		sv.Effects[2].ef.Chunk.numChunks = 255;
+		sv.Effects[3].type = CE_GRAVITYWELL;
+		sv.Effects[3].ef.RD.origin[2] = 10;
+		sv.Effects[3].ef.RD.color = 5;
+		sv.Effects[3].ef.RD.lifetime = 2.5f;
+		sv.Effects[MAX_EFFECTS - 1].type = CE_TELEPORTERBODY;
+		sv.Effects[MAX_EFFECTS - 1].ef.Teleporter.skinnum = 7;
+		text_str ("Effects: 4\n"
+			  "Effect: 0 4 5.000000: 0.000000 0.000000 0.000000 0.000000 0.000000 0.000000 0.250000");
+		text_str (old ? "\n" : " 0.000000\n");
+		text_str ("Effect: 2 55 0.000000: 0.000000 0.000000 0.000000 129 1.000000 -2.000000 3.000000 255 "
+			  "Effect: 3 44 0.000000: 0.000000 0.000000 10.000000 5 2.500000\n"
+			  "Effect: 255 39 0.000000: 0.000000 0.000000 0.000000 0.000000 0.000000 0.000000 7.000000\n");
+		load_expect = LOAD_MUST_SUCCEED;
+		load_check = saved_slots;
+		phase = "sparse roundtrip";
+		compare (old);
+		CHECK (c->position == (long) text_len && c->len - c->stream_at == text_len);
+		CHECK (!memcmp (c->data + c->stream_at, text, text_len));
+	}
+}
+
+/* Split at the exact point the next reader sees, even on a fatal load.
+ * compare() also checks every byte of the partially populated slots. */
+static void directed_streams (void)
+{
+	static const struct { const char *consumed, *rest, *error; } cases[] = {
+		{ "Effects: ", "x\n", "missing or invalid effect count" },
+		{ "Effects: 1\nEffect: ", "x 3 1: 2", "bad index" },
+		{ "Effects: 1\nEffect: 17 999 ", "x: 2", "bad type" },
+		/* Both conversions succeed even when the colon doesn't match. */
+		{ "Effects: 1\nEffect: 17 3 1 2 3 4 5\n", "ENTITIES", NULL },
+		/* A 1.11 smoke skips CR/LF only. A blank instead starts a frame. */
+		{ "Effects: 1\nEffect: 17 4 1: 1 2 3 4 5 6 .5\r\n\n", "\t ENTITIES", NULL },
+		{ "Effects: 1\nEffect: 17 4 1: 1 2 3 4 5 6 .5 \t\r\n", "ENTITIES", "truncated or malformed effect 17" },
+		/* A failed integer scan leaves .25 for the rain wait. */
+		{ "Effects: 1\nEffect: 17 1 1: 1 2 3 4 5 6 7 8 9 10 11 12 13 .25\n",
+		  "ENTITIES", "truncated or malformed effect 17" },
+		/* The bad second header clears the repeated slot, still reads
+		 * the quake fields and fails before the next record. */
+		{ "Effects: 3\nEffect: 17 39 1: 1 2 3 4 5 6 7\nEffect: 17 3 - 8 9 10 11\n",
+		  "Effect: 18 3 0: 1 2 3 4\n", "truncated or malformed effect 17" },
+		/* Only the colour may fail on a gravity well. A failed final
+		 * chunk count reuses the last successful unsigned scan. */
+		{ "Effects: 1\nEffect: 17 44 1: 1 2 3 4 ", "x\n", "truncated or malformed effect 17" },
+		{ "Effects: 1\nEffect: 17 55 1: 1 2 3 267 4 5 6 ", "x\n", "truncated or malformed effect 17" },
+	};
+	const struct shared *c = &shared[C_SIDE];
+	for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+		begin (i, LOAD);
+		float_mode = 1;
+		setup_server (0, 0);
+		memset (sv.Effects, 0x5a, sizeof sv.Effects);
+		text_str (cases[i].consumed);
+		text_str (cases[i].rest);
+		load_expect = cases[i].error ? LOAD_MUST_FAIL : LOAD_MUST_SUCCEED;
+		phase = "directed stream boundary";
+		compare (i);
+		CHECK (c->position == (long) strlen (cases[i].consumed));
+		if (cases[i].error) {
+			char message[160];
+			snprintf (message, sizeof message, "Host_Error: SV_LoadEffects: %s", cases[i].error);
+			CHECK (!strcmp (c->first_fatal, message));
+		} else {
+			CHECK (c->len - c->stream_at == strlen (cases[i].rest));
+			CHECK (!memcmp (c->data + c->stream_at, cases[i].rest, strlen (cases[i].rest)));
+		}
+	}
+}
+
 /* ---- CPU ---- */
 static double bench (enum side side)
 {
@@ -1451,6 +1551,8 @@ int main (int argc, char **argv)
 	directed ();
 	directed_wire ();
 	directed_loads ();
+	directed_persistence ();
+	directed_streams ();
 	directed_ranges ();
 	directed_specials ();
 	for (seed = 1; seed <= cases; seed++)
