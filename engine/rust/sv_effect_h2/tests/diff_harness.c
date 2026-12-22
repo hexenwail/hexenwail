@@ -411,6 +411,8 @@ int fclose (FILE *f)
 		obs->position = ftell (f);
 		logf_ ("fclose (case file)\n");
 		case_file_closed = 1;
+		/* A later gcov stream can reuse this FILE address during leave(). */
+		case_file = NULL;
 	} else {
 		logf_ ("fclose (another stream)\n");
 	}
