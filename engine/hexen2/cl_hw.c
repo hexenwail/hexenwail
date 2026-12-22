@@ -5,6 +5,7 @@
  * normal Hexenwail client frame and is the first layer of the protocol mode.
  */
 #include "quakedef.h"
+#include "game_rules.h"
 #include "cl_hw.h"
 #include "cl_muzzle.h"
 #include "../hexenworld/shared/net.h"
@@ -431,10 +432,6 @@ static void HWCL_LoadStrings (void)
 /* Returns false when the world model (index 1) did not load. */
 static qboolean HWCL_LoadModels (void)
 {
-	static const char *player_names[MAX_PLAYER_CLASS] = {
-		"models/paladin.mdl", "models/crusader.mdl", "models/necro.mdl",
-		"models/assassin.mdl", "models/succubus.mdl"
-	};
 	qmodel_t *model;
 	char mapname[MAX_QPATH];
 	int i;
@@ -483,7 +480,7 @@ static qboolean HWCL_LoadModels (void)
 	 * there (succubus.mdl without the mission pack), which every user of
 	 * player_models[] already allows for. */
 	for (i = 0; i < MAX_PLAYER_CLASS; i++)
-		player_models[i] = Mod_ForName (player_names[i], false);
+		player_models[i] = Mod_ForName (game_classes[i].model, false);
 
 	if (!cl.model_precache[1])
 		return false;
@@ -2297,7 +2294,7 @@ static void HWCL_SendConnectPacket (void)
 	char spectator[64];
 	int portals;
 
-	portals = ((gameflags & GAME_PORTALS) == GAME_PORTALS);
+	portals = Game_HasPortals ();
 	HWCL_CleanInfoValue (name, cl_name.string, sizeof(name));
 	spectator[0] = 0;
 	if (hw_spectator.string[0] && strcmp (hw_spectator.string, "0"))

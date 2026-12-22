@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "game_rules.h"
 #include "menu_quake.h"
 
 // MACROS ------------------------------------------------------------------
@@ -144,43 +145,11 @@ static int sb_sticky_artifact = -1;
 
 static float InventoryHideTime;
 
-extern const char *ClassNames[MAX_PLAYER_CLASS];	//from menu.c
-
-static const int AmuletAC[MAX_PLAYER_CLASS] =
+static int Sbar_Class (void)
 {
-	8,		// Paladin
-	4,		// Crusader
-	2,		// Necromancer
-	6,		// Assassin
-	6		// Demoness
-};
-
-static const int BracerAC[MAX_PLAYER_CLASS] =
-{
-	6,		// Paladin
-	8,		// Crusader
-	4,		// Necromancer
-	2,		// Assassin
-	2		// Demoness
-};
-
-static const int BreastplateAC[MAX_PLAYER_CLASS] =
-{
-	2,		// Paladin
-	6,		// Crusader
-	8,		// Necromancer
-	4,		// Assassin
-	4		// Demoness
-};
-
-static const int HelmetAC[MAX_PLAYER_CLASS] =
-{
-	4,		// Paladin
-	2,		// Crusader
-	6,		// Necromancer
-	8,		// Assassin
-	8		// Demoness
-};
+	int id = cl_playerclass.integer;
+	return Game_ClassAvailable (id) ? id : CLASS_PALADIN;
+}
 
 // CODE --------------------------------------------------------------------
 
@@ -529,13 +498,7 @@ static void DrawLowerBar(void)
 	int	piece;
 	int	ringhealth;
 
-	//playerClass = cl.v.playerclass;
-	// 1-based here; CalcAC() keeps the same value 0-based.  See the note there.
-	playerClass = cl_playerclass.integer;
-	if (playerClass < 1 || playerClass > MAX_PLAYER_CLASS)
-		playerClass = CLASS_PALADIN;	// Default to paladin
-	if (!(gameflags & GAME_PORTALS) && playerClass > MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES)
-		playerClass = CLASS_PALADIN;	// Default to paladin
+	playerClass = Sbar_Class ();
 
 	// Backdrop
 	Sbar_DrawPic(0, 46, Draw_CachePic("gfx/btmbar1.lmp"));
@@ -555,7 +518,7 @@ static void DrawLowerBar(void)
 	*/
 
 	// Stats
-	Sbar_DrawSmallString(11, 48, ClassNames[playerClass-1]);
+	Sbar_DrawSmallString(11, 48, game_classes[playerClass-1].name);
 
 	Sbar_DrawSmallString(11, 58, "int");
 	sprintf(tempStr, "%02d", (int)cl.v.intelligence);
@@ -688,39 +651,27 @@ static void DrawLowerBar(void)
 static int CalcAC(void)
 {
 	int	a;
-	int	playerClass;
-
-	//playerClass = cl.v.playerclass;
-	// NOTE: 0-based here, unlike DrawLowerBar()'s 1-based copy of these
-	// same two clamps -- this indexes the AC tables directly.  That is why
-	// the Portals clamp below is >= and DrawLowerBar()'s is >, and why the
-	// fallback is CLASS_PALADIN - 1 rather than the 1 the comment used to
-	// claim was the Paladin.  uhexen2-9xhs.
-	playerClass = cl_playerclass.integer -1;
-	if (playerClass < 0 || playerClass >= MAX_PLAYER_CLASS)
-		playerClass = CLASS_PALADIN - 1;	// Default to paladin
-	if (!(gameflags & GAME_PORTALS) && playerClass >= MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES)
-		playerClass = CLASS_PALADIN - 1;	// Default to paladin
+	const game_class_t *player = &game_classes[Sbar_Class () - 1];
 
 	a = 0;
 	if (cl.v.armor_amulet > 0)
 	{
-		a += AmuletAC[playerClass];
+		a += player->amulet;
 		a += cl.v.armor_amulet/5;
 	}
 	if (cl.v.armor_bracer > 0)
 	{
-		a += BracerAC[playerClass];
+		a += player->bracer;
 		a += cl.v.armor_bracer/5;
 	}
 	if (cl.v.armor_breastplate > 0)
 	{
-		a += BreastplateAC[playerClass];
+		a += player->breastplate;
 		a += cl.v.armor_breastplate/5;
 	}
 	if (cl.v.armor_helmet > 0)
 	{
-		a += HelmetAC[playerClass];
+		a += player->helmet;
 		a += cl.v.armor_helmet/5;
 	}
 	return a;

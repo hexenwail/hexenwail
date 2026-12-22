@@ -812,6 +812,7 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/cl_cmd.c
     ${ENGINE_TOP}/hexen2/console.c
     ${ENGINE_TOP}/hexen2/keys.c
+    ${ENGINE_TOP}/hexen2/game_rules.c
     ${ENGINE_TOP}/hexen2/menu.c
     ${ENGINE_TOP}/hexen2/menu_quake.c
     ${ENGINE_TOP}/hexen2/sbar.c
@@ -1576,6 +1577,9 @@ if(BUILD_TESTING)
         h2shared/host_string.c ${UHEXEN2_SHARED}/qsnprint.c)
     target_compile_definitions(language_test PRIVATE WEBSOFT WEBQUAKE NO_SPLASHES)
     add_test(NAME language COMMAND language_test)
+    add_executable(game_rules_test tests/game_rules_test.c hexen2/game_rules.c)
+    target_compile_definitions(game_rules_test PRIVATE WEBSOFT WEBQUAKE NO_SPLASHES)
+    add_test(NAME game_rules COMMAND game_rules_test)
     # cl_muzzle's arithmetic and rules (#567): header-only, like host_tick.
     add_executable(cl_muzzle_test tests/cl_muzzle_test.c)
     target_include_directories(cl_muzzle_test PRIVATE hexen2)
