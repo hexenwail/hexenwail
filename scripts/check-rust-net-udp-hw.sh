@@ -145,7 +145,7 @@ for fmt in '%i.%i.%i.%i:%i' '%i.%i.%i.%i'; do
 		echo "FAIL: the C no longer formats \"$fmt\"" >&2
 		exit 1
 	}
-	grep -qF "c\"$fmt\"" "$crate/src/net_udp_hw.rs" || {
+	grep -qF "c\"$fmt\"" "$crate/src/net_udp_hw.rs" "$crate/src/net_ipv4.rs" || {
 		echo "FAIL: the port does not format \"$fmt\"" >&2
 		exit 1
 	}

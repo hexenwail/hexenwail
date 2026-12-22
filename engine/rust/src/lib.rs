@@ -242,6 +242,9 @@ pub mod quakefs;
 #[cfg(feature = "quakefs")]
 pub mod quakestore;
 
+#[cfg(any(feature = "net_udp_h2", all(feature = "net_udp_hw", any(unix, windows))))]
+mod net_ipv4;
+
 // net_udp_hw is HexenWorld's transport.  Its C original is compiled into
 // hexenwail and hwsv only, and net.h renames every symbol of it in the client,
 // so the module exports the unambiguous HWNET_* spelling and the per-target C

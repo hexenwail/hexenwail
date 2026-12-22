@@ -48,7 +48,6 @@ extern "C" {
     fn strrchr(s: *const c_char, c: c_int) -> *mut c_char;
     fn atoi(s: *const c_char) -> c_int;
     fn sscanf(s: *const c_char, fmt: *const c_char, ...) -> c_int;
-    fn q_snprintf(buf: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
 }
 
 static mut ACCEPT_SOCKET: c_int = INVALID_SOCKET;
@@ -102,8 +101,6 @@ unsafe fn empty_addr() -> QSockAddr {
 
 #[inline]
 fn network(v: u16) -> u16 { v.to_be() }
-#[inline]
-fn host(v: u16) -> u16 { u16::from_be(v) }
 #[inline]
 fn network32(v: u32) -> u32 { v.to_be() }
 
@@ -349,16 +346,16 @@ pub unsafe extern "C" fn UDP_Broadcast(fd: c_int, buf: *mut u8, len: c_int) -> c
     UDP_Write(fd, buf, len, &raw mut BROADCAST_ADDR)
 }
 
+// A network-order integer already has the address octets in memory order.
+unsafe fn endpoint(addr: *const QSockAddr) -> crate::net_ipv4::Endpoint {
+    crate::net_ipv4::Endpoint { ip: ip(addr).to_ne_bytes(), port: port(addr) }
+}
+
 static mut ADDR_STRING: [c_char; 22] = [0; 22];
 
 #[no_mangle]
 pub unsafe extern "C" fn UDP_AddrToString(addr: *mut QSockAddr) -> *const c_char {
-    let haddr = u32::from_be(ip(addr));
-    q_snprintf(ADDR_STRING.as_mut_ptr(), 22, c"%d.%d.%d.%d:%d".as_ptr(),
-        (haddr >> 24) as c_int, ((haddr >> 16) & 255) as c_int,
-        ((haddr >> 8) & 255) as c_int, (haddr & 255) as c_int,
-        host(port(addr)) as c_int);
-    ADDR_STRING.as_ptr()
+    endpoint(addr).format(&raw mut ADDR_STRING)
 }
 
 #[no_mangle]
@@ -443,14 +440,12 @@ pub unsafe extern "C" fn UDP_GetAddrFromName(name: *const c_char, addr: *mut QSo
 #[no_mangle]
 pub unsafe extern "C" fn UDP_AddrCompare(a: *mut QSockAddr, b: *mut QSockAddr) -> c_int {
     if family(a) != family(b) { return -1; }
-    if ip(a) != ip(b) { return -1; }
-    if port(a) != port(b) { return 1; }
-    0
+    endpoint(a).compare(&endpoint(b))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn UDP_GetSocketPort(addr: *mut QSockAddr) -> c_int {
-    host(port(addr)) as c_int
+    u16::from_be(port(addr)) as c_int
 }
 
 #[no_mangle]
