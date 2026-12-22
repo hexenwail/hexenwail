@@ -742,110 +742,22 @@ pub unsafe extern "C" fn SV_GetMultiEffectId() -> c_float {
     }
 }
 
-/// One field of a saved effect: a float or an int, at an offset in the
-/// slot, followed by a space or, for the last of some types, a newline.
-#[derive(Clone, Copy)]
-enum Saved {
-    Float(usize),
-    Int(usize),
-    FloatLine(usize),
-    IntLine(usize),
-    /// The line's last float, then `Tail`'s fields after it when any is
-    /// set (#1156, #1173): see save_line_end and load_line_tail.
-    End(usize, Tail),
-}
+#[path = "sv_effect_save.rs"]
+mod save;
 
-/// What may follow a line's last float; an old save never has it.
-#[derive(Clone, Copy)]
-enum Tail {
-    /// CE_TELEPORTERBODY: velocity[0] and the skin, after origin[2].
-    Body,
-    /// The smokes: the frame, after the frame length.
-    Smoke,
-}
+use self::save::{floats, LoadError, Saved};
+use self::SV_Error as save_error;
 
-impl Tail {
-    /// The tail's float offsets, and how many there are.
-    unsafe fn fields(self) -> ([usize; 4], usize) {
-        let f = facts();
-        match self {
-            Tail::Body => {
-                let v = f.teleporter_velocity; // velocity[0]
-                ([v, v + 4, v + 8, f.teleporter_skinnum], 4)
-            }
-            Tail::Smoke => ([f.smoke_frame, 0, 0, 0], 1),
-        }
-    }
-}
+const OTHER_SPINNING_MISSILE: c_int = CE_HWBONEBALL;
 
-impl Saved {
-    fn format(self) -> *const c_char {
-        match self {
-            Saved::Float(_) => c"%f ".as_ptr(),
-            Saved::Int(_) => c"%d ".as_ptr(),
-            Saved::FloatLine(_) => c"%f\n".as_ptr(),
-            Saved::IntLine(_) => c"%d\n".as_ptr(),
-            Saved::End(..) => c"%f".as_ptr(),
-        }
-    }
-}
-
-/// The fields SV_SaveEffects writes and SV_LoadEffects reads for a type, in
-/// order; false for a type neither handles.
-unsafe fn saved_fields(kind: c_int, mut visit: impl FnMut(Saved)) -> bool {
+unsafe fn teleporter_offsets() -> (usize, usize, usize) {
     let f = facts();
-    let visit = &mut visit;
-    let floats = |visit: &mut dyn FnMut(Saved), offset: usize, count: usize| {
-        for i in 0..count {
-            visit(Saved::Float(offset + i * 4));
-        }
-    };
+    (f.teleporter_origin, f.teleporter_velocity, f.teleporter_skinnum)
+}
+
+unsafe fn variant_fields(kind: c_int, visit: &mut impl FnMut(Saved)) -> bool {
+    let f = facts();
     match kind {
-        CE_RAIN => {
-            floats(visit, f.rain_min_org, 3);
-            floats(visit, f.rain_max_org, 3);
-            floats(visit, f.rain_e_size, 3);
-            floats(visit, f.rain_dir, 3);
-            visit(Saved::Int(f.rain_color));
-            visit(Saved::Int(f.rain_count));
-            visit(Saved::FloatLine(f.rain_wait));
-        }
-        CE_FOUNTAIN => {
-            floats(visit, f.fountain_pos, 3);
-            floats(visit, f.fountain_angle, 3);
-            floats(visit, f.fountain_movedir, 3);
-            visit(Saved::Int(f.fountain_color));
-            visit(Saved::IntLine(f.fountain_cnt));
-        }
-        CE_QUAKE => {
-            floats(visit, f.quake_origin, 3);
-            visit(Saved::FloatLine(f.quake_radius));
-        }
-        smoke!() => {
-            floats(visit, f.smoke_origin, 3);
-            floats(visit, f.smoke_velocity, 3);
-            visit(Saved::End(f.smoke_framelength, Tail::Smoke));
-        }
-        CE_TELEPORTERBODY => {
-            floats(visit, f.teleporter_origin, 2);
-            visit(Saved::End(f.teleporter_origin + 8, Tail::Body));
-        }
-        explosion!() | flash!() | CE_RIDER_DEATH | CE_TELEPORTERPUFFS => {
-            let origin = match kind {
-                explosion!() => f.smoke_origin,
-                flash!() => f.flash_origin,
-                CE_RIDER_DEATH => f.rd_origin,
-                _ => f.teleporter_origin,
-            };
-            floats(visit, origin, 2);
-            visit(Saved::FloatLine(origin + 8));
-        }
-        CE_BONESHRAPNEL | CE_HWBONEBALL => {
-            floats(visit, f.missile_origin, 3);
-            floats(visit, f.missile_velocity, 3);
-            floats(visit, f.missile_angle, 3);
-            floats(visit, f.missile_avelocity, 3);
-        }
         missile!() => {
             floats(visit, f.missile_origin, 3);
             floats(visit, f.missile_velocity, 3);
@@ -885,130 +797,27 @@ unsafe fn saved_fields(kind: c_int, mut visit: impl FnMut(Saved)) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn SV_SaveEffects(fh: *mut File) {
     let f = facts();
-    let mut count: c_int = 0;
-    for idx in 0..f.max_effects {
-        if *at::<c_int>(slot(idx), f.kind) != 0 {
-            count += 1;
-        }
-    }
-    fprintf(fh, c"Effects: %d\n".as_ptr(), count);
-
-    for idx in 0..f.max_effects {
-        let e = slot(idx);
-        let kind = *at::<c_int>(e, f.kind);
-        if kind == 0 {
-            continue;
-        }
-        let expire = *at::<c_float>(e, f.expire_time) as c_double;
-        fprintf(fh, c"Effect: %d %d %f: ".as_ptr(), idx, kind, expire);
-        let known = saved_fields(kind, |field| match field {
-            Saved::Float(o) | Saved::FloatLine(o) => {
-                fprintf(fh, field.format(), *at::<c_float>(e, o) as c_double);
-            }
-            Saved::Int(o) | Saved::IntLine(o) => {
-                fprintf(fh, field.format(), *at::<c_int>(e, o));
-            }
-            Saved::End(o, tail) => save_line_end(fh, e, o, tail),
-        });
-        if !known {
-            SV_Error(c"%s: bad type".as_ptr(), c"SV_SaveEffects".as_ptr());
-        }
-    }
+    save::write(fh, f.kind, f.expire_time, false);
 }
 
-/// #1156: not 0 or -0, a NaN included; the C reads the bits too, as
-/// -ffast-math may take a NaN for 0 in a comparison.
-unsafe fn float_set(e: *mut u8, offset: usize) -> bool {
-    (*at::<c_float>(e, offset)).to_bits() & 0x7fff_ffff != 0
-}
-
-/// A line's last float, then the tail when any of it is set; without it the
-/// line ends at that float, as every save before #1156 and #1173 did.
-unsafe fn save_line_end(fh: *mut File, e: *mut u8, last: usize, tail: Tail) {
-    let (fields, n) = tail.fields();
-    let fields = &fields[..n];
-    let value = |o: usize| *at::<c_float>(e, o) as c_double;
-    if fields.iter().any(|&o| float_set(e, o)) {
-        fprintf(fh, c"%f ".as_ptr(), value(last));
-        for (i, &o) in fields.iter().enumerate() {
-            let format = if i + 1 < n { c"%f ".as_ptr() } else { c"%f\n".as_ptr() };
-            fprintf(fh, format, value(o));
-        }
-    } else {
-        fprintf(fh, c"%f\n".as_ptr(), value(last));
-    }
-}
-
-/// After a line's last float: the tail when the line goes on, or what the
-/// old "%f\n" skipped when it ends there.  Returns the failed scans.
-unsafe fn load_line_tail(fh: *mut File, e: *mut u8, tail: Tail) -> c_int {
-    let mut c = fgetc(fh);
-    while c == b' ' as c_int || c == b'\t' as c_int {
-        c = fgetc(fh);
-    }
-    ungetc(c, fh);
-    if c == b'\n' as c_int || c == b'\r' as c_int || c == EOF {
-        fscanf(fh, c"\n".as_ptr());
-        return 0;
-    }
-    let (fields, n) = tail.fields();
-    let mut err = 0;
-    for (i, &o) in fields[..n].iter().enumerate() {
-        let format = if i + 1 < n { c"%f ".as_ptr() } else { c"%f\n".as_ptr() };
-        err += (fscanf(fh, format, e.add(o)) != 1) as c_int;
-    }
-    err
-}
-
-unsafe fn load_failed(fh: *mut File) -> ! {
-    fclose(fh);
-    SV_Error(c"Error while loading effects.".as_ptr())
+unsafe fn load_smoke_frame(fh: *mut File, e: *mut u8) -> c_int {
+    save::load_line_tail(fh, e, save::Tail::Smoke)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_LoadEffects(fh: *mut File) {
     let f = facts();
-    let mut total: c_int = -1;
-    let mut err: c_int = 0;
-    // The map is freshly loaded: clear any effects its spawn functions started.
-    ptr::write_bytes(f.effects, 0, f.max_effects as usize * f.effect_size);
-
-    if fscanf(fh, c"Effects: %d\n".as_ptr(), &mut total as *mut c_int) != 1 {
-        load_failed(fh);
-    }
-    if total < 0 || total > f.max_effects {
+    if let Err(error) = save::read(fh, f.kind, f.expire_time) {
         fclose(fh);
-        SV_Error(c"%s: bad numeffects".as_ptr(), c"SV_LoadEffects".as_ptr());
-    }
-
-    for _ in 0..total {
-        let mut idx: c_int = -1;
-        if fscanf(fh, c"Effect: %d ".as_ptr(), &mut idx as *mut c_int) != 1 {
-            load_failed(fh);
-        }
-        if idx < 0 || idx >= f.max_effects {
-            fclose(fh);
-            SV_Error(c"%s: bad index".as_ptr(), c"SV_LoadEffects".as_ptr());
-        }
-        let e = slot(idx);
-        // #1173: a repeated index starts from a clear slot.
-        ptr::write_bytes(e, 0, f.effect_size);
-        let header = fscanf(fh, c"%d %f: ".as_ptr(), at::<c_int>(e, f.kind), at::<c_float>(e, f.expire_time));
-        err += (header != 2) as c_int;
-        let known = saved_fields(*at::<c_int>(e, f.kind), |field| {
-            let (Saved::Float(o) | Saved::Int(o) | Saved::FloatLine(o) | Saved::IntLine(o) | Saved::End(o, _)) =
-                field;
-            err += (fscanf(fh, field.format(), e.add(o)) != 1) as c_int;
-            if let Saved::End(_, tail) = field {
-                err += load_line_tail(fh, e, tail);
+        let name = c"SV_LoadEffects".as_ptr();
+        match error {
+            LoadError::BadCount => SV_Error(c"%s: bad numeffects".as_ptr(), name),
+            LoadError::BadIndex => SV_Error(c"%s: bad index".as_ptr(), name),
+            LoadError::BadType => SV_Error(c"%s: bad type".as_ptr(), name),
+            LoadError::Malformed(_idx) => SV_Error(c"Error while loading effects.".as_ptr()),
+            LoadError::MissingCount | LoadError::MissingIndex => {
+                SV_Error(c"Error while loading effects.".as_ptr())
             }
-        });
-        if !known {
-            fclose(fh);
-            SV_Error(c"%s: bad type".as_ptr(), c"SV_LoadEffects".as_ptr());
-        }
-        if err != 0 {
-            load_failed(fh);
         }
     }
 }

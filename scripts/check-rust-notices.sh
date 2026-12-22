@@ -143,6 +143,8 @@ derived_map() {
 	engine/rust/src/sv_effect_h2.rs       engine/rust/sv_effect_h2/tests/original.c
 	engine/rust/src/sv_effect_wire.rs     engine/rust/sv_effect_h2/tests/original.c
 	engine/rust/src/sv_effect_wire.rs     engine/rust/sv_effect_hw/tests/original.c
+	engine/rust/src/sv_effect_save.rs     engine/rust/sv_effect_h2/tests/original.c
+	engine/rust/src/sv_effect_save.rs     engine/rust/sv_effect_hw/tests/original.c
 	engine/rust/src/sv_multicast_hw.rs    engine/rust/sv_multicast_hw/tests/original.c
 	engine/rust/src/sv_send_hw.rs         engine/rust/sv_send_hw/tests/original.c
 	engine/rust/src/sv_spawn_hw.rs        engine/rust/sv_spawn_hw/tests/original.c

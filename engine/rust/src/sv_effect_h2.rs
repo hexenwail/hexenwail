@@ -450,12 +450,6 @@ unsafe fn sv_write_angle(sb: *mut SizeBufC, angle: c_float) {
 
 // ---- sending ----------------------------------------------------------------------
 
-/// `SV_ClearEffects`.
-unsafe fn clear_effects() {
-    let f = facts();
-    ptr::write_bytes(f.effects, 0, f.max_effects as usize * f.effect_size);
-}
-
 /// `SV_SendEffect`: slot `idx` to `sb`, or, from sv.reliable_datagram with
 /// sv_ce_scale > 0, to the datagram of every active client in range.
 unsafe fn send_effect(mut sb: *mut SizeBufC, idx: c_int) {
@@ -625,141 +619,50 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
 
 // ---- the savegame -------------------------------------------------------------------
 
-/// `fprintf(FH, "%f ", v[0]); ... v[2]` with the last one's format `last`.
-#[inline(always)]
-unsafe fn save_vec(fh: *mut CFile, e: *mut u8, member: usize, last: *const c_char) {
-    let v = float_at(e, member);
-    fprintf(fh, c"%f ".as_ptr(), *v as c_double);
-    fprintf(fh, c"%f ".as_ptr(), *v.add(1) as c_double);
-    fprintf(fh, last, *v.add(2) as c_double);
+#[path = "sv_effect_save.rs"]
+mod save;
+
+use self::save::{floats, LoadError, Saved};
+use self::{CFile as File, Host_Error as save_error};
+
+const OTHER_SPINNING_MISSILE: c_int = CE_BONESHARD;
+
+unsafe fn teleporter_offsets() -> (usize, usize, usize) {
+    let f = facts();
+    (f.tele_origin, f.tele_velocity, f.tele_skinnum)
 }
 
-#[inline(always)]
-unsafe fn save_float(fh: *mut CFile, e: *mut u8, member: usize, format: *const c_char) {
-    fprintf(fh, format, *float_at(e, member) as c_double);
-}
-
-/// #1158: not 0 or -0, a NaN included; the C reads the bits too, as
-/// -ffast-math may take a NaN for 0 in a comparison.
-#[inline(always)]
-unsafe fn float_set(e: *mut u8, member: usize) -> bool {
-    (*float_at(e, member)).to_bits() & 0x7fff_ffff != 0
-}
-
-#[inline(always)]
-unsafe fn save_int(fh: *mut CFile, e: *mut u8, member: usize, format: *const c_char) {
-    fprintf(fh, format, *int_at(e, member));
+unsafe fn variant_fields(kind: c_int, visit: &mut impl FnMut(Saved)) -> bool {
+    let f = facts();
+    match kind {
+        CE_SNOW => {
+            floats(visit, f.rain_min_org, 3);
+            floats(visit, f.rain_max_org, 3);
+            visit(Saved::Int(f.rain_flags));
+            floats(visit, f.rain_dir, 3);
+            visit(Saved::Int(f.rain_count));
+        }
+        CE_GRAVITYWELL => {
+            floats(visit, f.rd_origin, 3);
+            visit(Saved::GravityColor(f.rd_color));
+            visit(Saved::FloatLine(f.rd_lifetime));
+        }
+        CE_CHUNK => {
+            floats(visit, f.chunk_origin, 3);
+            visit(Saved::Byte(f.chunk_type));
+            floats(visit, f.chunk_src_vel, 3);
+            visit(Saved::Byte(f.chunk_num_chunks));
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// `SV_SaveEffects`: the live effects as savegame text.
 #[no_mangle]
 pub unsafe extern "C" fn SV_SaveEffects(fh: *mut CFile) {
     let f = facts();
-    let sp = c"%f ".as_ptr();
-    let nl = c"%f\n".as_ptr();
-
-    let mut count: c_int = 0;
-    for idx in 0..f.max_effects {
-        if etype(slot(idx)) != 0 {
-            count += 1;
-        }
-    }
-
-    fprintf(fh, c"Effects: %d\n".as_ptr(), count);
-
-    for idx in 0..f.max_effects {
-        let e = slot(idx);
-        if etype(e) == 0 {
-            continue;
-        }
-
-        fprintf(
-            fh,
-            c"Effect: %d %d %f: ".as_ptr(),
-            idx,
-            etype(e),
-            *float_at(e, f.e_expire_time) as c_double,
-        );
-
-        match etype(e) {
-            CE_RAIN => {
-                save_vec(fh, e, f.rain_min_org, sp);
-                save_vec(fh, e, f.rain_max_org, sp);
-                save_vec(fh, e, f.rain_e_size, sp);
-                save_vec(fh, e, f.rain_dir, sp);
-                save_int(fh, e, f.rain_color, c"%d ".as_ptr());
-                save_int(fh, e, f.rain_count, c"%d ".as_ptr());
-                save_float(fh, e, f.rain_wait, nl);
-            }
-            CE_SNOW => {
-                save_vec(fh, e, f.rain_min_org, sp);
-                save_vec(fh, e, f.rain_max_org, sp);
-                save_int(fh, e, f.rain_flags, c"%d ".as_ptr());
-                save_vec(fh, e, f.rain_dir, sp);
-                // no linefeed, as the C (kept for existing saves)
-                save_int(fh, e, f.rain_count, c"%d ".as_ptr());
-            }
-            CE_FOUNTAIN => {
-                save_vec(fh, e, f.fountain_pos, sp);
-                save_vec(fh, e, f.fountain_angle, sp);
-                save_vec(fh, e, f.fountain_movedir, sp);
-                save_int(fh, e, f.fountain_color, c"%d ".as_ptr());
-                save_int(fh, e, f.fountain_cnt, c"%d\n".as_ptr());
-            }
-            CE_QUAKE => {
-                save_vec(fh, e, f.quake_origin, sp);
-                save_float(fh, e, f.quake_radius, nl);
-            }
-            smoke!() => {
-                save_vec(fh, e, f.smoke_origin, sp);
-                save_vec(fh, e, f.smoke_velocity, sp);
-                // smoke frame is a mission pack thing only; #1158: a
-                // frame that is not 0 is written whatever the protocol
-                if *f.protocol > f.raven_111 || float_set(e, f.smoke_frame) {
-                    save_float(fh, e, f.smoke_framelength, sp);
-                    save_float(fh, e, f.smoke_frame, nl);
-                } else {
-                    // 1.11 style
-                    save_float(fh, e, f.smoke_framelength, nl);
-                }
-            }
-            explosion!() => save_vec(fh, e, f.smoke_origin, nl),
-            flash!() => save_vec(fh, e, f.flash_origin, nl),
-            CE_RIDER_DEATH => save_vec(fh, e, f.rd_origin, nl),
-            CE_GRAVITYWELL => {
-                save_vec(fh, e, f.rd_origin, sp);
-                save_int(fh, e, f.rd_color, c"%d ".as_ptr());
-                save_float(fh, e, f.rd_lifetime, nl);
-            }
-            CE_TELEPORTERPUFFS => save_vec(fh, e, f.tele_origin, nl),
-            CE_TELEPORTERBODY => {
-                let v = f.tele_velocity; // velocity[0]
-                // #1158: velocity and skin only when set (see the header)
-                if float_set(e, v) || float_set(e, v + 4) || float_set(e, v + 8) || float_set(e, f.tele_skinnum) {
-                    save_vec(fh, e, f.tele_origin, sp);
-                    save_vec(fh, e, f.tele_velocity, sp);
-                    save_float(fh, e, f.tele_skinnum, nl);
-                } else {
-                    save_vec(fh, e, f.tele_origin, nl);
-                }
-            }
-            CE_BONESHARD | CE_BONESHRAPNEL => {
-                save_vec(fh, e, f.missile_origin, sp);
-                save_vec(fh, e, f.missile_velocity, sp);
-                save_vec(fh, e, f.missile_angle, sp);
-                // no linefeed, as the C (kept for existing saves)
-                save_vec(fh, e, f.missile_avelocity, sp);
-            }
-            CE_CHUNK => {
-                save_vec(fh, e, f.chunk_origin, sp);
-                fprintf(fh, c"%u ".as_ptr(), *e.add(f.chunk_type) as c_uint);
-                save_vec(fh, e, f.chunk_src_vel, sp);
-                // no linefeed, as the C (kept for existing saves)
-                fprintf(fh, c"%u ".as_ptr(), *e.add(f.chunk_num_chunks) as c_uint);
-            }
-            _ => Host_Error(c"%s: bad type".as_ptr(), c"SV_SaveEffects".as_ptr()),
-        }
-    }
+    save::write(fh, f.e_type, f.e_expire_time, *f.protocol > f.raven_111);
 }
 
 /// The NUL-terminated `s` is "Effects:".
@@ -799,178 +702,41 @@ pub unsafe extern "C" fn SV_LoadLightstyles(f_: *mut CFile, str_: *mut c_char) {
     }
 }
 
-/// The loaders return true when a scan failed (#1158), and always make
-/// every scan the C makes.
-#[inline(always)]
-unsafe fn load_float(fh: *mut CFile, e: *mut u8, member: usize, format: *const c_char) -> bool {
-    fscanf(fh, format, float_at(e, member)) != 1
-}
-
-#[inline(always)]
-unsafe fn load_int(fh: *mut CFile, e: *mut u8, member: usize, format: *const c_char) -> bool {
-    fscanf(fh, format, int_at(e, member)) != 1
-}
-
-/// `fscanf(FH, "%f ", &v[0]); ... &v[2]` with the last one's format `last`.
-#[inline(always)]
-unsafe fn load_vec(fh: *mut CFile, e: *mut u8, member: usize, last: *const c_char) -> bool {
-    let v = float_at(e, member);
-    let mut bad = fscanf(fh, c"%f ".as_ptr(), v) != 1;
-    bad |= fscanf(fh, c"%f ".as_ptr(), v.add(1)) != 1;
-    bad |= fscanf(fh, last, v.add(2)) != 1;
-    bad
+// Unlike the body tail, old smoke records look for a line break immediately
+// after frame length. Otherwise consume one separator before scanning the frame.
+unsafe fn load_smoke_frame(fh: *mut CFile, e: *mut u8) -> c_int {
+    let f = facts();
+    let mut c = fgetc(fh); // read one char, see what it is
+    if c == b'\n' as c_int || c == b'\r' as c_int {
+        // 1.11 style
+        *float_at(e, f.smoke_frame) = 0.0;
+        // past the line ends, then one char back
+        while feof(fh) == 0 && (c == b'\n' as c_int || c == b'\r' as c_int) {
+            c = fgetc(fh);
+        }
+        if feof(fh) == 0 {
+            ungetc(c, fh);
+        }
+        0
+    } else {
+        (fscanf(fh, c" %f\n".as_ptr(), float_at(e, f.smoke_frame)) != 1) as c_int
+    }
 }
 
 /// `SV_LoadEffects`: the effects of a map save, after the light styles.
 #[no_mangle]
 pub unsafe extern "C" fn SV_LoadEffects(fh: *mut CFile) {
     let f = facts();
-    let sp = c"%f ".as_ptr();
-    let nl = c"%f\n".as_ptr();
-    let mut total: c_int = -1;
-    let mut idx: c_int;
-    // The C's `unsigned int u` is the function's: a chunk whose %u fails to
-    // scan keeps the last one's.  0 before any (see the header).
-    let mut u: c_uint = 0;
-
-    // Since the map is freshly loaded, clear out any effects as a result of
-    // the loading
-    clear_effects();
-
-    if fscanf(fh, c"Effects: %d\n".as_ptr(), &mut total as *mut c_int) != 1
-        || total < 0
-        || total > f.max_effects
-    {
+    if let Err(error) = save::read(fh, f.e_type, f.e_expire_time) {
         fclose(fh);
-        Host_Error(
-            c"%s: missing or invalid effect count".as_ptr(),
-            c"SV_LoadEffects".as_ptr(),
-        );
-    }
-
-    // #1158: every error closes the file and every scan is checked.
-    for _ in 0..total {
-        idx = -1;
-        if fscanf(fh, c"Effect: %d ".as_ptr(), &mut idx as *mut c_int) != 1
-            || idx < 0
-            || idx >= f.max_effects
-        {
-            fclose(fh);
-            Host_Error(c"%s: bad index".as_ptr(), c"SV_LoadEffects".as_ptr());
-        }
-        let e = slot(idx);
-        // #1158: a repeated index starts from a clear slot.
-        ptr::write_bytes(e, 0, f.effect_size);
-        let mut bad = fscanf(
-            fh,
-            c"%d %f: ".as_ptr(),
-            int_at(e, f.e_type),
-            float_at(e, f.e_expire_time),
-        ) != 2;
-
-        match etype(e) {
-            CE_RAIN => {
-                bad |= load_vec(fh, e, f.rain_min_org, sp);
-                bad |= load_vec(fh, e, f.rain_max_org, sp);
-                bad |= load_vec(fh, e, f.rain_e_size, sp);
-                bad |= load_vec(fh, e, f.rain_dir, sp);
-                bad |= load_int(fh, e, f.rain_color, c"%d ".as_ptr());
-                bad |= load_int(fh, e, f.rain_count, c"%d ".as_ptr());
-                bad |= load_float(fh, e, f.rain_wait, nl);
+        let name = c"SV_LoadEffects".as_ptr();
+        match error {
+            LoadError::MissingCount | LoadError::BadCount => {
+                Host_Error(c"%s: missing or invalid effect count".as_ptr(), name)
             }
-            CE_SNOW => {
-                bad |= load_vec(fh, e, f.rain_min_org, sp);
-                bad |= load_vec(fh, e, f.rain_max_org, sp);
-                bad |= load_int(fh, e, f.rain_flags, c"%d ".as_ptr());
-                bad |= load_vec(fh, e, f.rain_dir, sp);
-                bad |= load_int(fh, e, f.rain_count, c"%d ".as_ptr());
-            }
-            CE_FOUNTAIN => {
-                bad |= load_vec(fh, e, f.fountain_pos, sp);
-                bad |= load_vec(fh, e, f.fountain_angle, sp);
-                bad |= load_vec(fh, e, f.fountain_movedir, sp);
-                bad |= load_int(fh, e, f.fountain_color, c"%d ".as_ptr());
-                bad |= load_int(fh, e, f.fountain_cnt, c"%d\n".as_ptr());
-            }
-            CE_QUAKE => {
-                bad |= load_vec(fh, e, f.quake_origin, sp);
-                bad |= load_float(fh, e, f.quake_radius, nl);
-            }
-            smoke!() => {
-                bad |= load_vec(fh, e, f.smoke_origin, sp);
-                bad |= load_vec(fh, e, f.smoke_velocity, sp);
-                // smoke frame is a mission pack thing only: read carefully
-                bad |= load_float(fh, e, f.smoke_framelength, c"%f".as_ptr());
-                let mut c = fgetc(fh); // read one char, see what it is
-                if c == b'\n' as c_int || c == b'\r' as c_int {
-                    // 1.11 style
-                    *float_at(e, f.smoke_frame) = 0.0;
-                    // past the line ends, then one char back
-                    while feof(fh) == 0 && (c == b'\n' as c_int || c == b'\r' as c_int) {
-                        c = fgetc(fh);
-                    }
-                    if feof(fh) == 0 {
-                        ungetc(c, fh);
-                    }
-                } else {
-                    // 1.12 mission pack style
-                    bad |= load_float(fh, e, f.smoke_frame, c" %f\n".as_ptr());
-                }
-            }
-            explosion!() => bad |= load_vec(fh, e, f.smoke_origin, nl),
-            flash!() => bad |= load_vec(fh, e, f.flash_origin, nl),
-            CE_RIDER_DEATH => bad |= load_vec(fh, e, f.rd_origin, nl),
-            CE_GRAVITYWELL => {
-                bad |= load_vec(fh, e, f.rd_origin, sp);
-                // Unchecked on purpose: older saves run this line together
-                // (see the header) and load with colour 0, as they did.
-                let _ = load_int(fh, e, f.rd_color, c"%d ".as_ptr());
-                bad |= load_float(fh, e, f.rd_lifetime, nl);
-            }
-            CE_TELEPORTERPUFFS => bad |= load_vec(fh, e, f.tele_origin, nl),
-            CE_TELEPORTERBODY => {
-                bad |= load_vec(fh, e, f.tele_origin, c"%f".as_ptr());
-                // #1158: velocity and skin are there when the line goes on
-                let mut c = fgetc(fh);
-                while c == b' ' as c_int || c == b'\t' as c_int {
-                    c = fgetc(fh);
-                }
-                ungetc(c, fh);
-                if c == b'\n' as c_int || c == b'\r' as c_int || c == EOF {
-                    // the rest of what the old "%f\n" skipped
-                    fscanf(fh, c"\n".as_ptr());
-                } else {
-                    bad |= load_vec(fh, e, f.tele_velocity, sp);
-                    bad |= load_float(fh, e, f.tele_skinnum, nl);
-                }
-            }
-            CE_BONESHARD | CE_BONESHRAPNEL => {
-                bad |= load_vec(fh, e, f.missile_origin, sp);
-                bad |= load_vec(fh, e, f.missile_velocity, sp);
-                bad |= load_vec(fh, e, f.missile_angle, sp);
-                bad |= load_vec(fh, e, f.missile_avelocity, sp);
-            }
-            CE_CHUNK => {
-                bad |= load_vec(fh, e, f.chunk_origin, sp);
-                bad |= fscanf(fh, c"%u ".as_ptr(), &mut u as *mut c_uint) != 1;
-                *e.add(f.chunk_type) = (u & 0xff) as u8;
-                bad |= load_vec(fh, e, f.chunk_src_vel, sp);
-                bad |= fscanf(fh, c"%u ".as_ptr(), &mut u as *mut c_uint) != 1;
-                *e.add(f.chunk_num_chunks) = (u & 0xff) as u8;
-            }
-            _ => {
-                fclose(fh);
-                Host_Error(c"%s: bad type".as_ptr(), c"SV_LoadEffects".as_ptr())
-            }
-        }
-
-        if bad {
-            fclose(fh);
-            Host_Error(
-                c"%s: truncated or malformed effect %d".as_ptr(),
-                c"SV_LoadEffects".as_ptr(),
-                idx,
-            );
+            LoadError::MissingIndex | LoadError::BadIndex => Host_Error(c"%s: bad index".as_ptr(), name),
+            LoadError::BadType => Host_Error(c"%s: bad type".as_ptr(), name),
+            LoadError::Malformed(idx) => Host_Error(c"%s: truncated or malformed effect %d".as_ptr(), name, idx),
         }
     }
 }
