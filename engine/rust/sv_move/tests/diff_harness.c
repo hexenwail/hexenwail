@@ -824,10 +824,9 @@ static void compare_case (void)
 /* ------------------------------------------------------------------------ */
 
 /* A train deck is a SOLID_BSP MOVETYPE_PUSH brush whose top is the floor
- * the monster steps onto.  These two cases pin the boarding boundary in
- * the code as it stands: a flush deck (top at the floor) must step, a
- * deck one step above the floor (top at floor + 24, past STEPSIZE 18)
- * must refuse on the step-down trace, not in CheckBottom.  They assert
+ * the monster steps onto. A flush deck and one exactly STEPSIZE (18)
+ * above the floor must step; anything higher (19 and 24 here) must
+ * refuse on the step-down trace, not in CheckBottom. These cases assert
  * current behaviour, C against Rust; they change nothing.  No map, no
  * monster class, no deck height and no debug dump has arrived from the
  * reporter (see #116 / #278), so there is no behaviour to fix against --
@@ -871,7 +870,7 @@ static void compare_case (void)
 #define BOARD_DECK_TOP_FLUSH	0
 #define BOARD_DECK_TOP_RAISED	24
 
-static long	st_board_flush, st_board_raised;
+static long	st_board_landed, st_board_raised;
 
 /* one axial plane: type is the axis, normal +1 on it, dist the offset */
 static void board_plane (mplane_t *p, int axis, float dist)
@@ -1043,20 +1042,19 @@ static void boarding_case (int deck_top)
 	 * does what the issue needs pinned.  A miss here is a finding, not a
 	 * harness bug: the case fails loudly so the boundary is re-read, not
 	 * silently re-based. */
-	if (deck_top == BOARD_DECK_TOP_FLUSH)
+	if (deck_top <= 18)
 	{
-		/* the step lands on the deck: feet at (48, 0, 0 + DIST_EPSILON),
-		 * groundentity the deck edict */
+		/* At the limit the trace starts on the top plane. */
 		if (after_c.ret != 1
 		    || after_c.edicts[BOARD_MONSTER].v.origin[0] != 48
 		    || after_c.edicts[BOARD_MONSTER].v.origin[1] != 0
-		    || after_c.edicts[BOARD_MONSTER].v.origin[2] < 0
-		    || after_c.edicts[BOARD_MONSTER].v.origin[2] > 0.1f
+		    || after_c.edicts[BOARD_MONSTER].v.origin[2] < deck_top
+		    || after_c.edicts[BOARD_MONSTER].v.origin[2] > deck_top + 0.1f
 		    || after_c.edicts[BOARD_MONSTER].v.groundentity != BOARD_DECK * (int) sizeof (edict_t))
 		{
 			snprintf (msg, sizeof (msg),
-				  "flush deck: returns %d, origin C %a %a %a, groundentity %d (want 1, 48 0 ~0, %d)\n--- log\n%.250s",
-				  after_c.ret,
+				  "deck at %d: returns %d, origin C %a %a %a, groundentity %d (want 1, 48 0 at deck height, %d)\n--- log\n%.250s",
+				  deck_top, after_c.ret,
 				  after_c.edicts[BOARD_MONSTER].v.origin[0],
 				  after_c.edicts[BOARD_MONSTER].v.origin[1],
 				  after_c.edicts[BOARD_MONSTER].v.origin[2],
@@ -1066,7 +1064,7 @@ static void boarding_case (int deck_top)
 			report (n_cases, "boarding", msg);
 		}
 		else
-			st_board_flush++;
+			st_board_landed++;
 	}
 	else
 	{
@@ -1083,8 +1081,8 @@ static void boarding_case (int deck_top)
 		    || after_c.edicts[BOARD_MONSTER].v.origin[2] != 0)
 		{
 			snprintf (msg, sizeof (msg),
-				  "raised deck: returns %d, origin C %a %a %a (want 0, 0 0 0, step-down startsolid)\n--- log\n%.250s",
-				  after_c.ret,
+				  "deck at %d: returns %d, origin C %a %a %a (want 0, 0 0 0, step-down startsolid)\n--- log\n%.250s",
+				  deck_top, after_c.ret,
 				  after_c.edicts[BOARD_MONSTER].v.origin[0],
 				  after_c.edicts[BOARD_MONSTER].v.origin[1],
 				  after_c.edicts[BOARD_MONSTER].v.origin[2],
@@ -1370,6 +1368,8 @@ int main (void)
 	 * deck boundary before the random loop, so the random worlds still
 	 * draw the same rng stream as the unmodified harness */
 	boarding_case (BOARD_DECK_TOP_FLUSH);
+	boarding_case (18);
+	boarding_case (19);
 	boarding_case (BOARD_DECK_TOP_RAISED);
 
 	for (iw = 0; iw < 3000; iw++)
@@ -1402,8 +1402,8 @@ int main (void)
 	floor_check ("a call that set the trace globals", st_trace_set, 5000);
 	for (k = 0; k < NMSGS; k++)
 		floor_check (msgs[k], st_msg[k], 100);
-	floor_check ("a flush deck step succeeds", st_board_flush, 1);
-	floor_check ("a raised deck refused by step-down trace", st_board_raised, 1);
+	floor_check ("a deck up to step height succeeds", st_board_landed, 2);
+	floor_check ("a higher deck refused by step-down trace", st_board_raised, 2);
 
 	if (n_fail)
 	{

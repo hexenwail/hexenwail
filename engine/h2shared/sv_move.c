@@ -25,7 +25,7 @@
 /* The monster movement itself -- SV_CheckBottom, SV_movestep,
  * SV_StepDirection, SV_FixCheckBottom, SV_NewChaseDir, SV_CloseEnough and
  * SV_MoveToGoal -- is engine/rust/src/sv_move.rs (#455); the C original is
- * engine/rust/sv_move/tests/sv_move_h2.c.  What stays here is the
+ * engine/rust/sv_move/tests/sv_move_{h2,hw}.c.  What stays here is the
  * sv_debugmovestep diagnostics, which that port calls: they are variadic,
  * and Rust can call a C-variadic function but not define one. */
 
@@ -44,8 +44,8 @@
  * Setting the value it already holds does not refill a spent budget (the cvar
  * code skips the callback when the string is unchanged): set 0 first.  Call
  * lines include every SV_CheckBottom caller, not just SV_movestep -- the
- * SV_FixCheckBottom path, sliding corpses in SV_Physics_Step and the QC
- * checkbottom builtin draw on the same budget. */
+ * SV_FixCheckBottom path and the QC checkbottom builtin draw on the same
+ * budget, as do sliding corpses in Hexen II only. */
 cvar_t	sv_debugmovestep = {"sv_debugmovestep", "0", CVAR_NONE};
 static int sv_debugmovestep_remaining;
 static qboolean sv_debugmovestep_calls;

@@ -117,11 +117,11 @@ derived_map() {
 	engine/rust/src/quakefs.rs             engine/h2shared/quakefs.c
 	engine/rust/src/quakestore.rs          engine/rust/quakestore/tests/original_steam.c
 	engine/rust/src/sizebuf.rs            engine/h2shared/sizebuf.c
-	engine/rust/src/sv_move.rs            engine/hexen2/sv_move.c
-	engine/rust/src/sv_phys.rs            engine/hexen2/sv_phys.c
-	engine/rust/src/sv_phys_push.rs       engine/hexen2/sv_phys.c
-	engine/rust/src/sv_phys_walk.rs       engine/hexen2/sv_phys.c
-	engine/rust/src/sv_phys_move.rs       engine/hexen2/sv_phys.c
+	engine/rust/src/sv_move.rs            engine/h2shared/sv_move.c
+	engine/rust/src/sv_phys.rs            engine/h2shared/sv_phys.c
+	engine/rust/src/sv_phys_push.rs       engine/h2shared/sv_phys.c
+	engine/rust/src/sv_phys_walk.rs       engine/h2shared/sv_phys.c
+	engine/rust/src/sv_phys_move.rs       engine/h2shared/sv_phys.c
 	engine/rust/src/sv_main_sound.rs      engine/hexen2/sv_main.c
 	engine/rust/src/sv_main_ents.rs       engine/hexen2/sv_main.c
 	engine/rust/src/sv_main_datagram.rs   engine/hexen2/sv_main.c
@@ -144,10 +144,10 @@ derived_map() {
 	engine/rust/src/strlcat.rs            common/strlcat.c
 	engine/rust/src/strlcpy.rs            common/strlcpy.c
 	engine/rust/src/wad.rs                engine/h2shared/wad.c
-	engine/rust/src/world_hull.rs         engine/hexen2/world.c
-	engine/rust/src/world_link.rs         engine/hexen2/world.c
-	engine/rust/src/world_move.rs         engine/hexen2/world.c
-	engine/rust/src/world_trace.rs        engine/hexen2/world.c
+	engine/rust/src/world_hull.rs         engine/h2shared/world.c
+	engine/rust/src/world_link.rs         engine/h2shared/world.c
+	engine/rust/src/world_move.rs         engine/h2shared/world.c
+	engine/rust/src/world_trace.rs        engine/h2shared/world.c
 	engine/rust/src/zone.rs               engine/h2shared/zone.c
 	engine/rust/hashindex/src/lib.rs      engine/h2shared/hashindex.c
 	engine/rust/hashindex/src/ffi.rs      engine/h2shared/hashindex.c

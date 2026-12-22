@@ -79,7 +79,7 @@ void SV_LinkEdict (edict_t *ent, qboolean touch_triggers);
 // if touchtriggers, calls prog functions for the intersected triggers
 
 int SV_PointContents (vec3_t p);
-#ifdef QUAKE2
+#if defined(QUAKE2) && !defined(H2W)
 int SV_TruePointContents (vec3_t p);
 #endif
 // returns the CONTENTS_* value from the world at the given point.
@@ -125,17 +125,26 @@ qboolean SV_RunThink (edict_t *ent);
 void SV_Impact (edict_t *e1, edict_t *e2);
 int ClipVelocity (vec3_t in, vec3_t normal, vec3_t out, float overbounce);
 int SV_FlyMove (edict_t *ent, float time, trace_t *steptrace);
+#ifdef H2W
+void SV_AddGravity (edict_t *ent, float scale);
+#else
 void SV_FlyExtras (edict_t *ent, float time, trace_t *steptrace);
 void SV_AddGravity (edict_t *ent);
+#endif
 trace_t SV_PushEntity (edict_t *ent, vec3_t push);
 
 /* sv_phys.c's pushers, now engine/rust/src/sv_phys_push.rs (#455) */
+#ifdef H2W
+qboolean SV_Push (edict_t *pusher, vec3_t move);
+#endif
 void SV_PushMove (edict_t *pusher, float movetime, qboolean update_time);
 void SV_PushRotate (edict_t *pusher, float movetime);
 void SV_Physics_Pusher (edict_t *ent);
 
-/* sv_phys.c's client movement, now engine/rust/src/sv_phys_walk.rs (#455),
- * and SV_Physics_Toss, which it calls (engine/rust/src/sv_phys_move.rs) */
+/* Client movement: engine/rust/src/sv_phys_walk.rs (#455). */
+#ifdef H2W
+void SV_Physics_Client (edict_t *ent);
+#else
 void SV_CheckStuck (edict_t *ent);
 qboolean SV_CheckWater (edict_t *ent);
 void SV_WallFriction (edict_t *ent, trace_t *trace);
@@ -143,5 +152,6 @@ int SV_TryUnstick (edict_t *ent, vec3_t oldvel);
 void SV_WalkMove (edict_t *ent);
 void SV_Physics_Client (edict_t *ent, int num);
 void SV_Physics_Toss (edict_t *ent);
+#endif
 
 #endif	/* __HX2_WORLD_H */

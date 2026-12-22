@@ -220,8 +220,7 @@ unsafe fn v(ent: *mut u8, member: usize) -> *mut f32 {
 ///
 /// Static in both C files.  Its one live caller, SV_ClipMoveToEntity, was C
 /// when this was ported and is now world_move.rs; it stays exported and
-/// declared in both world.h files.  (HexenWorld's SV_TestPlayerPosition calls
-/// it too, but sits under `#if 0 /* no callers */` in every build.)  Statement order, and the order of the
+/// declared in h2shared/world.h. Statement order, and the order of the
 /// Vector macros' element writes, are the C's: `offset` is written before
 /// `mins`'s later elements are read, which matters only to a caller that
 /// aliases them, and that caller then sees what the C gave it.
