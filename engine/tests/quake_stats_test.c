@@ -228,6 +228,7 @@ static void TestSites (const char *dir)
 	char	*rmisc = ReadSource (dir, "hexen2/gl_rmisc.c");
 	char	*glscr = ReadSource (dir, "h2shared/gl_screen.c");
 	char	*swscr = ReadSource (dir, "h2shared/screen.c");
+	char	*overlays = ReadSource (dir, "h2shared/scr_overlays.inc");
 
 	CHECK (Contains (sv, NULL, "progs->crc == 5927"),
 	       "the server sends Quake stats only for Quake's v6 player code");
@@ -251,8 +252,9 @@ static void TestSites (const char *dir)
 	       "and the client is told the world is Hexen II's");
 	CHECK (Contains (parse, "case svc_finale:", "if (cl.stats[STAT_QUAKEHUD] != QHUD_QUAKE)"),
 	       "svc_finale only from Quake's world");
-	CHECK (Contains (glscr, "else if (cl.intermission", "if (SbarQ_Screens ())\n\t\t\tSbarQ_IntermissionScreen ();") &&
-	       Contains (swscr, "else if (cl.intermission", "if (SbarQ_Screens ())\n\t\t\tSbarQ_IntermissionScreen ();"),
+	CHECK (Contains (glscr, "else if (cl.intermission &&", "SCR_DrawIntermission ();") &&
+	       Contains (swscr, "else if (cl.intermission)", "SCR_DrawIntermission ();") &&
+	       Contains (overlays, "static void SCR_DrawIntermission", "if (SbarQ_Screens ())\n\t\tSbarQ_IntermissionScreen ();\n\telse\n\t\tSB_IntermissionOverlay ();"),
 	       "Hexen II's intermission screen on Hexen II's maps, GL/GLES and software");
 	CHECK (Contains (glscr, NULL, "if (!cl.intermission || SbarQ_Screens ())") &&
 	       Contains (swscr, NULL, "if (!cl.intermission || SbarQ_Screens ())"),
@@ -274,6 +276,7 @@ static void TestSites (const char *dir)
 	free (rmisc);
 	free (glscr);
 	free (swscr);
+	free (overlays);
 }
 
 int main (int argc, char **argv)
