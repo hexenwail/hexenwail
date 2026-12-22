@@ -364,16 +364,17 @@ static void peer_open(void)
 	}
 }
 
-/// Send `n` bytes to the transport, leaving it to decide they arrived.
-static void peer_send(const netadr_t *to, const void *data, int n)
+/// The advertised IP comes from the hostname, not necessarily loopback.
+/// Use only the bound port and keep all fixture traffic on 127.0.0.1.
+static void peer_send(const void *data, int n)
 {
 	struct sockaddr_in addr;
 	ssize_t sent;
 
 	memset(&addr, 0, sizeof addr);
 	addr.sin_family = AF_INET;
-	memcpy(&addr.sin_addr, to->ip, 4);
-	addr.sin_port = to->port;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	addr.sin_port = cur->local_adr->port;
 
 	sent = sendto(peer_socket, data, (size_t)n, 0,
 			(struct sockaddr *)&addr, sizeof addr);
@@ -411,6 +412,11 @@ static void scenario_addresses(void)
 	rec_str(cur->AdrToString(&a));
 	rec_str(cur->BaseAdrToString(&a));
 
+	/* Padding is not part of either notion of endpoint identity. */
+	b.pad = 1;
+	rec_int(cur->CompareAdr(&a, &b));
+	rec_int(cur->CompareBaseAdr(&a, &b));
+
 	/* Same address, different port: the two predicates must disagree. */
 	mkadr(&b, 127, 0, 0, 1, 26001);
 	rec_int(cur->CompareAdr(&a, &b));
@@ -428,6 +434,9 @@ static void scenario_addresses(void)
 			"127.0.0.1:26000",
 			"127.0.0.1",
 			"255.255.255.255:1",
+			"255.255.255.255:65535",
+			"127.254.253.252:1:32769",
+			"1.2.3.4:65536",
 			"0.0.0.0:0",
 			"1.2.3.4:0",
 			"not.a.real.host.invalid:26000",
@@ -442,8 +451,12 @@ static void scenario_addresses(void)
 				int ok = cur->StringToAdr(strings[i], &out);
 				rec_str(strings[i]);
 				rec_int(ok);
-				if (ok)
+				if (ok) {
+					const char *full = cur->AdrToString(&out);
+					rec_str(cur->BaseAdrToString(&out));
+					rec_str(full); /* Base formatting must not overwrite it. */
 					rec_adr(&out);
+				}
 			}
 			err_armed = 0;
 			rec_int(err_calls);
@@ -487,7 +500,7 @@ static void scenario_roundtrip(void)
 
 		HuffEncode((const unsigned char *)payload, encoded, (int)plen, &clen);
 		rec_int(clen > 0);
-		peer_send(cur->local_adr, encoded, clen);
+		peer_send(encoded, clen);
 
 		n = cur->GetPacket();
 		rec_int(n);
@@ -503,8 +516,8 @@ static void scenario_roundtrip(void)
 		/* net_from is the peer: the address is compared, the ephemeral port
 		 * is recorded only as "one was assigned". */
 		rec_adr_assigned(cur->from);
-		check(cur->CompareBaseAdr(cur->from, &peer_adr),
-			"[%s]: net_from is not the peer", cur->name);
+		check(cur->CompareAdr(cur->from, &peer_adr),
+			"[%s]: net_from is not the peer's IP and port", cur->name);
 	}
 
 	/* And the other direction: the transport sends, the peer decodes.  The
@@ -579,11 +592,9 @@ static void scenario_failures(void)
 static void scenario_sizes(void)
 {
 	static const int sizes[] = { 1, 2, 512, 4000 };
-	netadr_t peer;
 	size_t i;
 
 	cur->Init(PORT_ANY);
-	mkadr(&peer, 127, 0, 0, 1, ntohs(peer_port));
 
 	for (i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
 		byte plain[8192], encoded[8192];
@@ -594,7 +605,7 @@ static void scenario_sizes(void)
 		rec_int(sizes[i]);
 		HuffEncode(plain, encoded, sizes[i], &clen);
 		rec_int(clen);
-		peer_send(cur->local_adr, encoded, clen);
+		peer_send(encoded, clen);
 		{
 			int n = cur->GetPacket();
 
@@ -623,7 +634,7 @@ static void scenario_oversize(void)
 
 	op_reset();
 	rec_int((int)sizeof big);
-	peer_send(cur->local_adr, big, (int)sizeof big);
+	peer_send(big, (int)sizeof big);
 	{
 		int n = cur->GetPacket();
 
@@ -635,7 +646,7 @@ static void scenario_oversize(void)
 	rec_state();
 
 	op_reset();
-	peer_send(cur->local_adr, big, (int)sizeof big - 1);
+	peer_send(big, (int)sizeof big - 1);
 	err_armed = 1;
 	if (setjmp(err_env) == 0) {
 		int n = cur->GetPacket();
@@ -663,7 +674,7 @@ static void scenario_timeout(void)
 
 	/* Now something is: the same wait reports readable rather than timing out. */
 	HuffEncode((const unsigned char *)"t", encoded, 1, &clen);
-	peer_send(cur->local_adr, encoded, clen);
+	peer_send(encoded, clen);
 	rec_int(cur->CheckReadTimeout(0, 200000));
 
 	/* Drain it; the wait expires again. */
@@ -673,28 +684,40 @@ static void scenario_timeout(void)
 	cur->Shutdown();
 }
 
-/// Init, Shutdown, then Init again.  A second `NET_Init` has to give a working
-/// socket rather than a stale descriptor, and the state it leaves after each
-/// step is part of the contract.
+/// Reuse the kernel-assigned port so a leaked socket can't hide behind a
+/// second successful bind to PORT_ANY.
 static void scenario_lifecycle(void)
 {
+	static const byte payload[] = "after re-init";
+	const int len = sizeof payload - 1;
 	byte encoded[64];
 	int clen = 0;
+	unsigned short port;
 
 	cur->Init(PORT_ANY);
-	rec_int(cur->local_adr->port != 0);
+	port = cur->local_adr->port;
+	check(port != 0, "[%s]: no port assigned", cur->name);
 	rec_adr(cur->loopback_adr);
 	cur->Shutdown();
 	rec_state();
 
-	cur->Init(PORT_ANY);
-	rec_int(cur->local_adr->port != 0);
+	cur->Init(ntohs(port));
+	check(cur->local_adr->port == port, "[%s]: rebind changed port", cur->name);
 	rec_adr(cur->loopback_adr);
 
 	/* Traffic after the re-init proves the second socket is real. */
-	HuffEncode((const unsigned char *)"after re-init", encoded, 13, &clen);
-	peer_send(cur->local_adr, encoded, clen);
-	rec_int(cur->GetPacket());
+	HuffEncode(payload, encoded, len, &clen);
+	peer_send(encoded, clen);
+	check(cur->CheckReadTimeout(1, 0) == 1, "[%s]: rebound socket not readable", cur->name);
+	check(cur->GetPacket() == len && !memcmp(cur->message->data, payload, len),
+		"[%s]: wrong packet after rebind", cur->name);
+	/* A drained nonblocking socket reports no packet without clearing the
+	 * previous message or its sender. */
+	alarm(2);
+	check(cur->GetPacket() == 0, "[%s]: packet after drain", cur->name);
+	alarm(0);
+	check(cur->message->cursize == len && cur->from->port == peer_port,
+		"[%s]: empty read changed the last message or sender", cur->name);
 	rec_state();
 
 	cur->Shutdown();
