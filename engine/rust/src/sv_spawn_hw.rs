@@ -71,6 +71,9 @@ use crate::c_cast::cvt_c;
 use crate::msg_io::MSG_WriteAngle;
 use crate::sizebuf::SizeBufC;
 
+#[path = "sv_model_index.rs"]
+mod model_index;
+
 #[path = "sv_baseline.rs"]
 mod baseline;
 type BaselineField = c_int;
@@ -276,25 +279,9 @@ unsafe fn at<T>(base: *mut u8, offset: usize) -> *mut T {
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
-    let f = facts();
-    if name.is_null() || *name == 0 {
-        return 0;
-    }
-    let mut i = 0;
-    while i < f.max_models {
-        let entry = *f.model_precache.add(i as usize);
-        if entry.is_null() {
-            break;
-        }
-        if strcmp(entry, name) == 0 {
-            return i;
-        }
-        i += 1;
-    }
-    if i == f.max_models || (*f.model_precache.add(i as usize)).is_null() {
+    model_index::lookup(name, facts().model_precache).unwrap_or_else(|| {
         SV_Error(c"%s: model %s not precached".as_ptr(), c"SV_ModelIndex".as_ptr(), name);
-    }
-    i
+    })
 }
 
 #[no_mangle]
