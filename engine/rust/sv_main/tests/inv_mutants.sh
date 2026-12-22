@@ -2,34 +2,38 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Proves the sv_main_inv differential harness can fail.  Applies each mutant
-# to engine/rust/src/sv_main_inv.rs in turn, rebuilds the archive with
+# to sv_main_inv.rs or sv_levelname.rs in turn, rebuilds the archive with
 # sv_main_inv, runs run_inv_harness.sh without the coverage pass, and
 # requires a MISMATCH -- a difference between the Rust and the C -- for every
 # mutant except the ones marked EQUIVALENT, whose proofs are at the sites
 # they mutate, and the CONTROL, which only edits a comment and must survive.
-# The file is restored on exit.
+# Both files are restored on exit.
 #
 #   bash engine/rust/sv_main/tests/inv_mutants.sh            # all mutants
 #   bash engine/rust/sv_main/tests/inv_mutants.sh 12 30      # mutants 12 and 30
 #
-# Not part of check-rust-sv-main.sh (it rewrites a tracked source); run it
-# when sv_main_inv.rs or the harness changes.  HARNESS_CASES sets the random
+# Not part of check-rust-sv-main.sh (it rewrites tracked sources); run it
+# when either module or the harness changes. HARNESS_CASES sets the random
 # case count per run (default 9000; every directed case runs regardless).
 # Needs perl, cargo, cc -- run inside `nix develop`.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
-src="$crate/src/sv_main_inv.rs"
+host="$crate/src/sv_main_inv.rs"
+level="$crate/src/sv_levelname.rs"
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
-orig="$work/sv_main_inv.rs.orig"
-cp "$src" "$orig"
-trap 'cp "$orig" "$src"' EXIT
+sources=("$host" "$level")
+for file in "${sources[@]}"; do cp "$file" "$work/"; done
+restore() {
+	for file in "${sources[@]}"; do cp "$work/${file##*/}" "$file"; done
+}
+trap restore EXIT
 export HARNESS_CASES="${HARNESS_CASES:-9000}"
 export HARNESS_FAIL_FAST=1
 
-# kind|name|perl -0 substitution.  kind is KILL (must be a MISMATCH),
+# kind|name|perl -0 substitution. KILL and LEVEL (shared resolver) must mismatch,
 # EQUIVALENT (must survive; proof at the site) or CONTROL (must survive).
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
@@ -80,11 +84,11 @@ mutants=(
 	'KILL|chain extended for the page, not the start|s/SV_ClientInventoryPage\(\*pint\(start_page, f.ex_client_id\)\)/SV_ClientInventoryPage(*pint(page, f.ex_client_id))/'
 	'EQUIVALENT|out-of-pages break dropped|s/\n                    break; \/\/ out of pages\n/\n/'
 	# SV_GetLevelname
-	'KILL|message 0 is a string|s/if idx > 0 && idx <= SvMain_HostStringCount\(\)/if idx >= 0 \&\& idx <= SvMain_HostStringCount()/'
-	'KILL|the last string unreachable|s/idx > 0 && idx <= SvMain_HostStringCount\(\)/idx > 0 \&\& idx < SvMain_HostStringCount()/'
-	'KILL|strings indexed from 1|s/Host_GetString\(idx - 1\)/Host_GetString(idx)/'
-	'KILL|message converted by Rust as|s/let idx = cvt_c\(\*\(v.add\(f.v_message\) as \*const f32\)\);/let idx = *(v.add(f.v_message) as *const f32) as c_int;/'
-	'KILL|netname read from message|s/PR_GetString\(\*\(v.add\(f.v_netname\)/PR_GetString(*(v.add(f.v_message)/'
+	'LEVEL|message 0 is a string|s/idx > 0/idx >= 0/'
+	'LEVEL|the last string unreachable|s/idx <= count/idx < count/'
+	'LEVEL|strings indexed from 1|s/Host_GetString\(idx - 1\)/Host_GetString(idx)/'
+	'LEVEL|message converted by Rust as|s/\Qcvt_c(*v.add(f.v_message).cast::<f32>())\E/*v.add(f.v_message).cast::<f32>() as c_int/'
+	'LEVEL|netname read from message|s/f\.v_netname/f.v_message/'
 	# SV_SaveSpawnparms
 	'KILL|serverflags converted by Rust as|s/= cvt_c\(\*SvMain_GlobalServerFlags\(\)\);/= *SvMain_GlobalServerFlags() as c_int;/'
 	'KILL|serverflags not saved|s/\n    \*SvMain_ServerFlags\(\) = cvt_c\(\*SvMain_GlobalServerFlags\(\)\);\n/\n/'
@@ -137,6 +141,10 @@ for n in "${sel[@]}"; do
 	m="${mutants[$((n - 1))]}"
 	kind="${m%%|*}"; rest="${m#*|}"
 	name="${rest%%|*}"; sub="${rest#*|}"
+	restore
+	src=$host
+	if [ "$kind" = LEVEL ]; then src=$level; kind=KILL; fi
+	orig="$work/${src##*/}"
 	perl -0pe "$sub" "$orig" >"$src"
 	if cmp -s "$src" "$orig"; then
 		echo "BROKEN MUTANT #$n (no change): $name" >&2
@@ -168,7 +176,6 @@ for n in "${sel[@]}"; do
 	*) bad=$((bad + 1)); echo "UNEXPECTED #$n [$kind]: $name -- $verdict ${why}" ;;
 	esac
 done
-cp "$orig" "$src"
 echo "mutants: ${#sel[@]} run, $killed killed, $equivalent equivalent, $bad unexpected"
 [ "$bad" -eq 0 ] || { echo "FAIL: $bad mutant(s) did not behave as declared" >&2; exit 1; }
 echo "PASS"

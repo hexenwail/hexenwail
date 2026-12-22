@@ -21,7 +21,8 @@ crate="$(cd "$here/../.." && pwd)"
 host="$crate/src/sv_spawn_hw.rs"
 baseline="$crate/src/sv_baseline.rs"
 index="$crate/src/sv_model_index.rs"
-sources=("$host" "$baseline" "$index")
+level="$crate/src/sv_levelname.rs"
+sources=("$host" "$baseline" "$index" "$level")
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
 for file in "${sources[@]}"; do cp "$file" "$work/"; done
@@ -50,7 +51,7 @@ mutants=(
 	'KILL|skill clamped to 4|s/clamp\(0, 3\)/clamp(0, 4)/'
 	'KILL|realtime moves once|s/    \*f\.realtime \+= f\.frame_time;\n    SV_Physics\(\);\n    \*f\.realtime \+= f\.frame_time;/    *f.realtime += f.frame_time;\n    SV_Physics();/'
 	'KILL|changelevel_issued left set|s/    \*f\.changelevel_issued = 0;/    *f.changelevel_issued = 1;/'
-	'KILL|level name past the string count|s/idx > 0 && idx <= \*f\.string_count/idx > 0 \&\& idx < *f.string_count/'
+	'LEVEL|last level title unreachable|s/idx <= count/idx < count/'
 	'KILL|datagram may not overflow|s/\(\*f\.datagram\.buf\)\.allowoverflow = 1;/(*f.datagram.buf).allowoverflow = 0;/'
 	'KILL|spartanPrint without its check|s/    if !\(\*f\.g_spartan_print\)\.is_null\(\) \{/    if true {/'
 	'KILL|last client slot not reserved|s/\Q|| f.max_clients,\E/|| f.max_clients - 1,/'
@@ -68,6 +69,7 @@ for i in "${!mutants[@]}"; do
 	src=$host
 	if [ "$kind" = BASELINE ]; then src=$baseline; fi
 	if [ "$kind" = INDEX ]; then src=$index; fi
+	if [ "$kind" = LEVEL ]; then src=$level; fi
 	orig="$work/${src##*/}"
 	perl -0pi -e "$subst" "$src"
 	if cmp -s "$orig" "$src"; then

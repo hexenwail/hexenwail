@@ -71,6 +71,9 @@ use crate::c_cast::cvt_c;
 use crate::msg_io::MSG_WriteAngle;
 use crate::sizebuf::SizeBufC;
 
+#[path = "sv_levelname.rs"]
+mod levelname;
+
 #[path = "sv_model_index.rs"]
 mod model_index;
 
@@ -338,13 +341,7 @@ unsafe fn create_baseline() {
 #[no_mangle]
 pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
     let f = facts();
-    let world = *f.edicts;
-    let idx = cvt_c(*at::<f32>(world, f.v_message));
-    if idx > 0 && idx <= *f.string_count {
-        return Host_GetString(idx - 1);
-    }
-    // Use netname on map if there is one, so they don't have to edit strings.txt
-    PR_GetString(*at::<c_int>(world, f.v_netname))
+    levelname::resolve(*f.edicts, || *f.string_count)
 }
 
 #[no_mangle]

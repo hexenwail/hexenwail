@@ -136,6 +136,8 @@ derived_map() {
 	engine/rust/src/sv_baseline.rs        engine/hexen2/sv_main.c
 	engine/rust/src/sv_baseline.rs        engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_main_inv.rs        engine/hexen2/sv_main.c
+	engine/rust/src/sv_levelname.rs       engine/hexen2/sv_main.c
+	engine/rust/src/sv_levelname.rs       engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_main_spawn.rs      engine/hexen2/sv_main.c
 	engine/rust/src/sv_spawn_edicts.rs    engine/hexen2/sv_main.c
 	engine/rust/src/sv_spawn_edicts.rs    engine/rust/sv_spawn_hw/tests/original.c
