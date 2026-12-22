@@ -368,23 +368,80 @@ unsafe fn run_movechain(ent: *mut u8, mut ent2: *mut u8, old_origin: &mut [f32; 
     }
 }
 
-/// `void SV_Physics (void)`, Hexen II's: the frame's entity walk.
-#[cfg(not(feature = "world_trace_hw"))]
-#[no_mangle]
-pub unsafe extern "C" fn SV_Physics() {
-    let f = facts();
-    let p = pf();
-
-    // let the progs know that a new frame has started
+unsafe fn start_frame() {
     *World_GlobalSelf() = edict_to_prog(World_SvEdicts());
     *World_GlobalOther() = edict_to_prog(World_SvEdicts());
     *World_GlobalTime() = World_SvTime() as f32;
     PR_ExecuteProgram(Phys_StartFrame(), c"StartFrame".as_ptr());
+}
+
+unsafe fn finish_retouch() {
+    let retouch = Phys_ForceRetouch();
+    if *retouch != 0.0 {
+        *retouch -= 1.0;
+    }
+}
+
+// H2 compares the QuakeC float directly; HW switches on its C int cast.
+// In particular 4.5 is invalid in H2 but a step in HW.
+unsafe fn dispatch_movetype(ent: *mut u8) {
+    let f = facts();
+    let p = pf();
+    let mt = *v(ent, f.v_movetype);
+    #[cfg(not(feature = "world_trace_hw"))]
+    let is = |kind: c_int| mt == kind as f32;
+    #[cfg(feature = "world_trace_hw")]
+    let mt = cvt_c(mt);
+    #[cfg(feature = "world_trace_hw")]
+    let is = |kind: c_int| mt == kind;
+
+    if is(f.movetype_push) {
+        SV_Physics_Pusher(ent);
+    } else if is(p.movetype_none) {
+        SV_Physics_None(ent);
+    } else if is(p.movetype_noclip) {
+        SV_Physics_Noclip(ent);
+    } else if is(p.movetype_step) || is(p.movetype_pushpull) {
+        SV_Physics_Step(ent);
+    } else if is(p.movetype_toss) || is(p.movetype_bounce) || is(p.movetype_bouncemissile)
+        || is(p.movetype_fly) || is(p.movetype_flymissile) || is(p.movetype_swim)
+    {
+        SV_Physics_Toss(ent);
+    } else {
+        #[cfg(not(feature = "world_trace_hw"))]
+        Sys_Error(c"%s: bad movetype %i".as_ptr(), c"SV_Physics".as_ptr(), cvt_c(mt));
+        #[cfg(feature = "world_trace_hw")]
+        if is(p.movetype_walk) {
+            SV_RunThink(ent);
+        } else if !is(p.movetype_follow) {
+            SV_Error(c"%s: bad movetype %i".as_ptr(), c"SV_RunEntity".as_ptr(), mt);
+        }
+    }
+}
+
+// Snapshot only attached entities. The order relative to trigger callbacks
+// matters: H2 snapshots before retouch; HW retouches before SV_RunEntity.
+unsafe fn with_movechain(ent: *mut u8, run: impl FnOnce()) {
+    let ent2 = prog_to_edict(*vi(ent, pf().v_movechain));
+    if ent2 == World_SvEdicts() {
+        run();
+        return;
+    }
+    let mut origin = *v(ent, facts().v_origin).cast::<[f32; 3]>();
+    let mut angles = *v(ent, facts().v_angles).cast::<[f32; 3]>();
+    run();
+    run_movechain(ent, ent2, &mut origin, &mut angles);
+}
+
+/// `void SV_Physics (void)`, Hexen II's: the frame's entity walk.
+#[cfg(not(feature = "world_trace_hw"))]
+#[no_mangle]
+pub unsafe extern "C" fn SV_Physics() {
+    let p = pf();
+    start_frame();
 
     // treat each object in turn
     let mut ent = World_SvEdicts();
-    let mut old_origin = [0.0f32; 3];
-    let mut old_angle = [0.0f32; 3];
     // Edict 0 is the world and 1..maxclients are the players, so capping
     // the walk there runs physics for clients only.
     let mut entity_cap = if Phys_FreezeNonClients() != 0 { Phys_MaxClients() + 1 } else { Phys_NumEdicts() };
@@ -413,46 +470,16 @@ pub unsafe extern "C" fn SV_Physics() {
                 break 'next; // created during this walk: next frame
             }
 
-            let ent2 = prog_to_edict(*vi(ent, p.v_movechain));
-            if ent2 != World_SvEdicts() {
-                for k in 0..3 {
-                    old_origin[k] = *v(ent, f.v_origin).add(k);
+            with_movechain(ent, || {
+                if *Phys_ForceRetouch() != 0.0 {
+                    SV_LinkEdict(ent, 1);
                 }
-                for k in 0..3 {
-                    old_angle[k] = *v(ent, f.v_angles).add(k);
+                if i > 0 && i <= Phys_MaxClients() {
+                    SV_Physics_Client(ent, i);
+                } else {
+                    dispatch_movetype(ent);
                 }
-            }
-
-            if *Phys_ForceRetouch() != 0.0 {
-                SV_LinkEdict(ent, 1); // force retouch even for stationary
-            }
-
-            let mt = *v(ent, f.v_movetype);
-            if i > 0 && i <= Phys_MaxClients() {
-                SV_Physics_Client(ent, i);
-            } else if mt == f.movetype_push as f32 {
-                SV_Physics_Pusher(ent);
-            } else if mt == p.movetype_none as f32 {
-                SV_Physics_None(ent);
-            } else if mt == p.movetype_noclip as f32 {
-                SV_Physics_Noclip(ent);
-            } else if mt == p.movetype_step as f32 || mt == p.movetype_pushpull as f32 {
-                SV_Physics_Step(ent);
-            } else if mt == p.movetype_toss as f32
-                || mt == p.movetype_bounce as f32
-                || mt == p.movetype_bouncemissile as f32
-                || mt == p.movetype_fly as f32
-                || mt == p.movetype_flymissile as f32
-                || mt == p.movetype_swim as f32
-            {
-                SV_Physics_Toss(ent);
-            } else {
-                Sys_Error(c"%s: bad movetype %i".as_ptr(), c"SV_Physics".as_ptr(), cvt_c(mt));
-            }
-
-            if ent2 != World_SvEdicts() {
-                run_movechain(ent, ent2, &mut old_origin, &mut old_angle);
-            }
+            });
         }
         i += 1;
         ent = next_edict(ent);
@@ -460,10 +487,7 @@ pub unsafe extern "C" fn SV_Physics() {
 
     *Phys_PhysicsWalk() = 0;
 
-    let retouch = Phys_ForceRetouch();
-    if *retouch != 0.0 {
-        *retouch -= 1.0;
-    }
+    finish_retouch();
 
     // Hold server time too, or frozen entities still age (see the C)
     if Phys_FreezeNonClients() == 0 {
@@ -475,18 +499,13 @@ pub unsafe extern "C" fn SV_Physics() {
 #[cfg(feature = "world_trace_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn SV_ProgStartFrame() {
-    // let the progs know that a new frame has started
-    *World_GlobalSelf() = edict_to_prog(World_SvEdicts());
-    *World_GlobalOther() = edict_to_prog(World_SvEdicts());
-    *World_GlobalTime() = World_SvTime() as f32;
-    PR_ExecuteProgram(Phys_StartFrame(), c"StartFrame".as_ptr());
+    start_frame();
 }
 
 /// `static void SV_RunEntity (edict_t *ent)`, HexenWorld's.
 #[cfg(feature = "world_trace_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn SV_RunEntity(ent: *mut u8) {
-    let f = facts();
     let p = pf();
     let lastruntime = v(ent, p.v_lastruntime);
 
@@ -495,46 +514,7 @@ pub unsafe extern "C" fn SV_RunEntity(ent: *mut u8) {
     }
     *lastruntime = Phys_Realtime() as f32;
 
-    let ent2 = prog_to_edict(*vi(ent, p.v_movechain));
-    let mut old_origin = [0.0f32; 3];
-    let mut old_angle = [0.0f32; 3];
-    if ent2 != World_SvEdicts() {
-        for k in 0..3 {
-            old_origin[k] = *v(ent, f.v_origin).add(k);
-        }
-        for k in 0..3 {
-            old_angle[k] = *v(ent, f.v_angles).add(k);
-        }
-    }
-
-    // `switch ((int)ent->v.movetype)'
-    let mt = cvt_c(*v(ent, f.v_movetype));
-    if mt == f.movetype_push {
-        SV_Physics_Pusher(ent);
-    } else if mt == p.movetype_none {
-        SV_Physics_None(ent);
-    } else if mt == p.movetype_noclip {
-        SV_Physics_Noclip(ent);
-    } else if mt == p.movetype_step || mt == p.movetype_pushpull {
-        SV_Physics_Step(ent);
-    } else if mt == p.movetype_toss
-        || mt == p.movetype_bounce
-        || mt == p.movetype_bouncemissile
-        || mt == p.movetype_fly
-        || mt == p.movetype_flymissile
-        || mt == p.movetype_swim
-    {
-        SV_Physics_Toss(ent);
-    } else if mt == p.movetype_follow {
-    } else if mt == p.movetype_walk {
-        SV_RunThink(ent);
-    } else {
-        SV_Error(c"%s: bad movetype %i".as_ptr(), c"SV_RunEntity".as_ptr(), mt);
-    }
-
-    if ent2 != World_SvEdicts() {
-        run_movechain(ent, ent2, &mut old_origin, &mut old_angle);
-    }
+    with_movechain(ent, || dispatch_movetype(ent));
 }
 
 /// `void SV_RunNewmis (void)`, HexenWorld's.
@@ -598,8 +578,5 @@ pub unsafe extern "C" fn SV_Physics() {
         ent = next_edict(ent);
     }
 
-    let retouch = Phys_ForceRetouch();
-    if *retouch != 0.0 {
-        *retouch -= 1.0;
-    }
+    finish_retouch();
 }

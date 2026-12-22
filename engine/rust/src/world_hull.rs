@@ -16,8 +16,7 @@
 // half players, players and golems -- so the Quake port #455 borrows from
 // has no counterpart, and this is a translation of the C alone.  The C originals moved
 // verbatim into engine/rust/world_hull/tests/, the reference half of the
-// differential harness.  SV_ClipMoveToEntity, which calls this, stays in C
-// for now: it shares world.c's move_type with SV_Move, and goes with it.
+// differential harness. SV_ClipMoveToEntity lives in world_move.rs.
 //
 // THE TWO C ORIGINALS
 //
@@ -65,12 +64,8 @@
 
 use core::ffi::{c_char, c_int, c_uint};
 
-use crate::mathlib::MPlane;
-use crate::world_trace::{Hull, MClipNode};
-
-/// `CONTENTS_EMPTY` / `CONTENTS_SOLID`, common/bspfile.h.
-const CONTENTS_EMPTY: c_int = -1;
-const CONTENTS_SOLID: c_int = -2;
+use crate::mathlib::Vec3;
+use crate::world_trace::{BoxHull, Hull};
 
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h: Con_Printf's flags.
 const PRINT_NORMAL: c_uint = 0;
@@ -198,55 +193,13 @@ static mut BOX_HULL: Hull = Hull {
     clip_mins: [0.0; 3],
     clip_maxs: [0.0; 3],
 };
-static mut BOX_CLIPNODES: [MClipNode; 6] = [const { MClipNode { planenum: 0, children: [0; 2] } }; 6];
-static mut BOX_PLANES: [MPlane; 6] = [const {
-    MPlane { normal: [0.0; 3], dist: 0.0, r#type: 0, signbits: 0, pad: [0; 2] }
-}; 6];
+static mut BOX: BoxHull = BoxHull::EMPTY;
 
-/// `void SV_InitBoxHull (void)`: the six planes and clipnodes that let the six
-/// floats of a bounding box be stored out as a hull.  Called by SV_ClearWorld,
-/// which stays in C.
+/// Called by SV_ClearWorld for the server's six-plane scratch hull.
 #[no_mangle]
 pub unsafe extern "C" fn SV_InitBoxHull() {
-    let nodes = &raw mut BOX_CLIPNODES;
-    let planes = &raw mut BOX_PLANES;
-    let hull = &raw mut BOX_HULL;
-
-    (*hull).clipnodes = nodes.cast::<MClipNode>();
-    (*hull).planes = planes.cast::<MPlane>();
-    (*hull).firstclipnode = 0;
-    (*hull).lastclipnode = 5;
-
-    for i in 0..6usize {
-        let node = nodes.cast::<MClipNode>().add(i);
-        let plane = planes.cast::<MPlane>().add(i);
-        (*node).planenum = i as c_int;
-
-        let side = i & 1;
-
-        (*node).children[side] = CONTENTS_EMPTY;
-        if i != 5 {
-            (*node).children[side ^ 1] = (i + 1) as c_int;
-        } else {
-            (*node).children[side ^ 1] = CONTENTS_SOLID;
-        }
-
-        (*plane).r#type = (i >> 1) as u8;
-        (*plane).normal[i >> 1] = 1.0;
-    }
-}
-
-/// `static hull_t *SV_HullForBox (vec3_t mins, vec3_t maxs)`.
-unsafe fn sv_hull_for_box(mins: *const f32, maxs: *const f32) -> *mut Hull {
-    let planes = (&raw mut BOX_PLANES).cast::<MPlane>();
-    (*planes.add(0)).dist = *maxs.add(0);
-    (*planes.add(1)).dist = *mins.add(0);
-    (*planes.add(2)).dist = *maxs.add(1);
-    (*planes.add(3)).dist = *mins.add(1);
-    (*planes.add(4)).dist = *maxs.add(2);
-    (*planes.add(5)).dist = *mins.add(2);
-
-    &raw mut BOX_HULL
+    BOX_HULL = BoxHull::hull(&raw mut BOX);
+    BoxHull::init(&raw mut BOX);
 }
 
 // --- field access through the target's facts ----------------------------------
@@ -367,17 +320,12 @@ pub unsafe extern "C" fn SV_HullForEntity(
         }
     } else {
         // create a temp hull from bounding box sizes
-        let mut hullmins = [0.0f32; 3];
-        let mut hullmaxs = [0.0f32; 3];
-        let ent_mins = v(ent, f.v_mins);
-        let ent_maxs = v(ent, f.v_maxs);
-        for i in 0..3 {
-            hullmins[i] = *ent_mins.add(i) - *maxs.add(i);
-        }
-        for i in 0..3 {
-            hullmaxs[i] = *ent_maxs.add(i) - *mins.add(i);
-        }
-        hull = sv_hull_for_box(hullmins.as_ptr(), hullmaxs.as_ptr());
+        BoxHull::expand(
+            &raw mut BOX,
+            *v(ent, f.v_mins).cast::<Vec3>(), *v(ent, f.v_maxs).cast::<Vec3>(),
+            *mins.cast::<Vec3>(), *maxs.cast::<Vec3>(),
+        );
+        hull = &raw mut BOX_HULL;
 
         let origin = v(ent, f.v_origin);
         for i in 0..3 {

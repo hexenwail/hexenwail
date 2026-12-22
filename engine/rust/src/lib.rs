@@ -180,6 +180,8 @@ pub mod sv_ents_hw;
 // SV_ReadPackets and SV_Frame (hwsv only).
 #[cfg(feature = "sv_main_hw")]
 pub mod sv_main_hw;
+#[cfg(any(feature = "sv_user_h2", feature = "pmovetst", feature = "world_move"))]
+mod movement;
 #[cfg(feature = "sv_user_h2")]
 pub mod sv_user_h2;
 // #1152: Hexen II's sv_effect.c, the server side of the client effects.

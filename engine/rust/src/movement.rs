@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Common arithmetic from sv_user.c, sv_phys.c, world.c and HexenWorld's
+// pmove.c / pmovetst.c. Command timing and collision side effects stay with
+// their callers: prediction is not a server running on a smaller world.
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2026 Hexenwail contributors.
+
+use crate::mathlib::{AngleVectors, Vec3};
+
+#[inline]
+pub(super) fn dot(a: Vec3, b: Vec3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+#[inline]
+pub(super) fn length(v: Vec3) -> f64 {
+    extern "C" { fn sqrt(x: f64) -> f64; }
+    // VectorLength rounds the dot to float but returns the double sqrt.
+    unsafe { sqrt(dot(v, v) as f64) }
+}
+
+#[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+pub(super) fn normalize(v: &mut Vec3) -> f32 {
+    let speed = length(*v) as f32;
+    if speed != 0.0 {
+        let inverse = (1.0 / speed as f64) as f32;
+        *v = v.map(|x| x * inverse);
+    }
+    speed
+}
+
+#[cfg(any(feature = "sv_user_h2", feature = "sv_user_hw"))]
+pub(super) fn roll(angles: Vec3, velocity: Vec3, angle: f32, speed: f32) -> f32 {
+    let mut forward = [0.0; 3];
+    let mut right = [0.0; 3];
+    unsafe { AngleVectors(angles.as_ptr(), forward.as_mut_ptr(), right.as_mut_ptr(), core::ptr::null_mut()) };
+    let side = dot(velocity, right);
+    let amount = if side.abs() < speed { side.abs() * angle / speed } else { angle };
+    if side < 0.0 { -amount } else { amount }
+}
+
+#[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+#[inline]
+pub(super) fn advance(start: Vec3, scale: f32, delta: Vec3) -> Vec3 {
+    core::array::from_fn(|i| start[i] + scale * delta[i])
+}
+
+// The caller supplies both the speed deficit and the acceleration budget:
+// H2 promotes its frame time to double; HW uses a float command duration.
+#[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+#[inline]
+pub(super) fn accelerate(v: &mut Vec3, dir: Vec3, add: f32, amount: f32) -> bool {
+    if add <= 0.0 {
+        return false;
+    }
+    *v = advance(*v, if amount > add { add } else { amount }, dir);
+    true
+}
+
+#[cfg(any(feature = "world_move", feature = "pmovetst"))]
+pub(super) fn rotated(angles: Vec3) -> bool {
+    angles.iter().any(|a| a.abs() > 1.0)
+}
+
+#[cfg(any(feature = "world_move", feature = "pmovetst"))]
+pub(super) fn rotate_pair(angles: Vec3, a: &mut Vec3, b: &mut Vec3) {
+    let (mut forward, mut right, mut up) = ([0.0; 3], [0.0; 3], [0.0; 3]);
+    unsafe { AngleVectors(angles.as_ptr(), forward.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr()) };
+    for v in [a, b] {
+        *v = [dot(*v, forward), -dot(*v, right), dot(*v, up)];
+    }
+}
+
+#[cfg(any(feature = "sv_phys", feature = "pmove"))]
+#[inline]
+pub(super) fn clip_component(input: f32, normal: f32, backoff: f32) -> f32 {
+    let v = input - normal * backoff;
+    // STOP_EPSILON is a double literal.
+    if (v as f64).abs() < 0.1 { 0.0 } else { v }
+}
+
+// Try each plane without entering any other plane. At a two-plane crease,
+// SV_FlyMove projects the live velocity (possibly changed by an impact);
+// PM_FlyMove projects the last candidate. None means a dead stop (SV flag 7).
+#[cfg(any(feature = "sv_phys", feature = "pmove"))]
+pub(super) fn slide_velocity(original: Vec3, planes: &[Vec3], live: Option<&Vec3>) -> Option<Vec3> {
+    let mut velocity = [0.0; 3];
+    for (i, &normal) in planes.iter().enumerate() {
+        let backoff = dot(original, normal);
+        velocity = core::array::from_fn(|j| clip_component(original[j], normal[j], backoff));
+        if !planes.iter().enumerate().any(|(j, &n)| i != j && dot(velocity, n) < 0.0) {
+            return Some(velocity);
+        }
+    }
+    let [a, b] = planes else { return None };
+    let dir = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    let d = dot(dir, *live.unwrap_or(&velocity));
+    Some(dir.map(|x| x * d))
+}

@@ -5,6 +5,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 use crate::mathlib::{AngleVectors, Vec3};
+use crate::movement::{accelerate, dot, length, normalize, roll};
 use core::array::from_fn;
 use core::ffi::c_int;
 
@@ -129,37 +130,10 @@ pub unsafe extern "C" fn SV_SetIdealPitch() {
     }
 }
 
-fn dot(a: Vec3, b: Vec3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn length(v: Vec3) -> f64 {
-    unsafe { sqrt(dot(v, v) as f64) }
-}
-
-fn normalize(v: &mut Vec3) -> f32 {
-    let speed = length(*v) as f32;
-    if speed != 0.0 {
-        let inverse = (1.0 / speed as f64) as f32;
-        *v = v.map(|x| x * inverse);
-    }
-    speed
-}
-
 fn basis(angles: Vec3) -> (Vec3, Vec3, Vec3) {
     let (mut front, mut right, mut up) = ([0.0; 3], [0.0; 3], [0.0; 3]);
     unsafe { AngleVectors(angles.as_ptr(), front.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr()) };
     (front, right, up)
-}
-
-unsafe fn roll(f: &Facts, angles: Vec3, velocity: Vec3) -> f32 {
-    let side = dot(velocity, basis(angles).1);
-    let amount = if side.abs() < *f.rollspeed {
-        side.abs() * *f.rollangle / *f.rollspeed
-    } else {
-        *f.rollangle
-    };
-    if side < 0.0 { -amount } else { amount }
 }
 
 fn slow(v: &mut Vec3, speed: f32, control: f32, friction: f32, dt: f64) -> f32 {
@@ -202,14 +176,6 @@ unsafe fn ground_friction(f: &Facts, p: Player) {
     };
     let control = if speed < *f.stopspeed { *f.stopspeed } else { speed };
     slow(&mut *p.vector(f.velocity), speed, control, friction, host_frametime);
-}
-
-fn accelerate(v: &mut Vec3, dir: Vec3, add: f32, amount: f32) {
-    if add <= 0.0 {
-        return;
-    }
-    let delta = if amount > add { add } else { amount };
-    *v = from_fn(|i| v[i] + delta * dir[i]);
 }
 
 fn cap(wish: &mut Vec3, speed: f32, max: f32) -> f32 {
@@ -331,7 +297,7 @@ pub unsafe extern "C" fn SV_ClientThink() {
     let cmd = [f.forwardmove, f.sidemove, f.upmove].map(|off| *host_client.add(off).cast::<f32>());
     let view = *p.vector(f.v_angle);
     let angles = &mut *p.vector(f.angles);
-    angles[2] = roll(f, *angles, *p.vector(f.velocity)) * 4.0;
+    angles[2] = roll(*angles, *p.vector(f.velocity), *f.rollangle, *f.rollspeed) * 4.0;
     if *p.scalar(f.fixangle) == 0.0 {
         angles[0] = -(view[0] + punch[0]) / 3.0;
         angles[1] = view[1] + punch[1];

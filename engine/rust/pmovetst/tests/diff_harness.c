@@ -104,7 +104,8 @@ static mplane_t planes[] = {
 	{ .normal = {1, 0, 0}, .dist = 0, .type = 0 },
 	{ .normal = {1, 0, 0}, .dist = 12, .type = 0 },
 	{ .normal = {0.6f, -0.48f, 0.64f}, .dist = 3.125f, .type = 3 },
-	{ .normal = {1, 0, 0}, .dist = 2097152, .type = 0 }
+	{ .normal = {1, 0, 0}, .dist = 2097152, .type = 0 },
+	{ .normal = {0.6f, 0.8f, 0}, .dist = -5, .type = 3 }
 };
 static mclipnode_t nodes[] = {
 	{0, {CONTENTS_EMPTY, CONTENTS_SOLID}},
@@ -113,7 +114,8 @@ static mclipnode_t nodes[] = {
 	{2, {CONTENTS_SOLID, CONTENTS_EMPTY}},
 	{3, {CONTENTS_SOLID, CONTENTS_EMPTY}},
 	{4, {CONTENTS_EMPTY, CONTENTS_SOLID}},
-	{5, {CONTENTS_SOLID, CONTENTS_EMPTY}}
+	{5, {CONTENTS_SOLID, CONTENTS_EMPTY}},
+	{6, {CONTENTS_EMPTY, CONTENTS_SOLID}}
 };
 static qmodel_t world, brush;
 
@@ -212,6 +214,12 @@ static void edge_cases (void)
 	compare (V(0,0,42), V(0,0,0));
 	world.hulls[1] = hull (CONTENTS_SOLID, CONTENTS_SOLID);
 	CHECK (compare (V(1,2,3), V(1,2,3)).allsolid);
+
+	/* In single precision the dot rounds to -5. The server's double
+	 * dot puts this same point just inside solid (world_trace harness). */
+	phase = "player plane precision";
+	world.hulls[0] = world.hulls[1] = hull (7, 7);
+	CHECK (compare (V(-3,-4,0), V(-3,-4,0)).ent == -1);
 
 	phase = "box/BSP tie, reversed and overlapping";
 	reset ();

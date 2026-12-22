@@ -9,16 +9,14 @@
 // Queries are single-threaded and non-reentrant: only the reusable six-plane
 // box is ours. BSP storage is borrowed from each model during a query.
 
-use core::ffi::{c_char, c_int, c_uint};
+use core::ffi::{c_char, c_int, CStr};
 use core::mem::{align_of, offset_of, size_of};
 
-use crate::mathlib::{AngleVectors, MPlane, Vec3};
-use crate::world_trace::{Hull, MClipNode, TracePlane};
-
-pub(super) const CONTENTS_EMPTY: c_int = -1;
-pub(super) const CONTENTS_SOLID: c_int = -2;
-const DIST_EPSILON: f64 = 0.03125;
-const PRINT_DEVEL: c_uint = 2;
+use crate::mathlib::{MPlane, Vec3};
+use crate::movement::{dot, rotate_pair, rotated};
+use crate::world_trace::{contents, hull_check, BoxHull, Hull, HullQuery, Trace, TracePlane};
+#[cfg(feature = "pmove")]
+pub(super) use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_SOLID};
 
 #[repr(C)]
 pub(super) struct Physent {
@@ -32,17 +30,7 @@ pub(super) struct Physent {
 
 // pmtrace_t is returned by value. Unlike world_trace::Trace, ent is the
 // physent array index, not an edict pointer (nor the physent's info field).
-#[repr(C)]
-pub struct PmTrace {
-    pub(super) allsolid: c_int,
-    pub(super) startsolid: c_int,
-    inopen: c_int,
-    inwater: c_int,
-    pub(super) fraction: f32,
-    pub(super) endpos: Vec3,
-    pub(super) plane: TracePlane,
-    pub(super) ent: c_int,
-}
+pub type PmTrace = Trace<c_int>;
 
 extern "C" {
     // pmovetst_target.c, compiled against the target's own headers.
@@ -55,40 +43,19 @@ extern "C" {
     static mut player_maxs: Vec3;
     static mut player_maxs_crouch: Vec3;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
 
-static mut BOX_NODES: [MClipNode; 6] = [const { MClipNode { planenum: 0, children: [0; 2] } }; 6];
-static mut BOX_PLANES: [MPlane; 6] = [const {
-    MPlane { normal: [0.0; 3], dist: 0.0, r#type: 0, signbits: 0, pad: [0; 2] }
-}; 6];
-static mut BOX_HULL: Hull = Hull {
-    clipnodes: (&raw mut BOX_NODES).cast(),
-    planes: (&raw mut BOX_PLANES).cast(),
-    firstclipnode: 0,
-    lastclipnode: 5,
-    clip_mins: [0.0; 3],
-    clip_maxs: [0.0; 3],
-};
+static mut BOX: BoxHull = BoxHull::EMPTY;
+static mut BOX_HULL: Hull = unsafe { BoxHull::hull(&raw mut BOX) };
 
 #[no_mangle]
 pub unsafe extern "C" fn PM_InitBoxHull() {
-    for i in 0..6 {
-        let side = i & 1;
-        BOX_NODES[i].planenum = i as c_int;
-        BOX_NODES[i].children[side] = CONTENTS_EMPTY;
-        BOX_NODES[i].children[side ^ 1] = if i == 5 { CONTENTS_SOLID } else { (i + 1) as c_int };
-        BOX_PLANES[i].r#type = (i / 2) as u8;
-        BOX_PLANES[i].normal[i / 2] = 1.0;
-    }
+    BoxHull::init(&raw mut BOX);
 }
 
 unsafe fn hull_for_box(pe: &Physent, crouched: bool) -> *const Hull {
     let maxs = if crouched { player_maxs_crouch } else { player_maxs };
-    for i in 0..3 {
-        BOX_PLANES[2 * i].dist = pe.maxs[i] - player_mins[i];
-        BOX_PLANES[2 * i + 1].dist = pe.mins[i] - maxs[i];
-    }
+    BoxHull::expand(&raw mut BOX, pe.mins, pe.maxs, player_mins, maxs);
     &raw const BOX_HULL
 }
 
@@ -96,138 +63,34 @@ unsafe fn model_hull(pe: &Physent, index: usize) -> *const Hull {
     pe.model.add(PM_ModelHulls).cast::<Hull>().add(index)
 }
 
-#[inline]
-pub(super) fn dot(a: Vec3, b: Vec3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
+struct Player;
 
-#[inline]
-fn distance(plane: &MPlane, point: Vec3) -> f32 {
-    // pmovetst uses DotProduct (single), not world.c's DotProductDBL.
-    let axis = plane.r#type as usize;
-    if axis < 3 {
-        point[axis] - plane.dist
-    } else {
-        dot(plane.normal, point) - plane.dist
-    }
-}
+impl HullQuery for Player {
+    type Entity = c_int;
+    const POINT: &'static CStr = c"PM_HullPointContents";
+    const TRACE: &'static CStr = c"PM_RecursiveHullCheck";
 
-#[inline]
-unsafe fn split(hull: &Hull, num: c_int, caller: *const c_char) -> (&MClipNode, &MPlane) {
-    if num < hull.firstclipnode || num > hull.lastclipnode {
-        Sys_Error(c"%s: bad node number".as_ptr(), caller);
+    unsafe fn bad_node(func: *const c_char) -> ! {
+        // Even hwsv uses Sys_Error for prediction's collision queries.
+        Sys_Error(c"%s: bad node number".as_ptr(), func);
     }
-    let node = &*hull.clipnodes.add(num as usize);
-    (node, &*hull.planes.add(node.planenum as usize))
-}
 
-#[inline]
-unsafe fn contents(hull: *const Hull, mut num: c_int, point: *const Vec3, caller: *const c_char) -> c_int {
-    while num >= 0 {
-        let (node, plane) = split(&*hull, num, caller);
-        num = node.children[(distance(plane, *point) < 0.0) as usize];
+    #[inline]
+    fn oblique(plane: &MPlane, p: &Vec3) -> f32 {
+        // pmovetst uses DotProduct (single), not world.c's DotProductDBL.
+        dot(plane.normal, *p) - plane.dist
     }
-    num
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn PM_HullPointContents(hull: *const Hull, num: c_int, p: *const f32) -> c_int {
-    contents(hull, num, p.cast(), c"PM_HullPointContents".as_ptr())
+    contents::<Player>(hull, num, p, Player::POINT)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn PM_PointContents(p: *const f32) -> c_int {
     let hull = model_hull(&*PM_Physents, 0);
-    contents(hull, (*hull).firstclipnode, p.cast(), c"PM_PointContents".as_ptr())
-}
-
-// Only a split's near half needs a stack frame. Continue through the far
-// half with the new origin and fraction after checking its first contents.
-unsafe fn recursive_hull_check(
-    hull: &Hull,
-    mut num: c_int,
-    mut p1f: f32,
-    p2f: f32,
-    mut p1: Vec3,
-    p2: Vec3,
-    trace: &mut PmTrace,
-) -> bool {
-    while num >= 0 {
-        let (node, plane) = split(hull, num, c"PM_RecursiveHullCheck".as_ptr());
-        let t1 = distance(plane, p1);
-        let t2 = distance(plane, p2);
-        if t1 >= 0.0 && t2 >= 0.0 {
-            num = node.children[0];
-            continue;
-        }
-        if t1 < 0.0 && t2 < 0.0 {
-            num = node.children[1];
-            continue;
-        }
-
-        // DIST_EPSILON promotes the numerator and division to double, but
-        // t1-t2 is still evaluated in float. Round before interpolating.
-        let side = (t1 < 0.0) as usize;
-        let bias = if side == 1 { DIST_EPSILON } else { -DIST_EPSILON };
-        let mut frac = (((t1 as f64 + bias) / (t1 - t2) as f64) as f32).clamp(0.0, 1.0);
-        let midpoint = |f: f32| {
-            let mid = core::array::from_fn(|i| p1[i] + f * (p2[i] - p1[i]));
-            (p1f + (p2f - p1f) * f, mid)
-        };
-        let (mut midf, mut mid) = midpoint(frac);
-        if !recursive_hull_check(hull, node.children[side], p1f, midf, p1, mid, trace) {
-            return false;
-        }
-        num = node.children[side ^ 1];
-        if PM_HullPointContents(hull, num, mid.as_ptr()) != CONTENTS_SOLID {
-            p1f = midf;
-            p1 = mid;
-            continue;
-        }
-        if trace.allsolid != 0 {
-            return false;
-        }
-
-        trace.plane = if side == 0 {
-            TracePlane { normal: plane.normal, dist: plane.dist }
-        } else {
-            TracePlane { normal: plane.normal.map(|x| -x), dist: -plane.dist }
-        };
-        while PM_HullPointContents(hull, hull.firstclipnode, mid.as_ptr()) == CONTENTS_SOLID {
-            frac = (frac as f64 - 0.1) as f32;
-            // As in world_trace, don't spin forever if a NaN never backs out.
-            if !(frac >= 0.0) {
-                CON_Printf(PRINT_DEVEL, c"backup past 0\n".as_ptr());
-                break;
-            }
-            (midf, mid) = midpoint(frac);
-        }
-        trace.fraction = midf;
-        trace.endpos = mid;
-        return false;
-    }
-
-    if num == CONTENTS_SOLID {
-        trace.startsolid = 1;
-    } else {
-        trace.allsolid = 0;
-        if num == CONTENTS_EMPTY {
-            trace.inopen = 1;
-        } else {
-            trace.inwater = 1;
-        }
-    }
-    true
-}
-
-unsafe fn rotate_pair(angles: Vec3, a: &mut Vec3, b: &mut Vec3) {
-    let mut forward = [0.0; 3];
-    let mut right = [0.0; 3];
-    let mut up = [0.0; 3];
-    AngleVectors(angles.as_ptr(), forward.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr());
-    for v in [a, b] {
-        *v = [dot(*v, forward), -dot(*v, right), dot(*v, up)];
-    }
+    contents::<Player>(hull, (*hull).firstclipnode, p, c"PM_PointContents")
 }
 
 #[no_mangle]
@@ -256,7 +119,7 @@ pub unsafe extern "C" fn PM_PlayerMove(start: *const f32, end: *const f32) -> Pm
         };
         let mut from = core::array::from_fn(|j| start[j] - pe.origin[j]);
         let mut to = core::array::from_fn(|j| end[j] - pe.origin[j]);
-        let rotated = !pe.model.is_null() && pe.angles.iter().any(|a| a.abs() > 1.0);
+        let rotated = !pe.model.is_null() && rotated(pe.angles);
         if rotated {
             rotate_pair(pe.angles, &mut from, &mut to);
         }
@@ -276,7 +139,7 @@ pub unsafe extern "C" fn PM_PlayerMove(start: *const f32, end: *const f32) -> Pm
             plane: TracePlane { normal: [0.0; 3], dist: 0.0 },
             ent: i,
         };
-        recursive_hull_check(hull, hull.firstclipnode, 0.0, 1.0, from, to, &mut trace);
+        hull_check::<Player>(hull, hull.firstclipnode, 0.0, 1.0, from.as_ptr(), to.as_ptr(), &mut trace);
         trace.endpos[2] += z;
         if rotated && trace.fraction != 1.0 {
             rotate_pair(pe.angles.map(|x| -x), &mut trace.endpos, &mut trace.plane.normal);

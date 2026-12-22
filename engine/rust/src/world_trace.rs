@@ -12,9 +12,9 @@
 // Every collision query in the engine ends here: SV_Move, droptofloor, the
 // monster step checks, the chase camera (hexen2/chase.c) and the client's
 // view-blend probe (hexen2/cl_main.c) all walk a hull_t's clipnode tree
-// through these two functions.  The C originals were moved verbatim out of
-// both world.c files into engine/rust/world_trace/tests/, where they are the
-// reference half of the differential harness; nothing else in world.c moved.
+// through these two functions. HW player traces use the same walk with
+// single-precision oblique planes. The two server oracles live in
+// engine/rust/world_trace/tests/; prediction is checked against pmovetst.c.
 //
 // WHAT CAME FROM QUAKE-SRP, AND WHAT DID NOT
 //
@@ -123,14 +123,14 @@
 // The mathlib port carries the same exposure; the harness runs on x86_64,
 // where neither side fuses.
 
-use core::ffi::{c_char, c_int, c_uint};
+use core::ffi::{c_char, c_int, c_uint, CStr};
 
 use crate::mathlib::{MPlane, Vec3};
 
 /// `CONTENTS_EMPTY` / `CONTENTS_SOLID` from common/bspfile.h.  Every other
 /// negative number is "some liquid" to the trace: inwater.
-const CONTENTS_EMPTY: c_int = -1;
-const CONTENTS_SOLID: c_int = -2;
+pub(crate) const CONTENTS_EMPTY: c_int = -1;
+pub(crate) const CONTENTS_SOLID: c_int = -2;
 
 /// `#define DIST_EPSILON (0.03125)` -- a double, in both quakedef.h files.
 const DIST_EPSILON: f64 = 0.03125;
@@ -160,6 +160,55 @@ pub struct Hull {
     pub clip_maxs: Vec3,
 }
 
+// Each subsystem owns its own scratch hull. The integrated client can use
+// both server collision and HW prediction; neither may overwrite the other.
+#[cfg(any(feature = "world_hull", feature = "pmovetst"))]
+pub(crate) struct BoxHull {
+    nodes: [MClipNode; 6],
+    planes: [MPlane; 6],
+}
+
+#[cfg(any(feature = "world_hull", feature = "pmovetst"))]
+impl BoxHull {
+    pub const EMPTY: Self = Self {
+        nodes: [const { MClipNode { planenum: 0, children: [0; 2] } }; 6],
+        planes: [const {
+            MPlane { normal: [0.0; 3], dist: 0.0, r#type: 0, signbits: 0, pad: [0; 2] }
+        }; 6],
+    };
+
+    // Storage must be static; the hull is retained across queries.
+    pub const unsafe fn hull(storage: *mut Self) -> Hull {
+        Hull {
+            clipnodes: (&raw mut (*storage).nodes).cast(),
+            planes: (&raw mut (*storage).planes).cast(),
+            firstclipnode: 0,
+            lastclipnode: 5,
+            clip_mins: [0.0; 3],
+            clip_maxs: [0.0; 3],
+        }
+    }
+
+    // Keep using raw pointers: the Hull retains pointers into both arrays.
+    pub unsafe fn init(storage: *mut Self) {
+        for i in 0..6 {
+            let side = i & 1;
+            (*storage).nodes[i].planenum = i as c_int;
+            (*storage).nodes[i].children[side] = CONTENTS_EMPTY;
+            (*storage).nodes[i].children[side ^ 1] = if i == 5 { CONTENTS_SOLID } else { (i + 1) as c_int };
+            (*storage).planes[i].r#type = (i / 2) as u8;
+            (*storage).planes[i].normal[i / 2] = 1.0;
+        }
+    }
+
+    pub unsafe fn expand(storage: *mut Self, mins: Vec3, maxs: Vec3, mover_mins: Vec3, mover_maxs: Vec3) {
+        for i in 0..3 {
+            (*storage).planes[2 * i].dist = maxs[i] - mover_mins[i];
+            (*storage).planes[2 * i + 1].dist = mins[i] - mover_maxs[i];
+        }
+    }
+}
+
 /// `plane_t`, world.h: the trace's impact plane (no type/signbits).
 #[repr(C)]
 pub struct TracePlane {
@@ -168,9 +217,10 @@ pub struct TracePlane {
 }
 
 /// `trace_t`, identical in engine/hexen2/world.h and
-/// engine/hexenworld/server/world.h.  qboolean is a four-byte int.
+/// engine/hexenworld/server/world.h. pmtrace_t substitutes a physent index
+/// for the edict pointer; the shared walk never reads or writes that field.
 #[repr(C)]
-pub struct Trace {
+pub struct Trace<E = *mut core::ffi::c_void> {
     pub allsolid: c_int,
     pub startsolid: c_int,
     pub inopen: c_int,
@@ -178,7 +228,7 @@ pub struct Trace {
     pub fraction: f32,
     pub endpos: Vec3,
     pub plane: TracePlane,
-    pub ent: *mut core::ffi::c_void,
+    pub ent: E,
 }
 
 extern "C" {
@@ -199,35 +249,58 @@ extern "C" {
     fn SV_Error(fmt: *const c_char, ...) -> !;
 }
 
-/// `X_Error ("%s: bad node number", __thisfunc__)`, X per target.
-unsafe fn bad_node_number(func: *const c_char) -> ! {
-    #[cfg(not(feature = "world_trace_hw"))]
-    Sys_Error(c"%s: bad node number".as_ptr(), func);
-    #[cfg(feature = "world_trace_hw")]
-    SV_Error(c"%s: bad node number".as_ptr(), func);
+// Static dispatch keeps precision, the trace ABI and fatal diagnostics tied
+// to the caller. hwsv itself needs both policies, not just world_trace_hw.
+pub(crate) trait HullQuery {
+    type Entity;
+    const POINT: &'static CStr;
+    const TRACE: &'static CStr;
+    unsafe fn bad_node(func: *const c_char) -> !;
+    fn oblique(plane: &MPlane, p: &Vec3) -> f32;
 }
 
-/// The plane distance both functions take, exactly as the C writes it:
-///
-///   if (plane->type < 3) d = p[plane->type] - plane->dist;
-///   else                 d = DotProductDBL(plane->normal, p) - plane->dist;
-///
-/// The axial case is a float subtraction.  The other is DotProductDBL's
-/// `(double)n0*(double)p0 + (double)n1*(double)p1 + (double)n2*(double)p2`,
-/// summed left to right, the float dist promoted and subtracted in double,
-/// and the result rounded once on assignment to the float.
-#[inline(always)]
-unsafe fn plane_dist(plane: *const MPlane, p: *const f32) -> f32 {
-    let ty = (*plane).r#type;
-    if ty < 3 {
-        *p.add(ty as usize) - (*plane).dist
-    } else {
-        let n = &(*plane).normal;
-        let dot = n[0] as f64 * *p as f64
-            + n[1] as f64 * *p.add(1) as f64
-            + n[2] as f64 * *p.add(2) as f64;
-        (dot - (*plane).dist as f64) as f32
+struct World;
+
+impl HullQuery for World {
+    type Entity = *mut core::ffi::c_void;
+    const POINT: &'static CStr = c"SV_HullPointContents";
+    const TRACE: &'static CStr = c"SV_RecursiveHullCheck";
+
+    unsafe fn bad_node(func: *const c_char) -> ! {
+        #[cfg(not(feature = "world_trace_hw"))]
+        Sys_Error(c"%s: bad node number".as_ptr(), func);
+        #[cfg(feature = "world_trace_hw")]
+        SV_Error(c"%s: bad node number".as_ptr(), func);
     }
+
+    // DotProductDBL subtracts dist before rounding the result to float.
+    #[inline]
+    fn oblique(plane: &MPlane, p: &Vec3) -> f32 {
+        let n = &plane.normal;
+        let dot = n[0] as f64 * p[0] as f64
+            + n[1] as f64 * p[1] as f64
+            + n[2] as f64 * p[2] as f64;
+        (dot - plane.dist as f64) as f32
+    }
+}
+
+#[inline(always)]
+unsafe fn plane_dist<Q: HullQuery>(plane: *const MPlane, p: *const f32) -> f32 {
+    let axis = (*plane).r#type as usize;
+    if axis < 3 {
+        *p.add(axis) - (*plane).dist
+    } else {
+        Q::oblique(&*plane, &*p.cast())
+    }
+}
+
+#[inline(always)]
+unsafe fn split<Q: HullQuery>(hull: *const Hull, num: c_int, caller: &CStr) -> (*const MClipNode, *const MPlane) {
+    if num < (*hull).firstclipnode || num > (*hull).lastclipnode {
+        Q::bad_node(caller.as_ptr());
+    }
+    let node = (*hull).clipnodes.add(num as usize);
+    (node, (*hull).planes.offset((*node).planenum as isize))
 }
 
 /// `int SV_HullPointContents (hull_t *hull, int num, vec3_t p)`.
@@ -239,17 +312,16 @@ unsafe fn plane_dist(plane: *const MPlane, p: *const f32) -> f32 {
 /// hexen2/world.h declared it only behind the dead id386 arm and
 /// hexenworld/server/world.h not at all; both now declare it unconditionally.
 #[no_mangle]
-pub unsafe extern "C" fn SV_HullPointContents(hull: *mut Hull, mut num: c_int, p: *mut f32) -> c_int {
+pub unsafe extern "C" fn SV_HullPointContents(hull: *mut Hull, num: c_int, p: *mut f32) -> c_int {
+    contents::<World>(hull, num, p, World::POINT)
+}
+
+#[inline]
+pub(crate) unsafe fn contents<Q: HullQuery>(hull: *const Hull, mut num: c_int, p: *const f32, caller: &CStr) -> c_int {
     while num >= 0 {
-        if num < (*hull).firstclipnode || num > (*hull).lastclipnode {
-            bad_node_number(c"SV_HullPointContents".as_ptr());
-        }
-
-        let node = (*hull).clipnodes.offset(num as isize);
-        let plane = (*hull).planes.offset((*node).planenum as isize);
-
-        let d = plane_dist(plane, p);
-        if d < 0.0 {
+        let (node, plane) = split::<Q>(hull, num, caller);
+        // Keep the branch for coherent runs through the same BSP (#1561).
+        if plane_dist::<Q>(plane, p) < 0.0 {
             num = (*node).children[1];
         } else {
             num = (*node).children[0];
@@ -262,22 +334,18 @@ pub unsafe extern "C" fn SV_HullPointContents(hull: *mut Hull, mut num: c_int, p
 // The far side needs a point-contents test before tracing the remaining
 // segment. Descend their common path just once. At the first split, test
 // only the midpoint's child and let the trace resume at that split.
-unsafe fn far_start(hull: *mut Hull, mut num: c_int, mid: *mut f32, end: *mut f32) -> c_int {
+unsafe fn far_start<Q: HullQuery>(hull: *const Hull, mut num: c_int, mid: *const f32, end: *const f32) -> c_int {
     while num >= 0 {
-        if num < (*hull).firstclipnode || num > (*hull).lastclipnode {
-            bad_node_number(c"SV_HullPointContents".as_ptr());
-        }
-        let node = (*hull).clipnodes.offset(num as isize);
-        let plane = (*hull).planes.offset((*node).planenum as isize);
-        let a = plane_dist(plane, mid);
-        let b = plane_dist(plane, end);
+        let (node, plane) = split::<Q>(hull, num, Q::POINT);
+        let a = plane_dist::<Q>(plane, mid);
+        let b = plane_dist::<Q>(plane, end);
         if a >= 0.0 && b >= 0.0 {
             num = (*node).children[0];
         } else if a < 0.0 && b < 0.0 {
             num = (*node).children[1];
         } else {
             let child = (*node).children[(a < 0.0) as usize];
-            if SV_HullPointContents(hull, child, mid) == CONTENTS_SOLID {
+            if contents::<Q>(hull, child, mid, Q::POINT) == CONTENTS_SOLID {
                 return CONTENTS_SOLID;
             }
             break;
@@ -289,22 +357,33 @@ unsafe fn far_start(hull: *mut Hull, mut num: c_int, mid: *mut f32, end: *mut f3
 /// `qboolean SV_RecursiveHullCheck (hull_t *hull, int num, float p1f,
 /// float p2f, vec3_t p1, vec3_t p2, trace_t *trace)`.
 ///
-/// Returns 1 while the move is still clear, 0 once it has been clipped.  The
-/// C's `goto loc0` tail iteration is a loop here; its true recursions stay
-/// recursions, and `mid` lives in each frame exactly as the C's does ("this
-/// recursion can not be optimized because mid would need to be duplicated
-/// on a stack").
+/// Returns 1 while the move is still clear, 0 once it has been clipped.
+/// The near half recurses; the far half resumes with the split midpoint.
 #[no_mangle]
 pub unsafe extern "C" fn SV_RecursiveHullCheck(
     hull: *mut Hull,
-    mut num: c_int,
+    num: c_int,
     p1f: f32,
     p2f: f32,
     p1: *mut f32,
     p2: *mut f32,
     trace: *mut Trace,
 ) -> c_int {
-    // loc0: // optimized recursion
+    hull_check::<World>(hull, num, p1f, p2f, p1, p2, trace)
+}
+
+pub(crate) unsafe fn hull_check<Q: HullQuery>(
+    hull: *const Hull,
+    mut num: c_int,
+    mut p1f: f32,
+    p2f: f32,
+    mut p1: *const f32,
+    p2: *const f32,
+    trace: *mut Trace<Q::Entity>,
+) -> c_int {
+    // Only near splits need a stack frame. Keep the far segment's new
+    // start separate from the midpoint being computed on the next split.
+    let mut from: Vec3;
     loop {
         // check for empty
         if num < 0 {
@@ -321,16 +400,9 @@ pub unsafe extern "C" fn SV_RecursiveHullCheck(
             return 1; // empty
         }
 
-        if num < (*hull).firstclipnode || num > (*hull).lastclipnode {
-            bad_node_number(c"SV_RecursiveHullCheck".as_ptr());
-        }
-
-        // find the point distances
-        let node = (*hull).clipnodes.offset(num as isize);
-        let plane = (*hull).planes.offset((*node).planenum as isize);
-
-        let t1 = plane_dist(plane, p1);
-        let t2 = plane_dist(plane, p2);
+        let (node, plane) = split::<Q>(hull, num, Q::TRACE);
+        let t1 = plane_dist::<Q>(plane, p1);
+        let t2 = plane_dist::<Q>(plane, p2);
 
         if t1 >= 0.0 && t2 >= 0.0 {
             num = (*node).children[0];
@@ -363,15 +435,19 @@ pub unsafe extern "C" fn SV_RecursiveHullCheck(
         }
 
         // move up to the node
-        if SV_RecursiveHullCheck(hull, (*node).children[side], p1f, midf, p1, mid.as_mut_ptr(), trace) == 0 {
+        if hull_check::<Q>(hull, (*node).children[side], p1f, midf, p1, mid.as_ptr(), trace) == 0 {
             return 0;
         }
 
         // (PARANOID's mid-in-solid check is compiled out in both originals.)
 
-        let far = far_start(hull, (*node).children[side ^ 1], mid.as_mut_ptr(), p2);
+        let far = far_start::<Q>(hull, (*node).children[side ^ 1], mid.as_ptr(), p2);
         if far != CONTENTS_SOLID {
-            return SV_RecursiveHullCheck(hull, far, midf, p2f, mid.as_mut_ptr(), p2, trace);
+            num = far;
+            p1f = midf;
+            from = mid;
+            p1 = from.as_ptr();
+            continue;
         }
 
         if (*trace).allsolid != 0 {
@@ -389,7 +465,7 @@ pub unsafe extern "C" fn SV_RecursiveHullCheck(
         }
 
         // "shouldn't really happen, but does occasionally"
-        while SV_HullPointContents(hull, (*hull).firstclipnode, mid.as_mut_ptr()) == CONTENTS_SOLID {
+        while contents::<Q>(hull, (*hull).firstclipnode, mid.as_ptr(), Q::POINT) == CONTENTS_SOLID {
             // float -= double literal: promote, subtract 0.1 (double), round.
             frac = (frac as f64 - 0.1) as f32;
             // The C's `if (frac < 0)`, written so a NaN frac takes the exit.
