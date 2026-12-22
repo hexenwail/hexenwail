@@ -1491,10 +1491,12 @@ static void Host_PreSpawn_f (void)
 	}
 
 	host_client->printcmds = !strcmp (Cmd_Argv(1), "printcmds");
-	SZ_Write (&host_client->message, sv.signon.data, sv.signon.cursize);
-	MSG_WriteByte (&host_client->message, svc_signonnum);
-	MSG_WriteByte (&host_client->message, 2);
-	host_client->sendsignon = true;
+
+	/* sv.signon is only the tail.  As on the listen server, start at
+	 * buffer zero and let SV_SendClientMessages drain the rest before
+	 * the client advances to signon stage 2. */
+	host_client->signon_buffer = 0;
+	SV_SendSignonBuffer (host_client);
 }
 
 /*
