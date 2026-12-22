@@ -138,6 +138,8 @@ derived_map() {
 	engine/rust/src/sv_main_hw.rs         engine/hexenworld/server/sv_main.c
 	engine/rust/src/sv_user_h2.rs         engine/rust/sv_user_h2/tests/original.c
 	engine/rust/src/sv_input_h2.rs        engine/rust/sv_input_h2/tests/original.c
+	engine/rust/src/sv_effect_init.rs     engine/rust/sv_effect_h2/tests/original.c
+	engine/rust/src/sv_effect_init.rs     engine/rust/sv_effect_hw/tests/original.c
 	engine/rust/src/sv_effect_h2.rs       engine/rust/sv_effect_h2/tests/original.c
 	engine/rust/src/sv_effect_wire.rs     engine/rust/sv_effect_h2/tests/original.c
 	engine/rust/src/sv_effect_wire.rs     engine/rust/sv_effect_hw/tests/original.c

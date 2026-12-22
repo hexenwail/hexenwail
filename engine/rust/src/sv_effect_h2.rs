@@ -107,7 +107,7 @@
 // THE FLOATS
 //
 //   * QuakeC floats the C converts to int (rain and fountain color and
-//     count, snow flags, gravity-well color) go through `int_f`, the x86
+//     count, snow flags, gravity-well color) go through `integer`, the x86
 //     cvttss2si result: NaN and anything outside the int range is INT_MIN.
 //     The ones it converts to a byte (the effect type, a chunk's type and
 //     count) are the same conversion's low byte, as GCC compiles a float to
@@ -142,9 +142,12 @@
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
+#[path = "sv_effect_init.rs"]
+mod init;
 #[path = "sv_effect_wire.rs"]
 mod wire;
 
+use self::init::{copy_parm_vec, integer};
 use self::wire::{at, coords, vec3};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
@@ -381,21 +384,11 @@ macro_rules! flash {
     };
 }
 
-/// The C's `(int) f` for a float: cvttss2si on x86, saturating elsewhere.
-#[inline(always)]
-fn int_f(f: f32) -> c_int {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if f.is_nan() || f >= 2147483648.0 || f < -2147483648.0 {
-        return c_int::MIN;
-    }
-    f as c_int
-}
-
 /// The C's `(unsigned char) f`: the low byte of the int conversion, as GCC
 /// compiles it.
 #[inline(always)]
 fn byte_f(f: f32) -> u8 {
-    int_f(f) as u8
+    integer(f) as u8
 }
 
 // ---- struct EffectT, by the target's offsets ------------------------------------
@@ -433,14 +426,9 @@ unsafe fn parm(n: usize) -> *mut c_float {
     g_float(facts().ofs_parm[n])
 }
 
-/// `VectorCopy(G_VECTOR(OFS_PARMn), member)`.
-#[inline(always)]
-unsafe fn copy_parm_vec(n: usize, e: *mut u8, member: usize) {
-    let src = parm(n);
-    let dst = float_at(e, member);
-    *dst = *src;
-    *dst.add(1) = *src.add(1);
-    *dst.add(2) = *src.add(2);
+unsafe fn expire_in(e: *mut u8, seconds: c_double) {
+    let f = facts();
+    *float_at(e, f.e_expire_time) = (*f.time + seconds) as c_float;
 }
 
 /// `H2_JSProtocol19 (sv_protocol)`.
@@ -592,108 +580,38 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
     let f = facts();
     let effect = byte_f(*parm(0));
 
-    let mut idx = 0;
-    while idx < f.max_effects {
-        let e = slot(idx);
-        let expire = *float_at(e, f.e_expire_time);
-        if etype(e) == 0 || (expire != 0.0 && expire as c_double <= *f.time) {
-            break;
-        }
-        idx += 1;
-    }
-
-    if idx >= f.max_effects {
-        PR_RunError(c"MAX_EFFECTS reached".as_ptr());
-    }
-
-    let e = slot(idx);
-    ptr::write_bytes(e, 0, f.effect_size);
-
-    let expire = float_at(e, f.e_expire_time);
+    let (idx, e) = init::start(f.e_type, f.e_expire_time);
     match effect as c_int {
-        CE_RAIN => {
-            copy_parm_vec(1, e, f.rain_min_org);
-            copy_parm_vec(2, e, f.rain_max_org);
-            copy_parm_vec(3, e, f.rain_e_size);
-            copy_parm_vec(4, e, f.rain_dir);
-            *int_at(e, f.rain_color) = int_f(*parm(5));
-            *int_at(e, f.rain_count) = int_f(*parm(6));
-            *float_at(e, f.rain_wait) = *parm(7);
-
-            *float_at(e, f.rain_next_time) = 0.0;
-        }
+        CE_RAIN => init::rain(e),
         CE_SNOW => {
             copy_parm_vec(1, e, f.rain_min_org);
             copy_parm_vec(2, e, f.rain_max_org);
-            *int_at(e, f.rain_flags) = int_f(*parm(3));
+            *int_at(e, f.rain_flags) = integer(*parm(3));
             copy_parm_vec(4, e, f.rain_dir);
-            *int_at(e, f.rain_count) = int_f(*parm(5));
+            *int_at(e, f.rain_count) = integer(*parm(5));
             *float_at(e, f.rain_next_time) = 0.0;
         }
-        CE_FOUNTAIN => {
-            copy_parm_vec(1, e, f.fountain_pos);
-            copy_parm_vec(2, e, f.fountain_angle);
-            copy_parm_vec(3, e, f.fountain_movedir);
-            *int_at(e, f.fountain_color) = int_f(*parm(4));
-            *int_at(e, f.fountain_cnt) = int_f(*parm(5));
-        }
-        CE_QUAKE => {
-            copy_parm_vec(1, e, f.quake_origin);
-            *float_at(e, f.quake_radius) = *parm(2);
-        }
-        smoke_qc!() => {
-            copy_parm_vec(1, e, f.smoke_origin);
-            copy_parm_vec(2, e, f.smoke_velocity);
-            *float_at(e, f.smoke_framelength) = *parm(3);
-            *float_at(e, f.smoke_frame) = 0.0;
-            *expire = (*f.time + 1.0) as c_float;
-        }
-        smoke_mp!() => {
-            copy_parm_vec(1, e, f.smoke_origin);
-            copy_parm_vec(2, e, f.smoke_velocity);
-            *float_at(e, f.smoke_framelength) = 0.05;
-            *float_at(e, f.smoke_frame) = *parm(3);
-            *expire = (*f.time + 1.0) as c_float;
-        }
-        explosion!() => {
-            copy_parm_vec(1, e, f.smoke_origin);
-            *expire = (*f.time + 1.0) as c_float;
-        }
-        flash!() => {
-            copy_parm_vec(1, e, f.flash_origin);
-            *expire = (*f.time + 1.0) as c_float;
-        }
+        CE_FOUNTAIN => init::fountain(e),
+        CE_QUAKE => init::quake(e),
+        smoke_qc!() => init::smoke(e),
+        smoke_mp!() => init::smoke_mp(e),
+        explosion!() => init::puff(e, f.smoke_origin),
+        flash!() => init::puff(e, f.flash_origin),
         CE_RIDER_DEATH => copy_parm_vec(1, e, f.rd_origin),
         CE_GRAVITYWELL => {
             copy_parm_vec(1, e, f.rd_origin);
-            *int_at(e, f.rd_color) = int_f(*parm(2));
+            *int_at(e, f.rd_color) = integer(*parm(2));
             *float_at(e, f.rd_lifetime) = *parm(3);
         }
-        CE_TELEPORTERPUFFS => {
-            copy_parm_vec(1, e, f.tele_origin);
-            *expire = (*f.time + 1.0) as c_float;
-        }
-        CE_TELEPORTERBODY => {
-            copy_parm_vec(1, e, f.tele_origin);
-            copy_parm_vec(2, e, f.tele_velocity); // velocity[0]
-            *float_at(e, f.tele_skinnum) = *parm(3);
-            *expire = (*f.time + 1.0) as c_float;
-        }
-        CE_BONESHARD | CE_BONESHRAPNEL => {
-            copy_parm_vec(1, e, f.missile_origin);
-            copy_parm_vec(2, e, f.missile_velocity);
-            copy_parm_vec(3, e, f.missile_angle);
-            // PARM2, the velocity, on purpose: the stock tumble (#1201,
-            // see the header)
-            copy_parm_vec(2, e, f.missile_avelocity);
-            *expire = (*f.time + 10.0) as c_float;
-        }
+        CE_TELEPORTERPUFFS => init::puff(e, f.tele_origin),
+        CE_TELEPORTERBODY => init::body(e, f.tele_origin, f.tele_velocity, f.tele_skinnum),
+        CE_BONESHARD | CE_BONESHRAPNEL => init::spinning_missile(e),
         CE_CHUNK => {
             copy_parm_vec(1, e, f.chunk_origin);
             *e.add(f.chunk_type) = byte_f(*parm(2));
             copy_parm_vec(3, e, f.chunk_src_vel);
             *e.add(f.chunk_num_chunks) = byte_f(*parm(4));
-            *expire = (*f.time + 12.0) as c_float;
+            expire_in(e, 12.0);
         }
         _ => PR_RunError(c"%s: bad type".as_ptr(), c"SV_ParseEffect".as_ptr()),
     }

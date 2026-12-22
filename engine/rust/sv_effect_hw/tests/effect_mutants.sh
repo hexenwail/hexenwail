@@ -3,15 +3,15 @@
 # Copyright (C) 2026 Hexenwail contributors.
 #
 # Proves the sv_effect_hw differential harness can fail (#1153).  Applies each
-# mutant to sv_effect_hw.rs or sv_effect_wire.rs, rebuilds the archive with
-# sv_effect_hw, runs run_diff_harness.sh without the coverage pass, and
+# mutant to sv_effect_hw.rs, sv_effect_init.rs or sv_effect_wire.rs, rebuilds
+# with sv_effect_hw, runs run_diff_harness.sh without the coverage pass, and
 # requires it to fail for every mutant except the CONTROL, which only edits a
 # comment and must survive.  The files are restored on exit.
 #
 #   bash engine/rust/sv_effect_hw/tests/effect_mutants.sh          # all mutants
 #   bash engine/rust/sv_effect_hw/tests/effect_mutants.sh 3 7      # mutants 3 and 7
 #
-# Not part of any gate (it rewrites tracked sources); run it when either
+# Not part of any gate (it rewrites tracked sources); run it when a
 # source or diff_harness.c changes.  MUTANT_SEEDS sets the case count
 # per run (default 3000).  Needs perl, cargo, cc: run inside `nix develop`.
 set -euo pipefail
@@ -19,14 +19,14 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
 host="$crate/src/sv_effect_hw.rs"
+init="$crate/src/sv_effect_init.rs"
 wire="$crate/src/sv_effect_wire.rs"
+sources=("$host" "$init" "$wire")
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
-cp "$host" "$work/sv_effect_hw.rs"
-cp "$wire" "$work/sv_effect_wire.rs"
+for file in "${sources[@]}"; do cp "$file" "$work/"; done
 restore() {
-	cp "$work/sv_effect_hw.rs" "$host"
-	cp "$work/sv_effect_wire.rs" "$wire"
+	for file in "${sources[@]}"; do cp "$work/${file##*/}" "$file"; done
 }
 trap restore EXIT
 
@@ -49,12 +49,12 @@ mutants=(
 	'KILL|client_list not kept|s/        \*at::<c_uint>\(e, f\.client_list\) = clients_multicast;\n//'
 	'KILL|PVS and all swapped|s/if do_test \{ f\.pvs_r \} else \{ f\.all_r \}/if do_test { f.all_r } else { f.pvs_r }/'
 	'KILL|staging left full after a buffer write|s/(SZ_Write\(sb, \(\*msg\)\.data as \*const c_void, \(\*msg\)\.cursize\);)\n        SZ_Clear\(msg\);/$1/'
-	'KILL|a slot expiring now is still taken|s/expire as c_double <= \*f\.time/(expire as c_double) < *f.time/'
+	'INIT|a slot expiring now is still taken|s/expire as c_double <= \*f\.time/(expire as c_double) < *f.time/'
 	'KILL|type byte by a saturating cast|s/let effect = integer\(g_float\(OFS_PARM0\)\) as u8;\n\n    \/\/ #1156: no HexenWorld/let effect = g_float(OFS_PARM0) as u8;\n\n    \/\/ #1156: no HexenWorld/'
-	'KILL|claimed slot not cleared|s/    ptr::write_bytes\(e, 0, f\.effect_size\);\n//'
+	'INIT|claimed slot not cleared|s/    ptr::write_bytes\(e, 0, facts\(\)\.effect_size\);\n//'
 	'KILL|starteffect returns 0|s/\*\(\*f\.globals\)\.add\(OFS_RETURN\) = idx as c_float;/*(*f.globals).add(OFS_RETURN) = 0.0;/'
-	'KILL|flame frame length 0.5|s/\*at::<c_float>\(e, f\.smoke_framelength\) = 0\.05;/*at::<c_float>(e, f.smoke_framelength) = 0.5;/'
-	'KILL|bone avelocity from the angle|s/\*at::<Vec3>\(e, f\.missile_avelocity\) = g_vector\(OFS_PARM2\);/*at::<Vec3>(e, f.missile_avelocity) = g_vector(OFS_PARM3);/'
+	'INIT|flame frame length 0.5|s/\*at::<c_float>\(e, f\.smoke_framelength\) = 0\.05;/*at::<c_float>(e, f.smoke_framelength) = 0.5;/'
+	'INIT|bone avelocity from the angle|s/copy_parm_vec\(2, e, f\.missile_avelocity\)/copy_parm_vec(3, e, f.missile_avelocity)/'
 	'KILL|still tripmine lasts 10s|s/CE_TRIPMINESTILL \{ 70\.0 \}/CE_TRIPMINESTILL { 10.0 }/'
 	'KILL|three-bolt volley all active|s/if bolts == 3 \{ 7 \} else \{ 31 \}/if bolts == 3 { 31 } else { 31 }/'
 	'KILL|multieffect keeps the id count|s/    MULTI_EFFECT_ID_COUNT = 0;\n//'
@@ -73,8 +73,8 @@ mutants=(
 	'KILL|expire_time may round to sv.time (#1156)|s/    if t as c_double <= \*f\.time \{\n        t = next_up\(t\);\n    \}\n//'
 	'KILL|expire_time stepped down, not up (#1156)|s/f32::from_bits\(if x > 0\.0 \{ bits \+ 1 \} else \{ bits - 1 \}\)/f32::from_bits(if x > 0.0 { bits - 1 } else { bits + 1 })/'
 	'KILL|multieffect slot not cleared (#1156)|s/        \/\/ #1156: cleared, so nothing of the slot.s last effect carries over\.\n        ptr::write_bytes\(e, 0, f\.effect_size\);\n//'
-	'KILL|bad starteffect type claims its slot (#1156)|s/(    ptr::write_bytes\(e, 0, f\.effect_size\);\n)/$1    *at::<c_int>(e, f.kind) = effect as c_int;\n/'
-	'KILL|bad starteffect type sets the return (#1156)|s/(    ptr::write_bytes\(e, 0, f\.effect_size\);\n)/$1    *(*f.globals).add(OFS_RETURN) = idx as c_float;\n/'
+	'KILL|bad starteffect type claims its slot (#1156)|s/    match effect as c_int \{/    *at::<c_int>(e, f.kind) = effect as c_int;\n    match effect as c_int {/'
+	'KILL|bad starteffect type sets the return (#1156)|s/    match effect as c_int \{/    *(*f.globals).add(OFS_RETURN) = idx as c_float;\n    match effect as c_int {/'
 	'KILL|line tails never saved (#1156, #1173)|s/if fields\.iter\(\)\.any\(\|&o\| float_set\(e, o\)\) \{/if false {/'
 	'KILL|line tails saved when unset (#1156, #1173)|s/if fields\.iter\(\)\.any\(\|&o\| float_set\(e, o\)\) \{/if true {/'
 	'KILL|a tail saved by its first field alone (#1156)|s/if fields\.iter\(\)\.any\(/if fields[..1].iter().any(/'
@@ -87,7 +87,7 @@ mutants=(
 	'KILL|tail last field without its newline (#1156)|s/(\{ c")%f\\n("\.as_ptr\(\) \};\n\s+fprintf)/$1%f $2/'
 	'KILL|smoke tail is the frame length (#1173)|s/Tail::Smoke => \(\[f\.smoke_frame, /Tail::Smoke => ([f.smoke_framelength, /'
 	'KILL|smoke saved without its frame again (#1173)|s/visit\(Saved::End\(f\.smoke_framelength, Tail::Smoke\)\)/visit(Saved::FloatLine(f.smoke_framelength))/'
-	'KILL|bone spin from PARM4 again (#1201)|s/\*at::<Vec3>\(e, f\.missile_avelocity\) = g_vector\(OFS_PARM2\);/*at::<Vec3>(e, f.missile_avelocity) = g_vector(OFS_PARM4);/'
+	'INIT|bone spin from PARM4 again (#1201)|s/copy_parm_vec\(2, e, f\.missile_avelocity\)/copy_parm_vec(4, e, f.missile_avelocity)/'
 	'KILL|a repeated load index keeps the old slot (#1173)|s/        \/\/ #1173: a repeated index starts from a clear slot\.\n        ptr::write_bytes\(e, 0, f\.effect_size\);\n//'
 	'KILL|expire_time added in float|s/\(\*f\.time \+ seconds\) as c_float/(*f.time as c_float + seconds as c_float)/'
 	'KILL|CE_FLOOR_EXPLOSION3 fatal again (#1156)|s/if effect as c_int == CE_FLOOR_EXPLOSION3 \{/if effect as c_int == CE_FLOOR_EXPLOSION3 + 256 {/'
@@ -95,7 +95,7 @@ mutants=(
 	'KILL|dropped start returns slot 0 (#1156)|s/\.add\(OFS_RETURN\) = -1\.0;/.add(OFS_RETURN) = 0.0;/'
 	'KILL|drop warns every time (#1156)|s/            FLOOR_EXPLOSION3_WARNED = true;\n//'
 	'KILL|drop never warns (#1156)|s/if !FLOOR_EXPLOSION3_WARNED \{/if FLOOR_EXPLOSION3_WARNED {/'
-	'KILL|drop clears the slot the scan finds (#1156)|s/(        \*\(\*f\.globals\)\.add\(OFS_RETURN\) = -1\.0;)/        let i = free_slot();\n        if i < f.max_effects { ptr::write_bytes(slot(i), 0, f.effect_size); }\n$1/'
+	'KILL|drop clears the slot the scan finds (#1156)|s/(        \*\(\*f\.globals\)\.add\(OFS_RETURN\) = -1\.0;)/        let i = init::free_slot(f.kind, f.expire_time);\n        if i < f.max_effects { ptr::write_bytes(slot(i), 0, f.effect_size); }\n$1/'
 	'KILL|NUM_FOR_EDICT given the global as a number|s/NUM_FOR_EDICT\(\(\*facts\(\)\.edicts\)\.wrapping_offset\(g_int\(ofs\) as isize\)\)/NUM_FOR_EDICT((*facts().edicts).wrapping_offset(g_int(ofs) as isize * 4))/'
 )
 
@@ -106,6 +106,7 @@ for i in "${!mutants[@]}"; do
 	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
 	restore
 	src=$host
+	if [ "$kind" = INIT ]; then src=$init; fi
 	if [ "$kind" = WIRE ]; then src=$wire; fi
 	orig="$work/${src##*/}"
 	perl -0pi -e "$subst" "$src"
