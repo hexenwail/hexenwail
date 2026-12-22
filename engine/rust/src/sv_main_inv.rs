@@ -20,9 +20,8 @@
 // moved verbatim into engine/rust/sv_main/tests/sv_main_inv_h2.c.
 //
 // Hexen II only, like the other sv_main_* slices.  The layouts, the constants
-// and the globals come through engine/rust/sv_main_target.c.  HexenWorld's
-// server has its own C SV_GetLevelname and SV_SaveSpawnparms (sv_init.c) and
-// none of the rest.
+// and globals come through engine/rust/sv_main_target.c. HexenWorld shares
+// the level title resolver but has its own spawn parms in sv_spawn_hw.rs.
 //
 // THE STDIO FUNCTIONS CALL THE C LIBRARY
 //
@@ -123,6 +122,9 @@
 use core::ffi::{c_char, c_int, c_void};
 
 use crate::c_cast::cvt_c;
+
+#[path = "sv_levelname.rs"]
+mod levelname;
 
 /// sv_main_target.h's `sv_main_inv_facts_t`.
 #[repr(C)]
@@ -447,17 +449,9 @@ pub unsafe extern "C" fn INV_UpdateExItem(
 
 // ---- the level name and the spawn parms --------------------------------------
 
-/// `SV_GetLevelname`: strings.txt's entry for the world's `message`, when it
-/// is 1..=host_string_count, else the world's `netname`.
 #[no_mangle]
 pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
-    let f = facts();
-    let v = SvMain_Edicts().add(f.edict_v);
-    let idx = cvt_c(*(v.add(f.v_message) as *const f32));
-    if idx > 0 && idx <= SvMain_HostStringCount() {
-        return Host_GetString(idx - 1);
-    }
-    PR_GetString(*(v.add(f.v_netname) as *const c_int))
+    levelname::resolve(SvMain_Edicts().add(facts().edict_v), || SvMain_HostStringCount())
 }
 
 /// `SV_SaveSpawnparms`: svs.serverflags from the progs global; the client
