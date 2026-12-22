@@ -1339,25 +1339,7 @@ unsafe fn vf3(ent: *mut u8, member: usize, i: usize) -> f32 {
     *ent.add(facts().edict_v + member).cast::<f32>().add(i)
 }
 
-/// The C's PV leaf test: whether any of the edict's `num_leafs` leafs has
-/// its bit set in `pvs`.  A num_leafs of 0 (or below) is not visible only
-/// when the loop counter ends equal to it: 0 is invisible, a negative count
-/// visible, as in C.
-#[inline(always)]
-unsafe fn touches_pvs(ent: *mut u8, pvs: *const u8) -> bool {
-    let w = facts();
-    let n = *ent.add(w.edict_num_leafs).cast::<c_int>();
-    let leafnums = ent.add(w.edict_leafnums).cast::<c_int>();
-    let mut i: c_int = 0;
-    while i < n {
-        let l = *leafnums.add(i as usize);
-        if *pvs.wrapping_offset((l >> 3) as isize) as c_int & (1 << (l & 7)) != 0 {
-            break;
-        }
-        i += 1;
-    }
-    i != n
-}
+use visibility::touches_pvs;
 
 /// `dmMode.integer == DM_SIEGE && SV_PROGS_HAVE_SIEGE`.
 #[inline(always)]
