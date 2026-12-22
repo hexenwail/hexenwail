@@ -40,8 +40,7 @@
 use core::ffi::{c_char, c_int, c_void};
 
 use crate::movement::{rotate_pair, rotated};
-use crate::c_cast::cvt_c;
-use crate::world_hull::{facts, v, SV_HullForEntity};
+use crate::world_hull::{facts, flags, prog_to_edict, v, World_SvEdicts, SV_HullForEntity};
 use crate::world_link::{areanodes, AreaNode};
 use crate::world_trace::{Hull, Trace, TracePlane, SV_HullPointContents, SV_RecursiveHullCheck};
 
@@ -55,7 +54,6 @@ extern "C" {
     static pr_edict_size: c_int;
     fn CON_Printf(flags: core::ffi::c_uint, fmt: *const c_char, ...);
     fn PR_GetString(num: c_int) -> *const c_char;
-    fn World_SvEdicts() -> *mut u8;
     fn World_SvTime() -> f64;
     fn World_SvWorldModel() -> *mut u8;
 }
@@ -91,12 +89,6 @@ pub(crate) unsafe fn world_hull(i: usize) -> *mut Hull {
     World_SvWorldModel()
         .add(facts().model_hulls + i * facts().hull_size)
         .cast::<Hull>()
-}
-
-/// `PROG_TO_EDICT(e)`: `(edict_t *)((byte *)sv.edicts + e)`.
-#[inline(always)]
-unsafe fn prog_to_edict(e: c_int) -> *mut u8 {
-    World_SvEdicts().wrapping_offset(e as isize)
 }
 
 /// A zero trace_t, as `memset (&trace, 0, sizeof(trace_t))` leaves it.
@@ -325,7 +317,7 @@ unsafe fn sv_clip_to_links(mut node: *mut AreaNode, clip: *mut MoveClip) {
                 }
             }
 
-            let trace = if (cvt_c(*v(touch, f.v_flags)) & f.fl_monster) != 0 {
+            let trace = if (flags(touch) & f.fl_monster) != 0 {
                 sv_clip_move_to_entity(
                     touch,
                     (*clip).start,

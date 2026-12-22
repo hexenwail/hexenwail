@@ -138,9 +138,8 @@ pub struct WorldTargetFacts {
 extern "C" {
     static World_TargetFacts: WorldTargetFacts;
     fn World_SvModels() -> *mut *mut u8;
-    // HexenWorld has no pentacle rule, so its arm never reads sv.edicts.
-    #[cfg_attr(feature = "world_trace_hw", allow(dead_code))]
-    fn World_SvEdicts() -> *mut u8;
+    #[cfg(any(not(feature = "world_trace_hw"), feature = "world_link"))]
+    pub(crate) fn World_SvEdicts() -> *mut u8;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
 
@@ -194,6 +193,25 @@ pub(crate) unsafe fn facts() -> &'static WorldTargetFacts {
 #[inline(always)]
 pub(crate) unsafe fn v(ent: *mut u8, member: usize) -> *mut f32 {
     ent.add(facts().edict_v + member).cast::<f32>()
+}
+
+#[cfg(any(not(feature = "world_trace_hw"), feature = "world_link"))]
+#[inline(always)]
+pub(crate) unsafe fn flags(ent: *mut u8) -> c_int {
+    cvt_c(*v(ent, facts().v_flags))
+}
+
+/// QuakeC entity references are signed byte offsets, not edict indices.
+#[cfg(feature = "world_link")]
+#[inline(always)]
+pub(crate) unsafe fn edict_to_prog(e: *mut u8) -> c_int {
+    (e as isize).wrapping_sub(World_SvEdicts() as isize) as c_int
+}
+
+#[cfg(feature = "world_move")]
+#[inline(always)]
+pub(crate) unsafe fn prog_to_edict(e: c_int) -> *mut u8 {
+    World_SvEdicts().wrapping_offset(e as isize)
 }
 
 /// `hull_t *SV_HullForEntity (edict_t *ent, vec3_t mins, vec3_t maxs,
@@ -288,7 +306,7 @@ pub unsafe extern "C" fn SV_HullForEntity(
             *offset.add(i) = (*hull).clip_mins[i] - *mins.add(i);
         }
         #[cfg(not(feature = "world_trace_hw"))]
-        if (cvt_c(*v(move_ent, f.v_flags)) & f.fl_monster) != 0
+        if (flags(move_ent) & f.fl_monster) != 0
             && (*offset.add(0) != 0.0 || *offset.add(1) != 0.0)
         {
             *offset.add(0) = 0.0;

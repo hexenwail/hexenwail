@@ -48,8 +48,7 @@ use core::ffi::{c_char, c_int, c_uint};
 
 use crate::link_ops::{ClearLink, InsertLinkBefore, LinkC, RemoveLink};
 use crate::mathlib::{BoxOnPlaneSide, MPlane};
-use crate::c_cast::cvt_c;
-use crate::world_hull::{facts, v, SV_InitBoxHull};
+use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts, SV_InitBoxHull};
 
 /// `CONTENTS_SOLID`, common/bspfile.h.
 const CONTENTS_SOLID: c_int = -2;
@@ -76,7 +75,6 @@ extern "C" {
     /// header.
     static mut sv_areanodes: [AreaNode; AREA_NODES];
 
-    fn World_SvEdicts() -> *mut u8;
     fn World_SvWorldModel() -> *mut u8;
     fn World_SvTime() -> f64;
     fn World_GlobalSelf() -> *mut c_int;
@@ -108,12 +106,6 @@ pub(crate) unsafe fn areanodes() -> *mut AreaNode {
 #[inline(always)]
 unsafe fn edict_from_area(l: *mut LinkC) -> *mut u8 {
     l.cast::<u8>().wrapping_sub(facts().edict_area)
-}
-
-/// `EDICT_TO_PROG(e)`: `(byte *)e - (byte *)sv.edicts`, stored to an int.
-#[inline(always)]
-unsafe fn edict_to_prog(e: *mut u8) -> c_int {
-    (e as isize).wrapping_sub(World_SvEdicts() as isize) as c_int
 }
 
 /// `mnode_t` members, through the facts.
@@ -419,7 +411,7 @@ pub unsafe extern "C" fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int) {
 
     // to make items easier to pick up and allow them to be grabbed off of
     // shelves, the abs sizes are expanded
-    if (cvt_c(*v(ent, f.v_flags)) & f.fl_item) != 0 {
+    if (flags(ent) & f.fl_item) != 0 {
         *absmin.add(0) -= 15.0;
         *absmin.add(1) -= 15.0;
         *absmax.add(0) += 15.0;

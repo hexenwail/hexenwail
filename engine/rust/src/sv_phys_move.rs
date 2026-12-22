@@ -48,10 +48,10 @@ use core::ffi::{c_char, c_int};
 #[cfg(not(feature = "world_trace_hw"))]
 use core::ffi::c_uint;
 
-use crate::sv_phys::{edict_to_prog, free, pf, vi, ClipVelocity, SV_AddGravity, SV_CheckVelocity, SV_FlyMove, SV_PushEntity, SV_RunThink};
-use crate::sv_phys_push::SV_Physics_Pusher;
+use crate::sv_phys::{free, pf, vi, ClipVelocity, SV_AddGravity, SV_CheckVelocity, SV_FlyMove, SV_PushEntity, SV_RunThink};
+use crate::sv_phys_push::{next_edict, SV_Physics_Pusher};
 use crate::c_cast::cvt_c;
-use crate::world_hull::{facts, v};
+use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_PointContents;
 
@@ -65,13 +65,11 @@ const CONTENTS_WATER: c_int = -3;
 extern "C" {
     fn Phys_HostFrametime() -> f64;
     fn Phys_Gravity() -> f32;
-    fn Phys_EdictSize() -> c_int;
     fn Phys_NumEdicts() -> c_int;
     fn Phys_ForceRetouch() -> *mut f32;
     fn Phys_StartFrame() -> c_int;
     fn Phys_WaterSound() -> *const c_char;
 
-    fn World_SvEdicts() -> *mut u8;
     fn World_SvTime() -> f64;
     fn World_GlobalSelf() -> *mut c_int;
     fn World_GlobalOther() -> *mut c_int;
@@ -99,22 +97,6 @@ extern "C" {
     fn Phys_MinTic() -> f32;
     fn Phys_MaxTic() -> f32;
     fn SV_Error(fmt: *const c_char, ...) -> !;
-}
-
-#[inline(always)]
-unsafe fn flags(ent: *mut u8) -> c_int {
-    cvt_c(*v(ent, facts().v_flags))
-}
-
-#[inline(always)]
-unsafe fn next_edict(e: *mut u8) -> *mut u8 {
-    e.add(Phys_EdictSize() as usize)
-}
-
-/// `PROG_TO_EDICT(e)`.
-#[inline(always)]
-unsafe fn prog_to_edict(e: c_int) -> *mut u8 {
-    World_SvEdicts().wrapping_offset(e as isize)
 }
 
 /// `VectorMA (a, host_frametime, b, a)`: `a + host_frametime*b` in double.

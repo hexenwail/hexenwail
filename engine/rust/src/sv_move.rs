@@ -69,7 +69,7 @@ use core::ffi::{c_char, c_int};
 
 use crate::mathlib::anglemod;
 use crate::c_cast::cvt_c;
-use crate::world_hull::{facts, v};
+use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::{world_hull, SV_Move, SV_PointContents};
 use crate::world_trace::{Trace, SV_HullPointContents};
@@ -111,7 +111,6 @@ struct TraceGlobals {
 extern "C" {
     static pr_globals: *mut f32;
 
-    fn World_SvEdicts() -> *mut u8;
     fn World_GlobalSelf() -> *mut c_int;
     fn World_TraceGlobals(out: *mut TraceGlobals);
 
@@ -124,23 +123,6 @@ extern "C" {
     fn rand() -> c_int;
     fn cos(x: f64) -> f64;
     fn sin(x: f64) -> f64;
-}
-
-#[inline(always)]
-unsafe fn flags(ent: *mut u8) -> c_int {
-    cvt_c(*v(ent, facts().v_flags))
-}
-
-/// `PROG_TO_EDICT(e)`.
-#[inline(always)]
-unsafe fn prog_to_edict(e: c_int) -> *mut u8 {
-    World_SvEdicts().wrapping_offset(e as isize)
-}
-
-/// `EDICT_TO_PROG(e)`.
-#[inline(always)]
-unsafe fn edict_to_prog(e: *mut u8) -> c_int {
-    (e as isize).wrapping_sub(World_SvEdicts() as isize) as c_int
 }
 
 /// `vec3_origin`: always zero, and only ever read through these calls.
