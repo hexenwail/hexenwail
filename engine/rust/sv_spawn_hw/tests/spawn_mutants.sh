@@ -3,10 +3,10 @@
 # Copyright (C) 2026 Hexenwail contributors.
 #
 # Proves the sv_spawn_hw differential harness can fail (#1136).  Applies each
-# mutant to sv_spawn_hw.rs or sv_baseline.rs, rebuilds the archive with
+# mutant to sv_spawn_hw.rs or a shared module, rebuilds the archive with
 # sv_spawn_hw, runs run_diff_harness.sh without the coverage pass, and
 # requires it to fail for every mutant except the CONTROL, which only edits a
-# comment and must survive.  Both files are restored on exit.
+# comment and must survive. All sources are restored on exit.
 #
 #   bash engine/rust/sv_spawn_hw/tests/spawn_mutants.sh          # all mutants
 #   bash engine/rust/sv_spawn_hw/tests/spawn_mutants.sh 3 7      # mutants 3 and 7
@@ -20,7 +20,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
 host="$crate/src/sv_spawn_hw.rs"
 baseline="$crate/src/sv_baseline.rs"
-sources=("$host" "$baseline")
+index="$crate/src/sv_model_index.rs"
+sources=("$host" "$baseline" "$index")
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
 for file in "${sources[@]}"; do cp "$file" "$work/"; done
@@ -33,8 +34,8 @@ trap restore EXIT
 # shellcheck disable=SC2016  # perl code, not shell
 mutants=(
 	'CONTROL|a comment changes|s/No retail map comes near it\./No retail map is anywhere near it./'
-	'KILL|SV_ModelIndex matches on a difference|s/if strcmp\(entry, name\) == 0 \{/if strcmp(entry, name) != 0 {/'
-	'KILL|SV_ModelIndex gives 1 for no name|s/    if name\.is_null\(\) \|\| \*name == 0 \{\n        return 0;/    if name.is_null() || *name == 0 {\n        return 1;/'
+	'INDEX|SV_ModelIndex matches on a difference|s/if strcmp\(entry, name\) == 0 \{/if strcmp(entry, name) != 0 {/'
+	'INDEX|SV_ModelIndex gives 1 for no name|s/\Qreturn Some(0);\E/return Some(1);/'
 	'KILL|SV_FlushSignon flushes one byte later|s/\(\*signon\)\.maxsize - 100/(*signon).maxsize - 99/'
 	'KILL|SV_FlushSignon allows one more buffer|s/if num == f\.max_signon - 1 \{/if num == f.max_signon {/'
 	'BASELINE|baseline scale multiplied in float|s/\Qscale as f64 * 100.0\E/(scale * 100.0) as f64/'
@@ -66,6 +67,7 @@ for i in "${!mutants[@]}"; do
 	restore
 	src=$host
 	if [ "$kind" = BASELINE ]; then src=$baseline; fi
+	if [ "$kind" = INDEX ]; then src=$index; fi
 	orig="$work/${src##*/}"
 	perl -0pi -e "$subst" "$src"
 	if cmp -s "$orig" "$src"; then

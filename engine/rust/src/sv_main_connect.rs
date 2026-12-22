@@ -73,6 +73,9 @@ use crate::msg_io::{
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_main_sound::{js_protocol19, write_angle, SvMain_JSProtocol19, SV_MaxDatagram, SV_MaxReliableMessage};
 
+#[path = "sv_model_index.rs"]
+mod model_index;
+
 #[path = "sv_baseline.rs"]
 mod baseline;
 type BaselineField = u8;
@@ -858,38 +861,19 @@ pub unsafe extern "C" fn SV_CheckForNewClients() {
 
 /// SV_ModelIndex: the precache index of a model name, 0 for NULL, empty,
 /// or not precached (with a console line naming the miss).
-/// #[no_mangle]: called from host_cmd.c, pr_cmds.c, HexenWorld's
-/// host_cmd.c, and (once merged) slice C's Rust module.
 #[no_mangle]
 pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
-    let f = facts();
-    if name.is_null() || *name == 0 {
-        return 0;
-    }
-    let precache = SvMain_ModelPrecache();
-    let mut i = 0;
-    while i < f.max_models {
-        let s = *precache.add(i as usize);
-        if s.is_null() {
-            break;
-        }
-        if strcmp(s, name) == 0 {
-            return i;
-        }
-        i += 1;
-    }
-    // The `||` short-circuits: at i == max_models the array is full and
-    // precache[i] is never read, as in C.
-    if i == f.max_models || (*precache.add(i as usize)).is_null() {
+    if let Some(i) = model_index::lookup(name, SvMain_ModelPrecache()) {
+        i
+    } else {
         CON_Printf(
             PRINT_NORMAL,
             c"%s: model %s not precached\n".as_ptr(),
             c"SV_ModelIndex".as_ptr(),
             name,
         );
-        return 0;
+        0
     }
-    i
 }
 
 /// SV_ReserveSignonSpace: make room for a signon record of `length` bytes
