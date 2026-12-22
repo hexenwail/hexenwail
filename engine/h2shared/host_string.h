@@ -26,8 +26,8 @@ extern	int		host_string_count;
 
 #ifndef H2W
 char *Host_LoadGameTable (const char *name, qboolean use_malloc, unsigned int *path, long *size);
-#endif
 void Host_LoadStrings (void);
+#endif
 void Host_ClearStrings (void);
 int Host_ParseStrings (char *data, qboolean caret_newlines);
 qboolean Host_LoadHWStrings (void);	/* HexenWorld's table, never data1's */

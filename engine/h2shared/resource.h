@@ -21,24 +21,12 @@
 
 // String
 //
-#if defined(H2W)
-#define SPLASH_STR	"Starting HexenWorld..."
-#define RES_STRING	"HexenWorld"
-//#elif defined(H2MP)
-//#define SPLASH_STR	"Starting Hexen II+..."
-//#define RES_STRING	"HexenII"
-#else
 #define SPLASH_STR	"Starting Hexen II..."
 #define RES_STRING	"HexenII"
-#endif
 
 // Bitmap
 //
-#if defined(H2W)
-#define SPLASH_BMP	"../../resource/hexenworld.bmp"
-#else
 #define SPLASH_BMP	"../resource/hexen2.bmp"
-#endif
 
 #endif	/* __HX2_RESOURCE_H */
 

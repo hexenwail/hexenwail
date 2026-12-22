@@ -234,16 +234,8 @@ static int	num_wmodes;
 static int	*nummodes;
 static int	bpp = 32;
 
-#if defined(H2W)
-#	define WM_TITLEBAR_TEXT	"HexenWorld"
-#	define WM_ICON_TEXT	"HexenWorld"
-//#elif defined(H2MP)
-//#	define WM_TITLEBAR_TEXT	"Hexen II+"
-//#	define WM_ICON_TEXT	"HEXEN2MP"
-#else
 #	define WM_TITLEBAR_TEXT	"Hexen II"
 #	define WM_ICON_TEXT	"HEXEN2"
-#endif
 
 typedef struct {
 	int	red,
@@ -3137,9 +3129,6 @@ static void VID_ChangeVideoMode (int newmode)
 	// R_Init() stuff:
 	R_InitParticleTexture();
 	R_InitExtraTextures ();
-#if defined(H2W)
-	R_InitNetgraphTexture();
-#endif	/* H2W */
 	Sbar_Init();
 	/* The static set is complete here; the map's textures and the font
 	 * overrides come after it (#785). */
@@ -4083,7 +4072,6 @@ void VID_ToggleFullscreen (void)
 }
 
 
-#ifndef H2W /* unused in hexenworld */
 void D_ShowLoadingSize (void)
 {
 #if defined(DRAW_PROGRESSBARS)
@@ -4109,7 +4097,6 @@ void D_ShowLoadingSize (void)
 	glDrawBuffer_fp (GL_BACK);
 #endif	/* DRAW_PROGRESSBARS */
 }
-#endif
 
 
 //========================================================

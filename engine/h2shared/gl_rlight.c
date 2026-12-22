@@ -104,11 +104,7 @@ static void R_RenderDlight (dlight_t *light, bubble_view_t *view)
 	}
 	else
 	{
-#ifndef H2W
 		GL_ImmColor3f(0.2, 0.1, 0.0);
-#else
-		GL_ImmColor3f(0.2, 0.1, 0.05);
-#endif
 	}
 
 	for (i = 0; i < 3; i++)

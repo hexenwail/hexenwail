@@ -30,3 +30,17 @@ static void SCR_UpdateConsoleHeight (qboolean open)
 	else
 		scr_con_current = q_max (scr_con_current - step, scr_conlines);
 }
+
+/* Both protocols publish signon to the same client state. A map-load error
+ * can leave key_dest at key_game with the console forced up, so resync text
+ * input here rather than waiting for another Key_SetDest. */
+static inline qboolean SCR_PrepareConsole (qboolean loading)
+{
+	Con_CheckResize ();
+	if (loading)
+		return false;
+	con_forcedup = !cl.worldmodel || cls.signon != SIGNONS;
+	Key_UpdateTextInputMode ();
+	SCR_UpdateConsoleHeight (Key_GetDest () == key_console);
+	return true;
+}

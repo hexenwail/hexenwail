@@ -459,10 +459,6 @@ qpic_t	*Draw_CachePic (const char *path)
 		memcpy (menuplyr_pixels[3], dat->data, dat->width*dat->height);
 	else if (!strcmp (path, "gfx/menu/netp5.lmp"))
 		memcpy (menuplyr_pixels[4], dat->data, dat->width*dat->height);
-#if defined (H2W)
-	else if (!strcmp (path, "gfx/menu/netp6.lmp"))
-		memcpy (menuplyr_pixels[5], dat->data, dat->width*dat->height);
-#endif
 
 	pic->pic.width = dat->width;
 	pic->pic.height = dat->height;
@@ -1106,9 +1102,6 @@ static void Draw_ReinitTextures (void)
 	// Reload the particle texture
 	R_InitParticleTexture();
 	R_InitExtraTextures ();
-#ifdef H2W
-	R_InitNetgraphTexture();
-#endif
 
 	// Reload the map's textures
 	if (cls.state == ca_active)
@@ -1155,9 +1148,6 @@ void Draw_ReInit (void)
 	// Reload the particle texture
 	R_InitParticleTexture();
 	R_InitExtraTextures ();
-#ifdef H2W
-	R_InitNetgraphTexture();
-#endif
 	Draw_CheckStaticSet ("Draw_ReInit");
 	/* After the last static: see Draw_ApplyExternalFonts.  #785 */
 	Draw_ApplyExternalFonts ();
@@ -2409,11 +2399,6 @@ void Draw_ConsoleBackground (int lines)
 	alpha *= cap;
 
 	Draw_ConsolePic (lines, ofs, conback, alpha);
-
-#if defined(H2W)
-	if (cls.download)
-		return;
-#endif	/* H2W */
 
 	Draw_ConsoleVersionInfo (lines);
 }
@@ -3696,10 +3681,8 @@ static GLuint GL_LoadTextureEx (const char *identifier, byte *data, int width, i
 	byte		wateralpha;
 	gltexture_t	*glt;
 
-#if !defined (H2W)
 	if (cls.state == ca_dedicated)
 		return GL_UNUSED_TEXTURE;
-#endif
 
 	if (cimg)
 	{

@@ -23,6 +23,7 @@
 // HEADER FILES ------------------------------------------------------------
 
 #include "quakedef.h"
+#include "pr_server.h"
 #include "q_ctype.h"
 
 // MACROS ------------------------------------------------------------------
@@ -150,9 +151,6 @@ static const char *pr_opnames[] =
 void PR_ExecuteProgram (func_t fnum, const char *funcname)
 {
 	eval_t		*ptr, *a, *b, *c;
-#ifdef H2W
-#define PR_InQuakeCode() false
-#endif
 	dstatement_t	*st;
 	dfunction_t	*f, *newf;
 	edict_t		*ed;
@@ -570,7 +568,7 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 		pr_argc = st->op - OP_CALL0;
 		/* Quake's compiler has already stored every argument in OFS_PARMn.
 		 * Hexen II passes the first two in b and c, even in v6 programs. */
-		if (pr_argc && !PR_InQuakeCode ())
+		if (pr_argc && !PF_QuakeProgs ())
 		{
 			if (pr_argc >= 2)
 				VectorCopy(c->vector, G_VECTOR(OFS_PARM1));
@@ -642,7 +640,7 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 			PR_RunError("OP_STATE in client progs");
 		}
 		ed = PROG_TO_EDICT(*sv_globals.self);
-		ed->v.nextthink = *sv_globals.time + (PR_InQuakeCode () ? 0.1 : HX_FRAME_TIME);
+		ed->v.nextthink = *sv_globals.time + (PF_QuakeProgs () ? 0.1 : HX_FRAME_TIME);
 		ed->v.frame = a->_float;
 		ed->v.think = b->function;
 		break;
@@ -1122,11 +1120,8 @@ void PR_Profile_f (void)
 	int		tally;
 	const char	*s;
 
-#ifndef H2W
-	if (!sv.active) return;
-#else
-	if (sv.state != ss_active) return;
-#endif
+	if (!PR_ServerActive ())
+		return;
 
 	byHC = false;
 	funcCount = 10;

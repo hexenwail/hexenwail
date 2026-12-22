@@ -1690,11 +1690,6 @@ void Draw_ConsoleBackground (int lines)
 
 	trans_level = 0;
 
-#if defined(H2W)
-	if (cls.download)
-		return;
-#endif
-
 	Draw_ConsoleVersionInfo (lines);
 }
 
@@ -2021,10 +2016,8 @@ void Draw_BeginDisc (void)
 {
 	static int disc_idx = 0;
 
-#ifndef H2W
 	if (loading_stage)
 		return;
-#endif
 	if (!draw_disc[disc_idx])
 		return;
 

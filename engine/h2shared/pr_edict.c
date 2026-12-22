@@ -20,21 +20,14 @@
  */
 
 #include "quakedef.h"
+#include "pr_server.h"
 #include "quake_sound.h"
 #include "quake_effects.h"
 #include "q_ctype.h"
 
-#if defined(H2W) && !defined(SERVERONLY)
-#error SERVERONLY not defined for HW server
-#endif
-
 #if !defined(H2W)
-#define SV_MAXCLIENTS	svs.maxclients
-#define SV_ACTIVE	sv.active
 #define SV_CURSKILL	current_skill
 #else
-#define SV_MAXCLIENTS MAX_CLIENTS
-#define SV_ACTIVE	(sv.state == ss_active)
 #define SV_CURSKILL	sv.current_skill
 #endif
 
@@ -1461,23 +1454,26 @@ angles and bad trails.
  * the spawn frame with no client spawned.  So in HexenWorld the relaxation
  * holds only while no client is spawned, and a reuse a client could see
  * waits the normal half second. */
-#if defined(H2W)
-static qboolean ED_RelaxedReuse (const edict_t *e)
+static qboolean ED_CanReuse (const edict_t *e)
 {
-	int	i;
-
+#ifdef H2W
+	int i;
+#endif
+	if (!e->free)
+		return false;
+	if (sv.time - e->freetime > 0.5)
+		return true;
 	if (e->freetime >= 2)
 		return false;
-	for (i = 0; i < MAX_CLIENTS; i++)
+#ifdef H2W
+	for (i = 0; i < SV_MAXCLIENTS; i++)
 	{
 		if (svs.clients[i].state == cs_spawned)
 			return false;
 	}
+#endif
 	return true;
 }
-#else
-#define ED_RelaxedReuse(e)	((e)->freetime < 2)
-#endif
 
 edict_t *ED_Alloc (void)
 {
@@ -1487,9 +1483,7 @@ edict_t *ED_Alloc (void)
 	for (i = SV_MAXCLIENTS + 1 + max_temp_edicts.integer; i < sv.num_edicts; i++)
 	{
 		e = EDICT_NUM(i);
-		// the first couple seconds of server time can involve a lot of
-		// freeing and allocating, so relax the replacement policy
-		if (e->free && (ED_RelaxedReuse (e) || sv.time - e->freetime > 0.5))
+		if (ED_CanReuse (e))
 		{
 			ED_ClearEdict (e);
 			e->spawnwalk = sv_physics_walk;
@@ -1497,23 +1491,20 @@ edict_t *ED_Alloc (void)
 		}
 	}
 
-#if !defined(H2W)
 	if (i == sv_max_edicts)
 	{
+#ifndef H2W
 		SV_Edicts("edicts.txt");
 		Host_Error ("%s: no free edicts", __thisfunc__);
-	}
 #else
-	if (i == sv_max_edicts)
-	{
 		Con_Printf ("WARNING: %s: no free edicts\n", __thisfunc__);
 		i--;	// step on whatever is the last edict
 		e = EDICT_NUM(i);
 		SV_UnlinkEdict(e);
+#endif
 	}
 	else
-#endif
-	sv.num_edicts++;
+		sv.num_edicts++;
 	e = EDICT_NUM(i);
 	ED_ClearEdict (e);
 	e->spawnwalk = sv_physics_walk;
@@ -1530,9 +1521,7 @@ edict_t *ED_Alloc_Temp (void)
 	for (i = SV_MAXCLIENTS + 1, j = 0; j < max_temp_edicts.integer; i++, j++)
 	{
 		e = EDICT_NUM(i);
-		// the first couple seconds of server time can involve a lot of
-		// freeing and allocating, so relax the replacement policy
-		if (e->free && (ED_RelaxedReuse (e) || sv.time - e->freetime > 0.5))
+		if (ED_CanReuse (e))
 		{
 			ED_ClearEdict (e);
 			e->alloctime = sv.time;
@@ -2617,7 +2606,7 @@ void ED_PrintEdicts (void)
 {
 	int		i;
 
-	if (!SV_ACTIVE)
+	if (!PR_ServerActive ())
 		return;
 
 	Con_Printf ("%i entities\n", sv.num_edicts);
@@ -2636,7 +2625,7 @@ static void ED_PrintEdict_f (void)
 {
 	int		i;
 
-	if (!SV_ACTIVE)
+	if (!PR_ServerActive ())
 		return;
 
 	i = atoi (Cmd_Argv(1));
@@ -2660,7 +2649,7 @@ static void ED_Count (void)
 	edict_t	*ent;
 	int	i, active, models, solid, step;
 
-	if (!SV_ACTIVE)
+	if (!PR_ServerActive ())
 		return;
 
 	active = models = solid = step = 0;
@@ -3200,9 +3189,7 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 	return data;
 }
 
-
-extern int entity_file_size;
-
+#ifndef H2W
 /*
 ================
 ED_IsSkillSelector
@@ -3226,8 +3213,6 @@ static qboolean ED_IsSkillSelector (const edict_t *ent)
 	return strcmp (classname, "trigger_setskill") == 0;
 }
 
-
-#ifndef H2W
 /* Use the installed H2 puzzle models, HUD slots and save fields. The
  * pickup and both halves of a linked door must agree on the puzzle id. */
 static void ED_CrossPuzzle (edict_t *ent, const char *field, const char *id)
@@ -5669,6 +5654,26 @@ static void ED_QuakeMapLoading (void)
 }
 #endif
 
+/* Only the listen server has a selected single-player class. The Quake
+ * player has no Hexen II class, so every class's placements are his. */
+static int ED_SinglePlayerExclusions (void)
+{
+#ifndef SERVERONLY
+	if (progs != pr_qplayer_image)
+	{
+		switch (cl_playerclass.integer)
+		{
+		case CLASS_PALADIN: return SPAWNFLAG_NOT_PALADIN;
+		case CLASS_CLERIC: return SPAWNFLAG_NOT_CLERIC;
+		case CLASS_DEMON:
+		case CLASS_NECROMANCER: return SPAWNFLAG_NOT_NECROMANCER;
+		case CLASS_THEIF: return SPAWNFLAG_NOT_THEIF;
+		}
+	}
+#endif
+	return 0;
+}
+
 /*
 ================
 ED_LoadFromFile
@@ -5838,53 +5843,7 @@ void ED_LoadFromFile (const char *data)
 		}
 		else
 		{ // Gotta be single player
-			int		skip;
-
-			if (((int)ent->v.spawnflags & SPAWNFLAG_NOT_SINGLE))
-			{
-				ED_Free (ent);
-				inhibit++;
-				continue;
-			}
-
-			skip = 0;
-
-			#ifndef SERVERONLY
-#if !defined(H2W)
-			/* The Quake player has no Hexen II class, so every class's
-			 * placements are his (#1174). */
-			if (progs != pr_qplayer_image)
-#endif
-			switch (cl_playerclass.integer)
-			{
-			case CLASS_PALADIN:
-				if ((int)ent->v.spawnflags & SPAWNFLAG_NOT_PALADIN) {
-					skip = 1;
-				}
-				break;
-
-			case CLASS_CLERIC:
-				if ((int)ent->v.spawnflags & SPAWNFLAG_NOT_CLERIC) {
-					skip = 1;
-				}
-				break;
-
-			case CLASS_DEMON:
-			case CLASS_NECROMANCER:
-				if ((int)ent->v.spawnflags & SPAWNFLAG_NOT_NECROMANCER) {
-					skip = 1;
-				}
-				break;
-
-			case CLASS_THEIF:
-				if ((int)ent->v.spawnflags & SPAWNFLAG_NOT_THEIF) {
-					skip = 1;
-				}
-				break;
-			}
-			#endif	/* !SERVERONLY */
-
-			if (skip)
+			if ((int)ent->v.spawnflags & (SPAWNFLAG_NOT_SINGLE | ED_SinglePlayerExclusions ()))
 			{
 				ED_Free (ent);
 				inhibit++;
@@ -5996,10 +5955,9 @@ void ED_LoadFromFile (const char *data)
 			ent->v.flags2 = (int)ent->v.flags2 | 8; /* FL_ALIVE */
 			ent->v.experience_value = ent->v.health;
 		}
-#endif
-		#ifdef H2W
+#else
 		SV_FlushSignon();
-		#endif
+#endif
 	}
 
 #ifndef H2W
@@ -7197,11 +7155,10 @@ void PR_LoadProgs (void)
 	/* The Quake player links the same two images as crossover. */
 	if (qplayer)
 		quake = cross = true;
-#endif
-	#if defined(H2W)
+#else
 	char		num[32];
 	dfunction_t	*f;
-	#endif
+#endif
 
 	/* A new image can reuse the previous tables' addresses. */
 	indexed_functions = NULL;
@@ -7213,9 +7170,6 @@ void PR_LoadProgs (void)
 	PR_ResetExtensionQueries ();
 #ifndef H2W
 	SV_ClearPursuit (NULL);
-#endif
-
-#ifndef H2W
 load_image:
 #endif
 	progname = PR_GetProgFilename();
@@ -7698,9 +7652,6 @@ void PR_Init (void)
 	Cvar_RegisterVariable (&pr_checkextension);
 #else
 	Cvar_RegisterVariable (&sv_gamecode);
-#endif
-
-#if !defined(H2W)
 	Cvar_RegisterVariable (&nomonsters);
 	Cvar_RegisterVariable (&sv_enttrace);
 	Cmd_AddCommand ("sv_entfire", SV_EntFire_f);

@@ -72,9 +72,7 @@
 #include "gl_texteff.h"	/* the blood screen (#808) */
 #include "draw.h"
 #include "image.h"
-#if !defined(SERVERONLY) && !defined(H2W)
 #include "cl_csqc.h"
-#endif
 #include <time.h>
 #ifdef PLATFORM_WINDOWS
 #include "winquake.h"
@@ -165,7 +163,6 @@ static	cvar_t	alias_scr_showfps = {"scr_showfps", "0", CVAR_NONE};
 static	cvar_t	alias_scr_clock = {"scr_clock", "0", CVAR_NONE};
 //static	cvar_t	gl_triplebuffer = {"gl_triplebuffer", "0", CVAR_ARCHIVE};
 
-#if !defined(H2W)
 static qboolean	scr_drawloading;
 /* realtime of the last progress, for the 25 s load timeout.  Not wall clock:
  * Sys_MainFrame folds a frame longer than 0.5 s into 0.1 s, so time the
@@ -174,7 +171,6 @@ static qboolean	scr_drawloading;
  * map load fired the timeout at Host_Connect_f's plaque, in single player. */
 static double	scr_disabled_time;
 int		total_loading_size, current_loading_size, loading_stage;
-#endif	/* H2W */
 qboolean	scr_disabled_for_loading;
 qboolean	scr_skipupdate;
 qboolean	block_drawing;
@@ -189,11 +185,7 @@ static void SCR_ScreenHash_f (void);
 static const char	*plaquemessage = "";	// pointer to current plaque message
 
 static void Plaque_Draw (const char *message, qboolean AlwaysDraw);
-#if !defined(H2W)
-/* procedures for the mission pack intro messages and objectives */
-static void Info_Plaque_Draw (const char *message);
 static void Bottom_Plaque_Draw (const char *message);
-#endif	/* H2W */
 
 
 /*
@@ -212,47 +204,6 @@ static int	scr_erase_lines;
 #define	MAXLINES	27
 static int	lines;
 static int	StartC[MAXLINES], EndC[MAXLINES], CorrectionC[MAXLINES];
-
-#if !defined(H2W)
-/* mission pack objectives: */
-#define	MAX_INFO	1024
-static char	infomessage[MAX_INFO];
-
-static void UpdateInfoMessage (void)
-{
-	unsigned int i, check;
-	const char *newmessage;
-
-	q_strlcpy(infomessage, "Objectives:", sizeof(infomessage));
-
-	if (!info_string_count)
-		return;
-
-	for (i = 0; i < 32; i++)
-	{
-		check = (1 << i);
-
-		if (cl.info_mask & check)
-		{
-			newmessage = CL_GetInfoString(i);
-			q_strlcat(infomessage, "@@", sizeof(infomessage));
-			q_strlcat(infomessage, newmessage, sizeof(infomessage));
-		}
-	}
-
-	for (i = 0; i < 32; i++)
-	{
-		check = (1 << i);
-
-		if (cl.info_mask2 & check)
-		{
-			newmessage = CL_GetInfoString(i + 32);
-			q_strlcat(infomessage, "@@", sizeof(infomessage));
-			q_strlcat(infomessage, newmessage, sizeof(infomessage));
-		}
-	}
-}
-#endif	/* H2W */
 
 /*
  * FindTextBreaks splits message into lines of at most Width visible columns
@@ -422,14 +373,12 @@ static void SCR_CheckDrawCenterString (void)
 		return;
 	if (Key_GetDest() != key_game)
 		return;
-#if !defined(H2W)
 	if (intro_playing || scr_centerstring[0] == '_')
 	{
 		Bottom_Plaque_Draw(scr_centerstring[0] == '_' ?
 				   scr_centerstring + 1 : scr_centerstring);
 		return;
 	}
-#endif	/* H2W */
 	SCR_DrawCenterString ();
 }
 
@@ -550,7 +499,6 @@ static void SCR_CalcRefdef (void)
 	else
 		sb_lines = 36;	// FIXME: why not 46, i.e. BAR_TOP_HEIGHT?
 
-#if !defined(H2W)
 	/* Quake's opaque bar sits below the view, as in Ironwail: its canvas
 	 * lines, in the units vid.height counts. */
 	if (SbarQ_Active ())
@@ -561,12 +509,9 @@ static void SCR_CalcRefdef (void)
 		sb_lines = (int)((float) SbarQ_Lines () * h / UI_SBAR_CANVAS_HEIGHT
 				 * vid.height / glheight + 0.5f);
 	}
-#endif
 
-#if !defined(SERVERONLY) && !defined(H2W)
 	if (csqc_active)
 		sb_lines = 0;		// CSQC draws its own HUD
-#endif
 
 	if (cl.intermission)
 		sb_lines = 0;		// intermission is always full screen
@@ -754,28 +699,6 @@ static void SCR_DrawTurtle (void)
 
 /*
 ==============
-SCR_DrawNet
-==============
-*/
-static void SCR_DrawNet (void)
-{
-#if !defined(H2W)
-	if (realtime - cl.last_received_message < 0.3)
-		return;
-#else
-	if (cls.netchan.outgoing_sequence -
-			cls.netchan.incoming_acknowledged < UPDATE_BACKUP-1)
-		return;
-#endif
-	if (cls.demoplayback)
-		return;
-
-	Draw_Pic (scr_vrect.x+64, scr_vrect.y, scr_net);
-}
-
-#if !defined(H2W)
-/*
-==============
 SCR_DrawPointFileLabel
 
 Label the origin of the leak path -- the point qbsp says the inside of the map
@@ -809,7 +732,6 @@ static void SCR_DrawPointFileLabel (void)
 	 * underneath stays readable. */
 	Draw_String ((int)(x - (sizeof(label) - 1) * 4), (int)(y - 12), label);
 }
-#endif	/* !H2W */
 
 /*
 ==============
@@ -1088,7 +1010,6 @@ static void SCR_DrawPause (void)
 	Draw_TransPicCropped ( (vid.width - pic->width)/2, finaly, pic);
 }
 
-#if !defined(H2W)
 #include "scr_loading.inc"
 
 /*
@@ -1197,7 +1118,6 @@ void SCR_EndLoadingPlaque (void)
 	SCR_LoadingEnd ();
 	Con_ClearNotify ();
 }
-#endif	/* H2W */
 
 //=============================================================================
 
@@ -1209,27 +1129,8 @@ SCR_SetUpToDrawConsole
 */
 static void SCR_SetUpToDrawConsole (void)
 {
-	Con_CheckResize ();
-
-#if !defined(H2W)
-	if (scr_drawloading)
-		return;		// never a console with loading plaque
-
-	con_forcedup = !cl.worldmodel || cls.signon != SIGNONS;
-#else
-	con_forcedup = cls.state != ca_active;
-#endif	/* H2W */
-
-	/* con_forcedup is decided here and nowhere else, and it is half of what
-	 * decides where typed characters go -- so re-sync SDL text input with it
-	 * here rather than leaving it to whoever last called Key_SetDest.  A
-	 * Host_Error during a map load is the path that gets reported: it longjmps
-	 * out with key_dest still key_game, the console comes up full height
-	 * carrying the error, and without this the player can press Enter and the
-	 * arrows but cannot type a single letter into it.  uhexen2-lx4m */
-	Key_UpdateTextInputMode ();
-
-	SCR_UpdateConsoleHeight (Key_GetDest() == key_console);
+	if (!SCR_PrepareConsole (scr_drawloading))
+		return;
 
 	if (clearconsole++ < vid.numpages)
 	{
@@ -1495,10 +1396,8 @@ int SCR_ModalMessage (const char *text, float timeout)
 {
 	double	deadline;
 
-#if !defined(H2W)
 	if (cls.state == ca_dedicated)
 		return true;
-#endif	/* H2W */
 
 	/* The loop below waits for a Y/N keypress by blocking, so it only works
 	 * where the target can deliver one while the engine is inside a frame.  A
@@ -1615,7 +1514,6 @@ static void Plaque_Draw (const char *message, qboolean AlwaysDraw)
 	}
 }
 
-#if !defined(H2W)
 static void Info_Plaque_Draw (const char *message)
 {
 	int	i;
@@ -1720,11 +1618,7 @@ static void SB_IntermissionOverlay (void)
 	scr_copyeverything = 1;
 	scr_fullupdate = 0;
 
-#if !defined(H2W)
 	if (cl.gametype == GAME_DEATHMATCH)
-#else
-	if (!cl_siege)
-#endif
 	{
 		Sbar_DeathmatchOverlay ();
 		return;
@@ -1792,7 +1686,6 @@ static void SB_IntermissionOverlay (void)
 	if (i == lines && cl.lasting_time && elapsed >= 20*cl.lasting_time)
 		CL_SetupIntermission (cl.intermission_next);
 }
-#endif	/* H2W */
 
 //=============================================================================
 
@@ -1846,7 +1739,6 @@ static void SCR_TileClear (void)
 
 //=============================================================================
 
-#if !defined(H2W)
 extern double	host_init_start, host_init_end;
 static qboolean	scr_startup_pending = true;
 
@@ -1876,8 +1768,8 @@ static void SCR_StartupPresent (double begin, double present)
 		    (now - host_init_start) * 1000, (begin - host_init_end) * 1000,
 		    (present - begin) * 1000, (now - present) * 1000);
 }
-#endif
 
+#include "scr_overlays.inc"
 
 /*
 ==================
@@ -1892,11 +1784,9 @@ needs almost the entire 256k of stack space!
 */
 void SCR_UpdateScreen (void)
 {
-#if !defined(H2W)
 	qboolean	live = false;
 	qboolean	was_drawloading = scr_drawloading;
 	double		begin = 0, present = 0;
-#endif
 
 	if (block_drawing)
 		return;
@@ -1905,39 +1795,19 @@ void SCR_UpdateScreen (void)
 	scr_copytop = 0;
 	scr_copyeverything = 0;
 
-#if defined(H2W)
-	if (scr_disabled_for_loading)
-		return;
-#else
-	if (scr_disabled_for_loading)
+	if (SCR_LoadingBlocked ())
 	{
-		if (!scr_loadingintick && realtime - scr_disabled_time > 25) {
-		/* this can happen with clients connected to servers
-		 * older than uHexen2-1.5.6 who don't issue an error
-		 * upon changelevel failures. Or, it could happen if
-		 * loading is taking a really long time.
-		 */
-			scr_disabled_for_loading = false;
-			total_loading_size = 0;
-			loading_stage = 0;
-			SCR_LoadingEnd ();
-			Con_Printf ("load timeout.\n");
-		}
-		else if (SCR_LoadingFrameDue ())
-			live = true;
-		else {
+		if (!SCR_LoadingFrameDue ())
 			return;
-		}
+		live = true;
 	}
 
 	if (cls.state == ca_dedicated)
 		return;		// stdout only
-#endif	/* H2W */
 
 	if (!scr_initialized || !con_initialized)
 		return;		// not initialized yet
 
-#if !defined(H2W)
 	/* The plaque is up: draw it again, with its status line, and nothing
 	 * from the world -- a live frame can land mid-precache. */
 	scr_loadinglive = live;
@@ -1945,7 +1815,6 @@ void SCR_UpdateScreen (void)
 		scr_drawloading = true;
 	if (scr_startup_pending)
 		begin = Sys_DoubleTime ();
-#endif
 
 	GL_BeginRendering (&glx, &gly, &glwidth, &glheight);
 	GL_PostProcess_BeginFrame ();
@@ -1967,17 +1836,11 @@ void SCR_UpdateScreen (void)
 	SCR_SetUpToDrawConsole ();
 	r_showfields_edict = 0;	/* a skipped view must not reuse the previous pick */
 
-#if !defined(H2W)
 	if (!scr_loadinglive)
-#endif
 #if FULLSCREEN_INTERMISSIONS
 	/* no need to draw view in fullscreen intermission screens; Quake's
 	 * draw over the view from the intermission camera */
-#if !defined(H2W)
 	if (!cl.intermission || SbarQ_Screens ())
-#else
-	if (!cl.intermission)
-#endif
 #endif
 		V_RenderView ();
 
@@ -1994,11 +1857,6 @@ void SCR_UpdateScreen (void)
 	GL_Set2D ();
 	SCR_TileClear ();	// draw any areas not covered by the refresh
 
-#if defined(H2W)
-	if (r_netgraph.integer)
-		R_NetGraph ();
-#endif	/* H2W */
-
 	if (scr_drawdialog)
 	{
 		Sbar_Draw ();
@@ -2009,24 +1867,8 @@ void SCR_UpdateScreen (void)
 	}
 	else if (cl.intermission && !scr_loadinglive)
 	{
-#if !defined(H2W)
-		/* Quake's player code gets Quake's screens (sbar_quake.c). */
-		if (SbarQ_Screens ())
-			SbarQ_IntermissionScreen ();
-		else
-			SB_IntermissionOverlay();
-		SCR_DrawDemoBar ();
-		if (!(cl.intermission_flags & INTERMISSION_NO_MENUS))
-		{
-			SCR_DrawConsole();
-			M_Draw();
-		}
-
-		if (scr_drawloading)
-			SCR_DrawLoading();
-#endif	/* H2W */
+		SCR_DrawIntermission ();
 	}
-#if !defined(H2W)
 	else if (scr_drawloading)
 	{
 		/* No world (initial map load from main menu): paint the
@@ -2040,7 +1882,6 @@ void SCR_UpdateScreen (void)
 			Draw_FadeScreen ();
 		SCR_DrawLoading ();
 	}
-#endif	/* H2W */
 	else
 	{
 		/* In-game HUD overlays (crosshair, net/ram/turtle/pause icons,
@@ -2063,13 +1904,9 @@ void SCR_UpdateScreen (void)
 			SCR_DrawNet();
 			SCR_DrawTurtle();
 			SCR_DrawPause();
-#if !defined(H2W)
 			SCR_DrawPointFileLabel();
-#endif
 			SCR_CheckDrawCenterString();
-#if !defined(SERVERONLY) && !defined(H2W)
 			if (!CSQC_DrawHud ())
-#endif
 				occupied = Sbar_Draw();
 			SCR_DrawDemoBar ();
 		}
@@ -2096,13 +1933,7 @@ void SCR_UpdateScreen (void)
 		SCR_DrawConsole();
 		M_Draw();
 
-#if !defined(H2W)
-		if (info_up)
-		{
-			UpdateInfoMessage();
-			Info_Plaque_Draw(infomessage);
-		}
-#endif	/* H2W */
+		SCR_DrawObjectives ();
 	}
 
 	V_UpdatePalette ();
@@ -2118,13 +1949,10 @@ void SCR_UpdateScreen (void)
 	}
 #endif
 
-#if !defined(H2W)
 	if (scr_startup_pending)
 		present = Sys_DoubleTime ();
-#endif
 	GL_EndRendering ();
 
-#if !defined(H2W)
 	if (scr_startup_pending && !scr_skipupdate)
 		SCR_StartupPresent (begin, present);
 	if (!scr_startup_pending && !scr_skipupdate)
@@ -2133,6 +1961,5 @@ void SCR_UpdateScreen (void)
 		SCR_LoadingFrameDone ();
 	scr_loadinglive = false;
 	scr_drawloading = was_drawloading;
-#endif
 }
 

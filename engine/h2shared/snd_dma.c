@@ -42,11 +42,6 @@ static void S_Update_ (void);
 void S_StopAllSounds (qboolean clear);
 static void S_StopAllSoundsC (void);
 
-#if defined(H2W)
-/* HexenWorld hack. */
-#define	viewentity	playernum+1
-#endif
-
 // =======================================================================
 // Internal sound data & structures
 // =======================================================================

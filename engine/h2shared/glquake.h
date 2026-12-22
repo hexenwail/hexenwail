@@ -535,12 +535,6 @@ void	GL_OffsetMapParams (float *out);	/* the world offset map mode, depth (#1304
 void	GL_BindMaterialMaps (const texture_t *t);
 void	GL_BindMaterialDefaults (void);
 
-#if defined(H2W)
-extern	cvar_t	r_netgraph;
-extern	cvar_t	r_entdistance;
-extern	cvar_t	r_teamcolor;
-#endif
-
 extern	cvar_t	gl_playermip;
 
 extern	cvar_t	gl_clear;
@@ -766,10 +760,6 @@ void GL_MakeAliasModelDisplayLists (qmodel_t *m, aliashdr_t *hdr);
 
 void R_InitParticleTexture (void);
 void R_InitExtraTextures (void);
-#if defined(H2W)
-void R_NetGraph (void);
-void R_InitNetgraphTexture (void);
-#endif
 
 /* The pointfile path itself is stored in r_part.c, which every renderer
  * compiles, so its declarations live in r_part.h.  Only the drawing below is

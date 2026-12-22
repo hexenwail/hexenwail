@@ -1,8 +1,8 @@
 /*
  * Live loading plaque: a status line and an elapsed-seconds ticker under
  * LOADING, redrawn while the plaque is up.  Textually included by gl_screen.c
- * and the software screen.c, inside their !H2W blocks, so both renderers keep
- * one copy of the throttle and the text.  GitHub #571.
+ * and the software screen.c, so both renderers keep one copy of the timeout,
+ * throttle and text.  GitHub #571.
  *
  * The plaque used to be one frame: SCR_BeginLoadingPlaque drew it and set
  * scr_disabled_for_loading, after which SCR_UpdateScreen drew nothing until
@@ -176,6 +176,21 @@ static void SCR_LoadingEnd (void)
 	 * restores these; it ends the plaque first, so reset them here. */
 	scr_loadinglive = false;
 	scr_drawloading = false;
+}
+
+/* A stalled connection must release the plaque, but not while precache is
+ * drawing a live frame. The two backends present those frames differently. */
+static qboolean SCR_LoadingBlocked (void)
+{
+	if (scr_disabled_for_loading && !scr_loadingintick && realtime - scr_disabled_time > 25)
+	{
+		scr_disabled_for_loading = false;
+		total_loading_size = 0;
+		loading_stage = 0;
+		SCR_LoadingEnd ();
+		Con_Printf ("load timeout.\n");
+	}
+	return scr_disabled_for_loading;
 }
 
 /* SCR_UpdateScreen with the plaque up: draw a live frame now, or not. */

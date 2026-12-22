@@ -152,9 +152,7 @@ static hashindex_t	hash_mod;
 
 static vec3_t	aliasmins, aliasmaxs;
 
-#ifndef H2W
 int		entity_file_size;
-#endif
 
 static qboolean	spr_reload_only = false;
 
@@ -1401,10 +1399,8 @@ bsp_tex_internal:
 		}
 #endif
 
-#if !defined (H2W)
 		if (cls.state == ca_dedicated)
 			continue;
-#endif
 
 		Mod_PrepareBrushTexture (tx, loadmodel->name);
 	}
@@ -1414,10 +1410,8 @@ bsp_tex_internal:
 	 * the lookup as it skips the upload above. */
 	for (i = 0; i < m->nummiptex; i++)
 	{
-#if !defined (H2W)
 		if (cls.state == ca_dedicated)
 			break;
-#endif
 		if (loadmodel->textures[i])
 			loadmodel->textures[i]->texeff_class = TextEff_AnimSurfaceClass (loadmodel->textures[i]->name);
 	}
@@ -1603,21 +1597,10 @@ void Mod_ReloadTextures (void)
 	// Reload player skins
 	if (cls.state == ca_active)
 	{
-		#ifdef H2W
-		player_info_t *s;
-		for (j = 0; j < MAX_CLIENTS; j++)
-		{
-			s = &cl.players[j];
-			if (!s->name[0] || s->spectator)
-				continue;
-			R_TranslatePlayerSkin(j);
-		}
-		#else
 		for (j = 0; j < cl.maxclients && j < cl.num_entities + 1; j++)
 		{
 			R_TranslatePlayerSkin(j);
 		}
-		#endif
 	}
 }
 
@@ -2042,9 +2025,7 @@ static void Mod_LoadEntities (lump_t *l)
 		}
 		else
 		{
-			#ifndef H2W
 			entity_file_size = fs_filesize;
-			#endif
 			loadmodel->entities = ents;
 			Con_DPrintf("Loaded external entity file %s\n", entfilename);
 			return;
@@ -2061,9 +2042,7 @@ _load_embedded:
 	loadmodel->entities = (char *) Hunk_AllocName ( l->filelen + 1, "entities");
 	memcpy (loadmodel->entities, mod_base + l->fileofs, l->filelen);
 	loadmodel->entities[l->filelen] = '\0';
-	#ifndef H2W
 	entity_file_size = l->filelen;
-	#endif
 }
 
 
@@ -2783,13 +2762,6 @@ static void Mod_LoadNodes_V29 (lump_t *l)
 Mod_LoadLeafs
 =================
 */
-#ifdef H2W
-static qboolean Mod_isnotmap(void) {
-	char s[80];
-	q_snprintf (s, sizeof(s), "maps/%s.bsp", Info_ValueForKey(cl.serverinfo,"map"));
-	return (!strcmp(s, loadmodel->name)) ? false : true;
-}
-#endif
 #ifndef ENABLE_BSP2
 #define Mod_LoadLeafs(_l, _v) Mod_LoadLeafs_V29((_l))
 #else
@@ -2806,9 +2778,6 @@ static void Mod_LoadLeafs_BSP2(lump_t *l)
 	dleaf2_t	*in;
 	mleaf_t		*out;
 	int	i, j, count, p;
-	#ifdef H2W
-	qboolean isnotmap = Mod_isnotmap();
-	#endif
 
 	in = (dleaf2_t *)(mod_base + l->fileofs);
 	if (l->filelen % sizeof(*in))
@@ -2849,13 +2818,6 @@ static void Mod_LoadLeafs_BSP2(lump_t *l)
 			for (j = 0; j < out->nummarksurfaces; j++)
 				out->firstmarksurface[j]->flags |= SURF_UNDERWATER;
 		}
-		#ifdef H2W
-		if (isnotmap)
-		{
-			for (j = 0; j < out->nummarksurfaces; j++)
-				out->firstmarksurface[j]->flags |= SURF_DONTWARP;
-		}
-		#endif
 	}
 }
 #endif
@@ -2869,9 +2831,6 @@ static void Mod_ProcessLeafs_V29 (dleaf_t *in, int filelen)
 {
 	mleaf_t		*out;
 	int	i, j, count, p;
-	#ifdef H2W
-	qboolean isnotmap = Mod_isnotmap();
-	#endif
 
 	if (filelen % sizeof(*in))
 		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
@@ -2914,13 +2873,6 @@ static void Mod_ProcessLeafs_V29 (dleaf_t *in, int filelen)
 			for (j = 0; j < out->nummarksurfaces; j++)
 				out->firstmarksurface[j]->flags |= SURF_UNDERWATER;
 		}
-		#ifdef H2W
-		if (isnotmap)
-		{
-			for (j = 0; j < out->nummarksurfaces; j++)
-				out->firstmarksurface[j]->flags |= SURF_DONTWARP;
-		}
-		#endif
 	}
 }
 
@@ -3184,33 +3136,12 @@ static void Mod_MakeHulls (int count)
 	hull->clip_maxs[1] = 16;
 	hull->clip_maxs[2] = 16;
 
-//hydra -changing in MP to '-8 -8 -8', '8 8 8' for pentacles
-/* "MP" is Raven's mission pack, not multiplayer: Portals of Praevus's
- * pentacles take HULL_HYDRA, so the 1.11 Hexen II engine shrank this hull
- * from the original +-40 to +-8.  HexenWorld forked from the engine before
- * that and still builds +-40, hence the H2W arm keeping the old box.  Both
- * are each engine's shipped behaviour; gamecode's constant.hc says the same.
- * GitHub #284. */
 	hull = &loadmodel->hulls[4];
 	hull->clipnodes = loadmodel->clipnodes;
 	hull->firstclipnode = 0;
 	hull->lastclipnode = count-1;
 	hull->planes = loadmodel->planes;
-#ifdef H2W
-	hull->clip_mins[0] = -40;
-	hull->clip_mins[1] = -40;
-	hull->clip_mins[2] = -42;
-	hull->clip_maxs[0] = 40;
-	hull->clip_maxs[1] = 40;
-	hull->clip_maxs[2] = 42;
-#else
-	hull->clip_mins[0] = -8;
-	hull->clip_mins[1] = -8;
-	hull->clip_mins[2] = -8;
-	hull->clip_maxs[0] = 8;
-	hull->clip_maxs[1] = 8;
-	hull->clip_maxs[2] = 8;
-#endif
+	BSP_Hull4Bounds (hull->clip_mins, hull->clip_maxs);
 
 //golem - maybe change to '-28 -28 -40', '28 28 40' for Yakman
 	hull = &loadmodel->hulls[5];
@@ -4276,9 +4207,6 @@ static byte *Mod_PlayerSkin (const char *name, int size)
 	static const char *const models[] = {
 		"models/paladin.mdl", "models/crusader.mdl", "models/necro.mdl",
 		"models/assassin.mdl", "models/succubus.mdl",
-#if defined(H2W)
-		"models/hank.mdl",
-#endif
 	};
 	size_t i;
 
