@@ -2,6 +2,13 @@
 #include "quakedef.h"
 #include "game_rules.h"
 
+/* Player palette: fourteen 256-byte tables per translation group.
+ * Paladin, Assassin and Demoness share the third group. */
+const int color_offsets[MAX_PLAYER_CLASS] =
+{
+	2 * 14 * 256, 0, 14 * 256, 2 * 14 * 256, 2 * 14 * 256
+};
+
 /* Indexed by H2 class ID minus one. HW's sixth class is server-specific;
  * it has no H2 portrait or armor row. */
 const game_class_t game_classes[MAX_PLAYER_CLASS] =
