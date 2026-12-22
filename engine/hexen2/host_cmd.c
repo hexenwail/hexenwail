@@ -25,6 +25,7 @@
 #include "quakedef.h"
 #include "q_ctype.h"
 #include "cl_hw.h"
+#include "game_rules.h"
 
 static	double	old_svtime;
 	/* sv.time of prev. level when changing levels, saved by changelevel2().
@@ -1593,7 +1594,6 @@ static void Host_Name_f (void)
 	MSG_WriteString (&sv.reliable_datagram, host_client->name);
 }
 
-extern const char *ClassNames[MAX_PLAYER_CLASS];	//from menu.c
 static void Host_Class_f (void)
 {
 	float	newClass;
@@ -1602,7 +1602,7 @@ static void Host_Class_f (void)
 	{
 		Con_Printf("\"playerclass\" is %d (\"%s\")\n", cl_playerclass.integer,
 			   (cl_playerclass.integer < 1 || cl_playerclass.integer > MAX_PLAYER_CLASS) ?
-			   "unknown" : ClassNames[cl_playerclass.integer - 1]);
+			   "unknown" : game_classes[cl_playerclass.integer - 1].name);
 		return;
 	}
 	if (Cmd_Argc () == 2)

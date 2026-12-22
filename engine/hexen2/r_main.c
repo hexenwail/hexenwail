@@ -57,18 +57,6 @@ int		r_outofedges;
 byte		*mainTransTable;
 byte		*transTable;	/* the particle table */
 byte		*playerTranslation;
-const int	color_offsets[MAX_PLAYER_CLASS] =
-{
-		2 * 14 * 256,
-		0,
-		1 * 14 * 256,
-		2 * 14 * 256,
-		2 * 14 * 256
-#if defined(H2W)
-		,
-		2 * 14 * 256
-#endif
-};
 
 qboolean	r_dowarp, r_dowarpold, r_viewchanged;
 

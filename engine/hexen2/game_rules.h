@@ -1,0 +1,26 @@
+/* Client rules shared by the H2 and integrated HW presentation paths.
+ * Include after quakedef.h. Class IDs are one-based; zero is not a class. */
+#ifndef GAME_RULES_H
+#define GAME_RULES_H
+
+#define NUM_DIFFLEVELS 4
+
+typedef struct
+{
+	const char *name, *title, *model;
+	const char *difficulty[NUM_DIFFLEVELS];
+	int amulet, bracer, breastplate, helmet;
+} game_class_t;
+
+extern const game_class_t game_classes[MAX_PLAYER_CLASS];
+
+qboolean Game_HasPortals (void);
+qboolean Game_PortalsMod (void);
+const char *Game_StartMap (qboolean intro, const char *override_map,
+			   const char *quake_map, const char *mod_map);
+int Game_ClassLimit (qboolean allow_portals);
+qboolean Game_ClassAvailable (int id);
+int Game_SetupClass (int id);
+int Game_NextClass (int id, int direction, int limit);
+
+#endif

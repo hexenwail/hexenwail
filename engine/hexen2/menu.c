@@ -21,6 +21,7 @@
  */
 
 #include "quakedef.h"
+#include "game_rules.h"
 #include "q_ctype.h"
 #include "bgmusic.h"
 #include "cdaudio.h"
@@ -247,26 +248,6 @@ static void M_ConfirmKey (int key);
 static void M_ConfirmDraw (void);
 static void M_ConfirmAction (confirm_action_t action);
 
-const char *ClassNames[MAX_PLAYER_CLASS] =
-{
-	"Paladin",
-	"Crusader",
-	"Necromancer",
-	"Assassin",
-	"Demoness"
-};
-
-static const char *ClassNamesU[MAX_PLAYER_CLASS] =
-{
-	"PALADIN",
-	"CRUSADER",
-	"NECROMANCER",
-	"ASSASSIN",
-	"DEMONESS"
-};
-
-#define	NUM_DIFFLEVELS		4
-
 /* Quake's four skills, as its start map's halls name them, for a Quake
  * player starting on a map with no such hall (#1174). */
 static const char *QuakeSkillNames[NUM_DIFFLEVELS] =
@@ -275,43 +256,6 @@ static const char *QuakeSkillNames[NUM_DIFFLEVELS] =
 	"NORMAL",
 	"HARD",
 	"NIGHTMARE"
-};
-
-static const char *DiffNames[MAX_PLAYER_CLASS][NUM_DIFFLEVELS] =
-{
-	{	// Paladin
-		"APPRENTICE",
-		"SQUIRE",
-		"ADEPT",
-		"LORD"
-	},
-
-	{	// Crusader
-		"GALLANT",
-		"HOLY AVENGER",
-		"DIVINE HERO",
-		"LEGEND"
-	},
-
-	{	// Necromancer
-		"SORCERER",
-		"DARK SERVANT",
-		"WARLOCK",
-		"LICH KING"
-	},
-
-	{	// Assassin
-		"ROGUE",
-		"CUTTHROAT",
-		"EXECUTIONER",
-		"WIDOW MAKER"
-	},
-	{	// Demoness
-		"LARVA",
-		"SPAWN",
-		"FIEND",
-		"SHE BITCH"
-	}
 };
 
 
@@ -1498,16 +1442,10 @@ static void M_Difficulty_Draw (void)
 		goto cursor;
 	}
 
-	setup_class = cl_playerclass.integer;
-
-	if (setup_class < 1 || setup_class > MAX_PLAYER_CLASS)
-		setup_class = MAX_PLAYER_CLASS;
-	if (setup_class > MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES && !(gameflags & GAME_PORTALS))
-		setup_class = MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
-	setup_class--;
+	setup_class = Game_SetupClass (cl_playerclass.integer) - 1;
 
 	for (i = 0; i < NUM_DIFFLEVELS; ++i)
-		M_DrawBigString (72, 60 + (i * 20), DiffNames[setup_class][i]);
+		M_DrawBigString (72, 60 + (i * 20), game_classes[setup_class].difficulty[i]);
 
 cursor:
 	{ int h = M_MouseToMenuItem(menu_mouse_y, 60, 20, DIFF_ITEMS); if (h >= 0) m_diff_cursor = h; }
@@ -1567,22 +1505,9 @@ static void M_Difficulty_Key (int key)
 
 		//Launch the old mission (on a custom map if so specificied in the command line)
 		int i = COM_CheckParm("-startold");
-		if (i && i < com_argc - 1)
-		{
-			Cbuf_AddText("map ");
-			Cbuf_AddText(com_argv[i + 1]);
-			Cbuf_AddText("\n");
-		}
-		else if (M_QuakeStartMap (NULL))
-			Cbuf_AddText (va("map %s\n", M_QuakeStartMap (NULL)));
-		else
-		{
-			/* mods can set "startmap" in autoexec.cfg */
-			if (startmap.string[0])
-				Cbuf_AddText(va("map %s\n", startmap.string));
-			else
-				Cbuf_AddText("map demo1\n");
-		}
+		const char *map = Game_StartMap (false, i && i < com_argc - 1 ? com_argv[i + 1] : NULL,
+						 M_QuakeStartMap (NULL), startmap.string);
+		Cbuf_AddText (va("map %s\n", map));
 
 		break;
 	default:
@@ -1614,25 +1539,22 @@ static void M_Menu_Class2_f (void)
 }
 
 static int	m_class_cursor;
-#define	CLASS_ITEMS	MAX_PLAYER_CLASS
+
+static int M_ClassLimit (void)
+{
+	return Game_ClassLimit (!DISALLOW_DEMONESS_IN_OLD_GAME || m_enter_portals);
+}
 
 static void M_Class_Draw (void)
 {
-	int	i, f = MAX_PLAYER_CLASS;
-
-	if (! (gameflags & GAME_PORTALS))
-		f = MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
-#if DISALLOW_DEMONESS_IN_OLD_GAME
-	else if (!m_enter_portals)
-		f = MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
-#endif
+	int	i, f = M_ClassLimit ();
 
 	if (m_class_cursor >= f)
 		m_class_cursor = 0;
 
 	ScrollTitle("gfx/menu/title2.lmp");
 	for (i = 0; i < f; ++i)
-		M_DrawBigString (72, 60 + (i * 20), ClassNamesU[i]);
+		M_DrawBigString (72, 60 + (i * 20), game_classes[i].title);
 
 	{ int h = M_MouseToMenuItem(menu_mouse_y, 60, 20, f); if (h >= 0) m_class_cursor = h; }
 	f = (int)(realtime * 10)%8;
@@ -1644,14 +1566,7 @@ static void M_Class_Draw (void)
 
 static void M_Class_Key (int key)
 {
-	int		f = MAX_PLAYER_CLASS;
-
-	if (! (gameflags & GAME_PORTALS))
-		f = MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
-#if DISALLOW_DEMONESS_IN_OLD_GAME
-	else if (!m_enter_portals)
-		f = MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
-#endif
+	int	f = M_ClassLimit ();
 
 	switch (key)
 	{
@@ -1663,24 +1578,12 @@ static void M_Class_Key (int key)
 		break;
 	case K_DOWNARROW:
 		S_LocalSound ("raven/menu1.wav");
-#if ENABLE_OLD_DEMO
-		if (gameflags & GAME_OLD_DEMO)
-			m_class_cursor = (m_class_cursor == CLASS_PALADIN-1) ? CLASS_THEIF-1 : CLASS_PALADIN-1;
-		else
-#endif	/* OLD_DEMO */
-		if (++m_class_cursor >= f)
-			m_class_cursor = 0;
+		m_class_cursor = Game_NextClass (m_class_cursor + 1, 1, f) - 1;
 		break;
 
 	case K_UPARROW:
 		S_LocalSound ("raven/menu1.wav");
-#if ENABLE_OLD_DEMO
-		if (gameflags & GAME_OLD_DEMO)
-			m_class_cursor = (m_class_cursor == CLASS_PALADIN-1) ? CLASS_THEIF-1 : CLASS_PALADIN-1;
-		else
-#endif	/* OLD_DEMO */
-		if (--m_class_cursor < 0)
-			m_class_cursor = f - 1;
+		m_class_cursor = Game_NextClass (m_class_cursor + 1, -1, f) - 1;
 		break;
 
 	case K_ENTER:
@@ -1717,7 +1620,7 @@ static int	m_singleplayer_cursor;
  * entry; uhexen2-4hpt).  LEVELS is always the last row. */
 static int M_SinglePlayer_Items (void)
 {
-	return SINGLEPLAYER_ITEMS + ((gameflags & GAME_PORTALS) ? SP_PORTALS_ITEMS : 0) + 1;
+	return SINGLEPLAYER_ITEMS + (Game_HasPortals () ? SP_PORTALS_ITEMS : 0) + 1;
 }
 #define SP_LEVELS_ROW	(M_SinglePlayer_Items () - 1)
 
@@ -1732,23 +1635,10 @@ static void M_Menu_SinglePlayer_f (void)
 	Cvar_Set ("timelimit", "0");		//put this here to help play single after dm
 }
 
-/* A custom mod rides on Portals data (GAME_PORTALS) but lives in its own
- * gamedir -- it is neither the real Portals mission pack nor the base game.
- * Both NEW and OLD MISSION launch the mod's "startmap" cvar; NEW additionally
- * plays intermission #12 first. For mods we relabel these Portals-specific
- * items for clarity (the big menu font only renders A-Z, space and '/').
- */
-static qboolean M_RunningMod (void)
-{
-	return (gameflags & GAME_PORTALS) &&
-		q_strcasecmp(fs_gamedir_nopath, "portals") != 0 &&
-		q_strcasecmp(fs_gamedir_nopath, "data1") != 0;
-}
-
 static void M_SinglePlayer_Draw (void)
 {
 	int	f;
-	qboolean mod = M_RunningMod();
+	qboolean mod = Game_PortalsMod ();
 
 	if (m_quakestyle)
 	{
@@ -1760,7 +1650,7 @@ static void M_SinglePlayer_Draw (void)
 
 	if (mod)
 		M_DrawBigString (72, 60 + (0 * 20), "START W/ INTRO");
-	else if (gameflags & GAME_PORTALS)
+	else if (Game_HasPortals ())
 		M_DrawBigString (72, 60 + (0 * 20), "NEW MISSION");
 	else
 		M_DrawBigString (72, 60 + (0 * 20), "NEW GAME");
@@ -1768,7 +1658,7 @@ static void M_SinglePlayer_Draw (void)
 	M_DrawBigString (72, 60 + (1 * 20), "LOAD");
 	M_DrawBigString (72, 60 + (2 * 20), "SAVE");
 
-	if (gameflags & GAME_PORTALS)
+	if (Game_HasPortals ())
 	{
 		M_DrawBigString (72, 60 + (3 * 20), mod ? "START" : "OLD MISSION");
 		M_DrawBigString (72, 60 + (4 * 20), mod ? "MOD INTRO" : "PORTALS INTRO");
@@ -1823,7 +1713,7 @@ static void M_SinglePlayer_Key (int key)
 		switch (m_singleplayer_cursor)
 		{
 		case 0:
-			if (gameflags & GAME_PORTALS)
+			if (Game_HasPortals ())
 				m_enter_portals = 1;
 		case 3:
 			if (sv.active)
@@ -1843,7 +1733,7 @@ static void M_SinglePlayer_Key (int key)
 			M_Menu_Save_f ();
 			break;
 		case 4:
-			if (gameflags & GAME_PORTALS)
+			if (Game_HasPortals ())
 			{
 				Key_SetDest (key_game);
 				Cbuf_AddText("playdemo t9\n");
@@ -2677,22 +2567,7 @@ static void M_Menu_Setup_f (void)
 	q_strlcpy(setup_hostname, hostname.string, sizeof(setup_hostname));
 	setup_top = setup_oldtop = (cl_color.integer >> 4) & 15;
 	setup_bottom = setup_oldbottom = cl_color.integer & 15;
-	setup_class = cl_playerclass.integer;
-	if (setup_class < 1 || setup_class > MAX_PLAYER_CLASS)
-		setup_class = MAX_PLAYER_CLASS;
-#if ENABLE_OLD_DEMO
-	if (gameflags & GAME_OLD_DEMO)
-	{
-		if (setup_class != CLASS_PALADIN && setup_class != CLASS_THEIF)
-			setup_class = CLASS_PALADIN;
-	}
-	else
-#endif	/* OLD_DEMO */
-	if (!(gameflags & GAME_PORTALS))
-	{
-		if (setup_class > MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES)
-			setup_class = MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
-	}
+	setup_class = Game_SetupClass (cl_playerclass.integer);
 }
 
 #if defined(H2W_INTEGRATED)
@@ -2751,7 +2626,7 @@ static void M_Setup_Draw (void)
 	M_Print (168, 56, setup_myname);
 
 	M_Print (64, 80, "Current Class: ");
-	M_Print (88, 88, ClassNames[setup_class-1]);
+	M_Print (88, 88, game_classes[setup_class-1].name);
 
 	M_Print (64, 104, "First color patch");
 	M_Print (64, 128, "Second color patch");
@@ -2846,18 +2721,7 @@ static void M_Setup_Key (int k)
 			setup_spectator = !setup_spectator;
 		else if (setup_cursor == 2)
 		{
-#if ENABLE_OLD_DEMO
-			if (gameflags & GAME_OLD_DEMO)
-			{
-				setup_class = (setup_class == CLASS_PALADIN) ? CLASS_THEIF : CLASS_PALADIN;
-				break;
-			}
-#endif	/* OLD_DEMO */
-			setup_class--;
-			if (setup_class < 1)
-				setup_class = MAX_PLAYER_CLASS;
-			if (setup_class > MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES && !(gameflags & GAME_PORTALS))
-				setup_class = MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
+			setup_class = Game_NextClass (setup_class, -1, Game_ClassLimit (true));
 		}
 		else if (setup_cursor == 3)
 			setup_top = setup_top - 1;
@@ -2873,18 +2737,7 @@ forward:
 			setup_spectator = !setup_spectator;
 		else if (setup_cursor == 2)
 		{
-#if ENABLE_OLD_DEMO
-			if (gameflags & GAME_OLD_DEMO)
-			{
-				setup_class = (setup_class == CLASS_PALADIN) ? CLASS_THEIF : CLASS_PALADIN;
-				break;
-			}
-#endif	/* OLD_DEMO */
-			setup_class++;
-			if (setup_class > MAX_PLAYER_CLASS)
-				setup_class = 1;
-			if (setup_class > MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES && !(gameflags & GAME_PORTALS))
-				setup_class = 1;
+			setup_class = Game_NextClass (setup_class, 1, Game_ClassLimit (true));
 		}
 		else if (setup_cursor == 3)
 			setup_top = setup_top + 1;
@@ -8867,7 +8720,7 @@ static void M_Menu_Mods_f (void)
 	}
 	mods_editing = false;
 	mods_error = NULL;
-	mods_portals_toggle = mods_have_portals && (!mods_depth || (gameflags & GAME_PORTALS));
+	mods_portals_toggle = mods_have_portals && (!mods_depth || Game_HasPortals ());
 }
 
 /* Does a separator follow view row `i'?  One rule, read by both the layout
@@ -10904,7 +10757,7 @@ void M_Menu_Quit_f (void)
 
 	LinePos = 0;
 	LineTimes = 0;
-	if (gameflags & GAME_PORTALS)
+	if (Game_HasPortals ())
 	{
 		LineText = CreditTextMP;
 		MaxLines = MAX_LINES_MP;
@@ -10993,7 +10846,7 @@ static void M_Quit_Draw (void)
 		LineTimes++;
 		if (LineTimes >= 2)
 		{
-			if (gameflags & GAME_PORTALS)
+			if (Game_HasPortals ())
 			{
 				MaxLines = MAX_LINES2_MP;
 				LineText = Credit2TextMP;
@@ -11694,23 +11547,7 @@ static void M_Menu_LanConfig_f (void)
 	m_return_onerror = false;
 	m_return_reason[0] = 0;
 
-	setup_class = cl_playerclass.integer;
-	if (setup_class < 1 || setup_class > MAX_PLAYER_CLASS)
-		setup_class = MAX_PLAYER_CLASS;
-#if ENABLE_OLD_DEMO
-	if (gameflags & GAME_OLD_DEMO)
-	{
-		if (setup_class != CLASS_PALADIN && setup_class != CLASS_THEIF)
-			setup_class = CLASS_PALADIN;
-	}
-	else
-#endif	/* OLD_DEMO */
-	if (!(gameflags & GAME_PORTALS))
-	{
-		if (setup_class > MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES)
-			setup_class = MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
-	}
-	setup_class--;
+	setup_class = Game_SetupClass (cl_playerclass.integer) - 1;
 }
 
 
@@ -11741,7 +11578,7 @@ static void M_LanConfig_Draw (void)
 	if (JoiningGame)
 	{
 		M_Print (basex, lanConfig_cursor_table[1], "Class:");
-		M_Print (basex+8*7, lanConfig_cursor_table[1], ClassNames[setup_class]);
+		M_Print (basex+8*7, lanConfig_cursor_table[1], game_classes[setup_class].name);
 
 		M_Print (basex, lanConfig_cursor_table[2], "Search for local games...");
 		M_Print (basex, 156, "Join game at:");
@@ -11855,18 +11692,7 @@ static void M_LanConfig_Key (int key)
 			break;
 
 		S_LocalSound ("raven/menu3.wav");
-#if ENABLE_OLD_DEMO
-		if (gameflags & GAME_OLD_DEMO)
-		{
-			setup_class = (setup_class == CLASS_PALADIN-1) ? CLASS_THEIF-1 : CLASS_PALADIN-1;
-			break;
-		}
-#endif	/* OLD_DEMO */
-		setup_class--;
-		if (setup_class < 0)
-			setup_class = MAX_PLAYER_CLASS -1;
-		if (setup_class > MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES - 1 && !(gameflags & GAME_PORTALS))
-			setup_class = MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES -1;
+		setup_class = Game_NextClass (setup_class + 1, -1, Game_ClassLimit (true)) - 1;
 		break;
 
 	case K_RIGHTARROW:
@@ -11874,18 +11700,7 @@ static void M_LanConfig_Key (int key)
 			break;
 
 		S_LocalSound ("raven/menu3.wav");
-#if ENABLE_OLD_DEMO
-		if (gameflags & GAME_OLD_DEMO)
-		{
-			setup_class = (setup_class == CLASS_PALADIN-1) ? CLASS_THEIF-1 : CLASS_PALADIN-1;
-			break;
-		}
-#endif	/* OLD_DEMO */
-		setup_class++;
-		if (setup_class > MAX_PLAYER_CLASS - 1)
-			setup_class = 0;
-		if (setup_class > MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES - 1 && !(gameflags & GAME_PORTALS))
-			setup_class = 0;
+		setup_class = Game_NextClass (setup_class + 1, 1, Game_ClassLimit (true)) - 1;
 		break;
 
 	default:
@@ -12076,23 +11891,7 @@ static void M_Menu_GameOptions_f (void)
 	if (maxplayers < 2)
 		maxplayers = svs.maxclientslimit;
 
-	setup_class = cl_playerclass.integer;
-	if (setup_class < 1 || setup_class > MAX_PLAYER_CLASS)
-		setup_class = MAX_PLAYER_CLASS;
-#if ENABLE_OLD_DEMO
-	if (gameflags & GAME_OLD_DEMO)
-	{
-		if (setup_class != CLASS_PALADIN && setup_class != CLASS_THEIF)
-			setup_class = CLASS_PALADIN;
-	}
-	else
-#endif	/* OLD_DEMO */
-	if (!(gameflags & GAME_PORTALS))
-	{
-		if (setup_class > MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES)
-			setup_class = MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
-	}
-	setup_class--;
+	setup_class = Game_SetupClass (cl_playerclass.integer) - 1;
 
 	if (oem.integer)
 	{
@@ -12105,7 +11904,7 @@ static void M_Menu_GameOptions_f (void)
 	{
 		if (startepisode < REG_START || startepisode >= OEM_START)
 			startepisode = REG_START;
-		else if (startepisode == MP_START && !(gameflags & GAME_PORTALS))
+		else if (startepisode == MP_START && !Game_HasPortals ())
 			startepisode = REG_START;
 		if (coop.integer && startepisode == DM_START)
 			startepisode = REG_START;
@@ -12164,11 +11963,11 @@ static void M_GameOptions_Draw (void)
 	}
 
 	M_Print (0+8 + 12*8, 108, "Class");
-	M_Print (160+8, 108, ClassNames[setup_class]);
+	M_Print (160+8, 108, game_classes[setup_class].name);
 
 	M_Print (0+8 + 7*8, 116, "Difficulty");
 
-	M_Print (160+8, 116, DiffNames[setup_class][skill.integer]);
+	M_Print (160+8, 116, game_classes[setup_class].difficulty[skill.integer]);
 
 	M_Print (0+8 + 7*8, 124, "Frag Limit");
 	if (fraglimit.integer == 0)
@@ -12262,20 +12061,7 @@ static void M_NetStart_Change (int dir)
 		break;
 
 	case 4:
-#if ENABLE_OLD_DEMO
-		if (gameflags & GAME_OLD_DEMO)
-		{
-			setup_class = (setup_class == CLASS_PALADIN-1) ? CLASS_THEIF-1 : CLASS_PALADIN-1;
-			break;
-		}
-#endif	/* OLD_DEMO */
-		setup_class += dir;
-		if (setup_class < 0)
-			setup_class = MAX_PLAYER_CLASS - 1;
-		else if(setup_class > MAX_PLAYER_CLASS - 1)
-			setup_class = 0;
-		if (setup_class > MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES - 1 && !(gameflags & GAME_PORTALS))
-			setup_class = (dir > 0)? 0 : MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES - 1;
+		setup_class = Game_NextClass (setup_class + 1, dir, Game_ClassLimit (true)) - 1;
 		break;
 
 	case 5:
@@ -12318,12 +12104,12 @@ static void M_NetStart_Change (int dir)
 				startepisode = REG_START;
 			else
 			{
-				if (startepisode == MP_START && !(gameflags & GAME_PORTALS))
+				if (startepisode == MP_START && !Game_HasPortals ())
 					startepisode += dir;
 				if (coop.integer && startepisode == DM_START)
-					startepisode = (dir > 0) ? REG_START : ((gameflags & GAME_PORTALS) ? MP_START : MP_START-1);
+					startepisode = (dir > 0) ? REG_START : (Game_HasPortals () ? MP_START : MP_START-1);
 				if (startepisode < REG_START)
-					startepisode = (coop.integer) ? ((gameflags & GAME_PORTALS) ? MP_START : MP_START-1) : DM_START;
+					startepisode = (coop.integer) ? (Game_HasPortals () ? MP_START : MP_START-1) : DM_START;
 			}
 		}
 		else if (oem.integer)
@@ -13048,13 +12834,9 @@ static void M_MapSkill_Draw (void)
 	ScrollTitle("gfx/menu/title5.lmp");
 	M_PrintWhite ((320 - (int)strlen(mapskill_title) * 8) / 2, 44, mapskill_title);
 
-	cls = cl_playerclass.integer;
-	if (cls < 1 || cls > MAX_PLAYER_CLASS)
-		cls = MAX_PLAYER_CLASS;
-	if (cls > MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES && !(gameflags & GAME_PORTALS))
-		cls = MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
+	cls = Game_SetupClass (cl_playerclass.integer);
 	for (i = 0; i < NUM_DIFFLEVELS; ++i)
-		M_DrawBigString (72, 60 + (i * 20), DiffNames[cls - 1][i]);
+		M_DrawBigString (72, 60 + (i * 20), game_classes[cls - 1].difficulty[i]);
 
 	if (mapskill_canresume)
 	{

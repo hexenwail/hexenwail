@@ -21,6 +21,7 @@
  */
 
 #include "quakedef.h"
+#include "game_rules.h"
 #include "bgmusic.h"
 #include "cdaudio.h"
 #include "cl_muzzle.h"
@@ -660,11 +661,9 @@ static void CL_ParseServerInfo (void)
 		CL_KeepaliveMessage ();
 	}
 
-	player_models[0] = (qmodel_t *)Mod_FindName ("models/paladin.mdl");
-	player_models[1] = !(gameflags & GAME_OLD_DEMO) ? (qmodel_t *)Mod_FindName ("models/crusader.mdl") : NULL;
-	player_models[2] = !(gameflags & GAME_OLD_DEMO) ? (qmodel_t *)Mod_FindName ("models/necro.mdl") : NULL;
-	player_models[3] = (qmodel_t *)Mod_FindName ("models/assassin.mdl");
-	player_models[4] = (gameflags & GAME_PORTALS) ? (qmodel_t *)Mod_FindName ("models/succubus.mdl") : NULL;
+	for (i = 0; i < MAX_PLAYER_CLASS; i++)
+		player_models[i] = Game_ClassAvailable (i + 1) ?
+			(qmodel_t *)Mod_FindName (game_classes[i].model) : NULL;
 
 	/* Always init the 15 standard inventory items — needed for
 	 * the ex_inventory-based HUD regardless of protocol version */
@@ -779,7 +778,7 @@ static void CL_ParseServerInfo (void)
 		Host_LoadStrings();
 	CL_LoadPuzzleStrings();
 	// mission pack, objectives strings
-	if (gameflags & GAME_PORTALS)
+	if (Game_HasPortals ())
 		CL_LoadInfoStrings();
 
 	Hunk_Check ();		// make sure nothing is hurt

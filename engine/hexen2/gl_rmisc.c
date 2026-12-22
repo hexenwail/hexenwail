@@ -20,6 +20,7 @@
  */
 
 #include "quakedef.h"
+#include "game_rules.h"
 #include "screen.h"
 #include "gl_fbo.h"
 #include "gl_matrix.h"
@@ -48,18 +49,6 @@ void Fog_NewMap (void);
 void R_OverbrightChanged (cvar_t *var);
 
 byte			*playerTranslation;
-const int	color_offsets[MAX_PLAYER_CLASS] =
-{
-		2 * 14 * 256,
-		0,
-		1 * 14 * 256,
-		2 * 14 * 256,
-		2 * 14 * 256
-#if defined(H2W)
-		,
-		2 * 14 * 256
-#endif
-};
 
 cvar_t			gl_purge_maptex = {"gl_purge_maptex", "1", CVAR_NONE};
 
@@ -676,9 +665,7 @@ void R_TranslatePlayerSkin (int playernum)
 	//
 	// locate the original skin pixels
 	//
-	// class limit is mission pack dependant
-	s = (gameflags & GAME_PORTALS) ? MAX_PLAYER_CLASS : MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES;
-	if (playerclass >= 1 && playerclass <= s)
+	if (playerclass <= Game_ClassLimit (true))
 		original = player_8bit_texels[playerclass-1];
 	else	original = player_8bit_texels[0];
 

@@ -22,6 +22,7 @@
 
 #include "sdl_inc.h"
 #include "quakedef.h"
+#include "game_rules.h"
 #include "input.h"	/* IN_GetGamepadType for brand-aware glyphs */
 
 char	key_lines[32][MAXCMDLINE];
@@ -1565,20 +1566,9 @@ void Key_Event (int key, qboolean down)
 	{
 		//Launch the new mission (on a custom map if so specificied in the command line)
 		int i = COM_CheckParm("-startnew");
-		if (i && i < com_argc - 1)
-		{
-			Cbuf_AddText("map ");
-			Cbuf_AddText(com_argv[i + 1]);
-			Cbuf_AddText("\n");
-		}
-		else
-		{
-			/* mods can set "startmap" in autoexec.cfg */
-			if (startmap.string[0])
-				Cbuf_AddText(va("map %s\n", startmap.string));
-			else
-				Cbuf_AddText("map keep1\n");
-		}
+		const char *map = Game_StartMap (true, i && i < com_argc - 1 ? com_argv[i + 1] : NULL,
+						 NULL, startmap.string);
+		Cbuf_AddText (va("map %s\n", map));
 	}
 
 // if not a consolekey, send to the interpreter no matter what mode is
