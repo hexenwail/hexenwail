@@ -949,6 +949,17 @@ static void directed_regrouping_case (void)
 		if (memcmp (&tc, &tr, sizeof (tc)) != 0)
 			report ("directed", 2, "the port's trace differs from the C source's on a sub-ulp-normal plane");
 	}
+
+	/* The same point in the pmovetst harness is empty. A single-precision
+	 * dot would put it directly on the plane instead of inside solid. */
+	VectorSet (w.planes[0].normal, 0.6f, 0.8f, 0);
+	w.planes[0].type = 3;
+	w.planes[0].dist = -5;
+	VectorSet (pt, -3, -4, 0);
+	compare_point (&w, 0, pt);
+	compare_trace (&w, 0, 0, 1, pt, pt);
+	if (SV_HullPointContents (&w.hull, 0, pt) != CONTENTS_SOLID)
+		report ("directed", 3, "world query rounded the dot to single precision");
 }
 
 static void floor_check (const char *name, long have, long want)

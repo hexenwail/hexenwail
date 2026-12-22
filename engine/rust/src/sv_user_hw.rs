@@ -12,10 +12,11 @@
 
 use core::ffi::{c_char, c_int};
 
-use crate::mathlib::{AngleVectors, Vec3};
+use crate::mathlib::Vec3;
+use crate::movement::roll;
 use crate::msg_io::UsercmdC;
 use crate::pmove::{movevars, onground, pmove, realtime, waterlevel, watertype, PlayerMove};
-use crate::pmovetst::{dot, player_mins};
+use crate::pmovetst::player_mins;
 
 // Checked by sv_user_hw_target.c against MAX_EDICTS.
 type TouchSet = [u8; 768 / 8];
@@ -113,18 +114,6 @@ fn integer(value: f32) -> c_int {
     value as c_int
 }
 
-unsafe fn calc_roll(angles: Vec3, velocity: Vec3) -> f32 {
-    let mut forward = [0.0; 3];
-    let mut right = [0.0; 3];
-    AngleVectors(angles.as_ptr(), forward.as_mut_ptr(), right.as_mut_ptr(), core::ptr::null_mut());
-    let side = dot(velocity, right);
-    let mut roll = *SvUserHw_RollAngle;
-    if side.abs() < *SvUserHw_RollSpeed {
-        roll = side.abs() * roll / *SvUserHw_RollSpeed;
-    }
-    if side < 0.0 { -roll } else { roll }
-}
-
 unsafe fn apply_input(cmd: &UsercmdC) {
     let f = &SvUserHw_TargetFacts;
     let fixed = *scalar(f.fixangle) != 0.0;
@@ -148,7 +137,7 @@ unsafe fn apply_input(cmd: &UsercmdC) {
             (*angles)[0] = -cmd.angles[0] / 3.0;
             (*angles)[1] = cmd.angles[1];
         }
-        (*angles)[2] = calc_roll(*angles, *vector(f.velocity)) * 4.0;
+        (*angles)[2] = roll(*angles, *vector(f.velocity), *SvUserHw_RollAngle, *SvUserHw_RollSpeed) * 4.0;
     }
     host_frametime = (cmd.msec as f64 * 0.001).min(f.frame_time);
 }

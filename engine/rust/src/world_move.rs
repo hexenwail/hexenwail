@@ -39,7 +39,7 @@
 
 use core::ffi::{c_char, c_int, c_void};
 
-use crate::mathlib::AngleVectors;
+use crate::movement::{rotate_pair, rotated};
 use crate::world_hull::{cvt_c, facts, SV_HullForEntity};
 use crate::world_link::{areanodes, AreaNode};
 use crate::world_trace::{Hull, Trace, TracePlane, SV_HullPointContents, SV_RecursiveHullCheck};
@@ -101,18 +101,6 @@ pub(crate) unsafe fn world_hull(i: usize) -> *mut Hull {
 #[inline(always)]
 unsafe fn prog_to_edict(e: c_int) -> *mut u8 {
     World_SvEdicts().wrapping_offset(e as isize)
-}
-
-/// `DotProduct(x, y)`, in float, left to right.
-#[inline(always)]
-fn dot(x: &[f32; 3], y: &[f32; 3]) -> f32 {
-    x[0] * y[0] + x[1] * y[1] + x[2] * y[2]
-}
-
-/// `fabs(a[0]) > 1 || fabs(a[1]) > 1 || fabs(a[2]) > 1`, in double.
-#[inline(always)]
-unsafe fn rotated(angles: *const f32) -> bool {
-    (*angles.add(0) as f64).abs() > 1.0 || (*angles.add(1) as f64).abs() > 1.0 || (*angles.add(2) as f64).abs() > 1.0
 }
 
 /// A zero trace_t, as `memset (&trace, 0, sizeof(trace_t))` leaves it.
@@ -195,25 +183,12 @@ unsafe fn sv_clip_move_to_entity(
         end_l[i] = *end.add(i) - offset[i];
     }
 
-    let angles = v(ent, f.v_angles);
+    let angles = v(ent, f.v_angles).cast::<[f32; 3]>();
     let is_bsp = *v(ent, f.v_solid) == f.solid_bsp as f32;
 
     // rotate start and end into the models frame of reference
-    if is_bsp && rotated(angles) {
-        let mut forward = [0.0f32; 3];
-        let mut right = [0.0f32; 3];
-        let mut up = [0.0f32; 3];
-        AngleVectors(angles, forward.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr());
-
-        let temp = start_l;
-        start_l[0] = dot(&temp, &forward);
-        start_l[1] = -dot(&temp, &right);
-        start_l[2] = dot(&temp, &up);
-
-        let temp = end_l;
-        end_l[0] = dot(&temp, &forward);
-        end_l[1] = -dot(&temp, &right);
-        end_l[2] = dot(&temp, &up);
+    if is_bsp && rotated(*angles) {
+        rotate_pair(*angles, &mut start_l, &mut end_l);
     }
 
     // trace a line through the apropriate clipping hull
@@ -225,22 +200,8 @@ unsafe fn sv_clip_move_to_entity(
     }
 
     // rotate endpos back to world frame of reference
-    if *v(ent, f.v_solid) == f.solid_bsp as f32 && rotated(angles) && trace.fraction != 1.0 {
-        let a = [-*angles.add(0), -*angles.add(1), -*angles.add(2)];
-        let mut forward = [0.0f32; 3];
-        let mut right = [0.0f32; 3];
-        let mut up = [0.0f32; 3];
-        AngleVectors(a.as_ptr(), forward.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr());
-
-        let temp = trace.endpos;
-        trace.endpos[0] = dot(&temp, &forward);
-        trace.endpos[1] = -dot(&temp, &right);
-        trace.endpos[2] = dot(&temp, &up);
-
-        let temp = trace.plane.normal;
-        trace.plane.normal[0] = dot(&temp, &forward);
-        trace.plane.normal[1] = -dot(&temp, &right);
-        trace.plane.normal[2] = dot(&temp, &up);
+    if *v(ent, f.v_solid) == f.solid_bsp as f32 && rotated(*angles) && trace.fraction != 1.0 {
+        rotate_pair((*angles).map(|x| -x), &mut trace.endpos, &mut trace.plane.normal);
     }
 
     // fix trace up by the offset

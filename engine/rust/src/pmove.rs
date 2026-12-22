@@ -13,9 +13,10 @@ use core::ffi::c_int;
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::mathlib::{AngleVectors, Vec3};
+use crate::movement::{self, advance, dot, length, normalize, slide_velocity};
 use crate::msg_io::UsercmdC;
 use crate::pmovetst::{
-    dot, layout, player_mins, Physent, PmTrace, CONTENTS_EMPTY, CONTENTS_SOLID,
+    layout, player_mins, Physent, PmTrace, CONTENTS_EMPTY, CONTENTS_SOLID,
     PM_InitBoxHull, PM_PlayerMove, PM_PointContents, PM_TestPlayerPosition,
 };
 
@@ -70,33 +71,11 @@ extern "C" {
     pub(super) static mut waterlevel: c_int;
     pub(super) static mut watertype: c_int;
     pub(super) static mut realtime: f64;
-    fn sqrt(x: f64) -> f64;
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn Pmove_Init() {
     PM_InitBoxHull();
-}
-
-#[inline]
-fn length(v: Vec3) -> f32 {
-    // mathlib.h rounds the dot product to float before calling sqrt.
-    unsafe { sqrt(dot(v, v) as f64) as f32 }
-}
-
-#[inline]
-fn normalize(v: &mut Vec3) -> f32 {
-    let speed = length(*v);
-    if speed != 0.0 {
-        let inverse = (1.0 / speed as f64) as f32;
-        *v = v.map(|x| x * inverse);
-    }
-    speed
-}
-
-#[inline]
-fn advance(start: Vec3, scale: f32, delta: Vec3) -> Vec3 {
-    core::array::from_fn(|i| start[i] + scale * delta[i])
 }
 
 #[inline]
@@ -114,32 +93,6 @@ unsafe fn touch(ent: c_int) {
     // Keep duplicates, including contacts from both attempts at a step.
     pmove.touchindex[pmove.numtouch as usize] = ent;
     pmove.numtouch += 1;
-}
-
-// Try sliding the original velocity along each plane without entering any
-// other plane. At a crease, project the *last clipped* velocity onto it.
-fn slide_velocity(original: Vec3, planes: &[Vec3]) -> Vec3 {
-    let mut velocity = [0.0; 3];
-    for (i, &normal) in planes.iter().enumerate() {
-        let backoff = dot(original, normal);
-        velocity = core::array::from_fn(|j| {
-            let v = original[j] - normal[j] * backoff;
-            if (v as f64).abs() < 0.1 { 0.0 } else { v }
-        });
-        if !planes.iter().enumerate().any(|(j, &n)| i != j && dot(velocity, n) < 0.0) {
-            return velocity;
-        }
-    }
-    if let [a, b] = planes {
-        let dir = [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ];
-        let d = dot(dir, velocity);
-        return dir.map(|x| x * d);
-    }
-    [0.0; 3]
 }
 
 // PM_FlyMove: the collision slide shared by all non-spectator movement.
@@ -166,7 +119,7 @@ unsafe fn slide_move(mut time_left: f32) {
         time_left -= time_left * hit.fraction;
         planes[count] = hit.plane.normal;
         count += 1;
-        pmove.velocity = slide_velocity(original, &planes[..count]);
+        pmove.velocity = slide_velocity(original, &planes[..count], None).unwrap_or([0.0; 3]);
         if dot(pmove.velocity, original) <= 0.0 {
             pmove.velocity = [0.0; 3];
             break;
@@ -227,7 +180,7 @@ unsafe fn friction(dt: f32) {
     if !spectator && pmove.waterjumptime != 0.0 {
         return;
     }
-    let speed = length(pmove.velocity);
+    let speed = length(pmove.velocity) as f32;
     if speed < 1.0 {
         pmove.velocity[0] = 0.0;
         pmove.velocity[1] = 0.0;
@@ -271,21 +224,14 @@ unsafe fn accelerate(dir: Vec3, speed: f32, dt: f32, mode: Accel) -> bool {
     }
     let target = if mode == Accel::Air && speed > 30.0 { 30.0 } else { speed };
     let add = target - dot(pmove.velocity, dir);
-    if add <= 0.0 {
-        return false;
-    }
     // PM_AirAccelerate uses accelerate (not airaccelerate), the uncapped
     // speed and a different multiply order from PM_Accelerate.
-    let mut amount = match mode {
+    let amount = match mode {
         Accel::Air => movevars.accelerate * speed * dt,
         Accel::Water => movevars.wateraccelerate * dt * speed,
         _ => movevars.accelerate * dt * speed,
     };
-    if amount > add {
-        amount = add;
-    }
-    pmove.velocity = advance(pmove.velocity, amount, dir);
-    true
+    movement::accelerate(&mut *(&raw mut pmove.velocity), dir, add, amount)
 }
 
 // Clamp each input separately so strafe running works.

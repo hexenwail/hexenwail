@@ -50,6 +50,7 @@
 
 use core::ffi::{c_char, c_int, c_uint};
 
+use crate::movement::{clip_component, slide_velocity};
 use crate::world_hull::{cvt_c, facts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_Move;
@@ -137,8 +138,6 @@ pub extern "C" fn PhysTargetFacts_offsetof_max_clients() -> usize {
 const NAN_PRINT: c_uint = 2;
 #[cfg(feature = "world_trace_hw")]
 const NAN_PRINT: c_uint = 0;
-/// sv_phys.c's `#define STOP_EPSILON 0.1`, a double.
-const STOP_EPSILON: f64 = 0.1;
 /// sv_phys.c's `#define MAX_CLIP_PLANES 5`.
 const MAX_CLIP_PLANES: usize = 5;
 /// sv_phys.c's `static const float hoverinc = 0.4;`.
@@ -336,12 +335,7 @@ pub unsafe extern "C" fn ClipVelocity(in_: *const f32, normal: *const f32, out: 
     let backoff = dot(in_, normal) * overbounce;
 
     for i in 0..3 {
-        let change = *normal.add(i) * backoff;
-        *out.add(i) = *in_.add(i) - change;
-        let o = *out.add(i) as f64;
-        if o > -STOP_EPSILON && o < STOP_EPSILON {
-            *out.add(i) = 0.0;
-        }
+        *out.add(i) = clip_component(*in_.add(i), *normal.add(i), backoff);
     }
 
     blocked
@@ -372,7 +366,6 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
     let mut blocked: c_int = 0;
     let mut original_velocity = [0.0f32; 3];
     let mut primal_velocity = [0.0f32; 3];
-    let mut new_velocity = [0.0f32; 3];
     let mut planes = [[0.0f32; 3]; MAX_CLIP_PLANES];
     let mut end = [0.0f32; 3];
     for i in 0..3 {
@@ -457,43 +450,12 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
         planes[numplanes] = trace.plane.normal;
         numplanes += 1;
 
-        // modify original_velocity so it parallels all of the clip planes
-        let mut i = 0;
-        while i < numplanes {
-            ClipVelocity(original_velocity.as_ptr(), planes[i].as_ptr(), new_velocity.as_mut_ptr(), 1.0);
-            let mut j = 0;
-            while j < numplanes {
-                if j != i && dot(new_velocity.as_ptr(), planes[j].as_ptr()) < 0.0 {
-                    break; // not ok
-                }
-                j += 1;
-            }
-
-            if j == numplanes {
-                break;
-            }
-            i += 1;
-        }
-
-        if i != numplanes {
-            // go along this plane
-            for k in 0..3 {
-                *velocity.add(k) = new_velocity[k];
-            }
-        } else {
-            // go along the crease
-            if numplanes != 2 {
-                for k in 0..3 {
-                    *velocity.add(k) = 0.0;
-                }
+        let live = velocity.cast::<[f32; 3]>();
+        match slide_velocity(original_velocity, &planes[..numplanes], Some(&*live)) {
+            Some(next) => *live = next,
+            None => {
+                *live = [0.0; 3];
                 return 7;
-            }
-            // `CrossProduct (planes[0], planes[1], dir)`
-            let (a, b) = (planes[0], planes[1]);
-            let dir = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-            let d = dot(dir.as_ptr(), velocity);
-            for k in 0..3 {
-                *velocity.add(k) = dir[k] * d;
             }
         }
 
