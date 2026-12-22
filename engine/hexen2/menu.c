@@ -8144,6 +8144,7 @@ static const char *M_Mods_Resolve (char command[CMD_LINE_SIZE], int single)
 {
 	int i, count = mods_editing ? mods_depth : 1;
 	qboolean required = false, forbidden = false, with_portals;
+	char mounted[FS_GAMENAMES_LEN];
 
 	q_strlcpy (command, count ? "game" : "game data1", CMD_LINE_SIZE);
 	for (i = 0; i < count; i++)
@@ -8177,6 +8178,23 @@ static const char *M_Mods_Resolve (char command[CMD_LINE_SIZE], int single)
 		return "Too many packages with Portals";
 	if (q_strlcat(command, with_portals ? " -portals\n" : "\n", CMD_LINE_SIZE) >= CMD_LINE_SIZE)
 		return "Package list too long";
+
+	/* A no-op game command leaves the disconnected client at the console.
+	 * Compare the full mount order, not just the top mod's active marker. */
+	FS_GameNames (mounted);
+	if (!mods_editing && mods_list[single].kind == MOD_BASE)
+		count = 0;
+	for (i = count - 1; i >= 0 || (i == -1 && with_portals); i--)
+	{
+		const char *dir = i < 0 ? "portals" :
+			mods_list[mods_editing ? mods_stack[i] : single].dir;
+		char *sep = strrchr (mounted, ';');
+		if (!sep || q_strcasecmp (sep + 1, dir))
+			return NULL;
+		*sep = '\0';
+	}
+	if (!q_strcasecmp (mounted, "data1"))
+		command[0] = '\0';
 	return NULL;
 }
 
@@ -9119,6 +9137,12 @@ static void M_Mods_Key (int key)
 		mods_error = M_Mods_Resolve (command, mods_view[mods_cursor]);
 		if (mods_error)
 			break;
+		if (!command[0])
+		{
+			M_Filter_Clear ();
+			M_Menu_Main_f ();
+			break;
+		}
 		m_entersound = true;
 		Key_SetDest (key_game);
 		m_state = m_none;
