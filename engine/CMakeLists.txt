@@ -828,6 +828,13 @@ set(CLIENT_SOURCES
     ${COMMONDIR}/texteff.c
 )
 
+# Shared storage, diagnostics and cvars for the Rust world and physics ports.
+set(SERVER_PHYSICS_SOURCES
+    ${COMMONDIR}/world.c
+    ${COMMONDIR}/sv_move.c
+    ${COMMONDIR}/sv_phys.c
+)
+
 # Server and common sources
 set(COMMON_SOURCES
     # From hexen2
@@ -836,17 +843,15 @@ set(COMMON_SOURCES
     ${ENGINE_TOP}/hexen2/host_async.c
     ${ENGINE_TOP}/hexen2/sv_main.c
     ${ENGINE_TOP}/hexen2/sv_quakestats.c
-    ${ENGINE_TOP}/hexen2/sv_phys.c
     ${ENGINE_TOP}/hexen2/sv_user.c
     # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
-    ${ENGINE_TOP}/hexen2/sv_move.c
-    ${ENGINE_TOP}/hexen2/world.c
     ${ENGINE_TOP}/hexen2/net_main.c
     ${ENGINE_TOP}/rust/net_dgrm_h2_target.c
     # From h2shared.  cvar.c, zone.c and cmd.c are not compiled here: all three
     # are ported, and the C originals are now only differential harness
     # fixtures.  The per-target constants and predicates the ports need come
     # from engine/rust/{zone,cmd}_target.c, which each target compiles itself.
+    ${SERVER_PHYSICS_SOURCES}
     ${COMMONDIR}/pr_cmds.c
     ${COMMONDIR}/pr_edict.c
     ${COMMONDIR}/pr_exec.c
@@ -1875,6 +1880,7 @@ else()
         ${COMMONDIR}/host_string.c
         ${COMMONDIR}/sv_model.c
         ${COMMONDIR}/bspx.c
+        ${SERVER_PHYSICS_SOURCES}
         ${COMMONDIR}/pr_cmds.c
         ${COMMONDIR}/pr_edict.c
         ${COMMONDIR}/pr_exec.c
@@ -1915,8 +1921,6 @@ else()
         # what is left is the server's globals, its cvars and SV_Error
         # (variadic)
         ${HW_TOP}/server/sv_main.c
-        ${HW_TOP}/server/sv_move.c
-        ${HW_TOP}/server/sv_phys.c
         ${HW_TOP}/server/sv_send.c
         ${RUST_ENGINE_RS_DIR}/sv_multicast_hw_target.c
         ${RUST_ENGINE_RS_DIR}/sv_send_hw_target.c
@@ -1925,7 +1929,6 @@ else()
         # (#1151), the command replay engine/rust/src/sv_user_hw.rs
         ${HW_TOP}/server/sv_user.c
         ${RUST_ENGINE_RS_DIR}/sv_ucmd_hw_target.c
-        ${HW_TOP}/server/world.c
     )
     if(WIN32)
         list(APPEND HWSV_SOURCES ${HW_TOP}/server/sys_win.c ${COMMONDIR}/sys_cmdline.c)

@@ -56,11 +56,11 @@ const CONTENTS_SOLID: c_int = -2;
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h.
 const PRINT_NORMAL: c_uint = 0;
 
-/// `AREA_NODES`, both world.h files.  The harness checks it against the
+/// `AREA_NODES` in h2shared/world.h. The harness checks it against the
 /// header's (WorldAreaNodes_len below).
 const AREA_NODES: usize = 32;
 
-/// `areanode_t`, identical in both world.h files.
+/// `areanode_t` in h2shared/world.h.
 #[repr(C)]
 pub struct AreaNode {
     pub axis: c_int,

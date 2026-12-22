@@ -204,8 +204,7 @@ done
 # The -q tests below read nm's output from a variable, never through a pipe:
 # grep -q exits at the match, nm dies of SIGPIPE, and pipefail turns the
 # pipeline false, so a definition went unseen.
-# Every world.c object the build made -- the client's and h2ded's hexen2 one,
-# hwsv's hexenworld one -- must only reference the two symbols now.
+# Each target compiles its own h2shared/world.c with its server headers.
 objects=$(find "$engine_build" -name 'world.c.o' -o -name 'world.c.obj' | sort)
 nobj=$(printf '%s\n' "$objects" | grep -c . || true)
 if [ "$nobj" -lt 3 ]; then
@@ -275,4 +274,4 @@ fi
 echo "PASS: Rust world.c ports (traces, hull selection, area linking, moves), sv_move.c's"
 echo "      monster movement and all of sv_phys.c -- each harness agrees with"
 echo "      both C originals, every reachable line of them ran, each binary links"
-echo "      each symbol once, and neither world.c defines any of them."
+echo "      each symbol once, and no world.c object defines any of them."
