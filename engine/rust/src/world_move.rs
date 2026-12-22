@@ -253,6 +253,10 @@ unsafe fn warn_stale_trigger(ent: *mut u8, pass: *mut u8) {
 /// `static void SV_ClipToLinks (areanode_t *node, moveclip_t *clip)`.
 unsafe fn sv_clip_to_links(mut node: *mut AreaNode, clip: *mut MoveClip) {
     let f = facts();
+    let pass = (*clip).passedict;
+    let bsp_only = (*clip).type_ == f.move_nomonsters || (*clip).type_ == f.move_phase;
+    let mins = (*clip).boxmins;
+    let maxs = (*clip).boxmaxs;
 
     // loc0: // optimized recursion
     loop {
@@ -263,38 +267,34 @@ unsafe fn sv_clip_to_links(mut node: *mut AreaNode, clip: *mut MoveClip) {
             let next = (*l).next;
             let touch = l.cast::<u8>().wrapping_sub(f.edict_area);
             let solid = *v(touch, f.v_solid);
-            if solid == f.solid_not as f32 || touch == (*clip).passedict {
+            if solid == f.solid_not as f32 || touch == pass {
                 l = next;
                 continue;
             }
             if solid == f.solid_trigger as f32 {
                 // Gamecode changed solid without relinking. Don't mutate the list mid-walk.
-                warn_stale_trigger(touch, (*clip).passedict);
+                warn_stale_trigger(touch, pass);
                 l = next;
                 continue;
             }
 
-            if ((*clip).type_ == f.move_nomonsters || (*clip).type_ == f.move_phase)
-                && solid != f.solid_bsp as f32
+            if bsp_only && solid != f.solid_bsp as f32 {
+                l = next;
+                continue;
+            }
+
+            // Check both ends of each axis together. Keep the comparisons
+            // strict: touching bounds still need an exact trace.
+            let lo = *v(touch, f.v_absmin).cast::<[f32; 3]>();
+            let hi = *v(touch, f.v_absmax).cast::<[f32; 3]>();
+            if (mins[0] > hi[0]) | (maxs[0] < lo[0])
+                | (mins[1] > hi[1]) | (maxs[1] < lo[1])
+                | (mins[2] > hi[2]) | (maxs[2] < lo[2])
             {
                 l = next;
                 continue;
             }
 
-            let ta = v(touch, f.v_absmin);
-            let tx = v(touch, f.v_absmax);
-            if (*clip).boxmins[0] > *tx.add(0)
-                || (*clip).boxmins[1] > *tx.add(1)
-                || (*clip).boxmins[2] > *tx.add(2)
-                || (*clip).boxmaxs[0] < *ta.add(0)
-                || (*clip).boxmaxs[1] < *ta.add(1)
-                || (*clip).boxmaxs[2] < *ta.add(2)
-            {
-                l = next;
-                continue;
-            }
-
-            let pass = (*clip).passedict;
             if !pass.is_null() && *v(pass, f.v_size) != 0.0 && *v(touch, f.v_size) == 0.0 {
                 l = next;
                 continue; // points never interact
