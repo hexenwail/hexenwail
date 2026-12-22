@@ -49,7 +49,7 @@ use core::ffi::{c_char, c_int, c_uint};
 use crate::link_ops::{ClearLink, InsertLinkBefore, LinkC, RemoveLink};
 use crate::mathlib::{BoxOnPlaneSide, MPlane};
 use crate::c_cast::cvt_c;
-use crate::world_hull::{facts, SV_InitBoxHull};
+use crate::world_hull::{facts, v, SV_InitBoxHull};
 
 /// `CONTENTS_SOLID`, common/bspfile.h.
 const CONTENTS_SOLID: c_int = -2;
@@ -93,11 +93,6 @@ static mut SV_LINK_NEXT: *mut *mut LinkC = core::ptr::null_mut();
 static mut SV_LINK_PREV: *mut *mut LinkC = core::ptr::null_mut();
 
 // --- field access through the target's facts ----------------------------------
-
-#[inline(always)]
-unsafe fn v(ent: *mut u8, member: usize) -> *mut f32 {
-    ent.add(facts().edict_v + member).cast::<f32>()
-}
 
 #[inline(always)]
 unsafe fn area(ent: *mut u8) -> *mut LinkC {

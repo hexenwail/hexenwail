@@ -69,7 +69,7 @@ use core::ffi::{c_char, c_int};
 
 use crate::mathlib::anglemod;
 use crate::c_cast::cvt_c;
-use crate::world_hull::facts;
+use crate::world_hull::{facts, v};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::{world_hull, SV_Move, SV_PointContents};
 use crate::world_trace::{Trace, SV_HullPointContents};
@@ -124,11 +124,6 @@ extern "C" {
     fn rand() -> c_int;
     fn cos(x: f64) -> f64;
     fn sin(x: f64) -> f64;
-}
-
-#[inline(always)]
-unsafe fn v(ent: *mut u8, member: usize) -> *mut f32 {
-    ent.add(facts().edict_v + member).cast::<f32>()
 }
 
 #[inline(always)]

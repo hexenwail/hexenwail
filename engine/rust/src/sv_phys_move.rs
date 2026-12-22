@@ -48,10 +48,10 @@ use core::ffi::{c_char, c_int};
 #[cfg(not(feature = "world_trace_hw"))]
 use core::ffi::c_uint;
 
-use crate::sv_phys::{edict_to_prog, free, pf, v, vi, ClipVelocity, SV_AddGravity, SV_CheckVelocity, SV_FlyMove, SV_PushEntity, SV_RunThink};
+use crate::sv_phys::{edict_to_prog, free, pf, vi, ClipVelocity, SV_AddGravity, SV_CheckVelocity, SV_FlyMove, SV_PushEntity, SV_RunThink};
 use crate::sv_phys_push::SV_Physics_Pusher;
 use crate::c_cast::cvt_c;
-use crate::world_hull::facts;
+use crate::world_hull::{facts, v};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_PointContents;
 

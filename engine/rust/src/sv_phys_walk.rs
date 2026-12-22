@@ -30,8 +30,8 @@
 // in a double -- host_frametime, the literals 0.5, 0.1, 0.03125 and 0.7, and
 // fabs (a double function) -- rounded back where the C stores to a float.
 
-use crate::sv_phys::{pf, v};
-use crate::world_hull::facts;
+use crate::sv_phys::pf;
+use crate::world_hull::{facts, v};
 #[cfg(feature = "world_trace_hw")]
 use crate::sv_phys::SV_Impact;
 #[cfg(feature = "world_trace_hw")]

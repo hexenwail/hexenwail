@@ -52,7 +52,7 @@ use core::ffi::{c_char, c_int, c_uint};
 
 use crate::movement::{clip_component, slide_velocity};
 use crate::c_cast::cvt_c;
-use crate::world_hull::facts;
+use crate::world_hull::{facts, v};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_Move;
 use crate::world_trace::Trace;
@@ -183,11 +183,6 @@ extern "C" {
 #[inline(always)]
 pub(crate) unsafe fn pf() -> &'static PhysTargetFacts {
     &*(&raw const Phys_TargetFacts)
-}
-
-#[inline(always)]
-pub(crate) unsafe fn v(ent: *mut u8, member: usize) -> *mut f32 {
-    ent.add(facts().edict_v + member).cast::<f32>()
 }
 
 #[inline(always)]

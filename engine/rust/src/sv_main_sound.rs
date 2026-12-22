@@ -41,7 +41,7 @@ use core::ffi::{c_char, c_int, c_uint};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 use crate::sv_event_wire as wire;
-use crate::world_hull::facts;
+use crate::world_hull::{facts, v};
 
 /// sv_main_target.h's `sv_main_target_facts_t`.
 #[repr(C)]
@@ -183,7 +183,7 @@ unsafe fn datagram_full(room: c_int) -> bool {
 /// An edict's vec3 member, as `float[3]`.
 #[inline(always)]
 unsafe fn vec3(ent: *mut u8, member: usize) -> *const [f32; 3] {
-    ent.add(facts().edict_v + member).cast::<[f32; 3]>()
+    v(ent, member).cast::<[f32; 3]>()
 }
 
 /// `entity->v.origin[i] + 0.5*(entity->v.mins[i]+entity->v.maxs[i])` for
