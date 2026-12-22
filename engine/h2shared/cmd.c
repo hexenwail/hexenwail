@@ -449,7 +449,7 @@ const char *Cmd_StartupScript (void)
  * mission pack ships its own copy next to pak3.pak). */
 	if (!FS_FileExists("hexen.rc", NULL))
 	{
-		Con_Printf ("couldn't exec hexen.rc, using built-in startup script\n");
+		Con_Printf ("Could not load hexen.rc. Using the built-in startup script.\n");
 		return cmd_builtin_hexenrc;
 	}
 #endif
@@ -483,10 +483,10 @@ static void Cmd_Exec_f (void)
 		f = (char *)FS_LoadHunkFile (Cmd_Argv(1), NULL);
 	if (!f)
 	{
-		Con_Printf ("couldn't exec %s\n",Cmd_Argv(1));
+		Con_Printf ("Could not load script: %s\n", Cmd_Argv(1));
 		return;
 	}
-	Con_Printf ("execing %s\n", Cmd_Argv(1));
+	CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "Executing %s\n", Cmd_Argv(1));
 
 /* Inserts in reverse, defaults first: Cbuf_InsertText prepends, so the file
  * body ends up ahead of the engine defaults (zoom, then music, then view),

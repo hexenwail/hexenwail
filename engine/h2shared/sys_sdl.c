@@ -137,10 +137,12 @@ Sys_CheckSDL
 void Sys_CheckSDL (void)
 {
 	int sdl_ver = SDL_GetVersion();
-	Sys_Printf("Found SDL version %i.%i.%i\n",
-		SDL_VERSIONNUM_MAJOR(sdl_ver),
-		SDL_VERSIONNUM_MINOR(sdl_ver),
-		SDL_VERSIONNUM_MICRO(sdl_ver));
+	if (isDedicated)
+		Sys_Printf ("SDL: %i.%i.%i\n", SDL_VERSIONNUM_MAJOR(sdl_ver),
+				SDL_VERSIONNUM_MINOR(sdl_ver), SDL_VERSIONNUM_MICRO(sdl_ver));
+	else
+		Con_Diagf (SYS, "SDL: %i.%i.%i\n", SDL_VERSIONNUM_MAJOR(sdl_ver),
+				SDL_VERSIONNUM_MINOR(sdl_ver), SDL_VERSIONNUM_MICRO(sdl_ver));
 }
 
 /*

@@ -191,8 +191,8 @@ void Fog_ParseServerMessage (void)
 	blue = MSG_ReadByte() / 255.0;
 	time = q_max(0.0, MSG_ReadShort() / 100.0);
 
-	Con_Printf("Fog: density=%.3f rgb=(%.2f, %.2f, %.2f) fade=%.1fs\n",
-		density, red, green, blue, time);
+	Con_Tracef ("Fog: density %.3f, RGB (%.2f, %.2f, %.2f), fade %.1f s\n",
+		    density, red, green, blue, time);
 	Fog_Update (density, red, green, blue, time);
 }
 
@@ -407,8 +407,8 @@ void Fog_ParseWorldspawn (void)
 		if (!strcmp("fog", key))
 		{
 			sscanf(value, "%f %f %f %f", &fog_density, &fog_red, &fog_green, &fog_blue);
-			Con_Printf("Fog: worldspawn density=%.3f rgb=(%.2f, %.2f, %.2f)\n",
-				fog_density, fog_red, fog_green, fog_blue);
+			Con_Diagf (MAP, "Map fog: density %.3f, RGB (%.2f, %.2f, %.2f)\n",
+				   fog_density, fog_red, fog_green, fog_blue);
 		}
 	}
 	Fog_ParseVolumes (data);

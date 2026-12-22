@@ -81,7 +81,7 @@ for s in 0 1; do
 	if [ -z "$flog" ] || [ -z "$glog" ]; then
 		echo "FAIL r_ssao $s: no qconsole.log (see $work)"; exit 1
 	fi
-	[ "$s" = 1 ] || grep -m1 '^GL_RENDERER:' "$glog" || true
+	[ "$s" = 1 ] || grep -m1 '^Renderer:' "$glog" || true
 	frames=$(grep -c ' fps ' "$flog" || true)
 	lines=$(grep -c '^GPU [0-9]' "$glog" || true)
 	if [ "$frames" -eq 0 ] || [ "$lines" -eq 0 ]; then

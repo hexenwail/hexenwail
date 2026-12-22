@@ -334,7 +334,7 @@ static void CL_KeepaliveMessage (void)
 	lastmsg = time;
 
 // write out a nop
-	Con_Printf ("--> client to server keepalive\n");
+	Con_Tracef ("Sending keepalive to server\n");
 
 	MSG_WriteByte (&cls.message, clc_nop);
 	NET_SendMessage (cls.netcon, &cls.message);
@@ -401,8 +401,10 @@ static void CL_ParseServerInfo (void)
 	memset(sound_precache, 0, sizeof(sound_precache));
 // rjr	edict_t		*ent;
 
-	Con_DPrintf ("Serverinfo packet received.\n");
-	Con_DPrintf("CL_ParseServerInfo: Message size=%d, readcount=%d\n",
+	/* A local map starts its report before the server loads the world. */
+	if (!sv.active)
+		Con_ResetReport (CON_REPORT_MAP);
+	Con_Tracef ("Server info: %d bytes, offset %d\n",
 		net_message.cursize, msg_readcount);
 
 // bring up loading plaque for map changes within a demo.
@@ -424,11 +426,11 @@ static void CL_ParseServerInfo (void)
 	case PROTOCOL_UQE_113:
 	case PROTOCOL_UH2_114:
 	case PROTOCOL_HEXENWAIL_1:
-		Con_DPrintf ("\nServer using protocol %i%s\n", cl_protocol,
-			     H2_JSProtocol19 (cl_protocol) ? " (jsHexen2)" : "");
+		Con_Diagf (MAP, "Server protocol: %i%s\n", cl_protocol,
+			   H2_JSProtocol19 (cl_protocol) ? " (jsHexen2)" : "");
 		break;
 	default:
-		Con_Printf ("\nServer returned version %i, not %i, %i, %i or %i\n",
+		Con_Printf ("Server returned version %i, not %i, %i, %i or %i\n",
 				cl_protocol, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113,
 				PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1);
 		return;
@@ -541,8 +543,8 @@ static void CL_ParseServerInfo (void)
 		}
 	}
 
-// seperate the printfs so the server message can have a color
-	Con_Printf("\n\n\35\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\37\n\n");
+	/* The title's color code must be the first byte of its own print. */
+	Con_Printf ("\n");
 	Con_Printf ("%c%s\n", 2, cl.levelname);
 
 //
@@ -567,8 +569,7 @@ static void CL_ParseServerInfo (void)
 		q_strlcpy (model_precache[nummodels], str, MAX_QPATH);
 		Mod_TouchModel (str);
 	}
-	Con_DPrintf("CL_ParseServerInfo: Model precache done: nummodels=%d, model[1]='%s'\n",
-		nummodels, model_precache[1]);
+	Con_Diagf (MAP, "World model: %s\n", model_precache[1]);
 
 // precache sounds
 	memset (cl.sound_precache, 0, sizeof(cl.sound_precache));
@@ -596,8 +597,8 @@ static void CL_ParseServerInfo (void)
 	maxsounds = (cl_protocol <= PROTOCOL_RAVEN_111) ? MAX_SOUNDS_OLD :
 		    (cl_protocol <  PROTOCOL_UH2_114)  ? MAX_SOUNDS_H2MP :
 							 MAX_SOUNDS_UH2;
-	Con_SafePrintf ("Precache: %d/%d models, %d/%d sounds\n",
-			nummodels - 1, MAX_MODELS - 1, numsounds - 1, maxsounds - 1);
+	Con_Diagf (MAP, "Precache: %d/%d models, %d/%d sounds\n",
+		   nummodels - 1, MAX_MODELS - 1, numsounds - 1, maxsounds - 1);
 
 //
 // now we try to load everything else until a cache allocation fails
@@ -614,8 +615,6 @@ static void CL_ParseServerInfo (void)
 	COM_FileBase (model_precache[1], cl.mapname, sizeof(cl.mapname));
 
 	//always precache the world!!!
-	if (developer.integer >= 2)
-		Con_DPrintf("About to load world model: '%s'\n", model_precache[1]);
 	if (!model_precache[1][0])
 	{
 		// Demo file has corrupt/missing model data - this can happen with
@@ -1801,8 +1800,8 @@ void CL_ParseServerMessage (void)
 			case PROTOCOL_UQE_113:
 			case PROTOCOL_UH2_114:
 			case PROTOCOL_HEXENWAIL_1:
-				Con_Printf ("Server using protocol %i%s\n", cl_protocol,
-					    H2_JSProtocol19 (cl_protocol) ? " (jsHexen2)" : "");
+				Con_Diagf (MAP, "Server protocol: %i%s\n", cl_protocol,
+					   H2_JSProtocol19 (cl_protocol) ? " (jsHexen2)" : "");
 				break;
 			default:
 				Host_Error ("%s: Server is protocol %i instead of %i, %i, %i or %i",
@@ -1824,7 +1823,23 @@ void CL_ParseServerMessage (void)
 				MSG_ReadString ();
 				break;
 			}
-			Con_Printf ("%s", MSG_ReadString ());
+			str = MSG_ReadString ();
+			/* SV_SendServerinfo sends a colored banner without a trailing
+			 * newline immediately before svc_serverinfo. Leave the wire and
+			 * all other game, chat and demo prints alone. */
+			if (!strncmp (str, "\002\nVERSION ", 10) &&
+			    msg_readcount < net_message.cursize &&
+			    net_message.data[msg_readcount] == svc_serverinfo)
+			{
+				if (sv.active && svs.maxclients == 1 && !cls.demoplayback &&
+				    NET_IsLocalConnection (cls.netcon))
+					Con_Diagf (MAP, "Server: Hexen II %.2f (gamecode CRC %u)\n",
+						   ENGINE_VERSION, pr_crc);
+				else
+					Con_Printf ("%s\n", str);
+			}
+			else
+				Con_Printf ("%s", str);
 			break;
 
 		case svc_centerprint:

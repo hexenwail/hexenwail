@@ -232,7 +232,6 @@ static vmode_t	*modelist;	// modelist in use, points to one of the above lists
 static int	num_fmodes;
 static int	num_wmodes;
 static int	*nummodes;
-static int	bpp = 32;
 
 #	define WM_TITLEBAR_TEXT	"Hexen II"
 #	define WM_ICON_TEXT	"HEXEN2"
@@ -625,17 +624,13 @@ static void GL_InitRendererCaps (void)
 		gl_renderer_caps.indexed_blending && gl_renderer_caps.float_color_buffer;
 #endif
 
-	/* Capability dump is a diagnostic, not news for a player.  Reachable
-	 * on demand at any time via the "renderer_status" command, which is
-	 * deliberately NOT gated. */
-	Con_SafeDPrintf("[RENDERER] Profile: %s\n", gl_renderer_caps.profile_name);
-	Con_SafeDPrintf("[RENDERER] Features: HDR-targets=%s SSBO=%s compute=%s "
-		       "indirect=%s OIT=%s\n",
-		       gl_renderer_caps.float_color_buffer ? "yes" : "no",
-		       gl_renderer_caps.shader_storage ? "yes" : "CPU fallback",
-		       gl_renderer_caps.compute_shaders ? "yes" : "CPU fallback",
-		       gl_renderer_caps.indirect_draw ? "yes" : "sorted draws",
-		       gl_renderer_caps.oit ? "yes" : "sorted transparency");
+	Con_Diagf (GL, "Renderer profile: %s\n", gl_renderer_caps.profile_name);
+	Con_Diagf (GL, "HDR render targets: %s\n", gl_renderer_caps.float_color_buffer ? "supported" : "unavailable");
+	Con_Diagf (GL, "Shader storage buffers: %s\n", gl_renderer_caps.shader_storage ? "supported" : "CPU fallback");
+	Con_Diagf (GL, "Compute shaders: %s\n", gl_renderer_caps.compute_shaders ? "supported" : "CPU fallback");
+	Con_Diagf (GL, "Indirect draws: %s\n", gl_renderer_caps.indirect_draw ? "supported" : "sorted draws");
+	Con_Diagf (GL, "Order-independent transparency: %s\n",
+		   gl_renderer_caps.oit ? "supported" : "sorted transparency");
 }
 
 /*
@@ -710,55 +705,25 @@ static qboolean GL_RunFramebufferSelfTest (void)
 	/* Quiet when it passes, loud when it does not: the pixel/status detail
 	 * is what a broken-render report needs, and is worth nothing otherwise. */
 	if (passed)
-		Con_SafeDPrintf("[RENDERER] RGBA8 texture/FBO self-test: PASS "
-				"(status=0x%x pixel=%u,%u,%u,%u)\n", (unsigned int)status,
-				pixel[0], pixel[1], pixel[2], pixel[3]);
+		Con_Diagf (GL, "RGBA8 framebuffer test: passed (status=0x%x pixel=%u,%u,%u,%u)\n",
+			   (unsigned int)status, pixel[0], pixel[1], pixel[2], pixel[3]);
 	else
-		Con_SafePrintf("[RENDERER] RGBA8 texture/FBO self-test: FAIL "
-			       "(status=0x%x pixel=%u,%u,%u,%u)\n", (unsigned int)status,
-			       pixel[0], pixel[1], pixel[2], pixel[3]);
-	if (!passed)
-		Con_SafePrintf("[RENDERER] WARNING: render-to-texture looks broken; "
-			       "post-processing and render scale will not work.\n");
+		Con_SafePrintf ("WARNING: RGBA8 framebuffer test failed (status=0x%x pixel=%u,%u,%u,%u).\n"
+				"Post-processing and render scale will not work.\n",
+				(unsigned int)status, pixel[0], pixel[1], pixel[2], pixel[3]);
 	return passed;
 }
 
-/*
-===============
-GL_Info_f
-
-gl_info -- the driver identification a bug report needs.
-
-renderer_status already reports our capability decisions, but it deliberately
-says nothing about WHO the driver is, and vendor/renderer is the first thing
-you want when a report is "it looks wrong on my machine".  Kept separate rather
-than folded into renderer_status because the extension list is long and you do
-not want it every time you check whether OIT came up.
-===============
-*/
+/* Show the diagnostics for this context, including the named compression
+ * extensions we probe. gl_max_size can change after the context is created. */
 static void GL_Info_f (void)
 {
-	Con_Printf ("GL_VENDOR:   %s\n", gl_vendor ? gl_vendor : "(unknown)");
-	Con_Printf ("GL_RENDERER: %s\n", gl_renderer ? gl_renderer : "(unknown)");
-	Con_Printf ("GL_VERSION:  %s\n", gl_version ? gl_version : "(unknown)");
-	Con_Printf ("GLSL:        %s\n",
-		    (const char *) glGetString_fp (GL_SHADING_LANGUAGE_VERSION));
-	Con_Printf ("max texture size: %d", (int) gl_hardware_max_size);
+	if (cmd_source != src_command)
+		return;
+	Con_ShowReport (CON_REPORT_GL);
 	if (gl_max_size != gl_hardware_max_size)
-		Con_Printf (", capped to %d by gl_max_size", (int) gl_max_size);
-	Con_Printf ("\n");
-	Con_Printf ("max anisotropy:   %g\n", (double) gl_max_anisotropy);
-
-	Con_Printf ("texture compression: S3TC=%s RGTC=%s BPTC=%s\n",
-		    gl_have_s3tc ? "yes" : "no",
-		    gl_have_rgtc ? "yes" : "no",
-		    gl_have_bptc ? "yes" : "no");
-	Con_Printf ("(renderer_status reports the capability decisions built on these)\n");
-
-	/* No extension listing: this engine never enumerates them.  Extensions are
-	 * probed by name through SDL_GL_ExtensionSupported, and dumping the whole
-	 * list would mean adding glGetStringi to the loader purely for a debug
-	 * command.  The named flags above are the ones any decision here turns on. */
+		CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "Texture size limited to %d by gl_max_size\n", (int) gl_max_size);
+	CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "Use renderer_status for current rendering paths.\n");
 }
 
 static void GL_RendererStatus_f (void)
@@ -1688,6 +1653,26 @@ static float VID_RefreshDelta (float have, float want)
 	return (d < 0.0f) ? -d : d;
 }
 
+static const char *VID_DriverName (void)
+{
+	const char *driver = SDL_GetCurrentVideoDriver ();
+
+	if (!driver) return "(unknown)";
+	if (!strcmp (driver, "wayland")) return "Wayland";
+	if (!strcmp (driver, "x11")) return "X11";
+	if (!strcmp (driver, "windows")) return "Windows";
+	if (!strcmp (driver, "cocoa")) return "Cocoa";
+	if (!strcmp (driver, "kmsdrm")) return "KMSDRM";
+	return driver;
+}
+
+static void VID_ReportRequest (int modenum)
+{
+	const vmode_t *mode = &modelist[modenum];
+	Con_Diagf (GL, "Requested video mode: %dx%d, %d-bit (mode %d)\n",
+		   mode->width, mode->height, mode->bpp, modenum);
+}
+
 /* vid_config_fscr applied to the window, for modelist[modenum]: 2 the
  * exclusive mode of that size (borderless where the display has none), 1
  * borderless at the desktop size, 0 windowed.  VID_SetMode's, on a window
@@ -1712,14 +1697,14 @@ static void VID_ApplyFullscreen (int modenum)
 	 * took the page's bar and drawer away for as long as the game ran. */
 	if (vid_config_fscr.integer != 0)
 	{
-		Con_SafePrintf ("browser: the page owns fullscreen; running windowed\n");
+		Con_Diagf (GL, "Fullscreen is controlled by the browser.\n");
 	}
 	else
 #endif
 	if (vid_config_fscr.integer != 0 && SDL_GetCurrentVideoDriver () &&
 	    !strcmp (SDL_GetCurrentVideoDriver (), "offscreen"))
 	{
-		Con_SafePrintf ("offscreen video driver: running windowed\n");
+		Con_Diagf (GL, "Offscreen video uses a windowed surface.\n");
 	}
 	// Handle fullscreen modes after window creation
 	else if (vid_config_fscr.integer == 2)
@@ -1757,26 +1742,31 @@ static void VID_ApplyFullscreen (int modenum)
 					    VID_RefreshDelta(best->refresh_rate, want))
 						best = modes[j];
 				}
-				if (best)
-					SDL_SetWindowFullscreenMode(window, best);
-				else
-					SDL_SetWindowFullscreenMode(window, NULL); /* fallback to borderless */
-				SDL_free(modes);
 			}
+			if (!best || !SDL_SetWindowFullscreenMode (window, best))
+			{
+				Con_SafePrintf ("WARNING: Exclusive fullscreen at %dx%d is unavailable. Trying borderless fullscreen.\n",
+						modelist[modenum].width, modelist[modenum].height);
+				SDL_SetWindowFullscreenMode (window, NULL);
+			}
+			SDL_free (modes);
 		}
-		SDL_SetWindowFullscreen(window, true);
+		if (!SDL_SetWindowFullscreen (window, true))
+			Con_SafePrintf ("WARNING: Could not enter fullscreen: %s\n", SDL_GetError ());
 		SDL_SyncWindow(window);
 	}
 	else if (vid_config_fscr.integer == 1)
 	{
 		// Borderless fullscreen: desktop resolution
 		SDL_SetWindowFullscreenMode(window, NULL);
-		SDL_SetWindowFullscreen(window, true);
+		if (!SDL_SetWindowFullscreen (window, true))
+			Con_SafePrintf ("WARNING: Could not enter fullscreen: %s\n", SDL_GetError ());
 		SDL_SyncWindow(window);
 	}
 	else if (vid_config_fscr.integer == 0 && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
 	{
-		SDL_SetWindowFullscreen(window, false);
+		if (!SDL_SetWindowFullscreen (window, false))
+			Con_SafePrintf ("WARNING: Could not leave fullscreen: %s\n", SDL_GetError ());
 		SDL_SyncWindow(window);
 	}
 }
@@ -1788,6 +1778,8 @@ static void VID_ApplyFullscreen (int modenum)
 static void VID_AdoptWindowSize (int modenum)
 {
 	int	drawable_w, drawable_h, is_fullscreen;
+	float	scale;
+	char	scaling[32] = "";
 
 	is_fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
 
@@ -1796,6 +1788,20 @@ static void VID_AdoptWindowSize (int modenum)
 	SDL_GetWindowSizeInPixels(window, &drawable_w, &drawable_h);
 	WRWidth = vid_adopted_w = drawable_w;
 	WRHeight = vid_adopted_h = drawable_h;
+
+	/* Borderless uses the desktop size by design. For a window compare
+	 * window coordinates, not the larger HiDPI framebuffer, to the request. */
+	if (!is_fullscreen && !vid_config_fscr.integer)
+	{
+		int w, h;
+		if (SDL_GetWindowSize (window, &w, &h) &&
+		    (w != modelist[modenum].width || h != modelist[modenum].height))
+			Con_SafePrintf ("WARNING: Requested window size %dx%d is unavailable. Using %dx%d.\n",
+					modelist[modenum].width, modelist[modenum].height, w, h);
+	}
+	scale = SDL_GetWindowDisplayScale (window);
+	if (scale > 0)
+		q_snprintf (scaling, sizeof(scaling), "%.0f%% scaling, ", 100.0 * scale);
 
 	// set vid_modenum properly and adjust other vars
 	vid_modenum = modenum;
@@ -1816,6 +1822,7 @@ static void VID_AdoptWindowSize (int modenum)
 
 	// setup the effective console width
 	VID_ConWidth(modenum);
+	Con_Infof (GL, "\nVideo: %dx%d, %s%s\n", WRWidth, WRHeight, scaling, VID_DriverName ());
 }
 
 /*
@@ -1969,10 +1976,6 @@ static qboolean VID_GLFallbackAllowed (void)
 
 static qboolean VID_SetMode (int modenum)
 {
-	int	i;
-	int	screen_w, screen_h, drawable_w, drawable_h;
-	int	scaling_factor = 100;
-
 	in_mode_set = true;
 
 	// setup the attributes — always 32bpp RGBA8 + D24S8
@@ -2005,7 +2008,7 @@ static qboolean VID_SetMode (int modenum)
 	 * 0 back into vid_config_fsaa; that was uhexen2-eh1c. */
 	multisample = 0;
 
-	Con_SafePrintf ("Requested mode %d: %dx%dx%d\n", modenum, modelist[modenum].width, modelist[modenum].height, bpp);
+	VID_ReportRequest (modenum);
 
 	// SDL3: SDL_CreateWindow no longer takes x,y position params
 	{
@@ -2065,13 +2068,6 @@ static qboolean VID_SetMode (int modenum)
 		SDL_SetWindowPosition(window, vid_window_x.integer, vid_window_y.integer);
 	else
 		SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
-
-	// Check HiDPI scaling
-	SDL_GetWindowSize(window, &screen_w, &screen_h);
-	SDL_GetWindowSizeInPixels(window, &drawable_w, &drawable_h);
-	scaling_factor = (100 * drawable_w) / screen_w;
-	if (scaling_factor != 100)
-		Con_Printf ("High DPI scaling in effect! (%d%%)\n", scaling_factor);
 
 	VID_ApplyFullscreen (modenum);
 
@@ -2143,12 +2139,10 @@ static qboolean VID_SetMode (int modenum)
 
 	VID_AdoptWindowSize (modenum);
 
-	SDL_GL_GetAttribute(SDL_GL_BUFFER_SIZE, &i);
-	Con_SafePrintf ("Video Mode Set : %dx%dx%d\n", modelist[modenum].width, modelist[modenum].height, i);
 	if (multisample)
 	{
 		SDL_GL_GetAttribute(SDL_GL_MULTISAMPLESAMPLES, &multisample);
-		Con_SafePrintf ("multisample buffer with %i samples\n", multisample);
+		Con_Diagf (GL, "Window MSAA samples: %d\n", multisample);
 	}
 
 	IN_HideMouse ();
@@ -2168,7 +2162,7 @@ static void VID_InitGamma (void)
 	 * For now, hw-gamma via SDL is not supported. */
 
 	if (!gammaworks)
-		Con_DPrintf("hardware gamma not available (using GLSL post-process)\n");
+		Con_Diagf (GL, "Gamma correction: post-processing\n");
 }
 
 static void VID_ShutdownGamma (void)
@@ -2198,9 +2192,9 @@ static void GL_LogContext (void)
 	gl_vendor = GL_ContextString (GL_VENDOR);
 	gl_renderer = GL_ContextString (GL_RENDERER);
 	gl_version = GL_ContextString (GL_VERSION);
-	Con_SafePrintf ("GL_VENDOR: %s\n", gl_vendor);
-	Con_SafePrintf ("GL_RENDERER: %s\n", gl_renderer);
-	Con_SafePrintf ("GL_VERSION: %s\n", gl_version);
+	Con_Infof (GL, "Renderer: %s\n", gl_renderer);
+	Con_Infof (GL, "OpenGL: %s\n", gl_version);
+	Con_Diagf (GL, "OpenGL vendor: %s\n", gl_vendor);
 }
 
 #ifndef USE_GLES
@@ -2358,24 +2352,21 @@ static qboolean GL_OpenLibrary (const char *name)
 			if (! (Sys_FileType(gl_liblocal) & FS_ENT_FILE))
 				return false;
 
-			Con_SafePrintf ("Failed loading gl library %s\n"
-					"Trying to load %s\n", name, gl_liblocal);
+			Con_SafePrintf ("WARNING: Could not load OpenGL library %s. Trying %s.\n",
+					name, gl_liblocal);
 
 			ret = SDL_GL_LoadLibrary(gl_liblocal);
 			if (!ret)
 				return false;
 
-			Con_SafePrintf("Using GL library: %s\n", gl_liblocal);
+			Con_Diagf (GL, "OpenGL loader: %s\n", gl_liblocal);
 			return true;
 		}
 
 		return false;
 	}
 
-	if (name)
-		Con_SafePrintf("Using GL library: %s\n", name);
-	else
-		Con_SafePrintf("Using system GL library\n");
+	Con_Diagf (GL, "OpenGL loader: %s\n", name ? name : "SDL default");
 
 	return true;
 }
@@ -2462,17 +2453,16 @@ static void GL_Init_NullGL (void)
 	gl_vendor = (const char *)glGetString_fp (GL_VENDOR);
 	gl_renderer = (const char *)glGetString_fp (GL_RENDERER);
 	gl_version = (const char *)glGetString_fp (GL_VERSION);
-	Con_SafePrintf ("GL: %s -- no GL context, every GL call is counted (gpu_unrouted)\n",
-			gl_renderer);
+	Con_Diagf (GL, "OpenGL: inactive (%s; gpu_unrouted counts GL calls)\n", gl_renderer);
 
 	gl_hardware_max_size = RG_MaxTextureSize ();
 	GL_ApplyMaxSize ();
-	Con_SafePrintf ("SDL_GPU max texture size: %i\n", (int) gl_hardware_max_size);
+	Con_Diagf (GL, "Maximum texture size: %d\n", (int) gl_hardware_max_size);
 	/* The device's, not the null table's 0 (#340 P6d): the MSAA scene's
 	 * renderbuffers are rg_target.c's, and the menu's Antialiasing row and
 	 * PP_SceneSamples' clamp both read this. */
 	gl_max_samples = RG_MaxSamples ();
-	Con_SafePrintf ("SDL_GPU max MSAA samples: %d\n", gl_max_samples);
+	Con_Diagf (GL, "Maximum MSAA samples: %d\n", gl_max_samples);
 	R_TexBind_Init();
 	gl_have_s3tc = gl_have_rgtc = gl_have_bptc = false;
 
@@ -2514,7 +2504,9 @@ static void GL_Init_NullGL (void)
 	 * gl_texture_anisotropy, whose callback clamps to this cap. */
 	gl_renderer_caps.anisotropy = true;
 	gl_max_anisotropy = RG_MaxAnisotropy ();
-	Con_SafeDPrintf ("[RENDERER] Profile: %s\n", gl_renderer_caps.profile_name);
+	Con_Diagf (GL, "Maximum anisotropy: %gx\n", (double) gl_max_anisotropy);
+	Con_Diagf (GL, "Renderer profile: %s\n", gl_renderer_caps.profile_name);
+	Con_Diagf (GL, "Texture compression: unavailable\n");
 
 	R_PipelineResetState ();
 	R_Uniforms_Init();
@@ -2540,6 +2532,7 @@ static void GL_Init_NullGL (void)
 	 * [-1,1] clip to fall back to.  GL_Frustum emits [0,1] and every call
 	 * site takes its gl_clipcontrol_able branch, as GL_Init sets it up. */
 	gl_clipcontrol_able = true;
+	Con_Diagf (GL, "Depth buffer: reversed Z (SDL_GPU)\n");
 	R_SetDepthFunc (GL_GEQUAL);
 	R_SetClearDepth (0.0);
 	R_SetCullFace (GL_FRONT);
@@ -2581,28 +2574,33 @@ static void GL_Init (void)
 	SDL_GL_GetAttribute(SDL_GL_ALPHA_SIZE, &vid_attribs.alpha);
 	SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &vid_attribs.depth);
 	SDL_GL_GetAttribute(SDL_GL_STENCIL_SIZE, &vid_attribs.stencil);
-	Con_SafePrintf ("R:%d G:%d B:%d A:%d, Z:%d, S:%d\n",
-			vid_attribs.red, vid_attribs.green, vid_attribs.blue, vid_attribs.alpha,
-			vid_attribs.depth, vid_attribs.stencil);
+	if (vid_attribs.red == vid_attribs.green && vid_attribs.red == vid_attribs.blue &&
+	    vid_attribs.red == vid_attribs.alpha)
+		Con_Diagf (GL, "Framebuffer: RGBA%d, %d-bit depth, %d-bit stencil\n",
+			   vid_attribs.red, vid_attribs.depth, vid_attribs.stencil);
+	else
+		Con_Diagf (GL, "Framebuffer: R%d G%d B%d A%d, %d-bit depth, %d-bit stencil\n",
+			   vid_attribs.red, vid_attribs.green, vid_attribs.blue, vid_attribs.alpha,
+			   vid_attribs.depth, vid_attribs.stencil);
 
 #if !defined(GL_DLSYM) || defined(USE_GLES)
 	GL_LogContext ();
 #endif
-	Con_SafePrintf ("GLSL_VERSION: %s\n", GL_ContextString (GL_SHADING_LANGUAGE_VERSION));
-	Con_SafeDPrintf ("[RENDERER] Drawable: %dx%d, logical video: %dx%d\n",
-			WRWidth, WRHeight, vid.width, vid.height);
+	Con_Diagf (GL, "GLSL: %s\n", GL_ContextString (GL_SHADING_LANGUAGE_VERSION));
+	Con_Diagf (GL, "Drawable: %dx%d, logical video: %dx%d\n",
+		   WRWidth, WRHeight, vid.width, vid.height);
 
 	glGetIntegerv_fp(GL_MAX_TEXTURE_SIZE, &gl_hardware_max_size);
 	if (gl_hardware_max_size < 256)	// Refuse to work when less than 256
-		Sys_Error ("hardware capable of min. 256k opengl texture size needed");
+		Sys_Error ("OpenGL must support textures of at least 256x256 pixels.");
 	GL_ApplyMaxSize ();
-	Con_SafePrintf("OpenGL max.texture size: %i\n", (int) gl_hardware_max_size);
+	Con_Diagf (GL, "Maximum texture size: %d\n", (int) gl_hardware_max_size);
 
 	/* MSAA capability query — populated post-context for the menu picker.
 	 * Ironwail-parity: enumerate supported sample counts at runtime. */
 	glGetIntegerv_fp(GL_MAX_SAMPLES, &gl_max_samples);
 	if (gl_max_samples < 0) gl_max_samples = 0;
-	Con_SafePrintf("OpenGL max.MSAA samples: %d\n", gl_max_samples);
+	Con_Diagf (GL, "Maximum MSAA samples: %d\n", gl_max_samples);
 
 	/* GL 4.3: multitexture is always available */
 #ifndef USE_GLES
@@ -2616,7 +2614,7 @@ static void GL_Init (void)
 	R_TexBind_Init();
 
 	/* NPOT textures: always available on GL 4.3 */
-	Con_SafePrintf("NPOT textures enabled\n");
+	Con_Diagf (GL, "Non-power-of-two textures: supported\n");
 
 	/* Block-compressed texture families, for the DDS/KTX replacement loader
 	 * (uhexen2-0vgo.5).  S3TC is queried by name because it is an extension
@@ -2633,10 +2631,10 @@ static void GL_Init (void)
 	gl_have_rgtc = false;
 	gl_have_bptc = false;
 #endif
-	Con_SafePrintf("Compressed textures: S3TC %s, RGTC %s, BPTC %s\n",
-		       gl_have_s3tc ? "yes" : "no",
-		       gl_have_rgtc ? "yes" : "no",
-		       gl_have_bptc ? "yes" : "no");
+	/* RGTC and BPTC are both core on desktop; ES has only optional S3TC. */
+	Con_Diagf (GL, "Texture compression: %s%s\n",
+		   gl_have_s3tc ? "S3TC" : (gl_have_rgtc ? "" : "none"),
+		   gl_have_rgtc ? (gl_have_s3tc ? ", RGTC, BPTC" : "RGTC, BPTC") : "");
 
 	/* stencil buffer */
 	have_stencil = !!vid_attribs.stencil;
@@ -2653,14 +2651,14 @@ static void GL_Init (void)
 		glEnable_fp(GL_DEBUG_OUTPUT);
 		glEnable_fp(GL_DEBUG_OUTPUT_SYNCHRONOUS);  /* callback fires before bad call returns */
 		glDebugMessageCallback_fp(GL_DebugCallback, NULL);
-		Con_SafePrintf("GL debug output enabled\n");
+		Con_Diagf (GL, "OpenGL debug output: enabled\n");
 	}
 #else
 	/* No KHR_debug at ES 3.0, so errors are polled instead — see
 	 * GL_PollErrors.  Fresh report budget per GL_Init, i.e. per startup and
 	 * per vid_restart.  uhexen2-ekuj. */
 	gl_errors_reported = 0;
-	Con_SafePrintf("GL error polling enabled (no KHR_debug on the ES tier)\n");
+	Con_Diagf (GL, "OpenGL error polling: enabled (no KHR_debug on OpenGL ES)\n");
 #endif
 
 	/* After GL_LoadFunctionPointers: the desktop half of this reads the
@@ -2672,10 +2670,12 @@ static void GL_Init (void)
 	 * rather than a zero. */
 	gl_max_anisotropy = 1;
 	if (gl_renderer_caps.anisotropy)
+	{
 		glGetFloatv_fp(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &gl_max_anisotropy);
-	Con_SafePrintf("Anisotropic filtering: %s (max %.1f)\n",
-		       gl_renderer_caps.anisotropy ? "enabled" : "unavailable",
-		       gl_max_anisotropy);
+		Con_Diagf (GL, "Maximum anisotropy: %gx\n", (double) gl_max_anisotropy);
+	}
+	else
+		Con_Diagf (GL, "Anisotropic filtering: unavailable\n");
 
 	/* Force the draw state to a known value and seed the pipeline shadow
 	 * from it.  Everything below sets state through gl_pipeline.c, which
@@ -2699,8 +2699,12 @@ static void GL_Init (void)
 		gl_renderer_caps.postprocess = GL_PostProcess_Available();
 		post = Sys_DoubleTime ();
 		GL_RunFramebufferSelfTest();
-		Sys_Printf ("[STARTUP] GL: menu shaders %.1f ms, buffers/postprocess %.1f ms, framebuffer test %.1f ms\n",
-			    (menu - start) * 1000, (post - menu) * 1000, (Sys_DoubleTime () - post) * 1000);
+		if (!vid_initialized)
+			Con_Profilef ("OpenGL timings:\n"
+				      "  Menu shaders                 %8.1f ms\n"
+				      "  Buffers and post-processing  %8.1f ms\n"
+				      "  Framebuffer test             %8.1f ms\n",
+				      (menu - start) * 1000, (post - menu) * 1000, (Sys_DoubleTime () - post) * 1000);
 	}
 
 	/* Init does a lot of texture and shader work; drain before the first
@@ -2729,10 +2733,10 @@ static void GL_Init (void)
 
 	GL_CreateFrameResources ();
 
-	Con_SafePrintf ("Streaming buffer ring: %s, %s, %s\n",
-			gl_buffer_storage_able ? "persistent-mapped" : "BufferSubData fallback",
-			gl_sync_able ? "fence sync" : "no sync",
-			gl_multi_bind_able ? "multi-bind" : "per-slot bind");
+	Con_Diagf (GL, "Streaming buffers: %s, %s, %s\n",
+		   gl_buffer_storage_able ? "persistent mapping" : "BufferSubData fallback",
+		   gl_sync_able ? "fence sync" : "no sync",
+		   gl_multi_bind_able ? "multi-bind" : "per-slot bind");
 #endif
 
 	/* Reversed-Z depth (Ironwail-parity). Detect by entry-point load:
@@ -2747,8 +2751,8 @@ static void GL_Init (void)
 		glClipControl_fp (GL_LOWER_LEFT, GL_ZERO_TO_ONE);
 		R_SetDepthFunc (GL_GEQUAL);
 		R_SetClearDepth (0.0);
-		Con_SafePrintf ("Reversed-Z depth buffer enabled (ARB_clip_control)\n");
 	}
+	Con_Diagf (GL, "Depth buffer: %s\n", gl_clipcontrol_able ? "reversed Z (ARB_clip_control)" : "forward Z");
 #endif
 
 //	glClearColor_fp(1,0,0,0);
@@ -2763,7 +2767,7 @@ static void GL_Init (void)
 	if (multisample)
 	{
 		glEnable_fp (GL_MULTISAMPLE_ARB);
-		Con_SafePrintf ("enabled %i sample fsaa\n", multisample);
+		Con_Diagf (GL, "Window anti-aliasing: %dx MSAA\n", multisample);
 	}
 }
 
@@ -2891,7 +2895,7 @@ static void VID_CreateInversePalette (const unsigned char *palette)
 	long	idx = 0;
 	unsigned char	true_color[3];
 
-	Con_SafePrintf ("Creating inverse palette\n");
+	Con_Tracef ("Creating inverse palette\n");
 
 	for (r = 0; r < (1 << INVERSE_PAL_R_BITS); r++)
 	{
@@ -3101,6 +3105,7 @@ static void VID_ChangeVideoMode (int newmode)
 	SDL_QuitSubSystem(SDL_INIT_VIDEO);	// also unloads the opengl driver
 
 	// re-init sdl_video, set the mode and re-init opengl
+	Con_ResetReport (CON_REPORT_GL);
 	if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
 		Sys_Error ("Couldn't init video: %s", SDL_GetError());
 #ifdef GL_DLSYM
@@ -3193,13 +3198,12 @@ static void VID_ChangeVideoMode_GPU (int newmode)
 		SDL_SetWindowFullscreen(window, false);
 		SDL_SyncWindow(window);
 	}
+	VID_ReportRequest (newmode);
 	SDL_SetWindowSize(window, modelist[newmode].width, modelist[newmode].height);
 	SDL_SyncWindow(window);
 	VID_ApplyFullscreen (newmode);
 	VID_AdoptWindowSize (newmode);
 	vid.recalc_refdef = 1;
-	Con_SafePrintf ("Video Mode Set : %dx%d (SDL_GPU: the window changed, nothing rebuilt)\n",
-			WRWidth, WRHeight);
 }
 #endif
 
@@ -3426,7 +3430,7 @@ static void VID_PrepareModes (void)
 
 	if (!num_fmodes)
 	{
-		Con_SafePrintf ("No fullscreen video modes available\n");
+		Con_Diagf (GL, "Fullscreen modes: none reported\n");
 		modelist = wmodelist;
 		nummodes = &num_wmodes;
 		/* SDL's offscreen driver has no display at all, so it lists no
@@ -3440,8 +3444,7 @@ static void VID_PrepareModes (void)
 		    !strcmp (SDL_GetCurrentVideoDriver (), "offscreen"))
 		{
 			vid_maxwidth = vid_maxheight = OFFSCREEN_MAX_SIZE;
-			Con_SafePrintf ("offscreen video driver: any size up to %d x %d\n",
-					vid_maxwidth, vid_maxheight);
+			Con_Diagf (GL, "Maximum offscreen size: %dx%d\n", vid_maxwidth, vid_maxheight);
 		}
 		else
 			num_wmodes = RES_640X480 + 1;
@@ -3486,8 +3489,7 @@ static void VID_PrepareModes (void)
 		// No 640x480? Unexpected, at least today..
 		// Easiest thing is to set the default mode
 		// as the highest reported one.
-		Con_SafePrintf ("WARNING: 640x480 not found in fullscreen modes\n"
-				"Using the largest reported dimension as default\n");
+		Con_Diagf (GL, "640x480 not listed. Default video mode: %dx%d\n", vid_maxwidth, vid_maxheight);
 		vid_default = num_fmodes-1;
 	}
 
@@ -3722,7 +3724,7 @@ void	VID_Init (const unsigned char *palette)
 	if (COM_CheckParm("-sync") || COM_CheckParm("-vsync"))
 	{
 		putenv(nvidia_env_vsync);
-		Con_SafePrintf ("Nvidia GL vsync enabled\n");
+		Con_Diagf (GL, "NVIDIA OpenGL vertical sync: requested\n");
 	}
 #endif
 
@@ -3744,9 +3746,6 @@ void	VID_Init (const unsigned char *palette)
 		gl_library = com_argv[i+1];
 	else
 		gl_library = NULL;	// trust SDL's wisdom here
-
-	Con_SafePrintf ("SDL video driver: %s\n", SDL_GetCurrentVideoDriver() ?
-			SDL_GetCurrentVideoDriver() : "(none)");
 
 	// load the opengl library -- under -gpu only if SDL_GPU fails (VID_SetMode)
 #ifdef USE_SDL_GPU
@@ -3843,7 +3842,8 @@ void	VID_Init (const unsigned char *palette)
 	}
 	else
 	{
-		Con_SafePrintf ("ignoring invalid -width and/or -height arguments\n");
+		Con_SafePrintf ("WARNING: Requested video mode %dx%d is unavailable. Using %dx%d.\n",
+				width, height, modelist[vid_mode.integer].width, modelist[vid_mode.integer].height);
 		width = modelist[vid_mode.integer].width;
 		height = modelist[vid_mode.integer].height;
 	}
@@ -3920,7 +3920,7 @@ void	VID_Init (const unsigned char *palette)
 			Con_DPrintf ("Bogus fullbright count %d in colormap, using %d\n",
 					fbcount, vid.fullbright);
 	}
-	Con_DPrintf ("Fullbright start index: %d\n", vid.fullbright);
+	Con_Tracef ("Fullbright start index: %d\n", vid.fullbright);
 
 	temp = scr_disabled_for_loading;
 	scr_disabled_for_loading = true;
@@ -3943,8 +3943,6 @@ void	VID_Init (const unsigned char *palette)
 	VID_SyncCvars ();
 	scr_disabled_for_loading = temp;
 	vid.recalc_refdef = 1;
-
-	Con_SafePrintf ("Video initialized.\n");
 
 	vid_menudrawfn = VID_MenuDraw;
 	vid_menukeyfn = VID_MenuKey;

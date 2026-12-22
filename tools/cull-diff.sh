@@ -27,8 +27,8 @@
 #      line is GL's.
 #   4. The indirect draws: in REPORT-CULL, -MIRROR and -VILLAGE the last
 #      frame's indirect draws are the map's buckets with a texture (its
-#      "GPU world cull: ... (N with a texture, drawn)" boot line, the latest
-#      before the section), 0 dispatches dropped; REPORT-NOCULL (gl_cull 0
+#      "Textured buckets:" line from map_info), 0 dispatches dropped;
+#      REPORT-NOCULL (gl_cull 0
 #      on a mirror map, where the cull stays off) 0 indirect draws.
 #   5. The -gpu run: every REPORT section has 0 routed calls the backend did
 #      not handle, REPORT-VILLAGE (counted from before the map change, so
@@ -116,9 +116,8 @@ done
 
 # 4
 L=$GPU/qconsole.log
-buckets() {	# section: the "N with a texture" of the latest boot line before it
-	awk -v sec="$1-BEGIN" '/^GPU world cull: / { l = $0 } index($0, sec) == 1 { print l; exit }' "$L" |
-		sed -n 's/.*(\([0-9]*\) with a texture.*/\1/p'
+buckets() {
+	section "$GPU" "$1" | sed -n 's/^ *Textured buckets: \([0-9,]*\)$/\1/p' | tr -d ','
 }
 lastframe() { section "$GPU" "$1" | sed -n 's/.*SDL_GPU last frame: \([0-9]*\) indirect draws, \([0-9]*\) dispatches dropped.*/\1 \2/p'; }
 for sec in REPORT-CULL REPORT-MIRROR REPORT-VILLAGE REPORT-NOCULL; do

@@ -2003,20 +2003,19 @@ what you are running, turn it off, or use these files somewhere else.
 
 WHICH GAMECODE AM I RUNNING?
 ----------------------------
-The engine says so.  Whenever it loads gamecode it prints one line to the
-console naming the exact file:
+The console identifies the gamecode when it changes.  During a local game,
+enter gamecode_info for the exact file or pack, format, CRC and, for
+Hexenwail gamecode, build date.  Include the output in bug reports.
 
-  Gamecode: progs.dat from <full path to the file> (<version>, file crc <n>)
-
-If that path has gamecode or share/hexenwail in it, you are running ours.  If
-it points inside your Hexen II folder, you are running the one that came with
-the game.  Quote the whole line in bug reports; the crc identifies the file
-exactly, which a filename cannot.
+The path alone cannot tell you whose gamecode is running.  For example, a
+copy of Hexenwail's progs.dat in your Hexen II folder can take precedence
+over Raven's original.  If that happens when you select the original
+gamecode, the console warns you and names the file.
 
 One exception worth knowing: our gamecode is built from the v1.11 sources, so
 the engine declines to substitute it on the shareware demo, the OEM release
 and mix-and-match installs -- those are different versions of the game.  There
-you get the gamecode your install came with, and the line above will say so.
+you get the gamecode your install came with.
 
 TURNING IT OFF
 --------------
@@ -2117,7 +2116,7 @@ never how the game worked.
 
 "Vanilla" now means two things.  A Hexenwail build runs our gamecode unless
 you asked otherwise, so it will differ from Raven's in ways that are not
-engine bugs.  If you report a bug, paste the Gamecode: line, or say whether
+engine bugs.  If you report a bug, paste the gamecode_info output or say whether
 -vanillaprogs changes what you see -- that is the fastest way to tell whether
 a problem is ours or Raven's, and it deletes nothing.
 EOF
@@ -2187,7 +2186,7 @@ Where things are:
   ./bin/hexenwail.)
 
 The engine looks for game data in the directory it is started from, not
-where the executable is: that is the "basedir is:" line it prints first.
+where the executable is. Check the "Game directory:" line at startup.
 Double-clicking hexenwail.exe starts it in its own folder, so on Windows the
 two are the same.  Anywhere else, cd there first or pass -basedir <folder>.
 
@@ -2221,8 +2220,8 @@ fixes that are not in Raven's 1997 progs.dat -- chiefly dropped backpacks
 silently vanishing in co-op and deathmatch.  The engine already loads it from
 beside the executable on both platforms, so there is nothing to install and
 nothing of yours is overwritten.  Launch with -vanillaprogs to ignore it and
-use your own install's gamecode instead; the "Gamecode:" line the engine
-prints on load always names the file it actually used.
+use your own install's gamecode instead.  During a local game, enter
+gamecode_info in the console to see which file was loaded.
 
 gamecode/ is the same three files kept separately.  On Windows it is the copy
 the engine loads, since it sits beside hexenwail.exe; on Linux the engine loads its

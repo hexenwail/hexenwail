@@ -59,7 +59,7 @@ run() {	# run <tag> <fsaa> <cvars> <gpu: 0|1>
     for i in 1 2 3 4 5 6 7 8; do echo timerefresh; for j in $(seq 30); do echo wait; done; done
     echo renderer_status; echo quit
   } > "$U/$GAME/perf.cfg"
-  local args=(-basedir "$BASEDIR" -userdir "$U" -game "$GAME" -fsaa "$fsaa" -nosound -condebug
+  local args=(-basedir "$BASEDIR" -userdir "$U" -game "$GAME" -fsaa "$fsaa" -nosound -condebug -developer
               +map "$MAP" +exec perf.cfg)
   [ "$gpu" = 1 ] && args=(-gpu -gpuheadless "${args[@]}")
   SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy timeout -k 5 600 "$E" "${args[@]}" > "$U/stdout" 2>&1
@@ -67,7 +67,7 @@ run() {	# run <tag> <fsaa> <cvars> <gpu: 0|1>
   fps=$(grep -oE "seconds \([0-9.]+ fps\)" "$log" 2>/dev/null | grep -oE "[0-9.]+ fps" | cut -d' ' -f1 | tr '\n' ' ')
   echo "$tag $fps" >> "$OUT/raw.txt"
   [ -n "$fps" ] || { echo "gpu-perf: no fps for $tag" >&2; tail -5 "$U/stdout" >&2; }
-  grep -E "GL_RENDERER|^SDL_GPU: |OIT: |SDL_GPU frame:" "$log" 2>/dev/null > "$OUT/$tag.status"
+  grep -E "^Renderer:|^SDL_GPU: |OIT( framebuffer)?: |SDL_GPU frame:" "$log" 2>/dev/null > "$OUT/$tag.status"
   rm -rf "$U"
 }
 

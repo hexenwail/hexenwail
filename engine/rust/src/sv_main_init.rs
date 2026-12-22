@@ -80,6 +80,7 @@ pub struct SvMainInitFacts {
     pub print_normal: c_int,
     pub print_safe: c_int,
     pub print_termonly: c_int,
+    pub print_diag_sys: c_int,
     pub protocol_raven_111: c_int,
     pub protocol_raven_112: c_int,
     pub protocol_uqe_113: c_int,
@@ -385,12 +386,21 @@ pub unsafe extern "C" fn SV_Init() {
             f.protocol_hexenwail_1,
         );
     }
-    CON_Printf(
-        f.print_termonly as c_uint,
-        c"Server using protocol %i (%s)\n".as_ptr(),
-        *protocol,
-        p,
-    );
+    if f.print_diag_sys != 0 {
+        CON_Printf(
+            f.print_diag_sys as c_uint,
+            c"Server protocol: %i (%s)\n".as_ptr(),
+            *protocol,
+            p,
+        );
+    } else {
+        CON_Printf(
+            f.print_termonly as c_uint,
+            c"Server using protocol %i (%s)\n".as_ptr(),
+            *protocol,
+            p,
+        );
+    }
 }
 
 /// `pr_functions[func].s_name`.

@@ -858,6 +858,8 @@ extern "C" {
 
 /// `_PRINT_TERMONLY` from engine/h2shared/printsys.h.
 const PRINT_TERMONLY: c_uint = 1;
+/// `Con_Infof(SYS, ...)`: safe, non-notifying, included in the system report.
+const PRINT_SYS: c_uint = 4 | 8 | (1 << 8);
 
 /// `LittleLong` from common/q_endian.h -- the identity on a little-endian
 /// host, `LongSwap` on a big-endian one, so it is a property of the bytes read
@@ -3582,6 +3584,8 @@ extern "C" {
     /// Whether this build has a console of its own, which exists only after
     /// FS_Init: the client.  The servers' console is the terminal.
     fn QuakeFS_TargetHasConsole() -> c_int;
+    /// Also true for a graphical build started with -dedicated.
+    fn Zone_TargetDedicated() -> c_int;
     /// Where Quake's data belongs instead of `game`/`-game`: the client's
     /// Mods > Quake, or a server's -quakemaps.
     fn QuakeFS_TargetQuakeDataHint() -> *const c_char;
@@ -5510,6 +5514,47 @@ unsafe fn fs_test_data_opt_in() -> bool {
     false
 }
 
+/// Count only the final mounts, after mission pack rollback and -game.
+unsafe fn fs_report_packs() {
+    let (mut packs, mut files) = (0u32, 0u32);
+    let mut s = FS_SEARCHPATHS;
+    while !s.is_null() {
+        if !(*s).pack.is_null() {
+            files += (*(*s).pack).numfiles as u32;
+            packs += 1;
+        } else if !(*s).zip.is_null() {
+            files += (*(*s).zip).numfiles as u32;
+            packs += 1;
+        }
+        s = (*s).next;
+    }
+    if packs == 0 {
+        return;
+    }
+
+    // Con_Count: at most ten digits, three separators and the terminator.
+    let mut count = [0u8; 14];
+    let mut start = count.len() - 1;
+    let mut n = files;
+    while n != 0 {
+        if (count.len() - start) % 4 == 0 {
+            start -= 1;
+            count[start] = b',';
+        }
+        start -= 1;
+        count[start] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    CON_Printf(
+        PRINT_SYS,
+        c"Loaded %u pack%s (%s file%s)\n".as_ptr(),
+        packs,
+        if packs == 1 { c"" } else { c"s" }.as_ptr(),
+        count.as_ptr().add(start).cast::<c_char>(),
+        if files == 1 { c"" } else { c"s" }.as_ptr(),
+    );
+}
+
 /// `FS_Init` -- the whole search path, in the C's order, because that order is
 /// what gives the paths their meaning: data1 and its paks, then the checks
 /// that decide whether this is a real installation at all, then the mission
@@ -5523,6 +5568,8 @@ unsafe fn fs_test_data_opt_in() -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn FS_Init() {
     let mut check_portals: c_int = 0;
+    let client = QuakeFS_TargetHasConsole() != 0;
+    let info = if client { PRINT_SYS } else { PRINT_NORMAL };
 
     Cvar_RegisterVariable(&raw mut oem);
     Cvar_RegisterVariable(&raw mut registered);
@@ -5548,14 +5595,20 @@ pub unsafe extern "C" fn FS_Init() {
         if !do_userdirs() {
             (*host_parms).userdir = *(*host_parms).argv.add((i + 1) as usize);
         }
-        CON_Printf(
-            PRINT_TERMONLY,
-            c"%s: basedir changed to: %s\n".as_ptr(),
-            c"FS_Init".as_ptr(),
-            FS_BASEDIR,
-        );
+        if !client {
+            CON_Printf(
+                PRINT_TERMONLY,
+                c"%s: basedir changed to: %s\n".as_ptr(),
+                c"FS_Init".as_ptr(),
+                FS_BASEDIR,
+            );
+        }
     } else {
         FS_BASEDIR = (*host_parms).basedir;
+    }
+    if client {
+        CON_Printf(info, c"\nGame directory: %s\n".as_ptr(), FS_BASEDIR);
+        CON_Printf(info, c"User directory: %s\n".as_ptr(), (*host_parms).userdir);
     }
 
     // step 1: start up with data1 by default
@@ -5599,16 +5652,12 @@ pub unsafe extern "C" fn FS_Init() {
     // finish the base filesystem setup
     if (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0 {
         Cvar_SetROM(c"registered".as_ptr(), c"1".as_ptr());
-        CON_Printf(PRINT_TERMONLY, c"Playing the registered version.\n".as_ptr());
+        CON_Printf(info, c"Game: Hexen II (registered)\n".as_ptr());
     } else if (gameflags & GAME_OEM) != 0 {
         Cvar_SetROM(c"oem".as_ptr(), c"1".as_ptr());
-        CON_Printf(
-            PRINT_TERMONLY,
-            c"Playing the oem (Matrox m3D bundle) version \"Continent of Blackmarsh\"\n"
-                .as_ptr(),
-        );
+        CON_Printf(info, c"Game: Hexen II (OEM, Continent of Blackmarsh)\n".as_ptr());
     } else if (gameflags & (GAME_DEMO | GAME_OLD_DEMO)) != 0 {
-        CON_Printf(PRINT_TERMONLY, c"Playing the demo version.\n".as_ptr());
+        CON_Printf(info, c"Game: Hexen II (demo)\n".as_ptr());
     } else if fs_test_data_opt_in() {
         CON_Printf(
             PRINT_TERMONLY,
@@ -5775,12 +5824,8 @@ pub unsafe extern "C" fn FS_Init() {
             // back out searchpaths from invalid mission pack installations,
             // because the portals directory is reserved for the mission pack
             CON_Printf(
-                PRINT_TERMONLY,
-                c"Missing or invalid mission pack installation\n".as_ptr(),
-            );
-            CON_Printf(
-                PRINT_NORMAL,
-                c"Missing or invalid mission pack installation\n".as_ptr(),
+                info,
+                c"WARNING: Missing or invalid mission pack installation. Using data1.\n".as_ptr(),
             );
 
             fs_unwind_searchpaths(mark, 1);
@@ -5861,6 +5906,9 @@ pub unsafe extern "C" fn FS_Init() {
         if i < (*host_parms).argc - 1 {
             fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));
         }
+    }
+    if Zone_TargetDedicated() == 0 {
+        fs_report_packs();
     }
     if QuakeFS_TargetHasConsole() == 0 {
         FS_PrintStartupNotice();
@@ -6185,6 +6233,42 @@ unsafe fn fs_zip_data_offset(zip: *mut ZipPackC, mut localhdr: u64) -> c_int {
     localhdr as c_int
 }
 
+unsafe fn fs_detail_flags() -> c_uint {
+    if Zone_TargetDedicated() != 0 { PRINT_TERMONLY } else { 4 | 8 | PRINT_DEVEL }
+}
+
+/// Individual packs belong in developer output and the `path` command.
+unsafe fn fs_report_pack(mut path: *const c_char, files: c_int, zip: bool) {
+    let flags = fs_detail_flags();
+    if flags == PRINT_TERMONLY {
+        CON_Printf(
+            flags,
+            c"Added %s %s (%i files)\n".as_ptr(),
+            if zip { c"archive" } else { c"packfile" }.as_ptr(),
+            path,
+            files,
+        );
+        return;
+    }
+    if !FS_BASEDIR.is_null() && *FS_BASEDIR != 0 {
+        let len = strlen(FS_BASEDIR);
+        if strncmp(path, FS_BASEDIR, len) == 0 {
+            if is_dir_separator(*path.add(len)) {
+                path = path.add(len + 1);
+            } else if is_dir_separator(*FS_BASEDIR.add(len - 1)) {
+                path = path.add(len);
+            }
+        }
+    }
+    CON_Printf(
+        flags,
+        c"Pack: %s (%i file%s)\n".as_ptr(),
+        path,
+        files,
+        if files == 1 { c"" } else { c"s" }.as_ptr(),
+    );
+}
+
 /// `FS_LoadPackFile` -- load a pak's header and directory into a new
 /// `pack_t`.
 unsafe fn fs_load_pack_file(
@@ -6421,11 +6505,7 @@ unsafe fn fs_load_pack_file(
     (*pack).numfiles = numfiles;
     (*pack).files = newfiles;
 
-    sys_print2i(
-        c"Added packfile %s (%i files)\n".as_ptr(),
-        packfile,
-        numfiles,
-    );
+    fs_report_pack(packfile, numfiles, false);
     pack
 }
 
@@ -6604,7 +6684,7 @@ unsafe fn fs_load_zip_file(zipfile: *const c_char, base_fs: c_int) -> *mut ZipPa
         gameflags |= GAME_MODIFIED;
     }
 
-    sys_print2i(c"Added archive %s (%i files)\n".as_ptr(), zipfile, numfiles);
+    fs_report_pack(zipfile, numfiles, true);
     zip
 }
 
@@ -6638,7 +6718,8 @@ unsafe fn fs_unwind_searchpaths(mark: *mut SearchPathC, verbose: c_int) {
     while FS_SEARCHPATHS != mark {
         if !(*FS_SEARCHPATHS).pack.is_null() {
             if verbose != 0 {
-                sys_print1(
+                CON_Printf(
+                    fs_detail_flags(),
                     c"Removed packfile %s\n".as_ptr(),
                     (*(*FS_SEARCHPATHS).pack).filename.as_ptr(),
                 );
@@ -6649,7 +6730,8 @@ unsafe fn fs_unwind_searchpaths(mark: *mut SearchPathC, verbose: c_int) {
             Z_Free((*FS_SEARCHPATHS).pack.cast::<c_void>());
         } else if !(*FS_SEARCHPATHS).zip.is_null() {
             if verbose != 0 {
-                sys_print1(
+                CON_Printf(
+                    fs_detail_flags(),
                     c"Removed archive %s\n".as_ptr(),
                     (*(*FS_SEARCHPATHS).zip).filename.as_ptr(),
                 );
@@ -6660,7 +6742,8 @@ unsafe fn fs_unwind_searchpaths(mark: *mut SearchPathC, verbose: c_int) {
             Hash_Free(&mut (*(*FS_SEARCHPATHS).zip).hash);
             Z_Free((*FS_SEARCHPATHS).zip.cast::<c_void>());
         } else if verbose != 0 {
-            sys_print1(
+            CON_Printf(
+                fs_detail_flags(),
                 c"Removed path %s\n".as_ptr(),
                 (*FS_SEARCHPATHS).filename.as_ptr(),
             );

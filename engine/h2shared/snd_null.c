@@ -41,7 +41,7 @@ void S_Init (void)
 	Cvar_RegisterVariable(&sfxvolume);
 	Cvar_RegisterVariable(&snd_mixspeed);
 	Cvar_RegisterVariable(&snd_waterfx);
-	Con_Printf("SOUND: disabled at compile time\n");
+	Con_Infof (SND, "Audio: disabled in this build\n");
 }
 
 void S_Shutdown (void)

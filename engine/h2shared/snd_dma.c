@@ -173,18 +173,14 @@ static void S_SoundInfo_f (void)
 {
 	if (!sound_started || !shm)
 	{
-		Con_Printf ("sound system not started\n");
+		Con_Printf ("Audio: not running\n");
 		return;
 	}
 
-	Con_Printf("Driver: %s\n", qsnd_driver->snddrv_name);
-	Con_Printf("%d bit, %s, %d Hz\n", shm->samplebits,
-			SND_ChannelLayoutName (shm->channels), shm->speed);
-	Con_Printf("%5d samples\n", shm->samples);
-	Con_Printf("%5d samplepos\n", shm->samplepos);
-	Con_Printf("%5d submission_chunk\n", shm->submission_chunk);
-	Con_Printf("%5d total_channels\n", total_channels);
-	Con_Printf("%p dma buffer\n", shm->buffer);
+	Con_ShowReport (CON_REPORT_SND);
+	Con_Printf ("Mixer: %d channels\n", total_channels);
+	Con_Printf ("DMA buffer: %p, %d samples, position %d, chunk size %d\n",
+		    (void *)shm->buffer, shm->samples, shm->samplepos, shm->submission_chunk);
 }
 
 
@@ -327,16 +323,18 @@ void S_Startup (void)
 	if (!sound_started)
 	{
 		if (!driver || driver->snddrv_id != SNDDRV_ID_NULL)
-			Con_Printf("Failed initializing sound\n");
+			Con_Printf("Audio: could not start the sound driver\n");
 		S_GetNullDriver(&qsnd_driver);	/* just in case. */
 	}
 	else
 	{
 		qsnd_driver = driver;	/* set the active driver */
-		Con_Printf("Audio: %d bit, %s, %d Hz, using %s\n",
-				shm->samplebits,
-				SND_ChannelLayoutName (shm->channels),
-				shm->speed, qsnd_driver->snddrv_name);
+		Con_Infof (SND, "Audio: %s Hz, %d-bit %s, %s\n", Con_Count (shm->speed),
+			   shm->samplebits, SND_ChannelLayoutName (shm->channels),
+			   qsnd_driver->snddrv_name);
+		Con_Diagf (SND, "Audio buffer: %g KiB (%s frames)\n",
+			   shm->samples * (shm->samplebits / 8) / 1024.0,
+			   Con_Count (shm->samples / shm->channels));
 	}
 }
 
@@ -433,16 +431,14 @@ void S_Init (void)
 	Cvar_RegisterVariable(&snd_show);
 	Cvar_RegisterVariable(&_snd_mixahead);
 
+	Cmd_AddCommand("soundinfo", S_SoundInfo_f);
 	if (safemode || COM_CheckParm("-nosound") || COM_CheckParm("-s"))
 		return;
-
-	Con_Printf("\nSound Initialization\n");
 
 	Cmd_AddCommand("play", S_Play);
 	Cmd_AddCommand("playvol", S_PlayVol);
 	Cmd_AddCommand("stopsound", S_StopAllSoundsC);
 	Cmd_AddCommand("soundlist", S_SoundList);
-	Cmd_AddCommand("soundinfo", S_SoundInfo_f);
 	Cmd_AddCommand("mute", S_ToggleMute);
 	Cmd_AddCommand("volumeup", S_VolumeUp);
 	Cmd_AddCommand("volumedown", S_VolumeDown);
@@ -450,7 +446,7 @@ void S_Init (void)
 	if (host_parms->memsize < 0x800000)
 	{
 		Cvar_SetQuick (&loadas8bit, "1");
-		Con_Printf ("loading all sounds as 8bit\n");
+		Con_Diagf (SND, "Audio: loading sound effects as 8-bit samples\n");
 	}
 
 	// perform an early read of config.cfg

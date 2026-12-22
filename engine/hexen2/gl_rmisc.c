@@ -24,6 +24,7 @@
 #include "screen.h"
 #include "gl_fbo.h"
 #include "gl_matrix.h"
+#include "gl_shader.h"
 #include "particle_profile.h"
 #include "gl_lightcluster.h"
 #include "gl_shadow.h"
@@ -185,7 +186,7 @@ void R_InitParticleTexture (void)
 
 	if (external_data)
 	{
-		Con_Printf ("Loaded external particle texture\n");
+		Con_Diagf (GL, "Particle texture: external, %dx%d\n", ext_width, ext_height);
 		particletexture = GL_LoadTexture("particle", external_data, ext_width, ext_height,
 					TEX_ALPHA | TEX_RGBA | TEX_LINEAR);
 		free(external_data);
@@ -420,6 +421,7 @@ void R_Init (void)
 	Cmd_AddCommand ("timerefresh", R_TimeRefresh_f);
 	Cmd_AddCommand ("envmap", R_Envmap_f);
 	Cmd_AddCommand ("pointfile", R_ReadPointFile_f);
+	Cmd_AddCommand ("shader_info", GL_ShaderInfo_f);
 	Cmd_AddCommand ("r_aliasinfo", R_AliasInfo_f);	/* uhexen2-khsa diagnostic */
 	Cmd_AddCommand ("r_glowinfo", R_GlowInfo_f);	/* #518 */
 	R_DlightVis_Init ();	/* GitHub #97 */
@@ -864,7 +866,7 @@ void D_ClearOpenGLTextures (int last_tex)
 	/* ...and r_particledesc's textures (#1304 R1) */
 	R_PartScript_TexturesPurged ();
 
-	Con_DPrintf ("Purged OpenGL textures\n");
+	Con_Tracef ("Purged OpenGL textures\n");
 }
 
 void D_FlushCaches (void)

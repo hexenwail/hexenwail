@@ -114,7 +114,7 @@ def join(dedicated, protocol, walls, buffers):
 def check(sv, cl, protocol, walls, buffers):
     js = protocol == '19js'
     version = '19 (jsHexen2)' if js else protocol
-    assert f'Server using protocol {version}\n' in cl, 'wrong client dialect'
+    assert f'Server protocol: {version}\n' in cl, 'wrong client dialect'
     baselines = walls + 3  # world and both client slots
     size = 220 * (27 if js else 18) + baselines * (29 if js else 20)
     assert f'Signon: {size} bytes in {buffers}/' in sv, 'fixture did not span expected buffers'

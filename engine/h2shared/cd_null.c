@@ -42,7 +42,8 @@ void CDAudio_Update(void)
 
 int CDAudio_Init(void)
 {
-	Con_Printf("CDAudio disabled at compile time\n");
+	if (!safemode && !COM_CheckParm("-nocdaudio"))
+		CDAudio_ProbeFailed("this build does not support CD drives\n");
 	return -1;
 }
 

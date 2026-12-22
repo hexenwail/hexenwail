@@ -19,10 +19,10 @@
 # loads synth1, changes level to synth2, prints renderer_status after each,
 # and quits.  PASS needs all of:
 #   - exit status 0 and the end marker (it reached quit);
-#   - GL_RENDERER is llvmpipe (it really ran on Mesa);
-#   - two map loads (two "World VBO:" lines);
+#   - the renderer is llvmpipe (it really ran on Mesa);
+#   - two map loads (two "World geometry:" lines);
 #   - two renderer_status lines, neither reporting a FAILED program;
-#   - the 800x600 it asked for (Video Mode Set): the offscreen driver lists
+#   - the 800x600 it asked for (Video): the offscreen driver lists
 #     no display modes, and once capped every headless run at 640x480
 #     unless -force was given, silently;
 #   - no Host_Error, no Sys_Error, no "GL error".
@@ -59,7 +59,7 @@ printf '%s\n' "$W" renderer_status 'changelevel synth2' "$W" renderer_status \
 env -u LD_LIBRARY_PATH __EGL_VENDOR_LIBRARY_FILENAMES="$VENDOR" LIBGL_ALWAYS_SOFTWARE=1 \
   SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy timeout -k 5 300 "$E" \
   -testdata -basedir "$BASE" -userdir "$U" -nosound -window -width 800 -height 600 \
-  -condebug +map synth1 +exec glsmoke.cfg >"$OUT/engine.stdout" 2>&1
+  -condebug -developer +map synth1 +exec glsmoke.cfg >"$OUT/engine.stdout" 2>&1
 rc=$?
 LOG=$U/qconsole.log
 [ -f "$LOG" ] || LOG=$U/data1/qconsole.log
@@ -67,10 +67,10 @@ LOG=$U/qconsole.log
 fail=()
 [ "$rc" = 0 ] || fail+=("exit status $rc")
 grep -aq '^GLSMOKE-DONE' "$LOG" 2>/dev/null || fail+=("never reached quit")
-grep -aq 'GL_RENDERER: llvmpipe' "$LOG" 2>/dev/null || fail+=("not on llvmpipe: $(grep -am1 GL_RENDERER "$LOG" 2>/dev/null)")
-grep -aq '^Video Mode Set : 800x600' "$LOG" 2>/dev/null \
-  || fail+=("asked for 800x600, got: $(grep -am1 'Video Mode Set' "$LOG" 2>/dev/null)")
-n=$(grep -ac '^World VBO:' "$LOG" 2>/dev/null); [ "${n:-0}" = 2 ] || fail+=("${n:-0} map loads, want 2")
+grep -aq '^Renderer: llvmpipe' "$LOG" 2>/dev/null || fail+=("not on llvmpipe: $(grep -am1 '^Renderer:' "$LOG" 2>/dev/null)")
+grep -aq '^Video: 800x600,' "$LOG" 2>/dev/null \
+  || fail+=("asked for 800x600, got: $(grep -am1 '^Video:' "$LOG" 2>/dev/null)")
+n=$(grep -ac '^World geometry:' "$LOG" 2>/dev/null); [ "${n:-0}" = 2 ] || fail+=("${n:-0} map loads, want 2")
 n=$(grep -ac '^\[RENDERER\] shaders:' "$LOG" 2>/dev/null); [ "${n:-0}" = 2 ] || fail+=("${n:-0} renderer_status lines, want 2")
 grep -a '^\[RENDERER\] shaders:' "$LOG" 2>/dev/null | grep -q FAILED \
   && fail+=("a shader program failed: $(grep -a '^\[RENDERER\] shaders:' "$LOG" | grep -m1 FAILED)")

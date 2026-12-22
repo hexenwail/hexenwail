@@ -52,7 +52,7 @@
 #      GL's framebuffer 0 being single-sample.
 #   8. OIT ran under -gpu MSAA (P6e; before it, -gpu refused OIT there and
 #      drew sorted blending): the -gpu run's qconsole.log at -fsaa N says
-#      "OIT: ... FBO ready, Nx multisampled targets resolved", and its
+#      "OIT framebuffer: ... Nx MSAA resolved for compositing", and its
 #      renderer_status OIT line counts resolves > 0 and 0 declined.  Check 1
 #      is the proof the composite reached the scene: without it the water
 #      goes, and 11 and 15 fall far below PSNR_MIN against GL's.  What 11
@@ -251,7 +251,7 @@ report("gamma 1 GL", len(g12) == 0, "12's edges %d pixels, want 0: GL's chain of
        % len(g12))
 
 # 8
-report("oit msaa ready", bool(re.search(r"OIT: \d+x\d+ FBO ready, \d+x multisampled targets resolved", text)),
+report("oit msaa ready", bool(re.search(r"OIT framebuffer: \d+x\d+, \d+x MSAA resolved for compositing", text)),
        "the -gpu run made the resolved OIT targets (%s)" % log)
 mo = re.search(r"SDL_GPU OIT under \d+x MSAA: targets resolved for the composite \((\d+) resolves, (\d+) declined",
                text)

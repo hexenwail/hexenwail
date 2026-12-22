@@ -114,14 +114,14 @@ def profile(result, args, env, log, userdir):
 def measurements(text):
     turns = [float(v) for v in re.findall(r'seconds \(([0-9.]+) fps\)', text)]
     textures = re.search(r'of (\d+) textures listed; (\d+) texels,', text)
-    particles = re.search(r'GPU particles: SSBO ready \(\d+ slots, (\d+) KB\)', text)
+    particles = re.search(r'GPU particles: (?:SSBO ready \()?[0-9,]+ slots, ([0-9.]+) (KB|MiB)', text)
     if len(turns) != SAMPLES + 1 or min(turns) <= 0 or not textures or not particles:
         sys.exit('Missing or invalid timerefresh, imagelist or GPU particle data; see work/ logs')
     fps = statistics.median(turns[1:])
     return {'warmup_fps': turns[0], 'samples_fps': turns[1:], 'fps': fps,
             'frame_ms': 1000 / fps, 'live_textures': int(textures[1]),
             'texture_mib_estimate': int(textures[2]) * 4 / (1024 * 1024),
-            'particle_ssbo_kib': int(particles[1])}
+            'particle_ssbo_kib': round(float(particles[1]) * (1024 if particles[2] == 'MiB' else 1))}
 
 
 def capture(side, sha, engine, base, out, mesa):
@@ -132,15 +132,17 @@ def capture(side, sha, engine, base, out, mesa):
         commands += ('host_maxfps 10', 'writeconfig vram-ready.cfg', gl.W10)
     for name in SCENES:
         image, log = gl.render(Path(engine).resolve(), base, out / 'work' / side, VIEWS[name], mesa,
-                               engine_args=('-fsaa', '0'),
+                               engine_args=('-fsaa', '0', '-developer'),
                                after_capture=commands if name == BENCH else (),
                                profile=partial(profile, result) if hardware and name == BENCH else None)
         if image is None:
             sys.exit(f'{side} {name}: {log}')
         image.rename(out / f'{name}-{side}.png')
-        renderer = re.search(r'^GL_RENDERER:\s*(.+)$', log, re.M)
-        if (not renderer or 'Video Mode Set : 640x480' not in log
-                or 'World VBO:' not in log or re.search(r'Host_Error|Sys_Error|GL error', log)):
+        # CI compares against the parent commit, which may predate the summary.
+        renderer = re.search(r'^(?:Renderer|GL_RENDERER):\s*(.+)$', log, re.M)
+        if (not renderer or not re.search(r'^(?:Video: 640x480,|Video Mode Set : 640x480x)', log, re.M)
+                or not re.search(r'^World (?:geometry|VBO):', log, re.M)
+                or re.search(r'Host_Error|Sys_Error|GL error', log)):
             sys.exit(f'{side} {name}: expected a clean 640x480 GL map load; see work/ logs')
         if hardware and re.search(r'llvmpipe|softpipe|swrast|swiftshader', renderer[1], re.I):
             sys.exit(f'--hardware requested but got {renderer[1]}')

@@ -73,9 +73,8 @@ static void R_GPU_Particles_Init (void)
 	GL_CreateParticleResources (&gpu_particle_ssbo, &gpu_particle_vao,
 				    GPU_MAX_PARTICLES * sizeof(gpu_particle_t));
 
-	Con_SafePrintf("GPU particles: SSBO ready (%d slots, %u KB)\n",
-		       GPU_MAX_PARTICLES,
-		       (unsigned)(GPU_MAX_PARTICLES * sizeof(gpu_particle_t) / 1024));
+	Con_Diagf (GL, "GPU particles: %s slots, %g MiB SSBO\n",
+		   Con_Count (GPU_MAX_PARTICLES), sizeof(gpu_particle_buf) / (1024.0 * 1024.0));
 }
 
 void R_GPU_Particles_Shutdown (void)

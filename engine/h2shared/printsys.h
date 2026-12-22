@@ -48,6 +48,52 @@ qboolean CON_EndProgress (const char *fmt, ...) FUNC_PRINTF(1,2);
 #define	_PRINT_SAFE			4	/* okay to call even when the screen can't be updated */
 #define	_PRINT_NONOTIFY			8	/* log to console buffer but suppress notify overlay */
 
+#define _PRINT_TRACE 16 /* developer 2 or full log */
+
+/* Upper bits select a snapshot for an interactive report. Use one literal
+ * format per field; a restart updates the field rather than appending it. */
+typedef enum {
+	CON_REPORT_NONE, CON_REPORT_SYS, CON_REPORT_GL, CON_REPORT_SND,
+	CON_REPORT_MAP, CON_REPORT_SHADER, CON_REPORT_GAMECODE,
+	CON_REPORT_STARTUP, CON_REPORT_COUNT
+} con_report_t;
+
+#define CON_REPORT_FLAGS(category) (_PRINT_SAFE | _PRINT_NONOTIFY | (CON_REPORT_##category << 8))
+
+#if defined(SERVERONLY) || defined(H2W)
+#define Con_Infof(category, ...) Con_Printf(__VA_ARGS__)
+#define Con_Diagf(category, ...) Con_DPrintf(__VA_ARGS__)
+#define Con_Tracef(...) Con_DPrintf(__VA_ARGS__)
+#define Con_Profilef(...) Con_DPrintf(__VA_ARGS__)
+#define Con_ResetReport(category) ((void)0)
+#define Con_ShowReport(category) ((void)0)
+#else
+#define Con_Infof(category, ...) CON_Printf(CON_REPORT_FLAGS(category), __VA_ARGS__)
+#define Con_Diagf(category, ...) CON_Printf(CON_REPORT_FLAGS(category) | _PRINT_DEVEL, __VA_ARGS__)
+#define Con_Tracef(...) CON_Printf(_PRINT_SAFE | _PRINT_NONOTIFY | _PRINT_TRACE, __VA_ARGS__)
+#define Con_Profilef(...) CON_Printf(CON_REPORT_FLAGS(STARTUP) | _PRINT_TRACE, __VA_ARGS__)
+void Con_ResetReport (con_report_t category);
+void Con_ShowReport (con_report_t category);
+#endif
+
+static inline const char *Con_Count (unsigned int value)
+{
+	static char slots[8][16];
+	static unsigned int slot;
+	char *p = slots[slot++ % 8] + sizeof(slots[0]) - 1;
+	int digits = 0;
+
+	*p = 0;
+	do {
+		if (digits && digits % 3 == 0)
+			*--p = ',';
+		*--p = '0' + value % 10;
+		digits++;
+		value /= 10;
+	} while (value);
+	return p;
+}
+
 /* macros for compatibility with quake api */
 #if defined(__GNUC__) && !(defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L)
 #define Con_Printf(fmt, args...)	CON_Printf(_PRINT_NORMAL, fmt, ##args)

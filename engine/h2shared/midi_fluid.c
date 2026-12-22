@@ -73,7 +73,8 @@ static qboolean FMIDI_LoadSoundFont (const char *path)
 	if (FS_HAVE_SOUNDFONT())
 		fluid_synth_sfunload(fs_synth, fs_sfont_id, 1);
 	fs_sfont_id = id;
-	Con_Printf("FluidSynth: loaded %s\n", path);
+	Con_Infof (SND, "MIDI: FluidSynth (%s)\n", COM_SkipPath(path));
+	Con_Diagf (SND, "SoundFont: %s\n", path);
 	return true;
 }
 
@@ -135,7 +136,7 @@ static qboolean FMIDI_Init (void)
 	fs_settings = new_fluid_settings();
 	if (!fs_settings)
 	{
-		Con_DPrintf("FluidSynth: couldn't create settings\n");
+		Con_Printf("MIDI: could not create FluidSynth settings\n");
 		return false;
 	}
 
@@ -155,7 +156,7 @@ static qboolean FMIDI_Init (void)
 	fs_synth = new_fluid_synth(fs_settings);
 	if (!fs_synth)
 	{
-		Con_DPrintf("FluidSynth: couldn't create synth\n");
+		Con_Printf("MIDI: could not start FluidSynth\n");
 		delete_fluid_settings(fs_settings);
 		fs_settings = NULL;
 		return false;
@@ -170,12 +171,8 @@ static qboolean FMIDI_Init (void)
 	 * snd_soundfont a moment later from config.cfg or the console.  Register
 	 * anyway and pick a font up from the callback or the play path. */
 	if (!FMIDI_EnsureSoundFont())
-	{
-		Con_Printf("FluidSynth: no soundfont found, MIDI silent until one is set\n");
-		Con_Printf("  Set snd_soundfont or place soundfont.sf2 in game directory\n");
-	}
-
-	Con_Printf("FluidSynth MIDI driver initialized\n");
+		Con_Infof (SND, "MIDI: FluidSynth (%s)\n",
+			   "no SoundFont loaded; set snd_soundfont or add soundfont.sf2 to your game directory");
 	return true;
 }
 

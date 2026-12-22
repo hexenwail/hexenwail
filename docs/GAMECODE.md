@@ -577,29 +577,25 @@ Still out of scope, and not to be inferred from the existence of this output:
   *correct*. A mod built against Raven's v1.11 progs and running alongside our
   `data1` progs is a configuration nobody has tested.
 
-Resolved since: **reporting which progs is loaded.** It was two `Con_DPrintf`
-calls in `PR_LoadProgs()`, invisible without `developer 1`, which left "which
-one is this player running?" unanswerable from a normal console log.
-`uhexen2-zixe` added the unconditional `Gamecode:` line naming the file's path,
-version and whole-file CRC. That line is now what the release notes and
-`gamecode/README.txt` ask bug reporters to paste.
+**Which gamecode is loaded?** In a local game, the console identifies the
+gamecode when it changes. Enter `gamecode_info` for the full path of the file
+or pack, format, whole-file CRC and, for Hexenwail gamecode, build date.
+Include that output in bug reports. Dedicated servers print the full
+`Gamecode:` line in their logs.
 
-`uhexen2-8r3e` then made it say *whose* code it is, which the path cannot:
+The short client summary names the code, not just where it came from:
 
 ```
-Gamecode: progs.dat from …/data1/PROGS.DAT   (H2/v1.11,  file crc 17499) -- Raven 1.11
-Gamecode: progs.dat from …/portals/progs.dat (H2MP/v1.12, file crc 20799) -- Raven 1.12
-Gamecode: progs.dat from …/share/hexenwail/data1/progs.dat (H2/v1.11, file crc 49692) -- hexenwail-2026-08-15
-Gamecode: progs.dat from …/data1/progs.dat   (H2/v1.11,  file crc 24008) -- hexenwail (undated)
-Gamecode: progs.dat from …/karma2/progs.dat  (H2MP/v1.12, file crc 22850) -- Third-party
+Gamecode: Raven 1.11 (progs.dat)
+Gamecode: Raven 1.12 (progs.dat)
+Gamecode: Hexenwail (progs.dat)
+Gamecode: Third-party (progs.dat)
 ```
 
-That third-from-last line is the one that cost a field report: a copy of *our*
-gamecode hand-copied into the install's own `data1/` under the pre-bundle
-install instructions, loading from a path indistinguishable from Raven's.
-`uhexen2-bflw` now follows it with an explicit warning naming the file, and
-`uhexen2-nt96` renamed the menu's source row so it no longer claims to know
-whose code that is. Both are written up in
+If you select the original gamecode but a loose copy of Hexenwail's gamecode
+in `data1/` takes precedence, a warning replaces the short summary. It names
+the exact file to rename. The menu's source row names a location, not an
+author. See
 [BUNDLED_GAMECODE.md](BUNDLED_GAMECODE.md#three-states-named-for-a-place).
 
 Raven is matched on its shipped images' whole-file CRCs, which are fixed

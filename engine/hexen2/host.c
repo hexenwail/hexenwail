@@ -472,8 +472,7 @@ static void Host_SaveConfig_f (void)
 
 static void Host_Version_f (void)
 {
-	Con_Printf ("Version %4.2f\n", ENGINE_VERSION);
-	Con_Printf ("Exe: " __TIME__ " " __DATE__ "\n");
+	Con_Printf ("Hexenwail %s (Hexen II %4.2f)\n", HW_VERSION, ENGINE_VERSION);
 }
 
 /* cvar callback functions : */
@@ -502,7 +501,7 @@ static void Host_InitLocal (void)
 	Cvar_RegisterVariable (&sv_autosave);
 	Cvar_RegisterVariable (&sv_autosave_interval);
 	Cvar_RegisterVariable (&sv_autoload);
-	if (COM_CheckParm("-developer"))
+	if (COM_CheckParm ("-developer"))
 	{
 		Cvar_Set ("developer", "1");
 		Cvar_LockVar ("developer");
@@ -732,7 +731,8 @@ void SV_DropClient (qboolean crash)
 			*sv_globals.self = saveSelf;
 		}
 
-		Sys_Printf ("Client %s removed\n",host_client->name);
+		if (svs.maxclients > 1 || isDedicated)
+			Sys_Printf ("%s disconnected\n", host_client->name);
 	}
 
 // break the net connection
@@ -1533,7 +1533,6 @@ void Host_Init (void)
 #endif
 
 	host_init_start = Sys_DoubleTime ();
-	Sys_Printf ("Host_Init\n");
 
 	Memory_Init (host_parms->membase, host_parms->memsize);
 	Cbuf_Init ();
@@ -1557,8 +1556,7 @@ void Host_Init (void)
 	AsyncQueue_Init();
 	Host_InitSave();
 
-	Con_Printf ("Exe: " __TIME__ " " __DATE__ "\n");
-	Con_Printf ("%4.1f megabyte heap\n", host_parms->memsize/(1024*1024.0));
+	Con_Diagf (SYS, "Heap: %.0f MiB\n", host_parms->memsize / (1024 * 1024.0));
 
 	R_InitTextures ();		// needed even for dedicated servers
 
@@ -1632,7 +1630,7 @@ void Host_Init (void)
 	host_hunklevel = Hunk_LowMark ();
 
 	host_initialized = true;
-	Con_Printf("\n======== Hexen II Initialized =========\n\n");
+	CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "\n");
 	client = Sys_DoubleTime ();
 
 /* execute the hexen.rc file: a valid file runs default.cfg, config.cfg
@@ -1674,15 +1672,27 @@ void Host_Init (void)
 #endif
 
 		host_init_end = Sys_DoubleTime ();
-		Sys_Printf ("[STARTUP] Host_Init: %.1f ms (core %.1f, filesystem %.1f, setup %.1f, "
-			    "assets %.1f, video %.1f, draw %.1f, renderer %.1f, audio %.1f, "
-			    "client %.1f, scripts %.1f, map/music %.1f)\n",
-			    (host_init_end - host_init_start) * 1000,
-			    (core - host_init_start) * 1000, (files - core) * 1000,
-			    (setup - files) * 1000, (assets - setup) * 1000,
-			    (video - assets) * 1000, (draw - video) * 1000, (renderer - draw) * 1000,
-			    (audio - renderer) * 1000, (client - audio) * 1000,
-			    (scripts - client) * 1000, (host_init_end - scripts) * 1000);
+		CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "\nHexenwail initialized in %.2f s\n",
+			    host_init_end - host_init_start);
+		Con_Profilef ("Startup timings:\n"
+			      "  Core            %8.1f ms\n"
+			      "  Filesystem      %8.1f ms\n"
+			      "  Setup           %8.1f ms\n"
+			      "  Assets          %8.1f ms\n"
+			      "  Video           %8.1f ms\n"
+			      "  Drawing         %8.1f ms\n"
+			      "  Renderer        %8.1f ms\n"
+			      "  Audio           %8.1f ms\n"
+			      "  Client          %8.1f ms\n"
+			      "  Scripts         %8.1f ms\n"
+			      "  Map and music   %8.1f ms\n"
+			      "  Total           %8.1f ms\n",
+			      (core - host_init_start) * 1000, (files - core) * 1000,
+			      (setup - files) * 1000, (assets - setup) * 1000,
+			      (video - assets) * 1000, (draw - video) * 1000, (renderer - draw) * 1000,
+			      (audio - renderer) * 1000, (client - audio) * 1000,
+			      (scripts - client) * 1000, (host_init_end - scripts) * 1000,
+			      (host_init_end - host_init_start) * 1000);
 	}
 }
 
@@ -1697,6 +1707,7 @@ to run quit through here before the final handoff to the sys code.
 void Host_Shutdown(void)
 {
 	static qboolean isdown = false;
+	int category;
 
 	if (isdown)
 	{
@@ -1732,6 +1743,8 @@ void Host_Shutdown(void)
 // APCs (the Windows MIDI callback does, uhexen2-99v0), and tearing the queue
 // down first left them writing into a zeroed queue whose mutex is gone.
 	AsyncQueue_Destroy();
+	for (category = CON_REPORT_SYS; category < CON_REPORT_COUNT; ++category)
+		Con_ResetReport ((con_report_t)category);
 
 	LOG_Close ();
 }

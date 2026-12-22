@@ -420,6 +420,7 @@ static void Con_Printf (const char *fmt, ...)
 	va_end (a);
 }
 #define Con_DPrintf(...) ((void)0)
+#define Con_Diagf(...) ((void)0)
 static void *Hunk_AllocName (long size, const char *name) { (void) name; return calloc (1, size + 1); }
 """
 

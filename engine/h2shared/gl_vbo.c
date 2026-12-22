@@ -125,8 +125,7 @@ void GL_VBO_Init (void)
 	 * pipeline vertex input, and rg_frame.c owns the quad index buffer. */
 	if (R_GPU ())
 	{
-		Con_SafePrintf ("GL_VBO: immediate batches go to SDL_GPU (%d max verts)\n",
-				GL_IMM_MAX_VERTS);
+		Con_Diagf (GL, "SDL_GPU batches: up to %s vertices\n", Con_Count (GL_IMM_MAX_VERTS));
 		return;
 	}
 #endif
@@ -198,8 +197,7 @@ void GL_VBO_Init (void)
 	glBindBuffer_fp(GL_ARRAY_BUFFER, 0);
 	glBindBuffer_fp(GL_ELEMENT_ARRAY_BUFFER, 0);
 
-	Con_SafePrintf("GL_VBO: streaming VBO initialized (%d max verts)\n",
-		       GL_IMM_MAX_VERTS);
+	Con_Diagf (GL, "Streaming vertex buffer: %s vertices\n", Con_Count (GL_IMM_MAX_VERTS));
 }
 
 void GL_VBO_Shutdown (void)

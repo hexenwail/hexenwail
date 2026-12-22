@@ -128,8 +128,7 @@ sys_socket_t UDP_Init (void)
 		tst = strstr(buff, ".local");
 		if (tst && tst[6] == '\0')
 		{
-			Con_SafePrintf("%s: skipping gethostbyname for %s\n",
-					__thisfunc__, buff);
+			NET_Addressf ("UDP: skipping hostname lookup for %s\n", buff);
 		}
 		else
 #endif
@@ -161,8 +160,7 @@ sys_socket_t UDP_Init (void)
 			Sys_Error("%s: %s is not a valid IP address",
 					__thisfunc__, com_argv[i + 1]);
 		}
-		Con_SafePrintf("Binding to IP Interface Address of %s\n",
-							com_argv[i + 1]);
+		NET_Addressf ("UDP bind address: %s\n", com_argv[i + 1]);
 	}
 	else
 	{
@@ -179,8 +177,7 @@ sys_socket_t UDP_Init (void)
 			Sys_Error("%s: %s is not a valid IP address",
 					__thisfunc__, com_argv[i + 1]);
 		}
-		Con_SafePrintf("Advertising %s as the local IP in response packets\n",
-							com_argv[i + 1]);
+		NET_Addressf ("UDP advertised address: %s\n", com_argv[i + 1]);
 	}
 	else
 	{
@@ -200,13 +197,13 @@ sys_socket_t UDP_Init (void)
 	{
 		if (udp_scan_iface(net_controlsocket) == 0)
 		{
-			Con_SafePrintf ("UDP, Local address: %s (%s)\n",
+			NET_Addressf ("UDP local address: %s (%s)\n",
 						inet_ntoa(myAddr), ifname);
 		}
 	}
 	if (ifname[0] == 0)
 	{
-		Con_SafePrintf("UDP, Local address: %s\n", inet_ntoa(myAddr));
+		NET_Addressf ("UDP local address: %s\n", inet_ntoa(myAddr));
 	}
 
 	broadcastaddr.sin_family = AF_INET;
@@ -218,7 +215,6 @@ sys_socket_t UDP_Init (void)
 	tst = strrchr(my_tcpip_address, ':');
 	if (tst) *tst = 0;
 
-	Con_SafePrintf("UDP Initialized\n");
 	tcpipAvailable = true;
 
 	return net_controlsocket;

@@ -132,6 +132,7 @@ static void Con_Printf (const char *fmt, ...)
 	va_end (a);
 }
 #define Con_DPrintf(...) ((void)0)
+#define Con_Diagf(...) ((void)0)
 #define q_snprintf snprintf
 static void q_strlcpy (char *d, const char *s, size_t n) { snprintf (d, n, "%s", s); }
 /* common.c's, as it reads */

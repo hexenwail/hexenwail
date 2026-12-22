@@ -916,16 +916,21 @@ static void IN_StartupGamepad (void)
 
 	IN_SetupJoystick ();
 	pads = SDL_GetGamepads(&count);
-	if (!pads || count == 0)
+	if (!pads)
 	{
-		Con_Printf("No gamepad devices found\n");
-		if (pads) SDL_free(pads);
+		Con_Printf("Gamepads: could not list devices (%s)\n", SDL_GetError());
+		return;
+	}
+	if (count == 0)
+	{
+		Con_DPrintf("Gamepads: none detected\n");
+		SDL_free(pads);
 		return;
 	}
 
-	Con_Printf("SDL_Gamepad: %d device(s) found:\n", count);
+	Con_DPrintf("Gamepads detected: %d\n", count);
 	for (int i = 0; i < count; i++)
-		Con_Printf("  #%d: \"%s\"\n", i, SDL_GetGamepadNameForID(pads[i]));
+		Con_DPrintf("  #%d: \"%s\"\n", i, SDL_GetGamepadNameForID(pads[i]));
 
 	if (in_gamepad.integer)
 		IN_SetupGamepad("opened");

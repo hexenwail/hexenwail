@@ -11,9 +11,9 @@
 # scripts/nix-gl-env.sh or the nixos-bundled launcher.
 #
 # Each scenario runs the engine for $SECS seconds into `map $MAP`.  "up" is the
-# engine still running at the timeout after printing GL_RENDERER or the
+# engine still running at the timeout after printing the renderer or the
 # SDL_GPU device (it got a context and kept rendering), AND the launcher's
-# "GL driver:" line saying what the scenario expects.  The line matters: on a
+# "Using" line saying what the scenario expects.  The line matters: on a
 # NixOS host whose driver is the same store path as ours, the first four
 # would come up with an empty launcher too, and only the line tells them apart.
 #
@@ -87,23 +87,23 @@ run () {
 	local name=$1 expect=$2 line=$3 rc got why=; shift 3
 	(cd "$BASEDIR" && "${PRE[@]}" timeout -k 5 "$SECS" "$@" -basedir "$BASEDIR" +map "$MAP") >"$OUT/$name.log" 2>&1
 	rc=$?
-	if [ "$rc" -eq 124 ] && grep -qE "GL_RENDERER:|SDL_GPU: vulkan on" "$OUT/$name.log"; then got=up; else got=down; fi
-	if [ "$line" != - ] && ! grep -qE "^hexenwail: GL driver: $line" "$OUT/$name.log"; then
-		why=" but the launcher did not say 'GL driver: $line'"
+	if [ "$rc" -eq 124 ] && grep -qE "^Renderer:|SDL_GPU: vulkan on" "$OUT/$name.log"; then got=up; else got=down; fi
+	if [ "$line" != - ] && ! grep -qE "^hexenwail: Using $line" "$OUT/$name.log"; then
+		why=" but the launcher did not say 'Using $line'"
 	fi
 	if [ "$got" = "$expect" ] && [ -z "$why" ]; then
 		echo "ok   - $name: $got"
 	else
 		echo "FAIL - $name: $got (rc $rc), want $expect$why"; fails=$((fails + 1))
 	fi
-	grep -hE "^hexenwail: GL driver:|SDL video driver:|GL_RENDERER:|SDL_GPU: vulkan on|FATAL|Loader Message" "$OUT/$name.log" | sed 's/^/       /' | head -5
+	grep -hE "^hexenwail: Using |^Video:|^Renderer:|SDL_GPU: vulkan on|FATAL|Loader Message" "$OUT/$name.log" | sed 's/^/       /' | head -5
 }
 
 echo "portable-gl-smoke: $ENGINE, data $BASEDIR, logs $OUT"
 run session  up "bundled Mesa" "$ENGINE"
 run x11      up "bundled Mesa" env SDL_VIDEO_DRIVER=x11 "$ENGINE"
 run gpu      up "bundled Mesa" "$ENGINE" -gpu
-run host-gl  up "the system's \(HEXENWAIL_HOST_GL" env HEXENWAIL_HOST_GL=1 "$ENGINE"
+run host-gl  up "system drivers \(HEXENWAIL_HOST_GL" env HEXENWAIL_HOST_GL=1 "$ENGINE"
 PRE=("${NO_DRIVER[@]}")
 run no-driver         up   "bundled Mesa" "$ENGINE"
 run no-driver-control down -              "$BARE"

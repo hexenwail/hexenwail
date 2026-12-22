@@ -357,10 +357,11 @@ void R_TextEff_Apply (void)
 
 	/* Statics are counted before this runs, and these sit above them.
 	 * Print the counts where a field tester's `developer 1` log has them. */
-	Con_DPrintf ("TextEff: %d caustic frames, %s, %d crosshairs, %d blood screens, "
-		     "%d of %d shine/overlay/chrome/water maps\n",
-		     caust_count, detail_tex ? "detail texture" : "no detail texture",
-		     cross_count, blood_count, R_TextEff_MapCount (), TEXEFF_MAP_COUNT);
+	Con_Diagf (GL, "Texture effects: %d caustic frames, %s\n",
+		   caust_count, detail_tex ? "detail texture" : "no detail texture");
+	Con_Diagf (GL, "Surface maps: %d of %d (shine, overlay, chrome, water)\n",
+		   R_TextEff_MapCount (), TEXEFF_MAP_COUNT);
+	Con_Diagf (GL, "Screen textures: %d crosshairs, %d blood screens\n", cross_count, blood_count);
 }
 
 int R_TextEff_MapCount (void)

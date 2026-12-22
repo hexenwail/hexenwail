@@ -49,7 +49,7 @@ launch() {
     if [[ $engine == "$hw" ]]; then
         grep -aFq 'Shutting down.' "$log"
     else
-        grep -aFxq "userdir is: $home/$expected" "$log"
+        grep -aFxq -e "userdir is: $home/$expected" -e "User directory: $home/$expected" "$log"
     fi
     printf '%s: %s -> %s/%s\n' "${root##*/}" "${engine##*/}" "$home" "$expected"
 }

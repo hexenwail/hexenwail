@@ -40,6 +40,7 @@ X(UDP_GetSocketPort); X(UDP_SetSocketPort);
 
 quakeparms_t parms;
 quakeparms_t *host_parms = &parms;
+qboolean isDedicated;
 client_static_t cls;
 server_t sv;
 server_static_t svs;

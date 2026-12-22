@@ -392,6 +392,7 @@ typedef struct sv_main_init_facts_s
 {
 	/* printsys.h's flags */
 	int	print_normal, print_safe, print_termonly;
+	int	print_diag_sys;	/* zero on the dedicated server */
 	/* protocol.h's versions */
 	int	protocol_raven_111, protocol_raven_112, protocol_uqe_113;
 	int	protocol_uh2_114, protocol_hexenwail_1;

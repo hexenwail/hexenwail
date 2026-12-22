@@ -142,20 +142,16 @@ if [ "$_hw_vk" = bundled ]; then
 fi
 
 if [ "$_hw_gl" = host ] && [ "$_hw_vk" = host ]; then
-	_hw_r="the system's"
+	_hw_r="system drivers"
 elif [ "$_hw_gl" = host ]; then
-	_hw_r="the system's for GL, bundled Mesa $_hw_mesa_version for Vulkan"
+	_hw_r="system GL, bundled Mesa $_hw_mesa_version for Vulkan"
 elif [ "$_hw_vk" = host ]; then
-	_hw_r="bundled Mesa $_hw_mesa_version for GL, the system's for Vulkan"
+	_hw_r="bundled Mesa $_hw_mesa_version for GL, system Vulkan"
 else
 	_hw_r="bundled Mesa $_hw_mesa_version"
 fi
-[ -n "$_hw_kept" ] && _hw_r="$_hw_r, after the system's non-Mesa driver(s) ${_hw_kept%:}"
-if [ -n "$_hw_why" ]; then
-	echo "hexenwail: GL driver: $_hw_r ($_hw_why)" >&2
-else
-	echo "hexenwail: GL driver: $_hw_r (HEXENWAIL_HOST_GL=1 uses the system's)" >&2
-fi
+[ -n "$_hw_kept" ] && _hw_r="$_hw_r (host drivers first)"
+echo "hexenwail: Using $_hw_r${_hw_why:+ ($_hw_why)}" >&2
 
 unset -f _hw_set _hw_host_only _hw_ours
 unset _hw_mesa _hw_mesa_version _hw_host _hw_gl _hw_vk _hw_why _hw_kept _hw_l _hw_f _hw_r

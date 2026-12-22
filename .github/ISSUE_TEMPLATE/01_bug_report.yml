@@ -147,7 +147,7 @@ body:
         - **Linux** — `~/.hexen2/` if it exists, otherwise `$XDG_DATA_HOME/hexen2/` (normally `~/.local/share/hexen2/`). If you used `-userdir`, look there instead.
         - **Flatpak** — `~/.var/app/io.github.hexenwail.hexenwail/.hexen2/qconsole.log`
 
-        The path is also printed when the game starts, on the `userdir is:` line.
+        The path is also printed when the game starts, on the `User directory:` line.
         For a bug that is hard to catch, launch with `-devlog` for a more detailed log.
 
   - type: dropdown

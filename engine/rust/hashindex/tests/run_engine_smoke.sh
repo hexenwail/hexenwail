@@ -85,8 +85,10 @@ normalize() {
 	sed -E \
 		-e 's/^Hexenwail .*\(Linux\)/Hexenwail <VER> (Linux)/' \
 		-e 's#^basedir is:.*#basedir is: <BD>#' \
+		-e 's#^Game directory:.*#Game directory: <BD>#' \
+		-e 's#^User directory:.*#User directory: <UD>#' \
 		-e 's#^userdir is:.*#userdir is: <UD>#' \
-		-e 's#^Exe:.*#Exe: <STAMP>#' "$1"
+		-e 's/^Hexenwail initialized in [0-9.]+ s$/Hexenwail initialized in <TIME>/' "$1"
 }
 
 # run <tag> <bindir> <extra-args...>
@@ -135,16 +137,18 @@ for which in gl h2; do
 
 	# Guard against a vacuous pass: an engine that died at startup would
 	# produce two empty logs that diff equal.
-	if ! grep -q 'Added packfile' "$WORK/$which-on.norm"; then
-		echo "  $label: no 'Added packfile' line -- did the engine actually start?" >&2
+	pack='^Added packfile '
+	if [ "$which" = gl ]; then pack='^Loaded [1-9][0-9]* packs? \([1-9][0-9,]* files?\)'; fi
+	if ! grep -Eq "$pack" "$WORK/$which-on.norm"; then
+		echo "  $label: no pack loaded -- did the engine actually start?" >&2
 		fail=1
 	fi
 done
 
 # The client must have reached a map, or it never exercised the model, sound
 # and texture tables -- the call sites h2ded cannot reach at all.
-if grep -q 'Precache:' "$WORK/gl-on.norm"; then
-	echo "  hexenwail: map loaded ($(grep -o 'Precache: [0-9]*/[0-9]* models, [0-9]*/[0-9]* sounds' "$WORK/gl-on.norm" | head -1))"
+if grep -q 'player entered the game' "$WORK/gl-on.norm"; then
+	echo "  hexenwail: player entered the map"
 else
 	echo "  hexenwail: NO map load -- the model/sound/texture hash tables were not exercised" >&2
 	fail=1

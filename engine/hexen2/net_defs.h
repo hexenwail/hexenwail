@@ -191,6 +191,12 @@ typedef struct
 extern net_landriver_t	net_landrivers[];
 extern const int	net_numlandrivers;
 
+/* These addresses are operational information for a dedicated server. */
+#define NET_Addressf(...) do { \
+	if (isDedicated) Con_SafePrintf(__VA_ARGS__); \
+	else Con_Diagf(SYS, __VA_ARGS__); \
+} while (0)
+
 typedef struct
 {
 	const char	*name;

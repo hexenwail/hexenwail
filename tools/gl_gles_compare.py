@@ -474,7 +474,7 @@ def render(engine, base, out, view, mesa, *, engine_args=(), after_capture=(), p
     text = qlog.read_text(errors='replace') if qlog else ''
     if rc != 0 or 'GLESCMP-DONE' not in text or len(shots) != cfg.count('screenshot'):
         return None, 'run failed (rc %d, %d screenshots); see %s' % (rc, len(shots), out / name)
-    if 'vid_restart' in cfg and text.count('Video Mode Set :') < 2:
+    if 'vid_restart' in cfg and sum(ln.startswith('Video: ') for ln in text.splitlines()) < 2:
         return None, 'vid_restart did not run; see %s' % qlog
     if atlas:
         if 'static textures, gl_texlevel is' in text:
@@ -500,7 +500,11 @@ def render(engine, base, out, view, mesa, *, engine_args=(), after_capture=(), p
 
 
 def gl_version(text):
-    return next((ln for ln in text.splitlines() if ln.startswith('GL_VERSION')), 'GL_VERSION ?')
+    # renderer_compare also passes the parent commit's log.
+    for line in text.splitlines():
+        if line.startswith(('OpenGL:', 'GL_VERSION:')):
+            return line.partition(':')[2].strip()
+    return 'unknown'
 
 
 def main():

@@ -17,7 +17,7 @@
 # Usage: scripts/get_demo.sh [destination]
 #   destination defaults to the current directory; "data1" is created inside
 #   it.  Point it at the directory holding the hexenwail binary --
-#   the engine prints that path as "basedir is: ..." on startup.
+#   the engine prints that path as "Game directory: ..." on startup.
 
 set -eu
 
@@ -129,7 +129,7 @@ cat <<EOF
 Installed the demo data to $dest/data1
 
 Launch Hexenwail from $dest and it will pick it up; it should print
-"Playing the demo version." during startup.  If you run the engine from
+"Game: Hexen II (demo)" during startup.  If you run the engine from
 somewhere else, point it here with:
 
     hexenwail -basedir "$(cd "$dest" && pwd)"

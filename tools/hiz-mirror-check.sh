@@ -61,7 +61,7 @@
 # with VK_ICD_FILENAMES naming the device to run on.  -gpu runs reversed-Z
 # only (gl_vidsdl.c GL_Init_NullGL: SDL_GPU's clip space has no [-1, 1] to
 # fall back to), so it takes that convention alone, without the vid_restart,
-# and its null-GL boot line is what says so.
+# and reports its depth convention at startup.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -113,7 +113,7 @@ run() {
 		echo quit
 	} >"$ud/mirror/probe.cfg"
 	env -u LD_LIBRARY_PATH SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-offscreen}" SDL_AUDIODRIVER=dummy \
-		timeout -k 5 "$TIMEOUT" "$ENGINE" -condebug -basedir "$work/base" -userdir "$ud" \
+		timeout -k 5 "$TIMEOUT" "$ENGINE" -condebug -developer -basedir "$work/base" -userdir "$ud" \
 		-width 800 -height 600 -window -fsaa 0 -game mirror $ENGINE_ARGS +gl_hiz_cull 1 \
 		+map "$1" +exec probe.cfg >"$ud/stdout" 2>&1 || true
 	local log
@@ -121,9 +121,9 @@ run() {
 	[ -n "$log" ] || return 0
 	awk '/^PHASE-/ {p = substr($1, 7)}
 	     /^hiz_stats:/ {for (i = 2; i <= NF; i++) if ($i ~ /^hiz=/) h[p] = h[p] " " substr($i, 5)}
-	     /^ZMODE-BEGIN/ {z = 1} z && /^Reversed-Z depth buffer enabled/ {rz = 1}
-	     /^GL: null GL \(SDL_GPU mode\)/ {rz = 1}
-	     END {print "zmode", (rz ? "reversed" : "forward"); for (k in h) {n = split(h[k], a, " "); u = a[1]; for (i = 2; i <= n; i++) if (a[i] != u) u = "varies"; print k, u}}' \
+	     /^ZMODE-BEGIN/ {z = 1}
+	     /^Depth buffer:/ && (z || /SDL_GPU/) {mode = $3}
+	     END {print "zmode", mode; for (k in h) {n = split(h[k], a, " "); u = a[1]; for (i = 2; i <= n; i++) if (a[i] != u) u = "varies"; print k, u}}' \
 		"$log" | sort
 }
 

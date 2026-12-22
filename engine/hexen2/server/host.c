@@ -182,8 +182,7 @@ static void Host_FindMaxClients (void)
 
 static void Host_Version_f (void)
 {
-	Con_Printf ("Version %4.2f\n", ENGINE_VERSION);
-	Con_Printf ("Exe: " __TIME__ " " __DATE__ "\n");
+	Con_Printf ("Hexenwail %s (Hexen II %4.2f)\n", HW_VERSION, ENGINE_VERSION);
 }
 
 /* cvar callback functions : */
@@ -401,7 +400,7 @@ void SV_DropClient (qboolean crash)
 			*sv_globals.self = saveSelf;
 		}
 
-		Sys_Printf ("Client %s removed\n",host_client->name);
+		Sys_Printf ("%s disconnected\n", host_client->name);
 	}
 
 // break the net connection
@@ -666,7 +665,6 @@ Host_Init
 */
 void Host_Init (void)
 {
-	Sys_Printf ("Host_Init\n");
 
 	Memory_Init (host_parms->membase, host_parms->memsize);
 	Cbuf_Init ();
@@ -680,8 +678,7 @@ void Host_Init (void)
 	Mod_Init ();
 	NET_Init ();
 
-	Con_Printf ("Exe: " __TIME__ " " __DATE__ "\n");
-	Con_Printf ("%4.1f megabyte heap\n", host_parms->memsize/(1024*1024.0));
+	Con_DPrintf ("Heap: %.0f MiB\n", host_parms->memsize / (1024 * 1024.0));
 
 	Hunk_AllocName (0, "-HOST_HUNKLEVEL-");
 	host_hunklevel = Hunk_LowMark ();

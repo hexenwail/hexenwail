@@ -32,8 +32,6 @@
 /* whether to use hunk for dma buffer memory, either 1 or 0  */
 #define USE_HUNK_ALLOC		0
 
-static char s_sdl_driver[] = "SDLAudio";
-
 static int	buffersize;
 
 static SDL_AudioStream	*audio_stream = NULL;
@@ -101,7 +99,7 @@ static qboolean S_SDL_Init (dma_t *dma)
 	SDL_AudioSpec spec;
 	int		tmp, val;
 	int		obtained_freq, obtained_channels, obtained_bits;
-	char	drivername[128];
+	const char	*driver;
 
 	if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
 	{
@@ -257,17 +255,7 @@ static qboolean S_SDL_Init (dma_t *dma)
 	shm->samplepos = 0;
 	shm->submission_chunk = 1;
 
-	Con_Printf ("SDL audio spec  : %d Hz, %d bits, %d channels\n",
-			obtained_freq, obtained_bits, obtained_channels);
-	{
-		const char *driver = SDL_GetCurrentAudioDriver();
-		if (driver)
-			q_strlcpy(drivername, driver, sizeof(drivername));
-		else
-			strcpy(drivername, "(UNKNOWN)");
-	}
 	buffersize = shm->samples * (shm->samplebits / 8);
-	Con_Printf ("SDL audio driver: %s, %d bytes buffer\n", drivername, buffersize);
 
 #if USE_HUNK_ALLOC
 	shm->buffer = (unsigned char *) Hunk_AllocName(buffersize, "sdl_audio");
@@ -284,6 +272,26 @@ static qboolean S_SDL_Init (dma_t *dma)
 	}
 #endif
 
+	driver = SDL_GetCurrentAudioDriver();
+	Con_Diagf (SND, "Audio backend: SDL (driver: %s)\n", driver ? driver : "unknown");
+	snddrv_sdl.snddrv_name = driver ? driver : "SDL";
+	if (driver)
+	{
+		static const struct { const char *id, *name; } names[] = {
+			{ "pipewire", "PipeWire" }, { "pulseaudio", "PulseAudio" },
+			{ "alsa", "ALSA" }, { "wasapi", "WASAPI" },
+			{ "coreaudio", "Core Audio" }, { "emscripten", "Web Audio" }
+		};
+		for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+		{
+			if (!strcmp(driver, names[i].id))
+			{
+				snddrv_sdl.snddrv_name = names[i].name;
+				break;
+			}
+		}
+	}
+
 	/* Start playback */
 	SDL_ResumeAudioStreamDevice(audio_stream);
 
@@ -299,12 +307,13 @@ static void S_SDL_Shutdown (void)
 {
 	if (shm)
 	{
-		Con_Printf ("Shutting down SDL sound\n");
+		Con_DPrintf ("Shutting down SDL audio\n");
 		if (audio_stream)
 		{
 			SDL_DestroyAudioStream(audio_stream);
 			audio_stream = NULL;
 		}
+		snddrv_sdl.snddrv_name = "SDL";
 		SDL_QuitSubSystem(SDL_INIT_AUDIO);
 #if !USE_HUNK_ALLOC
 		if (shm->buffer)
@@ -348,7 +357,7 @@ snd_driver_t snddrv_sdl =
 	S_SDL_Submit,
 	S_SDL_BlockSound,
 	S_SDL_UnblockSound,
-	s_sdl_driver,
+	"SDL",
 	SNDDRV_ID_SDL,
 	false,
 	NULL

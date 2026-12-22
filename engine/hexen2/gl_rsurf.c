@@ -3919,9 +3919,10 @@ void R_BuildWorldVBO (void)
 	 * of the world IBO for its compute source SSBO (uhexen2-vh5w). */
 	world_index_data = indices;
 
-	Con_SafePrintf("World VBO: %d verts, %d tris in static buffer (+%d brush model%s)\n",
-		       world_num_verts, world_num_indices / 3,
-		       nummodels - 1, nummodels == 2 ? "" : "s");
+	Con_Diagf (MAP, "World geometry: %s vertices, %s triangles\n",
+		   Con_Count (world_num_verts), Con_Count (world_num_indices / 3));
+	if (nummodels > 1)
+		Con_Diagf (MAP, "Additional brush models: %s\n", Con_Count (nummodels - 1));
 }
 
 void R_FreeWorldVBO (void)
@@ -4062,8 +4063,8 @@ void R_BuildSkyStencilVBO (void)
 	free(verts);
 	free(indices);
 
-	Con_SafePrintf("Sky stencil VBO: %d verts, %d tris\n",
-		       v_pos, idx_pos / 3);
+	Con_Diagf (MAP, "Sky stencil: %s vertices, %s triangles\n",
+		   Con_Count (v_pos), Con_Count (idx_pos / 3));
 }
 
 /*
@@ -4198,8 +4199,7 @@ void R_DrawWorld (void)
 	 * way -- the flag clears whether or not the line was printed. */
 	if (first_world_draw)
 	{
-		if (developer.integer >= 2)
-			Con_SafeDPrintf ("[RENDERER] First world draw completed\n");
+		Con_Tracef ("First world draw completed\n");
 		first_world_draw = false;
 	}
 	gpu_cull_active = false;
@@ -4993,7 +4993,7 @@ static void LM_BuildDeluxemap (void)
 		LM_DeleteDeluxemap ();
 		return;
 	}
-	Con_DPrintf ("Deluxemap atlas: %d faces carry a light direction\n", faces);
+	Con_Diagf (MAP, "Deluxemap atlas: %s faces with light direction\n", Con_Count (faces));
 }
 
 /* After lightmaps[] and the atlas are built in the current mode: make the
@@ -5039,7 +5039,7 @@ void R_LightStyles_FrameSetup (void)
 	if (cl.worldmodel && lm_pages_used > 0 && want != lm_gpu_styles)
 	{
 		lm_gpu_styles = want;
-		Con_DPrintf ("GPU lightstyles %s: rebuilding lightmaps\n", want ? "on" : "off");
+		Con_Tracef ("GPU lightstyles: %s, rebuilding lightmaps\n", want ? "on" : "off");
 		R_RebuildAllLightmaps ();
 	}
 
@@ -5278,11 +5278,11 @@ void GL_BuildLightmaps (void)
 	 * AllocBlock the next question is always "how close was it?", and
 	 * before this there was no way to answer it from a user's console
 	 * log.  uhexen2-vfvh. */
-	Con_SafePrintf ("Lightmaps: %d/%d pages (%dx%d)",
-			lm_pages_used, MAX_LIGHTMAPS, BLOCK_WIDTH, BLOCK_HEIGHT);
-	if (lm_atlas_enabled && lm_atlas_texture)
-		Con_SafePrintf (", atlas %dx%d", LM_ATLAS_WIDTH, lm_atlas_height);
-	Con_SafePrintf (lm_gpu_styles ? ", GPU lightstyles\n" : "\n");	/* #439 */
+	Con_Diagf (MAP, "Lightmaps: %d/%d pages, %dx%d per page\n",
+		   lm_pages_used, MAX_LIGHTMAPS, BLOCK_WIDTH, BLOCK_HEIGHT);
+	Con_Diagf (MAP, "Lightmap atlas: %s, %s lightstyles\n",
+		   lm_atlas_enabled && lm_atlas_texture ? va ("%dx%d", LM_ATLAS_WIDTH, lm_atlas_height) : "off",
+		   lm_gpu_styles ? "GPU" : "CPU");
 
 	if (lm_atlas_enabled && lm_pages_used > 0 && !lm_atlas_lit_texels)
 		Con_Printf ("[RENDERER] WARNING: lightmap atlas contains no lit texels\n");

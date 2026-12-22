@@ -101,7 +101,7 @@ static void RP_CacheInit (void)
 	if (!rp_cache.binary || !rp_cache.get_binary || !rp_cache.parameter ||
 	    rp_cache.num_formats <= 0 || rp_cache.num_formats > (int)SDL_arraysize (rp_cache.formats))
 	{
-		Con_SafePrintf ("  shader binary cache unavailable on this driver\n");
+		Con_Diagf (SHADER, "Shader cache: driver does not support program binaries\n");
 		return;
 	}
 	glGetIntegerv_fp (GL_PROGRAM_BINARY_FORMATS, rp_cache.formats);
@@ -121,7 +121,7 @@ static void RP_CacheInit (void)
 	FS_MakePath_BUF (FS_USERBASE, &err, rp_cache.dir, sizeof(rp_cache.dir), "shadercache");
 	if (err || Sys_mkdir (rp_cache.dir, false) != 0)
 	{
-		Con_SafePrintf ("  shader binary cache directory unavailable\n");
+		Con_Infof (SHADER, "WARNING: Shader cache directory unavailable.\n  %s\n", rp_cache.dir);
 		return;
 	}
 	rp_cache.enabled = true;

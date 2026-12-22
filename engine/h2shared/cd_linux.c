@@ -430,14 +430,20 @@ int CDAudio_Init(void)
 	if (safemode || COM_CheckParm("-nocdaudio"))
 		return -1;
 
-	if ((i = COM_CheckParm("-cddev")) != 0 && i < com_argc - 1)
+	if ((i = COM_CheckParm("-cddev")) != 0)
+	{
+		if (i == com_argc - 1 || !com_argv[i + 1][0])
+		{
+			Con_Printf("WARNING: -cddev requires a CD drive path\n");
+			return -1;
+		}
 		cd_dev = com_argv[i + 1];
+	}
 
 	if ((cdfile = open(cd_dev, O_RDONLY | O_NONBLOCK)) == -1)
 	{
 		i = errno;
-		Con_Printf("%s: open of \"%s\" failed (%d: %s)\n",
-				__thisfunc__, cd_dev, i, strerror(i));
+		CDAudio_ProbeFailed("cannot open %s (%s)\n", cd_dev, strerror(i));
 		cdfile = -1;
 		return -1;
 	}
@@ -448,11 +454,11 @@ int CDAudio_Init(void)
 	enabled = true;
 	old_cdvolume = bgmvolume.value;
 
-	Con_Printf("CDAudio initialized (using Linux ioctls)\n");
+	Con_Diagf (SND, "CD audio: %s (Linux)\n", cd_dev);
 
 	if (CDAudio_GetAudioDiskInfo())
 	{
-		Con_Printf("%s: No CD in drive\n", __thisfunc__);
+		CDAudio_ProbeFailed("no audio CD in %s\n", cd_dev);
 		cdValid = false;
 	}
 

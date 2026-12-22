@@ -457,23 +457,24 @@ int CDAudio_Init(void)
 
 	if (SDL_InitSubSystem(SDL_INIT_CDROM) < 0)
 	{
-		Con_Printf("Couldn't init SDL cdrom: %s\n", SDL_GetError());
+		CDAudio_ProbeFailed("SDL could not initialize the CD drive (%s)\n", SDL_GetError());
 		return -1;
 	}
 
 	sdl_num_drives = SDL_CDNumDrives ();
-	Con_Printf ("SDL detected %d CD-ROM drive%c\n", sdl_num_drives,
-					sdl_num_drives == 1 ? ' ' : 's');
-
 	if (sdl_num_drives < 1)
-		return -1;
-
-	if ((i = COM_CheckParm("-cddev")) != 0 && i < com_argc - 1)
 	{
-		const char *userdev = get_cddev_arg(com_argv[i+1]);
+		CDAudio_ProbeFailed("no CD drive detected\n");
+		return -1;
+	}
+	Con_Diagf (SND, "CD drives detected by SDL: %d\n", sdl_num_drives);
+
+	if ((i = COM_CheckParm("-cddev")) != 0)
+	{
+		const char *userdev = i < com_argc - 1 ? get_cddev_arg(com_argv[i+1]) : NULL;
 		if (!userdev)
 		{
-			Con_Printf("Invalid argument to -cddev\n");
+			Con_Printf("WARNING: -cddev requires a valid CD drive\n");
 			return -1;
 		}
 		for (i = 0; i < sdl_num_drives; i++)
@@ -486,7 +487,7 @@ int CDAudio_Init(void)
 		}
 		if (cd_dev == -1)
 		{
-			Con_Printf("SDL couldn't find cdrom device %s\n", userdev);
+			CDAudio_ProbeFailed("SDL could not find %s\n", userdev);
 			return -1;
 		}
 	}
@@ -497,8 +498,7 @@ int CDAudio_Init(void)
 	cd_handle = SDL_CDOpen(cd_dev);
 	if (!cd_handle)
 	{
-		Con_Printf ("%s: Unable to open CD-ROM drive %s (%s)\n",
-				__thisfunc__, SDL_CDName(cd_dev), SDL_GetError());
+		CDAudio_ProbeFailed("cannot open %s (%s)\n", SDL_CDName(cd_dev), SDL_GetError());
 		return -1;
 	}
 
@@ -507,11 +507,11 @@ int CDAudio_Init(void)
 	enabled = true;
 	old_cdvolume = bgmvolume.value;
 
-	Con_Printf("CDAudio initialized (SDL, using %s)\n", SDL_CDName(cd_dev));
+	Con_Diagf (SND, "CD audio: %s (SDL)\n", SDL_CDName(cd_dev));
 
 	if (CDAudio_GetAudioDiskInfo())
 	{
-		Con_Printf("%s: No CD in drive\n", __thisfunc__);
+		CDAudio_ProbeFailed("no audio CD in %s\n", SDL_CDName(cd_dev));
 		cdValid = false;
 	}
 

@@ -23,6 +23,14 @@
 #ifndef __CDAUDIO_H
 #define __CDAUDIO_H
 
+/* Missing CD hardware is routine unless the player chose a drive. */
+#define CDAudio_ProbeFailed(...) do { \
+	if (COM_CheckParm("-cddev")) \
+		Con_Printf("WARNING: CD audio unavailable: " __VA_ARGS__); \
+	else \
+		Con_Diagf(SND, "CD audio: " __VA_ARGS__); \
+} while (0)
+
 int	CDAudio_Init (void);
 int	CDAudio_Play (byte track, qboolean looping);
 	/* returns 0 for success, -1 for failure. */

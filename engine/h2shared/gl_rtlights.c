@@ -170,7 +170,7 @@ static void RTL_LoadSidecar (const qmodel_t *model)
 				    path, rtl_world.firstbad, rtl_world.badrows,
 				    imported ? "" : "; using BSP lights");
 		if (imported)
-			Con_DPrintf ("rtlights: using %s\n", path);
+			Con_Diagf (MAP, "Light source: %s\n", path);
 	}
 	free (text);
 }
@@ -265,8 +265,10 @@ static void RTL_LoadLights (rtl_source_t source)
 	if (rtl_world.overflow)
 		Con_Printf ("rtlights: %d lights past the %d kept, ignored\n",
 			    rtl_world.overflow, RTL_MAX_LIGHTS);
-	Con_DPrintf ("rtlights: %d lights (%d in solid dropped), %d map entities\n",
-		     rtl_numlights, rtl_insolid, rtl_world.numentities);
+	Con_Diagf (MAP, "Real-time lighting: %s lights, %s map entities\n",
+		   Con_Count (rtl_numlights), Con_Count (rtl_world.numentities));
+	if (rtl_insolid)
+		Con_Diagf (MAP, "Lights inside solid geometry ignored: %s\n", Con_Count (rtl_insolid));
 }
 
 void R_RTLights_NewMap (void)

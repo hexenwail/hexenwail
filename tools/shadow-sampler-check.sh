@@ -19,7 +19,7 @@
 # Each case loads the map offscreen with KHR_debug on (the engine enables it on
 # desktop GL and prints every non-notification message as "GL [SEVERITY]: ..."
 # to qconsole.log), waits, prints r_shadowinfo and quits.  PASS needs, per case:
-#   * "GL debug output enabled" in the log  (else the check could not see it)
+#   * "OpenGL debug output: enabled" in the log (else the check could not see it)
 #   * the r_shadowinfo line, with the case's r_dlight_occlusion  (it got in-game)
 #   * zero messages about a shadow sampler or a non-depth texture
 #
@@ -73,18 +73,18 @@ for c in "${cases[@]}"; do
 	mkdir -p "$ud"
 	# shellcheck disable=SC2086  # $waits is meant to split into +wait args
 	env -u LD_LIBRARY_PATH SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-offscreen}" SDL_AUDIODRIVER=dummy \
-		timeout -k 5 240 "$ENGINE" -condebug -basedir "$BASEDIR" -userdir "$ud" \
+		timeout -k 5 240 "$ENGINE" -condebug -developer -basedir "$BASEDIR" -userdir "$ud" \
 		"${cvars[@]}" +map "$MAP" $waits +r_shadowinfo +quit >"$ud/stdout" 2>&1 || true
 	log=$(find "$ud" -name qconsole.log -print -quit)
 	if [ -z "$log" ]; then
 		echo "FAIL $name: no qconsole.log (see $ud/stdout)"; fail=1; continue
 	fi
 	if [ -z "$vendor" ]; then
-		vendor=$(grep -m1 '^GL_VENDOR:' "$log" || true)
-		echo "${vendor:-GL_VENDOR: (not logged)}"
-		grep -m1 '^GL_RENDERER:' "$log" || true
+		vendor=$(grep -m1 '^OpenGL vendor:' "$log" || true)
+		echo "${vendor:-OpenGL vendor: (not logged)}"
+		grep -m1 '^Renderer:' "$log" || true
 	fi
-	if ! grep -q 'GL debug output enabled' "$log"; then
+	if ! grep -q 'OpenGL debug output: enabled' "$log"; then
 		echo "FAIL $name: KHR_debug was not enabled, nothing could be seen"; fail=1; continue
 	fi
 	if ! grep -qE "^--- r_shadowinfo \(r_dlight_occlusion $occ," "$log"; then

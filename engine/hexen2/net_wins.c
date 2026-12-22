@@ -136,7 +136,7 @@ sys_socket_t WINS_Init (void)
 			myAddr = *(struct in_addr *)local->h_addr_list[0];
 		}
 	}
-	Con_SafePrintf("UDP, Local address: %s\n", inet_ntoa(myAddr));
+	NET_Addressf ("UDP local address: %s\n", inet_ntoa(myAddr));
 
 	// check for interface binding option
 	i = COM_CheckParm("-ip");
@@ -150,8 +150,7 @@ sys_socket_t WINS_Init (void)
 			Sys_Error("%s: %s is not a valid IP address",
 					__thisfunc__, com_argv[i + 1]);
 		}
-		Con_SafePrintf("Binding to IP Interface Address of %s\n",
-							com_argv[i + 1]);
+		NET_Addressf ("UDP bind address: %s\n", com_argv[i + 1]);
 	}
 	else
 	{
@@ -168,8 +167,7 @@ sys_socket_t WINS_Init (void)
 			Sys_Error("%s: %s is not a valid IP address",
 					__thisfunc__, com_argv[i + 1]);
 		}
-		Con_SafePrintf("Advertising %s as the local IP in response packets\n",
-							com_argv[i + 1]);
+		NET_Addressf ("UDP advertised address: %s\n", com_argv[i + 1]);
 	}
 	else
 	{
@@ -195,7 +193,6 @@ sys_socket_t WINS_Init (void)
 	if (colon)
 		*colon = 0;
 
-	Con_SafePrintf("UDP Initialized\n");
 	tcpipAvailable = true;
 
 	return net_controlsocket;

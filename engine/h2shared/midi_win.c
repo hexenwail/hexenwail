@@ -182,7 +182,7 @@ qboolean MIDI_Init(void)
 	midi_win_ms.available = true;
 	BGM_RegisterMidiDRV(&midi_win_ms);
 
-	Con_Printf("%s initialized.\n", midi_win_ms.desc);
+	Con_Infof (SND, "MIDI: %s\n", midi_win_ms.desc);
 
 	/* try to see if the MIDI device supports midiOutSetVolume */
 	if (midiOutGetDevCaps(device_id, &midi_caps, sizeof(midi_caps)) == MMSYSERR_NOERROR)
@@ -190,12 +190,12 @@ qboolean MIDI_Init(void)
 		if (midi_caps.dwSupport & MIDICAPS_VOLUME)
 		{
 			if (COM_CheckParm("-nohwmidivol"))
-				Con_Printf("Hardware MIDI volume disabled by user\n");
+				Con_Diagf (SND, "MIDI hardware volume: disabled (-nohwmidivol)\n");
 			else
 			/* midiOutSetVolume on Vista+ alters the app-specific
 			 * volume in the system mixer rather than the device
 			 * volume, so hardware MIDI volume is not usable. */
-				Con_Printf("Hardware MIDI volume ignored (Vista+)\n");
+				Con_Diagf (SND, "MIDI hardware volume: unavailable on Windows Vista and later\n");
 		}
 	}
 
@@ -221,7 +221,7 @@ static void *MIDI_Play (const char *filename)
 		return NULL;
 	}
 
-	Con_Printf("Started midi music %s\n", filename);
+	Con_DPrintf("MIDI: playing %s\n", filename);
 	midi_file_open = true;
 	callback_status = 0;
 

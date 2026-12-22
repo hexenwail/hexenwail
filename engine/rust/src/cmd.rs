@@ -94,6 +94,7 @@ const SRC_COMMAND: c_int = 1;
 /// the C's Con_Printf and Sys_Printf macros pass to CON_Printf.
 const PRINT_NORMAL: u32 = 0;
 const PRINT_TERMONLY: u32 = 1;
+const PRINT_SAFE_NONOTIFY: u32 = 4 | 8;
 
 /// `FS_USERDIR` from quakefs.h, for Cmd_WriteCommands_f.
 const FS_USERDIR: c_int = 3;
@@ -645,7 +646,7 @@ pub unsafe extern "C" fn Cmd_StartupScript() -> *const c_char {
     {
         CON_Printf(
             PRINT_NORMAL,
-            c"couldn't exec hexen.rc, using built-in startup script\n".as_ptr(),
+            c"Could not load hexen.rc. Using the built-in startup script.\n".as_ptr(),
         );
         return CMD_BUILTIN_HEXENRC.as_ptr().cast::<c_char>();
     }
@@ -676,10 +677,10 @@ unsafe extern "C" fn Cmd_Exec_f() {
     }
     .cast::<c_char>();
     if f.is_null() {
-        CON_Printf(PRINT_NORMAL, c"couldn't exec %s\n".as_ptr(), Cmd_Argv(1));
+        CON_Printf(PRINT_NORMAL, c"Could not load script: %s\n".as_ptr(), Cmd_Argv(1));
         return;
     }
-    CON_Printf(PRINT_NORMAL, c"execing %s\n".as_ptr(), Cmd_Argv(1));
+    CON_Printf(PRINT_SAFE_NONOTIFY, c"Executing %s\n".as_ptr(), Cmd_Argv(1));
 
     // Inserts in reverse, defaults first: Cbuf_InsertText prepends, so the file
     // body ends up ahead of the engine defaults (zoom, then music, then view),

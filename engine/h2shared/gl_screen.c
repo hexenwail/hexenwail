@@ -1744,7 +1744,7 @@ static qboolean	scr_startup_pending = true;
 
 /* Con_Printf can present a frame well before the startup script opens
  * the menu.  Count those redraws within (not on top of) the init time.
- * Sys_Printf goes to the terminal/log without asking us to draw again. */
+ * Con_Profilef never requests another screen update. */
 static void SCR_StartupPresent (double begin, double present)
 {
 	static int	redraws;
@@ -1762,9 +1762,10 @@ static void SCR_StartupPresent (double begin, double present)
 
 	scr_startup_pending = false;
 	if (redraws)
-		Sys_Printf ("[STARTUP] First present: %.1f ms from Host_Init; %d redraws during init: %.1f ms\n",
+		Con_Profilef ("First frame: %.1f ms\nStartup redraws: %d (%.1f ms)\n",
 			    (first - host_init_start) * 1000, redraws, redraw_time * 1000);
-	Sys_Printf ("[STARTUP] First post-init present: %.1f ms from Host_Init (before draw %.1f, draw %.1f, present %.1f)\n",
+	Con_Profilef ("First frame after initialization: %.1f ms\n"
+		      "  Before drawing: %.1f ms\n  Drawing: %.1f ms\n  Presentation: %.1f ms\n",
 		    (now - host_init_start) * 1000, (begin - host_init_end) * 1000,
 		    (present - begin) * 1000, (now - present) * 1000);
 }

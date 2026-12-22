@@ -71,7 +71,7 @@ static void LOG_PrintVersion (void)
 {
 /* repeating the PrintVersion() messages from main() here */
 	LOG_Printf("Hexenwail %s (%s)\n", HW_VERSION, PLATFORM_STRING);
-	LOG_Printf("based on Hexen II engine %4.2f / Hammer of Thyrion 1.5.10\n", ENGINE_VERSION);
+	LOG_Printf("Based on Hexen II %4.2f and Hammer of Thyrion 1.5.10\n", ENGINE_VERSION);
 }
 
 void LOG_Init (quakeparms_t *parms)

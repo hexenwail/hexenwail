@@ -91,14 +91,14 @@ xpid=
 mkdir -p "$work/gl"
 # shellcheck disable=SC2086
 env -u LD_LIBRARY_PATH SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-offscreen}" SDL_AUDIODRIVER=dummy \
-	timeout -k 5 240 "$ENGINE" -condebug -basedir "$BASEDIR" -userdir "$work/gl" \
+	timeout -k 5 240 "$ENGINE" -condebug -developer -basedir "$BASEDIR" -userdir "$work/gl" \
 	-width 640 -height 480 -window +map "$MAP" $waits +r_speeds 2 $waits \
 	+echo RPROF-RESTART +vid_restart $waits $waits +echo RPROF-END +quit >"$work/gl/stdout" 2>&1 || true
 log=$(find "$work/gl" -name qconsole.log -print -quit)
 if [ -z "$log" ] || [ "$(count '^RPROF-END' "$log")" -eq 0 ]; then
 	echo "FAIL restart: the run never got past vid_restart (see $work/gl/stdout)"; fail=1
 else
-	grep -m1 '^GL_RENDERER:' "$log" || true
+	grep -m1 '^Renderer:' "$log" || true
 	# Everything after the marker: the echo prints it at column 0, while
 	# the echoed command line has it after "+echo ".
 	sed -n '/^RPROF-RESTART/,$p' "$log" >"$work/gl/after"
@@ -109,7 +109,7 @@ else
 	errs=$(count '^GL: fatal error type' "$work/gl/after")
 	if [ "$(count '^Re-initializing video' "$work/gl/after")" -eq 0 ]; then
 		echo "FAIL restart: vid_restart did not re-initialize video (locked, or the mode was refused)"; fail=1
-	elif [ "$(count 'GL debug output enabled' "$work/gl/after")" -eq 0 ]; then
+	elif [ "$(count 'OpenGL debug output: enabled' "$work/gl/after")" -eq 0 ]; then
 		echo "FAIL restart: KHR_debug was not on in the new context, a GL error could not be seen"; fail=1
 	elif [ "$before" -gt 0 ] && [ "$after" -gt 0 ] && [ "$errs" -eq 0 ]; then
 		echo "ok   restart: GPU lines $before before, $after after vid_restart, 0 GL errors after"

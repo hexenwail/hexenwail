@@ -1068,7 +1068,7 @@ static qboolean PP_CreateFBO (int width, int height)
 			pp_samples = samples;
 			pp_width = width;
 			pp_height = height;
-			Con_DPrintf("PostProcess: %dx%d FBO with %dx MSAA\n", width, height, samples);
+			Con_Diagf (GL, "Scene framebuffer: %dx%d, %s\n", width, height, va ("%dx MSAA", samples));
 #ifdef USE_SDL_GPU
 			/* As on GL's MSAA chain, the scene's depth is no texture, so
 			 * Hi-Z and soft particles skip; SDL_GPU has no depth resolve
@@ -1082,8 +1082,8 @@ static qboolean PP_CreateFBO (int width, int height)
 				if (!said)
 				{
 					said = true;
-					Con_SafePrintf ("PostProcess: %dx MSAA under -gpu; Hi-Z, soft particles and SSAO "
-							"are off with it (nothing multisampled can be sampled)\n", samples);
+					Con_Infof (GL, "WARNING: %dx MSAA on SDL_GPU disables depth sampling.\n"
+						   "  Hi-Z, soft particles and SSAO are off.\n", samples);
 				}
 			}
 #endif
@@ -1131,6 +1131,7 @@ static qboolean PP_CreateFBO (int width, int height)
 	pp_samples = 0;
 	pp_width = width;
 	pp_height = height;
+	Con_Diagf (GL, "Scene framebuffer: %dx%d, %s\n", width, height, "no MSAA");
 	}  /* end color_fmt scope */
 	OIT_CreateFBO(width, height, 0, pp_depth_tex, 0);
 	PP_CreateBloomFBOs(width, height);
@@ -2420,8 +2421,8 @@ static void PP_UpdatePaletteLUT (void)
 	if (PP_BuildPaletteLUT_GPU(metric) || PP_BuildPaletteLUT_CPU(metric))
 	{
 		pp_lut_built = true;
-		Con_DPrintf("PostProcess: palette LUT rebuilt, %s metric (%s)\n",
-			    PP_MetricName(metric), pp_lut_gpu_built ? "GPU" : "CPU");
+		Con_Diagf (GL, "Palette lookup table: %s metric, built on %s\n",
+			   PP_MetricName (metric), pp_lut_gpu_built ? "GPU" : "CPU");
 	}
 	else
 	{
@@ -2429,7 +2430,8 @@ static void PP_UpdatePaletteLUT (void)
 		 * it binds a LUT, so softemu goes inert rather than sampling a stale
 		 * or absent table. */
 		pp_lut_built = false;
-		Con_DPrintf("PostProcess: palette LUT build failed (%s metric)\n", PP_MetricName(metric));
+		Con_SafePrintf ("WARNING: Palette lookup table failed (%s metric). r_softemu is off.\n",
+				PP_MetricName (metric));
 	}
 }
 
@@ -2439,18 +2441,11 @@ static void PP_BuildPaletteLUT (void)
 	 * with no gfx/colormap.lmp is the one case where r_softemu 3 falls
 	 * through to the nearest-colour table and wants upstream's naive RGB. */
 	if (PP_BuildColormapLUT())
-		Con_SafePrintf("PostProcess: colormap LUT built\n");
+		Con_Diagf (GL, "Colormap lookup table: ready\n");
 	else
-		Con_SafePrintf("PostProcess: no colormap, r_softemu 3 falls back to nearest-colour\n");
+		Con_SafePrintf ("WARNING: No colormap. r_softemu 3 uses the nearest color.\n");
 
 	PP_UpdatePaletteLUT();
-
-	if (pp_lut_built)
-		Con_SafePrintf("PostProcess: palette LUT built (%s metric, %s)\n",
-			       PP_MetricName(pp_lut_metric),
-			       pp_lut_gpu_built ? "GPU" : "CPU");
-	else
-		Con_SafePrintf("PostProcess: palette LUT unavailable, r_softemu inactive\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -2554,6 +2549,7 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 	GLenum status;
 	GLenum drawbufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
 	GLenum textarget;
+	const char *resolve = "";
 
 	OIT_DeleteFBO();
 #ifdef USE_GLES
@@ -2659,11 +2655,9 @@ static qboolean OIT_CreateFBO (int width, int height, GLuint depth_stencil_rb, G
 	oit_available = true;
 #ifdef USE_SDL_GPU
 	if (oit_gpu_resolve)
-		Sys_Printf("OIT: %dx%d FBO ready, %dx multisampled targets resolved for the composite "
-			   "(-gpu)\n", width, height, oit_samples);
-	else
+		resolve = va (", %dx MSAA resolved for compositing", oit_samples);
 #endif
-	Sys_Printf("OIT: %dx%d FBO ready\n", width, height);
+	Con_Diagf (GL, "OIT framebuffer: %dx%d%s\n", width, height, resolve);
 
 #ifndef USE_GLES
 	/* The MBOIT moment targets (#87), sharing the scene depth like the WBOIT
@@ -2789,7 +2783,7 @@ static qboolean OIT_InitShader (void)
 	/* GL 4.3 core profile requires a VAO bound for any draw call. */
 	R_GenVertexArrays(1, &oit_resolve_vao);
 
-	Sys_Printf("OIT: resolve shader OK\n");
+	Con_Diagf (SHADER, "OIT resolve shader: ready\n");
 	return true;
 }
 
@@ -2833,6 +2827,8 @@ void OIT_BeginTranslucency (void)
 		oit_resolve_attempted = true;
 		if (glDrawBuffers_fp && glClearBufferfv_fp)
 			OIT_InitShader ();
+		if (!(OIT_MsTextures () ? oit_resolve_prog_msaa : oit_resolve_prog))
+			Con_SafePrintf ("WARNING: Order-independent transparency is unavailable.\n");
 	}
 	if (!(OIT_MsTextures () ? oit_resolve_prog_msaa : oit_resolve_prog))
 		return;
@@ -3416,7 +3412,7 @@ void GL_PostProcess_Init (void)
 	}
 
 	pp_initialized = true;
-	Con_SafePrintf("PostProcess: gamma/contrast shader ready\n");
+	Con_Diagf (GL, "Post-processing: gamma and contrast available\n");
 	oit_resolve_attempted = false;
 	bloom_attempted = dof_attempted = exposure_attempted = false;
 	/* A restart keeps the cvar but loses the context and its program. */
@@ -3528,8 +3524,8 @@ static void PP_ApplySampleShading (void)
 	if (frac != pp_reported_frac)
 	{
 		pp_reported_frac = frac;
-		Con_DPrintf ("[RENDERER] sample shading %s (%.2f of %d samples)\n",
-			     (frac > 0.0f) ? "on" : "off", frac, pp_samples);
+		Con_Diagf (GL, "Sample shading: %s (%.2f of %d samples)\n",
+			   (frac > 0.0f) ? "on" : "off", frac, pp_samples);
 	}
 #endif
 }

@@ -127,6 +127,7 @@ cmd pause
 shot 06-courtyard
 sleep 1
 cmd echo REPORT-CULL-BEGIN
+cmd map_info
 cmd worldcull_verify
 cmd gpu_unrouted
 cmd renderer_status
@@ -150,6 +151,7 @@ cmd pause
 shot 08-mirror
 sleep 1
 cmd echo REPORT-MIRROR-BEGIN
+cmd map_info
 cmd worldcull_verify
 cmd gpu_unrouted
 cmd renderer_status
@@ -222,6 +224,7 @@ sleep 1
 cmd worldcull_verify
 cmd echo STATS-13-END
 cmd echo REPORT-VILLAGE-BEGIN
+cmd map_info
 cmd gpu_unrouted
 cmd renderer_status
 cmd echo REPORT-VILLAGE-END

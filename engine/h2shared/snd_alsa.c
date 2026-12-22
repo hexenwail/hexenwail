@@ -116,7 +116,6 @@ static qboolean S_ALSA_Init (dma_t *dma)
 		Con_Printf ("ALSA: error opening device \"%s\": %s\n", pcmname, hx2snd_strerror(err));
 		return false;
 	}
-	Con_Printf ("ALSA: Using device: %s\n", pcmname);
 
 	err = hx2snd_pcm_hw_params_malloc (&hw);
 	ALSA_CHECK_ERR(err, "unable to allocate hardware params. %s\n", hx2snd_strerror(err));
@@ -210,9 +209,9 @@ static qboolean S_ALSA_Init (dma_t *dma)
 	ALSA_CHECK_ERR(err, "unable to get buffer size. %s\n", hx2snd_strerror(err));
 	if (buffer_size & (buffer_size-1))
 	{
-		Con_Printf ("ALSA: WARNING: non-power of 2 buffer size. sound may be\n");
-		Con_Printf ("unsatisfactory. Recommend using either the plughw or hw\n");
-		Con_Printf ("devices or adjusting dmix to have a power of 2 buf size\n");
+		Con_Printf ("WARNING: ALSA buffer size (%lu frames) is not a power of two. "
+			    "If audio breaks up, try a plughw or hw device or adjust dmix.\n",
+			    (unsigned long)buffer_size);
 	}
 
 	/* pick a period size near the buffer_size we got from ALSA */
@@ -247,7 +246,7 @@ static qboolean S_ALSA_Init (dma_t *dma)
 	shm->samplepos = 0;
 	shm->samplebits = tmp_bits;
 
-	Con_Printf ("ALSA: %lu bytes buffer with mmap interleaved access\n", (unsigned long)buffer_size);
+	Con_Diagf (SND, "Audio backend: ALSA (device: %s, interleaved mmap)\n", pcmname);
 
 	shm->samples = buffer_size * shm->channels; /* mono samples in buffer */
 	shm->speed = rate;
@@ -299,7 +298,7 @@ static void S_ALSA_Shutdown (void)
 	if (shm)
 	{
 	/* full clean-up */
-		Con_Printf ("Shutting down ALSA sound\n");
+		Con_DPrintf ("Shutting down ALSA audio\n");
 		hx2snd_pcm_drop (pcm);	/* do I need this? */
 		hx2snd_pcm_close (pcm);
 		pcm = NULL;

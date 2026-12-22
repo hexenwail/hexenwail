@@ -5,7 +5,7 @@
 #include "gl_vidsdl.c"
 
 static jmp_buf fatal;
-static char log_text[2048], error_text[2048];
+static char log_text[2048], diagnostic_text[2048], error_text[2048];
 static const char *version_text, *missing;
 static int context, current, string_loads, compressed_loads;
 static int vendor_queries, renderer_queries, version_queries;
@@ -21,10 +21,10 @@ static int vendor_queries, renderer_queries, version_queries;
 void CON_Printf (unsigned int flags, const char *fmt, ...)
 {
 	va_list args;
-	size_t used = strlen (log_text);
-	CHECK (!(flags & _PRINT_DEVEL));
+	char *text = flags & _PRINT_DEVEL ? diagnostic_text : log_text;
+	size_t used = strlen (text);
 	va_start (args, fmt);
-	vsnprintf (log_text + used, sizeof(log_text) - used, fmt, args);
+	vsnprintf (text + used, sizeof(log_text) - used, fmt, args);
 	va_end (args);
 }
 
@@ -64,7 +64,13 @@ static void UnexpectedCall (void)
 
 static void CheckIdentity (const char *text)
 {
-	CHECK (strstr (text, "Test Vendor"));
+	if (text == log_text)
+	{
+		CHECK (!strstr (text, "Test Vendor"));
+		CHECK (strstr (diagnostic_text, "Test Vendor"));
+	}
+	else
+		CHECK (strstr (text, "Test Vendor"));
 	CHECK (strstr (text, "Test Renderer"));
 	CHECK (strstr (text, version_text ? version_text : "(unknown)"));
 }
@@ -90,7 +96,7 @@ static void Load (const char *version, const char *omit, const char *failure)
 	GL_ResetFunctions (); /* as on vid_restart */
 	version_text = version;
 	missing = omit;
-	log_text[0] = error_text[0] = 0;
+	log_text[0] = diagnostic_text[0] = error_text[0] = 0;
 	string_loads = compressed_loads = 0;
 	vendor_queries = renderer_queries = version_queries = 0;
 	if (!setjmp (fatal))

@@ -40,6 +40,13 @@
 extern float	r_fog_density;
 extern float	r_fog_color[3];
 
+/* Last build of each variant in this context, including lazy programs.
+ * These names are diagnostic only; program ownership stays with the passes. */
+static struct {
+	GLuint program;
+	qboolean attempted;
+} shader_builds[RPROG_COUNT];
+
 glprogram_t	gl_shader_world;
 glprogram_t	gl_shader_world_opaque;	/* uhexen2-5c6r: early_fragment_tests, no discard */
 glprogram_t	gl_shader_alias;
@@ -131,9 +138,10 @@ static void GL_InitOITProgramSplit (glprogram_t *p, rprog_id_t id)
 		GL_InitProgramUniforms (p);
 		if (p->ub_ofrag < 0)
 		{
-			Con_Printf ("[SHADER] %s declares no OitFrag block\n", name);
+			Con_Printf ("ERROR: Shader %s has no OitFrag block.\n", name);
 			glDeleteProgram_fp (p->program);
 			p->program = 0;
+			shader_builds[id].program = 0;
 		}
 	}
 	if (p->program)
@@ -161,11 +169,10 @@ static void GL_InitOITProgramSplit (glprogram_t *p, rprog_id_t id)
 		R_TextEff_InitProgram (p->program);	/* #808 */
 		R_EnvMap_InitProgram (p->program);	/* #31 */
 		R_UseProgram (0);
-		Sys_Printf ("  %s: OK (prog=%u)\n", name, p->program);
 	}
 	else
 	{
-		Con_SafePrintf ("  %s: FAILED\n", name);
+		Con_SafePrintf ("ERROR: Failed to load shader %s.\n", name);
 	}
 }
 #endif	/* !USE_GLES */
@@ -676,8 +683,8 @@ static const rprog_def_t rprog_defs[RPROG_COUNT] = {
 static const char *RP_StageKind (GLenum type)
 {
 	if (type == GL_VERTEX_SHADER)
-		return "VERTEX";
-	return (type == GL_FRAGMENT_SHADER) ? "FRAGMENT" : "COMPUTE";
+		return "vertex";
+	return (type == GL_FRAGMENT_SHADER) ? "fragment" : "compute";
 }
 
 /* The only glShaderSource in the renderer: a stage is its row's two chunks
@@ -725,6 +732,8 @@ static GLuint RP_Submit (rprog_id_t id, GLuint *sh)
 		Con_Printf ("[SHADER] program %d is not built on this renderer tier\n", (int)id);
 		return 0;
 	}
+	shader_builds[id].attempted = true;
+	shader_builds[id].program = 0;
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
 		return RG_ProgramCreate (id);
@@ -740,8 +749,9 @@ static GLuint RP_Submit (rprog_id_t id, GLuint *sh)
 	n = RP_NumStages (def);
 	for (i = 0; i < n; i++)
 		sh[i] = RP_CompileStage ((n == 1) ? GL_COMPUTE_SHADER : graphics[i], &def->stage[i]);
-	if (developer.integer && n == 2)
-		Con_SafePrintf ("[SHADER] Linking program (vert=%u, frag=%u)\n", sh[0], sh[1]);
+	if (n == 2)
+		Con_Tracef ("Shader %s: linking vertex %u and fragment %u\n",
+			    def->name, sh[0], sh[1]);
 
 	prog = glCreateProgram_fp ();
 	for (i = 0; i < n; i++)
@@ -763,6 +773,13 @@ static GLuint RP_Submit (rprog_id_t id, GLuint *sh)
 	return prog;
 }
 
+static GLuint RP_Loaded (rprog_id_t id, GLuint prog)
+{
+	shader_builds[id].program = prog;
+	Con_Tracef ("Shader %s: loaded (program %u)\n", R_Program_Name (id), prog);
+	return prog;
+}
+
 static GLuint RP_Finish (rprog_id_t id, GLuint prog, const GLuint *sh)
 {
 	const rprog_def_t *def;
@@ -774,18 +791,18 @@ static GLuint RP_Finish (rprog_id_t id, GLuint prog, const GLuint *sh)
 		return 0;
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
-		return prog;
+		return RP_Loaded (id, prog);
 #endif
 #ifndef USE_GLES
 	if (!sh[0])
-		return prog;
+		return RP_Loaded (id, prog);
 #endif
 	def = RP_Def (id);
 	n = RP_NumStages (def);
 	glGetProgramiv_fp (prog, GL_LINK_STATUS, &status);
 	for (i = 0; i < n; i++)
 	{
-		if (!status || developer.integer)
+		if (!status)
 		{
 			GLenum type = n == 1 ? GL_COMPUTE_SHADER : (i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
 			GLint compiled;
@@ -793,27 +810,24 @@ static GLuint RP_Finish (rprog_id_t id, GLuint prog, const GLuint *sh)
 			if (!compiled)
 			{
 				glGetShaderInfoLog_fp (sh[i], sizeof(log), NULL, log);
-				Con_Printf ("[SHADER] %s %s COMPILE ERROR:\n%s\n", def->name, RP_StageKind (type), log);
-				Con_Printf ("[SHADER] First 300 chars of source:\n%.300s\n", def->stage[i].body);
+				Con_Printf ("ERROR: Failed to compile shader %s (%s).\n%s\n",
+					    def->name, RP_StageKind (type), log);
+				Con_Printf ("Shader source (first 300 characters):\n%.300s\n", def->stage[i].body);
 			}
-			else if (developer.integer)
-				Con_SafePrintf ("[SHADER] %s shader compiled OK (id=%u)\n", RP_StageKind (type), sh[i]);
 		}
 		glDeleteShader_fp (sh[i]);
 	}
 	if (!status)
 	{
 		glGetProgramInfoLog_fp (prog, sizeof(log), NULL, log);
-		Con_Printf ("[SHADER] %s LINK ERROR:\n%s\n", def->name, log);
+		Con_Printf ("ERROR: Failed to link shader %s.\n%s\n", def->name, log);
 		glDeleteProgram_fp (prog);
 		return 0;
 	}
 #ifndef USE_GLES
 	RP_CacheStore (def, prog);
 #endif
-	if (developer.integer)
-		Con_SafePrintf ("[SHADER] program '%s' linked OK (id=%u)\n", def->name, prog);
-	return prog;
+	return RP_Loaded (id, prog);
 }
 
 /* Outstanding links belong to this context, never to the draw globals.
@@ -923,7 +937,7 @@ static qboolean GL_InitProgramSplit (glprogram_t *p, rprog_id_t id)
 
 	if (!p->program)
 	{
-		Con_Printf("Failed to load shader: %s\n", name);
+		Con_Printf ("ERROR: Failed to load shader %s.\n", name);
 		return false;
 	}
 	GL_InitProgramUniforms(p);
@@ -953,8 +967,6 @@ static qboolean GL_InitProgramSplit (glprogram_t *p, rprog_id_t id)
 	/* The cubemap chrome's cube, on the alias TextEff twins (#31). */
 	R_EnvMap_InitProgram (p->program);
 	R_UseProgram (0);
-
-	Con_SafePrintf("  shader '%s' loaded (program %u)\n", name, p->program);
 	return true;
 }
 
@@ -964,7 +976,7 @@ static qboolean GL_InitParticleGPUProgram (gl_particle_gpu_prog_t *p)
 	p->base.program = R_Program_Create (RPROG_PARTICLE_GPU);
 	if (!p->base.program)
 	{
-		Con_Printf("Failed to load shader: particle_gpu\n");
+		Con_Printf ("ERROR: Failed to load shader particle_gpu.\n");
 		return false;
 	}
 	GL_InitProgramUniforms(&p->base);
@@ -973,8 +985,6 @@ static qboolean GL_InitParticleGPUProgram (gl_particle_gpu_prog_t *p)
 	R_UseProgram (p->base.program);
 	R_ProgramSamplerUnit (p->base.program, p->base.u_texture0, "u_texture0", 0);
 	R_UseProgram (0);
-
-	Con_SafePrintf("  shader 'particle_gpu' loaded (program %u)\n", p->base.program);
 	return true;
 }
 #endif /* !USE_GLES */
@@ -1069,7 +1079,7 @@ static qboolean GL_InitAliasInstProgram (gl_alias_inst_prog_t *p, rprog_id_t id)
 			r_avertexnormal_dots, GL_STATIC_DRAW);
 	GL_BindBuffer (GL_SHADER_STORAGE_BUFFER, 0);
 
-	Sys_Printf("  %s: OK (prog=%u, ubo=%u)\n", name, prog, p->ubo_shadedots);
+	Con_Tracef ("Shader %s: shadedots SSBO %u\n", name, p->ubo_shadedots);
 	return true;
 }
 #endif /* !USE_GLES */
@@ -1079,7 +1089,7 @@ void GL_AliasInst_Init (void)
 #ifndef USE_GLES
 	GL_InitAliasInstProgram(&gl_shader_alias_inst_np, RPROG_ALIAS_INSTANCED_NP);
 	if (!GL_InitAliasInstProgram(&gl_shader_alias_inst, RPROG_ALIAS_INSTANCED))
-		Sys_Printf("WARNING: instanced alias shader failed to init\n");
+		Con_SafePrintf ("WARNING: Failed to initialize the instanced alias shader.\n");
 #endif
 }
 
@@ -1144,7 +1154,7 @@ static void GL_EnableParallelCompile (void)
 	{
 		set_threads (~0u); /* driver-selected worker count */
 		parallel_compile = true;
-		Con_SafePrintf ("  parallel shader compilation requested\n");
+		Con_Tracef ("Parallel shader compilation: requested\n");
 	}
 }
 #endif
@@ -1255,12 +1265,31 @@ void GL_WarmupShaders (qboolean required)
 	gl_shader_world_opaque_base = gl_shader_world_opaque;
 	world_texeff_selected = false;
 	gameplay_ready = true;
-	Sys_Printf ("[STARTUP] Gameplay shaders ready (first-view wait %.1f ms)\n",
-		    required ? (Sys_DoubleTime () - start) * 1000 : 0.0);
+	Con_Diagf (SHADER, "First-view shader wait: %.1f ms\n",
+		   required ? (Sys_DoubleTime () - start) * 1000 : 0.0);
+	{
+		size_t i;
+		for (i = 0; i < count; i++)
+			if (!shader_builds[gameplay_jobs[i].id].program)
+				break;
+		Con_Diagf (SHADER, "Gameplay shaders: %s\n", i == count ? "ready" : "some failed");
+	}
 #ifndef USE_GLES
 	if (rp_cache.enabled)
-		Sys_Printf ("[STARTUP] Shader cache: %u hits, %u misses, %u rejected, %u stored, %u write failures\n",
-			    rp_cache.hits, rp_cache.misses, rp_cache.rejected, rp_cache.stores, rp_cache.write_failures);
+	{
+		Con_Diagf (SHADER, "Shader cache at warmup: %u hits, %u misses\n",
+			   rp_cache.hits, rp_cache.misses);
+		if (rp_cache.stores)
+			Con_Diagf (SHADER, "Shader cache: %u stored\n", rp_cache.stores);
+		if (rp_cache.rejected)
+			Con_Diagf (SHADER, "Shader cache: %u rejected\n", rp_cache.rejected);
+		else
+			Con_Tracef ("Shader cache: 0 rejected\n");
+		if (rp_cache.write_failures)
+			Con_Infof (SHADER, "WARNING: Shader cache write failures: %u\n", rp_cache.write_failures);
+		else
+			Con_Tracef ("Shader cache: 0 write failures\n");
+	}
 #endif
 }
 
@@ -1272,13 +1301,17 @@ void GL_Shaders_Init (void)
 	};
 	size_t i;
 
-	Con_SafePrintf("Initializing shaders...\n");
+	Con_ResetReport (CON_REPORT_SHADER);
+	memset (shader_builds, 0, sizeof(shader_builds));
+	Con_Tracef ("Initializing shaders\n");
 	warm_submitted = warm_finished = 0;
 	gameplay_ready = parallel_compile = false;
 #ifndef USE_GLES
 	oit_shaders_attempted = false;
 #ifdef USE_SDL_GPU
-	if (!R_GPU ())
+	if (R_GPU ())
+		rp_cache.enabled = false;
+	else
 #endif
 		RP_CacheInit ();
 	GL_EnableParallelCompile ();
@@ -1286,6 +1319,8 @@ void GL_Shaders_Init (void)
 	GL_BuildBatch (jobs, sizeof(jobs) / sizeof(jobs[0]));
 	for (i = 0; i < sizeof(jobs) / sizeof(jobs[0]); i++)
 		GL_InitProgramSplit (jobs[i].target, jobs[i].id);
+	Con_Diagf (SHADER, "Menu shaders: %s\n",
+		   gl_shader_2d.program && gl_shader_flat.program ? "ready" : "some failed");
 
 	/* Create the 1x1 black sentinel texture used as u_texture2 in
 	 * gl_shader_world for surfaces with no fullbright pixels.  Sampled
@@ -1377,6 +1412,48 @@ void GL_EnsureOITShaders (void)
 }
 #endif
 
+
+void GL_ShaderInfo_f (void)
+{
+	int i, loaded = 0, failed = 0, queued = 0;
+
+	if (cmd_source != src_command)
+		return;
+	Con_ShowReport (CON_REPORT_SHADER);
+	for (i = 0; i < RPROG_COUNT; i++)
+	{
+		if (!shader_builds[i].attempted)
+			continue;
+		if (shader_builds[i].program)
+		{
+			loaded++;
+			CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "Shader %s: loaded (program %u)\n",
+				    rprog_defs[i].name, shader_builds[i].program);
+		}
+		else
+		{
+			if (pending[i].program)
+				queued++;
+			else
+				failed++;
+			CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "Shader %s: %s\n", rprog_defs[i].name,
+				    pending[i].program ? "pending" : "failed");
+		}
+	}
+	CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "Shader variants: %d loaded, %d pending, %d failed\n",
+		    loaded, queued, failed);
+#ifndef USE_GLES
+	if (rp_cache.enabled)
+	{
+		CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "Shader cache now: %u hits, %u misses, %u stored\n",
+			    rp_cache.hits, rp_cache.misses, rp_cache.stores);
+		if (rp_cache.rejected)
+			CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "Rejected binaries: %u\n", rp_cache.rejected);
+		if (rp_cache.write_failures)
+			CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "Write failures: %u\n", rp_cache.write_failures);
+	}
+#endif
+}
 
 /* Backs `renderer_status`.  A program that failed to link is a zero here, and
  * on the ES tier several are deliberately never built at all -- so "disabled"

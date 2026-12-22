@@ -1743,7 +1743,7 @@ static qboolean Mod_LoadBSPXLighting (lump_t *l)
 			BSPX_RGBToMono (rgb, out + n * 2, n);
 		for (i = 0; i < n; i++, out += 3)
 			out[0] = out[1] = out[2] = mono[i];
-		Con_DPrintf ("Loaded white light from BSPX %s\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
+		Con_Diagf (MAP, "Lighting: white from BSPX %s\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
 		return true;
 	}
 
@@ -1755,10 +1755,10 @@ static qboolean Mod_LoadBSPXLighting (lump_t *l)
 	if (gl_coloredlight.integer == 2 && l->filelen)
 	{
 		Mod_BlendColoredLight (loadmodel->lightdata, mod_base + l->fileofs, n);
-		Con_DPrintf ("Blended BSPX %s and white light.\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
+		Con_Diagf (MAP, "Lighting: BSPX %s blended with white\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
 	}
 	else
-		Con_DPrintf ("Loaded colored light from BSPX %s\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
+		Con_Diagf (MAP, "Lighting: color from BSPX %s\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
 	return true;
 }
 
@@ -1795,7 +1795,7 @@ static void Mod_LoadLighting (lump_t *l)
 		q_strlcpy(litfilename, loadmodel->name, sizeof(litfilename));
 		COM_StripExtension(litfilename, litfilename, sizeof(litfilename));
 		q_strlcat(litfilename, ".lit", sizeof(litfilename));
-		Con_DPrintf("trying to load %s\n", litfilename);
+		Con_Tracef ("Checking for %s\n", litfilename);
 		mark = Hunk_LowMark();
 		data = (byte*) FS_LoadHunkFile (litfilename, &path_id);
 		if (data == NULL)
@@ -1847,8 +1847,7 @@ static void Mod_LoadLighting (lump_t *l)
 					litfilename, 8 + (long)l->filelen * 3, litsize);
 			goto _load_internal;
 		}
-		Con_DPrintf("%s loaded\n", litfilename);
-		Con_DPrintf("Loaded colored light (32-bit)\n");
+		Con_Diagf (MAP, "Color lighting: %s\n", litfilename);
 		loadmodel->haslit = true;
 		if (gl_coloredlight.integer == 1)
 		{
@@ -1868,7 +1867,7 @@ static void Mod_LoadLighting (lump_t *l)
 			Mod_BlendColoredLight (data + 8, mod_base + l->fileofs, l->filelen);
 			loadmodel->lightdata = data + 8;
 			mod_lightsamples = l->filelen;
-			Con_DPrintf("Blended colored and white light.\n");
+			Con_Diagf (MAP, "Lighting: color blended with white\n");
 			return;
 		}
 	}
@@ -1890,7 +1889,7 @@ static void Mod_LoadLighting (lump_t *l)
 		*out++ = d;
 		*out++ = d;
 	}
-	Con_DPrintf("Loaded white light (32-bit)\n");
+	Con_Diagf (MAP, "Lighting: white from the map\n");
 }
 
 /*
@@ -1955,7 +1954,7 @@ static void Mod_LoadDeluxemap (void)
 		else
 		{
 			loadmodel->deluxdata = data + 8;
-			Con_DPrintf ("%s loaded\n", name);
+			Con_Diagf (MAP, "Deluxemap: %s\n", name);
 			return;
 		}
 		Hunk_FreeToLowMark (mark);
@@ -1972,7 +1971,7 @@ static void Mod_LoadDeluxemap (void)
 	}
 	loadmodel->deluxdata = (byte *) Hunk_AllocName (want, "deluxe");
 	memcpy (loadmodel->deluxdata, lump, want);
-	Con_DPrintf ("Loaded deluxemap from BSPX LIGHTINGDIR\n");
+	Con_Diagf (MAP, "Deluxemap: BSPX LIGHTINGDIR\n");
 }
 
 
@@ -2011,7 +2010,7 @@ static void Mod_LoadEntities (lump_t *l)
 	q_strlcpy(entfilename, loadmodel->name, sizeof(entfilename));
 	COM_StripExtension(entfilename, entfilename, sizeof(entfilename));
 	q_strlcat(entfilename, ".ent", sizeof(entfilename));
-	Con_DPrintf("trying to load %s\n", entfilename);
+	Con_Tracef ("Checking for %s\n", entfilename);
 	mark = Hunk_LowMark();
 	ents = (char *) FS_LoadHunkFile (entfilename, &path_id);
 	if (ents)
@@ -2027,7 +2026,7 @@ static void Mod_LoadEntities (lump_t *l)
 		{
 			entity_file_size = fs_filesize;
 			loadmodel->entities = ents;
-			Con_DPrintf("Loaded external entity file %s\n", entfilename);
+			Con_Diagf (MAP, "External entities: %s\n", entfilename);
 			return;
 		}
 	}
@@ -2605,7 +2604,7 @@ static void Mod_SetDrawingFlags(msurface_t *out)
 		else
 		{
 			if (!loadmodel->haslitwater)
-				Con_DPrintf ("Map has lit water\n");
+				Con_Diagf (MAP, "Water: lightmapped\n");
 			loadmodel->haslitwater = true;
 		}
 
@@ -2927,12 +2926,12 @@ static FILE *Mod_FindVisibilityExternal (void)
 	q_snprintf (visfilename, sizeof(visfilename), "maps/%s.vis", loadname);
 	if (FS_OpenFile (visfilename, &f, &path_id) < 0)
 	{
-		Con_DPrintf ("%s not found, trying ", visfilename);
+		Con_Tracef ("Visibility: %s not found\n", visfilename);
 		q_snprintf (visfilename, sizeof(visfilename), "%s.vis", fs_gamedir_nopath);
-		Con_DPrintf ("%s\n", visfilename);
+		Con_Tracef ("Checking for %s\n", visfilename);
 		if (FS_OpenFile (visfilename, &f, &path_id) < 0)
 		{
-			Con_DPrintf ("external vis not found\n");
+			Con_Tracef ("No external visibility file found\n");
 			return NULL;
 		}
 	}
@@ -2947,7 +2946,7 @@ static FILE *Mod_FindVisibilityExternal (void)
 		return NULL;
 	}
 
-	Con_DPrintf ("Found external VIS %s\n", visfilename);
+	Con_Tracef ("External visibility file: %s\n", visfilename);
 
 	shortname = COM_SkipPath (loadmodel->name);
 	pos = 0;
@@ -2988,7 +2987,7 @@ static byte *Mod_LoadVisibilityExternal (FILE *f)
 	if (filelen <= 0)
 		return NULL;
 
-	Con_DPrintf ("...%d bytes visibility data\n", filelen);
+	Con_Tracef ("Visibility data: %s bytes\n", Con_Count (filelen));
 	mark = Hunk_LowMark ();
 	visdata = (byte *) Hunk_AllocName (filelen, "EXT_VIS");
 	if (fread (visdata, filelen, 1, f) != 1)
@@ -3014,7 +3013,7 @@ static void Mod_LoadLeafsExternal (FILE *f)
 	if (filelen <= 0)
 		return;
 
-	Con_DPrintf ("...%d bytes leaf data\n", filelen);
+	Con_Tracef ("Leaf data: %s bytes\n", Con_Count (filelen));
 	mark = Hunk_LowMark ();
 	in = Hunk_AllocName (filelen, "EXT_LEAF");
 	if (fread (in, filelen, 1, f) != 1)
@@ -3368,7 +3367,7 @@ static void Mod_SetupBSPX (const qmodel_t *mod, const void *buffer, long filesiz
 			    (const int *) header->lumps, HEADER_LUMPS))
 	{
 	case BSPX_OK:
-		Con_DPrintf ("%s: %d BSPX lumps\n", mod->name, mod_bspx.numlumps);
+		Con_Diagf (MAP, "%s: %d BSPX lumps\n", mod->name, mod_bspx.numlumps);
 		break;
 	case BSPX_BAD:
 		Con_Printf ("%s: BSPX lump directory runs past the end of the file; ignored\n",
@@ -3455,9 +3454,10 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 	Mod_LoadTexinfo (&header->lumps[LUMP_TEXINFO]);
 	Mod_LoadFaces (&header->lumps[LUMP_FACES], bsp2);
 	if (mod_facelms)
-		Con_DPrintf ("%s: BSPX lightmaps: %d faces scaled (LMSHIFT), %d on their own axes "
-			     "(DECOUPLED_LM), %d fell back to their own\n",
-			     mod->name, mod_lmshifted, mod_lmdecoupled, mod_lmfellback);
+		Con_Diagf (MAP, "BSPX lightmaps: %s\n"
+			   "  Scaled faces: %s\n  Independent axes: %s\n  Original lightmaps used: %s\n",
+			   mod->name, Con_Count (mod_lmshifted), Con_Count (mod_lmdecoupled),
+			   Con_Count (mod_lmfellback));
 	Mod_LoadMarksurfaces (&header->lumps[LUMP_MARKSURFACES], bsp2);
 	/* An external .vis replaces both the visdata AND the leaf array -- leaf
 	 * visofs values index into the vis data, so patched vis against the BSP's
@@ -3477,7 +3477,6 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 		{
 			FILE	*fvis;
 
-			Con_DPrintf ("trying to open external vis file\n");
 			fvis = Mod_FindVisibilityExternal ();
 			if (fvis)
 			{
@@ -3485,14 +3484,16 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 
 				loadmodel->leafs = NULL;
 				loadmodel->numleafs = 0;
-				Con_DPrintf ("found valid external .vis file for map\n");
 				loadmodel->visdata = Mod_LoadVisibilityExternal (fvis);
 				if (loadmodel->visdata)
 					Mod_LoadLeafsExternal (fvis);
 				fclose (fvis);
 
 				if (loadmodel->visdata && loadmodel->leafs && loadmodel->numleafs)
+				{
 					got_external = true;
+					Con_Diagf (MAP, "Visibility: external data\n");
+				}
 				else
 				{
 					/* Half a patch is worse than none, so give the hunk

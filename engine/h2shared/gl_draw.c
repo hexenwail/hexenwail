@@ -398,8 +398,7 @@ static qboolean Draw_CachePicExternal (const char *path, const qpic_t *dat, cach
 
 	free (ext_data);
 
-	if (developer.value >= 2)
-		Con_Printf ("Loaded external pic: %s (%dx%d)\n", extname, ext_w, ext_h);
+	Con_Tracef ("External image: %s (%dx%d)\n", extname, ext_w, ext_h);
 
 	return true;
 }
@@ -1322,7 +1321,7 @@ static void Draw_BuildCharset (void)
 					    scr_conchars_yellow.integer ? CHARSET_VARIANT_YELLOW
 								       : CHARSET_VARIANT_ORIGINAL);
 	if (scr_conchars_yellow.integer)
-		Con_DPrintf ("conchars: %d highlight glyphs drawn yellow\n", swapped);
+		Con_Diagf (GL, "Console font: %d yellow highlights\n", swapped);
 	for (i = 0; i < CONCHARS_BYTES; i++)
 	{
 		if (charbuf[i] == 0)
@@ -1453,13 +1452,12 @@ void Draw_Init (void)
 	    LittleLong(((int *)chars)[1]) == CONCHARS_H &&
 	    !memcmp(chars + 8, "\0\0\0\0\0\0\0\0", 8))
 	{
-		Con_DPrintf ("conchars.lmp: qpic header found, skipping 8 bytes\n");
+		Con_Tracef ("conchars.lmp: skipping 8-byte picture header\n");
 		charsofs = 8;
 	}
 	else if (fs_filesize > CONCHARS_BYTES)
 	{
-		Con_DPrintf ("conchars.lmp: larger file (%ld bytes), using first %d\n",
-			     fs_filesize, CONCHARS_BYTES);
+		Con_Tracef ("conchars.lmp: using the first %d of %ld bytes\n", CONCHARS_BYTES, fs_filesize);
 	}
 
 	/* Copy into a fixed-size buffer and pad any shortfall instead of

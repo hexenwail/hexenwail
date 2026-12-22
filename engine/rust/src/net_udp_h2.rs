@@ -36,6 +36,7 @@ extern "C" {
 extern "C" {
     fn COM_CheckParm(s: *const c_char) -> c_int;
     static host_parms: *mut QuakeParmsC;
+    static isDedicated: c_int;
     static net_hostport: c_int;
     static mut tcpipAvailable: c_int;
     static mut my_tcpip_address: [c_char; 64];
@@ -174,6 +175,8 @@ unsafe fn scan_interface(fd: c_int, ifname: *mut c_char) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn UDP_Init() -> c_int {
     if COM_CheckParm(c"-noudp".as_ptr()) != 0 { return INVALID_SOCKET; }
+    // NET_Addressf: safe for the server, developer-only SYS report for the client.
+    let address_flags = if isDedicated != 0 { 4 } else { 4 | 8 | 2 | (1 << 8) };
     MY_ADDR = network32(0x7f000001);
     let mut hostname = [0 as c_char; 256];
     if !sys::host_name(&mut hostname) {
@@ -186,8 +189,7 @@ pub unsafe extern "C" fn UDP_Init() -> c_int {
         #[cfg(not(target_os = "macos"))]
         let skip_lookup = false;
         if skip_lookup {
-            CON_Printf(4, c"%s: skipping gethostbyname for %s\n".as_ptr(),
-                c"UDP_Init".as_ptr(), hostname.as_ptr());
+            CON_Printf(address_flags, c"UDP: skipping hostname lookup for %s\n".as_ptr(), hostname.as_ptr());
         } else {
             let local = sys::gethostbyname(hostname.as_ptr());
             if local.is_null() {
@@ -208,7 +210,7 @@ pub unsafe extern "C" fn UDP_Init() -> c_int {
         if BIND_ADDR == u32::MAX {
             Sys_Error(c"%s: %s is not a valid IP address".as_ptr(), c"UDP_Init".as_ptr(), bindip);
         }
-        CON_Printf(4, c"Binding to IP Interface Address of %s\n".as_ptr(), bindip);
+        CON_Printf(address_flags, c"UDP bind address: %s\n".as_ptr(), bindip);
     } else { BIND_ADDR = u32::MAX; }
     let localip = parm_value(c"-localip".as_ptr());
     if !localip.is_null() {
@@ -216,7 +218,7 @@ pub unsafe extern "C" fn UDP_Init() -> c_int {
         if LOCAL_ADDR == u32::MAX {
             Sys_Error(c"%s: %s is not a valid IP address".as_ptr(), c"UDP_Init".as_ptr(), localip);
         }
-        CON_Printf(4, c"Advertising %s as the local IP in response packets\n".as_ptr(), localip);
+        CON_Printf(address_flags, c"UDP advertised address: %s\n".as_ptr(), localip);
     } else { LOCAL_ADDR = u32::MAX; }
     CONTROL_SOCKET = UDP_OpenSocket(0);
     if CONTROL_SOCKET == INVALID_SOCKET {
@@ -226,10 +228,10 @@ pub unsafe extern "C" fn UDP_Init() -> c_int {
     }
     let mut ifname = [0 as c_char; 16];
     if MY_ADDR == network32(0x7f000001) && scan_interface(CONTROL_SOCKET, ifname.as_mut_ptr()) == 0 {
-        CON_Printf(4, c"UDP, Local address: %s (%s)\n".as_ptr(), inet_ntoa(MY_ADDR), ifname.as_ptr());
+        CON_Printf(address_flags, c"UDP local address: %s (%s)\n".as_ptr(), inet_ntoa(MY_ADDR), ifname.as_ptr());
     }
     if ifname[0] == 0 {
-        CON_Printf(4, c"UDP, Local address: %s\n".as_ptr(), inet_ntoa(MY_ADDR));
+        CON_Printf(address_flags, c"UDP local address: %s\n".as_ptr(), inet_ntoa(MY_ADDR));
     }
     sys::set_family((&raw mut BROADCAST_ADDR).cast());
     set_ip(&raw mut BROADCAST_ADDR, u32::MAX);
@@ -239,7 +241,6 @@ pub unsafe extern "C" fn UDP_Init() -> c_int {
     strcpy(my_tcpip_address.as_mut_ptr(), UDP_AddrToString(&mut addr));
     let colon = strrchr(my_tcpip_address.as_ptr(), ':' as c_int);
     if !colon.is_null() { *colon = 0; }
-    CON_Printf(4, c"UDP Initialized\n".as_ptr());
     tcpipAvailable = 1;
     CONTROL_SOCKET
 }

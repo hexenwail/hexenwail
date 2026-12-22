@@ -640,8 +640,7 @@ static qboolean SH_EnsureTexture (void)
 			SH_FreeTexture ();
 			return SH_Fail ();
 		}
-		if (developer.integer >= 2)
-			Con_SafePrintf ("Shadow maps: %d cubes of %dx%d\n", maps, res, res);
+		Con_Diagf (GL, "Shadow maps: %d cubes, %dx%d per face\n", maps, res, res);
 	}
 	if (filter != sh_filter)
 	{
@@ -2307,8 +2306,7 @@ static qboolean SUN_EnsureTexture (int n, int res)
 		SUN_FreeTexture ();
 		return false;
 	}
-	if (developer.integer >= 2)
-		Con_SafePrintf ("Sun shadows: %d cascades of %dx%d\n", n, res, res);
+	Con_Diagf (GL, "Sun shadows: %d cascades of %dx%d\n", n, res, res);
 	return true;
 }
 

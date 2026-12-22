@@ -22,8 +22,8 @@
 #      (a Tesla P4 run against llvmpipe GL) the CRC is not compared and the
 #      count may exceed GL's by N.  On each side 13's CRC is 12's, and so
 #      is the fifth's, after the map change.
-#   4. The boot built the LUT on the GPU, both sides: "PostProcess: palette
-#      LUT built (OKLab metric, GPU)".
+#   4. The boot built the LUT on the GPU, both sides: gl_info reports
+#      "Palette lookup table: OKLab metric, built on GPU".
 #   5. The -gpu run: REPORT-BOOT's routed-but-unhandled count is 0 (the boot
 #      dispatch ran outside any frame); REPORT-MAP, across the map change,
 #      counts 0 routed calls and no null-table call but glGetError (a load's
@@ -143,8 +143,9 @@ report "lutcheck GL against -gpu" $ok "LUT_SLACK $LUT_SLACK"
 # 4
 for side in GL GPU; do
 	eval d=\$$side
-	grep -aqs "^PostProcess: palette LUT built (OKLab metric, GPU)" "$d/qconsole.log"
-	report "boot LUT on the GPU $side" $? "$side: 'palette LUT built (OKLab metric, GPU)'"
+	sed -n '/^REPORT-BOOT-BEGIN/,/^REPORT-BOOT-END/p' "$d/qconsole.log" |
+		grep -aqs "^Palette lookup table: OKLab metric, built on GPU"
+	report "boot LUT on the GPU $side" $? "$side: 'Palette lookup table: OKLab metric, built on GPU'"
 done
 
 # 5

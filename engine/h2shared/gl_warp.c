@@ -539,10 +539,10 @@ static void GL_ReportSubdivision (qmodel_t *mod)
 	float	size = R_SubdivideSize ();
 
 	if (subdiv_surfaces)
-		Con_DPrintf ("subdivide %s: size %g -> %d turb surfaces, %d polys, %d verts "
-			     "(%.2f samples/period)\n",
-			     mod->name, size, subdiv_surfaces, subdiv_polys, subdiv_verts,
-			     50.265f / size);
+		Con_Tracef ("Liquid subdivision: %s, size %g (%.2f samples per period)\n"
+			    "  %s surfaces, %s polygons, %s vertices\n",
+			    mod->name, size, 50.265f / size, Con_Count (subdiv_surfaces),
+			    Con_Count (subdiv_polys), Con_Count (subdiv_verts));
 
 	subdiv_surfaces = subdiv_polys = subdiv_verts = 0;
 }
@@ -868,9 +868,10 @@ static void GL_HealTurbTJunctions (qmodel_t *mod)
 		}
 	}
 
-	Con_DPrintf ("GL_HealTurbTJunctions: %s — %d polys, %d inserts across %d healed polys\n",
-		mod->name ? mod->name : "(unnamed)",
-		total_polys, healed_edges, healed_polys);
+	Con_Tracef ("Liquid seams: %s, %s polygons\n"
+		    "  %s vertices inserted into %s polygons\n",
+		    mod->name ? mod->name : "(unnamed)", Con_Count (total_polys),
+		    Con_Count (healed_edges), Con_Count (healed_polys));
 
 cleanup:
 	if (pts)       free (pts);

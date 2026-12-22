@@ -637,9 +637,16 @@ void R_BuildWorldCull (void)
 	 * map's last-frame MVP is meaningful here — it isn't, so reset. */
 	R_BuildHiZ();
 
-	Con_SafePrintf("GPU world cull: %d surfs, %d marksurfs, %d buckets (%d with a texture, "
-		       "drawn), %d max indices\n", cull_num_surfs, cull_num_marksurfs, cull_num_buckets,
-		       cull_drawn_buckets, cull_total_indices);
+	CON_Printf (CON_REPORT_FLAGS(MAP) | _PRINT_TRACE,
+		    "GPU world culling:\n"
+		    "  Surfaces: %s\n"
+		    "  Marksurfaces: %s\n"
+		    "  Buckets: %s\n"
+		    "  Textured buckets: %s\n"
+		    "  Maximum indices: %s\n",
+		    Con_Count (cull_num_surfs), Con_Count (cull_num_marksurfs),
+		    Con_Count (cull_num_buckets), Con_Count (cull_drawn_buckets),
+		    Con_Count (cull_total_indices));
 }
 
 void R_FreeWorldCull (void)
@@ -860,8 +867,8 @@ static qboolean R_HiZ_EnsureResources (int scene_w, int scene_h)
 	}
 #endif
 
-	Con_DPrintf("Hi-Z: %dx%d pyramid, %d mips\n",
-		    hiz_width, hiz_height, hiz_mip_count);
+	Con_Diagf (GL, "Hi-Z depth pyramid: %dx%d, %d levels\n",
+		   hiz_width, hiz_height, hiz_mip_count);
 	return true;
 }
 

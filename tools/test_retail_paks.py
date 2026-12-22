@@ -29,7 +29,7 @@ def check(client, source, level, program, pak3=None):
             cwd=tmp, env=dict(os.environ, SDL_VIDEODRIVER='offscreen', SDL_AUDIODRIVER='dummy'),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
         log = result.stdout.decode(errors='replace')
-        markers = [f'Gamecode: {program} from ', 'player entered the game']
+        markers = [f'Gamecode: Hexenwail ({program})', 'player entered the game']
         if pak3:
             markers += ['/portals/progs.dat', 'Read in 562 string lines',
                         'Read in 65 objectives', 'Read in 78 puzzle piece names']

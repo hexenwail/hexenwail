@@ -1159,7 +1159,7 @@ release: it filed the CD's portals 1.12 as "1.12a", and could not have told
 1.08, 1.09, 1.10 and 1.11 apart at all.
 
 Our answer carries the date the gamecode last changed, read out of the marker's
-own name, giving "hexenwail-2026-08-15".  The whole-file CRC on the same line is
+own name, giving "hexenwail-2026-08-15".  The whole-file CRC in the report is
 the exact revision and the date is not a substitute for it -- but a CRC is not
 something a player can hold in their head or recognise as older than another,
 and this is the string testers are asked to read back.  A stamp that fails to
@@ -7160,6 +7160,9 @@ void PR_LoadProgs (void)
 	dfunction_t	*f;
 #endif
 
+	/* Once per local map, before either image of a crossover is loaded. */
+	Con_ResetReport (CON_REPORT_MAP);
+
 	/* A new image can reuse the previous tables' addresses. */
 	indexed_functions = NULL;
 	memset (field_cache, 0, sizeof(field_cache));
@@ -7256,7 +7259,9 @@ load_image:
 	/* FS_LastFileSource() describes the last lookup only, so grab it before
 	 * anything below touches the filesystem again. */
 	q_strlcpy (progsource, FS_LastFileSource(), sizeof(progsource));
+#if defined(SERVERONLY) || defined(H2W)
 	Con_DPrintf ("Programs occupy %ldK.\n", fs_filesize / 1024);
+#endif
 
 	/* Before the header byteswap below, which is itself a write through
 	 * `progs' and needs the header to be there at all. */
@@ -7389,69 +7394,74 @@ load_image:
 		pr_statements = (dstatement_t *)((byte *)progs + progs->ofs_statements);
 	}
 
+#if defined(SERVERONLY) || defined(H2W)
 	Con_DPrintf ("Loaded %s, v%d, %d progdefs crc, %s structures\n",
 			progname, progs->version, progs->crc, progvstr);
+#endif
 
-	/* uhexen2-8qp3: releases now ship compiled gamecode for players to install
-	 * by hand, so "which progs is this bug report running?" needs an answer
-	 * without `developer 1'.  The source path is the load-bearing half: a
-	 * bare name cannot tell retail gamecode (inside pakN.pak) apart from a
-	 * hand-installed loose progs.dat apart from a mod's.  pr_crc is the
-	 * whole-file CRC, unlike the progdefs crc above, which only names the
-	 * interface version and has three possible values.  Repeats are suppressed
-	 * so a session logs one line, plus one more whenever the gamecode really
-	 * changes -- e.g. a data1 map that pulls progs2.dat via maplist.txt.
-	 *
-	 * uhexen2-8r3e appends WHOSE code it is.  The path answers "which file",
-	 * which is not the same question: our progs.dat hand-copied into the
-	 * install's data1/ loads from a path indistinguishable from Raven's while
-	 * running our fixes.  Extended in place rather than printed as a second
-	 * line because this one is already what the release notes and
-	 * gamecode/README ask bug reporters to paste. */
+	/* Keep the full server log line as the repeat key. A change of path
+	 * matters even when the file CRC and identity are the same. The client
+	 * keeps the details for gamecode_info across unchanged map loads. */
 	{
-		static char	lastreport[MAX_OSPATH + MAX_QPATH + 64];
-		char		report[MAX_OSPATH + MAX_QPATH + 64];
+		static char	lastreport[MAX_OSPATH + MAX_QPATH + 128];
+		char		report[MAX_OSPATH + MAX_QPATH + 128];
+		const char	*source = progsource[0] ? progsource : "unknown";
 
 #if !defined(H2W)
 		/* Latched for the menu before the report is built, so a caller that
 		 * never reaches the print still gets a current answer. */
 		pr_gamecode_ident = quake ? "Quake" : PR_ClassifyGamecode ();
 		q_snprintf (report, sizeof(report), "Gamecode: %s from %s (%s, file crc %u) -- %s\n",
-			    progname, (progsource[0]) ? progsource : "unknown", progvstr, pr_crc,
-			    pr_gamecode_ident);
+			    progname, source, progvstr, pr_crc, pr_gamecode_ident);
 #else
 		q_snprintf (report, sizeof(report), "Gamecode: %s from %s (%s, file crc %u)\n",
-			    progname, (progsource[0]) ? progsource : "unknown", progvstr, pr_crc);
+			    progname, source, progvstr, pr_crc);
 #endif
 		if (strcmp(report, lastreport) != 0)
 		{
-			q_strlcpy (lastreport, report, sizeof(lastreport));
-			Con_Printf ("%s", report);
 #if !defined(H2W)
-			/* The line above states the fact; a reporter has to know the
-			 * ident strings to see the contradiction in it.  Say it plainly
-			 * when the player asked for their install's own gamecode and got
-			 * ours: that means a loose copy of ours is sitting in the game
-			 * directory, put there by the pre-bundle install instructions
-			 * (uhexen2-8qp3), and no setting in this engine can get past it
-			 * -- FS_AddGameDirectory ranks a gamedir's loose files above its
-			 * own paks, so the retail file underneath is unreachable while
-			 * that one is there.  Naming the resolved path is the whole
-			 * value: the remedy is a file operation and the player needs to
-			 * know which file.
-			 *
-			 * Inside the repeat guard so it keeps the provenance line's
-			 * once-per-session cadence rather than shouting at every map
-			 * spawn.  Prefix-matched because the ident carries a date stamp
-			 * that moves every time the gamecode is rebuilt.  uhexen2-bflw. */
-			if (!PR_GamecodeIsUpdated() &&
-			    !strncmp (pr_gamecode_ident, "hexenwail", 9))
+			const qboolean ours = !strncmp (pr_gamecode_ident, "hexenwail", 9);
+			/* PR_GamecodeIsUpdated can perform another file lookup. */
+			const qboolean packed = file_from_pak != 0;
+#if !defined(SERVERONLY)
+			const long size_kib = fs_filesize / 1024;
+#endif
+			const qboolean override = ours &&
+				(COM_CheckParm ("-vanillaprogs") || !PR_GamecodeIsUpdated ());
+#endif
+			q_strlcpy (lastreport, report, sizeof(lastreport));
+			Con_ResetReport (CON_REPORT_GAMECODE);
+#if defined(SERVERONLY) || defined(H2W)
+			Con_Printf ("%s", report);
+#endif
+#if !defined(H2W)
+			/* A hand-installed copy can shadow Raven's file. Name it once,
+			 * and never tell the player to rename an entire pack. */
+			if (override)
 			{
-				Con_Printf ("WARNING: gamecode source is set to the game's own file, but\n");
-				Con_Printf ("  %s\n", (progsource[0]) ? progsource : "the file that loaded");
-				Con_Printf ("is Hexenwail gamecode, not your install's original.\n");
-				Con_Printf ("Remove or rename it to get Raven's.\n");
+				Con_Infof (GAMECODE, "WARNING: Original gamecode selected, but Hexenwail gamecode loaded.\n");
+				Con_Infof (GAMECODE, "  File: %s\n", source);
+				if (packed)
+					Con_Infof (GAMECODE, "  Use the original game packs to run Raven's original gamecode.\n");
+				else
+					Con_Infof (GAMECODE, "  Rename this file to use Raven's original gamecode.\n");
+				Con_Diagf (GAMECODE, "  Identity: Hexenwail (%s)\n", progname);
 			}
+#if !defined(SERVERONLY)
+			else
+			{
+				Con_Infof (GAMECODE, "Gamecode: %s (%s)\n",
+					   ours ? "Hexenwail" : pr_gamecode_ident, progname);
+				Con_Diagf (GAMECODE, "  File: %s\n", source);
+			}
+			Con_Diagf (GAMECODE, "  Format: %s (v%d, progdefs CRC %d)\n",
+				   progvstr, progs->version, progs->crc);
+			Con_Diagf (GAMECODE, "  CRC: %u\n", pr_crc);
+			if (ours)
+				Con_Diagf (GAMECODE, "  Build date: %s\n",
+					   pr_gamecode_ident[9] == '-' ? pr_gamecode_ident + 10 : "unknown");
+			Con_Diagf (GAMECODE, "  Size: %ld KiB\n", size_kib);
+#endif
 #endif
 		}
 	}

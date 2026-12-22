@@ -35,9 +35,9 @@ static char s_null_driver[] = "NULL";
 static qboolean S_NULL_Init (dma_t *dma)
 {
 #if SOUND_NUMDRIVERS
-	Con_Printf ("No sound\n");
+	Con_Printf ("Audio: no sound driver could start\n");
 #else
-	Con_Printf ("SOUND: no drivers available\n");
+	Con_Printf ("Audio: no sound drivers available\n");
 #endif
 	shm = NULL;
 	return false;

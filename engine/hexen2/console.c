@@ -413,6 +413,113 @@ static void Con_BugReport_f (void)
 	Con_Printf ("Nothing uploaded. Review before sharing.\n");
 }
 
+/* Reports contain only explicitly tagged facts, never arbitrary console text.
+ * Some arrive before the engine heap and the console exist. */
+typedef struct con_fact_s {
+	struct con_fact_s *next;
+	const char *format;
+	unsigned int flags;
+	char text[];
+} con_fact_t;
+static con_fact_t *reports[CON_REPORT_COUNT];
+static qboolean con_trace, con_early_summary;
+
+static void Con_Print (const char *txt);
+
+void Con_ResetReport (con_report_t category)
+{
+	con_fact_t *fact;
+	while ((fact = reports[category]) != NULL)
+	{
+		reports[category] = fact->next;
+		free (fact);
+	}
+}
+
+static void Con_RecordFact (con_report_t category, unsigned int flags,
+			    const char *format, const char *text)
+{
+	con_fact_t **link = &reports[category], *fact;
+	size_t len = strlen (text) + 1;
+	con_fact_t *next;
+
+	while (*link && (*link)->format != format)
+		link = &(*link)->next;
+	if (*link && !strcmp ((*link)->text, text))
+		return;
+	next = *link ? (*link)->next : NULL;
+	fact = (con_fact_t *)realloc (*link, sizeof(*fact) + len);
+	if (!fact)
+		return;
+	fact->next = next;
+	*link = fact;
+	fact->format = format;
+	fact->flags = flags;
+	memcpy (fact->text, text, len);
+}
+
+static qboolean Con_Hidden (unsigned int flags)
+{
+	if (con_trace)
+		return false;
+	/* Driver and filesystem discovery precede cvar registration. */
+	if (!con_initialized && host_parms && (flags & (_PRINT_TRACE | _PRINT_DEVEL)))
+	{
+		if (COM_CheckParm ("-trace") || ((flags & _PRINT_DEVEL) && COM_CheckParm ("-developer")))
+			return false;
+	}
+	return ((flags & _PRINT_DEVEL) && !developer.integer) ||
+		((flags & _PRINT_TRACE) && developer.integer < 2);
+}
+
+static void Con_ListFacts (con_report_t category, qboolean summary)
+{
+	con_fact_t *fact;
+	for (fact = reports[category]; fact; fact = fact->next)
+		if (!summary || !(fact->flags & (_PRINT_DEVEL | _PRINT_TRACE)))
+			CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "%s", fact->text);
+}
+
+void Con_ShowReport (con_report_t category)
+{
+	if (cmd_source != src_command)
+		return;
+	if (!reports[category])
+		CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "No diagnostics available yet.\n");
+	else
+		Con_ListFacts (category, false);
+}
+
+static void Con_SysInfo_f (void)
+{
+	if (cmd_source != src_command)
+		return;
+	Con_ShowReport (CON_REPORT_SYS);
+	Con_ListFacts (CON_REPORT_GL, true);
+	Con_ListFacts (CON_REPORT_SND, true);
+}
+
+static void Con_MapInfo_f (void)
+{
+	if (!sv.active && cls.state != ca_connected)
+	{
+		Con_Printf ("No map loaded.\n");
+		return;
+	}
+	CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "Map: %s\n", sv.active ? sv.name : cl.mapname);
+	Con_ShowReport (CON_REPORT_MAP);
+}
+
+static void Con_GamecodeInfo_f (void)
+{
+	if (sv.active)
+		Con_ShowReport (CON_REPORT_GAMECODE);
+	else
+		Con_Printf ("No local server running.\n");
+}
+
+static void Con_StartupInfo_f (void) { Con_ShowReport (CON_REPORT_STARTUP); }
+
 /*
 ================
 Con_Init
@@ -423,8 +530,6 @@ void Con_Init (void)
 	con = (console_t *) Hunk_AllocName (sizeof(console_t), "con_main");
 	con_linewidth = -1;
 	Con_CheckResize ();
-
-	Con_Printf ("Console initialized.\n");
 
 	Cvar_RegisterVariable (&con_notifytime);
 	Cvar_RegisterVariable (&con_notifycenter);
@@ -438,8 +543,14 @@ void Con_Init (void)
 	Cmd_AddCommand ("clear", Con_Clear_f);
 	Cmd_AddCommand ("condump", Con_Dump_f);
 	Cmd_AddCommand ("bugreport", Con_BugReport_f);
+	Cmd_AddCommand ("sysinfo", Con_SysInfo_f);
+	Cmd_AddCommand ("startup_info", Con_StartupInfo_f);
+	Cmd_AddCommand ("map_info", Con_MapInfo_f);
+	Cmd_AddCommand ("gamecode_info", Con_GamecodeInfo_f);
 
 	con_initialized = true;
+	con_trace = COM_CheckParm ("-trace") != 0;
+	con_early_summary = true;
 }
 
 
@@ -477,6 +588,7 @@ static void Con_Print (const char *txt)
 	static int	cr;
 	int		mask;
 	qboolean	boundary;
+	int	highlight = !strncmp (txt, "WARNING:", 8) ? 8 : !strncmp (txt, "ERROR:", 6) ? 6 : 0;
 
 	if (txt[0] == 1)
 	{
@@ -526,8 +638,8 @@ static void Con_Print (const char *txt)
 		{
 			Con_Linefeed ();
 		// mark time for transparent overlay
-			if (con->current >= 0 && !con_suppress_notify)
-				con_times[con->current % NUM_CON_TIMES] = realtime;
+			if (con->current >= 0)
+				con_times[con->current % NUM_CON_TIMES] = con_suppress_notify ? 0 : realtime;
 		}
 
 		switch (c)
@@ -543,7 +655,9 @@ static void Con_Print (const char *txt)
 
 		default:	// display character and advance
 			y = con->current % con_totallines;
-			con->text[y*con_linewidth+con->x] = c | mask | con_ormask;
+			con->text[y*con_linewidth+con->x] = c | mask | con_ormask | (highlight ? 256 : 0);
+			if (highlight)
+				highlight--;
 			con->x++;
 			if (con->x >= con_linewidth)
 				con->x = 0;
@@ -649,21 +763,23 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 	qboolean	interrupted;
 	size_t		msglen;
 
-	if (flags & _PRINT_DEVEL && !developer.integer)
-	{
-		if (con_debuglog & LOG_DEVEL)	/* full logging */
-		{
-			va_start (argptr, fmt);
-			q_vsnprintf (msg, sizeof(msg), fmt, argptr);
-			va_end (argptr);
-			LOG_Print (msg);
-		}
+	con_report_t category = (con_report_t)(flags >> 8);
+	qboolean hidden = Con_Hidden (flags);
+
+	if (hidden && !category && !(con_debuglog & LOG_DEVEL))
 		return;
-	}
 
 	va_start (argptr, fmt);
 	q_vsnprintf (msg, sizeof(msg), fmt, argptr);
 	va_end (argptr);
+	if (category > CON_REPORT_NONE && category < CON_REPORT_COUNT)
+		Con_RecordFact (category, flags, fmt, msg);
+	if (hidden)
+	{
+		if (con_debuglog & LOG_DEVEL)
+			LOG_Print (msg);
+		return;
+	}
 
 	interrupted = Con_AbandonProgress ();
 	Sys_PrintTerm (msg);	// echo to the terminal
@@ -684,6 +800,20 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 
 	if (cls.state == ca_dedicated)
 		return;		// no graphics mode
+
+	/* Replay once at the actual display width, not the 38-column fallback
+	 * used before video initialization. Never duplicate terminal/log output. */
+	if (con_early_summary && vid.width)
+	{
+		con_fact_t *fact;
+		con_early_summary = false;
+		Con_CheckResize ();
+		con_suppress_notify = true;
+		for (fact = reports[CON_REPORT_SYS]; fact; fact = fact->next)
+			if (!Con_Hidden (fact->flags) && fact->format != fmt)
+				Con_Print (fact->text);
+		con_suppress_notify = false;
+	}
 
 // write it to the scrollable buffer
 	if (flags & _PRINT_NONOTIFY)

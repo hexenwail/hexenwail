@@ -206,6 +206,7 @@ cmd r_mirroralpha 1
 cmd echo REPORT-MSAA-BEGIN
 sleep 2
 cmd gpu_unrouted
+cmd gl_info
 cmd renderer_status
 cmd gpu_unrouted reset
 cmd vid_fsaamode 1

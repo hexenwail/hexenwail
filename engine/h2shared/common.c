@@ -510,7 +510,12 @@ void COM_ValidateByteorder (void)
 	}
 	if (host_byteorder < 0)
 		Sys_Error ("%s: Unsupported byte order [%s]", __thisfunc__, tmp);
-	Sys_Printf("Detected byte order: %s\n", tmp);
+#if !defined(SERVERONLY) && !defined(H2W)
+	if (!isDedicated)
+		Con_Diagf (SYS, "Byte order: %s\n", host_byteorder == LITTLE_ENDIAN ? "little-endian" : "big-endian");
+	else
+#endif
+		Sys_Printf ("Detected byte order: %s\n", tmp);
 #if !ENDIAN_RUNTIME_DETECT
 	if (host_byteorder != BYTE_ORDER)
 	{

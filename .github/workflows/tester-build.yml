@@ -174,10 +174,9 @@ jobs:
           This is a test build, not a release. Quote the commit above in any
           report so it can be tied back to a specific build.
 
-          This build carries its own gamecode, the same as a release does, so
-          it is not running your install's progs.dat. The engine prints a
-          "Gamecode:" line naming the exact file whenever it loads one --
-          quote that line too, and if a bug looks like game logic rather than
+          This build carries its own gamecode, the same as a release does.
+          During a local game, enter gamecode_info in the console and include
+          its output in your report. If a bug looks like game logic rather than
           rendering, say whether launching with -vanillaprogs changes it.
 
           If you are reporting a rendering problem, these are worth far more

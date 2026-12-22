@@ -568,6 +568,41 @@ static unsigned int check_known_zip (zippack_t *zip, qboolean *whole)
 	return flags & ~taken;
 }
 
+/* A pack is a single line in developer output, not a new SYS snapshot
+ * field: the path command already lists every mounted archive on demand. */
+static unsigned int FS_DetailFlags (void)
+{
+#if !defined(SERVERONLY) && !defined(H2W)
+	if (!isDedicated)
+		return _PRINT_SAFE | _PRINT_NONOTIFY | _PRINT_DEVEL;
+#endif
+	return _PRINT_TERMONLY;
+}
+
+static void FS_ReportPack (const char *path, int files, qboolean zip)
+{
+	unsigned int flags = FS_DetailFlags ();
+	if (flags == _PRINT_TERMONLY)
+	{
+		Sys_Printf ("Added %s %s (%i files)\n", zip ? "archive" : "packfile", path, files);
+		return;
+	}
+
+	/* Leave user-directory and external archives unambiguous. */
+	if (fs_basedir && *fs_basedir)
+	{
+		size_t len = strlen (fs_basedir);
+		if (!strncmp (path, fs_basedir, len))
+		{
+			if (IS_DIR_SEPARATOR(path[len]))
+				path += len + 1;
+			else if (IS_DIR_SEPARATOR(fs_basedir[len - 1]))
+				path += len;
+		}
+	}
+	CON_Printf (flags, "Pack: %s (%i file%s)\n", path, files, files == 1 ? "" : "s");
+}
+
 /*
 =================
 FS_LoadPackFile
@@ -729,7 +764,7 @@ static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_
 	pack->numfiles = numfiles;
 	pack->files = newfiles;
 
-	Sys_Printf ("Added packfile %s (%i files)\n", packfile, numfiles);
+	FS_ReportPack (packfile, numfiles, false);
 	return pack;
 pak_error:
 	fclose (packhandle);
@@ -972,7 +1007,7 @@ static zippack_t *FS_LoadZipFile (const char *zipfile, qboolean base_fs)
 			gameflags |= GAME_MODIFIED;
 	}
 
-	Sys_Printf ("Added archive %s (%i files)\n", zipfile, numfiles);
+	FS_ReportPack (zipfile, numfiles, true);
 	return zip;
 
 zip_error:
@@ -1022,7 +1057,7 @@ static void FS_UnwindSearchpaths (searchpath_t *mark, qboolean verbose)
 		if (fs_searchpaths->pack)
 		{
 			if (verbose)
-				Sys_Printf ("Removed packfile %s\n", fs_searchpaths->pack->filename);
+				CON_Printf (FS_DetailFlags (), "Removed packfile %s\n", fs_searchpaths->pack->filename);
 			fclose (fs_searchpaths->pack->handle);
 			free (fs_searchpaths->pack->files);
 			Hash_Free(&fs_searchpaths->pack->hash);
@@ -1031,7 +1066,7 @@ static void FS_UnwindSearchpaths (searchpath_t *mark, qboolean verbose)
 		else if (fs_searchpaths->zip)
 		{
 			if (verbose)
-				Sys_Printf ("Removed archive %s\n", fs_searchpaths->zip->filename);
+				CON_Printf (FS_DetailFlags (), "Removed archive %s\n", fs_searchpaths->zip->filename);
 			mz_zip_reader_end (&fs_searchpaths->zip->archive);
 			fclose (fs_searchpaths->zip->handle);
 			free (fs_searchpaths->zip->files);
@@ -1040,7 +1075,7 @@ static void FS_UnwindSearchpaths (searchpath_t *mark, qboolean verbose)
 		}
 		else if (verbose)
 		{
-			Sys_Printf ("Removed path %s\n", fs_searchpaths->filename);
+			CON_Printf (FS_DetailFlags (), "Removed path %s\n", fs_searchpaths->filename);
 		}
 		if (fs_portals_path_id && fs_searchpaths->path_id == fs_portals_path_id)
 			fs_portals_path_id = 0;
@@ -3659,6 +3694,29 @@ static qboolean FS_TestDataOptIn (void)
 }
 #endif	/* !__EMSCRIPTEN__ */
 
+#if !defined(SERVERONLY) && !defined(H2W)
+/* Count only the final mounts, after mission pack rollback and -game. */
+static void FS_ReportPacks (void)
+{
+	const searchpath_t *s;
+	unsigned int packs = 0, files = 0;
+
+	for (s = fs_searchpaths; s; s = s->next)
+	{
+		if (s->pack)
+			files += s->pack->numfiles;
+		else if (s->zip)
+			files += s->zip->numfiles;
+		else
+			continue;
+		packs++;
+	}
+	if (packs)
+		Con_Infof (SYS, "Loaded %u pack%s (%s file%s)\n", packs, packs == 1 ? "" : "s",
+				Con_Count (files), files == 1 ? "" : "s");
+}
+#endif
+
 /*
 ================
 FS_Init
@@ -3690,12 +3748,18 @@ void FS_Init (void)
 #if !DO_USERDIRS
 		host_parms->userdir = com_argv[i+1];
 #endif
+#if defined(SERVERONLY) || defined(H2W)
 		Sys_Printf ("%s: basedir changed to: %s\n", __thisfunc__, fs_basedir);
+#endif
 	}
 	else
 	{
 		fs_basedir = host_parms->basedir;
 	}
+#if !defined(SERVERONLY) && !defined(H2W)
+	Con_Infof (SYS, "\nGame directory: %s\n", fs_basedir);
+	Con_Infof (SYS, "User directory: %s\n", host_parms->userdir);
+#endif
 
 /* step 1: start up with data1 by default */
 	FS_AddGameDirectory ("data1", true);
@@ -3731,16 +3795,16 @@ void FS_Init (void)
 	if (gameflags & (GAME_REGISTERED|GAME_REGISTERED_OLD))
 	{
 		Cvar_SetROM ("registered", "1");
-		Sys_Printf ("Playing the registered version.\n");
+		Con_Infof (SYS, "Game: Hexen II (registered)\n");
 	}
 	else if (gameflags & GAME_OEM)
 	{
 		Cvar_SetROM ("oem", "1");
-		Sys_Printf ("Playing the oem (Matrox m3D bundle) version \"Continent of Blackmarsh\"\n");
+		Con_Infof (SYS, "Game: Hexen II (OEM, Continent of Blackmarsh)\n");
 	}
 	else if (gameflags & (GAME_DEMO|GAME_OLD_DEMO))
 	{
-		Sys_Printf ("Playing the demo version.\n");
+		Con_Infof (SYS, "Game: Hexen II (demo)\n");
 	}
 #if !defined(__EMSCRIPTEN__)
 	else if (FS_TestDataOptIn ())
@@ -3874,8 +3938,7 @@ void FS_Init (void)
 			/* back out searchpaths from invalid mission pack
 			 * installations because the portals directory is
 			 * reserved for the mission pack */
-			Sys_Printf ("Missing or invalid mission pack installation\n");
-			Con_Printf("Missing or invalid mission pack installation\n");
+			Con_Infof (SYS, "WARNING: Missing or invalid mission pack installation. Using data1.\n");
 
 			FS_UnwindSearchpaths (mark, true);
 			/* back to data1.  All three, the way Host_Game_f's own
@@ -3944,6 +4007,10 @@ void FS_Init (void)
 		if (i < com_argc - 1)
 			FS_Gamedir (com_argv[i+1]);
 	}
+#if !defined(SERVERONLY) && !defined(H2W)
+	if (!isDedicated)
+		FS_ReportPacks ();
+#endif
 }
 
 #define	FS_NUM_BUFFS	4

@@ -32,6 +32,32 @@ FPS, clock and speed readouts sit beside the status bar when they fit.
 On narrower screens they move above the skulls, including when you expand
 the bar with `+showinfo`.
 
+## Console diagnostics
+
+Open the console with the grave key (`` ` ``) during play. Startup shows
+which game, video driver and audio devices are in use. For details without
+restarting, enter a command:
+
+| Command | What it shows |
+| --- | --- |
+| `sysinfo` | Engine version, game directories, system and device summary |
+| `gl_info` | Graphics driver, capabilities and renderer settings |
+| `soundinfo` | Audio device, format and music configuration |
+| `shader_info` | Shader programs and cache statistics |
+| `startup_info` | Startup phases and frame presentation times |
+| `map_info` | Current map and resource counts |
+| `gamecode_info` | Local server's gamecode file, identity and checksum |
+
+Available details depend on the renderer and enabled devices. A report
+requested during startup only includes phases that have finished.
+
+Use `developer 1` for more detail or `developer 2` for individual shader
+loads and timings. Return to `developer 0` for normal play. To include the
+start of the session, launch with `-developer` or `-trace` respectively.
+Use `-devlog` to include diagnostic messages in `qconsole.log` in the user
+directory without showing them during play. Review paths and other personal
+information before sharing a log.
+
 ## Release notes
 
 Find release notes and downloads on the [Hexenwail releases page](https://github.com/hexenwail/hexenwail/releases).
@@ -1524,7 +1550,8 @@ or enable Unicode input.
 In **Options → Sound**, set **Sample Rate** (`snd_mixspeed`, the counterpart
 of `s_samplerate`) and restart the game. The default is 44100 Hz. `-mixspeed`
 overrides `-sndspeed`, which overrides the saved rate for that launch only.
-Use `soundinfo` to see the active rate. **MIDI Volume** (`midi_volume`, 0–100%)
+Use `soundinfo` to see the active rate, audio driver, buffer size, MIDI
+player, SoundFont path and available music formats. **MIDI Volume** (`midi_volume`, 0–100%)
 follows `bgmvolume` by default (`-1`, or step left past 0%); `volume`
 controls sound effects.
 Use **Music Pack** (`bgmtype mp3`) and ripped files instead of Windows
@@ -1977,7 +2004,7 @@ The LFE (subwoofer) channel gets nothing of its own; a receiver with bass
 management sends it the low end of the other speakers.
 
 The console line at startup says what you got, e.g.
-`Audio: 16 bit, 5.1 surround, 44100 Hz, using SDLAudio`. If the device has
+`Audio: 44100 Hz, 16-bit 5.1 surround, PipeWire`. If the device has
 fewer speakers than you asked for, the engine mixes for the largest layout it
 can carry and says so (`SDL audio: device has 2 channels, mixing stereo instead
 of 5.1 surround`). Surround needs the SDL audio driver, the default; `-sndalsa`

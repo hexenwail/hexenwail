@@ -247,6 +247,7 @@ void	GL_WarmupShaders (qboolean required);
 void	GL_EnsureOITShaders (void);
 #endif
 void	GL_Shaders_Shutdown (void);
+void	GL_ShaderInfo_f (void);
 void	GL_ReportShaderStatus (void);	/* `renderer_status` diagnostic (d2c46f078) */
 
 #endif /* GL_SHADER_H */

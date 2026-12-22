@@ -23,6 +23,7 @@
  */
 
 #include "quakedef.h"
+#include "q_ctype.h"
 #include "snd_codec.h"
 #include "snd_codeci.h"
 #include "bgmusic.h"
@@ -298,31 +299,35 @@ qboolean BGM_Init (void)
 		}
 	}
 
-	/* Report the active music capabilities at a normal log level so a
-	 * player troubleshooting "no music" can see what is actually wired
-	 * up without enabling developer mode. */
-	if (midi_drivers && midi_drivers->desc)
-		Con_Printf("BGM: MIDI driver: %s\n", midi_drivers->desc);
-	else if (S_CodecIsAvailable(CODECTYPE_MID) == 1)
-		Con_Printf("BGM: MIDI driver: none (streaming midi through a codec)\n");
-	else
-		Con_Printf("BGM: MIDI driver: none (midi-named music will not play)\n");
+	/* The active synth reports its own name and SoundFont. */
+	if (!midi_drivers && S_CodecIsAvailable(CODECTYPE_MID) != 1 && shm)
+	{
+		if (COM_CheckParm("-nomidi"))
+			Con_Diagf (SND, "MIDI: disabled (-nomidi)\n");
+		else
+			Con_Diagf (SND, "MIDI: no driver or codec available\n");
+	}
 	{
 		char codecs[256];
 		music_handler_t *h;
 		codecs[0] = '\0';
 		for (h = music_handlers; h; h = h->next)
 		{
-			if (h->player != BGM_STREAMER || !h->ext)
+			size_t start;
+			if (h->player != BGM_STREAMER || !h->is_available || !h->ext)
 				continue;
-			if (codecs[0])
-				q_strlcat(codecs, " ", sizeof(codecs));
-			q_strlcat(codecs, h->ext, sizeof(codecs));
+			start = codecs[0] ? q_strlcat(codecs, ", ", sizeof(codecs)) : 0;
+			if (q_strlcat(codecs, h->ext, sizeof(codecs)) >= sizeof(codecs))
+				break;
+			if (h->type == CODECTYPE_VORBIS || h->type == CODECTYPE_OPUS)
+				codecs[start] = q_toupper(codecs[start]);
+			else
+				q_strupr(codecs + start);
 		}
-		Con_Printf("BGM: stream codecs: %s\n", codecs[0] ? codecs : "none");
+		Con_Diagf (SND, "Music formats: %s\n", codecs[0] ? codecs : "none");
 	}
 	if (no_extmusic)
-		Con_Printf("BGM: external music disabled (-noextmusic)\n");
+		Con_Diagf (SND, "External music: disabled (-noextmusic)\n");
 
 	return true;
 }

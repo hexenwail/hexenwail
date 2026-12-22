@@ -499,13 +499,16 @@ static int Sys_GetBasedir (char *argv0, char *dst, size_t dstsize)
 
 static void PrintVersion (void)
 {
-	Sys_Printf ("Hexenwail %s (%s)\n", HW_VERSION, PLATFORM_STRING);
-	Sys_Printf ("based on Hexen II engine %4.2f / Hammer of Thyrion 1.5.10\n", ENGINE_VERSION);
+	Con_Infof (SYS, "Hexenwail %s (%s)\n", HW_VERSION, PLATFORM_STRING);
+	Con_Infof (SYS, "Based on Hexen II %4.2f and Hammer of Thyrion 1.5.10\n", ENGINE_VERSION);
 }
 
 #include "snd_sys.h"
 static const char *help_strings[] = {
 	"     [-v | --version]        Display version information",
+	"     [-developer]            Show startup diagnostics",
+	"     [-trace]                Show detailed diagnostics",
+	"     [-devlog]               Write a full diagnostic log",
 #ifndef DEMOBUILD
 #   if defined(H2MP)
 	"     [-noportals]            Disable the mission pack support",
@@ -608,13 +611,9 @@ int main (int argc, char **argv)
 
 	LOG_Init (&parms);
 
-	Sys_Printf("basedir is: %s\n", parms.basedir);
-	Sys_Printf("userdir is: %s\n", parms.userdir);
-
-	COM_ValidateByteorder ();
-
 	isDedicated = (COM_CheckParm ("-dedicated") != 0);
 
+	COM_ValidateByteorder ();
 	Sys_CheckSDL ();
 
 	/* -dedicated takes the client's size: the same maps, the same hunk

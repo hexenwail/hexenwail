@@ -274,7 +274,6 @@ void Sky_LoadTexture (texture_t *mt)
 
 	q_snprintf(texturename, sizeof(texturename), "%s:%s_upsky", cl.worldmodel->name, mt->name);
 	solidskytexture = TexMgr_LoadImage(cl.worldmodel, "upsky", 128, 128, SRC_INDEXED, back_data, "", (src_offset_t)back_data, TEXPREF_NONE);
-	Con_Printf("Sky_LoadTexture: solid=%p texnum=%u, ", solidskytexture, solidskytexture ? solidskytexture->texnum : 0);
 	//solidskytexture = TexMgr_LoadImage(cl.worldmodel, WADFILENAME":upsky", 128, 128, SRC_RGBA, back_data, WADFILENAME, 0, TEXPREF_RGBA | TEXPREF_LINEAR);
 
 	//solidskytexture = nulltexture;
@@ -302,7 +301,10 @@ void Sky_LoadTexture (texture_t *mt)
 	*/
 	q_snprintf(texturename, sizeof(texturename), "%s:%s_lowsky", cl.worldmodel->name, mt->name);
 	alphaskytexture = TexMgr_LoadImage(cl.worldmodel, "lowsky", 128, 128, SRC_INDEXED, front_data, "", (src_offset_t)front_data, TEXPREF_ALPHA);
-	Con_Printf("alpha=%p texnum=%u\n", alphaskytexture, alphaskytexture ? alphaskytexture->texnum : 0);
+	Con_Diagf (MAP, "Scrolling sky: %s\n", mt->name);
+	Con_Tracef ("Sky textures: solid %u, alpha %u\n",
+		    solidskytexture ? solidskytexture->texnum : 0,
+		    alphaskytexture ? alphaskytexture->texnum : 0);
 	//alphaskytexture = TexMgr_LoadImage(cl.worldmodel, WADFILENAME":lowsky", 128, 128, SRC_RGBA, front_data, WADFILENAME, 0, TEXPREF_ALPHA | TEXPREF_RGBA | TEXPREF_LINEAR);
 
 	//alphaskytexture = notexture;
@@ -663,7 +665,7 @@ static void Sky_BuildCubemap (void)
 
 	if (sky_cube_mismatch || sky_cube_size <= 0)
 	{
-		Con_DPrintf ("Sky: no cubemap (faces differ in size or are incomplete), using 2D faces\n");
+		Con_Diagf (MAP, "Sky: using 2D faces (incomplete or mismatched cubemap)\n");
 		goto done;
 	}
 
@@ -677,7 +679,7 @@ static void Sky_BuildCubemap (void)
 	R_TexSetWrap (GL_TEXTURE_CUBE_MAP, skybox_cubemap, GL_CLAMP_TO_EDGE);
 	R_BindTextureForEdit (GL_TEXTURE_CUBE_MAP, 0);
 
-	Con_DPrintf ("Sky: cubemap built, %dx%d per face\n", sky_cube_size, sky_cube_size);
+	Con_Diagf (MAP, "Sky cubemap: %dx%d per face\n", sky_cube_size, sky_cube_size);
 
 done:
 	/* The pixels have served their purpose either way. */
@@ -781,14 +783,13 @@ void Sky_LoadSkyBox (const char *name)
 		data = IMG_LoadPNG(filepath, &width, &height, &alpha);
 		if (data)
 		{
-			Con_DPrintf("Loaded external skybox: %s (face %d: %s)\n", filepath, i, suf[i]);
 			// Use unique name for each face to prevent texture manager from caching
 			char texname[128];
 			q_snprintf(texname, sizeof(texname), "%s_face%d", filepath, i);
 			skybox_textures[i] = TexMgr_LoadImage (cl.worldmodel, texname, width, height, SRC_RGBA, data, filepath, 0, TEXPREF_NONE);
 			skybox_texnums[i] = skybox_textures[i]->texnum; // Save texnum before next call overwrites it
 			Sky_StashCubeFace (i, data, width, height);
-			Con_DPrintf("  -> texture[%d] = %p, texnum = %u\n", i, (void*)skybox_textures[i], skybox_texnums[i]);
+			Con_Tracef ("Sky face %s: %s (texture %u)\n", suf[i], filepath, skybox_texnums[i]);
 			free(data);
 			nonefound = false;
 		}
@@ -799,14 +800,13 @@ void Sky_LoadSkyBox (const char *name)
 			data = IMG_LoadTGA(filepath, &width, &height, &alpha);
 			if (data)
 			{
-				Con_DPrintf("Loaded external skybox: %s (face %d: %s)\n", filepath, i, suf[i]);
 				// Use unique name for each face to prevent texture manager from caching
 				char texname[128];
 				q_snprintf(texname, sizeof(texname), "%s_face%d", filepath, i);
 				skybox_textures[i] = TexMgr_LoadImage (cl.worldmodel, texname, width, height, SRC_RGBA, data, filepath, 0, TEXPREF_NONE);
 				skybox_texnums[i] = skybox_textures[i]->texnum; // Save texnum before next call overwrites it
 				Sky_StashCubeFace (i, data, width, height);
-				Con_DPrintf("  -> texture[%d] = %p, texnum = %u\n", i, (void*)skybox_textures[i], skybox_texnums[i]);
+				Con_Tracef ("Sky face %s: %s (texture %u)\n", suf[i], filepath, skybox_texnums[i]);
 				free(data);
 				nonefound = false;
 			}
@@ -817,14 +817,13 @@ void Sky_LoadSkyBox (const char *name)
 				data = IMG_LoadPCX(filepath, &width, &height);
 				if (data)
 				{
-					Con_DPrintf("Loaded external skybox: %s (face %d: %s)\n", filepath, i, suf[i]);
 					// Use unique name for each face to prevent texture manager from caching
 					char texname[128];
 					q_snprintf(texname, sizeof(texname), "%s_face%d", filepath, i);
 					skybox_textures[i] = TexMgr_LoadImage (cl.worldmodel, texname, width, height, SRC_RGBA, data, filepath, 0, TEXPREF_NONE);
 					skybox_texnums[i] = skybox_textures[i]->texnum; // Save texnum before next call overwrites it
 					Sky_StashCubeFace (i, data, width, height);
-					Con_DPrintf("  -> texture[%d] = %p, texnum = %u\n", i, (void*)skybox_textures[i], skybox_texnums[i]);
+					Con_Tracef ("Sky face %s: %s (texture %u)\n", suf[i], filepath, skybox_texnums[i]);
 					free(data);
 					nonefound = false;
 				}
@@ -1110,8 +1109,9 @@ void Sky_LoadWindCfg (const char *name)
 		/* fourth token = pitch: stored for round-tripping, not drawn with */
 		if ((p = COM_Parse(p)) != NULL) skywind_pitch  = (float)atof(com_token);
 		Sky_NormalizeWind ();
-		Con_DPrintf ("Sky wind: dist=%g yaw=%g period=%g pitch=%g (from %s)\n",
-			     skywind_dist, skywind_yaw, skywind_period, skywind_pitch, filename);
+		Con_Diagf (MAP, "Sky wind: distance %g, yaw %g, period %g, pitch %g\n",
+			   skywind_dist, skywind_yaw, skywind_period, skywind_pitch);
+		Con_Tracef ("Sky wind source: %s\n", filename);
 	}
 	else
 	{

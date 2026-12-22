@@ -99,7 +99,7 @@ static int TIMIDITY_InitHelper (const char *cfgdir)
 
 	path[len] = '\0';
 	q_strlcat(path, "timidity.cfg", sizeof(path));
-	Con_DPrintf("Timidity: trying %s\n", path);
+	Con_Diagf (SND, "TiMidity: trying %s\n", path);
 #ifdef PLATFORM_AMIGA
 	if (!Sys_PathExistsQuiet(path)) return -1;
 #endif
@@ -147,7 +147,6 @@ static qboolean S_TIMIDITY_CodecInitialize (void)
 		sf2 = SF_FindSoundFont(false);
 	if (sf2)
 	{
-		Con_DPrintf("Timidity: setting soundfont: %s\n", sf2);
 		/* Since upstream ae66583df this opens and parses the font instead of
 		 * just recording the path, so it can fail -- and it leaves no font set
 		 * when it does.  Unlike upstream, our sf2 may have come from the
@@ -159,6 +158,7 @@ static qboolean S_TIMIDITY_CodecInitialize (void)
 		if (!native || mid_set_soundfont(native) < 0)
 		{
 			Con_Printf("Timidity: could not load soundfont %s\n", sf2);
+			sf2 = NULL;
 		}
 		else
 		{
@@ -170,7 +170,7 @@ static qboolean S_TIMIDITY_CodecInitialize (void)
 	timi_env = getenv("TIMIDITY_CFG");
 	if (timi_env)
 	{
-		Con_DPrintf("Timidity: trying %s\n", timi_env);
+		Con_Diagf (SND, "TiMidity: trying %s\n", timi_env);
 		/* env is an override: if it fails, we
 		 * don't bother trying anything else. */
 		err = mid_init(timi_env);
@@ -190,12 +190,21 @@ static qboolean S_TIMIDITY_CodecInitialize (void)
 	_finish:
 	if (err != 0)
 	{
-		Con_Printf ("Could not initialize Timidity\n");
+		Con_Printf ("MIDI: could not start TiMidity\n");
 		return false;
 	}
 
+#if (LIBTIMIDITY_VERSION >= 0x000208L)
+	if (sf2)
+	{
+		Con_Infof (SND, "MIDI: TiMidity (%s)\n", COM_SkipPath(sf2));
+		Con_Diagf (SND, "SoundFont: %s\n", sf2);
+	}
+	else
+#endif
+		Con_Infof (SND, "MIDI: TiMidity\n");
 	ver = mid_get_version();
-	Con_Printf ("libTiMidity v%ld.%ld.%ld initialized\n",
+	Con_Diagf (SND, "MIDI codec: libTiMidity %ld.%ld.%ld\n",
 			    (ver>>16)&255, (ver>>8)&255, ver&255);
 	timidity_codec.initialized = true;
 
@@ -207,7 +216,7 @@ static void S_TIMIDITY_CodecShutdown (void)
 	if (!timidity_codec.initialized)
 		return;
 	timidity_codec.initialized = false;
-	Con_Printf("Shutting down Timidity.\n");
+	Con_DPrintf("Shutting down TiMidity\n");
 	mid_exit ();
 }
 

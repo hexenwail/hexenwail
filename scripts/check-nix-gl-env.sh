@@ -76,7 +76,7 @@ OUR_EGL=$MESA/share/glvnd/egl_vendor.d/50_mesa.json
 # --- 1. no host driver: ours alone ------------------------------------------
 v=$(probe __EGL_VENDOR_LIBRARY_FILENAMES HEXENWAIL_HOST_DRIVER_DIR="$NOHOST")
 expect_eq "$v" "$OUR_EGL" "no host driver: EGL vendors are ours alone"
-expect_report "bundled Mesa" "launcher reports the bundled Mesa on stderr"
+expect_report '^hexenwail: Using bundled Mesa [0-9][^ ]*$' "launcher reports the bundled Mesa version on stderr"
 
 v=$(probe VK_DRIVER_FILES HEXENWAIL_HOST_DRIVER_DIR="$NOHOST")
 want=$(printf '%s:' "$MESA"/share/vulkan/icd.d/*.json); want=${want%:}
@@ -91,7 +91,7 @@ expect_eq "$v" "$MESA/lib:/keep/me" "a caller's LD_LIBRARY_PATH is kept, after o
 v=$(probe __EGL_VENDOR_LIBRARY_FILENAMES HEXENWAIL_HOST_DRIVER_DIR="$HOST")
 expect_eq "$v" "$HOST/share/glvnd/egl_vendor.d/10_nvidia.json:$OUR_EGL" \
 	"NVIDIA host: its EGL vendor first, host Mesa dropped, ours last"
-expect_report "10_nvidia.json" "launcher names the kept host driver"
+expect_report ' (host drivers first)$' 'launcher reports host driver precedence'
 
 v=$(probe VK_DRIVER_FILES HEXENWAIL_HOST_DRIVER_DIR="$HOST")
 case $v in
@@ -139,7 +139,7 @@ expect_eq "$v" "" "set-but-empty GBM_BACKENDS_PATH is kept empty, not filled in"
 # HEXENWAIL_HOST_GL=1: nothing at all is changed.
 e=$(probe __EGL_VENDOR_LIBRARY_FILENAMES HEXENWAIL_HOST_DRIVER_DIR="$HOST" HEXENWAIL_HOST_GL=1)
 l=$(probe HEXENWAIL_LAUNCHER_ENV HEXENWAIL_HOST_DRIVER_DIR="$HOST" HEXENWAIL_HOST_GL=1)
-if [ "$e" = "<unset>" ] && [ "$l" = "<unset>" ] && grep -q "GL driver: the system's (HEXENWAIL_HOST_GL" "$WORK/last.stderr"; then
+if [ "$e" = "<unset>" ] && [ "$l" = "<unset>" ] && grep -q "Using system drivers (HEXENWAIL_HOST_GL" "$WORK/last.stderr"; then
 	pass "HEXENWAIL_HOST_GL=1: the system's driver, environment untouched"
 else
 	fail "HEXENWAIL_HOST_GL=1: EGL='$e' LAUNCHER_ENV='$l' stderr=$(cat "$WORK/last.stderr")"
@@ -151,7 +151,7 @@ for case_ in "__EGL_VENDOR_LIBRARY_FILENAMES=/x.json" "__EGL_VENDOR_LIBRARY_DIRS
 	k=$(probe VK_DRIVER_FILES HEXENWAIL_HOST_DRIVER_DIR="$HOST" "$case_")
 	case $case_ in __EGL_VENDOR_LIBRARY_FILENAMES=*) want_e=${case_#*=} ;; *) want_e="<unset>" ;; esac
 	if [ "$e" = "$want_e" ] && [ "$l" = "<unset>" ] && [ "$k" != "<unset>" ] \
-		&& grep -q "the system's for GL, bundled Mesa" "$WORK/last.stderr"; then
+		&& grep -q "system GL, bundled Mesa" "$WORK/last.stderr"; then
 		pass "$case_: GL left to the caller, Vulkan still ours"
 	else
 		fail "$case_: EGL='$e' LD_LIBRARY_PATH='$l' VK_DRIVER_FILES='$k' stderr=$(cat "$WORK/last.stderr")"
@@ -166,7 +166,7 @@ for case_ in "VK_ICD_FILENAMES=/x.json" "VK_DRIVER_FILES=/x.json"; do
 	a=$(probe VK_ADD_IMPLICIT_LAYER_PATH HEXENWAIL_HOST_DRIVER_DIR="$HOST" "$case_")
 	case $e in *"$OUR_EGL") eok=1 ;; *) eok= ;; esac
 	if [ -n "$eok" ] && [ "$k" = "${case_#*=}" ] && [ "$a" = "<unset>" ] \
-		&& grep -q "bundled Mesa .* for GL, the system's for Vulkan" "$WORK/last.stderr"; then
+		&& grep -q "bundled Mesa .* for GL, system Vulkan" "$WORK/last.stderr"; then
 		pass "$case_: Vulkan left to the caller, GL still ours"
 	else
 		fail "$case_: EGL='$e' ${case_%%=*}='$k' VK_ADD_IMPLICIT_LAYER_PATH='$a' stderr=$(cat "$WORK/last.stderr")"

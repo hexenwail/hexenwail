@@ -73,8 +73,8 @@ Windows
 
 Linux and other Unix systems
   Music can go in the game folder (where data1 and portals live) or in
-  your user folder, which Hexenwail prints to the terminal at startup as
-  "userdir is: ...". The user folder is ~/.hexen2 when that folder
+  your user folder, which Hexenwail prints at startup as
+  "User directory: ...". The user folder is ~/.hexen2 when that folder
   already exists, otherwise $XDG_DATA_HOME/hexen2 (normally
   ~/.local/share/hexen2). The -userdir option overrides both. If the
   same file exists in both the user and game folders, the user copy
@@ -324,13 +324,13 @@ have all of them. The web (browser) build is compiled without Ogg
 Vorbis, Opus, FLAC and tracker (libxmp) support, so it plays MP3 and
 WAV rips only, plus the original MIDI. A .umx container needs a
 decoder for the music inside it (libxmp for tracker music).
-The engine prints what it has at startup, for example:
+Type "soundinfo" in the console to see which formats are available:
 
-  BGM: MIDI driver: midiStream for Windows
-  BGM: stream codecs: ogg opus mp3 flac wav it s3m xm mod umx
+  MIDI: midiStream for Windows
+  Music formats: Ogg, Opus, MP3, FLAC, WAV, IT, S3M, XM, MOD, UMX
 
-If a rip format is missing from "stream codecs", that build cannot
-play it. Check the separate MIDI driver line for MIDI support.
+If a rip format is missing from "Music formats", that build cannot
+play it. Check the separate MIDI line for MIDI support.
 
 For AAC (.m4a or .aac), AC-3 (.ac3) and Windows Media Audio (.wma),
 build the optional native client with "nix build .#ffmpeg-music".
@@ -339,7 +339,7 @@ development files for libavformat, libavcodec, libavutil and
 libswresample available through pkg-config. Installing the ffmpeg
 command does not add formats to an existing client.
 
-Look for "m4a aac ac3 wma" on the stream codecs line. This build
+Look for "M4A, AAC, AC3, WMA" on the Music formats line. This build
 tries those extensions in that order after the standard digital
 formats, before MIDI. Try "music casa1.m4a" for data1/music/casa1.m4a.
 Numbered rips such as music/track02.wma work too. MUSIC PACK and
@@ -366,8 +366,8 @@ format only in the "music" folder.
 
 music <name>
   Plays a music file now. Without an extension, as in "music meso3",
-  it tries the available formats in the order shown by "BGM: stream
-  codecs" and then midi/meso3.mid, stopping at the first one that
+  it tries the available formats in the order shown by "soundinfo"
+  and then midi/meso3.mid, stopping at the first one that
   plays. Use an extension to test a specific file:
   "music tulku1.ogg" cannot fall back to the original MIDI. Include
   any subfolder yourself, as in "music cd-rips/tulku1.ogg". Unlike
@@ -475,7 +475,7 @@ My rips are ignored and I hear MIDI
     under ALL CODECS.
   - The file is in a lower priority game folder than the MIDI. Portal of
     Praevus songs must be in portals\music (see above).
-  - The format is not in the "BGM: stream codecs" line at startup.
+  - The format is missing from the "Music formats" line in "soundinfo".
   Type "music tulku1.ogg" (substitute your filename). If it plays,
   check the settings and folder priority above. If it does not, check
   the path, extension and file format.
@@ -485,10 +485,10 @@ No music at all
     +bgmvolume 0 mutes linked MIDI and other music at startup too.
     If MIDI Volume is set separately, check it as well.
   - Music Type is None.
-  - Look at the startup lines:
-      "BGM: MIDI driver: none (midi-named music will not play)"
+  - Type "soundinfo" and look for:
+      "MIDI: no driver or codec available"
         No MIDI synthesizer and no fallback: only rips can play.
-      "BGM: stream codecs: none"
+      "Music formats: none"
         This build cannot decode any rip format.
   - "BGM: no music for this map (MIDI "casa1", CD track 3, Music Type
     ALL CODECS)" means neither choice played under those settings.

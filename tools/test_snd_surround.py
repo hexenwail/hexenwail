@@ -762,7 +762,8 @@ static void Con_Printf (const char *fmt, ...)
 	vsnprintf (conlog + l, sizeof(conlog) - l, fmt, ap);
 	va_end (ap);
 }
-static void q_strlcpy (char *d, const char *s, size_t n) { snprintf (d, n, "%s", s); }
+#define Con_Diagf(category, ...) Con_Printf(__VA_ARGS__)
+static struct { const char *snddrv_name; } snddrv_sdl;
 static void *Hunk_AllocName (int n, const char *s) { (void) s; return calloc (1, n); }
 static int SDL_InitSubSystem (int f) { (void) f; return 1; }
 static void SDL_QuitSubSystem (int f) { (void) f; }
@@ -872,7 +873,6 @@ int main (void)
 		}
 		CHECK (count_lines ("device has") == fell, "request %d, device %d: %d fallback lines, want %d:\n%s",
 		       req, dev, count_lines ("device has"), fell, conlog);
-		CHECK (count_lines ("SDL audio spec") == 1, "one spec line");
 		free (shm->buffer);
 		shm = NULL;
 	}
