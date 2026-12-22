@@ -47,7 +47,7 @@
 //     are build-time facts, not isDedicated: hexenwail -dedicated compiled
 //     the client arms and ran them, so it still does.
 //   * `(int) max_edicts.value` and `(int) sv.edicts->v.message` are the
-//     target's own float-to-int conversion (world_hull.rs's cvt_c).
+//     target's own float-to-int conversion (c_cast.rs's cvt_c).
 //   * current_skill is clamped in the global, then re-read for
 //     Cvar_SetValue's float, as the C does.
 //   * `coop.integer` picks the branch and `coop.value` is what is stored;
@@ -89,7 +89,7 @@
 
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
-use crate::world_hull::cvt_c;
+use crate::c_cast::cvt_c;
 
 #[path = "sv_spawn_edicts.rs"]
 mod edicts;

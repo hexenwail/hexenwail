@@ -11,10 +11,9 @@
 
 use core::ffi::{c_char, c_int, c_uint};
 
-use crate::msg_io::{
-    MSG_WriteAngle, MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort,
-};
+use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
+use crate::sv_event_wire as wire;
 
 type Vec3 = [f32; 3];
 
@@ -146,12 +145,6 @@ pub unsafe extern "C" fn SV_MulticastSpecific(clients: c_uint, reliable: c_int) 
     distribute(reliable != 0, |_, bit| clients & bit != 0);
 }
 
-unsafe fn coords(v: Vec3) {
-    for value in v {
-        MSG_WriteCoord(SvMulticastHw_TargetFacts.multicast, value);
-    }
-}
-
 unsafe fn sound_origin(entity: *mut u8, position_update: bool) -> (Vec3, Vec3) {
     let f = &SvMulticastHw_TargetFacts;
     let origin = *entity.add(f.origin).cast::<Vec3>();
@@ -159,19 +152,16 @@ unsafe fn sound_origin(entity: *mut u8, position_update: bool) -> (Vec3, Vec3) {
     if !brush && !position_update {
         return (origin, origin);
     }
-    // Only the sum in parentheses is float in the original expression.
     let mins = *entity.add(f.mins).cast::<Vec3>();
     let maxs = *entity.add(f.maxs).cast::<Vec3>();
-    let center = core::array::from_fn(|i| {
-        (origin[i] as f64 + 0.5 * (mins[i] + maxs[i]) as f64) as f32
-    });
+    let center = wire::sound_center(origin, mins, maxs);
     (if brush { center } else { origin }, center)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_StopSound(entity: *mut u8, channel: c_int) {
     let f = &SvMulticastHw_TargetFacts;
-    let channel = (NUM_FOR_EDICT(entity) << 3) | channel;
+    let channel = wire::packed_channel(NUM_FOR_EDICT(entity), channel);
     let (origin, _) = sound_origin(entity, false);
     MSG_WriteByte(f.multicast, f.stop);
     MSG_WriteShort(f.multicast, channel);
@@ -181,13 +171,13 @@ pub unsafe extern "C" fn SV_StopSound(entity: *mut u8, channel: c_int) {
 #[no_mangle]
 pub unsafe extern "C" fn SV_UpdateSoundPos(entity: *mut u8, channel: c_int) {
     let f = &SvMulticastHw_TargetFacts;
-    let channel = (NUM_FOR_EDICT(entity) << 3) | channel;
+    let channel = wire::packed_channel(NUM_FOR_EDICT(entity), channel);
     // Updates transmit the centre even for non-brush entities, but still
     // determine hearability from the ordinary sound origin.
     let (origin, center) = sound_origin(entity, true);
     MSG_WriteByte(f.multicast, f.update);
     MSG_WriteShort(f.multicast, channel);
-    coords(center);
+    wire::coords(f.multicast, center.as_ptr());
     SV_Multicast(origin.as_ptr(), PHS);
 }
 
@@ -234,7 +224,7 @@ pub unsafe extern "C" fn SV_StartSound(
     } else {
         PHS
     };
-    let mut field = (ent << 3) | (channel & 7);
+    let mut field = wire::packed_channel(ent, channel & 7);
     if volume != f.default_volume {
         field |= f.volume;
     }
@@ -244,49 +234,16 @@ pub unsafe extern "C" fn SV_StartSound(
     let (origin, _) = sound_origin(entity, false);
     MSG_WriteByte(f.multicast, f.sound);
     MSG_WriteShort(f.multicast, field);
-    if field & f.volume != 0 {
-        MSG_WriteByte(f.multicast, volume);
-    }
-    if field & f.attenuation != 0 {
-        MSG_WriteByte(f.multicast, (attenuation * 32.0) as c_int);
-    }
+    wire::sound_options(f.multicast, field, f.volume, f.attenuation, volume, attenuation, 32.0);
     MSG_WriteByte(f.multicast, sound);
-    coords(origin);
+    wire::coords(f.multicast, origin.as_ptr());
     SV_Multicast(origin.as_ptr(), to);
-}
-
-// Match the host C conversion for out-of-range QuakeC inputs, as in sv_user_hw.
-fn integer(value: f32) -> c_int {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if value.is_nan() || value >= 2147483648.0 {
-        return c_int::MIN;
-    }
-    value as c_int
-}
-
-unsafe fn effect_begin(opcode: c_int, org: *const f32) -> *mut SizeBufC {
-    let msg = SvMulticastHw_TargetFacts.multicast;
-    MSG_WriteByte(msg, opcode);
-    coords(*org.cast::<Vec3>());
-    msg
-}
-
-unsafe fn particle_end(org: *const f32, color: c_int, effect: c_int, count: c_int) {
-    let msg = SvMulticastHw_TargetFacts.multicast;
-    MSG_WriteShort(msg, color);
-    MSG_WriteByte(msg, count);
-    MSG_WriteByte(msg, effect);
-    SV_Multicast(org, PVS);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_StartParticle(org: *const f32, dir: *const f32, color: c_int, count: c_int) {
-    let msg = effect_begin(SvMulticastHw_TargetFacts.particle, org);
-    for value in *dir.cast::<Vec3>() {
-        MSG_WriteChar(msg, integer(value * 16.0).clamp(-128, 127));
-    }
-    MSG_WriteByte(msg, count);
-    MSG_WriteByte(msg, color);
+    let f = &SvMulticastHw_TargetFacts;
+    wire::particle(f.multicast, f.particle, org, dir, color, count);
     SV_Multicast(org, PVS);
 }
 
@@ -294,41 +251,37 @@ pub unsafe extern "C" fn SV_StartParticle(org: *const f32, dir: *const f32, colo
 pub unsafe extern "C" fn SV_StartParticle2(
     org: *const f32, dmin: *const f32, dmax: *const f32, color: c_int, effect: c_int, count: c_int,
 ) {
-    let msg = effect_begin(SvMulticastHw_TargetFacts.particle2, org);
-    for bound in [dmin, dmax] {
-        for value in *bound.cast::<Vec3>() {
-            MSG_WriteFloat(msg, value);
-        }
-    }
-    particle_end(org, color, effect, count);
+    let f = &SvMulticastHw_TargetFacts;
+    wire::particle2(f.multicast, f.particle2, org, [dmin, dmax], color, effect, count);
+    SV_Multicast(org, PVS);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_StartParticle3(
     org: *const f32, size: *const f32, color: c_int, effect: c_int, count: c_int,
 ) {
-    let msg = effect_begin(SvMulticastHw_TargetFacts.particle3, org);
-    for value in *size.cast::<Vec3>() {
-        MSG_WriteByte(msg, integer(value));
-    }
-    particle_end(org, color, effect, count);
+    let f = &SvMulticastHw_TargetFacts;
+    wire::particle3(f.multicast, f.particle3, org, size, color, effect, count);
+    SV_Multicast(org, PVS);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_StartParticle4(
     org: *const f32, radius: f32, color: c_int, effect: c_int, count: c_int,
 ) {
-    let msg = effect_begin(SvMulticastHw_TargetFacts.particle4, org);
-    MSG_WriteByte(msg, integer(radius));
-    particle_end(org, color, effect, count);
+    let f = &SvMulticastHw_TargetFacts;
+    wire::particle4(f.multicast, f.particle4, org, radius, color, effect, count);
+    SV_Multicast(org, PVS);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_StartRainEffect(
     org: *const f32, size: *const f32, x_dir: c_int, y_dir: c_int, color: c_int, count: c_int,
 ) {
-    let msg = effect_begin(SvMulticastHw_TargetFacts.rain, org);
-    coords(*size.cast::<Vec3>());
+    let f = &SvMulticastHw_TargetFacts;
+    let msg = f.multicast;
+    wire::effect_begin(msg, f.rain, org);
+    wire::coords(msg, size);
     MSG_WriteAngle(msg, x_dir as f32);
     MSG_WriteAngle(msg, y_dir as f32);
     MSG_WriteShort(msg, color);

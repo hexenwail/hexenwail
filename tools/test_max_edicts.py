@@ -39,7 +39,7 @@ for fn in ("SV_StartSound", "SV_StopSound", "SV_UpdateSoundPos"):
     if check < 0:
         errors.append(f"sv_main_sound.rs: {fn} must return when the entity does not fit")
         continue
-    for write in ("MSG_Write", "(ent << 3)"):
+    for write in ("MSG_Write", "(ent << 3)", "wire::", "write_sound_origin"):
         at = body.find(write)
         if 0 <= at < check:
             errors.append(f"sv_main_sound.rs: {fn} writes ({write}) before checking the entity fits")

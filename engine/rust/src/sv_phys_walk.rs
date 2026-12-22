@@ -37,7 +37,7 @@ use crate::sv_phys::SV_Impact;
 #[cfg(feature = "world_trace_hw")]
 use crate::world_move::SV_Move;
 #[cfg(not(feature = "world_trace_hw"))]
-use crate::world_hull::cvt_c;
+use crate::c_cast::cvt_c;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::world_link::SV_LinkEdict;
 #[cfg(not(feature = "world_trace_hw"))]

@@ -25,7 +25,7 @@
 //
 //   * `(int)` of a float -- SV_StartParticle's dir*16, svc_particle3's box
 //     bytes, svc_particle4's radius, svc_sound's attenuation*64 -- goes
-//     through world_hull.rs's cvt_c, the target's own conversion: on x86 a
+//     through c_cast.rs's cvt_c, the target's own conversion: on x86 a
 //     NaN or out-of-range value is INT_MIN, whose low byte is 0.
 //   * SV_StartSound's range checks are false for a NaN attenuation, as the
 //     C's are, so a NaN gets through to the field mask and is sent.
@@ -38,11 +38,10 @@
 
 use core::ffi::{c_char, c_int, c_uint};
 
-use crate::msg_io::{
-    MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort,
-};
+use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
-use crate::world_hull::{cvt_c, facts};
+use crate::sv_event_wire as wire;
+use crate::world_hull::facts;
 
 /// sv_main_target.h's `sv_main_target_facts_t`.
 #[repr(C)]
@@ -136,7 +135,7 @@ pub(crate) unsafe fn js_protocol19() -> bool {
 #[inline]
 pub(crate) unsafe fn write_angle(msg: *mut SizeBufC, angle: f32, js: bool) {
     if js {
-        MSG_WriteFloat(msg, angle);
+        crate::msg_io::MSG_WriteFloat(msg, angle);
     } else {
         crate::msg_io::MSG_WriteAngle(msg, angle);
     }
@@ -191,20 +190,8 @@ unsafe fn vec3(ent: *mut u8, member: usize) -> *const [f32; 3] {
 /// each axis, written as coords.
 unsafe fn write_sound_origin(msg: *mut SizeBufC, entity: *mut u8) {
     let f = facts();
-    let origin = &*vec3(entity, f.v_origin);
-    let mins = &*vec3(entity, f.v_mins);
-    let maxs = &*vec3(entity, f.v_maxs);
-    for i in 0..3 {
-        let mid = 0.5 * ((mins[i] + maxs[i]) as f64);
-        MSG_WriteCoord(msg, (origin[i] as f64 + mid) as f32);
-    }
-}
-
-#[inline(always)]
-unsafe fn write_coords(msg: *mut SizeBufC, org: *const f32) {
-    for i in 0..3 {
-        MSG_WriteCoord(msg, *org.add(i));
-    }
+    let center = wire::sound_center(*vec3(entity, f.v_origin), *vec3(entity, f.v_mins), *vec3(entity, f.v_maxs));
+    wire::coords(msg, center.as_ptr());
 }
 
 /// SV_StartParticle: svc_particle with the direction packed into chars.
@@ -213,20 +200,7 @@ pub unsafe extern "C" fn SV_StartParticle(org: *const f32, dir: *const f32, colo
     if datagram_full(16) {
         return;
     }
-    let msg = SvMain_Datagram();
-    MSG_WriteByte(msg, sf().msg_particle);
-    write_coords(msg, org);
-    for i in 0..3 {
-        let mut v = cvt_c(*dir.add(i) * 16.0);
-        if v > 127 {
-            v = 127;
-        } else if v < -128 {
-            v = -128;
-        }
-        MSG_WriteChar(msg, v);
-    }
-    MSG_WriteByte(msg, count);
-    MSG_WriteByte(msg, color);
+    wire::particle(SvMain_Datagram(), sf().msg_particle, org, dir, color, count);
 }
 
 /// SV_StartParticle2: svc_particle2, a box of velocities as floats.
@@ -242,18 +216,7 @@ pub unsafe extern "C" fn SV_StartParticle2(
     if datagram_full(36) {
         return;
     }
-    let msg = SvMain_Datagram();
-    MSG_WriteByte(msg, sf().msg_particle2);
-    write_coords(msg, org);
-    for i in 0..3 {
-        MSG_WriteFloat(msg, *dmin.add(i));
-    }
-    for i in 0..3 {
-        MSG_WriteFloat(msg, *dmax.add(i));
-    }
-    MSG_WriteShort(msg, color);
-    MSG_WriteByte(msg, count);
-    MSG_WriteByte(msg, effect);
+    wire::particle2(SvMain_Datagram(), sf().msg_particle2, org, [dmin, dmax], color, effect, count);
 }
 
 /// SV_StartParticle3: svc_particle3, the box's size in bytes.
@@ -268,15 +231,7 @@ pub unsafe extern "C" fn SV_StartParticle3(
     if datagram_full(15) {
         return;
     }
-    let msg = SvMain_Datagram();
-    MSG_WriteByte(msg, sf().msg_particle3);
-    write_coords(msg, org);
-    for i in 0..3 {
-        MSG_WriteByte(msg, cvt_c(*bx.add(i)));
-    }
-    MSG_WriteShort(msg, color);
-    MSG_WriteByte(msg, count);
-    MSG_WriteByte(msg, effect);
+    wire::particle3(SvMain_Datagram(), sf().msg_particle3, org, bx, color, effect, count);
 }
 
 /// SV_StartParticle4: svc_particle4, a radius in a byte.
@@ -291,13 +246,7 @@ pub unsafe extern "C" fn SV_StartParticle4(
     if datagram_full(13) {
         return;
     }
-    let msg = SvMain_Datagram();
-    MSG_WriteByte(msg, sf().msg_particle4);
-    write_coords(msg, org);
-    MSG_WriteByte(msg, cvt_c(radius));
-    MSG_WriteShort(msg, color);
-    MSG_WriteByte(msg, count);
-    MSG_WriteByte(msg, effect);
+    wire::particle4(SvMain_Datagram(), sf().msg_particle4, org, radius, color, effect, count);
 }
 
 /// SV_SoundEntityFits: whether this protocol can name `ent` in a sound
@@ -329,7 +278,7 @@ pub unsafe extern "C" fn SV_StopSound(entity: *mut u8, channel: c_int) {
         return;
     }
     MSG_WriteByte(msg, sf().msg_stopsound);
-    MSG_WriteShort(msg, (ent << 3) | channel);
+    MSG_WriteShort(msg, wire::packed_channel(ent, channel));
 }
 
 /// SV_UpdateSoundPos: a playing sound follows its entity's centre.
@@ -350,7 +299,7 @@ pub unsafe extern "C" fn SV_UpdateSoundPos(entity: *mut u8, channel: c_int) {
         MSG_WriteByte(msg, channel);
     } else {
         MSG_WriteByte(msg, sf().msg_sound_update_pos);
-        MSG_WriteShort(msg, (ent << 3) | channel);
+        MSG_WriteShort(msg, wire::packed_channel(ent, channel));
     }
     write_sound_origin(msg, entity);
 }
@@ -489,17 +438,12 @@ pub unsafe extern "C" fn SV_StartSound(
     let msg = SvMain_Datagram();
     MSG_WriteByte(msg, f.msg_sound);
     MSG_WriteByte(msg, field_mask);
-    if field_mask & f.snd_volume != 0 {
-        MSG_WriteByte(msg, volume);
-    }
-    if field_mask & f.snd_attenuation != 0 {
-        MSG_WriteByte(msg, cvt_c(attenuation * 64.0));
-    }
+    wire::sound_options(msg, field_mask, f.snd_volume, f.snd_attenuation, volume, attenuation, 64.0);
     if field_mask & f.snd_largeentity != 0 {
         MSG_WriteShort(msg, ent);
         MSG_WriteByte(msg, channel);
     } else {
-        MSG_WriteShort(msg, (ent << 3) | channel);
+        MSG_WriteShort(msg, wire::packed_channel(ent, channel));
     }
     MSG_WriteByte(msg, sound_num);
     write_sound_origin(msg, entity);

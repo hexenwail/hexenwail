@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Sound and particle fields from Hexen II's sv_main.c and HexenWorld's sv_send.c.
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2026 Hexenwail contributors.
+//
+// The host owns admission, opcodes and delivery. Keep the individual writes
+// in wire order: overflow can reset a sizebuf partway through a vector.
+
+use core::ffi::c_int;
+
+use crate::c_cast::cvt_c;
+use crate::msg_io::{MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
+use crate::sizebuf::SizeBufC;
+
+pub(crate) unsafe fn coords(msg: *mut SizeBufC, v: *const f32) {
+    for i in 0..3 {
+        MSG_WriteCoord(msg, *v.add(i));
+    }
+}
+
+pub(crate) unsafe fn effect_begin(msg: *mut SizeBufC, opcode: c_int, org: *const f32) {
+    MSG_WriteByte(msg, opcode);
+    coords(msg, org);
+}
+
+pub(crate) unsafe fn particle(
+    msg: *mut SizeBufC,
+    opcode: c_int,
+    org: *const f32,
+    dir: *const f32,
+    color: c_int,
+    count: c_int,
+) {
+    effect_begin(msg, opcode, org);
+    for i in 0..3 {
+        MSG_WriteChar(msg, cvt_c(*dir.add(i) * 16.0).clamp(-128, 127));
+    }
+    MSG_WriteByte(msg, count);
+    MSG_WriteByte(msg, color);
+}
+
+unsafe fn particle_end(msg: *mut SizeBufC, color: c_int, effect: c_int, count: c_int) {
+    MSG_WriteShort(msg, color);
+    MSG_WriteByte(msg, count);
+    MSG_WriteByte(msg, effect);
+}
+
+pub(crate) unsafe fn particle2(
+    msg: *mut SizeBufC,
+    opcode: c_int,
+    org: *const f32,
+    bounds: [*const f32; 2],
+    color: c_int,
+    effect: c_int,
+    count: c_int,
+) {
+    effect_begin(msg, opcode, org);
+    for bound in bounds {
+        for i in 0..3 {
+            MSG_WriteFloat(msg, *bound.add(i));
+        }
+    }
+    particle_end(msg, color, effect, count);
+}
+
+pub(crate) unsafe fn particle3(
+    msg: *mut SizeBufC,
+    opcode: c_int,
+    org: *const f32,
+    size: *const f32,
+    color: c_int,
+    effect: c_int,
+    count: c_int,
+) {
+    effect_begin(msg, opcode, org);
+    for i in 0..3 {
+        MSG_WriteByte(msg, cvt_c(*size.add(i)));
+    }
+    particle_end(msg, color, effect, count);
+}
+
+pub(crate) unsafe fn particle4(
+    msg: *mut SizeBufC,
+    opcode: c_int,
+    org: *const f32,
+    radius: f32,
+    color: c_int,
+    effect: c_int,
+    count: c_int,
+) {
+    effect_begin(msg, opcode, org);
+    MSG_WriteByte(msg, cvt_c(radius));
+    particle_end(msg, color, effect, count);
+}
+
+pub(crate) fn packed_channel(entity: c_int, channel: c_int) -> c_int {
+    (entity << 3) | channel
+}
+
+// Only the bounds sum is evaluated in float in the original expression.
+pub(crate) fn sound_center(origin: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> [f32; 3] {
+    core::array::from_fn(|i| (origin[i] as f64 + 0.5 * (mins[i] + maxs[i]) as f64) as f32)
+}
+
+// HexenWorld embeds the flags in the packed channel; Hexen II sends a
+// separate mask. Test the final bits, not the original argument values.
+pub(crate) unsafe fn sound_options(
+    msg: *mut SizeBufC,
+    field: c_int,
+    volume_bit: c_int,
+    attenuation_bit: c_int,
+    volume: c_int,
+    attenuation: f32,
+    scale: f32,
+) {
+    if field & volume_bit != 0 {
+        MSG_WriteByte(msg, volume);
+    }
+    if field & attenuation_bit != 0 {
+        MSG_WriteByte(msg, cvt_c(attenuation * scale));
+    }
+}

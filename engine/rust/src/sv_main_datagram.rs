@@ -29,7 +29,7 @@
 //   * `(int)` of a float -- the dmg bytes, the view/angle/velocity chars,
 //     weaponframe, armorvalue, `(int)ent->v.flags & FL_ONGROUND`, the
 //     `(int)ent->v.cnt_*` inventory counts, the health short and the
-//     experience long -- goes through world_hull.rs's cvt_c, the target's
+//     experience long -- goes through c_cast.rs's cvt_c, the target's
 //     own conversion: on x86 a NaN or out-of-range value is INT_MIN, whose
 //     low byte is 0.
 //   * `old_frags != ent->v.frags` compares as float: the int side widens,
@@ -75,7 +75,7 @@ use crate::msg_io::{
 use crate::sizebuf::{SZ_Clear, SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_main_ents::{SV_CleanupEnts, SV_PrepareClientEntities};
 use crate::sv_main_sound::{js_protocol19, write_angle, SV_MaxDatagram, SV_MaxReliableMessage};
-use crate::world_hull::cvt_c;
+use crate::c_cast::cvt_c;
 
 /// sv_main.c's `NET_MAXMESSAGE`, net.h: the stack datagram buffer.  The
 /// wire limit below is always smaller; this is only the backing store.

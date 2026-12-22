@@ -240,7 +240,8 @@ use crate::msg_io::{
     MSG_WriteString, MSG_WriteUsercmd, UsercmdC,
 };
 use crate::sizebuf::SizeBufC;
-use crate::world_hull::{cvt_c, facts};
+use crate::c_cast::cvt_c;
+use crate::world_hull::facts;
 
 /// sv_ents.c's `MAX_MISSILES`: the length of each of the three lists.
 const MAX_MISSILES: usize = 32;

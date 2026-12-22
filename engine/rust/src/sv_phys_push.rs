@@ -57,7 +57,8 @@ use core::ffi::c_uint;
 
 use crate::mathlib::AngleVectors;
 use crate::sv_phys::{dot, edict_to_prog, free, pf, v, vi, SV_PushEntity};
-use crate::world_hull::{cvt_c, facts};
+use crate::c_cast::cvt_c;
+use crate::world_hull::facts;
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_TestEntityPosition;
 

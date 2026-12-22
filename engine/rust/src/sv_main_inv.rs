@@ -49,7 +49,7 @@
 // C SEMANTICS KEPT
 //
 //   * `(int)` of a float -- sv.edicts->v.message and *sv_globals.serverflags
-//     -- goes through world_hull.rs's cvt_c, the target's own conversion.
+//     -- goes through c_cast.rs's cvt_c, the target's own conversion.
 //   * COM_Parse, q_strlcpy, Host_GetString, PR_GetString, Host_Error and
 //     the stdio are the engine's/C library's, called as the C calls them,
 //     on the same arguments in the same order.
@@ -122,7 +122,7 @@
 
 use core::ffi::{c_char, c_int, c_void};
 
-use crate::world_hull::cvt_c;
+use crate::c_cast::cvt_c;
 
 /// sv_main_target.h's `sv_main_inv_facts_t`.
 #[repr(C)]
