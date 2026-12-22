@@ -68,36 +68,6 @@ netadr_t	net_local_adr;
 netadr_t	net_loopback_adr;
 netadr_t	net_from;
 sizebuf_t	net_message;
-
-/* Let the target headers supply the actual fd_set macros and timeval layout,
- * including Winsock's count/array set and BSD's differing suseconds_t. */
-int NetUDP_WaitReadable (sys_socket_t fd, long sec, long usec)
-{
-	fd_set readfds;
-	struct timeval timeout;
-#ifdef PLATFORM_WINDOWS
-	const int nfds = 0; /* ignored by Winsock */
-	if (fd == INVALID_SOCKET)
-		return SOCKET_ERROR;
-#else
-	if (fd < 0 || fd >= FD_SETSIZE)
-		return SOCKET_ERROR;
-	const int nfds = fd + 1;
-#endif
-	FD_ZERO (&readfds);
-	FD_SET (fd, &readfds);
-	timeout.tv_sec = sec;
-	timeout.tv_usec = usec;
-	return selectsocket(nfds, &readfds, NULL, NULL, &timeout);
-}
-
-#ifdef PLATFORM_WINDOWS
-int NetUDP_Startup (void)
-{
-	WSADATA data;
-	return WSAStartup(MAKEWORD(1, 1), &data);
-}
-#endif
 #endif
 
 /* The accessors the Rust module uses.  Each target gets exactly one definition
