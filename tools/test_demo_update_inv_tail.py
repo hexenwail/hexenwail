@@ -57,9 +57,9 @@ def cut(text, start, end):
     return text[a:b]
 
 
-# The gametype guard: a self-contained { } block in CL_ParseServerInfo.
-gametype = cut(src, "// parse gametype (but first check if this byte looks valid)",
-               "// seperate the printfs so the server message can have a color")
+# Take the body of CL_ParseServerInfo's gametype block, stopping at its
+# outer brace rather than the unrelated title printing that follows it.
+gametype = cut(src, "int peek_byte = MSG_ReadByte ();", "\n\t}\n")
 # The svc_update_inv case, up to the next case label.
 update_inv = cut(src, "\t\tcase svc_update_inv:", "\t\tcase svc_mod_name:")
 
