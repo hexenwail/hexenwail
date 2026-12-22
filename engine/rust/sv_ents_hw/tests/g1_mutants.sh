@@ -2,18 +2,18 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Proves the sv_ents_hw differential harness can fail (#469 slice G1).
-# Applies each mutant to engine/rust/src/sv_ents_hw.rs in turn, rebuilds the
+# Applies each mutant to sv_ents_hw.rs or sv_fat_pvs.rs, rebuilds the
 # archive with sv_ents_hw,world_trace_hw, runs run_g1_harness.sh without the
 # coverage pass, and requires a MISMATCH -- a difference between the Rust and
 # the C -- for every mutant except the ones marked EQUIVALENT, whose proofs
 # are below, and the CONTROL, which only edits a comment and must survive.
-# The file is restored on exit.
+# Both modules are restored on exit.
 #
 #   bash engine/rust/sv_ents_hw/tests/g1_mutants.sh            # all mutants
 #   bash engine/rust/sv_ents_hw/tests/g1_mutants.sh 12 30      # mutants 12 and 30
 #
-# Not part of check-rust-sv-main.sh (it rewrites a tracked source); run it
-# when sv_ents_hw.rs or the harness changes.  HARNESS_CASES sets the case
+# Not part of check-rust-sv-main.sh (it rewrites tracked sources); run it
+# when either module or the harness changes. HARNESS_CASES sets the case
 # count per run (default 50000).  Needs perl, cargo, cc -- run inside
 # `nix develop`.
 #
@@ -37,42 +37,46 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
-src="$crate/src/sv_ents_hw.rs"
+host="$crate/src/sv_ents_hw.rs"
+walk="$crate/src/sv_fat_pvs.rs"
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
-orig="$work/sv_ents_hw.rs.orig"
-cp "$src" "$orig"
-trap 'cp "$orig" "$src"' EXIT
+sources=("$host" "$walk")
+for file in "${sources[@]}"; do cp "$file" "$work/"; done
+restore() {
+	for file in "${sources[@]}"; do cp "$work/${file##*/}" "$file"; done
+}
+trap restore EXIT
 export HARNESS_CASES="${HARNESS_CASES:-50000}"
 export HARNESS_FAIL_FAST=1
 
-# kind|name|perl -0 substitution.  kind is KILL (must be a MISMATCH),
+# kind|name|perl -0 substitution. KILL and WALK (shared traversal) must mismatch,
 # EQUIVALENT (must survive; proof above) or CONTROL (must survive).
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
-	'CONTROL|a comment changes|s/if this is a leaf, accumulate the pvs bits/if this is a leaf, gather the pvs bits/'
+	'CONTROL|a comment changes|s/the inclusive OR/the bitwise OR/'
 	# the fat PVS walk
-	'KILL|a node with contents 0 is a leaf|s/if contents < 0 \{/if contents <= 0 {/'
-	'KILL|solid leaves read too|s/if contents != hf\(\).contents_solid \{/if true {/'
-	'KILL|only solid leaves read|s/if contents != hf\(\).contents_solid \{/if contents == hf().contents_solid {/'
-	'KILL|PVS asked of another model|s/Mod_LeafPVS\(node, World_SvWorldModel\(\)\)/Mod_LeafPVS(node, core::ptr::null_mut())/'
-	'KILL|one byte too many ORed|s/while i < n \{/while i <= n {/'
-	'KILL|one byte too few ORed|s/while i < n \{/while i < n - 1 {/'
-	'KILL|PVS copied, not ORed|s/\*fat.add\(i as usize\) \|= \*pvs/*fat.add(i as usize) = *pvs/'
-	'KILL|8 units in front goes one way|s/if d > 8.0 \{/if d >= 8.0 {/'
-	'KILL|8 units behind goes one way|s/\} else if d < -8.0 \{/} else if d <= -8.0 {/'
-	'KILL|a 16-unit window|s/if d > 8.0 \{/if d > 16.0 {/'
-	'KILL|front goes back|s/if d > 8.0 \{\n            node = \*children;/if d > 8.0 {\n            node = *children.add(1);/'
-	'KILL|back goes front|s/\} else if d < -8.0 \{\n            node = \*children.add\(1\);/} else if d < -8.0 {\n            node = *children;/'
-	'KILL|straddling goes back only|s/\n            add_to_fat_pvs\(org, \*children\);\n/\n/'
-	'KILL|plane z ignored|s/ \+ \*org.add\(2\) \* \*plane.add\(2\)\)/)/'
-	'KILL|distance added|s/            - \*plane.add\(3\);/            + *plane.add(3);/'
-	'KILL|dot product grouped right|s/\(\*org \* \*plane \+ \*org.add\(1\) \* \*plane.add\(1\) \+ \*org.add\(2\) \* \*plane.add\(2\)\)/(*org * *plane + (*org.add(1) * *plane.add(1) + *org.add(2) * *plane.add(2)))/'
+	'WALK|a node with contents 0 is a leaf|s/if contents < 0 \{/if contents <= 0 {/'
+	'WALK|solid leaves read too|s/if contents != solid \{/if true {/'
+	'WALK|only solid leaves read|s/if contents != solid \{/if contents == solid {/'
+	'WALK|PVS asked of another model|s/Mod_LeafPVS\(node, world\)/Mod_LeafPVS(node, core::ptr::null_mut())/'
+	'WALK|first row mixed with stale bits|s/if !filled \{/if false {/'
+	'WALK|last byte not ORed|s/zip\(row\)/zip(\&row[..row.len() - 1])/'
+	'WALK|PVS copied, not ORed|s/\Q*dst |= *src;\E/*dst = *src;/'
+	'WALK|8 units in front goes one way|s/if d > 8.0 \{/if d >= 8.0 {/'
+	'WALK|8 units behind goes one way|s/\} else if d < -8.0 \{/} else if d <= -8.0 {/'
+	'WALK|a 16-unit window|s/if d > 8.0 \{/if d > 16.0 {/'
+	'WALK|front goes back|s/if d > 8.0 \{\n            node = \*children;/if d > 8.0 {\n            node = *children.add(1);/'
+	'WALK|back goes front|s/\} else if d < -8.0 \{\n            node = \*children.add\(1\);/} else if d < -8.0 {\n            node = *children;/'
+	'WALK|straddling goes back only|s/\n            filled = walk\(org, world, solid, \*children, fat, filled\);\n/\n/'
+	'WALK|plane z ignored|s/ \+ \*org.add\(2\) \* \*plane.add\(2\)\)/)/'
+	'WALK|distance added|s/- \*plane.add\(3\);/+ *plane.add(3);/'
+	'WALK|dot product grouped right|s/\(\*org \* \*plane \+ \*org.add\(1\) \* \*plane.add\(1\) \+ \*org.add\(2\) \* \*plane.add\(2\)\)/(*org * *plane + (*org.add(1) * *plane.add(1) + *org.add(2) * *plane.add(2)))/'
 	# SV_FatPVS
 	'KILL|fatbytes rounds to 8 leafs|s/wrapping_add\(31\) >> 3/wrapping_add(7) >> 3/'
 	'KILL|fatbytes in 16-bit units|s/wrapping_add\(31\) >> 3/wrapping_add(31) >> 4/'
-	'KILL|one byte short cleared|s/write_bytes\(SvEntsHw_FatPvs\(\), 0, n as usize\)/write_bytes(SvEntsHw_FatPvs(), 0, n as usize - 1)/'
-	'KILL|fatbytes not recorded|s/\n    \*\(&raw mut FATBYTES\) = n;\n/\n/'
+	'WALK|one byte short cleared|s/\Qfat.fill(0);\E/fat[1..].fill(0);/'
+	'WALK|first row flag lost on return|s/return true;/return false;/'
 	'KILL|the guard one byte loose|s/if n as u32 as usize > hf\(\).fatpvs_size \{/if n as u32 as usize > hf().fatpvs_size + 1 {/'
 	'KILL|the guard one byte tight|s/if n as u32 as usize > hf\(\).fatpvs_size \{/if n as u32 as usize >= hf().fatpvs_size {/'
 	'KILL|the guard message|s/fat PVS bytes, more than/fat PVS bytes, over/'
@@ -128,6 +132,10 @@ for n in "${sel[@]}"; do
 	m="${mutants[$((n - 1))]}"
 	kind="${m%%|*}"; rest="${m#*|}"
 	name="${rest%%|*}"; sub="${rest#*|}"
+	restore
+	src=$host
+	if [ "$kind" = WALK ]; then src=$walk; kind=KILL; fi
+	orig="$work/${src##*/}"
 	perl -0pe "$sub" "$orig" >"$src"
 	if cmp -s "$src" "$orig"; then
 		echo "BROKEN MUTANT #$n (no change): $name" >&2
@@ -159,7 +167,6 @@ for n in "${sel[@]}"; do
 	*) bad=$((bad + 1)); echo "UNEXPECTED #$n [$kind]: $name -- $verdict ${why}" ;;
 	esac
 done
-cp "$orig" "$src"
 echo "mutants: ${#sel[@]} run, $killed killed, $equivalent equivalent, $bad unexpected"
 [ "$bad" -eq 0 ] || { echo "FAIL: $bad mutant(s) did not behave as declared" >&2; exit 1; }
 echo "PASS"

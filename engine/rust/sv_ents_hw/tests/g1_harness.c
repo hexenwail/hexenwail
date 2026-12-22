@@ -218,6 +218,7 @@ static vec3_t	view;
 byte *Mod_LeafPVS (mleaf_t *leaf, qmodel_t *model)
 {
 	static byte	nodepvs[BIGPVS];	/* zeros: a node has no PVS row */
+	static byte	scratch[PVSROW];
 	mnode_t		*node = (mnode_t *) leaf;
 	int		i = (int) (leaf - leafs);
 
@@ -233,7 +234,11 @@ byte *Mod_LeafPVS (mleaf_t *leaf, qmodel_t *model)
 		fprintf (stderr, "harness bug: Mod_LeafPVS on something neither a node nor a leaf\n");
 		abort ();
 	}
-	return use_bigpvs ? bigpvs : leafpvs[i];
+	/* Like Mod_LeafPVS, overwrite the previous row on each lookup. */
+	if (use_bigpvs)
+		return bigpvs;
+	memcpy (scratch, leafpvs[i], PVSROW);
+	return scratch;
 }
 
 static void gen_plane (mplane_t *p)
@@ -610,6 +615,38 @@ static void tally_packed (int twice, const int *rets)
 
 /* --- the directed cases ------------------------------------------------------- */
 
+/* At either edge both branches must contribute, in front-to-back order.
+ * The second split visits the first leaf again after a different scratch row. */
+static void directed_split (long i, float distance, int solid)
+{
+	int j;
+
+	VectorClear (view);
+	view[0] = distance;
+	memset (&world, 0, sizeof (world));
+	world.nodes = nodes;
+	world.numleafs = nleafs = 2;
+	sv.worldmodel = &world;
+	for (j = 0; j < 2; j++)
+	{
+		leafs[j].contents = solid ? CONTENTS_SOLID : CONTENTS_EMPTY;
+		memset (leafpvs[j], 1 << j, PVSROW);
+		memset (&planes[j], 0, sizeof (planes[j]));
+		planes[j].normal[j] = 1;
+		nodes[j].contents = 0;
+		nodes[j].plane = &planes[j];
+		nodes[j].children[0] = (mnode_t *) &leafs[j];
+	}
+	nodes[0].children[1] = &nodes[1];
+	nodes[1].children[1] = (mnode_t *) &leafs[0];
+	memset (c_fatpvs, 0xa5, sizeof (c_fatpvs));
+	memset (SvEntsHw_FatPvs (), 0xa5, sizeof (c_fatpvs));
+	if ((fat_side (SIDE_C) | fat_side (SIDE_RUST)) || fatal_hit[SIDE_C]
+	    || !same_fat (SIDE_C, SIDE_RUST) || c_fatpvs[0] != (solid ? 0 : 3)
+	    || strcmp (logs[SIDE_C], solid ? "" : "PVS 0\nPVS 1\nPVS 0\n"))
+		mismatch (i, "directed: repeated leaf at split boundary or solid-only tree");
+}
+
 /* numleafs at the buffer's edge: both sides, all 8191 bytes */
 static void directed_full (long i)
 {
@@ -756,6 +793,9 @@ int main (int argc, char **argv)
 			break;
 	}
 
+	directed_split (i, 8.0f, 0);
+	directed_split (i, -8.0f, 0);
+	directed_split (i, 0.0f, 1);
 	directed_full (i);
 	directed_past (i, MAX_MAP_LEAFS - 30);	/* 65505: 8192 bytes */
 	directed_past (i, MAX_MAP_LEAFS);
@@ -775,6 +815,6 @@ int main (int argc, char **argv)
 		printf ("sv_ents_hw differential harness (hw): FAIL (%ld mismatch(es))\n", mismatches);
 		return 1;
 	}
-	printf ("sv_ents_hw differential harness (hw): PASS (%ld cases and 4 directed, byte for byte: the fat PVS and its Mod_LeafPVS calls, SV_AddMissileUpdate's answers, the message, cursize, overflowed, console and fatal calls)\n", i);
+	printf ("sv_ents_hw differential harness (hw): PASS (%ld cases and 7 directed, byte for byte: the fat PVS and its Mod_LeafPVS calls, SV_AddMissileUpdate's answers, the message, cursize, overflowed, console and fatal calls)\n", i);
 	return 0;
 }
