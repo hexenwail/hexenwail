@@ -669,18 +669,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 } else {
                     let num_leafs = *ent.add(w.edict_num_leafs).cast::<c_int>();
                     // A full list may have overflowed: send without probing the PVS.
-                    if num_leafs < w.max_ent_leafs {
-                        let leafnums = ent.add(w.edict_leafnums).cast::<c_int>();
-                        let mut i = 0;
-                        while i < num_leafs {
-                            let l = *leafnums.add(i as usize);
-                            if (*pvs.offset((l >> 3) as isize) as c_int) & (1 << (l & 7)) != 0 {
-                                break;
-                            }
-                            i += 1;
-                        }
-                        do_remove = i == num_leafs;
-                    }
+                    do_remove = num_leafs < w.max_ent_leafs && !visibility::touches_pvs(ent, pvs);
                 }
             }
 

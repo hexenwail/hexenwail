@@ -740,6 +740,7 @@ enum {
 				 * NaN-boxed other entity is the last bin */
 	DIR_NAN_VIEW,		/* the client's origin NaN, so every other key
 				 * is NaN, measured from a NaN org */
+	DIR_VISIBILITY,
 	NDIRECTED
 };
 
@@ -892,6 +893,21 @@ static void directed_scenario (scenario_t *sc, int d)
 	ent = edict (DIR_TEST);
 	switch (d)
 	{
+	case DIR_VISIBILITY:
+		/* Only bit 9 is visible. Empty and missed lists drop; a negative
+		 * count, an overflowed list and a late match must survive. */
+		world.numleafs = 16;
+		world.nodes = (mnode_t *) &leafs[0];
+		leafs[0].contents = CONTENTS_EMPTY;
+		memset (leafpvs[0], 0, sizeof (leafpvs[0]));
+		leafpvs[0][1] = 2;
+		edict (2)->num_leafs = 0;
+		edict (3)->num_leafs = -1;
+		/* Edict 4 retains a full list of invisible leaves. */
+		edict (5)->num_leafs = 2;
+		edict (5)->leafnums[1] = 9;
+		edict (6)->num_leafs = 1;
+		return;
 	case DIR_ORIGIN_POS:
 	case DIR_ORIGIN_NEG:
 		/* The origin is sent when the delta is outside +/-0.1 as a

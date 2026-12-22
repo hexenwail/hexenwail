@@ -60,3 +60,21 @@ unsafe fn walk(
         }
     }
 }
+
+// Preserve the C loop's final i != n: a zero count is hidden, a negative
+// count is visible. Only H2 bypasses the test for a full list.
+#[inline(always)]
+pub(super) unsafe fn touches_pvs(ent: *const u8, pvs: *const u8) -> bool {
+    let w = facts();
+    let n = *ent.add(w.edict_num_leafs).cast::<c_int>();
+    let leafnums = ent.add(w.edict_leafnums).cast::<c_int>();
+    let mut i: c_int = 0;
+    while i < n {
+        let l = *leafnums.add(i as usize);
+        if *pvs.wrapping_offset((l >> 3) as isize) as c_int & (1 << (l & 7)) != 0 {
+            break;
+        }
+        i += 1;
+    }
+    i != n
+}
