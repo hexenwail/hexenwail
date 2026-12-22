@@ -336,6 +336,14 @@ jobs:
             engine/tests/qplayer_route_test.c
           ./qplayer_route_test gamecode/hc/h2/*.hc
 
+      - name: Unit test H2 playerclass requests
+        run: |
+          set -euo pipefail
+          nix develop --command cc -std=gnu11 -Wall -Wextra -Werror -DSERVERONLY \
+            -Iengine/hexen2 -Iengine/h2shared -Icommon -Iengine/rust \
+            -o host_class_test engine/tests/host_class_test.c
+          ./host_class_test
+
       - name: Unit test SV_CheckBottom corner box
         run: |
           set -euo pipefail
