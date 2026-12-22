@@ -31,10 +31,11 @@ cc "${inc[@]}" "${flags[@]}" "${renames[@]}" \
   -Dnet_drivers=c_net_drivers -Dnet_landrivers=c_net_landrivers \
   -Dnet_numdrivers=c_net_numdrivers -Dnet_numlandrivers=c_net_numlandrivers \
   -c "$engine/hexen2/net_bsd.c" -o "$work/bsd.o"
+cc "${inc[@]}" "${flags[@]}" -c "$engine/rust/net_udp_socket_target.c" -o "$work/udp_socket.o"
 cc "${inc[@]}" "${flags[@]}" -c "$engine/rust/net_udp_h2_target.c" -o "$work/udp_target.o"
 cc "${inc[@]}" "${flags[@]}" -c "$here/diff_harness.c" -o "$work/harness.o"
 cc -o "$work/diff_harness" "$work/harness.o" "$work/loop.o" "$work/udp.o" "$work/bsd.o" \
-  "$work/udp_target.o" "$lib" -lm
+  "$work/udp_target.o" "$work/udp_socket.o" "$lib" -lm
 # A watchdog, in case a fixture deadlocks on a socket read.  timeout(1) is GNU
 # coreutils and macOS ships no /usr/bin/timeout, which is how the first macOS
 # run of this harness died with 127 after compiling everything.  Homebrew's

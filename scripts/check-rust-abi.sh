@@ -38,7 +38,6 @@ mkdir -p "$work"
 # into an engine binary. It covers the fields across all three feature sets.
 features=hashindex,mathlib,sizebuf,crc,link_ops,msg_io,info_str,strlcpy,strlcat,huffman,wad,cvar,cmd,zone,quakefs,net_udp_hw,net_chan,world_trace,world_hull,world_link,world_move,sv_phys,sv_phys_push,sv_phys_walk,sv_phys_move,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,sv_ents_hw,sv_main_hw
 
-extra_c=()
 if [ "$mode" = wasm ]; then
 	tools=(cargo emcc node)
 	target=(--target wasm32-unknown-emscripten)
@@ -51,6 +50,8 @@ if [ "$mode" = wasm ]; then
 	exe="$work/abi_layout.js"
 	run=(node "$exe")
 else
+	# The native probe links the HW transport, including its OS socket facts.
+	extra_c=("$crate/net_udp_socket_target.c")
 	tools=(cargo cc)
 	target=()
 	lib="$work/target/release/libengine_rs.a"

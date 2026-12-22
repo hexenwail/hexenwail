@@ -110,6 +110,8 @@ derived_map() {
 	engine/rust/src/net_lifecycle_h2.rs       engine/rust/net_lifecycle_h2/tests/original.c
 	engine/rust/src/net_loop_h2.rs           engine/hexen2/net_loop.c
 	engine/rust/src/net_udp_h2.rs            engine/hexen2/net_udp.c
+	engine/rust/src/net_udp_socket.rs        engine/hexen2/net_udp.c
+	engine/rust/src/net_udp_socket.rs        engine/hexenworld/shared/net_udp.c
 	engine/rust/src/net_udp_hw.rs        engine/hexenworld/shared/net_udp.c
 	engine/rust/src/movement.rs          engine/hexenworld/shared/pmove.c
 	engine/rust/src/pmove.rs             engine/hexenworld/shared/pmove.c

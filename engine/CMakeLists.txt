@@ -1010,11 +1010,9 @@ elseif(UNIX)
 
     # Hexen II's driver tables, loopback and UDP land driver are Rust on every
     # Unix now, not just Linux; net_bsd.c and net_udp.c are harness-only
-    # originals.  The platform facts the port used to leave in C -- the socket
-    # constants, the ioctl requests, the errno values and the sockaddr_in
-    # family offset -- come from engine/rust/net_udp_h2_target.c, which is
-    # attached with the feature.  Windows is a different transport
-    # (net_win.c/net_wins.c) and still C.
+    # originals. Shared socket facts and H2-only scan/option values come
+    # from net_udp_socket_target.c and net_udp_h2_target.c respectively.
+    # Windows is a different transport (net_win.c/net_wins.c) and still C.
 
     # System
     list(APPEND PLATFORM_SOURCES
@@ -1390,6 +1388,9 @@ function(engine_rs_attach tgt variant)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_main_hw_target.c)
     endif()
 
+    if(net_udp_h2 IN_LIST ARGN OR net_udp_hw IN_LIST ARGN)
+        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/net_udp_socket_target.c)
+    endif()
     list(FIND ARGN net_udp_h2 _h2_udp_feature)
     if(NOT WIN32 AND _h2_udp_feature GREATER -1)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/net_udp_h2_target.c)

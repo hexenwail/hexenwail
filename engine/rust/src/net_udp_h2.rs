@@ -3,18 +3,15 @@
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// Portability: every value this driver used to take from the Linux headers is
-// read from the platform through net_udp_h2_target.c -- the socket constants,
-// the two ioctl requests, the errno values, and the offset and width of the
-// address family inside sockaddr_in, which moves under HAVE_SA_LEN.  There is
-// no target_os list here; the only cfg is the macOS hostname workaround, which
-// is a deliberate behaviour in the C original rather than an ABI fact.
+// The two Rust transports share net_udp_socket and the platform facts from
+// net_udp_socket_target.c. H2-only broadcast, interface scanning and host
+// errors use net_udp_h2_target.c. The macOS hostname workaround is policy
+// from the original, not an ABI difference.
 
 use core::ffi::{c_char, c_int, c_ulong, c_void, CStr};
 use core::ptr;
 use crate::net_loop_h2::{QSockAddr, QSOCKADDR_SIZE};
-
-const INVALID_SOCKET: c_int = -1;
+use crate::net_udp_socket::{self as sys, ioctl, inet_addr, inet_ntoa, HostEnt, INVALID_SOCKET};
 
 #[repr(C)]
 struct QuakeParmsC {
@@ -22,32 +19,12 @@ struct QuakeParmsC {
     argc: c_int, argv: *mut *mut c_char,
 }
 
-#[repr(C)]
-struct HostEnt {
-    name: *mut c_char, aliases: *mut *mut c_char,
-    addr_type: c_int, length: c_int, addresses: *mut *mut u8,
-}
-
-/* The platform facts.  See net_udp_h2_target.c for what each one is and why it
- * is a call rather than a constant in this file. */
+/* H2-only platform facts. */
 extern "C" {
-    fn H2UDP_AF_INET() -> c_int;
-    fn H2UDP_SOCK_DGRAM() -> c_int;
-    fn H2UDP_IPPROTO_UDP() -> c_int;
     fn H2UDP_SOL_SOCKET() -> c_int;
     fn H2UDP_SO_BROADCAST() -> c_int;
-    fn H2UDP_FIONBIO() -> c_ulong;
     fn H2UDP_FIONREAD() -> c_ulong;
-    fn H2UDP_EWOULDBLOCK() -> c_int;
-    fn H2UDP_ECONNREFUSED() -> c_int;
-    fn H2UDP_errno_ptr() -> *mut c_int;
-    fn H2UDP_strerror(err: c_int) -> *const c_char;
     fn H2UDP_host_error_string() -> *const c_char;
-    fn H2UDP_sockaddr_in_sizeof() -> c_int;
-    fn H2UDP_sockaddr_in_family_offset() -> c_int;
-    fn H2UDP_sockaddr_family_size() -> c_int;
-    fn H2UDP_sockaddr_in_port_offset() -> c_int;
-    fn H2UDP_sockaddr_in_addr_offset() -> c_int;
     fn H2UDP_has_ifscan() -> c_int;
     fn H2UDP_SIOCGIFCONF() -> c_ulong;
     fn H2UDP_SIOCGIFADDR() -> c_ulong;
@@ -64,21 +41,8 @@ extern "C" {
     static mut my_tcpip_address: [c_char; 64];
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
-    fn socket(domain: c_int, ty: c_int, proto: c_int) -> c_int;
-    fn ioctl(fd: c_int, req: c_ulong, ...) -> c_int;
-    fn bind(fd: c_int, addr: *const QSockAddr, len: u32) -> c_int;
-    fn close(fd: c_int) -> c_int;
-    fn sendto(fd: c_int, buf: *const u8, len: usize, flags: c_int,
-        addr: *const QSockAddr, addrlen: u32) -> isize;
-    fn recvfrom(fd: c_int, buf: *mut u8, len: usize, flags: c_int,
-        addr: *mut QSockAddr, addrlen: *mut u32) -> isize;
-    fn getsockname(fd: c_int, addr: *mut QSockAddr, len: *mut u32) -> c_int;
     fn setsockopt(fd: c_int, level: c_int, name: c_int, value: *const c_void, len: u32) -> c_int;
-    fn gethostname(buf: *mut c_char, len: usize) -> c_int;
-    fn gethostbyname(name: *const c_char) -> *mut HostEnt;
     fn gethostbyaddr(addr: *const u8, len: u32, kind: c_int) -> *mut HostEnt;
-    fn inet_addr(name: *const c_char) -> u32;
-    fn inet_ntoa(addr: u32) -> *const c_char;
     fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_char;
     fn strncpy(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char;
     fn strrchr(s: *const c_char, c: c_int) -> *mut c_char;
@@ -95,58 +59,44 @@ static mut MY_ADDR: u32 = 0;
 static mut LOCAL_ADDR: u32 = !0;
 static mut BIND_ADDR: u32 = !0;
 
-/* --- the sockaddr_in / qsockaddr view ------------------------------------ *
- *
- * One 16-byte region, read at the offsets the C headers give.  The family is
- * the only member whose position moves, so it is the only one that needs the
- * width as well as the offset. */
+// The C shim checks the fixed offsets and supplies the variable family
+// layout. A qsockaddr need not have the alignment of a sockaddr_in.
+const PORT_OFFSET: usize = core::mem::offset_of!(sys::SockAddrIn, sin_port);
+const IP_OFFSET: usize = core::mem::offset_of!(sys::SockAddrIn, sin_addr);
+const _: () = assert!(core::mem::size_of::<sys::SockAddrIn>() == QSOCKADDR_SIZE);
+
 #[inline]
 unsafe fn family(addr: *const QSockAddr) -> i16 {
-    let p = (*addr).storage.as_ptr().add(H2UDP_sockaddr_in_family_offset() as usize);
-    if H2UDP_sockaddr_family_size() == 1 {
-        *p as i16
+    let p = (*addr).storage.as_ptr();
+    if sys::NetUDP_FamilyOffset == 1 {
+        *p.add(1) as i16
     } else {
         ptr::read_unaligned(p.cast::<i16>())
     }
 }
 #[inline]
-unsafe fn set_family(addr: *mut QSockAddr, value: i16) {
-    let p = (*addr).storage.as_mut_ptr().add(H2UDP_sockaddr_in_family_offset() as usize);
-    if H2UDP_sockaddr_family_size() == 1 {
-        *p = value as u8;
-    } else {
-        ptr::write_unaligned(p.cast::<i16>(), value);
-    }
-}
-#[inline]
 unsafe fn port(addr: *const QSockAddr) -> u16 {
-    ptr::read_unaligned((*addr).storage.as_ptr()
-        .add(H2UDP_sockaddr_in_port_offset() as usize).cast::<u16>())
+    ptr::read_unaligned((*addr).storage.as_ptr().add(PORT_OFFSET).cast::<u16>())
 }
 #[inline]
 unsafe fn set_port(addr: *mut QSockAddr, value: u16) {
-    ptr::write_unaligned((*addr).storage.as_mut_ptr()
-        .add(H2UDP_sockaddr_in_port_offset() as usize).cast::<u16>(), value);
+    ptr::write_unaligned((*addr).storage.as_mut_ptr().add(PORT_OFFSET).cast::<u16>(), value);
 }
 #[inline]
 unsafe fn ip(addr: *const QSockAddr) -> u32 {
-    ptr::read_unaligned((*addr).storage.as_ptr()
-        .add(H2UDP_sockaddr_in_addr_offset() as usize).cast::<u32>())
+    ptr::read_unaligned((*addr).storage.as_ptr().add(IP_OFFSET).cast::<u32>())
 }
 #[inline]
 unsafe fn set_ip(addr: *mut QSockAddr, value: u32) {
-    ptr::write_unaligned((*addr).storage.as_mut_ptr()
-        .add(H2UDP_sockaddr_in_addr_offset() as usize).cast::<u32>(), value);
+    ptr::write_unaligned((*addr).storage.as_mut_ptr().add(IP_OFFSET).cast::<u32>(), value);
 }
-#[inline]
-unsafe fn sockaddr_addrlen() -> u32 { H2UDP_sockaddr_in_sizeof() as u32 }
 
 /* The C memsets a fresh sockaddr_in and then sets sin_family; sin_len stays
  * zero on the platforms that have one, which is what the original does. */
 #[inline]
 unsafe fn empty_addr() -> QSockAddr {
     let mut addr = QSockAddr::zeroed();
-    set_family(&raw mut addr, H2UDP_AF_INET() as i16);
+    sys::set_family(addr.storage.as_mut_ptr());
     addr
 }
 
@@ -158,7 +108,7 @@ fn host(v: u16) -> u16 { u16::from_be(v) }
 fn network32(v: u32) -> u32 { v.to_be() }
 
 #[inline]
-unsafe fn error_string() -> *const c_char { H2UDP_strerror(*H2UDP_errno_ptr()) }
+unsafe fn error_string() -> *const c_char { sys::error_string(sys::last_error()) }
 
 #[inline]
 unsafe fn parm_value(option: *const c_char) -> *const c_char {
@@ -199,8 +149,7 @@ unsafe fn scan_interface(fd: c_int, ifname: *mut c_char) -> c_int {
     // ifr_addr is a sockaddr; sin_addr sits at the same offset inside it as it
     // does inside sockaddr_in, and is read no further apart than that on the
     // platforms the engine builds for.
-    let addr_offset = H2UDP_ifreq_addr_offset() as usize
-        + H2UDP_sockaddr_in_addr_offset() as usize;
+    let addr_offset = H2UDP_ifreq_addr_offset() as usize + IP_OFFSET;
     #[repr(C)]
     struct IfConf { len: c_int, buf: *mut u8 }
     let mut buf = [0u8; 8192];
@@ -230,7 +179,7 @@ pub unsafe extern "C" fn UDP_Init() -> c_int {
     if COM_CheckParm(c"-noudp".as_ptr()) != 0 { return INVALID_SOCKET; }
     MY_ADDR = network32(0x7f000001);
     let mut hostname = [0 as c_char; 256];
-    if gethostname(hostname.as_mut_ptr(), hostname.len()) != 0 {
+    if !sys::host_name(&mut hostname) {
         CON_Printf(4, c"%s: WARNING: gethostname failed (%s)\n".as_ptr(),
             c"UDP_Init".as_ptr(), error_string());
     } else {
@@ -243,11 +192,11 @@ pub unsafe extern "C" fn UDP_Init() -> c_int {
             CON_Printf(4, c"%s: skipping gethostbyname for %s\n".as_ptr(),
                 c"UDP_Init".as_ptr(), hostname.as_ptr());
         } else {
-            let local = gethostbyname(hostname.as_ptr());
+            let local = sys::gethostbyname(hostname.as_ptr());
             if local.is_null() {
                 CON_Printf(4, c"%s: WARNING: gethostbyname failed (%s)\n".as_ptr(),
                     c"UDP_Init".as_ptr(), H2UDP_host_error_string());
-            } else if (*local).addr_type != H2UDP_AF_INET() {
+            } else if (*local).addr_type != sys::NetUDP_AF_INET {
                 CON_Printf(4, c"%s: address from gethostbyname not IPv4\n".as_ptr(),
                     c"UDP_Init".as_ptr());
             } else {
@@ -285,7 +234,7 @@ pub unsafe extern "C" fn UDP_Init() -> c_int {
     if ifname[0] == 0 {
         CON_Printf(4, c"UDP, Local address: %s\n".as_ptr(), inet_ntoa(MY_ADDR));
     }
-    set_family(&raw mut BROADCAST_ADDR, H2UDP_AF_INET() as i16);
+    sys::set_family((&raw mut BROADCAST_ADDR).cast());
     set_ip(&raw mut BROADCAST_ADDR, u32::MAX);
     set_port(&raw mut BROADCAST_ADDR, network(net_hostport as u16));
     let mut addr = QSockAddr::zeroed();
@@ -320,16 +269,15 @@ pub unsafe extern "C" fn UDP_Listen(state: c_int) {
 
 #[no_mangle]
 pub unsafe extern "C" fn UDP_OpenSocket(port: c_int) -> c_int {
-    let fd = socket(H2UDP_AF_INET(), H2UDP_SOCK_DGRAM(), H2UDP_IPPROTO_UDP());
+    let fd = sys::open_socket();
     if fd == INVALID_SOCKET {
         CON_Printf(4, c"%s: %s\n".as_ptr(), c"UDP_OpenSocket".as_ptr(), error_string());
         return INVALID_SOCKET;
     }
-    let mut yes: c_int = 1;
     let mut addr = empty_addr();
     set_ip(&raw mut addr, if BIND_ADDR != u32::MAX { BIND_ADDR } else { 0 });
     set_port(&raw mut addr, network(port as u16));
-    if ioctl(fd, H2UDP_FIONBIO(), &mut yes) != -1 && bind(fd, &addr, sockaddr_addrlen()) == 0 {
+    if sys::set_nonblocking(fd) && sys::bind_socket(fd, (&raw const addr).cast()) {
         return fd;
     }
     CON_Printf(4, c"%s: %s\n".as_ptr(), c"UDP_OpenSocket".as_ptr(), error_string());
@@ -340,7 +288,7 @@ pub unsafe extern "C" fn UDP_OpenSocket(port: c_int) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn UDP_CloseSocket(fd: c_int) -> c_int {
     if fd == BROADCAST_SOCKET { BROADCAST_SOCKET = 0; }
-    close(fd)
+    sys::close_socket(fd)
 }
 
 #[no_mangle]
@@ -355,31 +303,29 @@ pub unsafe extern "C" fn UDP_CheckNewConnections() -> c_int {
     }
     if available != 0 { return ACCEPT_SOCKET; }
     let mut from = empty_addr();
-    let mut fromlen: u32 = sockaddr_addrlen();
     let mut buf = [0u8; 1];
-    recvfrom(ACCEPT_SOCKET, buf.as_mut_ptr(), 0, 0, &mut from, &mut fromlen);
+    sys::recv_from(ACCEPT_SOCKET, buf.as_mut_ptr(), 0, (&raw mut from).cast());
     INVALID_SOCKET
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn UDP_Read(fd: c_int, buf: *mut u8, len: c_int, addr: *mut QSockAddr) -> c_int {
-    let mut addrlen = sockaddr_addrlen();
-    let ret = recvfrom(fd, buf, len as usize, 0, addr, &mut addrlen) as c_int;
-    if ret == -1 {
-        let err = *H2UDP_errno_ptr();
-        if err == H2UDP_EWOULDBLOCK() || err == H2UDP_ECONNREFUSED() { return 0; }
-        CON_Printf(6, c"%s, recvfrom: %s\n".as_ptr(), c"UDP_Read".as_ptr(), H2UDP_strerror(err));
+    let ret = sys::recv_from(fd, buf, len, addr.cast());
+    if ret == sys::SOCKET_ERROR {
+        let err = sys::last_error();
+        if err == sys::EWOULDBLOCK_ERR || err == sys::ECONNREFUSED_ERR { return 0; }
+        CON_Printf(6, c"%s, recvfrom: %s\n".as_ptr(), c"UDP_Read".as_ptr(), sys::error_string(err));
     }
     ret
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn UDP_Write(fd: c_int, buf: *mut u8, len: c_int, addr: *mut QSockAddr) -> c_int {
-    let ret = sendto(fd, buf, len as usize, 0, addr, sockaddr_addrlen()) as c_int;
-    if ret == -1 {
-        let err = *H2UDP_errno_ptr();
-        if err == H2UDP_EWOULDBLOCK() { return 0; }
-        CON_Printf(6, c"%s, sendto: %s\n".as_ptr(), c"UDP_Write".as_ptr(), H2UDP_strerror(err));
+    let ret = sys::send_to(fd, buf, len, addr.cast());
+    if ret == sys::SOCKET_ERROR {
+        let err = sys::last_error();
+        if err == sys::EWOULDBLOCK_ERR { return 0; }
+        CON_Printf(6, c"%s, sendto: %s\n".as_ptr(), c"UDP_Write".as_ptr(), sys::error_string(err));
     }
     ret
 }
@@ -419,7 +365,7 @@ pub unsafe extern "C" fn UDP_AddrToString(addr: *mut QSockAddr) -> *const c_char
 pub unsafe extern "C" fn UDP_StringToAddr(string: *const c_char, addr: *mut QSockAddr) -> c_int {
     let (mut a, mut b, mut c, mut d, mut p) = (0i32, 0i32, 0i32, 0i32, 0i32);
     sscanf(string, c"%d.%d.%d.%d:%d".as_ptr(), &mut a, &mut b, &mut c, &mut d, &mut p);
-    set_family(addr, H2UDP_AF_INET() as i16);
+    sys::set_family(addr.cast());
     set_ip(addr, network32(((a as u32) << 24) | ((b as u32) << 16) | ((c as u32) << 8) | d as u32));
     set_port(addr, network(p as u16));
     0
@@ -428,8 +374,7 @@ pub unsafe extern "C" fn UDP_StringToAddr(string: *const c_char, addr: *mut QSoc
 #[no_mangle]
 pub unsafe extern "C" fn UDP_GetSocketAddr(fd: c_int, addr: *mut QSockAddr) -> c_int {
     ptr::write_bytes((*addr).storage.as_mut_ptr(), 0, QSOCKADDR_SIZE);
-    let mut addrlen = sockaddr_addrlen();
-    getsockname(fd, addr, &mut addrlen);
+    sys::get_sock_name(fd, addr.cast());
     if LOCAL_ADDR != u32::MAX {
         set_ip(addr, LOCAL_ADDR);
     } else if ip(addr) == 0 || ip(addr) == network32(0x7f000001) {
@@ -440,8 +385,7 @@ pub unsafe extern "C" fn UDP_GetSocketAddr(fd: c_int, addr: *mut QSockAddr) -> c
 
 #[no_mangle]
 pub unsafe extern "C" fn UDP_GetNameFromAddr(addr: *mut QSockAddr, name: *mut c_char) -> c_int {
-    let hostent = gethostbyaddr((*addr).storage.as_ptr()
-        .add(H2UDP_sockaddr_in_addr_offset() as usize), 4, H2UDP_AF_INET());
+    let hostent = gethostbyaddr((*addr).storage.as_ptr().add(IP_OFFSET), 4, sys::NetUDP_AF_INET);
     if !hostent.is_null() {
         strncpy(name, (*hostent).name, 63);
     } else {
@@ -479,7 +423,7 @@ unsafe fn partial_address(name: *const c_char, addr: *mut QSockAddr) -> c_int {
     } else {
         net_hostport as u16
     };
-    set_family(addr, H2UDP_AF_INET() as i16);
+    sys::set_family(addr.cast());
     set_port(addr, network(p));
     set_ip(addr, (MY_ADDR & network32(mask)) | network32(entry_ip));
     0
@@ -488,9 +432,9 @@ unsafe fn partial_address(name: *const c_char, addr: *mut QSockAddr) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn UDP_GetAddrFromName(name: *const c_char, addr: *mut QSockAddr) -> c_int {
     if (*name as u8).is_ascii_digit() { return partial_address(name, addr); }
-    let hostent = gethostbyname(name);
+    let hostent = sys::gethostbyname(name);
     if hostent.is_null() { return -1; }
-    set_family(addr, H2UDP_AF_INET() as i16);
+    sys::set_family(addr.cast());
     set_port(addr, network(net_hostport as u16));
     set_ip(addr, ptr::read_unaligned(*(*hostent).addresses as *const u32));
     0

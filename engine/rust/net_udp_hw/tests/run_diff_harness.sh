@@ -61,12 +61,15 @@ cc "${INCS[@]}" "${CFLAGS[@]}" "${CDEFS[@]}" "${RENAME[@]}" \
 
 echo "== compiling the per-target shim and the harness =="
 cc "${INCS[@]}" "${CFLAGS[@]}" "${CDEFS[@]}" \
+	-c "$rust_root/net_udp_socket_target.c" -o "$OUT/net_udp_socket.o"
+cc "${INCS[@]}" "${CFLAGS[@]}" "${CDEFS[@]}" \
 	-c "$rust_root/net_udp_hw_target.c" -o "$OUT/net_udp_target.o"
 cc "${INCS[@]}" "${CFLAGS[@]}" "${CDEFS[@]}" \
 	-c "$here/diff_harness.c" -o "$OUT/diff_harness.o"
 
 echo "== linking both implementations into one binary =="
 cc -o "$OUT/diff_harness" "$OUT/diff_harness.o" "$OUT/net_udp_c.o" \
+	"$OUT/net_udp_socket.o" \
 	"$OUT/net_udp_target.o" "$RUST_LIB" -lm
 
 echo "== running =="
