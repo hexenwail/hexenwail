@@ -78,7 +78,7 @@ use core::ffi::{c_char, c_int, c_long, c_uint};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sv_main_sound::{js_protocol19, write_angle};
 use crate::sizebuf::SizeBufC;
-use crate::c_cast::cvt_c;
+use crate::c_cast::{cvt_c, cvt_c_f64};
 use crate::world_hull::facts;
 
 /// `MAX_CLIENT_STATES` and `MAX_FRAMES`, protocol.h; the harness checks the
@@ -297,23 +297,6 @@ unsafe fn protocol_hexenwail_1() -> c_int {
 #[inline(always)]
 unsafe fn ef() -> &'static SvMainEntsFacts {
     &*(&raw const SvMainEnts_TargetFacts)
-}
-
-/// C's `(int) d` of a double on this target: as cvt_c, for cvttsd2si.
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[inline(always)]
-fn cvt_c_f64(d: f64) -> c_int {
-    if d.is_nan() || d >= 2147483648.0 || d <= -2147483649.0 {
-        c_int::MIN
-    } else {
-        d as c_int
-    }
-}
-
-#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-#[inline(always)]
-fn cvt_c_f64(d: f64) -> c_int {
-    d as c_int
 }
 
 /// C's `(long) f` of a float on this target: as cvt_c, at the width of

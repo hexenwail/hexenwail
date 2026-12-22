@@ -131,6 +131,8 @@ derived_map() {
 	engine/rust/src/sv_main_ents.rs       engine/hexen2/sv_main.c
 	engine/rust/src/sv_main_datagram.rs   engine/hexen2/sv_main.c
 	engine/rust/src/sv_main_connect.rs    engine/hexen2/sv_main.c
+	engine/rust/src/sv_baseline.rs        engine/hexen2/sv_main.c
+	engine/rust/src/sv_baseline.rs        engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_main_inv.rs        engine/hexen2/sv_main.c
 	engine/rust/src/sv_main_spawn.rs      engine/hexen2/sv_main.c
 	engine/rust/src/sv_spawn_edicts.rs    engine/hexen2/sv_main.c
@@ -158,6 +160,8 @@ derived_map() {
 	engine/rust/src/strlcpy.rs            common/strlcpy.c
 	engine/rust/src/wad.rs                engine/h2shared/wad.c
 	engine/rust/src/c_cast.rs             engine/h2shared/world.c
+	engine/rust/src/c_cast.rs             engine/hexen2/sv_main.c
+	engine/rust/src/c_cast.rs             engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/world_hull.rs         engine/h2shared/world.c
 	engine/rust/src/world_link.rs         engine/h2shared/world.c
 	engine/rust/src/world_move.rs         engine/h2shared/world.c

@@ -16,7 +16,7 @@
 // writes the first reliable message: version banner, serverinfo, the
 // precache lists, model effects (GL builds), ex-inventory icons, music,
 // setview and signonnum 1, arming the signon state machine.  Later,
-// SV_CreateBaseline appends one 24-byte svc_spawnbaseline record per
+// SV_CreateBaseline appends one svc_spawnbaseline (20 bytes, 29 with float angles) per
 // visible edict to sv.signon (via SV_ReserveSignonSpace, which seals full
 // buffers and Host_Errors past MAX_SIGNON_BUFFERS), and SV_SendSignonBuffer
 // hands those buffers to each client one per reliable message.  The C
@@ -29,8 +29,8 @@
 //
 // C SEMANTICS KEPT
 //
-//   * `(int)` of a float -- the baseline scale/abslight bytes -- goes
-//     through c_cast.rs's cvt_c, the target's own conversion.
+//   * Baselines convert frame, skin and drawflags from float; scale and
+//     abslight multiply in double before conversion (c_cast.rs).
 //   * `!svent->v.modelindex` is a float truthiness test, as in C.
 //   * The `va("gfx/arti%02d.lmp", id)` comparison and the
 //     `sprintf(message, "%c\nVERSION %4.2f SERVER (%i CRC)", ...)` banner
@@ -65,13 +65,18 @@
 
 use core::ffi::{c_char, c_double, c_int, c_uchar, c_uint, c_ushort, c_void};
 
+use crate::c_cast::cvt_c_f64;
 use crate::msg_io::{
-    MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat,
+    MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat,
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_main_sound::{js_protocol19, write_angle, SvMain_JSProtocol19, SV_MaxDatagram, SV_MaxReliableMessage};
-use crate::c_cast::cvt_c;
+
+#[path = "sv_baseline.rs"]
+mod baseline;
+type BaselineField = u8;
+type BaselineModel = u16;
 
 /// sv_main_target.h's `sv_main_connect_facts_t`.
 #[repr(C)]
@@ -794,23 +799,6 @@ unsafe fn sv_connect_client(clientnum: c_int) {
     SV_SendServerinfo(client);
 }
 
-/// C's `(int) d` of a double on this target: as cvt_c, for cvttsd2si.
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[inline(always)]
-fn cvt_c_f64(d: f64) -> c_int {
-    if d.is_nan() || d >= 2147483648.0 || d <= -2147483649.0 {
-        c_int::MIN
-    } else {
-        d as c_int
-    }
-}
-
-#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-#[inline(always)]
-fn cvt_c_f64(d: f64) -> c_int {
-    d as c_int
-}
-
 /// ENTALPHA_ENCODE, as sv_main_ents.rs's `entalpha_encode` (slice B):
 /// 0 stays the default; anything else maps 0..1 onto 1..255, through
 /// Q_rint.
@@ -972,7 +960,6 @@ pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut u8) {
 
 /// SV_CreateBaseline: per-entity baselines for every non-free edict with
 /// a model, appended to sv.signon as svc_spawnbaseline records.
-/// #[no_mangle]: the still-C SV_SpawnServer (slice E) calls it.
 #[no_mangle]
 pub unsafe extern "C" fn SV_CreateBaseline() {
     let f = facts();
@@ -999,35 +986,9 @@ pub unsafe extern "C" fn SV_CreateBaseline() {
 
         // create entity baseline
         let baseline = svent.add(f.edict_baseline);
-        // VectorCopy origin/angles
-        let mut k = 0;
-        while k < 3 {
-            *baseline
-                .add(f.es_origin)
-                .cast::<f32>()
-                .add(k) = *svent
-                .add(f.edict_v + f.v_origin)
-                .cast::<f32>()
-                .add(k);
-            *baseline
-                .add(f.es_angles)
-                .cast::<f32>()
-                .add(k) = *svent
-                .add(f.edict_v + f.v_angles)
-                .cast::<f32>()
-                .add(k);
-            k += 1;
-        }
-        // float -> byte, as C's implicit conversion (cvt_c then low byte)
-        *(baseline.add(f.es_frame) as *mut u8) = cvt_c(vf(svent, f.v_frame)) as u8;
-        *(baseline.add(f.es_skin) as *mut u8) = cvt_c(vf(svent, f.v_skin)) as u8;
-        // (int)(scale*100.0)&255: the multiply is double, as C's usual
-        // arithmetic conversions do it
-        *(baseline.add(f.es_scale) as *mut u8) =
-            (cvt_c_f64(vf(svent, f.v_scale) as f64 * 100.0) & 255) as u8;
-        *(baseline.add(f.es_drawflags) as *mut u8) = cvt_c(vf(svent, f.v_drawflags)) as u8;
-        *(baseline.add(f.es_abslight) as *mut u8) =
-            (cvt_c_f64(vf(svent, f.v_abslight) as f64 * 255.0) & 255) as u8;
+        let vars = svent.add(f.edict_v);
+        baseline::init(vars, baseline);
+        baseline::appearance(vars, baseline);
         let val = GetEdictFieldValue(svent, c"alpha".as_ptr());
         *(baseline.add(f.es_alpha) as *mut u8) = if val.is_null() {
             f.entalpha_default as u8
@@ -1046,24 +1007,7 @@ pub unsafe extern "C" fn SV_CreateBaseline() {
 
         // Keep the native reservation; a float-angle record is 11 + 3*(2+4).
         SV_ReserveSignonSpace(if js { 29 } else { 24 });
-        MSG_WriteByte(signon, f.msg_spawnbaseline);
-        MSG_WriteShort(signon, entnum);
-        MSG_WriteShort(signon, *(baseline.add(f.es_modelindex) as *mut u16) as c_int);
-        MSG_WriteByte(signon, *(baseline.add(f.es_frame) as *mut u8) as c_int);
-        MSG_WriteByte(signon, *(baseline.add(f.es_colormap) as *mut u8) as c_int);
-        MSG_WriteByte(signon, *(baseline.add(f.es_skin) as *mut u8) as c_int);
-        MSG_WriteByte(signon, *(baseline.add(f.es_scale) as *mut u8) as c_int);
-        MSG_WriteByte(signon, *(baseline.add(f.es_drawflags) as *mut u8) as c_int);
-        MSG_WriteByte(signon, *(baseline.add(f.es_abslight) as *mut u8) as c_int);
-        let mut k = 0;
-        while k < 3 {
-            MSG_WriteCoord(
-                signon,
-                *baseline.add(f.es_origin).cast::<f32>().add(k),
-            );
-            write_angle(signon, *baseline.add(f.es_angles).cast::<f32>().add(k), js);
-            k += 1;
-        }
+        baseline::write(signon, f.msg_spawnbaseline, entnum, baseline, |a| write_angle(signon, a, js));
         entnum += 1;
     }
 }
