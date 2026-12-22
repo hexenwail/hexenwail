@@ -28,6 +28,7 @@
  */
 #define _GNU_SOURCE
 #include "quakedef.h"
+#include <dlfcn.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -207,6 +208,24 @@ static FILE *open_file(int reading)
 	return f;
 }
 
+/* The cookie's read offset includes stdio read-ahead. Drain the logical
+ * remainder, including any pushed-back byte, before a fatal fclose too. */
+static void capture_rest(void)
+{
+	obs->restlen = (int)fread(obs->rest, 1, sizeof obs->rest, save_file);
+	CHECK(!ferror(save_file));
+}
+
+int fclose(FILE *file)
+{
+	static int (*real)(FILE *);
+	if (!real)
+		real = (int (*)(FILE *))dlsym(RTLD_NEXT, "fclose");
+	if (file == save_file && load_text)
+		capture_rest();
+	return real(file);
+}
+
 #ifdef HARNESS_GCOV
 extern void __gcov_dump(void);
 #endif
@@ -241,12 +260,10 @@ static void capture(int status)
 	if (save_file) {
 		int was = logging;
 		logging = 0;	/* the harness's own reads are not the run's calls */
-		fflush(save_file);
-		if (load_text) {
-			int c;
-			while ((c = fgetc(save_file)) != EOF && obs->restlen < FILEMAX)
-				obs->rest[obs->restlen++] = (byte)c;
-		}
+		if (load_text)
+			capture_rest();
+		else
+			fflush(save_file);
 		logging = was;
 	}
 }
@@ -836,6 +853,14 @@ static void seeds(int side)
 /* The whole case: fixture, then the calls, in one child. */
 static void scenario(int side, uint64_t s)
 {
+	/* A directed stream supplied by the parent; random load text is
+	 * generated only in the child below. */
+	if (load_text) {
+		memset(sv.Effects, 0x5a, sizeof sv.Effects);
+		save_file = open_file(1);
+		CALL(SV_LoadEffects, save_file);
+		return;
+	}
 	enum op op = (enum op)(s % OP_COUNT);
 	finite_mode = (int)(s / OP_COUNT % 3);
 	rng = s * 0x2545f4914f6cdd1dull + 7;
@@ -1037,6 +1062,55 @@ static void compare(uint64_t s, struct observation *trio)
 /* ------------------------------------------------------------------------ */
 /* Directed cases: readings against hand-computed bytes, so both sides      */
 /* being wrong the same way is caught too.                                  */
+
+/* compare() checks the slots (including partial writes) and the entire
+ * call log. Also require the exact unread suffix and close-before-error
+ * order, distinguishing scan failures from out-of-range values. */
+static void directed_streams(struct observation *trio)
+{
+	static const char failed[] = "Error while loading effects.";
+	static const struct { const char *consumed, *rest, *error; } cases[] = {
+		{ "Effects: ", "x\n", failed },
+		{ "Effects: 257\n", "Effect: 1", "SV_LoadEffects: bad numeffects" },
+		{ "Effects: 1\nEffect: ", "x 3 1: 2", failed },
+		{ "Effects: 1\nEffect: 256 ", "3 1: 2", "SV_LoadEffects: bad index" },
+		{ "Effects: 1\nEffect: 17 999 ", "x: 2", "SV_LoadEffects: bad type" },
+		/* Both conversions succeed even when the colon doesn't match. */
+		{ "Effects: 1\nEffect: 17 3 1 2 3 4 5\n", "ENTITIES", NULL },
+		/* Unlike H2 smoke, HW skips horizontal blanks before deciding
+		 * whether a tail follows, and pushes back a non-blank. */
+		{ "Effects: 1\nEffect: 17 4 1: 1 2 3 4 5 6 .5 \t\r\n\n\t ", "ENTITIES", NULL },
+		{ "Effects: 1\nEffect: 17 4 1: 1 2 3 4 5 6 .5", "x2.5\n", failed },
+		{ "Effects: 1\nEffect: 17 39 1: 1 2 3 \t-2 4 5 ", "x\n", failed },
+		/* A failed count leaves .25 for the rain wait. */
+		{ "Effects: 1\nEffect: 17 1 1: 1 2 3 4 5 6 7 8 9 10 11 12 13 .25\n", "ENTITIES", failed },
+		/* A malformed expiry still replaces the previous slot and reads
+		 * the payload, but not the next record. */
+		{ "Effects: 3\nEffect: 17 39 1: 1 2 3 4 5 6 7\nEffect: 17 3 - 8 9 10 11\n",
+		  "Effect: 18 3 0: 1 2 3 4\n", failed },
+	};
+	const struct observation *c = &trio[0];
+	for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+		textlen = 0;
+		put("%s%s", cases[i].consumed, cases[i].rest);
+		load_text = text;
+		load_len = textlen;
+		load_pos = 0;
+		compare(i, trio);
+		phase = "directed stream boundary";
+		CHECK(c->restlen == strlen(cases[i].rest) && !memcmp(c->rest, cases[i].rest, c->restlen));
+		if (cases[i].error) {
+			const int calls[] = {L_FCLOSE, L_ERROR};
+			CHECK(c->status == 100 + L_ERROR && c->closed);
+			CHECK(c->loglen == sizeof calls + strlen(cases[i].error) + 1);
+			CHECK(!memcmp(c->log, calls, sizeof calls));
+			CHECK(!memcmp(c->log + sizeof calls, cases[i].error, strlen(cases[i].error) + 1));
+		} else {
+			CHECK(!c->status && !c->closed && !c->loglen);
+		}
+	}
+	load_text = NULL;
+}
 
 static void directed_reset(void)
 {
@@ -1291,23 +1365,42 @@ static void directed(int side)
 
 	/* Save, then load the same text back: the slots return as saved. */
 	directed_reset();
+	/* HW's shard stops at velocity and the crossbow takes origin[5].
+	 * Both end in a space, even at the end of the effects section. */
+	sv.Effects[0].type = CE_BONESHARD;
+	VectorSet(sv.Effects[0].ef.Missile.velocity, 1, -2, 3);
 	sv.Effects[5].type = CE_SCARABCHAIN; sv.Effects[5].expire_time = 2.5f;
 	sv.Effects[5].ef.Chain.origin[0] = 1.25f; sv.Effects[5].ef.Chain.owner = 4;
 	sv.Effects[5].ef.Chain.material = 2; sv.Effects[5].ef.Chain.tag = 9;
 	sv.Effects[7].type = CE_QUAKE; sv.Effects[7].ef.Quake.radius = 300;
+	e = &sv.Effects[MAX_EFFECTS - 1];
+	e->type = CE_HWXBOWSHOOT;
+	VectorSet(e->ef.Xbow.origin[5], 2, 3, 4);
+	VectorSet(e->ef.Xbow.angle, 5, 6, 7);
+	e->ef.Xbow.bolts = 5; e->ef.Xbow.activebolts = 31; e->ef.Xbow.turnedbolts = 10;
+	struct EffectT before[MAX_EFFECTS];
+	memcpy(before, sv.Effects, sizeof before);
+	e->ef.Xbow.origin[0][0] = 99;
+	e->ef.Xbow.randseed = 42;
+	sv.Effects[0].ef.Missile.angle[0] = 45;
 	char saved[512];
 	FILE *mem = fmemopen(saved, sizeof saved, "w");
 	CALL(SV_SaveEffects, mem);
-	fclose(mem);
-	static const char want[] = "Effects: 2\n"
+	long end = ftell(mem);
+	CHECK(fputs("ENTITIES", mem) >= 0);
+	CHECK(fclose(mem) == 0);
+	char want[512];
+	snprintf(want, sizeof want, "Effects: 4\n"
+		"Effect: 0 %d 0.000000: 0.000000 0.000000 0.000000 1.000000 -2.000000 3.000000 "
 		"Effect: 5 49 2.500000: 1.250000 0.000000 0.000000 4 2 9 "
-		"Effect: 7 3 0.000000: 0.000000 0.000000 0.000000 300.000000\n";
-	CHECK(!strcmp(saved, want));
-	struct EffectT before[MAX_EFFECTS];
-	memcpy(before, sv.Effects, sizeof before);
+		"Effect: 7 3 0.000000: 0.000000 0.000000 0.000000 300.000000\n"
+		"Effect: 255 %d 0.000000: 2.000000 3.000000 4.000000 5.000000 6.000000 7.000000 5 31 10 ",
+		CE_BONESHARD, CE_HWXBOWSHOOT);
+	CHECK(end == (long)strlen(want) && !memcmp(saved, want, end));
 	sv.Effects[5].ef.Chain.velocity[0] = 99;	/* not saved, so cleared by the load */
 	mem = fmemopen(saved, strlen(saved), "r");
 	CALL(SV_LoadEffects, mem);
+	CHECK(ftell(mem) == end && fgetc(mem) == 'E');
 	fclose(mem);
 	CHECK(!memcmp(before, sv.Effects, sizeof before));
 
@@ -1322,14 +1415,17 @@ static void directed(int side)
 	VectorSet(sv.Effects[3].ef.Teleporter.origin, 8, 9, 10);
 	sv.Effects[4].type = CE_TELEPORTERBODY;
 	sv.Effects[4].ef.Teleporter.skinnum = -0.0f;	/* -0 is not set */
+	sv.Effects[5].type = CE_TELEPORTERBODY;
+	sv.Effects[5].ef.Teleporter.skinnum = 9;	/* the last field alone needs the full tail */
 	memset(saved, 0, sizeof saved);
 	mem = fmemopen(saved, sizeof saved, "w");
 	CALL(SV_SaveEffects, mem);
 	fclose(mem);
-	static const char bodies[] = "Effects: 3\n"
+	static const char bodies[] = "Effects: 4\n"
 		"Effect: 2 39 1.000000: 5.000000 6.000000 7.000000 1.000000 2.000000 3.000000 4.000000\n"
 		"Effect: 3 39 0.000000: 8.000000 9.000000 10.000000\n"
-		"Effect: 4 39 0.000000: 0.000000 0.000000 0.000000\n";
+		"Effect: 4 39 0.000000: 0.000000 0.000000 0.000000\n"
+		"Effect: 5 39 0.000000: 0.000000 0.000000 0.000000 0.000000 0.000000 0.000000 9.000000\n";
 	CHECK(!strcmp(saved, bodies));
 	sv.Effects[4].ef.Teleporter.skinnum = 0;
 	memcpy(before, sv.Effects, sizeof before);
@@ -1533,6 +1629,7 @@ int main(int argc, char **argv)
 	struct observation *trio = mmap(NULL, 3 * sizeof *trio, PROT_READ | PROT_WRITE,
 	                                MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	CHECK(trio != MAP_FAILED);
+	directed_streams(trio);
 	for (int i = 0; i < cases; ++i)
 		compare((uint64_t)i, trio);
 	munmap(trio, 3 * sizeof *trio);
