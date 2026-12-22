@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# The mutation run for engine/rust/src/sv_main_spawn.rs (E2 / slice E of
-# #469): applies each mutant below to the file in turn, rebuilds the archive
+# The mutation run for sv_main_spawn.rs (E2 / slice E of #469) and its
+# shared edict setup: applies each mutant in turn, rebuilds the archive
 # with sv_main_spawn, runs the differential harness (run_spawn_harness.sh,
 # all three configs, a shorter case count, no coverage pass), and requires
-# the harness to FAIL.  The file is restored on exit.
+# the harness to FAIL. Both files are restored on exit.
 #
 #   bash engine/rust/sv_main/tests/spawn_mutants.sh            # every mutant
 #   bash engine/rust/sv_main/tests/spawn_mutants.sh 'name re'  # matching ones
@@ -22,11 +22,13 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
 src="$crate/src/sv_main_spawn.rs"
+shared="$crate/src/sv_spawn_edicts.rs"
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
 orig="$work/sv_main_spawn.rs.orig"
 cp "$src" "$orig"
-trap 'cp "$orig" "$src"' EXIT
+cp "$shared" "$work/sv_spawn_edicts.rs.orig"
+trap 'cp "$orig" "$src"; cp "$work/sv_spawn_edicts.rs.orig" "$shared"' EXIT
 filter="${1:-}"
 # the harness objects are built once per campaign (HARNESS_REUSE_OBJECTS)
 rm -rf "$work/h"
@@ -54,8 +56,8 @@ kill_cmd() {
 		bash "$here/run_spawn_harness.sh" >"$work/last.log" 2>&1
 }
 
-# name|perl substitution, applied once to sv_main_spawn.rs.  \Q..\E quotes
-# the text being replaced.
+# name|perl substitution, applied once to sv_main_spawn.rs or, with
+# "shared: ", sv_spawn_edicts.rs. \Q..\E quotes the text being replaced.
 # shellcheck disable=SC2016  # perl code, not shell
 mutants=(
 	# SV_SpawnServer: the prologue
@@ -125,10 +127,10 @@ mutants=(
 	'signon buffer size -1|s~\Qsv.add(f.sv_signon_bufs), f.max_signon_size)\E~sv.add(f.sv_signon_bufs), f.max_signon_size - 1)~'
 	'signon name|s~\Qc"sv.signon".as_ptr()\E~c"sv.signo".as_ptr()~'
 	# the client and temp edicts
-	'num_edicts one more|s~\Q.wrapping_add(1)\E\n(\s*)\Q.wrapping_add(SvMainSpawn_MaxTempEdictsInteger());\E~.wrapping_add(2)\n${1}.wrapping_add(SvMainSpawn_MaxTempEdictsInteger());~'
-	'client edicts start at 2|s~\Qlet ent = EDICT_NUM(i + 1);\E~let ent = EDICT_NUM(i + 2);~'
-	'send_all_v not set|s~\Q*int_at(client(i), f.client_send_all_v) = 1;\E~*int_at(client(i), f.client_send_all_v) = 0;~'
-	'client loop one short|s~\Qlet ent = EDICT_NUM(i + 1);\E~if i + 1 == maxclients() { break; }\n        let ent = EDICT_NUM(i + 1);~'
+	'shared: num_edicts one more|s~\Q.wrapping_add(1).wrapping_add(temp_edicts)\E~.wrapping_add(2).wrapping_add(temp_edicts)~'
+	'shared: client edicts start at 2|s~\Qlet ent = EDICT_NUM(i + 1);\E~let ent = EDICT_NUM(i + 2);~'
+	'send_all_v not set|s~\Q*int_at(cl, f.client_send_all_v) = 1\E~*int_at(cl, f.client_send_all_v) = 0~'
+	'shared: client loop one short|s~\Qlet ent = EDICT_NUM(i + 1);\E~if i + 1 == maxclients() { break; }\n        let ent = EDICT_NUM(i + 1);~'
 	'temp edicts start one early|s~\QEDICT_NUM(i.wrapping_add(maxclients()).wrapping_add(1))\E~EDICT_NUM(i.wrapping_add(maxclients()))~'
 	'ED_ClearEdict dropped|s~\QED_ClearEdict(ent);\E~~'
 	'temp edict not freed|s~\Q*int_at(ent, f.edict_free) = 1;\E~*int_at(ent, f.edict_free) = 0;~'
@@ -176,11 +178,12 @@ mutants=(
 	'every client gets page 0|s~\QSV_ClientInventoryPage(i);\E~SV_ClientInventoryPage(0);~'
 	# the world entity and the progs globals
 	'world entity cleared three bytes per field|s~\Q.wrapping_mul(4) as usize,\E~.wrapping_mul(3) as usize,~'
-	'world entity left free|s~\Q*int_at(ent, f.edict_free) = 0;\E~*int_at(ent, f.edict_free) = 1;~'
-	'world model string is the map name|s~\QPR_SetEngineString(chars_at(worldmodel(), f.qmodel_name));\E~PR_SetEngineString(chars_at(sv, f.sv_name));~'
-	'world modelindex 2|s~\Qf.v_modelindex) = 1.0;\E~f.v_modelindex) = 2.0;~'
-	'solid and movetype swapped|s~\Qf.v_solid) = f.solid_bsp as c_float;\E~f.v_solid) = f.movetype_push as c_float;~'
-	'movetype is solid_bsp|s~\Qf.v_movetype) = f.movetype_push as c_float;\E~f.v_movetype) = f.solid_bsp as c_float;~'
+	'shared: world entity left free|s~\Q*free = 0;\E~*free = 1;~'
+	'world model string is the map name|s~\Qvars, chars_at(worldmodel(), f.qmodel_name)\E~vars, chars_at(sv, f.sv_name)~'
+	'world model string uses server storage|s~\Qvars, chars_at(worldmodel(), f.qmodel_name)\E~vars, chars_at(sv, f.sv_modelname)~'
+	'shared: world modelindex 2|s~\Qf.v_modelindex).cast::<c_float>() = 1.0;\E~f.v_modelindex).cast::<c_float>() = 2.0;~'
+	'shared: solid and movetype swapped|s~\Q= f.solid_bsp as c_float;\E~= f.movetype_push as c_float;~'
+	'shared: movetype is solid_bsp|s~\Q= f.movetype_push as c_float;\E~= f.solid_bsp as c_float;~'
 	'coop global gets deathmatch|s~\Q**ptr_at::<c_float>(globals, f.g_coop) = SvMainSpawn_CoopValue();\E~**ptr_at::<c_float>(globals, f.g_coop) = SvMainSpawn_DeathmatchValue();~'
 	'globals branch inverted|s~\Q    if SvMainSpawn_CoopInteger() != 0 {\E\n(\s*)\Q**ptr_at\E~    if SvMainSpawn_CoopInteger() == 0 {\n${1}**ptr_at~'
 	'deathmatch global gets coop|s~\Q= SvMainSpawn_DeathmatchValue();\E~= SvMainSpawn_CoopValue();~'
@@ -276,19 +279,27 @@ mutants=(
 survived=0 killed=0 equivalent=0 total=0
 for m in "${mutants[@]}"; do
 	name="${m%%|*}"; sub="${m#*|}"
+	target=$src
+	if [[ $name == 'shared: '* ]]; then
+		target=$shared
+		name=${name#shared: }
+	fi
+	before="$work/${target##*/}.orig"
 	[ -n "$filter" ] && ! grep -qE -- "$filter" <<<"$name" && continue
 	total=$((total + 1))
-	perl -0pe "$sub" "$orig" >"$src"
-	if cmp -s "$src" "$orig"; then echo "BROKEN MUTANT (no change): $name" >&2; exit 2; fi
+	perl -0pe "$sub" "$before" >"$target"
+	if cmp -s "$target" "$before"; then echo "BROKEN MUTANT (no change): $name" >&2; exit 2; fi
 	# MUTANT_DRYRUN=1: only check that every substitution applies
 	# and show the first line it changes, so a pattern that lands in a
 	# comment rather than the code it names is visible
 	if [ "${MUTANT_DRYRUN:-0}" = 1 ]; then
-		echo "applies:  $name :: $(diff "$orig" "$src" | grep -m1 '^[<>]' | sed 's/^[<>] *//')"
+		echo "applies:  $name :: $(diff "$before" "$target" | grep -m1 '^[<>]' | sed 's/^[<>] *//')"
+		cp "$before" "$target"
 		continue
 	fi
 	rc=0
 	kill_cmd || rc=$?
+	cp "$before" "$target"
 	if [ "$rc" -eq 2 ]; then echo "(mutant: $name)" >&2; exit 2; fi
 	case "$name" in
 		EQUIVALENT*|control:*)
@@ -311,7 +322,6 @@ for m in "${mutants[@]}"; do
 			fi ;;
 	esac
 done
-cp "$orig" "$src"
 echo "mutants: $total run, $killed killed, $equivalent equivalent (proved), $survived wrong"
 [ "$survived" -eq 0 ] || { echo "FAIL: $survived mutant(s) survived or a proof failed" >&2; exit 1; }
 echo "PASS"

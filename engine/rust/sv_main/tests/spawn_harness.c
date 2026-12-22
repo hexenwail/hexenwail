@@ -799,6 +799,11 @@ ex_inventory_page_t *SV_ClientInventoryPage (int clientnum)
 int PR_SetEngineString (const char *s)
 {
 	int r = 7000 + setstring_count++;
+	/* The model's name and sv.modelname can have identical text. The VM
+	 * keeps the pointer. Also observe the world clear before registration. */
+	if (s == world_model.name)
+		log_call ("world edict at registration %llx\n",
+			  (unsigned long long)hash_bytes (sv.edicts, pr_edict_size));
 	log_call ("PR_SetEngineString(%s) -> %d\n", s, r);
 	return r;
 }
@@ -1362,6 +1367,11 @@ static void setup_spawn (uint64_t seed)
 
 	/* clients */
 	svs.maxclients = one_in (4) ? MAX_CLIENTS : rng_int (1, MAX_CLIENTS);
+	/* Last temp edict exactly in bounds, then the first invalid slot. */
+	if (seed % 32 < 2) {
+		set_cvar_value (&max_edicts, MIN_EDICTS);
+		set_cvar_value (&max_temp_edicts, MIN_EDICTS - svs.maxclients - 1 + (int)(seed % 32));
+	}
 	svs.maxclientslimit = MAX_CLIENTS;
 	svs.clients = clients;
 	svs.serverflags = ((int[]){ 0, 1, 15, -1, 0x7fffffff, 16777217 })[rng_int (0, 5)];

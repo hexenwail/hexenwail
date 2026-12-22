@@ -299,7 +299,14 @@ void Hunk_FreeToLowMark (int mark)
 void Mod_ClearAll (void)	{ state ("Mod_ClearAll"); }
 void SV_ResolveAlphaField (void){ state ("SV_ResolveAlphaField"); }
 void SV_ClearWorld (void)	{ state ("SV_ClearWorld"); }
-void SV_ProgStartFrame (void)	{ state ("SV_ProgStartFrame"); }
+void SV_ProgStartFrame (void)
+{
+	state ("SV_ProgStartFrame");
+	/* First QC frame: observe the world and player slots before
+	 * ED_LoadFromFile's fixture overwrites fields in all of them. */
+	logf_ ("reserved edicts %016llx\n", fnv (sv.edicts,
+	       (MAX_CLIENTS + 1) * pr_edict_size, 0xcbf29ce484222325ULL));
+}
 void SV_FindModelNumbers (void)	{ state ("SV_FindModelNumbers"); }
 void SV_SetMoveVars (void)	{ state ("SV_SetMoveVars"); }
 void SV_Physics (void)		{ state ("SV_Physics"); }
@@ -331,6 +338,11 @@ const char *PR_GetString (int num)
 int PR_SetEngineString (const char *s)
 {
 	logf_ ("PR_SetEngineString \"%s\"\n", s);
+	/* The VM retains the model's name pointer, not a copy of sv.modelname.
+	 * HW marks the world live here but does not clear H2's progs fields. */
+	if (s == world.name)
+		logf_ ("world edict at registration %016llx\n",
+		       fnv (sv.edicts, pr_edict_size, 0xcbf29ce484222325ULL));
 	CHECK (engine_count < 64);
 	engine_strings[engine_count++] = s;
 	return -engine_count;

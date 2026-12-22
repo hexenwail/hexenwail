@@ -70,6 +70,9 @@ use core::ptr;
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 
+#[path = "sv_spawn_edicts.rs"]
+mod edicts;
+
 #[repr(C)]
 struct SpawnBuffer {
     buf: *mut SizeBufC,
@@ -570,15 +573,13 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
     // allocate edicts
     *f.edicts = Hunk_AllocName(f.max_edicts.wrapping_mul(*f.edict_size), c"edicts".as_ptr()).cast();
 
-    // leave slots at start for clients only
-    *f.num_edicts = (f.max_clients + 1).wrapping_add(*f.temp_edicts);
-    for i in 0..f.max_clients {
-        let ent = EDICT_NUM(i + 1);
-        let client = f.clients.add(i as usize * f.client_size);
-        *at::<*mut u8>(client, f.client_edict) = ent;
-        // ZOID - make sure we update frags right
-        *at::<c_int>(client, f.client_old_frags) = 0;
-    }
+    edicts::reserve_clients(
+        f.num_edicts,
+        *f.temp_edicts,
+        || f.max_clients,
+        |i| f.clients.add(i as usize * f.client_size),
+        |cl| *at::<c_int>(cl, f.client_old_frags) = 0,
+    );
 
     *f.time = 1.0;
 
@@ -610,11 +611,7 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
     *f.state = f.loading;
 
     let ent = EDICT_NUM(0);
-    *at::<c_int>(ent, f.e_free) = 0;
-    *at::<c_int>(ent, f.v_model) = PR_SetEngineString((*f.world).add(f.model_name).cast());
-    *at::<f32>(ent, f.v_modelindex) = 1.0; // world model
-    *at::<f32>(ent, f.v_solid) = f.solid_bsp as f32;
-    *at::<f32>(ent, f.v_movetype) = f.movetype_push as f32;
+    edicts::init_world(at(ent, f.e_free), ent, (*f.world).add(f.model_name).cast());
 
     if *f.coop_integer != 0 {
         Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr());
