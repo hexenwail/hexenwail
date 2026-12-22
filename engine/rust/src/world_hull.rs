@@ -192,7 +192,7 @@ pub(crate) unsafe fn facts() -> &'static WorldTargetFacts {
 
 /// `&ent->v.<member>`, as a float pointer.
 #[inline(always)]
-unsafe fn v(ent: *mut u8, member: usize) -> *mut f32 {
+pub(crate) unsafe fn v(ent: *mut u8, member: usize) -> *mut f32 {
     ent.add(facts().edict_v + member).cast::<f32>()
 }
 

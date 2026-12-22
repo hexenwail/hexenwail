@@ -41,7 +41,7 @@ use core::ffi::{c_char, c_int, c_void};
 
 use crate::movement::{rotate_pair, rotated};
 use crate::c_cast::cvt_c;
-use crate::world_hull::{facts, SV_HullForEntity};
+use crate::world_hull::{facts, v, SV_HullForEntity};
 use crate::world_link::{areanodes, AreaNode};
 use crate::world_trace::{Hull, Trace, TracePlane, SV_HullPointContents, SV_RecursiveHullCheck};
 
@@ -84,11 +84,6 @@ struct MoveClip {
     trace: Trace,
     type_: c_int,
     passedict: *mut u8,
-}
-
-#[inline(always)]
-unsafe fn v(ent: *mut u8, member: usize) -> *mut f32 {
-    ent.add(facts().edict_v + member).cast::<f32>()
 }
 
 #[inline(always)]
