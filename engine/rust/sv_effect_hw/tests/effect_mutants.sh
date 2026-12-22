@@ -3,27 +3,32 @@
 # Copyright (C) 2026 Hexenwail contributors.
 #
 # Proves the sv_effect_hw differential harness can fail (#1153).  Applies each
-# mutant to engine/rust/src/sv_effect_hw.rs in turn, rebuilds the archive with
+# mutant to sv_effect_hw.rs or sv_effect_wire.rs, rebuilds the archive with
 # sv_effect_hw, runs run_diff_harness.sh without the coverage pass, and
 # requires it to fail for every mutant except the CONTROL, which only edits a
-# comment and must survive.  The file is restored on exit.
+# comment and must survive.  The files are restored on exit.
 #
 #   bash engine/rust/sv_effect_hw/tests/effect_mutants.sh          # all mutants
 #   bash engine/rust/sv_effect_hw/tests/effect_mutants.sh 3 7      # mutants 3 and 7
 #
-# Not part of any gate (it rewrites a tracked source); run it when
-# sv_effect_hw.rs or diff_harness.c changes.  MUTANT_SEEDS sets the case count
+# Not part of any gate (it rewrites tracked sources); run it when either
+# source or diff_harness.c changes.  MUTANT_SEEDS sets the case count
 # per run (default 3000).  Needs perl, cargo, cc: run inside `nix develop`.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
-src="$crate/src/sv_effect_hw.rs"
+host="$crate/src/sv_effect_hw.rs"
+wire="$crate/src/sv_effect_wire.rs"
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
-orig="$work/sv_effect_hw.rs.orig"
-cp "$src" "$orig"
-trap 'cp "$orig" "$src"' EXIT
+cp "$host" "$work/sv_effect_hw.rs"
+cp "$wire" "$work/sv_effect_wire.rs"
+restore() {
+	cp "$work/sv_effect_hw.rs" "$host"
+	cp "$work/sv_effect_wire.rs" "$wire"
+}
+trap restore EXIT
 
 # kind|name|perl -0 substitution
 # shellcheck disable=SC2016  # perl code, not shell
@@ -34,8 +39,8 @@ mutants=(
 	'KILL|bubble owner num_edicts allowed|s/owner < 0 \|\| owner >= \*f\.num_edicts/owner < 0 || owner > *f.num_edicts/'
 	'KILL|bubble origin from inside the world edict (#1156)|s/test = vec3\(EDICT_NUM\(owner\), f\.origin\);/test = (*f.edicts).wrapping_add(owner as usize).wrapping_add(f.origin).cast::<Vec3>().read_unaligned();/'
 	'KILL|tripmine sent to all|s/CE_SCARABCHAIN \| CE_TRIPMINE => test = vec3\(e, f\.chain_origin\),/CE_SCARABCHAIN => test = vec3(e, f.chain_origin),\n        CE_TRIPMINE => do_test = false,/'
-	'KILL|rain wait as a coord|s/MSG_WriteFloat\(msg, \*at::<c_float>\(e, f\.rain_wait\)\);/MSG_WriteCoord(msg, *at::<c_float>(e, f.rain_wait));/'
-	'KILL|fountain count as a short|s/MSG_WriteByte\(msg, \*at::<c_int>\(e, f\.fountain_cnt\)\);/MSG_WriteShort(msg, *at::<c_int>(e, f.fountain_cnt));/'
+	'WIRE|rain wait as a coord|s/MSG_WriteFloat\(msg, \*at::<f32>\(e, f\.rain_wait\)\);/MSG_WriteCoord(msg, *at::<f32>(e, f.rain_wait));/'
+	'WIRE|fountain count as a short|s/MSG_WriteByte\(msg, \*at::<c_int>\(e, f\.fountain_cnt\)\);/MSG_WriteShort(msg, *at::<c_int>(e, f.fountain_cnt));/'
 	'KILL|drilla speed by a saturating cast|s/integer\(\*at::<c_float>\(e, f\.missile_speed\)\)/*at::<c_float>(e, f.missile_speed) as c_int/'
 	'KILL|bubble offsets by a saturating cast|s/MSG_WriteByte\(msg, integer\(value\)\);/MSG_WriteByte(msg, value as c_int);/'
 	'KILL|scarab chain without its material|s/MSG_WriteShort\(msg, owner\.wrapping_add\(\*at::<c_int>\(e, f\.chain_material\)\)\);/MSG_WriteShort(msg, owner);/'
@@ -53,7 +58,7 @@ mutants=(
 	'KILL|still tripmine lasts 10s|s/CE_TRIPMINESTILL \{ 70\.0 \}/CE_TRIPMINESTILL { 10.0 }/'
 	'KILL|three-bolt volley all active|s/if bolts == 3 \{ 7 \} else \{ 31 \}/if bolts == 3 { 31 } else { 31 }/'
 	'KILL|multieffect keeps the id count|s/    MULTI_EFFECT_ID_COUNT = 0;\n//'
-	'KILL|multieffect velocity as floats|s/    coords\(sb, velocity\);/    floats(sb, velocity);/'
+	'KILL|multieffect velocity as floats|s/    coords\(sb, velocity\);/    wire::floats(sb, velocity);/'
 	'KILL|seed modulus 9967|s/wrapping_add\(573\) % 9968/wrapping_add(573) % 9967/'
 	'KILL|seedrand divides (the IEEE quotient)|s/RANDOMSEED as c_float \* \(1\.0 \/ 9968\.0\)/RANDOMSEED as c_float \/ 9968.0/'
 	'KILL|quake radius without its newline|s/visit\(Saved::FloatLine\(f\.quake_radius\)\);/visit(Saved::Float(f.quake_radius));/'
@@ -99,7 +104,10 @@ killed=0 survived=0 total=0
 for i in "${!mutants[@]}"; do
 	if [ ${#pick[@]} -gt 0 ] && ! printf '%s\n' "${pick[@]}" | grep -qx "$i"; then continue; fi
 	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
-	cp "$orig" "$src"
+	restore
+	src=$host
+	if [ "$kind" = WIRE ]; then src=$wire; fi
+	orig="$work/${src##*/}"
 	perl -0pi -e "$subst" "$src"
 	if cmp -s "$orig" "$src"; then
 		echo "FAIL: mutant $i ($name) did not apply" >&2; exit 1

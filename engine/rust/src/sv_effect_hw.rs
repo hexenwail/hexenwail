@@ -145,10 +145,13 @@
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
+#[path = "sv_effect_wire.rs"]
+mod wire;
+
+use self::wire::{at, coords, vec3, Vec3};
+use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 
-type Vec3 = [f32; 3];
 const VEC3: usize = core::mem::size_of::<Vec3>();
 
 /// sv_effect_hw_target.c's SvEffectHw_TargetFacts, field for field.
@@ -428,19 +431,9 @@ fn integer(f: f32) -> c_int {
 }
 
 #[inline(always)]
-unsafe fn at<T>(base: *mut u8, offset: usize) -> *mut T {
-    base.add(offset).cast::<T>()
-}
-
-#[inline(always)]
 unsafe fn slot(idx: c_int) -> *mut u8 {
     let f = facts();
     f.effects.offset(idx as isize * f.effect_size as isize)
-}
-
-#[inline(always)]
-unsafe fn vec3(e: *mut u8, offset: usize) -> Vec3 {
-    *at::<Vec3>(e, offset)
 }
 
 #[inline(always)]
@@ -462,18 +455,6 @@ unsafe fn g_vector(ofs: usize) -> Vec3 {
 #[inline(always)]
 unsafe fn g_edictnum(ofs: usize) -> c_int {
     NUM_FOR_EDICT((*facts().edicts).wrapping_offset(g_int(ofs) as isize))
-}
-
-unsafe fn coords(sb: *mut SizeBufC, v: Vec3) {
-    for value in v {
-        MSG_WriteCoord(sb, value);
-    }
-}
-
-unsafe fn floats(sb: *mut SizeBufC, v: Vec3) {
-    for value in v {
-        MSG_WriteFloat(sb, value);
-    }
 }
 
 unsafe fn bad_type(function: &core::ffi::CStr) -> ! {
@@ -559,56 +540,22 @@ pub unsafe extern "C" fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int) {
 
     let msg = f.multicast;
     let kind = *at::<c_int>(e, f.kind);
-    MSG_WriteByte(msg, f.start_effect);
-    MSG_WriteByte(msg, idx);
-    MSG_WriteByte(msg, kind);
+    wire::header(msg, f.start_effect, idx, kind);
 
     match kind {
-        CE_RAIN => {
-            coords(msg, vec3(e, f.rain_min_org));
-            coords(msg, vec3(e, f.rain_max_org));
-            coords(msg, vec3(e, f.rain_e_size));
-            coords(msg, vec3(e, f.rain_dir));
-            MSG_WriteShort(msg, *at::<c_int>(e, f.rain_color));
-            MSG_WriteShort(msg, *at::<c_int>(e, f.rain_count));
-            MSG_WriteFloat(msg, *at::<c_float>(e, f.rain_wait));
-        }
-        CE_FOUNTAIN => {
-            coords(msg, vec3(e, f.fountain_pos));
-            for value in vec3(e, f.fountain_angle) {
-                MSG_WriteAngle(msg, value);
-            }
-            coords(msg, vec3(e, f.fountain_movedir));
-            MSG_WriteShort(msg, *at::<c_int>(e, f.fountain_color));
-            MSG_WriteByte(msg, *at::<c_int>(e, f.fountain_cnt));
-        }
-        CE_QUAKE => {
-            coords(msg, vec3(e, f.quake_origin));
-            MSG_WriteFloat(msg, *at::<c_float>(e, f.quake_radius));
-        }
-        smoke!() => {
-            coords(msg, vec3(e, f.smoke_origin));
-            floats(msg, vec3(e, f.smoke_velocity));
-            MSG_WriteFloat(msg, *at::<c_float>(e, f.smoke_framelength));
-        }
+        CE_RAIN => wire::rain(msg, e),
+        CE_FOUNTAIN => wire::fountain(msg, e, |angle| MSG_WriteAngle(msg, angle)),
+        CE_QUAKE => wire::quake(msg, e),
+        smoke!() => wire::smoke(msg, e),
         explosion!() | flash!() => coords(msg, vec3(e, f.smoke_origin)),
         CE_RIDER_DEATH => coords(msg, vec3(e, f.rd_origin)),
         CE_TELEPORTERPUFFS => coords(msg, vec3(e, f.teleporter_origin)),
         CE_TELEPORTERBODY => {
-            coords(msg, vec3(e, f.teleporter_origin));
-            floats(msg, vec3(e, f.teleporter_velocity));
+            wire::motion(msg, e, f.teleporter_origin, f.teleporter_velocity);
             MSG_WriteFloat(msg, *at::<c_float>(e, f.teleporter_skinnum));
         }
-        CE_BONESHRAPNEL | CE_HWBONEBALL => {
-            coords(msg, vec3(e, f.missile_origin));
-            floats(msg, vec3(e, f.missile_velocity));
-            floats(msg, vec3(e, f.missile_angle));
-            floats(msg, vec3(e, f.missile_avelocity));
-        }
-        missile!() => {
-            coords(msg, vec3(e, f.missile_origin));
-            floats(msg, vec3(e, f.missile_velocity));
-        }
+        CE_BONESHRAPNEL | CE_HWBONEBALL => wire::spinning_missile(msg, e),
+        missile!() => wire::motion(msg, e, f.missile_origin, f.missile_velocity),
         CE_HWDRILLA => {
             coords(msg, vec3(e, f.missile_origin));
             let angle = vec3(e, f.missile_angle);
@@ -629,10 +576,7 @@ pub unsafe extern "C" fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int) {
             MSG_WriteShort(msg, owner.wrapping_add(*at::<c_int>(e, f.chain_material)));
             MSG_WriteByte(msg, *at::<c_int>(e, f.chain_tag));
         }
-        CE_TRIPMINESTILL | CE_TRIPMINE => {
-            coords(msg, vec3(e, f.chain_origin));
-            floats(msg, vec3(e, f.chain_velocity));
-        }
+        CE_TRIPMINESTILL | CE_TRIPMINE => wire::motion(msg, e, f.chain_origin, f.chain_velocity),
         CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => {
             coords(msg, vec3(e, f.xbow_origin + 5 * VEC3));
             let angle = vec3(e, f.xbow_angle);

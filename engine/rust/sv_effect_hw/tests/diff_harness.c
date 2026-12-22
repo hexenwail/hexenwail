@@ -1091,6 +1091,36 @@ static void directed(int side)
 	CHECK(out->cursize == sizeof volley && !memcmp(out->data, volley, sizeof volley));
 	CHECK(sv.multicast.cursize == 0);
 
+	/* Concatenated starts: HW always has byte angles, no smoke frame and
+	 * no angle or spin on a shard. Each following opcode must stay aligned. */
+	directed_reset();
+	e = &sv.Effects[7];
+	e->type = CE_FOUNTAIN;
+	VectorSet(e->ef.Fountain.angle, 90, -90, 180);
+	e->ef.Fountain.color = 0x1234;
+	e->ef.Fountain.cnt = 0x1ff;
+	CALL(SV_SendEffect, out, 7);
+	e = &sv.Effects[8];
+	e->type = CE_WHITE_SMOKE;
+	e->ef.Smoke.framelength = 0.5f;
+	e->ef.Smoke.frame = 3;
+	CALL(SV_SendEffect, out, 8);
+	e = &sv.Effects[MAX_EFFECTS - 1];
+	e->type = CE_BONESHARD;
+	e->ef.Missile.velocity[2] = 1;
+	e->ef.Missile.angle[0] = 90;
+	e->ef.Missile.avelocity[0] = -20;
+	CALL(SV_SendEffect, out, MAX_EFFECTS - 1);
+	static const byte starts[] = {
+		svc_start_effect, 7, CE_FOUNTAIN, 0, 0, 0, 0, 0, 0, 64, 192, 128,
+		0, 0, 0, 0, 0, 0, 0x34, 0x12, 0xff,
+		svc_start_effect, 8, CE_WHITE_SMOKE, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x3f,
+		svc_start_effect, MAX_EFFECTS - 1, CE_BONESHARD, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x3f
+	};
+	CHECK(out->cursize == sizeof starts && !memcmp(out->data, starts, sizeof starts));
+
 	/* Death bubbles (#1156): the origin tested is edict 3's own, from
 	 * EDICT_NUM.  The bytes `owner' bytes into the world edict, which the
 	 * old PROG_TO_EDICT of an edict number read, are set to something else,
