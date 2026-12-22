@@ -972,6 +972,47 @@ static void mismatch (long i, const char *what)
 	}
 }
 
+/* Unlike H2, a full list with no matching bit is culled. Exercise the
+ * C loop's negative-count result and a match after a miss in the same frame. */
+static void directed_visibility (long i)
+{
+	static const int counts[] = { 0, -1, MAX_ENT_LEAFS, 2, 1 };
+	const int first = MAX_CLIENTS + 1;
+	const packet_entities_t *pack = &frames_out[SIDE_RUST].entities;
+	int j;
+
+	rng = 0x6a09e667f3bcc908ull;
+	allow_nonfinite = 0;
+	gen_case ();
+	for (j = 0; j < MAX_CLIENTS; j++)
+		svs.clients[j].state = cs_free;
+	viewer->delta_sequence = -1;
+	msgproto.cursize = msgproto.overflowed = 0;
+	msgproto.maxsize = MSGMAX;
+	world.numleafs = 16;
+	world.nodes = (mnode_t *) &leafs[0];
+	leafs[0].contents = CONTENTS_EMPTY;
+	memset (leafpvs[0], 0, sizeof (leafpvs[0]));
+	leafpvs[0][1] = 2;
+	sv_alpha_field_ofs = -1;
+	sv.num_edicts = max_edicts = first + (int) (sizeof counts / sizeof counts[0]);
+	for (j = first; j < sv.num_edicts; j++)
+	{
+		edict_t *ent = edict_at (j);
+		memset (ent, 0, pr_edict_size);
+		ent->v.modelindex = 301; /* outside the generated packed model range */
+		ent->v.model = 3;
+		ent->num_leafs = counts[j - first];
+		if (ent->num_leafs == 2)
+			ent->leafnums[1] = 9;
+	}
+	run_side (SIDE_C);
+	run_side (SIDE_RUST);
+	if (fatal_hit[SIDE_C] || !same_side (SIDE_C, SIDE_RUST) || pack->num_entities != 2
+	    || pack->entities[0].number != first + 1 || pack->entities[1].number != first + 3)
+		mismatch (i, "directed entity visibility");
+}
+
 int main (int argc, char **argv)
 {
 	long	ncases = argc > 1 ? atol (argv[1]) : 200000;
@@ -1057,6 +1098,7 @@ int main (int argc, char **argv)
 			break;
 	}
 
+	directed_visibility (i);
 	printf ("outcomes:");
 	for (j = 0; j < O_NUM; j++)
 		printf (" %s=%ld", outcome_names[j], outcomes[j]);
