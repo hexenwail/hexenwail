@@ -132,7 +132,9 @@ done
 sleep 2
 echo "hwsv up on 127.0.0.1:$PORT, map $MAP"
 
-STEPS="$OUT/steps.txt" "$HERE/headless-drive.sh" script "$OUT/client" "$BASEDIR" +map "$MAP" "$@"
+# Run client setup (notably +playerclass) before the local map. Portals
+# worldspawn precaches only the selected class in single player.
+STEPS="$OUT/steps.txt" "$HERE/headless-drive.sh" script "$OUT/client" "$BASEDIR" "$@" +map "$MAP"
 rc=$?
 
 JOINED=$(grep -ac 'player joined the game\|entered the game' "$OUT/server.log" 2>/dev/null) || true
