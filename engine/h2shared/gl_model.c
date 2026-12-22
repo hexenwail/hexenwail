@@ -3391,6 +3391,7 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 	dmodel_t	*bm;
 	qboolean	bsp2 = false;
 
+	Mod_ClearVisCache ();
 	loadmodel->type = mod_brush;
 
 	/* The header read below is the first of many unchecked ones: every

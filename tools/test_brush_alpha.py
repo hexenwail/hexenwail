@@ -472,6 +472,7 @@ static void check_pools(void)
     assert(drawn == 0.5f && last == &seen);
     /* Same polygons, now a map with no cross-water visibility. */
     r_oldviewleaf = r_viewleaf;
+    Mod_ClearVisCache();
     pvs = 1;
     r_viewleaf = leaves+1;
     R_MarkLeaves();
@@ -505,7 +506,28 @@ static void check_vis_rows(void)
     world.numleafs = 33;
     row = Mod_DecompressVis(mixed, &world);
     assert(!memcmp(row, want, sizeof(want)));
-    assert(row[5] == 255); /* oversized final run stops at the partial byte */
+    byte guarded[6] = {0, 0, 0, 0, 0, 255};
+    Mod_ExpandVis(mixed, guarded, 5);
+    assert(guarded[5] == 255); /* oversized final run stops at the partial byte */
+
+    /* The same visibility offset can name differently sized submodel rows. */
+    byte literal[] = {1, 2, 3, 4, 5, 6};
+    assert(!memcmp(Mod_DecompressVis(literal, &world), literal, 5));
+    world.numleafs = 48;
+    assert(!memcmp(Mod_DecompressVis(literal, &world), literal, 6));
+    assert(Mod_DecompressVis(NULL, &world)[5] == 255);
+    world.numleafs = 33;
+    assert(!memcmp(Mod_DecompressVis(mixed, &world), want, sizeof(want)));
+
+    /* A map reload can put new data at the previous hunk address. */
+    Mod_ClearVisCache();
+    mixed[0] = 0x40;
+    assert(Mod_DecompressVis(mixed, &world)[0] == 0x40);
+    world.numleafs = MAX_MAP_LEAFS;
+    row = Mod_DecompressVis(NULL, &world);
+    assert(row[(MAX_MAP_LEAFS + 7) / 8 - 1] == 255);
+    assert(row[(MAX_MAP_LEAFS + 31) / 8 - 1] == 0);
+    Mod_ClearVisCache();
 }
 
 int main(void)

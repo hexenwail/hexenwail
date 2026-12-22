@@ -1228,6 +1228,7 @@ static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
 	dmodel_t	*bm;
 	qboolean	bsp2 = false;
 
+	Mod_ClearVisCache ();
 	loadmodel->type = mod_brush;
 
 	/* Same guard as gl_model.c's loader: every lump loader below
