@@ -252,16 +252,15 @@ unsafe fn sv_touch_links(ent: *mut u8, mut node: *mut AreaNode) {
                 l = *lnext;
                 continue;
             }
-            let ea = v(ent, f.v_absmin);
-            let ex = v(ent, f.v_absmax);
-            let ta = v(touch, f.v_absmin);
-            let tx = v(touch, f.v_absmax);
-            if *ea.add(0) > *tx.add(0)
-                || *ea.add(1) > *tx.add(1)
-                || *ea.add(2) > *tx.add(2)
-                || *ex.add(0) < *ta.add(0)
-                || *ex.add(1) < *ta.add(1)
-                || *ex.add(2) < *ta.add(2)
+            // A touch callback can move either box. Reload both for each
+            // candidate, then combine the strict separating-axis tests.
+            let mins = *v(ent, f.v_absmin).cast::<[f32; 3]>();
+            let maxs = *v(ent, f.v_absmax).cast::<[f32; 3]>();
+            let lo = *v(touch, f.v_absmin).cast::<[f32; 3]>();
+            let hi = *v(touch, f.v_absmax).cast::<[f32; 3]>();
+            if (mins[0] > hi[0]) | (maxs[0] < lo[0])
+                | (mins[1] > hi[1]) | (maxs[1] < lo[1])
+                | (mins[2] > hi[2]) | (maxs[2] < lo[2])
             {
                 l = *lnext;
                 continue;
@@ -324,7 +323,7 @@ unsafe fn box_on_plane_side(emins: *mut f32, emaxs: *mut f32, p: *mut MPlane) ->
 }
 
 /// `static void SV_FindTouchedLeafs (edict_t *ent, mnode_t *node)`.
-unsafe fn sv_find_touched_leafs(ent: *mut u8, mut node: *mut u8) {
+unsafe fn sv_find_touched_leafs(ent: *mut u8, mut node: *mut u8, leafs: *mut u8) {
     let f = facts();
     let num_leafs = ent.add(f.edict_num_leafs).cast::<c_int>();
 
@@ -337,11 +336,7 @@ unsafe fn sv_find_touched_leafs(ent: *mut u8, mut node: *mut u8) {
 
         // add an efrag if the node is a leaf
         if contents < 0 {
-            if *num_leafs == f.max_ent_leafs {
-                return;
-            }
             // `leafnum = leaf - sv.worldmodel->leafs - 1;`
-            let leafs = *World_SvWorldModel().add(f.model_leafs).cast::<*mut u8>();
             let leafnum = ((node as isize - leafs as isize) / f.leaf_size as isize - 1) as c_int;
 
             *ent.add(f.edict_leafnums).cast::<c_int>().add(*num_leafs as usize) = leafnum;
@@ -357,9 +352,14 @@ unsafe fn sv_find_touched_leafs(ent: *mut u8, mut node: *mut u8) {
             1 => node = node_child(node, 0),
             2 => node = node_child(node, 1),
             _ => {
-                // 3
-                if node_contents(node_child(node, 0)) != CONTENTS_SOLID {
-                    sv_find_touched_leafs(ent, node_child(node, 0));
+                let front = node_child(node, 0);
+                if node_contents(front) != CONTENTS_SOLID {
+                    sv_find_touched_leafs(ent, front, leafs);
+                    // The walk starts empty. Only a recursive front walk can
+                    // fill the list before we descend into another subtree.
+                    if *num_leafs == f.max_ent_leafs {
+                        return;
+                    }
                 }
                 node = node_child(node, 1);
             }
@@ -442,8 +442,10 @@ pub unsafe extern "C" fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int) {
     // link to PVS leafs
     *ent.add(f.edict_num_leafs).cast::<c_int>() = 0;
     if *v(ent, f.v_modelindex) != 0.0 {
-        let nodes = *World_SvWorldModel().add(f.model_nodes).cast::<*mut u8>();
-        sv_find_touched_leafs(ent, nodes);
+        let world = World_SvWorldModel();
+        let nodes = *world.add(f.model_nodes).cast::<*mut u8>();
+        let leafs = *world.add(f.model_leafs).cast::<*mut u8>();
+        sv_find_touched_leafs(ent, nodes, leafs);
     }
 
     if *v(ent, f.v_solid) == f.solid_not as f32 {
