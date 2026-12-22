@@ -81,9 +81,9 @@ mutants=(
 	'KILL|missiles not cleared|s/\n    \*\(&raw mut NUMMISSILES\) = 0;\n/\n/'
 	'EQUIVALENT|list full at >= 32|s/if \*count == MAX_MISSILES as c_int \{/if *count >= MAX_MISSILES as c_int {/'
 	'KILL|list full at 31|s/if \*count == MAX_MISSILES as c_int \{/if *count == MAX_MISSILES as c_int - 1 {/'
-	'KILL|ravens tested before missiles|s/(    if modelindex == \*\(&raw const sv_magicmissmodel\) as f32 \{\n.*?\n.*?\n    \}\n)(    if modelindex == \*\(&raw const sv_ravenmodel\) as f32 \{\n.*?\n.*?\n    \}\n)/$2$1/s'
+	'KILL|ravens tested before missiles|s/(    if modelindex == \*\(&raw const sv_magicmissmodel\) as f32 \{\n[^\n]*\n    \}\n)(    if modelindex == \*\(&raw const sv_ravenmodel\) as f32 \{\n[^\n]*\n    \}\n)/$2$1/'
 	'KILL|model index compared as an int|s/if modelindex == \*\(&raw const sv_magicmissmodel\) as f32/if cvt_c(modelindex) == *(\&raw const sv_magicmissmodel)/'
-	'KILL|raven2 not taken|s/add_to\(&raw mut RAVEN2S, &raw mut NUMRAVEN2S, ent\);\n        return 1;/add_to(\&raw mut RAVEN2S, \&raw mut NUMRAVEN2S, ent);\n        return 0;/'
+	'KILL|raven2 not taken|s/return Some\(PackedModel::Raven2\);/return None;/'
 	'KILL|raven2s filed as ravens|s/add_to\(&raw mut RAVEN2S, &raw mut NUMRAVEN2S, ent\)/add_to(\&raw mut RAVENS, \&raw mut NUMRAVENS, ent)/'
 	# the packing
 	'KILL|origin offset 4095|s/cvt_c\(\*o \+ 4096.0\) >> 1,/cvt_c(*o + 4095.0) >> 1,/'
