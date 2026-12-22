@@ -23,6 +23,7 @@
  */
 
 #include "quakedef.h"
+#include "host_class.h"
 #include "q_ctype.h"
 #include "cl_hw.h"
 #include "game_rules.h"
@@ -1597,6 +1598,7 @@ static void Host_Name_f (void)
 static void Host_Class_f (void)
 {
 	float	newClass;
+	const char	*error;
 
 	if (Cmd_Argc () == 1)
 	{
@@ -1610,34 +1612,11 @@ static void Host_Class_f (void)
 	else
 		newClass = atof(Cmd_Args());
 
-	if (newClass < 0 || newClass > MAX_PLAYER_CLASS)
+	error = Host_ClassError (newClass, gameflags, sv.active ? progs : NULL);
+	if (error)
 	{
-		Con_Printf("Invalid player class.\n");
+		Con_Printf ("%s\n", error);
 		return;
-	}
-
-#if ENABLE_OLD_DEMO
-	if (gameflags & GAME_OLD_DEMO && (newClass != CLASS_PALADIN && newClass != CLASS_THEIF))
-	{
-		Con_Printf("That class is not available in this demo version.\n");
-		return;
-	}
-#endif	/* OLD_DEMO */
-	if (newClass == CLASS_DEMON)
-	{
-		if (!(gameflags & GAME_PORTALS))
-		{
-			Con_Printf("That class is only available in the mission pack.\n");
-			return;
-		}
-		if (sv.active && (progs->crc != PROGS_V112_CRC))
-		{	/* FIXME: This isn't right!!!  A custom progs can actually
-			 * support 5 classes and can have v1.11 structures at the
-			 * same time.  I don't know a way to detect any such thing,
-			 * hence this lame solution! -- O.S.  */
-			Con_Printf("progs.dat in use doesn't support that class.\n");
-			return;
-		}
 	}
 
 	if (cmd_source == src_command)
@@ -1664,13 +1643,8 @@ static void Host_Class_f (void)
 		return;
 	}
 
-	if (sv.loadgame || host_client->playerclass)
-	{
-		if (host_client->edict->v.playerclass)
-			newClass = host_client->edict->v.playerclass;
-		else if (host_client->playerclass)
-			newClass = host_client->playerclass;
-	}
+	newClass = Host_ResolveClass (newClass, sv.loadgame, host_client->playerclass,
+				      host_client->edict->v.playerclass);
 
 	host_client->playerclass = newClass;
 	host_client->edict->v.playerclass = newClass;
