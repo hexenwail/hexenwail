@@ -55,8 +55,8 @@ typedef struct {
 	const int	*edict_size, *hunklevel, *string_count;
 	double		*frametime, *realtime;
 	size_t		model_name, model_submodels, model_entities, model_numleafs, model_leafs, leaf_size;
-	size_t		e_free, b_origin, b_angles, b_modelindex, b_frame, b_colormap, b_skinnum;
-	size_t		b_scale, b_drawflags, b_abslight;
+	size_t		e_free, es_origin, es_angles, es_modelindex, es_frame, es_colormap, es_skin;
+	size_t		es_scale, es_drawflags, es_abslight;
 	size_t		v_origin, v_angles, v_frame, v_skin, v_model, v_modelindex, v_scale;
 	size_t		v_drawflags, v_abslight, v_solid, v_movetype, v_message, v_netname;
 	/* each &sv_globals.x: PR_LoadProgs repoints them per map */

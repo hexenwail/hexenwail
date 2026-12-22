@@ -36,10 +36,10 @@
 //
 //   * QuakeC floats the C converts to int (the baseline frame, skin and
 //     drawflags; v.message in SV_GetLevelname; serverflags in
-//     SV_SaveSpawnparms) go through `int_f`, the x86 cvttss2si result: NaN and
+//     SV_SaveSpawnparms) go through `cvt_c`, the x86 cvttss2si result: NaN and
 //     anything past the int range is INT_MIN.  scale and abslight are
 //     multiplied in double, as the C's 100.0 and 255.0 literals make them,
-//     and go through `int_d`, cvttsd2si's, before the `& 255`.  The harness
+//     and go through `cvt_c_f64`, cvttsd2si's, before the `& 255`.  The harness
 //     feeds all of them NaN, both infinities, 3e9, -3e9 and 2^31.
 //   * The test is the C source's in IEEE.  The engine compiles the C with
 //     -O2 -ffast-math, under which GCC drops the unordered check from the
@@ -67,8 +67,14 @@
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
+use crate::c_cast::cvt_c;
+use crate::msg_io::MSG_WriteAngle;
 use crate::sizebuf::SizeBufC;
+
+#[path = "sv_baseline.rs"]
+mod baseline;
+type BaselineField = c_int;
+type BaselineModel = c_int;
 
 #[path = "sv_spawn_edicts.rs"]
 mod edicts;
@@ -138,15 +144,15 @@ struct TargetFacts {
     model_leafs: usize,
     leaf_size: usize,
     e_free: usize,
-    b_origin: usize,
-    b_angles: usize,
-    b_modelindex: usize,
-    b_frame: usize,
-    b_colormap: usize,
-    b_skinnum: usize,
-    b_scale: usize,
-    b_drawflags: usize,
-    b_abslight: usize,
+    es_origin: usize,
+    es_angles: usize,
+    es_modelindex: usize,
+    es_frame: usize,
+    es_colormap: usize,
+    es_skin: usize,
+    es_scale: usize,
+    es_drawflags: usize,
+    es_abslight: usize,
     v_origin: usize,
     v_angles: usize,
     v_frame: usize,
@@ -263,26 +269,6 @@ unsafe fn facts() -> &'static TargetFacts {
     &*ptr::addr_of!(SvSpawnHw_TargetFacts)
 }
 
-/// The C's `(int) f` for a float: cvttss2si on x86, saturating elsewhere.
-#[inline(always)]
-fn int_f(f: f32) -> c_int {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if f.is_nan() || f >= 2147483648.0 {
-        return c_int::MIN;
-    }
-    f as c_int
-}
-
-/// The C's `(int) d` for a double: cvttsd2si on x86, saturating elsewhere.
-#[inline(always)]
-fn int_d(d: f64) -> c_int {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if d.is_nan() || d >= 2147483648.0 {
-        return c_int::MIN;
-    }
-    d as c_int
-}
-
 #[inline(always)]
 unsafe fn at<T>(base: *mut u8, offset: usize) -> *mut T {
     base.add(offset).cast::<T>()
@@ -344,36 +330,20 @@ unsafe fn create_baseline() {
         if number > f.max_clients && *at::<f32>(e, f.v_modelindex) == 0.0 {
             continue;
         }
-        ptr::copy(at::<u8>(e, f.v_origin), at::<u8>(e, f.b_origin), 12);
-        ptr::copy(at::<u8>(e, f.v_angles), at::<u8>(e, f.b_angles), 12);
-        *at::<c_int>(e, f.b_frame) = int_f(*at::<f32>(e, f.v_frame));
-        *at::<c_int>(e, f.b_skinnum) = int_f(*at::<f32>(e, f.v_skin));
+        baseline::init(e, e);
         if number > 0 && number <= f.max_clients {
-            *at::<c_int>(e, f.b_colormap) = number;
-            *at::<c_int>(e, f.b_modelindex) = SV_ModelIndex(c"models/paladin.mdl".as_ptr());
+            *at::<c_int>(e, f.es_colormap) = number;
+            *at::<c_int>(e, f.es_modelindex) = SV_ModelIndex(c"models/paladin.mdl".as_ptr());
         } else {
-            *at::<c_int>(e, f.b_colormap) = 0;
-            *at::<c_int>(e, f.b_modelindex) = SV_ModelIndex(PR_GetString(*at::<c_int>(e, f.v_model)));
+            *at::<c_int>(e, f.es_colormap) = 0;
+            *at::<c_int>(e, f.es_modelindex) = SV_ModelIndex(PR_GetString(*at::<c_int>(e, f.v_model)));
         }
-        *at::<c_int>(e, f.b_scale) = int_d(*at::<f32>(e, f.v_scale) as f64 * 100.0) & 255;
-        *at::<c_int>(e, f.b_drawflags) = int_f(*at::<f32>(e, f.v_drawflags));
-        *at::<c_int>(e, f.b_abslight) = int_d(*at::<f32>(e, f.v_abslight) as f64 * 255.0) & 255;
+        baseline::appearance(e, e);
         // baseline.alpha stays 0: see the note in the C original.
 
         SV_FlushSignon();
 
-        MSG_WriteByte(msg, f.spawnbaseline);
-        MSG_WriteShort(msg, number);
-        MSG_WriteShort(msg, *at::<c_int>(e, f.b_modelindex));
-        for field in [f.b_frame, f.b_colormap, f.b_skinnum, f.b_scale, f.b_drawflags, f.b_abslight] {
-            MSG_WriteByte(msg, *at::<c_int>(e, field));
-        }
-        let origin = at::<f32>(e, f.b_origin);
-        let angles = at::<f32>(e, f.b_angles);
-        for i in 0..3 {
-            MSG_WriteCoord(msg, *origin.add(i));
-            MSG_WriteAngle(msg, *angles.add(i));
-        }
+        baseline::write(msg, f.spawnbaseline, number, e, |a| MSG_WriteAngle(msg, a));
     }
 }
 
@@ -381,7 +351,7 @@ unsafe fn create_baseline() {
 pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
     let f = facts();
     let world = *f.edicts;
-    let idx = int_f(*at::<f32>(world, f.v_message));
+    let idx = cvt_c(*at::<f32>(world, f.v_message));
     if idx > 0 && idx <= *f.string_count {
         return Host_GetString(idx - 1);
     }
@@ -395,7 +365,7 @@ pub unsafe extern "C" fn SV_SaveSpawnparms() {
     if *f.state == 0 {
         return; // no progs loaded yet
     }
-    *f.serverflags = int_f(**f.g_serverflags);
+    *f.serverflags = cvt_c(**f.g_serverflags);
     // host_client is the loop variable, as in the C: SetChangeParms may move it.
     *f.host_client = f.clients;
     let mut i = 0;

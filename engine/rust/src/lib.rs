@@ -90,7 +90,7 @@ pub mod huffman;
 pub mod wad;
 
 // Match the native C conversion without pulling the world ABI into multicast.
-#[cfg(any(feature = "world_hull", feature = "sv_multicast_hw"))]
+#[cfg(any(feature = "world_hull", feature = "sv_multicast_hw", feature = "sv_spawn_hw"))]
 mod c_cast;
 
 // The hull-trace core of both world.c files (#455).  The module header says
