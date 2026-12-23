@@ -48,7 +48,10 @@ use core::ffi::{c_char, c_int};
 #[cfg(not(feature = "world_trace_hw"))]
 use core::ffi::c_uint;
 
-use crate::sv_phys::{free, pf, vi, ClipVelocity, SV_AddGravity, SV_CheckVelocity, SV_FlyMove, SV_PushEntity, SV_RunThink};
+use crate::sv_phys::{
+    free, ma_frametime, pf, vi, ClipVelocity, Phys_HostFrametime, SV_AddGravity, SV_CheckVelocity,
+    SV_FlyMove, SV_PushEntity, SV_RunThink,
+};
 use crate::sv_phys_push::{next_edict, SV_Physics_Pusher};
 use crate::c_cast::cvt_c;
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
@@ -63,7 +66,6 @@ const CONTENTS_EMPTY: c_int = -1;
 const CONTENTS_WATER: c_int = -3;
 
 extern "C" {
-    fn Phys_HostFrametime() -> f64;
     fn Phys_Gravity() -> f32;
     fn Phys_NumEdicts() -> c_int;
     fn Phys_ForceRetouch() -> *mut f32;
@@ -97,14 +99,6 @@ extern "C" {
     fn Phys_MinTic() -> f32;
     fn Phys_MaxTic() -> f32;
     fn SV_Error(fmt: *const c_char, ...) -> !;
-}
-
-/// `VectorMA (a, host_frametime, b, a)`: `a + host_frametime*b` in double.
-#[inline(always)]
-unsafe fn ma_frametime(a: *mut f32, b: *const f32) {
-    for i in 0..3 {
-        *a.add(i) = (*a.add(i) as f64 + Phys_HostFrametime() * *b.add(i) as f64) as f32;
-    }
 }
 
 #[inline(always)]

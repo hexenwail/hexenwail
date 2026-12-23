@@ -30,7 +30,7 @@
 // in a double -- host_frametime, the literals 0.5, 0.1, 0.03125 and 0.7, and
 // fabs (a double function) -- rounded back where the C stores to a float.
 
-use crate::sv_phys::pf;
+use crate::sv_phys::{copy3, pf};
 use crate::world_hull::{facts, v};
 #[cfg(feature = "world_trace_hw")]
 use crate::sv_phys::SV_Impact;
@@ -49,7 +49,7 @@ use core::ffi::c_int;
 use crate::mathlib::AngleVectors;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::{
-    dot, vi, SV_AddGravity, SV_CheckVelocity, SV_FlyExtras, SV_FlyMove, SV_PushEntity, SV_RunThink,
+    dot, ma_frametime, vi, Phys_HostFrametime, SV_AddGravity, SV_CheckVelocity, SV_FlyExtras, SV_FlyMove, SV_PushEntity, SV_RunThink,
 };
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::world_move::SV_PointContents;
@@ -74,7 +74,6 @@ const PRINT_DEVEL: c_uint = 2;
 
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
-    fn Phys_HostFrametime() -> f64;
     fn Phys_SvPlayer() -> *mut u8;
     fn Phys_NoStep() -> c_int;
     fn Phys_ClientActive(num: c_int) -> c_int;
@@ -92,13 +91,6 @@ extern "C" {
 
     /// Still sv_phys.c's, until the movetype slice.
     fn SV_Physics_Toss(ent: *mut u8);
-}
-
-#[inline(always)]
-unsafe fn copy3(dst: *mut f32, src: *const f32) {
-    for i in 0..3 {
-        *dst.add(i) = *src.add(i);
-    }
 }
 
 /// `static void SV_CheckStuck (edict_t *ent)`: a big hack to try and fix
@@ -428,12 +420,7 @@ pub unsafe extern "C" fn SV_Physics_Client(ent: *mut u8, num: c_int) {
         if SV_RunThink(ent) == 0 {
             return;
         }
-        // `VectorMA (origin, host_frametime, velocity, origin)', in double
-        let origin = v(ent, f.v_origin);
-        let velocity = v(ent, p.v_velocity);
-        for i in 0..3 {
-            *origin.add(i) = (*origin.add(i) as f64 + Phys_HostFrametime() * *velocity.add(i) as f64) as f32;
-        }
+        ma_frametime(v(ent, f.v_origin), v(ent, p.v_velocity));
     } else {
         Sys_Error(c"%s: bad movetype %i".as_ptr(), c"SV_Physics_Client".as_ptr(), movetype);
     }
