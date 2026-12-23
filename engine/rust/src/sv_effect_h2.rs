@@ -107,7 +107,7 @@
 // THE FLOATS
 //
 //   * QuakeC floats the C converts to int (rain and fountain color and
-//     count, snow flags, gravity-well color) go through `integer`, the x86
+//     count, snow flags, gravity-well color) go through `cvt_c`, the x86
 //     cvttss2si result: NaN and anything outside the int range is INT_MIN.
 //     The ones it converts to a byte (the effect type, a chunk's type and
 //     count) are the same conversion's low byte, as GCC compiles a float to
@@ -147,7 +147,8 @@ mod init;
 #[path = "sv_effect_wire.rs"]
 mod wire;
 
-use self::init::{copy_parm_vec, integer};
+use self::init::copy_parm_vec;
+use crate::c_cast::cvt_c;
 use self::wire::{at, coords, vec3};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
@@ -388,7 +389,7 @@ macro_rules! flash {
 /// compiles it.
 #[inline(always)]
 fn byte_f(f: f32) -> u8 {
-    integer(f) as u8
+    cvt_c(f) as u8
 }
 
 // ---- struct EffectT, by the target's offsets ------------------------------------
@@ -580,9 +581,9 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
         CE_SNOW => {
             copy_parm_vec(1, e, f.rain_min_org);
             copy_parm_vec(2, e, f.rain_max_org);
-            *int_at(e, f.rain_flags) = integer(*parm(3));
+            *int_at(e, f.rain_flags) = cvt_c(*parm(3));
             copy_parm_vec(4, e, f.rain_dir);
-            *int_at(e, f.rain_count) = integer(*parm(5));
+            *int_at(e, f.rain_count) = cvt_c(*parm(5));
             *float_at(e, f.rain_next_time) = 0.0;
         }
         CE_FOUNTAIN => init::fountain(e),
@@ -594,7 +595,7 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
         CE_RIDER_DEATH => copy_parm_vec(1, e, f.rd_origin),
         CE_GRAVITYWELL => {
             copy_parm_vec(1, e, f.rd_origin);
-            *int_at(e, f.rd_color) = integer(*parm(2));
+            *int_at(e, f.rd_color) = cvt_c(*parm(2));
             *float_at(e, f.rd_lifetime) = *parm(3);
         }
         CE_TELEPORTERPUFFS => init::puff(e, f.tele_origin),

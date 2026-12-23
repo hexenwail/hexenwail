@@ -12,6 +12,7 @@
 
 use core::ffi::{c_char, c_int};
 
+use crate::c_cast::cvt_c;
 use crate::mathlib::Vec3;
 use crate::movement::roll;
 use crate::msg_io::UsercmdC;
@@ -104,16 +105,6 @@ unsafe fn vector(offset: usize) -> *mut Vec3 {
     sv_player.add(offset).cast()
 }
 
-// Match the target's float-to-int conversion for QuakeC fields (world_hull.rs).
-#[inline]
-fn integer(value: f32) -> c_int {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if value.is_nan() || value >= 2147483648.0 {
-        return c_int::MIN;
-    }
-    value as c_int
-}
-
 unsafe fn apply_input(cmd: &UsercmdC) {
     let f = &SvUserHw_TargetFacts;
     let fixed = *scalar(f.fixangle) != 0.0;
@@ -122,7 +113,7 @@ unsafe fn apply_input(cmd: &UsercmdC) {
     }
     *scalar(f.button0) = (cmd.buttons & 1) as f32;
     *scalar(f.button2) = ((cmd.buttons & 2) >> 1) as f32;
-    let flags = integer(*scalar(f.flags2));
+    let flags = cvt_c(*scalar(f.flags2));
     *scalar(f.flags2) = if cmd.buttons & 4 != 0 || *scalar(f.playerclass) == f.class_dwarf as f32 {
         flags | f.fl2_crouched
     } else {
@@ -164,7 +155,7 @@ unsafe fn move_player(cmd: *const UsercmdC) {
     pmove.dead = (*scalar(f.health) <= 0.0) as c_int;
     pmove.oldbuttons = *host_client.add(f.oldbuttons).cast::<c_int>();
     pmove.hasted = *scalar(f.hasted);
-    pmove.movetype = integer(*scalar(f.movetype));
+    pmove.movetype = cvt_c(*scalar(f.movetype));
     pmove.crouched = (*scalar(f.hull) == f.hull_crouch as f32) as c_int;
     pmove.teleport_time = (realtime + (*scalar(f.teleport_time) as f64 - World_SvTime())) as f32;
     movevars.entgravity = *scalar(f.gravity);
@@ -179,7 +170,7 @@ unsafe fn move_player(cmd: *const UsercmdC) {
     *host_client.add(f.waterjumptime).cast::<f32>() = pmove.waterjumptime;
     *scalar(f.waterlevel) = waterlevel as f32;
     *scalar(f.watertype) = watertype as f32;
-    let flags = integer(*scalar(f.flags));
+    let flags = cvt_c(*scalar(f.flags));
     if onground != -1 {
         *scalar(f.flags) = (flags | f.fl_onground) as f32;
         let ground = EDICT_NUM(pmove.physents[onground as usize].info);
