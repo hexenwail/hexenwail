@@ -8,9 +8,9 @@
 
 use super::{
     cos, edict_to_prog, facts, flags, move_ent, set_move_trace, sin, sv_close_enough, v,
-    PF_changeyaw, SV_LinkEdict, SV_movestep, Trace, TraceGlobals, World_TraceGlobals, STEPSIZE, YAW,
+    PF_changeyaw, SV_LinkEdict, SV_movestep, Trace, TraceGlobals, World_TraceGlobals, YAW,
 };
-use crate::movement::length_f32;
+use crate::movement::{length_f32, STEP_SIZE};
 use core::ffi::c_int;
 
 type Point = [f32; 3];
@@ -93,7 +93,7 @@ unsafe fn walk(ent: *mut u8, mut step: Point, publish: c_int) -> bool {
     let b = along(a, step, 1.0);
     let hit = sweep(ent, a, b);
     if !clear(&hit) {
-        let up = [a[0], a[1], a[2] + STEPSIZE as f32];
+        let up = [a[0], a[1], a[2] + STEP_SIZE];
         if !clear(&sweep(ent, a, up)) || !clear(&sweep(ent, up, along(up, step, 1.0))) {
             if publish != 0 {
                 set_move_trace(&hit);
@@ -150,7 +150,7 @@ unsafe fn detour(ent: *mut u8, route: &mut Route, start: Point) {
     let initial = remaining(start, route.goal);
     let mut score = initial;
     // Don't discard the route at a bend before reaching the first stair.
-    let down = start[2] > route.goal[2] + STEPSIZE as f32;
+    let down = start[2] > route.goal[2] + STEP_SIZE;
     'search: while count < LIMIT {
         let mut index = 0;
         for i in 1..count {

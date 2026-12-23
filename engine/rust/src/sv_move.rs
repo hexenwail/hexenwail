@@ -69,6 +69,7 @@ use core::ffi::{c_char, c_int};
 
 use crate::mathlib::anglemod;
 use crate::c_cast::cvt_c;
+use crate::movement::STEP_SIZE;
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::{world_hull, SV_Move, SV_PointContents};
@@ -78,9 +79,6 @@ use crate::world_trace::{Trace, CONTENTS_EMPTY, CONTENTS_SOLID, SV_HullPointCont
 #[path = "sv_pursuit.rs"]
 mod pursuit;
 
-/// sv_move.c's `#define STEPSIZE 18`.
-const STEPSIZE: c_int = 18;
-/// sv_move.c's `#define DI_NODIR -1`.
 const DI_NODIR: f32 = -1.0;
 /// `YAW`, mathlib.h.
 const YAW: usize = 1;
@@ -219,7 +217,7 @@ pub unsafe extern "C" fn SV_CheckBottom(ent: *mut u8) -> c_int {
     start[0] = stop[0];
     stop[1] = ((mins[1] + maxs[1]) as f64 * 0.5) as f32;
     start[1] = stop[1];
-    stop[2] = start[2] - (2 * STEPSIZE) as f32;
+    stop[2] = start[2] - 2.0 * STEP_SIZE;
 
     let trace = point_trace_down(ent, &mut start, &mut stop);
 
@@ -249,7 +247,7 @@ pub unsafe extern "C" fn SV_CheckBottom(ent: *mut u8) -> c_int {
                 bottom = trace.endpos[2];
             }
 
-            if trace.fraction == 1.0 || mid - trace.endpos[2] > STEPSIZE as f32 {
+            if trace.fraction == 1.0 || mid - trace.endpos[2] > STEP_SIZE {
                 let off = trace.fraction == 1.0;
                 SV_DebugMoveStep_Log(
                     ent,
@@ -418,9 +416,9 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
     }
 
     // push down from a step height above the wished position
-    neworg[2] += STEPSIZE as f32;
+    neworg[2] += STEP_SIZE;
     let mut end = neworg;
-    end[2] -= (STEPSIZE * 2) as f32;
+    end[2] -= 2.0 * STEP_SIZE;
 
     trace = move_ent(ent, neworg.as_mut_ptr(), end.as_mut_ptr());
 
@@ -445,7 +443,7 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
     }
 
     if trace.startsolid != 0 {
-        neworg[2] -= STEPSIZE as f32;
+        neworg[2] -= STEP_SIZE;
         trace = move_ent(ent, neworg.as_mut_ptr(), end.as_mut_ptr());
         if set_trace != 0 {
             set_move_trace(&trace);
