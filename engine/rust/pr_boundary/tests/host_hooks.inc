@@ -5,7 +5,16 @@
 #ifndef SERVERONLY
 static jmp_buf host_abort;
 client_static_t cls;
-void SCR_EndLoadingPlaque(void) { event('P', 0); }
+void SCR_EndLoadingPlaque(void)
+{
+	if (test == IMAGE_ERROR) {
+		CHECK(!in_csqc && !csqc_active && pr_crc == 101);
+		CHECK(pr_globals == server_image.words && sv_globals.self == &self);
+		CHECK(!pr_depth && !localstack_used && !pr_xfunction);
+		CHECK(!pr_xstatement && !pr_argc && !pr_trace);
+	}
+	event('P', 0);
+}
 void FS_LookupBatchReset(void) { event('F', 0); }
 void CL_Disconnect(void) { event('C', 0); }
 #define DISPOSITION "HPFSCJ"
@@ -63,8 +72,8 @@ static void at_host(void)
 	CHECK(pr_functions[1].profile == (test == IMAGE_ERROR ? 0 : 1));
 	if (test == IMAGE_ERROR) {
 #ifndef SERVERONLY
-		/* C skips CSQC_SwitchToServer on failure. Record the dirty state;
-		 * recovering at host_abort does not prove the VM can be reused. */
+		/* Keep #1680's dirty image and two saved words as a pre-cleanup
+		 * witness. Only the C host may cancel them, after Rust returns. */
 		CHECK(in_csqc && pr_crc == 202 && pr_globals == client_image.words);
 		CHECK(!sv_globals.self && server_image.words[slot] == 11);
 		CHECK(sv_saved.xstatement == 1 && sv_saved.xfunction == &server_image.functions[1]);

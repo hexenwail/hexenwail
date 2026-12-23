@@ -130,6 +130,19 @@ static const char *pr_opnames[] =
 
 // CODE --------------------------------------------------------------------
 
+#ifndef SERVERONLY
+/* A failed client image can interrupt server QC. Both invocations are
+ * abandoned by host_abort, not returned from. Never walk their mixed stack:
+ * PR_RunError may already have dropped the depth, but not the saved words. */
+void PR_AbortExecution (void)
+{
+	pr_depth = localstack_used = 0;
+	pr_xfunction = NULL;
+	pr_xstatement = pr_argc = 0;
+	pr_trace = false;
+}
+#endif
+
 //==========================================================================
 //
 // PR_ExecuteProgram

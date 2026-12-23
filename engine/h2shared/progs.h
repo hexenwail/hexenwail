@@ -126,6 +126,9 @@ typedef struct pr_vmstate_s
 
 void PR_SaveVMState (pr_vmstate_t *state);
 void PR_RestoreVMState (const pr_vmstate_t *state);
+#ifndef SERVERONLY
+void PR_AbortExecution (void);
+#endif
 
 
 /* If USE_MULTIPLE_PROGS is defined as 1, Hexen II will look for a file

@@ -29,6 +29,7 @@
 #include "debuglog.h"
 #include "bgmusic.h"
 #include "cl_hw.h"
+#include "cl_csqc.h"
 
 extern int VID_MenuGetVSync (void);
 #include "cdaudio.h"
@@ -359,12 +360,15 @@ void Host_Error (const char *error, ...)
 		Sys_Error ("%s: recursive error!", __thisfunc__);
 	inerror = true;
 
-	SCR_EndLoadingPlaque ();		// reenable screen updates
-	FS_LookupBatchReset ();		/* the longjmp skips any batch's end */
-
 	va_start (argptr,error);
 	q_vsnprintf (string, sizeof(string), error, argptr);
 	va_end (argptr);
+
+	/* Host_ShutdownServer can reenter QC through ClientDisconnect. */
+	CL_AbortCSProgs ();
+	SCR_EndLoadingPlaque ();		// reenable screen updates
+	FS_LookupBatchReset ();		/* the longjmp skips any batch's end */
+
 	Con_Printf ("%s: %s\n", __thisfunc__, string);
 
 	if (sv.active)
