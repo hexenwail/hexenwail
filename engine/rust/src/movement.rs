@@ -87,7 +87,7 @@ pub(super) fn roll(angles: Vec3, velocity: Vec3, angle: f32, speed: f32) -> f32 
     if side < 0.0 { -amount } else { amount }
 }
 
-#[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+#[cfg(any(feature = "sv_user_h2", feature = "pmove", feature = "sv_phys"))]
 #[inline]
 pub(super) fn advance(start: Vec3, scale: f32, delta: Vec3) -> Vec3 {
     core::array::from_fn(|i| start[i] + scale * delta[i])
@@ -139,11 +139,46 @@ pub(super) fn clip_component(input: f32, normal: f32, backoff: f32) -> f32 {
     if (v as f64).abs() < 0.1 { 0.0 } else { v }
 }
 
+// Both fly moves add at most one plane per bump. Four bumps cannot reach
+// the server C implementation's five-plane overflow guard.
+#[cfg(any(feature = "sv_phys", feature = "pmove"))]
+pub(super) struct Slide {
+    time_left: f32,
+    planes: [Vec3; Self::BUMPS],
+    count: usize,
+}
+
+#[cfg(any(feature = "sv_phys", feature = "pmove"))]
+impl Slide {
+    pub(super) const BUMPS: usize = 4;
+
+    pub(super) fn new(time: f32) -> Self {
+        Self { time_left: time, planes: [[0.0; 3]; Self::BUMPS], count: 0 }
+    }
+
+    #[inline]
+    pub(super) fn endpoint(&self, origin: Vec3, velocity: Vec3) -> Vec3 {
+        advance(origin, self.time_left, velocity)
+    }
+
+    #[inline]
+    pub(super) fn clip(&mut self, fraction: f32, normal: Vec3, original: Vec3, live: Option<&Vec3>) -> Option<Vec3> {
+        // Only contacts at the same position constrain the next slide.
+        if fraction > 0.0 {
+            self.count = 0;
+        }
+        self.time_left -= self.time_left * fraction;
+        self.planes[self.count] = normal;
+        self.count += 1;
+        slide_velocity(original, &self.planes[..self.count], live)
+    }
+}
+
 // Try each plane without entering any other plane. At a two-plane crease,
 // SV_FlyMove projects the live velocity (possibly changed by an impact);
 // PM_FlyMove projects the last candidate. None means a dead stop (SV flag 7).
 #[cfg(any(feature = "sv_phys", feature = "pmove"))]
-pub(super) fn slide_velocity(original: Vec3, planes: &[Vec3], live: Option<&Vec3>) -> Option<Vec3> {
+fn slide_velocity(original: Vec3, planes: &[Vec3], live: Option<&Vec3>) -> Option<Vec3> {
     let mut velocity = [0.0; 3];
     for (i, &normal) in planes.iter().enumerate() {
         let backoff = dot(original, normal);

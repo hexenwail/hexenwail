@@ -50,7 +50,7 @@
 
 use core::ffi::{c_char, c_int, c_uint};
 
-use crate::movement::{clip_component, dot, length_f32, slide_velocity};
+use crate::movement::{clip_component, dot, length_f32, Slide};
 use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_Move;
@@ -138,8 +138,6 @@ pub extern "C" fn PhysTargetFacts_offsetof_max_clients() -> usize {
 const NAN_PRINT: c_uint = 2;
 #[cfg(feature = "world_trace_hw")]
 const NAN_PRINT: c_uint = 0;
-/// sv_phys.c's `#define MAX_CLIP_PLANES 5`.
-const MAX_CLIP_PLANES: usize = 5;
 /// sv_phys.c's `static const float hoverinc = 0.4;`.
 #[cfg(not(feature = "world_trace_hw"))]
 const HOVERINC: f32 = 0.4;
@@ -360,29 +358,17 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
     let velocity = v(ent, p.v_velocity);
     let origin = v(ent, f.v_origin);
 
-    let numbumps = 4;
+    let mut slide = Slide::new(time);
     let mut blocked: c_int = 0;
-    let mut original_velocity = [0.0f32; 3];
-    let mut primal_velocity = [0.0f32; 3];
-    let mut planes = [[0.0f32; 3]; MAX_CLIP_PLANES];
-    let mut end = [0.0f32; 3];
-    for i in 0..3 {
-        original_velocity[i] = *velocity.add(i);
-    }
-    for i in 0..3 {
-        primal_velocity[i] = *velocity.add(i);
-    }
-    let mut numplanes = 0usize;
-    let mut time_left = time;
+    let primal_velocity = *velocity.cast::<[f32; 3]>();
+    let mut original_velocity = primal_velocity;
 
-    for _bumpcount in 0..numbumps {
+    for _ in 0..Slide::BUMPS {
         if *velocity.add(0) == 0.0 && *velocity.add(1) == 0.0 && *velocity.add(2) == 0.0 {
             break;
         }
 
-        for i in 0..3 {
-            end[i] = *origin.add(i) + time_left * *velocity.add(i);
-        }
+        let mut end = slide.endpoint(*origin.cast::<[f32; 3]>(), *velocity.cast::<[f32; 3]>());
 
         let trace = SV_Move(origin, v(ent, f.v_mins), v(ent, f.v_maxs), end.as_mut_ptr(), 0, ent);
 
@@ -398,7 +384,6 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
             // actually covered some distance
             copy3(origin, trace.endpos.as_ptr());
             copy3(original_velocity.as_mut_ptr(), velocity);
-            numplanes = 0;
         }
 
         if trace.fraction == 1.0 {
@@ -430,22 +415,8 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
             break; // removed by the impact function
         }
 
-        time_left -= time_left * trace.fraction;
-
-        // cliped to another plane
-        if numplanes >= MAX_CLIP_PLANES {
-            // this shouldn't really happen
-            for i in 0..3 {
-                *velocity.add(i) = 0.0;
-            }
-            return 3;
-        }
-
-        planes[numplanes] = trace.plane.normal;
-        numplanes += 1;
-
         let live = velocity.cast::<[f32; 3]>();
-        match slide_velocity(original_velocity, &planes[..numplanes], Some(&*live)) {
+        match slide.clip(trace.fraction, trace.plane.normal, original_velocity, Some(&*live)) {
             Some(next) => *live = next,
             None => {
                 *live = [0.0; 3];
