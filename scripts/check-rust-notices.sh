@@ -121,6 +121,8 @@ derived_map() {
 	engine/rust/src/pr_exec.rs            common/pr_comp.h
 	engine/rust/src/pr_exec/arrays.rs     engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec/arrays.rs     common/pr_comp.h
+	engine/rust/src/pr_exec/entities.rs   engine/h2shared/pr_exec.c
+	engine/rust/src/pr_exec/entities.rs   common/pr_comp.h
 	engine/rust/src/pr_exec/frames.rs     engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec/frames.rs     common/pr_comp.h
 	engine/rust/src/pr_exec/random.rs     engine/h2shared/pr_exec.c

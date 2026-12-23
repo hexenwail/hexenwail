@@ -56,6 +56,17 @@ pub struct Image {
     num_builtins: i32,
     v6: i32,
     quake: i32,
+    edicts: *mut super::entities::Edicts,
+}
+
+impl Image {
+    pub(super) fn entity(&mut self, g: &mut [f32], st: &Statement) -> Result<(), i32> {
+        // VM_Poll has entered a function of this image. The host supplies
+        // disjoint edict storage whenever entity operations are permitted.
+        let function = unsafe { self.current.offset_from(self.functions) } as i32;
+        let ed = unsafe { self.edicts.as_mut() }.ok_or(2)?;
+        super::entities::execute(g, st, ed, function, self.quake != 0)
+    }
 }
 
 const OFS_PARM0: usize = 4;
@@ -183,6 +194,8 @@ impl Invocation {
 /// disjoint and valid for their stated sizes, including 64 caller records and
 /// 2048 saved words. Functions, statements and resumes must be validated and
 /// the host must restore this image after any nested invocation.
+/// If present, edicts must describe an exclusive initialized word image
+/// distinct from the other arrays with valid aligned field and global offsets.
 #[no_mangle]
 pub unsafe extern "C" fn VM_Poll(image: &mut Image, inv: &mut Invocation, entry: i32) -> Outcome {
     let g = unsafe { slice::from_raw_parts_mut(image.words, image.num_globals as usize) };

@@ -222,6 +222,14 @@ static void test_image(void)
 struct outcome { int pc, steps, status, detail; };
 extern struct outcome VM_RunFlow(float *, size_t, const dstatement_t *, size_t, int);
 
+#ifdef VM_COVERAGE
+static byte observed[sizeof(pr_opnames) / sizeof(pr_opnames[0])];
+void VM_Observed(unsigned short op)
+{
+	if (op < sizeof(observed)) observed[op] = 1;
+}
+#endif
+
 #include "ops.inc"
 #include "reentry.inc"
 #include "limits.inc"
@@ -229,6 +237,7 @@ extern struct outcome VM_RunFlow(float *, size_t, const dstatement_t *, size_t, 
 #include "arrays.inc"
 #include "random.inc"
 #include "frames.inc"
+#include "entities.inc"
 #include "bench.inc"
 
 int main(int argc, char **argv)
@@ -240,6 +249,14 @@ int main(int argc, char **argv)
 	test_arrays();
 	test_random();
 	test_frames();
+	test_entities();
+#ifdef VM_COVERAGE
+	for (size_t i = 0; i < sizeof(observed); i++) {
+		if (!observed[i]) fprintf(stderr, "missing opcode %zu: %s\n", i, pr_opnames[i]);
+		CHECK(observed[i]);
+	}
+	printf(TARGET ": exercised all %zu opcodes including explicit rejections\n", sizeof(observed));
+#endif
 	printf(TARGET ": VM oracle passed (edict %zu, statement %zu, function %zu bytes)\n",
 	       sizeof(edict_t), sizeof(dstatement_t), sizeof(dfunction_t));
 	if (argc == 2) benchmark();

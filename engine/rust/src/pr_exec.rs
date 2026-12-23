@@ -9,10 +9,13 @@
 use core::{ffi::c_char, slice};
 
 mod arrays;
+mod entities;
 mod frames;
 mod random;
 
 extern "C" {
+    #[cfg(feature = "pr_exec_coverage")]
+    fn VM_Observed(op: u16);
     fn PR_GetString(n: i32) -> *const c_char;
     fn strcmp(a: *const c_char, b: *const c_char) -> i32;
     fn rand() -> i32;
@@ -113,6 +116,10 @@ fn run(
         if steps > 100_000 {
             return stop(1, 0);
         }
+        #[cfg(feature = "pr_exec_coverage")]
+        unsafe {
+            VM_Observed(st.op)
+        };
         let (a, b, c) = (st.a as usize, st.b as usize, st.c as usize);
         let mut advance = 1;
         match st.op {
@@ -232,6 +239,23 @@ fn run(
                     }
                 } else if value >= g[a] && value <= g[b] {
                     advance = offset(st.c);
+                }
+            }
+            entities::OP_LOAD_F..=entities::OP_ADDRESS
+            | entities::OP_STOREP_F..=entities::OP_STOREP_FNC
+            | entities::OP_STATE
+            | entities::OP_MULSTOREP_F..=entities::OP_MULSTOREP_V
+            | entities::OP_DIVSTOREP_F
+            | entities::OP_ADDSTOREP_F..=entities::OP_ADDSTOREP_V
+            | entities::OP_SUBSTOREP_F..=entities::OP_SUBSTOREP_V
+            | entities::OP_CSTATE..=entities::OP_THINKTIME
+            | entities::OP_BITSETP
+            | entities::OP_BITCLRP => {
+                let Some(vm) = image.as_deref_mut() else {
+                    return stop(2, st.op as i32);
+                };
+                if let Err(status) = vm.entity(g, st) {
+                    return stop(status, st.op as i32);
                 }
             }
             arrays::OP_BITAND..=arrays::OP_MULSTORE_V
