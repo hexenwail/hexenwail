@@ -216,9 +216,15 @@ static void test_image(void)
 }
 #endif
 
+struct outcome { int pc, steps, status, detail; };
+extern struct outcome VM_RunFlow(float *, size_t, const dstatement_t *, size_t, int);
+
 #include "ops.inc"
 #include "reentry.inc"
 #include "limits.inc"
+#include "flow.inc"
+#include "arrays.inc"
+#include "random.inc"
 #include "bench.inc"
 
 int main(int argc, char **argv)
@@ -226,6 +232,9 @@ int main(int argc, char **argv)
 	CHECK(argc == 1 || (argc == 2 && !strcmp(argv[1], "--bench")));
 	test_stores();
 	test_ops();
+	test_flow();
+	test_arrays();
+	test_random();
 	test_reentry();
 #ifndef H2W
 	test_image();
