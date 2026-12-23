@@ -20,6 +20,8 @@ mathlib = []
 sizebuf = []
 crc = []
 link_ops = []
+# Differential harness only; production still uses PR_ExecuteProgram.
+pr_exec = []
 msg_io = []
 info_str = []
 strlcpy = []

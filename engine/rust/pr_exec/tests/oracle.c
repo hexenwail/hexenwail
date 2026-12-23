@@ -216,6 +216,7 @@ static void test_image(void)
 }
 #endif
 
+#include "ops.inc"
 #include "reentry.inc"
 #include "limits.inc"
 #include "bench.inc"
@@ -224,6 +225,7 @@ int main(int argc, char **argv)
 {
 	CHECK(argc == 1 || (argc == 2 && !strcmp(argv[1], "--bench")));
 	test_stores();
+	test_ops();
 	test_reentry();
 #ifndef H2W
 	test_image();

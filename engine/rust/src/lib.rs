@@ -57,6 +57,9 @@ pub mod crc;
 #[cfg(feature = "link_ops")]
 pub mod link_ops;
 
+#[cfg(feature = "pr_exec")]
+pub mod pr_exec;
+
 #[cfg(feature = "msg_io")]
 pub mod msg_io;
 
