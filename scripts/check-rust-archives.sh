@@ -118,9 +118,20 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" SV_PrepareClientEntities "$h2"
         # Same exported names, different encoders for H2 and HexenWorld.
         for sym in SV_StartParticle SV_StartParticle2 SV_StartParticle3 SV_StartParticle4 \
-                   SV_StopSound SV_UpdateSoundPos SV_StartSound; do
+                   SV_StopSound SV_UpdateSoundPos; do
             check_count "$file" "$sym" 1
         done
+        for sym in SvMain_TryStartSound SvMain_TryReserveSignonSpace SvMain_TryCreateBaseline; do
+            check_count "$file" "$sym" "$h2"
+        done
+    done
+    # H2's public sound and signon adapters deliver errors after Rust returns.
+    # HexenWorld's multicast encoder still owns its own SV_StartSound.
+    check_count "$archive" SV_StartSound "$((1 - h2))"
+    check_count "$binary" SV_StartSound 1
+    for sym in SV_ReserveSignonSpace SV_CreateBaseline; do
+        check_count "$archive" "$sym" 0
+        check_count "$binary" "$sym" "$h2"
     done
     # SV_UserInit is every archive's: Hexen II's sv_input_h2.rs, HexenWorld's
     # sv_ucmd_hw.rs (#1151).  The client send loop and client data block are
@@ -147,7 +158,7 @@ for target in hexenwail h2ded hwsv; do
     # Hexen II targets only.  hwsv's has none of them except SV_ModelIndex,
     # which is HexenWorld's own, sv_spawn_hw.rs's since #1136; every target
     # gets exactly one SV_ModelIndex from its archive.
-    for sym in SV_CheckForNewClients SV_ModelIndex SV_ReserveSignonSpace SV_SendSignonBuffer SV_SendServerinfo; do
+    for sym in SV_CheckForNewClients SV_ModelIndex SV_SendSignonBuffer SV_SendServerinfo; do
         case "$sym" in SV_ModelIndex) want=1 ;; *) want=$h2 ;; esac
         check_count "$archive" "$sym" "$want"
         check_count "$binary" "$sym" "$want"

@@ -15,8 +15,8 @@
  * Copyright (C) 1997-1998  Raven Software Corp.
  * Copyright (C) 2026 Hexenwail contributors.
  *
- * Not in sv_main_target.c, which holds facts and accessors only; compiled
- * into the same targets, the ones that link sv_main_sound.
+ * Compiled into the same targets as sv_main_target.c, the ones that link
+ * sv_main_sound.
  */
 
 #include "quakedef.h"

@@ -1,7 +1,6 @@
 /* sv_main_target.c -- the facts engine/rust/src/sv_main_*.rs need from
- * Hexen II's headers and globals.  See sv_main_target.h.  Nothing here is
- * game logic: each value is a header constant, an offsetof, a sizeof, one
- * global or its address -- and the fat PVS buffer's storage.
+ * Hexen II's headers and globals, the fat PVS buffer's storage, and the
+ * C error boundaries for sound and signon. See sv_main_target.h.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
@@ -32,6 +31,23 @@ struct sizebuf_s *SvMain_Datagram (void)
 const char **SvMain_SoundPrecache (void)
 {
 	return sv.sound_precache;
+}
+
+/* Direct host errors, not QC run errors. Keep the engine ABI and the
+ * original arguments here, outside the Rust operation that validated them. */
+void SV_StartSound (edict_t *entity, int channel, const char *sample, int volume, float attenuation)
+{
+	switch (SvMain_TryStartSound (entity, channel, sample, volume, attenuation))
+	{
+	case SV_SOUND_OK:
+		return;
+	case SV_SOUND_BAD_VOLUME:
+		Host_Error ("%s: volume = %i", __func__, volume);
+	case SV_SOUND_BAD_ATTENUATION:
+		Host_Error ("%s: attenuation = %f", __func__, attenuation);
+	case SV_SOUND_BAD_CHANNEL:
+		Host_Error ("%s: channel = %i", __func__, channel);
+	}
 }
 
 /* sv_main.c's entity-update cvars; no header declares them */
@@ -157,6 +173,45 @@ int SvMain_MaxDatagramCvar (void)		{ return sv_maxdatagram.integer; }
 double SvMain_Realtime (void)			{ return realtime; }
 
 /* sv_main_connect.rs (#469 slice D) */
+static FUNC_NORETURN void SvMain_SignonFull (void)
+{
+	Host_Error ("Too much signon data for this map: %d buffers of %d "
+		    "bytes are full.  Raise MAX_SIGNON_BUFFERS (server.h) "
+		    "or cut static entities / ambient sounds.",
+		    MAX_SIGNON_BUFFERS, MAX_SIGNON_SIZE);
+}
+
+void SV_ReserveSignonSpace (int length)
+{
+	switch (SvMain_TryReserveSignonSpace (length))
+	{
+	case SV_RESERVE_OK:
+		return;
+	case SV_RESERVE_TOO_LARGE:
+		Sys_Error ("%s: %d byte record does not fit a %d byte signon buffer",
+			   __func__, length, MAX_SIGNON_SIZE);
+	case SV_RESERVE_FULL:
+		SvMain_SignonFull ();
+	}
+}
+
+/* Even a float-angle baseline plus the final trailer fits an empty buffer.
+ * This is the spawn path; it must not call the QC reservation adapter from
+ * inside the Rust baseline loop. */
+COMPILE_TIME_ASSERT(sv_baseline_fits, MAX_SIGNON_SIZE >= 29 + 2);
+void SV_CreateBaseline (void)
+{
+	switch (SvMain_TryCreateBaseline ())
+	{
+	case SV_BASELINE_OK:
+		return;
+	case SV_BASELINE_MODEL_LIMIT:
+		Host_Error ("jsHexen2 protocol 19 supports only 511 model precaches");
+	case SV_BASELINE_FULL:
+		SvMain_SignonFull ();
+	}
+}
+
 #if !defined(SERVERONLY) && defined(GLQUAKE)
 #define SV_MAIN_CONNECT_MODEL_EFFECTS	1
 #else
