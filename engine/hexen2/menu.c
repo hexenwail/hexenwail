@@ -69,6 +69,10 @@ static cvar_t	ui_live_preview   = {"ui_live_preview",   "1",   CVAR_ARCHIVE};
 static cvar_t	ui_mouse_sound    = {"ui_mouse_sound",    "0",   CVAR_ARCHIVE};
 static cvar_t	ui_sound_throttle = {"ui_sound_throttle", "0.1", CVAR_ARCHIVE};
 static cvar_t	ui_search_timeout = {"ui_search_timeout", "1",   CVAR_ARCHIVE};
+/* Modern (WASD + mouselook) or classic (the game's shipped default.cfg)
+ * default key bindings. Reset to Defaults and defaultcontrols retail apply
+ * it; a saved config.cfg keeps the player's actual bindings. */
+static cvar_t	cl_keylayout      = {"cl_keylayout",      "modern", CVAR_ARCHIVE};
 
 void M_Menu_Main_f (void);
 static void M_Menu_SinglePlayer_f (void);
@@ -3292,9 +3296,14 @@ static void M_ApplyDefaults (qboolean include_autoexec)
 	    !FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg"))
 		M_InsertBindings (M_ModBindings ("autoexec.cfg", RESET_SETTINGS));
 
-	/* Modern controls override Raven's layout, not a mod's own choices. */
+	/* Modern controls override Raven's layout, not a mod's own choices.
+	 * Classic keeps the shipped default.cfg without the modern table. */
 	text = (char *) FS_LoadTempFile ("default.cfg", &source);
 	base = !text || source == 1U || source == FS_GetPortalsPathID ();
+	if (!text)
+		modern = Cvar_VariableValue ("cfg_enginedefaults") != 0;
+	else
+		modern = modern && q_strcasecmp (cl_keylayout.string, "classic") != 0;
 	if (modern && base)
 		Cbuf_InsertText ("defaultcontrols\n");
 	if (text)
@@ -5999,6 +6008,7 @@ enum
 	GAME_MOUSESPEED,
 	GAME_INVMOUSE,
 	GAME_MLOOK,
+	GAME_KEYLAYOUT,
 	GAME_USEMOUSE,
 	GAME_RAWINPUT,
 	GAME_MFILTER,
@@ -6030,6 +6040,7 @@ static const char *game_labels[GAME_ITEMS] = {
 	"Mouse Speed   :",	/* GAME_MOUSESPEED */
 	"Invert Mouse  :",	/* GAME_INVMOUSE */
 	"Mouse Look    :",	/* GAME_MLOOK */
+	"Key Layout    :",	/* GAME_KEYLAYOUT */
 	"Use Mouse     :",	/* GAME_USEMOUSE */
 	"Raw Input     :",	/* GAME_RAWINPUT */
 	"Mouse Filter  :",	/* GAME_MFILTER */
@@ -6089,9 +6100,9 @@ static qboolean M_Game_IsSkip (int i)
 	if (i == GAME_ANIMSMOOTH || i == GAME_ANIMSMOOTH_Q || i == GAME_LERPVIEWMDL)
 		return true;
 	/* soft-ok: GAME_FOV GAME_GUN_FOVSCALE GAME_ALWAYRUN GAME_MOUSESPEED
-	 * GAME_INVMOUSE GAME_MLOOK GAME_USEMOUSE GAME_RAWINPUT GAME_MFILTER
-	 * GAME_UIMOUSESND GAME_CROSSHAIR GAME_CHASE GAME_VIEWBOB GAME_VIEWROLL
-	 * GAME_GUNKICK GAME_MUZZLE GAME_UIPREVIEW GAME_CONTRANS
+	 * GAME_INVMOUSE GAME_MLOOK GAME_KEYLAYOUT GAME_USEMOUSE GAME_RAWINPUT
+	 * GAME_MFILTER GAME_UIMOUSESND GAME_CROSSHAIR GAME_CHASE GAME_VIEWBOB
+	 * GAME_VIEWROLL GAME_GUNKICK GAME_MUZZLE GAME_UIPREVIEW GAME_CONTRANS
 	 * GAME_LANGUAGE GAME_GAMECODE */
 	/* soft-nav: GAME_JSHEXEN2 */
 #else
@@ -6160,6 +6171,11 @@ static void M_Game_AdjustSliders (int dir)
 		{
 			Cvar_SetValue ("freelook", 1);
 		}
+		break;
+	case GAME_KEYLAYOUT:
+		Cvar_Set ("cl_keylayout",
+			q_strcasecmp (cl_keylayout.string, "classic") ?
+			"classic" : "modern");
 		break;
 	case GAME_USEMOUSE:
 		Cvar_Set ("_enable_mouse", _enable_mouse.integer ? "0" : "1");
@@ -6257,6 +6273,7 @@ static const char *M_Game_Note (int row)
 	case GAME_MUZZLE:	return "Looks only: aim and hits are vanilla";	/* cl_muzzle */
 	case GAME_MUZZLE_HW:	return "Own HW shots: looks only, hits vanilla";	/* cl_muzzle_hw */
 	case GAME_LANGUAGE:	return "Next map; Russian needs gfx/language";	/* language */
+	case GAME_KEYLAYOUT:	return "Reset to Defaults applies this layout";
 	case GAME_JSHEXEN2:	return "Optional redesigns from jsHexen2-progs";
 	default:		return NULL;
 	}
@@ -6313,6 +6330,13 @@ static void M_Game_Draw (void)
 	{
 		M_Print (76, first + 8*GAME_MLOOK, game_labels[GAME_MLOOK]);
 		M_DrawCheckbox (220, first + 8*GAME_MLOOK, CL_MouseLookActive());
+	}
+
+	if (!M_Game_IsSkip(GAME_KEYLAYOUT))
+	{
+		M_Print (76, first + 8*GAME_KEYLAYOUT, game_labels[GAME_KEYLAYOUT]);
+		M_PrintWhite (220, first + 8*GAME_KEYLAYOUT,
+			q_strcasecmp (cl_keylayout.string, "classic") ? "Modern" : "Classic");
 	}
 
 	if (!M_Game_IsSkip(GAME_USEMOUSE))
@@ -7500,6 +7524,28 @@ static void M_DefaultControls_f (void)
 	if (!strcmp (stage, "retail") || !strcmp (stage, "inherited"))
 	{
 		M_ApplyDefaults (false);
+		return;
+	}
+	if (!strcmp (stage, "modern") || !strcmp (stage, "classic"))
+	{
+		unsigned int source;
+		qboolean modern = !strcmp (stage, "modern");
+		qboolean base;
+		char *text = (char *) FS_LoadTempFile ("default.cfg", &source);
+
+		if (!text)
+		{
+			Con_Printf ("No default.cfg; keeping current key bindings.\n");
+			return;
+		}
+		base = source == 1U || source == FS_GetPortalsPathID ();
+		Cvar_Set ("cl_keylayout", modern ? "modern" : "classic");
+		Key_ResetBindings ();
+		if (modern && base)
+			Cbuf_InsertText ("defaultcontrols\n");
+		M_InsertBindings (M_FilterBindings (text, RESET_BINDS));
+		if (modern && !base)
+			Cbuf_InsertText ("defaultcontrols\n");
 		return;
 	}
 
@@ -13487,6 +13533,7 @@ void M_Init (void)
 
 	Cvar_RegisterVariable (&ui_mouse);
 	Cvar_RegisterVariable (&ui_live_preview);
+	Cvar_RegisterVariable (&cl_keylayout);
 	Cvar_RegisterVariable (&scr_menubg);
 	Cvar_RegisterVariable (&ui_mouse_sound);
 	Cvar_RegisterVariable (&ui_sound_throttle);

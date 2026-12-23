@@ -1393,6 +1393,13 @@ override these defaults. Saved preferences apply on startup, including
 restores the defaults without changing your name, colour, class, screen
 mode or device selections.
 
+- `cl_keylayout modern` (default) adds WASD + mouselook, Space jump,
+  Shift run/walk, Mouse1 attack and the wheel on top of the shipped
+  `default.cfg`. `classic` keeps the game's shipped key bindings instead.
+  Options → Game → **Key Layout** switches it; **Options → Reset to Defaults**
+  or `defaultcontrols modern` / `defaultcontrols classic` applies the chosen
+  layout to the current keys.
+
 - `cl_alwaysrun 1` makes `+speed` **walk** while held. With 0 it runs while
   held. Unlike jsHexen2, holding the speed key isn't always a request to run.
 - Use `freelook 1` for continuous mouse look, or `freelook 0` and
