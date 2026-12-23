@@ -26,7 +26,12 @@ pub(super) fn length(v: Vec3) -> f64 {
     unsafe { sqrt(dot(v, v) as f64) }
 }
 
-#[cfg(any(feature = "sv_phys", all(feature = "sv_move", not(feature = "world_trace_hw"))))]
+#[cfg(any(
+    feature = "sv_user_h2",
+    feature = "pmove",
+    feature = "sv_phys",
+    all(feature = "sv_move", not(feature = "world_trace_hw"))
+))]
 #[inline]
 pub(super) fn length_f32(v: Vec3) -> f32 {
     length(v) as f32
@@ -34,12 +39,42 @@ pub(super) fn length_f32(v: Vec3) -> f32 {
 
 #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
 pub(super) fn normalize(v: &mut Vec3) -> f32 {
-    let speed = length(*v) as f32;
+    let speed = length_f32(*v);
     if speed != 0.0 {
         let inverse = (1.0 / speed as f64) as f32;
         *v = v.map(|x| x * inverse);
     }
     speed
+}
+
+#[inline]
+pub(super) fn basis(angles: Vec3) -> (Vec3, Vec3, Vec3) {
+    let (mut forward, mut right, mut up) = ([0.0; 3], [0.0; 3], [0.0; 3]);
+    unsafe { AngleVectors(angles.as_ptr(), forward.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr()) };
+    (forward, right, up)
+}
+
+#[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+#[inline]
+pub(super) fn wish_velocity(forward: Vec3, right: Vec3, front: f32, side: f32) -> Vec3 {
+    core::array::from_fn(|i| forward[i] * front + right[i] * side)
+}
+
+// The hosts calculate speed loss at different precisions. Both scale by
+// the remaining float speed, preserving a NaN rather than clamping it to zero.
+#[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+#[inline]
+pub(super) fn apply_friction(v: &mut Vec3, speed: f32, remaining: f32) -> f32 {
+    let next = if remaining < 0.0 { 0.0 } else { remaining };
+    let scale = next / speed;
+    *v = v.map(|x| x * scale);
+    next
+}
+
+#[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+#[inline]
+pub(super) fn air_target(speed: f32) -> f32 {
+    if speed > 30.0 { 30.0 } else { speed }
 }
 
 #[cfg(any(feature = "sv_user_h2", feature = "sv_user_hw"))]
@@ -78,8 +113,7 @@ pub(super) fn rotated(angles: Vec3) -> bool {
 #[cfg(any(feature = "world_move", feature = "pmovetst"))]
 #[inline]
 pub(super) fn rotation(angles: Vec3) -> impl Fn(Vec3) -> Vec3 {
-    let (mut forward, mut right, mut up) = ([0.0; 3], [0.0; 3], [0.0; 3]);
-    unsafe { AngleVectors(angles.as_ptr(), forward.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr()) };
+    let (forward, right, up) = basis(angles);
     move |v| [dot(v, forward), -dot(v, right), dot(v, up)]
 }
 

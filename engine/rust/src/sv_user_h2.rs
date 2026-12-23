@@ -4,8 +4,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
-use crate::mathlib::{AngleVectors, Vec3};
-use crate::movement::{accelerate, dot, length, normalize, roll};
+use crate::mathlib::Vec3;
+use crate::movement::{accelerate, air_target, apply_friction, basis, dot, length, length_f32, normalize, roll, wish_velocity};
 use core::array::from_fn;
 use core::ffi::c_int;
 
@@ -130,18 +130,9 @@ pub unsafe extern "C" fn SV_SetIdealPitch() {
     }
 }
 
-fn basis(angles: Vec3) -> (Vec3, Vec3, Vec3) {
-    let (mut front, mut right, mut up) = ([0.0; 3], [0.0; 3], [0.0; 3]);
-    unsafe { AngleVectors(angles.as_ptr(), front.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr()) };
-    (front, right, up)
-}
-
 fn slow(v: &mut Vec3, speed: f32, control: f32, friction: f32, dt: f64) -> f32 {
     let next = (speed as f64 - dt * control as f64 * friction as f64) as f32;
-    let next = if next < 0.0 { 0.0 } else { next };
-    let ratio = next / speed;
-    *v = v.map(|x| x * ratio);
-    next
+    apply_friction(v, speed, next)
 }
 
 unsafe fn ground_friction(f: &Facts, p: Player) {
@@ -212,7 +203,7 @@ unsafe fn view_move(f: &Facts, p: Player, cmd: Vec3, noclip: bool, water: bool) 
         SvUserH2_ResetDrift();
     }
     let (front, right, up) = basis(*p.vector(f.v_angle));
-    let mut wish: Vec3 = from_fn(|i| front[i] * cmd[0] + right[i] * cmd[1]);
+    let mut wish = wish_velocity(front, right, cmd[0], cmd[1]);
     if noclip {
         wish[2] += cmd[2] * 2.0;
         // This comparison uses the double result of VectorLength directly.
@@ -228,13 +219,13 @@ unsafe fn view_move(f: &Facts, p: Player, cmd: Vec3, noclip: bool, water: bool) 
     } else {
         wish = from_fn(|i| wish[i] + up[i] * cmd[2]);
     }
-    let speed = length(wish) as f32;
+    let speed = length_f32(wish);
     let mut target = cap(&mut wish, speed, *f.maxspeed);
     if water {
         target = (target as f64 * water_scale(f, p)) as f32;
     }
     let v = &mut *p.vector(f.velocity);
-    let speed = length(*v) as f32;
+    let speed = length_f32(*v);
     let next = if speed != 0.0 {
         slow(v, speed, speed, *f.friction_value, host_frametime)
     } else {
@@ -254,9 +245,8 @@ unsafe fn air_move(f: &Facts, p: Player, mut cmd: Vec3, grounded: bool) {
         cmd[0] = 0.0;
     }
     let kind = *p.scalar(f.movetype);
-    let mut wish = [front[0] * cmd[0] + right[0] * cmd[1],
-                    front[1] * cmd[0] + right[1] * cmd[1],
-                    if kind as i32 == f.walk { 0.0 } else { cmd[2] }];
+    let mut wish = wish_velocity(front, right, cmd[0], cmd[1]);
+    wish[2] = if kind as i32 == f.walk { 0.0 } else { cmd[2] };
     let mut dir = wish;
     let speed = normalize(&mut dir);
     let target = cap(&mut wish, speed, *f.maxspeed);
@@ -272,7 +262,7 @@ unsafe fn air_move(f: &Facts, p: Player, mut cmd: Vec3, grounded: bool) {
     } else {
         dir = wish;
         let speed = normalize(&mut dir);
-        (if speed > 30.0 { 30.0 } else { speed }, (*f.accelerate * target) as f64 * host_frametime)
+        (air_target(speed), (*f.accelerate * target) as f64 * host_frametime)
     };
     let v = &mut *p.vector(f.velocity);
     accelerate(v, dir, limit - dot(*v, dir), amount as f32);

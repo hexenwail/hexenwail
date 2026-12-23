@@ -13,8 +13,8 @@ use core::ffi::c_int;
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::c_cast::cvt_c;
-use crate::mathlib::{AngleVectors, Vec3};
-use crate::movement::{self, advance, dot, length, normalize, slide_velocity};
+use crate::mathlib::Vec3;
+use crate::movement::{self, advance, basis, dot, length_f32, normalize, slide_velocity, wish_velocity};
 use crate::msg_io::UsercmdC;
 use crate::pmovetst::{
     layout, player_mins, Physent, PmTrace, CONTENTS_EMPTY, CONTENTS_SOLID,
@@ -181,7 +181,7 @@ unsafe fn friction(dt: f32) {
     if !spectator && pmove.waterjumptime != 0.0 {
         return;
     }
-    let speed = length(pmove.velocity) as f32;
+    let speed = length_f32(pmove.velocity);
     if speed < 1.0 {
         pmove.velocity[0] = 0.0;
         pmove.velocity[1] = 0.0;
@@ -202,12 +202,7 @@ unsafe fn friction(dt: f32) {
     if !spectator && waterlevel != 0 {
         drop += speed * movevars.waterfriction * waterlevel as f32 * dt;
     }
-    let mut remaining = speed - drop;
-    if remaining < 0.0 {
-        remaining = 0.0;
-    }
-    let scale = remaining / speed;
-    pmove.velocity = pmove.velocity.map(|v| v * scale);
+    movement::apply_friction(&mut *(&raw mut pmove.velocity), speed, speed - drop);
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -223,7 +218,7 @@ unsafe fn accelerate(dir: Vec3, speed: f32, dt: f32, mode: Accel) -> bool {
     if mode != Accel::Spectator && (pmove.dead != 0 || pmove.waterjumptime != 0.0) {
         return false;
     }
-    let target = if mode == Accel::Air && speed > 30.0 { 30.0 } else { speed };
+    let target = if mode == Accel::Air { movement::air_target(speed) } else { speed };
     let add = target - dot(pmove.velocity, dir);
     // PM_AirAccelerate uses accelerate (not airaccelerate), the uncapped
     // speed and a different multiply order from PM_Accelerate.
@@ -256,7 +251,7 @@ unsafe fn water_move(dt: f32, forward: Vec3, right: Vec3) {
     let divisor = if crouched { 600.0 } else { 400.0 };
     let f = command_axis(pmove.cmd.forwardmove, limit, divisor);
     let s = command_axis(pmove.cmd.sidemove, limit, divisor);
-    let mut dir: Vec3 = core::array::from_fn(|i| forward[i] * f + right[i] * s);
+    let mut dir = wish_velocity(forward, right, f, s);
     let idle = pmove.cmd.forwardmove == 0 && pmove.cmd.sidemove == 0 && pmove.cmd.upmove == 0;
     if idle && crouched {
         dir[2] -= 120.0;
@@ -319,7 +314,8 @@ unsafe fn flying_move(dt: f32, mut forward: Vec3, mut right: Vec3, mut up: Vec3)
     normalize(&mut forward);
     normalize(&mut right);
     normalize(&mut up);
-    let mut dir = core::array::from_fn(|i| forward[i] * f + right[i] * s + up[i] * u);
+    let wish = wish_velocity(forward, right, f, s);
+    let mut dir = core::array::from_fn(|i| wish[i] + up[i] * u);
     let speed = normalize(&mut dir);
     accelerate(dir, speed, dt, Accel::Normal);
     slide_move(dt);
@@ -431,7 +427,7 @@ unsafe fn spectator_move(dt: f32, mut forward: Vec3, mut right: Vec3) {
     let s = pmove.cmd.sidemove as f32;
     normalize(&mut forward);
     normalize(&mut right);
-    let mut dir: Vec3 = core::array::from_fn(|i| forward[i] * f + right[i] * s);
+    let mut dir = wish_velocity(forward, right, f, s);
     dir[2] += pmove.cmd.upmove as f32;
     let speed = capped(normalize(&mut dir), movevars.spectatormaxspeed);
     if accelerate(dir, speed, dt, Accel::Spectator) {
@@ -450,10 +446,7 @@ pub unsafe extern "C" fn PlayerMove() {
     }
 
     // The basis uses the incoming angles, before copying the command angles.
-    let mut forward = [0.0; 3];
-    let mut right = [0.0; 3];
-    let mut up = [0.0; 3];
-    AngleVectors((&raw const pmove.angles).cast(), forward.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr());
+    let (forward, right, up) = basis(pmove.angles);
     if pmove.spectator != 0 {
         spectator_move(dt, forward, right);
         return;
