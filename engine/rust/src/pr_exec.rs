@@ -9,6 +9,7 @@
 use core::{ffi::c_char, slice};
 
 mod arrays;
+mod frames;
 mod random;
 
 extern "C" {
@@ -79,75 +80,6 @@ fn truth(value: bool) -> f32 {
     value as u8 as f32
 }
 
-fn execute(g: &mut [f32], st: &Statement) -> bool {
-    let (a, b, c) = (st.a as usize, st.b as usize, st.c as usize);
-    match st.op {
-        OP_MUL_F => g[c] = g[a] * g[b],
-        OP_DIV_F => g[c] = g[a] / g[b],
-        OP_ADD_F => g[c] = g[a] + g[b],
-        OP_SUB_F => g[c] = g[a] - g[b],
-        OP_MUL_V => g[c] = g[a] * g[b] + g[a + 1] * g[b + 1] + g[a + 2] * g[b + 2],
-        // Write each lane before reading the next. Even a scalar multiplier
-        // can alias the destination, so it must be read again on every lane.
-        OP_MUL_FV | OP_MUL_VF => {
-            let (scalar, vector) = if st.op == OP_MUL_FV { (a, b) } else { (b, a) };
-            for i in 0..3 {
-                g[c + i] = g[scalar] * g[vector + i];
-            }
-        }
-        OP_ADD_V | OP_SUB_V => {
-            for i in 0..3 {
-                g[c + i] = if st.op == OP_ADD_V {
-                    g[a + i] + g[b + i]
-                } else {
-                    g[a + i] - g[b + i]
-                };
-            }
-        }
-        OP_STORE_F | OP_STORE_S | OP_STORE_ENT | OP_STORE_FLD | OP_STORE_FNC => g[b] = g[a],
-        OP_STORE_V => {
-            for i in 0..3 {
-                g[b + i] = g[a + i];
-            }
-        }
-        OP_EQ_F => g[c] = truth(g[a] == g[b]),
-        OP_NE_F => g[c] = truth(g[a] != g[b]),
-        OP_EQ_V => g[c] = truth(g[a..a + 3] == g[b..b + 3]),
-        OP_NE_V => g[c] = truth(g[a..a + 3] != g[b..b + 3]),
-        OP_EQ_E | OP_EQ_FNC => g[c] = truth(g[a].to_bits() == g[b].to_bits()),
-        OP_NE_E | OP_NE_FNC => g[c] = truth(g[a].to_bits() != g[b].to_bits()),
-        OP_LE => g[c] = truth(g[a] <= g[b]),
-        OP_GE => g[c] = truth(g[a] >= g[b]),
-        OP_LT => g[c] = truth(g[a] < g[b]),
-        OP_GT => g[c] = truth(g[a] > g[b]),
-        OP_NOT_F => g[c] = truth(g[a] == 0.0),
-        OP_NOT_V => g[c] = truth(g[a..a + 3] == [0.0; 3]),
-        OP_NOT_ENT | OP_NOT_FNC => g[c] = truth(g[a].to_bits() == 0),
-        OP_AND => g[c] = truth(g[a] != 0.0 && g[b] != 0.0),
-        OP_OR => g[c] = truth(g[a] != 0.0 || g[b] != 0.0),
-        OP_EQ_S | OP_NE_S => {
-            // NE_S returns libc's actual comparison, not a boolean.
-            let diff = unsafe {
-                strcmp(
-                    PR_GetString(g[a].to_bits() as i32),
-                    PR_GetString(g[b].to_bits() as i32),
-                )
-            };
-            g[c] = if st.op == OP_EQ_S {
-                truth(diff == 0)
-            } else {
-                diff as f32
-            };
-        }
-        OP_NOT_S => {
-            let n = g[a].to_bits() as i32;
-            g[c] = truth(n == 0 || unsafe { *PR_GetString(n) == 0 });
-        }
-        _ => return false,
-    }
-    true
-}
-
 #[repr(C)]
 pub struct Outcome {
     pc: i32,
@@ -156,10 +88,17 @@ pub struct Outcome {
     detail: i32,
 }
 
-fn run(g: &mut [f32], code: &[Statement], v6: bool) -> Outcome {
-    let mut pc = 1;
-    let mut steps = 0;
-    let mut switch = None;
+#[inline(always)]
+fn run(
+    g: &mut [f32],
+    code: &[Statement],
+    v6: bool,
+    inv: &mut frames::Invocation,
+    mut image: Option<&mut frames::Image>,
+) -> Outcome {
+    let mut pc = inv.pc;
+    let mut steps = inv.steps;
+    let mut switch = (inv.switching != 0).then_some(inv.switch);
     // Only relative branches reinterpret zero-extended v6 operands as signed.
     let offset = |n: i32| if v6 { n as i16 as i32 } else { n };
     loop {
@@ -174,10 +113,103 @@ fn run(g: &mut [f32], code: &[Statement], v6: bool) -> Outcome {
         if steps > 100_000 {
             return stop(1, 0);
         }
-        let (a, b) = (st.a as usize, st.b as usize);
+        let (a, b, c) = (st.a as usize, st.b as usize, st.c as usize);
         let mut advance = 1;
         match st.op {
-            OP_RETURN => return stop(0, 0),
+            OP_MUL_F => g[c] = g[a] * g[b],
+            OP_DIV_F => g[c] = g[a] / g[b],
+            OP_ADD_F => g[c] = g[a] + g[b],
+            OP_SUB_F => g[c] = g[a] - g[b],
+            OP_MUL_V => g[c] = g[a] * g[b] + g[a + 1] * g[b + 1] + g[a + 2] * g[b + 2],
+            // Write each lane before reading the next. Even a scalar multiplier
+            // can alias the destination, so it must be read again on every lane.
+            OP_MUL_FV | OP_MUL_VF => {
+                let (scalar, vector) = if st.op == OP_MUL_FV { (a, b) } else { (b, a) };
+                for i in 0..3 {
+                    g[c + i] = g[scalar] * g[vector + i];
+                }
+            }
+            OP_ADD_V | OP_SUB_V => {
+                for i in 0..3 {
+                    g[c + i] = if st.op == OP_ADD_V {
+                        g[a + i] + g[b + i]
+                    } else {
+                        g[a + i] - g[b + i]
+                    };
+                }
+            }
+            OP_STORE_F | OP_STORE_S | OP_STORE_ENT | OP_STORE_FLD | OP_STORE_FNC => g[b] = g[a],
+            OP_STORE_V => {
+                for i in 0..3 {
+                    g[b + i] = g[a + i];
+                }
+            }
+            OP_EQ_F => g[c] = truth(g[a] == g[b]),
+            OP_NE_F => g[c] = truth(g[a] != g[b]),
+            OP_EQ_V => g[c] = truth(g[a..a + 3] == g[b..b + 3]),
+            OP_NE_V => g[c] = truth(g[a..a + 3] != g[b..b + 3]),
+            OP_EQ_E | OP_EQ_FNC => g[c] = truth(g[a].to_bits() == g[b].to_bits()),
+            OP_NE_E | OP_NE_FNC => g[c] = truth(g[a].to_bits() != g[b].to_bits()),
+            OP_LE => g[c] = truth(g[a] <= g[b]),
+            OP_GE => g[c] = truth(g[a] >= g[b]),
+            OP_LT => g[c] = truth(g[a] < g[b]),
+            OP_GT => g[c] = truth(g[a] > g[b]),
+            OP_NOT_F => g[c] = truth(g[a] == 0.0),
+            OP_NOT_V => g[c] = truth(g[a..a + 3] == [0.0; 3]),
+            OP_NOT_ENT | OP_NOT_FNC => g[c] = truth(g[a].to_bits() == 0),
+            OP_AND => g[c] = truth(g[a] != 0.0 && g[b] != 0.0),
+            OP_OR => g[c] = truth(g[a] != 0.0 || g[b] != 0.0),
+            OP_EQ_S | OP_NE_S => {
+                // NE_S returns libc's actual comparison, not a boolean.
+                let diff = unsafe {
+                    strcmp(
+                        PR_GetString(g[a].to_bits() as i32),
+                        PR_GetString(g[b].to_bits() as i32),
+                    )
+                };
+                g[c] = if st.op == OP_EQ_S {
+                    truth(diff == 0)
+                } else {
+                    diff as f32
+                };
+            }
+            OP_NOT_S => {
+                let n = g[a].to_bits() as i32;
+                g[c] = truth(n == 0 || unsafe { *PR_GetString(n) == 0 });
+            }
+            0 | OP_RETURN => {
+                let Some(vm) = image.as_deref_mut() else {
+                    return stop(0, 0);
+                };
+                vm.checkpoint(inv, pc, steps);
+                let resume = vm.leave(g, a);
+                if inv.finished(vm) {
+                    return stop(0, 0);
+                }
+                pc = resume;
+                continue;
+            }
+            51..=59 => {
+                let Some(vm) = image.as_deref_mut() else {
+                    return stop(2, st.op as i32);
+                };
+                vm.checkpoint(inv, pc, steps);
+                match vm.call(g, st) {
+                    Ok(next) => {
+                        pc = next;
+                        continue;
+                    }
+                    Err((status, detail)) => {
+                        if status == frames::BUILTIN {
+                            inv.pc = pc + 1;
+                            inv.steps = steps;
+                            inv.switching = switch.is_some() as i32;
+                            inv.switch = switch.unwrap_or_default();
+                        }
+                        return stop(status, detail);
+                    }
+                }
+            }
             OP_IF | OP_IFNOT => {
                 // Branch truth is the whole word; -0.0 is nonzero here.
                 if (g[a].to_bits() != 0) == (st.op == OP_IF) {
@@ -191,7 +223,9 @@ fn run(g: &mut [f32], code: &[Statement], v6: bool) -> Outcome {
             }
             OP_SWITCH_V..=OP_SWITCH_FNC => return stop(3, st.op as i32),
             OP_CASE | OP_CASERANGE => {
-                let Some(value) = switch else { return stop(4, st.op as i32) };
+                let Some(value) = switch else {
+                    return stop(4, st.op as i32);
+                };
                 if st.op == OP_CASE {
                     if value == g[a] {
                         advance = offset(st.b);
@@ -214,7 +248,6 @@ fn run(g: &mut [f32], code: &[Statement], v6: bool) -> Outcome {
             random::OP_RAND0..=random::OP_RANDV2 => {
                 random::execute(g, st, || unsafe { rand() }, unsafe { VM_RandMax() })
             }
-            _ if execute(g, st) => {}
             _ => return stop(2, st.op as i32),
         }
         pc += advance;
@@ -238,5 +271,7 @@ pub unsafe extern "C" fn VM_RunFlow(
 ) -> Outcome {
     let words = unsafe { slice::from_raw_parts_mut(globals, count) };
     let statements = unsafe { slice::from_raw_parts(code, len) };
-    run(words, statements, v6 != 0)
+    let mut inv = frames::Invocation::default();
+    inv.pc = 1;
+    run(words, statements, v6 != 0, &mut inv, None)
 }
