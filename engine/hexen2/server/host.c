@@ -548,36 +548,7 @@ static void Host_GetConsoleCommands (void)
 	}
 }
 
-
-/*
-==================
-Host_ServerFrame
-
-==================
-*/
-static void Host_ServerFrame (void)
-{
-// run the world state
-	*sv_globals.frametime = host_frametime;
-
-// set the time and clear the general datagram
-	SV_ClearDatagram ();
-
-// check for new clients
-	SV_CheckForNewClients ();
-
-// read client messages
-	SV_RunClients ();
-
-// move things around and think
-// always pause in single player if in console or menus
-	if (!sv.paused)
-		SV_Physics ();
-
-// send all messages to the clients
-	SV_UpdateQuakeStats ();
-	SV_SendClientMessagesQuake ();
-}
+#include "host_serverframe.h"
 
 /*
 ==================
