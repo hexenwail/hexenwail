@@ -13,7 +13,7 @@ use core::ffi::{c_char, c_int, CStr};
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::mathlib::{MPlane, Vec3};
-use crate::movement::{dot, rotate_pair, rotated};
+use crate::movement::{dot, local_segment, trace_angles};
 use crate::world_trace::{contents, hull_check, BoxHull, Hull, HullQuery, Trace, TracePlane};
 #[cfg(feature = "pmove")]
 pub(super) use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_SOLID};
@@ -97,16 +97,8 @@ pub unsafe extern "C" fn PM_PointContents(p: *const f32) -> c_int {
 pub unsafe extern "C" fn PM_PlayerMove(start: *const f32, end: *const f32) -> PmTrace {
     let start = *start.cast::<Vec3>();
     let end = *end.cast::<Vec3>();
-    let mut total = PmTrace {
-        allsolid: 0,
-        startsolid: 0,
-        inopen: 0,
-        inwater: 0,
-        fraction: 1.0,
-        endpos: end,
-        plane: TracePlane { normal: [0.0; 3], dist: 0.0 },
-        ent: -1,
-    };
+    let mut total = PmTrace::sweep(end, -1);
+    total.allsolid = 0;
     let crouched = *PM_Crouched != 0;
     for i in 0..*PM_NumPhysent {
         let pe = &*PM_Physents.add(i as usize);
@@ -117,33 +109,18 @@ pub unsafe extern "C" fn PM_PlayerMove(start: *const f32, end: *const f32) -> Pm
         } else {
             &*model_hull(pe, if crouched { 3 } else { 1 })
         };
-        let mut from = core::array::from_fn(|j| start[j] - pe.origin[j]);
-        let mut to = core::array::from_fn(|j| end[j] - pe.origin[j]);
-        let rotated = !pe.model.is_null() && rotated(pe.angles);
-        if rotated {
-            rotate_pair(pe.angles, &mut from, &mut to);
-        }
+        let angles = if pe.model.is_null() { None } else { trace_angles(pe.angles) };
+        let (mut from, mut to) = local_segment(start, end, pe.origin, angles);
         let z = hull.clip_mins[2];
         from[2] -= z;
         to[2] -= z;
 
         // C seeds endpos from the *world* endpoint, including for starts
         // in solid. Only an impact replaces it with a local midpoint.
-        let mut trace = PmTrace {
-            allsolid: 1,
-            startsolid: 0,
-            inopen: 0,
-            inwater: 0,
-            fraction: 1.0,
-            endpos: [end[0], end[1], end[2] - z],
-            plane: TracePlane { normal: [0.0; 3], dist: 0.0 },
-            ent: i,
-        };
+        let mut trace = PmTrace::sweep([end[0], end[1], end[2] - z], i);
         hull_check::<Player>(hull, hull.firstclipnode, 0.0, 1.0, from.as_ptr(), to.as_ptr(), &mut trace);
         trace.endpos[2] += z;
-        if rotated && trace.fraction != 1.0 {
-            rotate_pair(pe.angles.map(|x| -x), &mut trace.endpos, &mut trace.plane.normal);
-        }
+        trace.rotate_impact(angles);
         if trace.allsolid != 0 {
             trace.startsolid = 1;
         }
