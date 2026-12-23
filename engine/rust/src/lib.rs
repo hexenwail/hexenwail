@@ -94,6 +94,7 @@ pub mod wad;
 
 // Prediction and server features also build independently of the world ABI.
 #[cfg(any(
+    feature = "pr_exec",
     feature = "world_hull",
     feature = "pmove",
     feature = "sv_multicast_hw",

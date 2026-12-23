@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-extern int VM_RunOps(float *globals, size_t count, const dstatement_t *code, size_t len);
 
 static void reset_ops(void)
 {
@@ -21,7 +20,8 @@ static void compare_ops(float *rust, int len)
 	run_vm(1);
 	CHECK(pr_functions[1].profile == len + 1);
 	const dstatement_t *code = pr_statements + 1;
-	CHECK(VM_RunOps(rust, progs->numglobals, code, len) == 1);
+	struct outcome result = VM_RunFlow(rust, progs->numglobals, pr_statements, len + 2, 0);
+	CHECK(!result.status && result.pc == len + 1 && result.steps == len + 1);
 	if (!same_words(rust)) {
 		for (int i = 0; i < len; i++)
 			fprintf(stderr, TARGET " %s %d %d %d\n", pr_opnames[code[i].op],
@@ -107,8 +107,31 @@ static void test_ops(void)
 		}
 	}
 
-	ins(1, OP_EQ_F, left, right, OFS_RETURN);
-	CHECK(VM_RunOps(rust, progs->numglobals, pr_statements + 1, 1) == 0);
-	printf(TARGET ": %d arithmetic, %d store cases passed; rejected wrong zero sign, "
+	static const int string_ops[] = { OP_EQ_S, OP_NE_S, OP_NOT_S };
+	for (int i = 0; i < 3; i++) {
+		for (int j = 0; j < 4; j++) {
+			reset_ops();
+			put_int(left, j == 0 ? 0 : j == 1 ? 15 : 1);
+			put_int(right, j == 3 ? 1 : 11);
+			ins(1, string_ops[i], left, right, OFS_RETURN);
+			compare_ops(rust, 1);
+		}
+	}
+	static const int handles[] = {
+		OP_EQ_E, OP_NE_E, OP_NOT_ENT, OP_EQ_FNC, OP_NE_FNC, OP_NOT_FNC
+	};
+	for (int i = 0; i < 6; i++) {
+		for (int j = 0; j < 4; j++) {
+			reset_ops();
+			int value = i < 3 ? pr_edict_size : 2;
+			put_int(left, j & 1 ? value : 0);
+			put_int(right, j & 2 ? value : 0);
+			ins(1, handles[i], left, right, OFS_RETURN);
+			compare_ops(rust, 1);
+		}
+	}
+	ins(1, 65535, 0, 0, 0);
+	CHECK(VM_RunFlow(rust, progs->numglobals, pr_statements, 2, 0).status == 2);
+	printf(TARGET ": %d arithmetic, %d store, 12 string and 24 handle cases passed; rejected wrong zero sign, "
 	       "snapshot copy and unsupported opcode\n", math_cases, store_cases);
 }

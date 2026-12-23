@@ -4,10 +4,19 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
-//! Straight-line operations on an already decoded, validated program image.
-//! Harness only: no host callbacks, function frames or production entry point.
+//! Harness dispatch on validated, loaded statements. No production entry point.
 
-use core::slice;
+use core::{ffi::c_char, slice};
+
+mod arrays;
+mod random;
+
+extern "C" {
+    fn PR_GetString(n: i32) -> *const c_char;
+    fn strcmp(a: *const c_char, b: *const c_char) -> i32;
+    fn rand() -> i32;
+    fn VM_RandMax() -> i32;
+}
 
 // Both disk formats are expanded to dstatement_v7_t before execution.
 #[repr(C)]
@@ -29,12 +38,46 @@ const OP_ADD_F: u16 = 6;
 const OP_ADD_V: u16 = 7;
 const OP_SUB_F: u16 = 8;
 const OP_SUB_V: u16 = 9;
+const OP_EQ_F: u16 = 10;
+const OP_EQ_V: u16 = 11;
+const OP_EQ_S: u16 = 12;
+const OP_EQ_E: u16 = 13;
+const OP_EQ_FNC: u16 = 14;
+const OP_NE_F: u16 = 15;
+const OP_NE_V: u16 = 16;
+const OP_NE_S: u16 = 17;
+const OP_NE_E: u16 = 18;
+const OP_NE_FNC: u16 = 19;
+const OP_LE: u16 = 20;
+const OP_GE: u16 = 21;
+const OP_LT: u16 = 22;
+const OP_GT: u16 = 23;
 const OP_STORE_F: u16 = 31;
 const OP_STORE_V: u16 = 32;
 const OP_STORE_S: u16 = 33;
 const OP_STORE_ENT: u16 = 34;
 const OP_STORE_FLD: u16 = 35;
 const OP_STORE_FNC: u16 = 36;
+const OP_RETURN: u16 = 43;
+const OP_NOT_F: u16 = 44;
+const OP_NOT_V: u16 = 45;
+const OP_NOT_S: u16 = 46;
+const OP_NOT_ENT: u16 = 47;
+const OP_NOT_FNC: u16 = 48;
+const OP_IF: u16 = 49;
+const OP_IFNOT: u16 = 50;
+const OP_GOTO: u16 = 61;
+const OP_AND: u16 = 62;
+const OP_OR: u16 = 63;
+const OP_SWITCH_F: u16 = 98;
+const OP_SWITCH_V: u16 = 99;
+const OP_SWITCH_FNC: u16 = 102;
+const OP_CASE: u16 = 103;
+const OP_CASERANGE: u16 = 104;
+
+fn truth(value: bool) -> f32 {
+    value as u8 as f32
+}
 
 fn execute(g: &mut [f32], st: &Statement) -> bool {
     let (a, b, c) = (st.a as usize, st.b as usize, st.c as usize);
@@ -67,25 +110,133 @@ fn execute(g: &mut [f32], st: &Statement) -> bool {
                 g[b + i] = g[a + i];
             }
         }
+        OP_EQ_F => g[c] = truth(g[a] == g[b]),
+        OP_NE_F => g[c] = truth(g[a] != g[b]),
+        OP_EQ_V => g[c] = truth(g[a..a + 3] == g[b..b + 3]),
+        OP_NE_V => g[c] = truth(g[a..a + 3] != g[b..b + 3]),
+        OP_EQ_E | OP_EQ_FNC => g[c] = truth(g[a].to_bits() == g[b].to_bits()),
+        OP_NE_E | OP_NE_FNC => g[c] = truth(g[a].to_bits() != g[b].to_bits()),
+        OP_LE => g[c] = truth(g[a] <= g[b]),
+        OP_GE => g[c] = truth(g[a] >= g[b]),
+        OP_LT => g[c] = truth(g[a] < g[b]),
+        OP_GT => g[c] = truth(g[a] > g[b]),
+        OP_NOT_F => g[c] = truth(g[a] == 0.0),
+        OP_NOT_V => g[c] = truth(g[a..a + 3] == [0.0; 3]),
+        OP_NOT_ENT | OP_NOT_FNC => g[c] = truth(g[a].to_bits() == 0),
+        OP_AND => g[c] = truth(g[a] != 0.0 && g[b] != 0.0),
+        OP_OR => g[c] = truth(g[a] != 0.0 || g[b] != 0.0),
+        OP_EQ_S | OP_NE_S => {
+            // NE_S returns libc's actual comparison, not a boolean.
+            let diff = unsafe {
+                strcmp(
+                    PR_GetString(g[a].to_bits() as i32),
+                    PR_GetString(g[b].to_bits() as i32),
+                )
+            };
+            g[c] = if st.op == OP_EQ_S {
+                truth(diff == 0)
+            } else {
+                diff as f32
+            };
+        }
+        OP_NOT_S => {
+            let n = g[a].to_bits() as i32;
+            g[c] = truth(n == 0 || unsafe { *PR_GetString(n) == 0 });
+        }
         _ => return false,
     }
     true
 }
 
-/// Execute the supported prefix, returning 1 only if all statements ran.
+#[repr(C)]
+pub struct Outcome {
+    pc: i32,
+    steps: i32,
+    status: i32,
+    detail: i32,
+}
+
+fn run(g: &mut [f32], code: &[Statement], v6: bool) -> Outcome {
+    let mut pc = 1;
+    let mut steps = 0;
+    let mut switch = None;
+    // Only relative branches reinterpret zero-extended v6 operands as signed.
+    let offset = |n: i32| if v6 { n as i16 as i32 } else { n };
+    loop {
+        let st = &code[pc as usize];
+        steps += 1;
+        let stop = |status, detail| Outcome {
+            pc,
+            steps,
+            status,
+            detail,
+        };
+        if steps > 100_000 {
+            return stop(1, 0);
+        }
+        let (a, b) = (st.a as usize, st.b as usize);
+        let mut advance = 1;
+        match st.op {
+            OP_RETURN => return stop(0, 0),
+            OP_IF | OP_IFNOT => {
+                // Branch truth is the whole word; -0.0 is nonzero here.
+                if (g[a].to_bits() != 0) == (st.op == OP_IF) {
+                    advance = offset(st.b);
+                }
+            }
+            OP_GOTO => advance = offset(st.a),
+            OP_SWITCH_F => {
+                switch = Some(g[a]);
+                advance = offset(st.b);
+            }
+            OP_SWITCH_V..=OP_SWITCH_FNC => return stop(3, st.op as i32),
+            OP_CASE | OP_CASERANGE => {
+                let Some(value) = switch else { return stop(4, st.op as i32) };
+                if st.op == OP_CASE {
+                    if value == g[a] {
+                        advance = offset(st.b);
+                    }
+                } else if value >= g[a] && value <= g[b] {
+                    advance = offset(st.c);
+                }
+            }
+            arrays::OP_BITAND..=arrays::OP_MULSTORE_V
+            | arrays::OP_DIVSTORE_F
+            | arrays::OP_ADDSTORE_F..=arrays::OP_ADDSTORE_V
+            | arrays::OP_SUBSTORE_F..=arrays::OP_SUBSTORE_V
+            | arrays::OP_FETCH_GBL_F..=arrays::OP_FETCH_GBL_FNC
+            | arrays::OP_BITSET
+            | arrays::OP_BITCLR => {
+                if let Err(index) = arrays::execute(g, st) {
+                    return stop(5, index);
+                }
+            }
+            random::OP_RAND0..=random::OP_RANDV2 => {
+                random::execute(g, st, || unsafe { rand() }, unsafe { VM_RandMax() })
+            }
+            _ if execute(g, st) => {}
+            _ => return stop(2, st.op as i32),
+        }
+        pc += advance;
+    }
+}
+
+/// Stop at the first return, before the function-frame epilogue.
 ///
 /// # Safety
 /// `globals` and `code` must denote disjoint, initialized arrays of `count`
 /// words and `len` loaded statements respectively, with exclusive access to
-/// globals and validated operand offsets for the duration of the call.
+/// globals, valid string handles and validated indices and control flow.
+/// Harness string and RNG helpers cannot reenter or access the globals.
 #[no_mangle]
-pub unsafe extern "C" fn VM_RunOps(
+pub unsafe extern "C" fn VM_RunFlow(
     globals: *mut f32,
     count: usize,
     code: *const Statement,
     len: usize,
-) -> i32 {
+    v6: i32,
+) -> Outcome {
     let words = unsafe { slice::from_raw_parts_mut(globals, count) };
     let statements = unsafe { slice::from_raw_parts(code, len) };
-    statements.iter().all(|st| execute(words, st)) as i32
+    run(words, statements, v6 != 0)
 }
