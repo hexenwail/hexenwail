@@ -25,6 +25,7 @@
 #include "bgmusic.h"
 #include "cdaudio.h"
 #include "cl_baseline.h"
+#include "cl_static_sound.h"
 #include "cl_muzzle.h"
 #include "cl_steplerp.h"
 #include "quake_stats.h"
@@ -1462,26 +1463,16 @@ CL_ParseStaticSound
 */
 static void CL_ParseStaticSound (void)
 {
-	vec3_t	org;
-	int	sound_num, vol, atten;
-	int	i;
+	cl_static_sound_t sound;
 
-	for (i = 0; i < 3; i++)
-		org[i] = MSG_ReadCoord ();
-
-	if (cl_protocol == PROTOCOL_RAVEN_111)
-		sound_num = MSG_ReadByte ();
-	else	sound_num = MSG_ReadShort();
-	vol = MSG_ReadByte ();
-	atten = MSG_ReadByte ();
-
-	if (sound_num < 0 || sound_num >= MAX_SOUNDS)
+	CL_ReadStaticSound (&sound, cl_protocol == PROTOCOL_RAVEN_111);
+	if (sound.sound_num < 0 || sound.sound_num >= MAX_SOUNDS)
 	{
-		Con_DPrintf("%s: sound_num %i out of range\n", __thisfunc__, sound_num);
+		Con_DPrintf ("%s: sound_num %i out of range\n", __thisfunc__, sound.sound_num);
 		return;
 	}
-
-	S_StaticSound (cl.sound_precache[sound_num], org, vol, atten);
+	S_StaticSound (cl.sound_precache[sound.sound_num], sound.origin,
+			sound.volume, sound.attenuation);
 }
 
 
