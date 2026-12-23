@@ -44,8 +44,7 @@ static float moved[4096];
 enum { slot = 60, callee = 40 };
 
 #ifndef SERVERONLY
-static pr_vmstate_t csqc_state, sv_saved;
-static qboolean in_csqc;
+#include "cl_csqc.h"
 static struct image client_image;
 #include "csqc.inc"
 #endif
@@ -205,6 +204,7 @@ static void setup(void)
 	cls.demonum = 123;
 	if (test == IMAGE || test == IMAGE_ERROR) {
 		static char strings[] = "\0client.hc\0draw";
+		csqc_active = true;
 		client_image = server_image;
 		client_image.words[slot] = -33;
 		client_image.words[OFS_PARM0] = 33;

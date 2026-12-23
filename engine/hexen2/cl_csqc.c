@@ -350,6 +350,20 @@ void CL_ShutdownCSProgs (void)
 	csqc_active = false;
 }
 
+/* Host_Error will not return through the normal switch. Recover the current
+ * (possibly reallocated) string table before freeing it, and never invoke
+ * QC shutdown on the failed image -- it may itself have been the caller. */
+void CL_AbortCSProgs (void)
+{
+	if (!in_csqc)
+		return;
+
+	CSQC_SwitchToServer ();
+	PR_AbortExecution ();
+	csqc_fn_shutdown = 0;
+	CL_ShutdownCSProgs ();
+}
+
 
 /*
 ==================

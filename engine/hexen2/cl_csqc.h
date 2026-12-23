@@ -18,6 +18,7 @@ extern cvar_t		cl_nocsqc;
 void	CSQC_RegisterCvars (void);	/* register cvar — call from CL_Init */
 void	CL_LoadCSProgs (void);		/* load csprogs.dat after signon */
 void	CL_ShutdownCSProgs (void);	/* shutdown + free */
+void	CL_AbortCSProgs (void);		/* abandon failed CSQC before host teardown */
 
 /* entry points called each frame */
 qboolean CSQC_DrawHud (void);		/* returns true if CSQC drew the HUD */
