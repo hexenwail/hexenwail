@@ -8,7 +8,7 @@ static void measure(const char *name, int op)
 {
 	enum { runs = 20000, width = 100, samples = 5 };
 	double times[2][samples];
-	const int lanes = op == OP_CALL0 ? 1 : 2;
+	const int lanes = 2;
 	reset_vm();
 	put_int(40, 7);
 	pr_globals[41] = 1;
@@ -26,20 +26,11 @@ static void measure(const char *name, int op)
 			callbacks = 0;
 			pr_globals[42] = 0;
 			pr_functions[1].profile = 0;
-			int steps = 0;
+			executor = rust ? run_rust : PR_ExecuteProgram;
 			clock_t start = clock();
-			if (rust) {
-				for (int i = 0; i < runs; i++) {
-					struct outcome result = VM_RunFlow(pr_globals, progs->numglobals,
-					                                  pr_statements, width + 2, 0);
-					steps += result.steps;
-				}
-			} else {
-				for (int i = 0; i < runs; i++) run_vm(1);
-				steps = pr_functions[1].profile;
-			}
+			for (int i = 0; i < runs; i++) run_vm(1);
 			double elapsed = (double)(clock() - start) / CLOCKS_PER_SEC;
-			CHECK(elapsed > 0 && steps == runs * (width + 1));
+			CHECK(elapsed > 0 && pr_functions[1].profile == runs * (width + 1));
 			if (op == OP_CALL0) CHECK(callbacks == runs * width);
 			if (op == OP_ADD_F) CHECK(pr_globals[42] == runs * width);
 			int j = sample;
@@ -52,10 +43,8 @@ static void measure(const char *name, int op)
 	}
 	double c = times[0][samples / 2];
 	printf(TARGET " %s: C %.2f M payload ops/s", name, runs * width / 1e6 / c);
-	if (lanes == 2) {
-		double rust = times[1][samples / 2];
-		printf(", Rust (no frames) %.2f M/s (%.1f%%)", runs * width / 1e6 / rust, 100 * c / rust);
-	}
+	double rust = times[1][samples / 2];
+	printf(", Rust %.2f M/s (%.1f%%)", runs * width / 1e6 / rust, 100 * c / rust);
 	putchar('\n');
 }
 static void benchmark(void)

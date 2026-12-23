@@ -129,7 +129,8 @@ static void ins(int pc, int op, int a, int b, int c)
 	pr_statements[pc] = (dstatement_t){ .op = op, .a = a, .b = b, .c = c };
 }
 static void put_int(int i, int value) { memcpy(pr_globals + i, &value, sizeof(value)); }
-static void run_vm(int n) { PR_ExecuteProgram(n, "oracle"); }
+static void (*executor)(func_t, const char *) = PR_ExecuteProgram;
+static void run_vm(int n) { executor(n, "oracle"); }
 
 /* A pointer-free result, suitable for comparing another interpreter. */
 struct snapshot {
@@ -187,6 +188,8 @@ static void switch_image(void)
 	CHECK(pr_depth == 1 && localstack_used == 1 && server.xstatement == 1);
 	PR_RestoreVMState(&csqc);
 	progs->numfunctions = 2;
+	progs->numglobals = 4096;
+	progs->numstatements = 128;
 	pr_functions[1].first_statement = 1;
 	pr_globals[40] = 23;
 	ins(1, OP_RETURN, 40, 0, 0);
@@ -225,6 +228,7 @@ extern struct outcome VM_RunFlow(float *, size_t, const dstatement_t *, size_t, 
 #include "flow.inc"
 #include "arrays.inc"
 #include "random.inc"
+#include "frames.inc"
 #include "bench.inc"
 
 int main(int argc, char **argv)
@@ -235,11 +239,7 @@ int main(int argc, char **argv)
 	test_flow();
 	test_arrays();
 	test_random();
-	test_reentry();
-#ifndef H2W
-	test_image();
-#endif
-	test_limits();
+	test_frames();
 	printf(TARGET ": VM oracle passed (edict %zu, statement %zu, function %zu bytes)\n",
 	       sizeof(edict_t), sizeof(dstatement_t), sizeof(dfunction_t));
 	if (argc == 2) benchmark();
