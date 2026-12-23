@@ -99,6 +99,7 @@ EDICT = "engine/h2shared/pr_edict.c"
 QUAKEFS = "engine/rust/src/quakefs.rs"
 EXEC = "engine/h2shared/pr_exec.c"
 HOST = "engine/hexen2/host.c"
+FRAME = "engine/hexen2/host_serverframe.h"
 SPAWN = "engine/h2shared/quakemap_spawn.h"
 BOSSES = "engine/h2shared/quake_bosses.h"
 CLPARSE = "engine/hexen2/cl_parse.c"
@@ -307,7 +308,7 @@ BOSS_SOUNDS = ("ED_QuakeLightningHit", "ED_QuakeBossSpawn", "ED_QuakeBossEnter",
 
 def lightning_checks(src, check):
     """Chthon's electrodes (#1195 stage 3)."""
-    ed, host, spawn, ex = src[EDICT], src[HOST], src[SPAWN], src[EXEC]
+    ed, spawn, ex = src[EDICT], src[SPAWN], src[EXEC]
     load = func_body(ed, "ED_QuakeFixturesLoading")
     for name in ("info_player_start", "door_go_down", "T_Damage", "T_RadiusDamage", "SUB_UseTargets"):
         check('ED_FindH2Function ("%s")' % name in load, "%s is not looked up among Hexen II's functions" % name)
@@ -382,7 +383,7 @@ def lightning_checks(src, check):
     check("if (*next <= sv.time)" in frame and "*sv_globals.time = t;" in frame and
           "ED_QuakeLightningFire (e, t);" in frame,
           "the bolt does not run at its think time")
-    check(host.count("SV_Physics ();\n\t\tSV_QuakeFixturesFrame ();\n\t\tSV_EntTrace ();") == 2,
+    check("SV_Physics ();\n#ifndef SERVERONLY\n\tSV_QuakeFixturesFrame ();\n\tSV_EntTrace ();" in func_body(src[FRAME], "Host_ServerStep"),
           "the bolt does not run after each frame's physics, before the trace")
     check("qm_fixtures_pending = true;" in load, "a savegame's bolt or boss is not picked up")
 
@@ -611,7 +612,7 @@ MUTANTS = [
     (EDICT, "ED_QuakeLightningHit (self, s1 == QM_STATE_TOP);", "ED_QuakeLightningHit (self, 1);"),
     (EDICT, "\tqm_fixtures_pending = true;\n\tif (qm_fired_count", "\tif (qm_fired_count"),
     (SPAWN, '\t{ "misc_explobox",', '\t{ "event_lightning",\t0, { "trap_lightning" },\t0, 0, QM_KEEP_AT },\n\t{ "misc_explobox",'),
-    (HOST, "\t\tSV_QuakeFixturesFrame ();\n\t\tSV_EntTrace ();\n\t}\n\n// send", "\t\tSV_EntTrace ();\n\t}\n\n// send"),
+    (FRAME, "\tSV_QuakeFixturesFrame ();\n", ""),
     (QUAKEFS, '    b"sound/misc/power.wav",\n', ''),
     ("gamecode/hc/h2/client.hc", "void() info_player_start =\n{\n};", "void() info_player_start =\n{\n\tself.health = 1;\n};"),
     # Quake's bosses in the Quake maps mode (#1275)
@@ -673,7 +674,7 @@ MUTANTS = [
 
 
 def main():
-    paths = [EDICT, EXEC, QUAKEFS, HOST, SPAWN, BOSSES, CLPARSE] + \
+    paths = [EDICT, EXEC, QUAKEFS, HOST, FRAME, SPAWN, BOSSES, CLPARSE] + \
         ["%s/%s" % (d, f) for d in GAMECODE
          for f in ("doors.hc", "plats.hc", "triggers.hc", "client.hc", "subs.hc", "damage.hc", "constant.hc")]
     src = {p: (ROOT / p).read_text(errors="replace") for p in paths}

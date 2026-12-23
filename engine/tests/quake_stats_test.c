@@ -228,6 +228,7 @@ static void TestValues (void)
 static void TestSites (const char *dir)
 {
 	char	*sv = ReadSource (dir, "hexen2/sv_quakestats.c");
+	char	*frame = ReadSource (dir, "hexen2/host_serverframe.h");
 	char	*host = ReadSource (dir, "hexen2/host.c");
 	char	*dhost = ReadSource (dir, "hexen2/server/host.c");
 	char	*cmd = ReadSource (dir, "hexen2/host_cmd.c");
@@ -244,10 +245,9 @@ static void TestSites (const char *dir)
 	       "the server sends Quake stats only for Quake's v6 player code");
 	CHECK (Contains (sv, "SV_WriteQuakeStats", "svc_updatestat"), "stats travel as svc_updatestat");
 	CHECK (Contains (sv, "SV_WriteQuakeStats", "&client->message"), "on the reliable channel");
-	CHECK (Contains (host, NULL, "SV_UpdateQuakeStats ();\n\tSV_SendClientMessagesQuake ();"),
-	       "the listen server sends changes before flushing");
-	CHECK (Contains (dhost, NULL, "SV_UpdateQuakeStats ();\n\tSV_SendClientMessagesQuake ();"),
-	       "h2ded sends changes before flushing");
+	CHECK (Contains (host, NULL, "host_serverframe.h") && Contains (dhost, NULL, "host_serverframe.h") &&
+	       Contains (frame, NULL, "SV_UpdateQuakeStats ();\n\tSV_SendClientMessagesQuake ();"),
+	       "both H2 hosts send changes before flushing");
 	CHECK (Contains (cmd, NULL, "host_signon.inc") && Contains (dcmd, NULL, "host_signon.inc") &&
 	       Contains (signon, "STAT_MONSTERS", "SV_SpawnQuakeStats (host_client);"),
 	       "both H2 hosts send every stat at spawn");
@@ -276,6 +276,7 @@ static void TestSites (const char *dir)
 	       "a map change's texture purge drops the Quake HUD's late-loaded art");
 
 	free (sv);
+	free (frame);
 	free (host);
 	free (dhost);
 	free (cmd);

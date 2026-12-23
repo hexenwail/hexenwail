@@ -42,6 +42,7 @@ FILES = {
     "cl": ROOT / "engine/hexen2/cl_main.c",
     "host": ROOT / "engine/hexen2/host.c",
     "svhost": ROOT / "engine/hexen2/server/host.c",
+    "frame": ROOT / "engine/hexen2/host_serverframe.h",
 }
 
 # Hexen II's client bits (gl_model.h) and what the path should draw.
@@ -298,8 +299,10 @@ def source_checks(src):
     for which in ("host", "svhost"):
         if "SV_SendClientMessages ();" in src[which]:
             errs.append("%s still sends without the Quake effects mask" % which)
-        if "\tSV_SendClientMessagesQuake ();\n" not in src[which]:
-            errs.append("%s does not send through SV_SendClientMessagesQuake" % which)
+        if '"host_serverframe.h"' not in src[which]:
+            errs.append("%s does not use the shared H2 frame" % which)
+    if "SV_SendClientMessages ();" in src["frame"] or "SV_SendClientMessagesQuake ();" not in src["frame"]:
+        errs.append("the shared frame does not apply the Quake effects mask")
     if "pr_quake_qex_effects = false;" not in function(src["edict"], "void PR_LoadProgs (void)"):
         errs.append("a new progs keeps the last one's rerelease test")
     return errs
@@ -363,7 +366,7 @@ MUTANTS = [
      "dl->color[0] = 1.0;\n\t\t\tdl->color[1] = 0.25;\n\t\t\tdl->color[2] = 0.25;", 1),
     ("client lights every entity", "cl", "qexlights = QuakeEffects_ClientLights (FS_QuakeMode (), i, cl.maxclients) ?",
      "qexlights = 1 ?", 1),
-    ("h2ded sends unmasked", "svhost", "\tSV_SendClientMessagesQuake ();\n", "\tSV_SendClientMessages ();\n", 1),
+    ("both servers send unmasked", "frame", "\tSV_SendClientMessagesQuake ();\n", "\tSV_SendClientMessages ();\n", 1),
 ]
 
 
