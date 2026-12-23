@@ -42,6 +42,7 @@ FILES = [
     "engine/h2shared/sv_model.c",
     "engine/rust/src/world_hull.rs",
     "engine/rust/src/sv_input_h2.rs",
+    "engine/rust/src/sv_buttons.rs",
     "engine/hexen2/server.h",
     "engine/hexen2/cl_input.c",
     "engine/tests/qplayer_route_test.c",
@@ -85,8 +86,11 @@ def static_checks(tree):
         errs.append("server.h FL2_CROUCHED is not qplayer_route.h's QP_FL2_CROUCHED")
 
     sin = rd("engine/rust/src/sv_input_h2.rs")
-    if "if bits & 4 != 0 { old | f.crouched } else { old & !f.crouched }" not in sin:
-        errs.append("sv_input_h2.rs no longer sets FL2_CROUCHED from the move's bit 4")
+    buttons = rd("engine/rust/src/sv_buttons.rs")
+    if ("Buttons(MSG_ReadByte())" not in sin or "buttons.flags2(*flags as c_int, f.crouched, false)" not in sin
+            or "self.0 & 4 != 0 || force_crouch" not in buttons
+            or "if crouch { old | mask } else { old & !mask }" not in buttons):
+        errs.append("the H2 input path no longer sets FL2_CROUCHED from the move's bit 4")
     cin = rd("engine/hexen2/cl_input.c")
     if not re.search(r"if \(in_crouch\.state & 1\)\s*bits \|= 4;", cin):
         errs.append("cl_input.c no longer sends +crouch as bit 4")
