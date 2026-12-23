@@ -3180,8 +3180,21 @@ static qboolean M_KeepBindingCommand (const char *name, bindscript_t mode)
 	if (!q_strcasecmp (name, "bind") || !q_strcasecmp (name, "bind2") ||
 	    !q_strcasecmp (name, "unbind") || !q_strcasecmp (name, "unbind2"))
 		return true;
-	if (mode == SAVED_PROFILE && !q_strcasecmp (name, "unbindall"))
-		return true;
+	if (mode == SAVED_PROFILE)
+	{
+		cvar_t *var;
+
+		if (!q_strcasecmp (name, "unbindall"))
+			return true;
+		/* A mod's shipped autoexec runs after config.cfg and often
+		 * sets graphics cvars (SoT sets gl_texturemode and friends).
+		 * Re-apply every archived setting the player's config.cfg
+		 * saved so a chosen display preset is not lost each launch;
+		 * the mod's own non-archived settings and commands stay. */
+		var = Cvar_FindVar (name);
+		if (var && (var->flags & CVAR_ARCHIVE))
+			return true;
+	}
 	if (mode != RESET_BINDS)
 		for (i = 0; i < sizeof(reset_settings) / sizeof(reset_settings[0]); i++)
 			if (!q_strcasecmp (name, reset_settings[i]))
@@ -3190,7 +3203,9 @@ static qboolean M_KeepBindingCommand (const char *name, bindscript_t mode)
 }
 
 /* Compact a temporary script in place. Never replay startup commands,
- * player identity, video mode or device selection on a menu reset. */
+ * player identity, video mode or device selection on a menu reset.  In
+ * SAVED_PROFILE mode it keeps the player's bindings and archived settings so
+ * they can be re-applied after a mod's shipped autoexec.cfg. */
 static char *M_FilterBindings (char *text, bindscript_t mode)
 {
 	char *cmd = text, *out = text, *end;

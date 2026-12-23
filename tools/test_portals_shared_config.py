@@ -20,7 +20,9 @@ qconsole.log:
      mod keeps its own config.cfg;
   6. a first-ever launch straight into Portals creates data1/config.cfg;
   7. a mod on top of Portals with no config.cfg of its own starts from data1's,
-     not portals' frozen one, and then keeps its own.
+     not portals' frozen one, and then keeps its own;
+  8. a mod's shipped autoexec.cfg cannot undo archived settings (such as a
+     chosen display preset) saved in the player's config.cfg.
 
 Needs retail data with the mission pack (data1/pak0+pak1, portals/pak3), which
 the free demo does not have, so it is a local check, not a CI one: it SKIPs
@@ -60,12 +62,12 @@ def write(path, text, mtime):
     os.utime(path, (mtime, mtime))
 
 
-def run(userdir, args):
+def run(userdir, args, basedir=None):
     """Run the client to completion; return qconsole.log's text."""
     env = dict(os.environ)
     env.update(SDL_VIDEODRIVER="offscreen", SDL_AUDIODRIVER="dummy")
     env.pop("LD_LIBRARY_PATH", None)  # breaks nix-built engines on this box
-    cmd = [ENGINE, "-basedir", BASEDIR, "-userdir", userdir, "-condebug",
+    cmd = [ENGINE, "-basedir", basedir or BASEDIR, "-userdir", userdir, "-condebug",
            "-nosound", "-width", "320", "-height", "240", "-window"] + args
     try:
         p = subprocess.run(cmd, env=env, stdout=subprocess.PIPE,
@@ -182,6 +184,27 @@ def case_fresh(tmp):
     check(not os.path.exists(f"{u}/portals/config.cfg"), "no portals/config.cfg is created")
 
 
+def case_mod_autoexec_cvars(tmp):
+    print("8. a mod's autoexec does not override saved archived settings")
+    u = os.path.join(tmp, "c8")
+    base = os.path.join(tmp, "base8")
+    os.makedirs(base)
+    for d in ("data1", "portals"):
+        os.symlink(os.path.join(BASEDIR, d), os.path.join(base, d))
+    mod = "cfgshareexecmod"
+    # A real mod's shipped autoexec.cfg lives in the mod directory under
+    # basedir, not the player's userdir, so it is not the player's script.
+    write(f"{base}/{mod}/autoexec.cfg",
+          'gl_texturemode "GL_NEAREST_MIPMAP_LINEAR"\ngl_glows "1"\n', OLD)
+    write(f"{u}/{mod}/config.cfg",
+          'gl_texturemode "GL_LINEAR_MIPMAP_LINEAR"\ngl_glows "0"\n', OLD)
+    rc, log = run(u, ["-game", mod, "+quit"], base)
+    cfg = read(f"{u}/{mod}/config.cfg")
+    check('gl_texturemode "GL_LINEAR_MIPMAP_LINEAR"' in cfg,
+          f"the saved texture mode survives the mod autoexec (rc={rc})")
+    check('gl_glows "0"' in cfg, "the saved glow setting survives the mod autoexec")
+
+
 def case_mod_on_portals(tmp):
     print("7. a mod on top of Portals with no config.cfg gets data1's, not portals'")
     u = os.path.join(tmp, "c7")
@@ -213,7 +236,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="cfgshare-")
     try:
         for case in (case_startup, case_runtime, case_write, case_newer_portals, case_unchanged,
-                     case_fresh, case_mod_on_portals):
+                     case_fresh, case_mod_autoexec_cvars, case_mod_on_portals):
             case(tmp)
     finally:
         if failures:
