@@ -116,6 +116,11 @@ for part in "${parts[@]}"; do
 		h2/svmovetype) feature=sv_phys_move ;;
 		hw/svmovetype) feature=sv_phys_move,world_trace_hw ;;
 	esac
+	callbacks=0
+	case "$port" in
+		link|svmove|svphys|svpush|svwalk|svmovetype)
+			feature="$feature,vm_callbacks"; callbacks=1 ;;
+	esac
 	case "$port" in
 		svmove) dir=sv_move; name=sv_move ;;
 		svphys) dir=sv_phys; name=sv_phys ;;
@@ -137,7 +142,7 @@ for part in "${parts[@]}"; do
 	step=$((step + 1))
 	log="$work/diff-$variant-$port.log"
 	set +e
-	VARIANT=$variant RUST_LIB="$lib" OUT="$work/diff-$variant-$port" \
+	VARIANT=$variant RUST_LIB="$lib" OUT="$work/diff-$variant-$port" VM_CALLBACKS=$callbacks \
 		bash "$crate/$dir/tests/$(case "$port" in svpush) echo run_push_harness.sh ;; svwalk) echo run_walk_harness.sh ;; svmovetype) echo run_move_harness.sh ;; *) echo run_diff_harness.sh ;; esac)" >"$log" 2>&1
 	status=$?
 	set -e
