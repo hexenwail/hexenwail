@@ -6,6 +6,7 @@
  */
 #include "quakedef.h"
 #include "game_rules.h"
+#include "cl_baseline.h"
 #include "cl_hw.h"
 #include "cl_muzzle.h"
 #include "../hexenworld/shared/net.h"
@@ -702,38 +703,40 @@ static void HWCL_ParseServerData (void)
 	HWCL_StringCmd (va ("soundlist %d 0", hwcl_servercount));
 }
 
+/* Even ignored records can be followed by another signon command. */
+static void HWCL_SkipBaseline (void)
+{
+	vec3_t origin, angles;
+
+	CL_ReadBaselineModel ();
+	CL_ReadBaselineFields (origin, angles, BASELINE_HW);
+}
+
 /* Signon buffers contain baseline records.  Keep them because a full packet
  * delta-compresses each entity from its baseline. */
 static void HWCL_ParseBaseline (void)
 {
 	hwcl_entity_state_t *state;
 	int entitynum;
-	int i;
+	cl_baseline_fields_t fields;
 
 	entitynum = MSG_ReadShort ();
 	if (entitynum < 0 || entitynum >= HWCL_MAX_ENTITIES)
 	{
-		/* Consume the record without indexing outside our protocol state. */
-		MSG_ReadShort ();
-		for (i = 0; i < 6; i++) MSG_ReadByte ();
-		for (i = 0; i < 3; i++) { MSG_ReadCoord (); MSG_ReadAngle (); }
+		HWCL_SkipBaseline ();
 		return;
 	}
 	state = &hwcl_server_state.baselines[entitynum];
 	memset (state, 0, sizeof(*state));
 	state->active = true;
-	state->modelindex = MSG_ReadShort ();
-	state->frame = MSG_ReadByte ();
-	state->colormap = MSG_ReadByte ();
-	state->skinnum = MSG_ReadByte ();
-	state->scale = MSG_ReadByte ();
-	state->drawflags = MSG_ReadByte ();
-	state->abslight = MSG_ReadByte ();
-	for (i = 0; i < 3; i++)
-	{
-		state->origin[i] = MSG_ReadCoord ();
-		state->angles[i] = MSG_ReadAngle ();
-	}
+	state->modelindex = CL_ReadBaselineModel ();
+	fields = CL_ReadBaselineFields (state->origin, state->angles, BASELINE_HW);
+	state->frame = fields.frame;
+	state->colormap = fields.colormap;
+	state->skinnum = fields.skin;
+	state->scale = fields.scale;
+	state->drawflags = fields.drawflags;
+	state->abslight = fields.abslight;
 }
 
 static void HWCL_ParseEntityDelta (const hwcl_entity_state_t *from,
@@ -929,38 +932,19 @@ reader and prevents signon from ever completing.
 static void HWCL_ParseStatic (void)
 {
 	entity_t *ent;
-	int i;
 
 	if (cl.num_statics >= MAX_STATIC_ENTITIES)
 	{
-		/* Keep the packet reader aligned even when the renderer cannot retain
-		 * another static.  The wire record is the v24/25/26 baseline shape. */
-		MSG_ReadShort ();
-		for (i = 0; i < 6; i++) MSG_ReadByte ();
-		for (i = 0; i < 3; i++)
-		{
-			MSG_ReadCoord ();
-			MSG_ReadAngle ();
-		}
+		HWCL_SkipBaseline ();
 		Con_Printf ("Too many HexenWorld static entities\n");
 		return;
 	}
 
 	ent = &cl_static_entities[cl.num_statics++];
 	memset (ent, 0, sizeof(*ent));
-	ent->baseline.modelindex = MSG_ReadShort ();
-	ent->baseline.frame = MSG_ReadByte ();
-	ent->baseline.colormap = MSG_ReadByte ();
-	ent->baseline.skin = MSG_ReadByte ();
-	ent->baseline.scale = MSG_ReadByte ();
-	ent->baseline.drawflags = MSG_ReadByte ();
-	ent->baseline.abslight = MSG_ReadByte ();
+	ent->baseline.modelindex = CL_ReadBaselineModel ();
+	CL_ReadEntityBaselineFields (&ent->baseline, BASELINE_HW);
 	ent->baseline.alpha = ENTALPHA_DEFAULT;
-	for (i = 0; i < 3; i++)
-	{
-		ent->baseline.origin[i] = MSG_ReadCoord ();
-		ent->baseline.angles[i] = MSG_ReadAngle ();
-	}
 	if (msg_badread)
 		return;
 	if (ent->baseline.modelindex < 0 || ent->baseline.modelindex >= MAX_MODELS)

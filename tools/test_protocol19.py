@@ -2,8 +2,8 @@
 """Explicit jsHexen2 protocol 19 (#904, #941). --fixtures DIR also writes
 playdemo files and raw client datagrams for standalone engine checks.
 
-Like test_demo_update_inv_tail.py, compile the relevant production parser
-cases. Link the Rust input loop, readers, server writers and think timing against them.
+Compile the H2 and HW signon readers and the relevant production parser cases.
+Link the Rust input loop, readers, server writers and think timing against them.
 No game data needed. A .dem holds server packets, never clc_move.
 """
 import argparse
@@ -58,6 +58,7 @@ HARNESS = r'''
 #include "net_sys.h"
 #include "quakedef.h"
 #include "net_defs.h"
+#include "cl_baseline.h"
 #include "cl_muzzle.h"
 #include "cl_steplerp.h"
 #include <assert.h>
@@ -362,10 +363,14 @@ def build(tmp):
     subprocess.run(['rustc', '--edition=2021', '--crate-type=staticlib', '-O',
                     '-Cpanic=abort', *cfg, '-o', obj, rust / 'src/lib.rs'], check=True)
     exe = tmp / 'wire'
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu99', '-DWEBSOFT', '-Wno-unused',
-                    '-I', H2, '-I', ENGINE / 'h2shared', '-I', ENGINE.parent / 'common',
-                    '-I', rust, '-ffunction-sections', '-fdata-sections', c,
-                    H2 / 'sv_user.c',
+    cc = [os.environ.get('CC', 'cc'), '-std=gnu99', '-DWEBSOFT', '-Wno-unused',
+          '-I', H2, '-I', ENGINE / 'h2shared', '-I', ENGINE.parent / 'common',
+          '-I', rust, '-ffunction-sections', '-fdata-sections']
+    baseline = tmp / 'baseline'
+    subprocess.run([*cc, '-DH2W_INTEGRATED', Path(__file__).with_name('test_client_baseline.c'),
+                    obj, '-Wl,--gc-sections', '-lm', '-o', baseline], check=True)
+    subprocess.run([baseline], check=True)
+    subprocess.run([*cc, c, H2 / 'sv_user.c',
                     rust / 'world_target.c', rust / 'phys_target.c', rust / 'sv_main_target.c',
                     obj, '-Wl,--gc-sections', '-lm', '-o', exe], check=True)
     return exe
