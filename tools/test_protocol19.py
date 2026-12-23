@@ -58,6 +58,7 @@ HARNESS = r'''
 #include "net_sys.h"
 #include "quakedef.h"
 #include "net_defs.h"
+#include "cl_baseline.h"
 #include "cl_muzzle.h"
 #include "cl_steplerp.h"
 #include <assert.h>

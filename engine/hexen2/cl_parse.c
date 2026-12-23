@@ -24,6 +24,7 @@
 #include "game_rules.h"
 #include "bgmusic.h"
 #include "cdaudio.h"
+#include "cl_baseline.h"
 #include "cl_muzzle.h"
 #include "cl_steplerp.h"
 #include "quake_stats.h"
@@ -1145,9 +1146,7 @@ CL_ParseBaseline
 */
 static void CL_ParseBaseline (entity_t *ent)
 {
-	int	i;
-
-	ent->baseline.modelindex = MSG_ReadShort ();
+	ent->baseline.modelindex = CL_ReadBaselineModel ();
 	/* Checked here rather than at each use: CL_ParseStatic indexes
 	 * model_precache[] with it directly, and an entity update without
 	 * U_MODEL (CL_ParseUpdate) or a svc_reference state inherits it the
@@ -1156,17 +1155,7 @@ static void CL_ParseBaseline (entity_t *ent)
 	    ent->baseline.modelindex >= MAX_MODELS)
 		Host_Error ("%s: bad modelindex %i%s", __thisfunc__,
 			    ent->baseline.modelindex, CL_Protocol19Hint ());
-	ent->baseline.frame = MSG_ReadByte ();
-	ent->baseline.colormap = MSG_ReadByte();
-	ent->baseline.skin = MSG_ReadByte();
-	ent->baseline.scale = MSG_ReadByte();
-	ent->baseline.drawflags = MSG_ReadByte();
-	ent->baseline.abslight = MSG_ReadByte();
-	for (i = 0; i < 3; i++)
-	{
-		ent->baseline.origin[i] = MSG_ReadCoord ();
-		ent->baseline.angles[i] = H2_ReadAngle (cl_protocol);
-	}
+	CL_ReadEntityBaselineFields (&ent->baseline, BASELINE_H2);
 }
 
 
