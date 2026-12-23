@@ -1,10 +1,25 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
- * HexenWorld-only layouts, addresses and wire constants for sv_effect_hw.rs
- * (#1153).  Nothing here is game logic: each value is a global's address, an
- * offsetof, a sizeof or a header constant.
+ * HexenWorld-only layouts, addresses, wire constants and QC error delivery
+ * for sv_effect_hw.rs (#1153).
  */
 #include "quakedef.h"
+#include "sv_effect_target.h"
+
+void SV_ParseEffect (sizebuf_t *sb)
+{
+	SvEffect_Finish (SvEffect_Parse (sb));
+}
+
+void SV_SendEffect (sizebuf_t *sb, int idx)
+{
+	SvEffect_Finish (SvEffect_Send (sb, idx));
+}
+
+void SV_ParseMultiEffect (sizebuf_t *sb)
+{
+	SvEffect_Finish (SvEffect_ParseMulti (sb));
+}
 
 extern cvar_t sv_ce_scale;
 

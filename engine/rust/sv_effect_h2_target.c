@@ -1,14 +1,24 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
  *
- * Hexen II's storage, layouts and constants for sv_effect_h2.rs (#1152),
- * the port of engine/hexen2/sv_effect.c.  Nothing here is game logic: each
- * value is a global's address, an offsetof, a sizeof or a header constant.
+ * Hexen II's storage, layouts, constants and QC error delivery for
+ * sv_effect_h2.rs (#1152), the port of engine/hexen2/sv_effect.c.
  * CMake compiles it into the targets that link the sv_effect_h2 feature,
  * hexenwail (with the web build) and h2ded.  HexenWorld's server has its own,
  * sv_effect_hw.rs (#1153).
  */
 #include "quakedef.h"
+#include "sv_effect_target.h"
+
+void SV_ParseEffect (sizebuf_t *sb)
+{
+	SvEffect_Finish (SvEffect_Parse (sb));
+}
+
+void SV_UpdateEffects (sizebuf_t *sb)
+{
+	SvEffect_Finish (SvEffect_Update (sb));
+}
 
 _Static_assert (sizeof (qboolean) == sizeof (int), "qboolean is an int");
 _Static_assert (sizeof (((struct EffectT *) 0)->ef.Chunk.type) == 1 &&

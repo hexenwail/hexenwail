@@ -28,6 +28,7 @@
  */
 #define _GNU_SOURCE
 #include "quakedef.h"
+#include "../../sv_effect_target.h"
 #include <dlfcn.h>
 #include <math.h>
 #include <stdarg.h>
@@ -1134,6 +1135,38 @@ static void directed_reset(void)
 	SZ_Init(&sv.reliable_datagram, sv.reliable_datagram_buf, MAX_MSGLEN);
 }
 
+/* Probe the Rust return boundary before the C adapters deliver PR_RunError.
+ * The public calls are compared separately with the frozen C. */
+static void directed_status(void)
+{
+	directed_reset();
+	sizebuf_t *out = &sv.reliable_datagram;
+	/* Unknown types fail before the header; FLOOR_EXPLOSION3 fails after
+	 * it. Neither path copies or clears the pending multicast. */
+	sv.Effects[7].type = 255;
+	CHECK(SvEffect_Send(out, 7) == SV_EFFECT_BAD_SEND && !sv.multicast.cursize);
+	sv.Effects[7].type = CE_FLOOR_EXPLOSION3;
+	CHECK(SvEffect_Send(out, 7) == SV_EFFECT_BAD_SEND && !out->cursize);
+	static const byte header[] = {svc_start_effect, 7, CE_FLOOR_EXPLOSION3};
+	CHECK(sv.multicast.cursize == sizeof header && !memcmp(sv.multicast.data, header, sizeof header));
+
+	directed_reset();
+	for (int i = 2; i < MAX_EFFECTS; ++i)
+		sv.Effects[i].type = CE_RAIN;
+	globals[OFS_PARM0] = CE_HWRAVENPOWER;
+	CHECK(SvEffect_ParseMulti(out) == SV_EFFECT_FULL);
+	CHECK(out->cursize == 16 && out->data[14] == 0 && out->data[15] == 1);
+	CHECK(sv.Effects[0].type == CE_HWRAVENPOWER && sv.Effects[1].type == CE_HWRAVENPOWER);
+	/* Single-effect parse scans before type validation; multi does not. */
+	globals[OFS_PARM0] = 255;
+	CHECK(SvEffect_Parse(out) == SV_EFFECT_FULL);
+	CHECK(SvEffect_ParseMulti(out) == SV_EFFECT_BAD_MULTI);
+	sv.Effects[1].type = 0;
+	CHECK(SvEffect_Parse(out) == SV_EFFECT_BAD_PARSE && out->cursize == 16);
+	globals[OFS_PARM0] = CE_SM_EXPLOSION;
+	CHECK(SvEffect_Parse(out) == SV_EFFECT_OK && globals[OFS_RETURN] == 1 && out->cursize == 25);
+}
+
 /* SV_seedrand's result for a seed value: the IEEE C's quotient, or the
  * -ffast-math reciprocal product the engine ships and the Rust gives. */
 static float quotient(int side, unsigned v)
@@ -1145,6 +1178,8 @@ static void directed(int side)
 {
 	phase = side ? "directed (Rust)" : "directed (C)";
 	logging = 0;
+	if (side == 1)
+		directed_status();
 
 	/* A crossbow volley with bolts 1 and 3 turned, into a buffer. */
 	directed_reset();

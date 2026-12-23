@@ -14,30 +14,38 @@ use core::ffi::{c_double, c_float, c_int};
 use core::ptr;
 
 use super::wire::{at, Vec3};
-use super::{expire_in, facts, parm, slot, PR_RunError};
+use super::{expire_in, facts, parm, slot};
 use crate::c_cast::cvt_c;
 
+/// Returned to sv_effect_target.h, never delivered from a Rust effect frame.
+#[must_use]
+#[repr(C)]
+pub enum EffectStatus {
+    Ok,
+    Full,
+    BadParse,
+    BadSend,
+    BadMulti,
+}
+
 /// HW multieffects write the index to the message before clearing the slot.
-pub(super) unsafe fn free_slot(kind: usize, expire_time: usize) -> c_int {
+pub(super) unsafe fn free_slot(kind: usize, expire_time: usize) -> Option<c_int> {
     let f = facts();
     for idx in 0..f.max_effects {
         let e = slot(idx);
         let expire = *at::<c_float>(e, expire_time);
         if *at::<c_int>(e, kind) == 0 || (expire != 0.0 && expire as c_double <= *f.time) {
-            return idx;
+            return Some(idx);
         }
     }
-    f.max_effects
+    None
 }
 
-pub(super) unsafe fn start(kind: usize, expire_time: usize) -> (c_int, *mut u8) {
-    let idx = free_slot(kind, expire_time);
-    if idx >= facts().max_effects {
-        PR_RunError(c"MAX_EFFECTS reached".as_ptr());
-    }
+pub(super) unsafe fn start(kind: usize, expire_time: usize) -> Option<(c_int, *mut u8)> {
+    let idx = free_slot(kind, expire_time)?;
     let e = slot(idx);
     ptr::write_bytes(e, 0, facts().effect_size);
-    (idx, e)
+    Some((idx, e))
 }
 
 #[inline(always)]

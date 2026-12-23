@@ -19,12 +19,12 @@
 // SvEffectHw_TargetFacts (engine/rust/sv_effect_hw_target.c), which also pins
 // every CE_* number matched below.
 //
-// Every engine function is called as the C called it, through extern "C":
-// SV_Multicast (sv_multicast_hw.rs), NUM_FOR_EDICT, EDICT_NUM, PR_RunError, SV_Error
-// (HexenWorld's Host_Error), and libc's fprintf, fscanf and fclose for the
-// save file.  Clients ask for live effects when they connect with
-// clc_get_effect, which sv_user.c answers through SV_SendEffect with the
-// client's reliable buffer.
+// The target C adapter delivers PR_RunError after the effect operation
+// returns, including a failed send inside a parse.  The dedicated server's
+// clc_get_effect handler (sv_ucmd_hw.rs) calls that same SV_SendEffect
+// adapter; an error terminates hwsv rather than jumping back into the host.
+// SV_Multicast, NUM_FOR_EDICT, EDICT_NUM and the savegame SV_Error still
+// use the engine's extern "C" calls.
 //
 // C SEMANTICS KEPT
 //
@@ -150,7 +150,7 @@ mod init;
 #[path = "sv_effect_wire.rs"]
 mod wire;
 
-use self::init::copy_parm_vec;
+use self::init::{copy_parm_vec, EffectStatus};
 use crate::c_cast::cvt_c;
 use self::wire::{at, coords, vec3, Vec3};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
@@ -234,7 +234,6 @@ extern "C" {
     fn SV_Multicast(origin: *const f32, to: c_int);
     fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
-    fn PR_RunError(fmt: *const c_char, ...) -> !;
     fn SV_Error(fmt: *const c_char, ...) -> !;
     fn fprintf(stream: *mut File, fmt: *const c_char, ...) -> c_int;
     fn fscanf(stream: *mut File, fmt: *const c_char, ...) -> c_int;
@@ -459,10 +458,6 @@ unsafe fn g_edictnum(ofs: usize) -> c_int {
     NUM_FOR_EDICT((*facts().edicts).wrapping_offset(g_int(ofs) as isize))
 }
 
-unsafe fn bad_type(function: &core::ffi::CStr) -> ! {
-    PR_RunError(c"%s: bad type".as_ptr(), function.as_ptr())
-}
-
 unsafe fn expire_in(e: *mut u8, seconds: c_double) {
     let f = facts();
     let mut t = (*f.time + seconds) as c_float;
@@ -500,7 +495,7 @@ unsafe fn turned_bolts(msg: *mut SizeBufC, e: *mut u8) {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int) {
+pub unsafe extern "C" fn SvEffect_Send(sb: *mut SizeBufC, idx: c_int) -> EffectStatus {
     let f = facts();
     let e = slot(idx);
     let mut do_test = *f.ce_scale > 0.0;
@@ -516,13 +511,13 @@ pub unsafe extern "C" fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int) {
         CE_DEATHBUBBLES => {
             let owner = *at::<c_int>(e, f.bubble_owner);
             if owner < 0 || owner >= *f.num_edicts {
-                return;
+                return EffectStatus::Ok;
             }
             // #1156: the owner's own origin (see FIXED in the header).
             test = vec3(EDICT_NUM(owner), f.origin);
         }
         CE_HWDRILLA | CE_BONESHRAPNEL | CE_HWBONEBALL | missile!() => test = vec3(e, f.missile_origin),
-        _ => bad_type(c"SV_SendEffect"),
+        _ => return EffectStatus::BadSend,
     }
 
     let msg = f.multicast;
@@ -577,7 +572,7 @@ pub unsafe extern "C" fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int) {
             MSG_WriteByte(msg, *at::<c_int>(e, f.xbow_activebolts));
             turned_bolts(msg, e);
         }
-        _ => bad_type(c"SV_SendEffect"),
+        _ => return EffectStatus::BadSend,
     }
 
     if !sb.is_null() {
@@ -587,10 +582,11 @@ pub unsafe extern "C" fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int) {
         SV_Multicast(test.as_ptr(), if do_test { f.pvs_r } else { f.all_r });
         *at::<c_uint>(e, f.client_list) = clients_multicast;
     }
+    EffectStatus::Ok
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
+pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
     let f = facts();
     let effect = cvt_c(g_float(OFS_PARM0)) as u8;
 
@@ -606,10 +602,12 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
             );
         }
         *(*f.globals).add(OFS_RETURN) = -1.0;
-        return;
+        return EffectStatus::Ok;
     }
 
-    let (idx, e) = init::start(f.kind, f.expire_time);
+    let Some((idx, e)) = init::start(f.kind, f.expire_time) else {
+        return EffectStatus::Full;
+    };
     match effect as c_int {
         CE_RAIN => init::rain(e),
         CE_FOUNTAIN => init::fountain(e),
@@ -677,14 +675,14 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
                 expire_in(e, 15.0);
             }
         }
-        _ => bad_type(c"SV_ParseEffect"),
+        _ => return EffectStatus::BadParse,
     }
 
     // #1156: stored once the type is known, so a bad one claims no slot.
     *at::<c_int>(e, f.kind) = effect as c_int;
     *(*f.globals).add(OFS_RETURN) = idx as c_float;
 
-    SV_SendEffect(sb, idx);
+    SvEffect_Send(sb, idx)
 }
 
 #[no_mangle]
@@ -701,12 +699,12 @@ pub unsafe extern "C" fn SV_seedrand() -> c_float {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn SV_ParseMultiEffect(sb: *mut SizeBufC) {
+pub unsafe extern "C" fn SvEffect_ParseMulti(sb: *mut SizeBufC) -> EffectStatus {
     let f = facts();
     MULTI_EFFECT_ID_COUNT = 0;
     let effect = cvt_c(g_float(OFS_PARM0)) as u8;
     if effect as c_int != CE_HWRAVENPOWER {
-        bad_type(c"SV_ParseMultiEffect");
+        return EffectStatus::BadMulti;
     }
     // Three effect ids are set aside for the one message.
     MSG_WriteByte(sb, f.multieffect);
@@ -716,10 +714,9 @@ pub unsafe extern "C" fn SV_ParseMultiEffect(sb: *mut SizeBufC) {
     let velocity = g_vector(OFS_PARM2);
     coords(sb, velocity);
     for count in 0..3 {
-        let idx = init::free_slot(f.kind, f.expire_time);
-        if idx >= f.max_effects {
-            PR_RunError(c"MAX_EFFECTS reached".as_ptr());
-        }
+        let Some(idx) = init::free_slot(f.kind, f.expire_time) else {
+            return EffectStatus::Full;
+        };
         MSG_WriteByte(sb, idx);
         let e = slot(idx);
         // #1156: cleared, so nothing of the slot's last effect carries over.
@@ -730,6 +727,7 @@ pub unsafe extern "C" fn SV_ParseMultiEffect(sb: *mut SizeBufC) {
         expire_in(e, 10.0);
         (*ptr::addr_of_mut!(MULTI_EFFECT_IDS))[count] = idx as c_float;
     }
+    EffectStatus::Ok
 }
 
 #[no_mangle]
