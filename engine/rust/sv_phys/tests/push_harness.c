@@ -61,6 +61,9 @@ qboolean	c_SV_Push (edict_t *pusher, vec3_t move);
 #else
 #define VARIANT_NAME	"hexen2"
 #endif
+#ifdef VM_CALLBACKS
+int		Phys_TryPhysics_Pusher (edict_t *ent);
+#endif
 
 /* the engine's storage */
 server_t	sv;
@@ -291,6 +294,22 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 	default: break;
 	}
 }
+
+#ifdef VM_CALLBACKS
+static func_t fail_func;
+static int attempts;
+int PR_TryExecuteProgram (func_t fnum, const char *name)
+{
+	if (fail_func)
+	{
+		attempts++;
+		if (fnum == fail_func)
+			return 1;
+	}
+	PR_ExecuteProgram (fnum, name);
+	return 0;
+}
+#endif
 
 static int	err_fd = -1;
 
@@ -1168,6 +1187,35 @@ static void floor_check (const char *name, long have, long want)
 	}
 }
 
+#ifdef VM_CALLBACKS
+static void cancellation_case (void)
+{
+	edict_t	*pusher = &edicts[1];
+	int	ret;
+
+	gen_world ();
+	sv.num_edicts = 2;
+	SV_ClearWorld ();
+	pusher->v.solid = SOLID_BSP;
+	pusher->v.movetype = MOVETYPE_PUSH;
+	pusher->v.modelindex = 2;
+	pusher->v.velocity[0] = 1;
+	pusher->v.ltime = 1;
+	pusher->v.nextthink = 1.5f;
+	pusher->v.think = 777;
+	VectorSet (pusher->v.mins, -8, -8, -8);
+	VectorSet (pusher->v.maxs, 8, 8, 8);
+	SV_LinkEdict (pusher, false);
+	host_frametime = 1.0;
+	fail_func = 777;
+	attempts = 0;
+	ret = Phys_TryPhysics_Pusher (pusher);
+	if (ret != 1 || attempts != 1)
+		report (n_cases, "pusher cancellation", "continued after failed pusher think");
+	fail_func = 0;
+}
+#endif
+
 int main (void)
 {
 	int	iw, k;
@@ -1227,6 +1275,9 @@ int main (void)
 	floor_check ("an elevator nudge on a brush plat", st_nudged_brush, 50);
 	floor_check ("a plat case", st_plat, 1000);
 	floor_check ("a liquid pusher", st_liquid, 500);
+#endif
+#ifdef VM_CALLBACKS
+	cancellation_case ();
 #endif
 
 	if (n_fail)

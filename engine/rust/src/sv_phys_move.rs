@@ -49,19 +49,19 @@ use core::ffi::{c_char, c_int};
 use core::ffi::c_uint;
 
 use crate::sv_phys::{
-    free, ma_frametime, pf, vi, ClipVelocity, Phys_HostFrametime, SV_AddGravity, SV_CheckVelocity,
-    SV_FlyMove, SV_PushEntity, SV_RunThink,
+    fly_move, free, ma_frametime, pf, push_entity, run_think, vi, ClipVelocity,
+    Phys_HostFrametime, SV_AddGravity, SV_CheckVelocity,
 };
-use crate::sv_phys_push::{next_edict, SV_Physics_Pusher};
+use crate::sv_phys_push::{next_edict, physics_pusher};
 use crate::c_cast::cvt_c;
 use crate::movement::GROUND_NORMAL_Z;
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
-use crate::world_link::SV_LinkEdict;
+use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_PointContents;
 use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_WATER};
 
 #[cfg(not(feature = "world_trace_hw"))]
-use crate::sv_phys_walk::SV_Physics_Client;
+use crate::sv_phys_walk::physics_client;
 
 extern "C" {
     fn Phys_Gravity() -> f32;
@@ -75,7 +75,6 @@ extern "C" {
     fn World_GlobalOther() -> *mut c_int;
     fn World_GlobalTime() -> *mut f32;
 
-    fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
     fn SV_StartSound(entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32);
 }
 
@@ -106,32 +105,34 @@ unsafe fn equal3(a: *const f32, b: *const f32) -> bool {
 
 /// `static void SV_Physics_None (edict_t *ent)`: non moving objects can
 /// only think.
-#[no_mangle]
-pub unsafe extern "C" fn SV_Physics_None(ent: *mut u8) {
+crate::vm_export!(SV_Physics_None, Phys_TryPhysics_None, physics_none(ent: *mut u8));
+pub(crate) unsafe fn physics_none(ent: *mut u8) -> VmResult<()> {
     // regular thinking -- Hexen II guards against a NULL think (mod compat)
     #[cfg(not(feature = "world_trace_hw"))]
     if *vi(ent, pf().v_think) != 0 {
-        SV_RunThink(ent);
+        run_think(ent)?;
     }
     #[cfg(feature = "world_trace_hw")]
-    SV_RunThink(ent);
+    run_think(ent)?;
+    Ok(())
 }
 
 /// `static void SV_Physics_Noclip (edict_t *ent)`: a moving object that
 /// doesn't obey physics.
-#[no_mangle]
-pub unsafe extern "C" fn SV_Physics_Noclip(ent: *mut u8) {
+crate::vm_export!(SV_Physics_Noclip, Phys_TryPhysics_Noclip, physics_noclip(ent: *mut u8));
+pub(crate) unsafe fn physics_noclip(ent: *mut u8) -> VmResult<()> {
     let f = facts();
     let p = pf();
     // regular thinking
-    if SV_RunThink(ent) == 0 {
-        return;
+    if run_think(ent)? == 0 {
+        return Ok(());
     }
 
     ma_frametime(v(ent, f.v_angles), v(ent, p.v_avelocity));
     ma_frametime(v(ent, f.v_origin), v(ent, p.v_velocity));
 
-    SV_LinkEdict(ent, 0);
+    link_edict(ent, 0)?;
+    Ok(())
 }
 
 /// `static void SV_CheckWaterTransition (edict_t *ent)`.
@@ -169,15 +170,15 @@ pub unsafe extern "C" fn SV_CheckWaterTransition(ent: *mut u8) {
 
 /// `void SV_Physics_Toss (edict_t *ent)`: toss, bounce, and fly movement.
 /// When onground, do nothing.
-#[no_mangle]
-pub unsafe extern "C" fn SV_Physics_Toss(ent: *mut u8) {
+crate::vm_export!(SV_Physics_Toss, Phys_TryPhysics_Toss, physics_toss(ent: *mut u8));
+pub(crate) unsafe fn physics_toss(ent: *mut u8) -> VmResult<()> {
     let f = facts();
     let p = pf();
     let velocity = v(ent, p.v_velocity);
 
     // regular thinking
-    if SV_RunThink(ent) == 0 {
-        return;
+    if run_think(ent)? == 0 {
+        return Ok(());
     }
 
     #[cfg(feature = "world_trace_hw")]
@@ -187,7 +188,7 @@ pub unsafe extern "C" fn SV_Physics_Toss(ent: *mut u8) {
 
     // if onground, return without moving
     if (flags(ent) & f.fl_onground) != 0 {
-        return;
+        return Ok(());
     }
 
     SV_CheckVelocity(ent);
@@ -213,12 +214,12 @@ pub unsafe extern "C" fn SV_Physics_Toss(ent: *mut u8) {
     for i in 0..3 {
         move_[i] = (*velocity.add(i) as f64 * Phys_HostFrametime()) as f32;
     }
-    let trace = SV_PushEntity(ent, move_.as_ptr());
+    let trace = push_entity(ent, move_.as_ptr())?;
     if trace.fraction == 1.0 {
-        return;
+        return Ok(());
     }
     if free(ent) {
-        return;
+        return Ok(());
     }
 
     let mt = *v(ent, f.v_movetype);
@@ -231,7 +232,7 @@ pub unsafe extern "C" fn SV_Physics_Toss(ent: *mut u8) {
         if *v(ent, f.v_solid) == p.solid_phase as f32
             && ((flags(tent) & f.fl_monster) != 0 || cvt_c(*v(tent, f.v_movetype)) == p.movetype_walk)
         {
-            return;
+            return Ok(());
         }
         2.0
     } else {
@@ -257,13 +258,14 @@ pub unsafe extern "C" fn SV_Physics_Toss(ent: *mut u8) {
 
     // check for in water
     SV_CheckWaterTransition(ent);
+    Ok(())
 }
 
 /// `static void SV_Physics_Step (edict_t *ent)`: monsters freefall when they
 /// don't have a ground entity, otherwise all movement is done with discrete
 /// steps.
-#[no_mangle]
-pub unsafe extern "C" fn SV_Physics_Step(ent: *mut u8) {
+crate::vm_export!(SV_Physics_Step, Phys_TryPhysics_Step, physics_step(ent: *mut u8));
+pub(crate) unsafe fn physics_step(ent: *mut u8) -> VmResult<()> {
     let f = facts();
     let p = pf();
 
@@ -277,8 +279,8 @@ pub unsafe extern "C" fn SV_Physics_Step(ent: *mut u8) {
         #[cfg(feature = "world_trace_hw")]
         SV_AddGravity(ent, 1.0);
         SV_CheckVelocity(ent);
-        SV_FlyMove(ent, Phys_HostFrametime() as f32, core::ptr::null_mut());
-        SV_LinkEdict(ent, 1);
+        fly_move(ent, Phys_HostFrametime() as f32, core::ptr::null_mut())?;
+        link_edict(ent, 1)?;
 
         if (flags(ent) & f.fl_onground) != 0 && (flags(ent) & f.fl_monster) == 0 && hitsound {
             // just hit ground
@@ -287,15 +289,16 @@ pub unsafe extern "C" fn SV_Physics_Step(ent: *mut u8) {
     }
 
     // regular thinking
-    SV_RunThink(ent);
+    run_think(ent)?;
 
     SV_CheckWaterTransition(ent);
+    Ok(())
 }
 
 /// The movechain after an entity's physics: up to 10 chained entities move
 /// by what it moved (and turn, with FL_MOVECHAIN_ANGLE), and each with a
 /// chainmoved function is told, when the origin moved.
-unsafe fn run_movechain(ent: *mut u8, mut ent2: *mut u8, old_origin: &mut [f32; 3], old_angle: &mut [f32; 3]) {
+unsafe fn run_movechain(ent: *mut u8, mut ent2: *mut u8, old_origin: &mut [f32; 3], old_angle: &mut [f32; 3]) -> VmResult<()> {
     let f = facts();
     let p = pf();
     let origin = v(ent, f.v_origin);
@@ -332,7 +335,7 @@ unsafe fn run_movechain(ent: *mut u8, mut ent2: *mut u8, old_origin: &mut [f32; 
                 // callback function
                 *World_GlobalSelf() = edict_to_prog(ent2);
                 *World_GlobalOther() = edict_to_prog(ent);
-                PR_ExecuteProgram(chainmoved, c"chainmoved".as_ptr());
+                execute(chainmoved, c"chainmoved".as_ptr())?;
             }
 
             ent2 = prog_to_edict(*vi(ent2, p.v_movechain));
@@ -341,13 +344,15 @@ unsafe fn run_movechain(ent: *mut u8, mut ent2: *mut u8, old_origin: &mut [f32; 
             }
         }
     }
+    Ok(())
 }
 
-unsafe fn start_frame() {
+unsafe fn start_frame() -> VmResult<()> {
     *World_GlobalSelf() = edict_to_prog(World_SvEdicts());
     *World_GlobalOther() = edict_to_prog(World_SvEdicts());
     *World_GlobalTime() = World_SvTime() as f32;
-    PR_ExecuteProgram(Phys_StartFrame(), c"StartFrame".as_ptr());
+    execute(Phys_StartFrame(), c"StartFrame".as_ptr())?;
+    Ok(())
 }
 
 unsafe fn finish_retouch() {
@@ -359,7 +364,7 @@ unsafe fn finish_retouch() {
 
 // H2 compares the QuakeC float directly; HW switches on its C int cast.
 // In particular 4.5 is invalid in H2 but a step in HW.
-unsafe fn dispatch_movetype(ent: *mut u8) {
+unsafe fn dispatch_movetype(ent: *mut u8) -> VmResult<()> {
     let f = facts();
     let p = pf();
     let mt = *v(ent, f.v_movetype);
@@ -371,49 +376,50 @@ unsafe fn dispatch_movetype(ent: *mut u8) {
     let is = |kind: c_int| mt == kind;
 
     if is(f.movetype_push) {
-        SV_Physics_Pusher(ent);
+        physics_pusher(ent)?;
     } else if is(p.movetype_none) {
-        SV_Physics_None(ent);
+        physics_none(ent)?;
     } else if is(p.movetype_noclip) {
-        SV_Physics_Noclip(ent);
+        physics_noclip(ent)?;
     } else if is(p.movetype_step) || is(p.movetype_pushpull) {
-        SV_Physics_Step(ent);
+        physics_step(ent)?;
     } else if is(p.movetype_toss) || is(p.movetype_bounce) || is(p.movetype_bouncemissile)
         || is(p.movetype_fly) || is(p.movetype_flymissile) || is(p.movetype_swim)
     {
-        SV_Physics_Toss(ent);
+        physics_toss(ent)?;
     } else {
         #[cfg(not(feature = "world_trace_hw"))]
         Sys_Error(c"%s: bad movetype %i".as_ptr(), c"SV_Physics".as_ptr(), cvt_c(mt));
         #[cfg(feature = "world_trace_hw")]
         if is(p.movetype_walk) {
-            SV_RunThink(ent);
+            run_think(ent)?;
         } else if !is(p.movetype_follow) {
             SV_Error(c"%s: bad movetype %i".as_ptr(), c"SV_RunEntity".as_ptr(), mt);
         }
     }
+    Ok(())
 }
 
 // Snapshot only attached entities. The order relative to trigger callbacks
 // matters: H2 snapshots before retouch; HW retouches before SV_RunEntity.
-unsafe fn with_movechain(ent: *mut u8, run: impl FnOnce()) {
+unsafe fn with_movechain(ent: *mut u8, run: impl FnOnce() -> VmResult<()>) -> VmResult<()> {
     let ent2 = prog_to_edict(*vi(ent, pf().v_movechain));
     if ent2 == World_SvEdicts() {
-        run();
-        return;
+        return run();
     }
     let mut origin = *v(ent, facts().v_origin).cast::<[f32; 3]>();
     let mut angles = *v(ent, facts().v_angles).cast::<[f32; 3]>();
-    run();
-    run_movechain(ent, ent2, &mut origin, &mut angles);
+    run()?;
+    run_movechain(ent, ent2, &mut origin, &mut angles)
 }
 
 /// `void SV_Physics (void)`, Hexen II's: the frame's entity walk.
 #[cfg(not(feature = "world_trace_hw"))]
-#[no_mangle]
-pub unsafe extern "C" fn SV_Physics() {
+crate::vm_export!(SV_Physics, Phys_TryPhysics, physics_frame());
+#[cfg(not(feature = "world_trace_hw"))]
+pub(crate) unsafe fn physics_frame() -> VmResult<()> {
     let p = pf();
-    start_frame();
+    start_frame()?;
 
     // treat each object in turn
     let mut ent = World_SvEdicts();
@@ -447,14 +453,15 @@ pub unsafe extern "C" fn SV_Physics() {
 
             with_movechain(ent, || {
                 if *Phys_ForceRetouch() != 0.0 {
-                    SV_LinkEdict(ent, 1);
+                    link_edict(ent, 1)?;
                 }
                 if i > 0 && i <= Phys_MaxClients() {
-                    SV_Physics_Client(ent, i);
+                    physics_client(ent, i)?;
                 } else {
-                    dispatch_movetype(ent);
+                    dispatch_movetype(ent)?;
                 }
-            });
+                Ok(())
+            })?;
         }
         i += 1;
         ent = next_edict(ent);
@@ -468,49 +475,54 @@ pub unsafe extern "C" fn SV_Physics() {
     if Phys_FreezeNonClients() == 0 {
         *Phys_SvTimePtr() += Phys_HostFrametime();
     }
+    Ok(())
 }
 
 /// `void SV_ProgStartFrame (void)`, HexenWorld's.
 #[cfg(feature = "world_trace_hw")]
-#[no_mangle]
-pub unsafe extern "C" fn SV_ProgStartFrame() {
-    start_frame();
+crate::vm_export!(SV_ProgStartFrame, Phys_TryProgStartFrame, prog_start_frame());
+#[cfg(feature = "world_trace_hw")]
+pub(crate) unsafe fn prog_start_frame() -> VmResult<()> {
+    start_frame()
 }
 
 /// `static void SV_RunEntity (edict_t *ent)`, HexenWorld's.
 #[cfg(feature = "world_trace_hw")]
-#[no_mangle]
-pub unsafe extern "C" fn SV_RunEntity(ent: *mut u8) {
+crate::vm_export!(SV_RunEntity, Phys_TryRunEntity, run_entity(ent: *mut u8));
+#[cfg(feature = "world_trace_hw")]
+pub(crate) unsafe fn run_entity(ent: *mut u8) -> VmResult<()> {
     let p = pf();
     let lastruntime = v(ent, p.v_lastruntime);
 
     if *lastruntime == Phys_Realtime() as f32 {
-        return;
+        return Ok(());
     }
     *lastruntime = Phys_Realtime() as f32;
 
-    with_movechain(ent, || dispatch_movetype(ent));
+    with_movechain(ent, || dispatch_movetype(ent))
 }
 
 /// `void SV_RunNewmis (void)`, HexenWorld's.
 #[cfg(feature = "world_trace_hw")]
-#[no_mangle]
-pub unsafe extern "C" fn SV_RunNewmis() {
+crate::vm_export!(SV_RunNewmis, Phys_TryRunNewmis, run_newmis());
+#[cfg(feature = "world_trace_hw")]
+pub(crate) unsafe fn run_newmis() -> VmResult<()> {
     let newmis = Phys_Newmis();
     if *newmis == 0 {
-        return;
+        return Ok(());
     }
     let ent = prog_to_edict(*newmis);
     *Phys_HostFrametimePtr() = 0.05;
     *newmis = 0;
 
-    SV_RunEntity(ent);
+    run_entity(ent)
 }
 
 /// `void SV_Physics (void)`, HexenWorld's.
 #[cfg(feature = "world_trace_hw")]
-#[no_mangle]
-pub unsafe extern "C" fn SV_Physics() {
+crate::vm_export!(SV_Physics, Phys_TryPhysicsHw, physics_frame_hw());
+#[cfg(feature = "world_trace_hw")]
+pub(crate) unsafe fn physics_frame_hw() -> VmResult<()> {
     static mut OLD_TIME: f64 = 0.0;
     let p = pf();
 
@@ -518,7 +530,7 @@ pub unsafe extern "C" fn SV_Physics() {
     let ft = Phys_HostFrametimePtr();
     *ft = Phys_Realtime() - OLD_TIME;
     if *ft < Phys_MinTic() as f64 {
-        return;
+        return Ok(());
     }
     if *ft > Phys_MaxTic() as f64 {
         *ft = Phys_MaxTic() as f64;
@@ -527,7 +539,7 @@ pub unsafe extern "C" fn SV_Physics() {
 
     *Phys_FrameTimeGlobal() = *ft as f32;
 
-    SV_ProgStartFrame();
+    prog_start_frame()?;
 
     // treat each object in turn; even the world gets a chance to think
     let mut ent = World_SvEdicts();
@@ -539,19 +551,20 @@ pub unsafe extern "C" fn SV_Physics() {
             }
 
             if *Phys_ForceRetouch() != 0.0 {
-                SV_LinkEdict(ent, 1); // force retouch even for stationary
+                link_edict(ent, 1)?; // force retouch even for stationary
             }
 
             if i > 0 && i <= p.max_clients {
                 break 'next; // clients are run directly from packets
             }
 
-            SV_RunEntity(ent);
-            SV_RunNewmis();
+            run_entity(ent)?;
+            run_newmis()?;
         }
         i += 1;
         ent = next_edict(ent);
     }
 
     finish_retouch();
+    Ok(())
 }
