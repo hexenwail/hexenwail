@@ -148,7 +148,7 @@ const NANMASK: u32 = 255 << 23;
 
 extern "C" {
     static Phys_TargetFacts: PhysTargetFacts;
-    fn Phys_HostFrametime() -> f64;
+    pub(crate) fn Phys_HostFrametime() -> f64;
     fn Phys_MaxVelocity() -> f32;
     fn Phys_Gravity() -> f32;
 
@@ -197,6 +197,23 @@ pub(crate) unsafe fn free(ent: *mut u8) -> bool {
 #[inline(always)]
 fn is_nan(x: f32) -> bool {
     (x.to_bits() & NANMASK) == NANMASK
+}
+
+/// VectorCopy writes each component before reading the next, even for overlap.
+#[inline(always)]
+pub(crate) unsafe fn copy3(dst: *mut f32, src: *const f32) {
+    for i in 0..3 {
+        *dst.add(i) = *src.add(i);
+    }
+}
+
+/// VectorMA with host_frametime promotes the arithmetic to double.
+#[cfg(any(feature = "sv_phys_move", all(feature = "sv_phys_walk", not(feature = "world_trace_hw"))))]
+#[inline(always)]
+pub(crate) unsafe fn ma_frametime(a: *mut f32, b: *const f32) {
+    for i in 0..3 {
+        *a.add(i) = (*a.add(i) as f64 + Phys_HostFrametime() * *b.add(i) as f64) as f32;
+    }
 }
 
 /// `DotProduct`, in float, left to right as the macro expands.
@@ -386,12 +403,8 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
 
         if trace.fraction > 0.0 {
             // actually covered some distance
-            for i in 0..3 {
-                *origin.add(i) = trace.endpos[i];
-            }
-            for i in 0..3 {
-                original_velocity[i] = *velocity.add(i);
-            }
+            copy3(origin, trace.endpos.as_ptr());
+            copy3(original_velocity.as_mut_ptr(), velocity);
             numplanes = 0;
         }
 
@@ -554,9 +567,7 @@ pub unsafe extern "C" fn SV_PushEntity(ent: *mut u8, push: *const f32) -> Trace 
             // but still link and fire the impact at the actual position.
             trace.endpos = *origin.cast::<[f32; 3]>();
         } else if movetype != p.movetype_bounce as f32 || (trace.allsolid == 0 && trace.startsolid == 0) {
-            for i in 0..3 {
-                *origin.add(i) = trace.endpos[i];
-            }
+            copy3(origin, trace.endpos.as_ptr());
         } else {
             trace.fraction = 0.0;
             return trace;
@@ -572,23 +583,12 @@ pub unsafe extern "C" fn SV_PushEntity(ent: *mut u8, push: *const f32) -> Trace 
 
             trace = SV_Move(origin, mins, maxs, end.as_mut_ptr(), f.move_phase, ent);
 
-            for i in 0..3 {
-                *origin.add(i) = impact[i];
-            }
+            copy3(origin, impact.as_ptr());
             SV_Impact(ent, impact_e);
-
-            for i in 0..3 {
-                *origin.add(i) = trace.endpos[i];
-            }
-        } else {
-            for i in 0..3 {
-                *origin.add(i) = trace.endpos[i];
-            }
         }
+        copy3(origin, trace.endpos.as_ptr());
     } else {
-        for i in 0..3 {
-            *origin.add(i) = trace.endpos[i];
-        }
+        copy3(origin, trace.endpos.as_ptr());
     }
 
     SV_LinkEdict(ent, 1);

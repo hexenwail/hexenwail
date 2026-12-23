@@ -56,7 +56,7 @@ use core::ffi::{c_char, c_int};
 use core::ffi::c_uint;
 
 use crate::mathlib::AngleVectors;
-use crate::sv_phys::{dot, free, pf, vi, SV_PushEntity};
+use crate::sv_phys::{copy3, dot, free, pf, vi, Phys_HostFrametime, SV_PushEntity};
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_TestEntityPosition;
@@ -74,7 +74,6 @@ const YAW: usize = 1;
 const DIST_EPSILON: f64 = 0.03125;
 
 extern "C" {
-    fn Phys_HostFrametime() -> f64;
     fn Phys_EdictSize() -> c_int;
     fn Phys_NumEdicts() -> c_int;
 
@@ -129,13 +128,6 @@ unsafe fn check_max_edicts() {
 #[inline(always)]
 pub(crate) unsafe fn next_edict(e: *mut u8) -> *mut u8 {
     e.add(Phys_EdictSize() as usize)
-}
-
-#[inline(always)]
-unsafe fn copy3(dst: *mut f32, src: *const f32) {
-    for i in 0..3 {
-        *dst.add(i) = *src.add(i);
-    }
 }
 
 /// The skip test both pushers start the entity walk with.  MOVETYPE_FOLLOW
