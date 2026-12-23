@@ -50,7 +50,7 @@
 
 use core::ffi::{c_char, c_int, c_uint};
 
-use crate::movement::{clip_component, dot, length_f32, Slide};
+use crate::movement::{clip_component, dot, length_f32, Slide, GROUND_NORMAL_Z};
 use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_Move;
@@ -395,7 +395,7 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
         }
         let tent = trace.ent.cast::<u8>();
 
-        if trace.plane.normal[2] as f64 > 0.7 {
+        if trace.plane.normal[2] as f64 > GROUND_NORMAL_Z {
             blocked |= 1; // floor
             if *v(tent, f.v_solid) == f.solid_bsp as f32 {
                 *v(ent, f.v_flags) = (flags(ent) | f.fl_onground) as f32;

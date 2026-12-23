@@ -54,6 +54,7 @@ use crate::sv_phys::{
 };
 use crate::sv_phys_push::{next_edict, SV_Physics_Pusher};
 use crate::c_cast::cvt_c;
+use crate::movement::GROUND_NORMAL_Z;
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_PointContents;
@@ -240,7 +241,7 @@ pub unsafe extern "C" fn SV_Physics_Toss(ent: *mut u8) {
     ClipVelocity(velocity, trace.plane.normal.as_ptr(), velocity, backoff);
 
     // stop if on ground
-    if trace.plane.normal[2] as f64 > 0.7 && *v(ent, f.v_movetype) != p.movetype_bouncemissile as f32 {
+    if trace.plane.normal[2] as f64 > GROUND_NORMAL_Z && *v(ent, f.v_movetype) != p.movetype_bouncemissile as f32 {
         if *velocity.add(2) < 60.0 || *v(ent, f.v_movetype) != p.movetype_bounce as f32 {
             *v(ent, f.v_flags) = (flags(ent) | f.fl_onground) as f32;
             *vi(ent, f.v_groundentity) = edict_to_prog(trace.ent.cast::<u8>());

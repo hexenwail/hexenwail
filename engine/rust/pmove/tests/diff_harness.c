@@ -290,6 +290,19 @@ static void collision (void)
 	start.velocity[2] = -160;
 	step ((pm_usercmd_t){ .msec = 25 });
 	CHECK (onground == -1 && pmove.numtouch && pmove.velocity[0] > 0);
+
+	/* The nearest float to 0.7 is below the double cutoff. */
+	const mplane_t steep = planes[4];
+	for (int above = 0; above <= 1; above++) {
+		scene (above ? "first walkable slope" : "last unwalkable slope");
+		world.hulls[1] = hull (5, 5);
+		float z = above ? nextafterf (0.7f, 1.0f) : 0.7f;
+		planes[4].normal[0] = sqrtf (1.0f - z * z);
+		planes[4].normal[2] = z;
+		step ((pm_usercmd_t){ .msec = 0 });
+		CHECK (onground == (above ? 0 : -1));
+	}
+	planes[4] = steep;
 }
 
 static void water (void)

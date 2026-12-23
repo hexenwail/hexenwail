@@ -14,7 +14,9 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::c_cast::cvt_c;
 use crate::mathlib::Vec3;
-use crate::movement::{self, advance, basis, dot, length_f32, normalize, wish_velocity, Slide};
+use crate::movement::{
+    self, advance, basis, dot, length_f32, normalize, wish_velocity, Slide, GROUND_NORMAL_Z, STEP_SIZE,
+};
 use crate::movement::water::{self, Probe};
 use crate::msg_io::UsercmdC;
 use crate::pmovetst::{
@@ -28,7 +30,6 @@ const MOVETYPE_NONE: c_int = 0;
 const MOVETYPE_FLY: c_int = 5;
 const CONTENTS_SLIME: c_int = -4;
 const BUTTON_JUMP: c_int = 2;
-const STEP_SIZE: f32 = 18.0;
 
 #[repr(C)]
 pub(super) struct PlayerMoveState {
@@ -161,7 +162,7 @@ unsafe fn ground_move(dt: f32) {
         x * x + y * y
     };
     let up = if trapped(&hit) { pmove.origin } else { hit.endpos };
-    if (hit.plane.normal[2] as f64) < 0.7 || distance_squared(down) > distance_squared(up) {
+    if (hit.plane.normal[2] as f64) < GROUND_NORMAL_Z || distance_squared(down) > distance_squared(up) {
         pmove.origin = down;
         pmove.velocity = down_velocity;
     } else {
@@ -322,7 +323,7 @@ unsafe fn categorize_position() {
         onground = -1;
     } else {
         let hit = trace(pmove.origin, point);
-        onground = if (hit.plane.normal[2] as f64) < 0.7 { -1 } else { hit.ent };
+        onground = if (hit.plane.normal[2] as f64) < GROUND_NORMAL_Z { -1 } else { hit.ent };
         if onground != -1 {
             pmove.waterjumptime = 0.0;
             if !trapped(&hit) {

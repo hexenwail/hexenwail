@@ -8,6 +8,14 @@
 
 use crate::mathlib::{AngleVectors, Vec3};
 
+#[cfg(any(feature = "sv_move", feature = "pmove", all(feature = "sv_phys_walk", not(feature = "world_trace_hw"))))]
+pub(super) const STEP_SIZE: f32 = 18.0;
+
+// C promotes the normal to double. Server physics accepts > and prediction
+// rejects <; those tests are not complements for unordered values.
+#[cfg(any(feature = "sv_phys", feature = "pmove"))]
+pub(super) const GROUND_NORMAL_Z: f64 = 0.7;
+
 #[cfg(any(feature = "pmove", all(feature = "sv_phys_walk", not(feature = "world_trace_hw"))))]
 pub(super) mod water {
     use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_WATER};

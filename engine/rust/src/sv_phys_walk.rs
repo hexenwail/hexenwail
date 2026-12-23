@@ -46,7 +46,7 @@ use crate::world_link::SV_LinkEdict;
 use core::ffi::c_int;
 
 #[cfg(not(feature = "world_trace_hw"))]
-use crate::movement::{basis, dot, water::{self, Probe}};
+use crate::movement::{basis, dot, water::{self, Probe}, GROUND_NORMAL_Z, STEP_SIZE};
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::{
     ma_frametime, vi, Phys_HostFrametime, SV_AddGravity, SV_CheckVelocity, SV_FlyExtras, SV_FlyMove, SV_PushEntity, SV_RunThink,
@@ -60,9 +60,6 @@ use crate::world_trace::Trace;
 #[cfg(not(feature = "world_trace_hw"))]
 use core::ffi::{c_char, c_uint};
 
-/// sv_phys.c's `#define STEPSIZE 18` (SV_WalkMove's).
-#[cfg(not(feature = "world_trace_hw"))]
-const STEPSIZE: c_int = 18;
 /// printsys.h's _PRINT_DEVEL: Con_DPrintf.
 #[cfg(not(feature = "world_trace_hw"))]
 const PRINT_DEVEL: c_uint = 2;
@@ -305,9 +302,9 @@ pub unsafe extern "C" fn SV_WalkMove(ent: *mut u8) {
 
     let mut upmove = [0.0f32; 3];
     let mut downmove = [0.0f32; 3];
-    upmove[2] = STEPSIZE as f32;
+    upmove[2] = STEP_SIZE;
     // `-STEPSIZE + oldvel[2]*host_frametime', in double
-    downmove[2] = (-STEPSIZE as f64 + oldvel[2] as f64 * Phys_HostFrametime()) as f32;
+    downmove[2] = (-STEP_SIZE as f64 + oldvel[2] as f64 * Phys_HostFrametime()) as f32;
 
     // move up
     SV_PushEntity(ent, upmove.as_ptr()); // FIXME: don't link?
@@ -336,7 +333,7 @@ pub unsafe extern "C" fn SV_WalkMove(ent: *mut u8) {
     // move down
     let downtrace = SV_PushEntity(ent, downmove.as_ptr()); // FIXME: don't link?
 
-    if downtrace.plane.normal[2] as f64 > 0.7 {
+    if downtrace.plane.normal[2] as f64 > GROUND_NORMAL_Z {
         if *v(ent, f.v_solid) == f.solid_bsp as f32 {
             *v(ent, f.v_flags) = (flags(ent) | f.fl_onground) as f32;
             *vi(ent, f.v_groundentity) = edict_to_prog(downtrace.ent.cast::<u8>());
