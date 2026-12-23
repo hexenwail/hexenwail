@@ -706,6 +706,8 @@ void SV_DropClient (qboolean crash)
 	}
 }
 
+#include "host_shutdown.inc"
+
 /*
 ==================
 Host_ShutdownServer
@@ -715,12 +717,6 @@ This only happens at the end of a game, not between levels
 */
 void Host_ShutdownServer(qboolean crash)
 {
-	int		i;
-	int		count;
-	sizebuf_t	buf;
-	byte		message[4];
-	double	start;
-
 	if (!sv.active)
 		return;
 
@@ -735,48 +731,7 @@ void Host_ShutdownServer(qboolean crash)
 	if (cls.state == ca_connected)
 		CL_Disconnect ();
 
-// flush any pending messages - like the score!!!
-	start = Sys_DoubleTime();
-	do
-	{
-		count = 0;
-		for (i = 0, host_client = svs.clients; i < svs.maxclients; i++, host_client++)
-		{
-			if (host_client->active && host_client->message.cursize)
-			{
-				if (NET_CanSendMessage (host_client->netconnection))
-				{
-					NET_SendMessage(host_client->netconnection, &host_client->message);
-					SZ_Clear (&host_client->message);
-				}
-				else
-				{
-					NET_GetMessage(host_client->netconnection);
-					count++;
-				}
-			}
-		}
-		if ((Sys_DoubleTime() - start) > 3.0)
-			break;
-	}
-	while (count);
-
-// make sure all the clients know we're disconnecting
-	SZ_Init (&buf, message, sizeof(message));
-	MSG_WriteByte(&buf, svc_disconnect);
-	count = NET_SendToAll (&buf, 5.0);
-	if (count)
-		Con_Printf("%s: NET_SendToAll failed for %d clients\n", __thisfunc__, count);
-
-	for (i = 0, host_client = svs.clients; i < svs.maxclients; i++, host_client++)
-	{
-		if (host_client->active)
-			SV_DropClient(crash);
-	}
-
-// clear structures
-//	memset (&sv, 0, sizeof(sv)); // ServerSpawn already do this by Host_ClearMemory
-	memset (svs.clients, 0, svs.maxclientslimit*sizeof(client_t));
+	Host_ShutdownClients (crash);
 }
 
 
