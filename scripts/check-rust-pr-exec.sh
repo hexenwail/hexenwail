@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# C oracle for #1659. nix develop .#rust-harness -c bash scripts/check-rust-pr-exec.sh [--bench]
+# VM differential. nix develop .#rust-harness -c bash scripts/check-rust-pr-exec.sh [--bench]
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,6 +16,9 @@ grep -Fq 'pr_stack[MAX_STACK_DEPTH + 1];' "$work/interpreter.inc"
 sed -n '/^void PR_SaveVMState (/,/^}/p; /^void PR_RestoreVMState (/,/^}/p' \
     engine/h2shared/pr_edict.c > "$work/switch.inc"
 
+cargo build --release --offline --manifest-path engine/rust/Cargo.toml \
+    --target-dir "$work/target" --features pr_exec
+
 for target in h2 hw; do
     if [[ $target == h2 ]]; then
         flags=(-Iengine/hexen2/server -Iengine/hexen2)
@@ -25,6 +28,7 @@ for target in h2 hw; do
     cc -std=gnu11 -O2 -fno-strict-aliasing -ffunction-sections -fdata-sections \
         -Wall -Wextra -Werror -DSERVERONLY -DGLQUAKE "${flags[@]}" \
         -Iengine/h2shared -Icommon -I"$work" engine/rust/pr_exec/tests/oracle.c \
-        common/qsnprint.c -Wl,--gc-sections -lm -o "$work/$target"
+        common/qsnprint.c "$work/target/release/libengine_rs.a" \
+        -Wl,--gc-sections -lm -o "$work/$target"
     "$work/$target" "$@"
 done
