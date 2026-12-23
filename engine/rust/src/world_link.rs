@@ -49,9 +49,7 @@ use core::ffi::{c_char, c_int, c_uint};
 use crate::link_ops::{ClearLink, InsertLinkBefore, LinkC, RemoveLink};
 use crate::mathlib::{BoxOnPlaneSide, MPlane};
 use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts, SV_InitBoxHull};
-
-/// `CONTENTS_SOLID`, common/bspfile.h.
-const CONTENTS_SOLID: c_int = -2;
+use crate::world_trace::CONTENTS_SOLID;
 
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h.
 const PRINT_NORMAL: c_uint = 0;

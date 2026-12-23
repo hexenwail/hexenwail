@@ -131,6 +131,8 @@ use crate::mathlib::{MPlane, Vec3};
 /// negative number is "some liquid" to the trace: inwater.
 pub(crate) const CONTENTS_EMPTY: c_int = -1;
 pub(crate) const CONTENTS_SOLID: c_int = -2;
+#[cfg(any(feature = "world_move", feature = "pmove"))]
+pub(crate) const CONTENTS_WATER: c_int = -3;
 
 /// `#define DIST_EPSILON (0.03125)` -- a double, in both quakedef.h files.
 const DIST_EPSILON: f64 = 0.03125;

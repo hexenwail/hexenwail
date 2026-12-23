@@ -8,6 +8,33 @@
 
 use crate::mathlib::{AngleVectors, Vec3};
 
+#[cfg(any(feature = "pmove", all(feature = "sv_phys_walk", not(feature = "world_trace_hw"))))]
+pub(super) mod water {
+    use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_WATER};
+    use core::ffi::c_int;
+
+    pub(crate) enum Probe {
+        Feet,
+        Waist,
+        Eyes,
+    }
+
+    // Stop at the first dry height. Only the feet determine the liquid type.
+    #[inline]
+    pub(crate) fn depth(mut sample: impl FnMut(Probe) -> c_int) -> (c_int, c_int) {
+        let kind = sample(Probe::Feet);
+        if kind > CONTENTS_WATER {
+            (0, CONTENTS_EMPTY)
+        } else if sample(Probe::Waist) > CONTENTS_WATER {
+            (1, kind)
+        } else if sample(Probe::Eyes) > CONTENTS_WATER {
+            (2, kind)
+        } else {
+            (3, kind)
+        }
+    }
+}
+
 #[inline]
 pub(super) fn dot(a: Vec3, b: Vec3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]

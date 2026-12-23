@@ -15,8 +15,6 @@ use core::mem::{align_of, offset_of, size_of};
 use crate::mathlib::{MPlane, Vec3};
 use crate::movement::{dot, local_segment, trace_angles};
 use crate::world_trace::{contents, hull_check, BoxHull, Hull, HullQuery, Trace, TracePlane};
-#[cfg(feature = "pmove")]
-pub(super) use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_SOLID};
 
 #[repr(C)]
 pub(super) struct Physent {
