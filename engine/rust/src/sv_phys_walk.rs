@@ -46,9 +46,7 @@ use crate::world_link::SV_LinkEdict;
 use core::ffi::c_int;
 
 #[cfg(not(feature = "world_trace_hw"))]
-use crate::mathlib::AngleVectors;
-#[cfg(not(feature = "world_trace_hw"))]
-use crate::movement::dot;
+use crate::movement::{basis, dot};
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::{
     ma_frametime, vi, Phys_HostFrametime, SV_AddGravity, SV_CheckVelocity, SV_FlyExtras, SV_FlyMove, SV_PushEntity, SV_RunThink,
@@ -184,11 +182,7 @@ pub unsafe extern "C" fn SV_WallFriction(ent: *mut u8, trace: *const Trace) {
     let p = pf();
     let velocity = v(ent, p.v_velocity);
     let normal = (*trace).plane.normal;
-    let mut forward = [0.0f32; 3];
-    let mut right = [0.0f32; 3];
-    let mut up = [0.0f32; 3];
-
-    AngleVectors(v(ent, p.v_v_angle), forward.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr());
+    let (forward, _, _) = basis(*v(ent, p.v_v_angle).cast::<[f32; 3]>());
     let mut d = dot(normal, forward);
 
     // `d += 0.5', a double
