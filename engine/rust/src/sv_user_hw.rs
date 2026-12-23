@@ -18,6 +18,7 @@ use crate::movement::roll;
 use crate::msg_io::UsercmdC;
 use crate::pmove::{movevars, onground, pmove, realtime, waterlevel, watertype, PlayerMove};
 use crate::pmovetst::player_mins;
+use crate::sv_buttons::Buttons;
 
 // Checked by sv_user_hw_target.c against MAX_EDICTS.
 type TouchSet = [u8; 768 / 8];
@@ -111,14 +112,12 @@ unsafe fn apply_input(cmd: &UsercmdC) {
     if !fixed {
         *vector(f.v_angle) = cmd.angles;
     }
-    *scalar(f.button0) = (cmd.buttons & 1) as f32;
-    *scalar(f.button2) = ((cmd.buttons & 2) >> 1) as f32;
+    let buttons = Buttons(cmd.buttons.into());
+    *scalar(f.button0) = buttons.attack();
+    *scalar(f.button2) = buttons.jump();
     let flags = cvt_c(*scalar(f.flags2));
-    *scalar(f.flags2) = if cmd.buttons & 4 != 0 || *scalar(f.playerclass) == f.class_dwarf as f32 {
-        flags | f.fl2_crouched
-    } else {
-        flags & !f.fl2_crouched
-    } as f32;
+    let dwarf = *scalar(f.playerclass) == f.class_dwarf as f32;
+    *scalar(f.flags2) = buttons.flags2(flags, f.fl2_crouched, dwarf);
     if cmd.impulse != 0 {
         *scalar(f.impulse) = cmd.impulse as f32;
     }

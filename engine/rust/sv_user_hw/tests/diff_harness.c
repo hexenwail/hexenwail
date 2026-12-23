@@ -314,6 +314,15 @@ static void timers (void)
 	packet (0, cmd);
 	CHECK (movement->waterjumptime == 0.475f - 0.025f);
 }
+static void buttons (void)
+{
+	for (int bits = 7; bits >= 0; bits--) {
+		packet (0, (usercmd_t){.msec = 14, .buttons = bits});
+		CHECK (sv_player->v.button0 == !!(bits & 1));
+		CHECK (sv_player->v.button2 == !!(bits & 2));
+		CHECK (sv_player->v.flags2 == 32 + ((bits & 4) ? FL2_CROUCHED : 0));
+	}
+}
 
 static void dead_player (void)
 {
@@ -410,6 +419,7 @@ int main (void)
 		}
 	}
 	compare ("packet touch set", contacts);
+	compare ("button transitions", buttons);
 	compare ("QuakeC changes", changed_by_qc);
 	compare ("spectator", spectator);
 	compare ("two clients and teleport lock", timers);
