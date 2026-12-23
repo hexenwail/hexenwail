@@ -96,7 +96,7 @@ mutants=(
 	'KILL|dropped start returns slot 0 (#1156)|s/\.add\(OFS_RETURN\) = -1\.0;/.add(OFS_RETURN) = 0.0;/'
 	'KILL|drop warns every time (#1156)|s/            FLOOR_EXPLOSION3_WARNED = true;\n//'
 	'KILL|drop never warns (#1156)|s/if !FLOOR_EXPLOSION3_WARNED \{/if FLOOR_EXPLOSION3_WARNED {/'
-	'KILL|drop clears the slot the scan finds (#1156)|s/(        \*\(\*f\.globals\)\.add\(OFS_RETURN\) = -1\.0;)/        let i = init::free_slot(f.kind, f.expire_time);\n        if i < f.max_effects { ptr::write_bytes(slot(i), 0, f.effect_size); }\n$1/'
+	'KILL|drop clears the slot the scan finds (#1156)|s/(        \*\(\*f\.globals\)\.add\(OFS_RETURN\) = -1\.0;)/        if let Some(i) = init::free_slot(f.kind, f.expire_time) { ptr::write_bytes(slot(i), 0, f.effect_size); }\n$1/'
 	'KILL|NUM_FOR_EDICT given the global as a number|s/NUM_FOR_EDICT\(\(\*facts\(\)\.edicts\)\.wrapping_offset\(g_int\(ofs\) as isize\)\)/NUM_FOR_EDICT((*facts().edicts).wrapping_offset(g_int(ofs) as isize * 4))/'
 )
 
