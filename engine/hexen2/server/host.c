@@ -152,33 +152,7 @@ void Host_Error (const char *error, ...)
 	Sys_Error ("%s: %s", __thisfunc__, string);	// dedicated servers exit
 }
 
-/*
-================
-Host_FindMaxClients
-================
-*/
-static void Host_FindMaxClients (void)
-{
-	int		i;
-
-	svs.maxclients = 8;
-
-	i = COM_CheckParm ("-dedicated");
-	if (i && i < com_argc-1)
-		svs.maxclients = atoi (com_argv[i+1]);
-
-	if (svs.maxclients < 2)
-		svs.maxclients = 8;
-	else if (svs.maxclients > MAX_CLIENTS)
-		svs.maxclients = MAX_CLIENTS;
-
-	svs.maxclientslimit = svs.maxclients;
-	if (svs.maxclientslimit < 4)
-		svs.maxclientslimit = 4;
-	svs.clients = (client_t *) Hunk_AllocName (svs.maxclientslimit*sizeof(client_t), "clients");
-
-	Cvar_Set ("deathmatch", "1");
-}
+#include "host_lifecycle.inc"
 
 static void Host_Version_f (void)
 {
@@ -495,25 +469,6 @@ void Host_ShutdownServer(qboolean crash)
 // clear structures
 //	memset (&sv, 0, sizeof(sv)); // ServerSpawn already do this by Host_ClearMemory
 	memset (svs.clients, 0, svs.maxclientslimit*sizeof(client_t));
-}
-
-
-/*
-================
-Host_ClearMemory
-
-This clears all the memory used by both the client and server, but does
-not reinitialize anything.
-================
-*/
-void Host_ClearMemory (void)
-{
-	Con_DPrintf ("Clearing memory\n");
-	Mod_ClearAll ();
-/* host_hunklevel MUST be set at this point */
-	Hunk_FreeToLowMark (host_hunklevel);
-
-	memset (&sv, 0, sizeof(sv));
 }
 
 

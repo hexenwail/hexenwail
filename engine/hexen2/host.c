@@ -381,66 +381,7 @@ void Host_Error (const char *error, ...)
 	longjmp (host_abort, 1);
 }
 
-/*
-================
-Host_FindMaxClients
-================
-*/
-static void Host_FindMaxClients (void)
-{
-	int		i;
-
-	svs.maxclients = 1;
-
-	i = COM_CheckParm ("-dedicated");
-	if (i)
-	{
-		cls.state = ca_dedicated;
-		if (i != (com_argc - 1))
-		{
-			svs.maxclients = atoi (com_argv[i+1]);
-			if (svs.maxclients < 2)
-				svs.maxclients = 8;
-		}
-		else
-		{
-			svs.maxclients = 8;
-		}
-	}
-	else
-		cls.state = ca_disconnected;
-
-	i = COM_CheckParm ("-listen");
-	if (i)
-	{
-		if (cls.state == ca_dedicated)
-			Sys_Error ("Only one of -dedicated or -listen can be specified");
-		if (i != (com_argc - 1))
-		{
-			svs.maxclients = atoi (com_argv[i+1]);
-			if (svs.maxclients < 2)
-				svs.maxclients = 8;
-		}
-		else
-		{
-			svs.maxclients = 8;
-		}
-	}
-	if (svs.maxclients < 1)
-		svs.maxclients = 8;
-	else if (svs.maxclients > MAX_CLIENTS)
-		svs.maxclients = MAX_CLIENTS;
-
-	svs.maxclientslimit = svs.maxclients;
-	if (svs.maxclientslimit < 4)
-		svs.maxclientslimit = 4;
-	svs.clients = (client_t *) Hunk_AllocName (svs.maxclientslimit*sizeof(client_t), "clients");
-
-	if (svs.maxclients > 1)
-		Cvar_SetQuick (&deathmatch, "1");
-	else
-		Cvar_SetQuick (&deathmatch, "0");
-}
+#include "host_lifecycle.inc"
 
 /*
 ===============
@@ -836,30 +777,6 @@ void Host_ShutdownServer(qboolean crash)
 // clear structures
 //	memset (&sv, 0, sizeof(sv)); // ServerSpawn already do this by Host_ClearMemory
 	memset (svs.clients, 0, svs.maxclientslimit*sizeof(client_t));
-}
-
-
-/*
-================
-Host_ClearMemory
-
-This clears all the memory used by both the client and server, but does
-not reinitialize anything.
-================
-*/
-void Host_ClearMemory (void)
-{
-	Con_DPrintf ("Clearing memory\n");
-	D_FlushCaches ();
-	Mod_ClearAll ();
-	Host_ClearStrings ();
-	CL_ClearStrings ();
-/* host_hunklevel MUST be set at this point */
-	Hunk_FreeToLowMark (host_hunklevel);
-
-	cls.signon = 0;
-	memset (&sv, 0, sizeof(sv));
-	memset (&cl, 0, sizeof(cl));
 }
 
 
