@@ -113,13 +113,21 @@ pub(super) fn air_target(speed: f32) -> f32 {
 }
 
 #[cfg(any(feature = "sv_user_h2", feature = "sv_user_hw"))]
-pub(super) fn roll(angles: Vec3, velocity: Vec3, angle: f32, speed: f32) -> f32 {
+pub(super) fn set_model_facing(angles: &mut Vec3, pitch: f32, yaw: f32) {
+    angles[0] = -pitch / 3.0;
+    angles[1] = yaw;
+}
+
+// The player model banks four times as far as the view. H2 uses the previous
+// facing for the side vector; HW uses the facing from the current command.
+#[cfg(any(feature = "sv_user_h2", feature = "sv_user_hw"))]
+pub(super) fn model_roll(angles: Vec3, velocity: Vec3, angle: f32, speed: f32) -> f32 {
     let mut forward = [0.0; 3];
     let mut right = [0.0; 3];
     unsafe { AngleVectors(angles.as_ptr(), forward.as_mut_ptr(), right.as_mut_ptr(), core::ptr::null_mut()) };
     let side = dot(velocity, right);
     let amount = if side.abs() < speed { side.abs() * angle / speed } else { angle };
-    if side < 0.0 { -amount } else { amount }
+    (if side < 0.0 { -amount } else { amount }) * 4.0
 }
 
 #[cfg(any(feature = "sv_user_h2", feature = "pmove", feature = "sv_phys"))]

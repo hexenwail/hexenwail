@@ -324,6 +324,23 @@ static void buttons (void)
 	}
 }
 
+/* Turning 180 degrees reverses the roll sign for the same world velocity.
+ * A fixed view must still bank, but about the original facing. */
+static void turning (void)
+{
+	for (int fixed = 0; fixed <= 1; fixed++) {
+		sv_player->v.fixangle = fixed;
+		VectorClear (sv_player->v.angles);
+		sv_player->v.angles[YAW] = 180;
+		VectorClear (sv_player->v.velocity);
+		sv_player->v.velocity[1] = 210;
+		packet (0, (usercmd_t){.msec = 14, .angles = {21, 0, 0}});
+		CHECK (sv_player->v.angles[PITCH] == (fixed ? 0 : -7));
+		CHECK (sv_player->v.angles[YAW] == (fixed ? 180 : 0));
+		CHECK (sv_player->v.angles[ROLL] == (fixed ? 10 : -10));
+	}
+}
+
 static void dead_player (void)
 {
 	sv_player->v.health = 0;
@@ -423,6 +440,7 @@ int main (void)
 	compare ("QuakeC changes", changed_by_qc);
 	compare ("spectator", spectator);
 	compare ("two clients and teleport lock", timers);
+	compare ("turning and fixed facing", turning);
 	compare ("dead player", dead_player);
 	for (int i = 0; i < TICKS; i++) {
 		tape[i] = input;
