@@ -56,9 +56,8 @@ use core::ffi::{c_char, c_int};
 use core::ffi::c_uint;
 
 use crate::mathlib::AngleVectors;
-use crate::sv_phys::{dot, edict_to_prog, free, pf, vi, SV_PushEntity};
-use crate::c_cast::cvt_c;
-use crate::world_hull::{facts, v};
+use crate::sv_phys::{dot, free, pf, vi, SV_PushEntity};
+use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_TestEntityPosition;
 
@@ -79,7 +78,6 @@ extern "C" {
     fn Phys_EdictSize() -> c_int;
     fn Phys_NumEdicts() -> c_int;
 
-    fn World_SvEdicts() -> *mut u8;
     fn World_SvTime() -> f64;
     fn World_GlobalSelf() -> *mut c_int;
     fn World_GlobalOther() -> *mut c_int;
@@ -129,19 +127,8 @@ unsafe fn check_max_edicts() {
 
 /// `NEXT_EDICT(e)`.
 #[inline(always)]
-unsafe fn next_edict(e: *mut u8) -> *mut u8 {
+pub(crate) unsafe fn next_edict(e: *mut u8) -> *mut u8 {
     e.add(Phys_EdictSize() as usize)
-}
-
-/// `PROG_TO_EDICT(e)`.
-#[inline(always)]
-unsafe fn prog_to_edict(e: c_int) -> *mut u8 {
-    World_SvEdicts().wrapping_offset(e as isize)
-}
-
-#[inline(always)]
-unsafe fn flags(ent: *mut u8) -> c_int {
-    cvt_c(*v(ent, facts().v_flags))
 }
 
 #[inline(always)]

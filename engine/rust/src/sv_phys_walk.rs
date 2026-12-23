@@ -39,6 +39,8 @@ use crate::world_move::SV_Move;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::c_cast::cvt_c;
 #[cfg(not(feature = "world_trace_hw"))]
+use crate::world_hull::{edict_to_prog, flags};
+#[cfg(not(feature = "world_trace_hw"))]
 use crate::world_link::SV_LinkEdict;
 #[cfg(not(feature = "world_trace_hw"))]
 use core::ffi::c_int;
@@ -47,7 +49,7 @@ use core::ffi::c_int;
 use crate::mathlib::AngleVectors;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::{
-    dot, edict_to_prog, vi, SV_AddGravity, SV_CheckVelocity, SV_FlyExtras, SV_FlyMove, SV_PushEntity, SV_RunThink,
+    dot, vi, SV_AddGravity, SV_CheckVelocity, SV_FlyExtras, SV_FlyMove, SV_PushEntity, SV_RunThink,
 };
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::world_move::SV_PointContents;
@@ -97,12 +99,6 @@ unsafe fn copy3(dst: *mut f32, src: *const f32) {
     for i in 0..3 {
         *dst.add(i) = *src.add(i);
     }
-}
-
-#[cfg(not(feature = "world_trace_hw"))]
-#[inline(always)]
-unsafe fn flags(ent: *mut u8) -> c_int {
-    cvt_c(*v(ent, facts().v_flags))
 }
 
 /// `static void SV_CheckStuck (edict_t *ent)`: a big hack to try and fix

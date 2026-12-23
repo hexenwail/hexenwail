@@ -51,8 +51,7 @@
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::movement::{clip_component, slide_velocity};
-use crate::c_cast::cvt_c;
-use crate::world_hull::{facts, v};
+use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_Move;
 use crate::world_trace::Trace;
@@ -153,7 +152,6 @@ extern "C" {
     fn Phys_MaxVelocity() -> f32;
     fn Phys_Gravity() -> f32;
 
-    fn World_SvEdicts() -> *mut u8;
     fn World_SvTime() -> f64;
     fn World_GlobalSelf() -> *mut c_int;
     fn World_GlobalOther() -> *mut c_int;
@@ -193,12 +191,6 @@ pub(crate) unsafe fn vi(ent: *mut u8, member: usize) -> *mut c_int {
 #[inline(always)]
 pub(crate) unsafe fn free(ent: *mut u8) -> bool {
     *ent.add(facts().edict_free).cast::<c_int>() != 0
-}
-
-/// `EDICT_TO_PROG(e)`.
-#[inline(always)]
-pub(crate) unsafe fn edict_to_prog(e: *mut u8) -> c_int {
-    (e as isize).wrapping_sub(World_SvEdicts() as isize) as c_int
 }
 
 /// mathlib.h's IS_NAN: every exponent bit set, so infinities count.
@@ -415,7 +407,7 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
         if trace.plane.normal[2] as f64 > 0.7 {
             blocked |= 1; // floor
             if *v(tent, f.v_solid) == f.solid_bsp as f32 {
-                *v(ent, f.v_flags) = (cvt_c(*v(ent, f.v_flags)) | f.fl_onground) as f32;
+                *v(ent, f.v_flags) = (flags(ent) | f.fl_onground) as f32;
                 *vi(ent, f.v_groundentity) = edict_to_prog(tent);
             }
         }
@@ -481,7 +473,7 @@ pub unsafe extern "C" fn SV_FlyExtras(ent: *mut u8, _time: f32, _steptrace: *mut
     let hoverz = v(ent, p.v_hoverz);
 
     // Jumping makes you loose this flag so reset it
-    *v(ent, f.v_flags) = (cvt_c(*v(ent, f.v_flags)) | f.fl_onground) as f32;
+    *v(ent, f.v_flags) = (flags(ent) | f.fl_onground) as f32;
 
     if *vz <= 6.0 && *vz >= -6.0 {
         *vz += *hoverz;
@@ -556,7 +548,7 @@ pub unsafe extern "C" fn SV_PushEntity(ent: *mut u8, push: *const f32) -> Trace 
     if *v(ent, f.v_solid) != p.solid_phase as f32 {
         if trace.allsolid != 0
             && (movetype == p.movetype_fly as f32 || movetype == p.movetype_swim as f32)
-            && (cvt_c(*v(ent, f.v_flags)) & f.fl_monster) != 0
+            && (flags(ent) & f.fl_monster) != 0
         {
             // Velocity-driven flight bypasses movestep (#1323). Stay put
             // but still link and fire the impact at the actual position.
@@ -574,7 +566,7 @@ pub unsafe extern "C" fn SV_PushEntity(ent: *mut u8, push: *const f32) -> Trace 
         // through monsters and players.  Can't use FL_CLIENT cause rotating
         // brushes do.
         let tent = trace.ent.cast::<u8>();
-        if (cvt_c(*v(tent, f.v_flags)) & f.fl_monster) != 0 || *v(tent, f.v_movetype) == p.movetype_walk as f32 {
+        if (flags(tent) & f.fl_monster) != 0 || *v(tent, f.v_movetype) == p.movetype_walk as f32 {
             let impact = trace.endpos;
             let impact_e = tent;
 
