@@ -145,39 +145,10 @@ entity oself;
 	else
 		spot2 = targ.origin + targ.view_ofs;
 
-    traceline (spot1, spot2, TRUE, forent);   // see through other monsters
+	if (!trace_sight(spot1, spot2, TRUE, forent, targ))
+		return FALSE;
 
-/*
-	if(forent.classname=="monster_skull_wizard"&&trace_fraction==1&&self.think==self.th_stand)
-	{
-		dprint("Skullwizard awakened by: ");
-		dprint(targ.classname);
-		dprint("\n");
-		forent.nextthink=-1;
-		forent.think=SUB_Null;
-		forent.th_run=self.th_stand;
-		forent.effects=EF_BRIGHTLIGHT;
-		if(targ.classname!="player")
-		{
-			targ.nextthink=-1;
-			targ.think=SUB_Null;
-			targ.th_run=targ.th_stand;
-			targ.effects=EF_BRIGHTLIGHT;
-		}
-	}
-*/
-
-	if(trace_ent.thingtype>=THINGTYPE_WEBS)
-		traceline (trace_endpos, spot2, TRUE, trace_ent);
-//	else if (trace_inopen && trace_inwater)//FIXME?  Translucent water?
-//		return FALSE;			// sight line crossed contents
-
-//	if (trace_allsolid)
-//		dprint("trace all solid\n");
-
-//	dprint(targ.classname);
-
-	if (trace_fraction == 1)
+	if (trace_fraction == 1 || (targ != world && trace_ent == targ))
 	{
 		if(forent.flags&FL_MONSTER)
 		{

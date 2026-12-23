@@ -320,7 +320,7 @@ void() pressure_use =
 
 void() pressure_touch =
 {
-	if(other==world)
+	if (other == world || self.inactive)
 		return;
 
 entity found;

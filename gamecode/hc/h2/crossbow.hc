@@ -53,12 +53,51 @@ void MakeFlash(vector org)
 	setorigin(newmis,org);
 }
 
+void CB_PlainBolt (entity bolt, string modelname)
+{
+	bolt.thingtype=THINGTYPE_WOOD;
+	bolt.classname="bolt";
+	bolt.th_die=chunk_death;
+	setmodel(bolt,modelname);
+	setsize(bolt,'0 0 0','0 0 0');
+}
+
+// Switch to the ordinary damage, death and stick paths once, even if the bolt leaves the water.
+float CB_Extinguish (entity bolt, float contents)
+{
+entity oself;
+	if(contents!=CONTENT_WATER && contents!=CONTENT_SLIME)
+		return FALSE;
+
+	bolt.frags=FALSE;
+	bolt.dmg=0;
+	bolt.drawflags(-)MLS_FIREFLICKER;
+	bolt.frame=0;
+	CB_PlainBolt(bolt,"models/NFarrow.mdl");
+	sound(bolt,CHAN_WEAPON,"misc/fout.wav",1,ATTN_NORM);
+	oself=self;
+	self=bolt;
+	DeathBubbles(1);
+	self=oself;
+	return TRUE;
+}
+
+float CB_CheckWater (void)
+{
+	if(self.classname!="flaming arrow")
+		return FALSE;
+	return CB_Extinguish(self,pointcontents(self.origin));
+}
+
 void() FallAndRemove =
 {
 //self.enemy.movetype?
 	traceline(self.origin,self.origin-'0 0 24',TRUE,self);
 	if(pointcontents(self.origin)==CONTENT_SOLID||trace_fraction<1)
+	{
 		remove(self);
+		return;
+	}
 	self.movetype=MOVETYPE_BOUNCE;
 	self.velocity_z=random(-60,-150);
 	self.flags(-)FL_ONGROUND;
@@ -69,6 +108,14 @@ void() FallAndRemove =
 
 void() CB_BoltStick=
 {
+float detach;
+	detach=(self.enemy.health<=0||self.enemy.solid==SOLID_NOT||self.enemy.modelindex==0)&&self.health;
+	if(self.wait>time && !detach && self.movetype!=MOVETYPE_BOUNCE)
+	{
+		setorigin(self,self.enemy.origin+self.view_ofs);
+		self.angles=self.o_angle + self.enemy.angles;
+	}
+	CB_CheckWater();
 	if(self.wait<=time)
 	{
 		if(self.classname=="bolt")
@@ -81,7 +128,7 @@ void() CB_BoltStick=
 		else
 			self.think=DarkExplosion;
 	}
-	else if((self.enemy.health<=0||self.enemy.solid==SOLID_NOT||self.enemy.modelindex==0)&&self.health)
+	else if(detach)
 		// [2026-06-12] jsH2+ (Shanjaq S5): also detach when the host entity was REMOVED rather
 		// than killed (freed slot: solid/model zero out, or the slot got recycled by something
 		// non-solid) - stuck bolts/mines otherwise warped to wherever the recycled slot lives,
@@ -100,19 +147,22 @@ void() CB_BoltStick=
 			self.avelocity=RandomVector('50 50 50');
 		}
 	}
-	else if(self.movetype!=MOVETYPE_BOUNCE)
-	{
-		setorigin(self,self.enemy.origin+self.view_ofs);
-		self.angles=self.o_angle + self.enemy.angles;
-		self.think=CB_BoltStick;
-	}
 	thinktime self : 0;
 };
 
 void() CB_BoltHit=
 {
+float contents;
+	contents=pointcontents(self.origin);
+	if(contents==CONTENT_SKY)
+	{
+		remove(self);
+		return;
+	}
 	if(other==self.owner||(other.owner==self.owner&&other.classname==self.classname))
 	    return;
+	if(self.classname=="flaming arrow")
+		CB_Extinguish(self,contents);
 
 vector stickdir, stickspot,center;
 float rad,stick;
@@ -177,7 +227,10 @@ float rad,stick;
 		if(self.classname=="bolt")
 		{
 			if(random()<0.7)
+			{
 				chunk_death();
+				return;
+			}
 			else if(random()<0.5)
 			{
 				self.movetype=MOVETYPE_BOUNCE;
@@ -231,6 +284,7 @@ float rad,stick;
 
 void ArrowFlyThink (void)
 {
+	CB_CheckWater();
 	if(self.lifetime<time&&self.mins=='0 0 0')
 	{
 		self.takedamage=DAMAGE_YES;
@@ -257,20 +311,14 @@ void ArrowSound (void)
 
 void FlamingArrowThink (void)
 {
-float waterornot;
-	waterornot=pointcontents(self.origin);
-	if(waterornot==CONTENT_WATER||waterornot==CONTENT_SLIME)
-	{
-		sound (self, CHAN_WEAPON, "misc/fout.wav", 1, ATTN_NORM);
-		DeathBubbles(1);
-		setmodel(self,"models/NFarrow.mdl");
-	}
+	CB_CheckWater();
 	ArrowSound();
 }
 
 void ArrowThink (void)
 {
 vector dir;
+	CB_CheckWater();
 	dir=normalize(self.velocity);
 	traceline(self.origin,self.origin+dir*1000,FALSE,self);
 	if(!trace_ent.takedamage)
@@ -291,29 +339,28 @@ local entity missile;
 	missile.owner=self;
 	missile.solid=SOLID_BBOX;
 
+	missile.movetype=MOVETYPE_FLYMISSILE;
+	setorigin(missile,self.origin+self.proj_ofs+v_forward*8);
 	missile.hull=HULL_POINT;
 	missile.health=3;
 	if(deathmatch)
 		offset*=.333;
 	if(powered_up)
 	{
-		missile.frags=TRUE;
-		missile.thingtype=THINGTYPE_METAL;
-		missile.movetype=MOVETYPE_FLYMISSILE;
-		missile.classname="flaming arrow";
-		setmodel(missile,"models/flaming.mdl");
-		missile.dmg=40;
-		missile.drawflags(+)MLS_FIREFLICKER;
-		missile.th_die=MultiExplode;
+		if(!CB_Extinguish(missile,pointcontents(missile.origin)))
+		{
+			missile.frags=TRUE;
+			missile.thingtype=THINGTYPE_METAL;
+			missile.classname="flaming arrow";
+			setmodel(missile,"models/flaming.mdl");
+			setsize(missile,'0 0 0','0 0 0');
+			missile.dmg=40;
+			missile.drawflags(+)MLS_FIREFLICKER;
+			missile.th_die=MultiExplode;
+		}
 	}
 	else
-	{
-		missile.thingtype=THINGTYPE_WOOD;
-		missile.movetype=MOVETYPE_FLYMISSILE;
-		missile.classname="bolt";
-		setmodel(missile,"models/arrow.mdl");
-		missile.th_die=chunk_death;
-	}
+		CB_PlainBolt(missile,"models/arrow.mdl");
 	missile.touch=CB_BoltHit;
 	missile.speed=random(700,1200);
 	missile.o_angle=missile.velocity=normalize(v_forward)*missile.speed+v_right*offset;
@@ -326,9 +373,6 @@ local entity missile;
 	missile.think= ArrowThink;
 	thinktime missile : 0;
 	missile.lifetime=time+0.2;
-
-	setsize(missile,'0 0 0','0 0 0');
-	setorigin(missile,self.origin+self.proj_ofs+v_forward*8);
 };
 
 

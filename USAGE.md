@@ -1712,6 +1712,13 @@ instead, and the console says so when the map loads:
 Gamecode jsHexen2 ships no progs.dat for data1: running the bundled Updated copy.
 ```
 
+### Skull Wizard defensive blink
+
+With bundled Hexenwail gamecode, set `sv_skullblinkcooldown 1` to give
+players one second to hit a Skull Wizard after it reappears before it can
+dodge another attack by teleporting. The default (`0`) keeps Raven's timing.
+The host controls this setting in multiplayer.
+
 ### jsHexen2 Progs switches
 
 jsHexen2's optional redesigns are switches, set in **Options → Game →

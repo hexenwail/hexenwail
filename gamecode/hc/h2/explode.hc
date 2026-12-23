@@ -1,4 +1,5 @@
 void() CB_BoltStick;
+float CB_CheckWater (void);
 void FireMeteor (string type);
 
 void()BlowUp=
@@ -54,6 +55,12 @@ void SmallExplosion (void)
 void DarkExplosion ()
 {
 entity ignore;
+	// A detached bolt can enter water between its fuse and this think.
+	if(CB_CheckWater())
+	{
+		chunk_death();
+		return;
+	}
 	if(self.classname=="timebomb")
 	{
 		sound(self,CHAN_AUTO,"weapons/explode.wav",1,ATTN_NORM);
@@ -92,6 +99,13 @@ entity ignore;
 
 void() MultiExplode =
 {
+	// A shot-down bolt's death is deferred and can preempt its flight think.
+	if(CB_CheckWater())
+	{
+		chunk_death();
+		return;
+	}
+
 //FIXME: For some reason, the light casting effects in Hex2
 //are a lot more costly than they were in Quake...
 	if(self.classname=="stickmine")
@@ -145,6 +159,12 @@ void() MultiExplode =
 void() SuperGrenadeExplode;
 void() GrenadeTouch2 =
 {
+	if (pointcontents(self.origin) == CONTENT_SKY)
+	{
+		remove(self);
+		return;
+	}
+
 	if (other == self.owner)
 		return;         // don't explode on owner
 
@@ -173,6 +193,12 @@ void() GrenadeTouch2 =
 
 void() StickMineTouch =
 {
+	if (pointcontents(self.origin) == CONTENT_SKY)
+	{
+		remove(self);
+		return;
+	}
+
         if(other==self.owner)
                 return;
 

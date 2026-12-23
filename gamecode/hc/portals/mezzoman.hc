@@ -582,6 +582,9 @@ float r;
 void() mezzo_charge_stop;
 void mezzo_slam ()
 {
+	if(!(other.flags & (FL_CLIENT | FL_MONSTER)))
+		return;
+
 	if(!other.movetype||other.mass>100||other.solid==SOLID_BSP)
 		return;
 

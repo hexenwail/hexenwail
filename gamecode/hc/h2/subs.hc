@@ -1,5 +1,37 @@
 float SPAWNFLAG_ACTIVATED	= 8;
 
+// Leave the final hit for the caller's cover rules. A stalled or excessively
+// layered trace is blocked even if the last pane could normally be shot.
+float trace_sight(vector org, vector sight_end, float ignore_monsters, entity ignore, entity targ)
+{
+	float layers, saw_open, saw_water;
+
+	traceline(org, sight_end, ignore_monsters, ignore);
+	while (trace_fraction < 1 && trace_ent != world && trace_ent != targ)
+	{
+		// Only webs, glass, ice, clear glass and red glass are transparent.
+		if (!trace_ent.takedamage || trace_ent.thingtype < THINGTYPE_WEBS ||
+			trace_ent.thingtype > THINGTYPE_REDGLASS || (trace_ent.flags & (FL_MONSTER | FL_CLIENT)))
+			break;
+		if (trace_startsolid || trace_allsolid || trace_ent == ignore ||
+			trace_fraction <= 0 || (trace_endpos - org) * (sight_end - org) <= 0 || layers >= 8)
+			return FALSE;
+
+		saw_open = saw_open || trace_inopen;
+		saw_water = saw_water || trace_inwater;
+		layers += 1;
+		org = trace_endpos;
+		ignore = trace_ent;
+		traceline(org, sight_end, ignore_monsters, ignore);
+	}
+	if (layers)
+	{
+		trace_inopen = saw_open || trace_inopen;
+		trace_inwater = saw_water || trace_inwater;
+	}
+	return !trace_startsolid && !trace_allsolid;
+}
+
 
 void SUB_Null() {}
 

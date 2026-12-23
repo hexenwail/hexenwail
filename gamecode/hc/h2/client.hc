@@ -303,7 +303,7 @@ void FindDMLevel(void)
 
 void() changelevel_touch =
 {
-	if (other.classname != "player")//||(!infront_of_ent(self,other)))
+	if (self.inactive || other.classname != "player")
 		return;
 
 	/* noexit is only for dm - from Maddes' QuakeC patches: */

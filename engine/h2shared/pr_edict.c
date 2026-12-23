@@ -815,6 +815,7 @@ static const struct {
 #define PR_GAMECODE_COUNT ((int)(sizeof(pr_gamecode_packages) / sizeof(pr_gamecode_packages[0])))
 
 cvar_t	sv_gamecode = {"sv_gamecode", "1", CVAR_ARCHIVE};
+static cvar_t sv_skullblinkcooldown = {"sv_skullblinkcooldown", "0", CVAR_ARCHIVE};
 
 /* The latched copy.  -1 means "never latched", in which case the cvar is read
  * directly -- that covers the first map of the session and any path that
@@ -7662,6 +7663,7 @@ void PR_Init (void)
 	Cvar_RegisterVariable (&pr_checkextension);
 #else
 	Cvar_RegisterVariable (&sv_gamecode);
+	Cvar_RegisterVariable (&sv_skullblinkcooldown);
 	Cvar_RegisterVariable (&nomonsters);
 	Cvar_RegisterVariable (&sv_enttrace);
 	Cmd_AddCommand ("sv_entfire", SV_EntFire_f);

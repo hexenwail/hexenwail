@@ -231,13 +231,24 @@ void() fangel_init =
 	fangel_find_spot();
 };
 
+// A removed edict can retain both health and FL_ALIVE, but loses its
+// solidity and model. A temporarily non-solid monster still has its model.
+float fangel_valid_enemy (entity foe)
+{
+	return foe != world && foe != self && foe.health > 0 && !foe.deadflag &&
+		(foe.flags2 & FL_ALIVE) && (foe.solid != SOLID_NOT || foe.modelindex);
+}
 
+void fangel_stop (void);
 void fangel_wait (void)
 {
 	thinktime self : 0.15;
 	LocateTarget();
-	if(self.enemy) // We found a target
+	if (fangel_valid_enemy(self.enemy))
 		fangel_init();
+	else if (self.enemy != world || self.monster_awake || self.oldenemy != world ||
+		(self.goalentity != world && self.goalentity.classname != "path_corner"))
+		fangel_stop();
 	else if(random(100)<5&&self.t_width<time)
 	{
 		self.t_width=time+7;
@@ -246,6 +257,33 @@ void fangel_wait (void)
 		else
 			sound(self,CHAN_AUTO,"fangel/ambi1.wav",random(0.5,1),ATTN_NORM);
 	}
+}
+
+void fangel_stop (void)
+{
+	sound(self,CHAN_WEAPON,"misc/null.wav",1,ATTN_NORM);
+	self.velocity = '0 0 0';
+	self.yaw_speed = fangel_move_speed;
+	self.z_duration = self.shoot_cnt = 0;
+	self.frame = $fhand1;
+
+	// A monster may have interrupted pursuit of a player.
+	self.enemy = self.oldenemy;
+	self.oldenemy = world;
+	if (fangel_valid_enemy(self.enemy))
+	{
+		fangel_init();
+		return;
+	}
+
+	self.enemy = world;
+	if (self.goalentity.classname != "path_corner")
+		self.goalentity = world;
+	self.monster_stage = FANGEL_STAGE_WAIT;
+	self.monster_awake = FALSE;
+	self.drawflags (-) MLS_POWERMODE;
+	self.think = fangel_wait;
+	thinktime self : 0.15;
 }
 
 void fangel_sidestep (void) 
@@ -617,6 +655,16 @@ void() fangel_flyframes =
 	self.think = fangel_flyframes;
 	thinktime self : HX_FRAME_TIME;
 
+	if (!fangel_valid_enemy(self.enemy))
+	{
+		// th_walk also enters here. Let an idle patrol keep its authored goal.
+		if (!self.enemy && self.monster_stage == FANGEL_STAGE_WAIT && self.goalentity.classname == "path_corner")
+			fangel_flyother();
+		else
+			fangel_stop();
+		return;
+	}
+
 	fangel_check_incoming();
 
 	if(self.velocity!='0 0 0')
@@ -630,6 +678,12 @@ void() fangel_flyframes =
 
 void fangel_handframes (void)
 {
+	if (!fangel_valid_enemy(self.enemy))
+	{
+		fangel_stop();
+		return;
+	}
+
 	self.think = fangel_handframes;
 	thinktime self : HX_FRAME_TIME;
 
@@ -686,6 +740,13 @@ void() fangel_painframes =
 
 void() fangel_wingframes =
 {
+	// The lord can repeat the beam frame indefinitely behind an obstruction.
+	if (!fangel_valid_enemy(self.enemy))
+	{
+		fangel_stop();
+		return;
+	}
+
 	self.think = fangel_wingframes;
 	thinktime self : HX_FRAME_TIME;
 
