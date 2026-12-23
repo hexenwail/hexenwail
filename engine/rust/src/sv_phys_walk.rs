@@ -48,8 +48,10 @@ use core::ffi::c_int;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::mathlib::AngleVectors;
 #[cfg(not(feature = "world_trace_hw"))]
+use crate::movement::dot;
+#[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::{
-    dot, ma_frametime, vi, Phys_HostFrametime, SV_AddGravity, SV_CheckVelocity, SV_FlyExtras, SV_FlyMove, SV_PushEntity, SV_RunThink,
+    ma_frametime, vi, Phys_HostFrametime, SV_AddGravity, SV_CheckVelocity, SV_FlyExtras, SV_FlyMove, SV_PushEntity, SV_RunThink,
 };
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::world_move::SV_PointContents;
@@ -181,13 +183,13 @@ pub unsafe extern "C" fn SV_CheckWater(ent: *mut u8) -> c_int {
 pub unsafe extern "C" fn SV_WallFriction(ent: *mut u8, trace: *const Trace) {
     let p = pf();
     let velocity = v(ent, p.v_velocity);
-    let normal = (*trace).plane.normal.as_ptr();
+    let normal = (*trace).plane.normal;
     let mut forward = [0.0f32; 3];
     let mut right = [0.0f32; 3];
     let mut up = [0.0f32; 3];
 
     AngleVectors(v(ent, p.v_v_angle), forward.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr());
-    let mut d = dot(normal, forward.as_ptr());
+    let mut d = dot(normal, forward);
 
     // `d += 0.5', a double
     d = (d as f64 + 0.5) as f32;
@@ -196,11 +198,11 @@ pub unsafe extern "C" fn SV_WallFriction(ent: *mut u8, trace: *const Trace) {
     }
 
     // cut the tangential velocity
-    let i = dot(normal, velocity);
+    let i = dot(normal, *velocity.cast::<[f32; 3]>());
     let mut into = [0.0f32; 3];
     let mut side = [0.0f32; 3];
     for k in 0..3 {
-        into[k] = *normal.add(k) * i;
+        into[k] = normal[k] * i;
     }
     for k in 0..3 {
         side[k] = *velocity.add(k) - into[k];
