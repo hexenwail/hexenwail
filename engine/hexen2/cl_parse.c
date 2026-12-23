@@ -25,6 +25,7 @@
 #include "bgmusic.h"
 #include "cdaudio.h"
 #include "cl_baseline.h"
+#include "cl_world_fx.h"
 #include "cl_muzzle.h"
 #include "cl_steplerp.h"
 #include "quake_stats.h"
@@ -1496,41 +1497,24 @@ static void CL_Plaque(void)
 	else	SCR_SetPlaqueMessage ("");
 }
 
-static void CL_ParticleExplosion(void)
+static void CL_ParticleExplosion (void)
 {
-	vec3_t	org;
-	short	color, radius, counter;
+	vec3_t org;
+	int color, radius, counter;
 
-	org[0] = MSG_ReadCoord();
-	org[1] = MSG_ReadCoord();
-	org[2] = MSG_ReadCoord();
-	color = MSG_ReadShort();
-	radius = MSG_ReadShort();
-	counter = MSG_ReadShort();
-
-	R_ColoredParticleExplosion(org,color,radius,counter);
+	CL_ReadParticleExplosion (org, &color, &radius, &counter);
+	R_ColoredParticleExplosion (org, color, radius, counter);
 }
 
-static void CL_ParseRainEffect(void)
+static void CL_ParseRainEffect (void)
 {
-	vec3_t	org, e_size;
-	short	color,count;
-	int	x_dir, y_dir;
+	vec3_t org, size;
+	int x_dir, y_dir, color, count;
 
-	org[0] = MSG_ReadCoord();
-	org[1] = MSG_ReadCoord();
-	org[2] = MSG_ReadCoord();
-	e_size[0] = MSG_ReadCoord();
-	e_size[1] = MSG_ReadCoord();
-	e_size[2] = MSG_ReadCoord();
-	x_dir = H2_ReadAngle (cl_protocol);
-	y_dir = H2_ReadAngle (cl_protocol);
-	color = MSG_ReadShort();
-	count = MSG_ReadShort();
-
+	CL_ReadRainEffect (org, size, &x_dir, &y_dir, &color, &count, CL_FX_H2);
 	/* svc_raineffect carries no Z direction, so this one-shot path has no
 	 * mapper-chosen fall speed to pass on -- 0 keeps the stock spread. */
-	R_RainEffect(org,e_size,x_dir,y_dir,0,color,count);
+	R_RainEffect (org, size, x_dir, y_dir, 0, color, count);
 }
 
 

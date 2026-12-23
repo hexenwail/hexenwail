@@ -7,6 +7,7 @@
 #include "quakedef.h"
 #include "game_rules.h"
 #include "cl_baseline.h"
+#include "cl_world_fx.h"
 #include "cl_hw.h"
 #include "cl_muzzle.h"
 #include "../hexenworld/shared/net.h"
@@ -1004,16 +1005,9 @@ static void HWCL_ParsePlaque (void)
 static void HWCL_ParseParticleExplosion (void)
 {
 	vec3_t origin;
-	int color;
-	int radius;
-	int counter;
+	int color, radius, counter;
 
-	origin[0] = MSG_ReadCoord ();
-	origin[1] = MSG_ReadCoord ();
-	origin[2] = MSG_ReadCoord ();
-	color = MSG_ReadShort ();
-	radius = MSG_ReadShort ();
-	counter = MSG_ReadShort ();
+	CL_ReadParticleExplosion (origin, &color, &radius, &counter);
 	if (!msg_badread)
 		R_ColoredParticleExplosion (origin, color, radius, counter);
 }
@@ -1123,12 +1117,7 @@ static void HWCL_ParseRainEffect (void)
 	vec3_t origin, size;
 	int x_dir, y_dir, color, count;
 
-	HWCL_ReadCoords (origin);
-	HWCL_ReadCoords (size);
-	x_dir = MSG_ReadAngle ();
-	y_dir = MSG_ReadAngle ();
-	color = MSG_ReadShort ();
-	count = MSG_ReadShort ();
+	CL_ReadRainEffect (origin, size, &x_dir, &y_dir, &color, &count, CL_FX_HW);
 	if (!msg_badread)
 	{
 		/* HexenWorld's svc_raineffect has no Z direction.  Zero retains the
