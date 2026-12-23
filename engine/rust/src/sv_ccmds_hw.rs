@@ -272,42 +272,9 @@ unsafe fn facts() -> &'static TargetFacts {
     &*ptr::addr_of!(SvCcmdsHw_TargetFacts)
 }
 
-#[inline(always)]
-unsafe fn at<T>(base: *mut u8, offset: usize) -> *mut T {
-    base.wrapping_add(offset).cast::<T>()
-}
-
-#[inline(always)]
-unsafe fn int_of(base: *mut u8, offset: usize) -> c_int {
-    *at::<c_int>(base, offset)
-}
-
-#[inline(always)]
-unsafe fn host() -> *mut u8 {
-    *facts().host_client
-}
-
-#[inline(always)]
-unsafe fn player() -> *mut u8 {
-    *facts().sv_player
-}
-
-#[inline(always)]
-unsafe fn client(i: c_int) -> *mut u8 {
-    let f = facts();
-    f.clients.wrapping_add(i as usize * f.client_size)
-}
-
-#[inline(always)]
-unsafe fn edict_of(cl: *mut u8) -> *mut u8 {
-    *at::<*mut u8>(cl, facts().edict)
-}
-
-/// EDICT_TO_PROG: the byte offset from sv.edicts, as the C's int.
-#[inline(always)]
-unsafe fn edict_to_prog(e: *mut u8) -> c_int {
-    (e as isize).wrapping_sub(*facts().edicts as isize) as c_int
-}
+#[path = "sv_command_fields_hw.rs"]
+mod fields;
+use fields::{at, client, edict_of, edict_to_prog, host, int_of, player};
 
 #[inline(always)]
 unsafe fn con(fmt: &core::ffi::CStr) {
