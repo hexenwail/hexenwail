@@ -13,6 +13,7 @@ struct vm_image {
 	dfunction_t *current;
 	int statement, argc, depth, used;
 	int num_globals, num_statements, num_functions, num_builtins, v6, quake;
+	struct vm_edicts *edicts;
 };
 extern struct outcome VM_Poll(struct vm_image *, struct vm_invocation *, int);
 
@@ -26,7 +27,7 @@ static void run_rust(func_t entry, const char *name)
 			pr_globals, pr_statements, pr_functions, pr_stack, localstack,
 			pr_xfunction, pr_xstatement, pr_argc, pr_depth, localstack_used,
 			progs->numglobals, progs->numstatements, progs->numfunctions,
-			pr_numbuiltins, is_progs_v6, PF_QuakeProgs()
+			pr_numbuiltins, is_progs_v6, PF_QuakeProgs(), NULL
 		};
 		struct outcome out = VM_Poll(&image, &inv, entry);
 		pr_xfunction = image.current;
