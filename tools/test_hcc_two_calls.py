@@ -242,6 +242,13 @@ class VM:
                            "DIVSTOREP_F": old / f(a)}[n])
                 self.ents[key] = struct.unpack("<i", struct.pack("<f", new))[0]
                 setf(c, new)
+            elif n == "ADDSTOREP_V":
+                ptr = self.g[b]
+                for i in range(3):
+                    key = self.ent(ptr >> PTR_SHIFT, (ptr & ((1 << PTR_SHIFT) - 1)) + i)
+                    old = struct.unpack("<f", struct.pack("<i", self.ents.get(key, 0)))[0]
+                    setf(c + i, old + f(a + i))
+                    self.ents[key] = self.g[c + i]
             # f op= f on a global: b is the target, no result.
             elif n in ("ADDSTORE_F", "SUBSTORE_F"):
                 setf(b, f32(f(b) + f(a) if n == "ADDSTORE_F" else f(b) - f(a)))

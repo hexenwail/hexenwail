@@ -44,10 +44,8 @@ float		chance;
 	spot1 = self.origin + self.view_ofs;
 	spot2 = (targ.absmin+targ.absmax)*0.5;
 
-	traceline (spot1, spot2, FALSE, self);
-
-	if(trace_ent.thingtype>=THINGTYPE_WEBS)
-		traceline (trace_endpos, spot2, FALSE, trace_ent);
+	if (!trace_sight(spot1, spot2, FALSE, self, targ))
+		return FALSE;
 
 	if (trace_ent != targ)
 		if(trace_ent.health>25||!trace_ent.takedamage||(trace_ent.flags&FL_MONSTER&&trace_ent.classname!="player_sheep"))

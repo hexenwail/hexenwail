@@ -655,11 +655,12 @@ vector destiny,org;
 	else
 	{
 		org=self.origin+self.proj_ofs;
-		traceline (org, destiny,FALSE,self);
+		if (!trace_sight(org, destiny, FALSE, self, targ))
+		{
+			self.attack_state = AS_SLIDING;
+			return FALSE;
+		}
 	}
-
-	if(!whole_body&&trace_ent.thingtype>=THINGTYPE_WEBS)
-		traceline (trace_endpos, destiny, FALSE, trace_ent);
 
 	if (trace_ent == targ)
 		return TRUE;
@@ -704,8 +705,8 @@ float dist_counter;
 		setorigin(newmis,org+dir*dist_counter);
 		if(visible2ent(targ,newmis))
 		{
-			traceline (newmis.origin,(targ.absmin+targ.absmax)*0.5,FALSE,self);
-			if (trace_ent == targ)
+			if (trace_sight(newmis.origin, (targ.absmin+targ.absmax)*0.5, FALSE, self, targ) &&
+				trace_ent == targ)
 			{
 				remove(newmis);
 				return dist_counter;
@@ -906,12 +907,13 @@ float eidolon_firing_position(vector spot, vector sighting)
 vector shot_target;
 
 	spot_z = self.origin_z;
-	traceline(spot + self.view_ofs, sighting + self.enemy.view_ofs, TRUE, self);
-	if (trace_fraction < 1 || trace_startsolid || trace_allsolid)
+	if (!trace_sight(spot + self.view_ofs, sighting + self.enemy.view_ofs, TRUE, self, self.enemy) ||
+		trace_fraction < 1)
 		return FALSE;
 	shot_target = sighting + (self.enemy.mins + self.enemy.maxs) * 0.5;
-	traceline(spot + self.proj_ofs, shot_target, TRUE, self);
-	return trace_fraction == 1 && !trace_startsolid && !trace_allsolid;
+	if (!trace_sight(spot + self.proj_ofs, shot_target, TRUE, self, self.enemy))
+		return FALSE;
+	return trace_fraction == 1;
 }
 
 /*
@@ -1280,18 +1282,12 @@ vector p2,p3,targ_dir,vec1,vec2;
 
 	p3+=targ_dir*tspeed*eta_delta*random();//Add any diff in ETA to p3's location,random a little in case they slow down
 
-	traceline(p1,p3,FALSE,self);
-	if(trace_fraction<1)
+	if (!trace_sight(p1, p3, FALSE, self, targ) ||
+		(trace_fraction < 1 && trace_ent != targ && (trace_ent.health > 25 ||
+		!trace_ent.takedamage || (trace_ent.flags & FL_MONSTER && trace_ent.classname != "player_sheep"))))
 	{
-		if(trace_ent.thingtype>=THINGTYPE_WEBS)
-			traceline (trace_endpos, p3, FALSE, trace_ent);
-		if(trace_fraction<1)
-			if(trace_ent.health>25||!trace_ent.takedamage||(trace_ent.flags&FL_MONSTER&&trace_ent.classname!="player_sheep"))
-			{//Don't have a clear shot, and don't want to shoot obstruction
-	//			dprint("No clear shot\n");
-				self.attack_state = AS_SLIDING;
-				failed=TRUE;
-			}
+		self.attack_state = AS_SLIDING;
+		failed=TRUE;
 	}
 
 	vec2=normalize(p3-p1);				//New vector to p3

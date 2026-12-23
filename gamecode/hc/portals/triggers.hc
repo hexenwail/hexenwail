@@ -2310,7 +2310,7 @@ void() control_touch =
 {
 vector org, dir; 
 float fire_range;
-	if (other.classname != "player")
+	if (self.inactive || other.classname != "player")
 		return;
 
 	if (self.enemy != world && other != self.enemy)

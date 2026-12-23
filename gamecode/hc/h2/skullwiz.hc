@@ -136,7 +136,7 @@ float check_defense_blink ()
 {
 vector spot1,spot2,dangerous_dir;
 float dot;
-	if(!self.enemy)
+	if (!self.enemy || self.monster_duration > time)
 		return FALSE;
 
 	if(!visible(self.enemy))
@@ -680,6 +680,9 @@ void skullwiz_blinkin(void)
 	if (self.scale >= max_scale)
 	{
 		self.scale=max_scale;
+		// Start the optional defensive cooldown only once the wizard is visible again.
+		if (cvar("sv_skullblinkcooldown"))
+			self.monster_duration = time + 1;
 		self.th_pain=skullwiz_pain;
 		self.takedamage = DAMAGE_YES;
 		skullwiz_run();

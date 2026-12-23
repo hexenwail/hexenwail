@@ -121,14 +121,12 @@ vector	spot1, spot2;
 	else
 		spot2 = targ.origin + targ.view_ofs;
 
-    traceline (spot1, spot2, TRUE, forent);   // see through other monsters
-
-	if(trace_ent.thingtype>=THINGTYPE_WEBS)
-		traceline (trace_endpos, spot2, TRUE, trace_ent);
-	else if (trace_inopen && trace_inwater)
+	if (!trace_sight(spot1, spot2, TRUE, forent, targ))
+		return FALSE;
+	if (trace_inopen && trace_inwater)
 		return FALSE;			// sight line crossed contents
 
-	if (trace_fraction == 1)
+	if (trace_fraction == 1 || (targ != world && trace_ent == targ))
 		return TRUE;
 
 	return FALSE;

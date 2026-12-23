@@ -263,6 +263,18 @@ for jsHexen2-hcc 1.0.3:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-23 [#1636]:
+- Inspired by Storm over Thyrion, in both Hexen II and Portal of Praevus:
+  inactive pressure plates, weapon controls and exits ignore touches.
+  Hydras no longer send a blind command to a non-player. Werecats slam
+  actors rather than loose objects. Fallen Angels abandon invalid targets.
+- Grenades, sticky mines, ballista bolts and crossbow bolts disappear on
+  sky contact. Meteors keep their lifetime but expire quietly in the sky.
+  Water and slime put out flaming crossbow bolts, including their blast.
+- Monsters can see through multiple layers of breakable webs, glass and
+  ice. Opaque obstacles still block sight. Set sv_skullblinkcooldown 1
+  for a one-second pause before a Skull Wizard can dodge again (default 0).
+
 2026-12-22 [#1576]:
 - Ice Storm and Tornado stop at walls. Walls block the storm's freezing
   damage and the funnel's grabs and shoves in both campaigns.

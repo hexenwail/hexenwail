@@ -838,6 +838,13 @@ jobs:
           python3 tools/test_jsp_sync_fixes.py \
             "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
 
+      - name: Storm over Thyrion gameplay fixes
+        run: |
+          set -euo pipefail
+          out=$gamecode/share/hexenwail
+          python3 tools/test_sot_fixes.py \
+            "$out/data1/progs.dat" "$out/data1/progs2.dat" "$out/portals/progs.dat"
+
       # The Medusa's thrown head flies as a point from her centre line (h2
       # now as portals), takes its hit box when it rests, and is stopped
       # only after two cycles near one spot, not during a long throw.

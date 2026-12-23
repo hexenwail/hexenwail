@@ -34,13 +34,20 @@ void MeteoriteFizzle (void)
 
 void MeteorThink (void)
 {
+float sky;
+	sky = pointcontents(self.origin) == CONTENT_SKY;
 	if(self.lifetime<time)
-		if(self.dmg==3)
+	{
+		if(sky)
+			remove(self);
+		else if(self.dmg==3)
 			MeteoriteFizzle();
 		else
 			MultiExplode();
+		return;
+	}
 
-	if(self.dmg>3)
+	if(self.dmg>3 && !sky)
 		CreateWhiteSmoke(self.origin,'0 0 8',HX_FRAME_TIME * 2);
 
 	self.think=MeteorThink;
@@ -49,6 +56,10 @@ void MeteorThink (void)
 
 void MeteorTouch (void)
 {
+	// Keep the original flight/bounce timer; a meteor still in sky at expiry vanishes.
+	if (pointcontents(self.origin) == CONTENT_SKY)
+		return;
+
 	if(other.controller==self.owner)
 		return;
 

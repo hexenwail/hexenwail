@@ -119,20 +119,9 @@ float archer_check_shot(void)
 	spot1 = self.origin + v_right * 10 + v_up * 36;
 	spot2 = self.enemy.origin + self.enemy.view_ofs;
 
-	traceline (spot1, spot2, FALSE, self);
-
-	if (trace_ent.thingtype >= THINGTYPE_WEBS)
-		traceline(trace_endpos, spot2, FALSE, trace_ent);
-
-	if (trace_ent != self.enemy)
-	{
-		if ((trace_ent.thingtype!=THINGTYPE_GLASS) || !trace_ent.takedamage || 
-			(trace_ent.flags & FL_MONSTER && trace_ent.classname!="player_sheep"))
-		{
-			return FALSE;			
-		}
-	}
-	return TRUE;
+	if (!trace_sight(spot1, spot2, FALSE, self, self.enemy))
+		return FALSE;
+	return trace_ent == self.enemy;
 }
 
 void archer_duck () [++ $duck1..$duck14]
@@ -396,15 +385,14 @@ vector spot1, spot2;
 		if(spot2=='0 0 0')
 		{
 			spot2 = self.enemy.origin + self.enemy.view_ofs;
-			traceline (spot1, spot2, FALSE, self);
-
-			if(trace_ent.thingtype>=THINGTYPE_WEBS)
-				traceline (trace_endpos, spot2, FALSE, trace_ent);
-
-			if (trace_ent == self.enemy) 
-				ok=TRUE;
-			else if((trace_ent.health<=25||trace_ent.thingtype>=THINGTYPE_WEBS)&&trace_ent.takedamage&&(!trace_ent.flags&FL_MONSTER||trace_ent.classname=="player_sheep"))
-				ok=TRUE;
+			if (trace_sight(spot1, spot2, FALSE, self, self.enemy))
+			{
+				if (trace_ent == self.enemy)
+					ok=TRUE;
+				else if (trace_ent.health <= 25 && trace_ent.takedamage &&
+					(!(trace_ent.flags & FL_MONSTER) || trace_ent.classname == "player_sheep"))
+					ok=TRUE;
+			}
 		}
 		else
 			ok=TRUE;
@@ -857,17 +845,18 @@ float ArcherCheckAttack (void)
 	spot1 = self.origin + v_right * 10 + v_up * 36;
 	spot2 = targ.origin + targ.view_ofs;
 
-	traceline (spot1, spot2, FALSE, self);
-
-	if(trace_ent.thingtype>=THINGTYPE_WEBS)
-		traceline (trace_endpos, spot2, FALSE, trace_ent);
+	if (!trace_sight(spot1, spot2, FALSE, self, targ))
+	{
+		self.attack_state = AS_STRAIGHT;
+		return FALSE;
+	}
 
 	if (trace_ent != targ)
 	{
 		// Unlike portals, this attack check already traces from the bow. A running
 		// archer in melee range must pass the same cover test as archer_check_shot.
 		running_draw = enemy_range == RANGE_MELEE && self.th_melee == archerdraw && self.think == self.th_run && movedist > 0;
-		if (((running_draw || trace_ent.health > 25) && trace_ent.thingtype != THINGTYPE_GLASS) ||
+		if (running_draw || trace_ent.health > 25 ||
 			!trace_ent.takedamage || (trace_ent.flags & FL_MONSTER && trace_ent.classname != "player_sheep"))
 		{
 			self.attack_state = AS_STRAIGHT;					

@@ -691,6 +691,12 @@ vector dir;
 */
 void BalBoltTouch (void)
 {
+	if (pointcontents(self.origin) == CONTENT_SKY)
+	{
+		remove(self);
+		return;
+	}
+
 	if(other.takedamage)
 	{
 //FIXME: Sound
