@@ -14,7 +14,7 @@ use core::ffi::{c_char, c_int};
 
 use crate::c_cast::cvt_c;
 use crate::mathlib::Vec3;
-use crate::movement::roll;
+use crate::movement::{model_roll, set_model_facing};
 use crate::msg_io::UsercmdC;
 use crate::pmove::{movevars, onground, pmove, realtime, waterlevel, watertype, PlayerMove};
 use crate::pmovetst::player_mins;
@@ -124,10 +124,9 @@ unsafe fn apply_input(cmd: &UsercmdC) {
     if *scalar(f.health) > 0.0 {
         let angles = vector(f.angles);
         if !fixed {
-            (*angles)[0] = -cmd.angles[0] / 3.0;
-            (*angles)[1] = cmd.angles[1];
+            set_model_facing(&mut *angles, cmd.angles[0], cmd.angles[1]);
         }
-        (*angles)[2] = roll(*angles, *vector(f.velocity), *SvUserHw_RollAngle, *SvUserHw_RollSpeed) * 4.0;
+        (*angles)[2] = model_roll(*angles, *vector(f.velocity), *SvUserHw_RollAngle, *SvUserHw_RollSpeed);
     }
     host_frametime = (cmd.msec as f64 * 0.001).min(f.frame_time);
 }

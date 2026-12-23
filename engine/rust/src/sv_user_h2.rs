@@ -5,7 +5,10 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 use crate::mathlib::Vec3;
-use crate::movement::{accelerate, air_target, apply_friction, basis, dot, length, length_f32, normalize, roll, wish_velocity};
+use crate::movement::{
+    accelerate, air_target, apply_friction, basis, dot, length, length_f32, model_roll, normalize,
+    set_model_facing, wish_velocity,
+};
 use core::array::from_fn;
 use core::ffi::c_int;
 
@@ -287,10 +290,9 @@ pub unsafe extern "C" fn SV_ClientThink() {
     let cmd = [f.forwardmove, f.sidemove, f.upmove].map(|off| *host_client.add(off).cast::<f32>());
     let view = *p.vector(f.v_angle);
     let angles = &mut *p.vector(f.angles);
-    angles[2] = roll(*angles, *p.vector(f.velocity), *f.rollangle, *f.rollspeed) * 4.0;
+    angles[2] = model_roll(*angles, *p.vector(f.velocity), *f.rollangle, *f.rollspeed);
     if *p.scalar(f.fixangle) == 0.0 {
-        angles[0] = -(view[0] + punch[0]) / 3.0;
-        angles[1] = view[1] + punch[1];
+        set_model_facing(angles, view[0] + punch[0], view[1] + punch[1]);
     }
     let level = *p.scalar(f.waterlevel);
     if flags & f.waterjump != 0 {
