@@ -165,12 +165,62 @@ static void packet_baselines (void)
 	assert(msg_badread && msg_readcount == 16 && !linked && cl.num_statics == 1);
 }
 
+static const char *plaque_message;
+static const char *host_strings[] = {"first", "middle", "last"};
+int host_string_count = 3;
+
+const char *Host_GetString (int idx)
+{
+	assert(idx >= 0 && idx < host_string_count);
+	return host_strings[idx];
+}
+
+void SCR_SetPlaqueMessage (const char *msg)
+{
+	plaque_message = msg;
+}
+
+static void packet_begin (byte *data, int len)
+{
+	net_message.data = data;
+	net_message.cursize = len;
+	MSG_BeginReading();
+}
+
+static void check_plaque (int index, const char *expected)
+{
+	byte packet[3] = {(byte) index, (byte) ((unsigned) index >> 8), 0x5a};
+
+	packet_begin (packet, sizeof(packet));
+	plaque_message = "stale";
+	CL_ReadPlaque ();
+	assert (!strcmp (plaque_message, expected));
+	assert (!msg_badread && msg_readcount == 2 && MSG_ReadByte () == 0x5a);
+}
+
+static void plaques (void)
+{
+	const int invalid[] = {-1, 0, 4, 32767, -32768};
+
+	check_plaque (1, "first");
+	check_plaque (3, "last");
+	for (unsigned i = 0; i < sizeof(invalid) / sizeof(*invalid); i++)
+		check_plaque (invalid[i], "");
+
+	byte truncated[1] = {(byte) 1};
+	packet_begin (truncated, sizeof(truncated));
+	plaque_message = "stale";
+	CL_ReadPlaque ();
+	assert (!strcmp (plaque_message, "") && msg_badread && msg_readcount == 0);
+}
+
 int main (void)
 {
 	const int h2[] = {18, 19, 20, 21, 100};
 	const int hw[] = {24, 25, 26, 100};
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
+	plaques ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];
 		for (int opt = 0; opt <= 1; opt++) {

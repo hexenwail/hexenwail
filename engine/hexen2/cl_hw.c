@@ -7,6 +7,7 @@
 #include "quakedef.h"
 #include "game_rules.h"
 #include "cl_baseline.h"
+#include "cl_plaque.h"
 #include "cl_hw.h"
 #include "cl_muzzle.h"
 #include "../hexenworld/shared/net.h"
@@ -991,15 +992,6 @@ static void HWCL_ParseStaticSound (void)
 				attenuation / 32.0f);
 }
 
-static void HWCL_ParsePlaque (void)
-{
-	int index = MSG_ReadShort ();
-
-	if (index > 0 && index <= host_string_count)
-		SCR_SetPlaqueMessage (Host_GetString (index - 1));
-	else
-		SCR_SetPlaqueMessage ("");
-}
 
 static void HWCL_ParseParticleExplosion (void)
 {
@@ -2052,7 +2044,7 @@ static void HWCL_ParseServerMessage (void)
 			movevars.entgravity = hwcl_server_state.entgravity;
 			break;
 		case HW_SVC_PLAQUE:
-			HWCL_ParsePlaque ();
+			CL_ReadPlaque ();
 			break;
 		case HW_SVC_PARTICLE_EXPLOSION:
 			HWCL_ParseParticleExplosion ();
