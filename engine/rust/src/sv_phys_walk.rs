@@ -46,7 +46,7 @@ use crate::world_link::SV_LinkEdict;
 use core::ffi::c_int;
 
 #[cfg(not(feature = "world_trace_hw"))]
-use crate::movement::{basis, dot};
+use crate::movement::{basis, dot, water::{self, Probe}};
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::{
     ma_frametime, vi, Phys_HostFrametime, SV_AddGravity, SV_CheckVelocity, SV_FlyExtras, SV_FlyMove, SV_PushEntity, SV_RunThink,
@@ -60,11 +60,6 @@ use crate::world_trace::Trace;
 #[cfg(not(feature = "world_trace_hw"))]
 use core::ffi::{c_char, c_uint};
 
-/// bspfile.h.
-#[cfg(not(feature = "world_trace_hw"))]
-const CONTENTS_EMPTY: c_int = -1;
-#[cfg(not(feature = "world_trace_hw"))]
-const CONTENTS_WATER: c_int = -3;
 /// sv_phys.c's `#define STEPSIZE 18` (SV_WalkMove's).
 #[cfg(not(feature = "world_trace_hw"))]
 const STEPSIZE: c_int = 18;
@@ -145,34 +140,22 @@ pub unsafe extern "C" fn SV_CheckWater(ent: *mut u8) -> c_int {
     let f = facts();
     let p = pf();
     let origin = v(ent, f.v_origin);
-    let waterlevel = v(ent, p.v_waterlevel);
-    let watertype = v(ent, p.v_watertype);
-
-    let mut point = [0.0f32; 3];
-    point[0] = *origin.add(0);
-    point[1] = *origin.add(1);
-    point[2] = *origin.add(2) + *v(ent, f.v_mins).add(2) + 1.0;
-
-    *waterlevel = 0.0;
-    *watertype = CONTENTS_EMPTY as f32;
-    let mut cont = SV_PointContents(point.as_mut_ptr());
-    if cont <= CONTENTS_WATER {
-        *watertype = cont as f32;
-        *waterlevel = 1.0;
-        // `origin[2] + (mins[2] + maxs[2])*0.5', in double
-        point[2] = (*origin.add(2) as f64 + (*v(ent, f.v_mins).add(2) + *v(ent, f.v_maxs).add(2)) as f64 * 0.5) as f32;
-        cont = SV_PointContents(point.as_mut_ptr());
-        if cont <= CONTENTS_WATER {
-            *waterlevel = 2.0;
-            point[2] = *origin.add(2) + *v(ent, f.v_view_ofs).add(2);
-            cont = SV_PointContents(point.as_mut_ptr());
-            if cont <= CONTENTS_WATER {
-                *waterlevel = 3.0;
+    let mut point = *origin.cast::<[f32; 3]>();
+    let (level, kind) = water::depth(|probe| {
+        point[2] = match probe {
+            Probe::Feet => *origin.add(2) + *v(ent, f.v_mins).add(2) + 1.0,
+            Probe::Waist => {
+                // Sum the hull bounds in float before the double midpoint.
+                let span = *v(ent, f.v_mins).add(2) + *v(ent, f.v_maxs).add(2);
+                (*origin.add(2) as f64 + span as f64 * 0.5) as f32
             }
-        }
-    }
-
-    (*waterlevel > 1.0) as c_int
+            Probe::Eyes => *origin.add(2) + *v(ent, f.v_view_ofs).add(2),
+        };
+        SV_PointContents(point.as_mut_ptr())
+    });
+    *v(ent, p.v_waterlevel) = level as f32;
+    *v(ent, p.v_watertype) = kind as f32;
+    (level > 1) as c_int
 }
 
 /// `static void SV_WallFriction (edict_t *ent, trace_t *trace)`.

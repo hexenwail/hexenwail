@@ -42,10 +42,9 @@ use core::ffi::{c_char, c_int, c_void};
 use crate::movement::{local_segment, trace_angles};
 use crate::world_hull::{facts, flags, prog_to_edict, v, World_SvEdicts, SV_HullForEntity};
 use crate::world_link::{areanodes, AreaNode};
-use crate::world_trace::{Hull, Trace, SV_HullPointContents, SV_RecursiveHullCheck};
+use crate::world_trace::{Hull, Trace, CONTENTS_WATER, SV_HullPointContents, SV_RecursiveHullCheck};
 
 /// common/bspfile.h.
-const CONTENTS_WATER: c_int = -3;
 const CONTENTS_CURRENT_0: c_int = -9;
 const CONTENTS_CURRENT_DOWN: c_int = -14;
 const PRINT_DEVEL: core::ffi::c_uint = 2; // printsys.h

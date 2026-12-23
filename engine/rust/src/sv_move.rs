@@ -72,15 +72,11 @@ use crate::c_cast::cvt_c;
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::{world_hull, SV_Move, SV_PointContents};
-use crate::world_trace::{Trace, SV_HullPointContents};
+use crate::world_trace::{Trace, CONTENTS_EMPTY, CONTENTS_SOLID, SV_HullPointContents};
 
 #[cfg(not(feature = "world_trace_hw"))]
 #[path = "sv_pursuit.rs"]
 mod pursuit;
-
-/// common/bspfile.h.
-const CONTENTS_SOLID: c_int = -2;
-const CONTENTS_EMPTY: c_int = -1;
 
 /// sv_move.c's `#define STEPSIZE 18`.
 const STEPSIZE: c_int = 18;

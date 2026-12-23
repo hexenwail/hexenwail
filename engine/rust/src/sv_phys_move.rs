@@ -57,13 +57,10 @@ use crate::c_cast::cvt_c;
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_PointContents;
+use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_WATER};
 
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys_walk::SV_Physics_Client;
-
-/// bspfile.h.
-const CONTENTS_EMPTY: c_int = -1;
-const CONTENTS_WATER: c_int = -3;
 
 extern "C" {
     fn Phys_Gravity() -> f32;

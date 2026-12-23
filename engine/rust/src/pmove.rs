@@ -15,16 +15,17 @@ use core::mem::{align_of, offset_of, size_of};
 use crate::c_cast::cvt_c;
 use crate::mathlib::Vec3;
 use crate::movement::{self, advance, basis, dot, length_f32, normalize, wish_velocity, Slide};
+use crate::movement::water::{self, Probe};
 use crate::msg_io::UsercmdC;
 use crate::pmovetst::{
-    layout, player_mins, Physent, PmTrace, CONTENTS_EMPTY, CONTENTS_SOLID,
+    layout, player_mins, Physent, PmTrace,
     PM_InitBoxHull, PM_PlayerMove, PM_PointContents, PM_TestPlayerPosition,
 };
+use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER};
 
 const MAX_PHYSENTS: usize = 64;
 const MOVETYPE_NONE: c_int = 0;
 const MOVETYPE_FLY: c_int = 5;
-const CONTENTS_WATER: c_int = -3;
 const CONTENTS_SLIME: c_int = -4;
 const BUTTON_JUMP: c_int = 2;
 const STEP_SIZE: f32 = 18.0;
@@ -333,22 +334,15 @@ unsafe fn categorize_position() {
         }
     }
 
-    waterlevel = 0;
-    watertype = CONTENTS_EMPTY;
-    point[2] = pmove.origin[2] + player_mins[2] + 1.0;
-    let contents = PM_PointContents(point.as_ptr());
-    if contents <= CONTENTS_WATER {
-        watertype = contents;
-        waterlevel = 1;
-        point[2] += 26.0;
-        if PM_PointContents(point.as_ptr()) <= CONTENTS_WATER {
-            waterlevel = 2;
-            point[2] += 22.0;
-            if PM_PointContents(point.as_ptr()) <= CONTENTS_WATER {
-                waterlevel = 3;
-            }
+    // Keep the pre-trace horizontal coordinates, but sample the new height.
+    (waterlevel, watertype) = water::depth(|probe| {
+        match probe {
+            Probe::Feet => point[2] = pmove.origin[2] + player_mins[2] + 1.0,
+            Probe::Waist => point[2] += 26.0,
+            Probe::Eyes => point[2] += 22.0,
         }
-    }
+        PM_PointContents(point.as_ptr())
+    });
 }
 
 unsafe fn jump_button(dt: f32) {
