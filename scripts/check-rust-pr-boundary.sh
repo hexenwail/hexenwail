@@ -61,7 +61,8 @@ for target in listen h2ded hwsv; do
     echo "$target: VM boundary matched C (${cases[*]})"
 
     if [[ $target == listen ]]; then
-        sed -n '/^void Host_ShutdownServer(/,/^}/p; /^void SV_DropClient (/,/^}/p' \
+        sed -n '/^void Host_ShutdownServer *(/,/^}/p; /^void SV_DropClient *(/,/^}/p
+            /^#include "host_shutdown.inc"/p' \
             "$host" > "$work/shutdown.inc"
         sed -n '/^#define[[:space:]]*PR_STRING_ALLOCSLOTS/,/^}/p
             /^const char \*PR_GetString (/,/^}/p; /^int PR_SetEngineString (/,/^}/p' \
