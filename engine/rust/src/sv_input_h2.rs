@@ -10,6 +10,7 @@ use crate::msg_io::{
     MSG_ReadFloat, MSG_ReadShort, MSG_ReadString,
 };
 use crate::sizebuf::SizeBufC;
+use crate::sv_buttons::Buttons;
 use core::ffi::{c_char, c_int, c_uint, CStr};
 
 // C owns the clients, edicts, roll cvars and message storage. Only these
@@ -156,12 +157,11 @@ unsafe fn read_client_move(f: &Facts, js: bool) {
     *host_client.add(f.sidemove).cast::<f32>() = MSG_ReadShort() as f32;
     *host_client.add(f.upmove).cast::<f32>() = MSG_ReadShort() as f32;
 
-    let bits = MSG_ReadByte();
-    *player.add(f.button0).cast::<f32>() = (bits & 1) as f32;
-    *player.add(f.button2).cast::<f32>() = ((bits & 2) >> 1) as f32;
+    let buttons = Buttons(MSG_ReadByte());
+    *player.add(f.button0).cast::<f32>() = buttons.attack();
+    *player.add(f.button2).cast::<f32>() = buttons.jump();
     let flags = player.add(f.flags2).cast::<f32>();
-    let old = *flags as c_int;
-    *flags = if bits & 4 != 0 { old | f.crouched } else { old & !f.crouched } as f32;
+    *flags = buttons.flags2(*flags as c_int, f.crouched, false);
     let impulse = MSG_ReadByte();
     if impulse != 0 {
         *player.add(f.impulse).cast::<f32>() = impulse as f32;

@@ -343,6 +343,17 @@ static void streams(void)
 {
 	static const int protocols[] = { 18, 19, 20, 21, 100 };
 	for (int opt = 0; opt < 2; opt++) {
+		for (int bits = 0; bits < 8; bits++) {
+			setup(19, opt);
+			sizebuf_t *moves = packet(0, 1);
+			move_cmd(moves, opt, 0, bits ^ 7, 31);
+			move_cmd(moves, opt, 0, bits, 0);
+			check();
+			CHECK(players[0].v.button0 == !!(bits & 1));
+			CHECK(players[0].v.button2 == !!(bits & 2));
+			CHECK(players[0].v.flags2 == 33 + ((bits & 4) ? FL2_CROUCHED : 0));
+			CHECK(players[0].v.impulse == 31);
+		}
 		for (int i = 0; i < 5; i++) {
 			setup(protocols[i], opt);
 			sizebuf_t *b = packet(0, 2);
