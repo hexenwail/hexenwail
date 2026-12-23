@@ -10,13 +10,13 @@ use super::{
     cos, edict_to_prog, facts, flags, move_ent, set_move_trace, sin, sv_close_enough, v,
     PF_changeyaw, SV_LinkEdict, SV_movestep, Trace, TraceGlobals, World_TraceGlobals, STEPSIZE, YAW,
 };
+use crate::movement::length_f32;
 use core::ffi::c_int;
 
 type Point = [f32; 3];
 
 extern "C" {
     fn World_SvTime() -> f64;
-    fn sqrt(x: f64) -> f64;
     fn atan2(y: f64, x: f64) -> f64;
 }
 
@@ -26,10 +26,6 @@ fn delta(to: Point, from: Point) -> Point {
 
 fn along(p: Point, d: Point, scale: f32) -> Point {
     [p[0] + d[0] * scale, p[1] + d[1] * scale, p[2] + d[2] * scale]
-}
-
-fn length(d: Point) -> f32 {
-    unsafe { sqrt((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) as f64) as f32 }
 }
 
 unsafe fn origin(ent: *mut u8) -> Point {
@@ -214,7 +210,7 @@ unsafe fn pursue(ent: *mut u8, route: &mut Route, dist: f32) -> bool {
     let pos = origin(ent);
     let target = if route.count == 0 { route.goal } else { route.points[route.count - 1] };
     let [x, y, _] = delta(target, pos);
-    let distance = length([x, y, 0.0]);
+    let distance = length_f32([x, y, 0.0]);
     let publish = ((flags(ent) & f.fl_set_trace) != 0) as c_int;
     if distance > 0.01 {
         let mut yaw = atan2(y as f64, x as f64).to_degrees() as f32;
@@ -260,7 +256,7 @@ unsafe fn pursue(ent: *mut u8, route: &mut Route, dist: f32) -> bool {
 // the shortest offset which opens a forward lane, not a random side each
 // frame. The caller already faced the opponent and chose an altitude.
 unsafe fn flight_bend(ent: *mut u8, pos: Point, dir: Point, ahead: f32) -> Option<Point> {
-    let flat = length([dir[0], dir[1], 0.0]);
+    let flat = length_f32([dir[0], dir[1], 0.0]);
     let side = if flat > 0.001 { [-dir[1] / flat, dir[0] / flat, 0.0] } else { [1.0, 0.0, 0.0] };
     let up = [-dir[2] * side[1], dir[2] * side[0], flat];
     for reach in [24.0, 48.0, 80.0, 128.0] {
@@ -279,7 +275,7 @@ unsafe fn flight_bend(ent: *mut u8, pos: Point, dir: Point, ahead: f32) -> Optio
 unsafe fn fly(ent: *mut u8, route: &mut Route, dist: f32) -> bool {
     let pos = origin(ent);
     let d = delta(route.goal, pos);
-    let remaining = length(d);
+    let remaining = length_f32(d);
     if remaining < 0.01 {
         route.count = 0;
         return true;
@@ -299,7 +295,7 @@ unsafe fn fly(ent: *mut u8, route: &mut Route, dist: f32) -> bool {
     }
     let target = if route.count == 0 { route.goal } else { route.points[0] };
     let d = delta(target, pos);
-    let len = length(d);
+    let len = length_f32(d);
     let end = if len <= dist { target } else { along(pos, d, dist / len) };
     let t = sweep(ent, pos, end);
     if flags(ent) & facts().fl_set_trace != 0 {
@@ -349,7 +345,7 @@ pub unsafe extern "C" fn SV_PursueGoal(ent: *mut u8, enemy: *mut u8, dist: f32, 
             let mut goal = origin(enemy);
             // Compare feet, not two different monsters' origin conventions.
             goal[2] += *v(enemy, facts().v_mins).add(2) - *v(ent, facts().v_mins).add(2);
-            if length(delta(goal, r.goal)) > 96.0 {
+            if length_f32(delta(goal, r.goal)) > 96.0 {
                 r.count = 0;
             }
             r.goal = goal;

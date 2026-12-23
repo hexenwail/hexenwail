@@ -50,7 +50,7 @@
 
 use core::ffi::{c_char, c_int, c_uint};
 
-use crate::movement::{clip_component, slide_velocity};
+use crate::movement::{clip_component, dot, length_f32, slide_velocity};
 use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_Move;
@@ -160,7 +160,6 @@ extern "C" {
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn PR_GetString(num: c_int) -> *const c_char;
     fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
-    fn sqrt(x: f64) -> f64;
 }
 
 #[cfg(not(feature = "world_trace_hw"))]
@@ -216,12 +215,6 @@ pub(crate) unsafe fn ma_frametime(a: *mut f32, b: *const f32) {
     }
 }
 
-/// `DotProduct`, in float, left to right as the macro expands.
-#[inline(always)]
-pub(crate) unsafe fn dot(a: *const f32, b: *const f32) -> f32 {
-    *a * *b + *a.add(1) * *b.add(1) + *a.add(2) * *b.add(2)
-}
-
 /// `void SV_CheckVelocity (edict_t *ent)`.
 #[no_mangle]
 pub unsafe extern "C" fn SV_CheckVelocity(ent: *mut u8) {
@@ -244,7 +237,7 @@ pub unsafe extern "C" fn SV_CheckVelocity(ent: *mut u8) {
 
     // `w = VectorLength(ent->v.velocity);`: sqrt of the float dot product,
     // in double, stored to a float
-    let w = sqrt(dot(velocity, velocity) as f64) as f32;
+    let w = length_f32(*velocity.cast::<[f32; 3]>());
     if w > Phys_MaxVelocity() {
         // sv_maxvelocity fix by Maddes
         let scale = Phys_MaxVelocity() / w;
@@ -337,7 +330,7 @@ pub unsafe extern "C" fn ClipVelocity(in_: *const f32, normal: *const f32, out: 
         blocked |= 2; // step
     }
 
-    let backoff = dot(in_, normal) * overbounce;
+    let backoff = dot(*in_.cast::<[f32; 3]>(), *normal.cast::<[f32; 3]>()) * overbounce;
 
     for i in 0..3 {
         *out.add(i) = clip_component(*in_.add(i), *normal.add(i), backoff);
@@ -462,7 +455,7 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
 
         // if original velocity is against the original velocity, stop dead
         // to avoid tiny occilations in sloping corners
-        if dot(velocity, primal_velocity.as_ptr()) <= 0.0 {
+        if dot(*live, primal_velocity) <= 0.0 {
             for k in 0..3 {
                 *velocity.add(k) = 0.0;
             }

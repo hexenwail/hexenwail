@@ -13,12 +13,23 @@ pub(super) fn dot(a: Vec3, b: Vec3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-#[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
+#[cfg(any(
+    feature = "sv_user_h2",
+    feature = "pmove",
+    feature = "sv_phys",
+    all(feature = "sv_move", not(feature = "world_trace_hw"))
+))]
 #[inline]
 pub(super) fn length(v: Vec3) -> f64 {
     extern "C" { fn sqrt(x: f64) -> f64; }
     // VectorLength rounds the dot to float but returns the double sqrt.
     unsafe { sqrt(dot(v, v) as f64) }
+}
+
+#[cfg(any(feature = "sv_phys", all(feature = "sv_move", not(feature = "world_trace_hw"))))]
+#[inline]
+pub(super) fn length_f32(v: Vec3) -> f32 {
+    length(v) as f32
 }
 
 #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
@@ -65,12 +76,18 @@ pub(super) fn rotated(angles: Vec3) -> bool {
 }
 
 #[cfg(any(feature = "world_move", feature = "pmovetst"))]
-pub(super) fn rotate_pair(angles: Vec3, a: &mut Vec3, b: &mut Vec3) {
+#[inline]
+pub(super) fn rotation(angles: Vec3) -> impl Fn(Vec3) -> Vec3 {
     let (mut forward, mut right, mut up) = ([0.0; 3], [0.0; 3], [0.0; 3]);
     unsafe { AngleVectors(angles.as_ptr(), forward.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr()) };
-    for v in [a, b] {
-        *v = [dot(*v, forward), -dot(*v, right), dot(*v, up)];
-    }
+    move |v| [dot(v, forward), -dot(v, right), dot(v, up)]
+}
+
+#[cfg(any(feature = "world_move", feature = "pmovetst"))]
+pub(super) fn rotate_pair(angles: Vec3, a: &mut Vec3, b: &mut Vec3) {
+    let rotate = rotation(angles);
+    *a = rotate(*a);
+    *b = rotate(*b);
 }
 
 #[cfg(any(feature = "sv_phys", feature = "pmove"))]

@@ -55,8 +55,10 @@ use core::ffi::{c_char, c_int};
 #[cfg(not(feature = "world_trace_hw"))]
 use core::ffi::c_uint;
 
-use crate::mathlib::AngleVectors;
-use crate::sv_phys::{copy3, dot, free, pf, vi, Phys_HostFrametime, SV_PushEntity};
+#[cfg(feature = "world_trace_hw")]
+use crate::movement::length_f32;
+use crate::movement::rotation;
+use crate::sv_phys::{copy3, free, pf, vi, Phys_HostFrametime, SV_PushEntity};
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
 use crate::world_link::SV_LinkEdict;
 use crate::world_move::SV_TestEntityPosition;
@@ -496,11 +498,7 @@ pub unsafe extern "C" fn SV_PushRotate(pusher: *mut u8, movetime: f32) {
         maxs[i] = *v(pusher, f.v_absmax).add(i) + move_[i];
     }
 
-    let a = [-amove[0], -amove[1], -amove[2]];
-    let mut forward = [0.0f32; 3];
-    let mut right = [0.0f32; 3];
-    let mut up = [0.0f32; 3];
-    AngleVectors(a.as_ptr(), forward.as_mut_ptr(), right.as_mut_ptr(), up.as_mut_ptr());
+    let rotate = rotation(amove.map(|angle| -angle));
 
     let mut pushorig = [0.0f32; 3];
     let mut pushorigangles = [0.0f32; 3];
@@ -593,11 +591,7 @@ pub unsafe extern "C" fn SV_PushRotate(pusher: *mut u8, movetime: f32) {
             for i in 0..3 {
                 *corigin.add(i) = *corigin.add(i) - move_[i];
             }
-            let org2 = [
-                dot(org.as_ptr(), forward.as_ptr()),
-                -dot(org.as_ptr(), right.as_ptr()),
-                dot(org.as_ptr(), up.as_ptr()),
-            ];
+            let org2 = rotate(org);
             let mut move2 = [0.0f32; 3];
             for i in 0..3 {
                 move2[i] = org2[i] - org[i];
@@ -816,16 +810,11 @@ pub unsafe extern "C" fn SV_Physics_Pusher(ent: *mut u8) {
             }
             // `l = VectorLength (move)': sqrt of the float dot product, in
             // double, stored to a float, then compared with the double 1.0/64
-            let l = sqrt(dot(move_.as_ptr(), move_.as_ptr()) as f64) as f32;
+            let l = length_f32(move_);
             if l as f64 > 1.0 / 64.0 {
                 copy3(origin, oldorg.as_ptr());
                 SV_Push(ent, move_.as_ptr());
             }
         }
     }
-}
-
-#[cfg(feature = "world_trace_hw")]
-extern "C" {
-    fn sqrt(x: f64) -> f64;
 }
