@@ -6891,6 +6891,17 @@ static void R_Clear (void)
 }
 
 
+/* First-person relinking omits the viewer. A demo can keep the camera on
+ * an entity after svc_clear_edicts has removed its model (SoT menu.dem). */
+static void R_AddReflectedViewer (void)
+{
+	entity_t *ent = &cl_entities[cl.viewentity];
+
+	if (!chase_active.integer && ent->model && !(ent->effects & EF_NODRAW) &&
+	    cl_numvisedicts < MAX_VISEDICTS)
+		cl_visedicts[cl_numvisedicts++] = ent;
+}
+
 /*
 =============
 R_Mirror
@@ -6902,7 +6913,6 @@ static void R_Mirror (void)
 {
 	float		d;
 	msurface_t	*s;
-	entity_t	*ent;
 	vec3_t		vieworg, viewangles, origin, forward, right, up;
 	mleaf_t		*viewleaf;
 	cshift_t	contents;
@@ -6932,12 +6942,7 @@ static void R_Mirror (void)
 	r_refdef.viewangles[1] = atan2 (vpn[1], vpn[0])/M_PI*180;
 	r_refdef.viewangles[2] = -r_refdef.viewangles[2];
 
-	ent = &cl_entities[cl.viewentity];
-	if (cl_numvisedicts < MAX_VISEDICTS)
-	{
-		cl_visedicts[cl_numvisedicts] = ent;
-		cl_numvisedicts++;
-	}
+	R_AddReflectedViewer ();
 
 	if (gl_clipcontrol_able)
 	{
@@ -7108,9 +7113,8 @@ static void R_WaterReflect (void)
 
 	WaterReflect_MirrorView (vieworg, viewangles, height, r_refdef.vieworg, r_refdef.viewangles);
 	r_waterpass_entities = entities;
-	/* The player, as R_Mirror adds it: the view leaves its own model out. */
-	if (entities && !chase_active.integer && cl_numvisedicts < MAX_VISEDICTS)
-		cl_visedicts[cl_numvisedicts++] = &cl_entities[cl.viewentity];
+	if (entities)
+		R_AddReflectedViewer ();
 
 	/* R_SetupFrame counts a frame; this pass is the view's frame, so its
 	 * dynamic-light stamps (r_dlightframecount) and efrag marks hold. */
