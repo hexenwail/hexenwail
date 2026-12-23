@@ -1,0 +1,92 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Observe cleanup requests made by the real Host_Error/SV_Error bodies.
+ * These sinks do not model reentry from shutdown, recursive fatal errors,
+ * or the platform Sys_Error teardown. None is safe to infer from this test. */
+#ifndef SERVERONLY
+static jmp_buf host_abort;
+client_static_t cls;
+void SCR_EndLoadingPlaque(void) { event('P', 0); }
+void FS_LookupBatchReset(void) { event('F', 0); }
+void CL_Disconnect(void) { event('C', 0); }
+#define DISPOSITION "HPFSCJ"
+#elif defined(H2W)
+char *va(const char *format, ...)
+{
+	static char text[1024];
+	va_list ap;
+	va_start(ap, format);
+	vsnprintf(text, sizeof(text), format, ap);
+	va_end(ap);
+	return text;
+}
+void SV_FinalMessage(const char *message)
+{
+	CHECK(!strncmp(message, "server crashed: ", 16));
+	puts(message);
+	event('M', 0);
+}
+void SV_Shutdown(void) { event('S', 0); }
+#define DISPOSITION "HMSX"
+#else
+#define DISPOSITION "HSX"
+#endif
+#ifndef H2W
+void Host_ShutdownServer(qboolean crash) { CHECK(!crash); event('S', 0); }
+#endif
+#include "host.inc"
+
+static void check_host(void)
+{
+	const char *expected = test == CALLBACK ? "WB" DISPOSITION :
+	                       test == IMAGE_ERROR ? "WI" DISPOSITION : "W" DISPOSITION;
+	CHECK(!strcmp(events, expected));
+	puts(diagnostic);
+}
+
+void Sys_Error(const char *format, ...)
+{
+	va_list ap;
+	va_start(ap, format);
+	record(format, ap);
+	va_end(ap);
+	event('X', 0);
+	check_host();
+	exit(77);
+}
+
+static void at_host(void)
+{
+	/* This is the ONLY route to the extracted nonreturning host body.
+	 * Refuse even to enter it if a regression strands a Rust caller. */
+	CHECK(!live && (!protocol || handed_off));
+	event('H', 0);
+	CHECK(pr_functions[1].profile == (test == IMAGE_ERROR ? 0 : 1));
+	if (test == IMAGE_ERROR) {
+#ifndef SERVERONLY
+		/* C skips CSQC_SwitchToServer on failure. Record the dirty state;
+		 * recovering at host_abort does not prove the VM can be reused. */
+		CHECK(in_csqc && pr_crc == 202 && pr_globals == client_image.words);
+		CHECK(!sv_globals.self && server_image.words[slot] == 11);
+		CHECK(sv_saved.xstatement == 1 && sv_saved.xfunction == &server_image.functions[1]);
+		CHECK(pr_globals[slot] == 33 && strstr(diagnostic, "client.hc"));
+#endif
+	} else {
+		CHECK(pr_crc == 101 && self == 31 && other == 32);
+		CHECK(pr_globals[slot] == (test == ENTRY ? 11 : 22));
+	}
+	if (test == ENTRY) {
+		CHECK(pr_depth == 1 && localstack_used == 1 && pr_xstatement == 1 && pr_argc == 1);
+		CHECK(pr_xfunction == &pr_functions[1] && strstr(diagnostic, "oracle is builtin #1"));
+	} else {
+		CHECK(localstack_used == 2 && pr_xstatement == 10 && !pr_argc);
+		CHECK(pr_xfunction == &pr_functions[2] && pr_functions[2].profile == 1);
+		if (test == CALLBACK) {
+			CHECK(pr_depth == 2 && !strcmp(diagnostic, "callback 22"));
+		} else {
+			CHECK(test == INNER || test == IMAGE_ERROR);
+			CHECK(!pr_depth && strstr(diagnostic, "NULL function\nProgram error"));
+		}
+	}
+	const char *last = strrchr(diagnostic, '\n');
+	Host_Error("%s", last ? last + 1 : diagnostic);
+}

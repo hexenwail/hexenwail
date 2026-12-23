@@ -74,7 +74,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-ports=(hashindex mathlib sizebuf crc link-ops msg-io info-str strlcpy strlcat huffman wad cvar zone cmd net-udp-hw quakefs net-chan net-h2 datagram-pmove world-trace sv-main pr-exec)
+ports=(hashindex mathlib sizebuf crc link-ops msg-io info-str strlcpy strlcat huffman wad cvar zone cmd net-udp-hw quakefs net-chan net-h2 datagram-pmove world-trace sv-main pr-exec pr-boundary)
 # The gates whose parts are items of their own.  Every other port is in core.
 split_gates=(sv-main world-trace)
 
