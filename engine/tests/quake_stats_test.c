@@ -232,6 +232,7 @@ static void TestSites (const char *dir)
 	char	*dhost = ReadSource (dir, "hexen2/server/host.c");
 	char	*cmd = ReadSource (dir, "hexen2/host_cmd.c");
 	char	*dcmd = ReadSource (dir, "hexen2/server/host_cmd.c");
+	char	*signon = ReadSource (dir, "hexen2/host_signon.inc");
 	char	*parse = ReadSource (dir, "hexen2/cl_parse.c");
 	char	*sbar = ReadSource (dir, "hexen2/sbar.c");
 	char	*rmisc = ReadSource (dir, "hexen2/gl_rmisc.c");
@@ -247,10 +248,9 @@ static void TestSites (const char *dir)
 	       "the listen server sends changes before flushing");
 	CHECK (Contains (dhost, NULL, "SV_UpdateQuakeStats ();\n\tSV_SendClientMessagesQuake ();"),
 	       "h2ded sends changes before flushing");
-	CHECK (Contains (cmd, "STAT_MONSTERS", "SV_SpawnQuakeStats (host_client);"),
-	       "the listen server sends every stat at spawn");
-	CHECK (Contains (dcmd, "STAT_MONSTERS", "SV_SpawnQuakeStats (host_client);"),
-	       "h2ded sends every stat at spawn");
+	CHECK (Contains (cmd, NULL, "host_signon.inc") && Contains (dcmd, NULL, "host_signon.inc") &&
+	       Contains (signon, "STAT_MONSTERS", "SV_SpawnQuakeStats (host_client);"),
+	       "both H2 hosts send every stat at spawn");
 	CHECK (Contains (parse, "case svc_updatestat:", "SbarQ_StatChanged (i, old, cl.stats[i]);"),
 	       "the client tells the Quake HUD about each stat");
 	CHECK (Contains (sv, NULL, "progs == pr_qplayer_image"),
@@ -280,6 +280,7 @@ static void TestSites (const char *dir)
 	free (dhost);
 	free (cmd);
 	free (dcmd);
+	free (signon);
 	free (parse);
 	free (sbar);
 	free (rmisc);
