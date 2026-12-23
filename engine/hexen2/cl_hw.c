@@ -987,8 +987,9 @@ static void HWCL_ParseStaticSound (void)
 	attenuation = MSG_ReadByte ();
 	if (!msg_badread && sound_num > 0 && sound_num < MAX_SOUNDS &&
 			cl.sound_precache[sound_num])
-		S_StaticSound (cl.sound_precache[sound_num], origin, volume / 255.0f,
-				attenuation / 32.0f);
+		/* PF_ambientsound encodes both bytes in S_StaticSound's units:
+		 * volume is already 0..255 and attenuation is 64ths. */
+		S_StaticSound (cl.sound_precache[sound_num], origin, volume, attenuation);
 }
 
 static void HWCL_ParsePlaque (void)

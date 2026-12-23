@@ -165,12 +165,69 @@ static void packet_baselines (void)
 	assert(msg_badread && msg_readcount == 16 && !linked && cl.num_statics == 1);
 }
 
+static int sound_calls;
+static sfx_t *sound_sfx;
+static vec3_t sound_origin;
+static float sound_vol, sound_atten;
+static sfx_t test_sfx;
+
+void S_StaticSound (sfx_t *sfx, vec3_t origin, float vol, float attenuation)
+{
+	sound_calls++;
+	sound_sfx = sfx;
+	memcpy (sound_origin, origin, sizeof (vec3_t));
+	sound_vol = vol;
+	sound_atten = attenuation;
+}
+
+static void packet_begin (byte *data, int len)
+{
+	net_message.data = data;
+	net_message.cursize = len;
+	MSG_BeginReading ();
+	sound_calls = 0;
+	sound_sfx = NULL;
+	sound_vol = sound_atten = -1;
+}
+
+static void put_short (byte *buf, int *n, unsigned value)
+{
+	buf[(*n)++] = (byte) value;
+	buf[(*n)++] = (byte) (value >> 8);
+}
+
+static void test_hw_sound_units (void)
+{
+	const int volumes[] = {0, 1, 128, 255};
+	const int attenuations[] = {0, 32, 64, 255};
+	byte buf[16];
+
+	cl.sound_precache[5] = &test_sfx;
+	for (unsigned v = 0; v < sizeof(volumes) / sizeof(*volumes); v++)
+		for (unsigned a = 0; a < sizeof(attenuations) / sizeof(*attenuations); a++) {
+			int n = 0;
+			put_short (buf, &n, 64);
+			put_short (buf, &n, (unsigned short) -128);
+			put_short (buf, &n, 192);
+			buf[n++] = 5;
+			buf[n++] = volumes[v];
+			buf[n++] = attenuations[a];
+			packet_begin (buf, n);
+			HWCL_ParseStaticSound ();
+			assert (!msg_badread && msg_readcount == n && sound_calls == 1);
+			assert (sound_sfx == &test_sfx);
+			assert (sound_origin[0] == 8 && sound_origin[1] == -16 && sound_origin[2] == 24);
+			assert (sound_vol == volumes[v] && sound_atten == attenuations[a]);
+		}
+}
+
 int main (void)
 {
 	const int h2[] = {18, 19, 20, 21, 100};
 	const int hw[] = {24, 25, 26, 100};
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
+	test_hw_sound_units ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];
 		for (int opt = 0; opt <= 1; opt++) {
