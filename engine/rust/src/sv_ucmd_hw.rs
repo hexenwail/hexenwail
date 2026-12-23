@@ -295,41 +295,13 @@ unsafe fn facts() -> &'static TargetFacts {
     &*ptr::addr_of!(SvUcmdHw_TargetFacts)
 }
 
-#[inline(always)]
-unsafe fn at<T>(base: *mut u8, offset: usize) -> *mut T {
-    base.wrapping_add(offset).cast::<T>()
-}
-
-#[inline(always)]
-unsafe fn host() -> *mut u8 {
-    *facts().host_client
-}
-
-#[inline(always)]
-unsafe fn player() -> *mut u8 {
-    *facts().sv_player
-}
+#[path = "sv_command_fields_hw.rs"]
+mod fields;
+use fields::{at, client, edict_of, edict_to_prog, host, int_of, player};
 
 #[inline(always)]
 unsafe fn message(cl: *mut u8) -> *mut SizeBufC {
     at(cl, facts().message)
-}
-
-#[inline(always)]
-unsafe fn int_of(cl: *mut u8, offset: usize) -> c_int {
-    *at::<c_int>(cl, offset)
-}
-
-#[inline(always)]
-unsafe fn client(i: c_int) -> *mut u8 {
-    let f = facts();
-    f.clients.wrapping_add(i as usize * f.client_size)
-}
-
-/// EDICT_TO_PROG: the byte offset from sv.edicts, as the C's int.
-#[inline(always)]
-unsafe fn prog(e: *mut u8) -> c_int {
-    (e as isize).wrapping_sub(*facts().edicts as isize) as c_int
 }
 
 /// `atoi (Cmd_Argv (n))`
@@ -380,7 +352,7 @@ unsafe fn new_f() {
     MSG_WriteString(out(), gamedir);
 
     let hc = host();
-    let mut playernum = NUM_FOR_EDICT(*at::<*mut u8>(hc, f.edict)) - 1;
+    let mut playernum = NUM_FOR_EDICT(edict_of(hc)) - 1;
     if int_of(host(), f.spectator) != 0 {
         playernum |= 128;
     }
@@ -541,7 +513,7 @@ unsafe fn spawn_f() {
     }
 
     // set up the edict
-    let ent = *at::<*mut u8>(host(), f.edict);
+    let ent = edict_of(host());
     let fields = *at::<c_int>((*f.progs).cast_mut(), f.entityfields);
     memset(ent.add(f.v_entvars).cast(), 0, fields.wrapping_mul(4) as isize as usize);
     *at::<c_float>(ent, f.v_colormap) = NUM_FOR_EDICT(ent) as c_float;
@@ -639,7 +611,7 @@ unsafe fn copy_parms() {
 unsafe fn run_qc(func: *const *mut c_int, name: &CStr) {
     let f = facts();
     **f.g_time = *f.time as c_float;
-    **f.g_self = prog(player());
+    **f.g_self = edict_to_prog(player());
     PR_ExecuteProgram(**func, name.as_ptr());
 }
 
@@ -658,7 +630,7 @@ unsafe fn begin_f() {
             copy_parms();
             // call the spawn function
             **f.g_time = *f.time as c_float;
-            **f.g_self = prog(player());
+            **f.g_self = edict_to_prog(player());
             PR_ExecuteProgram(*f.spectator_connect, c"SpectatorConnect".as_ptr());
         }
     } else {
@@ -920,8 +892,8 @@ unsafe fn say(team: bool) {
                 let t2 = Info_ValueForKey(at(cl, f.userinfo), c"team".as_ptr());
                 let hc = host();
                 if *f.dm_mode == f.dm_siege && !(*f.g_def_losses).is_null() {
-                    let my_skin = *at::<c_float>(*at::<*mut u8>(hc, f.edict), f.v_skin);
-                    let their_skin = *at::<c_float>(*at::<*mut u8>(cl, f.edict), f.v_skin);
+                    let my_skin = *at::<c_float>(edict_of(hc), f.v_skin);
+                    let their_skin = *at::<c_float>(edict_of(cl), f.v_skin);
                     // noteam players can team chat with each other,
                     // cannot recieve team chat of other players
                     if (my_skin == 102.0 && their_skin != 102.0) || (their_skin == 102.0 && my_skin != 102.0) {
@@ -1098,7 +1070,7 @@ static UCMDS: [(&CStr, unsafe fn()); 18] = [
 pub unsafe extern "C" fn SV_ExecuteUserCommand(s: *const c_char) {
     let f = facts();
     Cmd_TokenizeString(s);
-    *f.sv_player = *at::<*mut u8>(host(), f.edict);
+    *f.sv_player = edict_of(host());
 
     SV_BeginRedirect(f.rd_client);
 
@@ -1136,7 +1108,7 @@ pub unsafe extern "C" fn SV_ExecuteClientMessage(cl: *mut u8) {
     *at::<c_float>(frame, f.ping_time) = -1.0;
 
     *f.host_client = cl;
-    *f.sv_player = *at::<*mut u8>(cl, f.edict);
+    *f.sv_player = edict_of(cl);
 
     // mark time so clients will know how much to predict
     // other players
@@ -1182,7 +1154,7 @@ pub unsafe extern "C" fn SV_ExecuteClientMessage(cl: *mut u8) {
             }
         } else if c == f.clc_inv_select {
             let item = MSG_ReadByte();
-            *at::<c_float>(*at::<*mut u8>(cl, f.edict), f.v_inventory) = item as c_float;
+            *at::<c_float>(edict_of(cl), f.v_inventory) = item as c_float;
         } else if c == f.clc_get_effect {
             let c = MSG_ReadByte();
             if c >= 0

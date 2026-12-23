@@ -50,7 +50,7 @@ mutants=(
 	'KILL|spectators announce their drop|s/    if int_of\(host\(\), f\.spectator\) == 0 \{\n        SV_BroadcastPrintf/    if int_of(host(), f.spectator) != 0 {\n        SV_BroadcastPrintf/'
 	'KILL|ptrack off by one|s/f\.spec_track\) = i \+ 1;/f.spec_track) = i;/'
 	'KILL|setinfo sets privileged keys|s/if \*Cmd_Argv\(1\) == b.\*. as c_char \{/if false {/'
-	'KILL|string commands keep the old sv_player|s/    \*f\.sv_player = \*at::<\*mut u8>\(host\(\), f\.edict\);\n\n    SV_BeginRedirect/    SV_BeginRedirect/'
+	'KILL|string commands keep the old sv_player|s/    \*f\.sv_player = edict_of\(host\(\)\);\n\n    SV_BeginRedirect/    SV_BeginRedirect/'
 	'KILL|siege team without the siege progs check|s/    if \*f\.dm_mode == f\.dm_siege \&\& !\(\*f\.g_def_losses\)\.is_null\(\) \{\n        \*at/    if *f.dm_mode == f.dm_siege {\n        *at/'
 	'KILL|spectator spot search from the first non-client|s/let mut i = f\.max_clients - 1;/let mut i = f.max_clients + 1;/'
 	'KILL|team chat reaches spectators|s/strcmp\(t1\.as_ptr\(\), t2\) != 0 \|\| int_of\(cl, f\.spectator\) != 0/strcmp(t1.as_ptr(), t2) != 0/'
