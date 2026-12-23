@@ -89,13 +89,13 @@ pub mod huffman;
 #[cfg(feature = "wad")]
 pub mod wad;
 
-// Server features also build independently of the world ABI.
+// Prediction and server features also build independently of the world ABI.
 #[cfg(any(
     feature = "world_hull",
+    feature = "pmove",
     feature = "sv_multicast_hw",
     feature = "sv_spawn_hw",
     feature = "sv_main_hw",
-    feature = "sv_user_hw",
     feature = "sv_send_hw",
     feature = "sv_ccmds_hw",
     feature = "sv_ucmd_hw",

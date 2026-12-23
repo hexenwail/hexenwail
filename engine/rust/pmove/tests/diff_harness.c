@@ -8,6 +8,7 @@
 #ifdef H2W_INTEGRATED
 #include "../../../hexenworld/shared/pmove.h"
 #endif
+#include <math.h>
 #include <stdarg.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -270,6 +271,14 @@ static void collision (void)
 	start.origin[0] = -0.01f; /* truncation puts the player inside the box */
 	step ((pm_usercmd_t){ .msec = 0 });
 	CHECK (pmove.origin[0] < -0.125f);
+	/* The scaled coordinate reaches the signed int boundary at 2^28.
+	 * Compare the native cast with C rather than assuming a fixed overflow result. */
+	static const float edge[] = {0x1.fffffep27f, 0x1p28f, -0x1p28f, -0x1.000002p28f, NAN};
+	for (size_t i = 0; i < sizeof (edge) / sizeof (edge[0]); i++) {
+		scene ("nudge conversion boundary");
+		start.origin[0] = edge[i];
+		step ((pm_usercmd_t){ .msec = 0 });
+	}
 	scene ("trapped");
 	box (0, 0, 0, 8, 32, 128);
 	start.origin[2] = 11.7f;

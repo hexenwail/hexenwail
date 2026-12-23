@@ -12,6 +12,7 @@
 use core::ffi::c_int;
 use core::mem::{align_of, offset_of, size_of};
 
+use crate::c_cast::cvt_c;
 use crate::mathlib::{AngleVectors, Vec3};
 use crate::movement::{self, advance, dot, length, normalize, slide_velocity};
 use crate::msg_io::UsercmdC;
@@ -404,18 +405,7 @@ unsafe fn check_water_jump(forward: Vec3) {
 
 unsafe fn nudge_position() {
     let base = pmove.origin;
-    let mut point = base.map(|x| {
-        let scaled = x * 8.0;
-        // Match the x86 C cast (cvttss2si) on non-representable inputs.
-        let units = if cfg!(any(target_arch = "x86", target_arch = "x86_64"))
-            && (scaled.is_nan() || scaled >= 2147483648.0)
-        {
-            c_int::MIN
-        } else {
-            scaled as c_int
-        };
-        units as f32 * 0.125
-    });
+    let mut point = base.map(|x| cvt_c(x * 8.0) as f32 * 0.125);
     point[2] = (point[2] as f64 + 0.124) as f32;
     if PM_TestPlayerPosition(point.as_ptr()) != 0 {
         pmove.origin = point;
