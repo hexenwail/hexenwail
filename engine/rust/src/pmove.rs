@@ -14,7 +14,7 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::c_cast::cvt_c;
 use crate::mathlib::Vec3;
-use crate::movement::{self, advance, basis, dot, length_f32, normalize, slide_velocity, wish_velocity};
+use crate::movement::{self, advance, basis, dot, length_f32, normalize, wish_velocity, Slide};
 use crate::msg_io::UsercmdC;
 use crate::pmovetst::{
     layout, player_mins, Physent, PmTrace, CONTENTS_EMPTY, CONTENTS_SOLID,
@@ -28,7 +28,6 @@ const CONTENTS_WATER: c_int = -3;
 const CONTENTS_SLIME: c_int = -4;
 const BUTTON_JUMP: c_int = 2;
 const STEP_SIZE: f32 = 18.0;
-const MAX_BUMPS: usize = 4;
 
 #[repr(C)]
 pub(super) struct PlayerMoveState {
@@ -97,13 +96,11 @@ unsafe fn touch(ent: c_int) {
 }
 
 // PM_FlyMove: the collision slide shared by all non-spectator movement.
-unsafe fn slide_move(mut time_left: f32) {
+unsafe fn slide_move(dt: f32) {
     let original = pmove.velocity;
-    // One new plane at most per bump, reset whenever we cover distance.
-    let mut planes = [[0.0; 3]; MAX_BUMPS];
-    let mut count = 0;
-    for _ in 0..MAX_BUMPS {
-        let end = advance(pmove.origin, time_left, pmove.velocity);
+    let mut slide = Slide::new(dt);
+    for _ in 0..Slide::BUMPS {
+        let end = slide.endpoint(pmove.origin, pmove.velocity);
         let hit = trace(pmove.origin, end);
         if trapped(&hit) {
             pmove.velocity = [0.0; 3];
@@ -111,16 +108,12 @@ unsafe fn slide_move(mut time_left: f32) {
         }
         if hit.fraction > 0.0 {
             pmove.origin = hit.endpos;
-            count = 0;
         }
         if hit.fraction == 1.0 {
             break;
         }
         touch(hit.ent);
-        time_left -= time_left * hit.fraction;
-        planes[count] = hit.plane.normal;
-        count += 1;
-        pmove.velocity = slide_velocity(original, &planes[..count], None).unwrap_or([0.0; 3]);
+        pmove.velocity = slide.clip(hit.fraction, hit.plane.normal, original, None).unwrap_or([0.0; 3]);
         if dot(pmove.velocity, original) <= 0.0 {
             pmove.velocity = [0.0; 3];
             break;
