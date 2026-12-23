@@ -231,6 +231,37 @@ pub struct Trace<E = *mut core::ffi::c_void> {
     pub ent: E,
 }
 
+#[cfg(any(feature = "world_move", feature = "pmovetst"))]
+impl<E> Trace<E> {
+    // A hull starts solid until the walk finds open space. The caller seeds
+    // the world endpoint and chooses the entity representation.
+    #[inline]
+    pub(crate) fn sweep(endpos: Vec3, ent: E) -> Self {
+        Self {
+            allsolid: 1,
+            startsolid: 0,
+            inopen: 0,
+            inwater: 0,
+            fraction: 1.0,
+            endpos,
+            plane: TracePlane { normal: [0.0; 3], dist: 0.0 },
+            ent,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn rotate_impact(&mut self, angles: Option<Vec3>) {
+        if self.fraction == 1.0 {
+            return;
+        }
+        if let Some(angles) = angles {
+            let rotate = crate::movement::rotation(angles.map(|x| -x));
+            self.endpos = rotate(self.endpos);
+            self.plane.normal = rotate(self.plane.normal);
+        }
+    }
+}
+
 extern "C" {
     /// The real function behind Con_DPrintf, in every target.
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);

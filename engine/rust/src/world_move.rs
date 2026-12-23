@@ -39,10 +39,10 @@
 
 use core::ffi::{c_char, c_int, c_void};
 
-use crate::movement::{rotate_pair, rotated};
+use crate::movement::{local_segment, trace_angles};
 use crate::world_hull::{facts, flags, prog_to_edict, v, World_SvEdicts, SV_HullForEntity};
 use crate::world_link::{areanodes, AreaNode};
-use crate::world_trace::{Hull, Trace, TracePlane, SV_HullPointContents, SV_RecursiveHullCheck};
+use crate::world_trace::{Hull, Trace, SV_HullPointContents, SV_RecursiveHullCheck};
 
 /// common/bspfile.h.
 const CONTENTS_WATER: c_int = -3;
@@ -91,20 +91,6 @@ pub(crate) unsafe fn world_hull(i: usize) -> *mut Hull {
         .cast::<Hull>()
 }
 
-/// A zero trace_t, as `memset (&trace, 0, sizeof(trace_t))` leaves it.
-fn zero_trace() -> Trace {
-    Trace {
-        allsolid: 0,
-        startsolid: 0,
-        inopen: 0,
-        inwater: 0,
-        fraction: 0.0,
-        endpos: [0.0; 3],
-        plane: TracePlane { normal: [0.0; 3], dist: 0.0 },
-        ent: core::ptr::null_mut(),
-    }
-}
-
 /// `int SV_PointContents (vec3_t p)`.
 #[no_mangle]
 pub unsafe extern "C" fn SV_PointContents(p: *mut f32) -> c_int {
@@ -150,34 +136,21 @@ unsafe fn sv_clip_move_to_entity(
 ) -> Trace {
     let f = facts();
     let mut offset = [0.0f32; 3];
-    let mut start_l = [0.0f32; 3];
-    let mut end_l = [0.0f32; 3];
-
-    // fill in a default trace
-    let mut trace = zero_trace();
-    trace.fraction = 1.0;
-    trace.allsolid = 1;
-    for i in 0..3 {
-        trace.endpos[i] = *end.add(i);
-    }
+    let mut trace = Trace::sweep(*end.cast::<[f32; 3]>(), core::ptr::null_mut());
 
     // get the clipping hull
     let hull = SV_HullForEntity(ent, mins, maxs, offset.as_mut_ptr(), move_ent);
 
-    for i in 0..3 {
-        start_l[i] = *start.add(i) - offset[i];
-    }
-    for i in 0..3 {
-        end_l[i] = *end.add(i) - offset[i];
-    }
-
-    let angles = v(ent, f.v_angles).cast::<[f32; 3]>();
-    let is_bsp = *v(ent, f.v_solid) == f.solid_bsp as f32;
-
-    // rotate start and end into the models frame of reference
-    if is_bsp && rotated(*angles) {
-        rotate_pair(*angles, &mut start_l, &mut end_l);
-    }
+    let model_angles = || {
+        if *v(ent, f.v_solid) == f.solid_bsp as f32 {
+            trace_angles(*v(ent, f.v_angles).cast::<[f32; 3]>())
+        } else {
+            None
+        }
+    };
+    let (mut start_l, mut end_l) = local_segment(
+        *start.cast::<[f32; 3]>(), *end.cast::<[f32; 3]>(), offset, model_angles(),
+    );
 
     // trace a line through the apropriate clipping hull
     SV_RecursiveHullCheck(hull, (*hull).firstclipnode, 0.0, 1.0, start_l.as_mut_ptr(), end_l.as_mut_ptr(), &mut trace);
@@ -187,10 +160,7 @@ unsafe fn sv_clip_move_to_entity(
         trace.fraction = 0.0;
     }
 
-    // rotate endpos back to world frame of reference
-    if *v(ent, f.v_solid) == f.solid_bsp as f32 && rotated(*angles) && trace.fraction != 1.0 {
-        rotate_pair((*angles).map(|x| -x), &mut trace.endpos, &mut trace.plane.normal);
-    }
+    trace.rotate_impact(model_angles());
 
     // fix trace up by the offset
     if trace.fraction != 1.0 {
@@ -403,31 +373,21 @@ pub unsafe extern "C" fn SV_Move(
     passedict: *mut u8,
 ) -> Trace {
     let f = facts();
-    // `memset (&clip, 0, sizeof (moveclip_t));`
+    MOVE_TYPE = type_;
+    let trace = sv_clip_move_to_entity(World_SvEdicts(), start, mins, maxs, end, passedict);
     let mut clip = MoveClip {
         boxmins: [0.0; 3],
         boxmaxs: [0.0; 3],
-        mins: core::ptr::null_mut(),
-        maxs: core::ptr::null_mut(),
+        mins,
+        maxs,
         mins2: [0.0; 3],
         maxs2: [0.0; 3],
-        start: core::ptr::null_mut(),
-        end: core::ptr::null_mut(),
-        trace: zero_trace(),
-        type_: 0,
-        passedict: core::ptr::null_mut(),
+        start,
+        end,
+        trace,
+        type_,
+        passedict,
     };
-
-    MOVE_TYPE = type_;
-    // clip to world
-    clip.trace = sv_clip_move_to_entity(World_SvEdicts(), start, mins, maxs, end, passedict);
-
-    clip.start = start;
-    clip.end = end;
-    clip.mins = mins;
-    clip.maxs = maxs;
-    clip.type_ = type_;
-    clip.passedict = passedict;
 
     if type_ == f.move_missile || type_ == f.move_phase {
         // Larger for projectiles against monsters

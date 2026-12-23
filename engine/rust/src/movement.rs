@@ -106,11 +106,6 @@ pub(super) fn accelerate(v: &mut Vec3, dir: Vec3, add: f32, amount: f32) -> bool
 }
 
 #[cfg(any(feature = "world_move", feature = "pmovetst"))]
-pub(super) fn rotated(angles: Vec3) -> bool {
-    angles.iter().any(|a| a.abs() > 1.0)
-}
-
-#[cfg(any(feature = "world_move", feature = "pmovetst"))]
 #[inline]
 pub(super) fn rotation(angles: Vec3) -> impl Fn(Vec3) -> Vec3 {
     let (forward, right, up) = basis(angles);
@@ -118,10 +113,22 @@ pub(super) fn rotation(angles: Vec3) -> impl Fn(Vec3) -> Vec3 {
 }
 
 #[cfg(any(feature = "world_move", feature = "pmovetst"))]
-pub(super) fn rotate_pair(angles: Vec3, a: &mut Vec3, b: &mut Vec3) {
-    let rotate = rotation(angles);
-    *a = rotate(*a);
-    *b = rotate(*b);
+#[inline]
+pub(super) fn local_segment(start: Vec3, end: Vec3, offset: Vec3, angles: Option<Vec3>) -> (Vec3, Vec3) {
+    let from = core::array::from_fn(|i| start[i] - offset[i]);
+    let to = core::array::from_fn(|i| end[i] - offset[i]);
+    if let Some(angles) = angles {
+        let rotate = rotation(angles);
+        (rotate(from), rotate(to))
+    } else {
+        (from, to)
+    }
+}
+
+#[cfg(any(feature = "world_move", feature = "pmovetst"))]
+#[inline]
+pub(super) fn trace_angles(angles: Vec3) -> Option<Vec3> {
+    angles.iter().any(|a| a.abs() > 1.0).then_some(angles)
 }
 
 #[cfg(any(feature = "sv_phys", feature = "pmove"))]
