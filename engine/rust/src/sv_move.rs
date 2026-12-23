@@ -71,7 +71,7 @@ use crate::mathlib::anglemod;
 use crate::c_cast::cvt_c;
 use crate::movement::STEP_SIZE;
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
-use crate::world_link::SV_LinkEdict;
+use crate::world_link::{link_edict, VmResult};
 use crate::world_move::{world_hull, SV_Move, SV_PointContents};
 use crate::world_trace::{Trace, CONTENTS_EMPTY, CONTENTS_SOLID, SV_HullPointContents};
 
@@ -305,10 +305,9 @@ unsafe fn move_ent(ent: *mut u8, start: *mut f32, end: *mut f32) -> Trace {
     SV_Move(start, v(ent, f.v_mins), v(ent, f.v_maxs), end, 0, ent)
 }
 
-/// `qboolean SV_movestep (edict_t *ent, vec3_t move, qboolean relink,
-/// qboolean noenemy, qboolean set_trace)`.
-#[no_mangle]
-pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_int, noenemy: c_int, set_trace: c_int) -> c_int {
+crate::vm_export!(SV_movestep, Move_TryStep, move_step(ent: *mut u8, move_: *mut f32, relink: c_int, noenemy: c_int, set_trace: c_int) -> c_int);
+
+pub(crate) unsafe fn move_step(ent: *mut u8, move_: *mut f32, relink: c_int, noenemy: c_int, set_trace: c_int) -> VmResult<c_int> {
     let f = facts();
     let origin = v(ent, f.v_origin);
     let mut oldorg = [0.0f32; 3];
@@ -371,7 +370,7 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
                     }
                     if trace.fraction < 1.0 || SV_PointContents(trace.endpos.as_mut_ptr()) == CONTENTS_EMPTY {
                         SV_DebugMoveStep_Log(ent, &trace, c"swim monster left water (frac=%.2f)".as_ptr(), trace.fraction as f64);
-                        return 0; // swim monster left water
+                        return Ok(0); // swim monster left water
                     }
                 } else {
                     trace = move_ent(ent, origin, neworg.as_mut_ptr());
@@ -395,15 +394,15 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
                 #[cfg(feature = "world_trace_hw")]
                 if (flags(ent) & f.fl_swim) != 0 && SV_PointContents(trace.endpos.as_mut_ptr()) == CONTENTS_EMPTY {
                     SV_DebugMoveStep_Log(ent, &trace, c"swim monster left water (frac=%.2f)".as_ptr(), trace.fraction as f64);
-                    return 0; // swim monster left water
+                    return Ok(0); // swim monster left water
                 }
                 for k in 0..3 {
                     *origin.add(k) = trace.endpos[k];
                 }
                 if relink != 0 {
-                    SV_LinkEdict(ent, 1);
+                    link_edict(ent, 1)?;
                 }
-                return 1;
+                return Ok(1);
             }
 
             if noenemy != 0 || enemy == World_SvEdicts() {
@@ -412,7 +411,7 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
         }
 
         SV_DebugMoveStep_Log(ent, &trace, c"flier blocked (frac=%.2f)".as_ptr(), trace.fraction as f64);
-        return 0;
+        return Ok(0);
     }
 
     // push down from a step height above the wished position
@@ -439,7 +438,7 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
             neworg[2] as f64,
         );
         SV_DebugMoveStep_DumpMovers(neworg.as_ptr());
-        return 0;
+        return Ok(0);
     }
 
     if trace.startsolid != 0 {
@@ -463,7 +462,7 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
                 neworg[2] as f64,
             );
             SV_DebugMoveStep_DumpMovers(neworg.as_ptr());
-            return 0;
+            return Ok(0);
         }
     }
     if trace.fraction == 1.0 {
@@ -473,10 +472,10 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
                 *origin.add(k) = *origin.add(k) + *move_.add(k);
             }
             if relink != 0 {
-                SV_LinkEdict(ent, 1);
+                link_edict(ent, 1)?;
             }
             *v(ent, f.v_flags) = (flags(ent) & !f.fl_onground) as f32;
-            return 1;
+            return Ok(1);
         }
 
         SV_DebugMoveStep_Log(
@@ -487,7 +486,7 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
             *move_.add(1) as f64,
             *move_.add(2) as f64,
         );
-        return 0; // walked off an edge
+        return Ok(0); // walked off an edge
     }
 
     // check point traces down for dangling corners
@@ -500,16 +499,16 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
             // entity had floor mostly pulled out from underneath it and is
             // trying to correct
             if relink != 0 {
-                SV_LinkEdict(ent, 1);
+                link_edict(ent, 1)?;
             }
-            return 1;
+            return Ok(1);
         }
 
         SV_DebugMoveStep_Log(ent, &trace, c"CheckBottom failed at landing pos (groundent above)".as_ptr());
         for k in 0..3 {
             *origin.add(k) = oldorg[k];
         }
-        return 0;
+        return Ok(0);
     }
 
     if (flags(ent) & f.fl_partialground) != 0 {
@@ -519,13 +518,13 @@ pub unsafe extern "C" fn SV_movestep(ent: *mut u8, move_: *mut f32, relink: c_in
 
     // the move is ok
     if relink != 0 {
-        SV_LinkEdict(ent, 1);
+        link_edict(ent, 1)?;
     }
-    1
+    Ok(1)
 }
 
 /// `static qboolean SV_StepDirection (edict_t *ent, float yaw, float dist)`.
-unsafe fn sv_step_direction(ent: *mut u8, yaw: f32, dist: f32) -> c_int {
+unsafe fn sv_step_direction(ent: *mut u8, yaw: f32, dist: f32) -> VmResult<c_int> {
     let f = facts();
     let origin = v(ent, f.v_origin);
 
@@ -548,7 +547,7 @@ unsafe fn sv_step_direction(ent: *mut u8, yaw: f32, dist: f32) -> c_int {
     #[cfg(feature = "world_trace_hw")]
     let set_trace_plane: c_int = 0;
 
-    if SV_movestep(ent, move_.as_mut_ptr(), 0, 0, set_trace_plane) != 0 {
+    if move_step(ent, move_.as_mut_ptr(), 0, 0, set_trace_plane)? != 0 {
         let delta = *v(ent, f.v_angles).add(YAW) - *v(ent, f.v_ideal_yaw);
         if delta > 45.0 && delta < 315.0 {
             // not turned far enough, so don't take the step
@@ -556,12 +555,11 @@ unsafe fn sv_step_direction(ent: *mut u8, yaw: f32, dist: f32) -> c_int {
                 *origin.add(k) = oldorigin[k];
             }
         }
-        SV_LinkEdict(ent, 1);
-        return 1;
+        link_edict(ent, 1)?;
+        return Ok(1);
     }
-    SV_LinkEdict(ent, 1);
-
-    0
+    link_edict(ent, 1)?;
+    Ok(0)
 }
 
 /// `static void SV_FixCheckBottom (edict_t *ent)`.
@@ -571,7 +569,7 @@ unsafe fn sv_fix_check_bottom(ent: *mut u8) {
 }
 
 /// `static void SV_NewChaseDir (edict_t *actor, edict_t *enemy, float dist)`.
-unsafe fn sv_new_chase_dir(actor: *mut u8, enemy: *mut u8, dist: f32) {
+unsafe fn sv_new_chase_dir(actor: *mut u8, enemy: *mut u8, dist: f32) -> VmResult<()> {
     let f = facts();
     let mut d = [0.0f32; 3];
 
@@ -609,8 +607,8 @@ unsafe fn sv_new_chase_dir(actor: *mut u8, enemy: *mut u8, dist: f32) {
             215.0
         };
 
-        if tdir != turnaround && sv_step_direction(actor, tdir, dist) != 0 {
-            return;
+        if tdir != turnaround && sv_step_direction(actor, tdir, dist)? != 0 {
+            return Ok(());
         }
     }
 
@@ -621,40 +619,40 @@ unsafe fn sv_new_chase_dir(actor: *mut u8, enemy: *mut u8, dist: f32) {
         d[2] = tdir;
     }
 
-    if d[1] != DI_NODIR && d[1] != turnaround && sv_step_direction(actor, d[1], dist) != 0 {
-        return;
+    if d[1] != DI_NODIR && d[1] != turnaround && sv_step_direction(actor, d[1], dist)? != 0 {
+        return Ok(());
     }
 
-    if d[2] != DI_NODIR && d[2] != turnaround && sv_step_direction(actor, d[2], dist) != 0 {
-        return;
+    if d[2] != DI_NODIR && d[2] != turnaround && sv_step_direction(actor, d[2], dist)? != 0 {
+        return Ok(());
     }
 
     // there is no direct path to the player, so pick another direction
-    if olddir != DI_NODIR && sv_step_direction(actor, olddir, dist) != 0 {
-        return;
+    if olddir != DI_NODIR && sv_step_direction(actor, olddir, dist)? != 0 {
+        return Ok(());
     }
 
     if (rand() & 1) != 0 {
         // randomly determine direction of search
         let mut tdir: f32 = 0.0;
         while tdir <= 315.0 {
-            if tdir != turnaround && sv_step_direction(actor, tdir, dist) != 0 {
-                return;
+            if tdir != turnaround && sv_step_direction(actor, tdir, dist)? != 0 {
+                return Ok(());
             }
             tdir += 45.0;
         }
     } else {
         let mut tdir: f32 = 315.0;
         while tdir >= 0.0 {
-            if tdir != turnaround && sv_step_direction(actor, tdir, dist) != 0 {
-                return;
+            if tdir != turnaround && sv_step_direction(actor, tdir, dist)? != 0 {
+                return Ok(());
             }
             tdir -= 45.0;
         }
     }
 
-    if turnaround != DI_NODIR && sv_step_direction(actor, turnaround, dist) != 0 {
-        return;
+    if turnaround != DI_NODIR && sv_step_direction(actor, turnaround, dist)? != 0 {
+        return Ok(());
     }
 
     *v(actor, f.v_ideal_yaw) = olddir; // can't move
@@ -664,6 +662,7 @@ unsafe fn sv_new_chase_dir(actor: *mut u8, enemy: *mut u8, dist: f32) {
     if SV_CheckBottom(actor) == 0 {
         sv_fix_check_bottom(actor);
     }
+    Ok(())
 }
 
 /// `static qboolean SV_CloseEnough (edict_t *ent, edict_t *goal, float dist)`.
@@ -680,9 +679,9 @@ unsafe fn sv_close_enough(ent: *mut u8, goal: *mut u8, dist: f32) -> bool {
     true
 }
 
-/// `void SV_MoveToGoal (void)`: the movetogoal builtin.
-#[no_mangle]
-pub unsafe extern "C" fn SV_MoveToGoal() {
+crate::vm_export!(SV_MoveToGoal, Move_TryMoveToGoal, move_to_goal());
+
+unsafe fn move_to_goal() -> VmResult<()> {
     let f = facts();
     let ent = prog_to_edict(*World_GlobalSelf()); // Entity moving
     let goal = prog_to_edict(*v(ent, f.v_goalentity).cast::<c_int>()); // its goalentity
@@ -702,7 +701,7 @@ pub unsafe extern "C" fn SV_MoveToGoal() {
     // If not onground, flying, or swimming, return 0
     if (flags(ent) & (f.fl_onground | f.fl_fly | f.fl_swim)) == 0 {
         *pr_globals.add(OFS_RETURN) = 0.0;
-        return;
+        return Ok(());
     }
 
     // if the next step hits the enemy, return immediately
@@ -711,27 +710,28 @@ pub unsafe extern "C" fn SV_MoveToGoal() {
         {
             *pr_globals.add(OFS_RETURN) = 0.0;
         }
-        return;
+        return Ok(());
     }
 
     // bump around...
     #[cfg(not(feature = "world_trace_hw"))]
     {
-        if sv_step_direction(ent, *v(ent, f.v_ideal_yaw), dist) == 0 {
+        if sv_step_direction(ent, *v(ent, f.v_ideal_yaw), dist)? == 0 {
             // Find a new direction to go in instead
-            sv_new_chase_dir(ent, goal, dist);
+            sv_new_chase_dir(ent, goal, dist)?;
             *pr_globals.add(OFS_RETURN) = 0.0;
         } else {
             if (rand() & 3) == 1 {
-                sv_new_chase_dir(ent, goal, dist);
+                sv_new_chase_dir(ent, goal, dist)?;
             }
             *pr_globals.add(OFS_RETURN) = 1.0;
         }
     }
     #[cfg(feature = "world_trace_hw")]
     {
-        if (rand() & 3) == 1 || sv_step_direction(ent, *v(ent, f.v_ideal_yaw), dist) == 0 {
-            sv_new_chase_dir(ent, goal, dist);
+        if (rand() & 3) == 1 || sv_step_direction(ent, *v(ent, f.v_ideal_yaw), dist)? == 0 {
+            sv_new_chase_dir(ent, goal, dist)?;
         }
     }
+    Ok(())
 }

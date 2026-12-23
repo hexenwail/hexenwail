@@ -118,6 +118,41 @@ pub mod world_trace;
 #[cfg(feature = "world_hull")]
 pub mod world_hull;
 
+// The live host still has a void, non-returning-on-error callback ABI.
+// The boundary harness has a fallible one. Both drive the same Rust
+// implementation; a cancelled call must never publish an output word.
+#[cfg(feature = "world_link")]
+macro_rules! vm_export {
+    ($old:ident, $checked:ident, $body:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?) => {
+        // Harness-only legacy adapter: production without vm_callbacks
+        // links only this shape, never a fallible alternate.
+        #[cfg(any(not(feature = "vm_callbacks"), feature = "vm_callbacks"))]
+        #[no_mangle]
+        pub unsafe extern "C" fn $old($($arg: $ty),*) $(-> $ret)? {
+            match $body($($arg),*) {
+                Ok(value) => value,
+                Err(_) => panic!("failed callback reached legacy wrapper"),
+            }
+        }
+
+        #[cfg(feature = "vm_callbacks")]
+        #[no_mangle]
+        pub unsafe extern "C" fn $checked($($arg: $ty,)* $(out: *mut $ret)?) -> core::ffi::c_int {
+            match $body($($arg),*) {
+                Err(_) => 1,
+                Ok(value) => {
+                    vm_export!(@publish value $(, out, $ret)?);
+                    0
+                }
+            }
+        }
+    };
+    (@publish $value:ident) => { let () = $value; };
+    (@publish $value:ident, $out:ident, $ret:ty) => { $out.write($value); };
+}
+#[cfg(feature = "world_link")]
+pub(crate) use vm_export;
+
 // world.c's area linking: the area nodes, link/unlink, the touch and leaf
 // walks (#455).
 #[cfg(feature = "world_link")]

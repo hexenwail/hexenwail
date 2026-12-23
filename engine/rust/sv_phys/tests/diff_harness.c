@@ -41,6 +41,9 @@
  */
 
 #include "quakedef.h"
+#ifdef VM_CALLBACKS
+#include "callback_test.h"
+#endif
 #include "world_target.h"
 #include "phys_target.h"
 
@@ -260,6 +263,23 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 	default: break;
 	}
 }
+
+#ifdef VM_CALLBACKS
+static func_t	fail_func;
+static int	attempts;
+
+int PR_TryExecuteProgram (func_t fnum, const char *name)
+{
+	if (fail_func)
+	{
+		attempts++;
+		if (fnum == fail_func)
+			return 1;
+	}
+	PR_ExecuteProgram (fnum, name);
+	return 0;
+}
+#endif
 
 static int	err_fd = -1;
 
@@ -1099,6 +1119,68 @@ static void flight_case (void)
 		report (n_cases, "flight", "velocity could not move the monster out of the wall");
 }
 
+#ifdef VM_CALLBACKS
+static void cancellation_cases (void)
+{
+	edict_t	*ent = &edicts[1], *world = &edicts[0], *trigger = &edicts[2];
+	int	result = -1;
+	vec3_t	push = {8, 0, 0};
+	trace_t	trace;
+
+	gen_world ();
+	gen_corner ();
+	SV_ClearWorld ();
+	sv.time = 1;
+	ent->v.solid = SOLID_BBOX;
+	ent->v.think = 10;
+	ent->v.nextthink = 1;
+	fail_func = ent->v.think;
+	attempts = 0;
+	if (Phys_TryRunThink (ent, &result) != 1 || attempts != 1 || result != -1 ||
+	    ent->v.nextthink != 0 || g.self != EDICT_TO_PROG (ent))
+		report (n_cases, "think", "failed think returned a normal alive/free result");
+
+	ent->v.touch = 11;
+	world->v.touch = 12;
+	g.self = g.other = -1;
+	fail_func = ent->v.touch;
+	attempts = 0;
+	if (Phys_TryImpact (ent, world) != 1 || attempts != 1 ||
+	    g.self != EDICT_TO_PROG (ent) || g.other != EDICT_TO_PROG (world))
+		report (n_cases, "impact", "continued past the first failing touch");
+
+	n_qc = 1;	/* The first touch succeeds without changing either edict. */
+	fail_func = world->v.touch;
+	attempts = 0;
+	if (Phys_TryImpact (ent, world) != 1 || attempts != 2 || n_qc != 2 ||
+	    g.self != EDICT_TO_PROG (world) || g.other != EDICT_TO_PROG (ent))
+		report (n_cases, "impact", "lost the second failing touch");
+
+	/* Hit the x = 64 wall. A failed impact must precede velocity clipping. */
+	VectorSet (ent->v.origin, 60, 0, 32);
+	VectorCopy (push, ent->v.velocity);
+	fail_func = ent->v.touch;
+	attempts = 0;
+	if (Phys_TryFlyMove (ent, 1, NULL, &result) != 1 || attempts != 1 ||
+	    result != -1 || ent->v.velocity[0] != 8 || ent->v.origin[0] <= 60)
+		report (n_cases, "fly", "continued sliding after a failed impact");
+
+	/* A trigger at the collision point runs before the wall impact. */
+	VectorSet (ent->v.origin, 60, 0, 32);
+	VectorSet (trigger->v.origin, 64, 0, 32);
+	trigger->v.solid = SOLID_TRIGGER;
+	trigger->v.touch = 13;
+	SV_LinkEdict (trigger, false);
+	fail_func = trigger->v.touch;
+	attempts = 0;
+	trace.fraction = -1;
+	if (Phys_TryPushEntity (ent, push, &trace) != 1 || attempts != 1 ||
+	    trace.fraction != -1 || g.self != EDICT_TO_PROG (trigger))
+		report (n_cases, "push", "continued to impact after a failed trigger");
+	fail_func = 0;
+}
+#endif
+
 static void floor_check (const char *name, long have, long want)
 {
 	if (have < want)
@@ -1150,6 +1232,9 @@ int main (void)
 			compare_case ();
 	}
 	flight_case ();
+#ifdef VM_CALLBACKS
+	cancellation_cases ();
+#endif
 
 	printf ("outcomes: calls by helper:");
 	for (k = 0; k < NKINDS; k++)

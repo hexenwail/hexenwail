@@ -39,6 +39,9 @@ case "$VARIANT" in
 		fixture=sv_phys_base_hw.c ;;
 	*) echo "error: VARIANT must be h2 or hw" >&2; exit 2 ;;
 esac
+if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
+	CDEFS+=(-DVM_CALLBACKS)
+fi
 
 rename() { # prefix
 	local s

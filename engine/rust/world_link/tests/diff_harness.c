@@ -53,6 +53,9 @@
  */
 
 #include "quakedef.h"
+#ifdef VM_CALLBACKS
+#include "callback_test.h"
+#endif
 #include "world_target.h"
 
 #include <signal.h>
@@ -293,6 +296,22 @@ static void move_edict (edict_t *e, uint32_t h)
 	e->v.origin[1] = (float) (int) ((h >> 12) % 257) - 128;
 }
 
+#ifdef VM_CALLBACKS
+static func_t fail_func;
+static int attempts;
+int PR_TryExecuteProgram (func_t fnum, const char *name)
+{
+	if (fail_func)
+	{
+		attempts++;
+		if (fnum == fail_func)
+			return 1;
+	}
+	PR_ExecuteProgram (fnum, name);
+	return 0;
+}
+#endif
+
 void PR_ExecuteProgram (func_t fnum, const char *funcname)
 {
 	call_t		*c;
@@ -503,6 +522,44 @@ static void floor_check (const char *name, long have, long want)
 	}
 }
 
+#ifdef VM_CALLBACKS
+static void cancellation_case (void)
+{
+	edict_t	*mover = &edicts[1], *first = &edicts[2], *later = &edicts[3];
+	int	i;
+
+	cur = &impl_rust;
+	gen_world ();
+	memset (edicts, 0, sizeof (edicts));
+	mover->v.solid = SOLID_BBOX;
+	mover->v.origin[0] = mover->v.origin[1] = mover->v.origin[2] = 0;
+	mover->v.mins[0] = mover->v.mins[1] = mover->v.mins[2] = -8;
+	mover->v.maxs[0] = mover->v.maxs[1] = mover->v.maxs[2] = 8;
+	for (i = 0; i < 2; i++)
+	{
+		edict_t	*e = i ? later : first;
+		e->v.solid = SOLID_TRIGGER;
+		e->v.origin[0] = e->v.origin[1] = e->v.origin[2] = 0;
+		e->v.mins[0] = e->v.mins[1] = e->v.mins[2] = -8;
+		e->v.maxs[0] = e->v.maxs[1] = e->v.maxs[2] = 8;
+		e->v.touch = 100 + i;
+	}
+	SV_ClearWorld ();
+	SV_LinkEdict (first, false);
+	SV_LinkEdict (later, false);
+	fail_func = 100;
+	attempts = 0;
+	if (World_TryLinkEdict (mover, true) != 1 || attempts != 1 ||
+	    WorldLink_WalkPending () != 0 ||
+	    g_self != EDICT_TO_PROG (first) || g_other != EDICT_TO_PROG (mover))
+		report (n_scen, "touch cancellation");
+	fail_func = 0;
+	attempts = 0;
+	if (World_TryLinkEdict (mover, true) != 0 || WorldLink_WalkPending () != 0)
+		report (n_scen, "touch recovery");
+}
+#endif
+
 int main (void)
 {
 	int	iw, i, nops;
@@ -624,6 +681,9 @@ int main (void)
 	floor_check ("a link of a freed entity", st_free, 500);
 	floor_check ("a link of the world entity", st_world, 200);
 
+#ifdef VM_CALLBACKS
+	cancellation_case ();
+#endif
 	if (n_fail)
 	{
 		printf ("world_link differential harness (%s): FAIL, %ld problem(s) in %ld scenarios\n",

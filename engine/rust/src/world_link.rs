@@ -80,7 +80,27 @@ extern "C" {
     fn World_GlobalTime() -> *mut f32;
 
     fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
+    #[cfg(feature = "vm_callbacks")]
+    fn PR_TryExecuteProgram(fnum: c_int, funcname: *const c_char) -> c_int;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
+}
+
+// The C driver owns the first diagnostic. A failed callback cancels its
+// callers; it is not a miss, a blocked step, or a false QC return value.
+#[cfg(feature = "vm_callbacks")]
+pub(crate) struct Cancelled;
+#[cfg(not(feature = "vm_callbacks"))]
+pub(crate) type Cancelled = core::convert::Infallible;
+pub(crate) type VmResult<T> = Result<T, Cancelled>;
+
+pub(crate) unsafe fn execute(fnum: c_int, name: *const c_char) -> VmResult<()> {
+    #[cfg(feature = "vm_callbacks")]
+    if PR_TryExecuteProgram(fnum, name) != 0 {
+        return Err(Cancelled);
+    }
+    #[cfg(not(feature = "vm_callbacks"))]
+    PR_ExecuteProgram(fnum, name);
+    Ok(())
 }
 
 // world.c's `static int sv_numareanodes;` and the touch walk's cursors.
@@ -207,7 +227,7 @@ pub unsafe extern "C" fn SV_UnlinkEdict(ent: *mut u8) {
 }
 
 /// `static void SV_TouchLinks (edict_t *ent, areanode_t *node)`.
-unsafe fn sv_touch_links(ent: *mut u8, mut node: *mut AreaNode) {
+unsafe fn sv_touch_links(ent: *mut u8, mut node: *mut AreaNode) -> VmResult<()> {
     let f = facts();
     // `lnext` is published through SV_LINK_NEXT and written by SV_UnlinkEdict
     // from inside QuakeC, so every access here goes through the one raw
@@ -258,7 +278,13 @@ unsafe fn sv_touch_links(ent: *mut u8, mut node: *mut AreaNode) {
             *World_GlobalSelf() = edict_to_prog(touch);
             *World_GlobalOther() = edict_to_prog(ent);
             *World_GlobalTime() = World_SvTime() as f32;
-            PR_ExecuteProgram(*v(touch, f.v_touch).cast::<c_int>(), c"touch".as_ptr());
+            let result = execute(*v(touch, f.v_touch).cast::<c_int>(), c"touch".as_ptr());
+            if result.is_err() {
+                // Never leave an unwound walk's stack slot published. Keep
+                // the failing self/other for the driver, as on a C abort.
+                SV_LINK_NEXT = core::ptr::null_mut();
+                return result;
+            }
 
             *World_GlobalSelf() = old_self;
             *World_GlobalOther() = old_other;
@@ -271,7 +297,7 @@ unsafe fn sv_touch_links(ent: *mut u8, mut node: *mut AreaNode) {
 
         // recurse down both sides
         if (*node).axis == -1 {
-            return;
+            return Ok(());
         }
 
         let axis = (*node).axis as usize;
@@ -279,7 +305,7 @@ unsafe fn sv_touch_links(ent: *mut u8, mut node: *mut AreaNode) {
         let absmax = *v(ent, f.v_absmax).add(axis);
         if absmax > (*node).dist {
             if absmin < (*node).dist {
-                sv_touch_links(ent, (*node).children[1]); // order reversed to reduce code
+                sv_touch_links(ent, (*node).children[1])?; // reversed, as in C
             }
             node = (*node).children[0];
             continue;
@@ -287,7 +313,7 @@ unsafe fn sv_touch_links(ent: *mut u8, mut node: *mut AreaNode) {
             node = (*node).children[1];
             continue;
         }
-        return;
+        return Ok(());
     }
 }
 
@@ -353,9 +379,9 @@ unsafe fn sv_find_touched_leafs(ent: *mut u8, mut node: *mut u8, leafs: *mut u8)
     }
 }
 
-/// `void SV_LinkEdict (edict_t *ent, qboolean touch_triggers)`.
-#[no_mangle]
-pub unsafe extern "C" fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int) {
+crate::vm_export!(SV_LinkEdict, World_TryLinkEdict, link_edict(ent: *mut u8, touch_triggers: c_int));
+
+pub(crate) unsafe fn link_edict(ent: *mut u8, touch_triggers: c_int) -> VmResult<()> {
     let f = facts();
 
     if !(*area(ent)).prev.is_null() {
@@ -363,11 +389,11 @@ pub unsafe extern "C" fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int) {
     }
 
     if ent == World_SvEdicts() {
-        return; // don't add the world
+        return Ok(()); // don't add the world
     }
 
     if *ent.add(f.edict_free).cast::<c_int>() != 0 {
-        return;
+        return Ok(());
     }
 
     let origin = v(ent, f.v_origin);
@@ -435,7 +461,7 @@ pub unsafe extern "C" fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int) {
     }
 
     if *v(ent, f.v_solid) == f.solid_not as f32 {
-        return;
+        return Ok(());
     }
 
     // find the first node that the ent's box crosses
@@ -463,8 +489,9 @@ pub unsafe extern "C" fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int) {
 
     // if touch_triggers, touch all entities at this node and decend for more
     if touch_triggers != 0 {
-        sv_touch_links(ent, areanodes());
+        sv_touch_links(ent, areanodes())?;
     }
+    Ok(())
 }
 
 // --- ABI cross-check surface (scripts/check-rust-abi.sh) ----------------------
