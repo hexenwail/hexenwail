@@ -178,6 +178,7 @@ derived_map() {
 	engine/rust/src/c_cast.rs             engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
 	engine/rust/src/c_cast.rs             engine/hexenworld/server/sv_main.c
+	engine/rust/src/c_cast.rs             engine/hexenworld/shared/pmove.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_effect_h2/tests/original.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_effect_hw/tests/original.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_send_hw/tests/original.c
