@@ -22,7 +22,8 @@ crate="$(cd "$here/../.." && pwd)"
 host="$crate/src/sv_effect_h2.rs"
 init="$crate/src/sv_effect_init.rs"
 save="$crate/src/sv_effect_save.rs"
-sources=("$host" "$init" "$save")
+casts="$crate/src/c_cast.rs"
+sources=("$host" "$init" "$save" "$casts")
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
 for file in "${sources[@]}"; do cp "$file" "$work/"; done
@@ -46,7 +47,7 @@ mutants=(
 	'KILL|fountain float angles for any js client|s/\*f\.js_protocol19 != 0 && \*f\.protocol == f\.raven_112/*f.js_protocol19 != 0/'
 	'KILL|snow flags as a short|s/MSG_WriteByte\(sb, \*int_at\(e, f\.rain_flags\)\)/MSG_WriteShort(sb, *int_at(e, f.rain_flags))/'
 	'INIT|a slot expiring now is not free|s/expire as c_double <= \*f\.time/(expire as c_double) < *f.time/'
-	'INIT|NaN to int is not INT_MIN|s/if f\.is_nan\(\) \|\| f >= 2147483648\.0/if f >= 2147483648.0/'
+	'CAST|NaN to int is not INT_MIN|s/if f\.is_nan\(\) \|\| f >= 2147483648\.0/if f >= 2147483648.0/'
 	'INIT|bone avelocity from PARM4 again (#1201)|s/copy_parm_vec\(2, e, f\.missile_avelocity\)/copy_parm_vec(4, e, f.missile_avelocity)/'
 	'INIT|bones expire after 1|s/expire_in\(e, 10\.0\);/expire_in(e, 1.0);/'
 	'SAVE|loaded chunk type masked to 7 bits|s/\(u & 0xff\) as u8/(u \& 0x7f) as u8/'
@@ -66,7 +67,7 @@ mutants=(
 	'KILL|truncated lightstyles leave the file open|s/        if fscanf\(f_, c"%32767s\\n"\.as_ptr\(\), str_\) != 1 \{\n            fclose\(f_\);/        if fscanf(f_, c"%32767s\\n".as_ptr(), str_) != 1 {/'
 	'SAVE|a chunk forgets the last u|s/        let mut err = \(header/        u = 0;\n        let mut err = (header/'
 	'KILL|QC gets the slot plus one|s/\*g_float\(f\.ofs_return\) = idx as c_float;/*g_float(f.ofs_return) = (idx + 1) as c_float;/'
-	'INIT|rain color saturates|s/\*at::<c_int>\(e, f\.rain_color\) = integer\(\*parm\(5\)\);/*at::<c_int>(e, f.rain_color) = *parm(5) as c_int;/'
+	'INIT|rain color saturates|s/\*at::<c_int>\(e, f\.rain_color\) = cvt_c\(\*parm\(5\)\);/*at::<c_int>(e, f.rain_color) = *parm(5) as c_int;/'
 	'KILL|effect type saturates|s/let effect = byte_f\(\*parm\(0\)\);/let effect = *parm(0) as u8;/'
 	'SAVE|load does not clear the table|s/    ptr::write_bytes\(f\.effects, 0, f\.max_effects as usize \* f\.effect_size\);\n//'
 	'KILL|teleporter body skin not sent|s/                MSG_WriteFloat\(sb, \*float_at\(e, f\.tele_skinnum\)\);\n//'
@@ -92,6 +93,7 @@ for i in "${!mutants[@]}"; do
 	src=$host
 	if [ "$kind" = SAVE ]; then src=$save; fi
 	if [ "$kind" = INIT ]; then src=$init; fi
+	if [ "$kind" = CAST ]; then src=$casts; fi
 	orig="$work/${src##*/}"
 	perl -0pi -e "$subst" "$src"
 	if cmp -s "$orig" "$src"; then

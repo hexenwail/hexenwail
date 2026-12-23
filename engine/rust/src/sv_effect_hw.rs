@@ -48,7 +48,7 @@
 //   * QuakeC floats the C converts to int (the effect type byte, rain and
 //     fountain colour and count, bubble count, crossbow bolts and seed) and
 //     the float fields SV_SendEffect writes as a byte or short (the bubble
-//     offsets and the drilla speed) go through `integer`, the x86 cvttss2si
+//     offsets and the drilla speed) go through `cvt_c`, the x86 cvttss2si
 //     result: NaN and anything past the int range is INT_MIN.  The harness
 //     feeds every one NaN, both infinities, 3e9, -3e9 and 2^31.
 //   * expire_time is `sv.time + n' in double, rounded once to float; the
@@ -150,7 +150,8 @@ mod init;
 #[path = "sv_effect_wire.rs"]
 mod wire;
 
-use self::init::{copy_parm_vec, integer};
+use self::init::copy_parm_vec;
+use crate::c_cast::cvt_c;
 use self::wire::{at, coords, vec3, Vec3};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
@@ -547,12 +548,12 @@ pub unsafe extern "C" fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int) {
             let angle = vec3(e, f.missile_angle);
             MSG_WriteAngle(msg, angle[0]);
             MSG_WriteAngle(msg, angle[1]);
-            MSG_WriteShort(msg, integer(*at::<c_float>(e, f.missile_speed)));
+            MSG_WriteShort(msg, cvt_c(*at::<c_float>(e, f.missile_speed)));
         }
         CE_DEATHBUBBLES => {
             MSG_WriteShort(msg, *at::<c_int>(e, f.bubble_owner));
             for value in vec3(e, f.bubble_offset) {
-                MSG_WriteByte(msg, integer(value));
+                MSG_WriteByte(msg, cvt_c(value));
             }
             MSG_WriteByte(msg, *at::<c_int>(e, f.bubble_count));
         }
@@ -591,7 +592,7 @@ pub unsafe extern "C" fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int) {
 #[no_mangle]
 pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
     let f = facts();
-    let effect = integer(g_float(OFS_PARM0)) as u8;
+    let effect = cvt_c(g_float(OFS_PARM0)) as u8;
 
     // #1156: no HexenWorld payload, and a stock client would Host_Error on
     // it; dropped rather than fatal (see FIXED above).
@@ -633,7 +634,7 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
         CE_DEATHBUBBLES => {
             *at::<Vec3>(e, f.bubble_offset) = g_vector(OFS_PARM2);
             *at::<c_int>(e, f.bubble_owner) = g_edictnum(OFS_PARM1);
-            *at::<c_int>(e, f.bubble_count) = integer(g_float(OFS_PARM3));
+            *at::<c_int>(e, f.bubble_count) = cvt_c(g_float(OFS_PARM3));
             expire_in(e, 30.0);
         }
         CE_HWDRILLA => {
@@ -668,9 +669,9 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
                 *at::<c_int>(e, f.xbow_turnedbolts) = 0;
                 expire_in(e, 7.0);
             } else {
-                let bolts = integer(g_float(OFS_PARM3));
+                let bolts = cvt_c(g_float(OFS_PARM3));
                 *at::<c_int>(e, f.xbow_bolts) = bolts;
-                *at::<c_int>(e, f.xbow_randseed) = integer(g_float(OFS_PARM4));
+                *at::<c_int>(e, f.xbow_randseed) = cvt_c(g_float(OFS_PARM4));
                 *at::<c_int>(e, f.xbow_turnedbolts) = 0;
                 *at::<c_int>(e, f.xbow_activebolts) = if bolts == 3 { 7 } else { 31 };
                 expire_in(e, 15.0);
@@ -703,7 +704,7 @@ pub unsafe extern "C" fn SV_seedrand() -> c_float {
 pub unsafe extern "C" fn SV_ParseMultiEffect(sb: *mut SizeBufC) {
     let f = facts();
     MULTI_EFFECT_ID_COUNT = 0;
-    let effect = integer(g_float(OFS_PARM0)) as u8;
+    let effect = cvt_c(g_float(OFS_PARM0)) as u8;
     if effect as c_int != CE_HWRAVENPOWER {
         bad_type(c"SV_ParseMultiEffect");
     }

@@ -19,7 +19,7 @@
 // THE FLOATS
 //
 //   * QuakeC floats the C converts to int (damage, target angles and distance,
-//     frags as a short, level, effects, siege losses) go through `integer`,
+//     frags as a short, level, effects, siege losses) go through `cvt_c`,
 //     the x86 cvttss2si result: NaN and anything past the int range is
 //     INT_MIN.  The harness feeds every one of them.
 //   * The comparisons are the C source's in IEEE.  The engine compiles the C
@@ -45,6 +45,7 @@
 use core::ffi::{c_char, c_int, c_uint};
 use core::mem::MaybeUninit;
 
+use crate::c_cast::cvt_c;
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init, SZ_Write};
 
@@ -212,15 +213,6 @@ unsafe fn message(cl: *mut u8) -> *mut SizeBufC {
     at(cl, facts().message)
 }
 
-// The host C conversion for out-of-range QuakeC floats, as in sv_multicast_hw.
-fn integer(value: f32) -> c_int {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if value.is_nan() || value >= 2147483648.0 {
-        return c_int::MIN;
-    }
-    value as c_int
-}
-
 #[no_mangle]
 pub unsafe extern "C" fn SV_FindModelNumbers() {
     let f = facts();
@@ -267,8 +259,8 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
     if *take != 0.0 || *save != 0.0 {
         let other = (*f.edicts).offset(*at::<c_int>(ent, f.dmg_inflictor) as isize);
         MSG_WriteByte(msg, f.damage);
-        MSG_WriteByte(msg, integer(*save));
-        MSG_WriteByte(msg, integer(*take));
+        MSG_WriteByte(msg, cvt_c(*save));
+        MSG_WriteByte(msg, cvt_c(*take));
         for i in 0..3 {
             // Only the bounds sum is float; the rest is double, as in C.
             let origin = (*at::<Vec3>(other, f.origin))[i];
@@ -291,9 +283,9 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
     let dist = *at::<f32>(ent, f.targ_dist);
     if dist != 0.0 {
         MSG_WriteByte(msg, f.target);
-        MSG_WriteByte(msg, integer(*at::<f32>(ent, f.targ_ang)));
-        MSG_WriteByte(msg, integer(*at::<f32>(ent, f.targ_pitch)));
-        MSG_WriteByte(msg, if dist < 255.0 { integer(dist) } else { 255 });
+        MSG_WriteByte(msg, cvt_c(*at::<f32>(ent, f.targ_ang)));
+        MSG_WriteByte(msg, cvt_c(*at::<f32>(ent, f.targ_pitch)));
+        MSG_WriteByte(msg, if dist < 255.0 { cvt_c(dist) } else { 255 });
     }
 }
 
@@ -366,7 +358,7 @@ unsafe fn send_client_datagram(cl: *mut u8) {
 
 unsafe fn valid_to_show_name(ent: *mut u8) -> bool {
     let f = facts();
-    *at::<f32>(ent, f.deadflag) == 0.0 && integer(*at::<f32>(ent, f.effects)) & f.nodraw == 0
+    *at::<f32>(ent, f.deadflag) == 0.0 && cvt_c(*at::<f32>(ent, f.effects)) & f.nodraw == 0
 }
 
 unsafe fn update_piv() {
@@ -454,17 +446,17 @@ unsafe fn update_to_reliable_messages() {
                     let msg = message(cl);
                     MSG_WriteByte(msg, f.dminfo);
                     MSG_WriteByte(msg, i as c_int);
-                    MSG_WriteShort(msg, integer(*at::<f32>(edict_of(*hc), f.frags)));
+                    MSG_WriteShort(msg, cvt_c(*at::<f32>(edict_of(*hc), f.frags)));
                     let class = (*at::<c_int>(*hc, f.playerclass)).wrapping_shl(5);
-                    MSG_WriteByte(msg, class | (integer(*at::<f32>(edict_of(*hc), f.level)) & 31));
+                    MSG_WriteByte(msg, class | (cvt_c(*at::<f32>(edict_of(*hc), f.level)) & 31));
 
                     if *f.dm_mode == f.siege && !(*f.def_losses).is_null() {
                         MSG_WriteByte(msg, f.siege_losses);
-                        MSG_WriteByte(msg, integer(**f.def_losses));
-                        MSG_WriteByte(msg, integer(**f.att_losses));
+                        MSG_WriteByte(msg, cvt_c(**f.def_losses));
+                        MSG_WriteByte(msg, cvt_c(**f.att_losses));
                     }
                 }
-                *at::<c_int>(*hc, f.old_frags) = integer(*at::<f32>(edict_of(*hc), f.frags));
+                *at::<c_int>(*hc, f.old_frags) = cvt_c(*at::<f32>(edict_of(*hc), f.frags));
             }
 
             SV_WriteInventory(*hc, edict_of(*hc), message(*hc));
@@ -516,7 +508,7 @@ unsafe fn cleanup_ents() {
     let mut e = 1;
     while e < *f.num_edicts {
         let effects = at::<f32>(ent, f.effects);
-        *effects = (integer(*effects) & !f.muzzleflash) as f32;
+        *effects = (cvt_c(*effects) & !f.muzzleflash) as f32;
         *at::<f32>(ent, f.wpn_sound) = 0.0;
         e += 1;
         ent = ent.wrapping_add(size);

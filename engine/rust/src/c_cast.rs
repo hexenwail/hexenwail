@@ -36,7 +36,9 @@ pub(crate) fn cvt_c(f: f32) -> c_int {
     feature = "sv_main_ents",
     feature = "sv_ents_hw",
     feature = "sv_spawn_hw",
-    feature = "sv_main_hw"
+    feature = "sv_main_hw",
+    feature = "sv_ccmds_hw",
+    feature = "sv_ucmd_hw"
 ))]
 #[inline(always)]
 pub(crate) fn cvt_c_f64(d: f64) -> c_int {

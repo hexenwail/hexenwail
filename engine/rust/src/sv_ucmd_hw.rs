@@ -46,8 +46,8 @@
 // THE FLOATS
 //
 //   * Float to int conversions (the four level stats, flood protection's
-//     `lockedtill - realtime`, and `1.0 / rate + 0.5`) go through int_f and
-//     int_d, the x86 cvttss2si / cvttsd2si result: NaN and anything past the
+//     `lockedtill - realtime`, and `1.0 / rate + 0.5`) go through cvt_c and
+//     cvt_c_f64, the x86 cvttss2si / cvttsd2si result: NaN and anything past the
 //     int range is INT_MIN.  The harness feeds each NaN, both infinities,
 //     3e9, -3e9 and 2^31.
 //   * The comparisons are the C source's in IEEE.  The engine compiles the
@@ -79,6 +79,7 @@
 use core::ffi::{c_char, c_double, c_float, c_int, c_long, c_uint, c_void, CStr};
 use core::ptr;
 
+use crate::c_cast::{cvt_c, cvt_c_f64};
 use crate::msg_io::{
     msg_badread, MSG_ReadByte, MSG_ReadCoord, MSG_ReadString, MSG_ReadUsercmd, MSG_WriteByte,
     MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
@@ -292,26 +293,6 @@ extern "C" {
 #[inline(always)]
 unsafe fn facts() -> &'static TargetFacts {
     &*ptr::addr_of!(SvUcmdHw_TargetFacts)
-}
-
-/// The C's `(int) f` for a float: cvttss2si on x86, saturating elsewhere.
-#[inline(always)]
-fn int_f(f: f32) -> c_int {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if f.is_nan() || f >= 2147483648.0 {
-        return c_int::MIN;
-    }
-    f as c_int
-}
-
-/// The C's `(int) d` for a double: cvttsd2si on x86, saturating elsewhere.
-#[inline(always)]
-fn int_d(d: f64) -> c_int {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if d.is_nan() || d >= 2147483648.0 {
-        return c_int::MIN;
-    }
-    d as c_int
 }
 
 #[inline(always)]
@@ -611,7 +592,7 @@ unsafe fn spawn_f() {
     ] {
         MSG_WriteByte(out(), f.svc_updatestatlong);
         MSG_WriteByte(out(), stat);
-        MSG_WriteLong(out(), int_f(**global));
+        MSG_WriteLong(out(), cvt_c(**global));
     }
 
     // get the client to check and download skins
@@ -854,7 +835,7 @@ unsafe fn say(team: bool) {
     if *f.fp_messages != 0 {
         let realtime = *f.realtime;
         if realtime < *at::<c_double>(host(), f.lockedtill) {
-            let left = int_d(*at::<c_double>(host(), f.lockedtill) - *f.realtime);
+            let left = cvt_c_f64(*at::<c_double>(host(), f.lockedtill) - *f.realtime);
             SV_ClientPrintf(host(), f.print_chat, c"You can't talk for %d more seconds\n".as_ptr(), left);
             return;
         }
@@ -1023,7 +1004,7 @@ unsafe fn ptrack_f() {
 unsafe fn rate_f() {
     let f = facts();
     if Cmd_Argc() != 2 {
-        let rate = int_d(1.0 / *at::<c_double>(host(), f.rate) + 0.5);
+        let rate = cvt_c_f64(1.0 / *at::<c_double>(host(), f.rate) + 0.5);
         SV_ClientPrintf(host(), f.print_high, c"Current rate is %i\n".as_ptr(), rate);
         return;
     }

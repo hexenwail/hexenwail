@@ -84,7 +84,7 @@
 //
 //   * Float to int conversions (status's CPU, response time, limits, frags,
 //     rates, the siege clock and losses; god's flags; give's items) go
-//     through int_f and int_d, the x86 cvttss2si / cvttsd2si result: NaN and
+//     through cvt_c and cvt_c_f64, the x86 cvttss2si / cvttsd2si result: NaN and
 //     anything past the int range is INT_MIN.  The harness feeds each NaN,
 //     both infinities, 3e9, -3e9 and 2^31.
 //   * The comparisons and truth tests are the C source's in IEEE.  The
@@ -116,6 +116,8 @@
 
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
+
+use crate::c_cast::{cvt_c, cvt_c_f64};
 
 /// sv_ccmds_hw_target.c's `sv_ccmds_hw_facts_t`, field for field.
 #[repr(C)]
@@ -268,26 +270,6 @@ extern "C" {
 #[inline(always)]
 unsafe fn facts() -> &'static TargetFacts {
     &*ptr::addr_of!(SvCcmdsHw_TargetFacts)
-}
-
-/// The C's `(int) f` for a float: cvttss2si on x86, saturating elsewhere.
-#[inline(always)]
-fn int_f(f: f32) -> c_int {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if f.is_nan() || f >= 2147483648.0 {
-        return c_int::MIN;
-    }
-    f as c_int
-}
-
-/// The C's `(int) d` for a double: cvttsd2si on x86, saturating elsewhere.
-#[inline(always)]
-fn int_d(d: f64) -> c_int {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if d.is_nan() || d >= 2147483648.0 {
-        return c_int::MIN;
-    }
-    d as c_int
 }
 
 #[inline(always)]
@@ -489,8 +471,8 @@ unsafe extern "C" fn god_f() {
     }
 
     let flags = at::<c_float>(player(), f.v_flags);
-    *flags = (int_f(*flags) ^ f.fl_godmode) as c_float;
-    if int_f(*at::<c_float>(player(), f.v_flags)) & f.fl_godmode == 0 {
+    *flags = (cvt_c(*flags) ^ f.fl_godmode) as c_float;
+    if cvt_c(*at::<c_float>(player(), f.v_flags)) & f.fl_godmode == 0 {
         SV_ClientPrintf(host(), f.print_high, c"godmode OFF\n".as_ptr());
     } else {
         SV_ClientPrintf(host(), f.print_high, c"godmode ON\n".as_ptr());
@@ -527,7 +509,7 @@ unsafe extern "C" fn give_f() {
     match *t as u8 {
         c @ b'2'..=b'9' => {
             let items = at::<c_float>(player(), f.v_items);
-            *items = (int_f(*items) | f.it_shotgun << (c - b'2')) as c_float;
+            *items = (cvt_c(*items) | f.it_shotgun << (c - b'2')) as c_float;
         }
         // s, n, r and c set Quake's ammo, commented out by Raven
         b'h' => *at::<c_float>(player(), f.v_health) = v as c_float,
@@ -661,24 +643,24 @@ unsafe extern "C" fn status_f() {
     let pak = *f.latched_packets as c_float / STATFRAMES as c_float;
 
     CON_Printf(PRINT_NORMAL, c"net address      : %s\n".as_ptr(), NET_AdrToString(f.local_adr));
-    CON_Printf(PRINT_NORMAL, c"cpu utilization  : %3i%%\n".as_ptr(), int_f(cpu));
-    CON_Printf(PRINT_NORMAL, c"avg response time: %i ms\n".as_ptr(), int_f(avg));
+    CON_Printf(PRINT_NORMAL, c"cpu utilization  : %3i%%\n".as_ptr(), cvt_c(cpu));
+    CON_Printf(PRINT_NORMAL, c"avg response time: %i ms\n".as_ptr(), cvt_c(avg));
     CON_Printf(PRINT_NORMAL, c"packets/frame    : %5.2f\n".as_ptr(), pak as c_double);
     let t_limit = Cvar_VariableValue(c"timelimit".as_ptr());
     let f_limit = Cvar_VariableValue(c"fraglimit".as_ptr());
     if progs_have_siege() {
         // #1180: the seconds left as a clock, none past the limit
-        let left = int_d(floor((t_limit * 60.0) as c_double - *f.time)).max(0);
+        let left = cvt_c_f64(floor((t_limit * 60.0) as c_double - *f.time)).max(0);
         CON_Printf(PRINT_NORMAL, c"timeleft         : %i:".as_ptr(), left / 60);
         CON_Printf(PRINT_NORMAL, c"%02i\n".as_ptr(), left % 60);
         CON_Printf(PRINT_NORMAL, c"deflosses        : %3i/%3i\n".as_ptr(),
-                   int_d(floor(**f.g_def_losses as c_double)), int_d(floor(f_limit as c_double)));
+                   cvt_c_f64(floor(**f.g_def_losses as c_double)), cvt_c_f64(floor(f_limit as c_double)));
         CON_Printf(PRINT_NORMAL, c"attlosses        : %3i/%3i\n".as_ptr(),
-                   int_d(floor(**f.g_att_losses as c_double)), int_d(floor((f_limit * 2.0) as c_double)));
+                   cvt_c_f64(floor(**f.g_att_losses as c_double)), cvt_c_f64(floor((f_limit * 2.0) as c_double)));
     } else {
         CON_Printf(PRINT_NORMAL, c"time             : %5.2f\n".as_ptr(), *f.time);
-        CON_Printf(PRINT_NORMAL, c"timelimit        : %i\n".as_ptr(), int_f(t_limit));
-        CON_Printf(PRINT_NORMAL, c"fraglimit        : %i\n".as_ptr(), int_f(f_limit));
+        CON_Printf(PRINT_NORMAL, c"timelimit        : %i\n".as_ptr(), cvt_c(t_limit));
+        CON_Printf(PRINT_NORMAL, c"fraglimit        : %i\n".as_ptr(), cvt_c(f_limit));
     }
 
     // min fps lat drp
@@ -697,7 +679,7 @@ unsafe extern "C" fn status_f() {
             CON_Printf(PRINT_NORMAL, c"%-16.16s  ".as_ptr(), at::<c_char>(cl, f.cl_name));
 
             CON_Printf(PRINT_NORMAL, c"%6i %5i".as_ptr(), int_of(cl, f.userid),
-                       int_f(*at::<c_float>(edict_of(cl), f.v_frags)));
+                       cvt_c(*at::<c_float>(edict_of(cl), f.v_frags)));
             if int_of(cl, f.spectator) != 0 {
                 con(c" (s)\n");
             } else {
@@ -714,7 +696,7 @@ unsafe extern "C" fn status_f() {
                 con(c"ZOMBIE\n");
                 continue;
             }
-            let rate = int_f(1000.0 * *at::<c_float>(cl, f.frame_rate));
+            let rate = cvt_c(1000.0 * *at::<c_float>(cl, f.frame_rate));
             CON_Printf(PRINT_NORMAL, c"%4i %4i %5.2f\n".as_ptr(), rate, SV_CalcPing(cl), drop_rate(cl));
         }
     } else {
@@ -725,7 +707,7 @@ unsafe extern "C" fn status_f() {
             if int_of(cl, f.state_off) == 0 {
                 continue;
             }
-            CON_Printf(PRINT_NORMAL, c"%5i %6i ".as_ptr(), int_f(*at::<c_float>(edict_of(cl), f.v_frags)),
+            CON_Printf(PRINT_NORMAL, c"%5i %6i ".as_ptr(), cvt_c(*at::<c_float>(edict_of(cl), f.v_frags)),
                        int_of(cl, f.userid));
 
             let s = NET_BaseAdrToString(cl.wrapping_add(f.remote_address));
@@ -743,7 +725,7 @@ unsafe extern "C" fn status_f() {
                 con(c"ZOMBIE\n");
                 continue;
             }
-            let rate = int_f(1000.0 * *at::<c_float>(cl, f.frame_rate));
+            let rate = cvt_c(1000.0 * *at::<c_float>(cl, f.frame_rate));
             CON_Printf(PRINT_NORMAL, c"%4i %4i %5.2f".as_ptr(), rate, SV_CalcPing(cl), drop_rate(cl));
 
             if int_of(cl, f.spectator) != 0 {
@@ -774,7 +756,7 @@ unsafe extern "C" fn status_f() {
                 } else {
                     c"?"
                 });
-                let flags2 = int_f(*at::<c_float>(cl, f.old_flags2));
+                let flags2 = cvt_c(*at::<c_float>(cl, f.old_flags2));
                 // defender of crown
                 con(if flags2 & 65536 != 0 { c"D" } else { c"-" });
                 // has siege key

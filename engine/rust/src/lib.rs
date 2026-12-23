@@ -89,12 +89,18 @@ pub mod huffman;
 #[cfg(feature = "wad")]
 pub mod wad;
 
-// Match the native C conversion without pulling the world ABI into multicast.
+// Server features also build independently of the world ABI.
 #[cfg(any(
     feature = "world_hull",
     feature = "sv_multicast_hw",
     feature = "sv_spawn_hw",
-    feature = "sv_main_hw"
+    feature = "sv_main_hw",
+    feature = "sv_user_hw",
+    feature = "sv_send_hw",
+    feature = "sv_ccmds_hw",
+    feature = "sv_ucmd_hw",
+    feature = "sv_effect_h2",
+    feature = "sv_effect_hw"
 ))]
 mod c_cast;
 
