@@ -7,6 +7,9 @@
 #include "quakedef.h"
 #include "game_rules.h"
 #include "cl_baseline.h"
+#include "cl_world_fx.h"
+#include "cl_particles.h"
+#include "cl_plaque.h"
 #include "cl_static_sound.h"
 #include "cl_hw.h"
 #include "cl_muzzle.h"
@@ -986,29 +989,13 @@ static void HWCL_ParseStaticSound (void)
 				sound.volume, sound.attenuation);
 }
 
-static void HWCL_ParsePlaque (void)
-{
-	int index = MSG_ReadShort ();
-
-	if (index > 0 && index <= host_string_count)
-		SCR_SetPlaqueMessage (Host_GetString (index - 1));
-	else
-		SCR_SetPlaqueMessage ("");
-}
 
 static void HWCL_ParseParticleExplosion (void)
 {
 	vec3_t origin;
-	int color;
-	int radius;
-	int counter;
+	int color, radius, counter;
 
-	origin[0] = MSG_ReadCoord ();
-	origin[1] = MSG_ReadCoord ();
-	origin[2] = MSG_ReadCoord ();
-	color = MSG_ReadShort ();
-	radius = MSG_ReadShort ();
-	counter = MSG_ReadShort ();
+	CL_ReadParticleExplosion (origin, &color, &radius, &counter);
 	if (!msg_badread)
 		R_ColoredParticleExplosion (origin, color, radius, counter);
 }
@@ -1049,33 +1036,19 @@ static void HWCL_ParseParticle (void)
 {
 	vec3_t origin, direction;
 	int count, color;
-	int i;
 
-	HWCL_ReadCoords (origin);
-	for (i = 0; i < 3; i++)
-		direction[i] = MSG_ReadChar () * (1.0f / 16.0f);
-	count = MSG_ReadByte ();
-	color = MSG_ReadByte ();
+	count = CL_ReadParticleEffect (origin, direction, &color);
 	if (!msg_badread)
-		R_RunParticleEffect (origin, direction, color,
-				count == 255 ? 1024 : count);
+		R_RunParticleEffect (origin, direction, color, count);
 }
 
 static void HWCL_ParseParticle2 (void)
 {
 	vec3_t origin, dmin, dmax;
-	int color, count;
-	ptype_t effect;
-	int i;
+	int color, count, effect;
 
-	HWCL_ReadCoords (origin);
-	for (i = 0; i < 3; i++)
-		dmin[i] = MSG_ReadFloat ();
-	for (i = 0; i < 3; i++)
-		dmax[i] = MSG_ReadFloat ();
-	color = MSG_ReadShort ();
-	count = MSG_ReadByte ();
-	effect = HW_H2ParticleMap (MSG_ReadByte ());
+	CL_ReadParticleEffect2 (origin, dmin, dmax, &color, &count, &effect);
+	effect = HW_H2ParticleMap (effect);
 	if (!msg_badread)
 		R_RunParticleEffect2 (origin, dmin, dmax, color, effect, count);
 }
@@ -1083,16 +1056,10 @@ static void HWCL_ParseParticle2 (void)
 static void HWCL_ParseParticle3 (void)
 {
 	vec3_t origin, box;
-	int color, count;
-	ptype_t effect;
-	int i;
+	int color, count, effect;
 
-	HWCL_ReadCoords (origin);
-	for (i = 0; i < 3; i++)
-		box[i] = MSG_ReadByte ();
-	color = MSG_ReadShort ();
-	count = MSG_ReadByte ();
-	effect = HW_H2ParticleMap (MSG_ReadByte ());
+	CL_ReadParticleEffect3 (origin, box, &color, &count, &effect);
+	effect = HW_H2ParticleMap (effect);
 	if (!msg_badread)
 		R_RunParticleEffect3 (origin, box, color, effect, count);
 }
@@ -1101,14 +1068,10 @@ static void HWCL_ParseParticle4 (void)
 {
 	vec3_t origin;
 	float radius;
-	int color, count;
-	ptype_t effect;
+	int color, count, effect;
 
-	HWCL_ReadCoords (origin);
-	radius = MSG_ReadByte ();
-	color = MSG_ReadShort ();
-	count = MSG_ReadByte ();
-	effect = HW_H2ParticleMap (MSG_ReadByte ());
+	CL_ReadParticleEffect4 (origin, &radius, &color, &count, &effect);
+	effect = HW_H2ParticleMap (effect);
 	if (!msg_badread)
 		R_RunParticleEffect4 (origin, radius, color, effect, count);
 }
@@ -1118,12 +1081,7 @@ static void HWCL_ParseRainEffect (void)
 	vec3_t origin, size;
 	int x_dir, y_dir, color, count;
 
-	HWCL_ReadCoords (origin);
-	HWCL_ReadCoords (size);
-	x_dir = MSG_ReadAngle ();
-	y_dir = MSG_ReadAngle ();
-	color = MSG_ReadShort ();
-	count = MSG_ReadShort ();
+	CL_ReadRainEffect (origin, size, &x_dir, &y_dir, &color, &count, CL_FX_HW);
 	if (!msg_badread)
 	{
 		/* HexenWorld's svc_raineffect has no Z direction.  Zero retains the
@@ -2047,7 +2005,7 @@ static void HWCL_ParseServerMessage (void)
 			movevars.entgravity = hwcl_server_state.entgravity;
 			break;
 		case HW_SVC_PLAQUE:
-			HWCL_ParsePlaque ();
+			CL_ReadPlaque ();
 			break;
 		case HW_SVC_PARTICLE_EXPLOSION:
 			HWCL_ParseParticleExplosion ();

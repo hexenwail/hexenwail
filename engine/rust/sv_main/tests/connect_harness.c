@@ -18,8 +18,8 @@
  * parent compares the two files byte for byte.
  *
  * Sys_Error and Host_Error record the logs and exit with status 42.
- * Baseline errors also capture the edicts and signon buffers at the
- * point of failure, before the next entity can be processed.
+ * Reservation and baseline errors also capture the signon state; baseline
+ * errors capture the edicts before the next entity can be processed.
  *
  * The NET_* stubs are scripted per case.  MSG_Write* and SZ_* are the
  * already-ported Rust, held to their C by their own harnesses.
@@ -68,7 +68,6 @@ void	SV_CheckForNewClients (void);
 int	SV_ModelIndex (const char *name);
 void	SV_ReserveSignonSpace (int length);
 void	SV_SendSignonBuffer (client_t *client);
-void	SV_CreateBaseline (void);
 void	SV_SendReconnect (void);
 /* formatter test hooks */
 size_t	SvMainConnect_TestFmt42 (unsigned char *buf, double v);
@@ -212,6 +211,7 @@ static void out_sizebuf (const sizebuf_t *sb)
 	out_bytes (sb->data, (size_t)(sb->cursize < 0 ? 0 : sb->cursize));
 }
 static int	case_kind;	/* 0..6, 7 = formatters (no fork) */
+static void out_reservation (void);
 static void out_baseline (void);
 
 /* Write the error snapshot so both sides' abort cases can be compared.
@@ -219,6 +219,8 @@ static void out_baseline (void);
 static void out_write_and_abort (void)
 {
 	FILE *f = fopen (out_path, "wb");
+	if (case_kind == 3)
+		out_reservation ();
 	if (case_kind == 5)
 		out_baseline ();
 	if (f) {
@@ -836,6 +838,16 @@ static void setup_case (uint64_t seed)
 /* ---- per-side serialization ---- */
 static int	case_retval;
 
+static void out_reservation (void)
+{
+	int i;
+	out_sizebuf (&sv.signon);
+	out_int (sv.num_signon_buffers);
+	out_bytes (sv.signon_size, sizeof sv.signon_size);
+	for (i = 0; i <= sv.num_signon_buffers && i < MAX_SIGNON_BUFFERS; i++)
+		out_bytes (sv.signon_bufs[i], MAX_SIGNON_SIZE);
+}
+
 static void out_baseline (void)
 {
 	int i;
@@ -868,11 +880,7 @@ static void serialize_side (void)
 	} else if (case_kind == 2) {
 		out_int (case_retval);
 	} else if (case_kind == 3) {
-		out_sizebuf (&sv.signon);
-		out_int (sv.num_signon_buffers);
-		out_bytes (sv.signon_size, sizeof sv.signon_size);
-		for (i = 0; i <= sv.num_signon_buffers && i < MAX_SIGNON_BUFFERS; i++)
-			out_bytes (sv.signon_bufs[i], MAX_SIGNON_SIZE);
+		out_reservation ();
 	} else if (case_kind == 4) {
 		client_t *c = &clients[case_client];
 		out_sizebuf (&c->message);
@@ -1274,6 +1282,47 @@ static int test_js_baseline (void)
 	return 0;
 }
 
+/* The QC reservation and spawn loop must return errors to their own
+ * adapters. Calling Host_Error or Sys_Error here would exit this harness. */
+static int test_signon_errors (void)
+{
+	entity_state_t before;
+	int last = MAX_SIGNON_BUFFERS - 1;
+
+	setup_baseline (16);
+	sv.num_signon_buffers = last;
+	sv.signon.data = sv.signon_bufs[last];
+	if (SvMain_TryReserveSignonSpace (16) != SV_RESERVE_OK ||
+	    SvMain_TryReserveSignonSpace (24) != SV_RESERVE_FULL ||
+	    SvMain_TryReserveSignonSpace (MAX_SIGNON_SIZE + 1) != SV_RESERVE_TOO_LARGE ||
+	    sv.num_signon_buffers != last || sv.signon_size[last] ||
+	    sv.signon.data != sv.signon_bufs[last] || sv.signon.cursize != MAX_SIGNON_SIZE - 16) {
+		printf ("FAIL: signon reservation edge or error order\n");
+		return 1;
+	}
+	/* With jsHexen2 the trailer takes the last two bytes. The 512th
+	 * model must fail before any baseline is initialized, even when a
+	 * later reservation would also fail. */
+	svs.js_protocol19 = true;
+	sv.model_precache[512] = "models/overflow.mdl";
+	memcpy (&before, &edicts[0].baseline, sizeof before);
+	if (SvMain_TryReserveSignonSpace (16) != SV_RESERVE_FULL ||
+	    SvMain_TryReserveSignonSpace (MAX_SIGNON_SIZE - 1) != SV_RESERVE_TOO_LARGE ||
+	    SvMain_TryCreateBaseline () != SV_BASELINE_MODEL_LIMIT ||
+	    memcmp (&before, &edicts[0].baseline, sizeof before)) {
+		printf ("FAIL: jsHexen2 signon trailer or model limit\n");
+		return 1;
+	}
+	sv.model_precache[512] = NULL;
+	if (SvMain_TryCreateBaseline () != SV_BASELINE_FULL ||
+	    !memcmp (&before, &edicts[0].baseline, sizeof before) ||
+	    sv.signon.cursize != MAX_SIGNON_SIZE - 16) {
+		printf ("FAIL: expected baseline initialization before signon exhaustion\n");
+		return 1;
+	}
+	return 0;
+}
+
 /* Directed cases the generator is unlikely to hit. */
 static int directed (const char *tmpdir)
 {
@@ -1302,6 +1351,7 @@ static int directed (const char *tmpdir)
 	/* baseline edges */
 	bad |= directed_baselines (tmpdir);
 	bad |= test_js_baseline ();
+	bad |= test_signon_errors ();
 	for (seed = 0; seed < 20; seed++)
 		bad |= run_one_case (0xBA5E0000ULL + seed, 5, tmpdir);
 	/* reconnect */

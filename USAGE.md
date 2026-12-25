@@ -1393,6 +1393,13 @@ override these defaults. Saved preferences apply on startup, including
 restores the defaults without changing your name, colour, class, screen
 mode or device selections.
 
+- `cl_keylayout modern` (default) adds WASD + mouselook, Space jump,
+  Shift run/walk, Mouse1 attack and the wheel on top of the shipped
+  `default.cfg`. `classic` keeps the game's shipped key bindings instead.
+  Options → Game → **Key Layout** switches it; **Options → Reset to Defaults**
+  or `defaultcontrols modern` / `defaultcontrols classic` applies the chosen
+  layout to the current keys.
+
 - `cl_alwaysrun 1` makes `+speed` **walk** while held. With 0 it runs while
   held. Unlike jsHexen2, holding the speed key isn't always a request to run.
 - Use `freelook 1` for continuous mouse look, or `freelook 0` and
@@ -1500,6 +1507,9 @@ strip of background under the status bar, so the engine follows it with
 `viewsize 110`, as Ironwail does. Reset to Defaults also replaces `viewsize 100`
 from loose `data1` or `portals` defaults, including when a mod inherits them.
 A mod's own `default.cfg` and your saved `config.cfg` still win at startup.
+After a mod's shipped `autoexec.cfg` runs, your saved bindings and archived
+settings from `config.cfg` are applied again, so the mod's startup graphics
+overrides do not erase a chosen display preset on every launch.
 With `cfg_enginedefaults 0`, Reset Defaults keeps
 Raven's value. `viewsize 100` and below still work from the console.
 

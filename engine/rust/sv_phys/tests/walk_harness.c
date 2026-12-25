@@ -58,6 +58,9 @@ void		c_SV_CheckStuck (edict_t *ent);
 qboolean	c_SV_CheckWater (edict_t *ent);
 void		c_SV_WallFriction (edict_t *ent, trace_t *trace);
 int		c_SV_TryUnstick (edict_t *ent, vec3_t oldvel);
+#if defined(VM_CALLBACKS) && !defined(SV_HW)
+int		Phys_TryPhysics_Client (edict_t *ent, int num);
+#endif
 void		c_SV_WalkMove (edict_t *ent);
 void		c_SV_Physics_Client (edict_t *ent, int num);
 #define VARIANT_NAME	"hexen2"
@@ -287,6 +290,22 @@ void SV_Physics_Toss (edict_t *ent)
 
 static int	err_fd = -1;
 
+
+#ifdef VM_CALLBACKS
+static func_t fail_func;
+static int attempts;
+int PR_TryExecuteProgram (func_t fnum, const char *name)
+{
+	if (fail_func)
+	{
+		attempts++;
+		if (fnum == fail_func)
+			return 1;
+	}
+	PR_ExecuteProgram (fnum, name);
+	return 0;
+}
+#endif
 static void fatal_report (const char *who, const char *fmt, va_list ap)
 {
 	char	buf[512];
@@ -1195,7 +1214,32 @@ static void compare_case (void)
 		st_stepped++;
 	if (c.kind == K_CLIENT && c.num != PL)
 		st_inactive++;
+
 }
+#ifdef VM_CALLBACKS
+#ifndef SV_HW
+static void cancellation_case (void)
+{
+	edict_t	*ent = &edicts[PL];
+	vec3_t	origin;
+	int	ret;
+
+	gen_world ();
+	gen_edicts ();
+	VectorCopy (ent->v.origin, origin);
+	clients[PL - 1].active = true;
+	sv_player = ent;
+	g.prethink = 200;
+	fail_func = 200;
+	attempts = 0;
+	ret = Phys_TryPhysics_Client (ent, PL);
+	if (ret != 1 || attempts != 1 ||
+	    memcmp (origin, ent->v.origin, sizeof (origin)) != 0)
+		report (n_cases, "walk cancellation", "continued after failed PlayerPreThink");
+	fail_func = 0;
+}
+#endif
+#endif
 
 static void floor_check (const char *name, long have, long want)
 {
@@ -1287,6 +1331,11 @@ int main (void)
 	floor_check ("the bad-movetype fatal", st_fatal, 300);
 	floor_check ("a TryUnstick at the exact-4 edge", st_edge4, 300);
 	floor_check ("a WalkMove at the 0.03125 edge", st_edge32, 100);
+#ifdef VM_CALLBACKS
+#ifndef SV_HW
+	cancellation_case ();
+#endif
+#endif
 #else
 	floor_check ("SV_Physics_Client", st_kind[K_CLIENT], 50000);
 	/* the sweep moves the player only when both traces are clear */

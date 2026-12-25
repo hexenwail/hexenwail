@@ -180,6 +180,82 @@ void S_StaticSound (sfx_t *sfx, vec3_t origin, float vol, float attenuation)
 	sound_atten = attenuation;
 }
 
+static struct {
+	int calls, kind, color, radius, counter, x_dir, y_dir, z_dir, count;
+	vec3_t origin, size;
+} wfx;
+
+void R_ColoredParticleExplosion (vec3_t org, int color, int radius, int counter)
+{
+	wfx.calls++;
+	wfx.kind = 1;
+	wfx.color = color;
+	wfx.radius = radius;
+	wfx.counter = counter;
+	memcpy (wfx.origin, org, sizeof (vec3_t));
+}
+
+void R_RainEffect (vec3_t org, vec3_t size, int x_dir, int y_dir, int z_dir,
+		int color, int count)
+{
+	wfx.calls++;
+	wfx.kind = 2;
+	wfx.x_dir = x_dir;
+	wfx.y_dir = y_dir;
+	wfx.z_dir = z_dir;
+	wfx.color = color;
+	wfx.count = count;
+	memcpy (wfx.origin, org, sizeof (vec3_t));
+	memcpy (wfx.size, size, sizeof (vec3_t));
+}
+
+static struct {
+	int calls, kind, color, count;
+	vec3_t a, b, c;
+	ptype_t effect;
+	float radius;
+} fx;
+
+void R_RunParticleEffect (vec3_t org, vec3_t dir, int color, int count)
+{
+	fx.calls++; fx.kind = 1; fx.color = color; fx.count = count;
+	memcpy (fx.a, org, sizeof (vec3_t)); memcpy (fx.b, dir, sizeof (vec3_t));
+}
+
+void R_RunParticleEffect2 (vec3_t org, vec3_t dmin, vec3_t dmax, int color, ptype_t effect, int count)
+{
+	fx.calls++; fx.kind = 2; fx.color = color; fx.count = count; fx.effect = effect;
+	memcpy (fx.a, org, sizeof (vec3_t)); memcpy (fx.b, dmin, sizeof (vec3_t));
+	memcpy (fx.c, dmax, sizeof (vec3_t));
+}
+
+void R_RunParticleEffect3 (vec3_t org, vec3_t box, int color, ptype_t effect, int count)
+{
+	fx.calls++; fx.kind = 3; fx.color = color; fx.count = count; fx.effect = effect;
+	memcpy (fx.a, org, sizeof (vec3_t)); memcpy (fx.b, box, sizeof (vec3_t));
+}
+
+void R_RunParticleEffect4 (vec3_t org, float radius, int color, ptype_t effect, int count)
+{
+	fx.calls++; fx.kind = 4; fx.color = color; fx.count = count; fx.effect = effect;
+	fx.radius = radius; memcpy (fx.a, org, sizeof (vec3_t));
+}
+
+static const char *plaque_message;
+static const char *host_strings[] = {"first", "middle", "last"};
+int host_string_count = 3;
+
+const char *Host_GetString (int idx)
+{
+	assert(idx >= 0 && idx < host_string_count);
+	return host_strings[idx];
+}
+
+void SCR_SetPlaqueMessage (const char *msg)
+{
+	plaque_message = msg;
+}
+
 static void packet_begin (byte *data, int len)
 {
 	net_message.data = data;
@@ -188,6 +264,8 @@ static void packet_begin (byte *data, int len)
 	sound_calls = 0;
 	sound_sfx = NULL;
 	sound_vol = sound_atten = -1;
+	memset (&wfx, 0, sizeof (wfx));
+	memset (&fx, 0, sizeof (fx));
 }
 
 static void put_short (byte *buf, int *n, unsigned value)
@@ -275,6 +353,243 @@ static void test_static_sound_units (void)
 	assert (sound_calls == 0);
 }
 
+static void put_float (byte *buf, int *n, float value)
+{
+	memcpy (buf + *n, &value, sizeof (value));
+	*n += sizeof (value);
+}
+
+static void put_vec (byte *buf, int *n, int x, int y, int z)
+{
+	put_short (buf, n, x * 8);
+	put_short (buf, n, y * 8);
+	put_short (buf, n, z * 8);
+}
+
+static int parse_explosion (int hw)
+{
+	if (hw)
+		HWCL_ParseParticleExplosion ();
+	else
+		CL_ParticleExplosion ();
+	return !msg_badread;
+}
+
+static int parse_rain (int hw, int js)
+{
+	cl_protocol = PROTOCOL_RAVEN_112;
+	svs.js_protocol19 = js;
+	if (hw)
+		HWCL_ParseRainEffect ();
+	else
+		CL_ParseRainEffect ();
+	return !msg_badread;
+}
+
+static int expected_cursor (int cut, const int *widths, int count)
+{
+	int pos = 0;
+
+	for (int f = 0; f < count; f++)
+		if (pos + widths[f] <= cut)
+			pos += widths[f];
+	return pos;
+}
+
+static void put_coords (byte *buf, int *n)
+{
+	put_short (buf, n, 64);
+	put_short (buf, n, (unsigned short) -128);
+	put_short (buf, n, 192);
+}
+
+static void parse_particle (int hw, int variant)
+{
+	if (variant == 1)
+		hw ? HWCL_ParseParticle () : CL_ParseParticleEffect ();
+	else if (variant == 2)
+		hw ? HWCL_ParseParticle2 () : CL_ParseParticleEffect2 ();
+	else if (variant == 3)
+		hw ? HWCL_ParseParticle3 () : CL_ParseParticleEffect3 ();
+	else
+		hw ? HWCL_ParseParticle4 () : CL_ParseParticleEffect4 ();
+}
+
+static void particle_truncation (int variant, byte *buf, int len,
+		const int *widths, int count)
+{
+	for (int hw = 0; hw <= 1; hw++)
+		for (int cut = 0; cut < len; cut++) {
+			int expected = 0;
+
+			packet_begin (buf, cut);
+			parse_particle (hw, variant);
+			for (int f = 0; f < count; f++)
+				if (expected + widths[f] <= cut)
+					expected += widths[f];
+			assert (msg_badread && msg_readcount == expected);
+			assert (fx.calls == (hw ? 0 : 1));
+		}
+}
+
+static void world_fx (void)
+{
+	byte buf[64];
+	int n;
+
+	n = 0;
+	put_vec (buf, &n, 8, -16, 24);
+	put_short (buf, &n, (unsigned short) -1234);
+	put_short (buf, &n, 32767);
+	put_short (buf, &n, (unsigned short) -32768);
+	for (int hw = 0; hw <= 1; hw++) {
+		packet_begin (buf, n);
+		assert (parse_explosion (hw) && msg_readcount == n);
+		assert (wfx.calls == 1 && wfx.kind == 1);
+		assert (wfx.origin[0] == 8 && wfx.origin[1] == -16 && wfx.origin[2] == 24);
+		assert (wfx.color == -1234 && wfx.radius == 32767 && wfx.counter == -32768);
+		const int widths[] = {2, 2, 2, 2, 2, 2};
+		for (int cut = 0; cut < n; cut++) {
+			packet_begin (buf, cut);
+			assert (!parse_explosion (hw));
+			assert (msg_readcount == expected_cursor (cut, widths, 6));
+			assert (wfx.calls == (hw ? 0 : 1));
+		}
+	}
+
+	for (int hw = 0; hw <= 1; hw++)
+		for (int js = 0; js <= (hw ? 0 : 1); js++) {
+			n = 0;
+			put_vec (buf, &n, 8, -16, 24);
+			put_vec (buf, &n, 10, -6, 20);
+			if (js) {
+				put_float (buf, &n, 45.25f);
+				put_float (buf, &n, -90.5f);
+			} else {
+				buf[n++] = 32; buf[n++] = (byte) -64;
+			}
+			put_short (buf, &n, 0x8001);
+			put_short (buf, &n, 0xffff);
+			packet_begin (buf, n);
+			assert (parse_rain (hw, js) && msg_readcount == n);
+			assert (wfx.calls == 1 && wfx.kind == 2 && wfx.z_dir == 0);
+			assert (wfx.origin[0] == 8 && wfx.origin[1] == -16 && wfx.origin[2] == 24);
+			assert (wfx.size[0] == 10 && wfx.size[1] == -6 && wfx.size[2] == 20);
+			assert (wfx.x_dir == (js ? 45 : 45) && wfx.y_dir == -90);
+			assert (wfx.color == -32767 && wfx.count == -1);
+			const int widths_js[] = {2, 2, 2, 2, 2, 2, 4, 4, 2, 2};
+			const int widths_byte[] = {2, 2, 2, 2, 2, 2, 1, 1, 2, 2};
+			const int *widths = js ? widths_js : widths_byte;
+			for (int cut = 0; cut < n; cut++) {
+				packet_begin (buf, cut);
+				assert (!parse_rain (hw, js));
+				assert (msg_readcount == expected_cursor (cut, widths, 10));
+				assert (wfx.calls == (hw ? 0 : 1));
+			}
+		}
+}
+
+static void particles (void)
+{
+	byte buf[64];
+	int n;
+
+	/* Variant 1: count 255 expands to 1024; signed directions scale by 1/16. */
+	n = 0; put_coords (buf, &n);
+	buf[n++] = (byte) -16; buf[n++] = 0; buf[n++] = 16;
+	buf[n++] = 255; buf[n++] = 7;
+	for (int hw = 0; hw <= 1; hw++) {
+		packet_begin (buf, n);
+		parse_particle (hw, 1);
+		assert (!msg_badread && msg_readcount == n && fx.calls == 1 && fx.kind == 1);
+		assert (fx.a[0] == 8 && fx.a[1] == -16 && fx.a[2] == 24);
+		assert (fx.b[0] == -1 && fx.b[1] == 0 && fx.b[2] == 1);
+		assert (fx.color == 7 && fx.count == 1024);
+	}
+	const int v1[] = {2, 2, 2, 1, 1, 1, 1, 1};
+	particle_truncation (1, buf, n, v1, sizeof(v1) / sizeof(*v1));
+
+	/* Variant 2: bounds are floats; effect 28 differs between the protocols. */
+	n = 0; put_coords (buf, &n);
+	put_float (buf, &n, 1.5f); put_float (buf, &n, -2.25f); put_float (buf, &n, 0.125f);
+	put_float (buf, &n, 4.5f); put_float (buf, &n, 6.75f); put_float (buf, &n, -8.125f);
+	put_short (buf, &n, 0x1234); buf[n++] = 17; buf[n++] = 28;
+	for (int hw = 0; hw <= 1; hw++) {
+		packet_begin (buf, n);
+		parse_particle (hw, 2);
+		assert (!msg_badread && msg_readcount == n && fx.calls == 1 && fx.kind == 2);
+		assert (fx.a[0] == 8 && fx.a[1] == -16 && fx.a[2] == 24);
+		assert (fx.b[0] == 1.5f && fx.b[1] == -2.25f && fx.b[2] == 0.125f);
+		assert (fx.c[0] == 4.5f && fx.c[1] == 6.75f && fx.c[2] == -8.125f);
+		assert (fx.color == 0x1234 && fx.count == 17);
+		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
+	}
+	packet_begin (buf, n); buf[n - 1] = 255;
+	CL_ParseParticleEffect2 ();
+	assert (fx.effect == (ptype_t) 255);
+	packet_begin (buf, n); HWCL_ParseParticle2 ();
+	assert (fx.effect == HW_H2ParticleMap (255) && fx.effect == pt_static);
+	buf[n - 1] = 28;
+	const int v2[] = {2, 2, 2, 4, 4, 4, 4, 4, 4, 2, 1, 1};
+	particle_truncation (2, buf, n, v2, sizeof(v2) / sizeof(*v2));
+
+	/* Variant 3: byte-sized box dimensions. */
+	n = 0; put_coords (buf, &n);
+	buf[n++] = 32; buf[n++] = 64; buf[n++] = 128;
+	put_short (buf, &n, (unsigned short) -123); buf[n++] = 9; buf[n++] = 28;
+	for (int hw = 0; hw <= 1; hw++) {
+		packet_begin (buf, n);
+		parse_particle (hw, 3);
+		assert (!msg_badread && msg_readcount == n && fx.calls == 1 && fx.kind == 3);
+		assert (fx.b[0] == 32 && fx.b[1] == 64 && fx.b[2] == 128);
+		assert (fx.color == -123 && fx.count == 9);
+		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
+	}
+	const int v3[] = {2, 2, 2, 1, 1, 1, 2, 1, 1};
+	particle_truncation (3, buf, n, v3, sizeof(v3) / sizeof(*v3));
+
+	/* Variant 4: byte radius. */
+	n = 0; put_coords (buf, &n);
+	buf[n++] = 64; put_short (buf, &n, 321); buf[n++] = 33; buf[n++] = 28;
+	for (int hw = 0; hw <= 1; hw++) {
+		packet_begin (buf, n);
+		parse_particle (hw, 4);
+		assert (!msg_badread && msg_readcount == n && fx.calls == 1 && fx.kind == 4);
+		assert (fx.radius == 64 && fx.color == 321 && fx.count == 33);
+		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
+	}
+	const int v4[] = {2, 2, 2, 1, 2, 1, 1};
+	particle_truncation (4, buf, n, v4, sizeof(v4) / sizeof(*v4));
+}
+
+
+static void check_plaque (int index, const char *expected)
+{
+	byte packet[3] = {(byte) index, (byte) ((unsigned) index >> 8), 0x5a};
+
+	packet_begin (packet, sizeof(packet));
+	plaque_message = "stale";
+	CL_ReadPlaque ();
+	assert (!strcmp (plaque_message, expected));
+	assert (!msg_badread && msg_readcount == 2 && MSG_ReadByte () == 0x5a);
+}
+
+static void plaques (void)
+{
+	const int invalid[] = {-1, 0, 4, 32767, -32768};
+
+	check_plaque (1, "first");
+	check_plaque (3, "last");
+	for (unsigned i = 0; i < sizeof(invalid) / sizeof(*invalid); i++)
+		check_plaque (invalid[i], "");
+
+	byte truncated[1] = {(byte) 1};
+	packet_begin (truncated, sizeof(truncated));
+	plaque_message = "stale";
+	CL_ReadPlaque ();
+	assert (!strcmp (plaque_message, "") && msg_badread && msg_readcount == 0);
+}
+
 int main (void)
 {
 	const int h2[] = {18, 19, 20, 21, 100};
@@ -282,6 +597,9 @@ int main (void)
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
 	test_static_sound_units ();
+	world_fx ();
+	particles ();
+	plaques ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];
 		for (int opt = 0; opt <= 1; opt++) {

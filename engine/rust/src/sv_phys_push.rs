@@ -58,9 +58,9 @@ use core::ffi::c_uint;
 #[cfg(feature = "world_trace_hw")]
 use crate::movement::length_f32;
 use crate::movement::rotation;
-use crate::sv_phys::{copy3, free, pf, vi, Phys_HostFrametime, SV_PushEntity};
+use crate::sv_phys::{copy3, free, pf, push_entity, vi, Phys_HostFrametime};
 use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
-use crate::world_link::SV_LinkEdict;
+use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_TestEntityPosition;
 
 /// The target's MAX_EDICTS (quakedef.h), which sizes the moved lists.
@@ -84,7 +84,6 @@ extern "C" {
     fn World_GlobalOther() -> *mut c_int;
     fn World_GlobalTime() -> *mut f32;
 
-    fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
     fn abort() -> !;
 }
 
@@ -176,20 +175,21 @@ unsafe fn flatten(check: *mut u8) {
 }
 
 /// Run the pusher's `blocked' function, if it has one.
-unsafe fn run_blocked(pusher: *mut u8, check: *mut u8) {
+unsafe fn run_blocked(pusher: *mut u8, check: *mut u8) -> VmResult<()> {
     let blocked = *vi(pusher, pf().v_blocked);
     if blocked != 0 {
         *World_GlobalSelf() = edict_to_prog(pusher);
         *World_GlobalOther() = edict_to_prog(check);
-        PR_ExecuteProgram(blocked, c"blocked".as_ptr());
+        execute(blocked, c"blocked".as_ptr())?;
     }
+    Ok(())
 }
-
 /// `static void SV_PushMove (edict_t *pusher, float movetime, qboolean
 /// update_time)`, Hexen II's.
 #[cfg(not(feature = "world_trace_hw"))]
-#[no_mangle]
-pub unsafe extern "C" fn SV_PushMove(pusher: *mut u8, movetime: f32, update_time: c_int) {
+crate::vm_export!(SV_PushMove, Phys_TryPushMove, push_move(pusher: *mut u8, movetime: f32, update_time: c_int));
+#[cfg(not(feature = "world_trace_hw"))]
+pub(crate) unsafe fn push_move(pusher: *mut u8, movetime: f32, update_time: c_int) -> VmResult<()> {
     check_max_edicts();
     let f = facts();
     let p = pf();
@@ -202,7 +202,7 @@ pub unsafe extern "C" fn SV_PushMove(pusher: *mut u8, movetime: f32, update_time
         if update_time != 0 {
             *ltime += movetime;
         }
-        return;
+        return Ok(());
     }
 
     let mut move_ = [0.0f32; 3];
@@ -224,12 +224,12 @@ pub unsafe extern "C" fn SV_PushMove(pusher: *mut u8, movetime: f32, update_time
     if update_time != 0 {
         *ltime += movetime;
     }
-    SV_LinkEdict(pusher, 0);
+    link_edict(pusher, 0)?;
 
     // Inky: No collision check if the moving volume is liquid (rising
     // water/lava)
     if *v(pusher, p.v_watertype) != 0.0 {
-        return;
+        return Ok(());
     }
 
     // see if any solid entities are inside the final position
@@ -274,7 +274,7 @@ pub unsafe extern "C" fn SV_PushMove(pusher: *mut u8, movetime: f32, update_time
             let psolid = v(pusher, f.v_solid);
             let solid_backup = *psolid;
             *psolid = f.solid_not as f32;
-            SV_PushEntity(check, move_.as_ptr());
+            push_entity(check, move_.as_ptr())?;
             *psolid = solid_backup;
 
             // if it is still inside the pusher, block
@@ -312,35 +312,37 @@ pub unsafe extern "C" fn SV_PushMove(pusher: *mut u8, movetime: f32, update_time
                 }
 
                 copy3(corigin, entorig.as_ptr());
-                SV_LinkEdict(check, 1);
+                link_edict(check, 1)?;
 
                 copy3(porigin, pushorig.as_ptr());
-                SV_LinkEdict(pusher, 0);
+                link_edict(pusher, 0)?;
                 if update_time != 0 {
                     *ltime -= movetime;
                 }
 
                 // if the pusher has a "blocked" function, call it otherwise,
                 // just stay in place until the obstacle is gone
-                run_blocked(pusher, check);
+                run_blocked(pusher, check)?;
 
                 // move back any entities we already moved
                 for i in 0..num_moved {
                     copy3(v(moved.edict[i], f.v_origin), moved.from[i].as_ptr());
-                    SV_LinkEdict(moved.edict[i], 0);
+                    link_edict(moved.edict[i], 0)?;
                 }
-                return;
+                return Ok(());
             }
         }
         e += 1;
         check = next_edict(check);
     }
+    Ok(())
 }
 
 /// `static qboolean SV_Push (edict_t *pusher, vec3_t move)`, HexenWorld's.
 #[cfg(feature = "world_trace_hw")]
-#[no_mangle]
-pub unsafe extern "C" fn SV_Push(pusher: *mut u8, move_: *const f32) -> c_int {
+crate::vm_export!(SV_Push, Phys_TryPush, push(pusher: *mut u8, move_: *const f32) -> c_int);
+#[cfg(feature = "world_trace_hw")]
+pub(crate) unsafe fn push(pusher: *mut u8, move_: *const f32) -> VmResult<c_int> {
     check_max_edicts();
     let f = facts();
     let porigin = v(pusher, f.v_origin);
@@ -360,7 +362,7 @@ pub unsafe extern "C" fn SV_Push(pusher: *mut u8, move_: *const f32) -> c_int {
     for i in 0..3 {
         *porigin.add(i) = *porigin.add(i) + *move_.add(i);
     }
-    SV_LinkEdict(pusher, 0);
+    link_edict(pusher, 0)?;
 
     // see if any solid entities are inside the final position
     let mut num_moved = 0usize;
@@ -402,7 +404,7 @@ pub unsafe extern "C" fn SV_Push(pusher: *mut u8, move_: *const f32) -> c_int {
             }
             if SV_TestEntityPosition(check).is_null() {
                 // pushed ok
-                SV_LinkEdict(check, 0);
+                link_edict(check, 0)?;
                 break 'next;
             }
 
@@ -417,43 +419,44 @@ pub unsafe extern "C" fn SV_Push(pusher: *mut u8, move_: *const f32) -> c_int {
 
             // if it is still inside the pusher, block
             if *v(check, f.v_mins) == *v(check, f.v_maxs) {
-                SV_LinkEdict(check, 0);
+                link_edict(check, 0)?;
                 break 'next;
             }
             let csolid = *v(check, f.v_solid);
             if csolid == f.solid_not as f32 || csolid == f.solid_trigger as f32 {
                 // corpse
                 flatten(check);
-                SV_LinkEdict(check, 0);
+                link_edict(check, 0)?;
                 break 'next;
             }
 
             copy3(porigin, pushorig.as_ptr());
-            SV_LinkEdict(pusher, 0);
+            link_edict(pusher, 0)?;
 
             // if the pusher has a "blocked" function, call it otherwise,
             // just stay in place until the obstacle is gone
-            run_blocked(pusher, check);
+            run_blocked(pusher, check)?;
 
             // move back any entities we already moved
             for i in 0..num_moved {
                 copy3(v(moved.edict[i], f.v_origin), moved.from[i].as_ptr());
-                SV_LinkEdict(moved.edict[i], 0);
+                link_edict(moved.edict[i], 0)?;
             }
-            return 0;
+            return Ok(0);
         }
         e += 1;
         check = next_edict(check);
     }
 
-    1
+    Ok(1)
 }
 
 /// `static void SV_PushMove (edict_t *pusher, float movetime, qboolean
 /// update_time)`, HexenWorld's.
 #[cfg(feature = "world_trace_hw")]
-#[no_mangle]
-pub unsafe extern "C" fn SV_PushMove(pusher: *mut u8, movetime: f32, update_time: c_int) {
+crate::vm_export!(SV_PushMove, Phys_TryPushMoveHw, push_move_hw(pusher: *mut u8, movetime: f32, update_time: c_int));
+#[cfg(feature = "world_trace_hw")]
+pub(crate) unsafe fn push_move_hw(pusher: *mut u8, movetime: f32, update_time: c_int) -> VmResult<()> {
     let p = pf();
     let velocity = v(pusher, p.v_velocity);
     let ltime = v(pusher, p.v_ltime);
@@ -462,7 +465,7 @@ pub unsafe extern "C" fn SV_PushMove(pusher: *mut u8, movetime: f32, update_time
         if update_time != 0 {
             *ltime += movetime;
         }
-        return;
+        return Ok(());
     }
 
     let mut move_ = [0.0f32; 3];
@@ -470,16 +473,17 @@ pub unsafe extern "C" fn SV_PushMove(pusher: *mut u8, movetime: f32, update_time
         move_[i] = *velocity.add(i) * movetime;
     }
 
-    if SV_Push(pusher, move_.as_ptr()) != 0 && update_time != 0 {
+    if push(pusher, move_.as_ptr())? != 0 && update_time != 0 {
         *ltime += movetime;
     }
+    Ok(())
 }
 
 /// `static void SV_PushRotate (edict_t *pusher, float movetime)`, the live
 /// ("NEW") one; the "Pre-Mission Pack fix" copy above it in both originals
 /// is under `#if 0`.
-#[no_mangle]
-pub unsafe extern "C" fn SV_PushRotate(pusher: *mut u8, movetime: f32) {
+crate::vm_export!(SV_PushRotate, Phys_TryPushRotate, push_rotate(pusher: *mut u8, movetime: f32));
+pub(crate) unsafe fn push_rotate(pusher: *mut u8, movetime: f32) -> VmResult<()> {
     check_max_edicts();
     let f = facts();
     let p = pf();
@@ -514,7 +518,7 @@ pub unsafe extern "C" fn SV_PushRotate(pusher: *mut u8, movetime: f32) {
     }
 
     *v(pusher, p.v_ltime) += movetime;
-    SV_LinkEdict(pusher, 0);
+    link_edict(pusher, 0)?;
 
     // The C fills a "slave" list here in a block that is commented out, so
     // slaves_moved stays 0 and every loop over it below runs no times.
@@ -690,7 +694,7 @@ pub unsafe extern "C" fn SV_PushRotate(pusher: *mut u8, movetime: f32) {
                     #[cfg(not(feature = "world_trace_hw"))]
                     let solid_backup = *psolid;
                     *psolid = f.solid_not as f32;
-                    SV_PushEntity(check, move3.as_ptr());
+                    push_entity(check, move3.as_ptr())?;
                     *v(check, f.v_angles).add(YAW) += amove[YAW];
                     // see the note in SV_PushMove -- uhexen2-3aus
                     #[cfg(not(feature = "world_trace_hw"))]
@@ -722,41 +726,42 @@ pub unsafe extern "C" fn SV_PushRotate(pusher: *mut u8, movetime: f32) {
                 }
 
                 copy3(corigin, entorig.as_ptr());
-                SV_LinkEdict(check, 1);
+                link_edict(check, 1)?;
 
                 copy3(porigin, pushorig.as_ptr());
                 copy3(pangles, pushorigangles.as_ptr());
-                SV_LinkEdict(pusher, 0);
+                link_edict(pusher, 0)?;
                 *v(pusher, p.v_ltime) -= movetime;
 
                 for i in 0..SLAVES_MOVED {
                     let slave = moved.edict[MAX_EDICTS - i - 1];
                     copy3(v(slave, f.v_angles), moved.from[MAX_EDICTS - i - 1].as_ptr());
-                    SV_LinkEdict(slave, 0);
+                    link_edict(slave, 0)?;
                     *v(slave, p.v_ltime) -= movetime;
                 }
 
                 // if the pusher has a "blocked" function, call it otherwise,
                 // just stay in place until the obstacle is gone
-                run_blocked(pusher, check);
+                run_blocked(pusher, check)?;
 
                 // move back any entities we already moved
                 for i in 0..num_moved {
                     copy3(v(moved.edict[i], f.v_origin), moved.from[i].as_ptr());
                     *v(moved.edict[i], f.v_angles).add(YAW) -= amove[YAW];
-                    SV_LinkEdict(moved.edict[i], 0);
+                    link_edict(moved.edict[i], 0)?;
                 }
-                return;
+                return Ok(());
             }
         }
         e += 1;
         check = next_edict(check);
     }
+    Ok(())
 }
 
 /// `static void SV_Physics_Pusher (edict_t *ent)`.
-#[no_mangle]
-pub unsafe extern "C" fn SV_Physics_Pusher(ent: *mut u8) {
+crate::vm_export!(SV_Physics_Pusher, Phys_TryPhysics_Pusher, physics_pusher(ent: *mut u8));
+pub(crate) unsafe fn physics_pusher(ent: *mut u8) -> VmResult<()> {
     let p = pf();
     let ltime = v(ent, p.v_ltime);
     let oldltime = *ltime;
@@ -777,9 +782,12 @@ pub unsafe extern "C" fn SV_Physics_Pusher(ent: *mut u8) {
     if movetime != 0.0 {
         let av = v(ent, p.v_avelocity);
         if *av.add(0) != 0.0 || *av.add(1) != 0.0 || *av.add(2) != 0.0 {
-            SV_PushRotate(ent, movetime);
+            push_rotate(ent, movetime)?;
         } else {
-            SV_PushMove(ent, movetime, 1); // advances ent->v.ltime if not blocked
+            #[cfg(not(feature = "world_trace_hw"))]
+            push_move(ent, movetime, 1)?; // advances ent->v.ltime if not blocked
+            #[cfg(feature = "world_trace_hw")]
+            push_move_hw(ent, movetime, 1)?; // advances ent->v.ltime if not blocked
         }
     }
 
@@ -794,11 +802,11 @@ pub unsafe extern "C" fn SV_Physics_Pusher(ent: *mut u8) {
         *World_GlobalSelf() = edict_to_prog(ent);
         *World_GlobalOther() = edict_to_prog(World_SvEdicts());
         #[cfg(not(feature = "world_trace_hw"))]
-        PR_ExecuteProgram(*vi(ent, p.v_think), c"think in SV_RunThink".as_ptr());
+        execute(*vi(ent, p.v_think), c"think in SV_RunThink".as_ptr())?;
         #[cfg(feature = "world_trace_hw")]
-        PR_ExecuteProgram(*vi(ent, p.v_think), c"think in SV_Physics_Pusher".as_ptr());
+        execute(*vi(ent, p.v_think), c"think in SV_Physics_Pusher".as_ptr())?;
         if free(ent) {
-            return;
+            return Ok(());
         }
 
         #[cfg(feature = "world_trace_hw")]
@@ -813,8 +821,9 @@ pub unsafe extern "C" fn SV_Physics_Pusher(ent: *mut u8) {
             let l = length_f32(move_);
             if l as f64 > 1.0 / 64.0 {
                 copy3(origin, oldorg.as_ptr());
-                SV_Push(ent, move_.as_ptr());
+                push(ent, move_.as_ptr())?;
             }
         }
     }
+    Ok(())
 }

@@ -466,13 +466,19 @@ for sym in "${hwsend_private[@]}"; do
 	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to sv_send_hw.rs" >&2; exit 1; }
 done
 echo "  hwsv: the frame updates and send loop are sv_send_hw.rs's alone"
-# #1153: HexenWorld's sv_effect.c is sv_effect_hw.rs, and no HexenWorld
-# sv_effect.c object is built any more.  SV_ClearEffects stays private.
-hweffect_symbols=(SV_SendEffect SV_ParseEffect SV_ParseMultiEffect SV_GetMultiEffectId SV_setseed
+# #1153/#1674: the Rust operations return a status to the C adapters.
+# No sv_effect.c object is built; SV_ClearEffects stays private.
+hweffect_symbols=(SvEffect_Send SvEffect_Parse SvEffect_ParseMulti SV_GetMultiEffectId SV_setseed
 	SV_seedrand SV_SaveEffects SV_LoadEffects)
 for sym in "${hweffect_symbols[@]}"; do
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
+	n=$(grep -cE " [Tt] $sym\$" <<<"$bsyms" || true)
+	[ "$n" -eq 1 ] || { echo "FAIL: hwsv has $n definitions of $sym, expected 1" >&2; exit 1; }
+done
+for sym in SV_SendEffect SV_ParseEffect SV_ParseMultiEffect; do
+	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
+	[ "$n" -eq 0 ] || { echo "FAIL: hwsv archive defines C adapter $sym" >&2; exit 1; }
 	n=$(grep -cE " [Tt] $sym\$" <<<"$bsyms" || true)
 	[ "$n" -eq 1 ] || { echo "FAIL: hwsv has $n definitions of $sym, expected 1" >&2; exit 1; }
 done

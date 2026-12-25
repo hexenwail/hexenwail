@@ -42,6 +42,9 @@
  */
 
 #include "quakedef.h"
+#ifdef VM_CALLBACKS
+#include "callback_test.h"
+#endif
 #include "world_target.h"
 
 #include <math.h>
@@ -114,6 +117,22 @@ static void touch_hook (void);
  * looks like at that moment, and on some calls changes its flags.  A port
  * that wrote a mover field after the relink instead of before it, or kept a
  * copy of the flags across it, then differs. */
+#ifdef VM_CALLBACKS
+static func_t fail_func;
+static int attempts;
+int PR_TryExecuteProgram (func_t fnum, const char *name)
+{
+	if (fail_func)
+	{
+		attempts++;
+		if (fnum == fail_func)
+			return 1;
+	}
+	PR_ExecuteProgram (fnum, name);
+	return 0;
+}
+#endif
+
 void PR_ExecuteProgram (func_t fnum, const char *funcname)
 {
 	(void) fnum; (void) funcname;
@@ -1340,6 +1359,31 @@ static void floor_check (const char *name, long have, long want)
 	}
 }
 
+#ifdef VM_CALLBACKS
+static void cancellation_case (void)
+{
+	edict_t	*ent = &edicts[BOARD_MONSTER], *trigger = &edicts[4];
+	vec3_t	move = { 48, 0, 0 };
+	int	result = -1;
+	unsigned int	seed = 12345;
+
+	gen_boarding_world (BOARD_DECK_TOP_FLUSH);
+	memset (trigger, 0, sizeof (*trigger));
+	trigger->v.solid = SOLID_TRIGGER;
+	trigger->v.origin[0] = 48;
+	trigger->v.mins[0] = trigger->v.mins[1] = trigger->v.mins[2] = -16;
+	trigger->v.maxs[0] = trigger->v.maxs[1] = trigger->v.maxs[2] = 16;
+	trigger->v.touch = 200;
+	SV_LinkEdict (trigger, false);
+	fail_func = 200;
+	attempts = 0;
+	if (Move_TryStep (ent, move, 1, 1, 1, &result) != 1 || attempts != 1 ||
+	    result != -1 || ent->v.origin[0] != 48)
+		report (n_cases, "move cancellation", "continued after failed touch");
+	fail_func = 0;
+}
+#endif
+
 int main (void)
 {
 	int	iw, k;
@@ -1405,6 +1449,9 @@ int main (void)
 	floor_check ("a deck up to step height succeeds", st_board_landed, 2);
 	floor_check ("a higher deck refused by step-down trace", st_board_raised, 2);
 
+#ifdef VM_CALLBACKS
+	cancellation_case ();
+#endif
 	if (n_fail)
 	{
 		printf ("sv_move differential harness (%s): FAIL, %ld problem(s) in %ld cases\n",

@@ -52,10 +52,6 @@ void R_DrawDecals (void);
 #endif
 void R_UpdateParticles (void);
 
-void R_ParseParticleEffect (void);
-void R_ParseParticleEffect2 (void);
-void R_ParseParticleEffect3 (void);
-void R_ParseParticleEffect4 (void);
 
 void R_RunParticleEffect (vec3_t org, vec3_t dir, int color, int count);
 void R_RunParticleEffect2 (vec3_t org, vec3_t dmin, vec3_t dmax, int color, ptype_t effect, int count);

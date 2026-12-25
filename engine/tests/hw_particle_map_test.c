@@ -171,7 +171,7 @@ int main (void)
 	CHECK(src != NULL, "cannot read hexen2/cl_hw.c under %s", EngineSourceDir());
 	if (src)
 	{
-		CHECK(Count(src, "effect = HW_H2ParticleMap (MSG_ReadByte ());") == 3,
+		CHECK(Count(src, "effect = HW_H2ParticleMap (effect);") == 3,
 		      "cl_hw.c: svc_particle2/3/4 must each map the wire type");
 		CHECK(Count(src, "(ptype_t)") == 0 && Count(src, "(ptype_t )") == 0,
 		      "cl_hw.c casts something to ptype_t");

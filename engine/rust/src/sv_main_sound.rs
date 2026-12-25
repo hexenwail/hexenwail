@@ -32,9 +32,8 @@
 //   * The sound position is origin + 0.5*(mins+maxs): mins+maxs in float,
 //     the rest in double, rounded to float for MSG_WriteCoord, as C's usual
 //     arithmetic conversions do it.
-//   * Host_Error does not return; the engine's longjmps to the frame's top.
-//     No frame of this module holds anything with a destructor, so that
-//     jump skips nothing.
+//   * Validation returns the first failing argument. sv_main_target.c
+//     delivers the direct host error after this helper has returned.
 
 use core::ffi::{c_char, c_int, c_uint};
 
@@ -117,7 +116,6 @@ extern "C" {
     fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn strcmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-    fn Host_Error(error: *const c_char, ...) -> !;
 }
 
 #[inline(always)]
@@ -342,39 +340,44 @@ pub unsafe extern "C" fn SV_MaxReliableMessage() -> c_int {
     f.max_msglen
 }
 
+/// sv_main_target.h's sv_sound_result_t. A dropped event is not an error.
+#[repr(C)]
+pub enum SoundResult {
+    Ok,
+    BadVolume,
+    BadAttenuation,
+    BadChannel,
+}
+
 /// SV_StartSound: eight sound channels per entity; channel 0 auto-allocates
 /// and the others override.  An attenuation of 0 plays everywhere.
 #[no_mangle]
-pub unsafe extern "C" fn SV_StartSound(
+pub unsafe extern "C" fn SvMain_TryStartSound(
     entity: *mut u8,
     channel: c_int,
     sample: *const c_char,
     volume: c_int,
     attenuation: f32,
-) {
+) -> SoundResult {
     let f = sf();
 
     if q_strcasecmp(sample, c"misc/null.wav".as_ptr()) == 0 {
         SV_StopSound(entity, channel);
-        return;
+        return SoundResult::Ok;
     }
 
     if !(0..=255).contains(&volume) {
-        Host_Error(c"%s: volume = %i".as_ptr(), c"SV_StartSound".as_ptr(), volume);
+        return SoundResult::BadVolume;
     }
     if attenuation < 0.0 || attenuation > 4.0 {
-        Host_Error(
-            c"%s: attenuation = %f".as_ptr(),
-            c"SV_StartSound".as_ptr(),
-            attenuation as f64,
-        );
+        return SoundResult::BadAttenuation;
     }
     if !(0..=7).contains(&channel) {
-        Host_Error(c"%s: channel = %i".as_ptr(), c"SV_StartSound".as_ptr(), channel);
+        return SoundResult::BadChannel;
     }
 
     if datagram_full(16) {
-        return;
+        return SoundResult::Ok;
     }
 
     // find precache number for sound
@@ -394,13 +397,13 @@ pub unsafe extern "C" fn SV_StartSound(
             c"SV_StartSound".as_ptr(),
             sample,
         );
-        return;
+        return SoundResult::Ok;
     }
 
     let ent = NUM_FOR_EDICT(entity);
     let mut large = false;
     if !sound_entity_fits(ent, &mut large) {
-        return;
+        return SoundResult::Ok;
     }
 
     let mut field_mask = if large { f.snd_largeentity } else { 0 };
@@ -422,7 +425,7 @@ pub unsafe extern "C" fn SV_StartSound(
             sound_num,
             SV_MaxSounds(),
         );
-        return;
+        return SoundResult::Ok;
     }
     // Split the index across the byte and the two overflow mask bits.  Both
     // bits may be set at once on protocol 21 (=> +768).
@@ -447,4 +450,5 @@ pub unsafe extern "C" fn SV_StartSound(
     }
     MSG_WriteByte(msg, sound_num);
     write_sound_origin(msg, entity);
+    SoundResult::Ok
 }

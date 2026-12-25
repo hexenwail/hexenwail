@@ -58,6 +58,9 @@ void		SV_Physics_Step (edict_t *ent);
 #ifdef SV_HW
 void		SV_RunEntity (edict_t *ent);
 #endif
+#ifdef VM_CALLBACKS
+int		Phys_TryPhysics_None (edict_t *ent);
+#endif
 /* the C original's static functions, through c_ref_move.c's wrappers */
 void		cw_SV_Physics_None (edict_t *ent);
 void		cw_SV_Physics_Noclip (edict_t *ent);
@@ -341,6 +344,22 @@ void SV_StartSound (edict_t *entity, int channel, const char *sample, int volume
 	dbg_add ("SOUND e%ld %d %s %d %a\n", idx (entity), channel, sample, volume, attenuation);
 }
 
+
+#ifdef VM_CALLBACKS
+static func_t fail_func;
+static int attempts;
+int PR_TryExecuteProgram (func_t fnum, const char *name)
+{
+	if (fail_func)
+	{
+		attempts++;
+		if (fnum == fail_func)
+			return 1;
+	}
+	PR_ExecuteProgram (fnum, name);
+	return 0;
+}
+#endif
 static int	err_fd = -1;
 
 static void fatal_report (const char *who, const char *fmt, va_list ap)
@@ -1301,6 +1320,26 @@ static void floor_check (const char *name, long have, long want)
 	}
 }
 
+
+#ifdef VM_CALLBACKS
+static void cancellation_case (void)
+{
+	edict_t	*ent = &edicts[1];
+	int	ret;
+
+	memset (ent, 0, sizeof (*ent));
+	ent->v.think = 777;
+	ent->v.nextthink = 1.0;
+	sv.time = 0.0;
+	host_frametime = 1.0;
+	fail_func = 777;
+	attempts = 0;
+	ret = Phys_TryPhysics_None (ent);
+	if (ret != 1 || attempts != 1)
+		report (n_cases, "movetype cancellation", "continued after failed think");
+	fail_func = 0;
+}
+#endif
 int main (void)
 {
 	int	iw, k;
@@ -1402,6 +1441,9 @@ int main (void)
 	floor_check ("a spawn-walk skip", st_spawn_skipped, 200);
 #endif
 
+#ifdef VM_CALLBACKS
+	cancellation_case ();
+#endif
 	if (n_fail)
 	{
 		printf ("sv_phys_move differential harness (%s): FAIL, %ld problem(s) in %ld cases\n",

@@ -17,8 +17,8 @@
 // precache lists, model effects (GL builds), ex-inventory icons, music,
 // setview and signonnum 1, arming the signon state machine.  Later,
 // SV_CreateBaseline appends one svc_spawnbaseline (20 bytes, 29 with float angles) per
-// visible edict to sv.signon (via SV_ReserveSignonSpace, which seals full
-// buffers and Host_Errors past MAX_SIGNON_BUFFERS), and SV_SendSignonBuffer
+// visible edict to sv.signon, sealing full buffers or returning an error
+// to sv_main_target.c past MAX_SIGNON_BUFFERS. SV_SendSignonBuffer
 // hands those buffers to each client one per reliable message.  The C
 // originals moved verbatim into engine/rust/sv_main/tests/sv_main_connect_h2.c.
 //
@@ -36,7 +36,7 @@
 //     `sprintf(message, "%c\nVERSION %4.2f SERVER (%i CRC)", ...)` banner
 //     are byte-exact via the tiny formatters below (no_std has no
 //     format!); the harness fuzzes them against libc.
-//   * `Con_DPrintf`/`Con_Printf`/`Sys_Error`/`Host_Error` are the engine's
+//   * `Con_DPrintf`/`Con_Printf`/`Sys_Error` are the engine's
 //     variadic C functions, called as such -- their formatting is C's.
 //   * `__thisfunc__`/`__func__` become explicit string literals; the
 //     harness normalizes the fixture's `c_`-prefixed rename, as slice C's
@@ -226,7 +226,6 @@ extern "C" {
 
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Sys_Error(error: *const c_char, ...) -> !;
-    fn Host_Error(error: *const c_char, ...) -> !;
     fn NET_IsLocalConnection(sock: *mut u8) -> c_int;
     fn NET_MaxUnreliableMessage(sock: *mut u8) -> c_int;
     fn NET_CheckNewConnections() -> *mut u8;
@@ -843,32 +842,43 @@ pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
     }
 }
 
-/// SV_ReserveSignonSpace: make room for a signon record of `length` bytes
-/// in one piece, sealing the current buffer and starting a new one if it
-/// does not fit.  #[no_mangle]: also called from pr_cmds.c (QC MSG_INIT).
+/// sv_main_target.h's sv_reserve_result_t. The QC paths are ambientsound,
+/// makestatic and MSG_INIT. An oversized record is a system, not host, error.
+#[repr(C)]
+pub enum ReserveResult {
+    Ok,
+    TooLarge,
+    Full,
+}
+
 #[no_mangle]
-pub unsafe extern "C" fn SV_ReserveSignonSpace(length: c_int) {
-    let f = facts();
-    // The final reliable packet also has to fit svc_signonnum and its byte.
-    let trailer = if js_protocol19() { 2 } else { 0 };
-    if length > f.max_signon_size - trailer {
-        Sys_Error(
-            c"%s: %d byte record does not fit a %d byte signon buffer".as_ptr(),
-            c"SV_ReserveSignonSpace".as_ptr(),
-            length,
-            f.max_signon_size,
-        );
+pub unsafe extern "C" fn SvMain_TryReserveSignonSpace(length: c_int) -> ReserveResult {
+    let js = js_protocol19();
+    if length > facts().max_signon_size - signon_trailer(js) {
+        return ReserveResult::TooLarge;
     }
+    if reserve_signon_space(length, js) {
+        ReserveResult::Ok
+    } else {
+        ReserveResult::Full
+    }
+}
+
+// The final reliable packet also has to fit svc_signonnum and its byte.
+fn signon_trailer(js: bool) -> c_int {
+    if js { 2 } else { 0 }
+}
+
+/// Reserve one record known to fit an empty buffer. On exhaustion do not
+/// seal the current buffer or advance the cursor.
+unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
+    let f = facts();
     let signon = SvMain_Signon();
-    if (*signon).cursize + length <= (*signon).maxsize - trailer {
-        return;
+    if (*signon).cursize + length <= (*signon).maxsize - signon_trailer(js) {
+        return true;
     }
     if SvMain_NumSignonBuffers() + 1 >= f.max_signon_buffers {
-        Host_Error(
-            c"Too much signon data for this map: %d buffers of %d bytes are full.  Raise MAX_SIGNON_BUFFERS (server.h) or cut static entities / ambient sounds.".as_ptr(),
-            f.max_signon_buffers,
-            f.max_signon_size,
-        );
+        return false;
     }
     SvMain_SetSignonSize(SvMain_NumSignonBuffers(), (*signon).cursize);
     SvMain_SetNumSignonBuffers(SvMain_NumSignonBuffers() + 1);
@@ -879,6 +889,7 @@ pub unsafe extern "C" fn SV_ReserveSignonSpace(length: c_int) {
         f.max_signon_size,
     );
     (*signon).name = c"sv.signon".as_ptr();
+    true
 }
 
 /// SV_SendSignonBuffer: hand a client the next signon buffer it is owed,
@@ -909,14 +920,23 @@ pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut u8) {
     *clip(client, f.client_sendsignon) = 1;
 }
 
+/// sv_main_target.h's sv_baseline_result_t. Spawn, not a QC builtin,
+/// owns this loop; a failed reservation must leave it before C reports it.
+#[repr(C)]
+pub enum BaselineResult {
+    Ok,
+    ModelLimit,
+    Full,
+}
+
 /// SV_CreateBaseline: per-entity baselines for every non-free edict with
 /// a model, appended to sv.signon as svc_spawnbaseline records.
 #[no_mangle]
-pub unsafe extern "C" fn SV_CreateBaseline() {
+pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
     let f = facts();
     let js = js_protocol19();
     if js && f.max_models > 512 && !(*SvMain_ModelPrecache().add(512)).is_null() {
-        Host_Error(c"jsHexen2 protocol 19 supports only 511 model precaches".as_ptr());
+        return BaselineResult::ModelLimit;
     }
     let signon = SvMain_Signon();
     let edicts = SvMain_Edicts();
@@ -957,10 +977,13 @@ pub unsafe extern "C" fn SV_CreateBaseline() {
         core::ptr::write_bytes(baseline.add(f.es_clearcount), 99, 32);
 
         // Keep the native reservation; a float-angle record is 11 + 3*(2+4).
-        SV_ReserveSignonSpace(if js { 29 } else { 24 });
+        if !reserve_signon_space(if js { 29 } else { 24 }, js) {
+            return BaselineResult::Full;
+        }
         baseline::write(signon, f.msg_spawnbaseline, entnum, baseline, |a| write_angle(signon, a, js));
         entnum += 1;
     }
+    BaselineResult::Ok
 }
 
 /// SV_SendReconnect: tell all clients the server is changing levels.
