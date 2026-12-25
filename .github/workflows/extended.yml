@@ -399,9 +399,6 @@ jobs:
       - name: BSPX lumps and RGBLIGHTING never read outside the map
         run: python3 tools/test_bspx.py
 
-      - name: BSPX lightmap scale (LMSHIFT, DECOUPLED_LM) reads and draws as FTEQW does
-        run: python3 tools/test_bspx_lightmaps.py
-
       - name: Deluxemaps (.lux, .dlit, LIGHTINGDIR) light the normal maps as FTEQW does
         run: python3 tools/test_deluxemaps.py
 
@@ -620,6 +617,9 @@ jobs:
             -fno-sanitize-recover=all -o soft_world_test engine/tests/soft_world_test.c \
             engine/h2shared/r_bsp.c -lm
           ./soft_world_test
+
+      - name: BSPX lightmap scale (LMSHIFT, DECOUPLED_LM) reads and draws as FTEQW does
+        run: nix develop -c python3 tools/test_bspx_lightmaps.py
 
       - name: Test software alias lighting and colormap bounds
         run: |
