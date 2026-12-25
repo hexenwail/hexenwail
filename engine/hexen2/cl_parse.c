@@ -26,6 +26,7 @@
 #include "cdaudio.h"
 #include "cl_baseline.h"
 #include "cl_particles.h"
+#include "cl_plaque.h"
 #include "cl_muzzle.h"
 #include "cl_steplerp.h"
 #include "quake_stats.h"
@@ -1523,16 +1524,6 @@ static void CL_ParseStaticSound (void)
 }
 
 
-static void CL_Plaque(void)
-{
-	int	idx;
-
-	idx = MSG_ReadShort ();
-
-	if (idx > 0 && idx <= host_string_count)
-		SCR_SetPlaqueMessage (Host_GetString(idx - 1));
-	else	SCR_SetPlaqueMessage ("");
-}
 
 static void CL_ParticleExplosion(void)
 {
@@ -2230,7 +2221,7 @@ void CL_ParseServerMessage (void)
 			break;
 
 		case svc_plaque:
-			CL_Plaque();
+			CL_ReadPlaque();
 			break;
 
 		case svc_particle_explosion:

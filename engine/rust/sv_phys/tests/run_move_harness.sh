@@ -48,6 +48,9 @@ rename() { # prefix
 		printf -- '-D%s=%s%s ' "$s" "$1" "$s"
 	done
 }
+if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
+	CDEFS+=(-DVM_CALLBACKS)
+fi
 WARN=(-Wall -Wno-unused-function)
 LIMIT=${HARNESS_TIMEOUT:-600}
 
