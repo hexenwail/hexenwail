@@ -133,7 +133,8 @@ def check_pins():
     if "void CL_VisEdictsForRender (void);" not in TEXTS[CLH]:
         raise Fail("client.h does not declare CL_VisEdictsForRender")
     gl = c_function(TEXTS[GLR], "void R_RenderView (void)")
-    want = "\tif (r_norefresh.integer)\n\t\treturn;\n\tCL_VisEdictsForRender ();\n"
+    want = ("\tif (r_norefresh.integer)\n\t\treturn;\n"
+            "\tGL_WarmupShaders (true);\n\tCL_VisEdictsForRender ();\n")
     if want not in gl:
         raise Fail("gl_rmain.c: R_RenderView must call CL_VisEdictsForRender first, after r_norefresh")
     sw = c_function(TEXTS[SWR], "void R_RenderView (void)")
@@ -156,7 +157,8 @@ MUTANTS = [
     (CL, "count taken every render", "\tif (relinks != cl_relinks)\n\t{",
      "\tif (relinks != cl_relinks || cl_numvisedicts >= 0)\n\t{"),
     (CLH, "not declared", "void CL_VisEdictsForRender (void);\n", ""),
-    (GLR, "GL view not reset", "\t\treturn;\n\tCL_VisEdictsForRender ();\n", "\t\treturn;\n"),
+    (GLR, "GL view not reset", "\tGL_WarmupShaders (true);\n\tCL_VisEdictsForRender ();\n",
+     "\tGL_WarmupShaders (true);\n"),
     (SWR, "software view not reset", "\tCL_VisEdictsForRender ();\n\tR_RenderView_ ();", "\tR_RenderView_ ();"),
     (GLM, "GL timerefresh in float", "\tdouble\t\tstart, stop, time;", "\tfloat\t\tstart, stop, time;"),
     (SWM, "software timerefresh in float", "\tdouble\t\tstart, stop, time;", "\tfloat\t\tstart, stop, time;"),
