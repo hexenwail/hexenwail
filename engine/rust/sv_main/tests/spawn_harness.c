@@ -845,7 +845,7 @@ void SV_Physics (void)
 		  host_frametime, (int)sv.state, sv.active);
 }
 
-void SV_CreateBaseline (void)
+sv_baseline_result_t SvMain_TryCreateBaseline (void)
 {
 	int i;
 	log_call ("SV_CreateBaseline signon=%d/%d\n", sv.num_signon_buffers, sv.signon.cursize);
@@ -856,6 +856,7 @@ void SV_CreateBaseline (void)
 	for (i = 0; i < MAX_SIGNON_BUFFERS; i++)
 		sv.signon_size[i] = case_bufsize[i];
 	sv.signon.cursize = case_cursize;
+	return SV_BASELINE_OK;
 }
 
 void SV_SendServerinfo (client_t *client)

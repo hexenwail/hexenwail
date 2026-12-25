@@ -42,6 +42,18 @@ extern const sv_main_target_facts_t	SvMain_TargetFacts;
 struct sizebuf_s	*SvMain_Datagram (void);	/* &sv.datagram */
 const char		**SvMain_SoundPrecache (void);	/* sv.sound_precache */
 
+/* Rust returns the failed argument, not a formatted diagnostic. */
+typedef enum
+{
+	SV_SOUND_OK,
+	SV_SOUND_BAD_VOLUME,
+	SV_SOUND_BAD_ATTENUATION,
+	SV_SOUND_BAD_CHANNEL
+} sv_sound_result_t;
+struct edict_s;
+sv_sound_result_t SvMain_TryStartSound (struct edict_s *entity, int channel,
+					const char *sample, int volume, float attenuation);
+
 /* sv_main_ents.rs (#469 slice B) */
 typedef struct sv_main_ents_facts_s
 {
@@ -232,6 +244,23 @@ const char		*SvMain_Skybox (void);		/* sv.skybox */
 int			*SvMain_NetActiveConnections (void); /* &net_activeconnections */
 struct qmodel_s		**SvMain_Models (void);		/* sv.models */
 int			SvMain_IsDedicated (void);	/* isDedicated */
+
+typedef enum
+{
+	SV_RESERVE_OK,
+	SV_RESERVE_TOO_LARGE,
+	SV_RESERVE_FULL
+} sv_reserve_result_t;
+sv_reserve_result_t SvMain_TryReserveSignonSpace (int length);
+
+typedef enum
+{
+	SV_BASELINE_OK,
+	SV_BASELINE_MODEL_LIMIT,
+	SV_BASELINE_FULL
+} sv_baseline_result_t;
+sv_baseline_result_t SvMain_TryCreateBaseline (void);
+void SV_CreateBaseline (void);
 
 /* E1 / slice E: sv_main_inv.rs (#469 slice E, unit E1) -- the extended
  * inventory pages, the worldspawn sky, the level name and the savegame

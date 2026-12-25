@@ -44,6 +44,7 @@
 
 #include "quakedef.h"
 #include "q_ctype.h"
+#include "sv_main_target.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -752,6 +753,44 @@ static int compare_call (long i, const call_t *c, int seeded)
 	return oc.cursize - c->cursize;
 }
 
+/* A rejected sound must return the first error to C without printing or
+ * writing. Compare the adapter's eventual diagnostic against the original
+ * too. misc/null.wav takes precedence even over invalid arguments. */
+static void check_sound_errors (void)
+{
+	static const struct {
+		int volume, channel;
+		float attenuation;
+		sv_sound_result_t result;
+	} cases[] = {
+		{256, 8, -0.5f, SV_SOUND_BAD_VOLUME},
+		{255, 8, -0.5f, SV_SOUND_BAD_ATTENUATION},
+		{255, 8, 4.0f, SV_SOUND_BAD_CHANNEL}
+	};
+	call_t c = { .fn = F_SOUND, .protocol = 100, .ent = 37,
+		.sample = "missing.wav", .maxsize = sizeof sv.datagram_buf,
+		.cursize = MAX_DATAGRAM };
+	size_t k;
+
+	for (k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+		c.volume = cases[k].volume;
+		c.channel = cases[k].channel;
+		c.attn = cases[k].attenuation;
+		setup (&c);
+		if (SvMain_TryStartSound (edict (c.ent), c.channel, c.sample,
+					  c.volume, c.attn) != cases[k].result ||
+		    loglen || sv.datagram.cursize != c.cursize ||
+		    memcmp (sv.datagram_buf, init_buf, sizeof init_buf))
+			problem (k, &c, "sound validation changed state or returned wrong error");
+		compare_call (k, &c, 0);
+	}
+	strcpy (c.sample, "MISC/NULL.WAV");
+	c.cursize = 0;
+	c.volume = -1;
+	if (compare_call (k, &c, 0) != 3)
+		problem (k, &c, "expected a packed stop despite invalid sound arguments");
+}
+
 static void check_packets (void)
 {
 	static const call_t packets[] = {
@@ -856,6 +895,7 @@ int main (void)
 		n_cases++;
 	}
 	check_packets ();
+	check_sound_errors ();
 
 	printf ("outcomes: dropped (datagram full) %ld, large entity sent %ld, large dropped %ld,\n"
 		"          not precached %ld, protocol violation %ld, null.wav %ld, duplicate found %ld,\n"
