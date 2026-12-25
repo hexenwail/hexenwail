@@ -17,6 +17,28 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <netdb.h>
+
+/* Keep the differential off real DNS. GitHub's macOS runners have stalled
+ * gethostbyname() past the harness watchdog; both the C originals and the
+ * Rust port call this stub, so the comparison stays byte-exact and the
+ * network cannot hang it. The name in udp_address_edges still fails. */
+struct hostent *gethostbyname(const char *name)
+{
+	static char resolved_name[] = "fixture-host";
+	static char resolved_addr[] = "\xc0\x00\x02\x01"; /* 192.0.2.1 */
+	static char *resolved_aliases[] = {NULL};
+	static char *resolved_addrs[] = {resolved_addr, NULL};
+	static struct hostent resolved = {
+		resolved_name, resolved_aliases, AF_INET, 4, resolved_addrs
+	};
+
+	if (strcmp(name, "bad-name.invalid") == 0) {
+		h_errno = HOST_NOT_FOUND;
+		return NULL;
+	}
+	return &resolved;
+}
 
 extern net_driver_t c_net_drivers[];
 extern net_landriver_t c_net_landrivers[];

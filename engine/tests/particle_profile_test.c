@@ -7,6 +7,17 @@
 
 client_state_t cl;
 
+/* The profile test exercises the built-in trails; scripted effects are off. */
+int r_partscript_live;
+void R_PartScript_Clear (void) {}
+qboolean R_PartScript_Trail (const vec3_t start, const vec3_t end, int type)
+{
+	(void) start;
+	(void) end;
+	(void) type;
+	return false;
+}
+
 #define CHECK(expr) do { if (!(expr)) { \
 	fprintf(stderr, "line %d: %s\n", __LINE__, #expr); exit(1); \
 } } while (0)

@@ -54,7 +54,6 @@ typedef int qboolean;
 #define K_MOUSE1 200
 #define MENU_MOUSE_LEFT 1
 #define HW_VERSION "0.0"
-#define GAME_PORTALS 1
 #define MAX_LINES2 1
 #define MAX_LINES2_MP 1
 typedef enum { CONFIRM_NONE = 0, CONFIRM_DELETE_S } confirm_action_t;
@@ -75,7 +74,7 @@ static unsigned int menu_mouse_motions, m_prompt_motions;
 static double realtime, m_click_lockout, host_frametime;
 static float LinePos;
 static int LineTimes, MaxLines;
-static unsigned gameflags;
+static int Game_HasPortals (void) { return 0; }
 static const char *no_lines[1] = { "" };
 static const char **LineText = no_lines;
 static const char *Credit2Text[MAX_LINES2] = { "" };

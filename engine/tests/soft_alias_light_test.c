@@ -229,12 +229,20 @@ static void CheckOpacity (int path)
 	r_fullbright.integer = 0;
 }
 
+/* One alias draw with its own dynamic-light snapshot. */
+static void PrepareAlias (void)
+{
+	aliaslights_t lights;
+	lights.count = -1;
+	R_PrepareAlias (&lights);
+}
+
 /* Exercise the world sample, dynamic lights and clamps before the rasterizer.
  * The two probes get 7/8 and 1/8 of the directional light, respectively. */
 static void CheckPrepared (int flags, int ex_flags, int drawflags, int top, int bottom)
 {
 	SetupDraw (flags, ex_flags, drawflags);
-	R_PrepareAlias ();
+	PrepareAlias ();
 	assert (pixels[4][72] == TRANSLATED + top);
 	assert (pixels[28][110] == TRANSLATED + bottom);
 }
@@ -393,7 +401,7 @@ static void CheckLightHistory (void)
 	host_framecount++;
 	SetupDraw (0, 0, MLS_NONE);
 	world->model = &replacement;
-	R_PrepareAlias ();
+	PrepareAlias ();
 	assert (pixels[4][72] == TRANSLATED + 60 && pixels[28][110] == TRANSLATED + 61);
 
 	/* Every bypass must discard the previous sample, not just skip blending. */
@@ -441,14 +449,14 @@ static void CheckLightHistory (void)
 	cl_dlights[0].radius = 256;
 	host_framecount++;
 	SetupDraw (0, 0, MLS_NONE);
-	R_PrepareAlias ();
+	PrepareAlias ();
 	assert (pixels[4][72] < TRANSLATED + 56);
 	r_dynamic.integer = 0;
 	for (int i = 0; i < 16; i++)
 	{
 		host_framecount++;
 		SetupDraw (0, 0, MLS_NONE);
-		R_PrepareAlias ();
+		PrepareAlias ();
 	}
 	assert (pixels[4][72] == TRANSLATED + 56);
 	mesh.vertices[0].lightnormalindex = 52;
@@ -470,7 +478,7 @@ static void CheckChasePitch (void)
 		currententity = &cl_entities[i];
 		currententity->angles[PITCH] = -40;
 		SetupDraw (0, 0, MLS_NONE);
-		R_PrepareAlias ();
+		PrepareAlias ();
 		/* At -12 degrees the triangle spans rows 12..34 and fits the
 		 * viewport. At -40 it starts at row 25 and extends offscreen. */
 		assert (currententity->trivial_accept == (i == 1));
@@ -595,7 +603,7 @@ static void CheckPanel (void)
 	 * centre. Draw over a near wall without changing either depth. */
 	SetupDraw (EF_HOLEY, 0, MLS_FULLBRIGHT);
 	depth[15][490] = 32767;
-	R_PrepareAlias ();
+	PrepareAlias ();
 	assert (pixels[15][490] == TRANSLATED && depth[15][490] == 32767);
 	assert (pixels[16][490] == TRANSLATED && depth[16][490] == 0);
 	assert (pixels[27][240] == TRANSLATED && pixels[27][140] == BACKGROUND);
@@ -607,7 +615,7 @@ static void CheckPanel (void)
 	r_refdef.aliasvrectright = 480;
 	SetupDraw (0, 0, MLS_FULLBRIGHT | DRF_TRANSLUCENT);
 	depth[15][460] = 32767;
-	R_PrepareAlias ();
+	PrepareAlias ();
 	assert (pixels[15][460] == BLENDED && depth[15][460] == 32767);
 	assert (pixels[15][490] == BACKGROUND);
 	r_refdef.aliasvrectright = WIDTH;
@@ -618,7 +626,7 @@ static void CheckPanel (void)
 		r_menupanel_dist.value = dist;
 		SetupDraw (EF_HOLEY, 0, MLS_FULLBRIGHT);
 		depth[15][490] = 32767;
-		R_PrepareAlias ();
+		PrepareAlias ();
 		assert (pixels[15][490] == BACKGROUND && depth[15][490] == 32767);
 		assert (pixels[27][140] == TRANSLATED && depth[27][140] == 2730);
 		assert (pixels[28][490] == TRANSLATED);

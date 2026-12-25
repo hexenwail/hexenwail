@@ -45,16 +45,18 @@ from test_soft_cvar_defaults import BUILDS, active_text, cmake_files, renderer_f
 ENGINE = Path(__file__).resolve().parents[1] / 'engine'
 MENU = ENGINE / 'hexen2/menu.c'
 
-# Some settings control the menu itself, so menu.c is their consumer in
-# every build. Each names the menu.c function that must
+# Some settings control the menu itself or the bindings it applies, so menu.c
+# is their consumer in every build. Each names the menu.c function that must
 # read it -- not the row's draw or AdjustSliders code, which would make the
 # exception trivially true.  scr_menubg: the dim panel behind menu text,
 # drawn by M_TextBg_Begin through Draw_FillAlpha, which the software build
 # has (draw_soft_web.c).  scr_menubgstyle: which backdrop M_Draw draws, read
 # through M_MenuBgStyle; Raven's styles go through draw.c's Draw_FadeScreen,
-# the rest through that same Draw_FillAlpha.
-MENU_DRAWN = {'scr_menubg': 'M_TextBg_Begin', 'scr_menubgstyle': 'M_MenuBgStyle',
-              'ui_live_preview': 'M_Draw', 'ui_mouse_sound': 'M_MouseSound'}
+# the rest through that same Draw_FillAlpha.  cl_keylayout: M_ApplyDefaults
+# decides whether Reset to Defaults and defaultcontrols add the modern keys.
+MENU_CONSUMED = {'scr_menubg': 'M_TextBg_Begin', 'scr_menubgstyle': 'M_MenuBgStyle',
+                 'ui_live_preview': 'M_Draw', 'ui_mouse_sound': 'M_MouseSound',
+                 'cl_keylayout': 'M_ApplyDefaults'}
 
 errors = []
 
@@ -276,17 +278,17 @@ def software_readers(sources):
                      for fn, writes in video_writes.items()}
 
 
-def menu_draws(cvar, text):
-    """Is cvar a MENU_DRAWN one that its named menu.c function reads?"""
-    fn = MENU_DRAWN.get(cvar)
+def menu_consumed(cvar, text):
+    """Is cvar a MENU_CONSUMED one that its named menu.c function reads?"""
+    fn = MENU_CONSUMED.get(cvar)
     if not fn:
         return False
     body, _ = find_function(text, r'(?:static\s+)?\w+\s+%s\s*\([^)]*\)' % fn)
     if body is None:
-        fail('menu.c: MENU_DRAWN names %s for %s, but no such function is '
+        fail('menu.c: MENU_CONSUMED names %s for %s, but no such function is '
              'defined' % (fn, cvar))
         return False
-    return re.search(r'\b%s\.(?:integer|value)\b' % re.escape(cvar),
+    return re.search(r'\b%s\.(?:integer|value|string)\b' % re.escape(cvar),
                      body) is not None
 
 
@@ -382,7 +384,7 @@ def main():
                      'writes no cvar for it in the software build'
                      % (lineno(text, off), name, group))
                 continue
-            unread = {c for c in driven - readers if not menu_draws(c, soft_menu)}
+            unread = {c for c in driven - readers if not menu_consumed(c, soft_menu)}
             if unread:
                 fail('menu.c:%d: %s is declared soft-ok, but the software '
                      'build does not read %s'
