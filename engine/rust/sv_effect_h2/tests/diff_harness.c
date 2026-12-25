@@ -37,6 +37,7 @@
  */
 #define _GNU_SOURCE
 #include "quakedef.h"
+#include "../../sv_effect_target.h"
 #include <dlfcn.h>
 #include <math.h>
 #include <signal.h>
@@ -1082,6 +1083,37 @@ static void random_case (unsigned seed, enum kind kind)
 	compare (seed);
 }
 
+/* Exercise the return boundary itself.  The differential cases below also
+ * run the public C adapters and compare their diagnostics to original.c. */
+static void directed_status (void)
+{
+	phase = "effect status";
+	pr_globals = globals;
+	SZ_Init (&other_sb, other_buf, BUFMAX);
+	globals[OFS_PARM0] = CE_SM_EXPLOSION;
+	CHECK (SvEffect_Parse (&other_sb) == SV_EFFECT_OK);
+	CHECK (other_sb.cursize == 9 && globals[OFS_RETURN] == 0);
+
+	/* A bad slot ends the update after its predecessor, before its successor. */
+	sv.Effects[1].type = 255;
+	sv.Effects[2].type = CE_SM_EXPLOSION;
+	other_sb.cursize = 0;
+	CHECK (SvEffect_Update (&other_sb) == SV_EFFECT_BAD_SEND);
+	CHECK (other_sb.cursize == 9 && other_sb.data[1] == 0);
+
+	/* Exhaustion precedes validation.  With an expired slot the bad parse
+	 * clears just that slot and publishes neither an index nor a message. */
+	memset (sv.Effects, 0, sizeof sv.Effects);
+	for (int i = 0; i < MAX_EFFECTS; ++i)
+		sv.Effects[i].type = CE_RAIN;
+	globals[OFS_RETURN] = -7;
+	globals[OFS_PARM0] = 255;
+	CHECK (SvEffect_Parse (&other_sb) == SV_EFFECT_FULL);
+	sv.time = sv.Effects[1].expire_time = 2;
+	CHECK (SvEffect_Parse (&other_sb) == SV_EFFECT_BAD_PARSE);
+	CHECK (!sv.Effects[1].type && globals[OFS_RETURN] == -7 && other_sb.cursize == 9);
+}
+
 /* every type 0..255 through parse, update and save, under every protocol */
 static void directed (void)
 {
@@ -1548,6 +1580,7 @@ int main (int argc, char **argv)
 	shared = mmap (NULL, 3 * sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	CHECK (shared != MAP_FAILED);
 
+	directed_status ();
 	directed ();
 	directed_wire ();
 	directed_loads ();

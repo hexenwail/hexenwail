@@ -33,7 +33,7 @@
 use crate::sv_phys::{copy3, pf};
 use crate::world_hull::{facts, v};
 #[cfg(feature = "world_trace_hw")]
-use crate::sv_phys::SV_Impact;
+use crate::sv_phys::impact;
 #[cfg(feature = "world_trace_hw")]
 use crate::world_move::SV_Move;
 #[cfg(not(feature = "world_trace_hw"))]
@@ -41,7 +41,8 @@ use crate::c_cast::cvt_c;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::world_hull::{edict_to_prog, flags};
 #[cfg(not(feature = "world_trace_hw"))]
-use crate::world_link::SV_LinkEdict;
+use crate::world_link::{execute, link_edict};
+use crate::world_link::VmResult;
 #[cfg(not(feature = "world_trace_hw"))]
 use core::ffi::c_int;
 
@@ -49,7 +50,8 @@ use core::ffi::c_int;
 use crate::movement::{basis, dot, water::{self, Probe}, GROUND_NORMAL_Z, STEP_SIZE};
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::sv_phys::{
-    ma_frametime, vi, Phys_HostFrametime, SV_AddGravity, SV_CheckVelocity, SV_FlyExtras, SV_FlyMove, SV_PushEntity, SV_RunThink,
+    fly_move, ma_frametime, push_entity, run_think, vi, Phys_HostFrametime, SV_AddGravity,
+    SV_CheckVelocity, SV_FlyExtras,
 };
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::world_move::SV_PointContents;
@@ -77,7 +79,6 @@ extern "C" {
     fn World_GlobalTime() -> *mut f32;
 
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-    fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn fabs(x: f64) -> f64;
 
@@ -88,8 +89,9 @@ extern "C" {
 /// `static void SV_CheckStuck (edict_t *ent)`: a big hack to try and fix
 /// the rare case of getting stuck in the world clipping hull.
 #[cfg(not(feature = "world_trace_hw"))]
-#[no_mangle]
-pub unsafe extern "C" fn SV_CheckStuck(ent: *mut u8) {
+crate::vm_export!(SV_CheckStuck, Phys_TryCheckStuck, check_stuck(ent: *mut u8));
+#[cfg(not(feature = "world_trace_hw"))]
+pub(crate) unsafe fn check_stuck(ent: *mut u8) -> VmResult<()> {
     let f = facts();
     let p = pf();
     let origin = v(ent, f.v_origin);
@@ -97,7 +99,7 @@ pub unsafe extern "C" fn SV_CheckStuck(ent: *mut u8) {
 
     if SV_TestEntityPosition(ent).is_null() {
         copy3(oldorigin, origin);
-        return;
+        return Ok(());
     }
 
     let mut org = [0.0f32; 3];
@@ -105,8 +107,8 @@ pub unsafe extern "C" fn SV_CheckStuck(ent: *mut u8) {
     copy3(origin, oldorigin);
     if SV_TestEntityPosition(ent).is_null() {
         CON_Printf(PRINT_DEVEL, c"moved back Unstuck.\n".as_ptr());
-        SV_LinkEdict(ent, 1);
-        return;
+        link_edict(ent, 1)?;
+        return Ok(());
     }
 
     for z in 0..18 {
@@ -117,8 +119,8 @@ pub unsafe extern "C" fn SV_CheckStuck(ent: *mut u8) {
                 *origin.add(2) = org[2] + z as f32;
                 if SV_TestEntityPosition(ent).is_null() {
                     CON_Printf(PRINT_DEVEL, c"scooted Unstuck.\n".as_ptr());
-                    SV_LinkEdict(ent, 1);
-                    return;
+                    link_edict(ent, 1)?;
+                    return Ok(());
                 }
             }
         }
@@ -128,6 +130,7 @@ pub unsafe extern "C" fn SV_CheckStuck(ent: *mut u8) {
     // `if (ent->v.oldorigin != ent->v.origin)' compares the two arrays'
     // addresses, which always differ: the C always prints here.
     CON_Printf(PRINT_DEVEL, c"player is stuck.\n".as_ptr());
+    Ok(())
 }
 
 /// `static qboolean SV_CheckWater (edict_t *ent)`.
@@ -190,8 +193,9 @@ pub unsafe extern "C" fn SV_WallFriction(ent: *mut u8, trace: *const Trace) {
 /// come to a dead stop, possibly due to the limited float precision at some
 /// angle joins in the BSP hull; try pushing one pixel in each direction.
 #[cfg(not(feature = "world_trace_hw"))]
-#[no_mangle]
-pub unsafe extern "C" fn SV_TryUnstick(ent: *mut u8, oldvel: *const f32) -> c_int {
+crate::vm_export!(SV_TryUnstick, Phys_TryUnstick, try_unstick(ent: *mut u8, oldvel: *const f32) -> c_int);
+#[cfg(not(feature = "world_trace_hw"))]
+pub(crate) unsafe fn try_unstick(ent: *mut u8, oldvel: *const f32) -> VmResult<c_int> {
     let f = facts();
     let p = pf();
     let origin = v(ent, f.v_origin);
@@ -216,7 +220,7 @@ pub unsafe extern "C" fn SV_TryUnstick(ent: *mut u8, oldvel: *const f32) -> c_in
         dir[0] = x;
         dir[1] = y;
 
-        SV_PushEntity(ent, dir.as_ptr());
+        push_entity(ent, dir.as_ptr())?;
 
         // retry the original move
         *velocity.add(0) = *oldvel.add(0);
@@ -224,10 +228,10 @@ pub unsafe extern "C" fn SV_TryUnstick(ent: *mut u8, oldvel: *const f32) -> c_in
         *velocity.add(2) = 0.0;
         // `SV_FlyMove (ent, 0.1, &steptrace)': the double 0.1 as the float
         // parameter
-        let clip = SV_FlyMove(ent, 0.1f64 as f32, &mut steptrace);
+        let clip = fly_move(ent, 0.1f64 as f32, &mut steptrace)?;
 
         if fabs((oldorg[1] - *origin.add(1)) as f64) > 4.0 || fabs((oldorg[0] - *origin.add(0)) as f64) > 4.0 {
-            return clip;
+            return Ok(clip);
         }
 
         // go back to the original pos and try again
@@ -237,13 +241,14 @@ pub unsafe extern "C" fn SV_TryUnstick(ent: *mut u8, oldvel: *const f32) -> c_in
     for k in 0..3 {
         *velocity.add(k) = 0.0;
     }
-    7 // still not moving
+    Ok(7) // still not moving
 }
 
 /// `static void SV_WalkMove (edict_t *ent)`: only used by players.
 #[cfg(not(feature = "world_trace_hw"))]
-#[no_mangle]
-pub unsafe extern "C" fn SV_WalkMove(ent: *mut u8) {
+crate::vm_export!(SV_WalkMove, Phys_TryWalkMove, walk_move(ent: *mut u8));
+#[cfg(not(feature = "world_trace_hw"))]
+pub(crate) unsafe fn walk_move(ent: *mut u8) -> VmResult<()> {
     let f = facts();
     let p = pf();
     let origin = v(ent, f.v_origin);
@@ -271,27 +276,27 @@ pub unsafe extern "C" fn SV_WalkMove(ent: *mut u8) {
     copy3(oldorg.as_mut_ptr(), origin);
     copy3(oldvel.as_mut_ptr(), velocity);
 
-    let mut clip = SV_FlyMove(ent, Phys_HostFrametime() as f32, &mut steptrace);
+    let mut clip = fly_move(ent, Phys_HostFrametime() as f32, &mut steptrace)?;
 
     if (clip & 2) == 0 {
-        return; // move didn't block on a step
+        return Ok(()); // move didn't block on a step
     }
 
     if oldonground == 0 && *v(ent, p.v_waterlevel) == 0.0 {
-        return; // don't stair up while jumping
+        return Ok(()); // don't stair up while jumping
     }
 
     if *v(ent, f.v_movetype) != p.movetype_walk as f32 {
-        return; // gibbed by a trigger
+        return Ok(()); // gibbed by a trigger
     }
 
     if Phys_NoStep() != 0 {
-        return;
+        return Ok(());
     }
 
     // sv_player's flags, not ent's, as in the C
     if (flags(Phys_SvPlayer()) & p.fl_waterjump) != 0 {
-        return;
+        return Ok(());
     }
 
     copy3(nosteporg.as_mut_ptr(), origin);
@@ -307,13 +312,13 @@ pub unsafe extern "C" fn SV_WalkMove(ent: *mut u8) {
     downmove[2] = (-STEP_SIZE as f64 + oldvel[2] as f64 * Phys_HostFrametime()) as f32;
 
     // move up
-    SV_PushEntity(ent, upmove.as_ptr()); // FIXME: don't link?
+    push_entity(ent, upmove.as_ptr())?; // FIXME: don't link?
 
     // move forward
     *velocity.add(0) = oldvel[0];
     *velocity.add(1) = oldvel[1];
     *velocity.add(2) = 0.0;
-    clip = SV_FlyMove(ent, Phys_HostFrametime() as f32, &mut steptrace);
+    clip = fly_move(ent, Phys_HostFrametime() as f32, &mut steptrace)?;
 
     // check for stuckness, possibly due to the limited precision of floats
     // in the clipping hulls
@@ -322,7 +327,7 @@ pub unsafe extern "C" fn SV_WalkMove(ent: *mut u8) {
         && fabs((oldorg[0] - *origin.add(0)) as f64) < 0.03125
     {
         // stepping up didn't make any progress
-        clip = SV_TryUnstick(ent, oldvel.as_ptr());
+        clip = try_unstick(ent, oldvel.as_ptr())?;
     }
 
     // extra friction based on view angle
@@ -331,7 +336,7 @@ pub unsafe extern "C" fn SV_WalkMove(ent: *mut u8) {
     }
 
     // move down
-    let downtrace = SV_PushEntity(ent, downmove.as_ptr()); // FIXME: don't link?
+    let downtrace = push_entity(ent, downmove.as_ptr())?; // FIXME: don't link?
 
     if downtrace.plane.normal[2] as f64 > GROUND_NORMAL_Z {
         if *v(ent, f.v_solid) == f.solid_bsp as f32 {
@@ -346,24 +351,26 @@ pub unsafe extern "C" fn SV_WalkMove(ent: *mut u8) {
         copy3(origin, nosteporg.as_ptr());
         copy3(velocity, nostepvel.as_ptr());
     }
+    Ok(())
 }
 
 /// `static void SV_Physics_Client (edict_t *ent, int num)`, Hexen II's:
 /// player character actions.
 #[cfg(not(feature = "world_trace_hw"))]
-#[no_mangle]
-pub unsafe extern "C" fn SV_Physics_Client(ent: *mut u8, num: c_int) {
+crate::vm_export!(SV_Physics_Client, Phys_TryPhysics_Client, physics_client(ent: *mut u8, num: c_int));
+#[cfg(not(feature = "world_trace_hw"))]
+pub(crate) unsafe fn physics_client(ent: *mut u8, num: c_int) -> VmResult<()> {
     let f = facts();
     let p = pf();
 
     if Phys_ClientActive(num) == 0 {
-        return; // unconnected slot
+        return Ok(()); // unconnected slot
     }
 
     // call standard client pre-think
     *World_GlobalTime() = World_SvTime() as f32;
     *World_GlobalSelf() = edict_to_prog(ent);
-    PR_ExecuteProgram(Phys_PlayerPreThink(), c"PlayerPreThink".as_ptr());
+    execute(Phys_PlayerPreThink(), c"PlayerPreThink".as_ptr())?;
 
     // do a move
     SV_CheckVelocity(ent);
@@ -371,30 +378,30 @@ pub unsafe extern "C" fn SV_Physics_Client(ent: *mut u8, num: c_int) {
     // decide which move function to call
     let movetype = cvt_c(*v(ent, f.v_movetype));
     if movetype == p.movetype_none {
-        if SV_RunThink(ent) == 0 {
-            return;
+        if run_think(ent)? == 0 {
+            return Ok(());
         }
     } else if movetype == p.movetype_walk {
-        if SV_RunThink(ent) == 0 {
-            return;
+        if run_think(ent)? == 0 {
+            return Ok(());
         }
         if SV_CheckWater(ent) == 0 && (flags(ent) & p.fl_waterjump) == 0 {
             SV_AddGravity(ent);
         }
-        SV_CheckStuck(ent);
-        SV_WalkMove(ent);
+        check_stuck(ent)?;
+        walk_move(ent)?;
     } else if movetype == p.movetype_toss || movetype == p.movetype_bounce {
         SV_Physics_Toss(ent);
     } else if movetype == p.movetype_fly || movetype == p.movetype_swim {
-        if SV_RunThink(ent) == 0 {
-            return;
+        if run_think(ent)? == 0 {
+            return Ok(());
         }
         SV_CheckWater(ent);
-        SV_FlyMove(ent, Phys_HostFrametime() as f32, core::ptr::null_mut());
+        fly_move(ent, Phys_HostFrametime() as f32, core::ptr::null_mut())?;
         SV_FlyExtras(ent, Phys_HostFrametime() as f32, core::ptr::null_mut()); // Hover & friction
     } else if movetype == p.movetype_noclip {
-        if SV_RunThink(ent) == 0 {
-            return;
+        if run_think(ent)? == 0 {
+            return Ok(());
         }
         ma_frametime(v(ent, f.v_origin), v(ent, p.v_velocity));
     } else {
@@ -402,18 +409,20 @@ pub unsafe extern "C" fn SV_Physics_Client(ent: *mut u8, num: c_int) {
     }
 
     // call standard player post-think
-    SV_LinkEdict(ent, 1);
+    link_edict(ent, 1)?;
 
     *World_GlobalTime() = World_SvTime() as f32;
     *World_GlobalSelf() = edict_to_prog(ent);
-    PR_ExecuteProgram(Phys_PlayerPostThink(), c"PlayerPostThink".as_ptr());
+    execute(Phys_PlayerPostThink(), c"PlayerPostThink".as_ptr())?;
+    Ok(())
 }
 
 /// `void SV_Physics_Client (edict_t *ent)`, HexenWorld's (the `#else' of
 /// its `#if 0'): the server's sweep of a client-moved player.
 #[cfg(feature = "world_trace_hw")]
-#[no_mangle]
-pub unsafe extern "C" fn SV_Physics_Client(ent: *mut u8) {
+crate::vm_export!(SV_Physics_Client, Phys_TryPhysics_ClientHw, physics_client_hw(ent: *mut u8));
+#[cfg(feature = "world_trace_hw")]
+pub(crate) unsafe fn physics_client_hw(ent: *mut u8) -> VmResult<()> {
     let f = facts();
     let p = pf();
     let oldorigin = v(ent, p.v_oldorigin);
@@ -424,7 +433,7 @@ pub unsafe extern "C" fn SV_Physics_Client(ent: *mut u8) {
     let trace = SV_Move(oldorigin, mins, maxs, origin, f.move_nomonsters, ent);
 
     if trace.fraction < 1.0 {
-        return;
+        return Ok(());
     }
 
     let trace = SV_Move(oldorigin, mins, maxs, origin, 0, ent);
@@ -433,10 +442,11 @@ pub unsafe extern "C" fn SV_Physics_Client(ent: *mut u8) {
         copy3(origin, trace.endpos.as_ptr());
     } else {
         // `trace.fraction = 0;' on a local the C then drops
-        return;
+        return Ok(());
     }
 
     if !trace.ent.is_null() {
-        SV_Impact(ent, trace.ent.cast::<u8>());
+        impact(ent, trace.ent.cast::<u8>())?;
     }
+    Ok(())
 }

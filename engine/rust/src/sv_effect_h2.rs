@@ -14,7 +14,8 @@
 // Hexen II only: hexenwail (the listen server, the web build included) and
 // h2ded link the sv_effect_h2 feature.  HexenWorld's server has its own,
 // sv_effect_hw.rs (#1153).  Layouts, constants and globals come through
-// engine/rust/sv_effect_h2_target.c.
+// engine/rust/sv_effect_h2_target.c.  Its C entry points deliver PR_RunError
+// only after the complete parse or update has returned an effect status.
 //
 // sv.Effects[] is a table of MAX_EFFECTS struct EffectT.  PF_starteffect
 // (pr_cmds.c) calls SV_ParseEffect, which takes the first free or expired
@@ -147,7 +148,7 @@ mod init;
 #[path = "sv_effect_wire.rs"]
 mod wire;
 
-use self::init::copy_parm_vec;
+use self::init::{copy_parm_vec, EffectStatus};
 use crate::c_cast::cvt_c;
 use self::wire::{at, coords, vec3};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
@@ -233,7 +234,6 @@ const EOF: c_int = -1;
 
 extern "C" {
     static SvEffectH2_TargetFacts: TargetFacts;
-    fn PR_RunError(fmt: *const c_char, ...) -> !;
     fn Host_Error(fmt: *const c_char, ...) -> !;
     fn Hunk_Strdup(s: *const c_char, name: *const c_char) -> *mut c_char;
     fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
@@ -453,7 +453,7 @@ unsafe fn sv_write_angle(sb: *mut SizeBufC, angle: c_float) {
 
 /// `SV_SendEffect`: slot `idx` to `sb`, or, from sv.reliable_datagram with
 /// sv_ce_scale > 0, to the datagram of every active client in range.
-unsafe fn send_effect(mut sb: *mut SizeBufC, idx: c_int) {
+unsafe fn send_effect(mut sb: *mut SizeBufC, idx: c_int) -> EffectStatus {
     let f = facts();
     let e = slot(idx);
     let mut do_test = sb == f.reliable_datagram && *f.ce_scale > 0.0;
@@ -478,7 +478,7 @@ unsafe fn send_effect(mut sb: *mut SizeBufC, idx: c_int) {
         CE_TELEPORTERBODY => origin(f.tele_origin, 350.0),
         CE_BONESHARD | CE_BONESHRAPNEL => origin(f.missile_origin, 600.0),
         CE_CHUNK => origin(f.chunk_origin, 600.0),
-        _ => PR_RunError(c"%s: bad type".as_ptr(), c"SV_SendEffect".as_ptr()),
+        _ => return EffectStatus::BadSend,
     }
 
     let count = if !do_test {
@@ -551,31 +551,38 @@ unsafe fn send_effect(mut sb: *mut SizeBufC, idx: c_int) {
             // The first match accepted exactly these types and the type
             // cannot change between the two, so this is unreachable, as the
             // C's second `default:` is.
-            _ => PR_RunError(c"%s: bad type".as_ptr(), c"SV_SendEffect".as_ptr()),
+            _ => return EffectStatus::BadSend,
         }
     }
+    EffectStatus::Ok
 }
 
 /// `SV_UpdateEffects`: every live effect, to a client that has just
 /// connected.
 #[no_mangle]
-pub unsafe extern "C" fn SV_UpdateEffects(sb: *mut SizeBufC) {
+pub unsafe extern "C" fn SvEffect_Update(sb: *mut SizeBufC) -> EffectStatus {
     for idx in 0..facts().max_effects {
         if etype(slot(idx)) != 0 {
-            send_effect(sb, idx);
+            let status = send_effect(sb, idx);
+            if !matches!(status, EffectStatus::Ok) {
+                return status;
+            }
         }
     }
+    EffectStatus::Ok
 }
 
 /// `SV_ParseEffect`: PF_starteffect.  Takes the first free or expired slot,
 /// fills it from the QuakeC parameters, returns its index to QC and sends
 /// it.
 #[no_mangle]
-pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
+pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
     let f = facts();
     let effect = byte_f(*parm(0));
 
-    let (idx, e) = init::start(f.e_type, f.e_expire_time);
+    let Some((idx, e)) = init::start(f.e_type, f.e_expire_time) else {
+        return EffectStatus::Full;
+    };
     match effect as c_int {
         CE_RAIN => init::rain(e),
         CE_SNOW => {
@@ -608,14 +615,14 @@ pub unsafe extern "C" fn SV_ParseEffect(sb: *mut SizeBufC) {
             *e.add(f.chunk_num_chunks) = byte_f(*parm(4));
             expire_in(e, 12.0);
         }
-        _ => PR_RunError(c"%s: bad type".as_ptr(), c"SV_ParseEffect".as_ptr()),
+        _ => return EffectStatus::BadParse,
     }
 
     // #1158: stored once the type is known, so a bad one claims no slot.
     *int_at(e, f.e_type) = effect as c_int;
     *g_float(f.ofs_return) = idx as c_float;
 
-    send_effect(sb, idx);
+    send_effect(sb, idx)
 }
 
 // ---- the savegame -------------------------------------------------------------------

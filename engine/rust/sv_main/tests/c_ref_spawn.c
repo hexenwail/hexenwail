@@ -26,7 +26,6 @@ extern	qboolean	sv_protocol_userset;
 extern	cvar_t		max_edicts;
 extern	float		scr_centertime_off;
 void SV_SendServerinfo (client_t *client);
-void SV_CreateBaseline (void);
 void SV_SendReconnect (void);
 
 #include SV_FIXTURE

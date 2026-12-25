@@ -135,7 +135,7 @@ OpenGL stays the default. The Linux and Windows clients also carry a second back
 - Not at parity yet: on a real GPU it is still slower than OpenGL, and Direct3D 12 (tested under Wine only) and Metal have not been run on native hardware. Status and known gaps: [docs/SDL_GPU_PLAN.md](docs/SDL_GPU_PLAN.md).
 
 ### Input
-- WASD + mouselook, Space to jump, Shift to run/walk, Mouse1 to attack and the wheel to change weapons. Options → Reset to Defaults applies the modern layout without changing your selected class.
+- WASD + mouselook (Modern) or the game's shipped keys (Classic), Space to jump, Shift to run/walk, Mouse1 to attack and the wheel to change weapons. Options → Game → Key Layout chooses the default; Options → Reset to Defaults applies it without changing your selected class.
 - Scancode-based bindings (works on AZERTY, Dvorak, etc.)
 - Mouse-driven menus with hover, click, and scroll wheel
 - Key bindings menu with type-to-search (includes weapon impulses)

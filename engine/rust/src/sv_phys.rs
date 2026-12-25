@@ -52,7 +52,7 @@ use core::ffi::{c_char, c_int, c_uint};
 
 use crate::movement::{clip_component, dot, length_f32, Slide, GROUND_NORMAL_Z};
 use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts};
-use crate::world_link::SV_LinkEdict;
+use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_Move;
 use crate::world_trace::Trace;
 
@@ -157,7 +157,6 @@ extern "C" {
 
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn PR_GetString(num: c_int) -> *const c_char;
-    fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
 }
 
 #[cfg(not(feature = "world_trace_hw"))]
@@ -245,17 +244,18 @@ pub unsafe extern "C" fn SV_CheckVelocity(ent: *mut u8) {
     }
 }
 
+crate::vm_export!(SV_RunThink, Phys_TryRunThink, run_think(ent: *mut u8) -> c_int);
+
 /// `qboolean SV_RunThink (edict_t *ent)`.  Returns false if the entity
 /// removed itself.
-#[no_mangle]
-pub unsafe extern "C" fn SV_RunThink(ent: *mut u8) -> c_int {
+pub(crate) unsafe fn run_think(ent: *mut u8) -> VmResult<c_int> {
     let p = pf();
     let nextthink = v(ent, p.v_nextthink);
     let mut thinktime = *nextthink;
 
     // `thinktime > sv.time + host_frametime`, in double
     if thinktime <= 0.0 || thinktime as f64 > World_SvTime() + Phys_HostFrametime() {
-        return 1;
+        return Ok(1);
     }
 
     if (thinktime as f64) < World_SvTime() {
@@ -273,7 +273,7 @@ pub unsafe extern "C" fn SV_RunThink(ent: *mut u8) -> c_int {
     *World_GlobalTime() = thinktime;
     *World_GlobalSelf() = edict_to_prog(ent);
     *World_GlobalOther() = edict_to_prog(World_SvEdicts());
-    PR_ExecuteProgram(*vi(ent, p.v_think), c"think in SV_RunThink".as_ptr());
+    execute(*vi(ent, p.v_think), c"think in SV_RunThink".as_ptr())?;
 
     // Decide eligibility at think time, not packet time: a conventional
     // 100 ms think may have only a few milliseconds left by then.
@@ -287,13 +287,14 @@ pub unsafe extern "C" fn SV_RunThink(ent: *mut u8) -> c_int {
                 && !(24.5..26.5).contains(&interval)) as c_int;
     }
 
-    (!free(ent)) as c_int
+    Ok((!free(ent)) as c_int)
 }
+
+crate::vm_export!(SV_Impact, Phys_TryImpact, impact(e1: *mut u8, e2: *mut u8));
 
 /// `void SV_Impact (edict_t *e1, edict_t *e2)`: two entities have touched,
 /// so run their touch functions.
-#[no_mangle]
-pub unsafe extern "C" fn SV_Impact(e1: *mut u8, e2: *mut u8) {
+pub(crate) unsafe fn impact(e1: *mut u8, e2: *mut u8) -> VmResult<()> {
     let f = facts();
     let old_self = *World_GlobalSelf();
     let old_other = *World_GlobalOther();
@@ -302,17 +303,18 @@ pub unsafe extern "C" fn SV_Impact(e1: *mut u8, e2: *mut u8) {
     if *vi(e1, f.v_touch) != 0 && *v(e1, f.v_solid) != f.solid_not as f32 {
         *World_GlobalSelf() = edict_to_prog(e1);
         *World_GlobalOther() = edict_to_prog(e2);
-        PR_ExecuteProgram(*vi(e1, f.v_touch), c"touch".as_ptr());
+        execute(*vi(e1, f.v_touch), c"touch".as_ptr())?;
     }
 
     if *vi(e2, f.v_touch) != 0 && *v(e2, f.v_solid) != f.solid_not as f32 {
         *World_GlobalSelf() = edict_to_prog(e2);
         *World_GlobalOther() = edict_to_prog(e1);
-        PR_ExecuteProgram(*vi(e2, f.v_touch), c"touch".as_ptr());
+        execute(*vi(e2, f.v_touch), c"touch".as_ptr())?;
     }
 
     *World_GlobalSelf() = old_self;
     *World_GlobalOther() = old_other;
+    Ok(())
 }
 
 /// `int ClipVelocity (vec3_t in, vec3_t normal, vec3_t out, float
@@ -346,13 +348,14 @@ unsafe fn no_trace_ent() -> ! {
     SV_Error(c"%s: !trace.ent".as_ptr(), c"SV_FlyMove".as_ptr());
 }
 
+crate::vm_export!(SV_FlyMove, Phys_TryFlyMove, fly_move(ent: *mut u8, time: f32, steptrace: *mut Trace) -> c_int);
+
 /// `int SV_FlyMove (edict_t *ent, float time, trace_t *steptrace)`: the
 /// basic solid body movement clip that slides along multiple planes.
 /// Returns the clipflags if the velocity was modified (hit something
 /// solid): 1 = floor, 2 = wall / step, 4 = dead stop.  If steptrace is not
 /// NULL, the trace of any vertical wall hit is stored there.
-#[no_mangle]
-pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Trace) -> c_int {
+pub(crate) unsafe fn fly_move(ent: *mut u8, time: f32, steptrace: *mut Trace) -> VmResult<c_int> {
     let f = facts();
     let p = pf();
     let velocity = v(ent, p.v_velocity);
@@ -377,7 +380,7 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
             for i in 0..3 {
                 *velocity.add(i) = 0.0;
             }
-            return 3;
+            return Ok(3);
         }
 
         if trace.fraction > 0.0 {
@@ -410,7 +413,7 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
         }
 
         // run the impact function
-        SV_Impact(ent, tent);
+        impact(ent, tent)?;
         if free(ent) {
             break; // removed by the impact function
         }
@@ -420,7 +423,7 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
             Some(next) => *live = next,
             None => {
                 *live = [0.0; 3];
-                return 7;
+                return Ok(7);
             }
         }
 
@@ -430,11 +433,11 @@ pub unsafe extern "C" fn SV_FlyMove(ent: *mut u8, time: f32, steptrace: *mut Tra
             for k in 0..3 {
                 *velocity.add(k) = 0.0;
             }
-            return blocked;
+            return Ok(blocked);
         }
     }
 
-    blocked
+    Ok(blocked)
 }
 
 /// `static void SV_FlyExtras (edict_t *ent, float time, trace_t
@@ -493,10 +496,11 @@ pub unsafe extern "C" fn SV_AddGravity(ent: *mut u8, scale: f32) {
     *vz = (*vz as f64 - (scale * Phys_Gravity()) as f64 * Phys_HostFrametime()) as f32;
 }
 
+crate::vm_export!(SV_PushEntity, Phys_TryPushEntity, push_entity(ent: *mut u8, push: *const f32) -> Trace);
+
 /// `trace_t SV_PushEntity (edict_t *ent, vec3_t push)`.  Does not change
 /// the entity's velocity at all.
-#[no_mangle]
-pub unsafe extern "C" fn SV_PushEntity(ent: *mut u8, push: *const f32) -> Trace {
+pub(crate) unsafe fn push_entity(ent: *mut u8, push: *const f32) -> VmResult<Trace> {
     let f = facts();
     let p = pf();
     let origin = v(ent, f.v_origin);
@@ -534,7 +538,7 @@ pub unsafe extern "C" fn SV_PushEntity(ent: *mut u8, push: *const f32) -> Trace 
             copy3(origin, trace.endpos.as_ptr());
         } else {
             trace.fraction = 0.0;
-            return trace;
+            return Ok(trace);
         }
     } else if !trace.ent.is_null() {
         // Entity is PHASED so bounce off walls and other entities, go
@@ -542,24 +546,23 @@ pub unsafe extern "C" fn SV_PushEntity(ent: *mut u8, push: *const f32) -> Trace 
         // brushes do.
         let tent = trace.ent.cast::<u8>();
         if (flags(tent) & f.fl_monster) != 0 || *v(tent, f.v_movetype) == p.movetype_walk as f32 {
-            let impact = trace.endpos;
-            let impact_e = tent;
+            let impact_pos = trace.endpos;
 
             trace = SV_Move(origin, mins, maxs, end.as_mut_ptr(), f.move_phase, ent);
 
-            copy3(origin, impact.as_ptr());
-            SV_Impact(ent, impact_e);
+            copy3(origin, impact_pos.as_ptr());
+            impact(ent, tent)?;
         }
         copy3(origin, trace.endpos.as_ptr());
     } else {
         copy3(origin, trace.endpos.as_ptr());
     }
 
-    SV_LinkEdict(ent, 1);
+    link_edict(ent, 1)?;
 
     if !trace.ent.is_null() {
-        SV_Impact(ent, trace.ent.cast::<u8>());
+        impact(ent, trace.ent.cast::<u8>())?;
     }
 
-    trace
+    Ok(trace)
 }

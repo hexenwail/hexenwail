@@ -153,6 +153,7 @@ EVENT MESSAGES
  * the sound and particle messages -- and SV_MaxSounds, SV_MaxDatagram and
  * SV_MaxReliableMessage are engine/rust/src/sv_main_sound.rs (#469 slice A
  * of #455); the C originals are engine/rust/sv_main/tests/sv_main_sound_h2.c.
+ * SV_StartSound's host errors are delivered by engine/rust/sv_main_target.c.
  * Declared in server.h. */
 
 /* SV_ParseWorldspawnSky -- ported to Rust: engine/rust/src/sv_main_inv.rs

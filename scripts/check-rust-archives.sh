@@ -118,9 +118,20 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" SV_PrepareClientEntities "$h2"
         # Same exported names, different encoders for H2 and HexenWorld.
         for sym in SV_StartParticle SV_StartParticle2 SV_StartParticle3 SV_StartParticle4 \
-                   SV_StopSound SV_UpdateSoundPos SV_StartSound; do
+                   SV_StopSound SV_UpdateSoundPos; do
             check_count "$file" "$sym" 1
         done
+        for sym in SvMain_TryStartSound SvMain_TryReserveSignonSpace SvMain_TryCreateBaseline; do
+            check_count "$file" "$sym" "$h2"
+        done
+    done
+    # H2's public sound and signon adapters deliver errors after Rust returns.
+    # HexenWorld's multicast encoder still owns its own SV_StartSound.
+    check_count "$archive" SV_StartSound "$((1 - h2))"
+    check_count "$binary" SV_StartSound 1
+    for sym in SV_ReserveSignonSpace SV_CreateBaseline; do
+        check_count "$archive" "$sym" 0
+        check_count "$binary" "$sym" "$h2"
     done
     # SV_UserInit is every archive's: Hexen II's sv_input_h2.rs, HexenWorld's
     # sv_ucmd_hw.rs (#1151).  The client send loop and client data block are
@@ -147,7 +158,7 @@ for target in hexenwail h2ded hwsv; do
     # Hexen II targets only.  hwsv's has none of them except SV_ModelIndex,
     # which is HexenWorld's own, sv_spawn_hw.rs's since #1136; every target
     # gets exactly one SV_ModelIndex from its archive.
-    for sym in SV_CheckForNewClients SV_ModelIndex SV_ReserveSignonSpace SV_SendSignonBuffer SV_SendServerinfo; do
+    for sym in SV_CheckForNewClients SV_ModelIndex SV_SendSignonBuffer SV_SendServerinfo; do
         case "$sym" in SV_ModelIndex) want=1 ;; *) want=$h2 ;; esac
         check_count "$archive" "$sym" "$want"
         check_count "$binary" "$sym" "$want"
@@ -160,17 +171,23 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" "$hwspawn"
         check_count "$binary" "$sym" "$hwspawn"
     done
-    # #1153/#1152: both sv_effect.c files are Rust now.  SV_ParseEffect,
-    # SV_SaveEffects and SV_LoadEffects are named in both, so every archive
-    # defines its own one (sv_effect_hw.rs in hwsv's, sv_effect_h2.rs in the
-    # Hexen II ones) and every binary has exactly one, from the archive.  The
-    # other five and the facts are HexenWorld's alone.
-    for sym in SV_ParseEffect SV_SaveEffects SV_LoadEffects; do
+    # #1674: the effect operations return a status; only the C adapters
+    # own the public QC entry points and may call PR_RunError.
+    if nm -u "$archive" 2>/dev/null | grep -E ' U PR_RunError$' >/dev/null; then
+        echo "FAIL: $archive calls PR_RunError directly" >&2
+        exit 1
+    fi
+    for sym in SV_ParseEffect SV_UpdateEffects SV_SendEffect SV_ParseMultiEffect; do
+        case "$sym" in SV_ParseEffect) want=1 ;; SV_UpdateEffects) want=$h2 ;; *) want=$hwspawn ;; esac
+        check_count "$archive" "$sym" 0
+        check_count "$binary" "$sym" "$want"
+    done
+    for sym in SvEffect_Parse SV_SaveEffects SV_LoadEffects; do
         check_count "$archive" "$sym" 1
         check_count "$binary" "$sym" 1
     done
-    for sym in SV_SendEffect SV_ParseMultiEffect SV_GetMultiEffectId SV_setseed SV_seedrand; do
-        [ "$target" = hwsv ] && check_count "$archive" "$sym" 1
+    for sym in SvEffect_Send SvEffect_ParseMulti SV_GetMultiEffectId SV_setseed SV_seedrand; do
+        check_count "$archive" "$sym" "$hwspawn"
         check_count "$binary" "$sym" "$hwspawn"
     done
     check_count "$archive" SvEffectHw_TargetFacts 0
@@ -278,11 +295,8 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Callback_Serverinfo 0
     check_count "$archive" SvMainHw_InitFacts 0
     check_count "$binary" SvMainHw_InitFacts "$hwents"
-    # #1152: Hexen II's sv_effect.c is the Hexen II archives' (sv_effect_h2.rs),
-    # its facts sv_effect_h2_target.c's.  SV_UpdateEffects and
-    # SV_LoadLightstyles are Hexen II's alone; the three names both games
-    # share are counted with #1153's above.
-    for sym in SV_UpdateEffects SV_LoadLightstyles SvEffectH2_RustFactsSize; do
+    # #1152: Hexen II's effect update and light styles are H2-only.
+    for sym in SvEffect_Update SV_LoadLightstyles SvEffectH2_RustFactsSize; do
         check_count "$archive" "$sym" "$h2"
         check_count "$binary" "$sym" "$h2"
     done

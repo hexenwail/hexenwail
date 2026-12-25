@@ -123,6 +123,13 @@ struct sizebuf_s *SvMain_Datagram (void) { return NULL; }
 const char **SvMain_SoundPrecache (void) { return NULL; }
 int sv_protocol;
 void (Host_Error) (const char *error, ...) { (void) error; abort (); }
+/* The physics and spawn objects call these sv_main_target.c adapters. */
+void SV_StartSound (struct edict_s *entity, int channel, const char *sample, int volume, float attenuation)
+{
+	(void) entity; (void) channel; (void) sample; (void) volume; (void) attenuation;
+	abort ();
+}
+void SV_CreateBaseline (void) { abort (); }
 const sv_main_ents_facts_t SvMainEnts_TargetFacts;
 struct edict_s *SvMain_Edicts (void) { return NULL; }
 int SvMain_NumEdicts (void) { return 0; }

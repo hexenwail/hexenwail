@@ -8,9 +8,10 @@
 
 use super::{
     cos, edict_to_prog, facts, flags, move_ent, set_move_trace, sin, sv_close_enough, v,
-    PF_changeyaw, SV_LinkEdict, SV_movestep, Trace, TraceGlobals, World_TraceGlobals, YAW,
+    move_step, PF_changeyaw, Trace, TraceGlobals, World_TraceGlobals, YAW,
 };
 use crate::movement::{length_f32, STEP_SIZE};
+use crate::world_link::{link_edict, VmResult};
 use core::ffi::c_int;
 
 type Point = [f32; 3];
@@ -88,7 +89,7 @@ fn clear(t: &Trace) -> bool {
 // SV_movestep checks the landing vertically. Also sweep the horizontal
 // span so a long stride can't hop a thin obstacle. A riser can be crossed
 // only if there is room to step up and across under the ceiling.
-unsafe fn walk(ent: *mut u8, mut step: Point, publish: c_int) -> bool {
+unsafe fn walk(ent: *mut u8, mut step: Point, publish: c_int) -> VmResult<bool> {
     let a = origin(ent);
     let b = along(a, step, 1.0);
     let hit = sweep(ent, a, b);
@@ -98,25 +99,25 @@ unsafe fn walk(ent: *mut u8, mut step: Point, publish: c_int) -> bool {
             if publish != 0 {
                 set_move_trace(&hit);
             }
-            return false;
+            return Ok(false);
         }
     }
-    SV_movestep(ent, step.as_mut_ptr(), 0, 1, publish) != 0
+    Ok(move_step(ent, step.as_mut_ptr(), 0, 1, publish)? != 0)
 }
 
 // The dispatch excludes partial ground, fliers and swimmers. Therefore a
 // non-linking movestep writes just origin and groundentity. Never set the
 // trace globals, touch triggers or leave an actor at a hypothetical point.
-unsafe fn probe(ent: *mut u8, start: Point, step: Point) -> Option<Point> {
+unsafe fn probe(ent: *mut u8, start: Point, step: Point) -> VmResult<Option<Point>> {
     let f = facts();
     let pos = v(ent, f.v_origin).cast::<Point>();
     let floor = v(ent, f.v_groundentity).cast::<c_int>();
     let saved = (*pos, *floor);
     *pos = start;
-    let ok = walk(ent, step, 0);
+    let ok = walk(ent, step, 0)?;
     let end = *pos;
     (*pos, *floor) = saved;
-    ok.then_some(end)
+    Ok(ok.then_some(end))
 }
 
 fn remaining(p: Point, target: Point) -> f32 {
@@ -128,7 +129,7 @@ fn remaining(p: Point, target: Point) -> f32 {
 // Local best-first search, only after a direct step fails. The fixed grid
 // bounds both the stack and trace work. Mark a cell only on *success*: a
 // drop that is unsafe from the ledge can be reached from a lower stair.
-unsafe fn detour(ent: *mut u8, route: &mut Route, start: Point) {
+unsafe fn detour(ent: *mut u8, route: &mut Route, start: Point) -> VmResult<()> {
     const STRIDE: f32 = 16.0;
     const SIDE: usize = DEPTH * 2 + 1;
     const LIMIT: usize = 160;
@@ -179,7 +180,7 @@ unsafe fn detour(ent: *mut u8, route: &mut Route, start: Point) {
                 continue;
             }
             let step = [dx as f32 * STRIDE, dy as f32 * STRIDE, 0.0];
-            let Some(p) = probe(ent, node.p, step) else { continue };
+            let Some(p) = probe(ent, node.p, step)? else { continue };
             seen[cell] = true;
             let left = remaining(p, route.goal);
             let depth = node.depth + 1;
@@ -203,9 +204,10 @@ unsafe fn detour(ent: *mut u8, route: &mut Route, start: Point) {
         route.count += 1;
         best = node.parent;
     }
+    Ok(())
 }
 
-unsafe fn pursue(ent: *mut u8, route: &mut Route, dist: f32) -> bool {
+unsafe fn pursue(ent: *mut u8, route: &mut Route, dist: f32) -> VmResult<bool> {
     let f = facts();
     let pos = origin(ent);
     let target = if route.count == 0 { route.goal } else { route.points[route.count - 1] };
@@ -223,7 +225,7 @@ unsafe fn pursue(ent: *mut u8, route: &mut Route, dist: f32) -> bool {
         let error = (yaw - facing).abs();
         let turn = error.min(360.0 - error);
         if turn >= 90.0 {
-            return true; // turn in place rather than running backwards
+            return Ok(true); // turn in place rather than running backwards
         }
         let stride = (dist * (1.0 - turn / 120.0)).min(distance);
         // Run through a curve on open ground. At a planned bend the
@@ -234,22 +236,22 @@ unsafe fn pursue(ent: *mut u8, route: &mut Route, dist: f32) -> bool {
         } else {
             [x * (stride / distance), y * (stride / distance), 0.0]
         };
-        if walk(ent, step, publish) {
+        if walk(ent, step, publish)? {
             if route.count > 0 && distance - stride < 0.01 {
                 route.count -= 1;
             }
-            return true;
+            return Ok(true);
         }
     }
     // A closed door or a moving platform may have invalidated a waypoint.
     route.count = 0;
     if route.time >= route.retry {
-        detour(ent, route, pos);
+        detour(ent, route, pos)?;
         if route.count == 0 {
             route.retry = route.time + 0.5;
         }
     }
-    route.count != 0
+    Ok(route.count != 0)
 }
 
 // Test vertical and lateral escapes against the full flying hull. Prefer
@@ -272,13 +274,13 @@ unsafe fn flight_bend(ent: *mut u8, pos: Point, dir: Point, ahead: f32) -> Optio
     None
 }
 
-unsafe fn fly(ent: *mut u8, route: &mut Route, dist: f32) -> bool {
+unsafe fn fly(ent: *mut u8, route: &mut Route, dist: f32) -> VmResult<bool> {
     let pos = origin(ent);
     let d = delta(route.goal, pos);
     let remaining = length_f32(d);
     if remaining < 0.01 {
         route.count = 0;
-        return true;
+        return Ok(true);
     }
     let dir = d.map(|x| x / remaining);
     let ahead = remaining.min(dist.max(64.0));
@@ -288,7 +290,7 @@ unsafe fn fly(ent: *mut u8, route: &mut Route, dist: f32) -> bool {
             if flags(ent) & facts().fl_set_trace != 0 {
                 set_move_trace(&direct);
             }
-            return false;
+            return Ok(false);
         };
         route.points[0] = bend;
         route.count = 1;
@@ -303,20 +305,21 @@ unsafe fn fly(ent: *mut u8, route: &mut Route, dist: f32) -> bool {
     }
     if !clear(&t) {
         route.count = 0;
-        return false;
+        return Ok(false);
     }
     *v(ent, facts().v_origin).cast::<Point>() = t.endpos;
     if len <= dist {
         route.count = 0;
     }
-    true
+    Ok(true)
 }
 
-/// The extended builtin's two forms. NULL destination is a ground chase;
-/// a hidden enemy supplies no new position. No cache borrow may survive a
-/// link: it can run QuakeC which can free this very edict or start a chase.
-#[no_mangle]
-pub unsafe extern "C" fn SV_PursueGoal(ent: *mut u8, enemy: *mut u8, dist: f32, visible: c_int, destination: *const f32) -> c_int {
+crate::vm_export!(SV_PursueGoal, Move_TryPursueGoal, pursue_goal(ent: *mut u8, enemy: *mut u8, dist: f32, visible: c_int, destination: *const f32) -> c_int);
+
+// The extended builtin's two forms. NULL destination is a ground chase;
+// a hidden enemy supplies no new position. No cache borrow may survive a
+// link: it can run QuakeC which can free this very edict or start a chase.
+unsafe fn pursue_goal(ent: *mut u8, enemy: *mut u8, dist: f32, visible: c_int, destination: *const f32) -> VmResult<c_int> {
     let mut g = core::mem::MaybeUninit::<TraceGlobals>::uninit();
     World_TraceGlobals(g.as_mut_ptr());
     *g.assume_init().plane_normal.cast::<Point>() = [0.0; 3];
@@ -327,7 +330,7 @@ pub unsafe extern "C" fn SV_PursueGoal(ent: *mut u8, enemy: *mut u8, dist: f32, 
     let r = &mut ROUTES[slot(actor)];
     if r.actor != actor || r.enemy != opponent || r.flight != flight || now < r.time || now - r.time > 1.5 {
         if visible == 0 {
-            return 0;
+            return Ok(0);
         }
         *r = Route { actor, enemy: opponent, flight, ..EMPTY };
     }
@@ -335,12 +338,12 @@ pub unsafe extern "C" fn SV_PursueGoal(ent: *mut u8, enemy: *mut u8, dist: f32, 
     let before = origin(ent);
     let ok = if flight {
         r.goal = *destination.cast::<Point>();
-        fly(ent, r, dist)
+        fly(ent, r, dist)?
     } else {
         if visible != 0 {
             if sv_close_enough(ent, enemy, dist) {
                 r.count = 0;
-                return 0;
+                return Ok(0);
             }
             let mut goal = origin(enemy);
             // Compare feet, not two different monsters' origin conventions.
@@ -350,10 +353,10 @@ pub unsafe extern "C" fn SV_PursueGoal(ent: *mut u8, enemy: *mut u8, dist: f32, 
             }
             r.goal = goal;
         }
-        pursue(ent, r, dist)
+        pursue(ent, r, dist)?
     };
     if ok && origin(ent) != before {
-        SV_LinkEdict(ent, 1);
+        link_edict(ent, 1)?;
     }
-    ok as c_int
+    Ok(ok as c_int)
 }
