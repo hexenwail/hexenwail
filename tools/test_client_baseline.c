@@ -166,6 +166,35 @@ static void packet_baselines (void)
 }
 
 static struct {
+	int calls, kind, color, radius, counter, x_dir, y_dir, z_dir, count;
+	vec3_t origin, size;
+} wfx;
+
+void R_ColoredParticleExplosion (vec3_t org, int color, int radius, int counter)
+{
+	wfx.calls++;
+	wfx.kind = 1;
+	wfx.color = color;
+	wfx.radius = radius;
+	wfx.counter = counter;
+	memcpy (wfx.origin, org, sizeof (vec3_t));
+}
+
+void R_RainEffect (vec3_t org, vec3_t size, int x_dir, int y_dir, int z_dir,
+		int color, int count)
+{
+	wfx.calls++;
+	wfx.kind = 2;
+	wfx.x_dir = x_dir;
+	wfx.y_dir = y_dir;
+	wfx.z_dir = z_dir;
+	wfx.color = color;
+	wfx.count = count;
+	memcpy (wfx.origin, org, sizeof (vec3_t));
+	memcpy (wfx.size, size, sizeof (vec3_t));
+}
+
+static struct {
 	int calls, kind, color, count;
 	vec3_t a, b, c;
 	ptype_t effect;
@@ -217,6 +246,7 @@ static void packet_begin (byte *data, int len)
 	net_message.data = data;
 	net_message.cursize = len;
 	MSG_BeginReading ();
+	memset (&wfx, 0, sizeof (wfx));
 	memset (&fx, 0, sizeof (fx));
 }
 
@@ -230,6 +260,43 @@ static void put_float (byte *buf, int *n, float value)
 {
 	memcpy (buf + *n, &value, sizeof (value));
 	*n += sizeof (value);
+}
+
+static void put_vec (byte *buf, int *n, int x, int y, int z)
+{
+	put_short (buf, n, x * 8);
+	put_short (buf, n, y * 8);
+	put_short (buf, n, z * 8);
+}
+
+static int parse_explosion (int hw)
+{
+	if (hw)
+		HWCL_ParseParticleExplosion ();
+	else
+		CL_ParticleExplosion ();
+	return !msg_badread;
+}
+
+static int parse_rain (int hw, int js)
+{
+	cl_protocol = PROTOCOL_RAVEN_112;
+	svs.js_protocol19 = js;
+	if (hw)
+		HWCL_ParseRainEffect ();
+	else
+		CL_ParseRainEffect ();
+	return !msg_badread;
+}
+
+static int expected_cursor (int cut, const int *widths, int count)
+{
+	int pos = 0;
+
+	for (int f = 0; f < count; f++)
+		if (pos + widths[f] <= cut)
+			pos += widths[f];
+	return pos;
 }
 
 static void put_coords (byte *buf, int *n)
@@ -265,6 +332,63 @@ static void particle_truncation (int variant, byte *buf, int len,
 					expected += widths[f];
 			assert (msg_badread && msg_readcount == expected);
 			assert (fx.calls == (hw ? 0 : 1));
+		}
+}
+
+static void world_fx (void)
+{
+	byte buf[64];
+	int n;
+
+	n = 0;
+	put_vec (buf, &n, 8, -16, 24);
+	put_short (buf, &n, (unsigned short) -1234);
+	put_short (buf, &n, 32767);
+	put_short (buf, &n, (unsigned short) -32768);
+	for (int hw = 0; hw <= 1; hw++) {
+		packet_begin (buf, n);
+		assert (parse_explosion (hw) && msg_readcount == n);
+		assert (wfx.calls == 1 && wfx.kind == 1);
+		assert (wfx.origin[0] == 8 && wfx.origin[1] == -16 && wfx.origin[2] == 24);
+		assert (wfx.color == -1234 && wfx.radius == 32767 && wfx.counter == -32768);
+		const int widths[] = {2, 2, 2, 2, 2, 2};
+		for (int cut = 0; cut < n; cut++) {
+			packet_begin (buf, cut);
+			assert (!parse_explosion (hw));
+			assert (msg_readcount == expected_cursor (cut, widths, 6));
+			assert (wfx.calls == (hw ? 0 : 1));
+		}
+	}
+
+	for (int hw = 0; hw <= 1; hw++)
+		for (int js = 0; js <= (hw ? 0 : 1); js++) {
+			n = 0;
+			put_vec (buf, &n, 8, -16, 24);
+			put_vec (buf, &n, 10, -6, 20);
+			if (js) {
+				put_float (buf, &n, 45.25f);
+				put_float (buf, &n, -90.5f);
+			} else {
+				buf[n++] = 32; buf[n++] = (byte) -64;
+			}
+			put_short (buf, &n, 0x8001);
+			put_short (buf, &n, 0xffff);
+			packet_begin (buf, n);
+			assert (parse_rain (hw, js) && msg_readcount == n);
+			assert (wfx.calls == 1 && wfx.kind == 2 && wfx.z_dir == 0);
+			assert (wfx.origin[0] == 8 && wfx.origin[1] == -16 && wfx.origin[2] == 24);
+			assert (wfx.size[0] == 10 && wfx.size[1] == -6 && wfx.size[2] == 20);
+			assert (wfx.x_dir == (js ? 45 : 45) && wfx.y_dir == -90);
+			assert (wfx.color == -32767 && wfx.count == -1);
+			const int widths_js[] = {2, 2, 2, 2, 2, 2, 4, 4, 2, 2};
+			const int widths_byte[] = {2, 2, 2, 2, 2, 2, 1, 1, 2, 2};
+			const int *widths = js ? widths_js : widths_byte;
+			for (int cut = 0; cut < n; cut++) {
+				packet_begin (buf, cut);
+				assert (!parse_rain (hw, js));
+				assert (msg_readcount == expected_cursor (cut, widths, 10));
+				assert (wfx.calls == (hw ? 0 : 1));
+			}
 		}
 }
 
@@ -375,6 +499,7 @@ int main (void)
 	const int hw[] = {24, 25, 26, 100};
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
+	world_fx ();
 	particles ();
 	plaques ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
