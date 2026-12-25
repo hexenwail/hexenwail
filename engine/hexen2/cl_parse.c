@@ -25,6 +25,7 @@
 #include "bgmusic.h"
 #include "cdaudio.h"
 #include "cl_baseline.h"
+#include "cl_particles.h"
 #include "cl_plaque.h"
 #include "cl_muzzle.h"
 #include "cl_steplerp.h"
@@ -1456,6 +1457,43 @@ static void CL_ParseStatic (void)
 	R_AddEfrags (ent);
 }
 
+static void CL_ParseParticleEffect (void)
+{
+	vec3_t org, direction;
+	int color, count;
+
+	count = CL_ReadParticleEffect (org, direction, &color);
+	R_RunParticleEffect (org, direction, color, count);
+}
+
+static void CL_ParseParticleEffect2 (void)
+{
+	vec3_t org, dmin, dmax;
+	int color, count, effect;
+
+	CL_ReadParticleEffect2 (org, dmin, dmax, &color, &count, &effect);
+	R_RunParticleEffect2 (org, dmin, dmax, color, (ptype_t) effect, count);
+}
+
+static void CL_ParseParticleEffect3 (void)
+{
+	vec3_t org, box;
+	int color, count, effect;
+
+	CL_ReadParticleEffect3 (org, box, &color, &count, &effect);
+	R_RunParticleEffect3 (org, box, color, (ptype_t) effect, count);
+}
+
+static void CL_ParseParticleEffect4 (void)
+{
+	vec3_t org;
+	float radius;
+	int color, count, effect;
+
+	CL_ReadParticleEffect4 (org, &radius, &color, &count, &effect);
+	R_RunParticleEffect4 (org, radius, color, (ptype_t) effect, count);
+}
+
 /*
 ===================
 CL_ParseStaticSound
@@ -1996,17 +2034,17 @@ void CL_ParseServerMessage (void)
 			break;
 
 		case svc_particle:
-			R_ParseParticleEffect ();
+			CL_ParseParticleEffect ();
 			break;
 
 		case svc_particle2:
-			R_ParseParticleEffect2 ();
+			CL_ParseParticleEffect2 ();
 			break;
 		case svc_particle3:
-			R_ParseParticleEffect3 ();
+			CL_ParseParticleEffect3 ();
 			break;
 		case svc_particle4:
-			R_ParseParticleEffect4 ();
+			CL_ParseParticleEffect4 ();
 			break;
 
 		case svc_spawnbaseline:
