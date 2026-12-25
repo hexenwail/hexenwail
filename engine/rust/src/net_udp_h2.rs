@@ -36,6 +36,7 @@ extern "C" {
 extern "C" {
     fn COM_CheckParm(s: *const c_char) -> c_int;
     static host_parms: *mut QuakeParmsC;
+    #[cfg(not(feature = "h2ded_target"))]
     static isDedicated: c_int;
     static net_hostport: c_int;
     static mut tcpipAvailable: c_int;
@@ -176,7 +177,10 @@ unsafe fn scan_interface(fd: c_int, ifname: *mut c_char) -> c_int {
 pub unsafe extern "C" fn UDP_Init() -> c_int {
     if COM_CheckParm(c"-noudp".as_ptr()) != 0 { return INVALID_SOCKET; }
     // NET_Addressf: safe for the server, developer-only SYS report for the client.
+    #[cfg(not(feature = "h2ded_target"))]
     let address_flags = if isDedicated != 0 { 4 } else { 4 | 8 | 2 | (1 << 8) };
+    #[cfg(feature = "h2ded_target")]
+    let address_flags = 4;
     MY_ADDR = network32(0x7f000001);
     let mut hostname = [0 as c_char; 256];
     if !sys::host_name(&mut hostname) {
