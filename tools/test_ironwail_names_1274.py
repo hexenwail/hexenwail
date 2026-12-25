@@ -312,8 +312,12 @@ MAXSIZE_MUTANTS = [
     (DRAW, "\t\tCvar_SetCallback (&gl_max_size_cvar, GL_MaxSize_f);\n", "", "no callback"),
     (VIDSDL, "\tgl_hardware_max_size = RG_MaxTextureSize ();\n\tGL_ApplyMaxSize ();\n",
      "\tgl_hardware_max_size = RG_MaxTextureSize ();\n", "-gpu never recomputes the cap"),
-    (VIDSDL, "\t\tSys_Error (\"hardware capable of min. 256k opengl texture size needed\");\n\tGL_ApplyMaxSize ();\n",
-     "\t\tSys_Error (\"hardware capable of min. 256k opengl texture size needed\");\n", "GL never recomputes the cap"),
+    (VIDSDL, "\tif (gl_hardware_max_size < 256)\t// Refuse to work when less than 256\n"
+             "\t\tSys_Error (\"OpenGL must support textures of at least 256x256 pixels.\");\n"
+             "\tGL_ApplyMaxSize ();\n",
+     "\tif (gl_hardware_max_size < 256)\t// Refuse to work when less than 256\n"
+     "\t\tSys_Error (\"OpenGL must support textures of at least 256x256 pixels.\");\n",
+     "GL never recomputes the cap"),
     (RSURF, "(LM_ATLAS_WIDTH > gl_hardware_max_size || lm_atlas_height > gl_hardware_max_size)",
      "(LM_ATLAS_WIDTH > gl_max_size || lm_atlas_height > gl_max_size)", "user cap kills the lightmap atlas"),
     (DRAW, "\twhile (start_mip < 3 &&\n", "\twhile (0 &&\n", "embedded mips ignore the cap"),
