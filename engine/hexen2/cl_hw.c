@@ -10,6 +10,7 @@
 #include "cl_world_fx.h"
 #include "cl_particles.h"
 #include "cl_plaque.h"
+#include "cl_static_sound.h"
 #include "cl_hw.h"
 #include "cl_muzzle.h"
 #include "../hexenworld/shared/net.h"
@@ -977,21 +978,15 @@ static void HWCL_ParseStatic (void)
 
 static void HWCL_ParseStaticSound (void)
 {
-	vec3_t origin;
-	int sound_num;
-	int volume;
-	int attenuation;
+	cl_static_sound_t sound;
 
-	origin[0] = MSG_ReadCoord ();
-	origin[1] = MSG_ReadCoord ();
-	origin[2] = MSG_ReadCoord ();
-	sound_num = MSG_ReadByte ();
-	volume = MSG_ReadByte ();
-	attenuation = MSG_ReadByte ();
-	if (!msg_badread && sound_num > 0 && sound_num < MAX_SOUNDS &&
-			cl.sound_precache[sound_num])
-		S_StaticSound (cl.sound_precache[sound_num], origin, volume / 255.0f,
-				attenuation / 32.0f);
+	CL_ReadStaticSound (&sound, true);
+	if (!msg_badread && sound.sound_num > 0 && sound.sound_num < MAX_SOUNDS &&
+			cl.sound_precache[sound.sound_num])
+		/* PF_ambientsound encodes both bytes in S_StaticSound's units:
+		 * volume is already 0..255 and attenuation is 64ths. */
+		S_StaticSound (cl.sound_precache[sound.sound_num], sound.origin,
+				sound.volume, sound.attenuation);
 }
 
 

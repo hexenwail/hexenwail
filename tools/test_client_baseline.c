@@ -165,6 +165,21 @@ static void packet_baselines (void)
 	assert(msg_badread && msg_readcount == 16 && !linked && cl.num_statics == 1);
 }
 
+static int sound_calls;
+static sfx_t *sound_sfx;
+static vec3_t sound_origin;
+static float sound_vol, sound_atten;
+static sfx_t test_sfx;
+
+void S_StaticSound (sfx_t *sfx, vec3_t origin, float vol, float attenuation)
+{
+	sound_calls++;
+	sound_sfx = sfx;
+	memcpy (sound_origin, origin, sizeof (vec3_t));
+	sound_vol = vol;
+	sound_atten = attenuation;
+}
+
 static struct {
 	int calls, kind, color, radius, counter, x_dir, y_dir, z_dir, count;
 	vec3_t origin, size;
@@ -246,6 +261,9 @@ static void packet_begin (byte *data, int len)
 	net_message.data = data;
 	net_message.cursize = len;
 	MSG_BeginReading ();
+	sound_calls = 0;
+	sound_sfx = NULL;
+	sound_vol = sound_atten = -1;
 	memset (&wfx, 0, sizeof (wfx));
 	memset (&fx, 0, sizeof (fx));
 }
@@ -254,6 +272,85 @@ static void put_short (byte *buf, int *n, unsigned value)
 {
 	buf[(*n)++] = (byte) value;
 	buf[(*n)++] = (byte) (value >> 8);
+}
+
+static void parse_static_sound (int hw)
+{
+	if (hw)
+		HWCL_ParseStaticSound ();
+	else
+		CL_ParseStaticSound ();
+}
+
+static void test_static_sound_units (void)
+{
+	const int volumes[] = {0, 1, 128, 255};
+	const int attenuations[] = {0, 32, 64, 255};
+	byte buf[16];
+
+	cl.sound_precache[5] = &test_sfx;
+	for (int hw = 0; hw <= 1; hw++)
+		for (int wide = 0; wide <= (hw ? 0 : 1); wide++) {
+			int index_width = (!hw && wide) ? 2 : 1;
+			const int widths[] = {2, 2, 2, 1, 1};
+
+			cl_protocol = (!hw && !wide) ? PROTOCOL_RAVEN_111 : PROTOCOL_RAVEN_112;
+			for (unsigned v = 0; v < sizeof(volumes) / sizeof(*volumes); v++)
+				for (unsigned a = 0; a < sizeof(attenuations) / sizeof(*attenuations); a++) {
+					int n = 0;
+					put_short (buf, &n, 64);
+					put_short (buf, &n, (unsigned short) -128);
+					put_short (buf, &n, 192);
+					if (index_width == 2)
+						put_short (buf, &n, 5);
+					else
+						buf[n++] = 5;
+					buf[n++] = volumes[v];
+					buf[n++] = attenuations[a];
+					packet_begin (buf, n);
+					parse_static_sound (hw);
+					assert (!msg_badread && msg_readcount == n && sound_calls == 1);
+					assert (sound_sfx == &test_sfx);
+					assert (sound_origin[0] == 8 && sound_origin[1] == -16 && sound_origin[2] == 24);
+					assert (sound_vol == volumes[v] && sound_atten == attenuations[a]);
+
+					for (int cut = 0; cut < n; cut++) {
+						int expected = 0;
+						packet_begin (buf, cut);
+						parse_static_sound (hw);
+						for (unsigned f = 0; f < 6; f++) {
+							int width = (f == 3) ? index_width :
+								(widths[f < 3 ? f : f - 1]);
+							if (expected + width <= cut)
+								expected += width;
+						}
+						assert (msg_badread && msg_readcount == expected);
+						if (hw)
+							assert (sound_calls == (cut == n));
+						else if (cut >= 6 + index_width)
+							assert (sound_calls == 1);
+					}
+				}
+		}
+
+	/* H2 accepts index 0 and missing precaches (S_StaticSound ignores null).
+	 * HW ignores zero, out-of-range and missing precache entries. */
+	cl_protocol = PROTOCOL_RAVEN_112;
+	int n = 0;
+	put_short (buf, &n, 0); put_short (buf, &n, 0); put_short (buf, &n, 0);
+	put_short (buf, &n, 0); buf[n++] = 128; buf[n++] = 64;
+	packet_begin (buf, n);
+	CL_ParseStaticSound ();
+	assert (sound_calls == 1 && sound_sfx == NULL);
+	cl.sound_precache[5] = NULL;
+	n = 6; buf[n++] = 5; buf[n++] = 128; buf[n++] = 64;
+	packet_begin (buf, n);
+	HWCL_ParseStaticSound ();
+	assert (sound_calls == 0);
+	buf[6] = 0;
+	packet_begin (buf, n);
+	HWCL_ParseStaticSound ();
+	assert (sound_calls == 0);
 }
 
 static void put_float (byte *buf, int *n, float value)
@@ -499,6 +596,7 @@ int main (void)
 	const int hw[] = {24, 25, 26, 100};
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
+	test_static_sound_units ();
 	world_fx ();
 	particles ();
 	plaques ();
