@@ -269,10 +269,10 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
         MSG_WriteByte(msg, cvt_c(*save));
         MSG_WriteByte(msg, cvt_c(*take));
         for i in 0..3 {
-            // Only the bounds sum is float; the rest is double, as in C.
             let origin = (*at::<Vec3>(other, f.origin))[i];
-            let sum = (*at::<Vec3>(other, f.mins))[i] + (*at::<Vec3>(other, f.maxs))[i];
-            MSG_WriteCoord(msg, (origin as f64 + 0.5 * sum as f64) as f32);
+            let min = (*at::<Vec3>(other, f.mins))[i];
+            let max = (*at::<Vec3>(other, f.maxs))[i];
+            MSG_WriteCoord(msg, crate::sv_center::center_axis(origin, min, max));
         }
         *take = 0.0;
         *save = 0.0;

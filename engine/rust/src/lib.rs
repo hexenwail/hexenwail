@@ -227,6 +227,14 @@ pub mod sv_phys_walk;
 #[cfg(feature = "sv_phys_move")]
 pub mod sv_phys_move;
 
+#[cfg(any(
+    feature = "sv_main_sound",
+    feature = "sv_multicast_hw",
+    feature = "sv_main_datagram",
+    feature = "sv_send_hw"
+))]
+mod sv_center;
+
 #[cfg(any(feature = "sv_main_sound", feature = "sv_multicast_hw"))]
 mod sv_event_wire;
 
