@@ -22,7 +22,8 @@ host="$crate/src/sv_effect_hw.rs"
 init="$crate/src/sv_effect_init.rs"
 wire="$crate/src/sv_effect_wire.rs"
 save="$crate/src/sv_effect_save.rs"
-sources=("$host" "$init" "$save" "$wire")
+adapter="$crate/sv_effect_hw_target.c"
+sources=("$host" "$init" "$save" "$wire" "$adapter")
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
 for file in "${sources[@]}"; do cp "$file" "$work/"; done
@@ -67,7 +68,7 @@ mutants=(
 	'SAVE|load refuses 256 effects|s/total < 0 \|\| total > f\.max_effects/total < 0 || total >= f.max_effects/'
 	'SAVE|load takes index 256|s/if idx < 0 \|\| idx >= f\.max_effects \{/if idx < 0 || idx > f.max_effects {/'
 	'SAVE|load keeps the old slots|s/    ptr::write_bytes\(f\.effects, 0, f\.max_effects as usize \* f\.effect_size\);\n//'
-	'KILL|load bad type leaves the file open|s/        fclose\(fh\);\n        let name = c"SV_LoadEffects"/        if !matches!(error, LoadError::BadType) { fclose(fh); }\n        let name = c"SV_LoadEffects"/'
+	'ADAPTER|load bad type leaves the file open|s/fclose \(fh\);/if (result.status != SV_EFFECT_BAD_TYPE) fclose (fh);/'
 	'KILL|multieffect ids off by one|s/MULTI_EFFECT_ID_COUNT\.wrapping_sub\(1\)/MULTI_EFFECT_ID_COUNT/'
 	'SAVE|save counts each slot twice|s/            count \+= 1;/            count += 2;/'
 	'KILL|teleporter body without its skin|s/            MSG_WriteFloat\(msg, \*at::<c_float>\(e, f\.teleporter_skinnum\)\);\n//'
@@ -107,6 +108,7 @@ for i in "${!mutants[@]}"; do
 	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
 	restore
 	src=$host
+	if [ "$kind" = ADAPTER ]; then src=$adapter; fi
 	if [ "$kind" = SAVE ]; then src=$save; fi
 	if [ "$kind" = INIT ]; then src=$init; fi
 	if [ "$kind" = WIRE ]; then src=$wire; fi

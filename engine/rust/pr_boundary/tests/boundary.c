@@ -19,6 +19,14 @@ FUNC_NORETURN void oracle_error(const char *, ...);
 #define main oracle_main
 #include "../../pr_exec/tests/oracle.c"
 #undef main
+#define SV_StartSound reference_sound
+#include "sv_sound_target.inc"
+#undef SV_StartSound
+#ifdef H2W
+/* Keep the name in __func__ without colliding with the live Rust export. */
+extern int SV_ModelIndex(const char *) __asm__("C_SV_ModelIndex");
+#include "model.inc"
+#endif
 #ifdef H2W
 #undef SV_Error
 #else
@@ -27,7 +35,7 @@ FUNC_NORETURN void oracle_error(const char *, ...);
 
 /* By-value C/Rust ABI. ENTRY_ERROR and CALLBACK_ERROR originate in C and
  * must pass unchanged through every intervening caller. */
-enum { DONE, BUILTIN, RUN_ERROR, ENTRY_ERROR, CALLBACK_ERROR };
+enum { DONE, BUILTIN, RUN_ERROR, ENTRY_ERROR, CALLBACK_ERROR, EFFECT_ERROR, SOUND_ERROR, MODEL_ERROR };
 struct action { int tag, value; };
 struct invocation { int pc, exit_depth; };
 struct entities { int self, other; };
@@ -35,7 +43,8 @@ extern struct action server(void);
 extern struct action movement(int touch);
 extern struct action poll_vm(struct invocation *, int, _Bool, const int *);
 
-static enum { RESUME, ENTRY, INNER, CALLBACK, IMAGE, IMAGE_ERROR } test;
+static enum { RESUME, ENTRY, INNER, CALLBACK, IMAGE, IMAGE_ERROR, EFFECT_OK, EFFECT_BAD,
+              EFFECT_FULL, SOUND_BAD, MODEL_BAD, CASE_COUNT } test;
 static int protocol, live, handed_off;
 static int self = 11, other = 12;
 static char events[32];
@@ -77,6 +86,8 @@ struct entities replace_entities(struct entities next)
 }
 
 static struct action callback(void);
+#include "helpers.inc"
+
 
 /* Candidate adapter for this fixture only. Enter/Leave share the real C
  * stack; the two known one-word frames cannot hit their limits. The Rust
@@ -123,6 +134,10 @@ static struct action callback(void)
 			int detail = (int)pr_globals[slot];
 			if (!protocol) oracle_error("callback %d", detail);
 			return (struct action){ CALLBACK_ERROR, detail };
+		}
+		if (test >= EFFECT_OK) {
+			struct action result = helper();
+			if (result.tag != DONE) return result;
 		}
 		/* Replace backing storage and poison the former slot. A cached
 		 * pointer on either resume will produce the wrong return word. */
@@ -219,12 +234,13 @@ static void setup(void)
 
 int main(int argc, char **argv)
 {
-	static const char *const names[] = { "resume", "entry", "inner", "callback", "image", "image-error" };
+	static const char *const names[CASE_COUNT] = { "resume", "entry", "inner", "callback", "image",
+		"image-error", "effect-ok", "effect-bad", "effect-full", "sound-bad", "model-bad" };
 	CHECK(argc == 3);
 	protocol = !strcmp(argv[1], "protocol");
 	CHECK(protocol || !strcmp(argv[1], "c"));
-	for (test = RESUME; test <= IMAGE_ERROR && strcmp(names[test], argv[2]); ++test) {}
-	CHECK(test <= IMAGE_ERROR);
+	for (test = RESUME; test < CASE_COUNT && strcmp(names[test], argv[2]); ++test) {}
+	CHECK(test < CASE_COUNT);
 	setup();
 #ifndef SERVERONLY
 	if (setjmp(host_abort)) {
@@ -247,12 +263,15 @@ int main(int argc, char **argv)
 			oracle_error("PR_ExecuteProgram: oracle is builtin #%d, not a QuakeC function", a.value);
 		case RUN_ERROR: PR_RunError("NULL function");
 		case CALLBACK_ERROR: oracle_error("callback %d", a.value);
+		case EFFECT_ERROR: SvEffect_Finish(a.value); abort();
+		case SOUND_ERROR: SvSound_Finish(a.value, sound_channel, sound_volume, sound_attenuation); abort();
+		case MODEL_ERROR: oracle_error("%s", model_error);
 		default: abort();
 		}
 	}
 	event('D', 0);
 	CHECK(!strcmp(events, test == IMAGE ? "WIBRD" : "WBRD"));
-	CHECK(test == RESUME || test == IMAGE);
+	CHECK(test == RESUME || test == IMAGE || test == EFFECT_OK);
 	CHECK(!pr_depth && !localstack_used && !pr_xfunction && pr_xstatement == 2);
 	CHECK(pr_globals[OFS_RETURN] == 11 && pr_globals[slot] == -11);
 	CHECK(pr_functions[1].profile == 2 && pr_functions[2].profile == (test == IMAGE ? 0 : 2));

@@ -40,6 +40,7 @@ use core::ffi::{c_char, c_int, c_uint};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 use crate::sv_event_wire as wire;
+use wire::SoundResult;
 use crate::world_hull::{facts, v};
 
 /// sv_main_target.h's `sv_main_target_facts_t`.
@@ -340,15 +341,6 @@ pub unsafe extern "C" fn SV_MaxReliableMessage() -> c_int {
     f.max_msglen
 }
 
-/// sv_main_target.h's sv_sound_result_t. A dropped event is not an error.
-#[repr(C)]
-pub enum SoundResult {
-    Ok,
-    BadVolume,
-    BadAttenuation,
-    BadChannel,
-}
-
 /// SV_StartSound: eight sound channels per entity; channel 0 auto-allocates
 /// and the others override.  An attenuation of 0 plays everywhere.
 #[no_mangle]
@@ -366,14 +358,8 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
         return SoundResult::Ok;
     }
 
-    if !(0..=255).contains(&volume) {
-        return SoundResult::BadVolume;
-    }
-    if attenuation < 0.0 || attenuation > 4.0 {
-        return SoundResult::BadAttenuation;
-    }
-    if !(0..=7).contains(&channel) {
-        return SoundResult::BadChannel;
+    if let Err(status) = wire::validate_sound(channel, volume, attenuation, 7) {
+        return status;
     }
 
     if datagram_full(16) {

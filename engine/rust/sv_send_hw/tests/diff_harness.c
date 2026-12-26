@@ -280,7 +280,7 @@ const char *PR_GetString(int num)
 }
 
 /* A stub of SV_ModelIndex, engine/rust/src/sv_spawn_hw.rs (#1136) in hwsv. */
-int SV_ModelIndex(const char *name)
+static int model_index(const char *name)
 {
 	int i;
 	logi(L_MODEL); logs(name ? name : "(null)");
@@ -289,10 +289,35 @@ int SV_ModelIndex(const char *name)
 	for (i = 0; i < MAX_MODELS && sv.model_precache[i]; i++)
 		if (!strcmp(sv.model_precache[i], name))
 			return i;
-	if (i == MAX_MODELS || !sv.model_precache[i])
+	return -1;
+}
+
+int SV_ModelIndex(const char *name)
+{
+	int i = model_index(name);
+	if (i < 0)
 		SV_Error("%s: model %s not precached", "SV_ModelIndex", name);
 	return i;
 }
+
+#ifdef VM_CALLBACKS
+#include "sv_main_hw/tests/vm_fault.h"
+extern int SV_TrySendClientMessages(void);
+extern int SV_TrySendMessagesToAll(void);
+static char model_error[128];
+
+int SV_TryModelIndex(const char *name, int *out)
+{
+	int i = model_index(name);
+	if (i < 0) {
+		snprintf(model_error, sizeof model_error, "SV_ModelIndex: model %s not precached", name);
+		fault_at(model_error, obs->loglen);
+		return 1;
+	}
+	*out = i;
+	return 0;
+}
+#endif
 
 static unsigned visible[MAX_CLIENTS];
 trace_t SV_Move(vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end, int type, edict_t *passedict)
@@ -550,6 +575,14 @@ static int op_of(uint64_t s) { return s % 10 < 6 ? OP_SEND : s % 10 < 8 ? OP_SEN
 
 static void invoke(int rust, uint64_t s)
 {
+#ifdef VM_CALLBACKS
+	/* Deliver an unprecached model only after the whole sender returned. */
+	if (rust == 1 && (op_of(s) == OP_SEND || op_of(s) == OP_SEND_ALL)) {
+		if (op_of(s) == OP_SEND ? SV_TrySendClientMessages() : SV_TrySendMessagesToAll())
+			SV_Error("%s", model_error);
+		return;
+	}
+#endif
 	switch (op_of(s)) {
 	case OP_SEND: CALL(SV_SendClientMessages); break;
 	case OP_SEND_ALL: CALL(SV_SendMessagesToAll); break;
@@ -759,9 +792,6 @@ static clock_t bench(int rust)
 }
 
 #ifdef VM_CALLBACKS
-#include "sv_main_hw/tests/vm_fault.h"
-extern int SV_TrySendMessagesToAll(void);
-
 int SV_TryDropClient(client_t *cl)
 {
 	if (fault_at("overflow disconnect", obs ? obs->loglen : 0))
@@ -782,6 +812,18 @@ static void check_failures(struct observation *pair)
 	fault_target = "overflow disconnect";
 	int status = SV_TrySendMessagesToAll();
 	CHECK(cl->netchan.cleartime == 42 && EDICT(2)->v.wpn_sound == 9);
+	check_cancelled(status, obs->loglen);
+
+	/* A weapon lookup happens after datagram assembly but before sending
+	 * any stats, transmitting the datagram or clearing transient effects. */
+	cl->netchan.cleartime = 0;
+	cl->netchan.reliable_length = 0;
+	cl->edict->v.weaponmodel = 5;
+	cl->stats[STAT_WEAPON] = 42;
+	MSG_WriteByte(&cl->datagram, 7);
+	fault_target = "SV_ModelIndex: model models/missing.mdl not precached";
+	status = SV_TrySendMessagesToAll();
+	CHECK(!cl->datagram.cursize && cl->stats[STAT_WEAPON] == 42 && EDICT(2)->v.wpn_sound == 9);
 	check_cancelled(status, obs->loglen);
 	obs = NULL;
 }

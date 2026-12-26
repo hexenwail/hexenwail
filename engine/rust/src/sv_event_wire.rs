@@ -14,6 +14,31 @@ use crate::c_cast::cvt_c;
 use crate::msg_io::{MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 
+/// sv_sound_target.h. A dropped event is not an error.
+#[repr(C)]
+pub enum SoundResult {
+    Ok,
+    BadVolume,
+    BadAttenuation,
+    BadChannel,
+}
+
+pub(crate) fn validate_sound(
+    channel: c_int, volume: c_int, attenuation: f32, max_channel: c_int,
+) -> Result<(), SoundResult> {
+    if !(0..=255).contains(&volume) {
+        return Err(SoundResult::BadVolume);
+    }
+    // Preserve the C comparisons: NaN passes both.
+    if attenuation < 0.0 || attenuation > 4.0 {
+        return Err(SoundResult::BadAttenuation);
+    }
+    if !(0..=max_channel).contains(&channel) {
+        return Err(SoundResult::BadChannel);
+    }
+    Ok(())
+}
+
 pub(crate) unsafe fn coords(msg: *mut SizeBufC, v: *const f32) {
     for i in 0..3 {
         MSG_WriteCoord(msg, *v.add(i));

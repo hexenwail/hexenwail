@@ -28,14 +28,30 @@ char *va(const char *format, ...)
 	va_end(ap);
 	return text;
 }
-void SV_FinalMessage(const char *message)
+static char crash_text[1024];
+static byte packet[2048];
+sizebuf_t net_message;
+netadr_t master_adr[MAX_MASTERS];
+FILE *sv_logfile, *sv_fraglogfile;
+
+/* Use the real Rust final message and shutdown. Only intercept at I/O. */
+qboolean Netchan_Transmit(netchan_t *channel, int length, byte *data)
 {
-	CHECK(!strncmp(message, "server crashed: ", 16));
-	puts(message);
-	event('M', 0);
+	CHECK(length == (int)strlen(crash_text) + 4);
+	CHECK(data[0] == svc_print && data[1] == PRINT_HIGH && data[length - 1] == svc_disconnect);
+	CHECK(!memcmp(data + 2, crash_text, length - 3));
+	CHECK(channel == &svs.clients[0].netchan || channel == &svs.clients[2].netchan);
+	event(channel == &svs.clients[0].netchan ? 'M' : 'V', 0);
+	return true;
 }
-void SV_Shutdown(void) { event('S', 0); }
-#define DISPOSITION "HMSX"
+const char *NET_AdrToString(const netadr_t *to) { CHECK(to == master_adr); return "master"; }
+void NET_SendPacket(int length, void *data, const netadr_t *to)
+{
+	CHECK(to == master_adr && length == 3 && !memcmp(data, (byte[]){ S2M_SHUTDOWN, '\n', 0 }, 3));
+	event('N', 0);
+}
+void NET_Shutdown(void) { event('S', 0); }
+#define DISPOSITION "HMVNSX"
 #else
 #define DISPOSITION "HSX"
 #endif
@@ -46,7 +62,7 @@ void Host_ShutdownServer(qboolean crash) { CHECK(!crash); event('S', 0); }
 
 static void check_host(void)
 {
-	const char *expected = test == CALLBACK ? "WB" DISPOSITION :
+	const char *expected = test == CALLBACK || test >= EFFECT_BAD ? "WB" DISPOSITION :
 	                       test == IMAGE_ERROR ? "WI" DISPOSITION : "W" DISPOSITION;
 	CHECK(!strcmp(events, expected));
 	puts(diagnostic);
@@ -89,7 +105,9 @@ static void at_host(void)
 	} else {
 		CHECK(localstack_used == 2 && pr_xstatement == 10 && !pr_argc);
 		CHECK(pr_xfunction == &pr_functions[2] && pr_functions[2].profile == 1);
-		if (test == CALLBACK) {
+		if (test >= EFFECT_BAD) {
+			check_helper_error();
+		} else if (test == CALLBACK) {
 			CHECK(pr_depth == 2 && !strcmp(diagnostic, "callback 22"));
 		} else {
 			CHECK(test == INNER || test == IMAGE_ERROR);
@@ -97,5 +115,15 @@ static void at_host(void)
 		}
 	}
 	const char *last = strrchr(diagnostic, '\n');
-	Host_Error("%s", last ? last + 1 : diagnostic);
+	const char *reason = last ? last + 1 : diagnostic;
+#ifdef H2W
+	net_message.data = packet;
+	net_message.maxsize = sizeof(packet);
+	svs.clients[0].state = svs.clients[2].state = cs_spawned;
+	svs.clients[1].state = cs_connected;
+	svs.clients[2].spectator = true;
+	master_adr[0].port = 1;
+	CHECK(snprintf(crash_text, sizeof(crash_text), "server crashed: %s\n", reason) < (int)sizeof(crash_text));
+#endif
+	Host_Error("%s", reason);
 }

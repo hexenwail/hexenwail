@@ -285,7 +285,10 @@ extern "C" {
     #[cfg(feature = "vm_callbacks")]
     fn SV_TryReplayCommands(cl: *mut u8, oldest: *const UsercmdC, oldcmd: *const UsercmdC, newcmd: *const UsercmdC) -> c_int;
     fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int);
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int);
+    #[cfg(feature = "vm_callbacks")]
+    fn SV_TrySendEffect(sb: *mut SizeBufC, idx: c_int) -> c_int;
     fn FS_OpenFile(filename: *const c_char, file: *mut *mut c_void, path_id: *mut c_uint) -> c_long;
     fn fread(ptr: *mut c_void, size: usize, nmemb: usize, stream: *mut c_void) -> usize;
     fn fclose(stream: *mut c_void) -> c_int;
@@ -1170,7 +1173,7 @@ unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                 && *f.effects.add(c as usize * f.effect_size).cast::<c_int>() != 0
             {
                 CON_Printf(PRINT_NORMAL, c"Getting effect %d\n".as_ptr(), c);
-                SV_SendEffect(out(), c);
+                crate::vm_call!(SV_SendEffect, SV_TrySendEffect, out(), c)?;
             }
         } else {
             CON_Printf(PRINT_NORMAL, c"%s: unknown command char\n".as_ptr(), this);

@@ -1112,6 +1112,27 @@ static void directed_status (void)
 	sv.time = sv.Effects[1].expire_time = 2;
 	CHECK (SvEffect_Parse (&other_sb) == SV_EFFECT_BAD_PARSE);
 	CHECK (!sv.Effects[1].type && globals[OFS_RETURN] == -7 && other_sb.cursize == 9);
+
+	char data[256] = "m\nEffects: 2\nEffect: 7 3 1: 1 2 x\nEffect: 8 3 0: 1 2 3 4\n";
+	char style[32768];
+	FILE *file = fmemopen (data, strlen (data), "r");
+	CHECK (file);
+	sv_effect_file_result_t result = SvEffect_LoadLightstyles (file, style);
+	CHECK (result.status == SV_EFFECT_EARLY_HEADER && result.index == 1);
+	CHECK (!strcmp (sv.lightstyles[0], "m") && !strcmp (style, "Effects:"));
+	CHECK (fseek (file, 2, SEEK_SET) == 0);
+	result = SvEffect_Load (file);
+	CHECK (result.status == SV_EFFECT_MALFORMED && result.index == 7);
+	CHECK (sv.Effects[7].ef.Quake.origin[1] == 2 && !sv.Effects[8].type && fgetc (file) == 'x');
+	fclose (file);
+	sv.Effects[7].type = 999;
+	sv.Effects[8].type = CE_SM_EXPLOSION;
+	file = fmemopen (data, sizeof data, "w");
+	CHECK (file);
+	result = SvEffect_Save (file);
+	CHECK (result.status == SV_EFFECT_BAD_TYPE && result.index == 7);
+	fclose (file);
+	CHECK (!strcmp (data, "Effects: 2\nEffect: 7 999 1.000000: "));
 }
 
 /* every type 0..255 through parse, update and save, under every protocol */

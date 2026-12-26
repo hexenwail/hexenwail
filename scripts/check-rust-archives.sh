@@ -121,13 +121,13 @@ for target in hexenwail h2ded hwsv; do
                    SV_StopSound SV_UpdateSoundPos; do
             check_count "$file" "$sym" 1
         done
+        check_count "$file" SvMulticastHw_TryStartSound "$((1 - h2))"
         for sym in SvMain_TryStartSound SvMain_TryReserveSignonSpace SvMain_TryCreateBaseline; do
             check_count "$file" "$sym" "$h2"
         done
     done
-    # H2's public sound and signon adapters deliver errors after Rust returns.
-    # HexenWorld's multicast encoder still owns its own SV_StartSound.
-    check_count "$archive" SV_StartSound "$((1 - h2))"
+    # Both hosts deliver direct sound errors from C after Rust returns.
+    check_count "$archive" SV_StartSound 0
     check_count "$binary" SV_StartSound 1
     for sym in SV_ReserveSignonSpace SV_CreateBaseline; do
         check_count "$archive" "$sym" 0
@@ -182,7 +182,11 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" 0
         check_count "$binary" "$sym" "$want"
     done
-    for sym in SvEffect_Parse SV_SaveEffects SV_LoadEffects; do
+    for sym in SV_SaveEffects SV_LoadEffects; do
+        check_count "$archive" "$sym" 0
+        check_count "$binary" "$sym" 1
+    done
+    for sym in SvEffect_Parse SvEffect_Save SvEffect_Load; do
         check_count "$archive" "$sym" 1
         check_count "$binary" "$sym" 1
     done
@@ -296,7 +300,9 @@ for target in hexenwail h2ded hwsv; do
     check_count "$archive" SvMainHw_InitFacts 0
     check_count "$binary" SvMainHw_InitFacts "$hwents"
     # #1152: Hexen II's effect update and light styles are H2-only.
-    for sym in SvEffect_Update SV_LoadLightstyles SvEffectH2_RustFactsSize; do
+    check_count "$archive" SV_LoadLightstyles 0
+    check_count "$binary" SV_LoadLightstyles "$h2"
+    for sym in SvEffect_Update SvEffect_LoadLightstyles SvEffectH2_RustFactsSize; do
         check_count "$archive" "$sym" "$h2"
         check_count "$binary" "$sym" "$h2"
     done

@@ -3560,7 +3560,16 @@ static void PF_makestatic (void)
 	#endif
 	MSG_WriteByte (&sv.signon,svc_spawnstatic);
 
+#if defined(H2W) && defined(VM_CALLBACKS)
+	/* Keep the opcode already written, but no index or ED_Free on error. */
+	extern int SV_TryModelIndex (const char *name, int *index);
+	int index;
+	if (SV_TryModelIndex (PR_GetString(ent->v.model), &index))
+		return;
+	MSG_WriteShort (&sv.signon, index);
+#else
 	MSG_WriteShort(&sv.signon, SV_ModelIndex(PR_GetString(ent->v.model)));
+#endif
 
 	MSG_WriteByte (&sv.signon, ent->v.frame);
 	MSG_WriteByte (&sv.signon, ent->v.colormap);

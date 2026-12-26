@@ -152,7 +152,10 @@ extern "C" {
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn sqrt(x: f64) -> f64;
     fn PR_GetString(num: c_int) -> *const c_char;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_ModelIndex(name: *const c_char) -> c_int;
+    #[cfg(feature = "vm_callbacks")]
+    fn SV_TryModelIndex(name: *const c_char, out: *mut c_int) -> c_int;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
     fn SV_Move(
         start: *const f32, mins: *const f32, maxs: *const f32, end: *const f32, kind: c_int, passedict: *mut u8,
@@ -293,7 +296,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
     }
 }
 
-unsafe fn update_client_stats(cl: *mut u8) {
+unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
     let f = facts();
     let mut ent = edict_of(cl);
     let mut stats = [0 as c_int; MAX_CL_STATS];
@@ -305,7 +308,14 @@ unsafe fn update_client_stats(cl: *mut u8) {
     }
 
     // Every other stat is a constant zero in HexenWorld.
-    stats[f.stat_weapon as usize] = SV_ModelIndex(PR_GetString(*at::<c_int>(ent, f.weaponmodel)));
+    let name = PR_GetString(*at::<c_int>(ent, f.weaponmodel));
+    let weapon = &mut stats[f.stat_weapon as usize];
+    #[cfg(not(feature = "vm_callbacks"))]
+    {
+        *weapon = SV_ModelIndex(name);
+    }
+    #[cfg(feature = "vm_callbacks")]
+    crate::vm_callback::status(SV_TryModelIndex(name, weapon))?;
 
     let msg = message(cl);
     let current = at::<c_int>(cl, f.stats);
@@ -324,9 +334,10 @@ unsafe fn update_client_stats(cl: *mut u8) {
             }
         }
     }
+    Ok(())
 }
 
-unsafe fn send_client_datagram(cl: *mut u8) {
+unsafe fn send_client_datagram(cl: *mut u8) -> VmResult<()> {
     let f = facts();
     let mut buf = MaybeUninit::<[u8; MAX_DATAGRAM as usize]>::uninit();
     let mut msg = MaybeUninit::<SizeBufC>::uninit();
@@ -349,7 +360,7 @@ unsafe fn send_client_datagram(cl: *mut u8) {
 
     let chan = at::<u8>(cl, f.netchan);
     if Netchan_CanReliable(chan) != 0 {
-        update_client_stats(cl);
+        update_client_stats(cl)?;
     }
 
     if (*msg).overflowed != 0 {
@@ -358,6 +369,7 @@ unsafe fn send_client_datagram(cl: *mut u8) {
     }
 
     Netchan_Transmit(chan, (*msg).cursize, data);
+    Ok(())
 }
 
 unsafe fn valid_to_show_name(ent: *mut u8) -> bool {
@@ -554,7 +566,7 @@ unsafe fn send_client_messages() -> VmResult<()> {
         }
 
         if state(c) == f.spawned as c_uint {
-            send_client_datagram(c);
+            send_client_datagram(c)?;
         } else {
             Netchan_Transmit(at(c, f.netchan), 0, core::ptr::null_mut());
         }

@@ -20,6 +20,45 @@ void SV_UpdateEffects (sizebuf_t *sb)
 	SvEffect_Finish (SvEffect_Update (sb));
 }
 
+void SV_SaveEffects (FILE *fh)
+{
+	if (SvEffect_Save (fh).status != SV_EFFECT_FILE_OK)
+		Host_Error ("%s: bad type", "SV_SaveEffects");
+}
+
+void SV_LoadLightstyles (FILE *fh, char str[32768])
+{
+	sv_effect_file_result_t result = SvEffect_LoadLightstyles (fh, str);
+	if (result.status == SV_EFFECT_FILE_OK)
+		return;
+	fclose (fh);
+	if (result.status == SV_EFFECT_MISSING_STYLE)
+		Host_Error ("Truncated savefile: missing light style %d", result.index);
+	Host_Error ("Incompatible version-5 save: %d light styles, expected %d%s",
+		    result.index, MAX_LIGHTSTYLES, result.index == 64 ? " (jsHexen2 layout)" : "");
+}
+
+void SV_LoadEffects (FILE *fh)
+{
+	sv_effect_file_result_t result = SvEffect_Load (fh);
+	if (result.status == SV_EFFECT_FILE_OK)
+		return;
+	fclose (fh);
+	switch (result.status)
+	{
+	case SV_EFFECT_MISSING_COUNT:
+	case SV_EFFECT_BAD_COUNT:
+		Host_Error ("%s: missing or invalid effect count", "SV_LoadEffects");
+	case SV_EFFECT_MISSING_INDEX:
+	case SV_EFFECT_BAD_INDEX:
+		Host_Error ("%s: bad index", "SV_LoadEffects");
+	case SV_EFFECT_BAD_TYPE:
+		Host_Error ("%s: bad type", "SV_LoadEffects");
+	default:
+		Host_Error ("%s: truncated or malformed effect %d", "SV_LoadEffects", result.index);
+	}
+}
+
 _Static_assert (sizeof (qboolean) == sizeof (int), "qboolean is an int");
 _Static_assert (sizeof (((struct EffectT *) 0)->ef.Chunk.type) == 1 &&
 		sizeof (((struct EffectT *) 0)->ef.Chunk.numChunks) == 1,

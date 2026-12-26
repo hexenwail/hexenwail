@@ -33,22 +33,7 @@ const char **SvMain_SoundPrecache (void)
 	return sv.sound_precache;
 }
 
-/* Direct host errors, not QC run errors. Keep the engine ABI and the
- * original arguments here, outside the Rust operation that validated them. */
-void SV_StartSound (edict_t *entity, int channel, const char *sample, int volume, float attenuation)
-{
-	switch (SvMain_TryStartSound (entity, channel, sample, volume, attenuation))
-	{
-	case SV_SOUND_OK:
-		return;
-	case SV_SOUND_BAD_VOLUME:
-		Host_Error ("%s: volume = %i", __func__, volume);
-	case SV_SOUND_BAD_ATTENUATION:
-		Host_Error ("%s: attenuation = %f", __func__, attenuation);
-	case SV_SOUND_BAD_CHANNEL:
-		Host_Error ("%s: channel = %i", __func__, channel);
-	}
-}
+#include "sv_sound_target.inc"
 
 /* sv_main.c's entity-update cvars; no header declares them */
 extern	cvar_t	sv_update_player, sv_update_monsters, sv_update_missiles;

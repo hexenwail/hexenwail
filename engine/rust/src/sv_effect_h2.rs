@@ -14,8 +14,8 @@
 // Hexen II only: hexenwail (the listen server, the web build included) and
 // h2ded link the sv_effect_h2 feature.  HexenWorld's server has its own,
 // sv_effect_hw.rs (#1153).  Layouts, constants and globals come through
-// engine/rust/sv_effect_h2_target.c.  Its C entry points deliver PR_RunError
-// only after the complete parse or update has returned an effect status.
+// engine/rust/sv_effect_h2_target.c. Its C entry points deliver PR_RunError
+// or Host_Error only after the operation has returned its status.
 //
 // sv.Effects[] is a table of MAX_EFFECTS struct EffectT.  PF_starteffect
 // (pr_cmds.c) calls SV_ParseEffect, which takes the first free or expired
@@ -234,14 +234,12 @@ const EOF: c_int = -1;
 
 extern "C" {
     static SvEffectH2_TargetFacts: TargetFacts;
-    fn Host_Error(fmt: *const c_char, ...) -> !;
     fn Hunk_Strdup(s: *const c_char, name: *const c_char) -> *mut c_char;
     fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
     fn fscanf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
     fn fgetc(stream: *mut CFile) -> c_int;
     fn ungetc(c: c_int, stream: *mut CFile) -> c_int;
     fn feof(stream: *mut CFile) -> c_int;
-    fn fclose(stream: *mut CFile) -> c_int;
 }
 
 #[inline(always)]
@@ -630,8 +628,8 @@ pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
 #[path = "sv_effect_save.rs"]
 mod save;
 
-use self::save::{floats, LoadError, Saved};
-use self::{CFile as File, Host_Error as save_error};
+use self::save::{floats, FileResult, FileStatus, Saved};
+use self::CFile as File;
 
 const OTHER_SPINNING_MISSILE: c_int = CE_BONESHARD;
 
@@ -668,9 +666,9 @@ unsafe fn variant_fields(kind: c_int, visit: &mut impl FnMut(Saved)) -> bool {
 
 /// `SV_SaveEffects`: the live effects as savegame text.
 #[no_mangle]
-pub unsafe extern "C" fn SV_SaveEffects(fh: *mut CFile) {
+pub unsafe extern "C" fn SvEffect_Save(fh: *mut CFile) -> FileResult {
     let f = facts();
-    save::write(fh, f.e_type, f.e_expire_time, *f.protocol > f.raven_111);
+    save::write(fh, f.e_type, f.e_expire_time, *f.protocol > f.raven_111)
 }
 
 /// The NUL-terminated `s` is "Effects:".
@@ -689,25 +687,18 @@ unsafe fn is_effects_header(s: *const c_char) -> bool {
 /// first, and names jsHexen2's 64-style layout.  `str_` is the caller's
 /// 32768-byte buffer.
 #[no_mangle]
-pub unsafe extern "C" fn SV_LoadLightstyles(f_: *mut CFile, str_: *mut c_char) {
+pub unsafe extern "C" fn SvEffect_LoadLightstyles(f_: *mut CFile, str_: *mut c_char) -> FileResult {
     let f = facts();
     for i in 0..f.max_lightstyles {
         if fscanf(f_, c"%32767s\n".as_ptr(), str_) != 1 {
-            fclose(f_);
-            Host_Error(c"Truncated savefile: missing light style %d".as_ptr(), i);
+            return FileStatus::MissingStyle.at(i);
         }
         if is_effects_header(str_) {
-            fclose(f_);
-            let tail = if i == 64 { c" (jsHexen2 layout)" } else { c"" };
-            Host_Error(
-                c"Incompatible version-5 save: %d light styles, expected %d%s".as_ptr(),
-                i,
-                f.max_lightstyles,
-                tail.as_ptr(),
-            );
+            return FileStatus::EarlyHeader.at(i);
         }
         *f.lightstyles.add(i as usize) = Hunk_Strdup(str_, c"lightstyles".as_ptr());
     }
+    FileStatus::Ok.at(-1)
 }
 
 // Unlike the body tail, old smoke records look for a line break immediately
@@ -733,18 +724,7 @@ unsafe fn load_smoke_frame(fh: *mut CFile, e: *mut u8) -> c_int {
 
 /// `SV_LoadEffects`: the effects of a map save, after the light styles.
 #[no_mangle]
-pub unsafe extern "C" fn SV_LoadEffects(fh: *mut CFile) {
+pub unsafe extern "C" fn SvEffect_Load(fh: *mut CFile) -> FileResult {
     let f = facts();
-    if let Err(error) = save::read(fh, f.e_type, f.e_expire_time) {
-        fclose(fh);
-        let name = c"SV_LoadEffects".as_ptr();
-        match error {
-            LoadError::MissingCount | LoadError::BadCount => {
-                Host_Error(c"%s: missing or invalid effect count".as_ptr(), name)
-            }
-            LoadError::MissingIndex | LoadError::BadIndex => Host_Error(c"%s: bad index".as_ptr(), name),
-            LoadError::BadType => Host_Error(c"%s: bad type".as_ptr(), name),
-            LoadError::Malformed(idx) => Host_Error(c"%s: truncated or malformed effect %d".as_ptr(), name, idx),
-        }
-    }
+    save::read(fh, f.e_type, f.e_expire_time)
 }
