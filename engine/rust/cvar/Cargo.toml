@@ -1,0 +1,15 @@
+[package]
+name = "cvar-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Test-only host for frozen h2shared/cvar.c traces"
+publish = false
+
+[features]
+default = ["cvar", "strlcpy"]
+cvar = []
+strlcpy = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("zone", "cmd", "quakefs"))'] }

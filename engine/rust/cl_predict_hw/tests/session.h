@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
- * Use the native client's actual layout, frame and PlayerMove adapters. Run
- * both arms in this process so even model pointers in pmove must agree. */
+ * Deterministic scenario shared by two separate executables. The generator
+ * supplies the original C predictors, the native check the shipping client.
+ * Neither executable links both implementations. */
+#include <inttypes.h>
 #include <setjmp.h>
 #include <time.h>
-#include "cl_hw.c"
-#include "reference.inc"
 
 client_state_t cl;
 client_static_t cls;
@@ -15,15 +15,21 @@ playermove_t pmove;
 int onground;
 vec3_t player_mins = {-16, -16, -24}, player_maxs = {16, 16, 32};
 vec3_t player_maxs_crouch = {16, 16, 16};
-/* msg_io's default buffer is H2's, not the integrated transport alias. */
-#undef net_message
-sizebuf_t net_message;
-extern void MSG_ReadUsercmd (hw_usercmd_t *, qboolean);
 
-static int frame, arm, calls, expected_calls, init_calls, interrupt_at, jumps;
+static int frame, calls, init_calls, interrupt_at, jumps;
+static float reach;
+static uint64_t observations;
 static jmp_buf recovery;
-static playermove_t steps[HWCL_PRED_RING * 8 + 8];
 static qmodel_t world, door, decoration;
+
+#define FNV_OFFSET UINT64_C(14695981039346656037)
+static uint64_t digest (uint64_t h, const void *p, size_t n)
+{
+	const unsigned char *bytes = p;
+	while (n--)
+		h = (h ^ *bytes++) * UINT64_C(1099511628211);
+	return h;
+}
 
 void Sys_Error (const char *fmt, ...)
 {
@@ -52,12 +58,21 @@ void Pmove_Init (void)
  * command fragment. Waterjump and button state depend on previous steps. */
 void PlayerMove (void)
 {
-	if (arm == 0) {
-		CHECK (calls < (int)(sizeof(steps) / sizeof(*steps)));
-		steps[calls] = pmove;
-	} else if (arm == 1) {
-		CHECK (calls < expected_calls);
-		CHECK (!memcmp (&steps[calls], &pmove, sizeof(pmove)));
+	if (frame < 430) {
+		/* Keep the whole input, even the unused slots. Replace ASLR-dependent
+		 * model addresses with exact identities, not a presence bit. */
+		playermove_t input;
+		byte models[MAX_PHYSENTS];
+		memcpy (&input, &pmove, sizeof(input));
+		CHECK (calls < HWCL_PRED_RING * 8 + 8);
+		for (int i = 0; i < MAX_PHYSENTS; i++) {
+			qmodel_t *m = input.physents[i].model;
+			CHECK (!m || m == &world || m == &door || m == &decoration);
+			models[i] = !m ? 0 : m == &world ? 1 : m == &door ? 2 : 3;
+			input.physents[i].model = NULL;
+		}
+		observations = digest (observations, models, sizeof(models));
+		observations = digest (observations, &input, sizeof(input));
 	}
 	if (++calls == interrupt_at)
 		longjmp (recovery, 1);
@@ -73,38 +88,25 @@ void PlayerMove (void)
 
 static void wire (void)
 {
-	byte bytes[128];
-	sizebuf_t buf = {.data = bytes, .maxsize = sizeof(bytes)};
+	uint64_t h = FNV_OFFSET;
 	for (int i = -1024; i <= 1024; i++) {
 		float angle = i * (360.0f / 65536) * 0.5f;
 		hwcl_usercmd_t cmd = {{angle, 360 + angle, -179.995f},
 			i, -i, i / 2, i, i * 2, i + 1, i & 255};
-		hwcl_usercmd_t c, rs;
-		hw_usercmd_t decoded;
-		C_HWCL_PredWireCmd (&cmd, &c);
-		HWCL_PredWireCmd (&cmd, &rs);
-		CHECK (!memcmp (&c, &rs, sizeof(c)));
-		CHECK (C_HWCL_FrameMsec (i * 0.0005) == HWCL_FrameMsec (i * 0.0005));
-		for (int full = 0; full <= 1; full++) {
-			buf.cursize = 0;
-			HWCL_WriteUsercmd (&buf, &cmd, full);
-			MSG_BeginReadingFrom (&buf);
-			MSG_ReadUsercmd (&decoded, full);
-			CHECK (!msg_badread && msg_readcount == buf.cursize);
-			CHECK (!memcmp (rs.angles, decoded.angles, sizeof(vec3_t)));
-			CHECK (decoded.forwardmove == rs.forwardmove && decoded.sidemove == rs.sidemove);
-			CHECK (decoded.upmove == rs.upmove && decoded.buttons == rs.buttons);
-			CHECK (decoded.impulse == rs.impulse && decoded.msec == rs.msec);
-			CHECK (!full || decoded.light_level == rs.lightlevel);
-		}
+		hwcl_usercmd_t out;
+		int msec = HWCL_FrameMsec (i * 0.0005);
+		HWCL_PredWireCmd (&cmd, &out);
+		h = digest (h, &out, sizeof(out));
+		h = digest (h, &msec, sizeof(msec));
 	}
+	printf ("wire 2049 %016" PRIx64 "\n", h);
 }
 
 static void selection (void)
 {
 	hwcl_pred_solid_t input[320] = {0};
 	vec3_t origin = {20, -5, 30};
-	int c[320], rs[320];
+	int picks[320];
 	const int limits[] = {-1, 0, 1, 8, MAX_PHYSENTS - 1, 256, 320};
 	for (int i = 0; i < 320; i++) {
 		for (int k = 0; k < 3; k++) {
@@ -114,19 +116,17 @@ static void selection (void)
 	}
 	for (size_t j = 0; j < sizeof(limits)/sizeof(*limits); j++) {
 		for (int radius = 0; radius <= 160; radius += 16) {
-			memset (c, 0xa5, sizeof(c));
-			memset (rs, 0xa5, sizeof(rs));
-			CHECK (C_HWCL_PredSelectSolids (input, 320, origin, radius, limits[j], c) ==
-				HWCL_PredSelectSolids (input, 320, origin, radius, limits[j], rs));
-			CHECK (!memcmp (c, rs, sizeof(c)));
+			memset (picks, 0xa5, sizeof(picks));
+			int count = HWCL_PredSelectSolids (input, 320, origin, radius, limits[j], picks);
+			printf ("select %d %d %d %016" PRIx64 "\n", limits[j], radius, count,
+				digest (FNV_OFFSET, picks, sizeof(picks)));
 		}
 	}
 }
 
-/* Complete connection state touched by prediction. Keep an independent
- * snapshot for each implementation, including the entire wrapped ring. */
+/* The entire wrapped predictor is fingerprinted separately, so it can
+ * also be checked by the Rust-only replay. */
 typedef struct {
-	hwcl_predict_t prediction;
 	int ready, oldbuttons, valid, ground, replay_ok, ran, part, solids;
 	vec3_t origin, velocity;
 	int cl_ground;
@@ -134,33 +134,9 @@ typedef struct {
 	double msgtime;
 	int inits, errors;
 } snapshot_t;
-static snapshot_t sessions[2];
-
-static void restore (const snapshot_t *s)
-{
-	hwcl_pred = s->prediction;
-	hwcl_pmove_ready = s->ready;
-	hwcl_pmove_oldbuttons = s->oldbuttons;
-	hwcl_predicted_valid = s->valid;
-	hwcl_predicted_onground = s->ground;
-	hwcl_pred_replay_ok = s->replay_ok;
-	hwcl_pred_trace_ran = s->ran;
-	hwcl_pred_trace_part = s->part;
-	hwcl_pred_trace_solids = s->solids;
-	VectorCopy (s->origin, hwcl_predicted_origin);
-	VectorCopy (s->velocity, hwcl_predicted_velocity);
-	cl.onground = s->cl_ground;
-	VectorCopy (s->cl_velocity, cl.velocity);
-	VectorCopy (s->msg_origin, cl_entities[1].msg_origins[0]);
-	VectorCopy (s->baseline, cl_entities[1].baseline.origin);
-	cl_entities[1].msgtime = s->msgtime;
-	init_calls = s->inits;
-	jumps = s->errors;
-}
 
 static void save (snapshot_t *s)
 {
-	s->prediction = hwcl_pred;
 	s->ready = hwcl_pmove_ready;
 	s->oldbuttons = hwcl_pmove_oldbuttons;
 	s->valid = hwcl_predicted_valid;
@@ -207,8 +183,6 @@ static void scene (void)
 	}
 }
 
-#define API(name) (arm ? name : C_##name)
-
 static void tick (void)
 {
 	const int seq = frame * 3 + 2;
@@ -222,37 +196,38 @@ static void tick (void)
 	hwcl_entity_state_t *local = &hwcl_server_state.players[0];
 
 	if (!frame || frame == 280)
-		API(HWCL_PredReset) (&hwcl_pred);
+		HWCL_PredReset (&hwcl_pred);
 	if (frame % 12 == 6 || frame % 12 == 7) {
-		API(HWCL_PredChoke) (&hwcl_pred);
+		HWCL_PredChoke (&hwcl_pred);
 	} else {
-		API(HWCL_PredWireCmd) (&cmd, &sent);
-		API(HWCL_PredRecord) (&hwcl_pred, seq, &sent);
+		HWCL_PredWireCmd (&cmd, &sent);
+		HWCL_PredRecord (&hwcl_pred, seq, &sent);
 	}
 	/* Empty sequence numbers, clustered, repeated and stale acks. Hold the
 	 * ack past a complete wrap, then resume inside the retained history. */
 	if (frame >= 2 && (frame < 100 || frame > 260)) {
 		int ack = seq - 15;
 		for (int i = frame % 5 == 0 ? -3 : 0; i <= 0; i += 3) {
-			API(HWCL_PredAck) (&hwcl_pred, ack + i, local->origin, local->velocity,
+			HWCL_PredAck (&hwcl_pred, ack + i, local->origin, local->velocity,
 				&flags, 2, realtime, HWCL_PRED_SNAP_DIST);
 		}
 		if (frame % 7 == 0)
-			API(HWCL_PredAck) (&hwcl_pred, ack - 1, local->velocity, local->origin,
+			HWCL_PredAck (&hwcl_pred, ack - 1, local->velocity, local->origin,
 				&flags, 0, realtime, HWCL_PRED_SNAP_DIST);
 	}
-	CHECK (HWCL_PredReach (&hwcl_pred) == C_HWCL_PredReach (&hwcl_pred));
+	reach = HWCL_PredReach (&hwcl_pred);
 	calls = 0;
 	if (setjmp (recovery)) {
 		jumps++;
 		return;
 	}
-	API(HWCL_PredictFrame) ();
-	API(HWCL_PredictUsercmd) (&single, frame & 3, frame & 255);
+	HWCL_PredictFrame ();
+	HWCL_PredictUsercmd (&single, frame & 3, frame & 255);
 }
 
-static void compare (void)
+static void session (void)
 {
+	static snapshot_t snapshot;
 	int total = 0;
 	for (frame = 0; frame < 430; frame++) {
 		realtime = frame * 0.014;
@@ -266,40 +241,37 @@ static void compare (void)
 		hwcl_server_state.players[0].origin[0] = frame % 79 == 6 ? 500 : frame % 17;
 		hwcl_server_state.players[0].velocity[1] = frame;
 		interrupt_at = frame == 18 || frame == 123 ? 3 : 0;
-		for (arm = 0; arm < 2; arm++) {
-			restore (&sessions[arm]);
-			tick ();
-			save (&sessions[arm]);
-			if (!arm) expected_calls = calls;
-		}
-		CHECK (calls == expected_calls);
-		CHECK (!memcmp (&sessions[0], &sessions[1], sizeof(snapshot_t)));
+		observations = FNV_OFFSET;
+		tick ();
+		save (&snapshot);
+		printf ("frame %d %.0f %d %016" PRIx64 " %016" PRIx64 "\n",
+			frame, reach, calls, digest (FNV_OFFSET, &hwcl_pred, sizeof(hwcl_pred)),
+			digest (observations, &snapshot, sizeof(snapshot)));
 		total += calls;
 	}
 	CHECK (jumps == 2);
-	printf ("HW prediction: %d matching frames, %d pmove inputs, %d callback recoveries\n",
+	fprintf (stderr, "HW prediction: %d frames, %d pmove inputs, %d callback recoveries\n",
 		frame, total, jumps);
 }
 
-static double benchmark (void (*predict)(void))
+static double benchmark (void)
 {
 	clock_t start = clock ();
 	for (int i = 0; i < 5000; i++) {
 		calls = 0;
-		predict ();
+		HWCL_PredictFrame ();
 	}
 	CHECK (calls == 8);
 	return 1e9 * (clock () - start) / CLOCKS_PER_SEC / 5000;
 }
 
-int main (void)
+static void exercise (const char *implementation)
 {
 	wire ();
 	selection ();
 	scene ();
-	compare ();
+	session ();
 	/* A steady 7-command round trip plus the render remainder. */
-	arm = 2;
 	cls.signon = SIGNONS;
 	hwcl_server_state.viewentity = 1;
 	hw_predict.integer = 1;
@@ -310,8 +282,5 @@ int main (void)
 	HWCL_PredReset (&hwcl_pred);
 	HWCL_PredAck (&hwcl_pred, 0, zero, zero, &flags, 0, 0, 64);
 	for (int i = 1; i <= 7; i++) HWCL_PredRecord (&hwcl_pred, i, &cmd);
-	double c = benchmark (C_HWCL_PredictFrame);
-	double rs = benchmark (HWCL_PredictFrame);
-	printf ("HW prediction frame: C %.0f ns, Rust %.0f ns\n", c, rs);
-	return 0;
+	fprintf (stderr, "HW prediction frame: %s %.0f ns\n", implementation, benchmark ());
 }

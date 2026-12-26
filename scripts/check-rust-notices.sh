@@ -343,6 +343,10 @@ original_files() {
 	engine/rust/link_ops/src/lib.rs
 	engine/rust/msg_io/src/lib.rs
 	engine/rust/wad/src/lib.rs
+	engine/rust/cvar/src/lib.rs
+	engine/rust/cl_entities_hw/src/lib.rs
+	engine/rust/cl_predict_hw/src/lib.rs
+	engine/rust/sv_redirect_hw/src/lib.rs
 	engine/rust/mathlib/replay/src/lib.rs
 	engine/rust/hashindex/replay/src/lib.rs
 	EOF
