@@ -4,38 +4,53 @@ struct vm_invocation {
 	float value;
 	int switching, charged, base;
 };
+typedef void (*vm_leaf)(float *);
+static const builtin_t *leaf_table;
+static const vm_leaf *leaves;
+struct vm_storage {
+	prstack_t *stack;
+	int *locals;
+	int tail_slack;
+};
 struct vm_image {
 	float *words;
 	dstatement_t *code;
 	dfunction_t *functions;
-	prstack_t *stack;
-	int *locals;
+	const struct vm_storage *storage;
 	dfunction_t *current;
 	int statement, argc, depth, used;
 	int num_globals, num_statements, num_functions, num_builtins, v6, quake;
-	int tail_slack;
 	struct vm_edicts *edicts;
+	const vm_leaf *leaves;
 };
 extern struct outcome VM_Poll(struct vm_image *, struct vm_invocation *, int);
+
+/* Only the invocation survives reentry. Rebind every image alias, including
+ * the leaf table, and publish the mutable context before returning to C. */
+static struct outcome poll_image(struct vm_invocation *inv, func_t entry)
+{
+	static const struct vm_storage storage = { pr_stack, localstack, PR_GLOBALS_TAIL_SLACK };
+	struct vm_image image = {
+		pr_globals, pr_statements, pr_functions, &storage,
+		pr_xfunction, pr_xstatement, pr_argc, pr_depth, localstack_used,
+		progs->numglobals, progs->numstatements, progs->numfunctions,
+		pr_numbuiltins, is_progs_v6, PF_QuakeProgs(), NULL,
+		pr_builtins == leaf_table ? leaves : NULL
+	};
+	struct outcome out = VM_Poll(&image, inv, entry);
+	pr_xfunction = image.current;
+	pr_xstatement = image.statement;
+	pr_argc = image.argc;
+	pr_depth = image.depth;
+	localstack_used = image.used;
+	return out;
+}
 
 static void run_rust(func_t entry, const char *name)
 {
 	struct vm_invocation inv = {0};
 	for (;;) {
-		/* The builtin may have switched images or recursively entered QC.
-		 * Never cache image pointers across that boundary. */
-		struct vm_image image = {
-			pr_globals, pr_statements, pr_functions, pr_stack, localstack,
-			pr_xfunction, pr_xstatement, pr_argc, pr_depth, localstack_used,
-			progs->numglobals, progs->numstatements, progs->numfunctions,
-			pr_numbuiltins, is_progs_v6, PF_QuakeProgs(), PR_GLOBALS_TAIL_SLACK, NULL
-		};
-		struct outcome out = VM_Poll(&image, &inv, entry);
-		pr_xfunction = image.current;
-		pr_xstatement = image.statement;
-		pr_argc = image.argc;
-		pr_depth = image.depth;
-		localstack_used = image.used;
+		struct outcome out = poll_image(&inv, entry);
 		if (out.status == 7) Host_Error("PR_ExecuteProgram: NULL function %s", name);
 		if (out.status == 8) Host_Error("PR_ExecuteProgram: %s is builtin #%d, not a QuakeC function", name, out.detail);
 		pr_trace = false;

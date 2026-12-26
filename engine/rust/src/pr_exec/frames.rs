@@ -38,13 +38,20 @@ pub struct Invocation {
     base: i32,
 }
 
+// Stable across image switches; the buffers are shared by nested calls.
+#[repr(C)]
+struct Storage {
+    stack: *mut Caller,
+    locals: *mut f32,
+    tail_slack: i32,
+}
+
 #[repr(C)]
 pub struct Image {
     words: *mut f32,
     code: *const Statement,
     functions: *mut Function,
-    stack: *mut Caller,
-    locals: *mut f32,
+    storage: *const Storage,
     current: *mut Function,
     statement: i32,
     argc: i32,
@@ -56,8 +63,8 @@ pub struct Image {
     num_builtins: i32,
     v6: i32,
     quake: i32,
-    tail_slack: i32,
     edicts: *mut super::entities::Edicts,
+    leaves: *const Option<unsafe extern "C" fn(*mut f32)>,
 }
 
 impl Image {
@@ -85,7 +92,7 @@ const LOCALS_FULL: i32 = 12;
 impl Image {
     fn enter(&mut self, g: &mut [f32], function: *mut Function) -> Result<i32, i32> {
         unsafe {
-            self.stack.add(self.depth as usize).write(Caller {
+            (*self.storage).stack.add(self.depth as usize).write(Caller {
                 statement: self.statement,
                 function: self.current,
             });
@@ -101,7 +108,8 @@ impl Image {
         let mut dest = f.start as usize;
         if f.locals != 0 {
             unsafe {
-                self.locals
+                (*self.storage)
+                    .locals
                     .add(self.used as usize)
                     .copy_from_nonoverlapping(g.as_ptr().add(dest), f.locals as usize);
             }
@@ -130,13 +138,13 @@ impl Image {
                 g.as_mut_ptr()
                     .add(f.start as usize)
                     .copy_from_nonoverlapping(
-                        self.locals.add(self.used as usize),
+                        (*self.storage).locals.add(self.used as usize),
                         f.locals as usize,
                     );
             }
         }
         self.depth -= 1;
-        let caller = unsafe { &*self.stack.add(self.depth as usize) };
+        let caller = unsafe { &*(*self.storage).stack.add(self.depth as usize) };
         self.current = caller.function;
         caller.statement + 1
     }
@@ -150,6 +158,7 @@ impl Image {
         invocation.charged = steps;
     }
 
+    #[inline(always)]
     pub(super) fn call(&mut self, g: &mut [f32], st: &Statement) -> Result<i32, (i32, i32)> {
         self.argc = i32::from(st.op - 51);
         if self.quake == 0 && self.argc != 0 {
@@ -170,14 +179,16 @@ impl Image {
         let first = unsafe { (*f).first };
         if first < 0 {
             let id = first.wrapping_neg();
-            return Err((
-                if id > 0 && id < self.num_builtins {
-                    BUILTIN
-                } else {
-                    BAD_BUILTIN
-                },
-                id,
-            ));
+            if id <= 0 || id >= self.num_builtins {
+                return Err((BAD_BUILTIN, id));
+            }
+            if !self.leaves.is_null() {
+                if let Some(leaf) = unsafe { *self.leaves.add(id as usize) } {
+                    unsafe { leaf(g.as_mut_ptr()) };
+                    return Ok(self.statement + 1);
+                }
+            }
+            return Err((BUILTIN, id));
         }
         self.enter(g, f).map_err(|status| (status, n))
     }
@@ -201,9 +212,13 @@ impl Invocation {
 /// image after any nested invocation.
 /// If present, edicts must describe an exclusive initialized word image
 /// distinct from the other arrays with valid aligned field and global offsets.
+/// Storage must point to a valid immutable descriptor for this poll.
+/// A non-null leaves table has num_builtins entries for this exact binding.
+/// Leaves must return normally, never reenter or switch images, and access
+/// VM words only via the supplied pointer, without retaining it.
 #[no_mangle]
 pub unsafe extern "C" fn VM_Poll(image: &mut Image, inv: &mut Invocation, entry: i32) -> Outcome {
-    let words = image.num_globals as usize + image.tail_slack as usize;
+    let words = image.num_globals as usize + unsafe { (*image.storage).tail_slack as usize };
     let g = unsafe { slice::from_raw_parts_mut(image.words, words) };
     let code = unsafe { slice::from_raw_parts(image.code, image.num_statements as usize) };
     if inv.steps == 0 {
