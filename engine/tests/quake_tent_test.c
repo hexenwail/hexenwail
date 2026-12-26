@@ -10,13 +10,13 @@
  * 1. the mapping: exactly the sounding types (spike, superspike, explosion,
  *    tarbaby, scrag and death knight spikes) move, they move above every id
  *    Hexen II's client already parses, and the client maps them back;
- * 2. the server: only a byte that directly follows svc_temp_entity written
- *    by Quake's code in a Quake mode is rewritten, and HexenWorld's server
- *    is untouched;
- * 3. the client: it unmaps first, picks Quake's copy only for Quake's
+ * 2. the client: it unmaps first, picks Quake's copy only for Quake's
  *    temp entities, precaches Quake's copies only with a Quake PAK mounted,
  *    and parses the tarbaby's coordinates (an unknown type used to leave
  *    them unread).
+ *
+ * scripts/check-rust-pr-network.sh checks actual server bytes, including
+ * buffer changes and the Quake mode guard.
  *
  * Usage: ./quake_tent_test [engine source dir]
  */
@@ -132,28 +132,6 @@ static void TestMapping (void)
 	       QTE_WIZSPIKE == 7 && QTE_KNIGHTSPIKE == 8, "Quake's ids (Ironwail Quake/protocol.h)");
 }
 
-static void TestServer (const char *dir)
-{
-	char	*cmds = ReadSource (dir, "h2shared/pr_cmds.c");
-	char	*f;
-
-	f = Function (cmds, "static void PF_WriteByte (void)");
-	CHECK (Has (f, "#ifndef H2W\n\tvalue = PR_QuakeTEntByte (buf, value);\n\tMSG_WriteByte (buf, value);\n"
-		       "\tPR_QuakeTEntNote (buf, value);\n#else\n\tMSG_WriteByte (buf, value);\n#endif"),
-	       "WriteByte rewrites in Hexen II's server only; HexenWorld writes as before");
-	free (f);
-	f = Function (cmds, "static int PR_QuakeTEntByte (sizebuf_t *buf, int value)");
-	CHECK (Has (f, "if (buf == pr_qtent_buf && buf->cursize == pr_qtent_at)\n\t\tvalue = QuakeTEnt_ToWire (value);") &&
-	       Has (f, "pr_qtent_buf = NULL;"),
-	       "only the byte right after the svc_temp_entity, in the same buffer, is the type");
-	free (f);
-	f = Function (cmds, "static void PR_QuakeTEntNote (sizebuf_t *buf, int value)");
-	CHECK (Has (f, "if (value == svc_temp_entity && PR_InQuakeCode () && FS_QuakeMode () != FS_QUAKE_NONE)"),
-	       "only Quake's code, with a Quake PAK mounted, marks a temp entity");
-	free (f);
-	free (cmds);
-}
-
 static void TestClient (const char *dir)
 {
 	char	*tent = ReadSource (dir, "hexen2/cl_tent.c");
@@ -189,7 +167,6 @@ int main (int argc, char **argv)
 	const char *dir = EngineSourceDir (argc, argv);
 
 	TestMapping ();
-	TestServer (dir);
 	TestClient (dir);
 	if (failures)
 	{
