@@ -16,7 +16,15 @@ void M_HW_RememberServer (const char *address);
 extern cvar_t hw_spectator;
 
 void HWCL_Init (void);
-void HWCL_ReadMoveVars (int present, float *maxspeed, float *entgravity);
+/* Stack storage shared with cl_hw_serverdata.rs. The mount must run
+ * between the reads, outside Rust, since it may abort the current frame. */
+typedef struct {
+	char gamedir[MAX_QPATH], levelname[1024];
+	int player, spectator;
+} hwcl_serverdata_t;
+/* Header: 0 unsupported protocol, -1 invalid directory, 1 ready to mount. */
+int HWCL_ReadServerHeader (hwcl_serverdata_t *data, int *protocol, int *servercount);
+int HWCL_ReadServerPlayer (hwcl_serverdata_t *data, int protocol, float *maxspeed, float *entgravity);
 void HWCL_SetInfo (const char *key, const char *value);
 /* Send a console command line to the HexenWorld server.  False when not
  * connected (still handshaking, or no HexenWorld session at all). */

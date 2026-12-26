@@ -1,0 +1,237 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Link both decoders to the same host. Record the cursor at callback entry,
+ * not just after a packet: ordering and partial updates are observable. The
+ * protocol, mixer and music tests supply some of these interfaces themselves. */
+#include "quakedef.h"
+#include "game_rules.h"
+#include "cl_muzzle.h"
+#include "bgmusic.h"
+#include <assert.h>
+#include <setjmp.h>
+#include <strings.h>
+
+static void event(const char *name, const char *fmt, ...)
+{
+#ifdef TRACE_PARSER
+	va_list ap;
+	printf("%d/%d %s ", msg_readcount, msg_badread, name);
+	va_start(ap, fmt); vprintf(fmt, ap); va_end(ap);
+	putchar('\n');
+#else
+	(void) name; (void) fmt;
+#endif
+}
+#define EV(...) event(__func__, __VA_ARGS__)
+#define RECORD(name) void name(void) { EV("%d:%d", cls.signon, current_loading_size); }
+
+#if !defined(TEST_WIRE) && !defined(TEST_BASELINE)
+client_state_t cl;
+server_static_t svs;
+viddef_t vid;
+sizebuf_t net_message;
+void CON_Printf(unsigned flags, const char *fmt, ...)
+{
+	va_list ap;
+	char line[4096];
+	va_start(ap, fmt); vsnprintf(line, sizeof(line), fmt, ap); va_end(ap);
+	EV("%u %s", flags, line);
+}
+#endif
+
+jmp_buf parse_abort;
+char failure[512];
+#define ABORT(name, code) void name(const char *fmt, ...) { \
+	va_list ap; va_start(ap, fmt); vsnprintf(failure, sizeof(failure), fmt, ap); va_end(ap); \
+	EV("%s", failure); longjmp(parse_abort, code); }
+#if !defined(TEST_WIRE) && !defined(TEST_BASELINE)
+ABORT(Host_Error, 1)
+#endif
+#ifndef TEST_WIRE
+ABORT(Sys_Error, 2)
+#endif
+ABORT(Host_EndGame, 3)
+
+#ifndef TEST_WIRE
+server_t sv;
+client_static_t cls;
+entity_t cl_entities[MAX_EDICTS];
+cvar_t cl_shownet, r_lerpmove;
+unsigned short pr_crc;
+qboolean intro_playing;
+byte globalcolormap[VID_GRADES * 256];
+double realtime;
+static scoreboard_t scoreboard[MAX_CLIENTS];
+static ex_item_t items[MAX_ITEMS_EX];
+void *Hunk_AllocName(int n, const char *name)
+{
+	EV("%d %s", n, name);
+	void *p = !strcmp(name, "scores") ? (void *)scoreboard : (void *)items;
+	memset(p, 0, n);
+	return p;
+}
+qboolean NET_IsLocalConnection(struct qsocket_s *sock) { EV("%d", !!sock); return true; }
+static qboolean removed[MAX_EDICTS];
+qboolean CL_Muzzle_TakeRemoved(int n) { qboolean v = removed[n]; removed[n] = false; EV("%d %d", n, v); return v; }
+void CL_Muzzle_NewEntity(int n) { EV("%d", n); }
+int INV_UpdateExItem(ex_inventory_page_t *page, int id, int cnt, qboolean inc)
+{
+	assert(page == cl.ex_inventory && !inc);
+	EV("%d %d", id, cnt);
+	page->item_id[id - 1] = id;
+	return page->item_cnt[id - 1] = cnt;
+}
+RECORD(CL_LatchFixAngle)
+RECORD(CL_StopPlayback)
+RECORD(CL_SignonReply)
+#endif
+void CL_Muzzle_Removed(int n)
+{
+#ifndef TEST_WIRE
+	removed[n] = true;
+#endif
+	EV("%d", n);
+}
+
+#ifndef TEST_BASELINE
+entity_t cl_static_entities[MAX_STATIC_ENTITIES];
+int host_string_count = 2;
+const char *Host_GetString(int index) { EV("%d", index); return index ? "second" : "first"; }
+void SCR_SetPlaqueMessage(const char *s) { EV("%s", s); }
+void R_AddEfrags(entity_t *e) { EV("%ld %d", (long)(e - cl_static_entities), e->frame); }
+#define V(v) (v)[0],(v)[1],(v)[2]
+void S_StartSound(int e, int c, sfx_t *s, vec3_t p, float vol, float att)
+{ EV("%d %d %d %a %a %a %a %a", e, c, !!s, V(p), vol, att); }
+void S_StaticSound(sfx_t *s, vec3_t p, float vol, float att) { EV("%d %a %a %a %a %a", !!s, V(p), vol, att); }
+void S_StopSound(int e, int c) { EV("%d %d", e, c); }
+void S_UpdateSoundPos(int e, int c, vec3_t p) { EV("%d %d %a %a %a", e, c, V(p)); }
+void R_RunParticleEffect(vec3_t p, vec3_t v, int c, int n) { EV("%a %a %a %a %a %a %d %d", V(p), V(v), c, n); }
+void R_RunParticleEffect2(vec3_t p, vec3_t a, vec3_t b, int c, ptype_t t, int n)
+{ EV("%a %a %a %a %a %a %a %a %a %d %d %d", V(p), V(a), V(b), c, t, n); }
+void R_RunParticleEffect3(vec3_t p, vec3_t a, int c, ptype_t t, int n)
+{ EV("%a %a %a %a %a %a %d %d %d", V(p), V(a), c, t, n); }
+void R_RunParticleEffect4(vec3_t p, float r, int c, ptype_t t, int n)
+{ EV("%a %a %a %a %d %d %d", V(p), r, c, t, n); }
+void R_ColoredParticleExplosion(vec3_t p, int c, int r, int n) { EV("%a %a %a %d %d %d", V(p), c, r, n); }
+void R_RainEffect(vec3_t p, vec3_t s, int x, int y, int z, int c, int n)
+{ EV("%a %a %a %a %a %a %d %d %d %d %d", V(p), V(s), x, y, z, c, n); }
+#endif
+
+int sv_kingofhill, total_loading_size, current_loading_size, loading_stage;
+qboolean menu_disabled_mouse;
+vec3_t v_punchangles[2];
+lightstyle_t cl_lightstyle[MAX_LIGHTSTYLES];
+cvar_t precache, bgmtype;
+const game_class_t game_classes[MAX_PLAYER_CLASS] = {{.model="player.mdl"}};
+qboolean Game_ClassAvailable(int n) { EV("%d", n); return n == 1; }
+qboolean Game_HasPortals(void) { EV("%d", cl_protocol); return cl_protocol >= 19; }
+int quake_mode, poll_result;
+int FS_QuakeMode(void) { EV("%d", quake_mode); return quake_mode; }
+#ifdef GLQUAKE
+void R_TranslatePlayerSkin(int slot) { EV("%d %d %d", slot, cl_entities[slot+1].frame, cl_entities[slot+1].lerpflags); }
+#else
+const int color_offsets[MAX_PLAYER_CLASS] = {0};
+static byte translations[4096];
+byte *playerTranslation = translations;
+#endif
+int q_strcasecmp(const char *a, const char *b) { return strcasecmp(a, b); }
+int q_snprintf(char *s, size_t n, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt); int result = vsnprintf(s, n, fmt, ap); va_end(ap);
+	return result;
+}
+char *va(const char *fmt, ...)
+{
+	static char s[256];
+	va_list ap;
+	va_start(ap, fmt); vsnprintf(s, sizeof(s), fmt, ap); va_end(ap);
+	return s;
+}
+void CL_ClearState(void)
+{
+	EV("%d", cl_protocol);
+	memset(&cl, 0, sizeof(cl));
+	memset(cl_entities, 0, sizeof(cl_entities));
+}
+void COM_FileBase(const char *s, char *dest, size_t size) { EV("%s", s); q_strlcpy(dest, s, size); }
+void Mod_TouchModel(const char *s) { EV("%s", s); }
+void S_TouchSound(const char *s) { EV("%s", s); }
+qmodel_t *Mod_FindName(const char *s)
+{
+	static qmodel_t models[3];
+	EV("%s", s);
+	if (!strcmp(s, "missing")) return NULL;
+	int i = !strncmp(s, "maps/", 5) ? 0 : !strcmp(s, "player.mdl") ? 1 : 2;
+	q_strlcpy(models[i].name, s, sizeof(models[i].name));
+	models[i].path_id = i;
+	return &models[i];
+}
+qmodel_t *Mod_ForName(const char *s, qboolean crash) { EV("%s %d", s, crash); return Mod_FindName(s); }
+sfx_t *S_PrecacheSound(const char *s) { static sfx_t sample; EV("%s", s); return &sample; }
+void SCR_SetLoadingStatus(const char *fmt, ...)
+{
+	char text[256]; va_list ap;
+	va_start(ap, fmt); vsnprintf(text, sizeof(text), fmt, ap); va_end(ap);
+	EV("%s %d %d", text, total_loading_size, loading_stage);
+}
+void Con_ResetReport(con_report_t category) { EV("%d", category); }
+int CL_GetMessage(void) { int result = poll_result; poll_result = 0; EV("%d", result); return result; }
+double Sys_DoubleTime(void) { EV("%a", realtime); return realtime; }
+int NET_SendMessage(struct qsocket_s *s, sizebuf_t *b) { EV("%d %d %d", !!s, b->cursize, b->data[0]); return 1; }
+void Cbuf_AddText(const char *s) { EV("%s", s); }
+void SCR_CenterPrint(const char *s) { EV("%s", s); }
+void CL_SetupIntermission(int n) { EV("%d", n); }
+void SbarQ_StatChanged(int stat, int old, int val) { EV("%d %d %d", stat, old, val); }
+void SbarQ_Finale(const char *s) { EV("%s", s); }
+void SbarQ_FinaleQuakeMaps(const char *s) { EV("%s", s); }
+void VID_HandlePause(qboolean pause) { EV("%d", pause); }
+void Sky_LoadSkyBox(const char *s) { EV("%s", s); }
+#ifndef TEST_MUSIC
+void BGM_PlayMapMusic(const char *s, byte track, qboolean loop) { EV("%s %u %d", s, track, loop); }
+#else
+/* Bridge the virtual music filesystem fixture to the actual client. */
+void music_packet(int code, int track, const char *type, int playback, int recording, int seeking, int forced)
+{
+	byte info[] = {svc_serverinfo, 19,0,0,0, 1,0, 'a',0, 'm',0, 0,0};
+	byte cd[] = {svc_cdtrack, track, track};
+	byte midi[] = {svc_midi_name, 'c','o','u','r','t',0};
+	bgmtype.string = (char *)type;
+	cls.demoplayback = playback; cls.demorecording = recording; cls.demoseeking = seeking; cls.forcetrack = forced;
+	sv.active = true;
+	if (code == svc_serverinfo) SZ_Init(&net_message, info, sizeof(info));
+	else if (code == svc_cdtrack) SZ_Init(&net_message, cd, sizeof(cd));
+	else SZ_Init(&net_message, midi, sizeof(midi));
+	net_message.cursize = net_message.maxsize;
+	if (setjmp(parse_abort)) abort();
+	CL_ParseServerMessage();
+	assert(msg_readcount == net_message.cursize);
+}
+#endif
+RECORD(BGM_Pause)
+RECORD(BGM_Resume)
+RECORD(CDAudio_Pause)
+RECORD(CDAudio_Resume)
+RECORD(CL_DemoKeys_Clear)
+RECORD(CL_EndEffect)
+RECORD(CL_LoadInfoStrings)
+RECORD(CL_LoadPuzzleStrings)
+RECORD(CL_NextDemo)
+RECORD(CL_ParseEffect)
+RECORD(CL_ParseTEnt)
+RECORD(CL_PrecacheTEntSounds)
+RECORD(D_ShowLoadingSize)
+RECORD(Fog_ParseServerMessage)
+RECORD(GL_PostProcess_ResetWaterwarpPreview)
+RECORD(Host_LoadStrings)
+RECORD(Hunk_Check)
+RECORD(IN_ActivateMouse)
+RECORD(R_NewMap)
+RECORD(SB_InvChanged)
+RECORD(SCR_BeginLoadingPlaque)
+RECORD(SCR_LoadingTick)
+RECORD(S_BeginPrecaching)
+RECORD(S_ClearPrecache)
+RECORD(S_EndPrecaching)
+RECORD(SbarQ_Intermission)
+RECORD(Sbar_Changed)
+RECORD(V_ParseDamage)

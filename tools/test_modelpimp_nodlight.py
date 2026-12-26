@@ -9,7 +9,7 @@ in cl_main.c says why).  Nothing in stock content reaches the newly gated path,
 and a screenshot test could not be trusted to measure it, so this checks the
 code itself: the dlight block of CL_RelinkEntities -- from the
 R_GetPimpFlags lookup to the trail-flag block that follows it -- is lifted out
-of engine/hexen2/cl_main.c verbatim, compiled against stubs that count
+of the cl_entities C differential oracle, compiled against stubs that count
 CL_AllocDlight calls, and run for every light source with and without the
 flag.
 
@@ -29,7 +29,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-CL_MAIN = ROOT / "engine/hexen2/cl_main.c"
+CL_MAIN = ROOT / "engine/rust/cl_entities/tests/cl_main.c"
 GL_MODEL = ROOT / "engine/h2shared/gl_model.h"
 QUAKE_EFFECTS = ROOT / "engine/h2shared/quake_effects.h"
 

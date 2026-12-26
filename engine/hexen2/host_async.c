@@ -43,19 +43,11 @@ void Host_InitSave(void) {}
 void Host_WaitForSaveThread(void) {}
 qboolean Host_IsSaving(void) { return false; }
 void Host_SubmitSave(const savedata_t *sd) {
-	/* Synchronous fallback: do what the worker thread would have done */
-	char path[MAX_OSPATH];
-	FILE *f;
-	int err;
-	Host_RemoveGIPFiles(sd->savedest);
-	err = Host_CopyFiles(sd->userdir, "*.gip", sd->savedest);
-	if (err) { Con_Printf("Warning: save copy failed.\n"); return; }
-	if (q_snprintf(path, sizeof(path), "%s/info.dat", sd->savedest) >= (int)sizeof(path)) return;
-	f = Sys_fopen(path, "w");
-	if (!f) { Con_Printf("Warning: could not write info.dat.\n"); return; }
-	Host_WriteInfoDat(f, sd);
-	if (ferror(f)) Con_Printf("Warning: save write error.\n");
-	fclose(f);
+	switch (Host_CommitSave(sd)) {
+	case SAVE_COPY_ERROR: Con_Printf("Warning: save copy failed.\n"); break;
+	case SAVE_OPEN_ERROR: Con_Printf("Warning: could not write info.dat.\n"); break;
+	case SAVE_WRITE_ERROR: Con_Printf("Warning: save write error.\n"); break;
+	}
 }
 void Host_ShutdownSave(void) {}
 
@@ -196,8 +188,6 @@ static void SaveError_CB(void *unused) {
 
 static int SDLCALL SaveThread_f(void *unused) {
 	savedata_t sd;
-	char path[MAX_OSPATH];
-	FILE *f;
 	int err;
 
 	for (;;) {
@@ -212,20 +202,8 @@ static int SDLCALL SaveThread_f(void *unused) {
 		sd = save_pending;
 		SDL_UnlockMutex(save_mutex);
 
-		err = 0;
-		Host_RemoveGIPFiles(sd.savedest);
-		err = Host_CopyFiles(sd.userdir, "*.gip", sd.savedest);
-		if (err) goto done;
+		err = Host_CommitSave(&sd);
 
-		if (q_snprintf(path, sizeof(path), "%s/info.dat", sd.savedest)
-			>= (int)sizeof(path)) { err = 1; goto done; }
-		f = Sys_fopen(path, "w");
-		if (!f) { err = 1; goto done; }
-		Host_WriteInfoDat(f, &sd);
-		err = ferror(f);
-		fclose(f);
-
-	done:
 		SDL_LockMutex(save_mutex);
 		SDL_SetAtomicInt(&save_in_progress, 0);
 		SDL_SignalCondition(save_finished_cond);

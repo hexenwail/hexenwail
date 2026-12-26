@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// HexenWorld serverdata from engine/hexen2/cl_hw.c (#1735).
+// Copyright (C) 2026 Hexenwail contributors.
+
+use core::ffi::{c_char, c_int};
+
+use crate::msg_io::{msg_badread, MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
+
+// Stack-owned by the client, including across the filesystem mount. Neither
+// string may borrow MSG_ReadString's scratch buffer after the next read.
+#[repr(C)]
+pub struct ServerData {
+    gamedir: [c_char; 64],
+    levelname: [c_char; 1024],
+    player: c_int,
+    spectator: c_int,
+}
+
+// A long level name is truncated; an oversized game directory is rejected.
+unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
+    crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N
+}
+
+/// Stop before reading the player: FS_HWGamedir can reject the directory
+/// or abort the frame. Unsupported protocols never consume the server count.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadServerHeader(
+    data: *mut ServerData,
+    protocol: *mut c_int,
+    servercount: *mut c_int,
+) -> c_int {
+    *protocol = MSG_ReadLong();
+    if !matches!(*protocol, 24 | 25 | 26 | 100) {
+        return 0;
+    }
+    *servercount = MSG_ReadLong();
+    if !read_name(&raw mut (*data).gamedir) || msg_badread != 0 {
+        return -1;
+    }
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadServerPlayer(
+    data: *mut ServerData,
+    protocol: c_int,
+    maxspeed: *mut f32,
+    entgravity: *mut f32,
+) -> c_int {
+    let slot = MSG_ReadByte();
+    read_name(&raw mut (*data).levelname);
+    // Even on badread the original finishes the state reset / partial reads.
+    crate::pmove::read_movevars(protocol >= 25, maxspeed, entgravity);
+    if msg_badread != 0 {
+        return 0;
+    }
+    (*data).player = slot & 127;
+    (*data).spectator = (slot & 128 != 0) as c_int;
+    1
+}

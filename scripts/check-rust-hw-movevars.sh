@@ -10,7 +10,7 @@ case $(uname -s) in
     *) gc=-Wl,--gc-sections ;;
 esac
 cargo build --release --offline --manifest-path engine/rust/Cargo.toml \
-    --target-dir "$work/target" --features sv_user_hw,cl_hw_movevars
+    --target-dir "$work/target" --features sv_user_hw,cl_hw_serverdata
 cc -std=gnu11 -O2 -Wall -Werror -DH2W -DSERVERONLY \
     -Iengine/hexenworld/server -Iengine/hexenworld/shared -Iengine/h2shared -Icommon \
     engine/rust/pmove/tests/movevars.c engine/rust/pmove_target.c \

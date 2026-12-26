@@ -126,7 +126,7 @@ static byte Mod_PlaceholderColor (int r, int g, int b)
 Mod_SynthPlaceholderMDL
 =================
 */
-void *Mod_SynthPlaceholderMDL (void)
+void *Mod_SynthPlaceholderMDL (size_t *size)
 {
 	mdl_t			*hdr;
 	daliasskintype_t	*skintype;
@@ -140,6 +140,7 @@ void *Mod_SynthPlaceholderMDL (void)
 	byte			pink, black;
 	int			f, c, x, y;
 
+	*size = sizeof(ph_buffer);
 	if (ph_built)
 		return ph_buffer;
 

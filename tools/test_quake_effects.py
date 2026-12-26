@@ -39,7 +39,7 @@ FILES = {
     "hdr": H2S / "quake_effects.h",
     "edict": H2S / "pr_edict.c",
     "abi": H2S / "pr_quake_abi.h",
-    "cl": ROOT / "engine/hexen2/cl_main.c",
+    "cl": ROOT / "engine/rust/cl_entities/tests/cl_main.c",  # check-rust-cl-entities.sh oracle
     "host": ROOT / "engine/hexen2/host.c",
     "svhost": ROOT / "engine/hexen2/server/host.c",
     "frame": ROOT / "engine/hexen2/host_serverframe.h",

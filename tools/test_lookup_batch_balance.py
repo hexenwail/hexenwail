@@ -41,6 +41,9 @@ FILES = {
     "host": ROOT / "engine/hexen2/host.c",
     "glmodel": ROOT / "engine/h2shared/gl_model.c",
     "model": ROOT / "engine/h2shared/model.c",
+    "registry": ROOT / "engine/h2shared/cl_model_registry.h",
+    "loader": ROOT / "engine/h2shared/cl_content.h",
+    "reload": ROOT / "engine/h2shared/cl_reload.h",
     "screen": ROOT / "engine/h2shared/screen.c",
     "img": ROOT / "engine/h2shared/img_load.c",
 }
@@ -188,7 +191,10 @@ def run_static(t):
                               "FS_LookupBatchEnd ();"):
             errs.append("%s: Mod_LoadModelBatched does not bracket the loader" % FILES[k].name)
         # every load goes through the batch: the loader's only caller is it
-        if len(re.findall(r"(?<![\w*])Mod_LoadModel ?\(", t[k])) != 1:
+        callers = t[k] + t["registry"] + t["loader"]
+        if k == "glmodel":
+            callers += t["reload"]
+        if len(re.findall(r"(?<![\w*])Mod_LoadModel ?\(", callers)) != 1:
             errs.append("%s: Mod_LoadModel is called outside Mod_LoadModelBatched" % FILES[k].name)
     sc = t["screen"]
     bp = body(sc, "void SCR_BeginLoadingPlaque (void)")
@@ -229,7 +235,11 @@ MUTANTS = [
     ("glmodel", "\tFS_LookupBatchEnd ();\n\treturn loaded;", "\treturn loaded;"),
     ("model", "\tFS_LookupBatchBegin ();\n\tloaded", "\tloaded"),
     ("glmodel", "\treturn Mod_LoadModelBatched (mod, crash);", "\treturn Mod_LoadModel (mod, crash);"),
-    ("model", "\tMod_LoadModelBatched (mod, true);", "\tMod_LoadModel (mod, true);"),
+    ("registry", "\tMod_LoadModelBatched (mod, true);", "\tMod_LoadModel (mod, true);"),
+    ("reload", "\t\tMod_LoadModelBatched (mod, false);\n\t\tspr_reload_only = false;",
+     "\t\tMod_LoadModel (mod, false);\n\t\tspr_reload_only = false;"),
+    ("loader", "\tloaded = Mod_LoadModelBatched (mod, false);\n\tif (HW_ModelLoad",
+     "\tloaded = Mod_LoadModel (mod, false);\n\tif (HW_ModelLoad"),
     ("screen", "\tSCR_LoadBatchBegin ();\n\tif (cls.state != ca_connected)", "\tif (cls.state != ca_connected)"),
     ("screen", "\tif (!scr_loadactive)\n\t\tSCR_LoadBatchEnd ();", ""),
     ("img", "\tFS_LookupBatchEnd ();\n\timg_dirskip = false;", "\timg_dirskip = false;"),

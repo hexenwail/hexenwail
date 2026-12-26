@@ -104,7 +104,7 @@ mutants=(
 	# SV_LoadInventory
 	'KILL|MAX_CLIENTS pages refused|s/total > f.max_clients/total >= f.max_clients/'
 	'KILL|zero pages refused|s/if total < 0 \|\|/if total <= 0 ||/'
-	'KILL|Host_Error names another function|s/c"SV_LoadInventory".as_ptr\(\)/c"SV_LoadInv".as_ptr()/'
+	'KILL|bad count reported as truncated page|s/(if total < 0 \|\| total > f.max_clients \{\n        )return 1;/${1}return 2;/'
 	'KILL|load search spans the whole array|s/while i < maxclients\n            &&/while i < maxclients * f.max_inventory_ex_pages\n            \&\&/'
 	'KILL|load search owner test inverted|s/\*pint\(page_at\(pages, i\), f.ex_client_id\) != client_id/*pint(page_at(pages, i), f.ex_client_id) == client_id/'
 	'KILL|loaded page not cleared|s/\n        core::ptr::write_bytes\(page, 0, f.ex_size\);\n/\n/'

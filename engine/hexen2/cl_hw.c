@@ -6,7 +6,7 @@
  */
 #include "quakedef.h"
 #include "game_rules.h"
-#include "cl_baseline.h"
+#include "cl_hw_entities.h"
 #include "cl_inventory.h"
 #include "cl_world_fx.h"
 #include "cl_particles.h"
@@ -19,6 +19,8 @@
 #include "../hexenworld/shared/pmove.h"
 #include "hw_particle_mapping.h"
 
+_Static_assert(MAX_QPATH == 64 && sizeof(hwcl_serverdata_t) == 1096,
+		"cl_hw_serverdata.rs wire scratch layout");
 
 #define HW_PORT_CLIENT 26901
 #define HW_PORT_SERVER 26950
@@ -29,10 +31,7 @@
 
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
-#define HW_OLD_PROTOCOL_VERSION 24
-#define HW_PROTOCOL_VERSION 25
 #define HW_PROTOCOL_VERSION_EXT 26
-#define HW_PROTOCOL_VERSION_HEXENWAIL_1 100
 #define HW_SVC_NOP 1
 #define HW_SVC_DISCONNECT 2
 #define HW_SVC_UPDATESTAT 3
@@ -111,9 +110,6 @@
 #define HW_SVC_PLAYERSKIPPED 83
 #define HW_SND_VOLUME (1 << 15)
 #define HW_SND_ATTENUATION (1 << 14)
-#define HWCL_MAX_ENTITIES 768
-#define HWCL_MAX_CLIENTS 32
-
 typedef enum
 {
 	hwcl_disconnected,
@@ -142,25 +138,6 @@ static int hwcl_entity_sequence = -1;
  * to its qsocket session and renderer.  Keeping the values here lets the
  * eventual adapter map them deliberately instead of corrupting a concurrent
  * Hexen II connection. */
-typedef struct
-{
-	qboolean active;
-	int modelindex;
-	int frame;
-	int colormap;
-	int skinnum;
-	int weaponframe;
-	int scale;
-	int drawflags;
-	int abslight;
-	int alpha;
-	int effects;
-	vec3_t origin;
-	vec3_t angles;
-	vec3_t velocity;
-	int playerflags;	/* svc_playerinfo's PF_ bits; players only */
-} hwcl_entity_state_t;
-
 #include "cl_hw_clock.inc"
 
 static struct
@@ -355,7 +332,7 @@ static void HWCL_StringCmd (const char *command)
 	MSG_WriteString (&hwcl_netchan.message, command);
 }
 
-/* The encoders live in cl_hw_predict.inc so the ring can store exactly what
+/* The encoders live in cl_predict_hw.rs so the ring can store exactly what
  * the server decodes. */
 static void HWCL_WriteAngle16 (sizebuf_t *buf, float angle)
 {
@@ -397,14 +374,6 @@ static void HWCL_WriteUsercmd (sizebuf_t *buf, const hwcl_usercmd_t *cmd,
 	if (bits & (1 << 5)) MSG_WriteByte (buf, cmd->buttons);
 	if (bits & (1 << 6)) MSG_WriteByte (buf, cmd->impulse);
 	if (bits & (1 << 7)) MSG_WriteByte (buf, cmd->msec);
-}
-
-static qboolean HWCL_ValidProtocol (int protocol)
-{
-	return protocol == HW_OLD_PROTOCOL_VERSION ||
-		protocol == HW_PROTOCOL_VERSION ||
-		protocol == HW_PROTOCOL_VERSION_EXT ||
-		protocol == HW_PROTOCOL_VERSION_HEXENWAIL_1;
 }
 
 /* HexenWorld's strings.txt for indexed prints (obituaries, pickups, "joined
@@ -593,41 +562,33 @@ static void HWCL_ParsePrecacheList (qboolean models)
 
 static void HWCL_ParseServerData (void)
 {
-	int playernum;
-	char gamedir[MAX_QPATH];
-	const char *server_gamedir;
-	char levelname[1024];
+	hwcl_serverdata_t data;
+	int status;
 
 	/* A new level invalidates whatever list a download was walking. */
 	HWCL_CancelDownload ();
-	hwcl_protocol = MSG_ReadLong ();
-	if (!HWCL_ValidProtocol (hwcl_protocol))
+	status = HWCL_ReadServerHeader (&data, &hwcl_protocol, &hwcl_servercount);
+	if (status == 0)
 	{
 		Con_Printf ("HexenWorld server returned unsupported protocol %d.\n",
 				hwcl_protocol);
 		HWCL_Disconnect ();
 		return;
 	}
-	hwcl_servercount = MSG_ReadLong ();
 	hwcl_entity_sequence = -1;
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	memset (hwcl_player_presentation, 0, sizeof(hwcl_player_presentation));
-	server_gamedir = MSG_ReadString ();
-	if (msg_badread || strlen (server_gamedir) >= sizeof(gamedir))
+	if (status < 0)
 		Host_Error ("Invalid HexenWorld server game directory");
-	q_strlcpy (gamedir, server_gamedir, sizeof(gamedir));
 	/* Unconditional, and never FS_Gamedir: this name came off the wire, and
 	 * FS_HWGamedir is the one path that validates it before mounting.  It
 	 * also rebuilds from the base searchpath every time, so a "-game <mod>"
 	 * launch gets its mod unwound and remounted above hw. */
-	if (!FS_HWGamedir (gamedir))
-		Host_Error ("Invalid HexenWorld server game directory: %s", gamedir);
-	Con_Printf ("HexenWorld server set the gamedir to %s\n", gamedir);
-	playernum = MSG_ReadByte ();
-	q_strlcpy (levelname, MSG_ReadString (), sizeof(levelname));
-	HWCL_ReadMoveVars (hwcl_protocol >= HW_PROTOCOL_VERSION,
-			   &hwcl_server_state.maxspeed, &hwcl_server_state.entgravity);
-	if (msg_badread)
+	if (!FS_HWGamedir (data.gamedir))
+		Host_Error ("Invalid HexenWorld server game directory: %s", data.gamedir);
+	Con_Printf ("HexenWorld server set the gamedir to %s\n", data.gamedir);
+	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol,
+				    &hwcl_server_state.maxspeed, &hwcl_server_state.entgravity))
 		return;
 
 	CL_ClearState ();
@@ -652,11 +613,11 @@ static void HWCL_ParseServerData (void)
 	hwcl_held_buttons = 0;
 	hwcl_model_count = 1;
 	hwcl_sound_count = 1;
-	hwcl_playernum = playernum & 127;
-	hwcl_spectator = (playernum & 128) != 0;
+	hwcl_playernum = data.player;
+	hwcl_spectator = data.spectator;
 	hwcl_teleport_until = 0;
-	q_strlcpy (cl.levelname, levelname, sizeof(cl.levelname));
-	q_strlcpy (cl.mod_name, gamedir, sizeof(cl.mod_name));
+	q_strlcpy (cl.levelname, data.levelname, sizeof(cl.levelname));
+	q_strlcpy (cl.mod_name, data.gamedir, sizeof(cl.mod_name));
 	cl.maxclients = HWCL_MAX_CLIENTS;
 	cl.scores = (scoreboard_t *)Hunk_AllocName (
 			cl.maxclients * sizeof(*cl.scores), "hw_scores");
@@ -669,147 +630,24 @@ static void HWCL_ParseServerData (void)
 		HWCL_SetPlayerClass (hwcl_playernum, (int)cl_playerclass.value);
 
 	Con_Printf ("HexenWorld protocol %d, game %s, level %s (player %d%s).\n",
-			hwcl_protocol, gamedir, levelname, playernum & 127,
-			(playernum & 128) ? ", spectator" : "");
+			hwcl_protocol, data.gamedir, data.levelname, data.player,
+			data.spectator ? ", spectator" : "");
 	SCR_SetLoadingStatus ("Receiving sound list");
 	HWCL_StringCmd (va ("soundlist %d 0", hwcl_servercount));
 }
 
-/* Even ignored records can be followed by another signon command. */
-static void HWCL_SkipBaseline (void)
-{
-	vec3_t origin, angles;
-
-	CL_ReadBaselineModel ();
-	CL_ReadBaselineFields (origin, angles, BASELINE_HW);
-}
-
-/* Signon buffers contain baseline records.  Keep them because a full packet
- * delta-compresses each entity from its baseline. */
 static void HWCL_ParseBaseline (void)
 {
-	hwcl_entity_state_t *state;
-	int entitynum;
-	cl_baseline_fields_t fields;
-
-	entitynum = MSG_ReadShort ();
-	if (entitynum < 0 || entitynum >= HWCL_MAX_ENTITIES)
-	{
-		HWCL_SkipBaseline ();
-		return;
-	}
-	state = &hwcl_server_state.baselines[entitynum];
-	memset (state, 0, sizeof(*state));
-	state->active = true;
-	state->modelindex = CL_ReadBaselineModel ();
-	fields = CL_ReadBaselineFields (state->origin, state->angles, BASELINE_HW);
-	state->frame = fields.frame;
-	state->colormap = fields.colormap;
-	state->skinnum = fields.skin;
-	state->scale = fields.scale;
-	state->drawflags = fields.drawflags;
-	state->abslight = fields.abslight;
-}
-
-static void HWCL_ParseEntityDelta (const hwcl_entity_state_t *from,
-		hwcl_entity_state_t *to, int bits)
-{
-	bits &= ~511; /* low nine bits are the entity number */
-	*to = *from;
-	if (bits & (1 << 15)) bits |= MSG_ReadByte ();
-	if (bits & (1 << 7)) bits |= MSG_ReadByte () << 16;
-	if (bits & (1 << 16))
-		to->modelindex = (bits & (1 << 6)) ? MSG_ReadShort () : MSG_ReadByte ();
-	if (bits & (1 << 13)) to->frame = MSG_ReadByte ();
-	if (bits & (1 << 3)) to->colormap = MSG_ReadByte ();
-	if (bits & (1 << 4)) to->skinnum = MSG_ReadByte ();
-	if (bits & (1 << 18)) to->drawflags = MSG_ReadByte ();
-	if (bits & (1 << 5)) to->effects = MSG_ReadLong ();
-	if (bits & (1 << 9)) to->origin[0] = MSG_ReadCoord ();
-	if (bits & (1 << 0)) to->angles[0] = MSG_ReadAngle ();
-	if (bits & (1 << 10)) to->origin[1] = MSG_ReadCoord ();
-	if (bits & (1 << 12)) to->angles[1] = MSG_ReadAngle ();
-	if (bits & (1 << 11)) to->origin[2] = MSG_ReadCoord ();
-	if (bits & (1 << 1)) to->angles[2] = MSG_ReadAngle ();
-	if (bits & (1 << 2)) to->scale = MSG_ReadByte ();
-	if (bits & (1 << 19)) to->abslight = MSG_ReadByte ();
-	/* SV_WriteDelta writes the protocol-100 alpha extension before U_SOUND.
-	 * Keep this order even though U_SOUND has the lower bit number: consuming
-	 * sound first turns its high byte into alpha whenever both fields occur in
-	 * one delta, and leaves the packet stream one byte out of alignment. */
-	if (bits & (1 << 20)) to->alpha = MSG_ReadByte (); /* protocol 100 */
-	if (bits & (1 << 17)) MSG_ReadShort (); /* sound index, routed later */
-	to->active = true;
+	HWCL_ReadBaseline (hwcl_server_state.baselines, true);
 }
 
 static void HWCL_ParsePacketEntities (qboolean delta)
 {
-	hwcl_entity_state_t discard = {0};
-	int bits;
-	int entitynum;
-	int source = -1;
-	qboolean apply;
-
-	if (delta)
-	{
-		source = MSG_ReadByte ();
-		apply = hwcl_entity_sequence >= 0 &&
-			source == (hwcl_entity_sequence & 255);
-	}
-	else
-	{
-		apply = true;
-		memset (hwcl_server_state.entities, 0, sizeof(hwcl_server_state.entities));
-	}
-	for (;;)
-	{
-		bits = (unsigned short)MSG_ReadShort ();
-		if (msg_badread)
-			return;
-		if (!bits)
-			break;
-		entitynum = bits & 511;
-		if (entitynum >= HWCL_MAX_ENTITIES)
-		{
-			if (!(bits & (1 << 14)))
-				HWCL_ParseEntityDelta (&discard, &discard, bits);
-			continue;
-		}
-		if (bits & (1 << 14))
-		{
-			if (apply)
-				hwcl_server_state.entities[entitynum].active = false;
-			continue;
-		}
-		if (apply)
-			HWCL_ParseEntityDelta (delta ? &hwcl_server_state.entities[entitynum] :
-					&hwcl_server_state.baselines[entitynum],
-					&hwcl_server_state.entities[entitynum], bits);
-		else
-			HWCL_ParseEntityDelta (&discard, &discard, bits);
-		if (msg_badread)
-			return;
-	}
-	if (apply)
-		hwcl_entity_sequence = hwcl_netchan.incoming_sequence;
-	/* Stamped whether or not the delta applied: the svc_playerinfo records
-	 * that precede it in this message are new either way. */
-	HWCL_ClockEntityUpdate (&hwcl_server_state.clock, cl.time);
-}
-
-static void HWCL_SkipUsercmd (void)
-{
-	int bits = MSG_ReadByte ();
-
-	if (bits & (1 << 0)) MSG_ReadShort ();
-	MSG_ReadShort (); /* angle 2 is always present */
-	if (bits & (1 << 1)) MSG_ReadShort ();
-	if (bits & (1 << 2)) MSG_ReadChar ();
-	if (bits & (1 << 3)) MSG_ReadChar ();
-	if (bits & (1 << 4)) MSG_ReadChar ();
-	if (bits & (1 << 5)) MSG_ReadByte ();
-	if (bits & (1 << 6)) MSG_ReadByte ();
-	if (bits & (1 << 7)) MSG_ReadByte ();
+	/* Even a stale delta follows fresh player updates. A truncated frame
+	 * is the only case that should not advance the clock. */
+	if (HWCL_ReadPacketEntities (hwcl_server_state.entities, hwcl_server_state.baselines,
+				     &hwcl_entity_sequence, hwcl_netchan.incoming_sequence, delta))
+		HWCL_ClockEntityUpdate (&hwcl_server_state.clock, cl.time);
 }
 
 /*
@@ -908,18 +746,27 @@ reader and prevents signon from ever completing.
 static void HWCL_ParseStatic (void)
 {
 	entity_t *ent;
+	hwcl_entity_state_t state;
+
+	HWCL_ReadBaseline (&state, false);
 
 	if (cl.num_statics >= MAX_STATIC_ENTITIES)
 	{
-		HWCL_SkipBaseline ();
 		Con_Printf ("Too many HexenWorld static entities\n");
 		return;
 	}
 
 	ent = &cl_static_entities[cl.num_statics++];
 	memset (ent, 0, sizeof(*ent));
-	ent->baseline.modelindex = CL_ReadBaselineModel ();
-	CL_ReadEntityBaselineFields (&ent->baseline, BASELINE_HW);
+	ent->baseline.modelindex = state.modelindex;
+	ent->baseline.frame = state.frame;
+	ent->baseline.colormap = state.colormap;
+	ent->baseline.skin = state.skinnum;
+	ent->baseline.scale = state.scale;
+	ent->baseline.drawflags = state.drawflags;
+	ent->baseline.abslight = state.abslight;
+	VectorCopy (state.origin, ent->baseline.origin);
+	VectorCopy (state.angles, ent->baseline.angles);
 	ent->baseline.alpha = ENTALPHA_DEFAULT;
 	if (msg_badread)
 		return;
@@ -1640,50 +1487,14 @@ static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
 static void HWCL_ParsePlayerInfo (void)
 {
 	hwcl_entity_state_t discard = {0};
-	hwcl_entity_state_t *state;
-	int flags;
-	int playernum;
-	int i;
-
-	playernum = MSG_ReadByte ();
-	state = playernum >= 0 && playernum < HWCL_MAX_CLIENTS ?
+	int playernum = HWCL_ReadPlayer (hwcl_server_state.players, &discard);
+	hwcl_entity_state_t *state = playernum >= 0 && playernum < HWCL_MAX_CLIENTS ?
 		&hwcl_server_state.players[playernum] : &discard;
-	flags = (unsigned short)MSG_ReadShort ();
-	state->active = true;
-	state->playerflags = flags;
-	for (i = 0; i < 3; i++)
-		state->origin[i] = MSG_ReadCoord ();
-	state->frame = MSG_ReadByte ();
-	/* PF_DEAD and PF_CROUCH carry no payload, but PlayerMove needs both:
-	 * dead stops movement input and crouched selects the short hull. */
 	if (playernum == hwcl_playernum)
 	{
-		hwcl_local_dead = (flags & (1 << 9)) != 0;
-		hwcl_local_crouched = (flags & (1 << 10)) != 0;
+		hwcl_local_dead = (state->playerflags & (1 << 9)) != 0;
+		hwcl_local_crouched = (state->playerflags & (1 << 10)) != 0;
 	}
-	if (flags & (1 << 0)) MSG_ReadByte (); /* msec */
-	if (flags & (1 << 1)) HWCL_SkipUsercmd ();
-	for (i = 0; i < 3; i++)
-	{
-		if (flags & (1 << (2 + i)))
-			state->velocity[i] = MSG_ReadShort ();
-		else
-			state->velocity[i] = 0;
-	}
-	if (flags & (1 << 5)) state->modelindex = MSG_ReadShort ();
-	if (flags & (1 << 6)) state->skinnum = MSG_ReadByte ();
-	if (flags & (1 << 7)) state->effects = MSG_ReadByte ();
-	else state->effects = 0;
-	if (flags & (1 << 11)) state->effects |= MSG_ReadByte () << 8;
-	if (flags & (1 << 8)) state->weaponframe = MSG_ReadByte ();
-	else state->weaponframe = 0;
-	if (flags & (1 << 12)) state->drawflags = MSG_ReadByte ();
-	else state->drawflags = 0;
-	if (flags & (1 << 13)) state->scale = MSG_ReadByte ();
-	else state->scale = 0;
-	if (flags & (1 << 14)) state->abslight = MSG_ReadByte ();
-	else state->abslight = 0;
-	if (flags & (1 << 15)) MSG_ReadShort (); /* weapon-channel sound */
 
 	if (playernum == hwcl_playernum && !msg_badread)
 	{
@@ -2317,7 +2128,7 @@ static int HWCL_LocalPlayerSlot (void)
  *
  * Every rendered frame HWCL_PredictFrame starts from the local player's last
  * server record and re-runs every command the server had not received when it
- * wrote that record (cl_hw_predict.inc has the ring and how the ack is
+ * wrote that record (cl_predict_hw.rs has the ring and how the ack is
  * known), then the newest command's input for the part of a tick the frame is
  * into.  GitHub #650: seeding from the server record and running only the
  * command being sent moved the camera only when a packet arrived.
@@ -2361,7 +2172,6 @@ static void HWCL_PredBuildSolids (const vec3_t center, float reach)
 	int n = 0;
 	int picked;
 	int i;
-	int k;
 
 	HWCL_PredWorldOnly ();
 
@@ -2375,46 +2185,17 @@ static void HWCL_PredBuildSolids (const vec3_t center, float reach)
 		m = cl.model_precache[e->modelindex];
 		if (!m || m->type != mod_brush || m->name[0] != '*')
 			continue;
-		memset (&cand[n], 0, sizeof(cand[n]));
-		cand[n].info = i;
-		cand[n].model = m;
-		VectorCopy (e->origin, cand[n].origin);
-		VectorCopy (e->angles, cand[n].angles);
-		for (k = 0; k < 3; k++)
-		{
-			if (e->angles[0] || e->angles[1] || e->angles[2])
-			{
-				cand[n].absmin[k] = e->origin[k] - m->radius;
-				cand[n].absmax[k] = e->origin[k] + m->radius;
-			}
-			else
-			{
-				cand[n].absmin[k] = e->origin[k] + m->mins[k];
-				cand[n].absmax[k] = e->origin[k] + m->maxs[k];
-			}
-		}
-		n++;
+		HWCL_PredBrush (&cand[n++], i, m, e->origin, e->angles,
+				m->radius, m->mins, m->maxs);
 	}
 	for (i = 0; i < HWCL_MAX_CLIENTS; i++)
 	{
 		const hwcl_entity_state_t *e = &hwcl_server_state.players[i];
 
-		/* PF_DEAD: a corpse is not solid to the living */
-		if (i == hwcl_playernum || !e->active || (e->playerflags & (1 << 9)))
-			continue;
-		memset (&cand[n], 0, sizeof(cand[n]));
-		cand[n].info = i + 1;
-		VectorCopy (e->origin, cand[n].origin);
-		VectorCopy (player_mins, cand[n].mins);
-		/* PF_CROUCH */
-		VectorCopy ((e->playerflags & (1 << 10)) ? player_maxs_crouch :
-				player_maxs, cand[n].maxs);
-		for (k = 0; k < 3; k++)
-		{
-			cand[n].absmin[k] = e->origin[k] + cand[n].mins[k];
-			cand[n].absmax[k] = e->origin[k] + cand[n].maxs[k];
-		}
-		n++;
+		if (e->active)
+			n += HWCL_PredPlayer (&cand[n], i, hwcl_playernum,
+					e->playerflags, e->origin, player_mins,
+					player_maxs, player_maxs_crouch);
 	}
 
 	picked = HWCL_PredSelectSolids (cand, n, center, reach,
@@ -2481,74 +2262,40 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 	state->onground = (onground != -1);
 }
 
-static int HWCL_FrameMsec (double seconds)
-{
-	int msec = (int)(seconds * 1000.0 + 0.5);
-
-	if (msec < 1)
-		msec = 1;
-	if (msec > 255)
-		msec = 255;
-	return msec;
-}
-
 /* Called from HWCL_ApplyState, every rendered frame, after the packets that
  * arrived this frame were parsed. */
 static void HWCL_PredictFrame (void)
 {
-	hwcl_pred_state_t base;
-	hwcl_pred_state_t drawn;
-	int slot;
+	hwcl_pred_replay_t replay;
+	int slot = HWCL_LocalPlayerSlot ();
+	qboolean visible = slot >= 0 && slot == hwcl_playernum && cl.worldmodel &&
+			cls.signon == SIGNONS && hwcl_server_state.players[slot].active &&
+			cl_entities[hwcl_server_state.viewentity].model;
 	int ran;
-	int msec;
 
 	hwcl_pred_replay_ok = false;
-	slot = HWCL_LocalPlayerSlot ();
-	if (slot < 0 || slot != hwcl_playernum || !cl.worldmodel ||
-			cls.signon != SIGNONS ||
-			!hwcl_server_state.players[slot].active ||
-			!cl_entities[hwcl_server_state.viewentity].model)
-	{
-		/* Nothing of ours to draw: never leave a stale origin around. */
-		hwcl_predicted_valid = false;
-		HWCL_PredSnap (&hwcl_pred);
+	if (!HWCL_PredFrameReady (&hwcl_pred, visible, hw_predict.integer, &hwcl_predicted_valid))
 		return;
-	}
-	/* hw_predict 0: the single step in HWCL_PredictUsercmd draws. */
-	if (!hw_predict.integer)
-	{
-		HWCL_PredSnap (&hwcl_pred);
-		return;
-	}
 
 	HWCL_PmoveReady ();
 	HWCL_PredBuildSolids (hwcl_pred.ack_state.origin,
 			HWCL_PredReach (&hwcl_pred));
-	ran = HWCL_PredReplay (&hwcl_pred, HWCL_PredStepPmove, NULL, &base);
+	ran = HWCL_PredBegin (&hwcl_pred, &replay);
 	if (ran < 0)
 		return;
-	/* The replay stood down after repeated errors (something solid we
-	 * cannot see): the single step draws.  The replay above still ran, so
-	 * the next acks keep measuring, and the stand-down lasts as long as the
-	 * errors do. */
-	if (HWCL_PredClamped (&hwcl_pred, realtime))
-	{
-		HWCL_PredSnap (&hwcl_pred);
+	HWCL_PredSteps (&hwcl_pred, &replay, HWCL_PredStepPmove, NULL);
+	if (!HWCL_PredStartDraw (&hwcl_pred, &replay, realtime, host_tick_remainder))
 		return;
-	}
+	HWCL_PredSteps (&hwcl_pred, &replay, HWCL_PredStepPmove, NULL);
+	HWCL_PredFinishDraw (&hwcl_pred, &replay, host_frametime, hw_predict_smooth.value);
 
-	msec = (int)(host_tick_remainder * 1000.0 + 0.5);
-	HWCL_PredPartial (&hwcl_pred, &base, msec, HWCL_PredStepPmove, NULL,
-			&drawn);
-	HWCL_PredDecay (&hwcl_pred, host_frametime, hw_predict_smooth.value);
-
-	VectorAdd (drawn.origin, hwcl_pred.offset, hwcl_predicted_origin);
-	VectorCopy (drawn.velocity, hwcl_predicted_velocity);
-	hwcl_predicted_onground = drawn.onground;
+	VectorCopy (replay.state.origin, hwcl_predicted_origin);
+	VectorCopy (replay.state.velocity, hwcl_predicted_velocity);
+	hwcl_predicted_onground = replay.state.onground;
 	hwcl_predicted_valid = true;
 	hwcl_pred_replay_ok = true;
 	hwcl_pred_trace_ran = ran;
-	hwcl_pred_trace_part = hwcl_pred.choked ? hwcl_pred.held_partial_msec : msec;
+	hwcl_pred_trace_part = hwcl_pred.held_partial_msec;
 }
 
 /* One line per rendered frame for tools/hw_predict_trace.py: what was drawn,

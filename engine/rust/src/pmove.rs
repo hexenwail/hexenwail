@@ -78,12 +78,11 @@ extern "C" {
 }
 
 /// The outer parser handles msg_badread, including partially read records.
-#[cfg(feature = "cl_hw_movevars")]
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadMoveVars(present: c_int, maxspeed: *mut f32, entgravity: *mut f32) {
+#[cfg(feature = "cl_hw_serverdata")]
+pub(super) unsafe fn read_movevars(present: bool, maxspeed: *mut f32, entgravity: *mut f32) {
     use crate::msg_io::MSG_ReadFloat;
 
-    if present == 0 {
+    if !present {
         // Protocol 24: reset prediction to hwsv defaults on every signon,
         // but leave the server's cleared per-player overrides alone.
         movevars = MoveVars {

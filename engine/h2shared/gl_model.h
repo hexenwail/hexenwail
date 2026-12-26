@@ -932,10 +932,11 @@ typedef struct qmodel_s
 
 	/* Flood-filled MDL skin records awaiting their first draw. Owned by
 	 * the model, not the movable cache entry or the file's temp hunk. */
-	daliasskintype_t *pending_skins;
+	byte		*pending_skins;
+	size_t		pending_skin_bytes;
 
 	/* Snapshot of the model's load-time flags / ex_flags / glow_settings,
-	 * captured at the end of Mod_LoadAliasModel{,New}.  PimpModel writes
+	 * captured at the end of Mod_LoadAliasModel.  PimpModel writes
 	 * through to mod->flags etc. so misc_modelpimp can change rendering
 	 * for every entity sharing this model on the current map; on map
 	 * change Mod_RestoreAliasModelDefaults walks mod_known[] and resets

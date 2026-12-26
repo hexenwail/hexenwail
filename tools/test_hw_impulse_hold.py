@@ -38,7 +38,7 @@ Every run also applies a list of mutations to cl_hw.c in memory and requires
 each to be caught, plus a control that must still pass, so a check that has
 gone blind fails here.  The first mutation is the pre-#570 code.
 
-Stock python3 and a C compiler; compatibility.yml.
+Needs python3, rustc and a C compiler; compatibility.yml.
 
   python3 tools/test_hw_impulse_hold.py
 """
@@ -49,6 +49,8 @@ import subprocess
 import argparse
 import sys
 import tempfile
+
+from hw_prediction_fixture import prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
@@ -102,7 +104,6 @@ static int pk_impulse[MAXPK][3], pk_seq[MAXPK], npk;
 static qboolean HWNetchan_CanPacket (const stub_netchan_t *c) { (void)c; return can_packet; }
 static void SZ_Init (sizebuf_t *b, byte *d, int n) { b->data = d; b->maxsize = n; b->cursize = 0; }
 static void MSG_WriteByte (sizebuf_t *b, int v) { if (b->cursize < b->maxsize) b->data[b->cursize++] = (byte)v; }
-static int HWCL_FrameMsec (double t) { return (int)(t * 1000); }
 static void HWCL_WriteUsercmd (sizebuf_t *b, const hwcl_usercmd_t *cmd, qboolean last)
 {
 	(void)b; (void)last;
@@ -194,7 +195,7 @@ static int ring_impulses (int imp, int *seq)
 
 	for (age = 0; age < hwcl_pred.count; age++)
 	{
-		const hwcl_pred_cmd_t *c = HWCL_PredAt (&hwcl_pred, age);
+		const hwcl_pred_cmd_t *c = &hwcl_pred.ring[age];
 		if (c->cmd.impulse == imp)
 		{
 			n++;
@@ -352,7 +353,7 @@ def run_fixture(cc, clhw, inc, td):
     exe = Path(td) / "h"
     c.write_text(src)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-Wno-unused-variable", "-o", str(exe), str(c), "-lm"],
+                        "-Wno-unused-variable", "-o", str(exe), str(c), *prediction_lib(td), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]

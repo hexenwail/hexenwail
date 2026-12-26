@@ -7,13 +7,13 @@ packet arrives, so the camera moved in steps at packet arrival, about one
 round trip behind, and stood still on the frames between.  Floor movement
 read as stutter.
 
-engine/hexen2/cl_hw_predict.inc now keeps the sent commands in a ring keyed
+engine/rust/src/cl_predict_hw.rs keeps the sent commands in a ring keyed
 on the netchan outgoing sequence, takes the server's record together with the
 netchan ack it arrived under, re-runs every newer command from it each
 rendered frame, adds the newest command's input for the part of a tick the
 frame is into, and blends corrections out over hw_predict_smooth seconds.
 
-This compiles the .inc as is (hwcl_usercmd_t lifted from cl_hw.c) against a
+This links the Rust predictor (hwcl_usercmd_t lifted from cl_hw.c) against a
 simulated session -- a client at 144 fps sending 72 Hz commands plus the
 empty netchan packets HWCL_Frame sends, a server running each command it
 receives and answering at 72 Hz, 50 ms each way -- with a deterministic stand-in
@@ -47,18 +47,8 @@ for PlayerMove, and checks:
     reset seeds oldbuttons from a held jump or the caller's value;
   * the decay: time constant 0 snaps, tau seconds leaves 1/e.
 
-and pins the wiring in cl_hw.c and host.c (source checks): the ack comes from
-hwcl_netchan.incoming_acknowledged, a command is recorded under the sequence
-it was transmitted with and only if it left, the replay runs in
-HWCL_ApplyState before the predicted origin is re-applied, the ring is reset
-on disconnect, svc_serverdata and "changing", the chop threshold matches
-the server's C replay oracle, pmove.angles is the command's angles, host.c publishes
-the tick remainder the partial step reads, PlayerMove gets the frame's
-physents (brush models and living players), the fallback is the old single
-step for our own player only, chokes reach the ring, and the wire encoders
-and msg_io.c's decoder still agree.
-
-Stock python3 and a C compiler; compatibility.yml.
+The C/Rust gate also compares complete frame and callback traces against
+the original implementation. Needs python3, rustc and a C compiler.
 """
 from pathlib import Path
 import re
@@ -67,12 +57,11 @@ import subprocess
 import sys
 import tempfile
 
+from hw_prediction_fixture import prediction_lib
+
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
 INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
-HOST = ROOT / "engine/hexen2/host.c"
-SVUSER = ROOT / "engine/rust/sv_user_hw/tests/sv_user_replay.c"
-MSGIO = ROOT / "engine/h2shared/msg_io.c"
 
 PRELUDE = r'''
 #include <math.h>
@@ -179,6 +168,29 @@ typedef struct
 } session_t;
 
 static hwcl_predict_t pr;
+
+static int replay_commands (hwcl_pred_state_t *out)
+{
+	hwcl_pred_replay_t r;
+	int ran = HWCL_PredBegin (&pr, &r);
+	if (ran >= 0)
+	{
+		HWCL_PredSteps (&pr, &r, fake_step, NULL);
+		*out = r.state;
+	}
+	return ran;
+}
+
+static void chop (const hwcl_usercmd_t *cmd, const hwcl_pred_flags_t *flags)
+{
+	hwcl_pred_state_t state;
+	vec3_t zero = {0};
+	HWCL_PredReset (&pr);
+	HWCL_PredAck (&pr, 0, zero, zero, flags, 0, 0, 64);
+	HWCL_PredRecord (&pr, 1, cmd);
+	CHECK (replay_commands (&state) == 1, "one replayed command");
+}
+
 static uppk_t up[MAXPK];
 static downpk_t down[MAXPK];
 
@@ -232,7 +244,7 @@ static void run_session (session_t *S)
 
 	for (now = frame_dt; now <= S->duration; now += frame_dt)
 	{
-		hwcl_pred_state_t base, drawn;
+		hwcl_pred_replay_t replay;
 		double drawn_x;
 		int ran, acks_this_frame = 0;
 		float face = S->door_x ? S->door_x - 16 : (S->wall_x ? S->wall_x - 16 : 0);
@@ -242,7 +254,7 @@ static void run_session (session_t *S)
 		{
 			uppk_t *p = &up[nup_done++];
 			if (p->has_cmd && !sv_dead)
-				HWCL_PredRunCmd (&sv, &flags, &p->cmd, fake_step, &sv_world);
+				fake_step (&sv, &flags, &p->cmd, &sv_world); /* server: always 14 ms */
 			sv_incoming = p->seq;
 		}
 		if (S->teleport_at && now >= S->teleport_at)
@@ -322,12 +334,14 @@ static void run_session (session_t *S)
 			HWCL_PredSelectSolids (cl_solids, n_cl, pr.ack_state.origin, HWCL_PredReach (&pr), 8, pick);
 		ran = -1;
 		if (S->replay)
-			ran = HWCL_PredReplay (&pr, fake_step, &cl_world, &base);
-		if (S->replay && ran >= 0 && !HWCL_PredClamped (&pr, now / (double)US))
+			ran = HWCL_PredBegin (&pr, &replay);
+		if (ran >= 0)
+			HWCL_PredSteps (&pr, &replay, fake_step, &cl_world);
+		if (ran >= 0 && HWCL_PredStartDraw (&pr, &replay, now / (double)US, accum / (double)US))
 		{
-			HWCL_PredPartial (&pr, &base, (int)((accum + 500) / 1000), fake_step, &cl_world, &drawn);
-			HWCL_PredDecay (&pr, frame_dt / (double)US, S->tau);
-			drawn_x = drawn.origin[0] + pr.offset[0];
+			HWCL_PredSteps (&pr, &replay, fake_step, &cl_world);
+			HWCL_PredFinishDraw (&pr, &replay, frame_dt / (double)US, S->tau);
+			drawn_x = replay.state.origin[0];
 		}
 		else
 		{
@@ -337,10 +351,7 @@ static void run_session (session_t *S)
 			if (S->replay && ran < 0)
 				S->fallbacks++;
 			if (S->replay && ran >= 0)
-			{
 				S->clamped_frames++;
-				HWCL_PredSnap (&pr);
-			}
 			HWCL_PredSingle (record.origin, record.velocity, legacy_oldbuttons, &flags, &last, fake_step, NULL, &s);
 			legacy_oldbuttons = s.oldbuttons;
 			drawn_x = s.origin[0];
@@ -508,19 +519,19 @@ int main (void)
 	HWCL_PredReset (&pr);
 	memset (&f, 0, sizeof(f));
 	f.hasted = 1;
-	CHECK (HWCL_PredReplay (&pr, fake_step, NULL, &st) == -1, "no ack: -1");
+	CHECK (replay_commands (&st) == -1, "no ack: -1");
 	memset (&c, 0, sizeof(c));
 	c.forwardmove = 100;
 	c.msec = 10;
 	for (i = 1; i <= 5; i++)
 		HWCL_PredRecord (&pr, i * 2, &c);	/* odd sequences are empty packets */
 	HWCL_PredAck (&pr, 0, o, v, &f, 0, 0, 64);
-	CHECK (HWCL_PredReplay (&pr, fake_step, NULL, &st) == 5, "ack 0 replays all 5");
+	CHECK (replay_commands (&st) == 5, "ack 0 replays all 5");
 	CHECK (fabs (st.origin[0] - 5.0) < 1e-4, "5 x 10 ms at 100 u/s is 5 units (%.4f)", st.origin[0]);
 	o[0] = 3.0f; v[0] = 100;
 	CHECK (HWCL_PredAck (&pr, 7, o, v, &f, 0, 0, 64), "ack 7 (an empty packet) measures against command 6");
 	CHECK (fabs (pr.error[0]) < 1e-4, "commands 2,4,6 predicted 3.0 exactly (err %.4f)", pr.error[0]);
-	CHECK (HWCL_PredReplay (&pr, fake_step, NULL, &st) == 2, "ack 7 leaves commands 8 and 10");
+	CHECK (replay_commands (&st) == 2, "ack 7 leaves commands 8 and 10");
 	/* the same command acked again with the server 1 unit further: only that unit */
 	o[0] = 4.0f;
 	HWCL_PredAck (&pr, 7, o, v, &f, 0, 0, 64);
@@ -536,7 +547,7 @@ int main (void)
 	HWCL_PredAck (&pr, 0, o, v, &f, 0, 0, 64);
 	for (i = 1; i <= 4; i++)
 		HWCL_PredRecord (&pr, i, &c);	/* 1 unit each */
-	HWCL_PredReplay (&pr, fake_step, NULL, &st);
+	replay_commands (&st);
 	{
 		double before = st.origin[0] + pr.offset[0];
 		for (i = 2; i <= 4; i++)
@@ -545,7 +556,7 @@ int main (void)
 			HWCL_PredAck (&pr, i, o, v, &f, 0, 0, 64);
 		}
 		CHECK (fabs (pr.offset[0] - 1.0) < 1e-4, "three acks in one frame: offset %.4f, want 1.0", pr.offset[0]);
-		HWCL_PredReplay (&pr, fake_step, NULL, &st);
+		replay_commands (&st);
 		CHECK (fabs (st.origin[0] + pr.offset[0] - before) < 1e-4,
 			"three acks in one frame: the drawn player moved %.4f", st.origin[0] + pr.offset[0] - before);
 	}
@@ -558,13 +569,15 @@ int main (void)
 		HWCL_PredRecord (&pr, i, &c);
 	for (i = 1; i <= 3; i++)
 	{
-		HWCL_PredReplay (&pr, fake_step, NULL, &st);
+		hwcl_pred_replay_t replay = {0};
+		replay_commands (&st);
 		o[0] = -20.0f * i;	/* the server keeps the player well behind */
 		HWCL_PredAck (&pr, i, o, v, &f, 0, 10.0 + i * 0.01, 64);
-		CHECK ((i < 3) == !HWCL_PredClamped (&pr, 10.0 + i * 0.01),
-			"clamp after exactly %d bad acks (ack %d)", HWCL_PRED_BAD_STREAK, i);
+		CHECK ((i < 3) == HWCL_PredStartDraw (&pr, &replay, 10.0 + i * 0.01, 0),
+			"clamp after exactly three bad acks (ack %d)", i);
 	}
-	CHECK (!HWCL_PredClamped (&pr, 10.03 + HWCL_PRED_CLAMP_TIME + 0.01), "the clamp expires");
+	hwcl_pred_replay_t draw = {0};
+	CHECK (HWCL_PredStartDraw (&pr, &draw, 10.54, 0), "the clamp expires");
 
 	/* oldbuttons: the first ack after a reset seeds from what we know */
 	HWCL_PredReset (&pr);
@@ -583,9 +596,9 @@ int main (void)
 	HWCL_PredAck (&pr, 0, o, v, &f, 0, 0, 64);
 	for (i = 1; i <= HWCL_PRED_RING + 3; i++)
 		HWCL_PredRecord (&pr, i, &c);
-	CHECK (HWCL_PredReplay (&pr, fake_step, NULL, &st) == -1, "ring overrun past the ack: -1");
+	CHECK (replay_commands (&st) == -1, "ring overrun past the ack: -1");
 	HWCL_PredAck (&pr, 10, o, v, &f, 0, 0, 64);
-	CHECK (HWCL_PredReplay (&pr, fake_step, NULL, &st) == HWCL_PRED_RING + 3 - 10,
+	CHECK (replay_commands (&st) == HWCL_PRED_RING + 3 - 10,
 		"an ack inside the ring replays from it");
 
 	/* the wire: MSG_ReadUsercmd's view of a command */
@@ -625,7 +638,7 @@ int main (void)
 	c.forwardmove = 100;
 	c.msec = 120; c.impulse = 7;
 	step_calls = 0;
-	HWCL_PredRunCmd (&st, &f, &c, fake_step, NULL);
+	chop (&c, &f);
 	CHECK (step_calls == 4 && step_msec[0] == 30 && step_msec[1] == 30 && step_msec[2] == 30 && step_msec[3] == 30,
 		"120 ms: 4 x 30 as SV_RunCmd recurses (%d calls: %d %d %d %d)", step_calls,
 		step_msec[0], step_msec[1], step_msec[2], step_msec[3]);
@@ -633,7 +646,7 @@ int main (void)
 		"impulse only on the first piece");
 	c.msec = 255;
 	step_calls = 0;
-	HWCL_PredRunCmd (&st, &f, &c, fake_step, NULL);
+	chop (&c, &f);
 	{
 		int sum = 0;
 		for (i = 0; i < step_calls; i++)
@@ -641,18 +654,18 @@ int main (void)
 		/* 255 -> 127+127 -> 4 x 63 -> 8 x 31, exactly as SV_RunCmd recurses */
 		CHECK (step_calls == 8 && sum == 248, "255 ms runs 8 x 31 = 248 as on the server, got %d in %d", sum, step_calls);
 		for (i = 0; i < step_calls; i++)
-			CHECK (step_msec[i] <= HWCL_PRED_MAX_MSEC, "no piece over 50 ms");
+			CHECK (step_msec[i] <= 50, "no piece over 50 ms");
 	}
 	c.msec = 50;
 	step_calls = 0;
-	HWCL_PredRunCmd (&st, &f, &c, fake_step, NULL);
+	chop (&c, &f);
 	CHECK (step_calls == 1, "50 ms is not chopped");
 
 	/* decay */
 	pr.offset[0] = 10;
-	HWCL_PredDecay (&pr, 0.1, 0.1);
+	HWCL_PredFinishDraw (&pr, &draw, 0.1, 0.1);
 	CHECK (fabs (pr.offset[0] - 10 * exp (-1.0)) < 1e-3, "tau seconds leaves 1/e (%.4f)", pr.offset[0]);
-	HWCL_PredDecay (&pr, 0.01, 0);
+	HWCL_PredFinishDraw (&pr, &draw, 0.01, 0);
 	CHECK (pr.offset[0] == 0, "time constant 0 snaps");
 
 	printf ("old model still %d/%d frames, lag %.1f; replay still %d/%d, max step dev %.3f, "
@@ -676,110 +689,12 @@ def usercmd_typedef(src):
     return m.group(0) + "\n"
 
 
-def function_body(src, name):
-    m = re.search(r"^(?:static )?\w[\w \*]*\b%s \([^)]*\)\n\{\n" % re.escape(name), src, re.M)
-    if not m:
-        raise ValueError("%s not found" % name)
-    end = src.index("\n}\n", m.end())
-    return src[m.start():end + 3]
-
-
-def source_checks(clhw, inc, host, svuser, msgio):
-    errs = []
-    if "move->forwardmove = MSG_ReadChar () * 4;" not in msgio or "return MSG_ReadShort() * (360.0f/65536.0f);" not in msgio:
-        errs.append("MSG_ReadUsercmd's decoding changed: HWCL_PredWireCmd must follow it")
-    ack = re.search(r"HWCL_PredAck \(&hwcl_pred, hwcl_netchan\.incoming_acknowledged,", clhw)
-    if not ack:
-        errs.append("cl_hw.c must ack the local player's record with hwcl_netchan.incoming_acknowledged")
-    try:
-        ppi = function_body(clhw, "HWCL_ParsePlayerInfo")
-        if "HWCL_PredAck" not in ppi or "playernum == hwcl_playernum" not in ppi:
-            errs.append("HWCL_ParsePlayerInfo must ack only the local player's record")
-        send = function_body(clhw, "HWCL_SendCmd")
-        if not re.search(r"sequence = hwcl_netchan\.outgoing_sequence;\n(?:\t/\*.*\n(?:\t \*.*\n)*)?"
-                         r"\tif \(HWNetchan_Transmit \(&hwcl_netchan, buf\.cursize, buf\.data\)\)\n\t\{\n"
-                         r"\t\thwcl_usercmd_t sent;\n\n\t\tHWCL_PredWireCmd \(&current, &sent\);\n"
-                         r"\t\tHWCL_PredRecord \(&hwcl_pred, sequence, &sent\);", send):
-            errs.append("HWCL_SendCmd must record the command as the server decodes it, under the sequence it was "
-                        "transmitted with, only if it left")
-        if not re.search(r"if \(!HWNetchan_CanPacket \(&hwcl_netchan\)\)\n\t\{\n\t\tHWCL_PredChoke \(&hwcl_pred\);\n\t\treturn;", send):
-            errs.append("HWCL_SendCmd must tell the ring when a tick is choked")
-        if "MSG_WriteShort (buf, HWCL_PredAngle16 (angle));" not in clhw or "return HWCL_PredMoveByte (move);" not in clhw:
-            errs.append("HWCL_WriteUsercmd must encode with the .inc's HWCL_PredAngle16 / HWCL_PredMoveByte")
-        apply_ = function_body(clhw, "HWCL_ApplyState")
-        i = apply_.find("HWCL_PredictFrame ();")
-        j = apply_.find("VectorCopy (hwcl_predicted_origin, pent->msg_origins[0]);")
-        if i < 0 or j < 0 or i > j:
-            errs.append("HWCL_ApplyState must run HWCL_PredictFrame before re-applying the predicted origin")
-        if "if (hwcl_predicted_valid && viewentity == hwcl_playernum + 1)" not in apply_:
-            errs.append("HWCL_ApplyState must write the predicted origin onto our own player only")
-        for fn in ("HWCL_Disconnect", "HWCL_ParseServerData", "HWCL_Changing"):
-            if "HWCL_PredReset (&hwcl_pred);" not in function_body(clhw, fn):
-                errs.append("%s must reset the prediction ring" % fn)
-        step = function_body(clhw, "HWCL_PredStepPmove")
-        if "VectorCopy (cmd->angles, pmove.angles);" not in step or "PlayerMove ();" not in step:
-            errs.append("HWCL_PredStepPmove must run PlayerMove with the command's angles, as SV_RunCmd does")
-        if not re.search(r"pmove\.numphysent = hwcl_pred_numphysents;\n\tmemcpy \(pmove\.physents, hwcl_pred_physents,", step):
-            errs.append("HWCL_PredStepPmove must hand PlayerMove the frame's physents, not the world alone")
-        solids = function_body(clhw, "HWCL_PredBuildSolids")
-        for needle in ("m->type != mod_brush || m->name[0] != '*'", "hwcl_server_state.players[i]",
-                       "i == hwcl_playernum", "(1 << 9)", "HWCL_PredSelectSolids (cand, n, center, reach,\n\t\t\tMAX_PHYSENTS - 1, pick);"):
-            if needle.replace("\\n", "\n").replace("\\t", "\t") not in solids:
-                errs.append("HWCL_PredBuildSolids lost %r" % needle)
-        frame = function_body(clhw, "HWCL_PredictFrame")
-        for needle in ("HWCL_PredReplay (&hwcl_pred", "HWCL_PredPartial (&hwcl_pred", "host_tick_remainder",
-                       "HWCL_PredDecay (&hwcl_pred, host_frametime, hw_predict_smooth.value);",
-                       "slot != hwcl_playernum", "HWCL_PredClamped (&hwcl_pred, realtime)",
-                       "\t\thwcl_predicted_valid = false;\n"):
-            if needle not in frame:
-                errs.append("HWCL_PredictFrame lost %r" % needle)
-        b = frame.find("HWCL_PredBuildSolids (hwcl_pred.ack_state.origin,")
-        r = frame.find("HWCL_PredReplay (&hwcl_pred")
-        k = frame.find("HWCL_PredClamped (&hwcl_pred, realtime)")
-        if b < 0 or b > r:
-            errs.append("HWCL_PredictFrame must build the solids before the replay")
-        if k < r:
-            errs.append("HWCL_PredictFrame must replay before honouring the clamp, so acks keep measuring")
-        fallback = function_body(clhw, "HWCL_PredictUsercmd")
-        if "if (hwcl_pred_replay_ok)\n\t\treturn;" not in fallback:
-            errs.append("HWCL_PredictUsercmd is the fallback and must stand down while the replay runs")
-        if "slot != hwcl_playernum" not in fallback or "HWCL_PredWorldOnly ();" not in fallback or \
-                "HWCL_PredSingle (state->origin, state->velocity, hwcl_pmove_oldbuttons," not in fallback or \
-                "ucmd.msec = HWCL_FrameMsec (host_frametime);" not in fallback:
-            errs.append("HWCL_PredictUsercmd must be the pre-#650 single step (HWCL_PredSingle, world only, "
-                        "our own player only)")
-        if "hwcl_pmove_oldbuttons, realtime, HWCL_PRED_SNAP_DIST);" not in ppi:
-            errs.append("HWCL_ParsePlayerInfo must pass the current oldbuttons and the time to HWCL_PredAck")
-        for cv in ('"hw_predict", "1"', '"hw_predict_smooth", "0.1"', '"hw_predict_trace", "0"'):
-            if cv not in clhw:
-                errs.append("cvar default changed or missing: %s" % cv)
-        for cv in ("hw_predict", "hw_predict_smooth", "hw_predict_trace"):
-            if "Cvar_RegisterVariable (&%s);" % cv not in clhw:
-                errs.append("%s is not registered" % cv)
-    except ValueError as e:
-        errs.append(str(e))
-    m = re.search(r"// chop up very long commands\n\tif \(cmd\.msec > (\d+)\)", svuser)
-    n = re.search(r"#define HWCL_PRED_MAX_MSEC\s+(\d+)", inc)
-    if not m or not n or m.group(1) != n.group(1):
-        errs.append("HWCL_PRED_MAX_MSEC must equal SV_RunCmd's chop threshold")
-    # The host tick differential exercises the prediction remainder on
-    # accumulated and fixed steps; here check the actual output destination.
-    if not re.search(r"Host_PlanTicks \(&phys_accum,[^;]*&host_tick_remainder\);", host):
-        errs.append("host.c must publish the tick planner's prediction remainder")
-    return errs
-
-
 def main():
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
     clhw = CLHW.read_text()
     inc = INC.read_text()
-    errs = source_checks(clhw, inc, HOST.read_text(), SVUSER.read_text(), MSGIO.read_text())
-    for e in errs:
-        print("FAIL: " + e)
-    if errs:
-        sys.exit(1)
     try:
         src = PRELUDE + usercmd_typedef(clhw) + inc + HARNESS
     except ValueError as e:
@@ -788,7 +703,8 @@ def main():
         c = Path(td) / "h.c"
         c.write_text(src)
         exe = Path(td) / "h"
-        r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-o", str(exe), str(c), "-lm"],
+        r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                            "-o", str(exe), str(c), *prediction_lib(td), "-lm"],
                            capture_output=True, text=True)
         if r.returncode:
             sys.exit("FAIL: cl_hw_predict.inc does not build against the harness:\n" + r.stderr[-4000:])

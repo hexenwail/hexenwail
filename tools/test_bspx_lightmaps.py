@@ -16,9 +16,8 @@ Four parts, each against the code as written:
             above 254); DECOUPLED_LM wins over LMSHIFT and its 0xffffffff is
             no lightmap; 400 seeded random lump sets agree with the oracle.
 
-  loader    gl_model.c's CalcSurfaceExtents, Mod_FaceSamples,
-            Mod_SetupBSPXLightmaps, Mod_DecoupledGeometry and Mod_FaceLighting,
-            lifted out and run on real face geometry: a map with no lumps
+  loader    the Rust brush reader with the client's BSPX and face lighting
+            adapters, run on real face geometry: a map with no lumps
             measures and refuses an oversize face as before; LMSHIFT measures
             at its own grid (a face too wide at 16 units loads at 32), takes
             LMOFFSET and LMSTYLE, and a shift out of range, or a face too wide
@@ -41,9 +40,7 @@ Four parts, each against the code as written:
             for gl_rlight.c's R_LightPointColor / InterpolateLightmap and
             gl_lightprobe.h's walk on LMSHIFT and DECOUPLED_LM faces.
 
-and the wiring is pinned: no luxel count in the GL client is still
-(extents >> 4) + 1, a tiled face drops its BSPX geometry, both face loaders
-go through Mod_FaceLighting, the lumps are forgotten when the load ends.
+The GL lightmap consumers must use SURF_LMWIDTH and SURF_LMHEIGHT.
 
 Then every mutant in MUTANTS must fail one of them.
 
@@ -60,7 +57,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-from test_bspx import base_bsp, block, Fail, ASAN_ENV  # noqa: E402
+from test_bspx import (base_bsp, block, Fail, ASAN_ENV, BRUSH, BRUSHH,  # noqa: E402
+                       brush_lighting_api, build_readers)
 
 BSPXC = "engine/h2shared/bspx.c"
 BSPXH = "engine/h2shared/bspx.h"
@@ -72,7 +70,7 @@ PROBEH = "engine/h2shared/gl_lightprobe.h"
 PROBET = "engine/tests/lightprobe_test.c"
 USAGE = "USAGE.md"
 EXTENDED = ".github/workflows/extended.yml"
-FILES = (BSPXC, BSPXH, GLMOD, GLMODH, RSURF, RLIGHT, PROBEH, PROBET, USAGE, EXTENDED)
+FILES = (BSPXC, BSPXH, BRUSH, BRUSHH, GLMOD, GLMODH, RSURF, RLIGHT, PROBEH, PROBET, USAGE, EXTENDED)
 
 
 def read(rel):
@@ -383,6 +381,8 @@ def check_lumps(cc, td, texts):
 LOADER_SHIM = r"""
 #include <math.h>
 #include <setjmp.h>
+#include <stdint.h>
+#define GL_MODEL_H
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -400,7 +400,7 @@ typedef float vec3_t[3];
 #define DotProduct(a,b) ((a)[0]*(b)[0]+(a)[1]*(b)[1]+(a)[2]*(b)[2])
 @MSURFLM@
 typedef struct { vec3_t position; } mvertex_t;
-typedef struct { unsigned int v[2]; } medge_t;
+typedef struct { unsigned int v[2], cachededgeoffset; } medge_t;
 typedef struct { float vecs[2][4]; int flags; } mtexinfo_t;
 typedef struct msurface_s {
 	int firstedge, numedges;
@@ -722,20 +722,18 @@ def check_loader(cc, td, texts):
     d = Path(td) / "loader"
     d.mkdir(exist_ok=True)
     g = texts[GLMOD]
-    decl = g[g.index("static bspx_lmlumps_t\tmod_lmlumps;"):]
-    decl = decl[:decl.index("\n", decl.index("#define BSPX_MAXSHIFT"))]
-    parts = [block(g, "static qboolean CalcSurfaceExtents (", GLMOD),
-             block(g, "static byte *Mod_FaceSamples (", GLMOD),
-             decl,
+    header = texts[BRUSHH]
+    decl = g[g.index("static bspx_lmlumps_t\tmod_lmlumps;"):g.index("static void Mod_SetupBSPXLightmaps (")]
+    parts = [brush_lighting_api(header), decl,
              block(g, "static void Mod_SetupBSPXLightmaps (", GLMOD),
-             block(g, "static qboolean Mod_DecoupledGeometry (", GLMOD),
-             block(g, "static void Mod_FaceLighting (", GLMOD)]
+             block(header, "static byte *Mod_FaceSamples (", BRUSHH),
+             block(header, "static void Mod_FaceLighting (", BRUSHH)]
     (d / "bspx.c").write_text(texts[BSPXC])
     (d / "bspx.h").write_text(texts[BSPXH])
     (d / "t.c").write_text(LOADER_SHIM.replace("@MSURFLM@", msurflm(texts)) + "\n".join(parts) + LOADER_DRIVER)
     exe = d / "t"
     run([cc, "-std=gnu11", "-O1", "-g", "-w"] + SAN + ["-I", str(d), "-o", str(exe), str(d / "t.c"),
-                                                        str(d / "bspx.c"), "-lm"], "does not build: gl_model.c pieces")
+                                                        str(d / "bspx.c"), *build_readers(d, texts), "-lm"], "does not build: brush lighting")
     out = run([str(exe)], "gl_model.c face lighting", ASAN_ENV)
     expect("ok" in out, "gl_model.c face lighting:\n" + out)
 
@@ -1107,20 +1105,6 @@ def check_pins(texts):
     for rel in (RSURF, RLIGHT, PROBEH):
         left = re.findall(r"extents\[[01]\]\s*>>\s*4", texts[rel])
         expect(not left, "%s: a luxel count is still (extents >> 4) + 1: use SURF_LMWIDTH / SURF_LMHEIGHT" % rel)
-    g = texts[GLMOD]
-    # by its closing line: its body holds a '{' character literal
-    i = g.index("\nstatic void Mod_SetDrawingFlags(msurface_t *out)\n{")
-    sd = g[i:g.index("\n}\n", i)]
-    expect("out->texturemins[i] = -8192;\n\t\t\t}\n\t\t\tout->lm = NULL;" in sd,
-           "gl_model.c: a tiled face must drop its BSPX geometry with its extents")
-    expect(g.count("\t\tMod_FaceLighting (out, surfnum, in->styles, LittleLong(in->lightofs));") == 2,
-           "gl_model.c: both face loaders must go through Mod_FaceLighting")
-    expect(g.count("\tMod_SetupBSPXLightmaps (count);\n") == 2,
-           "gl_model.c: both face loaders must find the lightmap lumps")
-    bm = block(g, "static void Mod_LoadBrushModel (", GLMOD)
-    tail = bm[bm.rindex("memset (&mod_bspx"):]
-    expect("memset (&mod_lmlumps, 0, sizeof(mod_lmlumps));" in tail and "mod_facelms = NULL;" in tail,
-           "gl_model.c: the lightmap lumps point into the load buffer and must be forgotten with it")
     u = texts[USAGE]
     expect("LMSHIFT" in u and "DECOUPLED_LM" in u, "USAGE.md: LMSHIFT / DECOUPLED_LM are not documented")
     expect("python3 tools/test_bspx_lightmaps.py" in texts[EXTENDED], "extended.yml does not run this test")
@@ -1130,7 +1114,7 @@ def check_pins(texts):
 
 PARTS = [
     ("lumps", (BSPXC, BSPXH), check_lumps),
-    ("loader", (BSPXC, BSPXH, GLMOD, GLMODH), check_loader),
+    ("loader", (BSPXC, BSPXH, BRUSH, BRUSHH, GLMOD, GLMODH), check_loader),
     ("render", (RSURF, GLMODH), check_render),
     ("probe", (GLMODH, RLIGHT, PROBEH, PROBET), check_probe),
 ]
@@ -1173,36 +1157,30 @@ MUTANTS = [
      "			if (st == 255 || st == 0xffff)\n			{\n				st = 255;\n				ended = 1;\n			}"),
     (BSPXC, "face: styles go on past the end", "			if (!ended && i < lm->stylesperface)", "			if (i < lm->stylesperface)"),
     (BSPXC, "face: reads past the face's styles", "			if (!ended && i < lm->stylesperface)", "			if (!ended)"),
-    # gl_model.c
-    (GLMOD, "extents: vanilla grid always", "		bmins[i] = (int) floor(mins[i]/unit);", "		bmins[i] = (int) floor(mins[i]/16) * 16 / unit;"),
-    (GLMOD, "extents: limit at 16 units", "(s->extents[i]>>shift)+1 > MAX_SURFACE_LIGHTMAP", "(s->extents[i]>>4)+1 > MAX_SURFACE_LIGHTMAP"),
-    (GLMOD, "samples: vanilla size", "	size = (long long)SURF_LMWIDTH (s) * SURF_LMHEIGHT (s) * maps;",
-     "	size = (long long)((s->extents[0] >> 4) + 1) * ((s->extents[1] >> 4) + 1) * maps;"),
-    (GLMOD, "face: no shift range check", "	else if (f.shift >= 0 && f.shift <= BSPX_MAXSHIFT && lm && CalcSurfaceExtents (s, f.shift))",
-     "	else if (lm && CalcSurfaceExtents (s, f.shift & 15))"),
-    (GLMOD, "face: oversize shifted kept", "	else if (f.shift >= 0 && f.shift <= BSPX_MAXSHIFT && lm && CalcSurfaceExtents (s, f.shift))",
-     "	else if (f.shift >= 0 && f.shift <= BSPX_MAXSHIFT && lm && (CalcSurfaceExtents (s, f.shift) || 1))"),
-    (GLMOD, "face: size not from the shift", "		lm->size[0] = (s->extents[0] >> f.shift) + 1;", "		lm->size[0] = (s->extents[0] >> 4) + 1;"),
-    (GLMOD, "face: fallback keeps the BSPX offset", "			Sys_Error (\"Bad surface extents\");\n		s->samples = Mod_FaceSamples (s, lightofs);\n		return;\n	}\n	if (f.hasstyles)",
-     "			Sys_Error (\"Bad surface extents\");\n		s->samples = Mod_FaceSamples (s, f.lightofs);\n		return;\n	}\n	if (f.hasstyles)"),
-    (GLMOD, "face: fallback keeps the BSPX styles", "	if (!ok)\n	{", "	if (!ok)\n	{\n		if (f.hasstyles)\n			memcpy (s->styles, f.styles, MAXLIGHTMAPS);"),
-    (GLMOD, "face: styles ignored", "	if (f.hasstyles)\n		memcpy (s->styles, f.styles, MAXLIGHTMAPS);\n	s->samples", "	s->samples"),
-    (GLMOD, "face: LMOFFSET ignored", "	s->samples = Mod_FaceSamples (s, f.lightofs);\n}", "	s->samples = Mod_FaceSamples (s, lightofs);\n}"),
-    (GLMOD, "face: no-lightmap decoupled is a fallback", "		if (lm && f.lightofs == -1)\n", "		if (0)\n"),
-    (GLMOD, "face: no-lightmap decoupled sized by its texture", "			lm->size[0] = lm->size[1] = 1;\n",
-     "			lm->size[0] = (s->extents[0] >> 4) + 1; lm->size[1] = (s->extents[1] >> 4) + 1;\n"),
-    (GLMOD, "face: decoupled oversize at 16 is a Sys_Error", "		 * the dlight marking asks of them; the lightmap is lm's */\n		CalcSurfaceExtents (s, 4);",
-     "		 * the dlight marking asks of them; the lightmap is lm's */\n		if (!CalcSurfaceExtents (s, 4)) Sys_Error (\"x\");"),
-    (GLMOD, "decoupled: 256 luxels", "		if (f->size[i] < 1 || f->size[i] > MAX_SURFACE_LIGHTMAP)", "		if (f->size[i] < 1 || f->size[i] > 256)"),
-    (GLMOD, "decoupled: 0 luxels", "		if (f->size[i] < 1 || f->size[i] > MAX_SURFACE_LIGHTMAP)", "		if (f->size[i] > MAX_SURFACE_LIGHTMAP)"),
-    (GLMOD, "decoupled: NaN passes", "		if (!(len > 1e-6 && len < 1e6 && fabs (f->vecs[i][3]) < 1e9))",
-     "		if (len <= 1e-6 || len >= 1e6 || fabs (f->vecs[i][3]) >= 1e9)"),
-    (GLMOD, "decoupled: units a luxel", "		lm->unitsper[i] = (float)(1.0 / len);", "		lm->unitsper[i] = (float)len;"),
-    (GLMOD, "decoupled: half a luxel folded in (FTEQW's +0.5 twice)", "		memcpy (lm->vecs[i], f->vecs[i], sizeof(lm->vecs[i]));",
-     "		memcpy (lm->vecs[i], f->vecs[i], sizeof(lm->vecs[i]));\n		lm->vecs[i][3] += 0.5f;"),
+    # brush.rs
+    (BRUSH, "extents: vanilla grid always", "let unit = (1 << shift) as f64;", "let unit = 16.0;"),
+    (BRUSH, "extents: limit at 16 units", "(s >> shift) + 1 <= limit", "(s >> 4) + 1 <= limit"),
+    (BRUSHH, "samples: vanilla size", "SURF_LMWIDTH (s), SURF_LMHEIGHT (s)",
+     "((s->extents[0] >> 4) + 1), ((s->extents[1] >> 4) + 1)"),
+    (BRUSH, "face: no shift range check", "0..=8 if !lm.is_null()", "0..=15 if !lm.is_null()"),
+    (BRUSH, "face: oversize shifted kept", " && fits(extents, f.shift)", ""),
+    (BRUSH, "face: size not from the shift", "(s >> f.shift) + 1", "(s >> 4) + 1"),
+    (BRUSH, "face: fallback keeps the BSPX offset", "if kind != 3 {", "*lightofs = f.lightofs; if kind != 3 {"),
+    (BRUSH, "face: fallback keeps the BSPX styles", "if kind != 3 {",
+     "if f.hasstyles != 0 { *styles = f.styles; } if kind != 3 {"),
+    (BRUSH, "face: styles ignored", "*styles = f.styles;", ""),
+    (BRUSH, "face: LMOFFSET ignored", "*lightofs = f.lightofs;", ""),
+    (BRUSH, "face: no-lightmap decoupled is a fallback", "if f.lightofs == -1 {", "if false {"),
+    (BRUSH, "face: no-lightmap decoupled wrong size", "size: [1; 2]", "size: [2; 2]"),
+    (BRUSH, "face: decoupled oversize at 16 is a Sys_Error", "-1 if !lm.is_null() && b.grid(4, mins, extents)",
+     "-1 if !lm.is_null() && b.grid(4, mins, extents) && fits(extents, 4)"),
+    (BRUSH, "decoupled: 256 luxels", "1..=limit", "1..=256"),
+    (BRUSH, "decoupled: 0 luxels", "1..=limit", "0..=limit"),
+    (BRUSH, "decoupled: NaN passes", "!(len > 1e-6 && len < 1e6 && offset.abs() < 1e9)",
+     "(len <= 1e-6 || len >= 1e6 || offset.abs() >= 1e9)"),
+    (BRUSH, "decoupled: units a luxel", "(1.0 / len) as f32", "len as f32"),
+    (BRUSH, "decoupled: half a luxel folded in twice", "lm.unitsper[i] =", "lm.vecs[i][3] += 0.5; lm.unitsper[i] ="),
     (GLMOD, "setup: no report", "		Con_Printf (\"%s: BSPX DECOUPLED_LM is the wrong size; ignored\\n\", loadmodel->name);", ""),
-    (GLMOD, "wiring: tiled face keeps lm", "				out->texturemins[i] = -8192;\n			}\n			out->lm = NULL;", "				out->texturemins[i] = -8192;\n			}"),
-    (GLMOD, "wiring: lumps kept after the load", "	memset (&mod_lmlumps, 0, sizeof(mod_lmlumps));\n", ""),
     # gl_model.h
     (GLMODH, "macro: height from width", "((s)->lm ? (s)->lm->size[1] : ((s)->extents[1] >> 4) + 1)",
      "((s)->lm ? (s)->lm->size[0] : ((s)->extents[1] >> 4) + 1)"),

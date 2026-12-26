@@ -1,0 +1,1087 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Hexen II server messages (engine/hexen2/cl_parse.c).
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2026 Hexenwail contributors.
+//
+// One Packet on the caller's stack. Each action is also the resume point:
+// the host executes it *after* H2_ParseNext returns, possibly aborting the
+// packet by longjmp. Neither client state nor the cursor is staged across
+// those calls. In particular demo playback, signon, cvars and precaches can
+// change in the callbacks. Only field accessors and infallible operations
+// (including the shared MSG readers) are called directly.
+
+use core::ffi::{c_char, CStr};
+use core::ptr;
+use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, MSG_ReadAngle,
+    MSG_ReadByte as byte, MSG_ReadChar as signed, MSG_ReadShort as short,
+    MSG_ReadLong as long, MSG_ReadFloat as float, MSG_ReadCoord as coord,
+    MSG_ReadString as string};
+use crate::sizebuf::SizeBufC;
+
+const MODELS: i32 = 2048;
+const SOUNDS: i32 = 1024;
+const EDICTS: i32 = 32000;
+const STATES: usize = 8192 * 2;
+const SIGNONS: i32 = 4;
+const QHUD_QUAKE: i32 = 1;
+const QUAKEMAPS: i32 = 1;
+const STAT_QUAKEHUD: usize = 31;
+const RAVEN_111: i32 = 18;
+const RAVEN_112: i32 = 19;
+const UH2: i32 = 21;
+const HEXENWAIL: i32 = 100;
+
+mod svc { pub const NOP: i32 = 1; pub const DISCONNECT: i32 = 2;
+    pub const UPDATE_STAT: i32 = 3; pub const VERSION: i32 = 4; pub const SET_VIEW: i32 = 5;
+    pub const SOUND: i32 = 6; pub const TIME: i32 = 7; pub const PRINT: i32 = 8;
+    pub const STUFF_TEXT: i32 = 9; pub const SET_ANGLE: i32 = 10; pub const SERVER_INFO: i32 = 11;
+    pub const LIGHT_STYLE: i32 = 12; pub const UPDATE_NAME: i32 = 13; pub const UPDATE_FRAGS: i32 = 14;
+    pub const CLIENT_DATA: i32 = 15; pub const STOP_SOUND: i32 = 16; pub const UPDATE_COLORS: i32 = 17;
+    pub const PARTICLE: i32 = 18; pub const DAMAGE: i32 = 19; pub const SPAWN_STATIC: i32 = 20;
+    pub const RAIN_EFFECT: i32 = 21; pub const SPAWN_BASELINE: i32 = 22; pub const TEMP_ENTITY: i32 = 23;
+    pub const SET_PAUSE: i32 = 24; pub const SIGNON_NUM: i32 = 25; pub const CENTER_PRINT: i32 = 26;
+    pub const KILLED_MONSTER: i32 = 27; pub const FOUND_SECRET: i32 = 28; pub const SPAWN_STATIC_SOUND: i32 = 29;
+    pub const INTERMISSION: i32 = 30; pub const FINALE: i32 = 31; pub const CD_TRACK: i32 = 32;
+    pub const SELL_SCREEN: i32 = 33; pub const PARTICLE2: i32 = 34;
+    pub const MIDI_NAME: i32 = 36; pub const UPDATE_CLASS: i32 = 37; pub const PARTICLE3: i32 = 38;
+    pub const PARTICLE4: i32 = 39; pub const SET_VIEW_FLAGS: i32 = 40; pub const CLEAR_VIEW_FLAGS: i32 = 41;
+    pub const START_EFFECT: i32 = 42; pub const END_EFFECT: i32 = 43; pub const PLAQUE: i32 = 44;
+    pub const EXPLOSION: i32 = 45; pub const SET_VIEW_TINT: i32 = 46; pub const REFERENCE: i32 = 47;
+    pub const CLEAR_EDICTS: i32 = 48; pub const UPDATE_INV: i32 = 49; pub const INTERPOLATE: i32 = 50;
+    pub const KING_OF_HILL: i32 = 51; pub const TOGGLE_STATBAR: i32 = 52; pub const UPDATE_SOUND: i32 = 53;
+    pub const MOD_NAME: i32 = 54; pub const SKY_BOX: i32 = 55; pub const FOG: i32 = 56;
+    pub const STOP_LARGE: i32 = 57; pub const UPDATE_LARGE: i32 = 58;
+}
+
+#[repr(i32)]
+#[derive(Clone, Copy, PartialEq)]
+pub enum Action {
+    Done, PacketStart, Show, End, BadRead, Unknown,
+    Disconnect, Protocol, BadVersion, Signon, BadSignon, BadStat,
+    Stat, BadStyle, Style, Pause, Print, Banner,
+    Center, Stuff, Latch, ScoreStart, BadSlot, Translate,
+    Music, Intermission, QuakeIntermission, Finale, MapsFinale, BadFinale,
+    BadSell, Damage, Temp, StartEffect, EndEffect, Fog,
+    Sky, ModName, Plaque, Sound, BadSoundEntity, BadSoundIndex,
+    StaticSound, BadStaticSound, UpdateSound, BadUpdateEntity, StopSound, Particle,
+    Particle2, Particle3, Particle4, Explosion, Rain, Static,
+    FullStatics, DemoBarrier, BadBaseline, BadEntity, BadModel, Truncated,
+    Unsupported, Skin, NewEntity, Removed, BadRemoval, InventoryCount,
+    InventoryChanged, BeginInfo, WrongProtocol, BadClients, Scores, Title,
+    TouchModel, WorldName, TouchSound, TooMany, Report, FileBase,
+    NoWorld, SkipDemo, LoadWorld, ModelStatus, LoadModel, FindModel,
+    MissingModel, PlayerModels, AllocateItems, ItemIcons, BeginSounds, LoadSound,
+    Progress, EndSounds, BuildWorld, FinishInfo, SaveMessage, PollMessage,
+    InvalidMessage, ReliableMessage, NotNop, RestoreMessage, SendNop,
+}
+use Action::*;
+
+type Vec3 = [f32; 3];
+type Model = *mut u8;
+type Path = [c_char; 64];
+
+#[repr(C)]
+pub struct Packet {
+    resume: Action,
+    cmd: i32, pos: i32, prev: i32, prev_pos: i32,
+    entities: i32, bytes: i32,
+    bits: i32, num: i32, oldframe: i32, force: i32, removed: i32,
+    oldmodel: Model, state: *mut State, values: Values,
+    sc1: i32, sc2: i32, sc3: i32, bit: i32,
+    models: i32, sounds: i32, index: i32, loading_sounds: i32,
+    x: i32, y: i32, z: i32, w: i32,
+    origin: Vec3, a: Vec3, b: Vec3,
+    s: *const c_char, clock: f64,
+}
+
+// Renderer entity_t has different sizes on different targets. All offsets
+// and the stride come from the client object file, not a server build.
+#[repr(C)]
+struct Fields {
+    js: *const i32, shownet: *const i32, lerpmove: *const i32,
+    playback: *const i32, seeking: *const i32, signon: *mut i32,
+    active: *const i32, precache: *const i32, gl: i32,
+    stats: *mut [i32; 32], viewangles: *mut Vec3, velocity: *mut [Vec3; 2],
+    punch: *mut Vec3, punchtime: *mut f64, time: *const f64, mtime: *mut [f64; 2],
+    viewheight: *mut f32, crouch: *mut f32, pitch: *mut f32, roll: *mut f32,
+    ground: *mut i32, water: *mut i32, paused: *mut i32, viewentity: *mut i32,
+    view_flags: *mut i32, tint: *mut u8, track: *mut i32, looptrack: *mut i32,
+    midi: *mut c_char, mod_name: *mut c_char, level: *mut c_char,
+    maxclients: *mut i32, gametype: *mut i32, num_entities: *mut i32, num_statics: *mut i32,
+    models: *mut Model, world: *mut Model, items: *mut *mut Item, num_items: *mut i32,
+    pages: *mut Page, next_page: *mut i32, puzzles: *mut [c_char; 10],
+    objectives: *mut u32, objectives2: *mut u32, camera: *mut i32,
+    vars: [*mut f32; 46],
+    current_frame: *mut u8, last_frame: *mut u8, reference: *mut u8,
+    sequence: *mut u8, last_sequence: *mut u8, build: *mut u8,
+    frames: *mut Frame, removals: *mut i16, num_remove: *mut i16,
+    entities: *mut u8, statics: *mut u8, stride: usize,
+    baseline: usize, forcelink: usize, msgtime: usize,
+    msg_origins: usize, msg_angles: usize, origin: usize,
+    angles: usize, model: usize, frame: usize,
+    syncbase: usize, colormap: usize, sourcecolormap: usize,
+    colorshade: usize, effects: usize, skinnum: usize,
+    scale: usize, drawflags: usize, abslight: usize,
+    alpha: usize, movelerptime: usize, movethinktime: usize,
+    lerpflags: usize, lerpfinish: usize,
+}
+
+// protocol.h's entity_state2_t and entity_state3_t differ in the short
+// between flags and origin. Never read that padding from a baseline.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Values {
+    origin: Vec3, angles: Vec3, model: i16, frame: u8, colormap: u8,
+    skin: u8, effects: u8, scale: u8, drawflags: u8, abslight: u8, alpha: u8,
+}
+#[repr(C)]
+struct Base { flags: u8, values: Values }
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct State { flags: u8, index: i16, values: Values }
+#[repr(C)]
+struct Frame { states: [State; STATES], count: i32 }
+#[repr(C)]
+struct Item { id: i32, icon: Path }
+#[repr(C)]
+struct Page {
+    id: i32, client: i32, changed: i32, new: i32,
+    item: [i32; 32], count: [i32; 32], order: [i32; 32], time: [f32; 32], next: *mut Page,
+}
+
+extern "C" {
+    #[link_name = "H2_ParseFields"] static F: Fields;
+    static mut net_message: SizeBufC;
+    static mut cl_protocol: i32;
+    static mut LastServerMessageSize: i32;
+    static mut sv_kingofhill: i32;
+    static mut v_punchangles: [Vec3; 2];
+    static mut intro_playing: i32;
+    static mut realtime: f64;
+    static mut host_string_count: i32;
+    static mut current_loading_size: i32;
+    static mut total_loading_size: i32;
+    static mut loading_stage: i32;
+    fn H2_ParseColors(slot: i32) -> *mut u8;
+    fn H2_ParseSetScore(slot: i32, field: i32, value: i32, name: *const c_char);
+    fn H2_ParseModelName(index: i32) -> *const c_char;
+    fn H2_ParseGlow(index: i32, flags: i32, rgba: *const f32);
+    fn H2_ParseQuakeModel(model: Model) -> i32;
+    fn H2_ParseSync(model: Model) -> f32;
+    fn H2_ParseInterval(last: *mut f64, window: f32, time: f64) -> f32;
+    fn H2_ParseNumberedMusic() -> i32;
+    fn FS_QuakeMode() -> i32;
+    fn CL_Muzzle_TakeRemoved(num: i32) -> i32;
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+
+// Persist across packets, not across unrelated reader invocations. Inventory
+// tails depend on the stream format (including pre-release 21), not playback.
+static mut EXTENDED: bool = false;
+static mut MAP_MUSIC: bool = false;
+static mut LAST_TIME: f64 = 0.0;
+static mut LAST_NOP: f32 = 0.0;
+static mut MODEL_NAMES: [Path; MODELS as usize] = [[0; 64]; MODELS as usize];
+static mut SOUND_NAMES: [Path; SOUNDS as usize] = [[0; 64]; SOUNDS as usize];
+static mut CENTER: [c_char; 1024] = [0; 1024];
+
+unsafe fn js() -> bool { cl_protocol == RAVEN_112 && *F.js != 0 }
+unsafe fn angle() -> f32 { wire_angle(js()) }
+unsafe fn wire_angle(js19: bool) -> f32 {
+    if !js19 { return MSG_ReadAngle(); }
+    let value = float();
+    if !value.is_finite() {
+        msg_badread = 1;
+        0.0
+    } else if value.abs() > 360.0 * 32767.0 {
+        value % 360.0
+    } else { value }
+}
+unsafe fn coords() -> Vec3 { [coord(), coord(), coord()] }
+
+// Retain Raven's two-stage wrapping: adding and subtracting a turn even
+// for small positive angles affects rounding in the eight-step interpolation.
+fn half_turn(mut a: f32) -> f32 {
+    if a > 180.0 { a -= 360.0; } else if a < -180.0 { a += 360.0; }
+    a
+}
+fn normalized(mut a: f32) -> f32 {
+    if a >= 360.0 { a -= (360 * (a / 360.0) as i32) as f32; }
+    else if a <= 360.0 { a += (360 * (1 + (-a / 360.0) as i32)) as f32; }
+    half_turn(a)
+}
+unsafe fn set_angles(interpolate: bool) {
+    for current in &mut *F.viewangles {
+        let new = angle();
+        *current = if interpolate {
+            let delta = half_turn(normalized(new) - normalized(*current));
+            normalized(*current + delta / 8.0)
+        } else { new };
+    }
+}
+
+unsafe fn client_data() {
+    let bits = short();
+    if bits & 1 != 0 {
+        let old = *F.viewheight;
+        *F.viewheight = signed() as f32;
+        if old == 0.0 && *F.crouch == 0.0 { *F.crouch = *F.viewheight; }
+    }
+    if bits & 2 != 0 { *F.pitch = signed() as f32; }
+    if bits & 256 != 0 { *F.roll = signed() as f32; }
+    let velocity = &mut *F.velocity;
+    velocity[1] = velocity[0];
+    for i in 0..3 {
+        if bits & (4 << i) != 0 { (*F.punch)[i] = signed() as f32; }
+        if bits & (32 << i) != 0 { velocity[0][i] = (signed() * 16) as f32; }
+    }
+    if v_punchangles[0] != *F.punch {
+        v_punchangles[1] = v_punchangles[0];
+        v_punchangles[0] = *F.punch;
+        *F.punchtime = *F.time;
+    }
+    *F.ground = (bits & 1024 != 0) as i32;
+    *F.water = (bits & 2048 != 0) as i32;
+    if bits & 4096 != 0 { (*F.stats)[5] = byte(); }
+    if bits & 8192 != 0 { (*F.stats)[4] = byte(); }
+    if bits & 16384 != 0 { (*F.stats)[2] = short(); }
+}
+
+// Entity updates. Model changes can enter the renderer before the frame
+// byte; preserve the half-applied state there and on short reads.
+const U_MODEL: i32 = 1 << 10;
+const U_CLEAR_ENT: i32 = 1 << 11;
+const U_SCALE: i32 = 1 << 18;
+const BIT20: i32 = 1 << 20;
+const MOVESTEP: i32 = 1;
+const RESETMOVE: i32 = 2;
+const RESETANIM: i32 = 4;
+const FINISH: i32 = 16;
+
+macro_rules! field {
+    ($ent:expr, $name:ident, $ty:ty) => { *($ent).add(F.$name).cast::<$ty>() };
+}
+unsafe fn entity(n: i32) -> *mut u8 { F.entities.add(n as usize * F.stride) }
+unsafe fn ensure(n: i32) -> *mut u8 {
+    if *F.num_entities <= n {
+        let colors = H2_ParseColors(0);
+        for slot in *F.num_entities..=n {
+            field!(entity(slot), colormap, *mut u8) = colors;
+        }
+        *F.num_entities = n + 1;
+    }
+    entity(n)
+}
+// HW packet baselines keep -1 in their int fields on truncation. Narrow
+// only at the destination; the two clients also validate model at different
+// points, so the shared portion starts just after it.
+pub(crate) unsafe fn baseline_fields(origin: &mut [f32; 3], angles: &mut [f32; 3], js19: bool) -> [i32; 6] {
+    let fields = core::array::from_fn(|_| byte());
+    for i in 0..3 {
+        origin[i] = coord();
+        angles[i] = wire_angle(js19);
+    }
+    fields
+}
+
+unsafe fn baseline(base: &mut Values) -> Result<(), i32> {
+    let index = short();
+    base.model = index as i16;
+    if !(0..MODELS).contains(&index) { return Err(index); }
+    [base.frame, base.colormap, base.skin, base.scale, base.drawflags, base.abslight] =
+        baseline_fields(&mut base.origin, &mut base.angles, js()).map(|v| v as u8);
+    Ok(())
+}
+
+impl Packet {
+    unsafe fn spawn(&mut self, numbered: bool) -> Action {
+        let e = if numbered {
+            self.num = short();
+            if !(0..EDICTS).contains(&self.num) { return BadEntity; }
+            ensure(self.num)
+        } else {
+            self.x = *F.num_statics;
+            if self.x >= 2048 {
+                // Drain a complete record on overflow, including the model
+                // check, without taking an out-of-range entity pointer.
+                if self.resume != FullStatics { return FullStatics; }
+                if let Err(index) = baseline(&mut self.values) {
+                    self.y = index;
+                    return BadBaseline;
+                }
+                return self.barrier();
+            }
+            *F.num_statics += 1;
+            F.statics.add(self.x as usize * F.stride)
+        };
+        if let Err(index) = baseline(&mut field!(e, baseline, Base).values) {
+            self.y = index;
+            return BadBaseline;
+        }
+        if numbered { return Done; }
+        let b = field!(e, baseline, Base).values;
+        field!(e, model, Model) = *F.models.add(b.model as usize);
+        field!(e, frame, i32) = b.frame as i32;
+        field!(e, colormap, *mut u8) = H2_ParseColors(0);
+        field!(e, skinnum, i32) = b.skin as i32;
+        field!(e, scale, i32) = b.scale as i32;
+        field!(e, effects, i32) = b.effects as i32;
+        field!(e, drawflags, i32) = b.drawflags as i32;
+        field!(e, abslight, i32) = b.abslight as i32;
+        field!(e, alpha, u8) = b.alpha;
+        field!(e, origin, Vec3) = b.origin;
+        field!(e, angles, Vec3) = b.angles;
+        Static
+    }
+
+    unsafe fn barrier(&self) -> Action {
+        if *F.playback != 0 && *F.signon == SIGNONS { DemoBarrier } else { Done }
+    }
+
+    unsafe fn fast(&mut self) -> Action {
+        self.bits = self.cmd & 127;
+        self.cmd = -2;
+        for (flag, shift) in [(1, 8), (1 << 15, 16)] {
+            if self.bits & flag != 0 {
+                let b = byte();
+                if b < 0 { return Truncated; }
+                self.bits |= b << shift;
+            }
+        }
+        if self.bits & BIT20 != 0 && cl_protocol != HEXENWAIL && !js() { return Unsupported; }
+        if *F.signon == SIGNONS - 1 {
+            *F.signon = SIGNONS;
+            return Signon;
+        }
+        self.update()
+    }
+
+    unsafe fn update(&mut self) -> Action {
+        let n = if self.bits & (1 << 14) != 0 { short() } else { byte() };
+        self.num = n;
+        if !(0..EDICTS).contains(&n) { return BadEntity; }
+        let e = ensure(n);
+        let base = &mut field!(e, baseline, Base);
+        base.flags |= 1;
+        let reference = &mut *F.frames;
+        let prior = reference.states[..reference.count as usize].iter_mut().find(|s| s.index == n as i16);
+        let build = &mut *F.frames.add(1);
+        self.state = if *F.build != 0 && build.count < STATES as i32 {
+            build.count += 1;
+            &mut build.states[build.count as usize - 1]
+        } else { ptr::null_mut() };
+        self.oldmodel = field!(e, model, Model);
+        self.oldframe = field!(e, frame, i32);
+        self.removed = CL_Muzzle_TakeRemoved(n);
+        let state = if self.bits & U_CLEAR_ENT != 0 {
+            ptr::write_bytes(e, 0, F.stride);
+            let cleared = State { index: n as i16, ..State::default() };
+            if let Some(old) = prior { *old = cleared; }
+            cleared
+        } else if let Some(old) = prior { *old }
+        else { State { index: n as i16, values: base.values, flags: 0 } };
+        if !self.state.is_null() { *self.state = state; }
+        self.values = state.values;
+        self.force = (field!(e, model, Model).is_null() || field!(e, forcelink, i32) != 0) as i32;
+        field!(e, msgtime, f64) = (*F.mtime)[0];
+        if self.bits & U_MODEL != 0 {
+            let index = short();
+            if !(0..MODELS).contains(&index) { return BadModel; }
+            self.values.model = index as i16;
+            if !self.state.is_null() { (*self.state).values.model = index as i16; }
+        }
+        let model = *F.models.add(self.values.model as usize);
+        if field!(e, model, Model) != model {
+            field!(e, model, Model) = model;
+            if model.is_null() { self.force = 1; }
+            else { field!(e, syncbase, f32) = H2_ParseSync(model); }
+            if F.gl != 0 && n > 0 && n <= *F.maxclients { return Skin; }
+            field!(e, lerpflags, i32) |= RESETANIM;
+        }
+        self.update_pose()
+    }
+
+    unsafe fn update_pose(&mut self) -> Action {
+        let bits = self.bits;
+        let n = self.num;
+        let e = entity(n);
+        let model = field!(e, model, Model);
+        let v = &mut self.values;
+        // An entity field is int even when the reference delta is byte:
+        // on truncation they must hold -1 and 255 respectively.
+        macro_rules! read {
+            ($flag:expr, $member:ident) => {
+                if bits & $flag != 0 {
+                    let value = byte();
+                    v.$member = value as u8;
+                    value
+                } else { v.$member as i32 }
+            };
+        }
+        let frame = read!(64, frame);
+        field!(e, frame, i32) = frame;
+        let mut shade = read!(1 << 19, colormap);
+        let slot = if !model.is_null() && H2_ParseQuakeModel(model) != 0 {
+            shade = 0; 0
+        } else if n <= *F.maxclients { n } else { 0 };
+        let colors = H2_ParseColors(slot);
+        field!(e, sourcecolormap, *mut u8) = colors;
+        field!(e, colorshade, u8) = shade as u8;
+        field!(e, colormap, *mut u8) = if shade == 0 { colors } else { H2_ParseColors(-1) };
+        field!(e, skinnum, i32) = read!(1 << 16, skin);
+        field!(e, drawflags, i32) = read!(1 << 16, drawflags);
+        field!(e, effects, i32) = read!(1 << 17, effects);
+        let origins = &mut field!(e, msg_origins, [Vec3; 2]);
+        let angles = &mut field!(e, msg_angles, [Vec3; 2]);
+        origins[1] = origins[0];
+        angles[1] = angles[0];
+        for (i, mask) in [256, 16, 512].into_iter().enumerate() {
+            if bits & (2 << i) != 0 { v.origin[i] = coord(); }
+            if bits & mask != 0 { v.angles[i] = angle(); }
+        }
+        origins[0] = v.origin;
+        angles[0] = v.angles;
+        let flags = &mut field!(e, lerpflags, i32);
+        let time = field!(e, msgtime, f64);
+        // jsHexen2's deadline precedes scale. 100's alpha follows it.
+        if bits & BIT20 != 0 && js() {
+            field!(e, lerpfinish, f64) = time + byte() as f64 / 255.0;
+            *flags |= FINISH;
+        } else { *flags &= !FINISH; }
+        field!(e, scale, i32) = read!(U_SCALE, scale);
+        field!(e, abslight, i32) = read!(U_SCALE, abslight);
+        if bits & BIT20 != 0 && cl_protocol == HEXENWAIL { v.alpha = byte() as u8; }
+        field!(e, alpha, u8) = v.alpha;
+        if !self.state.is_null() { (*self.state).values = *v; }
+        if bits & 32 != 0 {
+            let last = &mut field!(e, movethinktime, f64);
+            if *flags & MOVESTEP == 0 { *flags |= RESETMOVE; *last = 0.0; }
+            *flags |= MOVESTEP;
+            if *F.lerpmove == 0 { field!(e, forcelink, i32) = 1; }
+            else if self.force == 0 && (frame != self.oldframe || origins[0] != origins[1] || angles[0] != angles[1]) {
+                let window = &mut field!(e, movelerptime, f32);
+                *window = H2_ParseInterval(last, *window, time);
+            }
+        } else { *flags &= !MOVESTEP; }
+        self.entities += 1;
+        self.bytes += msg_readcount - self.pos;
+        if self.force != 0 {
+            origins[1] = v.origin;
+            angles[1] = v.angles;
+            field!(e, origin, Vec3) = v.origin;
+            field!(e, angles, Vec3) = v.angles;
+            field!(e, forcelink, i32) = 1;
+            if !model.is_null() && (model != self.oldmodel || self.removed != 0) { return NewEntity; }
+        }
+        Done
+    }
+
+    unsafe fn reference(&mut self) -> Action {
+        *F.last_frame = *F.current_frame;
+        *F.last_sequence = *F.sequence;
+        *F.current_frame = byte() as u8;
+        *F.sequence = byte() as u8;
+        let base = &mut *F.frames;
+        let new = &mut *F.frames.add(1);
+        let merged = &mut *F.frames.add(2);
+        if *F.build == 2 || *F.last_sequence != *F.sequence {
+            if *F.build == 2 { base.count = 0; }
+            else if (1..=5).contains(&*F.reference) {
+                // Sorted deltas replace held states; removals beat both. Cap
+                // the union independently of the (larger) edict number space.
+                let (mut a, mut b, mut r, mut out) = (0, 0, 0, 0);
+                for n in 0..*F.num_entities as i16 {
+                    if out == STATES { break; }
+                    let old = a < base.count as usize && base.states[a].index == n;
+                    let updated = b < new.count as usize && new.states[b].index == n;
+                    if r < *F.num_remove && *F.removals.add(r as usize) == n { r += 1; }
+                    else if updated || old {
+                        merged.states[out] = if updated { new.states[b] } else { base.states[a] };
+                        out += 1;
+                    }
+                    a += old as usize;
+                    b += updated as usize;
+                }
+                base.states[..out].copy_from_slice(&merged.states[..out]);
+                base.count = out as i32;
+            }
+            new.count = 0;
+            merged.count = 0;
+            *F.build = 1;
+            *F.reference = *F.current_frame;
+        } else { *F.build = 0; }
+        for n in 1..*F.num_entities { field!(entity(n), baseline, Base).flags &= !1; }
+        for state in &base.states[..base.count as usize] {
+            self.num = state.index as i32;
+            if !(0..EDICTS).contains(&self.num) { return BadEntity; }
+            let e = ensure(self.num);
+            let model = *F.models.add(state.values.model as usize);
+            if field!(e, model, Model) != model { field!(e, lerpflags, i32) |= RESETANIM; }
+            field!(e, model, Model) = model;
+            field!(e, baseline, Base).flags |= 1;
+        }
+        Done
+    }
+
+    unsafe fn remove(&mut self) -> Action {
+        if self.index >= self.x { return Done; }
+        self.num = short();
+        if *F.build != 0 { *F.removals.add(self.index as usize) = self.num as i16; }
+        if !(0..EDICTS).contains(&self.num) { return BadRemoval; }
+        self.index += 1;
+        let e = ensure(self.num);
+        field!(e, baseline, Base).flags &= !1;
+        field!(e, forcelink, i32) = 1;
+        Removed
+    }
+}
+
+unsafe fn mask(test: i32) -> i32 {
+    let mut bits = 0;
+    for i in 0..4 {
+        if test & (1 << i) != 0 { bits |= byte() << (i * 8); }
+    }
+    bits
+}
+
+impl Packet {
+    unsafe fn inventory(&mut self) -> Action {
+        // The two runs of QC fields use the wire bit order, not entvars_t
+        // order. Each artifact count updates the live page before the next
+        // one is read. cameramode alone is an int, not a QC float.
+        while self.bit < 32 {
+            let i = self.bit;
+            self.bit += 1;
+            if self.sc1 & (1 << i) == 0 { continue; }
+            if i == 28 { *F.camera = byte(); continue; }
+            let value = match i {
+                0 => short() as f32,
+                9 => long() as f32,
+                25 | 26 | 29 | 31 => float(),
+                _ => byte() as f32,
+            };
+            *F.vars[i as usize] = value;
+            if (10..=24).contains(&i) {
+                self.x = i - 9;
+                self.y = value as i32;
+                return InventoryCount;
+            }
+        }
+        for i in 0..24 {
+            if self.sc2 & (1 << i) == 0 { continue; }
+            match i {
+                0 | 9 | 10 => *F.vars[32 + i] = float(),
+                1..=8 => *F.vars[32 + i] = byte() as f32,
+                11..=18 => { q_strlcpy(F.puzzles.add(i - 11).cast(), string(), 10); }
+                19 => *F.vars[43] = short() as f32,
+                20 => *F.vars[44] = byte() as f32,
+                21 => *F.vars[45] = float(),
+                22 if cl_protocol > RAVEN_111 => *F.objectives = long() as u32,
+                23 if cl_protocol > RAVEN_111 => *F.objectives2 = long() as u32,
+                _ => (),
+            }
+        }
+        if EXTENDED {
+            let mut page = F.pages;
+            loop {
+                let test = byte();
+                self.sc3 = mask(test);
+                // -1 on an exhausted reader has the continuation bit set.
+                if msg_badread != 0 { break; }
+                let more = test & 16 != 0;
+                // Drain the whole chain even after exhausting local storage.
+                for i in 0..32 {
+                    if self.sc3 & (1 << i) == 0 { continue; }
+                    let count = byte();
+                    if count & 128 != 0 {
+                        let id = byte();
+                        if !page.is_null() { (*page).item[i] = id; }
+                    }
+                    if !page.is_null() { (*page).count[i] = count & 127; }
+                }
+                if !page.is_null() {
+                    if more && (*page).next.is_null() {
+                        let mut next = page.add(1);
+                        while next < F.pages.add(8) && (*next).id != 0 { next = next.add(1); }
+                        if next < F.pages.add(8) { (*page).next = next; }
+                    }
+                    if (*page).id == 0 {
+                        *F.next_page = (*F.next_page).wrapping_add(1);
+                        (*page).id = *F.next_page;
+                    }
+                    page = (*page).next;
+                }
+                if !more { break; }
+            }
+        }
+        self.x = (self.sc1 & 0x01ff_ffff != 0 || self.sc2 & 0x1e != 0) as i32;
+        self.y = (self.sc1 & 0x01ff_fc00 != 0 || self.sc3 != 0) as i32;
+        InventoryChanged
+    }
+
+    unsafe fn sound(&mut self) -> Action {
+        if self.cmd == svc::SPAWN_STATIC_SOUND {
+            self.origin = coords();
+            self.z = if cl_protocol == RAVEN_111 { byte() } else { short() };
+            self.x = byte();
+            self.y = byte();
+            return if (0..SOUNDS).contains(&self.z) { StaticSound } else { BadStaticSound };
+        }
+        let starting = self.cmd == svc::SOUND;
+        let mask = if starting { byte() } else { 0 };
+        if starting {
+            let volume = if mask & 1 != 0 { byte() } else { 255 };
+            self.a[0] = (volume as f64 / 255.0) as f32;
+            self.a[1] = if mask & 2 != 0 { byte() as f32 / 64.0 } else { 1.0 };
+        }
+        // Packed channels use all 16 bits (edict numbers 4096..8191).
+        let word = short() as u16 as i32;
+        if mask & 16 != 0 || matches!(self.cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
+            self.x = word;
+            self.y = byte();
+        } else {
+            self.x = word >> 3;
+            self.y = word & 7;
+        }
+        if matches!(self.cmd, svc::STOP_SOUND | svc::STOP_LARGE) { self.y &= 7; return StopSound; }
+        if starting {
+            self.z = byte() + ((mask & 12) << 6);
+            if self.x >= EDICTS { return BadSoundEntity; }
+            self.origin = coords();
+            if !(0..SOUNDS).contains(&self.z) { return BadSoundIndex; }
+            Sound
+        } else {
+            if self.x >= EDICTS { return BadUpdateEntity; }
+            self.origin = coords();
+            UpdateSound
+        }
+    }
+
+    unsafe fn particles(&mut self) -> Action {
+        self.origin = coords();
+        match self.cmd {
+            svc::PARTICLE => {
+                self.a = core::array::from_fn(|_| signed() as f32 / 16.0);
+                self.y = byte();
+                if self.y == 255 { self.y = 1024; }
+                self.x = byte();
+                Particle
+            }
+            svc::EXPLOSION => { self.x = short(); self.y = short(); self.z = short(); Explosion }
+            svc::RAIN_EFFECT => {
+                self.a = coords();
+                self.x = angle() as i32;
+                self.y = angle() as i32;
+                self.z = short(); self.w = short();
+                Rain
+            }
+            _ => {
+                let action = match self.cmd {
+                    svc::PARTICLE2 => {
+                        self.a = [float(), float(), float()];
+                        self.b = [float(), float(), float()];
+                        Particle2
+                    }
+                    svc::PARTICLE3 => { self.a = core::array::from_fn(|_| byte() as f32); Particle3 }
+                    _ => { self.a[0] = byte() as f32; Particle4 }
+                };
+                self.x = short(); self.y = byte(); self.z = byte();
+                action
+            }
+        }
+    }
+}
+
+unsafe fn packet() -> &'static [u8] {
+    core::slice::from_raw_parts(net_message.data, net_message.cursize as usize)
+}
+
+unsafe fn level_name() {
+    let game = byte();
+    let old = !matches!(game, 0 | 1);
+    EXTENDED = cl_protocol >= UH2 && !old;
+    *F.gametype = if old { 0 } else { game };
+    if old {
+        // Pre-release 1.14 demos have neither a game byte nor inventory
+        // pages. Backtrack from the first map path past the extra NULs.
+        msg_readcount -= 1;
+        let start = msg_readcount as usize;
+        let data = packet();
+        if let Some(offset) = data[start..].windows(6).position(|s| s.starts_with(b"maps/")) {
+            msg_readcount += offset as i32;
+            let mut end = msg_readcount as usize - 2;
+            while end > start && data[end] == 0 { end -= 1; }
+            let mut name = end;
+            while name > start && (32..127).contains(&data[name - 1]) { name -= 1; }
+            let len = end - name + 1;
+            if len < 40 {
+                ptr::copy_nonoverlapping(data.as_ptr().add(name), F.level.cast(), len);
+                *F.level.add(len) = 0;
+            } else { q_strlcpy(F.level, c"keep_demo".as_ptr(), 40); }
+            return;
+        }
+    } else if game == 1 && cl_protocol > RAVEN_111 {
+        sv_kingofhill = short();
+    }
+    q_strlcpy(F.level, string(), 40);
+}
+
+impl Packet {
+    unsafe fn version(&self) -> Action {
+        cl_protocol = long();
+        if matches!(cl_protocol, 18..=21 | HEXENWAIL) { Protocol }
+        else if self.cmd == svc::SERVER_INFO { WrongProtocol }
+        else { BadVersion }
+    }
+
+    unsafe fn model_list(&mut self) -> Action {
+        self.s = string();
+        if *self.s == 0 {
+            self.s = (&raw const MODEL_NAMES[1]).cast();
+            return WorldName;
+        }
+        if self.models == MODELS { self.s = c"model precaches".as_ptr(); return TooMany; }
+        q_strlcpy((&raw mut MODEL_NAMES[self.models as usize]).cast(), self.s, 64);
+        self.models += 1;
+        TouchModel
+    }
+
+    unsafe fn sound_list(&mut self) -> Action {
+        self.s = string();
+        if *self.s == 0 {
+            self.x = match cl_protocol { 18 => 256, 19 | 20 => 512, _ => SOUNDS };
+            return Report;
+        }
+        if self.sounds == SOUNDS { self.s = c"sound precaches".as_ptr(); return TooMany; }
+        q_strlcpy((&raw mut SOUND_NAMES[self.sounds as usize]).cast(), self.s, 64);
+        self.sounds += 1;
+        TouchSound
+    }
+
+    unsafe fn extensions(&mut self) -> Action {
+        if cl_protocol >= UH2 {
+            let mut effects = 1;
+            loop {
+                let name = CStr::from_ptr(string());
+                if name.is_empty() { break; }
+                if effects == MODELS { self.s = c"model effects".as_ptr(); return TooMany; }
+                // The software client never read the GL extension fields.
+                if F.gl != 0 {
+                    for i in 2..self.models {
+                        if name == CStr::from_ptr(H2_ParseModelName(i)) {
+                            let flags = short();
+                            let rgba = [float(), float(), float(), float()];
+                            H2_ParseGlow(i, flags, rgba.as_ptr());
+                        }
+                    }
+                }
+                effects += 1;
+            }
+            let mut items = 0;
+            loop {
+                let id = byte();
+                // A truncated id is -1 forever. Do not create an unbounded
+                // sequence of overrides for it; resume at the bad-read check.
+                if id < 0 { return FinishInfo; }
+                if id == 0 { break; }
+                let icon = string();
+                let table = core::slice::from_raw_parts_mut(*F.items, 256);
+                let Some(item) = table.iter_mut().find(|item| item.id == 0 || item.id == id) else {
+                    self.s = c"item defs".as_ptr(); return TooMany;
+                };
+                item.id = id;
+                q_strlcpy(item.icon.as_mut_ptr(), icon, 64);
+                *F.num_items += 1;
+                items += 1;
+            }
+            if *F.precache != 0 { total_loading_size = self.models + self.sounds + effects + items; }
+        }
+        self.index = 0;
+        self.loading_sounds = 1;
+        BeginSounds
+    }
+
+    unsafe fn load_next(&mut self) -> Action {
+        self.index += 1;
+        if self.loading_sounds != 0 {
+            if self.index >= self.sounds { return EndSounds; }
+            self.s = (&raw const SOUND_NAMES[self.index as usize]).cast();
+            LoadSound
+        } else {
+            if self.index >= self.models { return PlayerModels; }
+            self.s = (&raw const MODEL_NAMES[self.index as usize]).cast();
+            ModelStatus
+        }
+    }
+
+    unsafe fn loaded(&mut self) -> Action {
+        if self.loading_sounds == 0 && (*F.models.add(self.index as usize)).is_null() { return MissingModel; }
+        if *F.active == 0 && *F.playback == 0 { SaveMessage } else { self.load_next() }
+    }
+
+    unsafe fn server_info(&mut self) -> Action {
+        match self.resume {
+            BeginInfo => self.version(),
+            Protocol => {
+                *F.maxclients = byte();
+                if !(1..=16).contains(&*F.maxclients) { return BadClients; }
+                Scores
+            }
+            Scores => { level_name(); Title }
+            Title => {
+                self.models = 1;
+                MODEL_NAMES[1][0] = 0;
+                self.model_list()
+            }
+            TouchModel => self.model_list(),
+            WorldName => { self.sounds = 1; self.sound_list() }
+            TouchSound => self.sound_list(),
+            Report => {
+                if *F.precache != 0 {
+                    total_loading_size = self.models + self.sounds;
+                    current_loading_size = 1;
+                    loading_stage = 2;
+                }
+                self.s = (&raw const MODEL_NAMES[1]).cast();
+                FileBase
+            }
+            FileBase => {
+                if *self.s != 0 { LoadWorld }
+                else if *F.playback != 0 { SkipDemo }
+                else { NoWorld }
+            }
+            LoadWorld => { self.index = 1; self.loading_sounds = 0; self.load_next() }
+            ModelStatus => if *F.precache != 0 { LoadModel } else { FindModel },
+            LoadModel | LoadSound if self.resume == LoadModel || *F.precache != 0 => {
+                current_loading_size += 1;
+                Progress
+            }
+            FindModel | LoadSound | Progress => self.loaded(),
+            SaveMessage => PollMessage,
+            PollMessage => match self.x {
+                0 => RestoreMessage,
+                1 => ReliableMessage,
+                2 if byte() == svc::NOP => PollMessage,
+                2 => NotNop,
+                _ => InvalidMessage,
+            },
+            RestoreMessage => {
+                let time = self.clock as f32;
+                if time - LAST_NOP < 5.0 { return self.load_next(); }
+                LAST_NOP = time;
+                SendNop
+            }
+            SendNop | BeginSounds => self.load_next(),
+            PlayerModels if (*F.items).is_null() => AllocateItems,
+            AllocateItems => {
+                *F.num_items = 15;
+                for i in 0..15 { (*(*F.items).add(i)).id = i as i32 + 1; }
+                ItemIcons
+            }
+            ItemIcons | PlayerModels => self.extensions(),
+            EndSounds => {
+                total_loading_size = 0;
+                loading_stage = 0;
+                *F.world = *F.models.add(1);
+                field!(entity(0), model, Model) = *F.world;
+                BuildWorld
+            }
+            _ => FinishInfo,
+        }
+    }
+}
+
+impl Packet {
+    unsafe fn score(&mut self) -> Action {
+        self.x = byte();
+        if !(0..*F.maxclients).contains(&self.x) { return BadSlot; }
+        match self.cmd {
+            svc::UPDATE_NAME => H2_ParseSetScore(self.x, 0, 0, string()),
+            svc::UPDATE_FRAGS => H2_ParseSetScore(self.x, 1, short(), ptr::null()),
+            _ => {
+                let field = if self.cmd == svc::UPDATE_CLASS { 2 } else { 3 };
+                H2_ParseSetScore(self.x, field, byte(), ptr::null());
+                return Translate;
+            }
+        }
+        Done
+    }
+
+    unsafe fn command(&mut self) -> Action {
+        use svc::*;
+        match self.cmd {
+            128..=255 => return self.fast(),
+            NOP | TOGGLE_STATBAR => (),
+            TIME => { (*F.mtime)[1] = (*F.mtime)[0]; (*F.mtime)[0] = float() as f64; }
+            CLIENT_DATA => client_data(),
+            VERSION => return self.version(),
+            DISCONNECT => return Disconnect,
+            PRINT => {
+                self.s = string();
+                if intro_playing == 0 && *F.seeking == 0 {
+                    if CStr::from_ptr(self.s).to_bytes().starts_with(b"\x02\nVERSION ")
+                        && packet().get(msg_readcount as usize) == Some(&(SERVER_INFO as u8)) { return Banner; }
+                    return Print;
+                }
+            }
+            CENTER_PRINT => {
+                self.s = string();
+                if *F.seeking == 0 {
+                    if (*F.stats)[STAT_QUAKEHUD] != 0 {
+                        let buf = &mut *(&raw mut CENTER);
+                        q_strlcpy(buf.as_mut_ptr(), self.s, buf.len());
+                        for ch in buf.iter_mut().take_while(|ch| **ch != 0) {
+                            if *ch == 10 { *ch = b'@' as c_char; }
+                        }
+                        self.s = buf.as_ptr();
+                    }
+                    return Center;
+                }
+            }
+            STUFF_TEXT => { self.s = string(); if *F.seeking == 0 { return Stuff; } }
+            DAMAGE => return Damage,
+            SERVER_INFO => { MAP_MUSIC = true; return BeginInfo; }
+            SET_ANGLE | INTERPOLATE => { set_angles(self.cmd == INTERPOLATE); return Latch; }
+            SET_VIEW => { let n = short(); if (0..EDICTS).contains(&n) { *F.viewentity = n; } }
+            LIGHT_STYLE => {
+                self.x = byte();
+                if self.x < 0 { return BadStyle; }
+                self.s = string();
+                return Style;
+            }
+            SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE => return self.sound(),
+            UPDATE_NAME | UPDATE_FRAGS | UPDATE_COLORS | UPDATE_CLASS => return ScoreStart,
+            KING_OF_HILL => sv_kingofhill = short() - 1,
+            PARTICLE | PARTICLE2 | PARTICLE3 | PARTICLE4 | RAIN_EFFECT | EXPLOSION => return self.particles(),
+            SPAWN_BASELINE | SPAWN_STATIC => return self.spawn(self.cmd == SPAWN_BASELINE),
+            TEMP_ENTITY => return Temp,
+            SET_PAUSE => { *F.paused = byte(); return Pause; }
+            SIGNON_NUM => {
+                self.x = byte();
+                if self.x <= *F.signon { return BadSignon; }
+                *F.signon = self.x;
+                return Signon;
+            }
+            KILLED_MONSTER | FOUND_SECRET => {
+                let stat = &mut (*F.stats)[if self.cmd == KILLED_MONSTER { 14 } else { 13 }];
+                *stat = stat.wrapping_add(1);
+            }
+            UPDATE_STAT => {
+                self.x = byte();
+                if !(0..32).contains(&self.x) { return BadStat; }
+                let stat = &mut (*F.stats)[self.x as usize];
+                self.y = *stat;
+                *stat = long();
+                return Stat;
+            }
+            CD_TRACK => {
+                *F.track = byte();
+                *F.looptrack = byte();
+                // During signon wait for the MIDI name to choose between
+                // the two. Mid-level changes don't interrupt a forced track.
+                if *F.seeking == 0 && !MAP_MUSIC && H2_ParseNumberedMusic() != 0 { return Music; }
+            }
+            MIDI_NAME => {
+                q_strlcpy(F.midi, string(), 128);
+                MAP_MUSIC = false;
+                if *F.seeking == 0 { return Music; }
+            }
+            INTERMISSION => {
+                if (*F.stats)[STAT_QUAKEHUD] == QHUD_QUAKE { return QuakeIntermission; }
+                self.x = byte();
+                return Intermission;
+            }
+            FINALE => {
+                let quake = (*F.stats)[STAT_QUAKEHUD] == QHUD_QUAKE;
+                if !quake && FS_QuakeMode() != QUAKEMAPS { return BadFinale; }
+                self.s = string();
+                return if quake { Finale } else { MapsFinale };
+            }
+            SELL_SCREEN => { if (*F.stats)[STAT_QUAKEHUD] != QHUD_QUAKE { return BadSell; } }
+            SET_VIEW_FLAGS => *F.view_flags |= byte(),
+            CLEAR_VIEW_FLAGS => *F.view_flags &= !byte(),
+            SET_VIEW_TINT => *F.tint = byte() as u8,
+            START_EFFECT => return StartEffect,
+            END_EFFECT => return EndEffect,
+            PLAQUE => {
+                let id = short();
+                self.x = if id > 0 && id <= host_string_count { id - 1 } else { -1 };
+                return Plaque;
+            }
+            REFERENCE => return self.reference(),
+            CLEAR_EDICTS => {
+                self.x = byte();
+                if *F.build != 0 { *F.num_remove = self.x as i16; }
+                self.index = 0;
+                return self.remove();
+            }
+            UPDATE_INV => {
+                let test = byte();
+                self.sc1 = mask(test);
+                self.sc2 = mask(test >> 4);
+                self.bit = 0;
+                return self.inventory();
+            }
+            MOD_NAME => {
+                q_strlcpy(F.mod_name, string(), 128);
+                if *F.mod_name != 0 { return ModName; }
+            }
+            SKY_BOX => { self.s = string(); if *self.s != 0 { return Sky; } }
+            FOG => return Fog,
+            _ => return Unknown,
+        }
+        Done
+    }
+
+    unsafe fn next(&mut self) -> Action {
+        let action = match self.resume {
+            Done => {
+                LastServerMessageSize = LastServerMessageSize.max(net_message.cursize);
+                self.cmd = -1;
+                self.clock = realtime - LAST_TIME;
+                return PacketStart;
+            }
+            PacketStart => {
+                if *F.shownet == 1 { LAST_TIME = realtime; }
+                *F.ground = 0;
+                MSG_BeginReading();
+                Done
+            }
+            Show => self.command(),
+            Signon if self.cmd == -2 => self.update(),
+            Skin => { field!(entity(self.num), lerpflags, i32) |= RESETANIM; self.update_pose() }
+            ScoreStart => self.score(),
+            FullStatics => self.spawn(false),
+            Static | StaticSound | BadStaticSound => self.barrier(),
+            Removed => self.remove(),
+            InventoryCount => self.inventory(),
+            FinishInfo => Done,
+            _ if self.cmd == svc::SERVER_INFO => self.server_info(),
+            _ => Done,
+        };
+        if action != Done { return action; }
+        loop {
+            if msg_badread != 0 { return BadRead; }
+            self.prev = self.cmd;
+            self.prev_pos = self.pos;
+            self.pos = msg_readcount;
+            self.cmd = byte();
+            if self.cmd < 0 { return End; }
+            if *F.shownet == 2 { return Show; }
+            let action = self.command();
+            if action != Done { return action; }
+        }
+    }
+}
+
+/// # Safety
+/// The C caller supplies a zeroed packet on first entry and resumes it
+/// only after completing the requested action. Single-threaded like MSG_*.
+#[no_mangle]
+pub unsafe extern "C" fn H2_ParseNext(packet: *mut Packet) -> Action {
+    let p = &mut *packet;
+    p.resume = p.next();
+    p.resume
+}

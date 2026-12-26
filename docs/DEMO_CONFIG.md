@@ -175,6 +175,6 @@ The HUD will be hidden during playback and automatically restored.
 - If both start and end configs don't exist, the system gracefully handles this
 - Settings are not archived—they reset when the engine restarts
 
-For more information, see `engine/hexen2/cl_demo.c` (the start/end config
+For more information, see `engine/rust/cl_demo_target.c` (the start/end config
 lookup), `engine/hexen2/sbar.c :: hide_hud`, and — for the playback bar
 documented above — `engine/h2shared/gl_screen.c :: SCR_DrawDemoBar()`.

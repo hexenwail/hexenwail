@@ -15,13 +15,10 @@
  * 3. Values QuakeC can produce that C cannot convert (NaN, out of range)
  *    come out defined.
  *
- * The send/parse sites live in TUs that cannot link without the engine, so
- * -- the bmodel_vbo_test.c pattern -- they are pinned against the source
- * text: the server sends at spawn and every frame, the client hands every
- * svc_updatestat to the Quake HUD and reads Quake's svc_intermission without
- * a payload only when the server said so, and the map change's texture
- * purge tells the HUD its art is gone (without that, e1m2 drew e1m1's dead
- * texture names).
+ * The client parser is exercised with real packets by check-rust-cl-parse-h2.
+ * Check the server send sites here (spawn and every frame), and that the
+ * map change's texture purge tells the HUD its art is gone (without that,
+ * e1m2 drew e1m1's dead texture names).
  *
  * Usage: ./quake_stats_test [engine source dir]
  */
@@ -234,7 +231,6 @@ static void TestSites (const char *dir)
 	char	*cmd = ReadSource (dir, "hexen2/host_cmd.c");
 	char	*dcmd = ReadSource (dir, "hexen2/server/host_cmd.c");
 	char	*signon = ReadSource (dir, "hexen2/host_signon.inc");
-	char	*parse = ReadSource (dir, "hexen2/cl_parse.c");
 	char	*sbar = ReadSource (dir, "hexen2/sbar.c");
 	char	*rmisc = ReadSource (dir, "hexen2/gl_rmisc.c");
 	char	*glscr = ReadSource (dir, "h2shared/gl_screen.c");
@@ -251,16 +247,12 @@ static void TestSites (const char *dir)
 	CHECK (Contains (cmd, NULL, "host_signon.inc") && Contains (dcmd, NULL, "host_signon.inc") &&
 	       Contains (signon, "STAT_MONSTERS", "SV_SpawnQuakeStats (host_client);"),
 	       "both H2 hosts send every stat at spawn");
-	CHECK (Contains (parse, "case svc_updatestat:", "SbarQ_StatChanged (i, old, cl.stats[i]);"),
-	       "the client tells the Quake HUD about each stat");
 	CHECK (Contains (sv, NULL, "progs == pr_qplayer_image"),
 	       "the Quake player on Hexen II's maps gets Quake's HUD too (#1174)");
 	CHECK (Contains (sv, "SV_QuakeField", "va(\"qc.%s\", name)"),
 	       "there, Quake's private fields are read under their qc. names");
 	CHECK (Contains (sv, "SV_WriteQuakeStats", "src.hexen2_world = (progs == pr_qplayer_image);"),
 	       "and the client is told the world is Hexen II's");
-	CHECK (Contains (parse, "case svc_finale:", "if (cl.stats[STAT_QUAKEHUD] != QHUD_QUAKE)"),
-	       "svc_finale only from Quake's world");
 	CHECK (Contains (glscr, "else if (cl.intermission &&", "SCR_DrawIntermission ();") &&
 	       Contains (swscr, "else if (cl.intermission)", "SCR_DrawIntermission ();") &&
 	       Contains (overlays, "static void SCR_DrawIntermission", "if (SbarQ_Screens ())\n\t\tSbarQ_IntermissionScreen ();\n\telse\n\t\tSB_IntermissionOverlay ();"),
@@ -268,8 +260,6 @@ static void TestSites (const char *dir)
 	CHECK (Contains (glscr, NULL, "if (!cl.intermission || SbarQ_Screens ())") &&
 	       Contains (swscr, NULL, "if (!cl.intermission || SbarQ_Screens ())"),
 	       "and no 3D view under it, as in Hexen II");
-	CHECK (Contains (parse, "case svc_intermission:", "if (cl.stats[STAT_QUAKEHUD] == QHUD_QUAKE)"),
-	       "Quake's payload-less svc_intermission only when the server said so");
 	CHECK (Contains (sbar, "int Sbar_Draw(void)", "if (SbarQ_Active ())\n\t\treturn SbarQ_Draw ();"),
 	       "Sbar_Draw hands over to the Quake HUD");
 	CHECK (Contains (rmisc, "void D_ClearOpenGLTextures", "SbarQ_TexturesPurged ();"),
@@ -282,7 +272,6 @@ static void TestSites (const char *dir)
 	free (cmd);
 	free (dcmd);
 	free (signon);
-	free (parse);
 	free (sbar);
 	free (rmisc);
 	free (glscr);

@@ -460,15 +460,8 @@ static void TestWiring (const char *dir)
 	}
 	if (model)
 	{
-		/* Cleared after the slot is claimed and BEFORE any loader runs: a
-		 * reset after the loaders would zero every measure just taken. */
-		Check(BodyOrder(model, "static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)",
-				"loadmodel = mod;", "mod->alias_warp.size = 0.0f;") &&
-		      BodyOrder(model, "static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)",
-				"mod->alias_warp.size = 0.0f;", "Mod_TryEnhancedModel (mod,") &&
-		      BodyOrder(model, "static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)",
-				"mod->alias_warp.size = 0.0f;", "Mod_LoadAliasModelNew (mod, buf);"),
-		      "Mod_LoadModel clears the measure before any loader (MD3/MD5 substitutes, evicted reloads)");
+		/* The model-load differential now observes size and flat at the
+		 * loader callback, including substitutions and evicted reloads. */
 		/* The call site's arguments, exactly: pose 0's xyz bytes, the pose
 		 * vertex index (not the ST index), and the header scale and origin
 		 * -- each of which TestMeasure shows changes the answer. */
@@ -481,12 +474,6 @@ static void TestWiring (const char *dir)
 			Check(BodyHas(model, sig, "hdr->scale, hdr->scale_origin, scratch);"),
 			      "the loader applies the header scale and origin");
 		}
-		Check(BodyOrder(model, "static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer)",
-				"Mod_ComputeAliasTriSize (mod, pheader);", "Hunk_FreeToLowMark (start);"),
-		      "Mod_LoadAliasModelNew measures before freeing the pose data");
-		Check(BodyOrder(model, "static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)",
-				"Mod_ComputeAliasTriSize (mod, pheader);", "Hunk_FreeToLowMark (start);"),
-		      "Mod_LoadAliasModel measures before freeing the pose data");
 		free(model);
 	}
 	if (qdef)

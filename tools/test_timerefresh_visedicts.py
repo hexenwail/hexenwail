@@ -32,7 +32,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-CL = "engine/hexen2/cl_main.c"
+CL = "engine/rust/cl_entities/tests/cl_main.c"  # check-rust-cl-entities.sh oracle
 CLH = "engine/hexen2/client.h"
 GLR = "engine/hexen2/gl_rmain.c"
 SWR = "engine/hexen2/r_main.c"

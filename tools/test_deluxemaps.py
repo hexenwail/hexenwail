@@ -54,7 +54,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-from test_bspx import base_bsp, block, Fail, ASAN_ENV  # noqa: E402
+from test_bspx import base_bsp, block, build_readers, TEXTURE, Fail, ASAN_ENV  # noqa: E402
 
 BSPXC = "engine/h2shared/bspx.c"
 BSPXH = "engine/h2shared/bspx.h"
@@ -73,7 +73,7 @@ RMAIN = "engine/hexen2/gl_rmain.c"
 RMISC = "engine/hexen2/gl_rmisc.c"
 USAGE = "USAGE.md"
 EXTENDED = ".github/workflows/extended.yml"
-FILES = (BSPXC, BSPXH, GLMOD, GLMODH, RSURF, MATERIAL, WORLDINC, SWORLD, SOPAQUE, UNIFC, SHADERC,
+FILES = (BSPXC, BSPXH, TEXTURE, GLMOD, GLMODH, RSURF, MATERIAL, WORLDINC, SWORLD, SOPAQUE, UNIFC, SHADERC,
          SHADERH, TEXBINDH, RMAIN, RMISC, USAGE, EXTENDED)
 
 SAN = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
@@ -115,9 +115,9 @@ LOADER_SHIM = r"""
 #include <stdlib.h>
 #include <string.h>
 #include "bspx.h"
+#include "cl_texture.h"
 typedef unsigned char byte;
 #define MAX_QPATH 64
-#define LittleLong(x) (x)
 typedef struct { char name[MAX_QPATH]; byte *lightdata; byte *deluxdata; unsigned int path_id; } qmodel_t;
 static qmodel_t	model, *loadmodel = &model;
 static bspx_t	mod_bspx;
@@ -397,7 +397,7 @@ def check_loader(cc, td, texts):
     src = LOADER_SHIM + block(g, "static void Mod_LoadDeluxemap (", GLMOD) + LOADER_DRIVER
     (Path(td) / "bspx.c").write_text(texts[BSPXC])
     (Path(td) / "bspx.h").write_text(texts[BSPXH])
-    exe = build(cc, td, "deluxe_loader", src, [str(Path(td) / "bspx.c")])
+    exe = build(cc, td, "deluxe_loader", src, [str(Path(td) / "bspx.c"), *build_readers(td, texts)])
     cases = loader_cases()
     inp = Path(td) / "loader.bin"
     inp.write_bytes(struct.pack("<I", len(cases)) + b"".join(loader_case_bytes(c) for _, c in cases))
@@ -690,9 +690,6 @@ def check_pins(texts):
     expect("if (!any || !lm_atlas_texture || lm_atlas_height <= 0)\n\t\treturn;" in bd,
            "LM_BuildDeluxemap: nothing to build for a map with no deluxemap")
 
-    g = texts[GLMOD]
-    expect("\tMod_LoadLighting (&header->lumps[LUMP_LIGHTING]);\n\tMod_LoadDeluxemap ();\n" in g,
-           "gl_model.c: the deluxemap is checked against the lighting just loaded")
     expect("byte\t\t*deluxdata;" in texts[GLMODH], "gl_model.h: qmodel_t has no deluxdata")
 
     sc, sh = texts[SHADERC], texts[SHADERH]
@@ -723,7 +720,7 @@ def check_pins(texts):
 # ---------------------------------------------------------------------------
 
 PARTS = [
-    ("loader", (BSPXC, BSPXH, GLMOD), check_loader),
+    ("loader", (BSPXC, BSPXH, GLMOD, TEXTURE), check_loader),
     ("atlas", (RSURF, GLMODH), check_atlas),
 ]
 
@@ -740,14 +737,13 @@ MUTANTS = [
     # gl_model.c Mod_LoadDeluxemap
     (GLMOD, "loader: .dlit first", '"%s.lux", "luxs/%s.lux", "%s.dlit"', '"%s.dlit", "luxs/%s.lux", "%s.lux"'),
     (GLMOD, "loader: luxs/ keeps the path", "			    i == 1 ? COM_SkipPath (base) : base);", "			    base);"),
-    (GLMOD, "loader: any size", "		else if (size - 8 != want)", "		else if (size - 8 < want)"),
+    (TEXTURE, "loader: any size", "(size - 8) as i64 != expected as i64 * 3",
+     "((size - 8) as i64) < expected as i64 * 3"),
     (GLMOD, "loader: white-lump size", "	want = mod_lightsamples * 3;", "	want = mod_lightsamples;"),
-    (GLMOD, "loader: header read on a short file", "		else if (size < 8 || memcmp (data, \"QLIT\", 4))",
-     "		else if (memcmp (data, \"QLIT\", 4))"),
-    (GLMOD, "loader: any magic", "		else if (size < 8 || memcmp (data, \"QLIT\", 4))", "		else if (size < 8)"),
-    (GLMOD, "loader: any version", "		else if (LittleLong (((int *) data)[1]) != 1)", "		else if (0)"),
-    (GLMOD, "loader: a lower gamedir counts", "		if (path_id < loadmodel->path_id)\n			Con_DPrintf (\"ignored %s from a gamedir with lower priority\\n\", name);",
-     "		if (0)\n			Con_DPrintf (\"ignored %s from a gamedir with lower priority\\n\", name);"),
+    (TEXTURE, "loader: short header accepted", "if size < 8 ||", "if size < 8 { return result; } else if"),
+    (TEXTURE, "loader: any magic", 'size < 8 || &*data.cast::<[u8; 4]>() != b"QLIT"', "size < 8"),
+    (TEXTURE, "loader: any version", "if result.version != 1", "if false"),
+    (TEXTURE, "loader: a lower gamedir counts", "if path < map_path", "if false"),
     (GLMOD, "loader: header kept", "			loadmodel->deluxdata = data + 8;", "			loadmodel->deluxdata = data;"),
     (GLMOD, "loader: rejected file kept on the hunk", "		Hunk_FreeToLowMark (mark);\n	}\n\n	lump", "	}\n\n	lump"),
     (GLMOD, "loader: lump any size", "	if (size != want)\n	{\n		Con_Printf (\"%s: BSPX LIGHTINGDIR",
@@ -756,7 +752,6 @@ MUTANTS = [
      "	if (mod_lightsamples <= 0)\n		return;"),
     (GLMOD, "loader: stale pointer survives", "	loadmodel->deluxdata = NULL;\n	if (!loadmodel->lightdata", "	if (!loadmodel->lightdata"),
     (GLMOD, "loader: a file stops the search", "		Hunk_FreeToLowMark (mark);\n	}\n\n	lump", "		Hunk_FreeToLowMark (mark);\n		return;\n	}\n\n	lump"),
-    (GLMOD, "wiring: loader not called", "\tMod_LoadDeluxemap ();\n\tMod_LoadPlanes", "\tMod_LoadPlanes"),
     # gl_rsurf.c LM_BuildDeluxemapBlock
     (RSURF, "atlas: no y flip", "			v[1] = (float) -sum[1];", "			v[1] = (float) sum[1];"),
     (RSURF, "atlas: x flipped", "			v[0] = (float) sum[0];", "			v[0] = (float) -sum[0];"),

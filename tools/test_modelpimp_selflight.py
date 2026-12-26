@@ -20,7 +20,7 @@ This lifts the production code verbatim and runs it against stubs:
     turn), the override table, the self-only list, R_ClearPimpOverrides,
     R_AddPimpSelfOnly, R_GetPimpSelfOnly, R_GetPimpOverride and
     R_GetPimpFlags;
-  - from engine/hexen2/cl_main.c, CL_AllocDlightAt, CL_AllocDlight,
+  - from the cl_entities differential oracle, CL_AllocDlightAt, CL_AllocDlight,
     CL_PimpCastLight, CL_PimpSelfLights, and the per-entity dlight block of
     CL_RelinkEntities (the visible path), so the dedupe and the "same light as
     a visible entity" checks run the real thing on both sides.
@@ -573,7 +573,7 @@ def check_client(cl_main, list_src, list_name, gl_model, client_h, pr_cmds, quak
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cl-main", default=ROOT / "engine/hexen2/cl_main.c", type=Path)
+    ap.add_argument("--cl-main", default=ROOT / "engine/rust/cl_entities/tests/cl_main.c", type=Path)
     ap.add_argument("--pr-cmds", default=ROOT / "engine/h2shared/pr_cmds.c", type=Path)
     ap.add_argument("--gl-rmain", default=ROOT / "engine/hexen2/gl_rmain.c", type=Path)
     ap.add_argument("--soft", default=ROOT / "engine/hexen2/r_soft_web.c", type=Path)

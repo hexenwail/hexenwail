@@ -25,8 +25,8 @@ file is a crash, not a silent pass.  On it:
 
 tools/bspx_tool.py's writer round-trips through the C reader.
 
-gl_model.c's Mod_FaceSamples, Mod_BlendColoredLight and Mod_LoadBSPXLighting
-are lifted out as written and run against stubs:
+gl_model.c's face and lighting loaders and model.c's software lighting loader
+are lifted out as written and run with their Rust readers:
 
   faces     a face lightmap is kept only while all of its styles' samples lie
             inside what was loaded; one sample over, a negative offset, an
@@ -37,10 +37,8 @@ are lifted out as written and run against stubs:
             as the .lit path did before it was lifted into a function; a wrong
             size is reported and falls through
 
-and the wiring is pinned: a .lit beside the map wins over the lump (FTEQW's
-order), the directory is found before the lighting is read and forgotten when
-the load ends, the software and server loaders make white light from the lump
-when the map has none, and every target compiles bspx.c.
+The sidecar cases also check that a .lit beside the map wins over the lump,
+and that stale, corrupt or lower-priority files fall through to it.
 
 Then every mutant in MUTANTS must fail one of them.
 
@@ -62,13 +60,16 @@ import bspx_tool  # noqa: E402
 
 BSPXC = "engine/h2shared/bspx.c"
 BSPXH = "engine/h2shared/bspx.h"
+BRUSH = "engine/rust/src/cl_content/brush.rs"
+BRUSHH = "engine/h2shared/cl_brush.h"
+TEXTURE = "engine/rust/src/cl_content/texture.rs"
 GLMOD = "engine/h2shared/gl_model.c"
 GLMODH = "engine/h2shared/gl_model.h"
 SWMOD = "engine/h2shared/model.c"
 SVMOD = "engine/h2shared/sv_model.c"
 CMAKE = "engine/CMakeLists.txt"
 USAGE = "USAGE.md"
-FILES = (BSPXC, BSPXH, GLMOD, GLMODH, SWMOD, SVMOD, CMAKE, USAGE)
+FILES = (BSPXC, BSPXH, BRUSH, BRUSHH, TEXTURE, GLMOD, GLMODH, SWMOD, SVMOD, CMAKE, USAGE)
 
 
 class Fail(Exception):
@@ -81,6 +82,36 @@ ASAN_ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
 
 def read(rel):
     return (ROOT / rel).read_text()
+
+def brush_lighting_api(header):
+    start = header.index("typedef struct {\n\tconst mvertex_t *vertices;")
+    return header[start:header.index("extern int CL_BrushPlan", start)]
+
+
+
+def build_readers(td, texts):
+    """Compile the actual readers, including any Rust mutant, once per change."""
+    parts = []
+    for rel in (TEXTURE, BRUSH):
+        if rel in texts:
+            parts.append("mod %s {\n%s\n}\n" % (Path(rel).stem, texts[rel]))
+    src = Path(td) / "readers.rs"
+    archive = Path(td) / "libreaders.a"
+    code = """#![no_std]
+extern "C" { fn abort() -> !; }
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! { unsafe { abort() } }
+#[no_mangle]
+pub extern "C" fn rust_eh_personality() {}
+""" + "".join(parts)
+    if not archive.exists() or src.read_text() != code:
+        src.write_text(code)
+        r = subprocess.run(["rustc", "--edition=2021", "--crate-type=staticlib", "-Cpanic=abort",
+                            "-Copt-level=1", src, "-o", archive], capture_output=True, text=True)
+        if r.returncode:
+            archive.unlink(missing_ok=True)
+            raise Fail("does not build: Rust readers:\n" + r.stderr[-2000:])
+    return ["-I", ROOT / "engine/h2shared", archive, "-Wl,--gc-sections"]
 
 
 def block(text, sig, where):
@@ -389,11 +420,13 @@ def check_parser(drv):
 
 GL_SHIM = r"""
 #include <math.h>
+#include <stdint.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "bspx.h"
+#include "cl_texture.h"
 typedef unsigned char byte;
 typedef int qboolean;
 #define true 1
@@ -405,7 +438,7 @@ typedef int qboolean;
 typedef struct { int fileofs, filelen; } lump_t;
 @MSURFLM@
 typedef struct { int extents[2]; byte styles[MAXLIGHTMAPS]; const msurflm_t *lm; } msurface_t;
-typedef struct { char name[MAX_QPATH]; byte *lightdata; qboolean haslit; } qmodel_t;
+typedef struct { char name[MAX_QPATH]; byte *lightdata; qboolean haslit; unsigned path_id; } qmodel_t;
 static struct { int integer; } gl_coloredlight;
 static qmodel_t	model, *loadmodel = &model;
 static byte	*mod_base;
@@ -422,6 +455,26 @@ static void Con_Printf (const char *fmt, ...)
 #define Con_DPrintf(...) ((void)0)
 #define Con_Diagf(...) ((void)0)
 static void *Hunk_AllocName (long size, const char *name) { (void) name; return calloc (1, size + 1); }
+static qmodel_t *mod_texture_world = &model;
+static int gl_coloredstatic;
+static byte *sidecar;
+static unsigned sidecar_path;
+static long fs_filesize;
+static int freed;
+#define GL_SetupLightmapFmt() ((void)0)
+#define Cvar_Set(...) ((void)0)
+#define Con_Tracef(...) ((void)0)
+#define Sys_Error(...) abort()
+#define q_strlcpy(d,s,n) snprintf(d, n, "%s", s)
+#define q_strlcat(d,s,n) strncat(d, s, n - strlen(d) - 1)
+#define COM_StripExtension(in,out,n) ((void)0)
+#define Hunk_LowMark() 0
+#define Hunk_FreeToLowMark(mark) (freed++)
+static byte *FS_LoadHunkFile (const char *name, unsigned *path)
+{
+	*path = sidecar_path;
+	return strcmp (name, "maps/test.lit") ? NULL : sidecar;
+}
 """
 
 GL_DRIVER = r"""
@@ -429,7 +482,7 @@ static int	fails;
 #define CHECK(c, ...) do { if (!(c)) { printf ("FAIL: " __VA_ARGS__); printf ("\n"); fails++; } } while (0)
 
 /* the .lit path's blend, as it read before it was lifted out of
- * Mod_LoadLighting (the oracle for Mod_BlendColoredLight) */
+ * Mod_LoadLighting (the oracle for CL_LightBlend) */
 static void OldBlend (byte *data, const byte *white, long filelen)
 {
 	int	min_light = 8;
@@ -501,7 +554,8 @@ static qboolean load (int coloured, int monolen, const byte *mono, int rgblen, c
 	loadmodel->haslit = false;
 	mod_lightsamples = 0;
 	printed[0] = 0;
-	return Mod_LoadBSPXLighting (l);
+	Mod_LoadLighting (l);
+	return loadmodel->haslit || (!monolen && loadmodel->lightdata != NULL);
 }
 
 int main (void)
@@ -516,6 +570,8 @@ int main (void)
 	for (i = 0; i < 900; i++)
 		rgb[i] = (rand () % 3) ? rand () & 255 : 0;
 
+	strcpy (model.name, "maps/test");
+	model.path_id = 2;
 	/* light */
 	CHECK (load (1, 300, mono, 900, rgb, &l), "coloured 1 refused a good lump");
 	CHECK (loadmodel->lightdata && !memcmp (loadmodel->lightdata, rgb, 900), "coloured 1 did not copy the lump");
@@ -523,8 +579,12 @@ int main (void)
 	CHECK (mod_lightsamples == 300, "coloured 1 left %ld samples", mod_lightsamples);
 	CHECK (load (1, 0, mono, 900, rgb, &l) && mod_lightsamples == 300, "coloured 1 with no white lump");
 
-	CHECK (!load (0, 300, mono, 900, rgb, &l) && !loadmodel->lightdata && !loadmodel->haslit,
+	CHECK (!load (0, 300, mono, 900, rgb, &l) && !loadmodel->haslit && mod_lightsamples == 300,
 	       "coloured 0 must keep the map's own white lump");
+	for (i = 0; i < 300; i++)
+		CHECK (!memcmp (loadmodel->lightdata + 3*i, (byte[]){mono[i],mono[i],mono[i]}, 3), "white sample %d", i);
+	Mod_LoadSoftwareLighting (&l);
+	CHECK (mod_lightsamples == 300 && !memcmp (loadmodel->lightdata, mono, 300), "software replaced native white");
 	CHECK (load (0, 0, mono, 900, rgb, &l), "coloured 0 with no white lump refused the lump");
 	for (i = c = 0; i < 300; i++)
 	{
@@ -535,6 +595,11 @@ int main (void)
 	CHECK (!c, "coloured 0 with no white lump: %d samples are not the largest channel, grey", c);
 	CHECK (!loadmodel->haslit, "grey light marked the map lit");
 	CHECK (mod_lightsamples == 300, "grey light left %ld samples", mod_lightsamples);
+	Mod_LoadSoftwareLighting (&l);
+	CHECK (mod_lightsamples == 300 && loadmodel->lightdata, "software lost RGB sample count");
+	for (i = 0; i < 300; i++)
+		CHECK (loadmodel->lightdata[i] == q_max (rgb[3*i], q_max (rgb[3*i+1], rgb[3*i+2])),
+		       "software RGB sample %d", i);
 
 	CHECK (load (2, 300, mono, 900, rgb, &l), "coloured 2 refused a good lump");
 	memcpy (expect + 8, rgb, 900);
@@ -544,9 +609,34 @@ int main (void)
 	CHECK (load (2, 0, mono, 900, rgb, &l) && !memcmp (loadmodel->lightdata, rgb, 900),
 	       "coloured 2 with no white lump has nothing to blend with");
 
-	CHECK (!load (1, 300, mono, 897, rgb, &l) && !loadmodel->lightdata, "a short lump was taken");
+	CHECK (!load (1, 300, mono, 897, rgb, &l) && mod_lightsamples == 300 &&
+	       loadmodel->lightdata[0] == mono[0], "short lump did not fall back to white");
 	CHECK (strstr (printed, "RGBLIGHTING is 897 bytes, not 900"), "a short lump was not reported: \"%s\"", printed);
 	CHECK (!load (1, 0, mono, 899, rgb, &l) && !loadmodel->lightdata, "a lump of no whole samples was taken");
+
+	{
+		byte lit[] = {'Q','L','I','T',1,0,0,0, 12,34,56, 23,45,67};
+		sidecar = lit;
+		sidecar_path = 2;
+		fs_filesize = sizeof(lit);
+		CHECK (load (1, 2, mono, 6, rgb, &l) && loadmodel->lightdata == lit+8 && mod_lightsamples == 2,
+		       ".lit lost to BSPX");
+		CHECK (load (2, 0, mono, 6, rgb, &l) && loadmodel->lightdata == lit+8 && mod_lightsamples == 2,
+		       "colour-only .lit lost");
+		memcpy (expect, lit, sizeof(lit));
+		OldBlend (expect, mono, 2);
+		CHECK (load (2, 2, mono, 6, rgb, &l) && mod_lightsamples == 2 &&
+		       !memcmp (loadmodel->lightdata, expect + 8, 6), ".lit blend");
+		for (i = 0; i < 4; i++)
+		{
+			sidecar_path = i == 0 ? 1 : 2;
+			fs_filesize = i == 1 ? 7 : (i == 2 ? 11 : sizeof(lit));
+			lit[4] = i == 3 ? 2 : 1;
+			CHECK (load (1, 2, mono, 6, rgb, &l) && !memcmp (loadmodel->lightdata, rgb, 6)
+			       && mod_lightsamples == 2 && freed == i+1, "rejected .lit %d did not fall through", i);
+		}
+		sidecar = NULL;
+	}
 
 	{
 		/* Little-endian RGB9E5: 1, 1/2, 1/4; a rounding tie and
@@ -578,7 +668,7 @@ int main (void)
 		for (i = 0; i < 768; i++)
 			a[i] = rand () & 255;
 		memcpy (b + 8, a, 768);
-		Mod_BlendColoredLight (a, w, 256);
+		CL_LightBlend (a, w, 256);
 		OldBlend (b, w, 256);
 		CHECK (!memcmp (a, b + 8, 768), "blend round %d differs from the .lit path's loop", c);
 	}
@@ -586,7 +676,7 @@ int main (void)
 	/* faces */
 	{
 		static byte	data[3000];
-		msurface_t	s;
+		msurface_t	s = {0};
 		loadmodel->lightdata = data;
 		mod_lightsamples = 1000;
 		s.extents[0] = 16 * 9;		/* 10 wide */
@@ -619,9 +709,13 @@ int main (void)
 
 def check_gl(cc, td, texts):
     g = texts[GLMOD]
-    parts = [block(g, "static byte *Mod_FaceSamples (", GLMOD),
-             block(g, "static void Mod_BlendColoredLight (", GLMOD),
-             block(g, "static qboolean Mod_LoadBSPXLighting (", GLMOD)]
+    header = texts[BRUSHH]
+    parts = [re.search(r"extern int CL_BrushSamples [^;]+;", header).group(),
+             block(header, "static byte *Mod_FaceSamples (", BRUSHH),
+             block(g, "static void Mod_LoadMapLighting (", GLMOD),
+             block(g, "static void Mod_LoadLighting (", GLMOD),
+             block(texts[SWMOD], "static void Mod_LoadLighting (", SWMOD).replace(
+                 "Mod_LoadLighting", "Mod_LoadSoftwareLighting")]
     src = Path(td) / "glmod.c"
     h = texts[GLMODH]
     lm = h[h.index("typedef struct msurflm_s"):h.index("typedef struct msurface_s")]
@@ -631,7 +725,8 @@ def check_gl(cc, td, texts):
     bx.write_text(texts[BSPXC])
     (Path(td) / "bspx.h").write_text(texts[BSPXH])
     r = subprocess.run([cc, "-std=gnu11", "-O1", "-w", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-                        "-I", td, "-o", str(exe), str(src), str(bx), "-lm"], capture_output=True, text=True)
+                        "-I", td, "-o", str(exe), str(src), str(bx), *build_readers(td, texts), "-lm"],
+                       capture_output=True, text=True)
     if r.returncode:
         raise Fail("does not build: gl_model.c pieces:\n" + r.stderr[-2000:])
     r = subprocess.run([str(exe)], capture_output=True, text=True, env=ASAN_ENV)
@@ -640,39 +735,15 @@ def check_gl(cc, td, texts):
 
 
 def check_pins(texts):
-    g = texts[GLMOD]
-    ll = block(g, "static void Mod_LoadLighting (", GLMOD)
-    lit = ll.find('".lit"')
-    internal = ll.find("  _load_internal:\n\tif (Mod_LoadBSPXLighting (l))\n\t\treturn;")
-    expect(lit > 0 and internal > lit, "gl_model.c: the lump must be read only once no .lit loaded "
-                                       "(after _load_internal:)")
-    for ret in ("mod_lightsamples = (litsize - 8) / 3;", "mod_lightsamples = l->filelen;"):
-        expect(ret in ll, "gl_model.c: Mod_LoadLighting does not set `%s`" % ret)
-    expect(ll.count("mod_lightsamples = (litsize - 8) / 3;") == 2 and ll.count("mod_lightsamples = l->filelen;") == 2,
-           "gl_model.c: every Mod_LoadLighting exit must set mod_lightsamples")
-    expect("Mod_BlendColoredLight (data + 8, mod_base + l->fileofs, l->filelen);" in ll,
-           "gl_model.c: the .lit blend must go through Mod_BlendColoredLight")
-    expect("litsize < 8 ||" in ll, "gl_model.c: a .lit shorter than its header must be refused")
-    bm = block(g, "static void Mod_LoadBrushModel (", GLMOD)
-    setup = bm.find("Mod_SetupBSPX (mod, buffer, filesize, header);")
-    light = bm.find("Mod_LoadLighting (&header->lumps[LUMP_LIGHTING]);")
-    swap = bm.find("is outside the file")
-    expect(0 < swap < setup < light, "gl_model.c: BSPX must be set up after the lump checks, before the lighting")
-    expect("\tmemset (&mod_bspx, 0, sizeof(mod_bspx));" in bm[bm.rindex("Mod_LoadLighting"):],
-           "gl_model.c: the directory must be forgotten when the load ends")
-    fl = block(g, "static void Mod_FaceLighting (", GLMOD)
-    expect(fl.count("s->samples = Mod_FaceSamples (s, ") == 3,
-           "gl_model.c: every face's samples must go through Mod_FaceSamples")
-    for rel in (SWMOD, SVMOD):
-        t = texts[rel]
-        ml = block(t, "static void Mod_LoadLighting (", rel)
-        expect("BSPX_RGBLighting (&mod_bspx, 0, &rgb);" in ml and "BSPX_RGBToMono (rgb, loadmodel->lightdata, n);" in ml,
-               "%s: no white light made from RGBLIGHTING when the map has none" % rel)
-        bm = block(t, "static void Mod_LoadBrushModel (", rel)
-        expect(0 < bm.find("\tif (BSPX_Setup (&mod_bspx, buffer, filesize,") < bm.find("Mod_LoadLighting (&header"),
-               "%s: BSPX must be set up before the lighting" % rel)
-        expect(bm.rstrip("}\n\t ").endswith("memset (&mod_bspx, 0, sizeof(mod_bspx));"),
-               "%s: the directory must be forgotten when the load ends" % rel)
+    t = texts[SVMOD]
+    ml = block(t, "static void Mod_LoadLighting (", SVMOD)
+    expect("BSPX_RGBLighting (&mod_bspx, 0, &rgb);" in ml and "BSPX_RGBToMono (rgb, loadmodel->lightdata, n);" in ml,
+           "%s: no white light made from RGBLIGHTING when the map has none" % SVMOD)
+    bm = block(t, "static void Mod_LoadBrushModel (", SVMOD)
+    expect(0 < bm.find("\tif (BSPX_Setup (&mod_bspx, buffer, filesize,") < bm.find("Mod_LoadLighting (&header"),
+           "%s: BSPX must be set up before the lighting" % SVMOD)
+    expect(bm.rstrip("}\n\t ").endswith("memset (&mod_bspx, 0, sizeof(mod_bspx));"),
+           "%s: the directory must be forgotten when the load ends" % SVMOD)
     cm = texts[CMAKE]
     common = cm[cm.index("set(COMMON_SOURCES"):]
     common = common[:common.index("\n)")]
@@ -732,28 +803,23 @@ MUTANTS = [
     (BSPXC, "rgb: no white lump refused", "	if (monolen > 0 ? size != monolen * 3 : size % 3)",
      "	if (size != monolen * 3)"),
     (BSPXC, "mono: average", "		if (rgb[2] > m)\n			m = rgb[2];\n", ""),
-    (GLMOD, "faces: no bound", "	if (lightofs < 0 || lightofs > mod_lightsamples || size > mod_lightsamples - lightofs)",
-     "	if (lightofs < 0)"),
-    (GLMOD, "faces: one style", "	size = (long long)SURF_LMWIDTH (s) * SURF_LMHEIGHT (s) * maps;",
-     "	size = (long long)SURF_LMWIDTH (s) * SURF_LMHEIGHT (s);"),
-    (GLMOD, "faces: 32-bit size", "	size = (long long)SURF_LMWIDTH (s) * SURF_LMHEIGHT (s) * maps;",
-     "	size = (int)(SURF_LMWIDTH (s) * SURF_LMHEIGHT (s) * maps);"),
-    (GLMOD, "faces: styles past 255", "	for (maps = 0; maps < MAXLIGHTMAPS && s->styles[maps] != 255; maps++)",
-     "	for (maps = 0; maps < MAXLIGHTMAPS && s->styles[maps] != 255 + 1; maps++)"),
-    (GLMOD, "light: white kept despite colour", "	if (!gl_coloredlight.integer && l->filelen)\n		return false;\n", ""),
-    (GLMOD, "light: grey from the average",
-     "			out[0] = out[1] = out[2] = mono[i];", "			out[0] = out[1] = out[2] = (rgb[3*i] + rgb[3*i+1] + rgb[3*i+2]) / 3;"),
-    (GLMOD, "light: not marked lit", "	memcpy (loadmodel->lightdata, rgb, n * 3);\n	loadmodel->haslit = true;",
-     "	memcpy (loadmodel->lightdata, rgb, n * 3);"),
-    (GLMOD, "light: no blend", "	if (gl_coloredlight.integer == 2 && l->filelen)", "	if (0)"),
-    (GLMOD, "light: wrong size taken", "	if (n < 0)\n	{", "	if (n < 0 && 0)\n	{"),
-    (GLMOD, "blend: ceil dropped", "		rgb[0] = (byte) q_min (q_max(ceil(r*l2lc), min_light), 255);",
-     "		rgb[0] = (byte) q_min (q_max(r*l2lc, min_light), 255);"),
-    (GLMOD, "wiring: BSPX before .lit", "  _load_internal:\n	if (Mod_LoadBSPXLighting (l))\n		return;\n",
-     "  _load_internal:\n"),
-    (GLMOD, "wiring: directory kept", "	/* The directory points into the load buffer, which the caller frees. */\n	memset (&mod_bspx, 0, sizeof(mod_bspx));\n",
-     "	/* The directory points into the load buffer, which the caller frees. */\n"),
-    (SWMOD, "software: no white from RGB", "BSPX_RGBToMono (rgb, loadmodel->lightdata, n);", "(void)rgb;"),
+    (BRUSH, "faces: no bound", "offset >= 0 && offset <= samples as i64 && size <= (samples as i64 - offset) as u64",
+     "offset >= 0"),
+    (BRUSH, "faces: one style", "width as u64 * height as u64 * maps", "width as u64 * height as u64"),
+    (BRUSH, "faces: 32-bit size", "width as u64 * height as u64 * maps",
+     "(width as u64 * height as u64 * maps) as u32 as u64"),
+    (BRUSH, "faces: styles past 255", "take_while(|&&s| s != 255)", "take_while(|_| true)"),
+    (TEXTURE, "light: replace native white", "n > 0 && (mode != 0 || mono == 0)", "n > 0"),
+    (TEXTURE, "light: grey from red only", "BSPX_RGBToMono(plan.data, dest, samples as c_long);",
+     "for i in 0..samples { dest.add(i).write(*plan.data.add(3*i)); }"),
+    (GLMOD, "light: not marked lit", "loadmodel->haslit = plan.color;", "loadmodel->haslit = false;"),
+    (TEXTURE, "light: no blend", "plan.blend = (mode == 2 && mono != 0) as c_int;", "plan.blend = 0;"),
+    (TEXTURE, "light: wrong size silent", "plan.bad_rgb = (n < 0) as c_int;", "plan.bad_rgb = 0;"),
+    (TEXTURE, "blend: ceil dropped", "floor.saturating_add((x > floor as f32) as u8)", "floor"),
+    (GLMOD, "light: BSPX before .lit", "if (data == NULL)\n\t\t\tgoto _load_internal;",
+     "if (data != NULL || !data)\n\t\t\tgoto _load_internal;"),
+    (SWMOD, "software: no white from RGB", "CL_LightRead (&plan, l->filelen ? mod_base + l->fileofs : NULL, loadmodel->lightdata);",
+     "if (l->filelen) CL_LightRead (&plan, mod_base + l->fileofs, loadmodel->lightdata);"),
     (SVMOD, "server: no setup", "	if (BSPX_Setup (&mod_bspx, buffer, filesize, (const int *) header->lumps,",
      "	if (0 && BSPX_Setup (&mod_bspx, buffer, filesize, (const int *) header->lumps,"),
     (CMAKE, "cmake: hwsv without bspx.c", "        ${COMMONDIR}/sv_model.c\n        ${COMMONDIR}/bspx.c\n",
