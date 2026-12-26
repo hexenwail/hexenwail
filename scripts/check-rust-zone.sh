@@ -3,27 +3,9 @@
 #
 # check-rust-zone.sh -- gate for the Rust port of engine/h2shared/zone.c.
 #
-# The differential half builds the C original with every exported name renamed,
-# links it beside the Rust module, and compares the two byte for byte after
-# every call -- and it does that twice, because zone.c has two variants.  In the
-# client arm (-DGLQUAKE) the main zone defaults to 2 MB, a 256 KB secondary zone
-# exists and the cache API is compiled in; in the SERVERONLY arm the default is
-# 1 MB and both of those are gone.  The consolidated Rust archive is one object
-# linked into all three engine targets, so the difference is carried by
-# engine/rust/zone_target.c -- the per-target shim decided on #233 -- compiled
-# here with each arm's defines, exactly as the engine compiles it.  Two arms,
-# one implementation, each matching the C it was built against: that is the
-# claim this gate exists to keep true.
-#
-# What is compared is *where things landed*, not what was returned.  zone.c
-# keeps its whole structure inside the caller's buffer, so the harness gives
-# both implementations the same static buffer (same address in both child
-# processes, so the absolute pointers compare equal), and records the CRC of the
-# buffer, the two ends verbatim, the hunk marks, the cache_user_t values, the
-# commands registered and every diagnostic.  Zone name pointers -- the C's
-# static "MAINZONE" and the Rust module's own -- fall outside the buffer and are
-# normalised to zero; the name *contents* are still compared, because every hunk
-# header carries a copy of its allocation name.
+# Each test executable links the production target shim with the same defines
+# as its engine target. Both replay the Rust allocator against frozen zone.c
+# records; the C original runs separately to audit the fixtures and benchmark.
 #
 # The benchmark is required by #61's quality gates (the first hot-path port) and
 # by #288: the same operation mix is timed for both implementations and the
@@ -40,8 +22,7 @@ mkdir -p "$work"
 # shellcheck source=scripts/lib/rust-gate.sh
 . "$root/scripts/lib/rust-gate.sh"
 
-# The exported surface, and the struct-layout accessors the harness and
-# engine/rust/tests/abi_layout.c call.
+# The exported surface and the struct-layout accessors used by abi_layout.c.
 symbols=(
 	Memory_Init Z_Free Z_Malloc Z_Strdup
 	Hunk_Alloc Hunk_AllocName Hunk_HighAllocName Hunk_Strdup Hunk_TempAlloc
@@ -68,7 +49,7 @@ accessors=(
 	QuakeParmsC_offsetof_memsize QuakeParmsC_offsetof_errstate
 )
 
-for tool in cc cargo cmake nm; do
+for tool in cc ar cargo cmake nm timeout; do
 	command -v "$tool" >/dev/null || {
 		echo "error: $tool not on PATH -- run this inside 'nix develop'" >&2
 		exit 2
@@ -81,68 +62,43 @@ done
 # is a little slower is acceptable.  See the measured numbers in the output.
 BENCH_BUDGET_RATIO="2.0"
 
-echo "== 1. build the crate with zone alone, for the differential harness =="
-cargo build --release --offline \
-	--manifest-path "$crate/Cargo.toml" \
-	--features zone
+tests="$crate/zone/tests"
+echo "== 1. audit both allocator fixtures against zone.c =="
+bash "$tests/gen_fixtures.sh" --check
 
 echo
-echo "== 2. differential harness: both variants, the C original and Rust =="
-diff_log="$work/diff.log"
-set +e
-RUST_LIB="$crate/target/release/libengine_rs.a" \
-	OUT="$work/diff" \
-	bash "$crate/zone/tests/run_diff_harness.sh" >"$diff_log" 2>&1
-harness_status=$?
-set -e
-grep -E 'RESULT:|checked |differential harness|benchmark:|^  (C|Rust) +:|ratio Rust/C' "$diff_log" || true
-if [ "$harness_status" -ne 0 ]; then
-	echo "FAIL: differential harness exited $harness_status" >&2
-	tail -40 "$diff_log" >&2
-	exit 1
-fi
-
-# Each arm's summary line carries its case count and the trace bytes compared.
-# RESULT alone would still pass if a case list were cut down to nothing, so both
-# are floored rather than pinned, one decimal place below what the harness
-# produces today.
-# Observed today: client 8 cases / 49575 bytes; SERVERONLY 6 cases / 27198 bytes.
-# The last summary line belongs to the SERVERONLY arm (it runs second); the one
-# before it is the client arm's.
-client_line=$(grep -E '^checked [0-9]+ expectations, [0-9]+ failures, [0-9]+ cases, [0-9]+ trace bytes$' "$diff_log" | head -1 || true)
-server_line=$(grep -E '^checked [0-9]+ expectations, [0-9]+ failures, [0-9]+ cases, [0-9]+ trace bytes$' "$diff_log" | tail -1 || true)
-for pair in "client:$client_line:6:30000" "serveronly:$server_line:5:20000"; do
-	arm=${pair%%:*}
-	rest=${pair#*:}
-	line=$(printf '%s' "$rest" | cut -d: -f1)
-	mincases=$(printf '%s' "$rest" | cut -d: -f2)
-	minbytes=$(printf '%s' "$rest" | cut -d: -f3)
-	if [ -z "$line" ]; then
-		echo "FAIL: no summary line for the $arm arm" >&2
-		cat "$diff_log" >&2
-		exit 1
-	fi
-	cases=$(printf '%s\n' "$line" | grep -oE '[0-9]+' | sed -n 3p)
-	bytes=$(printf '%s\n' "$line" | grep -oE '[0-9]+' | sed -n 4p)
-	[ "$cases" -ge "$mincases" ] || {
-		echo "FAIL: the $arm arm ran $cases cases, below the $mincases floor" >&2
-		exit 1
-	}
-	[ "$bytes" -ge "$minbytes" ] || {
-		echo "FAIL: the $arm arm compared $bytes trace bytes, below the $minbytes floor" >&2
-		exit 1
-	}
-	echo "  $arm arm: $cases cases, $bytes trace bytes compared"
+echo "== 2. replay client and SERVERONLY snapshots and allocator properties =="
+# A bad rover or LRU link can loop forever. Bound execution, not compilation.
+for arm in client serveronly; do
+	log="$work/$arm.log"
+	cargo test --release --offline --manifest-path "$crate/zone/Cargo.toml" \
+		--test "$arm" --config "target.'cfg(unix)'.runner=['timeout','-k','5','${HARNESS_TIMEOUT:-120}']" \
+		2>&1 | tee "$log"
+	for test in fixtures allocation_properties; do
+		grep -Fxq "test replay::$test ... ok" "$log" || {
+			echo "FAIL: missing $arm $test" >&2; exit 1
+		}
+	done
+	records=$(grep -c ' | ' "$tests/fixtures/$arm.txt")
+	floor=51
+	if [[ $arm == client ]]; then floor=89; fi
+	(( records >= floor )) || { echo "FAIL: $arm only has $records records" >&2; exit 1; }
+	echo "  $arm: $records snapshots"
 done
 
 echo
 echo "== 3. benchmark against the C original (budget: Rust <= ${BENCH_BUDGET_RATIO}x C) =="
-mean_ratio=$(grep -E '^  ratio Rust/C:' "$diff_log" | awk '{print $3}' | tail -1)
-if [ -z "$mean_ratio" ]; then
-	echo "FAIL: the harness printed no benchmark ratio" >&2
-	tail -20 "$diff_log" >&2
-	exit 1
-fi
+cargo build --release --offline --manifest-path "$crate/Cargo.toml" --features zone
+bench=(-O1 -Wall -DGLQUAKE -I"$root/engine/hexen2" -I"$root/engine/h2shared" \
+	-I"$root/common" "$tests/bench.c" "$root/common/strlcpy.c")
+cc "${bench[@]}" "$root/engine/h2shared/zone.c" -o "$work/bench-c"
+cc "${bench[@]}" "$crate/zone_target.c" \
+	"${CARGO_TARGET_DIR:-$crate/target}/release/libengine_rs.a" -lm -o "$work/bench-rust"
+tc=$(timeout -k 5 "${HARNESS_TIMEOUT:-120}" "$work/bench-c")
+tr=$(timeout -k 5 "${HARNESS_TIMEOUT:-120}" "$work/bench-rust")
+echo "  2000000 iterations of Z_Malloc/Z_Free, low hunk alloc/free and temp alloc"
+echo "  C: ${tc}s; Rust: ${tr}s"
+mean_ratio=$(awk -v c="$tc" -v r="$tr" 'BEGIN {if (c <= 0 || r <= 0) exit 1; printf "%.3f", r/c}')
 if awk "BEGIN{exit !($mean_ratio > $BENCH_BUDGET_RATIO)}"; then
 	echo "FAIL: Rust is ${mean_ratio}x the C original, over the ${BENCH_BUDGET_RATIO}x budget" >&2
 	exit 1
@@ -193,7 +149,5 @@ shim=$(find "$engine_build" -name 'zone_target.c.o' | wc -l)
 }
 
 echo
-echo "PASS: Rust zone -- both zone.c variants agree with the Rust module byte for"
-echo "      byte across the hunk, the zone allocator, the cache and the"
-echo "      diagnostics; the per-target shim answers correctly in each; all three"
-echo "      targets link exactly one definition; the benchmark is within budget."
+echo "PASS: Rust zone -- both allocator fixtures and property sweeps passed;"
+echo "      all three targets link exactly one definition; benchmark within budget."

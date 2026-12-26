@@ -3,39 +3,19 @@
 #
 # check-rust-cmd.sh -- gate for the Rust port of engine/h2shared/cmd.c.
 #
-# The differential half compiles the C original with every exported name
-# renamed and runs it beside the Rust module in one binary, comparing the two
-# byte for byte after every call.  cmd.c really does differ per target, so it
-# runs four arms -- client (-DGLQUAKE), client without sound (-DGLQUAKE
-# -D_NO_SOUND, where the music-type engine defaults drop out, #786), SERVERONLY
-# (-DSERVERONLY) and hwsv (-DH2W -DSERVERONLY) -- with engine/rust/cmd_target.c compiled with the same
-# defines as the C it is compared against, and compares the arms where the
-# variants must agree before comparing either with Rust.
-#
-# The harness records what the public API exposes and what the hunk does: the
-# tokenizer's argc/argv and each token's offset in the zone, the hunk low mark
-# (where the registry's nodes and the command buffer's storage come from), the
-# cvar list Cmd_Init registers into, Cmd_Exists / Cmd_CheckCommand /
-# Cmd_AliasExists over a fixed probe list, and every diagnostic.  Each case runs
-# in a child process per implementation, because the registry and alias table
-# are static in both with no exported global to reset.
-#
-# There is deliberately no --engine smoke arm: driving a console session through
-# a headless engine diff would need a C-only reference binary built from a
-# revision that still had the per-port switches, and the two arms already cover
-# command execution, aliasing and dispatch against the C implementation.  Phase
-# 6's cvar and zone gates are in the same position.  The PWA job's boot smoke
-# and the three-target build below carry the end-to-end load instead.
+# Re-derive all four command scripts from cmd.c and replay the frozen records
+# in private Cargo tests with the actual client, nosound, h2ded and hwsv
+# predicates. Each case starts in a new process: the registry and aliases have
+# process lifetimes. Check callback cancellation and host disposition separately
+# because only the checked Rust entry points can return a VM failure.
 #
 # Requires cc, cargo/rustc, cmake and nm -- run inside `nix develop`.
-#
-# SPDX-License-Identifier: GPL-2.0-or-later
 
 set -euo pipefail
 
 for arg in "$@"; do
 	case "$arg" in
-		-h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+		-h|--help) sed -n '2,/^# Requires/p' "$0"; exit 0 ;;
 		*) echo "unknown argument: $arg (try --help)" >&2; exit 2 ;;
 	esac
 done
@@ -48,7 +28,7 @@ mkdir -p "$work"
 . "$root/scripts/lib/rust-gate.sh"
 
 # The exported surface, in cmd.h order, and the per-target predicates
-# engine/rust/cmd_target.c adds, and the layout accessors the harness and
+# engine/rust/cmd_target.c adds, and the layout accessors the replay and
 # engine/rust/tests/abi_layout.c call.
 symbols=(
 	Cbuf_Init Cbuf_Clear Cbuf_AddText Cbuf_InsertText Cbuf_Execute
@@ -78,64 +58,35 @@ for tool in cc cargo cmake nm; do
 	}
 done
 
-echo "== 1. build the crate with cmd, sizebuf and zone, for the harness =="
-# sizebuf and zone are the substrate both arms call: the C arm's SZ_* and Z_*
-# resolve to the same Rust implementations, so the comparison isolates cmd.c.
+echo "== 1. build the crate with command, allocator and callback dependencies =="
 cargo build --release --offline \
 	--manifest-path "$crate/Cargo.toml" \
 	--features cmd,sizebuf,zone,msg_io,vm_callbacks,host_save
 
 echo
-echo "== 2. differential harness: four arms, the C original and Rust =="
-diff_log="$work/diff.log"
-set +e
-VM_CALLBACKS=1 RUST_LIB="$crate/target/release/libengine_rs.a" \
-	OUT="$work/diff" \
-	bash "$crate/cmd/tests/run_diff_harness.sh" >"$diff_log" 2>&1
-harness_status=$?
-set -e
-grep -E 'RESULT:|checked |^== arm|^-- running' "$diff_log" || true
-if [ "$harness_status" -ne 0 ]; then
-	echo "FAIL: differential harness exited $harness_status" >&2
-	cat "$diff_log" >&2
+echo "== 2. audit the C fixtures and replay all four target arms =="
+"$crate/cmd/tests/gen_fixtures.sh" --check
+replay_log="$work/cmd-replay.log"
+if ! cargo test --release --offline --manifest-path "$crate/cmd/Cargo.toml" >"$replay_log" 2>&1; then
+	cat "$replay_log" >&2
 	exit 1
 fi
-grep -q '^RESULT: PASS$' "$diff_log" || {
-	echo "FAIL: harness did not print 'RESULT: PASS'" >&2
-	cat "$diff_log" >&2
-	exit 1
-}
-
-# The summary line carries the case count and the bytes compared, per arm.
-# RESULT alone would still pass if the case list were cut down to nothing, so
-# both are floored one decimal place below what the arms produce today rather
-# than pinned, which would mean editing the gate every time a case is added.
-# Observed today: client 9 cases / 24726 bytes, client-nosound 9 / 24714,
-# serveronly 8 / 20733, hwsv 9 / 21293.
-arm_lines=$(grep -cE '^checked [0-9]+ expectations, [0-9]+ failures, [0-9]+ cases, [0-9]+ trace bytes$' "$diff_log" || true)
-if [ "$arm_lines" -lt 4 ]; then
-	echo "FAIL: expected four arm summaries, found $arm_lines" >&2
-	cat "$diff_log" >&2
-	exit 1
-fi
-while read -r line; do
-	nums=$(printf '%s\n' "$line" | grep -oE '[0-9]+' | tr '\n' ' ')
-	# fields: expectations failures cases bytes -- cases and bytes are what the
-	# floors are about.
-	cases=$(printf '%s\n' "$nums" | awk '{print $3}')
-	bytes=$(printf '%s\n' "$nums" | awk '{print $4}')
-	if [ "${cases:-0}" -lt 7 ]; then
-		echo "FAIL: an arm compared ${cases:-0} cases, below the seven-case floor" >&2
-		cat "$diff_log" >&2
+for test_name in command_replay token_ownership frame_and_reentry_order registry_and_alias_rules callback_cancellation; do
+	if [[ $(grep -c "^test $test_name \\.\\.\\. ok\$" "$replay_log") != 4 ]]; then
+		echo "FAIL: $test_name did not pass in all four arms" >&2
+		cat "$replay_log" >&2
 		exit 1
 	fi
-	if [ "${bytes:-0}" -lt 15000 ]; then
-		echo "FAIL: an arm compared ${bytes:-0} trace bytes, below the 15000 floor" >&2
-		cat "$diff_log" >&2
+done
+for arm in client nosound h2ded hwsv; do
+	fixture="$crate/cmd/tests/fixtures/$arm.txt"
+	read -r cases steps bytes < <(awk -F '\t' '/^case / {c++} NF==4 {s++; b+=$3} END {print c,s,b}' "$fixture")
+	if (( cases < 10 || steps < 159 || bytes < 60000 )); then
+		echo "FAIL: short $arm command fixture ($cases cases, $steps steps, $bytes trace bytes)" >&2
 		exit 1
 	fi
-done < <(grep -E '^checked [0-9]+ expectations, [0-9]+ failures, [0-9]+ cases, [0-9]+ trace bytes$' "$diff_log")
-echo "  $(grep -E '^checked ' "$diff_log" | tr '\n' ';')"
+	echo "  $arm: $cases cases, $steps operations, $bytes trace bytes"
+done
 
 echo
 echo "== 3. the engine build: hexenwail, h2ded and hwsv =="
@@ -218,8 +169,5 @@ fi
 echo "  $(printf '%s\n' "$c_legacy" | wc -l) legacy names match the C's, in order"
 
 echo
-echo "PASS: Rust cmd -- the C original and the Rust module agree byte for byte"
-echo "      across the registry, the tokenizer, the command buffer, the aliases,"
-echo "      every removed legacy name and the diagnostics, in all four target"
-echo "      arms; the per-target predicates are compiled into every binary; no"
-echo "      cmd.c object is left in the engine build."
+echo "PASS: Rust cmd -- C fixtures, command and VM callback properties across"
+echo "      four target arms, legacy names, ABI and single definitions"

@@ -11,6 +11,8 @@ ln -s "$rust"/../{hexenworld,h2shared,hexen2} "$work/engine/"
 cd "$work/engine/rust"
 cp -r "$rust"/src .
 cp "$rust"/{build.rs,Cargo.toml,Cargo.lock} .
+mkdir tests
+cp "$rust"/tests/hw_replay{,_build}.rs tests/
 ln -s "$rust"/{net_udp_hw_target.c,net_udp_socket_target.c} .
 export CARGO_TARGET_DIR=$work/target
 if [[ ${1:-} == -- ]]; then

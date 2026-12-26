@@ -1,54 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
- * diff_harness.c -- differential harness for the Rust port of
- * engine/h2shared/quakefs.c.
+ * Native filesystem sessions for the C fixture generator and the Rust test
+ * host. The host supplies a fresh process per case, in a private directory
+ * with a "demo" symlink. Only the OS fixtures persist between cases.
  *
- * HOW THIS ONE DIFFERS FROM THE OTHER PORTS' HARNESSES.  zone, cmd and the
- * rest link the renamed C original and the Rust module into ONE binary and
- * switch between them through a table of function pointers.  That needs a
- * vtable entry per function, and quakefs.c exports seventy-odd, so this
- * harness instead compiles the same source twice: once with -DIMPL=c_ against
- * the renamed C original, once bare against the Rust module.  Each binary
- * writes its trace to the file named on the command line, and the run script
- * compares the two files byte for byte.
- *
- * Both binaries link the SAME substrate -- the landed Rust ports for zone,
- * hashindex, cvar, cmd, info_str, sizebuf, strlcpy/strlcat and crc -- so the
- * comparison isolates quakefs and nothing else.  Only the true engine surface
- * is stubbed, and it is stubbed once, in this file, for both sides.
- *
- * Each case runs in a forked child.  Several cases exist to reach the C's
- * fatal paths, and a child that dies must not take the run with it; the
- * signal is recorded in the trace, so a port that faults where the C does not
- * is a difference rather than a crash.
- *
- * WHAT IS COMPARED.  Everything the public API exposes and nothing private:
- * quakefs.c keeps fs_searchpaths and its pack structures static, so the
- * harness drives the API -- the getters, the open/read layer, every FS_Load*
- * variant, the listers, the write path -- and records the six exported
- * globals, the bytes each call returns, the diagnostics, and every
- * registration and allocation the implementation performs through the
- * substrate.
- *
- * The C original is compiled per arm (client, SERVERONLY, H2W+SERVERONLY) with
- * the per-target shim compiled the same way, so the predicates and the
- * behaviour hooks are exercised rather than assumed.
- *
- * HOW THE SEARCHPATH ORDER IS PINNED WITHOUT READING IT.  fs_searchpaths and
- * the pack structures are static in quakefs.c, so neither implementation can be
- * asked for its list directly, and inventing an accessor for one side would
- * compare the accessor rather than the port.  Instead the order is tested
- * through what it MEANS: the same file name is placed in the base directory,
- * the gamedir, a pak and a second pak with different contents each time, and
- * the harness records which one each implementation resolves and what bytes it
- * returns.  Resolution order, plus the public getters (FS_GetBasedir,
- * GetUserbase, GetGamedir, GetUserdir, GetPortalsPathID, GetGamedirPathID), the
- * package lookups and the listers, pins the order behaviourally -- which is
- * what parity means here.
- *
- * What is NOT covered, recorded rather than implied: an internal list shape
- * that produced the same answers would pass, and miniz is the same C in both
- * binaries, so its behaviour is not under test.
+ * Keep the filesystem and its implementation out of this adapter: drive
+ * quakefs.h through the actual per-target ABI, including variadic errors,
+ * non-local exits, the real memory arena and the libc directory wrappers.
  */
 
 #include "quakedef.h"
@@ -58,10 +16,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fnmatch.h>
@@ -72,88 +28,13 @@
 #include "miniz.h"
 #include <unistd.h>
 
-#ifndef IMPL
-#define IMPL
-#endif
-
-/* Token-pasting needs two levels: `#define FS_Init CAT(IMPL, FS_Init)` pastes the
- * NAME IMPL rather than its expansion, which leaves the bare (Rust) arm with
- * IMPLfs_filesize and friends undeclared.  CAT(a,b) is the standard fix --
- * the arguments are expanded before CAT_ pastes them. */
-#define CAT_(a, b) a##b
-#define CAT(a, b) CAT_(a, b)
-
-/* Every entry point the cases drive, through whichever implementation this
- * translation unit was compiled for. */
-#define FS_Init			CAT(IMPL, FS_Init)
-#define FS_Gamedir		CAT(IMPL, FS_Gamedir)
-#define FS_GetGamedir		CAT(IMPL, FS_GetGamedir)
-#define FS_GetUserdir		CAT(IMPL, FS_GetUserdir)
-#define FS_GetBasedir		CAT(IMPL, FS_GetBasedir)
-#define FS_GetUserbase		CAT(IMPL, FS_GetUserbase)
-#define FS_GetPortalsPathID	CAT(IMPL, FS_GetPortalsPathID)
-#define FS_GetGamedirPathID	CAT(IMPL, FS_GetGamedirPathID)
-#define FS_GameNames		CAT(IMPL, FS_GameNames)
-#define FS_OpenFile		CAT(IMPL, FS_OpenFile)
-#define FS_OpenFile_Silent	CAT(IMPL, FS_OpenFile_Silent)
-#define FS_FileExists		CAT(IMPL, FS_FileExists)
-#define FS_DirectoryExists	CAT(IMPL, FS_DirectoryExists)
-#define FS_FileExistsInPak	CAT(IMPL, FS_FileExistsInPak)
-#define FS_FileInGamedir	CAT(IMPL, FS_FileInGamedir)
-#define FS_LastFileSource	CAT(IMPL, FS_LastFileSource)
-#define FS_LoadMallocFile	CAT(IMPL, FS_LoadMallocFile)
-#define FS_LoadStackFile	CAT(IMPL, FS_LoadStackFile)
-#define FS_LoadHunkFile		CAT(IMPL, FS_LoadHunkFile)
-#define FS_LoadTempFile		CAT(IMPL, FS_LoadTempFile)
-#define FS_LoadZoneFile		CAT(IMPL, FS_LoadZoneFile)
-#define FS_LoadHunkFileFromOSPath CAT(IMPL, FS_LoadHunkFileFromOSPath)
-#define FS_fread		CAT(IMPL, FS_fread)
-#define FS_fseek		CAT(IMPL, FS_fseek)
-#define FS_ftell		CAT(IMPL, FS_ftell)
-#define FS_feof			CAT(IMPL, FS_feof)
-#define FS_ferror		CAT(IMPL, FS_ferror)
-#define FS_fclose		CAT(IMPL, FS_fclose)
-#define FS_OpenFileHandle	CAT(IMPL, FS_OpenFileHandle)
-#define FS_WriteFile		CAT(IMPL, FS_WriteFile)
-#define FS_CopyFile		CAT(IMPL, FS_CopyFile)
-#define FS_CreatePath		CAT(IMPL, FS_CreatePath)
-#define FS_IsGamedir		CAT(IMPL, FS_IsGamedir)
-#define FS_ListSearchSubdirs	CAT(IMPL, FS_ListSearchSubdirs)
-#define FS_BuildMapList		CAT(IMPL, FS_BuildMapList)
-#define FS_MapListName		CAT(IMPL, FS_MapListName)
-#define FS_GetMapTitle		CAT(IMPL, FS_GetMapTitle)
-#define FS_MakePath		CAT(IMPL, FS_MakePath)
-#define FS_MakePath_BUF		CAT(IMPL, FS_MakePath_BUF)
-
-/* The exported globals, spelled the same way. */
-#define fs_gamedir_nopath	CAT(IMPL, fs_gamedir_nopath)
-#define gameflags		CAT(IMPL, gameflags)
-#define fs_filesize		CAT(IMPL, fs_filesize)
-#define file_from_pak		CAT(IMPL, file_from_pak)
-
 extern qboolean Cmd_Exists(const char *name);
-
-/* The per-target predicates: from the shim for the C arm, from the shim for
- * the Rust arm too -- both link engine/rust/quakefs_target.c, which is the
- * point.  No IMPL prefix. */
-extern int QuakeFS_TargetIsH2W(void);
-extern int QuakeFS_TargetIsH2WIntegrated(void);
-extern int QuakeFS_TargetHasClientCommands(void);
-extern void QuakeFS_TargetClientReset(void);
-extern void QuakeFS_TargetClientClearState(void);
-extern void QuakeFS_TargetClientReinit(void);
-extern void QuakeFS_TargetVidLock(void);
-extern void QuakeFS_TargetShowList(int num, const char **list);
-extern void QuakeFS_TargetSetHwServerinfo(const char *dir);
 
 /*----------------------------------------------------------------------------
  * the trace
  *--------------------------------------------------------------------------*/
 
-#define TRACE_MAX (4 * 1024 * 1024)
-
-static unsigned char trace[TRACE_MAX];
-static size_t trace_len;
+static FILE *trace;
 static int failures;
 static int checks;
 
@@ -165,21 +46,29 @@ static void step(const char *what)
 		fprintf(stderr, "step: %s\n", what);
 }
 
-static void rec(const void *p, size_t n)
+static void rec_int(int v) { fprintf(trace, " %d", v); }
+static void rec_long(long v) { fprintf(trace, " %ld", v); }
+
+static void rec_str(const char *s)
 {
-	if (trace_len + n > sizeof trace) {
-		failures++;
-		fprintf(stderr, "FAIL: trace overflow\n");
+	if (!s) {
+		fputs(" null", trace);
 		return;
 	}
-	memcpy(trace + trace_len, p, n);
-	trace_len += n;
+	fputs(" \"", trace);
+	for (; *s; s++) {
+		unsigned char c = *s;
+		if (c == '"' || c == '\\')
+			fprintf(trace, "\\%c", c);
+		else if (c == '\n')
+			fputs("\\n", trace);
+		else if (c < 32 || c > 126)
+			fprintf(trace, "\\x%02x", c);
+		else
+			fputc(c, trace);
+	}
+	fputc('"', trace);
 }
-
-static void rec_int(int v) { rec(&v, sizeof v); }
-static void rec_str(const char *s) { rec(s, s ? strlen(s) + 1 : 1); }
-
-static void rec_long(long v) { rec(&v, sizeof v); }
 
 static void check(int ok, const char *fmt, ...)
 {
@@ -198,27 +87,17 @@ static void check(int ok, const char *fmt, ...)
 
 static void call(const char *what)
 {
-	rec_int(0x0CA11);
+	fputs(" call", trace);
 	rec_str(what);
 }
 
 /*----------------------------------------------------------------------------
- * the substrate both implementations run on
+ * engine callbacks
  *--------------------------------------------------------------------------*/
 
 /* Diagnostics are recorded, so a refusal or a fatal message is part of the
  * comparison rather than noise. */
 static jmp_buf err_env;
-/* The C original is linked under renamed symbols, so its diagnostics name
- * themselves "c_FS_Init" where the shipping build says "FS_Init".  That is a
- * harness artifact, not a port difference, so it is removed before the message
- * is recorded -- the same normalisation the cmd and wad harnesses do. */
-static void normalize_diag(char *buf)
-{
-	if (strncmp(buf, "c_", 2) == 0)
-		memmove(buf, buf + 2, strlen(buf + 2) + 1);
-}
-
 static int err_armed;
 static int err_calls;
 static char err_buf[1024];
@@ -233,8 +112,7 @@ void CON_Printf(unsigned int flags, const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(err_buf, sizeof err_buf, fmt, ap);
 	va_end(ap);
-	normalize_diag(err_buf);
-	rec_int(0x9911);
+	fputs(" print", trace);
 	rec_str(err_buf);
 	if (strlen(con_log) + strlen(err_buf) < sizeof con_log)
 		strcat(con_log, err_buf);
@@ -247,23 +125,20 @@ FUNC_NORETURN void Sys_Error(const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(err_buf, sizeof err_buf, fmt, ap);
 	va_end(ap);
-	normalize_diag(err_buf);
 
 	err_calls++;
-	rec_int(0xE44);
+	fputs(" error", trace);
 	rec_str(err_buf);
 
-	fprintf(stderr, "Sys_Error: %s\n", err_buf);
 	if (!err_armed) {
-		/* A fatal path reached outside a case that expects one: die loudly
-		 * so the run script sees a signal in the trace, as the C does. */
+		/* A fatal path outside a case that expects one fails the host. */
+		fprintf(stderr, "Sys_Error: %s\n", err_buf);
 		abort();
 	}
 	longjmp(err_env, 1);
 }
 
-/* The find/stat surface quakefs.c reaches.  Both implementations get this
- * same code, so a difference in the trace is a difference in the port. */
+/* System calls made by the file layer. */
 long Sys_filesize(const char *path)
 {
 	struct stat st;
@@ -297,9 +172,7 @@ int Sys_mkdir(const char *path, qboolean crash)
 }
 
 /* Directory walk: a tiny, deterministic implementation -- collect, sort, hand
- * back one at a time.  Both implementations get this same code, so what the
- * filesystem layer sees is identical and a difference in the trace is a
- * difference in the port. Use the Unix engine's filename matching rules. */
+ * back one at a time, using the Unix engine's filename matching rules. */
 static char find_names[64][256];
 static int find_count;
 static int find_pos;
@@ -359,10 +232,7 @@ quakeparms_t *host_parms;
 /* Cmd_AddCommand refuses once the host is initialized; the harness registers
  * commands the way startup does, so this stays false. */
 qboolean host_initialized;
-/* Globals the substrate reads: the developer cvar, the protocol the engine
- * negotiated, the dedicated flag the shims ask about, and the client state--
- * all of them the same for both arms, so none of them can make the traces
- * differ.  developer and cls are only ever read. */
+/* Globals read by the substrate and the target shims. */
 cvar_t developer;
 int sv_protocol;
 /* hwsv does not have this symbol at all: hexenworld/server/host.h defines
@@ -394,8 +264,7 @@ int Sys_CopyFile(const char *from, const char *to)
 }
 double Sys_DoubleTime(void)
 {
-	/* Fixed: a clock in the trace would make the two arms differ for reasons
-	 * that have nothing to do with the port. */
+	/* The fixture does not depend on the wall clock. */
 	return 1.0;
 }
 int Sys_ListDirectories(const char *path, char dirs[][64], int maxdirs)
@@ -414,10 +283,11 @@ int Sys_ListDirectories(const char *path, char dirs[][64], int maxdirs)
 		snprintf(full, sizeof full, "%s/%s", path, de->d_name);
 		if (stat(full, &st) != 0 || !S_ISDIR(st.st_mode))
 			continue;
-		snprintf(dirs[n], 64, "%s", de->d_name);
+		q_strlcpy(dirs[n], de->d_name, 64);
 		n++;
 	}
 	closedir(d);
+	qsort(dirs, n, 64, name_cmp);
 	return n;
 }
 
@@ -457,10 +327,9 @@ void Con_ShowList(int num, const char **list)
 #undef Host_Error
 #endif
 
-static void harness_fatal(const char *fmt, va_list ap)
+static FUNC_NORETURN void harness_fatal(const char *fmt, va_list ap)
 {
 	vsnprintf(err_buf, sizeof err_buf, fmt, ap);
-	normalize_diag(err_buf);
 	rec_int(0x4E01);
 	rec_str(err_buf);
 	abort();
@@ -495,9 +364,9 @@ server_static_t svs;
  * the on-disk fixture
  *--------------------------------------------------------------------------*/
 
-static char root[256];
-static char base[256];
-static char user[256];
+static const char root[] = "fixture";
+static char base[256] = "demo";
+static char user[256] = "fixture/user";
 
 static void path_join(char *out, size_t n, const char *a, const char *b)
 {
@@ -767,47 +636,13 @@ static void write_marked_pk3(const char *path, int members,
 	free(central);
 }
 
-static void fixture_setup(void)
+void qf_setup(void)
 {
-	const char *demo = getenv("QF_BASEDIR");
 	char p[512];
-
-	step("fixture: mkdir root/user");
-	/* The root must be the SAME path in both arms or every path in the trace
-	 * differs by the pid -- and the run script wipes it between the two runs,
-	 * so the second arm does not inherit the first's userdir. */
-	if (demo && *demo && getenv("QF_ROOT"))
-		snprintf(root, sizeof root, "%s", getenv("QF_ROOT"));
-	else if (demo && *demo)
-		snprintf(root, sizeof root, "/tmp/quakefs-harness-%d", (int)getpid());
-	else
-		snprintf(root, sizeof root, "/tmp/quakefs-harness-%d", (int)getpid());
-	snprintf(user, sizeof user, "%s/user", root);
-	mkdir(root, 0755);
-	mkdir(user, 0755);
-
-	if (demo && *demo) {
-		/* FS_Init identifies the installation from known paks by size and
-		 * CRC (check_known_paks), so a hand-built pak0.pak cannot pass it --
-		 * "Unable to find a proper Hexen II installation" is what the first
-		 * attempt got.  The demo data the engine smoke tests use is a real
-		 * install, so the base comes from there and this harness only owns
-		 * the userdir, which is where its own archives go. */
-		step("fixture: using QF_BASEDIR");
-		snprintf(base, sizeof base, "%s", demo);
-	} else {
-		step("fixture: synthetic base (no QF_BASEDIR)");
-		snprintf(base, sizeof base, "%s/base", root);
-		mkdir(base, 0755);
-		path_join(p, sizeof p, base, "data1");
-		mkdir(p, 0755);
-		step("fixture: write pak0.pak");
-		path_join(p, sizeof p, base, "data1/pak0.pak");
-		write_pak(p);
+	if (mkdir(root, 0755) || mkdir(user, 0755)) {
+		perror("creating quakefs fixture");
+		exit(2);
 	}
-
-	/* The archives this harness compares live in the userdir's gamedir, so
-	 * they are in the search path without writing into a read-only store. */
 	step("fixture: write the three zips");
 	path_join(p, sizeof p, user, "data1");
 	mkdir(p, 0755);
@@ -902,15 +737,12 @@ static void scenario_init(void)
 	rec_int(Cmd_Exists("skies"));
 }
 
-static void scenario_pak(void)
+static void pak_calls(void)
 {
 	long len;
 	FILE *f = NULL;
 	unsigned int path_id = 0;
 	char buf[64];
-
-	parms_init();
-	FS_Init();
 
 	call("open a pak member");
 	len = FS_OpenFile("harness.lum", &f, &path_id);
@@ -980,7 +812,12 @@ static void scenario_pak(void)
 		if (p) { rec_str((char *)p); } else rec_int(-1);
 	}
 	{
+		/* Only clients have a secondary allocation zone. */
+#ifdef SERVERONLY
+		byte *p = FS_LoadZoneFile("harness.lum", Z_MAINZONE, &path_id);
+#else
 		byte *p = FS_LoadZoneFile("harness.lum", Z_SECZONE, &path_id);
+#endif
 		if (p) { rec_str((char *)p); } else rec_int(-1);
 	}
 	{
@@ -988,6 +825,13 @@ static void scenario_pak(void)
 		if (p) { rec_str((char *)p); } else rec_int(-1);
 	}
 	rec_getters();
+}
+
+static void scenario_pak(void)
+{
+	parms_init();
+	FS_Init();
+	pak_calls();
 }
 
 static void scenario_zip(void)
@@ -1096,6 +940,9 @@ static void scenario_write(void)
 			rec_int(-1);
 		}
 	}
+	path_join(path, sizeof path, FS_GetUserdir(), "written.txt");
+	rec_str((char *)FS_LoadHunkFileFromOSPath(path));
+	check(fs_filesize == 15, "write: userdir payload size %ld", fs_filesize);
 
 	call("FS_CreatePath");
 	snprintf(created, sizeof created, "%s/newdir", user);
@@ -1161,15 +1008,14 @@ static void scenario_fatal_gamedir(void)
  * kept.  The checks hold each answer to the path it must resolve to, and the
  * trace also records the bytes (each file holds the path it was created at).
  *
- * opendir is wrapped (-Wl,--wrap=opendir in run_diff_harness.sh) so the Rust
- * arm can also check that a settled listing is reused -- zero opendirs on a
- * repeat -- and that a just-changed one is not.
+ * opendir is wrapped so the replay can check that a settled listing is reused
+ * -- zero opendirs on a repeat -- and that a just-changed one is not.
  * The counts themselves differ between the arms, so they stay out of the trace.
  *--------------------------------------------------------------------------*/
 
 /* The checks on those counts run in both arms -- the check count is in the
  * trace -- and are vacuous in the C arm, which re-reads by design. */
-#ifdef IMPL_C_ARM
+#ifdef GENERATE
 #define CASE_CACHED 0
 #else
 #define CASE_CACHED 1
@@ -1388,14 +1234,13 @@ static void scenario_case_path(void)
 	check(FS_DirectoryExists("casetree/subdir"), "case-folded loose directory");
 	check(!FS_DirectoryExists("casetree/plain.dat"), "loose file is not a directory");
 
-	/* A listing is kept only once its directory's stamps are more than two
-	 * whole seconds behind the clock (the racy rule), so wait that out:
-	 * without it every lookup below would re-read, and the cache would be
-	 * untested.  Up to 3 s, the price of testing the kept path for real
-	 * rather than through a test-only clock. */
-	made = time(NULL);
-	while (time(NULL) < made + 3)
-		usleep(50 * 1000);
+	/* Only the shipping shim keeps listings. Give the filesystem real time
+	 * to settle so later edits also change its timestamps. */
+	if (CASE_CACHED) {
+		made = time(NULL);
+		while (time(NULL) < made + 3)
+			usleep(50 * 1000);
+	}
 
 	call("phase 1: settled tree");
 	for (i = 0; i < CASE_SETTLED; i++)
@@ -1556,9 +1401,11 @@ static void scenario_lookup_batch(void)
 	case_file("Twins/Twin.txt");
 	case_file("Twins/TWIN.TXT");
 	case_file("Plain.dat");
-	made = time(NULL);
-	while (time(NULL) < made + 3)
-		usleep(50 * 1000);
+	if (CASE_CACHED) {
+		made = time(NULL);
+		while (time(NULL) < made + 3)
+			usleep(50 * 1000);
+	}
 	/* Made after the wait: its listing is racy, kept for the batch only. */
 	case_mkdir("Fresh");
 	case_file("Fresh/Here.txt");
@@ -1720,6 +1567,80 @@ static void pak_entry(unsigned char *e, const char *name, size_t namelen,
 	le32(e + 60, filelen);
 }
 
+/* Put the directory before the payload so even a plain FILE read to EOF
+ * reaches exactly the member, unlike a read bounded by an fshandle. */
+static void layer_pak(const char *path, const char *payload)
+{
+	unsigned char b[12 + 2 * 64 + 16] = {0};
+	memcpy(b, "PACK", 4);
+	le32(b + 4, 12);
+	le32(b + 8, 128);
+	pak_entry(b + 12, "harness.lum", 11, 140, strlen(payload));
+	pak_entry(b + 76, "stored.txt", 10, 140, strlen(payload));
+	memcpy(b + 140, payload, strlen(payload));
+	write_bytes(path, b, 140 + strlen(payload));
+}
+
+static void load_member(const char *name, const char *expected)
+{
+	unsigned int id = 0;
+	byte *data = FS_LoadMallocFile(name, &id);
+	call(name);
+	rec_str((char *)data);
+	rec_str(FS_LastFileSource());
+	rec_int(file_from_pak);
+	rec_int(id);
+	check(data && fs_filesize == (long)strlen(expected) &&
+	      !memcmp(data, expected, strlen(expected) + 1), "wrong payload for %s", name);
+	free(data);
+}
+
+/* The demo lacks harness.lum and the .zip extension is not mounted. Exercise
+ * those negative cases separately from real loads and colliding sources. */
+static void scenario_layers(void)
+{
+	const char *loose = "fixture/user/layers/harness.lum";
+	parms_init();
+	FS_Init();
+	mkdir("fixture/user/layers", 0755);
+	write_bytes("fixture/user/data1/harness.lum", "base", 4);
+	layer_pak("fixture/user/layers/pak2.pak", "low");
+	layer_pak("fixture/user/layers/pak7.pak", "high");
+	write_zip_variant("fixture/user/layers/a.pk3", 0);
+	write_zip_variant("fixture/user/layers/z.pk3", 0);
+	write_zip_variant("fixture/user/layers/bad.pk3", 1);
+	write_zip_variant("fixture/user/layers/trunc.pk3", 2);
+	write_bytes(loose, "loose", 5);
+	load_member("harness.lum", "base");
+	FS_Gamedir("layers");
+	load_member("harness.lum", "loose");
+	check(FS_FileExistsInPak("harness.lum", NULL), "loose file hid archive membership");
+	unlink(loose);
+	load_member("HARNESS.LUM", "high");
+	pak_calls();
+	load_member("stored.txt", "stored member payload");
+	load_member("deflated.txt", "deflated member payload, long enough to compress");
+	check(strstr(FS_LastFileSource(), "/z.pk3") != NULL, "last PK3 should win");
+	unlink("fixture/user/data1/harness.lum");
+}
+
+static void scenario_invalid_path(void)
+{
+	char buf[32];
+	int err;
+	parms_init();
+	FS_Init();
+	for (size_t n = 1; n <= sizeof buf; n++) {
+		err = -1;
+		rec_str(FS_MakePath_BUF(FS_USERDIR, &err, buf, n, "file.dat"));
+		rec_int(err);
+	}
+	err_armed = 1;
+	if (setjmp(err_env) == 0)
+		FS_Gamedir("../outside");
+	check(err_calls == 1, "startup accepted a path as a game directory");
+}
+
 static const char badpak_payload[] = "GOOD PAYLOAD";	/* 12 bytes + NUL */
 static const char badpak_longname[] =
 	"a_name_that_uses_all_fifty_six_bytes_of_the_field_x.lum";
@@ -1727,7 +1648,7 @@ static const char badpak_longname[] =
 static void write_bad_paks(const char *dir)
 {
 	unsigned char b[12 + 16 + 5 * 64];
-	char p[512];
+	char p[1024];
 
 	/* pak5: dirlen 131135, the stack overflow; whole file is the header. */
 	memset(b, 0, sizeof b);
@@ -2054,12 +1975,8 @@ static void game_mod(const char *dir)
 	write_bytes(f, dir, strlen(dir) + 1);
 }
 
-/* The startup script Host_Game_f queues.  The real one (the cmd substrate's)
- * looks hexen.rc up through FS_FileExists by its unrenamed name, which in the
- * C arm is the Rust module's, never initialised there -- so the two arms would
- * differ on a lookup that is not the one under test.  Linked with
- * --wrap=Cmd_StartupScript, so the C original's direct call and the shim's
- * both land here. */
+/* Hold the queued script constant; this case tests the game switch, not
+ * how the command registry chooses a startup script. */
 const char *__wrap_Cmd_StartupScript(void);
 const char *__wrap_Cmd_StartupScript(void)
 {
@@ -2314,184 +2231,72 @@ static void scenario_game_edicts(void)
  * case runner
  *--------------------------------------------------------------------------*/
 
-struct child_result {
-	size_t len;
-	int checks;
-	int failures;
+static const struct {
+	const char *name;
+	void (*run)(void);
+} cases[] = {
+#ifdef H2W
+	{"hw-beta", scenario_hw_beta},
+	{"hw-latest", scenario_hw_latest},
+	{"hw-modified", scenario_hw_modified},
+	{"hw-mutant", scenario_hw_mutant},
+#else
+	{"init", scenario_init},
+	{"pak", scenario_pak},
+	{"bad-paks", scenario_bad_paks},
+	{"zip", scenario_zip},
+	{"layers", scenario_layers},
+	{"invalid-path", scenario_invalid_path},
+	{"lists", scenario_lists},
+	{"write", scenario_write},
+	{"fatal-missing", scenario_fatal_missing},
+	{"fatal-gamedir", scenario_fatal_gamedir},
+	{"case-path", scenario_case_path},
+	{"lookup-batch", scenario_lookup_batch},
+	{"demo-pk3", scenario_demo_pk3},
+	{"demo-pk3-mod", scenario_demo_pk3_mod},
+	{"demo-pk3-short", scenario_demo_pk3_short},
+	{"old-demo-pk3", scenario_old_demo_pk3},
+	{"old-demo-pk3-mutant", scenario_old_demo_pk3_mutant},
+	{"testdata", scenario_testdata},
+	{"testdata-noflag", scenario_testdata_noflag},
+	{"testdata-nomarker", scenario_testdata_nomarker},
+	{"testdata-badmagic", scenario_testdata_badmagic},
+	{"testdata-mod", scenario_testdata_mod},
+	{"testdata-demo", scenario_testdata_demo},
+	{"testdata-short", scenario_testdata_short},
+	{"testdata-dir", scenario_testdata_dir},
+	{"testdata-userdir", scenario_testdata_userdir},
+#ifndef SERVERONLY
+	{"game-dirs", scenario_game_dirs},
+	{"game-portals", scenario_game_portals},
+	{"game-sources", scenario_game_sources},
+	{"game-campaign", scenario_game_campaign},
+	{"game-paths", scenario_game_paths},
+	{"game-edicts", scenario_game_edicts},
+#endif
+#endif
 };
 
-static int run_case(const char *name, void (*fn)(void))
+size_t qf_case_count(void)
 {
-	char path[256];
-	struct child_result hdr;
-	int fd, status = 0;
-	pid_t pid;
-	size_t got;
-
-	(void)name;
-	snprintf(path, sizeof path, "%s/case-%d", root, (int)getpid());
-	fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
-	if (fd < 0) {
-		fprintf(stderr, "harness: cannot open %s\n", path);
-		return -1;
-	}
-
-	pid = fork();
-	if (pid == 0) {
-		trace_len = 0;
-		checks = 0;
-		failures = 0;
-		/* Each case starts from the state the engine starts in: the globals
-		 * are the harness's, so reset them the way the C initialisers do. */
-		fn();
-		hdr.len = trace_len;
-		hdr.checks = checks;
-		hdr.failures = failures;
-		if (write(fd, &hdr, sizeof hdr) != (ssize_t)sizeof hdr)
-			_exit(2);
-		if (write(fd, trace, trace_len) != (ssize_t)trace_len)
-			_exit(2);
-		_exit(0);
-	}
-
-	waitpid(pid, &status, 0);
-	if (lseek(fd, 0, SEEK_SET) < 0 ||
-	    read(fd, &hdr, sizeof hdr) != (ssize_t)sizeof hdr) {
-		close(fd);
-		unlink(path);
-		/* A case that died must never read as agreement: two arms that
-		 * both segfault would otherwise produce identical traces and a
-		 * passing comparison, which is a gate that proves nothing. */
-		printf("case %-24s CHILD DIED (signal %d) -- FAILURE\n", name,
-			WIFSIGNALED(status) ? WTERMSIG(status) : -1);
-		rec_int(0xDEAD);
-		rec_str(name);
-		failures++;
-		return -1;
-	}
-	got = (size_t)read(fd, trace + trace_len, hdr.len);
-	rec_int(0xCA5E);
-	rec_str(name);
-	rec_int((int)got);
-	rec(trace + trace_len, got);
-	trace_len += got;
-	checks += hdr.checks;
-	failures += hdr.failures;
-	close(fd);
-	unlink(path);
-	printf("case %-24s %6zu bytes, %d checks, %d failures, exit %d\n",
-		name, hdr.len, hdr.checks, hdr.failures,
-		WIFEXITED(status) ? WEXITSTATUS(status) : -1);
-	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-		printf("case %-24s child exited %d -- FAILURE\n", name,
-			WIFEXITED(status) ? WEXITSTATUS(status) : -1);
-		failures++;
-	}
-	return 0;
+	return sizeof cases / sizeof cases[0];
 }
 
-int main(int argc, char **argv)
+/* Exactly one invocation per process. The returned string lives until exit. */
+const char *qf_run(size_t index)
 {
-	const char *out = argc > 1 ? argv[1] : "/tmp/quakefs-harness.trace";
-	const char *only = argc > 2 ? argv[2] : NULL;
-	FILE *f;
-
-	fixture_setup();
-
-	printf("quakefs differential harness, implementation: %s\n",
-#ifdef IMPL_C_ARM
-		"C original (renamed)"
-#else
-		"Rust"
-#endif
-	);
-
-	/* hwsv requires hw/ and has different modified-game rules. */
-	if (!only && QuakeFS_TargetIsH2W())
-		only = "hw-pk3";
-	if (only && !strcmp(only, "hw-pk3")) {
-		run_case("hw-beta", scenario_hw_beta);
-		run_case("hw-latest", scenario_hw_latest);
-		run_case("hw-modified", scenario_hw_modified);
-		run_case("hw-mutant", scenario_hw_mutant);
-	}
-	if (!only || !strcmp(only, "init"))
-		run_case("init", scenario_init);
-	if (!only || !strcmp(only, "pak")) {
-		run_case("pak", scenario_pak);
-		run_case("bad-paks", scenario_bad_paks);
-	}
-	if (!only || !strcmp(only, "zip"))
-		run_case("zip", scenario_zip);
-	if (!only || !strcmp(only, "lists"))
-		run_case("lists", scenario_lists);
-	if (!only || !strcmp(only, "write"))
-		run_case("write", scenario_write);
-	if (!only || !strcmp(only, "fatal-missing"))
-		run_case("fatal-missing", scenario_fatal_missing);
-	if (!only || !strcmp(only, "fatal-gamedir"))
-		run_case("fatal-gamedir", scenario_fatal_gamedir);
-	if (!only || !strcmp(only, "case-path"))
-		run_case("case-path", scenario_case_path);
-	if (!only || !strcmp(only, "lookup-batch"))
-		run_case("lookup-batch", scenario_lookup_batch);
-	if (!only || !strcmp(only, "demo-pk3"))
-		run_case("demo-pk3", scenario_demo_pk3);
-	if (!only || !strcmp(only, "demo-pk3-mod"))
-		run_case("demo-pk3-mod", scenario_demo_pk3_mod);
-	if (!only || !strcmp(only, "demo-pk3-short"))
-		run_case("demo-pk3-short", scenario_demo_pk3_short);
-	if (!only || !strcmp(only, "old-demo-pk3"))
-		run_case("old-demo-pk3", scenario_old_demo_pk3);
-	if (!only || !strcmp(only, "old-demo-pk3-mutant"))
-		run_case("old-demo-pk3-mutant", scenario_old_demo_pk3_mutant);
-	if (!only || !strcmp(only, "testdata"))
-		run_case("testdata", scenario_testdata);
-	if (!only || !strcmp(only, "testdata-noflag"))
-		run_case("testdata-noflag", scenario_testdata_noflag);
-	if (!only || !strcmp(only, "testdata-nomarker"))
-		run_case("testdata-nomarker", scenario_testdata_nomarker);
-	if (!only || !strcmp(only, "testdata-badmagic"))
-		run_case("testdata-badmagic", scenario_testdata_badmagic);
-	if (!only || !strcmp(only, "testdata-mod"))
-		run_case("testdata-mod", scenario_testdata_mod);
-	if (!only || !strcmp(only, "testdata-demo"))
-		run_case("testdata-demo", scenario_testdata_demo);
-	if (!only || !strcmp(only, "testdata-short"))
-		run_case("testdata-short", scenario_testdata_short);
-	if (!only || !strcmp(only, "testdata-dir"))
-		run_case("testdata-dir", scenario_testdata_dir);
-	if (!only || !strcmp(only, "testdata-userdir"))
-		run_case("testdata-userdir", scenario_testdata_userdir);
-#ifndef SERVERONLY
-	if (!only || !strcmp(only, "game")) {
-		run_case("game-dirs", scenario_game_dirs);
-		run_case("game-portals", scenario_game_portals);
-		run_case("game-sources", scenario_game_sources);
-		run_case("game-campaign", scenario_game_campaign);
-		run_case("game-paths", scenario_game_paths);
-		run_case("game-edicts", scenario_game_edicts);
-	}
-#endif
-
-	rec_int(0xF1A1);
-	rec_int(checks);
-	rec_int(failures);
-
-	f = fopen(out, "wb");
-	if (!f) {
-		fprintf(stderr, "harness: cannot write %s\n", out);
-		return 2;
-	}
-	fwrite(trace, 1, trace_len, f);
-	fclose(f);
-
-	printf("trace %zu bytes, %d checks, %d failures -> %s\n",
-		trace_len, checks, failures, out);
-	printf("RESULT: %s\n", failures ? "FAIL" : "PASS");
-	return failures ? 1 : 0;
+	char *record = NULL;
+	size_t len;
+	if (index >= qf_case_count())
+		return NULL;
+	trace = open_memstream(&record, &len);
+	if (!trace)
+		return NULL;
+	fputs(cases[index].name, trace);
+	cases[index].run();
+	fprintf(trace, " checks %d", checks);
+	if (fclose(trace) || failures)
+		return NULL;
+	return record;
 }
-
-/* The file ends at run_case(): every case runs in a child per implementation and
- * the traces are compared with memcmp, so a difference is reported as a byte
- * offset rather than as a failing assertion. */

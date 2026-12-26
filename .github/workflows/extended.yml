@@ -425,7 +425,7 @@ jobs:
           echo "RENDER_LIB=$RUNNER_TEMP/renderer/release/libengine_rs.a" >> "$GITHUB_ENV"
 
       - name: Demo rewind
-        run: nix develop .#rust-harness -c python3 tools/test_demo_rewind.py
+        run: nix develop .#rust-harness -c bash scripts/check-rust-cl-demo.sh
 
       - name: Notices checker mutations
         run: nix develop -c bash scripts/check-rust-notices.sh --self-test

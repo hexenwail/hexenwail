@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * DMA and channel-state traces against the frozen mixer, plus the independent
+ * Fixture recorder and native callback/benchmark driver. Preserve the
  * pre-#22 identity and speaker-level cases from tools/test_snd_surround.py.
  */
 #include <time.h>
@@ -31,10 +31,29 @@ static _Alignas(short) unsigned char dmabuf[RING_FRAMES * 8 * 2];
 static sfx_t sfxs[9];
 static int tracing;
 
+/* One digest per snapshot. Keep the ordered requests and raw ring (including
+ * sentinel bytes) without committing 125 MiB of generated audio. */
+static uint64_t digest = UINT64_C(14695981039346656037);
+static void record (const void *data, size_t len)
+{
+    const unsigned char *p = data;
+    while (len--)
+        digest = (digest ^ *p++) * UINT64_C(1099511628211);
+}
+static void integer (int x) { record (&x, sizeof(x)); }
+static void checkpoint (const char *kind)
+{
+    printf ("%s %016llx\n", kind, (unsigned long long) digest);
+    digest = UINT64_C(14695981039346656037);
+}
+
 sfxcache_t *S_LoadSound (sfx_t *s)
 {
 	if (tracing)
-		printf ("load %td at %d\n", s - sfxs, paintedtime);
+    {
+        integer (s - sfxs);
+        integer (paintedtime);
+    }
 	return s->cache.data;
 }
 
@@ -74,16 +93,21 @@ static void setup_dma (int channels, int bits, int signed8)
 
 static void snapshot (void)
 {
-	printf ("time %d\n", paintedtime);
+    integer (paintedtime);
+    integer (total_channels);
 	for (int i = 0; i < total_channels; ++i)
 	{
 		const channel_t *ch = &snd_channels[i];
-		printf ("ch %d sfx %td pos %d end %d vol %d %d\n", i,
-			ch->sfx ? ch->sfx - sfxs : -1, ch->pos, ch->end, ch->leftvol, ch->rightvol);
-		fwrite (ch->extravol, 1, sizeof(ch->extravol), stdout);
+        integer (ch->sfx ? ch->sfx - sfxs : -1);
+        integer (ch->pos);
+        integer (ch->end);
+        integer (ch->leftvol);
+        integer (ch->rightvol);
+        record (ch->extravol, sizeof(ch->extravol));
 	}
 	/* Include unpainted slots and the sentinel beyond the ring. */
-	fwrite (dmabuf, 1, sizeof(dmabuf), stdout);
+    record (dmabuf, sizeof(dmabuf));
+    checkpoint ("dma");
 }
 
 static void silence (void)
@@ -107,7 +131,11 @@ static void random_mix (int channels, int bits, int signed8, int seed)
 	sfxvolume.value = 0.25f + rnd (0, 75) / 100.f;
 	SND_InitScaletable ();
 	for (i = 0; i < 8; i++)
-		make_sfx (&sfxs[i], (i & 1) ? 2 : 1, rnd (50, 3000), rnd (0, 1));
+    {
+        /* Pin the GCC argument order used by the original Linux corpus. */
+        int loop = rnd (0, 1);
+        make_sfx (&sfxs[i], (i & 1) ? 2 : 1, rnd (50, 3000), loop);
+    }
 	paintedtime = RING_FRAMES - 700 + rnd (0, 100);
 	total_channels = 64;
 	for (i = 0; i < total_channels; i++)
@@ -157,7 +185,8 @@ static void random_mix (int channels, int bits, int signed8, int seed)
 			.leftvol = i, .rightvol = 173};
 		S_PaintChannels (paintedtime + 11);
 		snapshot ();
-		fwrite (paintbuffer, sizeof(*paintbuffer), 11, stdout);
+        record (paintbuffer, 11 * sizeof(*paintbuffer));
+        checkpoint ("wide");
 	}
 }
 

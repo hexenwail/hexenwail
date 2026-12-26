@@ -17,6 +17,8 @@ mod net_udp_socket;
 mod sizebuf;
 
 use huffman::{HuffDecode, HuffEncode, HuffInit};
+#[path = "../../tests/hw_replay.rs"]
+mod replay;
 #[cfg(not(feature = "c-oracle"))]
 use net_udp_hw::{
     HWNET_AdrToString as NET_AdrToString, HWNET_BaseAdrToString as NET_BaseAdrToString,
@@ -27,7 +29,6 @@ use net_udp_hw::{
 };
 #[cfg(feature = "c-oracle")]
 use std::ffi::{c_int, c_long, c_void};
-use std::io::Write;
 use std::{
     ffi::{c_char, CStr, CString},
     net::{Ipv4Addr, UdpSocket},
@@ -291,13 +292,12 @@ unsafe fn scenario(case: &str) {
     state();
 }
 fn main() {
-    if let Ok(case) = std::env::var("HW_UDP_CASE") {
+    if let Ok(case) = std::env::var("HW_NETWORK_CASE") {
         println!("case {case}");
         unsafe { scenario(&case) };
         return;
     }
-    let mut capture = Vec::new();
-    for case in [
+    let capture = replay::capture(&[
         "addresses",
         "roundtrip",
         "failures",
@@ -305,33 +305,13 @@ fn main() {
         "limit",
         "timeout",
         "lifecycle",
-    ] {
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .env("HW_UDP_CASE", case)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{case}: {} {}",
-            child.status,
-            String::from_utf8_lossy(&child.stderr)
-        );
-        assert!(child
-            .stdout
-            .starts_with(format!("case {case}\n").as_bytes()));
-        capture.write_all(&child.stdout).unwrap();
-    }
+    ]);
     assert!(capture.len() > 10000);
     #[cfg(feature = "c-oracle")]
     std::fs::write(std::env::var_os("HW_UDP_RECORD").unwrap(), capture).unwrap();
     #[cfg(not(feature = "c-oracle"))]
     {
-        let text = std::str::from_utf8(&capture).unwrap();
-        let oracle = include_str!("fixtures/net_udp_hw.txt");
-        assert_eq!(text.lines().count(), oracle.lines().count());
-        for (i, (got, want)) in text.lines().zip(oracle.lines()).enumerate() {
-            assert_eq!(got, want, "line {}", i + 1);
-        }
+        replay::compare(&capture, include_str!("fixtures/net_udp_hw.txt"));
         println!(
             "HW UDP: seven isolated scenarios, {} trace bytes match",
             capture.len()

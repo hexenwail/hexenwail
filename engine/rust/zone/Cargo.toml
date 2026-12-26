@@ -1,0 +1,25 @@
+[package]
+name = "zone-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Test-only host for the two zone.c fixture variants"
+publish = false
+autotests = false
+
+[lib]
+test = false
+doctest = false
+
+[[test]]
+name = "client"
+
+[[test]]
+name = "serveronly"
+
+[features]
+default = ["strlcpy"]
+strlcpy = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cmd"))'] }
