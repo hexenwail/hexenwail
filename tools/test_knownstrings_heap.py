@@ -12,7 +12,7 @@ Checked at source level:
     Z_Malloc, Z_Realloc or Z_Free (Z_Free on a malloc pointer is fatal, and a
     zone pointer passed to free is heap corruption);
   - PR_AllocStringSlots grows with realloc, fails loudly on NULL, and zeroes the
-    PR_STRING_ALLOCSLOTS new slots (Z_Realloc zero-filled; PR_AllocString and
+    new slots up to the requested capacity (Z_Realloc zero-filled; PR_AllocString and
     PR_SetEngineString scan for NULL slots, so stale heap bytes there would be
     handed out as live strings);
   - both releases -- PR_LoadProgs' and CL_ShutdownCSProgs' for the CSQC table
@@ -75,10 +75,10 @@ else:
     if not re.search(r"if \(!pr_knownstrings\) Sys_Error \(", g):
         errors.append("pr_edict.c: PR_AllocStringSlots must Sys_Error when realloc returns NULL")
     if not old or not re.search(r"memset \(\(void \*\)\(pr_knownstrings \+ " + old.group(1)
-                                + r"\), 0, PR_STRING_ALLOCSLOTS \* sizeof\(char \*\)\);", g):
-        errors.append("pr_edict.c: PR_AllocStringSlots must zero the PR_STRING_ALLOCSLOTS new slots, "
-                      "from the old maximum")
-    elif g.find(old.group(0)) > g.find("pr_maxknownstrings +="):
+                                + r"\), 0, \(pr_maxknownstrings - " + old.group(1)
+                                + r"\) \* sizeof\(char \*\)\);", g):
+        errors.append("pr_edict.c: PR_AllocStringSlots must zero all newly allocated slots")
+    elif g.find(old.group(0)) > g.find("pr_maxknownstrings = capacity;"):
         errors.append("pr_edict.c: the old maximum must be read before pr_maxknownstrings grows")
 if "free ((void *)pr_knownstrings);" not in edict:
     errors.append("pr_edict.c: PR_LoadProgs must release the old table with free")

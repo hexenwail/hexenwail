@@ -7,9 +7,9 @@ music/trackNN.* through BGM_PlayCDtrack (Quake/bgmusic.c).  Hexen II names
 its music with "CD" and "MIDI", so a Quake map in any Quake mode played
 nothing.  This pins, without game data:
 
-  - ED_ParseEdict: the worldspawn of a map from the Quake PAK (path_id 0)
-    turns "sounds" into sv.cd_track, does not swallow the key (Quake's progs
-    still read it), and leaves Hexen II maps and HexenWorld alone;
+  - Worldspawn "sounds" handling is exercised by the H2 and HexenWorld
+    differential in scripts/check-rust-pr-persist.sh (including the Quake
+    map, non-world and non-Quake map cases).
   - BGM_PlayTrack: a Quake map in a Quake mode takes BGM_PlayQuakeTrack,
     before Hexen II's remaps, campaign folders and music packs, and asks for
     quake/music/trackNN.<ext>, never data1's music/trackNN of Hexen II;
@@ -31,7 +31,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
-    "edict": ROOT / "engine/h2shared/pr_edict.c",
     "bgm": ROOT / "engine/h2shared/bgmusic.c",
     "rs": ROOT / "engine/rust/src/quakefs.rs",
 }
@@ -88,26 +87,7 @@ def run_leaf(rs, td):
 
 
 def check_sources(s):
-    edict, bgm, rs = s["edict"], s["bgm"], s["rs"]
-    parse = function(edict, "const char *ED_ParseEdict (const char *data, edict_t *ent)")
-    if not parse:
-        return "ED_ParseEdict not found"
-    want = ('#ifndef H2W\n'
-            '\t\t/* Quake\'s worldspawn names its CD track with "sounds"')
-    if want not in parse:
-        return "ED_ParseEdict: the Quake CD track block is missing or not HexenWorld-fenced"
-    block = parse[parse.index(want):]
-    block = block[:block.index("#endif")]
-    cond = ('if (ent == sv.edicts && sv.worldmodel && sv.worldmodel->path_id == 0 &&\n'
-            '\t\t    !strcmp (keyname, "sounds"))\n'
-            '\t\t\tsv.cd_track = (byte)atoi(com_token);\n')
-    if cond not in block:
-        return "ED_ParseEdict: only a Quake map's worldspawn \"sounds\" sets sv.cd_track"
-    if "continue" in block:
-        return "ED_ParseEdict: the sounds key must still reach the progs"
-    if parse.index('q_strcasecmp(keyname,"CD")') > parse.index(want):
-        return "ED_ParseEdict: the Quake block belongs after the CD key"
-
+    bgm, rs = s["bgm"], s["rs"]
     track = function(bgm, "static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc, qboolean pack_only)")
     if not track:
         return "BGM_PlayTrack not found"
@@ -149,11 +129,6 @@ def check(s, td):
 
 
 MUTANTS = [
-    ("edict", "sv.worldmodel->path_id == 0 &&\n\t\t    !strcmp (keyname, \"sounds\"))",
-     "sv.worldmodel->path_id >= 0 &&\n\t\t    !strcmp (keyname, \"sounds\"))"),
-    ("edict", "if (ent == sv.edicts && sv.worldmodel &&", "if (sv.worldmodel &&"),
-    ("edict", "\t\t\tsv.cd_track = (byte)atoi(com_token);\n#endif",
-     "\t\t{\n\t\t\tsv.cd_track = (byte)atoi(com_token);\n\t\t\tcontinue;\n\t\t}\n#endif"),
     ("bgm", "\tif (cl.worldmodel && cl.worldmodel->path_id == 0 && FS_QuakeMode () != FS_QUAKE_NONE)\n",
      "\tif (cl.worldmodel && FS_QuakeMode () != FS_QUAKE_NONE)\n"),
     ("bgm", '"quake/music/track%02d.%s"', '"music/track%02d.%s"'),

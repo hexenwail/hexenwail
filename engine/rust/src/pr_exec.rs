@@ -14,6 +14,7 @@ use core::slice;
 mod arrays;
 mod entities;
 mod frames;
+pub(crate) use frames::{Function, Program, OFS_PARM0};
 mod random;
 
 extern "C" {
@@ -44,11 +45,11 @@ fn string(n: i32) -> Result<*const c_char, (i32, i32)> {
 // Both disk formats are expanded to dstatement_v7_t before execution.
 #[repr(C)]
 pub struct Statement {
-    pad: u16,
-    op: u16,
-    a: i32,
-    b: i32,
-    c: i32,
+    pub(crate) pad: u16,
+    pub(crate) op: u16,
+    pub(crate) a: i32,
+    pub(crate) b: i32,
+    pub(crate) c: i32,
 }
 
 // common/pr_comp.h. Keep op an integer: the harness must reject other opcodes.
@@ -76,12 +77,12 @@ const OP_GE: u16 = 21;
 const OP_LT: u16 = 22;
 const OP_GT: u16 = 23;
 const OP_STORE_F: u16 = 31;
-const OP_STORE_V: u16 = 32;
-const OP_STORE_S: u16 = 33;
+pub(crate) const OP_STORE_V: u16 = 32;
+pub(crate) const OP_STORE_S: u16 = 33;
 const OP_STORE_ENT: u16 = 34;
 const OP_STORE_FLD: u16 = 35;
 const OP_STORE_FNC: u16 = 36;
-const OP_RETURN: u16 = 43;
+pub(crate) const OP_RETURN: u16 = 43;
 const OP_NOT_F: u16 = 44;
 const OP_NOT_V: u16 = 45;
 const OP_NOT_S: u16 = 46;

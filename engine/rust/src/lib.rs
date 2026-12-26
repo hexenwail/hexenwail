@@ -59,6 +59,26 @@ pub mod link_ops;
 
 #[cfg(feature = "pr_exec")]
 pub mod pr_exec;
+#[cfg(feature = "pr_exec")]
+pub mod pr_image;
+#[cfg(feature = "pr_exec")]
+pub mod pr_animation;
+#[cfg(feature = "pr_exec_live")]
+pub mod pr_validate;
+#[cfg(feature = "pr_exec_live")]
+pub mod pr_strings;
+#[cfg(feature = "pr_exec_live")]
+pub mod pr_persist;
+#[cfg(feature = "pr_exec_live")]
+pub mod pr_builtins;
+#[cfg(feature = "pr_exec_live")]
+pub mod pr_movement;
+#[cfg(feature = "pr_exec_live")]
+pub mod pr_network;
+#[cfg(feature = "pr_exec_live")]
+pub mod pr_effects;
+#[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+pub mod pr_client;
 
 #[cfg(feature = "msg_io")]
 pub mod msg_io;

@@ -70,6 +70,10 @@ for target in hexenwail h2ded hwsv; do
     for file in "$archive" "$binary"; do
         check_count "$file" rust_eh_personality 1
         check_count "$file" VM_PollNative 1
+        for sym in VM_DecodeStatements VM_ValidateBytecode VM_TransferImage VM_StringAt \
+                   VM_NextSave VM_Frame VM_Normalize VM_CheckClient VM_WriteByte VM_EffectSlot; do
+            check_count "$file" "$sym" 1
+        done
         check_count "$file" W_LoadWadFile "$wad"
         check_count "$file" Info_ValueForKey "$info"
         check_count "$file" HWNET_Init "$hw"
@@ -95,6 +99,7 @@ for target in hexenwail h2ded hwsv; do
         done
         # Outbound connects and server browsing exist only in the client.
         if [ "$target" = hexenwail ]; then client=1; else client=0; fi
+        check_count "$file" VM_CSQCBuiltin "$client"
         for sym in NET_Connect NET_Slist_f NET_SlistSort NET_SlistPrintServer NET_SlistPrintServerName; do
             check_count "$file" "$sym" "$client"
         done

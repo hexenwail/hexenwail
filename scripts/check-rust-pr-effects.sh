@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# nix develop .#rust-harness -c bash scripts/check-rust-pr-effects.sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# Keep the real C headers, host adapters and names in diagnostics on both sides.
+{
+    sed -n '/^int VM_ClientIndex (/p
+        /^\/\* Class and effect builtins\./,/^#endif \/\* class and effect builtins \*\//p' engine/h2shared/pr_cmds.c
+    echo '#ifndef H2W'
+    sed -n '/^static void PR_CheckEmptyString (/,/^}/p
+        /^\/\* Objective and extended inventory builtins/,/^#else  \/\* H2W: \*\//p
+        /^static void PF_weapon_sound(/,/^\/\* End of objective and extended inventory builtins/p' engine/h2shared/pr_cmds.c
+} > "$work/builtins.inc"
+sed -n '/^ex_inventory_page_t \*SV_ClientInventoryPage (/,/^}/p
+    /^int INV_UpdateExItem(/,/^}/p' engine/rust/sv_main/tests/sv_main_inv_h2.c |
+    sed 's/int i, j, result;/int i, result;/' > "$work/inventory.inc"
+
+# Use the engine message writers for both sides, including angle quantisation.
+{
+    echo '#![no_std]'
+    for m in c_cast pr_builtins pr_effects sizebuf msg_io strlcpy; do
+        printf '#[path = "%s/engine/rust/src/%s.rs"] pub mod %s;\n' "$PWD" "$m" "$m"
+    done
+} > "$work/effects.rs"
+rustc --edition=2021 --crate-type=lib --emit=obj -O -D warnings -C panic=abort \
+    --cfg 'feature="pr_exec_live"' --cfg 'feature="sizebuf"' "$work/effects.rs" -o "$work/effects.o"
+
+for target in listen h2ded hwsv; do
+    case $target in
+        listen) flags=(-DGLQUAKE -Iengine/hexen2) ;;
+        h2ded) flags=(-DSERVERONLY -Iengine/hexen2/server -Iengine/hexen2) ;;
+        hwsv) flags=(-DH2W -DSERVERONLY -Iengine/hexenworld/server -Iengine/hexenworld/shared) ;;
+    esac
+    for side in original live; do
+        if [[ $side == live ]]; then flags+=(-DPR_EXEC_LIVE); fi
+        cc -std=gnu11 -O2 -fno-strict-aliasing -ffunction-sections -fdata-sections \
+            -Wall -Wextra -Werror -fsanitize=bounds -fno-sanitize-recover=bounds \
+            "${flags[@]}" -Iengine/h2shared -Icommon -I"$work" \
+            engine/rust/pr_effects/tests/oracle.c "$work/effects.o" \
+            -Wl,--gc-sections -lm -o "$work/$side"
+        "$work/$side" > "$work/$side.bin"
+    done
+    cmp "$work/original.bin" "$work/live.bin"
+    echo "$target: class, effect and item builtin state and wire traces matched"
+done
