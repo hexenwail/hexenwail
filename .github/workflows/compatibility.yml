@@ -33,12 +33,6 @@ jobs:
       - name: viewthing frame commands guard model and frame
         run: python3 tools/test_viewframe_guards.py
 
-      - name: Demos read svc_update_inv as recorded
-        run: python3 tools/test_demo_update_inv_tail.py
-
-      - name: Raven and jsHexen2 protocol 19 demo and peer framing
-        run: python3 tools/test_protocol19.py
-
       - name: jsHexen2 gamecode variant
         run: python3 tools/test_gamecode_variant.py --no-mutants
 
@@ -81,6 +75,12 @@ jobs:
         run: python3 tools/test_rg_descriptor_budget.py
 
       - uses: ./.github/actions/setup-nix
+
+      - name: Demos read svc_update_inv as recorded
+        run: nix develop .#rust-harness -c python3 tools/test_demo_update_inv_tail.py
+
+      - name: Raven and jsHexen2 protocol 19 demo and peer framing
+        run: nix develop .#rust-harness -c python3 tools/test_protocol19.py
 
       - name: Unit test hexenwail version cvar
         run: |
