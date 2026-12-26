@@ -95,13 +95,6 @@ derived_map() {
 	cat <<-'EOF'
 	engine/rust/src/cmd.rs                engine/h2shared/cmd.c
 	engine/rust/src/crc.rs                common/crc.c
-	engine/rust/src/hcc_hash.rs             utils/hcc/crchash.h
-	engine/rust/src/tool_endian.rs          common/q_endian.c
-	engine/rust/src/tool_endian.rs          utils/common/byteordr.h
-	engine/rust/src/tool_cmd.rs             utils/common/cmdlib.c
-	engine/rust/src/tool_path.rs            utils/common/pathutil.c
-	engine/rust/src/tool_path.rs            utils/common/qdir.c
-	engine/rust/src/tool_io.rs              utils/common/util_io.h
 	engine/rust/src/cvar.rs               engine/h2shared/cvar.c
 	engine/rust/src/huffman.rs            engine/hexenworld/shared/huffman.c
 	engine/rust/src/info_str.rs           engine/hexenworld/shared/info_str.c
@@ -334,11 +327,9 @@ derived_map() {
 	EOF
 }
 
-# Rust sources that translate no C file: the crate root that wires the ports
-# together, and the test-only host crates that compile crc.rs, strlcpy.rs, strlcat.rs and the ffi.rs of mathlib and hashindex for
-# their fixture replays (they only include the file, which carries the notices).  (build.rs
-# reads hufffreq.h as data at build time and is outside the src/ directories
-# this gate walks.)
+# Original crate roots wire modules into production or their test-only hosts.
+# The included modules carry their own notices. build.rs reads hufffreq.h
+# as data outside the src/ directories this gate walks.
 original_files() {
 	cat <<-'EOF'
 	engine/rust/src/lib.rs
@@ -348,6 +339,10 @@ original_files() {
 	engine/rust/strlcat/src/lib.rs
 	engine/rust/huffman/src/lib.rs
 	engine/rust/info_str/src/lib.rs
+	engine/rust/sizebuf/src/lib.rs
+	engine/rust/link_ops/src/lib.rs
+	engine/rust/msg_io/src/lib.rs
+	engine/rust/wad/src/lib.rs
 	engine/rust/mathlib/replay/src/lib.rs
 	engine/rust/hashindex/replay/src/lib.rs
 	EOF

@@ -14,10 +14,8 @@
 #   3. one engine build of hexenwail, h2ded and hwsv, shared by every gate
 #      below (it used to be two per gate: twenty-two builds of one tree).
 #   4. #233 archive mapping/ownership gate, then each port's gate -- crate,
-#      differential harness against the C original (crc, strlcpy, huffman,
-#      strlcat, mathlib, hashindex and info_str instead replay frozen fixtures and re-check them against the C
-#      with tests/gen_fixtures.sh --check, #475), symbol and stray-object
-#      checks on the shared build.
+#      live comparison or frozen fixture replay with a C regeneration
+#      check (#475), symbol and stray-object checks on the shared build.
 #   5. the Rust/C struct layouts on the host (scripts/check-rust-abi.sh; the
 #      PWA job runs the same check for wasm32).
 #   6. every port carries its C original's copyright notices

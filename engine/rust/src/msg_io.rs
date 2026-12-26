@@ -34,7 +34,7 @@
 //    sidemove, upmove; byte buttons, impulse, light_level} with forwardmove at
 //    offset 16.  UsercmdC below is the HexenWorld one, because that is what
 //    every caller passes; its offsets are asserted at compile time here and
-//    checked against the C by msg_io/tests/diff_harness.c.
+//    checked against the C layout by the msg_io fixture replay.
 //
 // 3. The PARANOID range checks at the top of the C writers are dead code in
 //    every configuration this tree can produce: h2config.h ends its option
@@ -105,9 +105,7 @@ const _: () = {
     assert!(core::mem::align_of::<UsercmdC>() == 4);
 };
 
-// These accessors let the C differential harness check the layout against the
-// real HexenWorld struct without restating Rust's assumptions in C, as the
-// sizebuf and link_ops ports do.
+// The fixture replay compares these offsets with the actual HW usercmd_t.
 #[no_mangle]
 pub extern "C" fn UsercmdC_sizeof() -> usize {
     core::mem::size_of::<UsercmdC>()

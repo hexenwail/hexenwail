@@ -93,18 +93,6 @@ pub mod cmd;
 #[cfg(feature = "crc")]
 pub mod crc;
 
-#[cfg(feature = "tools")]
-mod hcc_hash;
-
-#[cfg(feature = "tool_cmd")]
-pub mod tool_cmd;
-#[cfg(feature = "tool_io")]
-pub mod tool_io;
-#[cfg(feature = "tool_path")]
-pub mod tool_path;
-#[cfg(feature = "tool_endian")]
-pub mod tool_endian;
-
 #[cfg(feature = "link_ops")]
 pub mod link_ops;
 

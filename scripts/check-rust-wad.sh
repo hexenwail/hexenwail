@@ -2,15 +2,9 @@
 #
 # check-rust-wad.sh -- gate for the Rust port of engine/h2shared/wad.c.
 #
-# The differential half compiles the C original exactly as hexenwail does
-# (-DGLQUAKE, the Hexen II include order) with its four exported functions and
-# all three exported globals renamed, links it against the Rust module in one
-# binary, and compares the two across a wad built inside the harness: lump
-# counts of zero and one, mixed case and 16-byte padding, the WAD2
-# identification check and the couldn't-load path, the endian fields, the
-# in-place name cleaning, lookups of present and absent lumps, and SwapPic.
-# The whole mapping is compared after every call, because the C edits it in
-# place -- names and picture headers -- rather than a copy.
+# Replay the client wad.c fixtures in release, then regenerate them with the C
+# original. The observations include each entire mapping, pointer offsets,
+# file loads and releases, the fatal paths and their half-updated globals.
 #
 # The CMake half checks the engine build every gate shares
 # (scripts/lib/rust-gate.sh), and covers the shape this port introduced: only
@@ -61,46 +55,29 @@ for tool in cc cargo cmake nm; do
 	}
 done
 
-echo "== 1. build the crate with wad alone, for the differential harness =="
-cargo build --release --offline \
-	--manifest-path "$crate/Cargo.toml" \
-	--features wad
+echo "== 1. frozen wad.c observations and name/alignment grid =="
+replay_log="$work/replay.log"
+if ! cargo test --release --offline --manifest-path "$crate/wad/Cargo.toml" >"$replay_log" 2>&1; then
+	cat "$replay_log" >&2
+	exit 1
+fi
+for t in layout_and_endian replay name_and_alignment_grid; do
+	grep -Fxq "test $t ... ok" "$replay_log" || {
+		echo "FAIL: $t did not run and pass" >&2
+		cat "$replay_log" >&2
+		exit 1
+	}
+done
+records=$(grep -cvE '^(#|$)' "$crate/wad/tests/fixtures/wad.txt")
+if [ "$records" -lt 80 ]; then
+	echo "FAIL: wad fixture has $records records, below the 80 floor" >&2
+	exit 1
+fi
+echo "  wad replay ok ($records records)"
 
 echo
-echo "== 2. differential harness: the C as hexenwail compiles it, and Rust =="
-diff_log="$work/diff.log"
-set +e
-RUST_LIB="$crate/target/release/libengine_rs.a" \
-	OUT="$work/diff" \
-	bash "$crate/wad/tests/run_diff_harness.sh" >"$diff_log" 2>&1
-harness_status=$?
-set -e
-grep -E 'RESULT:|checked |differential harness:' "$diff_log" || true
-if [ "$harness_status" -ne 0 ]; then
-	echo "FAIL: differential harness exited $harness_status" >&2
-	cat "$diff_log" >&2
-	exit 1
-fi
-grep -q '^RESULT: PASS$' "$diff_log" || {
-	echo "FAIL: harness did not print 'RESULT: PASS'" >&2
-	cat "$diff_log" >&2
-	exit 1
-}
-# The summary line carries the expectation count, and RESULT alone would still
-# pass if the enumeration were cut down to nothing -- so floor the count at three
-# digits (a hundred expectations) rather than pinning it, which would mean
-# editing the gate every time the enumeration is deliberately widened.  The
-# first number on the line is the expectation count; the second is the failure
-# count, which the harness exits non-zero on.
-# Observed today: 508 expectations.  The floor is one decimal place below it.
-count_line=$(grep -E '^checked [0-9]+ expectations, [0-9]+ failures$' "$diff_log" || true)
-count=$(printf '%s\n' "$count_line" | grep -oE '[0-9]+' | head -n1 || true)
-if [ "${#count}" -lt 3 ]; then
-	echo "FAIL: harness expectation count is below the hundred-expectation floor" >&2
-	echo "      observed: ${count_line:-<no 'checked N expectations, M failures' line>}" >&2
-	cat "$diff_log" >&2
-	exit 1
-fi
+echo "== 2. the fixture still matches engine/h2shared/wad.c =="
+bash "$crate/wad/tests/gen_fixtures.sh" --check
 
 echo
 echo "== 3. the engine build: hexenwail, h2ded and hwsv =="
@@ -119,8 +96,7 @@ for sym in "${symbols[@]}"; do
 	fi
 done
 # wad_numlumps is an `int`, wad_lumps a `lumpinfo_t *` and wad_base a `byte *`;
-# a wrong type does not change the symbol name, which is why the differential
-# harness reaches all three through the C header's own types.
+# their values and offsets are checked after every operation by the replay.
 for sym in "${globals[@]}"; do
 	n=$(nm "$archive" 2>/dev/null | grep -cE " [BbDd] $sym\$" || true)
 	if [ "$n" -ne 1 ]; then
@@ -128,8 +104,7 @@ for sym in "${globals[@]}"; do
 		exit 1
 	fi
 done
-# The struct layout accessors and the endian helper the harness checks against
-# the real wad.h structs and the C's LittleLong macro.
+# The fixture records layout and endian answers from wad.h and LittleLong.
 for sym in "${accessors[@]}"; do
 	n=$(nm "$archive" 2>/dev/null | grep -cE " T $sym\$" || true)
 	if [ "$n" -ne 1 ]; then
@@ -205,8 +180,5 @@ if [ "$run_engine" -eq 1 ]; then
 fi
 
 echo
-echo "PASS: Rust wad -- the C as hexenwail compiles it and the Rust module agree"
-echo "      byte for byte across the mapping they both edit in place, the"
-echo "      consolidated archive links exactly one definition in the one target"
-echo "      that has a caller, and no wad.c object is left in the engine"
-echo "      build."
+echo "PASS: Rust wad -- frozen client mapping and observer traces match,"
+echo "      one definition in hexenwail and no stray wad.c object."

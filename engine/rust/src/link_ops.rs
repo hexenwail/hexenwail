@@ -45,8 +45,7 @@ const _: () = {
     assert!(core::mem::size_of::<LinkC>() == 2 * PTR_SIZE);
 };
 
-// These accessors let the C differential harness check the layout without
-// restating Rust's assumptions in C, as the sizebuf port does.
+// The replay checks these against C layout records in pointer-sized units.
 #[no_mangle]
 pub extern "C" fn LinkC_sizeof() -> usize {
     core::mem::size_of::<LinkC>()

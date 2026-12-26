@@ -90,8 +90,7 @@ const _: () = {
     assert!(core::mem::size_of::<SizeBufC>() == align_up(NAME_OFFSET + PTR_SIZE, PTR_ALIGN));
 };
 
-// These accessors let the C differential harness check the complete ABI
-// without duplicating Rust layout assumptions in C.
+// The replay checks the complete ABI against the C layout records.
 #[no_mangle]
 pub extern "C" fn SizeBufC_sizeof() -> usize {
     core::mem::size_of::<SizeBufC>()

@@ -364,19 +364,8 @@ jobs:
             common/strlcpy.c common/qsnprint.c -lm
           ./va_test
 
-      # The tools' directory walker must find files under a path longer than
-      # 256 bytes (upstream uHexen2: "utils/util_io.c: use MAX_OSPATH for
-      # filename arrays").
-      - name: Unit test util_io finds files under a long path
-        run: nix develop .#rust-harness -c bash scripts/check-rust-tool-io.sh
-
-      - name: Utility argument and token parsing
-        run: nix develop .#rust-harness -c bash scripts/check-rust-tool-cmd.sh
-
-      - name: Utility byte order and path handling
-        run: nix develop .#rust-harness -c bash scripts/check-rust-tool-path.sh
-      - name: Standalone utility file formats
-        run: nix develop .#rust-harness -c cargo test --offline --locked --manifest-path utils/rust/Cargo.toml
+      - name: Standalone utility formats, parser, long paths and file handling
+        run: nix develop .#rust-harness -c cargo test --release --offline --locked --manifest-path utils/rust/Cargo.toml
 
       - name: Unit test desktop GL loader diagnostics
         run: nix develop -c bash scripts/check-rust-platform-loader.sh

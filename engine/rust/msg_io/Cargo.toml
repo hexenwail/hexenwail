@@ -1,0 +1,15 @@
+[package]
+name = "msg-io-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Test-only replay of Hexen II and HexenWorld msg_io.c fixtures"
+publish = false
+
+[features]
+default = ["sizebuf"]
+sizebuf = []
+
+# Compile the production sizebuf implementation without the engine allocator.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("zone", "cmd", "quakefs"))'] }
