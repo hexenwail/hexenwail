@@ -145,8 +145,6 @@ add_util_tool(qbsp qbsp FASTMATH DOUBLEVEC SOURCES
 add_util_tool(light light FASTMATH DOUBLEVEC SOURCES
     entities.c light.c ltface.c trace.c)
 
-add_util_tool(vis vis FASTMATH DOUBLEVEC SOURCES
-    flow.c soundpvs.c vis.c)
 
 # Binary is "jsh2colour", not "jsh2color" -- build.sh and the Makefile agree.
 add_util_tool(jsh2colour jsh2color FASTMATH DOUBLEVEC SOURCES
@@ -186,7 +184,7 @@ if(CMAKE_CROSSCOMPILING AND MINGW)
     list(APPEND tool_env CARGO_TARGET_${triple}_LINKER=${CMAKE_C_COMPILER})
 endif()
 file(GLOB_RECURSE tool_sources CONFIGURE_DEPENDS ${tool_dir}/src/*.rs)
-set(standalone_tools bspinfo paklist pakx)
+set(standalone_tools bspinfo paklist pakx bsp2wal lmp2pcx vis)
 foreach(tool IN LISTS standalone_tools)
     list(APPEND tool_flags --bin ${tool})
     set(binary ${tool}${CMAKE_EXECUTABLE_SUFFIX})
@@ -203,14 +201,12 @@ add_custom_command(OUTPUT ${tool_outputs}
         --target-dir ${tool_target_dir} ${_rust_target_args} ${tool_flags}
     ${tool_copy}
     DEPENDS ${tool_sources} ${tool_dir}/Cargo.toml ${tool_dir}/Cargo.lock
+            ${UTILS_TOP}/texutils/palette/palette.lmp
     VERBATIM)
 add_custom_target(standalone ALL DEPENDS ${tool_outputs})
 foreach(tool IN LISTS standalone_tools)
     add_custom_target(${tool} DEPENDS standalone)
 endforeach()
-
-add_util_tool(bsp2wal texutils/bsp2wal SOURCES bsp2wal.c)
-add_util_tool(lmp2pcx texutils/lmp2pcx SOURCES lmp2pcx.c)
 
 # Not built here, on purpose:
 #   texutils/palette/  -- palette/colormap data plus GIMP and Paint Shop Pro
