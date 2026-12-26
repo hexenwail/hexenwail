@@ -409,6 +409,65 @@ static void benchmark (void)
 	CHECK (c > 0 && rust > 0 && rust <= 2 * c);
 }
 
+#ifdef VM_CALLBACKS
+#include "sv_main_hw/tests/vm_fault.h"
+extern int SV_TryReplayCommands (client_t *, const usercmd_t *, const usercmd_t *, const usercmd_t *);
+
+int PR_TryExecuteProgram (func_t fn, const char *name)
+{
+	PR_ExecuteProgram (fn, name);
+	return fault_at (fn == PLAYER_TOUCH ? "player touch" : fn == PLATFORM_TOUCH ? "platform touch" : name, cursor);
+}
+
+int World_TryLinkEdict (edict_t *ent, qboolean triggers)
+{
+	SV_LinkEdict (ent, triggers);
+	return fault_at ("SV_LinkEdict", cursor);
+}
+
+int Phys_TryRunThink (edict_t *ent, qboolean *alive)
+{
+	qboolean result = SV_RunThink (ent);
+	if (fault_at ("SV_RunThink", cursor))
+		return 1;
+	*alive = result;
+	return 0;
+}
+
+int Phys_TryRunNewmis (void)
+{
+	SV_RunNewmis ();
+	return fault_at ("SV_RunNewmis", cursor);
+}
+
+static void check_failures (void)
+{
+	static const char *const faults[] = { "PlayerPreThink", "SV_RunThink", "SV_LinkEdict",
+		"player touch", "platform touch", "PlayerPostThink", "SV_RunNewmis", "SpectatorThink" };
+	usercmd_t cmd = input;
+	cmd.msec = 101;
+	for (size_t i = 0; i < sizeof faults / sizeof faults[0]; i++) {
+		phase = faults[i];
+		/* Compare every event up to and including the failure against C. */
+		setup (c_SV_ReplayCommands);
+		platform ();
+		host_client->spectator = i == 7;
+		net_drop = 3;
+		c_SV_ReplayCommands (host_client, &input, &input, &cmd);
+		expected = cursor;
+		setup (SV_ReplayCommands);
+		platform ();
+		host_client->spectator = i == 7;
+		net_drop = 3;
+		usercmd_t last = host_client->lastcmd;
+		fault_target = faults[i];
+		int status = SV_TryReplayCommands (host_client, &input, &input, &cmd);
+		CHECK (same_cmd (&last, &host_client->lastcmd));
+		check_cancelled (status, cursor);
+	}
+}
+#endif
+
 int main (void)
 {
 	const int times[] = {0, 1, 49, 50, 51, 100, 101, 120, 255};
@@ -435,6 +494,9 @@ int main (void)
 			compare ("recovery and splitting", recovery);
 		}
 	}
+#ifdef VM_CALLBACKS
+	check_failures ();
+#endif
 	compare ("packet touch set", contacts);
 	compare ("button transitions", buttons);
 	compare ("QuakeC changes", changed_by_qc);

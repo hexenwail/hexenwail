@@ -59,7 +59,7 @@ mutants=(
 	'KILL|the spectator password in any case|s/\Q&& strcmp((*spw).string, s) != 0\E/\&\& q_strcasecmp((*spw).string, s) != 0/'
 	'KILL|the spectator refusal sent from a copy|s/\QNetchan_OutOfBandPrint(net_from(), c"%c\E/Netchan_OutOfBandPrint(\&core::ptr::read(net_from()), c"%c/'
 	'KILL|the spectator refusal not printed|s/\Q            CON_Printf(print_normal(), c"%s:spectator password failed\E[^\n]*\n//'
-	'KILL|the spectator refusal goes on|s/(requires a spectator password[^\n]*\n)\s*return;\n/$1/'
+	'KILL|the spectator refusal goes on|s/(requires a spectator password[^\n]*\n)\s*return Ok\(\(\)\);\n/$1/'
 	'KILL|*spectator not set|s/\Q        Info_SetValueForStarKey(ui, c"*spectator".as_ptr(), c"1".as_ptr(), h.max_info_string as usize);\E\n//'
 	'KILL|*spectator set at 1024|s/\Qc"1".as_ptr(), h.max_info_string as usize);\E/c"1".as_ptr(), CONNECT_USERINFO);/'
 	'KILL|the spectator key kept|s/\Q        Info_RemoveKey(ui, c"spectator".as_ptr()); \/\/ remove passwd\E\n//'
@@ -69,7 +69,7 @@ mutants=(
 	'KILL|the password "none" by strcmp|s/\Qq_strcasecmp((*pw).string, c"none".as_ptr()) != 0 && strcmp((*pw).string, s)\E/strcmp((*pw).string, c"none".as_ptr()) != 0 \&\& strcmp((*pw).string, s)/'
 	'KILL|the password in any case|s/\Q&& strcmp((*pw).string, s) != 0 {\E/\&\& q_strcasecmp((*pw).string, s) != 0 {/'
 	'KILL|the password from the spectator key|s/\Qlet s = Info_ValueForKey(ui, c"password".as_ptr());\E/let s = Info_ValueForKey(ui, c"spectator".as_ptr());/'
-	'KILL|the password refusal goes on|s/(server requires a password[^\n]*\n)\s*return;\n/$1/'
+	'KILL|the password refusal goes on|s/(server requires a password[^\n]*\n)\s*return Ok\(\(\)\);\n/$1/'
 	'KILL|the password key kept|s/\Q        Info_RemoveKey(ui, c"password".as_ptr()); \/\/ remove passwd\E\n//'
 	# the id, the qport and the userinfo copy
 	'KILL|the id not counted|s/\Q*userid = (*userid).wrapping_add(1);\E/*userid = *userid;/'
@@ -88,10 +88,10 @@ mutants=(
 	'KILL|the copy a byte short|s/\Qui, h.userinfo_size);\E/ui, h.userinfo_size - 1);/'
 	# the reconnect
 	'KILL|free slots compared|s/\Qif int_at(cl, h.client_state) != h.cs_free\E\n(\s*)&& NET_CompareAdr/if true\n$1\&\& NET_CompareAdr/'
-	'KILL|every match dropped|s/(            SV_DropClient\(cl\);\n)\s*break;\n/$1/'
+	'KILL|every match dropped|s/(            drop_client\(cl\)\?;\n)\s*break;\n/$1/'
 	'KILL|net_from compared, not the copy|s/\QNET_CompareAdr(&adr,\E/NET_CompareAdr(net_from(),/'
 	'KILL|the reconnect named from net_from|s/(reconnect[^\n]*)NET_AdrToString\(&adr\)/$1NET_AdrToString(net_from())/'
-	'KILL|the reconnect not dropped|s/(reconnect[^\n]*\n)\s*SV_DropClient\(cl\);\n/$1/'
+	'KILL|the reconnect not dropped|s/(reconnect[^\n]*\n)\s*drop_client\(cl\)\?;\n/$1/'
 	# the count
 	'KILL|counted before the drop|s/(    \/\/ if there is already a slot for this ip, drop it\n)/    let early = { let mut n = 0; let mut i = 0; while i < h.max_clients { let cl = SvMainHw_Clients().add(i as usize * h.client_size); if int_at(cl, h.client_state) != h.cs_free \&\& int_at(cl, h.client_spectator) == 0 { n += 1; } i += 1; } n };\n$1/; s/\Q        || (spectator == 0 && nclients >= (*maxclients).integer)\E/        || (spectator == 0 \&\& early >= (*maxclients).integer)/'
 	'KILL|spectators counted as clients|s/\Q                spectators += 1;\E/                nclients += 1;/'
@@ -109,7 +109,7 @@ mutants=(
 	'KILL|players full past the limit|s/\Qnclients >= (*maxclients).integer\E/nclients > (*maxclients).integer/'
 	'KILL|spectators against maxclients|s/\Qspectators >= (*maxspectators).integer\E/spectators >= (*maxclients).integer/'
 	'KILL|the full refusal sent to net_from|s/\QNetchan_OutOfBandPrint(&adr, c"%c\E(\\nserver is full)/Netchan_OutOfBandPrint(net_from(), c"%c$1/'
-	'KILL|the full refusal goes on|s/(server is full[^\n]*\n)\s*return;\n/$1/'
+	'KILL|the full refusal goes on|s/(server is full[^\n]*\n)\s*return Ok\(\(\)\);\n/$1/'
 	# the slot
 	'KILL|the last free slot|s/(            newcl = cl;\n)\s*break;\n/$1/'
 	'KILL|the miscount not printed|s/\Q        CON_Printf(print_normal(), c"WARNING: miscounted available clients\E[^\n]*\n//'
@@ -132,8 +132,8 @@ mutants=(
 	'KILL|the userinfo not parsed|s/\Q    SV_ExtractFromUserinfo(newcl);\E\n//'
 	'EQUIVALENT|floodprot not reset|s/\Q    while i < h.whensaid_count {\E/    while i < 0 {/; s/\Q    *newcl.add(h.client_whensaidhead).cast::<c_int>() = 0;\E\n//; s/\Q    *newcl.add(h.client_lockedtill).cast::<f64>() = 0.0;\E\n//'
 	# the spawn parms
-	'KILL|ClientDisconnect for SetNewParms|s/\QPR_ExecuteProgram(SvMainHw_SetNewParms(),\E/PR_ExecuteProgram(SvMainHw_ClientDisconnect(),/'
-	'KILL|parms read before the progs|s/(    PR_ExecuteProgram\(SvMainHw_SetNewParms[^\n]*\n)((?:\s*\/\/[^\n]*\n)*)(    let parm = SvMainHw_Parms\(\);\n)/$3$1$2/'
+	'KILL|ClientDisconnect for SetNewParms|s/\Qexecute(SvMainHw_SetNewParms(),\E/execute(SvMainHw_ClientDisconnect(),/'
+	'KILL|parms read before the progs|s/(    execute\(SvMainHw_SetNewParms[^\n]*\n)((?:\s*\/\/[^\n]*\n)*)(    let parm = SvMainHw_Parms\(\);\n)/$3$1$2/'
 	'KILL|a parm short|s/\Qwhile i < h.num_spawn_parms {\E/while i < h.num_spawn_parms - 1 {/'
 	'KILL|the parms shifted|s/\Q*spawn_parms.add(i as usize) = *parm.add(i as usize);\E/*spawn_parms.add(i as usize) = *parm.add(i as usize + 1);/'
 	# the announcement

@@ -1321,6 +1321,47 @@ static int cvar_is (const cvar_t *a, const char *name, const char *string)
 		&& a->value == 0.0f && a->integer == 0 && !a->callback && !a->next && !a->default_string;
 }
 
+#ifdef VM_CALLBACKS
+#include "sv_main_hw/tests/vm_fault.h"
+extern int SVC_TryDirectConnect (void);
+
+int PR_TryExecuteProgram (func_t fnum, const char *name)
+{
+	PR_ExecuteProgram (fnum, name);
+	return fault_at (name, loglen[side]);
+}
+
+static void check_failures (void)
+{
+	static const char *const faults[] = { "SetNewParms", "ClientDisconnect", "SpectatorDisconnect" };
+	op_t op = { .qport = "1", .info = "\\name\\joining" };
+	memset (&proto, 0, sizeof proto);
+	proto.pw = proto.spw = "";
+	proto.mc = proto.ms = 4;
+	proto.snp_func = 31;
+	proto.parms[0][0] = 0x3f800000;
+	proto.cd_func = 32;
+	proto.spec_func = 33;
+	side = SIDE_RUST;
+	for (int i = 0; i < 3; i++) {
+		loglen[side] = prog_calls = con_lines = 0;
+		proto.cl[0].state = i ? cs_spawned : cs_free;
+		proto.cl[0].spectator = i == 2;
+		seed ();
+		reset_info_buffers ();
+		net_from = op.from = adr_pool[0];
+		cur_op = &op;
+		last_cleared = new_slot = -1;
+		fault_target = faults[i];
+		int status = SVC_TryDirectConnect ();
+		if (prog_calls != 1 || (i && (last_cleared != -1 || svs.clients[0].state != cs_spawned))
+		    || (!i && (last_cleared != 1 || svs.clients[0].spawn_parms[0] != 0)))
+			abort ();
+		check_cancelled (status, loglen[side]);
+	}
+}
+#endif
+
 int main (int argc, char **argv)
 {
 	long	ncases = argc > 1 ? atol (argv[1]) : 200000;
@@ -1451,6 +1492,9 @@ int main (int argc, char **argv)
 		printf ("sv_main_hw differential harness (h4b): FAIL (%ld mismatch(es))\n", mismatches);
 		return 1;
 	}
+#ifdef VM_CALLBACKS
+	check_failures ();
+#endif
 	printf ("sv_main_hw differential harness (h4b): PASS (%ld cases, byte for byte: every Cmd_Argv, console line, address string and comparison, out-of-band print, Netchan_Setup, Cvar_SetValueQuick, EDICT_NUM, ED_ClearEdict, PR_ExecuteProgram with its self, PR_GetString, fclose and fatal call, each client the calls changed, every byte of each slot filled, the edicts, sv.reliable_datagram, sv_globals.self and parm, the five cvars and sv_protocol after each call, and all of svs in one case in 31)\n", i);
 	return 0;
 }

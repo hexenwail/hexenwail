@@ -43,6 +43,11 @@ mkdir -p "$OUT"
 INCS=(-I"$engine/hexenworld/server" -I"$engine/hexenworld/shared"
       -I"$engine/h2shared" -I"$root/common" -I"$rust_root")
 CDEFS=(-DH2W -DSERVERONLY)
+if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
+	CDEFS+=(-DVM_CALLBACKS)
+	VM_HOST_CHECK=$(bash "$engine/../scripts/build-vm-disposition.sh" "$OUT" hwsv)
+	export VM_HOST_CHECK
+fi
 fixture=sv_main_hw_h3.c
 
 # -Wno-comment: quakefs.h's "gfx/env/*_rt" inside a comment.

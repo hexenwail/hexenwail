@@ -50,7 +50,7 @@ mutants=(
 	'KILL|visible count includes row 0|s/if i != 0 \{\n            vcount/if i < usize::MAX {\n            vcount/'
 	'KILL|spawn parms go to the old host_client|s/            let client = \*f\.host_client;\n            let parms/            let parms/'
 	'KILL|skill clamped to 4|s/clamp\(0, 3\)/clamp(0, 4)/'
-	'KILL|realtime moves once|s/    \*f\.realtime \+= f\.frame_time;\n    SV_Physics\(\);\n    \*f\.realtime \+= f\.frame_time;/    *f.realtime += f.frame_time;\n    SV_Physics();/'
+	'KILL|realtime moves once|s/    \*f\.realtime \+= f\.frame_time;\n(    crate::vm_call!\(SV_Physics, Phys_TryPhysicsHw\)\?;\n)    \*f\.realtime \+= f\.frame_time;/    *f.realtime += f.frame_time;\n$1/'
 	'KILL|changelevel_issued left set|s/    \*f\.changelevel_issued = 0;/    *f.changelevel_issued = 1;/'
 	'LEVEL|last level title unreachable|s/idx <= count/idx < count/'
 	'KILL|datagram may not overflow|s/\(\*f\.datagram\.buf\)\.allowoverflow = 1;/(*f.datagram.buf).allowoverflow = 0;/'

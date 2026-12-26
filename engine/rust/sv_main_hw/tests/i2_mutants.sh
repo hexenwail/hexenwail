@@ -129,11 +129,11 @@ mutants=(
 	'KILL|the cvars left locked|s/\Q    Cvar_UnlockAll();\E[^\n]*\n//'
 	'KILL|the cvars unlocked after server.cfg|s/\Q    Cvar_UnlockAll();\E[^\n]*\n//; s/(\Q    Cmd_StuffCmds_f();\E)/    Cvar_UnlockAll();\n$1/'
 	'KILL|server.cfg without its newline|s/\QCbuf_InsertText(c"exec server.cfg\n".as_ptr());\E/Cbuf_InsertText(c"exec server.cfg".as_ptr());/'
-	'KILL|server.cfg not run before the command line|s/\Q    Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n\Q    Cbuf_Execute();\E\n/    Cbuf_InsertText(c"exec server.cfg\\n".as_ptr());\n/'
+	'KILL|server.cfg not run before the command line|s/\Q    Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n\Q    crate::vm_call!(Cbuf_Execute, Cbuf_TryExecute)?;\E\n/    Cbuf_InsertText(c"exec server.cfg\\n".as_ptr());\n/'
 	'KILL|the command line before server.cfg|s/(\Q    Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n)/    Cmd_StuffCmds_f();\n$1/; s/\Q    Cmd_StuffCmds_f(); \/\/ process command line arguments\E\n//'
 	'KILL|the fallback on a live map|s/\Q    if SvMainHw_SvState() == g.ss_dead {\E\n(\Q        \/\/ no map\E)/    if SvMainHw_SvState() != g.ss_dead {\n$1/'
 	'KILL|the map state read once|s/(\Q    if SvMainHw_SvState() == g.ss_dead {\E\n\Q        \/\/ no map\E)/    let st0 = SvMainHw_SvState();\n$1/; s/\Q    if SvMainHw_SvState() == g.ss_dead {\E\n(\Q        SV_Error(\E)/    if st0 == g.ss_dead {\n$1/'
-	'KILL|the fallback from a client|s/\QCmd_ExecuteString(c"map demo1".as_ptr(), h.src_command);\E/Cmd_ExecuteString(c"map demo1".as_ptr(), 0);/'
+	'KILL|the fallback from a client|s/\Qcrate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, c"map demo1".as_ptr(), h.src_command)?;\E/crate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, c"map demo1".as_ptr(), 0)?;/'
 	'KILL|the fallback map demo2|s/\Qc"map demo1".as_ptr()\E/c"map demo2".as_ptr()/'
 	'KILL|no SV_Error without a map|s/\Q    if SvMainHw_SvState() == g.ss_dead {\E\n\Q        SV_Error(c"Couldn'"'"'t spawn a server".as_ptr());\E\n\Q    }\E\n//'
 )

@@ -1128,13 +1128,17 @@ static int recip_differs (void)
 	return strcmp (a, b) != 0;
 }
 
-static void run_line (const char *line)
+#ifdef VM_CALLBACKS
+extern int SV_TryOperatorCommand (xcommand_t command);
+#endif
+
+static int run_line (enum side side, const char *line)
 {
 	int i;
 	logf_ ("> %s\n", line);
 	tokenize (line);
 	if (!argc_)
-		return;
+		return 0;
 	if (!strcmp (argv_[0], "setmaster") && argc_ > MAX_MASTERS + 1)
 		paths |= 1u << P_MASTERS_PAST;
 	if (!strcmp (argv_[0], "status")) {
@@ -1157,11 +1161,16 @@ static void run_line (const char *line)
 	}
 	for (i = 0; i < ncommands_added; i++) {
 		if (!strcmp (commands_added[i].name, argv_[0])) {
+#ifdef VM_CALLBACKS
+			if (side == RUST_SIDE)
+				return SV_TryOperatorCommand (commands_added[i].fn);
+#endif
 			commands_added[i].fn ();
-			return;
+			return 0;
 		}
 	}
 	logf_ ("unknown command %s\n", argv_[0]);
+	return 0;
 }
 
 static void invoke (enum side side)
@@ -1169,7 +1178,7 @@ static void invoke (enum side side)
 	int i;
 	CALL (SV_InitOperatorCommands);
 	for (i = 0; i < fx.ncmds; i++)
-		run_line (fx.line[i]);
+		CHECK (run_line (side, fx.line[i]) == 0);
 }
 
 static void snapshot (void)
@@ -1730,11 +1739,80 @@ static double bench (enum side side)
 		localinfo[0] = 0;
 		sv_redirected = (redirect_t) (i & 1);
 		for (j = 0; j < n; j++)
-			run_line (lines[j]);
+			CHECK (run_line (side, lines[j]) == 0);
 	}
 	logging = 1;
 	return (double) (clock () - start) / CLOCKS_PER_SEC;
 }
+
+#ifdef VM_CALLBACKS
+#include "sv_main_hw/tests/vm_fault.h"
+int PR_TryExecuteProgram (func_t fnum, const char *name)
+{
+	PR_ExecuteProgram (fnum, name);
+	return fault_at (name, obs ? obs->loglen : 0);
+}
+
+int SV_TryDropClient (client_t *cl)
+{
+	if (fault_at ("SV_DropClient", obs ? obs->loglen : 0))
+		return 1;
+	SV_DropClient (cl);
+	return 0;
+}
+
+int SV_TrySendMessagesToAll (void)
+{
+	SV_SendMessagesToAll ();
+	return fault_at ("SV_SendMessagesToAll", obs ? obs->loglen : 0);
+}
+
+int SV_TrySpawnServer (const char *server, const char *startspot)
+{
+	if (fault_at ("SV_SpawnServer", obs ? obs->loglen : 0))
+		return 1;
+	SV_SpawnServer (server, startspot);
+	return 0;
+}
+
+static void check_routes (void)
+{
+	static const struct { const char *line, *fault; } cases[] = {
+		{ "smite 102", "SmitePlayer" }, { "kick 102", "SV_DropClient" },
+		{ "map demo1", "SV_SendMessagesToAll" }, { "map demo1", "SV_SpawnServer" },
+	};
+	make_fixture (2);
+	setup ();
+	SV_InitOperatorCommands ();
+	sv_globals.SmitePlayer = &globals[G_SMITE].i;
+	fx.qc_moves = 0;
+	svs.clients[0].userid = 102;
+	svs.clients[0].state = cs_spawned;
+	svs.clients[0].old_v.health = 100;
+	for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+		obs->loglen = 0;
+		fault_target = cases[i].fault;
+		int status = run_line (RUST_SIDE, cases[i].line);
+		if (i == 3)
+			CHECK (strstr (obs->log, "SV_SendMessagesToAll") != NULL);
+		check_cancelled (status, obs->loglen);
+	}
+}
+
+static void check_failures (void)
+{
+	/* Like the differential runs, start from the parent's zeroed storage. */
+	int status;
+	pid_t child = fork ();
+	CHECK (child >= 0);
+	if (!child) {
+		obs = shared;
+		check_routes ();
+		_exit (0);
+	}
+	CHECK (waitpid (child, &status, 0) == child && WIFEXITED (status) && !WEXITSTATUS (status));
+}
+#endif
 
 int main (int argc, char **argv)
 {
@@ -1751,6 +1829,9 @@ int main (int argc, char **argv)
 	shared = mmap (NULL, 3 * sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	CHECK (shared != MAP_FAILED);
 
+#ifdef VM_CALLBACKS
+	check_failures ();
+#endif
 	masters_past ();
 	fixed_1180 ();
 	fixed_1149 ();

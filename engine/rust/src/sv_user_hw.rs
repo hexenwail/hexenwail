@@ -19,6 +19,7 @@ use crate::msg_io::UsercmdC;
 use crate::pmove::{movevars, onground, pmove, realtime, waterlevel, watertype, PlayerMove};
 use crate::pmovetst::player_mins;
 use crate::sv_buttons::Buttons;
+use crate::vm_callback::{execute, VmResult};
 
 // Checked by sv_user_hw_target.c against MAX_EDICTS.
 type TouchSet = [u8; 768 / 8];
@@ -80,10 +81,18 @@ extern "C" {
     static mut sv_player: *mut u8;
     static mut SpectatorThink: c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
-    fn PR_ExecuteProgram(fnum: c_int, name: *const c_char);
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_RunThink(ent: *mut u8) -> c_int;
+    #[cfg(feature = "vm_callbacks")]
+    fn Phys_TryRunThink(ent: *mut u8, out: *mut c_int) -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int);
+    #[cfg(feature = "vm_callbacks")]
+    fn World_TryLinkEdict(ent: *mut u8, touch_triggers: c_int) -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_RunNewmis();
+    #[cfg(feature = "vm_callbacks")]
+    fn Phys_TryRunNewmis() -> c_int;
 }
 
 #[inline]
@@ -131,10 +140,11 @@ unsafe fn apply_input(cmd: &UsercmdC) {
     host_frametime = (cmd.msec as f64 * 0.001).min(f.frame_time);
 }
 
-unsafe fn think(function: c_int, name: *const c_char) {
+unsafe fn think(function: c_int, name: *const c_char) -> VmResult<()> {
     *World_GlobalTime() = World_SvTime() as f32;
     *World_GlobalSelf() = prog(sv_player);
-    PR_ExecuteProgram(function, name);
+    execute(function, name)?;
+    Ok(())
 }
 
 unsafe fn move_player(cmd: *const UsercmdC) {
@@ -181,8 +191,8 @@ unsafe fn move_player(cmd: *const UsercmdC) {
     *vector(f.v_angle) = pmove.angles;
 }
 
-unsafe fn link_and_touch(touched: &mut TouchSet) {
-    SV_LinkEdict(sv_player, 1);
+unsafe fn link_and_touch(touched: &mut TouchSet) -> VmResult<()> {
+    crate::vm_call!(SV_LinkEdict, World_TryLinkEdict, sv_player, 1)?;
     let touch = SvUserHw_TargetFacts.touch;
     let mut i = 0;
     while i < pmove.numtouch {
@@ -194,7 +204,7 @@ unsafe fn link_and_touch(touched: &mut TouchSet) {
         if player_touch != 0 {
             *World_GlobalSelf() = prog(sv_player);
             *World_GlobalOther() = prog(ent);
-            PR_ExecuteProgram(player_touch, c"touch".as_ptr());
+            execute(player_touch, c"touch".as_ptr())?;
         }
         let other_touch = *ent.add(touch).cast::<c_int>();
         let bit = 1 << (n % 8);
@@ -202,30 +212,39 @@ unsafe fn link_and_touch(touched: &mut TouchSet) {
         if other_touch != 0 && *byte & bit == 0 {
             *World_GlobalSelf() = prog(ent);
             *World_GlobalOther() = prog(sv_player);
-            PR_ExecuteProgram(other_touch, c"touch".as_ptr());
+            execute(other_touch, c"touch".as_ptr())?;
             *byte |= bit;
         }
         i += 1;
     }
+    Ok(())
 }
 
-unsafe fn step(cmd: *const UsercmdC, touched: &mut TouchSet) {
+unsafe fn step(cmd: *const UsercmdC, touched: &mut TouchSet) -> VmResult<()> {
     apply_input(&*cmd);
     if spectator() == 0 {
         *Phys_FrameTimeGlobal() = host_frametime as f32;
-        think(SvUserHw_PlayerPreThink(), c"PlayerPreThink".as_ptr());
+        think(SvUserHw_PlayerPreThink(), c"PlayerPreThink".as_ptr())?;
+        #[cfg(not(feature = "vm_callbacks"))]
         SV_RunThink(sv_player);
+        #[cfg(feature = "vm_callbacks")]
+        {
+            // Replay ignores RunThink's survival result, not VM cancellation.
+            let mut alive = 0;
+            crate::vm_callback::status(Phys_TryRunThink(sv_player, &mut alive))?;
+        }
     }
     move_player(cmd);
     if spectator() == 0 {
-        link_and_touch(touched);
+        link_and_touch(touched)?;
     }
+    Ok(())
 }
 
-unsafe fn run_cmd(cmd: *const UsercmdC, touched: &mut TouchSet) {
+unsafe fn run_cmd(cmd: *const UsercmdC, touched: &mut TouchSet) -> VmResult<()> {
     if (*cmd).msec <= 50 {
-        step(cmd, touched);
-        return;
+        step(cmd, touched)?;
+        return Ok(());
     }
     // Both branches of each recursive split use the truncated half. Only
     // the first leaf receives the impulse. Never shorten the saved command.
@@ -236,40 +255,44 @@ unsafe fn run_cmd(cmd: *const UsercmdC, touched: &mut TouchSet) {
         count *= 2;
     }
     for _ in 0..count {
-        step(&part, touched);
+        step(&part, touched)?;
         part.impulse = 0;
     }
+    Ok(())
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn SV_ReplayCommands(
-    client: *mut u8,
+crate::vm_export!(SV_ReplayCommands, SV_TryReplayCommands, replay_commands(client: *mut u8,
     oldest: *const UsercmdC,
     oldcmd: *const UsercmdC,
-    newcmd: *const UsercmdC,
-) {
+    newcmd: *const UsercmdC));
+
+unsafe fn replay_commands(client: *mut u8,
+    oldest: *const UsercmdC,
+    oldcmd: *const UsercmdC,
+    newcmd: *const UsercmdC) -> VmResult<()> {
     let mut touched: TouchSet = [0; 768 / 8];
     let last = client.add(SvUserHw_TargetFacts.lastcmd).cast::<UsercmdC>();
     if net_drop < 20 {
         while net_drop > 2 {
-            run_cmd(last, &mut touched);
+            run_cmd(last, &mut touched)?;
             net_drop -= 1;
         }
         if net_drop > 1 {
-            run_cmd(oldest, &mut touched);
+            run_cmd(oldest, &mut touched)?;
         }
         if net_drop > 0 {
-            run_cmd(oldcmd, &mut touched);
+            run_cmd(oldcmd, &mut touched)?;
         }
     }
-    run_cmd(newcmd, &mut touched);
+    run_cmd(newcmd, &mut touched)?;
 
     if spectator() == 0 {
-        think(SvUserHw_PlayerPostThink(), c"PlayerPostThink".as_ptr());
-        SV_RunNewmis();
+        think(SvUserHw_PlayerPostThink(), c"PlayerPostThink".as_ptr())?;
+        crate::vm_call!(SV_RunNewmis, Phys_TryRunNewmis)?;
     } else if SpectatorThink != 0 {
-        think(SpectatorThink, c"SpectatorThink".as_ptr());
+        think(SpectatorThink, c"SpectatorThink".as_ptr())?;
     }
     last.write(newcmd.read());
     (*last).buttons = 0; // Don't repeat fire on lag.
+    Ok(())
 }

@@ -245,7 +245,6 @@ extern "C" {
     fn PR_GetString(num: c_int) -> *const c_char;
     fn Host_GetString(idx: c_int) -> *const c_char;
     fn PR_SetEngineString(s: *const c_char) -> c_int;
-    fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
     fn PR_LoadProgs();
     fn SV_ResolveAlphaField();
     fn Host_LoadHWStrings() -> c_int;
@@ -261,9 +260,18 @@ extern "C" {
     fn SV_ClearWorld();
     fn Cvar_Set(name: *const c_char, value: *const c_char);
     fn Cvar_SetValue(name: *const c_char, value: c_float);
+    #[cfg(feature = "vm_callbacks")]
+    fn Phys_TryProgStartFrame() -> c_int;
+    #[cfg(feature = "vm_callbacks")]
+    fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
+    #[cfg(feature = "vm_callbacks")]
+    fn Phys_TryPhysicsHw() -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_ProgStartFrame();
+    #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
     fn SV_FindModelNumbers();
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_Physics();
     fn SV_SetMoveVars();
     fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
@@ -344,11 +352,11 @@ pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
     levelname::resolve(*f.edicts, || *f.string_count)
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn SV_SaveSpawnparms() {
+crate::vm_export!(SV_SaveSpawnparms, SV_TrySaveSpawnparms, save_spawnparms());
+unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
     let f = facts();
     if *f.state == 0 {
-        return; // no progs loaded yet
+        return Ok(()); // no progs loaded yet
     }
     *f.serverflags = cvt_c(**f.g_serverflags);
     // host_client is the loop variable, as in the C: SetChangeParms may move it.
@@ -360,7 +368,7 @@ pub unsafe extern "C" fn SV_SaveSpawnparms() {
             *at::<c_int>(client, f.client_state) = f.connected;
             let edict = *at::<*mut u8>(client, f.client_edict);
             **f.g_self = (edict as isize).wrapping_sub(*f.edicts as isize) as c_int;
-            PR_ExecuteProgram(**f.g_change_parms, c"SetChangeParms".as_ptr());
+            crate::vm_callback::execute(**f.g_change_parms, c"SetChangeParms".as_ptr())?;
             let client = *f.host_client;
             let parms = at::<f32>(client, f.client_spawn_parms);
             for j in 0..f.spawn_parms as usize {
@@ -370,6 +378,7 @@ pub unsafe extern "C" fn SV_SaveSpawnparms() {
         i += 1;
         *f.host_client = (*f.host_client).wrapping_add(f.client_size);
     }
+    Ok(())
 }
 
 /// Bits 0..num of a visibility row, as the C's per-bit loops count them.
@@ -482,15 +491,15 @@ unsafe fn set_global(global: *const *mut c_float, value: *const c_float) {
     **global = *value;
 }
 
+crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const c_char, startspot: *const c_char));
 /// Change the server to a new map, taking all connected clients along with
 /// it.  Only SV_Map_f calls it.
-#[no_mangle]
-pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const c_char) {
+unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
     let f = facts();
     let this = c"SV_SpawnServer".as_ptr();
     CON_Printf(f.developer as c_uint, c"%s: %s\n".as_ptr(), this, server);
 
-    SV_SaveSpawnparms();
+    save_spawnparms()?;
 
     // any partially connected client will be restarted
     *f.spawncount = (*f.spawncount).wrapping_add(1);
@@ -598,10 +607,10 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
     **f.g_serverflags = *f.serverflags as c_float;
 
     // run the frame start qc function to let progs check cvars
-    SV_ProgStartFrame();
+    crate::vm_call!(SV_ProgStartFrame, Phys_TryProgStartFrame)?;
 
     // load and spawn all other entities
-    ED_LoadFromFile(*at::<*const c_char>(*f.world, f.model_entities));
+    crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *at::<*const c_char>(*f.world, f.model_entities))?;
 
     // look up some model indexes for specialized message compression
     SV_FindModelNumbers();
@@ -614,9 +623,9 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
     // a fraction, or the two SV_Physics calls return at once (romeric5).
     *f.frametime = f.frame_time;
     *f.realtime += f.frame_time;
-    SV_Physics();
+    crate::vm_call!(SV_Physics, Phys_TryPhysicsHw)?;
     *f.realtime += f.frame_time;
-    SV_Physics();
+    crate::vm_call!(SV_Physics, Phys_TryPhysicsHw)?;
 
     // save movement vars
     SV_SetMoveVars();
@@ -629,4 +638,5 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
     CON_Printf(f.developer as c_uint, c"Server spawned.\n".as_ptr());
 
     *f.changelevel_issued = 0; // now safe to issue another
+    Ok(())
 }

@@ -71,7 +71,7 @@ mutants=(
 	'KILL|echo for a one-character token only|s/\Q} else if *c as c_int == h.a2s_echo {\E/} else if one_char_token(c, h.a2s_echo) {/'
 	'KILL|status by prefix|s/\Qstrcmp(c, c"status".as_ptr()) == 0\E/*c as u8 == b\x27s\x27/'
 	'KILL|log not dispatched|s/\Q} else if strcmp(c, c"log".as_ptr()) == 0 {\E\n\Q        svc_log();\E/} else if false {\n        svc_log();/'
-	'KILL|connect not dispatched|s/\Q        SVC_DirectConnect();\E/        {}/'
+	'KILL|connect not dispatched|s/\Q        direct_connect()?;\E/        {}/'
 	'KILL|rcon test inverted|s/\Qstrcmp(c, c"rcon".as_ptr()) == 0\E/strcmp(c, c"rcon".as_ptr()) != 0/'
 	'KILL|bad packet prints the token|s/\QNET_AdrToString(net_from()),\E\n\Q            s,\E/NET_AdrToString(net_from()),\n            c,/'
 	# SVC_Ping
@@ -121,7 +121,7 @@ mutants=(
 	'KILL|the password in the command|s/\Qlet mut i: c_int = 2;\E\n\Q        while i < Cmd_Argc() {\E/let mut i: c_int = 1;\n        while i < Cmd_Argc() {/'
 	'KILL|no separator|s/\Q            q_strlcat(remaining.as_mut_ptr(), c" ".as_ptr(), REMAINING);\E\n//'
 	'KILL|the command one byte shorter|s/\Qq_strlcat(remaining.as_mut_ptr(), Cmd_Argv(i), REMAINING);\E/q_strlcat(remaining.as_mut_ptr(), Cmd_Argv(i), REMAINING - 1);/'
-	'KILL|run as from a client|s/\QCmd_ExecuteString(remaining.as_ptr(), h.src_command);\E/Cmd_ExecuteString(remaining.as_ptr(), h.src_command - 1);/'
+	'KILL|run as from a client|s/\Qcrate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, remaining.as_ptr(), h.src_command)?;\E/crate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, remaining.as_ptr(), h.src_command - 1)?;/'
 	'KILL|the rcon redirect left open|s/\Q    }\E\n\n\Q    SV_EndRedirect();\E\n\Q}\E/    }\n}/'
 )
 

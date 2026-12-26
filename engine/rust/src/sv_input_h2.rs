@@ -11,6 +11,7 @@ use crate::msg_io::{
 };
 use crate::sizebuf::SizeBufC;
 use crate::sv_buttons::Buttons;
+use crate::vm_callback::VmResult;
 use core::ffi::{c_char, c_int, c_uint, CStr};
 
 // C owns the clients, edicts, roll cvars and message storage. Only these
@@ -58,10 +59,16 @@ extern "C" {
     static mut sv_protocol_userset: c_int;
     static mut net_message: SizeBufC;
     fn NET_GetMessage(socket: *mut u8) -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn Cmd_ExecuteString(text: *const c_char, src: c_int);
+    #[cfg(feature = "vm_callbacks")]
+    fn Cmd_TryExecuteString(text: *const c_char, src: c_int) -> c_int;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn SV_ClientPrintf(flags: c_uint, fmt: *const c_char, ...);
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_DropClient(crash: c_int);
+    #[cfg(feature = "vm_callbacks")]
+    fn SV_TryDropClient(crash: c_int) -> c_int;
     fn SV_ClientThink();
     fn COM_CheckParm(parm: *const c_char) -> c_int;
     fn Cvar_RegisterVariable(variable: *mut CvarC);
@@ -187,24 +194,24 @@ unsafe fn check_move_stream(f: &Facts, js: bool) -> bool {
     false
 }
 
-unsafe fn read_client_message(f: &Facts) -> bool {
+unsafe fn read_client_message(f: &Facts) -> VmResult<bool> {
     loop {
         match NET_GetMessage(*host_client.add(f.connection).cast::<*mut u8>()) {
             -1 => {
                 CON_Printf(PRINT_TERMONLY, c"SV_ReadClientMessage: NET_GetMessage failed\n".as_ptr());
-                return false;
+                return Ok(false);
             }
-            0 => return true,
+            0 => return Ok(true),
             _ => MSG_BeginReading(),
         }
         let mut check_moves = sv_protocol == PROTOCOL_RAVEN_112;
         loop {
             if *host_client.add(f.active).cast::<c_int>() == 0 {
-                return false;
+                return Ok(false);
             }
             if msg_badread != 0 {
                 CON_Printf(PRINT_TERMONLY, c"SV_ReadClientMessage: badread\n".as_ptr());
-                return false;
+                return Ok(false);
             }
             let cmd = MSG_ReadChar();
             if cmd == -1 {
@@ -212,11 +219,11 @@ unsafe fn read_client_message(f: &Facts) -> bool {
             }
             match cmd as u8 {
                 CLC_NOP => (),
-                CLC_DISCONNECT => return false,
+                CLC_DISCONNECT => return Ok(false),
                 CLC_STRINGCMD => {
                     let text = MSG_ReadString();
                     if allowed(CStr::from_ptr(text).to_bytes()) {
-                        Cmd_ExecuteString(text, SRC_CLIENT);
+                        crate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, text, SRC_CLIENT)?;
                     } else {
                         CON_Printf(PRINT_DEVEL, c"%s tried to %s\n".as_ptr(), host_client.add(f.name).cast::<c_char>(), text);
                     }
@@ -224,7 +231,7 @@ unsafe fn read_client_message(f: &Facts) -> bool {
                 CLC_MOVE => {
                     let js = sv_protocol == PROTOCOL_RAVEN_112 && *f.js_protocol19 != 0;
                     if check_moves && !check_move_stream(f, js) {
-                        return false;
+                        return Ok(false);
                     }
                     check_moves = false;
                     read_client_move(f, js);
@@ -236,23 +243,22 @@ unsafe fn read_client_message(f: &Facts) -> bool {
                 }
                 _ => {
                     CON_Printf(PRINT_TERMONLY, c"SV_ReadClientMessage: unknown command char\n".as_ptr());
-                    return false;
+                    return Ok(false);
                 }
             }
         }
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn SV_RunClients() {
+unsafe fn run_clients() -> VmResult<()> {
     let f = &SvInputH2_TargetFacts;
     host_client = *f.clients;
     let mut i = 0;
     while i < *f.maxclients {
         if *host_client.add(f.active).cast::<c_int>() != 0 {
             sv_player = edict(f);
-            if !read_client_message(f) {
-                SV_DropClient(0);
+            if !read_client_message(f)? {
+                crate::vm_call!(SV_DropClient, SV_TryDropClient, 0)?;
             } else if *host_client.add(f.spawned).cast::<c_int>() == 0 {
                 host_client.add(f.cmd).write_bytes(0, f.cmd_size);
             } else if *f.paused == 0 {
@@ -268,7 +274,10 @@ pub unsafe extern "C" fn SV_RunClients() {
         host_client = host_client.add(f.client_size);
         i += 1;
     }
+    Ok(())
 }
+
+crate::vm_export!(SV_RunClients, SV_TryRunClients, run_clients());
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_UserInit() {
