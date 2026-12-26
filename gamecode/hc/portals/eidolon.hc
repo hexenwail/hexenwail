@@ -1235,7 +1235,21 @@ void eidolon_enemy ()
 		self.enemy = world;
 	}
 	else
+	{
+		// A summon can block the opening jump or interrupt its roar.
+		// Bound protected pursuit, not the roar itself or the transformation.
+		if(self.movetype==MOVETYPE_STEP && self.flags&FL_GODMODE)
+		{
+			if(!self.jump_flag)
+				self.jump_flag=time+10;
+			else if(time>=self.jump_flag)
+			{
+				self.think=eidolon_ready_roar;
+				return;
+			}
+		}
 		ai_run(self.speed * self.scale);
+	}
 }
 
 void eidolon_run () [++ $walk1 .. $walk24]
