@@ -8,14 +8,13 @@ global, and Vulkan forbids default-block uniforms outright, so one loose
 glUniform4f slipped back in is both the per-program drift that got the first
 block conversion reverted and a shader SDL_GPU cannot take.  Checked at source
 level:
-  - no engine C file calls a glUniform* entry point other than glUniform1i
+  - no engine C or Rust file calls a glUniform* entry point other than glUniform1i
     (binding a sampler to its texture unit) and glUniformBlockBinding;
   - gl_func.h declares and loads no other glUniform* entry point, so a new
     call site fails to compile instead of drawing with a stale value;
-  - gl_vidsdl.c's capability gate does not demand an entry point nothing uses.
-The WEBSOFT canvas blit (web_canvas_gl2.c) is outside the renderer: it calls
-GLES directly through <GLES3/gl3.h>, never through gl_func.h, and keeps its
-own loose uniforms.
+  - the desktop loader never looks up or requires another glUniform* symbol.
+The WEBSOFT canvas blit is outside the renderer: it calls GLES directly,
+never through gl_func.h, and keeps its own loose uniforms.
 """
 from pathlib import Path
 import re
@@ -23,7 +22,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE_DIRS = ["engine/hexen2", "engine/h2shared", "engine/hexenworld"]
-EXEMPT = {"engine/h2shared/web_canvas_gl2.c"}
+EXEMPT = {"engine/rust/src/platform_web/canvas.rs"}
 ALLOWED = {"glUniform1i", "glUniformBlockBinding"}
 errors = []
 
@@ -41,6 +40,7 @@ for d in ENGINE_DIRS:
             files.append(p)
 if not files:
     errors.append("no engine sources found")
+files.extend(sorted((ROOT / "engine/rust/src").rglob("*.rs")))
 
 for p in files:
     rel = p.relative_to(ROOT).as_posix()
@@ -63,17 +63,11 @@ for m in re.finditer(r"#\s*define\s+(glUniform\w*)_fp\b", func_h):
     if m.group(1) not in ALLOWED:
         errors.append(f"gl_func.h defines {m.group(1)}_fp for the GLES tier; nothing may call it (#19)")
 
-vidsdl = strip((ROOT / "engine/h2shared/gl_vidsdl.c").read_text())
-for m in re.finditer(r"(glUniform\w*)_fp\s*=\s*\(", vidsdl):
-    if m.group(1) not in ALLOWED:
-        errors.append(f"gl_vidsdl.c loads {m.group(1)}; nothing may call it (#19)")
-gate = re.search(r"if\s*\(([^{};]*!\s*glCreateShader_fp\b[^{};]*)\)\s*\{", vidsdl)
-if not gate:
-    errors.append("gl_vidsdl.c: shader capability gate not found")
-else:
-    for name in re.findall(r"!\s*(glUniform\w*)_fp", gate.group(1)):
-        if name not in ALLOWED:
-            errors.append(f"gl_vidsdl.c's capability gate demands {name}, which nothing calls (#19)")
+loader = strip((ROOT / "engine/rust/src/platform_loader.rs").read_text())
+# The loader uses bare names both in the lookup table and in capability
+# checks. Check both, including any symbol looked up by string instead.
+for name in sorted(set(re.findall(r"\bglUniform\w+", loader)) - ALLOWED):
+    errors.append(f"platform_loader.rs references unused {name} (#19)")
 
 if errors:
     print("FAIL test_no_loose_uniforms:")
