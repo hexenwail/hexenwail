@@ -142,12 +142,6 @@ add_util_tool(qbsp qbsp FASTMATH DOUBLEVEC SOURCES
     brush.c csg4.c map.c merge.c nodraw.c outside.c portals.c qbsp.c
     region.c solidbsp.c surfaces.c tjunc.c writebsp.c)
 
-add_util_tool(light light FASTMATH DOUBLEVEC SOURCES
-    entities.c light.c ltface.c trace.c)
-
-add_util_tool(vis vis FASTMATH DOUBLEVEC SOURCES
-    flow.c soundpvs.c vis.c)
-
 # Binary is "jsh2colour", not "jsh2color" -- build.sh and the Makefile agree.
 add_util_tool(jsh2colour jsh2color FASTMATH DOUBLEVEC SOURCES
     litfile.c entities.c ltface.c trace.c jscolor.c tyrlite.c)
@@ -166,17 +160,47 @@ endif()
 add_util_tool(mapsearch mapsearch SOURCES
     mapsearch.c ms_config.c ms_map.c ms_regex.c)
 
-add_util_tool(bsp2map bsp2map FASTMATH SOURCES bsp2map.c)
-add_util_tool(bspinfo bspinfo FASTMATH SOURCES bspinfo.c)
 add_util_tool(genmodel genmodel FASTMATH SOURCES genmodel.c loadtri.c token.c)
-add_util_tool(qfiles qfiles SOURCES qfiles.c)
 
-# pakfile.c is shared between the two pak tools and lives in pak/, not common/.
-add_util_tool(pakx pak SOURCES pakfile.c pakx.c)
-add_util_tool(paklist pak SOURCES pakfile.c paklist.c)
-
-add_util_tool(bsp2wal texutils/bsp2wal SOURCES bsp2wal.c)
-add_util_tool(lmp2pcx texutils/lmp2pcx SOURCES lmp2pcx.c)
+# Standalone tools use std; the engine and compiler ABI archive stays no_std.
+set(tool_dir ${UTILS_TOP}/rust)
+set(tool_target_dir ${CMAKE_BINARY_DIR}/rust/standalone)
+set(tool_profile release)
+set(tool_flags --release)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(tool_profile debug)
+    set(tool_flags)
+endif()
+set(tool_env CARGO_HOME=${CMAKE_BINARY_DIR}/rust/cargo-home)
+if(CMAKE_CROSSCOMPILING AND MINGW)
+    string(TOUPPER "${RUST_ENGINE_TARGET}" triple)
+    string(REPLACE "-" "_" triple "${triple}")
+    list(APPEND tool_env CARGO_TARGET_${triple}_LINKER=${CMAKE_C_COMPILER})
+endif()
+file(GLOB_RECURSE tool_sources CONFIGURE_DEPENDS ${tool_dir}/src/*.rs)
+set(standalone_tools bspinfo paklist pakx bsp2wal lmp2pcx vis qfiles bsp2map light)
+foreach(tool IN LISTS standalone_tools)
+    list(APPEND tool_flags --bin ${tool})
+    set(binary ${tool}${CMAKE_EXECUTABLE_SUFFIX})
+    set(output ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${binary})
+    list(APPEND tool_outputs ${output})
+    list(APPEND tool_copy COMMAND ${CMAKE_COMMAND} -E copy
+        ${tool_target_dir}/${RUST_ENGINE_TARGET}/${tool_profile}/${binary} ${output})
+    install(PROGRAMS ${output} DESTINATION bin)
+endforeach()
+add_custom_command(OUTPUT ${tool_outputs}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+    COMMAND ${CMAKE_COMMAND} -E env ${tool_env} ${CARGO_EXECUTABLE} build
+        --offline --locked --manifest-path ${tool_dir}/Cargo.toml
+        --target-dir ${tool_target_dir} ${_rust_target_args} ${tool_flags}
+    ${tool_copy}
+    DEPENDS ${tool_sources} ${tool_dir}/Cargo.toml ${tool_dir}/Cargo.lock
+            ${UTILS_TOP}/texutils/palette/palette.lmp
+    VERBATIM)
+add_custom_target(standalone ALL DEPENDS ${tool_outputs})
+foreach(tool IN LISTS standalone_tools)
+    add_custom_target(${tool} DEPENDS standalone)
+endforeach()
 
 # Not built here, on purpose:
 #   texutils/palette/  -- palette/colormap data plus GIMP and Paint Shop Pro

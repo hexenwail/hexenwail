@@ -13,9 +13,9 @@ jsh2colour used to write what it had worked out for itself instead:
   - it wrote its own styles, in its own order;
   - it wrote all of it even where the BSP had given the face less room.
 
-Three checks, none needing game data:
+Four checks, none needing game data:
 
-  layout   lifts CalcFaceLayout out of utils/jsh2color/ltface.c, links the
+  layout   compiles the Rust colour grid alongside the
            engine's Rust brush reader, and runs both on the same faces:
            the float/double edge, and random ones.  They must agree on
            every face, and move a rotate_ face's sample grid by its offset.
@@ -30,17 +30,12 @@ Three checks, none needing game data:
   rotate   colours a rotate_object at origin 32 48 0 and the same brush at
            0 0 0.  The .lit must be the same.
 
-  test_jsh2colour_layout.py UTILS_BIN [--ltface FILE] [--layout CALL]
-
---ltface and --layout run the layout check against another copy of the
-source, to show it failing on one from before the change:
-  --ltface old/ltface.c --layout 'CalcFaceExtents(l, off, false)'
+  test_jsh2colour_layout.py UTILS_BIN
 """
 import argparse
 import math
 from pathlib import Path
 import random
-import re
 import struct
 import subprocess
 import sys
@@ -48,110 +43,9 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_jsh2colour_threads as fixture  # noqa: E402
-from test_bspx import BRUSH, BRUSHH, brush_lighting_api, build_readers, read  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-LTFACE = ROOT / "utils/jsh2color/ltface.c"
 f32 = lambda x: struct.unpack("<f", struct.pack("<f", x))[0]
-
-
-def c_function(src, header):
-    """The text of the function whose definition starts with header."""
-    i = src.find(header)
-    if i < 0:
-        sys.exit("FAIL: no %r in the source" % header)
-    j = src.find("\n}\n", i)
-    return src[i:j + 3]
-
-
-HARNESS = r'''
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-typedef double vec_t;
-typedef vec_t vec3_t[3];
-typedef unsigned char byte;
-typedef int qboolean;
-#define false 0
-#define true 1
-#define MAXV 64
-/* the tool's side */
-typedef struct { float vecs[2][4]; int miptex, flags; } texinfo_t;
-typedef struct { float point[3]; } dvertex_t;
-typedef struct { unsigned short v[2]; } dedge_t;
-typedef struct { unsigned int v[2]; } dedge2_t;
-typedef struct { short planenum, side; int firstedge; short numedges, texinfo; } dface_t;
-typedef struct { int planenum, side, firstedge, numedges, texinfo; } dface2_t;
-typedef struct {
-	void *face; int texmins[2], texsize[2]; vec_t texshift[2];
-	vec_t exactmins[2], exactmaxs[2];
-} lightinfo_t;
-static texinfo_t texinfo[1];
-static dvertex_t dvertexes[MAXV];
-static dedge_t dedges[MAXV + 1];
-static dedge2_t dedges2[MAXV + 1];
-static int dsurfedges[MAXV];
-static int is_bsp2;
-static void COM_Error (const char *m, ...) { (void)m; }
-/* the engine's side */
-#include "bspx.h"
-typedef struct { float vecs[2][4]; int flags; } mtexinfo_t;
-typedef struct { float position[3]; } mvertex_t;
-typedef struct { unsigned int v[2], cachededgeoffset; } medge_t;
-typedef struct {
-	mtexinfo_t *texinfo; int firstedge, numedges;
-	int texturemins[2], extents[2];
-} msurface_t;
-static mvertex_t mvertexes[MAXV];
-static medge_t medges[MAXV + 1];
-static mtexinfo_t mtex;
-
-@TOOL@
-@ENGINE@
-
-int main (void)
-{
-	int n, i, j;
-	while (scanf ("%d", &n) == 1)
-	{
-		dface_t f; lightinfo_t L, *l = &L; msurface_t s;
-		vec3_t off;
-		scanf ("%lf %lf %lf", &off[0], &off[1], &off[2]);
-		for (i = 0; i < 2; i++)
-			for (j = 0; j < 4; j++)
-			{
-				scanf ("%f", &texinfo[0].vecs[i][j]);
-				mtex.vecs[i][j] = texinfo[0].vecs[i][j];
-			}
-		for (i = 0; i < n; i++)
-		{
-			scanf ("%f %f %f", &dvertexes[i].point[0], &dvertexes[i].point[1], &dvertexes[i].point[2]);
-			for (j = 0; j < 3; j++)
-				mvertexes[i].position[j] = dvertexes[i].point[j];
-			/* edge i+1 runs from vertex i to i+1 */
-			dedges[i + 1].v[0] = medges[i + 1].v[0] = i;
-			dedges[i + 1].v[1] = medges[i + 1].v[1] = (i + 1) % n;
-			dsurfedges[i] = i + 1;
-		}
-		memset (&f, 0, sizeof(f)); f.numedges = n;
-		memset (&L, 0, sizeof(L)); L.face = &f;
-		@CALL@;
-		memset (&s, 0, sizeof(s));
-		s.texinfo = &mtex; s.numedges = n;
-		brush_winding_t winding = {mvertexes, medges, dsurfedges, n, n + 1, n};
-		byte styles[4] = {0};
-		long long lightofs = 0;
-		if (CL_BrushLighting (&winding, 0, n, mtex.vecs, 0, 255, s.texturemins, s.extents,
-				NULL, NULL, styles, &lightofs) != 0)
-			return 1;
-		printf ("%d %d %d %d %d %d %d %d %.9g %.9g\n", L.texmins[0], L.texmins[1], L.texsize[0], L.texsize[1],
-			s.texturemins[0] / 16, s.texturemins[1] / 16, s.extents[0] / 16, s.extents[1] / 16,
-			L.texshift[0], L.texshift[1]);
-	}
-	return 0;
-}
-'''
 
 
 def layout_faces():
@@ -180,19 +74,11 @@ def layout_faces():
     return faces
 
 
-def check_layout(ltface, call, tmp):
-    tool = c_function(Path(ltface).read_text(), call.split("(")[0].strip().join(
-        ("static void ", " (")))
-    engine = brush_lighting_api(read(BRUSHH))
-    src = HARNESS.replace("@TOOL@", tool).replace("@ENGINE@", engine).replace("@CALL@", call)
-    (tmp / "layout.c").write_text(src)
-    exe = tmp / "layout"
-    # -ffast-math as utils/CMakeLists.txt builds jsh2colour (FASTMATH)
-    cc = subprocess.run(["cc", "-O2", "-ffast-math", "-o", str(exe), str(tmp / "layout.c"),
-                         *build_readers(tmp, {BRUSH: read(BRUSH)}), "-lm"],
-                        capture_output=True, text=True)
-    if cc.returncode:
-        sys.exit("FAIL: layout harness does not compile\n" + cc.stderr[-3000:])
+def check_layout(tmp):
+    exe = tmp / "release/examples/light_layout"
+    subprocess.run(["cargo", "build", "--release", "--offline", "--locked",
+                    "--manifest-path", ROOT / "utils/rust/Cargo.toml",
+                    "--target-dir", tmp, "--example", "light_layout"], check=True)
     faces = layout_faces()
     stdin = "".join("%d %d %d %d %s %s\n" % ((len(v),) + off + (" ".join(repr(x) for x in vecs),
                                                           " ".join("%d %d %d" % p for p in v)))
@@ -389,8 +275,6 @@ def check_rotate(tools, tmp, ext):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("bindir", type=Path)
-    ap.add_argument("--ltface", type=Path, default=LTFACE)
-    ap.add_argument("--layout", default="CalcFaceLayout(l, off)")
     a = ap.parse_args()
 
     tools = {t: a.bindir / t for t in ("qbsp", "light", "jsh2colour")}
@@ -401,7 +285,7 @@ def main():
     ok = True
     with tempfile.TemporaryDirectory(prefix="jsh2colour-layout-") as tmp:
         tmp = Path(tmp)
-        ok &= check_layout(a.ltface, a.layout, tmp)
+        ok &= check_layout(tmp)
         fixture.write_wad(tmp / "fixture.wad", sorted(fixture.COLOURS) + [fixture.WALL])
         fixture.write_map(tmp / "fixture.map", "fixture.wad")
         (tmp / "fixture.def").write_text(

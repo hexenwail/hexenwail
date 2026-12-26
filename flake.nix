@@ -615,9 +615,8 @@
 
           # Map/model toolchain (utils/) and HexenWorld servers (hw_utils/).
           # Configures the repo root rather than engine/, with the engine
-          # switched off: the tools are plain C with no external dependencies
-          # at all, so this needs neither buildInputs nor pkg-config, and
-          # skipping the engine keeps SDL3/OpenGL/ALSA out of the closure.
+          # switched off. Standalone map utilities use Rust std, with no
+          # third-party crates. The tools need no SDL3, OpenGL or ALSA.
           # install(TARGETS) in the two CMakeLists means the stock installPhase
           # already places all 19 binaries in $out/bin; postInstall adds a 20th.
           utils = pkgs.stdenv.mkDerivation {
@@ -1653,9 +1652,7 @@
             };
           };
 
-          # Map/model toolchain for Windows.  The tools are plain C linking
-          # only the mingw runtime (and ws2_32 for the HexenWorld servers), so
-          # like h2ded-win64 this needs no buildInputs.  uhexen2-4xd7.
+          # Rust's MinGW std links the static pthread archive.
           utils-win64 = pkgsCross64.stdenv.mkDerivation {
             # Explicit `name` — see .#win64 above.
             name = "hexenwail-utils-win64-${version}";
@@ -1664,6 +1661,7 @@
 
             nativeBuildInputs = [ pkgs.cmake ] ++ rustCrossWin64.nativeBuildInputs;
             inherit (rustCrossWin64) depsBuildBuild;
+            buildInputs = [ pkgsCross64.windows.pthreads ];
 
             cmakeFlags = [
               "-DBUILD_ENGINE=OFF"
