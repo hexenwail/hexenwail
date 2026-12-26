@@ -74,7 +74,7 @@ typedef struct {
     double punchtime, time;
     efrag_t *free_efrags;
     int current_frame, current_sequence, reference_frame, last_frame, last_sequence;
-    int need_build;
+    int need_build, num_statics;
 } client_state_t;
 typedef struct { int weaponframe, effects, scale, drawflags, abslight; } hwcl_entity_state_t;
 static struct { int stats[32]; } hwcl_server_state;
@@ -83,6 +83,7 @@ static struct { sizebuf_t message; } cls;
 static struct { int active; } sv;
 static efrag_t cl_efrags[MAX_EFRAGS];
 static entity_t cl_entities[8];
+static entity_t cl_static_entities[8];
 static dlight_t cl_dlights[8];
 static lightstyle_t cl_lightstyle[8];
 static int hwcl_view_drawflags;
@@ -151,10 +152,25 @@ int main(void) {
     cl.time = 20;
     cl.punchangle[PITCH] = 0;
     v_punchangles[0][PITCH] = v_punchangles[1][PITCH] = -2;
+    cl.num_statics = 8;
+    for (int i = 0; i < cl.num_statics; i++) {
+        cl_static_entities[i].model = &old;
+        cl_static_entities[i].lerpflags = LERP_RESETANIM;
+    }
     CL_ClearState();
     assert(cl.punchangle[PITCH] == 0 &&
            v_punchangles[0][PITCH] == 0 &&
            v_punchangles[1][PITCH] == 0 && cl.punchtime == 0);
+    /* A smaller map, then an aborted load before the next full map.
+       Reused slots must not retain any previous model or animation. */
+    assert(cl.num_statics == 0);
+    sv.active = 1;
+    cl.num_statics = 1;
+    cl_static_entities[0].model = &weapon;
+    CL_ClearState();
+    CL_ClearState();
+    for (int i = 0; i < 8; i++)
+        assert(!cl_static_entities[i].model && !cl_static_entities[i].lerpflags);
     puts("PASS: HW viewmodel state and shared punch reset boundary");
     return 0;
 }
