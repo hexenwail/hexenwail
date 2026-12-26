@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Run the same streams in two separate processes. Host callbacks, errors,
- * cursor positions and the visible portions of client state are compared. */
+/* Shared input streams and observations. Each executable links exactly
+ * one decoder. Keep setjmp and every aborting host call on the C side. */
 #include "quakedef.h"
 #include "quake_stats.h"
 #include <assert.h>
@@ -10,9 +10,13 @@ extern jmp_buf parse_abort;
 extern char failure[];
 extern int quake_mode, poll_result, LastServerMessageSize;
 extern cvar_t precache;
-static byte data[NET_MAXMESSAGE], outgoing[64];
+extern unsigned long long trace_hash;
+extern unsigned trace_events;
+static byte data[NET_MAXMESSAGE + 2], outgoing[64];
 static unsigned packets;
-static void start(void) { SZ_Init(&net_message, data, sizeof(data)); }
+static FILE *records;
+static const char *group;
+static void start(void) { SZ_Init(&net_message, data + 1, NET_MAXMESSAGE); }
 #define B(x) MSG_WriteByte(&net_message, (x))
 #define S(x) MSG_WriteShort(&net_message, (x))
 #define L(x) MSG_WriteLong(&net_message, (x))
@@ -78,19 +82,39 @@ static void state(void)
 	if (cl.num_entities > 12) pose(&cl_entities[cl.num_entities - 1]);
 	if (cl.num_statics) pose(&cl_static_entities[0]);
 }
+static unsigned wire(void)
+{
+	hash = 2166136261u;
+	digest(net_message.data, net_message.cursize);
+	return hash;
+}
+
+static int parse(void)
+{
+	switch (setjmp(parse_abort)) {
+	case 0: CL_ParseServerMessage(); return 0;
+	case 1: return 1;
+	case 2: return 2;
+	case 3: return 3;
+	default: abort();
+	}
+}
+
 static int run(void)
 {
-	printf("packet %u bytes=%d\n", ++packets, net_message.cursize);
-	volatile int status = 0;
-	switch (setjmp(parse_abort)) {
-	case 0: CL_ParseServerMessage(); break;
-	case 1: status = 1; break;
-	case 2: status = 2; break;
-	case 3: status = 3; break;
-	}
+	const int size = net_message.cursize;
+	const unsigned input = wire();
+	data[0] = 0xa5;
+	data[size + 1] = 0x5a;
+	trace_events = 0;
+	trace_hash = 14695981039346656037ULL;
+	const int status = parse();
+	assert(net_message.data == data + 1 && net_message.cursize == size && wire() == input);
+	assert(data[0] == 0xa5 && data[size + 1] == 0x5a);
 	state();
-	printf("result %d cursor=%d badread=%d protocol=%d signon=%d peak=%d hash=%08x\n",
-	       status, msg_readcount, msg_badread, cl_protocol, cls.signon, LastServerMessageSize, hash);
+	fprintf(records, "%s %u %d %08x %d %d %d %d %d %d %08x %u %016llx\n",
+	        group, ++packets, size, input, status, msg_readcount, msg_badread,
+	        cl_protocol, cls.signon, LastServerMessageSize, hash, trace_events, trace_hash);
 	return status;
 }
 static void valid(void)
@@ -252,7 +276,7 @@ static void commands(void)
 	}
 	GOOD(3,31,1,0,0,0, 26,'a','\n','b',0, 30, 31,'x',0, 33, 1);
 	GOOD(3,31,2,0,0,0, 26,'a','\n','b',0, 30,7, 1);
-	PACKET(31,'x',0); run(); /* compare wrong-gamecode rejection against the oracle */
+	PACKET(31,'x',0); run(); /* Wrong gamecode: reject before reading the text. */
 	BAD(1,33);
 	quake_mode = FS_QUAKE_MAPS;
 	GOOD(31,'q',0);
@@ -307,22 +331,28 @@ static void limits(void)
 	assert(!strcmp(cl.levelname, "a"));
 }
 
-int main(int argc, char **argv)
+/* Full run, inventory prefix only, or prefix plus the Rust-only bad item. */
+void ParseTest_Run(FILE *out, int mode)
 {
 	static byte colors[VID_GRADES * 256];
 	vid.colormap = colors; bgmtype.string = "cd";
 	SZ_Init(&cls.message, outgoing, sizeof(outgoing));
+	records = out;
+	group = "inventory";
 	inventory();
-	if (argc == 1) {
-		for (int protocol = 18; protocol <= 21; protocol++) stream(protocol, 0);
-		stream(19, 1); stream(100, 0); commands(); limits();
-	} else if (!strcmp(argv[1], "truncated-item")) {
+	if (mode == 0) {
+		static const char *const names[] = {"p18", "p19", "p20", "p21"};
+		for (int i = 0; i < 4; i++) { group = names[i]; stream(18 + i, 0); }
+		group = "js19"; stream(19, 1);
+		group = "p100"; stream(100, 0);
+		group = "commands"; commands();
+		group = "limits"; limits();
+	} else if (mode == 2) {
+		group = "truncated-item";
 		/* The C oracle would loop on the missing item terminator (id -1).
 		 * Exercise this case only against the bounded decoder. */
 		cls.demoplayback = true;
 		BAD(1,11,21,0,0,0,1,0,0,'a',0,0,0,0,1,'x',0);
 		assert(msg_badread && msg_readcount == net_message.cursize && strstr(failure, "Bad server message"));
-	} else assert(!strcmp(argv[1], "inventory"));
-	printf("compared %u packets\n", packets);
-	return 0;
+	} else assert(mode == 1);
 }

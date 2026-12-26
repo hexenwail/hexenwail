@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * The original GL and software loaders run against the same synthetic files,
- * sidecar search, renderer callbacks and hunk addresses as the Rust reader.
- * Compare the complete resulting model, heap, errors and ordered effects. */
+ * Synthetic model files, sidecar searches, renderer callbacks and hunks.
+ * Build one reader per executable. The generator never links Rust. */
 #include "quakedef.h"
 #include <assert.h>
 #include <setjmp.h>
 #include <time.h>
+#include "digest.h"
 #ifdef GLQUAKE
 #include "img_load.h"
 #endif
@@ -18,7 +18,7 @@ static struct {
 	char events[2048], error[160];
 	unsigned dirs, settings;
 	int world;
-} state, expected;
+} state, snapshot;
 static struct {
 	const char *name;
 	int missing, placeholder, crash, alias, resident, hunk, present, interrupt;
@@ -217,13 +217,12 @@ GLuint GL_LoadTexture (const char *name, byte *data, int width, int height, int 
 }
 #endif
 
-typedef qmodel_t *(*reader_t)(qmodel_t *, qboolean);
-static reader_t active_reader;
+static qmodel_t *Mod_LoadModel (qmodel_t *, qboolean);
 
 static qmodel_t *Mod_LoadModelBatched (qmodel_t *mod, qboolean crash)
 {
 	CON_Printf(0, "batch:%d;", mod->needload);
-	return active_reader(mod, crash);
+	return Mod_LoadModel(mod, crash);
 }
 qmodel_t *Mod_FindName (const char *name)
 {
@@ -231,11 +230,12 @@ qmodel_t *Mod_FindName (const char *name)
 	return &state.model;
 }
 
+#ifdef ORIGINAL
+#include "original_precache.inc"
+#else
 #include "cl_sprite.h"
 #include "cl_content.h"
-#define Mod_ForNamePlaceholder Ref_Mod_ForNamePlaceholder
-#include "original_precache.inc"
-#undef Mod_ForNamePlaceholder
+#endif
 
 #ifdef GLQUAKE
 static int Mod_StreamAliasSkins (void) { return in.streaming; }
@@ -253,20 +253,19 @@ void Mod_LoadMeshSkin (aliashdr_t *hdr, const char *name, const char *shader)
 {
 	CON_Printf(0, "mesh skin:%s:%d:%d;", name, hdr != NULL, shader != NULL);
 }
-#include "cl_reload.h"
-static void Ref_ReloadModel (qmodel_t *mod_known)
+#ifdef ORIGINAL
+static void Mod_ReloadModel (qmodel_t *mod_known)
 {
 	int j, mod_numknown = 1;
 #include "original_reload.inc"
 }
+#else
+#include "cl_reload.h"
+#endif
 #endif
 
-/* Preserve function names in the error text, including during the renamed
- * original. Only the two legacy MDL callback signatures need adapting. */
-#undef __thisfunc__
-#define __thisfunc__ (strncmp(__func__, "Ref_", 4) ? __func__ : __func__ + 4)
-#define Mod_LoadModel Ref_Mod_LoadModel
-#define Mod_LoadSpriteModel Ref_Mod_LoadSpriteModel
+#ifdef ORIGINAL
+/* Only the legacy placeholder and MDL callbacks lack lengths. */
 #define Mod_SynthPlaceholderMDL() Mod_SynthPlaceholderMDL(NULL)
 #define Mod_LoadAliasModel(m,b) Mod_LoadAliasModel(m,b,in.missing ? (long)sizeof(placeholder) : in.len)
 #define Mod_LoadAliasModelNew(m,b) (Mod_LoadAliasModel)(m,b,in.len)
@@ -279,16 +278,14 @@ static void Mod_LoadSpriteModel (qmodel_t *, void *);
 #undef Mod_LoadAliasModelNew
 #undef Mod_LoadAliasModel
 #undef Mod_SynthPlaceholderMDL
-#undef Mod_LoadSpriteModel
-#undef Mod_LoadModel
+#endif
 
 static char *const orders[] = {"md3,md5", " ,MD5, md3", "unknown token,md3 md5", "MD5 ,abcdefghijklmnopqrstuvwxyz,md3"};
 
-static void invoke (reader_t reader)
+static void invoke (void)
 {
 	qmodel_t *mod = &state.model;
 	memset(&state, 0, sizeof(state));
-	active_reader = reader;
 	loadmodel = NULL;
 	loadname[0] = '\0';
 	mod->needload = in.present ? NL_PRESENT : NL_NEEDS_LOADED;
@@ -319,25 +316,21 @@ static void invoke (reader_t reader)
 	{
 		if (in.precache)
 		{
-			qmodel_t *(*precache)(const char *) = reader == Ref_Mod_LoadModel ?
-				Ref_Mod_ForNamePlaceholder : Mod_ForNamePlaceholder;
-			state.result = precache(in.name) == mod;
-			state.result += precache(in.name) == mod;
+			state.result = Mod_ForNamePlaceholder(in.name) == mod;
+			state.result += Mod_ForNamePlaceholder(in.name) == mod;
 		}
 #ifdef GLQUAKE
 		else if (in.restart)
 		{
-			if (reader == Ref_Mod_LoadModel) Ref_ReloadModel(mod);
-			else Mod_ReloadModel(mod);
+			Mod_ReloadModel(mod);
 		}
 #endif
 		else
-			state.result = reader(mod, in.crash) == mod;
+			state.result = Mod_LoadModel(mod, in.crash) == mod;
 #ifdef GLQUAKE
 		if (in.reload)
 		{
-			if (reader == Ref_Mod_LoadModel) Ref_ReloadModel(mod);
-			else Mod_ReloadModel(mod);
+			Mod_ReloadModel(mod);
 			assert(!spr_reload_only);
 		}
 #endif
@@ -349,21 +342,40 @@ static void invoke (reader_t reader)
 #endif
 }
 
-static void compare (void)
+/* Retain the complete native model, hunk (including partial groups on
+ * failure), ordered events and error. Replace addresses with object IDs
+ * and hunk-relative offsets in the snapshot, not in the live retry slot. */
+static void record (void)
 {
-	invoke(Ref_Mod_LoadModel);
-	memcpy(&expected, &state, sizeof(state));
-	invoke(Mod_LoadModel);
-	if (memcmp(&expected, &state, sizeof(state)))
+	memcpy(&snapshot, &state, sizeof(state));
+	if (state.model.cache.data == &placeholder)
+		snapshot.model.cache.data = (void *)1;
+#ifdef GLQUAKE
+	else if (state.model.cache.data == &mesh)
+		snapshot.model.cache.data = (void *)2;
+	if (state.model.pending_skins == in.data)
+		snapshot.model.pending_skins = (void *)3;
+#endif
+	if (state.model.cache.data == state.heap)
+		snapshot.model.cache.data = (void *)4;
+	for (size_t i = 0; i < state.used; i += sizeof(uintptr_t))
 	{
-		size_t i = 0;
-		while (((byte *)&state)[i] == ((byte *)&expected)[i]) i++;
-		fprintf(stderr, "case %d %s: byte %zu, C %d [%s] %s; Rust %d [%s] %s\n",
-			cases, in.name, i, expected.result, expected.events, expected.error,
-			state.result, state.events, state.error);
-		exit(1);
+		uintptr_t p;
+		memcpy(&p, snapshot.heap + i, sizeof(p));
+		if (p - (uintptr_t)state.heap < state.used)
+		{
+			p = 1 + p - (uintptr_t)state.heap;
+			memcpy(snapshot.heap + i, &p, sizeof(p));
+		}
 	}
-	cases++;
+	printf("%d %d %016" PRIx64 "\n", cases++, state.result,
+		digest(FNV_OFFSET, &snapshot, sizeof(snapshot)));
+}
+
+static void trace (void)
+{
+	invoke();
+	record();
 }
 
 static void put (int offset, unsigned v)
@@ -391,13 +403,13 @@ static void frame (int index)
 }
 /* CPU time for a tiny grouped sprite including dispatch, hunk allocations
  * and uploads. Suppress trace formatting, not the renderer callbacks. */
-static double measure (reader_t reader)
+static double measure (void)
 {
 	const int iterations = 20000;
 	timing = 1;
 	clock_t start_time = clock();
 	for (int i = 0; i < iterations; i++)
-		invoke(reader);
+		invoke();
 	clock_t elapsed = clock() - start_time;
 	timing = 0;
 	assert(state.result == 1 && state.model.type == mod_sprite);
@@ -415,35 +427,35 @@ static void sprites (void)
 	add(2); add(0x3e800000); add(0x3f000000);
 	frame(2); frame(3);
 	add(0); frame(4);
-	double before = measure(Ref_Mod_LoadModel);
-	double after = measure(Mod_LoadModel);
-	printf("grouped sprite C %.0f/Rust %.0f ns; ", before, after);
+	fprintf(stderr, "grouped sprite %.0f ns; ", measure());
 	for (int mode = 0; mode < 8; mode++)
 	{
 		in.reload = mode & 1;
 		in.palette = (mode >> 1) & 1;
 		in.streaming = mode >> 2;
-		compare();
+		trace();
 	}
 	in.reload = 0;
+#ifndef ORIGINAL
 	int full = in.len;
 	for (in.len = 4; in.len < full; in.len++)
 	{
 		/* Prefixes beyond the old reader's buffer contract: only the
 		 * bounded reader can be invoked on these. */
-		invoke(Mod_LoadModel);
+		invoke();
 		assert(state.result == -1 && state.model.needload != NL_PRESENT);
 		assert(strstr(state.error, "truncated sprite"));
 	}
-	put(4, 5); compare(); put(4, 1);
+#endif
+	put(4, 5); trace(); put(4, 1);
 	const int invalid[] = {0, -1, 32768, 0x10000001};
 	for (int i = 0; i < 4; i++)
 	{
-		put(24, invalid[i]); compare(); put(24, 3);
-		put(group, invalid[i]); compare(); put(group, 2);
+		put(24, invalid[i]); trace(); put(24, 3);
+		put(group, invalid[i]); trace(); put(group, 2);
 	}
-	put(group + 8, 0); compare();
-	put(group + 4, 0xbf800000); compare();
+	put(group + 8, 0); trace();
+	put(group + 4, 0xbf800000); trace();
 }
 
 static void loaders (void)
@@ -458,7 +470,7 @@ static void loaders (void)
 		in.missing = (i >> 4) & 1;
 		in.crash = (i >> 5) & 1;
 		in.placeholder = i >> 6;
-		compare();
+		trace();
 	}
 	for (int i = 0; i < 128; i++)
 	{
@@ -467,10 +479,10 @@ static void loaders (void)
 		in.old_dirs = (i >> 3) & 3;
 		in.settings = i & 32 ? 7 : 0;
 		in.world = i >> 6;
-		compare();
+		trace();
 	}
 	start("maps/bad.bsp", "BSP2");
-	in.interrupt = 1; compare();
+	in.interrupt = 1; trace();
 	assert(state.result == -1 && state.model.needload != NL_PRESENT);
 	in.interrupt = 0;
 	assert(Mod_LoadModel(&state.model, true) == &state.model && state.model.needload == NL_PRESENT);
@@ -482,7 +494,7 @@ static void loaders (void)
 		in.no_mesh = (i >> 1) & 1;
 		in.no_anim = (i >> 2) & 1;
 		in.md3 = in.md5 = i & 8 ? 3 : 2;
-		compare();
+		trace();
 	}
 	for (int version = 0; version < 2; version++)
 	for (int order = -1; order < 4; order++)
@@ -493,7 +505,7 @@ static void loaders (void)
 		in.priority = order;
 		in.md3 = a;
 		in.md5 = b;
-		compare();
+		trace();
 	}
 	for (int i = 0; i < 8; i++)
 	{
@@ -502,7 +514,7 @@ static void loaders (void)
 		in.missing = i & 1;
 		in.placeholder = (i >> 1) & 1;
 		in.alias = i >> 2;
-		compare();
+		trace();
 	}
 #ifdef GLQUAKE
 	for (int i = 0; i < 128; i++)
@@ -516,7 +528,7 @@ static void loaders (void)
 		in.pending = (i >> 4) & 1;
 		in.resident = (i >> 5) & 1;
 		in.unreferenced = i >> 6;
-		compare();
+		trace();
 	}
 #endif
 }
@@ -525,6 +537,6 @@ int main (void)
 {
 	loaders();
 	sprites();
-	printf("%d identical model traces, plus sprite truncations and recovery\n", cases);
+	fprintf(stderr, "%d model traces\n", cases);
 	return 0;
 }

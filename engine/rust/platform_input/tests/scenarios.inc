@@ -1,5 +1,28 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+static void emit (const char *fmt, ...);
+#define record(...) do { if (noisy) emit(__VA_ARGS__); } while (0)
 #include "input_fixture.h"
+
+/* Keep the complete debug-key sweep, including unmapped keys, polls and
+ * callback order, as one FNV-1a digest per 64 consecutive scancodes. */
+static FILE *output;
+static int hashing;
+static uint64_t digest;
+static void emit (const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	if (hashing) {
+		char buf[1024];
+		int len = vsnprintf(buf, sizeof(buf), fmt, ap);
+		assert(len >= 0 && len < (int)sizeof(buf));
+		for (int i = 0; i < len; i++)
+			digest = (digest ^ (unsigned char)buf[i]) * UINT64_C(1099511628211);
+	} else {
+		vfprintf(output, fmt, ap);
+	}
+	va_end(ap);
+}
 
 static void event (Uint32 type) { send_event((SDL_Event){.type = type}); }
 static void key (int scan, Uint32 sym, int mod, int down)
@@ -29,7 +52,7 @@ static void motion (void)
 {
 	usercmd_t cmd = {.forwardmove = 5, .sidemove = 2, .upmove = 1, .lightlevel = 7};
 	IN_Move(&cmd);
-	printf("move %a %a %a %d view %a %a %a analog %a %a\n", cmd.forwardmove, cmd.sidemove,
+	record("move %a %a %a %d view %a %a %a analog %a %a\n", cmd.forwardmove, cmd.sidemove,
 	       cmd.upmove, cmd.lightlevel, cl.viewangles[YAW], cl.viewangles[PITCH], cl.idealroll,
 	       cl.analogmove.forwardmove, cl.analogmove.sidemove);
 }
@@ -42,9 +65,17 @@ static void keyboard (void)
 		dest = pass == 0 ? key_game : key_console;
 		mods = pass == 2 ? SDL_KMOD_NUM : 0;
 		for (int i = 0; i < SDL_SCANCODE_COUNT; i++) {
+			if (i % 64 == 0) {
+				hashing = 1;
+				digest = UINT64_C(14695981039346656037);
+			}
 			key(i, SDL_SCANCODE_TO_KEYCODE(i), 0, 1);
 			key(i, (Uint32)i, 0, 0);
 			IN_SendKeyEvents();
+			if (i % 64 == 63 || i + 1 == SDL_SCANCODE_COUNT) {
+				hashing = 0;
+				record("scans %d %d %016llx\n", pass, i, (unsigned long long)digest);
+			}
 		}
 	}
 	in_debugkeys.integer = 0;
@@ -166,7 +197,10 @@ static void controllers (void)
 	command("gyro_calibrate");
 	IN_GPRumble(1, 1, 115);
 	read_fail = 1; motion(); read_fail = 0;
-	for (int i = 0; i < 300; ++i) move();
+	for (int i = 0; i < 299; ++i) move();
+	record("sample 299 %a %a %a\n", gyro_calibration_x.value, gyro_calibration_y.value, gyro_calibration_z.value);
+	move();
+	record("sample 300 %a %a %a\n", gyro_calibration_x.value, gyro_calibration_y.value, gyro_calibration_z.value);
 	IN_GPRumble(1, 1, 116);
 	gyro_data[2] = -.2f; gyro_turning_axis.integer = 1;
 	cl.paused = true; motion(); cl.paused = false;
@@ -211,8 +245,9 @@ static void raw (void)
 
 #define virtual(...) do { const char *a[] = {"in_virtualpad", __VA_ARGS__}; \
 	args = a; nargs = SDL_arraysize(a); command(a[0]); } while (0)
-int main (void)
+static void scenarios (FILE *out)
 {
+	output = out;
 	noisy = 1;
 	_enable_mouse.integer = ui_mouse.integer = 1;
 	init_fail = 1; IN_Init(); init_fail = 0;
@@ -224,5 +259,5 @@ int main (void)
 	virtual("off"); virtual("bad");
 	IN_Shutdown();
 	if (!setjmp(quit)) { event(SDL_EVENT_QUIT); abort(); }
-	return 0;
+	noisy = 0;
 }

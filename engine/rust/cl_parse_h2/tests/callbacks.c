@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Link both decoders to the same host. Record the cursor at callback entry,
- * not just after a packet: ordering and partial updates are observable. The
- * protocol, mixer and music tests supply some of these interfaces themselves. */
+/* Record the cursor at callback entry, not just after a packet: ordering
+ * and partial updates are observable. The protocol, mixer and music tests
+ * supply some of these interfaces themselves. */
 #include "quakedef.h"
 #include "game_rules.h"
 #include "cl_muzzle.h"
@@ -10,13 +10,26 @@
 #include <setjmp.h>
 #include <strings.h>
 
+#ifdef TRACE_PARSER
+unsigned long long trace_hash;
+unsigned trace_events;
+#endif
+
 static void event(const char *name, const char *fmt, ...)
 {
 #ifdef TRACE_PARSER
+	char text[8192];
 	va_list ap;
-	printf("%d/%d %s ", msg_readcount, msg_badread, name);
-	va_start(ap, fmt); vprintf(fmt, ap); va_end(ap);
-	putchar('\n');
+	int n = snprintf(text, sizeof(text), "%d/%d %s ", msg_readcount, msg_badread, name);
+	assert(n >= 0 && n < (int)sizeof(text));
+	va_start(ap, fmt);
+	int len = vsnprintf(text + n, sizeof(text) - n, fmt, ap);
+	va_end(ap);
+	assert(len >= 0 && len < (int)sizeof(text) - n);
+	text[n + len] = '\n';
+	for (int i = 0; i <= n + len; i++)
+		trace_hash = (trace_hash ^ (byte)text[i]) * 1099511628211ULL;
+	trace_events++;
 #else
 	(void) name; (void) fmt;
 #endif

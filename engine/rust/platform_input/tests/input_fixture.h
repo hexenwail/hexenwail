@@ -14,11 +14,10 @@
 #ifdef WEBQUAKE
 #define __EMSCRIPTEN__
 #endif
-#ifdef ORIGINAL
-#include "original.c"
-#else
-#include "../../../h2shared/in_sdl.c"
+#ifndef INPUT_IMPL
+#define INPUT_IMPL "../../../h2shared/in_sdl.c"
 #endif
+#include INPUT_IMPL
 
 client_state_t cl;
 client_static_t cls;
@@ -50,7 +49,9 @@ static char trace[512];
 static int held[MAX_KEYS];
 static jmp_buf quit;
 static void (*on_key)(int, int);
+#ifndef record
 #define record(...) do { if (noisy) printf(__VA_ARGS__); } while (0)
+#endif
 void CON_Printf (unsigned flags, const char *fmt, ...)
 {
 	va_list ap;
