@@ -70,8 +70,16 @@ const INITIAL: Shadow = Shadow {
     color_mask: [1; 4], coverage: 0, program: 0, known: 1,
 };
 
+// wasm32 archives keep data symbols local. Export the address there, not
+// a second copy of the state or its defaults in the C adapter.
+#[cfg_attr(not(target_family = "wasm"), export_name = "h2_rs_shadow")]
+static mut SHADOW: Shadow = INITIAL;
+
+#[cfg(target_family = "wasm")]
 #[no_mangle]
-pub static mut h2_rs_shadow: Shadow = INITIAL;
+pub extern "C" fn h2_rs_shadow_ptr() -> *mut Shadow {
+    core::ptr::addr_of_mut!(SHADOW)
+}
 
 #[no_mangle]
 pub extern "C" fn h2_rs_reset(s: &mut Shadow) {

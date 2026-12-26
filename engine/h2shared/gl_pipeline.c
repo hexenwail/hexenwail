@@ -40,7 +40,13 @@
 /* The render thread is the sole owner. Rust initializes the shadow to
  * GL defaults and applies each transition before we enter the driver.
  * No GL call (or possible engine error) runs on a Rust stack. */
+#ifdef __EMSCRIPTEN__
+extern rpipestate_t *h2_rs_shadow_ptr (void);
+#define rp (*h2_rs_shadow_ptr ())
+#else
 extern rpipestate_t h2_rs_shadow;
+#define rp h2_rs_shadow
+#endif
 extern void h2_rs_reset (rpipestate_t *);
 extern int h2_rs_blend (rpipestate_t *, int);
 extern int h2_rs_blend_func (rpipestate_t *, GLenum, GLenum);
@@ -63,7 +69,6 @@ extern int h2_rs_program (rpipestate_t *, GLuint);
 extern void h2_rs_forget_program (rpipestate_t *);
 extern int h2_rs_bind_pipeline (rpipestate_t *, const rpipeline_t *, int);
 
-#define rp h2_rs_shadow
 _Static_assert(sizeof(qboolean) == 4 && RP_MAX_BLEND_TARGETS == 2, "Rust pipeline layout");
 
 static void RP_Toggle (GLenum cap, qboolean on)
