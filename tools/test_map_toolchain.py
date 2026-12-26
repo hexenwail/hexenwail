@@ -33,6 +33,17 @@ REFERENCE = {
         'e83aedd5142a6bc7f0c385accf0ef3058c2883d189961c031e75d1b3cad6733a',
         '783814d4e9454462e30086cff0baa4409c5895cf916267a57c3c120abb44b604'),
 }
+# Collision and portal files are identical for the two BSP layouts.
+SIDECARS = {
+    'map1': '28866b35a3993cc4b7c2a058250c14d9fdfc18783645be55f370e4716bbda5e7',
+    'map2': '73048bbe1a1f6a03ef038e0895267c3c6aa8e2ad34b9e04281baa43b6cc106df',
+}
+INFO = {
+    ('bsp29', 'map1'): '76ad66f20f902586cc219b64847ce90fe1a85528dfaf21d0cf676ac90e21fecd',
+    ('bsp29', 'map2'): '68fdc6f585237900eee891a0d390bbde7154ebe4d076d0bffd591f987db64356',
+    ('bsp2', 'map1'): '8f5b5bde27edaaf93c5e133eb93749a573b0c9de534811757d76a2ff7f94c1d9',
+    ('bsp2', 'map2'): '34e8984f3c7a51716f3741ab1bea69105a68a2e8cb38df909ce5256f2d85b836',
+}
 
 
 def main(bindir):
@@ -57,7 +68,15 @@ def main(bindir):
                 actual = sha256(output.read_bytes()).hexdigest()
                 if actual != expected:
                     sys.exit(f'{variant} {scene} {tool}: {output.name} {actual} != {expected}')
-            print(f'{variant} {scene}: QBSP, VIS, light and colour match')
+            sidecars = sha256()
+            for suffix in ('h1', 'h2', 'h3', 'h4', 'h5', 'prt'):
+                sidecars.update((root / f'room.{suffix}').read_bytes())
+            if sidecars.hexdigest() != SIDECARS[scene]:
+                sys.exit(f'{variant} {scene}: hull or portal output differs: {sidecars.hexdigest()}')
+            info = synth['run']([bindir / 'bspinfo', 'room'], root)
+            if sha256(info.encode()).hexdigest() != INFO[variant, scene]:
+                sys.exit(f'{variant} {scene}: bspinfo output differs:\n{info}')
+            print(f'{variant} {scene}: BSP, hulls, portals, VIS, light, colour and bspinfo match')
 
 
 if __name__ == '__main__':

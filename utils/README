@@ -10,6 +10,11 @@ The tools, as they were released, lacked proper documentation.
 I extracted most of the information below from quake utilities
 packages.
 
+Build the standalone map, model and archive tools with Cargo in
+utils/rust (offline, standard library only), or use the existing
+CMake and per-tool Make targets. The latter copy the executables
+into their usual locations.
+
 hcc	: HCode (HexenC) compiler. From Raven's h2mputil package.
 	  Reads "progs.src", then compiles all of the files listed
 	  there.  Generates progs.dat for use by hexen2 at runtime,
@@ -28,7 +33,8 @@ genmodel: The 3-D model grabber. From Raven's h2mputil package.
 	  Combines skin graphics with 3d frames to produce a .mdl
 	  file. The commands are parsed out of .hc files.
 
-pak	: A few small PAK file tools.
+pak	: paklist lists PACK entries. pakx extracts them, rejecting
+	  absolute and parent-relative member names.
 
 qfiles	: From Raven's h2mputil package. Builds pak files based
 	  on the contents of "files.dat" writen out by hcc. It

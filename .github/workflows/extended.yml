@@ -108,9 +108,6 @@ jobs:
       - name: pak2pk3 converter
         run: python3 tools/test_pak2pk3.py
 
-      - name: jsh2colour colours candles and lanterns
-        run: python3 tools/test_jsh2colour_orange.py
-
       - name: TexMgr pool visible to imagelist/imagedump
         run: python3 tools/test_texmgr_image_enum.py
 
@@ -867,6 +864,9 @@ jobs:
           set -euo pipefail
           hcc_hw=$(nix build .#hcc-hw --no-link --print-out-paths)
           python3 tools/test_hw_freeze.py "$hcc_hw/bin/hcc-hw"
+
+      - name: jsh2colour colours candles and lanterns
+        run: python3 tools/test_jsh2colour_orange.py "$utils/bin/jsh2colour"
 
       # jsh2colour must write the same .lit with -threads 8 as with -threads 1
       # (#515), with faces that share lightmap bytes too.  The fixture map is

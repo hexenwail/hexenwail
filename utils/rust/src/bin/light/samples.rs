@@ -22,6 +22,12 @@ struct Projection {
     axes: [Vec3; 2],
 }
 
+// Keep the release tools' projection order. A rounded texture
+// coordinate can move a sample across a split on a rotated face.
+fn project(a: Vec3, b: Vec3) -> f64 {
+    (a[0] * b[0] + a[2] * b[2]) + a[1] * b[1]
+}
+
 impl Projection {
     // Invert the texture transform, projecting onto a plane one unit in
     // front of the surface. The cross product and scale are single precision.
@@ -32,9 +38,6 @@ impl Projection {
             f64::from(t[2] * s[0] - t[0] * s[2]),
             f64::from(t[0] * s[1] - t[1] * s[0]),
         ]);
-        // Keep the release tools' projection order. A rounded texture
-        // coordinate can move a sample across a split on a rotated face.
-        let project = |a: Vec3, b: Vec3| (a[0] * b[0] + a[2] * b[2]) + a[1] * b[1];
         let scale = project(axis, normal) as f32;
         if scale == 0.0 {
             return Err("Texture axis perpendicular to face".into());
@@ -165,7 +168,7 @@ impl Grid {
         let mut dist = f64::from(plane.dist);
         if DOUBLE {
             let point = from_fn(|i| normal[i] * dist + offset[i]);
-            dist = dot(point, normal);
+            dist = project(point, normal);
         }
         if face.side != 0 {
             normal = normal.map(|v| -v);
