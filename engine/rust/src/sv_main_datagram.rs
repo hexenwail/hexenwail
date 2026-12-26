@@ -633,21 +633,12 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         sc!(sc1, v_bluemana, sc1_bluemana);
         sc!(sc1, v_greenmana, sc1_greenmana);
         sc!(sc1, v_experience, sc1_experience);
-        sc!(sc1, v_cnt_torch, sc1_cnt_torch);
-        sc!(sc1, v_cnt_h_boost, sc1_cnt_h_boost);
-        sc!(sc1, v_cnt_sh_boost, sc1_cnt_sh_boost);
-        sc!(sc1, v_cnt_mana_boost, sc1_cnt_mana_boost);
-        sc!(sc1, v_cnt_teleport, sc1_cnt_teleport);
-        sc!(sc1, v_cnt_tome, sc1_cnt_tome);
-        sc!(sc1, v_cnt_summon, sc1_cnt_summon);
-        sc!(sc1, v_cnt_invisibility, sc1_cnt_invisibility);
-        sc!(sc1, v_cnt_glyph, sc1_cnt_glyph);
-        sc!(sc1, v_cnt_haste, sc1_cnt_haste);
-        sc!(sc1, v_cnt_blast, sc1_cnt_blast);
-        sc!(sc1, v_cnt_polymorph, sc1_cnt_polymorph);
-        sc!(sc1, v_cnt_flight, sc1_cnt_flight);
-        sc!(sc1, v_cnt_cubeofforce, sc1_cnt_cubeofforce);
-        sc!(sc1, v_cnt_invincibility, sc1_cnt_invincibility);
+        macro_rules! diff_count {
+            ($bit:ident, $field:ident, $id:literal) => {
+                sc!(sc1, $field, $bit);
+            };
+        }
+        crate::sv_artifacts::artifact_counts!(diff_count);
         sc!(sc1, v_artifact_active, sc1_artifact_active);
         sc!(sc1, v_artifact_low, sc1_artifact_low);
         sc!(sc1, v_movetype, sc1_movetype);
@@ -792,21 +783,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
                 }
             };
         }
-        cnt!(sc1_cnt_torch, v_cnt_torch, 1);
-        cnt!(sc1_cnt_h_boost, v_cnt_h_boost, 2);
-        cnt!(sc1_cnt_sh_boost, v_cnt_sh_boost, 3);
-        cnt!(sc1_cnt_mana_boost, v_cnt_mana_boost, 4);
-        cnt!(sc1_cnt_teleport, v_cnt_teleport, 5);
-        cnt!(sc1_cnt_tome, v_cnt_tome, 6);
-        cnt!(sc1_cnt_summon, v_cnt_summon, 7);
-        cnt!(sc1_cnt_invisibility, v_cnt_invisibility, 8);
-        cnt!(sc1_cnt_glyph, v_cnt_glyph, 9);
-        cnt!(sc1_cnt_haste, v_cnt_haste, 10);
-        cnt!(sc1_cnt_blast, v_cnt_blast, 11);
-        cnt!(sc1_cnt_polymorph, v_cnt_polymorph, 12);
-        cnt!(sc1_cnt_flight, v_cnt_flight, 13);
-        cnt!(sc1_cnt_cubeofforce, v_cnt_cubeofforce, 14);
-        cnt!(sc1_cnt_invincibility, v_cnt_invincibility, 15);
+        crate::sv_artifacts::artifact_counts!(cnt);
         if sc1 & f.sc1_artifact_active != 0 {
             MSG_WriteFloat(hc_msg, vf(ent, f.v_artifact_active));
         }
