@@ -3210,7 +3210,7 @@ static qboolean M_KeepBindingCommand (const char *name, bindscript_t mode)
  * player identity, video mode or device selection on a menu reset.  In
  * SAVED_PROFILE mode it keeps the player's bindings and archived settings so
  * they can be re-applied after a mod's shipped autoexec.cfg. */
-static char *M_FilterBindings (char *text, bindscript_t mode)
+static char *M_FilterBindings (char *text, bindscript_t mode, qboolean *music)
 {
 	char *cmd = text, *out = text, *end;
 
@@ -3232,6 +3232,8 @@ static char *M_FilterBindings (char *text, bindscript_t mode)
 		saved = *sep;
 		*sep = '\0';
 		keep = M_KeepBindingCommand (cmd, mode);
+		if (music && !q_strcasecmp (cmd, "bgmtype"))
+			*music = true;
 		*sep = saved;
 		if (keep)
 		{
@@ -3248,13 +3250,37 @@ static char *M_FilterBindings (char *text, bindscript_t mode)
 	return text;
 }
 
-static char *M_ModBindings (const char *name, bindscript_t mode)
+static unsigned int M_ProfileHash (const char *text)
+{
+	unsigned int hash = 2166136261u;
+	while (*text)
+		hash = (hash ^ (unsigned char)*text++) * 16777619u;
+	return hash;
+}
+
+/* Only the mod's shipped autoexec belongs to its defaults. A loose file
+ * in a shared install/save directory can be the player's own script;
+ * there, recognise only unmodified releases, just as for config.cfg. */
+static char *M_ShippedAutoexec (void)
 {
 	unsigned int source;
-	char *text = (char *) FS_LoadTempFile (name, &source);
+	char *text;
+	size_t len;
+
+	if (FS_GetGamedirPathID () == 1U || FS_GetGamedirPathID () == FS_GetPortalsPathID () ||
+	    FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg"))
+		return NULL;
+	text = (char *) FS_LoadTempFile ("autoexec.cfg", &source);
 	if (!text || source != FS_GetGamedirPathID ())
 		return NULL;
-	return M_FilterBindings (text, mode);
+	if (file_from_pak || strcmp (FS_GetBasedir (), FS_GetUserbase ()))
+		return text;
+	len = strlen (text);
+	if ((len == 918 && M_ProfileHash (text) == 0x9677f758u) || /* SoT */
+	    (len == 500 && M_ProfileHash (text) == 0x71ecb0f1u) || /* SoC */
+	    (len == 99 && M_ProfileHash (text) == 0xe587904au))   /* Game of Tomes */
+		return text;
+	return NULL;
 }
 
 static void M_ResetSettings (void)
@@ -3291,10 +3317,8 @@ static void M_ApplyDefaults (qboolean include_autoexec)
 	Key_ResetBindings ();
 	M_ResetSettings ();
 
-	if (include_autoexec && FS_GetGamedirPathID () != 1U &&
-	    FS_GetGamedirPathID () != FS_GetPortalsPathID () &&
-	    !FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg"))
-		M_InsertBindings (M_ModBindings ("autoexec.cfg", RESET_SETTINGS));
+	if (include_autoexec && (text = M_ShippedAutoexec ()) != NULL)
+		M_InsertBindings (M_FilterBindings (text, RESET_SETTINGS, NULL));
 
 	/* Modern controls override Raven's layout, not a mod's own choices.
 	 * Classic keeps the shipped default.cfg without the modern table. */
@@ -3307,7 +3331,7 @@ static void M_ApplyDefaults (qboolean include_autoexec)
 	if (modern && base)
 		Cbuf_InsertText ("defaultcontrols\n");
 	if (text)
-		M_InsertBindings (M_FilterBindings (text, modern && base ? RESET_BINDS : RESET_SETTINGS));
+		M_InsertBindings (M_FilterBindings (text, modern && base ? RESET_BINDS : RESET_SETTINGS, NULL));
 	if (modern && !base)
 		Cbuf_InsertText ("defaultcontrols\n");
 }
@@ -6072,18 +6096,18 @@ static const char *game_labels[GAME_ITEMS] = {
  * sees, not a stale archived ID or the running campaign's latch. */
 static int M_Game_GamecodeShown (void)
 {
-	return PR_GamecodeShown ((int)Cvar_VariableValue("sv_gamecode"));
+	return PR_GamecodeShown ((int)Cvar_VariableValue("sv_gamecode"), NULL);
 }
 
-static const char *M_Game_GamecodeLabel (void)
+static const pr_gamecode_package_t *M_Game_GamecodePackage (void)
 {
-	return PR_GamecodePackage (M_Game_GamecodeShown ())->label;
+	return PR_GamecodePackage (M_Game_GamecodeShown (), NULL);
 }
 
 static void M_Game_RotateGamecode (int dir)
 {
 	int shown = M_Game_GamecodeShown ();
-	int next = PR_GamecodeStep (shown, dir);
+	int next = PR_GamecodeStep (shown, dir, NULL);
 
 	if (next != shown)
 		Cvar_SetValue ("sv_gamecode", next);
@@ -6108,7 +6132,7 @@ static qboolean M_Game_IsSkip (int i)
 #else
 	if (i == GAME_CONTRANS) return true;	/* only the rasterizer uses contrans */
 #endif
-	if (i == GAME_GAMECODE && !PR_GamecodeHasChoice ()) return true;
+	if (i == GAME_GAMECODE && !PR_GamecodeHasChoice (NULL)) return true;
 	return M_Filter_Active() && !M_Filter_Matches(game_labels[i]);
 }
 
@@ -6458,7 +6482,7 @@ static void M_Game_Draw (void)
 	/* The package names the source; the loaded code below names the author. */
 	if (!M_Game_IsSkip(GAME_GAMECODE))
 	{
-		const pr_gamecode_package_t *package = PR_GamecodePackage (M_Game_GamecodeShown ());
+		const pr_gamecode_package_t *package = M_Game_GamecodePackage ();
 
 		description = package->description;
 		detail = package->detail;
@@ -7470,13 +7494,12 @@ static const char *const artifacts[][2] =
  * saved config lives at exactly the same path as the mod's original. */
 static qboolean M_BundledProfile (const char *text)
 {
-	size_t i, len = strlen (text);
-	unsigned int hash = 2166136261u;
+	size_t len = strlen (text);
+	unsigned int hash;
 
 	if (len != 3251 && len != 3684)
 		return false;
-	for (i = 0; i < len; i++)
-		hash = (hash ^ (unsigned char)text[i]) * 16777619u;
+	hash = M_ProfileHash (text);
 	return (len == 3251 && (hash == 0x273c8a47u || hash == 0xd8c0ec16u)) /* SoT, SoC */
 	    || (len == 3684 && hash == 0x28c5a5f2u); /* Karma 2 */
 }
@@ -7493,9 +7516,9 @@ static void M_DefaultControls_f (void)
 		char *text;
 		qboolean config = !strcmp (stage, "config");
 
-		if (FS_GetGamedirPathID () == 1U || FS_GetGamedirPathID () == FS_GetPortalsPathID () ||
-		    (config ? FS_UserdirHasFile (fs_gamedir_nopath, "config.cfg")
-		            : FS_UserdirHasFile (fs_gamedir_nopath, "autoexec.cfg")))
+		if (config ? (FS_GetGamedirPathID () == 1U || FS_GetGamedirPathID () == FS_GetPortalsPathID () ||
+		              FS_UserdirHasFile (fs_gamedir_nopath, "config.cfg"))
+		           : !M_ShippedAutoexec ())
 			return;
 		/* A shipped autoexec can bind keys after the saved config.
 		 * Restore the player's selections, including explicit unbinds. */
@@ -7508,14 +7531,43 @@ static void M_DefaultControls_f (void)
 				M_ApplyDefaults (false);
 		}
 		else if (!config)
-			M_InsertBindings (M_FilterBindings (text, SAVED_PROFILE));
+		{
+			qboolean music = false;
+
+			text = M_FilterBindings (text, SAVED_PROFILE, &music);
+			/* The file still holds its pre-migration values. Run the same
+			 * version check as exec config.cfg, not the version left in
+			 * memory by its first pass. Don't migrate a Music Type set
+			 * solely by autoexec.cfg. Insert in reverse execution order. */
+			music = music && Cmd_Exists ("bgm_cfgmigrate");
+			if (music)
+				Cbuf_InsertText ("bgm_cfgmigrate\n");
+			M_InsertBindings (text);
+			if (music)
+				Cbuf_InsertText ("bgm_cfgversion 0\n");
+		}
 		return;
 	}
-	if (!strcmp (stage, "inherited"))
+	if (!strcmp (stage, "prepare") || !strcmp (stage, "inherited"))
 	{
 		unsigned int source;
 
 		if (!FS_FileExists ("default.cfg", &source))
+			return;
+		if (source != 1U && source != FS_GetPortalsPathID ())
+		{
+			/* A mod's script runs normally, not through the menu reset
+			 * filter. Never clear what it set when it finishes. */
+			if (!strcmp (stage, "prepare"))
+			{
+				Key_ResetBindings ();
+				M_ResetSettings ();
+				if (q_strcasecmp (cl_keylayout.string, "classic"))
+					Cbuf_InsertText ("defaultcontrols\n");
+			}
+			return;
+		}
+		if (!strcmp (stage, "prepare"))
 			return;
 		if ((source == 1U && FS_UserdirHasFile ("data1", "default.cfg")) ||
 		    (source == FS_GetPortalsPathID () && FS_UserdirHasFile ("portals", "default.cfg")))
@@ -7543,7 +7595,7 @@ static void M_DefaultControls_f (void)
 		Key_ResetBindings ();
 		if (modern && base)
 			Cbuf_InsertText ("defaultcontrols\n");
-		M_InsertBindings (M_FilterBindings (text, RESET_BINDS));
+		M_InsertBindings (M_FilterBindings (text, RESET_BINDS, NULL));
 		if (modern && !base)
 			Cbuf_InsertText ("defaultcontrols\n");
 		return;
@@ -8171,6 +8223,72 @@ static int mods_stack[FS_GAME_MAXDIRS], mods_depth;
 static qboolean mods_editing;
 static const char *mods_error;
 
+/* The campaign rows share data1/config.cfg, but not the same set of
+ * files. Keep each edit local until Enter, never in the outgoing mod. */
+static qboolean mods_loose[2], mods_picked[2];
+static int mods_gamecode[2];
+
+static int M_Mods_CampaignPreference (void)
+{
+	int raw = (int)Cvar_VariableValue ("sv_gamecode");
+	unsigned int id = FS_GetGamedirPathID ();
+	char path[MAX_OSPATH], line[CMD_LINE_SIZE];
+	int base, err;
+	FILE *f;
+
+	/* Switching from a campaign will save the live value. From a mod
+	 * preview the archived value, without executing the player's cfg. */
+	if (id == 1U || id == FS_GetPortalsPathID ())
+		return raw;
+	for (base = FS_USERBASE; base >= FS_BASEDIR; base--)
+	{
+		FS_MakePath_BUF (base, &err, path, sizeof(path), "data1/config.cfg");
+		if (err || !(f = Sys_fopen (path, "rt")))
+			continue;
+		while (fgets (line, sizeof(line), f))
+		{
+			const char *value = COM_Parse (line);
+			if (value && !q_strcasecmp (com_token, "sv_gamecode") && COM_Parse (value))
+				raw = atoi (com_token);
+		}
+		fclose (f);
+		break;
+	}
+	return raw;
+}
+
+static void M_Mods_InitGamecode (int raw)
+{
+	int i;
+	for (i = MOD_BASE; i <= MOD_PORTALS; i++)
+	{
+		mods_gamecode[i] = PR_GamecodeShown (raw, &mods_loose[i]);
+		mods_picked[i] = false;
+	}
+}
+
+static qboolean M_Mods_GamecodeChoice (modkind_t kind)
+{
+	return !mods_editing && (kind == MOD_BASE || kind == MOD_PORTALS) &&
+	       PR_GamecodeHasChoice (&mods_loose[kind]);
+}
+
+static void M_Mods_RotateGamecode (modkind_t kind, int dir)
+{
+	mods_gamecode[kind] = PR_GamecodeStep (mods_gamecode[kind], dir, &mods_loose[kind]);
+	mods_picked[kind] = true;
+}
+
+static void M_Mods_ApplyGamecode (const modentry_t *e, char command[CMD_LINE_SIZE])
+{
+	if (mods_editing || (e->kind != MOD_BASE && e->kind != MOD_PORTALS) || !mods_picked[e->kind])
+		return;
+	if (command[0])
+		q_snprintf (command, CMD_LINE_SIZE, "game %s -gamecode %d\n", e->dir, mods_gamecode[e->kind]);
+	else
+		Cvar_SetValue ("sv_gamecode", mods_gamecode[e->kind]);
+}
+
 static int M_Mods_Position (int index)
 {
 	int i;
@@ -8232,7 +8350,7 @@ static const char *M_Mods_Resolve (char command[CMD_LINE_SIZE], int single)
 	if (required && forbidden)
 		return "Conflicting Portals requirements";
 	if (required && !mods_have_portals)
-		return "Needs portals/pak3.pak";
+		return "Needs Portal of Praevus data";
 	with_portals = required || (!forbidden && mods_portals_toggle &&
 			(mods_editing ? count > 0 : mods_list[single].kind == MOD_CUSTOM));
 	if (count + with_portals > FS_GAME_MAXDIRS)
@@ -8533,7 +8651,6 @@ static void M_Mods_ScanRoot (const char *root)
 
 static void M_ScanMods (void)
 {
-	char	path[MAX_OSPATH];
 	const char	*basedir, *userbase;
 
 	/* FS_GetBasedir(), not host_parms->basedir: -basedir moves fs_basedir and
@@ -8544,14 +8661,8 @@ static void M_ScanMods (void)
 	userbase = FS_GetUserbase ();
 	mods_truncated = false;
 
-	/* An empty config/save directory is not the expansion. */
-	q_snprintf (path, sizeof(path), "%s/portals/pak3.pak", basedir);
-	mods_have_portals = Sys_FileType(path) == FS_ENT_FILE;
-	if (!mods_have_portals && strcmp(basedir, userbase))
-	{
-		q_snprintf (path, sizeof(path), "%s/portals/pak3.pak", userbase);
-		mods_have_portals = Sys_FileType(path) == FS_ENT_FILE;
-	}
+	mods_have_portals = FS_ProbeCampaigns (mods_loose);
+	M_Mods_InitGamecode (M_Mods_CampaignPreference ());
 
 	/* fixed entries — labelled by hand, they are not "mods" the player installed */
 	mods_count = 0;
@@ -9064,22 +9175,25 @@ static void M_Mods_Draw (void)
 		const char *note = !mods_have_portals ? "Portals: not installed" :
 			mods_portals_toggle ? "< > Optional Portals: on" : "< > Optional Portals: off";
 		if (e->dependency == MOD_DEP_REQUIRED)
-			note = mods_have_portals ? "Portals: required" : "Needs portals/pak3.pak";
+			note = mods_have_portals ? "Portals: required" : "Needs Portal of Praevus data";
 		else if (e->dependency == MOD_DEP_FORBIDDEN)
 			note = "Portals: incompatible";
 		else if (e->dependency == MOD_DEP_INVALID)
 			note = "Invalid hexenwail.package";
 		M_PrintWhite (MODS_NOTE_X, yf, note);
 	}
-	else if (e && e->kind != MOD_QUAKE && PR_GamecodeHasChoice())
-		M_PrintWhite (MODS_NOTE_X, yf, va("< > Gamecode: %s", M_Game_GamecodeLabel()));
+	else if (e && e->installed && M_Mods_GamecodeChoice (e->kind))
+	{
+		const pr_gamecode_package_t *p = PR_GamecodePackage (mods_gamecode[e->kind], &mods_loose[e->kind]);
+		M_PrintWhite (MODS_NOTE_X, yf, va("< > Gamecode: %s", p->label));
+	}
 	if (mods_editing)
 		M_Print (MODS_NOTE_X, yf + 10, "Tab: toggle  Enter: apply");
 	else if (e && e->kind == MOD_CUSTOM)
 		M_Print (MODS_NOTE_X, yf + 10, "Tab: toggle  Enter: play alone");
 	else if (e && e->kind != MOD_QUAKE)
-		M_Print (MODS_NOTE_X, yf + 10, M_Game_GamecodeShown() == GAMECODE_JSHEXEN2 &&
-			 e->kind == MOD_BASE ? "jsHexen2 needs Portals" : "Enter: play without mods");
+		M_Print (MODS_NOTE_X, yf + 10, e->kind == MOD_BASE && mods_gamecode[MOD_BASE] == GAMECODE_JSHEXEN2
+			 ? "jsHexen2 needs Portals" : "Enter: play without mods");
 	M_Filter_Draw (MODS_LIST_X, yf + 20);
 
 	/* blinking cursor on the active row */
@@ -9172,9 +9286,9 @@ static void M_Mods_Key (int key)
 		if (!M_Mods_Selectable(mods_cursor))
 			break;
 		e = &mods_list[mods_view[mods_cursor]];
-		if ((e->kind == MOD_BASE || e->kind == MOD_PORTALS) && PR_GamecodeHasChoice())
+		if (M_Mods_GamecodeChoice (e->kind))
 		{
-			M_Game_RotateGamecode (key == K_LEFTARROW ? -1 : 1);
+			M_Mods_RotateGamecode (e->kind, key == K_LEFTARROW ? -1 : 1);
 			S_LocalSound ("raven/menu1.wav");
 		}
 		else if (mods_have_portals && e->kind == MOD_CUSTOM && e->dependency == MOD_DEP_OPTIONAL)
@@ -9198,6 +9312,7 @@ static void M_Mods_Key (int key)
 		mods_error = M_Mods_Resolve (command, mods_view[mods_cursor]);
 		if (mods_error)
 			break;
+		M_Mods_ApplyGamecode (e, command);
 		if (!command[0])
 		{
 			M_Filter_Clear ();

@@ -427,6 +427,13 @@ MENU_PRELUDE = r'''
 typedef int qboolean;
 #define true 1
 #define false 0
+#define q_snprintf snprintf
+#define CMD_LINE_SIZE 1024
+typedef enum { MOD_BASE, MOD_PORTALS, MOD_QUAKE, MOD_CUSTOM } modkind_t;
+typedef struct { const char *dir; modkind_t kind; } modentry_t;
+static qboolean mods_editing, mods_loose[2], mods_picked[2];
+static int mods_gamecode[2], vanilla;
+static int COM_CheckParm (const char *p) { return !strcmp (p, "-vanillaprogs") && vanilla; }
 static float sv_gamecode = 1;
 static int avail_bundle = 1, avail_pak = 0, avail_js = 1;
 static float Cvar_VariableValue (const char *n) { return strcmp (n, "sv_gamecode") ? 0 : sv_gamecode; }
@@ -448,13 +455,15 @@ int main (void)
 {
 	int i, before;
 	const float vals[] = { 0, 1, 2, 3, 4, 7, -1 };
+	char cmd[CMD_LINE_SIZE];
+	const modentry_t base = {"data1", MOD_BASE}, expansion = {"portals", MOD_PORTALS};
 
 	/* a shipped variant reads, notes and rotates as 3 */
 	set (3, 1, 0, 1);
 	CHECK(M_Game_GamecodeShown () == 3, "3 shows as jsHexen2");
-	CHECK(!strcmp (M_Game_GamecodeLabel (), "jsHexen2"), "the shipped variant is named");
-	CHECK(PR_GamecodePackage (M_Game_GamecodeShown ())->detail &&
-	      strstr (PR_GamecodePackage (M_Game_GamecodeShown ())->detail, "-portals"),
+	CHECK(!strcmp (M_Game_GamecodePackage ()->label, "jsHexen2"), "the shipped variant is named");
+	CHECK(M_Game_GamecodePackage ()->detail &&
+	      strstr (M_Game_GamecodePackage ()->detail, "-portals"),
 	      "jsHexen2 carries its scope note");
 	M_Game_RotateGamecode (1);
 	CHECK(sv_gamecode == 0, "right from jsHexen2 wraps to 0, got %g", sv_gamecode);
@@ -467,9 +476,9 @@ int main (void)
 	 * first press moves off Bundled (the audit's inert press) */
 	set (3, 1, 0, 0);
 	CHECK(M_Game_GamecodeShown () == 1, "unshipped 3 shows as Bundled");
-	CHECK(!strcmp (M_Game_GamecodeLabel (), "Bundled"), "the unshipped variant names its fallback");
-	CHECK(!PR_GamecodePackage (M_Game_GamecodeShown ())->detail ||
-	      !strstr (PR_GamecodePackage (M_Game_GamecodeShown ())->detail, "-portals"),
+	CHECK(!strcmp (M_Game_GamecodePackage ()->label, "Bundled"), "the unshipped variant names its fallback");
+	CHECK(!M_Game_GamecodePackage ()->detail ||
+	      !strstr (M_Game_GamecodePackage ()->detail, "-portals"),
 	      "no jsHexen2 note when it is not shipped");
 	M_Game_RotateGamecode (1);
 	CHECK(sv_gamecode == 0, "right from an unshipped 3 moves to 0, got %g", sv_gamecode);
@@ -477,17 +486,17 @@ int main (void)
 	CHECK(sv_gamecode == 0, "left from an unshipped 3 moves to 0, got %g", sv_gamecode);
 	set (3, 0, 0, 1);
 	CHECK(M_Game_GamecodeShown () == 0, "3 with no bundle at all shows the install's");
-	CHECK(!PR_GamecodePackage (M_Game_GamecodeShown ())->detail, "and has no jsHexen2 note");
-	CHECK(!strcmp (M_Game_GamecodeLabel (), "Pak"), "no loose override, install reads Pak");
+	CHECK(!M_Game_GamecodePackage ()->detail, "and has no jsHexen2 note");
+	CHECK(!strcmp (M_Game_GamecodePackage ()->label, "Pak"), "no loose override, install reads Pak");
 	M_Game_RotateGamecode (1);
 	CHECK(sv_gamecode == 3, "an inert selector leaves the archived preference intact");
 
 	set (0, 1, 1, 1);
-	CHECK(!strcmp (M_Game_GamecodeLabel (), "Loose"), "install reads Loose over a pak");
+	CHECK(!strcmp (M_Game_GamecodePackage ()->label, "Loose"), "install reads Loose over a pak");
 	M_Game_RotateGamecode (-1);
 	CHECK(sv_gamecode == 3, "left from Loose wraps to jsHexen2");
 	M_Game_RotateGamecode (-1);
-	CHECK(sv_gamecode == 2 && !strcmp (M_Game_GamecodeLabel (), "Pak"), "choose pak over Loose");
+	CHECK(sv_gamecode == 2 && !strcmp (M_Game_GamecodePackage ()->label, "Pak"), "choose pak over Loose");
 	M_Game_RotateGamecode (-1);
 	CHECK(sv_gamecode == 1, "left from Pak goes to Bundled");
 
@@ -502,8 +511,8 @@ int main (void)
 			{
 				set (vals[i], b, k, j);
 				before = M_Game_GamecodeShown ();
-				const pr_gamecode_package_t *p = PR_GamecodePackage (before);
-				CHECK(PR_GamecodeHasChoice () == (b || k), "availability bundle %d pak %d js %d", b, k, j);
+				const pr_gamecode_package_t *p = PR_GamecodePackage (before, NULL);
+				CHECK(PR_GamecodeHasChoice (NULL) == (b || k), "availability bundle %d pak %d js %d", b, k, j);
 				CHECK(strlen (p->label) <= 12 && strlen (p->description) <= M_ROWNOTE_MAX &&
 				      (!p->detail || strlen (p->detail) <= M_ROWNOTE_MAX), "text for %s fits", p->label);
 				M_Game_RotateGamecode (dirn);
@@ -517,7 +526,42 @@ int main (void)
 	/* unknown values read as 1 */
 	set (7, 1, 0, 1);
 	CHECK(M_Game_GamecodeShown () == 1, "7 shows as Bundled");
-	CHECK(!strcmp (M_Game_GamecodeLabel (), "Bundled"), "unknown choice names Bundled");
+	CHECK(!strcmp (M_Game_GamecodePackage ()->label, "Bundled"), "unknown choice names Bundled");
+
+	/* The mod has no choice. Only Portals has an override hiding a pak. */
+	set (1, 0, 0, 0);
+	mods_loose[MOD_PORTALS] = true;
+	M_Mods_InitGamecode (GAMECODE_PAKONLY);
+	CHECK(!M_Mods_GamecodeChoice (MOD_BASE) && M_Mods_GamecodeChoice (MOD_PORTALS),
+	      "a choice belongs to the highlighted campaign, not the running mod");
+	CHECK(mods_gamecode[MOD_BASE] == GAMECODE_INSTALL && mods_gamecode[MOD_PORTALS] == GAMECODE_PAKONLY,
+	      "the shared pak preference folds independently");
+	M_Mods_RotateGamecode (MOD_PORTALS, 1);
+	CHECK(!strcmp (PR_GamecodePackage (mods_gamecode[MOD_PORTALS], &mods_loose[MOD_PORTALS])->label, "Loose"),
+	      "an unmounted expansion labels its own loose override");
+	CHECK(sv_gamecode == 1, "preview changed the live mod preference");
+	strcpy (cmd, "game data1\n");
+	M_Mods_ApplyGamecode (&base, cmd);
+	CHECK(!strcmp (cmd, "game data1\n"), "an untouched row inherited another row's choice");
+	M_Mods_RotateGamecode (MOD_PORTALS, 1);
+	M_Mods_ApplyGamecode (&expansion, cmd);
+	CHECK(!strcmp (cmd, "game portals -gamecode 2\n") && sv_gamecode == 1,
+	      "selected Pak must travel with the switch, not the outgoing config");
+	mods_editing = true;
+	strcpy (cmd, "game mod\n");
+	M_Mods_ApplyGamecode (&expansion, cmd);
+	CHECK(!M_Mods_GamecodeChoice (MOD_PORTALS) && !strcmp (cmd, "game mod\n"),
+	      "a package stack inherited the campaign choice");
+	mods_editing = false;
+	M_Mods_InitGamecode (GAMECODE_INSTALL);
+	cmd[0] = 0;
+	M_Mods_ApplyGamecode (&expansion, cmd);
+	CHECK(sv_gamecode == 1, "reopening the menu must drop unconfirmed choices");
+	M_Mods_RotateGamecode (MOD_PORTALS, -1);
+	M_Mods_ApplyGamecode (&expansion, cmd);
+	CHECK(sv_gamecode == GAMECODE_PAKONLY && !cmd[0], "same campaign should apply without a game reset");
+	vanilla = 1;
+	CHECK(!M_Mods_GamecodeChoice (MOD_PORTALS), "vanilla forbids the Pak override in previews too");
 
 	if (failures)
 		return 1;
@@ -539,8 +583,11 @@ def run_menu_fixture(cc, s, td):
                    "PR_GamecodeWanted", "PR_GamecodeSelectable", "PR_GamecodeShown",
                    "PR_GamecodeStep", "PR_GamecodeHasChoice", "PR_GamecodePackage"))
                + function_body(menu, "M_Game_GamecodeShown")
-               + function_body(menu, "M_Game_GamecodeLabel")
-               + function_body(menu, "M_Game_RotateGamecode") + MENU_HARNESS)
+               + function_body(menu, "M_Game_GamecodePackage")
+               + function_body(menu, "M_Game_RotateGamecode")
+               + "".join(function_body(menu, f) for f in (
+                   "M_Mods_InitGamecode", "M_Mods_GamecodeChoice", "M_Mods_RotateGamecode",
+                   "M_Mods_ApplyGamecode")) + MENU_HARNESS)
     except ValueError as e:
         return str(e)
     c = Path(td) / "m.c"
@@ -766,11 +813,11 @@ MUTANTS = [
      "\tint shown = M_Game_GamecodeShown ();\n",
      "\tint shown = PR_GamecodeWanted ((int)Cvar_VariableValue(\"sv_gamecode\"));\n", 1),
     ("the row shows an unshipped variant as jsHexen2", "pr",
-     "\twhile (!PR_GamecodeSelectable (state))\n",
-     "\twhile (state != GAMECODE_JSHEXEN2 && !PR_GamecodeSelectable (state))\n", 1),
+     "\twhile (!PR_GamecodeSelectable (state, loose))\n",
+     "\twhile (state != GAMECODE_JSHEXEN2 && !PR_GamecodeSelectable (state, loose))\n", 1),
     ("the label reads the raw cvar", "menu",
-     "PR_GamecodePackage (M_Game_GamecodeShown ())->label",
-     "PR_GamecodePackage (PR_GamecodeWanted ((int)Cvar_VariableValue(\"sv_gamecode\")))->label", 1),
+     "PR_GamecodePackage (M_Game_GamecodeShown (), NULL)",
+     "PR_GamecodePackage (PR_GamecodeWanted ((int)Cvar_VariableValue(\"sv_gamecode\")), NULL)", 1),
     ("a jsp switch goes unregistered", "pr",
      '\t{"jsp_levelup",\t\t"1", CVAR_ARCHIVE},\n', "", 1),
     ("a jsp switch defaults on", "pr",

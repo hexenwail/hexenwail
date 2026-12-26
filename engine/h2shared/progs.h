@@ -181,17 +181,18 @@ qboolean PR_GamecodePakOnlyAvailable (void);
 qboolean PR_GamecodeLooseShadowsPak (void);
 
 /* Menus show the reachable choice for the NEXT new game, independent of
- * the current latch. Step and Package take that shown ID. */
+ * the current latch. Step and Package take that shown ID. Pass NULL for
+ * the mounted game, or the campaign's loose-shadow result from FS_ProbeCampaigns. */
 typedef struct {
 	const char	*label;
 	const char	*description;
 	const char	*detail;
 } pr_gamecode_package_t;
 
-qboolean PR_GamecodeHasChoice (void);
-int PR_GamecodeShown (int raw);
-int PR_GamecodeStep (int shown, int dir);
-const pr_gamecode_package_t *PR_GamecodePackage (int shown);
+qboolean PR_GamecodeHasChoice (const qboolean *loose);
+int PR_GamecodeShown (int raw, const qboolean *loose);
+int PR_GamecodeStep (int shown, int dir, const qboolean *loose);
+const pr_gamecode_package_t *PR_GamecodePackage (int shown, const qboolean *loose);
 
 /* Origin of the gamecode actually loaded -- "Raven 1.11", "hexenwail-2026-08-15",
  * "hexenwail (undated)" or "Third-party" -- or NULL if PR_LoadProgs has not run

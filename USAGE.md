@@ -1562,8 +1562,9 @@ of `s_samplerate`) and restart the game. The default is 44100 Hz. `-mixspeed`
 overrides `-sndspeed`, which overrides the saved rate for that launch only.
 Use `soundinfo` to see the active rate, audio driver, buffer size, MIDI
 player, SoundFont path and available music formats. **MIDI Volume** (`midi_volume`, 0–100%)
-follows `bgmvolume` by default (`-1`, or step left past 0%); `volume`
-controls sound effects.
+follows `bgmvolume` by default (`-1`, or step left past 0%). Launch with
+`+midi_volume -1` to restore that link over a saved independent level.
+`volume` controls sound effects and is limited to 0–1.
 Use **Music Pack** (`bgmtype mp3`) and ripped files instead of Windows
 MCI CD playback on SDL3. Put `trackNN.ogg` or `trackNN.mp3` in
 `music/hexen2/` or `music/portal/`. `music/menu.ogg` or `music/menu.mp3`
@@ -1714,8 +1715,8 @@ the gamecode the running game started with.
 2026-12-12 the upstream our own gamecode tracks. Its one `progs.dat` plays both
 the original campaign and Portal of Praevus and needs Portal of Praevus data, so
 it runs only in the `portals` gamedir: launch with `-portals` (and
-`portals/pak3.pak` installed) and both campaigns run on it. Without `-portals`,
-or without `pak3.pak`, the game runs in `data1` and gets our bundled gamecode
+`portals/pak3.pak` or its PK3 repack installed) and both campaigns run on it.
+Without `-portals` or the expansion data, the game runs in `data1` and gets our bundled gamecode
 instead, and the console says so when the map loads:
 
 ```

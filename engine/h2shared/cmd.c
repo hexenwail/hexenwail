@@ -238,7 +238,7 @@ void Cbuf_Execute (void)
 Cmd_StuffCmds_f
 
 Adds command line parameters as script statements
-Commands lead with a +, and continue until a - or another +
+Commands lead with a + and continue until a switch or another command.
 quake +prog jctest.qp +cmd amlev1
 quake -nosound +cmd amlev1
 ===============
@@ -286,7 +286,11 @@ void Cmd_StuffCmds_f (void)
 		++i;
 		for ( ; i < com_argc; i++)
 		{
-			if (com_argv[i][0] == '+' || com_argv[i][0] == '-')
+			const char *arg = com_argv[i];
+			/* Negative numbers (e.g. +midi_volume -1) are arguments. */
+			if (arg[0] == '+' || (arg[0] == '-' &&
+			    !(arg[1] >= '0' && arg[1] <= '9') &&
+			    !(arg[1] == '.' && arg[2] >= '0' && arg[2] <= '9')))
 			{
 			// found a new command or a new command-line switch
 				strcat (text, "\n");
@@ -308,7 +312,7 @@ void Cmd_StuffCmds_f (void)
 
 
 /*
- * Engine-side defaults, applied immediately after any default.cfg.
+ * Engine-side defaults, applied around default.cfg.
  *
  * The default.cfg players actually execute lives inside Raven's retail
  * pak0.pak.  The copies under gamecode/res/<game>/ are only source-of-truth
@@ -316,8 +320,8 @@ void Cmd_StuffCmds_f (void)
  * default the engine has superseded stays superseded only in the repo unless
  * it is re-applied from here.
  *
- * Apply the client profile after default.cfg, before config.cfg and
- * autoexec.cfg. The same order applies on a gamedir change.
+ * Seed a mod's controls before its script; override Raven's after it.
+ * config.cfg and autoexec.cfg follow, including on a gamedir change.
  *
  * Keep this minimal -- only defaults the engine has genuinely replaced.  Set
  * cfg_enginedefaults 0 for the unmodified retail defaults on the later
@@ -466,6 +470,9 @@ static void Cmd_Exec_f (void)
 	char	*f;
 	char	cfgpath[MAX_OSPATH];
 	int		mark;
+#ifndef SERVERONLY
+	qboolean	custom_defaults = false;
+#endif
 
 	if (Cmd_Argc () != 2)
 	{
@@ -500,7 +507,10 @@ static void Cmd_Exec_f (void)
 		if (retail)
 			Cbuf_InsertText (cmd_engine_view_defaults);
 		else
+		{
+			custom_defaults = true;
 			Cbuf_InsertText ("defaultcontrols inherited\n");
+		}
 #endif
 #if !defined(SERVERONLY) && !defined(_NO_SOUND)
 		if (retail)
@@ -526,6 +536,12 @@ static void Cmd_Exec_f (void)
 #endif
 
 	Cbuf_InsertText (f);
+#ifndef SERVERONLY
+	/* Prepend the baseline so even nested execs and aliases in a mod's
+	 * default.cfg run on top of it, exactly once. */
+	if (custom_defaults)
+		Cbuf_InsertText ("defaultcontrols prepare\n");
+#endif
 	Hunk_FreeToLowMark (mark);
 }
 

@@ -1139,6 +1139,7 @@ extern "C" {
 /// and handle open goes through.  `paks_only` skips the directory entries, so
 /// a loose file that permanently hides the pak copy can be stepped over.
 unsafe fn fs_open_file_internal(
+    mut search: *mut SearchPathC,
     filename: *const c_char,
     file: *mut *mut LibcFile,
     path_id: *mut c_uint,
@@ -1159,7 +1160,6 @@ unsafe fn fs_open_file_internal(
     }
 
     // search through the path, one element at a time
-    let mut search = FS_SEARCHPATHS;
     while !search.is_null() {
         if !(*search).pack.is_null() {
             // look through all the pak file elements
@@ -1343,7 +1343,7 @@ pub unsafe extern "C" fn FS_OpenFile(
     file: *mut *mut LibcFile,
     path_id: *mut c_uint,
 ) -> c_long {
-    fs_open_file_internal(filename, file, path_id, 0, 0)
+    fs_open_file_internal(FS_SEARCHPATHS, filename, file, path_id, 0, 0)
 }
 
 /// `FS_OpenFileInPak` -- pak members only, and silent because both callers
@@ -1353,7 +1353,7 @@ unsafe fn fs_open_file_in_pak(
     file: *mut *mut LibcFile,
     path_id: *mut c_uint,
 ) -> c_long {
-    fs_open_file_internal(filename, file, path_id, 1, 1)
+    fs_open_file_internal(FS_SEARCHPATHS, filename, file, path_id, 1, 1)
 }
 
 /// `FS_OpenFile_Silent`
@@ -1363,7 +1363,7 @@ pub unsafe extern "C" fn FS_OpenFile_Silent(
     file: *mut *mut LibcFile,
     path_id: *mut c_uint,
 ) -> c_long {
-    fs_open_file_internal(filename, file, path_id, 1, 0)
+    fs_open_file_internal(FS_SEARCHPATHS, filename, file, path_id, 1, 0)
 }
 
 /// `FS_OpenPakFileFromPathID` -- the first pak member named `filename` among
@@ -1431,11 +1431,7 @@ unsafe fn fs_open_file_handle_internal(
     memset(fh.cast::<c_void>(), 0, core::mem::size_of::<FSHandleC>());
 
     let mut f: *mut LibcFile = core::ptr::null_mut();
-    let len = if silent != 0 {
-        fs_open_file_internal(filename, &mut f, path_id, 1, 0)
-    } else {
-        fs_open_file_internal(filename, &mut f, path_id, 0, 0)
-    };
+    let len = fs_open_file_internal(FS_SEARCHPATHS, filename, &mut f, path_id, silent, 0);
     if len < 0 {
         return -1;
     }
@@ -1508,7 +1504,7 @@ pub unsafe extern "C" fn FS_FileExists(
     filename: *const c_char,
     path_id: *mut c_uint,
 ) -> c_int {
-    let ret = fs_open_file_internal(filename, core::ptr::null_mut(), path_id, 1, 0);
+    let ret = fs_open_file_internal(FS_SEARCHPATHS, filename, core::ptr::null_mut(), path_id, 1, 0);
     if ret < 0 {
         0
     } else {
@@ -1845,6 +1841,32 @@ unsafe fn fserr_make_path_vabuf_name(
     fserr_make_path_buf(caller, linenum, base, buf, siz, tail.as_ptr())
 }
 
+/// The preview and mount must see the same archives, including the cap.
+unsafe fn fs_list_zips(
+    scandir: *const c_char,
+    names: &mut [[c_char; MAX_QPATH]; MAX_PK3_PER_DIR],
+) -> usize {
+    let mut find: FSFindC = core::mem::zeroed();
+    let mut count = 0;
+    let mut name = Sys_FindFirstFile(&mut find, scandir, c"*.pk3".as_ptr());
+    while !name.is_null() {
+        if count == MAX_PK3_PER_DIR {
+            CON_Printf(
+                PRINT_TERMONLY,
+                c"WARNING: more than %i pk3 files in %s, ignoring the rest\n".as_ptr(),
+                MAX_PK3_PER_DIR as c_int,
+                scandir,
+            );
+            break;
+        }
+        q_strlcpy(names[count].as_mut_ptr(), name, MAX_QPATH);
+        count += 1;
+        name = Sys_FindNextFile(&mut find);
+    }
+    Sys_FindClose(&mut find);
+    count
+}
+
 /// `FS_AddGameDirectory` -- set fs_gamedir/fs_userdir/fs_gamedir_nopath, add
 /// the directory, then load every pak and every pk3 in it.  The C reaches the
 /// userdir half with a `goto add_pakfile`; the loop here is the same control
@@ -1913,7 +1935,7 @@ unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
                 MAX_OSPATH,
                 i,
             );
-            let pak = fs_load_pack_file(pakfile.as_ptr(), i, base_fs, FS_QUAKE_NONE);
+            let pak = fs_load_pack_file(pakfile.as_ptr(), i, base_fs, FS_QUAKE_NONE, None);
             if !pak.is_null() {
                 let search = Z_Malloc(
                     core::mem::size_of::<SearchPathC>() as c_int,
@@ -1933,36 +1955,14 @@ unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
         // search order is loose files, then pk3s, then paks; within the pk3s
         // the alphabetically last wins, because each is pushed onto the head.
         {
-            let mut find: FSFindC = core::mem::zeroed();
             let mut zipnames = [[0 as c_char; MAX_QPATH]; MAX_PK3_PER_DIR];
-            let mut numzips: usize = 0;
             let scandir = if do_userdir != 0 {
                 (&raw const FS_USERDIR).cast::<c_char>()
             } else {
                 (&raw const FS_GAMEDIR).cast::<c_char>()
             };
 
-            let mut findname = Sys_FindFirstFile(&mut find, scandir, c"*.pk3".as_ptr());
-            while !findname.is_null() {
-                if numzips == MAX_PK3_PER_DIR {
-                    CON_Printf(
-                        PRINT_TERMONLY,
-                        c"WARNING: more than %i pk3 files in %s, ignoring the rest\n"
-                            .as_ptr(),
-                        MAX_PK3_PER_DIR as c_int,
-                        scandir,
-                    );
-                    break;
-                }
-                q_strlcpy(
-                    zipnames[numzips].as_mut_ptr(),
-                    findname,
-                    MAX_QPATH,
-                );
-                numzips += 1;
-                findname = Sys_FindNextFile(&mut find);
-            }
-            Sys_FindClose(&mut find);
+            let numzips = fs_list_zips(scandir, &mut zipnames);
 
             // Sys_FindFirstFile makes no ordering promise -- readdir order is
             // filesystem order -- so sort rather than assume.
@@ -1990,7 +1990,7 @@ unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
                     MAX_OSPATH,
                     zipnames[j].as_ptr(),
                 );
-                let zip = fs_load_zip_file(pakfile.as_ptr(), base_fs);
+                let zip = fs_load_zip_file(pakfile.as_ptr(), base_fs, None);
                 if !zip.is_null() {
                     let search = Z_Malloc(
                         core::mem::size_of::<SearchPathC>() as c_int,
@@ -2662,7 +2662,7 @@ unsafe fn fs_load_file(
     let mut h: *mut LibcFile = core::ptr::null_mut();
 
     // look for it in the filesystem or pack files
-    let len = fs_open_file_internal(path, &mut h, path_id, 0, 0);
+    let len = fs_open_file_internal(FS_SEARCHPATHS, path, &mut h, path_id, 0, 0);
     if len < 0 {
         return core::ptr::null_mut();
     }
@@ -3591,6 +3591,7 @@ extern "C" {
     fn QuakeFS_TargetQuakeDataHint() -> *const c_char;
     fn QuakeFS_TargetVidLock();
     fn QuakeFS_TargetStartupScript() -> *const c_char;
+    fn QuakeFS_TargetGameArgs(choice: *mut c_char, size: usize) -> c_int;
     fn QuakeFS_TargetShowList(num: c_int, list: *const *const c_char);
 }
 
@@ -3732,6 +3733,83 @@ pub unsafe extern "C" fn FS_IsGamedir(basedir: *const c_char, dir: *const c_char
     }
 }
 
+/// Examine one search path without opening or inflating the member.
+unsafe fn fs_campaign_progs(search: *mut SearchPathC, paks_only: c_int) -> bool {
+    fs_open_file_internal(
+        search, c"progs.dat".as_ptr(), core::ptr::null_mut(), core::ptr::null_mut(), 1, paks_only,
+    ) >= 0
+}
+
+/// Start below any mods. Visit each portals root in mount order: its
+/// archives beat the previous root's loose files; its loose directory
+/// beats all its archives. Nothing is linked into the live game.
+#[no_mangle]
+pub unsafe extern "C" fn FS_ProbeCampaigns(loose: *mut c_int) -> c_int {
+    let mut flags = 0;
+    let mut packed = false;
+    if !loose.is_null() {
+        packed = fs_campaign_progs(FS_BASE_NOMP_SEARCHPATHS, 1);
+        *loose = (packed && fs_campaign_progs(FS_BASE_NOMP_SEARCHPATHS, 0) && file_from_pak == 0) as c_int;
+        *loose.add(1) = *loose;
+    }
+
+    let roots = [fs_basedir_ptr(), (*host_parms).userdir];
+    for (r, root) in roots.into_iter().enumerate() {
+        if r != 0 && strcmp(roots[0], root) == 0 {
+            break;
+        }
+        let mut entry: SearchPathC = core::mem::zeroed();
+        let dir = entry.filename.as_mut_ptr();
+        if q_snprintf(dir, MAX_OSPATH, c"%s/portals".as_ptr(), root) >= MAX_OSPATH as c_int
+            || Sys_FileType(dir) != FS_ENT_DIRECTORY
+        {
+            continue;
+        }
+        let mut zips = [[0 as c_char; MAX_QPATH]; MAX_PK3_PER_DIR];
+        let count = fs_list_zips(dir, &mut zips);
+        let mut path = [0 as c_char; MAX_OSPATH];
+        for i in 0..10 + count {
+            if i < 10 {
+                if (loose.is_null() && i != 3)
+                    || q_snprintf(path.as_mut_ptr(), MAX_OSPATH, c"%s/pak%i.pak".as_ptr(), dir, i as c_int)
+                        >= MAX_OSPATH as c_int
+                {
+                    continue;
+                }
+                entry.pack = fs_load_pack_file(path.as_ptr(), i as c_int, 1, FS_QUAKE_NONE, Some(&mut flags));
+            } else {
+                if q_snprintf(path.as_mut_ptr(), MAX_OSPATH, c"%s/%s".as_ptr(), dir, zips[i - 10].as_ptr())
+                    >= MAX_OSPATH as c_int
+                {
+                    continue;
+                }
+                entry.zip = fs_load_zip_file(path.as_ptr(), 1, Some(&mut flags));
+            }
+            if entry.pack.is_null() && entry.zip.is_null() {
+                continue;
+            }
+            if !loose.is_null() && fs_campaign_progs(&raw mut entry, 1) {
+                packed = true;
+                *loose.add(1) = 0;
+            }
+            if !entry.pack.is_null() {
+                fs_free_pack(entry.pack);
+                entry.pack = core::ptr::null_mut();
+            } else {
+                fs_free_zip(entry.zip);
+                entry.zip = core::ptr::null_mut();
+            }
+            if loose.is_null() && flags & GAME_PORTALS != 0 {
+                return 1;
+            }
+        }
+        if !loose.is_null() && packed && fs_campaign_progs(&raw mut entry, 0) {
+            *loose.add(1) = 1;
+        }
+    }
+    (flags & GAME_PORTALS != 0) as c_int
+}
+
 /// `ListGames` -- everything Host_Game_f accepts: data1 unconditionally,
 /// portals when installed, and every other game data directory under both
 /// roots.
@@ -3742,7 +3820,6 @@ pub unsafe extern "C" fn ListGames(
     pos: c_int,
 ) -> c_int {
     let mut alldirs = [[0 as c_char; MAX_QPATH]; MAX_GAMEDIRS];
-    let mut path = [0 as c_char; MAX_OSPATH];
     let pre_len = prefix_len(prefix);
 
     FS_FreeNameList();
@@ -3753,16 +3830,10 @@ pub unsafe extern "C" fn ListGames(
         add_list_name(c"data1".as_ptr());
     }
 
-    q_snprintf(
-        path.as_mut_ptr(),
-        MAX_OSPATH,
-        c"%s/portals".as_ptr(),
-        fs_basedir_ptr(),
-    );
-    if Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY {
-        if pre_len == 0 || q_strncasecmp(prefix, c"portals".as_ptr(), pre_len) == 0 {
-            add_list_name(c"portals".as_ptr());
-        }
+    if (pre_len == 0 || q_strncasecmp(prefix, c"portals".as_ptr(), pre_len) == 0)
+        && FS_ProbeCampaigns(core::ptr::null_mut()) != 0
+    {
+        add_list_name(c"portals".as_ptr());
     }
 
     // Both roots: a gamedir under the userdir mounts exactly as one under the
@@ -3788,7 +3859,7 @@ pub unsafe extern "C" fn ListGames(
 
         // hw holds HexenWorld's data, which only the hwcl/hwsv binaries can
         // use; the single player client has nothing to do with it
-        if q_strcasecmp(dir, c"hw".as_ptr()) == 0 {
+        if q_strcasecmp(dir, c"hw".as_ptr()) == 0 || q_strcasecmp(dir, c"portals".as_ptr()) == 0 {
             i += 1;
             continue;
         }
@@ -4236,15 +4307,20 @@ unsafe extern "C" fn Host_Game_f() {
     let mut current = [0 as c_char; FS_GAMENAMES_LEN];
     let mut ndirs = 0usize;
     let mut legacy_portals = false;
+    let mut choice = [0 as c_char; 32];
+    let argc = QuakeFS_TargetGameArgs(choice.as_mut_ptr(), choice.len());
+    if argc == 0 {
+        return;
+    }
 
     fs_game_names(&mut current);
-    if Cmd_Argc() < 2 {
+    if argc < 2 {
         CON_Printf(PRINT_NORMAL, c"\"game\" is \"%s\"\n".as_ptr(), current.as_ptr());
         return;
     }
 
     for pri in 0..2 {
-        for i in 1..Cmd_Argc() {
+        for i in 1..argc {
             let mut p = Cmd_Argv(i);
             let arg = CStr::from_ptr(p).to_bytes();
             if i > 1 && !arg.is_empty() && arg.iter().all(u8::is_ascii_digit) {
@@ -4295,25 +4371,20 @@ unsafe extern "C" fn Host_Game_f() {
         }
     }
 
-    let portals_at = dirs[..ndirs]
+    let mut portals_at = dirs[..ndirs]
         .iter()
         .position(|d| q_strcasecmp(d.as_ptr(), c"portals".as_ptr()) == 0);
-    if portals_at.is_none() && legacy_portals && ndirs > 0 && ndirs < FS_GAME_MAXDIRS {
-        q_snprintf(
-            path.as_mut_ptr(),
-            MAX_OSPATH,
-            c"%s/portals".as_ptr(),
-            fs_basedir_ptr(),
-        ); // uhexen2-5mhd
-        if Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY {
-            q_strlcpy(dirs[ndirs].as_mut_ptr(), c"portals".as_ptr(), MAX_QPATH);
-            ndirs += 1;
-        }
+    if portals_at.is_some() && FS_ProbeCampaigns(core::ptr::null_mut()) == 0 {
+        CON_Printf(PRINT_NORMAL, c"Portal of Praevus data not found\n".as_ptr());
+        return;
     }
-    if let Some(j) = dirs[..ndirs]
-        .iter()
-        .position(|d| q_strcasecmp(d.as_ptr(), c"portals".as_ptr()) == 0)
+    if portals_at.is_none() && legacy_portals && ndirs > 0 && ndirs < FS_GAME_MAXDIRS
+        && FS_ProbeCampaigns(core::ptr::null_mut()) != 0
     {
+        portals_at = Some(ndirs);
+        ndirs += 1;
+    }
+    if let Some(j) = portals_at {
         dirs[..=j].rotate_right(1);
         q_strlcpy(dirs[0].as_mut_ptr(), c"portals".as_ptr(), MAX_QPATH);
     }
@@ -4342,6 +4413,9 @@ unsafe extern "C" fn Host_Game_f() {
             c"\"game\" is already \"%s\"\n".as_ptr(),
             current.as_ptr(),
         );
+        if choice[0] != 0 {
+            Cbuf_AddText(choice.as_ptr());
+        }
         return;
     }
 
@@ -4519,6 +4593,7 @@ unsafe extern "C" fn Host_Game_f() {
             gameflags &= !GAME_PORTALS;
             fs_quake_restore_startup();
             fs_gamedir_data1();
+            choice[0] = 0;
         }
     }
 
@@ -4536,6 +4611,9 @@ unsafe extern "C" fn Host_Game_f() {
     Cbuf_AddText(c"unbindall\nunaliasall\n".as_ptr());
     Cbuf_AddText(QuakeFS_TargetStartupScript());
     Cbuf_AddText(c"vid_unlock\n".as_ptr());
+    if choice[0] != 0 {
+        Cbuf_AddText(choice.as_ptr());
+    }
     fs_game_names(&mut names);
     CON_Printf(PRINT_NORMAL, c"\n\"game\" changed to \"%s\"\n".as_ptr(), names.as_ptr());
 }
@@ -4931,17 +5009,25 @@ unsafe fn fs_quake_pack_has(pak: *const PackC, name: &CStr) -> bool {
 }
 
 /// Free a pack that is on no search path.
-unsafe fn fs_quake_free_pack(pak: *mut PackC) {
+unsafe fn fs_free_pack(pak: *mut PackC) {
     fclose((*pak).handle);
     free((*pak).files.cast::<c_void>());
     Hash_Free(&mut (*pak).hash);
     Z_Free(pak.cast::<c_void>());
 }
 
+unsafe fn fs_free_zip(zip: *mut ZipPackC) {
+    mz_zip_reader_end(&mut (*zip).archive);
+    fclose((*zip).handle);
+    free((*zip).files.cast::<c_void>());
+    Hash_Free(&mut (*zip).hash);
+    Z_Free(zip.cast::<c_void>());
+}
+
 /// Free a set that never reached the search path.
 unsafe fn fs_quake_free_paks(set: &mut QuakePaks) {
     for pak in &set.pak[..set.count] {
-        fs_quake_free_pack(*pak);
+        fs_free_pack(*pak);
     }
     set.count = 0;
 }
@@ -5038,7 +5124,7 @@ unsafe fn fs_quake_add_siblings(set: &mut QuakePaks, path: *const c_char, mode: 
         if Sys_FileType(file.as_ptr()) != FS_ENT_FILE {
             return QuakeScan::Missing;
         }
-        let pak = fs_load_pack_file(file.as_ptr(), 0, 0, mode);
+        let pak = fs_load_pack_file(file.as_ptr(), 0, 0, mode, None);
         if pak.is_null() {
             return QuakeScan::Unusable;
         }
@@ -5059,7 +5145,7 @@ unsafe fn fs_quake_add_siblings(set: &mut QuakePaks, path: *const c_char, mode: 
 /// Empty when pak0 itself does not load.
 unsafe fn fs_quake_load_paks(path: *const c_char, mode: c_int) -> QuakePaks {
     let mut set = QuakePaks::none();
-    let pak0 = fs_load_pack_file(path, 0, 0, mode);
+    let pak0 = fs_load_pack_file(path, 0, 0, mode, None);
     if !pak0.is_null() {
         set.pak[0] = pak0;
         set.count = 1;
@@ -5150,13 +5236,13 @@ unsafe fn fs_quake_load(
         let result = if unset { FS_QUAKE_PROBE_UNSET } else { FS_QUAKE_PROBE_MISSING };
         return (set, result);
     }
-    let pak = fs_load_pack_file(out.as_ptr(), 0, 0, mode);
+    let pak = fs_load_pack_file(out.as_ptr(), 0, 0, mode, None);
     if pak.is_null() {
         return (set, FS_QUAKE_PROBE_NOT_QUAKE);
     }
     let verdict = fs_quake_pak0_verdict(mode, |name| fs_quake_pack_has(pak, name));
     if verdict != FS_QUAKE_PROBE_OK {
-        fs_quake_free_pack(pak);
+        fs_free_pack(pak);
         return (set, verdict);
     }
     set.pak[0] = pak;
@@ -5376,7 +5462,7 @@ unsafe fn fs_quake_unmount() {
                 (*(*search).pack).filename.as_ptr(),
             );
             *link = (*search).next;
-            fs_quake_free_pack((*search).pack);
+            fs_free_pack((*search).pack);
             Z_Free(search.cast::<c_void>());
             continue;
         }
@@ -6053,13 +6139,13 @@ unsafe fn sys_print_zipfiles(fmt: *const c_char, a1: *const c_char, a2: c_uint, 
 
 /// `check_known_paks` -- fingerprint the container: a CRC over the pak
 /// directory plus its file count, and the gamedir it was shipped in.
-unsafe fn check_known_paks(paknum: c_int, numfiles: c_int, crc: u16) -> c_uint {
+unsafe fn check_known_paks(dir: *const c_char, paknum: c_int, numfiles: c_int, crc: u16) -> c_uint {
     if paknum >= MAX_PAKDATA as c_int {
         return GAME_MODIFIED;
     }
 
     let i = paknum as usize;
-    if strcmp((&raw const fs_gamedir_nopath).cast::<c_char>(), PAKDATA[i].dirname.as_ptr()) != 0 {
+    if strcmp(dir, PAKDATA[i].dirname.as_ptr()) != 0 {
         return GAME_MODIFIED; // Raven didn't ship like that
     }
 
@@ -6152,14 +6238,14 @@ unsafe fn zip_has_marks(
 
 /// `check_known_zip` -- the container-agnostic half of `check_known_paks`:
 /// ask what is inside instead of fingerprinting the archive format.
-unsafe fn check_known_zip(zip: *mut ZipPackC, whole: &mut bool) -> c_uint {
+unsafe fn check_known_zip(dir: *const c_char, zip: *mut ZipPackC, whole: &mut bool) -> c_uint {
     let mut flags: c_uint = 0;
     let mut taken: c_uint = 0;
 
     *whole = false;
 
     for cd in CONTENTDATA.iter() {
-        if strcmp((&raw const fs_gamedir_nopath).cast::<c_char>(), cd.dirname.as_ptr()) != 0 {
+        if strcmp(dir, cd.dirname.as_ptr()) != 0 {
             continue; // Raven didn't ship it there
         }
         if zip_has_marks(zip, cd.marks) != 0 {
@@ -6276,6 +6362,7 @@ unsafe fn fs_load_pack_file(
     paknum: c_int,
     base_fs: c_int,
     quake: c_int,
+    preview: Option<&mut c_uint>,
 ) -> *mut PackC {
     // A Quake PAK mounted for one of the FS_QUAKE_* modes; FS_QUAKE_NONE is
     // every ordinary pak.
@@ -6392,13 +6479,6 @@ unsafe fn fs_load_pack_file(
         CRC_ProcessByte(&mut crc, info.as_ptr().cast::<u8>().add(i).read());
     }
 
-    // check for modifications
-    if base_fs != 0 {
-        gameflags |= check_known_paks(paknum, numpackfiles, crc);
-    } else {
-        gameflags |= GAME_MODIFIED;
-    }
-
     let pack = Z_Malloc(core::mem::size_of::<PackC>() as c_int, Z_MAINZONE).cast::<PackC>();
     // get the hash table size from the number of files in the pak
     let mut i: c_int = 1;
@@ -6505,14 +6585,23 @@ unsafe fn fs_load_pack_file(
     (*pack).numfiles = numfiles;
     (*pack).files = newfiles;
 
-    fs_report_pack(packfile, numfiles, false);
+    if let Some(flags) = preview {
+        *flags |= check_known_paks(c"portals".as_ptr(), paknum, numpackfiles, crc);
+    } else {
+        gameflags |= if base_fs != 0 {
+            check_known_paks((&raw const fs_gamedir_nopath).cast(), paknum, numpackfiles, crc)
+        } else {
+            GAME_MODIFIED
+        };
+        fs_report_pack(packfile, numfiles, false);
+    }
     pack
 }
 
 /// `FS_LoadZipFile` -- mount a .pk3/.zip as a searchpath entry.  Returns NULL
 /// on anything malformed: these are optional content, so a bad archive costs a
 /// warning rather than a Sys_Error.
-unsafe fn fs_load_zip_file(zipfile: *const c_char, base_fs: c_int) -> *mut ZipPackC {
+unsafe fn fs_load_zip_file(zipfile: *const c_char, base_fs: c_int, preview: Option<&mut c_uint>) -> *mut ZipPackC {
     let handle = fs_fopen(zipfile, c"rb".as_ptr());
     if handle.is_null() {
         return core::ptr::null_mut();
@@ -6677,14 +6766,17 @@ unsafe fn fs_load_zip_file(zipfile: *const c_char, base_fs: c_int) -> *mut ZipPa
     // pak's member count, as check_known_paks reads numfiles and the CRC.  The
     // demo needs that to run as a pk3 at all (#130).
     let mut whole = false;
-    if base_fs != 0 {
-        gameflags |= check_known_zip(zip, &mut whole);
+    if let Some(flags) = preview {
+        *flags |= check_known_zip(c"portals".as_ptr(), zip, &mut whole);
+    } else {
+        if base_fs != 0 {
+            gameflags |= check_known_zip((&raw const fs_gamedir_nopath).cast(), zip, &mut whole);
+        }
+        if !whole {
+            gameflags |= GAME_MODIFIED;
+        }
+        fs_report_pack(zipfile, numfiles, true);
     }
-    if !whole {
-        gameflags |= GAME_MODIFIED;
-    }
-
-    fs_report_pack(zipfile, numfiles, true);
     zip
 }
 
@@ -6724,10 +6816,7 @@ unsafe fn fs_unwind_searchpaths(mark: *mut SearchPathC, verbose: c_int) {
                     (*(*FS_SEARCHPATHS).pack).filename.as_ptr(),
                 );
             }
-            fclose((*(*FS_SEARCHPATHS).pack).handle);
-            free((*(*FS_SEARCHPATHS).pack).files.cast::<c_void>());
-            Hash_Free(&mut (*(*FS_SEARCHPATHS).pack).hash);
-            Z_Free((*FS_SEARCHPATHS).pack.cast::<c_void>());
+            fs_free_pack((*FS_SEARCHPATHS).pack);
         } else if !(*FS_SEARCHPATHS).zip.is_null() {
             if verbose != 0 {
                 CON_Printf(
@@ -6736,11 +6825,7 @@ unsafe fn fs_unwind_searchpaths(mark: *mut SearchPathC, verbose: c_int) {
                     (*(*FS_SEARCHPATHS).zip).filename.as_ptr(),
                 );
             }
-            mz_zip_reader_end(&mut (*(*FS_SEARCHPATHS).zip).archive);
-            fclose((*(*FS_SEARCHPATHS).zip).handle);
-            free((*(*FS_SEARCHPATHS).zip).files.cast::<c_void>());
-            Hash_Free(&mut (*(*FS_SEARCHPATHS).zip).hash);
-            Z_Free((*FS_SEARCHPATHS).zip.cast::<c_void>());
+            fs_free_zip((*FS_SEARCHPATHS).zip);
         } else if verbose != 0 {
             CON_Printf(
                 fs_detail_flags(),

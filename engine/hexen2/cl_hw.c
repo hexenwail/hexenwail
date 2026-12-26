@@ -661,6 +661,8 @@ static void HWCL_ParseServerData (void)
 		return;
 
 	CL_ClearState ();
+	Con_ResetReport (CON_REPORT_MAP);
+	Con_Diagf (MAP, "HexenWorld protocol: %d\n", hwcl_protocol);
 	/* Serverdata resets the map, not the connection. Keep SCR_DrawNet's
 	 * clock on the accepted packet until the next one arrives. */
 	cl.last_received_message = hwcl_last_received;

@@ -809,7 +809,7 @@ static const struct {
 		GAMECODE_BUNDLE, "jshexen2",
 		{ "jsHexen2", "Many fixes, optional gameplay tweaks", "Plays with -portals; else Bundled" },
 		"jsHexen2 plays both campaigns from Portal of Praevus' gamedir:\n"
-		"launch with -portals (needs portals/pak3.pak) to run it.\n"
+		"launch with -portals (needs Portal of Praevus data) to run it.\n"
 	}
 };
 #define PR_GAMECODE_COUNT ((int)(sizeof(pr_gamecode_packages) / sizeof(pr_gamecode_packages[0])))
@@ -1067,7 +1067,7 @@ qboolean PR_GamecodePakOnlyAvailable (void)
 
 /* The menu asks about a package, not a specific map's file. Keep the
  * loader's raw variant intent intact so a missing image is reported. */
-static qboolean PR_GamecodeSelectable (int state)
+static qboolean PR_GamecodeSelectable (int state, const qboolean *loose)
 {
 	switch (pr_gamecode_packages[state].source)
 	{
@@ -1075,42 +1075,44 @@ static qboolean PR_GamecodeSelectable (int state)
 		return pr_gamecode_packages[state].dir
 			? PR_GamecodeVariantAvailable (state) : PR_GamecodeAvailable ();
 	case GAMECODE_PAKONLY:
-		return PR_GamecodePakOnlyAvailable ();
+		/* A preview contains only data1 and optionally portals; a
+		 * mod's own loose file can never be the one it found. */
+		return loose ? *loose && !COM_CheckParm("-vanillaprogs") : PR_GamecodePakOnlyAvailable ();
 	default:
 		return true;	/* ordinary install resolution */
 	}
 }
 
-int PR_GamecodeShown (int raw)
+int PR_GamecodeShown (int raw, const qboolean *loose)
 {
 	int state = PR_GamecodeWanted (raw);
 
-	while (!PR_GamecodeSelectable (state))
+	while (!PR_GamecodeSelectable (state, loose))
 		state = pr_gamecode_packages[state].dir ? GAMECODE_BUNDLE : GAMECODE_INSTALL;
 	return state;
 }
 
-int PR_GamecodeStep (int shown, int dir)
+int PR_GamecodeStep (int shown, int dir, const qboolean *loose)
 {
 	int state = shown;
 
 	do
 	{
 		state = (state + (dir < 0 ? PR_GAMECODE_COUNT - 1 : 1)) % PR_GAMECODE_COUNT;
-	} while (!PR_GamecodeSelectable (state));
+	} while (!PR_GamecodeSelectable (state, loose));
 	return state;
 }
 
-qboolean PR_GamecodeHasChoice (void)
+qboolean PR_GamecodeHasChoice (const qboolean *loose)
 {
-	return PR_GamecodeStep (GAMECODE_INSTALL, 1) != GAMECODE_INSTALL;
+	return PR_GamecodeStep (GAMECODE_INSTALL, 1, loose) != GAMECODE_INSTALL;
 }
 
-const pr_gamecode_package_t *PR_GamecodePackage (int shown)
+const pr_gamecode_package_t *PR_GamecodePackage (int shown, const qboolean *loose)
 {
 	/* The install and pak choices describe the same file when there is
 	 * no loose override. Show the actual source without changing the ID. */
-	if (shown == GAMECODE_INSTALL && !PR_GamecodeLooseShadowsPak ())
+	if (shown == GAMECODE_INSTALL && !(loose ? *loose : PR_GamecodeLooseShadowsPak ()))
 		shown = GAMECODE_PAKONLY;
 	return &pr_gamecode_packages[shown].menu;
 }
@@ -7409,9 +7411,24 @@ load_image:
 		const char	*source = progsource[0] ? progsource : "unknown";
 
 #if !defined(H2W)
+		static qboolean last_override;
+		qboolean ours, override;
+		/* PR_GamecodeIsUpdated can perform another file lookup. */
+		const qboolean packed = file_from_pak != 0;
+#if !defined(SERVERONLY)
+		const long size_kib = fs_filesize / 1024;
+#endif
 		/* Latched for the menu before the report is built, so a caller that
 		 * never reaches the print still gets a current answer. */
 		pr_gamecode_ident = quake ? "Quake" : PR_ClassifyGamecode ();
+		ours = !strncmp (pr_gamecode_ident, "hexenwail", 9);
+		override = ours && (COM_CheckParm ("-vanillaprogs") || !PR_GamecodeIsUpdated ());
+		/* A user copy can win for both Install and Bundled. */
+		if (override != last_override)
+		{
+			last_override = override;
+			lastreport[0] = '\0';
+		}
 		q_snprintf (report, sizeof(report), "Gamecode: %s from %s (%s, file crc %u) -- %s\n",
 			    progname, source, progvstr, pr_crc, pr_gamecode_ident);
 #else
@@ -7420,16 +7437,6 @@ load_image:
 #endif
 		if (strcmp(report, lastreport) != 0)
 		{
-#if !defined(H2W)
-			const qboolean ours = !strncmp (pr_gamecode_ident, "hexenwail", 9);
-			/* PR_GamecodeIsUpdated can perform another file lookup. */
-			const qboolean packed = file_from_pak != 0;
-#if !defined(SERVERONLY)
-			const long size_kib = fs_filesize / 1024;
-#endif
-			const qboolean override = ours &&
-				(COM_CheckParm ("-vanillaprogs") || !PR_GamecodeIsUpdated ());
-#endif
 			q_strlcpy (lastreport, report, sizeof(lastreport));
 			Con_ResetReport (CON_REPORT_GAMECODE);
 #if defined(SERVERONLY) || defined(H2W)

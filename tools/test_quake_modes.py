@@ -607,7 +607,7 @@ MUTANTS = [
      "    fs_quake_add_siblings(&mut set, out.as_ptr(), mode);\n", "", 1),
     ("-quakemaps mounts pak0 alone", "rs",
      "        let set = fs_quake_load_paks(path, mode);",
-     "        let mut set = QuakePaks::none();\n        set.pak[0] = fs_load_pack_file(path, 0, 0, mode);\n        set.count = (!set.pak[0].is_null()) as usize;", 1),
+     "        let mut set = QuakePaks::none();\n        set.pak[0] = fs_load_pack_file(path, 0, 0, mode, None);\n        set.count = (!set.pak[0].is_null()) as usize;", 1),
     ("registered is any pop.lmp", "rs",
      "                && (0..128).all(|i| POP[i] == big_short(check[i]));", "                && true;", 1),
     ("the probe never reports registered", "rs",

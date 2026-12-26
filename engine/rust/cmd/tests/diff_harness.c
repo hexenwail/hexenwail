@@ -1101,23 +1101,26 @@ static void scenario_startup(void)
  * used to leave a PAK-only desktop client without binds or +commands. */
 static void scenario_client_startup(void)
 {
-	static char *args[] = {"hexenwail", "+mark_args"};
+	static char *args[] = {"hexenwail", "+mark_args", "+midi_volume", "-1", "-window"};
+	static cvar_t midi = {"midi_volume", "0", 1};
 
 	guarded("Cbuf_Init", cur->Cbuf_Init);
 	guarded("Cmd_Init", cur->Init);
+	Cvar_RegisterVariable(&midi);
 	host_parms->argc = sizeof args / sizeof args[0];
 	host_parms->argv = args;
 
 	/* Each stage calls an alias defined by its predecessor, so running
 	 * every config in the wrong order also fails. */
 	fs_default_cfg = "alias mark_config \"alias from_config echo\"\n";
-	fs_config_cfg = "mark_config\nalias mark_autoexec \"alias from_autoexec echo\"\n";
+	fs_config_cfg = "midi_volume 50\nmark_config\nalias mark_autoexec \"alias from_autoexec echo\"\n";
 	fs_autoexec_cfg = "mark_autoexec\nalias mark_args \"alias from_args echo\"\n";
 	cur->Cbuf_AddText(cur->StartupScript());
 	cur->Cbuf_Execute();
 	check(cur->AliasExists("from_config"), "config.cfg did not run after default.cfg");
 	check(cur->AliasExists("from_autoexec"), "autoexec.cfg did not run after config.cfg");
 	check(cur->AliasExists("from_args"), "+commands did not run after autoexec.cfg");
+	check(midi.value == -1, "saved MIDI level overrode command-line linked volume");
 
 	/* Change to a mod with its own script; it controls what runs. */
 	fs_file_exists = 1;
