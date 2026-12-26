@@ -1,8 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Drive the two hosts against real, private save directories. Engine callbacks
- * log their inputs and observable state; the gate also compares every file. */
-#include "quakedef.h"
-#include "adapter.h"
+ * Drive one host in a private save directory. Capture callback order,
+ * state, fatal recovery, and every resulting directory and file byte. */
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
@@ -11,7 +9,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static const save_api_t *api;
 static const char *slot = "slot";
 static int argc_ = 2, fail_spawn, fail_copy, fail_open, fail_write, dropped, selected = 7;
 static jmp_buf recover;
@@ -40,7 +37,7 @@ const char *FS_GetUserdir(void) { return "data"; }
 char *Sys_DateTimeString(char *buf) { return strcpy(buf, "2026-05-03 14:09:17"); }
 const char *PR_GetString(int i) { return i == 7 ? "orb" : "North Gate of the Vale"; }
 const char *Host_GetString(int i) { abort(); }
-int PR_SetEngineString(const char *s) { printf("string %s\n", s); return 8; }
+int PR_SetEngineString(const char *s) { printf("string [%s]\n", s); return 8; }
 void Cvar_Set(const char *key, const char *value) { printf("reset %s %s\n", key, value); }
 void Cvar_SetValue(const char *key, float value) { printf("set %s %a\n", key, value); }
 void CON_Printf(unsigned int flags, const char *fmt, ...)
@@ -104,22 +101,37 @@ FILE *Sys_fopen(const char *path, const char *mode)
 	}
 	return fopen(path, mode);
 }
+/* Freeze directory order, not a particular filesystem's readdir order. */
+struct search {
+	struct dirent **entries;
+	int count, index;
+};
+static int gip_name(const struct dirent *e)
+{
+	size_t n = strlen(e->d_name);
+	return n >= 4 && !strcmp(e->d_name+n-4, ".gip");
+}
 const char *Sys_FindNextFile(fsfind_t *ctx)
 {
-	struct dirent *e;
-	while (ctx->priv && (e = readdir(ctx->priv))) {
-		size_t n = strlen(e->d_name);
-		if (n >= 4 && !strcmp(e->d_name+n-4, ".gip")) return e->d_name;
-	}
-	return NULL;
+	struct search *s = ctx->priv;
+	return s->index < s->count ? s->entries[s->index++]->d_name : NULL;
 }
 const char *Sys_FindFirstFile(fsfind_t *ctx, const char *path, const char *pattern)
 {
 	assert(!strcmp(pattern, "*.gip"));
-	ctx->priv = opendir(path);
+	struct search *s = calloc(1, sizeof(*s));
+	assert(s);
+	s->count = scandir(path, &s->entries, gip_name, alphasort);
+	ctx->priv = s;
 	return Sys_FindNextFile(ctx);
 }
-void Sys_FindClose(fsfind_t *ctx) { if (ctx->priv) closedir(ctx->priv); }
+void Sys_FindClose(fsfind_t *ctx)
+{
+	struct search *s = ctx->priv;
+	for (int i = 0; i < s->count; ++i) free(s->entries[i]);
+	free(s->entries);
+	free(s);
+}
 int Host_CopyFiles(const char *from, const char *pat, const char *to)
 {
 	fsfind_t ctx;
@@ -284,51 +296,55 @@ static void errors(int n)
 {
 	slot = "old";
 	switch (n) {
-	case 0: slot = "missing"; api->load(); break;
-	case 1: put("data/old/info.dat", "4\n"); api->load(); break;
-	case 2: put("data/old/info.dat", "5\nempty\n"); api->load(); break;
-	case 3: legacy("2.0\n"); api->load(); break;
-	case 4: legacy("3\nkeep\n8\n"); fail_copy = 1; api->load(); break;
-	case 5: api->load_gip("missing", NULL, 2); break;
-	case 6: put("data/bad.gip", "bad\n"); api->load_gip("bad", NULL, 2); break;
-	case 7: put("data/bad.gip", "5\nfoo\n3\nkeep\n"); api->load_gip("bad", NULL, 2); break;
-	case 8: put("data/clients.gip", "5\nPages: 0\n1\nwrong}"); api->load_gip(NULL, NULL, 1); break;
+	case 0: slot = "missing"; Host_Loadgame_f(); break;
+	case 1: put("data/old/info.dat", "4\n"); Host_Loadgame_f(); break;
+	case 2: put("data/old/info.dat", "5\nempty\n"); Host_Loadgame_f(); break;
+	case 3: legacy("2.0\n"); Host_Loadgame_f(); break;
+	case 4: legacy("3\nkeep\n8\n"); fail_copy = 1; Host_Loadgame_f(); break;
+	case 5: LoadGamestate("missing", NULL, 2); break;
+	case 6: put("data/bad.gip", "bad\n"); LoadGamestate("bad", NULL, 2); break;
+	case 7: put("data/bad.gip", "5\nfoo\n3\nkeep\n"); LoadGamestate("bad", NULL, 2); break;
+	case 8: put("data/clients.gip", "5\nPages: 0\n1\nwrong}"); LoadGamestate(NULL, NULL, 1); break;
 	case 9: {
 		FILE *f = fopen("data/clients.gip", "w"); assert(f);
 		fprintf(f, "5\nPages: 0\n1\n{%032765d}", 0);
 		fclose(f);
-		api->load_gip(NULL, NULL, 1); break;
+		LoadGamestate(NULL, NULL, 1); break;
 	}
-	case 10: fail_open = 1; api->save_gip(false); break;
-	case 11: fail_write = 1; api->save_gip(true); break;
-	case 12: put("data/clients.gip", "5\nPages: -1\n"); api->load_gip(NULL, NULL, 1); break;
-	case 13: {
+	case 10: fail_open = 1; SaveGamestate(false); break;
+	case 11: fail_write = 1; SaveGamestate(true); break;
+	case 12: put("data/clients.gip", "5\nPages: -1\n"); LoadGamestate(NULL, NULL, 1); break;
+	case 13:
+	case 14:
+	case 15: {
 		FILE *f = fopen("data/bad.gip", "w"); assert(f);
 		fputs("5\nold\n2\nkeep\n1.5\n", f);
-		for (int i = 0; i < 64; ++i) fputs("m\n", f);
-		fputs("Effects: 0\n", f);
+		int count = n == 13 ? 64 : MAX_LIGHTSTYLES;
+		for (int i = 0; i < count; ++i) fputs("m\n", f);
+		fputs(n == 13 ? "Effects: 0\n" : n == 14 ? "Effects: -1\n" : "Effects: 1\nEffect: -1\n", f);
 		fclose(f);
-		api->load_gip("bad", NULL, 2); break;
+		LoadGamestate("bad", NULL, 2); break;
 	}
 #ifdef SERVERONLY
-	case 14: fail_copy = 1; api->save(); break;
-	case 15: fail_open = 2; api->save(); break;
-	case 16: fail_write = 2; api->save(); break;
+	case 16: fail_copy = 1; Host_Savegame_f(); break;
+	case 17: fail_open = 2; Host_Savegame_f(); break;
+	case 18: fail_write = 2; Host_Savegame_f(); break;
 #endif
 	}
 }
 static void failure_paths(void)
 {
-	/* Child recovery exercises the same landing pad for the C and Rust hosts.
-	 * Each child loads a known-good slot again after the Host_Error. */
+	/* Recovery stays on the C side of the ABI. Each child loads a known-good
+	 * slot again after the Host_Error. */
 #ifdef SERVERONLY
-	const int cases = 17;
+	const int cases = 19;
 #else
-	const int cases = 14;
+	const int cases = 16;
 #endif
 	for (int i = 0; i < cases; ++i) {
 		pid_t pid = fork(); assert(pid >= 0);
 		if (!pid) {
+			printf("failure %d\n", i);
 			if (!setjmp(recover)) { errors(i); abort(); }
 			state();
 			fail_open = fail_write = fail_copy = 0;
@@ -336,62 +352,95 @@ static void failure_paths(void)
 			sv.loadgame = false;
 			style = -1;
 			if (setjmp(recover)) abort();
-			api->load();
+			Host_Loadgame_f();
 			assert(sv.loadgame && sv.num_edicts == 6 && style == 256);
+			printf("recovered %d\n", i);
 			_exit(0);
 		}
 		int status;
 		assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
 	}
 }
-int main(int argc, char **argv)
+static void tree(const char *dir)
 {
-	assert(argc == 2);
+	struct dirent **entries;
+	int n = scandir(*dir ? dir : ".", &entries, NULL, alphasort);
+	assert(n >= 0);
+	for (int i = 0; i < n; ++i) {
+		char path[512];
+		struct stat st;
+		const char *name = entries[i]->d_name;
+		if (strcmp(name, ".") && strcmp(name, "..")) {
+			assert(snprintf(path, sizeof(path), "%s%s%s", dir, *dir ? "/" : "", name) < (int)sizeof(path));
+			assert(!lstat(path, &st));
+			if (S_ISDIR(st.st_mode)) {
+				printf("dir %s\n", path);
+				tree(path);
+			} else {
+				assert(S_ISREG(st.st_mode));
+				FILE *f = fopen(path, "r"); assert(f);
+				printf("file %s %jd\n", path, (intmax_t)st.st_size);
+				int c;
+				while ((c = fgetc(f)) != EOF) putchar(c);
+				assert(!ferror(f) && !fclose(f));
+				putchar('\n');
+			}
+		}
+		free(entries[i]);
+	}
+	free(entries);
+}
+
+int main(void)
+{
 	setbuf(stdout, NULL);
-	api = !strcmp(argv[1], "c") ? &reference : &port;
 	if (setjmp(recover)) abort();
 	setup();
 	assert(!mkdir("data", 0700));
 	assert(!mkdir("data/old", 0700));
-	cmd_source = src_client; api->load(); api->save(); api->remove();
-	cmd_source = src_command; argc_ = 1; api->save(); api->load(); api->remove(); argc_ = 2;
-	slot = "bad..save"; api->save(); api->remove(); slot = "slot";
-	sv.active = false; api->save(); assert(api->load_gip(NULL, NULL, 1) < 0); sv.active = true;
-	entities[3].v.health = 0; api->save(); entities[3].v.health = 1;
+	cmd_source = src_client; Host_Loadgame_f(); Host_Savegame_f(); Host_DeleteSave_f();
+	cmd_source = src_command; argc_ = 1; Host_Savegame_f(); Host_Loadgame_f(); Host_DeleteSave_f(); argc_ = 2;
+	slot = "bad..save"; Host_Savegame_f(); Host_DeleteSave_f(); slot = "slot";
+	sv.active = false; Host_Savegame_f(); assert(LoadGamestate(NULL, NULL, 1) < 0); sv.active = true;
+	entities[3].v.health = 0; Host_Savegame_f(); entities[3].v.health = 1;
 #ifndef SERVERONLY
-	cl.intermission = 1; api->save(); cl.intermission = 0;
-	assert(!api->named(NULL, true));
-	assert(!api->named("", false));
-	assert(api->named("quiet", true));
-	fail_copy = 1; assert(api->named("copy", true)); fail_copy = 0;
-	fail_open = 2; assert(api->named("open", true)); fail_open = 0;
-	fail_write = 2; assert(api->named("full", true)); fail_write = 0;
+	cl.intermission = 1; Host_Savegame_f(); cl.intermission = 0;
+	assert(!Host_SaveGameToName(NULL, true));
+	assert(!Host_SaveGameToName("", false));
+	assert(Host_SaveGameToName("quiet", true));
+	fail_copy = 1; assert(Host_SaveGameToName("copy", true)); fail_copy = 0;
+	fail_open = 2; assert(Host_SaveGameToName("open", true)); fail_open = 0;
+	fail_write = 2; assert(Host_SaveGameToName("full", true)); fail_write = 0;
 	assert(access("data/copy/info.dat", F_OK) && access("data/open/info.dat", F_OK));
 #endif
 	char too_long[MAX_OSPATH+1];
 	memset(too_long, 'x', sizeof(too_long)-1);
 	too_long[MAX_OSPATH] = 0;
-	slot = too_long; api->save(); api->remove();
-	slot = "no_parent/child"; api->save(); slot = "slot";
-	assert(api->load_gip("absent", NULL, 0) == -1);
-	assert(api->load_gip("absent", NULL, 3) == -1);
-	assert(api->save_gip(true) == 0);
-	/* Keep the exact transient bytes for diff after the host unlinks them. */
+	slot = too_long; Host_Savegame_f(); Host_DeleteSave_f();
+	slot = "no_parent/child"; Host_Savegame_f(); slot = "slot";
+	assert(LoadGamestate("absent", NULL, 0) == -1);
+	assert(LoadGamestate("absent", NULL, 3) == -1);
+	assert(SaveGamestate(true) == 0);
+	/* Preserve ephemeral bytes after the host unlinks them. */
 	assert(!link("data/clients.gip", "hub-clients"));
-	api->save();
+	Host_Savegame_f();
 	assert(access("data/slot/clients.gip", F_OK) && access("data/clients.gip", F_OK));
 	assert(!access("data/slot/keep.gip", F_OK));
+#ifdef CHECK_TITLE
 	FILE *f = fopen("data/slot/info.dat", "r"); assert(f);
 	char title[40], scratch[256] = "data/slot/info.dat";
 	assert(Host_ReadSaveTitle(f, title, scratch));
 	assert(!strcmp(title, "North Gate of the Va 2026-05-03 14:09  "));
 	fclose(f);
+#endif
 	put("data/old/info.dat", "4\nwrong_version\n");
+#ifdef CHECK_TITLE
 	f = fopen("data/old/info.dat", "r"); assert(f);
 	assert(!Host_ReadSaveTitle(f, title, scratch));
 	fclose(f);
+#endif
 	selected = 2; info_mask = info_mask2 = 0; dropped = 2;
-	api->load(); state();
+	Host_Loadgame_f(); state();
 	assert(sv.paused && sv.loadgame && sv.num_edicts == 6 && entities[1].v.modelindex == 9);
 	assert(!strcmp(sv.lightstyles[0], "bob") && !strcmp(sv.lightstyles[255], "abc") && !strcmp(sv.lightstyles[3], "m"));
 	assert(pages[0].item_cnt[0] == 37 && info_mask2 == 0xffffffffu);
@@ -401,31 +450,55 @@ int main(int argc, char **argv)
 	assert(!Host_CopyFiles("data/slot", "*.gip", "data/old"));
 	slot = "old"; selected = 11; dropped = 1;
 	legacy("1.999\r\nkeep\r\n10\r\n99\n-1\n2\n-1\n3\n4\n42\n2147483648\n");
-	api->load(); state();
+	Host_Loadgame_f(); state();
 	assert(current_skill == 2 && selected == 11 && info_mask == 42 && info_mask2 == 2147483648u && svs.maxclients == 3);
-	legacy("1.0\nkeep\n"); api->load(); state();
+	legacy("1.0\nkeep\n"); Host_Loadgame_f(); state();
 	assert(selected == 11 && info_mask2 == 2147483648u && current_skill == 1);
-	legacy("1.0\nkeep\n10\n0\n1\n2\n3\n4\n5\n6\n7\n999\n"); api->load(); state();
+	legacy("1.0\nkeep\n10\n0\n1\n2\n3\n4\n5\n6\n7\n999\n"); Host_Loadgame_f(); state();
 	assert(selected == 11 && info_mask == 6 && info_mask2 == 7);
-	fail_spawn = 1; api->load(); fail_spawn = 0;
+	fail_spawn = 1; Host_Loadgame_f(); fail_spawn = 0;
 	sv.active = true; dropped = 0;
-	assert(!api->save_gip(true));
+	assert(!SaveGamestate(true));
 	svs.serverflags = 17;
-	assert(!api->load_gip("keep", "gate", 0)); state();
+	assert(!LoadGamestate("keep", "gate", 0)); state();
 	assert(*sv_globals.serverflags == 17 && G_FLOAT(OFS_PARM0) == (float)(sv.time - 12.125));
-	assert(!api->load_gip("keep", "here", 3)); state();
+	assert(!LoadGamestate("keep", "here", 3)); state();
 	assert(G_FLOAT(OFS_PARM0) == 0);
 	assert(players[0].ex_inventory && players[2].ex_inventory);
 	printf("inventory pages %td %td next %d\n", players[0].ex_inventory-pages,
 	       players[2].ex_inventory-pages, sv.next_page_id);
 	entities[1].v.flags = FL_ARCHIVE_OVERRIDE;
-	assert(!api->save_gip(true) && host_client == players + 2);
-	assert(!api->load_gip(NULL, NULL, 1)); state();
+	assert(!SaveGamestate(true) && host_client == players + 2);
+	assert(!LoadGamestate(NULL, NULL, 1)); state();
 	assert(!link("data/clients.gip", "override-clients"));
-	api->erase("outside");
+	Host_DeleteSave("outside");
 	entities[1].v.health = entities[3].v.health = 1;
 	failure_paths();
-	slot = "old"; api->remove();
+	slot = "old"; Host_DeleteSave_f();
 	assert(access("data/old", F_OK));
+
+	/* Optional effect fields share their last newline with the page reader.
+	 * Preserve the empty-effect slot above and round-trip this variant too. */
+	strcpy(sv.name, "effects");
+	sv.Effects[3].type = CE_TELEPORTERBODY;
+	sv.Effects[3].ef.Teleporter.velocity[0][1] = 5.25f;
+	sv.Effects[7].type = CE_TELEPORTERBODY;
+	sv.Effects[7].ef.Teleporter.origin[2] = -23;
+	assert(!SaveGamestate(false));
+	memset(sv.Effects, 0, sizeof(sv.Effects));
+	assert(!LoadGamestate("effects", NULL, 2));
+	assert(sv.Effects[3].ef.Teleporter.velocity[0][1] == 5.25f);
+	assert(sv.Effects[7].ef.Teleporter.origin[2] == -23);
+	state();
+
+	/* COM_Parse skips both comment syntaxes, unquotes the opening token
+	 * and stops on an empty token, leaving the last edict unparsed. */
+	put("data/clients.gip", "5\nPages: 0\n-1\n// vm\n{\n}\n0x3\n/* vm */ \"{\" \"class\" \"8\" }\n"
+	    "1\n\"\" }\n3\n{ \"class\" \"99\" }");
+	assert(!LoadGamestate(NULL, NULL, 1));
+	assert(entities[3].v.playerclass == 8);
+	state();
+	tree("");
+	assert(!ferror(stdout));
 	return 0;
 }

@@ -5,6 +5,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+tests=engine/rust/render_state/tests
+bash "$tests/gen_fixtures.sh" --check
+cargo test --release --offline --manifest-path "$tests/../Cargo.toml" | tee "$work/results"
+for test in material_matrix pipeline_transitions binding_cache; do
+    grep -Fxq "test $test ... ok" "$work/results"
+done
 cargo build --release --offline --quiet --manifest-path engine/rust/Cargo.toml \
     --features render_state --target-dir "$work"
 lib=("$work/release/libengine_rs.a" '-Wl,--gc-sections' -lm)
@@ -26,12 +32,11 @@ for tier in gl gles gpu; do
         gles) defs=(-DUSE_GLES) ;;
         gpu) defs=(-DUSE_SDL_GPU) ;;
     esac
-    cc "${flags[@]}" "${defs[@]}" -DORIGINAL tools/render_state/backend.c -o "$work/original"
     cc "${flags[@]}" "${defs[@]}" tools/render_state/backend.c "${lib[@]}" -o "$work/actual"
-    "$work/original" >"$work/c.trace"
     "$work/actual" >"$work/rust.trace"
-    diff -u "$work/c.trace" "$work/rust.trace"
-    echo "$tier: GL calls, shadow snapshots, texture and buffer bindings match original C"
+    cksum < "$work/rust.trace" > "$work/actual.calls"
+    diff -u "$tests/fixtures/$tier.calls" "$work/actual.calls"
+    echo "$tier: pipeline, texture and buffer calls match the recorded trace"
 done
 sed -n '/^static qboolean SH_AliasEligible (const entity_t \*e)$/,/^}/p' \
     engine/h2shared/gl_shadow.c >"$work/eligible.inc"
@@ -39,7 +44,7 @@ for renderer in native websoft; do
     defs=()
     if [[ $renderer == websoft ]]; then defs=(-DWEBSOFT); fi
     cc "${flags[@]}" "${defs[@]}" tools/render_state/alpha.c "${lib[@]}" -o "$work/alpha"
-    printf '%s: ' "$renderer"
+    echo "$renderer: checking eligibility and sort adapters"
     "$work/alpha"
 done
 cc "${flags[@]}" engine/tests/brush_render_state_test.c "${lib[@]}" -o "$work/brush"

@@ -73,6 +73,10 @@ jobs:
             scripts/check-rust-snd-mix.sh engine/rust/snd_mix/tests/{gen_fixtures,mutants}.sh \
             scripts/check-rust-{zone,cmd,quakefs}.sh engine/rust/{zone,cmd,quakefs}/tests/{gen_fixtures,mutants}.sh \
             engine/rust/quakefs/tests/native.sh engine/rust/cmd/tests/build_native.sh \
+            scripts/check-rust-render-state.sh engine/rust/render_state/tests/{gen_fixtures,mutants}.sh \
+            scripts/check-rust-{host-save,render-frame,render-vis,snd-playback}.sh \
+            engine/rust/{host_save,render_frame,render_vis,snd_playback}/tests/{gen_fixtures,mutants}.sh \
+            engine/rust/host_save/tests/host.sh engine/rust/render_frame/tests/targets.sh \
             engine/rust/tests/abi_mutants.sh
 
       # The metainfo is what GNOME Software and KDE Discover read, and Flathub

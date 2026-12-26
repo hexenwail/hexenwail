@@ -1,17 +1,21 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Same client ABI and deterministic device, cache, filesystem, codec and MIDI
- * trace for the frozen C implementation and the live playback adapters. */
+ * Deterministic client scenario. Each executable supplies just one playback
+ * implementation; the only shared state between runs is the text fixture. */
 #include <assert.h>
 #include <stdio.h>
-#include <math.h>
-#ifdef ORACLE
-#include "dma_ref.inc"
-#include "startup_ref.inc"
-#include "music_ref.inc"
-#else
-#include "../../../h2shared/snd_dma.c"
-#include "../../../h2shared/bgmusic.c"
-#endif
+#include <inttypes.h>
+
+static FILE *trace;
+#define printf(...) fprintf(trace, __VA_ARGS__)
+#define puts(s) fprintf(trace, "%s\n", (s))
+
+#define FNV_OFFSET UINT64_C(14695981039346656037)
+static uint64_t digest(uint64_t hash, const void *data, size_t size)
+{
+	const unsigned char *p = data;
+	while (size--) hash = (hash ^ *p++) * UINT64_C(1099511628211);
+	return hash;
+}
 
 client_state_t cl;
 client_static_t cls;
@@ -19,9 +23,6 @@ static quakeparms_t parameters;
 quakeparms_t *host_parms = &parameters;
 double host_frametime = 0.073;
 cvar_t developer;
-#ifdef ORACLE
-cvar_t bgmvolume, midi_volume, bgmtype;
-#endif
 static qmodel_t model;
 static mleaf_t leaf;
 static int dma_pos, locks, loads;
@@ -39,7 +40,7 @@ void CON_Printf(unsigned flags, const char *format, ...)
 	va_list args;
 	printf("print %u ", flags);
 	va_start(args, format);
-	vprintf(format, args);
+	vfprintf(trace, format, args);
 	va_end(args);
 }
 
@@ -105,19 +106,22 @@ sfxcache_t *S_LoadSound(sfx_t *sfx)
 	return n == 4 ? NULL : &cache[n];
 }
 
-/* Dump fields separately: no padding bytes or host pointer values. */
+/* Include every field, in order, without padding or host pointer values. */
 static void channels(void)
 {
-	printf("channels %d raw %d\n", total_channels, s_rawend);
+	uint64_t hash = FNV_OFFSET;
 	for (int i = 0; i < total_channels; ++i)
 	{
 		channel_t *c = &snd_channels[i];
-		printf("%d %d %d %d %d %d %d %a %a %a %a %d", c->sfx ? (int)(c->sfx - sounds) : -1,
-			c->leftvol, c->rightvol, c->end, c->pos, c->entnum, c->entchannel,
-			c->origin[0], c->origin[1], c->origin[2], c->dist_mult, c->master_vol);
-		for (int j = 0; j < SND_EXTRA_CHANNELS; ++j) printf(" %d", c->extravol[j]);
-		putchar('\n');
+		int fields[] = {c->sfx ? (int)(c->sfx - sounds) : -1,
+			c->leftvol, c->rightvol, c->end, c->pos, c->entnum, c->entchannel};
+		hash = digest(hash, fields, sizeof(fields));
+		hash = digest(hash, c->origin, sizeof(c->origin));
+		hash = digest(hash, &c->dist_mult, sizeof(c->dist_mult));
+		hash = digest(hash, &c->master_vol, sizeof(c->master_vol));
+		hash = digest(hash, c->extravol, sizeof(c->extravol));
 	}
+	printf("channels %d raw %d %016" PRIx64 "\n", total_channels, s_rawend, hash);
 }
 
 static void effects(void)
@@ -201,7 +205,8 @@ static void effects(void)
 		sn.signed8 = i == 2;
 		s_rawend = 9823;
 		S_ClearBuffer();
-		fwrite(device, 1, sizeof(device), stdout);
+		printf("clear %d %d %d %016" PRIx64 "\n", sn.samplebits, sn.signed8, s_rawend,
+			digest(FNV_OFFSET, device, sizeof(device)));
 	}
 	sn.buffer = NULL;
 	s_rawend = 28;
@@ -209,7 +214,9 @@ static void effects(void)
 	S_ExtraUpdate();
 	assert(!locks && s_rawend == 28);
 	sn.buffer = device;
-	S_BlockSound(); S_BlockSound(); S_ExtraUpdate();
+	S_BlockSound();
+	puts("nested block");
+	S_BlockSound(); S_ExtraUpdate();
 	S_UnblockSound(); S_ExtraUpdate(); S_UnblockSound(); S_UnblockSound();
 	_snd_mixahead.value = .0025f;
 	dma_pos = sn.samples - 1;
@@ -233,8 +240,8 @@ static void raw_pcm(void)
 		paintedtime = MAX_RAW_SAMPLES - 7;
 		s_rawend = i & 1 ? 0 : paintedtime + 2;
 		S_RawSamples(8219, rates[i], width, n, (byte *)input, .347f);
-		printf("raw %d %d %d %d\n", rates[i], width, n, s_rawend);
-		fwrite(s_rawsamples, 1, sizeof(s_rawsamples), stdout);
+		printf("raw %d %d %d %d %016" PRIx64 "\n", rates[i], width, n, s_rawend,
+			digest(FNV_OFFSET, s_rawsamples, sizeof(s_rawsamples)));
 	}
 }
 
@@ -388,14 +395,15 @@ static void music(void)
 		BGM_Pause(); BGM_Pause(); BGM_Update();
 		printf("paused %d %d\n", stream.status, s_rawend);
 		BGM_Resume(); BGM_Resume(); BGM_Update();
-		printf("filled %d %d %d %d\n", i, stream.status, s_rawend, reads);
-		fwrite(s_rawsamples, 1, sizeof(s_rawsamples), stdout);
+		printf("filled %d %d %d %d %016" PRIx64 "\n", i, stream.status, s_rawend, reads,
+			digest(FNV_OFFSET, s_rawsamples, sizeof(s_rawsamples)));
 	}
 	BGM_Shutdown();
 }
 
-int main(void)
+static void playback(FILE *out)
 {
+	trace = out;
 	srand(8223);
 	/* Startup drives both explicit selection and automatic fallback. */
 	shm = &sn;
@@ -410,5 +418,7 @@ int main(void)
 	effects();
 	raw_pcm();
 	music();
-	return ferror(stdout);
 }
+
+#undef printf
+#undef puts

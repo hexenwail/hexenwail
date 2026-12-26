@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * The slot and hub originals share real FILEs with the original inventory,
+ * lightstyle and effect codecs. Do not link the engine archive here. */
+#include "quakedef.h"
+/* This unused helper was static before server.h exported it. */
+#define SV_ParseWorldspawnSky original_worldspawn_sky
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#include "../../sv_main/tests/sv_main_inv_h2.c"
+#pragma GCC diagnostic pop
+#undef SV_ParseWorldspawnSky
+#include "adapter.h"
+#include "original.h"
+#include "commands.h"
+#include "scenarios.inc"

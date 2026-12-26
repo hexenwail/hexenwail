@@ -6,7 +6,9 @@
 /* Record backend calls and live state at each pass, including recovery
  * from the reflected view and the error path before a valid scene. */
 #include "record.h"
+#ifndef FREEZE
 #include "render_frame.h"
+#endif
 #include <math.h>
 #include <setjmp.h>
 
@@ -188,7 +190,7 @@ static void R_PolyBlend (void) {
 		r_refdef.viewangles[1],vpn[0],vright[1],vup[2],r_world_matrix[0],r_viewleaf->contents,
 		cl.cshifts[0],v_blend[0],gldepthmin,texture.texturechain!=NULL);
 }
-#ifdef ORACLE
+#ifdef FREEZE
 #include "original_gl_rmain.inc"
 #else
 #include "gl.inc"
@@ -280,7 +282,7 @@ static void R_EdgeDrawing (int trans) {
 	printf (" edges:%d",trans); AllowTranslucency=allow;
 	r_outofedges=overflow*5;r_outofsurfaces=overflow*2;
 }
-#ifdef ORACLE
+#ifdef FREEZE
 static int numbtofpolys;
 #include "original_r_misc.inc"
 #include "original_r_main.inc"
