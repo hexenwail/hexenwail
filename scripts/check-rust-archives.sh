@@ -26,7 +26,7 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_parse_h2,cl_entities,cl_demo,cl_content,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_parse_h2,cl_entities,cl_demo,cl_content,render_frame,render_vis,render_state,platform_input,platform_window,snd_mix,snd_playback,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=0; info=0; hw=0 ;;
@@ -82,6 +82,12 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" HWCL_ReadServerHeader "$wad"
         check_count "$file" HWCL_ReadServerPlayer "$wad"
         if [ "$file" = "$archive" ]; then
+            for sym in VM_PrintRecord VM_BroadcastPrint VM_WriteText VM_WriteLightStyle VM_WriteAmbient; do
+                check_count "$file" "$sym" 1
+            done
+            for sym in WINS_Init WINS_Read winsock_initialized HW_WinBasedir HW_WinStartup; do
+                check_count "$file" "$sym" 0
+            done
             for sym in H2_ParseNext HWCL_FrameMsec HWCL_PredMoveByte HWCL_PredAngle16 \
                        HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
                        HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
@@ -91,6 +97,10 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ReadPlayer HWCL_ReadPacketEntities HWCL_ReadBaseline \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
+                       R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \
+                       RenderVis_WalkSoft RenderVis_CullBox h2_rs_bind_pipeline h2_rs_brush h2_rs_sprite_alpha \
+                       hw_snd_mix_next hw_snd_mix_water hw_snd_mix_scale hw_snd_driver hw_snd_schedule hw_snd_raw hw_bgm_next \
+                       IN_InputEvent IN_ActivateMouse IN_GPRumble hw_window_prepare hw_window_restart hw_window_resize \
                        HW_ModelLoad HW_ModelReload HW_MD5Bounds HW_LoadSprite; do
                 check_count "$file" "$sym" "$wad"
             done

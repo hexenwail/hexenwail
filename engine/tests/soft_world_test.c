@@ -8,20 +8,21 @@ cvar_t r_drawworld, r_oldskyleaf, r_farclip;
 entity_t r_worldentity;
 vec3_t r_origin;
 mvertex_t *r_pcurrentvertbase;
-btofpoly_t *pbtofpolys;
 clipplane_t view_clipplanes[4];
 int *pfrustum_indexes[4];
 int r_framecount, r_visframecount = 1, r_currentkey;
 
 static mleaf_t leaves[2];
-static efrag_t fragments[2], *seen[2];
-static int numseen;
+static efrag_t fragments[2];
+static entity_t objects[2];
+entity_t *cl_visedicts[MAX_VISEDICTS];
+int cl_numvisedicts;
 static msurface_t faces[2], *submitted;
 
-void R_StoreEfrags (efrag_t **link)
+void Sys_Error (const char *fmt, ...)
 {
-	assert (numseen < 2);
-	seen[numseen++] = *link;
+	(void)fmt;
+	abort ();
 }
 
 void R_RenderFace (msurface_t *face, int clipflags)
@@ -34,7 +35,7 @@ static void Walk (msurface_t *expected)
 {
 	r_framecount++;
 	r_currentkey = 0;
-	numseen = 0;
+	cl_numvisedicts = 0;
 	submitted = NULL;
 	R_RenderWorld ();
 	assert (submitted == expected);
@@ -45,15 +46,15 @@ static void Frame (int side, int clients, msurface_t *expected)
 	cl.maxclients = clients;
 	r_origin[0] = side ? -10 : 10;
 	Walk (expected);
-	assert (seen[0] == &fragments[side]);
+	assert (cl_visedicts[0] == &objects[side]);
 	assert (leaves[side].key == 0);
 	if (leaves[!side].visframe == r_visframecount)
 	{
-		assert (numseen == 2 && seen[1] == &fragments[!side]);
+		assert (cl_numvisedicts == 2 && cl_visedicts[1] == &objects[!side]);
 		assert (leaves[!side].key == 2);
 	}
 	else
-		assert (numseen == 1);
+		assert (cl_numvisedicts == 1);
 }
 
 int main (void)
@@ -72,6 +73,8 @@ int main (void)
 		leaves[i].contents = CONTENTS_EMPTY;
 		leaves[i].visframe = r_visframecount;
 		leaves[i].efrags = &fragments[i];
+		fragments[i].entity = &objects[i];
+		objects[i].model = &world;
 		leaves[i].firstmarksurface = marks;
 		leaves[i].nummarksurfaces = 2;
 	}
@@ -121,21 +124,21 @@ int main (void)
 	r_origin[2] = 4;
 	r_farclip.value = 5;
 	Walk (&faces[0]);
-	assert (numseen == 2 && seen[0] == &fragments[0] && seen[1] == &fragments[1]);
+	assert (cl_numvisedicts == 2 && cl_visedicts[0] == &objects[0] && cl_visedicts[1] == &objects[1]);
 	r_farclip.value = 4.99f;
 	Walk (NULL);
-	assert (numseen == 1 && seen[0] == &fragments[1]);
+	assert (cl_numvisedicts == 1 && cl_visedicts[0] == &objects[1]);
 	r_farclip.value = 5.01f;
 	Walk (&faces[0]);
-	assert (numseen == 2 && seen[0] == &fragments[0] && seen[1] == &fragments[1]);
+	assert (cl_numvisedicts == 2 && cl_visedicts[0] == &objects[0] && cl_visedicts[1] == &objects[1]);
 	leaves[0].visframe = 0;
 	Walk (NULL);
-	assert (numseen == 1 && seen[0] == &fragments[1]);
+	assert (cl_numvisedicts == 1 && cl_visedicts[0] == &objects[1]);
 	leaves[0].visframe = r_visframecount;
 
 	/* Move beyond the entire subtree: not even the root key advances. */
 	r_origin[2] = 10;
 	Walk (NULL);
-	assert (!numseen && r_currentkey == 0);
+	assert (!cl_numvisedicts && r_currentkey == 0);
 	return 0;
 }

@@ -73,11 +73,12 @@ typedef int qboolean;
 #define q_snprintf snprintf
 #define q_strlcpy(d,s,n) snprintf(d,n,"%s",s)
 #define MAX_QPATH 64
-#define MUSIC_DIRNAME "music"
-#define CODECTYPE_VORBIS 1
-#define CODECTYPE_MP3 2
-#define CDRIPTYPE(t) ((t) & (CODECTYPE_VORBIS | CODECTYPE_MP3))
-enum { ca_disconnected, ca_connected, STREAM_NONE, svc_serverinfo=11, svc_cdtrack=32, svc_midi_name=36 };
+typedef struct { int left, right; } portable_samplepair_t;
+#include "snd_music.h"
+#define CODECTYPE_VORBIS 32
+#define CODECTYPE_MP3 16
+typedef enum { STREAM_NONE = -1, STREAM_INIT, STREAM_PAUSE, STREAM_PLAY } stream_status_t;
+enum { ca_disconnected, ca_connected, svc_serverinfo=11, svc_cdtrack=32, svc_midi_name=36 };
 static struct { unsigned int path_id; } world;
 static struct {
 	typeof(world) *worldmodel;
@@ -127,7 +128,8 @@ static void Con_DPrintf (const char *fmt, ...) { (void) fmt; }
 /* The install: what exists on disk and in the drive. */
 static int have_disc, have_rip, have_named_ogg, have_named_mid;
 static char bgm_remap_names[256][32];
-static enum { STARTUP_PENDING, STARTUP_PLAYING, STARTUP_DONE } startup_music;
+enum { STARTUP_PENDING };
+static int startup_music;
 static qboolean no_extmusic, bgm_quiet;
 /* The two players are separate, as in the engine: the CD drive and the
  * stream/MIDI player.  Both sounding at once is a bug in its own right. */
@@ -140,18 +142,18 @@ static int s_rawend;
 static int opens, looped, no_vorbis, loose;
 static const char *damaged;
 static struct file { const char *path; unsigned id; } *files;
-typedef struct handler {
-	unsigned type; const char *ext; int is_available; struct handler *next;
-} music_handler_t;
-static music_handler_t mp3 = {CODECTYPE_MP3, "mp3", 1, NULL};
-static music_handler_t ogg = {CODECTYPE_VORBIS, "ogg", 1, &mp3}, *music_handlers = &ogg;
+static hw_music_handler_t wanted_handlers[] = {
+	{ CODECTYPE_VORBIS, 1, "ogg" }, { CODECTYPE_MP3, 1, "mp3" }
+};
+#define BGM_HANDLERS 2
+static int music_handlers = 2;
+static int BGM_Play_mididrv(const char *s) { abort(); }
+static const char *COM_FileGetExtension(const char *s) { return ""; }
+#define BGM_MidiPause(m,p) abort()
 static int S_CodecIsAvailable (unsigned type) { return type != CODECTYPE_VORBIS || !no_vorbis; }
 static unsigned FS_GetPortalsPathID (void) { return 4; }
-/* No Quake PAK is mounted: Quake maps take BGM_PlayQuakeTrack (#1212,
- * tools/test_quake_music.py), never reached here. */
 #define FS_QUAKE_NONE 0
 static int FS_QuakeMode (void) { return FS_QUAKE_NONE; }
-static qboolean BGM_PlayQuakeTrack (byte t, qboolean l, qboolean d) { (void) t; (void) l; (void) d; return false; }
 static int FS_ListSearchSubdirs (const char *dir, char subdirs[][64], int max)
 {
 	if (!loose) return 0;
@@ -259,9 +261,11 @@ static void check_packs (void)
 	expect ("explicit stop", "");
 	startup_music = STARTUP_PENDING;
 	no_vorbis = 1;
+	wanted_handlers[0].available = 0;
 	BGM_PlayStartupMusic ();
 	expect ("MP3-only build", "music/menu.mp3");
 	no_vorbis = 0;
+	wanted_handlers[0].available = 1;
 	files = pack;
 	cls.state = ca_connected;
 	world.path_id = 1;
@@ -466,7 +470,7 @@ def check_c():
     bg = BGMUSIC.read_text(encoding="latin-1")
     sd = SND_DMA.read_text(encoding="latin-1")
     parts = [lift(bg, signature + " (", BGMUSIC) for signature in (
-        "void BGM_Stop", "static qboolean BGM_PlayPackFile", "static qboolean BGM_AllowStartupMusic",
+        "static void BGM_Control", "void BGM_Stop", "static qboolean BGM_Search",
         "void BGM_PlayStartupMusic", "static qboolean BGM_PlayTrack", "void BGM_PlayMapMusic")]
     parts.append(lift(sd, "static void S_MusicCfgMigrate_f (", SND_DMA))
     if not all(parts):
@@ -493,14 +497,14 @@ static void signon (int track)
         rust = ROOT / "engine/rust"
         subprocess.run(["cargo", "build", "--offline", "--quiet", "--release",
                         "--manifest-path", rust / "Cargo.toml", "--target-dir", tmp,
-                        "--features", "cl_parse_h2,strlcpy"], check=True)
+                        "--features", "cl_parse_h2,strlcpy,snd_playback"], check=True)
         r = subprocess.run([cc, "-std=gnu99", "-Wall", "-Wno-unused-function",
                             "-Wno-unused-variable", "-Wno-unused-parameter",
                             "-DTEST_MUSIC", "-DWEBSOFT", "-I", ROOT / "common",
                             "-I", CL_PARSE.parent, "-I", SND_DMA.parent, "-I", rust,
-                            CL_PARSE, rust / "cl_parse_h2/tests/callbacks.c",
+                            CL_PARSE, rust / "cl_parse_h2/tests/callbacks.c", str(c),
                             Path(tmp) / "release/libengine_rs.a", "-lm",
-                            "-o", str(exe), str(c)], capture_output=True, text=True)
+                            "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
             fail("compile:\n" + r.stderr)
             return

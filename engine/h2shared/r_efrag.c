@@ -23,6 +23,7 @@
 #include "quakedef.h"
 #include "r_local.h"
 
+static 
 mnode_t		*r_pefragtopnode;
 
 
@@ -36,7 +37,7 @@ mnode_t		*r_pefragtopnode;
 
 static efrag_t		**lastlink;
 static entity_t		*r_addent;
-vec3_t			r_emins, r_emaxs;
+static vec3_t		r_emins, r_emaxs;
 
 
 /*
@@ -155,45 +156,6 @@ static void R_SplitEntityOnNode (mnode_t *node)
 
 
 /*
-===================
-R_SplitEntityOnNode2
-===================
-*/
-void R_SplitEntityOnNode2 (mnode_t *node)
-{
-	mplane_t	*splitplane;
-	int			sides;
-
-	if (node->visframe != r_visframecount)
-		return;
-
-	if (node->contents < 0)
-	{
-		if (node->contents != CONTENTS_SOLID)
-			r_pefragtopnode = node;	// we've reached a non-solid leaf, so it's
-						// visible and not BSP clipped
-		return;
-	}
-
-	splitplane = node->plane;
-	sides = BOX_ON_PLANE_SIDE(r_emins, r_emaxs, splitplane);
-
-	if (sides == 3)
-	{
-	// remember first splitter
-		r_pefragtopnode = node;
-		return;
-	}
-
-// not split yet; recurse down the contacted side
-	if (sides & 1)
-		R_SplitEntityOnNode2 (node->children[0]);
-	else
-		R_SplitEntityOnNode2 (node->children[1]);
-}
-
-
-/*
 ===========
 R_AddEfrags
 ===========
@@ -227,47 +189,4 @@ void R_AddEfrags (entity_t *ent)
 	ent->topnode = r_pefragtopnode;
 }
 
-
-/*
-================
-R_StoreEfrags
-
-// FIXME: a lot of this goes away with edge-based
-================
-*/
-void R_StoreEfrags (efrag_t **ppefrag)
-{
-	entity_t	*pent;
-	qmodel_t	*clmodel;
-	efrag_t		*pefrag;
-
-	while ((pefrag = *ppefrag) != NULL)
-	{
-		pent = pefrag->entity;
-		clmodel = pent->model;
-
-		switch (clmodel->type)
-		{
-		case mod_alias:
-		case mod_brush:
-		case mod_sprite:
-			pent = pefrag->entity;
-
-			if ((pent->visframe != r_framecount) &&
-				(cl_numvisedicts < MAX_VISEDICTS))
-			{
-				cl_visedicts[cl_numvisedicts++] = pent;
-
-			// mark that we've recorded this entity for this frame
-				pent->visframe = r_framecount;
-			}
-
-			ppefrag = &pefrag->leafnext;
-			break;
-
-		default:
-			Sys_Error ("%s: Bad entity type %d", __thisfunc__, clmodel->type);
-		}
-	}
-}
 

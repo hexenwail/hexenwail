@@ -28,6 +28,39 @@
 #include "r_shared.h"
 #include "brush_render_state.h"
 
+static inline soft_sprite_t R_SpriteState (const entity_t *e)
+{
+#ifdef WEBSOFT
+	return h2_rs_soft_sprite (e->alpha, e->drawflags, e->model->flags, r_fx_alpha.value,
+		gl_spritealpha.value, r_softparticles.integer, r_softparticles_scale.value, true);
+#else
+	return h2_rs_soft_sprite (0, e->drawflags, e->model->flags, 0, 0, 0, 0, false);
+#endif
+}
+
+static inline soft_alias_t R_AliasState (const entity_t *e, int weapon)
+{
+#ifdef WEBSOFT
+	return h2_rs_soft_alias (e->alpha, e->drawflags, e->model->flags,
+		r_model_alpha.value, true, weapon);
+#else
+	return h2_rs_soft_alias (0, e->drawflags, e->model->flags, 0, false, weapon);
+#endif
+}
+
+/* Use the same raster family for clipped triangles, gradients, edge
+ * scans and spans. The assembly entry points use the same suffixes. */
+extern soft_alias_t r_alias_state;
+#define R_ALIAS_RASTER(fn, args) do { \
+	switch (r_alias_state.mode) { \
+	case RASTER_SPECIAL: fn##T5 args; break; \
+	case RASTER_TINT: fn##T args; break; \
+	case RASTER_ODD: fn##T2 args; break; \
+	case RASTER_HOLEY: fn##T3 args; break; \
+	default: fn args; break; \
+	} \
+} while (0)
+
 
 #define ALIAS_BASE_SIZE_RATIO	(1.0 / 11.0)
 				// normalizing factor so player model works out
@@ -269,17 +302,6 @@ extern	float	entity_rotation[3][3];
 extern	int	r_currentkey;
 extern	int	r_currentbkey;
 
-typedef struct btofpoly_s
-{
-	int			clipflags;
-	msurface_t	*psurf;
-} btofpoly_t;
-
-#define MAX_BTOFPOLYS	5000	// FIXME: tune this
-
-extern	int	numbtofpolys;
-extern	btofpoly_t	*pbtofpolys;
-
 void R_ZDrawSubmodelPolys (qmodel_t *clmodel);
 
 //=========================================================
@@ -358,8 +380,6 @@ extern	float	r_lasttime1;
 
 extern	mleaf_t	*r_viewleaf, *r_oldviewleaf;
 
-extern	vec3_t	r_emins, r_emaxs;
-extern	mnode_t	*r_pefragtopnode;
 extern	int	r_clipflags;
 extern	int	r_dlightframecount;
 extern	qboolean	r_fov_greater_than_90;
@@ -369,7 +389,6 @@ extern	int	FoundTrans;
 extern	int	TransCount;
 ASM_LINKAGE_END
 
-void R_StoreEfrags (efrag_t **ppefrag);
 void R_TimeRefresh_f (void);
 void R_TimeGraph (void);
 void R_PrintAliasStats (void);
@@ -379,7 +398,6 @@ int R_LightPoint (vec3_t p);
 int *R_LightPointColour (vec3_t p);
 void R_SetupFrame (void);
 void R_cshift_f (void);
-void R_SplitEntityOnNode2 (mnode_t *node);
 void R_MarkLights (dlight_t *light, int lnum, mnode_t *node, const entity_t *ent);
 
 #endif	/* !GLQUAKE	*/

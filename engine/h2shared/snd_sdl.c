@@ -182,7 +182,7 @@ static qboolean S_SDL_Init (dma_t *dma)
 			}
 		}
 		/* never mix a layout the mixer cannot lay out */
-		if (obtained_channels != 1 && obtained_channels != 2 && !SND_LayoutFor (obtained_channels))
+		if (obtained_channels != 1 && !SND_ValidChannelRequest (obtained_channels))
 		{
 			Con_Printf ("Unsupported channel count received (%d)\n", obtained_channels);
 			SDL_DestroyAudioStream(audio_stream);

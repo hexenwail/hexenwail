@@ -145,21 +145,19 @@ static inline void D_PolysetTranslucentPixel (byte *dest, short *zbuf, int z,
 		byte texel, const byte *lightmap, int x, int y)
 {
 #ifdef WEBSOFT
-	if (r_alias_coverage >= 0)
+	if (r_alias_state.coverage >= 0)
 	{
 		/* Preserve cutout holes even without the legacy drawflag. */
-		if (!texel && ((currententity->drawflags & DRF_TRANSLUCENT) ||
-			      (currententity->model->flags & (EF_HOLEY | EF_TRANSPARENT))))
+		if (!texel && r_alias_state.mode != RASTER_SOLID)
 			return;
-		if (r_alias_coverage < 16 && !Stipple_Passes (x, y, r_alias_coverage))
+		if (r_alias_state.stipple && !Stipple_Passes (x, y, r_alias_state.coverage))
 			return;
 		/* T2 skins blend odd palette indices even during an entity fade. */
-		if ((texel & 1) && (currententity->model->flags & EF_TRANSPARENT) &&
-		    !(currententity->drawflags & DRF_TRANSLUCENT))
+		if ((texel & 1) && r_alias_state.mode == RASTER_ODD)
 			*dest = mainTransTable[(lightmap[texel] << 8) + *dest];
 		else
 			*dest = lightmap[texel];
-		if (r_alias_coverage == 16 || currententity == &cl.viewent)
+		if (r_alias_state.depth)
 			*zbuf = z;
 		return;
 	}
@@ -285,7 +283,7 @@ static inline void do_PolysetDrawFinalVertsT5 (finalvert_t *pv)
 void D_PolysetDrawFinalVerts (finalvert_t *pv1, finalvert_t *pv2, finalvert_t *pv3)
 {
 #ifdef WEBSOFT
-	if (r_alias_coverage < 16)
+	if (r_alias_state.stipple)
 	{
 		D_PolysetDrawFinalVertsT (pv1, pv2, pv3);
 		return;
@@ -313,7 +311,7 @@ void D_PolysetDrawFinalVertsT2 (finalvert_t *pv1, finalvert_t *pv2, finalvert_t 
 void D_PolysetDrawFinalVertsT3 (finalvert_t *pv1, finalvert_t *pv2, finalvert_t *pv3)
 {
 #ifdef WEBSOFT
-	if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+	if (r_alias_state.stipple)
 	{
 		D_PolysetDrawFinalVertsT (pv1, pv2, pv3);
 		return;
@@ -1114,7 +1112,7 @@ void D_PolysetDraw (void)
 	if (r_affinetridesc.drawtype)
 	{
 #ifdef WEBSOFT
-		if (r_alias_coverage < 16)
+		if (r_alias_state.stipple)
 			D_DrawSubdivT ();
 		else
 #endif
@@ -1173,7 +1171,7 @@ void D_PolysetDrawT3 (void)
 	if (r_affinetridesc.drawtype)
 	{
 #ifdef WEBSOFT
-		if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+		if (r_alias_state.stipple)
 			D_DrawSubdivT ();
 		else
 #endif
@@ -1458,7 +1456,7 @@ static void D_PolysetDrawSpans8 (spanpackage_t *pspanpackage)
 	short		*lpz;
 
 #ifdef WEBSOFT
-	if (r_alias_coverage < 16)
+	if (r_alias_state.stipple)
 	{
 		D_PolysetDrawSpans8T (pspanpackage);
 		return;
@@ -1599,7 +1597,7 @@ static void D_PolysetDrawSpans8T2 (spanpackage_t *pspanpackage)
 	byte		btemp;
 
 #ifdef WEBSOFT
-	if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+	if (r_alias_state.stipple)
 	{
 		D_PolysetDrawSpans8T (pspanpackage);
 		return;
@@ -1674,7 +1672,7 @@ static void D_PolysetDrawSpans8T3 (spanpackage_t *pspanpackage)
 	short		*lpz;
 
 #ifdef WEBSOFT
-	if (r_alias_coverage >= 0 && r_alias_coverage < 16)
+	if (r_alias_state.stipple)
 	{
 		D_PolysetDrawSpans8T (pspanpackage);
 		return;
@@ -1866,16 +1864,7 @@ void D_RasterizeAliasPolySmooth (void)
 // set the s, t, and light gradients, which are consistent across the triangle
 // because being a triangle, things are affine
 //
-	if (currententity->model->flags & EF_SPECIAL_TRANS)
-		D_PolysetCalcGradientsT5 (r_affinetridesc.skinwidth);
-	else if (currententity->drawflags & DRF_TRANSLUCENT)
-		D_PolysetCalcGradientsT (r_affinetridesc.skinwidth);
-	else if (currententity->model->flags & EF_TRANSPARENT)
-		D_PolysetCalcGradientsT2 (r_affinetridesc.skinwidth);
-	else if (currententity->model->flags & EF_HOLEY)
-		D_PolysetCalcGradientsT3 (r_affinetridesc.skinwidth);
-	else
-		D_PolysetCalcGradients (r_affinetridesc.skinwidth);
+	R_ALIAS_RASTER (D_PolysetCalcGradients, (r_affinetridesc.skinwidth));
 
 //
 // rasterize the polygon
@@ -1966,16 +1955,7 @@ void D_RasterizeAliasPolySmooth (void)
 		d_lightextrastep = d_lightbasestep + r_lstepx;
 		d_ziextrastep = (int)((unsigned)d_zibasestep + r_zistepx);
 
-		if (currententity->model->flags & EF_SPECIAL_TRANS)
-			D_PolysetScanLeftEdgeT5 (initialleftheight);
-		else if (currententity->drawflags & DRF_TRANSLUCENT)
-			D_PolysetScanLeftEdgeT (initialleftheight);
-		else if (currententity->model->flags & EF_TRANSPARENT)
-			D_PolysetScanLeftEdgeT2 (initialleftheight);
-		else if (currententity->model->flags & EF_HOLEY)
-			D_PolysetScanLeftEdgeT3 (initialleftheight);
-		else
-			D_PolysetScanLeftEdge (initialleftheight);
+		R_ALIAS_RASTER (D_PolysetScanLeftEdge, (initialleftheight));
 	}
 
 //
@@ -2060,16 +2040,7 @@ void D_RasterizeAliasPolySmooth (void)
 			d_lightextrastep = d_lightbasestep + r_lstepx;
 			d_ziextrastep = (int)((unsigned)d_zibasestep + r_zistepx);
 
-			if (currententity->model->flags & EF_SPECIAL_TRANS)
-				D_PolysetScanLeftEdgeT5 (height);
-			else if (currententity->drawflags & DRF_TRANSLUCENT)
-				D_PolysetScanLeftEdgeT (height);
-			else if (currententity->model->flags & EF_TRANSPARENT)
-				D_PolysetScanLeftEdgeT2 (height);
-			else if (currententity->model->flags & EF_HOLEY)
-				D_PolysetScanLeftEdgeT3 (height);
-			else
-				D_PolysetScanLeftEdge (height);
+			R_ALIAS_RASTER (D_PolysetScanLeftEdge, (height));
 		}
 	}
 
@@ -2083,16 +2054,7 @@ void D_RasterizeAliasPolySmooth (void)
 	originalcount = a_spans[initialrightheight].count;
 	a_spans[initialrightheight].count = -999999; // mark end of the spanpackages
 
-	if (currententity->model->flags & EF_SPECIAL_TRANS)
-		D_PolysetDrawSpans8T5 (a_spans);
-	else if (currententity->drawflags & DRF_TRANSLUCENT)
-		D_PolysetDrawSpans8T (a_spans);
-	else if (currententity->model->flags & EF_TRANSPARENT)
-		D_PolysetDrawSpans8T2 (a_spans);
-	else if (currententity->model->flags & EF_HOLEY)
-		D_PolysetDrawSpans8T3 (a_spans);
-	else
-		D_PolysetDrawSpans8 (a_spans);
+	R_ALIAS_RASTER (D_PolysetDrawSpans8, (a_spans));
 
 // scan out the bottom part of the right edge, if it exists
 	if (pedgetable->numrightedges == 2)
@@ -2115,16 +2077,7 @@ void D_RasterizeAliasPolySmooth (void)
 		d_countextrastep = ubasestep + 1;
 		a_spans[initialrightheight + height].count = -999999;
 											// mark end of the spanpackages
-		if (currententity->model->flags & EF_SPECIAL_TRANS)
-			D_PolysetDrawSpans8T5 (pstart);
-		else if (currententity->drawflags & DRF_TRANSLUCENT)
-			D_PolysetDrawSpans8T (pstart);
-		else if (currententity->model->flags & EF_TRANSPARENT)
-			D_PolysetDrawSpans8T2 (pstart);
-		else if (currententity->model->flags & EF_HOLEY)
-			D_PolysetDrawSpans8T3 (pstart);
-		else
-			D_PolysetDrawSpans8 (pstart);
+		R_ALIAS_RASTER (D_PolysetDrawSpans8, (pstart));
 	}
 }
 #endif /* !id68k */

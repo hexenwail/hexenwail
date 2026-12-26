@@ -65,9 +65,9 @@ pub extern "C" fn H2PollProcedure_procedure_offset() -> usize {
 
 const NET_MAXMESSAGE: usize = 32768; // hexen2/net.h
 const NET_NAMELEN: usize = 64;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "net_win_h2"))]
 pub(crate) type Socket = usize;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, feature = "net_win_h2")))]
 pub(crate) type Socket = c_int;
 #[repr(C)]
 pub struct QSocket {
@@ -115,7 +115,7 @@ pub extern "C" fn H2HostCache_addr_offset() -> usize { core::mem::offset_of!(Hos
 pub use imp::*;
 #[cfg(feature = "net_loop_h2")]
 mod imp {
-use super::{HostCache, QSocket, QSockAddr, NET_MAXMESSAGE};
+use super::{HostCache, QSocket, NET_MAXMESSAGE};
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 use crate::sizebuf::SizeBufC;

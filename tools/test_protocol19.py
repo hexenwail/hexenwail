@@ -343,7 +343,7 @@ def build(tmp):
     c.write_text(HARNESS.replace('@PARSERS@', parsers))
     rust = ENGINE / 'rust'
     features = ('sizebuf', 'msg_io', 'world_trace', 'world_hull', 'world_link',
-                'cl_parse_h2', 'cl_entities_hw', 'strlcpy',
+                'cl_parse_h2', 'cl_entities_hw', 'strlcpy', 'snd_playback',
                 'link_ops', 'mathlib', 'world_move', 'sv_phys', 'sv_main_sound',
                 'sv_main_ents', 'sv_main_datagram', 'sv_main_connect', 'sv_input_h2')
     cfg = [f'--cfg=feature=\"{feature}\"' for feature in features]
@@ -357,8 +357,7 @@ def build(tmp):
     baseline = tmp / 'baseline'
     dma = (ENGINE / 'h2shared/snd_dma.c').read_text()
     (tmp / 'mixer.inc').write_text(
-        cut(dma, 'channel_t *SND_PickChannel (', '\n}') + '\n}\n' +
-        cut(dma, 'void S_StartSound (', 'void S_StopAllSounds ('))
+        cut(dma, 'static hw_listener_t S_Listener (', 'void S_StopAllSounds ('))
     host = rust / 'cl_parse_h2/tests/callbacks.c'
     subprocess.run([*cc, '-DH2W_INTEGRATED', Path(__file__).with_name('test_client_baseline.c'),
                     '-DTEST_BASELINE', host, '-I', tmp, obj, '-Wl,--gc-sections', '-lm', '-o', baseline], check=True)

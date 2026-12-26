@@ -20,11 +20,13 @@
 
 #include "quakedef.h"
 #include "r_local.h"
+#include "render_vis.h"
 #include "d_local.h"
 #include "bsp_liquid.h"
 #include "r_dlightvis.h"
 #include "r_dlightmark.h"
 #include "r_showfields.inc"
+#include "../rust/render_frame.h"
 
 //#define	PASSAGES
 
@@ -60,8 +62,6 @@ byte		*playerTranslation;
 
 qboolean	r_dowarp, r_dowarpold, r_viewchanged;
 
-int		numbtofpolys;
-btofpoly_t	*pbtofpolys;
 mvertex_t	*r_pcurrentvertbase;
 
 int		c_surf;
@@ -70,8 +70,6 @@ qboolean	r_surfsonstack;
 int		r_clipflags;
 
 byte		*r_warpbuffer;
-
-static byte	*r_stack_start;
 
 qboolean	r_fov_greater_than_90;
 
@@ -275,11 +273,6 @@ R_Init
 */
 void R_Init (void)
 {
-	int		dummy;
-
-// get stack position so we can guess if we are going to overflow
-	r_stack_start = (byte *)&dummy;
-
 	R_InitTurb ();
 
 	Cmd_AddCommand ("timerefresh", R_TimeRefresh_f);
@@ -539,7 +532,6 @@ Guaranteed to be called before the first refresh
 #define FOV_ADAPTING (scr_fov_adapt.integer && NOT_VGA_MODE)
 void R_ViewChanged (float aspect)
 {
-	int		i;
 	float	res_scale;
 
 	r_viewchanged = true;
@@ -605,32 +597,8 @@ void R_ViewChanged (float aspect)
 	xscaleshrink = (r_refdef.vrect.width-6)/r_refdef.horizontalFieldOfView;
 	yscaleshrink = xscaleshrink*pixelAspect;
 
-// left side clip
-	screenedge[0].normal[0] = -1.0 / (xOrigin*r_refdef.horizontalFieldOfView);
-	screenedge[0].normal[1] = 0;
-	screenedge[0].normal[2] = 1;
-	screenedge[0].type = PLANE_ANYZ;
-
-// right side clip
-	screenedge[1].normal[0] = 1.0 / ((1.0-xOrigin)*r_refdef.horizontalFieldOfView);
-	screenedge[1].normal[1] = 0;
-	screenedge[1].normal[2] = 1;
-	screenedge[1].type = PLANE_ANYZ;
-
-// top side clip
-	screenedge[2].normal[0] = 0;
-	screenedge[2].normal[1] = -1.0 / (yOrigin*verticalFieldOfView);
-	screenedge[2].normal[2] = 1;
-	screenedge[2].type = PLANE_ANYZ;
-
-// bottom side clip
-	screenedge[3].normal[0] = 0;
-	screenedge[3].normal[1] = 1.0 / ((1.0-yOrigin)*verticalFieldOfView);
-	screenedge[3].normal[2] = 1;
-	screenedge[3].type = PLANE_ANYZ;
-
-	for (i = 0; i < 4; i++)
-		VectorNormalize (screenedge[i].normal);
+	RenderVis_ScreenEdges (xOrigin, yOrigin, r_refdef.horizontalFieldOfView,
+			       verticalFieldOfView, screenedge);
 
 	res_scale = sqrt((double)(r_refdef.vrect.width * r_refdef.vrect.height) / (320.0 * 152.0))
 				* (2.0 / r_refdef.horizontalFieldOfView);
@@ -805,40 +773,26 @@ static void R_DrawEntitiesOnList (void)
 		switch (currententity->model->type)
 		{
 		case mod_sprite:
-#ifdef WEBSOFT
 		{
-			int coverage = R_SpriteCoverage (R_SpriteAlpha (currententity));
-			if (!coverage)
+			int pass = R_SpriteState (currententity).pass;
+			if (pass < 0)
 				continue;
-			/* Even a solid sprite needs the opaque models' depths
-			 * before it can fade against them. */
-			if (coverage < 16 || R_SoftSpritesEnabled (r_softparticles.integer, r_softparticles_scale.value))
+			if (pass)
 				break;
 		}
-#else
-			if ((currententity->model->flags & EF_TRANSPARENT) ||
-				(currententity->drawflags & DRF_TRANSLUCENT))
-				break;
-#endif
 			VectorCopy (currententity->origin, r_entorigin);
 			VectorSubtract (r_origin, r_entorigin, modelorg);
 			R_DrawSprite ();
 			continue;
 
 		case mod_alias:
-#ifdef WEBSOFT
 		{
-			int coverage = R_AliasCoverage (currententity);
-			if (!coverage)
+			int pass = R_AliasState (currententity, false).pass;
+			if (pass < 0)
 				continue;
-			if (coverage < 16)
+			if (pass)
 				break;
 		}
-#else
-			if ((currententity->model->flags & (EF_TRANSPARENT|EF_HOLEY|EF_SPECIAL_TRANS)) ||
-				(currententity->drawflags & DRF_TRANSLUCENT))
-				break;
-#endif
 			R_PrepareAlias (&lights);
 			continue;
 
@@ -851,7 +805,7 @@ static void R_DrawEntitiesOnList (void)
 	}
 
 #ifdef WEBSOFT
-	if (r_alphasort.integer && !map_checks.integer)
+	if (h2_rs_sort_enabled (count, r_alphasort.integer, map_checks.integer))
 		R_AlphaSortRadix (deferred, count);
 #endif
 	for (i = 0; i < count; i++)
@@ -970,60 +924,8 @@ R_BmodelCheckBBox
 */
 static int R_BmodelCheckBBox (qmodel_t *clmodel, float *minmaxs)
 {
-	int		i, *pindex, clipflags;
-	vec3_t		acceptpt, rejectpt;
-	double		d;
-
-	clipflags = 0;
-
-	if (currententity->angles[0] || currententity->angles[1]
-		|| currententity->angles[2])
-	{
-		for (i = 0; i < 4; i++)
-		{
-			d = DotProduct (currententity->origin, view_clipplanes[i].normal);
-			d -= view_clipplanes[i].dist;
-
-			if (d <= -clmodel->radius)
-				return BMODEL_FULLY_CLIPPED;
-
-			if (d <= clmodel->radius)
-				clipflags |= (1<<i);
-		}
-	}
-	else
-	{
-		for (i = 0; i < 4; i++)
-		{
-		// generate accept and reject points
-		// FIXME: do with fast look-ups or integer tests based on the sign bit
-		// of the floating point values
-
-			pindex = pfrustum_indexes[i];
-
-			rejectpt[0] = minmaxs[pindex[0]];
-			rejectpt[1] = minmaxs[pindex[1]];
-			rejectpt[2] = minmaxs[pindex[2]];
-
-			d = DotProduct (rejectpt, view_clipplanes[i].normal);
-			d -= view_clipplanes[i].dist;
-
-			if (d <= 0)
-				return BMODEL_FULLY_CLIPPED;
-
-			acceptpt[0] = minmaxs[pindex[3+0]];
-			acceptpt[1] = minmaxs[pindex[3+1]];
-			acceptpt[2] = minmaxs[pindex[3+2]];
-
-			d = DotProduct (acceptpt, view_clipplanes[i].normal);
-			d -= view_clipplanes[i].dist;
-
-			if (d <= 0)
-				clipflags |= (1<<i);
-		}
-	}
-
-	return clipflags;
+	return RenderVis_Bmodel (view_clipplanes, pfrustum_indexes, minmaxs,
+				 currententity->angles, currententity->origin, clmodel->radius);
 }
 
 
@@ -1094,71 +996,23 @@ static void RotatedBBox (vec3_t mins, vec3_t maxs, vec3_t angles, vec3_t tmins, 
 brush_render_state_t R_SoftwareBrushRenderState (const entity_t *e,
 	const msurface_t *surface, int *coverage)
 {
-	brush_render_state_input_t input;
-
-	*coverage = -1;
-	input.has_explicit_alpha = e->alpha != ENTALPHA_DEFAULT;
-	input.explicit_alpha = input.has_explicit_alpha ?
-		ENTALPHA_DECODE(e->alpha) : 1.0f;
-	input.drawflag_translucent = (e->drawflags & DRF_TRANSLUCENT) != 0;
+	float liquid = 1.0f;
+	const int fence = !(surface->flags & SURF_DRAWTURB) &&
+		surface->texinfo->texture->name[0] == '{';
+#ifdef WEBSOFT
 	if (surface->flags & SURF_DRAWTURB)
 	{
-		input.surface_kind = BRUSH_SURFACE_LIQUID;
-		input.default_alpha = 1.0f;
-#ifdef WEBSOFT
-		{
-			brush_render_state_t state;
-			/* The liquid cvars supply the material default, not an entity
-			 * override. Software keeps its stock water: marked faces follow
-			 * Water Alpha even without a water leaf, and r_transwater 0
-			 * makes them opaque. */
-			const qboolean marked = (surface->flags & SURF_TRANSLUCENT) != 0;
-			const liquid_alpha_t a = {r_transwater.integer ? r_wateralpha.value : 1.0f,
-				r_lavaalpha.value, r_slimealpha.value, r_telealpha.value, r_turbalpha.value};
-			input.default_alpha = Mod_LiquidAlpha (surface->texinfo->texture, marked, marked, &a);
-			state = R_ClassifyBrushRenderState (&input);
-			*coverage = R_WaterCoverage (state.alpha);
-			state.visible = *coverage > -16;
-			state.translucent = state.visible && *coverage < 16;
-			return state;
-		}
+		const qboolean marked = (surface->flags & SURF_TRANSLUCENT) != 0;
+		const liquid_alpha_t a = {r_transwater.integer ? r_wateralpha.value : 1.0f,
+			r_lavaalpha.value, r_slimealpha.value, r_telealpha.value, r_turbalpha.value};
+		liquid = Mod_LiquidAlpha (surface->texinfo->texture, marked, marked, &a);
+	}
+	return h2_rs_soft_brush (e->alpha, e->drawflags, surface->flags, fence,
+		true, liquid, r_brush_alpha.value, coverage);
 #else
-		if (surface->flags & SURF_TRANSLUCENT)
-			input.default_alpha = 0.5f;
+	return h2_rs_soft_brush (e->alpha, e->drawflags, surface->flags, fence,
+		false, liquid, 0, coverage);
 #endif
-	}
-	else if (surface->texinfo->texture->name[0] == '{')
-	{
-		input.surface_kind = BRUSH_SURFACE_CUTOUT;
-		input.default_alpha = 1.0f;
-	}
-	else
-	{
-		input.surface_kind = BRUSH_SURFACE_REGULAR;
-		/* Surface and entity translucency share the brush opacity override. */
-		if (surface->flags & SURF_TRANSLUCENT)
-			input.drawflag_translucent = true;
-		input.default_alpha = 1.0f;
-	}
-#ifdef WEBSOFT
-	if (!(surface->flags & (SURF_DRAWSKY | SURF_DRAWBLACK | SURF_DRAWBACKGROUND | SURF_DRAWTILED)) &&
-	    (input.has_explicit_alpha || (input.surface_kind == BRUSH_SURFACE_REGULAR &&
-	     input.drawflag_translucent && r_brush_alpha.value >= 0)))
-	{
-		brush_render_state_t state;
-		if (!input.has_explicit_alpha)
-			input.default_alpha = q_min (r_brush_alpha.value, 1.0f);
-		state = R_ClassifyBrushRenderState(&input);
-		*coverage = Stipple_Threshold (state.alpha);
-		/* Quantize before the edge scan: empty coverage must not hide
-		 * a surface behind it, and full coverage must write depth. */
-		state.visible = *coverage > 0;
-		state.translucent = *coverage > 0 && *coverage < 16;
-		return state;
-	}
-#endif
-
-	return R_ClassifyBrushRenderState(&input);
 }
 
 /*
@@ -1168,7 +1022,7 @@ R_DrawBEntitiesOnList
 */
 static void R_DrawBEntitiesOnList (void)
 {
-	int		i, j, k, clipflags;
+	int		i, k, clipflags;
 	vec3_t		oldorigin;
 	qmodel_t	*clmodel;
 	float		minmaxs[6];
@@ -1244,20 +1098,13 @@ static void R_DrawBEntitiesOnList (void)
 				else
 #endif
 				{
-					r_pefragtopnode = NULL;
-
-					for (j = 0; j < 3; j++)
+					mnode_t *top = RenderVis_TopNode (cl.worldmodel->nodes,
+							r_visframecount, minmaxs, BoxOnPlaneSide);
+					if (top)
 					{
-						r_emins[j] = minmaxs[j];
-						r_emaxs[j] = minmaxs[3+j];
-					}
+						currententity->topnode = top;
 
-					R_SplitEntityOnNode2 (cl.worldmodel->nodes);
-					if (r_pefragtopnode)
-					{
-						currententity->topnode = r_pefragtopnode;
-
-						if (r_pefragtopnode->contents >= 0)
+						if (top->contents >= 0)
 						{
 							// not a leaf; has to be clipped to the world BSP
 							r_clipflags = clipflags;
@@ -1307,7 +1154,7 @@ static void R_EdgeDrawing (qboolean Translucent)
 #else
 # define static_in_C_ static
 #endif
-/* R_EdgeDrawing() is called twice by R_RenderView_():
+/* R_EdgeDrawing() is called twice by R_RenderView():
  * First with Translucent as false, where the three pointers r_edges,
  * surfaces and surf_max are set to the ledges[] and lsurfs[] arrays,
  * and then with Translucent as true in which case R_EdgeDrawing()
@@ -1431,130 +1278,98 @@ R_RenderView
 r_refdef must be set before the first call
 ================
 */
-static void R_RenderView_ (void)
-{
-	byte	warpbuffer[WARP_WIDTH * WARP_HEIGHT];
-
-	r_warpbuffer = warpbuffer;
-
-	if (r_timegraph.integer || r_speeds.integer || r_dspeeds.integer)
-	{
-		if (r_wholeframe.integer)
-			r_time1 = r_lasttime1;
-		else
-			r_time1 = Sys_DoubleTime ();
-	}
-
-	R_SetupFrame ();
-	if (r_showfields.integer)
-		R_PickEdict (false, NULL);
-
-#ifdef PASSAGES
-	SetVisibilityByPassages ();
-#else
-	R_MarkLeaves ();	// done here so we know if we're in water
-#endif
-
-// make FDIV fast. This reduces timing precision after we've been running for a
-// while, so we don't do it globally.  This also sets chop mode, and we do it
-// here so that setup stuff like the refresh area calculations match what's
-// done in screen.c
-	Sys_LowFPPrecision ();
-
-	if (!r_worldentity.model || !cl.worldmodel)
-		Sys_Error ("%s: NULL worldmodel", __thisfunc__);
-
-	if (!r_dspeeds.integer)
-	{
-		VID_UnlockBuffer ();
-		S_ExtraUpdate ();	// don't let sound get messed up if going slow
-		VID_LockBuffer ();
-	}
-
-	R_EdgeDrawing (false);
-
-	if (!r_dspeeds.integer)
-	{
-		VID_UnlockBuffer ();
-		S_ExtraUpdate ();	// don't let sound get messed up if going slow
-		VID_LockBuffer ();
-	}
-
-	if (r_dspeeds.integer)
-	{
-		se_time2 = Sys_DoubleTime ();
-		de_time1 = se_time2;
-	}
-
-	R_DrawEntitiesOnList ();
-	if (TransCount && AllowTranslucency)
-		R_EdgeDrawing (true);
-
-	if (r_dspeeds.integer)
-	{
-		de_time2 = Sys_DoubleTime ();
-		dv_time1 = de_time2;
-	}
-
-	R_DrawViewModel ();
-
-	if (r_dspeeds.integer)
-	{
-		dv_time2 = Sys_DoubleTime ();
-		dp_time1 = Sys_DoubleTime ();
-	}
-
-	R_DrawParticles ();
-
-	if (r_dspeeds.integer)
-		dp_time2 = Sys_DoubleTime ();
-
-	if (r_dowarp)
-		D_WarpScreen ();
-
-	V_SetContentsColor (r_viewleaf->contents);
-
-	if (r_timegraph.integer)
-		R_TimeGraph ();
-
-	if (r_aliasstats.integer)
-		R_PrintAliasStats ();
-
-	if (r_speeds.integer)
-		R_PrintTimes ();
-
-	if (r_dspeeds.integer)
-		R_PrintDSpeeds ();
-
-	if (r_reportsurfout.integer && r_outofsurfaces)
-		Con_Printf ("Short %d surfaces\n", r_outofsurfaces);
-
-	if (r_reportedgeout.integer && r_outofedges)
-		Con_Printf ("Short roughly %d edges\n", r_outofedges * 2 / 3);
-
-// back to high floating-point precision
-	Sys_HighFPPrecision ();
-}
-
 void R_RenderView (void)
 {
-/*	int		dummy;
-	int		delta;
+	byte warpbuffer[WARP_WIDTH * WARP_HEIGHT];
+	rf_soft_t f = {0};
+	rfsf_op_t op = RFSF_START;
 
-	delta = (byte *)&dummy - r_stack_start;
-	if (delta < -10000 || delta > 10000)
-		Sys_Error ("%s: called without enough stack", __thisfunc__);
-*/
-	if ( Hunk_LowMark() & 3 )
-		Sys_Error ("Hunk is missaligned");
-
-/*	if ( (intptr_t)(&dummy) & 3 )
-		Sys_Error ("Stack is missaligned");
-*/
-	if ( (intptr_t)(&r_warpbuffer) & 3 )
-		Sys_Error ("Globals are missaligned");
-
-	CL_VisEdictsForRender ();
-	R_RenderView_ ();
+	f.hunk = Hunk_LowMark ();
+	f.globals = (intptr_t)&r_warpbuffer & 3;
+	while ((op = R_SoftFrameNext (op, &f)) != RFSF_DONE)
+	{
+		switch (op)
+		{
+		case RFSF_HUNK_ERROR: Sys_Error ("Hunk is missaligned");
+		case RFSF_GLOBALS_ERROR: Sys_Error ("Globals are missaligned");
+		case RFSF_RELINK:
+			CL_VisEdictsForRender ();
+			r_warpbuffer = warpbuffer;
+			f.graph = r_timegraph.integer;
+			f.speeds = r_speeds.integer;
+			f.dspeeds = r_dspeeds.integer;
+			f.whole_frame = r_wholeframe.integer;
+			break;
+		case RFSF_TIME_LAST: r_time1 = r_lasttime1; break;
+		case RFSF_TIME_NOW: r_time1 = Sys_DoubleTime (); break;
+		case RFSF_SETUP:
+			R_SetupFrame ();
+			f.pick = r_showfields.integer;
+			break;
+		case RFSF_PICK: R_PickEdict (false, NULL); break;
+		case RFSF_MARK:
+#ifdef PASSAGES
+			SetVisibilityByPassages ();
+#else
+			R_MarkLeaves ();
+#endif
+			break;
+		case RFSF_LOW_PRECISION:
+			Sys_LowFPPrecision ();
+			f.world = r_worldentity.model && cl.worldmodel;
+			f.dspeeds = r_dspeeds.integer;
+			break;
+		case RFSF_NULL_WORLD: Sys_Error ("%s: NULL worldmodel", "R_RenderView_");
+		case RFSF_SOUND_BEFORE:
+		case RFSF_SOUND_AFTER:
+			VID_UnlockBuffer ();
+			S_ExtraUpdate ();
+			VID_LockBuffer ();
+			f.dspeeds = r_dspeeds.integer;
+			break;
+		case RFSF_OPAQUE:
+			R_EdgeDrawing (false);
+			f.dspeeds = r_dspeeds.integer;
+			f.allow = AllowTranslucency;
+			break;
+		case RFSF_TIME_ENTITIES: de_time1 = se_time2 = Sys_DoubleTime (); break;
+		case RFSF_ENTITIES:
+			R_DrawEntitiesOnList ();
+			f.translucent = TransCount;
+			break;
+		case RFSF_TRANSLUCENT: R_EdgeDrawing (true); break;
+		case RFSF_TIME_VIEW_MODEL: dv_time1 = de_time2 = Sys_DoubleTime (); break;
+		case RFSF_VIEW_MODEL: R_DrawViewModel (); break;
+		case RFSF_TIME_PARTICLES:
+			dv_time2 = Sys_DoubleTime ();
+			dp_time1 = Sys_DoubleTime ();
+			break;
+		case RFSF_PARTICLES:
+			R_DrawParticles ();
+			f.warp = r_dowarp;
+			break;
+		case RFSF_END_PARTICLES: dp_time2 = Sys_DoubleTime (); break;
+		case RFSF_WARP: D_WarpScreen (); break;
+		case RFSF_COLOR:
+			V_SetContentsColor (r_viewleaf->contents);
+			f.graph = r_timegraph.integer;
+			f.stats = r_aliasstats.integer;
+			f.speeds = r_speeds.integer;
+			f.dspeeds = r_dspeeds.integer;
+			f.report_surfaces = r_reportsurfout.integer;
+			f.surfaces = r_outofsurfaces;
+			f.report_edges = r_reportedgeout.integer;
+			f.edges = r_outofedges;
+			break;
+		case RFSF_GRAPH: R_TimeGraph (); break;
+		case RFSF_ALIAS_STATS: R_PrintAliasStats (); break;
+		case RFSF_TIMES: R_PrintTimes (); break;
+		case RFSF_DSPEEDS: R_PrintDSpeeds (); break;
+		case RFSF_SURF_OUT: Con_Printf ("Short %d surfaces\n", r_outofsurfaces); break;
+		case RFSF_EDGE_OUT: Con_Printf ("Short roughly %d edges\n", r_outofedges * 2 / 3); break;
+		case RFSF_HIGH_PRECISION: Sys_HighFPPrecision (); break;
+		default: Sys_Error ("Invalid software frame operation %d", op);
+		}
+	}
 }
 

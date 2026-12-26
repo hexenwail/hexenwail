@@ -39,6 +39,7 @@
 #include "bgmusic.h"
 #include "cdaudio.h"
 #include "sdl_inc.h"
+#include "platform_window.h"
 #include "menu_pointer.h"
 #include "gl_postprocess.h"
 #include "gl_shader.h"
@@ -175,63 +176,19 @@ static void GL_PollErrors (const char *tag)
 
 #define WARP_WIDTH		320
 #define WARP_HEIGHT		200
-#define MAXWIDTH		10000
-#define MAXHEIGHT		10000
-#define MIN_WIDTH		320
-/* 320x200: the minimum Quake and WinHexen2 define, and a smaller virtual
- * canvas would be an engine bug (Spoike).  The mode floor had been raised to
- * 240 without a recorded reason, so `-width 320 -height 200` was rejected as
- * "invalid" and silently ran at 640x480.  Checked at a real 320x200 before
- * lowering it: the HUD, console, in-game view and menus all render; the one
- * collision -- the main menu's renderer label printing over QUIT -- yields to
- * the menu now (M_Main_Draw).  One floor serves both the modes and the
- * console/HUD canvas again; MIN_HEIGHT was the second spelling of it.
- * uhexen2-c01c, GitHub #135. */
-#define MIN_HEIGHT		200
-#define MAX_DESC		33
+static vid_window_t	video = { .current = -1 };
+static vid_selection_t	selection;
+static vid_backend_t	backend;
+static SDL_DisplayMode	**display_modes;
 
-typedef struct {
-	modestate_t	type;
-	int			width;
-	int			height;
-	int			modenum;
-	int			fullscreen;
-	int			bpp;
-	int			halfscreen;
-	char		modedesc[MAX_DESC];
-} vmode_t;
-
-typedef struct {
-	int	width;
-	int	height;
-} stdmode_t;
-
-#define RES_640X480	3
-static const stdmode_t	std_modes[] = {
-// NOTE: keep this list in order
-	{320, 240},	// 0
-	{400, 300},	// 1
-	{512, 384},	// 2
-	{640, 480},	// 3 == RES_640X480, this is our default, below
-			//		this is the lowresmodes region.
-			//		either do not change its order,
-			//		or change the above define, too
-	{800,  600},	// 4, RES_640X480 + 1
-	{1024, 768},	// 5, RES_640X480 + 2
-	{1280, 1024},	// 6
-	{1600, 1200}	// 7
-};
-
-#define MAX_MODE_LIST	128
-#define MAX_STDMODES	(sizeof(std_modes) / sizeof(std_modes[0]))
-#define NUM_LOWRESMODES	(RES_640X480)
-static vmode_t	fmodelist[MAX_MODE_LIST+1];	// list of enumerated fullscreen modes
-static vmode_t	wmodelist[MAX_STDMODES +1];	// list of standart 4:3 windowed modes
-static vmode_t	*modelist;	// modelist in use, points to one of the above lists
-
-static int	num_fmodes;
-static int	num_wmodes;
-static int	*nummodes;
+/* SDL owns these records. The policy may read their fields only during the
+ * synchronous collect/best call, before SDL_free. */
+static void VID_ReadDisplay (int i, vid_size_t *size, float *rate)
+{
+	size->width = display_modes[i]->w;
+	size->height = display_modes[i]->h;
+	*rate = display_modes[i]->refresh_rate;
+}
 
 #	define WM_TITLEBAR_TEXT	"Hexen II"
 #	define WM_ICON_TEXT	"HEXEN2"
@@ -249,29 +206,16 @@ static attributes_t	vid_attribs;
 static SDL_Window	*window;
 static SDL_GLContext	glcontext;
 #ifdef USE_SDL_GPU
-/* -gpu was given and VID_SetMode has not tried SDL_GPU yet. */
-static qboolean		vid_gpu_try;
 #ifdef GL_DLSYM
 static qboolean GL_OpenLibrary (const char *name);	/* the GL fallback */
 #endif
-/* SDL_GPU has had its one attempt this process (VID_SetMode). */
-static qboolean		vid_gpu_tried;
 /* Why OpenGL could not start, once SDL_GPU has been asked to stand in (#833). */
 static char		vid_gl_refused[256];
 #endif
-static int	vid_menu_fs;	/* 0=windowed, 1=borderless, 2=fullscreen */
 
 // vars for vid state
 viddef_t	vid;			// global video state
 modestate_t	modestate = MS_UNINIT;
-static int	vid_default = -1;	// modenum of 640x480 as a safe default
-static int	vid_modenum = -1;	// current video mode, set after mode setting succeeds
-static int	vid_maxwidth = 640, vid_maxheight = 480;
-/* The largest size the offscreen driver accepts without -force (VID_InitModes).
- * 8192 covers an 8K capture; past it, -force still works as before. */
-#define OFFSCREEN_MAX_SIZE	8192
-static qboolean	vid_conscale = false;
-static int	WRHeight, WRWidth;
 
 static qboolean	vid_initialized = false;
 qboolean	in_mode_set = false;
@@ -450,14 +394,6 @@ static cvar_t	vid_refreshrate = {"vid_refreshrate", "0", CVAR_ARCHIVE};
 static qboolean	vid_locked = false;
 static qboolean	vid_changed = false;
 static qboolean	vid_internal_change = false;
-/* One reserved, reused mode-list slot for a size the display never advertised;
- * see VID_ModeForSize. */
-static int	vid_usermode = -1;
-/* The windowed drawable size the last mode set came out at: what
- * VID_WriteSizeCvars writes back while windowed.  Not WRWidth/WRHeight, which a
- * drag moves, so that vid_unlock or a failed vid_restart cannot save a dragged
- * size behind vid_saveresize 0's back.  #1270 */
-static int	vid_adopted_w, vid_adopted_h;
 
 byte		globalcolormap[VID_GRADES*256];
 float		RTint[256], GTint[256], BTint[256];
@@ -508,20 +444,8 @@ cvar_t		gl_reversed_z = {"gl_reversed_z", "1", CVAR_ARCHIVE};
 #define	USE_GAMMA_RAMPS			0
 static qboolean	gammaworks = false;	// whether hw-gamma works
 
-/* Multisampling.  Two separate things, and conflating them was uhexen2-eh1c:
- *
- *   multisample     - samples requested for the WINDOW (default framebuffer).
- *                     Deliberately pinned to 0, see VID_SetMode.
- *   vid_config_fsaa - samples the player asked for.  This is what actually
- *                     drives AA, because the world renders into the scene FBO
- *                     and gl_postprocess.c PP_CreateFBO reads this cvar.
- *   vid_menu_fsaa   - the menu's pending value, applied to the cvar on Apply.
- *
- * VID_SetMode used to write `multisample` back over the cvar, which pinned it
- * to 0 forever and made the multisampled FBO (and the MSAA OIT resolve with it)
- * unreachable.  Keep these three distinct. */
-static int	multisample = 0; // do not set this if SDL cannot multisample
-static int	vid_menu_fsaa = 0;	/* menu-pending sample count, not yet applied */
+/* Only the scene FBO is multisampled. Window MSAA caused screen-door
+ * transparency; writing that zero back disabled scene AA too (#eh1c). */
 static qboolean	sdl_has_multisample = false;
 int		gl_max_samples = 0;	/* GL_MAX_SAMPLES query, populated post-context-init */
 cvar_t	vid_config_fsaa = {"vid_config_fsaa", "4", CVAR_NONE};	/* read by gl_lodbias auto-scale */
@@ -744,7 +668,7 @@ static void GL_RendererStatus_f (void)
 		   gl_renderer_caps.profile_name, gl_version,
 		   (const char *)glGetString_fp(GL_SHADING_LANGUAGE_VERSION));
 	Con_Printf("[RENDERER] drawable=%dx%d viewport=%d,%d %dx%d\n",
-		   WRWidth, WRHeight, glx, gly, glwidth, glheight);
+		   video.drawable.width, video.drawable.height, glx, gly, glwidth, glheight);
 	Con_Printf("[RENDERER] postprocess=%s HDR-targets=%s OIT=%s SSBO=%s "
 		   "anisotropy=%s lod-bias=%s FBO-test=%s sample-shading=%s\n",
 		   gl_renderer_caps.postprocess ? "ready" : "unavailable",
@@ -807,19 +731,10 @@ void VID_UnlockBuffer (void)
 
 void VID_HandlePause (qboolean paused)
 {
-	if (_enable_mouse.integer/* && (modestate == MS_WINDOWED)*/)
+	switch (hw_window_mouse (_enable_mouse.integer, 0, paused))
 	{
-		// for consistency, don't show pointer - S.A
-		if (paused)
-		{
-			IN_DeactivateMouse ();
-			// IN_ShowMouse ();
-		}
-		else
-		{
-			IN_ReactivateMouse ();
-			// IN_HideMouse ();
-		}
+	case -1: IN_DeactivateMouse (); break;
+	case 1: IN_ReactivateMouse (); break;
 	}
 }
 
@@ -873,41 +788,67 @@ qboolean VID_IsMinimized (void)
 	return (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
 }
 
+static int VID_Fullscreen (void)
+{
+	return window && (SDL_GetWindowFlags (window) & SDL_WINDOW_FULLSCREEN);
+}
+
+static vid_size_t VID_Drawable (void)
+{
+	vid_size_t size = {0};
+	if (window)
+		SDL_GetWindowSizeInPixels (window, &size.width, &size.height);
+	return size;
+}
+
+static vid_size_t VID_Logical (int query)
+{
+	vid_size_t size;
+	if (!query || !window || !SDL_GetWindowSize (window, &size.width, &size.height))
+		return (vid_size_t){0};
+	return size;
+}
+
+static float VID_RefreshRate (void)
+{
+	const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode (SDL_GetDisplayForWindow (window));
+	return dm ? dm->refresh_rate : 0;
+}
+
+static void VID_SetCanvas (vid_size_t size)
+{
+	vid.width = vid.conwidth = size.width;
+	vid.height = vid.conheight = size.height;
+	VID_RecalcInterfaceSize ();
+}
+
+static void VID_WriteSizeCvars (vid_size_t request)
+{
+	Cvar_SetValueQuick (&vid_config_glx, request.width);
+	Cvar_SetValueQuick (&vid_config_gly, request.height);
+}
+
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE void Hexenwail_ResizeCanvas (int css_width, int css_height)
 {
-	int dw, dh;
-
+	vid_update_t update;
+	qboolean saved;
 	if (!window || css_width <= 0 || css_height <= 0)
 		return;
-
-	SDL_SetWindowSize(window, css_width, css_height);
-	SDL_SyncWindow(window);
-	SDL_GetWindowSizeInPixels(window, &dw, &dh);
-	if (dw <= 0 || dh <= 0)
+	SDL_SetWindowSize (window, css_width, css_height);
+	SDL_SyncWindow (window);
+	update = hw_window_resize (&video, 1, 0, 0, 0, 0, VID_Drawable (), 1);
+	if (!update.changed)
 		return;
-
-	if (WRWidth == dw && WRHeight == dh)
-		return;
-
-	WRWidth = vid_adopted_w = dw;
-	WRHeight = vid_adopted_h = dh;
-	vid.width = vid.conwidth = WRWidth;
-	vid.height = vid.conheight = WRHeight;
-	VID_RecalcInterfaceSize ();
-	{
-		/* The browser resized us; the player did not ask for anything, so
-		 * do not tell them a vid_restart is pending. */
-		qboolean saved = vid_internal_change;
-		vid_internal_change = true;
-		Cvar_SetValueQuick (&vid_config_glx, WRWidth);
-		Cvar_SetValueQuick (&vid_config_gly, WRHeight);
-		vid_internal_change = saved;
-	}
+	VID_SetCanvas (video.drawable);
+	saved = vid_internal_change;
+	vid_internal_change = true;
+	VID_WriteSizeCvars (update.request);
+	vid_internal_change = saved;
 	vid.recalc_refdef = 1;
-	glViewport_fp(0, 0, WRWidth, WRHeight);
-	Con_SafeDPrintf("[RENDERER] Canvas synchronized: CSS=%dx%d drawable=%dx%d\n",
-		       css_width, css_height, WRWidth, WRHeight);
+	glViewport_fp (0, 0, video.drawable.width, video.drawable.height);
+	Con_SafeDPrintf ("[RENDERER] Canvas synchronized: CSS=%dx%d drawable=%dx%d\n",
+			 css_width, css_height, video.drawable.width, video.drawable.height);
 }
 #endif
 
@@ -974,29 +915,13 @@ current mode made it, and the multiplier would never be read again.
 */
 static void VID_StoreConWidth (int w)
 {
-	if (vid_config_consize.integer <= 0)
+	if (!w)
 		return;
 	vid_consize_recalc = true;
 	Cvar_SetValueQuick (&vid_config_consize, w);
 	vid_consize_recalc = false;
 }
 
-/*
-================
-VID_ResolveConWidth
-
-The requested console width at a given mode width, in upstream's precedence
-order: an explicit width wins, else the multiplier, else 1:1 with the mode.
-================
-*/
-static int VID_ResolveConWidth (int modewidth)
-{
-	if (vid_config_consize.integer > 0)
-		return vid_config_consize.integer;
-	if (scr_conscale.value > 0.0f)
-		return (int)(modewidth / scr_conscale.value);
-	return modewidth;
-}
 
 /*
 ================
@@ -1023,26 +948,20 @@ setting the cvar twice does not squash twice.
 */
 void VID_RecalcInterfaceSize (void)
 {
-	float	num, denom, a = 1.0f;
-
-	if (scr_pixelaspect.string && *scr_pixelaspect.string)
+	float num = 0, denom = 1;
+	vid_canvas_t canvas;
+	if (scr_pixelaspect.string && *scr_pixelaspect.string &&
+	    sscanf (scr_pixelaspect.string, "%f:%f", &num, &denom) != 2)
 	{
-		if (sscanf (scr_pixelaspect.string, "%f:%f", &num, &denom) == 2)
-		{
-			if (num != 0.0f && denom != 0.0f)
-				a = q_max (0.5f, q_min (num / denom, 2.0f));
-		}
-		else if (scr_pixelaspect.value != 0.0f)
-			a = q_max (0.5f, q_min (scr_pixelaspect.value, 2.0f));
+		num = scr_pixelaspect.value;
+		denom = 1;
 	}
-	vid.guipixelaspect = a;
-
-	if (vid.conwidth > 0 && vid.conheight > 0)
+	canvas = hw_window_canvas ((vid_size_t){vid.conwidth, vid.conheight}, num, denom);
+	vid.guipixelaspect = canvas.aspect;
+	if (canvas.dimensions.width)
 	{
-		vid.width  = (int)((float)vid.conwidth  / q_max (a, 1.0f));
-		vid.height = (int)((float)vid.conheight * q_min (a, 1.0f));
-		if (vid.width < 1)  vid.width = 1;
-		if (vid.height < 1) vid.height = 1;
+		vid.width = canvas.dimensions.width;
+		vid.height = canvas.dimensions.height;
 	}
 }
 
@@ -1062,84 +981,15 @@ static void VID_PixelAspect_f (cvar_t *var)
 	vid.recalc_refdef = 1;
 }
 
-/* The size a scaled console is fitted to: the mode, unless a windowed window
- * has been dragged off it (#1270), when it is the window as it stands -- in the
- * mode's units, so logical, not pixels.  The browser keeps the mode: its canvas
- * resize has its own path, Hexenwail_ResizeCanvas. */
-static void VID_ConBasis (int modenum, int *basew, int *baseh)
-{
-	*basew = modelist[modenum].width;
-	*baseh = modelist[modenum].height;
-#ifndef __EMSCRIPTEN__
-	if (window && !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
-	{
-		int	lw = 0, lh = 0;
-		if (SDL_GetWindowSize (window, &lw, &lh) && lw > 0 && lh > 0)
-		{
-			*basew = lw;
-			*baseh = lh;
-		}
-	}
-#endif
-}
-
-/* modewidth is still what the archived width tracks and what says whether the
- * console is scaled at all, so a drag fits the console to the window without
- * rewriting either. */
 static void VID_ConWidth (int modenum)
 {
-	const int	modewidth = modelist[modenum].width;
-	int		basew, baseh;
-	int		w, h;
-
-	VID_ConBasis (modenum, &basew, &baseh);
-
-	if (vid_config_consize.integer > 0)
-	{
-		/* An absolute width, and vid_conscale says whether it is really
-		 * in force.  At 1:1 the archived width only tracks the mode, so
-		 * honouring it at the next, larger mode would silently re-shrink
-		 * a console the player had just put back to full size. */
-		if (!vid_conscale)
-		{
-			VID_StoreConWidth (modewidth);
-			return;
-		}
-		w = vid_config_consize.integer;
-	}
-	else if (scr_conscale.value > 0.0f)
-	{
-		/* A ratio needs no such guard -- meaning the same thing at every
-		 * mode is the whole reason to have it. */
-		w = (int)(basew / scr_conscale.value);
-	}
-	else
-	{
-		/* Neither knob set: 1:1, and nothing archived to keep in step.
-		 * Leave vid.width/vid.conwidth where the caller put them, which
-		 * on a HiDPI backing store is the drawable size rather than
-		 * modelist[] width. */
-		vid_conscale = false;
-		return;
-	}
-
-	w &= ~7; /* make it a multiple of eight */
-	if (w < MIN_WIDTH)
-		w = MIN_WIDTH;
-	else if (w > basew)
-		w = basew;
-
-	h = w * baseh / basew;
-	if (h < MIN_HEIGHT || h > baseh)
-	{
-		vid_conscale = false;
-		VID_StoreConWidth (modewidth);
-		return;
-	}
-	vid.width = vid.conwidth = w;
-	vid.height = vid.conheight = h;
-	VID_RecalcInterfaceSize ();
-	vid_conscale = (w != modewidth);
+	int fs = VID_Fullscreen ();
+	vid_size_t logical = VID_Logical (!fs && !video.browser);
+	vid_console_t plan = hw_window_console (&video, modenum, logical, fs,
+					     vid_config_consize.integer, scr_conscale.value);
+	VID_StoreConWidth (plan.store_width);
+	if (plan.dimensions.width)
+		VID_SetCanvas (plan.dimensions);
 }
 
 /*
@@ -1160,18 +1010,9 @@ on, and now it has scr_conscale.  uhexen2-a5nn.33
 */
 void VID_AutoConScale (void)
 {
-	float	scale;
-
-	if (!vid_initialized || vid_modenum < 0)
-		return;
-
-	scale = (float)WRWidth / 640.0f;
-	if ((float)WRHeight / 480.0f < scale)
-		scale = (float)WRHeight / 480.0f;
-	if (scale < 1.0f)
-		scale = 1.0f;
-
-	Cvar_SetValueQuick (&scr_conscale, scale);
+	float scale = hw_window_autoscale (&video, vid_initialized);
+	if (scale)
+		Cvar_SetValueQuick (&scr_conscale, scale);
 }
 
 /*
@@ -1208,15 +1049,13 @@ static void VID_ConSize_f (cvar_t *var)
 		Cvar_SetValueQuick (&scr_conscale, 0);
 	}
 
-	if (vid_initialized && vid_modenum >= 0)
+	if (vid_initialized && video.current >= 0)
 	{
-		vid.width = vid.conwidth = WRWidth;
-		vid.height = vid.conheight = WRHeight;
-		VID_RecalcInterfaceSize ();
+		VID_SetCanvas (video.drawable);
 		/* The player just said what they want; the "do not re-shrink at
 		 * a bigger mode" guard is about mode changes, not about this. */
-		vid_conscale = true;
-		VID_ConWidth (vid_modenum);
+		video.scaled = true;
+		VID_ConWidth (video.current);
 		vid.recalc_refdef = 1;
 	}
 
@@ -1225,34 +1064,10 @@ static void VID_ConSize_f (cvar_t *var)
 
 void VID_ChangeConsize (int dir)
 {
-	int	w, h;
-
-	switch (dir)
-	{
-	case -1: /* smaller text */
-		w = ((float)vid.conwidth/(float)vid.width + 0.05f) * vid.width; /* use 0.10f increment ?? */
-		w &= ~7; /* make it a multiple of eight */
-		if (w > modelist[vid_modenum].width)
-			w = modelist[vid_modenum].width;
-		break;
-
-	case 1: /* bigger text */
-		w = ((float)vid.conwidth/(float)vid.width - 0.05f) * vid.width;
-		w &= ~7; /* make it a multiple of eight */
-		if (w < MIN_WIDTH)
-			w = MIN_WIDTH;
-		break;
-
-	default:	/* bad key */
+	vid_size_t size = hw_window_step_width (&video, dir, vid.conwidth, vid.width);
+	if (!size.width)
 		return;
-	}
-
-	h = w * modelist[vid_modenum].height / modelist[vid_modenum].width;
-	if (h < MIN_HEIGHT)
-		return;
-	vid.width = vid.conwidth = w;
-	vid.height = vid.conheight = h;
-	VID_RecalcInterfaceSize ();
+	VID_SetCanvas (size);
 	/* The menu's +/- is an explicit width, so it moves the console onto
 	 * vid_config_consize and takes scr_conscale out of the picture.  Leaving
 	 * the multiplier set would win it back at the next mode change and the
@@ -1262,14 +1077,11 @@ void VID_ChangeConsize (int dir)
 	Cvar_SetValueQuick (&vid_config_consize, vid.conwidth);
 	vid_consize_recalc = false;
 	vid.recalc_refdef = 1;
-	if (vid.conwidth != modelist[vid_modenum].width)
-		vid_conscale = true;
-	else	vid_conscale = false;
 }
 
 float VID_ReportConsize(void)
 {
-	return (float)modelist[vid_modenum].width/vid.conwidth;
+	return (float)video.modes[video.current].width / vid.conwidth;
 }
 
 
@@ -1302,31 +1114,11 @@ uhexen2-c01c
 */
 float VID_PixelAspect (void)
 {
-	const SDL_DisplayMode	*dm;
-	float			par;
-
-	if (vid_pixelaspect.value > 0.0f)
-		return vid_pixelaspect.value;
-
-	if (modestate != MS_FULLDIB || !window)
-		return 1.0f;
-
-	if (WRWidth <= 0 || WRHeight <= 0)
-		return 1.0f;
-
-	dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-	if (!dm || dm->w <= 0 || dm->h <= 0)
-		return 1.0f;
-
-	par = (((float)dm->w / (float)dm->h) /
-	       ((float)WRWidth / (float)WRHeight));
-
-	/* Anything outside this is a mode/desktop pair we have misread rather
-	 * than a real display; square is the safer answer than a wrong FOV. */
-	if (par < 0.25f || par > 4.0f)
-		return 1.0f;
-
-	return par;
+	const SDL_DisplayMode *dm = NULL;
+	if (vid_pixelaspect.value <= 0 && modestate == MS_FULLDIB && window)
+		dm = SDL_GetDesktopDisplayMode (SDL_GetPrimaryDisplay ());
+	return hw_window_aspect (&video, vid_pixelaspect.value,
+				 dm ? (vid_size_t){dm->w, dm->h} : (vid_size_t){0});
 }
 
 
@@ -1360,10 +1152,10 @@ pending anything.
 */
 static void VID_Changed_f (cvar_t *var)
 {
-	if (vid_internal_change || in_mode_set)
-		return;
-	vid_changed = true;
-	if (vid_initialized && !vid_locked)
+	int action = hw_window_changed (vid_internal_change, in_mode_set, vid_initialized, vid_locked);
+	if (action)
+		vid_changed = true;
+	if (action == 2)
 		Con_Printf ("%s %s will be applied after a vid_restart\n",
 			    var->name, var->string);
 }
@@ -1404,23 +1196,21 @@ static void VID_MirrorFullscreen_f (cvar_t *var)
 {
 	qboolean	saved = vid_internal_change;
 
+	vid_mirror_t m = hw_window_mirror (var == &vid_config_fscr, vid_config_fscr.integer,
+					   vid_fullscreen.integer, vid_desktopfullscreen.integer);
 	vid_internal_change = true;
-	if (var == &vid_config_fscr)
+	if (m.fullscreen >= 0)
 	{
-		Cvar_SetQuick (&vid_fullscreen, vid_config_fscr.integer ? "1" : "0");
-		/* Only a fullscreen mode says anything about which kind; staying
-		 * windowed leaves the preference where the player left it. */
-		if (vid_config_fscr.integer)
-			Cvar_SetQuick (&vid_desktopfullscreen,
-				       (vid_config_fscr.integer == 1) ? "1" : "0");
+		Cvar_SetQuick (&vid_fullscreen, m.fullscreen ? "1" : "0");
+		/* Its synchronous mirror can rewrite the legacy value before
+		 * the desktop preference is propagated. */
+		m = hw_window_mirror (1, vid_config_fscr.integer, vid_fullscreen.integer,
+				      vid_desktopfullscreen.integer);
 	}
-	else
-	{
-		int	fscr = 0;
-		if (vid_fullscreen.integer)
-			fscr = vid_desktopfullscreen.integer ? 1 : 2;
-		Cvar_SetValueQuick (&vid_config_fscr, fscr);
-	}
+	if (m.desktop >= 0)
+		Cvar_SetQuick (&vid_desktopfullscreen, m.desktop ? "1" : "0");
+	if (m.config >= 0)
+		Cvar_SetValueQuick (&vid_config_fscr, m.config);
 	vid_internal_change = saved;
 
 	VID_Changed_f (var);
@@ -1455,109 +1245,14 @@ static void VID_ModeCvar_f (cvar_t *var)
 {
 	qboolean	saved;
 
-	if (!nummodes || !modelist || var->integer < 0 || var->integer >= *nummodes)
+	if (!hw_window_mode_valid (&video, var->integer))
 		return;
 
 	saved = vid_internal_change;
 	vid_internal_change = true;
-	Cvar_SetValueQuick (&vid_width, modelist[var->integer].width);
-	Cvar_SetValueQuick (&vid_height, modelist[var->integer].height);
+	Cvar_SetValueQuick (&vid_width, video.modes[var->integer].width);
+	Cvar_SetValueQuick (&vid_height, video.modes[var->integer].height);
 	vid_internal_change = saved;
-}
-
-/*
-=================
-VID_ModeForSize
-
-Index of the mode-list entry at this size, or -1.
-
-A size the display never advertised is accepted anyway if it fits inside the
-largest one that was, which is how -width/-height has always behaved: an
-ultrawide or a letterboxed window is a legitimate thing to ask for and no
-driver enumerates one.  ONE slot is reserved for that and reused, because
-unlike the command line, `vid_width N; vid_restart` can be typed again with a
-different N all evening, and appending each time would walk off the end of the
-list -- fmodelist has exactly one entry of slack past MAX_MODE_LIST.
-=================
-*/
-static int VID_ModeForSize (int width, int height)
-{
-	int	i, limit;
-
-	if (!nummodes || !modelist)
-		return -1;
-
-	for (i = 0; i < *nummodes; i++)
-	{
-		if (modelist[i].width == width && modelist[i].height == height)
-			return i;
-	}
-
-	if (width < MIN_WIDTH || height < MIN_HEIGHT)
-		return -1;
-	if ((width > vid_maxwidth || height > vid_maxheight) && !COM_CheckParm("-force"))
-		return -1;
-
-	limit = (modelist == fmodelist) ? MAX_MODE_LIST : (int)MAX_STDMODES;
-	i = (vid_usermode >= 0) ? vid_usermode : *nummodes;
-	if (i > limit)
-		return -1;
-
-	modelist[i].width = width;
-	modelist[i].height = height;
-	modelist[i].halfscreen = 0;
-	modelist[i].fullscreen = 1;
-	modelist[i].bpp = 32;
-	q_snprintf (modelist[i].modedesc, MAX_DESC, "%d x %d (user mode)", width, height);
-	if (vid_usermode < 0)
-	{
-		vid_usermode = i;
-		(*nummodes)++;
-	}
-
-	return i;
-}
-
-/*
-=================
-VID_RequestSize
-VID_WriteSizeCvars
-
-vid_width / vid_height (vid_config_glx / gly) are the windowed request, and
-the size an exclusive fullscreen asks the display for.  A fullscreen window's
-drawable is the desktop (borderless, or exclusive with no matching display
-mode), so writing the drawable back while fullscreen put the desktop size into
-the request: the next `vid_fullscreen 0; vid_restart`, and config.cfg, then
-came back desktop-sized rather than at the windowed size (GitHub #645).  So
-the drawable is adopted only while windowed, where it is what the window got;
-fullscreen keeps the running mode's size.
-=================
-*/
-static void VID_RequestSize (qboolean fullscreen, int drawable_w, int drawable_h,
-			     int mode_w, int mode_h, int *out_w, int *out_h)
-{
-	if (fullscreen)
-	{
-		*out_w = mode_w;
-		*out_h = mode_h;
-	}
-	else
-	{
-		*out_w = drawable_w;
-		*out_h = drawable_h;
-	}
-}
-
-static void VID_WriteSizeCvars (void)
-{
-	int	w, h;
-
-	VID_RequestSize ((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0,
-			 vid_adopted_w, vid_adopted_h,
-			 modelist[vid_modenum].width, modelist[vid_modenum].height,
-			 &w, &h);
-	Cvar_SetValueQuick (&vid_config_glx, w);
-	Cvar_SetValueQuick (&vid_config_gly, h);
 }
 
 /*
@@ -1573,26 +1268,15 @@ static void VID_SyncCvars (void)
 {
 	qboolean	saved = vid_internal_change;
 
-	if (!window || vid_modenum < 0)
+	vid_update_t update = hw_window_sync (&video, window != NULL, VID_Fullscreen (),
+					      window ? VID_RefreshRate () : 0);
+	if (!update.changed)
 		return;
-
 	vid_internal_change = true;
-	VID_WriteSizeCvars ();
-	/* Written as vid_fullscreen rather than vid_config_fscr so the mirror
-	 * decides borderless-vs-exclusive from the stored preference: whether we
-	 * are fullscreen is a fact about the window, but which KIND to use next
-	 * time is the player's, and upstream's VID_SyncCvars leaves it alone for
-	 * the same reason.  vid_fsaa is left alone too -- nothing here has
-	 * changed the sample count, only queued one for the next restart. */
-	Cvar_SetQuick (&vid_fullscreen,
-		       (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? "1" : "0");
-	{
-		const SDL_DisplayMode *dm =
-			SDL_GetCurrentDisplayMode (SDL_GetDisplayForWindow (window));
-		if (dm && dm->refresh_rate > 0.0f)
-			Cvar_SetValueQuick (&vid_refreshrate,
-					    (float)(int)(dm->refresh_rate + 0.5f));
-	}
+	VID_WriteSizeCvars (update.request);
+	Cvar_SetQuick (&vid_fullscreen, update.fullscreen ? "1" : "0");
+	if (update.refresh >= 0)
+		Cvar_SetValueQuick (&vid_refreshrate, update.refresh);
 	vid_internal_change = saved;
 
 	vid_changed = false;
@@ -1626,303 +1310,141 @@ static void VID_Unlock_f (void)
 	Cvar_UnlockVar ("r_renderer");
 }
 
-/* Apply vsync setting, falling back from adaptive to normal if needed */
-static void VID_ApplyVSync (void)
+static int VID_GPUActive (void)
 {
 #ifdef USE_SDL_GPU
-	if (R_GPU())
-	{
-		RG_SetVSync (vid_vsync.integer);
-		return;
-	}
+	return R_GPU ();
+#else
+	return 0;
 #endif
-	if (!SDL_GL_SetSwapInterval(vid_vsync.integer))
+}
+
+static void VID_ApplyVSync (void)
+{
+	int gpu = VID_GPUActive (), success = 1;
+#ifdef USE_SDL_GPU
+	if (gpu)
+		RG_SetVSync (vid_vsync.integer);
+	else
+#endif
+		success = SDL_GL_SetSwapInterval (vid_vsync.integer);
+	if (hw_window_vsync (vid_vsync.integer, gpu, success))
 	{
-		if (vid_vsync.integer == -1)
-		{
-			Con_Printf ("Adaptive vsync not supported, falling back to vsync on\n");
-			Cvar_SetQuick(&vid_vsync, "1");
-			SDL_GL_SetSwapInterval(1);
-		}
+		Con_Printf ("Adaptive vsync not supported, falling back to vsync on\n");
+		Cvar_SetQuick (&vid_vsync, "1");
+		SDL_GL_SetSwapInterval (1);
 	}
-}
-
-static float VID_RefreshDelta (float have, float want)
-{
-	float	d = have - want;
-	return (d < 0.0f) ? -d : d;
-}
-
-static const char *VID_DriverName (void)
-{
-	const char *driver = SDL_GetCurrentVideoDriver ();
-
-	if (!driver) return "(unknown)";
-	if (!strcmp (driver, "wayland")) return "Wayland";
-	if (!strcmp (driver, "x11")) return "X11";
-	if (!strcmp (driver, "windows")) return "Windows";
-	if (!strcmp (driver, "cocoa")) return "Cocoa";
-	if (!strcmp (driver, "kmsdrm")) return "KMSDRM";
-	return driver;
 }
 
 static void VID_ReportRequest (int modenum)
 {
-	const vmode_t *mode = &modelist[modenum];
-	Con_Diagf (GL, "Requested video mode: %dx%d, %d-bit (mode %d)\n",
-		   mode->width, mode->height, mode->bpp, modenum);
+	vid_size_t mode = video.modes[modenum];
+	Con_Diagf (GL, "Requested video mode: %dx%d, 32-bit (mode %d)\n",
+		   mode.width, mode.height, modenum);
 }
 
-/* vid_config_fscr applied to the window, for modelist[modenum]: 2 the
- * exclusive mode of that size (borderless where the display has none), 1
- * borderless at the desktop size, 0 windowed.  VID_SetMode's, on a window
- * it has just made, and vid_restart's under -gpu, on the window SDL_GPU
- * already claimed (#340), which may be fullscreen from before: 0 leaves it. */
 static void VID_ApplyFullscreen (int modenum)
 {
-	SDL_DisplayID	display_id;
-
-	/* SDL's offscreen driver has no display to fill, and its EGL surface
-	 * keeps the size it was created at while a fullscreen switch still
-	 * reports the "desktop" size (1024x768): the frame then drew into a
-	 * 640x480 corner of what the engine believed was 1024x768, and
-	 * `screenshot` read back the whole of it, garbage included.  Headless
-	 * runs stay windowed.  GitHub #401. */
-#ifdef __EMSCRIPTEN__
-	/* In the browser the page owns the canvas: its size, through
-	 * Hexenwail_ResizeCanvas, and fullscreen, on the stage element that also
-	 * carries the touch controls.  SDL3's Emscripten backend implements a
-	 * fullscreen window as "fill document" -- it moves the canvas to <body>,
-	 * fixes it over the whole window and hides every other element -- which
-	 * took the page's bar and drawer away for as long as the game ran. */
-	if (vid_config_fscr.integer != 0)
+	int count = 0, best;
+	vid_size_t mode = video.modes[modenum];
+	switch (hw_window_fullscreen (&video, vid_config_fscr.integer, VID_Fullscreen ()))
 	{
+	case VID_FS_IGNORE: return;
+	case VID_FS_BROWSER:
 		Con_Diagf (GL, "Fullscreen is controlled by the browser.\n");
-	}
-	else
-#endif
-	if (vid_config_fscr.integer != 0 && SDL_GetCurrentVideoDriver () &&
-	    !strcmp (SDL_GetCurrentVideoDriver (), "offscreen"))
-	{
+		return;
+	case VID_FS_OFFSCREEN:
 		Con_Diagf (GL, "Offscreen video uses a windowed surface.\n");
-	}
-	// Handle fullscreen modes after window creation
-	else if (vid_config_fscr.integer == 2)
-	{
-		// Exclusive fullscreen: find matching SDL display mode
-		display_id = SDL_GetDisplayForWindow(window);
-		{
-			int num_modes = 0;
-			SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(display_id, &num_modes);
-			SDL_DisplayMode *best = NULL;
-			if (modes)
-			{
-				int j;
-				/* SDL lists modes highest-refresh-first, so the first
-				 * match is already the best one when the player has
-				 * expressed no preference.  vid_refreshrate > 0 asks
-				 * for a specific rate: take the nearest advertised,
-				 * because an exact-match requirement would silently
-				 * drop the whole request to borderless on a panel
-				 * reporting 59.94 for what its box calls 60. */
-				float want = vid_refreshrate.value;
-				for (j = 0; j < num_modes; j++)
-				{
-					if (modes[j]->w != modelist[modenum].width ||
-					    modes[j]->h != modelist[modenum].height)
-						continue;
-					if (!best)
-					{
-						best = modes[j];
-						if (want <= 0.0f)
-							break;
-						continue;
-					}
-					if (VID_RefreshDelta(modes[j]->refresh_rate, want) <
-					    VID_RefreshDelta(best->refresh_rate, want))
-						best = modes[j];
-				}
-			}
-			if (!best || !SDL_SetWindowFullscreenMode (window, best))
-			{
-				Con_SafePrintf ("WARNING: Exclusive fullscreen at %dx%d is unavailable. Trying borderless fullscreen.\n",
-						modelist[modenum].width, modelist[modenum].height);
-				SDL_SetWindowFullscreenMode (window, NULL);
-			}
-			SDL_free (modes);
-		}
-		if (!SDL_SetWindowFullscreen (window, true))
-			Con_SafePrintf ("WARNING: Could not enter fullscreen: %s\n", SDL_GetError ());
-		SDL_SyncWindow(window);
-	}
-	else if (vid_config_fscr.integer == 1)
-	{
-		// Borderless fullscreen: desktop resolution
-		SDL_SetWindowFullscreenMode(window, NULL);
-		if (!SDL_SetWindowFullscreen (window, true))
-			Con_SafePrintf ("WARNING: Could not enter fullscreen: %s\n", SDL_GetError ());
-		SDL_SyncWindow(window);
-	}
-	else if (vid_config_fscr.integer == 0 && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
-	{
+		return;
+	case VID_FS_LEAVE:
 		if (!SDL_SetWindowFullscreen (window, false))
 			Con_SafePrintf ("WARNING: Could not leave fullscreen: %s\n", SDL_GetError ());
-		SDL_SyncWindow(window);
+		SDL_SyncWindow (window);
+		return;
+	case VID_FS_EXCLUSIVE:
+		display_modes = SDL_GetFullscreenDisplayModes (SDL_GetDisplayForWindow (window), &count);
+		best = hw_window_best (mode, vid_refreshrate.value, display_modes ? count : 0, VID_ReadDisplay);
+		if (best < 0 || !SDL_SetWindowFullscreenMode (window, display_modes[best]))
+		{
+			Con_SafePrintf ("WARNING: Exclusive fullscreen at %dx%d is unavailable. Trying borderless fullscreen.\n",
+					mode.width, mode.height);
+			SDL_SetWindowFullscreenMode (window, NULL);
+		}
+		SDL_free (display_modes);
+		break;
+	case VID_FS_DESKTOP:
+		SDL_SetWindowFullscreenMode (window, NULL);
+		break;
 	}
+	if (!SDL_SetWindowFullscreen (window, true))
+		Con_SafePrintf ("WARNING: Could not enter fullscreen: %s\n", SDL_GetError ());
+	SDL_SyncWindow (window);
 }
 
-/* What the window came out as, adopted: the drawable's pixel size (SDL3
- * HiDPI: not the logical size), the mode, fullscreen or not, the refresh
- * rate, vid.* and the console width.  After VID_SetMode makes a window, and
- * after vid_restart changes one under -gpu (#340). */
 static void VID_AdoptWindowSize (int modenum)
 {
-	int	drawable_w, drawable_h, is_fullscreen;
-	float	scale;
-	char	scaling[32] = "";
-
-	is_fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
-
-	/* Use drawable pixel size for rendering dimensions.
-	 * SDL3 HiDPI: logical size can differ from actual framebuffer size. */
-	SDL_GetWindowSizeInPixels(window, &drawable_w, &drawable_h);
-	WRWidth = vid_adopted_w = drawable_w;
-	WRHeight = vid_adopted_h = drawable_h;
-
-	/* Borderless uses the desktop size by design. For a window compare
-	 * window coordinates, not the larger HiDPI framebuffer, to the request. */
-	if (!is_fullscreen && !vid_config_fscr.integer)
-	{
-		int w, h;
-		if (SDL_GetWindowSize (window, &w, &h) &&
-		    (w != modelist[modenum].width || h != modelist[modenum].height))
-			Con_SafePrintf ("WARNING: Requested window size %dx%d is unavailable. Using %dx%d.\n",
-					modelist[modenum].width, modelist[modenum].height, w, h);
-	}
-	scale = SDL_GetWindowDisplayScale (window);
+	int fs = VID_Fullscreen ();
+	vid_size_t logical = VID_Logical (!fs);
+	vid_size_t mode = video.modes[modenum];
+	vid_update_t update = hw_window_adopt (&video, modenum, fs, vid_config_fscr.integer,
+					       VID_Drawable (), logical, VID_RefreshRate ());
+	float scale = SDL_GetWindowDisplayScale (window);
+	char scaling[32] = "";
+	if (update.warn)
+		Con_SafePrintf ("WARNING: Requested window size %dx%d is unavailable. Using %dx%d.\n",
+				mode.width, mode.height, logical.width, logical.height);
 	if (scale > 0)
 		q_snprintf (scaling, sizeof(scaling), "%.0f%% scaling, ", 100.0 * scale);
-
-	// set vid_modenum properly and adjust other vars
-	vid_modenum = modenum;
-	modestate = (is_fullscreen) ? MS_FULLDIB : MS_WINDOWED;
-	VID_WriteSizeCvars ();
-	if (!is_fullscreen && vid_config_fscr.integer != 0)
-		Cvar_SetValueQuick (&vid_config_fscr, 0);
-	/* Report the rate we ended up on, not the one that was asked for.  The
-	 * mode list carries no refresh rate, so SDL is the only source. */
-	{
-		const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode (SDL_GetDisplayForWindow (window));
-		if (dm && dm->refresh_rate > 0.0f)
-			Cvar_SetValueQuick (&vid_refreshrate, (float)(int)(dm->refresh_rate + 0.5f));
-	}
-	vid.width = vid.conwidth = WRWidth;
-	vid.height = vid.conheight = WRHeight;
-	VID_RecalcInterfaceSize ();
-
-	// setup the effective console width
-	VID_ConWidth(modenum);
-	Con_Infof (GL, "\nVideo: %dx%d, %s%s\n", WRWidth, WRHeight, scaling, VID_DriverName ());
-}
-
-/*
-================
-VID_SaveResize
-
-vid_saveresize 1: a window the player dragged to a new size comes back at it
-after a restart.  Ironwail writes vid_width/vid_height from GL_BeginRendering;
-so do we, and also point the mode at the new size, because our Display menu
-shows the running mode by index where Ironwail's reads the cvars -- otherwise
-it would name the size the window had before the drag.  Windowed only: a
-fullscreen drawable is the desktop, and writing it back is #645 again.  #1270
-================
-*/
-static void VID_SaveResize (void)
-{
-	qboolean	saved;
-	int		m;
-
-	if (!vid_saveresize.integer || (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
-		return;
-	vid_adopted_w = WRWidth;
-	vid_adopted_h = WRHeight;
-	saved = vid_internal_change;
-	vid_internal_change = true;	/* nothing is pending a vid_restart */
-	m = VID_ModeForSize (WRWidth, WRHeight);
-	if (m >= 0)
-	{
-		vid_modenum = m;
-		Cvar_SetValueQuick (&vid_mode, m);
-	}
-	Cvar_SetValueQuick (&vid_config_glx, WRWidth);
-	Cvar_SetValueQuick (&vid_config_gly, WRHeight);
-	vid_internal_change = saved;
-}
-
-/*
-================
-VID_AdoptFullscreen
-
-Whether the window is fullscreen, re-read after the fact into modestate and
-vid_fullscreen, as Ironwail's VID_SyncCvars reads it from the window flags.
-Under Wayland the compositor applies fullscreen after VID_SetMode's
-SDL_SyncWindow can have returned, so VID_AdoptWindowSize saw a window and took
-it for SDL declining fullscreen: a -fullscreen start then saved
-vid_fullscreen "0".  SDL3 updates the flag with ENTER_FULLSCREEN /
-LEAVE_FULLSCREEN, which in_sdl.c turns into vid.resized.  Written as
-vid_fullscreen, not vid_config_fscr, so borderless-vs-exclusive comes from
-vid_desktopfullscreen, the player's preference.  #1279
-================
-*/
-static void VID_AdoptFullscreen (void)
-{
-	qboolean	fs = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
-	qboolean	saved;
-
 	modestate = fs ? MS_FULLDIB : MS_WINDOWED;
-	if ((vid_config_fscr.integer != 0) == fs)
+	VID_WriteSizeCvars (update.request);
+	if (update.fullscreen >= 0)
+		Cvar_SetValueQuick (&vid_config_fscr, update.fullscreen);
+	if (update.refresh >= 0)
+		Cvar_SetValueQuick (&vid_refreshrate, update.refresh);
+	VID_SetCanvas (video.drawable);
+	VID_ConWidth (modenum);
+	Con_Infof (GL, "\nVideo: %dx%d, %s%s\n", video.drawable.width, video.drawable.height,
+		   scaling, hw_window_driver (SDL_GetCurrentVideoDriver ()));
+}
+
+static void VID_AdoptFullscreen (int fs, int write)
+{
+	qboolean saved = vid_internal_change;
+	modestate = fs ? MS_FULLDIB : MS_WINDOWED;
+	if (write < 0)
 		return;
 	Con_DPrintf ("Window %s fullscreen\n", fs ? "entered" : "left");
-	saved = vid_internal_change;
-	vid_internal_change = true;	/* what is running, not a pending request */
-	Cvar_SetQuick (&vid_fullscreen, fs ? "1" : "0");
+	vid_internal_change = true;
+	Cvar_SetQuick (&vid_fullscreen, write ? "1" : "0");
 	vid_internal_change = saved;
 }
 
-/*
-================
-VID_AdoptResize
-
-The window's pixel size, adopted after the fact: what VID_AdoptWindowSize does
-at mode set, less the mode cvars, which stay the player's request unless
-vid_saveresize is set (VID_SaveResize).  Ironwail's GL_BeginRendering does the
-same with vid.resized.  Under Wayland at a fractional scale the size adopted at
-mode set was the windowed request times the scale (2113x1320 for 1920x1200 at
-110%), and nothing re-read it, so GL drew that into the smaller fullscreen
-surface and lost the top and right of the frame.  #1258
-================
-*/
 static void VID_AdoptResize (void)
 {
-	int	dw = 0, dh = 0;
-
+	int fs = VID_Fullscreen ();
+	vid_size_t old = video.drawable;
+	vid_update_t update;
 	vid.resized = false;
-	if (!window || vid_modenum < 0 || in_mode_set)
+	update = hw_window_resize (&video, window != NULL, in_mode_set, fs, vid_config_fscr.integer,
+				   vid_saveresize.integer, VID_Drawable (), 0);
+	if (update.changed < 0)
 		return;
-	VID_AdoptFullscreen ();
-	SDL_GetWindowSizeInPixels (window, &dw, &dh);
-	if (dw <= 0 || dh <= 0)
-		return;		/* minimised */
-	if (dw == WRWidth && dh == WRHeight)
+	VID_AdoptFullscreen (fs, update.fullscreen);
+	if (!update.changed)
 		return;
-	Con_DPrintf ("Window resized: %dx%d -> %dx%d\n", WRWidth, WRHeight, dw, dh);
-	WRWidth = dw;
-	WRHeight = dh;
-	vid.width = vid.conwidth = WRWidth;
-	vid.height = vid.conheight = WRHeight;
-	VID_RecalcInterfaceSize ();
-	VID_SaveResize ();	/* first: it can move the mode the console tracks */
-	VID_ConWidth (vid_modenum);
+	Con_DPrintf ("Window resized: %dx%d -> %dx%d\n", old.width, old.height,
+		     video.drawable.width, video.drawable.height);
+	VID_SetCanvas (video.drawable);
+	if (update.request.width)
+	{
+		qboolean saved = vid_internal_change;
+		vid_internal_change = true;
+		if (update.mode >= 0)
+			Cvar_SetValueQuick (&vid_mode, update.mode);
+		VID_WriteSizeCvars (update.request);
+		vid_internal_change = saved;
+	}
+	VID_ConWidth (video.current);
 	vid.recalc_refdef = 1;
 }
 
@@ -1966,190 +1488,104 @@ static const char *VID_GLUnusable (char *why, size_t size)
 	return why;
 }
 
-/* GL stands aside for SDL_GPU only at startup, only when SDL_GPU has not
- * been tried yet, and never under -gllibrary, which asked for GL by name. */
-static qboolean VID_GLFallbackAllowed (void)
-{
-	return !vid_initialized && !vid_gpu_tried && gl_library == NULL;
-}
 #endif
 
-static qboolean VID_SetMode (int modenum)
+static void VID_SetMode (int modenum)
 {
+	vid_size_t mode = video.modes[modenum];
+	vid_backend_result_t result;
+
 	in_mode_set = true;
-
-	// setup the attributes — always 32bpp RGBA8 + D24S8
-	SDL_GL_SetAttribute( SDL_GL_RED_SIZE, 8 );
-	SDL_GL_SetAttribute( SDL_GL_GREEN_SIZE, 8 );
-	SDL_GL_SetAttribute( SDL_GL_BLUE_SIZE, 8 );
-	SDL_GL_SetAttribute( SDL_GL_ALPHA_SIZE, 8 );
-	SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, 24 );
-	SDL_GL_SetAttribute( SDL_GL_STENCIL_SIZE, 8 );
-	SDL_GL_SetAttribute( SDL_GL_DOUBLEBUFFER, 1 );
-
-#ifdef USE_GLES
-	/* WebGL2 = OpenGL ES 3.0 */
-	SDL_GL_SetAttribute( SDL_GL_CONTEXT_MAJOR_VERSION, 3 );
-	SDL_GL_SetAttribute( SDL_GL_CONTEXT_MINOR_VERSION, 0 );
-	SDL_GL_SetAttribute( SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES );
-#else
-	/* request OpenGL 4.3 compatibility profile — still have some
-	 * legacy GL state/enum usage that doesn't work in core profile */
-	SDL_GL_SetAttribute( SDL_GL_CONTEXT_MAJOR_VERSION, 4 );
-	SDL_GL_SetAttribute( SDL_GL_CONTEXT_MINOR_VERSION, 3 );
-	SDL_GL_SetAttribute( SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY );
-#endif
-
-	/* Window MSAA is intentionally NOT requested: a multisampled default
-	 * framebuffer mis-rendered translucent surfaces (the "glass" screen-door,
-	 * uhexen2-zroc).  This says nothing about vid_config_fsaa -- the world
-	 * renders into the scene FBO, and PP_CreateFBO allocates that one
-	 * multisampled from the cvar, resolving OIT per-sample.  Do NOT copy this
-	 * 0 back into vid_config_fsaa; that was uhexen2-eh1c. */
-	multisample = 0;
-
-	VID_ReportRequest (modenum);
-
-	// SDL3: SDL_CreateWindow no longer takes x,y position params
+	backend.initialized = vid_initialized;
+	backend.borderless = vid_borderless.integer;
+	backend.fullscreen = vid_config_fscr.integer;
+	backend.x = vid_window_x.integer;
+	backend.y = vid_window_y.integer;
+	do
 	{
-		Uint32 wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+		vid_create_t plan = hw_window_create (&video, &backend);
+		SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
+		int success, refused = 0;
+		SDL_GL_SetAttribute (SDL_GL_RED_SIZE, 8);
+		SDL_GL_SetAttribute (SDL_GL_GREEN_SIZE, 8);
+		SDL_GL_SetAttribute (SDL_GL_BLUE_SIZE, 8);
+		SDL_GL_SetAttribute (SDL_GL_ALPHA_SIZE, 8);
+		SDL_GL_SetAttribute (SDL_GL_DEPTH_SIZE, 24);
+		SDL_GL_SetAttribute (SDL_GL_STENCIL_SIZE, 8);
+		SDL_GL_SetAttribute (SDL_GL_DOUBLEBUFFER, 1);
+		SDL_GL_SetAttribute (SDL_GL_CONTEXT_MAJOR_VERSION, plan.major);
+		SDL_GL_SetAttribute (SDL_GL_CONTEXT_MINOR_VERSION, plan.minor);
+		SDL_GL_SetAttribute (SDL_GL_CONTEXT_PROFILE_MASK, backend.gles ?
+				    SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+		VID_ReportRequest (modenum);
+		if (plan.opengl) flags |= SDL_WINDOW_OPENGL;
+		if (plan.borderless) flags |= SDL_WINDOW_BORDERLESS;
+		if (plan.resizable) flags |= SDL_WINDOW_RESIZABLE;
+		window = SDL_CreateWindow ("", mode.width, mode.height, flags);
+		if (!window)
+			Sys_Error ("Couldn't set video mode: %s", SDL_GetError ());
+		if (plan.resizable)
+			SDL_SetWindowMinimumSize (window, plan.minimum.width, plan.minimum.height);
+		SDL_SetWindowPosition (window, plan.center ? (int)SDL_WINDOWPOS_CENTERED : backend.x,
+				       plan.center ? (int)SDL_WINDOWPOS_CENTERED : backend.y);
+		VID_ApplyFullscreen (modenum);
 #ifdef USE_SDL_GPU
-		/* SDL_ClaimWindowForGPUDevice wants a window no GL owns. */
-		if (vid_gpu_try)
-			wflags &= ~SDL_WINDOW_OPENGL;
-#endif
-		if (vid_borderless.integer && vid_config_fscr.integer == 0)
-			wflags |= SDL_WINDOW_BORDERLESS;
-#ifndef __EMSCRIPTEN__
-		/* Ironwail's, fullscreen or not, so a window alt-entered back out of
-		 * fullscreen can still be dragged.  Not in the browser: SDL would size
-		 * a resizable canvas to the page itself, and Hexenwail_ResizeCanvas
-		 * owns that. */
-		wflags |= SDL_WINDOW_RESIZABLE;
-#endif
-		window = SDL_CreateWindow("",
-					  modelist[modenum].width, modelist[modenum].height,
-					  wflags);
-	}
-
-	if (!window)
-	{
-		if (!multisample)
-			Sys_Error ("Couldn't set video mode: %s", SDL_GetError());
+		if (!plan.opengl)
+			success = RG_CreateDevice (window, vid_vsync.integer);
 		else
+#endif
 		{
-			Uint32 rflags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-#ifndef __EMSCRIPTEN__
-			rflags |= SDL_WINDOW_RESIZABLE;
-#endif
-
-			Con_SafePrintf ("multisample window failed\n");
-			multisample = 0;
-			SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
-			SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, multisample);
+			glcontext = SDL_GL_CreateContext (window);
+			success = glcontext != NULL;
 #ifdef USE_SDL_GPU
-			if (vid_gpu_try)	/* as above: a window no GL owns */
-				rflags &= ~SDL_WINDOW_OPENGL;
+			if (plan.probe)
+				VID_GLUnusable (vid_gl_refused, sizeof(vid_gl_refused));
 #endif
-			window = SDL_CreateWindow("",
-						  modelist[modenum].width, modelist[modenum].height, rflags);
-			if (!window)
-				Sys_Error ("Couldn't set video mode: %s", SDL_GetError());
 		}
-	}
-
-#ifndef __EMSCRIPTEN__
-	/* Ironwail's floor, so a drag cannot collapse the 2D canvases. */
-	SDL_SetWindowMinimumSize (window, 320, 240);
-#endif
-
-	// Restore saved window position, or center on first run
-	if (vid_config_fscr.integer == 0 && vid_window_x.integer >= 0 && vid_window_y.integer >= 0)
-		SDL_SetWindowPosition(window, vid_window_x.integer, vid_window_y.integer);
-	else
-		SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
-
-	VID_ApplyFullscreen (modenum);
-
 #ifdef USE_SDL_GPU
-	if (vid_gpu_try)
-	{
-		vid_gpu_try = false;	/* one attempt per process: restart-only (#340) */
-		vid_gpu_tried = true;
-		if (!RG_CreateDevice(window, vid_vsync.integer))
+		refused = vid_gl_refused[0] != 0;
+#endif
+		result = hw_window_backend (&backend, success, refused);
+		switch (result)
 		{
-#ifdef RG_ONLY
-			/* macOS has no GL renderer to fall back to (CMakeLists.txt's
-			 * APPLE arm): the console above says why the device would not
-			 * start. */
+		case VID_NO_GL:
+			SDL_DestroyWindow (window);
+			window = NULL;
+			Sys_Error ("Couldn't create gl context: %s", SDL_GetError ());
+#ifdef USE_SDL_GPU
+		case VID_NO_GPU:
 			Sys_Error ("SDL_GPU (Metal) could not start, and this build has no other renderer; "
 				   "the console log says why");
-#endif
-			/* GL already failed: going back to it would only loop. */
-			if (vid_gl_refused[0])
-				Sys_Error ("OpenGL could not start: %s.\n"
-					   "SDL_GPU could not start either; the log says why.\n"
-					   "Check your graphics driver.\n"
-					   "Include qconsole.log (-condebug) in your report.",
-					   vid_gl_refused);
-			/* Not fatal: the GL renderer is the shipping one, so a box
-			 * without a usable SDL_GPU device still plays. */
-			Con_SafePrintf ("SDL_GPU unavailable, falling back to OpenGL\n");
-			SDL_DestroyWindow(window);
+		case VID_NEITHER:
+			Sys_Error ("OpenGL could not start: %s.\n"
+				   "SDL_GPU could not start either; the log says why.\n"
+				   "Check your graphics driver.\n"
+				   "Include qconsole.log (-condebug) in your report.", vid_gl_refused);
+		case VID_TRY_GPU:
+			Con_SafePrintf ("OpenGL cannot start: %s; trying SDL_GPU\n", vid_gl_refused);
+			if (glcontext)
+				SDL_GL_DestroyContext (glcontext);
+			glcontext = NULL;
+			SDL_DestroyWindow (window);
 			window = NULL;
-#ifdef GL_DLSYM
-			if (!GL_OpenLibrary(gl_library))
-				Sys_Error ("Unable to load GL library %s", (gl_library != NULL) ? gl_library : SDL_GetError());
+			break;
+		case VID_TRY_GL:
+			Con_SafePrintf ("SDL_GPU unavailable, falling back to OpenGL\n");
+			SDL_DestroyWindow (window);
+			window = NULL;
+			if (!GL_OpenLibrary (gl_library))
+				Sys_Error ("Unable to load GL library %s", gl_library ? gl_library : SDL_GetError ());
+			break;
 #endif
-			in_mode_set = false;
-			return VID_SetMode (modenum);
+		default: break;
 		}
-	}
-	if (!R_GPU())
-#endif
-	{
-	glcontext = SDL_GL_CreateContext(window);
-#ifdef USE_SDL_GPU
-	if (VID_GLFallbackAllowed () && VID_GLUnusable (vid_gl_refused, sizeof(vid_gl_refused)))
-	{
-		/* The game still starts where SDL_GPU can draw it (#833). */
-		Con_SafePrintf ("OpenGL cannot start: %s; trying SDL_GPU\n", vid_gl_refused);
-		if (glcontext)
-			SDL_GL_DestroyContext (glcontext);
-		glcontext = NULL;
-		SDL_DestroyWindow (window);
-		window = NULL;
-		vid_gpu_try = true;
-		in_mode_set = false;
-		return VID_SetMode (modenum);
-	}
-#endif
-	if (!glcontext)
-	{
-		SDL_DestroyWindow(window);
-		window = NULL;
-		Sys_Error ("Couldn't create gl context: %s", SDL_GetError());
-	}
-	}
-
-	VID_SetIcon();
+	} while (result != VID_BACKEND_READY);
+	VID_SetIcon ();
 	VID_SetWindowTitle (NULL);
-
-	VID_ApplyVSync();
-
+	VID_ApplyVSync ();
 	VID_AdoptWindowSize (modenum);
-
-	if (multisample)
-	{
-		SDL_GL_GetAttribute(SDL_GL_MULTISAMPLESAMPLES, &multisample);
-		Con_Diagf (GL, "Window MSAA samples: %d\n", multisample);
-	}
-
 	IN_HideMouse ();
-
 	in_mode_set = false;
-
-	return true;
 }
 
 
@@ -2588,7 +2024,7 @@ static void GL_Init (void)
 #endif
 	Con_Diagf (GL, "GLSL: %s\n", GL_ContextString (GL_SHADING_LANGUAGE_VERSION));
 	Con_Diagf (GL, "Drawable: %dx%d, logical video: %dx%d\n",
-		   WRWidth, WRHeight, vid.width, vid.height);
+		   video.drawable.width, video.drawable.height, vid.width, vid.height);
 
 	glGetIntegerv_fp(GL_MAX_TEXTURE_SIZE, &gl_hardware_max_size);
 	if (gl_hardware_max_size < 256)	// Refuse to work when less than 256
@@ -2763,12 +2199,6 @@ static void GL_Init (void)
 	R_BindTextureForEdit (GL_TEXTURE_2D, 0);
 
 	R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-	if (multisample)
-	{
-		glEnable_fp (GL_MULTISAMPLE_ARB);
-		Con_Diagf (GL, "Window anti-aliasing: %dx MSAA\n", multisample);
-	}
 }
 
 /*
@@ -2782,8 +2212,8 @@ void GL_BeginRendering (int *x, int *y, int *width, int *height)
 		VID_AdoptResize ();
 
 	*x = *y = 0;
-	*width = WRWidth;
-	*height = WRHeight;
+	*width = video.drawable.width;
+	*height = video.drawable.height;
 
 //	glViewport_fp (*x, *y, *width, *height);
 
@@ -2831,18 +2261,12 @@ void GL_EndRendering (void)
 		SDL_GL_SwapWindow(window);
 	}
 
-// handle the mouse state when windowed if that's changed
-	if (_enable_mouse.integer != enable_mouse /*&& modestate == MS_WINDOWED*/)
+	switch (hw_window_mouse (_enable_mouse.integer, enable_mouse, -1))
 	{
-		if (_enable_mouse.integer)
-			IN_ReactivateMouse ();
-		else	IN_DeactivateMouse ();
-
-		enable_mouse = _enable_mouse.integer;
+	case 1: IN_ReactivateMouse (); break;
+	case -1: IN_DeactivateMouse (); break;
 	}
-
-//	if (fullsbardraw)
-//		Sbar_Changed();
+	enable_mouse = _enable_mouse.integer;
 }
 
 
@@ -3041,485 +2465,281 @@ intended only as a callback for VID_Restart_f
 */
 static void VID_ChangeVideoMode (int newmode)
 {
-	int	temp;
-
-	if (!window)
-		return;
-
-	temp = scr_disabled_for_loading;
-	scr_disabled_for_loading = true;
-
-	// restore gamma, reset gamma function pointers
-	VID_ShutdownGamma();
-	CDAudio_Pause ();
-	BGM_Pause ();
-	S_ClearBuffer ();
-
-	// Shut down GPU resources before destroying GL context
-	GL_PostProcess_Shutdown();
-	R_FreeWorldVBO();
-	R_FreeSkyStencilVBO();
-	R_FreeWorldCull();
-	R_HiZ_Shutdown ();
-	GL_ImmInvalidateState();
-	GL_VBO_Shutdown();
-	R_GPU_Particles_Shutdown();
-	R_LightCluster_Shutdown();	/* before the shader manager: GL reuses program names */
-	R_SSAO_Shutdown ();	/* GitHub #188; GL reuses program names */
-	R_WaterReflect_Shutdown ();	/* GitHub #30 */
-	R_Shadow_Shutdown ();	/* GitHub #97; likewise */
-	GL_Shaders_Shutdown();
-	R_Uniforms_Shutdown();
-	R_TexBind_Shutdown();
-#ifndef USE_GLES
-	GL_DeleteFrameResources ();
-#endif
-
-	/* Caches that outlive the context and own GL names of their own.  Order
-	 * matters: the skybox cache holds gltexture_t * into TexMgr's pool, and
-	 * TexMgr_ContextLost empties that pool.  Neither deletes a name -- the
-	 * context is about to take them all, and the new one reissues the same
-	 * low numbers (issue #205). */
-	Sky_ContextLost();
-	TexMgr_ContextLost();
-	GL_AliasGPUMeshes_ContextLost();
-	R_ProfileContextLost();
-
-	// Unload all textures and reset texture counts
-	D_ClearOpenGLTextures(0);
-	memset (lightmap_textures, 0, sizeof(lightmap_textures));
-
-	// reset all opengl function pointers
-	GL_ResetFunctions();
-
-	// Avoid re-registering commands and re-allocating memory
-	draw_reinit = true;
-
-	// temporarily disable input devices
-	IN_DeactivateMouse();
-	IN_ShowMouse ();
-
-	// Kill device and rendering contexts
-	SDL_GL_DestroyContext(glcontext);
-	SDL_DestroyWindow(window);
-	SDL_QuitSubSystem(SDL_INIT_VIDEO);	// also unloads the opengl driver
-
-	// re-init sdl_video, set the mode and re-init opengl
-	Con_ResetReport (CON_REPORT_GL);
-	if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
-		Sys_Error ("Couldn't init video: %s", SDL_GetError());
+	int temp = scr_disabled_for_loading;
+	vid_resources_t resources = {window != NULL, modestate == MS_WINDOWED, glcontext != NULL,
+				     0, 1, 0, cl.worldmodel != NULL};
+	vid_stage_t step = VID_RESTART;
 #ifdef GL_DLSYM
-	if (!GL_OpenLibrary(gl_library))
-		Sys_Error ("Unable to load GL library %s", (gl_library != NULL) ? gl_library : SDL_GetError());
+	resources.dynamic = 1;
 #endif
-	VID_SetMode (newmode);
-
-	// Reload graphics wad file (Draw_PicFromWad writes glpic_t data (sizes,
-	// texnums) right on top of the original pic data, so the pic data will
-	// be dirty after gl textures are loaded the first time; we need to load
-	// a clean version)
-	W_LoadWadFile ("gfx.wad");
-
-	// Initialize extensions and default OpenGL parameters
-	GL_Init();
-	VID_InitGamma();
-
-	/* Re-upload the notexture/nulltexture placeholders and re-point
-	 * r_notexture_mip at the new name (issue #205). */
-	TexMgr_Init();
-
-	// Reload pre-map pics, fonts, console, etc
-	Draw_Init();
-	SCR_Init();
-	// R_Init() stuff:
-	R_InitParticleTexture();
-	R_InitExtraTextures ();
-	Sbar_Init();
-	/* The static set is complete here; the map's textures and the font
-	 * overrides come after it (#785). */
-	Draw_CheckStaticSet ("VID_ChangeVideoMode");
-	vid.recalc_refdef = 1;
-
-	IN_ReInit ();
-	ClearAllStates ();
-	CDAudio_Resume ();
-	BGM_Resume ();
-
-	// Reload model textures and player skins
-	Mod_ReloadTextures();
-	/* Reload the active skybox off disk: its pixels lived only in the dead
-	 * context, so unlike the model textures there is nothing in memory to
-	 * re-upload.  After Mod_ReloadTextures, which re-runs R_InitSky and so
-	 * re-makes the scrolling sky this may replace. */
-	Sky_ContextRestored();
-	// rebuild the lightmaps
-	GL_BuildLightmaps();
-	/* If a level is loaded, rebuild world VBO and GPU cull state — the
-	 * old GL handles died with the context. Without this, cull dispatch
-	 * fires every frame against stale buffers/programs. */
-	if (cl.worldmodel)
+	while ((step = hw_window_stage (VID_RESTART, step, &resources)) != VID_DONE)
 	{
-		R_BuildWorldVBO ();
-		R_BuildSkyStencilVBO ();
+		switch (step)
+		{
+		case VID_SUSPEND:
+			scr_disabled_for_loading = true;
+			VID_ShutdownGamma ();
+			CDAudio_Pause ();
+			BGM_Pause ();
+			S_ClearBuffer ();
+			break;
+		case VID_FREE_GL:
+			GL_PostProcess_Shutdown ();
+			R_FreeWorldVBO ();
+			R_FreeSkyStencilVBO ();
+			R_FreeWorldCull ();
+			R_HiZ_Shutdown ();
+			GL_ImmInvalidateState ();
+			GL_VBO_Shutdown ();
+			R_GPU_Particles_Shutdown ();
+			/* Before the shader manager: GL reuses program names. */
+			R_LightCluster_Shutdown ();
+			R_SSAO_Shutdown ();
+			R_WaterReflect_Shutdown ();
+			R_Shadow_Shutdown ();
+			GL_Shaders_Shutdown();
+			R_Uniforms_Shutdown ();
+			R_TexBind_Shutdown ();
 #ifndef USE_GLES
-		R_BuildWorldCull ();
+			GL_DeleteFrameResources ();
 #endif
-	}
-	/* The font/conback overrides go last, after every static and the map's
-	 * own textures, so none of them lands inside the static set (see
-	 * Draw_ApplyExternalFonts).  #785 */
-	Draw_ApplyExternalFonts ();
-	/* The TextEff images likewise, and for the same reason.  #808 */
-	R_TextEff_Apply ();
-	// finished reloading all images
-	draw_reinit = false;
-	scr_disabled_for_loading = temp;
-	// apply our gamma
-	VID_ShiftPalette(NULL);
-}
-
-#ifdef USE_SDL_GPU
-/* vid_restart under -gpu (#340; decision 5's "restart-only" was about
- * switching backends, which still is).  There is no context to rebuild: the
- * mode is the window's.  Its size and fullscreen change on the window SDL_GPU
- * already claimed; the swapchain follows the window (SDL re-creates it at the
- * next acquire), the scene targets follow the drawable each frame
- * (RG_BeginFrame's RGF_EnsureScene), and the post-process chain rebuilds when
- * the size it is asked for differs (GL_PostProcess_Begin3D) -- the same path
- * the browser's live canvas resize takes.  Textures, buffers, pipelines and
- * the pre-warm list are untouched. */
-static void VID_ChangeVideoMode_GPU (int newmode)
-{
-	if (!window)
-		return;
-	if (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)
-	{
-		/* a size is a windowed size; fullscreen is re-entered below */
-		SDL_SetWindowFullscreen(window, false);
-		SDL_SyncWindow(window);
-	}
-	VID_ReportRequest (newmode);
-	SDL_SetWindowSize(window, modelist[newmode].width, modelist[newmode].height);
-	SDL_SyncWindow(window);
-	VID_ApplyFullscreen (newmode);
-	VID_AdoptWindowSize (newmode);
-	vid.recalc_refdef = 1;
-}
+			/* The skybox cache holds pointers into TexMgr's pool.
+			 * Invalidate both while the old names still exist (#205). */
+			Sky_ContextLost();
+			TexMgr_ContextLost();
+			GL_AliasGPUMeshes_ContextLost();
+			R_ProfileContextLost();
+			D_ClearOpenGLTextures (0);
+			memset (lightmap_textures, 0, sizeof(lightmap_textures));
+			GL_ResetFunctions ();
+			draw_reinit = true;
+			IN_DeactivateMouse ();
+			IN_ShowMouse ();
+			break;
+		case VID_DROP_CONTEXT:
+			SDL_GL_DestroyContext(glcontext);
+			glcontext = NULL;
+			break;
+		case VID_DROP_WINDOW:
+			SDL_DestroyWindow (window);
+			window = NULL;
+			break;
+		case VID_STOP_VIDEO:
+			SDL_QuitSubSystem (SDL_INIT_VIDEO);
+			break;
+		case VID_INIT_VIDEO:
+			Con_ResetReport (CON_REPORT_GL);
+			if (!SDL_InitSubSystem (SDL_INIT_VIDEO))
+				Sys_Error ("Couldn't init video: %s", SDL_GetError ());
+			break;
+#ifdef GL_DLSYM
+		case VID_OPEN_GL:
+			if (!GL_OpenLibrary (gl_library))
+				Sys_Error ("Unable to load GL library %s", gl_library ? gl_library : SDL_GetError ());
+			break;
 #endif
+		case VID_CREATE:
+			VID_SetMode (newmode);
+			break;
+		case VID_RESTORE_RENDERER:
+			/* Draw_PicFromWad overwrote the original picture data. */
+			W_LoadWadFile ("gfx.wad");
+			GL_Init ();
+			VID_InitGamma ();
+			TexMgr_Init();
+			Draw_Init();
+			SCR_Init ();
+			R_InitParticleTexture ();
+			R_InitExtraTextures ();
+			Sbar_Init ();
+			Draw_CheckStaticSet ("VID_ChangeVideoMode");
+			vid.recalc_refdef = 1;
+			IN_ReInit ();
+			ClearAllStates ();
+			CDAudio_Resume ();
+			BGM_Resume ();
+			Mod_ReloadTextures();
+			/* The scrolling sky is restored by Mod_ReloadTextures;
+			 * a skybox which overrides it must be re-read from disk. */
+			Sky_ContextRestored();
+			GL_BuildLightmaps ();
+			resources.world = cl.worldmodel != NULL;
+			break;
+		case VID_RESTORE_WORLD:
+			R_BuildWorldVBO ();
+			R_BuildSkyStencilVBO ();
+#ifndef USE_GLES
+			R_BuildWorldCull ();
+#endif
+			break;
+		case VID_RESUME:
+			/* These overrides must not land inside the static set. */
+			Draw_ApplyExternalFonts ();
+			R_TextEff_Apply ();
+			draw_reinit = false;
+			scr_disabled_for_loading = temp;
+			VID_ShiftPalette (NULL);
+			break;
+		default: break;
+		}
+	}
+}
 
 static void VID_Restart_f (void)
 {
-	int	newmode;
-
-	if (vid_locked)
+	vid_size_t size = {vid_width.integer, vid_height.integer};
+	vid_restart_plan_t plan = hw_window_restart (&video, vid_locked, vid_mode.integer, size,
+						   window != NULL, VID_GPUActive (), VID_Fullscreen ());
+	if (plan.action == VID_LOCKED)
 	{
 		Con_Printf ("Video settings are locked; \"vid_unlock\" to apply them\n");
 		return;
 	}
-
-	/* vid_width / vid_height are the request; vid_mode is the mode-list
-	 * index that satisfies it.  Keep the index when it already does, so the
-	 * Display menu (which picks an index, and whose vid_mode write has
-	 * already updated the size through VID_ModeCvar_f) lands exactly where
-	 * it meant to, while a console `vid_width 1280` still resolves.  Written
-	 * in either order the later one wins, because whichever is set second
-	 * puts the two out of agreement.
-	 *
-	 * The one case this cannot see is `vid_mode N` where N is the mode
-	 * already running: Cvar_SetQuick returns without calling the callback
-	 * when a set changes nothing, so there is no write to notice, and a size
-	 * typed earlier still wins.  Retyping the current mode index asks for
-	 * nothing, so that is a fair reading, but it is not the obvious one. */
-	newmode = vid_mode.integer;
-	if (newmode < 0 || newmode >= *nummodes ||
-	    modelist[newmode].width != vid_width.integer ||
-	    modelist[newmode].height != vid_height.integer)
+	if (plan.action == VID_INVALID)
+		Con_Printf ("%d x %d is not a valid mode\n", size.width, size.height);
+	if (plan.set_mode)
+		Cvar_SetValueQuick (&vid_mode, plan.mode);
+	if (plan.action != VID_INVALID)
+		Con_Printf ("Re-initializing video:\n");
+	switch (plan.action)
 	{
-		newmode = VID_ModeForSize (vid_width.integer, vid_height.integer);
-		if (newmode < 0)
-		{
-			Con_Printf ("%d x %d is not a valid mode\n",
-				    vid_width.integer, vid_height.integer);
-			Cvar_SetValueQuick (&vid_mode, vid_modenum);
-			VID_SyncCvars ();
-			return;
-		}
-		Cvar_SetValueQuick (&vid_mode, newmode);
+	case VID_RECREATE:
+		VID_ChangeVideoMode (plan.mode);
+		break;
+	case VID_LEAVE_FIRST:
+		SDL_SetWindowFullscreen (window, false);
+		SDL_SyncWindow (window);
+		/* fall through */
+	case VID_IN_PLACE:
+		VID_ReportRequest (plan.mode);
+		SDL_SetWindowSize (window, size.width, size.height);
+		SDL_SyncWindow (window);
+		VID_ApplyFullscreen (plan.mode);
+		VID_AdoptWindowSize (plan.mode);
+		vid.recalc_refdef = 1;
+		break;
+	default: break;
 	}
-
-	Con_Printf ("Re-initializing video:\n");
-#ifdef USE_SDL_GPU
-	if (R_GPU())
-		VID_ChangeVideoMode_GPU (newmode);
-	else
-#endif
-	VID_ChangeVideoMode (newmode);
 	VID_SyncCvars ();
 }
 
-/*
-================
-VID_Test_f
-
-vid_restart with a way back.  Ironwail/QuakeSpasm's safety net for the one
-failure a player cannot talk their way out of: a mode that comes up black, or
-outside what the monitor will display, on a machine where the console they
-would fix it from is on that same screen.
-
-The four values are captured BEFORE the restart, not read back after it.
-VID_SetMode rewrites vid_config_fscr itself when SDL declines the fullscreen it
-was asked for, and a windowed one writes the achieved drawable size over
-vid_config_glx and vid_config_gly -- so after the restart there is nothing
-left that says what the player had.  vid_mode goes with them because the size cvars alone would not
-distinguish two entries of the same size.
-
-SCR_ModalMessage's timeout is what makes this worth having over vid_restart:
-five seconds of silence counts as no.
-================
-*/
 static void VID_Test_f (void)
 {
-	int	old_mode, old_width, old_height, old_fscr;
-
-	if (vid_locked)
+	vid_snapshot_t old;
+	switch (hw_window_test (&video, vid_locked, vid_changed, vid_config_fscr.integer, &old))
 	{
+	case VID_LOCKED:
 		Con_Printf ("Video settings are locked; \"vid_unlock\" to apply them\n");
 		return;
-	}
-
-	/* Before the restart, not after it.  vid_restart happily restarts into
-	 * the mode already running, so without this `vid_test` on its own would
-	 * tear the GL context down and build it back up to ask the player
-	 * whether they like a change nobody made. */
-	if (!vid_changed)
-	{
+	case VID_NO_CHANGE:
 		Con_Printf ("no pending video mode change to test\n");
 		return;
+	default: break;
 	}
-
-	/* What is RUNNING, not what was requested.  vid_width and vid_height
-	 * already hold the request by the time this is called -- that is the
-	 * whole point of the command -- so reading them here would "revert" to
-	 * the very mode being tested.  The mode list is the only honest source,
-	 * and vid_config_fscr has to come from here too because VID_SetMode
-	 * rewrites it when SDL declines the fullscreen it was asked for. */
-	old_mode = vid_modenum;
-	old_width = modelist[vid_modenum].width;
-	old_height = modelist[vid_modenum].height;
-	old_fscr = vid_config_fscr.integer;
-
 	VID_Restart_f ();
-
-	/* Nothing moved after all -- an invalid size, say.  Asking the player to
-	 * confirm a change that did not happen is a prompt they cannot answer
-	 * wrongly and should not see. */
-	if (vid_config_fscr.integer == old_fscr &&
-	    modelist[vid_modenum].width == old_width &&
-	    modelist[vid_modenum].height == old_height)
+	if (!hw_window_confirm (&video, vid_config_fscr.integer, &old) ||
+	    SCR_ModalMessage ("Keep this video mode?\n(y/n -- reverting in 5 seconds)\n", 5.0f))
 		return;
-
-	/* The only caller of SCR_ModalMessage outside the menus.  Where the target
-	 * cannot deliver a keypress mid-frame this answers no at once rather than
-	 * waiting out the five seconds, so the mode is reverted and the prompt is
-	 * never drawn -- the safe outcome, and the only one reachable there, since
-	 * VID_Restart_f cannot change a mode in the first place. */
-	if (SCR_ModalMessage ("Keep this video mode?\n(y/n -- reverting in 5 seconds)\n", 5.0f))
-		return;
-
-	Con_Printf ("Reverting to %d x %d\n", old_width, old_height);
-	Cvar_SetValueQuick (&vid_config_fscr, old_fscr);
-	/* vid_mode first, then the size.  Restoring the index alone is not
-	 * enough: VID_ModeForSize reuses ONE slot for sizes the display never
-	 * advertised, so the index can be unchanged while the entry under it now
-	 * describes the mode being reverted away from.  Setting the size after
-	 * lets VID_Restart_f notice the disagreement and resolve it properly. */
-	Cvar_SetValueQuick (&vid_mode, old_mode);
-	Cvar_SetValueQuick (&vid_width, old_width);
-	Cvar_SetValueQuick (&vid_height, old_height);
+	Con_Printf ("Reverting to %d x %d\n", old.size.width, old.size.height);
+	Cvar_SetValueQuick (&vid_config_fscr, old.fs);
+	Cvar_SetValueQuick (&vid_mode, old.mode);
+	Cvar_SetValueQuick (&vid_width, old.size.width);
+	Cvar_SetValueQuick (&vid_height, old.size.height);
 	VID_Restart_f ();
-}
-
-static int sort_modes (const void *arg1, const void *arg2)
-{
-	const vmode_t *a1, *a2;
-	a1 = (vmode_t *) arg1;
-	a2 = (vmode_t *) arg2;
-
-#if 0
-	/* low to high bpp ? */
-	if (a1->bpp != a2->bpp)
-		return a1->bpp - a2->bpp;
-#endif
-	/* lowres to highres */
-	if (a1->width == a2->width)
-		return a1->height - a2->height;
-	return a1->width - a2->width;
 }
 
 static void VID_PrepareModes (void)
 {
-	int	i, j, k;
-	qboolean	not_multiple;
-
-	num_fmodes = 0;
-	num_wmodes = 0;
-
-	// Add the standart 4:3 modes to the windowed modes list
-	// In an unlikely case that we receive no fullscreen modes,
-	// this will be our modes list (kind of...)
-	for (i = 0; i < (int)MAX_STDMODES; i++)
+	int count = 0, browser = 0;
+	SDL_DisplayID *displays = SDL_GetDisplays (&count);
+#ifdef __EMSCRIPTEN__
+	browser = 1;
+#endif
+	video.count = 0;
+	for (int i = 0; displays && i < count; ++i)
 	{
-		wmodelist[num_wmodes].width = std_modes[i].width;
-		wmodelist[num_wmodes].height = std_modes[i].height;
-		wmodelist[num_wmodes].halfscreen = 0;
-		wmodelist[num_wmodes].fullscreen = 0;
-		wmodelist[num_wmodes].bpp = 32;
-		q_snprintf (wmodelist[num_wmodes].modedesc, MAX_DESC,
-				"%d x %d", std_modes[i].width, std_modes[i].height);
-		num_wmodes++;
-	}
-
-	// Build fullscreen mode list from SDL3 display mode enumeration
-	{
-		SDL_DisplayID	*displays;
-		int		num_displays = 0;
-
-		displays = SDL_GetDisplays(&num_displays);
-		if (displays)
+		int n = 0;
+		display_modes = SDL_GetFullscreenDisplayModes (displays[i], &n);
+		if (display_modes)
 		{
-			for (i = 0; i < num_displays; i++)
-			{
-				int			mode_count = 0;
-				SDL_DisplayMode		**modes;
-
-				modes = SDL_GetFullscreenDisplayModes(displays[i], &mode_count);
-				if (!modes) continue;
-
-				for (j = 0; j < mode_count && num_fmodes < MAX_MODE_LIST; j++)
-				{
-					const SDL_DisplayMode *mode = modes[j];
-
-					// avoid multiple listings of the same dimension
-					not_multiple = true;
-					for (k = 0; k < num_fmodes; ++k)
-					{
-						if (fmodelist[k].width == mode->w && fmodelist[k].height == mode->h)
-						{
-							not_multiple = false;
-							break;
-						}
-					}
-
-					// avoid resolutions < 320x240
-					if (not_multiple && mode->w >= MIN_WIDTH && mode->h >= MIN_HEIGHT)
-					{
-						fmodelist[num_fmodes].width = mode->w;
-						fmodelist[num_fmodes].height = mode->h;
-						fmodelist[num_fmodes].halfscreen = 0;
-						fmodelist[num_fmodes].fullscreen = 1;
-						fmodelist[num_fmodes].bpp = 32;
-						q_snprintf (fmodelist[num_fmodes].modedesc, MAX_DESC, "%d x %d", mode->w, mode->h);
-						num_fmodes++;
-					}
-				}
-				SDL_free(modes);
-			}
-			SDL_free(displays);
+			hw_window_collect (&video, n, VID_ReadDisplay);
+			SDL_free (display_modes);
 		}
 	}
-
-	if (!num_fmodes)
+	SDL_free (displays);
+	hw_window_prepare (&video, browser, SDL_GetCurrentVideoDriver (), COM_CheckParm ("-force"));
+	if (!video.enumerated)
 	{
 		Con_Diagf (GL, "Fullscreen modes: none reported\n");
-		modelist = wmodelist;
-		nummodes = &num_wmodes;
-		/* SDL's offscreen driver has no display at all, so it lists no
-		 * modes, and its surface is whatever size the window is created
-		 * at.  There is no desktop to fit inside: keep every standard
-		 * windowed size and let -width/-height (or vid_width) ask for any
-		 * size up to OFFSCREEN_MAX_SIZE, instead of capping a headless run
-		 * at 640x480 unless -force is given.  A real display that reports
-		 * no modes is unknown territory and keeps the 640x480 cap. */
-		if (SDL_GetCurrentVideoDriver () &&
-		    !strcmp (SDL_GetCurrentVideoDriver (), "offscreen"))
+		if (video.offscreen)
+			Con_Diagf (GL, "Maximum offscreen size: %dx%d\n", video.maximum.width, video.maximum.height);
+	}
+	else if (video.modes[video.fallback].width != 640 || video.modes[video.fallback].height != 480)
+		Con_Diagf (GL, "640x480 not listed. Default video mode: %dx%d\n", video.maximum.width, video.maximum.height);
+	VID_WriteSizeCvars (video.modes[video.fallback]);
+}
+
+static void VID_Configure (const vid_options_t *options)
+{
+	vid_size_t configured = {vid_config_glx.integer, vid_config_gly.integer};
+	vid_initial_t initial;
+	int width;
+	if (options->fs >= 0)
+		Cvar_SetValueQuick (&vid_config_fscr, options->fs);
+	switch (hw_window_desktop (&video, vid_config_fscr.integer, configured))
+	{
+	case -1:
+		Sys_Error ("No fullscreen modes available at this color depth");
+	case 1:
+	{
+		const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode (SDL_GetPrimaryDisplay ());
+		if (dm)
 		{
-			vid_maxwidth = vid_maxheight = OFFSCREEN_MAX_SIZE;
-			Con_Diagf (GL, "Maximum offscreen size: %dx%d\n", vid_maxwidth, vid_maxheight);
+			configured = (vid_size_t){dm->w, dm->h};
+			VID_WriteSizeCvars (configured);
 		}
-		else
-			num_wmodes = RES_640X480 + 1;
-		vid_default = RES_640X480;
-		Cvar_SetValueQuick (&vid_config_glx, modelist[vid_default].width);
-		Cvar_SetValueQuick (&vid_config_gly, modelist[vid_default].height);
-		return;
+		break;
 	}
-
-	// At his point, we have a list of valid fullscreen modes:
-	// Let's bind to it and use it for windowed modes, as well.
-	// The only downside is that if SDL doesn't report any low
-	// resolutions to us, we shall not have any for windowed
-	// rendering where they would be perfectly legitimate...
-	// Since our fullscreen/windowed toggling is instant and
-	// doesn't require a vid_restart, switching lists won't be
-	// feasible, either. The -width/-height commandline args
-	// remain as the user's trusty old friends here.
-	nummodes = &num_fmodes;
-	modelist = fmodelist;
-
-	// SDL versions older than 1.2.8 have sorting problems
-	if (num_fmodes > 1)
-		qsort(fmodelist, num_fmodes, sizeof fmodelist[0], sort_modes);
-
-	vid_maxwidth = fmodelist[num_fmodes-1].width;
-	vid_maxheight = fmodelist[num_fmodes-1].height;
-
-	// find the 640x480 default resolution. this shouldn't fail
-	// at all (for any adapter suporting the VGA/XGA legacy).
-	for (i = 0; i < num_fmodes; i++)
+	}
+	initial = hw_window_initial (&video, options, configured,
+				     options->width ? atoi (com_argv[options->width]) : 0,
+				     options->height ? atoi (com_argv[options->height]) : 0,
+				     vid_config_consize.integer, vid_mode.integer);
+	width = video.modes[initial.mode].width;
+	if (initial.unavailable)
+		Con_SafePrintf ("WARNING: Requested video mode %dx%d is unavailable. Using %dx%d.\n",
+				initial.requested.width, initial.requested.height, width, video.modes[initial.mode].height);
+	else
+		Cvar_SetValueQuick (&vid_mode, initial.mode);
+	VID_StoreConWidth (initial.track_width);
+	if (options->conwidth)
 	{
-		if (fmodelist[i].width == 640 && fmodelist[i].height == 480)
-		{
-			vid_default = i;
-			break;
-		}
+		vid_consize_recalc = true;
+		Cvar_SetValueQuick (&vid_config_consize, atoi (com_argv[options->conwidth]));
+		if (vid_config_consize.integer > 0)
+			Cvar_SetValueQuick (&scr_conscale, 0);
+		vid_consize_recalc = false;
 	}
-
-	if (vid_default < 0)
-	{
-		// No 640x480? Unexpected, at least today..
-		// Easiest thing is to set the default mode
-		// as the highest reported one.
-		Con_Diagf (GL, "640x480 not listed. Default video mode: %dx%d\n", vid_maxwidth, vid_maxheight);
-		vid_default = num_fmodes-1;
-	}
-
-	// limit the windowed (standart) modes list to desktop dimensions
-	for (i = 0; i < num_wmodes; i++)
-	{
-		if (wmodelist[i].width > vid_maxwidth || wmodelist[i].height > vid_maxheight)
-			break;
-	}
-	if (i < num_wmodes)
-		num_wmodes = i;
-
-	Cvar_SetValueQuick (&vid_config_glx, modelist[vid_default].width);
-	Cvar_SetValueQuick (&vid_config_gly, modelist[vid_default].height);
+	VID_StoreConWidth (hw_window_width (&video, width, vid_config_consize.integer, scr_conscale.value));
+	if (options->samples)
+		Cvar_SetValueQuick (&vid_config_fsaa, atoi (com_argv[options->samples]));
 }
 
 static void VID_ListModes_f (void)
 {
 	int	i;
+	const vid_size_t *standard = hw_window_standard (&video);
 
-	Con_Printf ("Maximum allowed mode: %d x %d\n", vid_maxwidth, vid_maxheight);
+	Con_Printf ("Maximum allowed mode: %d x %d\n", video.maximum.width, video.maximum.height);
 	Con_Printf ("Windowed modes enabled:\n");
-	for (i = 0; i < num_wmodes; i++)
-		Con_Printf ("%2d:  %d x %d\n", i, wmodelist[i].width, wmodelist[i].height);
+	for (i = 0; i < video.num_standard; i++)
+		Con_Printf ("%2d:  %d x %d\n", i, standard[i].width, standard[i].height);
 	Con_Printf ("Fullscreen modes enumerated:");
-	if (num_fmodes)
+	if (video.enumerated)
 	{
 		Con_Printf ("\n");
-		for (i = 0; i < num_fmodes; i++)
-			Con_Printf ("%2d:  %d x %d\n", i, fmodelist[i].width, fmodelist[i].height);
+		for (i = 0; i < video.count; i++)
+			Con_Printf ("%2d:  %d x %d\n", i, video.modes[i].width, video.modes[i].height);
 	}
 	else
 	{
@@ -3529,7 +2749,7 @@ static void VID_ListModes_f (void)
 
 static void VID_NumModes_f (void)
 {
-	Con_Printf ("%d video modes in current list\n", *nummodes);
+	Con_Printf ("%d video modes in current list\n", video.count);
 }
 
 /*
@@ -3555,7 +2775,7 @@ static void VID_DescribeCurrentMode_f (void)
 	const char		*screenmode;
 	int			depth = 0;
 
-	if (!vid_initialized || vid_modenum < 0)
+	if (!vid_initialized || video.current < 0)
 	{
 		Con_Printf ("Video mode not set yet\n");
 		return;
@@ -3570,10 +2790,10 @@ static void VID_DescribeCurrentMode_f (void)
 
 	SDL_GL_GetAttribute (SDL_GL_BUFFER_SIZE, &depth);
 
-	Con_Printf ("mode %d: %d x %d x %d %s\n", vid_modenum,
-		    modelist[vid_modenum].width, modelist[vid_modenum].height,
+	Con_Printf ("mode %d: %d x %d x %d %s\n", video.current,
+		    video.modes[video.current].width, video.modes[video.current].height,
 		    depth, screenmode);
-	Con_Printf ("drawable  : %d x %d\n", WRWidth, WRHeight);
+	Con_Printf ("drawable  : %d x %d\n", video.drawable.width, video.drawable.height);
 	Con_Printf ("console   : %d x %d\n", vid.conwidth, vid.conheight);
 
 	dm = SDL_GetCurrentDisplayMode (SDL_GetDisplayForWindow (window));
@@ -3605,6 +2825,58 @@ void VID_SetMouseCursor (mousecursor_t cursor)
 	SDL_SetCursor(vid_cursors[cursor]);
 }
 
+/* Yield at VID_CONFIGURE for the engine's early config read. SDL must
+ * already be running there, but there is no window until the second call. */
+static void VID_Startup (vid_stage_t step, const vid_options_t *options)
+{
+	vid_resources_t resources = {0};
+	resources.gpu = backend.gpu_requested;
+	if (step == VID_START)
+	{
+		resources.video = SDL_WasInit (SDL_INIT_VIDEO) != 0;
+#ifdef GL_DLSYM
+		resources.dynamic = 1;
+		gl_library = options->library ? com_argv[options->library] : NULL;
+		backend.named_library = gl_library != NULL;
+#else
+		(void) options;
+#endif
+	}
+	for (;;)
+	{
+		step = hw_window_stage (VID_START, step, &resources);
+		switch (step)
+		{
+		case VID_INIT_VIDEO:
+			if (!SDL_InitSubSystem (SDL_INIT_VIDEO))
+				Sys_Error ("Couldn't init video: %s", SDL_GetError ());
+			break;
+#ifdef GL_DLSYM
+		case VID_OPEN_GL:
+			if (!GL_OpenLibrary (gl_library))
+			{
+				if (backend.named_library)
+					Sys_Error ("Unable to load GL library %s", gl_library);
+				Con_SafePrintf ("SDL could not load the GL library ahead of the window (%s); "
+						"it tries again when the window is created\n", SDL_GetError ());
+			}
+			break;
+#endif
+		case VID_CREATE:
+			VID_SetMode (vid_mode.integer);
+			break;
+		case VID_INITIALIZE_RENDERER:
+			ClearAllStates ();
+			GL_SetupLightmapFmt ();
+			GL_Init ();
+			VID_InitGamma ();
+			VID_InitMouseCursors ();
+			break;
+		default: return;
+		}
+	}
+}
+
 /*
 ===================
 VID_Init
@@ -3615,7 +2887,8 @@ void	VID_Init (const unsigned char *palette)
 #ifndef __MORPHOS__
 	static char nvidia_env_vsync[32] = "__GL_SYNC_TO_VBLANK=1";
 #endif
-	int	i, temp, width, height;
+	int i, temp;
+	vid_options_t options = hw_window_options (com_argc);
 	const char	*read_vars[] = {
 				"vid_config_fscr",
 				"vid_config_fsaa",
@@ -3709,7 +2982,14 @@ void	VID_Init (const unsigned char *palette)
 	Cmd_AddCommand ("renderer_safe", GL_RendererSafe_f);
 #ifdef USE_SDL_GPU
 	RG_Init ();
-	vid_gpu_try = RG_Requested ();
+	backend.gpu_available = 1;
+	backend.gpu_requested = RG_Requested ();
+#ifdef RG_ONLY
+	backend.gpu_only = 1;
+#endif
+#endif
+#ifdef USE_GLES
+	backend.gles = 1;
 #endif
 
 	VID_InitPalette (palette);
@@ -3721,164 +3001,21 @@ void	VID_Init (const unsigned char *palette)
 
 #ifndef __MORPHOS__
 	// enable vsync for nvidia geforce or newer - S.A
-	if (COM_CheckParm("-sync") || COM_CheckParm("-vsync"))
+	if (options.sync)
 	{
 		putenv(nvidia_env_vsync);
 		Con_Diagf (GL, "NVIDIA OpenGL vertical sync: requested\n");
 	}
 #endif
 
-	// init sdl
-	// the first check is actually unnecessary
-	if ((SDL_WasInit(SDL_INIT_VIDEO)) == 0)
-	{
-		if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
-			Sys_Error ("Couldn't init video: %s", SDL_GetError());
-	}
-
-#ifdef GL_DLSYM
-	i = COM_CheckParm("--gllibrary");
-	if (i == 0)
-		i = COM_CheckParm ("-gllibrary");
-	if (i == 0)
-		i = COM_CheckParm ("-g");
-	if (i && i < com_argc - 1)
-		gl_library = com_argv[i+1];
-	else
-		gl_library = NULL;	// trust SDL's wisdom here
-
-	// load the opengl library -- under -gpu only if SDL_GPU fails (VID_SetMode)
-#ifdef USE_SDL_GPU
-	if (!vid_gpu_try)
-#endif
-	if (!GL_OpenLibrary(gl_library))
-	{
-		/* A library the user named must load.  SDL's own default need not
-		 * load this early: SDL_CreateWindow(SDL_WINDOW_OPENGL) loads it
-		 * again, and on some setups that later load is the one that works.
-		 * Until r34 this branch never ran -- the result was tested the
-		 * SDL2 way (== -1), so every failure read as success -- and a
-		 * failure here on such a setup cost nothing.  Making it fatal
-		 * stopped those setups from starting ("Could not get EGL display"
-		 * under Wayland).  So say what failed and carry on: if the window
-		 * cannot get GL either, VID_SetMode reports that, with SDL's
-		 * error, as it always did. */
-		if (gl_library != NULL)
-			Sys_Error ("Unable to load GL library %s", gl_library);
-		Con_SafePrintf ("SDL could not load the GL library ahead of the window (%s); "
-				"it tries again when the window is created\n", SDL_GetError());
-	}
-#endif
-
-	/* bpp is always 32 — GL 4.3 requires RGBA8 + D24S8 */
-
-	// prepare the modelists, find the actual modenum for vid_default
-	VID_PrepareModes();
-
-	// set vid_mode to our safe default first
-	Cvar_SetValueQuick (&vid_mode, vid_default);
+	VID_Startup (VID_START, &options);
+	VID_PrepareModes ();
+	Cvar_SetValueQuick (&vid_mode, video.fallback);
 
 	// perform an early read of config.cfg
 	CFG_ReadCvars (read_vars, num_readvars);
 
-	// windowed mode is default
-	// see if the user wants fullscreen
-	if (COM_CheckParm("-fullscreen") || COM_CheckParm("-f"))
-	{
-		Cvar_SetQuick (&vid_config_fscr, "2");	/* exclusive fullscreen */
-	}
-	else if (COM_CheckParm("-borderless"))
-	{
-		Cvar_SetQuick (&vid_config_fscr, "1");
-	}
-	else if (COM_CheckParm("-window") || COM_CheckParm("-w"))
-	{
-		Cvar_SetQuick (&vid_config_fscr, "0");
-	}
-
-	if (vid_config_fscr.integer == 2 && !num_fmodes) // FIXME: see below, as well
-		Sys_Error ("No fullscreen modes available at this color depth");
-
-	width = vid_config_glx.integer;
-	height = vid_config_gly.integer;
-
-	/* Default to desktop resolution for fullscreen/borderless on first run (640x480 = no saved config) */
-	if (vid_config_fscr.integer > 0 && width == 640 && height == 480)
-	{
-		const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-		if (dm)
-		{
-			width = dm->w;
-			height = dm->h;
-			Cvar_SetValueQuick (&vid_config_glx, width);
-			Cvar_SetValueQuick (&vid_config_gly, height);
-		}
-	}
-
-	if (vid_config_consize.integer != width)
-		vid_conscale = true;
-
-	// user is always right ...
-	i = COM_CheckParm("-width");
-	if (i && i < com_argc-1)
-	{	// FIXME: this part doesn't know about a disaster case
-		// like we aren't reported any fullscreen modes.
-		width = atoi(com_argv[i+1]);
-
-		i = COM_CheckParm("-height");
-		if (i && i < com_argc-1)
-			height = atoi(com_argv[i+1]);
-		else	// proceed with 4/3 ratio
-			height = 3 * width / 4;
-	}
-
-	// user requested a mode either from the config or from the
-	// command line; VID_ModeForSize scans the list and, failing that,
-	// appends a user mode -- the same rule vid_restart now goes through
-	i = VID_ModeForSize (width, height);
-	if (i >= 0)
-	{
-		Cvar_SetValueQuick (&vid_mode, i);
-	}
-	else
-	{
-		Con_SafePrintf ("WARNING: Requested video mode %dx%d is unavailable. Using %dx%d.\n",
-				width, height, modelist[vid_mode.integer].width, modelist[vid_mode.integer].height);
-		width = modelist[vid_mode.integer].width;
-		height = modelist[vid_mode.integer].height;
-	}
-
-	if (!vid_conscale)
-		VID_StoreConWidth (width);
-
-	// This will display a bigger hud and readable fonts at high
-	// resolutions. The fonts will be somewhat distorted, though
-	i = COM_CheckParm("-conwidth");
-	if (i != 0 && i < com_argc-1)
-	{
-		/* An explicit width on the command line is an explicit width: it
-		 * goes into the same cvar the console spells scr_conwidth, and
-		 * so takes scr_conscale out of the picture for this run.  A zero
-		 * here now means what it means everywhere else -- unset. */
-		vid_consize_recalc = true;
-		Cvar_SetValueQuick (&vid_config_consize, atoi(com_argv[i + 1]));
-		if (vid_config_consize.integer > 0)
-			Cvar_SetValueQuick (&scr_conscale, 0);
-		vid_consize_recalc = false;
-	}
-	i = VID_ResolveConWidth (width);
-	if (i < MIN_WIDTH)	i = MIN_WIDTH;
-	else if (i > width)	i = width;
-	VID_StoreConWidth (i);
-	if (i != width)
-		vid_conscale = true;
-
-	/* -fsaa overrides the archived sample count.  It feeds vid_config_fsaa,
-	 * not `multisample`: the scene FBO is what gets multisampled now, and the
-	 * window request stays at 0 regardless (see VID_SetMode). */
-	i = COM_CheckParm ("-fsaa");
-	if (i && i < com_argc-1)
-		Cvar_SetValueQuick (&vid_config_fsaa, atoi(com_argv[i+1]));
+	VID_Configure (&options);
 
 	vid.maxwarpwidth = WARP_WIDTH;
 	vid.maxwarpheight = WARP_HEIGHT;
@@ -3924,14 +3061,7 @@ void	VID_Init (const unsigned char *palette)
 
 	temp = scr_disabled_for_loading;
 	scr_disabled_for_loading = true;
-	//set the mode
-	VID_SetMode (vid_mode.integer);
-	ClearAllStates ();
-
-	GL_SetupLightmapFmt();
-	GL_Init ();
-	VID_InitGamma();
-	VID_InitMouseCursors();
+	VID_Startup (VID_CONFIGURE, &options);
 
 	// lock the early-read cvars until Host_Init is finished
 	for (i = 0; i < (int)num_readvars; i++)
@@ -3954,126 +3084,104 @@ void	VID_Init (const unsigned char *palette)
 
 void	VID_Shutdown (void)
 {
-	GL_PostProcess_Shutdown();
-	VID_ShutdownGamma();
-
-	/* Save window position for next session */
-	if (window && modestate == MS_WINDOWED)
+	vid_resources_t resources = {window != NULL, modestate == MS_WINDOWED, glcontext != NULL,
+				     backend.gpu_available, 0, 0, 0};
+	vid_stage_t step = VID_EXIT;
+	GL_PostProcess_Shutdown ();
+	VID_ShutdownGamma ();
+	while ((step = hw_window_stage (VID_EXIT, step, &resources)) != VID_DONE)
 	{
-		int wx, wy;
-		SDL_GetWindowPosition(window, &wx, &wy);
-		Cvar_SetValueQuick(&vid_window_x, wx);
-		Cvar_SetValueQuick(&vid_window_y, wy);
-	}
-
-	if (glcontext)
-		SDL_GL_DestroyContext(glcontext);
-#ifdef USE_SDL_GPU
-	RG_Shutdown ();	/* releases the window before it is destroyed below */
-#endif
-
-	for (int i = 0; i < MCURSOR_COUNT; i++)
-	{
-		if (vid_cursors[i])
-			SDL_DestroyCursor(vid_cursors[i]);
-		vid_cursors[i] = NULL;
-	}
-
-	if (window)
-		SDL_DestroyWindow(window);
-
-	SDL_QuitSubSystem(SDL_INIT_VIDEO);
-}
-
-
-#ifndef __EMSCRIPTEN__
-/* Apply the selected windowed/borderless mode in place. Only Alt+Enter
- * derives its target by inverting the window's current state. */
-static void VID_ApplyWindowMode (void)
-{
-	qboolean toggled;
-
-	S_ClearBuffer ();
-
-	if (vid_menu_fs == 1)	/* borderless */
-	{
-		toggled = SDL_SetWindowFullscreenMode(window, NULL) &&
-			SDL_SetWindowFullscreen(window, true);
-	}
-	else	/* windowed */
-	{
-		toggled = SDL_SetWindowFullscreen(window, false);
-	}
-
-	if (toggled)
-	{
-		int dw, dh;
-		qboolean saved = vid_internal_change;
-		SDL_SyncWindow(window);
-
-		if (vid_menu_fs == 0)
+		switch (step)
 		{
-			SDL_SetWindowSize(window, modelist[vid_modenum].width,
-						 modelist[vid_modenum].height);
-			SDL_SyncWindow(window);
+		case VID_SAVE_POSITION:
+		{
+			int wx, wy;
+			SDL_GetWindowPosition (window, &wx, &wy);
+			Cvar_SetValueQuick (&vid_window_x, wx);
+			Cvar_SetValueQuick (&vid_window_y, wy);
+			break;
 		}
-
-		SDL_GetWindowSizeInPixels(window, &dw, &dh);
-		WRWidth = vid_adopted_w = dw;
-		WRHeight = vid_adopted_h = dh;
-		vid.width = vid.conwidth = WRWidth;
-		vid.height = vid.conheight = WRHeight;
-		VID_RecalcInterfaceSize ();
-		/* This change is already live; don't arm vid_test or print a
-		 * reminder that it still needs vid_restart. */
-		vid_internal_change = true;
-		VID_WriteSizeCvars ();
-		Cvar_SetValueQuick(&vid_config_fscr, vid_menu_fs);
-		vid_internal_change = saved;
-		modestate = (vid_menu_fs > 0) ? MS_FULLDIB : MS_WINDOWED;
-		vid.recalc_refdef = 1;
-		glViewport_fp(0, 0, WRWidth, WRHeight);
-
-		/* Toggled from the Display menu: the pointer stays with whoever
-		 * holds it there, captured or free, in either window mode.  This
-		 * used to capture on the way to fullscreen whenever the menu flag
-		 * was set, which killed the menu's hover (#91). */
-		if (Key_GetDest () & key_menu)
-			IN_MenuPointerFollowDest ();
-	}
-	else
-	{
-		Con_Printf ("SDL_SetWindowFullscreen failed\n");
+		case VID_DROP_CONTEXT:
+			SDL_GL_DestroyContext (glcontext);
+			glcontext = NULL;
+			break;
+#ifdef USE_SDL_GPU
+		case VID_DROP_DEVICE:
+			RG_Shutdown ();
+			break;
+#endif
+		case VID_DROP_CURSORS:
+			for (int i = 0; i < MCURSOR_COUNT; i++)
+			{
+				if (vid_cursors[i])
+					SDL_DestroyCursor (vid_cursors[i]);
+				vid_cursors[i] = NULL;
+			}
+			break;
+		case VID_DROP_WINDOW:
+			SDL_DestroyWindow (window);
+			window = NULL;
+			break;
+		case VID_STOP_VIDEO: SDL_QuitSubSystem (SDL_INIT_VIDEO); break;
+		default: break;
+		}
 	}
 }
-#endif
 
-/*
-================
-VID_ToggleFullscreen
-Handles switching between fullscreen/windowed modes
-and brings the mouse to a proper state afterwards
-================
-*/
-void VID_ToggleFullscreen (void)
+
+static void VID_SwitchWindow (int dir)
 {
-	if (!window) return;
+	int fs = VID_Fullscreen ();
+	vid_toggle_t action = hw_window_toggle (&video, &selection, dir, window != NULL, fs,
+						vid_config_fscr.integer, vid_desktopfullscreen.integer);
+	if (action == VID_TOGGLE_NONE)
+		return;
 #ifdef __EMSCRIPTEN__
-	/* The page owns fullscreen (see VID_SetMode); ask it, rather than have
-	 * SDL fill the document.  A toggle of the page's real state, not a set
-	 * from vid_menu_fs: Alt+Enter arrives here without touching it, and the
-	 * browser's own Esc leaves fullscreen without telling the engine.
-	 * web/app.js defines the hook. */
+	/* The stage, including its touch controls, belongs to the page. */
 	EM_ASM({
 		if (Module.hexenwailToggleFullscreen)
 			Module.hexenwailToggleFullscreen();
 	});
 #else
-	/* Alt+Enter doesn't step the menu first. Never apply a stale staged
-	 * exclusive choice as if it were an instant windowed switch. */
-	vid_menu_fs = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? 0 : 1;
-	VID_ApplyWindowMode ();
+	if (dir)
+		VID_AdoptFullscreen (fs, hw_window_reconcile (vid_config_fscr.integer, fs));
+	if (action != VID_TOGGLE_ADOPT)
+	{
+		vid_update_t update;
+		qboolean saved = vid_internal_change;
+		S_ClearBuffer ();
+		if ((action == VID_TOGGLE_ENTER && !SDL_SetWindowFullscreenMode (window, NULL)) ||
+		    !SDL_SetWindowFullscreen (window, action == VID_TOGGLE_ENTER))
+		{
+			Con_Printf ("SDL_SetWindowFullscreen failed\n");
+			return;
+		}
+		SDL_SyncWindow (window);
+		if (action == VID_TOGGLE_EXIT)
+		{
+			vid_size_t mode = video.modes[video.current];
+			SDL_SetWindowSize (window, mode.width, mode.height);
+			SDL_SyncWindow (window);
+		}
+		update = hw_window_adopt (&video, video.current, VID_Fullscreen (), selection.fs,
+					  VID_Drawable (), (vid_size_t){0}, 0);
+		VID_SetCanvas (video.drawable);
+		vid_internal_change = true;
+		VID_WriteSizeCvars (update.request);
+		Cvar_SetValueQuick (&vid_config_fscr, selection.fs);
+		vid_internal_change = saved;
+		modestate = selection.fs ? MS_FULLDIB : MS_WINDOWED;
+		vid.recalc_refdef = 1;
+		glViewport_fp (0, 0, video.drawable.width, video.drawable.height);
+		if (Key_GetDest () & key_menu)
+			IN_MenuPointerFollowDest ();
+	}
 #endif
+}
+
+void VID_ToggleFullscreen (void)
+{
+	VID_SwitchWindow (0);
 }
 
 
@@ -4108,85 +3216,9 @@ void D_ShowLoadingSize (void)
 // Video menu stuff
 //========================================================
 
-static int	vid_menunum;
 static int	vid_cursor;
 static qboolean	need_apply;
 static qboolean	vid_menu_firsttime = true;
-
-// Aspect ratio filter for the video menu
-typedef struct {
-	const char	*name;
-	int		num;	// numerator (0 = "All", no filter)
-	int		den;	// denominator
-} aspect_t;
-
-static const aspect_t vid_aspects[] = {
-	{ "All",	0,	0  },
-	{ "4:3",	4,	3  },
-	{ "5:4",	5,	4  },
-	{ "16:9",	16,	9  },
-	{ "16:10",	16,	10 },
-	{ "21:9",	21,	9  },
-	{ "32:9",	32,	9  },
-};
-#define NUM_ASPECTS	(int)(sizeof(vid_aspects) / sizeof(vid_aspects[0]))
-
-static int	vid_menu_aspect;	// index into vid_aspects[]
-
-static qboolean VID_ModeMatchesAspect (int mode_idx)
-{
-	int w, h, aspect_num, aspect_den;
-
-	if (vid_menu_aspect == 0)	// "All"
-		return true;
-
-	w = modelist[mode_idx].width;
-	h = modelist[mode_idx].height;
-	aspect_num = vid_aspects[vid_menu_aspect].num;
-	aspect_den = vid_aspects[vid_menu_aspect].den;
-
-	// Cross-multiply to avoid floating point: w/h == num/den
-	// Use a small tolerance: abs(w*den - h*num) <= h
-	// This allows ~1 pixel of rounding per scanline
-	return (abs(w * aspect_den - h * aspect_num) <= h);
-}
-
-// Find the next mode matching the current aspect ratio in the given direction.
-// Returns -1 if no matching mode exists.
-static int VID_FindNextFilteredMode (int from, int dir)
-{
-	int i = from + dir;
-
-	while (i >= 0 && i < *nummodes)
-	{
-		if (VID_ModeMatchesAspect(i))
-			return i;
-		i += dir;
-	}
-	return -1;
-}
-
-// Snap vid_menunum to nearest matching mode when aspect filter changes
-static void VID_SnapToFilteredMode (void)
-{
-	int lo, hi;
-
-	if (vid_menu_aspect == 0)
-		return;	// "All" — keep current selection
-
-	if (VID_ModeMatchesAspect(vid_menunum))
-		return;	// already matches
-
-	// Search outward from current position
-	lo = VID_FindNextFilteredMode(vid_menunum, -1);
-	hi = VID_FindNextFilteredMode(vid_menunum, +1);
-
-	if (hi >= 0)
-		vid_menunum = hi;
-	else if (lo >= 0)
-		vid_menunum = lo;
-	// else: no modes match this aspect, keep current
-}
 
 enum {
 	VID_FULLSCREEN,	// make sure the fullscreen entry (0)
@@ -4213,11 +3245,8 @@ static void VID_MenuDraw (void)
 
 	if (vid_menu_firsttime)
 	{	// settings for entering the menu first time
-		vid_menunum = vid_modenum;
-		vid_menu_fs = vid_config_fscr.integer;
-		vid_menu_aspect = 0;	// "All"
-		vid_menu_fsaa = vid_config_fsaa.integer;
-		vid_cursor = (num_fmodes) ? 0 : VID_RESOLUTION;
+		VID_MenuInit ();
+		vid_cursor = hw_window_cursor (0, 0, video.enumerated, 0);
 		vid_menu_firsttime = false;
 	}
 
@@ -4225,24 +3254,28 @@ static void VID_MenuDraw (void)
 
 	M_Print (76, 92 + 8*VID_FULLSCREEN, "Window Mode   :");
 	M_PrintWhite (76+16*8, 92 + 8*VID_FULLSCREEN,
-		vid_menu_fs == 2 ? "Fullscreen" : vid_menu_fs == 1 ? "Borderless" : "Windowed");
+		selection.fs == 2 ? "Fullscreen" : selection.fs == 1 ? "Borderless" : "Windowed");
 
 	M_Print (76, 92 + 8*VID_ASPECT, "Aspect Ratio  :");
-	M_PrintWhite (76+16*8, 92 + 8*VID_ASPECT, vid_aspects[vid_menu_aspect].name);
+	M_PrintWhite (76+16*8, 92 + 8*VID_ASPECT, VID_MenuGetAspect ());
 
 	M_Print (76, 92 + 8*VID_RESOLUTION, "Resolution    :");
-	if (vid_menunum == vid_modenum)
-		M_PrintWhite (76+16*8, 92 + 8*VID_RESOLUTION, modelist[vid_menunum].modedesc);
-	else
-		M_Print (76+16*8, 92 + 8*VID_RESOLUTION, modelist[vid_menunum].modedesc);
+	{
+		qboolean current;
+		const char *name = VID_MenuGetResolution (&current);
+		if (current)
+			M_PrintWhite (76+16*8, 92 + 8*VID_RESOLUTION, name);
+		else
+			M_Print (76+16*8, 92 + 8*VID_RESOLUTION, name);
+	}
 
 	M_Print (76, 92 + 8*VID_MULTISAMPLE, "Antialiasing  :");
 	if (sdl_has_multisample)
 	{
-		if (vid_menu_fsaa == vid_config_fsaa.integer)
-			M_PrintWhite (76+16*8, 92 + 8*VID_MULTISAMPLE, va("%d",vid_menu_fsaa));
+		if (selection.samples == vid_config_fsaa.integer)
+			M_PrintWhite (76+16*8, 92 + 8*VID_MULTISAMPLE, va("%d", selection.samples));
 		else
-			M_Print (76+16*8, 92 + 8*VID_MULTISAMPLE, va("%d",vid_menu_fsaa));
+			M_Print (76+16*8, 92 + 8*VID_MULTISAMPLE, va("%d", selection.samples));
 	}
 	else
 		M_PrintWhite (76+16*8, 92 + 8*VID_MULTISAMPLE, "N/A");
@@ -4281,168 +3314,49 @@ VID_MenuKey
 */
 static void VID_MenuKey (int key)
 {
+	int dir = key == K_LEFTARROW ? -1 : 1;
 	switch (key)
 	{
 	case K_ESCAPE:
-		vid_cursor = (num_fmodes) ? 0 : VID_RESOLUTION;
+		vid_cursor = hw_window_cursor (0, 0, video.enumerated, need_apply);
 		M_Menu_Options_f ();
 		break;
-
 	case K_UPARROW:
-		S_LocalSound ("raven/menu1.wav");
-		vid_cursor--;
-		if (vid_cursor < 0)
-		{
-			vid_cursor = (need_apply) ? VID_ITEMS-1 : VID_BLANKLINE-1;
-		}
-		else if (vid_cursor == VID_BLANKLINE)
-		{
-			vid_cursor--;
-		}
-		break;
-
 	case K_DOWNARROW:
 		S_LocalSound ("raven/menu1.wav");
-		vid_cursor++;
-		if (vid_cursor >= VID_ITEMS)
-		{
-			vid_cursor = (num_fmodes) ? 0 : VID_RESOLUTION;
-			break;
-		}
-		if (vid_cursor >= VID_BLANKLINE)
-		{
-			if (need_apply)
-			{
-				if (vid_cursor == VID_BLANKLINE)
-					vid_cursor++;
-			}
-			else
-			{
-				vid_cursor = (num_fmodes) ? 0 : VID_RESOLUTION;
-			}
-		}
+		vid_cursor = hw_window_cursor (vid_cursor, key == K_UPARROW ? -1 : 1,
+					       video.enumerated, need_apply);
 		break;
-
 	case K_ENTER:
-		switch (vid_cursor)
-		{
-		case VID_RESET:
-			vid_menu_fs = vid_config_fscr.integer;
-			vid_menunum = vid_modenum;
-			vid_menu_fsaa = vid_config_fsaa.integer;
-			vid_cursor = (num_fmodes) ? 0 : VID_RESOLUTION;
-			break;
-		case VID_APPLY:
-			if (need_apply)
-				VID_MenuApply ();
-			vid_cursor = (num_fmodes) ? 0 : VID_RESOLUTION;
-			break;
-		}
-		return;
-
+		if (vid_cursor == VID_RESET)
+			VID_MenuReset ();
+		else if (vid_cursor == VID_APPLY && need_apply)
+			VID_MenuApply ();
+		if (vid_cursor == VID_RESET || vid_cursor == VID_APPLY)
+			vid_cursor = hw_window_cursor (0, 0, video.enumerated, need_apply);
+		break;
 	case K_LEFTARROW:
-		switch (vid_cursor)
-		{
-		case VID_FULLSCREEN:
-			VID_MenuAdjustWindowMode(-1);
-			break;
-		case VID_ASPECT:
-			S_LocalSound ("raven/menu1.wav");
-			vid_menu_aspect--;
-			if (vid_menu_aspect < 0)
-				vid_menu_aspect = NUM_ASPECTS - 1;
-			VID_SnapToFilteredMode();
-			break;
-		case VID_RESOLUTION:
-		{
-			int next = VID_FindNextFilteredMode(vid_menunum, -1);
-			if (next >= 0)
-			{
-				S_LocalSound ("raven/menu1.wav");
-				vid_menunum = next;
-			}
-			break;
-		}
-		case VID_MULTISAMPLE:
-			VID_MenuAdjustMultisample(-1);
-			break;
-		case VID_VSYNC:
-			if (vid_vsync.integer == 1)
-				Cvar_SetQuick (&vid_vsync, "0");
-			else if (vid_vsync.integer == 0)
-				Cvar_SetQuick (&vid_vsync, "-1");
-			else
-				Cvar_SetQuick (&vid_vsync, "1");
-			VID_ApplyVSync();
-			break;
-		case VID_TEXFILTER:
-			/* toggle between Classic (nearest+mipmap) and Smooth (trilinear) */
-			Cvar_Set ("gl_texturemode", (gl_filter_idx <= 2) ?
-				"GL_LINEAR_MIPMAP_LINEAR" : "GL_NEAREST_MIPMAP_LINEAR");
-			break;
-		case VID_ANISOTROPY:
-			if (gl_max_anisotropy >= 2)
-			{
-				int av = (int)gl_texture_anisotropy.value;
-				av = (av <= 1) ? (int)gl_max_anisotropy : av / 2;
-				Cvar_SetValueQuick(&gl_texture_anisotropy, av);
-			}
-			break;
-		}
-		return;
-
 	case K_RIGHTARROW:
 		switch (vid_cursor)
 		{
-		case VID_FULLSCREEN:
-			VID_MenuAdjustWindowMode(1);
-			break;
+		case VID_FULLSCREEN: VID_MenuAdjustWindowMode (dir); break;
 		case VID_ASPECT:
 			S_LocalSound ("raven/menu1.wav");
-			vid_menu_aspect++;
-			if (vid_menu_aspect >= NUM_ASPECTS)
-				vid_menu_aspect = 0;
-			VID_SnapToFilteredMode();
+			VID_MenuAdjustAspect (dir);
 			break;
 		case VID_RESOLUTION:
 		{
-			int next = VID_FindNextFilteredMode(vid_menunum, +1);
-			if (next >= 0)
-			{
+			int previous = selection.mode;
+			VID_MenuAdjustResolution (dir);
+			if (selection.mode != previous)
 				S_LocalSound ("raven/menu1.wav");
-				vid_menunum = next;
-			}
 			break;
 		}
-		case VID_MULTISAMPLE:
-			VID_MenuAdjustMultisample(+1);
-			break;
-		case VID_VSYNC:
-			if (vid_vsync.integer == 0)
-				Cvar_SetQuick (&vid_vsync, "1");
-			else if (vid_vsync.integer == 1)
-				Cvar_SetQuick (&vid_vsync, "-1");
-			else
-				Cvar_SetQuick (&vid_vsync, "0");
-			VID_ApplyVSync();
-			break;
-		case VID_TEXFILTER:
-			Cvar_Set ("gl_texturemode", (gl_filter_idx <= 2) ?
-				"GL_LINEAR_MIPMAP_LINEAR" : "GL_NEAREST_MIPMAP_LINEAR");
-			break;
-		case VID_ANISOTROPY:
-			if (gl_max_anisotropy >= 2)
-			{
-				int av = (int)gl_texture_anisotropy.value * 2;
-				if (av > (int)gl_max_anisotropy) av = 1;
-				if (av < 1) av = 2;
-				Cvar_SetValueQuick(&gl_texture_anisotropy, av);
-			}
-			break;
+		case VID_MULTISAMPLE: VID_MenuAdjustMultisample (dir); break;
+		case VID_VSYNC: VID_MenuAdjustVSync (dir); break;
+		case VID_TEXFILTER: VID_MenuAdjustTexFilter (); break;
+		case VID_ANISOTROPY: VID_MenuAdjustAnisotropy (dir); break;
 		}
-		return;
-
-	default:
 		break;
 	}
 }
@@ -4455,23 +3369,20 @@ Video menu helper functions for combined Display menu
 */
 void VID_MenuInit (void)
 {
-	vid_menunum = vid_modenum;
-	vid_menu_fs = vid_config_fscr.integer;
-	vid_menu_aspect = 0;
-	vid_menu_fsaa = vid_config_fsaa.integer;
+	VID_MenuReset ();
+	selection.aspect = 0;
 }
 
 qboolean VID_MenuWindowModePending (void)
 {
 	/* A successful live toggle writes the mode back immediately. Any
 	 * remaining difference, including a refused SDL toggle, needs Apply. */
-	return vid_menu_fs != vid_config_fscr.integer;
+	return hw_window_pending (&video, &selection, vid_config_fscr.integer, vid_config_fsaa.integer) & 1;
 }
 
 qboolean VID_MenuNeedApply (void)
 {
-	return VID_MenuWindowModePending () || vid_menunum != vid_modenum ||
-		vid_menu_fsaa != vid_config_fsaa.integer;
+	return hw_window_pending (&video, &selection, vid_config_fscr.integer, vid_config_fsaa.integer) != 0;
 }
 
 void VID_MenuApply (void)
@@ -4480,9 +3391,9 @@ void VID_MenuApply (void)
 	{
 		qboolean saved = vid_internal_change;
 		vid_internal_change = true;	/* restarting now, not a pending request */
-		Cvar_SetValueQuick (&vid_mode, vid_menunum);
-		Cvar_SetValueQuick (&vid_config_fscr, vid_menu_fs);
-		Cvar_SetValueQuick (&vid_config_fsaa, vid_menu_fsaa);
+		Cvar_SetValueQuick (&vid_mode, selection.mode);
+		Cvar_SetValueQuick (&vid_config_fscr, selection.fs);
+		Cvar_SetValueQuick (&vid_config_fsaa, selection.samples);
 		vid_internal_change = saved;
 	}
 	VID_Restart_f ();
@@ -4490,20 +3401,24 @@ void VID_MenuApply (void)
 
 void VID_MenuReset (void)
 {
-	vid_menu_fs = vid_config_fscr.integer;
-	vid_menunum = vid_modenum;
-	vid_menu_fsaa = vid_config_fsaa.integer;
+	selection.fs = vid_config_fscr.integer;
+	selection.mode = video.current;
+	selection.samples = vid_config_fsaa.integer;
 }
 
 const char *VID_MenuGetResolution (qboolean *is_current)
 {
-	*is_current = (vid_menunum == vid_modenum);
-	return modelist[vid_menunum].modedesc;
+	static char description[33];
+	vid_size_t size = video.modes[selection.mode];
+	*is_current = selection.mode == video.current;
+	q_snprintf (description, sizeof(description), "%d x %d%s", size.width, size.height,
+		    selection.mode == video.user ? " (user mode)" : "");
+	return description;
 }
 
 const char *VID_MenuGetAspect (void)
 {
-	return vid_aspects[vid_menu_aspect].name;
+	return hw_window_aspect_name (selection.aspect);
 }
 
 int VID_MenuGetWindowMode (void)
@@ -4514,7 +3429,7 @@ int VID_MenuGetWindowMode (void)
 		return (document.fullscreenElement || document.webkitFullscreenElement) ? 1 : 0;
 	});
 #else
-	return vid_menu_fs;
+	return selection.fs;
 #endif
 }
 
@@ -4523,8 +3438,8 @@ int VID_MenuGetMultisample (qboolean *is_current, qboolean *available)
 	/* Availability is the scene FBO's, not the window's: the driver has to be
 	 * able to allocate a multisampled renderbuffer at >1 sample. */
 	*available = sdl_has_multisample && (gl_max_samples > 1);
-	*is_current = (vid_menu_fsaa == vid_config_fsaa.integer);
-	return vid_menu_fsaa;
+	*is_current = selection.samples == vid_config_fsaa.integer;
+	return selection.samples;
 }
 
 int VID_MenuGetVSync (void)
@@ -4543,109 +3458,31 @@ int VID_MenuGetAnisotropy (qboolean *available)
 	return (int)gl_texture_anisotropy.value;
 }
 
-#ifndef __EMSCRIPTEN__
-/* Only a direct step between live windowed and borderless modes can
- * toggle in place. Cycling through exclusive must not switch a window
- * whose current mode is different from the previous menu selection. */
-static qboolean VID_MenuStepWindowMode (int dir)
-{
-	qboolean direct = !VID_MenuWindowModePending () && vid_menu_fs != 2;
-
-	vid_menu_fs += dir;
-	if (vid_menu_fs < 0) vid_menu_fs = 2;
-	if (vid_menu_fs > 2) vid_menu_fs = 0;
-	if (!direct || vid_menu_fs == 2 || !window)
-		return false;
-
-	/* A console change can stage vid_config_fscr without a restart. If
-	 * the new selection is already live, just bring the cvars back in
-	 * sync; don't resize a window the player may have dragged. */
-	VID_AdoptFullscreen ();
-	return vid_config_fscr.integer != 2 && VID_MenuWindowModePending ();
-}
-#endif
-
 void VID_MenuAdjustWindowMode (int dir)
 {
-#ifdef __EMSCRIPTEN__
-	/* The browser only offers the page's fullscreen toggle, never an
-	 * exclusive mode that a video restart could apply. */
-	(void)dir;
-	VID_ToggleFullscreen ();
-#else
-	if (VID_MenuStepWindowMode (dir))
-		VID_ApplyWindowMode ();
-#endif
+	VID_SwitchWindow (dir);
 }
 
 void VID_MenuAdjustAspect (int dir)
 {
-	vid_menu_aspect += dir;
-	if (vid_menu_aspect < 0)
-		vid_menu_aspect = NUM_ASPECTS - 1;
-	if (vid_menu_aspect >= NUM_ASPECTS)
-		vid_menu_aspect = 0;
-	VID_SnapToFilteredMode();
+	hw_window_filter (&video, &selection, dir, 1);
 }
 
 void VID_MenuAdjustResolution (int dir)
 {
-	int next = VID_FindNextFilteredMode(vid_menunum, dir);
-	if (next >= 0)
-		vid_menunum = next;
+	hw_window_filter (&video, &selection, dir, 0);
 }
-
-/* Standard MSAA steps. Filtered against GL_MAX_SAMPLES at runtime so the
- * menu cycle only exposes counts the driver can actually allocate. */
-static const int msaa_steps[] = { 0, 2, 4, 8, 16, 32 };
-#define NUM_MSAA_STEPS	(int)(sizeof(msaa_steps) / sizeof(msaa_steps[0]))
 
 void VID_MenuAdjustMultisample (int dir)
 {
-	int i, cur, max_step;
-
-	if (!sdl_has_multisample)
-		return;
-
-	/* clamp the upper bound by what the GL implementation reports */
-	max_step = 0;
-	for (i = 0; i < NUM_MSAA_STEPS; i++)
-	{
-		if (msaa_steps[i] <= gl_max_samples)
-			max_step = i;
-	}
-
-	/* find current step (snap up to next supported value if the pending count
-	 * isn't on a canonical step — handles arbitrary cfg values) */
-	cur = 0;
-	for (i = 0; i <= max_step; i++)
-	{
-		if (msaa_steps[i] <= vid_menu_fsaa)
-			cur = i;
-	}
-
-	cur += dir;
-	if (cur < 0) cur = 0;
-	if (cur > max_step) cur = max_step;
-
-	vid_menu_fsaa = msaa_steps[cur];
+	if (sdl_has_multisample)
+		selection.samples = hw_window_samples (selection.samples, gl_max_samples, dir);
 }
 
 void VID_MenuAdjustVSync (int dir)
 {
-	if (dir < 0)
-	{
-		if (vid_vsync.integer == 1) Cvar_SetQuick(&vid_vsync, "0");
-		else if (vid_vsync.integer == 0) Cvar_SetQuick(&vid_vsync, "-1");
-		else Cvar_SetQuick(&vid_vsync, "1");
-	}
-	else
-	{
-		if (vid_vsync.integer == 0) Cvar_SetQuick(&vid_vsync, "1");
-		else if (vid_vsync.integer == 1) Cvar_SetQuick(&vid_vsync, "-1");
-		else Cvar_SetQuick(&vid_vsync, "0");
-	}
-	VID_ApplyVSync();
+	Cvar_SetValueQuick (&vid_vsync, hw_window_step_sync (vid_vsync.integer, dir));
+	VID_ApplyVSync ();
 }
 
 void VID_MenuAdjustTexFilter (void)

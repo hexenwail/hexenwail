@@ -2,78 +2,30 @@
  * Copyright (C) 1996-1997  Id Software, Inc.
  * Copyright (C) 1997-1998  Raven Software Corp.
  * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or (at
+ * your option) any later version.
  */
-/* A reused BSP still points into the fragment pool CL_ClearState just
- * recycled. Linking the same fragment again would make it its own next
- * link. As in R_MarkLeaves, numleafs excludes the solid leaf at zero. */
+void RenderVis_InitEfrags (mleaf_t *, int);
+void RenderVis_MarkLeaves (qmodel_t *, mleaf_t *, int, mleaf_t *, mleaf_t *,
+			   int, int, int, int *, int *, byte *(*)(mleaf_t *, qmodel_t *));
+
 void R_InitEfrags (void)
 {
-	int i;
-
-	for (i = 1; i <= cl.worldmodel->numleafs; i++)
-		cl.worldmodel->leafs[i].efrags = NULL;
+	RenderVis_InitEfrags (cl.worldmodel->leafs, cl.worldmodel->numleafs);
 }
 
 static void R_MarkLeaves (void)
 {
-	static qboolean was_novis;
-	qboolean novis = r_novis.integer != 0;
-	const byte *vis;
-	int i, numleafs;
-
+	static int was_novis;
+	RenderVis_MarkLeaves (cl.worldmodel, cl.worldmodel->leafs, cl.worldmodel->numleafs,
+			r_viewleaf, r_oldviewleaf, r_novis.integer,
 #ifdef GLQUAKE
-	if (mirror || r_waterpass)
-		return;	/* the reflections use the main view's marks */
-#endif
-
-	/* R_SetupFrame remembers the previous camera leaf, not whether we
-	 * marked its PVS or the whole map. R_NewMap leaves it NULL for the
-	 * first frame, which must mark even if r_novis stayed on. */
-	if (r_oldviewleaf && was_novis == novis && (novis || r_oldviewleaf == r_viewleaf))
-		return;
-
-	was_novis = novis;
-	r_visframecount++;
-	vis = novis ? NULL : Mod_LeafPVS (r_viewleaf, cl.worldmodel);
-	numleafs = cl.worldmodel->numleafs;
-	for (i = 0; i < numleafs; i += 32)
-	{
-		unsigned int bits = ~0u;
-		int remaining = numleafs - i;
-
-		/* PVS bytes need not be aligned. Bit zero names leaf one. */
-		if (vis && remaining >= 32)
-		{
-			memcpy (&bits, vis + (i >> 3), sizeof(bits));
-			bits = LittleLong (bits);
-		}
-		else if (vis)
-		{
-			int j;
-			bits = 0;
-			for (j = 0; j < remaining; j += 8)
-				bits |= (unsigned int)vis[(i + j) >> 3] << j;
-		}
-		/* Ignore set padding bits, including the implicit ones for novis. */
-		if (remaining < 32)
-			bits &= (1u << remaining) - 1;
-
-		for (; bits; bits &= bits - 1)
-		{
-			mleaf_t *leaf;
-			mnode_t *node;
-
-#if defined(__GNUC__) || defined(__clang__)
-			int bit = __builtin_ctz (bits);
+			mirror, r_waterpass,
 #else
-			int bit = 0;
-			while (!(bits & (1u << bit)))
-				bit++;
+			0, 0,
 #endif
-			leaf = &cl.worldmodel->leafs[i + bit + 1];
-			leaf->visframe = r_visframecount;
-			for (node = leaf->parent; node && node->visframe != r_visframecount; node = node->parent)
-				node->visframe = r_visframecount;
-		}
-	}
+			&was_novis, &r_visframecount, Mod_LeafPVS);
 }

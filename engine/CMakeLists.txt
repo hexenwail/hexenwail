@@ -979,12 +979,6 @@ elseif(WIN32)
     # Input (SDL3 backend, same as Unix)
     list(APPEND PLATFORM_SOURCES ${COMMONDIR}/in_sdl.c)
 
-    # Network
-    list(APPEND PLATFORM_SOURCES
-        ${ENGINE_TOP}/hexen2/net_win.c
-        ${ENGINE_TOP}/hexen2/net_wins.c
-    )
-
     # System
     list(APPEND PLATFORM_SOURCES
         ${ENGINE_TOP}/hexen2/sys_win.c
@@ -1012,7 +1006,6 @@ elseif(UNIX)
     # Unix now, not just Linux; net_bsd.c and net_udp.c are harness-only
     # originals. Shared socket facts and H2-only scan/option values come
     # from net_udp_socket_target.c and net_udp_h2_target.c respectively.
-    # Windows is a different transport (net_win.c/net_wins.c) and still C.
 
     # System
     list(APPEND PLATFORM_SOURCES
@@ -1103,10 +1096,20 @@ set(RUST_ENGINE_COMMON_FEATURES
     pr_exec_live
     hashindex mathlib sizebuf crc link_ops msg_io strlcpy strlcat
     cvar zone cmd quakefs world_trace world_hull world_link world_move sv_move sv_phys sv_phys_push sv_phys_walk sv_phys_move)
+if(WIN32)
+    list(APPEND RUST_ENGINE_COMMON_FEATURES sys_win)
+endif()
 # Only the listen host can recover with longjmp. Both standalone servers
 # terminate on VM failure; neither needs the client's return bridge.
 set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content)
+list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis render_state platform_input)
+if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window)
+endif()
+if(USE_SOUND)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES snd_mix snd_playback)
+endif()
 if(EMSCRIPTEN OR UNIX)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES net_bsd_h2 net_udp_h2)
 endif()
@@ -1117,7 +1120,10 @@ set(RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_COMMON_FEATURES})
 if(UNIX)
     list(APPEND RUST_ENGINE_H2DED_FEATURES net_bsd_h2 net_udp_h2)
 endif()
-# Winsock uses C tables but the same server-only Rust control path.
+if(WIN32)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES net_win_h2)
+    list(APPEND RUST_ENGINE_H2DED_FEATURES net_win_h2)
+endif()
 list(APPEND RUST_ENGINE_H2DED_FEATURES h2ded_target)
 # Hexen II's server, engine/hexen2/sv_main.c (#469): the client's listen
 # server and h2ded.  hwsv's server is HexenWorld's own sv_main.c.
@@ -1362,11 +1368,6 @@ function(engine_rs_attach tgt variant)
         # sv_player and the physics cvars.  See phys_target.h.
         ${RUST_ENGINE_RS_DIR}/phys_target.c)
 
-    # Hexen II's UDP land driver reads its platform facts -- socket constants,
-    # ioctl requests, errno values, the sockaddr_in family offset and the
-    # ifreq scan's shape -- from the C headers through this shim, so the port
-    # carries no target_os list of its own.  Only targets that link the
-    # feature get it; Windows' transport is net_win.c/net_wins.c.
     # Hexen II's server state and protocol constants, for the sv_main.c
     # ports (#469).  Only Hexen II's targets link those features.
     list(FIND ARGN sv_main_sound _h2_sv_main_feature)
@@ -1399,11 +1400,10 @@ function(engine_rs_attach tgt variant)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_main_hw_target.c)
     endif()
 
-    if(net_udp_h2 IN_LIST ARGN OR net_udp_hw IN_LIST ARGN)
+    if(net_udp_h2 IN_LIST ARGN OR net_udp_hw IN_LIST ARGN OR net_win_h2 IN_LIST ARGN)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/net_udp_socket_target.c)
     endif()
-    list(FIND ARGN net_udp_h2 _h2_udp_feature)
-    if(NOT WIN32 AND _h2_udp_feature GREATER -1)
+    if(net_udp_h2 IN_LIST ARGN OR net_win_h2 IN_LIST ARGN)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/net_udp_h2_target.c)
     endif()
 
@@ -1545,11 +1545,13 @@ if(USE_SDL_GPU)
     add_dependencies(${EXECUTABLE_NAME} spirv_embed)
 endif()
 
-# Keep renderer-policy tests in the normal CMake graph.  The test only needs
-# the backend-neutral header, so it remains cheap to build alongside the
-# client and does not pull renderer or SDL linkage into the test binary.
+# Build the same backend-neutral Rust policy as the client without pulling
+# renderer or SDL calls into the fixture.
 if(BUILD_TESTING)
     add_executable(brush_render_state_test tests/brush_render_state_test.c)
+    engine_rs_archive(render_tests render_state)
+    add_dependencies(brush_render_state_test engine_rs_render_tests)
+    target_link_libraries(brush_render_state_test PRIVATE ${_rust_lib})
     # The poly-count ordering case reads renderer sources as text, because the
     # counters are globals in TUs that cannot link without SDL and the backend.
     target_compile_definitions(brush_render_state_test PRIVATE
@@ -1842,8 +1844,6 @@ else()
     # counterparts of hexen2/sys_{unix,win}.c, so sys_sdl.c is not needed either.
     if(WIN32)
         list(APPEND SERVER_SOURCES
-            ${ENGINE_TOP}/hexen2/net_win.c
-            ${ENGINE_TOP}/hexen2/net_wins.c
             ${ENGINE_TOP}/hexen2/server/sys_win.c
             ${COMMONDIR}/sys_cmdline.c
         )

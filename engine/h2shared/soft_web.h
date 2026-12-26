@@ -32,6 +32,8 @@
 #ifndef __HX2_SOFT_WEB_H
 #define __HX2_SOFT_WEB_H
 
+#include "brush_render_state.h"
+
 /* Screen extents in framebuffer pixels. The software renderer draws
  * straight into vid.buffer, so the "GL" viewport is simply the whole
  * framebuffer. Kept under these names because shared client code (menu.c)
@@ -110,11 +112,7 @@ void Draw_RefreshCharset (void);
  * Convert alpha to the number of surviving pixels once per draw state. */
 static inline int Stipple_Threshold (float alpha)
 {
-	if (alpha >= 1.0f)
-		return 16;
-	if (alpha <= 0.0f)
-		return 0;
-	return (int)(alpha * 16.0f + 0.5f);
+	return h2_rs_stipple (alpha);
 }
 
 static inline qboolean Stipple_Passes (int x, int y, int threshold)
@@ -135,68 +133,9 @@ static inline qboolean Stipple_Passes (int x, int y, int threshold)
  * tinted pixels with the original texel. */
 static inline int R_WaterCoverage (float alpha)
 {
-	const float native = 0.33f;
-	if (alpha < native)
-		return Stipple_Threshold (alpha / native) - 16;
-	return Stipple_Threshold ((alpha - native) / (1.0f - native));
+	return h2_rs_water_coverage (alpha);
 }
 
-/* Match GL's override order for embedded sprites. Keep the unquantized
- * alpha until after any intersection fade. Negative selects the original
- * palette tint (including odd-index blending). */
-static inline float R_SpriteAlpha (const entity_t *e)
-{
-	qboolean translucent = (e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT);
-
-	if (e->alpha != ENTALPHA_DEFAULT)
-		return ENTALPHA_DECODE(e->alpha);
-	if (translucent && r_fx_alpha.value >= 0)
-		return r_fx_alpha.value > 1 ? 1 : r_fx_alpha.value;
-	if (gl_spritealpha.value >= 0)
-	{
-		if (e->model->flags & EF_TRANSPARENT)
-			return 127.0f / 255.0f;
-		return gl_spritealpha.value >= 255 ? 1.0f : (int)gl_spritealpha.value / 255.0f;
-	}
-	return translucent ? -1.0f : 1.0f;
-}
-
-static inline int R_SpriteCoverage (float alpha)
-{
-	return alpha < 0 ? -1 : Stipple_Threshold (alpha);
-}
-
-static inline qboolean R_SoftSpritesEnabled (int enabled, float distance)
-{
-	return enabled && distance >= 1.0f && isfinite (distance);
-}
-
-/* Alias skins with their own palette effects keep them unless the
- * entity selects DRF_TRANSLUCENT. For visible entities EF_SPECIAL_TRANS wins, as on
- * GL. A negative result keeps the original software draw mode. */
 extern cvar_t	r_model_alpha;
-extern int	r_alias_coverage;
-
-static inline int R_AliasCoverage (const entity_t *e)
-{
-	/* Direct draws bypass the invisible-entity filter in CL_RelinkEntities. */
-	if (e->alpha == ENTALPHA_ZERO)
-		return 0;
-	if (e->model->flags & EF_SPECIAL_TRANS)
-		return -1;
-	if (e->drawflags & DRF_TRANSLUCENT)
-	{
-		if (e->alpha != ENTALPHA_DEFAULT)
-			return Stipple_Threshold (ENTALPHA_DECODE(e->alpha));
-		return r_model_alpha.value >= 0 ? Stipple_Threshold (r_model_alpha.value) : -1;
-	}
-	/* Direct draws need not pass through the client's drawflag bridge. */
-	if ((e->model->flags & (EF_TRANSPARENT | EF_HOLEY)) &&
-	    !ENTALPHA_OPAQUE(e->alpha))
-		return Stipple_Threshold (ENTALPHA_DECODE(e->alpha));
-	if (e->model->flags & (EF_TRANSPARENT | EF_HOLEY))
-		return -1;
-	return e->alpha == ENTALPHA_DEFAULT ? 16 : Stipple_Threshold (ENTALPHA_DECODE(e->alpha));
-}
 
 #endif	/* __HX2_SOFT_WEB_H */

@@ -8,17 +8,8 @@ This pins what a refactor drops without a compile error:
   * r_water_planar is "0" and archived, registered from R_Init; the
     target is freed on vid shutdown before the shaders; the Advanced
     Graphics menu has its row;
-  * R_RenderView runs the pass after the view's R_RenderScene and before
-    its first liquid; the pass reads the view's viewport BEFORE
-    R_WaterReflect_Begin sets the target's (reading it after left the main
-    view drawing its liquids and gun into a quarter of the screen at the
-    half-resolution presets), counts no frame of its own, and puts back
-    the visible and translucent entity lists, the matrices, the cull face
-    and the liquid chains;
-  * during the pass: the view's leaf and marks (R_SetupFrame, R_MarkLeaves),
-    the target's viewport, the floor-mirror flip, the oblique projection
-    after the light grid, and no shadow maps, SSAO, GPU world cull or Hi-Z
-    history -- all of which belong to the view;
+  * scripts/check-rust-render-frame.sh exercises the pass order, viewport,
+    camera, light grid, restored lists, refraction and target failure;
   * quality 1 draws no entities;
   * EmitWaterPolys leaves the reflecting plane out of its own reflection,
     draws it through the WATER_REFLECTION programs, and puts the uniform
@@ -31,10 +22,7 @@ This pins what a refactor drops without a compile error:
 The refraction (#1304 W2), r_water_refract:
   * "0" and archived, its strength DarkPlaces' "0.01", both registered; an
     Advanced Graphics row;
-  * a second pass after the reflection's, from the view's own eye and
-    angles, with the view's entity list (the mirrored player off), every
-    entity, its own chains, and no frame count; unflipped in R_SetupGL; the
-    clip plane a unit ABOVE the water, facing down; its own column;
+  * the clip plane a unit ABOVE the water, facing down; its own column;
   * a target two columns wide only when RefractWanted says so (cvar, a
     translucent face, the eye's height, the texture limit); the refraction
     is shown only by the view's own liquids, not in either pass or the
@@ -59,7 +47,6 @@ FILES = {
     "menu": "engine/hexen2/menu.c",
     "rmain": "engine/hexen2/gl_rmain.c",
     "rsurf": "engine/hexen2/gl_rsurf.c",
-    "marks": "engine/hexen2/r_markleaves.inc",
     "warp": "engine/h2shared/gl_warp.c",
     "inc": "engine/shaders/waterreflect.inc",
     "world": "engine/shaders/sworld_frag.glsl",
@@ -118,42 +105,8 @@ def check(src):
     need(c["menu"], '{"Planar Water", &r_water_planar,', "menu.c (Advanced Graphics row)")
 
     rm = c["rmain"]
-    view = body(rm, r"void R_RenderView \(void\)")
-    order(view, ["R_RenderScene ();", "R_WaterReflect ();", "R_DrawWaterSurfaces (WATER_PHASE_OPAQUE);"],
-          "R_RenderView")
-    p = body(rm, r"static void R_WaterReflect \(void\)")
-    order(p, ["R_WaterReflect_BeginFrame ();", "R_GetViewport (viewport);", "R_WaterReflect_Stash ();",
-              "R_WaterReflect_Begin ()", "r_framecount--;", "R_RenderScene ();",
-              "R_DrawWaterSurfaces (WATER_PHASE_ALL);", "R_WaterReflect_End ();",
-              "cl_numvisedicts = numvisedicts;", "cl_numtransvisedicts = ntrans;",
-              "cl_numtranswateredicts = ntranswater;",
-              "R_SetViewport (viewport[0], viewport[1], viewport[2], viewport[3]);",
-              "GL_LoadMatrixf (proj);", "GL_LoadMatrixf (world);", "R_SetCullFace (GL_FRONT);",
-              "R_SetFrustum ();", "R_LightCluster_Update ();", "R_WaterReflect_Unstash ();"], "R_WaterReflect")
-    need(p, "if (mirror || !R_WaterReflect_Choose (r_origin, &height, &scale, &entities)) return;",
-         "R_WaterReflect")
-    need(p, "r_waterpass_entities = entities;", "R_WaterReflect")
-    # The mirrored pass's own frame count, ahead of the refraction's.
-    order(p, ["r_waterpass_entities = entities;", "r_framecount--;", "R_RenderScene ();",
-              "if (R_WaterReflect_WantRefraction ())"], "R_WaterReflect (reflection)")
     need(body(rm, r"static void R_DrawEntitiesOnList \(void\)"),
          "if (r_waterpass && !r_waterpass_entities) return;", "R_DrawEntitiesOnList")
-
-    frame = body(rm, r"static void R_SetupFrame \(void\)")
-    need(frame, "if (!r_waterpass) { r_oldviewleaf = r_viewleaf;", "R_SetupFrame")
-    setup = body(rm, r"static void R_SetupGL \(void\)")
-    need(setup, "if (r_waterpass) R_WaterReflect_Viewport (glx + x, gly + y2, w, h); else R_SetViewport",
-         "R_SetupGL")
-    need(setup, "else if (r_waterpass && !R_WaterReflect_RefractPass ()) { GL_Scalef(1, -1, 1); "
-                "R_SetCullFace (GL_BACK); }", "R_SetupGL")
-    order(setup, ["R_LightCluster_BindForAlias ();", "if (r_waterpass) R_WaterReflect_Oblique ();",
-                  "if (!mirror && !r_waterpass) {", "R_Shadow_Prepare ();"], "R_SetupGL")
-    scene = body(rm, r"static void R_RenderScene \(void\)")
-    need(scene, "if (!r_waterpass) R_SSAO_CaptureWorld ();", "R_RenderScene")
-    need(scene, "if (!r_waterpass) R_SSAO_Apply ();", "R_RenderScene")
-    need(c["marks"], "if (mirror || r_waterpass) return;", "R_MarkLeaves")
-    need(c["rsurf"], "r_drawworld.integer && !mirror && !r_waterpass &&", "R_DrawWorld (GPU cull)")
-    need(c["rsurf"], "else if (!mirror && !r_waterpass) R_HiZ_ForgetView ();", "R_DrawWorld (Hi-Z)")
 
     wr = c["wr"]
     need(body(wr, r"void R_WaterReflect_Oblique \(void\)"),
@@ -203,14 +156,6 @@ def check(src):
     need(init, "Cvar_RegisterVariable (&r_water_refractdistort);", "R_WaterReflect_Init")
     need(c["menu"], '{"Refraction", &r_water_refract,', "menu.c (Advanced Graphics row)")
 
-    order(p, ["R_DrawWaterSurfaces (WATER_PHASE_ALL);", "R_DrawTransEntitiesOnList (false);",
-              "if (R_WaterReflect_WantRefraction ()) {", "VectorCopy (vieworg, r_refdef.vieworg);",
-              "VectorCopy (viewangles, r_refdef.viewangles);", "cl_numvisedicts = numvisedicts;",
-              "r_waterpass_entities = true;", "R_WaterReflect_BeginRefraction ();", "r_framecount--;",
-              "R_RenderScene ();", "R_DrawTransEntitiesOnList (true);",
-              "R_DrawWaterSurfaces (WATER_PHASE_ALL);", "R_DrawTransEntitiesOnList (false); }",
-              "R_WaterReflect_End ();"], "R_WaterReflect (refraction)")
-
     obl = body(wr, r"void R_WaterReflect_Oblique \(void\)")
     need(obl, "if (wr_refract_pass) ok = WaterReflect_EyePlaneBelow (r_world_matrix, "
               "wr_height + WATERREFLECT_CLIP_BIAS, c);", "R_WaterReflect_Oblique (refraction)")
@@ -243,11 +188,8 @@ def check(src):
          "R_WaterReflect_Release")
 
     rs = c["rsurf"]
-    dws = body(rs, r"void R_DrawWaterSurfaces \(int phase\)")
-    order(dws, ["is_opaque = (a >= 1.0f);",
-                "if (!is_opaque && phase != WATER_PHASE_TRANSLUCENT && R_WaterReflect_RefractReady ()) "
-                "{ R_DrawRefractingLiquids (t, a);",
-                "if (phase == WATER_PHASE_OPAQUE && !is_opaque) continue;"], "R_DrawWaterSurfaces")
+    # test_brush_alpha.py executes the opaque and translucent phase gates
+    # against mixed refracting and ordinary faces in a single chain.
     drl = body(rs, r"static void R_DrawRefractingLiquids \(")
     order(drl, ["if (!R_WaterReflect_Refracts (s)) {", "R_OpaqueWaterState ();", "GL_ImmColor4f (1, 1, 1, a);",
                 "R_WaterReflect_RefractDraw (true);", "EmitWaterPolys (s);", "*link = s->texturechain;",
@@ -279,20 +221,7 @@ MUTANTS = [
     ("rmisc", "R_WaterReflect_Init ();", ";"),
     ("vid", "R_WaterReflect_Shutdown ();", ";"),
     ("menu", "&r_water_planar,", "&r_water_reflection,"),
-    ("rmain", "\tR_WaterReflect ();", "\t;"),
-    ("rmain", "\tR_GetViewport (viewport);\n\tR_WaterReflect_Stash ();", "\tR_WaterReflect_Stash ();"),
-    ("rmain", "\tr_framecount--;\n", "\n"),
-    ("rmain", "\tcl_numvisedicts = numvisedicts;\n", "\n"),
-    ("rmain", "\tR_WaterReflect_Unstash ();\n}", "}"),
     ("rmain", "if (r_waterpass && !r_waterpass_entities)", "if (0)"),
-    ("rmain", "if (!r_waterpass)\n\t{\n\t\tr_oldviewleaf", "if (1)\n\t{\n\t\tr_oldviewleaf"),
-    ("rmain", "R_WaterReflect_Viewport (glx + x, gly + y2, w, h);", "R_SetViewport (glx + x, gly + y2, w, h);"),
-    ("rmain", "\tif (r_waterpass)\n\t\tR_WaterReflect_Oblique ();", "\t;"),
-    ("rmain", "if (!mirror && !r_waterpass)\n\t{", "if (!mirror)\n\t{"),
-    ("rmain", "\t\tR_SSAO_CaptureWorld ();", "\t\t;"),
-    ("marks", "if (mirror || r_waterpass)", "if (mirror)"),
-    ("rsurf", "!mirror && !r_waterpass &&", "!mirror &&"),
-    ("rsurf", "else if (!mirror && !r_waterpass)", "else if (!mirror)"),
     ("wr", "wr_height - WATERREFLECT_CLIP_BIAS", "wr_height + WATERREFLECT_CLIP_BIAS"),
     ("wr", "!wr_ready || r_waterpass ||", "!wr_ready ||"),
     ("wr", "return r_waterpass && fa->plane == wr_plane;", "return false;"),
@@ -309,12 +238,6 @@ MUTANTS = [
     ("wr", '{"r_water_refract", "0", CVAR_ARCHIVE}', '{"r_water_refract", "0", CVAR_NONE}'),
     ("wr", "Cvar_RegisterVariable (&r_water_refractdistort);", ";"),
     ("menu", "&r_water_refract,", "&r_water_planar,"),
-    ("rmain", "r_waterpass && !R_WaterReflect_RefractPass ()", "r_waterpass"),
-    ("rmain", "\t\tcl_numvisedicts = numvisedicts;\n\t\tr_waterpass_entities = true;",
-              "\t\tr_waterpass_entities = true;"),
-    ("rmain", "r_waterpass_entities = true;", "r_waterpass_entities = entities;"),
-    ("rmain", "\t\tR_WaterReflect_BeginRefraction ();\n\t\tr_framecount--;", "\t\tR_WaterReflect_BeginRefraction ();"),
-    ("rmain", "\t\tVectorCopy (vieworg, r_refdef.vieworg);\n", "\n"),
     ("wr", "wr_height + WATERREFLECT_CLIP_BIAS, c);", "wr_height - WATERREFLECT_CLIP_BIAS, c);"),
     ("wr", "ok = WaterReflect_EyePlaneBelow (", "ok = WaterReflect_EyePlane ("),
     ("wr", "wr_refract_pass ? 1 : 0, out);", "0, out);"),
@@ -329,7 +252,6 @@ MUTANTS = [
     ("wr", "(wr_refract_draw && wr_refract_ready) ? 1.0f", "wr_refract_ready ? 1.0f"),
     ("wr", "wr_cols == 2 ? 2.0f : 0.0f", "0.0f"),
     ("wr", "\tR_SetWaterRefractU (0.0f, 0.0f, 0.0f);\n", "\n"),
-    ("rsurf", "phase != WATER_PHASE_TRANSLUCENT && R_WaterReflect_RefractReady ()", "R_WaterReflect_RefractReady ()"),
     ("rsurf", "\t\t\tR_WaterReflect_RefractDraw (true);\n", "\n"),
     ("rsurf", "\t\t\tGL_ImmColor4f (1, 1, 1, a);\n", "\n"),
     ("rsurf", "return a >= 1.0f ? R_ForcedLiquidAlpha (t) : a;", "return a;"),

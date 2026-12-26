@@ -24,7 +24,7 @@
 
 #include "snd_pan_math.h"
 
-/* !!! if this is changed, it must be changed in asm_i386.h too !!! */
+/* Shared with the Rust playback and mixer modules. */
 typedef struct
 {
 	int left;
@@ -37,7 +37,6 @@ typedef struct sfx_s
 	cache_user_t	cache;
 } sfx_t;
 
-/* !!! if this is changed, it must be changed in asm_i386.h too !!! */
 typedef struct
 {
 	int	length;
@@ -60,7 +59,6 @@ typedef struct
 	unsigned char	*buffer;
 } dma_t;
 
-/* !!! if this is changed, it must be changed in asm_i386.h too !!! */
 typedef struct
 {
 	sfx_t	*sfx;			/* sfx number					*/
@@ -76,7 +74,7 @@ typedef struct
 	int	master_vol;		/* 0-255 master volume				*/
 	/* Output slots 2.. of a -sndchannels 4/6/8 device, in SDL channel
 	 * order; leftvol/rightvol stay slots 0 and 1.  Read only while
-	 * shm->channels > 2.  Kept after every field the asm reads. */
+	 * shm->channels > 2. */
 	int	extravol[SND_EXTRA_CHANNELS];
 } channel_t;
 
@@ -116,7 +114,6 @@ void S_ClearPrecache (void);
 void S_BeginPrecaching (void);
 void S_EndPrecaching (void);
 void S_PaintChannels (int endtime);
-void S_InitPaintChannels (void);
 void S_SetUnderwaterIntensity (float target);
 
 extern cvar_t snd_waterfx;
@@ -191,16 +188,6 @@ int SND_ResampledWidth (int inwidth, float stepscale);
 wavinfo_t GetWavinfo (const char *name, byte *wav, int wavlength);
 
 void SND_InitScaletable (void);
-
-ASM_LINKAGE_BEGIN
-#if id386
-void Snd_WriteLinearBlastStereo16 (void);
-void SND_PaintChannelFrom8 (channel_t *ch, sfxcache_t *sc, int endtime);
-#endif
-#if id68k
-void S_TransferStereoAmiga (int endtime);
-#endif
-ASM_LINKAGE_END
 
 #endif	/* __HX2_SOUND_H */
 

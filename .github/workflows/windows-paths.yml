@@ -15,6 +15,14 @@ on:
       - 'engine/h2shared/quakefs.c'
       - 'engine/h2shared/debuglog.c'
       - 'engine/rust/src/quakefs.rs'
+      - 'engine/rust/src/sys_win.rs'
+      - 'engine/rust/src/sys_win/**'
+      - 'engine/rust/src/net_win_h2.rs'
+      - 'engine/rust/src/net_udp_h2.rs'
+      - 'engine/rust/src/net_udp_socket.rs'
+      - 'engine/rust/src/net_bsd_h2.rs'
+      - 'engine/rust/net_udp_h2_target.c'
+      - 'engine/rust/net_udp_socket_target.c'
 
 permissions:
   contents: read

@@ -22,6 +22,7 @@
 
 #include "quakedef.h"
 #include "r_local.h"
+#include "render_vis.h"
 
 //
 // current entity info
@@ -439,242 +440,23 @@ void R_DrawSubmodelPolygons (qmodel_t *pmodel, int clipflags)
 
 /*
 ================
-R_RecursiveWorldNode
-================
-*/
-static void R_RecursiveWorldNode (mnode_t *node, int clipflags, qboolean drawworld)
-{
-	int			i, c, side, *pindex;
-	vec3_t		acceptpt, rejectpt;
-	mplane_t	*plane;
-	msurface_t	*surf, **mark;
-	mleaf_t		*pleaf;
-	double		d, dot;
-
-	if (node->contents == CONTENTS_SOLID)
-		return;		// solid
-
-	if (node->visframe != r_visframecount)
-		return;
-
-// cull the clipping planes if not trivial accept
-// FIXME: the compiler is doing a lousy job of optimizing
-//	  here; it could be twice as fast in ASM
-	if (clipflags)
-	{
-		for (i = 0 ; i < 4 ; i++)
-		{
-			if (! (clipflags & (1<<i)) )
-				continue;	// don't need to clip against it
-
-		// generate accept and reject points
-		// FIXME: do with fast look-ups or integer tests based
-		//	  on the sign bit of the floating point values
-
-			pindex = pfrustum_indexes[i];
-
-			rejectpt[0] = (float)node->minmaxs[pindex[0]];
-			rejectpt[1] = (float)node->minmaxs[pindex[1]];
-			rejectpt[2] = (float)node->minmaxs[pindex[2]];
-
-			d = DotProduct (rejectpt, view_clipplanes[i].normal);
-			d -= view_clipplanes[i].dist;
-
-			if (d <= 0)
-				return;
-
-			acceptpt[0] = (float)node->minmaxs[pindex[3+0]];
-			acceptpt[1] = (float)node->minmaxs[pindex[3+1]];
-			acceptpt[2] = (float)node->minmaxs[pindex[3+2]];
-
-			d = DotProduct (acceptpt, view_clipplanes[i].normal);
-			d -= view_clipplanes[i].dist;
-
-			if (d >= 0)
-				clipflags &= ~(1<<i);	// node is entirely on screen
-		}
-	}
-
-#ifdef WEBSOFT
-	if (R_BeyondFarClip (node->minmaxs, r_origin, r_farclip.value * r_farclip.value))
-		return;
-#endif
-
-// if a leaf node, draw stuff
-	if (node->contents < 0)
-	{
-		pleaf = (mleaf_t *)node;
-
-		// Skip only sky leaf marks; ordinary leaves still mark shared faces.
-		if (drawworld && pleaf->nummarksurfaces &&
-		    (pleaf->contents != CONTENTS_SKY || r_oldskyleaf.integer))
-		{
-			mark = pleaf->firstmarksurface;
-			c = pleaf->nummarksurfaces;
-			do
-			{
-				(*mark)->visframe = r_framecount;
-				mark++;
-			} while (--c);
-		}
-
-	// deal with model fragments in this leaf
-		if (pleaf->efrags)
-		{
-			R_StoreEfrags (&pleaf->efrags);
-		}
-
-		pleaf->key = r_currentkey;
-		r_currentkey++;	// all bmodels in a leaf share the same key
-	}
-	else
-	{
-	// node is just a decision point, so go down the apropriate sides
-	// find which side of the node we are on
-		plane = node->plane;
-
-		switch (plane->type)
-		{
-		case PLANE_X:
-			dot = modelorg[0] - plane->dist;
-			break;
-		case PLANE_Y:
-			dot = modelorg[1] - plane->dist;
-			break;
-		case PLANE_Z:
-			dot = modelorg[2] - plane->dist;
-			break;
-		default:
-			dot = DotProduct (modelorg, plane->normal) - plane->dist;
-			break;
-		}
-
-		if (dot >= 0)
-			side = 0;
-		else
-			side = 1;
-
-	// recurse down the children, front side first
-		R_RecursiveWorldNode (node->children[side], clipflags, drawworld);
-
-	// draw stuff
-		c = node->numsurfaces;
-
-		if (drawworld && c)
-		{
-			surf = cl.worldmodel->surfaces + node->firstsurface;
-
-			if (dot < -BACKFACE_EPSILON)
-			{
-				do
-				{
-					if ((surf->flags & SURF_PLANEBACK) &&
-						(surf->visframe == r_framecount))
-					{
-#if 0
-						if (r_drawpolys)
-						{
-							if (r_worldpolysbacktofront)
-							{
-								if (numbtofpolys < MAX_BTOFPOLYS)
-								{
-									pbtofpolys[numbtofpolys].clipflags = clipflags;
-									pbtofpolys[numbtofpolys].psurf = surf;
-									numbtofpolys++;
-								}
-							}
-							else
-							{
-								R_RenderPoly (surf, clipflags);
-							}
-						}
-						else
-#endif
-						{
-							R_RenderFace (surf, clipflags);
-						}
-					}
-
-					surf++;
-				} while (--c);
-			}
-			else if (dot > BACKFACE_EPSILON)
-			{
-				do
-				{
-					if (!(surf->flags & SURF_PLANEBACK) &&
-						(surf->visframe == r_framecount))
-					{
-#if 0
-						if (r_drawpolys)
-						{
-							if (r_worldpolysbacktofront)
-							{
-								if (numbtofpolys < MAX_BTOFPOLYS)
-								{
-									pbtofpolys[numbtofpolys].clipflags = clipflags;
-									pbtofpolys[numbtofpolys].psurf = surf;
-									numbtofpolys++;
-								}
-							}
-							else
-							{
-								R_RenderPoly (surf, clipflags);
-							}
-						}
-						else
-#endif
-						{
-							R_RenderFace (surf, clipflags);
-						}
-					}
-
-					surf++;
-				} while (--c);
-			}
-		}
-
-	// Keep brush model ordering keys unchanged even when hiding world faces.
-		if (node->numsurfaces)
-			r_currentkey++;
-
-	// recurse down the back side
-		R_RecursiveWorldNode (node->children[!side], clipflags, drawworld);
-	}
-}
-
-
-/*
-================
 R_RenderWorld
 ================
 */
 void R_RenderWorld (void)
 {
-	qmodel_t	*clmodel;
-	btofpoly_t	btofpolys[MAX_BTOFPOLYS];
-
-	pbtofpolys = btofpolys;
-
+	int bad;
+#ifdef WEBSOFT
+	const vis_world_t world = VIS_WORLD (cl.worldmodel, r_farclip.value);
+#else
+	const vis_world_t world = VIS_WORLD (cl.worldmodel, INFINITY);
+#endif
 	currententity = &r_worldentity;
 	VectorCopy (r_origin, modelorg);
-	clmodel = currententity->model;
-	r_pcurrentvertbase = clmodel->vertexes;
-
-	// Always walk the BSP for visible entities. Multiplayer forces world faces on.
-	R_RecursiveWorldNode (clmodel->nodes, 15, r_drawworld.integer || cl.maxclients > 1);
-
-#if 0
-// if the driver wants the polygons back to front,
-// play the visible ones back in that order
-	if (r_worldpolysbacktofront)
-	{
-		int	i;
-		for (i = numbtofpolys-1 ; i >= 0 ; i--)
-		{
-			R_RenderPoly (btofpolys[i].psurf, btofpolys[i].clipflags);
-		}
-	}
-#endif
+	r_pcurrentvertbase = currententity->model->vertexes;
+	if (RenderVis_WalkSoft (&world, currententity->model->nodes, view_clipplanes,
+				pfrustum_indexes, r_drawworld.integer, cl.maxclients,
+				&r_currentkey, R_RenderFace, &bad) == VIS_BAD_ENTITY)
+		Sys_Error ("R_StoreEfrags: Bad entity type %d", bad);
 }
 

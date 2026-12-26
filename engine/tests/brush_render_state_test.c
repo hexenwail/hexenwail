@@ -11,7 +11,7 @@
  * be linked here without dragging in SDL and the GL backend, so the invariant
  * is asserted against the source text instead: within the counting function,
  * the increment must appear after the zero-alpha early return.  A unit test
- * built on the classifier alone could only restate R_ClassifyBrushRenderState
+ * built on the classifier alone would miss errors in its callers
  * and would have passed while the bug was live.
  */
 typedef struct
@@ -212,7 +212,7 @@ int main (void)
 
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
 	{
-		brush_render_state_t state = R_ClassifyBrushRenderState(&cases[i].input);
+		brush_render_state_t state = h2_rs_brush (&cases[i].input);
 		if (state.has_explicit_alpha != cases[i].input.has_explicit_alpha ||
 		    state.visible != cases[i].expect_visible ||
 		    state.translucent != cases[i].expect_translucent ||

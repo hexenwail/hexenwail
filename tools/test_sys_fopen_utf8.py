@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Every file the engine opens goes through one UTF-8 path helper (#647).
 
-On Windows the engine's paths are UTF-8: Sys_GetBasedir (the three
-sys_win.c) and Sys_GetExeDir (h2shared/sys_exedir.c) build them from
+On Windows the engine's paths are UTF-8: sys_win.rs and Sys_GetExeDir
+(h2shared/sys_exedir.c) build them from
 GetCurrentDirectoryW / GetModuleFileNameW, and the Sys_* file calls decode
 them with CP_UTF8 for the W APIs.  The C runtime's fopen, open and stat read
 their path in the ANSI codepage instead, so one of them left on a path under
@@ -16,10 +16,9 @@ a non-ASCII install directory fails, or opens some other file.  This pins:
   - sys_fopen.c's Windows half calls _wfopen / _wopen / _wstat64 on a CP_UTF8
     conversion, the helpers are declared in sys.h, and the file is compiled
     into the Hexen II targets and hwsv;
-  - Sys_GetBasedir in all three sys_win.c and Sys_GetExeDir use the W calls
-    and CP_UTF8, no sys_win.c calls an ANSI-macro file API, and each one's
-    Sys_UTF8ToWideBuf reads strict UTF-8, then the ANSI codepage (a path
-    from the ANSI command line or environment);
+  - Sys_GetExeDir uses the W calls and CP_UTF8; no Windows C adapter calls
+    an ANSI-macro file API. scripts/check-rust-sys-win.sh exercises basedir
+    and the strict UTF-8 / ANSI fallback against the three C originals;
   - the open/stat/third-party stragglers: qconsole.log (debuglog.c), the Maps
     menu's resume stat (menu.c), SF_FileExists (soundfont.c), and the paths
     handed to libTiMidity, which opens with the ANSI fopen (snd_timidity.c);
@@ -46,6 +45,7 @@ SYS_WIN = (
     "engine/hexen2/sys_win.c",
     "engine/hexen2/server/sys_win.c",
     "engine/hexenworld/server/sys_win.c",
+    "engine/rust/sys_win_target.h",
 )
 DEBUGLOG = "engine/h2shared/debuglog.c"
 MENU = "engine/hexen2/menu.c"
@@ -195,21 +195,8 @@ def check(src):
     # 4. the W calls that make the paths UTF-8 in the first place
     for path in SYS_WIN:
         t = strip_c(src.get(path, ""))
-        body = c_block(t, "static int Sys_GetBasedir (")
-        if body is None:
-            f.append("%s: no Sys_GetBasedir" % path)
-            continue
-        w, a = body.find("GetCurrentDirectoryW("), body.find("GetCurrentDirectoryA(")
-        if w < 0 or "WideCharToMultiByte(CP_UTF8," not in body:
-            f.append("%s: Sys_GetBasedir is not GetCurrentDirectoryW + CP_UTF8" % path)
-        elif a >= 0 and a < w:
-            f.append("%s: Sys_GetBasedir tries the ANSI form first" % path)
         for m in ANSI_FILE_APIS.finditer(t):
             f.append("%s: ANSI %s( takes a UTF-8 path, use the W form" % (path, m.group(1)))
-        conv = c_block(t, "static wchar_t *Sys_UTF8ToWideBuf (") or ""
-        u, a = conv.find("MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,"), conv.find("MultiByteToWideChar(CP_ACP,")
-        if u < 0 or a < u:
-            f.append("%s: Sys_UTF8ToWideBuf is not strict UTF-8 first, then the ANSI codepage" % path)
         if re.search(r"\bWIN32_FIND_DATA\b", t):
             f.append("%s: WIN32_FIND_DATA is the ANSI find record" % path)
     t = strip_c(src.get(EXEDIR, ""))
@@ -286,24 +273,10 @@ MUTANTS = [
      lambda s: sub(s, SYS_H, "FILE *Sys_fopen (const char *path, const char *mode);\n", "")),
     ("hwsv does not compile sys_fopen.c",
      lambda s: sub(s, CMAKE, "        ${COMMONDIR}/sys_fopen.c\n", "")),
-    ("client basedir is ANSI",
-     lambda s: sub(s, SYS_WIN[0], "GetCurrentDirectoryW(", "GetCurrentDirectory(", 2)),
-    ("h2ded basedir converted to the ANSI codepage",
-     lambda s: sub(s, SYS_WIN[1], "WideCharToMultiByte(CP_UTF8, 0, wide, -1, dst,",
-                   "WideCharToMultiByte(CP_ACP, 0, wide, -1, dst,")),
-    ("hwsv basedir tries ANSI first",
-     lambda s: sub(s, SYS_WIN[2], "widelen = GetCurrentDirectoryW(0, NULL);",
-                   "GetCurrentDirectoryA(0, NULL); widelen = GetCurrentDirectoryW(0, NULL);")),
-    ("client path conversion is lenient UTF-8",
-     lambda s: sub(s, SYS_WIN[0], "MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8path,",
-                   "MultiByteToWideChar(CP_UTF8, 0, utf8path,")),
-    ("hwsv path conversion has no ANSI-codepage fallback",
-     lambda s: sub(s, SYS_WIN[2], "MultiByteToWideChar(CP_ACP, 0, utf8path, -1, buf, buflen) != 0",
-                   "0")),
     ("hwsv Sys_FileType is ANSI",
-     lambda s: sub(s, SYS_WIN[2], "GetFileAttributesW(widepath)", "GetFileAttributes(path)")),
+     lambda s: add(s, SYS_WIN[2], s[SYS_WIN[2]] + "\nint attrs(void) { return GetFileAttributes(path); }\n")),
     ("h2ded find record is ANSI",
-     lambda s: sub(s, SYS_WIN[1], "	WIN32_FIND_DATAW	data;\n} winfind_t;", "	WIN32_FIND_DATA		data;\n} winfind_t;")),
+     lambda s: add(s, SYS_WIN[1], s[SYS_WIN[1]] + "\nWIN32_FIND_DATA data;\n")),
     ("exe dir is ANSI",
      lambda s: sub(s, EXEDIR, "GetModuleFileNameW(NULL, wide, MAX_OSPATH)", "GetModuleFileName(NULL, exedir, MAX_OSPATH)")),
     ("qconsole.log opened with the ANSI open",

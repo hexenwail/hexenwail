@@ -181,21 +181,7 @@ static void FallbackTests (void)
 	Unusable ("4.6", "", "no OpenGL 4.3 context (Test SDL error)");
 	glcontext = (SDL_GLContext)&context;
 
-	/* Once per process, at startup, and never under -gllibrary: these are
-	 * what bound VID_SetMode's GL -> SDL_GPU -> GL recursion. */
-	vid_initialized = false;
-	vid_gpu_tried = false;
-	gl_library = NULL;
-	CHECK (VID_GLFallbackAllowed ());
-	vid_gpu_tried = true;
-	CHECK (!VID_GLFallbackAllowed ());
-	vid_gpu_tried = false;
-	gl_library = "opengl32.dll";
-	CHECK (!VID_GLFallbackAllowed ());
-	gl_library = NULL;
-	vid_initialized = true;
-	CHECK (!VID_GLFallbackAllowed ());
-	vid_initialized = false;
+	/* Fallback ordering is exercised by check-rust-platform-window.sh. */
 	puts ("PASS: OpenGL stands aside for SDL_GPU only when it cannot run GL 4.3");
 }
 #endif

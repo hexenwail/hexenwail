@@ -200,9 +200,7 @@ def run_static(t):
     bp = body(sc, "void SCR_BeginLoadingPlaque (void)")
     if not bp or not order(bp, "SCR_LoadBatchBegin ();", "if (cls.state != ca_connected)"):
         errs.append("screen.c: SCR_BeginLoadingPlaque opens no batch before its early return")
-    up = body(sc, "void SCR_UpdateScreen (void)")
-    if not up or not re.search(r"if \(!scr_loadactive\)\s*SCR_LoadBatchEnd \(\);", up):
-        errs.append("screen.c: SCR_UpdateScreen never closes a plaque-less batch")
+    # The software driver's plaque-less close runs in check-rust-render-frame.sh.
     pl = t["plaque"]
     for fn, call in (("static void SCR_LoadingBegin (void)", "SCR_LoadBatchBegin ();"),
                      ("static void SCR_LoadingEnd (void)", "SCR_LoadBatchEnd ();")):
@@ -241,7 +239,6 @@ MUTANTS = [
     ("loader", "\tloaded = Mod_LoadModelBatched (mod, false);\n\tif (HW_ModelLoad",
      "\tloaded = Mod_LoadModel (mod, false);\n\tif (HW_ModelLoad"),
     ("screen", "\tSCR_LoadBatchBegin ();\n\tif (cls.state != ca_connected)", "\tif (cls.state != ca_connected)"),
-    ("screen", "\tif (!scr_loadactive)\n\t\tSCR_LoadBatchEnd ();", ""),
     ("img", "\tFS_LookupBatchEnd ();\n\timg_dirskip = false;", "\timg_dirskip = false;"),
 ]
 

@@ -448,12 +448,6 @@ extern	cvar_t	r_wateralpha;
 extern	cvar_t	r_brush_alpha, r_model_alpha, r_fx_alpha;
 extern	cvar_t	gl_spritealpha, r_force_liquid_transparency;
 
-/* Negative keeps Hexen II's shared water/entity slider. */
-static inline float R_TranslucentAlpha (float value)
-{
-	return value < 0 ? r_wateralpha.value : (value > 1 ? 1 : value);
-}
-
 extern	cvar_t	r_litwater;
 extern	cvar_t	r_skyalpha;
 extern	cvar_t	r_dynamic;
@@ -698,7 +692,6 @@ brush_render_state_t R_BrushEntityRenderState (const entity_t *e,
 void R_DrawWorld (void);
 void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override);
 void R_RotateForEntity (const entity_t *e, float offset);
-void R_StoreEfrags (efrag_t **ppefrag);
 
 #if defined(QUAKE2)
 void R_LoadSkys (void);

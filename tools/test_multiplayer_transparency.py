@@ -87,7 +87,7 @@ int main(void) {
     state = R_BrushEntityRenderState(&brush, BRUSH_SURFACE_REGULAR, 0.4f);
     assert(state.translucent);
     assert(state.alpha == 0.4f);
-    brush.alpha = 128;
+    brush.alpha = entities[7].alpha;
     state = R_BrushEntityRenderState(&brush, BRUSH_SURFACE_REGULAR, 0.4f);
     assert(state.translucent);
     assert(state.alpha > 0.49f);
@@ -96,13 +96,17 @@ int main(void) {
      * survive and a below-cutoff texel must still be discarded. */
     state = R_BrushEntityRenderState(&brush, BRUSH_SURFACE_CUTOUT, 1.0f);
     assert(state.cutout);
-    float fence_threshold = R_BrushFenceThreshold(&state);
+    brush_draw_t plan = h2_rs_brush_draw(brush.alpha, brush.drawflags, 0, 1, 1, -1, 1, 0, 1);
+    assert(plan.state.cutout && plan.state.translucent && plan.blend_func && plan.restore);
+    assert(!plan.opaque && !plan.coverage);
+    float fence_threshold = plan.threshold;
     assert(state.alpha >= fence_threshold);
     assert(0.5f * state.alpha < fence_threshold);
     brush.alpha = ENTALPHA_DEFAULT;
     state = R_BrushEntityRenderState(&brush, BRUSH_SURFACE_CUTOUT, 1.0f);
-    assert(R_BrushFenceThreshold(&state) > 0.665f);
-    assert(R_BrushFenceThreshold(&state) < 0.667f);
+    plan = h2_rs_brush_draw(brush.alpha, brush.drawflags, 0, 1, 1, -1, 1, 0, 1);
+    assert(plan.opaque && plan.coverage && !plan.blend_func && !plan.restore);
+    assert(plan.threshold > 0.665f && plan.threshold < 0.667f);
     brush.alpha = 255;
     state = R_BrushEntityRenderState(&brush, BRUSH_SURFACE_REGULAR, 1.0f);
     assert(!state.translucent);
@@ -118,20 +122,6 @@ def main():
     multiply = shader.index("    vec4 color = tex * lm * v_color;\n")
     discard = shader.index("    if (color.a < u_alpha_threshold) discard;\n", multiply)
     assert multiply < discard
-    render_brush = function("engine/hexen2/gl_rsurf.c", "void R_RenderBrushPoly")
-    assert "render_state = R_BrushEntityRenderState(e, surface_kind, default_alpha);" in render_brush
-    cutout = render_brush.index("if (render_state.cutout)")
-    cutout_end = render_brush.index("\n\t/* MLS_ABSLIGHT", cutout)
-    cutout_route = render_brush[cutout:cutout_end]
-    assert "GL_SetAlphaThreshold(R_BrushFenceThreshold(&render_state));" in cutout_route
-    assert "R_SetAlphaToCoverage(!render_state.has_explicit_alpha);" in cutout_route
-
-    # The software pixel test exercises both submission paths and the saved edge scan.
-    edge_pass = function("engine/hexen2/r_main.c", "static void R_EdgeDrawing")
-    assert edge_pass.index("R_DrawBEntitiesOnList ();") < edge_pass.rindex(
-        "R_ScanEdges (Translucent);"
-    )
-
     publish = """
 extern int h2_cl_visible(int renderer, int kind, int alpha, int *draw);
 static int publish_entity(relink_entity_t *ent) {
@@ -140,15 +130,14 @@ static int publish_entity(relink_entity_t *ent) {
 """
     source = PRELUDE + publish + function(
         "engine/hexen2/gl_rsurf.c", "brush_render_state_t R_BrushEntityRenderState"
-    ) + function(
-        "engine/hexen2/gl_rsurf.c", "static float R_BrushFenceThreshold"
     ) + TEST
     with tempfile.TemporaryDirectory(prefix="multiplayer-transparency-") as tmp:
         cfile = Path(tmp) / "wire.c"
         binary = Path(tmp) / "wire"
         cfile.write_text(source)
         subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
-                        "--offline", "--release", "--features", "cl_entities,cl_entities_hw", "--target-dir", tmp], check=True)
+                        "--offline", "--release", "--features", "cl_entities,cl_entities_hw,render_state",
+                        "--target-dir", tmp], check=True)
         subprocess.run([
             os.environ.get("CC", "cc"), "-std=c99", "-Wall", "-Wextra",
             "-Werror", "-I" + str(ROOT / "engine/h2shared"), "-I" + str(ROOT / "engine/hexen2"),

@@ -100,9 +100,7 @@ Checked, from the sources (stock python3, extended.yml):
       else, and that is RG_FormatHasStencil (rgf_depth_fmt): the two packed
       formats, which rg_frame.c tries first, in that order, for the scene's
       depth target;
-    * the stencil seam's GL arms are the bare calls, RP_GL (glEnable_fp /
-      glDisable_fp (GL_STENCIL_TEST)), RP_GL (glStencilFunc_fp (func, ref,
-      mask)), RP_GL (glStencilOp_fp (sfail, dpfail, dppass)), and
+    * the render_state differential checks the stencil calls and shadow;
       gl_pipeline.c never calls glStencilMask or a *Separate (the -gpu arm
       writes glStencilMask's default 0xFF to both faces; every other file is
       kept off all stencil state by tools/test_draw_state_routing.py);
@@ -660,7 +658,7 @@ def functions(code):
 # before calling either of the first two, and before its own loads.
 VIDSDL_LOADERS = ("GL_Init_Functions", "GL_LoadFunctionPointers", "GL_Init")
 # VID_GLUnusable loads glGetString into a local, never a gl_func.h pointer, and
-# runs only from VID_SetMode's `if (!R_GPU())` arm, to decide whether SDL_GPU
+# runs only from VID_SetMode's GL creation arm, to decide whether SDL_GPU
 # stands in for a context GL 4.3 cannot run on (#833).
 VIDSDL_PROBES = ("VID_GLUnusable",)
 GPU_SKIP = re.compile(r"if\s*\(\s*!\s*R_GPU\s*\(\s*\)\s*\)\s*(?:#\s*endif\s*)?$")
@@ -1664,30 +1662,6 @@ def check_stencil(root):
                  "GL_STENCIL_BUFFER_BIT) rgf_clear_stencil = (Uint8) stencil;` (#340 P2c)" % rf)
 
     gp = "engine/h2shared/gl_pipeline.c"
-    arms = {
-        "R_SetStencilTest": [r"RP_GL\s*\(\s*glEnable_fp\s*\(\s*GL_STENCIL_TEST\s*\)\s*\)\s*;",
-                             r"RP_GL\s*\(\s*glDisable_fp\s*\(\s*GL_STENCIL_TEST\s*\)\s*\)\s*;"],
-        "R_SetStencilFunc": [r"RP_GL\s*\(\s*glStencilFunc_fp\s*\(\s*func\s*,\s*ref\s*,\s*mask\s*\)\s*\)\s*;"],
-        "R_SetStencilOp": [r"RP_GL\s*\(\s*glStencilOp_fp\s*\(\s*sfail\s*,\s*dpfail\s*,\s*dppass\s*\)\s*\)\s*;"],
-    }
-    for fn, rxs in arms.items():
-        b = body_named(root, gp, fn)
-        if b is None:
-            continue
-        if len(re.findall(r"\bgl\w+_fp\s*\(", b)) != len(rxs) or not all(re.search(r, b) for r in rxs):
-            fail("%s: %s's GL arm must be the bare call%s, %s (#340 P2c)"
-                 % (gp, fn, "s" if len(rxs) > 1 else "", " / ".join(r.replace("\\s*", "") for r in rxs)))
-    shadow = {"R_SetStencilFunc": (("stencil_func", "func"), ("stencil_ref", "ref"), ("stencil_mask", "mask")),
-              "R_SetStencilOp": (("stencil_sfail", "sfail"), ("stencil_dpfail", "dpfail"),
-                                 ("stencil_dppass", "dppass"))}
-    for fn, pairs in shadow.items():
-        b = body_named(root, gp, fn)
-        if b is None:
-            continue
-        for f, a in pairs:
-            if not re.search(r"\brp\.%s\s*=\s*%s\s*;" % (f, a), b):
-                fail("%s: %s must shadow rp.%s = %s -- the shadow is the -gpu arm's whole draw state "
-                     "(#340 P2c)" % (gp, fn, f, a))
     gpc = strip_c_comments((root / gp).read_text())
     m = re.search(r"\bglStencil(?:Mask|FuncSeparate|OpSeparate)\w*\s*\(", gpc)
     if m:
@@ -2761,98 +2735,9 @@ def and_terms(expr):
     return out
 
 
-def mirror_cull_term(t):
-    """`!mirror`: the compute cull off for the reflected view (#517)."""
-    return re.fullmatch(r"!\s*(?:mirror|\(\s*mirror\s*\))", t) is not None
-
-
-def mirror_nocull_term(t):
-    """`!(mirrortexturenum >= 0 && r_mirroralpha.value != 1.0 && !gl_cull.integer)`,
-    its three terms in any order, either side of each comparison: off on a
-    mirror map at gl_cull 0, where the compute filter's back faces cover the
-    reflection (#517)."""
-    m = re.fullmatch(r"!\s*(\(.*\))", t, re.S)
-    if not m:
-        return False
-    inner = and_terms(m.group(1))
-    if len(inner) != 3:
-        return False
-    one = r"1(?:\.0*)?f?"
-    pats = (r"mirrortexturenum\s*>=\s*0|0\s*<=\s*mirrortexturenum",
-            r"r_mirroralpha\s*\.\s*value\s*!=\s*%s|%s\s*!=\s*r_mirroralpha\s*\.\s*value" % (one, one),
-            r"!\s*gl_cull\s*\.\s*integer")
-    return sorted(i for t2 in inner for i, rx in enumerate(pats) if re.fullmatch(rx, t2.strip())) == [0, 1, 2]
-
-
-MIRROR_VIEW = (("r_refdef.vieworg", r"r_refdef\s*\.\s*vieworg"), ("r_refdef.viewangles", r"r_refdef\s*\.\s*viewangles"),
-               ("r_origin", r"r_origin"), ("vpn", r"vpn"), ("vright", r"vright"), ("vup", r"vup"))
-
-
-def check_mirror_body(rm, b):
-    """R_Mirror's order: the view saved, reflected, drawn, put back after the
-    last reflected draw, then the mirror's own surfaces at r_mirroralpha."""
-    reflect = re.search(r"\bVectorMA\s*\(\s*r_refdef\s*\.\s*vieworg\s*,", b)
-    scene = [m.end() for m in re.finditer(r"\bR_RenderScene\s*\(\s*\)\s*;", b)]
-    loops = list(re.finditer(r"\bR_RenderBrushPoly\s*\(\s*&\s*r_worldentity\s*,\s*s\s*,\s*true\s*\)\s*;", b))
-    loop = loops[0] if len(loops) == 1 else None
-    # The reflected particles, translucent entities and water: the view must
-    # stay reflected until the last of them.
-    refl = [m.end() for m in re.finditer(r"\b(?:R_DrawParticles|R_DrawTransEntitiesOnList|R_DrawWaterSurfaces)"
-                                         r"\s*\([^;]*\)\s*;", b)]
-    ok = reflect is not None and len(scene) == 1 and loop is not None and bool(refl) and \
-        all(scene[0] <= e <= loop.start() for e in refl)
-    last = max(refl) if refl else 0
-    missing = []
-    if ok:
-        pairs = [(n, r"\bVectorCopy\s*\(\s*%s\s*,\s*(\w+)\s*\)\s*;" % rx,
-                  r"\bVectorCopy\s*\(\s*{0}\s*,\s*%s\s*\)\s*;" % rx) for n, rx in MIRROR_VIEW]
-        pairs += [("r_viewleaf", r"\b(\w+)\s*=\s*r_viewleaf\s*;", r"\br_viewleaf\s*=\s*{0}\s*;"),
-                  ("cl.cshifts[CSHIFT_CONTENTS]", r"\b(\w+)\s*=\s*cl\s*\.\s*cshifts\s*\[\s*CSHIFT_CONTENTS\s*\]\s*;",
-                   r"\bcl\s*\.\s*cshifts\s*\[\s*CSHIFT_CONTENTS\s*\]\s*=\s*{0}\s*;"),
-                  ("v_blend", r"\b(?:memcpy\s*\(\s*(\w+)\s*,\s*v_blend\s*,[^;]*|Vector4Copy\s*\(\s*v_blend\s*,\s*(\w+)\s*)\)\s*;",
-                   r"\b(?:memcpy\s*\(\s*v_blend\s*,\s*{0}\s*,[^;]*|Vector4Copy\s*\(\s*{0}\s*,\s*v_blend\s*)\)\s*;")]
-        for n, save_rx, back_rx in pairs:
-            sv = re.search(save_rx, b)
-            name = sv and next(g for g in sv.groups() if g)
-            back = re.search(back_rx.replace("{0}", re.escape(name)), b) if sv else None
-            if not (sv and back and sv.end() <= reflect.start() and last <= back.start()
-                    and back.end() <= loop.start()):
-                missing.append(n)
-    if not ok or missing:
-        fail("%s: R_Mirror must copy the view aside before reflecting it -- r_refdef.vieworg and .viewangles, and "
-             "what R_SetupFrame derives from them: r_origin, vpn, vright, vup, r_viewleaf, the contents colour "
-             "shift and v_blend -- and copy each back after the last reflected draw (particles, translucent "
-             "entities, water), ahead of the mirror's own surfaces%s.  While paused V_RenderView does not "
-             "recompute r_refdef, and every other frame rendered the reflection full screen; the rest feed the "
-             "listener, the motion blur, the water warp, R_PolyBlend and the next R_MarkLeaves (#340 P3d)"
-             % (rm, " (wrong: %s)" % ", ".join(missing) if missing else ""))
-    blend = [m.end() for m in re.finditer(r"\bR_SetBlend\s*\(\s*true\s*\)\s*;", b)]
-    good = loop is not None and bool(blend) and blend[-1] <= loop.start()
-    if good:
-        # Between turning blending on and the loop, exactly these, once each,
-        # and nothing else that sets blend, colour or the alpha override.
-        seg = b[blend[-1]:loop.start()]
-        want = (r"\bR_SetBlendFunc\s*\(\s*GL_SRC_ALPHA\s*,\s*GL_ONE_MINUS_SRC_ALPHA\s*\)\s*;",
-                r"\bGL_ImmColor4f\s*\(\s*1(?:\.0*)?f?\s*,\s*1(?:\.0*)?f?\s*,\s*1(?:\.0*)?f?\s*,\s*"
-                r"r_mirroralpha\s*\.\s*value\s*\)\s*;",
-                r"\bGL_SetForceOpaqueAlpha\s*\(\s*0(?:\.0*)?f?\s*\)\s*;")
-        good = all(len(re.findall(rx, seg)) == 1 for rx in want) and \
-            len(re.findall(r"\b(?:R_SetBlend|R_SetBlendFunc|GL_ImmColor4f|GL_SetForceOpaqueAlpha)\s*\(", seg)) == 3
-        # The colour put back after the loop, the next colour set.
-        tail = b[loop.end():]
-        reset = re.search(r"\bGL_ImmColor4f\s*\(\s*1(?:\.0*)?f?\s*,\s*1(?:\.0*)?f?\s*,\s*1(?:\.0*)?f?\s*,\s*"
-                          r"1(?:\.0*)?f?\s*\)\s*;", tail)
-        good = good and reset is not None and not re.search(r"\bGL_ImmColor4f\s*\(", tail[:reset.start()])
-    if not good:
-        fail("%s: R_Mirror must turn blending on and then set, once each and nothing else between them and "
-             "the loop, R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), GL_ImmColor4f (1, 1, 1, "
-             "r_mirroralpha.value) and GL_SetForceOpaqueAlpha (0.0f), draw the mirror's surfaces with "
-             "R_RenderBrushPoly (&r_worldentity, s, true), and put the colour back to (1, 1, 1, 1) after -- the "
-             "alpha the modernization dropped, without which the mirror's texture covers the reflection whole; "
-             "the override reset holds it there whatever the reflection drew last (#340 P3d)" % rm)
-
-
-MIRROR_FUNCS = (("engine/hexen2/gl_rmain.c", "R_Mirror"), ("engine/hexen2/gl_rmain.c", "R_Clear"),
+# Mirror state restoration, modulation and depth capture run against the
+# pre-port driver in scripts/check-rust-render-frame.sh (GL/GLES and -gpu).
+MIRROR_FUNCS = (("engine/hexen2/gl_rmain.c", "R_DrawMirrorTexture"),
                 ("engine/hexen2/gl_rmain.c", "R_SetupGL"), ("engine/hexen2/gl_rsurf.c", "R_MirrorChain"),
                 ("engine/hexen2/gl_rsurf.c", "R_RenderBrushPoly"))
 
@@ -2878,10 +2763,6 @@ def check_mirror(root):
                  "same under -gpu as on GL, and tools/sweep-mirror-gpu.steps holds it there (#340 P3d)"
                  % (rel, name))
 
-    rm = "engine/hexen2/gl_rmain.c"
-    b = body_named(root, rm, "R_Mirror")
-    if b is not None:
-        check_mirror_body(rm, b)
     rs = "engine/hexen2/gl_rsurf.c"
     b = body_named(root, rs, "R_RenderBrushPoly")
     if b is not None:
@@ -2904,18 +2785,6 @@ def check_mirror(root):
             fail("%s: R_RenderBrushPoly's colour (`GL_ImmColor4f (intensity, intensity, intensity, "
                  "alpha_val)`) must be set under `if (!override)` once, ahead of the sky, with no other colour "
                  "after it outside the turb branch -- override is R_Mirror keeping r_mirroralpha (#340 P3d)" % rs)
-    b = body_named(root, rs, "R_DrawWorld")
-    if b is not None:
-        m = re.search(r"\bgpu_cull_active\s*=\s*([^;]*);", b)
-        terms = and_terms(m.group(1)) if m else []
-        named = [t for t in terms if re.search(r"\bmirrortexturenum\b|\br_mirroralpha\b", t)]
-        if not m or not any(mirror_cull_term(t) for t in terms) or len(named) != 1 or \
-                not mirror_nocull_term(named[0]):
-            fail("%s: R_DrawWorld's GL compute cull must be off for the reflected view (`&& !mirror`) -- the "
-                 "reflected MVP would be the one R_DrawWorldCulled keeps for the next frame's Hi-Z -- and on a "
-                 "mirror map only at gl_cull 0 (`&& !(mirrortexturenum >= 0 && r_mirroralpha.value != 1.0 && "
-                 "!gl_cull.integer)`), where its back faces cover the reflection; not for every frame of a "
-                 "mirror map, as before #517 (#340 P3d, #517)" % rs)
     # The compute filter leaves the mirror's surfaces to the chain pass, and
     # it can only tell which they are if R_NewMap has found the texture first.
     wc = "engine/h2shared/gl_worldcull.c"
@@ -2936,7 +2805,7 @@ def check_mirror(root):
                 resets[0] > found.start():
             fail("engine/hexen2/gl_rmisc.c: R_NewMap must find mirrortexturenum ahead of R_BuildWorldCull, "
                  "which reads it to leave the mirror's surfaces out of the compute cull (#517)")
-    # override = true is R_Mirror's alone: any other caller would draw with
+    # override = true is R_DrawMirrorTexture's alone: any other caller would draw with
     # whatever colour was left over.
     for p in sorted((root / "engine").rglob("*.c")):
         if "rust" in p.parts:
@@ -2946,10 +2815,10 @@ def check_mirror(root):
             last = m.group(1).rsplit(",", 1)[-1].strip()
             # A prototype names the parameter; false, FALSE and 0 all leave the colour to it.
             if last not in ("false", "FALSE", "0") and not re.search(r"\bqboolean\b", m.group(1)) and \
-               not (p.name == "gl_rmain.c" and any(n == "R_Mirror" and b0 <= m.start() < e0
+               not (p.name == "gl_rmain.c" and any(n == "R_DrawMirrorTexture" and b0 <= m.start() < e0
                                                     for n, b0, e0 in functions(code))):
-                fail("%s:%d: R_RenderBrushPoly (%s) passes override outside R_Mirror -- override keeps the "
-                     "caller's colour, which only R_Mirror sets (#340 P3d)"
+                fail("%s:%d: R_RenderBrushPoly (%s) passes override outside R_DrawMirrorTexture -- override "
+                     "keeps the caller's colour (#340 P3d)"
                      % (p.relative_to(root), code.count("\n", 0, m.start()) + 1, m.group(1).strip()))
 
     # The mirror is where the player's own model is first seen: its skin is a
@@ -3785,31 +3654,6 @@ def check_renderer_menu(root):
              "(#103)" % mn)
 
 
-def check_vid_restart_gpu(root):
-    """vid_restart under -gpu (#340, decision 5): the window's size and
-    fullscreen changed in place, nothing torn down, no GL touched."""
-    vs = "engine/h2shared/gl_vidsdl.c"
-    if not (root / vs).is_file():
-        fail("%s: missing -- the vid_restart pins have nothing to read" % vs)
-        return
-    rf = squash(body_named(root, vs, "VID_Restart_f") or "")
-    if "#ifdefUSE_SDL_GPUif(R_GPU())VID_ChangeVideoMode_GPU(newmode);else#endifVID_ChangeVideoMode(newmode);" not in rf:
-        fail("%s: VID_Restart_f must take VID_ChangeVideoMode_GPU under -gpu and VID_ChangeVideoMode otherwise "
-             "(#340)" % vs)
-    if "notavailableunder-gpu" in rf:
-        fail("%s: VID_Restart_f refuses -gpu again (#340)" % vs)
-    g = squash(body_named(root, vs, "VID_ChangeVideoMode_GPU") or "")
-    if "VID_ApplyFullscreen(newmode);VID_AdoptWindowSize(newmode);vid.recalc_refdef=1;" not in g:
-        fail("%s: VID_ChangeVideoMode_GPU must apply the fullscreen and adopt the size through the helpers "
-             "VID_SetMode uses (#340)" % vs)
-    if re.search(r"SDL_GL_|GL_OpenLibrary|SDL_DestroyWindow|_Shutdown\(|ContextLost", g):
-        fail("%s: VID_ChangeVideoMode_GPU must tear nothing down and touch no GL: the window SDL_GPU claimed "
-             "stays (#340)" % vs)
-    sm = squash(body_named(root, vs, "VID_SetMode") or "")
-    if "VID_ApplyFullscreen(modenum);" not in sm or "VID_AdoptWindowSize(modenum);" not in sm:
-        fail("%s: VID_SetMode must use the same two helpers, so the two paths cannot drift (#340)" % vs)
-
-
 def check_p7b(root):
     """#340 P7b: DXIL / MSL embedded where SDL has D3D12 / Metal, the
     device offered them, each stage handed its driver's format, and Vulkan
@@ -3886,12 +3730,6 @@ def check_p7b(root):
     if not re.search(r'#ifdef\s+__APPLE__\s*#define\s+RG_DEFAULT_DRIVER\s+"metal"\s*#else\s*'
                      r'#define\s+RG_DEFAULT_DRIVER\s+"vulkan"\s*#endif', dv):
         fail("rg_device.c: RG_DEFAULT_DRIVER must be \"metal\" on __APPLE__ and \"vulkan\" elsewhere (#340)")
-    vs = squash(body_named(root, "engine/h2shared/gl_vidsdl.c", "VID_SetMode") or "")
-    a, b = vs.find("if(!RG_CreateDevice(window,vid_vsync.integer)){#ifdefRG_ONLYSys_Error("), \
-        vs.find('Con_SafePrintf("SDL_GPUunavailable,fallingbacktoOpenGL\\n");')
-    if a < 0 or b < 0 or a > b:
-        fail("gl_vidsdl.c: VID_SetMode must Sys_Error under RG_ONLY when SDL_GPU will not start, ahead of "
-             "the GL fallback (#340, Metal-only macOS)")
     cmk = re.sub(r"#[^\n]*", "", (root / "engine/CMakeLists.txt").read_text(errors="replace"))
     if not re.search(r"elseif\s*\(\s*APPLE\s*\)\s*set\s*\(\s*CLIENT_DEFINITIONS\s+GLQUAKE\s+SDLQUAKE\s+"
                      r"GL_DLSYM\s+RG_ONLY\s*\)", cmk):
@@ -4351,7 +4189,7 @@ def check_p6d(root):
     rt, rr, rf = "engine/h2shared/rg_target.c", "engine/h2shared/rg_resource.c", "engine/h2shared/rg_frame.c"
     rp, rd, ri = "engine/h2shared/rg_pipeline.c", "engine/h2shared/rg_device.c", "engine/h2shared/rg_internal.h"
     pp, vid = "engine/h2shared/gl_postprocess.c", "engine/h2shared/gl_vidsdl.c"
-    gp, ss = "engine/h2shared/gl_pipeline.c", "engine/h2shared/gl_ssao.c"
+    ss = "engine/h2shared/gl_ssao.c"
 
     # The seam's real arm (GL's arm is P6a's bare call).
     for rel, fn, gpu, gl in P6D_SEAMS:
@@ -4480,12 +4318,8 @@ def check_p6d(root):
     if re.search(r"if\(R_GPU\(\)\)samples=0;", b):
         fail("%s: PP_SceneSamples forces 0 under -gpu again -- P6d lifted that gate (#340)" % pp)
 
-    # vid_fsaamode is counted, never silently dropped.
-    b = squash(body(gp, "GL_SetSampleShading"))
-    if '#ifdefUSE_SDL_GPUif(R_GPU()){if(frac>0.0f)RG_NoteUnhandled("vid_fsaamode(SDL_GPUhasnosample-rateshading)");return;}#endif' \
-            not in b:
-        fail("%s: GL_SetSampleShading's -gpu arm must count vid_fsaamode (no sample-rate shading in SDL_GPU) "
-             "and return (#340 P6d, Q10)" % gp)
+    # check-rust-render-state.sh compares actual GL_SetSampleShading
+    # and RG_NoteUnhandled traces on both sides of the GPU switch.
     b = squash(body(pp, "PP_ApplySampleShading"))
     if "if(R_GPU()){if(pp_samples>1&&vid_fsaamode.value>0.0f)GL_SetSampleShading(" not in b:
         fail("%s: PP_ApplySampleShading's -gpu arm must reach GL_SetSampleShading under MSAA with "
@@ -4740,33 +4574,7 @@ def check_soft_particles(root):
                  "= R_FramebufferBinding (GL_DRAW_FRAMEBUFFER_BINDING)`, then `R_BindFramebuffer "
                  "(GL_READ_FRAMEBUFFER, prev_draw)`) after `blit:` and before the copy -- pp_fbo when "
                  "the chain is up, framebuffer 0 otherwise (#340 P4b)" % pp)
-    # Where it is taken: after the opaque world, before the first translucent.
-    if (root / rm).is_file():
-        code = strip_c_comments((root / rm).read_text(errors="replace"))
-        callers = [(n, code[bb:e]) for n, bb, e in functions(code)
-                   if re.search(r"\bGL_SoftDepth_Capture\s*\(", code[bb:e])]
-        want = {"R_Mirror": (r"\bR_RenderScene\s*\(\s*\)\s*;", "R_RenderScene ();"),
-                "R_RenderView": (r"\bR_DrawWaterSurfaces\s*\(\s*WATER_PHASE_OPAQUE\s*\)\s*;",
-                                 "R_DrawWaterSurfaces (WATER_PHASE_OPAQUE);")}
-        trans = (r"\bR_DrawParticles\s*\(|\bR_DrawTransEntitiesOnList\s*\(|\bOIT_BeginTranslucency\s*\("
-                 r"|\bWATER_PHASE_TRANSLUCENT\b|\bR_DrawAllGlows\s*\(")
-        names = sorted(n for n, _ in callers)
-        if names != sorted(want):
-            fail("%s: GL_SoftDepth_Capture is called from %s; the pin expects R_Mirror and R_RenderView "
-                 "(the reflected pass and the view) -- a new caller needs its place pinned (#340 P4b)"
-                 % (rm, ", ".join(names) or "nowhere"))
-        for name, body in callers:
-            if name not in want:
-                continue
-            caps = list(re.finditer(r"\bGL_SoftDepth_Capture\s*\(", body))
-            opaque = [m.end() for m in re.finditer(want[name][0], body)]
-            first_t = re.search(trans, body)
-            ok = len(caps) == 1 and bool(opaque) and first_t is not None
-            ok = ok and opaque[0] <= caps[0].start() < first_t.start()
-            if not ok:
-                fail("%s: %s must take the snapshot once, after its opaque pass (`%s`) and before its "
-                     "first translucent draw -- after them the fade would read the translucents' own "
-                     "depth (#340 P4b)" % (rm, name, want[name][1]))
+    # Both depth snapshots run in the frame traces, before any translucent draw.
     b = body_named(root, rm, "R_SoftParticleParams")
     if b is not None:
         if re.search(r"\bR_GPU\b|\bUSE_SDL_GPU\b|\brg_\w+", b):
@@ -6461,7 +6269,6 @@ def main(argv=None):
     check_p7b(root)
     check_large_points(root)
     check_renderer_menu(root)
-    check_vid_restart_gpu(root)
     check_p7c(root)
     check_pipeline_key(root)
     nfiles = 0

@@ -30,9 +30,7 @@
 
 mtriangle_t		*ptriangles;
 affinetridesc_t		r_affinetridesc;
-#ifdef WEBSOFT
-int			r_alias_coverage;
-#endif
+soft_alias_t		r_alias_state;
 
 void			*acolormap;	// FIXME: should go away
 
@@ -358,16 +356,7 @@ static void R_AliasPreparePoints (void)
 			r_affinetridesc.pfinalverts = pfinalverts;
 			r_affinetridesc.ptriangles = ptri;
 
-			if (currententity->model->flags & EF_SPECIAL_TRANS)
-				D_PolysetDrawT5 ();
-			else if (currententity->drawflags & DRF_TRANSLUCENT)
-				D_PolysetDrawT ();
-			else if (currententity->model->flags & EF_TRANSPARENT)
-				D_PolysetDrawT2 ();
-			else if (currententity->model->flags & EF_HOLEY)
-				D_PolysetDrawT3 ();
-			else
-				D_PolysetDraw ();
+			R_ALIAS_RASTER (D_PolysetDraw, ());
 		}
 		else
 		{	// partially clipped
@@ -743,16 +732,7 @@ void R_AliasPrepareUnclippedPoints (void)
 
 		r_affinetridesc.ptriangles = ptri;
 
-		if (currententity->model->flags & EF_SPECIAL_TRANS)
-			D_PolysetDrawT5 ();
-		else if (currententity->drawflags & DRF_TRANSLUCENT)
-			D_PolysetDrawT ();
-		else if (currententity->model->flags & EF_TRANSPARENT)
-			D_PolysetDrawT2 ();
-		else if (currententity->model->flags & EF_HOLEY)
-			D_PolysetDrawT3 ();
-		else
-			D_PolysetDraw ();
+		R_ALIAS_RASTER (D_PolysetDraw, ());
 	}
 }
 
@@ -945,12 +925,10 @@ void R_AliasDrawModel (alight_t *plighting, qboolean panel)
 	auxvert_t	auxverts[MAXALIASVERTS];
 	finalvert_t	finalverts[MAXALIASVERTS + ((CACHE_SIZE - 1) / sizeof(finalvert_t)) + 1];
 
-#ifdef WEBSOFT
 	/* Also reached directly by the weapon, after sampling cl.light_level. */
-	r_alias_coverage = R_AliasCoverage (currententity);
-	if (!r_alias_coverage)
+	r_alias_state = R_AliasState (currententity, currententity == &cl.viewent);
+	if (r_alias_state.pass < 0)
 		return;
-#endif
 
 	r_amodels_drawn++;
 
@@ -974,15 +952,7 @@ void R_AliasDrawModel (alight_t *plighting, qboolean panel)
 		Sys_Error ("%s: !currententity->colormap", __thisfunc__);
 
 	r_affinetridesc.drawtype =
-		(trivial_accept == 3) && r_recursiveaffinetriangles;
-#ifdef WEBSOFT
-	/* Subdivision revisits pixels. Use spans whenever a texel can
-	 * blend with the destination, including odd transparent indices. */
-	if ((currententity->model->flags & EF_SPECIAL_TRANS) ||
-	    ((currententity->drawflags & DRF_TRANSLUCENT)
-	     ? r_alias_coverage < 0 : (currententity->model->flags & EF_TRANSPARENT)))
-		r_affinetridesc.drawtype = false;
-#endif
+		(trivial_accept == 3) && r_recursiveaffinetriangles && !r_alias_state.spans;
 
 	if (r_affinetridesc.drawtype)
 	{
@@ -991,16 +961,7 @@ void R_AliasDrawModel (alight_t *plighting, qboolean panel)
 	else
 	{
 #if	id386
-		if (currententity->model->flags & EF_SPECIAL_TRANS)
-			D_Aff8PatchT5 (currententity->colormap);
-		else if (currententity->drawflags & DRF_TRANSLUCENT)
-			D_Aff8PatchT (currententity->colormap);
-		else if (currententity->model->flags & EF_TRANSPARENT)
-			D_Aff8PatchT2 (currententity->colormap);
-		else if (currententity->model->flags & EF_HOLEY)
-			D_Aff8PatchT3 (currententity->colormap);
-		else
-			D_Aff8Patch (currententity->colormap);
+		R_ALIAS_RASTER (D_Aff8Patch, (currententity->colormap));
 #endif
 	}
 

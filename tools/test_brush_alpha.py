@@ -94,11 +94,22 @@ struct msurface_s {
  * with one bit for the room and one per pool. */
 typedef struct node_s {
     int contents, visframe;
-    struct node_s *parent, *children[2];
+    float bounds[6];
+    struct node_s *parent;
     mplane_t *plane;
+    struct node_s *children[2];
+    unsigned firstsurface, numsurfaces;
+} mnode_t;
+typedef struct {
+    int contents, visframe;
+    float bounds[6];
+    mnode_t *parent;
     byte *compressed_vis;
-    msurface_t **firstmarksurface; int nummarksurfaces;
-} mnode_t, mleaf_t;
+    void *efrags;
+    msurface_t **firstmarksurface;
+    int nummarksurfaces, key;
+    byte ambient[NUM_AMBIENTS];
+} mleaf_t;
 typedef struct {
     mnode_t *nodes; const char *name;
     int numleafs; mleaf_t *leafs;
@@ -161,29 +172,29 @@ static void EmitWaterPolys(msurface_t *s)
 '''
 
 TEST = r'''
-/* The GL path hands the regular-surface default in from r_wateralpha.  Assert
- * the classifier passes it through untouched: vanilla's coupling is the
- * caller's, and this is the rule that made demo1's portals opaque at 1. */
+/* Exercise the exact per-face draw plan, including the default opacity
+ * that gl_rsurf used to select before calling the shared classifier. */
 static void check_portal(float wateralpha)
 {
     entity_t portal = {DRF_TRANSLUCENT, ENTALPHA_DEFAULT, NULL};
-    brush_render_state_t state = R_BrushEntityRenderState(&portal, BRUSH_SURFACE_REGULAR,
-        R_TranslucentAlpha(-1.0f));
+    brush_render_state_t state = h2_rs_brush_draw(portal.alpha, portal.drawflags,
+        0, 0, 1, -1, r_wateralpha.value, 0, 0).state;
     assert(state.visible);
     /* Vanilla reads r_wateralpha here: 1.0 is opaque, anything below blends. */
     assert(state.alpha == wateralpha);
     /* The drawflag keeps it in the blend pass, exactly as vanilla's
      * glEnable(GL_BLEND) does; at alpha 1.0 that pass is a no-op. */
     assert(state.translucent);
-    state = R_BrushEntityRenderState(&portal, BRUSH_SURFACE_REGULAR, R_TranslucentAlpha(0.42f));
+    state = h2_rs_brush_draw(portal.alpha, portal.drawflags,
+        0, 0, 1, 0.42f, r_wateralpha.value, 0, 0).state;
     assert(state.alpha == 0.42f && state.translucent);
-    assert(R_TranslucentAlpha(3.0f) == 1.0f);
-    assert(R_TranslucentAlpha(0.0f) == 0.0f);
+    assert(h2_rs_translucent(3.0f, wateralpha) == 1.0f);
+    assert(h2_rs_translucent(0.0f, wateralpha) == 0.0f);
     /* Without the flag the same expression yields 1.0 and stays opaque,
      * whatever the water slider says. */
     portal.drawflags = 0;
-    state = R_BrushEntityRenderState(&portal, BRUSH_SURFACE_REGULAR,
-        (portal.drawflags & DRF_TRANSLUCENT) ? wateralpha : 1.0f);
+    state = h2_rs_brush_draw(portal.alpha, portal.drawflags,
+        0, 0, 1, -1, r_wateralpha.value, 0, 0).state;
     assert(state.visible && !state.translucent && state.alpha == 1.0f);
 }
 
@@ -398,8 +409,8 @@ static void check_pools(void)
     mleaf_t leaves[4] = {{0}, {.contents=CONTENTS_EMPTY, .compressed_vis=&pvs},
         {.contents=CONTENTS_WATER, .compressed_vis=&below}, {.contents=CONTENTS_WATER}};
     mplane_t level = {{0,0,1},0,2}, divider = {{1,0,0},0,0};
-    mnode_t lower = {.plane=&divider, .children={leaves+2, leaves+3}};
-    mnode_t root = {.plane=&level, .children={leaves+1, &lower}};
+    mnode_t lower = {.plane=&divider, .children={(mnode_t *)(leaves+2), (mnode_t *)(leaves+3)}};
+    mnode_t root = {.plane=&level, .children={(mnode_t *)(leaves+1), &lower}};
     texture_t pool = {.name="*pool", .content_class=CONTENTS_WATER, .pending_bsp="pools"};
     texture_t *tex = &pool;
     mtexinfo_t info = {tex};
@@ -736,29 +747,17 @@ def main():
     assert re.search(r'\{ REND_WATERALPHA,\s*"r_wateralpha",\s*0\.0f,\s*1\.0f,\s*0\.1f,\s*1\.0f,',
                      menu), "Water Alpha slider range must include 0.33"
 
-    # No *tele carve-out ahead of the content switch: vanilla's allowlist
-    # decides, and *tele is not on it. GL and software share the policy.
     liquid = function("engine/hexen2/gl_rsurf.c", "static float R_LiquidAlpha (const texture_t *t)\n{")
-    policy = function("engine/h2shared/bsp_liquid.h", "static inline float Mod_LiquidAlpha")
-    assert "Mod_LiquidAlpha (" in liquid, "GL must use the shared liquid policy"
-    assert '"*tele"' not in policy, "no *tele exception may precede the content switch"
-    assert policy.index("switch (t->content_class)") < policy.index('"tele"'), \
-        "the unclassified fallback keeps r_telealpha, after the contents"
-
-    main_source = (ROOT / "engine/hexen2/gl_rmain.c").read_text()
-    assert main_source.count("R_BrushEntityRenderState(e,") >= 3
     soft = (ROOT / "engine/hexen2/r_main.c").read_text()
     start = soft.index("brush_render_state_t R_SoftwareBrushRenderState")
     # First unindented closing brace ends this top-level function; unlike a
     # naive brace counter, this isn't confused by the '{' texture-name literal.
     soft_adapter = soft[start:soft.index("\n}", start) + 2]
 
-    source = PRELUDE + function(
-        "engine/h2shared/glquake.h", "static inline float R_TranslucentAlpha"
-    ) + function("engine/hexen2/gl_rmain.c", "static float R_SpriteAlpha") + "".join(
+    source = PRELUDE + function("engine/hexen2/gl_rmain.c", "static float R_SpriteAlpha") + "".join(
         function("engine/h2shared/gl_model.c", sig) for sig in
         ("mleaf_t *Mod_PointInLeaf", "byte *Mod_LeafPVS")
-    ) + function("engine/hexen2/r_markleaves.inc", "static void R_MarkLeaves") + liquid + "".join(
+    ) + '\n#include "r_markleaves.inc"\n' + liquid + "".join(
         function("engine/hexen2/gl_rsurf.c", sig) for sig in
         ("static float R_ForcedLiquidAlpha", "static qboolean R_LiquidVisible",
          "static void R_OpaqueWaterState", "static void R_DrawBlockedLiquids",
@@ -773,10 +772,14 @@ def main():
         cfile = Path(tmp) / "brush_alpha.c"
         binary = Path(tmp) / "brush_alpha"
         cfile.write_text(source)
+        subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
+                        "--offline", "--release", "--features", "render_vis,render_state",
+                        "--target-dir", tmp], check=True)
         subprocess.run([
             os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
             "-Wno-misleading-indentation", "-I" + str(ROOT / "engine/h2shared"),
-            "-I" + str(ROOT / "common"), str(cfile), "-o", str(binary)
+            "-I" + str(ROOT / "engine/hexen2"), "-I" + str(ROOT / "common"), str(cfile),
+            str(Path(tmp) / "release/libengine_rs.a"), "-Wl,--gc-sections", "-lm", "-o", str(binary)
         ], check=True)
         subprocess.run([str(binary)], check=True)
 

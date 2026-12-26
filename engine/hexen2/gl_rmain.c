@@ -19,6 +19,7 @@
  */
 
 #include "quakedef.h"
+#include "render_vis.h"
 #include "gl_sky.h"
 #include "gl_shader.h"
 #include "gl_uniforms.h"
@@ -41,6 +42,7 @@
 #include "anim_cycle.h"
 #include "cl_muzzle.h"	/* CL_Muzzle_InGunSpace (#1197) */
 #include "gl_waterreflect.h"	/* planar water reflections (#30) */
+#include "../rust/render_frame.h"
 #include "waterreflect.h"
 #ifdef USE_SDL_GPU
 #include "rg_device.h"	/* RG_Finish: gl_finish under -gpu (#1274) */
@@ -178,7 +180,7 @@ cvar_t	gl_shadowalpha = {"gl_shadowalpha", "0.5", CVAR_ARCHIVE};
 cvar_t	gl_shadowstencil = {"gl_shadowstencil", "1", CVAR_ARCHIVE};
 /* Ironwail parity toggles, uhexen2-a5nn.11.
  *
- * r_drawworld suppresses the world DRAW only.  R_RecursiveWorldNode and the
+ * r_drawworld suppresses the world DRAW only.  RenderVis_WalkGL and the
  * lightmap upload still run, because the BSP walk is what stores efrags and so
  * decides which entities are visible at all -- skipping it would take the
  * entities with the world and leave nothing to look at, which is the opposite
@@ -689,22 +691,7 @@ Returns true if the box is completely outside the frustum.
 */
 qboolean R_CullBox (vec3_t mins, vec3_t maxs)
 {
-	int		i;
-
-	for (i = 0; i < 4; i++)
-	{
-		/* As in Ironwail, only the corner farthest along the normal
-		 * matters. A box touching the plane must remain visible. */
-		const mplane_t *p = &frustum[i];
-		vec3_t corner;
-
-		corner[0] = (p->signbits & 1) ? mins[0] : maxs[0];
-		corner[1] = (p->signbits & 2) ? mins[1] : maxs[1];
-		corner[2] = (p->signbits & 4) ? mins[2] : maxs[2];
-		if (DotProduct (p->normal, corner) < p->dist)
-			return true;
-	}
-	return false;
+	return RenderVis_CullBox (frustum, mins, maxs);
 }
 
 
@@ -1080,20 +1067,8 @@ static mspriteframe_t *R_SpriteAxes (entity_t *e, spritedesc_t *desc)
  * and a slider change needs neither a reload nor a second texture. */
 static float R_SpriteAlpha (const entity_t *e, const mspriteframe_t *frame)
 {
-	qboolean translucent = (e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT);
-
-	if (e->alpha != ENTALPHA_DEFAULT)
-		return ENTALPHA_DECODE(e->alpha);
-	if (translucent && r_fx_alpha.value >= 0)
-		return R_TranslucentAlpha(r_fx_alpha.value);
-	if (frame->indexed && gl_spritealpha.value >= 0)
-	{
-		/* jsHexen2's separate transparent-frame uploader uses a fixed byte. */
-		if (e->model->flags & EF_TRANSPARENT)
-			return 127.0f / 255.0f;
-		return gl_spritealpha.value >= 255 ? 1.0f : (int)gl_spritealpha.value / 255.0f;
-	}
-	return translucent ? R_TranslucentAlpha(r_fx_alpha.value) : 1.0f;
+	return h2_rs_sprite_alpha (e->alpha, e->drawflags, e->model->flags, frame->indexed,
+		r_fx_alpha.value, gl_spritealpha.value, r_wateralpha.value, false);
 }
 
 static void R_DrawSpriteModel (entity_t *e)
@@ -1104,6 +1079,7 @@ static void R_DrawSpriteModel (entity_t *e)
 	float		soft_inv = 0.0f, soft_za = 0.0f, soft_zb = 0.0f;
 	qboolean	soft_active;
 	float		sprite_alpha;
+	sprite_draw_t	state;
 
 	frame = R_SpriteAxes (e, &r_spritedesc);
 	if (!frame)
@@ -1112,9 +1088,7 @@ static void R_DrawSpriteModel (entity_t *e)
 	{
 		int i;
 
-		if (e->alpha == ENTALPHA_ZERO ||
-		    (e->alpha == ENTALPHA_DEFAULT && r_fx_alpha.value == 0 &&
-		     ((e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT))))
+		if (h2_rs_skip_sprite (e->alpha, e->drawflags, e->model->flags, r_fx_alpha.value))
 			return;
 
 		/* Sprites reach this pass without a frustum test. Test the actual
@@ -1146,17 +1120,12 @@ static void R_DrawSpriteModel (entity_t *e)
 	 * opaque: the fade lands in fragColor.a, and with blending off that
 	 * alpha reaches the framebuffer without ever modulating anything.
 	 * uhexen2-mf9u. */
-	if ((e->drawflags & DRF_TRANSLUCENT) || (e->model->flags & EF_TRANSPARENT) ||
-	    sprite_alpha < 1.0f || soft_active || (frame->indexed && gl_spritealpha.value >= 0))
-	{
-		R_SetBlend (true);
-		if (!OIT_InPass())
-			R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	}
-	else if (!OIT_InPass())
-	{
-		R_SetBlend (false);
-	}
+	state = h2_rs_sprite_draw (sprite_alpha, e->drawflags, e->model->flags,
+		frame->indexed, gl_spritealpha.value, soft_active, OIT_InPass ());
+	if (state.blend >= 0)
+		R_SetBlend (state.blend);
+	if (state.blend_func)
+		R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
 	if (soft_active)
 	{
@@ -1178,8 +1147,8 @@ static void R_DrawSpriteModel (entity_t *e)
 		 * draw leaks through to this immediate-mode batch and turns
 		 * translucent sprites (tele shimmer, smoke, splash) opaque. */
 		GL_SetForceOpaqueAlpha (0.0f);
-		if (frame->indexed && gl_spritealpha.value >= 0)
-			GL_SetAlphaThreshold (0.01f * sprite_alpha);
+		if (state.threshold >= 0)
+			GL_SetAlphaThreshold (state.threshold);
 	}
 
 	GL_ImmTexCoord2f (0, 1);
@@ -1230,7 +1199,7 @@ static void R_DrawSpriteModel (entity_t *e)
 	/* During an OIT pass leave GL_BLEND on and let OIT_EndTranslucency
 	 * restore state — disabling it here would break a later draw in
 	 * the same OIT pass. */
-	if (!OIT_InPass())
+	if (state.restore)
 		R_SetBlend (false);
 }
 
@@ -2976,7 +2945,7 @@ static void R_DrawAliasModel (entity_t *e)
 	 * the branch chain below.  Otherwise used only for r_aliasinfo /
 	 * r_vm_watch capture. */
 	qboolean	viewmodel = (e == &cl.viewent);
-	const char	*branch_taken = "(none)";	/* for r_aliasinfo */
+	alias_draw_t	state;
 	int		lerp_prevpose, lerp_pose;
 	float		lerp_blend;
 
@@ -2987,8 +2956,7 @@ static void R_DrawAliasModel (entity_t *e)
 
 	if (!AlwaysDrawModel && R_CullBox (mins, maxs))
 		return;
-	if (r_model_alpha.value == 0 && (e->drawflags & DRF_TRANSLUCENT) &&
-	    e->alpha == ENTALPHA_DEFAULT && !(clmodel->flags & EF_SPECIAL_TRANS))
+	if (h2_rs_skip_alias (e->alpha, e->drawflags, clmodel->flags, r_model_alpha.value))
 		return;
 
 	VectorCopy (e->origin, r_entorigin);
@@ -3217,147 +3185,28 @@ static void R_DrawAliasModel (entity_t *e)
 	 * DRF_TRANSLUCENT below is entity state the server sets on
 	 * cl.viewent through svc_set_view_flags -- how the invisibility ring
 	 * fades the weapon -- and is independent of all of the above. */
-	if (e->model->flags & EF_SPECIAL_TRANS)
-	{
-		branch_taken = "EF_SPECIAL_TRANS";
-		R_SetBlend (true);
-		if (!OIT_InPass())
-		{
-			/* One func for both skin sources now.  This used to reverse to
-			 * (GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA) for legacy skins,
-			 * because the 8-bit upload wrote ColorPercent[] -- a
-			 * TRANSPARENCY -- into alpha, and keyed on skin_replaced so a
-			 * replacement TGA, which carries opacity, was not rendered
-			 * inside out (uhexen2-4y6w).
-			 *
-			 * The upload now stores 255 - ColorPercent, so alpha means
-			 * opacity whatever the skin came from and the ordinary func is
-			 * correct for both.  Algebraically identical here --
-			 * src*(1-CP/255) + dst*(CP/255) either way -- and it fixes the
-			 * OIT path for free: weighted-blended OIT has no blend func to
-			 * reverse, so it was compositing every legacy EF_SPECIAL_TRANS
-			 * model by its inverse.  uhexen2-3z3e */
-			R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		}
-		model_constant_alpha = 1.0f;
+	state = h2_rs_alias_draw (e->alpha, e->drawflags, e->model->flags,
+		e->model->skin_soft_alpha, r_model_alpha.value, r_wateralpha.value,
+		OIT_InPass (), r_alphatocoverage.integer);
+	if (state.blend >= 0)
+		R_SetBlend (state.blend);
+	if (state.blend_func)
+		R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	model_constant_alpha = state.alpha;
+	if (state.no_cull)
 		R_SetCull (false);
-		GL_SetForceOpaqueAlpha(0.0f);	/* needs blend-stage src.a */
-	}
-	else if (e->drawflags & DRF_TRANSLUCENT)
-	{
-		branch_taken = "DRF_TRANSLUCENT";
-		R_SetBlend (true);
-		if (!OIT_InPass())
-		{
-			R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		}
-		if (e->alpha != ENTALPHA_DEFAULT)
-			model_constant_alpha = ENTALPHA_DECODE(e->alpha);
-		else
-			model_constant_alpha = R_TranslucentAlpha(r_model_alpha.value);
-		GL_SetForceOpaqueAlpha(0.0f);	/* needs blend-stage src.a */
-	}
-	else if (e->model->flags & EF_TRANSPARENT)
-	{
-		branch_taken = "EF_TRANSPARENT";
-		R_SetBlend (true);
-		if (!OIT_InPass())
-		{
-			R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		}
-		model_constant_alpha = ENTALPHA_DECODE(e->alpha);
-		GL_SetForceOpaqueAlpha(0.0f);	/* needs blend-stage src.a */
-	}
-	else if ((e->model->flags & EF_HOLEY) && e->model->skin_soft_alpha)
-	{
-		/* EF_HOLEY, but the replacement skin turned out to carry an
-		 * authored translucency ramp rather than a cutout mask, so the
-		 * alpha test below would throw most of it away and draw the
-		 * remainder solid.  Blend it like EF_TRANSPARENT instead; the
-		 * upload already withheld TEX_HOLEY so the ramp survived.
-		 * SoT's mist.mdl is the case this exists for.  uhexen2-5zv5 */
-		branch_taken = "EF_HOLEY (soft alpha -> blend)";
-		R_SetBlend (true);
-		if (!OIT_InPass())
-		{
-			R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		}
-		model_constant_alpha = ENTALPHA_DECODE(e->alpha);
-		GL_SetForceOpaqueAlpha(0.0f);	/* needs blend-stage src.a */
-	}
-	else if (e->model->flags & EF_HOLEY)
-	{
-		const qboolean fading = !ENTALPHA_OPAQUE(e->alpha);
-		model_constant_alpha = ENTALPHA_DECODE(e->alpha);
-		branch_taken = "EF_HOLEY (alpha test)";
-		if (!OIT_InPass())
-		{
-			R_SetBlend (fading);
-			if (fading)
-				R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		}
-		/* Same cutout threshold the brush fence path uses
-		 * (R_RenderBrushPoly / R_DrawSequentialPoly in gl_rsurf.c) and
-		 * the engine's legacy value, so a grate modelled as an alias
-		 * model and one modelled as a brush lose the same texels.
-		 *
-		 * uhexen2-49m8: this was 0.5 (bba219b22) on the theory that
-		 * filtered TEX_HOLEY alpha clusters around 0.5, putting 0.666
-		 * in a noisy zone and causing the screen-door shimmer Mathuzzz
-		 * reported.  uhexen2-sp7v found that shimmer's real cause —
-		 * Sky_DrawSkyBox leaking u_alpha_threshold=1.0 onto the next
-		 * entity — so the premise is gone and the split with the
-		 * brush path is all that was left of it.
-		 *
-		 * Note for anyone tuning this under A2C: with r_alphatocoverage
-		 * on, the discard below is a floor on the coverage ramp, so a
-		 * lower threshold widens it.  That argument applies verbatim to
-		 * the two brush fence sites, which enable A2C the same way —
-		 * move all three together or not at all. */
-		/* The shader tests tex.a * tint.a. Keep the mask fixed while
-		 * fading, and don't attenuate blended fragments again via A2C. */
-		GL_SetAlphaThreshold(0.666f * model_constant_alpha);
-		if (r_alphatocoverage.integer && !fading)
-			R_SetAlphaToCoverage (true);
-		GL_SetForceOpaqueAlpha(fading ? 0.0f : 1.0f);
-	}
-	else if (e->alpha != ENTALPHA_DEFAULT)
-	{
-		branch_taken = "per-entity ENTALPHA";
-		R_SetBlend (true);
-		if (!OIT_InPass())
-		{
-			R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		}
-		model_constant_alpha = ENTALPHA_DECODE(e->alpha);
-		GL_SetForceOpaqueAlpha(0.0f);	/* needs blend-stage src.a */
-	}
-	else
-	{
-		/* uhexen2-khsa r12: defensively reset blend state for opaque draws.
-		 * The translucent branches above all enable GL_BLEND, and EF_HOLEY
-		 * still sets a non-default func.  EF_SPECIAL_TRANS no longer does
-		 * (uhexen2-3z3e retired the reversed func), but an opaque draw that
-		 * inherits GL_BLEND=on with someone else's func can still evaluate
-		 * to dst — the wall behind showing through every pixel.  Explicitly
-		 * disable and reset the func so the opaque path is leak-proof
-		 * regardless of what drew before it. */
-		if (!OIT_InPass())
-		{
-			R_SetBlend (false);
-			R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		}
-		branch_taken = "opaque";
-		model_constant_alpha = 1.0f;
-		GL_SetForceOpaqueAlpha(1.0f);	/* opaque alias path */
-	}
+	if (state.threshold >= 0)
+		GL_SetAlphaThreshold (state.threshold);
+	if (state.coverage)
+		R_SetAlphaToCoverage (true);
+	GL_SetForceOpaqueAlpha (state.force_opaque);
 
 	/* r_aliasinfo capture (uhexen2-ac4c follow-up).  Read back from the
 	 * pipeline shadow rather than inferred from the branch, so the dump
 	 * reports the state the GPU will actually see. */
 	if (viewmodel)
 	{
-		r_vm_branch	= branch_taken;
+		r_vm_branch	= state.branch;
 		r_vm_model	= e->model->name;
 		r_vm_mflags	= (unsigned int) e->model->flags;
 		r_vm_drawflags	= (unsigned int) e->drawflags;
@@ -3512,25 +3361,16 @@ static void R_DrawAliasModel (entity_t *e)
 	 * weapons and attack effects their self-occlusion.  Those have solid
 	 * skins and so are not soft-alpha; nothing outside this class changes.
 	 * uhexen2-5zv5 */
-	{
-		qboolean soft = (e->model->flags & EF_HOLEY) && e->model->skin_soft_alpha;
-
-		if (soft && !OIT_InPass())
-			R_SetDepthMask (false);
-
-		R_SetupAliasFrame (e, paliashdr, lerp_prevpose, lerp_pose, lerp_blend);
-
-		if (soft && !OIT_InPass())
-			R_SetDepthMask (true);
-	}
+	if (state.no_depth)
+		R_SetDepthMask (false);
+	R_SetupAliasFrame (e, paliashdr, lerp_prevpose, lerp_pose, lerp_blend);
+	if (state.no_depth)
+		R_SetDepthMask (true);
 
 	// Fullbright pass: render fullbright pixels with additive blending.
 	// Skip for translucent models and inside the OIT pass (handled by
 	// R_DrawAllGlows after OIT_End).
-	if (gl_fullbrights.integer && skinnum < 100 && !OIT_InPass() &&
-	    !((e->drawflags & DRF_TRANSLUCENT) ||
-	      (e->model->flags & (EF_TRANSPARENT | EF_SPECIAL_TRANS)) ||
-	      (e->alpha != ENTALPHA_DEFAULT && !ENTALPHA_OPAQUE(e->alpha))))
+	if (gl_fullbrights.integer && skinnum < 100 && state.fullbright)
 	{
 		int anim_fb = (int)(cl.time*10) & 3;
 		GLuint fb_tex;
@@ -3597,33 +3437,14 @@ static void R_DrawAliasModel (entity_t *e)
 
 	model_constant_alpha = 1.0f;
 
-	/* Mirrors the branch chain's predicates exactly -- including the
-	 * absence of any viewmodel exemption, which the chain above no longer
-	 * has (uhexen2-lbkn).  These two predicate sets must be changed
-	 * together: a restore that fires for a branch that never ran is how
-	 * an EF_SPECIAL_TRANS viewmodel comes back with culling re-enabled
-	 * that nothing had disabled. */
-	if ((e->drawflags & DRF_TRANSLUCENT) ||
-	    (e->model->flags & EF_SPECIAL_TRANS) ||
-	    (e->model->flags & EF_TRANSPARENT) ||
-	    (e->alpha != ENTALPHA_DEFAULT && !ENTALPHA_OPAQUE(e->alpha)))
-	{
-		if (!OIT_InPass())
-			R_SetBlend (false);
-	}
-
-	if (e->model->flags & EF_SPECIAL_TRANS)
-	{
-		if (!OIT_InPass())
-			R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	if (state.restore_blend)
+		R_SetBlend (false);
+	if (state.restore_func)
+		R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	if (state.no_cull)
 		R_SetCull (true);
-	}
-
-	if ((e->model->flags & EF_HOLEY) && !e->model->skin_soft_alpha)
-	{
-		if (r_alphatocoverage.integer)
-			R_SetAlphaToCoverage (false);
-	}
+	if (state.restore_coverage)
+		R_SetAlphaToCoverage (false);
 
 	GL_SetAlphaThreshold(0.01f);	/* restore default */
 	/* uhexen2-khsa r13 fixup: restore to 0 (preserve color.a) — that's
@@ -3931,14 +3752,9 @@ void R_CollectBrushInstances (void)
 		 * actually-translucent ents). */
 		render_state = R_BrushEntityRenderState(e,
 			BRUSH_SURFACE_REGULAR, 1.0f);
-		if (!render_state.visible || render_state.translucent)
-			continue;
-		if ((e->drawflags & MLS_MASKIN) != MLS_NONE)
-			continue;	/* MLS_ABSLIGHT/FULLBRIGHT/POWERMODE/TORCH/TOTALDARK
-					 * all need the per-surface intensity treatment that
-					 * R_RenderBrushPoly provides — fast path would multiply
-					 * the lightmap atlas instead.  uhexen2-j7rp. */
-		if (e->model->flags & EF_TRANSPARENT)
+		/* Non-default light styles need the per-surface intensity
+		 * treatment in R_RenderBrushPoly, not the lightmap atlas. */
+		if (!h2_rs_batch_brush (&render_state, e->drawflags, e->model->flags, false))
 			continue;
 
 		clmodel = e->model;
@@ -4298,9 +4114,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 
 	/* Skip translucent / special blend entities — drawn separately.
 	 * Must match the item_trans check in R_DrawEntitiesOnList. */
-	if ((e->drawflags & DRF_TRANSLUCENT) ||
-	    (clmodel->flags & (EF_TRANSPARENT | EF_HOLEY | EF_SPECIAL_TRANS)) ||
-	    (e->alpha != ENTALPHA_DEFAULT && !ENTALPHA_OPAQUE(e->alpha)))
+	if (h2_rs_alias_translucent (e->alpha, e->drawflags, clmodel->flags))
 		return false;
 
 	/* Skip viewmodel — drawn separately with FOV compensation */
@@ -5639,9 +5453,7 @@ static void R_DrawEntitiesOnList (void)
 					continue;	/* skip the translucent queue too */
 			}
 
-			item_trans = ((e->drawflags & DRF_TRANSLUCENT) ||
-					(e->model->flags & (EF_TRANSPARENT|EF_HOLEY|EF_SPECIAL_TRANS)) ||
-					(e->alpha != ENTALPHA_DEFAULT && !ENTALPHA_OPAQUE(e->alpha))) != 0;
+			item_trans = h2_rs_alias_translucent (e->alpha, e->drawflags, e->model->flags);
 			if (!item_trans)
 			{
 				if (!use_instancing || !inst_collected[i])
@@ -5709,7 +5521,7 @@ static void R_DrawTransEntitiesOnList (qboolean inwater)
 	/* map_checks turns the sort off so a mapper sees the draw order their
 	 * translucent brushwork actually produces, rather than the one the
 	 * engine rescued.  uhexen2-a5nn.34 */
-	if (numents > 1 && r_alphasort.integer && !map_checks.integer)
+	if (h2_rs_sort_enabled (numents, r_alphasort.integer, map_checks.integer))
 		R_AlphaSortRadix (theents, numents);
 
 	/* An empty ordinary pass only needs the final writable mask below.
@@ -5723,15 +5535,12 @@ static void R_DrawTransEntitiesOnList (qboolean inwater)
 		if (!e->model)
 			continue;
 
+		if (h2_rs_trans_depth (&depthMaskWrite, e->model->type == mod_sprite, OIT_InPass()))
+			R_SetDepthMask (depthMaskWrite);
+
 		switch (e->model->type)
 		{
 		case mod_alias:
-			/* depth-write toggle gated for OIT pass */
-			if (!depthMaskWrite && !OIT_InPass())
-			{
-				depthMaskWrite = 1;
-				R_SetDepthMask (true);
-			}
 			/* A mod's in-view menu panel is UI wearing world geometry's
 			 * clothes, so it has to read like UI: never occluded.  Once
 			 * r_menupanel_dist pushes it away from the eye it is far enough
@@ -5754,25 +5563,15 @@ static void R_DrawTransEntitiesOnList (qboolean inwater)
 			}
 			break;
 		case mod_brush:
-			if (!depthMaskWrite && !OIT_InPass())
-			{
-				depthMaskWrite = 1;
-				R_SetDepthMask (true);
-			}
 			R_DrawBrushModel (e, true);
 			break;
 		case mod_sprite:
-			if (depthMaskWrite && !OIT_InPass())
-			{
-				depthMaskWrite = 0;
-				R_SetDepthMask (false);
-			}
 			R_DrawSpriteModel (e);
 			break;
 		}
 	}
 
-	if (!depthMaskWrite && !OIT_InPass())
+	if (h2_rs_trans_depth (&depthMaskWrite, false, OIT_InPass()))
 		R_SetDepthMask (true);
 
 	/* Clean up GPU alias state left bound across entities */
@@ -6412,43 +6211,6 @@ static void R_PolyBlend (void)
 //=============================================================================
 
 
-static int SignbitsForPlane (mplane_t *out)
-{
-	int	bits, j;
-
-	// for fast box on planeside test
-
-	bits = 0;
-	for (j = 0; j < 3; j++)
-	{
-		if (out->normal[j] < 0)
-			bits |= 1<<j;
-	}
-	return bits;
-}
-
-/*
-===============
-TurnVector -- johnfitz
-
-turn forward towards side on the plane defined by forward and side
-if angle = 90, the result will be equal to side
-assumes side and forward are perpendicular, and normalized
-to turn away from side, use a negative angle
-===============
-*/
-static void TurnVector (vec3_t out, const vec3_t forward, const vec3_t side, float angle)
-{
-	float	scale_forward, scale_side;
-
-	scale_forward = cos(angle * M_PI / 180.0);
-	scale_side = sin(angle * M_PI / 180.0);
-
-	out[0] = scale_forward*forward[0] + scale_side*side[0];
-	out[1] = scale_forward*forward[1] + scale_side*side[1];
-	out[2] = scale_forward*forward[2] + scale_side*side[2];
-}
-
 /*
 ===============
 R_BuildFrustum
@@ -6457,7 +6219,7 @@ The four side planes for one camera, written into `out' instead of into the
 frustum[] global.
 
 Split out of R_SetFrustum for R_PushDlights, which has to cull against THIS
-frame's camera and runs before R_SetupFrame and R_SetFrustum have written
+frame's camera and runs before scene setup and R_SetFrustum have written
 r_origin and frustum[] -- see the comment there.  Kept as one implementation so
 the dlight cull cannot drift away from the planes the renderer actually uses.
 uhexen2-137k
@@ -6466,30 +6228,7 @@ uhexen2-137k
 void R_BuildFrustum (const vec3_t origin, const vec3_t pn, const vec3_t right,
 		     const vec3_t up, float fov_x, float fov_y, mplane_t out[4])
 {
-	int		i;
-
-	if (fov_x == 90)
-	{
-		// front side is visible
-		VectorAdd (pn, right, out[0].normal);
-		VectorSubtract (pn, right, out[1].normal);
-		VectorAdd (pn, up, out[2].normal);
-		VectorSubtract (pn, up, out[3].normal);
-	}
-	else
-	{
-		TurnVector(out[0].normal, pn, right, fov_x/2 - 90);	// left plane
-		TurnVector(out[1].normal, pn, right, 90 - fov_x/2);	// right plane
-		TurnVector(out[2].normal, pn, up,    90 - fov_y/2);	// bottom plane
-		TurnVector(out[3].normal, pn, up,    fov_y/2 - 90);	// top plane
-	}
-
-	for (i = 0; i < 4; i++)
-	{
-		out[i].type = PLANE_ANYZ;
-		out[i].dist = DotProduct (origin, out[i].normal);
-		out[i].signbits = SignbitsForPlane (&out[i]);
-	}
+	RenderVis_BuildFrustum (origin, pn, right, up, fov_x, fov_y, out);
 }
 
 static void R_SetFrustum (void)
@@ -6504,8 +6243,8 @@ static void R_SetFrustum (void)
 R_SetupWorldFrame
 
 The world fragment stages' per-frame values, from r_viewleaf and the cvars.
-R_SetupFrame's, and again R_Mirror's once it has put the view back: the
-reflected R_SetupFrame wrote them from the reflected leaf (#517).
+The main view needs another fill after a mirror: the reflected scene
+wrote its own leaf's values (#517).
 ===============
 */
 static void R_SetupWorldFrame (void)
@@ -6558,48 +6297,6 @@ static void R_SetupWorldFrame (void)
 	}
 }
 
-/*
-===============
-R_SetupFrame
-===============
-*/
-static void R_SetupFrame (void)
-{
-// don't allow cheats in multiplayer
-	if (cl.maxclients > 1)
-		Cvar_SetQuick (&r_fullbright, "0");
-
-	R_AnimateLight ();
-
-	r_framecount++;
-
-// build the transformation matrix for the given view angles
-	VectorCopy (r_refdef.vieworg, r_origin);
-
-	AngleVectors (r_refdef.viewangles, vpn, vright, vup);
-
-// current viewleaf
-	/* The water reflection's eye is under the water: it keeps the view's
-	 * leaf, so its PVS, the view's tint and no re-mark (#30). */
-	if (!r_waterpass)
-	{
-		r_oldviewleaf = r_viewleaf;
-		r_viewleaf = Mod_PointInLeaf (r_origin, cl.worldmodel);
-
-		V_SetContentsColor (r_viewleaf->contents);
-		V_CalcBlend ();
-	}
-
-	R_SetupWorldFrame ();
-
-	r_cache_thrash = false;
-
-	/* No counter reset here: this runs for the reflected view too, and
-	 * zeroing there dropped the view's own polys from r_speeds (#517).
-	 * R_RenderView resets them once a frame. */
-}
-
-
 #define NEARCLIP	4
 
 /* r_speeds 2's shadow-map buckets (#97): the GPU pair is defined with the
@@ -6614,77 +6311,43 @@ R_SetupGL
 */
 static void R_SetupGL (void)
 {
-	int	x, x2, y2, y, w, h;
+	rf_projection_t p = { r_refdef.vrect.x, r_refdef.vrect.y, r_refdef.vrect.width,
+			      r_refdef.vrect.height, gl_farclip.value, waterscreendeform.value };
+	int flip;
 
 	/* default: discard fully transparent pixels (alpha=0) but keep
 	 * semi-transparent ones. Fence/holey textures set 0.666 where needed. */
 	GL_SetAlphaThreshold(0.01f);
 
-	//
-	// set up viewpoint
-	//
-	x  =  r_refdef.vrect.x * glwidth/vid.width;
-	x2 = (r_refdef.vrect.x + r_refdef.vrect.width) * glwidth/vid.width;
-	y  = (vid.height - r_refdef.vrect.y) * glheight/vid.height;
-	y2 = (vid.height - (r_refdef.vrect.y + r_refdef.vrect.height)) * glheight/vid.height;
-
-	// fudge around because of frac screen scale
-	if (x > 0)
-		x--;
-	if (x2 < glwidth)
-		x2++;
-	if (y2 < 0)
-		y2--;
-	if (y < glheight)
-		y++;
-
-	w = x2 - x;
-	h = y - y2;
-
+	R_FrameProjection (&p, vid.width, vid.height, glwidth, glheight, r_js_display.integer,
+			   r_viewleaf->contents == CONTENTS_WATER || r_viewleaf->contents == CONTENTS_SLIME ||
+			   r_viewleaf->contents == CONTENTS_LAVA);
 	if (r_waterpass)
-		R_WaterReflect_Viewport (glx + x, gly + y2, w, h);
+		R_WaterReflect_Viewport (glx + p.x, gly + p.y, p.width, p.height);
 	else
-		R_SetViewport (glx + x, gly + y2, w, h);
+		R_SetViewport (glx + p.x, gly + p.y, p.width, p.height);
 
 	{
 		GLdouble xmax = NEARCLIP * tan(r_refdef.fov_x * M_PI / 360.0);
 		GLdouble ymax = NEARCLIP * tan(r_refdef.fov_y * M_PI / 360.0);
-		/* Far plane from gl_farclip rather than the 16384 that used to be
-		 * written here, which left the cvar of that name -- Ironwail's and
-		 * QuakeSpasm's name for exactly this -- accepting values and doing
-		 * nothing.  Clamped rather than trusted: the low bound keeps a stray
-		 * small value from clipping the view into uselessness with no
-		 * obvious way back, and the high bound is well inside what
-		 * reversed-Z handles without precision loss.  uhexen2-li13. */
-		GLdouble zfar = gl_farclip.value;
-		if (zfar < 4096.0) zfar = 4096.0;
-		else if (zfar > 262144.0) zfar = 262144.0;
 		/* The submerged projection only narrows the view, so the normal
 		 * frustum remains conservative. Keep refdef intact for the next
 		 * frame (including paused views) and the HUD. */
-		if (r_js_display.integer && waterscreendeform.value > 0 &&
-		    (r_viewleaf->contents == CONTENTS_WATER || r_viewleaf->contents == CONTENTS_SLIME ||
-		     r_viewleaf->contents == CONTENTS_LAVA))
-			JS_DeformProjection (cl.time, waterscreendeform.value, r_refdef.fov_y,
-					     NEARCLIP, &xmax, &ymax);
+		if (p.deform)
+			JS_DeformProjection (cl.time, p.deform, r_refdef.fov_y, NEARCLIP, &xmax, &ymax);
 		GL_MatrixMode(GL_MAT_PROJECTION);
 		GL_LoadIdentity();
-		GL_Frustum(-xmax, xmax, -ymax, ymax, NEARCLIP, zfar);
+		GL_Frustum(-xmax, xmax, -ymax, ymax, NEARCLIP, p.far_clip);
 	}
 
-	if (mirror)
+	flip = R_ProjectionFlip (mirror, mirror && mirror_plane->normal[2], r_waterpass,
+				 r_waterpass && R_WaterReflect_RefractPass ());
+	if (flip != RF_NORMAL)
 	{
-		if (mirror_plane->normal[2])
-			GL_Scalef(1, -1, 1);
+		if (flip == RF_FLIP_Y)
+			GL_Scalef (1, -1, 1);
 		else
-			GL_Scalef(-1, 1, 1);
-		R_SetCullFace (GL_BACK);
-	}
-	else if (r_waterpass && !R_WaterReflect_RefractPass ())
-	{
-		/* A floor mirror's flip (#30); the refraction (#1304 W2) is
-		 * the eye's own view, unflipped. */
-		GL_Scalef(1, -1, 1);
+			GL_Scalef (-1, 1, 1);
 		R_SetCullFace (GL_BACK);
 	}
 	else
@@ -6701,50 +6364,9 @@ static void R_SetupGL (void)
 
 	GL_GetModelview(r_world_matrix);
 
-	//
-	// set drawing parms
-	//
-	if (gl_cull.integer)
-		R_SetCull (true);
-	else
-		R_SetCull (false);
-
+	R_SetCull (gl_cull.integer != 0);
 	R_SetBlend (false);
 	R_SetDepthTest (true);
-
-	/* The view and projection are final here, which is what the froxel grid
-	 * needs (uhexen2-a5nn.1).  The bind immediately after hands the finished
-	 * grid to the three world programs, and has to follow the update in the
-	 * same breath: the froxel lookup constants it uploads describe the very
-	 * viewport and depth-slice mapping the grid was just clustered against.
-	 * uhexen2-26bm. */
-	R_LightCluster_Update ();
-	R_LightCluster_BindForWorld ();
-	R_LightCluster_BindForAlias ();	/* uhexen2-waum, phase C */
-	/* The water as the near plane of the water reflection (#30).  After
-	 * the grid, though it would not mind: the oblique projection keeps x, y
-	 * and w, and the froxel slice is the eye-space depth, not the window's. */
-	if (r_waterpass)
-		R_WaterReflect_Oblique ();
-	/* The dynamic-light cube shadow maps (#97, P3/P4): after the cluster
-	 * update, whose light list their block indexes, and before anything is
-	 * drawn.  Not in the mirror pass: its lights and so its block are the
-	 * main pass's, already bound, and redrawing maps there would only spend
-	 * the frame's update budget twice.  The water reflection likewise. */
-	if (!mirror && !r_waterpass)
-	{
-		double t0 = (r_speeds.integer >= 2) ? Sys_DoubleTime () : 0;
-		R_Shadow_Prepare ();
-		if (r_speeds.integer >= 2)
-			rprof_cpu_shadow = Sys_DoubleTime () - t0;
-		R_ProfileShadowTimestamp (false);
-		R_Shadow_Draw ();
-		R_ProfileShadowTimestamp (true);
-	}
-	/* After the cluster update, whose SSBO carries LightStyles[]: the GPU
-	 * lightstyle mode reads them, and may rebuild the lightmaps here if the
-	 * mode it wants has changed (#439). */
-	R_LightStyles_FrameSetup ();
 }
 
 /*
@@ -6782,156 +6404,150 @@ extern int	rprof_chains_n_imm;
 extern int	rprof_chains_n_slow;
 extern int	rprof_chains_n_skypoly;
 
+static void R_BindLightGrid (void)
+{
+	R_LightCluster_Update ();
+	R_LightCluster_BindForWorld ();
+	R_LightCluster_BindForAlias ();
+}
+
 static void R_RenderScene (void)
 {
-	double t0;
-#define RPROF_CPU_BEGIN()	(t0 = (r_speeds.integer >= 2) ? Sys_DoubleTime() : 0)
-#define RPROF_CPU_END(slot)	do { if (r_speeds.integer >= 2) (slot) = Sys_DoubleTime() - t0; } while (0)
+	rfsc_op_t op = RFSC_START;
+	double t0 = 0;
+#define RPROF_CPU_BEGIN() (t0 = r_speeds.integer >= 2 ? Sys_DoubleTime () : 0)
+#define RPROF_CPU_END(slot) do { if (r_speeds.integer >= 2) (slot) = Sys_DoubleTime () - t0; } while (0)
 
-	R_SetupFrame ();
-
-	R_SetFrustum ();
-
-	R_SetupGL ();
-
-	Fog_SetupFrame ();
-
-	RPROF_CPU_BEGIN();
-	R_MarkLeaves ();	// done here so we know if we're in water
-	RPROF_CPU_END(rprof_cpu_marklv);
-
-	Fog_EnableGFog ();
-
-	RPROF_CPU_BEGIN();
-	R_DrawWorld ();		// adds static entities to the list
-	R_DrawDecals ();
-	RPROF_CPU_END(rprof_cpu_drawworld);
-
-	/* r_ssao: the world's depth, before the sky or any entity writes some
-	 * (GitHub #188). */
-	if (!r_waterpass)	/* the view's own, not the water reflection's (#30) */
-		R_SSAO_CaptureWorld ();
-
-	RPROF_CPU_BEGIN();
-	Sky_DrawSky ();		// render skybox
-	RPROF_CPU_END(rprof_cpu_sky);
-
-	S_ExtraUpdate ();	// don't let sound get messed up if going slow
-
-	RPROF_CPU_BEGIN();
-	R_DrawEntitiesOnList ();
-	RPROF_CPU_END(rprof_cpu_ents);
-
-	/* r_ssao: the occlusion the entities add, onto the world, while the
-	 * world's fog is still the one in force (GitHub #188). */
-	if (!r_waterpass)
-		R_SSAO_Apply ();
-
-	/* R_DrawAllGlows moved to R_RenderView, after OIT_EndTranslucency. */
-
-	Fog_DisableGFog ();
-
-	RPROF_CPU_BEGIN();
-	R_RenderDlights ();
-	RPROF_CPU_END(rprof_cpu_dlights);
-
+	while ((op = R_GLSceneNext (op, cl.maxclients, mirror, r_waterpass)) != RFSC_DONE)
+	{
+		switch (op)
+		{
+		case RFSC_CLAMP: Cvar_SetQuick (&r_fullbright, "0"); break;
+		case RFSC_ANIMATE: R_AnimateLight (); break;
+		case RFSC_CAMERA:
+			r_framecount++;
+			VectorCopy (r_refdef.vieworg, r_origin);
+			AngleVectors (r_refdef.viewangles, vpn, vright, vup);
+			break;
+		case RFSC_LEAF:
+			r_oldviewleaf = r_viewleaf;
+			r_viewleaf = Mod_PointInLeaf (r_origin, cl.worldmodel);
+			break;
+		case RFSC_TINT: V_SetContentsColor (r_viewleaf->contents); break;
+		case RFSC_BLEND: V_CalcBlend (); break;
+		case RFSC_WORLD_FRAME:
+			R_SetupWorldFrame ();
+			r_cache_thrash = false;
+			break;
+		case RFSC_FRUSTUM: R_SetFrustum (); break;
+		case RFSC_SETUP_GL: R_SetupGL (); break;
+		case RFSC_GRID: R_BindLightGrid (); break;
+		case RFSC_OBLIQUE: R_WaterReflect_Oblique (); break;
+		case RFSC_SHADOW_PREPARE:
+			RPROF_CPU_BEGIN ();
+			R_Shadow_Prepare ();
+			RPROF_CPU_END (rprof_cpu_shadow);
+			break;
+		case RFSC_SHADOW_DRAW:
+			R_ProfileShadowTimestamp (false);
+			R_Shadow_Draw ();
+			R_ProfileShadowTimestamp (true);
+			break;
+		case RFSC_STYLES: R_LightStyles_FrameSetup (); break;
+		case RFSC_FOG: Fog_SetupFrame (); break;
+		case RFSC_MARK_LEAVES:
+			RPROF_CPU_BEGIN ();
+			R_MarkLeaves ();
+			RPROF_CPU_END (rprof_cpu_marklv);
+			break;
+		case RFSC_ENABLE_FOG: Fog_EnableGFog (); break;
+		case RFSC_WORLD:
+			RPROF_CPU_BEGIN ();
+			R_DrawWorld ();
+			break;
+		case RFSC_DECALS:
+			R_DrawDecals ();
+			RPROF_CPU_END (rprof_cpu_drawworld);
+			break;
+		case RFSC_CAPTURE: R_SSAO_CaptureWorld (); break;
+		case RFSC_SKY:
+			RPROF_CPU_BEGIN ();
+			Sky_DrawSky ();
+			RPROF_CPU_END (rprof_cpu_sky);
+			break;
+		case RFSC_SOUND: S_ExtraUpdate (); break;
+		case RFSC_ENTITIES:
+			RPROF_CPU_BEGIN ();
+			R_DrawEntitiesOnList ();
+			RPROF_CPU_END (rprof_cpu_ents);
+			break;
+		case RFSC_SSAO: R_SSAO_Apply (); break;
+		case RFSC_DISABLE_FOG: Fog_DisableGFog (); break;
+		case RFSC_DLIGHTS:
+			RPROF_CPU_BEGIN ();
+			R_RenderDlights ();
+			RPROF_CPU_END (rprof_cpu_dlights);
+			break;
+		default: Sys_Error ("Invalid scene operation %d", op);
+		}
+	}
 #undef RPROF_CPU_BEGIN
 #undef RPROF_CPU_END
 }
 
+/* A secondary view borrows the primary camera and shader state. Water
+ * additionally borrows the pending OIT lists; keep those off the stack. */
+typedef struct {
+	vec3_t vieworg, viewangles, origin, forward, right, up;
+	float world[16], proj[16], blend[4];
+	mleaf_t *viewleaf;
+	cshift_t contents;
+	GLint viewport[4];
+	int numvisedicts, ntrans, ntranswater;
+} reflected_view_t;
 
-/*
-=============
-R_Clear
-=============
-*/
-static void R_Clear (void)
+static void R_SaveView (reflected_view_t *v)
 {
-	const GLenum dfunc = gl_clipcontrol_able ? GL_GEQUAL : GL_LEQUAL;
-
-	if (r_mirroralpha.value != 1.0)
-	{
-		if (gl_clear.integer)
-			R_ClearBuffers (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-		else
-			R_ClearBuffers (GL_DEPTH_BUFFER_BIT);
-		/* Mirror split: primary view occupies the "near" half of the
-		 * window-Z range, mirror reflection the "far" half. Reversed-Z
-		 * inverts which half is near (1.0 is near), so the splits flip. */
-		if (gl_clipcontrol_able)
-		{
-			gldepthmin = 0.5f;
-			gldepthmax = 1.0f;
-		}
-		else
-		{
-			gldepthmin = 0.0f;
-			gldepthmax = 0.5f;
-		}
-		R_SetDepthFunc (dfunc);
-	}
-	else
-	{
-		if (gl_clear.integer)
-			R_ClearBuffers (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-		else
-			R_ClearBuffers (GL_DEPTH_BUFFER_BIT);
-		gldepthmin = 0;
-		gldepthmax = 1;
-		R_SetDepthFunc (dfunc);
-	}
-
-	R_SetDepthRange (gldepthmin, gldepthmax);
-
-	if (have_stencil)
-	{
-		R_SetClearStencil (0);
-		R_ClearBuffers (GL_STENCIL_BUFFER_BIT);
-	}
+	VectorCopy (r_refdef.vieworg, v->vieworg);
+	VectorCopy (r_refdef.viewangles, v->viewangles);
+	VectorCopy (r_origin, v->origin);
+	VectorCopy (vpn, v->forward);
+	VectorCopy (vright, v->right);
+	VectorCopy (vup, v->up);
+	v->viewleaf = r_viewleaf;
+	v->contents = cl.cshifts[CSHIFT_CONTENTS];
+	memcpy (v->blend, v_blend, sizeof(v->blend));
+	memcpy (v->world, r_world_matrix, sizeof(v->world));
 }
 
+static void R_RestoreView (const reflected_view_t *v)
+{
+	VectorCopy (v->vieworg, r_refdef.vieworg);
+	VectorCopy (v->viewangles, r_refdef.viewangles);
+	VectorCopy (v->origin, r_origin);
+	VectorCopy (v->forward, vpn);
+	VectorCopy (v->right, vright);
+	VectorCopy (v->up, vup);
+	r_viewleaf = v->viewleaf;
+}
 
-/* First-person relinking omits the viewer. A demo can keep the camera on
- * an entity after svc_clear_edicts has removed its model (SoT menu.dem). */
+static void R_RestoreTint (const reflected_view_t *v)
+{
+	cl.cshifts[CSHIFT_CONTENTS] = v->contents;
+	memcpy (v_blend, v->blend, sizeof(v->blend));
+}
+
 static void R_AddReflectedViewer (void)
 {
 	entity_t *ent = &cl_entities[cl.viewentity];
-
-	if (!chase_active.integer && ent->model && !(ent->effects & EF_NODRAW) &&
-	    cl_numvisedicts < MAX_VISEDICTS)
+	if (R_ReflectViewer (chase_active.integer, ent->model != NULL, ent->effects & EF_NODRAW,
+			     cl_numvisedicts, MAX_VISEDICTS))
 		cl_visedicts[cl_numvisedicts++] = ent;
 }
 
-/*
-=============
-R_Mirror
-=============
-*/
-static float	r_base_world_matrix[16];
-
-static void R_Mirror (void)
+static void R_ReflectCamera (void)
 {
-	float		d;
-	msurface_t	*s;
-	vec3_t		vieworg, viewangles, origin, forward, right, up;
-	mleaf_t		*viewleaf;
-	cshift_t	contents;
-	float		blend[4];
-
-	if (!mirror)
-		return;
-
-	memcpy (r_base_world_matrix, r_world_matrix, sizeof(r_base_world_matrix));
-	VectorCopy (r_refdef.vieworg, vieworg);
-	VectorCopy (r_refdef.viewangles, viewangles);
-	VectorCopy (r_origin, origin);
-	VectorCopy (vpn, forward);
-	VectorCopy (vright, right);
-	VectorCopy (vup, up);
-	viewleaf = r_viewleaf;
-	contents = cl.cshifts[CSHIFT_CONTENTS];
-	memcpy (blend, v_blend, sizeof(blend));
-
+	float d;
 	d = DotProduct (r_refdef.vieworg, mirror_plane->normal) - mirror_plane->dist;
 	VectorMA (r_refdef.vieworg, -2*d, mirror_plane->normal, r_refdef.vieworg);
 
@@ -6941,72 +6557,10 @@ static void R_Mirror (void)
 	r_refdef.viewangles[0] = -asin (vpn[2])/M_PI*180;
 	r_refdef.viewangles[1] = atan2 (vpn[1], vpn[0])/M_PI*180;
 	r_refdef.viewangles[2] = -r_refdef.viewangles[2];
+}
 
-	R_AddReflectedViewer ();
-
-	if (gl_clipcontrol_able)
-	{
-		gldepthmin = 0.0f;
-		gldepthmax = 0.5f;
-	}
-	else
-	{
-		gldepthmin = 0.5f;
-		gldepthmax = 1.0f;
-	}
-	R_SetDepthRange (gldepthmin, gldepthmax);
-	R_SetDepthFunc (gl_clipcontrol_able ? GL_GEQUAL : GL_LEQUAL);
-
-	R_RenderScene ();
-
-	/* Re-snapshot: the mirror view has its own opaque depth and its own
-	 * depth range, and R_SoftParticleParams reads both live.  uhexen2-mf9u. */
-	GL_SoftDepth_Capture (false);
-
-	R_SetDepthMask (false);
-
-	R_DrawParticles ();
-
-// THIS IS THE F*S*D(KCING MIRROR ROUTINE!  Go down!!!
-	R_DrawTransEntitiesOnList (true); // This restores the depth mask
-
-	R_DrawWaterSurfaces (WATER_PHASE_ALL);	/* mirror path runs outside OIT — do both */
-
-	R_DrawTransEntitiesOnList (false);
-
-	/* The view back as it was (#340 P3d).  r_refdef: while the game is
-	 * paused V_RenderView does not recompute it, so the next frame would
-	 * start from the reflection, and every other paused frame showed the
-	 * mirror's view full screen.  What the reflected R_SetupFrame derived
-	 * from it, because readers after this frame's render take them as the
-	 * view's: the listener (host.c S_Update), the motion blur's origin and
-	 * the water warp's leaf (gl_postprocess.c), R_PolyBlend's tint, and
-	 * the next frame's R_MarkLeaves, which re-marks on any leaf change. */
-	VectorCopy (vieworg, r_refdef.vieworg);
-	VectorCopy (viewangles, r_refdef.viewangles);
-	VectorCopy (origin, r_origin);
-	VectorCopy (forward, vpn);
-	VectorCopy (right, vright);
-	VectorCopy (up, vup);
-	r_viewleaf = viewleaf;
-	Fog_SetupFrame ();
-	cl.cshifts[CSHIFT_CONTENTS] = contents;
-	memcpy (v_blend, blend, sizeof(blend));
-
-	if (gl_clipcontrol_able)
-	{
-		gldepthmin = 0.5f;
-		gldepthmax = 1.0f;
-	}
-	else
-	{
-		gldepthmin = 0.0f;
-		gldepthmax = 0.5f;
-	}
-	R_SetDepthRange (gldepthmin, gldepthmax);
-	R_SetDepthFunc (gl_clipcontrol_able ? GL_GEQUAL : GL_LEQUAL);
-
-	// blend on top
+static void R_RestoreMirrorMatrices (const reflected_view_t *v)
+{
 	R_SetBlend (true);
 	GL_MatrixMode(GL_MAT_PROJECTION);
 	if (mirror_plane->normal[2])
@@ -7016,22 +6570,13 @@ static void R_Mirror (void)
 	R_SetCullFace (GL_FRONT);
 	GL_MatrixMode(GL_MAT_MODELVIEW);
 
-	GL_LoadMatrixf (r_base_world_matrix);
+	GL_LoadMatrixf (v->world);
+	memcpy (r_world_matrix, v->world, sizeof(v->world));
+}
 
-	/* What the reflected R_SetupFrame / R_SetupGL derived from the
-	 * reflection and the mirror's own surfaces below would draw with
-	 * (#517): the world frame record (caustics from the reflected leaf),
-	 * the light grid (dlights clustered against the reflected view), and
-	 * the view matrix and frustum.  The grid after the matrices, as in
-	 * R_SetupGL: it reads the modelview and projection current when it
-	 * runs.  Not R_LightStyles_FrameSetup, which reads no view. */
-	memcpy (r_world_matrix, r_base_world_matrix, sizeof(r_world_matrix));
-	R_SetFrustum ();
-	R_SetupWorldFrame ();
-	R_LightCluster_Update ();
-	R_LightCluster_BindForWorld ();
-	R_LightCluster_BindForAlias ();
-
+static void R_DrawMirrorTexture (void)
+{
+	msurface_t *s;
 	/* The mirror's own texture at r_mirroralpha over the reflection, as
 	 * GLQuake's glColor4f did: R_RenderBrushPoly keeps this colour when
 	 * called with override (#340 P3d). */
@@ -7047,133 +6592,6 @@ static void R_Mirror (void)
 	cl.worldmodel->textures[mirrortexturenum]->texturechain = NULL;
 	GL_ImmColor4f (1.0f, 1.0f, 1.0f, 1.0f);
 	R_SetBlend (false);
-}
-
-
-/*
-=============
-R_WaterReflect
-
-The planar water reflection (#30): the scene from the eye mirrored in the
-chosen water plane, into gl_waterreflect.c's target, for the view's liquids
-to sample.  Between the view's R_RenderScene and its first liquid, so the
-liquid chains that view's world walk left are still pending: they are set
-aside, because the mirrored walk links the same surfaces again, and put back
-after.  Everything the mirrored R_RenderScene derives from the eye is the
-view's again on the way out, as R_Mirror does it, and so are the translucent
-lists the view's OIT loop has yet to draw.
-
-No particles: they would cost as much again for a few pixels each.
-
-With r_water_refract (#1304 W2) the same pass runs again into the target's
-second column, from the view's own eye and with the view's entities (the
-player the mirror added taken back off): what is under the water, for the
-translucent faces of the chosen plane to show.  Every entity, at every
-level: those faces now cover what is under them, so a monster missing here
-would vanish from the pool.
-=============
-*/
-static void R_WaterReflect (void)
-{
-	static sortedent_t	trans[MAX_VISEDICTS], transwater[MAX_VISEDICTS];
-	int		ntrans, ntranswater, numvisedicts, entities;
-	float		height, scale, proj[16], world[16], blend[4];
-	vec3_t		vieworg, viewangles, origin, forward, right, up;
-	GLint		viewport[4];
-	cshift_t	contents;
-
-	R_WaterReflect_BeginFrame ();
-	if (mirror || !R_WaterReflect_Choose (r_origin, &height, &scale, &entities))
-		return;
-
-	/* The view's, before R_WaterReflect_Begin sets the target's. */
-	R_GetViewport (viewport);
-	R_WaterReflect_Stash ();
-	if (!R_WaterReflect_Begin ())
-	{
-		R_WaterReflect_Unstash ();
-		return;
-	}
-
-	VectorCopy (r_refdef.vieworg, vieworg);
-	VectorCopy (r_refdef.viewangles, viewangles);
-	VectorCopy (r_origin, origin);
-	VectorCopy (vpn, forward);
-	VectorCopy (vright, right);
-	VectorCopy (vup, up);
-	contents = cl.cshifts[CSHIFT_CONTENTS];
-	memcpy (blend, v_blend, sizeof(blend));
-	GL_GetProjection (proj);
-	memcpy (world, r_world_matrix, sizeof(world));
-	numvisedicts = cl_numvisedicts;
-	ntrans = cl_numtransvisedicts;
-	ntranswater = cl_numtranswateredicts;
-	memcpy (trans, cl_transvisedicts, ntrans * sizeof(trans[0]));
-	memcpy (transwater, cl_transwateredicts, ntranswater * sizeof(transwater[0]));
-
-	WaterReflect_MirrorView (vieworg, viewangles, height, r_refdef.vieworg, r_refdef.viewangles);
-	r_waterpass_entities = entities;
-	if (entities)
-		R_AddReflectedViewer ();
-
-	/* R_SetupFrame counts a frame; this pass is the view's frame, so its
-	 * dynamic-light stamps (r_dlightframecount) and efrag marks hold. */
-	r_framecount--;
-	R_RenderScene ();
-	R_SetDepthMask (false);
-	R_DrawTransEntitiesOnList (true);	/* restores the depth mask */
-	R_DrawWaterSurfaces (WATER_PHASE_ALL);	/* outside OIT, as the mirror */
-	R_DrawTransEntitiesOnList (false);
-
-	if (R_WaterReflect_WantRefraction ())
-	{
-		VectorCopy (vieworg, r_refdef.vieworg);
-		VectorCopy (viewangles, r_refdef.viewangles);
-		cl_numvisedicts = numvisedicts;
-		r_waterpass_entities = true;
-		R_WaterReflect_BeginRefraction ();
-		r_framecount--;
-		R_RenderScene ();
-		R_SetDepthMask (false);
-		R_DrawTransEntitiesOnList (true);
-		R_DrawWaterSurfaces (WATER_PHASE_ALL);
-		R_DrawTransEntitiesOnList (false);
-	}
-
-	R_WaterReflect_End ();
-
-	VectorCopy (vieworg, r_refdef.vieworg);
-	VectorCopy (viewangles, r_refdef.viewangles);
-	VectorCopy (origin, r_origin);
-	VectorCopy (forward, vpn);
-	VectorCopy (right, vright);
-	VectorCopy (up, vup);
-	cl.cshifts[CSHIFT_CONTENTS] = contents;
-	memcpy (v_blend, blend, sizeof(blend));
-	cl_numvisedicts = numvisedicts;
-	cl_numtransvisedicts = ntrans;
-	cl_numtranswateredicts = ntranswater;
-	memcpy (cl_transvisedicts, trans, ntrans * sizeof(trans[0]));
-	memcpy (cl_transwateredicts, transwater, ntranswater * sizeof(transwater[0]));
-
-	R_SetViewport (viewport[0], viewport[1], viewport[2], viewport[3]);
-	GL_MatrixMode (GL_MAT_PROJECTION);
-	GL_LoadMatrixf (proj);
-	GL_MatrixMode (GL_MAT_MODELVIEW);
-	GL_LoadMatrixf (world);
-	memcpy (r_world_matrix, world, sizeof(r_world_matrix));
-	R_SetCullFace (GL_FRONT);
-	R_SetDepthMask (true);
-	/* As R_Mirror's way out: what the mirrored R_SetupFrame / R_SetupGL
-	 * derived from its eye, the grid after the matrices it reads. */
-	R_SetFrustum ();
-	R_SetupWorldFrame ();
-	R_LightCluster_Update ();
-	R_LightCluster_BindForWorld ();
-	R_LightCluster_BindForAlias ();
-	Fog_SetupFrame ();
-
-	R_WaterReflect_Unstash ();
 }
 
 
@@ -7587,7 +7005,7 @@ R_DrawEntitiesOnList re-collects the translucent lists.
 
 So this does not re-issue the world *draw*, it re-issues the world *geometry*.
 The world VBO is static, every surface already records its span in the shared
-index buffer (surf->vbo_firstindex / vbo_numtris), and R_RecursiveWorldNode
+index buffer (surf->vbo_firstindex / vbo_numtris), and RenderVis_WalkGL
 already stamps surf->visframe = r_framecount on every marksurface of every
 visible leaf (gl_rsurf.c:3175).  That is the visible set, sitting there
 unconsumed, so the pass reads it and issues its own draws over the existing
@@ -7834,7 +7252,7 @@ static void R_ShowTris (void)
 	R_UseProgram (gl_shader_flat.program);
 	R_VertexAttrib4f (ATTR_COLOR, 1.0f, 1.0f, 1.0f, 1.0f);
 
-	/* World.  visframe was stamped by this frame's R_RecursiveWorldNode.
+	/* World.  visframe was stamped by this frame's RenderVis_WalkGL.
 	 * sflat's u_mvp lives in the shared VertParams block, so there is no
 	 * loose location to write; this path draws by hand and must flush it. */
 	GL_GetMVP (mvp);
@@ -8598,132 +8016,215 @@ void R_SetSpanCell (const glprogram_t *p, float cell)
 		R_SetWorldSpans (cell);
 }
 
+static void R_FinishView (void)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		RG_Finish ();
+	else
+#endif
+		glFinish_fp ();
+}
+
 void R_RenderView (void)
 {
-	if (r_norefresh.integer)
-		return;
-	GL_WarmupShaders (true);
-	CL_VisEdictsForRender ();
-	alias_light_count = -1;
+	static sortedent_t trans[MAX_VISEDICTS], transwater[MAX_VISEDICTS];
+	reflected_view_t saved;
+	float height, scale;
+	double cpu_start = 0;
+	rf_view_t v = {0};
+	rf_op_t op = RF_START;
 
-	/* clamp alpha cvars — match gl_rsurf.c floor of 0.1 to prevent invisible water */
-	if (r_wateralpha.value < 0.1f) r_wateralpha.value = 0.1f;
-	if (r_wateralpha.value > 1.0f) r_wateralpha.value = 1.0f;
-	Mod_WaterAlphaFrame ();	/* EF_TRANSPARENT skins catch up, #124 */
-
-	if (!r_worldentity.model || !cl.worldmodel)
-		Sys_Error ("%s: NULL worldmodel", __thisfunc__);
-
-	if (r_speeds.integer)
+	v.no_refresh = r_norefresh.integer;
+	while ((op = R_GLFrameNext (op, &v)) != RF_DONE)
 	{
-		if (r_wholeframe.integer)
-			r_time1 = r_lasttime1;
-		else
-			r_time1 = Sys_DoubleTime ();
-		/* Save counters before reset — GPU profiler reports 1 frame delayed */
-		rprof_wpoly = c_brush_polys;
-		rprof_epoly = c_alias_polys;
-		rprof_texbinds = c_texbinds;
+		switch (op)
+		{
+		case RF_WARMUP: GL_WarmupShaders (true); break;
+		case RF_RELINK:
+			CL_VisEdictsForRender ();
+			alias_light_count = -1;
+			v.alpha = r_wateralpha.value;
+			break;
+		case RF_WATER_ALPHA:
+			r_wateralpha.value = v.alpha;
+			Mod_WaterAlphaFrame ();
+			v.world = r_worldentity.model && cl.worldmodel;
+			v.speeds = r_speeds.integer;
+			v.whole_frame = r_wholeframe.integer;
+			break;
+		case RF_NULL_WORLD: Sys_Error ("%s: NULL worldmodel", __thisfunc__);
+		case RF_TIME_LAST: r_time1 = r_lasttime1; break;
+		case RF_TIME_NOW: r_time1 = Sys_DoubleTime (); break;
+		case RF_SAVE_COUNTERS:
+			rprof_wpoly = c_brush_polys;
+			rprof_epoly = c_alias_polys;
+			rprof_texbinds = c_texbinds;
+			break;
+		case RF_RESET_COUNTERS:
+			c_brush_polys = c_alias_polys = c_texbinds = 0;
+			v.finish = gl_finish.value != 0;
+			v.reversed = gl_clipcontrol_able;
+			v.clear_color = gl_clear.integer;
+			v.stencil = have_stencil;
+			v.mirror_alpha = r_mirroralpha.value;
+			break;
+		case RF_PROFILE_BEGIN:
+			R_ProfileInit ();
+			R_ProfileReport ();
+			R_ProfileBeginFrame ();
+			break;
+		case RF_FINISH: R_FinishView (); break;
+		case RF_CLEAR_COLOR:
+		case RF_CLEAR:
+			mirror = false;
+			R_ClearBuffers (GL_DEPTH_BUFFER_BIT | (op == RF_CLEAR_COLOR ? GL_COLOR_BUFFER_BIT : 0));
+			gldepthmin = v.depth_min;
+			gldepthmax = v.depth_max;
+			R_SetDepthFunc (gl_clipcontrol_able ? GL_GEQUAL : GL_LEQUAL);
+			R_SetDepthRange (gldepthmin, gldepthmax);
+			break;
+		case RF_CLEAR_STENCIL:
+			R_SetClearStencil (0);
+			R_ClearBuffers (GL_STENCIL_BUFFER_BIT);
+			break;
+		case RF_PROFILE_WORLD:
+			R_ProfileTimestamp (RPROF_WORLD);
+			cpu_start = Sys_DoubleTime ();
+			break;
+		case RF_SCENE: R_RenderScene (); break;
+		case RF_PROFILE_WORLD_END: rprof_cpu_world = Sys_DoubleTime () - cpu_start; break;
+		case RF_WATER_FRAME:
+			R_WaterReflect_BeginFrame ();
+			v.mirror = mirror;
+			break;
+		case RF_CHOOSE_WATER:
+			v.result = R_WaterReflect_Choose (r_origin, &height, &scale, &v.entities);
+			break;
+		case RF_STASH:
+			R_GetViewport (saved.viewport);
+			R_WaterReflect_Stash ();
+			break;
+		case RF_BEGIN_WATER: v.result = R_WaterReflect_Begin (); break;
+		case RF_REFLECT_WATER:
+			R_SaveView (&saved);
+			GL_GetProjection (saved.proj);
+			saved.numvisedicts = cl_numvisedicts;
+			saved.ntrans = cl_numtransvisedicts;
+			saved.ntranswater = cl_numtranswateredicts;
+			memcpy (trans, cl_transvisedicts, saved.ntrans * sizeof(trans[0]));
+			memcpy (transwater, cl_transwateredicts, saved.ntranswater * sizeof(transwater[0]));
+			WaterReflect_MirrorView (saved.vieworg, saved.viewangles, height,
+						 r_refdef.vieworg, r_refdef.viewangles);
+			r_waterpass_entities = v.entities;
+			break;
+		case RF_ADD_WATER_VIEWER:
+		case RF_ADD_MIRROR_VIEWER: R_AddReflectedViewer (); break;
+		case RF_REFLECT_SCENE:
+		case RF_REFRACT_SCENE:
+			/* Cancel the increment in scene setup, retaining the main view's stamps. */
+			r_framecount--;
+			R_RenderScene ();
+			break;
+		case RF_WANT_REFRACT: v.result = R_WaterReflect_WantRefraction (); break;
+		case RF_REFRACT:
+			VectorCopy (saved.vieworg, r_refdef.vieworg);
+			VectorCopy (saved.viewangles, r_refdef.viewangles);
+			cl_numvisedicts = saved.numvisedicts;
+			r_waterpass_entities = true;
+			R_WaterReflect_BeginRefraction ();
+			break;
+		case RF_END_WATER: R_WaterReflect_End (); break;
+		case RF_RESTORE_WATER:
+			R_RestoreView (&saved);
+			R_RestoreTint (&saved);
+			cl_numvisedicts = saved.numvisedicts;
+			cl_numtransvisedicts = saved.ntrans;
+			cl_numtranswateredicts = saved.ntranswater;
+			memcpy (cl_transvisedicts, trans, saved.ntrans * sizeof(trans[0]));
+			memcpy (cl_transwateredicts, transwater, saved.ntranswater * sizeof(transwater[0]));
+			R_SetViewport (saved.viewport[0], saved.viewport[1], saved.viewport[2], saved.viewport[3]);
+			GL_MatrixMode (GL_MAT_PROJECTION);
+			GL_LoadMatrixf (saved.proj);
+			GL_MatrixMode (GL_MAT_MODELVIEW);
+			GL_LoadMatrixf (saved.world);
+			memcpy (r_world_matrix, saved.world, sizeof(saved.world));
+			R_SetCullFace (GL_FRONT);
+			R_SetDepthMask (true);
+			break;
+		case RF_RESTORE_FRUSTUM:
+		case RF_MIRROR_FRUSTUM: R_SetFrustum (); break;
+		case RF_RESTORE_WORLD:
+		case RF_MIRROR_WORLD: R_SetupWorldFrame (); break;
+		case RF_RESTORE_GRID:
+		case RF_MIRROR_GRID: R_BindLightGrid (); break;
+		case RF_RESTORE_FOG:
+		case RF_MIRROR_FOG: Fog_SetupFrame (); break;
+		case RF_UNSTASH: R_WaterReflect_Unstash (); break;
+		case RF_PROFILE_PARTICLES: R_ProfileTimestamp (RPROF_PARTICLES); break;
+		case RF_OPAQUE: R_DrawWaterSurfaces (WATER_PHASE_OPAQUE); break;
+		case RF_CAPTURE: GL_SoftDepth_Capture (R_Coronas_WantDepth ()); break;
+		case RF_WATER_NO_DEPTH:
+		case RF_MIRROR_NO_DEPTH:
+		case RF_NO_DEPTH: R_SetDepthMask (false); break;
+		case RF_PROFILE_WATER: R_ProfileTimestamp (RPROF_WATER); break;
+		case RF_BEGIN_OIT: OIT_BeginTranslucency (); break;
+		case RF_PARTICLES:
+			R_DrawParticles ();
+			v.empty = r_viewleaf->contents == CONTENTS_EMPTY;
+			break;
+		case RF_TRANS_FIRST:
+		case RF_TRANS_LAST: R_DrawTransEntitiesOnList (v.trans_water); break;
+		case RF_WATER_TRANSLUCENT: R_DrawWaterSurfaces (WATER_PHASE_TRANSLUCENT); break;
+		case RF_PROFILE_TRANS: R_ProfileTimestamp (RPROF_TRANS); break;
+		case RF_NEXT_PASS: v.result = OIT_NextPass (); break;
+		case RF_END_OIT: OIT_EndTranslucency (GL_GetSceneFBO ()); break;
+		case RF_GLOWS: R_DrawAllGlows (); break;
+		case RF_CORONAS: R_DrawCoronas (); break;
+		case RF_PROFILE_VM: R_ProfileTimestamp (RPROF_VM); break;
+		case RF_VIEW_MODEL: R_DrawViewModel (); break;
+		case RF_PROFILE_MIRROR: R_ProfileTimestamp (RPROF_MIRROR); break;
+		case RF_BOXES: R_ShowBoundingBoxes (); break;
+		case RF_LIGHTS: R_RTLights_DrawDebug (); break;
+		case RF_SKELETONS: R_ShowSkeletons (); break;
+		case RF_TRIS: R_ShowTris (); break;
+		case RF_POINTS:
+			R_ShowPointFile ();
+			v.mirror = mirror;
+			break;
+		case RF_REFLECT_MIRROR:
+			R_SaveView (&saved);
+			R_ReflectCamera ();
+			break;
+		case RF_MIRROR_DEPTH:
+		case RF_VIEW_DEPTH:
+			gldepthmin = v.depth_min;
+			gldepthmax = v.depth_max;
+			R_SetDepthRange (gldepthmin, gldepthmax);
+			R_SetDepthFunc (gl_clipcontrol_able ? GL_GEQUAL : GL_LEQUAL);
+			break;
+		case RF_MIRROR_SCENE: R_RenderScene (); break;
+		case RF_MIRROR_CAPTURE: GL_SoftDepth_Capture (false); break;
+		case RF_MIRROR_PARTICLES: R_DrawParticles (); break;
+		case RF_WATER_TRANS:
+		case RF_MIRROR_FIRST: R_DrawTransEntitiesOnList (true); break;
+		case RF_WATER_ALL:
+		case RF_MIRROR_ALL: R_DrawWaterSurfaces (WATER_PHASE_ALL); break;
+		case RF_WATER_TRANS_END:
+		case RF_MIRROR_LAST: R_DrawTransEntitiesOnList (false); break;
+		case RF_RESTORE_MIRROR: R_RestoreView (&saved); break;
+		case RF_RESTORE_TINT: R_RestoreTint (&saved); break;
+		case RF_RESTORE_MATRICES: R_RestoreMirrorMatrices (&saved); break;
+		case RF_MIRROR_TEXTURE: R_DrawMirrorTexture (); break;
+		case RF_PROFILE_END:
+			R_ProfileTimestamp (RPROF_COUNT);
+			R_ProfileEndFrame ();
+			break;
+		case RF_SHADOW_DEBUG: R_Shadow_DrawDebug (); break;
+		case RF_BLEND: R_PolyBlend (); break;
+		case RF_TIMES: R_PrintTimes (); break;
+		default: Sys_Error ("Invalid GL frame operation %d", op);
+		}
 	}
-	/* Once a frame, ahead of both passes: R_SetupFrame used to do it,
-	 * so the reflected pass zeroed the view's counts (#517). */
-	c_brush_polys = 0;
-	c_alias_polys = 0;
-	c_texbinds = 0;
-
-	if (r_speeds.integer >= 2)
-	{
-		R_ProfileInit();
-		/* Report the newest frame the GPU has finished (non-blocking) */
-		R_ProfileReport();
-		R_ProfileBeginFrame();
-	}
-
-	/* Ironwail's spot, ahead of the view's first draw. */
-	if (gl_finish.value)
-	{
-#ifdef USE_SDL_GPU
-		if (R_GPU())
-			RG_Finish ();
-		else
-#endif
-			glFinish_fp ();
-	}
-
-	mirror = false;
-
-	R_Clear ();
-
-	// render normal view
-	if (r_speeds.integer >= 2) R_ProfileTimestamp(RPROF_WORLD);
-	{
-		double cpu_start = (r_speeds.integer >= 2) ? Sys_DoubleTime() : 0;
-		R_RenderScene ();
-		if (r_speeds.integer >= 2) rprof_cpu_world = Sys_DoubleTime() - cpu_start;
-	}
-	R_WaterReflect ();	/* r_water_planar (#30), before the first liquid */
-	if (r_speeds.integer >= 2) R_ProfileTimestamp(RPROF_PARTICLES);
-
-	/* Opaque liquids draw before OIT_BeginTranslucency; translucent
-	 * water/ice runs inside OIT below. */
-	R_DrawWaterSurfaces (WATER_PHASE_OPAQUE);
-
-	/* Last point at which the depth buffer holds opaque geometry only —
-	 * snapshot it for soft sprites and coronas before translucency. */
-	GL_SoftDepth_Capture (R_Coronas_WantDepth ());
-
-	R_SetDepthMask (false);
-
-	if (r_speeds.integer >= 2) R_ProfileTimestamp(RPROF_WATER);
-
-	OIT_BeginTranslucency();
-
-	/* Once, or twice under r_oit 2: moment-based OIT draws every translucent
-	 * into its moment targets and then again into the composite
-	 * (OIT_NextPass).  Nothing here may consume what it draws on the first
-	 * of two passes; see OIT_KeepChains.  GitHub #87. */
-	do
-	{
-		R_DrawParticles ();
-
-		R_DrawTransEntitiesOnList (r_viewleaf->contents == CONTENTS_EMPTY); // This restores the depth mask
-
-		R_DrawWaterSurfaces (WATER_PHASE_TRANSLUCENT);
-		if (r_speeds.integer >= 2) R_ProfileTimestamp(RPROF_TRANS);
-
-		R_DrawTransEntitiesOnList (r_viewleaf->contents != CONTENTS_EMPTY);
-	} while (OIT_NextPass ());
-
-	OIT_EndTranslucency(GL_GetSceneFBO());
-
-	/* Additive glow flares render onto the resolved scene. */
-	R_DrawAllGlows();
-	R_DrawCoronas ();	/* r_coronas, #1304 L6 */
-
-	if (r_speeds.integer >= 2) R_ProfileTimestamp(RPROF_VM);
-
-	R_DrawViewModel();
-	if (r_speeds.integer >= 2) R_ProfileTimestamp(RPROF_MIRROR);
-
-	R_ShowBoundingBoxes ();
-
-	R_RTLights_DrawDebug ();	/* r_rtlights_show, #158 */
-
-	R_ShowSkeletons ();
-
-	R_ShowTris ();
-
-	R_ShowPointFile ();
-
-	// render mirror view
-	R_Mirror ();
-	if (r_speeds.integer >= 2) { R_ProfileTimestamp(RPROF_COUNT); R_ProfileEndFrame(); }
-
-	R_Shadow_DrawDebug ();	/* r_shadow_debug, #97 */
-
-	R_PolyBlend ();
-
-	if (r_speeds.integer == 1)
-		R_PrintTimes ();
 }
 

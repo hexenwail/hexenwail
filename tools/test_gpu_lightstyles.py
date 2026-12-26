@@ -61,7 +61,6 @@ def gles_desk_blocks(code, upto_else=True):
 ROOT = Path(__file__).resolve().parents[1]
 rs = (ROOT / "engine/hexen2/gl_rsurf.c").read_text()
 SH = ROOT / "engine/shaders"
-rm = (ROOT / "engine/hexen2/gl_rmain.c").read_text()
 errors = []
 
 checks = re.findall(r"for \(maps = 0;([^;]*);[^)]*\)\s*\{\s*if \(d_lightstylevalue", rs)
@@ -128,8 +127,7 @@ fs = fs[:fs.index("\n}\n")]
 if "R_SetWorldLMStyles (lm_gpu_styles ? 1.0f : 0.0f, gl_overbright.integer ? 1.0f : 2.0f,\n\t\t\t    deluxe ? 1.0f : 0.0f);" not in fs:  # z: the deluxemap (#1304 L3)
     errors.append("R_LightStyles_FrameSetup must record the mode and the CPU shift factor for the world draws")
 
-if not re.search(r"R_LightCluster_BindForAlias \(\);[^\n]*\n(?:\s*/\*.*?\*/\s*\n)?\s*R_LightStyles_FrameSetup \(\);", rm, re.S):
-    errors.append("R_LightStyles_FrameSetup must run right after the cluster update and binds")
+# The light grid / light styles order runs in check-rust-render-frame.sh.
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))

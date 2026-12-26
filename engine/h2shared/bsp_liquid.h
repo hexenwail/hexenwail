@@ -33,10 +33,8 @@ typedef struct
 	float	water, lava, slime, tele, turb;
 } liquid_alpha_t;
 
-static inline float Mod_ClampLiquidAlpha (float a)
-{
-	return a < 0.1f ? 0.1f : a > 1.0f ? 1.0f : a;
-}
+float h2_rs_liquid (const char name[16], int contents, int marked,
+	int unclassified_water, const liquid_alpha_t *a);
 
 /* Leaf contents decide first, so a pool keeps one opacity even when its
  * name suggests another liquid. Names only classify textures that touch no
@@ -46,31 +44,7 @@ static inline float Mod_ClampLiquidAlpha (float a)
 static inline float Mod_LiquidAlpha (const texture_t *t, qboolean marked,
 	qboolean unclassified_water, const liquid_alpha_t *a)
 {
-	switch (t->content_class)
-	{
-	case CONTENTS_WATER:
-		return marked ? Mod_ClampLiquidAlpha (a->water) : 1.0f;
-	case CONTENTS_LAVA:	/* 0 (the default) keeps lava opaque */
-		return a->lava <= 0 ? 1.0f : Mod_ClampLiquidAlpha (a->lava);
-	case CONTENTS_SLIME:
-		return a->slime <= 0 ? 1.0f : Mod_ClampLiquidAlpha (a->slime);
-	}
-
-	if (unclassified_water)
-		return Mod_ClampLiquidAlpha (a->water);
-	if (t->name[0] == '*')
-	{
-		const char *n = t->name + 1;
-		if (!q_strncasecmp (n, "lava", 4))
-			return a->lava <= 0 ? 1.0f : Mod_ClampLiquidAlpha (a->lava);
-		if (!q_strncasecmp (n, "slime", 5))
-			return a->slime <= 0 ? 1.0f : Mod_ClampLiquidAlpha (a->slime);
-		if (!q_strncasecmp (n, "tele", 4))
-			return a->tele <= 0 ? 0.7f : Mod_ClampLiquidAlpha (a->tele);
-	}
-	/* r_turbalpha defaults to 1: Arena's double-layer turbs stay opaque
-	 * (uhexen2-6697). */
-	return Mod_ClampLiquidAlpha (a->turb);
+	return h2_rs_liquid (t->name, t->content_class, marked, unclassified_water, a);
 }
 
 /* Tag each turbulent texture with the contents of the first liquid leaf

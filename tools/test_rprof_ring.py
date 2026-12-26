@@ -12,8 +12,6 @@ Held here:
   - RPROF_RING sets of RPROF_QUERIES, allocated in one glGenQueries call;
   - the report reads GL_QUERY_RESULT only from the set R_ProfileNewestLanded
     returned, which asks GL_QUERY_RESULT_AVAILABLE first;
-  - R_RenderView reports, then claims a set, and closes it after the last
-    stamp; and
   - the ring logic, compiled against a model GPU that retires frames LAG
     behind the CPU, steadily and in bursts (a stall, then several at once): up to the driver's queue depth (DRIVER_LAG) every frame past
     the warm-up is reported, and it is the newest landed set; further behind,
@@ -75,8 +73,7 @@ for fn, head in (("begin", r"static void R_ProfileBeginFrame \(void\)\s*\{"),
                  ("stamp", r"static void R_ProfileTimestamp \(int idx\)\s*\{"),
                  ("end", r"static void R_ProfileEndFrame \(void\)\s*\{"),
                  ("landed", r"static int R_ProfileNewestLanded \(void\)\s*\{"),
-                 ("report", r"static void R_ProfileReport \(void\)\s*\{"),
-                 ("view", r"void R_RenderView \(void\)\s*\{")):
+                 ("report", r"static void R_ProfileReport \(void\)\s*\{")):
     fns[fn] = body_of(rm, head)
     if fns[fn] is None:
         errors.append(f"missing {head.split(chr(92))[0]}")
@@ -92,15 +89,7 @@ if not errors:
     land = fns["landed"]
     if "GL_QUERY_RESULT_AVAILABLE" not in land or re.search(r"GL_QUERY_RESULT\b(?!_)", land):
         errors.append("R_ProfileNewestLanded must test GL_QUERY_RESULT_AVAILABLE and never read GL_QUERY_RESULT")
-    view = fns["view"]
-    i_r = view.find("R_ProfileReport();")
-    i_b = view.find("R_ProfileBeginFrame();")
-    i_w = view.find("R_ProfileTimestamp(RPROF_WORLD);")
-    i_e = view.find("R_ProfileTimestamp(RPROF_COUNT); R_ProfileEndFrame();")
-    if not (0 <= i_r < i_b < i_w < i_e):
-        errors.append("R_RenderView must report, claim a set, stamp, then close the set after RPROF_COUNT")
-    if view.count("R_ProfileEndFrame") != 1 or view.count("R_ProfileBeginFrame") != 1:
-        errors.append("R_RenderView must claim and close exactly one set per frame")
+    # The actual timestamp order runs in check-rust-render-frame.sh.
 
 # ------------------------------------------------------------ model GPU
 HARNESS = r"""

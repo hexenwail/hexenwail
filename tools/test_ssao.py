@@ -7,10 +7,6 @@ the occlusion the entities ADD is applied, only to world pixels: the world's
 own corners are already in its lightmaps.
 
 Held here, because each one breaks the effect quietly rather than loudly:
-  - hook order in R_RenderScene: the world snapshot right after R_DrawWorld
-    and before the sky writes depth; the apply right after the opaque
-    entities and before the world fog is switched off (the composite fades by
-    it);
   - world and scene depth are rounded through packHalf2x16 in BOTH the
     prepare and the mip pass -- the evaluate pass treats "equal" as "no
     entity here", and one unrounded side makes every pixel a mismatch;
@@ -32,19 +28,13 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 c = (ROOT / "engine/h2shared/gl_ssao.c").read_text()
-rm = (ROOT / "engine/hexen2/gl_rmain.c").read_text()
 vid = (ROOT / "engine/h2shared/gl_vidsdl.c").read_text()
 sh = {n: (ROOT / f"engine/shaders/{n}").read_text() for n in (
     "ssao.inc", "ssao_prepare_comp.glsl", "ssao_mip_comp.glsl", "ssao_evaluate_comp.glsl",
     "ssao_filter_comp.glsl", "ssao_composite_vert.glsl", "ssao_composite_frag.glsl")}
 errors = []
 
-scene = rm[rm.index("R_DrawWorld ();"):]
-order = ["R_DrawWorld ();", "R_SSAO_CaptureWorld ();", "Sky_DrawSky ();",
-         "R_DrawEntitiesOnList ();", "R_SSAO_Apply ();", "Fog_DisableGFog ();"]
-pos = [scene.find(s) for s in order]
-if -1 in pos or pos != sorted(pos):
-    errors.append(f"R_RenderScene order must be {' -> '.join(order)}; found offsets {pos}")
+# The world and entity hook order runs in check-rust-render-frame.sh.
 if not re.search(r"R_LightCluster_Shutdown\(\);[^\n]*\n\s*R_SSAO_Shutdown \(\);", vid):
     errors.append("R_SSAO_Shutdown must run beside R_LightCluster_Shutdown (GL reuses names)")
 if not re.search(r"#else\s*/\* USE_GLES.*?\*/\s*void R_SSAO_Shutdown \(void\) \{\}\s*qboolean R_SSAO_WantsSceneFBO \(void\) \{ return false; \}\s*void R_SSAO_CaptureWorld \(void\) \{\}\s*void R_SSAO_Apply \(void\) \{\}", c, re.S):
@@ -131,4 +121,4 @@ if errors:
     for e in errors:
         print("  -", e)
     sys.exit(1)
-print("test_ssao: ok (hook order, rounding, alpha, projection, stubs, teardown, raises the scene FBO)")
+print("test_ssao: ok (rounding, alpha, projection, stubs, teardown, raises the scene FBO)")

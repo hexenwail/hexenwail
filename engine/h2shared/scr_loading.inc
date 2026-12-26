@@ -16,22 +16,7 @@
  * path instead.
  */
 
-/* No live frame until the plaque has been up this long: a quick local map
- * load keeps its single plaque frame, pixel for pixel. */
-#define SCR_LOADING_GRACE	0.5
-/* At most ten live frames a second. */
-#define SCR_LOADING_INTERVAL	0.1
-/* And at most this share of the load's wall-clock time.  Inside a blocking
- * load every live frame is time taken from the load, and what a frame costs
- * depends on the renderer: about a millisecond on a GPU, tens of them under
- * llvmpipe or behind a vsync wait.  So the gap after each frame is sized from
- * what that frame took, and a slow renderer gets fewer frames, not a slower
- * load. */
-#define SCR_LOADING_MAXSHARE	0.05
-/* But never a longer gap than this: one hitch (a first-use pipeline, a vsync
- * stall) must not freeze the clock for seconds.  The cost the gap is sized
- * from is also smoothed over frames, for the same reason. */
-#define SCR_LOADING_MAXGAP	2.0
+#include "../rust/render_frame.h"
 
 static char	scr_loadstatus[64];
 /* Sys_DoubleTime, not realtime: realtime only advances in Host_Frame, and
@@ -182,7 +167,7 @@ static void SCR_LoadingEnd (void)
  * drawing a live frame. The two backends present those frames differently. */
 static qboolean SCR_LoadingBlocked (void)
 {
-	if (scr_disabled_for_loading && !scr_loadingintick && realtime - scr_disabled_time > 25)
+	if (SCR_FrameTimeout (scr_disabled_for_loading, scr_loadingintick, realtime, scr_disabled_time))
 	{
 		scr_disabled_for_loading = false;
 		total_loading_size = 0;
@@ -196,31 +181,15 @@ static qboolean SCR_LoadingBlocked (void)
 /* SCR_UpdateScreen with the plaque up: draw a live frame now, or not. */
 static qboolean SCR_LoadingFrameDue (void)
 {
-	double	now = Sys_DoubleTime ();
-
-	if (!scr_loadactive || now - scr_loadstart < SCR_LOADING_GRACE ||
-	    now < scr_loadnextdraw)
-		return false;
-	scr_loaddrawstart = now;
-	return true;
+	return SCR_FrameDue (scr_loadactive, Sys_DoubleTime (), scr_loadstart, scr_loadnextdraw,
+			     &scr_loaddrawstart);
 }
 
 /* After a live frame: space the next one by what this one cost. */
 static void SCR_LoadingFrameDone (void)
 {
-	double	cost = Sys_DoubleTime () - scr_loaddrawstart;
-	double	gap;
-
-	scr_loaddrawn += cost;
-	scr_loadcost = scr_loadframes ? 0.5 * (scr_loadcost + cost) : cost;
-	scr_loadframes++;
-
-	gap = scr_loadcost / SCR_LOADING_MAXSHARE;
-	if (gap < SCR_LOADING_INTERVAL)
-		gap = SCR_LOADING_INTERVAL;
-	if (gap > SCR_LOADING_MAXGAP)
-		gap = SCR_LOADING_MAXGAP;
-	scr_loadnextdraw = scr_loaddrawstart + gap;
+	SCR_FrameCompleted (Sys_DoubleTime (), scr_loaddrawstart, &scr_loaddrawn,
+			    &scr_loadcost, &scr_loadframes, &scr_loadnextdraw);
 }
 
 /* Under the plaque, on live frames only, so the plaque's first frame is the

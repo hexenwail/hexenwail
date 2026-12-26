@@ -72,6 +72,7 @@ PRELUDE = r'''
 #include <stdlib.h>
 #include <string.h>
 typedef unsigned char byte;
+extern byte h2_rs_water_byte(float model, float water);
 typedef unsigned int GLuint;
 typedef int qboolean;
 enum { false, true };
@@ -85,8 +86,7 @@ cvar_t r_wateralpha = { 1.0f, 1 };
 cvar_t r_model_alpha = { -1.0f, -1 };
 '''
 
-HELPER = function(glq, "static inline float R_TranslucentAlpha (") + "\n" + \
-    function(draw, "byte GL_WaterAlphaByte (void)")
+HELPER = function(draw, "byte GL_WaterAlphaByte (void)")
 
 # --------------------------------------------------------------------------
 # Parts 1 and 2: the helper, and the cache test in GL_LoadTextureEx.
@@ -382,7 +382,8 @@ def run(src, name, tmp):
     cc = os.environ.get("CC", "cc")
     r = subprocess.run([cc, "-std=gnu99", "-O1", "-Wall", "-Werror",
                         "-Wno-unused-function", "-Wno-unused-variable",
-                        "-o", str(exe), str(c)], capture_output=True, text=True)
+                        "-o", str(exe), str(c), str(Path(tmp) / "release/libengine_rs.a"),
+                        "-Wl,--gc-sections", "-lm"], capture_output=True, text=True)
     if r.returncode:
         sys.exit(f"FAIL compiling {name}:\n{r.stderr}")
     r = subprocess.run([str(exe)], capture_output=True, text=True)
@@ -392,6 +393,8 @@ def run(src, name, tmp):
 
 
 with tempfile.TemporaryDirectory() as tmp:
+    subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
+                    "--offline", "--release", "--features", "render_state", "--target-dir", tmp], check=True)
     run(PART12, "part12", tmp)
     run(PART3, "part3", tmp)
     run(PART4, "part4", tmp)
