@@ -7,6 +7,7 @@
 #include "quakedef.h"
 #include "game_rules.h"
 #include "cl_baseline.h"
+#include "cl_inventory.h"
 #include "cl_world_fx.h"
 #include "cl_particles.h"
 #include "cl_plaque.h"
@@ -1623,12 +1624,7 @@ static void HWCL_ParseInventoryUpdate (void)
 
 	/* These fields drive both the HUD and view code. Discarding health leaves
 	 * the live player at zero HP and V_CalcViewRoll tilts the camera 80 degrees. */
-	if (sc1 & (1u << 0)) cl.v.health = MSG_ReadShort ();
-	if (sc1 & (1u << 1)) cl.v.level = MSG_ReadByte ();
-	if (sc1 & (1u << 2)) cl.v.intelligence = MSG_ReadByte ();
-	if (sc1 & (1u << 3)) cl.v.wisdom = MSG_ReadByte ();
-	if (sc1 & (1u << 4)) cl.v.strength = MSG_ReadByte ();
-	if (sc1 & (1u << 5)) cl.v.dexterity = MSG_ReadByte ();
+	CL_ReadAttributes (sc1);
 	/* Bit 6 is SC1_TELEPORT_TIME, with no payload.  hwsv queues it on the
 	 * reliable stream every frame the player's .teleport_time is ahead, and
 	 * while it is PM_AirMove ignores the move keys (after a teleporter, a
@@ -1640,24 +1636,7 @@ static void HWCL_ParseInventoryUpdate (void)
 	 * GitHub #652. */
 	if (sc1 & (1u << 6))
 		hwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;
-	if (sc1 & (1u << 7)) cl.v.bluemana = MSG_ReadByte ();
-	if (sc1 & (1u << 8)) cl.v.greenmana = MSG_ReadByte ();
-	if (sc1 & (1u << 9)) cl.v.experience = MSG_ReadLong ();
-	if (sc1 & (1u << 10)) cl.v.cnt_torch = MSG_ReadByte ();
-	if (sc1 & (1u << 11)) cl.v.cnt_h_boost = MSG_ReadByte ();
-	if (sc1 & (1u << 12)) cl.v.cnt_sh_boost = MSG_ReadByte ();
-	if (sc1 & (1u << 13)) cl.v.cnt_mana_boost = MSG_ReadByte ();
-	if (sc1 & (1u << 14)) cl.v.cnt_teleport = MSG_ReadByte ();
-	if (sc1 & (1u << 15)) cl.v.cnt_tome = MSG_ReadByte ();
-	if (sc1 & (1u << 16)) cl.v.cnt_summon = MSG_ReadByte ();
-	if (sc1 & (1u << 17)) cl.v.cnt_invisibility = MSG_ReadByte ();
-	if (sc1 & (1u << 18)) cl.v.cnt_glyph = MSG_ReadByte ();
-	if (sc1 & (1u << 19)) cl.v.cnt_haste = MSG_ReadByte ();
-	if (sc1 & (1u << 20)) cl.v.cnt_blast = MSG_ReadByte ();
-	if (sc1 & (1u << 21)) cl.v.cnt_polymorph = MSG_ReadByte ();
-	if (sc1 & (1u << 22)) cl.v.cnt_flight = MSG_ReadByte ();
-	if (sc1 & (1u << 23)) cl.v.cnt_cubeofforce = MSG_ReadByte ();
-	if (sc1 & (1u << 24)) cl.v.cnt_invincibility = MSG_ReadByte ();
+	CL_ReadManaAndArtifacts (sc1, false);
 	if (sc1 & (1u << 25)) cl.v.artifact_active = MSG_ReadByte ();
 	if (sc1 & (1u << 26)) cl.v.artifact_low = MSG_ReadByte ();
 	if (sc1 & (1u << 27)) cl.v.movetype = hwcl_local_movetype = MSG_ReadByte ();
@@ -1667,14 +1646,7 @@ static void HWCL_ParseInventoryUpdate (void)
 	if (sc1 & (1u << 31)) cl.v.rings_active = MSG_ReadByte ();
 
 	if (sc2 & (1u << 0)) cl.v.rings_low = MSG_ReadByte ();
-	if (sc2 & (1u << 1)) cl.v.armor_amulet = MSG_ReadByte ();
-	if (sc2 & (1u << 2)) cl.v.armor_bracer = MSG_ReadByte ();
-	if (sc2 & (1u << 3)) cl.v.armor_breastplate = MSG_ReadByte ();
-	if (sc2 & (1u << 4)) cl.v.armor_helmet = MSG_ReadByte ();
-	if (sc2 & (1u << 5)) cl.v.ring_flight = MSG_ReadByte ();
-	if (sc2 & (1u << 6)) cl.v.ring_water = MSG_ReadByte ();
-	if (sc2 & (1u << 7)) cl.v.ring_turning = MSG_ReadByte ();
-	if (sc2 & (1u << 8)) cl.v.ring_regeneration = MSG_ReadByte ();
+	CL_ReadArmorAndRings (sc2);
 	/* Bits 9 and 10 are declared but not serialized by this server. */
 	if (sc2 & (1u << 11)) MSG_ReadString (); /* puzzle_inv1 */
 	if (sc2 & (1u << 12)) MSG_ReadString (); /* puzzle_inv2 */
@@ -1684,9 +1656,7 @@ static void HWCL_ParseInventoryUpdate (void)
 	if (sc2 & (1u << 16)) MSG_ReadString (); /* puzzle_inv6 */
 	if (sc2 & (1u << 17)) MSG_ReadString (); /* puzzle_inv7 */
 	if (sc2 & (1u << 18)) MSG_ReadString (); /* puzzle_inv8 */
-	if (sc2 & (1u << 19)) cl.v.max_health = MSG_ReadShort ();
-	if (sc2 & (1u << 20)) cl.v.max_mana = MSG_ReadByte ();
-	if (sc2 & (1u << 21)) cl.v.flags = MSG_ReadFloat ();
+	CL_ReadLimitsAndFlags (sc2);
 	Sbar_Changed ();
 	SB_InvChanged ();
 }

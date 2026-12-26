@@ -73,7 +73,9 @@ if re.search(r"demoplayback", re.sub(r"/\*.*?\*/|//[^\n]*", " ", update_inv, fla
 
 defines = "\n".join(
     m.group(0) for m in re.finditer(r"^#define\s+MAX_INVENTORY_EX(?:_PAGES)?\s+\d+", QUAKEDEF.read_text(), re.M))
-fields = sorted(set(re.findall(r"cl\.v\.(\w+)", update_inv)))
+inventory = CL_PARSE.with_name("cl_inventory.h").read_text()
+fields = sorted((set(re.findall(r"cl\.v\.(\w+)", update_inv + inventory)) - {"member"}) |
+                set(re.findall(r"READ_COUNT \(SC1_\w+, (\w+),", inventory)))
 
 HARNESS = r"""
 #include <stdio.h>
@@ -166,6 +168,7 @@ static const char *MSG_ReadString (void)
 	return s;
 }
 static void INV_UpdateExItem (ex_inventory_page_t *p, int a, int b, qboolean c) { (void)p; (void)a; (void)b; (void)c; }
+#include "cl_inventory.h"
 static void Sbar_Changed (void) {}
 static void SB_InvChanged (void) {}
 
