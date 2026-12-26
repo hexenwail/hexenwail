@@ -142,7 +142,7 @@ pub unsafe extern "C" fn PM_TestPlayerPosition(pos: *const f32) -> c_int {
     (trace.allsolid == 0 && trace.startsolid == 0) as c_int
 }
 
-// Compared to the target headers by pmovetst/tests/diff_harness.c.
+// Both movement replays compare this layout with the target headers.
 macro_rules! layout {
     ($ty:ty, $size:ident, $align:ident, $($field:ident => $offset:ident),+) => {
         #[no_mangle]

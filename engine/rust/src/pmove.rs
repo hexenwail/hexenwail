@@ -538,7 +538,7 @@ pub unsafe extern "C" fn PlayerMove() {
     categorize_position();
 }
 
-// The differential harness checks both targets, including msg_io's UsercmdC.
+// The movement replay checks both targets, including msg_io's UsercmdC.
 layout!(PlayerMoveState, PMPlayerMove_sizeof, PMPlayerMove_alignof,
     sequence => PMPlayerMove_offsetof_sequence, origin => PMPlayerMove_offsetof_origin,
     angles => PMPlayerMove_offsetof_angles, velocity => PMPlayerMove_offsetof_velocity,

@@ -15,10 +15,11 @@ check_port() {
 	shift
 	for variant in "$@"; do
 		features=$feature
-		runner=$crate/$feature/tests/run_diff_harness.sh
-		if [ "$feature" = net_dgrm_control ]; then
-			runner=$crate/net_dgrm_h2/tests/run_control_harness.sh
-		fi
+		case $feature in
+			net_dgrm_control) runner=$crate/net_dgrm_h2/tests/replay_control.sh ;;
+			sv_effect_h2|sv_*_hw) runner=$crate/$feature/tests/run_diff_harness.sh ;;
+			*) runner=$crate/$feature/tests/replay.sh ;;
+		esac
 		case $feature:$variant in
 			net_dgrm_control:h2ded|net_dispatch_h2:h2ded|net_lifecycle_h2:h2ded|sv_user_h2:h2ded|sv_input_h2:h2ded)
 				features+=,h2ded_target ;;
