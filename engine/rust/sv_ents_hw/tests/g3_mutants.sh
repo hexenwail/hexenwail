@@ -81,7 +81,7 @@ mutants=(
 	'KILL|level read saturating|s/cvt_c\(fv\(h\.v_level\)\)/fv(h.v_level) as c_int/'
 	'KILL|intelligence before level|s/(        put!\(sc1, sc1_level, .*?\n)(        put!\(sc1, sc1_intelligence, .*?\n)/$2$1/'
 	'KILL|experience as a short|s/put!\(sc1, sc1_experience, MSG_WriteLong/put!(sc1, sc1_experience, MSG_WriteShort/'
-	'KILL|cnt_glyph written from cnt_haste|s/put!\(sc1, sc1_cnt_glyph, MSG_WriteByte, cvt_c\(fv\(h\.v_cnt_glyph\)\)\)/put!(sc1, sc1_cnt_glyph, MSG_WriteByte, cvt_c(fv(h.v_cnt_haste)))/'
+	'KILL|cnt_glyph written from cnt_haste|s/macro_rules! put_count \{/macro_rules! put_count {\n            (sc1_cnt_glyph, v_cnt_glyph, 9) => { put!(sc1, sc1_cnt_glyph, MSG_WriteByte, cvt_c(fv(h.v_cnt_haste))); };/'
 	'KILL|cameramode through a float|s/put!\(sc1, sc1_cameramode, MSG_WriteByte, iv\(h\.v_cameramode\)\)/put!(sc1, sc1_cameramode, MSG_WriteByte, cvt_c(fv(h.v_cameramode)))/'
 	'KILL|hasted as a byte|s/put!\(sc1, sc1_hasted, MSG_WriteFloat, fv\(h\.v_hasted\)\)/put!(sc1, sc1_hasted, MSG_WriteByte, cvt_c(fv(h.v_hasted)))/'
 	'KILL|rings_active before inventory|s/(        put!\(sc1, sc1_inventory, .*?\n)(        put!\(sc1, sc1_rings_active, .*?\n)/$2$1/'

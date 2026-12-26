@@ -1130,21 +1130,12 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
         diff!(sc1, f_changed, h.v_bluemana, sc1_bluemana);
         diff!(sc1, f_changed, h.v_greenmana, sc1_greenmana);
         diff!(sc1, f_changed, h.v_experience, sc1_experience);
-        diff!(sc1, f_changed, h.v_cnt_torch, sc1_cnt_torch);
-        diff!(sc1, f_changed, h.v_cnt_h_boost, sc1_cnt_h_boost);
-        diff!(sc1, f_changed, h.v_cnt_sh_boost, sc1_cnt_sh_boost);
-        diff!(sc1, f_changed, h.v_cnt_mana_boost, sc1_cnt_mana_boost);
-        diff!(sc1, f_changed, h.v_cnt_teleport, sc1_cnt_teleport);
-        diff!(sc1, f_changed, h.v_cnt_tome, sc1_cnt_tome);
-        diff!(sc1, f_changed, h.v_cnt_summon, sc1_cnt_summon);
-        diff!(sc1, f_changed, h.v_cnt_invisibility, sc1_cnt_invisibility);
-        diff!(sc1, f_changed, h.v_cnt_glyph, sc1_cnt_glyph);
-        diff!(sc1, f_changed, h.v_cnt_haste, sc1_cnt_haste);
-        diff!(sc1, f_changed, h.v_cnt_blast, sc1_cnt_blast);
-        diff!(sc1, f_changed, h.v_cnt_polymorph, sc1_cnt_polymorph);
-        diff!(sc1, f_changed, h.v_cnt_flight, sc1_cnt_flight);
-        diff!(sc1, f_changed, h.v_cnt_cubeofforce, sc1_cnt_cubeofforce);
-        diff!(sc1, f_changed, h.v_cnt_invincibility, sc1_cnt_invincibility);
+        macro_rules! diff_count {
+            ($bit:ident, $field:ident, $id:literal) => {
+                diff!(sc1, f_changed, h.$field, $bit);
+            };
+        }
+        crate::sv_artifacts::artifact_counts!(diff_count);
         diff!(sc1, f_changed, h.v_artifact_active, sc1_artifact_active);
         diff!(sc1, f_changed, h.v_artifact_low, sc1_artifact_low);
         diff!(sc1, f_changed, w.v_movetype, sc1_movetype);
@@ -1221,21 +1212,12 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
         put!(sc1, sc1_bluemana, MSG_WriteByte, cvt_c(fv(h.v_bluemana)));
         put!(sc1, sc1_greenmana, MSG_WriteByte, cvt_c(fv(h.v_greenmana)));
         put!(sc1, sc1_experience, MSG_WriteLong, cvt_c(fv(h.v_experience)));
-        put!(sc1, sc1_cnt_torch, MSG_WriteByte, cvt_c(fv(h.v_cnt_torch)));
-        put!(sc1, sc1_cnt_h_boost, MSG_WriteByte, cvt_c(fv(h.v_cnt_h_boost)));
-        put!(sc1, sc1_cnt_sh_boost, MSG_WriteByte, cvt_c(fv(h.v_cnt_sh_boost)));
-        put!(sc1, sc1_cnt_mana_boost, MSG_WriteByte, cvt_c(fv(h.v_cnt_mana_boost)));
-        put!(sc1, sc1_cnt_teleport, MSG_WriteByte, cvt_c(fv(h.v_cnt_teleport)));
-        put!(sc1, sc1_cnt_tome, MSG_WriteByte, cvt_c(fv(h.v_cnt_tome)));
-        put!(sc1, sc1_cnt_summon, MSG_WriteByte, cvt_c(fv(h.v_cnt_summon)));
-        put!(sc1, sc1_cnt_invisibility, MSG_WriteByte, cvt_c(fv(h.v_cnt_invisibility)));
-        put!(sc1, sc1_cnt_glyph, MSG_WriteByte, cvt_c(fv(h.v_cnt_glyph)));
-        put!(sc1, sc1_cnt_haste, MSG_WriteByte, cvt_c(fv(h.v_cnt_haste)));
-        put!(sc1, sc1_cnt_blast, MSG_WriteByte, cvt_c(fv(h.v_cnt_blast)));
-        put!(sc1, sc1_cnt_polymorph, MSG_WriteByte, cvt_c(fv(h.v_cnt_polymorph)));
-        put!(sc1, sc1_cnt_flight, MSG_WriteByte, cvt_c(fv(h.v_cnt_flight)));
-        put!(sc1, sc1_cnt_cubeofforce, MSG_WriteByte, cvt_c(fv(h.v_cnt_cubeofforce)));
-        put!(sc1, sc1_cnt_invincibility, MSG_WriteByte, cvt_c(fv(h.v_cnt_invincibility)));
+        macro_rules! put_count {
+            ($bit:ident, $field:ident, $id:literal) => {
+                put!(sc1, $bit, MSG_WriteByte, cvt_c(fv(h.$field)));
+            };
+        }
+        crate::sv_artifacts::artifact_counts!(put_count);
         put!(sc1, sc1_artifact_active, MSG_WriteByte, cvt_c(fv(h.v_artifact_active)));
         put!(sc1, sc1_artifact_low, MSG_WriteByte, cvt_c(fv(h.v_artifact_low)));
         put!(sc1, sc1_movetype, MSG_WriteByte, cvt_c(fv(w.v_movetype)));
