@@ -93,7 +93,7 @@ static struct image {
 	dprograms_t header;
 	dfunction_t functions[8];
 	dstatement_t code[128];
-	float words[4096];
+	float words[4096 + PR_GLOBALS_TAIL_SLACK];
 } server_image;
 static edict_t entities[2];
 

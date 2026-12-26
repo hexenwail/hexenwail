@@ -102,6 +102,7 @@ fn run(
     let mut pc = inv.pc;
     let mut steps = inv.steps;
     let mut switch = (inv.switching != 0).then_some(inv.switch);
+    let num_globals = image.as_ref().map_or(g.len(), |vm| vm.num_globals as usize);
     // Only relative branches reinterpret zero-extended v6 operands as signed.
     let offset = |n: i32| if v6 { n as i16 as i32 } else { n };
     loop {
@@ -265,7 +266,7 @@ fn run(
             | arrays::OP_FETCH_GBL_F..=arrays::OP_FETCH_GBL_FNC
             | arrays::OP_BITSET
             | arrays::OP_BITCLR => {
-                if let Err(index) = arrays::execute(g, st) {
+                if let Err(index) = arrays::execute(g, st, num_globals) {
                     return stop(5, index);
                 }
             }
