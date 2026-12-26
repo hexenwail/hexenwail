@@ -116,6 +116,8 @@ derived_map() {
 	engine/rust/src/net_ipv4.rs          engine/hexenworld/shared/net_udp.c
 	engine/rust/src/movement.rs          engine/hexenworld/shared/pmove.c
 	engine/rust/src/pmove.rs             engine/hexenworld/shared/pmove.c
+	engine/rust/src/pmove.rs             engine/h2shared/sv_phys.c
+	engine/rust/src/host_tick.rs         engine/hexen2/host.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec.rs            common/pr_comp.h
@@ -205,6 +207,7 @@ derived_map() {
 	engine/rust/src/sv_command_fields_hw.rs engine/rust/sv_ucmd_hw/tests/original.c
 	engine/rust/src/sv_command_fields_hw.rs engine/rust/sv_ccmds_hw/tests/original.c
 	engine/rust/src/sv_user_hw.rs         engine/rust/sv_user_hw/tests/sv_user_replay.c
+	engine/rust/src/sv_user_hw.rs         engine/hexenworld/server/sv_user.c
 	engine/rust/src/strlcat.rs            common/strlcat.c
 	engine/rust/src/strlcpy.rs            common/strlcpy.c
 	engine/rust/src/wad.rs                engine/h2shared/wad.c
@@ -222,6 +225,7 @@ derived_map() {
 	engine/rust/src/c_cast.rs             engine/rust/sv_user_hw/tests/sv_user_replay.c
 	engine/rust/src/world_hull.rs         engine/h2shared/world.c
 	engine/rust/src/world_link.rs         engine/h2shared/world.c
+	engine/rust/src/world_area.rs         engine/h2shared/world.c
 	engine/rust/src/world_move.rs         engine/h2shared/world.c
 	engine/rust/src/world_trace.rs        engine/h2shared/world.c
 	engine/rust/src/zone.rs               engine/h2shared/zone.c

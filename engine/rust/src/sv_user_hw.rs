@@ -16,10 +16,12 @@ use crate::c_cast::cvt_c;
 use crate::mathlib::Vec3;
 use crate::movement::{model_roll, set_model_facing};
 use crate::msg_io::UsercmdC;
-use crate::pmove::{movevars, onground, pmove, realtime, waterlevel, watertype, PlayerMove};
+use crate::pmove::{movevars, onground, pmove, realtime, waterlevel, watertype, PlayerMove, MAX_PHYSENTS};
 use crate::pmovetst::player_mins;
 use crate::sv_buttons::Buttons;
 use crate::vm_callback::{execute, VmResult};
+use crate::world_area::{areanodes, edict_from_area, AreaNode};
+use crate::world_hull::{facts, v};
 
 // Checked by sv_user_hw_target.c against MAX_EDICTS.
 type TouchSet = [u8; 768 / 8];
@@ -57,6 +59,8 @@ struct TargetFacts {
     fl2_crouched: c_int,
     hull_crouch: c_int,
     fl_onground: c_int,
+    solid_bbox: c_int,
+    solid_slidebox: c_int,
     frame_time: f64,
 }
 
@@ -64,7 +68,7 @@ extern "C" {
     static SvUserHw_TargetFacts: TargetFacts;
     static SvUserHw_RollSpeed: *const f32;
     static SvUserHw_RollAngle: *const f32;
-    fn SvUserHw_AddLinksToPmove(mins: *const f32, maxs: *const f32);
+    fn World_SvModels() -> *mut *mut u8;
     fn SvUserHw_PlayerPreThink() -> c_int;
     fn SvUserHw_PlayerPostThink() -> c_int;
     fn World_SvEdicts() -> *mut u8;
@@ -81,6 +85,7 @@ extern "C" {
     static mut sv_player: *mut u8;
     static mut SpectatorThink: c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
+    fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
     #[cfg(not(feature = "vm_callbacks"))]
     fn SV_RunThink(ent: *mut u8) -> c_int;
     #[cfg(feature = "vm_callbacks")]
@@ -147,6 +152,62 @@ unsafe fn think(function: c_int, name: *const c_char) -> VmResult<()> {
     Ok(())
 }
 
+// The order is observable: equal-fraction impacts and the fixed physent
+// budget both favor earlier links. Visit the node, then high and low sides.
+unsafe fn add_links_to_pmove(node: *mut AreaNode, mins: &Vec3, maxs: &Vec3, player: c_int) {
+    let f = facts();
+    let head = &raw mut (*node).solid_edicts;
+    let mut link = (*head).next;
+    while link != head {
+        let ent = edict_from_area(link);
+        link = (*link).next;
+        if ent == sv_player || *v(ent, f.v_owner).cast::<c_int>() == player {
+            continue;
+        }
+        let solid = *v(ent, f.v_solid);
+        let bsp = solid == f.solid_bsp as f32;
+        if !bsp && solid != SvUserHw_TargetFacts.solid_bbox as f32
+            && solid != SvUserHw_TargetFacts.solid_slidebox as f32
+        {
+            continue;
+        }
+        // Unlike the split planes, touching box faces count as overlaps.
+        let lo = &*v(ent, f.v_absmin).cast::<Vec3>();
+        let hi = &*v(ent, f.v_absmax).cast::<Vec3>();
+        if (0..3).any(|i| lo[i] > maxs[i] || hi[i] < mins[i]) {
+            continue;
+        }
+
+        let pe = &raw mut pmove.physents[pmove.numphysent as usize];
+        pmove.numphysent += 1;
+        (*pe).origin = *v(ent, f.v_origin).cast::<Vec3>();
+        (*pe).angles = *v(ent, f.v_angles).cast::<Vec3>();
+        (*pe).info = NUM_FOR_EDICT(ent);
+        if bsp {
+            let index = cvt_c(*v(ent, f.v_modelindex));
+            (*pe).model = *World_SvModels().wrapping_offset(index as isize);
+        } else {
+            (*pe).model = core::ptr::null();
+            (*pe).mins = *v(ent, f.v_mins).cast::<Vec3>();
+            (*pe).maxs = *v(ent, f.v_maxs).cast::<Vec3>();
+        }
+        if pmove.numphysent == MAX_PHYSENTS as c_int {
+            return;
+        }
+    }
+
+    if (*node).axis == -1 {
+        return;
+    }
+    let axis = (*node).axis as usize;
+    if maxs[axis] > (*node).dist {
+        add_links_to_pmove((*node).children[0], mins, maxs, player);
+    }
+    if pmove.numphysent < MAX_PHYSENTS as c_int && mins[axis] < (*node).dist {
+        add_links_to_pmove((*node).children[1], mins, maxs, player);
+    }
+}
+
 unsafe fn move_player(cmd: *const UsercmdC) {
     let f = &SvUserHw_TargetFacts;
     let offset: Vec3 = core::array::from_fn(|i| (*vector(f.mins))[i] - player_mins[i]);
@@ -171,7 +232,7 @@ unsafe fn move_player(cmd: *const UsercmdC) {
 
     let mins = pmove.origin.map(|x| x - 256.0);
     let maxs = pmove.origin.map(|x| x + 256.0);
-    SvUserHw_AddLinksToPmove(mins.as_ptr(), maxs.as_ptr());
+    add_links_to_pmove(areanodes(), &mins, &maxs, prog(sv_player));
     PlayerMove();
 
     *host_client.add(f.oldbuttons).cast::<c_int>() = pmove.oldbuttons;

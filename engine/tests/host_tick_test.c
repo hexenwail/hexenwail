@@ -12,6 +12,7 @@
 #define EPSILON		1e-9
 
 static int failures;
+static double remainder;
 
 static void Check (int ok, const char *what)
 {
@@ -33,7 +34,8 @@ static void CheckFixed (double frametime, int expect_ticks, const char *what)
 	double			accum = 0.005;
 	host_tick_plan_t	plan;
 
-	plan = Host_PlanTicks(&accum, frametime, INTERVAL_72HZ, 1);
+	plan = Host_PlanTicks(&accum, frametime, INTERVAL_72HZ, 1, &remainder);
+	Check(remainder == 0, "fixed step predicts no partial tick");
 	if (plan.ticks != expect_ticks)
 		fprintf(stderr, "host_tick: %s: %d ticks, expected %d\n",
 			what, plan.ticks, expect_ticks);
@@ -55,7 +57,7 @@ int main (void)
 	idle_frames = 0;
 	for (frame = 0; frame < 100; frame++)
 	{
-		plan = Host_PlanTicks(&accum, 0.01, INTERVAL_72HZ, 1);
+		plan = Host_PlanTicks(&accum, 0.01, INTERVAL_72HZ, 1, &remainder);
 		if (plan.ticks != 1)
 			idle_frames++;
 		sv_time += plan.ticks * plan.step;
@@ -71,7 +73,8 @@ int main (void)
 	idle_frames = 0;
 	for (frame = 0; frame < 90; frame++)
 	{
-		plan = Host_PlanTicks(&accum, 0.01, INTERVAL_72HZ, 0);
+		plan = Host_PlanTicks(&accum, 0.01, INTERVAL_72HZ, 0, &remainder);
+		Check(remainder == accum, "prediction sees the unconsumed time");
 		if (plan.ticks == 0)
 			idle_frames++;
 		sv_time += plan.ticks * plan.step;
@@ -89,7 +92,8 @@ int main (void)
 	CheckFixed(1.0, 10, "1.0 is ten ticks");
 	/* Past the substep budget the step grows rather than the frame hanging;
 	 * total game time is still exact. */
-	CheckFixed(50.0, HOST_TICK_MAX_SUBSTEPS, "50.0 is capped at the substep budget");
+	CheckFixed(50.0, 10, "50.0 is capped at the substep budget");
+	CheckFixed(1e12, 10, "out-of-int-range step stays within the budget");
 
 	/* host_framerate 0: the accumulator path is unchanged.  One real second
 	 * at 60 fps is 72 ticks at 72 Hz, give or take the float residue, and no
@@ -98,7 +102,7 @@ int main (void)
 	ticks = 0;
 	for (frame = 0; frame < 60; frame++)
 	{
-		plan = Host_PlanTicks(&accum, 1.0 / 60.0, INTERVAL_72HZ, 0);
+		plan = Host_PlanTicks(&accum, 1.0 / 60.0, INTERVAL_72HZ, 0, &remainder);
 		Check(plan.step == INTERVAL_72HZ, "accumulated step is the interval");
 		ticks += plan.ticks;
 	}
@@ -108,7 +112,7 @@ int main (void)
 
 	/* A hitch is capped just above one clamped frame, as before. */
 	accum = 0;
-	plan = Host_PlanTicks(&accum, 0.5, INTERVAL_72HZ, 0);
+	plan = Host_PlanTicks(&accum, 0.5, INTERVAL_72HZ, 0, &remainder);
 	Check(plan.ticks == 8, "a 0.5s hitch catches up at most 8 ticks at 72 Hz");
 
 	if (failures)

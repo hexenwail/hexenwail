@@ -38,20 +38,6 @@ cvar_t	sv_airaccelerate	= { "sv_airaccelerate", "0.7", CVAR_NONE };
 cvar_t	sv_wateraccelerate	= { "sv_wateraccelerate", "10", CVAR_NONE };
 cvar_t	sv_friction		= { "sv_friction", "4", CVAR_NONE };
 cvar_t	sv_waterfriction	= { "sv_waterfriction", "1", CVAR_NONE };
-
-void SV_SetMoveVars (void)
-{
-	movevars.gravity		= sv_gravity.value;
-	movevars.stopspeed		= sv_stopspeed.value;
-	movevars.maxspeed		= sv_maxspeed.value;
-	movevars.spectatormaxspeed	= sv_spectatormaxspeed.value;
-	movevars.accelerate		= sv_accelerate.value;
-	movevars.airaccelerate		= sv_airaccelerate.value;
-	movevars.wateraccelerate	= sv_wateraccelerate.value;
-	movevars.friction		= sv_friction.value;
-	movevars.waterfriction		= sv_waterfriction.value;
-	movevars.entgravity		= 1.0;
-}
 #else
 cvar_t	sv_nostep		= { "sv_nostep", "0", CVAR_NONE };
 cvar_t	sv_gravity		= { "sv_gravity", "800", CVAR_NOTIFY|CVAR_SERVERINFO };

@@ -15,7 +15,7 @@
 # client movement (SV_WalkMove, SV_Physics_Client and their helpers;
 # sv_phys_walk.rs) and the movetype dispatch (SV_Physics and the per-movetype
 # physics; sv_phys_move.rs) -- all of sv_phys.c's code; what sv_phys.c still
-# holds is its cvars (and HexenWorld's SV_SetMoveVars, which copies them).
+# holds is its cvars.
 #
 # The differential half runs each port's harness twice: against the Hexen II
 # original, and against the HexenWorld original with world_trace_hw, the

@@ -395,6 +395,20 @@ static void frame(sizebuf_t *b)
 
 static void streams(void)
 {
+	/* Independent wire bytes: clc_frame, clc_move, clc_stringcmd and
+	 * another clc_frame. Neither a shared codec change nor an opcode
+	 * renumbering should let both decoders accept a different packet. */
+	static const byte native[] = {
+		6, 7, 255, 3, 0, 0, 0xa0, 0x3f, 0x20, 0x40, 0xe0,
+		0x40, 1, 0, 0x80, 255, 0x7f, 3, 17, 201,
+		4, 'p', 'i', 'n', 'g', 0, 6, 7, 255,
+	};
+	static const byte js19[] = {
+		6, 7, 255, 3, 0, 0, 0xa0, 0x3f,
+		0, 0, 0x35, 0x42, 0, 0, 0xb5, 0x42, 0, 0, 0x37, 0xc2,
+		0x40, 1, 0, 0x80, 255, 0x7f, 3, 17, 201,
+		4, 'p', 'i', 'n', 'g', 0, 6, 7, 255,
+	};
 	static const int protocols[] = { 18, 19, 20, 21, 100 };
 	for (int opt = 0; opt < 2; opt++) {
 		for (int bits = 0; bits < 8; bits++) {
@@ -416,6 +430,10 @@ static void streams(void)
 			command(b, "ping");
 			frame(b); /* nine legitimate suffix bytes, just like a float move */
 			int end = b->cursize;
+			if (opt && protocol == 19)
+				CHECK(end == sizeof(js19) && !memcmp(b->data, js19, sizeof(js19)));
+			else
+				CHECK(end == sizeof(native) && !memcmp(b->data, native, sizeof(native)));
 			for (int cut = 0; cut <= end; cut++) {
 				b->cursize = cut;
 				check();

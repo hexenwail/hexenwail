@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// HexenWorld player movement, from engine/hexenworld/shared/pmove.c.
+// HexenWorld player movement, from engine/hexenworld/shared/pmove.c
+// and engine/h2shared/sv_phys.c.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
@@ -25,7 +26,7 @@ use crate::pmovetst::{
 };
 use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER};
 
-const MAX_PHYSENTS: usize = 64;
+pub(super) const MAX_PHYSENTS: usize = 64;
 const MOVETYPE_NONE: c_int = 0;
 const MOVETYPE_FLY: c_int = 5;
 const CONTENTS_SLIME: c_int = -4;
@@ -73,6 +74,37 @@ extern "C" {
     pub(super) static mut waterlevel: c_int;
     pub(super) static mut watertype: c_int;
     pub(super) static mut realtime: f64;
+}
+
+/// Snapshot cvars at map spawn, not on each replay. Per-player gravity is
+/// applied later and must not survive a server restart.
+#[cfg(feature = "sv_user_hw")]
+#[no_mangle]
+pub unsafe extern "C" fn SV_SetMoveVars() {
+    use crate::cvar::CvarC;
+    extern "C" {
+        static sv_gravity: CvarC;
+        static sv_stopspeed: CvarC;
+        static sv_maxspeed: CvarC;
+        static sv_spectatormaxspeed: CvarC;
+        static sv_accelerate: CvarC;
+        static sv_airaccelerate: CvarC;
+        static sv_wateraccelerate: CvarC;
+        static sv_friction: CvarC;
+        static sv_waterfriction: CvarC;
+    }
+    movevars = MoveVars {
+        gravity: sv_gravity.value,
+        stopspeed: sv_stopspeed.value,
+        maxspeed: sv_maxspeed.value,
+        spectatormaxspeed: sv_spectatormaxspeed.value,
+        accelerate: sv_accelerate.value,
+        airaccelerate: sv_airaccelerate.value,
+        wateraccelerate: sv_wateraccelerate.value,
+        friction: sv_friction.value,
+        waterfriction: sv_waterfriction.value,
+        entgravity: 1.0,
+    };
 }
 
 #[no_mangle]

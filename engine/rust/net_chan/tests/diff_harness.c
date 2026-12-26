@@ -386,6 +386,15 @@ static void deliver_sent_to_peer (netchan_t *chan)
 		SZ_Write(&net_message, sent_buf, sent_len);
 }
 
+// Independent wire images: the two implementations share MSG_WriteLong, so
+// just comparing their traces would miss a common header encoding regression.
+static void check_packet (const char *what, const byte *expected, size_t size)
+{
+	check(sent_count == 1 && sent_len == (int)size && !memcmp(sent_buf, expected, size),
+		"%s/%s: %s: expected one %zu-byte golden packet, got %d sends, last length %d",
+		cur->name, peer->name, what, size, sent_count, sent_len);
+}
+
 static qboolean op_tx (const char *what, netchan_t *chan, const char *payload)
 {
 	qboolean sent;
@@ -482,54 +491,90 @@ static void scenario_out_of_band (void)
 {
 	netadr_t remote = make_adr(10, 0, 0, 2, 26001);
 	byte payload[8] = { 'h', 'e', 'l', 'l', 'o', 0, 1, 2 };
+	static const byte golden[] = { 255, 255, 255, 255, 'h', 'e', 'l', 'l', 'o', 0, 1, 2 };
 
 	rec_int(0x1002);
 	sent_count = 0;
 	sent_len = 0;
 	cur->OutOfBand(&remote, 8, payload);
+	check_packet("out-of-band", golden, sizeof golden);
 	rec_int(sent_count);
 	rec_int(sent_len);
 	if (sent_len > 0)
 		rec(sent_buf, (size_t)sent_len);
 }
 
-// The framing: an unreliable message, then a reliable one, then the same
-// reliable message again once the peer's ack has cleared the buffer.  The
-// packet bytes are the evidence; the peer reading them is the proof.
+// Cross the low-byte carry in both the sequence and its acknowledgement.
+// Sequence zero is stale to a freshly set up receiver, even for an ACK.
 static void scenario_framing (void)
 {
 	static netchan_t chan, peerchan;
 	netadr_t remote = make_adr(10, 0, 0, 3, 26002);
+	static const byte first[] = "\xff\0\0\0\0\0\0\0first";
+	static const byte reliable[] = "\0\1\0\x80\0\0\0\0reliable!";
+	static const byte ack[] = { 1, 0, 0, 0, 0, 1, 0, 0x80 };
+	static const byte second[] = "\1\1\0\x80\1\0\0\0secondunreliable too";
 
 	rec_int(0x1003);
 	memset(&chan, 0, sizeof chan);
 	memset(&peerchan, 0, sizeof peerchan);
 	cur->Setup(&chan, &remote);
 	peer->Setup(&peerchan, &remote);
+	chan.outgoing_sequence = 255;
+	peerchan.incoming_sequence = 254;
+	peerchan.outgoing_sequence = 1;
 
 	op_tx("unreliable only", &chan, "first");
+	check_packet("unreliable", first, sizeof first - 1);
 	peer_reads_sent("peer reads the unreliable packet", &peerchan);
+	check(peerchan.incoming_sequence == 255 && !*peer->drop, "%s: first sequence", peer->name);
 
 	// a reliable payload: written into the channel's message buffer, then
 	// flushed by the next Transmit
 	SZ_Write(&chan.message, "reliable!", 9);
 	op_tx("reliable first send", &chan, "");
+	check_packet("reliable", reliable, sizeof reliable - 1);
 	peer_reads_sent("peer reads the reliable packet", &peerchan);
+	check(peerchan.incoming_reliable_sequence == 1 && chan.reliable_length == 9,
+		"%s: reliable not awaiting ACK", cur->name);
 
 	// the peer's ack travels back in its own next packet: the peer sends it,
 	// the implementation under test reads it
 	rec_int(0x1004);
+	sent_count = sent_len = 0;
 	peer->Transmit(&peerchan, 0, (byte *)"");
-	peer_reads_sent("peer reads its own ack packet", &peerchan);
-	deliver_sent_to_peer(&peerchan);
-	rec_int(cur->Process(&chan));
+	check_packet("peer ACK", ack, sizeof ack);
+	rec_state(&peerchan);
+	deliver_sent_to_peer(&chan);
+	check(cur->Process(&chan) && chan.incoming_acknowledged == 256 &&
+		chan.incoming_reliable_acknowledged == 1 && !chan.reliable_length,
+		"%s: ACK did not release the first reliable payload", cur->name);
 	rec_state(&chan);
 
 	// once acknowledged, the reliable buffer is free and a new message can be
 	// staged and sent
 	SZ_Write(&chan.message, "second", 6);
 	op_tx("reliable after ack", &chan, "unreliable too");
+	check_packet("reliable + unreliable", second, sizeof second - 1);
 	peer_reads_sent("peer reads the second reliable packet", &peerchan);
+	check(peerchan.incoming_sequence == 257 && !peerchan.incoming_reliable_sequence,
+		"%s: second reliable did not toggle back", peer->name);
+}
+
+// A truncated ACK sets the message reader's bad-read flag. Compare the
+// channel's return and resulting state with C, not an assumed early reject.
+static void scenario_short_header (void)
+{
+	static netchan_t chan;
+	netadr_t remote = make_adr(10, 0, 0, 8, 26007);
+	static const byte truncated[] = { 1, 0, 0, 0, 0, 0, 0 };
+
+	cur->Setup(&chan, &remote);
+	net_from = remote;
+	SZ_Write(&net_message, truncated, sizeof truncated);
+	op_rx("truncated ACK", &chan);
+	rec_int(msg_readcount);
+	check(msg_badread, "%s: short header went undetected", cur->name);
 }
 
 // Loss, duplication and reorder, against the sequence the peer's own packets
@@ -639,6 +684,7 @@ static void scenario_crowded (void)
 	memset(&peerchan, 0, sizeof peerchan);
 	cur->Setup(&chan, &remote);
 	peer->Setup(&peerchan, &remote);
+	peerchan.outgoing_sequence = 1;
 	op_tx("prime the sequence", &chan, "");
 	peer_reads_sent("peer reads the empty packet", &peerchan);
 
@@ -668,8 +714,9 @@ static void scenario_crowded (void)
 	// the peer acknowledges it: the next move travels again
 	rec_int(0x100C);
 	peer->Transmit(&peerchan, 0, (byte *)"");
-	deliver_sent_to_peer(&peerchan);
-	rec_int(cur->Process(&chan));
+	deliver_sent_to_peer(&chan);
+	check(cur->Process(&chan) && !chan.reliable_length, "%s: crowded message not acknowledged", cur->name);
+	rec_state(&chan);
 	check(op_tx("the next move after the ack", &chan, "a move that fits"),
 		"%s: the move after the ack should go", cur->name);
 	rec_int(sent_len);
@@ -860,6 +907,7 @@ int main (void)
 	run_case("setup, choke and init", scenario_setup);
 	run_case("out-of-band", scenario_out_of_band);
 	run_case("framing both ways", scenario_framing);
+	run_case("short channel header", scenario_short_header);
 	run_case("loss and reorder", scenario_loss_reorder);
 	run_case("overflow", scenario_overflow);
 	run_case("rate limit", scenario_rate);

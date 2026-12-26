@@ -18,11 +18,11 @@ use crate::world_trace::{contents, hull_check, BoxHull, Hull, HullQuery, Trace, 
 
 #[repr(C)]
 pub(super) struct Physent {
-    origin: Vec3,
+    pub(super) origin: Vec3,
     pub(super) model: *const u8,
-    mins: Vec3,
-    maxs: Vec3,
-    angles: Vec3,
+    pub(super) mins: Vec3,
+    pub(super) maxs: Vec3,
+    pub(super) angles: Vec3,
     pub(super) info: c_int,
 }
 

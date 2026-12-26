@@ -1,7 +1,7 @@
 /*
  * cl_muzzle_math.h -- the arithmetic and the rules behind cl_muzzle.c
  *
- * Header-only and dependency-free, like host_tick.h, so
+ * Header-only and dependency-free, so
  * engine/tests/cl_muzzle_test.c can pin every decision cl_muzzle.c makes
  * without linking the client.  Vectors are plain float[3].
  */

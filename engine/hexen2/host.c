@@ -751,50 +751,6 @@ void Host_ShutdownServer(qboolean crash)
 //============================================================================
 
 
-/*
-===================
-Host_FilterTime
-
-Returns false if the time is too short to run a frame
-===================
-*/
-static qboolean Host_FilterTime (float time)
-{
-	realtime += time;
-
-	// enforce minimum frame time — skip sub-millisecond frames
-	// instead of clamping, which would inflate the physics accumulator
-	if (realtime - oldrealtime < 0.001)
-		return false;
-
-	/* Skip the host_maxfps filter when VSync is active — the frame
-	 * pacer in sys_sdl.c already handles rate limiting, and this
-	 * secondary filter causes frame drops when vsync delivers a
-	 * frame slightly early. */
-	if (!cls.timedemo && host_maxfps.value > 0 &&
-	    VID_MenuGetVSync() != 0 &&
-	    realtime - oldrealtime < 1.0/host_maxfps.value)
-		return false;		// framerate is too high
-
-	host_frametime = realtime - oldrealtime;
-	oldrealtime = realtime;
-
-	if (host_framerate.value > 0)
-		host_frametime = host_framerate.value;
-	else
-	{	// don't allow really long frames
-		if (host_frametime > 0.1)
-			host_frametime = 0.1;
-	}
-
-	/* After the clamp, so slow motion is not silently capped and fast forward
-	 * is not re-clamped back down to 0.1s. */
-	if (host_timescale.value > 0)
-		host_frametime *= host_timescale.value;
-
-	return true;
-}
-
 
 /*
 ===================
@@ -1105,10 +1061,8 @@ static void _Host_Frame (float time)
 	int			pass1, pass2, pass3;
 	static double		phys_accum = 0;
 	double			phys_interval;
-	double			render_frametime;
 	double			fixangle_hold;
 	host_tick_plan_t	plan;
-	int			tick;
 
 	if (setjmp(host_abort))
 		return;			// something bad happened, or the server disconnected
@@ -1117,7 +1071,9 @@ static void _Host_Frame (float time)
 	rand ();
 
 // decide the simulation time
-	if (!Host_FilterTime (time))
+	if (!Host_FilterTime (&realtime, &oldrealtime, &host_frametime, time,
+			      host_framerate.value, host_timescale.value,
+			      host_maxfps.value, cls.timedemo, VID_MenuGetVSync ()))
 		return;			// don't run too fast, or packets will flood out
 
 // get new key events
@@ -1152,7 +1108,7 @@ static void _Host_Frame (float time)
 // the world "while (temp_host_frametime > 1.0/72.0)".  72 Hz is the historical
 // rate; it also keeps SV_SendClientMessages at the vanilla packet rate, which
 // a faster tick would not.  uhexen2-skjv
-	phys_interval = 1.0 / CLAMP(10.0, sv_physfps.value, 250.0);
+	phys_interval = Host_PhysInterval (sv_physfps.value);
 
 // Sample input every render frame for smooth view angles; movement deltas
 // accumulate into cl.pendingcmd and merge at the physics tick.
@@ -1190,32 +1146,13 @@ static void _Host_Frame (float time)
 			VectorCopy (cl.fixangle_angles, cl.viewangles);
 	}
 
-	render_frametime = host_frametime;
 	plan = Host_PlanTicks (&phys_accum, host_frametime, phys_interval,
-			       host_framerate.value > 0);	/* issue #139 */
-	/* HexenWorld prediction draws the player this far past the last command
-	 * it sent (#650).  The fixed-step path leaves phys_accum alone. */
-	host_tick_remainder = (host_framerate.value > 0) ? 0 : phys_accum;
-
-	for (tick = 0; tick < plan.ticks; tick++)
-	{
-		host_frametime = plan.step;
-
-		if (sv.active)
-			CL_SendCmd ();
-
-		if (sv.active)
+			       host_framerate.value > 0, &host_tick_remainder);
 #ifdef PR_EXEC_LIVE
-			Host_Propagate (Host_TryServerFrame ());
+	Host_Propagate (Host_DriveTicks (plan));
 #else
-			Host_ServerFrame ();
+	Host_DriveTicks (plan);
 #endif
-
-		if (!sv.active)
-			CL_SendCmd ();
-	}
-
-	host_frametime = render_frametime;
 
 // update particles at render rate for smooth animation
 	R_UpdateParticles ();

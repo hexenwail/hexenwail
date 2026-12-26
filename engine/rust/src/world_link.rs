@@ -23,11 +23,9 @@
 //
 // STORAGE THAT STAYS IN C
 //
-// sv_areanodes, the tree's 32 nodes, is read by SV_ClipToLinks (C when this
-// was ported, world_move.rs now) and, in HexenWorld, by sv_user.c's pmove
-// setup, so its storage stays in world.c and the port links to it.  sv_numareanodes and the touch walk's
-// sv_link_next / sv_link_prev cursors are private to these functions and move
-// here.
+// world.c owns the tree's storage, shared via world_area.rs. The node
+// counter and the touch walk's sv_link_next / sv_link_prev cursors are
+// private to these functions.
 //
 // RE-ENTRANCY
 //
@@ -48,31 +46,14 @@ use core::ffi::{c_char, c_int, c_uint};
 
 use crate::link_ops::{ClearLink, InsertLinkBefore, LinkC, RemoveLink};
 use crate::mathlib::{BoxOnPlaneSide, MPlane};
+use crate::world_area::{areanodes, edict_from_area, AreaNode, AREA_NODES};
 use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts, SV_InitBoxHull};
 use crate::world_trace::CONTENTS_SOLID;
 
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h.
 const PRINT_NORMAL: c_uint = 0;
 
-/// `AREA_NODES` in h2shared/world.h. The harness checks it against the
-/// header's (WorldAreaNodes_len below).
-const AREA_NODES: usize = 32;
-
-/// `areanode_t` in h2shared/world.h.
-#[repr(C)]
-pub struct AreaNode {
-    pub axis: c_int,
-    pub dist: f32,
-    pub children: [*mut AreaNode; 2],
-    pub trigger_edicts: LinkC,
-    pub solid_edicts: LinkC,
-}
-
 extern "C" {
-    /// world.c's `areanode_t sv_areanodes[AREA_NODES]` -- C storage, see the
-    /// header.
-    static mut sv_areanodes: [AreaNode; AREA_NODES];
-
     fn World_SvWorldModel() -> *mut u8;
     fn World_SvTime() -> f64;
     fn World_GlobalSelf() -> *mut c_int;
@@ -94,17 +75,6 @@ static mut SV_LINK_PREV: *mut *mut LinkC = core::ptr::null_mut();
 #[inline(always)]
 unsafe fn area(ent: *mut u8) -> *mut LinkC {
     ent.add(facts().edict_area).cast::<LinkC>()
-}
-
-#[inline(always)]
-pub(crate) unsafe fn areanodes() -> *mut AreaNode {
-    (&raw mut sv_areanodes).cast::<AreaNode>()
-}
-
-/// `EDICT_FROM_AREA(l)`: the edict whose `area` member `l` is.
-#[inline(always)]
-unsafe fn edict_from_area(l: *mut LinkC) -> *mut u8 {
-    l.cast::<u8>().wrapping_sub(facts().edict_area)
 }
 
 /// `mnode_t` members, through the facts.
@@ -178,7 +148,7 @@ pub unsafe extern "C" fn SV_ClearWorld() {
     SV_InitBoxHull();
 
     // `memset (sv_areanodes, 0, sizeof(sv_areanodes));`
-    core::ptr::write_bytes(&raw mut sv_areanodes, 0, 1);
+    core::ptr::write_bytes(areanodes(), 0, AREA_NODES);
     SV_NUMAREANODES = 0;
     let world = World_SvWorldModel();
     sv_create_area_node(

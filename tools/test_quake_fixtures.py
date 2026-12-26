@@ -383,8 +383,10 @@ def lightning_checks(src, check):
     check("if (*next <= sv.time)" in frame and "*sv_globals.time = t;" in frame and
           "ED_QuakeLightningFire (e, t);" in frame,
           "the bolt does not run at its think time")
-    check("SV_Physics ();\n#endif\n#ifndef SERVERONLY\n\tSV_QuakeFixturesFrame ();\n\tSV_EntTrace ();" in func_body(src[FRAME], "Host_ServerStep"),
-          "the bolt does not run after each frame's physics, before the trace")
+    # The ordered server-frame trace checks the call between physics and
+    # entity tracing. The engine adapter must dispatch the real fixture hook.
+    check("case TICK_FIXTURES:\n\t\t\tSV_QuakeFixturesFrame ();" in src[FRAME],
+          "the listen host does not dispatch the lightning fixture hook")
     check("qm_fixtures_pending = true;" in load, "a savegame's bolt or boss is not picked up")
 
     boss_checks(src, check)

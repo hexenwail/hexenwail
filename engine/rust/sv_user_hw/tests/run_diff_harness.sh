@@ -33,8 +33,9 @@ esac
 for source in "$shared/pmovetst.c" "$shared/pmove.c" "$here/sv_user_replay.c"; do
 	cc "${flags[@]}" "${rename[@]}" -c "$source" -o "$OUT/c_$(basename "$source" .c).o"
 done
-# Link sv_user.c's real area walk and roll cvars; dead strip the packet parser.
-cc "${flags[@]}" "$here/diff_harness.c" "$server/sv_user.c" \
+# Both walks read world.c's actual area nodes. Only the replay oracle contains
+# the C walker; the production sv_user.c supplies player storage and roll cvars.
+cc "${flags[@]}" "$here/diff_harness.c" "$server/sv_user.c" "$engine/h2shared/world.c" \
 	"$engine/rust/"{sv_user_hw,pmove,pmovetst,world,phys}_target.c \
 	"$OUT/"c_{sv_user_replay,pmove,pmovetst}.o "$RUST_LIB" "$gc" -lm -o "$OUT/sv_user_hw_diff"
 echo "== sv_user_hw: $VARIANT =="

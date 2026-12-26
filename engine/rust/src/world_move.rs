@@ -40,8 +40,8 @@
 use core::ffi::{c_char, c_int, c_void};
 
 use crate::movement::{local_segment, trace_angles};
+use crate::world_area::{areanodes, edict_from_area, AreaNode};
 use crate::world_hull::{facts, flags, prog_to_edict, v, World_SvEdicts, SV_HullForEntity};
-use crate::world_link::{areanodes, AreaNode};
 use crate::world_trace::{Hull, Trace, CONTENTS_WATER, SV_HullPointContents, SV_RecursiveHullCheck};
 
 /// common/bspfile.h.
@@ -222,7 +222,7 @@ unsafe fn sv_clip_to_links(mut node: *mut AreaNode, clip: *mut MoveClip) {
         let mut l = (*head).next;
         while l != head {
             let next = (*l).next;
-            let touch = l.cast::<u8>().wrapping_sub(f.edict_area);
+            let touch = edict_from_area(l);
             let solid = *v(touch, f.v_solid);
             if solid == f.solid_not as f32 || touch == pass {
                 l = next;

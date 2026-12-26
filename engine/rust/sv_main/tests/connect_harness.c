@@ -1244,22 +1244,29 @@ static int directed_baselines (const char *tmpdir)
 	return bad;
 }
 
-/* The frozen C predates jsHexen2. Check its protocol-19 sibling against
- * a wire example instead: float angles, no alpha byte, and two bytes
- * left for the signon trailer. */
-static int test_js_baseline (void)
+/* Independent svc_spawnbaseline packets. Native protocols reserve 24
+ * bytes for 20 on the wire. jsHexen2 uses float angles and must leave
+ * two bytes for the signon trailer. Neither sends the stored alpha. */
+static int test_wire_baseline (int protocol, int js)
 {
-	static const byte record[] = {
-		svc_spawnbaseline, 0, 0, 1, 0, 12, 0, 34, 50, 56, 127,
+	static const byte native[] = {
+		22, 0, 0, 1, 0, 12, 0, 34, 50, 56, 127,
+		9, 0, 0xE0, 0xEE, 0xFF, 0x40, 0, 2, 0,
+	};
+	static const byte js19[] = {
+		22, 0, 0, 1, 0, 12, 0, 34, 50, 56, 127,
 		9, 0, 0, 0, 0x36, 0xC2,		/* 1.125, -45.5 */
 		0xEE, 0xFF, 0, 0x80, 0xB4, 0x42,	/* -2.25, 90.25 */
 		0, 2, 0, 0x40, 0xB4, 0x43,	/* 64, 360.5 */
 	};
+	const byte *record = js ? js19 : native;
+	int length = js ? sizeof js19 : sizeof native;
 	int roll;
 	for (roll = 0; roll <= 1; roll++) {
 		int prefix, start;
-		setup_baseline (sizeof record + 2 - roll);
-		svs.js_protocol19 = true;
+		setup_baseline ((js ? length + 2 : 24) - roll);
+		sv_protocol = protocol;
+		svs.js_protocol19 = js;
 		sv.num_edicts = 1;
 		stub_alpha_present = 1;
 		stub_alpha_value = 0.25f;
@@ -1270,10 +1277,11 @@ static int test_js_baseline (void)
 		if (sv.num_signon_buffers != roll ||
 		    sv.signon_size[0] != (roll ? prefix : 0) ||
 		    sv.signon.data != sv.signon_bufs[roll] ||
-		    sv.signon.cursize != start + (int)sizeof record ||
+		    sv.signon.cursize != start + length ||
 		    sv.signon.overflowed || edicts[0].baseline.alpha != 65 ||
-		    memcmp (sv.signon.data + start, record, sizeof record)) {
-			printf ("jsHexen2 baseline mismatch with %d bytes free\n",
+		    memcmp (sv.signon.data + start, record, length)) {
+			printf ("protocol %d%s baseline mismatch with %d bytes free\n",
+				protocol, js ? "js" : "",
 				MAX_SIGNON_SIZE - prefix);
 			return 1;
 		}
@@ -1350,7 +1358,7 @@ static int directed (const char *tmpdir)
 		bad |= run_one_case (0x51610000ULL + seed, 4, tmpdir);
 	/* baseline edges */
 	bad |= directed_baselines (tmpdir);
-	bad |= test_js_baseline ();
+	bad |= test_wire_baseline (19, 1);
 	bad |= test_signon_errors ();
 	for (seed = 0; seed < 20; seed++)
 		bad |= run_one_case (0xBA5E0000ULL + seed, 5, tmpdir);
@@ -1360,6 +1368,8 @@ static int directed (const char *tmpdir)
 	/* protocol sweep through serverinfo and baseline */
 	for (k = 0; k < sizeof protos / sizeof protos[0]; k++) {
 		uint64_t s = 0xD1A61000ULL + (uint64_t)protos[k] * 0x100;
+		if ((protos[k] >= 18 && protos[k] <= 21) || protos[k] == 100)
+			bad |= test_wire_baseline (protos[k], 0);
 		bad |= run_one_case (s, 0, tmpdir);
 		bad |= run_one_case (s + 1, 5, tmpdir);
 	}

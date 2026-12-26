@@ -762,9 +762,10 @@ def source_checks(clhw, inc, host, svuser, msgio):
     n = re.search(r"#define HWCL_PRED_MAX_MSEC\s+(\d+)", inc)
     if not m or not n or m.group(1) != n.group(1):
         errs.append("HWCL_PRED_MAX_MSEC must equal SV_RunCmd's chop threshold")
-    if not re.search(r"plan = Host_PlanTicks \(&phys_accum,.*\n.*\n(?:\t/\*.*\n(?:\t \*.*\n)*)?"
-                     r"\thost_tick_remainder = \(host_framerate\.value > 0\) \? 0 : phys_accum;", host):
-        errs.append("host.c must publish host_tick_remainder right after Host_PlanTicks")
+    # The host tick differential exercises the prediction remainder on
+    # accumulated and fixed steps; here check the actual output destination.
+    if not re.search(r"Host_PlanTicks \(&phys_accum,[^;]*&host_tick_remainder\);", host):
+        errs.append("host.c must publish the tick planner's prediction remainder")
     return errs
 
 

@@ -36,7 +36,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
 // zone is the Phase 6 allocator/ownership port.  It has no ABI half of its own
@@ -231,6 +231,8 @@ macro_rules! vm_export {
 // walks (#455).
 #[cfg(feature = "world_link")]
 pub mod world_link;
+#[cfg(any(feature = "world_link", feature = "sv_user_hw"))]
+pub(crate) mod world_area;
 
 // SV_Move and the rest of world.c (#455).
 #[cfg(feature = "world_move")]
@@ -341,6 +343,8 @@ pub mod sv_effect_h2;
 mod sv_buttons;
 #[cfg(feature = "sv_input_h2")]
 pub mod sv_input_h2;
+#[cfg(feature = "host_tick")]
+mod host_tick;
 #[cfg(feature = "sv_multicast_hw")]
 pub mod sv_multicast_hw;
 #[cfg(feature = "sv_send_hw")]

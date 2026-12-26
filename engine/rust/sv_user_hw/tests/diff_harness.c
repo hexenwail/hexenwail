@@ -18,7 +18,6 @@ extern int c_onground, c_waterlevel, c_watertype;
 server_t sv;
 client_t *host_client;
 sv_globals_t sv_globals;
-areanode_t sv_areanodes[AREA_NODES];
 double realtime, host_frametime;
 int net_drop;
 func_t SpectatorThink;
@@ -123,8 +122,11 @@ void PR_ExecuteProgram (func_t function, const char *name)
 	case POST: CHECK (!strcmp (name, "PlayerPostThink")); break;
 	case SPEC: CHECK (!strcmp (name, "SpectatorThink")); break;
 	case PLAYER_TOUCH:
-		if (mutate)
+		if (mutate) {
 			edicts[PLATFORM].v.touch = 0;
+			/* Subsequent recovered/split commands must rebuild the list. */
+			edicts[PLATFORM].v.owner = EDICT_TO_PROG (sv_player);
+		}
 		/* fall through */
 	case PLATFORM_TOUCH: CHECK (!strcmp (name, "touch")); break;
 	default: Sys_Error ("unexpected program %d", function);
@@ -155,6 +157,22 @@ static void select_client (int n)
 {
 	host_client = &clients[n];
 	sv_player = host_client->edict;
+}
+
+static void leaf (areanode_t *node)
+{
+	node->axis = -1;
+	ClearLink (&node->solid_edicts);
+	ClearLink (&node->trigger_edicts);
+}
+
+static void split (int n, int axis, float dist, int high, int low)
+{
+	areanode_t *node = &sv_areanodes[n];
+	node->axis = axis;
+	node->dist = dist;
+	leaf (node->children[0] = &sv_areanodes[high]);
+	leaf (node->children[1] = &sv_areanodes[low]);
 }
 
 static void setup (replay_fn *fn)
@@ -190,9 +208,7 @@ static void setup (replay_fn *fn)
 			.velocity = {32, 210, 0}, .touch = PLAYER_TOUCH};
 	}
 	select_client (0);
-	sv_areanodes[0].axis = -1;
-	link_t *head = &sv_areanodes[0].solid_edicts;
-	head->next = head->prev = head;
+	leaf (sv_areanodes);
 }
 
 static void platform (void)
@@ -201,9 +217,8 @@ static void platform (void)
 	p->v = (entvars_t){.solid = SOLID_BBOX, .touch = PLATFORM_TOUCH,
 		.mins = {-128, -128, 0}, .maxs = {128, 128, 8},
 		.absmin = {-128, -128, 0}, .absmax = {128, 128, 8}};
-	link_t *head = &sv_areanodes[0].solid_edicts;
-	head->next = head->prev = &p->area;
-	p->area.next = p->area.prev = head;
+	split (0, 0, -192, 1, 2);
+	InsertLinkBefore (&p->area, &sv_areanodes[1].solid_edicts);
 	sv_player->v.origin[2] += 8;
 }
 
@@ -257,6 +272,75 @@ static void recovery (void)
 	}
 }
 
+static entvars_t *link_box (int node, int index, float solid, float x, float y, float z)
+{
+	edict_t *p = &edicts[index];
+	p->v = (entvars_t){.solid = solid, .origin = {x, y, z}, .angles = {3, index, -9},
+		.mins = {-1, -2, -3}, .maxs = {4, 5, 6},
+		.absmin = {x - 1, y - 2, z - 3}, .absmax = {x + 4, y + 5, z + 6}};
+	InsertLinkBefore (&p->area, &sv_areanodes[node].solid_edicts);
+	return &p->v;
+}
+
+/* Run the original and port through replay, including the player's hull
+ * offset. MOVETYPE_NONE stops PlayerMove after setup, before any traces. */
+static void area_order (void)
+{
+	static qmodel_t brush;
+	sv_player->v.movetype = MOVETYPE_NONE;
+	sv_player->v.origin[2] = 3; /* pmove.origin = (0,0,0) */
+	split (0, 0, 0, 5, 1);
+	split (5, 1, 32, 9, 7);
+	sv_player->v.solid = SOLID_SLIDEBOX;
+	InsertLinkBefore (&sv_player->area, &sv_areanodes[0].solid_edicts);
+	link_box (0, 10, SOLID_BBOX, 0, 0, 0)->owner = EDICT_TO_PROG (sv_player);
+	link_box (0, 31, SOLID_SLIDEBOX, 0, -261, 0)->owner = EDICT_TO_PROG (&edicts[2]);
+	link_box (0, 11, SOLID_TRIGGER, 0, 0, 0);
+	link_box (0, 12, SOLID_NOT, 0, 0, 0);
+	link_box (0, 13, SOLID_BBOX + 0.5f, 0, 0, 0);
+	link_box (0, 14, SOLID_BBOX, 0, -262, 0);
+	link_box (0, 15, SOLID_BBOX, 0, 0, 260);
+	link_box (0, 23, SOLID_BSP, 0, 0, 259)->modelindex = 7.75f;
+	sv.models[7] = &brush;
+	link_box (5, 17, SOLID_BBOX, 257, 32, 0);
+	link_box (5, 18, SOLID_BBOX, 258, 32, 0);
+	link_box (9, 41, SOLID_SLIDEBOX, 60, 90, 0);
+	link_box (7, 20, SOLID_BBOX, 48, -8, 0);
+	link_box (1, 19, SOLID_BBOX, -64, 4, 0);
+	movement->physents[1].model = &brush;
+	movement->physents[2].mins[0] = 123;
+	packet (0, input);
+	const int order[] = {0, 31, 23, 17, 41, 20, 19};
+	CHECK (movement->numphysent == (int)(sizeof order / sizeof order[0]));
+	for (int i = 0; i < movement->numphysent; i++)
+		CHECK (movement->physents[i].info == order[i]);
+	CHECK (movement->physents[0].model == &world && !movement->physents[1].model);
+	CHECK (movement->physents[2].model == &brush && movement->physents[2].mins[0] == 123);
+
+	/* Keep stale links in the excluded branch to distinguish strict split
+	 * tests from the inclusive entity overlap comparisons above. */
+	sv_areanodes[0].dist = 256;
+	packet (0, input);
+	CHECK (movement->numphysent == 4 && movement->physents[3].info == 19);
+	sv_areanodes[0].dist = -256;
+	packet (0, input);
+	CHECK (movement->numphysent == 6 && movement->physents[5].info == 20);
+}
+
+static void area_limit (void)
+{
+	sv_player->v.movetype = MOVETYPE_NONE;
+	split (0, 0, 0, 4, 2);
+	link_box (0, 3, SOLID_BBOX, 0, 0, 0);
+	for (int i = 0; i < MAX_PHYSENTS; i++)
+		link_box (4, 100 + i, SOLID_BBOX, 32, i, 0);
+	link_box (2, 4, SOLID_BBOX, -32, 0, 0);
+	packet (0, input);
+	CHECK (movement->numphysent == MAX_PHYSENTS && movement->physents[1].info == 3);
+	for (int i = 2; i < MAX_PHYSENTS; i++)
+		CHECK (movement->physents[i].info == 100 + i - 2);
+}
+
 static void contacts (void)
 {
 	platform ();
@@ -279,6 +363,7 @@ static void changed_by_qc (void)
 	packet (1, (usercmd_t){.msec = 51, .forwardmove = 120});
 	CHECK (movement->crouched && ((int)sv_player->v.flags2 & FL2_CROUCHED));
 	CHECK (count (PLAYER_TOUCH) && !count (PLATFORM_TOUCH));
+	CHECK (movement->numphysent == 1);
 }
 
 static void spectator (void)
@@ -497,6 +582,8 @@ int main (void)
 #ifdef VM_CALLBACKS
 	check_failures ();
 #endif
+	compare ("area filtering, order and split planes", area_order);
+	compare ("area capacity across siblings", area_limit);
 	compare ("packet touch set", contacts);
 	compare ("button transitions", buttons);
 	compare ("QuakeC changes", changed_by_qc);

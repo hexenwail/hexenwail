@@ -110,6 +110,8 @@ done
 
 # A failed command or physics step cancels subsequent substeps and sends.
 # The same trace fixture checks clocks and pause predicates after recovery.
+cargo build --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
+    --target-dir "$work/rust" --features host_tick
 for variant in listen h2ded substeps; do
     host=listen
     flags=()
@@ -120,8 +122,8 @@ for variant in listen h2ded substeps; do
     VM_HOST_CHECK=${host_checks[$host]}
     for mode in live checked; do
         if [[ $mode == checked ]]; then flags+=(-DVM_CALLBACKS); fi
-        cc -std=gnu11 -O2 -Wall -Werror -Iengine/hexen2 -Iengine/rust "${flags[@]}" \
-            engine/tests/host_serverframe_test.c -o "$work/tick"
+        cc -std=gnu11 -O2 -Wall -Werror -Iengine/hexen2 -Iengine/h2shared -Iengine/rust "${flags[@]}" \
+            engine/tests/host_serverframe_test.c "$work/rust/release/libengine_rs.a" -o "$work/tick"
         "$work/tick" > "$work/$variant-$mode.trace"
     done
     tail -n +3 "$work/$variant-checked.trace" | diff -u "$work/$variant-live.trace" -

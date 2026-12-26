@@ -110,13 +110,12 @@ grep -q '^RESULT: PASS$' "$diff_log" || {
 }
 # Floors rather than pins: RESULT alone would still pass if the case list were
 # cut down to nothing, so the count and the number of bytes compared are both
-# bounded below.  Observed today: 7 cases, 80304 trace bytes (the crowded case
-# sends a full 7500-byte packet, #652).
+# bounded below. Includes a truncated ACK and a full 7500-byte packet (#652).
 count_line=$(grep -E '^checked [0-9]+ expectations, [0-9]+ failures, [0-9]+ cases, [0-9]+ trace bytes$' "$diff_log" || true)
 cases=$(printf '%s\n' "$count_line" | grep -oE '[0-9]+' | sed -n 3p || true)
 bytes=$(printf '%s\n' "$count_line" | grep -oE '[0-9]+' | sed -n 4p || true)
-if [ -z "$cases" ] || [ "$cases" -lt 7 ]; then
-	echo "FAIL: harness case count is below the seven-case floor" >&2
+if [ -z "$cases" ] || [ "$cases" -lt 8 ]; then
+	echo "FAIL: harness case count is below the eight-case floor" >&2
 	echo "      observed: ${count_line:-<no summary line>}" >&2
 	cat "$diff_log" >&2
 	exit 1

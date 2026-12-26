@@ -610,8 +610,10 @@ mod imp {
         // the message can now be read from the current message pointer;
         // update statistics counters
         let now = realtime_now();
+        // C promotes the sequence to unsigned before subtracting the ACK.
+        let outstanding = ((*chan).outgoing_sequence as c_uint).wrapping_sub(sequence_ack);
         (*chan).frame_latency = ((*chan).frame_latency as f64 * OLD_AVG
-            + ((*chan).outgoing_sequence - sequence_ack as c_int) as f64 * (1.0 - OLD_AVG))
+            + outstanding as f64 * (1.0 - OLD_AVG))
             as f32;
         (*chan).frame_rate =
             ((*chan).frame_rate as f64 * OLD_AVG + (now - (*chan).last_received as f64) * (1.0 - OLD_AVG))
