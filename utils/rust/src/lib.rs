@@ -11,9 +11,19 @@ pub mod pak;
 /// Utilities historically report fatal errors on stdout with exit status 1.
 pub fn run(main: impl FnOnce() -> Result<(), String>) {
     if let Err(message) = main() {
-        println!("*** ERROR: ***\n{message}\n");
-        std::process::exit(1);
+        fatal_bytes(&[message.as_bytes()]);
     }
+}
+
+pub fn fatal_bytes(parts: &[&[u8]]) -> ! {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(b"*** ERROR: ***\n");
+    for part in parts {
+        let _ = out.write_all(part);
+    }
+    let _ = out.write_all(b"\n\n");
+    std::process::exit(1);
 }
 
 use std::path::{Path, PathBuf};
@@ -26,11 +36,17 @@ pub fn os_error(error: &std::io::Error) -> String {
     s
 }
 pub fn open_error(path: impl AsRef<Path>, error: &std::io::Error) -> String {
-    format!(
-        "Error opening {}: {}",
-        path.as_ref().display(),
-        os_error(error)
-    )
+    let path = path.as_ref().as_os_str();
+    let message = os_error(error);
+    match path.to_str() {
+        Some(name) => format!("Error opening {name}: {message}"),
+        None => fatal_bytes(&[
+            b"Error opening ",
+            path.as_encoded_bytes(),
+            b": ",
+            message.as_bytes(),
+        ]),
+    }
 }
 pub fn default_extension(path: &mut PathBuf, extension: &str) {
     let bytes = path.as_os_str().as_encoded_bytes();
