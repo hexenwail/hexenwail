@@ -142,10 +142,6 @@ add_util_tool(qbsp qbsp FASTMATH DOUBLEVEC SOURCES
     brush.c csg4.c map.c merge.c nodraw.c outside.c portals.c qbsp.c
     region.c solidbsp.c surfaces.c tjunc.c writebsp.c)
 
-add_util_tool(light light FASTMATH DOUBLEVEC SOURCES
-    entities.c light.c ltface.c trace.c)
-
-
 # Binary is "jsh2colour", not "jsh2color" -- build.sh and the Makefile agree.
 add_util_tool(jsh2colour jsh2color FASTMATH DOUBLEVEC SOURCES
     litfile.c entities.c ltface.c trace.c jscolor.c tyrlite.c)
@@ -182,7 +178,7 @@ if(CMAKE_CROSSCOMPILING AND MINGW)
     list(APPEND tool_env CARGO_TARGET_${triple}_LINKER=${CMAKE_C_COMPILER})
 endif()
 file(GLOB_RECURSE tool_sources CONFIGURE_DEPENDS ${tool_dir}/src/*.rs)
-set(standalone_tools bspinfo paklist pakx bsp2wal lmp2pcx vis qfiles bsp2map)
+set(standalone_tools bspinfo paklist pakx bsp2wal lmp2pcx vis qfiles bsp2map light)
 foreach(tool IN LISTS standalone_tools)
     list(APPEND tool_flags --bin ${tool})
     set(binary ${tool}${CMAKE_EXECUTABLE_SUFFIX})
