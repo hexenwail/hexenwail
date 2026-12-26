@@ -28,8 +28,8 @@
  *
  * The callees record their calls: CON_Printf (the flags, the format as
  * passed and what it prints), COM_CheckParm (common.c's search, copied),
- * Sys_Error and SV_Error (which longjmp out of the call, on all three
- * sides), Memory_Init, HuffInit, Cbuf_Init, Cmd_Init, COM_Init, FS_Init,
+ * Sys_Error and SV_Error (the checked Rust entry returns the failure),
+ * Memory_Init, HuffInit, Cbuf_Init, Cmd_Init, COM_Init, FS_Init,
  * PR_Init, Mod_Init, SV_InitOperatorCommands, SV_UserInit, Pmove_Init,
  * Hunk_AllocName, Hunk_LowMark, Cvar_RegisterVariable, Cvar_SetCallback
  * (which cvar, and which function: the harness's SV_DebugMoveStep_Changed,
@@ -740,16 +740,48 @@ int COM_CheckParm (const char *parm)
 
 static jmp_buf	fatal_jmp;
 
+static void log_error (int kind, const char *error, va_list ap)
+{
+	logf_ ("FATAL %s \"%s\" -> \"", kind == 1 ? "Sys_Error" : "SV_Error", error);
+	logv (error, ap);
+	logf_ ("\"\n");
+	count (kind == 1 ? O_FATAL : O_SV_ERROR);
+}
+
+#ifdef VM_CALLBACKS
+#include "sv_main_hw/tests/vm_fault.h"
+extern int SV_TryInit (void);
+static int init_error;
+
+void VM_RecordSysError (const char *error, ...)
+{
+	va_list ap;
+	if (init_error)
+		abort ();
+	va_start (ap, error);
+	log_error (init_error = 1, error, ap);
+	va_end (ap);
+}
+
+void VM_RecordHostError (const char *error, ...)
+{
+	va_list ap;
+	if (init_error)
+		abort ();
+	va_start (ap, error);
+	log_error (init_error = 2, error, ap);
+	va_end (ap);
+	fault_at (error, loglen[side]);
+}
+#endif
+
 FUNC_NORETURN void Sys_Error (const char *error, ...)
 {
 	va_list	ap;
 
-	logf_ ("FATAL Sys_Error \"%s\" -> \"", error);
 	va_start (ap, error);
-	logv (error, ap);
+	log_error (1, error, ap);
 	va_end (ap);
-	logf_ ("\"\n");
-	count (O_FATAL);
 	longjmp (fatal_jmp, 1);
 }
 
@@ -757,12 +789,9 @@ FUNC_NORETURN void SV_Error (const char *error, ...)
 {
 	va_list	ap;
 
-	logf_ ("FATAL SV_Error \"%s\" -> \"", error);
 	va_start (ap, error);
-	logv (error, ap);
+	log_error (2, error, ap);
 	va_end (ap);
-	logf_ ("\"\n");
-	count (O_SV_ERROR);
 	longjmp (fatal_jmp, 2);
 }
 
@@ -973,6 +1002,17 @@ static void run_side (int s)
 	in_init = 1;
 	fallback_called = 0;
 	cbuf_executes = 0;
+#ifdef VM_CALLBACKS
+	if (s == SIDE_RUST) {
+		init_error = 0;
+		int status = SV_TryInit ();
+		if (!!status != !!init_error)
+			abort ();
+		fatal = init_error;
+		if (!fatal)
+			count (O_RETURNED);
+	} else
+#endif
 	switch (setjmp (fatal_jmp))
 	{
 	case 0:
@@ -1115,8 +1155,6 @@ static void count_case (void)
 }
 
 #ifdef VM_CALLBACKS
-#include "sv_main_hw/tests/vm_fault.h"
-extern int SV_TryInit (void);
 
 int Cbuf_TryExecute (void)
 {
@@ -1134,20 +1172,21 @@ int Cmd_TryExecuteString (const char *text, cmd_source_t src)
 
 static void check_failures (void)
 {
-	static const char *const faults[] = { "server.cfg", "+map", "map demo1" };
+	static const char *const faults[] = { "server.cfg", "+map", "map demo1", "Couldn't spawn a server" };
 	memset (&proto, 0, sizeof proto);
 	proto.argc = 1;
 	proto.argv[0] = "hwsv";
 	proto.memsize = memsizes[0];
 	side = SIDE_RUST;
-	for (int i = 0; i < 3; i++) {
+	for (size_t i = 0; i < sizeof faults / sizeof faults[0]; i++) {
 		loglen[side] = fallback_called = cbuf_executes = 0;
 		seed ();
 		in_init = 1;
+		init_error = 0;
 		fault_target = faults[i];
 		int status = SV_TryInit ();
 		in_init = 0;
-		if (fallback_called != (i == 2) || cbuf_executes != (i ? 2 : 1))
+		if (init_error != (i == 3 ? 2 : 0) || fallback_called != (i >= 2) || cbuf_executes != (i ? 2 : 1))
 			abort ();
 		check_cancelled (status, loglen[side]);
 	}

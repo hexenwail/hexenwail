@@ -44,7 +44,7 @@ mutants=(
 	'BASELINE|baseline frame by a saturating cast|s/\Qcvt_c(frame)\E/frame as c_int/'
 	'KILL|baseline for the first non-player too|s/if number > f\.max_clients && /if number > f.max_clients + 1 \&\& /'
 	'KILL|player colormap 0|s/\*at::<c_int>\(e, f\.es_colormap\) = number;/*at::<c_int>(e, f.es_colormap) = 0;/'
-	'KILL|baselines never flush the signon|s/\n        SV_FlushSignon\(\);\n/\n/'
+	'KILL|baselines never flush the signon|s/\n        flush_signon\(\)\?;\n/\n/'
 	'KILL|PHS expands by the bit past leaf num|s/if idx > n \{/if idx > n + 1 {/'
 	'KILL|PVS padding bit kept|s/\(1u8 << \(n & 7\)\) - 1;/(1u8 << (n \& 7)) | ((1u8 << (n \& 7)) - 1);/'
 	'KILL|visible count includes row 0|s/if i != 0 \{\n            vcount/if i < usize::MAX {\n            vcount/'

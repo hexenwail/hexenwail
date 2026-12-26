@@ -16,9 +16,47 @@ void SV_SendEffect (sizebuf_t *sb, int idx)
 	SvEffect_Finish (SvEffect_Send (sb, idx));
 }
 
+#ifdef VM_CALLBACKS
+void VM_RecordRunError (const char *fmt, ...);
+
+int SV_TrySendEffect (sizebuf_t *sb, int idx)
+{
+	const char *message = SvEffect_Diagnostic (SvEffect_Send (sb, idx));
+	if (!message)
+		return 0;
+	VM_RecordRunError ("%s", message);
+	return 1;
+}
+#endif
+
 void SV_ParseMultiEffect (sizebuf_t *sb)
 {
 	SvEffect_Finish (SvEffect_ParseMulti (sb));
+}
+
+void SV_SaveEffects (FILE *fh)
+{
+	if (SvEffect_Save (fh).status != SV_EFFECT_FILE_OK)
+		SV_Error ("%s: bad type", "SV_SaveEffects");
+}
+
+void SV_LoadEffects (FILE *fh)
+{
+	sv_effect_file_result_t result = SvEffect_Load (fh);
+	if (result.status == SV_EFFECT_FILE_OK)
+		return;
+	fclose (fh);
+	switch (result.status)
+	{
+	case SV_EFFECT_BAD_COUNT:
+		SV_Error ("%s: bad numeffects", "SV_LoadEffects");
+	case SV_EFFECT_BAD_INDEX:
+		SV_Error ("%s: bad index", "SV_LoadEffects");
+	case SV_EFFECT_BAD_TYPE:
+		SV_Error ("%s: bad type", "SV_LoadEffects");
+	default:
+		SV_Error ("Error while loading effects.");
+	}
 }
 
 extern cvar_t sv_ce_scale;

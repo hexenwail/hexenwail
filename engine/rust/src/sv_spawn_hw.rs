@@ -70,6 +70,7 @@ use core::ptr;
 use crate::c_cast::cvt_c;
 use crate::msg_io::MSG_WriteAngle;
 use crate::sizebuf::SizeBufC;
+use crate::vm_callback::VmResult;
 
 #[path = "sv_levelname.rs"]
 mod levelname;
@@ -240,7 +241,15 @@ struct TargetFacts {
 
 extern "C" {
     static SvSpawnHw_TargetFacts: TargetFacts;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_Error(fmt: *const c_char, ...) -> !;
+    #[cfg(feature = "vm_callbacks")]
+    fn VM_RecordHostError(fmt: *const c_char, ...);
+    // The checked C providers return null after recording a fatal error.
+    #[cfg(feature = "vm_callbacks")]
+    fn SvSpawnHw_TryBaselineEdict(n: c_int) -> *mut u8;
+    #[cfg(feature = "vm_callbacks")]
+    fn SvSpawnHw_TryWorld(name: *const c_char) -> *mut u8;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn PR_GetString(num: c_int) -> *const c_char;
     fn Host_GetString(idx: c_int) -> *const c_char;
@@ -289,35 +298,56 @@ unsafe fn at<T>(base: *mut u8, offset: usize) -> *mut T {
     base.add(offset).cast::<T>()
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
-    model_index::lookup(name, facts().model_precache).unwrap_or_else(|| {
-        SV_Error(c"%s: model %s not precached".as_ptr(), c"SV_ModelIndex".as_ptr(), name);
-    })
+macro_rules! spawn_error {
+    ($($args:expr),+) => {{
+        #[cfg(not(feature = "vm_callbacks"))]
+        SV_Error($($args),+);
+        #[cfg(feature = "vm_callbacks")]
+        {
+            VM_RecordHostError($($args),+);
+            return Err(crate::vm_callback::Cancelled);
+        }
+    }};
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn SV_FlushSignon() {
+crate::vm_export!(SV_ModelIndex, SV_TryModelIndex, model_index(name: *const c_char) -> c_int);
+unsafe fn model_index(name: *const c_char) -> VmResult<c_int> {
+    if let Some(index) = model_index::lookup(name, facts().model_precache) {
+        return Ok(index);
+    }
+    spawn_error!(c"%s: model %s not precached".as_ptr(), c"SV_ModelIndex".as_ptr(), name);
+}
+
+crate::vm_export!(SV_FlushSignon, SV_TryFlushSignon, flush_signon());
+unsafe fn flush_signon() -> VmResult<()> {
     let f = facts();
     let signon = f.signon.buf;
     if (*signon).cursize < (*signon).maxsize - 100 {
-        return;
+        return Ok(());
     }
     let num = *f.num_signon;
     if num == f.max_signon - 1 {
-        SV_Error(c"sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1".as_ptr());
+        spawn_error!(c"sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1".as_ptr());
     }
     *f.signon_sizes.offset(num as isize - 1) = (*signon).cursize;
     (*signon).data = f.signon_buffers.wrapping_offset(num as isize * f.signon_stride as isize);
     *f.num_signon = num + 1;
     (*signon).cursize = 0;
+    Ok(())
 }
 
-unsafe fn create_baseline() {
+unsafe fn create_baseline() -> VmResult<()> {
     let f = facts();
     let msg = f.signon.buf;
     let mut entnum: c_int = 0;
     while entnum < *f.num_edicts {
+        #[cfg(feature = "vm_callbacks")]
+        let e = SvSpawnHw_TryBaselineEdict(entnum);
+        #[cfg(feature = "vm_callbacks")]
+        if e.is_null() {
+            return Err(crate::vm_callback::Cancelled);
+        }
+        #[cfg(not(feature = "vm_callbacks"))]
         let e = EDICT_NUM(entnum);
         let number = entnum;
         entnum += 1;
@@ -332,18 +362,19 @@ unsafe fn create_baseline() {
         baseline::init(e, e);
         if number > 0 && number <= f.max_clients {
             *at::<c_int>(e, f.es_colormap) = number;
-            *at::<c_int>(e, f.es_modelindex) = SV_ModelIndex(c"models/paladin.mdl".as_ptr());
+            *at::<c_int>(e, f.es_modelindex) = model_index(c"models/paladin.mdl".as_ptr())?;
         } else {
             *at::<c_int>(e, f.es_colormap) = 0;
-            *at::<c_int>(e, f.es_modelindex) = SV_ModelIndex(PR_GetString(*at::<c_int>(e, f.v_model)));
+            *at::<c_int>(e, f.es_modelindex) = model_index(PR_GetString(*at::<c_int>(e, f.v_model)))?;
         }
         baseline::appearance(e, e);
         // baseline.alpha stays 0: see the note in the C original.
 
-        SV_FlushSignon();
+        flush_signon()?;
 
         baseline::write(msg, f.spawnbaseline, number, e, |a| MSG_WriteAngle(msg, a));
     }
+    Ok(())
 }
 
 #[no_mangle]
@@ -392,13 +423,13 @@ unsafe fn row_bits(row: *const u8, num: usize) -> u32 {
     n
 }
 
-unsafe fn calc_phs() {
+unsafe fn calc_phs() -> VmResult<()> {
     let f = facts();
     CON_Printf(f.normal as c_uint, c"Building PHS...\n".as_ptr());
 
     let num = *at::<c_int>(*f.world, f.model_numleafs);
     if num < 1 || num > f.max_leafs {
-        SV_Error(c"%s: invalid visible leaf count %d".as_ptr(), c"SV_CalcPHS".as_ptr(), num);
+        spawn_error!(c"%s: invalid visible leaf count %d".as_ptr(), c"SV_CalcPHS".as_ptr(), num);
     }
     // #1131: rows are indexed by actual BSP leaf, 0..num, so the last
     // visible leaf has a row of its own.  Bits start with leaf 1; solid
@@ -464,18 +495,12 @@ unsafe fn calc_phs() {
         count / num as u32,
         num,
     );
+    Ok(())
 }
 
-/// Harness doors to the two functions sv_init.c had static.
-#[no_mangle]
-pub unsafe extern "C" fn SvSpawnHw_CalcPHS() {
-    calc_phs();
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn SvSpawnHw_CreateBaseline() {
-    create_baseline();
-}
+// Harness doors to the two functions sv_init.c had static.
+crate::vm_export!(SvSpawnHw_CalcPHS, SvSpawnHw_TryCalcPHS, calc_phs());
+crate::vm_export!(SvSpawnHw_CreateBaseline, SvSpawnHw_TryCreateBaseline, create_baseline());
 
 /// The layout check the harness makes against sv_spawn_hw_target.c.
 #[no_mangle]
@@ -531,7 +556,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     SV_ResolveAlphaField(); // must follow PR_LoadProgs: reads the field table
     // HexenWorld's own string table, never data1's or portals' (#214).
     if Host_LoadHWStrings() == 0 {
-        SV_Error(c"%s: no HexenWorld string table".as_ptr(), this);
+        spawn_error!(c"%s: no HexenWorld string table".as_ptr(), this);
     }
 
     // allocate edicts
@@ -549,8 +574,16 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 
     q_strlcpy(f.name, server, f.name_size);
     q_snprintf(f.modelname, f.modelname_size, c"maps/%s.bsp".as_ptr(), server);
-    *f.world = Mod_ForName(f.modelname, 1);
-    calc_phs();
+    #[cfg(feature = "vm_callbacks")]
+    let world = SvSpawnHw_TryWorld(f.modelname);
+    #[cfg(feature = "vm_callbacks")]
+    if world.is_null() {
+        return Err(crate::vm_callback::Cancelled);
+    }
+    #[cfg(not(feature = "vm_callbacks"))]
+    let world = Mod_ForName(f.modelname, 1);
+    *f.world = world;
+    calc_phs()?;
 
     // clear physics interaction links
     SV_ClearWorld();
@@ -631,7 +664,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     SV_SetMoveVars();
 
     // create a baseline for more efficient communications
-    create_baseline();
+    create_baseline()?;
     *f.signon_sizes.offset(*f.num_signon as isize - 1) = (*f.signon.buf).cursize;
 
     Info_SetValueForKey(f.info, c"map".as_ptr(), f.name, f.info_size);

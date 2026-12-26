@@ -1223,7 +1223,12 @@ extern "C" {
     fn Cvar_UnlockAll();
     fn SV_DebugMoveStep_Changed(var: *mut CvarC);
     fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
+    #[cfg(not(feature = "vm_callbacks"))]
     fn Sys_Error(fmt: *const c_char, ...) -> !;
+    #[cfg(feature = "vm_callbacks")]
+    fn VM_RecordSysError(fmt: *const c_char, ...);
+    #[cfg(feature = "vm_callbacks")]
+    fn VM_RecordHostError(fmt: *const c_char, ...);
     fn Memory_Init(buf: *mut c_void, size: c_int);
     fn HuffInit();
     fn Cbuf_Init();
@@ -2952,13 +2957,19 @@ unsafe fn init() -> VmResult<()> {
         if p == h.protocol_version_hexenwail_1 || p == h.protocol_version_ext || p == h.protocol_version {
             CON_Printf(termonly, c"Server using protocol %i\n".as_ptr(), *protocol);
         } else {
-            Sys_Error(
+            #[cfg(not(feature = "vm_callbacks"))]
+            use self::Sys_Error as protocol_error;
+            #[cfg(feature = "vm_callbacks")]
+            use self::VM_RecordSysError as protocol_error;
+            protocol_error(
                 c"Bad protocol version request %i. Accepted values: %i, %i, %i.".as_ptr(),
                 *protocol,
                 h.protocol_version,
                 h.protocol_version_ext,
                 h.protocol_version_hexenwail_1,
             );
+            #[cfg(feature = "vm_callbacks")]
+            return Err(crate::vm_callback::Cancelled);
         }
     }
 
@@ -3004,7 +3015,13 @@ unsafe fn init() -> VmResult<()> {
         crate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, c"map demo1".as_ptr(), h.src_command)?;
     }
     if SvMainHw_SvState() == g.ss_dead {
+        #[cfg(not(feature = "vm_callbacks"))]
         SV_Error(c"Couldn't spawn a server".as_ptr());
+        #[cfg(feature = "vm_callbacks")]
+        {
+            VM_RecordHostError(c"Couldn't spawn a server".as_ptr());
+            return Err(crate::vm_callback::Cancelled);
+        }
     }
     Ok(())
 }

@@ -1137,6 +1137,17 @@ static void directed_reset(void)
 
 /* Probe the Rust return boundary before the C adapters deliver PR_RunError.
  * The public calls are compared separately with the frozen C. */
+static char run_error[128];
+
+void VM_RecordRunError(const char *fmt, ...)
+{
+	va_list ap;
+	CHECK(!run_error[0]);
+	va_start(ap, fmt);
+	vsnprintf(run_error, sizeof run_error, fmt, ap);
+	va_end(ap);
+}
+
 static void directed_status(void)
 {
 	directed_reset();
@@ -1165,6 +1176,28 @@ static void directed_status(void)
 	CHECK(SvEffect_Parse(out) == SV_EFFECT_BAD_PARSE && out->cursize == 16);
 	globals[OFS_PARM0] = CE_SM_EXPLOSION;
 	CHECK(SvEffect_Parse(out) == SV_EFFECT_OK && globals[OFS_RETURN] == 1 && out->cursize == 25);
+
+	directed_reset();
+	sv.Effects[7].type = CE_SM_EXPLOSION;
+	CHECK(!SV_TrySendEffect(out, 7) && !run_error[0] && out->cursize == 9);
+	sv.Effects[7].type = CE_FLOOR_EXPLOSION3;
+	CHECK(SV_TrySendEffect(out, 7) && !strcmp(run_error, "SV_SendEffect: bad type"));
+	CHECK(out->cursize == 9 && sv.multicast.cursize == sizeof header);
+	CHECK(!memcmp(sv.multicast.data, header, sizeof header));
+
+	char data[256] = "Effects: 2\nEffect: 7 999 x\nEffect: 8 3 0: 1 2 3 4\n";
+	FILE *file = fmemopen(data, strlen(data), "r");
+	CHECK(file);
+	sv_effect_file_result_t result = SvEffect_Load(file);
+	CHECK(result.status == SV_EFFECT_BAD_TYPE && result.index == 7);
+	CHECK(sv.Effects[7].type == 999 && !sv.Effects[8].type && fgetc(file) == 'x');
+	fclose(file);
+	file = fmemopen(data, sizeof data, "w");
+	CHECK(file);
+	result = SvEffect_Save(file);
+	CHECK(result.status == SV_EFFECT_BAD_TYPE && result.index == 7);
+	fclose(file);
+	CHECK(!strcmp(data, "Effects: 1\nEffect: 7 999 0.000000: "));
 }
 
 /* SV_seedrand's result for a seed value: the IEEE C's quotient, or the

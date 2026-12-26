@@ -440,8 +440,9 @@ done
 # The binary names overlap. Check that hwsv owns its encoders in Rust
 # alongside multicast, never via the Hexen II sound implementation.
 syms=$(nm -g --defined-only "$engine_build/rust/hwsv/libengine_rs.a")
-for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect "${sound_symbols[@]}"; do
-	case "$sym" in SV_Max*) want=0 ;; *) want=1 ;; esac
+for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect SvMulticastHw_TryStartSound \
+		SvMain_TryStartSound "${sound_symbols[@]}"; do
+	case "$sym" in SV_Max*|SV_StartSound|SvMain_TryStartSound) want=0 ;; *) want=1 ;; esac
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq "$want" ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected $want" >&2; exit 1; }
 done
@@ -474,14 +475,14 @@ echo "  hwsv: the frame updates and send loop are sv_send_hw.rs's alone"
 # #1153/#1674: the Rust operations return a status to the C adapters.
 # No sv_effect.c object is built; SV_ClearEffects stays private.
 hweffect_symbols=(SvEffect_Send SvEffect_Parse SvEffect_ParseMulti SV_GetMultiEffectId SV_setseed
-	SV_seedrand SV_SaveEffects SV_LoadEffects)
+	SV_seedrand SvEffect_Save SvEffect_Load)
 for sym in "${hweffect_symbols[@]}"; do
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq 1 ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected 1" >&2; exit 1; }
 	n=$(grep -cE " [Tt] $sym\$" <<<"$bsyms" || true)
 	[ "$n" -eq 1 ] || { echo "FAIL: hwsv has $n definitions of $sym, expected 1" >&2; exit 1; }
 done
-for sym in SV_SendEffect SV_ParseEffect SV_ParseMultiEffect; do
+for sym in SV_SendEffect SV_ParseEffect SV_ParseMultiEffect SV_SaveEffects SV_LoadEffects; do
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq 0 ] || { echo "FAIL: hwsv archive defines C adapter $sym" >&2; exit 1; }
 	n=$(grep -cE " [Tt] $sym\$" <<<"$bsyms" || true)

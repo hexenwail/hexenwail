@@ -23,7 +23,8 @@ host="$crate/src/sv_effect_h2.rs"
 init="$crate/src/sv_effect_init.rs"
 save="$crate/src/sv_effect_save.rs"
 casts="$crate/src/c_cast.rs"
-sources=("$host" "$init" "$save" "$casts")
+adapter="$crate/sv_effect_h2_target.c"
+sources=("$host" "$init" "$save" "$casts" "$adapter")
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
 for file in "${sources[@]}"; do cp "$file" "$work/"; done
@@ -63,8 +64,8 @@ mutants=(
 	'SAVE|body skin scan unchecked (#1158)|s/err \+= \(fscanf\(fh, format, e\.add\(o\)\) != 1\) as c_int;/let failed = fscanf(fh, format, e.add(o)) != 1; err += (failed \&\& i != 3) as c_int;/'
 	'KILL|1.11 smoke load does not push back|s/            ungetc\(c, fh\);\n//'
 	'SAVE|effect count doubled|s/            count \+= 1;/            count += 2;/'
-	'KILL|jsHexen2 layout named at 63|s/if i == 64 \{/if i == 63 {/'
-	'KILL|truncated lightstyles leave the file open|s/        if fscanf\(f_, c"%32767s\\n"\.as_ptr\(\), str_\) != 1 \{\n            fclose\(f_\);/        if fscanf(f_, c"%32767s\\n".as_ptr(), str_) != 1 {/'
+	'ADAPTER|jsHexen2 layout named at 63|s/result.index == 64/result.index == 63/'
+	'ADAPTER|truncated lightstyles leave the file open|s/fclose \(fh\);/if (result.status != SV_EFFECT_MISSING_STYLE) fclose (fh);/'
 	'SAVE|a chunk forgets the last u|s/        let mut err = \(header/        u = 0;\n        let mut err = (header/'
 	'KILL|QC gets the slot plus one|s/\*g_float\(f\.ofs_return\) = idx as c_float;/*g_float(f.ofs_return) = (idx + 1) as c_float;/'
 	'INIT|rain color saturates|s/\*at::<c_int>\(e, f\.rain_color\) = cvt_c\(\*parm\(5\)\);/*at::<c_int>(e, f.rain_color) = *parm(5) as c_int;/'
@@ -74,9 +75,9 @@ mutants=(
 	'KILL|bad starteffect type claims its slot (#1158)|s/    match effect as c_int \{/    *int_at(e, f.e_type) = effect as c_int;\n    match effect as c_int {/'
 	'KILL|bad starteffect type sets the return (#1158)|s/    match effect as c_int \{/    *g_float(f.ofs_return) = idx as c_float;\n    match effect as c_int {/'
 	'SAVE|a repeated load index keeps the old slot (#1158)|s/        ptr::write_bytes\(e, 0, f\.effect_size\);\n//'
-	'KILL|bad load index leaves the file open (#1158)|s/        fclose\(fh\);\n        let name = c"SV_LoadEffects"/        if !matches!(error, LoadError::BadIndex | LoadError::MissingIndex) { fclose(fh); }\n        let name = c"SV_LoadEffects"/'
-	'KILL|bad load type leaves the file open (#1158)|s/        fclose\(fh\);\n        let name = c"SV_LoadEffects"/        if !matches!(error, LoadError::BadType) { fclose(fh); }\n        let name = c"SV_LoadEffects"/'
-	'KILL|malformed effect leaves the file open (#1158)|s/        fclose\(fh\);\n        let name = c"SV_LoadEffects"/        if !matches!(error, LoadError::Malformed(_)) { fclose(fh); }\n        let name = c"SV_LoadEffects"/'
+	'ADAPTER|bad load index leaves the file open (#1158)|s/fclose \(fh\);\n\tswitch/if (result.status != SV_EFFECT_BAD_INDEX \&\& result.status != SV_EFFECT_MISSING_INDEX) fclose (fh);\n\tswitch/'
+	'ADAPTER|bad load type leaves the file open (#1158)|s/fclose \(fh\);\n\tswitch/if (result.status != SV_EFFECT_BAD_TYPE) fclose (fh);\n\tswitch/'
+	'ADAPTER|malformed effect leaves the file open (#1158)|s/fclose \(fh\);\n\tswitch/if (result.status != SV_EFFECT_MALFORMED) fclose (fh);\n\tswitch/'
 	'SAVE|a short effect loads (#1158)|s/if err != 0 \{/if false \&\& err != 0 {/'
 	'SAVE|a vector.s last scan unchecked (#1158)|s/err \+= \(fscanf\(fh, field\.format\(\), e\.add\(o\)\) != 1\) as c_int;/let failed = fscanf(fh, field.format(), e.add(o)) != 1; err += (failed \&\& !matches!(field, Saved::FloatLine(_) | Saved::End(..))) as c_int;/'
 	'SAVE|a failed effect header ignored (#1158)|s/let mut err = \(header != 2\) as c_int;/let mut err = 0;/'
@@ -91,6 +92,7 @@ for i in "${!mutants[@]}"; do
 	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
 	restore
 	src=$host
+	if [ "$kind" = ADAPTER ]; then src=$adapter; fi
 	if [ "$kind" = SAVE ]; then src=$save; fi
 	if [ "$kind" = INIT ]; then src=$init; fi
 	if [ "$kind" = CAST ]; then src=$casts; fi

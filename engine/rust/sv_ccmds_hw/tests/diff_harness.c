@@ -1755,7 +1755,7 @@ int PR_TryExecuteProgram (func_t fnum, const char *name)
 
 int SV_TryDropClient (client_t *cl)
 {
-	if (fault_at ("SV_DropClient", obs ? obs->loglen : 0))
+	if (fault_at (cl->spectator ? "SpectatorDisconnect" : "ClientDisconnect", obs ? obs->loglen : 0))
 		return 1;
 	SV_DropClient (cl);
 	return 0;
@@ -1778,7 +1778,8 @@ int SV_TrySpawnServer (const char *server, const char *startspot)
 static void check_routes (void)
 {
 	static const struct { const char *line, *fault; } cases[] = {
-		{ "smite 102", "SmitePlayer" }, { "kick 102", "SV_DropClient" },
+		{ "smite 102", "SmitePlayer" }, { "kick 102", "ClientDisconnect" },
+		{ "kick 102", "SpectatorDisconnect" },
 		{ "map demo1", "SV_SendMessagesToAll" }, { "map demo1", "SV_SpawnServer" },
 	};
 	make_fixture (2);
@@ -1786,14 +1787,22 @@ static void check_routes (void)
 	SV_InitOperatorCommands ();
 	sv_globals.SmitePlayer = &globals[G_SMITE].i;
 	fx.qc_moves = 0;
+	globals[G_SELF].i = 0;
 	svs.clients[0].userid = 102;
 	svs.clients[0].state = cs_spawned;
 	svs.clients[0].old_v.health = 100;
 	for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
 		obs->loglen = 0;
+		svs.clients[0].spectator = i == 2;
 		fault_target = cases[i].fault;
 		int status = run_line (RUST_SIDE, cases[i].line);
-		if (i == 3)
+		if (i == 0) {
+			/* Only successful smites restore the previous self. */
+			CHECK (globals[G_SELF].i == EDICT_TO_PROG (svs.clients[0].edict));
+		} else if (i == 1 || i == 2) {
+			CHECK (svs.clients[0].state == cs_spawned);
+			CHECK (strstr (obs->log, "You were kicked from the game") != NULL);
+		} else if (i == 4)
 			CHECK (strstr (obs->log, "SV_SendMessagesToAll") != NULL);
 		check_cancelled (status, obs->loglen);
 	}

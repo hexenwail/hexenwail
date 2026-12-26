@@ -1414,6 +1414,16 @@ int SV_TryReplayCommands (client_t *cl, const usercmd_t *a, const usercmd_t *b, 
 	return fault_at ("SV_ReplayCommands", obs ? obs->loglen : 0);
 }
 
+int SV_TrySendEffect (sizebuf_t *sb, int idx)
+{
+	if (sv.Effects[idx].type == -1) {
+		CHECK (sb == &host_client->netchan.message && idx == 17);
+		return fault_at ("SV_SendEffect: bad type", obs->loglen);
+	}
+	SV_SendEffect (sb, idx);
+	return 0;
+}
+
 static void check_routes (void)
 {
 	static const struct { const char *command, *fault; } cases[] = {
@@ -1421,6 +1431,7 @@ static void check_routes (void)
 		{ "begin 7", "SpectatorConnect" }, { "kill", "ClientKill" },
 		{ "drop", "SV_DropClient" }, { NULL, "SV_ReplayCommands" },
 		{ NULL, "SV_DropClient" }, { NULL, "SV_DropClient" },
+		{ NULL, "SV_SendEffect: bad type" },
 	};
 	make_fixture (CLIENTMSG, 2);
 	setup ();
@@ -1443,6 +1454,10 @@ static void check_routes (void)
 			/* Three commands with only the mandatory yaw, plus light level. */
 			for (int j = 0; j < 10; j++)
 				MSG_WriteByte (&net_message, 0);
+		} else if (i == 8) {
+			sv.Effects[17].type = -1;
+			MSG_WriteByte (&net_message, clc_get_effect);
+			MSG_WriteByte (&net_message, 17);
 		} else {
 			MSG_WriteByte (&net_message, i == 6 ? 255 : clc_nop);
 		}

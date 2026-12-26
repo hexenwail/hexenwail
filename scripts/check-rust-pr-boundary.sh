@@ -29,30 +29,50 @@ rustc --edition=2021 --crate-type=lib --emit=obj -C panic=abort -O -D warnings \
     sed -n '/^int ED_TryLoadFromFile (/,/^}/p' engine/h2shared/pr_edict.c
 } > "$work/entities.inc"
 
+sed -n '/^static void PF_sound (/,/^}/p; /^static void PF_starteffect (/,/^}/p' \
+    engine/h2shared/pr_cmds.c > "$work/helpers-qc.inc"
+sed -n '/^static void PF_makestatic (/,/^}/p' engine/h2shared/pr_cmds.c > "$work/static.inc"
+sed -n '/^int SV_ModelIndex (/,/^}/p' engine/rust/sv_spawn_hw/tests/original.c > "$work/model.inc"
+sed -n '/^void PF_changeyaw (/,/^}/p' engine/h2shared/pr_cmds.c > "$work/yaw.inc"
+sed -n '/^static int PF_TryMoveToGoal (/,/^}/p' engine/h2shared/pr_cmds.c > "$work/goal.inc"
+
 declare -A host_checks
 for target in listen h2ded hwsv; do
-    cases=(resume entry inner callback)
+    cases=(resume entry inner callback effect-ok effect-bad effect-full sound-bad goal-ok goal-error)
+    family=h2
+    features=sv_main_sound,sv_effect_h2
+    adapters=(engine/rust/{world,sv_main,sv_effect_h2}_target.c)
     case $target in
         listen) host=engine/hexen2/host.c
-            flags=(-Iengine/hexen2)
+            flags=(-DGLQUAKE -Iengine/hexen2)
             cases+=(image image-error) ;;
         h2ded) host=engine/hexen2/server/host.c
             flags=(-DSERVERONLY -Iengine/hexen2/server -Iengine/hexen2) ;;
         hwsv) host=engine/hexenworld/server/sv_main.c
+            family=hw
+            features=sv_main_hw,sv_spawn_hw,sv_multicast_hw,sv_effect_hw,world_trace_hw
+            adapters=(engine/rust/{world,sv_main_hw,sv_spawn_hw,sv_multicast_hw,sv_effect_hw}_target.c)
+            cases+=(model-bad)
             flags=(-DSERVERONLY -DH2W -Iengine/hexenworld/server -Iengine/hexenworld/shared) ;;
     esac
+    if [[ $target != hwsv ]]; then cases+=(pursue-ok pursue-error); fi
+    sed -n '/qboolean SV_RunThink (/,/^}/p' \
+        "engine/rust/sv_phys/tests/sv_phys_base_$family.c" > "$work/think.inc"
     sed -n '/^void Host_Error (/,/^}/p; /^void SV_Error (/,/^}/p' "$host" > "$work/host.inc"
     cflags=(-std=gnu11 -O2 -fno-strict-aliasing -ffunction-sections -fdata-sections
-        -Wall -Wextra -Werror -DGLQUAKE "${flags[@]}" -Iengine/h2shared -Iengine/rust
+        -Wall -Wextra -Werror "${flags[@]}" -Iengine/h2shared -Iengine/rust
         -Icommon -I"$work" '-Wl,--gc-sections')
+    cargo build --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
+        --target-dir "$work/rust" --features "$features,sv_move,sv_phys,vm_callbacks"
     cc "${cflags[@]}" "$src/boundary.c" "$work/protocol.o" common/qsnprint.c \
+        engine/rust/phys_target.c "${adapters[@]}" "$work/rust/release/libengine_rs.a" \
         -lm -o "$work/$target"
 
     for test in "${cases[@]}"; do
         # Each lane gets a fresh process. 77 is reserved for the checked
         # Sys_Error sink; neither a failed CHECK nor a signal can pass.
         expected=0
-        if [[ $target != listen && $test != resume ]]; then expected=77; fi
+        if [[ $target != listen && $test != resume && $test != *-ok ]]; then expected=77; fi
         for lane in c protocol; do
             status=0
             "$work/$target" "$lane" "$test" > "$work/$lane.trace" 2>&1 || status=$?

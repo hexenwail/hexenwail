@@ -42,17 +42,7 @@ extern const sv_main_target_facts_t	SvMain_TargetFacts;
 struct sizebuf_s	*SvMain_Datagram (void);	/* &sv.datagram */
 const char		**SvMain_SoundPrecache (void);	/* sv.sound_precache */
 
-/* Rust returns the failed argument, not a formatted diagnostic. */
-typedef enum
-{
-	SV_SOUND_OK,
-	SV_SOUND_BAD_VOLUME,
-	SV_SOUND_BAD_ATTENUATION,
-	SV_SOUND_BAD_CHANNEL
-} sv_sound_result_t;
-struct edict_s;
-sv_sound_result_t SvMain_TryStartSound (struct edict_s *entity, int channel,
-					const char *sample, int volume, float attenuation);
+#include "sv_sound_target.h"
 
 /* sv_main_ents.rs (#469 slice B) */
 typedef struct sv_main_ents_facts_s

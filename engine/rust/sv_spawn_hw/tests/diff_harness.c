@@ -35,6 +35,10 @@
 #ifdef VM_CALLBACKS
 #include "vm_disposition.h"
 int SV_TrySpawnServer (const char *server, const char *startspot);
+int SV_TryModelIndex (const char *name, int *out);
+int SV_TryFlushSignon (void);
+int SvSpawnHw_TryCalcPHS (void);
+int SvSpawnHw_TryCreateBaseline (void);
 #endif
 
 /* c_ is the IEEE C original (c_ref.c), f_ the same compiled with the engine's
@@ -279,7 +283,9 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 	state ("  after CON");
 }
 
+static int in_checked_call;
 #define FATAL(fn, code) void fn (const char *fmt, ...) { \
+	CHECK (!in_checked_call); \
 	char text[512]; va_list args; \
 	va_start (args, fmt); vsnprintf (text, sizeof text, fmt, args); va_end (args); \
 	logf_ (#fn " %s\n", text); state ("  at " #fn); \
@@ -439,24 +445,63 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 		host_client = &svs.clients[h - 1 - rnd () % h];
 }
 
-edict_t *EDICT_NUM (int n)
+typedef void (*host_error_t) (const char *, ...);
+
+static edict_t *lookup_edict (int n, host_error_t error)
 {
 	logf_ ("EDICT_NUM %d\n", n);
-	if (n < 0 || n >= sv_max_edicts)
-		SV_Error ("%s: bad number %i", "EDICT_NUM", n);
+	if (n < 0 || n >= sv_max_edicts) {
+		error ("%s: bad number %i", "EDICT_NUM", n);
+		return NULL;
+	}
 	return (edict_t *) ((byte *) sv.edicts + n * pr_edict_size);
 }
 
-qmodel_t *Mod_ForName (const char *name, qboolean crash)
+edict_t *EDICT_NUM (int n)
+{
+	return lookup_edict (n, SV_Error);
+}
+
+static qmodel_t *lookup_model (const char *name, qboolean crash, host_error_t error)
 {
 	logf_ ("Mod_ForName \"%s\" %d\n", name, crash);
 	if (name[0] == '*')
 		return &submodels[atoi (name + 1) % NSUB];
-	if (fx.missing_world && crash)
-		SV_Error ("Mod_NumForName: %s not found", name);
+	if (fx.missing_world && crash) {
+		error ("Mod_NumForName: %s not found", name);
+		return NULL;
+	}
 	CHECK (!strcmp (name, world_name));
 	return &world;
 }
+
+qmodel_t *Mod_ForName (const char *name, qboolean crash)
+{
+	return lookup_model (name, crash, SV_Error);
+}
+
+#ifdef VM_CALLBACKS
+static char diagnostic[512];
+
+void VM_RecordHostError (const char *fmt, ...)
+{
+	va_list args;
+	CHECK (in_checked_call && !diagnostic[0]);
+	va_start (args, fmt);
+	vsnprintf (diagnostic, sizeof diagnostic, fmt, args);
+	va_end (args);
+}
+
+edict_t *SvSpawnHw_TryBaselineEdict (int n)
+{
+	return lookup_edict (n, VM_RecordHostError);
+}
+
+qmodel_t *SvSpawnHw_TryWorld (const char *name)
+{
+	return lookup_model (name, true, VM_RecordHostError);
+}
+#endif
 
 byte *Mod_LeafPVS (mleaf_t *leaf, qmodel_t *model)
 {
@@ -706,19 +751,49 @@ int Phys_TryPhysicsHw (void)
 	return vm_step (SETTLE_ONE + settling++);
 }
 
-static void checked_spawn (void)
+static void checked_invoke (void)
 {
-	int status;
-	if (fail_step)
-		svs.clients[0].state = cs_spawned;
-	status = SV_TrySpawnServer (fx.server, fx.null_startspot ? NULL : fx.startspot);
-	CHECK (!!status == !!fail_step);
-	if (status) {
+	int status, index = -1;
+	in_checked_call = 1;
+	switch (fx.kind) {
+	case SPAWN:
+		if (fail_step)
+			svs.clients[0].state = cs_spawned;
+		status = SV_TrySpawnServer (fx.server, fx.null_startspot ? NULL : fx.startspot);
+		break;
+	case MODELINDEX:
+		status = SV_TryModelIndex (fx.probe, &index);
+		if (status)
+			CHECK (index == -1);
+		else
+			logf_ ("-> %d\n", index);
+		break;
+	case FLUSH:
+		status = SV_TryFlushSignon ();
+		break;
+	case CALCPHS:
+		status = SvSpawnHw_TryCalcPHS ();
+		break;
+	case BASELINE:
+		status = SvSpawnHw_TryCreateBaseline ();
+		break;
+	default:
+		abort ();
+	}
+	in_checked_call = 0;
+	CHECK (!!status == !!(fail_step || diagnostic[0]));
+	if (fail_step) {
+		CHECK (!diagnostic[0]);
 		CHECK (failed_step == fail_step && !!saved == (fx.initial_state == ss_active));
 		CHECK (settling == (fail_step > LOAD_ENTITIES ? fail_step - LOAD_ENTITIES : 0));
 		CHECK (!obs->truncated && obs->loglen == failed_log && realtime == failed_time);
 		CHECK (server_hash () == failed_server);
 		VM_CheckDisposition (failure[failed_step]);
+	} else if (status) {
+		/* C owns delivery. Snapshot only after Rust returned, so any
+		 * resumed writes or extra calls differ from the fatal C oracle. */
+		VM_CheckDisposition (diagnostic);
+		SV_Error ("%s", diagnostic);
 	}
 }
 #endif
@@ -873,14 +948,14 @@ static void setup (void)
 static void invoke (enum side side)
 {
 	const char *s;
+#ifdef VM_CALLBACKS
+	if (side == RUST_SIDE && fx.kind != LEVELNAME && fx.kind != SAVEPARMS) {
+		checked_invoke ();
+		return;
+	}
+#endif
 	switch (fx.kind) {
 	case SPAWN:
-#ifdef VM_CALLBACKS
-		if (side == RUST_SIDE) {
-			checked_spawn ();
-			break;
-		}
-#endif
 		CALL (SV_SpawnServer, fx.server, fx.null_startspot ? NULL : fx.startspot);
 		break;
 	case MODELINDEX:
@@ -1181,6 +1256,22 @@ static void cancel_spawns (void)
 		}
 	}
 	fail_step = COMPLETE;
+
+	/* The world record fills the last buffer to the flush threshold.
+	 * The next player's missing model must win, even through spawn. */
+	phase = "spawn baseline model before signon";
+	fx.numleafs = 9;
+	fx.full_precache = 1;
+	fx.paladin_last = 0;
+	fx.start_signon = MAX_SIGNON_BUFFERS - 1;
+	fx.prefill = sizeof sv.signon_buffers[0] - 100 - RECORD_BYTES;
+	compare_fixture ();
+	CHECK (shared->fatal == 3 && strstr (shared->log, "SV_ModelIndex: model models/paladin.mdl not precached"));
+	CHECK (shared->sv.signon.cursize == fx.prefill + RECORD_BYTES);
+	phase = "spawn baseline signon after successful lookup";
+	fx.paladin_last = 1;
+	compare_fixture ();
+	CHECK (shared->fatal == 3 && strstr (shared->log, "MAX_SIGNON_BUFFERS-1"));
 	puts ("outcomes: HW changelevel SetChangeParms, initial/changelevel StartFrame, worldspawn and both settles cancelled");
 }
 #endif

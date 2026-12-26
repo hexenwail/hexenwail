@@ -131,7 +131,37 @@ pub(super) fn floats(visit: &mut impl FnMut(Saved), offset: usize, count: usize)
     }
 }
 
-pub(super) unsafe fn write(fh: *mut File, kind_offset: usize, expiry: usize, require_frame: bool) {
+// sv_effect_target.h: failed loads leave the stream at the failed record.
+// Only the C owner closes it and delivers the target's diagnostic.
+#[repr(C)]
+pub enum FileStatus {
+    Ok,
+    BadType,
+    MissingCount,
+    BadCount,
+    MissingIndex,
+    BadIndex,
+    Malformed,
+    #[cfg(feature = "sv_effect_h2")]
+    MissingStyle,
+    #[cfg(feature = "sv_effect_h2")]
+    EarlyHeader,
+}
+
+#[must_use]
+#[repr(C)]
+pub struct FileResult {
+    pub status: FileStatus,
+    pub index: c_int,
+}
+
+impl FileStatus {
+    pub(super) fn at(self, index: c_int) -> FileResult {
+        FileResult { status: self, index }
+    }
+}
+
+pub(super) unsafe fn write(fh: *mut File, kind_offset: usize, expiry: usize, require_frame: bool) -> FileResult {
     let f = facts();
     let mut count: c_int = 0;
     for idx in 0..f.max_effects {
@@ -167,9 +197,10 @@ pub(super) unsafe fn write(fh: *mut File, kind_offset: usize, expiry: usize, req
             Saved::End(o, tail) => save_line_end(fh, e, o, tail, require_frame),
         });
         if !known {
-            save_error(c"%s: bad type".as_ptr(), c"SV_SaveEffects".as_ptr());
+            return FileStatus::BadType.at(idx);
         }
     }
+    FileStatus::Ok.at(-1)
 }
 
 /// #1156, #1158: not 0 or -0, a NaN included; the C reads the bits too, as
@@ -220,17 +251,7 @@ pub(super) unsafe fn load_line_tail(fh: *mut File, e: *mut u8, tail: Tail) -> c_
 }
 
 // The two hosts distinguish missing tokens and out-of-range values differently.
-#[derive(Clone, Copy)]
-pub(super) enum LoadError {
-    MissingCount,
-    BadCount,
-    MissingIndex,
-    BadIndex,
-    BadType,
-    Malformed(c_int),
-}
-
-pub(super) unsafe fn read(fh: *mut File, kind: usize, expiry: usize) -> Result<(), LoadError> {
+pub(super) unsafe fn read(fh: *mut File, kind: usize, expiry: usize) -> FileResult {
     let f = facts();
     let mut total: c_int = -1;
     // A failed %u retains the preceding chunk byte, even across slots.
@@ -240,19 +261,19 @@ pub(super) unsafe fn read(fh: *mut File, kind: usize, expiry: usize) -> Result<(
     ptr::write_bytes(f.effects, 0, f.max_effects as usize * f.effect_size);
 
     if fscanf(fh, c"Effects: %d\n".as_ptr(), &mut total as *mut c_int) != 1 {
-        return Err(LoadError::MissingCount);
+        return FileStatus::MissingCount.at(-1);
     }
     if total < 0 || total > f.max_effects {
-        return Err(LoadError::BadCount);
+        return FileStatus::BadCount.at(-1);
     }
 
     for _ in 0..total {
         let mut idx: c_int = -1;
         if fscanf(fh, c"Effect: %d ".as_ptr(), &mut idx as *mut c_int) != 1 {
-            return Err(LoadError::MissingIndex);
+            return FileStatus::MissingIndex.at(-1);
         }
         if idx < 0 || idx >= f.max_effects {
-            return Err(LoadError::BadIndex);
+            return FileStatus::BadIndex.at(idx);
         }
         let e = slot(idx);
         // A repeated index starts from a clear slot (#1158, #1173).
@@ -285,11 +306,11 @@ pub(super) unsafe fn read(fh: *mut File, kind: usize, expiry: usize) -> Result<(
             }
         });
         if !known {
-            return Err(LoadError::BadType);
+            return FileStatus::BadType.at(idx);
         }
         if err != 0 {
-            return Err(LoadError::Malformed(idx));
+            return FileStatus::Malformed.at(idx);
         }
     }
-    Ok(())
+    FileStatus::Ok.at(-1)
 }

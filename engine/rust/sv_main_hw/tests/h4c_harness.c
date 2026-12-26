@@ -880,15 +880,24 @@ void NET_SendPacket (int length, void *data, const netadr_t *to)
 		count (O_PING);
 }
 
-/* the rest of what SV_ConnectionlessPacket can reach (status, log, rcon and
- * connect), which no packet here asks for: never reached */
+/* The random packets never request status, log, rcon or connect. Only
+ * the directed checked frame below enters a packet redirect for rcon. */
 static FUNC_NORETURN void unreached (const char *what)
 {
 	fprintf (stderr, "harness bug: %s reached\n", what);
 	abort ();
 }
 void Cmd_ExecuteString (const char *text, cmd_source_t src) { (void) text; (void) src; unreached ("Cmd_ExecuteString"); }
-void SV_BeginRedirect (redirect_t rd) { (void) rd; unreached ("SV_BeginRedirect"); }
+void SV_BeginRedirect (redirect_t rd)
+{
+#ifdef VM_CALLBACKS
+	if (rd == RD_PACKET && side == SIDE_RUST) {
+		logf_ ("REDIRECT packet\n");
+		return;
+	}
+#endif
+	unreached ("SV_BeginRedirect");
+}
 void SV_EndRedirect (void) { unreached ("SV_EndRedirect"); }
 void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...) { (void) adr; (void) format; unreached ("Netchan_OutOfBandPrint"); }
 void Netchan_Setup (netchan_t *chan, const netadr_t *adr) { (void) chan; (void) adr; unreached ("Netchan_Setup"); }
@@ -1364,7 +1373,10 @@ int PR_TryExecuteProgram (func_t fnum, const char *name)
 
 int Cmd_TryExecuteString (const char *text, cmd_source_t src)
 {
-	unreached ("Cmd_TryExecuteString");
+	if (src != src_command || strcmp (text, "map demo1 "))
+		abort ();
+	logf_ ("RCON %s\n", text);
+	return fault_at ("rcon map", loglen[side]);
 }
 
 int Phys_TryPhysicsHw (void)
@@ -1419,6 +1431,22 @@ static void check_failures (void)
 			abort ();
 		check_cancelled (status, loglen[side]);
 	}
+	/* Fail inside the connectionless branch with a second packet queued.
+	 * Even SV_EndRedirect would be a continuation (and aborts above). */
+	static const char rcon[] = "\xff\xff\xff\xffrcon fake-rcon-pw map demo1\n";
+	loglen[side] = ticks = pkt_next = line_next = 0;
+	proto.realtime = 0;
+	proto.dm = 0;
+	proto.cl[0].state = cs_spawned;
+	seed ();
+	rcon_password.string = (char *) "fake-rcon-pw";
+	memcpy (fr.pkts[0].data, rcon, sizeof rcon);
+	fr.pkts[0].len = sizeof rcon;
+	fault_target = "rcon map";
+	int status = SV_TryFrame (0.1f);
+	if (ticks != 1 || pkt_next != 1 || svs.stats.count || !strstr (logs[side], "REDIRECT packet\n"))
+		abort ();
+	check_cancelled (status, loglen[side]);
 	cur_frame = NULL;
 }
 #endif

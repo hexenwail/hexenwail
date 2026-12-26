@@ -40,10 +40,11 @@ for fn in ("SvMain_TryStartSound", "SV_StopSound", "SV_UpdateSoundPos"):
     if check < 0:
         errors.append(f"sv_main_sound.rs: {fn} must return when the entity does not fit")
         continue
-    for write in ("MSG_Write", "(ent << 3)", "wire::", "write_sound_origin"):
-        at = body.find(write)
-        if 0 <= at < check:
-            errors.append(f"sv_main_sound.rs: {fn} writes ({write}) before checking the entity fits")
+    # Argument validation neither packs the entity nor writes a message.
+    # Keep checking subsequent wire calls, even after validation.
+    write = re.search(r"MSG_Write\w+|\(ent << 3\)|wire::(?!validate_sound\()\w+|write_sound_origin", body[:check])
+    if write:
+        errors.append(f"sv_main_sound.rs: {fn} writes ({write.group()}) before checking the entity fits")
 
 p = read("engine/hexen2/protocol.h")
 for need in ("#define	SND_LARGEENTITY	(1<<4)", "#define	SND_MAX_PACKED_ENTITY	8192",

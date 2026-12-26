@@ -3560,7 +3560,16 @@ static void PF_makestatic (void)
 	#endif
 	MSG_WriteByte (&sv.signon,svc_spawnstatic);
 
+#if defined(H2W) && defined(VM_CALLBACKS)
+	/* Keep the opcode already written, but no index or ED_Free on error. */
+	extern int SV_TryModelIndex (const char *name, int *index);
+	int index;
+	if (SV_TryModelIndex (PR_GetString(ent->v.model), &index))
+		return;
+	MSG_WriteShort (&sv.signon, index);
+#else
 	MSG_WriteShort(&sv.signon, SV_ModelIndex(PR_GetString(ent->v.model)));
+#endif
 
 	MSG_WriteByte (&sv.signon, ent->v.frame);
 	MSG_WriteByte (&sv.signon, ent->v.colormap);
@@ -3983,7 +3992,7 @@ static void PF_particleexplosion (void)
 /* jsHexen2 overloads #67 only for a live chase.  In particular the world
  * argument means "lost sight", not "head for the world origin".  Never
  * inspect the old parameter slots for a one-argument movetogoal. */
-static void PF_movetogoal (void)
+static int PF_TryMoveToGoal (void)
 {
 	edict_t		*ent, *enemy;
 	dfunction_t	*oldf;
@@ -3991,10 +4000,7 @@ static void PF_movetogoal (void)
 	float		dist;
 
 	if ((pr_argc != 2 && pr_argc != 3) || !Cvar_VariableValue ("jsp_monstermovement"))
-	{
-		SV_MoveToGoal ();
-		return;
-	}
+		goto classic;
 
 	oldself = *sv_globals.self;
 	ent = PROG_TO_EDICT(oldself);
@@ -4006,26 +4012,48 @@ static void PF_movetogoal (void)
 	    (pr_argc == 2 ? (ent->v.movetype != MOVETYPE_STEP || !(flags & FL_ONGROUND) ||
 			     (flags & (FL_PARTIALGROUND | FL_FLY | FL_SWIM)))
 			  : (!target || !(flags & FL_FLY) || (flags & FL_SWIM))))
-	{
-		SV_MoveToGoal ();
-		return;
-	}
+		goto classic;
 
 	G_FLOAT(OFS_RETURN) = 0;
 	if (ent->v.enemy <= 0 || ent->v.enemy % pr_edict_size ||
 	    ent->v.enemy / pr_edict_size >= sv.num_edicts)
-		return;
+		return 0;
 	enemy = PROG_TO_EDICT(ent->v.enemy);
 	if (enemy->free)
-		return;
+		return 0;
 
 	/* Linking the accepted step can run trigger code, as in PF_walkmove. */
 	oldf = pr_xfunction;
+#ifdef VM_CALLBACKS
+	int moved;
+	if (Move_TryPursueGoal (ent, enemy, dist, target != 0,
+				pr_argc == 3 ? G_VECTOR(OFS_PARM2) : NULL, &moved))
+		return 1;
+	G_FLOAT(OFS_RETURN) = moved;
+#else
 	G_FLOAT(OFS_RETURN) = SV_PursueGoal (ent, enemy, dist, target != 0,
 					       pr_argc == 3 ? G_VECTOR(OFS_PARM2) : NULL);
+#endif
 	pr_xfunction = oldf;
 	*sv_globals.self = oldself;
+	return 0;
+
+classic:
+#ifdef VM_CALLBACKS
+	return Move_TryMoveToGoal ();
+#else
+	SV_MoveToGoal ();
+	return 0;
+#endif
 }
+
+#ifndef VM_CALLBACKS
+static void PF_movetogoal (void)
+{
+	/* The live void ABI cannot return cancellation. */
+	PF_TryMoveToGoal ();
+}
+#endif
 #endif
 
 static void PF_movestep (void)

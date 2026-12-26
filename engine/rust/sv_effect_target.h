@@ -15,31 +15,66 @@ typedef enum {
 	SV_EFFECT_BAD_MULTI
 } sv_effect_status_t;
 
+/* sv_effect_save.rs: a failed load leaves fclose to the adapter. A save
+ * never closes the stream, including after writing a bad slot's header. */
+typedef enum {
+	SV_EFFECT_FILE_OK,
+	SV_EFFECT_BAD_TYPE,
+	SV_EFFECT_MISSING_COUNT,
+	SV_EFFECT_BAD_COUNT,
+	SV_EFFECT_MISSING_INDEX,
+	SV_EFFECT_BAD_INDEX,
+	SV_EFFECT_MALFORMED,
+#ifndef H2W
+	SV_EFFECT_MISSING_STYLE,
+	SV_EFFECT_EARLY_HEADER,
+#endif
+} sv_effect_file_status_t;
+
+typedef struct {
+	sv_effect_file_status_t status;
+	int index;
+} sv_effect_file_result_t;
+
+sv_effect_file_result_t SvEffect_Save (FILE *fh);
+sv_effect_file_result_t SvEffect_Load (FILE *fh);
 sv_effect_status_t SvEffect_Parse (sizebuf_t *sb);
 #ifdef H2W
+#ifdef VM_CALLBACKS
+int SV_TrySendEffect (sizebuf_t *sb, int idx);
+#endif
 sv_effect_status_t SvEffect_Send (sizebuf_t *sb, int idx);
 sv_effect_status_t SvEffect_ParseMulti (sizebuf_t *sb);
 #else
+sv_effect_file_result_t SvEffect_LoadLightstyles (FILE *fh, char str[32768]);
 sv_effect_status_t SvEffect_Update (sizebuf_t *sb);
 #endif
 
-/* Only the C caller delivers the QC diagnostic, after the effect code has
- * returned.  Do not substitute Host_Error: PR_RunError records VM history. */
-static inline void SvEffect_Finish (sv_effect_status_t status)
+static inline const char *SvEffect_Diagnostic (sv_effect_status_t status)
 {
 	switch (status)
 	{
 	case SV_EFFECT_OK:
-		return;
+		return NULL;
 	case SV_EFFECT_FULL:
-		PR_RunError ("MAX_EFFECTS reached");
+		return "MAX_EFFECTS reached";
 	case SV_EFFECT_BAD_PARSE:
-		PR_RunError ("%s: bad type", "SV_ParseEffect");
+		return "SV_ParseEffect: bad type";
 	case SV_EFFECT_BAD_SEND:
-		PR_RunError ("%s: bad type", "SV_SendEffect");
+		return "SV_SendEffect: bad type";
 	case SV_EFFECT_BAD_MULTI:
-		PR_RunError ("%s: bad type", "SV_ParseMultiEffect");
+		return "SV_ParseMultiEffect: bad type";
 	}
+	return NULL;
+}
+
+/* Only the C caller delivers the QC diagnostic, after the effect code has
+ * returned. Do not substitute Host_Error: PR_RunError records VM history. */
+static inline void SvEffect_Finish (sv_effect_status_t status)
+{
+	const char *message = SvEffect_Diagnostic (status);
+	if (message)
+		PR_RunError ("%s", message);
 }
 
 #endif

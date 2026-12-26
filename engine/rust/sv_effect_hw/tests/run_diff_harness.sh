@@ -46,7 +46,7 @@ build() { # dir oracle-cflags...
 	cc "${flags[@]}" -O2 -ffast-math "${f_names[@]}" -c "$here/original.c" -o "$dir/fastmath.o"
 	# The harness itself, with the frozen multicast and PHS C it includes,
 	# is never instrumented: only original.c's lines are counted.
-	cc "${flags[@]}" "${ieee[@]}" -O2 "$here/diff_harness.c" "$engine/rust/sv_effect_hw_target.c" \
+	cc "${flags[@]}" "${ieee[@]}" -DVM_CALLBACKS -O2 "$here/diff_harness.c" "$engine/rust/sv_effect_hw_target.c" \
 		"$dir/original.o" "$dir/fastmath.o" "$RUST_LIB" "$gc" "$@" -lm -o "$dir/sv_effect_hw_diff"
 }
 

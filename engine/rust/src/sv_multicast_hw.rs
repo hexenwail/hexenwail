@@ -14,6 +14,7 @@ use core::ffi::{c_char, c_int, c_uint};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_event_wire as wire;
+use wire::SoundResult;
 
 type Vec3 = [f32; 3];
 
@@ -196,25 +197,19 @@ unsafe fn precached(sample: *const c_char) -> Option<c_int> {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn SV_StartSound(
+pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
     entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32,
-) {
+) -> SoundResult {
     let f = &SvMulticastHw_TargetFacts;
     let name = c"SV_StartSound".as_ptr();
-    if !(0..=255).contains(&volume) {
-        SV_Error(c"%s: volume = %i".as_ptr(), name, volume);
-    }
-    if attenuation < 0.0 || attenuation > 4.0 {
-        SV_Error(c"%s: attenuation = %f".as_ptr(), name, attenuation as f64);
-    }
-    if !(0..=15).contains(&channel) {
-        SV_Error(c"%s: channel = %i".as_ptr(), name, channel);
+    if let Err(status) = wire::validate_sound(channel, volume, attenuation, 15) {
+        return status;
     }
     let Some(sound) = precached(sample) else {
         // Campaign maps that exhausted the precache warned at map load.
         let flags = if *f.overflow != 0 { f.developer } else { f.normal };
         CON_Printf(flags, c"%s: %s not precached\n".as_ptr(), name, sample);
-        return;
+        return SoundResult::Ok;
     };
     let ent = NUM_FOR_EDICT(entity);
     let to = if channel & PHS_OVERRIDE_R != 0 {
@@ -238,6 +233,7 @@ pub unsafe extern "C" fn SV_StartSound(
     MSG_WriteByte(f.multicast, sound);
     wire::coords(f.multicast, origin.as_ptr());
     SV_Multicast(origin.as_ptr(), to);
+    SoundResult::Ok
 }
 
 #[no_mangle]

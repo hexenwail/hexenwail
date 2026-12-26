@@ -3,6 +3,7 @@
  * HexenWorld-only storage, layout and wire constants for sv_multicast_hw.rs.
  */
 #include "quakedef.h"
+#include "sv_sound_target.inc"
 
 extern cvar_t sv_phs;
 

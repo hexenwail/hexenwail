@@ -23,8 +23,8 @@
 // returns, including a failed send inside a parse.  The dedicated server's
 // clc_get_effect handler (sv_ucmd_hw.rs) calls that same SV_SendEffect
 // adapter; an error terminates hwsv rather than jumping back into the host.
-// SV_Multicast, NUM_FOR_EDICT, EDICT_NUM and the savegame SV_Error still
-// use the engine's extern "C" calls.
+// The adapter likewise owns savegame SV_Error. SV_Multicast, NUM_FOR_EDICT
+// and EDICT_NUM still use the engine's extern "C" calls.
 //
 // C SEMANTICS KEPT
 //
@@ -234,10 +234,8 @@ extern "C" {
     fn SV_Multicast(origin: *const f32, to: c_int);
     fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
-    fn SV_Error(fmt: *const c_char, ...) -> !;
     fn fprintf(stream: *mut File, fmt: *const c_char, ...) -> c_int;
     fn fscanf(stream: *mut File, fmt: *const c_char, ...) -> c_int;
-    fn fclose(stream: *mut File) -> c_int;
     fn fgetc(stream: *mut File) -> c_int;
     fn ungetc(c: c_int, stream: *mut File) -> c_int;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
@@ -744,8 +742,7 @@ pub unsafe extern "C" fn SV_GetMultiEffectId() -> c_float {
 #[path = "sv_effect_save.rs"]
 mod save;
 
-use self::save::{floats, LoadError, Saved};
-use self::SV_Error as save_error;
+use self::save::{floats, FileResult, Saved};
 
 const OTHER_SPINNING_MISSILE: c_int = CE_HWBONEBALL;
 
@@ -794,9 +791,9 @@ unsafe fn variant_fields(kind: c_int, visit: &mut impl FnMut(Saved)) -> bool {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn SV_SaveEffects(fh: *mut File) {
+pub unsafe extern "C" fn SvEffect_Save(fh: *mut File) -> FileResult {
     let f = facts();
-    save::write(fh, f.kind, f.expire_time, false);
+    save::write(fh, f.kind, f.expire_time, false)
 }
 
 unsafe fn load_smoke_frame(fh: *mut File, e: *mut u8) -> c_int {
@@ -804,19 +801,7 @@ unsafe fn load_smoke_frame(fh: *mut File, e: *mut u8) -> c_int {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn SV_LoadEffects(fh: *mut File) {
+pub unsafe extern "C" fn SvEffect_Load(fh: *mut File) -> FileResult {
     let f = facts();
-    if let Err(error) = save::read(fh, f.kind, f.expire_time) {
-        fclose(fh);
-        let name = c"SV_LoadEffects".as_ptr();
-        match error {
-            LoadError::BadCount => SV_Error(c"%s: bad numeffects".as_ptr(), name),
-            LoadError::BadIndex => SV_Error(c"%s: bad index".as_ptr(), name),
-            LoadError::BadType => SV_Error(c"%s: bad type".as_ptr(), name),
-            LoadError::Malformed(_idx) => SV_Error(c"Error while loading effects.".as_ptr()),
-            LoadError::MissingCount | LoadError::MissingIndex => {
-                SV_Error(c"Error while loading effects.".as_ptr())
-            }
-        }
-    }
+    save::read(fh, f.kind, f.expire_time)
 }
