@@ -375,6 +375,8 @@ jobs:
 
       - name: Utility byte order and path handling
         run: nix develop .#rust-harness -c bash scripts/check-rust-tool-path.sh
+      - name: Standalone utility file formats
+        run: nix develop .#rust-harness -c cargo test --offline --locked --manifest-path utils/rust/Cargo.toml
 
       - name: Unit test desktop GL loader diagnostics
         run: nix develop -c bash scripts/check-rust-platform-loader.sh
