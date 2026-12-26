@@ -118,15 +118,57 @@ pub mod world_trace;
 #[cfg(feature = "world_hull")]
 pub mod world_hull;
 
+// Callback cancellation is independent of the world/physics feature set:
+// command and loading harnesses link just their own port.
+#[macro_export]
+macro_rules! vm_call {
+    ($live:ident, $checked:ident $(, $arg:expr)* $(,)?) => {{
+        #[cfg(feature = "vm_callbacks")]
+        { $crate::vm_callback::status($checked($($arg),*)) }
+        #[cfg(not(feature = "vm_callbacks"))]
+        {
+            $live($($arg),*);
+            $crate::vm_callback::VmResult::Ok(())
+        }
+    }};
+}
+
+pub mod vm_callback {
+    use core::ffi::{c_char, c_int};
+
+    // The C driver owns the first diagnostic. Cancellation is not a
+    // blocked step, a false QC return value or a command lookup miss.
+    #[cfg(feature = "vm_callbacks")]
+    pub struct Cancelled;
+    #[cfg(not(feature = "vm_callbacks"))]
+    pub type Cancelled = core::convert::Infallible;
+    pub type VmResult<T> = Result<T, Cancelled>;
+
+    #[cfg(feature = "vm_callbacks")]
+    pub fn status(value: c_int) -> VmResult<()> {
+        if value == 0 { Ok(()) } else { Err(Cancelled) }
+    }
+
+    #[inline]
+    pub unsafe fn execute(fnum: c_int, name: *const c_char) -> VmResult<()> {
+        extern "C" {
+            #[cfg(not(feature = "vm_callbacks"))]
+            fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
+            #[cfg(feature = "vm_callbacks")]
+            fn PR_TryExecuteProgram(fnum: c_int, funcname: *const c_char) -> c_int;
+        }
+        vm_call!(PR_ExecuteProgram, PR_TryExecuteProgram, fnum, name)
+    }
+}
+
 // The live host still has a void, non-returning-on-error callback ABI.
 // The boundary harness has a fallible one. Both drive the same Rust
 // implementation; a cancelled call must never publish an output word.
-#[cfg(feature = "world_link")]
+#[macro_export]
 macro_rules! vm_export {
     ($old:ident, $checked:ident, $body:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?) => {
         // Harness-only legacy adapter: production without vm_callbacks
         // links only this shape, never a fallible alternate.
-        #[cfg(any(not(feature = "vm_callbacks"), feature = "vm_callbacks"))]
         #[no_mangle]
         pub unsafe extern "C" fn $old($($arg: $ty),*) $(-> $ret)? {
             match $body($($arg),*) {
@@ -141,7 +183,7 @@ macro_rules! vm_export {
             match $body($($arg),*) {
                 Err(_) => 1,
                 Ok(value) => {
-                    vm_export!(@publish value $(, out, $ret)?);
+                    $crate::vm_export!(@publish value $(, out, $ret)?);
                     0
                 }
             }
@@ -150,8 +192,6 @@ macro_rules! vm_export {
     (@publish $value:ident) => { let () = $value; };
     (@publish $value:ident, $out:ident, $ret:ty) => { $out.write($value); };
 }
-#[cfg(feature = "world_link")]
-pub(crate) use vm_export;
 
 // world.c's area linking: the area nodes, link/unlink, the touch and leaf
 // walks (#455).

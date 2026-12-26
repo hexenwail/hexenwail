@@ -47,6 +47,13 @@ static void SV_EntTrace (void) { Event('T'); }
 static void Host_CheckAutosave (void) { Event('B'); }
 #endif
 
+#ifdef VM_CALLBACKS
+#include "vm_disposition.h"
+static char failure;
+static int SV_TryRunClients (void) { SV_RunClients (); return failure == 'R'; }
+static int Phys_TryPhysics (void) { SV_Physics (); return failure == 'P'; }
+#endif
+
 #include "host_serverframe.h"
 
 static void Frame (int hz, int clients, int menu, int paused, int toggle,
@@ -65,7 +72,14 @@ static void Frame (int hz, int clients, int menu, int paused, int toggle,
 	sv.paused = paused;
 	toggle_pause = toggle;
 	expected = trace;
+#ifdef VM_CALLBACKS
+	if (Host_TryServerFrame () != !!failure)
+		exit(1);
+	if (failure)
+		VM_CheckDisposition (failure == 'R' ? "client command" : "physics");
+#else
 	Host_ServerFrame ();
+#endif
 	putchar('\n');
 	if (*expected || qc_time != last_step || host_frametime != restored)
 	{
@@ -76,6 +90,22 @@ static void Frame (int hz, int clients, int menu, int paused, int toggle,
 
 int main (void)
 {
+#ifdef VM_CALLBACKS
+#ifdef FPS_20
+	const float step = 0.05f;
+#else
+	const float step = 0.1f;
+#endif
+	failure = 'R';
+	Frame(10, 2, 0, 0, 0, "CAR", step);
+	failure = 'P';
+#ifdef SERVERONLY
+	Frame(10, 2, 0, 0, 0, "CARP", step);
+#else
+	Frame(10, 2, 0, 0, 0, "CARGP", step);
+#endif
+	failure = 0;
+#endif
 #ifdef SERVERONLY
 	Frame(20, 1, 1, 0, 0, "CARPUS", 0.05f);
 	Frame(20, 1, 0, 1, 0, "CARUS", 0.05f);

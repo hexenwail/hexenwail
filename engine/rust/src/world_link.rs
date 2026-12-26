@@ -79,29 +79,10 @@ extern "C" {
     fn World_GlobalOther() -> *mut c_int;
     fn World_GlobalTime() -> *mut f32;
 
-    fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
-    #[cfg(feature = "vm_callbacks")]
-    fn PR_TryExecuteProgram(fnum: c_int, funcname: *const c_char) -> c_int;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
 
-// The C driver owns the first diagnostic. A failed callback cancels its
-// callers; it is not a miss, a blocked step, or a false QC return value.
-#[cfg(feature = "vm_callbacks")]
-pub(crate) struct Cancelled;
-#[cfg(not(feature = "vm_callbacks"))]
-pub(crate) type Cancelled = core::convert::Infallible;
-pub(crate) type VmResult<T> = Result<T, Cancelled>;
-
-pub(crate) unsafe fn execute(fnum: c_int, name: *const c_char) -> VmResult<()> {
-    #[cfg(feature = "vm_callbacks")]
-    if PR_TryExecuteProgram(fnum, name) != 0 {
-        return Err(Cancelled);
-    }
-    #[cfg(not(feature = "vm_callbacks"))]
-    PR_ExecuteProgram(fnum, name);
-    Ok(())
-}
+pub(crate) use crate::vm_callback::{execute, VmResult};
 
 // world.c's `static int sv_numareanodes;` and the touch walk's cursors.
 static mut SV_NUMAREANODES: c_int = 0;
