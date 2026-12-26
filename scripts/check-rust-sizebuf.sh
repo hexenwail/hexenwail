@@ -2,8 +2,8 @@
 #
 # check-rust-sizebuf.sh -- gate for the Rust port of h2shared/sizebuf.c.
 #
-# The differential half proves caller-owned layout, interior pointer returns,
-# allocation, exact bytes, overflow state and fatal diagnostics.  The CMake
+# The replay checks caller-owned layout, interior pointer returns, allocation,
+# exact bytes, overflow state and diagnostics against C fixtures. The CMake
 # half proves the engine build every gate shares (scripts/lib/rust-gate.sh)
 # links it exactly once per binary with no C object left in the build.
 #
@@ -37,46 +37,44 @@ for tool in cc cargo cmake nm; do
 	}
 done
 
-echo "== 1. build the consolidated crate with all migrated subsystems =="
+echo "== 1. build the consolidated crate with hashindex, mathlib and sizebuf =="
 cargo build --release --offline \
 	--manifest-path "$crate/Cargo.toml" \
 	--features hashindex,mathlib,sizebuf
+archive="${CARGO_TARGET_DIR:-$crate/target}/release/libengine_rs.a"
+for sym in "${symbols[@]}"; do
+	n=$(nm "$archive" 2>/dev/null | grep -cE " T $sym\$" || true)
+	if [ "$n" -ne 1 ]; then
+		echo "FAIL: $archive: $sym has $n definitions, expected exactly 1" >&2
+		exit 1
+	fi
+done
+echo "  libengine_rs.a: 5/5 symbols exported exactly once"
 
 echo
-echo "== 2. differential harness: Rust vs the C original, one binary =="
-diff_log="$work/diff.log"
-set +e
-RUST_LIB="$crate/target/release/libengine_rs.a" \
-	OUT="$work/diff" \
-	"$crate/sizebuf/tests/run_diff_harness.sh" >"$diff_log" 2>&1
-harness_status=$?
-set -e
-grep -E 'RESULT:|differential harness:' "$diff_log" || true
-if [ "$harness_status" -ne 0 ]; then
-	echo "FAIL: differential harness exited $harness_status" >&2
-	cat "$diff_log" >&2
+echo "== 2. sizebuf fixture replay and boundary grid =="
+replay_log="$work/replay.log"
+if ! cargo test --release --offline --manifest-path "$crate/sizebuf/Cargo.toml" >"$replay_log" 2>&1; then
+	cat "$replay_log" >&2
 	exit 1
 fi
-grep -q '^RESULT: PASS$' "$diff_log" || {
-	echo "FAIL: harness did not print 'RESULT: PASS'" >&2
-	cat "$diff_log" >&2
-	exit 1
-}
-# The PASS line carries the case count, and RESULT alone would still pass if the
-# enumeration were cut down to nothing -- so floor the count at three digits (a
-# hundred cases; the count moves by a case or two with pipe chunking in the
-# child-process checks) rather than pinning it, which would mean editing the gate
-# every time the enumeration is deliberately widened.
-# Observed today: 359 to 361 cases, which is the pipe-chunking variation
-# described above.  The floor is one decimal place below that.
-count_line=$(grep -E '^sizebuf differential harness: PASS \(' "$diff_log" || true)
-count=$(printf '%s\n' "$count_line" | grep -oE '[0-9]+' | head -n1 || true)
-if [ "${#count}" -lt 3 ]; then
-	echo "FAIL: harness case count is below the hundred-case floor" >&2
-	echo "      observed: ${count_line:-<no 'sizebuf differential harness: PASS (N cases)' line>}" >&2
-	cat "$diff_log" >&2
+for test_name in replay_c_fixtures reservation_and_copy_grid; do
+	grep -q "^test $test_name \.\.\. ok\$" "$replay_log" || {
+		echo "FAIL: $test_name did not run and pass" >&2
+		cat "$replay_log" >&2
+		exit 1
+	}
+done
+records=$(grep -cvE '^(#|$)' "$crate/sizebuf/tests/fixtures/sizebuf.txt")
+if [ "$records" -lt 100 ]; then
+	echo "FAIL: too few sizebuf records ($records)" >&2
 	exit 1
 fi
+echo "  replay_c_fixtures ok ($records records); reservation_and_copy_grid ok"
+
+echo
+echo "== 2b. fixture still matches engine/h2shared/sizebuf.c =="
+"$crate/sizebuf/tests/gen_fixtures.sh" --check
 
 echo
 echo "== 3. the engine build: hexenwail, h2ded and hwsv =="
@@ -117,6 +115,6 @@ if [ "$run_engine" -eq 1 ]; then
 		"$root/engine/rust/hashindex/tests/run_engine_smoke.sh" sizebuf
 fi
 
-echo "PASS: Rust sizebuf -- differential harness green, the consolidated"
+echo "PASS: Rust sizebuf -- fixture replay green, the consolidated"
 echo "      archive links exactly one symbol per target, and no sizebuf.c"
 echo "      object is left in the engine build."

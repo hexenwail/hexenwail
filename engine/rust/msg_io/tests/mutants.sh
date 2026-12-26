@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Run the release replay (or -- COMMAND... in a scratch engine/rust tree).
+# Custom commands return 0 for success, 1 for a test failure, 2 for a build
+# error. Never edit the engine sources or reuse the production target dir.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+rust="$(cd "$here/../.." && pwd)"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/rust/src"
+cd "$work/rust"
+export CARGO_TARGET_DIR="$work/target"
+# Strip compile-time layout asserts only in the private copy. The runtime
+# layout check must be what kills the swapped-fields mutant.
+sed '/^const _: () = {$/,/^};$/d' "$rust/src/msg_io.rs" >"$work/orig"
+cp "$work/orig" src/msg_io.rs
+
+replay() {
+	local args=(--release --offline --manifest-path msg_io/Cargo.toml)
+	cargo test "${args[@]}" --no-run || return 2
+	cargo test "${args[@]}" || return 1
+}
+if [[ ${1:-} == -- ]]; then
+	shift
+	kill_cmd=("$@")
+	cp "$rust"/{Cargo.toml,build.rs} .
+	ln -s "$rust/../hexenworld" ../hexenworld
+	for path in "$rust"/src/*; do
+		[[ ${path##*/} == msg_io.rs ]] || ln -s "$path" src/
+	done
+	ln -s "$rust"/{hashindex,mathlib} .
+else
+	kill_cmd=(replay)
+	cp "$rust/src/sizebuf.rs" src/
+	mkdir msg_io
+	cp -R "$rust/msg_io"/{Cargo.toml,src,tests} msg_io/
+fi
+"${kill_cmd[@]}" || { echo 'FAIL: unmutated baseline failed' >&2; exit 2; }
+
+# name|perl substitution. Anchor on executable code, not prose in msg_io.rs.
+# shellcheck disable=SC2016
+mutants=(
+	'layout: swap button and impulse|s/pub buttons: u8,\n    pub impulse: u8,/pub impulse: u8,\n    pub buttons: u8,/'
+	'char: clamp instead of truncating|s/\*buf = c as u8;/\*buf = c.clamp(-128, 127) as u8;/'
+	'byte: discard high bit|s/(fn MSG_WriteByte[^}]*\*buf = )c as u8;/${1}(c \& 127) as u8;/'
+	'short: wrong shift|s/= \(c >> 8\) as u8;/= (c >> 7) as u8;/'
+	'long: duplicate middle byte|s/\(c >> 16\)/(c >> 8)/'
+	'float: reverse write order|s/to_bits\(\).to_le_bytes/to_bits().to_be_bytes/'
+	'string: omit terminator|s/strlen\(s\) as c_int \+ 1/strlen(s) as c_int/'
+	'string: omit NULL write|s/if s.is_null\(\) \{/if s.is_null() { return;/'
+	'quantizer: saturate overflow|s/if f >= 2147483648.0/if false/'
+	'coord: truncate positive|s/f \* 8.0 \+ 0.5/f * 8.0/'
+	'coord: truncate negative|s/f \* 8.0 - 0.5/f * 8.0/'
+	'angle: truncate positive|s/\(256.0 \/ 360.0\) \+ 0.5/(256.0 \/ 360.0)/'
+	'angle16: wrong scale|s/\(65536.0 \/ 360.0\)/(65535.0 \/ 360.0)/'
+	'command: lose angle3 flag|s/bits \|= CM_ANGLE3;/bits |= CM_ANGLE1;/'
+	'command: wrong movement scale|s/sidemove as c_float \* 0.25/sidemove as c_float * 0.5/'
+	'command: always send light|s/if long_msg != 0/if true/'
+	'begin: ignore selected buffer|s/MSG_READBUF = message;/MSG_READBUF = \&raw mut net_message;/'
+	'begin: retain previous selection|s/MSG_BeginReadingFrom\(\&raw mut net_message\);/MSG_BeginReadingFrom(MSG_READBUF);/'
+	'begin: keep badread|s/    msg_badread = 0;//'
+	'begin: keep cursor|s/    msg_readcount = 0;//'
+	'char: zero extend|s/as i8 as c_int;/as c_int;/'
+	'byte: reject exact fit|s/(fn MSG_ReadByte[^}]*msg_readcount \+ 1) >/$1 >=/'
+	'short: zero extend|s/as i16 as c_int;/as c_int;/'
+	'short: advance on failure|s/(msg_readcount \+ 2 > [^{]*\{)/$1 msg_readcount += 1;/'
+	'long: wrong top shift|s/<< 24\)\) as c_int/<< 23)) as c_int/'
+	'long: skip badread|s/(fn MSG_ReadLong[^}]*?)msg_badread = 1;/$1/'
+	'float: accept three bytes|s/(fn MSG_ReadFloat[^}]*msg_readcount \+ )4/${1}3/'
+	'float: lose sign bit|s/from_le_bytes\(b\)/from_le_bytes(b) \& 0x7fffffff/'
+	'string: signed character reader|s/let c = MSG_ReadByte\(\);/let c = MSG_ReadChar();/'
+	'string: stop one byte early|s/l >= 2048 - 1/l >= 2048 - 2/'
+	'line: stop at CR|s/c == b\x27\\n\x27 as c_int/c == 13/'
+	'coord: wrong read scale|s/\(1.0 \/ 8.0\)/(1.0 \/ 4.0)/'
+	'angle: unsigned read|s/MSG_ReadChar\(\) as c_float/MSG_ReadByte() as c_float/'
+	'angle16: wrong read scale|s/360.0 \/ 65536.0/360.0 \/ 65535.0/'
+	'command: incomplete clear|s/core::mem::size_of::<UsercmdC>\(\),/16,/'
+	'command: unsigned side movement|s/sidemove = \(MSG_ReadChar/sidemove = (MSG_ReadByte/'
+	'command: always read light|s/if long_msg != 0 \{\n        \(\*move_\)/if true {\n        (*move_)/'
+)
+survived=0
+for m in "${mutants[@]}"; do
+	name=${m%%|*}
+	perl -0pe "${m#*|}" "$work/orig" >src/msg_io.rs
+	if cmp -s "$work/orig" src/msg_io.rs; then echo "BROKEN MUTANT (no change): $name" >&2; exit 2; fi
+	rc=0
+	"${kill_cmd[@]}" >"$work/log" 2>&1 || rc=$?
+	case $rc in
+		0) echo "SURVIVED: $name"; survived=$((survived + 1)) ;;
+		1) echo "killed: $name" ;;
+		*) cat "$work/log" >&2; echo "BROKEN MUTANT: $name" >&2; exit 2 ;;
+	esac
+done
+((survived == 0)) || { echo "FAIL: $survived mutant(s) survived" >&2; exit 1; }
+echo "PASS: all ${#mutants[@]} mutants killed"

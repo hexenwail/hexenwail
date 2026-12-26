@@ -19,6 +19,22 @@ fn hash(key: &[u8]) -> usize {
     }
     crc16(&data[..n]) as usize % 9973
 }
+
+#[test]
+fn hcc_symbol_buckets() {
+    // Frozen from utils/hcc/crchash.c, lengths 0..=23 and 257. Includes
+    // non-ASCII bytes, the odd centre and both sides of the 20-byte cap.
+    let buckets = [
+        5697, 2067, 5360, 2705, 6949, 2295, 7656, 2993, 367, 1001, 731, 3953, 1695, 7630,
+        4458, 290, 5207, 3188, 9923, 5511, 6925, 3196, 7243, 3498, 3419,
+    ];
+    for (len, expected) in (0..=23).chain([257]).zip(buckets) {
+        let key: Vec<u8> = (0..len).map(|i| (1 + i * 97 % 255) as u8).collect();
+        let got = hash(&key);
+        assert_eq!(got, expected, "symbol length {len}");
+    }
+}
+
 fn as_float(bits: i32) -> f32 {
     f32::from_bits(bits as u32)
 }

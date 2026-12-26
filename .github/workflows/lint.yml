@@ -55,6 +55,15 @@ jobs:
             scripts/check-rust-hashindex.sh \
             engine/rust/hashindex/tests/gen_fixtures.sh engine/rust/hashindex/tests/mutants.sh \
             engine/rust/info_str/tests/gen_fixtures.sh engine/rust/info_str/tests/mutants.sh \
+            scripts/check-rust-sizebuf.sh \
+            engine/rust/sizebuf/tests/gen_fixtures.sh engine/rust/sizebuf/tests/mutants.sh \
+            scripts/check-rust-link-ops.sh \
+            engine/rust/link_ops/tests/gen_fixtures.sh engine/rust/link_ops/tests/mutants.sh \
+            scripts/check-rust-msg-io.sh \
+            engine/rust/msg_io/tests/gen_fixtures.sh engine/rust/msg_io/tests/mutants.sh \
+            scripts/check-rust-wad.sh \
+            engine/rust/wad/tests/gen_fixtures.sh engine/rust/wad/tests/mutants.sh \
+            scripts/check-rust-host-tick.sh engine/rust/host_tick/tests/{gen_fixtures,mutants}.sh \
             engine/rust/tests/abi_mutants.sh
 
       # The metainfo is what GNOME Software and KDE Discover read, and Flathub

@@ -6,6 +6,3 @@
 
 #[path = "../../src/crc.rs"]
 pub mod crc;
-
-#[path = "../../src/hcc_hash.rs"]
-pub mod hcc_hash;

@@ -43,11 +43,9 @@ option(USE_CODEC_TIMIDITY "Enable the vendored libTiMidity MIDI fallback codec" 
 # link_ops, msg_io, info_str, strlcpy, strlcat, huffman and wad -- in every
 # target that compiled the C: the client, h2ded, hwsv, the MinGW cross builds
 # and the WebAssembly client.
-# Their C originals stay in the tree only as the reference the differential
-# harnesses under engine/rust/*/tests compare against (crc, strlcpy, strlcat, huffman,
-# mathlib, hashindex and info_str: the frozen fixtures that `gen_fixtures.sh --check`
-# re-proves against them); no engine target compiles them.  See "Rust engine archive" below for how the archive is
-# built and which target triple it is built for.
+# The C originals are references for the frozen fixture generators under
+# engine/rust/*/tests. No engine target compiles them. See "Rust engine
+# archive" below for how the archive and target triple are selected.
 
 # Dedicated servers are separate, rarely-wanted artifacts.  HexenWorld client
 # networking, by contrast, is part of Hexenwail itself; there is deliberately
