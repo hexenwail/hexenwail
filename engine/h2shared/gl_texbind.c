@@ -15,43 +15,23 @@
 #include "rg_device.h"
 #endif
 
-#ifndef GL_TEXTURE_2D_MULTISAMPLE
-#define GL_TEXTURE_2D_MULTISAMPLE	0x9100
-#endif
-
-/* Targets worth shadowing.  Binding a 3D texture does not disturb the 2D
- * binding on the same unit, so they need separate slots or the shadow would
- * claim a bind had happened that had not. */
-enum {
-	RT_T2D = 0,
-	RT_T3D,
-	RT_T2DMS,
-	RT_TCUBE,
-	RT_NUM_TARGETS
-};
-
-static GLuint	bound[RT_MAX_TEXTURE_UNITS][RT_NUM_TARGETS];
-static GLuint	active_unit;
-
-static int RT_TargetIndex (GLenum target)
-{
-	switch (target)
-	{
-	case GL_TEXTURE_2D:			return RT_T2D;
-	case GL_TEXTURE_3D:			return RT_T3D;
-	case GL_TEXTURE_2D_MULTISAMPLE:	return RT_T2DMS;
-	case GL_TEXTURE_CUBE_MAP:		return RT_TCUBE;
-	default:				return -1;
-	}
-}
+typedef struct {
+	GLuint bound[RT_MAX_TEXTURE_UNITS][4];
+	GLuint active;
+} texture_bindings_t;
+_Static_assert(RT_MAX_TEXTURE_UNITS == 21, "Rust texture slot count");
+static texture_bindings_t bindings;
+extern int h2_rs_activate (texture_bindings_t *, GLuint);
+extern int h2_rs_texture (texture_bindings_t *, GLuint, GLenum, GLuint);
+extern GLuint h2_rs_edit_texture (const texture_bindings_t *, GLenum);
+extern void h2_rs_reset_textures (texture_bindings_t *);
 
 /* The cursor.  Kept private so the invariant in the header -- unit 0 active on
  * return from every entry point -- is this file's problem and nobody else's. */
 static void RT_Activate (GLuint slot)
 {
-	if (active_unit == slot)
+	if (!h2_rs_activate (&bindings, slot))
 		return;
-	active_unit = slot;
 #ifdef USE_SDL_GPU
 	/* No cursor under -gpu: RT_Bind names the unit to the backend. */
 	if (R_GPU ())
@@ -62,8 +42,6 @@ static void RT_Activate (GLuint slot)
 
 static void RT_Bind (GLuint slot, GLenum target, GLuint texture)
 {
-	int ti = RT_TargetIndex (target);
-
 #ifdef USE_SDL_GPU
 	/* Ahead of the fold below: the backend keeps its own exact table, so a
 	 * shadow reset or an untracked target cannot make it guess.  The shadow
@@ -71,18 +49,13 @@ static void RT_Bind (GLuint slot, GLenum target, GLuint texture)
 	if (R_GPU ())
 	{
 		RG_BindTexture (slot, target, texture);
-		if (slot < RT_MAX_TEXTURE_UNITS && ti >= 0)
-			bound[slot][ti] = texture;
+		h2_rs_texture (&bindings, slot, target, texture);
 		c_texbinds++;
 		return;
 	}
 #endif
-	if (slot < RT_MAX_TEXTURE_UNITS && ti >= 0)
-	{
-		if (bound[slot][ti] == texture)
-			return;
-		bound[slot][ti] = texture;
-	}
+	if (!h2_rs_texture (&bindings, slot, target, texture))
+		return;
 
 	RT_Activate (slot);
 	/* c_texbinds is the im9g measurement: real glBindTexture calls issued
@@ -123,12 +96,7 @@ void R_BindTextureForEdit (GLenum target, GLuint texture)
 
 GLuint R_EditBinding (GLenum target)
 {
-	int ti;
-
-	if (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z)
-		target = GL_TEXTURE_CUBE_MAP;
-	ti = RT_TargetIndex (target);
-	return ti < 0 ? GL_UNUSED_TEXTURE : bound[0][ti];
+	return h2_rs_edit_texture (&bindings, target);
 }
 
 void R_BindImageTexture (GLuint unit, GLuint texture, GLint level, GLboolean layered,
@@ -151,11 +119,7 @@ void R_BindImageTexture (GLuint unit, GLuint texture, GLint level, GLboolean lay
  * sentinel no texture name can take. */
 void R_ResetTextureBindings (void)
 {
-	int u, t;
-
-	for (u = 0; u < RT_MAX_TEXTURE_UNITS; u++)
-		for (t = 0; t < RT_NUM_TARGETS; t++)
-			bound[u][t] = GL_UNUSED_TEXTURE;
+	h2_rs_reset_textures (&bindings);
 }
 
 void R_DeleteTextures (GLsizei n, const GLuint *textures)
@@ -175,7 +139,7 @@ void R_DeleteTextures (GLsizei n, const GLuint *textures)
 void R_TexBind_Init (void)
 {
 	R_ResetTextureBindings ();
-	active_unit = 0;
+	bindings.active = 0;
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
 		return;

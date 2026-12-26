@@ -30,12 +30,10 @@ CommandLineToArgvW follows its documented quoting rules, and checks:
   * each failure (CommandLineToArgvW, malloc, a conversion) returns 0, frees
     what it took, and leaves no slot pointing at freed memory;
 
-and pins the wiring: each sys_win.c includes sys_cmdline.h and calls
-Sys_GetUTF8Argv(..., MAX_NUM_ARGVS) into an array of MAX_NUM_ARGVS + 1,
-before main() first reads argv; WinMain puts GetModuleFileNameW's full path
-back in argv[0] and keeps the old split only as the fallback; sys_cmdline.c
-is compiled into the client, h2ded and hwsv on Windows, and each links
-shell32.
+The three entry points' argv selection, full module path and fallback are
+exercised by scripts/check-rust-sys-win.sh against their frozen C originals.
+This also checks that the helper is compiled into the client, h2ded and
+hwsv on Windows and each links shell32.
 
 Every run also applies a list of mutations to the sources and requires each
 to be caught, so a check that has gone blind fails here.  Stock python3 and
@@ -55,9 +53,6 @@ ROOT = Path(__file__).resolve().parents[1]
 HELPER = "engine/h2shared/sys_cmdline.c"
 HELPER_H = "engine/h2shared/sys_cmdline.h"
 CMAKE = "engine/CMakeLists.txt"
-CLIENT = "engine/hexen2/sys_win.c"
-H2DED = "engine/hexen2/server/sys_win.c"
-HWSV = "engine/hexenworld/server/sys_win.c"
 MAX_NUM_ARGVS = 50   # both quakedef.h files; pinned in static_check
 
 STUB_WINDOWS_H = r'''
@@ -557,7 +552,7 @@ def c_block(text, start):
 
 def load():
     src = {}
-    for p in (HELPER, HELPER_H, CMAKE, CLIENT, H2DED, HWSV,
+    for p in (HELPER, HELPER_H, CMAKE,
               "engine/hexen2/quakedef.h", "engine/hexenworld/shared/quakedef.h"):
         src[p] = (ROOT / p).read_text()
     return src
@@ -575,41 +570,6 @@ def static_check(src):
         f.append("%s: Sys_GetUTF8Argv does not split GetCommandLineW with CommandLineToArgvW" % HELPER)
     if "LocalFree (wargv)" not in body:
         f.append("%s: Sys_GetUTF8Argv does not LocalFree the wide argv" % HELPER)
-
-    # the client: UTF-8 argv first, argv[0] the module path, ANSI split as fallback
-    t = strip_c(src[CLIENT])
-    if '#include "sys_cmdline.h"' not in src[CLIENT]:
-        f.append("%s: does not include sys_cmdline.h" % CLIENT)
-    if not re.search(r"static char\s+\*argv\[MAX_NUM_ARGVS \+ 1\];", t):
-        f.append("%s: argv has no room for the NULL after MAX_NUM_ARGVS" % CLIENT)
-    wm = c_block(t, "int WINAPI WinMain (") or ""
-    m = re.search(r"i = Sys_GetUTF8Argv \(argv, MAX_NUM_ARGVS\);\s*if \(i > 0\)\s*\{\s*parms\.argc = i;\s*"
-                  r"argv\[0\] = prog;\s*\}\s*else\s*\{\s*parms\.argc = 1;\s*argv\[0\] = prog;\s*"
-                  r"while \(\*lpCmdLine && \(parms\.argc < MAX_NUM_ARGVS\)\)", wm)
-    if not m:
-        f.append("%s: WinMain does not take Sys_GetUTF8Argv's argv (argv[0] = prog) "
-                 "with the ANSI split as its fallback" % CLIENT)
-    elif wm.find("GetModuleFileNameW(NULL, wprog") > m.start():
-        f.append("%s: prog is filled after the argv that points at it" % CLIENT)
-    if wm.find("parms.argv = argv;") < (m.end() if m else 0):
-        f.append("%s: parms.argv is set before the arguments are" % CLIENT)
-
-    # the servers: UTF-8 argv replaces the CRT's before main reads it
-    for path in (H2DED, HWSV):
-        t = strip_c(src[path])
-        if '#include "sys_cmdline.h"' not in src[path]:
-            f.append("%s: does not include sys_cmdline.h" % path)
-        if not re.search(r"static char\s+\*utf8_argv\[MAX_NUM_ARGVS \+ 1\];", t):
-            f.append("%s: utf8_argv has no room for the NULL after MAX_NUM_ARGVS" % path)
-        mn = c_block(t, "int main (int argc, char **argv)") or ""
-        m = re.search(r"i = Sys_GetUTF8Argv \(utf8_argv, MAX_NUM_ARGVS\);\s*if \(i > 0\)\s*\{\s*"
-                      r"argc = i;\s*argv = utf8_argv;\s*\}", mn)
-        first = min([k for k in (mn.find("argv["), mn.find("argc >"), mn.find("= argc"),
-                                 mn.find("= argv")) if k >= 0] or [len(mn)])
-        if not m:
-            f.append("%s: main does not replace argc/argv with Sys_GetUTF8Argv's" % path)
-        elif m.start() > first:
-            f.append("%s: main reads argv before taking the UTF-8 one" % path)
 
     cm = re.sub(r"#[^\n]*", "", src[CMAKE])
     if not re.search(r"\$\{ENGINE_TOP\}/hexen2/sys_win\.c\s+\$\{COMMONDIR\}/sys_cmdline\.c", cm):
@@ -713,23 +673,6 @@ RUNTIME_MUTANTS = [
 
 # Caught by static_check.
 STATIC_MUTANTS = [
-    ("WinMain keeps the ANSI split",
-     lambda s: sub(s, CLIENT, "i = Sys_GetUTF8Argv (argv, MAX_NUM_ARGVS);", "i = 0;")),
-    ("WinMain keeps the command line's argv[0]",
-     lambda s: sub(s, CLIENT, "		parms.argc = i;\n		argv[0] = prog;\n", "		parms.argc = i;\n")),
-    ("WinMain fallback loses argv[0]",
-     lambda s: sub(s, CLIENT, "		parms.argc = 1;\n		argv[0] = prog;\n		while", "		parms.argc = 1;\n		while")),
-    ("client argv has no NULL slot",
-     lambda s: sub(s, CLIENT, "static char	*argv[MAX_NUM_ARGVS + 1];", "static char	*argv[MAX_NUM_ARGVS];")),
-    ("h2ded keeps the CRT's ANSI argv",
-     lambda s: sub(s, H2DED, "		argv = utf8_argv;\n", "")),
-    ("hwsv keeps the CRT's ANSI argv",
-     lambda s: sub(s, HWSV, "i = Sys_GetUTF8Argv (utf8_argv, MAX_NUM_ARGVS);", "i = 0;")),
-    ("hwsv takes the UTF-8 argv after reading argv",
-     lambda s: sub(s, HWSV, "	i = Sys_GetUTF8Argv (utf8_argv,",
-                   "	if (argc > 1 && argv[1][0]) {}\n	i = Sys_GetUTF8Argv (utf8_argv,")),
-    ("h2ded uncapped",
-     lambda s: sub(s, H2DED, "Sys_GetUTF8Argv (utf8_argv, MAX_NUM_ARGVS)", "Sys_GetUTF8Argv (utf8_argv, 1000)")),
     ("helper reads GetCommandLineA",
      lambda s: sub(s, HELPER, "CommandLineToArgvW(GetCommandLineW(),", "CommandLineToArgvW(GetCommandLineA(),")),
     ("h2ded does not compile sys_cmdline.c",

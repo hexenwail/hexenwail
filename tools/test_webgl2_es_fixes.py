@@ -47,8 +47,7 @@ f = scr[scr.index("static void SCR_ScreenShot_f (void)\n{"):]
 f = f[:f.index("\n}\n")]
 if not re.search(r"#ifdef __EMSCRIPTEN__\s*q_strlcpy \(scr_shot_ext, ext, sizeof\(scr_shot_ext\)\);\s*scr_shot_quality = quality;\s*scr_shot_pending = true;\s*#else\s*SCR_TakeScreenShot \(ext, quality\);", f):
     errors.append("SCR_ScreenShot_f: the web build must defer the capture, the desktop take it at once")
-if not re.search(r"GL_PostProcess_EndFrame \(\);\s*#ifdef __EMSCRIPTEN__\s*/\*.*?\*/\s*if \(scr_shot_pending\)", scr, re.S):
-    errors.append("SCR_UpdateScreen: the deferred capture must run after the frame is composed, before it is presented")
+# The web capture itself runs in the GLES trace in check-rust-render-frame.sh.
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))

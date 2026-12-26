@@ -110,6 +110,7 @@ derived_map() {
 	engine/rust/src/net_lifecycle_h2.rs       engine/rust/net_lifecycle_h2/tests/original.c
 	engine/rust/src/net_loop_h2.rs           engine/hexen2/net_loop.c
 	engine/rust/src/net_udp_h2.rs            engine/hexen2/net_udp.c
+	engine/rust/src/net_udp_h2.rs           engine/hexen2/net_wins.c
 	engine/rust/src/net_udp_socket.rs        engine/hexen2/net_udp.c
 	engine/rust/src/net_udp_socket.rs        engine/hexenworld/shared/net_udp.c
 	engine/rust/src/net_udp_hw.rs        engine/hexenworld/shared/net_udp.c
@@ -140,6 +141,53 @@ derived_map() {
 	engine/rust/src/cl_content/texture.rs   engine/h2shared/model.c
 	engine/rust/src/cl_content/alias.rs     engine/h2shared/gl_model.c
 	engine/rust/src/cl_content/alias.rs     engine/h2shared/model.c
+	engine/rust/src/render_frame.rs         engine/hexen2/gl_rmain.c
+	engine/rust/src/render_frame.rs         engine/hexen2/r_main.c
+	engine/rust/src/render_frame.rs         engine/hexen2/r_misc.c
+	engine/rust/src/render_frame.rs         engine/h2shared/gl_screen.c
+	engine/rust/src/render_frame.rs         engine/h2shared/screen.c
+	engine/rust/src/render_vis.rs           engine/hexen2/r_markleaves.inc
+	engine/rust/src/render_vis.rs           engine/hexen2/gl_rsurf.c
+	engine/rust/src/render_vis.rs           engine/hexen2/gl_rmain.c
+	engine/rust/src/render_vis.rs           engine/hexen2/r_main.c
+	engine/rust/src/render_vis.rs           engine/hexen2/render.h
+	engine/rust/src/render_vis.rs           engine/hexen2/r_misc.c
+	engine/rust/src/render_vis.rs           engine/h2shared/r_bsp.c
+	engine/rust/src/render_vis.rs           engine/h2shared/gl_worldcull.c
+	engine/rust/src/render_vis.rs           engine/h2shared/gl_refrag.c
+	engine/rust/src/render_vis.rs           engine/h2shared/r_efrag.c
+	engine/rust/src/brush_types.rs          engine/h2shared/gl_model.c
+	engine/rust/src/brush_types.rs          engine/h2shared/model.c
+	engine/rust/src/render_state.rs         engine/h2shared/gl_pipeline.c
+	engine/rust/src/render_state.rs         engine/h2shared/gl_pipeline.h
+	engine/rust/src/render_state.rs         engine/h2shared/soft_web.h
+	engine/rust/src/render_state.rs         engine/h2shared/glquake.h
+	engine/rust/src/render_state.rs         engine/h2shared/gl_texbind.c
+	engine/rust/src/render_state.rs         engine/hexen2/gl_rsurf.c
+	engine/rust/src/render_state.rs         engine/hexen2/gl_rmain.c
+	engine/rust/src/render_state.rs         engine/hexen2/r_main.c
+	engine/rust/src/render_state.rs         engine/h2shared/gl_draw.c
+	engine/rust/src/render_state.rs         engine/h2shared/gl_shadow.c
+	engine/rust/src/render_state.rs         engine/h2shared/r_aclip.c
+	engine/rust/src/render_state.rs         engine/h2shared/d_polyse.c
+	engine/rust/src/render_state.rs         engine/h2shared/d_sprite.c
+	engine/rust/src/render_state.rs         engine/h2shared/r_draw.c
+	engine/rust/src/render_state.rs         engine/hexen2/r_alphasort.inc
+	engine/rust/src/render_state.rs         engine/hexen2/r_alias.c
+	engine/rust/src/snd_types.rs            engine/h2shared/q_sound.h
+	engine/rust/src/snd_mix.rs              engine/h2shared/snd_mix.c
+	engine/rust/src/snd_playback.rs         engine/h2shared/snd_dma.c
+	engine/rust/src/snd_playback.rs         engine/h2shared/snd_sys.h
+	engine/rust/src/snd_playback/music.rs   engine/h2shared/bgmusic.c
+	engine/rust/src/platform_input.rs       engine/rust/platform_input/tests/original.c
+	engine/rust/src/platform_input/motion.rs engine/rust/platform_input/tests/original.c
+	engine/rust/src/platform_input/devices.rs engine/rust/platform_input/tests/original.c
+	engine/rust/src/platform_window.rs      engine/h2shared/gl_vidsdl.c
+	engine/rust/src/net_win_h2.rs           engine/hexen2/net_wins.c
+	engine/rust/src/net_bsd_h2.rs           engine/hexen2/net_win.c
+	engine/rust/src/sys_win.rs              engine/hexen2/sys_win.c
+	engine/rust/src/sys_win.rs              engine/hexen2/server/sys_win.c
+	engine/rust/src/sys_win.rs              engine/hexenworld/server/sys_win.c
 	engine/rust/src/host_tick.rs         engine/hexen2/host.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c

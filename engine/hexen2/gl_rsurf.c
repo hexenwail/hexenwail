@@ -21,6 +21,7 @@
  */
 
 #include "quakedef.h"
+#include "render_vis.h"
 #include "bsp_liquid.h"
 #include "bmodel_vbo.h"
 #include "gl_sky.h"
@@ -1230,15 +1231,7 @@ brush_render_state_t R_BrushEntityRenderState (const entity_t *e,
 	input.drawflag_translucent = (e->drawflags & DRF_TRANSLUCENT) != 0;
 	input.surface_kind = surface_kind;
 
-	return R_ClassifyBrushRenderState(&input);
-}
-
-static float R_BrushFenceThreshold (const brush_render_state_t *state)
-{
-	/* sworld_frag compares after tex.a has been multiplied by entity alpha.
-	 * Scale the cutoff by the same factor so it continues testing tex.a at
-	 * 0.666 instead of discarding an otherwise solid, translucent fence. */
-	return 0.666f * state->alpha;
+	return h2_rs_brush (&input);
 }
 
 void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
@@ -1249,26 +1242,12 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 	float		intensity, alpha_val;
 	qboolean	entity_translucent;
 	brush_render_state_t render_state;
-	brush_surface_kind_t surface_kind;
-	float default_alpha;
+	const int turb = fa->flags & SURF_DRAWTURB;
+	const brush_draw_t plan = h2_rs_brush_draw (e->alpha, e->drawflags,
+		turb, fa->flags & SURF_DRAWFENCE, turb ? R_LiquidAlpha (fa->texinfo->texture) : 1.0f,
+		r_brush_alpha.value, r_wateralpha.value, OIT_InPass (), r_alphatocoverage.integer);
 
-	if (fa->flags & SURF_DRAWTURB)
-	{
-		surface_kind = BRUSH_SURFACE_LIQUID;
-		default_alpha = R_LiquidAlpha(fa->texinfo->texture);
-	}
-	else if (fa->flags & SURF_DRAWFENCE)
-	{
-		surface_kind = BRUSH_SURFACE_CUTOUT;
-		default_alpha = 1.0f;
-	}
-	else
-	{
-		surface_kind = BRUSH_SURFACE_REGULAR;
-		default_alpha = (e->drawflags & DRF_TRANSLUCENT) ?
-			R_TranslucentAlpha(r_brush_alpha.value) : 1.0f;
-	}
-	render_state = R_BrushEntityRenderState(e, surface_kind, default_alpha);
+	render_state = plan.state;
 	if (!render_state.visible)
 		return;
 
@@ -1288,7 +1267,7 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 		 * (e.g. world lava in the R_DrawWaterSurfaces pass behind a
 		 * func_illusionary).  uhexen2-t4kt.  Blend func gated for OIT
 		 * pass. */
-		if (!OIT_InPass())
+		if (plan.blend_func)
 			R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		R_SetDepthMask (false);
 	}
@@ -1325,7 +1304,7 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 		 * the bottom of this function is bypassed by this early return
 		 * and a leaked DepthMask=0 / BLEND-on would corrupt the next
 		 * draw call.  uhexen2-j001.  Gated for OIT pass. */
-		if (entity_translucent && !OIT_InPass())
+		if (entity_translucent && plan.restore)
 		{
 			R_SetDepthMask (true);
 			R_SetBlend (false);
@@ -1348,29 +1327,13 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 
 	if (fa->flags & SURF_DRAWTURB)
 	{	// warp texture — apply per-liquid alpha + light tinting
-		float turb_alpha = render_state.alpha;
-		qboolean turb_blend = render_state.translucent;
-		/* The classifier combines the liquid material with any entity
-		 * fade. DRF_TRANSLUCENT alone must not dim opaque lava. */
-		if (turb_blend)
+		/* The prelude already set up translucent draws. An opaque lava
+		 * face must still occlude geometry on a DRF_TRANSLUCENT entity. */
+		if (plan.opaque)
 		{
-			R_SetBlend (true);
-			if (!OIT_InPass())
-				R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-			R_SetDepthMask (false);
-		}
-		else if (!OIT_InPass())
-		{
-			/* Opaque turb (default lava) writes depth normally even
-			 * on a DRF_TRANSLUCENT brush — the prelude set DepthMask
-			 * to 0 assuming a translucent surface, but the per-liquid
-			 * alpha override means this surface is actually opaque
-			 * and must occlude geometry behind it.  uhexen2-j001.
-			 * Gated for OIT pass. */
 			R_SetBlend (false);
 			R_SetDepthMask (true);
 		}
-		alpha_val = turb_alpha;
 		/* Self-emissive turb textures (lava, teleporters, custom mod
 		 * liquids) ignore the surrounding lightmap — they are their
 		 * own light source.  Without this a func_illusionary lava
@@ -1442,12 +1405,7 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 				GL_ImmColor4f(intensity, intensity, intensity, alpha_val);
 		}
 		EmitWaterPolys (fa);
-		/* Restore default state on every return path — the cleanup at
-		 * the bottom of this function is bypassed by this early return,
-		 * so any DepthMask=0 / BLEND-on left by the prelude or the
-		 * turb_blend branch above would leak into the next draw.
-		 * uhexen2-j001.  Gated for OIT pass. */
-		if (!OIT_InPass())
+		if (plan.restore)
 		{
 			R_SetDepthMask (true);
 			R_SetBlend (false);
@@ -1461,16 +1419,14 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 		 * but an explicit entity alpha must still modulate the surviving
 		 * pixels.  Keep blending/no-depth-write in that case.  uhexen2-t4kt.
 		 * Gated for OIT pass. */
-		if (!OIT_InPass() && !render_state.translucent)
+		if (plan.opaque)
 		{
 			R_SetBlend (false);
 			R_SetDepthMask (true);
 		}
-		GL_SetAlphaThreshold(R_BrushFenceThreshold(&render_state));
-		/* Alpha-to-coverage plus alpha blending attenuates explicit entity
-		 * alpha twice.  Keep A2C for opaque cutouts only. */
-		if (r_alphatocoverage.integer)
-			R_SetAlphaToCoverage(!render_state.has_explicit_alpha);
+		GL_SetAlphaThreshold (plan.threshold);
+		if (plan.coverage >= 0)
+			R_SetAlphaToCoverage (plan.coverage);
 	}
 
 	/* MLS_ABSLIGHT skip restored from pre-90265f406. Brush entities with
@@ -1535,20 +1491,16 @@ dynamic:
 		R_BuildLightMap (fa, base, BLOCK_WIDTH*lightmap_bytes);
 	}
 
-	if (entity_translucent)
+	if (plan.restore)
 	{
-		/* gated for OIT pass */
-		if (!OIT_InPass())
-		{
-			R_SetDepthMask (true);
-			R_SetBlend (false);
-		}
+		R_SetDepthMask (true);
+		R_SetBlend (false);
 	}
 
 	if (fa->flags & SURF_DRAWFENCE)
 	{
 		GL_SetAlphaThreshold(0.01f);
-		if (r_alphatocoverage.integer)
+		if (plan.coverage >= 0)
 			R_SetAlphaToCoverage (false);
 	}
 }
@@ -1620,17 +1572,18 @@ void R_RenderBrushPolyMTex (entity_t *e, msurface_t *fa, qboolean override)
 
 	if (fa->flags & SURF_DRAWTURB)
 	{
-		float turb_alpha = R_LiquidAlpha(fa->texinfo->texture);
-		if (turb_alpha < 1.0f && alpha_val >= 1.0f)
+		const brush_draw_t plan = h2_rs_brush_draw (ENTALPHA_DEFAULT, 0, true, false,
+			R_LiquidAlpha (fa->texinfo->texture), 0, 0, OIT_InPass (), false);
+		if (plan.state.translucent)
 		{
 			R_SetBlend (true);
-			if (!OIT_InPass())
+			if (plan.blend_func)
 				R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 			R_SetDepthMask (false);
 		}
-		GL_ImmColor4f(1.0f, 1.0f, 1.0f, turb_alpha < 1.0f ? turb_alpha : alpha_val);
+		GL_ImmColor4f(1.0f, 1.0f, 1.0f, plan.state.translucent ? plan.state.alpha : alpha_val);
 		EmitWaterPolys (fa);
-		if (turb_alpha < 1.0f && !OIT_InPass())
+		if (plan.state.translucent && plan.restore)
 		{
 			/* See R_RenderBrushPoly's matching cleanup. */
 			R_SetDepthMask (true);
@@ -1742,28 +1695,9 @@ static float R_LiquidAlpha (const texture_t *t)
  * is enabled; r_brush_alpha -1 follows the water slider here too. */
 static float R_ForcedLiquidAlpha (const texture_t *t)
 {
-	float a = r_wateralpha.value;
-
-	if (!r_force_liquid_transparency.integer || a >= 1.0f || !r_viewleaf->compressed_vis)
-		return 1.0f;
-	switch (t->content_class)
-	{
-	case CONTENTS_WATER:
-		if (t->translucent_turb)
-			return 1.0f;
-		break;
-	case CONTENTS_LAVA:
-		if (r_lavaalpha.value > 0)
-			return 1.0f;
-		break;
-	case CONTENTS_SLIME:
-		if (r_slimealpha.value > 0)
-			return 1.0f;
-		break;
-	default:
-		return 1.0f;
-	}
-	return R_TranslucentAlpha(r_brush_alpha.value) > 0 ? 0.4f + 0.6f * a : a;
+	return h2_rs_forced_liquid (t->content_class, t->translucent_turb,
+		r_force_liquid_transparency.integer, r_viewleaf && r_viewleaf->compressed_vis,
+		r_wateralpha.value, r_lavaalpha.value, r_slimealpha.value, r_brush_alpha.value);
 }
 
 /* Test this boundary, not just whether some water elsewhere on the map
@@ -1943,7 +1877,8 @@ void R_DrawWaterSurfaces (int phase)
 	for (i = 0; i < cl.worldmodel->numtextures; i++)
 	{
 		float		a;
-		qboolean	is_opaque;
+		qboolean	forced;
+		water_pass_t	pass;
 
 		t = cl.worldmodel->textures[i];
 		if (!t)
@@ -1959,19 +1894,18 @@ void R_DrawWaterSurfaces (int phase)
 			Mod_UploadPendingTexture (t);
 
 		a = R_LiquidAlpha(t);
-		if (a >= 1.0f)
-		{
+		forced = a >= 1.0f;
+		if (forced)
 			a = R_ForcedLiquidAlpha (t);
-			if (a < 1.0f && phase != WATER_PHASE_TRANSLUCENT)
-			{
-				R_DrawBlockedLiquids (t);
-				s = t->texturechain;
-				if (!s)
-					continue;
-			}
+		pass = h2_rs_water_pass (a, forced, phase, OIT_InPass ());
+		if (pass.blocked)
+		{
+			R_DrawBlockedLiquids (t);
+			s = t->texturechain;
+			if (!s)
+				continue;
 		}
-		is_opaque = (a >= 1.0f);
-		if (!is_opaque && phase != WATER_PHASE_TRANSLUCENT && R_WaterReflect_RefractReady ())
+		if (pass.refract && R_WaterReflect_RefractReady ())
 		{
 			R_DrawRefractingLiquids (t, a);
 			s = t->texturechain;
@@ -1983,19 +1917,17 @@ void R_DrawWaterSurfaces (int phase)
 		 * (writes depth, no blend, scene FBO).  Translucent liquids
 		 * draw INSIDE the OIT pass.  WATER_PHASE_ALL keeps the legacy
 		 * "do both" behavior for the mirror code path. */
-		if (phase == WATER_PHASE_OPAQUE && !is_opaque)
-			continue;
-		if (phase == WATER_PHASE_TRANSLUCENT && is_opaque)
+		if (!pass.draw)
 			continue;
 
-		if (is_opaque)
+		if (pass.opaque)
 			R_OpaqueWaterState ();
 		else
 		{
 			/* translucent liquid: draw with blend, no depth write.
 			 * Blend func gated for OIT pass. */
 			R_SetBlend (true);
-			if (!OIT_InPass())
+			if (pass.blend_func)
 				R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 			R_SetDepthMask (false);
 			/* Said rather than inherited.  The blend stage needs the
@@ -2205,16 +2137,16 @@ void R_DrawBrushModelSpecialOnly (entity_t *e)
  * changed or a dlight touched it.  Exposed for the brush-instance
  * collector in gl_rmain.c which walks surfaces directly without going
  * through DrawTextureChains' normal path. */
-void R_LightmapRebuildIfDirty (msurface_t *surf)
+static int R_TryLightmapRebuild (msurface_t *surf)
 {
 	int maps;
 	qboolean style_changed = false;
 	if (!surf || !surf->polys)
-		return;
+		return 1;
 	/* Tiled (sky/turb) surfaces have no lightmap and carry placeholder
 	 * extents — skip the rebuild + dirty-rect entirely.  See R_BuildLightMap. */
 	if (surf->flags & SURF_DRAWTILED)
-		return;
+		return 1;
 	for (maps = 0; !lm_gpu_styles && maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++)
 	{
 		if (d_lightstylevalue[surf->styles[maps]] != surf->cached_light[maps])
@@ -2224,17 +2156,26 @@ void R_LightmapRebuildIfDirty (msurface_t *surf)
 		}
 	}
 	if (!(style_changed || surf->dlightframe == r_framecount || surf->cached_dlight))
-		return;
+		return 1;
 	{
 		byte *base = lightmaps +
 		    surf->lightmaptexturenum * lightmap_bytes * BLOCK_WIDTH * BLOCK_HEIGHT;
 		base += surf->light_t * BLOCK_WIDTH * lightmap_bytes
 		    + surf->light_s * lightmap_bytes;
+		if (gl_lightmap_format != GL_RGBA)
+			return 0;
 		R_BuildLightMap (surf, base, BLOCK_WIDTH * lightmap_bytes);
 		LM_ExpandDirtyRect (surf->lightmaptexturenum,
 		    surf->light_s, surf->light_t,
 		    SURF_LMWIDTH (surf), SURF_LMHEIGHT (surf));
 	}
+	return 1;
+}
+
+void R_LightmapRebuildIfDirty (msurface_t *surf)
+{
+	if (!R_TryLightmapRebuild (surf))
+		Sys_Error ("Bad lightmap format");
 }
 
 void R_BeginBrushBatch (void)
@@ -2492,11 +2433,13 @@ static void R_EmitSkyStencilRuns (skyrun_t *runs, int n_runs, qboolean *bound)
 		runs[i2+1] = key;
 	}
 
+	/* The scene dispatcher does not promise a program on entry. Bind at
+	 * the draw site; the state cache elides the bind on overflow batches. */
+	R_UseProgram (gl_shader_flat.program);
 	if (!*bound)
 	{
 		float mvp[16];
 		R_BindVertexArray(sky_stencil_vao);
-		R_UseProgram (gl_shader_flat.program);
 		GL_GetMVP(mvp);
 		/* sflat's u_mvp is a member of the shared VertParams block, so
 		 * there is no loose location to write and glGetUniformLocation
@@ -3341,9 +3284,7 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 	 * fence / underwater / translucent) fall through to the legacy
 	 * per-surface R_RenderBrushPoly path which handles them. */
 	if (world_vao && lm_atlas_enabled && lm_atlas_texture && world_ibo &&
-	    !Translucent && !render_state.translucent &&
-	    (e->drawflags & MLS_MASKIN) == MLS_NONE &&
-	    !(e->model->flags & EF_TRANSPARENT))
+	    h2_rs_batch_brush (&render_state, e->drawflags, e->model->flags, Translucent))
 	{
 		#define MAX_BMODEL_BATCH 4096
 		static msurface_t *batch_surfs[MAX_BMODEL_BATCH];
@@ -3613,114 +3554,18 @@ WORLD MODEL
 =============================================================
 */
 
-/*
-================
-R_RecursiveWorldNode
-================
-*/
-static void R_RecursiveWorldNode (mnode_t *node)
+static void R_WalkWorld (void)
 {
-	int		c, side;
-	mplane_t	*plane;
-	msurface_t	*surf, **mark;
-	mleaf_t		*pleaf;
-	double		dot;
-
-	if (node->contents == CONTENTS_SOLID)
-		return;
-
-	if (node->visframe != r_visframecount)
-		return;
-	if (R_CullBox (node->minmaxs, node->minmaxs+3))
-		return;
-
-	if (R_BeyondFarClip (node->minmaxs, r_origin, r_farclip.value * r_farclip.value))
-		return;
-
-	if (node->contents < 0)
+	const vis_world_t world = VIS_WORLD (cl.worldmodel, r_farclip.value);
+	const vis_gl_t gl = VIS_GL (cl.worldmodel, R_TryLightmapRebuild);
+	int bad;
+	switch (RenderVis_WalkGL (&world, cl.worldmodel->nodes, frustum, &gl, &bad))
 	{
-		pleaf = (mleaf_t *)node;
-		mark = pleaf->firstmarksurface;
-		c = pleaf->nummarksurfaces;
-		/* r_oldskyleaf 0 (default, and upstream's) skips the surfaces of
-		 * a CONTENTS_SKY leaf.  Those faces bound the sky volume, which
-		 * the player cannot stand inside, and every one of them that is
-		 * visible from playable space is also referenced by the leaf on
-		 * the other side of it -- so this drops work, not geometry.  1
-		 * restores the pre-FitzQuake behaviour for a map that turns out
-		 * to depend on it.  uhexen2-a5nn.11.
-		 * The compute path applies the same rule to its leaf mask. */
-		if (pleaf->contents == CONTENTS_SKY && !r_oldskyleaf.integer)
-			c = 0;
-		if (c)
-		{
-			do
-			{
-				(*mark)->visframe = r_framecount;
-				mark++;
-			} while (--c);
-		}
-		if (pleaf->efrags)
-			R_StoreEfrags (&pleaf->efrags);
-		return;
+	case VIS_BAD_ENTITY:
+		Sys_Error ("R_StoreEfrags: Bad entity type %d\n", bad);
+	case VIS_BAD_LIGHTMAP:
+		Sys_Error ("Bad lightmap format");
 	}
-
-	plane = node->plane;
-	switch (plane->type)
-	{
-	case PLANE_X: dot = modelorg[0] - plane->dist; break;
-	case PLANE_Y: dot = modelorg[1] - plane->dist; break;
-	case PLANE_Z: dot = modelorg[2] - plane->dist; break;
-	default: dot = DotProduct(modelorg, plane->normal) - plane->dist; break;
-	}
-	side = (dot >= 0) ? 0 : 1;
-
-	R_RecursiveWorldNode (node->children[side]);
-
-	c = node->numsurfaces;
-	if (c)
-	{
-		surf = cl.worldmodel->surfaces + node->firstsurface;
-		if (dot < 0 -BACKFACE_EPSILON)
-			side = SURF_PLANEBACK;
-		else if (dot > BACKFACE_EPSILON)
-			side = 0;
-
-		for ( ; c ; c--, surf++)
-		{
-			if (surf->visframe != r_framecount)
-				continue;
-			/* Skip the BSP-side backface cull for SURF_DRAWTURB
-			 * (water / lava / slime / teleporter) and SURF_UNDERWATER —
-			 * these are always added to the texturechain regardless of
-			 * which side the camera is on.  Bare `dot < 0` flips sign
-			 * frame-to-frame when the camera is co-planar with the
-			 * surface (player standing at lava waterline / head-bob),
-			 * which used to drop the entire liquid chain for one frame
-			 * and showed straight through to the lake bottom.
-			 * uhexen2-w01k. */
-			if (!(surf->flags & (SURF_UNDERWATER | SURF_DRAWTURB)) &&
-			    ((dot < 0) ^ !!(surf->flags & SURF_PLANEBACK)))
-				continue;
-			/* uhexen2-iihz: pre-rebuild here, BEFORE R_UpdateLightmaps
-			 * at the top of R_DrawWorld flushes dirty rects.  Without
-			 * this, dlight rebuilds happened during DrawTextureChains
-			 * AFTER R_DispatchWorldCull / R_DrawWorldCulled already drew
-			 * with stale atlas pixels — so the just-expired lightning
-			 * dlight was visible for one extra frame, and gl_overbright's
-			 * shader *2 amplified the latched-in clamp into a sticky
-			 * bright patch.  The gate is cheap and only does work when
-			 * the surf is dlight-dirty or had a lightstyle change. */
-			R_LightmapRebuildIfDirty (surf);
-			if (!mirror || surf->texinfo->texture != cl.worldmodel->textures[mirrortexturenum])
-			{
-				surf->texturechain = surf->texinfo->texture->texturechain;
-				surf->texinfo->texture->texturechain = surf;
-			}
-		}
-	}
-
-	R_RecursiveWorldNode (node->children[!side]);
 }
 
 /* ------------------------------------------------------------------ */
@@ -4116,7 +3961,7 @@ void R_DrawWorld (void)
 	/* Always run CPU BSP walk — needed for sky polys, water surfaces,
 	 * lightmap updates, and entity efrags regardless of GPU culling */
 	DW_BEGIN();
-	R_RecursiveWorldNode (cl.worldmodel->nodes);
+	R_WalkWorld ();
 	DW_END(rprof_cpu_bsp);
 
 	/* Upload any dirty lightmap rects BEFORE drawing — the GPU cull path
@@ -4131,40 +3976,10 @@ void R_DrawWorld (void)
 
 	DW_BEGIN();
 #ifndef USE_GLES
-	/* The cull path is atlas-only: it draws from world_vao, whose lightmap
-	 * UVs R_BuildWorldVBO bakes into atlas space only when the atlas is on,
-	 * and R_DrawWorldCulled binds lm_atlas_texture as the shader's lightmap
-	 * sampler unconditionally.  With the atlas off that is texture 0 — an
-	 * incomplete texture, which samples black — against page-local UVs, so
-	 * every surface it emits renders unlit.  Every other world-VBO consumer
-	 * already tests this pair (gl_rsurf.c:1963, :2636); this one did not.
-	 *
-	 * Skipping it costs only the optimisation.  DrawTextureChains draws the
-	 * full world either way — deliberately, since the compute filter skips
-	 * DRAWTILED/DRAWBLACK/FENCE/UNDERWATER and anything absent from a BSP
-	 * marksurf list — and falls through to the per-surface path that binds
-	 * per-page lightmaps and wants exactly the page-local UVs it has.
-	 * uhexen2-qt7s.
-	 *
-	 * The mirror's surfaces are not in the compute filter's set at all
-	 * (R_BuildWorldCull marks them skipped), so the view keeps the cull on
-	 * a mirror map; it used to be off there for every frame (#340 P3d,
-	 * #517).  Off for the reflected view (`mirror' is set from the view's
-	 * chain pass until R_RenderView's next frame): R_DrawWorldCulled keeps
-	 * the MVP it drew with for the next frame's Hi-Z reprojection against
-	 * the pyramid of the view's depth, and the reflected one would be
-	 * kept instead.  And off on a mirror map at gl_cull 0 while mirrors
-	 * are on: cull_mark_comp keeps back faces and leaves them to the
-	 * rasterizer's cull, so with none they draw -- the chain pass never
-	 * does -- and through the hole the mirror leaves in the view's depth
-	 * the back of the wall covered the reflection
-	 * (tools/sweep-mirror-gpu.steps 04-wall-nocull).  Off for the planar
-	 * water reflection (#30) for the first reason. */
-	gpu_cull_active = R_WorldCullAvailable() && r_gpucull.integer &&
-			  lm_atlas_enabled && lm_atlas_texture &&
-			  r_drawworld.integer && !mirror && !r_waterpass &&
-			  !(mirrortexturenum >= 0 && r_mirroralpha.value != 1.0 &&
-			    !gl_cull.integer);
+	const int pass = RenderVis_WorldPass (R_WorldCullAvailable (), r_gpucull.integer,
+		lm_atlas_enabled, lm_atlas_texture, r_drawworld.integer, mirror, r_waterpass,
+		mirrortexturenum, r_mirroralpha.value, gl_cull.integer);
+	gpu_cull_active = pass == VIS_DISPATCH;
 	if (gpu_cull_active)
 	{
 		/* GPU compute culling draws solid world surfaces.
@@ -4172,14 +3987,14 @@ void R_DrawWorld (void)
 		R_DispatchWorldCull();
 		R_DrawWorldCulled();
 	}
-	else if (!mirror && !r_waterpass)
+	else if (pass == VIS_FORGET)
 		R_HiZ_ForgetView ();
 #else
 	gpu_cull_active = false;
 #endif
 	DW_END(rprof_cpu_gpucull);
 
-	/* r_drawworld gates the DRAW, not the walk.  R_RecursiveWorldNode above
+	/* r_drawworld gates the DRAW, not the walk.  R_WalkWorld above
 	 * is what stores efrags, and efrags are what decide which entities are
 	 * visible -- skipping it would take the entities away with the world and
 	 * leave an empty screen, which is the opposite of what a "hide the world

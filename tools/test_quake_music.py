@@ -10,9 +10,8 @@ nothing.  This pins, without game data:
   - Worldspawn "sounds" handling is exercised by the H2 and HexenWorld
     differential in scripts/check-rust-pr-persist.sh (including the Quake
     map, non-world and non-Quake map cases).
-  - BGM_PlayTrack: a Quake map in a Quake mode takes BGM_PlayQuakeTrack,
-    before Hexen II's remaps, campaign folders and music packs, and asks for
-    quake/music/trackNN.<ext>, never data1's music/trackNN of Hexen II;
+  - The playback differential drives Quake maps through real disc selection
+    and file search, including remaps, mode gating and decoder failure;
   - quakefs.rs: that private name is resolved only with a Quake PAK mounted,
     never for a paks-only lookup, in the Quake mode's gamedir (userdir, then
     install) and then the mounted PAK's own folder;
@@ -31,7 +30,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
-    "bgm": ROOT / "engine/h2shared/bgmusic.c",
     "rs": ROOT / "engine/rust/src/quakefs.rs",
 }
 
@@ -87,24 +85,7 @@ def run_leaf(rs, td):
 
 
 def check_sources(s):
-    bgm, rs = s["bgm"], s["rs"]
-    track = function(bgm, "static qboolean BGM_PlayTrack (byte track, qboolean looping, qboolean allow_disc, qboolean pack_only)")
-    if not track:
-        return "BGM_PlayTrack not found"
-    gate = ("\tif (cl.worldmodel && cl.worldmodel->path_id == 0 && FS_QuakeMode () != FS_QUAKE_NONE)\n"
-            "\t\treturn BGM_PlayQuakeTrack (track, looping, allow_disc);\n")
-    if gate not in track:
-        return "BGM_PlayTrack: a Quake map in a Quake mode must take BGM_PlayQuakeTrack"
-    if track.index(gate) > track.index("bgm_remap_names[track]"):
-        return "BGM_PlayTrack: Quake's track comes before Hexen II's remaps"
-    quake = function(bgm, "static qboolean BGM_PlayQuakeTrack (byte track, qboolean looping, qboolean allow_disc)")
-    if not quake:
-        return "BGM_PlayQuakeTrack not found"
-    if '"quake/music/track%02d.%s"' not in quake or '"%s/track%02d' in quake:
-        return "BGM_PlayQuakeTrack must ask for the private quake/music name only"
-    if "if (allow_disc && CDAudio_Play(track, looping) == 0)" not in quake:
-        return "BGM_PlayQuakeTrack: CD ONLY tries the disc first"
-
+    rs = s["rs"]
     internal = function(rs, "unsafe fn fs_open_file_internal(")
     if not internal or ("if paks_only == 0 && FS_QUAKE_MODE != FS_QUAKE_NONE {\n"
                         "        let found = fs_quake_music_open(filename, file, path_id);") not in internal:
@@ -129,9 +110,6 @@ def check(s, td):
 
 
 MUTANTS = [
-    ("bgm", "\tif (cl.worldmodel && cl.worldmodel->path_id == 0 && FS_QuakeMode () != FS_QUAKE_NONE)\n",
-     "\tif (cl.worldmodel && FS_QuakeMode () != FS_QUAKE_NONE)\n"),
-    ("bgm", '"quake/music/track%02d.%s"', '"music/track%02d.%s"'),
     ("rs", "if paks_only == 0 && FS_QUAKE_MODE != FS_QUAKE_NONE {", "if FS_QUAKE_MODE != FS_QUAKE_NONE {"),
     ("rs", "!= FS_QUAKE_NONE;\n    let dirs", "== FS_QUAKE_NONE;\n    let dirs"),
     ("rs", "if leaf[0] == b'.' || leaf.iter().any(|&c| c == b'/' ||", "if leaf.iter().any(|&c| c == b'/' ||"),
@@ -141,6 +119,7 @@ MUTANTS = [
 
 
 def main():
+    subprocess.run(["bash", ROOT / "scripts/check-rust-snd-playback.sh"], check=True)
     srcs = {k: p.read_text() for k, p in FILES.items()}
     with tempfile.TemporaryDirectory() as td:
         err = check(srcs, td)

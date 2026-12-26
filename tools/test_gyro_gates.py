@@ -7,7 +7,7 @@ response, not just the individual scale factors.
 """
 from pathlib import Path
 import math
-import os
+from input_harness import compile_input
 import shutil
 import subprocess
 import sys
@@ -23,51 +23,15 @@ def check():
         errors.append("no C compiler on PATH to build the SCR_ZoomFovScale harness")
     else:
         harness = r"""
-#include <assert.h>
-#include "sdl_inc.h"
-#include "cl_input.c"
-#define __EMSCRIPTEN__
-#include "in_sdl.c"
-#include "scr_zoom.inc"
-
-client_state_t cl;
-client_static_t cls;
-double host_frametime;
-viddef_t vid;
-cvar_t scr_fov, sensitivity, lookstrafe, freelook;
-cvar_t m_yaw, m_pitch, m_side, m_forward;
-
-static keydest_t dest = key_game;
-static int menu_key;
-static Sint16 axes[SDL_GAMEPAD_AXIS_COUNT];
-static Sint16 raw_samples[6];
-static float gyro_x;
-struct SDL_Gamepad { int id; };
-static SDL_Gamepad pad;
-
-Sint16 SDL_GetJoystickAxis (SDL_Joystick *stick, int axis)
+#define REAL_CLIENT
+#include "input_fixture.h"
+enum { JOY_FORWARD = 1, JOY_PITCH, JOY_SIDE, JOY_YAW };
+#define gyro_x gyro_data[0]
+static void mouse_delta (usercmd_t *cmd, int x, int y)
 {
-	assert(axis >= 0 && axis < 6);
-	return raw_samples[axis];
+	dx = x; dy = y;
+	IN_Move (cmd);
 }
-Sint16 SDL_GetGamepadAxis (SDL_Gamepad *gp, SDL_GamepadAxis axis)
-{
-	return axes[axis];
-}
-bool SDL_GetGamepadSensorData (SDL_Gamepad *gp, SDL_SensorType type, float *data, int n)
-{
-	assert(type == SDL_SENSOR_GYRO && n == 3);
-	data[0] = gyro_x;
-	data[1] = data[2] = 0;
-	return true;
-}
-void Key_Event (int key, qboolean down) { if (down) menu_key = key; }
-keydest_t Key_GetDest (void) { return dest; }
-qboolean Key_IsGameKey (void) { return dest == key_game; }
-void V_StopPitchDrift (void) { cl.nodrift = true; }
-float anglemod (float yaw) { return yaw; }
-void Cvar_SetValueQuick (cvar_t *v, float value) { v->value = value; }
-void CON_Printf (unsigned flags, const char *fmt, ...) { abort(); }
 
 static void limits (int direction, float expected)
 {
@@ -89,24 +53,24 @@ static void limits (int direction, float expected)
 
 	cl.viewangles[PITCH] = 0;
 	freelook.integer = 1;
-	IN_MouseMove (&cmd, 0, direction * 100);
+	mouse_delta (&cmd, 0, direction * 100);
 	assert(cl.viewangles[PITCH] == expected);
 
 	cl.viewangles[PITCH] = 0;
 	freelook.integer = 0;
 	Hexenwail_TouchLook (0, direction * 400);
-	IN_TouchLook ();
+	move ();
 	assert(cl.viewangles[PITCH] == expected);
 
 	cl.viewangles[PITCH] = 0;
 	axes[SDL_GAMEPAD_AXIS_RIGHTY] = direction * 32767;
-	IN_GPMove ();
+	move ();
 	assert(cl.viewangles[PITCH] == expected);
 	axes[SDL_GAMEPAD_AXIS_RIGHTY] = 0;
 
 	cl.viewangles[PITCH] = 0;
 	gyro_x = direction * 18;
-	IN_GPMove ();
+	move ();
 	assert(cl.viewangles[PITCH] == expected);
 	gyro_x = 0;
 }
@@ -116,7 +80,7 @@ static void mouse (double seconds, float expected_scale)
 	usercmd_t cmd = {0};
 	host_frametime = seconds;
 	cl.viewangles[YAW] = cl.viewangles[PITCH] = 0;
-	IN_MouseMove (&cmd, 6, -8);
+	mouse_delta (&cmd, 6, -8);
 	assert(fabsf(cl.viewangles[YAW] + 6 * expected_scale) < 0.0001f);
 	assert(fabsf(cl.viewangles[PITCH] + 8 * expected_scale) < 0.0001f);
 }
@@ -124,8 +88,9 @@ static void mouse (double seconds, float expected_scale)
 static void inputs (void)
 {
 	usercmd_t cmd = {0};
-	gp_active = &pad;
-	gp_has_gyro = true;
+	_enable_mouse.integer = 1;
+	start_pad ();
+	m_filter.integer = 0;
 	gyro_enable.integer = joy_always_active.integer = 1;
 	scr_fov.value = 90;
 	scr_zoomfov.value = 30;
@@ -151,9 +116,10 @@ static void inputs (void)
 	axes[SDL_GAMEPAD_AXIS_LEFTY] = -32767;
 	axes[SDL_GAMEPAD_AXIS_RIGHTY] = 32767;
 	gyro_x = 18;
-	IN_GPMove ();
+	move ();
 	assert(menu_key == K_UPARROW && cl.viewangles[PITCH] == 60);
 	dest = key_game;
+	Cvar_SetQuick (&joy_device, "-1");
 
 	/* Length 10: at 50ms speed is 1; at 25ms it's 2. */
 	cl_minpitch.value = -70;
@@ -203,15 +169,14 @@ static void inputs (void)
 	/* Raw length is still 10 even as filtering averages (6,-8) with
 	 * (-6,0). With acceleration off, preserve both integer truncations. */
 	m_filter.integer = 1;
-	old_mouse_x = -6;
-	old_mouse_y = 0;
+	mouse_delta (&cmd, -6, 0);
 	cl.viewangles[YAW] = cl.viewangles[PITCH] = 0;
-	IN_MouseMove (&cmd, 6, -8);
+	mouse_delta (&cmd, 6, -8);
 	assert(cl.viewangles[YAW] == 0 && cl.viewangles[PITCH] == -12);
 	sensitivity.value = 1.5f;
 	m_accel.value = 0;
 	cl.viewangles[PITCH] = 0;
-	IN_MouseMove (&cmd, 1, -3);
+	mouse_delta (&cmd, 1, -3);
 	assert(cl.viewangles[YAW] == -4 && cl.viewangles[PITCH] == -7);
 
 	/* With +strafe held the same gain drives movement, not the view. */
@@ -220,7 +185,7 @@ static void inputs (void)
 	sensitivity.value = 2;
 	in_strafe.state = 1;
 	m_side.value = m_forward.value = 1;
-	IN_MouseMove (&cmd, 6, -8);
+	mouse_delta (&cmd, 6, -8);
 	assert(cmd.sidemove == 18 && cmd.forwardmove == 24);
 	assert(cl.viewangles[YAW] == -4 && cl.viewangles[PITCH] == -7);
 }
@@ -230,7 +195,9 @@ static void joystick_inputs (void)
 	usercmd_t keyboard;
 	const int mapping[] = {4, 1, 2, 3, 1, 4};
 
-	raw_axes = 6;
+	sticks[0] = 21;
+	num_sticks = 1;
+	Cvar_SetQuick (&joystick, "1");
 	host_frametime = 0.125;
 	cl_yawspeed.value = cl_pitchspeed.value = 160;
 	cl.viewangles[YAW] = cl.viewangles[PITCH] = 0;
@@ -247,13 +214,13 @@ static void joystick_inputs (void)
 	in_forward.state = 1;
 	raw_samples[0] = -8192;
 	raw_samples[1] = -16384;
-	IN_JoystickMove ();
+	move ();
 	CL_BaseMove (&keyboard);
 	assert(keyboard.forwardmove == 200 && cl.analogmove.forwardmove == 100);
 	assert(cl.viewangles[YAW] == 0);
 	in_strafe.state = freelook.integer = 1;
 	raw_samples[0] = 16384;
-	IN_JoystickMove ();
+	move ();
 	assert(cl.analogmove.sidemove == 112.5f && cl.viewangles[PITCH] == -10);
 
 	/* Sum all six axes on top of this frame's mapped pad sample. */
@@ -270,7 +237,7 @@ static void joystick_inputs (void)
 	raw_samples[4] = -16384;
 	raw_samples[5] = 16384;
 	joy_control[JOY_SIDE - 1].sensitivity.value = 2;
-	IN_JoystickMove ();
+	move ();
 	assert(cl.analogmove.forwardmove == 225 && cl.analogmove.sidemove == -235);
 	assert(cl.viewangles[YAW] == -20 && cl.viewangles[PITCH] == 10);
 
@@ -281,15 +248,19 @@ static void joystick_inputs (void)
 	joy_control[JOY_FORWARD - 1].threshold.value = 0.5f;
 	joy_control[JOY_YAW - 1].threshold.value = 0.75f;
 	freelook.integer = 0;
-	IN_JoystickMove ();
+	move ();
 	assert(cl.analogmove.forwardmove == 225 && cl.analogmove.sidemove == -235);
 	assert(cl.viewangles[YAW] == -20 && cl.viewangles[PITCH] == 10);
 	joyadvaxis[2].integer = 18;
 	joyadvaxis[5].integer = 20;
-	raw_relative[2] = raw_relative[5] = 0.5f;
+	joy_control[JOY_YAW - 1].threshold.value = 0.25f;
+	for (int i = 2; i <= 5; i += 3)
+		queue ((SDL_Event){.jaxis = {.type = SDL_EVENT_JOYSTICK_AXIS_MOTION,
+		        .which = 21, .axis = i, .value = 16384}});
+	IN_SendKeyEvents ();
 	freelook.integer = 1;
 	cl_maxpitch.value = 42;
-	IN_JoystickMove ();
+	move ();
 	assert(cl.viewangles[YAW] == -110 && cl.viewangles[PITCH] == 42);
 }
 int main (int argc, char **argv)
@@ -307,20 +278,10 @@ int main (int argc, char **argv)
 }
 """
         with tempfile.TemporaryDirectory() as td:
-            c = os.path.join(td, "h.c")
-            exe = os.path.join(td, "h")
-            em = Path(td) / "emscripten"
-            em.mkdir()
-            (em / "emscripten.h").write_text("#define EMSCRIPTEN_KEEPALIVE\n")
-            Path(c).write_text(harness)
-            r = subprocess.run([cc, "-std=gnu11", "-Wall", "-Werror",
-                                "-DWEBSOFT", "-DWEBQUAKE", "-DSDLQUAKE", "-DNO_SPLASHES",
-                                "-Iengine/hexen2", "-Iengine/h2shared", "-Icommon",
-                                "-Ioslibs/windows/SDL3/include", "-I" + td,
-                                "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
-                                "-o", exe, c, "-lm"], cwd=ROOT, capture_output=True, text=True)
-            if r.returncode != 0:
-                errors.append("SCR_ZoomFovScale harness did not compile:\n" + r.stderr)
+            try:
+                exe = compile_input(td, harness)
+            except subprocess.CalledProcessError as e:
+                errors.append(f"SCR_ZoomFovScale harness did not compile: {e}")
             else:
                 subprocess.run([exe], check=True, cwd=td)
 

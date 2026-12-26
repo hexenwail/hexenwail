@@ -26,9 +26,11 @@
 #include "snd_sys.h"
 #include "snd_codec.h"
 #include "bgmusic.h"
-#ifdef __SSE2__
-#include <emmintrin.h>
-#endif
+#include "../rust/snd_playback.h"
+
+COMPILE_TIME_ASSERT(playback_channels, NUM_AMBIENTS == 4 && MAX_DYNAMIC_CHANNELS == 128 && MAX_CHANNELS == 2048);
+COMPILE_TIME_ASSERT(playback_ring, MAX_RAW_SAMPLES == 8192 && SND_MAX_OUTPUT_CHANNELS == 8);
+COMPILE_TIME_ASSERT(playback_liquids, CONTENTS_WATER == -3 && CONTENTS_SLIME == -4 && CONTENTS_LAVA == -5);
 
 static snd_driver_t	*qsnd_driver;
 
@@ -48,13 +50,7 @@ static void S_StopAllSoundsC (void);
 
 channel_t	snd_channels[MAX_CHANNELS];
 int		total_channels;
-/* Static channels are appended until S_StopAllSounds. Remember the first
- * matching loop, whose playback position owns the combined sound. */
-static unsigned short static_owner[MAX_CHANNELS];
-/* The mixer can clamp the front pair, and combining consumes a duplicate's
- * gains. Keep each static source's uncombined gains separately. */
-static int static_gains[MAX_CHANNELS][SND_MAX_OUTPUT_CHANNELS];
-static int static_gain_end;
+static hw_static_cache_t static_cache;
 
 static int	snd_blocked = 0;
 static qboolean	snd_initialized = false;
@@ -66,8 +62,6 @@ vec3_t		listener_origin;
 vec3_t		listener_forward;
 vec3_t		listener_right;
 vec3_t		listener_up;
-
-#define	sound_nominal_clip_dist	1000.0
 
 int		soundtime;	// sample PAIRS
 int		paintedtime;	// sample PAIRS
@@ -184,18 +178,9 @@ static void S_SoundInfo_f (void)
 }
 
 
-static int S_ParseMixSpeed (const char *value)
-{
-	char *end;
-	long rate = strtol (value, &end, 10);
-	if (*end || rate < 8000 || rate > 192000)
-		return 0;
-	return (int)rate;
-}
-
 static void S_MixSpeedChanged (cvar_t *var)
 {
-	if (!S_ParseMixSpeed (var->string))
+	if (!hw_snd_rate (var->string))
 	{
 		Con_Printf ("snd_mixspeed must be 8000..192000 Hz, using %s\n", var->default_string);
 		Cvar_SetQuick (var, var->default_string);
@@ -216,65 +201,28 @@ static void S_VolumeChanged (cvar_t *var)
 		SND_InitScaletable ();
 }
 
+static const char *S_Switch (const char *name)
+{
+	int arg = COM_CheckParm (name);
+	return arg && arg < com_argc - 1 ? com_argv[arg + 1] : NULL;
+}
+
 static void S_ProcessCmdline (void)
 {
-	int		i, tmp;
-
-	/* -sndspeed is limited to the historical list, -mixspeed accepts
-	   arbitrary rates. Neither switch rewrites the saved preference. */
-	desired_speed = snd_mixspeed.integer;
-	tmp = COM_CheckParm("-sndspeed");
-	if (tmp != 0 && tmp < com_argc - 1)
-	{
-		tmp = S_ParseMixSpeed (com_argv[tmp + 1]);
-		for (i = 0; i < MAX_TRYRATES; i++)
-		{
-			if (tmp == tryrates[i])
-			{
-				desired_speed = tmp;
-				break;
-			}
-		}
-		if (i == MAX_TRYRATES)
-			Con_Printf ("Unsupported -sndspeed, using %d Hz\n", desired_speed);
-	}
-
-	/* -mixspeed is Ironwail's spelling and takes any rate the device will
-	   accept, not just one off the tryrates list.  It wins over -sndspeed
-	   when both are given, being the explicit one. */
-	tmp = COM_CheckParm("-mixspeed");
-	if (tmp != 0 && tmp < com_argc - 1)
-	{
-		int rate = S_ParseMixSpeed (com_argv[tmp + 1]);
-		if (rate)
-			desired_speed = rate;
-		else
-			Con_Printf ("-mixspeed must be 8000..192000 Hz, using %d\n", desired_speed);
-	}
-
-	tmp = COM_CheckParm("-sndbits");
-	if (tmp != 0 && tmp < com_argc - 1)
-	{
-		tmp = atoi(com_argv[tmp + 1]);
-		if (tmp == 16 || tmp == 8)
-			desired_bits = tmp;
-	}
-
-	/* 4.0 / 5.1 / 7.1 output, GitHub #22. -sndmono still wins. */
-	tmp = COM_CheckParm("-sndchannels");
-	if (tmp != 0 && tmp < com_argc - 1)
-	{
-		tmp = atoi(com_argv[tmp + 1]);
-		if (SND_ValidChannelRequest (tmp))
-			desired_channels = tmp;
-		else
-			Con_Printf ("-sndchannels %d not supported (2, 4, 6 or 8), using %d\n",
-				    tmp, desired_channels);
-	}
-
-	tmp = COM_CheckParm("-sndmono");
-	if (tmp != 0)
-		desired_channels = 1;
+	hw_sound_options_t opts = {snd_mixspeed.integer, desired_bits, desired_channels, 0};
+	int warnings = hw_snd_options (&opts, tryrates, MAX_TRYRATES,
+		S_Switch ("-sndspeed"), S_Switch ("-mixspeed"), S_Switch ("-sndbits"),
+		S_Switch ("-sndchannels"), COM_CheckParm ("-sndmono"));
+	if (warnings & 1)
+		Con_Printf ("Unsupported -sndspeed, using %d Hz\n", snd_mixspeed.integer);
+	if (warnings & 2)
+		Con_Printf ("-mixspeed must be 8000..192000 Hz, using %d\n", opts.rate);
+	if (warnings & 4)
+		Con_Printf ("-sndchannels %d not supported (2, 4, 6 or 8), using %d\n",
+			    opts.requested, desired_channels);
+	desired_speed = opts.rate;
+	desired_bits = opts.bits;
+	desired_channels = opts.channels;
 }
 
 
@@ -292,28 +240,18 @@ void S_Startup (void)
 
 	S_GetDriverList(&qsnd_driver);
 
+	qsnd_driver = hw_snd_driver (qsnd_driver, false);
 	driver = qsnd_driver;
 	while (driver)
 	{
-		if (driver->userpreferred)
-		{
-			qsnd_driver = driver;	/* don't try other available drivers upon failure */
-			break;
-		}
-		driver = driver->next;
-	}
-
-	driver = qsnd_driver;
-	while (driver)
-	{
-		sound_started = driver->Init(&sn);
+		snd_driver_t *next;
+		sound_started = driver->Init (&sn);
 		if (sound_started)
 			break;
-		if (driver->userpreferred)
+		next = hw_snd_driver (driver, true);
+		if (!next)
 			break;
-		if (driver->snddrv_id == SNDDRV_ID_NULL)		/* ->next is NULL already */
-			break;
-		driver = driver->next;
+		driver = next;
 	}
 
 	if (!sound_started)
@@ -610,297 +548,62 @@ sfx_t *S_PrecacheSound (const char *name)
 }
 
 
-//=============================================================================
+static hw_listener_t S_Listener (void)
+{
+	hw_listener_t listener = {shm->channels, cl.viewentity, listener_origin,
+				  listener_forward, listener_right};
+	return listener;
+}
 
-/*
-=================
-SND_PickChannel
-
-picks a channel based on priorities, empty slots, number of channels
-=================
-*/
 channel_t *SND_PickChannel (int entnum, int entchannel)
 {
-	int	ch_idx;
-	int	first_to_die;
-	int	life_left;
-
-// Check for replacement sound, or find the best one to replace
-	first_to_die = -1;
-	life_left = 0x7fffffff;
-	for (ch_idx = NUM_AMBIENTS; ch_idx < NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS; ch_idx++)
-	{
-		if (entchannel != 0		// channel 0 never overrides
-			&& snd_channels[ch_idx].entnum == entnum
-			&& (snd_channels[ch_idx].entchannel == entchannel || entchannel == -1) )
-		{	// always override sound from same entity
-			first_to_die = ch_idx;
-			break;
-		}
-
-		// don't let monster sounds override player sounds
-		if (snd_channels[ch_idx].entnum == cl.viewentity && entnum != cl.viewentity && snd_channels[ch_idx].sfx)
-			continue;
-
-		if (snd_channels[ch_idx].end - paintedtime < life_left)
-		{
-			life_left = snd_channels[ch_idx].end - paintedtime;
-			first_to_die = ch_idx;
-		}
-	}
-
-	if (first_to_die == -1)
-		return NULL;
-
-	if (snd_channels[first_to_die].sfx)
-		snd_channels[first_to_die].sfx = NULL;
-
-	return &snd_channels[first_to_die];
+	return hw_snd_pick (snd_channels, paintedtime, cl.viewentity, entnum, entchannel);
 }
 
-/*
-=================
-SND_SpatializeSurround
-
-SND_Spatialize for a 4.0 / 5.1 / 7.1 device: the same distance falloff,
-panned across the layout's speakers by azimuth (snd_pan_math.h).
-=================
-*/
-static void SND_SpatializeSurround (channel_t *ch, int channels, vec3_t source_vec)
-{
-	int	vols[SND_MAX_OUTPUT_CHANNELS];
-	float	length = VectorLength(source_vec);
-	vec_t	dist = length * ch->dist_mult;
-	float	scale = 1.0 - dist;
-	float	volume = ch->master_vol * scale;
-
-	/* All speaker gains are nonnegative. Skip even the direction
-	 * calculation when every slot will clamp to silence. */
-	if (volume <= 0.f)
-	{
-		memset (ch->extravol, 0, sizeof(ch->extravol));
-		ch->leftvol = ch->rightvol = 0;
-		return;
-	}
-
-	/* Match VectorNormalize's rounding and zero-length handling. */
-	if (length)
-	{
-		float	ilength = 1.0 / length;
-		VectorScale (source_vec, ilength, source_vec);
-	}
-	SND_PanVolumes (SND_LayoutFor (channels), DotProduct(listener_right, source_vec),
-			DotProduct(listener_forward, source_vec), volume, vols);
-	ch->leftvol = vols[0];
-	ch->rightvol = vols[1];
-	memcpy (ch->extravol, vols + 2, sizeof(ch->extravol));
-}
-
-/*
-=================
-SND_Spatialize
-
-spatializes a channel
-=================
-*/
 void SND_Spatialize (channel_t *ch)
 {
-	vec_t	dot;
-	vec_t	dist;
-	vec_t	lscale, rscale, scale;
-	vec3_t	source_vec;
-	int	channels;
-
-// anything coming from the view entity will always be full volume
-	if (ch->entnum == cl.viewentity)
-	{
-		ch->leftvol = ch->master_vol;
-		ch->rightvol = ch->master_vol;
-		/* front pair only on a surround device, as stereo plays it */
-		memset (ch->extravol, 0, sizeof(ch->extravol));
-		return;
-	}
-
-// calculate distance attenuation and speaker separation
-	VectorSubtract(ch->origin, listener_origin, source_vec);
-	channels = shm->channels;
-	if (channels > 2)
-	{
-		SND_SpatializeSurround (ch, channels, source_vec);
-		return;
-	}
-
-	dist = VectorNormalize(source_vec) * ch->dist_mult;
-	dot = DotProduct(listener_right, source_vec);
-	if (channels == 1)
-	{
-		rscale = 1.0;
-		lscale = 1.0;
-	}
-	else
-	{
-		rscale = 1.0 + dot;
-		lscale = 1.0 - dot;
-	}
-
-// add in distance effect
-	scale = (1.0 - dist) * rscale;
-	ch->rightvol = (int) (ch->master_vol * scale);
-	if (ch->rightvol < 0)
-		ch->rightvol = 0;
-
-	scale = (1.0 - dist) * lscale;
-	ch->leftvol = (int) (ch->master_vol * scale);
-	if (ch->leftvol < 0)
-		ch->leftvol = 0;
+	hw_listener_t listener = S_Listener ();
+	hw_snd_spatialize (ch, &listener);
 }
 
-
-// =======================================================================
-// Start a sound effect
-// =======================================================================
-
-int		snd_mute_starts;	/* see q_sound.h; GitHub #76 */
+int snd_mute_starts;
 
 void S_StartSound (int entnum, int entchannel, sfx_t *sfx, vec3_t origin, float fvol, float attenuation)
 {
-	channel_t	*target_chan, *check;
-	sfxcache_t	*sc;
-	int		ch_idx;
-	int		skip;
-//	qboolean	skip_dist_check = false;
+	hw_listener_t listener;
+	channel_t *target;
+	sfxcache_t *sc;
 
-	if (!sound_started)
+	if (!sound_started || !sfx || nosound.integer || snd_mute_starts)
 		return;
-
-	if (!sfx)
+	listener = S_Listener ();
+	target = hw_snd_start (snd_channels, &listener, paintedtime, entnum, entchannel,
+			       origin, fvol, attenuation);
+	if (!target)
 		return;
-
-	if (nosound.integer || snd_mute_starts)
-		return;
-
-// pick a channel to play on
-	target_chan = SND_PickChannel(entnum, entchannel);
-	if (!target_chan)
-		return;
-
-	if (attenuation == 4)	// Looping sound- always play
-	{
-	//	skip_dist_check = true;
-		attenuation = 1;	// was 3 - static
-	}
-
-// spatialize
-	memset (target_chan, 0, sizeof(*target_chan));
-	VectorCopy(origin, target_chan->origin);
-	target_chan->dist_mult = attenuation / sound_nominal_clip_dist;
-	target_chan->master_vol = (int) (fvol * 255);
-	target_chan->entnum = entnum;
-	target_chan->entchannel = entchannel;
-	SND_Spatialize(target_chan);
-
-#if 0	/* Allow initially silent channels to be active */
-	/* because the player might teleport to them.   */
-	if (!skip_dist_check)
-	{
-		if (!target_chan->leftvol && !target_chan->rightvol)
-			return;		// not audible at all
-	}
-#endif
-
-// new channel
 	sc = S_LoadSound (sfx);
-	if (!sc)
-	{
-		target_chan->sfx = NULL;
-		return;		// couldn't load the sound's data
-	}
-
-	target_chan->sfx = sfx;
-	target_chan->pos = 0.0;
-	target_chan->end = paintedtime + sc->length;
-
-// if an identical sound has also been started this frame, offset the pos
-// a bit to keep it from just making the first one louder
-	check = &snd_channels[NUM_AMBIENTS];
-	for (ch_idx = NUM_AMBIENTS; ch_idx < NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS; ch_idx++, check++)
-	{
-		if (check == target_chan)
-			continue;
-		if (check->sfx == sfx && !check->pos)
-		{
-			/*
-			skip = rand () % (int)(0.1 * shm->speed);
-			if (skip >= target_chan->end)
-				skip = target_chan->end - 1;
-			*/
-			/* LordHavoc: fixed skip calculations */
-			skip = 0.1 * shm->speed; /* 0.1 * sc->speed */
-			if (skip > sc->length)
-				skip = sc->length;
-			if (skip > 0)
-				skip = rand() % skip;
-			target_chan->pos += skip;
-			target_chan->end -= skip;
-			break;
-		}
-	}
+	if (sc)
+		hw_snd_loaded (snd_channels, target, sfx, sc->length, paintedtime, shm->speed);
 }
 
 void S_StopSound (int entnum, int entchannel)
 {
-	int	i;
-
-	for (i = NUM_AMBIENTS; i < NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS; i++)
-	{
-		if (snd_channels[i].entnum == entnum
-			&& ((!entchannel) || snd_channels[i].entchannel == entchannel))	// 0 matches any
-		{
-			snd_channels[i].end = 0;
-			snd_channels[i].sfx = NULL;
-			if (entchannel)
-				return;	//got a match, not looking for more.
-		}
-	}
+	hw_snd_stop (snd_channels, entnum, entchannel);
 }
 
 void S_UpdateSoundPos (int entnum, int entchannel, vec3_t origin)
 {
-	int	i;
-
-	for (i = NUM_AMBIENTS; i < NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS; i++)
-	{
-		if (snd_channels[i].entnum == entnum
-			&& snd_channels[i].entchannel == entchannel)
-		{
-			VectorCopy(origin, snd_channels[i].origin);
-			return;
-		}
-	}
+	hw_snd_position (snd_channels, entnum, entchannel, origin);
 }
 
 void S_StopAllSounds (qboolean clear)
 {
-	int		i;
-
 	if (!sound_started)
 		return;
-
-	total_channels = MAX_DYNAMIC_CHANNELS + NUM_AMBIENTS;	// no statics
-	static_gain_end = 0;
-
-	for (i = 0; i < MAX_CHANNELS; i++)
-	{
-		if (snd_channels[i].sfx)
-			snd_channels[i].sfx = NULL;
-	}
-
-	memset(snd_channels, 0, MAX_CHANNELS * sizeof(channel_t));
-
+	total_channels = hw_snd_reset (snd_channels, &static_cache);
 	if (clear)
 		S_ClearBuffer ();
 }
-
 static void S_StopAllSoundsC (void)
 {
 	S_StopAllSounds (true);
@@ -908,481 +611,79 @@ static void S_StopAllSoundsC (void)
 
 void S_ClearBuffer (void)
 {
-	int		clear;
-
+	/* LockBuffer and Submit must pair even if the device lost its buffer. */
 	if (!sound_started || !shm)
 		return;
 
 	IN_GPRumble(0.0f, 0.0f, 0);	/* stop controller rumble on level change / disconnect */
 
 	qsnd_driver->LockBuffer ();
-	if (! shm->buffer)
-	{
-		/* Must not return while holding the lock: LockBuffer and Submit
-		 * are a pair, and for the SDL driver they are a real
-		 * SDL_LockAudioStream / SDL_UnlockAudioStream.  Bailing out here
-		 * left the stream locked forever, wedging the audio callback
-		 * thread.  Latent only because shm->buffer is currently cleared
-		 * solely on shutdown, where shm itself is NULLed too — but the
-		 * check exists precisely because a driver may invalidate the
-		 * buffer, and then this would be a live deadlock.  uhexen2-fqre. */
-		qsnd_driver->Submit ();
-		return;
-	}
-
-	s_rawend = 0;
-
-	if (shm->samplebits == 8 && !shm->signed8)
-		clear = 0x80;
-	else
-		clear = 0;
-
-	memset(shm->buffer, clear, shm->samples * shm->samplebits / 8);
-
+	hw_snd_clear (shm, &s_rawend);
 	qsnd_driver->Submit ();
 }
 
-
-/*
-=================
-S_StaticSound
-=================
-*/
 void S_StaticSound (sfx_t *sfx, vec3_t origin, float vol, float attenuation)
 {
-	channel_t	*ss;
-	sfxcache_t		*sc;
+	int index;
+	hw_listener_t listener;
+	sfxcache_t *sc;
 
 	if (!sfx)
 		return;
-
-	if (total_channels == MAX_CHANNELS)
+	index = hw_snd_reserve (&static_cache, &total_channels);
+	if (index < 0)
 	{
 		Con_Printf ("%s: MAX_CHANNELS reached\n", __thisfunc__);
-	//	Con_Printf (" failed at (%.2f, %.2f, %.2f)\n",origin[0],origin[1],origin[2]);
 		return;
 	}
-
-	static_owner[total_channels] = NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS;
-	ss = &snd_channels[total_channels];
-	total_channels++;
-
 	sc = S_LoadSound (sfx);
 	if (!sc)
 		return;
-
-	if (sc->loopstart == -1)
-	{
+	listener = S_Listener ();
+	if (!hw_snd_static (&snd_channels[index], &listener, sfx, sc->length,
+			    sc->loopstart, paintedtime, origin, vol, attenuation))
 		Con_Printf ("Sound %s not looped\n", sfx->name);
-		return;
-	}
-
-	ss->sfx = sfx;
-	VectorCopy (origin, ss->origin);
-	ss->master_vol = (int)vol;
-	ss->dist_mult = (attenuation / 64) / sound_nominal_clip_dist;
-	ss->end = paintedtime + sc->length;
-
-	SND_Spatialize (ss);
 }
 
-
-//=============================================================================
-
-/*
-===================
-S_UpdateAmbientSounds
-===================
-*/
-static void S_UpdateAmbientSounds (void)
-{
-	mleaf_t		*l;
-	int		vol, ambient_channel;
-	channel_t	*chan;
-
-// calc ambient sound levels
-	if (!cl.worldmodel || cls.state != ca_active)
-		return;
-
-	l = ambient_level.value ? Mod_PointInLeaf (listener_origin, cl.worldmodel) : NULL;
-	if (!l)
-	{
-		for (ambient_channel = 0; ambient_channel < NUM_AMBIENTS; ambient_channel++)
-			snd_channels[ambient_channel].sfx = NULL;
-		return;
-	}
-
-	for (ambient_channel = 0; ambient_channel < NUM_AMBIENTS; ambient_channel++)
-	{
-		chan = &snd_channels[ambient_channel];
-		chan->sfx = ambient_sfx[ambient_channel];
-
-		vol = (int) (ambient_level.value * l->ambient_sound_level[ambient_channel]);
-		if (vol < 8)
-			vol = 0;
-
-	// don't adjust volume too fast
-		if (chan->master_vol < vol)
-		{
-			chan->master_vol += (int) (host_frametime * ambient_fade.value);
-			if (chan->master_vol > vol)
-				chan->master_vol = vol;
-		}
-		else if (chan->master_vol > vol)
-		{
-			chan->master_vol -= (int) (host_frametime * ambient_fade.value);
-			if (chan->master_vol < vol)
-				chan->master_vol = vol;
-		}
-
-		chan->leftvol = chan->rightvol = chan->master_vol;
-	}
-
-	/* Underwater audio filter: ramp intensity based on leaf contents */
-	{
-		float uw = 0.f;
-		switch (l->contents)
-		{
-		case CONTENTS_WATER:
-		case CONTENTS_SLIME:
-		case CONTENTS_LAVA:
-			uw = 1.f;
-			break;
-		}
-		S_SetUnderwaterIntensity(uw);
-	}
-}
-
-
-/*
-===================
-S_RawSamples		(from QuakeII)
-
-Streaming music support. Byte swapping
-of data must be handled by the codec.
-Expects data in signed 16 bit, or unsigned
-8 bit format.
-===================
-*/
 void S_RawSamples (int samples, int rate, int width, int channels, byte *data, float volume)
 {
-	int i;
-	int src, dst;
-	float scale;
-	int intVolume;
-
-	if (s_rawend < paintedtime)
-		s_rawend = paintedtime;
-
-	intVolume = (int) (256 * volume);
-
-	/* Native-rate PCM needs volume scaling but no resampling.
-	 * Process contiguous ring spans so the inner loop has no wrap. */
-	if (rate == shm->speed && (channels == 1 || channels == 2) && (width == 1 || width == 2))
+	static qboolean warned;
+	if (!hw_snd_raw (s_rawsamples, &s_rawend, paintedtime, shm->speed,
+			 samples, rate, width, channels, data, volume) && !warned)
 	{
-		if (width == 1)
-			intVolume *= 256;
-		while (samples > 0)
-		{
-			int slot = s_rawend & (MAX_RAW_SAMPLES - 1);
-			int span = MAX_RAW_SAMPLES - slot;
-			if (span > samples)
-				span = samples;
-			if (width == 2)
-			{
-				const short *pcm = (const short *)data;
-				i = 0;
-#ifdef __SSE2__
-				/* Each pair of signed lanes is multiplied by (gain, 0)
-				 * and added, giving one full-width product per sample. */
-				if (span >= 4 && (unsigned)intVolume <= 32767)
-				{
-					const __m128i gain = _mm_set1_epi32 (intVolume);
-					for (; i + 4 <= span; i += 4)
-					{
-						__m128i pairs;
-						__m128i *out = (__m128i *)(s_rawsamples + slot + i);
-						if (channels == 2)
-							pairs = _mm_loadu_si128 ((const __m128i *)(pcm + 2*i));
-						else
-						{
-							__m128i mono = _mm_loadl_epi64 ((const __m128i *)(pcm + i));
-							pairs = _mm_unpacklo_epi16 (mono, mono);
-						}
-						_mm_storeu_si128 (out, _mm_madd_epi16 (_mm_unpacklo_epi16 (pairs, pairs), gain));
-						_mm_storeu_si128 (out + 1, _mm_madd_epi16 (_mm_unpackhi_epi16 (pairs, pairs), gain));
-					}
-				}
-#endif
-				if (channels == 2)
-				{
-					for (; i < span; i++)
-					{
-						s_rawsamples[slot+i].left = pcm[2*i] * intVolume;
-						s_rawsamples[slot+i].right = pcm[2*i+1] * intVolume;
-					}
-				}
-				else
-				{
-					for (; i < span; i++)
-						s_rawsamples[slot+i].left = s_rawsamples[slot+i].right = pcm[i] * intVolume;
-				}
-			}
-			else if (channels == 2)
-			{
-				for (i = 0; i < span; i++)
-				{
-					s_rawsamples[slot+i].left = (data[2*i] - 128) * intVolume;
-					s_rawsamples[slot+i].right = (data[2*i+1] - 128) * intVolume;
-				}
-			}
-			else
-			{
-				for (i = 0; i < span; i++)
-					s_rawsamples[slot+i].left = s_rawsamples[slot+i].right = (data[i] - 128) * intVolume;
-			}
-			data += span * width * channels;
-			s_rawend += span;
-			samples -= span;
-		}
-		return;
-	}
-
-	scale = (float) rate / shm->speed;
-	if (channels == 2 && width == 2)
-	{
-		for (i = 0; ; i++)
-		{
-			src = i * scale;
-			if (src >= samples)
-				break;
-			dst = s_rawend & (MAX_RAW_SAMPLES - 1);
-			s_rawend++;
-			s_rawsamples [dst].left = ((short *) data)[src * 2] * intVolume;
-			s_rawsamples [dst].right = ((short *) data)[src * 2 + 1] * intVolume;
-		}
-	}
-	else if (channels == 1 && width == 2)
-	{
-		for (i = 0; ; i++)
-		{
-			src = i * scale;
-			if (src >= samples)
-				break;
-			dst = s_rawend & (MAX_RAW_SAMPLES - 1);
-			s_rawend++;
-			s_rawsamples [dst].left = ((short *) data)[src] * intVolume;
-			s_rawsamples [dst].right = ((short *) data)[src] * intVolume;
-		}
-	}
-	else if (channels == 2 && width == 1)
-	{
-		intVolume *= 256;
-
-		for (i = 0; ; i++)
-		{
-			src = i * scale;
-			if (src >= samples)
-				break;
-			dst = s_rawend & (MAX_RAW_SAMPLES - 1);
-			s_rawend++;
-		//	s_rawsamples [dst].left = ((signed char *) data)[src * 2] * intVolume;
-		//	s_rawsamples [dst].right = ((signed char *) data)[src * 2 + 1] * intVolume;
-			s_rawsamples [dst].left = (((byte *) data)[src * 2] - 128) * intVolume;
-			s_rawsamples [dst].right = (((byte *) data)[src * 2 + 1] - 128) * intVolume;
-		}
-	}
-	else if (channels == 1 && width == 1)
-	{
-		intVolume *= 256;
-
-		for (i = 0; ; i++)
-		{
-			src = i * scale;
-			if (src >= samples)
-				break;
-			dst = s_rawend & (MAX_RAW_SAMPLES - 1);
-			s_rawend++;
-		//	s_rawsamples [dst].left = ((signed char *) data)[src] * intVolume;
-		//	s_rawsamples [dst].right = ((signed char *) data)[src] * intVolume;
-			s_rawsamples [dst].left = (((byte *) data)[src] - 128) * intVolume;
-			s_rawsamples [dst].right = (((byte *) data)[src] - 128) * intVolume;
-		}
-	}
-	else
-	{
-		/* Every caller passes mono or stereo today.  Anything else must still
-		   advance s_rawend: BGM_UpdateStream loops until it has, so writing
-		   nothing here hangs the main loop (GitHub #22 review).  Play
-		   silence and say so once. */
-		static qboolean	warned = false;
-
-		if (!warned)
-		{
-			warned = true;
-			Con_Printf ("S_RawSamples: %d channel %d-bit stream not supported, playing silence\n",
-				    channels, width * 8);
-		}
-		for (i = 0; ; i++)
-		{
-			src = i * scale;
-			if (src >= samples)
-				break;
-			dst = s_rawend & (MAX_RAW_SAMPLES - 1);
-			s_rawend++;
-			s_rawsamples [dst].left = 0;
-			s_rawsamples [dst].right = 0;
-		}
+		warned = true;
+		Con_Printf ("S_RawSamples: %d channel %d-bit stream not supported, playing silence\n",
+			    channels, width * 8);
 	}
 }
 
-/*
-============
-S_Update
-
-Called once each time through the main loop
-============
-*/
 void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 {
-	static int	last_channels, last_viewentity;
-	qboolean	cache_gains;
-	int			i;
-	int			total;
-	int			nextra;
-	channel_t	*ch;
-	channel_t	*combine;
+	hw_listener_t listener;
+	int reuse, audible;
 
-	if (!sound_started || (snd_blocked > 0))
+	if (!sound_started || snd_blocked > 0)
 		return;
-
-	nextra = (shm->channels > 2) ? shm->channels - 2 : 0;
-	/* Don't populate a cache while moving. The first repeated pose
-	 * records gains and subsequent updates reuse them. */
-	cache_gains = last_channels == shm->channels && last_viewentity == cl.viewentity &&
-		      VectorCompare (origin, listener_origin) &&
-		      VectorCompare (right, listener_right) &&
-		      (!nextra || VectorCompare (forward, listener_forward));
-	last_channels = shm->channels;
-	last_viewentity = cl.viewentity;
-
-	VectorCopy(origin, listener_origin);
-	VectorCopy(forward, listener_forward);
-	VectorCopy(right, listener_right);
-	VectorCopy(up, listener_up);
-
-// update general area ambient sound sources
-	S_UpdateAmbientSounds ();
-
-// update spatialization for static and dynamic sounds
-	ch = snd_channels + NUM_AMBIENTS;
-	for (i = NUM_AMBIENTS; i < total_channels; i++, ch++)
+	listener = S_Listener ();
+	reuse = hw_snd_listener (&static_cache, &listener, origin, forward, right);
+	VectorCopy (origin, listener_origin);
+	VectorCopy (forward, listener_forward);
+	VectorCopy (right, listener_right);
+	VectorCopy (up, listener_up);
+	if (cl.worldmodel && cls.state == ca_active)
 	{
-		if (!ch->sfx)
-			continue;
-		if (cache_gains && i >= NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS && i < static_gain_end)
-		{
-			ch->leftvol = static_gains[i][0];
-			ch->rightvol = static_gains[i][1];
-			if (nextra)
-				memcpy (ch->extravol, static_gains[i] + 2, nextra * sizeof(int));
-		}
-		else
-		{
-			SND_Spatialize (ch);
-			if (i < NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS)
-				continue;
-			if (cache_gains)
-			{
-				static_gains[i][0] = ch->leftvol;
-				static_gains[i][1] = ch->rightvol;
-				if (nextra)
-					memcpy (static_gains[i] + 2, ch->extravol, nextra * sizeof(int));
-			}
-		}
-		if (!ch->leftvol && !ch->rightvol
-				&& !SND_AnyNonzero (ch->extravol, nextra))
-			continue;
-
-	// try to combine static sounds with a previous channel of the same
-	// sound effect so we don't mix five torches every frame
-
-		{
-			/* Resolve on first use, or if the mixer retired the owner.
-			 * Even a silent earlier channel must win the search. */
-			combine = &snd_channels[static_owner[i]];
-			if (combine->sfx != ch->sfx)
-			{
-				do
-					combine++;
-				while (combine->sfx != ch->sfx);	/* ch itself always matches */
-				static_owner[i] = combine - snd_channels;
-			}
-			if (combine != ch)
-			{
-				combine->leftvol += ch->leftvol;
-				combine->rightvol += ch->rightvol;
-				ch->leftvol = ch->rightvol = 0;
-				SND_MoveVolumes (combine->extravol, ch->extravol, nextra);
-			}
-		}
+		mleaf_t *leaf = ambient_level.value ? Mod_PointInLeaf (listener_origin, cl.worldmodel) : NULL;
+		float intensity = hw_snd_ambient (snd_channels, ambient_sfx,
+				leaf ? leaf->ambient_sound_level : NULL, leaf ? leaf->contents : 0,
+				ambient_level.value, host_frametime, ambient_fade.value);
+		if (leaf)
+			S_SetUnderwaterIntensity (intensity);
 	}
-	static_gain_end = cache_gains ? total_channels : 0;
-
-//
-// debugging output
-//
+	audible = hw_snd_update (snd_channels, total_channels, &listener, &static_cache,
+				 reuse, snd_show.integer);
 	if (snd_show.integer)
-	{
-		total = 0;
-		ch = snd_channels;
-		for (i = 0; i < total_channels; i++, ch++)
-		{
-			if (ch->sfx && (ch->leftvol || ch->rightvol
-					|| SND_AnyNonzero (ch->extravol, nextra)) )
-			{
-			//	Con_Printf ("%3i %3i %s\n", ch->leftvol, ch->rightvol, ch->sfx->name);
-				total++;
-			}
-		}
-
-		Con_Printf ("----(%i)----\n", total);
-	}
-
-// add raw data from streamed samples
-//	BGM_Update();	// moved to the main loop just before S_Update ()
-
-// mix some sound
-	S_Update_();
-}
-
-static void GetSoundtime (void)
-{
-	int		samplepos;
-	static	int		buffers;
-	static	int		oldsamplepos;
-	int		fullsamples;
-
-	fullsamples = shm->samples / shm->channels;
-
-// it is possible to miscount buffers if it has wrapped twice between
-// calls to S_Update.  Oh well.
-	samplepos = qsnd_driver->GetDMAPos();
-
-	if (samplepos < oldsamplepos)
-	{
-		buffers++;	// buffer wrapped
-
-		if (paintedtime > 0x40000000)
-		{	// time to chop things off to avoid 32 bit limits
-			buffers = 0;
-			paintedtime = fullsamples;
-			S_StopAllSounds (true);
-		}
-	}
-	oldsamplepos = samplepos;
-
-	soundtime = buffers*fullsamples + samplepos/shm->channels;
+		Con_Printf ("----(%i)----\n", audible);
+	S_Update_ ();
 }
 
 void S_ExtraUpdate (void)
@@ -1396,47 +697,27 @@ void S_ExtraUpdate (void)
 
 static void S_Update_ (void)
 {
-	unsigned int	endtime;
-	int		samps;
+	static hw_dma_clock_t clock;
+	int endtime;
 
 	if (!sound_started || (snd_blocked > 0))
 		return;
 
 	qsnd_driver->LockBuffer ();
-	if (! shm->buffer)
+	if (shm->buffer)
 	{
-		/* Same unbalanced-lock bail-out as in S_ClearBuffer — release
-		 * before returning.  uhexen2-fqre. */
-		qsnd_driver->Submit ();
-		return;
+		int position = qsnd_driver->GetDMAPos ();
+		if (hw_snd_schedule (&clock, shm->samples, shm->channels, shm->speed, position,
+				     _snd_mixahead.value, &soundtime, &paintedtime, &endtime))
+			S_StopAllSounds (true);
+		S_PaintChannels (endtime);
 	}
-
-// Updates DMA time
-	GetSoundtime();
-
-// check to make sure that we haven't overshot
-	if (paintedtime < soundtime)
-	{
-	//	Con_Printf ("%s : overflow\n", __thisfunc__);
-		paintedtime = soundtime;
-	}
-
-// mix ahead of current position
-	endtime = soundtime + (unsigned int)(_snd_mixahead.value * shm->speed);
-	samps = shm->samples / shm->channels;	/* frames in the ring */
-	endtime = q_min(endtime, (unsigned int)(soundtime + samps));
-
-	S_PaintChannels (endtime);
-
 	qsnd_driver->Submit ();
 }
 
 void S_BlockSound (void)
 {
-/* FIXME: do we really need the blocking at the
- * driver level?
- */
-	if (sound_started && ++snd_blocked == 1)
+	if (sound_started && hw_snd_block (&snd_blocked, 1))
 	{
 		S_ClearBuffer ();
 		if (shm)
@@ -1446,9 +727,7 @@ void S_BlockSound (void)
 
 void S_UnblockSound (void)
 {
-	if (!sound_started || !snd_blocked)
-		return;
-	if (--snd_blocked == 0)
+	if (sound_started && hw_snd_block (&snd_blocked, 0))
 	{
 		qsnd_driver->UnblockSound();
 		S_ClearBuffer ();

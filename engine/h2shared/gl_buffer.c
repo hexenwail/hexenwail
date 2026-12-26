@@ -56,9 +56,13 @@ typedef struct {
 
 /* Per-binding-point cache of the last BindBufferRange call.  Sized to
  * cover the indices we actually use (alias inst 0/1/2, worldcull 0-6).  */
-#define CACHED_BUFFER_RANGES	8
-static bufferrange_t ssbo_ranges[CACHED_BUFFER_RANGES];
-static bufferrange_t ubo_ranges[CACHED_BUFFER_RANGES];
+typedef struct { bufferrange_t points[2][8]; } buffer_bindings_t;
+static buffer_bindings_t bindings;
+extern int h2_rs_buffer (buffer_bindings_t *, GLenum, GLuint, GLuint, GLintptr, GLsizeiptr);
+extern void h2_rs_buffers (buffer_bindings_t *, GLenum, GLuint, GLsizei,
+	const GLuint *, const GLintptr *, const GLsizeiptr *);
+extern void h2_rs_forget_buffer (buffer_bindings_t *, GLuint);
+extern void h2_rs_clear_buffers (buffer_bindings_t *);
 
 /* ----------------------------------------------------------------------
  *  Buffer binding wrappers — drop redundant binds.
@@ -75,8 +79,6 @@ static bufferrange_t ubo_ranges[CACHED_BUFFER_RANGES];
 void GL_BindBufferRange (GLenum target, GLuint index,
 			 GLuint buffer, GLintptr offset, GLsizeiptr size)
 {
-	bufferrange_t *cache = NULL;
-
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
 	{
@@ -84,31 +86,12 @@ void GL_BindBufferRange (GLenum target, GLuint index,
 		return;
 	}
 #endif
-	if (target == GL_SHADER_STORAGE_BUFFER && index < CACHED_BUFFER_RANGES)
-		cache = &ssbo_ranges[index];
-	else if (target == GL_UNIFORM_BUFFER && index < CACHED_BUFFER_RANGES)
-		cache = &ubo_ranges[index];
-
-	if (cache &&
-	    cache->buffer == buffer &&
-	    cache->offset == offset &&
-	    cache->size   == size)
-		return;
-
-	if (cache)
-	{
-		cache->buffer = buffer;
-		cache->offset = offset;
-		cache->size   = size;
-	}
-
-	glBindBufferRange_fp (target, index, buffer, offset, size);
+	if (h2_rs_buffer (&bindings, target, index, buffer, offset, size))
+		glBindBufferRange_fp (target, index, buffer, offset, size);
 }
 
 void GL_BindBufferBase (GLenum target, GLuint index, GLuint buffer)
 {
-	bufferrange_t *cache = NULL;
-
 #ifdef USE_SDL_GPU
 	if (R_GPU ())
 	{
@@ -116,11 +99,6 @@ void GL_BindBufferBase (GLenum target, GLuint index, GLuint buffer)
 		return;
 	}
 #endif
-	if (target == GL_SHADER_STORAGE_BUFFER && index < CACHED_BUFFER_RANGES)
-		cache = &ssbo_ranges[index];
-	else if (target == GL_UNIFORM_BUFFER && index < CACHED_BUFFER_RANGES)
-		cache = &ubo_ranges[index];
-
 	/* Record the new binding rather than skip a redundant one: a raw
 	 * glBindBufferBase_fp here would leave the range cache holding the
 	 * previous (buffer, offset, size), and the next GL_BindBufferRange
@@ -128,13 +106,7 @@ void GL_BindBufferBase (GLenum target, GLuint index, GLuint buffer)
 	 * still points wherever BindBufferBase left it.  size 0 is not a legal
 	 * BindBufferRange size, so it can never be mistaken for a cache hit.
 	 * uhexen2-lzex. */
-	if (cache)
-	{
-		cache->buffer = buffer;
-		cache->offset = 0;
-		cache->size   = 0;
-	}
-
+	h2_rs_buffer (&bindings, target, index, buffer, 0, 0);
 	glBindBufferBase_fp (target, index, buffer);
 }
 
@@ -155,22 +127,7 @@ void GL_BindBuffersRange (GLenum target, GLuint first, GLsizei count,
 #endif
 	if (gl_multi_bind_able)
 	{
-		bufferrange_t *cache = NULL;
-		if (target == GL_SHADER_STORAGE_BUFFER)
-			cache = ssbo_ranges;
-		else if (target == GL_UNIFORM_BUFFER)
-			cache = ubo_ranges;
-
-		if (cache)
-		{
-			for (i = 0; i < count && first + i < CACHED_BUFFER_RANGES; i++)
-			{
-				bufferrange_t *slot = &cache[first + i];
-				slot->buffer = buffers[i];
-				slot->offset = offsets[i];
-				slot->size   = sizes[i];
-			}
-		}
+		h2_rs_buffers (&bindings, target, first, count, buffers, offsets, sizes);
 		glBindBuffersRange_fp (target, first, count, buffers, offsets, sizes);
 		return;
 	}
@@ -220,41 +177,12 @@ void GL_DeleteParticleResources (GLuint ssbo, GLuint vao)
  * Every SSBO/UBO delete site in the engine calls this first. */
 void GL_ForgetBuffer (GLuint handle)
 {
-	int i;
-
-	if (!handle)
-		return;
-
-	for (i = 0; i < CACHED_BUFFER_RANGES; i++)
-	{
-		if (ssbo_ranges[i].buffer == handle)
-		{
-			ssbo_ranges[i].buffer = 0;
-			ssbo_ranges[i].offset = 0;
-			ssbo_ranges[i].size   = 0;
-		}
-		if (ubo_ranges[i].buffer == handle)
-		{
-			ubo_ranges[i].buffer = 0;
-			ubo_ranges[i].offset = 0;
-			ubo_ranges[i].size   = 0;
-		}
-	}
+	h2_rs_forget_buffer (&bindings, handle);
 }
 
 void GL_ClearBufferBindings (void)
 {
-	int i;
-
-	for (i = 0; i < CACHED_BUFFER_RANGES; i++)
-	{
-		ssbo_ranges[i].buffer = 0;
-		ssbo_ranges[i].offset = 0;
-		ssbo_ranges[i].size   = 0;
-		ubo_ranges[i].buffer = 0;
-		ubo_ranges[i].offset = 0;
-		ubo_ranges[i].size   = 0;
-	}
+	h2_rs_clear_buffers (&bindings);
 }
 
 /* ----------------------------------------------------------------------

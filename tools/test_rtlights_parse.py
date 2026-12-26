@@ -26,8 +26,9 @@ so it is compiled here verbatim, with a small driver, and checked three ways:
 
 The engine side is pinned too: gl_rtlights.c drops lights whose origin is in
 solid as light.exe's TestLine judged it (a point within 0.1 behind a plane is
-in front -- lifted and run on a one-plane tree), R_Init / R_NewMap / R_RenderScene call it, r_rtlights_show defaults
-to 0, and both files build for the GL renderer and never for WEBSOFT.
+in front -- lifted and run on a one-plane tree), R_Init / R_NewMap call it,
+r_rtlights_show defaults to 0, and both files build for GL and never for
+WEBSOFT. The GL/GLES frame traces exercise the debug pass in draw order.
 
 Every check is then mutated and must fail.
 
@@ -49,7 +50,6 @@ PARSE_C = "engine/h2shared/r_rtlights_parse.c"
 HDR = "engine/h2shared/r_rtlights.h"
 GLUE = "engine/h2shared/gl_rtlights.c"
 RMISC = "engine/hexen2/gl_rmisc.c"
-RMAIN = "engine/hexen2/gl_rmain.c"
 CMAKE = "engine/CMakeLists.txt"
 MODEL_C = "engine/h2shared/gl_model.c"
 
@@ -1014,7 +1014,7 @@ def check_oracle(exe):
 
 # --------------------------------------------------------------- engine pins
 def check_pins(texts):
-    glue, rmisc, rmain, cmake, model = (texts[k] for k in (GLUE, RMISC, RMAIN, CMAKE, MODEL_C))
+    glue, rmisc, cmake, model = (texts[k] for k in (GLUE, RMISC, CMAKE, MODEL_C))
     if '{"r_rtlights_show", "0", CVAR_NONE}' not in glue:
         raise Fail("r_rtlights_show must default to 0, so the vanilla look is unchanged")
     if not re.search(r"if \(leaf->contents == CONTENTS_SOLID\)\s*\{\s*rtl_insolid\+\+;\s*continue;", glue):
@@ -1030,8 +1030,6 @@ def check_pins(texts):
         raise Fail("R_Init must call R_RTLights_Init")
     if not newmap or "R_RTLights_NewMap ();" not in newmap.group(0):
         raise Fail("R_NewMap must call R_RTLights_NewMap")
-    if "R_RTLights_DrawDebug ();" not in rmain:
-        raise Fail("R_RenderScene must call R_RTLights_DrawDebug")
     gl = re.search(r"set\(GL_RENDERER_SOURCES(.*?)\n\)", cmake, re.S)
     soft = re.search(r"set\(SOFT_RENDERER_SOURCES(.*?)\n\)", cmake, re.S)
     for f in ("gl_rtlights.c", "r_rtlights_parse.c"):
@@ -1129,7 +1127,6 @@ MUTANTS = [
     (MODEL_C, "haslit never set", "\t\tloadmodel->haslit = true;\n", ""),
     (RMISC, "NewMap hook removed", "\tR_RTLights_NewMap ();\t/* GitHub #158 */\n", ""),
     (RMISC, "Init hook removed", "\tR_RTLights_Init ();\t/* GitHub #158, the map's realtime lights */\n", ""),
-    (RMAIN, "debug draw hook removed", "\tR_RTLights_DrawDebug ();\t/* r_rtlights_show, #158 */\n", ""),
     (CMAKE, "glue in the WEBSOFT list", "    ${COMMONDIR}/r_dlightmark.c\n    ${COMMONDIR}/r_sky.c\n",
      "    ${COMMONDIR}/r_dlightmark.c\n    ${COMMONDIR}/gl_rtlights.c\n    ${COMMONDIR}/r_sky.c\n"),
 ]
@@ -1194,7 +1191,7 @@ def main():
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
-    files = [PARSE_C, GLUE, RMISC, RMAIN, CMAKE, MODEL_C]
+    files = [PARSE_C, GLUE, RMISC, CMAKE, MODEL_C]
     texts = {f: read(f) for f in files}
     with tempfile.TemporaryDirectory() as td:
         try:

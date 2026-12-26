@@ -385,9 +385,7 @@ static brush_render_state_t R_SetBrushSurface (const msurface_t *face)
 {
 	brush_render_state_t state = R_SoftwareBrushRenderState (currententity, face, &surface_p->coverage);
 
-	surface_p->flags = face->flags & ~SURF_TRANSLUCENT;
-	if (state.translucent)
-		surface_p->flags |= SURF_TRANSLUCENT;
+	surface_p->flags = h2_rs_surface_flags (face->flags, 0, state.translucent);
 	return state;
 }
 
@@ -575,9 +573,7 @@ void R_RenderFace (msurface_t *fa, int clipflags)
 	surface_p->nearzi = r_nearzi;
 #ifndef WEBSOFT
 	surface_p->coverage = -1;
-	surface_p->flags = fa->flags;
-	if (currententity->drawflags & DRF_TRANSLUCENT)
-		surface_p->flags |= SURF_TRANSLUCENT;
+	surface_p->flags = h2_rs_surface_flags (fa->flags, currententity->drawflags, -1);
 #endif
 	surface_p->insubmodel = insubmodel;
 	surface_p->spanstate = 0;

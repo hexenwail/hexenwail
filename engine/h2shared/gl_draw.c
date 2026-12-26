@@ -3451,21 +3451,7 @@ GL_WaterAlphaByte
 */
 byte GL_WaterAlphaByte (void)
 {
-	float	a = R_TranslucentAlpha (r_model_alpha.value);
-
-	/* Explicit model opacity can reach zero; only water has a floor. */
-	if (r_model_alpha.value >= 0)
-		return (byte)(255.0f * a);
-
-	/* The same [0.1, 1] that R_RenderView and the world liquid path clamp
-	 * the cvar to before they read it.  Unclamped, a value above 1 wrapped
-	 * through the old `& 0xff` (1.5 baked 126, more translucent than 0.5),
-	 * and one below 0.1 baked a skin the world path would never draw. */
-	if (a < 0.1f)
-		a = 0.1f;
-	if (a > 1.0f)
-		a = 1.0f;
-	return (byte)(int)(255.0f * a);
+	return h2_rs_water_byte (r_model_alpha.value, r_wateralpha.value);
 }
 
 /*

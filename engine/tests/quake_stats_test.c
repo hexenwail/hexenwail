@@ -233,8 +233,6 @@ static void TestSites (const char *dir)
 	char	*signon = ReadSource (dir, "hexen2/host_signon.inc");
 	char	*sbar = ReadSource (dir, "hexen2/sbar.c");
 	char	*rmisc = ReadSource (dir, "hexen2/gl_rmisc.c");
-	char	*glscr = ReadSource (dir, "h2shared/gl_screen.c");
-	char	*swscr = ReadSource (dir, "h2shared/screen.c");
 	char	*overlays = ReadSource (dir, "h2shared/scr_overlays.inc");
 
 	CHECK (Contains (sv, NULL, "progs->crc == 5927"),
@@ -253,13 +251,9 @@ static void TestSites (const char *dir)
 	       "there, Quake's private fields are read under their qc. names");
 	CHECK (Contains (sv, "SV_WriteQuakeStats", "src.hexen2_world = (progs == pr_qplayer_image);"),
 	       "and the client is told the world is Hexen II's");
-	CHECK (Contains (glscr, "else if (cl.intermission &&", "SCR_DrawIntermission ();") &&
-	       Contains (swscr, "else if (cl.intermission)", "SCR_DrawIntermission ();") &&
-	       Contains (overlays, "static void SCR_DrawIntermission", "if (SbarQ_Screens ())\n\t\tSbarQ_IntermissionScreen ();\n\telse\n\t\tSB_IntermissionOverlay ();"),
+	/* View suppression and overlay ordering run in check-rust-render-frame.sh. */
+	CHECK (Contains (overlays, "static void SCR_DrawIntermission", "if (SbarQ_Screens ())\n\t\tSbarQ_IntermissionScreen ();\n\telse\n\t\tSB_IntermissionOverlay ();"),
 	       "Hexen II's intermission screen on Hexen II's maps, GL/GLES and software");
-	CHECK (Contains (glscr, NULL, "if (!cl.intermission || SbarQ_Screens ())") &&
-	       Contains (swscr, NULL, "if (!cl.intermission || SbarQ_Screens ())"),
-	       "and no 3D view under it, as in Hexen II");
 	CHECK (Contains (sbar, "int Sbar_Draw(void)", "if (SbarQ_Active ())\n\t\treturn SbarQ_Draw ();"),
 	       "Sbar_Draw hands over to the Quake HUD");
 	CHECK (Contains (rmisc, "void D_ClearOpenGLTextures", "SbarQ_TexturesPurged ();"),
@@ -274,8 +268,6 @@ static void TestSites (const char *dir)
 	free (signon);
 	free (sbar);
 	free (rmisc);
-	free (glscr);
-	free (swscr);
 	free (overlays);
 }
 

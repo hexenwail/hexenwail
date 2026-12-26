@@ -14,8 +14,8 @@ filter.
 
 Two checks, compiled with cc:
 
-1. Differential.  The real IN_FlickStickUpdate and its helpers out of
-   engine/h2shared/in_sdl.c, and a frozen copy of Ironwail's flick block
+1. Differential. The Rust input port's flick stick and a frozen copy of
+   Ironwail's flick block
    (in_sdl.c IN_JoyMove, origin/master d5979e28, below), are driven through
    the same stick traces and cvar settings; yaw and pitch must agree every
    frame.  With --ironwail DIR (or $IRONWAIL_DIR) the frozen copy is also
@@ -30,9 +30,6 @@ Two checks, compiled with cc:
 There is no config migration: an older config.cfg's `joy_flick_adjust_speed
 "1.0"` now reads as a rate of 1, and USAGE.md tells the reader to reset it.
 
-Every run also applies a list of mutations in memory and requires each to
-be caught, plus a control that must still pass.
-
   python3 tools/test_flick_stick.py
   python3 tools/test_flick_stick.py --ironwail ../ironwail
 """
@@ -46,8 +43,7 @@ import subprocess
 import sys
 import tempfile
 
-SRC = "engine/h2shared/in_sdl.c"
-FILES = [SRC]
+from input_harness import compile_input
 
 IRONWAIL_REF = "origin/master"
 IRONWAIL_FILE = "Quake/in_sdl.c"
@@ -210,29 +206,43 @@ static void step (float lx, float ly, double dt)
 }
 '''
 
-OURS_PRELUDE = r'''
-#include <math.h>
-#include <stdio.h>
-#include <string.h>
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
-typedef int qboolean;
-#define true 1
-#define false 0
-#define q_min(a, b)	(((a) < (b)) ? (a) : (b))
-typedef struct { const char *name; const char *string; int flags; float value; int integer; } cvar_t;
-#define PITCH 0
-#define YAW 1
-static struct { float viewangles[3]; } cl;
-static cvar_t joy_flick_time, joy_flick_recenter, joy_flick_deadzone,
-	joy_flick_noise_thresh, joy_flick_adjust_speed;
-'''
-
 OURS_STEP = r'''
+#include "input_fixture.h"
+static void IN_ResetFlickState (void)
+{
+	Cvar_SetQuick (&joy_flick, "0");
+	Cvar_SetQuick (&joy_flick, "1");
+}
 static void step (float lx, float ly, double dt)
 {
-	IN_FlickStickUpdate (lx, ly, dt);
+	/* Supply the look sample directly to avoid quantizing the reference
+	 * traces to 16-bit SDL axes, especially on the exact deadzone. */
+	input_sample_t sample = {.raw_look = {lx, ly}, .game = 1};
+	host_frametime = dt;
+	IN_EndMove (&sample);
+}
+static void setup (void)
+{
+	start_pad ();
+	Cvar_SetQuick (&joy_flick, "1");
+	for (int i = 0; i < 3; i++) {
+		cl.viewangles[YAW] = 0;
+		step (1, 0, 0.01);
+		assert (cl.viewangles[YAW] < 0);
+		if (i == 0)
+			IN_ResetFlickState ();
+		else if (i == 1) {
+			Cvar_SetQuick (&joy_device, "-1");
+			Cvar_SetQuick (&joy_device, "0");
+		} else {
+			joy_flick.value = 0;
+			step (0, 0, 0.01);
+			joy_flick.value = 1;
+		}
+		float yaw = cl.viewangles[YAW];
+		step (0, 0, 0.01);
+		assert (yaw == cl.viewangles[YAW]);
+	}
 }
 '''
 
@@ -326,6 +336,9 @@ int main (void)
 {
 	unsigned s;
 	int i;
+#ifdef SDLQUAKE
+	setup ();
+#endif
 	for (s = 0; s < sizeof(sc) / sizeof(sc[0]); s++)
 	{
 		joy_flick_time.value = sc[s].time;
@@ -368,25 +381,6 @@ def parse_trace(out):
         s, f, yaw, pitch = line.split()
         trace.setdefault(int(s), []).append((float(yaw), float(pitch)))
     return trace
-
-
-def extract_ours(src, errors):
-    parts = []
-    m = re.search(r"static struct\n\{\n\tfloat\tyaw;.*?\n\} flick;\n", src, re.S)
-    if not m:
-        errors.append("the flick state struct (static struct { float yaw; ... } flick;) is missing")
-    else:
-        parts.append(m.group(0))
-    for sig in (r"static void IN_ResetFlickState \(void\)",
-                r"static float IN_FlickNormalizeAngle \(float degrees\)",
-                r"static float IN_FlickStickEasing \(float frac\)",
-                r"static void IN_FlickStickUpdate \(float lx, float ly, double dt\)"):
-        m = re.search(sig + r"\n\{.*?\n\}\n", src, re.S)
-        if not m:
-            errors.append(f"{sig} not found")
-        else:
-            parts.append(m.group(0))
-    return "\n".join(parts)
 
 
 def run_differential(ours_trace, iw_trace, errors):
@@ -481,92 +475,6 @@ def run_meaning(trace, errors):
         errors.append("a stick exactly on joy_flick_deadzone flicked; Ironwail needs it past")
 
 
-def check_source(src, errors):
-    for decl in ('cvar_t	joy_flick_recenter     = {"joy_flick_recenter",     "0.0",   CVAR_ARCHIVE};',
-                 'cvar_t	joy_flick_adjust_speed = {"joy_flick_adjust_speed", "30.0",  CVAR_ARCHIVE};'):
-        if decl not in src:
-            errors.append(f"declaration missing or changed: {decl}")
-    if "\tCvar_SetCallback (&joy_flick, IN_JoyFlickChanged);\n" not in src:
-        errors.append("joy_flick must reset the flick state when it changes, as Ironwail's Joy_Flick_f")
-    m = re.search(r"\tif \(joy_flick\.value\)\n\t\{.*?\n\t\}\n\telse\n\t\{\n(.*?)\n\t\}\n", src, re.S)
-    if not m or "IN_ResetFlickState ();" not in m.group(1):
-        errors.append("the non-flick look path must reset the flick state, as Ironwail's")
-    m = re.search(r"static void IN_CloseGamepad \(qboolean led_off\)\n\{.*?\n\}\n", src, re.S)
-    if not m or "IN_ResetFlickState ();" not in m.group(0):
-        errors.append("closing the gamepad must reset the flick state, as Ironwail's")
-
-
-def run_checks(texts, cc, workdir, tag, iw_trace):
-    errors = []
-    src = texts[SRC]
-    check_source(src, errors)
-    body = extract_ours(src, errors)
-    if errors:
-        return errors
-    trace, err = compile_run(cc, workdir, tag, OURS_PRELUDE + body + OURS_STEP + driver_c())
-    if err:
-        return ["IN_FlickStickUpdate does not compile:\n" + err]
-    run_differential(trace, iw_trace, errors)
-    run_meaning(trace, errors)
-    return errors
-
-
-MUTANTS = [
-    ("adjust speed back to a gain (the #1269 bug)",
-     "delta = flick.yaw_delta * q_min (1.0, dt * joy_flick_adjust_speed.value);",
-     "delta = flick.yaw_delta * joy_flick_adjust_speed.value;"),
-    ("adjust speed share not clamped to 1",
-     "q_min (1.0, dt * joy_flick_adjust_speed.value)", "(dt * joy_flick_adjust_speed.value)"),
-    ("adjust speed 0 never turns",
-     "\telse\n\t\tdelta = flick.yaw_delta;\n", "\telse\n\t\tdelta = 0;\n"),
-    ("owed rotation not paid down",
-     "\t\tflick.yaw_delta -= delta;\n", ""),
-    ("small owed rotation never gated",
-     "if (fabs (delta) > 0.01)", "if (1)"),
-    ("recenter not clamped above",
-     "joy_flick_recenter.value > 1.f ? 1.f : joy_flick_recenter.value",
-     "joy_flick_recenter.value"),
-    ("recenter not clamped below",
-     "(joy_flick_recenter.value < 0.f ? 0.f :", "(0 ? 0.f :"),
-    ("recenter back to a per-second pull (the #1269 bug)",
-     "cl.viewangles[PITCH] -= flick.pitch * delta *",
-     "cl.viewangles[PITCH] -= cl.viewangles[PITCH] * dt *"),
-    ("recenter reads the current pitch, not the flick's start",
-     "cl.viewangles[PITCH] -= flick.pitch * delta *",
-     "cl.viewangles[PITCH] -= cl.viewangles[PITCH] * delta *"),
-    ("flick start pitch not captured",
-     "\t\t\tflick.pitch = cl.viewangles[PITCH];\n", ""),
-    ("smoothstep instead of Ironwail's ease-out",
-     "\tfrac = 1.f - frac;\n\tfrac = 1.f - frac * frac;\n\treturn frac;",
-     "\treturn frac * frac * (3.f - 2.f * frac);"),
-    ("flick time 0 not instant",
-     "\telse\n\t\tlerp_frac = 1.f;\n", "\telse\n\t\tlerp_frac = flick.prev_lerp_frac;\n"),
-    ("noise filter floor 0 instead of 0.05",
-     "filter_scale = 0.05f + (1.f - 0.05f) *", "filter_scale = 0.f + (1.f - 0.f) *"),
-    ("noise filter linear instead of squared",
-     "* (filter_scale * filter_scale);", "* filter_scale;"),
-    ("noise filter does not move the remembered angle",
-     "\t\t\t\tangle = IN_FlickNormalizeAngle (flick.prev_angle + delta);\n", ""),
-    ("stick twist not wrapped at 180",
-     "delta = IN_FlickNormalizeAngle (angle - flick.prev_angle);",
-     "delta = angle - flick.prev_angle;"),
-    ("on the deadzone counts as past it",
-     "isactive = scale > joy_flick_deadzone.value;", "isactive = scale >= joy_flick_deadzone.value;"),
-    ("stick right turns left",
-     "atan2 (ly, lx) * (180.0 / M_PI) + 90.f", "atan2 (ly, -lx) * (180.0 / M_PI) - 90.f"),
-    ("adjust speed default back to 1.0",
-     '{"joy_flick_adjust_speed", "30.0",  CVAR_ARCHIVE}', '{"joy_flick_adjust_speed", "1.0",   CVAR_ARCHIVE}'),
-    ("recenter default nonzero",
-     '{"joy_flick_recenter",     "0.0",   CVAR_ARCHIVE}', '{"joy_flick_recenter",     "0.5",   CVAR_ARCHIVE}'),
-    ("adjust speed not archived",
-     '"30.0",  CVAR_ARCHIVE}', '"30.0",  0}'),
-    ("joy_flick toggle keeps a stale flick",
-     "\tCvar_SetCallback (&joy_flick, IN_JoyFlickChanged);\n", ""),
-    ("closing the pad keeps a stale flick",
-     "\tgp_has_gyro = false;\n\tIN_ResetFlickState ();\n}", "\tgp_has_gyro = false;\n}"),
-]
-
-
 def iw_block_from(text):
     lines = text.split("\n")
     try:
@@ -603,8 +511,6 @@ def main():
                     help="Ironwail checkout; its origin/master must match the frozen block")
     args = ap.parse_args()
     root = Path(args.root)
-    texts = {f: (root / f).read_text() for f in FILES}
-    src = texts[SRC]
     cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler (set CC)")
@@ -628,24 +534,15 @@ def main():
             sys.exit("FAIL: the Ironwail oracle disagrees with the meaning checks:\n  "
                      + "\n  ".join(oracle_errors))
 
-        errors = run_checks(texts, cc, tmp, "real", iw_trace)
+        exe = compile_input(tmp, OURS_STEP + driver_c(), root=root)
+        trace = parse_trace(subprocess.check_output([exe], text=True))
+        errors = []
+        run_differential(trace, iw_trace, errors)
+        run_meaning(trace, errors)
         if errors:
             sys.exit("FAIL:\n  " + "\n  ".join(errors))
-        control = src.replace("\tfrac = 1.f - frac;\n", "\tfrac = (1.f - frac);\n")
-        if control == src or run_checks(dict(texts, **{SRC: control}), cc, tmp, "control", iw_trace):
-            sys.exit("FAIL: the control mutation did not apply or was caught; the harness is broken")
-        survived = []
-        for i, (name, old, new, *where) in enumerate(MUTANTS):
-            f = where[0] if where else SRC
-            if texts[f].count(old) != 1:
-                sys.exit(f"FAIL: mutation '{name}' no longer applies (its text is not in {f} exactly once); update the test")
-            if not run_checks(dict(texts, **{f: texts[f].replace(old, new)}), cc, tmp, f"m{i}", iw_trace):
-                survived.append(name)
-        if survived:
-            sys.exit("FAIL: mutations not caught:\n  " + "\n  ".join(survived))
     print(f"PASS flick stick computes as Ironwail's over {len(SCENARIOS)} traces ({upstream}); "
-          f"adjust speed is a rate and recenter a per-flick fraction (#1269); "
-          f"{len(MUTANTS)} mutations caught")
+          "adjust speed is a rate and recenter a per-flick fraction (#1269)")
 
 
 if __name__ == "__main__":

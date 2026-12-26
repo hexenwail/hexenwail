@@ -373,8 +373,11 @@ def main():
         (tmp / "gl_texbind.c").write_text(SRC.read_text())
         (tmp / "harness.c").write_text(HARNESS)
         exe = tmp / "harness"
+        subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
+                        "--offline", "--release", "--features", "render_state", "--target-dir", str(tmp)], check=True)
         r = subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-Wall", "-Werror",
                             "-I", str(tmp), str(tmp / "gl_texbind.c"), str(tmp / "harness.c"),
+                            str(tmp / "release/libengine_rs.a"), "-Wl,--gc-sections", "-lm",
                             "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
             sys.exit("FAIL: gl_texbind.c does not build against the fake GL:\n" + r.stderr)

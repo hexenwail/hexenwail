@@ -28,9 +28,8 @@ models cast as their draw poses them, and never into their own light (P6).
     lights are scaled by DlShadowFactor after the radius rejects and only when
     u_dlsparams.x says a map exists; and the ES arm of every stage names none of
     it -- no sampler, no block, no bitCount.
-  * The frame: R_SetupGL runs R_Shadow_Prepare then R_Shadow_Draw after the
-    cluster binds and not in the mirror pass, the Draw between the r_speeds 2
-    RPROF_SHADOW pair.
+  * The profiler allocates its shadow query pair. The frame gate checks
+    when those queries run relative to the grid and the shadow draw.
   * The alias casters (r_shadow_casters 2): sshadow_alias_vert reads the pose
     buffers at the GL bindings and with the vertex slots the stages it mirrors
     use (salias_inst_vert 1 and 3, sskeletal_vert 4 and attributes 0, 3, 4),
@@ -42,8 +41,8 @@ models cast as their draw poses them, and never into their own light (P6).
     draw owns) with R_DrawAliasModel's transform and lerp.  The exclusions --
     SH_AliasCasts compiled and run: not into the light keyed to the model's
     entity, not into a light inside the model's box, nothing beyond reach --
-    and SH_AliasEligible's: never the viewmodel, never a translucent model, the
-    view's r_entdist.  The cache hash and the collection ask the same question
+    and SH_AliasEligible's viewmodel and distance exclusions (its translucent
+    exclusions run in check-rust-render-state.sh). The cache hash and the collection ask the same question
     with the same key, and a capped list leaves the map incomplete.
 """
 from pathlib import Path
@@ -593,11 +592,6 @@ if "r_shadow_casters.integer >= 2 && sh_aprog && r_drawentities.integer" not in 
 el = body_of(shadow_c, r"static qboolean SH_AliasEligible \(const entity_t \*e\)\s*\{") or ""
 if not re.search(r"if \(!m \|\| m->type != mod_alias \|\| e == &cl\.viewent\)\s*return false;", el):
     errors.append("SH_AliasEligible must refuse the viewmodel (cl.viewent) and anything not an alias model")
-coll = body_of(rmain, r"static qboolean R_CollectAliasInstance \(entity_t \*e\)\s*\{") or ""
-for s in ("(e->drawflags & DRF_TRANSLUCENT)", "(EF_TRANSPARENT | EF_HOLEY | EF_SPECIAL_TRANS)",
-          "(e->alpha != ENTALPHA_DEFAULT && !ENTALPHA_OPAQUE(e->alpha))"):
-    if s not in el or s not in coll:
-        errors.append(f"SH_AliasEligible and R_CollectAliasInstance must both refuse `{s}`")
 if "r_entdist.value > 0 && e != &cl_entities[cl.viewentity]" not in el:
     errors.append("SH_AliasEligible must apply the view's r_entdist")
 eh = body_of(shadow_c, r"static void SH_EntityHash \(const vec3_t org, float radius, int key, unsigned int h\[6\]\)\s*\{") or ""
@@ -699,16 +693,7 @@ int main (void) {
                               "a map light)")
 
 # ------------------------------------------------------------ the frame
-setup = body_of(rmain, r"static void R_SetupGL \(void\)\s*\{") or ""
-i_alias = setup.find("R_LightCluster_BindForAlias ();")
-m = re.search(r"if \(!mirror && !r_waterpass\)\s*\{[^{}]*?R_Shadow_Prepare \(\);[^{}]*?R_ProfileShadowTimestamp \(false\);\s*"
-              r"R_Shadow_Draw \(\);\s*R_ProfileShadowTimestamp \(true\);\s*\}", setup)
-for fn in ("R_Shadow_Prepare", "R_Shadow_Draw"):
-    if len(re.findall(r"\b" + fn + r" \(\)", rmain)) != 1:
-        errors.append(f"gl_rmain.c must call {fn} exactly once, from R_SetupGL")
-if not m or i_alias < 0 or m.start() < i_alias:
-    errors.append("R_SetupGL must run R_Shadow_Prepare, then R_Shadow_Draw between the two shadow timestamps, "
-                  "after R_LightCluster_BindForAlias and outside the mirror and water reflection passes")
+# The C/Rust frame traces check light grid, shadow draw, timestamps and secondary views.
 if not re.search(r"#define RPROF_SHADOW\s+\(RPROF_COUNT \+ 1\)", rmain) \
         or not re.search(r"#define RPROF_QUERIES\s+\(RPROF_COUNT \+ 3\)", rmain) \
         or "glGenQueries_fp(RPROF_RING * RPROF_QUERIES, rprof_queries[0]);" not in rmain:

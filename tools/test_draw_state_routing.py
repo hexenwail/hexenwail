@@ -88,8 +88,6 @@ CONTEXT_CAPS = {
         (1, "GL_Init: KHR_debug output for the context's lifetime"),
     ("engine/h2shared/gl_vidsdl.c", "Enable", "GL_DEBUG_OUTPUT_SYNCHRONOUS"):
         (1, "GL_Init: debug callback fires before the bad call returns"),
-    ("engine/h2shared/gl_vidsdl.c", "Enable", "GL_MULTISAMPLE_ARB"):
-        (1, "GL_Init: multisampled default framebuffer, never toggled per draw"),
     ("engine/h2shared/gl_vidsdl.c", "ClipControl", "GL_LOWER_LEFT, GL_ZERO_TO_ONE"):
         (1, "GL_Init: reversed-Z clip convention, fixed for the context"),
     ("engine/h2shared/gl_shadow.c", "Enable", "GL_TEXTURE_CUBE_MAP_SEAMLESS"):

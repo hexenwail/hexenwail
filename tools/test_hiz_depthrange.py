@@ -120,12 +120,7 @@ else:
 fv = body("R_HiZ_ForgetView", src)
 if fv is None or not re.search(r"hiz_prev_mvp_valid\s*=\s*false\s*;", fv):
     errors.append("no R_HiZ_ForgetView clearing hiz_prev_mvp_valid")
-rsurf = uncommented((ROOT / "engine/hexen2/gl_rsurf.c").read_text())
-if not re.search(r"if\s*\(gpu_cull_active\)\s*\{[^{}]*R_DrawWorldCulled\s*\(\)\s*;\s*\}"
-                 r"\s*else\s+if\s*\(\s*!\s*mirror\s*&&\s*!\s*r_waterpass\s*\)\s*R_HiZ_ForgetView\s*\(\s*\)\s*;",
-                 rsurf):
-    errors.append("R_DrawWorld does not call R_HiZ_ForgetView for a view frame "
-                  "drawn without the cull (and only for the view, not the mirror or water reflection)")
+# The view/reflection choice is exercised by the render_vis differential.
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))

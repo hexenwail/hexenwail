@@ -355,15 +355,7 @@ def check_finish(t, cc, work):
         errs.append('gl_rmain.c: gl_finish is not "0", CVAR_NONE')
     if "Cvar_RegisterVariable (&gl_finish);" not in rmisc:
         errs.append("gl_rmisc.c does not register gl_finish")
-    rv = function(rmain, r"void R_RenderView \(void\)") or ""
-    m = re.search(r"\tif \(gl_finish\.value\)\n\t\{\n#ifdef USE_SDL_GPU\n\t\tif \(R_GPU\(\)\)\n\t\t\tRG_Finish \(\);\n"
-                  r"\t\telse\n#endif\n\t\t\tglFinish_fp \(\);\n\t\}\n", rv)
-    if not m:
-        errs.append("R_RenderView: no glFinish_fp / RG_Finish under gl_finish")
-    else:
-        scene = rv.find("R_RenderScene ();")
-        if scene < 0 or scene < m.start():
-            errs.append("R_RenderView: gl_finish waits after the scene is drawn, not before")
+    # Both gl_finish routes run against the old C driver in check-rust-render-frame.sh.
     fin = function(rgf, r"void RG_Finish \(void\)")
     if not fin:
         errs.append("rg_frame.c: no RG_Finish")
@@ -379,8 +371,6 @@ def check_finish(t, cc, work):
 FINISH_MUTANTS = [
     (RMAIN, '{"gl_finish", "0", CVAR_NONE}', '{"gl_finish", "1", CVAR_NONE}', "default 1"),
     (RMISC, "\tCvar_RegisterVariable (&gl_finish);\n", "", "never registered"),
-    (RMAIN, "\t\telse\n#endif\n\t\t\tglFinish_fp ();\n", "\t\telse\n#endif\n\t\t\t;\n", "GL never finishes"),
-    (RMAIN, "\t\tif (R_GPU())\n\t\t\tRG_Finish ();\n", "\t\tif (R_GPU())\n\t\t\t;\n", "-gpu never waits"),
     (RGFRAME, "\tRGF_FencesWait (0);\n\trgf_frame_fence_ns +=", "\tRGF_FencesWait (1);\n\trgf_frame_fence_ns +=",
      "-gpu leaves a frame in flight"),
     (RGFRAME, "\trgf_frame_fence_ns += SDL_GetTicksNS () - t0;", "\t(void) t0;", "wait counted as CPU"),

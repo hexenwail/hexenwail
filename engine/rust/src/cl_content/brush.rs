@@ -11,6 +11,7 @@
 
 use core::ffi::{c_char, c_long, c_void, CStr};
 use core::{ptr, slice};
+use crate::brush_types::{Leaf, Node, Plane};
 
 extern "C" {
     fn sqrt(x: f64) -> f64;
@@ -125,15 +126,6 @@ pub struct Edge {
     v: [u32; 2],
     cached: u32,
 }
-#[repr(C)]
-pub struct Plane {
-    normal: [f32; 3],
-    dist: f32,
-    kind: u8,
-    signbits: u8,
-    pad: [u8; 2],
-}
-
 // C allocates count records using the corresponding native sizeof. The
 // extra edge and plane slots are intentionally left at the hunk's zeroes.
 #[no_mangle]
@@ -395,30 +387,6 @@ pub extern "C" fn CL_BrushVisLength(data: &[u8; 4], left: i32, leaves: i32) -> i
     let n = i32::from_le_bytes(*data);
     let reserve = if leaves == 0 { 4 } else { 0 };
     if n <= 0 || n > left - 4 - reserve || (leaves != 0 && n % 28 != 0) { 0 } else { n }
-}
-
-#[repr(C)]
-pub struct Node {
-    contents: i32,
-    visframe: i32,
-    bounds: [f32; 6],
-    parent: *mut Node,
-    plane: *mut Plane,
-    children: [*mut Node; 2],
-    surfaces: [u32; 2],
-}
-#[repr(C)]
-pub struct Leaf {
-    contents: i32,
-    visframe: i32,
-    bounds: [f32; 6],
-    parent: *mut Node,
-    vis: *mut u8,
-    efrags: *mut c_void,
-    marks: *mut *mut u8,
-    count: i32,
-    key: i32,
-    ambient: [u8; 4],
 }
 
 #[no_mangle]

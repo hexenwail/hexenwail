@@ -35,51 +35,79 @@ typedef struct
 	float		alpha;
 } brush_render_state_t;
 
-/*
- * Classify the semantic state shared by brush renderers.  Liquids use their
- * effective alpha instead of DRF_TRANSLUCENT, because their per-liquid alpha
- * intentionally overrides that legacy entity flag.  Cutouts retain cutout
- * intent while an explicit partial alpha still routes them through a
- * translucent pass.
- */
-static inline brush_render_state_t R_ClassifyBrushRenderState (
-	const brush_render_state_input_t *input)
-{
+/* render_state.rs owns the shared classification and renderer-specific
+ * draw plans. Only plain values cross this boundary, never engine objects. */
+_Static_assert(sizeof(qboolean) == 4 && sizeof(brush_surface_kind_t) == 4,
+	"Rust brush layout");
+brush_render_state_t h2_rs_brush (const brush_render_state_input_t *);
+brush_render_state_t h2_rs_soft_brush (byte alpha, int draw, int flags, int fence,
+	int web, float liquid, float brush, int *coverage);
+
+typedef struct {
 	brush_render_state_t state;
+	int blend_func, opaque, restore;
+	float threshold;
+	int coverage;	/* -1: leave alone */
+} brush_draw_t;
+brush_draw_t h2_rs_brush_draw (byte alpha, int draw, int turb, int fence,
+	float material, float brush, float water, int oit, int a2c);
 
-	state.has_explicit_alpha = input->has_explicit_alpha;
-	state.alpha = input->has_explicit_alpha ? input->explicit_alpha :
-		input->default_alpha;
-	/* Liquid opacity belongs to the material, unlike the fallback for
-	 * DRF_TRANSLUCENT on ordinary brushes. Entity fades scale it. */
-	if (input->has_explicit_alpha && input->surface_kind == BRUSH_SURFACE_LIQUID)
-		state.alpha *= input->default_alpha;
-	state.visible = state.alpha > 0.0f;
-	state.cutout = input->surface_kind == BRUSH_SURFACE_CUTOUT;
-	state.translucent = false;
+typedef struct {
+	int blocked, refract, draw, opaque, blend_func;
+} water_pass_t;
+water_pass_t h2_rs_water_pass (float alpha, int forced, int phase, int oit);
+float h2_rs_forced_liquid (int contents, int marked, int enabled, int vis,
+	float water, float lava, float slime, float brush);
+float h2_rs_translucent (float value, float water);
+byte h2_rs_water_byte (float model, float water);
 
-	if (!state.visible)
-		return state;
+int h2_rs_stipple (float alpha);
+int h2_rs_water_coverage (float alpha);
+int h2_rs_sprite_coverage (float alpha);
+int h2_rs_soft_sprites (int enabled, float distance);
+int h2_rs_alias_coverage (byte alpha, int draw, int flags, float model);
 
-	switch (input->surface_kind)
-	{
-	case BRUSH_SURFACE_LIQUID:
-		state.translucent = state.alpha < 1.0f;
-		break;
-	case BRUSH_SURFACE_CUTOUT:
-		/* A default cutout remains opaque even if a legacy DRF flag is set;
-		 * an explicit alpha keeps that flag's translucent intent. */
-		state.translucent = state.alpha < 1.0f ||
-			(input->has_explicit_alpha && input->drawflag_translucent);
-		break;
-	case BRUSH_SURFACE_REGULAR:
-	default:
-		state.translucent = input->drawflag_translucent ||
-			state.alpha < 1.0f;
-		break;
-	}
+typedef struct {
+	int blend, blend_func;
+	float threshold;
+	int restore;
+} sprite_draw_t;
+int h2_rs_skip_sprite (byte alpha, int draw, int flags, float fx);
+float h2_rs_sprite_alpha (byte alpha, int draw, int flags, int indexed,
+	float fx, float sprite, float water, int software);
+sprite_draw_t h2_rs_sprite_draw (float alpha, int draw, int flags, int indexed,
+	float sprite, int soft, int oit);
 
-	return state;
-}
+typedef struct {
+	const char *branch;
+	float alpha;
+	int blend, blend_func, no_cull;	/* negative blend / threshold: leave alone */
+	float threshold;
+	int coverage;
+	float force_opaque;
+	int no_depth, fullbright, restore_blend, restore_func, restore_coverage;
+} alias_draw_t;
+int h2_rs_skip_alias (byte alpha, int draw, int flags, float model);
+alias_draw_t h2_rs_alias_draw (byte alpha, int draw, int flags, int soft_skin,
+	float model, float water, int oit, int a2c);
+
+int h2_rs_alias_translucent (byte alpha, int draw, int flags);
+int h2_rs_batch_brush (const brush_render_state_t *, int draw, int flags, int deferred);
+int h2_rs_trans_depth (int *write, int sprite, int oit);
+int h2_rs_sort_enabled (int count, int sort, int map_checks);
+int h2_rs_surface_flags (int flags, int draw, int classified);
+
+/* Software raster family and entity pass (-1 skip, 0 opaque, 1 deferred). */
+enum { RASTER_SOLID, RASTER_TINT, RASTER_ODD, RASTER_HOLEY, RASTER_SPECIAL = 5 };
+typedef struct {
+	int mode, coverage, stipple, spans, depth, pass;
+} soft_alias_t;
+typedef struct {
+	float alpha, scale;
+	int coverage, mode, pass;
+} soft_sprite_t;
+soft_alias_t h2_rs_soft_alias (byte alpha, int draw, int flags, float model, int web, int weapon);
+soft_sprite_t h2_rs_soft_sprite (byte alpha, int draw, int flags, float fx, float sprite,
+	int enabled, float distance, int web);
 
 #endif /* H2_BRUSH_RENDER_STATE_H */

@@ -9,6 +9,7 @@ trap 'rm -rf "$work"' EXIT
 # Keep the real C headers, host adapters and names in diagnostics on both sides.
 {
     sed -n '/^int VM_ClientIndex (/p
+        /^void VM_WriteText (/p
         /^\/\* Class and effect builtins\./,/^#endif \/\* class and effect builtins \*\//p' engine/h2shared/pr_cmds.c
     echo '#ifndef H2W'
     sed -n '/^static void PR_CheckEmptyString (/,/^}/p
@@ -19,7 +20,7 @@ sed -n '/^ex_inventory_page_t \*SV_ClientInventoryPage (/,/^}/p
     /^int INV_UpdateExItem(/,/^}/p' engine/rust/sv_main/tests/sv_main_inv_h2.c |
     sed 's/int i, j, result;/int i, result;/' > "$work/inventory.inc"
 
-# Use the engine message writers for both sides, including angle quantisation.
+# Compare the original C builtins and wire writers with the live Rust ones.
 {
     echo '#![no_std]'
     for m in c_cast pr_builtins pr_effects sizebuf msg_io strlcpy; do
@@ -36,14 +37,29 @@ for target in listen h2ded hwsv; do
         hwsv) flags=(-DH2W -DSERVERONLY -Iengine/hexenworld/server -Iengine/hexenworld/shared) ;;
     esac
     for side in original live; do
-        if [[ $side == live ]]; then flags+=(-DPR_EXEC_LIVE); fi
+        if [[ $side == live ]]; then
+            sources=(-DPR_EXEC_LIVE "$work/effects.o")
+        else
+            sources=(engine/h2shared/{msg_io,sizebuf}.c common/strlcpy.c)
+        fi
         cc -std=gnu11 -O2 -fno-strict-aliasing -ffunction-sections -fdata-sections \
             -Wall -Wextra -Werror -fsanitize=bounds -fno-sanitize-recover=bounds \
             "${flags[@]}" -Iengine/h2shared -Icommon -I"$work" \
-            engine/rust/pr_effects/tests/oracle.c "$work/effects.o" \
+            engine/rust/pr_effects/tests/oracle.c "${sources[@]}" \
             -Wl,--gc-sections -lm -o "$work/$side"
         "$work/$side" > "$work/$side.bin"
+        # Fatal sizebuf overflows exit the process. Capture the partially
+        # mutated state there, never longjmp through a Rust writer.
+        fatal=(end)
+        if [[ $target == hwsv ]]; then
+            fatal+=(class team info turn chain bolt drill)
+        fi
+        for scenario in "${fatal[@]}"; do
+            status=0
+            "$work/$side" "$scenario" >> "$work/$side.bin" || status=$?
+            [[ $status == 42 ]] || { echo "$target $side: $scenario exit $status" >&2; exit 1; }
+        done
     done
     cmp "$work/original.bin" "$work/live.bin"
-    echo "$target: class, effect and item builtin state and wire traces matched"
+    echo "$target: class, effect and item state, cancellation, wire and overflow traces matched"
 done

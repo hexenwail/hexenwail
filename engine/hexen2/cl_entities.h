@@ -8,6 +8,7 @@ typedef struct {
 	size_t stride, model, force, baseline, msgtime, msg_origins, origin, msg_angles, angles;
 	size_t previousorigin, currentorigin, previousangles, currentangles;
 	size_t start, window, lerpflags, finish;
+	size_t effects, alpha, drawflags;
 } cl_entity_layout_t;
 #define CL_OFFSET(field) offsetof(entity_t, field)
 static const cl_entity_layout_t cl_entity_layout = {
@@ -15,7 +16,8 @@ static const cl_entity_layout_t cl_entity_layout = {
 	CL_OFFSET(msgtime), CL_OFFSET(msg_origins), CL_OFFSET(origin), CL_OFFSET(msg_angles),
 	CL_OFFSET(angles), CL_OFFSET(previousorigin), CL_OFFSET(currentorigin),
 	CL_OFFSET(previousangles), CL_OFFSET(currentangles), CL_OFFSET(movelerpstart),
-	CL_OFFSET(movelerptime), CL_OFFSET(lerpflags), CL_OFFSET(lerpfinish)
+	CL_OFFSET(movelerptime), CL_OFFSET(lerpflags), CL_OFFSET(lerpfinish),
+	CL_OFFSET(effects), CL_OFFSET(alpha), CL_OFFSET(drawflags)
 };
 #undef CL_OFFSET
 
@@ -55,10 +57,14 @@ typedef struct {
 	double latest;
 	float fraction, flash_intensity;
 	int view, step, chase, profiles, dynamic, extra, torch, missile, colored, renderer;
+	const cl_entity_layout_t *layout;
+	size_t model_type, model_flags, model_profile;
+	entity_t **visible;
+	int *count, capacity;
 } cl_relink_frame_t;
 
 typedef struct {
-	int index, effects, quake, darkfield, alias_flash, muzzle, trail, trail_light;
+	int index, effects, quake, darkfield, alias_flash, muzzle, trail_light;
 	vec3_t oldorg, forward;
 } cl_actor_t;
 
@@ -69,12 +75,10 @@ extern efrag_t *h2_cl_link_pool (efrag_t *, int, byte *, byte *, byte *, byte *,
 extern void h2_cl_present (cl_relink_state_t *, int *);
 extern float h2_cl_lerp (double *, double *, int, int);
 extern void h2_cl_begin (cl_relink_state_t *, int *, float, vec3_t *, float *, vec3_t *, float *, int, int);
-extern int h2_cl_relink (const cl_entity_layout_t *, entity_t *, int, const cl_relink_frame_t *, cl_actor_t *);
-extern int h2_cl_visuals (const cl_relink_frame_t *, cl_actor_t *, int, int *, int, int, int);
-extern void h2_cl_lights (const cl_relink_frame_t *, cl_actor_t *, const float *, int, int, const float *,
-			  int, int, const model_light_t *, int);
-extern void h2_cl_publish (const cl_relink_frame_t *, const cl_actor_t *, const float *, int *, int, int,
-			   int *, entity_t *, entity_t **, int *, int);
+extern int h2_cl_relink (const cl_relink_frame_t *, cl_actor_t *, entity_t *, int);
+extern int h2_cl_visuals (const cl_relink_frame_t *, cl_actor_t *, entity_t *, int, int);
+extern int h2_cl_submit (const cl_relink_frame_t *, cl_actor_t *, entity_t *, int, const float *, int);
+extern void h2_cl_publish (const cl_relink_frame_t *, const cl_actor_t *, entity_t *);
 extern void h2_cl_self_light (const cl_light_pool_t *, int, double, int, int, int, const float *, const float *);
 extern dlight_t *h2_cl_alloc (const cl_light_pool_t *, int, const cl_entity_layout_t *, entity_t *, int);
 extern void h2_cl_decay (dlight_t *, double, float);
@@ -120,12 +124,14 @@ static void CL_RelinkEntities (void)
 		CL_LightPool (), cl.mtime[0], frac, gl_flashintensity.value, cl.viewentity,
 		r_lerpmove.integer, chase_active.integer, r_dlight_profiles.integer, r_dynamic.integer,
 		gl_extra_dynamic_lights.integer, gl_torch_dlight.integer, gl_missile_glows.integer,
-		gl_coloredlight.integer, CL_RENDERER
+		gl_coloredlight.integer, CL_RENDERER, &cl_entity_layout,
+		offsetof(qmodel_t, type), offsetof(qmodel_t, flags), offsetof(qmodel_t, light_profile),
+		cl_visedicts, &cl_numvisedicts, MAX_VISEDICTS
 	};
-	while ((action = h2_cl_relink (&cl_entity_layout, cl_entities, cl.num_entities, &frame, &actor)))
+	while ((action = h2_cl_relink (&frame, &actor, cl_entities, cl.num_entities)))
 	{
 		entity_t *ent = &cl_entities[actor.index];
-		int applied, pflags;
+		int applied, pflags, trail;
 		float *glow;
 		if (action == CL_LINK_REMOVE)
 		{
@@ -133,8 +139,8 @@ static void CL_RelinkEntities (void)
 			continue;
 		}
 		applied = CL_Muzzle_Apply (ent, actor.oldorg);
-		if (!h2_cl_visuals (&frame, &actor, applied, (int *)&ent->forcelink, ent->effects,
-				    ent->lerpflags, applied && QuakeEffects_ClientLights (FS_QuakeMode (), actor.index, cl.maxclients)))
+		if (!h2_cl_visuals (&frame, &actor, ent, applied,
+				    applied && QuakeEffects_ClientLights (FS_QuakeMode (), actor.index, cl.maxclients)))
 			continue;
 		if (actor.darkfield)
 			R_DarkFieldParticles (ent);
@@ -148,12 +154,12 @@ static void CL_RelinkEntities (void)
 			vec3_t right, up;
 			AngleVectors (ent->angles, actor.forward, right, up);
 		}
-		h2_cl_lights (&frame, &actor, ent->origin, ent->alpha, pflags, glow, ent->model->type,
-			      ent->model->flags, ent->model->light_profile, R_GetEntityModelFlags (ent));
-		if (actor.trail >= 0)
-			R_RocketTrail (actor.oldorg, ent->origin, actor.trail);
-		h2_cl_publish (&frame, &actor, ent->origin, (int *)&ent->forcelink, ent->model->type,
-			       ent->alpha, &ent->drawflags, ent, cl_visedicts, &cl_numvisedicts, MAX_VISEDICTS);
+		trail = h2_cl_submit (&frame, &actor, ent, pflags, glow, R_GetEntityModelFlags (ent));
+		if (trail >= 0)
+		{
+			R_RocketTrail (actor.oldorg, ent->origin, trail);
+			h2_cl_publish (&frame, &actor, ent);
+		}
 	}
 	n = R_GetPimpSelfOnly (&list);
 	for (k = 0; k < n; k++)

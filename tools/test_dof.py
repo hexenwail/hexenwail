@@ -470,8 +470,7 @@ def source_checks(t):
     if define(rmain, "NEARCLIP") != "4" or "DOF_DepthParams (4.0f, zfar," not in pp:
         errs.append("%s's near plane (NEARCLIP %s) and the DOF pass's 4.0f disagree" % (RMAIN, define(rmain, "NEARCLIP")))
     for lo_hi in ("4096", "262144"):
-        if lo_hi + ".0)" not in rmain.replace(" ", "") and lo_hi + ".0;" not in rmain.replace(" ", ""):
-            errs.append("%s: R_SetupGL's far clamp no longer mentions %s" % (RMAIN, lo_hi))
+        # The frame gate compares GL_Frustum's clamped far plane at both bounds.
         if lo_hi + ".0f" not in (function(pp, "static qboolean PP_DofPass (void)") or ""):
             errs.append("%s: PP_DofPass's far clamp lost %s" % (PP, lo_hi))
     vm = function(rmain, "static void R_GunDepthRange (void)") or ""

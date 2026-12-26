@@ -10,7 +10,40 @@
 
 #include <stddef.h>
 
-#if defined(PLATFORM_UNIX) && !defined(__EMSCRIPTEN__)
+#if defined(PLATFORM_WINDOWS)
+/* Native storage remains opaque to Rust. H2 and HexenWorld acquire and
+ * release their own Winsock references, even in the integrated client. */
+WSADATA winsockdata;
+const int H2UDP_MSG_PEEK = MSG_PEEK;
+int H2UDP_Startup(void) { return WSAStartup(MAKEWORD(1, 1), &winsockdata); }
+
+#if !defined(_USE_WINSOCK2)
+extern INT_PTR PASCAL H2UDP_BlockingHook(void);
+static void install_hook(void) { WSASetBlockingHook(H2UDP_BlockingHook); }
+static void remove_hook(void) { WSAUnhookBlockingHook(); }
+static void cancel_call(void) { WSACancelBlockingCall(); }
+static int pump_message(void)
+{
+	MSG msg;
+	BOOL found = PeekMessage(&msg, NULL, 0, 0, PM_REMOVE);
+	if (found) {
+		TranslateMessage(&msg);
+		DispatchMessage(&msg);
+	}
+	return found;
+}
+static const struct h2udp_hooks {
+	void (*install)(void);
+	void (*remove)(void);
+	void (*cancel)(void);
+	int (*pump)(void);
+} hooks = { install_hook, remove_hook, cancel_call, pump_message };
+const struct h2udp_hooks *const H2UDP_Hooks = &hooks;
+#else
+const struct h2udp_hooks *const H2UDP_Hooks = NULL;
+#endif
+
+#elif defined(PLATFORM_UNIX) && !defined(__EMSCRIPTEN__)
 /* SIOCGIFCONF/SIOCGIFADDR live in <net/if.h> on the platforms that have them;
  * net_sys.h has already pulled in <sys/ioctl.h>, <sys/socket.h>,
  * <netinet/in.h> and <netdb.h>.  The browser build has no network interface
@@ -29,6 +62,7 @@
 int H2UDP_SOL_SOCKET(void) { return SOL_SOCKET; }
 int H2UDP_SO_BROADCAST(void) { return SO_BROADCAST; }
 
+#ifndef PLATFORM_WINDOWS
 /* --- ioctl requests ------------------------------------------------------- */
 
 #if defined(FIONREAD)
@@ -73,3 +107,4 @@ int H2UDP_ifconf_sizeof(void) { return 0; }
 int H2UDP_ifconf_len_offset(void) { return 0; }
 int H2UDP_ifconf_buf_offset(void) { return 0; }
 #endif
+#endif /* !PLATFORM_WINDOWS */

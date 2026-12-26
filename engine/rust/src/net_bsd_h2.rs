@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Rust replacement for engine/hexen2/net_bsd.c.
+// Rust replacement for engine/hexen2/net_bsd.c and engine/hexen2/net_win.c.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2026 Hexenwail contributors.
 // The order and function-pointer fields are the network driver's C ABI.
@@ -63,13 +63,13 @@ pub extern "C" fn H2NetLandriver_sizeof() -> usize { core::mem::size_of::<NetLan
 #[no_mangle]
 pub extern "C" fn H2NetLandriver_read_offset() -> usize { core::mem::offset_of!(NetLandriver, read) }
 
-// Windows supplies the tables from net_win.c. The control path and its
-// harness also need the table layout without the Unix driver definitions.
-#[cfg(feature = "net_bsd_h2")]
+// The control path and its harness also need the layout without the tables.
+#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
 pub use imp::*;
-#[cfg(feature = "net_bsd_h2")]
+#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
 mod imp {
 use super::*;
+use crate::net_udp_h2 as udp;
 extern "C" {
     fn Datagram_Init() -> c_int;
     fn Datagram_Listen(state: c_int);
@@ -132,21 +132,17 @@ pub static net_numdrivers: c_int = 2;
 pub static net_numdrivers: c_int = 1;
 
 const fn landriver() -> NetLandriver { NetLandriver {
-    name: b"UDP\0".as_ptr().cast(), initialized: 0, control_sock: 0,
-    init: Some(crate::net_udp_h2::UDP_Init), shutdown: Some(crate::net_udp_h2::UDP_Shutdown),
-    listen: Some(crate::net_udp_h2::UDP_Listen), open_socket: Some(crate::net_udp_h2::UDP_OpenSocket),
-    close_socket: Some(crate::net_udp_h2::UDP_CloseSocket), connect: Some(crate::net_udp_h2::UDP_Connect),
-    check_new_connections: Some(crate::net_udp_h2::UDP_CheckNewConnections),
-    read: Some(crate::net_udp_h2::UDP_Read), write: Some(crate::net_udp_h2::UDP_Write),
-    broadcast: Some(crate::net_udp_h2::UDP_Broadcast),
-    addr_to_string: Some(crate::net_udp_h2::UDP_AddrToString),
-    string_to_addr: Some(crate::net_udp_h2::UDP_StringToAddr),
-    get_socket_addr: Some(crate::net_udp_h2::UDP_GetSocketAddr),
-    get_name_from_addr: Some(crate::net_udp_h2::UDP_GetNameFromAddr),
-    get_addr_from_name: Some(crate::net_udp_h2::UDP_GetAddrFromName),
-    addr_compare: Some(crate::net_udp_h2::UDP_AddrCompare),
-    get_socket_port: Some(crate::net_udp_h2::UDP_GetSocketPort),
-    set_socket_port: Some(crate::net_udp_h2::UDP_SetSocketPort),
+    name: if cfg!(feature = "net_win_h2") { c"TCPIP".as_ptr() } else { c"UDP".as_ptr() },
+    initialized: 0, control_sock: 0,
+    init: Some(udp::init), shutdown: Some(udp::shutdown),
+    listen: Some(udp::listen), open_socket: Some(udp::open_socket),
+    close_socket: Some(udp::close_socket), connect: Some(udp::connect),
+    check_new_connections: Some(udp::check_new_connections),
+    read: Some(udp::read), write: Some(udp::write), broadcast: Some(udp::broadcast),
+    addr_to_string: Some(udp::addr_to_string), string_to_addr: Some(udp::string_to_addr),
+    get_socket_addr: Some(udp::get_socket_addr), get_name_from_addr: Some(udp::get_name_from_addr),
+    get_addr_from_name: Some(udp::get_addr_from_name), addr_compare: Some(udp::addr_compare),
+    get_socket_port: Some(udp::get_socket_port), set_socket_port: Some(udp::set_socket_port),
 } }
 #[cfg(not(target_family = "wasm"))]
 #[no_mangle]

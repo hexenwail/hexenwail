@@ -18,6 +18,7 @@
  */
 
 #include "quakedef.h"
+#include "render_vis.h"
 
 #ifdef GLQUAKE
 #ifndef USE_GLES
@@ -161,7 +162,7 @@ static int	cull_num_buckets;	/* texture buckets (= numtextures) */
 static int	cull_drawn_buckets;	/* those with a texture: R_DrawWorldCulled's draws */
 static unsigned int *vis_bits;		/* indexed by BSP leaf, including bit zero */
 static size_t	vis_bytes;
-static int	wc_visframe;
+static vis_cache_t wc_vis;
 
 static int	*cull_bucket_map;	/* surface index -> texture bucket */
 /* What the passes were given, kept for worldcull_verify (#340 P5c): the
@@ -171,10 +172,6 @@ static gpu_surface_t	*cull_cpu_surfs;
 static gpu_marksurf_t	*cull_cpu_marks;
 static unsigned int	*cull_bucket_first;
 static mleaf_t		*wc_last_leaf;
-static qboolean		wc_last_novis, wc_last_oldskyleaf;
-static vec3_t		wc_last_origin;
-static float		wc_last_clip_sq;
-static qboolean		wc_last_whole_world;
 static float		wc_last_frust[16];
 static qboolean		wc_last_hiz;
 /* and, with Hi-Z on, what its test compared against (#340 P5d) */
@@ -1228,39 +1225,9 @@ static void WC_StatsCollect (void)
  * of the root fits. In that common case keep caching by PVS alone. */
 static void WC_MarkLeaves (const qmodel_t *m)
 {
-	qboolean oldsky = r_oldskyleaf.integer != 0;
-	qboolean same_pvs = wc_last_leaf && wc_visframe == r_visframecount && wc_last_oldskyleaf == oldsky;
-	float clip_sq = r_farclip.value * r_farclip.value;
-	const float *bounds = m->nodes->minmaxs;
-	vec3_t farthest;
-	qboolean whole_world;
-	int i;
-
-	if (same_pvs && wc_last_clip_sq == clip_sq && VectorCompare (wc_last_origin, r_origin))
-		return;
-
-	for (i = 0; i < 3; i++)
-		farthest[i] = q_max (r_origin[i] - bounds[i], bounds[i+3] - r_origin[i]);
-	whole_world = DotProduct (farthest, farthest) <= clip_sq;
-
-	/* Keep the verifier's inputs current even when reusing the mask. */
-	wc_last_clip_sq = clip_sq;
-	VectorCopy (r_origin, wc_last_origin);
-	if (same_pvs && whole_world && wc_last_whole_world)
-		return;
-
-	memset (vis_bits, 0, vis_bytes);
-	for (i = 1; i <= m->numleafs; i++)
-	{
-		const mleaf_t *leaf = &m->leafs[i];
-		if (leaf->visframe == r_visframecount && (oldsky || leaf->contents != CONTENTS_SKY) &&
-		    (whole_world || !R_BeyondFarClip (leaf->minmaxs, r_origin, clip_sq)))
-			vis_bits[i >> 5] |= 1u << (i & 31);
-	}
-	wc_visframe = r_visframecount;
-	wc_last_oldskyleaf = oldsky;
-	wc_last_novis = r_novis.integer != 0;
-	wc_last_whole_world = whole_world;
+	RenderVis_Mask (&wc_vis, m->leafs, m->numleafs, m->nodes->minmaxs, r_origin,
+		r_farclip.value, r_visframecount, r_novis.integer, r_oldskyleaf.integer,
+		wc_last_leaf, vis_bits);
 }
 
 void R_DispatchWorldCull (void)
@@ -1776,6 +1743,17 @@ static int WC_PyramidOff (const wc_pyramid_t *p, int mip)
 	return off;
 }
 
+/* Independent range check for worldcull_verify. */
+static inline qboolean R_BeyondFarClip (const float bounds[6], const vec3_t eye, float clip_sq)
+{
+	vec3_t delta;
+	int i;
+
+	for (i = 0; i < 3; i++)
+		delta[i] = eye[i] - CLAMP (bounds[i], eye[i], bounds[i+3]);
+	return DotProduct (delta, delta) > clip_sq;
+}
+
 /* cull_mark_comp's tests on the CPU: the surface marksurface `ms` draws, or
  * NULL.  `pvs` is the view leaf's, or NULL for r_novis; `seen` the dedup across
  * leaves.  With `p`, the Hi-Z test too, between the frustum and the dedup as
@@ -1790,9 +1768,9 @@ static const gpu_surface_t *WC_CpuAccepts (const gpu_marksurf_t *ms, const byte 
 
 	if (leaf < 1 || (pvs && !(pvs[(leaf - 1) >> 3] & (1 << ((leaf - 1) & 7)))))
 		return NULL;
-	if (!wc_last_oldskyleaf && cl.worldmodel->leafs[leaf].contents == CONTENTS_SKY)
+	if (!wc_vis.oldsky && cl.worldmodel->leafs[leaf].contents == CONTENTS_SKY)
 		return NULL;
-	if (R_BeyondFarClip (cl.worldmodel->leafs[leaf].minmaxs, wc_last_origin, wc_last_clip_sq))
+	if (R_BeyondFarClip (cl.worldmodel->leafs[leaf].minmaxs, wc_vis.origin, wc_vis.clip_sq))
 		return NULL;
 	if (ms->surf_idx < 0 || ms->surf_idx >= cull_num_surfs)
 		return NULL;
@@ -1998,7 +1976,7 @@ static void WC_Verify (void)
 
 	/* cull_mark_comp's tests over the same marksurfaces, in its order: once
 	 * keeping the surfaces too close to call, once culling them */
-	pvs = wc_last_novis ? NULL : Mod_LeafPVS (wc_last_leaf, m);
+	pvs = wc_vis.novis ? NULL : Mod_LeafPVS (wc_last_leaf, m);
 	accepted = WC_CpuCull (pvs, seen, p, true, want, nwant, first, &total, &hiz, &amb);
 	WC_CpuCull (pvs, seen, p, false, want_lo, nwant_lo, first_lo, &total_lo, &hiz_lo, &amb_lo);
 

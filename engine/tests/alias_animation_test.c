@@ -432,7 +432,7 @@ static void check_box_culling (void)
 		{
 			for (axis = 0; axis < 3; axis++)
 				p->normal[axis] = (bits & (1 << axis)) ? -1 : 1;
-			p->signbits = SignbitsForPlane (p);
+			p->signbits = bits;
 			/* Integer coordinates include exact contact on both sides. */
 			for (d = -32; d <= 32; d++)
 			{

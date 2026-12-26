@@ -25,6 +25,7 @@ static float globals[32];
 float *pr_globals = globals;
 static edict_t entities[64];
 static jmp_buf failure;
+static int cancel_class;
 static const char *const strings[] = {
 	"", "shard", "SHARD", "unknown", "a\377b\200c", " invalid",
 	"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"
@@ -38,7 +39,8 @@ const char *PR_GetString(int handle)
 int NUM_FOR_EDICT(edict_t *entity)
 {
 	int number = ((byte *)entity - (byte *)sv.edicts) / sizeof(edict_t);
-	CHECK(number >= 0 && number < sv.num_edicts);
+	if (number < 0 || number >= sv.num_edicts)
+		PR_RunError("invalid edict %d", number);
 	printf("edict %d\n", number);
 	return number;
 }
@@ -59,21 +61,41 @@ void PR_RunError(const char *fmt, ...)
 	va_end(ap);
 	longjmp(failure, 1);
 }
+
+static void snapshot(const sizebuf_t *msg)
+{
+	EMIT(msg->overflowed);
+	EMIT(msg->cursize);
+	if (msg->cursize)
+		fwrite(msg->data, 1, msg->cursize, stdout);
+}
+
 void Sys_Error(const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
-	vfprintf(stderr, fmt, ap);
+	vprintf(fmt, ap);
 	va_end(ap);
-	abort();
+	printf("fatal host %td\n", host_client - svs.clients);
+	snapshot(&sv.reliable_datagram);
+	EMIT(sv.Effects[7]);
+#ifdef H2W
+	EMIT(entities[2].v);
+	EMIT(svs.clients[1].playerclass);
+	EMIT(svs.clients[1].siege_team);
+	EMIT(svs.clients[1].sendinfo);
+	snapshot(&sv.multicast);
+	for (int i = 0; i < MAX_CLIENTS; i++)
+		snapshot(&SV_NETMSG(&svs.clients[i]));
+#endif
+	exit(42);
 }
 
 #define BUFFER(a) ((sizebuf_t){ .data = (a), .maxsize = sizeof(a) })
 
 static void message(sizebuf_t *msg)
 {
-	EMIT(msg->cursize);
-	fwrite(msg->data, 1, msg->cursize, stdout);
+	snapshot(msg);
 	SZ_Clear(msg);
 }
 
@@ -81,11 +103,14 @@ static void message(sizebuf_t *msg)
 vec3_t vec3_origin;
 cvar_t dmMode, timelimit, fraglimit;
 static float losses;
+static int cancel_multicast;
 static byte client_messages[MAX_CLIENTS][32];
 void Info_SetValueForKey(char *s, const char *key, const char *value, size_t size)
 {
 	CHECK(s == host_client->userinfo);
 	printf("info %td %s=%s %zu\n", host_client - svs.clients, key, value, size);
+	if (cancel_class)
+		PR_RunError("userinfo cancelled");
 }
 void SV_Multicast(vec3_t origin, int to)
 {
@@ -95,6 +120,8 @@ void SV_Multicast(vec3_t origin, int to)
 void SV_MulticastSpecific(unsigned clients, qboolean reliable)
 {
 	printf("specific %x %d\n", clients, reliable);
+	if (cancel_multicast)
+		PR_RunError("multicast cancelled");
 }
 #else
 unsigned info_mask, info_mask2;
@@ -112,6 +139,8 @@ void Host_ClientCommands(const char *fmt, ...)
 	va_start(ap, fmt);
 	vprintf(fmt, ap);
 	va_end(ap);
+	if (cancel_class)
+		PR_RunError("command cancelled");
 }
 #endif
 
@@ -120,8 +149,15 @@ void Host_ClientCommands(const char *fmt, ...)
 static void call(void (*fn)(void))
 {
 	if (!setjmp(failure))
+	{
 		fn();
-	CHECK(host_client == svs.clients);
+		CHECK(host_client == svs.clients);
+	}
+	else
+	{
+		printf("cancelled host %td\n", host_client - svs.clients);
+		host_client = svs.clients;
+	}
 	EMIT(globals);
 	message(&sv.reliable_datagram);
 #ifdef H2W
@@ -168,6 +204,44 @@ static void classes(void)
 	}
 }
 
+static void cancel_class_change(void)
+{
+	G_INT(OFS_PARM0) = 2 * sizeof(edict_t);
+	G_FLOAT(OFS_PARM1) = 3.75f;
+#ifdef H2W
+	svs.clients[1].sendinfo = false;
+#endif
+	cancel_class = 1;
+	call(PF_setclass);
+	cancel_class = 0;
+	EMIT(entities[2].v);
+	EMIT(svs.clients[1].playerclass);
+#ifdef H2W
+	EMIT(svs.clients[1].sendinfo);
+#endif
+}
+
+static void fill(sizebuf_t *msg, int remaining)
+{
+	msg->allowoverflow = true;
+	msg->cursize = msg->maxsize - remaining;
+	memset(msg->data, 0x7e, msg->cursize);
+}
+
+static void overflow_end(void)
+{
+#ifdef H2W
+	sizebuf_t *msg = &sv.multicast;
+#else
+	sizebuf_t *msg = &sv.reliable_datagram;
+#endif
+	sv.Effects[7].type = 3;
+	G_FLOAT(OFS_PARM1) = 7;
+	fill(msg, 1);
+	call(PF_endeffect);
+	EMIT(sv.Effects[7].type);
+}
+
 static void slots(void)
 {
 	static const float indices[] = { -0.25f, -1, NAN, INFINITY, MAX_EFFECTS, -0.0f, 1, MAX_EFFECTS - 0.25f };
@@ -190,6 +264,18 @@ static void slots(void)
 }
 
 #ifdef H2W
+static void siege_clients(void)
+{
+	const client_state_t states[] = { cs_connected, cs_free, cs_zombie, cs_spawned };
+	for (int i = 0; i < MAX_CLIENTS; i++)
+	{
+		svs.clients[i].state = states[i % 4];
+		SV_NETMSG(&svs.clients[i]) = BUFFER(client_messages[i]);
+	}
+	timelimit.value = -9.125f;
+	fraglimit.value = 256.25f;
+}
+
 static void hw_effects(void)
 {
 	int types[] = { CE_SCARABCHAIN, CE_HWSHEEPINATOR, CE_HWXBOWSHOOT, CE_HWDRILLA, CE_QUAKE };
@@ -229,13 +315,45 @@ static void hw_effects(void)
 	call(PF_turneffect);
 	EMIT(*slot);
 
-	for (int i = 0; i < MAX_CLIENTS; i++)
+	/* A chain has already committed its header and state when the host
+	 * resolves the target. A cancelled resolution must not multicast. */
+	G_FLOAT(OFS_PARM1) = slot->type = CE_SCARABCHAIN;
+	G_INT(OFS_PARM2) = 11 * sizeof(edict_t);
+	sv.num_edicts = 11;
+	call(PF_updateeffect);
+	EMIT(*slot);
+	sv.num_edicts = sizeof(entities)/sizeof(*entities);
+	cancel_multicast = 1;
+	call(PF_updateeffect);
+	EMIT(*slot);
+	cancel_multicast = 0;
+
+	/* Start on both sides of each write boundary, not just an empty
+	 * buffer. A discarded prefix must not discard later fields. */
+	G_FLOAT(OFS_PARM1) = slot->type = CE_HWXBOWSHOOT;
+	G_FLOAT(OFS_PARM2) = 0xa0;
+	for (int left = 0; left < 18; left++)
 	{
-		svs.clients[i].state = i % 3 == 0 ? cs_connected : i % 3 == 1 ? cs_free : cs_spawned;
-		SV_NETMSG(&svs.clients[i]) = BUFFER(client_messages[i]);
+		fill(&sv.multicast, left);
+		call(PF_turneffect);
+		EMIT(*slot);
+		fill(&sv.multicast, left);
+		call(PF_updateeffect);
+		EMIT(*slot);
 	}
-	timelimit.value = -9.125f;
-	fraglimit.value = 256.25f;
+
+	G_INT(OFS_PARM0) = 2 * sizeof(edict_t);
+	G_FLOAT(OFS_PARM1) = 4.75f;
+	sv_globals.defLosses = &losses;
+	fill(&sv.reliable_datagram, 1);
+	call(PF_setsiegeteam);
+	fill(&sv.reliable_datagram, 2);
+	call(PF_setclass);
+
+	siege_clients();
+	fill(&SV_NETMSG(&svs.clients[0]), 1);
+	fill(&SV_NETMSG(&svs.clients[2]), 0);
+	fill(&SV_NETMSG(&svs.clients[3]), 2);
 	call(PF_updateSiegeInfo);
 	for (int i = 0; i < MAX_CLIENTS; i++)
 		message(&SV_NETMSG(&svs.clients[i]));
@@ -324,7 +442,67 @@ static void h2_extras(void)
 }
 #endif
 
-int main(void)
+static void fatal_overflow(const char *scenario)
+{
+	sv.Effects[7].type = 3;
+	G_FLOAT(OFS_PARM1) = 7;
+#ifdef H2W
+	sv.multicast.maxsize = 1;
+	if (!strcmp(scenario, "end"))
+		PF_endeffect();
+
+	G_INT(OFS_PARM0) = 2 * sizeof(edict_t);
+	sv_globals.defLosses = &losses;
+	sv.reliable_datagram.maxsize = 2;
+	if (!strcmp(scenario, "class"))
+		PF_setclass();
+	if (!strcmp(scenario, "team"))
+		PF_setsiegeteam();
+	if (!strcmp(scenario, "info"))
+	{
+		siege_clients();
+		SV_NETMSG(&svs.clients[3]).maxsize = 1;
+		PF_updateSiegeInfo();
+	}
+
+	G_FLOAT(OFS_PARM0) = 7;
+	G_FLOAT(OFS_PARM2) = 0xa0;
+	G_FLOAT(OFS_PARM3) = -34.25f;
+	G_FLOAT(OFS_PARM4) = 123.0f;
+	G_FLOAT(OFS_PARM5) = 91.0f;
+	if (!strcmp(scenario, "turn"))
+	{
+		sv.multicast.maxsize = 3;
+		sv.multicast.allowoverflow = true; /* time won't fit even after clearing */
+		PF_turneffect();
+	}
+	if (!strcmp(scenario, "chain"))
+	{
+		sv.multicast.maxsize = 4;
+		G_INT(OFS_PARM2) = 9 * sizeof(edict_t);
+		G_FLOAT(OFS_PARM1) = sv.Effects[7].type = CE_SCARABCHAIN;
+	}
+	else if (!strcmp(scenario, "bolt"))
+	{
+		sv.multicast.maxsize = 4; /* velocity committed but no angles yet */
+		G_FLOAT(OFS_PARM1) = sv.Effects[7].type = CE_HWXBOWSHOOT;
+	}
+	else
+	{
+		CHECK(!strcmp(scenario, "drill"));
+		sv.multicast.maxsize = 5; /* fails before updating the origin */
+		G_FLOAT(OFS_PARM1) = sv.Effects[7].type = CE_HWDRILLA;
+	}
+	PF_updateeffect();
+#else
+	CHECK(!strcmp(scenario, "end"));
+	sv.reliable_datagram.maxsize = 1;
+	PF_endeffect();
+#endif
+	abort();
+}
+
+int main(int argc, char **argv)
 {
 	sv.edicts = entities;
 	sv.num_edicts = sizeof(entities)/sizeof(*entities);
@@ -339,7 +517,11 @@ int main(void)
 	clients[1].ex_inventory = &pages[1];
 #endif
 	host_client = svs.clients;
+	if (argc > 1)
+		fatal_overflow(argv[1]);
 	classes();
+	cancel_class_change();
+	overflow_end();
 	slots();
 #ifdef H2W
 	hw_effects();

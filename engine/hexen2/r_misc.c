@@ -20,6 +20,8 @@
 
 #include "quakedef.h"
 #include "r_local.h"
+#include "render_vis.h"
+#include "../rust/render_frame.h"
 
 /*
 ===============
@@ -294,23 +296,7 @@ R_TransformFrustum
 */
 void R_TransformFrustum (void)
 {
-	int		i;
-	vec3_t	v, v2;
-
-	for (i = 0 ; i < 4 ; i++)
-	{
-		v[0] = screenedge[i].normal[2];
-		v[1] = -screenedge[i].normal[0];
-		v[2] = screenedge[i].normal[1];
-
-		v2[0] = v[1]*vright[0] + v[2]*vup[0] + v[0]*vpn[0];
-		v2[1] = v[1]*vright[1] + v[2]*vup[1] + v[0]*vpn[1];
-		v2[2] = v[1]*vright[2] + v[2]*vup[2] + v[0]*vpn[2];
-
-		VectorCopy (v2, view_clipplanes[i].normal);
-
-		view_clipplanes[i].dist = DotProduct (modelorg, v2);
-	}
+	RenderVis_TransformFrustum (screenedge, modelorg, vpn, vright, vup, view_clipplanes);
 }
 #endif
 
@@ -355,30 +341,7 @@ R_SetUpFrustumIndexes
 */
 static void R_SetUpFrustumIndexes (void)
 {
-	int		i, j, *pindex;
-
-	pindex = r_frustum_indexes;
-
-	for (i = 0 ; i < 4 ; i++)
-	{
-		for (j = 0 ; j < 3 ; j++)
-		{
-			if (view_clipplanes[i].normal[j] < 0)
-			{
-				pindex[j] = j;
-				pindex[j+3] = j+3;
-			}
-			else
-			{
-				pindex[j] = j+3;
-				pindex[j+3] = j;
-			}
-		}
-
-	// FIXME: do just once at start
-		pfrustum_indexes[i] = pindex;
-		pindex += 6;
-	}
+	RenderVis_FrustumIndexes (view_clipplanes, r_frustum_indexes, pfrustum_indexes);
 }
 
 
@@ -389,155 +352,96 @@ R_SetupFrame
 */
 void R_SetupFrame (void)
 {
-	int		edgecount;
-	vrect_t		vrect;
-	float		w, h;
+	rf_setup_t s = {0};
+	rfss_op_t op = RFSS_START;
+	vrect_t rect = {0};
+	int edgecount;
 
-// don't allow cheats in multiplayer
-	if (cl.maxclients > 1)
+	s.clients = cl.maxclients;
+	s.surfaces = r_numsurfs.integer;
+	s.edges = r_numedges.integer;
+	s.ambient = r_ambient.integer;
+	while ((op = R_SoftSetupNext (op, &s)) != RFSS_DONE)
 	{
-		r_draworder.integer = 0;
-		r_fullbright.integer = 0;
-		r_ambient.integer = 0;
-		r_drawflat.integer = 0;
-	}
-
-	if (r_numsurfs.integer)
-	{
-		if ((surface_p - surfaces) > r_maxsurfsseen)
-			r_maxsurfsseen = surface_p - surfaces;
-
-		Con_Printf ("Used %ld of %ld surfs; %d max\n", (long)(surface_p - surfaces),
-				(long)(surf_max - surfaces), r_maxsurfsseen);
-	}
-
-	if (r_numedges.integer)
-	{
-		edgecount = edge_p - r_edges;
-
-		if (edgecount > r_maxedgesseen)
-			r_maxedgesseen = edgecount;
-
-		Con_Printf ("Used %d of %d edges; %d max\n", edgecount,
-				r_numallocatededges, r_maxedgesseen);
-	}
-
-	r_refdef.ambientlight = r_ambient.integer;
-
-	if (r_refdef.ambientlight < 0)
-		r_refdef.ambientlight = 0;
-
-	if (!sv.active)
-	  r_draworder.integer = 0;		// don't let cheaters look behind walls
-
-	R_CheckVariables ();
-
-	R_AnimateLight ();
-
-	r_framecount++;
-
-	numbtofpolys = 0;
-
-#if 0
-// debugging
-	r_refdef.vieworg[0]	= 80;
-	r_refdef.vieworg[1]	= 64;
-	r_refdef.vieworg[2]	= 40;
-	r_refdef.viewangles[0]	= 0;
-	r_refdef.viewangles[1]	= 46.763641357;
-	r_refdef.viewangles[2]	= 0;
-#endif
-
-// build the transformation matrix for the given view angles
-	VectorCopy (r_refdef.vieworg, modelorg);
-	VectorCopy (r_refdef.vieworg, r_origin);
-
-	AngleVectors (r_refdef.viewangles, vpn, vright, vup);
-
-// current viewleaf
-	r_oldviewleaf = r_viewleaf;
-	r_viewleaf = Mod_PointInLeaf (r_origin, cl.worldmodel);
-
-	r_dowarpold = r_dowarp;
-	r_dowarp = r_waterwarp.integer && (r_viewleaf->contents <= CONTENTS_WATER);
-
-	if ((r_dowarp != r_dowarpold) || r_viewchanged)
-	{
-		if (r_dowarp)
+		switch (op)
 		{
-			if ((vid.width <= vid.maxwarpwidth) &&
-				(vid.height <= vid.maxwarpheight))
-			{
-				vrect.x = 0;
-				vrect.y = 0;
-				vrect.width = vid.width;
-				vrect.height = vid.height;
-
-				R_SetVrect (&vrect, &r_refdef.vrect, sb_lines);
-				R_ViewChanged (vid.aspect);
-			}
-			else
-			{
-				w = vid.width;
-				h = vid.height;
-
-				if (w > vid.maxwarpwidth)
-				{
-					h *= (float)vid.maxwarpwidth / w;
-					w = vid.maxwarpwidth;
-				}
-
-				if (h > vid.maxwarpheight)
-				{
-					h = vid.maxwarpheight;
-					w *= (float)vid.maxwarpheight / h;
-				}
-
-				vrect.x = 0;
-				vrect.y = 0;
-				vrect.width = (int)w;
-				vrect.height = (int)h;
-
-				R_SetVrect (&vrect, &r_refdef.vrect, (int)((float)sb_lines * (h/(float)vid.height)));
-				R_ViewChanged (vid.aspect * (h / w) * ((float)vid.width / (float)vid.height));
-			}
-		}
-		else
-		{
-		// scr_vrect alredy holds the original data,
-		// therefore no need for extra R_SetVrect()
+		case RFSS_CHEATS:
+			r_draworder.integer = r_fullbright.integer = 0;
+			s.ambient = r_ambient.integer = r_drawflat.integer = 0;
+			break;
+		case RFSS_SURFACES:
+			if ((surface_p - surfaces) > r_maxsurfsseen)
+				r_maxsurfsseen = surface_p - surfaces;
+			Con_Printf ("Used %ld of %ld surfs; %d max\n", (long)(surface_p - surfaces),
+				    (long)(surf_max - surfaces), r_maxsurfsseen);
+			break;
+		case RFSS_EDGES:
+			edgecount = edge_p - r_edges;
+			if (edgecount > r_maxedgesseen)
+				r_maxedgesseen = edgecount;
+			Con_Printf ("Used %d of %d edges; %d max\n", edgecount,
+				    r_numallocatededges, r_maxedgesseen);
+			break;
+		case RFSS_AMBIENT:
+			r_refdef.ambientlight = s.ambient;
+			s.local = sv.active;
+			break;
+		case RFSS_REMOTE: r_draworder.integer = 0; break;
+		case RFSS_CHECK: R_CheckVariables (); break;
+		case RFSS_ANIMATE: R_AnimateLight (); break;
+		case RFSS_CAMERA:
+			r_framecount++;
+			VectorCopy (r_refdef.vieworg, modelorg);
+			VectorCopy (r_refdef.vieworg, r_origin);
+			AngleVectors (r_refdef.viewangles, vpn, vright, vup);
+			break;
+		case RFSS_LEAF:
+			r_oldviewleaf = r_viewleaf;
+			r_viewleaf = Mod_PointInLeaf (r_origin, cl.worldmodel);
+			s.water_warp = r_waterwarp.integer;
+			s.underwater = r_viewleaf->contents <= CONTENTS_WATER;
+			s.warp = r_dowarp;
+			s.changed = r_viewchanged;
+			break;
+		case RFSS_WARP:
+			r_dowarpold = r_dowarp;
+			r_dowarp = s.warp;
+			s.width = vid.width;
+			s.height = vid.height;
+			s.max_width = vid.maxwarpwidth;
+			s.max_height = vid.maxwarpheight;
+			s.lines = sb_lines;
+			s.aspect = vid.aspect;
+			break;
+		case RFSS_RESIZE:
+			rect.width = s.width;
+			rect.height = s.height;
+			R_SetVrect (&rect, &r_refdef.vrect, s.lines);
+			R_ViewChanged (s.aspect);
+			r_viewchanged = false;
+			break;
+		case RFSS_RESTORE_VIEW:
 			r_refdef.vrect = scr_vrect;
-			R_ViewChanged (vid.aspect);
+			R_ViewChanged (s.aspect);
+			r_viewchanged = false;
+			break;
+		case RFSS_TRANSFORM: R_TransformFrustum (); break;
+		case RFSS_SAVE_BASE:
+			VectorCopy (vpn, base_vpn);
+			VectorCopy (vright, base_vright);
+			VectorCopy (vup, base_vup);
+			VectorCopy (modelorg, base_modelorg);
+			break;
+		case RFSS_SKY: R_SetSkyFrame (); break;
+		case RFSS_INDEXES: R_SetUpFrustumIndexes (); break;
+		case RFSS_RESET:
+			r_cache_thrash = false;
+			c_faceclip = d_spanpixcount = r_polycount = r_drawnpolycount = 0;
+			r_wholepolycount = r_amodels_drawn = r_outofsurfaces = r_outofedges = 0;
+			break;
+		case RFSS_SETUP: D_SetupFrame (); break;
+		default: Sys_Error ("Invalid software setup operation %d", op);
 		}
-
-		r_viewchanged = false;
 	}
-
-// start off with just the four screen edge clip planes
-	R_TransformFrustum ();
-
-// save base values
-	VectorCopy (vpn, base_vpn);
-	VectorCopy (vright, base_vright);
-	VectorCopy (vup, base_vup);
-	VectorCopy (modelorg, base_modelorg);
-
-	R_SetSkyFrame ();
-
-	R_SetUpFrustumIndexes ();
-
-	r_cache_thrash = false;
-
-// clear frame counts
-	c_faceclip = 0;
-	d_spanpixcount = 0;
-	r_polycount = 0;
-	r_drawnpolycount = 0;
-	r_wholepolycount = 0;
-	r_amodels_drawn = 0;
-	r_outofsurfaces = 0;
-	r_outofedges = 0;
-
-	D_SetupFrame ();
 }
 

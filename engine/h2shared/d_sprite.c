@@ -22,6 +22,7 @@
  */
 
 #include "quakedef.h"
+#include "r_local.h"
 #include "d_local.h"
 
 static int		sprite_height;
@@ -57,25 +58,25 @@ static inline qboolean D_SpriteDepthValid (float zi, int count)
  * over a common denominator, so only samples inside the fade need a
  * divide. Nonpositive scene depth is background, not a surface. */
 static inline void D_SoftSpritePixel (byte *dest, byte texel, int x, int y,
-				     int scenezi, int spritezi, float scale, float alpha, int coverage)
+				     int scenezi, int spritezi, const soft_sprite_t *state)
 {
-	int threshold = coverage < 0 ? 16 : coverage;
+	int threshold = state->coverage < 0 ? 16 : state->coverage;
 
 	if (spritezi <= 0)
 		return;
 	if (scenezi > 0)
 	{
-		float gap = (spritezi - scenezi) * scale;
+		float gap = (spritezi - scenezi) * state->scale;
 		float product = spritezi * scenezi;
 		if (gap < product)
-			threshold = Stipple_Threshold ((coverage < 0 ? 1.0f : alpha) * (gap / product));
+			threshold = Stipple_Threshold ((state->coverage < 0 ? 1.0f : state->alpha) * (gap / product));
 	}
 	if (threshold < 16 && !Stipple_Passes (x, y, threshold))
 		return;
 
 	/* Like GL's translucent pass, leave the scene depth intact for
 	 * subsequent sprites, including where this one reaches full alpha. */
-	if (coverage < 0 && ((currententity->drawflags & DRF_TRANSLUCENT) || (texel & 1)))
+	if (state->mode == RASTER_TINT || (state->mode == RASTER_ODD && (texel & 1)))
 		*dest = mainTransTable[(texel << 8) + *dest];
 	else
 		*dest = texel;
@@ -98,18 +99,12 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 	byte		btemp;
 	short		*pz;
 #ifdef WEBSOFT
-	const float	alpha = R_SpriteAlpha (currententity);
-	const int	coverage = R_SpriteCoverage (alpha);
-	float		softscale = 0;
-	if (coverage == 0 || !(d_zistepu > -1 && d_zistepu < 1))
+	const soft_sprite_t state = R_SpriteState (currententity);
+	if (state.pass < 0 || !(d_zistepu > -1 && d_zistepu < 1))
 		return;
-	if (R_SoftSpritesEnabled (r_softparticles.integer, r_softparticles_scale.value))
+	if (!state.scale && state.mode != RASTER_SOLID)
 	{
-		softscale = 32768.0f / r_softparticles_scale.value;
-	}
-	else if (coverage < 0)
-	{
-		if (currententity->drawflags & DRF_TRANSLUCENT)
+		if (state.mode == RASTER_TINT)
 			D_SpriteDrawSpansT (pspan);
 		else
 			D_SpriteDrawSpansT2 (pspan);
@@ -216,14 +211,14 @@ static void D_SpriteDrawSpans (sspan_t *pspan)
 					if (btemp != 255)
 					{
 #ifdef WEBSOFT
-						if (softscale)
+						if (state.scale)
 							D_SoftSpritePixel (pdest, btemp, (int)(pdest - row), pspan->v,
-									   *pz, izi >> 16, softscale, alpha, coverage);
+									   *pz, izi >> 16, &state);
 						/* Keep the stipple aligned across clipped spans.
 						 * Only solid sprites write depth. */
-						else if (coverage < 16)
+						else if (state.coverage < 16)
 						{
-							if (Stipple_Passes ((int)(pdest - row), pspan->v, coverage))
+							if (Stipple_Passes ((int)(pdest - row), pspan->v, state.coverage))
 								*pdest = btemp;
 						}
 						else
@@ -773,9 +768,10 @@ void D_DrawSprite (void)
 	D_SpriteScanRightEdge ();
 
 #ifndef WEBSOFT
-	if (currententity->drawflags & DRF_TRANSLUCENT)
+	int mode = R_SpriteState (currententity).mode;
+	if (mode == RASTER_TINT)
 		D_SpriteDrawSpansT (sprite_spans);
-	else if (currententity->model->flags & EF_TRANSPARENT)
+	else if (mode == RASTER_ODD)
 		D_SpriteDrawSpansT2 (sprite_spans);
 	else
 #endif

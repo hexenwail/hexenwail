@@ -1,17 +1,32 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Rust replacement for engine/hexen2/net_udp.c.
+// Rust replacement for engine/hexen2/net_udp.c and shared net_wins.c paths.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// The two Rust transports share net_udp_socket and the platform facts from
-// net_udp_socket_target.c. H2-only broadcast, interface scanning and host
-// errors use net_udp_h2_target.c. The macOS hostname workaround is policy
-// from the original, not an ABI difference.
+// Both H2 drivers share socket state, address conversion and packet handling.
+// net_win_h2 owns Winsock startup, blocking hostname lookup and MSG_PEEK.
+// The platform-specific C ABI names also appear in diagnostics.
 
-use core::ffi::{c_char, c_int, c_ulong, c_void, CStr};
+use core::ffi::{c_char, c_int, c_void, CStr};
+#[cfg(not(feature = "net_win_h2"))]
+use core::ffi::c_ulong;
 use core::ptr;
 use crate::net_loop_h2::{QSockAddr, QSOCKADDR_SIZE};
-use crate::net_udp_socket::{self as sys, ioctl, inet_addr, inet_ntoa, HostEnt, INVALID_SOCKET};
+use crate::net_udp_socket::{self as sys, inet_addr, inet_ntoa, HostEnt, Socket, SockLen, INVALID_SOCKET};
+#[cfg(not(feature = "net_win_h2"))]
+use crate::net_udp_socket::ioctl;
+#[cfg(feature = "net_win_h2")]
+use crate::net_win_h2 as wins;
+
+macro_rules! driver_fn {
+    ($name:literal) => {{
+        if cfg!(feature = "net_win_h2") {
+            concat!("WINS_", $name, "\0").as_ptr().cast::<c_char>()
+        } else {
+            concat!("UDP_", $name, "\0").as_ptr().cast::<c_char>()
+        }
+    }};
+}
 
 #[repr(C)]
 struct QuakeParmsC {
@@ -23,6 +38,10 @@ struct QuakeParmsC {
 extern "C" {
     fn H2UDP_SOL_SOCKET() -> c_int;
     fn H2UDP_SO_BROADCAST() -> c_int;
+}
+
+#[cfg(not(feature = "net_win_h2"))]
+extern "C" {
     fn H2UDP_FIONREAD() -> c_ulong;
     fn H2UDP_host_error_string() -> *const c_char;
     fn H2UDP_has_ifscan() -> c_int;
@@ -43,8 +62,14 @@ extern "C" {
     static mut my_tcpip_address: [c_char; 64];
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
-    fn setsockopt(fd: c_int, level: c_int, name: c_int, value: *const c_void, len: u32) -> c_int;
-    fn gethostbyaddr(addr: *const u8, len: u32, kind: c_int) -> *mut HostEnt;
+}
+
+extern "system" {
+    fn setsockopt(fd: Socket, level: c_int, name: c_int, value: *const c_void, len: SockLen) -> c_int;
+    fn gethostbyaddr(addr: *const u8, len: SockLen, kind: c_int) -> *mut HostEnt;
+}
+
+extern "C" {
     fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_char;
     fn strncpy(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char;
     fn strrchr(s: *const c_char, c: c_int) -> *mut c_char;
@@ -52,9 +77,9 @@ extern "C" {
     fn sscanf(s: *const c_char, fmt: *const c_char, ...) -> c_int;
 }
 
-static mut ACCEPT_SOCKET: c_int = INVALID_SOCKET;
-static mut CONTROL_SOCKET: c_int = 0;
-static mut BROADCAST_SOCKET: c_int = 0;
+static mut ACCEPT_SOCKET: Socket = INVALID_SOCKET;
+static mut CONTROL_SOCKET: Socket = 0;
+static mut BROADCAST_SOCKET: Socket = 0;
 static mut BROADCAST_ADDR: QSockAddr = QSockAddr::zeroed();
 static mut MY_ADDR: u32 = 0;
 static mut LOCAL_ADDR: u32 = !0;
@@ -110,8 +135,7 @@ fn network32(v: u32) -> u32 { v.to_be() }
 unsafe fn error_string() -> *const c_char { sys::error_string(sys::last_error()) }
 
 #[inline]
-unsafe fn parm_value(option: *const c_char) -> *const c_char {
-    let i = COM_CheckParm(option);
+unsafe fn parm_value(i: c_int) -> *const c_char {
     if i <= 0 || host_parms.is_null() || i >= (*host_parms).argc - 1 {
         ptr::null()
     } else {
@@ -124,7 +148,7 @@ unsafe fn parm_value(option: *const c_char) -> *const c_char {
  * takes strstr()'s *first* ".local" and requires it to be at the end, which is
  * weaker than a suffix test when the name contains it twice, so this walks to
  * the first occurrence the same way rather than calling ends_with(). */
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "net_win_h2")))]
 unsafe fn hostname_is_local(hostname: *const c_char) -> bool {
     let name = CStr::from_ptr(hostname).to_bytes();
     let mut i = 0usize;
@@ -138,8 +162,8 @@ unsafe fn hostname_is_local(hostname: *const c_char) -> bool {
 // udp_scan_iface: the C's first non-loopback interface selection, guarded by
 // SIOCGIFCONF && SIOCGIFADDR in the original.  struct ifreq and the two
 // request numbers differ between Linux and BSD; the shim reads both from the
-// headers.  Where the platform has no such ioctls -- the browser, Windows --
-// H2UDP_has_ifscan() is 0 and this is never entered.
+// headers. The browser has no such ioctls; Windows never scans interfaces.
+#[cfg(not(feature = "net_win_h2"))]
 unsafe fn scan_interface(fd: c_int, ifname: *mut c_char) -> c_int {
     if H2UDP_has_ifscan() == 0 { return -1; }
     if COM_CheckParm(c"-noifscan".as_ptr()) != 0 { return -1; }
@@ -173,9 +197,12 @@ unsafe fn scan_interface(fd: c_int, ifname: *mut c_char) -> c_int {
     -1
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_Init() -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_Init")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_Init")]
+pub unsafe extern "C" fn init() -> Socket {
     if COM_CheckParm(c"-noudp".as_ptr()) != 0 { return INVALID_SOCKET; }
+    #[cfg(feature = "net_win_h2")]
+    if !wins::startup() { return INVALID_SOCKET; }
     // NET_Addressf: safe for the server, developer-only SYS report for the client.
     #[cfg(not(feature = "h2ded_target"))]
     let address_flags = if isDedicated != 0 { 4 } else { 4 | 8 | 2 | (1 << 8) };
@@ -185,119 +212,158 @@ pub unsafe extern "C" fn UDP_Init() -> c_int {
     let mut hostname = [0 as c_char; 256];
     if !sys::host_name(&mut hostname) {
         CON_Printf(4, c"%s: WARNING: gethostname failed (%s)\n".as_ptr(),
-            c"UDP_Init".as_ptr(), error_string());
+            driver_fn!("Init"), error_string());
     } else {
         hostname[255] = 0;
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", not(feature = "net_win_h2")))]
         let skip_lookup = hostname_is_local(hostname.as_ptr());
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(any(not(target_os = "macos"), feature = "net_win_h2"))]
         let skip_lookup = false;
         if skip_lookup {
             CON_Printf(address_flags, c"UDP: skipping hostname lookup for %s\n".as_ptr(), hostname.as_ptr());
         } else {
+            #[cfg(feature = "net_win_h2")]
+            let (local, err) = wins::resolve_local(hostname.as_ptr());
+            #[cfg(not(feature = "net_win_h2"))]
             let local = sys::gethostbyname(hostname.as_ptr());
             if local.is_null() {
+                #[cfg(feature = "net_win_h2")]
+                let reason = sys::error_string(err);
+                #[cfg(not(feature = "net_win_h2"))]
+                let reason = H2UDP_host_error_string();
                 CON_Printf(4, c"%s: WARNING: gethostbyname failed (%s)\n".as_ptr(),
-                    c"UDP_Init".as_ptr(), H2UDP_host_error_string());
-            } else if (*local).addr_type != sys::NetUDP_AF_INET {
+                    driver_fn!("Init"), reason);
+            } else if (*local).addr_type as c_int != sys::NetUDP_AF_INET {
                 CON_Printf(4, c"%s: address from gethostbyname not IPv4\n".as_ptr(),
-                    c"UDP_Init".as_ptr());
+                    driver_fn!("Init"));
             } else {
                 MY_ADDR = ptr::read_unaligned(*(*local).addresses as *const u32);
             }
         }
     }
-    let mut bindip = parm_value(c"-ip".as_ptr());
-    if bindip.is_null() { bindip = parm_value(c"-bindip".as_ptr()); }
+    #[cfg(feature = "net_win_h2")]
+    CON_Printf(address_flags, c"UDP local address: %s\n".as_ptr(), inet_ntoa(MY_ADDR));
+
+    let mut i = COM_CheckParm(c"-ip".as_ptr());
+    if i == 0 { i = COM_CheckParm(c"-bindip".as_ptr()); }
+    let bindip = parm_value(i);
     if !bindip.is_null() {
         BIND_ADDR = inet_addr(bindip);
         if BIND_ADDR == u32::MAX {
-            Sys_Error(c"%s: %s is not a valid IP address".as_ptr(), c"UDP_Init".as_ptr(), bindip);
+            Sys_Error(c"%s: %s is not a valid IP address".as_ptr(), driver_fn!("Init"), bindip);
         }
         CON_Printf(address_flags, c"UDP bind address: %s\n".as_ptr(), bindip);
     } else { BIND_ADDR = u32::MAX; }
-    let localip = parm_value(c"-localip".as_ptr());
+    let localip = parm_value(COM_CheckParm(c"-localip".as_ptr()));
     if !localip.is_null() {
         LOCAL_ADDR = inet_addr(localip);
         if LOCAL_ADDR == u32::MAX {
-            Sys_Error(c"%s: %s is not a valid IP address".as_ptr(), c"UDP_Init".as_ptr(), localip);
+            Sys_Error(c"%s: %s is not a valid IP address".as_ptr(), driver_fn!("Init"), localip);
         }
         CON_Printf(address_flags, c"UDP advertised address: %s\n".as_ptr(), localip);
     } else { LOCAL_ADDR = u32::MAX; }
-    CONTROL_SOCKET = UDP_OpenSocket(0);
+    CONTROL_SOCKET = open_socket(0);
     if CONTROL_SOCKET == INVALID_SOCKET {
         CON_Printf(4, c"%s: Unable to open control socket, UDP disabled\n".as_ptr(),
-            c"UDP_Init".as_ptr());
+            driver_fn!("Init"));
+        #[cfg(feature = "net_win_h2")]
+        wins::cleanup();
         return INVALID_SOCKET;
     }
-    let mut ifname = [0 as c_char; 16];
-    if MY_ADDR == network32(0x7f000001) && scan_interface(CONTROL_SOCKET, ifname.as_mut_ptr()) == 0 {
-        CON_Printf(address_flags, c"UDP local address: %s (%s)\n".as_ptr(), inet_ntoa(MY_ADDR), ifname.as_ptr());
-    }
-    if ifname[0] == 0 {
-        CON_Printf(address_flags, c"UDP local address: %s\n".as_ptr(), inet_ntoa(MY_ADDR));
+    #[cfg(not(feature = "net_win_h2"))]
+    {
+        let mut ifname = [0 as c_char; 16];
+        if MY_ADDR == network32(0x7f000001) && scan_interface(CONTROL_SOCKET, ifname.as_mut_ptr()) == 0 {
+            CON_Printf(address_flags, c"UDP local address: %s (%s)\n".as_ptr(), inet_ntoa(MY_ADDR), ifname.as_ptr());
+        }
+        if ifname[0] == 0 {
+            CON_Printf(address_flags, c"UDP local address: %s\n".as_ptr(), inet_ntoa(MY_ADDR));
+        }
     }
     sys::set_family((&raw mut BROADCAST_ADDR).cast());
     set_ip(&raw mut BROADCAST_ADDR, u32::MAX);
     set_port(&raw mut BROADCAST_ADDR, network(net_hostport as u16));
     let mut addr = QSockAddr::zeroed();
-    UDP_GetSocketAddr(CONTROL_SOCKET, &mut addr);
-    strcpy(my_tcpip_address.as_mut_ptr(), UDP_AddrToString(&mut addr));
-    let colon = strrchr(my_tcpip_address.as_ptr(), ':' as c_int);
+    get_socket_addr(CONTROL_SOCKET, &mut addr);
+    let text = (&raw mut my_tcpip_address).cast::<c_char>();
+    strcpy(text, addr_to_string(&mut addr));
+    let colon = strrchr(text, ':' as c_int);
     if !colon.is_null() { *colon = 0; }
     tcpipAvailable = 1;
     CONTROL_SOCKET
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_Shutdown() {
-    UDP_Listen(0);
-    UDP_CloseSocket(CONTROL_SOCKET);
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_Shutdown")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_Shutdown")]
+pub unsafe extern "C" fn shutdown() {
+    listen(0);
+    close_socket(CONTROL_SOCKET);
+    #[cfg(feature = "net_win_h2")]
+    wins::cleanup();
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_Listen(state: c_int) {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_Listen")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_Listen")]
+pub unsafe extern "C" fn listen(state: c_int) {
     if state != 0 {
         if ACCEPT_SOCKET != INVALID_SOCKET { return; }
-        ACCEPT_SOCKET = UDP_OpenSocket(net_hostport);
+        ACCEPT_SOCKET = open_socket(net_hostport);
         if ACCEPT_SOCKET == INVALID_SOCKET {
-            Sys_Error(c"%s: Unable to open accept socket".as_ptr(), c"UDP_Listen".as_ptr());
+            Sys_Error(c"%s: Unable to open accept socket".as_ptr(), driver_fn!("Listen"));
         }
     } else if ACCEPT_SOCKET != INVALID_SOCKET {
-        UDP_CloseSocket(ACCEPT_SOCKET);
+        close_socket(ACCEPT_SOCKET);
         ACCEPT_SOCKET = INVALID_SOCKET;
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_OpenSocket(port: c_int) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_OpenSocket")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_OpenSocket")]
+pub unsafe extern "C" fn open_socket(port: c_int) -> Socket {
     let fd = sys::open_socket();
     if fd == INVALID_SOCKET {
-        CON_Printf(4, c"%s: %s\n".as_ptr(), c"UDP_OpenSocket".as_ptr(), error_string());
+        CON_Printf(4, c"%s: %s\n".as_ptr(), driver_fn!("OpenSocket"), error_string());
         return INVALID_SOCKET;
     }
-    let mut addr = empty_addr();
-    set_ip(&raw mut addr, if BIND_ADDR != u32::MAX { BIND_ADDR } else { 0 });
-    set_port(&raw mut addr, network(port as u16));
-    if sys::set_nonblocking(fd) && sys::bind_socket(fd, (&raw const addr).cast()) {
-        return fd;
+    if sys::set_nonblocking(fd) {
+        let mut addr = empty_addr();
+        set_ip(&raw mut addr, if BIND_ADDR != u32::MAX { BIND_ADDR } else { 0 });
+        set_port(&raw mut addr, network(port as u16));
+        if sys::bind_socket(fd, (&raw const addr).cast()) { return fd; }
+        #[cfg(feature = "net_win_h2")]
+        if tcpipAvailable != 0 {
+            let err = sys::last_error();
+            Sys_Error(c"Unable to bind to %s (%s)".as_ptr(), addr_to_string(&mut addr), sys::error_string(err));
+        }
     }
-    CON_Printf(4, c"%s: %s\n".as_ptr(), c"UDP_OpenSocket".as_ptr(), error_string());
-    UDP_CloseSocket(fd);
+    CON_Printf(4, c"%s: %s\n".as_ptr(), driver_fn!("OpenSocket"), error_string());
+    #[cfg(feature = "net_win_h2")]
+    sys::close_socket(fd);
+    #[cfg(not(feature = "net_win_h2"))]
+    close_socket(fd);
     INVALID_SOCKET
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_CloseSocket(fd: c_int) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_CloseSocket")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_CloseSocket")]
+pub unsafe extern "C" fn close_socket(fd: Socket) -> c_int {
     if fd == BROADCAST_SOCKET { BROADCAST_SOCKET = 0; }
     sys::close_socket(fd)
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_Connect(_fd: c_int, _addr: *mut QSockAddr) -> c_int { 0 }
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_Connect")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_Connect")]
+pub unsafe extern "C" fn connect(_fd: Socket, _addr: *mut QSockAddr) -> c_int { 0 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_CheckNewConnections() -> c_int {
+#[cfg(feature = "net_win_h2")]
+#[export_name = "WINS_CheckNewConnections"]
+pub unsafe extern "C" fn check_new_connections() -> Socket {
+    wins::check_new_connections(ACCEPT_SOCKET)
+}
+
+#[cfg(not(feature = "net_win_h2"))]
+#[export_name = "UDP_CheckNewConnections"]
+pub unsafe extern "C" fn check_new_connections() -> Socket {
     if ACCEPT_SOCKET == INVALID_SOCKET { return INVALID_SOCKET; }
     let mut available: c_int = 0;
     if ioctl(ACCEPT_SOCKET, H2UDP_FIONREAD(), &mut available) == -1 {
@@ -310,30 +376,33 @@ pub unsafe extern "C" fn UDP_CheckNewConnections() -> c_int {
     INVALID_SOCKET
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_Read(fd: c_int, buf: *mut u8, len: c_int, addr: *mut QSockAddr) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_Read")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_Read")]
+pub unsafe extern "C" fn read(fd: Socket, buf: *mut u8, len: c_int, addr: *mut QSockAddr) -> c_int {
     let ret = sys::recv_from(fd, buf, len, addr.cast());
     if ret == sys::SOCKET_ERROR {
         let err = sys::last_error();
         if err == sys::EWOULDBLOCK_ERR || err == sys::ECONNREFUSED_ERR { return 0; }
-        CON_Printf(6, c"%s, recvfrom: %s\n".as_ptr(), c"UDP_Read".as_ptr(), sys::error_string(err));
+        CON_Printf(6, c"%s, recvfrom: %s\n".as_ptr(), driver_fn!("Read"), sys::error_string(err));
     }
     ret
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_Write(fd: c_int, buf: *mut u8, len: c_int, addr: *mut QSockAddr) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_Write")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_Write")]
+pub unsafe extern "C" fn write(fd: Socket, buf: *mut u8, len: c_int, addr: *mut QSockAddr) -> c_int {
     let ret = sys::send_to(fd, buf, len, addr.cast());
     if ret == sys::SOCKET_ERROR {
         let err = sys::last_error();
         if err == sys::EWOULDBLOCK_ERR { return 0; }
-        CON_Printf(6, c"%s, sendto: %s\n".as_ptr(), c"UDP_Write".as_ptr(), sys::error_string(err));
+        CON_Printf(6, c"%s, sendto: %s\n".as_ptr(), driver_fn!("Write"), sys::error_string(err));
     }
     ret
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_Broadcast(fd: c_int, buf: *mut u8, len: c_int) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_Broadcast")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_Broadcast")]
+pub unsafe extern "C" fn broadcast(fd: Socket, buf: *mut u8, len: c_int) -> c_int {
     if fd != BROADCAST_SOCKET {
         if BROADCAST_SOCKET != 0 {
             Sys_Error(c"Attempted to use multiple broadcasts sockets".as_ptr());
@@ -342,13 +411,13 @@ pub unsafe extern "C" fn UDP_Broadcast(fd: c_int, buf: *mut u8, len: c_int) -> c
         if setsockopt(fd, H2UDP_SOL_SOCKET(), H2UDP_SO_BROADCAST(),
                 (&yes as *const c_int).cast(), 4) == -1 {
             CON_Printf(4, c"%s, setsockopt: %s\n".as_ptr(),
-                c"UDP_MakeSocketBroadcastCapable".as_ptr(), error_string());
+                driver_fn!("MakeSocketBroadcastCapable"), error_string());
             CON_Printf(0, c"Unable to make socket broadcast capable\n".as_ptr());
             return -1;
         }
         BROADCAST_SOCKET = fd;
     }
-    UDP_Write(fd, buf, len, &raw mut BROADCAST_ADDR)
+    write(fd, buf, len, &raw mut BROADCAST_ADDR)
 }
 
 // A network-order integer already has the address octets in memory order.
@@ -358,13 +427,15 @@ unsafe fn endpoint(addr: *const QSockAddr) -> crate::net_ipv4::Endpoint {
 
 static mut ADDR_STRING: [c_char; 22] = [0; 22];
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_AddrToString(addr: *mut QSockAddr) -> *const c_char {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_AddrToString")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_AddrToString")]
+pub unsafe extern "C" fn addr_to_string(addr: *mut QSockAddr) -> *const c_char {
     endpoint(addr).format(&raw mut ADDR_STRING)
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_StringToAddr(string: *const c_char, addr: *mut QSockAddr) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_StringToAddr")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_StringToAddr")]
+pub unsafe extern "C" fn string_to_addr(string: *const c_char, addr: *mut QSockAddr) -> c_int {
     let (mut a, mut b, mut c, mut d, mut p) = (0i32, 0i32, 0i32, 0i32, 0i32);
     sscanf(string, c"%d.%d.%d.%d:%d".as_ptr(), &mut a, &mut b, &mut c, &mut d, &mut p);
     sys::set_family(addr.cast());
@@ -373,8 +444,9 @@ pub unsafe extern "C" fn UDP_StringToAddr(string: *const c_char, addr: *mut QSoc
     0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_GetSocketAddr(fd: c_int, addr: *mut QSockAddr) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_GetSocketAddr")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_GetSocketAddr")]
+pub unsafe extern "C" fn get_socket_addr(fd: Socket, addr: *mut QSockAddr) -> c_int {
     ptr::write_bytes((*addr).storage.as_mut_ptr(), 0, QSOCKADDR_SIZE);
     sys::get_sock_name(fd, addr.cast());
     if LOCAL_ADDR != u32::MAX {
@@ -385,13 +457,14 @@ pub unsafe extern "C" fn UDP_GetSocketAddr(fd: c_int, addr: *mut QSockAddr) -> c
     0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_GetNameFromAddr(addr: *mut QSockAddr, name: *mut c_char) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_GetNameFromAddr")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_GetNameFromAddr")]
+pub unsafe extern "C" fn get_name_from_addr(addr: *mut QSockAddr, name: *mut c_char) -> c_int {
     let hostent = gethostbyaddr((*addr).storage.as_ptr().add(IP_OFFSET), 4, sys::NetUDP_AF_INET);
     if !hostent.is_null() {
         strncpy(name, (*hostent).name, 63);
     } else {
-        strcpy(name, UDP_AddrToString(addr));
+        strcpy(name, addr_to_string(addr));
     }
     0
 }
@@ -431,8 +504,9 @@ unsafe fn partial_address(name: *const c_char, addr: *mut QSockAddr) -> c_int {
     0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_GetAddrFromName(name: *const c_char, addr: *mut QSockAddr) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_GetAddrFromName")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_GetAddrFromName")]
+pub unsafe extern "C" fn get_addr_from_name(name: *const c_char, addr: *mut QSockAddr) -> c_int {
     if (*name as u8).is_ascii_digit() { return partial_address(name, addr); }
     let hostent = sys::gethostbyname(name);
     if hostent.is_null() { return -1; }
@@ -442,19 +516,22 @@ pub unsafe extern "C" fn UDP_GetAddrFromName(name: *const c_char, addr: *mut QSo
     0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_AddrCompare(a: *mut QSockAddr, b: *mut QSockAddr) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_AddrCompare")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_AddrCompare")]
+pub unsafe extern "C" fn addr_compare(a: *mut QSockAddr, b: *mut QSockAddr) -> c_int {
     if family(a) != family(b) { return -1; }
     endpoint(a).compare(&endpoint(b))
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_GetSocketPort(addr: *mut QSockAddr) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_GetSocketPort")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_GetSocketPort")]
+pub unsafe extern "C" fn get_socket_port(addr: *mut QSockAddr) -> c_int {
     u16::from_be(port(addr)) as c_int
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn UDP_SetSocketPort(addr: *mut QSockAddr, port: c_int) -> c_int {
+#[cfg_attr(feature = "net_win_h2", export_name = "WINS_SetSocketPort")]
+#[cfg_attr(not(feature = "net_win_h2"), export_name = "UDP_SetSocketPort")]
+pub unsafe extern "C" fn set_socket_port(addr: *mut QSockAddr, port: c_int) -> c_int {
     set_port(addr, network(port as u16));
     0
 }

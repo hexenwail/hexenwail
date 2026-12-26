@@ -30,38 +30,54 @@
  * no-op function-like macro that cannot be tested as a value.  Same shape as
  * HW_OIT_HAS_BLEND_FUNCI in gl_postprocess.c. */
 #ifdef USE_GLES
+#define RP_DESKTOP	0
 #define RP_HAS_BLEND_FUNCI	0
 #else
+#define RP_DESKTOP	1
 #define RP_HAS_BLEND_FUNCI	(glBlendFunci_fp != NULL)
 #endif
 
-/* The shadow.  Initialised to the GL spec defaults so it is already truthful
- * on a fresh context; R_PipelineResetState re-asserts them anyway so that a
- * context which arrived in some other state is dragged into agreement rather
- * than silently disagreeing.  The type is in gl_pipeline.h. */
-static rpipestate_t rp = {
-	false,					/* blend */
-	{ GL_ONE, GL_ONE },			/* blend_src */
-	{ GL_ZERO, GL_ZERO },			/* blend_dst */
-	{ GL_ONE, GL_ONE },			/* blend_eff_src */
-	{ GL_ZERO, GL_ZERO },			/* blend_eff_dst */
-	false,					/* depth_test */
-	true,					/* depth_mask */
-	GL_LESS,				/* depth_func */
-	0.0, 1.0,				/* depth range */
-	false,					/* cull */
-	GL_BACK,				/* cull_face */
-	GL_FILL,				/* polygon_mode */
-	false, false,				/* polygon offset fill / line */
-	0.0f, 0.0f,				/* polygon offset factor / units */
-	false,					/* stencil_test */
-	GL_ALWAYS, 0, ~0u,			/* stencil func / ref / mask */
-	GL_KEEP, GL_KEEP, GL_KEEP,		/* stencil op */
-	{ true, true, true, true },		/* color mask */
-	false,					/* alpha_to_coverage */
-	0,					/* program */
-	true					/* program_known */
-};
+/* The render thread is the sole owner. Rust initializes the shadow to
+ * GL defaults and applies each transition before we enter the driver.
+ * No GL call (or possible engine error) runs on a Rust stack. */
+#ifdef __EMSCRIPTEN__
+extern rpipestate_t *h2_rs_shadow_ptr (void);
+#define rp (*h2_rs_shadow_ptr ())
+#else
+extern rpipestate_t h2_rs_shadow;
+#define rp h2_rs_shadow
+#endif
+extern void h2_rs_reset (rpipestate_t *);
+extern int h2_rs_blend (rpipestate_t *, int);
+extern int h2_rs_blend_func (rpipestate_t *, GLenum, GLenum);
+extern int h2_rs_blend_index (rpipestate_t *, int, GLuint, GLenum, GLenum);
+extern int h2_rs_depth_test (rpipestate_t *, int);
+extern int h2_rs_depth_mask (rpipestate_t *, int);
+extern int h2_rs_depth_func (rpipestate_t *, GLenum);
+extern int h2_rs_range (rpipestate_t *, double, double);
+extern int h2_rs_cull (rpipestate_t *, int);
+extern int h2_rs_face (rpipestate_t *, GLenum);
+extern int h2_rs_offset (rpipestate_t *, int, int, float, float);
+extern int h2_rs_polygon (rpipestate_t *, GLenum);
+extern int h2_rs_stencil (rpipestate_t *, int);
+extern int h2_rs_stencil_func (rpipestate_t *, GLenum, GLint, GLuint);
+extern int h2_rs_stencil_op (rpipestate_t *, GLenum, GLenum, GLenum);
+extern int h2_rs_color_mask (rpipestate_t *, int, int, int, int);
+extern int h2_rs_coverage (rpipestate_t *, int);
+extern int h2_rs_sample_shading (float, int, int);
+extern int h2_rs_program (rpipestate_t *, GLuint);
+extern void h2_rs_forget_program (rpipestate_t *);
+extern int h2_rs_bind_pipeline (rpipestate_t *, const rpipeline_t *, int);
+
+_Static_assert(sizeof(qboolean) == 4 && RP_MAX_BLEND_TARGETS == 2, "Rust pipeline layout");
+
+static void RP_Toggle (GLenum cap, qboolean on)
+{
+	if (on)
+		RP_GL (glEnable_fp (cap));
+	else
+		RP_GL (glDisable_fp (cap));
+}
 
 /* ------------------------------------------------------------------ */
 /* Blending                                                            */
@@ -69,60 +85,21 @@ static rpipestate_t rp = {
 
 void R_SetBlend (qboolean enable)
 {
-	if (rp.blend == !!enable)
-		return;
-	rp.blend = enable ? true : false;
-	if (rp.blend)
-	{
-		RP_GL (glEnable_fp (GL_BLEND));
-		/* Some drivers reset the per-draw-buffer blend functions to the
-		 * global pair when GL_BLEND is enabled, which silently breaks the
-		 * WBOIT revealage buffer -- every translucent surface disappears.
-		 * The old code worked around it by re-issuing glBlendFunci before
-		 * every draw inside the OIT pass, which a redundancy filter would
-		 * have thrown away.  Model the quirk instead: enabling blend makes
-		 * the indexed funcs unknown, so the next R_SetBlendFuncIndexed
-		 * really does reach GL, and the ones after it still fold away. */
-		rp.blend_src[0] = rp.blend_dst[0] = RP_ENUM_UNKNOWN;
-		rp.blend_src[1] = rp.blend_dst[1] = RP_ENUM_UNKNOWN;
-	}
-	else
-	{
-		RP_GL (glDisable_fp (GL_BLEND));
-	}
+	if (h2_rs_blend (&rp, enable))
+		RP_Toggle (GL_BLEND, rp.blend);
 }
 
 void R_SetBlendFunc (GLenum src, GLenum dst)
 {
-	int i;
-
-	if (rp.blend_src[0] == src && rp.blend_dst[0] == dst &&
-	    rp.blend_src[1] == src && rp.blend_dst[1] == dst)
-		return;
-
-	RP_GL (glBlendFunc_fp (src, dst));
-	/* glBlendFunc is the un-indexed entry point: it sets every draw
-	 * buffer, so the whole indexed shadow follows it. */
-	for (i = 0; i < RP_MAX_BLEND_TARGETS; i++)
-	{
-		rp.blend_src[i] = rp.blend_eff_src[i] = src;
-		rp.blend_dst[i] = rp.blend_eff_dst[i] = dst;
-	}
+	if (h2_rs_blend_func (&rp, src, dst))
+		RP_GL (glBlendFunc_fp (src, dst));
 }
 
 void R_SetBlendFuncIndexed (GLuint buf, GLenum src, GLenum dst)
 {
-	if (!RP_HAS_BLEND_FUNCI)
-		return;
-	if (buf < RP_MAX_BLEND_TARGETS &&
-	    rp.blend_src[buf] == src && rp.blend_dst[buf] == dst)
-		return;
-
-	RP_GL (glBlendFunci_fp (buf, src, dst));
-	if (buf < RP_MAX_BLEND_TARGETS)
+	if (h2_rs_blend_index (&rp, RP_HAS_BLEND_FUNCI, buf, src, dst))
 	{
-		rp.blend_src[buf] = rp.blend_eff_src[buf] = src;
-		rp.blend_dst[buf] = rp.blend_eff_dst[buf] = dst;
+		RP_GL (glBlendFunci_fp (buf, src, dst));
 	}
 }
 
@@ -132,38 +109,26 @@ void R_SetBlendFuncIndexed (GLuint buf, GLenum src, GLenum dst)
 
 void R_SetDepthTest (qboolean enable)
 {
-	if (rp.depth_test == !!enable)
-		return;
-	rp.depth_test = enable ? true : false;
-	if (rp.depth_test)
-		RP_GL (glEnable_fp (GL_DEPTH_TEST));
-	else
-		RP_GL (glDisable_fp (GL_DEPTH_TEST));
+	if (h2_rs_depth_test (&rp, enable))
+		RP_Toggle (GL_DEPTH_TEST, rp.depth_test);
 }
 
 void R_SetDepthMask (qboolean enable)
 {
-	if (rp.depth_mask == !!enable)
-		return;
-	rp.depth_mask = enable ? true : false;
-	RP_GL (glDepthMask_fp (rp.depth_mask ? GL_TRUE : GL_FALSE));
+	if (h2_rs_depth_mask (&rp, enable))
+		RP_GL (glDepthMask_fp (rp.depth_mask ? GL_TRUE : GL_FALSE));
 }
 
 void R_SetDepthFunc (GLenum func)
 {
-	if (rp.depth_func == func)
-		return;
-	rp.depth_func = func;
-	RP_GL (glDepthFunc_fp (func));
+	if (h2_rs_depth_func (&rp, func))
+		RP_GL (glDepthFunc_fp (func));
 }
 
 void R_SetDepthRange (double znear, double zfar)
 {
-	if (rp.depth_near == znear && rp.depth_far == zfar)
-		return;
-	rp.depth_near = znear;
-	rp.depth_far = zfar;
-	RP_GL (glDepthRange_fp (znear, zfar));
+	if (h2_rs_range (&rp, znear, zfar))
+		RP_GL (glDepthRange_fp (znear, zfar));
 }
 
 /* ------------------------------------------------------------------ */
@@ -172,21 +137,14 @@ void R_SetDepthRange (double znear, double zfar)
 
 void R_SetCull (qboolean enable)
 {
-	if (rp.cull == !!enable)
-		return;
-	rp.cull = enable ? true : false;
-	if (rp.cull)
-		RP_GL (glEnable_fp (GL_CULL_FACE));
-	else
-		RP_GL (glDisable_fp (GL_CULL_FACE));
+	if (h2_rs_cull (&rp, enable))
+		RP_Toggle (GL_CULL_FACE, rp.cull);
 }
 
 void R_SetCullFace (GLenum face)
 {
-	if (rp.cull_face == face)
-		return;
-	rp.cull_face = face;
-	RP_GL (glCullFace_fp (face));
+	if (h2_rs_face (&rp, face))
+		RP_GL (glCullFace_fp (face));
 }
 
 qboolean R_GetCull (void)
@@ -242,26 +200,11 @@ qboolean R_GetPolygonOffsetFill (float *factor, float *units)
  * paired with a glPolygonOffset(0,0) on the next line. */
 void R_SetPolygonOffsetFill (qboolean enable, float factor, float units)
 {
-	if (!enable)
-	{
-		factor = 0.0f;
-		units = 0.0f;
-	}
-
-	if (rp.poly_offset_fill != !!enable)
-	{
-		rp.poly_offset_fill = enable ? true : false;
-		if (rp.poly_offset_fill)
-			RP_GL (glEnable_fp (GL_POLYGON_OFFSET_FILL));
-		else
-			RP_GL (glDisable_fp (GL_POLYGON_OFFSET_FILL));
-	}
-	if (rp.poly_factor != factor || rp.poly_units != units)
-	{
-		rp.poly_factor = factor;
-		rp.poly_units = units;
-		RP_GL (glPolygonOffset_fp (factor, units));
-	}
+	int actions = h2_rs_offset (&rp, false, enable, factor, units);
+	if (actions & 1)
+		RP_Toggle (GL_POLYGON_OFFSET_FILL, rp.poly_offset_fill);
+	if (actions & 2)
+		RP_GL (glPolygonOffset_fp (rp.poly_factor, rp.poly_units));
 }
 
 void R_SetPolygonOffsetLine (qboolean enable, float factor, float units)
@@ -276,26 +219,11 @@ void R_SetPolygonOffsetLine (qboolean enable, float factor, float units)
 	(void) factor;
 	(void) units;
 #else
-	if (!enable)
-	{
-		factor = 0.0f;
-		units = 0.0f;
-	}
-
-	if (rp.poly_offset_line != !!enable)
-	{
-		rp.poly_offset_line = enable ? true : false;
-		if (rp.poly_offset_line)
-			RP_GL (glEnable_fp (GL_POLYGON_OFFSET_LINE));
-		else
-			RP_GL (glDisable_fp (GL_POLYGON_OFFSET_LINE));
-	}
-	if (rp.poly_factor != factor || rp.poly_units != units)
-	{
-		rp.poly_factor = factor;
-		rp.poly_units = units;
-		RP_GL (glPolygonOffset_fp (factor, units));
-	}
+	int actions = h2_rs_offset (&rp, true, enable, factor, units);
+	if (actions & 1)
+		RP_Toggle (GL_POLYGON_OFFSET_LINE, rp.poly_offset_line);
+	if (actions & 2)
+		RP_GL (glPolygonOffset_fp (rp.poly_factor, rp.poly_units));
 #endif	/* USE_GLES */
 }
 
@@ -307,10 +235,8 @@ void R_SetPolygonMode (GLenum mode)
 	 * whose enum is not even in <GLES3/gl3.h>. */
 	(void) mode;
 #else
-	if (rp.polygon_mode == mode)
-		return;
-	rp.polygon_mode = mode;
-	RP_GL (glPolygonMode_fp (GL_FRONT_AND_BACK, mode));
+	if (h2_rs_polygon (&rp, mode))
+		RP_GL (glPolygonMode_fp (GL_FRONT_AND_BACK, mode));
 #endif	/* USE_GLES */
 }
 
@@ -320,35 +246,20 @@ void R_SetPolygonMode (GLenum mode)
 
 void R_SetStencilTest (qboolean enable)
 {
-	if (rp.stencil_test == !!enable)
-		return;
-	rp.stencil_test = enable ? true : false;
-	if (rp.stencil_test)
-		RP_GL (glEnable_fp (GL_STENCIL_TEST));
-	else
-		RP_GL (glDisable_fp (GL_STENCIL_TEST));
+	if (h2_rs_stencil (&rp, enable))
+		RP_Toggle (GL_STENCIL_TEST, rp.stencil_test);
 }
 
 void R_SetStencilFunc (GLenum func, GLint ref, GLuint mask)
 {
-	if (rp.stencil_func == func && rp.stencil_ref == ref &&
-	    rp.stencil_mask == mask)
-		return;
-	rp.stencil_func = func;
-	rp.stencil_ref = ref;
-	rp.stencil_mask = mask;
-	RP_GL (glStencilFunc_fp (func, ref, mask));
+	if (h2_rs_stencil_func (&rp, func, ref, mask))
+		RP_GL (glStencilFunc_fp (func, ref, mask));
 }
 
 void R_SetStencilOp (GLenum sfail, GLenum dpfail, GLenum dppass)
 {
-	if (rp.stencil_sfail == sfail && rp.stencil_dpfail == dpfail &&
-	    rp.stencil_dppass == dppass)
-		return;
-	rp.stencil_sfail = sfail;
-	rp.stencil_dpfail = dpfail;
-	rp.stencil_dppass = dppass;
-	RP_GL (glStencilOp_fp (sfail, dpfail, dppass));
+	if (h2_rs_stencil_op (&rp, sfail, dpfail, dppass))
+		RP_GL (glStencilOp_fp (sfail, dpfail, dppass));
 }
 
 /* ------------------------------------------------------------------ */
@@ -357,26 +268,16 @@ void R_SetStencilOp (GLenum sfail, GLenum dpfail, GLenum dppass)
 
 void R_SetColorMask (qboolean r, qboolean g, qboolean b, qboolean a)
 {
-	if (rp.color_mask[0] == !!r && rp.color_mask[1] == !!g &&
-	    rp.color_mask[2] == !!b && rp.color_mask[3] == !!a)
+	if (!h2_rs_color_mask (&rp, r, g, b, a))
 		return;
-	rp.color_mask[0] = r ? true : false;
-	rp.color_mask[1] = g ? true : false;
-	rp.color_mask[2] = b ? true : false;
-	rp.color_mask[3] = a ? true : false;
 	RP_GL (glColorMask_fp (r ? GL_TRUE : GL_FALSE, g ? GL_TRUE : GL_FALSE,
 			b ? GL_TRUE : GL_FALSE, a ? GL_TRUE : GL_FALSE));
 }
 
 void R_SetAlphaToCoverage (qboolean enable)
 {
-	if (rp.alpha_to_coverage == !!enable)
-		return;
-	rp.alpha_to_coverage = enable ? true : false;
-	if (rp.alpha_to_coverage)
-		RP_GL (glEnable_fp (GL_SAMPLE_ALPHA_TO_COVERAGE));
-	else
-		RP_GL (glDisable_fp (GL_SAMPLE_ALPHA_TO_COVERAGE));
+	if (h2_rs_coverage (&rp, enable))
+		RP_Toggle (GL_SAMPLE_ALPHA_TO_COVERAGE, rp.alpha_to_coverage);
 }
 
 /* ------------------------------------------------------------------ */
@@ -512,29 +413,27 @@ qboolean R_GetScissor (GLint box[4])
  * glMinSampleShading, and the callers are compiled out there. */
 void GL_SetSampleShading (float frac)
 {
+	int gpu = 0;
 #ifdef USE_SDL_GPU
-	/* SDL_GPU has no sample-rate shading: every pipeline it makes has
-	 * sampleShadingEnable off (#340 P6d, Q10).  Asked for, it is counted. */
-	if (R_GPU ())
+	gpu = R_GPU ();
+#endif
+	switch (h2_rs_sample_shading (frac, gpu, RP_DESKTOP))
 	{
-		if (frac > 0.0f)
-			RG_NoteUnhandled ("vid_fsaamode (SDL_GPU has no sample-rate shading)");
-		return;
-	}
+#ifdef USE_SDL_GPU
+	case 2:
+		RG_NoteUnhandled ("vid_fsaamode (SDL_GPU has no sample-rate shading)");
+		break;
 #endif
 #ifndef USE_GLES
-	if (frac > 0.0f)
-	{
+	case 1:
 		RP_GL (glEnable_fp (GL_SAMPLE_SHADING));
 		RP_GL (glMinSampleShading_fp (frac));
-	}
-	else
-	{
+		break;
+	case -1:
 		RP_GL (glDisable_fp (GL_SAMPLE_SHADING));
-	}
-#else
-	(void) frac;
+		break;
 #endif
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -543,16 +442,13 @@ void GL_SetSampleShading (float frac)
 
 void R_UseProgram (GLuint program)
 {
-	if (rp.program_known && rp.program == program)
-		return;
-	rp.program = program;
-	rp.program_known = true;
-	RP_GL (glUseProgram_fp (program));
+	if (h2_rs_program (&rp, program))
+		RP_GL (glUseProgram_fp (program));
 }
 
 void R_PipelineForgetProgram (void)
 {
-	rp.program_known = false;
+	h2_rs_forget_program (&rp);
 }
 
 const rpipestate_t *R_PipelineState (void)
@@ -566,25 +462,19 @@ const rpipestate_t *R_PipelineState (void)
 
 void R_BindPipeline (const rpipeline_t *p)
 {
-	R_UseProgram (p->program);
-
-	R_SetBlend (p->blend);
-	if (p->blend)
-		R_SetBlendFunc (p->blend_src, p->blend_dst);
-
-	R_SetDepthTest (p->depth_test);
-	R_SetDepthMask (p->depth_write);
-	if (p->depth_func != RP_KEEP_ENUM)
-		R_SetDepthFunc (p->depth_func);
-
-	if (p->cull_face != RP_KEEP_ENUM)
-		R_SetCullFace (p->cull_face);
-	R_SetCull (p->cull);
-
-	if (p->polygon_mode != RP_KEEP_ENUM)
-		R_SetPolygonMode (p->polygon_mode);
-
-	R_SetAlphaToCoverage (p->alpha_to_coverage);
+	int bits = h2_rs_bind_pipeline (&rp, p, RP_DESKTOP);
+	if (bits & (1 << 0)) RP_GL (glUseProgram_fp (rp.program));
+	if (bits & (1 << 1)) RP_Toggle (GL_BLEND, rp.blend);
+	if (bits & (1 << 2)) RP_GL (glBlendFunc_fp (p->blend_src, p->blend_dst));
+	if (bits & (1 << 3)) RP_Toggle (GL_DEPTH_TEST, rp.depth_test);
+	if (bits & (1 << 4)) RP_GL (glDepthMask_fp (rp.depth_mask ? GL_TRUE : GL_FALSE));
+	if (bits & (1 << 5)) RP_GL (glDepthFunc_fp (rp.depth_func));
+	if (bits & (1 << 6)) RP_GL (glCullFace_fp (rp.cull_face));
+	if (bits & (1 << 7)) RP_Toggle (GL_CULL_FACE, rp.cull);
+#ifndef USE_GLES
+	if (bits & (1 << 8)) RP_GL (glPolygonMode_fp (GL_FRONT_AND_BACK, rp.polygon_mode));
+#endif
+	if (bits & (1 << 9)) RP_Toggle (GL_SAMPLE_ALPHA_TO_COVERAGE, rp.alpha_to_coverage);
 }
 
 /* ------------------------------------------------------------------ */
@@ -593,7 +483,7 @@ void R_BindPipeline (const rpipeline_t *p)
 
 void R_PipelineResetState (void)
 {
-	int i;
+	h2_rs_reset (&rp);
 
 	RP_GL (glDisable_fp (GL_BLEND));
 	RP_GL (glBlendFunc_fp (GL_ONE, GL_ZERO));
@@ -612,37 +502,4 @@ void R_PipelineResetState (void)
 	RP_GL (glColorMask_fp (GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
 	RP_GL (glDisable_fp (GL_SAMPLE_ALPHA_TO_COVERAGE));
 	RP_GL (glUseProgram_fp (0));
-
-	rp.blend = false;
-	for (i = 0; i < RP_MAX_BLEND_TARGETS; i++)
-	{
-		rp.blend_src[i] = rp.blend_eff_src[i] = GL_ONE;
-		rp.blend_dst[i] = rp.blend_eff_dst[i] = GL_ZERO;
-	}
-	rp.depth_test = false;
-	rp.depth_mask = true;
-	rp.depth_func = GL_LESS;
-	rp.depth_near = 0.0;
-	rp.depth_far = 1.0;
-	rp.cull = false;
-	rp.cull_face = GL_BACK;
-	rp.polygon_mode = GL_FILL;
-	rp.poly_offset_fill = false;
-	rp.poly_offset_line = false;
-	rp.poly_factor = 0.0f;
-	rp.poly_units = 0.0f;
-	rp.stencil_test = false;
-	rp.stencil_func = GL_ALWAYS;
-	rp.stencil_ref = 0;
-	rp.stencil_mask = ~0u;
-	rp.stencil_sfail = GL_KEEP;
-	rp.stencil_dpfail = GL_KEEP;
-	rp.stencil_dppass = GL_KEEP;
-	rp.color_mask[0] = true;
-	rp.color_mask[1] = true;
-	rp.color_mask[2] = true;
-	rp.color_mask[3] = true;
-	rp.alpha_to_coverage = false;
-	rp.program = 0;
-	rp.program_known = true;
 }

@@ -36,7 +36,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
 // zone is the Phase 6 allocator/ownership port.  It has no ABI half of its own
@@ -379,6 +379,28 @@ pub mod host_save;
 pub mod cl_content;
 #[cfg(feature = "sv_redirect_hw")]
 pub mod sv_redirect_hw;
+#[cfg(any(feature = "cl_content", feature = "render_vis"))]
+mod brush_types;
+#[cfg(any(feature = "snd_mix", feature = "snd_playback"))]
+mod snd_types;
+#[cfg(feature = "render_frame")]
+pub mod render_frame;
+#[cfg(feature = "render_vis")]
+pub mod render_vis;
+#[cfg(feature = "render_state")]
+pub mod render_state;
+#[cfg(feature = "snd_mix")]
+pub mod snd_mix;
+#[cfg(feature = "snd_playback")]
+pub mod snd_playback;
+#[cfg(feature = "platform_input")]
+pub mod platform_input;
+#[cfg(feature = "platform_window")]
+pub mod platform_window;
+#[cfg(feature = "net_win_h2")]
+pub mod net_win_h2;
+#[cfg(feature = "sys_win")]
+pub mod sys_win;
 #[cfg(feature = "sv_user_hw")]
 pub mod sv_user_hw;
 
@@ -416,7 +438,7 @@ pub mod quakefs;
 #[cfg(feature = "quakefs")]
 pub mod quakestore;
 
-#[cfg(any(feature = "net_udp_h2", all(feature = "net_udp_hw", any(unix, windows))))]
+#[cfg(any(feature = "net_win_h2", feature = "net_udp_h2", all(feature = "net_udp_hw", any(unix, windows))))]
 mod net_ipv4;
 
 // net_udp_hw is HexenWorld's transport.  Its C original is compiled into
@@ -448,11 +470,11 @@ pub mod net_dispatch_h2;
 #[cfg(feature = "net_lifecycle_h2")]
 pub mod net_lifecycle_h2;
 
-#[cfg(any(feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_udp_h2", feature = "net_dgrm_h2", feature = "net_main_h2"))]
+#[cfg(any(feature = "net_win_h2", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_udp_h2", feature = "net_dgrm_h2", feature = "net_main_h2"))]
 pub mod net_loop_h2;
-#[cfg(any(feature = "net_bsd_h2", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "net_win_h2", feature = "net_bsd_h2", feature = "net_dgrm_control"))]
 pub mod net_bsd_h2;
-#[cfg(any(all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
+#[cfg(any(feature = "net_win_h2", all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
 mod net_udp_socket;
-#[cfg(all(feature = "net_udp_h2", not(windows)))]
+#[cfg(any(feature = "net_win_h2", all(feature = "net_udp_h2", not(windows))))]
 pub mod net_udp_h2;

@@ -1052,9 +1052,7 @@ static qboolean SH_AliasEligible (const entity_t *e)
 	/* a Shadows of Chaos menu panel is UI, pinned in front of the eye */
 	if (R_IsMenuPanel ((entity_t *)e))
 		return false;
-	if ((e->drawflags & DRF_TRANSLUCENT) ||
-	    (m->flags & (EF_TRANSPARENT | EF_HOLEY | EF_SPECIAL_TRANS)) ||
-	    (e->alpha != ENTALPHA_DEFAULT && !ENTALPHA_OPAQUE(e->alpha)))
+	if (h2_rs_alias_translucent (e->alpha, e->drawflags, m->flags))
 		return false;
 	if (r_entdist.value > 0 && e != &cl_entities[cl.viewentity])
 	{

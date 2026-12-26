@@ -1060,7 +1060,7 @@ for f in [h for d in SRC_DIRS for h in sorted(d.glob("*.h"))]:
 if not {"Sys_Error", "Host_Error"} <= NORETURN:
     errors.append("cannot read FUNC_NORETURN declarations for Sys_Error / Host_Error")
 INDEX, ALL, FPVARS, NAMED, MRX = {}, [], set(), set(), {}
-for f in [c for d in SRC_DIRS for c in sorted(d.glob("*.c"))]:
+for f in [c for d in SRC_DIRS for c in sorted(d.glob("*.c"))] + [ROOT / "engine/h2shared/scr_frame.inc"]:
     rel = str(f.relative_to(ROOT))
     text = scrub(f.read_text(errors="replace"))
     macros = {}

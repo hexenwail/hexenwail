@@ -31,8 +31,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 read = lambda p: (ROOT / p).read_text()
 errors = []
-sh, pp, rm, rs = (read("engine/shaders/oit.inc"), read("engine/h2shared/gl_postprocess.c"),
-                  read("engine/hexen2/gl_rmain.c"), read("engine/hexen2/gl_rsurf.c"))
+sh, pp, rs = (read("engine/shaders/oit.inc"), read("engine/h2shared/gl_postprocess.c"),
+              read("engine/hexen2/gl_rsurf.c"))
 
 for need in ("#define u_oit_mode  u_foit.x\n", "    if (u_oit_mode == 0) {\n", "    if (u_oit_mode == 1) {\n",
              "        out_reveal = vec4(mz, z2, z2 * mz, z2 * z2) * absorbance;\n",
@@ -43,8 +43,7 @@ for need in ("#define u_oit_mode  u_foit.x\n", "    if (u_oit_mode == 0) {\n", "
         errors.append(f"oit.inc lacks {need!r}")
 if "subpassInput" in sh or "subpassLoad" in sh:
     errors.append("no Vulkan subpass inputs in the GL port")
-if not re.search(r"\} while \(OIT_NextPass \(\)\);\s*OIT_EndTranslucency\(GL_GetSceneFBO\(\)\);", rm):
-    errors.append("R_RenderView must redraw the translucency block while OIT_NextPass() is true")
+# The two-pass replay runs in check-rust-render-frame.sh.
 if "if (!OIT_KeepChains ())\n\t\t\tt->texturechain = NULL;" not in rs:
     errors.append("R_DrawWaterSurfaces must keep its chains on the MBOIT moment pass")
 if "GLenum	fmts[2] = { GL_R32F, GL_RGBA32F };" not in pp:

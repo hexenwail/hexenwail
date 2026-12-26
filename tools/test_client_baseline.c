@@ -297,11 +297,12 @@ static void put_short (byte *buf, int *n, unsigned value)
 /* Real mixer channel selection, start, update and stop without a device. */
 static qboolean sound_started = true;
 static cvar_t nosound;
-int snd_mute_starts, paintedtime;
-volatile dma_t *shm;
+#include "snd_playback.h"
+int paintedtime;
+vec3_t listener_origin, listener_forward, listener_right;
+static dma_t output = {.speed = 44100, .channels = 2};
+volatile dma_t *shm = &output;
 channel_t snd_channels[MAX_CHANNELS];
-#define sound_nominal_clip_dist 1000.0
-void SND_Spatialize (channel_t *ch) { (void)ch; }
 sfxcache_t *S_LoadSound (sfx_t *s)
 {
 	static sfxcache_t sample;

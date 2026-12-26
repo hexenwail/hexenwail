@@ -7,12 +7,13 @@
 
 //! The drivers own their sockets, diagnostics and failure policies. Here the
 //! same operations use libc or Winsock, with constants from net_sys.h via
-//! net_udp_socket_target.c. Windows Hexen II uses net_wins.c, not this module.
+//! net_udp_socket_target.c. The Windows differential fixture selects the
+//! Winsock ABI on its host via the same net_win_h2 feature as the engine.
 
 use core::ffi::{c_char, c_int, c_ulong};
 use core::mem::size_of;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, feature = "net_win_h2")))]
 mod abi {
     use super::*;
     pub type Socket = c_int;
@@ -23,7 +24,7 @@ mod abi {
     pub const INVALID_SOCKET: Socket = -1;
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, feature = "net_win_h2"))]
 mod abi {
     use super::*;
     pub type Socket = usize; // SOCKET is UINT_PTR
@@ -34,8 +35,8 @@ mod abi {
     pub const INVALID_SOCKET: Socket = !0;
 }
 
-use abi::{BufferLen, HostField, IoResult, SockLen};
-pub use abi::{Socket, INVALID_SOCKET};
+use abi::{BufferLen, HostField, IoResult};
+pub use abi::{Socket, SockLen, INVALID_SOCKET};
 pub const SOCKET_ERROR: c_int = -1;
 
 // The C shim checks the offsets and size. The first two bytes are either
@@ -83,23 +84,23 @@ extern "C" {
     pub fn error_string(err: c_int) -> *const c_char;
 
     // Variadic even on arm64 macOS: the third argument goes on the stack.
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, feature = "net_win_h2")))]
     pub fn ioctl(fd: Socket, req: c_ulong, ...) -> c_int;
 }
 
 // "system" is C on Unix and the Winsock calling convention on Windows.
 extern "system" {
     fn socket(domain: c_int, ty: c_int, protocol: c_int) -> Socket;
-    #[cfg(windows)]
-    fn ioctlsocket(fd: Socket, cmd: c_int, arg: *mut c_ulong) -> c_int;
+    #[cfg(any(windows, feature = "net_win_h2"))]
+    fn ioctlsocket(fd: Socket, cmd: c_int, arg: *mut u32) -> c_int;
     fn bind(fd: Socket, addr: *const SockAddrIn, len: SockLen) -> c_int;
     fn recvfrom(fd: Socket, buf: *mut u8, len: BufferLen, flags: c_int,
                 from: *mut SockAddrIn, addrlen: *mut SockLen) -> IoResult;
     fn sendto(fd: Socket, buf: *const u8, len: BufferLen, flags: c_int,
               to: *const SockAddrIn, addrlen: SockLen) -> IoResult;
     fn getsockname(fd: Socket, out: *mut SockAddrIn, len: *mut SockLen) -> c_int;
-    #[cfg_attr(windows, link_name = "closesocket")]
-    #[cfg_attr(not(windows), link_name = "close")]
+    #[cfg_attr(any(windows, feature = "net_win_h2"), link_name = "closesocket")]
+    #[cfg_attr(not(any(windows, feature = "net_win_h2")), link_name = "close")]
     pub fn close_socket(fd: Socket) -> c_int;
     fn gethostname(name: *mut c_char, len: BufferLen) -> c_int;
     pub fn gethostbyname(name: *const c_char) -> *mut HostEnt;
@@ -130,9 +131,9 @@ pub unsafe fn open_socket() -> Socket {
 }
 
 pub unsafe fn set_nonblocking(fd: Socket) -> bool {
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "net_win_h2"))]
     let result = ioctlsocket(fd, NetUDP_FIONBIO as c_int, &mut 1);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, feature = "net_win_h2")))]
     let result = ioctl(fd, NetUDP_FIONBIO, &mut 1i32);
     result != SOCKET_ERROR
 }
@@ -144,6 +145,11 @@ pub unsafe fn bind_socket(fd: Socket, addr: *const SockAddrIn) -> bool {
 pub unsafe fn recv_from(fd: Socket, buf: *mut u8, len: c_int, from: *mut SockAddrIn) -> c_int {
     let mut fromlen = ADDR_LEN;
     recvfrom(fd, buf, len as BufferLen, 0, from, &mut fromlen) as c_int
+}
+
+#[cfg(feature = "net_win_h2")]
+pub unsafe fn peek(fd: Socket, buf: *mut u8, len: c_int, flags: c_int) -> c_int {
+    recvfrom(fd, buf, len, flags, core::ptr::null_mut(), core::ptr::null_mut())
 }
 
 pub unsafe fn send_to(fd: Socket, buf: *const u8, len: c_int, to: *const SockAddrIn) -> c_int {

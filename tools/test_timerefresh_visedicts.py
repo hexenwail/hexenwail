@@ -18,9 +18,9 @@ puts the list back to what the client frame built.
            again from its own list; a list something emptied is never grown
            back over stale entries.
   pins     CL_RelinkEntities counts the relink where it empties the list;
-           both R_RenderViews (GL, software) call CL_VisEdictsForRender
-           before they draw; both timerefreshes time in double, as
-           Ironwail's does; the test is in extended.yml.
+           both timerefreshes time in double, as Ironwail's does; the
+           test is in extended.yml. The live frame drivers are exercised
+           by scripts/check-rust-render-frame.sh.
 
 Then every mutant in MUTANTS must fail one of them.
 """
@@ -34,12 +34,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 CL = "engine/rust/cl_entities/tests/cl_main.c"  # check-rust-cl-entities.sh oracle
 CLH = "engine/hexen2/client.h"
-GLR = "engine/hexen2/gl_rmain.c"
-SWR = "engine/hexen2/r_main.c"
 GLM = "engine/hexen2/gl_rmisc.c"
 SWM = "engine/hexen2/r_misc.c"
 EXT = ".github/workflows/extended.yml"
-FILES = [CL, CLH, GLR, SWR, GLM, SWM, EXT]
+FILES = [CL, CLH, GLM, SWM, EXT]
 
 
 class Fail(Exception):
@@ -132,14 +130,6 @@ def check_render(cc, td):
 def check_pins():
     if "void CL_VisEdictsForRender (void);" not in TEXTS[CLH]:
         raise Fail("client.h does not declare CL_VisEdictsForRender")
-    gl = c_function(TEXTS[GLR], "void R_RenderView (void)")
-    want = ("\tif (r_norefresh.integer)\n\t\treturn;\n"
-            "\tGL_WarmupShaders (true);\n\tCL_VisEdictsForRender ();\n")
-    if want not in gl:
-        raise Fail("gl_rmain.c: R_RenderView must call CL_VisEdictsForRender first, after r_norefresh")
-    sw = c_function(TEXTS[SWR], "void R_RenderView (void)")
-    if "\tCL_VisEdictsForRender ();\n\tR_RenderView_ ();" not in sw:
-        raise Fail("r_main.c: R_RenderView must call CL_VisEdictsForRender before R_RenderView_")
     for rel in (GLM, SWM):
         tr = c_function(TEXTS[rel], ("static " if rel == GLM else "") + "void R_TimeRefresh_f (void)")
         if "\tdouble\t\tstart, stop, time;" not in tr:
@@ -157,9 +147,6 @@ MUTANTS = [
     (CL, "count taken every render", "\tif (relinks != cl_relinks)\n\t{",
      "\tif (relinks != cl_relinks || cl_numvisedicts >= 0)\n\t{"),
     (CLH, "not declared", "void CL_VisEdictsForRender (void);\n", ""),
-    (GLR, "GL view not reset", "\tGL_WarmupShaders (true);\n\tCL_VisEdictsForRender ();\n",
-     "\tGL_WarmupShaders (true);\n"),
-    (SWR, "software view not reset", "\tCL_VisEdictsForRender ();\n\tR_RenderView_ ();", "\tR_RenderView_ ();"),
     (GLM, "GL timerefresh in float", "\tdouble\t\tstart, stop, time;", "\tfloat\t\tstart, stop, time;"),
     (SWM, "software timerefresh in float", "\tdouble\t\tstart, stop, time;", "\tfloat\t\tstart, stop, time;"),
     (EXT, "not in CI", "python3 tools/test_timerefresh_visedicts.py", "true"),
@@ -198,7 +185,7 @@ def main():
         if blind:
             sys.exit("FAIL: mutants not caught (a check has gone blind):\n  " + "\n  ".join(blind))
     print("PASS timerefresh entity list (#1315): every render of a client frame holds one copy of each "
-          "static entity, both renderers reset it, both timerefreshes time in double; %d mutants caught"
+          "static entity, both timerefreshes time in double; %d mutants caught"
           % len(MUTANTS))
 
 

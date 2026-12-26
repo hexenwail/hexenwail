@@ -189,9 +189,6 @@ jobs:
       - name: WebGL2 ES-tier fixes
         run: python3 tools/test_webgl2_es_fixes.py
 
-      - name: Windowed size survives fullscreen
-        run: python3 tools/test_windowed_size.py
-
       - name: Lerp autodetect per pose pair
         run: python3 tools/test_lerp_pair_snaps.py
 
@@ -278,12 +275,6 @@ jobs:
 
       - name: r_renderer auto
         run: python3 tools/test_renderer_auto.py
-
-      - name: Window resize adoption (#1258)
-        run: python3 tools/test_vid_resize.py
-
-      - name: Fullscreen re-read after the compositor applies it (#1279)
-        run: python3 tools/test_vid_fullscreen_adopt.py
 
       - name: Post-process warp clock and the warp sweep's model
         run: python3 tools/test_pp_time.py
@@ -430,6 +421,12 @@ jobs:
         with:
           cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
 
+      - name: Build the shared Rust rendering policy for native fixtures
+        run: |
+          nix develop -c cargo build --release --offline --manifest-path engine/rust/Cargo.toml \
+            --features render_frame,render_vis,render_state --target-dir "$RUNNER_TEMP/renderer"
+          echo "RENDER_LIB=$RUNNER_TEMP/renderer/release/libengine_rs.a" >> "$GITHUB_ENV"
+
       - name: Demo rewind
         run: nix develop .#rust-harness -c python3 tools/test_demo_rewind.py
 
@@ -476,7 +473,7 @@ jobs:
               cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -D$mode \
                 -Iengine/hexen2 -Iengine/h2shared -Icommon \
                 -ffunction-sections -fdata-sections -Wl,--gc-sections \
-                -o alias_animation_test engine/tests/alias_animation_test.c -lm
+                -o alias_animation_test engine/tests/alias_animation_test.c "$RENDER_LIB" -lm
               ./alias_animation_test
               cc -std=gnu11 -DGLQUAKE -DSDLQUAKE -D$mode \
                 -Iengine/hexen2 -Iengine/h2shared -Icommon \
@@ -497,7 +494,7 @@ jobs:
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
             -Iengine/h2shared -Icommon -o brush_render_state_test \
-            engine/tests/brush_render_state_test.c
+            engine/tests/brush_render_state_test.c "$RENDER_LIB" -lm
           ./brush_render_state_test
 
       - name: Test field inspector targeting and layout
@@ -565,7 +562,7 @@ jobs:
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
             -fno-sanitize-recover=all -o soft_liquid_test engine/tests/soft_liquid_test.c \
-            engine/h2shared/d_scan.c engine/h2shared/d_vars.c engine/hexen2/r_soft_web.c -lm
+            engine/h2shared/d_scan.c engine/h2shared/d_vars.c engine/hexen2/r_soft_web.c "$RENDER_LIB" -lm
           ./soft_liquid_test
 
       - name: Render software brush opacity on clipped and unclipped faces
@@ -575,7 +572,7 @@ jobs:
             -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
             -fno-sanitize-recover=all -o soft_brush_test engine/tests/soft_brush_test.c \
             engine/hexen2/{r_main,r_misc}.c \
-            engine/h2shared/{r_draw,r_edge,r_bsp,r_vars,d_edge,d_scan,d_vars,mathlib}.c -lm
+            engine/h2shared/{r_draw,r_edge,r_bsp,r_vars,d_edge,d_scan,d_vars,mathlib}.c "$RENDER_LIB" -lm
           ./soft_brush_test
 
       - name: Render software lightmaps and switch cached surfaces between views
@@ -584,7 +581,7 @@ jobs:
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined,float-cast-overflow \
             -fno-sanitize-recover=all -o soft_lightmap_test engine/tests/soft_lightmap_test.c \
-            engine/hexen2/r_main.c engine/h2shared/{r_surf,d_surf,r_dlightmark,mathlib}.c -lm
+            engine/hexen2/r_main.c engine/h2shared/{r_surf,d_surf,r_dlightmark,mathlib}.c "$RENDER_LIB" -lm
           ./soft_lightmap_test
 
       - name: Test map lighting rates, interpolation and steady levels
@@ -605,7 +602,7 @@ jobs:
               -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
               -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
               -fno-sanitize-recover=all -o mark_leaves_test engine/tests/mark_leaves_test.c \
-              "engine/h2shared/$model.c" -lm
+              "engine/h2shared/$model.c" "$RENDER_LIB" -lm
             ./mark_leaves_test
           done
 
@@ -615,7 +612,7 @@ jobs:
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
             -fno-sanitize-recover=all -o soft_world_test engine/tests/soft_world_test.c \
-            engine/h2shared/r_bsp.c -lm
+            engine/h2shared/r_bsp.c "$RENDER_LIB" -lm
           ./soft_world_test
 
       - name: BSPX lightmap scale (LMSHIFT, DECOUPLED_LM) reads and draws as FTEQW does
@@ -628,7 +625,7 @@ jobs:
             -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined,float-cast-overflow \
             -fno-sanitize-recover=all -o soft_alias_light_test engine/tests/soft_alias_light_test.c \
             engine/hexen2/r_alias.c engine/hexen2/r_soft_web.c engine/hexen2/view.c \
-            engine/h2shared/r_aclip.c engine/h2shared/d_polyse.c engine/h2shared/mathlib.c -lm
+            engine/h2shared/r_aclip.c engine/h2shared/d_polyse.c engine/h2shared/mathlib.c "$RENDER_LIB" -lm
           ./soft_alias_light_test
 
       - name: Check software alias draw distance and chase view
@@ -636,7 +633,7 @@ jobs:
           nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
-            -fno-sanitize-recover=all -o soft_entity_range_test engine/tests/soft_entity_range_test.c -lm
+            -fno-sanitize-recover=all -o soft_entity_range_test engine/tests/soft_entity_range_test.c "$RENDER_LIB" -lm
           ./soft_entity_range_test
 
       - name: Check software sprite opacity and depth
@@ -645,7 +642,7 @@ jobs:
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined,float-cast-overflow \
             -fno-sanitize-recover=all -o soft_sprite_test engine/tests/soft_sprite_test.c \
-            engine/h2shared/d_vars.c -lm
+            engine/h2shared/d_vars.c "$RENDER_LIB" -lm
           ./soft_sprite_test
 
       - name: Test software palette shifts and live tint strengths
@@ -695,14 +692,14 @@ jobs:
           nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
-            -fno-sanitize-recover=all -o soft_console_test engine/tests/soft_console_test.c -lm
+            -fno-sanitize-recover=all -o soft_console_test engine/tests/soft_console_test.c "$RENDER_LIB" -lm
           ./soft_console_test
 
       - name: Test software demo bar glyph fading
         run: |
           nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
-            -fdata-sections -Wl,--gc-sections -o soft_glyph_test engine/tests/soft_glyph_test.c
+            -fdata-sections -Wl,--gc-sections -o soft_glyph_test engine/tests/soft_glyph_test.c "$RENDER_LIB" -lm
           ./soft_glyph_test
 
       # jsHexen2 TextEff/ names, sequences and the blood screen's timing

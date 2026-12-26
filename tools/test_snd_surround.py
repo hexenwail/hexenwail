@@ -2,10 +2,10 @@
 """-sndchannels 4/6/8: quad, 5.1 and 7.1 output from the DMA mixer (GitHub #22).
 
 The default stays stereo, and stereo must stay exactly what it was.  This
-compiles the real mixer and spatializer out of the engine against stubs and
-checks:
+checks the mixer through scripts/check-rust-snd-mix.sh and compiles the
+remaining components against stubs:
 
-  (a) stereo identity: the live snd_mix.c and SND_Spatialize against frozen
+  (a) stereo identity: the live mixer and SND_Spatialize against frozen
       pre-#22 copies (tools/snd_surround/), fed the same seeded random
       channels, 8- and 16-bit sounds, a music stream, underwater filtering
       and ring wraps, for stereo and mono, 16-bit, U8 and S8.  The output
@@ -30,15 +30,10 @@ checks:
       stream's input format (also when re-querying the stream fails) with a ring of whole, power-of-two frames; the
       command line accepts 2/4/6/8, refuses the rest, and -sndmono wins;
 
-and pins the wiring (source checks): ALSA clamps to stereo, S_Update combines
-and skips by every slot, the mix-ahead counts frames, the stereo fast path
-comes first.
+The playback differential covers mix-ahead and combined static loops.
+Mutation checks exercise the device, command line and codec adapters.
 
-Every run also applies mutations in memory (flip a speaker, swap left and
-right, drop a channel, break the stereo identity, skip the clamp, ...) and
-requires each to be caught, plus a control that must still pass.
-
-Stock python3 and a C compiler; extended.yml.
+Stock python3, a C compiler and Rust; extended.yml.
 
   python3 tools/test_snd_surround.py [-v]   # -v: how each mutant was caught
 """
@@ -52,7 +47,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 H2 = ROOT / "engine/h2shared"
 FILES = {
-    "mix": H2 / "snd_mix.c",
     "dma": H2 / "snd_dma.c",
     "pan": H2 / "snd_pan_math.h",
     "math": H2 / "mathlib.h",
@@ -64,7 +58,6 @@ FILES = {
     "xmp": H2 / "snd_xmp.c",
     "tim": H2 / "snd_timidity.c",
 }
-REF_MIX = ROOT / "tools/snd_surround/snd_mix_ref.c"
 REF_SPAT = ROOT / "tools/snd_surround/snd_spatialize_ref.c"
 
 PRELUDE = r'''
@@ -94,373 +87,6 @@ static unsigned int rng (void) { rng_state = rng_state * 1664525u + 1013904223u;
 static int rnd (int lo, int hi) { return lo + (int)(rng () % (unsigned int)(hi - lo + 1)); }
 static int failures;
 #define CHECK(c, ...) do { if (!(c)) { if (failures < 20) { printf ("FAIL line %d: ", __LINE__); printf (__VA_ARGS__); printf ("\n"); } failures++; } } while (0)
-'''
-
-# What snd_mix.c reaches outside itself.
-MIX_STUBS = r'''
-volatile dma_t	*shm;
-static dma_t	dma;
-int		paintedtime, soundtime, s_rawend, total_channels;
-portable_samplepair_t	s_rawsamples[MAX_RAW_SAMPLES];
-channel_t	snd_channels[MAX_CHANNELS];
-cvar_t		sfxvolume = {"volume", "0.7", 0, 0.7f, 0};
-cvar_t		snd_waterfx = {"snd_waterfx", "1", 0, 1.f, 1};
-double		host_frametime = 0.1;
-sfxcache_t *S_LoadSound (sfx_t *s) { return (sfxcache_t *) s->cache.data; }
-'''
-
-MIX_COMMON = r'''
-#define RING_FRAMES	4096
-static unsigned char	dmabuf[RING_FRAMES * 8 * 2];
-static sfx_t		sfxs[8];
-
-static sfxcache_t *make_sfx (sfx_t *s, int width, int len, int loop)
-{
-	sfxcache_t *sc = (sfxcache_t *) calloc (1, sizeof(sfxcache_t) + len * width);
-	int k;
-	sc->length = len;
-	sc->loopstart = loop ? rnd (0, len - 1) : -1;
-	sc->speed = 11025;
-	sc->width = width;
-	for (k = 0; k < len; k++)
-	{
-		if (width == 1)
-			sc->data[k] = (byte) rng ();
-		else
-			((short *) sc->data)[k] = (short) rnd (-32768, 32767);
-	}
-	s->cache.data = sc;
-	return sc;
-}
-
-static void setup_dma (int channels, int bits, int signed8)
-{
-	memset (&dma, 0, sizeof(dma));
-	dma.channels = channels;
-	dma.samplebits = bits;
-	dma.signed8 = signed8;
-	dma.speed = 11025;
-	dma.samples = RING_FRAMES * channels;
-	dma.submission_chunk = 1;
-	dma.buffer = dmabuf;
-	memset (dmabuf, 0x5a, sizeof(dmabuf));
-	shm = &dma;
-}
-'''
-
-# Same driver for the frozen reference and the live mixer: everything it
-# prints must match.
-IDENTITY_MAIN = r'''
-static unsigned int fnv (const unsigned char *p, int n)
-{
-	unsigned int h = 2166136261u;
-	int i;
-	for (i = 0; i < n; i++)
-		h = (h ^ p[i]) * 16777619u;
-	return h;
-}
-
-int main (int argc, char **argv)
-{
-	int channels = atoi (argv[1]), bits = atoi (argv[2]), signed8 = atoi (argv[3]);
-	int i, k, step, uw;
-
-	rng_state = (unsigned int) atoi (argv[4]);
-	setup_dma (channels, bits, signed8);
-	sfxvolume.value = 0.25f + rnd (0, 75) / 100.f;
-	SND_InitScaletable ();
-	for (i = 0; i < 8; i++)
-		make_sfx (&sfxs[i], (i & 1) ? 2 : 1, rnd (50, 3000), rnd (0, 1));
-	paintedtime = RING_FRAMES - 700 + rnd (0, 100);
-	total_channels = 64;
-	for (i = 0; i < total_channels; i++)
-	{
-		channel_t *ch = &snd_channels[i];
-		sfxcache_t *sc;
-		for (k = 0; k < SND_EXTRA_CHANNELS; k++)
-			ch->extravol[k] = rnd (0, 1) ? rnd (1, 300) : 0;
-		if (rnd (0, 5) == 0)
-			continue;
-		ch->sfx = &sfxs[rnd (0, 7)];
-		sc = (sfxcache_t *) ch->sfx->cache.data;
-		ch->pos = rnd (0, sc->length - 1);
-		ch->end = paintedtime + sc->length - ch->pos;
-		ch->leftvol = rnd (0, 3) ? rnd (0, 300) : 0;
-		ch->rightvol = rnd (0, 3) ? rnd (0, 300) : 0;
-	}
-	for (i = 0; i < MAX_RAW_SAMPLES; i++)
-	{
-		s_rawsamples[i].left = rnd (-40000, 40000) * 256;
-		s_rawsamples[i].right = rnd (-40000, 40000) * 256;
-	}
-	s_rawend = rnd (0, 3) ? paintedtime + rnd (0, 3000) : 0;
-	uw = rnd (0, 2);
-	for (i = 0; i < uw * 2; i++)
-		S_SetUnderwaterIntensity (1.f);
-	for (step = 0; step < 10; step++)
-	{
-		if (step == 5)
-		{
-			sfxvolume.value = 0.25f + rnd (0, 75) / 100.f;
-			SND_InitScaletable ();
-		}
-		S_PaintChannels (paintedtime + rnd (1, 2600));
-		printf ("step %d painted %d hash %08x\n", step, paintedtime,
-			fnv (dmabuf, dma.samples * bits / 8));
-	}
-	for (i = 0; i < total_channels; i++)
-		printf ("ch %d sfx %d pos %d end %d vol %d %d\n", i, snd_channels[i].sfx != NULL,
-			snd_channels[i].pos, snd_channels[i].end,
-			snd_channels[i].leftvol, snd_channels[i].rightvol);
-	/* Combined static gains can cross the signed 16-bit boundary.
-	 * Compare before clipping, with an odd start and a three-frame tail. */
-	snd_vol = 256;
-	for (i = 32767; i <= 32768; i++)
-	{
-		channel_t ch = {0};
-		ch.pos = 1;
-		ch.leftvol = i;
-		ch.rightvol = 173;
-		memset (paintbuffer, 0, sizeof(paintbuffer));
-		SND_PaintChannelFrom16 (&ch, (sfxcache_t *) sfxs[1].cache.data, 11);
-		printf ("gain %d pos %d hash %08x\n", i, ch.pos,
-			fnv ((const unsigned char *) paintbuffer, 12 * sizeof(*paintbuffer)));
-	}
-	return 0;
-}
-'''
-
-# The N-channel transfer, against levels computed here.
-MC_MAIN = r'''
-static int conv (int sum, int bits, int signed8)
-{
-	int val = sum >> 8;
-	if (val > 32767) val = 32767;
-	if (val < -32768) val = -32768;
-	if (bits == 16) return val;
-	return signed8 ? (val >> 8) : (val >> 8) + 128;
-}
-
-static int read_slot (int frame, int k, int n, int bits, int signed8)
-{
-	int idx = (frame & (RING_FRAMES - 1)) * n + k;
-	if (bits == 16) return ((short *) dmabuf)[idx];
-	return signed8 ? ((signed char *) dmabuf)[idx] : dmabuf[idx];
-}
-
-/* What one channel adds to slot k at frame offset i, in the mixer's units. */
-static int contrib (const channel_t *ch, const sfxcache_t *sc, int pos0, int i, int k)
-{
-	int vol = (k == 0) ? ch->leftvol : (k == 1) ? ch->rightvol : ch->extravol[k - 2];
-	if (sc->width == 1)
-	{
-		int d = sc->data[pos0 + i];
-		int v = vol > 255 ? 255 : vol;
-		int scale = (v >> 3) * 8 * 256 * sfxvolume.value;
-		return ((d < 128) ? d : d - 256) * scale;
-	}
-	return ((short *) sc->data)[pos0 + i] * ((vol * (int) (sfxvolume.value * 256)) >> 8);
-}
-
-static void reset_channels (void)
-{
-	memset (snd_channels, 0, sizeof(snd_channels));
-	total_channels = 3;
-	s_rawend = 0;
-}
-
-/* Paints [start, start + total) in uneven calls, checks every slot of every
- * frame against the sum of the channels' contributions, and that the frames
- * around it were not written. */
-static void run_case (const char *what, int n, int bits, int signed8, int nch,
-		      sfxcache_t **scs, int *pos0, int music, int extras_equal_front)
-{
-	int start = RING_FRAMES - 300, total = 1500, i, k, c, bad = 0, sentinel_bad = 0;
-	int before = (start - 1) & (RING_FRAMES - 1), after = (start + total) & (RING_FRAMES - 1);
-
-	setup_dma (n, bits, signed8);
-	paintedtime = start;
-	if (music)
-		s_rawend = start + total;
-	S_PaintChannels (start + 700);
-	S_PaintChannels (start + total);
-	for (i = 0; i < total && bad < 3; i++)
-	{
-		for (k = 0; k < n; k++)
-		{
-			int sum = 0, want, got;
-			if (music && k < 2)
-			{
-				int s = (start + i) & (MAX_RAW_SAMPLES - 1);
-				sum = k ? s_rawsamples[s].right : s_rawsamples[s].left;
-			}
-			for (c = 0; c < nch; c++)
-				sum += contrib (&snd_channels[c], scs[c], pos0[c], i, k);
-			want = conv (sum, bits, signed8);
-			got = read_slot (start + i, k, n, bits, signed8);
-			if (extras_equal_front)
-				want = read_slot (start + i, 0, n, bits, signed8);
-			if (got != want)
-			{
-				CHECK (0, "%s: %d ch %d-bit%s frame %d slot %d: got %d want %d", what, n, bits,
-				       signed8 ? " S8" : "", i, k, got, want);
-				bad++;
-				break;
-			}
-		}
-	}
-	for (k = 0; k < n * bits / 8; k++)
-	{
-		if (dmabuf[before * n * bits / 8 + k] != 0x5a || dmabuf[after * n * bits / 8 + k] != 0x5a)
-			sentinel_bad = 1;
-	}
-	CHECK (!sentinel_bad, "%s: %d ch %d-bit: wrote outside the painted frames", what, n, bits);
-}
-
-/* Short stereo writes straddling the DMA wrap: vary the tail on both sides,
- * including fractional negative samples and both saturation boundaries. */
-static void stereo16_wrap (void)
-{
-	static const int levels[] = {
-		-8388609, -8388608, -8388352, -257, -1, 0, 255, 256,
-		8388351, 8388607, 8388608, 16777216
-	};
-	int span, i, k;
-
-	reset_channels ();
-	for (span = 4; span <= 7; span++)
-	{
-		int start = RING_FRAMES - span;
-		setup_dma (2, 16, 0);
-		paintedtime = start;
-		s_rawend = start + 11;
-		for (i = 0; i < 11; i++)
-		{
-			int s = (start + i) & (MAX_RAW_SAMPLES - 1);
-			s_rawsamples[s].left = levels[2*i % 12];
-			s_rawsamples[s].right = levels[(2*i + 1) % 12];
-		}
-		S_PaintChannels (s_rawend);
-		for (i = -1; i <= 11; i++)
-		{
-			for (k = 0; k < 2; k++)
-			{
-				int want = (i == -1 || i == 11) ? 0x5a5a : conv (levels[(2*i + k) % 12], 16, 0);
-				CHECK (read_slot (start + i, k, 2, 16, 0) == want,
-					"stereo wrap: span %d frame %d slot %d expected %d", span, i, k, want);
-			}
-		}
-	}
-}
-
-int main (void)
-{
-	static const int ns[] = { 4, 6, 8 };
-	static const int fmts[][2] = { { 16, 0 }, { 8, 0 }, { 8, 1 } };
-	int ni, fi, k, i;
-
-	stereo16_wrap ();
-	sfxvolume.value = 0.7f;	/* not 1: the volume must reach every slot */
-	for (ni = 0; ni < 3; ni++)
-	{
-		for (fi = 0; fi < 3; fi++)
-		{
-			int n = ns[ni], bits = fmts[fi][0], s8 = fmts[fi][1];
-			sfxcache_t *scs[3];
-			int pos0[3];
-
-			SND_InitScaletable ();
-
-			/* layout: a distinct level per slot, from a 16-bit and an 8-bit sound */
-			reset_channels ();
-			for (i = 0; i < 2; i++)
-			{
-				channel_t *ch = &snd_channels[i];
-				scs[i] = make_sfx (&sfxs[i], i ? 1 : 2, 4000, 0);
-				ch->sfx = &sfxs[i];
-				pos0[i] = ch->pos = 100 * i;
-				ch->end = RING_FRAMES - 300 + scs[i]->length - ch->pos;
-				for (k = 0; k < n; k++)
-				{
-					int v = 20 + 25 * k + 7 * i;
-					if (k == 0) ch->leftvol = v; else if (k == 1) ch->rightvol = v; else ch->extravol[k - 2] = v;
-				}
-			}
-			run_case ("interleave", n, bits, s8, 2, scs, pos0, 0, 0);
-
-			/* Both front gains round to zero, but the surround mix
-			 * and the playback cursor must still progress. */
-			for (i = 0; i < 2; i++)
-			{
-				channel_t *ch = &snd_channels[i];
-				ch->pos = pos0[i];
-				ch->leftvol = ch->rightvol = i ? 7 : 1;
-				ch->extravol[0] = ch->leftvol;
-			}
-			run_case ("silent fronts", n, bits, s8, 2, scs, pos0, 0, 0);
-			for (i = 0; i < 2; i++)
-				CHECK (snd_channels[i].pos == pos0[i] + 1500, "silent front cursor %d", i);
-
-			/* clamp: three loud channels overflow every slot */
-			reset_channels ();
-			for (i = 0; i < 3; i++)
-			{
-				channel_t *ch = &snd_channels[i];
-				int j;
-				scs[i] = make_sfx (&sfxs[i], 2, 4000, 0);
-				for (j = 0; j < 4000; j++)
-					((short *) scs[i]->data)[j] = (j & 64) ? 32767 : -32768;
-				ch->sfx = &sfxs[i];
-				pos0[i] = ch->pos = 0;
-				ch->end = RING_FRAMES - 300 + 4000;
-				ch->leftvol = ch->rightvol = 255;
-				for (k = 0; k < SND_EXTRA_CHANNELS; k++)
-					ch->extravol[k] = 255;
-			}
-			run_case ("clamp", n, bits, s8, 3, scs, pos0, 0, 0);
-
-			/* music: a stereo stream stays on the front pair */
-			reset_channels ();
-			for (i = 0; i < MAX_RAW_SAMPLES; i++)
-			{
-				s_rawsamples[i].left = rnd (-40000, 40000) * 256;
-				s_rawsamples[i].right = rnd (-40000, 40000) * 256;
-			}
-			run_case ("music", n, bits, s8, 0, scs, pos0, 1, 0);
-		}
-	}
-
-	/* underwater: every slot filtered as the front pair is */
-	for (ni = 0; ni < 3; ni++)
-	{
-		sfxcache_t *scs[1];
-		int pos0[1] = { 0 };
-		int n = ns[ni];
-		channel_t *ch = &snd_channels[0];
-
-		/* dry, then a silent paint, so every slot's filter starts at 0 */
-		for (i = 0; i < 4; i++)
-			S_SetUnderwaterIntensity (0.f);
-		reset_channels ();
-		setup_dma (n, 16, 0);
-		S_PaintChannels (paintedtime + 64);
-		for (i = 0; i < 4; i++)
-			S_SetUnderwaterIntensity (1.f);
-		reset_channels ();
-		scs[0] = make_sfx (&sfxs[0], 2, 4000, 0);
-		ch->sfx = &sfxs[0];
-		ch->end = RING_FRAMES - 300 + 4000;
-		ch->leftvol = ch->rightvol = 100;
-		for (k = 0; k < SND_EXTRA_CHANNELS; k++)
-			ch->extravol[k] = 100;
-		run_case ("underwater", n, 16, 0, 1, scs, pos0, 0, 1);
-	}
-
-	if (failures)
-		return 1;
-	printf ("ok\n");
-	return 0;
-}
 '''
 
 SPAT_STUBS = r'''
@@ -618,7 +244,7 @@ int main (void)
 		for (k = 0; k < SND_EXTRA_CHANNELS; k++)
 			a.extravol[k] = 77;
 		SND_Spatialize (&a);
-		CHECK (a.leftvol == 180 && a.rightvol == 180 && !SND_AnyNonzero (a.extravol, SND_EXTRA_CHANNELS),
+		CHECK (a.leftvol == 180 && a.rightvol == 180 && !memcmp (a.extravol, (int[SND_EXTRA_CHANNELS]){0}, sizeof(a.extravol)),
 		       "%d ch: the view entity plays %d/%d on the front pair, extras %d", n, a.leftvol, a.rightvol, a.extravol[0]);
 		/* A previously audible source must clear every slot when clipped. */
 		for (k = 0; k < SND_EXTRA_CHANNELS; k++)
@@ -628,7 +254,7 @@ int main (void)
 		a.dist_mult = 0.001f;
 		place (&a, 30, 1500);
 		SND_Spatialize (&a);
-		CHECK (!a.leftvol && !a.rightvol && !SND_AnyNonzero (a.extravol, SND_EXTRA_CHANNELS),
+		CHECK (!a.leftvol && !a.rightvol && !memcmp (a.extravol, (int[SND_EXTRA_CHANNELS]){0}, sizeof(a.extravol)),
 		       "%d ch: a source past the clip distance sounds", n);
 		/* At the listener, a directionless source sounds straight ahead. */
 		VectorSet (listener_forward, 1, 0, 0);
@@ -1095,18 +721,13 @@ def sound_header(s):
     return s["pan"] + s["qs"].replace('#include "snd_pan_math.h"', "")
 
 
-def mixer(src):
-    if '#include "quakedef.h"' not in src:
-        raise ValueError("snd_mix.c no longer includes quakedef.h where expected")
-    return src.replace('#include "quakedef.h"', "")
-
-
 def build(cc, td, name, text):
     c = Path(td) / (name + ".c")
     exe = Path(td) / name
     c.write_text(text)
     r = subprocess.run([cc, "-std=gnu99", "-O1", "-Wall", "-Wno-unused-function", "-Wno-unused-variable",
-                        "-Wno-unused-but-set-variable", "-o", str(exe), str(c), "-lm"],
+                        "-Wno-unused-but-set-variable", "-I", ROOT / "engine/rust",
+                        "-o", str(exe), str(c), Path(td) / "release/libengine_rs.a", "-Wl,--gc-sections", "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         raise RuntimeError("%s does not build against the harness:\n%s" % (name, r.stderr[-3000:]))
@@ -1118,48 +739,28 @@ def run(exe, *args):
     return r.returncode, r.stdout
 
 
-IDENTITY_CONFIGS = [(2, 16, 0), (2, 8, 0), (2, 8, 1), (1, 16, 0), (1, 8, 0)]
-SEEDS = [1, 7, 42, 1999, 31337, 65535]
-
-
 def source_checks(s):
     errs = []
     alsa = function_body(s["alsa"], "S_ALSA_Init")
     if not re.search(r"\tif \(tmp_chan > 2\)\n\t\{[^}]*Con_Printf \([^}]*tmp_chan = 2;\n\t\}", alsa):
         errs.append("S_ALSA_Init must clamp a surround request to stereo, with a console line")
-    upd = function_body(s["dma"], "S_Update")
-    if upd.count("SND_MoveVolumes (combine->extravol, ch->extravol, nextra);") != 1:
-        errs.append("S_Update must combine the extra slots wherever it combines the front pair")
-    if "if (!ch->leftvol && !ch->rightvol\n\t\t\t\t&& !SND_AnyNonzero (ch->extravol, nextra))\n\t\t\tcontinue;" not in upd:
-        errs.append("S_Update must keep a channel that only the extra slots hear")
-    if "samps = shm->samples / shm->channels;" not in function_body(s["dma"], "S_Update_"):
-        errs.append("S_Update_ must bound the mix-ahead in frames (samples / channels)")
-    if "SND_ChannelLayoutName (shm->channels)" not in function_body(s["dma"], "S_Startup"):
-        errs.append("S_Startup must name the layout through SND_ChannelLayoutName")
-    tpb = function_body(s["mix"], "S_TransferPaintBuffer")
-    fast = "\tif (shm->samplebits == 16 && shm->channels == 2)\n\t{\n\t\tS_TransferStereo16 (endtime);\n\t\treturn;\n\t}\n"
-    if fast not in tpb or tpb.index(fast) > tpb.find("shm->channels > 2"):
-        errs.append("S_TransferPaintBuffer must take the stereo 16-bit fast path first, unchanged")
     return errs
 
 
-def check(cc, s, ref_mix, ref_spat, td):
+def check(cc, s, ref_spat, td):
     """Returns None on pass, else the failure text."""
     errs = source_checks(s)
     if errs:
         return "\n".join(errs)
     try:
-        head = PRELUDE + sound_header(s)
-        live = build(cc, td, "mix_live", head + MIX_STUBS + mixer(s["mix"]) + MIX_COMMON + IDENTITY_MAIN)
-        ref = build(cc, td, "mix_ref", head + MIX_STUBS + mixer(ref_mix) + MIX_COMMON + IDENTITY_MAIN)
-        mc = build(cc, td, "mix_mc", head + MIX_STUBS + mixer(s["mix"]) + MIX_COMMON + MC_MAIN)
+        head = PRELUDE + sound_header(s) + '\n#include "snd_playback.h"\n#include "snd_music.h"\n'
         spat_ref = ref_spat.replace("void SND_Spatialize (channel_t *ch)", "static void REF_SND_Spatialize (channel_t *ch)")
         if spat_ref == ref_spat:
             return "frozen SND_Spatialize reference not recognised"
         spat = build(cc, td, "spat", head + SPAT_STUBS + s["math"]
-                     + function_body(s["dma"], "SND_SpatializeSurround")
+                     + function_body(s["dma"], "S_Listener")
                      + function_body(s["dma"], "SND_Spatialize") + spat_ref + SPAT_MAIN)
-        proc = build(cc, td, "proc", head + PROC_STUBS + function_body(s["dma"], "S_ParseMixSpeed")
+        proc = build(cc, td, "proc", head + PROC_STUBS + function_body(s["dma"], "S_Switch")
                      + function_body(s["dma"], "S_ProcessCmdline") + PROC_MAIN)
         sdl = build(cc, td, "sdl", head + SDL_STUBS + function_body(s["sdl"], "S_SDL_Init") + SDL_MAIN)
         raw = build(cc, td, "raw", head + RAW_STUBS
@@ -1170,17 +771,7 @@ def check(cc, s, ref_mix, ref_spat, td):
     except (ValueError, RuntimeError) as e:
         return str(e)
 
-    for cfg in IDENTITY_CONFIGS:
-        for seed in SEEDS:
-            rl, out_l = run(live, *cfg, seed)
-            rr, out_r = run(ref, *cfg, seed)
-            if rl or rr:
-                return "identity run crashed: %s seed %d (live rc %d, ref rc %d)" % (cfg, seed, rl, rr)
-            if out_l != out_r:
-                diff = next(((a, b) for a, b in zip(out_l.splitlines(), out_r.splitlines()) if a != b), ("?", "?"))
-                return ("%d ch %d-bit%s seed %d: live output differs from pre-#22\n  live: %s\n  ref:  %s"
-                        % (cfg[0], cfg[1], " S8" if cfg[2] else "", seed, diff[0], diff[1]))
-    for exe in (mc, spat, proc, sdl, raw):
+    for exe in (spat, proc, sdl, raw):
         rc, out = run(exe)
         if rc or "ok" not in out.splitlines():
             return "%s (rc %d):\n%s" % (exe.name, rc, out[-3000:])
@@ -1189,43 +780,6 @@ def check(cc, s, ref_mix, ref_spat, td):
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
-    ("5.1: centre and LFE swapped", "pan",
-     '{ 6, "5.1 surround", 3, 5, { 4, 0, 2, 1, 5 },', '{ 6, "5.1 surround", 2, 5, { 4, 0, 3, 1, 5 },', 1),
-    ("7.1: back and side speakers swapped", "pan",
-     "{ -30.f, 30.f, 0.f, 0.f, -150.f, 150.f, -90.f, 90.f }", "{ -30.f, 30.f, 0.f, 0.f, -90.f, 90.f, -150.f, 150.f }", 1),
-    ("quad: front and back swapped", "pan",
-     "{ -45.f, 45.f, -135.f, 135.f }", "{ -135.f, 135.f, -45.f, 45.f }", 1),
-    ("left and right swapped", "dma",
-     "SND_LayoutFor (channels), DotProduct(listener_right,", "SND_LayoutFor (channels), -DotProduct(listener_right,", 1),
-    ("the transfer drops the last channel", "pan",
-     "\t\tfor (k = 0; k < channels; k++)\n", "\t\tfor (k = 0; k < channels - 1; k++)\n", 1),
-    ("the transfer skips the clamp", "pan",
-     "val = SND_ClampSample16 (val >> 8);", "val = val >> 8;", 1),
-    ("stereo given the surround panner's constant-power law", "dma",
-     "\t\trscale = 1.0 + dot;\n\t\tlscale = 1.0 - dot;\n", "\t\trscale = sqrt (1.0 + dot);\n\t\tlscale = sqrt (1.0 - dot);\n", 1),
-    ("stereo paints channels only the extra slots hear", "mix",
-     "&& !SND_AnyNonzero (ch->extravol, nextra))", "&& !SND_AnyNonzero (ch->extravol, SND_EXTRA_CHANNELS))", 1),
-    ("the LFE gets a positional gain", "pan",
-     "\t\tvols[i] = (v < 0) ? 0 : v;\n", "\t\tvols[i] = (v < 0) ? 0 : v;\n\t\tif (i == 3 && l->lfe == 3)\n\t\t\tvols[i] = vols[2];\n", 1),
-    ("constant power lost (linear pan)", "pan",
-     "gains[s0] = (float) cos (t);\n\t\t\tgains[s1] = (float) sin (t);",
-     "gains[s0] = (float) (1 - t / (3.14159265358979323846 / 2));\n\t\t\tgains[s1] = (float) (t / (3.14159265358979323846 / 2));", 1),
-    ("the extra slots are never cleared (music and old mixes leak to the rear)", "mix",
-     "\t\tif (nextra)\n\t\t\tmemset (paintextra, 0, (end - paintedtime) * sizeof(paintextra[0]));\n", "", 1),
-    ("the extra slots skip the underwater filter", "mix",
-     "\t\tif (nextra)\n\t\t\tS_UnderwaterFilterExtra (end - paintedtime, nextra);\n", "", 1),
-    ("the 16-bit extra painter ignores the volume cvar", "mix",
-     "vol = (ch->extravol[k] * snd_vol) >> 8;", "vol = ch->extravol[k];", 1),
-    ("the extras painted after the front pair advanced ch->pos", "mix",
-     "\t\t\t\t\tif (nextra)\t/* before the front pair, which advances ch->pos */\n\t\t\t\t\t\tSND_PaintExtra (ch, sc, count, nextra);\n\t\t\t\t\tif (sc->width == 1)\n\t\t\t\t\t\tSND_PaintChannelFrom8(ch, sc, count);\n\t\t\t\t\telse\n\t\t\t\t\t\tSND_PaintChannelFrom16(ch, sc, count);\n",
-     "\t\t\t\t\tif (sc->width == 1)\n\t\t\t\t\t\tSND_PaintChannelFrom8(ch, sc, count);\n\t\t\t\t\telse\n\t\t\t\t\t\tSND_PaintChannelFrom16(ch, sc, count);\n\t\t\t\t\tif (nextra)\n\t\t\t\t\t\tSND_PaintExtra (ch, sc, count, nextra);\n", 1),
-    ("the view entity keeps stale extra volumes", "dma",
-     "\t\tmemset (ch->extravol, 0, sizeof(ch->extravol));\n\t\treturn;\n", "\t\treturn;\n", 1),
-    ("SDL never falls back", "pan",
-     "\tif (requested <= 2 || device_channels <= 0 || device_channels >= requested)\n",
-     "\tif (requested <= 2 || device_channels <= 0 || 1)\n", 1),
-    ("SDL falls back to stereo even for a 6-channel device asked for 8", "pan",
-     "\tfor (n = device_channels; n > 2; n--)\n", "\tfor (n = 2; n > 2; n--)\n", 1),
     ("SDL ring not whole frames", "sdl",
      "\tif (obtained_channels > 2)\n\t\ttmp *= obtained_channels;\n", "", 1),
     ("SDL mixes the device's count when the stream could not be switched to it", "sdl",
@@ -1235,26 +789,17 @@ MUTANTS = [
      "\tstream->info.channels = q_min (shm->channels, 2);\n", "\tstream->info.channels = shm->channels;\n", 1),
     ("snd_timidity.c asks TiMidity for shm->channels again (MIDI silent)", "tim",
      "\toptions.channels = q_min (shm->channels, 2);\n", "\toptions.channels = shm->channels;\n", 1),
-    ("S_RawSamples writes nothing for a stream it does not know", "dma",
-     "\t\t\ts_rawsamples [dst].left = 0;\n\t\t\ts_rawsamples [dst].right = 0;\n\t\t}\n\t}\n}",
-     "\t\t\ts_rawsamples [dst].left = 0;\n\t\t\ts_rawsamples [dst].right = 0;\n\t\t\ts_rawend--;\n\t\t}\n\t}\n}", 1),
     ("SDL trusts the re-query after switching the stream", "sdl",
      "\t\t\t\tif (SDL_SetAudioStreamFormat (audio_stream, &want, NULL))\n\t\t\t\t{\t/* the stream now takes `use`, whatever a re-query says */\n",
      "\t\t\t\tif (SDL_SetAudioStreamFormat (audio_stream, &want, NULL))\n\t\t\t\t{\n\t\t\t\t\tif (SDL_GetAudioStreamFormat (audio_stream, &spec, NULL)) use = spec.channels; else use = obtained_channels;\n", 1),
-    ("-sndchannels takes any number", "dma",
-     "\t\tif (SND_ValidChannelRequest (tmp))\n", "\t\tif (tmp > 0)\n", 1),
-    ("-sndchannels beats -sndmono", "dma",
-     "\ttmp = COM_CheckParm(\"-sndmono\");\n\tif (tmp != 0)\n\t\tdesired_channels = 1;\n", "", 1),
+    ("-sndchannels is ignored", "dma", 'S_Switch ("-sndchannels")', 'NULL', 1),
+    ("-sndchannels beats -sndmono", "dma", 'COM_CheckParm ("-sndmono")', '0', 1),
     ("ALSA takes a surround request", "alsa",
      "\t\ttmp_chan = 2;\n\t}\n\terr = hx2snd_pcm_hw_params_set_channels", "\t}\n\terr = hx2snd_pcm_hw_params_set_channels", 1),
-    ("S_Update drops the extra slots when combining", "dma",
-     "\t\t\t\tSND_MoveVolumes (combine->extravol, ch->extravol, nextra);\n", "", 1),
-    ("the mix-ahead counts samples as frames again", "dma",
-     "samps = shm->samples / shm->channels;", "samps = shm->samples >> (shm->channels - 1);", 1),
 ]
 
 CONTROLS = [
-    ("a comment in SND_PanGains", "pan", "\taz = atan2 (", "\t/* control */\n\taz = atan2 (", 1),
+    ("a comment in S_ProcessCmdline", "dma", "int warnings =", "/* control */ int warnings =", 1),
 ]
 
 
@@ -1268,14 +813,17 @@ def apply(srcs, which, old, new, count):
 
 
 def main():
+    subprocess.run(["bash", ROOT / "scripts/check-rust-snd-mix.sh"], check=True)
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
     srcs = {k: p.read_text() for k, p in FILES.items()}
-    ref_mix = REF_MIX.read_text()
     ref_spat = REF_SPAT.read_text()
     with tempfile.TemporaryDirectory() as td:
-        err = check(cc, srcs, ref_mix, ref_spat, td)
+        subprocess.run(["cargo", "build", "--release", "--offline", "--quiet",
+                        "--manifest-path", ROOT / "engine/rust/Cargo.toml",
+                        "--target-dir", td, "--features", "snd_playback"], check=True)
+        err = check(cc, srcs, ref_spat, td)
         if err:
             sys.exit("FAIL: multichannel output (#22):\n" + err)
         blind = []
@@ -1284,7 +832,7 @@ def main():
                 m = apply(srcs, which, old, new, count)
             except ValueError as e:
                 sys.exit("FAIL: %s: %s" % (name, e))
-            why = check(cc, m, ref_mix, ref_spat, td)
+            why = check(cc, m, ref_spat, td)
             if why is None:
                 blind.append(name)
             elif "-v" in sys.argv[1:]:
@@ -1296,7 +844,7 @@ def main():
                 m = apply(srcs, which, old, new, count)
             except ValueError as e:
                 sys.exit("FAIL: control %s: %s" % (name, e))
-            err = check(cc, m, ref_mix, ref_spat, td)
+            err = check(cc, m, ref_spat, td)
             if err:
                 sys.exit("FAIL: control %s fails:\n%s" % (name, err))
     print("PASS -sndchannels 4/6/8 with stereo unchanged (#22): %d mutants caught, %d controls pass"
