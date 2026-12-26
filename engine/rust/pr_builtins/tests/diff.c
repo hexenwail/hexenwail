@@ -311,6 +311,71 @@ static void message_cases(void)
 #endif
 }
 
+#ifdef H2W
+int host_string_count = 513;
+const char *Host_GetString(int i) { printf("lookup:%d\n", i); return "obituary"; }
+client_t *host_client;
+void Cbuf_AddText(const char *text) { printf("command:%s\n", text); }
+
+static void print_records(const char *scenario)
+{
+	byte data[8][64] = {{0}};
+	sizebuf_t *dest[] = { &svs.clients[0].netchan.message, &svs.clients[1].netchan.message,
+		&svs.clients[2].netchan.message, &svs.clients[3].netchan.message,
+		&sv.reliable_datagram, &sv.signon, &sv.multicast, &sv.datagram };
+	int msg_entity = self;
+	sv_globals.msg_entity = &msg_entity;
+	for (int i = 0; i < 8; i++) {
+		*dest[i] = (sizebuf_t){ .data = data[i], .maxsize = sizeof(data[i]) };
+	}
+	svs.clients[0].state = cs_spawned;
+	svs.clients[1].state = cs_connected;
+	svs.clients[2].state = cs_spawned;
+	svs.clients[2].messagelevel = 3;
+	strcpy(svs.clients[1].name, "player two");
+	G_FLOAT(OFS_PARM0) = MSG_BROADCAST;
+	G_FLOAT(OFS_PARM1) = 2;
+	G_INT(OFS_PARM2) = 0;
+	if (!strcmp(scenario, "name-index")) PF_name_print();
+	if (!strcmp(scenario, "string-index")) { G_FLOAT(OFS_PARM2) = 514; PF_print_indexed(); }
+	if (!strcmp(scenario, "bad-dest")) {
+		G_FLOAT(OFS_PARM0) = MSG_ONE; msg_entity = 0;
+		G_FLOAT(OFS_PARM2) = 1; PF_print_indexed();
+	}
+	if (!strcmp(scenario, "late-print")) {
+		sv.state = ss_active; G_FLOAT(OFS_PARM0) = MSG_INIT;
+		G_INT(OFS_PARM2) = self; PF_name_print();
+	}
+	/* Suppression precedes even index validation. */
+	spartanPrint.integer = 1; G_FLOAT(OFS_PARM1) = 0;
+	PF_name_print(); PF_print_indexed();
+	spartanPrint.integer = 0;
+	for (int to = MSG_BROADCAST; to <= MSG_MULTICAST; to++) {
+		G_FLOAT(OFS_PARM0) = to; G_FLOAT(OFS_PARM1) = 2;
+		G_INT(OFS_PARM2) = 2 * self; PF_name_print();
+		G_FLOAT(OFS_PARM2) = 513; PF_print_indexed();
+		if (!to) {
+			CHECK(dest[0]->cursize == 7 && data[0][2] == 1 && data[0][6] == 2);
+			CHECK(data[1][0] == svc_print && !strcmp((char *)data[1]+2, "player two"));
+			CHECK(!dest[2]->cursize && !dest[3]->cursize);
+		}
+	}
+	pr_argc = 1; G_INT(OFS_PARM0) = 1; PF_bcenterprint2();
+	G_INT(OFS_PARM0) = self; G_INT(OFS_PARM1) = 2; pr_argc = 2;
+	PF_centerprint(); PF_stuffcmd(); CHECK(!host_client);
+	for (int i = 0; i < 8; i++) { DUMP(dest[i]->cursize); DUMP(data[i]); }
+	/* Test each overflow cut, including the two-byte index field. */
+	for (int left = 0; left <= 4; left++) {
+		sv.reliable_datagram.allowoverflow = true;
+		sv.reliable_datagram.overflowed = false;
+		sv.reliable_datagram.cursize = sizeof(data[4]) - left;
+		G_FLOAT(OFS_PARM0) = MSG_ALL; G_FLOAT(OFS_PARM1) = 255; G_FLOAT(OFS_PARM2) = 513;
+		PF_print_indexed();
+		DUMP(sv.reliable_datagram.overflowed); DUMP(sv.reliable_datagram.cursize); DUMP(data[4]);
+	}
+}
+#endif
+
 int main(int argc, char **argv)
 {
 	int i;
@@ -327,6 +392,14 @@ int main(int argc, char **argv)
 	sv_globals.self = &self;
 	sv_globals.v_forward = &forward;
 	G_INT(OFS_PARM0) = self;
+#ifdef H2W
+	if (!strcmp(argv[1], "prints") || !strcmp(argv[1], "name-index") ||
+	    !strcmp(argv[1], "string-index") || !strcmp(argv[1], "bad-dest") ||
+	    !strcmp(argv[1], "late-print")) {
+		print_records(argv[1]);
+		return 0;
+	}
+#endif
 	if (!strcmp(argv[1], "bounds")) { G_FLOAT(OFS_PARM1+2) = 1; PF_setsize(); }
 	else if (!strcmp(argv[1], "bad-string")) {
 		entities[2].ed.v.classname = 222;
@@ -341,6 +414,11 @@ int main(int argc, char **argv)
 	} else if (!strcmp(argv[1], "channel")) { G_FLOAT(OFS_PARM1) = 8; PF_StopSound(); }
 	else if (!strcmp(argv[1], "success")) {
 		math_cases(); entity_cases(); message_cases();
+#ifndef H2W
+		byte flash[8] = {0};
+		sv.reliable_datagram = (sizebuf_t){ .data = flash, .maxsize = sizeof(flash) };
+		PF_doWhiteFlash(); DUMP(sv.reliable_datagram.cursize); DUMP(flash);
+#endif
 		return 0;
 	}
 	return 1;

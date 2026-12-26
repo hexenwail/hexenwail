@@ -53,7 +53,11 @@ const char *VM_CvarName (const char *, int);
 int VM_ClientIndex (int, int);
 float VM_Protocol (int, int, int);
 int VM_SuppressPrint (int, int, int);
-int VM_PrintRecipient (int, int, int, int);
+void VM_PrintRecord (sizebuf_t *, int, int, const char *);
+void VM_BroadcastPrint (sizebuf_t *, int, int, const char *, int, int, int);
+void VM_WriteText (sizebuf_t *, int, const char *);
+void VM_WriteLightStyle (sizebuf_t *, int, const char *);
+void VM_WriteAmbient (sizebuf_t *, const float *, int, int, float, float);
 size_t VM_AppendString (char *, size_t, size_t, const char *);
 int VM_PrintToken (const char **, int *);
 void VM_FormatFloat (char *, float);
@@ -1078,6 +1082,8 @@ static void PF_sprint (void)
 #ifdef H2W
 	if (!PF_SuppressPrint (level))
 		SV_ClientPrintf (client, level, "%s", s);
+#elif defined(PR_EXEC_LIVE)
+	VM_WriteText (&SV_NETMSG(client), svc_print, s);
 #else
 	MSG_WriteChar (&SV_NETMSG(client), svc_print);
 	MSG_WriteString (&SV_NETMSG(client), s);
@@ -1117,16 +1123,8 @@ static void PF_name_print (void)
 		for (i = 0, cl = svs.clients; i < SV_MAXCLIENTS; i++, cl++)
 		{
 #ifdef PR_EXEC_LIVE
-			int recipient = VM_PrintRecipient (style, cl->messagelevel, cl->state, cs_spawned);
-			if (!recipient)
-				continue;
-			if (recipient == 1)
-			{
-				MSG_WriteByte (&SV_NETMSG(cl), svc_print);
-				MSG_WriteByte (&SV_NETMSG(cl), style);
-				MSG_WriteString (&SV_NETMSG(cl), svs.clients[idx - 1].name);
-				continue;
-			}
+			VM_BroadcastPrint (&SV_NETMSG(cl), style, idx, svs.clients[idx - 1].name,
+					   cl->messagelevel, cl->state, cs_spawned);
 #else
 			if (style < cl->messagelevel)
 				continue;
@@ -1140,18 +1138,22 @@ static void PF_name_print (void)
 				}
 				continue;
 			}
-#endif
 			MSG_WriteByte (&SV_NETMSG(cl), svc_name_print);
 			MSG_WriteByte (&SV_NETMSG(cl), style);
 			//knows the name, send the index.
 			MSG_WriteByte (&SV_NETMSG(cl), idx - 1);
+#endif
 		}
 		return;
 	}
 
+#ifdef PR_EXEC_LIVE
+	VM_PrintRecord (WriteDest(), style, idx, svs.clients[idx - 1].name);
+#else
 	MSG_WriteByte (WriteDest(), svc_name_print);
 	MSG_WriteByte (WriteDest(), style);
 	MSG_WriteByte (WriteDest(), idx - 1);//heh, don't need a short here.
+#endif
 }
 
 
@@ -1190,24 +1192,28 @@ static void PF_print_indexed (void)
 		for (i = 0, cl = svs.clients; i < SV_MAXCLIENTS; i++, cl++)
 		{
 #ifdef PR_EXEC_LIVE
-			if (!VM_PrintRecipient (style, cl->messagelevel, cl->state, cs_spawned))
-				continue;
+			VM_BroadcastPrint (&SV_NETMSG(cl), style, idx, NULL,
+					   cl->messagelevel, cl->state, cs_spawned);
 #else
 			if (style < cl->messagelevel)
 				continue;
 			if (!cl->state)
 				continue;
-#endif
 			MSG_WriteByte (&SV_NETMSG(cl), svc_indexed_print);
 			MSG_WriteByte (&SV_NETMSG(cl), style);
 			MSG_WriteShort (&SV_NETMSG(cl), idx);
+#endif
 		}
 		return;
 	}
 
+#ifdef PR_EXEC_LIVE
+	VM_PrintRecord (WriteDest(), style, idx, NULL);
+#else
 	MSG_WriteByte (WriteDest(), svc_indexed_print);
 	MSG_WriteByte (WriteDest(), style);
 	MSG_WriteShort (WriteDest(), idx);
+#endif
 }
 #endif /* H2W */
 
@@ -1233,8 +1239,12 @@ static void PF_centerprint (void)
 	if (sv_enttrace_on)
 		SV_EntTraceCenterprint (PROG_TO_EDICT (*sv_globals.self), s);
 #endif
+#ifdef PR_EXEC_LIVE
+	VM_WriteText (&SV_NETMSG(client), svc_centerprint, s);
+#else
 	MSG_WriteChar (&SV_NETMSG(client),svc_centerprint);
 	MSG_WriteString (&SV_NETMSG(client), s);
+#endif
 }
 
 #if defined(H2W)
@@ -1259,8 +1269,12 @@ static void PF_bcenterprint2 (void)
 	{
 		if (!cl->state)
 			continue;
+#ifdef PR_EXEC_LIVE
+		VM_WriteText (&SV_NETMSG(cl), svc_centerprint, s);
+#else
 		MSG_WriteByte (&SV_NETMSG(cl), svc_centerprint);
 		MSG_WriteString (&SV_NETMSG(cl), s);
+#endif
 	}
 }
 #endif /* H2W */
@@ -1701,7 +1715,7 @@ static void PF_ambientsound (void)
 	const char	*samp, **check;
 	float		*pos;
 	float		vol, attenuation;
-	int		i, soundnum;
+	int		soundnum;
 	const int	limit = PR_MaxSounds ();
 
 	pos = G_VECTOR (OFS_PARM0);
@@ -1734,6 +1748,10 @@ static void PF_ambientsound (void)
 	 * rounded up.  uhexen2-z5wt. */
 	SV_ReserveSignonSpace (16);
 	#endif
+#ifdef PR_EXEC_LIVE
+	VM_WriteAmbient (&sv.signon, pos, soundnum, PR_ByteAmbientSound (), vol, attenuation);
+#else
+	int i;
 	MSG_WriteByte (&sv.signon,svc_spawnstaticsound);
 	for (i = 0; i < 3; i++)
 		MSG_WriteCoord(&sv.signon, pos[i]);
@@ -1743,10 +1761,6 @@ static void PF_ambientsound (void)
 	else
 		MSG_WriteShort(&sv.signon, soundnum);
 
-#ifdef PR_EXEC_LIVE
-	MSG_WriteByte (&sv.signon, VM_SoundVolume (vol));
-	MSG_WriteByte (&sv.signon, VM_SoundAttenuation (attenuation));
-#else
 	MSG_WriteByte (&sv.signon, vol*255);
 	MSG_WriteByte (&sv.signon, attenuation*64);
 #endif
@@ -2516,8 +2530,7 @@ static void PF_Command (int local)
 #ifndef H2W
 	Host_ClientCommands ("%s", str);
 #else
-	MSG_WriteByte (&SV_NETMSG(host_client), svc_stufftext);
-	MSG_WriteString (&SV_NETMSG(host_client), str);
+	VM_WriteText (&SV_NETMSG(host_client), svc_stufftext, str);
 #endif
 	host_client = old;
 }
@@ -3439,9 +3452,13 @@ static void PR_SendLightStyle (int style, const char *val)
 	{
 		if (!PR_ReceivesLightStyle (client))
 			continue;
+#ifdef PR_EXEC_LIVE
+		VM_WriteLightStyle (&SV_NETMSG(client), style, val);
+#else
 		MSG_WriteChar (&SV_NETMSG(client), svc_lightstyle);
 		MSG_WriteChar (&SV_NETMSG(client), style);
 		MSG_WriteString (&SV_NETMSG(client), val);
+#endif
 	}
 }
 
@@ -4233,6 +4250,7 @@ static void PF_makestatic (void)
 	SV_ReserveSignonSpace (H2_JSProtocol19 (sv_protocol) ? 27 : 24);
 	#endif
 	#endif
+	/* The opcode must precede the model lookup even if that callback aborts. */
 	MSG_WriteByte (&sv.signon,svc_spawnstatic);
 
 #if defined(H2W) && defined(VM_CALLBACKS)
@@ -4708,8 +4726,14 @@ static void PF_plaque_draw (void)
 					__thisfunc__, idx, host_string_count);
 	}
 
+#if defined(PR_EXEC_LIVE) && defined(H2W)
+	extern void VM_WritePlaque (sizebuf_t *, int);
+	VM_WritePlaque (WriteDest(), idx);
+#else
+	/* H2 reserves signon space independently for both QC writes. */
 	MSG_WriteByte (WriteDest(), svc_plaque);
 	MSG_WriteShort (WriteDest(), idx);
+#endif
 }
 
 #ifdef PR_EXEC_LIVE
@@ -5351,15 +5375,7 @@ static void PF_updateeffect (void)
 }
 #endif /* H2W */
 #else /* PR_EXEC_LIVE */
-extern int VM_EffectPrecache (const char *name, const char *const *names, int first, int count);
-extern int VM_EffectSlot (float raw, int count, void *slots, size_t stride, size_t kind,
-			 const float *expected, int end);
-#ifdef H2W
-_Static_assert (CLASS_DEMON == 5 && CLASS_PALADIN == 1, "VM_HWClass");
-extern float VM_HWClass (float requested, int siege_mode, int siege_fields);
-extern int VM_ClassByte (int playerclass, float level);
-extern int VM_SiegeLimit (float limit);
-#endif
+#include "pr_effects.h"
 
 static void PF_setclass (void)
 {
@@ -5391,9 +5407,7 @@ static void PF_setclass (void)
 	/* Only SV_ExtractFromUserinfo owns the deduplicated name (#679). */
 	Info_SetValueForKey (client->userinfo, "playerclass", temp, MAX_INFO_STRING);
 	client->sendinfo = true;
-	MSG_WriteByte (&sv.reliable_datagram, svc_updatepclass);
-	MSG_WriteByte (&sv.reliable_datagram, slot);
-	MSG_WriteByte (&sv.reliable_datagram, VM_ClassByte (client->playerclass, e->v.level));
+	VM_WriteClass (&sv.reliable_datagram, slot, client->playerclass, e->v.level);
 	host_client = old;
 #endif
 }
@@ -5415,24 +5429,14 @@ static void PF_setsiegeteam (void)
 	host_client = &svs.clients[slot];
 	G_EDICT(OFS_PARM0)->v.siege_team = G_FLOAT(OFS_PARM1);
 	host_client->siege_team = G_FLOAT(OFS_PARM1);
-	MSG_WriteByte (&sv.reliable_datagram, svc_updatesiegeteam);
-	MSG_WriteByte (&sv.reliable_datagram, slot);
-	MSG_WriteByte (&sv.reliable_datagram, host_client->siege_team);
+	VM_WriteSiegeTeam (&sv.reliable_datagram, slot, host_client->siege_team);
 	host_client = old;
 }
 
 static void PF_updateSiegeInfo (void)
 {
-	int i;
-	for (i = 0; i < SV_MAXCLIENTS; ++i)
-	{
-		client_t *client = &svs.clients[i];
-		if (client->state < cs_connected)
-			continue;
-		MSG_WriteByte (&SV_NETMSG(client), svc_updatesiegeinfo);
-		MSG_WriteByte (&SV_NETMSG(client), VM_SiegeLimit (timelimit.value));
-		MSG_WriteByte (&SV_NETMSG(client), VM_SiegeLimit (fraglimit.value));
-	}
+	VM_UpdateSiegeInfo (svs.clients, SV_MAXCLIENTS, sizeof(client_t), offsetof(client_t, state),
+			    cs_connected, offsetof(client_t, netchan.message), timelimit.value, fraglimit.value);
 }
 #endif
 
@@ -5452,62 +5456,33 @@ static void PF_endeffect (void)
 #endif
 	if (idx < 0)
 		return;
-	MSG_WriteByte (msg, svc_end_effect);
-	MSG_WriteByte (msg, idx);
+	VM_EndEffect (msg, svc_end_effect, idx);
 #ifdef H2W
 	SV_Multicast (vec3_origin, MULTICAST_ALL_R);
 #endif
 }
 
 #ifdef H2W
-extern void VM_TurnEffect (float *origin, float *velocity, const float *pos, const float *dir);
-
-static void PF_EffectCoords (const float *v)
-{
-	MSG_WriteCoord (&sv.multicast, v[0]);
-	MSG_WriteCoord (&sv.multicast, v[1]);
-	MSG_WriteCoord (&sv.multicast, v[2]);
-}
-
 static void PF_turneffect (void)
 {
 	int idx = PF_EffectSlot (G_FLOAT(OFS_PARM0), NULL, false);
 	if (idx < 0)
 		return;
-	VM_TurnEffect (sv.Effects[idx].ef.Missile.origin, sv.Effects[idx].ef.Missile.velocity,
-		       G_VECTOR(OFS_PARM1), G_VECTOR(OFS_PARM2));
-	MSG_WriteByte (&sv.multicast, svc_turn_effect);
-	MSG_WriteByte (&sv.multicast, idx);
-	MSG_WriteFloat (&sv.multicast, sv.time);
-	PF_EffectCoords (G_VECTOR(OFS_PARM1));
-	PF_EffectCoords (G_VECTOR(OFS_PARM2));
+	VM_TurnEffect (&sv.multicast, idx, sv.time, sv.Effects[idx].ef.Missile.origin,
+		       sv.Effects[idx].ef.Missile.velocity, G_VECTOR(OFS_PARM1), G_VECTOR(OFS_PARM2));
 	SV_MulticastSpecific (sv.Effects[idx].client_list, true);
 }
 
-typedef struct {
-	size_t owner, material, state, active, turned, vel, origin, missile_angle, missile_origin;
-} pr_effect_fields_t;
-
-typedef union {
-	int octet;
-	float scalar;
-	const float *position;
-} pr_effect_value_t;
-
-enum { EF_DONE, EF_BYTE, EF_ENTITY, EF_ANGLE, EF_COORD, EF_POSITION };
-extern int VM_EffectWrite (const pr_effect_fields_t *fields, void *slot, int kind,
-			   const float *parm2, int step, pr_effect_value_t *out);
-
 _Static_assert (CE_SCARABCHAIN == 49 && CE_HWSHEEPINATOR == 44 &&
-		CE_HWXBOWSHOOT == 52 && CE_HWDRILLA == 54, "VM_EffectWrite types");
+		CE_HWXBOWSHOOT == 52 && CE_HWDRILLA == 54, "VM_UpdateEffect types");
 _Static_assert (OFS_PARM3 == OFS_PARM2 + 3 && OFS_PARM4 == OFS_PARM2 + 6 &&
-		OFS_PARM5 == OFS_PARM2 + 9, "VM_EffectWrite vectors");
+		OFS_PARM5 == OFS_PARM2 + 9, "VM_UpdateEffect vectors");
 /* Command bits 4..6 select a vector in the effect's storage, including
  * unused codes beyond the stock five bolts. */
 #define EF_FIELD(member) offsetof(struct EffectT, ef.member)
 _Static_assert (EF_FIELD(Xbow.vel) + 8 * sizeof(vec3_t) <= sizeof(struct EffectT) &&
 		EF_FIELD(Xbow.origin) + 8 * sizeof(vec3_t) <= sizeof(struct EffectT),
-		"VM_EffectWrite bolt offsets");
+		"VM_UpdateEffect bolt offsets");
 static const pr_effect_fields_t pr_effect_fields = {
 	EF_FIELD(Chain.owner), EF_FIELD(Chain.material), EF_FIELD(Chain.state),
 	EF_FIELD(Xbow.activebolts), EF_FIELD(Xbow.turnedbolts), EF_FIELD(Xbow.vel),
@@ -5518,29 +5493,11 @@ static const pr_effect_fields_t pr_effect_fields = {
 static void PF_updateeffect (void)
 {
 	int idx = PF_EffectSlot (G_FLOAT(OFS_PARM0), G_VECTOR(OFS_PARM1), false);
-	int type, step, op;
-	pr_effect_value_t value;
 	if (idx < 0)
 		return;
-	type = sv.Effects[idx].type;
-	MSG_WriteByte (&sv.multicast, svc_update_effect);
-	MSG_WriteByte (&sv.multicast, idx);
-	MSG_WriteByte (&sv.multicast, type);
-	for (step = 0; ; step++)
-	{
-		op = VM_EffectWrite (&pr_effect_fields, &sv.Effects[idx], type,
-				     G_VECTOR(OFS_PARM2), step, &value);
-		if (op == EF_DONE)
-			break;
-		switch (op)
-		{
-		case EF_BYTE: MSG_WriteByte (&sv.multicast, value.octet); break;
-		case EF_ENTITY: MSG_WriteShort (&sv.multicast, G_EDICTNUM(OFS_PARM2)); break;
-		case EF_ANGLE: MSG_WriteAngle (&sv.multicast, value.scalar); break;
-		case EF_COORD: MSG_WriteCoord (&sv.multicast, value.scalar); break;
-		case EF_POSITION: PF_EffectCoords (value.position); break;
-		}
-	}
+	if (VM_UpdateEffect (&sv.multicast, idx, &pr_effect_fields, &sv.Effects[idx],
+			     sv.Effects[idx].type, G_VECTOR(OFS_PARM2)))
+		VM_EffectEntity (&sv.multicast, G_EDICTNUM(OFS_PARM2));
 	SV_MulticastSpecific (sv.Effects[idx].client_list, true);
 }
 #endif /* H2W */
@@ -5821,8 +5778,12 @@ static void PF_updateInfoPlaque (void)
 static void PF_doWhiteFlash(void)
 {
 	/* buddha.hc::buddha_die() */
+#ifdef PR_EXEC_LIVE
+	VM_WriteText (&sv.reliable_datagram, svc_stufftext, "wf\n");
+#else
 	MSG_WriteByte (&sv.reliable_datagram, svc_stufftext);
 	MSG_WriteString (&sv.reliable_datagram, "wf\n");
+#endif
 }
 
 #else  /* H2W: */
@@ -6181,8 +6142,13 @@ static void PF_localsound (void)
 	client = &svs.clients[entnum - 1];
 	if (!client->active)
 		return;
+	const char *command = va("play \"%s\"\n", name);
+#ifdef PR_EXEC_LIVE
+	VM_WriteText (&SV_NETMSG(client), svc_stufftext, command);
+#else
 	MSG_WriteByte (&SV_NETMSG(client), svc_stufftext);
-	MSG_WriteString (&SV_NETMSG(client), va("play \"%s\"\n", name));
+	MSG_WriteString (&SV_NETMSG(client), command);
+#endif
 }
 
 /* What a Quake image's builtin #0 functions are bound to by name, and its

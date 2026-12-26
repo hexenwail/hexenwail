@@ -226,6 +226,12 @@ pub extern "C" fn VM_NetInt(x: f32) -> c_int {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn VM_WritePlaque(buf: *mut SizeBufC, index: c_int) {
+    MSG_WriteByte(buf, 51); // HW svc_plaque
+    MSG_WriteShort(buf, index);
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn VM_Plaque(value: f32, count: c_int, index: *mut c_int) -> c_int {
     *index = cvt_c(value);
     // Zero clears the plaque.

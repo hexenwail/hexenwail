@@ -20,11 +20,13 @@ for host in listen h2ded hwsv; do
             -Wall -Werror "${flags[@]}" "${live[@]}" -Iengine/h2shared -Iengine/rust -Icommon \
             engine/rust/pr_builtins/tests/diff.c "$work/target/release/libengine_rs.a" \
             -Wl,--gc-sections -lm -o "$work/$lane"
-        for scenario in success bounds bad-string full empty late channel; do
+        scenarios=(success bounds bad-string full empty late channel)
+        if [[ $host == hwsv ]]; then scenarios+=(prints name-index string-index bad-dest late-print); fi
+        for scenario in "${scenarios[@]}"; do
             rc=0
             "$work/$lane" "$scenario" > "$work/$lane.$scenario" || rc=$?
             case $scenario in
-                success) want=0 ;;
+                success|prints) want=0 ;;
                 bad-string|channel) want=78 ;;
                 *) want=77 ;;
             esac

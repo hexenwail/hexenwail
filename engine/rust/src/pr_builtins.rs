@@ -9,6 +9,8 @@
 //! printer or an aborting string lookup while a Rust frame is live.
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
+use crate::msg_io::{MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteShort, MSG_WriteString};
+use crate::sizebuf::SizeBufC;
 use core::{array, ffi::c_char, ptr};
 
 type Vec3 = [f32; 3];
@@ -383,9 +385,60 @@ pub extern "C" fn VM_SuppressPrint(spartan: i32, level: i32, high: i32) -> i32 {
     (spartan != 0 && level < high) as i32
 }
 
+// The HW server broadcasts literal names to connected clients that have not
+// received the player table yet. Indexed strings use a one-based short even
+// for these clients; the player table instead uses a zero-based byte.
 #[no_mangle]
-pub extern "C" fn VM_PrintRecipient(style: i32, level: i32, state: i32, spawned: i32) -> i32 {
-    if style < level || state == 0 { 0 } else if state == spawned { 2 } else { 1 }
+pub unsafe extern "C" fn VM_PrintRecord(buf: *mut SizeBufC, style: i32, index: i32, name: Text) {
+    if name.is_null() {
+        MSG_WriteByte(buf, 68); // svc_indexed_print
+        MSG_WriteByte(buf, style);
+        MSG_WriteShort(buf, index);
+    } else {
+        MSG_WriteByte(buf, 70); // svc_name_print
+        MSG_WriteByte(buf, style);
+        MSG_WriteByte(buf, index - 1);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn VM_BroadcastPrint(
+    buf: *mut SizeBufC, style: i32, index: i32, name: Text, level: i32, state: i32, spawned: i32,
+) {
+    if style < level || state == 0 { return; }
+    if state != spawned && !name.is_null() {
+        MSG_WriteByte(buf, 8); // svc_print
+        MSG_WriteByte(buf, style);
+        MSG_WriteString(buf, name);
+    } else {
+        VM_PrintRecord(buf, style, index, name);
+    }
+}
+
+// Use individual MSG writes, not a single reservation: an overflow resets
+// only at the field that crosses the limit, preserving the original suffix.
+#[no_mangle]
+pub unsafe extern "C" fn VM_WriteText(buf: *mut SizeBufC, opcode: i32, text: Text) {
+    MSG_WriteByte(buf, opcode);
+    MSG_WriteString(buf, text);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn VM_WriteLightStyle(buf: *mut SizeBufC, style: i32, text: Text) {
+    MSG_WriteChar(buf, 12); // svc_lightstyle
+    MSG_WriteChar(buf, style);
+    MSG_WriteString(buf, text);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn VM_WriteAmbient(
+    buf: *mut SizeBufC, position: *const Vec3, sound: i32, narrow: i32, volume: f32, attenuation: f32,
+) {
+    MSG_WriteByte(buf, 29); // svc_spawnstaticsound
+    for xyz in *position { MSG_WriteCoord(buf, xyz); }
+    if narrow != 0 { MSG_WriteByte(buf, sound); } else { MSG_WriteShort(buf, sound); }
+    MSG_WriteByte(buf, VM_SoundVolume(volume));
+    MSG_WriteByte(buf, VM_SoundAttenuation(attenuation));
 }
 
 // Append only the current argument: a truncated output must not look up a

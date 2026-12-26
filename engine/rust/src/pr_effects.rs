@@ -4,10 +4,12 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
-//! Class, effect and inventory builtins. C owns entity/string resolution,
-//! diagnostics and message writes, including failures partway through a send.
+//! Class, effect and inventory builtins. Entity resolution, userinfo updates
+//! and multicast dispatch stay in C: they can cancel the VM invocation.
 
 use crate::c_cast::cvt_c;
+use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
+use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_ulong};
 
 use crate::pr_builtins::{VM_CacheSlot, VM_Ceil};
@@ -24,13 +26,42 @@ pub extern "C" fn VM_HWClass(class: f32, siege_mode: i32, siege_fields: i32) -> 
 }
 
 #[no_mangle]
-pub extern "C" fn VM_ClassByte(class: i32, level: f32) -> i32 {
-    (class << 5) | (cvt_c(level) & 31)
+pub unsafe extern "C" fn VM_WriteClass(msg: *mut SizeBufC, slot: i32, class: i32, level: f32) {
+    MSG_WriteByte(msg, 74); // svc_updatepclass
+    MSG_WriteByte(msg, slot);
+    MSG_WriteByte(msg, (class << 5) | (cvt_c(level) & 31));
 }
 
 #[no_mangle]
-pub extern "C" fn VM_SiegeLimit(limit: f32) -> i32 {
-    cvt_c(unsafe { VM_Ceil(limit) })
+pub unsafe extern "C" fn VM_WriteSiegeTeam(msg: *mut SizeBufC, slot: i32, team: i32) {
+    MSG_WriteByte(msg, 77); // svc_updatesiegeteam
+    MSG_WriteByte(msg, slot);
+    MSG_WriteByte(msg, team);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn VM_UpdateSiegeInfo(
+    clients: *mut u8,
+    count: usize,
+    stride: usize,
+    state: usize,
+    connected: i32,
+    message: usize,
+    time: f32,
+    frags: f32,
+) {
+    let time = cvt_c(VM_Ceil(time));
+    let frags = cvt_c(VM_Ceil(frags));
+    for i in 0..count {
+        let client = clients.add(i * stride);
+        if *client.add(state).cast::<i32>() < connected {
+            continue;
+        }
+        let msg = client.add(message).cast::<SizeBufC>();
+        MSG_WriteByte(msg, 76); // svc_updatesiegeinfo
+        MSG_WriteByte(msg, time);
+        MSG_WriteByte(msg, frags);
+    }
 }
 
 /// The slot type is an int in both engines, but the union and stride differ.
@@ -62,7 +93,23 @@ pub unsafe extern "C" fn VM_EffectSlot(
 type Vec3 = [f32; 3];
 
 #[no_mangle]
+pub unsafe extern "C" fn VM_EndEffect(msg: *mut SizeBufC, opcode: i32, index: i32) {
+    // svc_end_effect has different numbers in H2 and HW.
+    MSG_WriteByte(msg, opcode);
+    MSG_WriteByte(msg, index);
+}
+
+unsafe fn coords(msg: *mut SizeBufC, v: *const Vec3) {
+    for i in 0..3 {
+        MSG_WriteCoord(msg, (*v)[i]);
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn VM_TurnEffect(
+    msg: *mut SizeBufC,
+    index: i32,
+    time: f32,
     origin: *mut Vec3,
     velocity: *mut Vec3,
     position: *const Vec3,
@@ -70,6 +117,11 @@ pub unsafe extern "C" fn VM_TurnEffect(
 ) {
     *origin = *position;
     *velocity = *direction;
+    MSG_WriteByte(msg, 62); // svc_turn_effect
+    MSG_WriteByte(msg, index);
+    MSG_WriteFloat(msg, time);
+    coords(msg, position);
+    coords(msg, direction);
 }
 
 // HexenWorld's struct EffectT offsets, from pr_cmds.c. In particular, the
@@ -87,99 +139,84 @@ pub struct EffectFields {
     missile_origin: usize,
 }
 
-#[repr(C)]
-pub union EffectValue {
-    byte: i32,
-    scalar: f32,
-    position: *const Vec3,
-}
-
-const DONE: i32 = 0;
-const BYTE: i32 = 1;
-const ENTITY: i32 = 2;
-const ANGLE: i32 = 3;
-const COORD: i32 = 4;
-const POSITION: i32 = 5;
-
 const SCARAB: i32 = 49;
 const SHEEP: i32 = 44;
 const XBOW: i32 = 52;
 const DRILLA: i32 = 54;
 
-/// One payload write at a time so a failed entity lookup or message overflow
-/// observes exactly the mutations which preceded it. The three-byte header is
-/// unconditional, even for an effect with no payload.
+/// Keep the individual message writes interleaved with state changes: a
+/// sizebuf can overflow at any field. Even unrecognised effects send a header.
 #[no_mangle]
-pub unsafe extern "C" fn VM_EffectWrite(
+pub unsafe extern "C" fn VM_UpdateEffect(
+    msg: *mut SizeBufC,
+    index: i32,
     f: &EffectFields,
     slot: *mut u8,
     kind: i32,
     parm2: *const Vec3,
-    step: i32,
-    out: *mut EffectValue,
 ) -> i32 {
+    MSG_WriteByte(msg, 63); // svc_update_effect
+    MSG_WriteByte(msg, index);
+    MSG_WriteByte(msg, kind);
+
     let word = |n: usize| (*parm2.add(n))[0];
     let int = |offset| slot.add(offset).cast::<i32>();
     let vector = |offset| slot.add(offset).cast::<Vec3>();
     match kind {
-        SCARAB if step == 0 => {
-            // Raw edict offset, *not* the entity number sent by C.
+        SCARAB => {
+            // The state uses raw QC bits. Return to C *after* storing them:
+            // NUM_FOR_EDICT can fail, leaving the header but no entity short.
             let packed = word(0).to_bits() as i32;
             let owner = packed & 0x0fff;
             *int(f.owner) = owner;
             *int(f.material) = packed >> 12;
             *int(f.state) = if owner == 0 { 2 } else { 1 };
-            ENTITY
+            return 1;
         }
-        SHEEP | XBOW | DRILLA => {
+        SHEEP | XBOW => {
             let cmd = cvt_c(word(0));
-            let drill = kind == DRILLA;
+            MSG_WriteByte(msg, cmd);
             let bolt = ((cmd >> 4) & 7) as usize;
-            match step {
-                0 => {
-                    (*out).byte = cmd;
-                    BYTE
-                }
-                1 if drill && cmd == 0 => {
-                    (*out).position = parm2.add(1);
-                    POSITION
-                }
-                2 if drill && cmd == 0 => {
-                    (*out).byte = cvt_c(word(2));
-                    BYTE
-                }
-                1 if !drill && cmd & 1 != 0 => {
-                    *int(f.active) &= !(1 << bolt);
-                    (*out).scalar = word(1);
-                    COORD
-                }
-                _ if (drill && cmd == 0) || (!drill && cmd & 1 != 0) => DONE,
-                1 | 2 => {
-                    let angle = word(step as usize);
-                    if drill {
-                        (*vector(f.missile_angle))[step as usize - 1] = angle;
-                    } else if step == 1 {
-                        *vector(f.vel).add(bolt) = [angle, word(2), 0.0];
-                    }
-                    (*out).scalar = angle;
-                    ANGLE
-                }
-                3 if drill || cmd & 128 != 0 => {
-                    let origin = if drill {
-                        vector(f.missile_origin)
-                    } else {
-                        *int(f.turned) |= 1 << bolt;
-                        vector(f.origin).add(bolt)
-                    };
+            if cmd & 1 != 0 {
+                *int(f.active) &= !(1 << bolt);
+                MSG_WriteCoord(msg, word(1));
+            } else {
+                *vector(f.vel).add(bolt) = [word(1), word(2), 0.0];
+                MSG_WriteAngle(msg, word(1));
+                MSG_WriteAngle(msg, word(2));
+                if cmd & 128 != 0 {
+                    *int(f.turned) |= 1 << bolt;
+                    let origin = vector(f.origin).add(bolt);
                     *origin = *parm2.add(3);
-                    (*out).position = origin;
-                    POSITION
+                    coords(msg, origin);
                 }
-                _ => DONE,
             }
         }
-        _ => DONE,
+        DRILLA => {
+            let cmd = cvt_c(word(0));
+            MSG_WriteByte(msg, cmd);
+            if cmd == 0 {
+                coords(msg, parm2.add(1));
+                MSG_WriteByte(msg, cvt_c(word(2)));
+            } else {
+                let angle = vector(f.missile_angle);
+                (*angle)[0] = word(1);
+                MSG_WriteAngle(msg, word(1));
+                (*angle)[1] = word(2);
+                MSG_WriteAngle(msg, word(2));
+                let origin = vector(f.missile_origin);
+                *origin = *parm2.add(3);
+                coords(msg, origin);
+            }
+        }
+        _ => {}
     }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn VM_EffectEntity(msg: *mut SizeBufC, entity: i32) {
+    MSG_WriteShort(msg, entity);
 }
 
 #[no_mangle]
