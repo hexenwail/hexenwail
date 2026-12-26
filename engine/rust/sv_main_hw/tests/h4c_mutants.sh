@@ -63,14 +63,14 @@ mutants=(
 	# SV_ReadPackets: the connectionless test
 	'KILL|connectionless by the first byte|s/\Q(*message).data.cast::<c_int>().read_unaligned() == -1\E/*(*message).data == 0xff/'
 	'KILL|connectionless only from 4 bytes|s/\Qif (*message).data.cast::<c_int>().read_unaligned() == -1 {\E/if (*message).cursize >= 4 \&\& (*message).data.cast::<c_int>().read_unaligned() == -1 {/'
-	'KILL|a connectionless packet searched for a client too|s/(\Q            SV_ConnectionlessPacket();\E\n)\Q            continue;\E\n/$1/'
+	'KILL|a connectionless packet searched for a client too|s/(\Q            connectionless_packet()?;\E\n)\Q            continue;\E\n/$1/'
 	'KILL|the reading stops at a short packet|s/\Qwhile NET_GetPacket() != 0 {\E/while NET_GetPacket() > 3 {/'
 	# SV_ReadPackets: the client search
 	'KILL|free slots searched|s/\Q            if int_at(cl, h.client_state) == h.cs_free {\E\n\Q                continue;\E\n\Q            }\E\n//'
 	'KILL|zombies skipped in the search|s/\Q            if int_at(cl, h.client_state) == h.cs_free {\E/            if int_at(cl, h.client_state) == h.cs_free || int_at(cl, h.client_state) == h.cs_zombie {/'
 	'KILL|the addresses swapped|s/\QNET_CompareAdr(net_from(), cl.add(h.client_netchan_remote_address).cast::<NetAdrC>())\E/NET_CompareAdr(cl.add(h.client_netchan_remote_address).cast::<NetAdrC>(), net_from())/'
 	'KILL|the search goes on past a match|s/\Q            }\E\n\Q            break;\E\n\Q        }\E\n\n\Q        \/\/ a packet not\E/            }\n        }\n\n        \/\/ a packet not/'
-	'KILL|the search stops only at an accepted packet|s/\Q                    SV_ExecuteClientMessage(cl);\E\n\Q                }\E\n\Q            }\E\n\Q            break;\E\n/                    SV_ExecuteClientMessage(cl);\n                }\n                break;\n            }\n/'
+	'KILL|the search stops only at an accepted packet|s/\Q                    crate::vm_call!(SV_ExecuteClientMessage, SV_TryExecuteClientMessage, cl)?;\E\n\Q                }\E\n\Q            }\E\n\Q            break;\E\n/                    crate::vm_call!(SV_ExecuteClientMessage, SV_TryExecuteClientMessage, cl)?;\n                }\n                break;\n            }\n/'
 	'KILL|the search a slot short|s/\Qwhile i < h.max_clients {\E(\n\Q            let cl = clients.add(i as usize * h.client_size);\E)/while i < h.max_clients - 1 {$1/'
 	# SV_ReadPackets: an accepted packet
 	'KILL|packets not counted|s/\Q                *packets = (*packets).wrapping_add(1);\E\n//'
@@ -79,7 +79,7 @@ mutants=(
 	'KILL|send_message 2|s/\Q*cl.add(h.client_send_message).cast::<c_int>() = 1;\E/*cl.add(h.client_send_message).cast::<c_int>() = 2;/'
 	'KILL|send_message set before the channel|s/\Q                *cl.add(h.client_send_message).cast::<c_int>() = 1;\E[^\n]*\n//; s/(\Q            if Netchan_Process(\E)/            *cl.add(h.client_send_message).cast::<c_int>() = 1;\n$1/'
 	'KILL|the zombie state read before the channel|s/(\Q            if Netchan_Process(\E)/            let st0 = int_at(cl, h.client_state);\n$1/; s/\Qif int_at(cl, h.client_state) != h.cs_zombie {\E/if st0 != h.cs_zombie {/'
-	'KILL|zombies executed|s/\Q                if int_at(cl, h.client_state) != h.cs_zombie {\E\n\Q                    SV_ExecuteClientMessage(cl);\E\n\Q                }\E/                SV_ExecuteClientMessage(cl);/'
+	'KILL|zombies executed|s/\Q                if int_at(cl, h.client_state) != h.cs_zombie {\E\n\Q                    crate::vm_call!(SV_ExecuteClientMessage, SV_TryExecuteClientMessage, cl)?;\E\n\Q                }\E/                crate::vm_call!(SV_ExecuteClientMessage, SV_TryExecuteClientMessage, cl)?;/'
 	# SV_Frame: the start and the times
 	'KILL|idle summed as -ffast-math sums it|s/\Q*idle += START - END;\E/*idle = (*idle - END) + START;/'
 	'KILL|idle from the last start|s/\Q    START = Sys_DoubleTime();\E\n(\Q    let idle = stats_at::<f64>(h.stats_idle);\E\n\Q    *idle += START - END;\E\n)/$1    START = Sys_DoubleTime();\n/'
@@ -88,14 +88,14 @@ mutants=(
 	'KILL|rand after the times|s/\Q    rand();\E\n//; s/(\Q    *SvMainHw_SvTimeAddr() += time as f64;\E\n)/$1    rand();\n/'
 	'KILL|realtime advanced in float|s/\Q*SvMainHw_RealtimeAddr() += time as f64;\E/*SvMainHw_RealtimeAddr() = (*SvMainHw_RealtimeAddr() as f32 + time) as f64;/'
 	'KILL|sv.time not advanced|s/\Q    *SvMainHw_SvTimeAddr() += time as f64;\E\n//'
-	'KILL|realtime advanced after the timeouts|s/\Q    *SvMainHw_RealtimeAddr() += time as f64;\E\n//; s/(\Q    SV_CheckTimeouts();\E\n)/$1    *SvMainHw_RealtimeAddr() += time as f64;\n/'
+	'KILL|realtime advanced after the timeouts|s/\Q    *SvMainHw_RealtimeAddr() += time as f64;\E\n//; s/(\Q    check_timeouts()?;\E\n)/$1    *SvMainHw_RealtimeAddr() += time as f64;\n/'
 	# SV_Frame: the order of the calls
-	'KILL|the log before the timeouts|s/\Q    SV_CheckTimeouts();\E\n/    SV_CheckLog();\n/; s/\Q    SV_CheckLog();\E\n(\n\Q    \/\/ move autonomous\E)/    SV_CheckTimeouts();\n$1/'
-	'KILL|physics after the packets|s/\Q    SV_Physics();\E\n//; s/(\Q    sv_read_packets();\E\n)/$1    SV_Physics();\n/'
-	'KILL|no packets read|s/\Q    sv_read_packets();\E\n//'
-	'KILL|the terminal read after Cbuf_Execute|s/\Q    SV_GetConsoleCommands();\E\n//; s/(\Q    Cbuf_Execute();\E\n)/$1    SV_GetConsoleCommands();\n/'
-	'KILL|needpass after the replies|s/\Q    SV_CheckVars();\E\n//; s/(\Q    SV_SendClientMessages();\E\n)/$1    SV_CheckVars();\n/'
-	'KILL|no timeouts|s/\Q    SV_CheckTimeouts();\E\n//'
+	'KILL|the log before the timeouts|s/\Q    check_timeouts()?;\E\n/    SV_CheckLog();\n/; s/\Q    SV_CheckLog();\E\n(\n\Q    \/\/ move autonomous\E)/    check_timeouts()?;\n$1/'
+	'KILL|physics after the packets|s/\Q    crate::vm_call!(SV_Physics, Phys_TryPhysicsHw)?;\E\n//; s/(\Q    sv_read_packets()?;\E\n)/$1    crate::vm_call!(SV_Physics, Phys_TryPhysicsHw)?;\n/'
+	'KILL|no packets read|s/\Q    sv_read_packets()?;\E\n//'
+	'KILL|the terminal read after Cbuf_Execute|s/\Q    SV_GetConsoleCommands();\E\n//; s/(\Q    crate::vm_call!(Cbuf_Execute, Cbuf_TryExecute)?;\E\n)/$1    SV_GetConsoleCommands();\n/'
+	'KILL|needpass after the replies|s/\Q    SV_CheckVars();\E\n//; s/(\Q    crate::vm_call!(SV_SendClientMessages, SV_TrySendClientMessages)?;\E\n)/$1    SV_CheckVars();\n/'
+	'KILL|no timeouts|s/\Q    check_timeouts()?;\E\n//'
 	'KILL|no heartbeat|s/\Q    Master_Heartbeat();\E\n//'
 	'KILL|the end taken before the heartbeat|s/\Q    END = Sys_DoubleTime();\E\n//; s/(\Q    Master_Heartbeat();\E\n)/    END = Sys_DoubleTime();\n$1/'
 	# SV_Frame: the statistics

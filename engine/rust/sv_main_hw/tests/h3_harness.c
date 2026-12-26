@@ -1274,6 +1274,37 @@ static void mismatch (long i, const char *what)
 	printf ("    C    \"%.700s\"\n    Rust \"%.700s\"\n", logs[SIDE_C] + at, logs[SIDE_RUST] + at);
 }
 
+#ifdef VM_CALLBACKS
+#include "sv_main_hw/tests/vm_fault.h"
+extern int SV_TryConnectionlessPacket (void);
+
+int Cmd_TryExecuteString (const char *text, cmd_source_t src)
+{
+	Cmd_ExecuteString (text, src);
+	if (fault_target && (strcmp (text, "map demo1 ") || src != src_command))
+		abort ();
+	return fault_at ("rcon map", loglen[side]);
+}
+
+int PR_TryExecuteProgram (func_t fnum, const char *name)
+{
+	unreached ("PR_TryExecuteProgram");
+}
+
+static void check_failures (void)
+{
+	static const char packet[] = "\xff\xff\xff\xffrcon fake-rcon-pw map demo1\n";
+	side = SIDE_RUST;
+	loglen[side] = redirected = script_pending = 0;
+	rcon_password.string = (char *) FAKE_PW1;
+	memcpy (msgbuf, packet, sizeof packet);
+	net_message = (sizebuf_t) { .data = msgbuf, .maxsize = MSGBUF, .cursize = sizeof packet };
+	fault_target = "rcon map";
+	int status = SV_TryConnectionlessPacket ();
+	check_cancelled (status, loglen[side]);
+}
+#endif
+
 int main (int argc, char **argv)
 {
 	long	ncases = argc > 1 ? atol (argv[1]) : 200000;
@@ -1317,6 +1348,9 @@ int main (int argc, char **argv)
 	password.string = (char *) "\\h3-fake";
 	spectator_password.string = (char *) "\\h3-fake";
 
+#ifdef VM_CALLBACKS
+	check_failures ();
+#endif
 	for (i = getenv ("HARNESS_FROM") ? atol (getenv ("HARNESS_FROM")) : 0; i < ncases; i++)
 	{
 		int	check_svs = i % 997 == 0;

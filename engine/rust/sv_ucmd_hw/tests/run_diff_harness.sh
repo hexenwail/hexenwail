@@ -23,6 +23,11 @@ mkdir -p "$OUT"
 flags=(-DH2W -DSERVERONLY -I"$engine/hexenworld/server" -I"$engine/hexenworld/shared"
        -I"$engine/h2shared" -I"$engine/../common" -std=gnu11 -Wall -Wno-unused-function
        -ffunction-sections -fdata-sections)
+if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
+	flags+=(-DVM_CALLBACKS -I"$engine/rust")
+	VM_HOST_CHECK=$(bash "$engine/../scripts/build-vm-disposition.sh" "$OUT" hwsv)
+	export VM_HOST_CHECK
+fi
 ieee=(-fno-fast-math -ffp-contract=off)
 # Every function, static ones included, so __thisfunc__ (__func__ + 2)
 # names each as the engine did.

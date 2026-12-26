@@ -1066,12 +1066,23 @@ static void make_fixture (enum kind kind, unsigned seed)
 		rng_state = 1;
 }
 
+#ifdef VM_CALLBACKS
+extern int SV_TryExecuteClientMessage (client_t *cl);
+extern int SV_TryExecuteUserCommand (const char *text);
+#endif
+
 static void invoke (enum side side)
 {
 	int k;
 	switch (fx.kind) {
 	case UCMD:
 		make_command (fx.text, rnd () % 4 ? 300 : sizeof fx.text);
+#ifdef VM_CALLBACKS
+		if (side == RUST_SIDE) {
+			CHECK (SV_TryExecuteUserCommand (fx.text) == 0);
+			break;
+		}
+#endif
 		CALL (SV_ExecuteUserCommand, fx.text);
 		break;
 	case CLIENTMSG:
@@ -1088,6 +1099,12 @@ static void invoke (enum side side)
 						     : odd_double (realtime);
 			frame->ping_time = (float) (rnd () % 100);
 		}
+#ifdef VM_CALLBACKS
+		if (side == RUST_SIDE) {
+			CHECK (SV_TryExecuteClientMessage (&svs.clients[fx.cl]) == 0);
+			break;
+		}
+#endif
 		CALL (SV_ExecuteClientMessage, &svs.clients[fx.cl]);
 		break;
 	default:
@@ -1375,6 +1392,93 @@ static double bench (enum side side)
 	return (double) (clock () - start) / CLOCKS_PER_SEC;
 }
 
+#ifdef VM_CALLBACKS
+#include "sv_main_hw/tests/vm_fault.h"
+int PR_TryExecuteProgram (func_t fnum, const char *name)
+{
+	PR_ExecuteProgram (fnum, name);
+	return fault_at (name, obs ? obs->loglen : 0);
+}
+
+int SV_TryDropClient (client_t *cl)
+{
+	if (fault_at ("SV_DropClient", obs ? obs->loglen : 0))
+		return 1;
+	SV_DropClient (cl);
+	return 0;
+}
+
+int SV_TryReplayCommands (client_t *cl, const usercmd_t *a, const usercmd_t *b, const usercmd_t *c)
+{
+	SV_ReplayCommands (cl, a, b, c);
+	return fault_at ("SV_ReplayCommands", obs ? obs->loglen : 0);
+}
+
+static void check_routes (void)
+{
+	static const struct { const char *command, *fault; } cases[] = {
+		{ "begin 7", "ClientConnect" }, { "begin 7", "PutClientInServer" },
+		{ "begin 7", "SpectatorConnect" }, { "kill", "ClientKill" },
+		{ "drop", "SV_DropClient" }, { NULL, "SV_ReplayCommands" },
+		{ NULL, "SV_DropClient" }, { NULL, "SV_DropClient" },
+	};
+	make_fixture (CLIENTMSG, 2);
+	setup ();
+	client_t *cl = host_client;
+	fx.move_client = 0;
+	svs.spawncount = 7;
+	SpectatorConnect = 14;
+	for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+		obs->loglen = 0;
+		cl->state = i < 3 ? cs_connected : cs_spawned;
+		cl->spectator = i == 2;
+		cl->edict->v.health = 100;
+		cl->netchan.frame_latency = 0.25f;
+		SZ_Init (&net_message, net_buf, sizeof net_buf);
+		if (cases[i].command) {
+			MSG_WriteByte (&net_message, clc_stringcmd);
+			MSG_WriteString (&net_message, cases[i].command);
+		} else if (i == 5) {
+			MSG_WriteByte (&net_message, clc_move);
+			/* Three commands with only the mandatory yaw, plus light level. */
+			for (int j = 0; j < 10; j++)
+				MSG_WriteByte (&net_message, 0);
+		} else {
+			MSG_WriteByte (&net_message, i == 6 ? 255 : clc_nop);
+		}
+		int stop = net_message.cursize;
+		MSG_WriteByte (&net_message, clc_delta);
+		MSG_WriteByte (&net_message, 42);
+		MSG_BeginReading ();
+		if (i == 7) { /* malformed packet before the first opcode */
+			msg_badread = true;
+			stop = 0;
+		}
+		fault_target = cases[i].fault;
+		int status = SV_TryExecuteClientMessage (cl);
+		CHECK (msg_readcount == stop && cl->delta_sequence == -1 && !!msg_badread == (i == 7));
+		CHECK (cl->netchan.frame_latency == 0.25f);
+		if (i == 1)
+			CHECK (strstr (obs->log, "ClientConnect") != NULL);
+		check_cancelled (status, obs->loglen);
+	}
+}
+
+static void check_failures (void)
+{
+	/* Like the differential runs, start from the parent's zeroed storage. */
+	int status;
+	pid_t child = fork ();
+	CHECK (child >= 0);
+	if (!child) {
+		obs = shared;
+		check_routes ();
+		_exit (0);
+	}
+	CHECK (waitpid (child, &status, 0) == child && WIFEXITED (status) && !WEXITSTATUS (status));
+}
+#endif
+
 int main (int argc, char **argv)
 {
 	unsigned seed, cases = argc > 1 ? (unsigned) atoi (argv[1]) : 6000;
@@ -1390,6 +1494,9 @@ int main (int argc, char **argv)
 	shared = mmap (NULL, 3 * sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	CHECK (shared != MAP_FAILED);
 
+#ifdef VM_CALLBACKS
+	check_failures ();
+#endif
 	departure (0);
 	departure (1);
 	for (seed = 1; seed <= cases; seed++) {

@@ -32,6 +32,10 @@
 #include <unistd.h>
 
 #include "sv_init.c"	/* sv, svs, localmodels, localinfo */
+#ifdef VM_CALLBACKS
+#include "vm_disposition.h"
+int SV_TrySpawnServer (const char *server, const char *startspot);
+#endif
 
 /* c_ is the IEEE C original (c_ref.c), f_ the same compiled with the engine's
  * -O2 -ffast-math, whose differences from the Rust are only counted. */
@@ -649,6 +653,76 @@ void ED_LoadFromFile (const char *data)
 	fill_signon ();
 }
 
+#ifdef VM_CALLBACKS
+enum spawn_step { COMPLETE, CHANGE_PARMS, START_FRAME, LOAD_ENTITIES, SETTLE_ONE, SETTLE_TWO };
+static const char *const failure[] = {
+	NULL, "HW SetChangeParms", "HW StartFrame", "HW worldspawn", "HW settle one", "HW settle two"
+};
+static int fail_step, failed_step, settling, saved;
+static size_t failed_log;
+static double failed_time;
+static unsigned long long failed_server;
+
+static unsigned long long server_hash (void)
+{
+	return fnv (&svs, sizeof svs, fnv (&sv, sizeof sv, 0xcbf29ce484222325ULL));
+}
+
+static int vm_step (int step)
+{
+	if (step != fail_step || failed_step)
+		return 0;
+	failed_step = step;
+	failed_log = obs->loglen;
+	failed_time = realtime;
+	failed_server = server_hash ();
+	return -1;
+}
+
+int PR_TryExecuteProgram (func_t fnum, const char *funcname)
+{
+	CHECK (!strcmp (funcname, "SetChangeParms"));
+	PR_ExecuteProgram (fnum, funcname);
+	saved++;
+	return vm_step (CHANGE_PARMS);
+}
+
+int Phys_TryProgStartFrame (void)
+{
+	SV_ProgStartFrame ();
+	return vm_step (START_FRAME);
+}
+
+int ED_TryLoadFromFile (const char *data)
+{
+	ED_LoadFromFile (data);
+	settling = 0;
+	return vm_step (LOAD_ENTITIES);
+}
+
+int Phys_TryPhysicsHw (void)
+{
+	SV_Physics ();
+	return vm_step (SETTLE_ONE + settling++);
+}
+
+static void checked_spawn (void)
+{
+	int status;
+	if (fail_step)
+		svs.clients[0].state = cs_spawned;
+	status = SV_TrySpawnServer (fx.server, fx.null_startspot ? NULL : fx.startspot);
+	CHECK (!!status == !!fail_step);
+	if (status) {
+		CHECK (failed_step == fail_step && !!saved == (fx.initial_state == ss_active));
+		CHECK (settling == (fail_step > LOAD_ENTITIES ? fail_step - LOAD_ENTITIES : 0));
+		CHECK (!obs->truncated && obs->loglen == failed_log && realtime == failed_time);
+		CHECK (server_hash () == failed_server);
+		VM_CheckDisposition (failure[failed_step]);
+	}
+}
+#endif
+
 /* ---- cases ---- */
 static void make_fixture (enum kind kind, unsigned seed)
 {
@@ -801,6 +875,12 @@ static void invoke (enum side side)
 	const char *s;
 	switch (fx.kind) {
 	case SPAWN:
+#ifdef VM_CALLBACKS
+		if (side == RUST_SIDE) {
+			checked_spawn ();
+			break;
+		}
+#endif
 		CALL (SV_SpawnServer, fx.server, fx.null_startspot ? NULL : fx.startspot);
 		break;
 	case MODELINDEX:
@@ -1069,10 +1149,8 @@ static void too_many_submodels (void)
 	aborts_checked++;
 }
 
-static double bench (enum side side)
+static void successful_map (void)
 {
-	clock_t start;
-	int i, j;
 	make_fixture (SPAWN, 3);
 	fx.numleafs = 1500;
 	fx.density = 2;
@@ -1088,6 +1166,30 @@ static double bench (enum side side)
 	fx.start_signon = 1;
 	fx.numsubmodels = 20;
 	fx.move_client = 0;
+}
+
+#ifdef VM_CALLBACKS
+static void cancel_spawns (void)
+{
+	int change;
+	successful_map ();
+	for (change = 0; change <= 1; change++) {
+		fx.initial_state = change ? ss_active : ss_dead;
+		for (fail_step = change ? CHANGE_PARMS : START_FRAME; fail_step <= SETTLE_TWO; fail_step++) {
+			phase = failure[fail_step];
+			CHECK (run_child (RUST_SIDE, shared) == OK);
+		}
+	}
+	fail_step = COMPLETE;
+	puts ("outcomes: HW changelevel SetChangeParms, initial/changelevel StartFrame, worldspawn and both settles cancelled");
+}
+#endif
+
+static double bench (enum side side)
+{
+	clock_t start;
+	int i, j;
+	successful_map ();
 	setup ();
 	start = clock ();
 	for (i = 0; i < 12; i++) {
@@ -1118,6 +1220,9 @@ int main (int argc, char **argv)
 	shared = mmap (NULL, 3 * sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	CHECK (shared != MAP_FAILED);
 
+#ifdef VM_CALLBACKS
+	cancel_spawns ();
+#endif
 	last_leaf ();
 	too_many_submodels ();
 	baseline_boundary (PACKETS, 0);

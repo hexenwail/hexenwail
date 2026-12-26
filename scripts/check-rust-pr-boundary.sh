@@ -24,6 +24,12 @@ sed -n '/^qboolean[[:space:]]*csqc_active;/p
 rustc --edition=2021 --crate-type=lib --emit=obj -C panic=abort -O -D warnings \
     "$src/protocol.rs" -o "$work/protocol.o"
 
+{
+    echo '#ifdef VM_CALLBACKS'
+    sed -n '/^int ED_TryLoadFromFile (/,/^}/p' engine/h2shared/pr_edict.c
+} > "$work/entities.inc"
+
+declare -A host_checks
 for target in listen h2ded hwsv; do
     cases=(resume entry inner callback)
     case $target in
@@ -37,8 +43,8 @@ for target in listen h2ded hwsv; do
     esac
     sed -n '/^void Host_Error (/,/^}/p; /^void SV_Error (/,/^}/p' "$host" > "$work/host.inc"
     cflags=(-std=gnu11 -O2 -fno-strict-aliasing -ffunction-sections -fdata-sections
-        -Wall -Wextra -Werror -DGLQUAKE "${flags[@]}" -Iengine/h2shared -Icommon
-        -I"$work" -Wl,--gc-sections)
+        -Wall -Wextra -Werror -DGLQUAKE "${flags[@]}" -Iengine/h2shared -Iengine/rust
+        -Icommon -I"$work" '-Wl,--gc-sections')
     cc "${cflags[@]}" "$src/boundary.c" "$work/protocol.o" common/qsnprint.c \
         -lm -o "$work/$target"
 
@@ -59,6 +65,12 @@ for target in listen h2ded hwsv; do
         diff -u "$work/c.trace" "$work/protocol.trace"
     done
     echo "$target: VM boundary matched C (${cases[*]})"
+    VM_HOST_CHECK=$(bash scripts/build-vm-disposition.sh "$work" "$target")
+    host_checks[$target]=$VM_HOST_CHECK
+    export VM_HOST_CHECK
+    cc "${cflags[@]}" -DVM_CALLBACKS "$src/entities.c" \
+        -o "$work/entities"
+    "$work/entities"
 
     if [[ $target == listen ]]; then
         sed -n '/^void Host_ShutdownServer *(/,/^}/p; /^void SV_DropClient *(/,/^}/p
@@ -72,4 +84,24 @@ for target in listen h2ded hwsv; do
         cc "${cflags[@]}" "$src/recovery.c" common/qsnprint.c -lm -o "$work/recovery"
         "$work/recovery"
     fi
+done
+
+# A failed command or physics step cancels subsequent substeps and sends.
+# The same trace fixture checks clocks and pause predicates after recovery.
+for variant in listen h2ded substeps; do
+    host=listen
+    flags=()
+    case $variant in
+        h2ded) host=h2ded; flags=(-DSERVERONLY) ;;
+        substeps) flags=(-DFPS_20) ;;
+    esac
+    VM_HOST_CHECK=${host_checks[$host]}
+    for mode in live checked; do
+        if [[ $mode == checked ]]; then flags+=(-DVM_CALLBACKS); fi
+        cc -std=gnu11 -O2 -Wall -Werror -Iengine/hexen2 -Iengine/rust "${flags[@]}" \
+            engine/tests/host_serverframe_test.c -o "$work/tick"
+        "$work/tick" > "$work/$variant-$mode.trace"
+    done
+    tail -n +3 "$work/$variant-checked.trace" | diff -u "$work/$variant-live.trace" -
+    echo "$variant: command and physics cancellation, subsequent tick traces matched"
 done

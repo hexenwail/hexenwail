@@ -50,6 +50,10 @@ rename() { # prefix
 }
 if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
 	CDEFS+=(-DVM_CALLBACKS)
+	host=both
+	if [[ $VARIANT == hw ]]; then host=hwsv; fi
+	VM_HOST_CHECK=$(bash "$root/scripts/build-vm-disposition.sh" "$OUT" "$host")
+	export VM_HOST_CHECK
 fi
 WARN=(-Wall -Wno-unused-function)
 LIMIT=${HARNESS_TIMEOUT:-600}

@@ -24,8 +24,8 @@
 # port under test -- and letting the real one run would give the Rust registry
 # entries the C registry cannot have.
 #
-# The Rust staticlib must have been built with the cmd, sizebuf and zone
-# features.
+# The optional checked command arm also needs msg_io for the actual signon
+# stream and vm_callbacks for returning failures through the Rust callers.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -87,6 +87,16 @@ run_arm() {
 	esac
 
 	local cflags=(-O1 -g -Wall -Wno-unused-function -Wno-unused-variable)
+	local host=listen
+	if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
+		case "$arm" in
+			serveronly) host=h2ded ;;
+			h2w) host=hwsv ;;
+		esac
+		VM_HOST_CHECK=$(bash "$root/scripts/build-vm-disposition.sh" "$OUT" "$host")
+		export VM_HOST_CHECK
+		cflags+=(-DVM_CALLBACKS -I"$rust_root" -I"$OUT" -ffunction-sections -fdata-sections)
+	fi
 
 	echo "== arm: $arm ${defines[*]} =="
 	cc "${incs[@]}" "${cflags[@]}" "${defines[@]}" "${RENAME[@]}" \
@@ -99,7 +109,7 @@ run_arm() {
 	cc "${incs[@]}" "${cflags[@]}" -c "$root/common/strlcat.c" -o "$OUT/strlcat_$arm.o"
 	cc "${incs[@]}" "${cflags[@]}" "${defines[@]}" \
 		-c "$here/diff_harness.c" -o "$OUT/cmd_harness_$arm.o"
-	cc -o "$OUT/cmd_harness_$arm" "$OUT/cmd_harness_$arm.o" \
+	cc -Wl,--gc-sections -o "$OUT/cmd_harness_$arm" "$OUT/cmd_harness_$arm.o" \
 		"$OUT/cmd_c_$arm.o" "$OUT/cmd_target_$arm.o" \
 		"$OUT/strlcpy_$arm.o" "$OUT/strlcat_$arm.o" \
 		"$RUST_LIB" -lm
@@ -107,6 +117,25 @@ run_arm() {
 	echo "-- running $arm"
 	timeout -k 5 "${HARNESS_TIMEOUT:-60}" "$OUT/cmd_harness_$arm"
 }
+
+if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
+	# Compile the host's real callback bodies. The harness supplies the VM,
+	# save I/O and signon dependencies, not a copy of the callback logic.
+	{
+		sed -n '/^static void Host_Spawn_f (/,/^}/p' "$engine/hexen2/host_signon.inc"
+		sed -n '/^static void Host_Kill_f (/,/^}/p' "$engine/hexen2/host_admin.inc"
+		sed -n '/^static void RestoreClients (.*)$/,/^}/p' "$engine/hexen2/host_save.h"
+		sed -n '/^static void Host_Restart (/,/^}/p' "$engine/hexen2/host_map.inc"
+		echo '#ifdef SERVERONLY'
+		sed -n '/^static void Host_Restart_f (/,/^}/p' "$engine/hexen2/server/host_cmd.c"
+		echo '#else'
+		sed -n '/^static void Host_Restart_f (/,/^}/p' "$engine/hexen2/host_cmd.c"
+		echo '#endif'
+		echo '#ifndef SERVERONLY'
+		sed -n '/^static int strdiff (/,/^}/p; /^static void Host_Create_f (/,/^}/p' "$engine/hexen2/host_cmd.c"
+		echo '#endif'
+	} > "$OUT/vm_host_commands.inc"
+fi
 
 run_arm client -DGLQUAKE
 run_arm client-nosound -DGLQUAKE -D_NO_SOUND

@@ -383,7 +383,7 @@ def lightning_checks(src, check):
     check("if (*next <= sv.time)" in frame and "*sv_globals.time = t;" in frame and
           "ED_QuakeLightningFire (e, t);" in frame,
           "the bolt does not run at its think time")
-    check("SV_Physics ();\n#ifndef SERVERONLY\n\tSV_QuakeFixturesFrame ();\n\tSV_EntTrace ();" in func_body(src[FRAME], "Host_ServerStep"),
+    check("SV_Physics ();\n#endif\n#ifndef SERVERONLY\n\tSV_QuakeFixturesFrame ();\n\tSV_EntTrace ();" in func_body(src[FRAME], "Host_ServerStep"),
           "the bolt does not run after each frame's physics, before the trace")
     check("qm_fixtures_pending = true;" in load, "a savegame's bolt or boss is not picked up")
 

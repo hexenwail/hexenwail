@@ -14,6 +14,11 @@ mkdir -p "$OUT"
 flags=(-DH2W -DSERVERONLY -I"$server" -I"$shared" -I"$engine/h2shared" -I"$engine/../common"
        -std=gnu11 -O2 -Wall -Wno-unused-function -fno-fast-math -ffp-contract=off
        -ffunction-sections -fdata-sections)
+if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
+	flags+=(-DVM_CALLBACKS -I"$engine/rust")
+	VM_HOST_CHECK=$(bash "$engine/../scripts/build-vm-disposition.sh" "$OUT" hwsv)
+	export VM_HOST_CHECK
+fi
 rename=()
 for symbol in SV_ReplayCommands PM_InitBoxHull PM_HullPointContents PM_PointContents \
               PM_TestPlayerPosition PM_PlayerMove Pmove_Init PlayerMove pmove movevars \

@@ -237,6 +237,11 @@ for port in "${parts[@]}"; do
 		hwinit) feature=sv_main_hw; name=sv_main_hw; runner=run_i2_harness.sh; floor_digits=6
 			tests=sv_main_hw; variant=hw ;;
 	esac
+	case "$port" in
+		spawn|hwconnless|hwconnect|hwframe|hwinit)
+			feature+=,vm_callbacks; callbacks=1 ;;
+		*) callbacks=0 ;;
+	esac
 	echo "== $step. build the crate with $feature =="
 	step=$((step + 1))
 	cargo build --release --offline \
@@ -250,7 +255,7 @@ for port in "${parts[@]}"; do
 	step=$((step + 1))
 	log="$work/diff-$port.log"
 	set +e
-	VARIANT=$variant RUST_LIB="$lib" OUT="$work/diff-$port" \
+	VARIANT=$variant RUST_LIB="$lib" OUT="$work/diff-$port" VM_CALLBACKS=$callbacks \
 		bash "$crate/$tests/tests/$runner" >"$log" 2>&1
 	status=$?
 	set -e

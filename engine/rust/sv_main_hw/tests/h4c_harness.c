@@ -1352,6 +1352,77 @@ static void mismatch (long i, const char *what)
 	printf ("    C    \"%.900s\"\n    Rust \"%.900s\"\n", logs[SIDE_C] + at, logs[SIDE_RUST] + at);
 }
 
+#ifdef VM_CALLBACKS
+#include "sv_main_hw/tests/vm_fault.h"
+extern int SV_TryFrame (float time);
+
+int PR_TryExecuteProgram (func_t fnum, const char *name)
+{
+	PR_ExecuteProgram (fnum, name);
+	return fault_at (name, loglen[side]);
+}
+
+int Cmd_TryExecuteString (const char *text, cmd_source_t src)
+{
+	unreached ("Cmd_TryExecuteString");
+}
+
+int Phys_TryPhysicsHw (void)
+{
+	SV_Physics ();
+	return fault_at ("SV_Physics", loglen[side]);
+}
+
+int SV_TryExecuteClientMessage (client_t *cl)
+{
+	SV_ExecuteClientMessage (cl);
+	return fault_at ("SV_ExecuteClientMessage", loglen[side]);
+}
+
+int Cbuf_TryExecute (void)
+{
+	Cbuf_Execute ();
+	return fault_at ("frame command", loglen[side]);
+}
+
+int SV_TrySendClientMessages (void)
+{
+	SV_SendClientMessages ();
+	return fault_at ("SV_SendClientMessages", loglen[side]);
+}
+
+static void check_failures (void)
+{
+	static const char *const faults[] = { "ClientDisconnect", "SpectatorDisconnect", "SV_Physics",
+		"SV_ExecuteClientMessage", "frame command", "SV_SendClientMessages", "ClientDisconnect" };
+	frame_t fr = { .npkts = 2, .pkts = { { .len = 8, .nc_ok = 1 }, { .len = 8, .nc_ok = 1 } } };
+	memset (&proto, 0, sizeof proto);
+	proto.pw = proto.spw = "";
+	proto.filterban = 1;
+	proto.timeout = 10;
+	side = SIDE_RUST;
+	cur_frame = &fr;
+	for (size_t i = 0; i < sizeof faults / sizeof faults[0]; i++) {
+		loglen[side] = ticks = pkt_next = line_next = 0;
+		proto.cl[0].spectator = i == 1;
+		proto.realtime = i < 2 || i == 6 ? 100 : 0;
+		/* Even an unspawned siege client can leave a puzzle piece. */
+		proto.cl[0].state = i == 6 ? cs_connected : cs_spawned;
+		proto.dm = i == 6 ? DM_SIEGE : 0;
+		seed ();
+		SpectatorDisconnect = 18;
+		edicts[1].v.puzzle_inv1 = i == 6;
+		fault_target = faults[i];
+		int status = SV_TryFrame (0.1f);
+		if (ticks != 1 || svs.stats.count || svs.clients[0].state != proto.cl[0].state
+		    || (i == 3 && pkt_next != 1))
+			abort ();
+		check_cancelled (status, loglen[side]);
+	}
+	cur_frame = NULL;
+}
+#endif
+
 int main (int argc, char **argv)
 {
 	long	ncases = argc > 1 ? atol (argv[1]) : 200000;
@@ -1434,6 +1505,9 @@ int main (int argc, char **argv)
 		printf ("sv_main_hw differential harness (h4c): FAIL (%ld mismatch(es))\n", mismatches);
 		return 1;
 	}
+#ifdef VM_CALLBACKS
+	check_failures ();
+#endif
 	printf ("sv_main_hw differential harness (h4c): PASS (%ld cases, byte for byte: every packet read, filter, ban, connectionless reply, address comparison, Netchan_Process and SV_ExecuteClientMessage call, every Sys_DoubleTime, rand, SV_Physics, Cbuf_Execute, SV_SendClientMessages call with the state each saw, every heartbeat Master_Heartbeat sent, the calls the shared helpers make, realtime, sv.time and all of svs.stats as bit patterns, each client the frame changed, the edicts, sv.reliable_datagram, the fraglog and svs.info after each frame, and all of svs in one case in 97)\n", i);
 	return 0;
 }

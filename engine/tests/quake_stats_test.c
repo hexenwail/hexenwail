@@ -246,7 +246,7 @@ static void TestSites (const char *dir)
 	CHECK (Contains (sv, "SV_WriteQuakeStats", "svc_updatestat"), "stats travel as svc_updatestat");
 	CHECK (Contains (sv, "SV_WriteQuakeStats", "&client->message"), "on the reliable channel");
 	CHECK (Contains (host, NULL, "host_serverframe.h") && Contains (dhost, NULL, "host_serverframe.h") &&
-	       Contains (frame, NULL, "SV_UpdateQuakeStats ();\n\tSV_SendClientMessagesQuake ();"),
+	       Contains (frame, "SV_UpdateQuakeStats ();", "SV_SendClientMessagesQuake ();"),
 	       "both H2 hosts send changes before flushing");
 	CHECK (Contains (cmd, NULL, "host_signon.inc") && Contains (dcmd, NULL, "host_signon.inc") &&
 	       Contains (signon, "STAT_MONSTERS", "SV_SpawnQuakeStats (host_client);"),

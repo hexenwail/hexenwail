@@ -880,6 +880,7 @@ use crate::msg_io::{
     MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
+use crate::vm_callback::{execute, VmResult};
 
 /// sv_main_hw_target.h's `sv_main_hw_facts_t`.
 #[repr(C)]
@@ -1130,7 +1131,10 @@ extern "C" {
     fn SvMainHw_FragLogFile() -> *mut CFile;
     fn Cmd_TokenizeString(text: *const c_char);
     fn Cmd_Argc() -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn Cmd_ExecuteString(text: *const c_char, src: c_int);
+    #[cfg(feature = "vm_callbacks")]
+    fn Cmd_TryExecuteString(text: *const c_char, src: c_int) -> c_int;
     fn SV_BeginRedirect(rd: c_int);
     fn SV_EndRedirect();
     fn NET_AdrToString(a: *const NetAdrC) -> *const c_char;
@@ -1142,7 +1146,6 @@ extern "C" {
     fn SvMainHw_GlobalSelf() -> *mut c_int;
     fn SvMainHw_ClientDisconnect() -> c_int;
     fn SvMainHw_SpectatorDisconnect() -> c_int;
-    fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
     fn PR_GetString(num: c_int) -> *const c_char;
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn Sys_ConsoleInput() -> *const c_char;
@@ -1169,12 +1172,24 @@ extern "C" {
     fn SvMainHw_SvTimeAddr() -> *mut f64;
     fn NET_GetPacket() -> c_int;
     fn Netchan_Process(chan: *mut u8) -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_ExecuteClientMessage(cl: *mut u8);
+    #[cfg(feature = "vm_callbacks")]
+    fn SV_TryExecuteClientMessage(cl: *mut u8) -> c_int;
     fn Sys_DoubleTime() -> f64;
     fn rand() -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_Physics();
+    #[cfg(feature = "vm_callbacks")]
+    fn Phys_TryPhysicsHw() -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn Cbuf_Execute();
+    #[cfg(feature = "vm_callbacks")]
+    fn Cbuf_TryExecute() -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_SendClientMessages();
+    #[cfg(feature = "vm_callbacks")]
+    fn SV_TrySendClientMessages() -> c_int;
     fn SV_Error(fmt: *const c_char, ...) -> !;
 
     // I1
@@ -1939,7 +1954,7 @@ unsafe fn rcon_validate() -> c_int {
 
 /// SVC_RemoteCommand: a client issued an rcon command.  Shift down the
 /// remaining args, redirect all printfs.
-unsafe fn svc_remote_command() {
+unsafe fn svc_remote_command() -> VmResult<()> {
     let h = f();
     let message = SvMainHw_NetMessage();
 
@@ -1969,17 +1984,19 @@ unsafe fn svc_remote_command() {
             i += 1;
         }
 
-        Cmd_ExecuteString(remaining.as_ptr(), h.src_command);
+        crate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, remaining.as_ptr(), h.src_command)?;
     }
 
     SV_EndRedirect();
+    Ok(())
 }
 
-/// SV_ConnectionlessPacket: a connectionless packet has four leading 0xff
-/// characters to distinguish it from a game channel.  Clients that are in
-/// the game can still send connectionless packets.
-#[no_mangle]
-pub unsafe extern "C" fn SV_ConnectionlessPacket() {
+// SV_ConnectionlessPacket: a connectionless packet has four leading 0xff
+// characters to distinguish it from a game channel.  Clients that are in
+// the game can still send connectionless packets.
+crate::vm_export!(SV_ConnectionlessPacket, SV_TryConnectionlessPacket, connectionless_packet());
+
+unsafe fn connectionless_packet() -> VmResult<()> {
     let h = f();
 
     MSG_BeginReading();
@@ -1993,7 +2010,7 @@ pub unsafe extern "C" fn SV_ConnectionlessPacket() {
 
     if strcmp(c, c"ping".as_ptr()) == 0 || one_char_token(c, h.a2a_ping) {
         svc_ping();
-        return;
+        return Ok(());
     }
     if one_char_token(c, h.a2a_ack) {
         CON_Printf(print_normal(), c"A2A_ACK from %s\n".as_ptr(), NET_AdrToString(net_from()));
@@ -2005,9 +2022,9 @@ pub unsafe extern "C" fn SV_ConnectionlessPacket() {
     } else if strcmp(c, c"log".as_ptr()) == 0 {
         svc_log();
     } else if strcmp(c, c"connect".as_ptr()) == 0 {
-        SVC_DirectConnect();
+        direct_connect()?;
     } else if strcmp(c, c"rcon".as_ptr()) == 0 {
-        svc_remote_command();
+        svc_remote_command()?;
     } else {
         CON_Printf(
             print_normal(),
@@ -2016,6 +2033,7 @@ pub unsafe extern "C" fn SV_ConnectionlessPacket() {
             s,
         );
     }
+    Ok(())
 }
 
 // --- slice H4a: the client drop and the frame helpers ------------------------
@@ -2063,11 +2081,12 @@ unsafe fn edict_to_prog(e: *mut u8) -> c_int {
     (e as isize).wrapping_sub(SvMainHw_SvEdicts() as isize) as c_int
 }
 
-/// SV_DropClient: called when the player is totally leaving the server,
-/// either willingly or unwillingly.  This is NOT called if the entire server
-/// is quitting or crashing.
-#[no_mangle]
-pub unsafe extern "C" fn SV_DropClient(drop: *mut u8) {
+// SV_DropClient: called when the player is totally leaving the server,
+// either willingly or unwillingly.  This is NOT called if the entire server
+// is quitting or crashing.
+crate::vm_export!(SV_DropClient, SV_TryDropClient, drop_client(drop: *mut u8));
+
+unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
     let h = f();
 
     // add the disconnect
@@ -2078,10 +2097,10 @@ pub unsafe extern "C" fn SV_DropClient(drop: *mut u8) {
             // call the prog function for removing a client
             // this will set the body to a dead frame, among other things
             *SvMainHw_GlobalSelf() = edict_to_prog(edict_of(drop));
-            PR_ExecuteProgram(SvMainHw_ClientDisconnect(), c"ClientDisconnect".as_ptr());
+            execute(SvMainHw_ClientDisconnect(), c"ClientDisconnect".as_ptr())?;
         } else if SvMainHw_SpectatorDisconnect() != 0 {
             *SvMainHw_GlobalSelf() = edict_to_prog(edict_of(drop));
-            PR_ExecuteProgram(SvMainHw_SpectatorDisconnect(), c"SpectatorDisconnect".as_ptr());
+            execute(SvMainHw_SpectatorDisconnect(), c"SpectatorDisconnect".as_ptr())?;
         }
     } else if SvMainHw_DmMode() == h.dm_siege && SvMainHw_ProgsHaveSiege() != 0 {
         let ent = edict_of(drop);
@@ -2090,7 +2109,7 @@ pub unsafe extern "C" fn SV_DropClient(drop: *mut u8) {
             // to make sure he leaves it behind
             CON_Printf(print_normal(), c"Client in unspawned state had puzzle piece, forcing drop\n".as_ptr());
             *SvMainHw_GlobalSelf() = edict_to_prog(edict_of(drop));
-            PR_ExecuteProgram(SvMainHw_ClientDisconnect(), c"ClientDisconnect".as_ptr());
+            execute(SvMainHw_ClientDisconnect(), c"ClientDisconnect".as_ptr())?;
         }
     }
 
@@ -2117,14 +2136,16 @@ pub unsafe extern "C" fn SV_DropClient(drop: *mut u8) {
 
     // send notification to all remaining clients
     SV_FullClientUpdate(drop, SvMainHw_ReliableDatagram());
+    Ok(())
 }
 
-/// SV_CheckTimeouts: drops a connected or spawned client no packet has come
-/// from in timeout.value seconds, and frees a zombie (a dropped client
-/// whose final reliable message may still need resending) after
-/// zombietime.value seconds.
-#[no_mangle]
-pub unsafe extern "C" fn SV_CheckTimeouts() {
+// SV_CheckTimeouts: drops a connected or spawned client no packet has come
+// from in timeout.value seconds, and frees a zombie (a dropped client
+// whose final reliable message may still need resending) after
+// zombietime.value seconds.
+crate::vm_export!(SV_CheckTimeouts, SV_TryCheckTimeouts, check_timeouts());
+
+unsafe fn check_timeouts() -> VmResult<()> {
     let h = f();
 
     // `float droptime = realtime - timeout.value': the double difference
@@ -2140,7 +2161,7 @@ pub unsafe extern "C" fn SV_CheckTimeouts() {
             && *cl.add(h.client_netchan_last_received).cast::<f32>() < droptime
         {
             SV_BroadcastPrintf(h.print_high, c"%s timed out\n".as_ptr(), cl.add(h.client_name).cast::<c_char>());
-            SV_DropClient(cl);
+            drop_client(cl)?;
             *cl.add(h.client_state).cast::<c_int>() = h.cs_free; // don't bother with zombie state
         }
         if int_at(cl, h.client_state) == h.cs_zombie
@@ -2151,6 +2172,7 @@ pub unsafe extern "C" fn SV_CheckTimeouts() {
         }
         i += 1;
     }
+    Ok(())
 }
 
 /// SV_GetConsoleCommands: adds the lines typed at the server's terminal
@@ -2239,11 +2261,12 @@ unsafe fn client_temp(client_size: usize) -> *mut u8 {
 /// id.
 static mut USERID: c_int = 0;
 
-/// SVC_DirectConnect: a connection request that did not come from the
-/// master.  Reads the tokens SV_ConnectionlessPacket made: Cmd_Argv(1) is
-/// the client's qport (stored as portals), Cmd_Argv(2) its userinfo.
-#[no_mangle]
-pub unsafe extern "C" fn SVC_DirectConnect() {
+// SVC_DirectConnect: a connection request that did not come from the
+// master.  Reads the tokens SV_ConnectionlessPacket made: Cmd_Argv(1) is
+// the client's qport (stored as portals), Cmd_Argv(2) its userinfo.
+crate::vm_export!(SVC_DirectConnect, SVC_TryDirectConnect, direct_connect());
+
+unsafe fn direct_connect() -> VmResult<()> {
     let h = f();
     let mut userinfo = [0 as c_char; CONNECT_USERINFO];
     let ui = userinfo.as_mut_ptr();
@@ -2262,7 +2285,7 @@ pub unsafe extern "C" fn SVC_DirectConnect() {
             // failed
             CON_Printf(print_normal(), c"%s:spectator password failed\n".as_ptr(), NET_AdrToString(net_from()));
             Netchan_OutOfBandPrint(net_from(), c"%c\nrequires a spectator password\n\n".as_ptr(), h.a2c_print);
-            return;
+            return Ok(());
         }
         Info_SetValueForStarKey(ui, c"*spectator".as_ptr(), c"1".as_ptr(), h.max_info_string as usize);
         spectator = 1;
@@ -2273,7 +2296,7 @@ pub unsafe extern "C" fn SVC_DirectConnect() {
         if *(*pw).string != 0 && q_strcasecmp((*pw).string, c"none".as_ptr()) != 0 && strcmp((*pw).string, s) != 0 {
             CON_Printf(print_normal(), c"%s:password failed\n".as_ptr(), NET_AdrToString(net_from()));
             Netchan_OutOfBandPrint(net_from(), c"%c\nserver requires a password\n\n".as_ptr(), h.a2c_print);
-            return;
+            return Ok(());
         }
         spectator = 0;
         Info_RemoveKey(ui, c"password".as_ptr()); // remove passwd
@@ -2314,7 +2337,7 @@ pub unsafe extern "C" fn SVC_DirectConnect() {
             && NET_CompareAdr(&adr, cl.add(h.client_netchan_remote_address).cast::<NetAdrC>()) != 0
         {
             CON_Printf(print_normal(), c"%s:reconnect\n".as_ptr(), NET_AdrToString(&adr));
-            SV_DropClient(cl);
+            drop_client(cl)?;
             break;
         }
         i += 1;
@@ -2358,7 +2381,7 @@ pub unsafe extern "C" fn SVC_DirectConnect() {
     {
         CON_Printf(print_normal(), c"%s:full connect\n".as_ptr(), NET_AdrToString(&adr));
         Netchan_OutOfBandPrint(&adr, c"%c\nserver is full\n\n".as_ptr(), h.a2c_print);
-        return;
+        return Ok(());
     }
 
     // find a client slot
@@ -2374,7 +2397,7 @@ pub unsafe extern "C" fn SVC_DirectConnect() {
     }
     if newcl.is_null() {
         CON_Printf(print_normal(), c"WARNING: miscounted available clients\n".as_ptr());
-        return;
+        return Ok(());
     }
 
     // build a new connection
@@ -2433,7 +2456,7 @@ pub unsafe extern "C" fn SVC_DirectConnect() {
     *newcl.add(h.client_lockedtill).cast::<f64>() = 0.0;
 
     // call the progs to get default spawn parms for the new client
-    PR_ExecuteProgram(SvMainHw_SetNewParms(), c"SetNewParms".as_ptr());
+    execute(SvMainHw_SetNewParms(), c"SetNewParms".as_ptr())?;
     // copied as bits: parm3 is a string_t the progs keep among the floats,
     // and the C's float load and store moves any bit pattern unchanged
     let parm = SvMainHw_Parms();
@@ -2450,6 +2473,7 @@ pub unsafe extern "C" fn SVC_DirectConnect() {
     } else {
         CON_Printf(h.print_devel as c_uint, c"Client %s connected\n".as_ptr(), name);
     }
+    Ok(())
 }
 
 // --- slice H4c: the packet reader and the frame -------------------------------
@@ -2468,7 +2492,7 @@ unsafe fn stats_at<T>(member: usize) -> *mut T {
 /// SV_ReadPackets: reads every packet waiting, refusing the filtered
 /// senders, handing connectionless packets to SV_ConnectionlessPacket and a
 /// connected client's to its channel and SV_ExecuteClientMessage.
-unsafe fn sv_read_packets() {
+unsafe fn sv_read_packets() -> VmResult<()> {
     let h = f();
 
     while NET_GetPacket() != 0 {
@@ -2481,7 +2505,7 @@ unsafe fn sv_read_packets() {
         // the first four bytes as an int whatever cursize is; so does this.
         let message = SvMainHw_NetMessage();
         if (*message).data.cast::<c_int>().read_unaligned() == -1 {
-            SV_ConnectionlessPacket();
+            connectionless_packet()?;
             continue;
         }
 
@@ -2503,7 +2527,7 @@ unsafe fn sv_read_packets() {
                 *packets = (*packets).wrapping_add(1);
                 *cl.add(h.client_send_message).cast::<c_int>() = 1; // reply at end of frame
                 if int_at(cl, h.client_state) != h.cs_zombie {
-                    SV_ExecuteClientMessage(cl);
+                    crate::vm_call!(SV_ExecuteClientMessage, SV_TryExecuteClientMessage, cl)?;
                 }
             }
             break;
@@ -2511,11 +2535,13 @@ unsafe fn sv_read_packets() {
 
         // a packet not from a known client is dropped without a word
     }
+    Ok(())
 }
 
-/// SV_Frame: one server frame of `time` seconds.
-#[no_mangle]
-pub unsafe extern "C" fn SV_Frame(time: f32) {
+// SV_Frame: one server frame of `time` seconds.
+crate::vm_export!(SV_Frame, SV_TryFrame, frame(time: f32));
+
+unsafe fn frame(time: f32) -> VmResult<()> {
     let h = f();
 
     START = Sys_DoubleTime();
@@ -2530,27 +2556,27 @@ pub unsafe extern "C" fn SV_Frame(time: f32) {
     *SvMainHw_SvTimeAddr() += time as f64;
 
     // check timeouts
-    SV_CheckTimeouts();
+    check_timeouts()?;
 
     // toggle the log buffer if full
     SV_CheckLog();
 
     // move autonomous things around if enough time has passed
-    SV_Physics();
+    crate::vm_call!(SV_Physics, Phys_TryPhysicsHw)?;
 
     // get packets
-    sv_read_packets();
+    sv_read_packets()?;
 
     // check for commands typed to the host
     SV_GetConsoleCommands();
 
     // process console commands
-    Cbuf_Execute();
+    crate::vm_call!(Cbuf_Execute, Cbuf_TryExecute)?;
 
     SV_CheckVars();
 
     // send messages back to the clients that had packets read this frame
-    SV_SendClientMessages();
+    crate::vm_call!(SV_SendClientMessages, SV_TrySendClientMessages)?;
 
     // send a heartbeat to the master if needed
     Master_Heartbeat();
@@ -2570,6 +2596,7 @@ pub unsafe extern "C" fn SV_Frame(time: f32) {
         *stats_at::<c_int>(h.stats_packets) = 0;
         *stats_at::<c_int>(h.stats_count) = 0;
     }
+    Ok(())
 }
 
 // --- slice I1: the masters, the final message, the shutdown and the network --
@@ -2899,6 +2926,18 @@ unsafe fn sv_init_local() {
 /// (scripts/check-rust-abi.sh) does, and there this one stays mangled.
 #[cfg_attr(not(feature = "sv_main_init"), no_mangle)]
 pub unsafe extern "C" fn SV_Init() {
+    if init().is_err() {
+        panic!("failed callback reached legacy wrapper");
+    }
+}
+
+#[cfg(feature = "vm_callbacks")]
+#[no_mangle]
+pub unsafe extern "C" fn SV_TryInit() -> c_int {
+    init().is_err() as c_int
+}
+
+unsafe fn init() -> VmResult<()> {
     let h = f();
     let g = fi();
     let termonly = g.print_termonly as c_uint;
@@ -2955,18 +2994,19 @@ pub unsafe extern "C" fn SV_Init() {
     Cvar_UnlockAll(); // unlock the early-set cvars after init
 
     Cbuf_InsertText(c"exec server.cfg\n".as_ptr());
-    Cbuf_Execute();
+    crate::vm_call!(Cbuf_Execute, Cbuf_TryExecute)?;
 
     Cmd_StuffCmds_f(); // process command line arguments
-    Cbuf_Execute();
+    crate::vm_call!(Cbuf_Execute, Cbuf_TryExecute)?;
 
     if SvMainHw_SvState() == g.ss_dead {
         // no map specified on the command line: spawn demo1.map
-        Cmd_ExecuteString(c"map demo1".as_ptr(), h.src_command);
+        crate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, c"map demo1".as_ptr(), h.src_command)?;
     }
     if SvMainHw_SvState() == g.ss_dead {
         SV_Error(c"Couldn't spawn a server".as_ptr());
     }
+    Ok(())
 }
 
 // --- test hooks for the differential harness ---------------------------------

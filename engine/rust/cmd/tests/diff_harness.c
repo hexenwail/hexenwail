@@ -1715,6 +1715,10 @@ static void run_case(const char *what, void (*scenario)(void))
 	}
 }
 
+#ifdef VM_CALLBACKS
+#include "vm_commands.inc"
+#endif
+
 /*----------------------------------------------------------------------------
  * main
  *--------------------------------------------------------------------------*/
@@ -1741,6 +1745,22 @@ int main(void)
 	run_case("cbuf", scenario_cbuf);
 	run_case("aliases", scenario_aliases);
 	run_case("dispatch", scenario_dispatch);
+#ifdef VM_CALLBACKS
+	run_case("VM command order", scenario_vm_commands);
+	/* Only the checked arm can fail. Give it its own child as well: the
+	 * registry lives in the hunk, which every scenario reinitializes. */
+	{
+		static unsigned char cancelled[TRACE_MAX];
+		size_t len;
+		int n, failed;
+		if (run_impl(IMPL_RUST, run_vm_failures, cancelled, &len, &n, &failed))
+			failures++;
+		else {
+			checks += n;
+			failures += failed;
+		}
+	}
+#endif
 	run_case("startup and stuffcmds", scenario_startup);
 	run_case("add after host_initialized", scenario_after_init);
 	run_case("engine defaults after default.cfg", scenario_engine_defaults);

@@ -159,6 +159,34 @@ void SV_DropClient(qboolean crash)
 	host_client->active = false;
 }
 
+#ifdef VM_CALLBACKS
+#include "vm_disposition.h"
+extern int SV_TryRunClients(void);
+static char cancel;
+static const char *reason;
+
+int Cmd_TryExecuteString(const char *s, cmd_source_t src)
+{
+	Cmd_ExecuteString(s, src);
+	if (cancel == 'C' && !strcmp(s, "spawn")) {
+		reason = "ClientConnect";
+		return 1;
+	}
+	return 0;
+}
+
+int SV_TryDropClient(qboolean crash)
+{
+	if (cancel == 'D') {
+		record('D', crash);
+		reason = "ClientDisconnect";
+		return 1;
+	}
+	SV_DropClient(crash);
+	return 0;
+}
+#endif
+
 void SV_ClientThink(void)
 {
 	if (!timing) record('T', 0);
@@ -277,6 +305,32 @@ static void command(sizebuf_t *b, const char *s)
 	MSG_WriteByte(b, clc_stringcmd);
 	MSG_WriteString(b, s);
 }
+
+#ifdef VM_CALLBACKS
+static void cancelled_input(char kind, const char *expected)
+{
+	setup(19, 0);
+	count = 2;
+	sizebuf_t *first = packet(0, 1);
+	if (kind == 'C') {
+		command(first, "spawn");
+		command(first, "begin");
+	} else {
+		MSG_WriteByte(first, clc_disconnect);
+	}
+	command(packet(1, 1), "kill");
+	reset();
+	cancel = kind;
+	reason = NULL;
+	CHECK(SV_TryRunClients() != 0);
+	CHECK(reason && !strcmp(reason, expected));
+	CHECK(logged == 2 && logbook[0].kind == 'N' && logbook[1].kind == kind);
+	CHECK(host_client == clients && next_packet == 1);
+	if (kind == 'C') CHECK(!strcmp(logbook[1].text, "spawn"));
+	VM_CheckDisposition(reason);
+	cancel = 0;
+}
+#endif
 
 static void policy(void)
 {
@@ -490,6 +544,10 @@ int main(void)
 	policy();
 	streams();
 	scheduling();
+#ifdef VM_CALLBACKS
+	cancelled_input('C', "ClientConnect");
+	cancelled_input('D', "ClientDisconnect");
+#endif
 	printf("%d exact input, state and ordered callback comparisons\n", cases);
 	double c = 0, rust = 0;
 	for (int i = 0; i < 3; i++) {

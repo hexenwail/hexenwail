@@ -88,7 +88,13 @@ static void Host_Restart (const char *caller)
 	if (restore && LoadGamestate(mapname, startspot, 3) == 0)
 		return;
 
+#ifdef VM_CALLBACKS
+	/* A failed settling frame can leave sv.active set. */
+	if (SV_TrySpawnServer (mapname, startspot))
+		return;
+#else
 	SV_SpawnServer (mapname, startspot);
+#endif
 	if (!sv.active)
 		Host_Error ("%s: cannot restart map %s", caller, mapname);
 	if (restore)

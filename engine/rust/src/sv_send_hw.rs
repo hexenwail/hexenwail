@@ -48,6 +48,7 @@ use core::mem::MaybeUninit;
 use crate::c_cast::cvt_c;
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init, SZ_Write};
+use crate::vm_callback::VmResult;
 
 type Vec3 = [f32; 3];
 
@@ -159,7 +160,10 @@ extern "C" {
     fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC);
     fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: *mut SizeBufC);
     fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut SizeBufC);
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_DropClient(drop: *mut u8);
+    #[cfg(feature = "vm_callbacks")]
+    fn SV_TryDropClient(drop: *mut u8) -> c_int;
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Netchan_CanPacket(chan: *const u8) -> c_int;
@@ -515,8 +519,9 @@ unsafe fn cleanup_ents() {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn SV_SendClientMessages() {
+crate::vm_export!(SV_SendClientMessages, SV_TrySendClientMessages, send_client_messages());
+
+unsafe fn send_client_messages() -> VmResult<()> {
     let f = facts();
     update_to_reliable_messages();
 
@@ -531,7 +536,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
             let name = at::<c_char>(c, f.name);
             SV_BroadcastPrintf(f.high, c"%s overflowed\n".as_ptr(), name);
             CON_Printf(f.normal, c"WARNING: reliable overflow for %s\n".as_ptr(), name);
-            SV_DropClient(c);
+            crate::vm_call!(SV_DropClient, SV_TryDropClient, c)?;
             *at::<c_int>(c, f.send_message) = 1;
             // Do not choke the disconnect.
             *at::<f64>(c, f.cleartime) = 0.0;
@@ -556,10 +561,12 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
     }
 
     cleanup_ents();
+    Ok(())
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn SV_SendMessagesToAll() {
+crate::vm_export!(SV_SendMessagesToAll, SV_TrySendMessagesToAll, send_messages_to_all());
+
+unsafe fn send_messages_to_all() -> VmResult<()> {
     let f = facts();
     for i in 0..MAX_CLIENTS {
         let c = client(i);
@@ -567,5 +574,6 @@ pub unsafe extern "C" fn SV_SendMessagesToAll() {
             *at::<c_int>(c, f.send_message) = 1;
         }
     }
-    SV_SendClientMessages();
+    send_client_messages()?;
+    Ok(())
 }

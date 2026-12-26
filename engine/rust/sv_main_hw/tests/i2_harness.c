@@ -1114,6 +1114,46 @@ static void count_case (void)
 		count (O_HEAP_ODD);
 }
 
+#ifdef VM_CALLBACKS
+#include "sv_main_hw/tests/vm_fault.h"
+extern int SV_TryInit (void);
+
+int Cbuf_TryExecute (void)
+{
+	Cbuf_Execute ();
+	return fault_at (cbuf_executes == 1 ? "server.cfg" : "+map", loglen[side]);
+}
+
+int Cmd_TryExecuteString (const char *text, cmd_source_t src)
+{
+	Cmd_ExecuteString (text, src);
+	if (strcmp (text, "map demo1") || src != src_command)
+		abort ();
+	return fault_at ("map demo1", loglen[side]);
+}
+
+static void check_failures (void)
+{
+	static const char *const faults[] = { "server.cfg", "+map", "map demo1" };
+	memset (&proto, 0, sizeof proto);
+	proto.argc = 1;
+	proto.argv[0] = "hwsv";
+	proto.memsize = memsizes[0];
+	side = SIDE_RUST;
+	for (int i = 0; i < 3; i++) {
+		loglen[side] = fallback_called = cbuf_executes = 0;
+		seed ();
+		in_init = 1;
+		fault_target = faults[i];
+		int status = SV_TryInit ();
+		in_init = 0;
+		if (fallback_called != (i == 2) || cbuf_executes != (i ? 2 : 1))
+			abort ();
+		check_cancelled (status, loglen[side]);
+	}
+}
+#endif
+
 int main (int argc, char **argv)
 {
 	long	ncases = argc > 1 ? atol (argv[1]) : 200000;
@@ -1223,6 +1263,9 @@ int main (int argc, char **argv)
 		printf ("sv_main_hw differential harness (i2): FAIL (%ld mismatch(es))\n", mismatches);
 		return 1;
 	}
+#ifdef VM_CALLBACKS
+	check_failures ();
+#endif
 	printf ("sv_main_hw differential harness (i2): PASS (%ld cases, byte for byte: every console line with its flags and format, every COM_CheckParm, Sys_Error and SV_Error, every subsystem init, hunk call, cvar registration, callback, lock, set and unlock, command registration, command buffer call, va and broadcast, in order with their arguments; and after SV_Init sv_protocol, host_hunklevel, host_initialized, sv.state, svs.info, the fraglog fields and buffers, svs.last_heartbeat and all of localmodels; after up to %d serverinfo callbacks svs.info again; all of svs in one case in 13)\n", i, NCB);
 	return 0;
 }

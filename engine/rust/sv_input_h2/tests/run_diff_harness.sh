@@ -11,6 +11,11 @@ case ${VARIANT:-} in
     h2ded) flags=(-DSERVERONLY) ;;
     *) echo 'set VARIANT=client or h2ded' >&2; exit 2 ;;
 esac
+if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
+    flags+=(-DVM_CALLBACKS -I"$engine/rust")
+    VM_HOST_CHECK=$(bash "$engine/../scripts/build-vm-disposition.sh" "$OUT" "$VARIANT")
+    export VM_HOST_CHECK
+fi
 case $(uname -s) in
     Darwin) gc=-Wl,-dead_strip ;;
     *) gc=-Wl,--gc-sections ;;

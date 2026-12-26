@@ -118,6 +118,7 @@ use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
+use crate::vm_callback::{execute, VmResult};
 
 /// sv_ccmds_hw_target.c's `sv_ccmds_hw_facts_t`, field for field.
 #[repr(C)]
@@ -254,11 +255,19 @@ extern "C" {
     fn fclose(stream: *mut c_void) -> c_int;
     fn fflush(stream: *mut c_void) -> c_int;
     fn SV_GetLevelname() -> *const c_char;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_SendMessagesToAll();
+    #[cfg(feature = "vm_callbacks")]
+    fn SV_TrySendMessagesToAll() -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_SpawnServer(server: *const c_char, startspot: *const c_char);
+    #[cfg(feature = "vm_callbacks")]
+    fn SV_TrySpawnServer(server: *const c_char, startspot: *const c_char) -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_DropClient(drop: *mut u8);
+    #[cfg(feature = "vm_callbacks")]
+    fn SV_TryDropClient(drop: *mut u8) -> c_int;
     fn SV_CalcPing(cl: *mut u8) -> c_int;
-    fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
     fn atoi(s: *const c_char) -> c_int;
     fn floor(x: c_double) -> c_double;
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
@@ -486,6 +495,12 @@ unsafe extern "C" fn give_f() {
 
 /// SV_Map_f: map <levelname> [startspot].
 unsafe extern "C" fn map_f() {
+    if map().is_err() {
+        panic!("failed callback reached legacy wrapper");
+    }
+}
+
+unsafe fn map() -> VmResult<()> {
     let f = facts();
     let mut level: [c_char; QPATH_BUF] = [0; QPATH_BUF];
     let mut expanded: [c_char; QPATH_BUF] = [0; QPATH_BUF];
@@ -497,7 +512,7 @@ unsafe extern "C" fn map_f() {
         if *f.state == f.ss_active {
             CON_Printf(PRINT_NORMAL, c"Current level: %s [ %s ]\n".as_ptr(), SV_GetLevelname(), f.name);
         }
-        return;
+        return Ok(());
     }
 
     q_strlcpy(level.as_mut_ptr(), Cmd_Argv(1), qpath);
@@ -512,19 +527,26 @@ unsafe extern "C" fn map_f() {
     q_snprintf(expanded.as_mut_ptr(), qpath, c"maps/%s.bsp".as_ptr(), level.as_ptr());
     if FS_FileExists(expanded.as_ptr(), ptr::null_mut()) == 0 {
         CON_Printf(PRINT_NORMAL, c"Can't find %s\n".as_ptr(), expanded.as_ptr());
-        return;
+        return Ok(());
     }
 
     SV_BroadcastCommand(c"changing\n".as_ptr());
-    SV_SendMessagesToAll();
+    crate::vm_call!(SV_SendMessagesToAll, SV_TrySendMessagesToAll)?;
 
-    SV_SpawnServer(level.as_ptr(), startspot);
+    crate::vm_call!(SV_SpawnServer, SV_TrySpawnServer, level.as_ptr(), startspot)?;
 
     SV_BroadcastCommand(c"reconnect\n".as_ptr());
+    Ok(())
 }
 
 /// SV_Kick_f: kick a user off of the server.
 unsafe extern "C" fn kick_f() {
+    if kick().is_err() {
+        panic!("failed callback reached legacy wrapper");
+    }
+}
+
+unsafe fn kick() -> VmResult<()> {
     let f = facts();
     let uid = atoi(Cmd_Argv(1));
 
@@ -539,21 +561,28 @@ unsafe extern "C" fn kick_f() {
             // SV_BroadcastPrintf message
             SV_ClientPrintf(cl, f.print_high, c"You were kicked from the game\n".as_ptr());
             // #1180: no ClientKill after the drop (it ran on sv_player)
-            SV_DropClient(cl);
-            return;
+            crate::vm_call!(SV_DropClient, SV_TryDropClient, cl)?;
+            return Ok(());
         }
     }
 
     CON_Printf(PRINT_NORMAL, c"Couldn't find user number %i\n".as_ptr(), uid);
+    Ok(())
 }
 
 /// SV_Smite_f.
 unsafe extern "C" fn smite_f() {
+    if smite().is_err() {
+        panic!("failed callback reached legacy wrapper");
+    }
+}
+
+unsafe fn smite() -> VmResult<()> {
     let f = facts();
 
     if (*f.g_smite_player).is_null() {
         // needs HW v0.15 progs
-        return;
+        return Ok(());
     }
 
     let uid = atoi(Cmd_Argv(1));
@@ -566,7 +595,7 @@ unsafe extern "C" fn smite_f() {
         if int_of(cl, f.userid) == uid {
             if *at::<c_float>(cl, f.old_health) <= 0.0 {
                 CON_Printf(PRINT_NORMAL, c"%s is already dead!\n".as_ptr(), at::<c_char>(cl, f.cl_name));
-                return;
+                return Ok(());
             }
             SV_BroadcastPrintf(f.print_high, c"%s was Smitten by GOD!\n".as_ptr(), at::<c_char>(cl, f.cl_name));
 
@@ -574,13 +603,14 @@ unsafe extern "C" fn smite_f() {
 
             **f.g_time = *f.time as c_float;
             **f.g_self = edict_to_prog(edict_of(cl));
-            PR_ExecuteProgram(**f.g_smite_player, c"SmitePlayer".as_ptr());
+            execute(**f.g_smite_player, c"SmitePlayer".as_ptr())?;
 
             **f.g_self = old_self;
-            return;
+            return Ok(());
         }
     }
     CON_Printf(PRINT_NORMAL, c"Couldn't find user number %i\n".as_ptr(), uid);
+    Ok(())
 }
 
 /// `100.0 * drop_count / incoming_sequence`, status's drop percentage.
@@ -949,6 +979,24 @@ unsafe extern "C" fn gamedir_f() {
 /// SV_Restart_f (#1149): the progs' single-player respawn asks for it; stock
 /// HexenWorld servers have nothing to give, so this does nothing, quietly.
 unsafe extern "C" fn restart_f() {}
+
+// The harness command dispatcher receives the same registered pointers as
+// the live engine. Only commands capable of entering QC need checked bodies.
+#[cfg(feature = "vm_callbacks")]
+#[no_mangle]
+pub unsafe extern "C" fn SV_TryOperatorCommand(command: unsafe extern "C" fn()) -> c_int {
+    let result = if core::ptr::fn_addr_eq(command, map_f as unsafe extern "C" fn()) {
+        map()
+    } else if core::ptr::fn_addr_eq(command, kick_f as unsafe extern "C" fn()) {
+        kick()
+    } else if core::ptr::fn_addr_eq(command, smite_f as unsafe extern "C" fn()) {
+        smite()
+    } else {
+        command();
+        Ok(())
+    };
+    result.is_err() as c_int
+}
 
 /// SV_InitOperatorCommands.
 #[no_mangle]

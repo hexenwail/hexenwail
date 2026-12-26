@@ -1,0 +1,259 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Included in the differential driver so the host slices can use the active
+ * registry, source and token APIs. Only the VM and host services are scripted. */
+#include "vm_disposition.h"
+extern int Cmd_TryExecuteString(const char *, cmd_source_t);
+extern int Cbuf_TryExecute(void);
+
+static const char *inject, *diagnostic;
+static char events[64];
+static int nevents;
+
+static void event(char kind)
+{
+	if (nevents >= sizeof(events) - 1) abort();
+	events[nevents++] = kind;
+	events[nevents] = 0;
+}
+
+static int try_program(int func, const char *name)
+{
+	event('0' + func);
+	rec_str(name);
+	if (inject && !strcmp(inject, name)) {
+		if (!diagnostic) diagnostic = name;
+		return 1;
+	}
+	return 0;
+}
+
+/* Keep xcommand_t intact, including Rust builtins. The status is consumed
+ * immediately on return from the C handler, before the next dispatch. */
+int Cmd_TryInvoke(xcommand_t callback)
+{
+	callback();
+	return diagnostic != NULL;
+}
+
+static void next_command(void) { event('N'); }
+
+#ifdef H2W
+/* The full operator and user handlers have their own HW differential gates.
+ * Here the registered operator exercises the shared command dispatcher. */
+static void smite(void)
+{
+	check(*cur->source == src_command && !strcmp(cur->Argv(1), "7"), "smite arguments");
+	if (try_program(1, "SmitePlayer")) return;
+	event('S');
+}
+#else
+static client_t peers[2];
+static edict_t entities[4];
+static byte wire[8192];
+static float globals[64];
+static int self_id;
+static func_t connect_fn = 1, put_fn = 2, reenter_fn = 3, kill_fn = 4;
+static dprograms_t program;
+static double old_svtime;
+server_static_t svs;
+server_t sv;
+client_t *host_client;
+edict_t *sv_player;
+sv_globals_t sv_globals;
+float *pr_globals = globals;
+dprograms_t *progs = &program;
+cvar_t deathmatch, skill;
+int sv_protocol = 19;
+qboolean ignore_precache;
+
+int PR_SetEngineString(const char *s) { return 1; }
+void PR_InitSpawnParms(void) { event('P'); }
+double Sys_DoubleTime(void) { return 0; }
+double NET_QSocketGetTime(const struct qsocket_s *s) { return 0; }
+edict_t *EDICT_NUM(int n) { return entities + n; }
+void SV_SpawnQuakeStats(client_t *cl) { event('Q'); }
+void SV_UpdateEffects(sizebuf_t *msg) { event('E'); }
+void SV_WriteClientdataToMessage(client_t *cl, edict_t *e, sizebuf_t *msg) { event('W'); }
+void SV_ClientPrintf(unsigned flags, const char *fmt, ...) { event('!'); }
+static qboolean Host_PlayerCommand(void) { return *cur->source == src_client; }
+static int LoadGamestate(const char *level, const char *spot, int mode)
+{
+	/* No saved level: Host_Restart respawns, then restores both clients. */
+	if (mode == 3) {
+		event('R');
+		return -1;
+	}
+	check(mode == 1, "expected client restore");
+	event('L');
+	return 0;
+}
+void SV_SpawnServer(const char *name, const char *spot) { event('M'); }
+static int SV_TrySpawnServer(const char *name, const char *spot)
+{
+	SV_SpawnServer(name, spot);
+	if (inject && !strcmp(inject, "worldspawn")) {
+		diagnostic = inject;
+		return 1;
+	}
+	return 0;
+}
+#ifdef SERVERONLY
+static qboolean Host_CanChangelevel(void) { return sv.active; }
+#else
+client_static_t cls;
+static qboolean Host_AutoLoad(void) { return false; }
+#endif
+#define Host_Error(...) abort()
+int SaveGamestate(qboolean clients_only)
+{
+	check(clients_only, "expected clients-only save");
+	event('S');
+	return 0;
+}
+#ifdef SERVERONLY
+static void Host_RestoreInventoryPage(client_t *client, int n) { event('I'); }
+#else
+ex_inventory_page_t *SV_ClientInventoryPage(int n) { event('I'); return NULL; }
+static dfunction_t functions[6];
+dfunction_t *pr_functions = functions;
+vec3_t r_origin, vpn;
+char key_lines[32][MAXCMDLINE];
+int key_linepos, edit_line;
+edict_t *ED_Alloc(void) { event('A'); return entities + 3; }
+dfunction_t *ED_FindFunctioni(const char *s) { return !strcmp(s, "monster") ? functions + 5 : NULL; }
+const char *PR_GetString(int n) { return "monster"; }
+#define q_snprintf snprintf
+#define q_tolower q_tolower_c
+#endif
+
+#define cmd_source (*cur->source)
+#define Cmd_Argv cur->Argv
+#define Cmd_Argc cur->Argc
+#define PR_ExecuteProgram(func, name) do { \
+	if (try_program(func, name)) { \
+		ignore_precache = false; \
+		return; \
+	} \
+} while (0)
+#include "vm_host_commands.inc"
+#undef PR_ExecuteProgram
+#undef Cmd_Argc
+#undef Cmd_Argv
+#undef cmd_source
+#undef q_snprintf
+#undef q_tolower
+
+#undef Host_Error
+#endif
+
+static void vm_setup(void)
+{
+	cur->Cbuf_Init();
+	cur->Init();
+	cur->AddCommand("nextcmd", next_command);
+#ifdef H2W
+	cur->AddCommand("smite", smite);
+#else
+	svs.clients = peers;
+	svs.maxclients = 1;
+	sv.active = true;
+	sv.edicts = entities;
+	sv.time = 10;
+	program.entityfields = sizeof(entvars_t) / 4;
+	sv_globals.time = globals + 32;
+	sv_globals.self = &self_id;
+	sv_globals.parm = globals + 33;
+	sv_globals.total_secrets = sv_globals.total_monsters = globals + 50;
+	sv_globals.found_secrets = sv_globals.killed_monsters = globals + 51;
+	sv_globals.ClientConnect = &connect_fn;
+	sv_globals.PutClientInServer = &put_fn;
+	sv_globals.ClientReEnter = &reenter_fn;
+	sv_globals.ClientKill = &kill_fn;
+	for (int i = 0; i < 2; ++i) {
+		peers[i].active = true;
+		peers[i].edict = entities + i + 1;
+	}
+	host_client = peers;
+	sv_player = peers->edict;
+	SZ_Init(&peers->message, wire, sizeof(wire));
+	cur->AddCommand("kill", Host_Kill_f);
+	cur->AddCommand("spawn", Host_Spawn_f);
+	cur->AddCommand("restart", Host_Restart_f);
+#ifndef SERVERONLY
+	cur->AddCommand("create", Host_Create_f);
+#endif
+#endif
+}
+
+static void scenario_vm_commands(void)
+{
+	vm_setup();
+#ifdef H2W
+	cur->Cbuf_AddText("smite 7;nextcmd\n");
+	cur->Cbuf_Execute();
+	check(!strcmp(events, "1SN"), "operator order: %s", events);
+#else
+	cur->ExecuteString("spawn", src_client);
+	check(peers->sendsignon && peers->message.cursize > 2 &&
+		wire[peers->message.cursize - 2] == svc_signonnum &&
+		wire[peers->message.cursize - 1] == 3, "missing signon 3");
+	rec(wire, peers->message.cursize);
+	cur->ExecuteString("kill", src_client);
+#ifndef SERVERONLY
+	cur->Cbuf_AddText("create monster;nextcmd\n");
+	cur->Cbuf_Execute();
+	check(!ignore_precache && !strcmp(events, "P12QEW4A5N"), "console order: %s", events);
+#else
+	check(!strcmp(events, "P12QEW4"), "signon order: %s", events);
+#endif
+	rec_str(events);
+	nevents = 0;
+	svs.maxclients = 2;
+	cur->Cbuf_AddText("restart restore;nextcmd\n");
+	cur->Cbuf_Execute();
+	check(!strcmp(events, "RML3I3ISN"), "reentry order: %s", events);
+#endif
+	rec_str(events);
+}
+
+static void cancel_command(const char *text, cmd_source_t source, const char *reason, const char *prefix)
+{
+	int status;
+	inject = reason;
+	diagnostic = NULL;
+	nevents = 0;
+	events[0] = 0;
+	if (source == src_client) {
+		status = Cmd_TryExecuteString(text, source);
+	} else {
+		cur->Cbuf_AddText(text);
+		cur->Cbuf_AddText(";nextcmd\n");
+		status = Cbuf_TryExecute();
+	}
+	check(status != 0 && diagnostic && !strcmp(diagnostic, reason), "%s not returned", reason);
+	check(!strcmp(events, prefix), "%s trace: %s, expected %s", reason, events, prefix);
+#ifndef H2W
+	check(!peers->sendsignon && !peers->message.cursize, "%s wrote signon", reason);
+	check(!ignore_precache, "%s leaked precache override", reason);
+#endif
+	if (status && diagnostic) VM_CheckDisposition(diagnostic);
+	cur->Cbuf_Clear();
+}
+
+static void run_vm_failures(void)
+{
+	vm_setup();
+#ifdef H2W
+	cancel_command("smite 7", src_command, "SmitePlayer", "1");
+#else
+	cancel_command("spawn", src_client, "ClientConnect", "P1");
+	cancel_command("spawn", src_client, "PutClientInServer", "P12");
+	cancel_command("kill", src_client, "ClientKill", "4");
+#ifndef SERVERONLY
+	cancel_command("create monster", src_command, "monster", "A5");
+#endif
+	svs.maxclients = 2;
+	cancel_command("restart restore", src_command, "ClientReEnter", "RML3");
+	cancel_command("restart restore", src_command, "worldspawn", "RM");
+#endif
+}

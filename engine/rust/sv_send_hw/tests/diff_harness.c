@@ -758,6 +758,35 @@ static clock_t bench(int rust)
 	return total;
 }
 
+#ifdef VM_CALLBACKS
+#include "sv_main_hw/tests/vm_fault.h"
+extern int SV_TrySendMessagesToAll(void);
+
+int SV_TryDropClient(client_t *cl)
+{
+	if (fault_at("overflow disconnect", obs ? obs->loglen : 0))
+		return 1;
+	SV_DropClient(cl);
+	return 0;
+}
+
+static void check_failures(struct observation *pair)
+{
+	/* Reuse directed()'s spawned client. A failed drop must neither send
+	 * the disconnect nor perform normal end-of-frame entity cleanup. */
+	obs = pair;
+	client_t *cl = svs.clients;
+	cl->netchan.message.overflowed = true;
+	cl->netchan.cleartime = 42;
+	EDICT(2)->v.wpn_sound = 9;
+	fault_target = "overflow disconnect";
+	int status = SV_TrySendMessagesToAll();
+	CHECK(cl->netchan.cleartime == 42 && EDICT(2)->v.wpn_sound == 9);
+	check_cancelled(status, obs->loglen);
+	obs = NULL;
+}
+#endif
+
 int main(int argc, char **argv)
 {
 	int cases = argc > 1 ? atoi(argv[1]) : 10000;
@@ -769,6 +798,9 @@ int main(int argc, char **argv)
 
 	directed(0, pair);
 	directed(1, pair);
+#ifdef VM_CALLBACKS
+	check_failures(pair);
+#endif
 	for (int i = 0; i < cases; ++i)
 		compare((uint64_t)i, pair);
 	munmap(pair, 3 * sizeof *pair);

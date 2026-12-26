@@ -5692,7 +5692,11 @@ Used for both fresh maps and savegame loads.  A fresh map would also need
 to call ED_CallSpawnFunctions () to let the objects initialize themselves.
 ================
 */
+#ifdef VM_CALLBACKS
+int ED_TryLoadFromFile (const char *data)
+#else
 void ED_LoadFromFile (const char *data)
+#endif
 {
 	dfunction_t	*func;
 	const char	*spawnname;
@@ -5934,7 +5938,14 @@ void ED_LoadFromFile (const char *data)
 
 		spawnname = PR_GetString (ent->v.classname);
 		*sv_globals.self = EDICT_TO_PROG(ent);
+#ifdef VM_CALLBACKS
+		/* The spawn caller owns recovery. Never postprocess this entity
+		 * or flush the partial HW signon after a cancelled program. */
+		if (PR_TryExecuteProgram (func - pr_functions, spawnname))
+			return 1;
+#else
 		PR_ExecuteProgram (func - pr_functions, spawnname);
+#endif
 #ifndef H2W
 		if (progs == pr_qplayer_image && ent == sv.edicts)
 			ED_QuakePlayerWorld ();
@@ -5967,6 +5978,9 @@ void ED_LoadFromFile (const char *data)
 	ED_QuakeMapLoaded ();
 #endif
 	Con_DPrintf ("%i entities inhibited\n", inhibit);
+#ifdef VM_CALLBACKS
+	return 0;
+#endif
 }
 
 

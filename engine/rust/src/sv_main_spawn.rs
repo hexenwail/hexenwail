@@ -314,7 +314,13 @@ extern "C" {
     fn va(format: *const c_char, ...) -> *mut c_char;
     fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8;
     fn PR_SetEngineString(s: *const c_char) -> c_int;
+    #[cfg(feature = "vm_callbacks")]
+    fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
+    #[cfg(feature = "vm_callbacks")]
+    fn Phys_TryPhysics() -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_Physics();
     fn SV_CreateBaseline();
     fn SV_SendServerinfo(client: *mut u8);
@@ -745,9 +751,9 @@ unsafe fn sky_256x128(f: &SvMainSpawnFacts, tex: *mut u8) -> bool {
 
 // --- the spawn ---------------------------------------------------------------
 
+crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const c_char, startspot: *const c_char));
 /// SV_SpawnServer: the start of every level.
-#[no_mangle]
-pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const c_char) {
+unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
     let f = facts();
     let sv = SvMainSpawn_Server();
     let svs = SvMainSpawn_Static();
@@ -958,7 +964,7 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
             // (uhexen2-h9zy, the C's note).
             SvMainSpawn_EndLoadingPlaque();
         }
-        return;
+        return Ok(());
     }
     let models = ptr_at::<u8>(sv, f.sv_models);
     *models.add(1) = worldmodel();
@@ -1047,7 +1053,7 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
     **ptr_at::<c_float>(globals, f.g_serverflags) = *int_at(svs, f.svs_serverflags) as c_float;
 
     loading_step(5);
-    ED_LoadFromFile(*ptr_at::<c_char>(worldmodel(), f.qmodel_entities));
+    crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *ptr_at::<c_char>(worldmodel(), f.qmodel_entities))?;
 
     *int_at(sv, f.sv_active) = 1;
 
@@ -1056,8 +1062,8 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
 
     // run two frames to allow everything to settle
     *SvMainSpawn_HostFrametime() = 0.1;
-    SV_Physics();
-    SV_Physics();
+    crate::vm_call!(SV_Physics, Phys_TryPhysics)?;
+    crate::vm_call!(SV_Physics, Phys_TryPhysics)?;
 
     // create a baseline for more efficient communications
     SV_CreateBaseline();
@@ -1105,6 +1111,7 @@ pub unsafe extern "C" fn SV_SpawnServer(server: *const c_char, startspot: *const
     if f.client_build != 0 {
         loading_done();
     }
+    Ok(())
 }
 
 // --- test hooks for the differential harness ---------------------------------

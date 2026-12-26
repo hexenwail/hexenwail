@@ -43,6 +43,11 @@ mkdir -p "$OUT"
 [ "$VARIANT" = h2 ] || { echo "error: VARIANT must be h2 (this slice is Hexen II's alone)" >&2; exit 2; }
 
 INCS=(-I"$engine/hexen2" -I"$engine/h2shared" -I"$root/common" -I"$rust_root")
+if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
+	INCS+=(-DVM_CALLBACKS)
+	VM_HOST_CHECK=$(bash "$root/scripts/build-vm-disposition.sh" "$OUT" both)
+	export VM_HOST_CHECK
+fi
 fixture=sv_main_spawn_h2.c
 WARN=(-Wall -Wno-unused-function -Wno-comment)
 SECT=(-ffunction-sections -fdata-sections)

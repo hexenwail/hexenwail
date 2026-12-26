@@ -59,6 +59,15 @@ void		SV_Physics_Step (edict_t *ent);
 void		SV_RunEntity (edict_t *ent);
 #endif
 #ifdef VM_CALLBACKS
+#include "vm_disposition.h"
+int WorldLink_WalkPending (void);
+#ifdef SV_HW
+int Phys_TryPhysicsHw (void);
+#else
+int Phys_TryPhysics (void);
+#endif
+static void observe_callback (const char *name);
+static int cancel_callback (const char *name);
 int		Phys_TryPhysics_None (edict_t *ent);
 #endif
 /* the C original's static functions, through c_ref_move.c's wrappers */
@@ -260,6 +269,9 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 	edict_t	*other = PROG_TO_EDICT(*sv_globals.other);
 	char	t[48];
 
+#ifdef VM_CALLBACKS
+	observe_callback (funcname);
+#endif
 	n_qc++;
 	snprintf (t, sizeof (t), "%a", *sv_globals.time);
 	canon_text (t);
@@ -350,6 +362,8 @@ static func_t fail_func;
 static int attempts;
 int PR_TryExecuteProgram (func_t fnum, const char *name)
 {
+	if (cancel_callback (name))
+		return 1;
 	if (fail_func)
 	{
 		attempts++;
@@ -690,6 +704,9 @@ static void gen_mover (edict_t *e, int i)
 	if (is_brush (e))
 	{
 		e->v.movetype = MOVETYPE_PUSH;
+#ifdef VM_CALLBACKS
+		e->v.blocked = 400 + i;
+#endif
 		for (k = 0; k < 3; k++)
 			e->v.velocity[k] = chance (50) ? 0 : frand (-100, 100);
 		e->v.ltime = chance (50) ? 0 : (float) sv.time;
@@ -1184,6 +1201,101 @@ static void gen_call (call_t *c)
 #endif
 }
 
+#ifdef VM_CALLBACKS
+/* Replay the first real C frame reaching each route in a child. This keeps
+ * walk numbers, HW's old_time and the deterministic generator synchronized
+ * in the parent. Never interrupt a Rust call by jumping out of the callback. */
+enum route { START, THINK, IMPACT, LINK, BLOCKED, CHAIN,
+#ifndef SV_HW
+	PRE, POST,
+#endif
+	ROUTES };
+static const char *const routes[ROUTES] = {
+	"StartFrame", "think", "impact", "trigger", "blocked", "chainmoved",
+#ifndef SV_HW
+	"PlayerPreThink", "PlayerPostThink",
+#endif
+};
+static unsigned reached, covered;
+static int recording, inject = -1, failed;
+static state_t stopped;
+
+static int route (const char *name)
+{
+	if (!strcmp (name, "touch"))
+		return WorldLink_WalkPending () ? LINK : IMPACT;
+	if (!strncmp (name, "think in ", 9))
+		return THINK;
+	for (int i = 0; i < ROUTES; ++i)
+		if (!strcmp (name, routes[i]))
+			return i;
+	return -1;
+}
+
+static void observe_callback (const char *name)
+{
+	if (recording)
+	{
+		int r = route (name);
+		if (r >= 0) reached |= 1u << r;
+	}
+}
+
+static int cancel_callback (const char *name)
+{
+	if (inject < 0) return 0;
+	if (failed) abort (); /* no second callback, even of another kind */
+	if (route (name) != inject) return 0;
+	if (dbg_len > after_c.dbg_len || memcmp (dbg, after_c.dbg, dbg_len))
+		abort ();
+	save (&stopped, 0);
+	failed = 1;
+	return 1;
+}
+
+static void replay_failures (void)
+{
+	for (int r = 0; r < ROUTES; ++r)
+	{
+		unsigned bit = 1u << r;
+		if (!(reached & bit) || (covered & bit)) continue;
+		pid_t child = fork ();
+		int status;
+		if (child == 0)
+		{
+			inject = r;
+#ifdef SV_HW
+			int cancelled = Phys_TryPhysicsHw ();
+#else
+			int cancelled = Phys_TryPhysics ();
+			stopped.walk = 0; /* only the frame-owned guard is released */
+#endif
+			save (&after_rust, 0);
+			if (!cancelled || !failed || WorldLink_WalkPending () ||
+			    memcmp (&after_rust, &stopped, sizeof (stopped)))
+				_exit (2);
+			VM_CheckDisposition (routes[r]);
+#ifndef SV_HW
+			/* The next listen tick starts in a fresh world, not halfway
+			 * through this walk. Reuse the pre-frame fixture as that world. */
+			inject = -1;
+			restore (&before);
+			sv_physics_walk = 0;
+			g.force_retouch = 2;
+			sv.num_edicts = 0;
+			if (Phys_TryPhysics () || sv_physics_walk || g.force_retouch != 1 ||
+			    n_qc != before.qc + 1) _exit (3);
+#endif
+			_exit (0);
+		}
+		if (child < 0 || waitpid (child, &status, 0) != child ||
+		    !WIFEXITED (status) || WEXITSTATUS (status))
+			report (n_cases, "frame cancellation", routes[r]);
+		covered |= bit;
+	}
+}
+#endif
+
 static void compare_case (void)
 {
 	call_t	c;
@@ -1218,9 +1330,17 @@ static void compare_case (void)
 		return;
 	}
 
+#ifdef VM_CALLBACKS
+	reached = 0;
+	recording = c.kind == K_PHYSICS;
+#endif
 	rc = run_one (&c, 0, &after_c);
 	save (&after_c, rc);
 	restore (&before);
+#ifdef VM_CALLBACKS
+	recording = 0;
+	if (reached & ~covered) replay_failures ();
+#endif
 	rr = run_one (&c, 1, &after_rust);
 	save (&after_rust, rr);
 	if (c.kind == K_PHYSICS)
@@ -1443,6 +1563,9 @@ int main (void)
 
 #ifdef VM_CALLBACKS
 	cancellation_case ();
+	for (int r = 0; r < ROUTES; ++r)
+		if (!(covered & (1u << r)))
+			report (n_cases, "missing frame cancellation", routes[r]);
 #endif
 	if (n_fail)
 	{

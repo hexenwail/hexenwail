@@ -85,6 +85,7 @@ use crate::msg_io::{
     MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString, UsercmdC,
 };
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
+use crate::vm_callback::{execute, VmResult};
 
 /// sv_ucmd_hw_target.c's `sv_ucmd_hw_facts_t`, field for field.
 #[repr(C)]
@@ -269,15 +270,20 @@ extern "C" {
     fn SV_GetLevelname() -> *const c_char;
     fn PR_SetEngineString(s: *const c_char) -> c_int;
     fn PR_GetString(num: c_int) -> *const c_char;
-    fn PR_ExecuteProgram(fnum: c_int, funcname: *const c_char);
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut c_float;
     fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC);
     fn SV_CalcPing(cl: *mut u8) -> c_int;
     fn SV_ExtractFromUserinfo(cl: *mut u8);
     fn SV_BeginRedirect(rd: c_int);
     fn SV_EndRedirect();
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_DropClient(drop: *mut u8);
+    #[cfg(feature = "vm_callbacks")]
+    fn SV_TryDropClient(drop: *mut u8) -> c_int;
+    #[cfg(not(feature = "vm_callbacks"))]
     fn SV_ReplayCommands(cl: *mut u8, oldest: *const UsercmdC, oldcmd: *const UsercmdC, newcmd: *const UsercmdC);
+    #[cfg(feature = "vm_callbacks")]
+    fn SV_TryReplayCommands(cl: *mut u8, oldest: *const UsercmdC, oldcmd: *const UsercmdC, newcmd: *const UsercmdC) -> c_int;
     fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int);
     fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int);
     fn FS_OpenFile(filename: *const c_char, file: *mut *mut c_void, path_id: *mut c_uint) -> c_long;
@@ -608,20 +614,21 @@ unsafe fn copy_parms() {
 
 /// Set time and self and run the QuakeC function the global names, read
 /// after both stores as the C reads it.
-unsafe fn run_qc(func: *const *mut c_int, name: &CStr) {
+unsafe fn run_qc(func: *const *mut c_int, name: &CStr) -> VmResult<()> {
     let f = facts();
     **f.g_time = *f.time as c_float;
     **f.g_self = edict_to_prog(player());
-    PR_ExecuteProgram(**func, name.as_ptr());
+    execute(**func, name.as_ptr())?;
+    Ok(())
 }
 
-unsafe fn begin_f() {
+unsafe fn begin_f() -> VmResult<()> {
     let f = facts();
     *at::<c_int>(host(), f.state) = f.spawned;
 
     // handle the case of a level changing while a client was connecting
     if !same_level(c"SV_Begin_f") {
-        return;
+        return Ok(());
     }
 
     if int_of(host(), f.spectator) != 0 {
@@ -631,15 +638,15 @@ unsafe fn begin_f() {
             // call the spawn function
             **f.g_time = *f.time as c_float;
             **f.g_self = edict_to_prog(player());
-            PR_ExecuteProgram(*f.spectator_connect, c"SpectatorConnect".as_ptr());
+            execute(*f.spectator_connect, c"SpectatorConnect".as_ptr())?;
         }
     } else {
         copy_parms();
         *at::<c_int>(host(), f.send_all_v) = 1;
         // call the spawn function
-        run_qc(f.g_client_connect, c"ClientConnect");
+        run_qc(f.g_client_connect, c"ClientConnect")?;
         // actually spawn the player
-        run_qc(f.g_put_client_in_server, c"PutClientInServer");
+        run_qc(f.g_put_client_in_server, c"PutClientInServer")?;
     }
 
     // clear the net statistics, because connecting gives a bogus picture
@@ -648,6 +655,7 @@ unsafe fn begin_f() {
     *at::<c_float>(hc, f.frame_rate) = 0.0;
     *at::<c_int>(hc, f.drop_count) = 0;
     *at::<c_int>(hc, f.good_count) = 0;
+    Ok(())
 }
 
 unsafe fn next_download_f() {
@@ -932,24 +940,26 @@ unsafe fn pings_f() {
     }
 }
 
-unsafe fn kill_f() {
+unsafe fn kill_f() -> VmResult<()> {
     let f = facts();
     let p = player();
     if *at::<c_float>(p, f.v_health) <= 0.0 && *at::<c_float>(p, f.v_deadflag) != f.dead_no as c_float {
         SV_ClientPrintf(host(), f.print_high, c"Can't suicide -- already dead!\n".as_ptr());
-        return;
+        return Ok(());
     }
-    run_qc(f.g_client_kill, c"ClientKill");
+    run_qc(f.g_client_kill, c"ClientKill")?;
+    Ok(())
 }
 
 /// The client is going to disconnect, so remove the connection immediately.
-unsafe fn drop_f() {
+unsafe fn drop_f() -> VmResult<()> {
     let f = facts();
     SV_EndRedirect();
     if int_of(host(), f.spectator) == 0 {
         SV_BroadcastPrintf(f.print_high, c"%s dropped\n".as_ptr(), at::<c_char>(host(), f.name));
     }
-    SV_DropClient(host());
+    crate::vm_call!(SV_DropClient, SV_TryDropClient, host())?;
+    Ok(())
 }
 
 unsafe fn ptrack_f() {
@@ -1044,30 +1054,9 @@ unsafe fn say_team_f() {
     say(true);
 }
 
-static UCMDS: [(&CStr, unsafe fn()); 18] = [
-    (c"new", new_f),
-    (c"modellist", modellist_f),
-    (c"soundlist", soundlist_f),
-    (c"prespawn", prespawn_f),
-    (c"spawn", spawn_f),
-    (c"begin", begin_f),
-    (c"drop", drop_f),
-    (c"pings", pings_f),
-    // issued by hand at client consoles
-    (c"rate", rate_f),
-    (c"kill", kill_f),
-    (c"msg", msg_f),
-    (c"say", say_f),
-    (c"say_team", say_team_f),
-    (c"setinfo", setinfo_f),
-    (c"serverinfo", show_serverinfo_f),
-    (c"download", begin_download_f),
-    (c"nextdl", next_download_f),
-    (c"ptrack", ptrack_f), // ZOID - used with autocam
-];
+crate::vm_export!(SV_ExecuteUserCommand, SV_TryExecuteUserCommand, execute_user_command(s: *const c_char));
 
-#[no_mangle]
-pub unsafe extern "C" fn SV_ExecuteUserCommand(s: *const c_char) {
+unsafe fn execute_user_command(s: *const c_char) -> VmResult<()> {
     let f = facts();
     Cmd_TokenizeString(s);
     *f.sv_player = edict_of(host());
@@ -1075,17 +1064,36 @@ pub unsafe extern "C" fn SV_ExecuteUserCommand(s: *const c_char) {
     SV_BeginRedirect(f.rd_client);
 
     let command = CStr::from_ptr(Cmd_Argv(0));
-    match UCMDS.iter().find(|(name, _)| *name == command) {
-        Some((_, func)) => func(),
-        None => CON_Printf(PRINT_NORMAL, c"Bad user command: %s\n".as_ptr(), Cmd_Argv(0)),
+    match command.to_bytes() {
+        b"new" => new_f(),
+        b"modellist" => modellist_f(),
+        b"soundlist" => soundlist_f(),
+        b"prespawn" => prespawn_f(),
+        b"spawn" => spawn_f(),
+        b"begin" => begin_f()?,
+        b"drop" => drop_f()?,
+        b"pings" => pings_f(),
+        b"rate" => rate_f(),
+        b"kill" => kill_f()?,
+        b"msg" => msg_f(),
+        b"say" => say_f(),
+        b"say_team" => say_team_f(),
+        b"setinfo" => setinfo_f(),
+        b"serverinfo" => show_serverinfo_f(),
+        b"download" => begin_download_f(),
+        b"nextdl" => next_download_f(),
+        b"ptrack" => ptrack_f(),
+        _ => CON_Printf(PRINT_NORMAL, c"Bad user command: %s\n".as_ptr(), Cmd_Argv(0)),
     }
 
     SV_EndRedirect();
+    Ok(())
 }
 
-/// The current net_message is parsed for the given client.
-#[no_mangle]
-pub unsafe extern "C" fn SV_ExecuteClientMessage(cl: *mut u8) {
+// The current net_message is parsed for the given client.
+crate::vm_export!(SV_ExecuteClientMessage, SV_TryExecuteClientMessage, execute_client_message(cl: *mut u8));
+
+unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
     let f = facts();
     let this = c"SV_ExecuteClientMessage".as_ptr();
 
@@ -1117,8 +1125,8 @@ pub unsafe extern "C" fn SV_ExecuteClientMessage(cl: *mut u8) {
     loop {
         if ptr::addr_of!(msg_badread).read() != 0 {
             CON_Printf(PRINT_NORMAL, c"%s: badread\n".as_ptr(), this);
-            SV_DropClient(cl);
-            return;
+            crate::vm_call!(SV_DropClient, SV_TryDropClient, cl)?;
+            return Ok(());
         }
 
         let c = MSG_ReadByte();
@@ -1139,10 +1147,10 @@ pub unsafe extern "C" fn SV_ExecuteClientMessage(cl: *mut u8) {
             if int_of(cl, f.state) != f.spawned {
                 continue;
             }
-            SV_ReplayCommands(cl, oldest.as_ptr(), oldcmd.as_ptr(), newcmd.as_ptr());
+            crate::vm_call!(SV_ReplayCommands, SV_TryReplayCommands, cl, oldest.as_ptr(), oldcmd.as_ptr(), newcmd.as_ptr())?;
         } else if c == f.clc_stringcmd {
             let s = MSG_ReadString();
-            SV_ExecuteUserCommand(s);
+            execute_user_command(s)?;
         } else if c == f.clc_tmove {
             let o = [MSG_ReadCoord(), MSG_ReadCoord(), MSG_ReadCoord()];
             // only allowed by spectators
@@ -1166,10 +1174,11 @@ pub unsafe extern "C" fn SV_ExecuteClientMessage(cl: *mut u8) {
             }
         } else {
             CON_Printf(PRINT_NORMAL, c"%s: unknown command char\n".as_ptr(), this);
-            SV_DropClient(cl);
-            return;
+            crate::vm_call!(SV_DropClient, SV_TryDropClient, cl)?;
+            return Ok(());
         }
     }
+    Ok(())
 }
 
 #[no_mangle]

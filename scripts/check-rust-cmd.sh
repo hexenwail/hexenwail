@@ -83,13 +83,13 @@ echo "== 1. build the crate with cmd, sizebuf and zone, for the harness =="
 # resolve to the same Rust implementations, so the comparison isolates cmd.c.
 cargo build --release --offline \
 	--manifest-path "$crate/Cargo.toml" \
-	--features cmd,sizebuf,zone
+	--features cmd,sizebuf,zone,msg_io,vm_callbacks
 
 echo
 echo "== 2. differential harness: four arms, the C original and Rust =="
 diff_log="$work/diff.log"
 set +e
-RUST_LIB="$crate/target/release/libengine_rs.a" \
+VM_CALLBACKS=1 RUST_LIB="$crate/target/release/libengine_rs.a" \
 	OUT="$work/diff" \
 	bash "$crate/cmd/tests/run_diff_harness.sh" >"$diff_log" 2>&1
 harness_status=$?

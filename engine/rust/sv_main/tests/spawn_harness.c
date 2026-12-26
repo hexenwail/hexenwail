@@ -76,6 +76,10 @@
 
 /* ---- the ported functions ---- */
 void		c_SV_SpawnServer (const char *server, const char *startspot);
+#ifdef VM_CALLBACKS
+#include "vm_disposition.h"
+int SV_TrySpawnServer (const char *server, const char *startspot);
+#endif
 mapcheck_t	c_ref_MapCheckThresh (int current, int target);
 void		c_ref_MapCheckTitle (char *out, size_t outsize, const char *in);
 void		c_ref_PrintMapChecklist (void);
@@ -845,6 +849,38 @@ void SV_Physics (void)
 		  host_frametime, (int)sv.state, sv.active);
 }
 
+#ifdef VM_CALLBACKS
+enum spawn_step { COMPLETE, LOAD_ENTITIES, SETTLE_ONE, SETTLE_TWO };
+static const char *const failure[] = { NULL, "H2 worldspawn", "H2 settle one", "H2 settle two" };
+static int fail_step, failed_step, settling;
+static size_t failed_calls, failed_console;
+static uint64_t failed_server;
+
+static int vm_step (int step)
+{
+	if (step != fail_step || failed_step)
+		return 0;
+	failed_step = step;
+	failed_calls = calllog_len;
+	failed_console = conlog_len;
+	failed_server = hash_bytes (&sv, sizeof sv);
+	return -1;
+}
+
+int ED_TryLoadFromFile (const char *data)
+{
+	ED_LoadFromFile (data);
+	settling = 0;
+	return vm_step (LOAD_ENTITIES);
+}
+
+int Phys_TryPhysics (void)
+{
+	SV_Physics ();
+	return vm_step (SETTLE_ONE + settling++);
+}
+#endif
+
 sv_baseline_result_t SvMain_TryCreateBaseline (void)
 {
 	int i;
@@ -1415,8 +1451,13 @@ static void spawn_once (int which)
 {
 	if (harness_side == 0)
 		c_SV_SpawnServer (case_server[which], case_startspot[which]);
+#ifdef VM_CALLBACKS
+	else if (SV_TrySpawnServer (case_server[which], case_startspot[which]))
+		exit (1);
+#else
 	else
 		SV_SpawnServer (case_server[which], case_startspot[which]);
+#endif
 }
 
 static void run_spawn_child (void)
@@ -1476,6 +1517,55 @@ static int run_forked (void (*body) (void), unsigned char **res, size_t *reslen,
 	*reslen = len;
 	return 0;
 }
+
+#ifdef VM_CALLBACKS
+static void cancel_spawn_child (void)
+{
+	int step = fail_step;
+	in_child = 1;
+	if (case_two) {
+		fail_step = COMPLETE;
+		if (SV_TrySpawnServer ("demo1", NULL) || !sv.active || settling != 2)
+			exit (1);
+		case_two = 2;
+		fail_step = step;
+	}
+	svs.changelevel_issued = true;
+	calllog_len = conlog_len = 0;
+	if (!SV_TrySpawnServer ("demo2", NULL) || failed_step != step ||
+	    settling != step - LOAD_ENTITIES || !svs.changelevel_issued ||
+	    !!strstr (calllog, "SV_SendReconnect") != !!case_two ||
+	    failed_calls != calllog_len || failed_console != conlog_len ||
+	    failed_server != hash_bytes (&sv, sizeof sv))
+		exit (1);
+	VM_CheckDisposition (failure[failed_step]);
+	flush_and_exit (0);
+}
+
+static int cancel_spawns (void)
+{
+	int change, status;
+	unsigned char *data;
+	size_t len;
+	for (change = 0; change <= 1; change++) {
+		setup_spawn (12345);
+		sv.active = false;
+		clients[0].active = true;
+		case_two = change;
+		case_world_fail[0] = case_world_fail[1] = 0;
+		for (fail_step = LOAD_ENTITIES; fail_step <= SETTLE_TWO; fail_step++) {
+			if (run_forked (cancel_spawn_child, &data, &len, &status) < 0 ||
+			    !WIFEXITED (status) || WEXITSTATUS (status)) {
+				fprintf (stderr, "FAIL: %s cancellation, changelevel=%d\n", failure[fail_step], change);
+				return 1;
+			}
+		}
+	}
+	fail_step = COMPLETE;
+	puts ("outcomes: H2 initial/changelevel cancelled at worldspawn and each settle frame");
+	return 0;
+}
+#endif
 
 static void report_mismatch (const char *kind, uint64_t seed,
 			     const unsigned char *a, size_t alen,
@@ -1838,6 +1928,10 @@ int main (int argc, char **argv)
 	arena = mmap (NULL, arena_cap, PROT_READ | PROT_WRITE,
 		      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
 	if (arena == MAP_FAILED) { perror ("mmap"); return 1; }
+#ifdef VM_CALLBACKS
+	if (cancel_spawns ())
+		return 1;
+#endif
 
 	n_spawn = 4000 * scale;
 	n_check = 20000 * scale;

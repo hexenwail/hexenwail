@@ -451,7 +451,7 @@ pub(crate) unsafe fn physics_frame() -> VmResult<()> {
                 break 'next; // created during this walk: next frame
             }
 
-            with_movechain(ent, || {
+            let result = with_movechain(ent, || {
                 if *Phys_ForceRetouch() != 0.0 {
                     link_edict(ent, 1)?;
                 }
@@ -461,7 +461,13 @@ pub(crate) unsafe fn physics_frame() -> VmResult<()> {
                     dispatch_movetype(ent)?;
                 }
                 Ok(())
-            })?;
+            });
+            // The frame owns the allocation stamp, not the failing VM.
+            // Abandon world changes and diagnostic globals as they stand.
+            if result.is_err() {
+                *Phys_PhysicsWalk() = 0;
+                return result;
+            }
         }
         i += 1;
         ent = next_edict(ent);

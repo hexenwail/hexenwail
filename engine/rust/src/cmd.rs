@@ -62,6 +62,7 @@
 
 use crate::cvar::CvarC;
 use crate::sizebuf::SizeBufC;
+use crate::vm_callback::VmResult;
 use crate::zone::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_void};
 
@@ -238,6 +239,8 @@ extern "C" {
     fn Cvar_VariableString(var_name: *const c_char) -> *const c_char;
     fn Cvar_FindVarAfter(prev_name: *const c_char, with_flags: u32) -> *mut CvarC;
     fn Cvar_Command() -> c_int;
+    #[cfg(feature = "vm_callbacks")]
+    fn Cmd_TryInvoke(command: unsafe extern "C" fn()) -> c_int;
     fn Cvar_Init();
 
     // Still C in this tree, and present in every target: the token parser and
@@ -494,8 +497,7 @@ pub unsafe extern "C" fn Cbuf_InsertText(text: *const c_char) {
 
 /// `Cbuf_Execute` -- drains one command at a time, leaving the rest for the
 /// next frame when Cmd_Wait_f was reached.
-#[no_mangle]
-pub unsafe extern "C" fn Cbuf_Execute() {
+unsafe fn execute_buffer() -> VmResult<()> {
     let mut line = [0 as c_char; LINE_LEN];
     let text_buf = &raw mut CMD_TEXT;
 
@@ -546,7 +548,7 @@ pub unsafe extern "C" fn Cbuf_Execute() {
             );
         }
 
-        Cmd_ExecuteString(linep, SRC_COMMAND);
+        execute_string(linep, SRC_COMMAND)?;
 
         if CMD_WAIT != 0 {
             // skip out while text still remains in buffer, leaving it for next
@@ -555,7 +557,10 @@ pub unsafe extern "C" fn Cbuf_Execute() {
             break;
         }
     }
+    Ok(())
 }
+
+crate::vm_export!(Cbuf_Execute, Cbuf_TryExecute, execute_buffer());
 
 //============================================================================
 // script commands
@@ -1068,14 +1073,13 @@ pub unsafe extern "C" fn Cmd_CheckCommand(partial: *const c_char) -> c_int {
 
 /// `Cmd_ExecuteString` -- functions, then aliases, then cvars, then the
 /// silently ignored legacy names, then the diagnostic.
-#[no_mangle]
-pub unsafe extern "C" fn Cmd_ExecuteString(text: *const c_char, src: c_int) {
+unsafe fn execute_string(text: *const c_char, src: c_int) -> VmResult<()> {
     cmd_source = src;
     Cmd_TokenizeString(text);
 
     // execute the command line
     if Cmd_Argc() == 0 {
-        return; // no tokens
+        return Ok(()); // no tokens
     }
 
     // check functions
@@ -1083,7 +1087,12 @@ pub unsafe extern "C" fn Cmd_ExecuteString(text: *const c_char, src: c_int) {
     while !cmd.is_null() {
         if q_strcasecmp(CMD_ARGV[0], (*cmd).name) == 0 {
             match (*cmd).function {
-                Some(f) => f(),
+                Some(f) => {
+                    #[cfg(feature = "vm_callbacks")]
+                    crate::vm_callback::status(Cmd_TryInvoke(f))?;
+                    #[cfg(not(feature = "vm_callbacks"))]
+                    f();
+                }
                 None => {
                     // The C's H2W arm: an H2W client registers commands with a
                     // NULL handler so they forward to the server, and hwsv -
@@ -1106,7 +1115,7 @@ pub unsafe extern "C" fn Cmd_ExecuteString(text: *const c_char, src: c_int) {
                     }
                 }
             }
-            return;
+            return Ok(());
         }
         cmd = (*cmd).next;
     }
@@ -1116,7 +1125,7 @@ pub unsafe extern "C" fn Cmd_ExecuteString(text: *const c_char, src: c_int) {
     while !a.is_null() {
         if q_strcasecmp(CMD_ARGV[0], (*a).name.as_ptr()) == 0 {
             Cbuf_InsertText((*a).value);
-            return;
+            return Ok(());
         }
         a = (*a).next;
     }
@@ -1130,7 +1139,7 @@ pub unsafe extern "C" fn Cmd_ExecuteString(text: *const c_char, src: c_int) {
                 break;
             }
             if q_strcasecmp(CMD_ARGV[0], lc) == 0 {
-                return;
+                return Ok(());
             }
         }
         CON_Printf(
@@ -1139,7 +1148,10 @@ pub unsafe extern "C" fn Cmd_ExecuteString(text: *const c_char, src: c_int) {
             Cmd_Argv(0),
         );
     }
+    Ok(())
 }
+
+crate::vm_export!(Cmd_ExecuteString, Cmd_TryExecuteString, execute_string(text: *const c_char, src: c_int));
 
 /// `Cmd_CheckParm`
 #[no_mangle]

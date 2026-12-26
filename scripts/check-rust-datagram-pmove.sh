@@ -11,7 +11,7 @@ mkdir -p "$work"
 work=$(cd "$work" && pwd)
 
 check_port() {
-	local feature=$1 variant features target runner
+	local feature=$1 variant features target runner callbacks
 	shift
 	for variant in "$@"; do
 		features=$feature
@@ -23,11 +23,16 @@ check_port() {
 			net_dgrm_control:h2ded|net_dispatch_h2:h2ded|net_lifecycle_h2:h2ded|sv_user_h2:h2ded|sv_input_h2:h2ded)
 				features+=,h2ded_target ;;
 		esac
+		callbacks=0
+		case $feature in
+			sv_input_h2|sv_user_hw|sv_send_hw|sv_spawn_hw|sv_ucmd_hw|sv_ccmds_hw)
+				features+=,vm_callbacks; callbacks=1 ;;
+		esac
 		target=$work/target-$features
 		cargo build --release --offline --manifest-path "$crate/Cargo.toml" \
 			--target-dir "$target" --features "$features"
 		echo "== $feature: $variant =="
-		VARIANT=$variant OUT="$work/$feature-$variant" RUST_LIB="$target/release/libengine_rs.a" \
+		VM_CALLBACKS=$callbacks VARIANT=$variant OUT="$work/$feature-$variant" RUST_LIB="$target/release/libengine_rs.a" \
 			bash "$runner"
 	done
 }
