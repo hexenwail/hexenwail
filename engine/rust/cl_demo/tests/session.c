@@ -1,57 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Compare the original and shipped demo paths in one process. Use real
- * quakefs FILE/pack and inflated handles, message primitives and path helpers.
- * Only engine callbacks and the searchpath/network inputs are scripted. */
+ * Copyright (C) 2026 Hexenwail contributors.
+ * In-process engine surface for the two target layouts. The generator links
+ * cl_demo.c; Cargo links cl_demo_target.c and the production Rust modules.
+ * The same callbacks exercise real FILE/pack and inflated quakefs handles. */
 #include "quakedef.h"
 #include "cl_muzzle.h"
 #include <assert.h>
 #include <setjmp.h>
-#include <sys/wait.h>
+#include <stdint.h>
 #include <time.h>
-#include <unistd.h>
-
-#define intro_playing ref_intro_playing
-#define DemoState_Put ref_DemoState_Put
-#define DemoState_Get ref_DemoState_Get
-#define CL_DemoKeys_Clear ref_CL_DemoKeys_Clear
-#define CL_DemoKeyframe ref_CL_DemoKeyframe
-#define CL_InitDemo ref_CL_InitDemo
-#define CL_StopPlayback ref_CL_StopPlayback
-#define CL_AdvanceTime ref_CL_AdvanceTime
-#define CL_GetMessage ref_CL_GetMessage
-#define CL_Stop_f ref_CL_Stop_f
-#define CL_Record_f ref_CL_Record_f
-#define CL_PlayDemo_f ref_CL_PlayDemo_f
-#define CL_TimeDemo_f ref_CL_TimeDemo_f
-#include "cl_demo.c"
-#undef intro_playing
-#undef DemoState_Put
-#undef DemoState_Get
-#undef CL_DemoKeys_Clear
-#undef CL_DemoKeyframe
-#undef CL_InitDemo
-#undef CL_StopPlayback
-#undef CL_AdvanceTime
-#undef CL_GetMessage
-#undef CL_Stop_f
-#undef CL_Record_f
-#undef CL_PlayDemo_f
-#undef CL_TimeDemo_f
-
-typedef struct {
-	void (*init)(void), (*play)(void), (*timed)(void), (*stop)(void), (*record)(void), (*finish)(void);
-	void (*advance)(void), (*capture)(void), (*clear)(void);
-	int (*get)(void);
-	void (*put)(demostate_t *, const void *, size_t);
-	void (*take)(const byte **, void *, size_t);
-	qboolean *intro;
-} api_t;
-#define API(p) { p##CL_InitDemo, p##CL_PlayDemo_f, p##CL_TimeDemo_f, p##CL_StopPlayback, \
-	p##CL_Record_f, p##CL_Stop_f, p##CL_AdvanceTime, p##CL_DemoKeyframe, p##CL_DemoKeys_Clear, \
-	p##CL_GetMessage, p##DemoState_Put, p##DemoState_Get, &p##intro_playing }
-static const api_t original = API(ref_), port = API();
-static const api_t *api;
-
 client_static_t cls;
 client_state_t cl;
 entity_t cl_entities[MAX_EDICTS];
@@ -75,16 +32,15 @@ static size_t output_size;
 static keydest_t dest;
 static int keys, received, result, parses, clears, saves, restores, expected_error;
 static int extra[4];
-static jmp_buf escape;
+static jmp_buf escape, fatal_escape;
 static int escape_parse;
 
 void Sys_Error(const char *fmt, ...)
 {
 	va_list ap;
-	if (expected_error == 1 && !strcmp(fmt, "Demo message > MAX_MSGLEN"))
-		_Exit(73);
-	if (expected_error == 2 && strstr(fmt, "keyframe read"))
-		_Exit(73);
+	if ((expected_error == 1 && !strcmp(fmt, "Demo message > MAX_MSGLEN")) ||
+	    (expected_error == 2 && strstr(fmt, "keyframe read")))
+		longjmp(fatal_escape, 1);
 	va_start(ap, fmt);
 	vfprintf(stderr, fmt, ap);
 	va_end(ap);
@@ -118,7 +74,7 @@ void Cmd_ExecuteString(const char *s, cmd_source_t source)
 void CL_Disconnect(void)
 {
 	fprintf(trace, "disconnect %d\n", cls.demoplayback);
-	if (cls.demoplayback) api->stop();
+	if (cls.demoplayback) CL_StopPlayback();
 	cls.state = ca_disconnected;
 	cls.timedemo = false;
 	cls.signon = 0;
@@ -194,8 +150,8 @@ static void save(demostate_t *s, int i)
 {
 	byte gap[9] = {0};
 	saves += i == 0;
-	api->put(s, extra + i, sizeof(int));
-	api->put(s, gap, 6 + i);
+	DemoState_Put(s, extra + i, sizeof(int));
+	DemoState_Put(s, gap, 6 + i);
 }
 static void restore(const byte **cur, int i)
 {
@@ -203,8 +159,8 @@ static void restore(const byte **cur, int i)
 	restores += i == 0;
 	if (i == 3 && expected_error == 2)
 		return; /* simulate a saver/loader layout mismatch */
-	api->take(cur, extra + i, sizeof(int));
-	api->take(cur, gap, 6 + i);
+	DemoState_Get(cur, extra + i, sizeof(int));
+	DemoState_Get(cur, gap, 6 + i);
 	for (int j = 0; j < 6 + i; j++) assert(!gap[j]);
 }
 #define STATIC_STATE(p, i) \
@@ -257,19 +213,19 @@ static void sample(void)
 	fprintf(trace, "state %d %d %d %d %d %d %d %d %d %d %d %d %d %d %ld %a %a %a %a %a %a %s|%s %d %d %d %d\n",
 	        cls.state, cls.signon, cls.demoplayback, cls.demorecording, cls.demoseeking,
 	        cls.timedemo, cls.demopaused, cls.td_startframe, cls.td_lastframe, cls.demonum,
-	        cls.forcetrack, *api->intro, snd_mute_starts, net_message.cursize, cls.demofh.pos,
+	        cls.forcetrack, intro_playing, snd_mute_starts, net_message.cursize, cls.demofh.pos,
 	        cl.time, cl.oldtime, cl.mtime[0], cls.demospeed, cls.basedemospeed, cls.td_starttime,
 	        cls.demopath, cls.demofilename, parses, saves, restores, clears);
 }
 static void reset(void)
 {
 	assert(!cls.demoplayback && !cls.demorecording);
-	api->clear();
+	CL_DemoKeys_Clear();
 	memset(&cls, 0, sizeof(cls));
 	cls.state = ca_disconnected;
 	cls.demonum = 3;
 	cls.forcetrack = 17;
-	*api->intro = false;
+	intro_playing = false;
 	cl.time = cl.oldtime = cl.mtime[0] = 0;
 	memset(cl.mviewangles, 0, sizeof(cl.mviewangles));
 	memset(bytes, 0xa5, sizeof(bytes));
@@ -292,7 +248,7 @@ static void start(const void *data, size_t size)
 {
 	movie = data;
 	length = size;
-	api->play();
+	CL_PlayDemo_f();
 	sample();
 }
 
@@ -311,8 +267,8 @@ static void commands(void)
 		gameflags = GAME_PORTALS;
 		args[1] = names[i];
 		start("-12\n", 4);
-		assert(cls.demoplayback == (i >= 3) && *api->intro == (i == 3));
-		api->stop();
+		assert(cls.demoplayback == (i >= 3) && intro_playing == (i == 3));
+		CL_StopPlayback();
 		sample();
 	}
 	char name[MAX_OSPATH + 1];
@@ -323,7 +279,7 @@ static void commands(void)
 		args[1] = name;
 		start("-1\n", 3);
 		assert(cls.demoplayback == (i == 5));
-		api->stop();
+		CL_StopPlayback();
 	}
 	reset();
 	missing = 1;
@@ -331,86 +287,78 @@ static void commands(void)
 	assert(cls.demonum == -1);
 	reset();
 	cmd_source = src_client;
-	api->play(); api->timed(); api->record(); api->finish(); sample();
+	CL_PlayDemo_f(); CL_TimeDemo_f(); CL_Record_f(); CL_Stop_f(); sample();
 	cmd_source = src_command;
 	nargs = 1;
-	api->play(); api->timed(); api->record(); api->finish(); seek(); sample();
+	CL_PlayDemo_f(); CL_TimeDemo_f(); CL_Record_f(); CL_Stop_f(); seek(); sample();
 	reset();
 	start("123\n", 4);
 	cls.basedemospeed = 4;
 	cls.demopaused = true;
 	start("-1\n", 3);
 	assert(!cls.demopaused && cls.basedemospeed == 4 && cls.demospeed == 1);
-	api->stop();
+	CL_StopPlayback();
 }
 
 static void recording(void)
 {
 	reset();
-	args[1] = "../bad"; api->record();
-	args[1] = "dir/..bad"; api->record();
+	args[1] = "../bad"; CL_Record_f();
+	args[1] = "dir/..bad"; CL_Record_f();
 	args[1] = "myrun";
-	cls.state = ca_connected; api->record();
+	cls.state = ca_connected; CL_Record_f();
 	create_failed = 1;
-	cls.state = ca_disconnected; api->record();
+	cls.state = ca_disconnected; CL_Record_f();
 	create_failed = 0;
-	nargs = 3; map_failed = 1; api->record();
+	nargs = 3; map_failed = 1; CL_Record_f();
 	assert(!cls.demorecording);
-	nargs = 4; map_failed = 0; api->record(); sample();
+	nargs = 4; map_failed = 0; CL_Record_f(); sample();
 	assert(cls.demorecording && cls.forcetrack == -13);
 	const unsigned words[3] = {0x80000000, 0x7fcabcde, 0xff800000};
 	memcpy(cl.viewangles, words, sizeof(words));
 	for (result = -1; result <= 2; result++) {
 		received = 0;
-		assert(api->get() == result && received == 3);
+		assert(CL_GetMessage() == result && received == 3);
 	}
-	api->finish(); sample();
+	CL_Stop_f(); sample();
 	assert(!cls.demorecording && !cls.demofile && output_size == 4 + 19 + 19 + 17);
 	assert(!memcmp(output, "-13\n\3\0\0\0", 8));
 	assert(!memcmp(output + 8, words, 12) && output[output_size - 1] == svc_disconnect);
 	fwrite(output, 1, output_size, trace);
 	reset();
 	start(output, output_size);
-	assert(api->get() == 1 && net_message.cursize == 3 && !memcmp(bytes, "\1\2\3", 3));
+	assert(CL_GetMessage() == 1 && net_message.cursize == 3 && !memcmp(bytes, "\1\2\3", 3));
 	assert(!memcmp(cl.mviewangles[0], words, 12));
-	assert(api->get() == 1 && !memcmp(cl.mviewangles[1], words, 12));
-	assert(api->get() == 1 && net_message.cursize == 1 && bytes[0] == svc_disconnect);
-	assert(api->get() == 0 && !cls.demoplayback);
+	assert(CL_GetMessage() == 1 && !memcmp(cl.mviewangles[1], words, 12));
+	assert(CL_GetMessage() == 1 && net_message.cursize == 1 && bytes[0] == svc_disconnect);
+	assert(CL_GetMessage() == 0 && !cls.demoplayback);
 	reset();
-	api->record();
+	CL_Record_f();
 	assert(cls.forcetrack == -1);
 	nargs = 1;
-	api->record(); /* even a rejected request finishes the previous recording */
+	CL_Record_f(); /* even a rejected request finishes the previous recording */
 	assert(!cls.demorecording);
 }
 
-static void framing(const char *path)
+static void framing(const byte *data, size_t cut)
 {
-	byte data[1024];
-	FILE *f = fopen(path, "rb");
-	assert(f);
-	size_t n = fread(data, 1, sizeof(data), f);
-	assert(n > 3 && feof(f));
-	fclose(f);
-	for (size_t cut = 0; cut <= n; cut++) {
-		reset();
-		start(data, cut);
-		int packets = 0;
-		while (cls.demoplayback) {
-			long before = cls.demofh.pos;
-			int r = api->get();
-			sample();
-			/* The original's first float is indeterminate if its read
-			 * failed. Compare only defined angles on these prefixes. */
-			if ((long)cut - before >= 8)
-				fwrite(cl.mviewangles, 1, sizeof(cl.mviewangles), trace);
-			if (!r) break;
-			assert(r == 1 && ++packets <= 3);
-			fwrite(bytes, 1, net_message.cursize, trace);
-		}
-		assert(!cls.demoplayback && cls.state == ca_disconnected && !cls.signon);
-		if (cut == n) assert(packets == 3);
+	reset();
+	start(data, cut);
+	int packets = 0;
+	while (cls.demoplayback) {
+		long before = cls.demofh.pos;
+		int r = CL_GetMessage();
+		sample();
+		/* The original's first float is indeterminate if its read
+		 * failed. Compare only defined angles on these prefixes. */
+		if ((long)cut - before >= 8)
+			fwrite(cl.mviewangles, 1, sizeof(cl.mviewangles), trace);
+		if (!r) break;
+		assert(r == 1 && ++packets <= 3);
+		fwrite(bytes, 1, net_message.cursize, trace);
 	}
+	assert(!cls.demoplayback && cls.state == ca_disconnected && !cls.signon);
+	fprintf(trace, "packets %d\n", packets);
 }
 
 static void frame_limits(void)
@@ -418,12 +366,12 @@ static void frame_limits(void)
 	byte data[3 + 16 + MAX_MSGLEN] = "-1\n";
 	int size = MAX_MSGLEN;
 	reset(); start(data, 3 + 16);
-	assert(!api->get() && !cls.demoplayback);
+	assert(!CL_GetMessage() && !cls.demoplayback);
 	memcpy(data + 3, &size, 4);
 	data[sizeof(data) - 1] = 0x7b;
 	reset(); start(data, sizeof(data));
-	assert(api->get() == 1 && net_message.cursize == MAX_MSGLEN && bytes[MAX_MSGLEN - 1] == 0x7b);
-	assert(!api->get() && !cls.demoplayback);
+	assert(CL_GetMessage() == 1 && net_message.cursize == MAX_MSGLEN && bytes[MAX_MSGLEN - 1] == 0x7b);
+	assert(!CL_GetMessage() && !cls.demoplayback);
 	sample();
 }
 
@@ -433,38 +381,38 @@ static void clocks(void)
 	byte data[3 + 3 * 48] = "-1\n";
 	for (int i = 0; i < 3; i++) data[3 + i * 48] = 32;
 	reset();
-	api->advance(); sample();
+	CL_AdvanceTime(); sample();
 	start(data, sizeof(data));
 	cls.demospeed = 0;
-	assert(api->get() == 1 && net_message.cursize == 32);
+	assert(CL_GetMessage() == 1 && net_message.cursize == 32);
 	cls.signon = SIGNONS;
-	assert(!api->get());
+	assert(!CL_GetMessage());
 	cls.demospeed = 1;
-	cl.time = cl.mtime[0]; assert(!api->get());
-	cl.time += 1; assert(api->get() == 1);
+	cl.time = cl.mtime[0]; assert(!CL_GetMessage());
+	cl.time += 1; assert(CL_GetMessage() == 1);
 	for (int i = 0; i < 128; i++) {
 		keys = i & 15;
 		dest = i & 16 ? key_menu : key_game;
 		cls.demopaused = !!(i & 32);
 		cls.basedemospeed = i & 64 ? 2.5f : 0;
-		api->advance(); sample();
+		CL_AdvanceTime(); sample();
 	}
-	api->stop(); sample();
+	CL_StopPlayback(); sample();
 	for (int i = 0; i < 2; i++) {
 		reset();
 		movie = data; length = sizeof(data);
-		api->timed(); sample();
+		CL_TimeDemo_f(); sample();
 		cls.signon = SIGNONS;
-		assert(api->get() == 1 && !api->get());
+		assert(CL_GetMessage() == 1 && !CL_GetMessage());
 		host_framecount++;
 		realtime = 44.333333333;
-		assert(api->get() == 1 && !api->get()); sample();
+		assert(CL_GetMessage() == 1 && !CL_GetMessage()); sample();
 		assert(cls.td_starttime == (float)realtime);
 		host_framecount++;
-		assert(api->get() == 1);
+		assert(CL_GetMessage() == 1);
 		host_framecount++;
 		realtime = cls.td_starttime + (i ? 0.375 : 0.0);
-		assert(!api->get() && !cls.timedemo && !cls.signon); sample();
+		assert(!CL_GetMessage() && !cls.timedemo && !cls.signon); sample();
 	}
 }
 
@@ -480,10 +428,10 @@ static void seeking(void)
 	cls.signon = SIGNONS;
 	world(1); cl.time = 1;
 	cls.demopaused = true; cls.demospeed = 0;
-	api->capture(); assert(!saves);
+	CL_DemoKeyframe(); assert(!saves);
 	nargs = 1; seek(); nargs = 2;
 	args[1] = "0"; seek(); assert(cl.time == 1 && !restores);
-	cls.demospeed = 1; api->capture();
+	cls.demospeed = 1; CL_DemoKeyframe();
 	cls.demospeed = 0;
 	args[1] = "6.5"; seek(); sample();
 	assert(parses == 6 && saves == 7 && clears == 1 && cl.time == 6.5 && cl.oldtime == 6.5);
@@ -494,7 +442,7 @@ static void seeking(void)
 	args[1] = "3.5"; seek(); sample(); check_world(4);
 	assert(parses == 7 && saves == 7);
 	keys = 1; cls.basedemospeed = 2;
-	api->advance(); sample();
+	CL_AdvanceTime(); sample();
 	assert(cl.time == 2.25 && cl.oldtime == 2.25); check_world(3);
 	args[1] = "-50"; seek(); sample(); check_world(1);
 	assert(cl.time == 1 && cls.demofh.pos == 3);
@@ -504,14 +452,14 @@ static void seeking(void)
 	cls.signon = SIGNONS; cl.time = 300;
 	args[1] = "0"; seek(); assert(cl.time == 300); /* stop dropped the old index */
 	saves = 0;
-	for (int n = 1; n <= 258; n++) { world(n); api->capture(); }
+	for (int n = 1; n <= 258; n++) { world(n); CL_DemoKeyframe(); }
 	assert(saves == 257); /* 257 thins the store and doubles its interval */
 	args[1] = "257"; seek(); check_world(257);
 	args[1] = "-1"; seek(); check_world(1);
-	api->clear(); cl.time = 5; seek(); assert(cl.time == 5);
-	world(3); api->capture(); world(4); api->capture();
+	CL_DemoKeys_Clear(); cl.time = 5; seek(); assert(cl.time == 5);
+	world(3); CL_DemoKeyframe(); world(4); CL_DemoKeyframe();
 	assert(saves == 259);
-	api->stop(); sample();
+	CL_StopPlayback(); sample();
 	reset(); start(data, sizeof(data));
 	cls.signon = SIGNONS;
 	escape_parse = 1;
@@ -519,63 +467,63 @@ static void seeking(void)
 		args[1] = "2"; seek(); abort();
 	}
 	escape_parse = 0;
-	api->stop(); sample();
+	CL_StopPlayback(); sample();
 }
 
-enum failure { OVERSIZE, NEGATIVE, BAD_LAYOUT };
-static void fatal(enum failure failure)
+/* Catch only the requested Sys_Error. The jump always stays inside C:
+ * the target dispatcher raises errors after the Rust continuation returns. */
+static void fatal(int negative, int layout)
 {
-	pid_t pid = fork();
-	assert(pid >= 0);
-	if (!pid) {
-		byte data[20] = "-1\n";
-		int size = failure == NEGATIVE ? -1 : MAX_MSGLEN + 1;
-		memcpy(data + 3, &size, sizeof(size));
-		reset(); start(data, sizeof(data));
-		if (failure == BAD_LAYOUT) {
+	byte data[20] = "-1\n";
+	int size = negative ? -1 : MAX_MSGLEN + 1;
+	memcpy(data + 3, &size, sizeof(size));
+	reset(); start(data, sizeof(data));
+	if (!setjmp(fatal_escape)) {
+		if (layout) {
 			cls.signon = SIGNONS;
 			world(1); cl.time = 2;
-			api->capture();
+			CL_DemoKeyframe();
 			expected_error = 2;
 			args[1] = "1";
 			seek();
 		} else {
 			expected_error = 1;
-			api->get();
+			CL_GetMessage();
 		}
-		_Exit(1);
+		abort();
 	}
-	int status;
-	assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 73);
+	fprintf(trace, "error %d\n", expected_error);
+	expected_error = 0;
+	CL_StopPlayback();
 }
 
-static char *run(const api_t *impl, int argc, char **argv, size_t *size)
+/* One trace per scenario (one prefix for a movie). Include all callback
+ * text, file positions, angles, packets and the complete recorded bytes. */
+char *DemoTest_Run(int file, const char *scenario, const byte *data, size_t n, size_t *size)
 {
 	char *log;
 	trace = open_memstream(&log, size);
 	assert(trace);
-	api = impl;
-	api->init();
-	for (file_backed = 0; file_backed < 2; file_backed++) {
-		commands();
-		recording();
-		for (int i = 1; i < argc; i++) framing(argv[i]);
-		frame_limits();
-		clocks();
-		seeking();
-		fatal(OVERSIZE);
-		fatal(BAD_LAYOUT);
-		/* Negative lengths cause the C oracle to pass SIZE_MAX to fread;
-		 * there is no defined state to compare. Reject before the I/O. */
-		if (api == &port) fatal(NEGATIVE);
-	}
-	fclose(trace);
+	if (!seek) CL_InitDemo();
+	file_backed = file;
+	if (!strcmp(scenario, "commands")) commands();
+	else if (!strcmp(scenario, "record")) recording();
+	else if (!strcmp(scenario, "prefix")) framing(data, n);
+	else if (!strcmp(scenario, "limits")) frame_limits();
+	else if (!strcmp(scenario, "clocks")) clocks();
+	else if (!strcmp(scenario, "seek")) seeking();
+	else if (!strcmp(scenario, "oversize")) fatal(0, 0);
+	else if (!strcmp(scenario, "layout")) fatal(0, 1);
+	else if (!strcmp(scenario, "negative")) fatal(1, 0);
+	else abort();
+	assert(!fclose(trace));
+	free(output);
+	output = NULL;
 	return log;
 }
 
-static double bench(const api_t *impl)
+double DemoTest_Bench(void)
 {
-	api = impl;
 	reset();
 	cls.demoplayback = true;
 	cls.signon = SIGNONS;
@@ -585,28 +533,9 @@ static double bench(const api_t *impl)
 	clock_t start = clock();
 	for (int i = 0; i < 200000; i++) {
 		keys = (i & 1) ? 2 : 4;
-		api->advance();
-		assert(!api->get());
+		CL_AdvanceTime();
+		assert(!CL_GetMessage());
 	}
 	cls.demoplayback = false;
 	return (double)(clock() - start) / CLOCKS_PER_SEC;
-}
-
-int main(int argc, char **argv)
-{
-	assert(argc >= 7);
-	size_t n, m;
-	char *a = run(&original, argc, argv, &n);
-	char *b = run(&port, argc, argv, &m);
-	if (n != m || memcmp(a, b, n)) {
-		size_t i = 0;
-		while (i < n && i < m && a[i] == b[i]) i++;
-		fprintf(stderr, "demo divergence at %zu (%zu/%zu) C: %.200s\nRust: %.200s\n", i, n, m, a+i, b+i);
-		return 1;
-	}
-	free(a); free(b); free(output);
-	double c = bench(&original), rs = bench(&port);
-	printf("H2 demo: %zu trace bytes identical; 200k clock + poll CPU: C %.3f ms, Rust %.3f ms\n",
-	       n, c * 1000, rs * 1000);
-	return 0;
 }

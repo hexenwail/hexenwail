@@ -1,13 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
- * compat.c -- the three engine functions the harness's substrate needs, copied
- * verbatim from engine/h2shared/common.c rather than linking that whole file.
- *
- * common.c drags in the client state (`cls`), the `developer` cvar and the
- * endian globals, none of which belongs in a harness whose subject is
- * quakefs.c.  These three are self-contained, and being copies they are
- * identical for both arms, which is the property that matters: the harness
- * compares quakefs, not the tokenizer.
+ * Common engine callbacks needed by the fixture generator and replay.
+ * The tokenizer and string helpers are from engine/h2shared/common.c;
+ * linking that entire file would pull in the rest of the client.
  */
 #include "quakedef.h"
 #include "q_ctype.h"	/* q_tolower, used by the copied q_strcasecmp */
@@ -179,8 +174,7 @@ int COM_CheckParm (const char *parm)
 
 /* Two stand-ins rather than copies: the originals lean on common.c internals
  * (get_va_buffer, VA_BUFFERLEN, IS_DIR_SEPARATOR) that would drag the rest of
- * that file in.  Both are identical for the two arms, which is what matters --
- * the harness compares quakefs, not these. */
+ * that file in. */
 static char va_buffer[1024];
 
 char *va (const char *format, ...)

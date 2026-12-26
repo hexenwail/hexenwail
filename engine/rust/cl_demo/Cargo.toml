@@ -1,0 +1,25 @@
+[package]
+name = "cl-demo-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Test-only replay of Hexen II recording, playback and rewind"
+publish = false
+autotests = false
+
+[lib]
+doctest = false
+
+[[test]]
+name = "web"
+path = "tests/web.rs"
+
+[features]
+default = ["sizebuf", "quakefs", "strlcpy", "strlcat"]
+sizebuf = []
+quakefs = []
+strlcpy = []
+strlcat = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cvar", "cmd", "zone", "crc", "sys_win", "sys_unix", "h2ded_target", "hwsv_target"))'] }

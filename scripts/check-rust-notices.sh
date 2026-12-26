@@ -347,6 +347,9 @@ original_files() {
 	engine/rust/cl_entities_hw/src/lib.rs
 	engine/rust/cl_predict_hw/src/lib.rs
 	engine/rust/sv_redirect_hw/src/lib.rs
+	engine/rust/cl_demo/src/lib.rs
+	engine/rust/cmd/src/lib.rs
+	engine/rust/zone/src/lib.rs
 	engine/rust/mathlib/replay/src/lib.rs
 	engine/rust/hashindex/replay/src/lib.rs
 	EOF
