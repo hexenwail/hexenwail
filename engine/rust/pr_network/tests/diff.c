@@ -36,7 +36,8 @@ static client_t clients[2];
 static qboolean quake;
 int sv_protocol = PROTOCOL_RAVEN_112;
 qboolean PR_InQuakeCode(void) { return quake; }
-int FS_QuakeMode(void) { return FS_QUAKE_CROSS; }
+static int mode = FS_QUAKE_CROSS;
+int FS_QuakeMode(void) { return mode; }
 const char *LOC_GetString(const char *s) { printf("localize %s\n", s); return "localized"; }
 void SV_ReserveSignonSpace(int n) { printf("reserve %d at %d\n", n, sv.signon.cursize); }
 #endif
@@ -218,16 +219,39 @@ static void writes(void)
 		PF_WriteByte();
 		G_FLOAT(OFS_PARM1) = i;
 		PF_WriteByte();
+		int expected = i;
+#ifndef H2W
+		expected = QuakeTEnt_ToWire(i);
+#endif
+		if (sv.reliable_datagram.data[sv.reliable_datagram.cursize - 1] != expected)
+			abort();
 	}
 	G_FLOAT(OFS_PARM1) = svc_temp_entity;
 	PF_WriteByte(); PF_WriteShort();
 	G_FLOAT(OFS_PARM1) = 3;
 	PF_WriteByte();
+	if (sv.reliable_datagram.data[sv.reliable_datagram.cursize - 1] != 3)
+		abort();
 	G_FLOAT(OFS_PARM1) = svc_temp_entity;
 	PF_WriteByte();
 	G_FLOAT(OFS_PARM0) = MSG_BROADCAST;
 	G_FLOAT(OFS_PARM1) = 3;
 	PF_WriteByte();
+	if (sv.datagram.data[sv.datagram.cursize - 1] != 3)
+		abort();
+#ifndef H2W
+	for (int source = 0; source < 2; source++) {
+		quake = source;
+		mode = source ? FS_QUAKE_NONE : FS_QUAKE_CROSS;
+		G_FLOAT(OFS_PARM1) = svc_temp_entity;
+		PF_WriteByte();
+		G_FLOAT(OFS_PARM1) = QTE_EXPLOSION;
+		PF_WriteByte();
+		if (sv.datagram.data[sv.datagram.cursize - 1] != QTE_EXPLOSION)
+			abort();
+	}
+	mode = FS_QUAKE_CROSS;
+#endif
 	G_INT(OFS_PARM1) = 1;
 	PF_WriteString();
 	record(&sv.datagram); record(&sv.reliable_datagram);
