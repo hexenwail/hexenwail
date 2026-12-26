@@ -104,15 +104,16 @@ jobs:
         run: nix develop -c python3 tools/test_rg_compute_reflect.py
 
       - name: Build Linux
-        run: nix build .#nixos --print-build-logs
+        run: |
+          nix build .#nixos --print-build-logs
+          python3 tools/check_engine_size.py nixos result
 
       # A crash on startup must fail even if some help text was printed.
       # -k 5 because the engine ignores SIGTERM during shutdown, so a plain
       # `timeout` can wait forever on a wedged process -- which, with no
       # timeout-minutes on the job, is a six-hour run.
       #
-      # -help is safe to assert on: sys_unix.c handles it with PrintHelp()
-      # then exit(0), before any SDL or video init.  uhexen2-bvei.
+      # -help exits before SDL and video initialization.
       - name: Smoke test
         run: |
           set -euo pipefail
@@ -125,7 +126,9 @@ jobs:
       # USE_GLES on a desktop toolchain, so ES-only breakage reached the
       # browser before anything caught it (GitHub #150 d).
       - name: Build the GLES tier
-        run: nix build .#gles --print-build-logs
+        run: |
+          nix build .#gles --print-build-logs
+          python3 tools/check_engine_size.py gles result
 
       # Build both server variants explicitly: h2ded does not compile the
       # HexenWorld sources or the shared code with H2W defined.
@@ -135,6 +138,7 @@ jobs:
           for target in h2ded hwsv; do
             echo "::group::Build .$target"
             nix build ".#$target" --print-build-logs
+            python3 tools/check_engine_size.py "$target" result
             echo "::endgroup::"
           done
 
@@ -373,18 +377,7 @@ jobs:
           ./util_find_test
 
       - name: Unit test desktop GL loader diagnostics
-        run: |
-          set -euo pipefail
-          # Twice: without SDL_GPU, and with it, where a context GL 4.3
-          # cannot run on hands the window to SDL_GPU instead (#833).
-          for gpu in "" -DUSE_SDL_GPU; do
-            nix develop --command sh -c "cc -Wall -Werror $gpu -o gl_loader_test \
-              scripts/gl_loader_test.c -ffunction-sections -fdata-sections -Wl,--gc-sections \
-              -Iengine/hexen2 -Iengine/h2shared -Icommon \
-              -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
-              \$(pkg-config --cflags sdl3)"
-            ./gl_loader_test
-          done
+        run: nix develop -c bash scripts/check-rust-platform-loader.sh
 
       # The .md3 and .md5mesh loaders, linked against stubs per each test's
       # README: vertex order and normals for MD3, bind-pose joints for MD5,
@@ -479,6 +472,9 @@ jobs:
           for target in win64 h2ded-win64 utils utils-win64 gamecode linux-fhs appimage; do
             echo "::group::Build .$target"
             nix build ".#$target" --print-build-logs
+            case "$target" in
+              win64|h2ded-win64) python3 tools/check_engine_size.py "$target" result ;;
+            esac
             # Record the immutable output before the next build replaces result.
             case "$target" in
               win64|utils|gamecode|appimage)

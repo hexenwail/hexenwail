@@ -40,6 +40,7 @@
 #include "cdaudio.h"
 #include "sdl_inc.h"
 #include "platform_window.h"
+#include "platform_loader.h"
 #include "menu_pointer.h"
 #include "gl_postprocess.h"
 #include "gl_shader.h"
@@ -1448,14 +1449,6 @@ static void VID_AdoptResize (void)
 	vid.recalc_refdef = 1;
 }
 
-#if defined(GL_DLSYM) && !defined(USE_GLES)
-/* GL 4.3 or newer, by the "major.minor" GL_VERSION starts with. */
-static qboolean GL_VersionIs43 (int major, int minor)
-{
-	return major > 4 || (major == 4 && minor >= 3);
-}
-#endif
-
 #ifdef USE_SDL_GPU
 /* Why the context VID_SetMode just made cannot run the GL renderer, or NULL.
  *
@@ -1469,23 +1462,7 @@ static qboolean GL_VersionIs43 (int major, int minor)
  * while SDL_GPU can still take the window. */
 static const char *VID_GLUnusable (char *why, size_t size)
 {
-	glGetString_f	getstring;
-	const char	*version, *renderer;
-	int		major, minor;
-
-	if (!glcontext)
-	{
-		q_snprintf (why, size, "no OpenGL 4.3 context (%s)", SDL_GetError ());
-		return why;
-	}
-	getstring = (glGetString_f) SDL_GL_GetProcAddress ("glGetString");
-	version = getstring ? (const char *) getstring (GL_VERSION) : NULL;
-	if (version && sscanf (version, "%d.%d", &major, &minor) == 2 && GL_VersionIs43 (major, minor))
-		return NULL;
-	renderer = getstring ? (const char *) getstring (GL_RENDERER) : NULL;
-	q_snprintf (why, size, "the OpenGL context is %s on %s, and 4.3 is required",
-		    version ? version : "of unknown version", renderer ? renderer : "an unknown renderer");
-	return why;
+	return hw_gl_probe (glcontext, why, size);
 }
 
 #endif
@@ -1647,118 +1624,11 @@ static void GL_ContextError (const char *reason)
 /* Program creation (R_Program_Create) is in gl_shader.c */
 static void GL_LoadFunctionPointers (void)
 {
-	/* On desktop GL, dynamically load function pointers */
-	/* load shader function pointers */
-	glCreateShader_fp = (glCreateShader_f) SDL_GL_GetProcAddress("glCreateShader");
-	glDeleteShader_fp = (glDeleteShader_f) SDL_GL_GetProcAddress("glDeleteShader");
-	glShaderSource_fp = (glShaderSource_f) SDL_GL_GetProcAddress("glShaderSource");
-	glCompileShader_fp = (glCompileShader_f) SDL_GL_GetProcAddress("glCompileShader");
-	glGetShaderiv_fp = (glGetShaderiv_f) SDL_GL_GetProcAddress("glGetShaderiv");
-	glGetShaderInfoLog_fp = (glGetShaderInfoLog_f) SDL_GL_GetProcAddress("glGetShaderInfoLog");
-	glCreateProgram_fp = (glCreateProgram_f) SDL_GL_GetProcAddress("glCreateProgram");
-	glDeleteProgram_fp = (glDeleteProgram_f) SDL_GL_GetProcAddress("glDeleteProgram");
-	glAttachShader_fp = (glAttachShader_f) SDL_GL_GetProcAddress("glAttachShader");
-	glLinkProgram_fp = (glLinkProgram_f) SDL_GL_GetProcAddress("glLinkProgram");
-	glUseProgram_fp = (glUseProgram_f) SDL_GL_GetProcAddress("glUseProgram");
-	glGetProgramiv_fp = (glGetProgramiv_f) SDL_GL_GetProcAddress("glGetProgramiv");
-	glGetProgramInfoLog_fp = (glGetProgramInfoLog_f) SDL_GL_GetProcAddress("glGetProgramInfoLog");
-	glGetUniformLocation_fp = (glGetUniformLocation_f) SDL_GL_GetProcAddress("glGetUniformLocation");
-	glUniform1i_fp = (glUniform1i_f) SDL_GL_GetProcAddress("glUniform1i");
-	glBindAttribLocation_fp = (glBindAttribLocation_f) SDL_GL_GetProcAddress("glBindAttribLocation");
+	SDL_FunctionPointer debug;
 
-	/* VBO/VAO functions */
-	glGenBuffers_fp = (glGenBuffers_f) SDL_GL_GetProcAddress("glGenBuffers");
-	glDeleteBuffers_fp = (glDeleteBuffers_f) SDL_GL_GetProcAddress("glDeleteBuffers");
-	glBindBuffer_fp = (glBindBuffer_f) SDL_GL_GetProcAddress("glBindBuffer");
-	glBufferData_fp = (glBufferData_f) SDL_GL_GetProcAddress("glBufferData");
-	glBufferSubData_fp = (glBufferSubData_f) SDL_GL_GetProcAddress("glBufferSubData");
-	glGetBufferSubData_fp = (glGetBufferSubData_f) SDL_GL_GetProcAddress("glGetBufferSubData");
-	glGenVertexArrays_fp = (glGenVertexArrays_f) SDL_GL_GetProcAddress("glGenVertexArrays");
-	glDeleteVertexArrays_fp = (glDeleteVertexArrays_f) SDL_GL_GetProcAddress("glDeleteVertexArrays");
-	glBindVertexArray_fp = (glBindVertexArray_f) SDL_GL_GetProcAddress("glBindVertexArray");
-	glVertexAttribPointer_fp = (glVertexAttribPointer_f) SDL_GL_GetProcAddress("glVertexAttribPointer");
-	glEnableVertexAttribArray_fp = (glEnableVertexAttribArray_f) SDL_GL_GetProcAddress("glEnableVertexAttribArray");
-	glDisableVertexAttribArray_fp = (glDisableVertexAttribArray_f) SDL_GL_GetProcAddress("glDisableVertexAttribArray");
-	glVertexAttrib4f_fp = (glVertexAttrib4f_f) SDL_GL_GetProcAddress("glVertexAttrib4f");
-	glDrawArrays_fp = (glDrawArrays_f) SDL_GL_GetProcAddress("glDrawArrays");
-	glDrawElements_fp = (glDrawElements_f) SDL_GL_GetProcAddress("glDrawElements");
-
-	/* Instancing functions (GL 3.1 / ES 3.0) */
-	glDrawElementsInstanced_fp = (glDrawElementsInstanced_f) SDL_GL_GetProcAddress("glDrawElementsInstanced");
-	glVertexAttribDivisor_fp = (glVertexAttribDivisor_f) SDL_GL_GetProcAddress("glVertexAttribDivisor");
-	glVertexAttribIPointer_fp = (glVertexAttribIPointer_f) SDL_GL_GetProcAddress("glVertexAttribIPointer");
-
-	/* Separate vertex attribute bindings (GL 4.3 / ARB_vertex_attrib_binding)
-	 * — used by the streaming immediate-mode emulator (uhexen2-y1v5). */
-	glVertexAttribFormat_fp = (glVertexAttribFormat_f) SDL_GL_GetProcAddress("glVertexAttribFormat");
-	glVertexAttribBinding_fp = (glVertexAttribBinding_f) SDL_GL_GetProcAddress("glVertexAttribBinding");
-	glBindVertexBuffer_fp = (glBindVertexBuffer_f) SDL_GL_GetProcAddress("glBindVertexBuffer");
-
-	/* UBO functions (GL 3.1 / ES 3.0) */
-	glGetUniformBlockIndex_fp = (glGetUniformBlockIndex_f) SDL_GL_GetProcAddress("glGetUniformBlockIndex");
-	glUniformBlockBinding_fp = (glUniformBlockBinding_f) SDL_GL_GetProcAddress("glUniformBlockBinding");
-	glGetActiveUniformBlockiv_fp = (glGetActiveUniformBlockiv_f) SDL_GL_GetProcAddress("glGetActiveUniformBlockiv");
-	glBindBufferRange_fp = (glBindBufferRange_f) SDL_GL_GetProcAddress("glBindBufferRange");
-
-
-	/* Compute shader + indirect draw (GL 4.3) */
-	glDispatchCompute_fp = (glDispatchCompute_f) SDL_GL_GetProcAddress("glDispatchCompute");
-	glMemoryBarrier_fp = (glMemoryBarrier_f) SDL_GL_GetProcAddress("glMemoryBarrier");
-	glMultiDrawElementsIndirect_fp = (glMultiDrawElementsIndirect_f) SDL_GL_GetProcAddress("glMultiDrawElementsIndirect");
-	glDrawElementsIndirect_fp = (glDrawElementsIndirect_f) SDL_GL_GetProcAddress("glDrawElementsIndirect");
-
-	/* Dynamic-light cube shadow maps (gl_shadow.c, #97).  Optional: the
-	 * maps turn themselves off without them. */
-	glFramebufferTextureLayer_fp = (glFramebufferTextureLayer_f) SDL_GL_GetProcAddress("glFramebufferTextureLayer");
-	glMultiDrawElements_fp = (glMultiDrawElements_f) SDL_GL_GetProcAddress("glMultiDrawElements");
-
-	/* Image load/store + immutable storage (GL 4.2) — Hi-Z (uhexen2-xd87) */
-	glBindImageTexture_fp = (glBindImageTexture_f) SDL_GL_GetProcAddress("glBindImageTexture");
-	glTexStorage2D_fp = (glTexStorage2D_f) SDL_GL_GetProcAddress("glTexStorage2D");
-
-	/* SSBO functions (GL 4.3 core) */
-	glBindBufferBase_fp = (glBindBufferBase_f) SDL_GL_GetProcAddress("glBindBufferBase");
-
-	/* Per-sample fragment shading (GL 4.0) — vid_fsaamode */
-	glMinSampleShading_fp = (glMinSampleShading_f) SDL_GL_GetProcAddress("glMinSampleShading");
-
-	/* Per-buffer blending + MRT (GL 4.0) */
-	glBlendFunci_fp = (glBlendFunci_f) SDL_GL_GetProcAddress("glBlendFunci");
-	glDrawBuffers_fp = (glDrawBuffers_f) SDL_GL_GetProcAddress("glDrawBuffers");
-	glClearBufferfv_fp = (glClearBufferfv_f) SDL_GL_GetProcAddress("glClearBufferfv");
-
-	/* GL_ARB_clip_control (core 4.5) — reversed-Z. Optional; null on
-	 * older drivers, in which case GL_Init keeps the standard depth
-	 * pipeline. */
-	glClipControl_fp = (glClipControl_f) SDL_GL_GetProcAddress("glClipControl");
-
-	/* Timer queries (GL 3.3 / GL_ARB_timer_query) */
-	glGenQueries_fp = (glGenQueries_f) SDL_GL_GetProcAddress("glGenQueries");
-	glDeleteQueries_fp = (glDeleteQueries_f) SDL_GL_GetProcAddress("glDeleteQueries");
-	glQueryCounter_fp = (glQueryCounter_f) SDL_GL_GetProcAddress("glQueryCounter");
-	glGetQueryObjectui64v_fp = (glGetQueryObjectui64v_f) SDL_GL_GetProcAddress("glGetQueryObjectui64v");
-	glGetQueryObjectiv_fp = (glGetQueryObjectiv_f) SDL_GL_GetProcAddress("glGetQueryObjectiv");
-
-	/* Streaming buffer ring (gl_buffer.c) — uhexen2-8pc2.
-	 * GL_ARB_buffer_storage (4.4) for persistent-mapped host buffers,
-	 * GL_ARB_sync (3.2) for fence-based ring sync, GL_ARB_multi_bind
-	 * (4.4) for atomic multi-SSBO bind.  Each is optional; the ring
-	 * adapts based on which entry points resolved (probed in GL_Init). */
-	glBufferStorage_fp = (glBufferStorage_f) SDL_GL_GetProcAddress("glBufferStorage");
-	glMapBufferRange_fp = (glMapBufferRange_f) SDL_GL_GetProcAddress("glMapBufferRange");
-	glUnmapBuffer_fp = (glUnmapBuffer_f) SDL_GL_GetProcAddress("glUnmapBuffer");
-	glFenceSync_fp = (glFenceSync_f) SDL_GL_GetProcAddress("glFenceSync");
-	glDeleteSync_fp = (glDeleteSync_f) SDL_GL_GetProcAddress("glDeleteSync");
-	glClientWaitSync_fp = (glClientWaitSync_f) SDL_GL_GetProcAddress("glClientWaitSync");
-	glWaitSync_fp = (glWaitSync_f) SDL_GL_GetProcAddress("glWaitSync");
-	glBindBuffersRange_fp = (glBindBuffersRange_f) SDL_GL_GetProcAddress("glBindBuffersRange");
-
-	if (!glCreateShader_fp || !glShaderSource_fp || !glCompileShader_fp ||
-	    !glCreateProgram_fp || !glAttachShader_fp || !glLinkProgram_fp ||
-	    !glUseProgram_fp || !glGetUniformLocation_fp || !glUniform1i_fp)
-	{
+	if (!hw_gl_shaders (&debug))
 		GL_ContextError ("Required GL 4.3 shader functions not found");
-	}
+	glDebugMessageCallback_fp = (glDebugMessageCallback_f) debug;
 }
 #endif /* !USE_GLES */
 
@@ -1766,44 +1636,12 @@ static void GL_LoadFunctionPointers (void)
 #ifdef GL_DLSYM
 static qboolean GL_OpenLibrary (const char *name)
 {
-	/* SDL3 returns bool -- true on success.  SDL2 returned int, -1 on
-	 * failure, and a bool is never -1: the old test read every failed
-	 * load as a success and made the basedir retry below unreachable. */
-	bool	ret;
-	char	gl_liblocal[MAX_OSPATH];
+	char local[MAX_OSPATH];
+	const char *loaded = hw_gl_open (name, local, sizeof(local));
 
-	ret = SDL_GL_LoadLibrary(name);
-
-	if (!ret)
-	{
-		// In case of user-specified gl library, look for it under the
-		// installation directory, too: the user may forget providing
-		// a valid path information. In that case, make sure it doesnt
-		// contain any path information and exists in our own basedir,
-		// then try loading it
-		if (name != NULL &&
-		    FIND_FIRST_DIRSEP(name) == NULL && !HAS_DRIVE_SPEC(name))
-		{
-			FS_MakePath_BUF (FS_BASEDIR, NULL, gl_liblocal, MAX_OSPATH, name);
-			if (! (Sys_FileType(gl_liblocal) & FS_ENT_FILE))
-				return false;
-
-			Con_SafePrintf ("WARNING: Could not load OpenGL library %s. Trying %s.\n",
-					name, gl_liblocal);
-
-			ret = SDL_GL_LoadLibrary(gl_liblocal);
-			if (!ret)
-				return false;
-
-			Con_Diagf (GL, "OpenGL loader: %s\n", gl_liblocal);
-			return true;
-		}
-
+	if (!loaded)
 		return false;
-	}
-
-	Con_Diagf (GL, "OpenGL loader: %s\n", name ? name : "SDL default");
-
+	Con_Diagf (GL, "OpenGL loader: %s\n", loaded);
 	return true;
 }
 #endif	/* GL_DLSYM */
@@ -1812,34 +1650,21 @@ static qboolean GL_OpenLibrary (const char *name)
 #if defined(GL_DLSYM) && !defined(USE_GLES)
 static void GL_Init_Functions (void)
 {
-	int major, minor;
-
-	/* Windows exports only GL 1.1 from opengl32.dll. Identify the actual
-	 * context before looking up anything that needs driver dispatch (#833).
-	 * GL_MAJOR_VERSION and the GLSL string aren't legal on a 1.1 context. */
-	gl_version = gl_vendor = gl_renderer = "(unknown)";
-	if (!glcontext || SDL_GL_GetCurrentContext() != glcontext)
-		GL_ContextError ("The OpenGL context is not current.");
-	glGetString_fp = (glGetString_f) SDL_GL_GetProcAddress("glGetString");
-	if (!glGetString_fp)
-		GL_ContextError ("glGetString not found in GL library");
-	GL_LogContext ();
-	if (sscanf (gl_version, "%d.%d", &major, &minor) != 2)
-		GL_ContextError ("Could not determine the desktop OpenGL version.");
-	if (!GL_VersionIs43 (major, minor))
-		GL_ContextError ("The OpenGL context is too old.");
-
-	/* GL_ResetFunctions clears the table on vid_restart. Only glGetString
-	 * has already been resolved for this context. */
-#define GL_FUNCTION(ret, func, params)					\
-    do {								\
-	if (!func##_fp)							\
-		func##_fp = (func##_f) SDL_GL_GetProcAddress(#func);	\
-	if (!func##_fp)							\
-		GL_ContextError (#func " not found in GL library");	\
-    } while (0);
+	static const gl_entry_t entries[] = {
+#define GL_FUNCTION(ret, func, params) { #func, #func " not found in GL library", &func##_fp },
 #define GL_FUNCTION_OPT(ret, func, params)
 #include "gl_func.h"
+	};
+	const char *error;
+
+	gl_version = gl_vendor = gl_renderer = "(unknown)";
+	error = hw_gl_bootstrap (glcontext);
+	if (error)
+		GL_ContextError (error);
+	GL_LogContext ();
+	error = hw_gl_core (gl_version, entries, SDL_arraysize(entries));
+	if (error)
+		GL_ContextError (error);
 }
 #endif	/* GL_DLSYM && !USE_GLES */
 
@@ -2040,8 +1865,7 @@ static void GL_Init (void)
 
 	/* GL 4.3: multitexture is always available */
 #ifndef USE_GLES
-	glActiveTexture_fp = (glActiveTexture_f) SDL_GL_GetProcAddress("glActiveTexture");
-	if (!glActiveTexture_fp)
+	if (!hw_gl_active_texture ())
 		GL_ContextError ("glActiveTexture not found in GL library");
 #endif
 	/* Seeds the binding shadow and puts the active unit where gl_texbind.c
@@ -2080,8 +1904,6 @@ static void GL_Init (void)
 	GL_LoadFunctionPointers();
 
 	/* GL 4.3 debug output — logs errors to console/qconsole.log before GPU hang */
-	glDebugMessageCallback_fp = (glDebugMessageCallback_f)
-		SDL_GL_GetProcAddress("glDebugMessageCallback");
 	if (glDebugMessageCallback_fp)
 	{
 		glEnable_fp(GL_DEBUG_OUTPUT);

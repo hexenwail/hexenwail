@@ -25,7 +25,7 @@ remaining components against stubs:
       and return (snd_xmp.c and snd_timidity.c ask their libraries for
       stereo at most), and S_RawSamples advances, silently, even for a
       channel count no caller sends, so no future codec can hang the loop;
-  (d) the SDL backend (S_SDL_Init against a fake SDL) falls back to what the
+  (d) the platform audio differential checks the SDL backend falls back to what the
       device has, in one console line, and leaves shm->channels equal to the
       stream's input format (also when re-querying the stream fails) with a ring of whole, power-of-two frames; the
       command line accepts 2/4/6/8, refuses the rest, and -sndmono wins;
@@ -51,8 +51,8 @@ FILES = {
     "pan": H2 / "snd_pan_math.h",
     "math": H2 / "mathlib.h",
     "qs": H2 / "q_sound.h",
-    "sdl": H2 / "snd_sdl.c",
-    "alsa": H2 / "snd_alsa.c",
+    "sdl": ROOT / "engine/rust/src/platform_audio.rs",
+    "alsa": ROOT / "engine/rust/src/platform_audio/alsa.rs",
     "bgm": H2 / "bgmusic.c",
     "midi": H2 / "midi_drv.h",
     "xmp": H2 / "snd_xmp.c",
@@ -355,168 +355,6 @@ int main (void)
 }
 '''
 
-# S_SDL_Init against a fake SDL whose device has a chosen channel count.
-SDL_STUBS = r'''
-typedef unsigned char Uint8;
-typedef unsigned short SDL_AudioFormat;
-#define SDL_AUDIO_U8	0x0008
-#define SDL_AUDIO_S8	0x8008
-#define SDL_AUDIO_S16	0x8010
-#define SDL_INIT_AUDIO	0x10
-#define SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK	0xFFFFFFFFu
-#define SDLCALL
-#define USE_HUNK_ALLOC	0
-typedef unsigned int SDL_AudioDeviceID;
-typedef struct { SDL_AudioFormat format; int channels; int freq; } SDL_AudioSpec;
-typedef struct SDL_AudioStream { SDL_AudioSpec src; int open; } SDL_AudioStream;
-typedef void (SDLCALL *SDL_AudioStreamCallback) (void *, SDL_AudioStream *, int, int);
-
-volatile dma_t	*shm;
-int desired_speed = 44100, desired_bits = 16, desired_channels = 2;
-static int buffersize;
-static SDL_AudioStream *audio_stream;
-static SDL_AudioStream fake;
-static int fake_dev_channels, fake_query_fails, fake_set_fails, fake_get_fails_after_set, fake_did_set;
-static int max_rate = 192000;
-static char conlog[4096];
-
-static void Con_Printf (const char *fmt, ...)
-{
-	va_list ap;
-	size_t l = strlen (conlog);
-	va_start (ap, fmt);
-	vsnprintf (conlog + l, sizeof(conlog) - l, fmt, ap);
-	va_end (ap);
-}
-#define Con_Diagf(category, ...) Con_Printf(__VA_ARGS__)
-static struct { const char *snddrv_name; } snddrv_sdl;
-static void *Hunk_AllocName (int n, const char *s) { (void) s; return calloc (1, n); }
-static int SDL_InitSubSystem (int f) { (void) f; return 1; }
-static void SDL_QuitSubSystem (int f) { (void) f; }
-static const char *SDL_GetError (void) { return "fake"; }
-static const char *SDL_GetCurrentAudioDriver (void) { return "fake"; }
-static SDL_AudioStream *SDL_OpenAudioDeviceStream (SDL_AudioDeviceID id, const SDL_AudioSpec *spec,
-						   SDL_AudioStreamCallback cb, void *ud)
-{
-	(void) id; (void) cb; (void) ud;
-	if (spec->freq > max_rate) return NULL;
-	fake.src = *spec;
-	fake.open = 1;
-	return &fake;
-}
-static int SDL_GetAudioStreamFormat (SDL_AudioStream *s, SDL_AudioSpec *src, SDL_AudioSpec *dst)
-{
-	(void) dst;
-	if (fake_did_set && fake_get_fails_after_set)
-		return 0;
-	*src = s->src;
-	return 1;
-}
-static int SDL_SetAudioStreamFormat (SDL_AudioStream *s, const SDL_AudioSpec *src, const SDL_AudioSpec *dst)
-{
-	(void) dst;
-	if (fake_set_fails)
-		return 0;
-	s->src = *src;
-	fake_did_set = 1;
-	return 1;
-}
-static SDL_AudioDeviceID SDL_GetAudioStreamDevice (SDL_AudioStream *s) { (void) s; return 2; }
-static int SDL_GetAudioDeviceFormat (SDL_AudioDeviceID id, SDL_AudioSpec *spec, int *frames)
-{
-	(void) id; (void) frames;
-	if (fake_query_fails)
-		return 0;
-	spec->format = SDL_AUDIO_S16;
-	spec->freq = 48000;
-	spec->channels = fake_dev_channels;
-	return 1;
-}
-static void SDL_DestroyAudioStream (SDL_AudioStream *s) { s->open = 0; }
-static void SDL_ResumeAudioStreamDevice (SDL_AudioStream *s) { (void) s; }
-static void SDLCALL paint_audio (void *u, SDL_AudioStream *s, int a, int t) { (void) u; (void) s; (void) a; (void) t; }
-'''
-
-SDL_MAIN = r'''
-static int expect (int req, int dev)
-{
-	if (req <= 2 || dev <= 0 || dev >= req)
-		return req;
-	if (dev >= 6) return 6;
-	if (dev >= 4) return 4;
-	return 2;
-}
-
-static int count_lines (const char *needle)
-{
-	int n = 0;
-	const char *p = conlog;
-	while ((p = strstr (p, needle)) != NULL) { n++; p++; }
-	return n;
-}
-
-int main (void)
-{
-	static const int reqs[] = { 1, 2, 4, 6, 8 };
-	static const int devs[] = { -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 16 };
-	int ri, di, bits, fails;
-	dma_t d;
-
-	for (fails = 0; fails <= 2; fails++)	/* 1: Set fails, 2: Get fails after a good Set */
-	for (bits = 8; bits <= 16; bits += 8)
-	for (ri = 0; ri < 5; ri++)
-	for (di = 0; di < 11; di++)
-	{
-		int req = reqs[ri], dev = devs[di], want, frames, fell;
-		conlog[0] = 0;
-		desired_channels = req;
-		desired_bits = bits;
-		fake_dev_channels = dev < 0 ? 0 : dev;
-		fake_query_fails = dev < 0;
-		fake_set_fails = fails == 1;
-		fake_get_fails_after_set = fails == 2;
-		fake_did_set = 0;
-		want = expect (req, dev < 0 ? 0 : dev);
-		fell = want != req;
-		if (fails == 1)
-			want = req;
-		CHECK (S_SDL_Init (&d), "init failed: request %d, device %d", req, dev);
-		if (!shm)
-			continue;
-		CHECK (shm->channels == want, "request %d, device %d%s: mixing %d channels, want %d",
-		       req, dev, fails == 1 ? " (switch fails)" : fails == 2 ? " (re-query fails)" : "", shm->channels, want);
-		CHECK (shm->channels == fake.src.channels, "request %d, device %d: shm->channels %d but the stream takes %d",
-		       req, dev, shm->channels, fake.src.channels);
-		frames = shm->samples / shm->channels;
-		CHECK (shm->samples % shm->channels == 0 && frames > 0 && !(frames & (frames - 1)),
-		       "request %d, device %d: ring of %d samples is not whole power-of-two frames of %d", req, dev, shm->samples, shm->channels);
-		CHECK (buffersize == shm->samples * bits / 8, "request %d: buffer %d bytes for %d samples", req, buffersize, shm->samples);
-		if (req <= 2)
-		{
-			int old = 1024 * req * 10, v = 1;
-			while (v < old) v <<= 1;
-			CHECK (shm->samples == v, "request %d: ring %d samples, pre-#22 %d", req, shm->samples, v);
-		}
-		CHECK (count_lines ("device has") == fell, "request %d, device %d: %d fallback lines, want %d:\n%s",
-		       req, dev, count_lines ("device has"), fell, conlog);
-		free (shm->buffer);
-		shm = NULL;
-	}
-	desired_speed = 48000;
-	max_rate = 44100;
-	CHECK (S_SDL_Init (&d) && shm && shm->speed == 44100, "rejected rate: no fallback");
-	if (shm) free (shm->buffer);
-	shm = NULL;
-	max_rate = 0;
-	CHECK (!S_SDL_Init (&d) && !shm && !audio_stream, "unavailable device left an active mixer");
-	if (failures)
-		return 1;
-	printf ("ok\n");
-	return 0;
-}
-'''
-
-
 # The real BGM_UpdateStream and S_RawSamples, with a codec that always fills
 # its buffer (a looping tracker module), at every output channel count.
 # BGM_UpdateStream loops until S_RawSamples has advanced s_rawend by a
@@ -739,19 +577,34 @@ def run(exe, *args):
     return r.returncode, r.stdout
 
 
-def source_checks(s):
-    errs = []
-    alsa = function_body(s["alsa"], "S_ALSA_Init")
-    if not re.search(r"\tif \(tmp_chan > 2\)\n\t\{[^}]*Con_Printf \([^}]*tmp_chan = 2;\n\t\}", alsa):
-        errs.append("S_ALSA_Init must clamp a surround request to stereo, with a console line")
-    return errs
+def check_audio(s, td):
+    """Run the same device scenarios on the mutated Rust source, not a C excerpt."""
+    src = ROOT / "engine/rust/src"
+    work = Path(td) / "audio"
+    if not work.exists():
+        (work / "platform_audio").mkdir(parents=True)
+        shutil.copyfile(src / "lib.rs", work / "lib.rs")
+        for item in ("snd_playback", "snd_playback.rs", "snd_types.rs"):
+            (work / item).symlink_to(src / item)
+    (work / "platform_audio.rs").write_text(s["sdl"])
+    (work / "platform_audio/alsa.rs").write_text(s["alsa"])
+    features = ("snd_playback", "platform_audio", "platform_alsa")
+    cfg = [f'--cfg=feature="{feature}"' for feature in features]
+    lib = work / "audio.a"
+    subprocess.run(["rustc", "--edition=2021", "--crate-type=staticlib", "-O", "-Cpanic=abort",
+                    *cfg, "-o", lib, work / "lib.rs"], check=True)
+    run = subprocess.run(["bash", ROOT / "scripts/check-rust-platform-audio.sh", "--mutant", lib],
+                         capture_output=True, text=True, cwd=work)
+    if run.returncode == 0:
+        return None
+    # A compile or link failure cannot count as catching a mutant.
+    if (run.returncode == 134 and "Assertion" in run.stderr) or (run.returncode == 1 and "@@" in run.stdout):
+        return (run.stdout + run.stderr).strip()
+    run.check_returncode()
 
 
 def check(cc, s, ref_spat, td):
     """Returns None on pass, else the failure text."""
-    errs = source_checks(s)
-    if errs:
-        return "\n".join(errs)
     try:
         head = PRELUDE + sound_header(s) + '\n#include "snd_playback.h"\n#include "snd_music.h"\n'
         spat_ref = ref_spat.replace("void SND_Spatialize (channel_t *ch)", "static void REF_SND_Spatialize (channel_t *ch)")
@@ -762,7 +615,6 @@ def check(cc, s, ref_spat, td):
                      + function_body(s["dma"], "SND_Spatialize") + spat_ref + SPAT_MAIN)
         proc = build(cc, td, "proc", head + PROC_STUBS + function_body(s["dma"], "S_Switch")
                      + function_body(s["dma"], "S_ProcessCmdline") + PROC_MAIN)
-        sdl = build(cc, td, "sdl", head + SDL_STUBS + function_body(s["sdl"], "S_SDL_Init") + SDL_MAIN)
         raw = build(cc, td, "raw", head + RAW_STUBS
                     + s["midi"] + function_body(s["dma"], "S_MuteLevel") + function_body(s["dma"], "S_ToggleMute")
                     + "#define XMP_CHANNELS (%s)\n" % assigned_expr(s["xmp"], "stream->info.channels", "snd_xmp.c")
@@ -771,7 +623,7 @@ def check(cc, s, ref_spat, td):
     except (ValueError, RuntimeError) as e:
         return str(e)
 
-    for exe in (spat, proc, sdl, raw):
+    for exe in (spat, proc, raw):
         rc, out = run(exe)
         if rc or "ok" not in out.splitlines():
             return "%s (rc %d):\n%s" % (exe.name, rc, out[-3000:])
@@ -781,21 +633,21 @@ def check(cc, s, ref_spat, td):
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
     ("SDL ring not whole frames", "sdl",
-     "\tif (obtained_channels > 2)\n\t\ttmp *= obtained_channels;\n", "", 1),
+     "frames * channels;", "frames * channels.min(2);", 1),
     ("SDL mixes the device's count when the stream could not be switched to it", "sdl",
-     "\t\t\t\telse\n\t\t\t\t\tCon_Printf (\"SDL audio: device has %d channels, could not switch",
-     "\t\t\t\telse\n\t\t\t\t\tobtained_channels = use, Con_Printf (\"SDL audio: device has %d channels, could not switch", 1),
+     'print!(c"SDL audio: device has %d channels, could not switch',
+     'spec = want; print!(c"SDL audio: device has %d channels, could not switch', 1),
     ("snd_xmp.c asks libxmp for shm->channels again (tracker music hangs the main loop)", "xmp",
      "\tstream->info.channels = q_min (shm->channels, 2);\n", "\tstream->info.channels = shm->channels;\n", 1),
     ("snd_timidity.c asks TiMidity for shm->channels again (MIDI silent)", "tim",
      "\toptions.channels = q_min (shm->channels, 2);\n", "\toptions.channels = shm->channels;\n", 1),
     ("SDL trusts the re-query after switching the stream", "sdl",
-     "\t\t\t\tif (SDL_SetAudioStreamFormat (audio_stream, &want, NULL))\n\t\t\t\t{\t/* the stream now takes `use`, whatever a re-query says */\n",
-     "\t\t\t\tif (SDL_SetAudioStreamFormat (audio_stream, &want, NULL))\n\t\t\t\t{\n\t\t\t\t\tif (SDL_GetAudioStreamFormat (audio_stream, &spec, NULL)) use = spec.channels; else use = obtained_channels;\n", 1),
+     "spec = want;",
+     "if SDL_GetAudioStreamFormat(stream, &mut spec, null_mut()) { spec = want; }", 1),
     ("-sndchannels is ignored", "dma", 'S_Switch ("-sndchannels")', 'NULL', 1),
     ("-sndchannels beats -sndmono", "dma", 'COM_CheckParm ("-sndmono")', '0', 1),
     ("ALSA takes a surround request", "alsa",
-     "\t\ttmp_chan = 2;\n\t}\n\terr = hx2snd_pcm_hw_params_set_channels", "\t}\n\terr = hx2snd_pcm_hw_params_set_channels", 1),
+     "channels = 2;", "channels = desired_channels;", 1),
 ]
 
 CONTROLS = [
@@ -824,6 +676,8 @@ def main():
                         "--manifest-path", ROOT / "engine/rust/Cargo.toml",
                         "--target-dir", td, "--features", "snd_playback"], check=True)
         err = check(cc, srcs, ref_spat, td)
+        if not err:
+            err = check_audio(srcs, td)
         if err:
             sys.exit("FAIL: multichannel output (#22):\n" + err)
         blind = []
@@ -832,7 +686,7 @@ def main():
                 m = apply(srcs, which, old, new, count)
             except ValueError as e:
                 sys.exit("FAIL: %s: %s" % (name, e))
-            why = check(cc, m, ref_spat, td)
+            why = check_audio(m, td) if which in ("sdl", "alsa") else check(cc, m, ref_spat, td)
             if why is None:
                 blind.append(name)
             elif "-v" in sys.argv[1:]:

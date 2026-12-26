@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * C side of sys_win.rs. Included once by each target's Windows entry point.
+ * C side of sys_win.rs. Included once by each target's Windows adapter.
  * Copyright (C) 1996-1997  Id Software, Inc.
  * Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
  * Copyright (C) 2026 Hexenwail contributors.
@@ -18,11 +18,6 @@ COMPILE_TIME_ASSERT(win_input, sizeof(INPUT_RECORD) == 20 &&
 	offsetof(INPUT_RECORD, Event.KeyEvent.uChar.AsciiChar) == 14);
 COMPILE_TIME_ASSERT(win_time, sizeof(SYSTEMTIME) == 16);
 
-enum { WIN_CLIENT, WIN_H2DED, WIN_HWSV };
-enum { WIN_RUN, WIN_EXIT, WIN_HELP };
-int HW_WinStartup (quakeparms_t *p, int target, HINSTANCE previous, int argc, char **argv);
-const char *HW_WinBasedir (quakeparms_t *p, char *line, int *option);
-const char *HW_WinAllocate (quakeparms_t *p);
 int HW_WinMkdir (const char *path, int crash, const char **error);
 const char *HW_WinConsoleInput (const char **error);
 void HW_WinPrintTerm (const char *text, int dedicated, int silent);
@@ -30,7 +25,6 @@ const char *HW_WinFatal (const char *text, int dedicated, void (*dialog)(const c
 void HW_WinQuit (int dedicated);
 int HW_WinPattern (wchar_t *dst, const wchar_t *path, const char *pattern);
 
-static quakeparms_t parms;
 cvar_t sys_nostdout = {"sys_nostdout", "0", CVAR_NONE};
 
 /* Do not jump or shut the host down across a Rust frame. */
@@ -104,41 +98,4 @@ void Sys_Quit (void)
 	HW_WinQuit (WIN_DEDICATED);
 	exit (0);
 }
-
-#ifdef WIN_SERVER
-/* The client gets these from sys_sdl.c. */
-double HW_WinTime (void);
-char *HW_WinDate (char *buf);
-float HW_WinNextFrame (float ticrate, int (*wait)(long, long));
-
-double Sys_DoubleTime (void)
-{
-	return HW_WinTime ();
-}
-
-char *Sys_DateTimeString (char *buf)
-{
-	return HW_WinDate (buf);
-}
-
-static void Win_ServerInit (int argc, char **argv, int *option)
-{
-	int action = HW_WinStartup (&parms, WIN_SERVER, NULL, argc, argv);
-	PrintVersion ();
-	if (action == WIN_HELP)
-		PrintHelp (parms.argv[0]);
-	if (action != WIN_RUN)
-		exit (0);
-
-	host_parms = &parms;
-	Win_Check (HW_WinBasedir (&parms, NULL, option));
-#ifndef WIN_WORLD_SERVER
-	LOG_Init (&parms);
-#endif
-	Sys_Printf ("basedir is: %s\n", parms.basedir);
-	Sys_Printf ("userdir is: %s\n", parms.userdir);
-	COM_ValidateByteorder ();
-	Win_Check (HW_WinAllocate (&parms));
-}
-#endif
 #endif

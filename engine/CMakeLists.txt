@@ -959,7 +959,7 @@ if(EMSCRIPTEN)
     endif()
     list(APPEND PLATFORM_SOURCES
         ${COMMONDIR}/in_sdl.c
-        ${ENGINE_TOP}/hexen2/sys_unix.c
+        ${ENGINE_TOP}/rust/sys_unix_target.c
         ${COMMONDIR}/sys_sdl.c
     )
 
@@ -982,7 +982,6 @@ elseif(WIN32)
     # System
     list(APPEND PLATFORM_SOURCES
         ${ENGINE_TOP}/hexen2/sys_win.c
-        ${COMMONDIR}/sys_cmdline.c
         ${COMMONDIR}/sys_sdl.c
     )
 
@@ -1009,7 +1008,7 @@ elseif(UNIX)
 
     # System
     list(APPEND PLATFORM_SOURCES
-        ${ENGINE_TOP}/hexen2/sys_unix.c
+        ${ENGINE_TOP}/rust/sys_unix_target.c
         ${COMMONDIR}/sys_sdl.c
     )
 
@@ -1103,22 +1102,33 @@ endif()
 # terminate on VM failure; neither needs the client's return bridge.
 set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content)
-list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis render_state platform_input)
+list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis render_state platform_input platform_web)
 if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
     list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window)
+else()
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_web_soft)
+endif()
+if("GL_DLSYM" IN_LIST CLIENT_DEFINITIONS)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_loader)
+    if(USE_SDL_GPU)
+        list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_vulkan)
+    endif()
 endif()
 if(USE_SOUND)
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES snd_mix snd_playback)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES snd_mix snd_playback platform_audio)
+    if(USE_ALSA_FOUND)
+        list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_alsa)
+    endif()
 endif()
 if(EMSCRIPTEN OR UNIX)
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES net_bsd_h2 net_udp_h2)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES sys_unix net_bsd_h2 net_udp_h2)
 endif()
 if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES huffman net_udp_hw net_chan cl_hw_serverdata cl_entities_hw cl_predict_hw)
 endif()
 set(RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_COMMON_FEATURES})
 if(UNIX)
-    list(APPEND RUST_ENGINE_H2DED_FEATURES net_bsd_h2 net_udp_h2)
+    list(APPEND RUST_ENGINE_H2DED_FEATURES sys_unix_server net_bsd_h2 net_udp_h2)
 endif()
 if(WIN32)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES net_win_h2)
@@ -1153,6 +1163,11 @@ list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # through SV_Error, which hwsv alone defines (#455).
 set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}
     info_str huffman net_udp_hw net_chan pmove world_trace_hw)
+if(WIN32)
+    list(APPEND RUST_ENGINE_HWSV_FEATURES hwsv_target)
+else()
+    list(APPEND RUST_ENGINE_HWSV_FEATURES sys_unix_hw)
+endif()
 # HexenWorld's server entity updates, what was hexenworld/server/sv_ents.c
 # (#469 slice G).  G1: the fat PVS and the packed missile and raven updates.
 # G2: the packet entity delta encoding.  G3: the inventory update.  G4: the
@@ -1215,115 +1230,7 @@ foreach(_removed_rs_option
     unset(${_removed_rs_option} CACHE)
 endforeach()
 
-find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{CARGO_HOME}/bin")
-if(NOT CARGO_EXECUTABLE)
-    message(FATAL_ERROR
-        "cargo was not found.  Rust is required to build Hexenwail: "
-        "use `nix develop`, install a toolchain with rustup, or pass "
-        "-DCARGO_EXECUTABLE=/path/to/cargo.")
-endif()
-
-# The archive must be built for the same target as the C it is linked into.
-# Native builds use cargo's host default.  The cross targets this tree builds
-# are derived from the C toolchain so no recipe has to spell them; anything
-# else has to name its triple.  The triple's Rust target must be installed:
-# `rustup target add <triple>`, or a toolchain that ships it (see flake.nix).
-set(RUST_TARGET "" CACHE STRING
-    "Rust target triple for the engine archive (empty: derived from the C toolchain)")
-set(RUST_ENGINE_TARGET "${RUST_TARGET}")
-if(NOT RUST_ENGINE_TARGET)
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-        set(_rust_arch x86_64)
-    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86)$")
-        set(_rust_arch i686)
-    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
-        set(_rust_arch aarch64)
-    else()
-        set(_rust_arch "${CMAKE_SYSTEM_PROCESSOR}")
-    endif()
-
-    if((MINGW OR MSVC) AND NOT EMSCRIPTEN AND NOT _rust_arch)
-        message(FATAL_ERROR
-            "CMAKE_SYSTEM_PROCESSOR is empty, so the Rust target triple for "
-            "this Windows build cannot be derived.  Set it in the toolchain "
-            "file, or pass -DRUST_TARGET=<arch>-pc-windows-gnu (or -msvc).")
-    endif()
-
-    if(EMSCRIPTEN)
-        set(RUST_ENGINE_TARGET wasm32-unknown-emscripten)
-    elseif(MINGW)
-        # Native MSYS2 as much as the Linux cross build: rustup's Windows
-        # default is the MSVC ABI, which is not what MinGW links.
-        set(RUST_ENGINE_TARGET ${_rust_arch}-pc-windows-gnu)
-    elseif(MSVC)
-        set(RUST_ENGINE_TARGET ${_rust_arch}-pc-windows-msvc)
-    elseif(CMAKE_CROSSCOMPILING)
-        message(FATAL_ERROR
-            "Cross-compiling for ${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}: "
-            "pass -DRUST_TARGET=<rust triple> so the Rust engine archive is "
-            "built for the same target as the C.")
-    endif()
-endif()
-
-set(RUST_ENGINE_RS_DIR ${UHEXEN2_TOP}/engine/rust)
-if(RUST_ENGINE_TARGET)
-    set(_rust_target_args --target ${RUST_ENGINE_TARGET})
-    message(STATUS "Rust engine archives: ${RUST_ENGINE_TARGET}")
-else()
-    set(_rust_target_args)
-    message(STATUS "Rust engine archives: host target")
-endif()
-if(RUST_ENGINE_TARGET MATCHES "msvc$")
-    set(_rust_lib_name engine_rs.lib)
-else()
-    set(_rust_lib_name libengine_rs.a)
-endif()
-
-# Globbed so a new port's module is a dependency without anyone remembering
-# to list it here; CONFIGURE_DEPENDS re-runs the glob when a file appears.
-# Not GLOB_RECURSE: that would also descend into the harness crates' target/
-# directories and depend on cargo's own generated files.
-file(GLOB RUST_ENGINE_RS_SOURCES CONFIGURE_DEPENDS
-    ${RUST_ENGINE_RS_DIR}/src/*.rs
-    ${RUST_ENGINE_RS_DIR}/src/*/*.rs
-    ${RUST_ENGINE_RS_DIR}/*/src/*.rs)
-
-# --offline is deliberate. Each variant has an isolated Cargo target dir: a
-# parallel build cannot overwrite another variant's libengine_rs.a (nor race
-# Cargo's fingerprint/lock). Native and cross builds still use the C target's
-# triple. No --all-features: target-only symbols must stay out of other bins.
-function(engine_rs_archive variant)
-    set(_rust_target_dir ${CMAKE_BINARY_DIR}/rust/target-${variant})
-    set(_rust_lib ${CMAKE_BINARY_DIR}/rust/${variant}/${_rust_lib_name})
-    if(RUST_ENGINE_TARGET)
-        set(_rust_out_dir ${_rust_target_dir}/${RUST_ENGINE_TARGET}/release)
-    else()
-        set(_rust_out_dir ${_rust_target_dir}/release)
-    endif()
-    string(JOIN "," _rust_features ${ARGN})
-    add_custom_command(
-        OUTPUT ${_rust_lib}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/rust/${variant}
-        COMMAND ${CMAKE_COMMAND} -E env
-                CARGO_HOME=${CMAKE_BINARY_DIR}/rust/cargo-home
-                CARGO_TARGET_DIR=${_rust_target_dir}
-                ${CARGO_EXECUTABLE} build --release --offline
-                --manifest-path ${RUST_ENGINE_RS_DIR}/Cargo.toml
-                ${_rust_target_args}
-                --no-default-features --features ${_rust_features}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${_rust_out_dir}/${_rust_lib_name} ${_rust_lib}
-        DEPENDS ${RUST_ENGINE_RS_DIR}/Cargo.toml
-                ${RUST_ENGINE_RS_DIR}/Cargo.lock
-                ${RUST_ENGINE_RS_DIR}/build.rs
-                ${RUST_ENGINE_RS_SOURCES}
-                ${UHEXEN2_TOP}/engine/hexenworld/shared/hufffreq.h
-        COMMENT "Building Rust engine archive (${variant}: ${_rust_features})"
-        VERBATIM)
-    add_custom_target(engine_rs_${variant} DEPENDS ${_rust_lib})
-    set(_rust_lib ${_rust_lib} PARENT_SCOPE)
-    set(_rust_features ${_rust_features} PARENT_SCOPE)
-endfunction()
+include(${UHEXEN2_TOP}/engine/rust/Archive.cmake)
 
 function(engine_rs_attach tgt variant)
     engine_rs_archive(${variant} ${ARGN})
@@ -1352,9 +1259,8 @@ function(engine_rs_attach tgt variant)
         # The home folder, registry keys and ProgramData the Steam, GOG and
         # Epic Quake lookup starts from (quakestore.rs, #1186).
         ${RUST_ENGINE_RS_DIR}/quakefs_store.c
-        # HexenWorld's transport storage and hwsv's plain NET_* names.  net.h
-        # renames the whole transport in the client, so these cannot live in
-        # the one archive.  See the file's header.
+        # HexenWorld transport storage and the remaining plain NET_SendPacket
+        # call from hwsv's C send path (the client uses the HWNET_ prefix).
         ${RUST_ENGINE_RS_DIR}/net_udp_hw_target.c
         # The same for the channel layer: net_drop under each target's name,
         # the NOT_DEMOPLAYBACK predicate (cls exists in no dedicated binary),
@@ -1434,7 +1340,7 @@ if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
     )
     # net_udp.c and net_chan.c are not compiled here: HexenWorld's transport
     # and its channel layer are ported.  The transport's C-visible storage and
-    # hwsv's plain NET_* names come from engine/rust/net_udp_hw_target.c, and
+    # hwsv's NET_SendPacket come from engine/rust/net_udp_hw_target.c, and
     # the channel's net_drop, its NOT_DEMOPLAYBACK predicate and its variadic
     # Netchan_OutOfBandPrint from engine/rust/net_chan_target.c, both of which
     # this target compiles itself.
@@ -1628,11 +1534,14 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME mdl_warp COMMAND mdl_warp_test)
     # Sys_OpenURL's undo of the nix launcher's GL environment for a spawned
-    # browser (sys_launcherenv.h): header-only, POSIX setenv/popen.
+    # browser uses the client's POSIX environment restore/reapply routines.
     # checks.portable-gl also runs it under the real scripts/nix-gl-env.sh.
-    if(UNIX)
+    if(UNIX AND NOT EMSCRIPTEN)
         add_executable(launcherenv_test tests/launcherenv_test.c)
         target_include_directories(launcherenv_test PRIVATE h2shared)
+        engine_rs_archive(launcher_tests launcher_env)
+        add_dependencies(launcherenv_test engine_rs_launcher_tests)
+        target_link_libraries(launcherenv_test PRIVATE ${_rust_lib})
         add_test(NAME launcherenv COMMAND launcherenv_test)
     endif()
     # Menu pointer geometry (issue #137): header-only, same cheap shape.
@@ -1729,12 +1638,21 @@ if(EMSCRIPTEN)
     # Emscripten links GL/SDL statically — no extra libraries needed
     target_link_libraries(${EXECUTABLE_NAME} PRIVATE m)
 elseif(WIN32)
+    # MinGW's CRT references main, then supplies its own WinMain adapter.
+    # Pull the Rust entry point out of the archive before that adapter links.
+    if(MINGW)
+        if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+            target_link_options(${EXECUTABLE_NAME} PRIVATE "LINKER:--undefined,_WinMain@16")
+        else()
+            target_link_options(${EXECUTABLE_NAME} PRIVATE "LINKER:--undefined,WinMain")
+        endif()
+    endif()
     # Windows libraries
     target_link_libraries(${EXECUTABLE_NAME} PRIVATE
         opengl32
         ws2_32
         winmm
-        shell32     # CommandLineToArgvW (sys_cmdline.c)
+        shell32     # CommandLineToArgvW
     )
 
     # Target codec packages discovered via pkg-config.
@@ -1840,15 +1758,11 @@ else()
         ${COMMONDIR}/sv_model.c            # BSP-only replacement for gl_model.c
     )
 
-    # Network + system layer.  hexen2/server/sys_{unix,win}.c are the SDL-free
-    # counterparts of hexen2/sys_{unix,win}.c, so sys_sdl.c is not needed either.
+    # Both server targets use the SDL-free system adapters.
     if(WIN32)
-        list(APPEND SERVER_SOURCES
-            ${ENGINE_TOP}/hexen2/server/sys_win.c
-            ${COMMONDIR}/sys_cmdline.c
-        )
+        list(APPEND SERVER_SOURCES ${ENGINE_TOP}/hexen2/server/sys_win.c)
     else()
-        list(APPEND SERVER_SOURCES ${ENGINE_TOP}/hexen2/server/sys_unix.c)
+        list(APPEND SERVER_SOURCES ${ENGINE_TOP}/rust/sys_unix_target.c)
     endif()
 
     # No WIN32 flag on Windows: h2ded is a console program with a plain main(),
@@ -1915,9 +1829,8 @@ else()
         # HexenWorld's own shared layer.  info_str and huffman, like the
         # h2shared ports above, come from the Rust engine archive, and so do
         # the transport and the channel: net_udp.c and net_chan.c are not
-        # compiled here, the plain NET_* and Netchan_* names their C calls are
-        # forwarded from the Rust modules by engine/rust/net_udp_hw_target.c
-        # and engine/rust/net_chan_target.c.
+        # compiled here. Only NET_SendPacket and the variadic
+        # Netchan_OutOfBandPrint still need plain names for C callers.
         ${RUST_ENGINE_RS_DIR}/pmove_target.c
         ${RUST_ENGINE_RS_DIR}/sv_user_hw_target.c
         ${RUST_ENGINE_RS_DIR}/pmovetst_target.c
@@ -1953,9 +1866,9 @@ else()
         ${RUST_ENGINE_RS_DIR}/sv_ucmd_hw_target.c
     )
     if(WIN32)
-        list(APPEND HWSV_SOURCES ${HW_TOP}/server/sys_win.c ${COMMONDIR}/sys_cmdline.c)
+        list(APPEND HWSV_SOURCES ${HW_TOP}/server/sys_win.c)
     else()
-        list(APPEND HWSV_SOURCES ${HW_TOP}/server/sys_unix.c)
+        list(APPEND HWSV_SOURCES ${ENGINE_TOP}/rust/sys_unix_target.c)
     endif()
 
     add_executable(hwsv ${HWSV_SOURCES})

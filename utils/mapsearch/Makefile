@@ -68,6 +68,8 @@ endif
 # Targets
 all : $(MAPSEARCH)
 
+include $(COMMONDIR)/rust.mk
+
 # Rules for turning source files into .o files
 %.o: %.c
 	$(CC) -c $(CFLAGS) $(INCLUDES) -o $@ $<
@@ -79,8 +81,6 @@ all : $(MAPSEARCH)
 # Objects.  No bspfile.o/byteordr.o here: mapsearch reads .map text, never
 # a compiled .bsp, so nothing in it cares about byte order.
 OBJ_MAPSEARCH= qsnprint.o \
-	strlcat.o \
-	strlcpy.o \
 	cmdlib.o \
 	util_io.o \
 	pathutil.o \
@@ -89,7 +89,7 @@ OBJ_MAPSEARCH= qsnprint.o \
 	ms_config.o \
 	mapsearch.o
 
-$(MAPSEARCH) : $(OBJ_MAPSEARCH)
+$(MAPSEARCH) : $(OBJ_MAPSEARCH) $(RUST_TOOLS)
 	$(LINKER) $(OBJ_MAPSEARCH) $(LDFLAGS) $(LDLIBS) -o $@
 
 clean:

@@ -79,14 +79,25 @@ extern "C" {
 // the engine the port reaches
 //============================================================================
 
+#[cfg(feature = "cmd")]
+use crate::cmd::Cmd_AddCommand;
+#[cfg(not(feature = "cmd"))]
+extern "C" {
+    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
+}
+#[cfg(feature = "strlcpy")]
+use crate::strlcpy::q_strlcpy;
+#[cfg(not(feature = "strlcpy"))]
+extern "C" {
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
+}
+
 extern "C" {
     /// engine/h2shared/common.h, FUNC_NORETURN.
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 
     /// The real function behind the Con_Printf / Con_DPrintf macros.
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-
-    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
 
     fn COM_CheckParm(parm: *const c_char) -> c_int;
 
@@ -95,9 +106,6 @@ extern "C" {
     /// macros (common.h:92-93), which are `host_parms->argc` and
     /// `host_parms->argv`; there is no com_argc symbol to bind.
     static host_parms: *mut QuakeParmsC;
-
-    /// Now the Rust strlcpy port; called here exactly as the C called it.
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
 
     fn atoi(s: *const c_char) -> c_int;
     fn strlen(s: *const c_char) -> usize;

@@ -201,6 +201,36 @@ const VALUE_BUF: usize = 512;
 const VAL_BUF: usize = 32;
 
 #[cfg(feature = "cvar")]
+#[cfg(feature = "cmd")]
+use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv, Cmd_Exists};
+#[cfg(feature = "cvar")]
+#[cfg(not(feature = "cmd"))]
+extern "C" {
+    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
+    fn Cmd_Argc() -> c_int;
+    fn Cmd_Argv(arg: c_int) -> *const c_char;
+    fn Cmd_Exists(cmd_name: *const c_char) -> c_int;
+}
+#[cfg(feature = "cvar")]
+#[cfg(feature = "strlcpy")]
+use crate::strlcpy::q_strlcpy;
+#[cfg(feature = "cvar")]
+#[cfg(not(feature = "strlcpy"))]
+extern "C" {
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
+}
+#[cfg(feature = "cvar")]
+#[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
+use crate::zone::{Z_Free, Z_Malloc, Z_Strdup};
+#[cfg(feature = "cvar")]
+#[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
+extern "C" {
+    fn Z_Free(ptr: *mut c_void);
+    fn Z_Malloc(size: c_int, zone_id: c_int) -> *mut c_void;
+    fn Z_Strdup(s: *const c_char) -> *mut c_char;
+}
+
+#[cfg(feature = "cvar")]
 extern "C" {
     /// The real function behind the `Con_Printf(fmt, ...)` macro.  Variadic,
     /// and Rust performs no C default argument promotions: `%f` arguments are
@@ -208,16 +238,6 @@ extern "C" {
     /// what the C compiler does at each of these call sites.
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 
-    fn Cmd_Argv(arg: c_int) -> *const c_char;
-    fn Cmd_Argc() -> c_int;
-    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
-    fn Cmd_Exists(cmd_name: *const c_char) -> c_int;
-
-    fn Z_Malloc(size: c_int, zone_id: c_int) -> *mut c_void;
-    fn Z_Free(ptr: *mut c_void);
-    fn Z_Strdup(s: *const c_char) -> *mut c_char;
-
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
     fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 

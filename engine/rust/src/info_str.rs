@@ -65,16 +65,17 @@ const PRINT_NORMAL: c_uint = 0;
 
 const BACKSLASH: c_char = b'\\' as c_char;
 
+#[cfg(feature = "cvar")]
+use crate::cvar::Cvar_FindVar;
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_FindVar(var_name: *const c_char) -> *mut CvarC;
+}
+
 extern "C" {
     /// The real function behind the `Con_Printf(fmt, ...)` macro: every call
     /// site here passes _PRINT_NORMAL, exactly as the macro expands.
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-
-    /// Declared in engine/h2shared/cvar.h, defined in cvar.c, which both
-    /// COMMON_SOURCES (hexenwail, h2ded) and HWSV_SOURCES compile -- so unlike
-    /// the sv_highchars global it stands in, this symbol exists in every target
-    /// that links this archive.
-    fn Cvar_FindVar(var_name: *const c_char) -> *mut CvarC;
 
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
     fn strlen(s: *const c_char) -> usize;
@@ -94,6 +95,7 @@ extern "C" {
 // check-rust-abi.sh compares with the real struct are exported from there too.
 // cvar.rs is compiled whenever this module is (see lib.rs), which is what makes
 // the import legal in an info_str-only build, the test crate's included.
+#[cfg(not(feature = "cvar"))]
 use crate::cvar::CvarC;
 
 /// `sv_highchars.integer` from engine/hexenworld/server/sv_main.c, read through

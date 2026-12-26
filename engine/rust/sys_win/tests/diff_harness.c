@@ -70,10 +70,11 @@ typedef struct { uint16_t EventType; union { struct { BOOL bKeyDown;
 	DWORD control; } KeyEvent; } Event; } INPUT_RECORD;
 typedef struct { uint16_t wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds; } SYSTEMTIME;
 typedef struct { void *priv; char name[MAX_OSPATH]; } fsfind_t;
-typedef struct { const char *name, *string; int flags, integer; float value; } cvar_t;
+typedef struct { const char *name, *string; unsigned flags; float value; int integer;
+	void (*callback)(void); void *next; const char *default_string; } cvar_t;
 typedef struct { const char *basedir, *userdir; int argc; char **argv; void *membase; int memsize, errstate; } quakeparms_t;
-static quakeparms_t *host_parms;
-static cvar_t sys_ticrate = {.value = 0.0035f};
+quakeparms_t *host_parms;
+cvar_t sys_ticrate = {.value = 0.0035f};
 static int con_debuglog = 1;
 static FILE *sv_logfile;
 #define com_argc host_parms->argc
@@ -88,6 +89,7 @@ static int pos, num;
 static char terminal[8192];
 static size_t written;
 static int open_searches;
+static int shell_blocks;
 static DWORD ticks;
 
 static void dump_output(void)
@@ -100,7 +102,7 @@ static void dump_output(void)
 
 static _Noreturn void finish(int code)
 {
-	assert(!open_searches);
+	assert(!open_searches && !shell_blocks);
 	dump_output();
 	printf("exit=%d errstate=%d\n", code, host_parms ? host_parms->errstate : 0);
 	exit(0);
@@ -144,6 +146,8 @@ int WideCharToMultiByte(DWORD cp, DWORD flags, const WCHAR *src, int n, char *ds
 {
 	int i = 0;
 	assert(cp == CP_UTF8 && !flags && n == -1 && !def && !used);
+	if (CASE("argv-size-error") && !dst && *src == 'r') return 0;
+	if (CASE("argv-write-error") && dst && src[0] == 'D' && src[1] == ':' && src[3] == 'J') return 0;
 	while (*src) {
 		unsigned ch = *src++;
 		if (dst && i + 1 + (ch > 127) >= cap) return 0;
@@ -217,15 +221,16 @@ const char *Sys_NativePath(const char *src, char *dst, size_t cap)
 	return dst;
 }
 
-/* Exercise sys_cmdline.c itself, supplying the shell's split wide argv. */
+/* Supply the shell's split wide argv to both implementations. */
 static WCHAR command[] = L"fixture";
-static WCHAR *GetCommandLineW(void) { return command; }
-static LPWSTR *CommandLineToArgvW(WCHAR *line, int *count)
+WCHAR *GetCommandLineW(void) { return command; }
+LPWSTR *CommandLineToArgvW(WCHAR *line, int *count)
 {
 	static LPWSTR args[60];
 	int n = 0;
 	assert(line == command);
 	if (CASE("ansi")) return NULL;
+	++shell_blocks;
 	args[n++] = L"relative.exe";
 	args[n++] = L"D:\\Jeux \u00e9";
 	if (CASE("version")) { args[n++] = L"--version"; args[n++] = L"-?"; }
@@ -240,10 +245,12 @@ static LPWSTR *CommandLineToArgvW(WCHAR *line, int *count)
 	*count = n;
 	return args;
 }
-static void LocalFree(void *args) { assert(args); }
+void *LocalFree(void *args) { assert(args && shell_blocks == 1); --shell_blocks; return NULL; }
+#ifdef ORIGINAL
 #define _WIN32
-#include "../../../h2shared/sys_cmdline.c"
+#include "original_cmdline.c"
 #undef _WIN32
+#endif
 
 int COM_CheckParm(const char *name)
 {
@@ -395,6 +402,14 @@ int NET_CheckReadTimeout(long sec, long us)
 	return n++ == 0 ? -1 : 0;
 }
 
+void CON_Printf(unsigned flags, const char *fmt, ...)
+{
+	va_list ap;
+	assert(flags == 1);
+	va_start(ap, fmt);
+	vprintf(fmt, ap);
+	va_end(ap);
+}
 void Sys_PrintTerm(const char *);
 const char *Sys_FindNextFile(fsfind_t *);
 const char *Sys_ConsoleInput(void);
@@ -409,26 +424,33 @@ const char *Sys_FindFirstFile(fsfind_t *, const char *, const char *);
 void Sys_FindClose(fsfind_t *);
 int Sys_ListDirectories(const char *, char (*)[64], int);
 void Host_Init(void);
-#define SV_Init Host_Init
+#ifdef HWSV
+#define Host_Frame SV_Frame
+#endif
+void SV_Init(void) { Host_Init(); }
 static void Host_Shutdown(void) { puts("shutdown"); }
-static void Host_Frame(float dt)
+void Host_Frame(float dt)
 {
 	printf("frame %a\n", dt);
+	if (CASE("ticrate-change")) sys_ticrate.value = frame_count ? 0.0065f : 0.0015f;
 	if (++frame_count == 3) finish(0);
 }
-#define SV_Frame Host_Frame
-static void Sys_MainLoop(void) { puts("mainloop"); finish(0); }
-static void Sys_CheckSDL(void) { puts("check SDL"); }
-static void Sys_SDLInit(void) { puts("init SDL"); }
-static void Sys_SDLShutdown(void) { puts("shutdown SDL"); }
-static void COM_ValidateByteorder(void) { puts("byteorder"); }
-static void LOG_Init(quakeparms_t *p) { puts("log init"); }
+void Sys_MainLoop(void) { puts("mainloop"); if (!CASE("loop-return")) finish(0); }
+void Sys_CheckSDL(void) { puts("check SDL"); }
+void Sys_SDLInit(void) { puts("init SDL"); if (CASE("sdl-error")) Sys_Error("SDL failed"); }
+void Sys_SDLShutdown(void) { puts("shutdown SDL"); }
+void COM_ValidateByteorder(void) { puts("byteorder"); }
+void LOG_Init(quakeparms_t *p) { assert(p == host_parms); puts("log init"); }
 static void LOG_Print(const char *s) { printf("log:%s", s); }
-static const char *FS_GetGamedir(void) { return "game"; }
-static const char *FS_GetUserdir(void) { return "user"; }
+const char *FS_GetGamedir(void) { return "game"; }
+const char *FS_GetUserdir(void) { return "user"; }
+double Sys_DoubleTime(void);
+char *Sys_DateTimeString(char *);
 #ifdef CLIENT
 double Sys_DoubleTime(void) { printf("poll %u\n", ticks); return ticks++ * 15.0; }
 #endif
+int WinMain(HINSTANCE, HINSTANCE, LPSTR, int);
+int engine_main(int, char **);
 
 #define main engine_main
 #define exit finish

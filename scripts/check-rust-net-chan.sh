@@ -21,8 +21,8 @@
 #
 # The build half proves the naming overlay, which is this port's version of
 # what the transport does: net.h renames every symbol under H2W_INTEGRATED, so
-# the client's C calls HWNetchan_Transmit and reads hw_net_drop while hwsv's
-# calls Netchan_Transmit and reads net_drop.  The module exports the
+# the client's C calls HWNetchan_Transmit and reads hw_net_drop while hwsv
+# calls the same Rust function directly and reads net_drop. The module exports the
 # HWNetchan_* spelling; engine/rust/net_chan_target.c owns the storage under
 # each target's name, the NOT_DEMOPLAYBACK predicate (there is no `cls` in any
 # dedicated binary) and the C-variadic Netchan_OutOfBandPrint, which stable
@@ -55,16 +55,10 @@ mkdir -p "$work"
 # shellcheck source=scripts/lib/rust-gate.sh
 . "$root/scripts/lib/rust-gate.sh"
 
-# The module exports the unambiguous spelling; the C's eight exported names are
-# what the structural comparison below checks it against.  OutOfBandPrint is
-# the ninth symbol the ABI needs and the shim owns it, so it is checked per
-# binary rather than in the archive.
+# Compare all eight original names, including the variadic C entry point.
 hw_functions=(HWNetchan_Init HWNetchan_OutOfBand HWNetchan_Setup
 	HWNetchan_CanPacket HWNetchan_CanReliable HWNetchan_Transmit
 	HWNetchan_Process)
-plain_functions=(Netchan_Init Netchan_OutOfBand Netchan_OutOfBandPrint
-	Netchan_Setup Netchan_CanPacket Netchan_CanReliable Netchan_Transmit
-	Netchan_Process)
 hw_extra=(HWNetchan_OutOfBandPrint)
 globals=(net_drop)
 accessors=(NetChan_TargetDrop NetChan_TargetNotDemoPlayback)
@@ -132,7 +126,7 @@ echo
 echo "== 3. the C's exported names and format strings, against the port =="
 c_names=$(sed -n 's/^\(void\|int\|qboolean\|const char \*\)[[:space:]]*\(Netchan_[A-Za-z]*\)[[:space:]]*(.*/\2/p' \
 	"$root/engine/hexenworld/shared/net_chan.c" | sort -u)
-r_names=$(printf '%s\n' "${plain_functions[@]}" | sort -u)
+r_names=$(printf '%s\n' "${hw_functions[@]}" "${hw_extra[@]}" | sed 's/^HWNetchan_/Netchan_/' | sort -u)
 if [ "$c_names" != "$r_names" ]; then
 	echo "FAIL: the port's function set differs from the C's" >&2
 	diff <(printf '%s\n' "$c_names") <(printf '%s\n' "$r_names") >&2 || true
@@ -203,16 +197,15 @@ for sym in "${accessors[@]}"; do
 done
 echo "  hexenwail: ${#hw_functions[@]} HWNetchan_* functions, the variadic $(printf '%s' "${hw_extra[@]}"), hw_net_drop and ${#accessors[@]} accessors exactly once"
 
-# hwsv: the plain names the C calls, which the shim forwards, plus the
-# HWNetchan_* entry points the forwards reach.
-for sym in "${plain_functions[@]}" "${hw_functions[@]}"; do
+# hwsv needs only the C variadic under its plain name.
+for sym in Netchan_OutOfBandPrint "${hw_functions[@]}"; do
 	check_once "$engine_build/bin/hwsv" "$sym" hwsv
 done
 check_once "$engine_build/bin/hwsv" net_drop hwsv
 for sym in "${accessors[@]}"; do
 	check_once "$engine_build/bin/hwsv" "$sym" hwsv
 done
-echo "  hwsv: ${#plain_functions[@]} Netchan_* functions, ${#hw_functions[@]} HWNetchan_* entry points, net_drop and ${#accessors[@]} accessors exactly once"
+echo "  hwsv: Netchan_OutOfBandPrint, ${#hw_functions[@]} HWNetchan_* entry points, net_drop and ${#accessors[@]} accessors exactly once"
 
 # h2ded builds no channel, but links the archive: its symbols may exist and
 # must never be duplicated.

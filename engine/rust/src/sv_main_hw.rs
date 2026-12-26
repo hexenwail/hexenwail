@@ -273,12 +273,8 @@
 // tokens SV_ConnectionlessPacket made; it stayed in sv_main.c until slice
 // H4b, which moved it here.  net_message, svs (through the facts' offsets)
 // and sv_fraglogfile come through engine/rust/sv_main_hw_target.c.
-// msg_io.rs's readers, info_str.rs's Info_ValueForKey, SV_CalcPing above and
-// strlcat.rs's q_strlcat are this crate's; Cmd_TokenizeString, Cmd_Argc,
-// Cmd_Argv, Cmd_ExecuteString, SV_BeginRedirect, SV_EndRedirect,
-// NET_AdrToString and NET_SendPacket are extern "C" calls to whatever the
-// link provides (cmd.rs, sv_send.c, net_udp_hw_target.c), and the variadic
-// CON_Printf and q_snprintf stay C, called as the C calls them.
+// Transport and channel calls use the Rust entry points directly; the
+// variadic CON_Printf and q_snprintf stay C.
 //
 // None of the seven depends on the tokenizer or the redirect in a way the
 // differential harness cannot see: each reads the tokens only through
@@ -494,13 +490,8 @@
 // function-local `static int userid' is the private static USERID, and the
 // 314 KB `client_t temp' on the C's stack is CLIENT_TEMP_BUF, a private
 // static of 1 MB (a byte buffer client_size of which is used; the harness
-// checks sizeof (client_t) fits).  q_strlcpy, Info_ValueForKey,
-// Info_SetValueForStarKey, Info_RemoveKey, SZ_Init, SV_DropClient and
-// SV_ExtractFromUserinfo are this crate's; Cmd_Argv, NET_AdrToString,
-// NET_CompareAdr, Netchan_Setup, Cvar_SetValueQuick, EDICT_NUM,
-// ED_ClearEdict, PR_ExecuteProgram, q_strcasecmp, strcmp, strstr and atoi
-// are extern "C" calls, and the variadic CON_Printf and
-// Netchan_OutOfBandPrint stay C.
+// checks sizeof (client_t) fits). CON_Printf and Netchan_OutOfBandPrint
+// stay C because they are variadic.
 //
 // The progs run once here, SetNewParms, and once more inside SV_DropClient
 // on a reconnect.  The contract with them is which function runs under
@@ -615,11 +606,7 @@
 // to H4a harnesses call them, and sv_main.c registers the H2 commands
 // beside them).  &realtime and &sv.time, which the frame advances, come
 // through engine/rust/sv_main_hw_target.c, as do svs.stats' members and
-// STATFRAMES in the facts table.  NET_GetPacket, NET_CompareAdr,
-// Netchan_Process, SV_ExecuteClientMessage, Sys_DoubleTime, rand,
-// SV_Physics, Cbuf_Execute and SV_SendClientMessages are extern "C" calls
-// resolved by the engine link; Master_Heartbeat, sv_main.c's until slice
-// I1, is called in the crate now.
+// STATFRAMES in the facts table.
 //
 // What those callees do is not this slice's code: physics and QuakeC,
 // the client's messages, the replies, the heartbeat, the console.  The
@@ -714,11 +701,7 @@
 // engine/rust/sv_main_hw_target.c, read at call time, as do svs.last_heartbeat
 // and svs.heartbeat_sequence (the facts' offsets), netadr_t's port and the
 // header constants (svc_print, MAX_MASTERS, S2M_HEARTBEAT, S2M_SHUTDOWN,
-// PORT_SERVER) in the facts table.  sizebuf.rs's SZ_Clear and msg_io.rs's
-// writers are this crate's; Netchan_Transmit, Netchan_Init, NET_Init,
-// NET_Shutdown (net_chan_target.c's and net_udp_hw_target.c's forwarders),
-// NET_AdrToString, NET_SendPacket, COM_CheckParm, atoi, strlen and fclose
-// are extern "C" calls; the variadic CON_Printf and q_snprintf stay C.
+// PORT_SERVER) in the facts table. The variadic CON_Printf and q_snprintf stay C.
 // SV_Error, variadic, stays in sv_main.c and calls the two here.
 //
 // C SEMANTICS KEPT (I1)
@@ -804,16 +787,8 @@
 // sv.state, read at call time.  The "Exe: " __TIME__ " " __DATE__ "\n"
 // line comes from the same file (SvMainHw_ExeStamp), so it is that file's
 // build stamp where the C printed sv_main.c's; in a nix build every stamp
-// is SOURCE_DATE_EPOCH's, so the bytes are the same.  info_str.rs's
-// Info_SetValueForKey and Info_SetValueForStarKey, sizebuf.rs's SZ_Init and
-// SV_InitNet are this crate's; the cvar, command, hunk and subsystem init
-// calls (Cvar_*, Cmd_*, Cbuf_*, Memory_Init, Hunk_*, HuffInit, COM_Init,
-// FS_Init, PR_Init, Mod_Init, Pmove_Init, SV_InitOperatorCommands,
-// SV_UserInit), COM_CheckParm, atoi and the C library's sprintf are extern
-// "C" calls resolved by the engine link, and so are the variadic
-// CON_Printf, va, Sys_Error, SV_Error and SV_BroadcastCommand, which stay
-// C: Rust calls a C variadic, it does not define one.  SV_Error, variadic,
-// stays in sv_main.c, with the globals and cvars.
+// is SOURCE_DATE_EPOCH's, so the bytes are the same. Variadic CON_Printf,
+// va, Sys_Error, SV_Error and SV_BroadcastCommand stay C.
 //
 // sv_main_init.rs exports Hexen II's SV_Init under the same name.  No engine
 // archive has both features; the ABI probe's union of every feature does,
@@ -1094,6 +1069,128 @@ accessor!(SvMainHwInitFacts_offsetof_print_termonly, core::mem::offset_of!(SvMai
 accessor!(SvMainHwInitFacts_offsetof_developer, core::mem::offset_of!(SvMainHwInitFacts, developer));
 accessor!(SvMainHwInitFacts_offsetof_sv_ce_max_size, core::mem::offset_of!(SvMainHwInitFacts, sv_ce_max_size));
 
+#[cfg(feature = "cmd")]
+use crate::cmd::{
+    Cbuf_AddText, Cbuf_Init, Cbuf_InsertText, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, Cmd_Init,
+    Cmd_StuffCmds_f, Cmd_TokenizeString,
+};
+#[cfg(not(feature = "cmd"))]
+extern "C" {
+    fn Cbuf_AddText(text: *const c_char);
+    fn Cbuf_Init();
+    fn Cbuf_InsertText(text: *const c_char);
+    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
+    fn Cmd_Argc() -> c_int;
+    fn Cmd_Argv(arg: c_int) -> *const c_char;
+    fn Cmd_Init();
+    fn Cmd_StuffCmds_f();
+    fn Cmd_TokenizeString(text: *const c_char);
+}
+#[cfg(feature = "cvar")]
+use crate::cvar::{
+    Cvar_LockVar, Cvar_RegisterVariable, Cvar_Set, Cvar_SetCallback, Cvar_SetValueQuick,
+    Cvar_UnlockAll,
+};
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_LockVar(var_name: *const c_char);
+    fn Cvar_RegisterVariable(variable: *mut CvarC);
+    fn Cvar_Set(var_name: *const c_char, value: *const c_char);
+    fn Cvar_SetCallback(var: *mut CvarC, func: Option<unsafe extern "C" fn(*mut CvarC)>);
+    fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);
+    fn Cvar_UnlockAll();
+}
+#[cfg(feature = "huffman")]
+use crate::huffman::HuffInit;
+#[cfg(not(feature = "huffman"))]
+extern "C" {
+    fn HuffInit();
+}
+#[cfg(all(feature = "net_chan", any(unix, windows)))]
+use crate::net_chan::imp::{
+    HWNetchan_Setup as Netchan_Setup,
+    HWNetchan_Process as Netchan_Process,
+    HWNetchan_Transmit as Netchan_Transmit,
+    HWNetchan_Init as Netchan_Init,
+};
+#[cfg(not(all(feature = "net_chan", any(unix, windows))))]
+extern "C" {
+    fn Netchan_Setup(chan: *mut u8, adr: *const NetAdrC);
+    fn Netchan_Process(chan: *mut u8) -> c_int;
+    fn Netchan_Transmit(chan: *mut u8, length: c_int, data: *mut u8) -> c_int;
+    fn Netchan_Init();
+}
+#[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
+use crate::net_udp_hw::{
+    HWNET_Init as NET_Init,
+    HWNET_Shutdown as NET_Shutdown,
+    HWNET_SendPacket as NET_SendPacket,
+    HWNET_AdrToString as NET_AdrToString,
+    HWNET_CompareAdr as NET_CompareAdr,
+    HWNET_GetPacket as NET_GetPacket,
+};
+#[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
+extern "C" {
+    fn NET_Init(port: c_int);
+    fn NET_Shutdown();
+    fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const NetAdrC);
+    fn NET_AdrToString(a: *const NetAdrC) -> *const c_char;
+    fn NET_CompareAdr(a: *const NetAdrC, b: *const NetAdrC) -> c_int;
+    fn NET_GetPacket() -> c_int;
+}
+#[cfg(feature = "pmove")]
+use crate::pmove::Pmove_Init;
+#[cfg(not(feature = "pmove"))]
+extern "C" {
+    fn Pmove_Init();
+}
+#[cfg(feature = "quakefs")]
+use crate::quakefs::{FS_Init, FS_MakePath};
+#[cfg(not(feature = "quakefs"))]
+extern "C" {
+    fn FS_Init();
+    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
+}
+use crate::strlcat::q_strlcat;
+use crate::strlcpy::q_strlcpy;
+#[cfg(feature = "sv_ccmds_hw")]
+use crate::sv_ccmds_hw::SV_InitOperatorCommands;
+#[cfg(not(feature = "sv_ccmds_hw"))]
+extern "C" {
+    fn SV_InitOperatorCommands();
+}
+#[cfg(feature = "sv_redirect_hw")]
+use crate::sv_redirect_hw::SV_BeginRedirect;
+#[cfg(not(feature = "sv_redirect_hw"))]
+extern "C" {
+    fn SV_BeginRedirect(rd: c_int);
+}
+#[cfg(feature = "sv_ucmd_hw")]
+use crate::sv_ucmd_hw::SV_UserInit;
+#[cfg(not(feature = "sv_ucmd_hw"))]
+extern "C" {
+    fn SV_UserInit();
+}
+#[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
+use crate::zone::{Hunk_AllocName, Hunk_LowMark, Memory_Init};
+#[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
+extern "C" {
+    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
+    fn Hunk_LowMark() -> c_int;
+    fn Memory_Init(buf: *mut c_void, size: c_int);
+}
+
+crate::vm_import!(feature = "cmd", cmd::execute_buffer,
+    Cbuf_Execute, Cbuf_TryExecute, ());
+crate::vm_import!(feature = "cmd", cmd::execute_string,
+    Cmd_ExecuteString, Cmd_TryExecuteString, (text: *const c_char, src: c_int));
+crate::vm_import!(feature = "sv_ucmd_hw", sv_ucmd_hw::execute_client_message,
+    SV_ExecuteClientMessage, SV_TryExecuteClientMessage, (cl: *mut u8));
+crate::vm_import!(all(feature = "sv_phys_move", feature = "world_trace_hw"), sv_phys_move::physics_frame_hw,
+    SV_Physics, Phys_TryPhysicsHw, ());
+crate::vm_import!(feature = "sv_send_hw", sv_send_hw::send_client_messages,
+    SV_SendClientMessages, SV_TrySendClientMessages, ());
+
 extern "C" {
     static SvMainHw_TargetFacts: SvMainHwFacts;
     fn SvMainHw_Clients() -> *mut u8;
@@ -1106,7 +1203,6 @@ extern "C" {
     fn SvMainHw_DefLosses() -> f32;
     fn SvMainHw_AttLosses() -> f32;
 
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
     fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
     fn sprintf(str: *mut c_char, format: *const c_char, ...) -> c_int;
@@ -1117,28 +1213,16 @@ extern "C" {
 
     // H2
     fn SvMainHw_NetFrom() -> *mut u8;
-    fn Cmd_Argv(arg: c_int) -> *const c_char;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
     fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut CFile;
     fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
     fn fclose(stream: *mut c_void) -> c_int;
-    fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const NetAdrC);
 
     // H3
     fn SvMainHw_NetMessage() -> *mut SizeBufC;
     fn SvMainHw_Svs() -> *mut u8;
     fn SvMainHw_FragLogFile() -> *mut CFile;
-    fn Cmd_TokenizeString(text: *const c_char);
-    fn Cmd_Argc() -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn Cmd_ExecuteString(text: *const c_char, src: c_int);
-    #[cfg(feature = "vm_callbacks")]
-    fn Cmd_TryExecuteString(text: *const c_char, src: c_int) -> c_int;
-    fn SV_BeginRedirect(rd: c_int);
     fn SV_EndRedirect();
-    fn NET_AdrToString(a: *const NetAdrC) -> *const c_char;
-    fn q_strlcat(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
 
     // H4a
     fn SvMainHw_SvEdicts() -> *mut u8;
@@ -1149,7 +1233,6 @@ extern "C" {
     fn PR_GetString(num: c_int) -> *const c_char;
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn Sys_ConsoleInput() -> *const c_char;
-    fn Cbuf_AddText(text: *const c_char);
     fn va(format: *const c_char, ...) -> *mut c_char;
 
     // H4b
@@ -1160,9 +1243,6 @@ extern "C" {
     fn SvMainHw_SetNewParms() -> c_int;
     fn SvMainHw_Parms() -> *mut u32;
     fn Netchan_OutOfBandPrint(adr: *const NetAdrC, format: *const c_char, ...);
-    fn Netchan_Setup(chan: *mut u8, adr: *const NetAdrC);
-    fn NET_CompareAdr(a: *const NetAdrC, b: *const NetAdrC) -> c_int;
-    fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn ED_ClearEdict(e: *mut u8);
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
@@ -1170,26 +1250,8 @@ extern "C" {
     // H4c
     fn SvMainHw_RealtimeAddr() -> *mut f64;
     fn SvMainHw_SvTimeAddr() -> *mut f64;
-    fn NET_GetPacket() -> c_int;
-    fn Netchan_Process(chan: *mut u8) -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_ExecuteClientMessage(cl: *mut u8);
-    #[cfg(feature = "vm_callbacks")]
-    fn SV_TryExecuteClientMessage(cl: *mut u8) -> c_int;
     fn Sys_DoubleTime() -> f64;
     fn rand() -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_Physics();
-    #[cfg(feature = "vm_callbacks")]
-    fn Phys_TryPhysicsHw() -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn Cbuf_Execute();
-    #[cfg(feature = "vm_callbacks")]
-    fn Cbuf_TryExecute() -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_SendClientMessages();
-    #[cfg(feature = "vm_callbacks")]
-    fn SV_TrySendClientMessages() -> c_int;
     fn SV_Error(fmt: *const c_char, ...) -> !;
 
     // I1
@@ -1197,10 +1259,6 @@ extern "C" {
     fn SvMainHw_LogFileAddr() -> *mut *mut CFile;
     fn SvMainHw_Argc() -> c_int;
     fn SvMainHw_Argv() -> *const *const c_char;
-    fn Netchan_Transmit(chan: *mut u8, length: c_int, data: *mut u8) -> c_int;
-    fn NET_Shutdown();
-    fn NET_Init(port: c_int);
-    fn Netchan_Init();
     fn COM_CheckParm(parm: *const c_char) -> c_int;
 
     // I2
@@ -1214,40 +1272,27 @@ extern "C" {
     fn SvMainHw_SvState() -> c_int;
     fn SvMainHw_ExeStamp() -> *const c_char;
     fn SV_BroadcastCommand(fmt: *const c_char, ...);
-    fn SV_InitOperatorCommands();
-    fn SV_UserInit();
-    fn Cvar_RegisterVariable(variable: *mut CvarC);
-    fn Cvar_SetCallback(var: *mut CvarC, func: Option<unsafe extern "C" fn(*mut CvarC)>);
-    fn Cvar_Set(var_name: *const c_char, value: *const c_char);
-    fn Cvar_LockVar(var_name: *const c_char);
-    fn Cvar_UnlockAll();
     fn SV_DebugMoveStep_Changed(var: *mut CvarC);
-    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
     #[cfg(not(feature = "vm_callbacks"))]
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     #[cfg(feature = "vm_callbacks")]
     fn VM_RecordSysError(fmt: *const c_char, ...);
     #[cfg(feature = "vm_callbacks")]
     fn VM_RecordHostError(fmt: *const c_char, ...);
-    fn Memory_Init(buf: *mut c_void, size: c_int);
-    fn HuffInit();
-    fn Cbuf_Init();
-    fn Cmd_Init();
     fn COM_Init();
-    fn FS_Init();
     fn PR_Init();
     fn Mod_Init();
-    fn Pmove_Init();
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
-    fn Hunk_LowMark() -> c_int;
-    fn Cbuf_InsertText(text: *const c_char);
-    fn Cmd_StuffCmds_f();
 }
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
 /// spell it so the crate's declarations of the same functions agree.
 type CFile = c_void;
 
+#[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
+pub use crate::net_udp_hw::NetAdrC;
+#[cfg(all(not(feature = "net_udp_hw"), feature = "net_chan", any(unix, windows)))]
+pub use crate::net_chan::imp::NetAdrC;
+#[cfg(not(all(any(feature = "net_udp_hw", feature = "net_chan"), any(unix, windows))))]
 /// `netadr_t` from hexenworld/shared/net.h, as net_chan.rs spells it, for
 /// NET_SendPacket's declaration; the port reads only its ip, through the
 /// facts' netadr_ip.
@@ -1989,7 +2034,7 @@ unsafe fn svc_remote_command() -> VmResult<()> {
             i += 1;
         }
 
-        crate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, remaining.as_ptr(), h.src_command)?;
+        execute_string(remaining.as_ptr(), h.src_command)?;
     }
 
     SV_EndRedirect();
@@ -2091,7 +2136,7 @@ unsafe fn edict_to_prog(e: *mut u8) -> c_int {
 // is quitting or crashing.
 crate::vm_export!(SV_DropClient, SV_TryDropClient, drop_client(drop: *mut u8));
 
-unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
+pub(crate) unsafe fn drop_client(drop: *mut u8) -> VmResult<()> {
     let h = f();
 
     // add the disconnect
@@ -2432,7 +2477,7 @@ unsafe fn direct_connect() -> VmResult<()> {
 
     let edictnum = ((newcl as usize - clients as usize) / h.client_size) as c_int + 1;
 
-    Netchan_Setup(newcl.add(h.client_netchan), &adr);
+    Netchan_Setup(newcl.add(h.client_netchan).cast(), &adr);
 
     *newcl.add(h.client_state).cast::<c_int>() = h.cs_connected;
 
@@ -2526,13 +2571,13 @@ unsafe fn sv_read_packets() -> VmResult<()> {
             if NET_CompareAdr(net_from(), cl.add(h.client_netchan_remote_address).cast::<NetAdrC>()) == 0 {
                 continue;
             }
-            if Netchan_Process(cl.add(h.client_netchan)) != 0 {
+            if Netchan_Process(cl.add(h.client_netchan).cast()) != 0 {
                 // this is a valid, sequenced packet, so process it
                 let packets = stats_at::<c_int>(h.stats_packets);
                 *packets = (*packets).wrapping_add(1);
                 *cl.add(h.client_send_message).cast::<c_int>() = 1; // reply at end of frame
                 if int_at(cl, h.client_state) != h.cs_zombie {
-                    crate::vm_call!(SV_ExecuteClientMessage, SV_TryExecuteClientMessage, cl)?;
+                    execute_client_message(cl)?;
                 }
             }
             break;
@@ -2567,7 +2612,7 @@ unsafe fn frame(time: f32) -> VmResult<()> {
     SV_CheckLog();
 
     // move autonomous things around if enough time has passed
-    crate::vm_call!(SV_Physics, Phys_TryPhysicsHw)?;
+    physics_frame_hw()?;
 
     // get packets
     sv_read_packets()?;
@@ -2576,12 +2621,12 @@ unsafe fn frame(time: f32) -> VmResult<()> {
     SV_GetConsoleCommands();
 
     // process console commands
-    crate::vm_call!(Cbuf_Execute, Cbuf_TryExecute)?;
+    execute_buffer()?;
 
     SV_CheckVars();
 
     // send messages back to the clients that had packets read this frame
-    crate::vm_call!(SV_SendClientMessages, SV_TrySendClientMessages)?;
+    send_client_messages()?;
 
     // send a heartbeat to the master if needed
     Master_Heartbeat();
@@ -2713,7 +2758,7 @@ pub unsafe extern "C" fn SV_FinalMessage(message: *const c_char) {
         let cl = clients.add(i as usize * h.client_size);
         // client_state_t has no negative enumerator, so GCC compares it unsigned
         if int_at(cl, h.client_state) as c_uint >= h.cs_spawned as c_uint {
-            Netchan_Transmit(cl.add(h.client_netchan), (*msg).cursize, (*msg).data);
+            Netchan_Transmit(cl.add(h.client_netchan).cast(), (*msg).cursize, (*msg).data);
         }
         i += 1;
     }
@@ -3005,14 +3050,14 @@ unsafe fn init() -> VmResult<()> {
     Cvar_UnlockAll(); // unlock the early-set cvars after init
 
     Cbuf_InsertText(c"exec server.cfg\n".as_ptr());
-    crate::vm_call!(Cbuf_Execute, Cbuf_TryExecute)?;
+    execute_buffer()?;
 
     Cmd_StuffCmds_f(); // process command line arguments
-    crate::vm_call!(Cbuf_Execute, Cbuf_TryExecute)?;
+    execute_buffer()?;
 
     if SvMainHw_SvState() == g.ss_dead {
         // no map specified on the command line: spawn demo1.map
-        crate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, c"map demo1".as_ptr(), h.src_command)?;
+        execute_string(c"map demo1".as_ptr(), h.src_command)?;
     }
     if SvMainHw_SvState() == g.ss_dead {
         #[cfg(not(feature = "vm_callbacks"))]

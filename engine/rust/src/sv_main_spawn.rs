@@ -29,12 +29,8 @@
 //   SaveGamestate, Cvar_Set, Cvar_SetValue, PR_SetEngineString, va,
 //   q_strlcpy, q_snprintf, q_strncasecmp, COM_SkipPath, FS_FileExists,
 //   SV_GetLevelname, SV_ClientInventoryPage, CON_Printf; and slice D's
-//   SV_SendReconnect, SV_CreateBaseline, SV_SendServerinfo.  Several of
-//   those are Rust themselves (sizebuf, cvar, world_link, sv_phys_move,
-//   quakefs, sv_main_connect, ...): they are declared extern here, as
-//   sv_main_connect.rs declares Cmd_ExecuteString, so that this feature does
-//   not drag their modules into a build of it and its differential harness
-//   can record each call, in order, with its arguments.  SV_PrintMapCheck is
+//   SV_SendReconnect, SV_CreateBaseline, SV_SendServerinfo. The isolated
+//   harness records calls to modules omitted from its build. SV_PrintMapCheck is
 //   C-variadic and stays C (engine/rust/sv_main_variadic.c).
 //
 // C SEMANTICS KEPT
@@ -251,6 +247,61 @@ accessor!(
     core::mem::offset_of!(SvMainSpawnFacts, localmodel_size)
 );
 
+#[cfg(feature = "cvar")]
+use crate::cvar::{Cvar_Set, Cvar_SetValue};
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_Set(var_name: *const c_char, value: *const c_char);
+    fn Cvar_SetValue(var_name: *const c_char, value: c_float);
+}
+#[cfg(feature = "quakefs")]
+use crate::quakefs::FS_FileExists;
+#[cfg(not(feature = "quakefs"))]
+extern "C" {
+    fn FS_FileExists(filename: *const c_char, path_id: *mut c_uint) -> c_int;
+}
+#[cfg(feature = "sizebuf")]
+use crate::sizebuf::SZ_Init;
+#[cfg(not(feature = "sizebuf"))]
+extern "C" {
+    fn SZ_Init(buf: *mut u8, data: *mut u8, length: c_int);
+}
+#[cfg(feature = "strlcpy")]
+use crate::strlcpy::q_strlcpy;
+#[cfg(not(feature = "strlcpy"))]
+extern "C" {
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+#[cfg(feature = "sv_main_connect")]
+use crate::sv_main_connect::SV_SendServerinfo;
+#[cfg(not(feature = "sv_main_connect"))]
+extern "C" {
+    fn SV_SendServerinfo(client: *mut u8);
+}
+#[cfg(feature = "sv_main_inv")]
+use crate::sv_main_inv::{SV_ClientInventoryPage, SV_GetLevelname, SV_ParseWorldspawnSky};
+#[cfg(not(feature = "sv_main_inv"))]
+extern "C" {
+    fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8;
+    fn SV_GetLevelname() -> *const c_char;
+    fn SV_ParseWorldspawnSky();
+}
+#[cfg(feature = "world_link")]
+use crate::world_link::SV_ClearWorld;
+#[cfg(not(feature = "world_link"))]
+extern "C" {
+    fn SV_ClearWorld();
+}
+#[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
+use crate::zone::Hunk_AllocName;
+#[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
+extern "C" {
+    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
+}
+
+crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw")), sv_phys_move::physics_frame,
+    SV_Physics, Phys_TryPhysics, ());
+
 extern "C" {
     static SvMainSpawn_TargetFacts: SvMainSpawnFacts;
     fn SvMainSpawn_Server() -> *mut u8;
@@ -290,49 +341,31 @@ extern "C" {
 
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn SV_PrintMapCheck(status: c_int, format: *const c_char, ...);
-    fn Cvar_Set(var_name: *const c_char, value: *const c_char);
-    fn Cvar_SetValue(var_name: *const c_char, value: c_float);
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
     fn Host_TrySaveClients() -> c_int;
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
     fn Host_TryLoadWorld(name: *const c_char, model: *mut *mut u8) -> c_int;
     #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
     fn SaveGamestate(clients_only: c_int) -> c_int;
-    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+    #[cfg(not(feature = "sv_main_connect"))]
     fn SV_SendReconnect();
     fn q_strncasecmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
     fn Host_ClearMemory();
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
     fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
     fn PR_LoadProgs();
     fn PR_HasField(name: *const c_char) -> c_int;
     fn Host_LoadStrings();
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
-    // cmd.rs declares it with sizebuf.rs's SizeBufC, a type this feature
-    // does not compile; the ABI is the same pointer.
-    #[allow(clashing_extern_declarations)]
-    fn SZ_Init(buf: *mut u8, data: *mut u8, length: c_int);
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn ED_ClearEdict(e: *mut u8);
     fn Mod_ForName(name: *const c_char, crash: c_int) -> *mut u8;
-    fn SV_ParseWorldspawnSky();
-    fn SV_ClearWorld();
     fn va(format: *const c_char, ...) -> *mut c_char;
-    fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8;
     fn PR_SetEngineString(s: *const c_char) -> c_int;
     #[cfg(feature = "vm_callbacks")]
     fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
-    #[cfg(feature = "vm_callbacks")]
-    fn Phys_TryPhysics() -> c_int;
     #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_Physics();
     fn SV_CreateBaseline();
-    fn SV_SendServerinfo(client: *mut u8);
     fn COM_SkipPath(pathname: *const c_char) -> *const c_char;
-    fn FS_FileExists(filename: *const c_char, path_id: *mut c_uint) -> c_int;
-    fn SV_GetLevelname() -> *const c_char;
     fn strncmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
 }
 
@@ -790,9 +823,9 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 
     // tell all connected clients that we are going to a new level
     if *int_at(sv, f.sv_active) != 0 {
-        #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+        #[cfg(feature = "sv_main_connect")]
         crate::sv_main_connect::send_reconnect()?;
-        #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+        #[cfg(not(feature = "sv_main_connect"))]
         SV_SendReconnect();
     }
 
@@ -913,14 +946,14 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     );
 
     SZ_Init(
-        sv.add(f.sv_datagram),
+        sv.add(f.sv_datagram).cast(),
         sv.add(f.sv_datagram_buf),
         f.sv_datagram_buf_size as c_int,
     );
     *ptr_at::<c_char>(sv.add(f.sv_datagram), f.sizebuf_name) =
         c"sv.datagram".as_ptr().cast_mut();
     SZ_Init(
-        sv.add(f.sv_reliable_datagram),
+        sv.add(f.sv_reliable_datagram).cast(),
         sv.add(f.sv_reliable_datagram_buf),
         f.sv_reliable_datagram_buf_size as c_int,
     );
@@ -928,7 +961,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         c"sv.reliable_datagram".as_ptr().cast_mut();
     // Start the signon list over: buffer 0 is the one being filled.
     *int_at(sv, f.sv_num_signon_buffers) = 0;
-    SZ_Init(sv.add(f.sv_signon), sv.add(f.sv_signon_bufs), f.max_signon_size);
+    SZ_Init(sv.add(f.sv_signon).cast(), sv.add(f.sv_signon_bufs), f.max_signon_size);
     *ptr_at::<c_char>(sv.add(f.sv_signon), f.sizebuf_name) = c"sv.signon".as_ptr().cast_mut();
 
     edicts::reserve_clients(
@@ -1079,8 +1112,8 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 
     // run two frames to allow everything to settle
     *SvMainSpawn_HostFrametime() = 0.1;
-    crate::vm_call!(SV_Physics, Phys_TryPhysics)?;
-    crate::vm_call!(SV_Physics, Phys_TryPhysics)?;
+    physics_frame()?;
+    physics_frame()?;
 
     // create a baseline for more efficient communications
     crate::vm_callback::invoke(SV_CreateBaseline)?;

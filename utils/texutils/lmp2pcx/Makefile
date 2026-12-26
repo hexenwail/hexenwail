@@ -67,6 +67,8 @@ endif
 # Targets
 all : $(BINARY)
 
+include $(COMMONDIR)/rust.mk
+
 # Rules for turning source files into .o files
 %.o: %.c
 	$(CC) -c $(CFLAGS) $(INCLUDES) -o $@ $<
@@ -77,8 +79,6 @@ all : $(BINARY)
 
 # Objects
 OBJECTS= qsnprint.o \
-	strlcat.o \
-	strlcpy.o \
 	cmdlib.o \
 	util_io.o \
 	pathutil.o \
@@ -86,7 +86,7 @@ OBJECTS= qsnprint.o \
 	byteordr.o \
 	lmp2pcx.o
 
-$(BINARY) : $(OBJECTS)
+$(BINARY) : $(OBJECTS) $(RUST_TOOLS)
 	$(LINKER) $(OBJECTS) $(LDFLAGS) $(LDLIBS) -o $(BINARY)
 
 clean:

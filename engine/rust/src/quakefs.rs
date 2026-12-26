@@ -821,6 +821,13 @@ const SEEK_SET: c_int = 0;
 /// `SEEK_END` from stdio.h.
 const SEEK_END: c_int = 2;
 
+#[cfg(feature = "strlcpy")]
+use crate::strlcpy::q_strlcpy;
+#[cfg(not(feature = "strlcpy"))]
+extern "C" {
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+
 extern "C" {
     // On Windows, sys_fopen.c's Sys_fopen: UTF-8 path to _wfopen (#647).  The
     // differential harness runs on Linux and links no sys_fopen.c.
@@ -842,7 +849,6 @@ extern "C" {
     /// common.h, FUNC_NORETURN: the fatal paths never return.
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
     fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
     /// common.h:61 -- `q_strlcpy` plus a `Sys_Error` naming the caller and its
     /// line when the source does not fit.  The port passes the C file's own
@@ -1043,10 +1049,16 @@ unsafe fn fserr_make_path_buf(
     p
 }
 
+#[cfg(feature = "strlcat")]
+use crate::strlcat::q_strlcat;
+#[cfg(not(feature = "strlcat"))]
+extern "C" {
+    fn q_strlcat(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+
 extern "C" {
     /// engine/hexen2/host.h -- set by Sys_Init before anything builds a path.
     static host_parms: *mut crate::zone::QuakeParmsC;
-    fn q_strlcat(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
 }
 
 /// The path builders read the C's own `static const char *fs_basedir` through
@@ -1123,11 +1135,15 @@ const fn do_userdirs() -> bool {
     !(cfg!(windows) || cfg!(target_family = "wasm"))
 }
 
+#[cfg(feature = "sys_win")]
+use crate::sys_win::{Sys_FileType, Sys_filesize};
+#[cfg(not(feature = "sys_win"))]
 extern "C" {
-    /// engine/h2shared/sys.h:37 -- the size of a file, or -1.
-    fn Sys_filesize(path: *const c_char) -> c_long;
-    /// engine/h2shared/sys.h:33 -- `FS_ENT_FILE`/`FS_ENT_DIRECTORY` bits.
     fn Sys_FileType(path: *const c_char) -> c_int;
+    fn Sys_filesize(path: *const c_char) -> c_long;
+}
+
+extern "C" {
     fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 
     /// engine/hexen2/host.h:55 -- the `developer` cvar, read as an address so
@@ -1792,14 +1808,20 @@ pub extern "C" fn QuakeFS_MAX_OSPATH() -> usize {
     MAX_OSPATH
 }
 
+#[cfg(feature = "sys_win")]
+use crate::sys_win::{Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
+#[cfg(not(feature = "sys_win"))]
 extern "C" {
+    fn Sys_FindClose(ctx: *mut FSFindC);
     fn Sys_FindFirstFile(
         ctx: *mut FSFindC,
         path: *const c_char,
         pattern: *const c_char,
     ) -> *const c_char;
     fn Sys_FindNextFile(ctx: *mut FSFindC) -> *const c_char;
-    fn Sys_FindClose(ctx: *mut FSFindC);
+}
+
+extern "C" {
     fn Sys_mkdir(path: *const c_char, crash: c_int) -> c_int;
     fn qsort(
         base: *mut c_void,
@@ -1848,7 +1870,7 @@ unsafe fn fs_list_zips(
 ) -> usize {
     let mut find: FSFindC = core::mem::zeroed();
     let mut count = 0;
-    let mut name = Sys_FindFirstFile(&mut find, scandir, c"*.pk3".as_ptr());
+    let mut name = Sys_FindFirstFile((&raw mut find).cast(), scandir, c"*.pk3".as_ptr());
     while !name.is_null() {
         if count == MAX_PK3_PER_DIR {
             CON_Printf(
@@ -1861,9 +1883,9 @@ unsafe fn fs_list_zips(
         }
         q_strlcpy(names[count].as_mut_ptr(), name, MAX_QPATH);
         count += 1;
-        name = Sys_FindNextFile(&mut find);
+        name = Sys_FindNextFile((&raw mut find).cast());
     }
-    Sys_FindClose(&mut find);
+    Sys_FindClose((&raw mut find).cast());
     count
 }
 
@@ -2045,6 +2067,8 @@ unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
     }
 }
 
+use crate::zone::Cache_Flush;
+
 extern "C" {
     /// quakefs_target.c -- the per-target predicates and hooks this module uses
     /// instead of naming a symbol some binary does not have.
@@ -2054,10 +2078,6 @@ extern "C" {
 
     /// engine/hexen2/host.h -- `qboolean host_initialized`.
     static host_initialized: c_int;
-    /// The zone port's Cache_Flush.  Not hooked, deliberately: it is a Rust
-    /// symbol in every binary now, and flushing an empty cache is a no-op, so
-    /// the dedicated targets' compiled-out arms stay inert.
-    fn Cache_Flush();
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
 }
 
@@ -2276,9 +2296,14 @@ pub unsafe extern "C" fn FS_Gamedir(dir: *const c_char) {
 //============================================================================
 // writing: save files, screenshots, config
 //============================================================================
+#[cfg(feature = "sys_win")]
+use crate::sys_win::Sys_CopyFile;
+#[cfg(not(feature = "sys_win"))]
 extern "C" {
-    /// engine/h2shared/sys.h:39.
     fn Sys_CopyFile(frompath: *const c_char, topath: *const c_char) -> c_int;
+}
+
+extern "C" {
     /// The fatal diagnostic, whose C name differs per build: H2W has no
     /// Host_Error symbol at all (hexenworld/server/host.h:62 makes it a macro
     /// for SV_Error).  quakefs_variadic.c picks the name, so this module never
@@ -2512,17 +2537,13 @@ pub unsafe extern "C" fn FS_CreatePath(path: *mut c_char) -> c_int {
 //============================================================================
 // the load layer
 //============================================================================
+use crate::zone::{Cache_Alloc, Hunk_AllocName, Hunk_TempAlloc};
+
 extern "C" {
     fn QuakeFS_TargetBeginDisc();
     fn QuakeFS_TargetEndDisc();
     /// engine/h2shared/common.h:101 -- the basename used as a hunk tag.
     fn COM_FileBase(input: *const c_char, out: *mut c_char, outsize: usize);
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
-    fn Hunk_TempAlloc(size: c_int) -> *mut c_void;
-    /// The zone port's cache allocator.  Direct, not hooked: it is a Rust
-    /// symbol in every binary, and its only use here is the LOADFILE_CACHE arm
-    /// that no dedicated target can reach.
-    fn Cache_Alloc(c: *mut CacheUserC, size: c_int, name: *const c_char) -> *mut c_void;
 }
 
 /// `FS_AllocLoadBuffer` -- the allocation half of a load, split out so the
@@ -2786,19 +2807,25 @@ pub unsafe extern "C" fn FS_LoadMallocFile(
 //============================================================================
 // listing: the search path, and the tab-completion name list
 //============================================================================
+#[cfg(feature = "sys_win")]
+use crate::sys_win::Sys_ListDirectories;
+#[cfg(not(feature = "sys_win"))]
 extern "C" {
     fn Sys_ListDirectories(
         path: *const c_char,
         dirs: *mut [c_char; 64],
         maxdirs: c_int,
     ) -> c_int;
+}
+use crate::zone::Z_Strdup;
+
+extern "C" {
     /// common.h:107 -- the rotating-buffer formatter.  A C variadic; calling
     /// one is stable, only defining one is not.
     fn va(format: *const c_char, ...) -> *mut c_char;
     fn q_strncasecmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
     fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
     fn strchr(s: *const c_char, c: c_int) -> *mut c_char;
-    fn Z_Strdup(s: *const c_char) -> *mut c_char;
 }
 
 /// `MAX_GAMEDIRS` from quakefs.c:2240 -- how many subdirectories "game" probes.
@@ -3058,7 +3085,7 @@ unsafe fn fs_scan_files_ex(
         } else {
             let mut find: FSFindC = core::mem::zeroed();
             let mut findname = Sys_FindFirstFile(
-                &mut find,
+                (&raw mut find).cast(),
                 if !subdir.is_null() {
                     va(
                         c"%s/%s".as_ptr(),
@@ -3072,12 +3099,12 @@ unsafe fn fs_scan_files_ex(
             );
             while !findname.is_null() {
                 if add_file_name(findname, prefix, pre_len, ext) < 0 {
-                    Sys_FindClose(&mut find);
+                    Sys_FindClose((&raw mut find).cast());
                     return;
                 }
-                findname = Sys_FindNextFile(&mut find);
+                findname = Sys_FindNextFile((&raw mut find).cast());
             }
-            Sys_FindClose(&mut find);
+            Sys_FindClose((&raw mut find).cast());
         }
         search = (*search).next;
     }
@@ -3555,6 +3582,27 @@ pub unsafe extern "C" fn FS_filelength(fh: *mut FSHandleC) -> c_long {
 //============================================================================
 // the mod commands
 //============================================================================
+#[cfg(feature = "cmd")]
+use crate::cmd::{Cbuf_AddText, Cbuf_Clear, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
+#[cfg(not(feature = "cmd"))]
+extern "C" {
+    fn Cbuf_AddText(text: *const c_char);
+    fn Cbuf_Clear();
+    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
+    fn Cmd_Argc() -> c_int;
+    fn Cmd_Argv(arg: c_int) -> *const c_char;
+}
+#[cfg(feature = "cvar")]
+use crate::cvar::{Cvar_FindVar, Cvar_RegisterVariable, Cvar_SetQuick, Cvar_SetROM, Cvar_VariableString};
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_FindVar(var_name: *const c_char) -> *mut CvarC;
+    fn Cvar_RegisterVariable(variable: *mut CvarC);
+    fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
+    fn Cvar_SetROM(var_name: *const c_char, value: *const c_char);
+    fn Cvar_VariableString(var_name: *const c_char) -> *const c_char;
+}
+
 extern "C" {
     /// engine/h2shared/common.h:89, 112.
     fn COM_CheckParm(parm: *const c_char) -> c_int;
@@ -3562,18 +3610,6 @@ extern "C" {
     fn atoi(s: *const c_char) -> c_int;
     fn rand() -> c_int;
     fn Sys_DoubleTime() -> f64;
-    /// The cmd port's own functions.
-    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
-    fn Cmd_Argc() -> c_int;
-    fn Cmd_Argv(arg: c_int) -> *const c_char;
-    fn Cbuf_AddText(text: *const c_char);
-    fn Cbuf_Clear();
-    /// The cvar port's.
-    fn Cvar_RegisterVariable(variable: *mut CvarC);
-    fn Cvar_SetROM(var_name: *const c_char, value: *const c_char);
-    fn Cvar_VariableString(var_name: *const c_char) -> *const c_char;
-    fn Cvar_FindVar(var_name: *const c_char) -> *mut CvarC;
-    fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
     /// The other hooks this group needs.
     fn QuakeFS_TargetHasClientCommands() -> c_int;
     fn QuakeFS_TargetOldProtocolRequest() -> c_int;
@@ -3699,9 +3735,9 @@ pub unsafe extern "C" fn FS_IsGamedir(basedir: *const c_char, dir: *const c_char
         dir,
     );
     let mut find: FSFindC = core::mem::zeroed();
-    let findname = Sys_FindFirstFile(&mut find, path.as_ptr(), c"*.pk3".as_ptr());
+    let findname = Sys_FindFirstFile((&raw mut find).cast(), path.as_ptr(), c"*.pk3".as_ptr());
     let found = !findname.is_null();
-    Sys_FindClose(&mut find);
+    Sys_FindClose((&raw mut find).cast());
     if found {
         return 1;
     }
@@ -3722,9 +3758,9 @@ pub unsafe extern "C" fn FS_IsGamedir(basedir: *const c_char, dir: *const c_char
     }
 
     let mut find: FSFindC = core::mem::zeroed();
-    let findname = Sys_FindFirstFile(&mut find, path.as_ptr(), BSP_GLOB.as_ptr());
+    let findname = Sys_FindFirstFile((&raw mut find).cast(), path.as_ptr(), BSP_GLOB.as_ptr());
     let found = !findname.is_null();
-    Sys_FindClose(&mut find);
+    Sys_FindClose((&raw mut find).cast());
 
     if found {
         1
@@ -6846,20 +6882,15 @@ unsafe fn fs_unwind_searchpaths(mark: *mut SearchPathC, verbose: c_int) {
     }
 }
 
+#[cfg(feature = "crc")]
+use crate::crc::{CRC_Init, CRC_ProcessByte};
+#[cfg(not(feature = "crc"))]
 extern "C" {
-    /// The zone port's allocator, defined in every target.
-    fn Z_Malloc(size: c_int, zone_id: c_int) -> *mut c_void;
-    fn Z_Free(ptr: *mut c_void);
-    /// `Z_MAINZONE` from engine/h2shared/zone.h.
-    /// (Spelled as a value at each call site below.)
-    /// The hashindex port's five exported functions.
-    fn Hash_Allocate(hi: *mut HashIndexC, hash_size: c_int);
-    fn Hash_Free(hi: *mut HashIndexC);
-    fn Hash_Add(hi: *mut HashIndexC, key: c_int, index: c_int);
-    /// The crc port's byte-at-a-time API, used to fingerprint a pak directory.
     fn CRC_Init(crc: *mut u16);
     fn CRC_ProcessByte(crc: *mut u16, b: u8);
 }
+use crate::hashindex::{Hash_Add, Hash_Allocate, Hash_Free};
+use crate::zone::{Z_Free, Z_Malloc};
 
 /// `Z_MAINZONE` from engine/h2shared/zone.h.
 const Z_MAINZONE: c_int = 1 << 0;

@@ -95,6 +95,7 @@ runs:
         set -euo pipefail
         source "$PWD/emsdk/emsdk_env.sh"
         ./scripts/check-rust-abi.sh --wasm
+        bash ./scripts/check-rust-sys-unix.sh --wasm
 
     - name: Build WebAssembly client (webgl2 renderer, shipping default)
       shell: bash
@@ -102,6 +103,7 @@ runs:
         set -euo pipefail
         source "$PWD/emsdk/emsdk_env.sh"
         ./scripts/wasm-build.sh webgl2 engine/build
+        python3 tools/check_engine_size.py wasm engine/build/bin
 
     # The restored 8bpp software renderer is opt-in, so nothing else would ever
     # compile it -- and a renderer that stops compiling is a renderer that has

@@ -18,14 +18,9 @@
 //    qsocket layer.  That is how the two `net_message` definitions in this
 //    tree avoid colliding, and it makes the symbol names per target.
 //
-//    One Rust module cannot export both name sets conditionally, so the split
-//    is: **this module exports the `HWNET_*` names, which are unambiguous
-//    everywhere** (nothing else in the tree defines them), and the per-target
-//    shim engine/rust/net_udp_hw_target.c owns the C-visible storage under the
-//    name each target's C expects and, in hwsv, the plain `NET_*` wrappers that
-//    forward here.  The module reaches the storage through the shim's
-//    accessors rather than naming it, so each global has exactly one
-//    definition per target.
+//    The Rust server and the integrated client share the HWNET_* functions.
+//    The shim owns the globals under the names each target expects and
+//    forwards sv_send.c's NET_SendPacket for the dedicated server.
 //
 // 2. **The exported globals are storage, not logic.**  `net_message`,
 //    `net_from`, `net_local_adr` and `net_loopback_adr` are read directly by C
@@ -99,6 +94,26 @@ mod imp {
     /// what every target this builds for uses.
     const MAXHOSTNAMELEN: usize = 256;
 
+    #[cfg(feature = "huffman")]
+    use crate::huffman::{HuffDecode, HuffEncode};
+    #[cfg(not(feature = "huffman"))]
+    extern "C" {
+        fn HuffDecode(
+            in_: *const u8,
+            out: *mut u8,
+            inlen: c_int,
+            outlen: *mut c_int,
+            maxlen: c_int,
+        );
+        fn HuffEncode(in_: *const u8, out: *mut u8, inlen: c_int, outlen: *mut c_int);
+    }
+    #[cfg(feature = "sizebuf")]
+    use crate::sizebuf::SZ_Init;
+    #[cfg(not(feature = "sizebuf"))]
+    extern "C" {
+        fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
+    }
+
     extern "C" {
         /// The shim's accessors for the C-visible globals.  Naming them here
         /// would put a second definition in whichever target does not expect
@@ -111,20 +126,6 @@ mod imp {
         fn NetUDP_WaitReadable(fd: sys::Socket, sec: c_long, usec: c_long) -> c_int;
         #[cfg(windows)]
         fn NetUDP_Startup() -> c_int;
-
-        /// The Rust sizebuf port.
-        fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
-
-        /// The Rust Huffman port: every packet is decoded on the way in and
-        /// encoded on the way out.
-        fn HuffDecode(
-            in_: *const u8,
-            out: *mut u8,
-            inlen: c_int,
-            outlen: *mut c_int,
-            maxlen: c_int,
-        );
-        fn HuffEncode(in_: *const u8, out: *mut u8, inlen: c_int, outlen: *mut c_int);
 
         /// `Con_Printf`/`Con_SafePrintf` as their macros expand, and the
         /// non-returning fatal path.

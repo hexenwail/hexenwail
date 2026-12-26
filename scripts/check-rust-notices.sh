@@ -95,6 +95,7 @@ derived_map() {
 	cat <<-'EOF'
 	engine/rust/src/cmd.rs                engine/h2shared/cmd.c
 	engine/rust/src/crc.rs                common/crc.c
+	engine/rust/src/hcc_hash.rs             utils/hcc/crchash.h
 	engine/rust/src/cvar.rs               engine/h2shared/cvar.c
 	engine/rust/src/huffman.rs            engine/hexenworld/shared/huffman.c
 	engine/rust/src/info_str.rs           engine/hexenworld/shared/info_str.c
@@ -188,6 +189,26 @@ derived_map() {
 	engine/rust/src/sys_win.rs              engine/hexen2/sys_win.c
 	engine/rust/src/sys_win.rs              engine/hexen2/server/sys_win.c
 	engine/rust/src/sys_win.rs              engine/hexenworld/server/sys_win.c
+	engine/rust/src/sys_start.rs            engine/hexen2/sys_win.c
+	engine/rust/src/sys_start.rs            engine/hexen2/server/sys_win.c
+	engine/rust/src/sys_start.rs            engine/hexenworld/server/sys_win.c
+	engine/rust/src/sys_unix.rs             engine/rust/sys_unix/tests/userdir.h
+	engine/rust/src/launcher_env.rs         tools/platform_web/reference/sys_launcherenv.h
+	engine/rust/src/sys_unix.rs             engine/rust/sys_unix/tests/original_client.c
+	engine/rust/src/sys_unix.rs             engine/rust/sys_unix/tests/original_h2ded.c
+	engine/rust/src/sys_unix.rs             engine/rust/sys_unix/tests/original_hwsv.c
+	engine/rust/src/sys_win.rs              engine/rust/sys_win/tests/original_cmdline.c
+	engine/rust/src/platform_web.rs         engine/h2shared/sys_sdl.c
+	engine/rust/src/platform_web/soft.rs    engine/h2shared/vid_soft_web.c
+	engine/rust/src/platform_web/canvas.rs  engine/h2shared/web_canvas_gl2.c
+	engine/rust/src/platform_loader.rs      engine/h2shared/gl_vidsdl.c
+	engine/rust/src/platform_loader.rs      engine/h2shared/gl_postprocess.c
+	engine/rust/src/platform_loader.rs      engine/h2shared/gl_programcache.h
+	engine/rust/src/platform_loader.rs      engine/h2shared/gl_shader.c
+	engine/rust/src/platform_loader.rs      engine/h2shared/rg_device.c
+	engine/rust/src/platform_audio.rs       engine/rust/platform_audio/tests/sdl.c
+	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa.c
+	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa_funcs.h
 	engine/rust/src/host_tick.rs         engine/hexen2/host.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c

@@ -22,7 +22,7 @@
 #include "winquake.h"
 #include "sys_sdl.h"
 #include "debuglog.h"
-/* Win32 entry point and engine callbacks for rust/src/sys_win.rs. */
+/* Win32 target facts and engine callbacks for rust/src/sys_win.rs. */
 cvar_t		sys_throttle = {"sys_throttle", "0.02", CVAR_ARCHIVE};
 
 qboolean		isDedicated;
@@ -51,37 +51,8 @@ void Sys_FlushTerm (void)
 	/* WriteFile is unbuffered. */
 }
 
-static void PrintVersion (void)
+void HW_WinPrintVersion (void)
 {
 	Con_Infof (SYS, "Hexenwail %s (%s)\n", HW_VERSION, PLATFORM_STRING);
 	Con_Infof (SYS, "Based on Hexen II %4.2f and Hammer of Thyrion 1.5.10\n", ENGINE_VERSION);
-}
-
-int WINAPI WinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
-{
-	int dedicated = 0;
-
-	if (HW_WinStartup (&parms, WIN_CLIENT, hPrevInstance, 0, NULL) != WIN_RUN)
-		return 0;
-	host_parms = &parms;
-	Win_Check (HW_WinBasedir (&parms, lpCmdLine, &dedicated));
-	isDedicated = dedicated;
-
-	PrintVersion ();
-	LOG_Init (&parms);
-
-	COM_ValidateByteorder ();
-
-	Sys_CheckSDL ();
-
-	Win_Check (HW_WinAllocate (&parms));
-
-	Sys_SDLInit ();
-	atexit (Sys_SDLShutdown);
-
-	Host_Init();
-
-	Sys_MainLoop ();
-
-	return 0;
 }

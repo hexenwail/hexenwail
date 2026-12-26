@@ -6,11 +6,11 @@ above 126, so `-basedir C:\\Jeux\\Donn\u00e9es` reached the engine without
 its non-ASCII letters, and it knew no quotes, so `-basedir "C:\\My Games"`
 became two arguments.  h2ded's and hwsv's main() took the C runtime's ANSI
 argv, which cannot spell anything outside the ANSI codepage.  Now all three
-call Sys_GetUTF8Argv (engine/h2shared/sys_cmdline.c): GetCommandLineW split
+call Sys_GetUTF8Argv (engine/rust/src/sys_win.rs): GetCommandLineW split
 by CommandLineToArgvW, each argument converted with CP_UTF8 into storage
 that lives for the whole run.
 
-This compiles the real sys_cmdline.c on Linux against a stub windows.h whose
+This links Rust and the frozen C reference on Linux against a stub windows.h whose
 WideCharToMultiByte follows Windows' documented behaviour (CP_UTF8 turns an
 unpaired surrogate into U+FFFD, or fails under WC_ERR_INVALID_CHARS; returns
 0 and has written a partial result when the buffer is short; CP_ACP stands
@@ -32,12 +32,10 @@ CommandLineToArgvW follows its documented quoting rules, and checks:
 
 The three entry points' argv selection, full module path and fallback are
 exercised by scripts/check-rust-sys-win.sh against their frozen C originals.
-This also checks that the helper is compiled into the client, h2ded and
-hwsv on Windows and each links shell32.
+This also checks that each links shell32.
 
-Every run also applies a list of mutations to the sources and requires each
-to be caught, so a check that has gone blind fails here.  Stock python3 and
-a C compiler; extended.yml.
+Mutations of the reference check that the same harness detects regressions.
+Needs Python 3, Cargo and a C compiler with GNU ld's --wrap; extended.yml.
 
   python3 tools/test_win_cmdline.py
 """
@@ -50,7 +48,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-HELPER = "engine/h2shared/sys_cmdline.c"
+HELPER = "engine/rust/sys_win/tests/original_cmdline.c"
 HELPER_H = "engine/h2shared/sys_cmdline.h"
 CMAKE = "engine/CMakeLists.txt"
 MAX_NUM_ARGVS = 50   # both quakedef.h files; pinned in static_check
@@ -69,7 +67,7 @@ typedef const char *LPCSTR;
 typedef int BOOL;
 typedef BOOL *LPBOOL;
 typedef unsigned int UINT;
-typedef unsigned long DWORD;
+typedef unsigned int DWORD;
 typedef void *HLOCAL;
 #define CP_ACP 0
 #define CP_UTF8 65001
@@ -82,22 +80,36 @@ static int stub_cmdline_fail, stub_malloc_fail, stub_wc_fail_at, stub_wc_calls;
 static int stub_mallocs, stub_frees, stub_local_allocs, stub_local_frees;
 static size_t stub_last_malloc;
 
+#ifdef RUST_PORT
+extern void *__real_malloc(size_t);
+extern void __real_free(void *);
+void *__wrap_malloc (size_t n)
+#else
+#define __real_malloc malloc
+#define __real_free free
 static void *stub_malloc (size_t n)
+#endif
 {
 	if (stub_malloc_fail)
 		return NULL;
 	stub_mallocs++;
 	stub_last_malloc = n;
-	return malloc(n);
+	return __real_malloc(n);
 }
+#ifdef RUST_PORT
+void __wrap_free (void *p)
+#else
 static void stub_free (void *p)
+#endif
 {
 	if (p)
 		stub_frees++;
-	free(p);
+	__real_free(p);
 }
+#ifndef RUST_PORT
 #define malloc(n) stub_malloc(n)
 #define free(p) stub_free(p)
+#endif
 
 static int stub_utf8_put (unsigned cp, char *out, int pos, int cap, int *ok)
 {
@@ -121,7 +133,7 @@ static int stub_utf8_put (unsigned cp, char *out, int pos, int cap, int *ok)
 /* Windows' documented behaviour: cchWideChar -1 converts through the NUL
  * and counts it; cbMultiByte 0 returns the size needed; a short buffer
  * returns 0 having written what fitted; CP_UTF8 takes no default char. */
-static int WideCharToMultiByte (UINT cp, DWORD flags, LPCWSTR w, int wn,
+int WideCharToMultiByte (UINT cp, DWORD flags, LPCWSTR w, int wn,
 				LPSTR out, int cap, LPCSTR defchar, LPBOOL useddef)
 {
 	int i = 0, pos = 0, ok = 1;
@@ -160,7 +172,7 @@ static int WideCharToMultiByte (UINT cp, DWORD flags, LPCWSTR w, int wn,
 	}
 }
 
-static LPCWSTR GetCommandLineW (void)
+LPCWSTR GetCommandLineW (void)
 {
 	return stub_cmdline;
 }
@@ -178,7 +190,7 @@ static int stub_is_space (WCHAR c)
  * outside quotes separates; 2n backslashes and a quote are n backslashes
  * and toggle quoting; 2n+1 and a quote are n and a literal quote; other
  * backslashes are literal.  One LocalAlloc block, freed by LocalFree. */
-static LPWSTR *CommandLineToArgvW (LPCWSTR cmd, int *argc)
+LPWSTR *CommandLineToArgvW (LPCWSTR cmd, int *argc)
 {
 	size_t len = 0, i, nargs = 0;
 	LPWSTR *argv;
@@ -266,12 +278,12 @@ static LPWSTR *CommandLineToArgvW (LPCWSTR cmd, int *argc)
 static WCHAR naive_buf[4096];
 static LPWSTR naive_v[256];
 
-static HLOCAL LocalFree (HLOCAL h)
+HLOCAL LocalFree (HLOCAL h)
 {
 	if (h)
 		stub_local_frees++;
 	if (h != (HLOCAL) naive_v)
-		(free)(h);	/* the real free: not one of the helper's */
+		(__real_free)(h);	/* the real free: not one of the helper's */
 	return NULL;
 }
 
@@ -300,7 +312,11 @@ static LPWSTR *NaiveSplitW (LPCWSTR cmd, int *argc)
 '''
 
 HARNESS = r'''
+#ifdef RUST_PORT
+#include "sys_cmdline.h"
+#else
 #include "sys_cmdline.c"
+#endif
 #include <stdio.h>
 #include <uchar.h>
 
@@ -506,50 +522,6 @@ int main (void)
 '''
 
 
-def strip_c(t):
-    """C source without comments or string/char literals, newlines kept."""
-    out = []
-    i, n = 0, len(t)
-    while i < n:
-        c = t[i]
-        if t.startswith("/*", i):
-            j = t.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            out.append("\n" * t.count("\n", i, j))
-            i = j
-        elif t.startswith("//", i):
-            j = t.find("\n", i)
-            i = n if j < 0 else j
-        elif c in "\"'":
-            j = i + 1
-            while j < n and t[j] != c:
-                j += 2 if t[j] == "\\" else 1
-            out.append(c + c)
-            i = j + 1
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
-
-
-def c_block(text, start):
-    """The definition that begins with `start`, to its matching brace."""
-    i = text.find(start)
-    while i >= 0:
-        j = text.find("{", i)
-        if j >= 0 and ";" not in text[i:j]:
-            break
-        i = text.find(start, i + 1)
-    if i < 0:
-        return None
-    depth = 0
-    for k in range(j, len(text)):
-        depth += {"{": 1, "}": -1}.get(text[k], 0)
-        if depth == 0:
-            return text[i:k + 1]
-    return None
-
-
 def load():
     src = {}
     for p in (HELPER, HELPER_H, CMAKE,
@@ -564,20 +536,7 @@ def static_check(src):
         if not re.search(r"#define\s+MAX_NUM_ARGVS\s+%d\b" % MAX_NUM_ARGVS, src[q]):
             f.append("%s: MAX_NUM_ARGVS is not %d, update this test" % (q, MAX_NUM_ARGVS))
 
-    h = strip_c(src[HELPER])
-    body = c_block(h, "int Sys_GetUTF8Argv (") or ""
-    if "CommandLineToArgvW(GetCommandLineW()," not in body:
-        f.append("%s: Sys_GetUTF8Argv does not split GetCommandLineW with CommandLineToArgvW" % HELPER)
-    if "LocalFree (wargv)" not in body:
-        f.append("%s: Sys_GetUTF8Argv does not LocalFree the wide argv" % HELPER)
-
     cm = re.sub(r"#[^\n]*", "", src[CMAKE])
-    if not re.search(r"\$\{ENGINE_TOP\}/hexen2/sys_win\.c\s+\$\{COMMONDIR\}/sys_cmdline\.c", cm):
-        f.append("%s: the client does not compile sys_cmdline.c beside sys_win.c" % CMAKE)
-    if not re.search(r"\$\{ENGINE_TOP\}/hexen2/server/sys_win\.c\s+\$\{COMMONDIR\}/sys_cmdline\.c", cm):
-        f.append("%s: h2ded does not compile sys_cmdline.c beside sys_win.c" % CMAKE)
-    if not re.search(r"\$\{HW_TOP\}/server/sys_win\.c\s+\$\{COMMONDIR\}/sys_cmdline\.c", cm):
-        f.append("%s: hwsv does not compile sys_cmdline.c beside sys_win.c" % CMAKE)
     if not re.search(r"target_link_libraries\(\$\{EXECUTABLE_NAME\} PRIVATE\s+opengl32\s+ws2_32\s+winmm\s+shell32\s*\)", cm):
         f.append("%s: the client does not link shell32" % CMAKE)
     for tgt in ("h2ded", "hwsv"):
@@ -603,18 +562,19 @@ class Builder:
                            capture_output=True)
         return flags if r.returncode == 0 else []
 
-    def run(self, src):
-        """Build the harness against this sys_cmdline.c and run it.
-        Returns (ok, output)."""
+    def run(self, src, archive=None):
+        """Exercise both implementations with the same guarded buffers."""
         self.n += 1
         d = self.work / ("b%d" % self.n)
         d.mkdir()
         (d / "sys_cmdline.c").write_text(src[HELPER])
         (d / "sys_cmdline.h").write_text(src[HELPER_H])
         exe = d / "harness"
+        flags = (["-DRUST_PORT", str(archive), "-Wl,--gc-sections,--wrap=malloc,--wrap=free"]
+                 if archive else [])
         r = subprocess.run([self.cc, "-std=gnu11", "-O1", "-g", "-D_WIN32", "-Wall",
                             "-Wno-unused-function", *self.san, "-I", str(d), "-I", str(self.work),
-                            str(self.work / "harness.c"), "-o", str(exe)],
+                            str(self.work / "harness.c"), *flags, "-o", str(exe)],
                            capture_output=True, text=True)
         if r.returncode != 0:
             return False, "compile:\n" + r.stderr
@@ -673,14 +633,8 @@ RUNTIME_MUTANTS = [
 
 # Caught by static_check.
 STATIC_MUTANTS = [
-    ("helper reads GetCommandLineA",
-     lambda s: sub(s, HELPER, "CommandLineToArgvW(GetCommandLineW(),", "CommandLineToArgvW(GetCommandLineA(),")),
-    ("h2ded does not compile sys_cmdline.c",
-     lambda s: sub(s, CMAKE, "            ${COMMONDIR}/sys_cmdline.c\n", "")),
-    ("hwsv does not compile sys_cmdline.c",
-     lambda s: sub(s, CMAKE, "server/sys_win.c ${COMMONDIR}/sys_cmdline.c)", "server/sys_win.c)")),
     ("client does not link shell32",
-     lambda s: sub(s, CMAKE, "        shell32     # CommandLineToArgvW (sys_cmdline.c)\n", "")),
+     lambda s: sub(s, CMAKE, "        shell32 ", "        ")),
     ("hwsv does not link shell32",
      lambda s: sub(s, CMAKE, "target_link_libraries(hwsv PRIVATE ws2_32 winmm shell32)",
                    "target_link_libraries(hwsv PRIVATE ws2_32 winmm)")),
@@ -697,9 +651,15 @@ def main():
         sys.exit("FAIL:\n  " + "\n  ".join(errors))
     with tempfile.TemporaryDirectory(prefix="win_cmdline_") as work:
         b = Builder(cc, work)
+        subprocess.run(["cargo", "build", "--release", "--offline", "--no-default-features",
+                        "--features", "sys_win", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
+                        "--target-dir", work], check=True)
+        ok, out = b.run(src, Path(work) / "release/libengine_rs.a")
+        if not ok:
+            sys.exit("FAIL: the harness fails on sys_win.rs:\n" + out)
         ok, out = b.run(src)
         if not ok:
-            sys.exit("FAIL: the harness fails on the real sys_cmdline.c:\n" + out)
+            sys.exit("FAIL: the harness fails on the C reference:\n" + out)
         blind = []
         for name, mut in RUNTIME_MUTANTS:
             m = mut(src)

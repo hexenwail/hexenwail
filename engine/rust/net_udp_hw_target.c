@@ -19,11 +19,9 @@
  *    net_main.c already owns `net_message` there.  Defining them here
  *    unconditionally would be a duplicate symbol in that target.
  *
- * 2. **The plain NET_* names in hwsv.**  The Rust module exports the
- *    `HWNET_*` spelling, which is unambiguous in every target; hwsv's C calls
- *    the plain one, so the thin forwards below are what close the gap.  In the
- *    client the header's macros have already mapped the calls to `HWNET_*`,
- *    so nothing more is needed there.
+ * 2. **The redirect sender in hwsv's sv_send.c.** The client already
+ *    names HWNET_SendPacket through net.h. The Rust server calls the
+ *    transport directly; the plain name remains for the C redirect.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
@@ -113,47 +111,11 @@ netadr_t *NetUDP_TargetLoopbackAdr (void)
 #endif
 }
 
-/* hwsv calls the plain names; the client's header macros already spell them
- * HWNET_*.  These forward, and declare the Rust entry points here rather than
- * through a header because the module is the only caller. */
+/* sv_send.c's SV_SendRedirect. */
 #if defined(H2W)
-extern void HWNET_Init (int port);
-extern void HWNET_Shutdown (void);
-extern int HWNET_GetPacket (void);
 extern void HWNET_SendPacket (int length, void *data, const netadr_t *to);
-extern int HWNET_CheckReadTimeout (long sec, long usec);
-extern qboolean HWNET_CompareAdr (const netadr_t *a, const netadr_t *b);
-extern qboolean HWNET_CompareBaseAdr (const netadr_t *a, const netadr_t *b);
-extern const char *HWNET_AdrToString (const netadr_t *a);
-extern const char *HWNET_BaseAdrToString (const netadr_t *a);
-extern qboolean HWNET_StringToAdr (const char *s, netadr_t *a);
-
-void NET_Init (int port) { HWNET_Init (port); }
-void NET_Shutdown (void) { HWNET_Shutdown (); }
-int NET_GetPacket (void) { return HWNET_GetPacket (); }
 void NET_SendPacket (int length, void *data, const netadr_t *to)
 {
 	HWNET_SendPacket (length, data, to);
-}
-int NET_CheckReadTimeout (long sec, long usec)
-{
-	return HWNET_CheckReadTimeout (sec, usec);
-}
-qboolean NET_CompareAdr (const netadr_t *a, const netadr_t *b)
-{
-	return HWNET_CompareAdr (a, b);
-}
-qboolean NET_CompareBaseAdr (const netadr_t *a, const netadr_t *b)
-{
-	return HWNET_CompareBaseAdr (a, b);
-}
-const char *NET_AdrToString (const netadr_t *a) { return HWNET_AdrToString (a); }
-const char *NET_BaseAdrToString (const netadr_t *a)
-{
-	return HWNET_BaseAdrToString (a);
-}
-qboolean NET_StringToAdr (const char *s, netadr_t *a)
-{
-	return HWNET_StringToAdr (s, a);
 }
 #endif	/* H2W */

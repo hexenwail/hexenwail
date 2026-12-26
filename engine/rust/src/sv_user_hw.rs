@@ -64,6 +64,13 @@ struct TargetFacts {
     frame_time: f64,
 }
 
+crate::vm_import!(feature = "world_link", world_link::link_edict,
+    SV_LinkEdict, World_TryLinkEdict, (ent: *mut u8, touch_triggers: c_int));
+crate::vm_import!(all(feature = "sv_phys_move", feature = "world_trace_hw"), sv_phys_move::run_newmis,
+    SV_RunNewmis, Phys_TryRunNewmis, ());
+crate::vm_import!(feature = "sv_phys", sv_phys::run_think,
+    SV_RunThink, Phys_TryRunThink, (ent: *mut u8) -> c_int);
+
 extern "C" {
     static SvUserHw_TargetFacts: TargetFacts;
     static SvUserHw_RollSpeed: *const f32;
@@ -86,18 +93,6 @@ extern "C" {
     static mut SpectatorThink: c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_RunThink(ent: *mut u8) -> c_int;
-    #[cfg(feature = "vm_callbacks")]
-    fn Phys_TryRunThink(ent: *mut u8, out: *mut c_int) -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int);
-    #[cfg(feature = "vm_callbacks")]
-    fn World_TryLinkEdict(ent: *mut u8, touch_triggers: c_int) -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_RunNewmis();
-    #[cfg(feature = "vm_callbacks")]
-    fn Phys_TryRunNewmis() -> c_int;
 }
 
 #[inline]
@@ -253,7 +248,7 @@ unsafe fn move_player(cmd: *const UsercmdC) {
 }
 
 unsafe fn link_and_touch(touched: &mut TouchSet) -> VmResult<()> {
-    crate::vm_call!(SV_LinkEdict, World_TryLinkEdict, sv_player, 1)?;
+    link_edict(sv_player, 1)?;
     let touch = SvUserHw_TargetFacts.touch;
     let mut i = 0;
     while i < pmove.numtouch {
@@ -286,14 +281,8 @@ unsafe fn step(cmd: *const UsercmdC, touched: &mut TouchSet) -> VmResult<()> {
     if spectator() == 0 {
         *Phys_FrameTimeGlobal() = host_frametime as f32;
         think(SvUserHw_PlayerPreThink(), c"PlayerPreThink".as_ptr())?;
-        #[cfg(not(feature = "vm_callbacks"))]
-        SV_RunThink(sv_player);
-        #[cfg(feature = "vm_callbacks")]
-        {
-            // Replay ignores RunThink's survival result, not VM cancellation.
-            let mut alive = 0;
-            crate::vm_callback::status(Phys_TryRunThink(sv_player, &mut alive))?;
-        }
+        // Replay ignores RunThink's survival result, not VM cancellation.
+        run_think(sv_player)?;
     }
     move_player(cmd);
     if spectator() == 0 {
@@ -327,7 +316,7 @@ crate::vm_export!(SV_ReplayCommands, SV_TryReplayCommands, replay_commands(clien
     oldcmd: *const UsercmdC,
     newcmd: *const UsercmdC));
 
-unsafe fn replay_commands(client: *mut u8,
+pub(crate) unsafe fn replay_commands(client: *mut u8,
     oldest: *const UsercmdC,
     oldcmd: *const UsercmdC,
     newcmd: *const UsercmdC) -> VmResult<()> {
@@ -349,7 +338,7 @@ unsafe fn replay_commands(client: *mut u8,
 
     if spectator() == 0 {
         think(SvUserHw_PlayerPostThink(), c"PlayerPostThink".as_ptr())?;
-        crate::vm_call!(SV_RunNewmis, Phys_TryRunNewmis)?;
+        run_newmis()?;
     } else if SpectatorThink != 0 {
         think(SpectatorThink, c"SpectatorThink".as_ptr())?;
     }

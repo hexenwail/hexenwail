@@ -190,6 +190,13 @@ const RETURN: c_int = b'\r' as c_int;
 /// SV_ParseWorldspawnSky's `char key[128]`.
 const KEY_SIZE: usize = 128;
 
+#[cfg(feature = "strlcpy")]
+use crate::strlcpy::q_strlcpy;
+#[cfg(not(feature = "strlcpy"))]
+extern "C" {
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+
 extern "C" {
     static SvMainInv_TargetFacts: SvMainInvFacts;
     fn SvMain_InventoryPages() -> *mut u8;
@@ -206,7 +213,6 @@ extern "C" {
     fn SvMain_HostClient() -> *mut *mut u8;
 
     fn COM_Parse(data: *const c_char) -> *const c_char;
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
     fn Host_GetString(idx: c_int) -> *const c_char;
     fn PR_GetString(num: c_int) -> *const c_char;
 

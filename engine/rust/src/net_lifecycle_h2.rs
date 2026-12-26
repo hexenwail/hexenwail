@@ -14,6 +14,27 @@ use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
 use core::ptr;
 
+#[cfg(feature = "cvar")]
+use crate::cvar::Cvar_RegisterVariable;
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_RegisterVariable(var: *mut CvarC);
+}
+#[cfg(target_family = "wasm")]
+#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
+use crate::net_bsd_h2::NetH2_InitDriverTables;
+#[cfg(target_family = "wasm")]
+#[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
+extern "C" {
+    fn NetH2_InitDriverTables();
+}
+#[cfg(feature = "sizebuf")]
+use crate::sizebuf::SZ_Init;
+#[cfg(not(feature = "sizebuf"))]
+extern "C" {
+    fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
+}
+
 extern "C" {
     static mut DEFAULTnet_hostport: c_int;
     static mut net_hostport: c_int;
@@ -29,10 +50,6 @@ extern "C" {
     fn atoi(s: *const c_char) -> c_int;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
-    fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
-    fn Cvar_RegisterVariable(var: *mut CvarC);
-    #[cfg(target_family = "wasm")]
-    fn NetH2_InitDriverTables();
 }
 
 // Driver callbacks observe and can change the engine's cursor. Re-read it
@@ -118,7 +135,7 @@ pub unsafe extern "C" fn NET_Shutdown() {
 }
 
 #[cfg(not(feature = "h2ded_target"))]
-mod client {
+pub(crate) mod client {
     use super::*;
     use crate::net_bsd_h2::NetLandriver;
     use crate::net_dispatch_h2::{is_loop, net_listening};
@@ -126,8 +143,29 @@ mod client {
     use crate::net_main_h2::SchedulePollProcedure;
     use core::ffi::c_void;
 
+    #[cfg(feature = "cmd")]
+    use crate::cmd::{Cbuf_AddText, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
+    #[cfg(not(feature = "cmd"))]
+    extern "C" {
+        fn Cbuf_AddText(text: *const c_char);
+        fn Cmd_AddCommand(name: *const c_char, command: Option<unsafe extern "C" fn()>);
+        fn Cmd_Argc() -> c_int;
+        fn Cmd_Argv(index: c_int) -> *const c_char;
+    }
+    #[cfg(feature = "cvar")]
+    use crate::cvar::Cvar_Set;
+    #[cfg(not(feature = "cvar"))]
+    extern "C" {
+        fn Cvar_Set(name: *const c_char, value: *const c_char);
+    }
+    #[cfg(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm")))]
+    use crate::net_bsd_h2::net_landrivers;
+    #[cfg(not(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm"))))]
     extern "C" {
         static mut net_landrivers: NetLandriver;
+    }
+
+    extern "C" {
         static mut hostCacheCount: c_int;
         static mut hostcache: [HostCache; 8];
         static mut slistInProgress: c_int;
@@ -137,11 +175,6 @@ mod client {
         fn H2Dgram_ServerActive() -> c_int;
         fn H2Dgram_MaxClients() -> c_int;
         fn H2Net_SetMaxClients(count: c_int);
-        fn Cmd_AddCommand(name: *const c_char, command: Option<unsafe extern "C" fn()>);
-        fn Cmd_Argc() -> c_int;
-        fn Cmd_Argv(index: c_int) -> *const c_char;
-        fn Cbuf_AddText(text: *const c_char);
-        fn Cvar_Set(name: *const c_char, value: *const c_char);
         fn Sys_DoubleTime() -> f64;
         fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
         fn q_snprintf(buf: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
@@ -240,7 +273,7 @@ mod client {
         let service = if (*entry).driver == 0 {
             (*driver(0)).name
         } else {
-            (*(&raw const net_landrivers).add((*entry).ldriver as usize)).name
+            (*(&raw const net_landrivers).cast::<NetLandriver>().add((*entry).ldriver as usize)).name
         };
         let fmt = if (*entry).maxusers != 0 {
             c"%-11.11s %-8.8s %-10.10s %2d/%2d\n"

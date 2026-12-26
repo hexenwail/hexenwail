@@ -151,6 +151,19 @@ struct Page {
     item: [i32; 32], count: [i32; 32], order: [i32; 32], time: [f32; 32], next: *mut Page,
 }
 
+#[cfg(feature = "quakefs")]
+use crate::quakefs::FS_QuakeMode;
+#[cfg(not(feature = "quakefs"))]
+extern "C" {
+    fn FS_QuakeMode() -> i32;
+}
+#[cfg(feature = "strlcpy")]
+use crate::strlcpy::q_strlcpy;
+#[cfg(not(feature = "strlcpy"))]
+extern "C" {
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+
 extern "C" {
     #[link_name = "H2_ParseFields"] static F: Fields;
     static mut net_message: SizeBufC;
@@ -172,9 +185,7 @@ extern "C" {
     fn H2_ParseSync(model: Model) -> f32;
     fn H2_ParseInterval(last: *mut f64, window: f32, time: f64) -> f32;
     fn H2_ParseNumberedMusic() -> i32;
-    fn FS_QuakeMode() -> i32;
     fn CL_Muzzle_TakeRemoved(num: i32) -> i32;
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
 }
 
 // Persist across packets, not across unrelated reader invocations. Inventory

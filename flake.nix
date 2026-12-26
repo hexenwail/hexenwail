@@ -626,7 +626,7 @@
 
             src = filteredSrc;
 
-            nativeBuildInputs = [ pkgs.cmake ];
+            nativeBuildInputs = [ pkgs.cmake pkgs.cargo pkgs.rustc ];
 
             cmakeFlags = [
               "-DBUILD_ENGINE=OFF"
@@ -1662,7 +1662,8 @@
 
             src = filteredSrc;
 
-            nativeBuildInputs = [ pkgs.cmake ];
+            nativeBuildInputs = [ pkgs.cmake ] ++ rustCrossWin64.nativeBuildInputs;
+            inherit (rustCrossWin64) depsBuildBuild;
 
             cmakeFlags = [
               "-DBUILD_ENGINE=OFF"
@@ -2312,15 +2313,17 @@ EOF
           # eglinfo/vulkaninfo from the same pin standing in for the engine.
           # The full engine run is scripts/portable-gl-smoke.sh.
           #
-          # launcherenv_test is the engine's half: Sys_OpenURL's header,
+          # launcherenv_test is the engine's half: Sys_OpenURL's environment code,
           # run under this same launcher env, must hand a spawned browser
           # the player's environment back.
           portable-gl = pkgs.runCommandCC "hexenwail-check-portable-gl" {
-            nativeBuildInputs = [ pkgs.mesa-demos pkgs.vulkan-tools ];
+            nativeBuildInputs = [ pkgs.mesa-demos pkgs.vulkan-tools pkgs.cargo pkgs.rustc ];
           } ''
+            cargo build --offline --release --features launcher_env --target-dir target \
+              --manifest-path ${filteredSrc}/engine/rust/Cargo.toml
             cp ${./engine/h2shared/sys_launcherenv.h} sys_launcherenv.h
             $CC -std=gnu99 -Wall -Wextra -Werror -I. \
-              -o launcherenv_test ${./engine/tests/launcherenv_test.c}
+              -o launcherenv_test ${./engine/tests/launcherenv_test.c} target/release/libengine_rs.a
             bash ${./scripts/check-nix-gl-env.sh} ${glEnv} ${pkgs.mesa} \
               $PWD/launcherenv_test > $out || { cat $out; exit 1; }
             cat $out

@@ -657,6 +657,7 @@ def functions(code):
 # The loaders SDL_GPU mode never reaches: GL_Init returns into GL_Init_NullGL
 # before calling either of the first two, and before its own loads.
 VIDSDL_LOADERS = ("GL_Init_Functions", "GL_LoadFunctionPointers", "GL_Init")
+GL_LOAD = re.compile(r"\b(?:SDL_GL_GetProcAddress|hw_gl_(?:bootstrap|core|active_texture|shaders|framebuffers|threads|probe))\b")
 # VID_GLUnusable loads glGetString into a local, never a gl_func.h pointer, and
 # runs only from VID_SetMode's GL creation arm, to decide whether SDL_GPU
 # stands in for a context GL 4.3 cannot run on (#833).
@@ -675,15 +676,17 @@ def check_proc_loads(root):
         if re.match(r"rg_\w+\.c$", p.name) or ("rust" in rel.parts and "target" in rel.parts):
             continue
         code = strip_c_comments(p.read_text(errors="replace"))
-        if "SDL_GL_GetProcAddress" not in code:
+        if not GL_LOAD.search(code):
             continue
         funcs = functions(code)
-        for m in re.finditer(r"\bSDL_GL_GetProcAddress\b", code):
+        for m in GL_LOAD.finditer(code):
             ln = code.count("\n", 0, m.start()) + 1
             fn = next((f for f in funcs if f[1] < m.start() < f[2]), None)
             if p == vid and fn and fn[0] in VIDSDL_LOADERS:
                 continue
             if p == vid and fn and fn[0] in VIDSDL_PROBES:
+                if m.group() == "hw_gl_probe":
+                    continue
                 line = code[code.rfind("\n", 0, m.start()) + 1:code.find("\n", m.start())]
                 if not re.match(r"\s*\w+\s*=\s*\(\s*glGetString_f\s*\)\s*SDL_GL_GetProcAddress", line) \
                         or "_fp" in line:
@@ -703,9 +706,9 @@ def check_proc_loads(root):
                         ok = True
                         break
             if not ok:
-                fail("%s:%d: SDL_GL_GetProcAddress outside an `if (!R_GPU())` block -- under -gpu "
-                     "there is no GL library, and the NULL it returns overwrites rg_null.c's stub"
-                     % (rel, ln))
+                fail("%s:%d: %s outside an `if (!R_GPU())` block -- under -gpu "
+                     "there is no GL library, and a failed load overwrites rg_null.c's stub"
+                     % (rel, ln, m.group()))
     # GL_Init has to leave for GL_Init_NullGL before any load, and the two
     # loader functions have to be called from GL_Init alone.
     code = strip_c_comments(vid.read_text())
@@ -716,8 +719,8 @@ def check_proc_loads(root):
         return
     body = code[gi[1]:gi[2]]
     arm = re.search(r"if\s*\(\s*R_GPU\s*\(\s*\)\s*\)\s*\{\s*GL_Init_NullGL\s*\(\s*\)\s*;\s*return\s*;", body)
-    first = min([body.find(s) for s in ("SDL_GL_GetProcAddress", "GL_Init_Functions",
-                                          "GL_LoadFunctionPointers") if s in body] or [len(body)])
+    first = min([m.start() for m in GL_LOAD.finditer(body)] +
+                [body.find(s) for s in VIDSDL_LOADERS[:2] if s in body] + [len(body)])
     if not arm or arm.start() > first:
         fail("gl_vidsdl.c: GL_Init does not return into GL_Init_NullGL under R_GPU() before its "
              "first GL load")
@@ -3467,12 +3470,8 @@ def check_p6b(root):
                          r"\s*rgs_depth_nearest\+\+\s*;", sm):
             fail("rg_resource.c: RGT_Sampler must make a depth sampler NEAREST, counted, on a device that "
                  "cannot filter that format linearly (#340 P6b, top risk 7)")
-    dv = code_of("engine/h2shared/rg_device.c")
-    if dv is not None:
-        if not re.search(r"if\s*\(\s*fp\.optimal\s*&\s*RGV_FILTER_LINEAR\s*\)", dv) or \
-                not re.search(r"#define\s+RGV_FILTER_LINEAR\s+0x00001000u", dv):
-            fail("rg_device.c: the depth linear-filter probe must read optimal-tiling "
-                 "VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT (0x1000) (#340 P6b)")
+    # The Vulkan probe's optimal-tiling bits are exercised against the original
+    # driver queries by check-rust-platform-loader.sh.
     pp = code_of("engine/h2shared/rg_pipeline.c")
     if pp is not None:
         if not re.search(r"if\s*\(\s*k->ncolor\s*\)\s*\{\s*"
@@ -3564,15 +3563,8 @@ def check_large_points(root):
     if "Uint32vkfeat[RGV_NUM_FEATURES];" not in tw:
         fail("%s: RG_TryDeviceWith's vkfeat must hold all RGV_NUM_FEATURES VkBool32s: SDL reads the whole "
              "VkPhysicalDeviceFeatures from it" % rd)
-    pa0 = squash(body_named(root, rd, "RG_VulkanLargePointsAll") or "")
-    if "Uint32f[RGV_NUM_FEATURES];" not in pa0:
-        fail("%s: RG_VulkanLargePointsAll's f must hold all RGV_NUM_FEATURES VkBool32s: the driver writes "
-             "the whole VkPhysicalDeviceFeatures into it" % rd)
-    if "info.flags=RGV_ENUMERATE_PORTABILITY;info.nexts=1;info.exts=portability;" not in pa0 or \
-            not re.search(r'#define\s+RGV_PORTABILITY_EXT\s+"VK_KHR_portability_enumeration"', dv) or \
-            not re.search(r"#define\s+RGV_ENUMERATE_PORTABILITY\s+0x00000001u?\b", dv):
-        fail("%s: RG_VulkanLargePointsAll must enable portability enumeration when the loader offers it, as "
-             "SDL does, or a portability-only driver SDL could pick is unseen by the probe" % rd)
+    # The loader differential covers portability enumeration, feature-array
+    # writes and incomplete/empty enumeration before this device-selection arm.
     pc = (root / "engine/hexen2/r_part.c").read_text(errors="replace")
     if not re.search(r"#ifdef\s+USE_SDL_GPU\s*\n\s*if\s*\(\s*square\s*&&\s*R_GPU\s*\(\s*\)\s*&&\s*RG_PointsUnsized\s*\(\s*\)\s*\)"
                      r"(?:(?!#endif).)*?GL_ImmEnd\s*\(\s*GL_TRIANGLES\s*,\s*prog\s*\)\s*;\s*\}\s*else\s*#endif\s*"
@@ -3598,10 +3590,6 @@ def check_large_points(root):
         fail("%s: RG_TryDevice must clear rg_vk_large_points, ask for largePoints only on Vulkan when "
              "every device has it (RG_VulkanLargePointsAll () == 1) and -gpunolargepoints is absent, "
              "set the flag only when that device was made, and otherwise retry without it" % rd)
-    pa = squash(body_named(root, rd, "RG_VulkanLargePointsAll") or "")
-    if "enumerate(inst,&n,devs)==0&&n>0&&n<=16" not in pa or "if(!f[RGV_FEAT_LARGE_POINTS])all=0;" not in pa:
-        fail("%s: RG_VulkanLargePointsAll must see every physical device (VK_SUCCESS, not VK_INCOMPLETE) "
-             "and answer 1 only when all of them have largePoints" % rd)
     cd = squash(body_named(root, rd, "RG_CreateDevice") or "")
     pinit, say = cd.find("RG_Pipeline_Init();"), cd.find('squareparticlesas%s\\n",RG_PointsModeName());')
     if not (0 <= pinit < say):
@@ -3925,10 +3913,6 @@ def check_p6c(root):
     # The device is asked what it blends into.
     dv = code_of("engine/h2shared/rg_device.c")
     if dv is not None:
-        if not re.search(r"#define\s+RGV_BLEND\s+0x00000100u", dv) or \
-                not re.search(r"if\s*\(\s*fp\.optimal\s*&\s*RGV_BLEND\s*\)", dv):
-            fail("rg_device.c: the blend probe must read optimal-tiling "
-                 "VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT (0x100) (#340 P6c)")
         for fmt, vk in (("R32_FLOAT", 100), ("R32G32B32A32_FLOAT", 109)):
             if not re.search(r"\{\s*SDL_GPU_TEXTUREFORMAT_%s\s*,\s*%d\s*\}" % (fmt, vk), dv):
                 fail("rg_device.c: RGV_BLEND_FORMATS must ask about %s (VkFormat %d) (#340 P6c)" % (fmt, vk))

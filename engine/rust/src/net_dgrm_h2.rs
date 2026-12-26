@@ -11,13 +11,13 @@
 
 use crate::net_loop_h2::{QSockAddr, QSocket};
 use crate::sizebuf::SizeBufC;
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int};
 use core::mem::{offset_of, size_of};
 use core::ptr;
 
 #[cfg(feature = "net_dgrm_control")]
 #[path = "net_dgrm_control.rs"]
-mod control;
+pub(crate) mod control;
 
 const HEADER: usize = 8;
 pub(crate) const MAX_DATAGRAM: usize = 4096;
@@ -60,6 +60,14 @@ const _: () = {
     }
 };
 
+#[cfg(feature = "sizebuf")]
+use crate::sizebuf::{SZ_Clear, SZ_Write};
+#[cfg(not(feature = "sizebuf"))]
+extern "C" {
+    fn SZ_Clear(buf: *mut SizeBufC);
+    fn SZ_Write(buf: *mut SizeBufC, data: *const core::ffi::c_void, len: c_int);
+}
+
 extern "C" {
     static mut h2_dgram: DatagramState;
     static h2_dgram_debug: c_int;
@@ -69,8 +77,6 @@ extern "C" {
     fn H2Dgram_Read(sock: *mut QSocket, from: *mut QSockAddr) -> c_int;
     fn H2Dgram_AddrCompare(sock: *mut QSocket, from: *mut QSockAddr) -> c_int;
     fn H2Dgram_Write(sock: *mut QSocket, len: c_int, to: *mut QSockAddr) -> c_int;
-    fn SZ_Clear(buf: *mut SizeBufC);
-    fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, len: c_int);
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 }

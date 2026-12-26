@@ -193,6 +193,37 @@ accessor!(
 const PRINT_NORMAL: c_uint = 0;
 const PRINT_DEVEL: c_uint = 2;
 
+#[cfg(feature = "cmd")]
+use crate::cmd::cmd_source;
+#[cfg(not(feature = "cmd"))]
+extern "C" {
+    static cmd_source: c_int;
+}
+#[cfg(feature = "net_dispatch_h2")]
+use crate::net_dispatch_h2::{
+    NET_CheckNewConnections, NET_IsLocalConnection, NET_MaxUnreliableMessage, NET_SendToAll,
+};
+#[cfg(not(feature = "net_dispatch_h2"))]
+extern "C" {
+    fn NET_CheckNewConnections() -> *mut u8;
+    fn NET_IsLocalConnection(sock: *mut u8) -> c_int;
+    fn NET_MaxUnreliableMessage(sock: *mut u8) -> c_int;
+    fn NET_SendToAll(data: *mut SizeBufC, blocktime: c_double) -> c_int;
+}
+#[cfg(feature = "net_main_h2")]
+use crate::net_main_h2::NET_QSocketGetAddressString;
+#[cfg(not(feature = "net_main_h2"))]
+extern "C" {
+    fn NET_QSocketGetAddressString(sock: *const u8) -> *const c_char;
+}
+#[cfg(feature = "sv_main_inv")]
+use crate::sv_main_inv::{SV_ClientInventoryPage, SV_GetLevelname};
+#[cfg(not(feature = "sv_main_inv"))]
+extern "C" {
+    fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8;
+    fn SV_GetLevelname() -> *const c_char;
+}
+
 extern "C" {
     static SvMainConnect_TargetFacts: SvMainConnectFacts;
     fn SvMain_MaxClients() -> c_int;
@@ -226,22 +257,10 @@ extern "C" {
 
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Sys_Error(error: *const c_char, ...) -> !;
-    fn NET_IsLocalConnection(sock: *mut u8) -> c_int;
-    fn NET_MaxUnreliableMessage(sock: *mut u8) -> c_int;
-    fn NET_CheckNewConnections() -> *mut u8;
-    fn NET_QSocketGetAddressString(sock: *const u8) -> *const c_char;
-    fn NET_SendToAll(data: *mut SizeBufC, blocktime: c_double) -> c_int;
     fn SvMain_IsDedicated() -> c_int;
-    // The command system: the C's Cmd_ExecuteString/src_command, now
-    // owned by the Rust cmd port (cmd.rs) -- extern here like every
-    // other engine service, so this slice does not drag in cmd's own
-    // dependencies (notably the zone allocator).
-    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+    #[cfg(not(feature = "cmd"))]
     fn Cmd_ExecuteString(text: *const c_char, src: c_int);
-    static cmd_source: c_int;
-    fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8;
-    fn SV_GetLevelname() -> *const c_char;
-    fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut u8;
+    fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
     fn PR_GetString(num: c_int) -> *const c_char;
     fn strcmp(s1: *const c_char, s2: *const c_char) -> c_int;
 }
@@ -550,7 +569,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     // Con_DPrintf ("%s: %s, protocol %i (%s), datagram %i, reliable %i\n", ...)
     // The C evaluates NET_IsLocalConnection three times; the harness's
     // call log records every stub call, so this does too.
-    let netconnection = clp(client, f.client_netconnection);
+    let netconnection = clp(client, f.client_netconnection).cast();
     let proto = SvMain_Protocol();
     CON_Printf(
         PRINT_DEVEL,
@@ -717,7 +736,7 @@ unsafe fn sv_connect_client(clientnum: c_int) {
     CON_Printf(
         PRINT_DEVEL,
         c"Client %s connected\n".as_ptr(),
-        NET_QSocketGetAddressString(clp(client, f.client_netconnection) as *const u8),
+        NET_QSocketGetAddressString(clp(client, f.client_netconnection).cast()),
     );
 
     let edictnum = clientnum + 1;
@@ -774,7 +793,7 @@ unsafe fn sv_connect_client(clientnum: c_int) {
     );
 
     // memset(&sv.states[clientnum], 0, sizeof(client_state2_t))
-    let states = SvMain_States() as *mut u8;
+    let states = SvMain_States();
     core::ptr::write_bytes(
         states.add(clientnum as usize * f.client_state2_size),
         0,
@@ -820,7 +839,7 @@ pub unsafe extern "C" fn SV_CheckForNewClients() {
             );
         }
         let client = clients.add(i as usize * f.client_size);
-        *(client.add(f.client_netconnection) as *mut *mut u8) = ret;
+        *(client.add(f.client_netconnection) as *mut *mut u8) = ret.cast();
         sv_connect_client(i);
         *SvMain_NetActiveConnections() += 1;
     }
@@ -965,7 +984,7 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
         *(baseline.add(f.es_alpha) as *mut u8) = if val.is_null() {
             f.entalpha_default as u8
         } else {
-            entalpha_encode(f.entalpha_default, *(val as *mut f32))
+            entalpha_encode(f.entalpha_default, *val)
         };
         if entnum > 0 && entnum <= maxclients {
             *(baseline.add(f.es_colormap) as *mut u8) = entnum as u8;
@@ -1012,9 +1031,9 @@ pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
     // the C's #if removed it -- and the SERVERONLY harness never takes
     // it either.
     if SvMain_IsDedicated() == 0 {
-        #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+        #[cfg(feature = "cmd")]
         crate::cmd::execute_string(c"reconnect\n".as_ptr(), cmd_source)?;
-        #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+        #[cfg(not(feature = "cmd"))]
         Cmd_ExecuteString(c"reconnect\n".as_ptr(), cmd_source);
     }
     Ok(())

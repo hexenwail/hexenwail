@@ -262,9 +262,9 @@ test('launchChoiceForGamedir adopts the gamedir an in-game switch left (#171)', 
 });
 
 test('the engine reports its gamedir on quit, and both quit paths pass it on (#171)', () => {
-  const sys = readFileSync(join(import.meta.dirname, '../../engine/hexen2/sys_unix.c'), 'utf8');
-  const quit = sys.slice(sys.indexOf('void Sys_Quit (void)'));
-  assert.match(quit.slice(0, quit.indexOf('exit (0);')), /detail: \{ kind: 'quit', gamedir \}[\s\S]*\}, fs_gamedir_nopath\);/);
+  const sys = readFileSync(join(import.meta.dirname, '../../engine/rust/sys_unix_target.c'), 'utf8');
+  const quit = sys.slice(sys.indexOf('static void Unix_WebQuit (void)'));
+  assert.match(quit, /detail: \{ kind: 'quit', gamedir \}[\s\S]*\}, fs_gamedir_nopath\);/);
   const app = readFileSync(join(import.meta.dirname, '../app.js'), 'utf8');
   assert.match(app, /boot\.onQuit = \(detail\) => handleEngineQuit\([^)]*detail\?\.gamedir/);
   assert.match(app, /handleEngineQuit\([^)]*event\.detail\?\.gamedir/);

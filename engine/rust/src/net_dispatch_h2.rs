@@ -17,9 +17,20 @@ use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
 use core::ptr;
 
+#[cfg(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm")))]
+use crate::net_bsd_h2::net_drivers;
+#[cfg(not(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm"))))]
 extern "C" {
     static mut net_drivers: NetDriver;
+}
+#[cfg(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm")))]
+pub(crate) use crate::net_bsd_h2::net_numdrivers;
+#[cfg(not(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm"))))]
+extern "C" {
     pub(crate) static net_numdrivers: c_int;
+}
+
+extern "C" {
     pub(crate) static mut net_driverlevel: c_int;
     static mut net_time: f64;
     static mut messagesSent: c_int;
@@ -43,7 +54,7 @@ pub(crate) fn is_loop(index: c_int) -> bool {
 }
 
 pub(crate) unsafe fn driver(index: c_int) -> *mut NetDriver {
-    (&raw mut net_drivers).add(index as usize)
+    (&raw mut net_drivers).cast::<NetDriver>().add(index as usize)
 }
 
 unsafe fn first_connection(try_driver: impl Fn(*mut NetDriver) -> *mut QSocket) -> *mut QSocket {
@@ -67,6 +78,14 @@ mod client {
     use crate::net_loop_h2::HostCache;
     use crate::net_main_h2::NET_Poll;
 
+    #[cfg(feature = "net_lifecycle_h2")]
+    use crate::net_lifecycle_h2::client::{H2Net_PrintSlist, NET_Slist_f};
+    #[cfg(not(feature = "net_lifecycle_h2"))]
+    extern "C" {
+        fn H2Net_PrintSlist();
+        fn NET_Slist_f();
+    }
+
     extern "C" {
         static mut hostcache: [HostCache; 8];
         static mut hostCacheCount: c_int;
@@ -74,8 +93,6 @@ mod client {
         static mut slistSilent: c_int;
         static mut slistInProgress: c_int;
         fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
-        fn NET_Slist_f();
-        fn H2Net_PrintSlist();
     }
 
     unsafe fn cached(host: *const c_char) -> Option<*const c_char> {

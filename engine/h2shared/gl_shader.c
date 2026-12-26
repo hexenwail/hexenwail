@@ -10,6 +10,7 @@
 
 #include "quakedef.h"
 #include "sdl_inc.h"
+#include "platform_loader.h"
 #include "gl_matrix.h"
 #include "gl_shader.h"
 #include "gl_pipeline.h"
@@ -1145,10 +1146,7 @@ static void GL_EnableParallelCompile (void)
 	if (!R_GPU ())
 #endif
 	{
-		if (SDL_GL_ExtensionSupported ("GL_KHR_parallel_shader_compile"))
-			set_threads = (threads_fn) SDL_GL_GetProcAddress ("glMaxShaderCompilerThreadsKHR");
-		if (!set_threads && SDL_GL_ExtensionSupported ("GL_ARB_parallel_shader_compile"))
-			set_threads = (threads_fn) SDL_GL_GetProcAddress ("glMaxShaderCompilerThreadsARB");
+		set_threads = (threads_fn) hw_gl_threads ();
 	}
 	if (set_threads)
 	{

@@ -16,12 +16,18 @@ use core::{array, ffi::c_char, ptr};
 type Vec3 = [f32; 3];
 type Text = *const c_char;
 
+#[cfg(any(feature = "mathlib", feature = "world_trace"))]
+use crate::mathlib::anglemod;
+#[cfg(not(any(feature = "mathlib", feature = "world_trace")))]
+extern "C" {
+    fn anglemod(a: f32) -> f32;
+}
+
 extern "C" {
     fn sqrt(x: f64) -> f64;
     fn atan2(y: f64, x: f64) -> f64;
     fn floor(x: f64) -> f64;
     fn ceil(x: f64) -> f64;
-    fn anglemod(a: f32) -> f32;
     fn strcmp(a: Text, b: Text) -> i32;
     fn sprintf(out: *mut c_char, fmt: Text, ...) -> i32;
     fn VM_TryString(handle: i32) -> Text;

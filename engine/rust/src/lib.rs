@@ -13,6 +13,45 @@
 
 #![no_std]
 
+// When both ports are present, pass VmResult directly. An isolated
+// differential harness instead supplies the legacy or checked C callee.
+#[macro_export]
+macro_rules! vm_import {
+    ($guard:meta, $module:ident::$body:ident, $legacy:ident, $checked:ident,
+     ($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?) => {
+        #[cfg($guard)]
+        use $crate::$module::$body;
+
+        #[cfg(not($guard))]
+        unsafe fn $body($($arg: $ty),*) -> $crate::vm_callback::VmResult<$crate::vm_import!(@ret $($ret)?)> {
+            #[cfg(not(feature = "vm_callbacks"))]
+            {
+                extern "C" {
+                    fn $legacy($($arg: $ty),*) $(-> $ret)?;
+                }
+                Ok($legacy($($arg),*))
+            }
+            #[cfg(feature = "vm_callbacks")]
+            {
+                extern "C" {
+                    fn $checked($($arg: $ty,)* $(out: *mut $ret)?) -> core::ffi::c_int;
+                }
+                $crate::vm_import!(@checked $checked($($arg),*) $(-> $ret)?)
+            }
+        }
+    };
+    (@ret) => { () };
+    (@ret $ret:ty) => { $ret };
+    (@checked $checked:ident($($arg:ident),*)) => {
+        $crate::vm_callback::status($checked($($arg),*))
+    };
+    (@checked $checked:ident($($arg:ident),*) -> $ret:ty) => {{
+        let mut out = <$ret>::default();
+        $crate::vm_callback::status($checked($($arg,)* &mut out))?;
+        Ok(out)
+    }};
+}
+
 #[cfg(any(feature = "hashindex", feature = "quakefs"))]
 #[path = "../hashindex/src/ffi.rs"]
 pub mod hashindex;
@@ -36,7 +75,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
 // zone is the Phase 6 allocator/ownership port.  It has no ABI half of its own
@@ -53,6 +92,9 @@ pub mod cmd;
 
 #[cfg(feature = "crc")]
 pub mod crc;
+
+#[cfg(feature = "tools")]
+mod hcc_hash;
 
 #[cfg(feature = "link_ops")]
 pub mod link_ops;
@@ -401,6 +443,19 @@ pub mod platform_window;
 pub mod net_win_h2;
 #[cfg(feature = "sys_win")]
 pub mod sys_win;
+#[cfg(any(feature = "sys_win", feature = "sys_unix"))]
+mod sys_start;
+#[cfg(feature = "sys_unix")]
+pub mod sys_unix;
+#[cfg(feature = "platform_web")]
+pub mod platform_web;
+
+#[cfg(all(feature = "launcher_env", unix, not(target_os = "emscripten")))]
+mod launcher_env;
+#[cfg(feature = "platform_loader")]
+pub mod platform_loader;
+#[cfg(feature = "platform_audio")]
+pub mod platform_audio;
 #[cfg(feature = "sv_user_hw")]
 pub mod sv_user_hw;
 
@@ -435,7 +490,7 @@ pub mod quakefs;
 
 // Steam, GOG and Epic Quake installs for the Quake modes (#1186), searched
 // when quake_path is unset; its OS half is engine/rust/quakefs_store.c.
-#[cfg(feature = "quakefs")]
+#[cfg(any(feature = "quakefs", feature = "sys_unix"))]
 pub mod quakestore;
 
 #[cfg(any(feature = "net_win_h2", feature = "net_udp_h2", all(feature = "net_udp_hw", any(unix, windows))))]
@@ -444,8 +499,7 @@ mod net_ipv4;
 // net_udp_hw is HexenWorld's transport.  Its C original is compiled into
 // hexenwail and hwsv only, and net.h renames every symbol of it in the client,
 // so the module exports the unambiguous HWNET_* spelling and the per-target C
-// shim owns the C-visible storage and the plain NET_* names hwsv uses; see the
-// module header.
+// shim owns the C-visible storage and hwsv's NET_SendPacket entry point.
 #[cfg(feature = "net_udp_hw")]
 pub mod net_udp_hw;
 

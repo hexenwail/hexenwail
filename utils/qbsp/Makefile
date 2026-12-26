@@ -68,6 +68,8 @@ endif
 # Targets
 all : $(QBSP)
 
+include $(COMMONDIR)/rust.mk
+
 # Rules for turning source files into .o files
 %.o: %.c
 	$(CC) -c $(CFLAGS) $(INCLUDES) -o $@ $<
@@ -78,8 +80,6 @@ all : $(QBSP)
 
 # Objects
 OBJ_COMMON= qsnprint.o \
-	strlcat.o \
-	strlcpy.o \
 	cmdlib.o \
 	q_endian.o \
 	byteordr.o \
@@ -102,7 +102,7 @@ OBJ_QBSP= brush.o \
 	tjunc.o \
 	writebsp.o
 
-$(QBSP) : $(OBJ_COMMON) $(OBJ_QBSP)
+$(QBSP) : $(OBJ_COMMON) $(OBJ_QBSP) $(RUST_TOOLS)
 	$(LINKER) $(OBJ_COMMON) $(OBJ_QBSP) $(LDFLAGS) $(LDLIBS) -o $@
 
 clean:

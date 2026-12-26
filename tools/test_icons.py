@@ -110,11 +110,11 @@ check('#define RES_ICONFILE\t"../resource/hexenwail.ico"' in rc_h,
 check("RES_ICONFILE" in (ROOT / "engine/h2shared/win32res.rc").read_text(),
       "win32res.rc no longer uses RES_ICONFILE")
 
-sdl = (ROOT / "engine/h2shared/sys_sdl.c").read_text()
-init = sdl.split("void Sys_SDLInit (void)")[1].split("\n}\n")[0]
-meta = init.find(f'SDL_SetAppMetadata("Hexenwail", HW_BASE_VERSION, "{APP_ID}")')
+sdl = (ROOT / "engine/rust/src/platform_web.rs").read_text()
+init = sdl.split("fn Sys_SDLStart(")[1].split("\n}\n")[0]
+meta = init.find(f'SDL_SetAppMetadata(c"Hexenwail".as_ptr(), version, c"{APP_ID}".as_ptr())')
 check(meta != -1 and meta < init.find("SDL_Init("),
-      f"sys_sdl.c: Sys_SDLInit must call SDL_SetAppMetadata(..., \"{APP_ID}\") before SDL_Init")
+      f"platform_web.rs: Sys_SDLStart must set the app id {APP_ID} before SDL_Init")
 
 fp = (ROOT / "flatpak/io.github.hexenwail.hexenwail.yml").read_text()
 check(f"../engine/resource/hexenwail-256.png /app/share/icons/hicolor/256x256/apps/{APP_ID}.png" in fp,

@@ -510,6 +510,13 @@ accessor!(SvEntsHw_EntityState_offsetof_alpha, core::mem::offset_of!(EntityState
 accessor!(SvEntsHw_PacketEntities_sizeof, core::mem::size_of::<PacketEntitiesHw>());
 accessor!(SvEntsHw_PacketEntities_offsetof_entities, core::mem::offset_of!(PacketEntitiesHw, entities));
 
+#[cfg(all(feature = "sv_spawn_hw", not(all(feature = "pr_exec_live", feature = "vm_callbacks"))))]
+use crate::sv_spawn_hw::SV_ModelIndex;
+#[cfg(not(all(feature = "sv_spawn_hw", not(all(feature = "pr_exec_live", feature = "vm_callbacks")))))]
+extern "C" {
+    fn SV_ModelIndex(name: *const c_char) -> c_int;
+}
+
 extern "C" {
     static SvEntsHw_TargetFacts: SvEntsHwFacts;
     fn SvEntsHw_FatPvs() -> *mut u8;
@@ -533,8 +540,6 @@ extern "C" {
     fn PR_GetString(num: c_int) -> *const c_char;
     /// pr_edict.c's: Host_Error (SV_Error in hwsv) outside sv_max_edicts.
     fn EDICT_NUM(n: c_int) -> *mut u8;
-    /// HexenWorld's sv_init.c: SV_Error for a model not precached.
-    fn SV_ModelIndex(name: *const c_char) -> c_int;
 
     // slice G3
     /// world_target.c: sv.time, a double.

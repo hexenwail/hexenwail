@@ -232,9 +232,15 @@ type CFile = c_void;
 /// stdio's EOF; glibc, musl and the Windows CRT all define it as -1.
 const EOF: c_int = -1;
 
+#[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
+use crate::zone::Hunk_Strdup;
+#[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
+extern "C" {
+    fn Hunk_Strdup(s: *const c_char, name: *const c_char) -> *mut c_char;
+}
+
 extern "C" {
     static SvEffectH2_TargetFacts: TargetFacts;
-    fn Hunk_Strdup(s: *const c_char, name: *const c_char) -> *mut c_char;
     fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
     fn fscanf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
     fn fgetc(stream: *mut CFile) -> c_int;

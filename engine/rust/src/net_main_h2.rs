@@ -9,9 +9,16 @@
 // shared with drivers. Never borrow a list across a poll or hunk callback.
 
 use crate::net_loop_h2::{PollProcedure, QSocket};
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int};
 use core::mem::size_of;
 use core::ptr;
+
+#[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
+use crate::zone::Hunk_AllocName;
+#[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
+extern "C" {
+    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut core::ffi::c_void;
+}
 
 extern "C" {
     static mut net_time: f64;
@@ -21,7 +28,6 @@ extern "C" {
     static mut net_activeconnections: c_int;
     static mut net_driverlevel: c_int;
     fn H2Dgram_MaxClients() -> c_int;
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
     fn Sys_DoubleTime() -> f64;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
