@@ -25,6 +25,7 @@
 #include "bgmusic.h"
 #include "cdaudio.h"
 #include "cl_baseline.h"
+#include "cl_inventory.h"
 #include "cl_world_fx.h"
 #include "cl_particles.h"
 #include "cl_plaque.h"
@@ -1238,131 +1239,6 @@ static void CL_ParseClientdata (int bits)
 		cl.stats[STAT_WEAPON] = MSG_ReadShort ();
 		//Sbar_Changed();
 	}
-
-	/*
-	sc1 = sc2 = 0;
-
-	if (bits & SU_SC1)
-		sc1 = MSG_ReadLong ();
-	if (bits & SU_SC2)
-		sc2 = MSG_ReadLong ();
-
-	if (sc1 & SC1_HEALTH)
-		cl.v.health = MSG_ReadShort();
-	if (sc1 & SC1_LEVEL)
-		cl.v.level = MSG_ReadByte();
-	if (sc1 & SC1_INTELLIGENCE)
-		cl.v.intelligence = MSG_ReadByte();
-	if (sc1 & SC1_WISDOM)
-		cl.v.wisdom = MSG_ReadByte();
-	if (sc1 & SC1_STRENGTH)
-		cl.v.strength = MSG_ReadByte();
-	if (sc1 & SC1_DEXTERITY)
-		cl.v.dexterity = MSG_ReadByte();
-	if (sc1 & SC1_WEAPON)
-		cl.v.weapon = MSG_ReadByte();
-	if (sc1 & SC1_BLUEMANA)
-		cl.v.bluemana = MSG_ReadByte();
-	if (sc1 & SC1_GREENMANA)
-		cl.v.greenmana = MSG_ReadByte();
-	if (sc1 & SC1_EXPERIENCE)
-		cl.v.experience = MSG_ReadLong();
-	if (sc1 & SC1_CNT_TORCH)
-		cl.v.cnt_torch = MSG_ReadByte();
-	if (sc1 & SC1_CNT_H_BOOST)
-		cl.v.cnt_h_boost = MSG_ReadByte();
-	if (sc1 & SC1_CNT_SH_BOOST)
-		cl.v.cnt_sh_boost = MSG_ReadByte();
-	if (sc1 & SC1_CNT_MANA_BOOST)
-		cl.v.cnt_mana_boost = MSG_ReadByte();
-	if (sc1 & SC1_CNT_TELEPORT)
-		cl.v.cnt_teleport = MSG_ReadByte();
-	if (sc1 & SC1_CNT_TOME)
-		cl.v.cnt_tome = MSG_ReadByte();
-	if (sc1 & SC1_CNT_SUMMON)
-		cl.v.cnt_summon = MSG_ReadByte();
-	if (sc1 & SC1_CNT_INVISIBILITY)
-		cl.v.cnt_invisibility = MSG_ReadByte();
-	if (sc1 & SC1_CNT_GLYPH)
-		cl.v.cnt_glyph = MSG_ReadByte();
-	if (sc1 & SC1_CNT_HASTE)
-		cl.v.cnt_haste = MSG_ReadByte();
-	if (sc1 & SC1_CNT_BLAST)
-		cl.v.cnt_blast = MSG_ReadByte();
-	if (sc1 & SC1_CNT_POLYMORPH)
-		cl.v.cnt_polymorph = MSG_ReadByte();
-	if (sc1 & SC1_CNT_FLIGHT)
-		cl.v.cnt_flight = MSG_ReadByte();
-	if (sc1 & SC1_CNT_CUBEOFFORCE)
-		cl.v.cnt_cubeofforce = MSG_ReadByte();
-	if (sc1 & SC1_CNT_INVINCIBILITY)
-		cl.v.cnt_invincibility = MSG_ReadByte();
-	if (sc1 & SC1_ARTIFACT_ACTIVE)
-		cl.v.artifact_active = MSG_ReadFloat();
-	if (sc1 & SC1_ARTIFACT_LOW)
-		cl.v.artifact_low = MSG_ReadFloat();
-	if (sc1 & SC1_MOVETYPE)
-		cl.v.movetype = MSG_ReadByte();
-	if (sc1 & SC1_CAMERAMODE)
-		cl.v.cameramode = MSG_ReadByte();
-	if (sc1 & SC1_HASTED)
-		cl.v.hasted = MSG_ReadFloat();
-	if (sc1 & SC1_INVENTORY)
-		cl.v.inventory = MSG_ReadByte();
-	if (sc1 & SC1_RINGS_ACTIVE)
-		cl.v.rings_active = MSG_ReadFloat();
-
-	if (sc2 & SC2_RINGS_LOW)
-		cl.v.rings_low = MSG_ReadFloat();
-	if (sc2 & SC2_AMULET)
-		cl.v.armor_amulet = MSG_ReadByte();
-	if (sc2 & SC2_BRACER)
-		cl.v.armor_bracer = MSG_ReadByte();
-	if (sc2 & SC2_BREASTPLATE)
-		cl.v.armor_breastplate = MSG_ReadByte();
-	if (sc2 & SC2_HELMET)
-		cl.v.armor_helmet = MSG_ReadByte();
-	if (sc2 & SC2_FLIGHT_T)
-		cl.v.ring_flight = MSG_ReadByte();
-	if (sc2 & SC2_WATER_T)
-		cl.v.ring_water = MSG_ReadByte();
-	if (sc2 & SC2_TURNING_T)
-		cl.v.ring_turning = MSG_ReadByte();
-	if (sc2 & SC2_REGEN_T)
-		cl.v.ring_regeneration = MSG_ReadByte();
-	if (sc2 & SC2_HASTE_T)
-		cl.v.haste_time = MSG_ReadFloat();
-	if (sc2 & SC2_TOME_T)
-		cl.v.tome_time = MSG_ReadFloat();
-	if (sc2 & SC2_PUZZLE1)
-		q_snprintf(cl.puzzle_pieces[0], sizeof(cl.puzzle_pieces[0]), "%.9s", MSG_ReadString());
-	if (sc2 & SC2_PUZZLE2)
-		q_snprintf(cl.puzzle_pieces[1], sizeof(cl.puzzle_pieces[0]), "%.9s", MSG_ReadString());
-	if (sc2 & SC2_PUZZLE3)
-		q_snprintf(cl.puzzle_pieces[2], sizeof(cl.puzzle_pieces[0]), "%.9s", MSG_ReadString());
-	if (sc2 & SC2_PUZZLE4)
-		q_snprintf(cl.puzzle_pieces[3], sizeof(cl.puzzle_pieces[0]), "%.9s", MSG_ReadString());
-	if (sc2 & SC2_PUZZLE5)
-		q_snprintf(cl.puzzle_pieces[4], sizeof(cl.puzzle_pieces[0]), "%.9s", MSG_ReadString());
-	if (sc2 & SC2_PUZZLE6)
-		q_snprintf(cl.puzzle_pieces[5], sizeof(cl.puzzle_pieces[0]), "%.9s", MSG_ReadString());
-	if (sc2 & SC2_PUZZLE7)
-		q_snprintf(cl.puzzle_pieces[6], sizeof(cl.puzzle_pieces[0]), "%.9s", MSG_ReadString());
-	if (sc2 & SC2_PUZZLE8)
-		q_snprintf(cl.puzzle_pieces[7], sizeof(cl.puzzle_pieces[0]), "%.9s", MSG_ReadString());
-	if (sc2 & SC2_MAXHEALTH)
-		cl.v.max_health = MSG_ReadShort();
-	if (sc2 & SC2_MAXMANA)
-		cl.v.max_mana = MSG_ReadByte();
-	if (sc2 & SC2_FLAGS)
-		cl.v.flags = MSG_ReadFloat();
-
-	if ((sc1 & SC1_STAT_BAR) || (sc2 & SC2_STAT_BAR))
-		Sbar_Changed();
-
-	if ((sc1 & SC1_INV) || (sc2 & SC2_INV))
-		SB_InvChanged();
-	*/
 }
 
 /*
@@ -2341,56 +2217,10 @@ void CL_ParseServerMessage (void)
 			if (test & 128)
 				sc2 |= ((int)MSG_ReadByte())<<24;
 
-			if (sc1 & SC1_HEALTH)
-				cl.v.health = MSG_ReadShort();
-			if (sc1 & SC1_LEVEL)
-				cl.v.level = MSG_ReadByte();
-			if (sc1 & SC1_INTELLIGENCE)
-				cl.v.intelligence = MSG_ReadByte();
-			if (sc1 & SC1_WISDOM)
-				cl.v.wisdom = MSG_ReadByte();
-			if (sc1 & SC1_STRENGTH)
-				cl.v.strength = MSG_ReadByte();
-			if (sc1 & SC1_DEXTERITY)
-				cl.v.dexterity = MSG_ReadByte();
+			CL_ReadAttributes (sc1);
 			if (sc1 & SC1_WEAPON)
 				cl.v.weapon = MSG_ReadByte();
-			if (sc1 & SC1_BLUEMANA)
-				cl.v.bluemana = MSG_ReadByte();
-			if (sc1 & SC1_GREENMANA)
-				cl.v.greenmana = MSG_ReadByte();
-			if (sc1 & SC1_EXPERIENCE)
-				cl.v.experience = MSG_ReadLong();
-			if (sc1 & SC1_CNT_TORCH)
-				cl.v.cnt_torch = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 1, (int)cl.v.cnt_torch, false);
-			if (sc1 & SC1_CNT_H_BOOST)
-				cl.v.cnt_h_boost = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 2, (int)cl.v.cnt_h_boost, false);
-			if (sc1 & SC1_CNT_SH_BOOST)
-				cl.v.cnt_sh_boost = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 3, (int)cl.v.cnt_sh_boost, false);
-			if (sc1 & SC1_CNT_MANA_BOOST)
-				cl.v.cnt_mana_boost = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 4, (int)cl.v.cnt_mana_boost, false);
-			if (sc1 & SC1_CNT_TELEPORT)
-				cl.v.cnt_teleport = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 5, (int)cl.v.cnt_teleport, false);
-			if (sc1 & SC1_CNT_TOME)
-				cl.v.cnt_tome = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 6, (int)cl.v.cnt_tome, false);
-			if (sc1 & SC1_CNT_SUMMON)
-				cl.v.cnt_summon = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 7, (int)cl.v.cnt_summon, false);
-			if (sc1 & SC1_CNT_INVISIBILITY)
-				cl.v.cnt_invisibility = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 8, (int)cl.v.cnt_invisibility, false);
-			if (sc1 & SC1_CNT_GLYPH)
-				cl.v.cnt_glyph = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 9, (int)cl.v.cnt_glyph, false);
-			if (sc1 & SC1_CNT_HASTE)
-				cl.v.cnt_haste = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 10, (int)cl.v.cnt_haste, false);
-			if (sc1 & SC1_CNT_BLAST)
-				cl.v.cnt_blast = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 11, (int)cl.v.cnt_blast, false);
-			if (sc1 & SC1_CNT_POLYMORPH)
-				cl.v.cnt_polymorph = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 12, (int)cl.v.cnt_polymorph, false);
-			if (sc1 & SC1_CNT_FLIGHT)
-				cl.v.cnt_flight = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 13, (int)cl.v.cnt_flight, false);
-			if (sc1 & SC1_CNT_CUBEOFFORCE)
-				cl.v.cnt_cubeofforce = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 14, (int)cl.v.cnt_cubeofforce, false);
-			if (sc1 & SC1_CNT_INVINCIBILITY)
-				cl.v.cnt_invincibility = MSG_ReadByte(), INV_UpdateExItem(cl.ex_inventory, 15, (int)cl.v.cnt_invincibility, false);
+			CL_ReadManaAndArtifacts (sc1, true);
 			if (sc1 & SC1_ARTIFACT_ACTIVE)
 				cl.v.artifact_active = MSG_ReadFloat();
 			if (sc1 & SC1_ARTIFACT_LOW)
@@ -2408,22 +2238,7 @@ void CL_ParseServerMessage (void)
 
 			if (sc2 & SC2_RINGS_LOW)
 				cl.v.rings_low = MSG_ReadFloat();
-			if (sc2 & SC2_AMULET)
-				cl.v.armor_amulet = MSG_ReadByte();
-			if (sc2 & SC2_BRACER)
-				cl.v.armor_bracer = MSG_ReadByte();
-			if (sc2 & SC2_BREASTPLATE)
-				cl.v.armor_breastplate = MSG_ReadByte();
-			if (sc2 & SC2_HELMET)
-				cl.v.armor_helmet = MSG_ReadByte();
-			if (sc2 & SC2_FLIGHT_T)
-				cl.v.ring_flight = MSG_ReadByte();
-			if (sc2 & SC2_WATER_T)
-				cl.v.ring_water = MSG_ReadByte();
-			if (sc2 & SC2_TURNING_T)
-				cl.v.ring_turning = MSG_ReadByte();
-			if (sc2 & SC2_REGEN_T)
-				cl.v.ring_regeneration = MSG_ReadByte();
+			CL_ReadArmorAndRings (sc2);
 			if (sc2 & SC2_HASTE_T)
 				cl.v.haste_time = MSG_ReadFloat();
 			if (sc2 & SC2_TOME_T)
@@ -2444,12 +2259,7 @@ void CL_ParseServerMessage (void)
 				q_snprintf(cl.puzzle_pieces[6], sizeof(cl.puzzle_pieces[0]), "%.9s", MSG_ReadString());
 			if (sc2 & SC2_PUZZLE8)
 				q_snprintf(cl.puzzle_pieces[7], sizeof(cl.puzzle_pieces[0]), "%.9s", MSG_ReadString());
-			if (sc2 & SC2_MAXHEALTH)
-				cl.v.max_health = MSG_ReadShort();
-			if (sc2 & SC2_MAXMANA)
-				cl.v.max_mana = MSG_ReadByte();
-			if (sc2 & SC2_FLAGS)
-				cl.v.flags = MSG_ReadFloat();
+			CL_ReadLimitsAndFlags (sc2);
 
 			/* SC2_OBJ, SC2_OBJ2: mission pack objectives
 			 * With protocol 18 (PROTOCOL_RAVEN_111), these
