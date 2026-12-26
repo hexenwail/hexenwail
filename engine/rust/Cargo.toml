@@ -60,7 +60,8 @@ sv_effect_hw = ["msg_io", "sizebuf"]
 # delivers PR_RunError.  Host_Error, Hunk_Strdup and the C library's stdio
 # are extern "C" calls resolved by the engine link.
 sv_effect_h2 = ["msg_io", "sizebuf"]
-sv_user_hw = ["pmove"]
+sv_user_hw = ["pmove", "world_hull", "link_ops"]
+host_tick = []
 # #1151: the rest of HexenWorld's sv_user.c, the client string commands
 # (SV_New_f to SV_ShowServerinfo_f), SV_ExecuteUserCommand,
 # SV_ExecuteClientMessage and SV_UserInit.  hwsv only; reads
@@ -73,6 +74,7 @@ sv_ucmd_hw = ["msg_io", "sizebuf"]
 # resolved by the engine link.
 sv_ccmds_hw = []
 pmove = ["pmovetst", "msg_io"]
+cl_hw_movevars = ["pmove"]
 pmovetst = ["world_trace", "mathlib"]
 net_loop_h2 = []
 net_bsd_h2 = []

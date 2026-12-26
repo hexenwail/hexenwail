@@ -513,6 +513,8 @@ static void scenario_roundtrip(void)
 				"[%s]: net_message.cursize is %d, want %d",
 				cur->name, cur->message->cursize, n);
 		}
+		check(n == (int)plen && !memcmp(cur->message->data, payload, plen),
+			"[%s]: received payload differs", cur->name);
 		/* net_from is the peer: the address is compared, the ephemeral port
 		 * is recorded only as "one was assigned". */
 		rec_adr_assigned(cur->from);
@@ -532,14 +534,39 @@ static void scenario_roundtrip(void)
 		cur->SendPacket((int)rlen, (void *)reply, &peer_adr);
 		got = peer_recv(raw, sizeof raw);
 		rec_int(got > 0);
+		check(got > 0, "[%s]: reply not received", cur->name);
 		if (got > 0) {
 			byte plain[1024];
 			int outlen = (int)sizeof plain;
 
 			HuffDecode(raw, plain, got, &outlen, (int)sizeof plain);
+			check(outlen == (int)rlen && !memcmp(plain, reply, rlen),
+				"[%s]: reply payload differs", cur->name);
 			rec_int(outlen);
 			rec(plain, (size_t)outlen);
 		}
+	}
+
+	/* A frozen C HuffEncode vector (sequence 1, ack 0, seven zero bytes).
+	 * Exactly 48 coded bits: no unused padding bits from the caller's buffer.
+	 * Test the actual UDP bytes in both directions without making the peer
+	 * depend on the same encoder/decoder as the transport. */
+	{
+		static byte plain[15] = { 1 };
+		static const byte wire[] = { 0, 0xbb, 0x24, 0x49, 0x92, 0x24, 0x49 };
+		byte received[sizeof wire + 1];
+
+		peer_send(wire, sizeof wire);
+		n = cur->GetPacket();
+		check(n == (int)sizeof plain && !memcmp(cur->message->data, plain, sizeof plain),
+			"[%s]: golden UDP decode differs", cur->name);
+		rec_state();
+
+		cur->SendPacket(sizeof plain, plain, &peer_adr);
+		n = peer_recv(received, sizeof received);
+		check(n == (int)sizeof wire && !memcmp(received, wire, sizeof wire),
+			"[%s]: golden UDP encoding differs", cur->name);
+		rec_state();
 	}
 
 	/* A packet from nowhere: the timeout path again, this time after traffic. */

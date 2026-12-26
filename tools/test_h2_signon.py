@@ -71,6 +71,22 @@ def run(binary, directory, port, hwport, args, ready):
             cmd, cwd=directory, env=env, stdin=subprocess.DEVNULL,
             stdout=output, stderr=subprocess.STDOUT) as proc:
         try:
+            # A scripted peer runs through disconnect and quit. Don't kill it
+            # on signon or race the last console write with the log reader.
+            if ready is None:
+                try:
+                    status = proc.wait(timeout=45)
+                except subprocess.TimeoutExpired:
+                    status = 'timeout'
+                if status == 0:
+                    yield console.read_text(errors='replace')
+                    return
+                if console.exists():
+                    log = console.read_text(errors='replace')
+                else:
+                    output.seek(0)
+                    log = output.read().decode(errors='replace')
+                raise RuntimeError(f'{binary.name}: exit {status}\n{log[-1500:]}')
             deadline = time.monotonic() + 45
             log = ''
             while time.monotonic() < deadline and proc.poll() is None:

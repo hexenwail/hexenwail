@@ -472,21 +472,8 @@ static void _Host_Frame (float time)
 	rand ();
 
 // decide the simulation time
-	realtime += time;
-	if (host_framerate.value > 0)
-		host_frametime = host_framerate.value;
-	else
-	{
-		host_frametime = time;
-	// don't allow really long or short frames
-		if (host_frametime > 0.05)
-			host_frametime = 0.05;
-		else if (host_frametime < 0.001)
-			host_frametime = 0.001;
-	}
-
-	if (host_timescale.value > 0)
-		host_frametime *= host_timescale.value;
+	Host_FilterTime (&realtime, NULL, &host_frametime, time,
+			 host_framerate.value, host_timescale.value, 0, 0, 0);
 
 // process console commands
 	Cbuf_Execute ();
@@ -496,8 +483,7 @@ static void _Host_Frame (float time)
 // check for commands typed to the host
 	Host_GetConsoleCommands ();
 
-	if (sv.active)
-		Host_ServerFrame ();
+	Host_DriveTicks ();
 }
 
 void Host_Frame (float time)

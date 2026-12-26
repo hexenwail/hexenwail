@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Hexen II listen and dedicated host clocks and server frames (#294).
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2001 contributors of the Anvil of Thyrion project
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
+// Copyright (C) 2026 Hexenwail contributors.
+//
+// THE FLOATS: the render and physics clocks are double. Raven's alternate
+// loop saves the outer step and rounds *each* subtraction to float, but
+// compares and subtracts in double. QC sees the last substep even at send.
+// Do not replace repeated subtraction in either loop with a quotient: the
+// residue decides which side of a tick boundary the next frame lands on.
+//
+// The engine can longjmp on a disconnect or Host_Error. Yield each operation
+// to C instead of keeping a Rust frame on the stack across any engine call.
+// C also supplies the live server fields after every operation: commands can
+// pause, unpause or disconnect in the very step in which they are processed.
+
+use core::ffi::c_int;
+
+const MAX_STEP: f64 = 0.1;
+const MAX_SUBSTEPS: c_int = 10;
+
+/// A null last-render clock selects h2ded, paced separately by sys_ticrate.
+/// Rejected listen frames still advance realtime but not either other clock.
+#[no_mangle]
+pub unsafe extern "C" fn Host_FilterTime(
+    realtime: *mut f64,
+    last_render: *mut f64,
+    frame: *mut f64,
+    delta: f32,
+    fixed: f32,
+    scale: f32,
+    maxfps: f32,
+    timedemo: c_int,
+    vsync: c_int,
+) -> c_int {
+    *realtime += f64::from(delta);
+    let elapsed = if last_render.is_null() {
+        f64::from(delta).clamp(0.001, 0.05)
+    } else {
+        let elapsed = *realtime - *last_render;
+        if elapsed < 0.001
+            || (timedemo == 0 && maxfps > 0.0 && vsync != 0 && elapsed < 1.0 / f64::from(maxfps))
+        {
+            return 0;
+        }
+        *last_render = *realtime;
+        if elapsed > MAX_STEP { MAX_STEP } else { elapsed }
+    };
+    *frame = if fixed > 0.0 { f64::from(fixed) } else { elapsed };
+    // Scale after the clamp, including when host_framerate pins the step.
+    if scale > 0.0 {
+        *frame *= f64::from(scale);
+    }
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn Host_PhysInterval(physfps: f32) -> f64 {
+    1.0 / f64::from(physfps).clamp(10.0, 250.0)
+}
+
+#[repr(C)]
+pub struct Plan {
+    ticks: c_int,
+    step: f64,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Host_PlanTicks(
+    accum: *mut f64,
+    frametime: f64,
+    interval: f64,
+    fixed: c_int,
+    remainder: *mut f64,
+) -> Plan {
+    if fixed != 0 {
+        // Advance by exactly host_framerate (#139), without consuming the
+        // previous accumulator. Cap before adding one so even a saturated
+        // float-to-int conversion cannot overflow the substep budget.
+        let mut ticks = ((frametime / MAX_STEP) as c_int).clamp(1, MAX_SUBSTEPS);
+        if ticks < MAX_SUBSTEPS && f64::from(ticks) * MAX_STEP < frametime {
+            ticks += 1;
+        }
+        *remainder = 0.0;
+        return Plan { ticks, step: frametime / f64::from(ticks) };
+    }
+
+    *accum += frametime;
+    if *accum > MAX_STEP + interval {
+        *accum = MAX_STEP + interval;
+    }
+    let mut ticks = 0;
+    while *accum >= interval {
+        *accum -= interval;
+        ticks += 1;
+    }
+    *remainder = *accum; // HexenWorld predicts this far past the last command.
+    Plan { ticks, step: interval }
+}
+
+// Shared only with hexen2/host_serverframe.h. No engine struct crosses the ABI.
+#[repr(i32)]
+#[derive(Clone, Copy)]
+pub enum Action {
+    Begin,
+    LocalCommand,
+    RemoteCommand,
+    FrameTime,
+    Clear,
+    Accept,
+    SubstepTime,
+    Clients,
+    KeyDest,
+    Gates,
+    Physics,
+    Fixtures,
+    Trace,
+    Stats,
+    Send,
+    Autosave,
+    Done,
+    Cancelled,
+}
+
+#[repr(C)]
+pub struct Schedule {
+    plan: Plan,
+    render: f64,
+    saved: f32,
+    remaining: f32,
+    dedicated: c_int,
+    split: c_int,
+    action: Action,
+}
+
+impl Schedule {
+    fn substep(&mut self, frame: &mut f64) -> Action {
+        if self.split != 0 {
+            let left = f64::from(self.remaining);
+            if left > 1.0 / 72.0 {
+                *frame = if left > 0.05 { 0.05 } else { left };
+                self.remaining = (left - *frame) as f32;
+                return Action::SubstepTime;
+            }
+            *frame = f64::from(self.saved);
+        }
+        Action::Stats
+    }
+
+    fn next(&mut self, frame: &mut f64, active: bool, paused: bool, clients: c_int, result: bool) -> Action {
+        use Action::*;
+        match self.action {
+            Begin if self.dedicated != 0 => if active { FrameTime } else { Done },
+            Begin => {
+                if self.plan.ticks == 0 {
+                    *frame = self.render;
+                    return Done;
+                }
+                self.plan.ticks -= 1;
+                *frame = self.plan.step;
+                if active { LocalCommand } else { RemoteCommand }
+            }
+            LocalCommand => if active { FrameTime } else { RemoteCommand },
+            FrameTime => Clear,
+            Clear => Accept,
+            Accept if self.split != 0 => {
+                self.saved = *frame as f32;
+                self.remaining = self.saved;
+                self.substep(frame)
+            }
+            Accept | SubstepTime => Clients,
+            Clients | Physics if result => {
+                // Restore the substep clock before C delivers the diagnostic.
+                // As in Host_Propagate, the render restore is skipped on abort.
+                if self.split != 0 {
+                    *frame = f64::from(self.saved);
+                }
+                Cancelled
+            }
+            Clients if paused => self.substep(frame),
+            Clients if self.dedicated != 0 => Physics,
+            Clients if clients <= 1 => KeyDest,
+            Clients => Gates,
+            KeyDest if !result => self.substep(frame),
+            KeyDest => Gates,
+            Gates => Physics,
+            Physics if self.dedicated != 0 => Stats,
+            Physics => Fixtures,
+            Fixtures => Trace,
+            Trace => self.substep(frame),
+            Stats => Send,
+            Send if self.dedicated != 0 => Done,
+            Send => Autosave,
+            Autosave if !active => RemoteCommand,
+            Autosave | RemoteCommand => Begin,
+            Done | Cancelled => self.action,
+        }
+    }
+}
+
+/// Resume after one C operation. Only Clients/Physics (cancelled) and
+/// KeyDest (in game) return a result. Begin is internal between listen ticks.
+#[no_mangle]
+pub unsafe extern "C" fn Host_NextTick(
+    schedule: *mut Schedule,
+    frame: *mut f64,
+    active: c_int,
+    paused: c_int,
+    clients: c_int,
+    result: c_int,
+) -> Action {
+    let state = &mut *schedule;
+    loop {
+        state.action = state.next(&mut *frame, active != 0, paused != 0, clients, result != 0);
+        if !matches!(state.action, Action::Begin) {
+            return state.action;
+        }
+    }
+}

@@ -4,9 +4,8 @@
 // engine/hexenworld/server/sv_phys.c: SV_Physics_None, SV_Physics_Noclip,
 // SV_CheckWaterTransition, SV_Physics_Toss, SV_Physics_Step and SV_Physics,
 // and HexenWorld's SV_ProgStartFrame, SV_RunEntity and SV_RunNewmis.  The
-// fourth and last sv_phys.c slice of #455; after it sv_phys.c holds the
-// physics cvars and HexenWorld's SV_SetMoveVars, which copies them into
-// movevars.
+// fourth and last sv_phys.c slice of #455. Only the cvars remain there;
+// pmove.rs snapshots their values for HexenWorld.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.

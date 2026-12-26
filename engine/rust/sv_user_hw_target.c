@@ -14,13 +14,15 @@ const struct {
 	size_t health, angles, velocity, origin, mins, hasted, movetype, hull;
 	size_t teleport_time, gravity, waterlevel, watertype, flags, groundentity, touch;
 	int class_dwarf, fl2_crouched, hull_crouch, fl_onground;
+	int solid_bbox, solid_slidebox;
 	double frame_time;
 } SvUserHw_TargetFacts = {
 	CL(spectator), CL(lastcmd), CL(oldbuttons), CL(waterjumptime), CL(maxspeed),
 	V(fixangle), V(v_angle), V(button0), V(button2), V(playerclass), V(flags2), V(impulse),
 	V(health), V(angles), V(velocity), V(origin), V(mins), V(hasted), V(movetype), V(hull),
 	V(teleport_time), V(gravity), V(waterlevel), V(watertype), V(flags), V(groundentity), V(touch),
-	CLASS_DWARF, FL2_CROUCHED, HULL_CROUCH, FL_ONGROUND, HX_FRAME_TIME
+	CLASS_DWARF, FL2_CROUCHED, HULL_CROUCH, FL_ONGROUND,
+	SOLID_BBOX, SOLID_SLIDEBOX, HX_FRAME_TIME
 };
 
 _Static_assert (MAX_EDICTS == 768, "update sv_user_hw.rs touch array");

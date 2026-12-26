@@ -1110,7 +1110,7 @@ if(EMSCRIPTEN OR UNIX)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES net_bsd_h2 net_udp_h2)
 endif()
 if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES huffman net_udp_hw net_chan pmove)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES huffman net_udp_hw net_chan cl_hw_movevars)
 endif()
 set(RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_COMMON_FEATURES})
 if(UNIX)
@@ -1134,7 +1134,7 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_spawn)
 # since slice I2.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_init)
 # Both H2 targets run client think and the network stack, including on Winsock.
-list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_lifecycle_h2 sv_user_h2 sv_input_h2)
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_lifecycle_h2 sv_user_h2 sv_input_h2 host_tick)
 # Hexen II's server side of the client effects, engine/hexen2/sv_effect.c
 # (#1152): SV_ParseEffect, SV_UpdateEffects, SV_SaveEffects,
 # SV_LoadLightstyles and SV_LoadEffects.  engine/rust/sv_effect_h2_target.c
@@ -1285,8 +1285,7 @@ file(GLOB RUST_ENGINE_RS_SOURCES CONFIGURE_DEPENDS
 # parallel build cannot overwrite another variant's libengine_rs.a (nor race
 # Cargo's fingerprint/lock). Native and cross builds still use the C target's
 # triple. No --all-features: target-only symbols must stay out of other bins.
-function(engine_rs_attach tgt variant)
-    target_compile_definitions(${tgt} PRIVATE PR_EXEC_LIVE)
+function(engine_rs_archive variant)
     set(_rust_target_dir ${CMAKE_BINARY_DIR}/rust/target-${variant})
     set(_rust_lib ${CMAKE_BINARY_DIR}/rust/${variant}/${_rust_lib_name})
     if(RUST_ENGINE_TARGET)
@@ -1315,6 +1314,13 @@ function(engine_rs_attach tgt variant)
         COMMENT "Building Rust engine archive (${variant}: ${_rust_features})"
         VERBATIM)
     add_custom_target(engine_rs_${variant} DEPENDS ${_rust_lib})
+    set(_rust_lib ${_rust_lib} PARENT_SCOPE)
+    set(_rust_features ${_rust_features} PARENT_SCOPE)
+endfunction()
+
+function(engine_rs_attach tgt variant)
+    engine_rs_archive(${variant} ${ARGN})
+    target_compile_definitions(${tgt} PRIVATE PR_EXEC_LIVE)
     add_dependencies(${tgt} engine_rs_${variant})
     target_link_libraries(${tgt} PRIVATE ${_rust_lib})
     file(WRITE ${CMAKE_BINARY_DIR}/rust/archive-${tgt}.txt
@@ -1576,14 +1582,19 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME quake_stats COMMAND quake_stats_test)
     add_executable(host_tick_test tests/host_tick_test.c)
+    engine_rs_archive(clock_tests host_tick)
+    add_dependencies(host_tick_test engine_rs_clock_tests)
+    target_link_libraries(host_tick_test PRIVATE ${_rust_lib})
     add_test(NAME host_tick COMMAND host_tick_test)
     foreach(mode listen dedicated substeps)
         add_executable(host_serverframe_${mode}_test tests/host_serverframe_test.c)
+        add_dependencies(host_serverframe_${mode}_test engine_rs_clock_tests)
+        target_link_libraries(host_serverframe_${mode}_test PRIVATE ${_rust_lib})
         add_test(NAME host_serverframe_${mode} COMMAND host_serverframe_${mode}_test)
     endforeach()
     target_compile_definitions(host_serverframe_dedicated_test PRIVATE SERVERONLY)
     target_compile_definitions(host_serverframe_substeps_test PRIVATE FPS_20)
-    # Group animation cycling (#1137): header-only, like host_tick.
+    # Group animation cycling (#1137): header-only.
     add_executable(anim_cycle_test tests/anim_cycle_test.c)
     if(NOT MSVC)
         target_link_libraries(anim_cycle_test PRIVATE m)
@@ -1596,7 +1607,7 @@ if(BUILD_TESTING)
     add_executable(game_rules_test tests/game_rules_test.c hexen2/game_rules.c)
     target_compile_definitions(game_rules_test PRIVATE WEBSOFT WEBQUAKE NO_SPLASHES)
     add_test(NAME game_rules COMMAND game_rules_test)
-    # cl_muzzle's arithmetic and rules (#567): header-only, like host_tick.
+    # cl_muzzle's arithmetic and rules (#567): header-only.
     add_executable(cl_muzzle_test tests/cl_muzzle_test.c)
     target_include_directories(cl_muzzle_test PRIVATE hexen2)
     if(NOT MSVC)
@@ -1935,9 +1946,8 @@ else()
         ${HW_TOP}/server/sv_send.c
         ${RUST_ENGINE_RS_DIR}/sv_multicast_hw_target.c
         ${RUST_ENGINE_RS_DIR}/sv_send_hw_target.c
-        # sv_player, the four cvars and the pmove area walk: the client
-        # commands and message execution are engine/rust/src/sv_ucmd_hw.rs
-        # (#1151), the command replay engine/rust/src/sv_user_hw.rs
+        # sv_player and four cvars. sv_ucmd_hw.rs executes client commands;
+        # sv_user_hw.rs owns command replay and the pmove area walk.
         ${HW_TOP}/server/sv_user.c
         ${RUST_ENGINE_RS_DIR}/sv_ucmd_hw_target.c
     )

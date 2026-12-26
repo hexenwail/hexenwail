@@ -1,81 +1,110 @@
-/* H2 server operations for one host tick. Each host owns its clock. */
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Target adapter for rust/src/host_tick.rs. Host_Error and Host_EndGame
+ * can jump out of any engine operation; never call one from inside Rust. */
 #ifndef H2_HOST_SERVERFRAME_H
 #define H2_HOST_SERVERFRAME_H
 
-static int Host_ServerStep (void)
+#include "host_tick.h"
+
+enum {
+	TICK_BEGIN, TICK_LOCAL_COMMAND, TICK_REMOTE_COMMAND, TICK_FRAME_TIME,
+	TICK_CLEAR, TICK_ACCEPT, TICK_SUBSTEP_TIME, TICK_CLIENTS, TICK_KEY_DEST,
+	TICK_GATES, TICK_PHYSICS, TICK_FIXTURES, TICK_TRACE, TICK_STATS,
+	TICK_SEND, TICK_AUTOSAVE, TICK_DONE, TICK_CANCELLED
+};
+
+typedef struct
 {
-#ifdef VM_CALLBACKS
-	if (SV_TryRunClients ())
-		return 1;
-#else
-	SV_RunClients ();
-#endif
+	host_tick_plan_t plan;
+	double render;
+	float saved, remaining;
+	int dedicated, split, action;
+} host_schedule_t;
 
-	/* Client commands can change the pause state in this very step. */
-	if (sv.paused)
-		return 0;
-#ifndef SERVERONLY
-	if (svs.maxclients <= 1 && Key_GetDest() != key_game)
-		return 0;
-	SV_QuakeTeleportGates ();
-#endif
-#ifdef VM_CALLBACKS
-	if (Phys_TryPhysics ())
-		return 1;
-#else
-	SV_Physics ();
-#endif
-#ifndef SERVERONLY
-	SV_QuakeFixturesFrame ();
-	SV_EntTrace ();
-#endif
-	return 0;
-}
+int Host_NextTick (host_schedule_t *schedule, double *frame,
+		   int active, int paused, int clients, int result);
 
-#ifdef VM_CALLBACKS
-static int Host_TryServerFrame (void)
+#ifdef SERVERONLY
+static int Host_DriveTicks (void)
 #else
-static void Host_ServerFrame (void)
+static int Host_DriveTicks (host_tick_plan_t plan)
 #endif
 {
-	int cancelled = 0;
-	*sv_globals.frametime = host_frametime;
-	SV_ClearDatagram ();
-	SV_CheckForNewClients ();
-
-#if defined(FPS_20) && !defined(SERVERONLY)
-	/* Raven's alternate listen path splits only commands and simulation.
-	 * Keep the float remainder and leave QC on the last substep at send. */
+	host_schedule_t schedule = {0};
+	int result = 0;
+#ifdef SERVERONLY
+	schedule.dedicated = 1;
+#else
+	schedule.plan = plan;
+	schedule.render = host_frametime;
+#ifdef FPS_20
+	schedule.split = 1;
+#endif
+#endif
+	for (;;)
 	{
-		float saved = host_frametime;
-		float remaining = saved;
-
-		while (remaining > 1.0 / 72.0)
+		int op = Host_NextTick (&schedule, &host_frametime,
+					sv.active, sv.paused, svs.maxclients, result);
+		result = 0;
+		switch (op)
 		{
-			host_frametime = remaining > 0.05 ? 0.05 : remaining;
-			remaining -= host_frametime;
+		case TICK_FRAME_TIME:
+		case TICK_SUBSTEP_TIME:
 			*sv_globals.frametime = host_frametime;
-			cancelled = Host_ServerStep ();
-			if (cancelled)
-				break;
-		}
-		host_frametime = saved;
-	}
-#else
-	cancelled = Host_ServerStep ();
-#endif
-
-	if (!cancelled)
-	{
-		SV_UpdateQuakeStats ();
-		SV_SendClientMessagesQuake ();
-#ifndef SERVERONLY
-		Host_CheckAutosave ();
-#endif
-	}
+			break;
+		case TICK_CLEAR:
+			SV_ClearDatagram ();
+			break;
+		case TICK_ACCEPT:
+			SV_CheckForNewClients ();
+			break;
+		case TICK_CLIENTS:
 #ifdef VM_CALLBACKS
-	return cancelled;
+			result = SV_TryRunClients ();
+#else
+			SV_RunClients ();
 #endif
+			break;
+		case TICK_PHYSICS:
+#ifdef VM_CALLBACKS
+			result = Phys_TryPhysics ();
+#else
+			SV_Physics ();
+#endif
+			break;
+		case TICK_STATS:
+			SV_UpdateQuakeStats ();
+			break;
+		case TICK_SEND:
+			SV_SendClientMessagesQuake ();
+			break;
+#ifndef SERVERONLY
+		case TICK_LOCAL_COMMAND:
+		case TICK_REMOTE_COMMAND:
+			CL_SendCmd ();
+			break;
+		case TICK_KEY_DEST:
+			result = Key_GetDest () == key_game;
+			break;
+		case TICK_GATES:
+			SV_QuakeTeleportGates ();
+			break;
+		case TICK_FIXTURES:
+			SV_QuakeFixturesFrame ();
+			break;
+		case TICK_TRACE:
+			SV_EntTrace ();
+			break;
+		case TICK_AUTOSAVE:
+			Host_CheckAutosave ();
+			break;
+#endif
+		case TICK_DONE:
+			return 0;
+		case TICK_CANCELLED:
+			return 1;
+		}
+	}
 }
 
 #endif /* H2_HOST_SERVERFRAME_H */
