@@ -1,0 +1,3369 @@
+print 0 save <savename> : save a game
+print 0 load <savename> : load a game
+print 0 deletesave <savename> : delete a saved game
+print 0 Invalid save name.
+print 0 Invalid save name.
+print 0 Not playing a local game.
+print 0 LoadGamestate: server not active
+print 0 Can't savegame with a dead player
+print 0 Can't save in intermission.
+print 0 Invalid save name.
+print 0 Invalid save name.
+print 0 Save: waiting for previous save to finish...
+wait
+open data/keep.gip w
+mkdir data/quiet
+unlink data/clients.gip
+copy data *.gip data/quiet
+open data/quiet/info.dat w
+print 0 Save: waiting for previous save to finish...
+wait
+open data/keep.gip w
+mkdir data/copy
+unlink data/clients.gip
+copy data *.gip data/copy
+print 0 Warning: save copy failed.
+print 0 Save: waiting for previous save to finish...
+wait
+open data/keep.gip w
+mkdir data/open
+unlink data/clients.gip
+copy data *.gip data/open
+open data/open/info.dat w
+print 0 Warning: could not write info.dat.
+print 0 Save: waiting for previous save to finish...
+wait
+open data/keep.gip w
+mkdir data/full
+unlink data/clients.gip
+copy data *.gip data/full
+open data/full/info.dat w
+print 0 Warning: save write error.
+print 0 Save: waiting for previous save to finish...
+wait
+open data/keep.gip w
+print 0 Host_SaveGameToName: save directory name too long
+print 0 Save: waiting for previous save to finish...
+wait
+open data/keep.gip w
+mkdir data/no_parent/child
+print 0 Unable to create save directory
+print 0 Loading game from data/absent.gip...
+open data/absent.gip r
+open data/absent.gip r
+open data/clients.gip w
+print 0 Save: waiting for previous save to finish...
+wait
+open data/keep.gip w
+mkdir data/slot
+unlink data/clients.gip
+print 0 Saving game to data/slot...
+copy data *.gip data/slot
+open data/slot/info.dat w
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 0 WARNING: 2 saved fields could not be restored.
+This save was written by different gamecode; some entity state is lost.
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+state 1 paused=1 load=1 time=0x1p+9 skill=2 max=3 flags=0x0p+0 masks=2147483649,4294967295 selected=7 class=0x1.8p+1 page=93,37 edicts=6 cursor=3
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=slot demonum=-1
+copy data/slot *.gip data/old
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/old...
+open data/old/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set coop 0x1p+1
+set randomclass 0x1.8p+1
+set _cl_playerclass 0x1p+2
+copy data/old *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=42,2147483648 artifact=11 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 0 WARNING: 1 saved field could not be restored.
+This save was written by different gamecode; some entity state is lost.
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+state 1 paused=1 load=1 time=0x1p+9 skill=2 max=3 flags=0x0p+0 masks=42,2147483648 selected=11 class=0x1.8p+1 page=93,37 edicts=6 cursor=3
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/old...
+open data/old/info.dat r
+set skill 0x1p+0
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+copy data/old *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=42,2147483648 artifact=11 skill=1
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 0 WARNING: 1 saved field could not be restored.
+This save was written by different gamecode; some entity state is lost.
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x0p+0 masks=42,2147483648 selected=11 class=0x1.8p+1 page=93,37 edicts=6 cursor=3
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/old...
+open data/old/info.dat r
+set skill 0x1p+0
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x1p+0
+set coop 0x1p+1
+set teamplay 0x1.8p+1
+set randomclass 0x1p+2
+set _cl_playerclass 0x1.4p+2
+select 999
+copy data/old *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=6,7 artifact=11 skill=1
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 0 WARNING: 1 saved field could not be restored.
+This save was written by different gamecode; some entity state is lost.
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x0p+0 masks=6,7 selected=11 class=0x1.8p+1 page=93,37 edicts=6 cursor=3
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/old...
+open data/old/info.dat r
+set skill 0x1p+0
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x1p+0
+set coop 0x1p+1
+set teamplay 0x1.8p+1
+set randomclass 0x1p+2
+set _cl_playerclass 0x1.4p+2
+select 999
+copy data/old *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=6,7 artifact=11 skill=1
+print 0 Couldn't load map
+plaque
+key 1
+open data/clients.gip w
+print 0 Loading game from data/keep.gip...
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep gate max=3 masks=6,7 artifact=11 skill=1
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string [gate]
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x0p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x0p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x0p+0 count=6
+token -1 []
+open data/clients.gip r
+reset dropped
+token 1 [{]
+edict 1 [
+"class" "0.000000"
+}]
+link 1 restored=0x1p+0 count=6
+token 1 [{]
+edict 3 [
+"class" "0.000000"
+}]
+link 3 restored=0x1p+0 count=6
+token -1 []
+string []
+ClientReEnter client=0 time=0x1p+9 diff=0x1.f3ep+8 team=0x1.4p+2 parm=0x1.555556p-1 self=1032
+string []
+ClientReEnter client=2 time=0x1p+9 diff=0x1.f3ep+8 team=0x1.cp+2 parm=0x1.555556p+1 self=3096
+open data/clients.gip w
+print 2 *** Auto-corrected model indexes!
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=3
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x0p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x0p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep here max=3 masks=6,7 artifact=11 skill=1
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string [here]
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+open data/clients.gip r
+reset dropped
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=6
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+link 3 restored=0x1p+0 count=6
+token -1 []
+string []
+ClientReEnter client=0 time=0x1p+9 diff=0x0p+0 team=0x1.4p+2 parm=0x1.555556p-1 self=1032
+string []
+ClientReEnter client=2 time=0x1p+9 diff=0x0p+0 team=0x1.cp+2 parm=0x1.555556p+1 self=3096
+open data/clients.gip w
+print 2 *** Auto-corrected model indexes!
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=3
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+inventory pages 0 1 next 95
+open data/clients.gip w
+open data/clients.gip r
+reset dropped
+token 1 [{]
+edict 2 [
+}]
+token -1 []
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+failure 0
+disconnect
+wait
+unlink data/clients.gip
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/missing...
+open data/missing/info.dat r
+fatal Host_Loadgame_f: ERROR: couldn't open savefile
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 0
+failure 1
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/old...
+open data/old/info.dat r
+fatal Savegame is version 4, not 5
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 1
+failure 2
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/old...
+open data/old/info.dat r
+fatal Host_Loadgame_f: ERROR: truncated savefile
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 2
+failure 3
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/old...
+open data/old/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+fatal Host_Loadgame_f: ERROR: truncated savefile
+state 1 paused=1 load=1 time=0x1p+9 skill=2 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 3
+failure 4
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/old...
+open data/old/info.dat r
+set skill 0x1.8p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+copy data/old *.gip data
+fatal Host_Loadgame_f: The game could not be loaded properly!
+state 1 paused=1 load=1 time=0x1p+9 skill=3 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 4
+failure 5
+open data/missing.gip r
+fatal LoadGamestate: ERROR: couldn't open savefile
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 5
+failure 6
+open data/bad.gip r
+fatal Savegame is version -1, not 5
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/bad.gip
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 6
+failure 7
+open data/bad.gip r
+fatal LoadGamestate: ERROR: truncated savefile
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/bad.gip
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 7
+failure 8
+open data/clients.gip r
+reset dropped
+token 6 [wrong}]
+fatal LoadGamestate: First token isn't a brace
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/clients.gip
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 8
+failure 9
+open data/clients.gip r
+reset dropped
+fatal LoadGamestate: Loadgame buffer overflow
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/clients.gip
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 9
+failure 10
+open data/keep.gip w
+print 0 SaveGamestate: Unable to open data/keep.gip for writing!
+fatal SaveGamestate: The level could not be saved properly!
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 10
+failure 11
+open data/clients.gip w
+fatal SaveGamestate: The level could not be saved properly!
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 11
+failure 12
+open data/clients.gip r
+fatal SV_LoadInventory: bad numpages
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=2
+1: 0 0x1p+0 0x1.8p+1 0x1.2p+3
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/clients.gip
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 12
+failure 13
+open data/bad.gip r
+set skill 0x1p+1
+spawn keep - max=3 masks=6,7 artifact=11 skill=1
+fatal Incompatible version-5 save: 64 light styles, expected 256 (jsHexen2 layout)
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=0,0 edicts=2 cursor=2
+1: 0 0x0p+0 0x0p+0 0x0p+0
+2: 0 0x0p+0 0x0p+0 0x0p+0
+3: 0 0x0p+0 0x0p+0 0x0p+0
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x0p+0 0x0p+0 0x0p+0
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/bad.gip
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 13
+failure 14
+open data/bad.gip r
+set skill 0x1p+1
+spawn keep - max=3 masks=6,7 artifact=11 skill=1
+fatal SV_LoadEffects: missing or invalid effect count
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=0,0 edicts=2 cursor=2
+1: 0 0x0p+0 0x0p+0 0x0p+0
+2: 0 0x0p+0 0x0p+0 0x0p+0
+3: 0 0x0p+0 0x0p+0 0x0p+0
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x0p+0 0x0p+0 0x0p+0
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/bad.gip
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 14
+failure 15
+open data/bad.gip r
+set skill 0x1p+1
+spawn keep - max=3 masks=6,7 artifact=11 skill=1
+fatal SV_LoadEffects: bad index
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=0,0 edicts=2 cursor=2
+1: 0 0x0p+0 0x0p+0 0x0p+0
+2: 0 0x0p+0 0x0p+0 0x0p+0
+3: 0 0x0p+0 0x0p+0 0x0p+0
+4: 0 0x0p+0 0x0p+0 0x0p+0
+5: 0 0x0p+0 0x0p+0 0x0p+0
+lastsave=old demonum=-1
+disconnect
+wait
+unlink data/bad.gip
+unlink data/keep.gip
+key 0
+print 0 Loading game from data/slot...
+open data/slot/info.dat r
+set skill 0x1p+1
+reset deathmatch 0
+reset coop 0
+reset teamplay 0
+reset randomclass 0
+set deathmatch 0x0p+0
+set coop 0x1p+0
+set randomclass 0x1p+1
+set _cl_playerclass 0x1p+2
+select 7
+copy data/slot *.gip data
+open data/keep.gip r
+set skill 0x1.8p+1
+spawn keep - max=3 masks=2147483649,4294967295 artifact=7 skill=2
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 1 [
+"class" "3.000000"
+}]
+link 1 restored=0x1p+0 count=2
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (4)
+link 5 restored=0x1p+0 count=6
+token -1 []
+print 2 *** Auto-corrected model indexes!
+set _cl_playerclass 0x1.8p+1
+connect local
+reconnect
+recovered 15
+unlink data/old/keep.gip
+unlink data/old/info.dat
+rmdir data/old
+open data/effects.gip w
+open data/effects.gip r
+set skill 0x1.8p+1
+spawn effects - max=3 masks=6,7 artifact=11 skill=1
+reset dropped
+token 1 [{]
+globals [
+"time" "99"
+}]
+string []
+token 1 [{]
+edict 2 [
+}]
+token 1 [{]
+edict 3 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 3 >= sv.num_edicts (2)
+link 3 restored=0x1p+0 count=4
+token 1 [{]
+edict 4 [
+"class" "0.000000"
+}]
+print 2 LoadGamestate: entnum 4 >= sv.num_edicts (4)
+link 4 restored=0x1p+0 count=5
+token 1 [{]
+edict 5 [
+"class" "5.000000"
+}]
+print 2 LoadGamestate: entnum 5 >= sv.num_edicts (5)
+link 5 restored=0x1p+0 count=6
+token -1 []
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=0
+1: 0 0x0p+0 0x0p+0 0x0p+0
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+4: 0 0x1p+0 0x0p+0 0x1.2p+3
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+open data/clients.gip r
+reset dropped
+token 7 [{]
+globals [
+}]
+string []
+token 12 [{]
+edict 3 [ "class" "8" }]
+link 3 restored=0x1p+0 count=6
+token 2 []
+state 1 paused=1 load=1 time=0x1p+9 skill=1 max=3 flags=0x1.1p+4 masks=6,7 selected=11 class=0x1.8p+1 page=94,0 edicts=6 cursor=0
+1: 0 0x0p+0 0x0p+0 0x0p+0
+2: 1 0x1p+0 0x0p+0 0x0p+0
+3: 0 0x1p+0 0x1p+3 0x1.2p+3
+4: 0 0x1p+0 0x0p+0 0x1.2p+3
+5: 0 0x1p+0 0x1.4p+2 0x1.2p+3
+lastsave=old demonum=-1
+dir data
+file data/clients.gip 80
+5
+Pages: 0
+-1
+// vm
+{
+}
+0x3
+/* vm */ "{" "class" "8" }
+1
+"" }
+3
+{ "class" "99" }
+dir data/copy
+file data/effects.gip 872
+5
+North_Gate_of_the_Va_2026-05-03_14:09__
+3.000000
+effects
+512.000000
+bob
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+abc
+Effects: 2
+Effect: 3 39 0.000000: 0.000000 0.000000 0.000000 0.000000 5.250000 0.000000 0.000000
+Effect: 7 39 0.000000: 0.000000 0.000000 -23.000000
+Pages: 2
+Page: 94 -1 0
+Page: 95 -1 2
+-1
+{
+"time" "99"
+}
+2
+{
+}
+3
+{
+"class" "5.000000"
+}
+4
+{
+"class" "0.000000"
+}
+5
+{
+"class" "5.000000"
+}
+
+dir data/full
+file data/full/keep.gip 723
+5
+North_Gate_of_the_Va_2026-05-03_14:09__
+3.000000
+keep
+512.000029
+bob
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+abc
+Effects: 0
+Pages: 1
+Page: 93 -1 0 12 37
+-1
+{
+"time" "99"
+}
+1
+{
+"class" "3.000000"
+}
+2
+{
+}
+3
+{
+"class" "5.000000"
+}
+5
+{
+"class" "5.000000"
+}
+
+file data/keep.gip 723
+5
+North_Gate_of_the_Va_2026-05-03_14:09__
+3.000000
+keep
+512.000029
+bob
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+abc
+Effects: 0
+Pages: 1
+Page: 93 -1 0 12 37
+-1
+{
+"time" "99"
+}
+1
+{
+"class" "3.000000"
+}
+2
+{
+}
+3
+{
+"class" "5.000000"
+}
+5
+{
+"class" "5.000000"
+}
+
+dir data/open
+file data/open/keep.gip 723
+5
+North_Gate_of_the_Va_2026-05-03_14:09__
+3.000000
+keep
+512.000029
+bob
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+abc
+Effects: 0
+Pages: 1
+Page: 93 -1 0 12 37
+-1
+{
+"time" "99"
+}
+1
+{
+"class" "3.000000"
+}
+2
+{
+}
+3
+{
+"class" "5.000000"
+}
+5
+{
+"class" "5.000000"
+}
+
+dir data/quiet
+file data/quiet/info.dat 283
+5
+North_Gate_of_the_Va_2026-05-03_14:09__
+-0.583333
+-0.500000
+-0.416667
+-0.333333
+-0.250000
+-0.166667
+-0.083333
+0.000000
+0.083333
+0.166667
+0.250000
+0.333333
+0.416667
+0.500000
+0.583333
+0.666667
+2
+keep
+512.000000
+3
+0.000000
+1.000000
+-1.000000
+2.000000
+4.000000
+2147483649
+4294967295
+7
+
+file data/quiet/keep.gip 723
+5
+North_Gate_of_the_Va_2026-05-03_14:09__
+3.000000
+keep
+512.000029
+bob
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+abc
+Effects: 0
+Pages: 1
+Page: 93 -1 0 12 37
+-1
+{
+"time" "99"
+}
+1
+{
+"class" "3.000000"
+}
+2
+{
+}
+3
+{
+"class" "5.000000"
+}
+5
+{
+"class" "5.000000"
+}
+
+dir data/slot
+file data/slot/info.dat 283
+5
+North_Gate_of_the_Va_2026-05-03_14:09__
+-0.583333
+-0.500000
+-0.416667
+-0.333333
+-0.250000
+-0.166667
+-0.083333
+0.000000
+0.083333
+0.166667
+0.250000
+0.333333
+0.416667
+0.500000
+0.583333
+0.666667
+2
+keep
+512.000000
+3
+0.000000
+1.000000
+-1.000000
+2.000000
+4.000000
+2147483649
+4294967295
+7
+
+file data/slot/keep.gip 723
+5
+North_Gate_of_the_Va_2026-05-03_14:09__
+3.000000
+keep
+512.000029
+bob
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+m
+abc
+Effects: 0
+Pages: 1
+Page: 93 -1 0 12 37
+-1
+{
+"time" "99"
+}
+1
+{
+"class" "3.000000"
+}
+2
+{
+}
+3
+{
+"class" "5.000000"
+}
+5
+{
+"class" "5.000000"
+}
+
+file hub-clients 81
+5
+Pages: 1
+Page: 93 -1 0 12 37
+1
+{
+"class" "3.000000"
+}
+3
+{
+"class" "5.000000"
+}
+
+file override-clients 45
+5
+Pages: 2
+Page: 94 -1 0
+Page: 95 -1 2
+2
+{
+}
+
