@@ -4,13 +4,8 @@
 #   cmake -S . -B build                    # engine only (what it has always been)
 #   cmake -S . -B build -DBUILD_UTILS=ON   # engine + utils/ + hw_utils/
 #
-# This file deliberately sets no compile options, no definitions and no include
-# directories.  Anything set here would be inherited by every subdirectory, and
-# the two trees are not flag-compatible: utils/common/mathlib.h and
-# engine/h2shared/mathlib.h share a filename, so a leaked -I from either side
-# would silently shadow the other's header.  The engine also compiles with
-# -ffast-math throughout, which the utils Makefiles deliberately withhold from
-# the bytecode compilers (hcc, dhcc).  Each subdirectory owns its flags outright.
+# Keep engine flags out of the Rust tools, especially floating-point
+# optimizations that would change the compiler and map outputs.
 #
 # engine/CMakeLists.txt remains a valid standalone root, and `cmake -S engine`
 # is still exactly what the flake's client, h2ded and win64 outputs configure --

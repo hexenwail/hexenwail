@@ -54,13 +54,13 @@ offset, as Raven's compiler gave it. Content tests see no difference; a raw
 similar keys. The 2026-12-13 `gamecode/README` entry lists every reachable
 case.
 
-Our `hcc` and `dhcc` still ship in `.#utils` beside `jshexen2-hcc`, frozen
-except for crash fixes, for mods that need what upstream lacks (version 7
+The standalone Rust `hcc` and `dhcc` ship in `.#utils` beside `jshexen2-hcc`.
+Their language and bytecode remain frozen for mods that need what upstream lacks (version 7
 progs, `dhcc`, `-os`, `-dumpaliases`, and the language additions listed in
 `utils/hcc/README`, such as field-typed locals and `#1` builtins).
 `jshexen2-hcc` is the recommended compiler: it builds what we ship, so a mod
 built with it gets the code generation our images have. New compiler findings
-are reported upstream (#792) rather than ported into `utils/hcc`. HexenWorld
+are reported upstream (#792) rather than added to `hcc`. HexenWorld
 and Siege are built by `hcc-hw`, our hcc as of the #706 audit (#768).
 
 All four HexenC trees are compiled, not just Hexen II's. A gamecode fix lands
@@ -606,8 +606,8 @@ through 1.11 share one, as do 1.12 and 1.12a), and the first cut, which read
 the release off it, called the CD's portals "1.12a". GitHub #160.
 Ours is matched on `HexenwailGamecode_YYYYMMDD`, a marker function every tree
 carries via `gamecode/hc/<tree>/ident.hc` — a *function* because `-on` strips
-global names (our `hcc.c :: WriteData()`, and jsHexen2-hcc's "locals and
-unsaved globals get no names") in exactly the trees that need it, while function names always survive. That is also why the date rides in the
+global names (locals and unsaved globals get no names) in exactly the trees
+that need it, while function names always survive. That is also why the date rides in the
 name: the one form that could hold a value is the one that loses its name. It
 perturbs neither the entity field table nor the progdefs CRC; see that file for
 why. Older builds of ours, which predate the marker, still identify through a

@@ -10,7 +10,7 @@ The tools, as they were released, lacked proper documentation.
 I extracted most of the information below from quake utilities
 packages.
 
-Build the standalone map, model and archive tools with Cargo in
+Build the map, model, archive and HexenC tools with Cargo in
 utils/rust (offline, standard library only), or use the existing
 CMake and per-tool Make targets. The latter copy the executables
 into their usual locations.
