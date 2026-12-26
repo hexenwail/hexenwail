@@ -100,7 +100,7 @@ const _: () = {
         == align_up(align_up(2 * PTR_SIZE + 12, PTR_ALIGN) + 3 * PTR_SIZE, PTR_ALIGN));
 };
 
-// The layout accessors let the C differential harness and engine/rust/tests/
+// The layout accessors let the fixture replay and engine/rust/tests/
 // abi_layout.c check these against the real cvar_t without restating Rust's
 // offsets in C.  They are compiled for the info_str build too, which is a
 // reader of cvar_t rather than a port of cvar.c.

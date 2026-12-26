@@ -4,12 +4,9 @@
 # check-rust-net-udp-hw.sh -- gate for the Rust port of HexenWorld's transport,
 # engine/hexenworld/shared/net_udp.c.
 #
-# The differential half links the renamed C original beside the Rust module and
-# drives both through one table of function pointers: the address conversions
-# and their printed forms, a real round trip over a loopback UDP socket with the
-# packet encoded and decoded through the Huffman codec at both ends, and the
-# failure paths.  Each case runs in a child process per implementation, because
-# the transport owns a process-wide socket and process-wide storage.
+# Seven process-isolated Rust scenarios compare against frozen address,
+# diagnostic and kernel loopback records. Regenerate separately with the C
+# transport; both binaries use the same message buffer and Huffman codec.
 #
 # The build half proves the two things that make this port unusual:
 #
@@ -48,11 +45,6 @@ hw_globals=(hw_net_local_adr hw_net_loopback_adr hw_net_from hw_net_message)
 plain_globals=(net_local_adr net_loopback_adr net_from net_message)
 accessors=(NetUDP_TargetMessageBuf NetUDP_TargetFrom NetUDP_TargetLocalAdr
 	NetUDP_TargetLoopbackAdr)
-# The harness links the sizebuf and the codec from the archive: they are the
-# Rust ports, and the C original calls the same functions, so they are the
-# substrate both arms share rather than a second implementation.
-HARNESS_FEATURES="net_udp_hw,sizebuf,huffman"
-
 for tool in cc cargo cmake nm; do
 	command -v "$tool" >/dev/null || {
 		echo "error: $tool not on PATH -- run this inside 'nix develop'" >&2
@@ -60,51 +52,14 @@ for tool in cc cargo cmake nm; do
 	}
 done
 
-echo "== 1. build the crate with the harness's substrate =="
-cargo build --release --offline \
-	--manifest-path "$crate/Cargo.toml" \
-	--features "$HARNESS_FEATURES"
+echo "== 1. release replay of the frozen C transport =="
+args=(--release --offline --manifest-path "$crate/net_udp_hw/Cargo.toml" --test replay)
+cargo test "${args[@]}" --no-run
+timeout -k 5 "${HARNESS_TIMEOUT:-60}" cargo test "${args[@]}" | tee "$work/replay.log"
+grep -q '^HW UDP: seven isolated scenarios,' "$work/replay.log"
 
-echo
-echo "== 2. differential harness: the C original and the Rust module =="
-diff_log="$work/diff.log"
-set +e
-RUST_LIB="$crate/target/release/libengine_rs.a" \
-	OUT="$work/diff" \
-	bash "$crate/net_udp_hw/tests/run_diff_harness.sh" >"$diff_log" 2>&1
-harness_status=$?
-set -e
-grep -E 'RESULT:|checked |differential harness' "$diff_log" || true
-if [ "$harness_status" -ne 0 ]; then
-	echo "FAIL: differential harness exited $harness_status" >&2
-	cat "$diff_log" >&2
-	exit 1
-fi
-grep -q '^RESULT: PASS$' "$diff_log" || {
-	echo "FAIL: harness did not print 'RESULT: PASS'" >&2
-	cat "$diff_log" >&2
-	exit 1
-}
-# Floors rather than pins: RESULT alone would still pass if the case list were
-# cut down to nothing.  Observed today: 7 cases, 6220 trace bytes -- the case
-# list was widened from three (address conversions, one round trip, failures)
-# to cover payload sizes, the oversize boundary, a bounded read timeout and
-# the init/shutdown lifecycle, because the first PR that landed this harness
-# said plainly that three cases was thin.
-count_line=$(grep -E '^checked [0-9]+ expectations, [0-9]+ failures, [0-9]+ cases, [0-9]+ trace bytes$' "$diff_log" || true)
-cases=$(printf '%s\n' "$count_line" | grep -oE '[0-9]+' | sed -n 3p || true)
-bytes=$(printf '%s\n' "$count_line" | grep -oE '[0-9]+' | sed -n 4p || true)
-if [ -z "$cases" ] || [ "$cases" -lt 6 ]; then
-	echo "FAIL: harness case count is below the six-case floor" >&2
-	echo "      observed: ${count_line:-<no summary line>}" >&2
-	exit 1
-fi
-if [ -z "$bytes" ] || [ "$bytes" -lt 5000 ]; then
-	echo "FAIL: harness compared fewer than 5000 trace bytes" >&2
-	echo "      observed: ${count_line:-<no summary line>}" >&2
-	exit 1
-fi
-echo "  $cases cases, $bytes trace bytes compared"
+echo "== 2. regenerate traces from the original transport =="
+bash "$crate/net_udp_hw/tests/gen_fixtures.sh" --check
 
 echo
 echo "== 3. the C's exported names and format strings, against the port =="
@@ -119,18 +74,14 @@ if [ "$c_names" != "$r_names" ]; then
 fi
 echo "  $(printf '%s\n' "$c_names" | wc -l) functions match the C's, name for name"
 
-# The receive-buffer limit the harness asserts against is the C's, derived the
-# same way, so it cannot drift: MAX_UDP_PACKET is HWNET_MAX_MSGLEN + 9
-# (net_udp.c:53), and the harness's HARNESS_RX_LIMIT must be that expression.
+# Check the fixture receive limit against the C header and transport.
 c_msglen=$(sed -n 's/^#define[[:space:]]*HWNET_MAX_MSGLEN[[:space:]]*\([0-9]*\).*/\1/p' \
 	"$root/engine/hexenworld/shared/net.h" | head -1)
 c_packet=$(sed -n 's/^#define[[:space:]]*MAX_UDP_PACKET[[:space:]]*(HWNET_MAX_MSGLEN[[:space:]]*+\([[:space:]]*[0-9]*\)).*/\1/p' \
 	"$root/engine/hexenworld/shared/net_udp.c" | head -1 | tr -d ' ')
-h_limit=$(sed -n 's/^#define[[:space:]]*HARNESS_RX_LIMIT[[:space:]]*(HWNET_MAX_MSGLEN[[:space:]]*+\([[:space:]]*[0-9]*\)).*/\1/p' \
-	"$crate/net_udp_hw/tests/diff_harness.c" | head -1 | tr -d ' ')
-if [ -z "$c_msglen" ] || [ -z "$c_packet" ] || [ "$c_packet" != "$h_limit" ]; then
-	echo "FAIL: HARNESS_RX_LIMIT does not match the C's MAX_UDP_PACKET" >&2
-	echo "      HWNET_MAX_MSGLEN=$c_msglen, C adds '$c_packet', harness adds '$h_limit'" >&2
+h_limit=$(sed -n 's/^const LIMIT: usize = \([0-9]*\) + \([0-9]*\);/\1+\2/p' "$crate/net_udp_hw/tests/replay.rs")
+if [ -z "$c_msglen" ] || [ -z "$c_packet" ] || [ "$c_msglen+$c_packet" != "$h_limit" ]; then
+	echo "FAIL: fixture limit $h_limit differs from HWNET_MAX_MSGLEN+header ($c_msglen+$c_packet)" >&2
 	exit 1
 fi
 echo "  the receive limit matches the C's (HWNET_MAX_MSGLEN $c_msglen + $c_packet)"

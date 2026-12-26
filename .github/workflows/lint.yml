@@ -64,6 +64,11 @@ jobs:
             scripts/check-rust-wad.sh \
             engine/rust/wad/tests/gen_fixtures.sh engine/rust/wad/tests/mutants.sh \
             scripts/check-rust-host-tick.sh engine/rust/host_tick/tests/{gen_fixtures,mutants}.sh \
+            scripts/check-rust-cvar.sh engine/rust/cvar/tests/{gen_fixtures,mutants}.sh \
+            scripts/check-rust-cl-entities-hw.sh engine/rust/cl_entities_hw/tests/{gen_fixtures,mutants}.sh \
+            scripts/check-rust-cl-predict-hw.sh engine/rust/cl_predict_hw/tests/{gen_fixtures,mutants}.sh \
+            scripts/check-rust-sv-redirect-hw.sh engine/rust/sv_redirect_hw/tests/{gen_fixtures,mutants}.sh \
+            scripts/check-rust-net-udp-hw.sh engine/rust/net_udp_hw/tests/{gen_fixtures,mutants}.sh \
             engine/rust/tests/abi_mutants.sh
 
       # The metainfo is what GNOME Software and KDE Discover read, and Flathub
