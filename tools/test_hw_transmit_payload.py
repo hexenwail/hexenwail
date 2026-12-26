@@ -8,10 +8,10 @@ outgoing sequence, and the caller could not tell: HWCL_SendCmd recorded the
 command in the prediction ring whenever the sequence advanced.  The server
 never runs that command, yet an ack of that sequence told the ring it had.
 
-Transmit now returns whether the unreliable part went out (the Rust module,
-its C reference net_chan.c, net.h and hwsv's forwarding shim alike; hwsv
-ignores it), and HWCL_SendCmd records the move only then, marking the tick
-choked otherwise.  The wire format is unchanged.
+Transmit now returns whether the unreliable part went out. HWCL_SendCmd
+records the move only then, marking the tick choked otherwise. The server
+calls the same Rust function directly and ignores its result. The wire
+format is unchanged.
 
 This compiles the real HWCL_SendCmd out of cl_hw.c, with the real
 cl_hw_predict.inc, against a stub netchan that can crowd a move out (sequence
@@ -24,7 +24,7 @@ advanced, false returned) or choke, and checks:
 
 and pins the contract on the netchan side: Transmit returns the "unreliable
 part fitted" test in the Rust module and in net_chan.c, false on overflow,
-declared qboolean in net.h and forwarded by net_chan_target.c, and the
+declared qboolean in net.h, and the
 differential harness runs the crowded case (scripts/check-rust-net-chan.sh
 runs that harness, which checks the C and Rust return values against each
 other and against the expected ones).
@@ -52,7 +52,6 @@ INC = "engine/hexen2/cl_hw_predict.inc"
 RS = "engine/rust/src/net_chan.rs"
 NETCHAN_C = "engine/hexenworld/shared/net_chan.c"
 NET_H = "engine/hexenworld/shared/net.h"
-SHIM = "engine/rust/net_chan_target.c"
 HARNESS_C = "engine/rust/net_chan/tests/diff_harness.c"
 
 PRELUDE = r'''
@@ -158,7 +157,7 @@ int main (void)
 
 
 def load():
-    return {p: (ROOT / p).read_text() for p in (CLHW, INC, RS, NETCHAN_C, NET_H, SHIM, HARNESS_C)}
+    return {p: (ROOT / p).read_text() for p in (CLHW, INC, RS, NETCHAN_C, NET_H, HARNESS_C)}
 
 
 def function_body(src, name):
@@ -202,9 +201,6 @@ def source_checks(src):
         errs.append("net_chan.c: the C reference must return what the port returns")
     if "qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data);" not in src[NET_H]:
         errs.append("net.h: Netchan_Transmit must be declared qboolean")
-    if "extern qboolean HWNetchan_Transmit (netchan_t *chan, int length, byte *data);" not in src[SHIM] or \
-            "\treturn HWNetchan_Transmit (chan, length, data);" not in src[SHIM]:
-        errs.append("net_chan_target.c: hwsv's Netchan_Transmit must forward the result")
     h = src[HARNESS_C]
     if 'run_case("reliable crowds out the unreliable", scenario_crowded);' not in h or \
             "qboolean (*Transmit)(netchan_t *, int, byte *);" not in h:
@@ -269,8 +265,9 @@ MUTANTS = [
      lambda s: sub(s, NETCHAN_C, "\treturn sent_unreliable;\n}", "}")),
     ("net.h declares it void",
      lambda s: sub(s, NET_H, "qboolean Netchan_Transmit (netchan_t", "void Netchan_Transmit (netchan_t")),
-    ("hwsv's shim drops the result",
-     lambda s: sub(s, SHIM, "\treturn HWNetchan_Transmit (chan, length, data);", "\tHWNetchan_Transmit (chan, length, data);\n\treturn 1;")),
+    ("the Rust channel drops a payload that exactly fits",
+     lambda s: sub(s, RS, "senddata.maxsize - senddata.cursize >= length;",
+                   "senddata.maxsize - senddata.cursize > length;")),
     ("the differential harness loses the crowded case",
      lambda s: sub(s, HARNESS_C, '\trun_case("reliable crowds out the unreliable", scenario_crowded);\n', "")),
 ]
