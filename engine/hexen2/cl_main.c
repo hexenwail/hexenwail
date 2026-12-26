@@ -178,6 +178,10 @@ void CL_ClearState (void)
 	if (!sv.active)
 		Host_ClearMemory ();
 
+	/* Static slots outlive cl. Retire their model, efrag and interpolation
+	 * state before losing the old count; a baseline only fills wire fields. */
+	memset (cl_static_entities, 0, cl.num_statics * sizeof(cl_static_entities[0]));
+
 // wipe the entire cl structure
 	memset (&cl, 0, sizeof(cl));
 	V_ResetPunchAngle ();

@@ -676,10 +676,6 @@ static void HWCL_ParseServerData (void)
 	cls.signon = 0;
 	memset (hwcl_model_names, 0, sizeof(hwcl_model_names));
 	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
-	/* The static list is NOT part of cl, so CL_ClearState's memset leaves the
-	 * previous map's statics (and their now-wiped efrag handles) behind.  Drop
-	 * them here; the new map's svc_spawnstatic records re-populate the list. */
-	memset (cl_static_entities, 0, sizeof(cl_static_entities));
 	memset (hwcl_players_seen, 0, sizeof(hwcl_players_seen));
 	/* A new level: no command in the ring was run against this map. */
 	HWCL_PredReset (&hwcl_pred);
