@@ -18,3 +18,11 @@
 #define static
 #include SV_FIXTURE
 #undef static
+
+#ifdef VM_CALLBACKS
+/* Use the live builtin with the renamed C step for successful calls only. */
+#undef VM_CALLBACKS
+#include "pr_server.h"
+#include "pr_walkmove.h"
+void c_walkmove (void) { PF_walkmove (); }
+#endif

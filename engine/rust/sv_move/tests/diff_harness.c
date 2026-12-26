@@ -43,7 +43,8 @@
 
 #include "quakedef.h"
 #ifdef VM_CALLBACKS
-#include "callback_test.h"
+#include "pr_server.h"
+#include "pr_walkmove.h"
 #endif
 #include "world_target.h"
 
@@ -119,9 +120,13 @@ static void touch_hook (void);
  * copy of the flags across it, then differs. */
 #ifdef VM_CALLBACKS
 static func_t fail_func;
+static int walk_touch (func_t fnum);
+static int walking;
 static int attempts;
 int PR_TryExecuteProgram (func_t fnum, const char *name)
 {
+	if (walking)
+		return walk_touch (fnum);
 	if (fail_func)
 	{
 		attempts++;
@@ -1360,12 +1365,108 @@ static void floor_check (const char *name, long have, long want)
 }
 
 #ifdef VM_CALLBACKS
+extern void c_walkmove (void);
+extern int WorldLink_WalkPending (void);
+dfunction_t *pr_xfunction;
+#ifndef SV_HW
+qboolean PR_InQuakeCode (void) { return false; }
+#endif
+
+/* Trigger 4 links a second mover (3) into triggers 6 and 7. Trigger 6
+ * relinks itself away. On cancellation neither list may resume. */
+static dfunction_t frames[8];
+static int order;
+static int walk_touch (func_t fnum)
+{
+	int mover = fnum < 6 ? BOARD_MONSTER : 3;
+	if (fnum < 4 || fnum > 7 || order >= 1000 ||
+	    g.self != fnum * pr_edict_size || g.other != mover * pr_edict_size)
+		Sys_Error ("invalid walkmove touch context");
+	order = order * 10 + fnum;
+	pr_xfunction = &frames[fnum];
+	if (fnum == fail_func)
+		return 1;
+	if (fnum == 4 && walking == 2)
+	{
+		if (World_TryLinkEdict (&edicts[3], true))
+			return 1;
+		if (g.self != 4 * pr_edict_size || g.other != BOARD_MONSTER * pr_edict_size)
+			Sys_Error ("lost outer touch context");
+	}
+	if (fnum == 6)
+	{
+		edicts[6].v.origin[0] = -512;
+		return World_TryLinkEdict (&edicts[6], false);
+	}
+	return 0;
+}
+
+static int walk_case (int reference, int nested, int failure)
+{
+	int i, status = 0;
+	gen_boarding_world (BOARD_DECK_TOP_FLUSH);
+	for (i = 3; i <= 7; i++)
+	{
+		edict_t *e = &edicts[i];
+		e->v.solid = i == 3 ? SOLID_BBOX : SOLID_TRIGGER;
+		e->v.origin[0] = i == 4 || i == 5 ? 48 : -160;
+		e->v.mins[0] = e->v.mins[1] = e->v.mins[2] = -16;
+		e->v.maxs[0] = e->v.maxs[1] = e->v.maxs[2] = 16;
+		if (i != 3)
+		{
+			e->v.touch = i;
+			SV_LinkEdict (e, false);
+		}
+	}
+	g.self = BOARD_MONSTER * pr_edict_size;
+	g.other = 8 * pr_edict_size;
+	pr_xfunction = &frames[0];
+	G_FLOAT(OFS_PARM0) = 0;
+	G_FLOAT(OFS_PARM1) = 48;
+	G_FLOAT(OFS_PARM2) = 1;
+	G_FLOAT(OFS_RETURN) = -7;
+	fail_func = failure;
+	order = 0;
+	walking = 1 + nested;
+	if (reference)
+		c_walkmove ();
+	else
+		status = PF_TryWalkMove ();
+	walking = 0;
+	fail_func = 0;
+	if (status != !!failure || WorldLink_WalkPending () ||
+	    edicts[BOARD_MONSTER].v.origin[0] != 48)
+		report (n_cases, "walkmove", "bad status, cursor or position");
+	if (failure)
+	{
+		if (G_FLOAT(OFS_RETURN) != -7 || order != (nested ? 46 : 4) ||
+		    pr_xfunction != &frames[failure] || g.self != failure * pr_edict_size ||
+		    g.other != (nested ? 3 : BOARD_MONSTER) * pr_edict_size)
+			report (n_cases, "walkmove", "continued or overwrote failed touch");
+	}
+	else if (G_FLOAT(OFS_RETURN) != 1 || pr_xfunction != frames ||
+	         g.self != BOARD_MONSTER * pr_edict_size || g.other != 8 * pr_edict_size)
+		report (n_cases, "walkmove", "failed to restore calling frame");
+	return order;
+}
+
+static void walk_cases (void)
+{
+	int nested;
+	for (nested = 0; nested <= 1; nested++)
+	{
+		int expected = walk_case (1, nested, 0);
+		walk_case (0, nested, nested ? 6 : 4);
+		if (walk_case (0, nested, 0) != expected || expected != (nested ? 4675 : 45))
+			report (n_cases, "walkmove", "wrong resume order");
+	}
+}
+
 static void cancellation_case (void)
 {
 	edict_t	*ent = &edicts[BOARD_MONSTER], *trigger = &edicts[4];
 	vec3_t	move = { 48, 0, 0 };
 	int	result = -1;
-	unsigned int	seed = 12345;
 
 	gen_boarding_world (BOARD_DECK_TOP_FLUSH);
 	memset (trigger, 0, sizeof (*trigger));
@@ -1451,6 +1552,7 @@ int main (void)
 
 #ifdef VM_CALLBACKS
 	cancellation_case ();
+	walk_cases ();
 #endif
 	if (n_fail)
 	{

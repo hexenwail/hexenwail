@@ -2875,52 +2875,7 @@ static void PF_eprint (void)
 	ED_PrintNum (G_EDICTNUM(OFS_PARM0));
 }
 
-/*
-===============
-PF_walkmove
-
-float(float yaw, float dist) walkmove
-===============
-*/
-static void PF_walkmove (void)
-{
-	edict_t	*ent;
-	float	yaw, dist;
-	vec3_t	move;
-	dfunction_t	*oldf;
-	int	oldself;
-	qboolean set_trace;
-	const qboolean quake = PF_QuakeProgs ();
-
-	ent = PROG_TO_EDICT(*sv_globals.self);
-	yaw = G_FLOAT(OFS_PARM0);
-	dist = G_FLOAT(OFS_PARM1);
-	/* Quake walkmove has only yaw and distance. It also lets flying and
-	 * swimming monsters adjust their height relative to their enemy. */
-	set_trace = quake ? false : G_FLOAT(OFS_PARM2);
-
-	if ( !( (int)ent->v.flags & (FL_ONGROUND|FL_FLY|FL_SWIM) ) )
-	{
-		G_FLOAT(OFS_RETURN) = 0;
-		return;
-	}
-
-	yaw = yaw * M_PI * 2 / 360;
-
-	move[0] = cos(yaw) * dist;
-	move[1] = sin(yaw) * dist;
-	move[2] = 0;
-
-// save program state, because SV_movestep may call other progs
-	oldf = pr_xfunction;
-	oldself = *sv_globals.self;
-
-	G_FLOAT(OFS_RETURN) = SV_movestep(ent, move, true, !quake, set_trace);
-
-// restore program state
-	pr_xfunction = oldf;
-	*sv_globals.self = oldself;
-}
+#include "pr_walkmove.h"
 
 /*
 ===============
