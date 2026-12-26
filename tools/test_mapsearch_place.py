@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Where mapsearch reports a brush entity (utils/mapsearch/ms_map.c).
+"""Where mapsearch reports a brush entity (utils/rust/src/bin/mapsearch/map.rs).
 
 A brush entity has no origin key.  The original MapSearch reports the first
 point of the first plane of its first brush, which only defines a plane and
-can lie far from the brush.  ms_map.c now places it at the centre of the
+can lie far from the brush.  The Rust reader places it at the centre of the
 bounding box of its brushes' corners.  These cases write .map files whose
 plane points sit deliberately far from the brushes, so the old answer and the
 new one cannot agree by accident.

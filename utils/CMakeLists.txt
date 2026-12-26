@@ -142,25 +142,6 @@ add_util_tool(qbsp qbsp FASTMATH DOUBLEVEC SOURCES
     brush.c csg4.c map.c merge.c nodraw.c outside.c portals.c qbsp.c
     region.c solidbsp.c surfaces.c tjunc.c writebsp.c)
 
-# Binary is "jsh2colour", not "jsh2color" -- build.sh and the Makefile agree.
-add_util_tool(jsh2colour jsh2color FASTMATH DOUBLEVEC SOURCES
-    litfile.c entities.c ltface.c trace.c jscolor.c tyrlite.c)
-if(WIN32)
-    # Recursive lightmap tracing overflows the default 2 MB stack (FIXME
-    # inherited from jsh2color/Makefile).
-    target_link_options(jsh2colour PRIVATE -Wl,--stack,4194304)
-endif()
-
-# mapsearch -- entity search across .map sources.  MapSearch is Inky's tool
-# (http://earthday.free.fr/Inkys-Hexen-II-Mapping-Corner/); this is his design
-# under his name, with his permission, and shares none of his code.
-# Brings its own regex engine and directory walk: mingw ships no
-# <regex.h>, and utils/common's Q_FindFirstFile hides the directories a
-# recursive walk has to descend into.
-add_util_tool(mapsearch mapsearch SOURCES
-    mapsearch.c ms_config.c ms_map.c ms_regex.c)
-
-add_util_tool(genmodel genmodel FASTMATH SOURCES genmodel.c loadtri.c token.c)
 
 # Standalone tools use std; the engine and compiler ABI archive stays no_std.
 set(tool_dir ${UTILS_TOP}/rust)
@@ -178,7 +159,7 @@ if(CMAKE_CROSSCOMPILING AND MINGW)
     list(APPEND tool_env CARGO_TARGET_${triple}_LINKER=${CMAKE_C_COMPILER})
 endif()
 file(GLOB_RECURSE tool_sources CONFIGURE_DEPENDS ${tool_dir}/src/*.rs)
-set(standalone_tools bspinfo paklist pakx bsp2wal lmp2pcx vis qfiles bsp2map light)
+set(standalone_tools bspinfo paklist pakx bsp2wal lmp2pcx vis qfiles bsp2map light jsh2colour mapsearch genmodel)
 foreach(tool IN LISTS standalone_tools)
     list(APPEND tool_flags --bin ${tool})
     set(binary ${tool}${CMAKE_EXECUTABLE_SUFFIX})
@@ -196,6 +177,7 @@ add_custom_command(OUTPUT ${tool_outputs}
     ${tool_copy}
     DEPENDS ${tool_sources} ${tool_dir}/Cargo.toml ${tool_dir}/Cargo.lock
             ${UTILS_TOP}/texutils/palette/palette.lmp
+            ${UTILS_TOP}/jsh2color/data_unix/default.def
     VERBATIM)
 add_custom_target(standalone ALL DEPENDS ${tool_outputs})
 foreach(tool IN LISTS standalone_tools)
