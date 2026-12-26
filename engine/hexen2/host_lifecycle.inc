@@ -46,6 +46,9 @@ void Host_ClearMemory (void)
 {
 	Con_DPrintf ("Clearing memory\n");
 #ifndef SERVERONLY
+	/* The listen server can rewind the hunk before CL_ClearState runs.
+	 * Shutdown must still see the old CSQC statements and globals. */
+	CL_ShutdownCSProgs ();
 	D_FlushCaches ();
 #endif
 	Mod_ClearAll ();

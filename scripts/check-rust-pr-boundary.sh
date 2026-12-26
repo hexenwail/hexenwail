@@ -11,7 +11,7 @@ src=engine/rust/pr_boundary/tests
 # comparisons witness shutdown requests; the separate listen fixture runs
 # the real shutdown/drop path without engine startup, rendering or sockets.
 ln -s "$PWD/engine/h2shared/pr_exec.c" "$work/interpreter.inc"
-sed -n '/^static void PF_fabs (/,/^}/p' engine/h2shared/pr_cmds.c > "$work/fabs.inc"
+sed -n '/^static void PR_FabsWords (/,/^}/p; /^static void PF_fabs (/,/^}/p' engine/h2shared/pr_cmds.c > "$work/fabs.inc"
 sed -n '/^void PR_SaveVMState (/,/^}/p; /^void PR_RestoreVMState (/,/^}/p' \
     engine/h2shared/pr_edict.c > "$work/switch.inc"
 sed -n '/^qboolean[[:space:]]*csqc_active;/p
@@ -98,6 +98,7 @@ for target in listen h2ded hwsv; do
             /^#include "host_shutdown.inc"/p' \
             "$host" > "$work/shutdown.inc"
         sed -n '/^#define[[:space:]]*PR_STRING_ALLOCSLOTS/,/^}/p
+            /^const char \*VM_TryString (/,/^}/p
             /^const char \*PR_GetString (/,/^}/p; /^int PR_SetEngineString (/,/^}/p' \
             engine/h2shared/pr_edict.c > "$work/strings.inc"
         sed -n '/^static void PF_csqc_ftos (/,/^}/p; /^static void PF_csqc_print (/,/^}/p

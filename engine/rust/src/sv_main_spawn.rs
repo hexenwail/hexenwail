@@ -292,7 +292,13 @@ extern "C" {
     fn SV_PrintMapCheck(status: c_int, format: *const c_char, ...);
     fn Cvar_Set(var_name: *const c_char, value: *const c_char);
     fn Cvar_SetValue(var_name: *const c_char, value: c_float);
+    #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+    fn Host_TrySaveClients() -> c_int;
+    #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+    fn Host_TryLoadWorld(name: *const c_char, model: *mut *mut u8) -> c_int;
+    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
     fn SaveGamestate(clients_only: c_int) -> c_int;
+    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
     fn SV_SendReconnect();
     fn q_strncasecmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
     fn Host_ClearMemory();
@@ -387,12 +393,13 @@ unsafe fn worldmodel() -> *mut u8 {
 
 /// `current_loading_size += n; D_ShowLoadingSize ();`, client builds only.
 #[inline(always)]
-unsafe fn loading_step(n: c_int) {
+unsafe fn loading_step(n: c_int) -> crate::vm_callback::VmResult<()> {
     if facts().client_build != 0 {
         let p = SvMainSpawn_CurrentLoadingSize();
         *p = (*p).wrapping_add(n);
-        SvMainSpawn_ShowLoadingSize();
+        crate::vm_callback::invoke(SvMainSpawn_ShowLoadingSize)?;
     }
+    Ok(())
 }
 
 /// `total_loading_size = 0; loading_stage = 0;`, client builds only.
@@ -775,11 +782,17 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     *SvMainSpawn_PhysicsWalk() = 0;
 
     if *int_at(svs, f.svs_changelevel_issued) != 0 {
+        #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+        crate::vm_callback::status(Host_TrySaveClients())?;
+        #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
         SaveGamestate(1);
     }
 
     // tell all connected clients that we are going to a new level
     if *int_at(sv, f.sv_active) != 0 {
+        #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+        crate::sv_main_connect::send_reconnect()?;
+        #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
         SV_SendReconnect();
     }
 
@@ -808,7 +821,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     Cvar_SetValue(c"skill".as_ptr(), *current_skill as c_float);
 
     // set up the new server
-    Host_ClearMemory();
+    crate::vm_callback::invoke(Host_ClearMemory)?;
 
     q_strlcpy(chars_at(sv, f.sv_name), server, f.sv_name_size);
     if !startspot.is_null() {
@@ -825,9 +838,9 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         *SvMainSpawn_TotalLoadingSize() = 100;
         *SvMainSpawn_CurrentLoadingSize() = 0;
         *SvMainSpawn_LoadingStage() = 1;
-        SvMainSpawn_ShowLoadingSize();
+        crate::vm_callback::invoke(SvMainSpawn_ShowLoadingSize)?;
     }
-    PR_LoadProgs();
+    crate::vm_callback::invoke(PR_LoadProgs)?;
 
     // Auto-detect protocol: extended builtins (107-112) need protocol 21
     // (UH2_114), and a .alpha field needs PROTOCOL_HEXENWAIL_1.
@@ -870,9 +883,9 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         }
     }
 
-    loading_step(10);
-    Host_LoadStrings();
-    loading_step(5);
+    loading_step(10)?;
+    crate::vm_callback::invoke(Host_LoadStrings)?;
+    loading_step(5)?;
 
     // allocate server memory (Host_ClearMemory cleared the whole of sv)
     *ptr_at::<c_void>(sv, f.sv_states) = Hunk_AllocName(
@@ -949,7 +962,11 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         server,
     );
 
-    *ptr_at::<u8>(sv, f.sv_worldmodel) = Mod_ForName(chars_at(sv, f.sv_modelname), 0);
+    let model = ptr_at::<u8>(sv, f.sv_worldmodel);
+    #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+    crate::vm_callback::status(Host_TryLoadWorld(chars_at(sv, f.sv_modelname), model))?;
+    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+    { *model = Mod_ForName(chars_at(sv, f.sv_modelname), 0); }
     if worldmodel().is_null() {
         CON_Printf(
             normal,
@@ -962,7 +979,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
             // Every caller reaches here through SCR_BeginLoadingPlaque;
             // returning without ending it left the window painting nothing
             // (uhexen2-h9zy, the C's note).
-            SvMainSpawn_EndLoadingPlaque();
+            crate::vm_callback::invoke(SvMainSpawn_EndLoadingPlaque)?;
         }
         return Ok(());
     }
@@ -1052,7 +1069,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     // serverflags are for cross level information (sigils)
     **ptr_at::<c_float>(globals, f.g_serverflags) = *int_at(svs, f.svs_serverflags) as c_float;
 
-    loading_step(5);
+    loading_step(5)?;
     crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *ptr_at::<c_char>(worldmodel(), f.qmodel_entities))?;
 
     *int_at(sv, f.sv_active) = 1;
@@ -1066,7 +1083,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     crate::vm_call!(SV_Physics, Phys_TryPhysics)?;
 
     // create a baseline for more efficient communications
-    SV_CreateBaseline();
+    crate::vm_callback::invoke(SV_CreateBaseline)?;
 
     // How much of the signon budget this map actually used (uhexen2-z5wt).
     let signon_size = sv.add(f.sv_signon_size).cast::<c_int>();

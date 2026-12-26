@@ -355,11 +355,14 @@ void CL_ShutdownCSProgs (void)
  * QC shutdown on the failed image -- it may itself have been the caller. */
 void CL_AbortCSProgs (void)
 {
-	if (!in_csqc)
-		return;
-
-	CSQC_SwitchToServer ();
+	qboolean failed_hud = in_csqc;
+	if (failed_hud)
+		CSQC_SwitchToServer ();
+	/* A server builtin can abort directly, without PR_RunError dropping
+	 * pr_depth. ClientDisconnect needs both stacks clean in either case. */
 	PR_AbortExecution ();
+	if (!failed_hud)
+		return;
 	csqc_fn_shutdown = 0;
 	CL_ShutdownCSProgs ();
 }

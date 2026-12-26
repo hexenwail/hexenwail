@@ -150,6 +150,22 @@ static void capture(struct snapshot *s)
 	s->argc = pr_argc;
 	s->nextthink = entities[1].v.nextthink;
 }
+
+/* test_frames runs each fixture first with C and then with Rust. */
+static void compare_fixture(struct snapshot *expected)
+{
+	if (executor == PR_ExecuteProgram) {
+		capture(expected);
+		return;
+	}
+	struct snapshot actual;
+	capture(&actual);
+	CHECK(!memcmp(expected->words, actual.words, sizeof(actual.words)));
+	CHECK(!memcmp(expected->profile, actual.profile, sizeof(actual.profile)));
+	CHECK(expected->depth == actual.depth && expected->locals == actual.locals);
+	CHECK(expected->function == actual.function && expected->pc == actual.pc);
+	CHECK(expected->argc == actual.argc && expected->nextthink == actual.nextthink);
+}
 static void test_stores(void)
 {
 	struct snapshot result;
@@ -180,6 +196,7 @@ static void test_stores(void)
 #ifndef H2W
 static void switch_image(void)
 {
+	static struct snapshot expected;
 	pr_vmstate_t server, restored;
 	struct image client = {0};
 	pr_vmstate_t csqc = { .progs = &client.header, .functions = client.functions,
@@ -187,14 +204,25 @@ static void switch_image(void)
 	PR_SaveVMState(&server);
 	CHECK(pr_depth == 1 && localstack_used == 1 && server.xstatement == 1);
 	PR_RestoreVMState(&csqc);
+	progs->version = PROG_VERSION_V7;
 	progs->numfunctions = 2;
 	progs->numglobals = 4096;
 	progs->numstatements = 128;
-	pr_functions[1].first_statement = 1;
-	pr_globals[40] = 23;
-	ins(1, OP_RETURN, 40, 0, 0);
-	run_vm(1);
-	CHECK(client.words[OFS_RETURN] == 23 && !pr_builtins && !sv_globals.time);
+	/* CSQC_DrawHud(vector virtsize, float showscores) in its own image.
+	 * Reuse the suspended server's local offsets, not its saved words. */
+	pr_functions[1] = (dfunction_t){ .first_statement = 1, .parm_start = 60,
+		.locals = 4, .numparms = 2, .parm_size = {3, 1} };
+	pr_globals[60] = 23;
+	pr_globals[OFS_PARM0] = 800;
+	pr_globals[OFS_PARM0 + 1] = 600;
+	pr_argc = 2;
+	ins(1, OP_IF, 63, 2, 0);
+	ins(2, OP_DIV_F, 60, 61, 40);
+	ins(3, OP_RETURN, 40, 0, 0);
+	executor(1, "CSQC_DrawHud");
+	CHECK(client.words[OFS_RETURN] == 800.f / 600 && client.words[60] == 23);
+	CHECK(!pr_builtins && !sv_globals.time && pr_argc == 2);
+	compare_fixture(&expected);
 	PR_RestoreVMState(&server);
 	PR_SaveVMState(&restored);
 	CHECK(restored.progs == &server_image.header && restored.globals == server_image.words);
@@ -204,11 +232,13 @@ static void switch_image(void)
 }
 static void test_image(void)
 {
+	static struct snapshot expected;
 	reset_vm();
 	is_progs_v6 = true;
 	pr_crc = 123;
 	pr_functions[1].locals = 1;
 	pr_functions[1].parm_start = 60;
+	pr_globals[60] = -12;
 	pr_globals[40] = 17;
 	put_int(50, 7);
 	hook = switch_image;
@@ -216,6 +246,10 @@ static void test_image(void)
 	ins(2, OP_RETURN, 40, 0, 0);
 	run_vm(1);
 	CHECK(pr_globals[OFS_RETURN] == 17 && !pr_depth && !localstack_used);
+	CHECK(pr_globals[60] == -12 && !pr_argc);
+	compare_fixture(&expected);
+	if (executor != PR_ExecuteProgram)
+		puts(TARGET ": C/Rust Quake v6 parameter slots and CSQC DrawHud image restoration passed");
 }
 #endif
 
@@ -239,6 +273,9 @@ void VM_Observed(unsigned short op)
 #include "frames.inc"
 #include "entities.inc"
 #include "bench.inc"
+#ifdef VM_IMAGES
+#include "images.inc"
+#endif
 
 int main(int argc, char **argv)
 {
@@ -260,6 +297,9 @@ int main(int argc, char **argv)
 #endif
 	printf(TARGET ": VM oracle passed (edict %zu, statement %zu, function %zu bytes)\n",
 	       sizeof(edict_t), sizeof(dstatement_t), sizeof(dfunction_t));
+#ifdef VM_IMAGES
+	test_bundled();
+#endif
 	if (argc == 2) benchmark();
 	return 0;
 }

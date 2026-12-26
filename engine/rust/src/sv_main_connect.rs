@@ -236,6 +236,7 @@ extern "C" {
     // owned by the Rust cmd port (cmd.rs) -- extern here like every
     // other engine service, so this slice does not drag in cmd's own
     // dependencies (notably the zone allocator).
+    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
     fn Cmd_ExecuteString(text: *const c_char, src: c_int);
     static cmd_source: c_int;
     fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8;
@@ -986,12 +987,9 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
     BaselineResult::Ok
 }
 
+crate::vm_export!(SV_SendReconnect, SV_TrySendReconnect, send_reconnect());
 /// SV_SendReconnect: tell all clients the server is changing levels.
-/// #[no_mangle]: the still-C SV_SpawnServer (slice E) calls it.
-/// The `#if !defined(SERVERONLY)` listen-server branch is not ported
-/// (see the header): this is the SERVERONLY variant.
-#[no_mangle]
-pub unsafe extern "C" fn SV_SendReconnect() {
+pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
     let f = facts();
     let mut data = [0u8; 128];
     let mut msg = SizeBufC {
@@ -1014,6 +1012,10 @@ pub unsafe extern "C" fn SV_SendReconnect() {
     // the C's #if removed it -- and the SERVERONLY harness never takes
     // it either.
     if SvMain_IsDedicated() == 0 {
+        #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+        crate::cmd::execute_string(c"reconnect\n".as_ptr(), cmd_source)?;
+        #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
         Cmd_ExecuteString(c"reconnect\n".as_ptr(), cmd_source);
     }
+    Ok(())
 }

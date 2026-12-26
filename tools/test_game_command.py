@@ -155,7 +155,7 @@ def source_checks(s):
     if not ordered(rs, ['\\"game\\" is already', "fs_add_game_directory(dir, base_fs);",
                         'Cvar_FindVar(c"max_edicts".as_ptr())',
                         "Cvar_SetQuick(edicts, (*edicts).default_string);",
-                        "QuakeFS_TargetClientReinit();"]):
+                        "QuakeFS_TargetClientReinit"]):
         errs.append("Rust: max_edicts is not reset between the mount and the reload")
 
     # the menu speaks the new syntax

@@ -1073,7 +1073,7 @@ pub unsafe extern "C" fn Cmd_CheckCommand(partial: *const c_char) -> c_int {
 
 /// `Cmd_ExecuteString` -- functions, then aliases, then cvars, then the
 /// silently ignored legacy names, then the diagnostic.
-unsafe fn execute_string(text: *const c_char, src: c_int) -> VmResult<()> {
+pub(crate) unsafe fn execute_string(text: *const c_char, src: c_int) -> VmResult<()> {
     cmd_source = src;
     Cmd_TokenizeString(text);
 

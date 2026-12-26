@@ -39,11 +39,17 @@ const CLIENT_STATE: i32 = 21;
 const CLIENT_CSTATE: i32 = 22;
 const CLIENT_CWSTATE: i32 = 23;
 const CLIENT_THINKTIME: i32 = 24;
+const BAD_EDICT: i32 = 25;
+
+#[cfg(feature = "pr_exec_live")]
+extern "C" {
+    static mut pr_edict_size: i32;
+}
 
 // The target C translation unit supplies offsets in words from the edict
 // base. Missing global bindings use -1; never borrow globals a second time.
 #[repr(C)]
-pub(super) struct Edicts {
+pub struct Edicts {
     words: *mut f32,
     len: usize,
     vars: usize,
@@ -56,11 +62,64 @@ pub(super) struct Edicts {
     cycle_idx: i32,
     active: i32,
     frame_time: f64,
+    // Pure Quake binds this Hexen-only global outside the globals lump.
+    #[cfg(feature = "pr_exec_live")]
+    cycle_external: *mut f32,
 }
 
-// Entity handles and ADDRESS results are byte offsets, not field numbers.
-fn word(offset: f32) -> usize {
-    offset.to_bits() as usize / size_of::<f32>()
+// Never borrow an entire native edict as floats. It also holds host pointers
+// and padding. Handles and STOREP destinations are writable byte offsets:
+// validate them before forming a reference, including on the empty CSQC VM.
+struct Arena {
+    words: *mut f32,
+    len: usize,
+    vars: usize,
+    #[cfg(feature = "pr_exec_live")]
+    stride: usize,
+    #[cfg(feature = "pr_exec_live")]
+    fields: usize,
+}
+
+impl Arena {
+    fn word(&self, offset: f32) -> Result<usize, i32> {
+        let bytes = offset.to_bits() as usize;
+        let index = bytes / size_of::<f32>();
+        if index >= self.len || bytes % size_of::<f32>() != 0 {
+            return Err(BAD_EDICT);
+        }
+        Ok(index)
+    }
+
+    fn entity(&mut self, handle: f32) -> Result<&mut [f32], i32> {
+        let base = self.word(handle)?;
+        #[cfg(feature = "pr_exec_live")]
+        let count = {
+            if base % self.stride != 0 {
+                return Err(BAD_EDICT);
+            }
+            self.fields
+        };
+        // The oracle supplies a flat initialized word image, not a stride.
+        #[cfg(not(feature = "pr_exec_live"))]
+        let count = (self.len - base).checked_sub(self.vars).ok_or(BAD_EDICT)?;
+        // The host guarantees complete edicts and a validated field count.
+        Ok(unsafe { slice::from_raw_parts_mut(self.words.add(base + self.vars), count) })
+    }
+
+    fn destination(&mut self, offset: f32, width: usize) -> Result<&mut [f32], i32> {
+        let p = self.word(offset)?;
+        if width > self.len - p {
+            return Err(BAD_EDICT);
+        }
+        #[cfg(feature = "pr_exec_live")]
+        {
+            let within = p % self.stride;
+            if within < self.vars || within + width > self.vars + self.fields {
+                return Err(BAD_EDICT);
+            }
+        }
+        Ok(unsafe { slice::from_raw_parts_mut(self.words.add(p), width) })
+    }
 }
 
 fn cycle(frame: &mut f32, start: f32, end: f32, wrapped: &mut f32) {
@@ -83,34 +142,50 @@ pub(super) fn execute(
     ed: &mut Edicts,
     function: i32,
     quake: bool,
+    #[cfg(feature = "pr_exec_live")] fields: usize,
 ) -> Result<(), i32> {
-    // SAFETY: the harness owns a separate, initialized word image for the
-    // entire run. Neither the globals nor the statements overlap that image.
-    let words = unsafe { slice::from_raw_parts_mut(ed.words, ed.len) };
+    let mut arena = Arena {
+        words: ed.words,
+        len: ed.len,
+        vars: ed.vars,
+        #[cfg(feature = "pr_exec_live")]
+        stride: unsafe { pr_edict_size as usize } / size_of::<f32>(),
+        #[cfg(feature = "pr_exec_live")]
+        fields,
+    };
     let (a, b, c) = (st.a as usize, st.b as usize, st.c as usize);
     match st.op {
         OP_LOAD_F | OP_LOAD_V | OP_LOAD_S | OP_LOAD_ENT | OP_LOAD_FLD | OP_LOAD_FNC
         | OP_ADDRESS => {
-            let base = word(g[a]);
-            if st.op == OP_ADDRESS && base == 0 && ed.active != 0 {
+            let handle = g[a];
+            if st.op == OP_ADDRESS && handle.to_bits() == 0 && ed.active != 0 {
                 return Err(WORLD_WRITE);
             }
-            let p = base + ed.vars + g[b].to_bits() as usize;
+            let vars = arena.entity(handle)?;
+            let field = g[b].to_bits() as usize;
+            if field >= vars.len() {
+                return Err(BAD_EDICT);
+            }
             match st.op {
-                OP_ADDRESS => g[c] = f32::from_bits((p * size_of::<f32>()) as u32),
-                OP_LOAD_V => g[c..c + 3].copy_from_slice(&words[p..p + 3]),
-                _ => g[c] = words[p],
+                OP_ADDRESS => {
+                    let bytes = (ed.vars + field) * size_of::<f32>();
+                    g[c] = f32::from_bits(handle.to_bits() + bytes as u32);
+                }
+                OP_LOAD_V => {
+                    let src = vars.get(field..field + 3).ok_or(BAD_EDICT)?;
+                    g[c..c + 3].copy_from_slice(src);
+                }
+                _ => g[c] = vars[field],
             }
         }
         OP_STOREP_F | OP_STOREP_S | OP_STOREP_ENT | OP_STOREP_FLD | OP_STOREP_FNC => {
-            words[word(g[b])] = g[a];
+            arena.destination(g[b], 1)?[0] = g[a];
         }
         OP_STOREP_V => {
-            let p = word(g[b]);
-            words[p..p + 3].copy_from_slice(&g[a..a + 3]);
+            arena.destination(g[b], 3)?.copy_from_slice(&g[a..a + 3]);
         }
         OP_MULSTOREP_F | OP_DIVSTOREP_F | OP_ADDSTOREP_F | OP_SUBSTOREP_F => {
-            let dst = &mut words[word(g[b])];
+            let dst = &mut arena.destination(g[b], 1)?[0];
             match st.op {
                 OP_MULSTOREP_F => *dst *= g[a],
                 OP_DIVSTOREP_F => *dst /= g[a],
@@ -121,18 +196,18 @@ pub(super) fn execute(
         }
         OP_MULSTOREP_V | OP_ADDSTOREP_V | OP_SUBSTOREP_V => {
             // Capture the pointer once. C may overwrite A before the next lane.
-            let p = word(g[b]);
+            let dst = arena.destination(g[b], 3)?;
             for i in 0..3 {
                 match st.op {
-                    OP_MULSTOREP_V => words[p + i] *= g[a],
-                    OP_ADDSTOREP_V => words[p + i] += g[a + i],
-                    _ => words[p + i] -= g[a + i],
+                    OP_MULSTOREP_V => dst[i] *= g[a],
+                    OP_ADDSTOREP_V => dst[i] += g[a + i],
+                    _ => dst[i] -= g[a + i],
                 }
-                g[c + i] = words[p + i];
+                g[c + i] = dst[i];
             }
         }
         OP_BITSETP | OP_BITCLRP => {
-            let dst = &mut words[word(g[b])];
+            let dst = &mut arena.destination(g[b], 1)?[0];
             let bits = cvt_c(*dst);
             let mask = cvt_c(g[a]);
             *dst = if st.op == OP_BITSETP {
@@ -149,41 +224,50 @@ pub(super) fn execute(
                     _ => CLIENT_CWSTATE,
                 });
             }
-            let base = word(g[ed.self_idx as usize]);
+            let vars = arena.entity(g[ed.self_idx as usize])?;
             // The C frame interval is a double, including for Hexen cycles.
             let delay = if st.op == OP_STATE && quake {
                 0.1
             } else {
                 ed.frame_time
             };
-            words[base + ed.nextthink] = (g[ed.time_idx as usize] as f64 + delay) as f32;
+            vars[ed.nextthink - ed.vars] = (g[ed.time_idx as usize] as f64 + delay) as f32;
             if st.op == OP_STATE {
-                words[base + ed.frame] = g[a];
-                words[base + ed.think] = g[b];
+                vars[ed.frame - ed.vars] = g[a];
+                vars[ed.think - ed.vars] = g[b];
             } else {
-                words[base + ed.think] = f32::from_bits(function as u32);
+                vars[ed.think - ed.vars] = f32::from_bits(function as u32);
                 let frame = if st.op == OP_CSTATE {
                     ed.frame
                 } else {
                     ed.weaponframe
                 };
                 // cycle_wrapped may itself be one of the frame operands.
-                let wrapped = ed.cycle_idx as usize;
-                g[wrapped] = 0.0;
+                let mut wrapped = 0.0;
+                if ed.cycle_idx >= 0 {
+                    g[ed.cycle_idx as usize] = 0.0;
+                }
                 let start = cvt_c(g[a]) as f32;
                 let end = cvt_c(g[b]) as f32;
-                cycle(&mut words[base + frame], start, end, &mut g[wrapped]);
+                cycle(&mut vars[frame - ed.vars], start, end, &mut wrapped);
+                if ed.cycle_idx >= 0 {
+                    g[ed.cycle_idx as usize] = wrapped;
+                } else {
+                    #[cfg(feature = "pr_exec_live")]
+                    unsafe {
+                        *ed.cycle_external = wrapped;
+                    }
+                }
             }
         }
         OP_THINKTIME => {
             if ed.time_idx < 0 {
                 return Err(CLIENT_THINKTIME);
             }
-            let base = word(g[a]);
-            if base == 0 && ed.active != 0 {
+            if g[a].to_bits() == 0 && ed.active != 0 {
                 return Err(WORLD_WRITE);
             }
-            words[base + ed.nextthink] = g[ed.time_idx as usize] + g[b];
+            arena.entity(g[a])?[ed.nextthink - ed.vars] = g[ed.time_idx as usize] + g[b];
         }
         _ => unreachable!(),
     }

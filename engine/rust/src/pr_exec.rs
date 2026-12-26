@@ -4,9 +4,12 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
-//! Harness dispatch on validated, loaded statements. No production entry point.
+//! Dispatch validated QuakeC/HexenC statements until a host action or return.
+//! Reentrant work and all nonlocal errors belong to the C driver, between polls.
 
-use core::{ffi::c_char, slice};
+use core::ffi::c_char;
+#[cfg(not(feature = "pr_exec_live"))]
+use core::slice;
 
 mod arrays;
 mod entities;
@@ -16,10 +19,26 @@ mod random;
 extern "C" {
     #[cfg(feature = "pr_exec_coverage")]
     fn VM_Observed(op: u16);
-    fn PR_GetString(n: i32) -> *const c_char;
+    #[cfg_attr(feature = "pr_exec_live", link_name = "VM_TryString")]
+    #[cfg_attr(not(feature = "pr_exec_live"), link_name = "PR_GetString")]
+    fn lookup_string(n: i32) -> *const c_char;
     fn strcmp(a: *const c_char, b: *const c_char) -> i32;
     fn rand() -> i32;
     fn VM_RandMax() -> i32;
+}
+
+const BAD_STRING: i32 = 26;
+const STEP_LIMIT: i32 = 100_000;
+
+// Live lookup must not call Host_Error. Let C report the offending handle
+// through PR_GetString after VM_PollNative has released the image.
+fn string(n: i32) -> Result<*const c_char, (i32, i32)> {
+    let text = unsafe { lookup_string(n) };
+    if text.is_null() {
+        Err((BAD_STRING, n))
+    } else {
+        Ok(text)
+    }
 }
 
 // Both disk formats are expanded to dstatement_v7_t before execution.
@@ -101,7 +120,7 @@ unsafe fn run(
 ) -> Outcome {
     let base = code.as_ptr();
     let mut cursor = base.wrapping_offset(inv.pc as isize);
-    let mut steps = inv.steps;
+    let (mut steps, limit) = inv.budget();
     let num_globals = image
         .as_deref_mut()
         .map_or(g.len(), |ctx| ctx.with_frame(|vm| vm.num_globals as usize));
@@ -110,7 +129,7 @@ unsafe fn run(
     // A resumed CALL commonly starts with a store of the return value.
     // Dispatch the copy directly from the refreshed image, with no assumption
     // about the source slot (a nested call can replace all three words).
-    if steps != 0 && steps < 100_000 {
+    if steps != 0 && steps < limit {
         let st = &code[inv.pc as usize];
         if matches!(
             st.op,
@@ -138,7 +157,14 @@ unsafe fn run(
             status,
             detail,
         };
-        if steps > 100_000 {
+        if steps > limit {
+            #[cfg(feature = "pr_exec_live")]
+            if steps <= STEP_LIMIT {
+                // Trace is before execution, after the runaway check. Do not
+                // charge the instruction or advance the profile checkpoint.
+                inv.trace(pc(), steps - 1);
+                return stop(frames::TRACE, pc());
+            }
             return stop(1, 0);
         }
         #[cfg(feature = "pr_exec_coverage")]
@@ -162,7 +188,7 @@ unsafe fn run(
                 // the temporary store and both instruction charges.
                 if following < code.as_ptr_range().end {
                     let next = unsafe { &*following };
-                    if matches!(next.op, OP_IF | OP_IFNOT) && next.a == st.c && steps < 100_000 {
+                    if matches!(next.op, OP_IF | OP_IFNOT) && next.a == st.c && steps < limit {
                         #[cfg(feature = "pr_exec_coverage")]
                         unsafe {
                             VM_Observed(next.op)
@@ -185,7 +211,7 @@ unsafe fn run(
                 // assignment. Preserve both writes and charge both ops.
                 if following < code.as_ptr_range().end {
                     let next = unsafe { &*following };
-                    if next.op == OP_STORE_F && next.a == st.c && steps < 100_000 {
+                    if next.op == OP_STORE_F && next.a == st.c && steps < limit {
                         #[cfg(feature = "pr_exec_coverage")]
                         unsafe {
                             VM_Observed(next.op)
@@ -242,7 +268,7 @@ unsafe fn run(
                         continue;
                     }
                     Err((status, detail)) => {
-                        if status == frames::BUILTIN {
+                        if status == frames::BUILTIN || status == frames::CALL_HOOK {
                             inv.pc = pc() + 1;
                         }
                         return stop(status, detail);
@@ -312,8 +338,8 @@ unsafe fn run(
                 random::execute(g, st, || unsafe { rand() }, unsafe { VM_RandMax() })
             }
             _ => {
-                if !value_op(g, st) {
-                    return stop(2, st.op as i32);
+                if let Err((status, detail)) = value_op(g, st) {
+                    return stop(status, detail);
                 }
             }
         }
@@ -324,7 +350,7 @@ unsafe fn run(
 // Share the vector, logical and string handlers between the flow,
 // native and image dispatchers rather than inlining three copies.
 #[inline(never)]
-fn value_op(g: &mut [f32], st: &Statement) -> bool {
+fn value_op(g: &mut [f32], st: &Statement) -> Result<(), (i32, i32)> {
     let (a, b, c) = (st.a as usize, st.b as usize, st.c as usize);
     match st.op {
         OP_MUL_V => g[c] = g[a] * g[b] + g[a + 1] * g[b + 1] + g[a + 2] * g[b + 2],
@@ -361,12 +387,9 @@ fn value_op(g: &mut [f32], st: &Statement) -> bool {
         OP_OR => g[c] = truth(g[a] != 0.0 || g[b] != 0.0),
         OP_EQ_S | OP_NE_S => {
             // NE_S returns libc's actual comparison, not a boolean.
-            let diff = unsafe {
-                strcmp(
-                    PR_GetString(g[a].to_bits() as i32),
-                    PR_GetString(g[b].to_bits() as i32),
-                )
-            };
+            let left = string(g[a].to_bits() as i32)?;
+            let right = string(g[b].to_bits() as i32)?;
+            let diff = unsafe { strcmp(left, right) };
             g[c] = if st.op == OP_EQ_S {
                 truth(diff == 0)
             } else {
@@ -375,11 +398,11 @@ fn value_op(g: &mut [f32], st: &Statement) -> bool {
         }
         OP_NOT_S => {
             let n = g[a].to_bits() as i32;
-            g[c] = truth(n == 0 || unsafe { *PR_GetString(n) == 0 });
+            g[c] = truth(n == 0 || unsafe { *string(n)? == 0 });
         }
-        _ => return false,
+        _ => return Err((2, st.op as i32)),
     }
-    true
+    Ok(())
 }
 
 /// Stop at the first return, before the function-frame epilogue.
@@ -389,6 +412,7 @@ fn value_op(g: &mut [f32], st: &Statement) -> bool {
 /// words and `len` loaded statements respectively, with exclusive access to
 /// globals, valid string handles and validated indices and control flow.
 /// Harness string and RNG helpers cannot reenter or access the globals.
+#[cfg(not(feature = "pr_exec_live"))]
 #[no_mangle]
 pub unsafe extern "C" fn VM_RunFlow(
     globals: *mut f32,

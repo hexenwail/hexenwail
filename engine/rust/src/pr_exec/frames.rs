@@ -35,6 +35,14 @@ pub struct Invocation {
     pub(super) switch: f32,
     pub(super) switching: i32,
     base: i32,
+    // Only a trace stop is between profile checkpoints. charge is the
+    // number executed so far; steps remains the last CALL/RETURN charge.
+    #[cfg(feature = "pr_exec_live")]
+    phase: i32,
+    #[cfg(feature = "pr_exec_live")]
+    target: i32,
+    #[cfg(feature = "pr_exec_live")]
+    charge: i32,
 }
 
 // Stable across image switches; the buffers are shared by nested calls.
@@ -61,19 +69,48 @@ pub struct Image {
     num_functions: i32,
     num_builtins: i32,
     v6: i32,
+    #[cfg(not(feature = "pr_exec_live"))]
     quake: i32,
+    #[cfg(feature = "pr_exec_live")]
+    quake_first: i32,
+    #[cfg(feature = "pr_exec_live")]
+    hooks: i32,
+    #[cfg(feature = "pr_exec_live")]
+    num_fields: usize,
     edicts: *mut super::entities::Edicts,
     leaves: *const Option<unsafe extern "C" fn(*mut f32)>,
 }
 
 impl Image {
+    // In a linked image a CALL or RETURN can switch conventions without
+    // yielding. Classify the caller, not the callee or the image at entry.
+    #[inline(always)]
+    fn in_quake(&self) -> bool {
+        #[cfg(feature = "pr_exec_live")]
+        {
+            self.current >= unsafe { self.functions.add(self.quake_first as usize) }
+        }
+        #[cfg(not(feature = "pr_exec_live"))]
+        {
+            self.quake != 0
+        }
+    }
+
     #[inline(always)]
     pub(super) fn entity(&mut self, g: &mut [f32], st: &Statement) -> Result<(), i32> {
-        // VM_Poll has entered a function of this image. The host supplies
-        // disjoint edict storage whenever entity operations are permitted.
+        // The current function belongs to the active image, even when its
+        // caller belongs to a suspended image on the same stack.
         let function = unsafe { self.current.offset_from(self.functions) } as i32;
         let ed = unsafe { self.edicts.as_mut() }.ok_or(2)?;
-        super::entities::execute(g, st, ed, function, self.quake != 0)
+        super::entities::execute(
+            g,
+            st,
+            ed,
+            function,
+            self.in_quake(),
+            #[cfg(feature = "pr_exec_live")]
+            self.num_fields,
+        )
     }
 }
 
@@ -86,6 +123,8 @@ const BAD_CALL: i32 = 9;
 const BAD_BUILTIN: i32 = 10;
 const STACK_FULL: i32 = 11;
 const LOCALS_FULL: i32 = 12;
+pub(super) const TRACE: i32 = 13;
+pub(super) const CALL_HOOK: i32 = 14;
 
 // Scalar and vector frames are common. Avoid an out-of-line memcpy for
 // these short transfers between the disjoint locals stack and globals.
@@ -198,7 +237,7 @@ impl Image {
     #[inline(always)]
     pub(super) fn call(&mut self, g: &mut [f32], st: &Statement) -> Result<Call, (i32, i32)> {
         self.argc = i32::from(st.op - 51);
-        if self.argc != 0 && self.quake == 0 {
+        if self.argc != 0 && !self.in_quake() {
             let words = g.as_mut_ptr();
             unsafe {
                 if self.argc >= 2 {
@@ -211,6 +250,15 @@ impl Image {
         if n <= 0 || n >= self.num_functions {
             return Err((BAD_CALL, n));
         }
+        #[cfg(feature = "pr_exec_live")]
+        if self.hooks != 0 {
+            return Err((CALL_HOOK, n));
+        }
+        self.resolve(g, n)
+    }
+
+    #[inline(always)]
+    fn resolve(&mut self, g: &mut [f32], n: i32) -> Result<Call, (i32, i32)> {
         let f = unsafe { self.functions.add(n as usize) };
         let first = unsafe { (*f).first };
         if first < 0 {
@@ -232,6 +280,31 @@ impl Image {
 }
 
 impl Invocation {
+    // Fold tracing into the dispatch budget, including all fused operations.
+    // After PrintStatement permit just the printed instruction, then yield
+    // again before the next. A builtin can change pr_trace between polls.
+    #[inline(always)]
+    pub(super) fn budget(&mut self) -> (i32, i32) {
+        #[cfg(feature = "pr_exec_live")]
+        {
+            if self.phase == TRACE {
+                self.phase = 0;
+                return (self.charge, self.charge + 1);
+            }
+            if unsafe { pr_trace } != 0 {
+                return (self.steps, self.steps);
+            }
+        }
+        (self.steps, super::STEP_LIMIT)
+    }
+
+    #[cfg(feature = "pr_exec_live")]
+    pub(super) fn trace(&mut self, pc: i32, steps: i32) {
+        self.phase = TRACE;
+        self.pc = pc;
+        self.charge = steps;
+    }
+
     #[inline(always)]
     pub(super) fn finished(&self, image: &Image) -> bool {
         image.depth == self.base
@@ -252,7 +325,8 @@ unsafe fn copy_triple(words: *mut f32, dst: usize, src: usize) {
 ///
 /// # Safety
 /// Functions must contain `count` records. Counts are nonnegative.
-/// The driver checks the step budget and publishes the call before reentry.
+/// The driver must bypass this shortcut during trace or call hooks, check
+/// the step budget, and publish the call before reentry.
 #[no_mangle]
 pub unsafe extern "C" fn VM_PollBuiltin(
     n: i32,
@@ -286,8 +360,9 @@ pub unsafe extern "C" fn VM_PollBuiltin(
 /// A non-null leaves table has num_builtins entries for this exact binding.
 /// Leaves must return normally, never reenter or switch images, and access
 /// VM words only via the supplied pointer, without retaining it.
-#[no_mangle]
-pub unsafe extern "C" fn VM_Poll(image: &mut Image, inv: &mut Invocation, entry: i32) -> Outcome {
+#[cfg_attr(not(feature = "pr_exec_live"), export_name = "VM_Poll")]
+#[cfg_attr(feature = "pr_exec_live", inline(always))]
+pub unsafe extern "C" fn poll_image(image: &mut Image, inv: &mut Invocation, entry: i32) -> Outcome {
     let words = image.num_globals as usize + unsafe { (*image.storage).tail_slack as usize };
     let g = unsafe { slice::from_raw_parts_mut(image.words, words) };
     let code = unsafe { slice::from_raw_parts(image.code, image.num_statements as usize) };
@@ -311,6 +386,8 @@ extern "C" {
     static mut pr_argc: i32;
     static mut pr_numbuiltins: i32;
     static mut is_progs_v6: i32;
+    #[cfg(feature = "pr_exec_live")]
+    static mut pr_trace: i32;
 }
 
 // dprograms_t header through its last count. The loader owns the offsets.
@@ -332,41 +409,62 @@ pub struct Action {
 }
 
 /// # Safety
-/// Same as VM_Poll for the active native image. The counters must denote
-/// exclusive C storage. No callback may reenter until this returns.
+/// The driver supplies exclusive access to the validated active image
+/// (including its actual globals tail), the 64-frame and 2048-word stacks,
+/// and their counters. Restore the image before resuming each invocation.
+/// The driver resets tracing before entry. Live `quake_first` is the first
+/// Quake function index, or the function count if none. `edicts` describes
+/// a separate arena of whole edicts with initialized variable fields and
+/// valid target offsets, or an empty arena with absent client bindings.
+/// String lookup and RNG helpers must return normally, never reenter, and
+/// not alias mutable VM words. Leaf bindings must obey VM_Poll's contract.
 #[no_mangle]
 pub unsafe extern "C" fn VM_PollNative(
     host: &Host,
     inv: &mut Invocation,
     entry: i32,
     program: &Program,
+    #[cfg(not(feature = "pr_exec_live"))]
     quake: i32,
+    #[cfg(feature = "pr_exec_live")] quake_first: i32,
     leaves: *const Option<unsafe extern "C" fn(*mut f32)>,
+    #[cfg(feature = "pr_exec_live")] edicts: *mut super::entities::Edicts,
+    #[cfg(feature = "pr_exec_live")] hooks: i32,
 ) -> Action {
     let mut vm = Native {
         host,
         program,
+        #[cfg(not(feature = "pr_exec_live"))]
         quake,
+        #[cfg(feature = "pr_exec_live")]
+        quake_first,
+        #[cfg(feature = "pr_exec_live")]
+        edicts,
+        #[cfg(feature = "pr_exec_live")]
+        hooks,
     };
-    // An audited table can keep dispatching inside Rust. Keep its context
-    // local until an actual yield instead of publishing at every leaf.
+    let dispatch = |vm: &mut Native<'_>, inv: &mut Invocation| unsafe {
+        let words = program.globals as usize + host.storage.tail_slack as usize;
+        let g = slice::from_raw_parts_mut(pr_globals, words);
+        let code = slice::from_raw_parts(pr_statements, program.statements as usize);
+        poll(vm, g, code, is_progs_v6 != 0, inv, entry)
+    };
     let out = if leaves.is_null() {
-        unsafe {
-            let words = program.globals as usize + host.storage.tail_slack as usize;
-            let g = slice::from_raw_parts_mut(pr_globals, words);
-            let code = slice::from_raw_parts(pr_statements, program.statements as usize);
-            poll(&mut vm, g, code, is_progs_v6 != 0, inv, entry)
-        }
+        dispatch(&mut vm, inv)
     } else {
+        // Keep the context local across audited leaves.
         vm.with_frame(|image| {
             image.leaves = leaves;
-            unsafe { VM_Poll(image, inv, entry) }
+            unsafe { poll_image(image, inv, entry) }
         })
     };
     // Normal checkpoints publish the statement themselves. A fault in
     // the middle of a block needs the actual failing instruction instead.
-    if out.status != 0 && out.status != BUILTIN {
-        unsafe { pr_xstatement = out.pc };
+    match out.status {
+        0 | BUILTIN | TRACE | super::BAD_STRING => {}
+        #[cfg(feature = "pr_exec_live")]
+        CALL_HOOK => inv.phase = CALL_HOOK,
+        _ => unsafe { pr_xstatement = out.pc },
     }
     Action {
         status: out.status,
@@ -390,17 +488,21 @@ impl Context for Image {
 struct Native<'a> {
     host: &'a Host,
     program: &'a Program,
+    #[cfg(not(feature = "pr_exec_live"))]
     quake: i32,
+    #[cfg(feature = "pr_exec_live")]
+    quake_first: i32,
+    #[cfg(feature = "pr_exec_live")]
+    edicts: *mut super::entities::Edicts,
+    #[cfg(feature = "pr_exec_live")]
+    hooks: i32,
 }
 
 impl Context for Native<'_> {
     #[inline(always)]
     fn with_frame<T>(&mut self, op: impl FnOnce(&mut Image) -> T) -> T {
-        let Self {
-            host,
-            program,
-            quake,
-        } = *self;
+        let host = self.host;
+        let program = self.program;
         unsafe {
             let mut image = Image {
                 words: pr_globals,
@@ -417,8 +519,18 @@ impl Context for Native<'_> {
                 num_functions: program.functions,
                 num_builtins: pr_numbuiltins,
                 v6: is_progs_v6,
-                quake,
+                #[cfg(not(feature = "pr_exec_live"))]
+                quake: self.quake,
+                #[cfg(not(feature = "pr_exec_live"))]
                 edicts: core::ptr::null_mut(),
+                #[cfg(feature = "pr_exec_live")]
+                quake_first: self.quake_first,
+                #[cfg(feature = "pr_exec_live")]
+                hooks: self.hooks,
+                #[cfg(feature = "pr_exec_live")]
+                num_fields: program.entity_fields as usize,
+                #[cfg(feature = "pr_exec_live")]
+                edicts: self.edicts,
                 leaves: core::ptr::null(),
             };
             let out = op(&mut image);
@@ -444,6 +556,34 @@ unsafe fn poll(
     if inv.steps == 0 {
         if let Err(out) = ctx.with_frame(|image| start(image, g, code, inv, entry)) {
             return out;
+        }
+    }
+    #[cfg(feature = "pr_exec_live")]
+    if inv.phase == CALL_HOOK {
+        // The CALL checkpoint, arguments and hook have already run. C sets
+        // target to zero for a consumed fixture, otherwise to the (possibly
+        // redirected) callee. Do not reread a potentially aliased operand.
+        inv.phase = 0;
+        let n = inv.target;
+        if n != 0 {
+            let result = ctx.with_frame(|image| {
+                if n < 0 || n >= image.num_functions {
+                    return Err((BAD_CALL, n));
+                }
+                image.resolve(g, n)
+            });
+            match result {
+                Ok(Call::Enter(next)) => inv.pc = next,
+                Ok(Call::Leaf(leaf)) => unsafe { leaf(g.as_mut_ptr()) },
+                Err((status, detail)) => {
+                    return Outcome {
+                        pc: inv.pc - 1,
+                        steps: inv.steps,
+                        status,
+                        detail,
+                    }
+                }
+            }
         }
     }
     unsafe { run(g, code, v6, inv, Some(ctx)) }

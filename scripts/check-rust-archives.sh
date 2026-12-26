@@ -37,6 +37,10 @@ for target in hexenwail h2ded hwsv; do
     manifest="$build/rust/archive-$target.txt"
     links="$build/rust/link-libraries-$target.txt"
     binary="$build/bin/$target"
+    if [ "$variant" = client ]; then
+        features=${features/$common,/$common,vm_callbacks,}
+    fi
+    features=pr_exec_live,$features
     expected="$target|$archive|$features"
     [ "$(cat "$manifest")" = "$expected" ] || {
         echo "FAIL: archive/feature mapping in $manifest differs from $expected" >&2
@@ -65,6 +69,7 @@ for target in hexenwail h2ded hwsv; do
     # one Rust panic/personality definition from its one linked archive.
     for file in "$archive" "$binary"; do
         check_count "$file" rust_eh_personality 1
+        check_count "$file" VM_PollNative 1
         check_count "$file" W_LoadWadFile "$wad"
         check_count "$file" Info_ValueForKey "$info"
         check_count "$file" HWNET_Init "$hw"
@@ -72,6 +77,9 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" net_landrivers "$h2"
         check_count "$file" UDP_Init "$h2"
         for sym in SV_SetIdealPitch SV_ClientThink SV_RunClients; do
+            if [ "$variant" = client ] && [ "$file" = "$archive" ] && [ "$sym" = SV_RunClients ]; then
+                sym=SV_TryRunClients
+            fi
             check_count "$file" "$sym" "$h2"
         done
         # hwsv supplies the plain names through its C transport shim.
@@ -106,7 +114,11 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" SV_HullPointContents 1
         check_count "$file" SV_HullForEntity 1
         check_count "$file" SV_InitBoxHull 1
-        check_count "$file" SV_LinkEdict 1
+        if [ "$variant" = client ] && [ "$file" = "$archive" ]; then
+            check_count "$file" World_TryLinkEdict 1
+        else
+            check_count "$file" SV_LinkEdict 1
+        fi
         check_count "$file" SV_UnlinkEdict 1
         check_count "$file" SV_ClearWorld 1
         check_count "$file" SV_Move 1
@@ -205,11 +217,13 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" "$want"
         check_count "$binary" "$sym" "$want"
     done
-    # E2 / slice E: SV_SpawnServer is the archive's in the Hexen II targets,
-    # and hwsv's is HexenWorld's own in its archive (sv_spawn_hw.rs, #1136),
-    # so every archive and every binary has one.
+    # The client resolves the public ABI in C after a checked Rust return.
     # SV_PrintMapCheck is C (sv_main_variadic.c) and in no archive.
-    check_count "$archive" SV_SpawnServer 1
+    if [ "$variant" = client ]; then
+        check_count "$archive" SV_TrySpawnServer 1
+    else
+        check_count "$archive" SV_SpawnServer 1
+    fi
     check_count "$binary" SV_SpawnServer 1
     check_count "$archive" SV_PrintMapCheck 0
     check_count "$binary" SV_PrintMapCheck "$h2"

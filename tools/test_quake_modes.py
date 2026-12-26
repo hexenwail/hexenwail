@@ -159,9 +159,9 @@ def source_checks(src):
     # Host_Game_f's order.
     try:
         body = function(rs, "unsafe extern \"C\" fn Host_Game_f()")
-        order = [body.index("fs_quake_open("), body.index("QuakeFS_TargetClientReset()"),
+        order = [body.index("fs_quake_open("), body.index("QuakeFS_TargetClientReset"),
                  body.index("fs_unwind_searchpaths(FS_BASE_NOMP_SEARCHPATHS"),
-                 body.index("fs_quake_install(&qpaks"), body.index("QuakeFS_TargetClientReinit()")]
+                 body.index("fs_quake_install(&qpaks"), body.index("QuakeFS_TargetClientReinit")]
         if order != sorted(order):
             errs.append("Host_Game_f: open PAK < reset < unwind < install < reinit is broken")
         if "fs_quake_restore_startup()" not in body:

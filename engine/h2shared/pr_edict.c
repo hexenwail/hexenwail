@@ -24,6 +24,9 @@
 #include "quake_sound.h"
 #include "quake_effects.h"
 #include "q_ctype.h"
+#ifdef PR_EXEC_LIVE
+#include "pr_exec_live.h"
+#endif
 
 #if !defined(H2W)
 #define SV_CURSKILL	current_skill
@@ -66,6 +69,16 @@ qboolean PR_InQuakeCode (void)
 		(PR_TwoImages () && pr_xfunction &&
 		 pr_xfunction - pr_functions >= pr_cross_first));
 }
+
+#ifdef PR_EXEC_LIVE
+/* Calls and returns can cross this boundary inside a single poll. */
+int VM_QuakeFirst (void)
+{
+	if (PR_TwoImages ())
+		return pr_cross_first;
+	return PR_InQuakeCode () ? 0 : progs->numfunctions;
+}
+#endif
 
 /* H2's Killed leaves corpse handling to th_die. Quake's Killed would
  * have disabled further damage before that callback. Without this,
@@ -7497,13 +7510,14 @@ load_image:
 	 * every later sv_globals read and write lands outside the image, for the
 	 * whole life of the server.  Measure the table's own reach instead of
 	 * trusting the CRC for it; `def' itself is the walk's cursor, so the
-	 * measurement takes its own.  uhexen2-w70p. */
-	if (def)
+	 * measurement takes its own. Quake binds globals by name instead of
+	 * using a table, but still needs the fixed return and parameter slots.
+	 * uhexen2-w70p. */
 	{
 		const sv_def_t	*d;
-		int		need = 0;
+		int		need = RESERVED_OFS;
 
-		for (d = def; d->field; d++)
+		for (d = def; d && d->field; d++)
 		{
 			/* offsets come from offsetof() in the tables above, so the
 			 * only question is how far past the last one the value it
@@ -7821,25 +7835,28 @@ static void PR_AllocStringSlots (void)
 	memset ((void *)(pr_knownstrings + old_maxknownstrings), 0, PR_STRING_ALLOCSLOTS * sizeof(char *));
 }
 
-const char *PR_GetString (int num)
+/* A poll must return to C before a failed lookup can abort the host. */
+#ifndef PR_EXEC_LIVE
+static
+#endif
+const char *VM_TryString (int num)
 {
 	if (num >= 0 && num < pr_stringssize)
 		return pr_strings + num;
-	else if (num < 0 && num >= -pr_numknownstrings)
-	{
-		if (!pr_knownstrings[-1 - num])
-		{
-			Host_Error ("%s: attempt to get a non-existant string %d\n",
-								__thisfunc__, num);
-			return "";
-		}
+	if (num < 0 && num >= -pr_numknownstrings)
 		return pr_knownstrings[-1 - num];
-	}
-	else
-	{
-		Host_Error ("%s: invalid string offset %d\n", __thisfunc__, num);
-		return "";
-	}
+	return NULL;
+}
+
+const char *PR_GetString (int num)
+{
+	const char *s = VM_TryString (num);
+
+	if (s)
+		return s;
+	if (num < 0 && num >= -pr_numknownstrings)
+		Host_Error ("%s: attempt to get a non-existant string %d\n", __thisfunc__, num);
+	Host_Error ("%s: invalid string offset %d\n", __thisfunc__, num);
 }
 
 int PR_SetEngineString (const char *s)

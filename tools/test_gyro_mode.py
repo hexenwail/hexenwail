@@ -404,7 +404,7 @@ def check_order(texts, errors):
     # the Rust FS_Gamedir calls the client-reinit hook first, and the hook
     # (and the C original it mirrors) ends with IN_GyroNewGame
     rs = texts["engine/rust/src/quakefs.rs"]
-    a = rs.find("    QuakeFS_TargetClientReinit();\n")
+    a = rs.find("QuakeFS_TargetClientReinit", rs.index('unsafe extern "C" fn Host_Game_f()'))
     b = rs.find("    Cbuf_AddText(QuakeFS_TargetStartupScript());\n")
     if a < 0 or b < a:
         errors.append("quakefs.rs FS_Gamedir must reinit the client before queueing the startup script")

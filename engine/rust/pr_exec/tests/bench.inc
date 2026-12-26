@@ -3,9 +3,8 @@ static int callbacks;
 static void count_call(void) { callbacks++; }
 #include "fabs.inc"
 static void count_leaf(float *words) { (void)words; count_call(); }
-static void fabs_leaf(float *words) { words[OFS_RETURN] = fabs(words[OFS_PARM0]); }
 static const builtin_t math_table[] = { NULL, PF_fabs, builtin };
-static const vm_leaf math_leaves[] = { NULL, fabs_leaf, NULL };
+static const vm_leaf math_leaves[] = { NULL, PR_FabsWords, NULL };
 
 /* Change the table while suspended: the old leaf must not run on resume. */
 static void rebind(void)
@@ -55,18 +54,12 @@ static void record_time(double *ordered, int j, double elapsed)
 
 #ifdef VM_GAMEBENCH
 #include "round.inc"
-static void round_leaf(float *words)
-{
-	float f = words[OFS_PARM0];
-	double bias = PR_RoundBias();
-	words[OFS_RETURN] = f > 0 ? (int)(f + bias) : (int)(f - bias);
-}
 
 static void game_benchmark(void)
 {
 	enum { runs = 200000, samples = 5 };
 	static const builtin_t native[] = { [36] = PF_rint, [43] = PF_fabs };
-	static const vm_leaf audited[] = { [36] = round_leaf, [43] = fabs_leaf };
+	static const vm_leaf audited[] = { [36] = PR_RoundWords, [43] = PR_FabsWords };
 	reset_vm();
 #include "game.inc"
 	pr_builtins = leaf_table = native;

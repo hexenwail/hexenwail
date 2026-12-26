@@ -24,7 +24,6 @@ struct vm_image {
 	const vm_leaf *leaves;
 };
 extern struct outcome VM_Poll(struct vm_image *, struct vm_invocation *, int);
-extern int VM_PollBuiltin(int, const dfunction_t *, int, int);
 struct vm_host {
 	struct vm_storage storage;
 	int *depth, *used;
@@ -44,30 +43,7 @@ static struct vm_action poll_image(struct vm_invocation *inv, func_t entry)
 	                     pr_builtins == leaf_table ? leaves : NULL);
 }
 
-/* Only a consecutive native CALL with arguments already in place needs
- * the small poll. QC calls, faults and argument copies use full dispatch.
- * Retain only scalar cursors across each potentially reentrant builtin. */
-static __attribute__((noinline)) void poll_calls(struct vm_invocation *inv)
-{
-	int pc = inv->pc, steps = inv->steps;
-	while (steps < 100000 && !leaves && (unsigned)pc < (unsigned)progs->numstatements) {
-		const dstatement_t *st = &pr_statements[pc];
-		unsigned argc = st->op - OP_CALL0;
-		if (argc > 8 || (argc && !PF_QuakeProgs())) break;
-		int id = VM_PollBuiltin(G_INT(st->a), pr_functions, progs->numfunctions, pr_numbuiltins);
-		if (!id) break;
-#ifdef VM_COVERAGE
-		VM_Observed(st->op);
-#endif
-		pr_xstatement = pc++;
-		pr_argc = argc;
-		pr_xfunction->profile = (int)((unsigned)pr_xfunction->profile + 1);
-		steps++;
-		pr_builtins[id]();
-	}
-	inv->pc = pc;
-	inv->steps = steps;
-}
+#include "pr_poll_calls.h"
 
 static void run_rust(func_t entry, const char *name)
 {

@@ -45,7 +45,7 @@ static struct image client_image;
 static const char *server_slots[] = { "server" };
 static func_t disconnect_fn = 2;
 static int self;
-static enum { BAD_ENTRY, BAD_BUILTIN, BAD_SHUTDOWN } failure;
+static enum { BAD_ENTRY, BAD_BUILTIN, BAD_SHUTDOWN, BAD_SERVER } failure;
 static enum { OUTER, FAILING, TEARDOWN, DROPPED, RECOVERED } stage;
 enum { callee = 40, local = 60 };
 
@@ -127,6 +127,7 @@ static void server_builtin(void)
 		CHECK(pr_depth == 1 && localstack_used == 1 && pr_globals[local] == 11);
 		stage = FAILING;
 		pr_trace = true;
+		if (failure == BAD_SERVER) Host_Error("server builtin");
 		if (failure == BAD_SHUTDOWN) CL_ShutdownCSProgs();
 		else CSQC_DrawHud();
 		abort();
@@ -174,6 +175,7 @@ static void setup(void)
 	ins(21, OP_RETURN, local, 0, 0);
 	pr_functions[3] = pr_functions[1];
 	pr_functions[3].first_statement = 2;
+	if (failure == BAD_SERVER) return;
 
 	client_image = server_image;
 	client_image.functions[1].first_statement = 10;
@@ -198,7 +200,7 @@ static void setup(void)
 
 int main(void)
 {
-	for (failure = BAD_ENTRY; failure <= BAD_SHUTDOWN; ++failure) {
+	for (failure = BAD_ENTRY; failure <= BAD_SERVER; ++failure) {
 		setup();
 		if (!setjmp(host_abort)) {
 			run_vm(1);
@@ -215,6 +217,6 @@ int main(void)
 		CHECK(pr_globals[OFS_RETURN] == 44 && pr_functions[3].profile == 1);
 		check_server();
 	}
-	puts("listen: C CSQC recovery passed (entry, builtin, shutdown; ClientDisconnect and next server call)");
+	puts("listen: C recovery passed (CSQC entry, builtin, shutdown, server builtin; ClientDisconnect and next server call)");
 	return 0;
 }
