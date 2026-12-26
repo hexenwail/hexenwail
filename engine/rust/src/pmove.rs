@@ -2,6 +2,7 @@
 //
 // HexenWorld player movement, from engine/hexenworld/shared/pmove.c
 // and engine/h2shared/sv_phys.c.
+// Client serverdata from engine/hexen2/cl_hw.c, frozen in pmove/tests/serverdata.c.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
@@ -74,6 +75,47 @@ extern "C" {
     pub(super) static mut waterlevel: c_int;
     pub(super) static mut watertype: c_int;
     pub(super) static mut realtime: f64;
+}
+
+/// The outer parser handles msg_badread, including partially read records.
+#[cfg(feature = "cl_hw_movevars")]
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadMoveVars(present: c_int, maxspeed: *mut f32, entgravity: *mut f32) {
+    use crate::msg_io::MSG_ReadFloat;
+
+    if present == 0 {
+        // Protocol 24: reset prediction to hwsv defaults on every signon,
+        // but leave the server's cleared per-player overrides alone.
+        movevars = MoveVars {
+            gravity: 800.0,
+            stopspeed: 100.0,
+            maxspeed: 360.0,
+            spectatormaxspeed: 500.0,
+            accelerate: 10.0,
+            airaccelerate: 0.7,
+            wateraccelerate: 10.0,
+            friction: 4.0,
+            waterfriction: 1.0,
+            entgravity: 1.0,
+        };
+        return;
+    }
+
+    // SV_New_f writes these in movevars_t field order.
+    movevars = MoveVars {
+        gravity: MSG_ReadFloat(),
+        stopspeed: MSG_ReadFloat(),
+        maxspeed: MSG_ReadFloat(),
+        spectatormaxspeed: MSG_ReadFloat(),
+        accelerate: MSG_ReadFloat(),
+        airaccelerate: MSG_ReadFloat(),
+        wateraccelerate: MSG_ReadFloat(),
+        friction: MSG_ReadFloat(),
+        waterfriction: MSG_ReadFloat(),
+        entgravity: MSG_ReadFloat(),
+    };
+    *maxspeed = movevars.maxspeed;
+    *entgravity = movevars.entgravity;
 }
 
 /// Snapshot cvars at map spawn, not on each replay. Per-player gravity is

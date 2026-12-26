@@ -399,22 +399,6 @@ static void HWCL_WriteUsercmd (sizebuf_t *buf, const hwcl_usercmd_t *cmd,
 	if (bits & (1 << 7)) MSG_WriteByte (buf, cmd->msec);
 }
 
-/* Protocol 24 sends no movevars, and a zeroed movevars_t means no gravity and
- * a maxspeed of zero.  These are hwsv's own cvar defaults (sv_phys.c). */
-static void HWCL_DefaultMoveVars (void)
-{
-	movevars.gravity = 800.0f;
-	movevars.stopspeed = 100.0f;
-	movevars.maxspeed = 360.0f;
-	movevars.spectatormaxspeed = 500.0f;
-	movevars.accelerate = 10.0f;
-	movevars.airaccelerate = 0.7f;
-	movevars.wateraccelerate = 10.0f;
-	movevars.friction = 4.0f;
-	movevars.waterfriction = 1.0f;
-	movevars.entgravity = 1.0f;
-}
-
 static qboolean HWCL_ValidProtocol (int protocol)
 {
 	return protocol == HW_OLD_PROTOCOL_VERSION ||
@@ -641,23 +625,8 @@ static void HWCL_ParseServerData (void)
 	Con_Printf ("HexenWorld server set the gamedir to %s\n", gamedir);
 	playernum = MSG_ReadByte ();
 	q_strlcpy (levelname, MSG_ReadString (), sizeof(levelname));
-	HWCL_DefaultMoveVars ();
-	if (hwcl_protocol >= HW_PROTOCOL_VERSION)
-	{
-		/* SV_New_f writes these in movevars_t field order. */
-		movevars.gravity = MSG_ReadFloat ();
-		movevars.stopspeed = MSG_ReadFloat ();
-		movevars.maxspeed = MSG_ReadFloat ();
-		movevars.spectatormaxspeed = MSG_ReadFloat ();
-		movevars.accelerate = MSG_ReadFloat ();
-		movevars.airaccelerate = MSG_ReadFloat ();
-		movevars.wateraccelerate = MSG_ReadFloat ();
-		movevars.friction = MSG_ReadFloat ();
-		movevars.waterfriction = MSG_ReadFloat ();
-		movevars.entgravity = MSG_ReadFloat ();
-		hwcl_server_state.maxspeed = movevars.maxspeed;
-		hwcl_server_state.entgravity = movevars.entgravity;
-	}
+	HWCL_ReadMoveVars (hwcl_protocol >= HW_PROTOCOL_VERSION,
+			   &hwcl_server_state.maxspeed, &hwcl_server_state.entgravity);
 	if (msg_badread)
 		return;
 

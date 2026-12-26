@@ -16,6 +16,7 @@ void M_HW_RememberServer (const char *address);
 extern cvar_t hw_spectator;
 
 void HWCL_Init (void);
+void HWCL_ReadMoveVars (int present, float *maxspeed, float *entgravity);
 void HWCL_SetInfo (const char *key, const char *value);
 /* Send a console command line to the HexenWorld server.  False when not
  * connected (still handshaking, or no HexenWorld session at all). */
