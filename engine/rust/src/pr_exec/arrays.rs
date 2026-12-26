@@ -30,10 +30,6 @@ pub(super) fn execute(g: &mut [f32], st: &super::Statement, num_globals: usize) 
         OP_BITOR => g[c] = (cvt_c(g[a]) | cvt_c(g[b])) as f32,
         OP_BITSET => g[b] = (cvt_c(g[b]) | cvt_c(g[a])) as f32,
         OP_BITCLR => g[b] = (cvt_c(g[b]) & !cvt_c(g[a])) as f32,
-        OP_MULSTORE_F => g[b] *= g[a],
-        OP_DIVSTORE_F => g[b] /= g[a],
-        OP_ADDSTORE_F => g[b] += g[a],
-        OP_SUBSTORE_F => g[b] -= g[a],
         // A may overlap B, even when it is a scalar multiplier.
         OP_MULSTORE_V => {
             for i in 0..3 {

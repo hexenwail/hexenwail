@@ -11,6 +11,7 @@ src=engine/rust/pr_boundary/tests
 # comparisons witness shutdown requests; the separate listen fixture runs
 # the real shutdown/drop path without engine startup, rendering or sockets.
 ln -s "$PWD/engine/h2shared/pr_exec.c" "$work/interpreter.inc"
+sed -n '/^static void PF_fabs (/,/^}/p' engine/h2shared/pr_cmds.c > "$work/fabs.inc"
 sed -n '/^void PR_SaveVMState (/,/^}/p; /^void PR_RestoreVMState (/,/^}/p' \
     engine/h2shared/pr_edict.c > "$work/switch.inc"
 sed -n '/^qboolean[[:space:]]*csqc_active;/p
@@ -63,7 +64,7 @@ for target in listen h2ded hwsv; do
         -Wall -Wextra -Werror "${flags[@]}" -Iengine/h2shared -Iengine/rust
         -Icommon -I"$work" '-Wl,--gc-sections')
     cargo build --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
-        --target-dir "$work/rust" --features "$features,sv_move,sv_phys,vm_callbacks"
+        --target-dir "$work/rust" --features "$features,sv_move,sv_phys,vm_callbacks,pr_exec"
     cc "${cflags[@]}" "$src/boundary.c" "$work/protocol.o" common/qsnprint.c \
         engine/rust/phys_target.c "${adapters[@]}" "$work/rust/release/libengine_rs.a" \
         -lm -o "$work/$target"

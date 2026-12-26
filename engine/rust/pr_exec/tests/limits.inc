@@ -4,7 +4,8 @@
 #include <unistd.h>
 
 struct limit_case {
-	enum { LIMIT_ENTRY, LIMIT_CALL, LIMIT_DEPTH, LIMIT_LOCALS, LIMIT_STEPS } kind;
+	enum { LIMIT_ENTRY, LIMIT_CALL, LIMIT_DEPTH, LIMIT_LOCALS, LIMIT_STEPS,
+	       LIMIT_CHAIN, LIMIT_STORE, LIMIT_BRANCH } kind;
 	int value;
 	const char *error;
 };
@@ -53,6 +54,18 @@ static void limit_fatal(void)
 		check_run_error("CALL0 ", 1, 2, 1, 1);
 		CHECK(pr_functions[2].profile == 0 && pr_globals[2107] == 23);
 		break;
+	case LIMIT_CHAIN:
+		check_run_error("CALL0 ", 5, 1, 1, 100000);
+		CHECK(pr_globals[44] == 2);
+		break;
+	case LIMIT_STORE:
+		check_run_error("STORE_F ", 5, 1, 1, 0);
+		CHECK(pr_globals[42] == 2 && !pr_globals[44]);
+		break;
+	case LIMIT_BRANCH:
+		check_run_error("IFNOT ", 5, 1, 1, 0);
+		CHECK(pr_globals[42] == 1);
+		break;
 	case LIMIT_STEPS:
 		/* The rejected RETURN neither transfers the result nor charges
 		 * the pending instruction count to the function profile. */
@@ -61,6 +74,13 @@ static void limit_fatal(void)
 		break;
 	}
 	_exit(77);
+}
+
+static void chain_call(void)
+{
+	CHECK(pr_xstatement == 3 + (int)pr_globals[44] && !pr_argc);
+	CHECK(pr_xfunction->profile == 99999 + (int)pr_globals[44]);
+	pr_globals[44]++;
 }
 
 static void run_limit_case(void)
@@ -110,6 +130,9 @@ static void run_limit_case(void)
 		CHECK(pr_globals[OFS_RETURN] == 17 && pr_globals[2107] == 23);
 		CHECK(pr_functions[1].profile == 2 && pr_functions[2].profile == 2);
 		break;
+	case LIMIT_CHAIN:
+	case LIMIT_STORE:
+	case LIMIT_BRANCH:
 	case LIMIT_STEPS:
 		/* Dispatch forms all three operand pointers even for a relative
 		 * branch. Leave a valid word at globals[-1] in this child. */
@@ -120,7 +143,17 @@ static void run_limit_case(void)
 		ins(1, OP_SUB_F, 40, 41, 40);
 		ins(2, OP_IF, 40, -1, 0);
 		ins(3, OP_STORE_F, 41, 42, 0); /* instruction 99999 */
-		if (limit->value == 100001) {
+		if (limit->kind == LIMIT_CHAIN) {
+			hook = chain_call;
+			put_int(43, 7);
+			for (int i = 3; i <= 5; i++) ins(i, OP_CALL0, 43, 0, 0);
+		} else if (limit->kind == LIMIT_STORE) {
+			ins(4, OP_ADD_F, 42, 41, 42);
+			ins(5, OP_STORE_F, 42, 44, 0);
+		} else if (limit->kind == LIMIT_BRANCH) {
+			ins(4, OP_EQ_F, 42, 41, 42);
+			ins(5, OP_IFNOT, 42, 1, 0);
+		} else if (limit->value == 100001) {
 			ins(4, OP_ADD_F, 42, 41, 42);
 			ins(5, OP_RETURN, 42, 0, 0);
 		} else {
@@ -151,6 +184,9 @@ static void test_limits(void)
 		{ LIMIT_LOCALS, 2048, NULL },
 		{ LIMIT_LOCALS, 2049, "locals stack overflow\n" },
 		{ LIMIT_STEPS, 100000, NULL },
+		{ LIMIT_CHAIN, 100001, "runaway loop error\n" },
+		{ LIMIT_STORE, 100001, "runaway loop error\n" },
+		{ LIMIT_BRANCH, 100001, "runaway loop error\n" },
 		{ LIMIT_STEPS, 100001, "runaway loop error\n" }
 	};
 	size_t i;

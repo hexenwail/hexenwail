@@ -61,9 +61,10 @@ static void compare_entities(int pc, int status, const char *error)
 	prstack_t stack[MAX_STACK_DEPTH];
 	int locals[LOCALSTACK_SIZE];
 	struct vm_invocation inv = {0};
+	const struct vm_storage storage = { stack, locals, 0 };
 	struct vm_image rust = {
 		.words = words, .code = pr_statements, .functions = functions,
-		.stack = stack, .locals = locals, .num_globals = FLOW_WORDS,
+		.storage = &storage, .num_globals = FLOW_WORDS,
 		.num_statements = progs->numstatements, .num_functions = progs->numfunctions,
 		.quake = PF_QuakeProgs(), .edicts = &ed
 	};

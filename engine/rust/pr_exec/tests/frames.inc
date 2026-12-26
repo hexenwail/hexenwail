@@ -2,47 +2,91 @@
 struct vm_invocation {
 	int pc, steps;
 	float value;
-	int switching, charged, base;
+	int switching, base;
+};
+typedef void (*vm_leaf)(float *);
+static const builtin_t *leaf_table;
+static const vm_leaf *leaves;
+struct vm_storage {
+	prstack_t *stack;
+	int *locals;
+	int tail_slack;
 };
 struct vm_image {
 	float *words;
 	dstatement_t *code;
 	dfunction_t *functions;
-	prstack_t *stack;
-	int *locals;
+	const struct vm_storage *storage;
 	dfunction_t *current;
 	int statement, argc, depth, used;
 	int num_globals, num_statements, num_functions, num_builtins, v6, quake;
-	int tail_slack;
 	struct vm_edicts *edicts;
+	const vm_leaf *leaves;
 };
 extern struct outcome VM_Poll(struct vm_image *, struct vm_invocation *, int);
+extern int VM_PollBuiltin(int, const dfunction_t *, int, int);
+struct vm_host {
+	struct vm_storage storage;
+	int *depth, *used;
+};
+struct vm_action { int status, detail; };
+extern struct vm_action VM_PollNative(const struct vm_host *, struct vm_invocation *, int,
+                                      const dprograms_t *, int, const vm_leaf *);
+
+/* Only the invocation survives reentry. Rebind every image alias, including
+ * the leaf table, and publish the mutable context before returning to C. */
+static struct vm_action poll_image(struct vm_invocation *inv, func_t entry)
+{
+	static const struct vm_host host = {
+		{ pr_stack, localstack, PR_GLOBALS_TAIL_SLACK }, &pr_depth, &localstack_used
+	};
+	return VM_PollNative(&host, inv, entry, progs, PF_QuakeProgs(),
+	                     pr_builtins == leaf_table ? leaves : NULL);
+}
+
+/* Only a consecutive native CALL with arguments already in place needs
+ * the small poll. QC calls, faults and argument copies use full dispatch.
+ * Retain only scalar cursors across each potentially reentrant builtin. */
+static __attribute__((noinline)) void poll_calls(struct vm_invocation *inv)
+{
+	int pc = inv->pc, steps = inv->steps;
+	while (steps < 100000 && !leaves && (unsigned)pc < (unsigned)progs->numstatements) {
+		const dstatement_t *st = &pr_statements[pc];
+		unsigned argc = st->op - OP_CALL0;
+		if (argc > 8 || (argc && !PF_QuakeProgs())) break;
+		int id = VM_PollBuiltin(G_INT(st->a), pr_functions, progs->numfunctions, pr_numbuiltins);
+		if (!id) break;
+#ifdef VM_COVERAGE
+		VM_Observed(st->op);
+#endif
+		pr_xstatement = pc++;
+		pr_argc = argc;
+		pr_xfunction->profile = (int)((unsigned)pr_xfunction->profile + 1);
+		steps++;
+		pr_builtins[id]();
+	}
+	inv->pc = pc;
+	inv->steps = steps;
+}
 
 static void run_rust(func_t entry, const char *name)
 {
 	struct vm_invocation inv = {0};
 	for (;;) {
-		/* The builtin may have switched images or recursively entered QC.
-		 * Never cache image pointers across that boundary. */
-		struct vm_image image = {
-			pr_globals, pr_statements, pr_functions, pr_stack, localstack,
-			pr_xfunction, pr_xstatement, pr_argc, pr_depth, localstack_used,
-			progs->numglobals, progs->numstatements, progs->numfunctions,
-			pr_numbuiltins, is_progs_v6, PF_QuakeProgs(), PR_GLOBALS_TAIL_SLACK, NULL
-		};
-		struct outcome out = VM_Poll(&image, &inv, entry);
-		pr_xfunction = image.current;
-		pr_xstatement = image.statement;
-		pr_argc = image.argc;
-		pr_depth = image.depth;
-		localstack_used = image.used;
+		struct vm_action out = poll_image(&inv, entry);
+		if (out.status == 6) {
+			pr_trace = false;
+			pr_builtins[out.detail]();
+			if ((unsigned)inv.pc < (unsigned)progs->numstatements &&
+			    (unsigned)(pr_statements[inv.pc].op - OP_CALL0) <= 8)
+				poll_calls(&inv);
+			continue;
+		}
 		if (out.status == 7) Host_Error("PR_ExecuteProgram: NULL function %s", name);
 		if (out.status == 8) Host_Error("PR_ExecuteProgram: %s is builtin #%d, not a QuakeC function", name, out.detail);
 		pr_trace = false;
 		if (!out.status) return;
-		pr_xstatement = out.pc;
 		switch (out.status) {
-		case 6: pr_builtins[out.detail](); break;
 		case 1: PR_RunError("runaway loop error");
 		case 2: PR_RunError("Bad opcode %i", out.detail);
 		case 3: PR_RunError("%s not done yet!", pr_opnames[out.detail]);
@@ -109,6 +153,29 @@ static void test_legacy_frames(void)
 	CHECK(pr_xstatement == 1 && strstr(diagnostic, "array index out of bounds: 1\n"));
 }
 
+static void redirect_call(void)
+{
+	CHECK(pr_xstatement == 1 || pr_xstatement == 2);
+	CHECK(pr_xfunction->profile == pr_xstatement);
+	/* The second yield changes the third call from a builtin to QC. */
+	if (pr_xstatement == 2) put_int(40, 2);
+}
+
+static void test_redirect(void)
+{
+	reset_vm();
+	hook = redirect_call;
+	put_int(40, 7);
+	pr_functions[2].first_statement = 5;
+	pr_globals[41] = 17;
+	for (int i = 1; i <= 3; i++) ins(i, OP_CALL0, 40, 0, 0);
+	ins(4, OP_RETURN, OFS_RETURN, 0, 0);
+	ins(5, OP_RETURN, 41, 0, 0);
+	run_vm(1);
+	CHECK(pr_globals[OFS_RETURN] == 17 && pr_xstatement == 4 && !pr_depth);
+	CHECK(pr_functions[1].profile == 4 && pr_functions[2].profile == 1);
+}
+
 static void test_frames(void)
 {
 	for (int argc = 0; argc <= 8; ++argc) {
@@ -134,6 +201,7 @@ static void test_frames(void)
 	for (int lane = 0; lane < 2; ++lane) {
 		executor = lane ? run_rust : PR_ExecuteProgram;
 		test_legacy_frames();
+		test_redirect();
 		test_reentry();
 #ifndef H2W
 		test_image();

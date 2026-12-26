@@ -249,6 +249,7 @@ int main(int argc, char **argv)
 	test_arrays();
 	test_random();
 	test_frames();
+	test_leaf_resume();
 	test_entities();
 #ifdef VM_COVERAGE
 	for (size_t i = 0; i < sizeof(observed); i++) {

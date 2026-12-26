@@ -92,24 +92,48 @@ pub struct Outcome {
 }
 
 #[inline(always)]
-fn run(
+unsafe fn run(
     g: &mut [f32],
     code: &[Statement],
     v6: bool,
     inv: &mut frames::Invocation,
-    mut image: Option<&mut frames::Image>,
+    mut image: Option<&mut impl frames::Context>,
 ) -> Outcome {
-    let mut pc = inv.pc;
+    let base = code.as_ptr();
+    let mut cursor = base.wrapping_offset(inv.pc as isize);
     let mut steps = inv.steps;
-    let mut switch = (inv.switching != 0).then_some(inv.switch);
-    let num_globals = image.as_ref().map_or(g.len(), |vm| vm.num_globals as usize);
+    let num_globals = image
+        .as_deref_mut()
+        .map_or(g.len(), |ctx| ctx.with_frame(|vm| vm.num_globals as usize));
     // Only relative branches reinterpret zero-extended v6 operands as signed.
     let offset = |n: i32| if v6 { n as i16 as i32 } else { n };
+    // A resumed CALL commonly starts with a store of the return value.
+    // Dispatch the copy directly from the refreshed image, with no assumption
+    // about the source slot (a nested call can replace all three words).
+    if steps != 0 && steps < 100_000 {
+        let st = &code[inv.pc as usize];
+        if matches!(
+            st.op,
+            OP_STORE_F | OP_STORE_S | OP_STORE_ENT | OP_STORE_FLD | OP_STORE_FNC
+        ) {
+            #[cfg(feature = "pr_exec_coverage")]
+            unsafe {
+                VM_Observed(st.op)
+            };
+            g[st.b as usize] = g[st.a as usize];
+            steps += 1;
+            cursor = cursor.wrapping_add(1);
+        }
+    }
     loop {
-        let st = &code[pc as usize];
+        // Use a statement pointer on the hot path; only materialize the
+        // instruction number when publishing a checkpoint or diagnostic.
+        let pc = || unsafe { cursor.offset_from(base) as i32 };
+        assert!(code.as_ptr_range().contains(&cursor));
+        let st = unsafe { &*cursor };
         steps += 1;
         let stop = |status, detail| Outcome {
-            pc,
+            pc: pc(),
             steps,
             status,
             detail,
@@ -122,97 +146,104 @@ fn run(
             VM_Observed(st.op)
         };
         let (a, b, c) = (st.a as usize, st.b as usize, st.c as usize);
-        let mut advance = 1;
+        let mut following = cursor.wrapping_add(1);
+        // PR_ValidateBytecode checks fixed operand spans. Only use this for
+        // those direct words, never for computed indices or relative jumps.
+        macro_rules! word {
+            ($index:ident) => {
+                *unsafe { g.get_unchecked_mut($index) }
+            };
+        }
+        macro_rules! compare {
+            ($op:tt) => {{
+                let result = word!(a) $op word!(b);
+                word!(c) = truth(result);
+                // Forward the predicate to an adjacent branch, but keep
+                // the temporary store and both instruction charges.
+                if following < code.as_ptr_range().end {
+                    let next = unsafe { &*following };
+                    if matches!(next.op, OP_IF | OP_IFNOT) && next.a == st.c && steps < 100_000 {
+                        #[cfg(feature = "pr_exec_coverage")]
+                        unsafe {
+                            VM_Observed(next.op)
+                        };
+                        steps += 1;
+                        following = if result == (next.op == OP_IF) {
+                            following.wrapping_offset(offset(next.b) as isize)
+                        } else {
+                            following.wrapping_add(1)
+                        };
+                    }
+                }
+            }};
+        }
+        macro_rules! arithmetic {
+            ($op:tt) => {{
+                let result = word!(a) $op word!(b);
+                word!(c) = result;
+                // HCC emits a STORE of the arithmetic temporary for an
+                // assignment. Preserve both writes and charge both ops.
+                if following < code.as_ptr_range().end {
+                    let next = unsafe { &*following };
+                    if next.op == OP_STORE_F && next.a == st.c && steps < 100_000 {
+                        #[cfg(feature = "pr_exec_coverage")]
+                        unsafe {
+                            VM_Observed(next.op)
+                        };
+                        g[next.b as usize] = result;
+                        steps += 1;
+                        following = following.wrapping_add(1);
+                    }
+                }
+            }};
+        }
         match st.op {
-            OP_MUL_F => g[c] = g[a] * g[b],
-            OP_DIV_F => g[c] = g[a] / g[b],
-            OP_ADD_F => g[c] = g[a] + g[b],
-            OP_SUB_F => g[c] = g[a] - g[b],
-            OP_MUL_V => g[c] = g[a] * g[b] + g[a + 1] * g[b + 1] + g[a + 2] * g[b + 2],
-            // Write each lane before reading the next. Even a scalar multiplier
-            // can alias the destination, so it must be read again on every lane.
-            OP_MUL_FV | OP_MUL_VF => {
-                let (scalar, vector) = if st.op == OP_MUL_FV { (a, b) } else { (b, a) };
-                for i in 0..3 {
-                    g[c + i] = g[scalar] * g[vector + i];
-                }
+            OP_MUL_F => arithmetic!(*),
+            OP_DIV_F => arithmetic!(/),
+            OP_ADD_F => arithmetic!(+),
+            OP_SUB_F => arithmetic!(-),
+            OP_STORE_F | OP_STORE_S | OP_STORE_ENT | OP_STORE_FLD | OP_STORE_FNC => {
+                word!(b) = word!(a)
             }
-            OP_ADD_V | OP_SUB_V => {
-                for i in 0..3 {
-                    g[c + i] = if st.op == OP_ADD_V {
-                        g[a + i] + g[b + i]
-                    } else {
-                        g[a + i] - g[b + i]
-                    };
-                }
-            }
-            OP_STORE_F | OP_STORE_S | OP_STORE_ENT | OP_STORE_FLD | OP_STORE_FNC => g[b] = g[a],
-            OP_STORE_V => {
-                for i in 0..3 {
-                    g[b + i] = g[a + i];
-                }
-            }
-            OP_EQ_F => g[c] = truth(g[a] == g[b]),
-            OP_NE_F => g[c] = truth(g[a] != g[b]),
-            OP_EQ_V => g[c] = truth(g[a..a + 3] == g[b..b + 3]),
-            OP_NE_V => g[c] = truth(g[a..a + 3] != g[b..b + 3]),
-            OP_EQ_E | OP_EQ_FNC => g[c] = truth(g[a].to_bits() == g[b].to_bits()),
-            OP_NE_E | OP_NE_FNC => g[c] = truth(g[a].to_bits() != g[b].to_bits()),
-            OP_LE => g[c] = truth(g[a] <= g[b]),
-            OP_GE => g[c] = truth(g[a] >= g[b]),
-            OP_LT => g[c] = truth(g[a] < g[b]),
-            OP_GT => g[c] = truth(g[a] > g[b]),
-            OP_NOT_F => g[c] = truth(g[a] == 0.0),
-            OP_NOT_V => g[c] = truth(g[a..a + 3] == [0.0; 3]),
-            OP_NOT_ENT | OP_NOT_FNC => g[c] = truth(g[a].to_bits() == 0),
-            OP_AND => g[c] = truth(g[a] != 0.0 && g[b] != 0.0),
-            OP_OR => g[c] = truth(g[a] != 0.0 || g[b] != 0.0),
-            OP_EQ_S | OP_NE_S => {
-                // NE_S returns libc's actual comparison, not a boolean.
-                let diff = unsafe {
-                    strcmp(
-                        PR_GetString(g[a].to_bits() as i32),
-                        PR_GetString(g[b].to_bits() as i32),
-                    )
-                };
-                g[c] = if st.op == OP_EQ_S {
-                    truth(diff == 0)
-                } else {
-                    diff as f32
-                };
-            }
-            OP_NOT_S => {
-                let n = g[a].to_bits() as i32;
-                g[c] = truth(n == 0 || unsafe { *PR_GetString(n) == 0 });
-            }
+            OP_EQ_F => compare!(==),
+            OP_NE_F => compare!(!=),
+            OP_LE => compare!(<=),
+            OP_GE => compare!(>=),
+            OP_LT => compare!(<),
+            OP_GT => compare!(>),
             0 | OP_RETURN => {
                 let Some(vm) = image.as_deref_mut() else {
                     return stop(0, 0);
                 };
-                vm.checkpoint(inv, pc, steps);
-                let resume = vm.leave(g, a);
-                if inv.finished(vm) {
+                let (resume, finished) = vm.with_frame(|frame| {
+                    frame.checkpoint(inv, pc(), steps);
+                    let resume = frame.leave(g, a);
+                    (resume, inv.finished(frame))
+                });
+                if finished {
                     return stop(0, 0);
                 }
-                pc = resume;
+                cursor = base.wrapping_offset(resume as isize);
                 continue;
             }
             51..=59 => {
                 let Some(vm) = image.as_deref_mut() else {
                     return stop(2, st.op as i32);
                 };
-                vm.checkpoint(inv, pc, steps);
-                match vm.call(g, st) {
-                    Ok(next) => {
-                        pc = next;
+                match vm.with_frame(|frame| {
+                    frame.checkpoint(inv, pc(), steps);
+                    frame.call(g, st)
+                }) {
+                    Ok(frames::Call::Leaf(leaf)) => {
+                        unsafe { leaf(g.as_mut_ptr()) };
+                    }
+                    Ok(frames::Call::Enter(next)) => {
+                        cursor = base.wrapping_offset(next as isize);
                         continue;
                     }
                     Err((status, detail)) => {
                         if status == frames::BUILTIN {
-                            inv.pc = pc + 1;
-                            inv.steps = steps;
-                            inv.switching = switch.is_some() as i32;
-                            inv.switch = switch.unwrap_or_default();
+                            inv.pc = pc() + 1;
                         }
                         return stop(status, detail);
                     }
@@ -220,26 +251,28 @@ fn run(
             }
             OP_IF | OP_IFNOT => {
                 // Branch truth is the whole word; -0.0 is nonzero here.
-                if (g[a].to_bits() != 0) == (st.op == OP_IF) {
-                    advance = offset(st.b);
+                if (word!(a).to_bits() != 0) == (st.op == OP_IF) {
+                    following = cursor.wrapping_offset(offset(st.b) as isize);
                 }
             }
-            OP_GOTO => advance = offset(st.a),
+            OP_GOTO => following = cursor.wrapping_offset(offset(st.a) as isize),
             OP_SWITCH_F => {
-                switch = Some(g[a]);
-                advance = offset(st.b);
+                inv.switch = g[a];
+                inv.switching = 1;
+                following = cursor.wrapping_offset(offset(st.b) as isize);
             }
             OP_SWITCH_V..=OP_SWITCH_FNC => return stop(3, st.op as i32),
             OP_CASE | OP_CASERANGE => {
-                let Some(value) = switch else {
+                if inv.switching == 0 {
                     return stop(4, st.op as i32);
-                };
+                }
+                let value = inv.switch;
                 if st.op == OP_CASE {
                     if value == g[a] {
-                        advance = offset(st.b);
+                        following = cursor.wrapping_offset(offset(st.b) as isize);
                     }
                 } else if value >= g[a] && value <= g[b] {
-                    advance = offset(st.c);
+                    following = cursor.wrapping_offset(offset(st.c) as isize);
                 }
             }
             entities::OP_LOAD_F..=entities::OP_ADDRESS
@@ -255,14 +288,19 @@ fn run(
                 let Some(vm) = image.as_deref_mut() else {
                     return stop(2, st.op as i32);
                 };
-                if let Err(status) = vm.entity(g, st) {
+                if let Err(status) = vm.with_frame(|frame| frame.entity(g, st)) {
                     return stop(status, st.op as i32);
                 }
             }
-            arrays::OP_BITAND..=arrays::OP_MULSTORE_V
-            | arrays::OP_DIVSTORE_F
-            | arrays::OP_ADDSTORE_F..=arrays::OP_ADDSTORE_V
-            | arrays::OP_SUBSTORE_F..=arrays::OP_SUBSTORE_V
+            arrays::OP_MULSTORE_F => word!(b) *= word!(a),
+            arrays::OP_DIVSTORE_F => word!(b) /= word!(a),
+            arrays::OP_ADDSTORE_F => word!(b) += word!(a),
+            arrays::OP_SUBSTORE_F => word!(b) -= word!(a),
+            arrays::OP_BITAND
+            | arrays::OP_BITOR
+            | arrays::OP_MULSTORE_V
+            | arrays::OP_ADDSTORE_V
+            | arrays::OP_SUBSTORE_V
             | arrays::OP_FETCH_GBL_F..=arrays::OP_FETCH_GBL_FNC
             | arrays::OP_BITSET
             | arrays::OP_BITCLR => {
@@ -273,10 +311,75 @@ fn run(
             random::OP_RAND0..=random::OP_RANDV2 => {
                 random::execute(g, st, || unsafe { rand() }, unsafe { VM_RandMax() })
             }
-            _ => return stop(2, st.op as i32),
+            _ => {
+                if !value_op(g, st) {
+                    return stop(2, st.op as i32);
+                }
+            }
         }
-        pc += advance;
+        cursor = following;
     }
+}
+
+// Share the vector, logical and string handlers between the flow,
+// native and image dispatchers rather than inlining three copies.
+#[inline(never)]
+fn value_op(g: &mut [f32], st: &Statement) -> bool {
+    let (a, b, c) = (st.a as usize, st.b as usize, st.c as usize);
+    match st.op {
+        OP_MUL_V => g[c] = g[a] * g[b] + g[a + 1] * g[b + 1] + g[a + 2] * g[b + 2],
+        // Write each lane before reading the next. Even a scalar multiplier
+        // can alias the destination, so it must be read again on every lane.
+        OP_MUL_FV | OP_MUL_VF => {
+            let (scalar, vector) = if st.op == OP_MUL_FV { (a, b) } else { (b, a) };
+            for i in 0..3 {
+                g[c + i] = g[scalar] * g[vector + i];
+            }
+        }
+        OP_ADD_V | OP_SUB_V => {
+            for i in 0..3 {
+                g[c + i] = if st.op == OP_ADD_V {
+                    g[a + i] + g[b + i]
+                } else {
+                    g[a + i] - g[b + i]
+                };
+            }
+        }
+        OP_STORE_V => {
+            for i in 0..3 {
+                g[b + i] = g[a + i];
+            }
+        }
+        OP_EQ_V => g[c] = truth(g[a..a + 3] == g[b..b + 3]),
+        OP_NE_V => g[c] = truth(g[a..a + 3] != g[b..b + 3]),
+        OP_EQ_E | OP_EQ_FNC => g[c] = truth(g[a].to_bits() == g[b].to_bits()),
+        OP_NE_E | OP_NE_FNC => g[c] = truth(g[a].to_bits() != g[b].to_bits()),
+        OP_NOT_F => g[c] = truth(g[a] == 0.0),
+        OP_NOT_V => g[c] = truth(g[a..a + 3] == [0.0; 3]),
+        OP_NOT_ENT | OP_NOT_FNC => g[c] = truth(g[a].to_bits() == 0),
+        OP_AND => g[c] = truth(g[a] != 0.0 && g[b] != 0.0),
+        OP_OR => g[c] = truth(g[a] != 0.0 || g[b] != 0.0),
+        OP_EQ_S | OP_NE_S => {
+            // NE_S returns libc's actual comparison, not a boolean.
+            let diff = unsafe {
+                strcmp(
+                    PR_GetString(g[a].to_bits() as i32),
+                    PR_GetString(g[b].to_bits() as i32),
+                )
+            };
+            g[c] = if st.op == OP_EQ_S {
+                truth(diff == 0)
+            } else {
+                diff as f32
+            };
+        }
+        OP_NOT_S => {
+            let n = g[a].to_bits() as i32;
+            g[c] = truth(n == 0 || unsafe { *PR_GetString(n) == 0 });
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// Stop at the first return, before the function-frame epilogue.
@@ -298,5 +401,13 @@ pub unsafe extern "C" fn VM_RunFlow(
     let statements = unsafe { slice::from_raw_parts(code, len) };
     let mut inv = frames::Invocation::default();
     inv.pc = 1;
-    run(words, statements, v6 != 0, &mut inv, None)
+    unsafe {
+        run(
+            words,
+            statements,
+            v6 != 0,
+            &mut inv,
+            None::<&mut frames::Image>,
+        )
+    }
 }

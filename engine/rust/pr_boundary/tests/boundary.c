@@ -33,13 +33,10 @@ extern int SV_ModelIndex(const char *) __asm__("C_SV_ModelIndex");
 #undef Host_Error
 #endif
 
-/* By-value C/Rust ABI. ENTRY_ERROR and CALLBACK_ERROR originate in C and
- * must pass unchanged through every intervening caller. */
-enum { DONE, BUILTIN, RUN_ERROR, ENTRY_ERROR, CALLBACK_ERROR, EFFECT_ERROR, SOUND_ERROR, MODEL_ERROR };
+/* Retain the first diagnostic in C until the outer server call returns. */
+enum { DONE, RUN_ERROR, ENTRY_ERROR, CALLBACK_ERROR, EFFECT_ERROR, SOUND_ERROR, MODEL_ERROR };
 struct action { int tag, value; };
-struct invocation { int pc, exit_depth; };
 extern int server(edict_t *entity, int *alive);
-extern struct action poll_vm(struct invocation *, int, _Bool, const int *);
 
 static enum { RESUME, ENTRY, INNER, CALLBACK, IMAGE, IMAGE_ERROR, EFFECT_OK, EFFECT_BAD,
               EFFECT_FULL, SOUND_BAD, MODEL_BAD, GOAL_OK, GOAL_ERROR, PURSUE_OK,
@@ -48,7 +45,7 @@ static int protocol, live, handed_off;
 static int self = 11, other = 12;
 static char events[32];
 static size_t count;
-static float moved[4096];
+static float moved[4096 + PR_GLOBALS_TAIL_SLACK];
 enum { slot = 60, callee = 40 };
 
 #ifndef SERVERONLY
@@ -62,8 +59,6 @@ void frame(int delta)
 	live += delta;
 	CHECK(live >= 0 && live <= 3);
 }
-
-_Noreturn void bad_depth(void) { abort(); }
 
 static void event(char name, int callers)
 {
@@ -81,38 +76,25 @@ static struct action try_builtin(int number);
 #include "helpers.inc"
 #include "movement.inc"
 
-/* Candidate adapter for this fixture only. Enter/Leave share the real C
- * stack; the two known one-word frames cannot hit their limits. The Rust
- * borrow ends before invoking a callback. In particular the published
- * pr_xstatement after a nested return is NOT the suspended cursor. */
+/* The suspended cursor belongs to inv, not the published pr_xstatement.
+ * Only the fixture's two expected interpreter errors are accepted here. */
 struct action drive(int function)
 {
-	dfunction_t *f = &pr_functions[function];
-	if (f->first_statement < 0)
-		return (struct action){ ENTRY_ERROR, -f->first_statement };
-	pr_trace = false;
-	struct invocation inv = { .exit_depth = pr_depth };
-	inv.pc = EnterFunction(f) + 1;
+	struct vm_invocation inv = {0};
+	int base = pr_depth;
 	for (;;) {
-		const dstatement_t *st = &pr_statements[inv.pc];
-		CHECK((st->op >= OP_CALL0 && st->op <= OP_CALL3) || st->op == OP_RETURN);
-		pr_xstatement = inv.pc;
-		pr_xfunction->profile++;
-		struct action a = poll_vm(&inv, pr_depth, st->op == OP_RETURN,
-		                          (const int *)(pr_globals + st->a));
-		if (a.tag == DONE) {
-			CHECK(st->op == OP_RETURN);
-			/* Only the first word is nonzero in either return triple. */
-			put_int(OFS_RETURN, a.value);
-			LeaveFunction();
-			return a;
+		struct vm_action out = poll_image(&inv, function);
+		if (out.status == 8) return (struct action){ ENTRY_ERROR, out.detail };
+		pr_trace = false;
+		if (!out.status) {
+			CHECK(pr_depth == base);
+			return (struct action){ DONE, 0 };
 		}
-		pr_argc = st->op - OP_CALL0;
-		if (a.tag != BUILTIN) return a;
-		CHECK((unsigned)a.value < (unsigned)progs->numfunctions);
-		int entry = pr_functions[a.value].first_statement;
-		CHECK(entry < 0 && entry > -pr_numbuiltins && pr_builtins[-entry]);
-		a = try_builtin(-entry);
+		CHECK(pr_depth == base + 1);
+		if (out.status == 9 && !out.detail) return (struct action){ RUN_ERROR, 0 };
+		CHECK(out.status == 6 && out.detail > 0 && out.detail < pr_numbuiltins);
+		CHECK(pr_builtins[out.detail]);
+		struct action a = try_builtin(out.detail);
 		if (a.tag != DONE) return a;
 	}
 }
