@@ -534,6 +534,9 @@ jobs:
       - name: hcc and dhcc reject oversized declarations and full tables without crashing
         run: python3 tools/test_hcc_limits.py "$utils/bin/hcc" "$utils/bin/dhcc"
 
+      - name: HexenC bytecode and recovered source match the original tools
+        run: python3 tools/test_hcc_images.py "$utils/bin"
+
       # A recursive call overwrites whatever a function keeps outside the
       # globals EnterFunction saves, so every parameter or temporary still
       # needed after a call must lie in [parm_start, parm_start + locals)

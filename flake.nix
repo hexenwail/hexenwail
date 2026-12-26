@@ -727,9 +727,9 @@
           # tools/hw_freeze.py cannot tell from Raven's (0 records differ).
           #
           # Fetched by hash from this repository at that commit, only the
-          # three directories hcc reads, and compiled the way
-          # utils/CMakeLists.txt compiles hcc.  Installed as hcc-hw so it
-          # cannot shadow the current hcc in a build that has both.
+          # three directories hcc reads, and compiled with its original C
+          # flags. Installed as hcc-hw so it cannot shadow the standalone
+          # Rust compiler in a build that has both.
           hcc-hw = pkgs.stdenv.mkDerivation {
             pname = "hexenwail-hcc-hw";
             version = "f3789138e";
