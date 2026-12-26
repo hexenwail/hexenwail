@@ -25,6 +25,9 @@
 #include "quakedef.h"
 #include "pr_server.h"
 #include "q_ctype.h"
+#ifdef PR_EXEC_LIVE
+#include "pr_exec_live.h"
+#endif
 
 // MACROS ------------------------------------------------------------------
 
@@ -33,12 +36,13 @@
 
 // TYPES -------------------------------------------------------------------
 
-typedef struct
+typedef struct prstack_s
 {
 	int		s;
 	dfunction_t	*f;
 } prstack_t;
 
+#ifndef PR_EXEC_LIVE
 /* switch types */
 enum {
 	SWITCH_F,
@@ -47,6 +51,7 @@ enum {
 	SWITCH_E,
 	SWITCH_FNC
 };
+#endif
 
 // EXTERNAL FUNCTION PROTOTYPES --------------------------------------------
 
@@ -57,8 +62,10 @@ const char *PR_GlobalStringNoContents(int ofs);
 
 // PRIVATE FUNCTION PROTOTYPES ---------------------------------------------
 
+#ifndef PR_EXEC_LIVE
 static int EnterFunction(dfunction_t *f);
 static int LeaveFunction(void);
+#endif
 static void PrintStatement(dstatement_t *s);
 static void PrintCallHistory(void);
 
@@ -149,13 +156,91 @@ void PR_AbortExecution (void)
 //
 //==========================================================================
 
-#if 0
-#define OPA ((eval_t *)&pr_globals[(unsigned short)st->a])
-#define OPB ((eval_t *)&pr_globals[(unsigned short)st->b])
-#define OPC ((eval_t *)&pr_globals[(unsigned short)st->c])
+#ifdef PR_EXEC_LIVE
+COMPILE_TIME_ASSERT(vm_qboolean, sizeof(qboolean) == sizeof(int));
+COMPILE_TIME_ASSERT(vm_program, sizeof(dprograms_t) == 60);
+COMPILE_TIME_ASSERT(vm_function, sizeof(dfunction_t) == 36);
+
+int VM_RandMax (void)
+{
+	return RAND_MAX;
+}
+
+#ifndef H2W
+/* The interpreter has charged the call, copied its arguments and checked
+ * the target. A fixture can run QC itself; retain no image pointers. */
+static func_t PR_CallHook (func_t target)
+{
+	int operand = pr_statements[pr_xstatement].a;
+
+	if (sv_enttrace_on)
+		SV_EntTraceCall (target);
+	if (qm_fixture_calls && ED_QuakeFixtureCall (target) &&
+	    pr_functions[target].first_statement < 0)
+		return 0;
+	if (progs == pr_qplayer_image)
+		return PR_QuakePlayerCall (G_FUNCTION(operand));
+	if (progs == pr_cross_image && pr_functions[target].first_statement >= 0)
+		PR_CrossCall (G_FUNCTION(operand));
+	return target;
+}
+#endif
+
+static int PR_HasCallHooks (void)
+{
+#ifdef H2W
+	return 0;
 #else
-/* unsigned short casts were needed with progs version 6.
- * we are now processing progs internally as version 7. */
+	return sv_enttrace_on || qm_fixture_calls ||
+			progs == pr_qplayer_image || progs == pr_cross_image;
+#endif
+}
+
+#include "pr_poll_calls.h"
+
+/* The invocation is private to this entry. Only the stacks are shared
+ * across reentry; reacquire image bindings after every host action. */
+static struct vm_action PR_Poll (struct vm_invocation *inv, func_t entry)
+{
+#ifdef H2W
+	const int quake_first = progs->numfunctions;
+#else
+	const int quake_first = VM_QuakeFirst ();
+#endif
+	const int hooks = PR_HasCallHooks ();
+	/* Only CSQC and the loader's padded copies have a writable tail.
+	 * CrossLink joins two lumps with no slack after the second one. */
+	const int padded = (quake_first == 0 || quake_first == progs->numfunctions) &&
+			pr_globals != (float *)((byte *)progs + progs->ofs_globals);
+	const struct vm_host host = {
+		{ pr_stack, localstack, padded ? PR_GLOBALS_TAIL_SLACK : 0 },
+		&pr_depth, &localstack_used
+	};
+	/* CSQC has no entity arena, even on a listen server. Quake's
+	 * cycle_wrapped is a separate engine cell, not a VM word. */
+	const qboolean server = sv_globals.self != NULL;
+	struct vm_edicts ed = {
+		.words = server ? (float *)sv.edicts : NULL,
+		.len = server && sv.edicts ? (size_t)sv_max_edicts * pr_edict_size / sizeof(float) : 0,
+		.vars = offsetof(edict_t, v) / sizeof(float),
+		.frame = offsetof(edict_t, v.frame) / sizeof(float),
+		.weaponframe = offsetof(edict_t, v.weaponframe) / sizeof(float),
+		.think = offsetof(edict_t, v.think) / sizeof(float),
+		.nextthink = offsetof(edict_t, v.nextthink) / sizeof(float),
+		.self_idx = server ? (float *)sv_globals.self - pr_globals : -1,
+		.time_idx = sv_globals.time ? sv_globals.time - pr_globals : -1,
+		.cycle_idx = quake_first && sv_globals.cycle_wrapped ?
+				sv_globals.cycle_wrapped - pr_globals : -1,
+		.active = sv.state == ss_active,
+		.frame_time = HX_FRAME_TIME,
+		.cycle_external = quake_first ? NULL : sv_globals.cycle_wrapped
+	};
+
+	return VM_PollNative (&host, inv, entry, progs, quake_first,
+			hooks ? NULL : VM_MathLeaves (), &ed, hooks);
+}
+#else
+/* C oracle for the differential and host-boundary harnesses only. */
 #define OPA ((eval_t *)&pr_globals[st->a])
 #define OPB ((eval_t *)&pr_globals[st->b])
 #define OPC ((eval_t *)&pr_globals[st->c])
@@ -163,9 +248,12 @@ void PR_AbortExecution (void)
 
 void PR_ExecuteProgram (func_t fnum, const char *funcname)
 {
+#ifdef PR_EXEC_LIVE
+	struct vm_invocation inv = {0};
+#else
 	eval_t		*ptr, *a, *b, *c;
 	dstatement_t	*st;
-	dfunction_t	*f, *newf;
+	dfunction_t	*newf;
 	edict_t		*ed;
 	int		jump_ofs;
 	int exitdepth;
@@ -173,6 +261,8 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 	/* switch/case support:  */
 	int	case_type = -1;
 	float	switch_float = 0;
+#endif
+	dfunction_t	*f;
 	char	error_msg[256];
 
 	/* fnum reaches here from QC-writable fields (ent->v.think and
@@ -214,6 +304,73 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 
 	pr_trace = false;
 
+#ifdef PR_EXEC_LIVE
+	for (;;)
+	{
+		struct vm_action action = PR_Poll (&inv, fnum);
+		int detail = action.detail;
+
+		/* No Rust interpreter frame is live during diagnostics, tracing,
+		 * reentrant builtins or the compatibility hooks. */
+		switch (action.status)
+		{
+		case VM_DONE:
+			return;
+		case VM_BUILTIN:
+			pr_builtins[detail] ();
+			if ((unsigned)inv.pc < (unsigned)progs->numstatements &&
+			    (unsigned)(pr_statements[inv.pc].op - OP_CALL0) <= 8)
+				poll_calls (&inv);
+			break;
+		case VM_TRACE:
+			PrintStatement (&pr_statements[detail]);
+			break;
+#ifndef H2W
+		case VM_CALL_HOOK:
+			inv.target = PR_CallHook (detail);
+			break;
+#endif
+		case VM_BAD_STRING:
+			/* Repeat the failed lookup for PR_GetString's Host_Error. */
+			PR_GetString (detail);
+			return;
+		case VM_RUNAWAY:
+			PR_RunError ("runaway loop error");
+		case VM_BAD_OPCODE:
+			PR_RunError ("Bad opcode %i", detail);
+		case VM_BAD_SWITCH:
+			PR_RunError ("%s not done yet!", pr_opnames[detail]);
+		case VM_BAD_CASE:
+			PR_RunError ("%s", detail == OP_CASE ? "fucked case!" : "caserange fucked!");
+		case VM_BAD_INDEX:
+			PR_RunError ("array index out of bounds: %d", detail);
+		case VM_BAD_CALL:
+			if (!detail)
+				PR_RunError ("NULL function");
+			PR_RunError ("Bad function call number %d", detail);
+		case VM_BAD_BUILTIN:
+			PR_RunError ("Bad builtin call number %d", detail);
+		case VM_STACK_FULL:
+			PR_RunError ("stack overflow");
+		case VM_LOCALS_FULL:
+			PR_RunError ("EnterFunction: locals stack overflow");
+		case VM_WORLD_WRITE:
+			PR_RunError ("assignment to world entity");
+		case VM_CLIENT_STATE:
+			PR_RunError ("OP_STATE in client progs");
+		case VM_CLIENT_CSTATE:
+			PR_RunError ("OP_CSTATE in client progs");
+		case VM_CLIENT_CWSTATE:
+			PR_RunError ("OP_CWSTATE in client progs");
+		case VM_CLIENT_THINKTIME:
+			PR_RunError ("OP_THINKTIME in client progs");
+		case VM_BAD_EDICT:
+			PR_RunError ("Bad edict access in %s", pr_opnames[detail]);
+		default:
+			Host_Error ("%s: unknown VM action %d", __thisfunc__, action.status);
+		}
+	}
+#else
 	exitdepth = pr_depth;
 
 	st = &pr_statements[EnterFunction(f)];
@@ -901,7 +1058,10 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 		PR_RunError("Bad opcode %i", st->op);
 	}
     }	/* end of while(1) loop */
+#endif
 }
+
+#ifndef PR_EXEC_LIVE
 #undef OPA
 #undef OPB
 #undef OPC
@@ -996,6 +1156,7 @@ static int LeaveFunction (void)
 	pr_xfunction = pr_stack[pr_depth].f;
 	return pr_stack[pr_depth].s;
 }
+#endif
 
 
 //==========================================================================

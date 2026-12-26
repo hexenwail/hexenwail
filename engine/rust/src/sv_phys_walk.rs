@@ -21,8 +21,8 @@
 // (world_trace_hw).  The C originals moved verbatim into
 // engine/rust/sv_phys/tests/.
 //
-// SV_Physics_Toss stays C until the movetype slice; Hexen II's
-// SV_Physics_Client calls it for a tossed or bouncing player.
+// The isolated walk harness supplies toss. With the movetype slice linked,
+// propagate nested think/touch failures directly, without a C round trip.
 //
 // FLOAT ARITHMETIC
 //
@@ -82,7 +82,7 @@ extern "C" {
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn fabs(x: f64) -> f64;
 
-    /// Still sv_phys.c's, until the movetype slice.
+    #[cfg(not(feature = "sv_phys_move"))]
     fn SV_Physics_Toss(ent: *mut u8);
 }
 
@@ -391,6 +391,9 @@ pub(crate) unsafe fn physics_client(ent: *mut u8, num: c_int) -> VmResult<()> {
         check_stuck(ent)?;
         walk_move(ent)?;
     } else if movetype == p.movetype_toss || movetype == p.movetype_bounce {
+        #[cfg(feature = "sv_phys_move")]
+        crate::sv_phys_move::physics_toss(ent)?;
+        #[cfg(not(feature = "sv_phys_move"))]
         SV_Physics_Toss(ent);
     } else if movetype == p.movetype_fly || movetype == p.movetype_swim {
         if run_think(ent)? == 0 {

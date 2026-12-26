@@ -1,0 +1,121 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Only the listen host recovers after a fatal QC callback. A C callback
+ * entered from Rust installs its own landing pad. On failure, return through
+ * the Rust caller before unwinding any more C frames. Delay shutdown until
+ * the outermost return: ClientDisconnect can itself enter the interpreter.
+ */
+enum host_failure { HOST_OK, HOST_END_GAME, HOST_ERROR };
+static enum host_failure host_failure;
+static char host_diagnostic[1024];
+static jmp_buf *host_callback;
+
+static void Host_DeferAbort (enum host_failure kind, const char *message)
+{
+	if (!host_callback)
+		return;
+	if (!host_failure)
+	{
+		host_failure = kind;
+		q_strlcpy (host_diagnostic, message, sizeof(host_diagnostic));
+	}
+	longjmp (*host_callback, 1);
+}
+
+static void Host_Propagate (int failed)
+{
+	enum host_failure kind;
+	if (!failed)
+		return;
+	if (host_callback)
+		longjmp (*host_callback, 1);
+	kind = host_failure;
+	host_failure = HOST_OK;
+	if (kind == HOST_END_GAME)
+		Host_EndGame ("%s", host_diagnostic);
+	if (kind != HOST_ERROR)
+		Sys_Error ("VM callback cancelled without a diagnostic");
+	Host_Error ("%s", host_diagnostic);
+}
+
+/* setjmp must live in the C frame that actually makes the call. Neither
+ * the saved pointer nor the function arguments are modified across it.
+ * A registered Rust command may also return early with an inner failure. */
+#define HOST_CALLBACK(call) do { \
+	jmp_buf env, *parent = host_callback; \
+	host_callback = &env; \
+	if (!setjmp(env)) { call; } \
+	host_callback = parent; \
+	return host_failure != HOST_OK; \
+} while (0)
+
+int PR_TryExecuteProgram (func_t function, const char *name)
+{
+	HOST_CALLBACK (PR_ExecuteProgram (function, name));
+}
+int Cmd_TryInvoke (xcommand_t command)
+{
+	HOST_CALLBACK (command ());
+}
+int SV_TryDropClient (int crash)
+{
+	HOST_CALLBACK (SV_DropClient (crash));
+}
+int ED_TryLoadFromFile (const char *data)
+{
+	HOST_CALLBACK (ED_LoadFromFile (data));
+}
+int Host_TryLoadWorld (const char *name, qmodel_t **model)
+{
+	HOST_CALLBACK (*model = Mod_ForName (name, false));
+}
+int Host_TrySaveClients (void)
+{
+	HOST_CALLBACK (SaveGamestate (true));
+}
+#undef HOST_CALLBACK
+
+/* Preserve the engine ABI for C callers. Out parameters are valid only on
+ * success. Rust-to-Rust calls use Result or the checked symbol directly. */
+#define HOST_VOID(name, checked, args, pass) \
+	 extern int checked args; \
+	 void name args { Host_Propagate (checked pass); }
+#define HOST_RESULT(type, name, checked, args, signature, pass) \
+	 extern int checked signature; \
+	 type name args { type result; Host_Propagate (checked pass); return result; }
+
+HOST_VOID (Cbuf_Execute, Cbuf_TryExecute, (void), ())
+HOST_VOID (Cmd_ExecuteString, Cmd_TryExecuteString, (const char *s, cmd_source_t src), (s, src))
+HOST_VOID (SV_SendReconnect, SV_TrySendReconnect, (void), ())
+HOST_VOID (SV_SpawnServer, SV_TrySpawnServer, (const char *s, const char *spot), (s, spot))
+HOST_VOID (SV_RunClients, SV_TryRunClients, (void), ())
+HOST_VOID (SV_LinkEdict, World_TryLinkEdict, (edict_t *e, qboolean touch), (e, touch))
+HOST_VOID (SV_MoveToGoal, Move_TryMoveToGoal, (void), ())
+HOST_RESULT (qboolean, SV_movestep, Move_TryStep,
+	(edict_t *e, vec3_t v, qboolean link, qboolean ignore, qboolean trace),
+	(edict_t *, vec3_t, int, int, int, qboolean *), (e, v, link, ignore, trace, &result))
+HOST_RESULT (int, SV_PursueGoal, Move_TryPursueGoal,
+	(edict_t *e, edict_t *enemy, float dist, int visible, const float *dest),
+	(edict_t *, edict_t *, float, int, const float *, int *), (e, enemy, dist, visible, dest, &result))
+HOST_VOID (SV_Physics, Phys_TryPhysics, (void), ())
+HOST_VOID (SV_Impact, Phys_TryImpact, (edict_t *a, edict_t *b), (a, b))
+HOST_VOID (SV_PushMove, Phys_TryPushMove, (edict_t *e, float t, qboolean update), (e, t, update))
+HOST_VOID (SV_PushRotate, Phys_TryPushRotate, (edict_t *e, float t), (e, t))
+HOST_VOID (SV_Physics_Client, Phys_TryPhysics_Client, (edict_t *e, int num), (e, num))
+HOST_RESULT (qboolean, SV_RunThink, Phys_TryRunThink, (edict_t *e), (edict_t *, qboolean *), (e, &result))
+HOST_RESULT (int, SV_FlyMove, Phys_TryFlyMove, (edict_t *e, float t, trace_t *s),
+	(edict_t *, float, trace_t *, int *), (e, t, s, &result))
+HOST_RESULT (trace_t, SV_PushEntity, Phys_TryPushEntity, (edict_t *e, vec3_t v),
+	(edict_t *, vec3_t, trace_t *), (e, v, &result))
+HOST_RESULT (int, SV_TryUnstick, Phys_TryUnstick, (edict_t *e, vec3_t v),
+	(edict_t *, vec3_t, int *), (e, v, &result))
+#define HOST_PHYS(name) HOST_VOID (SV_##name, Phys_Try##name, (edict_t *e), (e))
+HOST_PHYS (CheckStuck)
+HOST_PHYS (WalkMove)
+HOST_PHYS (Physics_Pusher)
+HOST_PHYS (Physics_None)
+HOST_PHYS (Physics_Noclip)
+HOST_PHYS (Physics_Toss)
+HOST_PHYS (Physics_Step)
+#undef HOST_PHYS
+#undef HOST_RESULT
+#undef HOST_VOID

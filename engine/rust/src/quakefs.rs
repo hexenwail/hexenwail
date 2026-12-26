@@ -4525,7 +4525,9 @@ unsafe extern "C" fn Host_Game_f() {
 
     // save config to the old mod's directory, stop everything, flush the
     // memory, and drop the stale client state
-    QuakeFS_TargetClientReset();
+    if crate::vm_callback::invoke(QuakeFS_TargetClientReset).is_err() {
+        return;
+    }
     QuakeFS_TargetClientClearState();
 
     // discard any pending commands from the old mod
@@ -4606,7 +4608,9 @@ unsafe extern "C" fn Host_Game_f() {
 
     // Reload the client's view of the new mod and hold the video mode across
     // the config exec that follows
-    QuakeFS_TargetClientReinit();
+    if crate::vm_callback::invoke(QuakeFS_TargetClientReinit).is_err() {
+        return;
+    }
     QuakeFS_TargetVidLock();
     Cbuf_AddText(c"unbindall\nunaliasall\n".as_ptr());
     Cbuf_AddText(QuakeFS_TargetStartupScript());

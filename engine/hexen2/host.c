@@ -58,6 +58,9 @@ qboolean	host_initialized;		// true if into command execution
 qboolean	host_startup_script;	/* see host.h */
 
 static jmp_buf	host_abort;
+#ifdef PR_EXEC_LIVE
+#include "host_vm.inc"
+#endif
 
 double		host_frametime;
 double		host_tick_remainder;
@@ -325,6 +328,9 @@ void Host_EndGame (const char *message, ...)
 	va_start (argptr,message);
 	q_vsnprintf (string, sizeof(string), message, argptr);
 	va_end (argptr);
+#ifdef PR_EXEC_LIVE
+	Host_DeferAbort (HOST_END_GAME, string);
+#endif
 	Con_DPrintf ("%s: %s\n", __thisfunc__, string);
 
 	if (sv.active)
@@ -358,11 +364,14 @@ void Host_Error (const char *error, ...)
 
 	if (inerror)
 		Sys_Error ("%s: recursive error!", __thisfunc__);
-	inerror = true;
 
 	va_start (argptr,error);
 	q_vsnprintf (string, sizeof(string), error, argptr);
 	va_end (argptr);
+#ifdef PR_EXEC_LIVE
+	Host_DeferAbort (HOST_ERROR, string);
+#endif
+	inerror = true;
 
 	/* Host_ShutdownServer can reenter QC through ClientDisconnect. */
 	CL_AbortCSProgs ();
@@ -963,7 +972,14 @@ static void Host_CheckAutosave (void)
 	}
 }
 
+#ifdef PR_EXEC_LIVE
+/* Let the substep driver restore its outer clock before host recovery. */
+#define VM_CALLBACKS
+#endif
 #include "host_serverframe.h"
+#ifdef PR_EXEC_LIVE
+#undef VM_CALLBACKS
+#endif
 
 /*
 ==================
@@ -1189,7 +1205,11 @@ static void _Host_Frame (float time)
 			CL_SendCmd ();
 
 		if (sv.active)
+#ifdef PR_EXEC_LIVE
+			Host_Propagate (Host_TryServerFrame ());
+#else
 			Host_ServerFrame ();
+#endif
 
 		if (!sv.active)
 			CL_SendCmd ();

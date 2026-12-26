@@ -35,12 +35,10 @@ static void reset_entities(void)
 	entities[1].v.think = 6;
 }
 
-static void compare_entities(int pc, int status, const char *error)
+static struct vm_edicts edict_layout(float *image, size_t bytes)
 {
-	float words[FLOW_WORDS], image[2 * sizeof(edict_t) / sizeof(float)];
-	_Static_assert(sizeof(image) == sizeof(entities), "whole edict words");
-	struct vm_edicts ed = {
-		.words = image, .len = sizeof(image) / sizeof(image[0]),
+	return (struct vm_edicts){
+		.words = image, .len = bytes / sizeof(float),
 		.vars = offsetof(edict_t, v) / sizeof(float),
 		.frame = offsetof(edict_t, v.frame) / sizeof(float),
 		.weaponframe = offsetof(edict_t, v.weaponframe) / sizeof(float),
@@ -51,6 +49,13 @@ static void compare_entities(int pc, int status, const char *error)
 		.cycle_idx = sv_globals.cycle_wrapped ? sv_globals.cycle_wrapped - pr_globals : -1,
 		.active = sv.state == ss_active, .frame_time = HX_FRAME_TIME
 	};
+}
+
+static void compare_entities(int pc, int status, const char *error)
+{
+	float words[FLOW_WORDS], image[2 * sizeof(edict_t) / sizeof(float)];
+	_Static_assert(sizeof(image) == sizeof(entities), "whole edict words");
+	struct vm_edicts ed = edict_layout(image, sizeof(image));
 	ins(pc + (error != NULL), OP_RETURN, OFS_RETURN, 0, 0);
 	memcpy(words, pr_globals, sizeof(words));
 	memcpy(image, entities, sizeof(image));

@@ -23,6 +23,9 @@
 #include "pr_server.h"
 #include "quake_sound.h"
 #include "quake_tent.h"
+#ifdef PR_EXEC_LIVE
+#include "pr_exec_live.h"
+#endif
 #ifndef H2W
 #include "localization.h"
 #include "q_ctype.h"
@@ -2441,11 +2444,14 @@ static void PF_ftos (void)
 	G_INT(OFS_RETURN) = PR_SetEngineString(s);
 }
 
+static void PR_FabsWords (float *words)
+{
+	words[OFS_RETURN] = fabs(words[OFS_PARM0]);
+}
+
 static void PF_fabs (void)
 {
-	float	v;
-	v = G_FLOAT(OFS_PARM0);
-	G_FLOAT(OFS_RETURN) = fabs(v);
+	PR_FabsWords (pr_globals);
 }
 
 static void PF_vtos (void)
@@ -3061,11 +3067,16 @@ static double PR_RoundBias (void)
 #endif
 }
 
+static void PR_RoundWords (float *words)
+{
+	float f = words[OFS_PARM0];
+	double bias = PR_RoundBias ();
+	words[OFS_RETURN] = (f > 0) ? (int)(f + bias) : (int)(f - bias);
+}
+
 static void PF_rint (void)
 {
-	float f = G_FLOAT(OFS_PARM0);
-	double bias = PR_RoundBias ();
-	G_FLOAT(OFS_RETURN) = (f > 0) ? (int)(f + bias) : (int)(f - bias);
+	PR_RoundWords (pr_globals);
 }
 
 static void PF_floor (void)
@@ -5293,6 +5304,21 @@ static builtin_t pr_builtin[] =
 
 const builtin_t *pr_builtins = pr_builtin;
 int pr_numbuiltins = sizeof(pr_builtin) / sizeof(pr_builtin[0]);
+
+#ifdef PR_EXEC_LIVE
+/* Only these two operations may stay in a poll: they cannot reenter,
+ * retain words or throw. Never infer a binding from a mod's slot number.
+ * Linked Quake images use the hook path (rounding depends on the caller). */
+const vm_leaf *VM_MathLeaves (void)
+{
+	static const vm_leaf leaves[sizeof(pr_builtin) / sizeof(pr_builtin[0])] = {
+		[36] = PR_RoundWords, [43] = PR_FabsWords
+	};
+	if (pr_builtins != pr_builtin || pr_builtin[36] != PF_rint || pr_builtin[43] != PF_fabs)
+		return NULL;
+	return leaves;
+}
+#endif
 
 #ifndef H2W
 /* The slot in pr_builtin[] that holds `func', or 0 (PF_Fixme). */

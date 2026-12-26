@@ -148,6 +148,22 @@ pub mod vm_callback {
     pub fn status(value: c_int) -> VmResult<()> {
         if value == 0 { Ok(()) } else { Err(Cancelled) }
     }
+    // Loading and game switches also call back into the listen host.
+    // Keep the recovery target in C, below the current Rust frame.
+    #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+    pub unsafe fn invoke(callback: unsafe extern "C" fn()) -> VmResult<()> {
+        extern "C" {
+            fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
+        }
+        status(Cmd_TryInvoke(callback))
+    }
+
+    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+    pub unsafe fn invoke(callback: unsafe extern "C" fn()) -> VmResult<()> {
+        callback();
+        Ok(())
+    }
+
 
     #[inline]
     pub unsafe fn execute(fnum: c_int, name: *const c_char) -> VmResult<()> {
@@ -161,14 +177,12 @@ pub mod vm_callback {
     }
 }
 
-// The live host still has a void, non-returning-on-error callback ABI.
-// The boundary harness has a fallible one. Both drive the same Rust
-// implementation; a cancelled call must never publish an output word.
+// The listen host owns the void ABI: C propagates aborts only after the
+// checked Rust entry returns. Dedicated hosts have no recoverable error.
 #[macro_export]
 macro_rules! vm_export {
     ($old:ident, $checked:ident, $body:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?) => {
-        // Harness-only legacy adapter: production without vm_callbacks
-        // links only this shape, never a fallible alternate.
+        #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
         #[no_mangle]
         pub unsafe extern "C" fn $old($($arg: $ty),*) $(-> $ret)? {
             match $body($($arg),*) {

@@ -20,8 +20,9 @@ mathlib = []
 sizebuf = []
 crc = []
 link_ops = []
-# Differential harness only; production still uses PR_ExecuteProgram.
+# The differential oracle also builds the core without the native driver.
 pr_exec = []
+pr_exec_live = ["pr_exec"]
 pr_exec_coverage = ["pr_exec"]
 msg_io = []
 info_str = []
@@ -96,7 +97,7 @@ world_move = ["world_link"]
 # sv_move.c's monster movement (#455's sv_move.c slice).  The diagnostics
 # (sv_debugmovestep) stay C in sv_move.c and are called from here.
 sv_move = ["world_move"]
-# #1669: exercise the returning C host contract before switching live callers.
+# Returning callbacks for the listen host and isolated driver comparisons.
 vm_callbacks = []
 # sv_phys.c's base helpers (#455's first sv_phys.c slice): SV_CheckVelocity,
 # SV_RunThink, SV_Impact, ClipVelocity, SV_FlyMove, SV_FlyExtras,

@@ -1100,9 +1100,12 @@ endif()
 # #233 selects per-target archives so a port may use symbols that exist only
 # in its target, without forcing C shims to own an entire source file.
 set(RUST_ENGINE_COMMON_FEATURES
+    pr_exec_live
     hashindex mathlib sizebuf crc link_ops msg_io strlcpy strlcat
     cvar zone cmd quakefs world_trace world_hull world_link world_move sv_move sv_phys sv_phys_push sv_phys_walk sv_phys_move)
-set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} wad net_loop_h2)
+# Only the listen host can recover with longjmp. Both standalone servers
+# terminate on VM failure; neither needs the client's return bridge.
+set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2)
 if(EMSCRIPTEN OR UNIX)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES net_bsd_h2 net_udp_h2)
 endif()
@@ -1283,6 +1286,7 @@ file(GLOB RUST_ENGINE_RS_SOURCES CONFIGURE_DEPENDS
 # Cargo's fingerprint/lock). Native and cross builds still use the C target's
 # triple. No --all-features: target-only symbols must stay out of other bins.
 function(engine_rs_attach tgt variant)
+    target_compile_definitions(${tgt} PRIVATE PR_EXEC_LIVE)
     set(_rust_target_dir ${CMAKE_BINARY_DIR}/rust/target-${variant})
     set(_rust_lib ${CMAKE_BINARY_DIR}/rust/${variant}/${_rust_lib_name})
     if(RUST_ENGINE_TARGET)

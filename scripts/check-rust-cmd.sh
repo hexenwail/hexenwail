@@ -147,6 +147,10 @@ echo "== 4. the archive exports the whole ABI exactly once =="
 archive="$engine_build/rust/client/libengine_rs.a"
 [ -f "$archive" ] || { echo "FAIL: $archive was not built" >&2; exit 1; }
 for sym in "${symbols[@]}"; do
+	case "$sym" in
+		Cbuf_Execute) sym=Cbuf_TryExecute ;;
+		Cmd_ExecuteString) sym=Cmd_TryExecuteString ;;
+	esac
 	n=$(nm "$archive" 2>/dev/null | grep -cE " T $sym\$" || true)
 	if [ "$n" -ne 1 ]; then
 		echo "FAIL: libengine_rs.a: $sym has $n definitions, expected exactly 1" >&2
