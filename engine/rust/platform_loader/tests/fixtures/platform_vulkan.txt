@@ -1,0 +1,191 @@
+core 1 [4.3.0 Test] - ok bf1939f9efa07564
+core 1 [4.6 (Compatibility Profile) Test] glCompressedTexImage2D fatal e3dde15b57406ec0
+core 1 [1.1.0] - fatal d54c6e013498ccbf
+core 1 [4.2 Test] - fatal 1bc5c4c6873c43d7
+core 1 [<null>] - fatal e27436bdc76a9580
+core 1 [4.6] glGetString fatal 96ca45867197d740
+probe 1 [1.1.0] - the OpenGL context is 1.1.0 on Test Renderer, and 4.3 is required 2e77090dc1b183d4
+probe 1 [4.2.0 Test] - the OpenGL context is 4.2.0 Test on Test Renderer, and 4.3 is required 2e77090dc1b183d4
+probe 1 [4.3.0 Test] - ok 1191ef5c14da7794
+probe 1 [4.6 (Compatibility Profile) Test] - ok 1191ef5c14da7794
+probe 1 [5.0] - ok 1191ef5c14da7794
+probe 1 [<null>] - the OpenGL context is of unknown version on Test Renderer, and 4.3 is required 2e77090dc1b183d4
+probe 1 [4.6] glGetString the OpenGL context is of unknown version on an unknown renderer, and 4.3 is required 9d03cbbae3b930ed
+probe 0 [4.6] - no OpenGL 4.3 context (Test SDL error) cbf29ce484222325
+open <default> 1 0 1 0a34ab234b060b23
+open <default> 0 1 0 dde2aab5680d7888
+open driver.so 1 0 1 2e63b3fac93bf828
+open driver.so 0 2 0 64103b5ba81716ba
+open driver.so 0 1 0 908a34fe9032e06b
+open driver.so 2 1 1 12507e7255067d6b
+open dir/driver.so 2 1 0 72dd0d831b43f695
+open C:driver.dll 2 1 1 2a387fd0570d5f71
+open dir\driver.dll 2 1 1 708c04f4cc72b0f9
+core 1 [ +4.03 (test)] - ok 8c40219d681700a6
+core 1 [4] - fatal b4e7e3bbc18a7d1a
+core 1 [OpenGL ES 3.0] - fatal 8071128eb890aa7e
+core 1 [4.3] glBindTexture fatal 6dad0d6fe84261c3
+core 1 [4.3] glDeleteTextures fatal 8cdeb83a3c18253e
+core 1 [4.3] glGenTextures fatal 75928059f6d7ca2a
+core 1 [4.3] glTexParameterf fatal e9d1d3008fde3ae7
+core 1 [4.3] glTexParameteri fatal 0b74d3aaaf2add06
+core 1 [4.3] glTexEnvf fatal f2008ec5bfc77428
+core 1 [4.3] glScalef fatal c97a9d6fd41052fb
+core 1 [4.3] glTexImage2D fatal 38e1496441eafc68
+core 1 [4.3] glTexSubImage2D fatal dd2c335595e9689b
+core 1 [4.3] glCopyTexSubImage2D fatal f69cc1a469096ac8
+core 1 [4.3] glCompressedTexImage2D fatal 262edbecfa88b7b6
+core 1 [4.3] glBegin fatal b3359367a599d5c0
+core 1 [4.3] glEnd fatal 0763ed71f9fa1780
+core 1 [4.3] glEnable fatal ac5128791573cdbc
+core 1 [4.3] glDisable fatal 94c0e12afeb44504
+core 1 [4.3] glIsEnabled fatal 5ec4334bcb05908b
+core 1 [4.3] glGetError fatal be6e72aa17e56fcd
+core 1 [4.3] glFinish fatal b7a43dc397695fba
+core 1 [4.3] glFlush fatal f288026000450f3a
+core 1 [4.3] glClear fatal 49126b55c6f435bf
+core 1 [4.3] glVertex2f fatal e0e81e2c3b991769
+core 1 [4.3] glVertex3f fatal 67a48ff7bee042f6
+core 1 [4.3] glVertex3fv fatal e336ff025c8eb9a6
+core 1 [4.3] glTexCoord2f fatal 2a1687a67fee370e
+core 1 [4.3] glTexCoord2fv fatal a84de3696d07ef0b
+core 1 [4.3] glColor4f fatal 30ba8fd08ce111f0
+core 1 [4.3] glColor4fv fatal a9aeb3ef9db90d08
+core 1 [4.3] glColor4ub fatal 4988bad535b98614
+core 1 [4.3] glColor4ubv fatal 144a5e54d0cc9931
+core 1 [4.3] glColor3ubv fatal bd5aaade8f2f6c72
+core 1 [4.3] glColor3f fatal 4dbd3c9cde0d171c
+core 1 [4.3] glColor3fv fatal c9c3bd1448f636a7
+core 1 [4.3] glClearColor fatal 2778614d9f1ede00
+core 1 [4.3] glFogf fatal 552428d9e0523bb9
+core 1 [4.3] glFogfv fatal 4e4d5b0c5958142a
+core 1 [4.3] glFogi fatal b799e04c6759e549
+core 1 [4.3] glAlphaFunc fatal ab7a7d156d4bb9f7
+core 1 [4.3] glBlendFunc fatal 09c7c0068006d74a
+core 1 [4.3] glShadeModel fatal 0c3b2fac294a5f64
+core 1 [4.3] glPolygonMode fatal b0d763f0c830feed
+core 1 [4.3] glPointSize fatal 4ee8e9e7ddc7c535
+core 1 [4.3] glColorMask fatal f75433bd0a3027df
+core 1 [4.3] glDepthMask fatal 53c345690a2058fd
+core 1 [4.3] glDepthRange fatal cd63a0dbcdcc644b
+core 1 [4.3] glDepthFunc fatal 6dc7166dada3ead0
+core 1 [4.3] glClearDepth fatal da98be027401bba0
+core 1 [4.3] glPolygonOffset fatal 017056cfc5a1b9c1
+core 1 [4.3] glReadPixels fatal 1245a11088e157f1
+core 1 [4.3] glGetTexImage fatal da45880e5b652ce5
+core 1 [4.3] glIsTexture fatal a3145d77b22fa7bc
+core 1 [4.3] glGetTexLevelParameteriv fatal 1cba42403fcf9016
+core 1 [4.3] glPixelStorei fatal d5b4341bec109c22
+core 1 [4.3] glHint fatal 5274241dd11e2d61
+core 1 [4.3] glCullFace fatal ccaa4bc99b91618d
+core 1 [4.3] glRotatef fatal db91584a6f0e14a9
+core 1 [4.3] glTranslatef fatal caeceac8adef0a7d
+core 1 [4.3] glOrtho fatal 5d36e1ab8626163c
+core 1 [4.3] glFrustum fatal 0e97256192d738a9
+core 1 [4.3] glViewport fatal ae0198329fa5ee82
+core 1 [4.3] glScissor fatal f3d055305625189b
+core 1 [4.3] glPushMatrix fatal 7b59b4e45d451abe
+core 1 [4.3] glPopMatrix fatal cb2f2b4efbb85b28
+core 1 [4.3] glLoadIdentity fatal 98c22f90ca1bf9ef
+core 1 [4.3] glMatrixMode fatal 567af3ed7d22b532
+core 1 [4.3] glLoadMatrixf fatal 377179644d43fc63
+core 1 [4.3] glGetString fatal 96ca45867197d740
+core 1 [4.3] glGetFloatv fatal 8834353c88d31a67
+core 1 [4.3] glGetIntegerv fatal e9c0078b000d1270
+core 1 [4.3] glStencilFunc fatal 60d2e371d0946937
+core 1 [4.3] glStencilOp fatal f75380ca91ca048a
+core 1 [4.3] glClearStencil fatal 12b3dca2e492f548
+core 1 [4.3] - ok 603a6f547d01413c
+restart 2b50e755f9417d4f
+optional - ok bb98728019a88f88
+optional glActiveTexture fatal b7e14a2e94879524
+optional glMultiTexCoord2fARB ok bb98728019a88f88
+optional glGenFramebuffers ok 32c0b2da1b685657
+optional glDeleteFramebuffers ok ed9f5c3d41cab881
+optional glBindFramebuffer ok f473a5fb8e92a773
+optional glFramebufferTexture2D ok 5d73a349d0cc024d
+optional glFramebufferRenderbuffer ok a54d5ae5d44ddbaf
+optional glCheckFramebufferStatus ok 1f458c8d1064bb39
+optional glGenRenderbuffers ok 5a862eff70f771ab
+optional glDeleteRenderbuffers ok df1c618bcc598665
+optional glRenderbufferStorageMultisample ok f3c0490771d72815
+optional glTexImage2DMultisample ok 67867aea8ad9df8b
+optional glBlitFramebuffer ok 5485adfa0edfdef9
+optional glBindRenderbuffer ok 8e240d21b575797d
+optional glRenderbufferStorage ok 0e5ea14082c89cff
+optional glCreateShader fatal 82551410edfc1700
+optional glDeleteShader ok f72244f9268a0c61
+optional glShaderSource fatal 51fb92d9ff608634
+optional glCompileShader fatal 21b5747e4598a072
+optional glGetShaderiv ok c17e6f5b8d8644bb
+optional glGetShaderInfoLog ok d3340b282db61109
+optional glCreateProgram fatal 4fbab0efdc79249c
+optional glDeleteProgram ok 55ad3610fe51136d
+optional glAttachShader fatal 64e9446b169a6710
+optional glLinkProgram fatal f81b592c7098083e
+optional glUseProgram fatal 571ef024b37eaf24
+optional glGetProgramiv ok 7197ededfc5f76d5
+optional glGetProgramInfoLog ok ea7c3731f4938acb
+optional glGetUniformLocation fatal 971e3edff1acea66
+optional glUniform1i fatal 0dd8f54eef3152cc
+optional glBindAttribLocation ok 786d93a3c6699c7d
+optional glGenBuffers ok 6dbb68c9a9c8bb33
+optional glDeleteBuffers ok e556d22abbc82121
+optional glBindBuffer ok 1618380ad0daea67
+optional glBufferData ok 8468ed9e0de373a5
+optional glBufferSubData ok de5580e92a50527b
+optional glGetBufferSubData ok 61dc08392df68549
+optional glGenVertexArrays ok cdb0087d3b8adc4f
+optional glDeleteVertexArrays ok 7e8e1b188af523ad
+optional glBindVertexArray ok b1ca1c637c932ca3
+optional glVertexAttribPointer ok 98ed5cf32295c711
+optional glEnableVertexAttribArray ok 6d1f5a45e4a302f7
+optional glDisableVertexAttribArray ok c0317bec255dc095
+optional glVertexAttrib4f ok de3cc3bdea8e0e8b
+optional glDrawArrays ok 86c93923a5357df9
+optional glDrawElements ok fe412285ef43f63f
+optional glBindBufferBase ok ebdf059233d336bd
+optional glVertexAttribFormat ok 9d1e54e40a4ef7f3
+optional glVertexAttribBinding ok 260fd156c9974761
+optional glBindVertexBuffer ok 0a7c028f9b301827
+optional glDrawElementsInstanced ok bfb40fd9ea2c7065
+optional glVertexAttribDivisor ok 2bbcaf299f3f5a3b
+optional glVertexAttribIPointer ok 86ca900da4af2409
+optional glGetUniformBlockIndex ok b0bff735c307ae8f
+optional glUniformBlockBinding ok 2f5f974ecb0237ed
+optional glGetActiveUniformBlockiv ok 6bb9130d084d2e63
+optional glBindBufferRange ok 1acc4fb420840e51
+optional glDispatchCompute ok 55fdfe91e2973337
+optional glMemoryBarrier ok 6ab143f0f8b467d5
+optional glBindImageTexture ok 9734fead5414544b
+optional glTexStorage2D ok 75499a732c56c0b9
+optional glBufferStorage ok 30cff700ad43b67f
+optional glMapBufferRange ok fd4cfba81a2395fd
+optional glUnmapBuffer ok 54978faa4b689e33
+optional glFenceSync ok 3f1e76224cc21821
+optional glDeleteSync ok c137c8b39a867767
+optional glClientWaitSync ok 0fdc69a82a51dc25
+optional glWaitSync ok 6260b46a44fe317b
+optional glBindBuffersRange ok 2f4e0f22514768c9
+optional glGenQueries ok b02567ef8a5fae4f
+optional glDeleteQueries ok a59baa2f6fcb2d2d
+optional glQueryCounter ok f571aa4d4e10d223
+optional glGetQueryObjectui64v ok f8a40c0f956e5911
+optional glGetQueryObjectiv ok 29b756e8fe09c0f7
+optional glClipControl ok 3812bbdad8863a95
+optional glMinSampleShading ok e77a522369627c0b
+optional glBlendFunci ok 119e4a632f254d79
+optional glDrawBuffers ok 18315dbcdf63883f
+optional glClearBufferfv ok 06e025562c2126bd
+optional glMultiDrawElementsIndirect ok 6dbb4aa38055a1f3
+optional glDrawElementsIndirect ok 174dd2772fe0d2e1
+optional glTexImage3D ok c2f523801d7608a7
+optional glFramebufferTextureLayer ok bb94ee8019a57965
+optional glMultiDrawElements ok bb98738019a8913b
+optional glDebugMessageCallback ok 696adb3f4499c23b
+optional glProgramBinary ok 053699afd1094143
+optional glGetProgramBinary ok 5f3fc2bed27fa989
+optional glProgramParameteri ok a50f0e127c68634f
+optional glMaxShaderCompilerThreadsKHR ok 5e5c66d26d3c6bb8
+optional glMaxShaderCompilerThreadsARB ok 9a5b4b5d62255841
+core 0 [4.6] - fatal 3daf10601a113773

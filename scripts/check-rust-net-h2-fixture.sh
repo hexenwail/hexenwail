@@ -1,20 +1,11 @@
 #!/usr/bin/env bash
 #
-# check-rust-net-h2-fixture.sh -- Hexen II's transport differential fixture on
-# its own, for platforms where the engine itself does not build.
-#
-# scripts/check-rust-net-h2.sh is the whole gate: this fixture plus a build of
-# hexenwail/h2ded/hwsv and the object- and symbol-ownership checks over them.
-# That half needs a platform the engine builds on, and macOS is not one yet --
-# hexenwail there is behind ANGLE (uhexen2-6wj4, and docs/COMPILE still lists
-# Linux and Windows).  This half needs only a C compiler, cargo and the two C
-# originals, and it is the half that decides whether the port computes the same
-# bytes as the C original does.  That question is platform-specific: under
-# HAVE_SA_LEN -- macOS, the BSDs -- sockaddr_in carries an sa_len byte, the
-# family moves to offset 1 and narrows to one byte, and the ioctl requests and
-# errno values are different numbers.  So the macOS CI job runs this, and the
-# Linux gate runs it as its first step.  CI no longer runs it on FreeBSD (the
-# VM job cost ~260 s, mostly pkg install); there, run it by hand with
+# check-rust-net-h2-fixture.sh -- audit and replay Hexen II's client and
+# dedicated Unix transports without building the engine. The full Linux gate
+# also checks symbol ownership in the engine binaries. On both macOS ABIs this
+# standalone gate exercises native sa_len, ioctl, errno and varargs handling
+# against the same portable records, using the host C headers and UDP stack.
+# On FreeBSD run by hand with:
 #   pkg install -y bash rust libglvnd
 #   CPPFLAGS=-I/usr/local/include bash scripts/check-rust-net-h2-fixture.sh
 #
@@ -32,7 +23,7 @@ for arg in "$@"; do
 done
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-crate="$root/engine/rust"
+crate="$root/engine/rust/net_h2"
 work="${WORKDIR:-$(mktemp -d)}"
 mkdir -p "$work"
 
@@ -43,34 +34,32 @@ for tool in cc cargo; do
 	}
 done
 
-echo '== Hexen II client differential (C originals vs Rust, C UDP peer) =='
-cargo build --release --offline --manifest-path "$crate/Cargo.toml" \
-	--features net_loop_h2,net_bsd_h2,net_udp_h2 >"$work/cargo.log" 2>&1 || {
-	tail -25 "$work/cargo.log" >&2
-	exit 1
+echo '== Auditing Hexen II transport records against the C originals =='
+bash "$crate/tests/gen_fixtures.sh" --check
+for pair in tables:46 loopback:13 udp:28 init:5 dedicated:31; do
+	name=${pair%:*}
+	lines=$(wc -l <"$crate/tests/fixtures/$name.txt")
+	if [ "$lines" -lt "${pair#*:}" ]; then
+		echo "FAIL: short Hexen II $name fixture ($lines records)" >&2
+		exit 1
+	fi
+done
+
+replay() {
+	local target=$1 log="$work/$1.log" test
+	local args=(--manifest-path "$crate/Cargo.toml" --test replay --release --offline)
+	shift
+	if [ "$target" = dedicated ]; then args+=(--features h2ded_target); fi
+	cargo test "${args[@]}" >"$log" 2>&1 || { cat "$log" >&2; exit 1; }
+	for test in "$@" ipv4_wire_contract; do
+		grep -Fxq "test $test ... ok" "$log" || {
+			cat "$log" >&2
+			echo "FAIL: $target missing $test" >&2
+			exit 1
+		}
+	done
+	grep '^test result:' "$log"
 }
-RUST_LIB="${RUST_LIB:-$crate/target/release/libengine_rs.a}" \
-	WORKDIR="$work/fixture" \
-	bash "$crate/net_h2/tests/run_diff_harness.sh" >"$work/harness.log" 2>&1 || {
-	tail -65 "$work/harness.log" >&2
-	exit 1
-}
-grep '^PASS:\|^checked\|^RESULT:' "$work/harness.log"
-line=$(grep -E '^checked [0-9]+ expectations, [0-9]+ cases, [0-9]+ trace bytes$' "$work/harness.log" || true)
-checks=$(printf '%s\n' "$line" | grep -oE '[0-9]+' | sed -n 1p || true)
-cases=$(printf '%s\n' "$line" | grep -oE '[0-9]+' | sed -n 2p || true)
-bytes=$(printf '%s\n' "$line" | grep -oE '[0-9]+' | sed -n 3p || true)
-# Observed: 128 expectations, 4 cases, 972 trace bytes on Linux; 130 and 1082
-# on macOS.  The trace carries the C's diagnostics as well as its packets --
-# CON_Printf is stubbed but recorded -- so its exact length is host-dependent:
-# whether gethostbyname() succeeds for the host's own name, and which
-# strerror() text the platform returns for EBADF, both move it, and macOS
-# happens to print more of both rather than less.  The byte floor is therefore
-# "a substantial trace, not an empty one" rather than a target.  The
-# expectations and case floors are the tight ones: nothing about the host
-# changes how many checks the fixture makes beyond those diagnostics.
-if [ "${checks:-0}" -lt 120 ] || [ "${cases:-0}" -lt 4 ] || [ "${bytes:-0}" -lt 600 ]; then
-	echo "FAIL: Hexen II fixture below 120 expectations / 4 cases / 600 trace bytes" >&2
-	exit 1
-fi
-echo "PASS: Hexen II transport differential fixture ($checks expectations, $cases cases, $bytes trace bytes)"
+replay client tables loopback udp init loopback_queue
+replay dedicated dedicated
+echo 'PASS: Hexen II native transport replay (123 records, 5 cases, client and dedicated)'

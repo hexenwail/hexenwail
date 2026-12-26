@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Run one Windows process per case. The original and port are linked into
- * separate executables so even the error/exit paths and static state are real.
- * This fixture supplies the external Win32, host and SDL events to both.
+ * Win32, host and SDL events for one fresh process. The generator includes
+ * an original entry point; Cargo supplies only the production C adapter.
  * Copyright (C) 2026 Hexenwail contributors.
  */
 #include <assert.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -80,7 +80,7 @@ static FILE *sv_logfile;
 #define com_argc host_parms->argc
 #define com_argv host_parms->argv
 
-static const char *scenario;
+static const char *scenario = "";
 #define CASE(name) (!strcmp(scenario, name))
 static DWORD error;
 static int frame_count;
@@ -105,7 +105,7 @@ static _Noreturn void finish(int code)
 	assert(!open_searches && !shell_blocks);
 	dump_output();
 	printf("exit=%d errstate=%d\n", code, host_parms ? host_parms->errstate : 0);
-	exit(0);
+	exit(code);
 }
 
 static void q_strlcpy(char *dst, const char *src, size_t n)
@@ -221,7 +221,7 @@ const char *Sys_NativePath(const char *src, char *dst, size_t cap)
 	return dst;
 }
 
-/* Supply the shell's split wide argv to both implementations. */
+/* Supply the shell's split wide argv. */
 static WCHAR command[] = L"fixture";
 WCHAR *GetCommandLineW(void) { return command; }
 LPWSTR *CommandLineToArgvW(WCHAR *line, int *count)
@@ -246,11 +246,7 @@ LPWSTR *CommandLineToArgvW(WCHAR *line, int *count)
 	return args;
 }
 void *LocalFree(void *args) { assert(args && shell_blocks == 1); --shell_blocks; return NULL; }
-#ifdef ORIGINAL
-#define _WIN32
-#include "original_cmdline.c"
-#undef _WIN32
-#endif
+int Sys_GetUTF8Argv(char **, int);
 
 int COM_CheckParm(const char *name)
 {
@@ -431,7 +427,9 @@ void SV_Init(void) { Host_Init(); }
 static void Host_Shutdown(void) { puts("shutdown"); }
 void Host_Frame(float dt)
 {
-	printf("frame %a\n", dt);
+	uint32_t bits;
+	memcpy(&bits, &dt, sizeof(bits));
+	printf("frame %08" PRIx32 "\n", bits);
 	if (CASE("ticrate-change")) sys_ticrate.value = frame_count ? 0.0065f : 0.0015f;
 	if (++frame_count == 3) finish(0);
 }
@@ -545,15 +543,19 @@ void Host_Init(void)
 	assert(Sys_DateTimeString(date) == date && date[20] == '!');
 	printf("date %s %s\n", date, Sys_DateTimeString(NULL));
 	if (CASE("wrap")) {
-		for (int i = 0; i < 6; i++) printf("clock %a\n", Sys_DoubleTime());
+		for (int i = 0; i < 6; i++) {
+			double time = Sys_DoubleTime();
+			uint64_t bits;
+			memcpy(&bits, &time, sizeof(bits));
+			printf("clock %016" PRIx64 "\n", bits);
+		}
 	}
 #endif
 }
 
-int main(int argc, char **argv)
+static _Noreturn void run(const char *name)
 {
-	assert(argc == 2);
-	scenario = argv[1];
+	scenario = name;
 	if (CASE("wrap")) ticks = UINT32_MAX - 2;
 	if (!CASE("timeout")) sv_logfile = stdout;
 #ifdef CLIENT

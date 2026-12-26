@@ -1,0 +1,5 @@
+log 270 UDP bind address: 127.0.0.1
+log 270 UDP advertised address: 127.0.0.1
+log 270 UDP local address: <host>
+available 1 127.0.0.1
+socket-address 0

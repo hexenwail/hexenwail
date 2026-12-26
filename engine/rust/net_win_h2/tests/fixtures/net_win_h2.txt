@@ -1,0 +1,2166 @@
+@@ client legacy tables 0
+tables 2 1
+driver Loopback 0 Loop
+driver Datagram 0 Datagram
+lan TCPIP 0 0
+@@ client legacy packets 0
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02006914000000000000000000000000
+recv 800000000000002a 4096 2 0 -1
+recv 800000000000002a 4096 2 0 -1
+recv 800000000000002a 4096 2 0 -1
+connect 0
+recv 800000000000002a 8 0 1 16
+read 4
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+write 4
+recv 800000000000002a 8 0 1 16
+error 10035
+read 0
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10035
+write 0
+recv 800000000000002a 8 0 1 16
+error 10061
+read 0
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10061
+console 6 WINS_Write, sendto: Winsock error 10061
+write -1
+recv 800000000000002a 8 0 1 16
+error 10054
+console 6 WINS_Read, recvfrom: Winsock error 10054
+read -1
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10054
+console 6 WINS_Write, sendto: Winsock error 10054
+write -1
+recv 800000000000002a 8 0 1 16
+error 10040
+console 6 WINS_Read, recvfrom: Winsock error 10040
+read -1
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10040
+console 6 WINS_Write, sendto: Winsock error 10040
+write -1
+opt 8000000000000029 65535 32 01000000
+error 10013
+console 4 WINS_MakeSocketBroadcastCapable, setsockopt: Winsock error 10013
+console 0 Unable to make socket broadcast capable
+opt 8000000000000029 65535 32 01000000
+send 8000000000000029 0 e7e7e7e7
+02006914ffffffff0000000000000000
+send 8000000000000029 0 e7
+02006914ffffffff0000000000000000
+close 8000000000000029
+opt 800000000000002a 65535 32 01000000
+send 800000000000002a 0 e7e7e7e7
+02006914ffffffff0000000000000000
+close 800000000000002a
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02006914000000000000000000000000
+close 800000000000002b
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+@@ client legacy options 0
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+parse 192.0.2.5
+console 4 UDP bind address: 192.0.2.5
+arg -localip
+parse 203.0.113.21
+console 4 UDP advertised address: 203.0.113.21
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000c00002050000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=203.0.113.21
+local 8000000000000029 16
+0200b3afcb0071150000000000000000
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+time 2.25
+install
+resolve fixture-host
+time 2.25
+peek message 0
+hook 0
+time 4.25
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 4.50
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+parse 198.51.100.7
+console 4 UDP bind address: 198.51.100.7
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000c63364070000000000000000
+local 800000000000002a 16
+init 800000000000002a refs=1 available=1 ip=10.1.2.3
+local 800000000000002a 16
+0200b3af0a0102030000000000000000
+local 800000000000002a 16
+0200b3afc00002110000000000000000
+local 800000000000002a 16
+00000000c00002110000000000000000
+close 800000000000002a
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+time 4.50
+install
+resolve fixture-host
+time 4.50
+peek message 0
+hook 0
+time 6.50
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 6.75
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=192.0.2.17
+close 800000000000002b
+cleanup refs=0
+shutdown refs=0 available=1
+@@ client legacy lookup 0
+arg -noudp
+startup 257 0
+hostname 256
+error 10050
+console 4 WINS_Init: WARNING: gethostname failed (Winsock error 10050)
+console 270 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=127.0.0.1
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 11001
+unhook
+console 4 WINS_Init: WARNING: gethostbyname failed (Winsock error 11001)
+console 270 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000000000000000000000000000
+local 800000000000002a 16
+init 800000000000002a refs=1 available=1 ip=127.0.0.1
+close 800000000000002a
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+time 2.25
+install
+resolve fixture-host
+time 2.25
+peek message 0
+hook 0
+time 4.25
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 4.50
+cancel
+hook 0
+error 0
+unhook
+console 4 WINS_Init: address from gethostbyname not IPv4
+console 270 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=127.0.0.1
+close 800000000000002b
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+time 4.50
+install
+resolve fixture-host
+time 4.50
+peek message 0
+hook 0
+time 6.50
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 6.75
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002c 8004667e 1
+bind 800000000000002c 02000000000000000000000000000000
+local 800000000000002c 16
+init 800000000000002c refs=1 available=1 ip=192.0.2.17
+lookup 8 0 02006914c0000208e1e1e1e1e1e1e1e1
+lookup 23.8:65535 0 0200ffffc0001708e1e1e1e1e1e1e1e1
+lookup 1..4 0 02006914c0010004e1e1e1e1e1e1e1e1
+lookup 9. 0 02006914c0000900e1e1e1e1e1e1e1e1
+lookup 3.4.5.6.7:-1 0 0200ffff04050607e1e1e1e1e1e1e1e1
+lookup 256 -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+lookup 0000 -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+lookup 4x -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+resolve peer
+lookup peer 0 02006914c0000211e1e1e1e1e1e1e1e1
+resolve unknown
+lookup unknown -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+255.254.253.252:65535
+reverse 4 2 fffefdfc
+726576657273652e6578616d706c65000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e1
+reverse 4 2 fffefdfc
+3235352e3235342e3235332e3235323a363535333500e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+close 800000000000002c
+cleanup refs=0
+shutdown refs=0 available=1
+@@ client legacy startup 0
+arg -noudp
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 10091
+console 4 Winsock initialization failed (Winsock error 10091)
+init ffffffffffffffff refs=-1 available=0 ip=
+arg -noudp
+init ffffffffffffffff refs=-1 available=0 ip=
+@@ client legacy failures 0
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+error 10024
+console 4 WINS_OpenSocket: Winsock error 10024
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+time 2.25
+install
+resolve fixture-host
+time 2.25
+peek message 0
+hook 0
+time 4.25
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 4.50
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+error 10038
+console 4 WINS_OpenSocket: Winsock error 10038
+close 8000000000000029
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+time 4.50
+install
+resolve fixture-host
+time 4.50
+peek message 0
+hook 0
+time 6.50
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 6.75
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000000000000000000000000000
+error 10048
+console 4 WINS_OpenSocket: Winsock error 10048
+close 800000000000002a
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+time 6.75
+install
+resolve fixture-host
+time 6.75
+peek message 0
+hook 0
+time 8.75
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 9.00
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=192.0.2.17
+arg -noudp
+hostname 256
+time 9.00
+install
+resolve fixture-host
+time 9.00
+peek message 0
+hook 0
+time 11.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 11.25
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002c 8004667e 1
+bind 800000000000002c 02000000000000000000000000000000
+local 800000000000002c 16
+init 800000000000002c refs=2 available=1 ip=192.0.2.17
+close 800000000000002c
+shutdown refs=1 available=1
+close 800000000000002c
+cleanup refs=0
+shutdown refs=0 available=1
+@@ client legacy bad-ip 71
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+parse invalid
+fatal refs=1 WINS_Init: invalid is not a valid IP address
+@@ client legacy bad-local 71
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+parse 255.255.255.255
+fatal refs=1 WINS_Init: 255.255.255.255 is not a valid IP address
+@@ client legacy bind-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+parse 203.0.113.1
+console 270 UDP bind address: 203.0.113.1
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000cb0071010000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 0200fffecb0071010000000000000000
+error 10048
+fatal refs=1 Unable to bind to 203.0.113.1:65534 (Winsock error 10048)
+@@ client legacy listen-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+error 10022
+console 4 WINS_OpenSocket: Winsock error 10022
+close 800000000000002a
+fatal refs=1 WINS_Listen: Unable to open accept socket
+@@ client legacy broadcast-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+opt 8000000000000029 65535 32 01000000
+send 8000000000000029 0 01
+02006914ffffffff0000000000000000
+fatal refs=1 Attempted to use multiple broadcasts sockets
+@@ client winsock2 tables 0
+tables 2 1
+driver Loopback 0 Loop
+driver Datagram 0 Datagram
+lan TCPIP 0 0
+@@ client winsock2 packets 0
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02006914000000000000000000000000
+recv 800000000000002a 4096 2 0 -1
+recv 800000000000002a 4096 2 0 -1
+recv 800000000000002a 4096 2 0 -1
+connect 0
+recv 800000000000002a 8 0 1 16
+read 4
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+write 4
+recv 800000000000002a 8 0 1 16
+error 10035
+read 0
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10035
+write 0
+recv 800000000000002a 8 0 1 16
+error 10061
+read 0
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10061
+console 6 WINS_Write, sendto: Winsock error 10061
+write -1
+recv 800000000000002a 8 0 1 16
+error 10054
+console 6 WINS_Read, recvfrom: Winsock error 10054
+read -1
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10054
+console 6 WINS_Write, sendto: Winsock error 10054
+write -1
+recv 800000000000002a 8 0 1 16
+error 10040
+console 6 WINS_Read, recvfrom: Winsock error 10040
+read -1
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10040
+console 6 WINS_Write, sendto: Winsock error 10040
+write -1
+opt 8000000000000029 65535 32 01000000
+error 10013
+console 4 WINS_MakeSocketBroadcastCapable, setsockopt: Winsock error 10013
+console 0 Unable to make socket broadcast capable
+opt 8000000000000029 65535 32 01000000
+send 8000000000000029 0 e7e7e7e7
+02006914ffffffff0000000000000000
+send 8000000000000029 0 e7
+02006914ffffffff0000000000000000
+close 8000000000000029
+opt 800000000000002a 65535 32 01000000
+send 800000000000002a 0 e7e7e7e7
+02006914ffffffff0000000000000000
+close 800000000000002a
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02006914000000000000000000000000
+close 800000000000002b
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+@@ client winsock2 options 0
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+parse 192.0.2.5
+console 4 UDP bind address: 192.0.2.5
+arg -localip
+parse 203.0.113.21
+console 4 UDP advertised address: 203.0.113.21
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000c00002050000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=203.0.113.21
+local 8000000000000029 16
+0200b3afcb0071150000000000000000
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+parse 198.51.100.7
+console 4 UDP bind address: 198.51.100.7
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000c63364070000000000000000
+local 800000000000002a 16
+init 800000000000002a refs=1 available=1 ip=10.1.2.3
+local 800000000000002a 16
+0200b3af0a0102030000000000000000
+local 800000000000002a 16
+0200b3afc00002110000000000000000
+local 800000000000002a 16
+00000000c00002110000000000000000
+close 800000000000002a
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=192.0.2.17
+close 800000000000002b
+cleanup refs=0
+shutdown refs=0 available=1
+@@ client winsock2 lookup 0
+arg -noudp
+startup 257 0
+hostname 256
+error 10050
+console 4 WINS_Init: WARNING: gethostname failed (Winsock error 10050)
+console 270 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=127.0.0.1
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 11001
+console 4 WINS_Init: WARNING: gethostbyname failed (Winsock error 11001)
+console 270 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000000000000000000000000000
+local 800000000000002a 16
+init 800000000000002a refs=1 available=1 ip=127.0.0.1
+close 800000000000002a
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 WINS_Init: address from gethostbyname not IPv4
+console 270 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=127.0.0.1
+close 800000000000002b
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002c 8004667e 1
+bind 800000000000002c 02000000000000000000000000000000
+local 800000000000002c 16
+init 800000000000002c refs=1 available=1 ip=192.0.2.17
+lookup 8 0 02006914c0000208e1e1e1e1e1e1e1e1
+lookup 23.8:65535 0 0200ffffc0001708e1e1e1e1e1e1e1e1
+lookup 1..4 0 02006914c0010004e1e1e1e1e1e1e1e1
+lookup 9. 0 02006914c0000900e1e1e1e1e1e1e1e1
+lookup 3.4.5.6.7:-1 0 0200ffff04050607e1e1e1e1e1e1e1e1
+lookup 256 -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+lookup 0000 -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+lookup 4x -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+resolve peer
+lookup peer 0 02006914c0000211e1e1e1e1e1e1e1e1
+resolve unknown
+lookup unknown -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+255.254.253.252:65535
+reverse 4 2 fffefdfc
+726576657273652e6578616d706c65000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e1
+reverse 4 2 fffefdfc
+3235352e3235342e3235332e3235323a363535333500e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+close 800000000000002c
+cleanup refs=0
+shutdown refs=0 available=1
+@@ client winsock2 startup 0
+arg -noudp
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 10091
+console 4 Winsock initialization failed (Winsock error 10091)
+init ffffffffffffffff refs=-1 available=0 ip=
+arg -noudp
+init ffffffffffffffff refs=-1 available=0 ip=
+@@ client winsock2 failures 0
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+error 10024
+console 4 WINS_OpenSocket: Winsock error 10024
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+error 10038
+console 4 WINS_OpenSocket: Winsock error 10038
+close 8000000000000029
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000000000000000000000000000
+error 10048
+console 4 WINS_OpenSocket: Winsock error 10048
+close 800000000000002a
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=192.0.2.17
+arg -noudp
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002c 8004667e 1
+bind 800000000000002c 02000000000000000000000000000000
+local 800000000000002c 16
+init 800000000000002c refs=2 available=1 ip=192.0.2.17
+close 800000000000002c
+shutdown refs=1 available=1
+close 800000000000002c
+cleanup refs=0
+shutdown refs=0 available=1
+@@ client winsock2 bad-ip 71
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+parse invalid
+fatal refs=1 WINS_Init: invalid is not a valid IP address
+@@ client winsock2 bad-local 71
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+parse 255.255.255.255
+fatal refs=1 WINS_Init: 255.255.255.255 is not a valid IP address
+@@ client winsock2 bind-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+parse 203.0.113.1
+console 270 UDP bind address: 203.0.113.1
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000cb0071010000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 0200fffecb0071010000000000000000
+error 10048
+fatal refs=1 Unable to bind to 203.0.113.1:65534 (Winsock error 10048)
+@@ client winsock2 listen-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+error 10022
+console 4 WINS_OpenSocket: Winsock error 10022
+close 800000000000002a
+fatal refs=1 WINS_Listen: Unable to open accept socket
+@@ client winsock2 broadcast-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 270 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+opt 8000000000000029 65535 32 01000000
+send 8000000000000029 0 01
+02006914ffffffff0000000000000000
+fatal refs=1 Attempted to use multiple broadcasts sockets
+@@ h2ded legacy tables 0
+tables 1 1
+driver Datagram 0 Datagram
+lan TCPIP 0 0
+@@ h2ded legacy packets 0
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02006914000000000000000000000000
+recv 800000000000002a 4096 2 0 -1
+recv 800000000000002a 4096 2 0 -1
+recv 800000000000002a 4096 2 0 -1
+connect 0
+recv 800000000000002a 8 0 1 16
+read 4
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+write 4
+recv 800000000000002a 8 0 1 16
+error 10035
+read 0
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10035
+write 0
+recv 800000000000002a 8 0 1 16
+error 10061
+read 0
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10061
+console 6 WINS_Write, sendto: Winsock error 10061
+write -1
+recv 800000000000002a 8 0 1 16
+error 10054
+console 6 WINS_Read, recvfrom: Winsock error 10054
+read -1
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10054
+console 6 WINS_Write, sendto: Winsock error 10054
+write -1
+recv 800000000000002a 8 0 1 16
+error 10040
+console 6 WINS_Read, recvfrom: Winsock error 10040
+read -1
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10040
+console 6 WINS_Write, sendto: Winsock error 10040
+write -1
+opt 8000000000000029 65535 32 01000000
+error 10013
+console 4 WINS_MakeSocketBroadcastCapable, setsockopt: Winsock error 10013
+console 0 Unable to make socket broadcast capable
+opt 8000000000000029 65535 32 01000000
+send 8000000000000029 0 e7e7e7e7
+02006914ffffffff0000000000000000
+send 8000000000000029 0 e7
+02006914ffffffff0000000000000000
+close 8000000000000029
+opt 800000000000002a 65535 32 01000000
+send 800000000000002a 0 e7e7e7e7
+02006914ffffffff0000000000000000
+close 800000000000002a
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02006914000000000000000000000000
+close 800000000000002b
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+@@ h2ded legacy options 0
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+parse 192.0.2.5
+console 4 UDP bind address: 192.0.2.5
+arg -localip
+parse 203.0.113.21
+console 4 UDP advertised address: 203.0.113.21
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000c00002050000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=203.0.113.21
+local 8000000000000029 16
+0200b3afcb0071150000000000000000
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+time 2.25
+install
+resolve fixture-host
+time 2.25
+peek message 0
+hook 0
+time 4.25
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 4.50
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+parse 198.51.100.7
+console 4 UDP bind address: 198.51.100.7
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000c63364070000000000000000
+local 800000000000002a 16
+init 800000000000002a refs=1 available=1 ip=10.1.2.3
+local 800000000000002a 16
+0200b3af0a0102030000000000000000
+local 800000000000002a 16
+0200b3afc00002110000000000000000
+local 800000000000002a 16
+00000000c00002110000000000000000
+close 800000000000002a
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+time 4.50
+install
+resolve fixture-host
+time 4.50
+peek message 0
+hook 0
+time 6.50
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 6.75
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=192.0.2.17
+close 800000000000002b
+cleanup refs=0
+shutdown refs=0 available=1
+@@ h2ded legacy lookup 0
+arg -noudp
+startup 257 0
+hostname 256
+error 10050
+console 4 WINS_Init: WARNING: gethostname failed (Winsock error 10050)
+console 4 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=127.0.0.1
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 11001
+unhook
+console 4 WINS_Init: WARNING: gethostbyname failed (Winsock error 11001)
+console 4 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000000000000000000000000000
+local 800000000000002a 16
+init 800000000000002a refs=1 available=1 ip=127.0.0.1
+close 800000000000002a
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+time 2.25
+install
+resolve fixture-host
+time 2.25
+peek message 0
+hook 0
+time 4.25
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 4.50
+cancel
+hook 0
+error 0
+unhook
+console 4 WINS_Init: address from gethostbyname not IPv4
+console 4 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=127.0.0.1
+close 800000000000002b
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+time 4.50
+install
+resolve fixture-host
+time 4.50
+peek message 0
+hook 0
+time 6.50
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 6.75
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002c 8004667e 1
+bind 800000000000002c 02000000000000000000000000000000
+local 800000000000002c 16
+init 800000000000002c refs=1 available=1 ip=192.0.2.17
+lookup 8 0 02006914c0000208e1e1e1e1e1e1e1e1
+lookup 23.8:65535 0 0200ffffc0001708e1e1e1e1e1e1e1e1
+lookup 1..4 0 02006914c0010004e1e1e1e1e1e1e1e1
+lookup 9. 0 02006914c0000900e1e1e1e1e1e1e1e1
+lookup 3.4.5.6.7:-1 0 0200ffff04050607e1e1e1e1e1e1e1e1
+lookup 256 -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+lookup 0000 -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+lookup 4x -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+resolve peer
+lookup peer 0 02006914c0000211e1e1e1e1e1e1e1e1
+resolve unknown
+lookup unknown -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+255.254.253.252:65535
+reverse 4 2 fffefdfc
+726576657273652e6578616d706c65000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e1
+reverse 4 2 fffefdfc
+3235352e3235342e3235332e3235323a363535333500e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+close 800000000000002c
+cleanup refs=0
+shutdown refs=0 available=1
+@@ h2ded legacy startup 0
+arg -noudp
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 10091
+console 4 Winsock initialization failed (Winsock error 10091)
+init ffffffffffffffff refs=-1 available=0 ip=
+arg -noudp
+init ffffffffffffffff refs=-1 available=0 ip=
+@@ h2ded legacy failures 0
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+error 10024
+console 4 WINS_OpenSocket: Winsock error 10024
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+time 2.25
+install
+resolve fixture-host
+time 2.25
+peek message 0
+hook 0
+time 4.25
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 4.50
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+error 10038
+console 4 WINS_OpenSocket: Winsock error 10038
+close 8000000000000029
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+time 4.50
+install
+resolve fixture-host
+time 4.50
+peek message 0
+hook 0
+time 6.50
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 6.75
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000000000000000000000000000
+error 10048
+console 4 WINS_OpenSocket: Winsock error 10048
+close 800000000000002a
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+time 6.75
+install
+resolve fixture-host
+time 6.75
+peek message 0
+hook 0
+time 8.75
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 9.00
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=192.0.2.17
+arg -noudp
+hostname 256
+time 9.00
+install
+resolve fixture-host
+time 9.00
+peek message 0
+hook 0
+time 11.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 11.25
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002c 8004667e 1
+bind 800000000000002c 02000000000000000000000000000000
+local 800000000000002c 16
+init 800000000000002c refs=2 available=1 ip=192.0.2.17
+close 800000000000002c
+shutdown refs=1 available=1
+close 800000000000002c
+cleanup refs=0
+shutdown refs=0 available=1
+@@ h2ded legacy bad-ip 71
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+parse invalid
+fatal refs=1 WINS_Init: invalid is not a valid IP address
+@@ h2ded legacy bad-local 71
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+parse 255.255.255.255
+fatal refs=1 WINS_Init: 255.255.255.255 is not a valid IP address
+@@ h2ded legacy bind-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+parse 203.0.113.1
+console 4 UDP bind address: 203.0.113.1
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000cb0071010000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 0200fffecb0071010000000000000000
+error 10048
+fatal refs=1 Unable to bind to 203.0.113.1:65534 (Winsock error 10048)
+@@ h2ded legacy listen-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+error 10022
+console 4 WINS_OpenSocket: Winsock error 10022
+close 800000000000002a
+fatal refs=1 WINS_Listen: Unable to open accept socket
+@@ h2ded legacy broadcast-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+time 0.00
+install
+resolve fixture-host
+time 0.00
+peek message 0
+hook 0
+time 2.00
+peek message 1
+translate 1
+dispatch 1
+hook 1
+time 2.25
+cancel
+hook 0
+error 0
+unhook
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+opt 8000000000000029 65535 32 01000000
+send 8000000000000029 0 01
+02006914ffffffff0000000000000000
+fatal refs=1 Attempted to use multiple broadcasts sockets
+@@ h2ded winsock2 tables 0
+tables 1 1
+driver Datagram 0 Datagram
+lan TCPIP 0 0
+@@ h2ded winsock2 packets 0
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02006914000000000000000000000000
+recv 800000000000002a 4096 2 0 -1
+recv 800000000000002a 4096 2 0 -1
+recv 800000000000002a 4096 2 0 -1
+connect 0
+recv 800000000000002a 8 0 1 16
+read 4
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+write 4
+recv 800000000000002a 8 0 1 16
+error 10035
+read 0
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10035
+write 0
+recv 800000000000002a 8 0 1 16
+error 10061
+read 0
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10061
+console 6 WINS_Write, sendto: Winsock error 10061
+write -1
+recv 800000000000002a 8 0 1 16
+error 10054
+console 6 WINS_Read, recvfrom: Winsock error 10054
+read -1
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10054
+console 6 WINS_Write, sendto: Winsock error 10054
+write -1
+recv 800000000000002a 8 0 1 16
+error 10040
+console 6 WINS_Read, recvfrom: Winsock error 10040
+read -1
+e7e7e7e700000000
+36363636363636363636363636363636
+send 8000000000000029 0 e7e7e7e7
+36363636363636363636363636363636
+error 10040
+console 6 WINS_Write, sendto: Winsock error 10040
+write -1
+opt 8000000000000029 65535 32 01000000
+error 10013
+console 4 WINS_MakeSocketBroadcastCapable, setsockopt: Winsock error 10013
+console 0 Unable to make socket broadcast capable
+opt 8000000000000029 65535 32 01000000
+send 8000000000000029 0 e7e7e7e7
+02006914ffffffff0000000000000000
+send 8000000000000029 0 e7
+02006914ffffffff0000000000000000
+close 8000000000000029
+opt 800000000000002a 65535 32 01000000
+send 800000000000002a 0 e7e7e7e7
+02006914ffffffff0000000000000000
+close 800000000000002a
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02006914000000000000000000000000
+close 800000000000002b
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+@@ h2ded winsock2 options 0
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+parse 192.0.2.5
+console 4 UDP bind address: 192.0.2.5
+arg -localip
+parse 203.0.113.21
+console 4 UDP advertised address: 203.0.113.21
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000c00002050000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=203.0.113.21
+local 8000000000000029 16
+0200b3afcb0071150000000000000000
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+parse 198.51.100.7
+console 4 UDP bind address: 198.51.100.7
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000c63364070000000000000000
+local 800000000000002a 16
+init 800000000000002a refs=1 available=1 ip=10.1.2.3
+local 800000000000002a 16
+0200b3af0a0102030000000000000000
+local 800000000000002a 16
+0200b3afc00002110000000000000000
+local 800000000000002a 16
+00000000c00002110000000000000000
+close 800000000000002a
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=192.0.2.17
+close 800000000000002b
+cleanup refs=0
+shutdown refs=0 available=1
+@@ h2ded winsock2 lookup 0
+arg -noudp
+startup 257 0
+hostname 256
+error 10050
+console 4 WINS_Init: WARNING: gethostname failed (Winsock error 10050)
+console 4 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=127.0.0.1
+close 8000000000000029
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 11001
+console 4 WINS_Init: WARNING: gethostbyname failed (Winsock error 11001)
+console 4 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000000000000000000000000000
+local 800000000000002a 16
+init 800000000000002a refs=1 available=1 ip=127.0.0.1
+close 800000000000002a
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 WINS_Init: address from gethostbyname not IPv4
+console 4 UDP local address: 127.0.0.1
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=127.0.0.1
+close 800000000000002b
+cleanup refs=0
+shutdown refs=0 available=1
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002c 8004667e 1
+bind 800000000000002c 02000000000000000000000000000000
+local 800000000000002c 16
+init 800000000000002c refs=1 available=1 ip=192.0.2.17
+lookup 8 0 02006914c0000208e1e1e1e1e1e1e1e1
+lookup 23.8:65535 0 0200ffffc0001708e1e1e1e1e1e1e1e1
+lookup 1..4 0 02006914c0010004e1e1e1e1e1e1e1e1
+lookup 9. 0 02006914c0000900e1e1e1e1e1e1e1e1
+lookup 3.4.5.6.7:-1 0 0200ffff04050607e1e1e1e1e1e1e1e1
+lookup 256 -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+lookup 0000 -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+lookup 4x -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+resolve peer
+lookup peer 0 02006914c0000211e1e1e1e1e1e1e1e1
+resolve unknown
+lookup unknown -1 e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+255.254.253.252:65535
+reverse 4 2 fffefdfc
+726576657273652e6578616d706c65000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e1
+reverse 4 2 fffefdfc
+3235352e3235342e3235332e3235323a363535333500e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+close 800000000000002c
+cleanup refs=0
+shutdown refs=0 available=1
+@@ h2ded winsock2 startup 0
+arg -noudp
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 10091
+console 4 Winsock initialization failed (Winsock error 10091)
+init ffffffffffffffff refs=-1 available=0 ip=
+arg -noudp
+init ffffffffffffffff refs=-1 available=0 ip=
+@@ h2ded winsock2 failures 0
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+error 10024
+console 4 WINS_OpenSocket: Winsock error 10024
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+error 10038
+console 4 WINS_OpenSocket: Winsock error 10038
+close 8000000000000029
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 02000000000000000000000000000000
+error 10048
+console 4 WINS_OpenSocket: Winsock error 10048
+close 800000000000002a
+console 4 WINS_Init: Unable to open control socket, UDP disabled
+cleanup refs=0
+init ffffffffffffffff refs=0 available=0 ip=
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002b 8004667e 1
+bind 800000000000002b 02000000000000000000000000000000
+local 800000000000002b 16
+init 800000000000002b refs=1 available=1 ip=192.0.2.17
+arg -noudp
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 800000000000002c 8004667e 1
+bind 800000000000002c 02000000000000000000000000000000
+local 800000000000002c 16
+init 800000000000002c refs=2 available=1 ip=192.0.2.17
+close 800000000000002c
+shutdown refs=1 available=1
+close 800000000000002c
+cleanup refs=0
+shutdown refs=0 available=1
+@@ h2ded winsock2 bad-ip 71
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+parse invalid
+fatal refs=1 WINS_Init: invalid is not a valid IP address
+@@ h2ded winsock2 bad-local 71
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+parse 255.255.255.255
+fatal refs=1 WINS_Init: 255.255.255.255 is not a valid IP address
+@@ h2ded winsock2 bind-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+parse 203.0.113.1
+console 4 UDP bind address: 203.0.113.1
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000cb0071010000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+bind 800000000000002a 0200fffecb0071010000000000000000
+error 10048
+fatal refs=1 Unable to bind to 203.0.113.1:65534 (Winsock error 10048)
+@@ h2ded winsock2 listen-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+socket 2 2 17
+ioctl 800000000000002a 8004667e 1
+error 10022
+console 4 WINS_OpenSocket: Winsock error 10022
+close 800000000000002a
+fatal refs=1 WINS_Listen: Unable to open accept socket
+@@ h2ded winsock2 broadcast-fatal 71
+arg -noudp
+startup 257 0
+hostname 256
+resolve fixture-host
+error 0
+console 4 UDP local address: 192.0.2.17
+arg -ip
+arg -bindip
+arg -localip
+socket 2 2 17
+ioctl 8000000000000029 8004667e 1
+bind 8000000000000029 02000000000000000000000000000000
+local 8000000000000029 16
+init 8000000000000029 refs=1 available=1 ip=192.0.2.17
+opt 8000000000000029 65535 32 01000000
+send 8000000000000029 0 01
+02006914ffffffff0000000000000000
+fatal refs=1 Attempted to use multiple broadcasts sockets

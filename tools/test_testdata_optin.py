@@ -21,8 +21,8 @@ implementations:
   - the generator writes the magic line the engine wants.
 
 The engine-level behaviour (flag without marker, marker without flag, a bad
-magic, a mod pk3 beside it, Raven data beside it) is the quakefs differential
-harness's testdata cases, engine/rust/quakefs/tests/diff_harness.c.
+magic, a mod pk3 beside it, Raven data beside it) is covered by the quakefs
+sessions in engine/rust/quakefs/tests/session.c.
 
 Every run also applies a list of mutations to the sources in memory and
 requires each to be caught, so a check that has gone blind fails here.
@@ -41,7 +41,7 @@ GEN = "tools/mk-synth-testgame.py"
 MAGIC = "HEXENWAIL SYNTHETIC TEST DATA 1\\n"
 MARKER = "data1/hexenwail-testdata.txt"
 # the files allowed to say -testdata at all
-READERS = {C, RS, "engine/rust/quakefs/tests/diff_harness.c"}
+READERS = {C, RS, "engine/rust/quakefs/tests/session.c"}
 
 
 def strip_c_comments(t):
