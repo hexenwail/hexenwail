@@ -683,33 +683,17 @@ void eidolon_ready_grow () [++ $dwait1 .. $dwait29]
 
 void eidolon_darken_sky () [++ $dwait1 .. $dwait29]
 {
-float lightval;
+float lightval, reveal;
 entity watcher;
 //	check_use_model("models/boss/smaleido.mdl");
 	lightval=lightstylevalue(self.lockentity.style);
-//	else if(self.frame==$dwait29 &&lineofsight(self,self.enemy))
-	if(lightval>2)
+	// Prefer the staged reveal, but never wait indefinitely for lighting or a viewer.
+	if(lightval>2 && time<self.lifetime)
 	{
 		lightval-=1;
 		lightstylestatic(self.lockentity.style,lightval);
 	}
 	else if(self.frame==$dwait29)
-/*		if(infront_of_ent(self,self.enemy))
-		if(infront_of_ent(self.controller,self.enemy))
-		if(vlen(self.enemy.origin-self.origin)<1500)
-		{
-			self.velocity='0 0 0';
-			self.movetype=MOVETYPE_NOCLIP;
-			self.flags(+)FL_FLY;
-			MonsterQuake(500);
-			SUB_UseTargets();
-			self.target="";
-			self.lifetime=time+2;
-			self.think=eidolon_ready_grow;
-		}
-	self.health=self.max_health;
-	self.lockentity.lightvalue1=lightval;
-*/
 	{
 		watcher=self.enemy;
 		if(self.enemy.classname=="monster_imp_lord")//if enemy an imp, look for it's owner
@@ -720,19 +704,22 @@ entity watcher;
 			while(watcher!=world&&!watcher.flags2&FL_ALIVE)
 				watcher=find(watcher,classname,"player");
 		}
-		if(infront_of_ent(self,watcher))
-			if(infront_of_ent(self.controller,watcher))
-				if(vlen(self.enemy.origin-self.origin)<1500)
-				{
-					self.velocity='0 0 0';
-					self.movetype=MOVETYPE_NOCLIP;
-					self.flags(+)FL_FLY;
-					MonsterQuake(500);
-					SUB_UseTargets();
-					self.target="";
-					self.lifetime=time+2;
-					self.think=eidolon_ready_grow;
-				}
+		reveal=time>=self.lifetime;
+		if(!reveal && watcher!=world)
+			if(infront_of_ent(self,watcher))
+				if(infront_of_ent(self.controller,watcher))
+					reveal=vlen(self.enemy.origin-self.origin)<1500;
+		if(reveal)
+		{
+			self.velocity='0 0 0';
+			self.movetype=MOVETYPE_NOCLIP;
+			self.flags(+)FL_FLY;
+			MonsterQuake(500);
+			SUB_UseTargets();
+			self.target="";
+			self.lifetime=time+2;
+			self.think=eidolon_ready_grow;
+		}
 	}
 	self.health=self.max_health;
 	self.lockentity.lightvalue1=lightval;
@@ -747,6 +734,7 @@ void eidolon_fake_die () [++ $death1 .. $death30]
 		{
 			self.lockentity.wait=100;
 			self.lockentity.dmg=0;
+			self.lifetime=time+10;
 			self.think=eidolon_darken_sky;
 		}
 		else
@@ -1235,7 +1223,21 @@ void eidolon_enemy ()
 		self.enemy = world;
 	}
 	else
+	{
+		// A summon can block the opening jump or interrupt its roar.
+		// Bound protected pursuit, not the roar itself or the transformation.
+		if(self.movetype==MOVETYPE_STEP && self.flags&FL_GODMODE)
+		{
+			if(!self.jump_flag)
+				self.jump_flag=time+10;
+			else if(time>=self.jump_flag)
+			{
+				self.think=eidolon_ready_roar;
+				return;
+			}
+		}
 		ai_run(self.speed * self.scale);
+	}
 }
 
 void eidolon_run () [++ $walk1 .. $walk24]
