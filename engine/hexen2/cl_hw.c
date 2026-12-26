@@ -921,8 +921,12 @@ static void HWCL_ParseSound (void)
 		origin[i] = MSG_ReadCoord ();
 	if (!msg_badread && sound_num > 0 && sound_num < MAX_SOUNDS &&
 			cl.sound_precache[sound_num])
+	{
+		/* Update and stop use the plain packed key, without start options. */
+		channel = (unsigned short)channel & ~(HW_SND_VOLUME | HW_SND_ATTENUATION);
 		S_StartSound (channel >> 3, channel & 7, cl.sound_precache[sound_num],
 				origin, volume / 255.0f, attenuation);
+	}
 }
 
 /*

@@ -367,8 +367,12 @@ def build(tmp):
           '-I', H2, '-I', ENGINE / 'h2shared', '-I', ENGINE.parent / 'common',
           '-I', rust, '-ffunction-sections', '-fdata-sections']
     baseline = tmp / 'baseline'
+    dma = (ENGINE / 'h2shared/snd_dma.c').read_text()
+    (tmp / 'mixer.inc').write_text(
+        cut(dma, 'channel_t *SND_PickChannel (', '\n}') + '\n}\n' +
+        cut(dma, 'void S_StartSound (', 'void S_StopAllSounds ('))
     subprocess.run([*cc, '-DH2W_INTEGRATED', Path(__file__).with_name('test_client_baseline.c'),
-                    obj, '-Wl,--gc-sections', '-lm', '-o', baseline], check=True)
+                    '-I', tmp, obj, '-Wl,--gc-sections', '-lm', '-o', baseline], check=True)
     subprocess.run([baseline], check=True)
     subprocess.run([*cc, c, H2 / 'sv_user.c',
                     rust / 'world_target.c', rust / 'phys_target.c', rust / 'sv_main_target.c',
