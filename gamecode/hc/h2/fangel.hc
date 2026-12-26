@@ -740,7 +740,6 @@ void() fangel_painframes =
 
 void() fangel_wingframes =
 {
-	// The lord can repeat the beam frame indefinitely behind an obstruction.
 	if (!fangel_valid_enemy(self.enemy))
 	{
 		fangel_stop();
@@ -818,14 +817,13 @@ void() fangel_wingframes =
 
 						LightningDamage (self.origin, trace_endpos, self, 3,"sunbeam");
 
-						self.frame -= 1;
+						self.frame = $fwing20;
 						self.shoot_cnt += 1;
+						return;
 					}
-					self.frame = $fwing20;
 				}
-				else
-					self.shoot_cnt =0;
-			
+				// Glass can allow sight but block the beam. End the volley on cover.
+				self.shoot_cnt = 0;
 			}
 			else
 				fangel_prepare_attack();

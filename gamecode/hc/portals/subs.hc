@@ -17,8 +17,8 @@ float trace_sight(vector org, vector sight_end, float ignore_monsters, entity ig
 			trace_fraction <= 0 || (trace_endpos - org) * (sight_end - org) <= 0 || layers >= 8)
 			return FALSE;
 
-		saw_open = saw_open || trace_inopen;
-		saw_water = saw_water || trace_inwater;
+		saw_open = (saw_open || trace_inopen);
+		saw_water = (saw_water || trace_inwater);
 		layers += 1;
 		org = trace_endpos;
 		ignore = trace_ent;
@@ -26,8 +26,8 @@ float trace_sight(vector org, vector sight_end, float ignore_monsters, entity ig
 	}
 	if (layers)
 	{
-		trace_inopen = saw_open || trace_inopen;
-		trace_inwater = saw_water || trace_inwater;
+		trace_inopen = (saw_open || trace_inopen);
+		trace_inwater = (saw_water || trace_inwater);
 	}
 	return !trace_startsolid && !trace_allsolid;
 }

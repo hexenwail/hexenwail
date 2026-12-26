@@ -263,6 +263,14 @@ for jsHexen2-hcc 1.0.3:
 Hexenwail fork (diverges from 1.29c):
 =====================================
 
+2026-12-25 [#1636 follow-up]:
+- In both campaigns, flaming crossbow bolts stay stuck to walls until
+  they explode. Bolts and mines drop only once when their host dies
+  or disappears.
+- Monsters respect the air-water boundary even when looking through
+  several breakable panes. Fallen Angel Lords end their beam attack
+  when cover blocks the shot instead of freezing in place.
+
 2026-12-23 [#1636]:
 - Inspired by Storm over Thyrion, in both Hexen II and Portal of Praevus:
   inactive pressure plates, weapon controls and exits ignore touches.
