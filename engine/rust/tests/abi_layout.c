@@ -833,6 +833,12 @@ void QuakeFS_TargetBeginDisc (const char *name) { (void)name; abort(); }
 void QuakeFS_TargetEndDisc (void) { abort(); }
 int QuakeFS_TargetOldProtocolRequest (void) { abort(); }
 const char *QuakeFS_TargetStartupScript (void) { abort(); }
+int QuakeFS_TargetGameArgs (char *choice, size_t size)
+{
+	(void)choice;
+	(void)size;
+	abort();
+}
 /* cmd.rs's Cmd_Exec_f asks quakefs_target.c whether config.cfg is the mission
  * pack's shared one (engine/h2shared/cfgshare.h); never called here. */
 int FS_SharedConfigPath (const char *name, int for_write, char *buf, size_t size)
