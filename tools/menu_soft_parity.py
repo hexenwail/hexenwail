@@ -40,7 +40,8 @@ from pathlib import Path
 import re
 import sys
 
-from test_soft_cvar_defaults import BUILDS, active_text, cmake_files, renderer_files, strip_comments
+from test_soft_cvar_defaults import (BUILDS, active_text, cmake_files, renderer_files,
+                                     strip_comments, translation_unit)
 
 ENGINE = Path(__file__).resolve().parents[1] / 'engine'
 MENU = ENGINE / 'hexen2/menu.c'
@@ -91,7 +92,15 @@ def software_translation_units():
     else:
         tus.update(cmake_files(ENGINE, platform.group(1)))
     # Drawing the current settings in menu.c is not evidence of their use.
-    return tus - {MENU}
+    tus.discard(MENU)
+    # Only the input module and its declared children, not desktop drivers
+    # or the test oracles next to the production Rust sources.
+    if re.search(r'list\(APPEND RUST_ENGINE_CLIENT_FEATURES\s+[^)]*\bplatform_input\b', cmake):
+        root = ENGINE / 'rust/src/platform_input.rs'
+        tus.add(root)
+        for name in re.findall(r'^mod (\w+);', root.read_text(), re.M):
+            tus.add(root.with_suffix('') / (name + '.rs'))
+    return tus
 
 
 # --------------------------------------------------------------------------
@@ -248,9 +257,20 @@ def software_readers(sources):
     fields = set()
     declarations = {}
     video_writes = {}
-    for path in sources:
-        with open(path, encoding='utf-8', errors='replace') as fh:
-            src = software_text(fh.read())
+    pending = set(sources)
+    seen = set()
+    while pending:
+        path = pending.pop()
+        seen.add(path)
+        if path.suffix == '.rs':
+            src = strip_comments(path.read_text())
+        else:
+            src = translation_unit(path, 'software', errors)
+            # Inline helpers read rendering settings on behalf of their callers.
+            for name in re.findall(r'^\s*#\s*include\s*"([^"\n]+\.h)"', src, re.M):
+                header = (path.parent / name).resolve()
+                if header.is_relative_to(ENGINE) and header.is_file() and header not in seen:
+                    pending.add(header)
         if path.name == 'vid_soft_web.c':
             # Follow menu setters into the video backend. Neither the getters
             # nor the toggles themselves prove the presenter reads the cvar.
