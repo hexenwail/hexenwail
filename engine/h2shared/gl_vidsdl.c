@@ -3986,34 +3986,12 @@ void	VID_Shutdown (void)
 }
 
 
-/*
-================
-VID_ToggleFullscreen
-Handles switching between fullscreen/windowed modes
-and brings the mouse to a proper state afterwards
-================
-*/
-void VID_ToggleFullscreen (void)
+#ifndef __EMSCRIPTEN__
+/* Apply the selected windowed/borderless mode in place. Only Alt+Enter
+ * derives its target by inverting the window's current state. */
+static void VID_ApplyWindowMode (void)
 {
 	qboolean toggled;
-
-	/* Alt+Enter and the menu's instant windowed/borderless switch. */
-	if (!window) return;
-#ifdef __EMSCRIPTEN__
-	/* The page owns fullscreen (see VID_SetMode); ask it, rather than have
-	 * SDL fill the document.  A toggle of the page's real state, not a set
-	 * from vid_menu_fs: Alt+Enter arrives here without touching it, and the
-	 * browser's own Esc leaves fullscreen without telling the engine.
-	 * web/app.js defines the hook. */
-	EM_ASM({
-		if (Module.hexenwailToggleFullscreen)
-			Module.hexenwailToggleFullscreen();
-	});
-	return;
-#endif
-	/* Alt+Enter doesn't step the menu first. Never apply a stale staged
-	 * exclusive choice as if it were an instant windowed switch. */
-	vid_menu_fs = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? 0 : 1;
 
 	S_ClearBuffer ();
 
@@ -4067,6 +4045,35 @@ void VID_ToggleFullscreen (void)
 	{
 		Con_Printf ("SDL_SetWindowFullscreen failed\n");
 	}
+}
+#endif
+
+/*
+================
+VID_ToggleFullscreen
+Handles switching between fullscreen/windowed modes
+and brings the mouse to a proper state afterwards
+================
+*/
+void VID_ToggleFullscreen (void)
+{
+	if (!window) return;
+#ifdef __EMSCRIPTEN__
+	/* The page owns fullscreen (see VID_SetMode); ask it, rather than have
+	 * SDL fill the document.  A toggle of the page's real state, not a set
+	 * from vid_menu_fs: Alt+Enter arrives here without touching it, and the
+	 * browser's own Esc leaves fullscreen without telling the engine.
+	 * web/app.js defines the hook. */
+	EM_ASM({
+		if (Module.hexenwailToggleFullscreen)
+			Module.hexenwailToggleFullscreen();
+	});
+#else
+	/* Alt+Enter doesn't step the menu first. Never apply a stale staged
+	 * exclusive choice as if it were an instant windowed switch. */
+	vid_menu_fs = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? 0 : 1;
+	VID_ApplyWindowMode ();
+#endif
 }
 
 
@@ -4542,12 +4549,19 @@ int VID_MenuGetAnisotropy (qboolean *available)
  * whose current mode is different from the previous menu selection. */
 static qboolean VID_MenuStepWindowMode (int dir)
 {
-	qboolean live = !VID_MenuWindowModePending () && vid_menu_fs != 2;
+	qboolean direct = !VID_MenuWindowModePending () && vid_menu_fs != 2;
 
 	vid_menu_fs += dir;
 	if (vid_menu_fs < 0) vid_menu_fs = 2;
 	if (vid_menu_fs > 2) vid_menu_fs = 0;
-	return live && vid_menu_fs != 2;
+	if (!direct || vid_menu_fs == 2 || !window)
+		return false;
+
+	/* A console change can stage vid_config_fscr without a restart. If
+	 * the new selection is already live, just bring the cvars back in
+	 * sync; don't resize a window the player may have dragged. */
+	VID_AdoptFullscreen ();
+	return vid_config_fscr.integer != 2 && VID_MenuWindowModePending ();
 }
 #endif
 
@@ -4560,7 +4574,7 @@ void VID_MenuAdjustWindowMode (int dir)
 	VID_ToggleFullscreen ();
 #else
 	if (VID_MenuStepWindowMode (dir))
-		VID_ToggleFullscreen ();
+		VID_ApplyWindowMode ();
 #endif
 }
 

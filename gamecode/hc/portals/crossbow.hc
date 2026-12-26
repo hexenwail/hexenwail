@@ -109,7 +109,7 @@ void() FallAndRemove =
 void() CB_BoltStick=
 {
 float detach;
-	detach=(self.enemy.health<=0||self.enemy.solid==SOLID_NOT||self.enemy.modelindex==0)&&self.health;
+	detach=(self.health && (self.enemy.health<=0 || self.enemy.solid==SOLID_NOT || self.enemy.modelindex==0));
 	if(self.wait>time && !detach && self.movetype!=MOVETYPE_BOUNCE)
 	{
 		setorigin(self,self.enemy.origin+self.view_ofs);

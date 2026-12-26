@@ -428,7 +428,13 @@ void TexMgr_NewGame(void) { rec_int(0x7C01); }
 void VID_Lock(void) { rec_int(0x7A01); }
 void Host_ClearMemory(void) { rec_int(0xAC01); }
 void Host_ShutdownServer(qboolean crash) { (void)crash; rec_int(0x4501); }
-void Host_WriteConfiguration(const char *name) { (void)name; rec_int(0x4A01); }
+static int saved_gamecode;
+void Host_WriteConfiguration(const char *name)
+{
+	(void)name;
+	rec_int(0x4A01);
+	saved_gamecode = (int)Cvar_VariableValue("sv_gamecode");
+}
 void BGM_Stop(void) { rec_int(0xBA01); }
 void CL_Disconnect(void) { rec_int(0xC201); }
 void M_BuildBindList(void) { rec_int(0x4D01); }
@@ -694,7 +700,7 @@ static void write_demo_pk3(const char *path, int members)
 		{ "gfx/palette.lmp", 768 }, { "maps/demo1.bsp", 1896452 },
 		{ "strings.txt", 16539 }, { "models/h_cru.mdl", 16896 },
 		{ "models/h_nec.mdl", 8052 }, { "models/castrch.mdl", 16996 },
-		{ "gfx/menu/netp2.lmp", 7760 }
+		{ "gfx/menu/netp2.lmp", 7760 }, { "progs.dat", 32 }
 	};
 	write_marked_pk3(path, members, marks, sizeof marks / sizeof marks[0], 0);
 }
@@ -2036,6 +2042,7 @@ static void scenario_testdata_userdir(void) { testdata_case("testdata-userdir", 
  * a registered pak0 would; both arms get the same poke. */
 #ifndef SERVERONLY
 static cvar_t game_max_edicts = {"max_edicts", "16384", CVAR_NONE};
+static cvar_t game_code = {"sv_gamecode", "0", CVAR_ARCHIVE};
 
 static void game_mod(const char *dir)
 {
@@ -2057,6 +2064,8 @@ const char *__wrap_Cmd_StartupScript(void);
 const char *__wrap_Cmd_StartupScript(void)
 {
 	rec_int(0x5C01);
+	if (Cvar_FindVar("sv_gamecode"))
+		return "sv_gamecode 1\n";
 	return "exec hexen.rc\n";
 }
 
@@ -2132,15 +2141,82 @@ static void scenario_game_dirs(void)
 	check(game_said("full version of Hexen II"), "game: the demo gate: %s", con_log);
 }
 
+static void write_portals_pk3(const char *path, int mutant)
+{
+	static const struct pk3_mark marks[] = {
+		{"default.cfg", 3164}, {"maps/keep1.bsp", 2500124},
+		{"maps/tibet1.bsp", 2463304}, {"maps/tibet7.bsp", 2749412},
+		{"progs.dat", 32}
+	};
+	write_marked_pk3(path, 245, marks, sizeof marks / sizeof marks[0], mutant);
+}
+
+/* The real demo has only loose gamecode. Provide an archive copy so a
+ * base override and the mission pack's higher-priority PK3 can compete. */
+static void scenario_game_sources(void)
+{
+	char path[512];
+	qboolean loose[2];
+	snprintf(base, sizeof base, "%s/base-campaign", root);
+	mkdir(base, 0755);
+	path_join(path, sizeof path, base, "data1");
+	mkdir(path, 0755);
+	path_join(path, sizeof path, base, "data1/demo.pk3");
+	write_demo_pk3(path, 797);
+	path_join(path, sizeof path, base, "portals");
+	mkdir(path, 0755);
+	path_join(path, sizeof path, base, "portals/expansion.pk3");
+	write_portals_pk3(path, 0);
+	game_setup();
+	path_join(path, sizeof path, user, "data1/progs.dat");
+	write_bytes(path, "base", 4);
+	check(FS_ProbeCampaigns(loose) && loose[0] && !loose[1],
+	      "game: base loose gamecode must not hide the expansion PK3");
+	unlink(path);
+}
+
 /* -portals is the mission pack flag; portals goes first wherever it is
  * named; the old trailing number still parses as the flag, never a dir. */
 static void scenario_game_portals(void)
 {
 	char mounted[FS_GAMENAMES_LEN];
+	char archive[512], pak[512], progs[512];
+	const char *matches[MAX_MATCHES];
+	qboolean loose[2];
+	unsigned int before;
 	game_setup();
+	path_join(archive, sizeof archive, user, "portals/mission.pk3");
+	path_join(pak, sizeof pak, user, "portals/pak3.pak");
+	path_join(progs, sizeof progs, user, "portals/PROGS.DAT");
+	check(!FS_ProbeCampaigns(NULL), "game: saves alone counted as the expansion");
+	write_pak(pak);
+	write_portals_pk3(archive, 1);
+	check(!FS_ProbeCampaigns(NULL) && !ListGames("portals", matches, 0),
+	      "game: unrelated pak3 or wrong-size PK3 marker accepted");
+	FS_FreeNameList();
+	game_cmd("game moda -portals");
+	check(!strcmp(fs_gamedir_nopath, "data1") && !FS_GetPortalsPathID(),
+	      "game: invalid expansion changed the active mount");
+	game_cmd("game moda 1");
+	check(!strcmp(fs_gamedir_nopath, "moda") && !FS_GetPortalsPathID(),
+	      "game: invalid expansion should be optional for legacy 1");
+	unlink(pak);
+	write_portals_pk3(archive, 0);
+	before = gameflags;
+	check(FS_ProbeCampaigns(loose) && !loose[1], "game: PK3-only expansion not found");
+	check(ListGames("portals", matches, 0) == 1 && !strcmp(matches[0], "portals"),
+	      "game: userdir-only PK3 not offered");
+	FS_FreeNameList();
+	write_bytes(progs, "override", 8);
+	check(FS_ProbeCampaigns(loose) && !loose[0] && loose[1],
+	      "game: expansion-only loose override not found");
+	check(gameflags == before && !FS_GetPortalsPathID() && !strcmp(fs_gamedir_nopath, "moda"),
+	      "game: campaign preview altered the running mod");
 	game_cmd("game moda -portals");
 	check(game_said("\"game\" changed to \"data1;portals;moda\""), "game: -portals: %s", con_log);
 	check(FS_GetPortalsPathID() != 0, "game: -portals mounted no portals path id");
+	check((gameflags & GAME_PORTALS) && FS_FileExists("progs.dat", NULL) && !file_from_pak,
+	      "game: PK3-only expansion or its loose override not mounted");
 	FS_GameNames(mounted);
 	check(!strcmp(mounted, "data1;portals;moda"), "package order: %s", mounted);
 	game_cmd("game moda portals");
@@ -2158,15 +2234,40 @@ static void scenario_game_portals(void)
 	FS_Gamedir("modb");
 	rec_int((int)FS_GetPortalsPathID());
 	check(FS_GetPortalsPathID() != 0, "game: FS_Gamedir dropped the portals under a mod");
-	/* basedir/portals does not exist here, so the number adds nothing, and
-	 * it is not taken for a directory named "1" */
+	/* A userdir-only expansion also satisfies the legacy optional flag. */
 	game_cmd("game moda 1");
-	check(game_said("\"game\" changed to \"data1;moda\""), "game: legacy flag: %s", con_log);
+	check(game_said("\"game\" changed to \"data1;portals;moda\""), "game: legacy flag: %s", con_log);
 	game_cmd("game moda 0");
-	check(game_said("\"game\" is already \"data1;moda\""), "game: legacy 0: %s", con_log);
+	check(game_said("\"game\" changed to \"data1;moda\""), "game: legacy 0: %s", con_log);
 	game_cmd("game 1");
 	check(game_said("Game directory \"1\" not found"), "game: a first-argument number is a dir: %s",
 	      con_log);
+	unlink(archive);
+	unlink(progs);
+}
+
+static void scenario_game_campaign(void)
+{
+	game_setup();
+	Cvar_RegisterVariable(&game_code);
+	game_cmd("game moda");
+	Cbuf_Execute();
+	Cvar_Set("sv_gamecode", "2");
+	game_cmd("game portals -gamecode 3");
+	Cbuf_Execute();
+	check(game_code.integer == 2 && !strcmp(fs_gamedir_nopath, "moda"),
+	      "game: refused campaign applied a choice");
+	game_cmd("game data1 -gamecode 3");
+	check(saved_gamecode == 2, "game: outgoing mod saved campaign choice");
+	Cbuf_Execute();
+	check(game_code.integer == 3 && !strcmp(fs_gamedir_nopath, "data1"),
+	      "game: destination config overrode explicit campaign choice");
+	game_cmd("game data1 -gamecode 0");
+	Cbuf_Execute();
+	check(game_code.integer == 0, "game: same campaign ignored explicit install choice");
+	game_cmd("game moda");
+	Cbuf_Execute();
+	check(game_code.integer == 1, "game: stale choice survived into another switch");
 }
 
 /* ':' is refused at runtime as -game refuses it at launch, with every other
@@ -2366,6 +2467,8 @@ int main(int argc, char **argv)
 	if (!only || !strcmp(only, "game")) {
 		run_case("game-dirs", scenario_game_dirs);
 		run_case("game-portals", scenario_game_portals);
+		run_case("game-sources", scenario_game_sources);
+		run_case("game-campaign", scenario_game_campaign);
 		run_case("game-paths", scenario_game_paths);
 		run_case("game-edicts", scenario_game_edicts);
 	}

@@ -362,7 +362,7 @@ def run_source_1270(vidsdl):
     if "Cvar_RegisterVariable (&vid_saveresize);" not in vidsdl:
         errs.append("vid_saveresize is never registered")
     for fn, sig in (("VID_AdoptWindowSize", r"static void VID_AdoptWindowSize \(int modenum\)"),
-                    ("VID_ToggleFullscreen", r"void VID_ToggleFullscreen \(void\)"),
+                    ("VID_ApplyWindowMode", r"static void VID_ApplyWindowMode \(void\)"),
                     ("Hexenwail_ResizeCanvas", r"EMSCRIPTEN_KEEPALIVE void Hexenwail_ResizeCanvas \([^)]*\)")):
         m = re.search(r"^%s\n\{\n(.*?)^\}" % sig, vidsdl, re.S | re.M)
         if not m:

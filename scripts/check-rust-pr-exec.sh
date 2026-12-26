@@ -6,19 +6,15 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# PrintCallHistory appends the failing frame at pr_depth, including at
-# MAX_STACK_DEPTH. Give the diagnostic its own slot, not another legal call.
-# Keep the private stack visible only in the oracle translation unit.
-sed 's/pr_stack\[MAX_STACK_DEPTH\];/pr_stack[MAX_STACK_DEPTH + 1];/' \
-    engine/h2shared/pr_exec.c > "$work/interpreter.inc"
-grep -Fq 'pr_stack[MAX_STACK_DEPTH + 1];' "$work/interpreter.inc"
+# Include the unmodified interpreter so the oracle can inspect its private stack.
+ln -s "$PWD/engine/h2shared/pr_exec.c" "$work/interpreter.inc"
 # Exercise the real image switch without linking the loader and filesystem.
 sed -n '/^void PR_SaveVMState (/,/^}/p; /^void PR_RestoreVMState (/,/^}/p' \
     engine/h2shared/pr_edict.c > "$work/switch.inc"
 
 # Observe the Rust instruction stream in CI, not during paired timings.
 feature=pr_exec_coverage
-coverage=(-DVM_COVERAGE)
+coverage=(-DVM_COVERAGE -fsanitize=bounds -fno-sanitize-recover=bounds)
 if [[ ${1:-} == --bench ]]; then
     feature=pr_exec
     coverage=()

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Run #1636 edge cases on data1/progs.dat, data1/progs2.dat and portals/progs.dat."""
 
+from itertools import product
 from pathlib import Path
 import sys
 
-from test_jsp_sync_fixes import Image, OFS_PARM0, OFS_RETURN, OTHER, SELF, WORLD
+from test_jsp_sync_fixes import Image, OFS_PARM0, OFS_RETURN, OTHER, ROOT, SELF, WORLD, frames
 from test_medusa_head import HeadVM, think_of
 
 
@@ -20,7 +21,7 @@ class PlayVM(HeadVM):
         self.removed = []
         for name in ('SUB_UseTargets', 'SUB_CalcMove', 'GotoNextMap', 'ai_face',
                      'skullwiz_run', 'DeathBubbles', 'HomeThink', 'T_Damage',
-                     'MakeFlash', 'CreateWhiteSmoke', 'SpawnPuff'):
+                     'MakeFlash', 'CreateWhiteSmoke', 'SpawnPuff', 'LightningDamage'):
             if img.has(name):
                 self.stubs[img.p.funcbyname[name]] = name
 
@@ -35,10 +36,21 @@ class PlayVM(HeadVM):
             self.setf(OFS_RETURN, 0)  # test target lies on +x
         elif name == 'fabs':
             self.setf(OFS_RETURN, abs(self.f(p)))
-        elif name == 'centerprint_builtin':
+        elif name in ('centerprint_builtin', 'WriteEntity', 'WriteCoord'):
             self.called.append(name)
+        elif name == 'rint':
+            self.setf(OFS_RETURN, round(self.f(p)))
+        elif name == 'AdvanceFrame':
+            start, end = self.f(p), self.f(p + 3)
+            frame = self.img.getf(self, SELF, 'frame')
+            frame = frame + 1 if start <= frame < end else start
+            self.img.setf(self, SELF, 'frame', frame)
+            self.setf(OFS_RETURN, 2 if frame == end else int(frame == start))
         elif name == 'traceline' and self.hits:
-            ent, x = self.hits.pop(0)
+            ent, x, *media = self.hits.pop(0)
+            inopen, inwater = media or (1, 0)
+            self.setf(self.img.glob['trace_inopen'], inopen)
+            self.setf(self.img.glob['trace_inwater'], inwater)
             self.g[self.img.glob['trace_ent']] = ent
             self.setvec(self.img.glob['trace_endpos'], (x, 0, 0))
             self.setf(self.img.glob['trace_fraction'], 0.25 if ent else 1)
@@ -140,6 +152,40 @@ def monsters(img):
     assert vm.raw(SELF, 'oldenemy') == WORLD
 
 
+def angel_beam(img):
+    if not img.has('fangel_wingframes'):
+        return
+    wing = frames(ROOT / 'gamecode/hc/h2/fangel.hc')
+    for clear_shots in (0, 3, 10):
+        vm = PlayVM(img)
+        img.sets(vm, SELF, 'classname', 'monster_fallen_angel_lord')
+        img.setent(vm, SELF, 'enemy', OTHER)
+        img.setf(vm, OTHER, 'flags2', 8)  # FL_ALIVE
+        img.setf(vm, OTHER, 'solid', 2)
+        img.setf(vm, OTHER, 'health', 100)
+        img.setv(vm, OTHER, 'origin', (100, 0, 0))
+        img.setv(vm, OTHER, 'absmax', (200, 0, 0))
+        for pane in (3, 4):
+            img.setf(vm, pane, 'thingtype', 17)
+            img.setf(vm, pane, 'takedamage', 1)
+        vm.hits = [(3, 20), (4, 40), (WORLD, 100)]
+        img.run(vm, 'visible', OTHER)
+        assert vm.f(OFS_RETURN)
+
+        # A clear beam repeats up to ten times. Even a visible enemy
+        # behind glass must let the animation progress past the volley.
+        img.setf(vm, SELF, 'frame', wing['fwing20'])
+        vm.hits = [(WORLD, 100)] * clear_shots
+        if clear_shots < 10:
+            vm.hits.extend([(3, 20), (4, 40)])
+        img.setfn(vm, SELF, 'think', 'fangel_wingframes')
+        for _ in range(clear_shots + 2):
+            vm.call(think_of(img, vm, SELF))
+        assert vm.called.count('LightningDamage') == clear_shots
+        assert img.getf(vm, SELF, 'frame') == wing['fwing22']
+        assert img.getf(vm, SELF, 'shoot_cnt') == 0
+
+
 def sight(img):
     for layers, visible in [(0, True), (2, True), (8, True), (9, False)]:
         vm = PlayVM(img)
@@ -171,6 +217,21 @@ def sight(img):
         vm.hits = hits + [(WORLD, 100)]
         img.run(vm, 'visible', OTHER)
         assert bool(vm.f(OFS_RETURN)) == want and len(vm.hits) == 1
+
+    # CheckAttack must reject an air/water crossing even when the two
+    # contents are reported on different segments of the line of sight.
+    air, water = (1, 0), (0, 1)
+    for first, middle, last in product((air, water), repeat=3):
+        vm = PlayVM(img)
+        img.setent(vm, SELF, 'enemy', OTHER)
+        img.setfn(vm, SELF, 'th_melee', 'SUB_Null')
+        img.setv(vm, OTHER, 'absmax', (200, 0, 0))
+        for pane in (3, 4):
+            img.setf(vm, pane, 'thingtype', 17)
+            img.setf(vm, pane, 'takedamage', 1)
+        vm.hits = [(3, 20, *first), (4, 40, *middle), (OTHER, 100, *last)]
+        img.run(vm, 'CheckAttack')
+        assert bool(vm.f(OFS_RETURN)) == (first == middle == last), (first, middle, last)
 
 
 def projectiles(img):
@@ -204,6 +265,38 @@ def projectiles(img):
         vm.setf(img.glob['time'], 12)
         img.run(vm, 'MeteorThink')
         assert vm.removed == [SELF] and 'sound' not in vm.called
+
+    # A dry wall never had health; the bolt must wait there for its fuse.
+    vm = PlayVM(img)
+    vm.g[img.glob['other']] = WORLD
+    img.setent(vm, SELF, 'owner', OTHER)
+    img.sets(vm, SELF, 'classname', 'flaming arrow')
+    img.run(vm, 'CB_BoltHit')
+    vm.call(think_of(img, vm, SELF))
+    assert img.getf(vm, SELF, 'movetype') == 8  # MOVETYPE_NOCLIP
+    vm.setf(img.glob['time'], img.getf(vm, SELF, 'wait'))
+    vm.call(think_of(img, vm, SELF))
+    assert think_of(img, vm, SELF) == img.p.funcbyname['DarkExplosion']
+
+    # Removing a living host releases a mine once, not on every think.
+    vm = PlayVM(img)
+    img.sets(vm, SELF, 'classname', 'stickmine')
+    img.setent(vm, SELF, 'enemy', OTHER)
+    img.setf(vm, SELF, 'health', 50)
+    img.setf(vm, OTHER, 'health', 50)
+    img.setf(vm, OTHER, 'solid', 2)
+    img.setf(vm, OTHER, 'modelindex', 1)
+    img.setv(vm, OTHER, 'origin', (16, 0, 0))
+    img.setf(vm, SELF, 'wait', 11)
+    img.run(vm, 'CB_BoltStick')
+    assert img.getf(vm, SELF, 'origin_x') == 16
+    img.setf(vm, OTHER, 'solid', 0)
+    img.setf(vm, OTHER, 'modelindex', 0)
+    img.run(vm, 'CB_BoltStick')
+    assert img.getf(vm, SELF, 'movetype') == 10  # MOVETYPE_BOUNCE
+    img.setv(vm, SELF, 'velocity', (0, 0, -200))
+    img.run(vm, 'CB_BoltStick')
+    assert img.getf(vm, SELF, 'velocity_z') == -200
 
     # Contact and death can both preempt the next flight think.
     for fn in ('CB_BoltHit', 'CB_BoltStick', 'DarkExplosion', 'MultiExplode'):
@@ -252,6 +345,6 @@ def projectiles(img):
 if __name__ == '__main__':
     for path in sys.argv[1:]:
         image = Image(Path(path))
-        for case in (triggers, monsters, sight, projectiles):
+        for case in (triggers, monsters, angel_beam, sight, projectiles):
             case(image)
         print('PASS', path, 'Storm over Thyrion fixes (#1636)')

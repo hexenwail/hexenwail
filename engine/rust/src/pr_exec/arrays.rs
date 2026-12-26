@@ -23,7 +23,7 @@ pub(super) const OP_FETCH_GBL_FNC: u16 = 84;
 pub(super) const OP_BITSET: u16 = 88;
 pub(super) const OP_BITCLR: u16 = 90;
 
-pub(super) fn execute(g: &mut [f32], st: &super::Statement) -> Result<(), i32> {
+pub(super) fn execute(g: &mut [f32], st: &super::Statement, num_globals: usize) -> Result<(), i32> {
     let (a, b, c) = (st.a as usize, st.b as usize, st.c as usize);
     match st.op {
         OP_BITAND => g[c] = (cvt_c(g[a]) & cvt_c(g[b])) as f32,
@@ -53,10 +53,11 @@ pub(super) fn execute(g: &mut [f32], st: &super::Statement) -> Result<(), i32> {
         OP_FETCH_GBL_F | OP_FETCH_GBL_V | OP_FETCH_GBL_S | OP_FETCH_GBL_E | OP_FETCH_GBL_FNC => {
             let index = cvt_c(g[b]);
             // The writable word before the base is a signed, inclusive maximum.
-            // Count complete elements before multiplying a possibly huge index.
+            // Count complete elements in the declared lump, not its padding,
+            // before multiplying a possibly huge index.
             let max = g[a - 1].to_bits() as i32;
             let width = if st.op == OP_FETCH_GBL_V { 3 } else { 1 };
-            if index < 0 || index > max || index as usize >= (g.len() - a) / width {
+            if index < 0 || index > max || index as usize >= (num_globals - a) / width {
                 return Err(index);
             }
             let src = a + index as usize * width;

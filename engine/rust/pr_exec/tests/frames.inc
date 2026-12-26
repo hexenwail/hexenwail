@@ -13,6 +13,7 @@ struct vm_image {
 	dfunction_t *current;
 	int statement, argc, depth, used;
 	int num_globals, num_statements, num_functions, num_builtins, v6, quake;
+	int tail_slack;
 	struct vm_edicts *edicts;
 };
 extern struct outcome VM_Poll(struct vm_image *, struct vm_invocation *, int);
@@ -27,7 +28,7 @@ static void run_rust(func_t entry, const char *name)
 			pr_globals, pr_statements, pr_functions, pr_stack, localstack,
 			pr_xfunction, pr_xstatement, pr_argc, pr_depth, localstack_used,
 			progs->numglobals, progs->numstatements, progs->numfunctions,
-			pr_numbuiltins, is_progs_v6, PF_QuakeProgs(), NULL
+			pr_numbuiltins, is_progs_v6, PF_QuakeProgs(), PR_GLOBALS_TAIL_SLACK, NULL
 		};
 		struct outcome out = VM_Poll(&image, &inv, entry);
 		pr_xfunction = image.current;
@@ -67,6 +68,47 @@ static void observe_args(void)
 	pr_globals[OFS_RETURN] = 99;
 }
 
+static void test_legacy_frames(void)
+{
+	reset_vm();
+	int last = progs->numglobals - 1;
+	/* A variadic QC callee must see its original local, not the argument. */
+	pr_functions[2].first_statement = 4;
+	pr_functions[2].parm_start = 60;
+	pr_functions[2].locals = 1;
+	pr_functions[2].numparms = -1;
+	pr_functions[2].parm_size[0] = 1;
+	pr_globals[60] = 23;
+	put_int(40, 2);
+	pr_globals[last - 1] = 13;
+	pr_globals[last] = 17;
+	pr_globals[OFS_PARM0 + 2] = 99;
+	/* Old HCC images can need one padded word for CALL1 and two for RETURN. */
+	ins(1, OP_CALL1, 40, last - 1, 0);
+	ins(2, OP_STORE_F, OFS_RETURN, 41, 0);
+	ins(3, OP_RETURN, last, 0, 0);
+	ins(4, OP_RETURN, 60, 0, 0);
+	run_vm(1);
+	CHECK(pr_globals[41] == 23 && pr_globals[60] == 23);
+	CHECK(pr_globals[OFS_PARM0] == 13 && pr_globals[OFS_PARM0 + 1] == 17);
+	CHECK(pr_globals[OFS_PARM0 + 2] == 0 && pr_globals[OFS_RETURN] == 17);
+	CHECK(pr_globals[OFS_RETURN + 1] == 0 && pr_globals[OFS_RETURN + 2] == 0);
+
+	/* A writable array maximum can't make padding into another element. */
+	reset_vm();
+	put_int(last - 1, 1);
+	pr_globals[41] = 1;
+	ins(1, OP_FETCH_GBL_F, last, 41, 42);
+	ins(2, OP_RETURN, last, 0, 0);
+	fatal_hook = flow_fatal;
+	if (!setjmp(flow_abort)) {
+		run_vm(1);
+		CHECK(0);
+	}
+	fatal_hook = NULL;
+	CHECK(pr_xstatement == 1 && strstr(diagnostic, "array index out of bounds: 1\n"));
+}
+
 static void test_frames(void)
 {
 	for (int argc = 0; argc <= 8; ++argc) {
@@ -91,6 +133,7 @@ static void test_frames(void)
 	}
 	for (int lane = 0; lane < 2; ++lane) {
 		executor = lane ? run_rust : PR_ExecuteProgram;
+		test_legacy_frames();
 		test_reentry();
 #ifndef H2W
 		test_image();
@@ -98,5 +141,5 @@ static void test_frames(void)
 		test_limits();
 	}
 	executor = PR_ExecuteProgram;
-	puts(TARGET ": C/Rust CALL0..8, reentry and isolated limits passed");
+	puts(TARGET ": C/Rust CALL0..8, variadic frames, tail slack, reentry and isolated limits passed");
 }

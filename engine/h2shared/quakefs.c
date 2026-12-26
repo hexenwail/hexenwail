@@ -398,12 +398,12 @@ they shouldn't.
 */
 
 
-static unsigned int check_known_paks (int paknum, int numfiles, unsigned short crc)
+static unsigned int check_known_paks (const char *dir, int paknum, int numfiles, unsigned short crc)
 {
 	if (paknum >= MAX_PAKDATA)
 		return GAME_MODIFIED;
 
-	if (strcmp(fs_gamedir_nopath, pakdata[paknum].dirname) != 0)
+	if (strcmp(dir, pakdata[paknum].dirname) != 0)
 		return GAME_MODIFIED;	/* Raven didn't ship like that */
 
 	if (numfiles != pakdata[paknum].numfiles)
@@ -545,7 +545,7 @@ The pre-1.11 CDs, OEM bundle and HexenWorld 0.09 have no marks: none is
 at hand to read.  An unrecognised archive falls through to GAME_MODIFIED.
 =================
 */
-static unsigned int check_known_zip (zippack_t *zip, qboolean *whole)
+static unsigned int check_known_zip (const char *dir, zippack_t *zip, qboolean *whole)
 {
 	unsigned int	flags = 0, taken = 0;
 	int		i;
@@ -554,7 +554,7 @@ static unsigned int check_known_zip (zippack_t *zip, qboolean *whole)
 
 	for (i = 0; i < MAX_CONTENTDATA; i++)
 	{
-		if (strcmp(fs_gamedir_nopath, contentdata[i].dirname) != 0)
+		if (strcmp(dir, contentdata[i].dirname) != 0)
 			continue;	/* Raven didn't ship it there */
 		if (zip_has_marks (zip, contentdata[i].marks, contentdata[i].nummarks))
 		{
@@ -610,7 +610,7 @@ FS_LoadPackFile
 Takes a path to a pak file.  Loads the header and directory.
 =================
 */
-static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_fs)
+static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_fs, unsigned int *preview)
 {
 	dpackheader_t	header;
 	int	i, numpackfiles, numfiles, key;
@@ -692,11 +692,6 @@ static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_
 	for (i = 0; i < header.dirlen; i++)
 		CRC_ProcessByte (&crc, ((byte *)info)[i]);
 
-	/* check for modifications */
-	if (base_fs)
-		gameflags |= check_known_paks (paknum, numpackfiles, crc);
-	else	gameflags |= GAME_MODIFIED;
-
 	pack = (pack_t *) Z_Malloc (sizeof(pack_t), Z_MAINZONE);
 	/* get the hash table size from the number of files in the pak */
 	for (i = 1; i < MAX_FILES_IN_PACK; i <<= 1)
@@ -764,7 +759,13 @@ static pack_t *FS_LoadPackFile (const char *packfile, int paknum, qboolean base_
 	pack->numfiles = numfiles;
 	pack->files = newfiles;
 
-	FS_ReportPack (packfile, numfiles, false);
+	if (preview)
+		*preview |= check_known_paks ("portals", paknum, numpackfiles, crc);
+	else
+	{
+		gameflags |= base_fs ? check_known_paks (fs_gamedir_nopath, paknum, numpackfiles, crc) : GAME_MODIFIED;
+		FS_ReportPack (packfile, numfiles, false);
+	}
 	return pack;
 pak_error:
 	fclose (packhandle);
@@ -848,7 +849,7 @@ malformed -- a bad archive should cost the user a warning, not a Sys_Error,
 because unlike pak0.pak these are optional content the engine never shipped.
 ================
 */
-static zippack_t *FS_LoadZipFile (const char *zipfile, qboolean base_fs)
+static zippack_t *FS_LoadZipFile (const char *zipfile, qboolean base_fs, unsigned int *preview)
 {
 	zippack_t	*zip;
 	FILE		*handle;
@@ -1000,14 +1001,17 @@ static zippack_t *FS_LoadZipFile (const char *zipfile, qboolean base_fs)
 	 * with anything added still does.  GitHub #130. */
 	{
 		qboolean	whole = false;
-		unsigned int	known = base_fs ? check_known_zip (zip, &whole) : 0;
-
-		gameflags |= known;
-		if (!whole)
-			gameflags |= GAME_MODIFIED;
+		if (preview)
+			*preview |= check_known_zip ("portals", zip, &whole);
+		else
+		{
+			if (base_fs)
+				gameflags |= check_known_zip (fs_gamedir_nopath, zip, &whole);
+			if (!whole)
+				gameflags |= GAME_MODIFIED;
+			FS_ReportPack (zipfile, numfiles, true);
+		}
 	}
-
-	FS_ReportPack (zipfile, numfiles, true);
 	return zip;
 
 zip_error:
@@ -1030,6 +1034,23 @@ static qboolean FS_ZipReadEntry (zippack_t *zip, const zipfiles_t *entry, void *
 		return true;	/* nothing to do; an empty entry is not an error */
 	return mz_zip_reader_extract_to_mem (&zip->archive, entry->index, buf,
 						(size_t) entry->filelen, 0) ? true : false;
+}
+
+static void FS_FreePack (pack_t *pack)
+{
+	fclose (pack->handle);
+	free (pack->files);
+	Hash_Free (&pack->hash);
+	Z_Free (pack);
+}
+
+static void FS_FreeZip (zippack_t *zip)
+{
+	mz_zip_reader_end (&zip->archive);
+	fclose (zip->handle);
+	free (zip->files);
+	Hash_Free (&zip->hash);
+	Z_Free (zip);
 }
 
 
@@ -1058,20 +1079,13 @@ static void FS_UnwindSearchpaths (searchpath_t *mark, qboolean verbose)
 		{
 			if (verbose)
 				CON_Printf (FS_DetailFlags (), "Removed packfile %s\n", fs_searchpaths->pack->filename);
-			fclose (fs_searchpaths->pack->handle);
-			free (fs_searchpaths->pack->files);
-			Hash_Free(&fs_searchpaths->pack->hash);
-			Z_Free (fs_searchpaths->pack);
+			FS_FreePack (fs_searchpaths->pack);
 		}
 		else if (fs_searchpaths->zip)
 		{
 			if (verbose)
 				CON_Printf (FS_DetailFlags (), "Removed archive %s\n", fs_searchpaths->zip->filename);
-			mz_zip_reader_end (&fs_searchpaths->zip->archive);
-			fclose (fs_searchpaths->zip->handle);
-			free (fs_searchpaths->zip->files);
-			Hash_Free(&fs_searchpaths->zip->hash);
-			Z_Free (fs_searchpaths->zip);
+			FS_FreeZip (fs_searchpaths->zip);
 		}
 		else if (verbose)
 		{
@@ -1083,6 +1097,27 @@ static void FS_UnwindSearchpaths (searchpath_t *mark, qboolean verbose)
 		Z_Free (fs_searchpaths);
 		fs_searchpaths = next;
 	}
+}
+
+/* The preview and mount must see the same archives, including the cap. */
+static int FS_ListZips (const char *scandir, char zipnames[][MAX_QPATH])
+{
+	fsfind_t find;
+	const char *name;
+	int count = 0;
+
+	for (name = Sys_FindFirstFile (&find, scandir, "*.pk3"); name; name = Sys_FindNextFile (&find))
+	{
+		if (count == MAX_PK3_PER_DIR)
+		{
+			Sys_Printf ("WARNING: more than %i pk3 files in %s, ignoring the rest\n",
+				    MAX_PK3_PER_DIR, scandir);
+			break;
+		}
+		q_strlcpy (zipnames[count++], name, MAX_QPATH);
+	}
+	Sys_FindClose (&find);
+	return count;
 }
 
 
@@ -1133,7 +1168,7 @@ add_pakfile:
 		FSERR_MakePath_VABUF (__thisfunc__, __LINE__,
 					(do_userdir) ? FS_USERDIR : FS_GAMEDIR,
 					pakfile, sizeof(pakfile), "pak%i.pak", i);
-		pak = FS_LoadPackFile (pakfile, i, base_fs);
+		pak = FS_LoadPackFile (pakfile, i, base_fs, NULL);
 		if (!pak) continue;
 		search = (searchpath_t *) Z_Malloc (sizeof(searchpath_t), Z_MAINZONE);
 		search->path_id = path_id;
@@ -1154,26 +1189,11 @@ add_pakfile:
  * convention as pak1 overriding pak0.  uhexen2-pzha.
  */
 	{
-		fsfind_t	find;
-		const char	*findname;
 		char		zipnames[MAX_PK3_PER_DIR][MAX_QPATH];
-		int		numzips = 0, j;
+		int		numzips, j;
 		const char	*scandir = (do_userdir) ? fs_userdir : fs_gamedir;
 
-		findname = Sys_FindFirstFile (&find, scandir, "*.pk3");
-		while (findname)
-		{
-			if (numzips == MAX_PK3_PER_DIR)
-			{
-				Sys_Printf ("WARNING: more than %i pk3 files in %s, ignoring the rest\n",
-						MAX_PK3_PER_DIR, scandir);
-				break;
-			}
-			q_strlcpy (zipnames[numzips], findname, MAX_QPATH);
-			numzips++;
-			findname = Sys_FindNextFile (&find);
-		}
-		Sys_FindClose (&find);
+		numzips = FS_ListZips (scandir, zipnames);
 
 		/* Sys_FindFirstFile makes no ordering promise -- readdir order is
 		 * filesystem order, not alphabetical -- so sort rather than assume. */
@@ -1187,7 +1207,7 @@ add_pakfile:
 			FSERR_MakePath_VABUF (__thisfunc__, __LINE__,
 						(do_userdir) ? FS_USERDIR : FS_GAMEDIR,
 						pakfile, sizeof(pakfile), "%s", zipnames[j]);
-			zip = FS_LoadZipFile (pakfile, base_fs);
+			zip = FS_LoadZipFile (pakfile, base_fs, NULL);
 			if (!zip) continue;
 			search = (searchpath_t *) Z_Malloc (sizeof(searchpath_t), Z_MAINZONE);
 			search->path_id = path_id;
@@ -1692,9 +1712,9 @@ file_from_pak / fs_lastfile_source state every caller reads afterwards.
 uhexen2-nt96.
 ===========
 */
-static long FS_OpenFile_Internal (const char *filename, FILE **file, unsigned int *path_id, qboolean silent, qboolean paks_only)
+static long FS_OpenFile_Internal (searchpath_t *search, const char *filename, FILE **file,
+				  unsigned int *path_id, qboolean silent, qboolean paks_only)
 {
-	searchpath_t	*search;
 	pack_t		*pak;
 	char	ospath[MAX_OSPATH];
 	int	i, key;
@@ -1704,7 +1724,7 @@ static long FS_OpenFile_Internal (const char *filename, FILE **file, unsigned in
 	fs_lastzipentry = NULL;
 
 	/* search through the path, one element at a time */
-	for (search = fs_searchpaths ; search ; search = search->next)
+	for (; search; search = search->next)
 	{
 		if (search->pack)	/* look through all the pak file elements */
 		{
@@ -1843,7 +1863,7 @@ Finds the file in the search path, returns fs_filesize.
 */
 long FS_OpenFile (const char *filename, FILE **file, unsigned int *path_id)
 {
-	return FS_OpenFile_Internal (filename, file, path_id, false, false);
+	return FS_OpenFile_Internal (fs_searchpaths, filename, file, path_id, false, false);
 }
 
 /*
@@ -1856,7 +1876,7 @@ report the miss themselves in terms the player can act on.
 */
 static long FS_OpenFileInPak (const char *filename, FILE **file, unsigned int *path_id)
 {
-	return FS_OpenFile_Internal (filename, file, path_id, true, true);
+	return FS_OpenFile_Internal (fs_searchpaths, filename, file, path_id, true, true);
 }
 
 /*
@@ -1870,7 +1890,7 @@ Use for optional file checks (e.g., external textures).
 */
 long FS_OpenFile_Silent (const char *filename, FILE **file, unsigned int *path_id)
 {
-	return FS_OpenFile_Internal (filename, file, path_id, true, false);
+	return FS_OpenFile_Internal (fs_searchpaths, filename, file, path_id, true, false);
 }
 
 
@@ -2852,6 +2872,75 @@ qboolean FS_IsGamedir (const char *basedir, const char *dir)
 	return found;
 }
 
+/* Start below all mods. Then visit each portals root in mount order:
+ * any archive in that root beats the preceding root's loose file, and
+ * the root's loose directory beats all its archives. No searchpath is
+ * linked into the live game and the loaders report into local flags. */
+qboolean FS_ProbeCampaigns (qboolean loose[2])
+{
+	const char *roots[] = { fs_basedir, host_parms->userdir };
+	unsigned int flags = 0;
+	qboolean packed = false;
+	char dir[MAX_OSPATH], path[MAX_OSPATH], zips[MAX_PK3_PER_DIR][MAX_QPATH];
+	int r, i, count;
+
+	if (loose)
+	{
+		packed = FS_OpenFile_Internal (fs_base_nomp_searchpaths, "progs.dat", NULL, NULL, true, true) >= 0;
+		loose[0] = packed && FS_OpenFile_Internal (fs_base_nomp_searchpaths, "progs.dat", NULL, NULL, true, false) >= 0
+				&& !file_from_pak;
+		loose[1] = loose[0];
+	}
+	for (r = 0; r < 2; r++)
+	{
+		searchpath_t entry = {0};
+		if (r && !strcmp (roots[0], roots[1]))
+			break;
+		if (q_snprintf (dir, sizeof(dir), "%s/portals", roots[r]) >= (int)sizeof(dir) ||
+		    Sys_FileType (dir) != FS_ENT_DIRECTORY)
+			continue;
+		count = FS_ListZips (dir, zips);
+		for (i = 0; i < 10 + count; i++)
+		{
+			if (i < 10)
+			{
+				if ((!loose && i != 3) ||
+				    q_snprintf (path, sizeof(path), "%s/pak%i.pak", dir, i) >= (int)sizeof(path))
+					continue;
+				entry.pack = FS_LoadPackFile (path, i, true, &flags);
+			}
+			else
+			{
+				if (q_snprintf (path, sizeof(path), "%s/%s", dir, zips[i - 10]) >= (int)sizeof(path))
+					continue;
+				entry.zip = FS_LoadZipFile (path, true, &flags);
+			}
+			if (!entry.pack && !entry.zip)
+				continue;
+			if (loose && FS_OpenFile_Internal (&entry, "progs.dat", NULL, NULL, true, true) >= 0)
+			{
+				packed = true;
+				loose[1] = false;
+			}
+			if (entry.pack)
+				FS_FreePack (entry.pack);
+			else
+				FS_FreeZip (entry.zip);
+			entry.pack = NULL;
+			entry.zip = NULL;
+			if (!loose && (flags & GAME_PORTALS))
+				return true;
+		}
+		if (loose && packed)
+		{
+			q_strlcpy (entry.filename, dir, sizeof(entry.filename));
+			if (FS_OpenFile_Internal (&entry, "progs.dat", NULL, NULL, true, false) >= 0)
+				loose[1] = true;
+		}
+	}
+	return (flags & GAME_PORTALS) != 0;
+}
+
 /*
 ===========
 ListGames
@@ -2865,7 +2954,6 @@ portals when it is installed, and every other game data directory.
 int ListGames (const char *prefix, const char **buf, int pos)
 {
 	char	alldirs[MAX_GAMEDIRS][MAX_QPATH];
-	char	path[MAX_OSPATH];
 	size_t	preLen = (prefix == NULL) ? 0 : strlen(prefix);
 	int	numdirs, i;
 
@@ -2876,12 +2964,8 @@ int ListGames (const char *prefix, const char **buf, int pos)
 	if (!preLen || !q_strncasecmp(prefix, "data1", preLen))
 		addListName ("data1");
 
-	q_snprintf (path, sizeof(path), "%s/portals", fs_basedir);
-	if (Sys_FileType(path) == FS_ENT_DIRECTORY)
-	{
-		if (!preLen || !q_strncasecmp(prefix, "portals", preLen))
-			addListName ("portals");
-	}
+	if ((!preLen || !q_strncasecmp(prefix, "portals", preLen)) && FS_ProbeCampaigns (NULL))
+		addListName ("portals");
 
 	/* Both roots, for the same reason the mods menu walks both: a gamedir
 	 * under the userdir mounts exactly as one under the basedir does, and
@@ -2898,7 +2982,7 @@ int ListGames (const char *prefix, const char **buf, int pos)
 	{
 		/* hw holds HexenWorld's data, which only the hwcl/hwsv binaries
 		 * can use; the single player client has nothing to do with it */
-		if (!q_strcasecmp(alldirs[i], "hw"))
+		if (!q_strcasecmp(alldirs[i], "hw") || !q_strcasecmp(alldirs[i], "portals"))
 			continue;
 		if (preLen && q_strncasecmp(prefix, alldirs[i], preLen) != 0)
 			continue;
@@ -3390,9 +3474,13 @@ static void Host_Game_f (void)
 	int		ndirs = 0, i, j, pri;
 	qboolean	legacy_portals = false;
 	cvar_t		*var;
+	char		choice[32];
+	int		argc = QuakeFS_TargetGameArgs (choice, sizeof(choice));
 
 	FS_GameNames (current);
-	if (Cmd_Argc() < 2)
+	if (!argc)
+		return;
+	if (argc < 2)
 	{
 		Con_Printf ("\"game\" is \"%s\"\n", current);
 		return;
@@ -3400,7 +3488,7 @@ static void Host_Game_f (void)
 
 	for (pri = 0; pri <= 1; pri++)
 	{
-		for (i = 1; i < Cmd_Argc(); i++)
+		for (i = 1; i < argc; i++)
 		{
 			p = Cmd_Argv(i);
 			if (i > 1 && *p && strspn(p, "0123456789") == strlen(p))
@@ -3451,21 +3539,21 @@ static void Host_Game_f (void)
 		if (!q_strcasecmp(dirs[j], "portals"))
 			break;
 	}
-	if (j == ndirs && legacy_portals && ndirs > 0 && ndirs < FS_GAME_MAXDIRS)
+	if (j < ndirs)
 	{
-		q_snprintf (path, sizeof(path), "%s/portals", fs_basedir);	/* uhexen2-5mhd */
-		if (Sys_FileType(path) == FS_ENT_DIRECTORY)
-			q_strlcpy (dirs[ndirs++], "portals", MAX_QPATH);
-	}
-	for (j = 0; j < ndirs; j++)
-	{
-		if (!q_strcasecmp(dirs[j], "portals"))
+		if (!FS_ProbeCampaigns (NULL))
 		{
-			for (; j > 0; j--)
-				memcpy (dirs[j], dirs[j - 1], MAX_QPATH);
-			q_strlcpy (dirs[0], "portals", MAX_QPATH);
-			break;
+			Con_Printf ("Portal of Praevus data not found\n");
+			return;
 		}
+	}
+	else if (legacy_portals && ndirs > 0 && ndirs < FS_GAME_MAXDIRS && FS_ProbeCampaigns (NULL))
+		ndirs++;
+	if (j < ndirs)
+	{
+		for (; j > 0; j--)
+			memcpy (dirs[j], dirs[j - 1], MAX_QPATH);
+		q_strlcpy (dirs[0], "portals", MAX_QPATH);
 	}
 
 	q_strlcpy (names, "data1", sizeof(names));
@@ -3478,6 +3566,8 @@ static void Host_Game_f (void)
 	if (!q_strcasecmp(names, current))
 	{
 		Con_Printf ("\"game\" is already \"%s\"\n", current);
+		if (choice[0])
+			Cbuf_AddText (choice);
 		return;
 	}
 
@@ -3649,6 +3739,8 @@ static void Host_Game_f (void)
 	Cbuf_AddText ("unbindall\nunaliasall\n");
 	Cbuf_AddText (Cmd_StartupScript ());
 	Cbuf_AddText ("vid_unlock\n");
+	if (choice[0])
+		Cbuf_AddText (choice);
 	FS_GameNames (names);
 	Con_Printf ("\n\"game\" changed to \"%s\"\n", names);
 }

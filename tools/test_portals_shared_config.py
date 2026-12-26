@@ -22,7 +22,9 @@ qconsole.log:
   7. a mod on top of Portals with no config.cfg of its own starts from data1's,
      not portals' frozen one, and then keeps its own;
   8. a mod's shipped autoexec.cfg cannot undo archived settings (such as a
-     chosen display preset) saved in the player's config.cfg.
+     chosen display preset) or undo Music Type migration;
+  9. a mod's default.cfg can install controls through exec and aliases;
+ 10. a player's loose autoexec.cfg wins even in a single-directory install.
 
 Needs retail data with the mission pack (data1/pak0+pak1, portals/pak3), which
 the free demo does not have, so it is a local check, not a CI one: it SKIPs
@@ -195,14 +197,57 @@ def case_mod_autoexec_cvars(tmp):
     # A real mod's shipped autoexec.cfg lives in the mod directory under
     # basedir, not the player's userdir, so it is not the player's script.
     write(f"{base}/{mod}/autoexec.cfg",
-          'gl_texturemode "GL_NEAREST_MIPMAP_LINEAR"\ngl_glows "1"\n', OLD)
+          'gl_texturemode "GL_NEAREST_MIPMAP_LINEAR"\ngl_glows "1"\n'
+          'bind k "echo MOD"\nbgmtype none\nbgm_extmusic 0\n', OLD)
     write(f"{u}/{mod}/config.cfg",
-          'gl_texturemode "GL_LINEAR_MIPMAP_LINEAR"\ngl_glows "0"\n', OLD)
+          'gl_texturemode "GL_LINEAR_MIPMAP_LINEAR"\ngl_glows "0"\n'
+          'bind k "echo PLAYER"\nbgmtype cd\nbgm_extmusic 0\n', OLD)
     rc, log = run(u, ["-game", mod, "+quit"], base)
     cfg = read(f"{u}/{mod}/config.cfg")
     check('gl_texturemode "GL_LINEAR_MIPMAP_LINEAR"' in cfg,
           f"the saved texture mode survives the mod autoexec (rc={rc})")
     check('gl_glows "0"' in cfg, "the saved glow setting survives the mod autoexec")
+    check('bind "k" "echo PLAYER"' in cfg, "saved key wins over a shipped autoexec")
+    check('bgmtype "midi"' in cfg and 'bgm_extmusic "1"' in cfg and 'bgm_cfgversion "1"' in cfg,
+          "the original CD-only setting was migrated, not saved again as an explicit choice")
+
+    write(f"{u}/{mod}/config.cfg", 'bgm_cfgversion 1\nbgmtype cd\n', NOW)
+    rc, log = run(u, ["-game", mod, "+quit"], base)
+    cfg = read(f"{u}/{mod}/config.cfg")
+    check('bgmtype "cd"' in cfg, f"an explicit CD-only choice still wins (rc={rc})")
+
+
+def case_indirect_defaults(tmp):
+    print("9. indirect mod bindings survive startup")
+    u = os.path.join(tmp, "c9")
+    mod = "cfgindirect"
+    write(f"{u}/{mod}/default.cfg",
+          'exec controls.cfg\nalias altkeys "bind e invleft; bind2 j invright"\naltkeys\n', OLD)
+    write(f"{u}/{mod}/controls.cfg", 'bind w +back\nsensitivity 7\n', OLD)
+    # Avoid inheriting a config from the real installation.
+    write(f"{u}/{mod}/config.cfg", "", OLD)
+    rc, log = run(u, ["-game", mod, "+quit"])
+    cfg = read(f"{u}/{mod}/config.cfg")
+    check('bind "w" "+back"' in cfg and 'sensitivity "7"' in cfg,
+          f"nested exec overrides modern movement and sensitivity (rc={rc})")
+    check('bind "e" "invleft"' in cfg and 'bind2 "j" "invright"' in cfg,
+          "alias applied both normal and double-tap bindings")
+    check('bind "a" "+moveleft"' in cfg, "untouched keys retain the modern baseline")
+
+
+def case_single_dir_autoexec(tmp):
+    print("10. a loose player autoexec wins in a shared install/save directory")
+    base = os.path.join(tmp, "base10")
+    os.makedirs(f"{base}/data1")
+    for pak in ("pak0.pak", "pak1.pak"):
+        os.symlink(os.path.join(BASEDIR, "data1", pak), f"{base}/data1/{pak}")
+    mod = "cfgsingle"
+    write(f"{base}/{mod}/config.cfg", 'bind k "echo SAVED"\nsensitivity 3\n', OLD)
+    write(f"{base}/{mod}/autoexec.cfg", 'bind k "echo USER"\nsensitivity 9\n', NOW)
+    rc, log = run(base, ["-game", mod, "+bind", "k", "+quit"], base)
+    check(bound(log, "k") == ["echo USER"], f"the player's autoexec rebinds k (rc={rc})")
+    check('sensitivity "9"' in read(f"{base}/{mod}/config.cfg"),
+          "the player's autoexec overrides saved sensitivity")
 
 
 def case_mod_on_portals(tmp):
@@ -212,7 +257,7 @@ def case_mod_on_portals(tmp):
     write(f"{u}/portals/config.cfg", 'unbindall\nbind k "echo STALE"\n', NOW)
     mod = "cfgsharepopmod"
     os.makedirs(f"{u}/{mod}")
-    rc, log = run(u, ["-game", mod, "-portals", "+bind", "j", "sizeup", "+bind", "k", "+quit"])
+    rc, log = run(u, ["-game", mod, "-portals", "+path", "+bind", "j", "sizeup", "+bind", "k", "+quit"])
     check("portals/pak3.pak" in log, "portals is on the mod's searchpath")
     check(bound(log, "k") == ["echo DATA1"],
           f"the mod starts from data1's binds (got {bound(log, 'k')})")
@@ -220,6 +265,17 @@ def case_mod_on_portals(tmp):
     check(os.path.isfile(cfg) and 'bind "j" "sizeup"' in read(cfg),
           "and then keeps its own config.cfg")
     check('"j" "sizeup"' not in read(f"{u}/data1/config.cfg"), "leaving data1's alone")
+
+
+def case_volume_overrides(tmp):
+    print("11. saved volume is bounded and command-line MIDI linking wins")
+    u = os.path.join(tmp, "c11")
+    write(f"{u}/data1/config.cfg", "volume 2\nmidi_volume 50\n", OLD)
+    rc, log = run(u, ["+midi_volume", "-1", "+volume", "+midi_volume",
+                      "+volume", "-0.5", "+volume", "+quit"])
+    check(re.findall(r'^"volume" is "([^"]*)"', log, re.M) == ["1", "0"],
+          f"both config and command-line volume are clamped (rc={rc})")
+    check('"midi_volume" is "-1"' in log, "command line restores linked MIDI volume")
 
 
 def main():
@@ -236,7 +292,8 @@ def main():
     tmp = tempfile.mkdtemp(prefix="cfgshare-")
     try:
         for case in (case_startup, case_runtime, case_write, case_newer_portals, case_unchanged,
-                     case_fresh, case_mod_autoexec_cvars, case_mod_on_portals):
+                     case_fresh, case_mod_on_portals, case_mod_autoexec_cvars,
+                     case_indirect_defaults, case_single_dir_autoexec, case_volume_overrides):
             case(tmp)
     finally:
         if failures:

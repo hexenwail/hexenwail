@@ -1044,10 +1044,10 @@ static void PrintCallHistory (void)
 		return;
 	}
 
-	pr_stack[pr_depth].f = pr_xfunction;
+	/* At stack overflow every slot already holds a caller. */
 	for (i = pr_depth; i >= 0; i--)
 	{
-		f = pr_stack[i].f;
+		f = (i == pr_depth) ? pr_xfunction : pr_stack[i].f;
 		if (!f)
 		{
 			Con_Printf("<NO FUNCTION>\n");

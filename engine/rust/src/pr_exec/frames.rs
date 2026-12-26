@@ -50,12 +50,13 @@ pub struct Image {
     argc: i32,
     depth: i32,
     used: i32,
-    num_globals: i32,
+    pub(super) num_globals: i32,
     num_statements: i32,
     num_functions: i32,
     num_builtins: i32,
     v6: i32,
     quake: i32,
+    tail_slack: i32,
     edicts: *mut super::entities::Edicts,
 }
 
@@ -106,7 +107,9 @@ impl Image {
             }
             self.used += f.locals;
         }
-        for i in 0..f.num_params as usize {
+        // HCC marks variadic functions with -1: no fixed parameters to copy.
+        for i in 0..f.num_params {
+            let i = i as usize;
             for lane in 0..f.widths[i] as usize {
                 g[dest] = g[OFS_PARM0 + 3 * i + lane];
                 dest += 1;
@@ -192,13 +195,16 @@ impl Invocation {
 /// # Safety
 /// Image and invocation are exclusive during the poll. All image arrays are
 /// disjoint and valid for their stated sizes, including 64 caller records and
-/// 2048 saved words. Functions, statements and resumes must be validated and
-/// the host must restore this image after any nested invocation.
+/// 2048 saved words. `words` includes `tail_slack` initialized, writable
+/// words beyond `num_globals` for validated wide operands. Functions,
+/// statements and resumes must be validated and the host must restore this
+/// image after any nested invocation.
 /// If present, edicts must describe an exclusive initialized word image
 /// distinct from the other arrays with valid aligned field and global offsets.
 #[no_mangle]
 pub unsafe extern "C" fn VM_Poll(image: &mut Image, inv: &mut Invocation, entry: i32) -> Outcome {
-    let g = unsafe { slice::from_raw_parts_mut(image.words, image.num_globals as usize) };
+    let words = image.num_globals as usize + image.tail_slack as usize;
+    let g = unsafe { slice::from_raw_parts_mut(image.words, words) };
     let code = unsafe { slice::from_raw_parts(image.code, image.num_statements as usize) };
     if inv.steps == 0 {
         let fail = |status, detail| Outcome {

@@ -205,13 +205,15 @@ static void S_MixSpeedChanged (cvar_t *var)
 		Con_Printf ("Restart the game to apply snd_mixspeed %d Hz\n", var->integer);
 }
 
-static void S_MusicVolumeChanged (cvar_t *var)
+static void S_VolumeChanged (cvar_t *var)
 {
 	const int maxvol = (var == &midi_volume) ? 100 : 1;
 	if (!(var->value >= 0))
 		Cvar_SetQuick (var, var == &midi_volume ? "-1" : "0");
 	else if (var->value > maxvol)
 		Cvar_SetValueQuick (var, maxvol);
+	else if (var == &sfxvolume && snd_initialized)
+		SND_InitScaletable ();
 }
 
 static void S_ProcessCmdline (void)
@@ -273,12 +275,6 @@ static void S_ProcessCmdline (void)
 	tmp = COM_CheckParm("-sndmono");
 	if (tmp != 0)
 		desired_channels = 1;
-}
-
-
-static void SND_Callback_sfxvolume (cvar_t *var)
-{
-	SND_InitScaletable ();
 }
 
 
@@ -410,6 +406,7 @@ void S_Init (void)
 	Cmd_AddCommand("bgm_cfgmigrate", S_MusicCfgMigrate_f);
 	Cvar_RegisterVariable(&nosound);
 	Cvar_RegisterVariable(&sfxvolume);
+	Cvar_SetCallback(&sfxvolume, S_VolumeChanged);
 	Cvar_RegisterVariable(&sfx_mutedvol);
 	Cvar_RegisterVariable(&loadas8bit);
 	Cvar_RegisterVariable(&snd_resample);
@@ -419,9 +416,9 @@ void S_Init (void)
 	Cvar_SetCallback(&snd_resample, S_ResampleChanged);
 	Cvar_SetCallback(&snd_filterquality, S_ResampleChanged);
 	Cvar_RegisterVariable(&bgmvolume);
-	Cvar_SetCallback(&bgmvolume, S_MusicVolumeChanged);
+	Cvar_SetCallback(&bgmvolume, S_VolumeChanged);
 	Cvar_RegisterVariable(&midi_volume);
-	Cvar_SetCallback(&midi_volume, S_MusicVolumeChanged);
+	Cvar_SetCallback(&midi_volume, S_VolumeChanged);
 	Cvar_RegisterVariable(&midi_mutedvol);
 	Cvar_RegisterVariable(&bgm_mutedvol);
 	Cvar_RegisterVariable(&ambient_level);
@@ -457,13 +454,6 @@ void S_Init (void)
 	i = COM_CheckParm ("+midi_volume");
 	if (i && i < com_argc - 1 && !strcmp (com_argv[i+1], "-1"))
 		Cvar_SetQuick (&midi_volume, "-1");
-
-	if (sfxvolume.value < 0)
-		Cvar_SetQuick(&sfxvolume, "0");
-	else if (sfxvolume.value > 1)
-		Cvar_SetQuick(&sfxvolume, "1");
-
-	Cvar_SetCallback(&sfxvolume, SND_Callback_sfxvolume);
 
 	/* Only the device rate is fixed at startup. Let default.cfg, the
 	 * active profile, config.cfg and +commands set levels in that order. */

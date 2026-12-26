@@ -16,8 +16,7 @@ static void check_run_error(const char *op, int pc, int frames, int words, int p
 	const char *line;
 	int i;
 
-	/* PR_RunError prints the stack before clearing only its depth. The
-	 * harness provides the extra history slot needed at depth 64. */
+	/* PR_RunError prints the stack before clearing only its depth. */
 	CHECK(pr_depth == 0 && localstack_used == words);
 	CHECK(pr_xfunction == &pr_functions[1] && pr_xstatement == pc);
 	CHECK(pr_functions[1].profile == profile);

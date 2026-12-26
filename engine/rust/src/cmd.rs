@@ -615,7 +615,12 @@ pub unsafe extern "C" fn Cmd_StuffCmds_f() {
         i += 1;
         while i < argc {
             let a2 = *argv.offset(i as isize);
-            if *a2 == b'+' as c_char || *a2 == b'-' as c_char {
+            // Negative numbers (e.g. +midi_volume -1) are arguments.
+            let switch = *a2 == b'-' as c_char && {
+                let next = *a2.add(1) as u8;
+                !next.is_ascii_digit() && !(next == b'.' && (*a2.add(2) as u8).is_ascii_digit())
+            };
+            if *a2 == b'+' as c_char || switch {
                 // found a new command or a new command-line switch
                 strcat(text, c"\n".as_ptr());
                 i -= 1;
@@ -687,12 +692,14 @@ unsafe extern "C" fn Cmd_Exec_f() {
     // which end up ahead of the rest of the buffer.  Order is default.cfg ->
     // engine defaults -> config.cfg.
     let cfg = &raw const CFG_ENGINEDEFAULTS;
+    let mut custom_defaults = false;
     if (*cfg).integer != 0 && q_strcasecmp(Cmd_Argv(1), c"default.cfg".as_ptr()) == 0 {
         let retail = cmd_is_retail_default_cfg(f);
         if Cmd_TargetHasViewDefaults() != 0 {
             if retail {
                 Cbuf_InsertText(CMD_ENGINE_VIEW_DEFAULTS.as_ptr().cast::<c_char>());
             } else {
+                custom_defaults = true;
                 Cbuf_InsertText(c"defaultcontrols inherited\n".as_ptr());
             }
         }
@@ -726,6 +733,10 @@ unsafe extern "C" fn Cmd_Exec_f() {
     }
 
     Cbuf_InsertText(f);
+    // Seed mod controls before the script, including its nested execs and aliases.
+    if custom_defaults {
+        Cbuf_InsertText(c"defaultcontrols prepare\n".as_ptr());
+    }
     Hunk_FreeToLowMark(mark);
 }
 

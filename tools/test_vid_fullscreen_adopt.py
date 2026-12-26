@@ -13,9 +13,9 @@ SDL_EVENT_WINDOW_ENTER_FULLSCREEN / LEAVE_FULLSCREEN, which in_sdl.c now turns
 into vid.resized, and VID_AdoptResize re-reads the flag through
 VID_AdoptFullscreen at the next frame (GL, GLES and -gpu all start there).
 
-This lifts VID_AdoptFullscreen out of engine/h2shared/gl_vidsdl.c, compiles it
-against a fake SDL and a model of the vid_fullscreen <-> vid_config_fscr mirror,
-and checks:
+This lifts fullscreen adoption, the menu and Alt+Enter out of gl_vidsdl.c,
+compiles them against a fake SDL and a model of the vid_fullscreen <->
+vid_config_fscr mirror, and checks:
 
   * a window that became fullscreen after the mode set: vid_fullscreen 1, and
     the mirror picks borderless or exclusive from vid_desktopfullscreen;
@@ -25,7 +25,9 @@ and checks:
   * the write is engine-made (vid_internal_change set, then restored), so no
     "applied after a vid_restart" reminder;
   * cycling through exclusive leaves Apply available until the selection
-    matches the running mode, as does a rejected instant toggle.
+    matches the running mode, as does a rejected instant toggle;
+  * the menu selects its target even when a console request is not yet
+    live, while Alt+Enter always flips the actual window.
 
 and, from the source:
 
@@ -69,8 +71,47 @@ static cvar_t vid_fullscreen = {"vid_fullscreen"}, vid_config_fscr = {"vid_confi
 static int writes, external_writes;
 static int vid_menu_fs, vid_menunum, vid_modenum, vid_menu_fsaa;
 static cvar_t vid_config_fsaa;
+static int WRWidth, WRHeight, vid_adopted_w, vid_adopted_h;
+static struct { int width, height, conwidth, conheight, recalc_refdef; } vid;
+static struct { int width, height; } modelist[] = {{800, 600}};
+static int window_w, window_h, refuse;
 static unsigned SDL_GetWindowFlags (SDL_Window *w) { (void)w; return fake_flags; }
 static void Con_DPrintf (const char *fmt, ...) { (void)fmt; }
+static void Con_Printf (const char *fmt, ...) { (void)fmt; }
+static int SDL_SetWindowFullscreenMode (SDL_Window *w, void *mode) { return mode == NULL; }
+static int SDL_SetWindowFullscreen (SDL_Window *w, int fs)
+{
+	if (refuse) return false;
+	fake_flags = fs ? SDL_WINDOW_FULLSCREEN : 0;
+	return true;
+}
+static void SDL_SetWindowSize (SDL_Window *w, int width, int height)
+{
+	window_w = width;
+	window_h = height;
+}
+static void SDL_GetWindowSizeInPixels (SDL_Window *w, int *width, int *height)
+{
+	*width = fake_flags ? 1920 : window_w;
+	*height = fake_flags ? 1080 : window_h;
+}
+#define SDL_SyncWindow(w) ((void)0)
+#define S_ClearBuffer() ((void)0)
+#define VID_RecalcInterfaceSize() ((void)0)
+#define VID_WriteSizeCvars() ((void)0)
+#define glViewport_fp(x,y,w,h) ((void)0)
+#define Key_GetDest() 0
+#define key_menu 1
+#define IN_MenuPointerFollowDest() ((void)0)
+static void Cvar_SetValueQuick (cvar_t *v, int value)
+{
+	v->integer = value;
+	if (v == &vid_config_fscr)
+	{
+		vid_fullscreen.integer = value != 0;
+		if (value) vid_desktopfullscreen.integer = value == 1;
+	}
+}
 /* VID_MirrorFullscreen_f's vid_fullscreen arm, as a model */
 static void Cvar_SetQuick (cvar_t *v, const char *s)
 {
@@ -98,6 +139,9 @@ static void setup (unsigned flags, int fscr, int desktop)
 	vid_fullscreen.integer = fscr != 0;
 	vid_desktopfullscreen.integer = desktop;
 	writes = external_writes = 0;
+	window_w = 900;
+	window_h = 700;
+	refuse = false;
 }
 
 int main (void)
@@ -152,9 +196,11 @@ int main (void)
 
 	/* The driver can refuse a direct toggle: until fullscreen actually
 	 * changes the selected mode still has to be actionable. */
-	CHECK (VID_MenuStepWindowMode (1), "direct borderless switch not live");
+	refuse = true;
+	VID_MenuAdjustWindowMode (1);
 	VID_AdoptFullscreen ();
 	CHECK (VID_MenuWindowModePending () && VID_MenuNeedApply (), "refused toggle lost Apply");
+	refuse = false;
 	fake_flags = SDL_WINDOW_FULLSCREEN;
 	VID_AdoptFullscreen ();
 	CHECK (!VID_MenuWindowModePending () && !VID_MenuNeedApply (), "live toggle needs Apply");
@@ -166,6 +212,35 @@ int main (void)
 	CHECK (!VID_MenuStepWindowMode (1) && !VID_MenuStepWindowMode (1) &&
 	       VID_MenuNeedApply (), "staged windowed -> borderless left exclusive live");
 	CHECK (!VID_MenuStepWindowMode (1) && !VID_MenuNeedApply (), "return to exclusive needs Apply");
+
+	/* The console staged borderless without restarting the dragged window. */
+	setup (0, 1, 1);
+	VID_MenuAdjustWindowMode (-1);
+	CHECK (!fake_flags && vid_menu_fs == 0 && !vid_config_fscr.integer &&
+	       !vid_fullscreen.integer && !VID_MenuNeedApply (), "Windowed entered fullscreen");
+	CHECK (window_w == 900 && window_h == 700, "Windowed resized the existing window");
+	CHECK (!external_writes && !vid_internal_change, "Windowed armed the restart reminder");
+	VID_MenuAdjustWindowMode (1);
+	CHECK (fake_flags && vid_menu_fs == 1 && !VID_MenuNeedApply (), "Borderless did not enter");
+	VID_MenuAdjustWindowMode (-1);
+	CHECK (!fake_flags && !VID_MenuNeedApply () && window_w == 800 && window_h == 600,
+	       "leaving borderless did not restore windowed size");
+
+	setup (SDL_WINDOW_FULLSCREEN, 0, 1);
+	VID_MenuAdjustWindowMode (1);
+	CHECK (fake_flags && vid_menu_fs == 1 && !VID_MenuNeedApply (), "Borderless left fullscreen");
+
+	setup (SDL_WINDOW_FULLSCREEN, 0, 0);
+	VID_MenuAdjustWindowMode (1);
+	CHECK (fake_flags && vid_menu_fs == 1 && vid_config_fscr.integer == 2 &&
+	       VID_MenuNeedApply (), "Borderless bypassed Apply from exclusive");
+
+	setup (0, 2, 0);
+	VID_ToggleFullscreen ();
+	CHECK (fake_flags && vid_menu_fs == 1 && !VID_MenuNeedApply (), "Alt+Enter used staged exclusive");
+	setup (SDL_WINDOW_FULLSCREEN, 2, 0);
+	VID_ToggleFullscreen ();
+	CHECK (!fake_flags && !vid_menu_fs && !VID_MenuNeedApply (), "Alt+Enter did not leave exclusive");
 
 	return fails ? 1 : 0;
 }
@@ -192,7 +267,8 @@ def extract(src, name):
 def run_unit(vidsdl, cc, work):
     bodies = []
     for name in ("VID_AdoptFullscreen", "VID_MenuWindowModePending", "VID_MenuNeedApply",
-                 "VID_MenuStepWindowMode"):
+                 "VID_ApplyWindowMode", "VID_ToggleFullscreen", "VID_MenuStepWindowMode",
+                 "VID_MenuAdjustWindowMode"):
         body = extract(vidsdl, name)
         if body is None:
             return [name + " not found in gl_vidsdl.c"]
