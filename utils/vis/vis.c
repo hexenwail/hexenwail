@@ -804,7 +804,7 @@ int main (int argc, char **argv)
 
 	printf ("---- vis ----\n");
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	wantthreads = -1;		// default to auto-detect.
 

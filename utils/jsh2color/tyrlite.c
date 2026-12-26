@@ -254,7 +254,7 @@ int main (int argc, char **argv)
 	printf ("based on Tyrlite 0.8, MHColour 0.5 and JSColour 1.0\n");
 	printf ("---------------------------------------------------\n");
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	external = false;
 	extfilename = NULL;

@@ -34,7 +34,7 @@ int main (int argc, char **argv)
 	if (argc == 1)
 		COM_Error ("usage: bspinfo bspfile [bspfiles]");
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	for (i = 1 ; i < argc ; i++)
 	{

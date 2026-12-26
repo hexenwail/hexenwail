@@ -218,7 +218,7 @@ int main(int argc, char **argv)
 	if (argc == 1)
 		usage ();
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	path[0] = 0;
 

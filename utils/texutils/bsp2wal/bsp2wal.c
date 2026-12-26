@@ -193,7 +193,7 @@ int main (int argc, char **argv)
 	int			i;
 	char		source[1024];
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	for (i = 1 ; i < argc ; i++)
 	{

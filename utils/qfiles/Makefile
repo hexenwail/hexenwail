@@ -81,9 +81,6 @@ include $(COMMONDIR)/rust.mk
 OBJECTS= qsnprint.o \
 	cmdlib.o \
 	util_io.o \
-	qdir.o \
-	q_endian.o \
-	byteordr.o \
 	qfiles.o
 
 $(BINARY) : $(OBJECTS) $(RUST_TOOLS)
