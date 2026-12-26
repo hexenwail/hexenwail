@@ -274,6 +274,78 @@ static void put_short (byte *buf, int *n, unsigned value)
 	buf[(*n)++] = (byte) (value >> 8);
 }
 
+/* Real mixer channel selection, start, update and stop without a device. */
+static qboolean sound_started = true;
+static cvar_t nosound;
+int snd_mute_starts, paintedtime;
+volatile dma_t *shm;
+channel_t snd_channels[MAX_CHANNELS];
+#define sound_nominal_clip_dist 1000.0
+void SND_Spatialize (channel_t *ch) { (void)ch; }
+sfxcache_t *S_LoadSound (sfx_t *s)
+{
+	static sfxcache_t sample;
+	assert (s == &test_sfx);
+	sample.length = 512;
+	return &sample;
+}
+#include "mixer.inc"
+
+static void test_hw_sound_channel (void)
+{
+	byte buf[16];
+	vec3_t moved = {10, 20, 30};
+	channel_t *ch = &snd_channels[NUM_AMBIENTS];
+	for (int flags = 0; flags < 4; flags++)
+	for (int ent = 1; ent < HWCL_MAX_ENTITIES; ent += HWCL_MAX_ENTITIES - 2)
+	for (int chan = 0; chan <= 7; chan += 7)
+	{
+		int n = 0;
+		put_short (buf, &n, (flags << 14) | (ent << 3) | chan);
+		if (flags & 2) buf[n++] = 128;
+		if (flags & 1) buf[n++] = 16;
+		buf[n++] = 5;
+		for (int i = 1; i <= 3; i++) put_short (buf, &n, 8*i);
+		buf[n] = svc_stufftext;
+		memset (snd_channels, 0, sizeof(snd_channels));
+		cl.sound_precache[5] = NULL;
+		packet_begin (buf, n);
+		HWCL_ParseSound ();
+		assert (!ch->sfx && msg_readcount == n);
+		cl.sound_precache[5] = &test_sfx;
+		for (int cut = 0; cut < n; cut++)
+		{
+			packet_begin (buf, cut);
+			HWCL_ParseSound ();
+			assert (msg_badread && !ch->sfx && msg_readcount <= cut);
+		}
+		packet_begin (buf, n + 1);
+		HWCL_ParseSound ();
+		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_stufftext);
+		assert (ch->sfx == &test_sfx && ch->end == 512 && ch->origin[2] == 3);
+		assert (ch->master_vol == ((flags & 2) ? 128 : 255));
+		assert (ch->dist_mult == ((flags & 1) ? 0.0005f : 0.001f));
+		S_UpdateSoundPos (ent, chan, moved);
+		assert (!memcmp (ch->origin, moved, sizeof(moved)));
+		S_StopSound (ent, chan);
+		assert (!ch->sfx && !ch->end);
+	}
+
+	/* sv_multicast_hw BOTH (BSP entity 300, channel 3), after svc_sound. */
+	{
+		byte packet[] = {0x63, 0xc9, 0, 128, 2, 13, 0, 235, 255, 41, 0};
+		cl.sound_precache[2] = &test_sfx;
+		packet_begin (packet, sizeof(packet));
+		HWCL_ParseSound ();
+		assert (ch->sfx && ch->entnum == 300 && ch->entchannel == 3);
+		S_UpdateSoundPos (300, 3, moved);
+		assert (!memcmp (ch->origin, moved, sizeof(moved)));
+		S_StopSound (300, 3);
+		assert (!ch->sfx);
+		cl.sound_precache[2] = NULL;
+	}
+}
+
 static void parse_static_sound (int hw)
 {
 	if (hw)
@@ -597,6 +669,7 @@ int main (void)
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
 	test_static_sound_units ();
+	test_hw_sound_channel ();
 	world_fx ();
 	particles ();
 	plaques ();
