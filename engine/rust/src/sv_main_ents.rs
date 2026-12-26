@@ -260,13 +260,20 @@ accessor!(SvMainEnts_ClientState2_sizeof, core::mem::size_of::<ClientState2>());
 const PRINT_NORMAL: c_uint = 0;
 const PRINT_DEVEL: c_uint = 2;
 
+#[cfg(feature = "sv_main_connect")]
+use crate::sv_main_connect::SV_ModelIndex;
+#[cfg(not(feature = "sv_main_connect"))]
+extern "C" {
+    fn SV_ModelIndex(name: *const c_char) -> c_int;
+}
+
 extern "C" {
     static SvMainEnts_TargetFacts: SvMainEntsFacts;
     fn SvMain_Edicts() -> *mut u8;
     fn SvMain_NumEdicts() -> c_int;
     fn SvMain_EdictSize() -> c_int;
     fn SvMain_WorldModel() -> *mut u8;
-    fn SvMain_States() -> *mut ClientState2;
+    fn SvMain_States() -> *mut u8;
     fn SvMain_Clients() -> *mut u8;
     fn SvMain_Protocol() -> c_int;
     fn SvMain_Time() -> f64;
@@ -278,7 +285,6 @@ extern "C" {
     fn SvMain_FatPvs() -> *mut u8;
 
     fn EDICT_NUM(n: c_int) -> *mut u8;
-    fn SV_ModelIndex(name: *const c_char) -> c_int;
     fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
     fn PR_GetString(num: c_int) -> *const c_char;
@@ -469,7 +475,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     let mut trailer_reserve: c_int = 2 + 2 * f.max_clear_edicts_per_msg;
 
     let client_num = ((client as isize - SvMain_Clients() as isize) / f.client_size as isize) as usize;
-    let state = SvMain_States().add(client_num);
+    let state = SvMain_States().cast::<ClientState2>().add(client_num);
     let reference: *mut ClientFrames = frame(state, 0);
 
     let current_frame = client_byte(client, f.client_current_frame);

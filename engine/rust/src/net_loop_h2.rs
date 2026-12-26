@@ -116,9 +116,24 @@ pub use imp::*;
 #[cfg(feature = "net_loop_h2")]
 mod imp {
 use super::{HostCache, QSocket, NET_MAXMESSAGE};
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int};
 use core::ptr;
 use crate::sizebuf::SizeBufC;
+
+#[cfg(feature = "net_main_h2")]
+use crate::net_main_h2::NET_NewQSocket;
+#[cfg(not(feature = "net_main_h2"))]
+extern "C" {
+    fn NET_NewQSocket() -> *mut QSocket;
+}
+#[cfg(feature = "sizebuf")]
+use crate::sizebuf::{SZ_Clear, SZ_Write};
+#[cfg(not(feature = "sizebuf"))]
+extern "C" {
+    fn SZ_Clear(buf: *mut SizeBufC);
+    fn SZ_Write(buf: *mut SizeBufC, data: *const core::ffi::c_void, len: c_int);
+}
+
 extern "C" {
     fn Loop_TargetDedicated() -> c_int;
     fn Loop_TargetServerActive() -> c_int;
@@ -130,9 +145,6 @@ extern "C" {
     static net_activeconnections: c_int;
     static net_driverlevel: c_int;
     static mut net_message: SizeBufC;
-    fn NET_NewQSocket() -> *mut QSocket;
-    fn SZ_Clear(buf: *mut SizeBufC);
-    fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, len: c_int);
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;

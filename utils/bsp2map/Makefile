@@ -67,6 +67,8 @@ endif
 # Targets
 all : $(BSP2MAP)
 
+include $(COMMONDIR)/rust.mk
+
 # Rules for turning source files into .o files
 %.o: %.c
 	$(CC) -c $(CFLAGS) $(INCLUDES) -o $@ $<
@@ -77,8 +79,6 @@ all : $(BSP2MAP)
 
 # Objects
 OBJ_BSP2MAP= qsnprint.o \
-	strlcat.o \
-	strlcpy.o \
 	cmdlib.o \
 	q_endian.o \
 	byteordr.o \
@@ -88,7 +88,7 @@ OBJ_BSP2MAP= qsnprint.o \
 	bspfile.o \
 	bsp2map.o
 
-$(BSP2MAP) : $(OBJ_BSP2MAP)
+$(BSP2MAP) : $(OBJ_BSP2MAP) $(RUST_TOOLS)
 	$(LINKER) $(OBJ_BSP2MAP) $(LDFLAGS) $(LDLIBS) -o $@
 
 clean:

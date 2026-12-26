@@ -170,6 +170,41 @@ type CFile = c_void;
 /// `qboolean`'s true.
 const TRUE: c_int = 1;
 
+#[cfg(feature = "cmd")]
+use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
+#[cfg(not(feature = "cmd"))]
+extern "C" {
+    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
+    fn Cmd_Argc() -> c_int;
+    fn Cmd_Argv(arg: c_int) -> *const c_char;
+}
+#[cfg(feature = "cvar")]
+use crate::cvar::{Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueROM};
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_RegisterVariable(variable: *mut CvarC);
+    fn Cvar_SetCallback(var: *mut CvarC, func: Option<unsafe extern "C" fn(*mut CvarC)>);
+    fn Cvar_SetValueROM(var_name: *const c_char, value: f32);
+}
+#[cfg(feature = "quakefs")]
+use crate::quakefs::FS_MakePath;
+#[cfg(not(feature = "quakefs"))]
+extern "C" {
+    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
+}
+#[cfg(feature = "sv_input_h2")]
+use crate::sv_input_h2::SV_UserInit;
+#[cfg(not(feature = "sv_input_h2"))]
+extern "C" {
+    fn SV_UserInit();
+}
+#[cfg(feature = "sv_main_connect")]
+use crate::sv_main_connect::SV_ProtocolName;
+#[cfg(not(feature = "sv_main_connect"))]
+extern "C" {
+    fn SV_ProtocolName(protocol: c_int) -> *const c_char;
+}
+
 extern "C" {
     static SvMainInit_TargetFacts: SvMainInitFacts;
     fn SvMainInit_Active() -> c_int;
@@ -184,21 +219,12 @@ extern "C" {
     fn SvMain_NumEdicts() -> c_int;
     fn SvMain_Time() -> f64;
 
-    fn Cvar_RegisterVariable(variable: *mut CvarC);
-    fn Cvar_SetCallback(var: *mut CvarC, func: Option<unsafe extern "C" fn(*mut CvarC)>);
-    fn Cvar_SetValueROM(var_name: *const c_char, value: f32);
     fn Host_Callback_Notify(var: *mut CvarC);
     fn SV_DebugMoveStep_Changed(var: *mut CvarC);
-    fn SV_UserInit();
-    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
-    fn Cmd_Argc() -> c_int;
-    fn Cmd_Argv(arg: c_int) -> *const c_char;
     fn COM_CheckParm(parm: *const c_char) -> c_int;
-    fn SV_ProtocolName(protocol: c_int) -> *const c_char;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut CFile;
-    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
     fn PR_GetString(num: c_int) -> *const c_char;
     fn EDICT_NUM(n: c_int) -> *mut u8;
 

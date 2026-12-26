@@ -11,8 +11,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // hwsv only.  sv_ccmds.c keeps the storage: the cheats flag and the flood
-// protection settings, which sv_ucmd_hw.rs reads too.  Every engine function
-// the commands call is an extern "C" call, so the harness records each one.
+// protection settings, which sv_ucmd_hw.rs reads too. The isolated harness
+// records each call into another subsystem.
 // Layouts, globals and constants come from engine/rust/sv_ccmds_hw_target.c.
 // The C is frozen in engine/rust/sv_ccmds_hw/tests/original.c; the
 // differential harness beside it holds this module to it byte for byte.
@@ -218,6 +218,89 @@ const FP_MSG_SIZE: usize = 255;
 const STATFRAMES: c_int = 100;
 const PRINT_NORMAL: c_uint = 0;
 
+#[cfg(feature = "cmd")]
+use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Args, Cmd_Argv};
+#[cfg(not(feature = "cmd"))]
+extern "C" {
+    fn Cmd_AddCommand(name: *const c_char, function: Option<unsafe extern "C" fn()>);
+    fn Cmd_Argc() -> c_int;
+    fn Cmd_Args() -> *const c_char;
+    fn Cmd_Argv(arg: c_int) -> *const c_char;
+}
+#[cfg(feature = "cvar")]
+use crate::cvar::{Cvar_FindVar, Cvar_SetQuick, Cvar_VariableValue};
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_FindVar(name: *const c_char) -> *mut u8;
+    fn Cvar_SetQuick(var: *mut u8, value: *const c_char);
+    fn Cvar_VariableValue(name: *const c_char) -> c_float;
+}
+#[cfg(feature = "info_str")]
+use crate::info_str::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, Info_ValueForKey};
+#[cfg(not(feature = "info_str"))]
+extern "C" {
+    fn Info_Print(s: *const c_char);
+    fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
+    fn Info_SetValueForStarKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
+    fn Info_ValueForKey(s: *const c_char, key: *const c_char) -> *const c_char;
+}
+#[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
+use crate::net_udp_hw::{
+    HWNET_SendPacket as NET_SendPacket,
+    HWNET_AdrToString as NET_AdrToString,
+    HWNET_StringToAdr as NET_StringToAdr,
+    HWNET_BaseAdrToString as NET_BaseAdrToString,
+};
+#[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
+extern "C" {
+    fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const u8);
+    fn NET_AdrToString(a: *const u8) -> *const c_char;
+    fn NET_StringToAdr(s: *const c_char, a: *mut u8) -> c_int;
+    fn NET_BaseAdrToString(a: *const u8) -> *const c_char;
+}
+#[cfg(feature = "quakefs")]
+use crate::quakefs::{FS_FileExists, FS_Gamedir, FS_GetGamedir, FS_MakePath};
+#[cfg(not(feature = "quakefs"))]
+extern "C" {
+    fn FS_FileExists(filename: *const c_char, path_id: *mut c_uint) -> c_int;
+    fn FS_Gamedir(dir: *const c_char);
+    fn FS_GetGamedir() -> *const c_char;
+    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
+}
+#[cfg(feature = "strlcat")]
+use crate::strlcat::q_strlcat;
+#[cfg(not(feature = "strlcat"))]
+extern "C" {
+    fn q_strlcat(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+#[cfg(feature = "strlcpy")]
+use crate::strlcpy::q_strlcpy;
+#[cfg(not(feature = "strlcpy"))]
+extern "C" {
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+#[cfg(feature = "sv_main_hw")]
+use crate::sv_main_hw::{SV_CalcPing, SV_FinalMessage, SV_Shutdown};
+#[cfg(not(feature = "sv_main_hw"))]
+extern "C" {
+    fn SV_CalcPing(cl: *mut u8) -> c_int;
+    fn SV_FinalMessage(message: *const c_char);
+    fn SV_Shutdown();
+}
+#[cfg(feature = "sv_spawn_hw")]
+use crate::sv_spawn_hw::SV_GetLevelname;
+#[cfg(not(feature = "sv_spawn_hw"))]
+extern "C" {
+    fn SV_GetLevelname() -> *const c_char;
+}
+
+crate::vm_import!(feature = "sv_main_hw", sv_main_hw::drop_client,
+    SV_DropClient, SV_TryDropClient, (drop: *mut u8));
+crate::vm_import!(feature = "sv_send_hw", sv_send_hw::send_messages_to_all,
+    SV_SendMessagesToAll, SV_TrySendMessagesToAll, ());
+crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::spawn_server,
+    SV_SpawnServer, SV_TrySpawnServer, (server: *const c_char, startspot: *const c_char));
+
 extern "C" {
     static SvCcmdsHw_TargetFacts: TargetFacts;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
@@ -225,49 +308,12 @@ extern "C" {
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn SV_BroadcastCommand(fmt: *const c_char, ...);
     fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-    fn q_strlcat(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-    fn Cmd_Argc() -> c_int;
-    fn Cmd_Argv(arg: c_int) -> *const c_char;
-    fn Cmd_Args() -> *const c_char;
-    fn Cmd_AddCommand(name: *const c_char, function: Option<unsafe extern "C" fn()>);
     fn COM_CheckParm(parm: *const c_char) -> c_int;
-    fn Cvar_VariableValue(name: *const c_char) -> c_float;
-    fn Cvar_FindVar(name: *const c_char) -> *mut u8;
-    fn Cvar_SetQuick(var: *mut u8, value: *const c_char);
-    fn Info_ValueForKey(s: *const c_char, key: *const c_char) -> *const c_char;
-    fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
-    fn Info_SetValueForStarKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
-    fn Info_Print(s: *const c_char);
-    fn NET_StringToAdr(s: *const c_char, a: *mut u8) -> c_int;
-    fn NET_AdrToString(a: *const u8) -> *const c_char;
-    fn NET_BaseAdrToString(a: *const u8) -> *const c_char;
-    fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const u8);
-    fn SV_FinalMessage(message: *const c_char);
-    fn SV_Shutdown();
     fn Sys_Quit() -> !;
-    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
     fn FS_MakePath_VABUF(base: c_int, error: *mut c_int, buf: *mut c_char, siz: usize, format: *const c_char, ...) -> *mut c_char;
-    fn FS_FileExists(filename: *const c_char, path_id: *mut c_uint) -> c_int;
-    fn FS_GetGamedir() -> *const c_char;
-    fn FS_Gamedir(dir: *const c_char);
     fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     fn fclose(stream: *mut c_void) -> c_int;
     fn fflush(stream: *mut c_void) -> c_int;
-    fn SV_GetLevelname() -> *const c_char;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_SendMessagesToAll();
-    #[cfg(feature = "vm_callbacks")]
-    fn SV_TrySendMessagesToAll() -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_SpawnServer(server: *const c_char, startspot: *const c_char);
-    #[cfg(feature = "vm_callbacks")]
-    fn SV_TrySpawnServer(server: *const c_char, startspot: *const c_char) -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_DropClient(drop: *mut u8);
-    #[cfg(feature = "vm_callbacks")]
-    fn SV_TryDropClient(drop: *mut u8) -> c_int;
-    fn SV_CalcPing(cl: *mut u8) -> c_int;
     fn atoi(s: *const c_char) -> c_int;
     fn floor(x: c_double) -> c_double;
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
@@ -329,7 +375,7 @@ unsafe extern "C" fn setmaster_f() {
             return;
         }
         let adr = f.master_adr.wrapping_add((i - 1) as usize * NETADR_SIZE);
-        if NET_StringToAdr(Cmd_Argv(i), adr) == 0 {
+        if NET_StringToAdr(Cmd_Argv(i), adr.cast()) == 0 {
             con(c"Setting nomaster mode.\n");
             return;
         }
@@ -337,13 +383,13 @@ unsafe extern "C" fn setmaster_f() {
             *at::<u16>(adr, NETADR_PORT) = (f.port_master as u16).to_be();
         }
 
-        CON_Printf(PRINT_NORMAL, c"Master server at %s\n".as_ptr(), NET_AdrToString(adr));
+        CON_Printf(PRINT_NORMAL, c"Master server at %s\n".as_ptr(), NET_AdrToString(adr.cast()));
 
         con(c"Sending a ping.\n");
 
         data[0] = f.a2a_ping as c_char;
         data[1] = 0;
-        NET_SendPacket(2, data.as_mut_ptr().cast(), adr);
+        NET_SendPacket(2, data.as_mut_ptr().cast(), adr.cast());
         i += 1;
     }
 
@@ -531,9 +577,9 @@ unsafe fn map() -> VmResult<()> {
     }
 
     SV_BroadcastCommand(c"changing\n".as_ptr());
-    crate::vm_call!(SV_SendMessagesToAll, SV_TrySendMessagesToAll)?;
+    send_messages_to_all()?;
 
-    crate::vm_call!(SV_SpawnServer, SV_TrySpawnServer, level.as_ptr(), startspot)?;
+    spawn_server(level.as_ptr(), startspot)?;
 
     SV_BroadcastCommand(c"reconnect\n".as_ptr());
     Ok(())
@@ -561,7 +607,7 @@ unsafe fn kick() -> VmResult<()> {
             // SV_BroadcastPrintf message
             SV_ClientPrintf(cl, f.print_high, c"You were kicked from the game\n".as_ptr());
             // #1180: no ClientKill after the drop (it ran on sv_player)
-            crate::vm_call!(SV_DropClient, SV_TryDropClient, cl)?;
+            drop_client(cl)?;
             return Ok(());
         }
     }
@@ -639,7 +685,7 @@ unsafe extern "C" fn status_f() {
     let avg = (1000.0 * *f.latched_active / STATFRAMES as c_double) as c_float;
     let pak = *f.latched_packets as c_float / STATFRAMES as c_float;
 
-    CON_Printf(PRINT_NORMAL, c"net address      : %s\n".as_ptr(), NET_AdrToString(f.local_adr));
+    CON_Printf(PRINT_NORMAL, c"net address      : %s\n".as_ptr(), NET_AdrToString(f.local_adr.cast()));
     CON_Printf(PRINT_NORMAL, c"cpu utilization  : %3i%%\n".as_ptr(), cvt_c(cpu));
     CON_Printf(PRINT_NORMAL, c"avg response time: %i ms\n".as_ptr(), cvt_c(avg));
     CON_Printf(PRINT_NORMAL, c"packets/frame    : %5.2f\n".as_ptr(), pak as c_double);
@@ -683,7 +729,7 @@ unsafe extern "C" fn status_f() {
                 con(c"\n");
             }
 
-            let s = NET_BaseAdrToString(cl.wrapping_add(f.remote_address));
+            let s = NET_BaseAdrToString(cl.wrapping_add(f.remote_address).cast());
             CON_Printf(PRINT_NORMAL, c"  %-16.16s".as_ptr(), s);
             if int_of(cl, f.state_off) == f.cs_connected {
                 con(c"CONNECTING\n");
@@ -707,7 +753,7 @@ unsafe extern "C" fn status_f() {
             CON_Printf(PRINT_NORMAL, c"%5i %6i ".as_ptr(), cvt_c(*at::<c_float>(edict_of(cl), f.v_frags)),
                        int_of(cl, f.userid));
 
-            let s = NET_BaseAdrToString(cl.wrapping_add(f.remote_address));
+            let s = NET_BaseAdrToString(cl.wrapping_add(f.remote_address).cast());
             CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), s);
             pad16(s);
 
@@ -846,7 +892,7 @@ unsafe extern "C" fn serverinfo_f() {
         Cmd_Argv(2)
     } else {
         Cvar_SetQuick(var, Cmd_Argv(2));
-        *at::<*const c_char>(var, f.cvar_string)
+        *at::<*const c_char>(var.cast(), f.cvar_string)
     };
     Info_SetValueForKey(f.info, Cmd_Argv(1), value, f.max_serverinfo as usize);
 

@@ -22,30 +22,13 @@
 
 int		devlog;	/* log the Con_DPrintf and Sys_DPrintf content when !developer.integer */
 
-static void PrintVersion (void)
+void HW_WinPrintVersion (void)
 {
 	Sys_Printf ("HexenWorld server %4.2f (%s)\n", ENGINE_VERSION, PLATFORM_STRING);
 	Sys_Printf ("Hammer of Thyrion, release %s (%s)\n", HOT_VERSION_STR, HOT_VERSION_REL_DATE);
 }
 
-static void PrintHelp (const char *name)
-{
-	Sys_PrintTerm ("See the documentation for details\n");
-}
-
 #define WIN_WORLD_SERVER
-#define WIN_SERVER WIN_HWSV
 #define WIN_DEDICATED true
 #define WIN_DIALOG NULL
 #include "../../rust/sys_win_target.h"
-
-int main (int argc, char **argv)
-{
-	Win_ServerInit (argc, argv, &devlog);
-	SV_Init ();
-	Sys_Printf ("gamedir is: %s\n", FS_GetGamedir());
-	Sys_Printf ("userdir is: %s\n", FS_GetUserdir());
-	for (;;)
-		SV_Frame (HW_WinNextFrame (0, NET_CheckReadTimeout));
-}
-

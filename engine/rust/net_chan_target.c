@@ -18,8 +18,7 @@
  * 3. **`Netchan_OutOfBandPrint`, which is C-variadic.**  Stable Rust cannot
  *    define a C-variadic function, so the signature stays here, formats with
  *    q_vsnprintf, and calls the non-variadic HWNetchan_OutOfBand the module
- *    owns -- the same split quakefs uses for its two path builders.  The name
- *    it must be defined under is per target, which is why both arms are here.
+ *    owns. net.h maps the definition to the client's spelling as needed.
  *
  * h2ded links the archive but builds no HexenWorld channel: its arm of the
  * predicates is a constant, and nothing else here is compiled for it.
@@ -88,67 +87,15 @@ int NetChan_TargetNotDemoPlayback (void)
 
 extern void HWNetchan_OutOfBand (const netadr_t *adr, int length, byte *data);
 
-static void NetChan_OutOfBandPrintV (const netadr_t *adr, const char *format,
-		va_list argptr)
-{
-	static char	string[8192];
-
-	q_vsnprintf (string, sizeof (string), format, argptr);
-	HWNetchan_OutOfBand (adr, (int)strlen (string), (byte *)string);
-}
-
-#if defined(H2W_INTEGRATED)
-
-/* The client's header macro has already renamed its calls to this spelling. */
-void HWNetchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...)
-{
-	va_list		argptr;
-
-	va_start (argptr, format);
-	NetChan_OutOfBandPrintV (adr, format, argptr);
-	va_end (argptr);
-}
-
-#else
-
-/* hwsv calls the plain name. */
 void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...)
 {
+	static char	string[8192];
 	va_list		argptr;
 
 	va_start (argptr, format);
-	NetChan_OutOfBandPrintV (adr, format, argptr);
+	q_vsnprintf (string, sizeof (string), format, argptr);
 	va_end (argptr);
+	HWNetchan_OutOfBand (adr, (int)strlen (string), (byte *)string);
 }
-
-/* hwsv also calls the plain names of the seven the module exports under the
- * HWNetchan_* spelling; these forward, as net_udp_hw_target.c does for the
- * transport. */
-extern void HWNetchan_Init (void);
-extern void HWNetchan_Setup (netchan_t *chan, const netadr_t *adr);
-extern qboolean HWNetchan_CanPacket (const netchan_t *chan);
-extern qboolean HWNetchan_CanReliable (const netchan_t *chan);
-extern qboolean HWNetchan_Transmit (netchan_t *chan, int length, byte *data);
-extern qboolean HWNetchan_Process (netchan_t *chan);
-
-void Netchan_Init (void) { HWNetchan_Init (); }
-void Netchan_Setup (netchan_t *chan, const netadr_t *adr) { HWNetchan_Setup (chan, adr); }
-qboolean Netchan_CanPacket (const netchan_t *chan) { return HWNetchan_CanPacket (chan); }
-qboolean Netchan_CanReliable (const netchan_t *chan) { return HWNetchan_CanReliable (chan); }
-qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data)
-{
-	return HWNetchan_Transmit (chan, length, data);
-}
-qboolean Netchan_Process (netchan_t *chan) { return HWNetchan_Process (chan); }
-
-/* Netchan_OutOfBand is called directly by hwsv's C as well as through the
- * variadic wrapper above; the module owns the body under the HWNetchan_
- * spelling, so the plain name forwards to it. */
-void Netchan_OutOfBand (const netadr_t *adr, int length, byte *data)
-{
-	HWNetchan_OutOfBand (adr, length, data);
-}
-
-#endif	/* H2W_INTEGRATED */
 
 #endif	/* H2W || H2W_INTEGRATED */

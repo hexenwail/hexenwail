@@ -434,8 +434,7 @@ static void Failure (int code)
 	assert (Submit (1) == code && trace.count == calls && cl_numvisedicts == seen);
 }
 
-/* Compare the same changing views, no setup/allocations in the timed regions.
- * Report CPU time rather than setting a noisy, machine-specific CI threshold. */
+/* Compare the same changing views, excluding setup and allocation. */
 static double Bench (int rust, int marking)
 {
 	const int runs = 2500;
@@ -473,7 +472,17 @@ int main (void)
 	Failure (VIS_BAD_LIGHTMAP);
 	fail_rebuild = 0;
 #endif
-	printf ("PASS; %d leaves, ns/pass C/Rust: PVS %.0f/%.0f, BSP %.0f/%.0f\n",
-		N, Bench (0, 1), Bench (1, 1), Bench (0, 0), Bench (1, 0));
+	for (int marking = 1; marking >= 0; --marking) {
+		int within = 0;
+		for (int i = 0; i < 3; i++) {
+			double c = Bench (0, marking), port = Bench (1, marking);
+			printf ("%d leaves, %s ns/pass C/Rust: %.0f/%.0f\n", N, marking ? "PVS" : "BSP", c, port);
+			within += c > 0 && port > 0 && port <= 1.5 * c;
+		}
+		if (within < 2) {
+			fprintf (stderr, "FAIL: %s over 1.5x C budget\n", marking ? "PVS" : "BSP");
+			return 1;
+		}
+	}
 	return 0;
 }

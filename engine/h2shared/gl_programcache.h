@@ -92,11 +92,13 @@ static void RP_CacheInit (void)
 	GLint context[] = { sizeof(void *), 0, 0 };
 	int err = 0;
 	size_t i;
+	SDL_FunctionPointer procs[3];
 
 	memset (&rp_cache, 0, sizeof(rp_cache));
-	rp_cache.binary = (rp_binary_fn) SDL_GL_GetProcAddress ("glProgramBinary");
-	rp_cache.get_binary = (rp_get_binary_fn) SDL_GL_GetProcAddress ("glGetProgramBinary");
-	rp_cache.parameter = (rp_parameter_fn) SDL_GL_GetProcAddress ("glProgramParameteri");
+	hw_gl_cache (procs);
+	rp_cache.binary = (rp_binary_fn) procs[0];
+	rp_cache.get_binary = (rp_get_binary_fn) procs[1];
+	rp_cache.parameter = (rp_parameter_fn) procs[2];
 	glGetIntegerv_fp (GL_NUM_PROGRAM_BINARY_FORMATS, &rp_cache.num_formats);
 	if (!rp_cache.binary || !rp_cache.get_binary || !rp_cache.parameter ||
 	    rp_cache.num_formats <= 0 || rp_cache.num_formats > (int)SDL_arraysize (rp_cache.formats))

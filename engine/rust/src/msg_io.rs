@@ -54,12 +54,15 @@ use core::ffi::{c_char, c_float, c_int, c_void};
 
 use crate::sizebuf::SizeBufC;
 
+#[cfg(feature = "sizebuf")]
+use crate::sizebuf::{SZ_GetSpace, SZ_Write};
+#[cfg(not(feature = "sizebuf"))]
 extern "C" {
-    // Provided by the sizebuf port in the same archive.  Called through the
-    // C ABI, exactly as msg_io.c calls sizebuf.c, so this module depends on
-    // the interface and not on which implementation is linked.
     fn SZ_GetSpace(buf: *mut SizeBufC, length: c_int) -> *mut c_void;
     fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, length: c_int);
+}
+
+extern "C" {
     fn strlen(s: *const c_char) -> usize;
     fn memset(dst: *mut c_void, value: c_int, n: usize) -> *mut c_void;
 

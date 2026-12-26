@@ -67,6 +67,8 @@ endif
 # Targets
 all : $(BSPINFO)
 
+include $(COMMONDIR)/rust.mk
+
 # Rules for turning source files into .o files
 %.o: %.c
 	$(CC) -c $(CFLAGS) $(INCLUDES) -o $@ $<
@@ -77,8 +79,6 @@ all : $(BSPINFO)
 
 # Objects
 OBJ_BSPINFO= qsnprint.o \
-	strlcat.o \
-	strlcpy.o \
 	cmdlib.o \
 	q_endian.o \
 	byteordr.o \
@@ -87,7 +87,7 @@ OBJ_BSPINFO= qsnprint.o \
 	bspfile.o \
 	bspinfo.o
 
-$(BSPINFO) : $(OBJ_BSPINFO)
+$(BSPINFO) : $(OBJ_BSPINFO) $(RUST_TOOLS)
 	$(LINKER) $(OBJ_BSPINFO) $(LDFLAGS) $(LDLIBS) -o $@
 
 clean:

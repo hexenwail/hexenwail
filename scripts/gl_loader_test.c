@@ -4,6 +4,11 @@
 #include <setjmp.h>
 #include "gl_vidsdl.c"
 
+#ifdef REFERENCE
+#include "cache_types.inc"
+#include "original_gl.inc"
+#endif
+
 static jmp_buf fatal;
 static char log_text[2048], diagnostic_text[2048], error_text[2048];
 static const char *version_text, *missing;
@@ -26,6 +31,7 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 	va_start (args, fmt);
 	vsnprintf (text + used, sizeof(log_text) - used, fmt, args);
 	va_end (args);
+	printf ("report:%u:%s", flags, text + used);
 }
 
 void Sys_Error (const char *fmt, ...)
@@ -34,6 +40,7 @@ void Sys_Error (const char *fmt, ...)
 	va_start (args, fmt);
 	vsnprintf (error_text, sizeof(error_text), fmt, args);
 	va_end (args);
+	printf ("fatal:%s\n", error_text);
 	longjmp (fatal, 1);
 }
 
@@ -78,6 +85,7 @@ static void CheckIdentity (const char *text)
 SDL_FunctionPointer SDLCALL SDL_GL_GetProcAddress (const char *name)
 {
 	CHECK (current);
+	printf ("resolve:%s\n", name);
 	if (!strcmp (name, "glGetString"))
 	{
 		string_loads++;
@@ -186,6 +194,8 @@ static void FallbackTests (void)
 }
 #endif
 
+#include "../tools/platform_loader/gl.inc"
+
 int main (void)
 {
 	glcontext = (SDL_GLContext)&context;
@@ -202,6 +212,7 @@ int main (void)
 #ifdef USE_SDL_GPU
 	FallbackTests ();
 #endif
+	LoaderTests ();
 	current = 0;
 	Load ("4.6", "", "not current");
 	puts ("PASS: desktop GL context and required entry point diagnostics");

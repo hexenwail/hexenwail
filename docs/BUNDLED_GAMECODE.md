@@ -186,7 +186,7 @@ that is, per map spawn (`sv_main.c :: SV_SpawnServer()`).
 
 ### F5 — `basedir` cannot express "beside the binary"
 
-`basedir` is `getcwd()` on Unix (`sys_unix.c :: Sys_GetBasedir()`) and `GetCurrentDirectory()` on Windows (`sys_win.c :: Sys_GetBasedir()`).
+`basedir` is the current working directory (`getcwd()` on Unix, `GetCurrentDirectoryW()` on Windows).
 It is the working directory the game was *launched from*, which for a desktop
 launcher, a Steam shortcut or a file-manager double-click is frequently not the
 install directory.
@@ -572,10 +572,10 @@ try. `-vanillaprogs` restores exactly the meaning of "vanilla" that
 records us having lost — a bug report can say "reproduced with `-vanillaprogs`"
 and mean something precise.
 
-**Where it goes.** The `help_strings[]` tables and `USAGE.md`. Note that there
-are **three** such tables, not four: `engine/hexen2/sys_unix.c :: help_strings[]`,
-`engine/hexen2/server/sys_unix.c :: help_strings[]` and `engine/hexen2/server/sys_win.c :: help_strings[]`.
-`engine/hexen2/sys_win.c` is a `WinMain` GUI entry point with no `help_strings`
+**Where it goes.** Update `USAGE.md`, client and dedicated help in
+`engine/rust/src/sys_unix.rs`, and the Windows dedicated `help_strings[]` in
+`engine/hexen2/server/sys_win.c`. The Windows client uses the GUI entry
+point `WinMain` and has no `help_strings`
 and no `PrintHelp` — nothing to add there.
 
 ### `sv_gamecode` — the cvar that happened anyway

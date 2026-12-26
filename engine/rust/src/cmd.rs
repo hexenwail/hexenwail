@@ -219,43 +219,52 @@ pub extern "C" fn Cmd_MAX_ALIAS_NAME() -> c_int {
 // what the port calls
 //============================================================================
 
+#[cfg(feature = "cvar")]
+use crate::cvar::{Cvar_Command, Cvar_FindVarAfter, Cvar_Init, Cvar_RegisterVariable, Cvar_VariableString};
+#[cfg(not(feature = "cvar"))]
 extern "C" {
-    // The zone allocator (zone.rs).  The C calls the same names, so both
-    // implementations of cmd share one allocator.
-    fn Z_Malloc(size: c_int, zone_id: c_int) -> *mut c_void;
-    fn Z_Free(ptr: *mut c_void);
-    fn Z_Strdup(s: *const c_char) -> *mut c_char;
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
-    fn Hunk_LowMark() -> c_int;
-    fn Hunk_FreeToLowMark(mark: c_int);
-
-    // The command buffer's sizebuf (sizebuf.rs).
-    fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
-    fn SZ_Clear(buf: *mut SizeBufC);
-    fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, length: c_int);
-
-    // The cvar list (cvar.rs).
+    fn Cvar_Command() -> c_int;
+    fn Cvar_FindVarAfter(prev_name: *const c_char, with_flags: u32) -> *mut CvarC;
+    fn Cvar_Init();
     fn Cvar_RegisterVariable(variable: *mut CvarC);
     fn Cvar_VariableString(var_name: *const c_char) -> *const c_char;
-    fn Cvar_FindVarAfter(prev_name: *const c_char, with_flags: u32) -> *mut CvarC;
-    fn Cvar_Command() -> c_int;
-    #[cfg(feature = "vm_callbacks")]
-    fn Cmd_TryInvoke(command: unsafe extern "C" fn()) -> c_int;
-    fn Cvar_Init();
-
-    // Still C in this tree, and present in every target: the token parser and
-    // its static buffer (common.c), the filesystem entry points quakefs.c owns
-    // until Phase 6 slice 4.
-    fn COM_Parse(data: *const c_char) -> *const c_char;
-    static mut com_token: [c_char; 1024];
+}
+#[cfg(feature = "quakefs")]
+use crate::quakefs::{FS_FileExists, FS_LoadHunkFile, FS_LoadHunkFileFromOSPath, FS_MakePath};
+#[cfg(not(feature = "quakefs"))]
+extern "C" {
+    fn FS_FileExists(filename: *const c_char, path_id: *mut u32) -> c_int;
     fn FS_LoadHunkFile(path: *const c_char, path_id: *mut u32) -> *mut u8;
     fn FS_LoadHunkFileFromOSPath(ospath: *const c_char) -> *mut u8;
+    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
+}
+#[cfg(feature = "sizebuf")]
+use crate::sizebuf::{SZ_Clear, SZ_Init, SZ_Write};
+#[cfg(not(feature = "sizebuf"))]
+extern "C" {
+    fn SZ_Clear(buf: *mut SizeBufC);
+    fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
+    fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, length: c_int);
+}
+#[cfg(feature = "strlcat")]
+use crate::strlcat::q_strlcat;
+#[cfg(not(feature = "strlcat"))]
+extern "C" {
+    fn q_strlcat(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
+}
+use crate::zone::{Hunk_AllocName, Hunk_FreeToLowMark, Hunk_LowMark, Z_Free, Z_Malloc, Z_Strdup};
+
+extern "C" {
+    #[cfg(feature = "vm_callbacks")]
+    fn Cmd_TryInvoke(command: unsafe extern "C" fn()) -> c_int;
+
+    // The token parser and its static buffer (common.c).
+    fn COM_Parse(data: *const c_char) -> *const c_char;
+    static mut com_token: [c_char; 1024];
     /// engine/rust/quakefs_target.c: the mission pack's config.cfg is data1's
     /// (engine/h2shared/cfgshare.h).  Nonzero with `buf` set to the OS path to
     /// read when `name` is redirected; a constant 0 in h2ded and hwsv.
     fn FS_SharedConfigPath(name: *const c_char, for_write: c_int, buf: *mut c_char, size: usize) -> c_int;
-    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
-    fn FS_FileExists(filename: *const c_char, path_id: *mut u32) -> c_int;
 
     /// `host_parms` from engine/hexen2/host.h.  com_argc/com_argv are macros
     /// over its argc/argv (common.h:92-93), so there is no symbol to bind.
@@ -273,7 +282,6 @@ extern "C" {
 
     fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn q_strncasecmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
-    fn q_strlcat(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
 
     fn strcmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn strlen(s: *const c_char) -> usize;
@@ -497,7 +505,7 @@ pub unsafe extern "C" fn Cbuf_InsertText(text: *const c_char) {
 
 /// `Cbuf_Execute` -- drains one command at a time, leaving the rest for the
 /// next frame when Cmd_Wait_f was reached.
-unsafe fn execute_buffer() -> VmResult<()> {
+pub(crate) unsafe fn execute_buffer() -> VmResult<()> {
     let mut line = [0 as c_char; LINE_LEN];
     let text_buf = &raw mut CMD_TEXT;
 

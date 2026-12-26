@@ -18,6 +18,7 @@ default = []
 hashindex = []
 mathlib = []
 sizebuf = []
+tools = ["crc", "strlcpy", "strlcat"]
 crc = []
 link_ops = []
 # The differential oracle also builds the core without the native driver.
@@ -46,19 +47,17 @@ sv_multicast_hw = ["msg_io", "sizebuf"]
 sv_send_hw = ["msg_io", "sizebuf"]
 # #1136: HexenWorld's sv_init.c, SV_ModelIndex, SV_FlushSignon,
 # SV_CreateBaseline, SV_GetLevelname, SV_SaveSpawnparms, SV_CalcPHS and
-# SV_SpawnServer.  hwsv only; reads engine/rust/sv_spawn_hw_target.c.  Its
-# callees are extern "C" calls resolved by the engine link.
+# SV_SpawnServer.  hwsv only; reads engine/rust/sv_spawn_hw_target.c.
 sv_spawn_hw = ["msg_io", "sizebuf"]
 # #1153: HexenWorld's sv_effect.c, the effect slots, SV_SendEffect,
 # SV_ParseEffect, SV_ParseMultiEffect, SV_GetMultiEffectId, SV_setseed,
 # SV_seedrand, SV_SaveEffects and SV_LoadEffects.  hwsv only; reads
-# engine/rust/sv_effect_hw_target.c.  SV_Multicast is an extern "C" call.
+# engine/rust/sv_effect_hw_target.c.
 sv_effect_hw = ["msg_io", "sizebuf"]
 # #1152: Hexen II's sv_effect.c, SV_ParseEffect, SV_UpdateEffects,
 # SV_SaveEffects, SV_LoadLightstyles and SV_LoadEffects.  hexenwail (with the
 # web build) and h2ded; engine/rust/sv_effect_h2_target.c provides facts and
-# delivers PR_RunError.  Host_Error, Hunk_Strdup and the C library's stdio
-# are extern "C" calls resolved by the engine link.
+# delivers PR_RunError.
 sv_effect_h2 = ["msg_io", "sizebuf"]
 sv_user_hw = ["pmove", "world_hull", "link_ops"]
 host_tick = []
@@ -66,12 +65,11 @@ host_tick = []
 # (SV_New_f to SV_ShowServerinfo_f), SV_ExecuteUserCommand,
 # SV_ExecuteClientMessage and SV_UserInit.  hwsv only; reads
 # engine/rust/sv_ucmd_hw_target.c.  A clc_move still runs sv_user_hw's
-# SV_ReplayCommands, through extern "C" like every other callee.
+# SV_ReplayCommands.
 sv_ucmd_hw = ["msg_io", "sizebuf"]
 # #1171: HexenWorld's sv_ccmds.c, the operator console commands (setmaster to
 # floodprotmsg) and SV_InitOperatorCommands.  hwsv only; reads
-# engine/rust/sv_ccmds_hw_target.c.  Every callee is an extern "C" call
-# resolved by the engine link.
+# engine/rust/sv_ccmds_hw_target.c.
 sv_ccmds_hw = []
 pmove = ["pmovetst", "msg_io"]
 cl_hw_serverdata = ["pmove", "strlcpy"]
@@ -91,6 +89,17 @@ platform_input = []
 platform_window = []
 net_win_h2 = ["sizebuf"]
 sys_win = ["zone"]
+hwsv_target = []
+sys_unix = ["zone"]
+sys_unix_server = ["sys_unix"]
+sys_unix_hw = ["sys_unix_server"]
+launcher_env = []
+platform_web = ["launcher_env"]
+platform_web_soft = ["platform_web"]
+platform_loader = []
+platform_vulkan = ["platform_loader"]
+platform_audio = ["snd_playback"]
+platform_alsa = ["platform_audio"]
 sv_redirect_hw = ["msg_io", "sizebuf"]
 pmovetst = ["world_trace", "mathlib"]
 net_loop_h2 = []
@@ -162,23 +171,15 @@ sv_main_connect = ["sv_main_sound"]
 # SV_ClientInventoryPage, INV_UpdateExItem, SV_GetLevelname,
 # SV_SaveSpawnparms, INV_WritePage, SV_LoadInventory, INV_SavePages.  Reads
 # engine/rust/sv_main_target.c (via sv_main_sound, which compiles it in) and
-# world_hull's cvt_c.  q_strlcpy and COM_Parse are extern, as in cvar and
-# cmd: every target has them, and the harness wraps them to log the calls.
+# world_hull's cvt_c.
 sv_main_inv = ["sv_main_sound"]
 # E2 / slice E of #469: Hexen II's SV_SpawnServer and the map_checks readout
 # (SV_PrintMapChecklist, SV_MapCheckThresh, SV_MapCheckTitle).  Reads
-# engine/rust/sv_main_target.c only.  Its callees -- slice D's
-# SV_SendReconnect, SV_CreateBaseline and SV_SendServerinfo, SZ_Init,
-# Cvar_Set, SV_ClearWorld, SV_Physics, FS_FileExists and the rest -- are
-# extern "C" calls resolved by the engine link, not feature dependencies, so
-# its differential harness can record each one.  world_hull is for cvt_c.
+# engine/rust/sv_main_target.c and uses world_hull for cvt_c.
 sv_main_spawn = ["world_hull"]
 # Slice F of #469: Hexen II's SV_Init, the sv_protocol and sv_edicts verbs,
 # the max_edicts callback and SV_Edicts.  Reads engine/rust/sv_main_target.c
-# only; every callee (Cvar_RegisterVariable, Cmd_AddCommand, SV_ProtocolName,
-# COM_CheckParm, Sys_fopen, the C library's fprintf ...) is an extern "C"
-# call resolved by the engine link, as in sv_main_spawn, so the harness can
-# record each one.  cvar.rs's cvar_t layout comes in through lib.rs.
+# only; cvar.rs provides the cvar_t layout.
 sv_main_init = []
 # Slice G1 of #469: HexenWorld's sv_ents.c fat PVS and packed missile and
 # raven updates (SV_FatPVS, SV_AddMissileUpdate, SV_EmitPackedEntities and
@@ -190,48 +191,9 @@ sv_main_init = []
 # world_target.c (world_hull's facts, cvt_c and sv.time) and msg_io's
 # usercmd_t.
 sv_ents_hw = ["world_hull", "msg_io", "sizebuf"]
-# Slice H1 of #469: HexenWorld's sv_main.c scoreboard and userinfo functions
-# (SV_CalcPing, SV_FullClientUpdate, SV_ExtractFromUserinfo); slice H2, its
-# packet filtering (the addip, removeip, listip and writeip commands,
-# SV_SendBan, SV_FilterPacket, the filter list and the filterban cvar).
-# hwsv only; reads engine/rust/sv_main_hw_target.c, and calls info_str's
-# Info_* and msg_io's writers as the C did.  H2's callees (Cmd_Argv,
-# FS_MakePath, NET_SendPacket, CON_Printf, Sys_fopen) are extern "C" calls
-# resolved by the engine link, so its harness can record each one; the
-# filterban cvar_t layout is cvar.rs's, which info_str brings in.  Slice H3,
-# its connectionless packet handlers (SV_ConnectionlessPacket and the
-# ping, status, log and rcon replies it dispatches to, SV_CheckLog and the
-# rcon_password cvar): msg_io's readers and strlcat's q_strlcat, as the C
-# called them; the tokenizer, the redirect and the variadic printers stay
-# extern "C" calls resolved by the engine link.
-# Slice H4a, its client drop and the frame helpers around it (SV_DropClient,
-# SV_CheckTimeouts, SV_GetConsoleCommands, SV_CheckVars and the timeout,
-# zombietime, password and spectator_password cvars): msg_io's MSG_WriteByte
-# and info_str's Info_SetValueForKey; PR_ExecuteProgram, PR_GetString,
-# Sys_ConsoleInput, Cbuf_AddText, fclose and the variadic SV_BroadcastPrintf
-# and va are extern "C" calls resolved by the engine link.  No new feature.
-# Slice H4b, its connection request (SVC_DirectConnect, which slice H3's
-# SV_ConnectionlessPacket now calls in the crate): info_str's
-# Info_SetValueForStarKey and Info_RemoveKey and sizebuf's SZ_Init;
-# NET_CompareAdr, Netchan_Setup, Cvar_SetValueQuick, EDICT_NUM,
-# ED_ClearEdict, strstr and the variadic Netchan_OutOfBandPrint are extern
-# "C" calls resolved by the engine link.  No new feature.
-# Slice H4c, its packet reader and server frame (SV_ReadPackets, SV_Frame):
-# NET_GetPacket, Netchan_Process, SV_ExecuteClientMessage, Sys_DoubleTime,
-# rand, SV_Physics, Cbuf_Execute, SV_SendClientMessages and Master_Heartbeat
-# are extern "C" calls resolved by the engine link.  No new feature.
-# Slice I1, its master heartbeat, final message, shutdown and network init
-# (Master_Heartbeat, which SV_Frame now calls in the crate, Master_Shutdown,
-# SV_FinalMessage, SV_Shutdown, SV_InitNet): sizebuf's SZ_Clear and msg_io's
-# writers; Netchan_Transmit, Netchan_Init, NET_Init, NET_Shutdown,
-# NET_AdrToString, NET_SendPacket, COM_CheckParm and the variadic CON_Printf
-# and q_snprintf are extern "C" calls resolved by the engine link.  No new
-# feature.
-# Slice I2, its server init (SV_Init, SV_InitLocal, SV_Callback_Serverinfo):
-# info_str's Info_SetValueForKey and Info_SetValueForStarKey and sizebuf's
-# SZ_Init; the cvar, command, hunk and subsystem init calls, sprintf and
-# the variadic CON_Printf, va, Sys_Error, SV_Error and SV_BroadcastCommand
-# are extern "C" calls resolved by the engine link.  No new feature.
+# HexenWorld server: scoreboard, filtering, connection and packet handling,
+# frame, heartbeat and server lifecycle. The differential harness supplies
+# recorders for dependencies outside this feature set.
 sv_main_hw =["info_str", "msg_io", "sizebuf", "strlcpy", "strlcat"]
 
 [profile.release]

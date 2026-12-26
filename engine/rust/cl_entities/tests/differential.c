@@ -457,7 +457,12 @@ int main(void)
 		if (!rust) rewind(golden);
 	}
 	assert(fgetc(golden) == EOF && !ferror(golden)); fclose(golden);
-	double original = benchmark(0), port = benchmark(1);
-	printf("%d matching observations; 1023 entities: C %.2f us, Rust %.2f us\n", events, original, port);
-	return 0;
+	int within = 0;
+	for (int i = 0; i < 3; i++) {
+		double original = benchmark(0), port = benchmark(1);
+		printf("%d matching observations; 1023 entities: C %.2f us, Rust %.2f us\n", events, original, port);
+		within += original > 0 && port > 0 && port <= 1.25 * original;
+	}
+	if (within < 2) fprintf(stderr, "FAIL: relink over 1.25x C budget\n");
+	return within < 2;
 }

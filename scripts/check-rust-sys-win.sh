@@ -8,28 +8,29 @@ crate="$root/engine/rust"
 tests="$crate/sys_win/tests"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cargo build --manifest-path "$crate/Cargo.toml" --target-dir "$work/target" \
-    --offline --release --no-default-features --features sys_win
-archive="$work/target/release/libengine_rs.a"
 
 # Both arms use the fixture's Windows and host declarations, not the native
-# platform headers. Keep the production C adapters and sys_cmdline.c intact.
+# platform headers. The port links the production adapters and Rust entry.
 touch "$work"/{quakedef,winquake,sys_sdl,debuglog,windows,mmsystem,shellapi,sys_cmdline}.h
-common=(ansi many default missing-size alloc-error cwd-root cwd-race cwd-error cwd-long
+common=(ansi argv-size-error argv-write-error many default missing-size alloc-error cwd-root cwd-race cwd-error cwd-long
         files mkdir-error convert-error input events-error read-error read-short fatal timeout quit)
 for target in client h2ded hwsv; do
     case "$target" in
-        client) caller=hexen2; extra=(previous gui module-error no-dll no-native no-setter console-error handles-error) ;;
-        h2ded) caller=hexen2/server; extra=(help version wrap) ;;
-        hwsv) caller=hexenworld/server; extra=(help version wrap) ;;
+        client) caller=hexen2; features=sys_win
+                extra=(previous gui module-error no-dll no-native no-setter console-error handles-error sdl-error loop-return) ;;
+        h2ded) caller=hexen2/server; features=sys_win,h2ded_target; extra=(help version wrap ticrate-change) ;;
+        hwsv) caller=hexenworld/server; features=sys_win,hwsv_target; extra=(help version wrap) ;;
     esac
+    cargo build --manifest-path "$crate/Cargo.toml" --target-dir "$work/target" \
+        --offline --release --no-default-features --features "$features"
+    archive="$work/target/release/libengine_rs.a"
     dir="$root/engine/$caller"
     case $(uname -s) in
         Darwin) gc=-Wl,-dead_strip ;;
         *) gc=-Wl,--gc-sections ;;
     esac
     for arm in original port; do
-        libs=()
+        libs=(-DORIGINAL)
         if [[ $arm == original ]]; then
             cp "$tests/original_$target.c" "$work/system_under_test.c"
         else

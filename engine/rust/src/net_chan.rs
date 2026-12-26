@@ -19,14 +19,10 @@
 //    because the same archive is built for wasm32 (where this module compiles
 //    to nothing anyway, see point 3).
 //
-// 2. **The names are per target.**  net.h renames every symbol here under
-//    H2W_INTEGRATED, so the client's C calls `HWNetchan_Transmit` and reads
-//    `hw_net_drop` while hwsv's calls `Netchan_Transmit` and reads
-//    `net_drop`.  As with the transport beside it, this module exports the
-//    `HWNetchan_*` spelling -- unambiguous everywhere -- and the per-target
-//    shim engine/rust/net_chan_target.c owns what the C sees under each
-//    target's name: the `net_drop` storage, the hwsv forwards, and the one
-//    entry point Rust cannot define (point 4).
+// 2. **The storage names are per target.** net.h renames `net_drop` to
+//    `hw_net_drop` under H2W_INTEGRATED. The Rust server uses this module's
+//    HWNetchan_* functions directly. The shim owns the storage and the one
+//    variadic entry point (point 4).
 //
 // 3. **The browser build does not contain it.**  net_chan.c is compiled into
 //    hexenwail and hwsv only: no HexenWorld transport, no channel.  The `imp`
@@ -49,7 +45,7 @@
 const _: () = ();
 
 #[cfg(any(unix, windows))]
-mod imp {
+pub(crate) mod imp {
     use core::ffi::{c_char, c_int, c_uint, c_void};
 
     use crate::cvar::CvarC;
@@ -66,24 +62,38 @@ mod imp {
     /// `OLD_AVG` from net.h: the rolling-average weight.
     const OLD_AVG: f64 = 0.99;
 
+    #[cfg(feature = "cvar")]
+    use crate::cvar::Cvar_RegisterVariable;
+    #[cfg(not(feature = "cvar"))]
     extern "C" {
-        fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
         fn Cvar_RegisterVariable(var: *mut CvarC);
+    }
+    #[cfg(feature = "msg_io")]
+    use crate::msg_io::{MSG_BeginReadingFrom, MSG_ReadLong, MSG_WriteLong};
+    #[cfg(not(feature = "msg_io"))]
+    extern "C" {
+        fn MSG_BeginReadingFrom(buf: *mut SizeBufC);
+        fn MSG_ReadLong() -> c_int;
+        fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
+    }
+    #[cfg(feature = "net_udp_hw")]
+    use crate::net_udp_hw::{HWNET_AdrToString, HWNET_CompareAdr, HWNET_SendPacket};
+    #[cfg(not(feature = "net_udp_hw"))]
+    extern "C" {
+        fn HWNET_AdrToString(a: *const NetAdrC) -> *const c_char;
+        fn HWNET_CompareAdr(a: *const NetAdrC, b: *const NetAdrC) -> c_int;
+        fn HWNET_SendPacket(length: c_int, data: *mut c_void, to: *const NetAdrC);
+    }
+    #[cfg(feature = "sizebuf")]
+    use crate::sizebuf::{SZ_Init, SZ_Write};
+    #[cfg(not(feature = "sizebuf"))]
+    extern "C" {
         fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
         fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, length: c_int);
-        fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
-        fn MSG_ReadLong() -> c_int;
-        fn MSG_BeginReadingFrom(buf: *mut SizeBufC);
+    }
 
-        /// The exported transport entry points.  This module names the
-        /// `HWNET_*` spelling rather than the target's: net.h already maps the
-        /// client's calls onto it, hwsv's plain `NET_*` calls are forwarded to
-        /// it by net_udp_hw_target.c, and h2ded -- which links this archive
-        /// without building a HexenWorld transport -- gets the definition from
-        /// the archive's own transport module.
-        fn HWNET_SendPacket(length: c_int, data: *mut c_void, to: *const NetAdrC);
-        fn HWNET_CompareAdr(a: *const NetAdrC, b: *const NetAdrC) -> c_int;
-        fn HWNET_AdrToString(a: *const NetAdrC) -> *const c_char;
+    extern "C" {
+        fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 
         /// The per-target facts, from engine/rust/net_chan_target.c.
         fn NetChan_TargetNotDemoPlayback() -> c_int;
@@ -100,6 +110,9 @@ mod imp {
         static mut realtime: f64;
     }
 
+    #[cfg(feature = "net_udp_hw")]
+    pub use crate::net_udp_hw::NetAdrC;
+    #[cfg(not(feature = "net_udp_hw"))]
     /// `netadr_t` from hexenworld/shared/net.h.
     #[repr(C)]
     #[derive(Clone, Copy)]

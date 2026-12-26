@@ -247,7 +247,8 @@ def add(src, path, text):
 MUTANTS = [
     ("bare fopen in host_save.h", lambda s: sub(s, "engine/hexen2/host_save.h", "Sys_fopen (", "fopen (")),
     ("bare fopen in image.c", lambda s: sub(s, "engine/h2shared/image.c", "Sys_fopen(", "fopen(")),
-    ("bare fopen in hwsv's sys_unix.c", lambda s: sub(s, "engine/hexenworld/server/sys_unix.c", "Sys_fopen (", "fopen (")),
+    ("Unix file copies bypass Sys_fopen",
+     lambda s: sub(s, "engine/rust/src/sys_unix.rs", "    fn Sys_fopen(", "    fn fopen(")),
     # hwsv's operator log files, sv_ccmds.c's until #1171
     ("sv_ccmds_hw.rs opens its logs with the ANSI fopen",
      lambda s: sub(s, "engine/rust/src/sv_ccmds_hw.rs", "    fn Sys_fopen(", "    fn fopen(")),

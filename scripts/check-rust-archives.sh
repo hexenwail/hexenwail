@@ -26,11 +26,11 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_parse_h2,cl_entities,cl_demo,cl_content,render_frame,render_vis,render_state,platform_input,platform_window,snd_mix,snd_playback,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_parse_h2,cl_entities,cl_demo,cl_content,render_frame,render_vis,render_state,platform_input,platform_web,platform_window,platform_loader,platform_vulkan,snd_mix,snd_playback,platform_audio,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=1; info=0; hw=1 ;;
-        h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
+        h2ded) variant=h2ded; features=$common,sys_unix_server,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=0; info=0; hw=0 ;;
-        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw,sv_ucmd_hw,sv_ccmds_hw,sv_redirect_hw;
+        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sys_unix_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw,sv_ucmd_hw,sv_ccmds_hw,sv_redirect_hw;
             wad=0; info=1; hw=1 ;;
     esac
     archive="$build/rust/$variant/libengine_rs.a"
@@ -85,9 +85,17 @@ for target in hexenwail h2ded hwsv; do
             for sym in VM_PrintRecord VM_BroadcastPrint VM_WriteText VM_WriteLightStyle VM_WriteAmbient; do
                 check_count "$file" "$sym" 1
             done
-            for sym in WINS_Init WINS_Read winsock_initialized HW_WinBasedir HW_WinStartup; do
+            for sym in WINS_Init WINS_Read winsock_initialized WinMain Sys_GetUTF8Argv WebCanvas_Present; do
                 check_count "$file" "$sym" 0
             done
+            for sym in main HW_UnixFatal Sys_Quit Sys_ConsoleInput Sys_PrintTerm Sys_mkdir Sys_rmdir \
+                       Sys_rename Sys_unlink Sys_FileType Sys_filesize Sys_CopyFile Sys_FindFirstFile \
+                       Sys_FindNextFile Sys_FindClose Sys_ListDirectories Sys_DoubleTime; do
+                check_count "$file" "$sym" 1
+            done
+            check_count "$file" Sys_DateTimeString 1
+            check_count "$file" LauncherEnv_Restore "$wad"
+            check_count "$file" LauncherEnv_Reapply "$wad"
             for sym in H2_ParseNext HWCL_FrameMsec HWCL_PredMoveByte HWCL_PredAngle16 \
                        HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
                        HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
@@ -100,6 +108,9 @@ for target in hexenwail h2ded hwsv; do
                        R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \
                        RenderVis_WalkSoft RenderVis_CullBox h2_rs_bind_pipeline h2_rs_brush h2_rs_sprite_alpha \
                        hw_snd_mix_next hw_snd_mix_water hw_snd_mix_scale hw_snd_driver hw_snd_schedule hw_snd_raw hw_bgm_next \
+                       Sys_FlushTerm S_SDL_Init S_ALSA_Init hw_gl_open hw_gl_probe hw_gl_bootstrap hw_gl_core \
+                       hw_gl_active_texture hw_gl_shaders hw_gl_framebuffers hw_gl_cache hw_gl_threads \
+                       RG_VulkanMax2D RG_VulkanLargePointsAll \
                        IN_InputEvent IN_ActivateMouse IN_GPRumble hw_window_prepare hw_window_restart hw_window_resize \
                        HW_ModelLoad HW_ModelReload HW_MD5Bounds HW_LoadSprite; do
                 check_count "$file" "$sym" "$wad"
@@ -121,10 +132,8 @@ for target in hexenwail h2ded hwsv; do
             fi
             check_count "$file" "$sym" "$h2"
         done
-        # hwsv supplies the plain names through its C transport shim.
-        if [ "$file" = "$archive" ]; then lifecycle=$h2; else lifecycle=1; fi
-        check_count "$file" NET_Init "$lifecycle"
-        check_count "$file" NET_Shutdown "$lifecycle"
+        check_count "$file" NET_Init "$h2"
+        check_count "$file" NET_Shutdown "$h2"
         for sym in SetNetTime NET_InitSocketPool NET_NewQSocket NET_FreeQSocket \
                    NET_QSocketGetTime NET_QSocketGetAddressString NET_Poll SchedulePollProcedure \
                    NET_CheckNewConnections NET_Close NET_GetMessage NET_SendMessage \

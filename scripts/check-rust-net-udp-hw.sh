@@ -15,9 +15,8 @@
 #
 #   * the **names** are per target.  hexenworld/shared/net.h renames every
 #     symbol here under H2W_INTEGRATED, so the client's C calls HWNET_Init and
-#     reads hw_net_message while hwsv's calls NET_Init and reads net_message.
-#     The gate checks each binary for the spelling its own C uses, and that the
-#     plain names in hwsv come from engine/rust/net_udp_hw_target.c.
+#     reads hw_net_message while hwsv uses the same transport with net_message.
+#     The C redirect in hwsv also needs the plain NET_SendPacket name.
 #   * there is exactly one definition of each exported global per target,
 #     including the client's, where Hexen II's net_main.c already owns a
 #     `net_message`.
@@ -45,9 +44,6 @@ mkdir -p "$work"
 hw_functions=(HWNET_Init HWNET_Shutdown HWNET_GetPacket HWNET_SendPacket
 	HWNET_CheckReadTimeout HWNET_CompareAdr HWNET_CompareBaseAdr
 	HWNET_AdrToString HWNET_BaseAdrToString HWNET_StringToAdr)
-plain_functions=(NET_Init NET_Shutdown NET_GetPacket NET_SendPacket
-	NET_CheckReadTimeout NET_CompareAdr NET_CompareBaseAdr
-	NET_AdrToString NET_BaseAdrToString NET_StringToAdr)
 hw_globals=(hw_net_local_adr hw_net_loopback_adr hw_net_from hw_net_message)
 plain_globals=(net_local_adr net_loopback_adr net_from net_message)
 accessors=(NetUDP_TargetMessageBuf NetUDP_TargetFrom NetUDP_TargetLocalAdr
@@ -199,11 +195,11 @@ for sym in "${hw_functions[@]}" "${hw_globals[@]}" "${accessors[@]}"; do
 done
 echo "  hexenwail: ${#hw_functions[@]} HWNET_* functions, ${#hw_globals[@]} hw_net_* globals and ${#accessors[@]} shim accessors exactly once"
 
-# hwsv: the plain names, the wrappers the shim adds, and the shim's storage.
-for sym in "${plain_functions[@]}" "${plain_globals[@]}" "${hw_functions[@]}" "${accessors[@]}"; do
+# hwsv: the C redirect sender, shared transport functions and shim storage.
+for sym in NET_SendPacket "${plain_globals[@]}" "${hw_functions[@]}" "${accessors[@]}"; do
 	check_once "$engine_build/bin/hwsv" "$sym" hwsv
 done
-echo "  hwsv: ${#plain_functions[@]} NET_* functions, ${#plain_globals[@]} globals and the HWNET_* entry points exactly once"
+echo "  hwsv: NET_SendPacket, ${#plain_globals[@]} globals and the HWNET_* entry points exactly once"
 
 # h2ded builds no transport, but links the archive: the symbols may exist and
 # must never be duplicated.

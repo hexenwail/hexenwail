@@ -132,6 +132,7 @@ struct TargetFacts {
     normal: c_uint,
 }
 
+#[cfg(not(feature = "world_move"))]
 /// `trace_t`, hexenworld/server/world.h; only `ent` is read.
 #[repr(C)]
 struct Trace {
@@ -146,32 +147,59 @@ struct Trace {
     ent: *mut u8,
 }
 
+#[cfg(all(feature = "mathlib", not(target_family = "wasm")))]
+use crate::vec3_origin;
+#[cfg(not(all(feature = "mathlib", not(target_family = "wasm"))))]
 extern "C" {
-    static SvSendHw_TargetFacts: TargetFacts;
-    static vec3_origin: Vec3;
-    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
-    fn sqrt(x: f64) -> f64;
-    fn PR_GetString(num: c_int) -> *const c_char;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_ModelIndex(name: *const c_char) -> c_int;
-    #[cfg(feature = "vm_callbacks")]
-    fn SV_TryModelIndex(name: *const c_char, out: *mut c_int) -> c_int;
-    fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
+    static mut vec3_origin: Vec3;
+}
+#[cfg(all(feature = "net_chan", any(unix, windows)))]
+use crate::net_chan::imp::{
+    HWNetchan_Transmit as Netchan_Transmit,
+    HWNetchan_CanPacket as Netchan_CanPacket,
+    HWNetchan_CanReliable as Netchan_CanReliable,
+};
+#[cfg(not(all(feature = "net_chan", any(unix, windows))))]
+extern "C" {
+    fn Netchan_Transmit(chan: *mut u8, length: c_int, data: *mut u8) -> c_int;
+    fn Netchan_CanPacket(chan: *const u8) -> c_int;
+    fn Netchan_CanReliable(chan: *const u8) -> c_int;
+}
+#[cfg(feature = "sv_ents_hw")]
+use crate::sv_ents_hw::{SV_WriteEntitiesToClient, SV_WriteInventory};
+#[cfg(not(feature = "sv_ents_hw"))]
+extern "C" {
+    fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut SizeBufC);
+    fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: *mut SizeBufC);
+}
+#[cfg(feature = "sv_main_hw")]
+use crate::sv_main_hw::SV_FullClientUpdate;
+#[cfg(not(feature = "sv_main_hw"))]
+extern "C" {
+    fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC);
+}
+#[cfg(feature = "world_move")]
+use crate::world_move::SV_Move;
+#[cfg(not(feature = "world_move"))]
+extern "C" {
     fn SV_Move(
         start: *const f32, mins: *const f32, maxs: *const f32, end: *const f32, kind: c_int, passedict: *mut u8,
     ) -> Trace;
-    fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC);
-    fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: *mut SizeBufC);
-    fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut SizeBufC);
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_DropClient(drop: *mut u8);
-    #[cfg(feature = "vm_callbacks")]
-    fn SV_TryDropClient(drop: *mut u8) -> c_int;
+}
+
+crate::vm_import!(feature = "sv_main_hw", sv_main_hw::drop_client,
+    SV_DropClient, SV_TryDropClient, (drop: *mut u8));
+crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::model_index,
+    SV_ModelIndex, SV_TryModelIndex, (name: *const c_char) -> c_int);
+
+extern "C" {
+    static SvSendHw_TargetFacts: TargetFacts;
+    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
+    fn sqrt(x: f64) -> f64;
+    fn PR_GetString(num: c_int) -> *const c_char;
+    fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-    fn Netchan_CanPacket(chan: *const u8) -> c_int;
-    fn Netchan_CanReliable(chan: *const u8) -> c_int;
-    fn Netchan_Transmit(chan: *mut u8, length: c_int, data: *mut u8) -> c_int;
 }
 
 const MAX_CLIENTS: usize = 32;
@@ -309,13 +337,7 @@ unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
 
     // Every other stat is a constant zero in HexenWorld.
     let name = PR_GetString(*at::<c_int>(ent, f.weaponmodel));
-    let weapon = &mut stats[f.stat_weapon as usize];
-    #[cfg(not(feature = "vm_callbacks"))]
-    {
-        *weapon = SV_ModelIndex(name);
-    }
-    #[cfg(feature = "vm_callbacks")]
-    crate::vm_callback::status(SV_TryModelIndex(name, weapon))?;
+    stats[f.stat_weapon as usize] = model_index(name)?;
 
     let msg = message(cl);
     let current = at::<c_int>(cl, f.stats);
@@ -358,7 +380,7 @@ unsafe fn send_client_datagram(cl: *mut u8) -> VmResult<()> {
     }
     SZ_Clear(datagram);
 
-    let chan = at::<u8>(cl, f.netchan);
+    let chan = at(cl, f.netchan);
     if Netchan_CanReliable(chan) != 0 {
         update_client_stats(cl)?;
     }
@@ -417,9 +439,9 @@ unsafe fn update_piv() {
                 let mut org2 = to;
                 org2[2] += 24.0;
 
-                let origin = (&raw const vec3_origin).cast::<f32>();
-                let trace = SV_Move(org1.as_ptr(), origin, origin, org2.as_ptr(), 0, edict_of(*hc));
-                if trace.ent == edict_of(other) {
+                let origin = (&raw mut vec3_origin).cast::<f32>();
+                let trace = SV_Move(org1.as_mut_ptr(), origin, origin, org2.as_mut_ptr(), 0, edict_of(*hc));
+                if trace.ent == edict_of(other).cast() {
                     if valid_to_show_name(edict_of(other)) {
                         *at::<c_uint>(*hc, f.piv) |= 1 << j;
                     }
@@ -533,7 +555,7 @@ unsafe fn cleanup_ents() {
 
 crate::vm_export!(SV_SendClientMessages, SV_TrySendClientMessages, send_client_messages());
 
-unsafe fn send_client_messages() -> VmResult<()> {
+pub(crate) unsafe fn send_client_messages() -> VmResult<()> {
     let f = facts();
     update_to_reliable_messages();
 
@@ -548,7 +570,7 @@ unsafe fn send_client_messages() -> VmResult<()> {
             let name = at::<c_char>(c, f.name);
             SV_BroadcastPrintf(f.high, c"%s overflowed\n".as_ptr(), name);
             CON_Printf(f.normal, c"WARNING: reliable overflow for %s\n".as_ptr(), name);
-            crate::vm_call!(SV_DropClient, SV_TryDropClient, c)?;
+            drop_client(c)?;
             *at::<c_int>(c, f.send_message) = 1;
             // Do not choke the disconnect.
             *at::<f64>(c, f.cleartime) = 0.0;
@@ -578,7 +600,7 @@ unsafe fn send_client_messages() -> VmResult<()> {
 
 crate::vm_export!(SV_SendMessagesToAll, SV_TrySendMessagesToAll, send_messages_to_all());
 
-unsafe fn send_messages_to_all() -> VmResult<()> {
+pub(crate) unsafe fn send_messages_to_all() -> VmResult<()> {
     let f = facts();
     for i in 0..MAX_CLIENTS {
         let c = client(i);

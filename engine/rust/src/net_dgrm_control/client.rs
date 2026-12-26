@@ -18,14 +18,20 @@ impl PollProcedure {
     }
 }
 
+#[cfg(feature = "net_main_h2")]
+use crate::net_main_h2::{SchedulePollProcedure, SetNetTime};
+#[cfg(not(feature = "net_main_h2"))]
+extern "C" {
+    fn SchedulePollProcedure(proc: *mut PollProcedure, delay: f64);
+    fn SetNetTime() -> f64;
+}
+
 extern "C" {
     static mut hostCacheCount: c_int;
     static mut hostcache: [HostCache; HOST_CACHE_SIZE];
     static mut net_connect_no_response: c_int;
     static mut m_return_onerror: c_int;
     static mut m_return_reason: [c_char; 32];
-    fn SchedulePollProcedure(proc: *mut PollProcedure, delay: f64);
-    fn SetNetTime() -> f64;
     fn SCR_UpdateScreen();
     fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
     fn SCR_SetLoadingRetry(fmt: *const c_char, ...);

@@ -68,6 +68,8 @@ endif
 # Targets
 all : $(PAKX) $(PAKLIST)
 
+include $(COMMONDIR)/rust.mk
+
 # Rules for turning source files into .o files
 %.o: %.c
 	$(CC) -c $(CFLAGS) $(INCLUDES) -o $@ $<
@@ -78,21 +80,18 @@ all : $(PAKX) $(PAKLIST)
 
 # Objects
 OBJ_COMMON= qsnprint.o \
-	strlcat.o \
-	strlcpy.o \
 	cmdlib.o \
 	util_io.o \
-	crc.o \
 	q_endian.o \
 	byteordr.o \
 	pakfile.o
 OBJ_PAKX= pakx.o
 OBJ_PAKL= paklist.o
 
-$(PAKX): $(OBJ_COMMON) $(OBJ_PAKX)
+$(PAKX): $(OBJ_COMMON) $(OBJ_PAKX) $(RUST_TOOLS)
 	$(LINKER) $(OBJ_COMMON) $(OBJ_PAKX) $(LDFLAGS) $(LDLIBS) -o $@
 
-$(PAKLIST): $(OBJ_COMMON) $(OBJ_PAKL)
+$(PAKLIST): $(OBJ_COMMON) $(OBJ_PAKL) $(RUST_TOOLS)
 	$(LINKER) $(OBJ_COMMON) $(OBJ_PAKL) $(LDFLAGS) $(LDLIBS) -o $@
 
 clean:

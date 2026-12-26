@@ -61,11 +61,8 @@ use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 
 /// `MAX_OSPATH` from common/q_stdinc.h, which is the C library's PATH_MAX:
 /// 4096 on glibc and emscripten's musl, 260 on mingw-w64, 1024 on Apple
-/// and the BSDs.  sys.h's `fsfind_t` holds a name this long, so FindC here
-/// and quakefs.rs's FSFindC (whose MAX_OSPATH is this) must agree with it
-/// byte for byte (#1205); scripts/check-rust-abi.sh compares them.  It lives
-/// here rather than in quakefs.rs because tools/test_quake_store.py compiles
-/// this file on its own.
+/// and the BSDs. The standalone store fixture also needs this size for
+/// sys.h's `fsfind_t` when compiled without the filesystem module.
 #[cfg(windows)]
 pub const PATH_MAX: usize = 260;
 #[cfg(any(target_vendor = "apple", target_os = "freebsd", target_os = "netbsd",
@@ -149,9 +146,17 @@ const MAX_STORE_FILE: c_long = 16 << 20;
 const SEEK_SET: c_int = 0;
 const SEEK_END: c_int = 2;
 
-// quakefs.rs declares fopen and the Sys_Find* calls again, over its own
-// types (FSFindC is FindC below under another name).
-#[allow(clashing_extern_declarations)]
+
+#[cfg(feature = "sys_win")]
+use crate::sys_win::{Sys_FileType, Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
+#[cfg(not(feature = "sys_win"))]
+extern "C" {
+    fn Sys_FileType(path: *const c_char) -> c_int;
+    fn Sys_FindClose(ctx: *mut FindC);
+    fn Sys_FindFirstFile(ctx: *mut FindC, path: *const c_char, pattern: *const c_char) -> *const c_char;
+    fn Sys_FindNextFile(ctx: *mut FindC) -> *const c_char;
+}
+
 extern "C" {
     // On Windows, sys_fopen.c's Sys_fopen: the paths are UTF-8 (#647).
     #[cfg_attr(windows, link_name = "Sys_fopen")]
@@ -163,15 +168,13 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(ptr: *mut c_void);
 
-    fn Sys_FileType(path: *const c_char) -> c_int;
-    fn Sys_FindFirstFile(ctx: *mut FindC, path: *const c_char, pattern: *const c_char) -> *const c_char;
-    fn Sys_FindNextFile(ctx: *mut FindC) -> *const c_char;
-    fn Sys_FindClose(ctx: *mut FindC);
-
     /// engine/rust/quakefs_store.c: a folder the OS knows a store by.
     fn QuakeFS_StoreRoot(which: c_int, out: *mut c_char, outsize: usize) -> c_int;
 }
 
+#[cfg(feature = "quakefs")]
+use crate::quakefs::FSFindC as FindC;
+#[cfg(not(feature = "quakefs"))]
 /// sys.h's `fsfind_t`: `name` is MAX_OSPATH, which is PATH_MAX above.
 #[repr(C)]
 struct FindC {
@@ -912,7 +915,7 @@ unsafe fn egs_find_quake(programdata: &[u8], out: &mut Path) -> bool {
         return false;
     }
     let mut find = FindC { priv_: core::ptr::null_mut(), name: [0; PATH_MAX] };
-    let mut name = Sys_FindFirstFile(&mut find, dir.as_ptr(), c"*.item".as_ptr());
+    let mut name = Sys_FindFirstFile((&raw mut find).cast(), dir.as_ptr(), c"*.item".as_ptr());
     let mut found = false;
     while !name.is_null() && !found {
         if join(&mut path, &[path_bytes(&dir), b"/", cstr_bytes(name)]) {
@@ -925,10 +928,10 @@ unsafe fn egs_find_quake(programdata: &[u8], out: &mut Path) -> bool {
             }
         }
         if !found {
-            name = Sys_FindNextFile(&mut find);
+            name = Sys_FindNextFile((&raw mut find).cast());
         }
     }
-    Sys_FindClose(&mut find);
+    Sys_FindClose((&raw mut find).cast());
     found
 }
 

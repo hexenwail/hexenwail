@@ -52,7 +52,9 @@
 // property of the bytes that were read, not of the field that held them, which
 // is why every read goes through it explicitly.
 
-use core::ffi::{c_char, c_int, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_void};
+#[cfg(not(feature = "quakefs"))]
+use core::ffi::c_uint;
 
 /// `TYP_QPIC` from engine/h2shared/wad.h.  The one lump type W_LoadWadFile
 /// byte-swaps in place; every other type is left as it was mapped.
@@ -273,11 +275,14 @@ pub static mut wad_lumps: *mut LumpInfoC = core::ptr::null_mut();
 #[no_mangle]
 pub static mut wad_base: *mut u8 = core::ptr::null_mut();
 
+#[cfg(feature = "quakefs")]
+use crate::quakefs::FS_LoadMallocFile;
 extern "C" {
     /// engine/h2shared/quakefs.h.  Returns the wad in malloc'd memory, or NULL.
     /// The C heap rather than the secondary zone, as wad.c: a mod's bigger
     /// gfx.wad must not be able to outgrow a fixed 256 KB zone and abort the
     /// engine (GitHub #126).
+    #[cfg(not(feature = "quakefs"))]
     fn FS_LoadMallocFile(path: *const c_char, path_id: *mut c_uint) -> *mut u8;
 
     /// libc: the release for FS_LoadMallocFile's buffer.

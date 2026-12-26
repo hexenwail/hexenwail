@@ -80,7 +80,8 @@ cd engine && mkdir build && cd build
 cmake .. && make -j$(nproc)
 ```
 
-Requires OpenGL 4.3 (2012+), SDL3, libvorbis, libogg, libopus, opusfile, libxmp.
+Requires Rust 1.82+ with Cargo (also for the map tools), OpenGL 4.3 (2012+),
+SDL3, libvorbis, libogg, libopus, opusfile, libxmp.
 ALSA and FluidSynth are optional; without FluidSynth (or without a soundfont)
 there is no MIDI music on Linux.
 

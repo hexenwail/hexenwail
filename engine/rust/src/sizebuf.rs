@@ -25,9 +25,17 @@ use core::ffi::{c_uint, c_void};
 const PRINT_TERMONLY: c_uint = 1;
 
 #[cfg(feature = "sizebuf")]
+#[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
+use crate::zone::Hunk_AllocName;
+#[cfg(feature = "sizebuf")]
+#[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
+extern "C" {
+    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
+}
+
+#[cfg(feature = "sizebuf")]
 extern "C" {
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
     fn memset(dst: *mut c_void, value: c_int, n: usize) -> *mut c_void;

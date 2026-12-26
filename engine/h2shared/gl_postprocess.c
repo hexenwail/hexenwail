@@ -15,6 +15,7 @@
 
 #include "quakedef.h"
 #include "sdl_inc.h"
+#include "platform_loader.h"
 #include "gl_postprocess.h"
 #include "gl_matrix.h"
 #include "gl_shader.h"
@@ -3375,33 +3376,11 @@ void GL_PostProcess_Init (void)
 	if (!R_GPU())
 #endif
 	{
-		/* On desktop GL, dynamically load function pointers */
-		glGenFramebuffers_fp = (glGenFramebuffers_f) SDL_GL_GetProcAddress("glGenFramebuffers");
-		glDeleteFramebuffers_fp = (glDeleteFramebuffers_f) SDL_GL_GetProcAddress("glDeleteFramebuffers");
-		glBindFramebuffer_fp = (glBindFramebuffer_f) SDL_GL_GetProcAddress("glBindFramebuffer");
-		glFramebufferTexture2D_fp = (glFramebufferTexture2D_f) SDL_GL_GetProcAddress("glFramebufferTexture2D");
-		glFramebufferRenderbuffer_fp = (glFramebufferRenderbuffer_f) SDL_GL_GetProcAddress("glFramebufferRenderbuffer");
-		glCheckFramebufferStatus_fp = (glCheckFramebufferStatus_f) SDL_GL_GetProcAddress("glCheckFramebufferStatus");
-		glGenRenderbuffers_fp = (glGenRenderbuffers_f) SDL_GL_GetProcAddress("glGenRenderbuffers");
-		glDeleteRenderbuffers_fp = (glDeleteRenderbuffers_f) SDL_GL_GetProcAddress("glDeleteRenderbuffers");
-		glBindRenderbuffer_fp = (glBindRenderbuffer_f) SDL_GL_GetProcAddress("glBindRenderbuffer");
-		glRenderbufferStorage_fp = (glRenderbufferStorage_f) SDL_GL_GetProcAddress("glRenderbufferStorage");
-		glRenderbufferStorageMultisample_fp = (glRenderbufferStorageMultisample_f) SDL_GL_GetProcAddress("glRenderbufferStorageMultisample");
-		glTexImage2DMultisample_fp = (glTexImage2DMultisample_f) SDL_GL_GetProcAddress("glTexImage2DMultisample");
-		glBlitFramebuffer_fp = (glBlitFramebuffer_f) SDL_GL_GetProcAddress("glBlitFramebuffer");
-
-		if (!glGenFramebuffers_fp || !glDeleteFramebuffers_fp ||
-		    !glBindFramebuffer_fp || !glFramebufferTexture2D_fp ||
-		    !glFramebufferRenderbuffer_fp || !glCheckFramebufferStatus_fp ||
-		    !glGenRenderbuffers_fp || !glDeleteRenderbuffers_fp ||
-		    !glBindRenderbuffer_fp || !glRenderbufferStorage_fp)
+		if (!hw_gl_framebuffers ())
 		{
 			Con_SafePrintf("PostProcess: FBO functions not available\n");
 			return;
 		}
-
-		/* GL functions loaded at runtime */
-		glTexImage3D_fp = (glTexImage3D_f) SDL_GL_GetProcAddress("glTexImage3D");
 	}
 #endif /* !USE_GLES */
 

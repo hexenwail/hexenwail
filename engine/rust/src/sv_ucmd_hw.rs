@@ -11,10 +11,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // hwsv only.  sv_user.c keeps sv_player, its four cvars, the roll cvar
-// pointers and the pmove area walk; the movement replay a clc_move runs is
-// sv_user_hw.rs (SV_ReplayCommands), called through extern "C" like every
-// other engine function here, so this feature drags no other module in and
-// the harness records each call.  Layouts, globals and constants come from
+// pointers and the pmove area walk. A clc_move runs sv_user_hw.rs's replay
+// directly when it is linked. Layouts, globals and constants come from
 // engine/rust/sv_ucmd_hw_target.c.  The C is frozen in
 // engine/rust/sv_ucmd_hw/tests/original.c; the differential harness beside
 // it holds this module to it byte for byte.
@@ -76,7 +74,7 @@
 //     aborts instead.  So does `INT_MIN / -1' in the percentage, which traps
 //     (SIGFPE) in the C.
 
-use core::ffi::{c_char, c_double, c_float, c_int, c_long, c_uint, c_void, CStr};
+use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void, CStr};
 use core::ptr;
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
@@ -248,6 +246,73 @@ const OSPATH_BUF: usize = 4096;
 const PRINT_NORMAL: c_uint = 0;
 const PRINT_TERMONLY: c_uint = 1;
 
+#[cfg(feature = "cmd")]
+use crate::cmd::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
+#[cfg(not(feature = "cmd"))]
+extern "C" {
+    fn Cmd_Argc() -> c_int;
+    fn Cmd_Args() -> *const c_char;
+    fn Cmd_Argv(arg: c_int) -> *const c_char;
+    fn Cmd_TokenizeString(text: *const c_char);
+}
+#[cfg(feature = "cvar")]
+use crate::cvar::Cvar_RegisterVariable;
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_RegisterVariable(variable: *mut c_void);
+}
+#[cfg(feature = "info_str")]
+use crate::info_str::{Info_Print, Info_SetValueForKey, Info_ValueForKey};
+#[cfg(not(feature = "info_str"))]
+extern "C" {
+    fn Info_Print(s: *const c_char);
+    fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
+    fn Info_ValueForKey(s: *const c_char, key: *const c_char) -> *const c_char;
+}
+#[cfg(feature = "quakefs")]
+use crate::quakefs::FS_OpenFile;
+#[cfg(not(feature = "quakefs"))]
+extern "C" {
+    fn FS_OpenFile(filename: *const c_char, file: *mut *mut c_void, path_id: *mut c_uint) -> core::ffi::c_long;
+}
+#[cfg(feature = "strlcat")]
+use crate::strlcat::q_strlcat;
+#[cfg(not(feature = "strlcat"))]
+extern "C" {
+    fn q_strlcat(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+#[cfg(feature = "strlcpy")]
+use crate::strlcpy::q_strlcpy;
+#[cfg(not(feature = "strlcpy"))]
+extern "C" {
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+#[cfg(feature = "sv_main_hw")]
+use crate::sv_main_hw::{SV_CalcPing, SV_ExtractFromUserinfo, SV_FullClientUpdate};
+#[cfg(not(feature = "sv_main_hw"))]
+extern "C" {
+    fn SV_CalcPing(cl: *mut u8) -> c_int;
+    fn SV_ExtractFromUserinfo(cl: *mut u8);
+    fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC);
+}
+#[cfg(feature = "sv_redirect_hw")]
+use crate::sv_redirect_hw::SV_BeginRedirect;
+#[cfg(not(feature = "sv_redirect_hw"))]
+extern "C" {
+    fn SV_BeginRedirect(rd: c_int);
+}
+#[cfg(feature = "sv_spawn_hw")]
+use crate::sv_spawn_hw::SV_GetLevelname;
+#[cfg(not(feature = "sv_spawn_hw"))]
+extern "C" {
+    fn SV_GetLevelname() -> *const c_char;
+}
+
+crate::vm_import!(feature = "sv_main_hw", sv_main_hw::drop_client,
+    SV_DropClient, SV_TryDropClient, (drop: *mut u8));
+crate::vm_import!(feature = "sv_user_hw", sv_user_hw::replay_commands,
+    SV_ReplayCommands, SV_TryReplayCommands, (cl: *mut u8, oldest: *const UsercmdC, oldcmd: *const UsercmdC, newcmd: *const UsercmdC));
+
 extern "C" {
     static SvUcmdHw_TargetFacts: TargetFacts;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
@@ -255,41 +320,18 @@ extern "C" {
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn va(format: *const c_char, ...) -> *mut c_char;
     fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-    fn q_strlcat(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-    fn Info_ValueForKey(s: *const c_char, key: *const c_char) -> *const c_char;
-    fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
-    fn Info_Print(s: *const c_char);
-    fn Cmd_TokenizeString(text: *const c_char);
-    fn Cmd_Argc() -> c_int;
-    fn Cmd_Argv(arg: c_int) -> *const c_char;
-    fn Cmd_Args() -> *const c_char;
-    fn Cvar_RegisterVariable(variable: *mut c_void);
     fn NUM_FOR_EDICT(e: *mut u8) -> c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
-    fn SV_GetLevelname() -> *const c_char;
     fn PR_SetEngineString(s: *const c_char) -> c_int;
     fn PR_GetString(num: c_int) -> *const c_char;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut c_float;
-    fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC);
-    fn SV_CalcPing(cl: *mut u8) -> c_int;
-    fn SV_ExtractFromUserinfo(cl: *mut u8);
-    fn SV_BeginRedirect(rd: c_int);
     fn SV_EndRedirect();
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_DropClient(drop: *mut u8);
-    #[cfg(feature = "vm_callbacks")]
-    fn SV_TryDropClient(drop: *mut u8) -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_ReplayCommands(cl: *mut u8, oldest: *const UsercmdC, oldcmd: *const UsercmdC, newcmd: *const UsercmdC);
-    #[cfg(feature = "vm_callbacks")]
-    fn SV_TryReplayCommands(cl: *mut u8, oldest: *const UsercmdC, oldcmd: *const UsercmdC, newcmd: *const UsercmdC) -> c_int;
+    #[cfg(not(feature = "world_link"))]
     fn SV_LinkEdict(ent: *mut u8, touch_triggers: c_int);
     #[cfg(not(feature = "vm_callbacks"))]
     fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int);
     #[cfg(feature = "vm_callbacks")]
     fn SV_TrySendEffect(sb: *mut SizeBufC, idx: c_int) -> c_int;
-    fn FS_OpenFile(filename: *const c_char, file: *mut *mut c_void, path_id: *mut c_uint) -> c_long;
     fn fread(ptr: *mut c_void, size: usize, nmemb: usize, stream: *mut c_void) -> usize;
     fn fclose(stream: *mut c_void) -> c_int;
     fn atoi(s: *const c_char) -> c_int;
@@ -961,7 +1003,7 @@ unsafe fn drop_f() -> VmResult<()> {
     if int_of(host(), f.spectator) == 0 {
         SV_BroadcastPrintf(f.print_high, c"%s dropped\n".as_ptr(), at::<c_char>(host(), f.name));
     }
-    crate::vm_call!(SV_DropClient, SV_TryDropClient, host())?;
+    drop_client(host())?;
     Ok(())
 }
 
@@ -1096,7 +1138,7 @@ unsafe fn execute_user_command(s: *const c_char) -> VmResult<()> {
 // The current net_message is parsed for the given client.
 crate::vm_export!(SV_ExecuteClientMessage, SV_TryExecuteClientMessage, execute_client_message(cl: *mut u8));
 
-unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
+pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
     let f = facts();
     let this = c"SV_ExecuteClientMessage".as_ptr();
 
@@ -1128,7 +1170,7 @@ unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
     loop {
         if ptr::addr_of!(msg_badread).read() != 0 {
             CON_Printf(PRINT_NORMAL, c"%s: badread\n".as_ptr(), this);
-            crate::vm_call!(SV_DropClient, SV_TryDropClient, cl)?;
+            drop_client(cl)?;
             return Ok(());
         }
 
@@ -1150,7 +1192,7 @@ unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
             if int_of(cl, f.state) != f.spawned {
                 continue;
             }
-            crate::vm_call!(SV_ReplayCommands, SV_TryReplayCommands, cl, oldest.as_ptr(), oldcmd.as_ptr(), newcmd.as_ptr())?;
+            replay_commands(cl, oldest.as_ptr(), oldcmd.as_ptr(), newcmd.as_ptr())?;
         } else if c == f.clc_stringcmd {
             let s = MSG_ReadString();
             execute_user_command(s)?;
@@ -1161,6 +1203,9 @@ unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                 for (i, v) in o.iter().enumerate() {
                     *at::<c_float>(player(), f.v_origin).add(i) = *v;
                 }
+                #[cfg(feature = "world_link")]
+                crate::world_link::link_edict(player(), 0)?;
+                #[cfg(not(feature = "world_link"))]
                 SV_LinkEdict(player(), 0);
             }
         } else if c == f.clc_inv_select {
@@ -1177,7 +1222,7 @@ unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
             }
         } else {
             CON_Printf(PRINT_NORMAL, c"%s: unknown command char\n".as_ptr(), this);
-            crate::vm_call!(SV_DropClient, SV_TryDropClient, cl)?;
+            drop_client(cl)?;
             return Ok(());
         }
     }
@@ -1187,10 +1232,10 @@ unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
 #[no_mangle]
 pub unsafe extern "C" fn SV_UserInit() {
     let f = facts();
-    Cvar_RegisterVariable(f.rollspeed);
-    Cvar_RegisterVariable(f.rollangle);
-    Cvar_RegisterVariable(f.spectalk);
-    Cvar_RegisterVariable(f.allowtaunts);
+    Cvar_RegisterVariable(f.rollspeed.cast());
+    Cvar_RegisterVariable(f.rollangle.cast());
+    Cvar_RegisterVariable(f.spectalk.cast());
+    Cvar_RegisterVariable(f.allowtaunts.cast());
 }
 
 /// The layout check the harness makes against sv_ucmd_hw_target.c.

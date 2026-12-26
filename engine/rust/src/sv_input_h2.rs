@@ -51,6 +51,28 @@ struct Facts {
     crouched: c_int,
 }
 
+#[cfg(feature = "cvar")]
+use crate::cvar::Cvar_RegisterVariable;
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_RegisterVariable(variable: *mut CvarC);
+}
+#[cfg(feature = "net_dispatch_h2")]
+use crate::net_dispatch_h2::NET_GetMessage;
+#[cfg(not(feature = "net_dispatch_h2"))]
+extern "C" {
+    fn NET_GetMessage(socket: *mut u8) -> c_int;
+}
+#[cfg(feature = "sv_user_h2")]
+use crate::sv_user_h2::SV_ClientThink;
+#[cfg(not(feature = "sv_user_h2"))]
+extern "C" {
+    fn SV_ClientThink();
+}
+
+crate::vm_import!(feature = "cmd", cmd::execute_string,
+    Cmd_ExecuteString, Cmd_TryExecuteString, (text: *const c_char, src: c_int));
+
 extern "C" {
     static SvInputH2_TargetFacts: Facts;
     static mut host_client: *mut u8;
@@ -58,20 +80,13 @@ extern "C" {
     static mut sv_protocol: c_int;
     static mut sv_protocol_userset: c_int;
     static mut net_message: SizeBufC;
-    fn NET_GetMessage(socket: *mut u8) -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn Cmd_ExecuteString(text: *const c_char, src: c_int);
-    #[cfg(feature = "vm_callbacks")]
-    fn Cmd_TryExecuteString(text: *const c_char, src: c_int) -> c_int;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn SV_ClientPrintf(flags: c_uint, fmt: *const c_char, ...);
     #[cfg(not(feature = "vm_callbacks"))]
     fn SV_DropClient(crash: c_int);
     #[cfg(feature = "vm_callbacks")]
     fn SV_TryDropClient(crash: c_int) -> c_int;
-    fn SV_ClientThink();
     fn COM_CheckParm(parm: *const c_char) -> c_int;
-    fn Cvar_RegisterVariable(variable: *mut CvarC);
     #[cfg(not(feature = "h2ded_target"))]
     static mut isDedicated: c_int;
     #[cfg(not(feature = "h2ded_target"))]
@@ -196,7 +211,7 @@ unsafe fn check_move_stream(f: &Facts, js: bool) -> bool {
 
 unsafe fn read_client_message(f: &Facts) -> VmResult<bool> {
     loop {
-        match NET_GetMessage(*host_client.add(f.connection).cast::<*mut u8>()) {
+        match NET_GetMessage((*host_client.add(f.connection).cast::<*mut u8>()).cast()) {
             -1 => {
                 CON_Printf(PRINT_TERMONLY, c"SV_ReadClientMessage: NET_GetMessage failed\n".as_ptr());
                 return Ok(false);
@@ -223,7 +238,7 @@ unsafe fn read_client_message(f: &Facts) -> VmResult<bool> {
                 CLC_STRINGCMD => {
                     let text = MSG_ReadString();
                     if allowed(CStr::from_ptr(text).to_bytes()) {
-                        crate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, text, SRC_CLIENT)?;
+                        execute_string(text, SRC_CLIENT)?;
                     } else {
                         CON_Printf(PRINT_DEVEL, c"%s tried to %s\n".as_ptr(), host_client.add(f.name).cast::<c_char>(), text);
                     }

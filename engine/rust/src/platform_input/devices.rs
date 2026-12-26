@@ -12,6 +12,33 @@ cvars!(in_gamepad, joy_device, joy_led, joy_rumble, joy_always_active, joystick,
 
 const GAMEPAD: u32 = 0x2000;
 pub(super) const GYRO: i32 = 2;
+
+#[cfg(feature = "cmd")]
+use crate::cmd::{Cmd_Argc, Cmd_Argv};
+#[cfg(not(feature = "cmd"))]
+extern "C" {
+    fn Cmd_Argc() -> i32;
+    fn Cmd_Argv(i: i32) -> Text;
+}
+#[cfg(feature = "cvar")]
+use crate::cvar::Cvar_SetQuick;
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_SetQuick(var: *mut CvarC, value: Text);
+}
+#[cfg(feature = "cvar")]
+pub(super) use crate::cvar::Cvar_SetValueQuick;
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    pub(super) fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);
+}
+#[cfg(feature = "strlcpy")]
+use crate::strlcpy::q_strlcpy;
+#[cfg(not(feature = "strlcpy"))]
+extern "C" {
+    fn q_strlcpy(dst: *mut c_char, src: Text, len: usize) -> usize;
+}
+
 extern "C" {
     fn SDL_InitSubSystem(flags: u32) -> bool;
     fn SDL_QuitSubSystem(flags: u32);
@@ -44,15 +71,10 @@ extern "C" {
     fn IN_AttachVirtual(kind: i32) -> u32;
     fn IN_ReadLED(s: Text, rgb: *mut i32) -> i32;
     fn Key_IsDown(key: i32) -> i32;
-    fn Cmd_Argc() -> i32;
-    fn Cmd_Argv(i: i32) -> Text;
     fn atoi(s: Text) -> i32;
     fn CFG_OpenConfig(name: Text) -> i32;
     fn CFG_CloseConfig();
     fn CFG_ReadCvars(vars: *const Text, count: i32);
-    fn q_strlcpy(dst: *mut c_char, src: Text, len: usize) -> usize;
-    fn Cvar_SetQuick(var: *mut CvarC, value: Text);
-    pub(super) fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);
     static mut joy_altmodifier_pressed: i32;
 }
 

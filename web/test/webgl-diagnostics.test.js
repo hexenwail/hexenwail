@@ -110,16 +110,13 @@ test('the launcher gates on the renderer its artifact was built with', async () 
 });
 
 test('the presenter self-test mirrors the engine palette blit', async () => {
-  const [diagnostics, presenter, blitFrag] = await Promise.all([
+  const [diagnostics, blitFrag] = await Promise.all([
     readFile(new URL('../lib/webgl-diagnostics.js', import.meta.url), 'utf8'),
-    readFile(new URL('../../engine/h2shared/web_canvas_gl2.c', import.meta.url), 'utf8'),
     readFile(new URL('../../engine/shaders/glonly/webcanvas_blit_frag.glsl', import.meta.url), 'utf8'),
   ]);
 
-  // The C presenter is the thing being gated, so the probe has to sample the
-  // same way it does: an R8UI source expanded through a 256x1 RGBA8 LUT.  Its
-  // shaders are engine/shaders/glonly files since #450; the C compiles them
-  // through the WEBCANVAS_BLIT_* macros shaders_gen.h makes of them.
+  // Compare against the shader itself. The platform-web differential
+  // harness checks the presenter's texture formats and upload calls.
   for (const shared of [
     /usampler2D u_indexed/,
     /texelFetch\(u_palette, ivec2\(int\(idx\), 0\), 0\)\.rgb/,
@@ -127,9 +124,8 @@ test('the presenter self-test mirrors the engine palette blit', async () => {
     assert.match(diagnostics, shared);
     assert.match(blitFrag, shared);
   }
-  assert.match(presenter, /blit_fragment_source = WEBCANVAS_BLIT_FRAG;/);
-  assert.match(presenter, /GL_R8UI/);
   assert.match(diagnostics, /gl\.R8UI/);
+  assert.match(diagnostics, /gl\.RGBA8/);
 
   // Structural for the software build: no context, or a blit program that
   // will not build, means nothing reaches the canvas.

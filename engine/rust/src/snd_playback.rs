@@ -5,8 +5,8 @@
 // Copyright (C) 2010-2011 O. Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// C owns the device, cvars and fixed channel/ring storage (snd_playback.h).
-// Entries borrow them only for the duration of the call. In particular, loading
+// The platform backends own the device; C owns the cvars and fixed channel
+// storage (snd_playback.h). Entries borrow them only during the call. Loading
 // an effect, querying a BSP leaf and painting run outside Rust: a cache miss or
 // Host_Error must never unwind through a playback frame.
 
@@ -41,7 +41,7 @@ pub struct Driver {
     submit: Option<unsafe extern "C" fn()>,
     block: Option<unsafe extern "C" fn()>,
     unblock: Option<unsafe extern "C" fn()>,
-    name: *const c_char,
+    pub(crate) name: *const c_char,
     id: i32,
     preferred: i32,
     next: *mut Driver,

@@ -79,6 +79,8 @@ endif
 # Targets
 all : $(VIS)
 
+include $(COMMONDIR)/rust.mk
+
 # Rules for turning source files into .o files
 %.o: %.c
 	$(CC) -c $(CFLAGS) $(INCLUDES) -o $@ $<
@@ -89,8 +91,6 @@ all : $(VIS)
 
 # Objects
 OBJ_COMMON= qsnprint.o \
-	strlcat.o \
-	strlcpy.o \
 	cmdlib.o \
 	q_endian.o \
 	byteordr.o \
@@ -104,7 +104,7 @@ OBJ_VIS= threads.o \
 	soundpvs.o \
 	vis.o
 
-$(VIS) : $(OBJ_COMMON) $(OBJ_VIS)
+$(VIS) : $(OBJ_COMMON) $(OBJ_VIS) $(RUST_TOOLS)
 	$(LINKER) $(OBJ_COMMON) $(OBJ_VIS) $(LDFLAGS) $(LDLIBS) -o $@
 
 clean:

@@ -3,13 +3,17 @@
 // and hexenworld/server/sys_win.c.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
+// Copyright (C) 2026  uHexen2 contributors
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // Win32 has a fixed-width ABI even on 64-bit Windows. The native harness
 // implements the same calls, including the UTF-16 and 32-bit clock contracts.
 // Only the main thread runs startup, console and frame services. File calls
 // also run on the save worker: no shared conversion buffers or find records.
+// Host parameters, argv and the hunk are process-lifetime storage; C borrows
+// them. No Rust reference spans a host call. The CRT owns exit and atexit.
 
+use crate::sys_start::{self, Action};
 use crate::zone::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 use core::mem::{self, MaybeUninit};
@@ -28,8 +32,8 @@ const ERROR_NO_UNICODE_TRANSLATION: u32 = 1113;
 const ERROR_ALREADY_EXISTS: u32 = 183;
 const DIRECTORY: u32 = 0x10;
 const MOVEFILE_REPLACE_EXISTING: u32 = 1;
-const CLIENT: c_int = 0;
-const HWSV: c_int = 2;
+const HWSV: bool = cfg!(feature = "hwsv_target");
+const CLIENT: bool = !HWSV && !cfg!(feature = "h2ded_target");
 
 // WIN32_FIND_DATAW, INPUT_RECORD (only the KEY_EVENT view is used) and
 // SYSTEMTIME. sys_win_target.h checks the SDK layouts on the target.
@@ -67,7 +71,19 @@ struct SystemTime {
     millis: u16,
 }
 
+#[cfg(feature = "sv_main_hw")]
+use crate::sv_main_hw::SV_Init;
+#[cfg(feature = "quakefs")]
+use crate::quakefs::{FS_GetGamedir, FS_GetUserdir};
+#[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
+use crate::net_udp_hw::HWNET_CheckReadTimeout as NET_CheckReadTimeout;
+#[cfg(feature = "platform_web")]
+use crate::platform_web::Sys_DoubleTime;
+
 extern "system" {
+    fn GetCommandLineW() -> *const u16;
+    fn CommandLineToArgvW(line: *const u16, count: *mut c_int) -> *mut *const u16;
+    fn LocalFree(block: Handle) -> Handle;
     fn GetLastError() -> u32;
     fn MultiByteToWideChar(cp: u32, flags: u32, src: Str, n: i32, dst: *mut u16, cap: i32) -> i32;
     fn WideCharToMultiByte(cp: u32, flags: u32, src: *const u16, n: i32, dst: Buf, cap: i32,
@@ -85,6 +101,7 @@ extern "system" {
     fn GetCurrentDirectoryA(cap: u32, dst: Buf) -> u32;
     fn GetModuleFileNameW(module: Handle, dst: *mut u16, cap: u32) -> u32;
     fn GetModuleFileNameA(module: Handle, dst: Buf, cap: u32) -> u32;
+    #[cfg(not(any(feature = "h2ded_target", feature = "hwsv_target")))]
     fn LoadLibraryA(name: Str) -> Handle;
     fn GetProcAddress(module: Handle, name: Str) -> Option<unsafe extern "system" fn()>;
     fn AllocConsole() -> i32;
@@ -102,12 +119,34 @@ extern "system" {
 extern "C" {
     fn malloc(size: usize) -> Handle;
     fn free(p: Handle);
-    fn atoi(s: Str) -> c_int;
-    fn Sys_GetUTF8Argv(argv: *mut Buf, max: c_int) -> c_int;
     fn Sys_NativePath(path: Str, dst: Buf, cap: usize) -> Str;
+    #[cfg(not(feature = "platform_web"))]
     fn Sys_DoubleTime() -> f64;
     fn COM_CheckParm(arg: Str) -> c_int;
     fn HW_WinPattern(dst: *mut u16, path: *const u16, pattern: Str) -> c_int;
+    static mut host_parms: *mut QuakeParmsC;
+    static mut isDedicated: c_int;
+    static mut devlog: c_int;
+    static mut sys_ticrate: crate::cvar::CvarC;
+    fn HW_WinPrintVersion();
+    fn HW_WinHelp() -> *const Str;
+    fn Sys_PrintTerm(text: Str);
+    fn LOG_Init(p: *mut QuakeParmsC);
+    fn CON_Printf(flags: u32, fmt: Str, ...);
+    fn COM_ValidateByteorder();
+    fn Sys_Error(fmt: Str, ...) -> !;
+    fn Sys_CheckSDL();
+    fn Host_Init();
+    fn Host_Frame(dt: f32);
+    #[cfg(not(feature = "sv_main_hw"))]
+    fn SV_Init();
+    fn SV_Frame(dt: f32);
+    #[cfg(not(feature = "quakefs"))]
+    fn FS_GetGamedir() -> Str;
+    #[cfg(not(feature = "quakefs"))]
+    fn FS_GetUserdir() -> Str;
+    #[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
+    fn NET_CheckReadTimeout(sec: c_long, usec: c_long) -> c_int;
 }
 
 // A path from the ANSI environment or basedir fallback may not be UTF-8.
@@ -120,6 +159,70 @@ unsafe fn widen(path: Str, out: *mut u16) -> bool {
 
 unsafe fn utf8(path: *const u16, out: Buf, cap: usize) -> i32 {
     WideCharToMultiByte(CP_UTF8, 0, path, -1, out, cap as i32, null(), null_mut())
+}
+
+// sys_cmdline.h: preserve the shell's quoting rules and convert through
+// each NUL. Flags 0 replaces unpaired surrogates rather than rejecting argv.
+#[no_mangle]
+pub unsafe extern "C" fn Sys_ArgvUTF8Size(count: c_int, wide: *const *const u16, max: c_int) -> usize {
+    let mut total = 0usize;
+    for i in 0..count.min(max) {
+        let n = utf8(*wide.add(i as usize), null_mut(), 0);
+        if n <= 0 {
+            return 0;
+        }
+        let Some(next) = total.checked_add(n as usize) else { return 0 };
+        total = next;
+    }
+    total
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Sys_ArgvToUTF8(
+    count: c_int, wide: *const *const u16, max: c_int, argv: *mut Buf, buf: Buf, size: usize,
+) -> c_int {
+    let count = count.min(max).max(0);
+    let mut used = 0;
+    for i in 0..count as usize {
+        let room = (size - used).min(c_int::MAX as usize);
+        if room == 0 {
+            return -1;
+        }
+        let dst = buf.add(used);
+        let n = utf8(*wide.add(i), dst, room);
+        if n <= 0 {
+            return -1;
+        }
+        *argv.add(i) = dst;
+        used += n as usize;
+    }
+    *argv.add(count as usize) = null_mut();
+    count
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Sys_GetUTF8Argv(argv: *mut Buf, max: c_int) -> c_int {
+    let mut count = 0;
+    let wide = CommandLineToArgvW(GetCommandLineW(), &mut count);
+    if wide.is_null() {
+        return 0;
+    }
+    let size = Sys_ArgvUTF8Size(count, wide, max);
+    let mut argc = 0;
+    if size != 0 {
+        let buf: Buf = malloc(size).cast();
+        if !buf.is_null() {
+            argc = Sys_ArgvToUTF8(count, wide, max, argv, buf, size);
+            if argc <= 0 {
+                // No dangling pointers when WinMain reuses these same slots.
+                ptr::write_bytes(argv, 0, count.min(max) as usize + 1);
+                free(buf.cast());
+                argc = 0;
+            }
+        }
+    }
+    LocalFree(wide.cast());
+    argc
 }
 
 type Wide = MaybeUninit<[u16; MAX_PATH]>;
@@ -307,7 +410,7 @@ pub unsafe extern "C" fn Sys_ListDirectories(path: Str, dirs: *mut [c_char; 64],
             }
             // Hexen II counts an unconvertible entry without writing its
             // slot; HexenWorld skips it and reuses the slot.
-            if n > 0 || TARGET != HWSV {
+            if n > 0 || !HWSV {
                 count += 1;
             }
         }
@@ -319,7 +422,6 @@ pub unsafe extern "C" fn Sys_ListDirectories(path: Str, dirs: *mut [c_char; 64],
     count
 }
 
-static mut TARGET: c_int = CLIENT;
 static mut INPUT: Handle = null_mut();
 static mut OUTPUT: Handle = null_mut();
 static mut LINE: [c_char; 257] = [0; 257];
@@ -363,7 +465,7 @@ unsafe fn console(enter: bool) -> Result<Str, &'static CStr> {
                 write(b"\r\n");
                 if LENGTH != 0 {
                     // Keep pasted commands separate in hwsv's frame queue.
-                    if TARGET == HWSV {
+                    if HWSV {
                         LINE[LENGTH] = b'\n' as c_char;
                         LENGTH += 1;
                     }
@@ -411,7 +513,7 @@ pub unsafe extern "C" fn HW_WinFatal(text: Str, dedicated: c_int, dialog: Option
     write(b"\nFATAL ERROR: ");
     write(CStr::from_ptr(text).to_bytes());
     write(b"\n");
-    if TARGET == CLIENT {
+    if CLIENT {
         write(b"\nPress Enter to exit\n");
         let begin = Sys_DoubleTime();
         loop {
@@ -427,15 +529,15 @@ pub unsafe extern "C" fn HW_WinFatal(text: Str, dedicated: c_int, dialog: Option
 
 #[no_mangle]
 pub unsafe extern "C" fn HW_WinQuit(dedicated: c_int) {
-    if TARGET == CLIENT && dedicated != 0 {
+    if CLIENT && dedicated != 0 {
         FreeConsole();
     }
 }
 
 static mut START: u32 = 0;
 
-#[no_mangle]
-pub unsafe extern "C" fn HW_WinTime() -> f64 {
+#[cfg_attr(any(feature = "h2ded_target", feature = "hwsv_target"), export_name = "Sys_DoubleTime")]
+pub unsafe extern "C" fn win_time() -> f64 {
     let now = timeGetTime();
     // Keep the original wrap boundary: max -> zero contributes zero ms.
     let elapsed = if now < START { u32::MAX - START + now } else { now - START };
@@ -444,8 +546,8 @@ pub unsafe extern "C" fn HW_WinTime() -> f64 {
 
 static mut DATE: [u8; 20] = [0; 20];
 
-#[no_mangle]
-pub unsafe extern "C" fn HW_WinDate(buf: Buf) -> Buf {
+#[cfg_attr(any(feature = "h2ded_target", feature = "hwsv_target"), export_name = "Sys_DateTimeString")]
+pub unsafe extern "C" fn win_date(buf: Buf) -> Buf {
     let mut st = MaybeUninit::uninit();
     GetLocalTime(st.as_mut_ptr());
     let st = st.assume_init();
@@ -466,46 +568,9 @@ pub unsafe extern "C" fn HW_WinDate(buf: Buf) -> Buf {
     dst.cast()
 }
 
-// Both standalone servers run frames in C (their error paths can jump).
-// hwsv sends one immediate heartbeat, then waits up to 10ms for network
-// activity. h2ded polls at the current sys_ticrate and yields between ticks.
-static mut OLD_TIME: Option<f64> = None;
-static mut HEARTBEAT: bool = false;
-type Wait = unsafe extern "C" fn(c_long, c_long) -> c_int;
-
-#[no_mangle]
-pub unsafe extern "C" fn HW_WinNextFrame(ticrate: f32, wait: Option<Wait>) -> f32 {
-    const FRAME: f64 = 0.05;
-    if wait.is_some() && !HEARTBEAT {
-        HEARTBEAT = true;
-        return FRAME as f32;
-    }
-    let old = match OLD_TIME {
-        Some(time) => time,
-        None if wait.is_some() => HW_WinTime() - FRAME,
-        None => HW_WinTime(),
-    };
-    loop {
-        if let Some(readable) = wait {
-            if readable(0, 10000) == -1 {
-                continue;
-            }
-        }
-        let now = HW_WinTime();
-        let dt = now - old;
-        if wait.is_none() && dt < ticrate as f64 {
-            Sleep(1);
-            continue;
-        }
-        OLD_TIME = Some(now);
-        return dt as f32;
-    }
-}
-
 static mut CWD: [c_char; 1024] = [0; 1024];
 static mut PROGRAM: [c_char; MAX_PATH] = [0; MAX_PATH];
 static mut ARGV: [Buf; MAX_ARGS + 1] = [null_mut(); MAX_ARGS + 1];
-static mut EXCHNDL: Handle = null_mut();
 
 unsafe fn basedir(dst: Buf, cap: usize) -> bool {
     let size = GetCurrentDirectoryW(0, null_mut());
@@ -550,11 +615,11 @@ unsafe fn program(dst: Buf) {
 // Dr. MinGW defaults to writing beside the executable, which may be read
 // only. Use the writable work directory if the setter and an exact ANSI
 // spelling exist. Never redirect a truncated report path to a different file.
-unsafe fn crash_report(dir: Buf, exe: Buf) {
-    if EXCHNDL.is_null() || *dir == 0 {
+unsafe fn crash_report(module: Handle, dir: Buf, exe: Buf) {
+    if module.is_null() || *dir == 0 {
         return;
     }
-    let Some(func) = GetProcAddress(EXCHNDL, c"ExcHndlSetLogFileNameA".as_ptr()) else { return };
+    let Some(func) = GetProcAddress(module, c"ExcHndlSetLogFileNameA".as_ptr()) else { return };
     let dir = CStr::from_ptr(dir).to_bytes();
     let exe = CStr::from_ptr(exe).to_bytes();
     let mut base = exe.rsplit(|b| matches!(b, b'/' | b'\\')).next().unwrap_or_default();
@@ -580,10 +645,10 @@ unsafe fn crash_report(dir: Buf, exe: Buf) {
     }
 }
 
-unsafe fn client_args(p: &mut QuakeParmsC, mut line: Buf) {
+unsafe fn client_args(p: &mut QuakeParmsC, mut line: Buf, module: Handle) {
     let exe = (&raw mut PROGRAM).cast();
     program(exe);
-    crash_report((&raw mut CWD).cast(), exe);
+    crash_report(module, (&raw mut CWD).cast(), exe);
     p.argv = (&raw mut ARGV).cast();
     p.argc = Sys_GetUTF8Argv(p.argv, MAX_ARGS as c_int);
     *p.argv = exe; // keep the full module path, not the command's relative path
@@ -615,77 +680,121 @@ unsafe fn handles() {
     OUTPUT = GetStdHandle(-11i32 as u32);
 }
 
-// Startup is split at the host calls: the servers print their version before
-// resolving the directory, while the client must first attach its console.
-#[no_mangle]
-pub unsafe extern "C" fn HW_WinStartup(p: *mut QuakeParmsC, target: c_int, previous: Handle,
-                                        argc: c_int, argv: *mut Buf) -> c_int {
-    TARGET = target;
-    if target == CLIENT {
-        if !previous.is_null() {
-            return 1;
-        }
-        // Loading the optional DLL installs its exception filter immediately.
-        EXCHNDL = LoadLibraryA(c"exchndl.dll".as_ptr());
-        return 0;
-    }
-    let p = &mut *p;
-    let args = (&raw mut ARGV).cast();
-    let n = Sys_GetUTF8Argv(args, MAX_ARGS as c_int);
-    (p.argc, p.argv) = if n > 0 { (n, args) } else { (argc, argv) };
-    handles();
-    for i in 1..p.argc {
-        match CStr::from_ptr(*p.argv.add(i as usize)).to_bytes() {
-            b"-v" | b"-version" | b"--version" => return 1,
-            b"-h" | b"-help" | b"--help" | b"-?" => return 2,
-            _ => {}
-        }
-    }
-    0
+static mut PARMS: QuakeParmsC = QuakeParmsC {
+    basedir: null(), userdir: null(), argc: 0, argv: null_mut(),
+    membase: null_mut(), memsize: 0, errstate: 0,
+};
+
+#[cfg_attr(feature = "h2ded_target", export_name = "Sys_Sleep")]
+unsafe extern "C" fn win_sleep(millis: core::ffi::c_ulong) {
+    Sleep(millis as u32);
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn HW_WinBasedir(p: *mut QuakeParmsC, line: Buf, option: *mut c_int) -> Str {
+unsafe extern "C" fn ticrate() -> f32 {
+    sys_ticrate.value
+}
+
+// Console servers print before publishing host_parms. A client needs its
+// working directory, full module name and a valid console before printing.
+unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int {
+    const TERM: u32 = 1; // printsys.h: _PRINT_TERMONLY
+    let p = &raw mut PARMS;
+    if !CLIENT {
+        let args = (&raw mut ARGV).cast();
+        let n = Sys_GetUTF8Argv(args, MAX_ARGS as c_int);
+        ((*p).argc, (*p).argv) = if n > 0 { (n, args) } else { (argc, argv) };
+        handles();
+        HW_WinPrintVersion();
+        match sys_start::action((*p).argc, (*p).argv) {
+            Action::Run => {}
+            Action::Version => return 0,
+            Action::Help => {
+                if HWSV {
+                    Sys_PrintTerm(c"See the documentation for details\n".as_ptr());
+                } else {
+                    CON_Printf(TERM, c"Usage: %s [options]\n".as_ptr(), *(*p).argv);
+                    let mut item = HW_WinHelp();
+                    while !(*item).is_null() {
+                        Sys_PrintTerm(*item);
+                        Sys_PrintTerm(c"\n".as_ptr());
+                        item = item.add(1);
+                    }
+                    Sys_PrintTerm(c"\n".as_ptr());
+                }
+                return 0;
+            }
+        }
+    }
+
     let cwd = (&raw mut CWD).cast();
     (*p).basedir = cwd;
     (*p).userdir = cwd;
-    if !basedir(cwd, if TARGET == CLIENT { 1024 } else { MAX_PATH }) {
-        return c"Couldn't determine current directory".as_ptr();
+    host_parms = p;
+    if !basedir(cwd, if CLIENT { 1024 } else { MAX_PATH }) {
+        Sys_Error(c"Couldn't determine current directory".as_ptr());
     }
-    if TARGET == CLIENT {
-        client_args(&mut *p, line);
+    if CLIENT {
+        client_args(&mut *p, line, module);
         if COM_CheckParm(c"-dedicated".as_ptr()) != 0 {
             if AllocConsole() == 0 {
-                return c"Couldn't create dedicated server console".as_ptr();
+                Sys_Error(c"Couldn't create dedicated server console".as_ptr());
             }
             handles();
             if INPUT == INVALID || OUTPUT == INVALID || INPUT.is_null() || OUTPUT.is_null() {
-                return c"Couldn't retrieve server console handles".as_ptr();
+                Sys_Error(c"Couldn't retrieve server console handles".as_ptr());
             }
-            *option = 1;
+            isDedicated = 1;
         }
-    } else if TARGET == HWSV {
-        *option = COM_CheckParm(c"-devlog".as_ptr());
+        HW_WinPrintVersion();
     }
-    null()
+    if HWSV {
+        devlog = COM_CheckParm(c"-devlog".as_ptr());
+    } else {
+        LOG_Init(p);
+    }
+    if !CLIENT {
+        CON_Printf(TERM, c"basedir is: %s\n".as_ptr(), (*p).basedir);
+        CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), (*p).userdir);
+    }
+    COM_ValidateByteorder();
+    if CLIENT {
+        Sys_CheckSDL();
+    }
+    if let Err(message) = sys_start::allocate(p) {
+        Sys_Error(c"%s".as_ptr(), message.as_ptr());
+    }
+    if CLIENT {
+        return sys_start::client_loop();
+    }
+
+    timeBeginPeriod(1);
+    START = timeGetTime();
+    if HWSV {
+        SV_Init();
+        CON_Printf(TERM, c"gamedir is: %s\n".as_ptr(), FS_GetGamedir());
+        CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), FS_GetUserdir());
+        sys_start::hwsv_loop(win_time, NET_CheckReadTimeout, SV_Frame)
+    } else {
+        Host_Init();
+        sys_start::h2ded_loop(win_time, win_sleep, ticrate, Host_Frame)
+    }
 }
 
+#[cfg(not(any(feature = "h2ded_target", feature = "hwsv_target")))]
 #[no_mangle]
-pub unsafe extern "C" fn HW_WinAllocate(p: *mut QuakeParmsC) -> Str {
-    let i = COM_CheckParm(c"-heapsize".as_ptr());
-    let p = &mut *p;
-    p.memsize = if i != 0 && i < p.argc - 1 {
-        atoi(*p.argv.add(i as usize + 1)).wrapping_mul(1024)
-    } else {
-        512 * 1024 * 1024 // all targets must fit the same large BSP2 maps (#79)
-    };
-    p.membase = malloc(p.memsize as usize);
-    if p.membase.is_null() {
-        return c"Insufficient memory.".as_ptr();
+pub unsafe extern "system" fn WinMain(_: Handle, previous: Handle, line: Buf, _: c_int) -> c_int {
+    if !previous.is_null() {
+        return 0;
     }
-    if TARGET != CLIENT {
-        timeBeginPeriod(1);
-        START = timeGetTime();
-    }
-    null()
+    // DllMain installs Dr. MinGW's optional crash filter before any startup.
+    let module = LoadLibraryA(c"exchndl.dll".as_ptr());
+    start(0, null_mut(), line, module)
+}
+
+// Only the native differential harness supplies its own CRT main.
+#[cfg(any(feature = "h2ded_target", feature = "hwsv_target"))]
+#[cfg_attr(windows, export_name = "main")]
+#[cfg_attr(not(windows), export_name = "engine_main")]
+pub unsafe extern "C" fn server_main(argc: c_int, argv: *mut Buf) -> c_int {
+    start(argc, argv, null_mut(), null_mut())
 }

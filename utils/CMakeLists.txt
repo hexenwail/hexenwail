@@ -40,6 +40,9 @@ endif()
 #============================================================================
 # Shared library: utils/common + the handful of repo-root common sources
 #============================================================================
+include(${UHEXEN2_TOP}/engine/rust/Archive.cmake)
+engine_rs_archive(tools tools)
+
 # Every Makefile recompiles these same files into its own directory, so they are
 # a library in all but name.  Static, so each tool still links only the objects
 # it actually references -- e.g. nothing but light/vis/jsh2colour pulls in
@@ -55,10 +58,7 @@ set(UTILS_COMMON_SOURCES
     ${UTILS_TOP}/common/threads.c
     ${UTILS_TOP}/common/util_io.c
     ${UHEXEN2_SHARED}/qsnprint.c
-    ${UHEXEN2_SHARED}/strlcat.c
-    ${UHEXEN2_SHARED}/strlcpy.c
     ${UHEXEN2_SHARED}/q_endian.c
-    ${UHEXEN2_SHARED}/crc.c
 )
 
 if(UNIX)
@@ -72,6 +72,8 @@ endif()
 # which is exactly why every Makefile builds its own private copies.
 function(add_utils_common_lib name)
     add_library(${name} STATIC ${UTILS_COMMON_SOURCES})
+    add_dependencies(${name} engine_rs_tools)
+    target_link_libraries(${name} PUBLIC ${_rust_lib})
     target_compile_options(${name} PRIVATE ${UTIL_C_FLAGS})
     target_compile_definitions(${name} PUBLIC ${UTIL_C_DEFS} ${ARGN})
     target_include_directories(${name} PUBLIC ${UTILS_TOP}/common ${UHEXEN2_SHARED})
@@ -125,7 +127,7 @@ endfunction()
 # hcc -- the HexenC compiler.  No -ffast-math: it constant-folds the float
 # literals that end up in progs.dat, and the Makefile withholds it too.
 add_util_tool(hcc hcc SOURCES
-    crchash.c expr.c hcc.c pr_comp.c pr_lex.c stmt.c)
+    expr.c hcc.c pr_comp.c pr_lex.c stmt.c)
 
 # dhcc -- Eric Hobbs' progs.dat decompiler.  Its hcc.c/pr_comp.c/pr_lex.c are
 # forks of hcc's, not the same files; likewise no -ffast-math.

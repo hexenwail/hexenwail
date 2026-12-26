@@ -16,7 +16,7 @@
 
 use core::ffi::c_int;
 
-const CRC_INIT_VALUE: u16 = 0xffff;
+pub(crate) const CRC_INIT_VALUE: u16 = 0xffff;
 const CRC_XOR_VALUE: u16 = 0x0000;
 
 /// Built at compile time from the polynomial rather than copied, so a typo in
@@ -57,7 +57,7 @@ const _: () = {
 /// C: `(crc << 8) ^ crctable[(crc >> 8) ^ data]`, truncated to unsigned short
 /// on assignment.  u16 << 8 discards the same high bits.
 #[inline(always)]
-fn step(crc: u16, data: u8) -> u16 {
+pub(crate) fn step(crc: u16, data: u8) -> u16 {
     (crc << 8) ^ CRCTABLE[((crc >> 8) as u8 ^ data) as usize]
 }
 

@@ -18,7 +18,7 @@ use core::ptr;
 
 #[cfg(not(feature = "h2ded_target"))]
 #[path = "net_dgrm_control/client.rs"]
-mod client;
+pub(crate) mod client;
 
 const INVALID: Socket = !0;
 const NAME: *const c_char = c"HEXENII".as_ptr();
@@ -34,9 +34,58 @@ const REP_PLAYER_INFO: c_int = 0x84;
 const REP_RULE_INFO: c_int = 0x85;
 const CVAR_SERVERINFO: u32 = 4;
 
+#[cfg(feature = "cmd")]
+use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv, cmd_source};
+#[cfg(not(feature = "cmd"))]
+extern "C" {
+    fn Cmd_AddCommand(name: *const c_char, func: Option<unsafe extern "C" fn()>);
+    fn Cmd_Argc() -> c_int;
+    fn Cmd_Argv(index: c_int) -> *const c_char;
+    static cmd_source: c_int;
+}
+#[cfg(feature = "cvar")]
+use crate::cvar::Cvar_FindVarAfter;
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_FindVarAfter(name: *const c_char, flags: u32) -> *mut CvarC;
+}
+#[cfg(feature = "msg_io")]
+use crate::msg_io::{
+    MSG_BeginReading, MSG_ReadByte, MSG_ReadLong, MSG_ReadString, MSG_WriteByte, MSG_WriteLong,
+    MSG_WriteString,
+};
+#[cfg(not(feature = "msg_io"))]
+extern "C" {
+    fn MSG_BeginReading();
+    fn MSG_ReadByte() -> c_int;
+    fn MSG_ReadLong() -> c_int;
+    fn MSG_ReadString() -> *const c_char;
+    fn MSG_WriteByte(buf: *mut SizeBufC, value: c_int);
+    fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
+    fn MSG_WriteString(buf: *mut SizeBufC, value: *const c_char);
+}
+#[cfg(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm")))]
+use crate::net_bsd_h2::{net_landrivers, net_numlandrivers};
+#[cfg(not(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm"))))]
 extern "C" {
     static mut net_landrivers: NetLandriver;
     static net_numlandrivers: c_int;
+}
+#[cfg(feature = "net_dispatch_h2")]
+use crate::net_dispatch_h2::NET_Close;
+#[cfg(not(feature = "net_dispatch_h2"))]
+extern "C" {
+    fn NET_Close(sock: *mut QSocket);
+}
+#[cfg(feature = "net_main_h2")]
+use crate::net_main_h2::{NET_FreeQSocket, NET_NewQSocket};
+#[cfg(not(feature = "net_main_h2"))]
+extern "C" {
+    fn NET_FreeQSocket(sock: *mut QSocket);
+    fn NET_NewQSocket() -> *mut QSocket;
+}
+
+extern "C" {
     static net_driverlevel: c_int;
     static net_activeconnections: c_int;
     static mut net_activeSockets: *mut QSocket;
@@ -46,23 +95,8 @@ extern "C" {
     static unreliableMessagesSent: c_int;
     static unreliableMessagesReceived: c_int;
     static safemode: c_int;
-    static cmd_source: c_int;
     static hostname: CvarC;
-    fn NET_NewQSocket() -> *mut QSocket;
-    fn NET_FreeQSocket(sock: *mut QSocket);
-    fn NET_Close(sock: *mut QSocket);
-    fn MSG_BeginReading();
-    fn MSG_ReadByte() -> c_int;
-    fn MSG_ReadLong() -> c_int;
-    fn MSG_ReadString() -> *const c_char;
-    fn MSG_WriteByte(buf: *mut SizeBufC, value: c_int);
-    fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
-    fn MSG_WriteString(buf: *mut SizeBufC, value: *const c_char);
-    fn Cmd_AddCommand(name: *const c_char, func: Option<unsafe extern "C" fn()>);
-    fn Cmd_Argc() -> c_int;
-    fn Cmd_Argv(index: c_int) -> *const c_char;
     fn COM_CheckParm(name: *const c_char) -> c_int;
-    fn Cvar_FindVarAfter(name: *const c_char, flags: u32) -> *mut CvarC;
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
@@ -86,7 +120,7 @@ impl Addr {
 
 #[inline]
 unsafe fn driver(index: c_int) -> *mut NetLandriver {
-    (&raw mut net_landrivers).add(index as usize)
+    (&raw mut net_landrivers).cast::<NetLandriver>().add(index as usize)
 }
 
 unsafe fn eq(a: *const c_char, b: *const c_char) -> bool {

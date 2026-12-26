@@ -16,11 +16,8 @@
 // spawn is sv_main_spawn.rs.  Layouts, constants and globals come through
 // engine/rust/sv_spawn_hw_target.c.
 //
-// Every other engine function is called as the C called it, through
-// extern "C", including those that are Rust themselves (SZ_Init,
-// q_strlcpy, Cvar_Set, SV_ClearWorld, SV_Physics, Info_SetValueForKey ...),
-// so the feature drags no other module in and the harness can record each
-// call.  SV_Error is C-variadic and stays C.
+// The standalone harness records calls to subsystems it does not link.
+// SV_Error is C-variadic and stays C.
 //
 // C SEMANTICS KEPT
 //
@@ -239,6 +236,63 @@ struct TargetFacts {
     frame_time: c_double,
 }
 
+#[cfg(feature = "cvar")]
+use crate::cvar::{Cvar_Set, Cvar_SetValue};
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_Set(name: *const c_char, value: *const c_char);
+    fn Cvar_SetValue(name: *const c_char, value: c_float);
+}
+#[cfg(feature = "info_str")]
+use crate::info_str::Info_SetValueForKey;
+#[cfg(not(feature = "info_str"))]
+extern "C" {
+    fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
+}
+#[cfg(feature = "sv_user_hw")]
+use crate::pmove::SV_SetMoveVars;
+#[cfg(not(feature = "sv_user_hw"))]
+extern "C" {
+    fn SV_SetMoveVars();
+}
+use crate::sizebuf::SZ_Init;
+#[cfg(feature = "strlcpy")]
+use crate::strlcpy::q_strlcpy;
+#[cfg(not(feature = "strlcpy"))]
+extern "C" {
+    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+#[cfg(feature = "sv_ents_hw")]
+use crate::sv_ents_hw::SV_ResolveAlphaField;
+#[cfg(not(feature = "sv_ents_hw"))]
+extern "C" {
+    fn SV_ResolveAlphaField();
+}
+#[cfg(feature = "sv_send_hw")]
+use crate::sv_send_hw::SV_FindModelNumbers;
+#[cfg(not(feature = "sv_send_hw"))]
+extern "C" {
+    fn SV_FindModelNumbers();
+}
+#[cfg(feature = "world_link")]
+use crate::world_link::SV_ClearWorld;
+#[cfg(not(feature = "world_link"))]
+extern "C" {
+    fn SV_ClearWorld();
+}
+#[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
+use crate::zone::{Hunk_AllocName, Hunk_FreeToLowMark};
+#[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
+extern "C" {
+    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
+    fn Hunk_FreeToLowMark(mark: c_int);
+}
+
+crate::vm_import!(all(feature = "sv_phys_move", feature = "world_trace_hw"), sv_phys_move::physics_frame_hw,
+    SV_Physics, Phys_TryPhysicsHw, ());
+crate::vm_import!(all(feature = "sv_phys_move", feature = "world_trace_hw"), sv_phys_move::prog_start_frame,
+    SV_ProgStartFrame, Phys_TryProgStartFrame, ());
+
 extern "C" {
     static SvSpawnHw_TargetFacts: TargetFacts;
     #[cfg(not(feature = "vm_callbacks"))]
@@ -255,35 +309,16 @@ extern "C" {
     fn Host_GetString(idx: c_int) -> *const c_char;
     fn PR_SetEngineString(s: *const c_char) -> c_int;
     fn PR_LoadProgs();
-    fn SV_ResolveAlphaField();
     fn Host_LoadHWStrings() -> c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
-    fn Hunk_FreeToLowMark(mark: c_int);
     fn Mod_ClearAll();
     fn Mod_ForName(name: *const c_char, crash: c_int) -> *mut u8;
     fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
-    fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
     fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
-    fn SV_ClearWorld();
-    fn Cvar_Set(name: *const c_char, value: *const c_char);
-    fn Cvar_SetValue(name: *const c_char, value: c_float);
-    #[cfg(feature = "vm_callbacks")]
-    fn Phys_TryProgStartFrame() -> c_int;
     #[cfg(feature = "vm_callbacks")]
     fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
-    #[cfg(feature = "vm_callbacks")]
-    fn Phys_TryPhysicsHw() -> c_int;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_ProgStartFrame();
     #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
-    fn SV_FindModelNumbers();
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_Physics();
-    fn SV_SetMoveVars();
-    fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn memset(s: *mut c_void, c: c_int, n: usize) -> *mut c_void;
 }
@@ -311,7 +346,7 @@ macro_rules! spawn_error {
 }
 
 crate::vm_export!(SV_ModelIndex, SV_TryModelIndex, model_index(name: *const c_char) -> c_int);
-unsafe fn model_index(name: *const c_char) -> VmResult<c_int> {
+pub(crate) unsafe fn model_index(name: *const c_char) -> VmResult<c_int> {
     if let Some(index) = model_index::lookup(name, facts().model_precache) {
         return Ok(index);
     }
@@ -519,7 +554,7 @@ unsafe fn set_global(global: *const *mut c_float, value: *const c_float) {
 crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const c_char, startspot: *const c_char));
 /// Change the server to a new map, taking all connected clients along with
 /// it.  Only SV_Map_f calls it.
-unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
+pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
     let f = facts();
     let this = c"SV_SpawnServer".as_ptr();
     CON_Printf(f.developer as c_uint, c"%s: %s\n".as_ptr(), this, server);
@@ -640,7 +675,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     **f.g_serverflags = *f.serverflags as c_float;
 
     // run the frame start qc function to let progs check cvars
-    crate::vm_call!(SV_ProgStartFrame, Phys_TryProgStartFrame)?;
+    prog_start_frame()?;
 
     // load and spawn all other entities
     crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *at::<*const c_char>(*f.world, f.model_entities))?;
@@ -656,9 +691,9 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     // a fraction, or the two SV_Physics calls return at once (romeric5).
     *f.frametime = f.frame_time;
     *f.realtime += f.frame_time;
-    crate::vm_call!(SV_Physics, Phys_TryPhysicsHw)?;
+    physics_frame_hw()?;
     *f.realtime += f.frame_time;
-    crate::vm_call!(SV_Physics, Phys_TryPhysicsHw)?;
+    physics_frame_hw()?;
 
     // save movement vars
     SV_SetMoveVars();

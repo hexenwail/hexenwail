@@ -23,8 +23,8 @@
 // returns, including a failed send inside a parse.  The dedicated server's
 // clc_get_effect handler (sv_ucmd_hw.rs) calls that same SV_SendEffect
 // adapter; an error terminates hwsv rather than jumping back into the host.
-// The adapter likewise owns savegame SV_Error. SV_Multicast, NUM_FOR_EDICT
-// and EDICT_NUM still use the engine's extern "C" calls.
+// The adapter likewise owns savegame SV_Error. NUM_FOR_EDICT and EDICT_NUM
+// still use the engine's extern "C" calls.
 //
 // C SEMANTICS KEPT
 //
@@ -228,10 +228,16 @@ struct TargetFacts {
 /// `FILE`, only ever passed back to libc.
 type File = c_void;
 
+#[cfg(feature = "sv_multicast_hw")]
+use crate::sv_multicast_hw::SV_Multicast;
+#[cfg(not(feature = "sv_multicast_hw"))]
+extern "C" {
+    fn SV_Multicast(origin: *const f32, to: c_int);
+}
+
 extern "C" {
     static SvEffectHw_TargetFacts: TargetFacts;
     static mut clients_multicast: c_uint;
-    fn SV_Multicast(origin: *const f32, to: c_int);
     fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn fprintf(stream: *mut File, fmt: *const c_char, ...) -> c_int;

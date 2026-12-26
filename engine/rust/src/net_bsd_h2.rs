@@ -70,21 +70,41 @@ pub use imp::*;
 mod imp {
 use super::*;
 use crate::net_udp_h2 as udp;
+
+#[cfg(feature = "net_dgrm_control")]
+use crate::net_dgrm_h2::control::{
+    Datagram_CheckNewConnections, Datagram_Close, Datagram_Init, Datagram_Listen,
+    Datagram_Shutdown,
+};
+#[cfg(not(feature = "net_dgrm_control"))]
 extern "C" {
+    fn Datagram_CheckNewConnections() -> *mut QSocket;
+    fn Datagram_Close(sock: *mut QSocket);
     fn Datagram_Init() -> c_int;
     fn Datagram_Listen(state: c_int);
-    #[cfg(not(feature = "h2ded_target"))]
-    fn Datagram_SearchForHosts(xmit: c_int);
-    #[cfg(not(feature = "h2ded_target"))]
+    fn Datagram_Shutdown();
+}
+#[cfg(not(feature = "h2ded_target"))]
+#[cfg(feature = "net_dgrm_control")]
+use crate::net_dgrm_h2::control::client::{Datagram_Connect, Datagram_SearchForHosts};
+#[cfg(not(feature = "h2ded_target"))]
+#[cfg(not(feature = "net_dgrm_control"))]
+extern "C" {
     fn Datagram_Connect(host: *const c_char) -> *mut QSocket;
-    fn Datagram_CheckNewConnections() -> *mut QSocket;
+    fn Datagram_SearchForHosts(xmit: c_int);
+}
+#[cfg(feature = "net_dgrm_h2")]
+use crate::net_dgrm_h2::{
+    Datagram_CanSendMessage, Datagram_CanSendUnreliableMessage, Datagram_GetMessage,
+    Datagram_SendMessage, Datagram_SendUnreliableMessage,
+};
+#[cfg(not(feature = "net_dgrm_h2"))]
+extern "C" {
+    fn Datagram_CanSendMessage(sock: *mut QSocket) -> c_int;
+    fn Datagram_CanSendUnreliableMessage(sock: *mut QSocket) -> c_int;
     fn Datagram_GetMessage(sock: *mut QSocket) -> c_int;
     fn Datagram_SendMessage(sock: *mut QSocket, data: *mut SizeBufC) -> c_int;
     fn Datagram_SendUnreliableMessage(sock: *mut QSocket, data: *mut SizeBufC) -> c_int;
-    fn Datagram_CanSendMessage(sock: *mut QSocket) -> c_int;
-    fn Datagram_CanSendUnreliableMessage(sock: *mut QSocket) -> c_int;
-    fn Datagram_Close(sock: *mut QSocket);
-    fn Datagram_Shutdown();
 }
 
 macro_rules! driver {

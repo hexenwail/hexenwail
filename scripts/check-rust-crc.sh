@@ -58,7 +58,7 @@ if ! cargo test --release --offline --manifest-path "$crate/crc/Cargo.toml" >"$r
 fi
 # A green exit is not enough: require that the replay test itself ran, so a
 # renamed or filtered-out test cannot read as green.
-for t in replay_c_fixtures reference_pins_the_published_check_value \
+for t in replay_c_fixtures hcc_symbol_buckets reference_pins_the_published_check_value \
          every_crc_byte_step_matches_the_reference \
          crc_value_matches_the_reference_for_every_input \
          seeded_blocks_up_to_8192_bytes_at_every_offset_match_the_reference; do

@@ -54,7 +54,7 @@
  * the two implementations
  *--------------------------------------------------------------------------*/
 
-/// The C original, renamed so it can share the binary with the Rust module.
+/// Each arm has its own functions; the Rust globals come from the shim.
 #define DECLARE_NET_IMPL(P) \
 	extern void P##NET_Init (int port); \
 	extern void P##NET_Shutdown (void); \
@@ -65,14 +65,12 @@
 	extern qboolean P##NET_CompareBaseAdr (const netadr_t *a, const netadr_t *b); \
 	extern const char *P##NET_AdrToString (const netadr_t *a); \
 	extern const char *P##NET_BaseAdrToString (const netadr_t *a); \
-	extern qboolean P##NET_StringToAdr (const char *s, netadr_t *a); \
-	extern netadr_t P##net_local_adr; \
-	extern netadr_t P##net_loopback_adr; \
-	extern netadr_t P##net_from; \
-	extern sizebuf_t P##net_message
+	extern qboolean P##NET_StringToAdr (const char *s, netadr_t *a)
 
 DECLARE_NET_IMPL(c_);
-DECLARE_NET_IMPL();
+DECLARE_NET_IMPL(HW);
+extern netadr_t c_net_local_adr, c_net_loopback_adr, c_net_from;
+extern sizebuf_t c_net_message;
 
 /// The shim's accessors, which is how the Rust arm reaches its storage (the
 /// same functions the engine links).
@@ -111,9 +109,9 @@ static net_impl_t impls[IMPL_COUNT] = {
 	},
 	{
 		"Rust",
-		NET_Init, NET_Shutdown, NET_GetPacket, NET_SendPacket,
-		NET_CheckReadTimeout, NET_CompareAdr, NET_CompareBaseAdr,
-		NET_AdrToString, NET_BaseAdrToString, NET_StringToAdr,
+		HWNET_Init, HWNET_Shutdown, HWNET_GetPacket, HWNET_SendPacket,
+		HWNET_CheckReadTimeout, HWNET_CompareAdr, HWNET_CompareBaseAdr,
+		HWNET_AdrToString, HWNET_BaseAdrToString, HWNET_StringToAdr,
 		NULL, NULL, NULL, NULL, /* filled in main(), from the accessors */
 	},
 };

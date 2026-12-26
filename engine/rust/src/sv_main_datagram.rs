@@ -285,6 +285,39 @@ accessor!(
     core::mem::offset_of!(SvMainDatagramFacts, sc2_obj2)
 );
 
+#[cfg(feature = "net_dispatch_h2")]
+use crate::net_dispatch_h2::{
+    NET_CanSendMessage, NET_IsLocalConnection, NET_MaxUnreliableMessage, NET_SendMessage,
+    NET_SendUnreliableMessage,
+};
+#[cfg(not(feature = "net_dispatch_h2"))]
+extern "C" {
+    fn NET_CanSendMessage(sock: *mut u8) -> c_int;
+    fn NET_IsLocalConnection(sock: *mut u8) -> c_int;
+    fn NET_MaxUnreliableMessage(sock: *mut u8) -> c_int;
+    fn NET_SendMessage(sock: *mut u8, msg: *mut SizeBufC) -> c_int;
+    fn NET_SendUnreliableMessage(sock: *mut u8, msg: *mut SizeBufC) -> c_int;
+}
+#[cfg(feature = "sv_main_connect")]
+use crate::sv_main_connect::{SV_ModelIndex, SV_SendSignonBuffer};
+#[cfg(not(feature = "sv_main_connect"))]
+extern "C" {
+    fn SV_ModelIndex(name: *const c_char) -> c_int;
+    fn SV_SendSignonBuffer(client: *mut u8);
+}
+#[cfg(feature = "sv_main_inv")]
+use crate::sv_main_inv::INV_UpdateExItem;
+#[cfg(not(feature = "sv_main_inv"))]
+extern "C" {
+    fn INV_UpdateExItem(page: *mut u8, inv_id: c_int, inv_cnt: c_int, inc: c_int) -> c_int;
+}
+#[cfg(feature = "sv_user_h2")]
+use crate::sv_user_h2::SV_SetIdealPitch;
+#[cfg(not(feature = "sv_user_h2"))]
+extern "C" {
+    fn SV_SetIdealPitch();
+}
+
 extern "C" {
     static SvMainDatagram_TargetFacts: SvMainDatagramFacts;
     fn SvMain_HostClient() -> *mut *mut u8;
@@ -301,17 +334,8 @@ extern "C" {
     fn SvMain_Realtime() -> f64;
     fn SvMain_Edicts() -> *mut u8;
 
-    fn SV_ModelIndex(name: *const c_char) -> c_int;
-    fn SV_SendSignonBuffer(client: *mut u8);
-    fn SV_SetIdealPitch();
     fn SV_DropClient(crash: c_int);
     fn PR_GetString(num: c_int) -> *const c_char;
-    fn INV_UpdateExItem(page: *mut u8, inv_id: c_int, inv_cnt: c_int, inc: c_int) -> c_int;
-    fn NET_MaxUnreliableMessage(sock: *mut u8) -> c_int;
-    fn NET_IsLocalConnection(sock: *mut u8) -> c_int;
-    fn NET_CanSendMessage(sock: *mut u8) -> c_int;
-    fn NET_SendUnreliableMessage(sock: *mut u8, msg: *mut SizeBufC) -> c_int;
-    fn NET_SendMessage(sock: *mut u8, msg: *mut SizeBufC) -> c_int;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
 }
@@ -937,7 +961,7 @@ unsafe fn send_client_datagram(client: *mut u8) -> c_int {
     // SZ_Init memsets the header itself.
     let mut msg: SizeBufC = core::mem::zeroed();
 
-    let netconn = clp(client, f.client_netconnection);
+    let netconn = clp(client, f.client_netconnection).cast();
     let mut wire = NET_MaxUnreliableMessage(netconn);
 
     // ...and no larger than the negotiated protocol lets this client
@@ -1077,7 +1101,7 @@ unsafe fn send_nop(client: *mut u8) {
 
     MSG_WriteChar(&mut msg, f.msg_nop);
 
-    if NET_SendUnreliableMessage(clp(client, f.client_netconnection), &mut msg) == -1 {
+    if NET_SendUnreliableMessage(clp(client, f.client_netconnection).cast(), &mut msg) == -1 {
         SV_DropClient(1); // if the message couldn't send, kick off
     }
     *cldp(client, f.client_last_message) = SvMain_Realtime();
@@ -1144,7 +1168,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                     SV_DropClient(1);
                     (*hmsg).overflowed = 0;
                 } else if (*hmsg).cursize != 0 || clb(hc, f.client_dropasap) != 0 {
-                    let netconn = clp(hc, f.client_netconnection);
+                    let netconn = clp(hc, f.client_netconnection).cast();
                     // The C's I_Printf("can't write") here is commented
                     // out: when the socket can't take a message this frame,
                     // the client is simply skipped.

@@ -11,8 +11,8 @@
  * LauncherEnv_Restore puts the player's values back (unsetting what the player
  * never had) and remembers the launcher's; LauncherEnv_Reapply undoes that.
  * Bracket anything that spawns a host program with the two; without the
- * launcher both do nothing.  Header-only so engine/tests/launcherenv_test.c
- * and checks.portable-gl can run it against the real launcher script.
+ * launcher both do nothing. Rust owns the protocol; caller storage on the
+ * C stack outlives the SDL call and any console error reporting.
  *
  * POSIX only (setenv/unsetenv): the launcher exists only in the nix package.
  *
@@ -27,10 +27,6 @@
 #ifndef SYS_LAUNCHERENV_H
 #define SYS_LAUNCHERENV_H
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
 #define LAUNCHERENV_MAX		16
 
 typedef struct
@@ -41,58 +37,7 @@ typedef struct
 	char	buf[512];
 } launcherenv_t;
 
-static void LauncherEnv_Restore (launcherenv_t *e)
-{
-	const char	*list = getenv ("HEXENWAIL_LAUNCHER_ENV");
-	const char	*v;
-	char	origname[160];
-	char	*tok;
-
-	e->n = 0;
-	if (!list || !*list || strlen (list) >= sizeof(e->buf))
-		return;
-	strcpy (e->buf, list);
-	for (tok = strtok (e->buf, " "); tok && e->n < LAUNCHERENV_MAX; tok = strtok (NULL, " "))
-	{
-		int	i, dup = 0;
-
-		/* a name listed twice (nested launch) must not save the
-		 * already-restored value as "ours" */
-		for (i = 0; i < e->n; i++)
-			if (!strcmp (e->name[i], tok))
-				dup = 1;
-		if (dup)
-			continue;
-		if ((size_t) snprintf (origname, sizeof(origname), "HEXENWAIL_ORIG_%s", tok) >= sizeof(origname))
-			continue;
-		v = getenv (tok);
-		e->name[e->n] = tok;
-		e->ours[e->n] = v ? strdup (v) : NULL;
-		v = getenv (origname);
-		if (v)
-			setenv (tok, v, 1);
-		else
-			unsetenv (tok);
-		e->n++;
-	}
-}
-
-static void LauncherEnv_Reapply (launcherenv_t *e)
-{
-	int	i;
-
-	for (i = 0; i < e->n; i++)
-	{
-		if (e->ours[i])
-		{
-			setenv (e->name[i], e->ours[i], 1);
-			free (e->ours[i]);
-			e->ours[i] = NULL;
-		}
-		else
-			unsetenv (e->name[i]);
-	}
-	e->n = 0;
-}
+void LauncherEnv_Restore (launcherenv_t *e);
+void LauncherEnv_Reapply (launcherenv_t *e);
 
 #endif	/* SYS_LAUNCHERENV_H */
