@@ -82,8 +82,6 @@ include $(COMMONDIR)/rust.mk
 OBJ_COMMON= qsnprint.o \
 	cmdlib.o \
 	util_io.o \
-	q_endian.o \
-	byteordr.o \
 	pakfile.o
 OBJ_PAKX= pakx.o
 OBJ_PAKL= paklist.o

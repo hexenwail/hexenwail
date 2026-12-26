@@ -1130,7 +1130,7 @@ int main (int argc, char **argv)
 
 	printf ("---- qbsp ----\n");
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	for (i = 1 ; i < argc ; i++)
 	{

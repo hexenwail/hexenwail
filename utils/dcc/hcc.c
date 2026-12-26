@@ -1006,7 +1006,7 @@ int main (int argc, char **argv)
 		exit(0);
 	}
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	if (CheckParm("-dcc") || CheckParm("-dec"))
 	{

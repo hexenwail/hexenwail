@@ -121,7 +121,7 @@ int main (int argc, char **argv)
 		destdir = NULL;
 	}
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	pak = LoadPackFile (argv[i]);
 	printf ("Opened %s (%i files)\n", pak->filename, pak->numfiles);

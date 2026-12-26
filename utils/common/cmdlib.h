@@ -50,6 +50,7 @@ extern int qerr_snprintf (const char *caller, int linenum, char *str, size_t siz
 extern int		myargc;
 extern char		**myargv;
 
+/* COM_Parse overwrites this buffer on each call. Oversize tokens are fatal. */
 extern char	com_token[1024];
 
 

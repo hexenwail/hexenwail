@@ -368,13 +368,13 @@ jobs:
       # 256 bytes (upstream uHexen2: "utils/util_io.c: use MAX_OSPATH for
       # filename arrays").
       - name: Unit test util_io finds files under a long path
-        run: |
-          set -euo pipefail
-          nix develop --command cc -std=gnu11 -Wall -Werror \
-            -Iutils/common -Icommon -o util_find_test \
-            utils/tests/util_find_test.c utils/common/cmdlib.c \
-            common/strlcpy.c common/strlcat.c common/qsnprint.c
-          ./util_find_test
+        run: nix develop .#rust-harness -c bash scripts/check-rust-tool-io.sh
+
+      - name: Utility argument and token parsing
+        run: nix develop .#rust-harness -c bash scripts/check-rust-tool-cmd.sh
+
+      - name: Utility byte order and path handling
+        run: nix develop .#rust-harness -c bash scripts/check-rust-tool-path.sh
 
       - name: Unit test desktop GL loader diagnostics
         run: nix develop -c bash scripts/check-rust-platform-loader.sh
@@ -647,6 +647,9 @@ jobs:
           rel=$(nix build .#release --no-link --print-out-paths)
           bash scripts/package-release.sh --zip smoke "$rel/release" "$RUNNER_TEMP/pkg"
           tools/linux-package-smoke.sh "$utils/bin" "$RUNNER_TEMP/pkg/"*-linux-x86_64.zip "$appimage/"*.AppImage
+
+      - name: Compare map compilation stages against the frozen toolchain
+        run: python3 tools/test_map_toolchain.py "$utils/bin"
 
       - name: Extract embedded BSP textures as HWAL and MIP
         run: python3 tools/test_bsp2wal.py "$utils/bin/bsp2wal"

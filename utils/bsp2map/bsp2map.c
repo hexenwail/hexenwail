@@ -485,7 +485,7 @@ int main (int argc, char **argv)
 	char		source[1024];
 	double		start, end;
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-v1")) {

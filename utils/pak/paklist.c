@@ -48,7 +48,7 @@ int main (int argc, char **argv)
 			usage (0);
 	}
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	pak = LoadPackFile (argv[1]);
 	printf ("PAK file %s: %li bytes, %i files, header crc %u.\n",

@@ -83,7 +83,6 @@ include $(COMMONDIR)/rust.mk
 OBJ_MAPSEARCH= qsnprint.o \
 	cmdlib.o \
 	util_io.o \
-	pathutil.o \
 	ms_regex.o \
 	ms_map.o \
 	ms_config.o \

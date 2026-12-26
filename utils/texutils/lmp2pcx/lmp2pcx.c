@@ -660,7 +660,7 @@ int main (int argc, char **argv)
 	const char	*name;
 	void		*pbuf;
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	flags = 0;
 	for (i = 1 ; i < argc ; i++)

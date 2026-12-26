@@ -1,4 +1,5 @@
 /* byteordr.h -- init / validate byteorder functions.
+ * Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,7 +20,8 @@
 #ifndef BYTEORDR_H
 #define BYTEORDR_H
 
-void ValidateByteorder (void);
-	/* call this from your main() */
+#include "q_endian.h"
+
+void ValidateByteorder (int compiled_order);
 
 #endif	/* BYTEORDR_H */

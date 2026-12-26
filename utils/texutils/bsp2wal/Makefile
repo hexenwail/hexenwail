@@ -80,10 +80,7 @@ include $(COMMONDIR)/rust.mk
 # Objects
 OBJECTS= qsnprint.o \
 	cmdlib.o \
-	q_endian.o \
-	byteordr.o \
 	util_io.o \
-	pathutil.o \
 	bspfile.o \
 	bsp2wal.o
 

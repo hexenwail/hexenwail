@@ -1064,7 +1064,7 @@ int main (int argc, char **argv)
 		exit(0);
 	}
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	start = COM_GetTime ();
 

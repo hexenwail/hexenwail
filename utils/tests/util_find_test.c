@@ -2,8 +2,11 @@
  * The Unix walker stat()s "<dir>/<name>" through a fixed buffer; at 256
  * bytes it truncated the path, stat failed and every file was skipped.
  * Port of upstream uHexen2 "utils/util_io.c: use MAX_OSPATH for filename
- * arrays".  Built and run by the CI step of the same name. */
-#include "util_io.c"
+ * arrays". */
+#include "q_stdinc.h"
+#include "arch_def.h"
+#include "util_io.h"
+#include <sys/stat.h>
 
 int main (void)
 {

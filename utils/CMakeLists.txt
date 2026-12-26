@@ -49,16 +49,9 @@ engine_rs_archive(tools tools)
 # threads.c, and only the tools that call it pull in mathlib.c.
 set(UTILS_COMMON_SOURCES
     ${UTILS_TOP}/common/bspfile.c
-    ${UTILS_TOP}/common/byteordr.c
-    ${UTILS_TOP}/common/cmdlib.c
     ${UTILS_TOP}/common/mathlib.c
-    ${UTILS_TOP}/common/pathutil.c
-    ${UTILS_TOP}/common/qdir.c
     ${UTILS_TOP}/common/scriplib.c
     ${UTILS_TOP}/common/threads.c
-    ${UTILS_TOP}/common/util_io.c
-    ${UHEXEN2_SHARED}/qsnprint.c
-    ${UHEXEN2_SHARED}/q_endian.c
 )
 
 if(UNIX)
@@ -70,6 +63,16 @@ endif()
 # (common/q_stdinc.h:153).  That is an ABI change reaching through mathlib.h and
 # bspfile.h, so qbsp/light/vis/jsh2colour cannot share objects with the rest --
 # which is exactly why every Makefile builds its own private copies.
+# Rust calls back into the platform stdio and variadic error ABI. Link these
+# objects directly, independent of the static archive extraction order.
+add_library(utils_abi OBJECT common/cmdlib.c common/util_io.c ${UHEXEN2_SHARED}/qsnprint.c)
+target_compile_options(utils_abi PRIVATE ${UTIL_C_FLAGS})
+target_compile_definitions(utils_abi PRIVATE ${UTIL_C_DEFS})
+target_include_directories(utils_abi PRIVATE common ${UHEXEN2_SHARED})
+if(WIN32)
+    target_include_directories(utils_abi PRIVATE ${OSLIBS}/windows/misc/include)
+endif()
+
 function(add_utils_common_lib name)
     add_library(${name} STATIC ${UTILS_COMMON_SOURCES})
     add_dependencies(${name} engine_rs_tools)
@@ -104,6 +107,7 @@ function(add_util_tool target subdir)
 
     list(TRANSFORM T_SOURCES PREPEND ${UTILS_TOP}/${subdir}/)
     add_executable(${target} ${T_SOURCES})
+    target_link_libraries(${target} PRIVATE utils_abi)
 
     target_compile_options(${target} PRIVATE ${UTIL_C_FLAGS})
     if(T_FASTMATH)

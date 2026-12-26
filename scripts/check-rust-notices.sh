@@ -96,6 +96,12 @@ derived_map() {
 	engine/rust/src/cmd.rs                engine/h2shared/cmd.c
 	engine/rust/src/crc.rs                common/crc.c
 	engine/rust/src/hcc_hash.rs             utils/hcc/crchash.h
+	engine/rust/src/tool_endian.rs          common/q_endian.c
+	engine/rust/src/tool_endian.rs          utils/common/byteordr.h
+	engine/rust/src/tool_cmd.rs             utils/common/cmdlib.c
+	engine/rust/src/tool_path.rs            utils/common/pathutil.c
+	engine/rust/src/tool_path.rs            utils/common/qdir.c
+	engine/rust/src/tool_io.rs              utils/common/util_io.h
 	engine/rust/src/cvar.rs               engine/h2shared/cvar.c
 	engine/rust/src/huffman.rs            engine/hexenworld/shared/huffman.c
 	engine/rust/src/info_str.rs           engine/hexenworld/shared/info_str.c

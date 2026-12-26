@@ -141,7 +141,7 @@ int main (int argc, char **argv)
 
 	printf ("----- LightFaces ----\n");
 
-	ValidateByteorder ();
+	ValidateByteorder (BYTE_ORDER);
 
 	wantthreads = -1;		// default to auto-detect.
 
