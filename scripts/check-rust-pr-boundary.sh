@@ -15,7 +15,7 @@ sed -n '/^static void PR_FabsWords (/,/^}/p; /^static void PF_fabs (/,/^}/p' eng
 sed -n '/^void PR_SaveVMState (/,/^}/p; /^void PR_RestoreVMState (/,/^}/p' \
     engine/h2shared/pr_edict.c > "$work/switch.inc"
 sed -n '/^qboolean[[:space:]]*csqc_active;/p
-    /^static pr_vmstate_t.*csqc_state;/,/^static func_t.*csqc_fn_drawscores;/p
+    /^static pr_vmstate_t.*csqc_state;/,/^#endif/p
     /^static void CSQC_SwitchToCSQC (/,/^}/p
     /^static void CSQC_SwitchToServer (/,/^}/p
     /^void CL_ShutdownCSProgs (/,/^}/p

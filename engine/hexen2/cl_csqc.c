@@ -18,6 +18,9 @@
 
 #include "quakedef.h"
 #include "cl_csqc.h"
+#ifdef PR_EXEC_LIVE
+#include "pr_image.h"
+#endif
 
 qboolean	csqc_active;
 cvar_t		cl_nocsqc = {"cl_nocsqc", "0", CVAR_ARCHIVE};
@@ -28,10 +31,25 @@ static pr_vmstate_t	sv_saved;
 static qboolean		in_csqc;
 
 /* CSQC entry point function indices */
+#ifdef PR_EXEC_LIVE
+enum csqc_event { CSQC_INIT, CSQC_SHUTDOWN, CSQC_HUD, CSQC_SCORES, CSQC_ABORT };
+static func_t csqc_entries[4];
+struct csqc_call {
+	const char *name;
+	func_t function;
+	int release, restore;
+};
+
+extern int VM_CSQCHeader (const dprograms_t *, int reserved, int edict, int vars, int *size);
+extern int VM_CSQCBind (const dprograms_t *, const dfunction_t *, const char *, func_t *);
+extern void VM_CSQCEvent (int event, int active, int in_client, const func_t *, struct csqc_call *);
+extern int VM_CSQCArgs (int event, float *p, int width, int height, int engine, float version);
+#else
 static func_t		csqc_fn_init;
 static func_t		csqc_fn_shutdown;
 static func_t		csqc_fn_drawhud;
 static func_t		csqc_fn_drawscores;
+#endif
 
 
 /*
@@ -76,6 +94,37 @@ static void CSQC_SwitchToServer (void)
 	in_csqc = false;
 }
 
+#ifdef PR_EXEC_LIVE
+/* The host owns the physical image switch, string storage and nonlocal
+ * exits. No Rust frame or borrowed image survives PR_ExecuteProgram. */
+static qboolean CSQC_Invoke (enum csqc_event event)
+{
+	struct csqc_call call = {0};
+	VM_CSQCEvent (event, csqc_active, in_csqc, csqc_entries, &call);
+	if (call.function)
+	{
+		int engine;
+		CSQC_SwitchToCSQC ();
+		engine = event == CSQC_INIT ? PR_SetEngineString (ENGINE_NAME) : 0;
+		pr_argc = VM_CSQCArgs (event, &G_FLOAT(OFS_PARM0), vid.width, vid.height,
+				       engine, ENGINE_VERSION);
+		PR_ExecuteProgram (call.function, call.name);
+	}
+	if (call.restore)
+		CSQC_SwitchToServer ();
+	if (event == CSQC_ABORT)
+		PR_AbortExecution ();
+	if (call.release)
+	{
+		free ((void *)csqc_state.knownstrings);
+		memset (&csqc_state, 0, sizeof(csqc_state));
+		memset (csqc_entries, 0, sizeof(csqc_entries));
+		csqc_active = false;
+	}
+	return call.function != 0;
+}
+#endif
+
 
 /*
 ==================
@@ -88,9 +137,13 @@ void CL_LoadCSProgs (void)
 {
 	byte		*buf;
 	dprograms_t	*p;
+#ifdef PR_EXEC_LIVE
+	int		edict_size = 0;
+#else
 	dfunction_t	*fn;
-	const char	*bad;
 	int		i;
+#endif
+	const char	*bad;
 
 	CL_ShutdownCSProgs ();
 
@@ -131,8 +184,12 @@ void CL_LoadCSProgs (void)
 	p = (dprograms_t *)buf;
 
 	/* byte swap header */
+#ifdef PR_EXEC_LIVE
+	VM_DecodeHeader (p);
+#else
 	for (i = 0; i < (int)sizeof(*p) / 4; i++)
 		((int *)p)[i] = LittleLong (((int *)p)[i]);
+#endif
 
 	/* Interop hazard, do not "fix" by relaxing this (uhexen2-xkvg):
 	 * uHexen2's v7 progs format and fteqcc's v7 share a version number but
@@ -142,6 +199,21 @@ void CL_LoadCSProgs (void)
 	 * header number matches and the def/statement layout does not.  Spoike
 	 * (FTE) raised exactly this collision.  Loading FTE-built csprogs needs
 	 * a real discriminator beyond p->version, which we do not have. */
+#ifdef PR_EXEC_LIVE
+	switch (VM_CSQCHeader (p, RESERVED_OFS, sizeof(edict_t), sizeof(entvars_t), &edict_size))
+	{
+	case 1:
+		Con_Printf ("CSQC: csprogs.dat has unsupported version %d\n", p->version);
+		return;
+	case 2:
+		Con_Printf ("CSQC: csprogs.dat has bad entityfields (%d)\n", p->entityfields);
+		return;
+	case 3:
+		Con_Printf ("CSQC: csprogs.dat declares %d globals, the reserved block needs %d\n",
+			    p->numglobals, RESERVED_OFS);
+		return;
+	}
+#else
 	if (p->version != PROG_VERSION_V6 && p->version != PROG_VERSION_V7)
 	{
 		Con_Printf ("CSQC: csprogs.dat has unsupported version %d\n", p->version);
@@ -171,6 +243,7 @@ void CL_LoadCSProgs (void)
 			    p->numglobals, RESERVED_OFS);
 		return;
 	}
+#endif
 
 	/* set up the CSQC VM state */
 	memset (&csqc_state, 0, sizeof(csqc_state));
@@ -191,9 +264,13 @@ void CL_LoadCSProgs (void)
 	csqc_state.globals = (float *)Hunk_AllocName ((p->numglobals + PR_GLOBALS_TAIL_SLACK) * 4, "csqcglob");
 	memcpy (csqc_state.globals, (byte *)p + p->ofs_globals, p->numglobals * 4);
 
+#ifdef PR_EXEC_LIVE
+	csqc_state.edict_size = edict_size;
+#else
 	csqc_state.edict_size = p->entityfields * 4 + sizeof(edict_t) - sizeof(entvars_t);
 	csqc_state.edict_size += sizeof(void *) - 1;
 	csqc_state.edict_size &= ~(sizeof(void *) - 1);
+#endif
 
 	if (csqc_state.is_v6)
 	{
@@ -210,6 +287,9 @@ void CL_LoadCSProgs (void)
 	csqc_state.statements = (dstatement_t *)((byte *)p + p->ofs_statements);
 
 	/* byte swap lumps */
+#ifdef PR_EXEC_LIVE
+	VM_DecodeTables (p, csqc_state.globals);
+#else
 	for (i = 0; i < p->numfunctions; i++)
 	{
 		csqc_state.functions[i].first_statement = LittleLong (csqc_state.functions[i].first_statement);
@@ -240,6 +320,7 @@ void CL_LoadCSProgs (void)
 	}
 	for (i = 0; i < p->numglobals; i++)
 		((int *)csqc_state.globals)[i] = LittleLong (((int *)csqc_state.globals)[i]);
+#endif
 
 	/* The bytecode itself, now that its tables are in host byte order.  This is
 	 * the path that makes uhexen2-1p3o and uhexen2-im9e reachable rather than
@@ -267,6 +348,9 @@ void CL_LoadCSProgs (void)
 	csqc_state.numbuiltins = csqc_numbuiltins;
 
 	/* find CSQC entry points by scanning function names */
+#ifdef PR_EXEC_LIVE
+	if (!VM_CSQCBind (p, csqc_state.functions, csqc_state.strings, csqc_entries))
+#else
 	csqc_fn_init = csqc_fn_shutdown = csqc_fn_drawhud = csqc_fn_drawscores = 0;
 
 	for (i = 1; i < p->numfunctions; i++)
@@ -301,6 +385,7 @@ void CL_LoadCSProgs (void)
 	}
 
 	if (!csqc_fn_drawhud)
+#endif
 	{
 		Con_Printf ("CSQC: csprogs.dat has no CSQC_DrawHud, ignoring\n");
 		memset (&csqc_state, 0, sizeof(csqc_state));
@@ -311,6 +396,9 @@ void CL_LoadCSProgs (void)
 	Con_Printf ("CSQC: loaded csprogs.dat (%d functions)\n", p->numfunctions);
 
 	/* call CSQC_Init if present */
+#ifdef PR_EXEC_LIVE
+	CSQC_Invoke (CSQC_INIT);
+#else
 	if (csqc_fn_init)
 	{
 		CSQC_SwitchToCSQC ();
@@ -321,6 +409,7 @@ void CL_LoadCSProgs (void)
 		PR_ExecuteProgram (csqc_fn_init, "CSQC_Init");
 		CSQC_SwitchToServer ();
 	}
+#endif
 }
 
 
@@ -331,6 +420,9 @@ CL_ShutdownCSProgs
 */
 void CL_ShutdownCSProgs (void)
 {
+#ifdef PR_EXEC_LIVE
+	CSQC_Invoke (CSQC_SHUTDOWN);
+#else
 	if (!csqc_active)
 		return;
 
@@ -348,6 +440,7 @@ void CL_ShutdownCSProgs (void)
 	memset (&csqc_state, 0, sizeof(csqc_state));
 	csqc_fn_init = csqc_fn_shutdown = csqc_fn_drawhud = csqc_fn_drawscores = 0;
 	csqc_active = false;
+#endif
 }
 
 /* Host_Error will not return through the normal switch. Recover the current
@@ -355,6 +448,9 @@ void CL_ShutdownCSProgs (void)
  * QC shutdown on the failed image -- it may itself have been the caller. */
 void CL_AbortCSProgs (void)
 {
+#ifdef PR_EXEC_LIVE
+	CSQC_Invoke (CSQC_ABORT);
+#else
 	qboolean failed_hud = in_csqc;
 	if (failed_hud)
 		CSQC_SwitchToServer ();
@@ -365,6 +461,7 @@ void CL_AbortCSProgs (void)
 		return;
 	csqc_fn_shutdown = 0;
 	CL_ShutdownCSProgs ();
+#endif
 }
 
 
@@ -389,6 +486,9 @@ Returns true if CSQC handled the HUD.
 */
 qboolean CSQC_DrawHud (void)
 {
+#ifdef PR_EXEC_LIVE
+	return CSQC_Invoke (CSQC_HUD);
+#else
 	if (!csqc_active || !csqc_fn_drawhud)
 		return false;
 
@@ -405,6 +505,7 @@ qboolean CSQC_DrawHud (void)
 
 	CSQC_SwitchToServer ();
 	return true;
+#endif
 }
 
 
@@ -418,6 +519,9 @@ Returns true if CSQC handled the scores overlay.
 */
 qboolean CSQC_DrawScores (void)
 {
+#ifdef PR_EXEC_LIVE
+	return CSQC_Invoke (CSQC_SCORES);
+#else
 	if (!csqc_active || !csqc_fn_drawscores)
 		return false;
 
@@ -433,4 +537,5 @@ qboolean CSQC_DrawScores (void)
 
 	CSQC_SwitchToServer ();
 	return true;
+#endif
 }

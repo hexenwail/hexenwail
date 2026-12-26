@@ -25,6 +25,75 @@
 #include "quake_tent.h"
 #ifdef PR_EXEC_LIVE
 #include "pr_exec_live.h"
+#include "pr_animation.h"
+#include "pr_image.h"
+
+/* rust/src/pr_builtins.rs. Host actions, including any operation that can
+ * abort or reenter QC, take place only between calls to these leaves. */
+float VM_Roll (int, int, float);
+float VM_Round (float, int);
+float VM_Fabs (float);
+float VM_Floor (float);
+float VM_Ceil (float);
+float VM_VLength (const float *, int);
+void VM_Normalize (const float *, float *);
+float VM_Yaw (const float *);
+void VM_Angles (const float *, float *);
+float VM_Turn (float *, float, float);
+int VM_SetBounds (const float *, const float *, float *, float *, float *);
+int VM_CacheSlot (const char *const *, int, const char *);
+int VM_Cached (const char *const *, int, const char *);
+int VM_UseQuakeSound (const char *const *, int, const char *, const char *, int);
+int VM_CanPrecache (int, int, int, int);
+int VM_PrecacheSlot (const char *const *, int, const char *, int, int, int);
+int VM_SoundVolume (float);
+int VM_SoundAttenuation (float);
+int VM_ValidChannel (int);
+const char *VM_CvarName (const char *, int);
+int VM_ClientIndex (int, int);
+float VM_Protocol (int, int, int);
+int VM_SuppressPrint (int, int, int);
+int VM_PrintRecipient (int, int, int, int);
+size_t VM_AppendString (char *, size_t, size_t, const char *);
+int VM_PrintToken (const char **, int *);
+void VM_FormatFloat (char *, float);
+void VM_FormatVector (char *, const float *);
+float VM_StyleValue (const int *, int, float, int);
+int VM_StaticStyle (float, int, float, int *);
+
+struct vm_builtin_fields {
+	size_t free, vars, origin, mins, maxs, solid, chain, damage, team;
+};
+static const struct vm_builtin_fields builtin_fields = {
+	offsetof(edict_t, free), offsetof(edict_t, v), offsetof(edict_t, v.origin),
+	offsetof(edict_t, v.mins), offsetof(edict_t, v.maxs), offsetof(edict_t, v.solid),
+	offsetof(edict_t, v.chain), offsetof(edict_t, v.takedamage), offsetof(edict_t, v.team)
+};
+struct vm_builtin_edicts {
+	const struct vm_builtin_fields *fields;
+	edict_t *base;
+	int stride, count;
+};
+static struct vm_builtin_edicts PR_BuiltinEdicts (void)
+{
+	struct vm_builtin_edicts edicts = { &builtin_fields, sv.edicts, pr_edict_size, sv.num_edicts };
+	return edicts;
+}
+int VM_FindRadius (const struct vm_builtin_edicts *, const float *, float, int);
+int VM_FindEntity (const struct vm_builtin_edicts *, int, int, const char *, int *);
+void VM_DropEnd (const float *, float *);
+int VM_Land (float, int, const float *, float *);
+struct vm_aim {
+	vec3_t start, end, straight;
+	edict_t *shooter;
+	const float *shot;
+	float damage, best_score, score;
+	int center, candidate, best;
+};
+void VM_StartAim (struct vm_aim *, const struct vm_builtin_fields *, edict_t *,
+		const float *, const float *, int, int, int);
+int VM_ResumeAim (struct vm_aim *, const struct vm_builtin_edicts *, edict_t *,
+		int, float, const float *, float *);
 #endif
 #ifndef H2W
 #include "localization.h"
@@ -194,7 +263,11 @@ static char *PF_QuakeVarString (int first)
 	{
 		for (i = first; i < pr_argc; i++)
 		{
+#ifdef PR_EXEC_LIVE
+			s = VM_AppendString (out, sizeof(out), s, LOC_GetString (G_STRING(OFS_PARM0 + i * 3)));
+#else
 			s = q_strlcat (out, LOC_GetString (G_STRING(OFS_PARM0 + i * 3)), sizeof(out));
+#endif
 			if (s >= sizeof(out))
 			{
 				Con_Printf ("PF_VarString: overflow (string truncated)\n");
@@ -213,6 +286,9 @@ static char *PF_VarString (int	first)
 {
 	int		i;
 	static char out[256];
+#ifdef PR_EXEC_LIVE
+	size_t used = 0;
+#endif
 
 #ifndef H2W
 	if (PF_QuakeProgs ())
@@ -221,7 +297,12 @@ static char *PF_VarString (int	first)
 	out[0] = 0;
 	for (i = first; i < pr_argc; i++)
 	{
+#ifdef PR_EXEC_LIVE
+		used = VM_AppendString (out, sizeof(out), used, G_STRING(OFS_PARM0 + i * 3));
+		if (used >= sizeof(out))
+#else
 		if ( q_strlcat(out, G_STRING((OFS_PARM0+i*3)), sizeof(out)) >= sizeof(out) )
+#endif
 		{
 			Con_Printf("%s: overflow (string truncated)\n", __thisfunc__);
 			break;
@@ -322,6 +403,11 @@ static void PF_setorigin (void)
 
 static void SetMinMaxSize (edict_t *e, float *minvec, float *maxvec, qboolean rotate)
 {
+#ifdef PR_EXEC_LIVE
+	(void)rotate;	/* Rotation is disabled in the original too. */
+	if (!VM_SetBounds (minvec, maxvec, e->v.mins, e->v.maxs, e->v.size))
+		PR_RunError ("backwards mins/maxs");
+#else
 	float	*angles;
 	vec3_t	rmin, rmax;
 	float	bounds[2][3];
@@ -392,6 +478,7 @@ static void SetMinMaxSize (edict_t *e, float *minvec, float *maxvec, qboolean ro
 	VectorCopy (rmin, e->v.mins);
 	VectorCopy (rmax, e->v.maxs);
 	VectorSubtract (maxvec, minvec, e->v.size);
+#endif
 
 	SV_LinkEdict (e, false);
 }
@@ -446,12 +533,17 @@ static void PF_setmodel (void)
 	m = G_STRING(OFS_PARM1);
 
 // check to see if model was properly precached
+#ifdef PR_EXEC_LIVE
+	i = VM_CacheSlot (sv.model_precache, MAX_MODELS, m);
+	check = sv.model_precache + i;
+#else
 	for (i = 0, check = sv.model_precache;
 	     i < MAX_MODELS && *check; i++, check++)
 	{
 		if (!strcmp(*check, m))
 			break;
 	}
+#endif
 
 	if (i >= MAX_MODELS || !*check)
 	{
@@ -510,12 +602,17 @@ static void PF_setpuzzlemodel (void)
 
 	m = va ("models/puzzle/%s.mdl", m);
 // check to see if model was properly precached
+#ifdef PR_EXEC_LIVE
+	i = VM_CacheSlot (sv.model_precache, MAX_MODELS, m);
+	check = sv.model_precache + i;
+#else
 	for (i = 0, check = sv.model_precache;
 	     i < MAX_MODELS && *check; i++, check++)
 	{
 		if (!strcmp(*check, m))
 			break;
 	}
+#endif
 
 	if (i >= MAX_MODELS)
 	{
@@ -589,6 +686,9 @@ Returns: float (1 on success, 0 on failure)
  * controller re-pimps every wait. */
 static qboolean PF_PimpModelPrecached (const char *name)
 {
+#ifdef PR_EXEC_LIVE
+	return VM_Cached (sv.model_precache + 1, MAX_MODELS - 1, name);
+#else
 	int	i;
 
 	for (i = 1; i < MAX_MODELS && sv.model_precache[i]; i++)
@@ -597,12 +697,23 @@ static qboolean PF_PimpModelPrecached (const char *name)
 			return true;
 	}
 	return false;
+#endif
 }
 
 /* Renderer-only: pimp_override_t and the EF_* trail flags live in gl_model.h,
  * which SERVERONLY builds replace with sv_model.h.  See the stub below for what
  * h2ded does with the call instead. */
 #ifndef SERVERONLY
+#ifdef PR_EXEC_LIVE
+struct vm_effects {
+	int spin, floating, glow, light, no_dlight, envmap, skins;
+};
+struct vm_override {
+	int extra, shared, self_orb, self_light, flags, trail, reupload, share_glow;
+};
+void VM_ModelEffects (const struct vm_effects *, int, int, int, int, struct vm_override *);
+float VM_GlowColor (const float *, float, float *);
+#endif
 static void PF_pimpmodel (void)
 {
 	edict_t	*ref_ent;
@@ -680,6 +791,39 @@ static void PF_pimpmodel (void)
 	view_ofs = ref_ent->v.view_ofs;		/* glow offset (x y z) */
 	spawnflags = (int)ref_ent->v.spawnflags;
 
+#ifdef PR_EXEC_LIVE
+	{
+		static const struct vm_effects effects = {
+			EF_SPIN, EF_FLOAT, EF_GLOW, EF_ILLUMINATE, XF_NO_DLIGHT, XF_ENVMAP,
+			EF_TRANSPARENT | EF_HOLEY | EF_SPECIAL_TRANS
+		};
+		struct vm_override plan;
+		VM_ModelEffects (&effects, spawnflags, mod->ex_flags, mod->orig_flags, new_flags, &plan);
+		pimp->ex_flags = plan.extra;
+		pimp->self_orb = plan.self_orb;
+		pimp->self_light = plan.self_light;
+		VectorCopy (ref_ent->v.origin, pimp->origin);
+		pimp->model = mod;
+		if (pimp->self_orb || pimp->self_light)
+			R_AddPimpSelfOnly (entnum);
+		mod->flags = plan.flags;
+		if (plan.reupload)
+			Mod_ReuploadAliasSkins (mod);
+		if (new_flags)
+		{
+			pimp->trail_flags = plan.trail;
+			pimp->trail_override = true;
+		}
+		pimp->glow_settings[COLOR_A] = VM_GlowColor (glow_color, abslight, &pimp->glow_settings[COLOR_R]);
+		VectorCopy (view_ofs, &pimp->glow_settings[ORB_OFFSET_X]);
+		pimp->glow_settings[ORB_RADIUS] = health;
+		pimp->glow_settings[LIGHT_RADIUS] = max_health;
+		pimp->glow_settings[LIGHT_STYLE] = atoi (ED_GetProperty(ref_ent, "style"));
+		mod->ex_flags |= plan.shared;
+		if (plan.share_glow)
+			memcpy (mod->glow_settings, pimp->glow_settings, sizeof(mod->glow_settings));
+	}
+#else
 	/* Apply spawnflags to per-entity ex_flags */
 	if (spawnflags & PIMP_SF_SPIN)
 		pimp->ex_flags |= EF_SPIN;
@@ -833,6 +977,7 @@ static void PF_pimpmodel (void)
 	 * turn.  Only the bits the spawnflags grant: an EF_SPIN another
 	 * controller already shared is not this one's to retract. */
 	mod->ex_flags |= (pimp->ex_flags & (EF_SPIN | EF_FLOAT));
+#endif
 
 	G_FLOAT(OFS_RETURN) = 1;
 }
@@ -869,7 +1014,11 @@ static void PF_pimpmodel (void)
 #ifdef H2W
 static qboolean PF_SuppressPrint (int level)
 {
+#ifdef PR_EXEC_LIVE
+	return VM_SuppressPrint (spartanPrint.integer, level, PRINT_HIGH);
+#else
 	return spartanPrint.integer && level < PRINT_HIGH;
+#endif
 }
 #endif
 
@@ -888,12 +1037,20 @@ static void PF_bprint (void)
 
 static client_t *PF_PrintClient (int entnum)
 {
+#ifdef PR_EXEC_LIVE
+	int index = VM_ClientIndex (entnum, SV_MAXCLIENTS);
+	if (index >= 0)
+		return &svs.clients[index];
+	Con_Printf ("tried to sprint to a non-client\n");
+	return NULL;
+#else
 	if (entnum < 1 || entnum > SV_MAXCLIENTS)
 	{
 		Con_Printf ("tried to sprint to a non-client\n");
 		return NULL;
 	}
 	return &svs.clients[entnum-1];
+#endif
 }
 
 /*
@@ -959,6 +1116,18 @@ static void PF_name_print (void)
 
 		for (i = 0, cl = svs.clients; i < SV_MAXCLIENTS; i++, cl++)
 		{
+#ifdef PR_EXEC_LIVE
+			int recipient = VM_PrintRecipient (style, cl->messagelevel, cl->state, cs_spawned);
+			if (!recipient)
+				continue;
+			if (recipient == 1)
+			{
+				MSG_WriteByte (&SV_NETMSG(cl), svc_print);
+				MSG_WriteByte (&SV_NETMSG(cl), style);
+				MSG_WriteString (&SV_NETMSG(cl), svs.clients[idx - 1].name);
+				continue;
+			}
+#else
 			if (style < cl->messagelevel)
 				continue;
 			if (cl->state != cs_spawned)
@@ -971,6 +1140,7 @@ static void PF_name_print (void)
 				}
 				continue;
 			}
+#endif
 			MSG_WriteByte (&SV_NETMSG(cl), svc_name_print);
 			MSG_WriteByte (&SV_NETMSG(cl), style);
 			//knows the name, send the index.
@@ -1019,10 +1189,15 @@ static void PF_print_indexed (void)
 
 		for (i = 0, cl = svs.clients; i < SV_MAXCLIENTS; i++, cl++)
 		{
+#ifdef PR_EXEC_LIVE
+			if (!VM_PrintRecipient (style, cl->messagelevel, cl->state, cs_spawned))
+				continue;
+#else
 			if (style < cl->messagelevel)
 				continue;
 			if (!cl->state)
 				continue;
+#endif
 			MSG_WriteByte (&SV_NETMSG(cl), svc_indexed_print);
 			MSG_WriteByte (&SV_NETMSG(cl), style);
 			MSG_WriteShort (&SV_NETMSG(cl), idx);
@@ -1100,6 +1275,9 @@ vector normalize(vector)
 */
 static void PF_normalize (void)
 {
+#ifdef PR_EXEC_LIVE
+	VM_Normalize (G_VECTOR(OFS_PARM0), G_VECTOR(OFS_RETURN));
+#else
 	float	*value1;
 	vec3_t	newvalue;
 	double	new_temp;
@@ -1121,6 +1299,7 @@ static void PF_normalize (void)
 	}
 
 	VectorCopy (newvalue, G_VECTOR(OFS_RETURN));
+#endif
 }
 
 /*
@@ -1132,6 +1311,9 @@ scalar vlen(vector)
 */
 static void PF_vlen (void)
 {
+#ifdef PR_EXEC_LIVE
+	G_FLOAT(OFS_RETURN) = VM_VLength (G_VECTOR(OFS_PARM0), false);
+#else
 	float	*value1;
 	double	new_temp;
 
@@ -1142,6 +1324,7 @@ static void PF_vlen (void)
 	new_temp = VectorLengthDBL(value1);
 
 	G_FLOAT(OFS_RETURN) = new_temp;
+#endif
 }
 
 /*
@@ -1153,6 +1336,9 @@ scalar vhlen(vector)
 */
 static void PF_vhlen (void)
 {
+#ifdef PR_EXEC_LIVE
+	G_FLOAT(OFS_RETURN) = VM_VLength (G_VECTOR(OFS_PARM0), true);
+#else
 	float	*value1;
 	double	new_temp;
 
@@ -1165,6 +1351,7 @@ static void PF_vhlen (void)
 	new_temp = sqrt(new_temp);
 
 	G_FLOAT(OFS_RETURN) = new_temp;
+#endif
 }
 
 /*
@@ -1176,6 +1363,9 @@ float vectoyaw(vector)
 */
 static void PF_vectoyaw (void)
 {
+#ifdef PR_EXEC_LIVE
+	G_FLOAT(OFS_RETURN) = VM_Yaw (G_VECTOR(OFS_PARM0));
+#else
 	float	*value1;
 	float	yaw;
 
@@ -1191,6 +1381,7 @@ static void PF_vectoyaw (void)
 	}
 
 	G_FLOAT(OFS_RETURN) = yaw;
+#endif
 }
 
 /*
@@ -1202,6 +1393,9 @@ vector vectoangles(vector)
 */
 static void PF_vectoangles (void)
 {
+#ifdef PR_EXEC_LIVE
+	VM_Angles (G_VECTOR(OFS_PARM0), G_VECTOR(OFS_RETURN));
+#else
 	float	*value1;
 	float	forward;
 	float	yaw, pitch;
@@ -1231,6 +1425,7 @@ static void PF_vectoangles (void)
 	G_FLOAT(OFS_RETURN+0) = pitch;
 	G_FLOAT(OFS_RETURN+1) = yaw;
 	G_FLOAT(OFS_RETURN+2) = 0;
+#endif
 }
 
 /*
@@ -1321,10 +1516,14 @@ cvar to 0 restores the old values bit for bit rather than approximately.
 */
 static float PR_RandomFloat (void)
 {
+#ifdef PR_EXEC_LIVE
+	return VM_Roll (rand(), RAND_MAX, sv_gameplayfix_random.value);
+#else
 	if (sv_gameplayfix_random.value)
 		return (float) (((rand() & 0x7fff) + 0.5) * (1.0 / 0x8000));
 
 	return (float) (rand() * (1.0 / RAND_MAX));
+#endif
 }
 
 static void PF_random (void)
@@ -1432,6 +1631,9 @@ static void PF_particle4 (void)
 static qboolean PR_SoundPrecached (const char *name)
 {
 	const int	limit = PR_MaxSounds ();
+#ifdef PR_EXEC_LIVE
+	return VM_Cached (sv.sound_precache, limit, name);
+#else
 	int		i;
 
 	for (i = 0; i < limit && sv.sound_precache[i]; i++)
@@ -1440,6 +1642,7 @@ static qboolean PR_SoundPrecached (const char *name)
 			return true;
 	}
 	return false;
+#endif
 }
 
 static qboolean PR_QuakeSideSound (const char *samp)
@@ -1459,6 +1662,13 @@ static const char *PR_SoundToPlay (const char *samp)
 	if (!samp[0] || QuakeSound_IsQuake (samp) || FS_QuakeMode () == FS_QUAKE_NONE ||
 	    !QuakeSound_Name (quake, sizeof(quake), samp))
 		return samp;
+#ifdef PR_EXEC_LIVE
+	if (VM_UseQuakeSound (sv.sound_precache, PR_MaxSounds (), samp, quake, PR_QuakeSideSound (samp)))
+	{
+		q_strlcpy (name, quake, sizeof(name));
+		return name;
+	}
+#else
 	if (PR_QuakeSideSound (samp))
 	{
 		if (PR_SoundPrecached (quake) || !PR_SoundPrecached (samp))
@@ -1473,6 +1683,7 @@ static const char *PR_SoundToPlay (const char *samp)
 		q_strlcpy (name, quake, sizeof(name));
 		return name;
 	}
+#endif
 	return samp;
 }
 #else
@@ -1499,12 +1710,17 @@ static void PF_ambientsound (void)
 	attenuation = G_FLOAT(OFS_PARM3);
 
 // check to see if samp was properly precached
+#ifdef PR_EXEC_LIVE
+	soundnum = VM_CacheSlot (sv.sound_precache, limit, samp);
+	check = sv.sound_precache + soundnum;
+#else
 	for (soundnum = 0, check = sv.sound_precache;
 	     soundnum < limit && *check; soundnum++, check++)
 	{
 		if (!strcmp(*check, samp))
 			break;
 	}
+#endif
 
 	if (soundnum == limit || !*check)
 	{
@@ -1527,8 +1743,13 @@ static void PF_ambientsound (void)
 	else
 		MSG_WriteShort(&sv.signon, soundnum);
 
+#ifdef PR_EXEC_LIVE
+	MSG_WriteByte (&sv.signon, VM_SoundVolume (vol));
+	MSG_WriteByte (&sv.signon, VM_SoundAttenuation (attenuation));
+#else
 	MSG_WriteByte (&sv.signon, vol*255);
 	MSG_WriteByte (&sv.signon, attenuation*64);
+#endif
 }
 
 /*
@@ -1545,7 +1766,11 @@ static void PF_StopSound(void)
 	entity = G_EDICT(OFS_PARM0);
 	channel = G_FLOAT(OFS_PARM1);
 
+#ifdef PR_EXEC_LIVE
+	if (!VM_ValidChannel (channel))
+#else
 	if (channel < 0 || channel > 7)
+#endif
 		Host_Error ("%s: channel = %i", __thisfunc__, channel);
 
 	SV_StopSound (entity, channel);
@@ -1565,7 +1790,11 @@ static void PF_UpdateSoundPos(void)
 	entity = G_EDICT(OFS_PARM0);
 	channel = G_FLOAT(OFS_PARM1);
 
+#ifdef PR_EXEC_LIVE
+	if (!VM_ValidChannel (channel))
+#else
 	if (channel < 0 || channel > 7)
+#endif
 		Host_Error ("%s: channel = %i", __thisfunc__, channel);
 
 	SV_UpdateSoundPos (entity, channel);
@@ -1597,7 +1826,11 @@ static void PF_sound (void)
 	entity = G_EDICT(OFS_PARM0);
 	channel = G_FLOAT(OFS_PARM1);
 	sample = PR_SoundToPlay (G_STRING(OFS_PARM2));
+#ifdef PR_EXEC_LIVE
+	volume = VM_SoundVolume (G_FLOAT(OFS_PARM3));
+#else
 	volume = G_FLOAT(OFS_PARM3) * 255;
+#endif
 	attenuation = G_FLOAT(OFS_PARM4);
 
 #ifndef H2W
@@ -1664,8 +1897,33 @@ if the tryents flag is set.
 traceline (vector1, vector2, tryents)
 =================
 */
+#ifdef PR_EXEC_LIVE
+struct vm_trace_args {
+	float *mins, *maxs;
+	int mode, ignore;
+};
+extern struct vm_trace_args VM_TraceArgs (float *, float *, int);
+
+static void PF_TraceMove (int area)
+{
+	struct vm_trace_args args = VM_TraceArgs (G_VECTOR(OFS_PARM0), vec3_origin, area);
+	edict_t *ent = PROG_TO_EDICT(args.ignore);
+	float save_hull = ent->v.hull;
+	trace_t trace;
+
+	ent->v.hull = 0;
+	trace = SV_Move (G_VECTOR(OFS_PARM0), args.mins, args.maxs,
+			 G_VECTOR(OFS_PARM1), args.mode, ent);
+	ent->v.hull = save_hull;
+	PR_SetTrace (&trace);
+}
+#endif
+
 static void PF_traceline (void)
 {
+#ifdef PR_EXEC_LIVE
+	PF_TraceMove (false);
+#else
 	float	*v1, *v2;
 	trace_t	trace;
 	int	nomonsters;
@@ -1683,6 +1941,7 @@ static void PF_traceline (void)
 	ent->v.hull = save_hull;
 
 	PR_SetTrace (&trace);
+#endif
 }
 
 #ifdef QUAKE2
@@ -1716,6 +1975,9 @@ tracearea (vector1, vector2, mins, maxs, tryents)
 */
 static void PF_tracearea (void)
 {
+#ifdef PR_EXEC_LIVE
+	PF_TraceMove (true);
+#else
 	float	*v1, *v2, *mins, *maxs;
 	trace_t	trace;
 	int	nomonsters;
@@ -1735,6 +1997,7 @@ static void PF_tracearea (void)
 	ent->v.hull = save_hull;
 
 	PR_SetTrace (&trace);
+#endif
 }
 
 #if 0	/* not used */
@@ -2061,6 +2324,55 @@ static void PF_checkpos (void)
  * there, so it is clamped here too rather than copied off the end. */
 static byte	checkpvs[(MAX_MAP_LEAFS+7)/8];
 
+#ifdef PR_EXEC_LIVE
+struct vm_client_fields {
+	size_t free, health, flags;
+	int notarget;
+};
+struct vm_client_check { int index, refresh, alive; };
+extern struct vm_client_check VM_CheckClient (const struct vm_client_fields *,
+		const edict_t *, int, int, int, int, double, double);
+extern void VM_CachePVS (byte *, size_t, const byte *, int);
+extern int VM_CheckVisible (const byte *, int, int);
+
+static void PF_checkclient (void)
+{
+	static const struct vm_client_fields fields = {
+		offsetof(edict_t, free), offsetof(edict_t, v.health),
+		offsetof(edict_t, v.flags), FL_NOTARGET
+	};
+	struct vm_client_check check = VM_CheckClient (&fields, sv.edicts, pr_edict_size,
+			sv_max_edicts, SV_MAXCLIENTS, sv.lastcheck,
+			sv.time - sv.lastchecktime, SV_CHECKCLTIME);
+	edict_t *ent = EDICT_NUM(check.index);
+	edict_t *self;
+	mleaf_t *leaf;
+	vec3_t view;
+
+	/* Both model lookups can report host errors. Publish the new check
+	 * only after the row has been obtained, even for a dead fallback. */
+	if (check.refresh)
+	{
+		VectorAdd (ent->v.origin, ent->v.view_ofs, view);
+		leaf = Mod_PointInLeaf (view, sv.worldmodel);
+		VM_CachePVS (checkpvs, sizeof(checkpvs), Mod_LeafPVS (leaf, sv.worldmodel),
+			     sv.worldmodel->numleafs);
+		sv.lastcheck = check.index;
+		sv.lastchecktime = sv.time;
+	}
+	if (!check.alive)
+	{
+		RETURN_EDICT(sv.edicts);
+		return;
+	}
+	self = PROG_TO_EDICT(*sv_globals.self);
+	VectorAdd (self->v.origin, self->v.view_ofs, view);
+	leaf = Mod_PointInLeaf (view, sv.worldmodel);
+	if (!VM_CheckVisible (checkpvs, leaf - sv.worldmodel->leafs, MAX_MAP_LEAFS))
+		ent = sv.edicts;
+	RETURN_EDICT(ent);
+}
+#else
 static int PF_newcheckclient (int check)
 {
 	int		i;
@@ -2166,6 +2478,7 @@ static void PF_checkclient (void)
 	c_invis++;
 	RETURN_EDICT(ent);
 }
+#endif
 
 //============================================================================
 
@@ -2179,6 +2492,39 @@ Sends text over to the client's execution buffer
 stuffcmd (clientent, value)
 =================
 */
+#ifdef PR_EXEC_LIVE
+struct vm_command { int slot, text; };
+extern struct vm_command VM_Command (const int *, int, int, int);
+
+static void PF_Command (int local)
+{
+	struct vm_command cmd = VM_Command (&G_INT(OFS_PARM0), local,
+			local ? 0 : G_EDICTNUM(OFS_PARM0), SV_MAXCLIENTS);
+	const char *str;
+	client_t *old;
+
+	if (cmd.slot == -2)
+		PR_RunError ("Parm 0 not a client");
+	str = PR_GetString (cmd.text);
+	if (cmd.slot == -1)
+	{
+		Cbuf_AddText (str);
+		return;
+	}
+	old = host_client;
+	host_client = &svs.clients[cmd.slot];
+#ifndef H2W
+	Host_ClientCommands ("%s", str);
+#else
+	MSG_WriteByte (&SV_NETMSG(host_client), svc_stufftext);
+	MSG_WriteString (&SV_NETMSG(host_client), str);
+#endif
+	host_client = old;
+}
+
+static void PF_stuffcmd (void) { PF_Command (false); }
+static void PF_localcmd (void) { PF_Command (true); }
+#else
 static void PF_stuffcmd (void)
 {
 	int		entnum;
@@ -2217,6 +2563,7 @@ static void PF_localcmd (void)
 	str = G_STRING(OFS_PARM0);
 	Cbuf_AddText (str);
 }
+#endif
 
 /*
 =================
@@ -2259,7 +2606,12 @@ static void PF_cvar (void)
 	/* Quake's gamecode asks about Quake's data (start.bsp's episode
 	 * gates, the sell screen, the episode-end text), never Hexen II's
 	 * registered cvar.  #997, #1192 */
+#ifdef PR_EXEC_LIVE
+	str = VM_CvarName (str, PR_InQuakeCode ());
+	if (!str)
+#else
 	if (PR_InQuakeCode () && !strcmp (str, "registered"))
+#endif
 	{
 		G_FLOAT(OFS_RETURN) = FS_QuakeRegistered ();
 		return;
@@ -2267,6 +2619,11 @@ static void PF_cvar (void)
 	if (!strcmp (str, "sv_protocol"))
 	{
 		int player = NUM_FOR_EDICT (PROG_TO_EDICT (*sv_globals.self));
+#ifdef PR_EXEC_LIVE
+		int index = VM_ClientIndex (player, SV_MAXCLIENTS);
+		G_FLOAT(OFS_RETURN) = VM_Protocol (index, index >= 0 && svs.clients[index].printcmds, PR_JSHEXEN2_PROTOCOL);
+		return;
+#else
 
 		if (player >= 1 && player <= SV_MAXCLIENTS && !svs.clients[player - 1].printcmds)
 		{
@@ -2275,11 +2632,14 @@ static void PF_cvar (void)
 		}
 		G_FLOAT(OFS_RETURN) = PR_JSHEXEN2_PROTOCOL;
 		return;
+#endif
 	}
+#ifndef PR_EXEC_LIVE
 	/* Game code probes these before requesting extended pursuit or flight.
 	 * Both follow the host's switch; neither is a writable cvar. */
 	if (!strcmp (str, "pr_monstermovement") || !strcmp (str, "pr_flymovement"))
 		str = "jsp_monstermovement";
+#endif
 #endif
 
 	G_FLOAT(OFS_RETURN) = Cvar_VariableValue (str);
@@ -2313,6 +2673,10 @@ findradius (origin, radius)
 */
 static void PF_findradius (void)
 {
+#ifdef PR_EXEC_LIVE
+	struct vm_builtin_edicts edicts = PR_BuiltinEdicts ();
+	G_INT(OFS_RETURN) = VM_FindRadius (&edicts, G_VECTOR(OFS_PARM0), G_FLOAT(OFS_PARM1), SOLID_NOT);
+#else
 	edict_t	*ent, *chain;
 	float	rad;
 	float	*org;
@@ -2351,6 +2715,7 @@ static void PF_findradius (void)
 	}
 
 	RETURN_EDICT(chain);
+#endif
 }
 
 
@@ -2374,6 +2739,25 @@ static void PF_dprint (void)
 static void PF_DPrintFormat (const char *fmt, const char *value)
 {
 	const char	*p = fmt;
+#ifdef PR_EXEC_LIVE
+	int used = 0;
+	while (*p)
+	{
+		const char *literal = p;
+		int token = VM_PrintToken (&p, &used);
+		if (token == 0)
+		{
+			Con_DPrintf ("%s", literal);
+			return;
+		}
+		if (token == -2)
+			Con_DPrintf ("%s", value);
+		else if (token == -1)
+			Con_DPrintf ("%%");
+		else
+			Con_DPrintf ("%.*s", token, literal);
+	}
+#else
 	qboolean	substituted = false;
 
 	while (*p)
@@ -2404,6 +2788,7 @@ static void PF_DPrintFormat (const char *fmt, const char *value)
 			p = percent + 1;
 		}
 	}
+#endif
 }
 
 static void PF_dprintf (void)
@@ -2413,10 +2798,14 @@ static void PF_dprintf (void)
 
 	v = G_FLOAT(OFS_PARM1);
 
+#ifdef PR_EXEC_LIVE
+	VM_FormatFloat (temp, v);
+#else
 	if (v == (int)v)
 		sprintf (temp, "%d",(int)v);
 	else
 		sprintf (temp, "%5.1f",v);
+#endif
 
 	PF_DPrintFormat (G_STRING(OFS_PARM0), temp);
 }
@@ -2425,7 +2814,11 @@ static void PF_dprintv (void)
 {
 	char temp[256];
 
+#ifdef PR_EXEC_LIVE
+	VM_FormatVector (temp, G_VECTOR(OFS_PARM1));
+#else
 	sprintf (temp, "'%5.1f %5.1f %5.1f'", G_VECTOR(OFS_PARM1)[0], G_VECTOR(OFS_PARM1)[1], G_VECTOR(OFS_PARM1)[2]);
+#endif
 
 	PF_DPrintFormat (G_STRING(OFS_PARM0), temp);
 }
@@ -2437,16 +2830,24 @@ static void PF_ftos (void)
 
 	v = G_FLOAT(OFS_PARM0);
 	s = PR_GetTempString();
+#ifdef PR_EXEC_LIVE
+	VM_FormatFloat (s, v);
+#else
 	if (v == (int)v)
 		sprintf (s, "%d",(int)v);
 	else
 		sprintf (s, "%5.1f",v);
+#endif
 	G_INT(OFS_RETURN) = PR_SetEngineString(s);
 }
 
 static void PR_FabsWords (float *words)
 {
+#ifdef PR_EXEC_LIVE
+	words[OFS_RETURN] = VM_Fabs (words[OFS_PARM0]);
+#else
 	words[OFS_RETURN] = fabs(words[OFS_PARM0]);
+#endif
 }
 
 static void PF_fabs (void)
@@ -2459,7 +2860,11 @@ static void PF_vtos (void)
 	char	*s;
 
 	s = PR_GetTempString();
+#ifdef PR_EXEC_LIVE
+	VM_FormatVector (s, G_VECTOR(OFS_PARM0));
+#else
 	sprintf (s, "'%5.1f %5.1f %5.1f'", G_VECTOR(OFS_PARM0)[0], G_VECTOR(OFS_PARM0)[1], G_VECTOR(OFS_PARM0)[2]);
+#endif
 	G_INT(OFS_RETURN) = PR_SetEngineString(s);
 }
 
@@ -2518,7 +2923,19 @@ static void PF_Remove (void)
 
 // entity (entity start, .string field, string match) find = #5;
 static void PF_Find (void)
-#ifdef QUAKE2
+#if defined(PR_EXEC_LIVE) && !defined(QUAKE2)
+{
+	struct vm_builtin_edicts edicts = PR_BuiltinEdicts ();
+	int start = G_EDICTNUM(OFS_PARM0);
+	int bad, result = VM_FindEntity (&edicts, start, G_INT(OFS_PARM1), G_STRING(OFS_PARM2), &bad);
+	if (result < 0)
+	{
+		PR_GetString (bad);	/* Original host error, outside Rust. */
+		return;
+	}
+	G_INT(OFS_RETURN) = result;
+}
+#elif defined(QUAKE2)
 {
 	int		e;
 	int		f;
@@ -2640,10 +3057,49 @@ static void PF_precache_file (void)
 	G_INT(OFS_RETURN) = G_INT(OFS_PARM0);
 }
 
+#ifdef PR_EXEC_LIVE
+/* Success names a vacant slot. A duplicate or omitted campaign sound
+ * returns -1 without touching the table. */
+static int PR_PrecacheIndex (const char *caller, const char *const *table, int limit,
+			     const char *name, qboolean campaign)
+{
+	int i = VM_PrecacheSlot (table, limit, name, sv.state == ss_loading, ignore_precache, campaign);
+	switch (i)
+	{
+	case -1: PR_RunError ("%s: Precache can only be done in spawn functions", caller);
+	case -2: PR_RunError ("Bad string");
+	case -3: PR_RunError ("%s: overflow", caller);
+#ifdef H2W
+	case -4:
+		if (!sv.sound_overflow)
+		{
+			sv.sound_overflow = true;
+			Con_Printf ("Campaign sound limit (%d) reached; additional sounds will be silent\n",
+				    MAX_SOUNDS - 1);
+		}
+		Con_DPrintf ("%s: omitting %s\n", caller, name);
+		return -1;
+#endif
+	case -5: return -1;
+	default: return i;
+	}
+}
+#endif
+
 static void PR_PrecacheSound (const char *s)
 {
 	int		i;
 	const int	limit = PR_MaxSounds ();
+#ifdef PR_EXEC_LIVE
+#ifdef H2W
+	const qboolean campaign = !deathmatch.integer;
+#else
+	const qboolean campaign = false;
+#endif
+	i = PR_PrecacheIndex (__thisfunc__, sv.sound_precache, limit, s, campaign);
+	if (i >= 0)
+		sv.sound_precache[i] = s;
+#else
 
 	if (sv.state != ss_loading && !ignore_precache)
 		PR_RunError ("%s: Precache can only be done in spawn functions", __thisfunc__);
@@ -2676,6 +3132,7 @@ static void PR_PrecacheSound (const char *s)
 	}
 #endif
 	PR_RunError ("%s: overflow", __thisfunc__);
+#endif
 }
 
 #ifndef H2W
@@ -2709,12 +3166,20 @@ static void PF_precache_sound (void)
  * Quake bypasses the retail check only for the second pair. */
 static qboolean PR_CanPrecache2 (void)
 {
+#ifdef PR_EXEC_LIVE
+	return VM_CanPrecache (2, registered.integer, PF_QuakeProgs (), oem.integer);
+#else
 	return registered.integer || PF_QuakeProgs ();
+#endif
 }
 
 static qboolean PR_CanPrecache3 (void)
 {
+#ifdef PR_EXEC_LIVE
+	return VM_CanPrecache (3, registered.integer, false, oem.integer);
+#else
 	return registered.integer || oem.integer;
+#endif
 }
 
 static void PF_precache_sound2 (void)
@@ -2746,6 +3211,11 @@ static void PF_precache_sound4 (void)
 static void PR_PrecacheModel (const char *s)
 {
 	int		i;
+#ifdef PR_EXEC_LIVE
+	i = PR_PrecacheIndex (__thisfunc__, sv.model_precache, MAX_MODELS, s, false);
+	if (i >= 0)
+		PF_CacheModel (i, s);
+#else
 
 	if (sv.state != ss_loading && !ignore_precache)
 		PR_RunError ("%s: Precache can only be done in spawn functions", __thisfunc__);
@@ -2763,6 +3233,7 @@ static void PR_PrecacheModel (const char *s)
 			return;	/* duplicate precache */
 	}
 	PR_RunError ("%s: overflow", __thisfunc__);
+#endif
 }
 
 static void PF_precache_model (void)
@@ -2846,6 +3317,13 @@ static void PF_precache_puzzle_model (void)
 	PR_CheckEmptyString (s);
 	temp = va ("models/puzzle/%s.mdl", s);
 
+#ifdef PR_EXEC_LIVE
+	i = VM_CacheSlot (sv.model_precache, MAX_MODELS, temp);
+	if (i == MAX_MODELS)
+		PR_RunError ("%s: overflow", __thisfunc__);
+	if (!sv.model_precache[i])
+		PF_CacheModel (i, Hunk_Strdup (temp, "puzzlemodel"));
+#else
 	for (i = 0; i < MAX_MODELS; i++)
 	{
 		if (!sv.model_precache[i])
@@ -2858,6 +3336,7 @@ static void PF_precache_puzzle_model (void)
 			return;
 	}
 	PR_RunError ("%s: overflow", __thisfunc__);
+#endif
 }
 
 
@@ -2898,12 +3377,20 @@ static void PF_droptofloor (void)
 
 	ent = PROG_TO_EDICT(*sv_globals.self);
 
+#ifdef PR_EXEC_LIVE
+	VM_DropEnd (ent->v.origin, end);
+#else
 	VectorCopy (ent->v.origin, end);
 	end[2] -= 256;
+#endif
 
 	trace = SV_Move (ent->v.origin, ent->v.mins, ent->v.maxs, end, false, ent);
 
+#ifdef PR_EXEC_LIVE
+	if (!VM_Land (trace.fraction, trace.allsolid, trace.endpos, ent->v.origin))
+#else
 	if (trace.fraction == 1 || trace.allsolid)
+#endif
 	{
 		Con_DPrintf ("droptofloor failed: %s at '%.1f %.1f %.1f' size '%.1f %.1f %.1f'->'%.1f %.1f %.1f' "
 			     "(%s, frac %.4f, startsolid %d, allsolid %d, hit '%s')\n",
@@ -2918,7 +3405,9 @@ static void PF_droptofloor (void)
 	}
 	else
 	{
+#ifndef PR_EXEC_LIVE
 		VectorCopy (trace.endpos, ent->v.origin);
+#endif
 		SV_LinkEdict (ent, false);
 		ent->v.flags = (int)ent->v.flags | FL_ONGROUND;
 		ent->v.groundentity = EDICT_TO_PROG(trace.ent);
@@ -2990,6 +3479,14 @@ static void PF_lightstyle (void)
 
 static void PF_lightstylevalue(void)
 {
+#ifdef PR_EXEC_LIVE
+#ifdef SERVERONLY
+	const int scale = 1;
+#else
+	const int scale = 22;
+#endif
+	G_FLOAT(OFS_RETURN) = VM_StyleValue (d_lightstylevalue, MAX_LIGHTSTYLES, G_FLOAT(OFS_PARM0), scale);
+#else
 	int style;
 
 	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_LIGHTSTYLES))
@@ -3004,6 +3501,7 @@ static void PF_lightstylevalue(void)
 #else
 	// Only the renderer scales each light level by 22 in R_AnimateLight.
 	G_FLOAT(OFS_RETURN) = d_lightstylevalue[style] / 22;
+#endif
 #endif
 }
 
@@ -3032,6 +3530,14 @@ static void PF_lightstylestatic(void)
 	 * QC-supplied styleNumber wrote a known pointer over whatever follows
 	 * sv.lightstyles.  Check the float before casting: an out-of-range or
 	 * NaN float-to-int conversion is undefined before any int check runs. */
+#ifdef PR_EXEC_LIVE
+	styleNumber = VM_StaticStyle (G_FLOAT(OFS_PARM0), MAX_LIGHTSTYLES, G_FLOAT(OFS_PARM1), &value);
+	if (styleNumber < 0)
+	{
+		Con_DPrintf ("%s: style = %g\n", __thisfunc__, G_FLOAT(OFS_PARM0));
+		return;
+	}
+#else
 	if (!(G_FLOAT(OFS_PARM0) >= 0 && G_FLOAT(OFS_PARM0) < MAX_LIGHTSTYLES))
 	{
 		Con_DPrintf ("%s: style = %g\n", __thisfunc__, G_FLOAT(OFS_PARM0));
@@ -3047,6 +3553,7 @@ static void PF_lightstylestatic(void)
 	{
 		value = 'z'-'a';
 	}
+#endif
 	styleString = styleDefs[value];
 
 	// Change the string in sv
@@ -3058,6 +3565,7 @@ static void PF_lightstylestatic(void)
 }
 
 /* Hexen II alone uses a tenth rather than rounding to nearest. */
+#ifndef PR_EXEC_LIVE
 static double PR_RoundBias (void)
 {
 #ifdef H2W
@@ -3066,12 +3574,21 @@ static double PR_RoundBias (void)
 	return PF_QuakeProgs () ? 0.5 : 0.1;
 #endif
 }
+#endif
 
 static void PR_RoundWords (float *words)
 {
+#ifdef PR_EXEC_LIVE
+#ifdef H2W
+	words[OFS_RETURN] = VM_Round (words[OFS_PARM0], true);
+#else
+	words[OFS_RETURN] = VM_Round (words[OFS_PARM0], PF_QuakeProgs ());
+#endif
+#else
 	float f = words[OFS_PARM0];
 	double bias = PR_RoundBias ();
 	words[OFS_RETURN] = (f > 0) ? (int)(f + bias) : (int)(f - bias);
+#endif
 }
 
 static void PF_rint (void)
@@ -3081,12 +3598,20 @@ static void PF_rint (void)
 
 static void PF_floor (void)
 {
+#ifdef PR_EXEC_LIVE
+	G_FLOAT(OFS_RETURN) = VM_Floor (G_FLOAT(OFS_PARM0));
+#else
 	G_FLOAT(OFS_RETURN) = floor(G_FLOAT(OFS_PARM0));
+#endif
 }
 
 static void PF_ceil (void)
 {
+#ifdef PR_EXEC_LIVE
+	G_FLOAT(OFS_RETURN) = VM_Ceil (G_FLOAT(OFS_PARM0));
+#else
 	G_FLOAT(OFS_RETURN) = ceil(G_FLOAT(OFS_PARM0));
+#endif
 }
 
 
@@ -3127,6 +3652,10 @@ entity nextent(entity)
 */
 static void PF_nextent (void)
 {
+#ifdef PR_EXEC_LIVE
+	struct vm_builtin_edicts edicts = PR_BuiltinEdicts ();
+	G_INT(OFS_RETURN) = VM_FindEntity (&edicts, G_EDICTNUM(OFS_PARM0), 0, NULL, NULL);
+#else
 	int		i;
 	edict_t	*ent;
 
@@ -3146,6 +3675,7 @@ static void PF_nextent (void)
 			return;
 		}
 	}
+#endif
 }
 
 /*
@@ -3159,6 +3689,28 @@ vector aim(entity, missilespeed)
 cvar_t	sv_aim = {"sv_aim", "0.93", CVAR_NONE};
 static void PF_aim (void)
 {
+#ifdef PR_EXEC_LIVE
+	struct vm_aim aim;
+	struct vm_builtin_edicts edicts;
+	edict_t *ent = G_EDICT(OFS_PARM0);
+#ifndef H2W
+	const int h2targets = progs == pr_qplayer_image;
+#else
+	const int h2targets = false;
+#endif
+	trace_t tr;
+	VM_StartAim (&aim, &builtin_fields, ent, G_VECTOR(OFS_PARM1), *sv_globals.v_forward,
+		     PF_QuakeProgs (), h2targets, DAMAGE_YES);
+	do
+	{
+		float save_hull = ent->v.hull;
+		ent->v.hull = 0;
+		tr = SV_Move (aim.start, vec3_origin, vec3_origin, aim.end, false, ent);
+		ent->v.hull = save_hull;
+		edicts = PR_BuiltinEdicts ();
+	} while (VM_ResumeAim (&aim, &edicts, tr.ent, teamplay.integer, sv_aim.value,
+			       *sv_globals.v_forward, G_VECTOR(OFS_RETURN)));
+#else
 	edict_t	*ent, *check, *bestent;
 	vec3_t	start, dir, end, bestdir;
 	int		i, j;
@@ -3252,6 +3804,7 @@ static void PF_aim (void)
 	{
 		VectorCopy (bestdir, G_VECTOR(OFS_RETURN));
 	}
+#endif
 }
 
 /*
@@ -3263,6 +3816,10 @@ This was a major timewaster in progs, so it was converted to C
 */
 void PF_changeyaw (void)
 {
+#ifdef PR_EXEC_LIVE
+	edict_t *ent = PROG_TO_EDICT(*sv_globals.self);
+	G_FLOAT(OFS_RETURN) = VM_Turn (&ent->v.angles[1], ent->v.ideal_yaw, ent->v.yaw_speed);
+#else
 	edict_t		*ent;
 	float		ideal, current, move, speed;
 
@@ -3303,6 +3860,7 @@ void PF_changeyaw (void)
 	}
 
 	ent->v.angles[1] = anglemod (current + move);
+#endif
 }
 
 #ifndef H2W
@@ -3356,6 +3914,10 @@ PF_changepitch
 */
 static void PF_changepitch (void)
 {
+#ifdef PR_EXEC_LIVE
+	edict_t *ent = G_EDICT(OFS_PARM0);
+	VM_Turn (&ent->v.angles[0], ent->v.idealpitch, ent->v.pitch_speed);
+#else
 	edict_t		*ent;
 	float		ideal, current, move, speed;
 
@@ -3389,6 +3951,7 @@ static void PF_changepitch (void)
 	}
 
 	ent->v.angles[0] = anglemod (current + move);
+#endif
 }
 #endif	/* QUAKE2 */
 
@@ -3400,6 +3963,96 @@ MESSAGE WRITING
 ===============================================================================
 */
 
+#ifdef PR_EXEC_LIVE /* network */
+/* pr_network.rs selects the action; only C can resolve edicts, reserve
+ * signon space or raise a VM error. The MSG_Write* leaves are Rust already. */
+struct vm_write_dest {
+	sizebuf_t *buffer;
+	int action; /* reserve length for a direct buffer; otherwise a host action */
+};
+extern struct vm_write_dest VM_WriteDest (float, sizebuf_t *, sizebuf_t *, sizebuf_t *, int);
+extern void VM_WriteByte (sizebuf_t *, float, int (*)(int), int (*)(void), int);
+extern void VM_WriteChar (sizebuf_t *, float);
+extern void VM_WriteShort (sizebuf_t *, float);
+extern void VM_WriteLong (sizebuf_t *, float);
+extern void VM_WriteAngle (sizebuf_t *, float, int);
+extern int VM_StaticReserve (int, int *);
+extern void VM_WriteStatic (sizebuf_t *, int, float, float, float, float,
+			    float, float, const float *, const float *, int);
+
+#ifdef H2W
+#define PR_NET_HW 1
+#define PR_WIDE_ANGLES 0
+#else
+#define PR_NET_HW 0
+#define PR_WIDE_ANGLES H2_JSProtocol19 (sv_protocol)
+static int PR_QuakeTempEntity (void)
+{
+	return PR_InQuakeCode () && FS_QuakeMode () != FS_QUAKE_NONE;
+}
+#endif
+
+static sizebuf_t *WriteDest (void)
+{
+	int client;
+	struct vm_write_dest dest = VM_WriteDest (G_FLOAT(OFS_PARM0), &sv.reliable_datagram,
+#ifdef H2W
+						&sv.signon, &sv.multicast, sv.state == ss_loading);
+#else
+						&sv.signon, NULL, 0);
+	if (dest.buffer && dest.action)
+		SV_ReserveSignonSpace (dest.action);
+#endif
+	if (dest.buffer)
+		return dest.buffer;
+	switch (dest.action)
+	{
+	case MSG_BROADCAST:
+		return SV_BroadcastDest ();
+	case MSG_ONE:
+		client = VM_ClientIndex (NUM_FOR_EDICT(PROG_TO_EDICT(*sv_globals.msg_entity)), SV_MAXCLIENTS);
+		if (client < 0)
+			PR_RunError ("%s: not a client", __thisfunc__);
+		return &SV_NETMSG(svs.clients + client);
+#ifdef H2W
+	case -2:
+		PR_RunError ("%s: MSG_INIT can only be written in spawn functions", __thisfunc__);
+#endif
+	default:
+		PR_RunError ("%s: bad destination", __thisfunc__);
+	}
+}
+
+static void PF_WriteByte (void)
+{
+	sizebuf_t *buf = WriteDest ();
+#ifdef H2W
+	VM_WriteByte (buf, G_FLOAT(OFS_PARM1), NULL, NULL, svc_temp_entity);
+#else
+	VM_WriteByte (buf, G_FLOAT(OFS_PARM1), QuakeTEnt_ToWire, PR_QuakeTempEntity, svc_temp_entity);
+#endif
+}
+
+static void PF_WriteChar (void)
+{
+	VM_WriteChar (WriteDest(), G_FLOAT(OFS_PARM1));
+}
+
+static void PF_WriteShort (void)
+{
+	VM_WriteShort (WriteDest(), G_FLOAT(OFS_PARM1));
+}
+
+static void PF_WriteLong (void)
+{
+	VM_WriteLong (WriteDest(), G_FLOAT(OFS_PARM1));
+}
+
+static void PF_WriteAngle (void)
+{
+	VM_WriteAngle (WriteDest(), G_FLOAT(OFS_PARM1), PR_WIDE_ANGLES);
+}
+#else
 static sizebuf_t *WriteDest (void)
 {
 	int		entnum;
@@ -3530,6 +4183,7 @@ static void PF_WriteAngle (void)
 {
 	SV_WriteAngle (WriteDest(), G_FLOAT(OFS_PARM1));
 }
+#endif /* PR_EXEC_LIVE */
 
 static void PF_WriteCoord (void)
 {
@@ -3559,29 +4213,43 @@ static void PF_WriteEntity (void)
 static void PF_makestatic (void)
 {
 	edict_t	*ent;
+	int		index;
+#ifndef PR_EXEC_LIVE
 	int		i;
+#endif
 
 	ent = G_EDICT(OFS_PARM0);
 
 	#ifndef H2W
+	#ifdef PR_EXEC_LIVE
+	int reserve = VM_StaticReserve (PR_WIDE_ANGLES, &sv.num_static_entities);
+	if (!reserve)
+		Host_Error ("jsHexen2 protocol 19 supports only 256 static entities");
+	SV_ReserveSignonSpace (reserve);
+	#else
 	/* Native 18-byte record (rounded up), or 27 with float angles. */
 	if (H2_JSProtocol19 (sv_protocol) && ++sv.num_static_entities > 256)
 		Host_Error ("jsHexen2 protocol 19 supports only 256 static entities");
 	SV_ReserveSignonSpace (H2_JSProtocol19 (sv_protocol) ? 27 : 24);
+	#endif
 	#endif
 	MSG_WriteByte (&sv.signon,svc_spawnstatic);
 
 #if defined(H2W) && defined(VM_CALLBACKS)
 	/* Keep the opcode already written, but no index or ED_Free on error. */
 	extern int SV_TryModelIndex (const char *name, int *index);
-	int index;
 	if (SV_TryModelIndex (PR_GetString(ent->v.model), &index))
 		return;
-	MSG_WriteShort (&sv.signon, index);
 #else
-	MSG_WriteShort(&sv.signon, SV_ModelIndex(PR_GetString(ent->v.model)));
+	index = SV_ModelIndex(PR_GetString(ent->v.model));
 #endif
 
+#ifdef PR_EXEC_LIVE
+	VM_WriteStatic (&sv.signon, index, ent->v.frame, ent->v.colormap, ent->v.skin,
+			ent->v.scale, ent->v.drawflags, ent->v.abslight,
+			ent->v.origin, ent->v.angles, PR_WIDE_ANGLES);
+#else
+	MSG_WriteShort (&sv.signon, index);
 	MSG_WriteByte (&sv.signon, ent->v.frame);
 	MSG_WriteByte (&sv.signon, ent->v.colormap);
 	MSG_WriteByte (&sv.signon, ent->v.skin);
@@ -3594,6 +4262,7 @@ static void PF_makestatic (void)
 		MSG_WriteCoord(&sv.signon, ent->v.origin[i]);
 		SV_WriteAngle(&sv.signon, ent->v.angles[i]);
 	}
+#endif
 
 // throw the entity away now
 	ED_Free (ent);
@@ -3601,6 +4270,112 @@ static void PF_makestatic (void)
 
 //=============================================================================
 
+#ifdef PR_EXEC_LIVE
+extern void VM_SetSpawnParms (float *, const float *, size_t);
+extern const char *VM_ChangeLevel (qboolean *, int, int, const float *, int);
+extern float VM_Stof (const char *);
+extern float VM_Sqrt (float);
+
+static void PF_setspawnparms (void)
+{
+	int client = VM_ClientIndex (G_EDICTNUM(OFS_PARM0), SV_MAXCLIENTS);
+	if (client < 0)
+		PR_RunError ("Entity is not a client");
+	VM_SetSpawnParms (sv_globals.parm, svs.clients[client].spawn_parms, NUM_SPAWN_PARMS);
+}
+
+static void PF_changelevel (void)
+{
+	int quake = PF_QuakeProgs ();
+	const char *command = VM_ChangeLevel (&svs.changelevel_issued, PR_NET_HW, quake,
+					    sv_globals.serverflags, SFL_NEW_UNIT | SFL_NEW_EPISODE);
+	if (!command)
+		return;
+	if (quake)
+		Cbuf_AddText (va("%s %s\n", command, G_STRING(OFS_PARM0)));
+	else
+		Cbuf_AddText (va("%s %s %s\n", command, G_STRING(OFS_PARM0), G_STRING(OFS_PARM1)));
+}
+
+#ifdef QUAKE2
+struct vm_water {
+	float movetype, health, deadflag, level, kind;
+	float *flags, *air, *pain, *dmg, *dmgtime, *suit, *velocity;
+	float damage;
+	int phase, channel;
+};
+extern const char *VM_WaterMove (struct vm_water *, double, double);
+extern float VM_Sin (float);
+extern float VM_Cos (float);
+
+static void PF_WaterMove (void)
+{
+	edict_t *self = PROG_TO_EDICT(*sv_globals.self);
+	struct vm_water w = {
+		self->v.movetype, self->v.health, self->v.deadflag,
+		self->v.waterlevel, self->v.watertype, &self->v.flags,
+		&self->v.air_finished, &self->v.pain_finished, &self->v.dmg,
+		&self->v.dmgtime, &self->v.radsuit_finished, self->v.velocity,
+		0, 0, 0
+	};
+	const char *sample;
+	while ((sample = VM_WaterMove (&w, sv.time, host_frametime)) != NULL)
+		SV_StartSound (self, w.channel, sample, 255, 1);
+	G_FLOAT(OFS_RETURN) = w.damage;
+}
+
+static void PF_sin (void)
+{
+	G_FLOAT(OFS_RETURN) = VM_Sin (G_FLOAT(OFS_PARM0));
+}
+
+static void PF_cos (void)
+{
+	G_FLOAT(OFS_RETURN) = VM_Cos (G_FLOAT(OFS_PARM0));
+}
+#endif
+
+#ifdef H2W
+extern const char *VM_LogFrag (sizebuf_t *, int, const char *, const char *);
+extern const char *VM_InfoKey (const char *(*)(const char *, const char *),
+			       const char *, const char *, const char *);
+extern int VM_NetInt (float);
+
+static void PF_logfrag (void)
+{
+	int killer = VM_ClientIndex (G_EDICTNUM(OFS_PARM0), SV_MAXCLIENTS);
+	int killed = VM_ClientIndex (G_EDICTNUM(OFS_PARM1), SV_MAXCLIENTS);
+	const char *s;
+	if (killer < 0 || killed < 0)
+		return;
+	s = VM_LogFrag (svs.log, svs.logsequence, svs.clients[killer].name, svs.clients[killed].name);
+	if (sv_fraglogfile)
+	{
+		fprintf (sv_fraglogfile, "%s", s);
+		fflush (sv_fraglogfile);
+	}
+}
+
+static void PF_infokey (void)
+{
+	int entity = G_EDICTNUM(OFS_PARM0);
+	int client = VM_ClientIndex (entity, SV_MAXCLIENTS);
+	const char *key = G_STRING(OFS_PARM1);
+	const char *info = !entity ? svs.info : client >= 0 ? svs.clients[client].userinfo : NULL;
+	RETURN_STRING (VM_InfoKey (Info_ValueForKey, key, info, entity ? NULL : localinfo));
+}
+
+static void PF_multicast (void)
+{
+	SV_Multicast (G_VECTOR(OFS_PARM0), VM_NetInt (G_FLOAT(OFS_PARM1)));
+}
+#endif
+
+static void PF_sqrt (void)
+{
+	G_FLOAT(OFS_RETURN) = VM_Sqrt (G_FLOAT(OFS_PARM0));
+}
+#else
 /*
 ==============
 PF_setspawnparms
@@ -3806,23 +4581,6 @@ static void PF_cos (void)
 }
 #endif	/* QUAKE2 */
 
-/* HexenWorld's #101; Quake's progs reach it as #81 (PF_QuakeStof, #1291). */
-/*
-==============
-PF_stof
-
-float(string s) stof
-==============
-*/
-static void PF_stof (void)
-{
-	const char	*s;
-
-	s = G_STRING(OFS_PARM0);
-
-	G_FLOAT(OFS_RETURN) = atof(s);
-}
-
 #ifdef H2W
 /*
 ==============
@@ -3914,6 +4672,17 @@ static void PF_sqrt (void)
 {
 	G_FLOAT(OFS_RETURN) = sqrt(G_FLOAT(OFS_PARM0));
 }
+#endif /* PR_EXEC_LIVE */
+
+/* HexenWorld's #101; Quake's progs reach it as #81 (PF_QuakeStof, #1291). */
+static void PF_stof (void)
+{
+#ifdef PR_EXEC_LIVE
+	G_FLOAT(OFS_RETURN) = VM_Stof (G_STRING(OFS_PARM0));
+#else
+	G_FLOAT(OFS_RETURN) = atof (G_STRING(OFS_PARM0));
+#endif
+}
 
 static void PF_Fixme (void)
 {
@@ -3923,11 +4692,17 @@ static void PF_Fixme (void)
 
 static void PF_plaque_draw (void)
 {
+#ifdef PR_EXEC_LIVE
+	extern int VM_Plaque (float, int, int *);
+	int idx;
+	if (!VM_Plaque (G_FLOAT(OFS_PARM1), host_string_count, &idx))
+#else
 	int idx = (int) G_FLOAT(OFS_PARM1);
 
 	/* 0 means "clear the plaquemessage", hence
 	 * the check for idx < 0 and NOT for idx < 1 */
 	if (idx < 0 || idx > host_string_count)
+#endif
 	{
 		PR_RunError ("%s: unexpected index %d (host_string_count: %d)",
 					__thisfunc__, idx, host_string_count);
@@ -3937,6 +4712,34 @@ static void PF_plaque_draw (void)
 	MSG_WriteShort (WriteDest(), idx);
 }
 
+#ifdef PR_EXEC_LIVE
+struct vm_rain {
+	vec3_t origin;
+	int x, y, color, count;
+};
+extern struct vm_rain VM_Rain (const float *, const float *, const float *, float, float);
+extern void VM_WriteRain (sizebuf_t *, int, const struct vm_rain *, const float *, int);
+extern void VM_ParticleExplosion (sizebuf_t *, int, const float *, float, float, float);
+
+static void PF_rain_go (void)
+{
+	struct vm_rain rain = VM_Rain (G_VECTOR(OFS_PARM0), G_VECTOR(OFS_PARM1),
+				       G_VECTOR(OFS_PARM3), G_FLOAT(OFS_PARM4), G_FLOAT(OFS_PARM5));
+#ifdef H2W
+	SV_StartRainEffect (rain.origin, G_VECTOR(OFS_PARM2), rain.x, rain.y, rain.color, rain.count);
+#else
+	VM_WriteRain (SV_BroadcastDest (), svc_raineffect, &rain, G_VECTOR(OFS_PARM2), PR_WIDE_ANGLES);
+#endif
+}
+
+static void PF_particleexplosion (void)
+{
+	VM_ParticleExplosion (SV_BroadcastDest (), svc_particle_explosion, G_VECTOR(OFS_PARM0),
+			      G_FLOAT(OFS_PARM1), G_FLOAT(OFS_PARM2), G_FLOAT(OFS_PARM3));
+}
+#undef PR_NET_HW
+#undef PR_WIDE_ANGLES
+#else
 static void PF_rain_go (void)
 {
 	float	*min_org, *max_org, *e_size;
@@ -3998,16 +4801,34 @@ static void PF_particleexplosion (void)
 	MSG_WriteShort(dg, radius);
 	MSG_WriteShort(dg, counter);
 }
+#endif /* PR_EXEC_LIVE: network */
 
 #ifndef H2W
 /* jsHexen2 overloads #67 only for a live chase.  In particular the world
  * argument means "lost sight", not "head for the world origin".  Never
  * inspect the old parameter slots for a one-argument movetogoal. */
+#ifdef PR_EXEC_LIVE
+struct vm_goal_rules { int step, onground, partial, fly, swim; };
+struct vm_goal { int action, visible; const float *destination; };
+enum { VM_GOAL_CLASSIC, VM_GOAL_REJECT, VM_GOAL_PURSUE };
+extern struct vm_goal VM_Pursuit (const struct vm_goal_rules *, const float *,
+		int, float, float, int, int, int, int);
+#endif
+
 static int PF_TryMoveToGoal (void)
 {
 	edict_t		*ent, *enemy;
 	dfunction_t	*oldf;
-	int		oldself, flags, target;
+	int		oldself, visible;
+	const float	*destination;
+#ifdef PR_EXEC_LIVE
+	static const struct vm_goal_rules rules = {
+		MOVETYPE_STEP, FL_ONGROUND, FL_PARTIALGROUND, FL_FLY, FL_SWIM
+	};
+	struct vm_goal goal;
+#else
+	int		flags, target;
+#endif
 	float		dist;
 
 	if ((pr_argc != 2 && pr_argc != 3) || !Cvar_VariableValue ("jsp_monstermovement"))
@@ -4015,6 +4836,18 @@ static int PF_TryMoveToGoal (void)
 
 	oldself = *sv_globals.self;
 	ent = PROG_TO_EDICT(oldself);
+#ifdef PR_EXEC_LIVE
+	goal = VM_Pursuit (&rules, G_VECTOR(OFS_PARM0), pr_argc, ent->v.flags, ent->v.movetype,
+			   ent->v.enemy, ent->v.goalentity, pr_edict_size, sv.num_edicts);
+	if (goal.action == VM_GOAL_CLASSIC)
+		goto classic;
+	G_FLOAT(OFS_RETURN) = 0;
+	if (goal.action == VM_GOAL_REJECT)
+		return 0;
+	dist = G_FLOAT(OFS_PARM0);
+	visible = goal.visible;
+	destination = goal.destination;
+#else
 	flags = (int)ent->v.flags;
 	target = G_INT(OFS_PARM1);
 	dist = G_FLOAT(OFS_PARM0);
@@ -4029,6 +4862,9 @@ static int PF_TryMoveToGoal (void)
 	if (ent->v.enemy <= 0 || ent->v.enemy % pr_edict_size ||
 	    ent->v.enemy / pr_edict_size >= sv.num_edicts)
 		return 0;
+	visible = target != 0;
+	destination = pr_argc == 3 ? G_VECTOR(OFS_PARM2) : NULL;
+#endif
 	enemy = PROG_TO_EDICT(ent->v.enemy);
 	if (enemy->free)
 		return 0;
@@ -4037,13 +4873,11 @@ static int PF_TryMoveToGoal (void)
 	oldf = pr_xfunction;
 #ifdef VM_CALLBACKS
 	int moved;
-	if (Move_TryPursueGoal (ent, enemy, dist, target != 0,
-				pr_argc == 3 ? G_VECTOR(OFS_PARM2) : NULL, &moved))
+	if (Move_TryPursueGoal (ent, enemy, dist, visible, destination, &moved))
 		return 1;
 	G_FLOAT(OFS_RETURN) = moved;
 #else
-	G_FLOAT(OFS_RETURN) = SV_PursueGoal (ent, enemy, dist, target != 0,
-					       pr_argc == 3 ? G_VECTOR(OFS_PARM2) : NULL);
+	G_FLOAT(OFS_RETURN) = SV_PursueGoal (ent, enemy, dist, visible, destination);
 #endif
 	pr_xfunction = oldf;
 	*sv_globals.self = oldself;
@@ -4067,6 +4901,10 @@ static void PF_movetogoal (void)
 #endif
 #endif
 
+#ifdef PR_EXEC_LIVE
+extern int VM_MoveStep (const float *, float *);
+#endif
+
 static void PF_movestep (void)
 {
 	vec3_t v;
@@ -4077,10 +4915,14 @@ static void PF_movestep (void)
 
 	ent = PROG_TO_EDICT(*sv_globals.self);
 
+#ifdef PR_EXEC_LIVE
+	set_trace = VM_MoveStep (G_VECTOR(OFS_PARM0), v);
+#else
 	v[0] = G_FLOAT(OFS_PARM0);
 	v[1] = G_FLOAT(OFS_PARM1);
 	v[2] = G_FLOAT(OFS_PARM2);
 	set_trace = G_FLOAT(OFS_PARM3);
+#endif
 
 // save program state, because SV_movestep may call other progs
 	oldf = pr_xfunction;
@@ -4096,6 +4938,9 @@ static void PF_movestep (void)
 
 static void PF_Cos (void)
 {
+#ifdef PR_EXEC_LIVE
+	G_FLOAT(OFS_RETURN) = VM_Degrees (G_FLOAT(OFS_PARM0), false);
+#else
 	float angle;
 
 	angle = G_FLOAT(OFS_PARM0);
@@ -4103,10 +4948,14 @@ static void PF_Cos (void)
 	angle = angle * M_PI * 2 / 360;
 
 	G_FLOAT(OFS_RETURN) = cos(angle);
+#endif
 }
 
 static void PF_Sin (void)
 {
+#ifdef PR_EXEC_LIVE
+	G_FLOAT(OFS_RETURN) = VM_Degrees (G_FLOAT(OFS_PARM0), true);
+#else
 	float angle;
 
 	angle = G_FLOAT(OFS_PARM0);
@@ -4114,12 +4963,22 @@ static void PF_Sin (void)
 	angle = angle * M_PI * 2 / 360;
 
 	G_FLOAT(OFS_RETURN) = sin(angle);
+#endif
 }
 
 /* #63 advances, #65 rewinds. Only HexenWorld's advance accepts a
  * descending range, and it reports a wrap for every one-frame range. */
 static void PF_StepFrame (qboolean rewind)
 {
+#ifdef PR_EXEC_LIVE
+	edict_t *ent = PROG_TO_EDICT (*sv_globals.self);
+#ifdef H2W
+	const int hw = 1;
+#else
+	const int hw = 0;
+#endif
+	G_FLOAT(OFS_RETURN) = VM_Frame (&ent->v.frame, G_FLOAT(OFS_PARM0), G_FLOAT(OFS_PARM1), rewind, hw);
+#else
 	edict_t *ent = PROG_TO_EDICT (*sv_globals.self);
 	float start = G_FLOAT(OFS_PARM0);
 	float end = G_FLOAT(OFS_PARM1);
@@ -4153,6 +5012,7 @@ static void PF_StepFrame (qboolean rewind)
 		ent->v.frame += rewind ? -1 : 1;
 		G_FLOAT(OFS_RETURN) = ent->v.frame == end ? 2 : 0;
 	}
+#endif
 }
 
 static void PF_AdvanceFrame (void)
@@ -4172,6 +5032,10 @@ static void PF_RewindFrame (void)
 
 static void PF_advanceweaponframe (void)
 {
+#ifdef PR_EXEC_LIVE
+	edict_t *ent = PROG_TO_EDICT (*sv_globals.self);
+	G_FLOAT(OFS_RETURN) = VM_WeaponFrame (&ent->v.weaponframe, G_FLOAT(OFS_PARM0), G_FLOAT(OFS_PARM1));
+#else
 	edict_t *ent;
 	float startframe, endframe;
 	float state;
@@ -4205,8 +5069,21 @@ static void PF_advanceweaponframe (void)
 	}
 
 	G_FLOAT(OFS_RETURN) = state;
+#endif
 }
 
+static void PF_starteffect (void)
+{
+	#ifndef H2W
+	SV_ParseEffect(&sv.reliable_datagram);
+	#else
+	SV_ParseEffect(NULL);
+	#endif
+}
+
+/* Class and effect builtins. Keep the C writers as the differential oracle
+ * (also the protocol contract read by hw_ce_layout_check.py). */
+#ifndef PR_EXEC_LIVE
 static void PF_setclass (void)
 {
 	float		newclass;
@@ -4317,15 +5194,6 @@ static void PF_updateSiegeInfo (void)
 	}
 }
 #endif /* H2W */
-
-static void PF_starteffect (void)
-{
-	#ifndef H2W
-	SV_ParseEffect(&sv.reliable_datagram);
-	#else
-	SV_ParseEffect(NULL);
-	#endif
-}
 
 static void PF_endeffect (void)
 {
@@ -4482,6 +5350,201 @@ static void PF_updateeffect (void)
 	SV_MulticastSpecific (sv.Effects[idx].client_list, true);
 }
 #endif /* H2W */
+#else /* PR_EXEC_LIVE */
+extern int VM_EffectPrecache (const char *name, const char *const *names, int first, int count);
+extern int VM_EffectSlot (float raw, int count, void *slots, size_t stride, size_t kind,
+			 const float *expected, int end);
+#ifdef H2W
+_Static_assert (CLASS_DEMON == 5 && CLASS_PALADIN == 1, "VM_HWClass");
+extern float VM_HWClass (float requested, int siege_mode, int siege_fields);
+extern int VM_ClassByte (int playerclass, float level);
+extern int VM_SiegeLimit (float limit);
+#endif
+
+static void PF_setclass (void)
+{
+	int slot = VM_ClientIndex (G_EDICTNUM(OFS_PARM0), SV_MAXCLIENTS);
+	edict_t *e = G_EDICT(OFS_PARM0);
+	float newclass = G_FLOAT(OFS_PARM1);
+	client_t *client, *old;
+#ifdef H2W
+	char temp[32];
+#endif
+	if (slot < 0)
+	{
+		Con_Printf ("tried to change class of a non-client\n");
+		return;
+	}
+	old = host_client;
+	host_client = client = &svs.clients[slot];
+#ifdef H2W
+	newclass = VM_HWClass (newclass, dmMode.integer == DM_SIEGE, SV_PROGS_HAVE_SIEGE != NULL);
+#else
+	Host_ClientCommands ("playerclass %i\n", (int)newclass);
+	host_client = old;
+#endif
+	/* Apply immediately, before the client can echo the command. */
+	e->v.playerclass = newclass;
+	client->playerclass = newclass;
+#ifdef H2W
+	sprintf (temp, "%d", client->playerclass);
+	/* Only SV_ExtractFromUserinfo owns the deduplicated name (#679). */
+	Info_SetValueForKey (client->userinfo, "playerclass", temp, MAX_INFO_STRING);
+	client->sendinfo = true;
+	MSG_WriteByte (&sv.reliable_datagram, svc_updatepclass);
+	MSG_WriteByte (&sv.reliable_datagram, slot);
+	MSG_WriteByte (&sv.reliable_datagram, VM_ClassByte (client->playerclass, e->v.level));
+	host_client = old;
+#endif
+}
+
+#ifdef H2W
+static void PF_setsiegeteam (void)
+{
+	int slot;
+	client_t *old;
+	if (!SV_PROGS_HAVE_SIEGE)
+		return;
+	slot = VM_ClientIndex (G_EDICTNUM(OFS_PARM0), SV_MAXCLIENTS);
+	if (slot < 0)
+	{
+		Con_Printf ("tried to change siege_team of a non-client\n");
+		return;
+	}
+	old = host_client;
+	host_client = &svs.clients[slot];
+	G_EDICT(OFS_PARM0)->v.siege_team = G_FLOAT(OFS_PARM1);
+	host_client->siege_team = G_FLOAT(OFS_PARM1);
+	MSG_WriteByte (&sv.reliable_datagram, svc_updatesiegeteam);
+	MSG_WriteByte (&sv.reliable_datagram, slot);
+	MSG_WriteByte (&sv.reliable_datagram, host_client->siege_team);
+	host_client = old;
+}
+
+static void PF_updateSiegeInfo (void)
+{
+	int i;
+	for (i = 0; i < SV_MAXCLIENTS; ++i)
+	{
+		client_t *client = &svs.clients[i];
+		if (client->state < cs_connected)
+			continue;
+		MSG_WriteByte (&SV_NETMSG(client), svc_updatesiegeinfo);
+		MSG_WriteByte (&SV_NETMSG(client), VM_SiegeLimit (timelimit.value));
+		MSG_WriteByte (&SV_NETMSG(client), VM_SiegeLimit (fraglimit.value));
+	}
+}
+#endif
+
+static int PF_EffectSlot (float raw, const float *expected, int end)
+{
+	return VM_EffectSlot (raw, MAX_EFFECTS, sv.Effects, sizeof(sv.Effects[0]),
+			      offsetof(struct EffectT, type), expected, end);
+}
+
+static void PF_endeffect (void)
+{
+	int idx = PF_EffectSlot (G_FLOAT(OFS_PARM1), NULL, true);
+#ifdef H2W
+	sizebuf_t *msg = &sv.multicast;
+#else
+	sizebuf_t *msg = &sv.reliable_datagram;
+#endif
+	if (idx < 0)
+		return;
+	MSG_WriteByte (msg, svc_end_effect);
+	MSG_WriteByte (msg, idx);
+#ifdef H2W
+	SV_Multicast (vec3_origin, MULTICAST_ALL_R);
+#endif
+}
+
+#ifdef H2W
+extern void VM_TurnEffect (float *origin, float *velocity, const float *pos, const float *dir);
+
+static void PF_EffectCoords (const float *v)
+{
+	MSG_WriteCoord (&sv.multicast, v[0]);
+	MSG_WriteCoord (&sv.multicast, v[1]);
+	MSG_WriteCoord (&sv.multicast, v[2]);
+}
+
+static void PF_turneffect (void)
+{
+	int idx = PF_EffectSlot (G_FLOAT(OFS_PARM0), NULL, false);
+	if (idx < 0)
+		return;
+	VM_TurnEffect (sv.Effects[idx].ef.Missile.origin, sv.Effects[idx].ef.Missile.velocity,
+		       G_VECTOR(OFS_PARM1), G_VECTOR(OFS_PARM2));
+	MSG_WriteByte (&sv.multicast, svc_turn_effect);
+	MSG_WriteByte (&sv.multicast, idx);
+	MSG_WriteFloat (&sv.multicast, sv.time);
+	PF_EffectCoords (G_VECTOR(OFS_PARM1));
+	PF_EffectCoords (G_VECTOR(OFS_PARM2));
+	SV_MulticastSpecific (sv.Effects[idx].client_list, true);
+}
+
+typedef struct {
+	size_t owner, material, state, active, turned, vel, origin, missile_angle, missile_origin;
+} pr_effect_fields_t;
+
+typedef union {
+	int octet;
+	float scalar;
+	const float *position;
+} pr_effect_value_t;
+
+enum { EF_DONE, EF_BYTE, EF_ENTITY, EF_ANGLE, EF_COORD, EF_POSITION };
+extern int VM_EffectWrite (const pr_effect_fields_t *fields, void *slot, int kind,
+			   const float *parm2, int step, pr_effect_value_t *out);
+
+_Static_assert (CE_SCARABCHAIN == 49 && CE_HWSHEEPINATOR == 44 &&
+		CE_HWXBOWSHOOT == 52 && CE_HWDRILLA == 54, "VM_EffectWrite types");
+_Static_assert (OFS_PARM3 == OFS_PARM2 + 3 && OFS_PARM4 == OFS_PARM2 + 6 &&
+		OFS_PARM5 == OFS_PARM2 + 9, "VM_EffectWrite vectors");
+/* Command bits 4..6 select a vector in the effect's storage, including
+ * unused codes beyond the stock five bolts. */
+#define EF_FIELD(member) offsetof(struct EffectT, ef.member)
+_Static_assert (EF_FIELD(Xbow.vel) + 8 * sizeof(vec3_t) <= sizeof(struct EffectT) &&
+		EF_FIELD(Xbow.origin) + 8 * sizeof(vec3_t) <= sizeof(struct EffectT),
+		"VM_EffectWrite bolt offsets");
+static const pr_effect_fields_t pr_effect_fields = {
+	EF_FIELD(Chain.owner), EF_FIELD(Chain.material), EF_FIELD(Chain.state),
+	EF_FIELD(Xbow.activebolts), EF_FIELD(Xbow.turnedbolts), EF_FIELD(Xbow.vel),
+	EF_FIELD(Xbow.origin), EF_FIELD(Missile.angle), EF_FIELD(Missile.origin)
+};
+#undef EF_FIELD
+
+static void PF_updateeffect (void)
+{
+	int idx = PF_EffectSlot (G_FLOAT(OFS_PARM0), G_VECTOR(OFS_PARM1), false);
+	int type, step, op;
+	pr_effect_value_t value;
+	if (idx < 0)
+		return;
+	type = sv.Effects[idx].type;
+	MSG_WriteByte (&sv.multicast, svc_update_effect);
+	MSG_WriteByte (&sv.multicast, idx);
+	MSG_WriteByte (&sv.multicast, type);
+	for (step = 0; ; step++)
+	{
+		op = VM_EffectWrite (&pr_effect_fields, &sv.Effects[idx], type,
+				     G_VECTOR(OFS_PARM2), step, &value);
+		if (op == EF_DONE)
+			break;
+		switch (op)
+		{
+		case EF_BYTE: MSG_WriteByte (&sv.multicast, value.octet); break;
+		case EF_ENTITY: MSG_WriteShort (&sv.multicast, G_EDICTNUM(OFS_PARM2)); break;
+		case EF_ANGLE: MSG_WriteAngle (&sv.multicast, value.scalar); break;
+		case EF_COORD: MSG_WriteCoord (&sv.multicast, value.scalar); break;
+		case EF_POSITION: PF_EffectCoords (value.position); break;
+		}
+	}
+	SV_MulticastSpecific (sv.Effects[idx].client_list, true);
+}
+#endif /* H2W */
+#endif /* class and effect builtins */
 
 #if 0	/* not used */
 static void PF_randomrange(void)
@@ -4545,6 +5608,9 @@ static void PF_randomvvalue(void)
 
 static void PF_concatv(void)
 {
+#ifdef PR_EXEC_LIVE
+	VM_ConcatV (G_VECTOR(OFS_RETURN), G_VECTOR(OFS_PARM0), G_VECTOR(OFS_PARM1));
+#else
 	float *in,*range;
 	vec3_t result;
 
@@ -4566,6 +5632,7 @@ static void PF_concatv(void)
 		result[2] = range[2];
 
 	VectorCopy (result, G_VECTOR(OFS_RETURN));
+#endif
 }
 
 static void PF_GetString(void)
@@ -4594,6 +5661,10 @@ static void PF_GetString(void)
 static void PF_v_factor(void)
 // returns (v_right * factor_x) + (v_forward * factor_y) + (v_up * factor_z)
 {
+#ifdef PR_EXEC_LIVE
+	VM_Factor (G_VECTOR(OFS_RETURN), G_VECTOR(OFS_PARM0), NULL, NULL,
+		   *sv_globals.v_right, *sv_globals.v_forward, *sv_globals.v_up);
+#else
 	float *range;
 	vec3_t result;
 
@@ -4612,11 +5683,20 @@ static void PF_v_factor(void)
 		    ((*sv_globals.v_up)[2] * range[2]);
 
 	VectorCopy (result, G_VECTOR(OFS_RETURN));
+#endif
 }
 
 static void PF_v_factorrange(void)
 // returns (v_right * factor_x) + (v_forward * factor_y) + (v_up * factor_z)
 {
+#ifdef PR_EXEC_LIVE
+	vec3_t draws;
+	draws[0] = PR_RandomFloat ();
+	draws[1] = PR_RandomFloat ();
+	draws[2] = PR_RandomFloat ();
+	VM_Factor (G_VECTOR(OFS_RETURN), G_VECTOR(OFS_PARM0), G_VECTOR(OFS_PARM1), draws,
+		   *sv_globals.v_right, *sv_globals.v_forward, *sv_globals.v_up);
+#else
 	float num, *minv, *maxv;
 	vec3_t result, r2;
 
@@ -4643,6 +5723,7 @@ static void PF_v_factorrange(void)
 		((*sv_globals.v_up)[2] * result[2]);
 
 	VectorCopy (r2, G_VECTOR(OFS_RETURN));
+#endif
 }
 
 #if !defined(H2W)
@@ -4650,7 +5731,11 @@ static void PF_matchAngleToSlope(void)
 {
 	edict_t	*actor;
 	vec3_t v_forward, old_forward, old_right, new_angles2 = { 0, 0, 0 };
+#ifdef PR_EXEC_LIVE
+	float pitch;
+#else
 	float pitch, mod, dot;
+#endif
 
 	// OFS_PARM0 is used by PF_vectoangles below
 	actor = G_EDICT(OFS_PARM1);
@@ -4665,6 +5750,9 @@ static void PF_matchAngleToSlope(void)
 
 	AngleVectors(new_angles2, v_forward, *sv_globals.v_right, *sv_globals.v_up);
 
+#ifdef PR_EXEC_LIVE
+	VM_Slope (actor->v.angles, pitch, v_forward, old_forward, old_right);
+#else
 	mod = DotProduct(v_forward, old_right);
 
 	if (mod < 0)
@@ -4676,8 +5764,22 @@ static void PF_matchAngleToSlope(void)
 
 	actor->v.angles[0] = dot * pitch;
 	actor->v.angles[2] = (1-fabs(dot)) * pitch * mod;
+#endif
 }
 
+/* Objective and extended inventory builtins (Hexen II), weapon sounds
+ * and the existing Rust multieffect and seed calls (HexenWorld). */
+#ifdef PR_EXEC_LIVE
+extern int VM_UpdateObjective (unsigned idx, unsigned mode, unsigned *low, unsigned *high);
+
+static void PF_updateInfoPlaque (void)
+{
+	unsigned idx = G_FLOAT(OFS_PARM0);
+	unsigned mode = G_FLOAT(OFS_PARM1);
+	if (!VM_UpdateObjective (idx, mode, &info_mask, &info_mask2))
+		PR_RunError ("%s: bad objective index %u", __thisfunc__, idx);
+}
+#else
 static void PF_updateInfoPlaque (void)
 {
 /* update the objectives in the mission pack :
@@ -4714,6 +5816,7 @@ static void PF_updateInfoPlaque (void)
 		*use ^= check;
 	}
 }
+#endif
 
 static void PF_doWhiteFlash(void)
 {
@@ -4758,6 +5861,10 @@ static void PF_weapon_sound(void)
 	entity = G_EDICT(OFS_PARM0);
 	sample = G_STRING(OFS_PARM1);
 
+#ifdef PR_EXEC_LIVE
+	sound_num = VM_EffectPrecache (sample, sv.sound_precache, 1, MAX_SOUNDS);
+	if (sound_num < 0)
+#else
 	for (sound_num = 1; sound_num < MAX_SOUNDS && sv.sound_precache[sound_num]; sound_num++)
 	{
 		if (!strcmp(sample, sv.sound_precache[sound_num]))
@@ -4765,6 +5872,7 @@ static void PF_weapon_sound(void)
 	}
 
 	if (sound_num == MAX_SOUNDS || !sv.sound_precache[sound_num])
+#endif
 	{
 		Con_Printf ("%s: %s not precached\n", __thisfunc__, sample);
 		return;
@@ -4784,10 +5892,14 @@ static int PF_EffectModelIndex (void)
 #if !defined(SERVERONLY) && defined(GLQUAKE)
 	if (!isDedicated)
 	{
+#ifdef PR_EXEC_LIVE
+		return VM_EffectPrecache (name, sv.model_precache, 0, MAX_MODELS);
+#else
 		int i;
 		for (i = 0; i < MAX_MODELS && sv.model_precache[i]; i++)
 			if (!strcmp (sv.model_precache[i], name))
 				return i;
+#endif
 	}
 #endif
 	return -1;
@@ -4851,6 +5963,18 @@ PF_strhash
 float(string s) strhash
 =================
 */
+#ifdef PR_EXEC_LIVE
+extern float VM_StrHash (const char *text);
+extern int VM_RegisterExItem (void *items, size_t stride, size_t id_offset,
+			      int capacity, int *count, float item);
+
+static void PF_strhash(void)
+{
+	const char *s = G_STRING(OFS_PARM0);
+	PR_CheckEmptyString (s);
+	G_FLOAT(OFS_RETURN) = VM_StrHash (s);
+}
+#else
 static void PF_strhash(void)
 {
 	const char	*s;
@@ -4866,6 +5990,7 @@ static void PF_strhash(void)
 
 	G_FLOAT(OFS_RETURN) = (float)hash;
 }
+#endif
 
 /* Extended inventory (protocol 21).  Hexen II only: HexenWorld has no
  * sv.ex_items, no client_t::ex_inventory, and its own builtin numbering --
@@ -4883,6 +6008,12 @@ static void PF_register_ex_item(void)
 	item_id = G_FLOAT(OFS_PARM1);
 	PR_CheckEmptyString(item_img);
 
+#ifdef PR_EXEC_LIVE
+	i = VM_RegisterExItem (sv.ex_items, sizeof(ex_item_t), offsetof(ex_item_t, id),
+			       MAX_ITEMS_EX, &sv.num_ex_items, item_id);
+	if (i >= 0)
+		q_strlcpy (sv.ex_items[i].icon, item_img, MAX_QPATH);
+#else
 	for (i = 0; i < MAX_ITEMS_EX; i++)
 	{
 		if (sv.ex_items[i].id != 0)
@@ -4901,6 +6032,7 @@ static void PF_register_ex_item(void)
 			break;
 		}
 	}
+#endif
 
 	//PR_RunError("%s: overflow", __thisfunc__);
 }
@@ -4919,17 +6051,25 @@ static void PF_update_ex_item(void)
 	item_id = G_FLOAT(OFS_PARM1);
 	item_count = G_FLOAT(OFS_PARM2);
 
+#ifdef PR_EXEC_LIVE
+	i = VM_ClientIndex (NUM_FOR_EDICT(ent), svs.maxclients);
+	if (i < 0)
+		PR_RunError("Entity is not a client");
+	client = &svs.clients[i];
+#else
 	i = NUM_FOR_EDICT(ent);
 	if (i < 1 || i > svs.maxclients)
 		PR_RunError("Entity is not a client");
 
 	client = svs.clients + (i - 1);
+#endif
 	result = INV_UpdateExItem(client->ex_inventory, item_id, item_count, true);
 
 	G_FLOAT(OFS_RETURN) = result;
 	//PR_RunError("%s: overflow", __thisfunc__);
 }
 #endif	/* !H2W */
+/* End of objective and extended inventory builtins. */
 
 
 
@@ -4999,7 +6139,11 @@ static void PF_walkpathtogoal (void)
  * hold nothing that could end the quotes or the command. */
 static void PF_localsound (void)
 {
+#ifdef PR_EXEC_LIVE
+	const char *sample, *name;
+#else
 	const char	*sample, *name, *c;
+#endif
 	client_t	*client;
 	int		entnum;
 
@@ -5012,6 +6156,13 @@ static void PF_localsound (void)
 		Con_Printf ("tried to localsound to a non-client\n");
 		return;
 	}
+#ifdef PR_EXEC_LIVE
+	if (!VM_LocalSample (sample))
+	{
+		Con_Printf ("SV_LocalSound: %s is not a sound name\n", sample);
+		return;
+	}
+#else
 	for (c = sample; *c; c++)
 	{
 		if (!(q_isalnum (*c) || *c == '_' || *c == '-' || *c == '.' || *c == '/'))
@@ -5020,6 +6171,7 @@ static void PF_localsound (void)
 			return;
 		}
 	}
+#endif
 	name = PR_SoundToPlay (sample);
 	if (!sample[0] || !PR_SoundPrecached (name))
 	{
@@ -5344,6 +6496,10 @@ static int PR_BuiltinNumber (builtin_t func)
 int PR_QuakeRereleaseEntry (int first_statement, int parm_start, int locals,
 			    const char *name)
 {
+#ifdef PR_EXEC_LIVE
+	return VM_QuakeEntry (first_statement, parm_start, locals, name, pr_quake_rerelease,
+			      sizeof(pr_quake_rerelease) / sizeof(*pr_quake_rerelease));
+#else
 	size_t	i;
 
 	for (i = 0; i < sizeof(pr_quake_rerelease) / sizeof(pr_quake_rerelease[0]); i++)
@@ -5356,6 +6512,7 @@ int PR_QuakeRereleaseEntry (int first_statement, int parm_start, int locals,
 			return (int) i;
 	}
 	return -1;
+#endif
 }
 
 /* Called by PR_BindQuakeABI while the Quake image is the current one, so its
@@ -5389,6 +6546,15 @@ void PR_BindQuakeBuiltins (void)
  * already relocated into the joined image. */
 void PR_QuakePlayerPrecache (func_t worldspawn)
 {
+#ifdef PR_EXEC_LIVE
+	int next = pr_functions[worldspawn].first_statement;
+	int slot, arg;
+	while ((slot = VM_NextPrecache (progs, pr_statements, pr_functions, pr_globals,
+				        pr_numbuiltins, &next, &arg)) != 0)
+	{
+		builtin_t b = pr_builtin[slot];
+		const char *s = PR_GetString (arg);
+#else
 	const dfunction_t *ws = &pr_functions[worldspawn];
 	int i;
 
@@ -5414,6 +6580,7 @@ void PR_QuakePlayerPrecache (func_t worldspawn)
 			continue;
 		b = pr_builtin[-fn->first_statement];
 		s = PR_GetString (G_INT(store->a));
+#endif
 		if (b == PF_precache_sound || b == PF_precache_sound2)
 			PR_PrecacheSoundSide (s, true);	/* the Quake player's own */
 		else if (b == PF_precache_model || b == PF_precache_model2)

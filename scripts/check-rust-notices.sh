@@ -119,6 +119,22 @@ derived_map() {
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec.rs            common/pr_comp.h
+	engine/rust/src/pr_image.rs           engine/h2shared/pr_edict.c
+	engine/rust/src/pr_image.rs           common/pr_comp.h
+	engine/rust/src/pr_validate.rs        engine/h2shared/pr_edict.c
+	engine/rust/src/pr_validate.rs        common/pr_comp.h
+	engine/rust/src/pr_validate.rs        engine/h2shared/pr_cross_globals.h
+	engine/rust/src/pr_image.rs           engine/h2shared/pr_cmds.c
+	engine/rust/src/pr_strings.rs         engine/h2shared/pr_edict.c
+	engine/rust/src/pr_persist.rs         engine/h2shared/pr_edict.c
+	engine/rust/src/pr_persist.rs         common/pr_comp.h
+	engine/rust/src/pr_animation.rs       engine/h2shared/pr_cmds.c
+	engine/rust/src/pr_builtins.rs        engine/h2shared/pr_cmds.c
+	engine/rust/src/pr_movement.rs        engine/h2shared/pr_cmds.c
+	engine/rust/src/pr_network.rs         engine/h2shared/pr_cmds.c
+	engine/rust/src/pr_effects.rs         engine/h2shared/pr_cmds.c
+	engine/rust/src/pr_client.rs          engine/h2shared/pr_csqc.c
+	engine/rust/src/pr_client.rs          engine/hexen2/cl_csqc.c
 	engine/rust/src/pr_exec/arrays.rs     engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec/arrays.rs     common/pr_comp.h
 	engine/rust/src/pr_exec/entities.rs   engine/h2shared/pr_exec.c

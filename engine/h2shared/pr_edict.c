@@ -26,6 +26,7 @@
 #include "q_ctype.h"
 #ifdef PR_EXEC_LIVE
 #include "pr_exec_live.h"
+#include "pr_image.h"
 #endif
 
 #if !defined(H2W)
@@ -760,7 +761,9 @@ static sv_def_t globals_v015[] = {
 #endif /* H2 / H2W PROGS */
 
 static ddef_t	*ED_FieldAtOfs (int ofs);
+#ifndef PR_EXEC_LIVE
 static qboolean	ED_ParseEpair (void *base, ddef_t *key, const char *s);
+#endif
 
 static char field_name[256], class_name[256];
 static qboolean RemoveBadReferences;
@@ -1605,6 +1608,44 @@ void ED_Free (edict_t *ed)
 
 //===========================================================================
 
+#ifdef PR_EXEC_LIVE
+/* pr_strings.rs borrows the current image for one lookup. A failed name
+ * resolution must return here before PR_GetString can abort the host. */
+typedef struct {
+	const char *image;
+	const char **known;
+	int size, count, failed, bad;
+} vm_strings_t;
+typedef struct { int handle, capacity; } vm_slot_t;
+
+const char *VM_StringAt (const vm_strings_t *, int);
+vm_slot_t VM_EngineString (const vm_strings_t *, int, const char *);
+vm_slot_t VM_AllocString (const vm_strings_t *, int, int);
+int VM_StoreString (const char **, int, const char *, char **);
+ddef_t *VM_DefAt (ddef_t *, int, int);
+ddef_t *VM_DefAtOfs (ddef_t *, int, int);
+ddef_t *VM_FindDef (vm_strings_t *, ddef_t *, int, const char *);
+void *VM_FindField (vm_strings_t *, ddef_t *, int, const char *, void *,
+		field_cache_t *, field_cache_t **, field_cache_t **);
+int VM_IndexFunctions (const vm_strings_t *, const dfunction_t *, int, int *, int *);
+dfunction_t *VM_FindFunction (vm_strings_t *, dfunction_t *, int, const char *,
+		const int *, const int *, int);
+
+COMPILE_TIME_ASSERT(vm_field_cache, MAX_FIELD_LEN == 64 && FIELD_CACHE_SIZE == 64);
+
+static vm_strings_t PR_StringTable (void)
+{
+	vm_strings_t table = {pr_strings, pr_knownstrings, pr_stringssize, pr_numknownstrings, 0, 0};
+	return table;
+}
+
+static void ED_CheckLookup (const vm_strings_t *table)
+{
+	if (table->failed)
+		PR_GetString (table->bad);
+}
+#endif
+
 /*
 ============
 ED_GlobalAtOfs
@@ -1612,6 +1653,9 @@ ED_GlobalAtOfs
 */
 static ddef_t *ED_GlobalAtOfs (int ofs)
 {
+#ifdef PR_EXEC_LIVE
+	return VM_DefAtOfs (pr_globaldefs, progs->numglobaldefs, ofs);
+#else
 	ddef_t		*def;
 	int			i;
 
@@ -1622,6 +1666,7 @@ static ddef_t *ED_GlobalAtOfs (int ofs)
 			return def;
 	}
 	return NULL;
+#endif
 }
 
 /*
@@ -1631,6 +1676,9 @@ ED_FieldAtOfs
 */
 static ddef_t *ED_FieldAtOfs (int ofs)
 {
+#ifdef PR_EXEC_LIVE
+	return VM_DefAtOfs (pr_fielddefs, progs->numfielddefs, ofs);
+#else
 	ddef_t		*def;
 	int			i;
 
@@ -1641,6 +1689,7 @@ static ddef_t *ED_FieldAtOfs (int ofs)
 			return def;
 	}
 	return NULL;
+#endif
 }
 
 /* uhexen2-4ej9: public field-table reflection so renderer-side debug code
@@ -1653,11 +1702,31 @@ int ED_NumFieldDefs (void)
 
 ddef_t *ED_FieldDefAt (int i)
 {
+#ifdef PR_EXEC_LIVE
+	return VM_DefAt (pr_fielddefs, ED_NumFieldDefs (), i);
+#else
 	if (!progs || i < 0 || i >= progs->numfielddefs)
 		return NULL;
 	return &pr_fielddefs[i];
+#endif
 }
 
+#ifdef PR_EXEC_LIVE
+/* With an edict's vars, resolve the field and its address in one call. */
+static void *ED_LookupField (const char *name, void *vars)
+{
+	vm_strings_t table = PR_StringTable ();
+	void *result = VM_FindField (&table, pr_fielddefs, ED_NumFieldDefs (), name, vars,
+				     field_cache, &last_field, &previous_field);
+	ED_CheckLookup (&table);
+	return result;
+}
+
+static ddef_t *ED_FindField (const char *name)
+{
+	return ED_LookupField (name, NULL);
+}
+#else
 /* Hash only a bounded prefix, even for long, overlapping strings in a
  * progs image. Both lookups compare the whole name on a hash hit. */
 static unsigned int ED_NameHash (const char *name, int *length)
@@ -1720,6 +1789,7 @@ static ddef_t *ED_FindField (const char *name)
 	}
 	return def;
 }
+#endif
 
 
 /*
@@ -1743,6 +1813,12 @@ ED_FindGlobal
 */
 static ddef_t *ED_FindGlobal (const char *name)
 {
+#ifdef PR_EXEC_LIVE
+	vm_strings_t table = PR_StringTable ();
+	ddef_t *def = VM_FindDef (&table, pr_globaldefs, progs->numglobaldefs, name);
+	ED_CheckLookup (&table);
+	return def;
+#else
 	ddef_t		*def;
 	int			i;
 
@@ -1753,6 +1829,7 @@ static ddef_t *ED_FindGlobal (const char *name)
 			return def;
 	}
 	return NULL;
+#endif
 }
 
 
@@ -1761,6 +1838,40 @@ static int function_heads[FUNCTION_BUCKETS];
 static int *function_next;
 static const dfunction_t *indexed_functions;
 
+#ifdef PR_EXEC_LIVE
+COMPILE_TIME_ASSERT(vm_function_buckets, FUNCTION_BUCKETS == 1024);
+
+static void ED_IndexFunctions (int *next)
+{
+	vm_strings_t table = PR_StringTable ();
+	indexed_functions = NULL;
+	if (VM_IndexFunctions (&table, pr_functions, progs->numfunctions, function_heads, next))
+	{
+		function_next = next;
+		indexed_functions = pr_functions;
+	}
+}
+
+static dfunction_t *ED_LookupFunction (const char *name, int insensitive)
+{
+	vm_strings_t table = PR_StringTable ();
+	const int *heads = !insensitive && indexed_functions == pr_functions ? function_heads : NULL;
+	dfunction_t *func = VM_FindFunction (&table, pr_functions, progs->numfunctions, name,
+					   heads, heads ? function_next : NULL, insensitive);
+	ED_CheckLookup (&table);
+	return func;
+}
+
+static dfunction_t *ED_FindFunction (const char *fn_name)
+{
+	return ED_LookupFunction (fn_name, false);
+}
+
+dfunction_t *ED_FindFunctioni (const char *fn_name)
+{
+	return ED_LookupFunction (fn_name, true);
+}
+#else
 static void ED_IndexFunctions (int *next)
 {
 	int i;
@@ -1830,6 +1941,7 @@ dfunction_t *ED_FindFunctioni (const char *fn_name)
 	}
 	return NULL;
 }
+#endif
 
 #if !defined(H2W)
 #include "pr_qplayer.h"
@@ -2233,12 +2345,16 @@ const char *PR_JspSwitchName (int i)
 
 eval_t *GetEdictFieldValue(edict_t *ed, const char *field)
 {
+#ifdef PR_EXEC_LIVE
+	return ED_LookupField (field, &ed->v);
+#else
 	ddef_t *def = *field ? ED_FindField (field) : NULL;
 
 	if (!def)
 		return NULL;
 
 	return (eval_t *)((char *)&ed->v + def->ofs*4);
+#endif
 }
 
 
@@ -2294,6 +2410,7 @@ static const char *PR_ValueString (int type, eval_t *val)
 	return line;
 }
 
+#ifndef PR_EXEC_LIVE
 /*
 ============
 PR_UglyValueString
@@ -2352,6 +2469,7 @@ static const char *PR_UglyValueString (int type, eval_t *val)
 
 	return line;
 }
+#endif
 
 /*
 ============
@@ -2543,6 +2661,49 @@ const char* ED_GetProperty (edict_t *ed, char* propname)
 	return ret;
 }
 
+#ifdef PR_EXEC_LIVE
+/* The Rust iterator visits a validated, v7-width definition table. Retain
+ * the host lookup boundary: a bad name fails before the key is printed,
+ * a bad value after. NUM_FOR_EDICT also owns the freed-reference policy. */
+extern const ddef_t *VM_NextSave (const ddef_t *defs, int count, int *next,
+				const int *words, int globals, const char **name);
+extern void VM_FormatSave (char *dst, size_t size, int type, const int *words,
+			   const char *text, int entity, int quake_first);
+
+static void ED_WritePairs (FILE *f, const ddef_t *defs, int count, const int *words, int globals)
+{
+	const ddef_t *d;
+	const char *name;
+	int next = globals ? 0 : 1, quake_first = -1;
+	char line[512];
+#ifndef H2W
+	if (PR_TwoImages ())
+		quake_first = pr_cross_first;
+#endif
+	while ((d = VM_NextSave (defs, count, &next, words, globals, &name)) != NULL)
+	{
+		const int *value = words + d->ofs;
+		const char *text = NULL;
+		int entity = 0, type = d->type & ~DEF_SAVEGLOBAL;
+
+		if (!name)
+			PR_GetString (d->s_name); /* deliver the lookup error */
+		if (!globals)
+			q_strlcpy (field_name, name, sizeof(field_name));
+		fprintf (f, "\"%s\" ", name);
+		switch (type)
+		{
+		case ev_string: text = PR_GetString (*value); break;
+		case ev_entity: entity = NUM_FOR_EDICT (PROG_TO_EDICT (*value)); break;
+		case ev_function: text = PR_GetString (pr_functions[*value].s_name); break;
+		case ev_field: text = PR_GetString (ED_FieldAtOfs (*value)->s_name); break;
+		}
+		VM_FormatSave (line, sizeof(line), type, value, text, entity, quake_first);
+		fprintf (f, "\"%s\"\n", line);
+	}
+}
+#endif
+
 /*
 =============
 ED_Write
@@ -2552,11 +2713,13 @@ For savegames
 */
 void ED_Write (FILE *f, edict_t *ed)
 {
+#ifndef PR_EXEC_LIVE
 	ddef_t	*d;
 	int		*v;
 	int		i, j;
 	const char	*name;
 	int		type;
+#endif
 
 	fprintf (f, "{\n");
 
@@ -2573,6 +2736,9 @@ void ED_Write (FILE *f, edict_t *ed)
 	else
 		class_name[0] = 0;
 
+#ifdef PR_EXEC_LIVE
+	ED_WritePairs (f, pr_fielddefs, progs->numfielddefs, (const int *)&ed->v, false);
+#else
 	for (i = 1; i < progs->numfielddefs; i++)
 	{
 		d = &pr_fielddefs[i];
@@ -2597,6 +2763,7 @@ void ED_Write (FILE *f, edict_t *ed)
 		fprintf (f, "\"%s\" ", name);
 		fprintf (f, "\"%s\"\n", PR_UglyValueString(d->type, (eval_t *)v));
 	}
+#endif
 
 	field_name[0] = 0;
 	class_name[0] = 0;
@@ -2700,6 +2867,7 @@ FIXME: need to tag constants, doesn't really work
 ==============================================================================
 */
 
+#ifndef PR_EXEC_LIVE
 /*
 =============
 ED_WriteGlobals
@@ -2986,6 +3154,149 @@ static qboolean ED_IsEngineWorldspawnKey (const char *keyname)
 
 	return false;
 }
+#else
+/* vm_dict_t carries only target facts, mutable destinations and the cursor.
+ * COM_Parse is a returning leaf. Rust relinquishes the token before any
+ * lookup, allocation or diagnostic which can transfer control to the host. */
+typedef struct
+{
+	const char *data, *error, *fallback;
+	char *midi;
+	size_t midi_size;
+	byte *cd;
+	int *sounds, *worldtype;
+	char *message;
+	size_t message_size;
+	int mode;
+	unsigned int crc, cross_crc;
+	int globals, world, quake_map, fixture, active;
+	int init, image_seen, optional, angle;
+	char key[256];
+} vm_dict_t;
+
+typedef enum
+{
+	STORE_DONE, STORE_STRING, STORE_ENTITY, STORE_FIELD, STORE_FUNCTION,
+	STORE_QUAKE_FUNCTION, STORE_SHORT_VECTOR
+} vm_store_t;
+
+extern const char *VM_SaveImageKey (int mode);
+extern int VM_NextPair (vm_dict_t *dict);
+extern void VM_Unescape (char *dst, const char *src, size_t len);
+extern vm_store_t VM_ParseValue (const vm_dict_t *dict, const ddef_t *def, int *dst, int *number);
+
+static int ED_SaveMode (void)
+{
+#ifdef H2W
+	return -1;
+#else
+	if (progs == pr_cross_image)
+		return 1;
+	if (progs == pr_qplayer_image)
+		return 2;
+	return 0;
+#endif
+}
+
+void ED_WriteGlobals (FILE *f)
+{
+	fprintf (f, "{\n");
+#ifndef H2W
+	{
+		const char *key = VM_SaveImageKey (ED_SaveMode ());
+		if (key)
+			fprintf (f, "\"%s\" \"%u:%u\"\n", key, pr_crc, pr_cross_crc);
+	}
+#endif
+	ED_WritePairs (f, pr_globaldefs, progs->numglobaldefs, (const int *)pr_globals, true);
+	fprintf (f, "}\n");
+}
+
+static string_t ED_NewString (const char *string)
+{
+	char *dst;
+	size_t len = strlen (string) + 1;
+	string_t num = PR_AllocString ((int)len, &dst);
+	VM_Unescape (dst, string, len);
+	return num;
+}
+
+static qboolean ED_ParseEpair (vm_dict_t *dict, int *base, ddef_t *key)
+{
+	int number, *dst = base + key->ofs;
+	ddef_t *field;
+	dfunction_t *func;
+	vm_store_t action = VM_ParseValue (dict, key, dst, &number);
+	switch (action)
+	{
+	case STORE_DONE:
+		break;
+	case STORE_SHORT_VECTOR:
+		Con_DPrintf ("Avoided reading garbage for \"%s\" \"%s\"\n",
+			     PR_GetString (key->s_name), com_token);
+		break;
+	case STORE_STRING:
+		*dst = ED_NewString (com_token);
+		break;
+	case STORE_ENTITY:
+		*dst = EDICT_TO_PROG (EDICT_NUM (number));
+		break;
+	case STORE_FIELD:
+		field = ED_FindField (com_token);
+		if (!field)
+		{
+			Con_Printf ("Can't find field %s\n", com_token);
+			return false;
+		}
+		*dst = G_INT (field->ofs);
+		break;
+	case STORE_FUNCTION:
+	case STORE_QUAKE_FUNCTION:
+#ifndef H2W
+		if (action == STORE_QUAKE_FUNCTION)
+		{
+			vm_strings_t table = PR_StringTable ();
+			func = VM_FindFunction (&table, pr_functions + pr_cross_first,
+					       progs->numfunctions - pr_cross_first,
+					       com_token + 3, NULL, NULL, false);
+			ED_CheckLookup (&table);
+		}
+		else
+#endif
+			func = ED_FindFunction (com_token);
+		if (!func)
+		{
+			Con_Printf ("Can't find function %s\n", com_token);
+			return false;
+		}
+		*dst = func - pr_functions;
+		break;
+	}
+	return true;
+}
+
+void ED_ParseGlobals (const char *data)
+{
+	vm_dict_t dict = {0};
+	dict.data = data;
+	dict.mode = ED_SaveMode ();
+	dict.globals = true;
+#ifndef H2W
+	dict.crc = pr_crc;
+	dict.cross_crc = pr_cross_crc;
+#endif
+	while (VM_NextPair (&dict))
+	{
+		ddef_t *key = ED_FindGlobal (dict.key);
+		if (!key)
+			Con_Printf ("'%s' is not a global\n", dict.key);
+		else if (!ED_ParseEpair (&dict, (int *)pr_globals, key))
+			Host_Error ("%s: parse error", __thisfunc__);
+	}
+	if (dict.error)
+		Host_Error ("%s", dict.error);
+}
+#endif
 
 /* Keys ED_ParseEdict had to throw away because the loaded progs has no such
  * field.  Only the savegame loader consumes this -- see ED_DroppedFields().
@@ -3038,6 +3349,7 @@ static struct
 static int	qm_worldtype;	/* Quake's worldspawn "worldtype" (ED_QuakeKeySound) */
 #endif
 
+#ifndef PR_EXEC_LIVE
 const char *ED_ParseEdict (const char *data, edict_t *ent)
 {
 	ddef_t		*key;
@@ -3204,6 +3516,52 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 
 	return data;
 }
+#else
+const char *ED_ParseEdict (const char *data, edict_t *ent)
+{
+	vm_dict_t dict = {0};
+	dict.data = data;
+	dict.mode = ED_SaveMode ();
+	dict.world = ent == sv.edicts;
+	dict.midi = sv.midi_name;
+	dict.midi_size = sizeof(sv.midi_name);
+	dict.cd = &sv.cd_track;
+#ifndef H2W
+	ed_qkeys.sounds = 0;
+	ed_qkeys.message[0] = 0;
+	dict.quake_map = sv.worldmodel && sv.worldmodel->path_id == 0;
+	dict.fixture = qm_fixture_calls;
+	dict.active = ed_qkeys.active;
+	dict.sounds = &ed_qkeys.sounds;
+	dict.worldtype = &qm_worldtype;
+	dict.message = ed_qkeys.message;
+	dict.message_size = sizeof(ed_qkeys.message);
+#endif
+	if (!dict.world)
+		memset (&ent->v, 0, progs->entityfields * 4);
+	while (VM_NextPair (&dict))
+	{
+		ddef_t *key = ED_FindField (dict.key);
+		if (!key && dict.fallback)
+			key = ED_FindField (dict.fallback);
+		if (!key)
+		{
+			if (!dict.optional)
+			{
+				Con_Printf ("'%s' is not a field\n", dict.key);
+				ed_dropped_fields++;
+			}
+		}
+		else if (!ED_ParseEpair (&dict, (int *)&ent->v, key))
+			Host_Error ("%s: parse error", __thisfunc__);
+	}
+	if (dict.error)
+		Host_Error ("%s", dict.error);
+	if (!dict.init)
+		ent->free = true;
+	return dict.data;
+}
+#endif
 
 #ifndef H2W
 /*
@@ -6115,6 +6473,10 @@ with byte swapping.  See PR_ExecuteProgram() for more info.
 */
 static ddef_v7_t *PR_ConvertV6Defs (ddef_v6_t *v6defs, int numdefs)
 {
+#ifdef PR_EXEC_LIVE
+	ddef_v7_t *v7defs = Hunk_AllocName(sizeof(*v7defs) * numdefs, "prog7defs");
+	VM_DecodeDefs (v6defs, v7defs, numdefs);
+#else
 	int		i;
 	ddef_v7_t	*v7defs, *v7ptr;
 	ddef_v6_t	*v6ptr;
@@ -6127,11 +6489,16 @@ static ddef_v7_t *PR_ConvertV6Defs (ddef_v6_t *v6defs, int numdefs)
 		v7ptr->s_name = LittleLong(v6ptr->s_name);
 	}
 
+#endif
 	return v7defs;
 }
 
 static dstatement_v7_t *PR_ConvertV6Stmts (dstatement_v6_t *v6stmts, int numstmts)
 {
+#ifdef PR_EXEC_LIVE
+	dstatement_v7_t *v7stmts = Hunk_AllocName(sizeof(*v7stmts) * numstmts, "prog7stmt");
+	VM_DecodeStatements (v6stmts, v7stmts, numstmts);
+#else
 	int		i;
 	dstatement_v7_t	*v7stmts, *v7ptr;
 	dstatement_v6_t	*v6ptr;
@@ -6145,6 +6512,7 @@ static dstatement_v7_t *PR_ConvertV6Stmts (dstatement_v6_t *v6stmts, int numstmt
 		v7ptr->c = (unsigned short)LittleShort(v6ptr->c);
 	}
 
+#endif
 	return v7stmts;
 }
 
@@ -6472,6 +6840,7 @@ static dprograms_t *PR_LoadBundledHWProgs (const char *progname)
 }
 #endif
 
+#ifndef PR_EXEC_LIVE /* C validation oracle */
 /*
 ===============
 PR_LumpFits
@@ -7093,6 +7462,50 @@ const char *PR_ValidateBytecode (const dstatement_t *statements, int numstatemen
 
 	return NULL;
 }
+#else
+/* The validators in pr_validate.rs only read the image. Keep the lifetime
+ * of each diagnostic independent, as callers may retain the first error. */
+COMPILE_TIME_ASSERT(pr_validate_layout, sizeof(dprograms_t) == 15 * 4 &&
+		    sizeof(dfunction_t) == 36 && MAX_PARMS == 8 &&
+		    DEF_SAVEGLOBAL == 0x8000 && ev_pointer == 7 &&
+		    OP_DONE == 0 && OP_RETURN == 43 && OP_CALL1 == 52 &&
+		    OP_CALL8 == 59 && OP_GOTO == 61 && OP_CASERANGE == 104);
+
+extern const char *VM_CheckProgsExtents (const dprograms_t *, long, char *, size_t);
+extern const char *VM_ValidateDefs (const ddef_t *, int, const ddef_t *, int,
+				    int, int, const int *, char *, size_t);
+extern const char *VM_ValidateBytecode (const dstatement_t *, int, const dfunction_t *,
+					int, int, int, int, qboolean *, char *, size_t);
+
+const char *PR_CheckProgsExtents (const dprograms_t *raw, long filelen)
+{
+	static char	reason[128];
+
+	return VM_CheckProgsExtents (raw, filelen, reason, sizeof(reason));
+}
+
+const char *PR_ValidateDefs (const ddef_t *globaldefs, int numglobaldefs,
+			     const ddef_t *fielddefs, int numfielddefs,
+			     int numglobals, int entityfields)
+{
+	static char	reason[128];
+
+	return VM_ValidateDefs (globaldefs, numglobaldefs, fielddefs, numfielddefs,
+				numglobals, entityfields, type_size, reason, sizeof(reason));
+}
+
+const char *PR_ValidateBytecode (const dstatement_t *statements, int numstatements,
+				 const dfunction_t *functions, int numfunctions,
+				 int numglobals, qboolean v6, int tail_slack,
+				 qboolean *needs_copy_tail)
+{
+	static char	reason[128];
+
+	return VM_ValidateBytecode (statements, numstatements, functions, numfunctions,
+				    numglobals, v6, tail_slack, needs_copy_tail,
+				    reason, sizeof(reason));
+}
+#endif /* PR_EXEC_LIVE validation */
 
 #if !defined(H2W)
 /*
@@ -7309,8 +7722,12 @@ load_image:
 	#endif
 
 	// byte swap the header
+#ifdef PR_EXEC_LIVE
+	VM_DecodeHeader (progs);
+#else
 	for (i = 0; i < (int) sizeof(*progs) / 4; i++)
 		((int *)progs)[i] = LittleLong ( ((int *)progs)[i] );
+#endif
 
 	switch (progs->version) {
 	case PROG_VERSION_V6:
@@ -7536,6 +7953,9 @@ load_image:
 	pr_globals = (float *)((byte *)progs + progs->ofs_globals);
 
 	// byte swap the lumps
+#ifdef PR_EXEC_LIVE
+	VM_DecodeTables (progs, pr_globals);
+#else
 	for (i = 0; i < progs->numfunctions; i++)
 	{
 		pr_functions[i].first_statement = LittleLong (pr_functions[i].first_statement);
@@ -7570,6 +7990,7 @@ load_image:
 			pr_fielddefs[i].s_name = LittleLong (pr_fielddefs[i].s_name);
 		}
 	}
+#endif
 
 	for (i = 0; i < progs->numfielddefs; i++)
 	{
@@ -7577,8 +7998,10 @@ load_image:
 			Host_Error ("%s: pr_fielddefs[i].type & DEF_SAVEGLOBAL", __thisfunc__);
 	}
 
+#ifndef PR_EXEC_LIVE
 	for (i = 0; i < progs->numglobals; i++)
 		((int *)pr_globals)[i] = LittleLong (((int *)pr_globals)[i]);
+#endif
 
 	/* Last, because every table it reads has to be in host byte order first
 	 * (and, for a v6 image, converted).  Fatal here rather than a fallback:
@@ -7727,8 +8150,40 @@ Save and restore all progs VM state for CSQC VM switching.
 This allows a second QC VM to run without disturbing the server VM.
 ==================
 */
+#ifdef PR_EXEC_LIVE
+/* Derive sizes and offsets from the target's actual globals table. */
+#define BIND(member, live) { &(live), offsetof(pr_vmstate_t, member), sizeof(live) }
+static const pr_binding_t image_bindings[] = {
+	BIND(progs, progs),
+	BIND(functions, pr_functions),
+	BIND(statements, pr_statements),
+	BIND(globals, pr_globals),
+	BIND(sv_globals, sv_globals),
+	BIND(edict_size, pr_edict_size),
+	BIND(is_v6, is_progs_v6),
+	BIND(crc, pr_crc),
+	BIND(strings, pr_strings),
+	BIND(stringssize, pr_stringssize),
+	BIND(knownstrings, pr_knownstrings),
+	BIND(maxknownstrings, pr_maxknownstrings),
+	BIND(numknownstrings, pr_numknownstrings),
+	BIND(fielddefs, pr_fielddefs),
+	BIND(globaldefs, pr_globaldefs),
+	BIND(builtins, pr_builtins),
+	BIND(numbuiltins, pr_numbuiltins),
+	BIND(xfunction, pr_xfunction),
+	BIND(xstatement, pr_xstatement),
+	BIND(argc, pr_argc),
+	BIND(trace, pr_trace),
+};
+#undef BIND
+#endif
+
 void PR_SaveVMState (pr_vmstate_t *state)
 {
+#ifdef PR_EXEC_LIVE
+	VM_TransferImage (state, image_bindings, sizeof(image_bindings) / sizeof(*image_bindings), 0);
+#else
 	state->progs = progs;
 	state->functions = pr_functions;
 	state->statements = pr_statements;
@@ -7750,10 +8205,14 @@ void PR_SaveVMState (pr_vmstate_t *state)
 	state->xstatement = pr_xstatement;
 	state->argc = pr_argc;
 	state->trace = pr_trace;
+#endif
 }
 
 void PR_RestoreVMState (const pr_vmstate_t *state)
 {
+#ifdef PR_EXEC_LIVE
+	VM_TransferImage ((void *)state, image_bindings, sizeof(image_bindings) / sizeof(*image_bindings), 1);
+#else
 	progs = state->progs;
 	pr_functions = state->functions;
 	pr_statements = state->statements;
@@ -7775,6 +8234,7 @@ void PR_RestoreVMState (const pr_vmstate_t *state)
 	pr_xstatement = state->xstatement;
 	pr_argc = state->argc;
 	pr_trace = state->trace;
+#endif
 }
 
 //===========================================================================
@@ -7824,15 +8284,16 @@ int NUM_FOR_EDICT(edict_t *e)
  * Z_TagMalloc hands back can start earlier and get its split header written
  * into old slots before they are copied (GitHub #488, QuakeSpasm e1c94a0).
  * The new slots must be zeroed by hand: PR_AllocString hunts for NULLs. */
-static void PR_AllocStringSlots (void)
+static void PR_AllocStringSlots (int capacity)
 {
 	const int old_maxknownstrings = pr_maxknownstrings;
-	pr_maxknownstrings += PR_STRING_ALLOCSLOTS;
+	pr_maxknownstrings = capacity;
 	Sys_DPrintf("%s: realloc'ing for %d slots\n", __thisfunc__, pr_maxknownstrings);
 	pr_knownstrings = (const char **) realloc ((void *)pr_knownstrings, pr_maxknownstrings * sizeof(char *));
 	if (!pr_knownstrings)
 		Sys_Error ("%s: failed for %d slots", __thisfunc__, pr_maxknownstrings);
-	memset ((void *)(pr_knownstrings + old_maxknownstrings), 0, PR_STRING_ALLOCSLOTS * sizeof(char *));
+	memset ((void *)(pr_knownstrings + old_maxknownstrings), 0,
+		(pr_maxknownstrings - old_maxknownstrings) * sizeof(char *));
 }
 
 /* A poll must return to C before a failed lookup can abort the host. */
@@ -7841,11 +8302,16 @@ static
 #endif
 const char *VM_TryString (int num)
 {
+#ifdef PR_EXEC_LIVE
+	vm_strings_t table = PR_StringTable ();
+	return VM_StringAt (&table, num);
+#else
 	if (num >= 0 && num < pr_stringssize)
 		return pr_strings + num;
 	if (num < 0 && num >= -pr_numknownstrings)
 		return pr_knownstrings[-1 - num];
 	return NULL;
+#endif
 }
 
 const char *PR_GetString (int num)
@@ -7861,6 +8327,17 @@ const char *PR_GetString (int num)
 
 int PR_SetEngineString (const char *s)
 {
+#ifdef PR_EXEC_LIVE
+	vm_strings_t table = PR_StringTable ();
+	vm_slot_t slot = VM_EngineString (&table, pr_maxknownstrings, s);
+	if (!slot.capacity)
+		return slot.handle;
+	DEBUG_Printf ("%s: new engine string %p\n", __thisfunc__, s);
+	if (slot.capacity != pr_maxknownstrings)
+		PR_AllocStringSlots (slot.capacity);
+	pr_numknownstrings++;
+	return VM_StoreString (pr_knownstrings, slot.handle, s, NULL);
+#else
 	int		i;
 
 	if (!s)
@@ -7889,15 +8366,27 @@ int PR_SetEngineString (const char *s)
 //	if (i >= pr_numknownstrings)
 //	{
 		if (i >= pr_maxknownstrings)
-			PR_AllocStringSlots();
+			PR_AllocStringSlots (pr_maxknownstrings + PR_STRING_ALLOCSLOTS);
 		pr_numknownstrings++;
 //	}
 	pr_knownstrings[i] = s;
 	return -1 - i;
+#endif
 }
 
 int PR_AllocString (int size, char **ptr)
 {
+#ifdef PR_EXEC_LIVE
+	vm_strings_t table = PR_StringTable ();
+	vm_slot_t slot = VM_AllocString (&table, pr_maxknownstrings, size);
+	if (!slot.capacity)
+		return slot.handle;
+	if (slot.capacity != pr_maxknownstrings)
+		PR_AllocStringSlots (slot.capacity);
+	/* The count advances before hunk allocation, even when reusing a hole. */
+	pr_numknownstrings++;
+	return VM_StoreString (pr_knownstrings, slot.handle, Hunk_AllocName (size, "string"), ptr);
+#else
 	int		i;
 
 	if (!size)
@@ -7910,12 +8399,13 @@ int PR_AllocString (int size, char **ptr)
 //	if (i >= pr_numknownstrings)
 //	{
 		if (i >= pr_maxknownstrings)
-			PR_AllocStringSlots();
+			PR_AllocStringSlots (pr_maxknownstrings + PR_STRING_ALLOCSLOTS);
 		pr_numknownstrings++;
 //	}
 	pr_knownstrings[i] = (char *)Hunk_AllocName(size, "string");
 	if (ptr)
 		*ptr = (char *) pr_knownstrings[i];
 	return -1 - i;
+#endif
 }
 

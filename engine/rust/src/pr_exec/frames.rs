@@ -9,14 +9,14 @@ use core::slice;
 
 #[repr(C)]
 pub struct Function {
-    first: i32,
-    start: i32,
-    locals: i32,
-    profile: i32,
-    name: i32,
-    file: i32,
-    num_params: i32,
-    widths: [u8; 8],
+    pub(crate) first: i32,
+    pub(crate) start: i32,
+    pub(crate) locals: i32,
+    pub(crate) profile: i32,
+    pub(crate) name: i32,
+    pub(crate) file: i32,
+    pub(crate) num_params: i32,
+    pub(crate) widths: [u8; 8],
 }
 
 #[repr(C)]
@@ -114,7 +114,7 @@ impl Image {
     }
 }
 
-const OFS_PARM0: usize = 4;
+pub(crate) const OFS_PARM0: usize = 4;
 const OFS_RETURN: usize = 1;
 pub(super) const BUILTIN: i32 = 6;
 const BAD_ENTRY: i32 = 7;
@@ -390,16 +390,24 @@ extern "C" {
     static mut pr_trace: i32;
 }
 
-// dprograms_t header through its last count. The loader owns the offsets.
+// dprograms_t: all offsets are bytes from the beginning of the image.
 #[repr(C)]
 pub struct Program {
-    version_crc_offset: [i32; 3],
-    statements: i32,
-    definitions_and_offset: [i32; 5],
-    functions: i32,
-    strings_and_offset: [i32; 3],
-    globals: i32,
-    entity_fields: i32,
+    pub(crate) version: i32,
+    pub(crate) crc: i32,
+    pub(crate) statement_offset: i32,
+    pub(crate) statements: i32,
+    pub(crate) globaldef_offset: i32,
+    pub(crate) globaldefs: i32,
+    pub(crate) fielddef_offset: i32,
+    pub(crate) fielddefs: i32,
+    pub(crate) function_offset: i32,
+    pub(crate) functions: i32,
+    pub(crate) string_offset: i32,
+    pub(crate) strings: i32,
+    pub(crate) global_offset: i32,
+    pub(crate) globals: i32,
+    pub(crate) entity_fields: i32,
 }
 
 #[repr(C)]
