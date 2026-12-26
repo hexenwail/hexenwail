@@ -164,9 +164,7 @@ endif()
 add_util_tool(mapsearch mapsearch SOURCES
     mapsearch.c ms_config.c ms_map.c ms_regex.c)
 
-add_util_tool(bsp2map bsp2map FASTMATH SOURCES bsp2map.c)
 add_util_tool(genmodel genmodel FASTMATH SOURCES genmodel.c loadtri.c token.c)
-add_util_tool(qfiles qfiles SOURCES qfiles.c)
 
 # Standalone tools use std; the engine and compiler ABI archive stays no_std.
 set(tool_dir ${UTILS_TOP}/rust)
@@ -184,7 +182,7 @@ if(CMAKE_CROSSCOMPILING AND MINGW)
     list(APPEND tool_env CARGO_TARGET_${triple}_LINKER=${CMAKE_C_COMPILER})
 endif()
 file(GLOB_RECURSE tool_sources CONFIGURE_DEPENDS ${tool_dir}/src/*.rs)
-set(standalone_tools bspinfo paklist pakx bsp2wal lmp2pcx vis)
+set(standalone_tools bspinfo paklist pakx bsp2wal lmp2pcx vis qfiles bsp2map)
 foreach(tool IN LISTS standalone_tools)
     list(APPEND tool_flags --bin ${tool})
     set(binary ${tool}${CMAKE_EXECUTABLE_SUFFIX})
