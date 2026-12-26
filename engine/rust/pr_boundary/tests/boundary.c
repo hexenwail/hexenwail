@@ -83,14 +83,13 @@ struct action drive(int function)
 	struct vm_invocation inv = {0};
 	int base = pr_depth;
 	for (;;) {
-		struct outcome out = poll_image(&inv, function);
+		struct vm_action out = poll_image(&inv, function);
 		if (out.status == 8) return (struct action){ ENTRY_ERROR, out.detail };
 		pr_trace = false;
 		if (!out.status) {
 			CHECK(pr_depth == base);
 			return (struct action){ DONE, 0 };
 		}
-		pr_xstatement = out.pc;
 		CHECK(pr_depth == base + 1);
 		if (out.status == 9 && !out.detail) return (struct action){ RUN_ERROR, 0 };
 		CHECK(out.status == 6 && out.detail > 0 && out.detail < pr_numbuiltins);

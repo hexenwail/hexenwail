@@ -34,7 +34,6 @@ pub struct Invocation {
     pub(super) steps: i32,
     pub(super) switch: f32,
     pub(super) switching: i32,
-    charged: i32,
     base: i32,
 }
 
@@ -68,6 +67,7 @@ pub struct Image {
 }
 
 impl Image {
+    #[inline(always)]
     pub(super) fn entity(&mut self, g: &mut [f32], st: &Statement) -> Result<(), i32> {
         // VM_Poll has entered a function of this image. The host supplies
         // disjoint edict storage whenever entity operations are permitted.
@@ -87,15 +87,38 @@ const BAD_BUILTIN: i32 = 10;
 const STACK_FULL: i32 = 11;
 const LOCALS_FULL: i32 = 12;
 
+// Scalar and vector frames are common. Avoid an out-of-line memcpy for
+// these short transfers between the disjoint locals stack and globals.
+#[inline(always)]
+unsafe fn copy_locals(dst: *mut f32, src: *const f32, words: usize) {
+    unsafe {
+        match words {
+            1 => *dst = *src,
+            2 => dst.copy_from_nonoverlapping(src, 2),
+            3 => dst.copy_from_nonoverlapping(src, 3),
+            _ => dst.copy_from_nonoverlapping(src, words),
+        }
+    }
+}
+
 // Frame indices, widths and ranges were validated at load time. Function
 // numbers in writable globals are different: check them at every call.
+pub(super) enum Call {
+    Enter(i32),
+    Leaf(unsafe extern "C" fn(*mut f32)),
+}
+
 impl Image {
+    #[inline(always)]
     fn enter(&mut self, g: &mut [f32], function: *mut Function) -> Result<i32, i32> {
         unsafe {
-            (*self.storage).stack.add(self.depth as usize).write(Caller {
-                statement: self.statement,
-                function: self.current,
-            });
+            (*self.storage)
+                .stack
+                .add(self.depth as usize)
+                .write(Caller {
+                    statement: self.statement,
+                    function: self.current,
+                });
         }
         self.depth += 1;
         if self.depth >= 64 {
@@ -108,39 +131,52 @@ impl Image {
         let mut dest = f.start as usize;
         if f.locals != 0 {
             unsafe {
-                (*self.storage)
-                    .locals
-                    .add(self.used as usize)
-                    .copy_from_nonoverlapping(g.as_ptr().add(dest), f.locals as usize);
+                copy_locals(
+                    (*self.storage).locals.add(self.used as usize),
+                    g.as_ptr().add(dest),
+                    f.locals as usize,
+                );
             }
             self.used += f.locals;
         }
         // HCC marks variadic functions with -1: no fixed parameters to copy.
         for i in 0..f.num_params {
             let i = i as usize;
-            for lane in 0..f.widths[i] as usize {
-                g[dest] = g[OFS_PARM0 + 3 * i + lane];
-                dest += 1;
+            let width = f.widths[i] as usize;
+            // The loader validates the packed span and fixed argument
+            // block. Copy in word order: source and destination can alias.
+            unsafe {
+                let words = g.as_mut_ptr();
+                let src = words.add(OFS_PARM0 + 3 * i);
+                let dst = words.add(dest);
+                if width != 0 {
+                    *dst = *src;
+                    if width >= 2 {
+                        *dst.add(1) = *src.add(1);
+                        if width == 3 {
+                            *dst.add(2) = *src.add(2);
+                        }
+                    }
+                }
             }
+            dest += width;
         }
         self.current = function;
         Ok(f.first)
     }
 
+    #[inline(always)]
     pub(super) fn leave(&mut self, g: &mut [f32], source: usize) -> i32 {
-        for i in 0..3 {
-            g[OFS_RETURN + i] = g[source + i];
-        }
+        unsafe { copy_triple(g.as_mut_ptr(), OFS_RETURN, source) };
         let f = unsafe { &*self.current };
         if f.locals != 0 {
             self.used -= f.locals;
             unsafe {
-                g.as_mut_ptr()
-                    .add(f.start as usize)
-                    .copy_from_nonoverlapping(
-                        (*self.storage).locals.add(self.used as usize),
-                        f.locals as usize,
-                    );
+                copy_locals(
+                    g.as_mut_ptr().add(f.start as usize),
+                    (*self.storage).locals.add(self.used as usize),
+                    f.locals as usize,
+                );
             }
         }
         self.depth -= 1;
@@ -149,29 +185,29 @@ impl Image {
         caller.statement + 1
     }
 
+    #[inline(always)]
     pub(super) fn checkpoint(&mut self, invocation: &mut Invocation, pc: i32, steps: i32) {
         self.statement = pc;
         unsafe {
             let f = &mut *self.current;
-            f.profile = f.profile.wrapping_add(steps - invocation.charged);
+            f.profile = f.profile.wrapping_add(steps - invocation.steps);
         }
-        invocation.charged = steps;
+        invocation.steps = steps;
     }
 
     #[inline(always)]
-    pub(super) fn call(&mut self, g: &mut [f32], st: &Statement) -> Result<i32, (i32, i32)> {
+    pub(super) fn call(&mut self, g: &mut [f32], st: &Statement) -> Result<Call, (i32, i32)> {
         self.argc = i32::from(st.op - 51);
-        if self.quake == 0 && self.argc != 0 {
-            if self.argc >= 2 {
-                for i in 0..3 {
-                    g[OFS_PARM0 + 3 + i] = g[st.c as usize + i];
+        if self.argc != 0 && self.quake == 0 {
+            let words = g.as_mut_ptr();
+            unsafe {
+                if self.argc >= 2 {
+                    copy_triple(words, OFS_PARM0 + 3, st.c as usize);
                 }
-            }
-            for i in 0..3 {
-                g[OFS_PARM0 + i] = g[st.b as usize + i];
+                copy_triple(words, OFS_PARM0, st.b as usize);
             }
         }
-        let n = g[st.a as usize].to_bits() as i32;
+        let n = unsafe { *g.get_unchecked(st.a as usize) }.to_bits() as i32;
         if n <= 0 || n >= self.num_functions {
             return Err((BAD_CALL, n));
         }
@@ -184,20 +220,54 @@ impl Image {
             }
             if !self.leaves.is_null() {
                 if let Some(leaf) = unsafe { *self.leaves.add(id as usize) } {
-                    unsafe { leaf(g.as_mut_ptr()) };
-                    return Ok(self.statement + 1);
+                    return Ok(Call::Leaf(leaf));
                 }
             }
             return Err((BUILTIN, id));
         }
-        self.enter(g, f).map_err(|status| (status, n))
+        self.enter(g, f)
+            .map(Call::Enter)
+            .map_err(|status| (status, n))
     }
 }
 
 impl Invocation {
+    #[inline(always)]
     pub(super) fn finished(&self, image: &Image) -> bool {
         image.depth == self.base
     }
+}
+
+// CALL and RETURN have validated three-word spans. Copy forward, not
+// memmove: a later lane can read a word just written by an earlier one.
+#[inline(always)]
+unsafe fn copy_triple(words: *mut f32, dst: usize, src: usize) {
+    for i in 0..3 {
+        unsafe { *words.add(dst + i) = *words.add(src + i) };
+    }
+}
+
+/// Resolve a CALL whose arguments are already in place. Returning zero
+/// leaves the instruction untouched for VM_Poll (QC or diagnostic).
+///
+/// # Safety
+/// Functions must contain `count` records. Counts are nonnegative.
+/// The driver checks the step budget and publishes the call before reentry.
+#[no_mangle]
+pub unsafe extern "C" fn VM_PollBuiltin(
+    n: i32,
+    functions: *const Function,
+    count: i32,
+    builtins: i32,
+) -> i32 {
+    if n.wrapping_sub(1) as u32 >= (count as u32).saturating_sub(1) {
+        return 0;
+    }
+    let id = unsafe { (*functions.add(n as usize)).first.wrapping_neg() };
+    if id.wrapping_sub(1) as u32 >= (builtins as u32).saturating_sub(1) {
+        return 0;
+    }
+    id
 }
 
 /// Poll a loaded invocation until a builtin, a failure or the host return.
@@ -221,33 +291,216 @@ pub unsafe extern "C" fn VM_Poll(image: &mut Image, inv: &mut Invocation, entry:
     let words = image.num_globals as usize + unsafe { (*image.storage).tail_slack as usize };
     let g = unsafe { slice::from_raw_parts_mut(image.words, words) };
     let code = unsafe { slice::from_raw_parts(image.code, image.num_statements as usize) };
-    if inv.steps == 0 {
-        let fail = |status, detail| Outcome {
-            pc: image.statement,
-            steps: 0,
-            status,
-            detail,
-        };
-        if entry <= 0 || entry >= image.num_functions {
-            return fail(BAD_ENTRY, entry);
+    unsafe { poll(image, g, code, image.v6 != 0, inv, entry) }
+}
+
+// Address stable C stack counters via the host, not a cached loaded image.
+#[repr(C)]
+pub struct Host {
+    storage: Storage,
+    depth: *mut i32,
+    used: *mut i32,
+}
+
+extern "C" {
+    static mut pr_globals: *mut f32;
+    static mut pr_statements: *const Statement;
+    static mut pr_functions: *mut Function;
+    static mut pr_xfunction: *mut Function;
+    static mut pr_xstatement: i32;
+    static mut pr_argc: i32;
+    static mut pr_numbuiltins: i32;
+    static mut is_progs_v6: i32;
+}
+
+// dprograms_t header through its last count. The loader owns the offsets.
+#[repr(C)]
+pub struct Program {
+    version_crc_offset: [i32; 3],
+    statements: i32,
+    definitions_and_offset: [i32; 5],
+    functions: i32,
+    strings_and_offset: [i32; 3],
+    globals: i32,
+    entity_fields: i32,
+}
+
+#[repr(C)]
+pub struct Action {
+    status: i32,
+    detail: i32,
+}
+
+/// # Safety
+/// Same as VM_Poll for the active native image. The counters must denote
+/// exclusive C storage. No callback may reenter until this returns.
+#[no_mangle]
+pub unsafe extern "C" fn VM_PollNative(
+    host: &Host,
+    inv: &mut Invocation,
+    entry: i32,
+    program: &Program,
+    quake: i32,
+    leaves: *const Option<unsafe extern "C" fn(*mut f32)>,
+) -> Action {
+    let mut vm = Native {
+        host,
+        program,
+        quake,
+    };
+    // An audited table can keep dispatching inside Rust. Keep its context
+    // local until an actual yield instead of publishing at every leaf.
+    let out = if leaves.is_null() {
+        unsafe {
+            let words = program.globals as usize + host.storage.tail_slack as usize;
+            let g = slice::from_raw_parts_mut(pr_globals, words);
+            let code = slice::from_raw_parts(pr_statements, program.statements as usize);
+            poll(&mut vm, g, code, is_progs_v6 != 0, inv, entry)
         }
-        let f = unsafe { image.functions.add(entry as usize) };
-        let first = unsafe { (*f).first };
-        if first < 0 {
-            return fail(BUILTIN_ENTRY, first.wrapping_neg());
-        }
-        inv.base = image.depth;
-        inv.pc = match image.enter(g, f) {
-            Ok(pc) => pc,
-            Err(status) => {
-                return Outcome {
-                    pc: image.statement,
-                    steps: 0,
-                    status,
-                    detail: entry,
-                }
-            }
-        };
+    } else {
+        vm.with_frame(|image| {
+            image.leaves = leaves;
+            unsafe { VM_Poll(image, inv, entry) }
+        })
+    };
+    // Normal checkpoints publish the statement themselves. A fault in
+    // the middle of a block needs the actual failing instruction instead.
+    if out.status != 0 && out.status != BUILTIN {
+        unsafe { pr_xstatement = out.pc };
     }
-    run(g, code, image.v6 != 0, inv, Some(image))
+    Action {
+        status: out.status,
+        detail: out.detail,
+    }
+}
+
+// Import and publish only the context fields used at this frame boundary.
+// In particular a native CALL does not need the caller or locals stacks.
+pub(super) trait Context {
+    fn with_frame<T>(&mut self, op: impl FnOnce(&mut Image) -> T) -> T;
+}
+
+impl Context for Image {
+    #[inline(always)]
+    fn with_frame<T>(&mut self, op: impl FnOnce(&mut Image) -> T) -> T {
+        op(self)
+    }
+}
+
+struct Native<'a> {
+    host: &'a Host,
+    program: &'a Program,
+    quake: i32,
+}
+
+impl Context for Native<'_> {
+    #[inline(always)]
+    fn with_frame<T>(&mut self, op: impl FnOnce(&mut Image) -> T) -> T {
+        let Self {
+            host,
+            program,
+            quake,
+        } = *self;
+        unsafe {
+            let mut image = Image {
+                words: pr_globals,
+                code: pr_statements,
+                functions: pr_functions,
+                storage: &host.storage,
+                current: pr_xfunction,
+                statement: pr_xstatement,
+                argc: pr_argc,
+                depth: *host.depth,
+                used: *host.used,
+                num_globals: program.globals,
+                num_statements: program.statements,
+                num_functions: program.functions,
+                num_builtins: pr_numbuiltins,
+                v6: is_progs_v6,
+                quake,
+                edicts: core::ptr::null_mut(),
+                leaves: core::ptr::null(),
+            };
+            let out = op(&mut image);
+            pr_xfunction = image.current;
+            pr_xstatement = image.statement;
+            pr_argc = image.argc;
+            *host.depth = image.depth;
+            *host.used = image.used;
+            out
+        }
+    }
+}
+
+#[inline(always)]
+unsafe fn poll(
+    ctx: &mut impl Context,
+    g: &mut [f32],
+    code: &[Statement],
+    v6: bool,
+    inv: &mut Invocation,
+    entry: i32,
+) -> Outcome {
+    if inv.steps == 0 {
+        if let Err(out) = ctx.with_frame(|image| start(image, g, code, inv, entry)) {
+            return out;
+        }
+    }
+    unsafe { run(g, code, v6, inv, Some(ctx)) }
+}
+
+#[inline(always)]
+fn start(
+    image: &mut Image,
+    g: &mut [f32],
+    code: &[Statement],
+    inv: &mut Invocation,
+    entry: i32,
+) -> Result<(), Outcome> {
+    let fail = |status, detail| Outcome {
+        pc: image.statement,
+        steps: 0,
+        status,
+        detail,
+    };
+    if entry <= 0 || entry >= image.num_functions {
+        return Err(fail(BAD_ENTRY, entry));
+    }
+    let f = unsafe { image.functions.add(entry as usize) };
+    let first = unsafe { (*f).first };
+    if first < 0 {
+        return Err(fail(BUILTIN_ENTRY, first.wrapping_neg()));
+    }
+    inv.base = image.depth;
+    inv.pc = image.enter(g, f).map_err(|status| Outcome {
+        pc: image.statement,
+        steps: 0,
+        status,
+        detail: entry,
+    })?;
+    // A wrapper can yield at its very first instruction. Handle the
+    // call with the just-entered context before initializing dispatch.
+    let pc = inv.pc;
+    let st = &code[pc as usize];
+    if (51..=59).contains(&st.op) {
+        #[cfg(feature = "pr_exec_coverage")]
+        unsafe {
+            super::VM_Observed(st.op)
+        };
+        image.checkpoint(inv, pc, 1);
+        inv.pc = pc + 1;
+        match image.call(g, st) {
+            Ok(Call::Enter(next)) => inv.pc = next,
+            Ok(Call::Leaf(leaf)) => unsafe { leaf(g.as_mut_ptr()) },
+            Err((status, detail)) => {
+                return Err(Outcome {
+                    pc,
+                    steps: 1,
+                    status,
+                    detail,
+                })
+            }
+        }
+    }
+    Ok(())
 }

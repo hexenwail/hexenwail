@@ -44,6 +44,64 @@ static void test_leaf_resume(void)
 	leaves = NULL;
 }
 
+static void record_time(double *ordered, int j, double elapsed)
+{
+	while (j && ordered[j - 1] > elapsed) {
+		ordered[j] = ordered[j - 1];
+		j--;
+	}
+	ordered[j] = elapsed;
+}
+
+#ifdef VM_GAMEBENCH
+#include "round.inc"
+static void round_leaf(float *words)
+{
+	float f = words[OFS_PARM0];
+	double bias = PR_RoundBias();
+	words[OFS_RETURN] = f > 0 ? (int)(f + bias) : (int)(f - bias);
+}
+
+static void game_benchmark(void)
+{
+	enum { runs = 200000, samples = 5 };
+	static const builtin_t native[] = { [36] = PF_rint, [43] = PF_fabs };
+	static const vm_leaf audited[] = { [36] = round_leaf, [43] = fabs_leaf };
+	reset_vm();
+#include "game.inc"
+	pr_builtins = leaf_table = native;
+	pr_numbuiltins = sizeof(native) / sizeof(native[0]);
+	int expected = 0;
+	for (int mode = 0; mode < 2; mode++) {
+		double times[2][samples];
+		leaves = mode ? audited : NULL;
+		for (int s = 0; s < samples; s++) {
+			for (int lane = 0; lane < 2; lane++) {
+				int rust = (s + lane) % 2;
+				executor = rust ? run_rust : PR_ExecuteProgram;
+				functions[entry].profile = 0;
+				float sum = 0;
+				clock_t begin = clock();
+				for (int i = 0; i < runs; i++) {
+					words[OFS_PARM0] = 2;
+					words[OFS_PARM1] = -(1 + i % 3);
+					run_vm(entry);
+					sum += words[OFS_RETURN];
+				}
+				record_time(times[rust], s, (double)(clock() - begin) / CLOCKS_PER_SEC);
+				/* fexp squares the running product: 1/2, 1/4, 1/16. */
+				CHECK(sum == (runs / 3) * 0.8125f + 0.75f);
+				if (!expected) expected = functions[entry].profile;
+				CHECK(expected == functions[entry].profile && !pr_depth && !localstack_used);
+			}
+		}
+		double c = times[0][samples / 2], rust = times[1][samples / 2];
+		printf(TARGET " fexp-%s: C %.3f ms, Rust %.3f ms (%.1f%%)\n",
+		       mode ? "leaf" : "yield", 1000 * c, 1000 * rust, 100 * c / rust);
+	}
+}
+#endif
+
 /* Median CPU time; no clock-based pass/fail in CI. Each invocation executes
  * 100 payload statements and a return. Exclude setup and result checks. */
 static void measure(const char *name, int op, const vm_leaf *bindings)
@@ -85,12 +143,7 @@ static void measure(const char *name, int op, const vm_leaf *bindings)
 			if (op == OP_CALL0) CHECK(callbacks == runs * width);
 			if (op == OP_CALL1) CHECK(pr_globals[OFS_RETURN] == 3.5f && pr_argc == 1);
 			if (op == OP_ADD_F) CHECK(pr_globals[42] == runs * width);
-			int j = sample;
-			while (j && ordered[j - 1] > elapsed) {
-				ordered[j] = ordered[j - 1];
-				j--;
-			}
-			ordered[j] = elapsed;
+			record_time(ordered, sample, elapsed);
 		}
 	}
 	double c = times[0][samples / 2];
@@ -109,4 +162,7 @@ static void benchmark(void)
 	measure("builtin-yield", OP_CALL0, NULL);
 	measure("builtin-leaf", OP_CALL0, count_leaves);
 	measure("PF_fabs", OP_CALL1, math_leaves);
+#ifdef VM_GAMEBENCH
+	game_benchmark();
+#endif
 }
