@@ -459,14 +459,10 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         MSG_WriteByte(msg, cvt_c(vf(ent, f.v_dmg_save)));
         MSG_WriteByte(msg, cvt_c(vf(ent, f.v_dmg_take)));
         for i in 0..3 {
-            let i = i as usize;
-            // C's usual arithmetic conversions: mins+maxs in float, the
-            // 0.5 product and the sum in double, narrowed to float for
-            // MSG_WriteCoord.
             let o = *vp(other, f.v_origin).add(i);
             let mn = *vp(other, f.v_mins).add(i);
             let mx = *vp(other, f.v_maxs).add(i);
-            MSG_WriteCoord(msg, (o as f64 + 0.5 * ((mn + mx) as f64)) as f32);
+            MSG_WriteCoord(msg, crate::sv_center::center_axis(o, mn, mx));
         }
         *vp(ent, f.v_dmg_take) = 0.0;
         *vp(ent, f.v_dmg_save) = 0.0;

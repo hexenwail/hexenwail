@@ -136,6 +136,9 @@ derived_map() {
 	engine/rust/src/sv_phys_walk.rs       engine/h2shared/sv_phys.c
 	engine/rust/src/sv_phys_move.rs       engine/h2shared/sv_phys.c
 	engine/rust/src/sv_main_sound.rs      engine/hexen2/sv_main.c
+	engine/rust/src/sv_center.rs          engine/hexen2/sv_main.c
+	engine/rust/src/sv_center.rs          engine/rust/sv_multicast_hw/tests/original.c
+	engine/rust/src/sv_center.rs          engine/rust/sv_send_hw/tests/original.c
 	engine/rust/src/sv_event_wire.rs      engine/hexen2/sv_main.c
 	engine/rust/src/sv_event_wire.rs      engine/rust/sv_multicast_hw/tests/original.c
 	engine/rust/src/sv_main_ents.rs       engine/hexen2/sv_main.c

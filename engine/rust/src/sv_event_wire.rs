@@ -124,9 +124,8 @@ pub(crate) fn packed_channel(entity: c_int, channel: c_int) -> c_int {
     (entity << 3) | channel
 }
 
-// Only the bounds sum is evaluated in float in the original expression.
 pub(crate) fn sound_center(origin: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> [f32; 3] {
-    core::array::from_fn(|i| (origin[i] as f64 + 0.5 * (mins[i] + maxs[i]) as f64) as f32)
+    core::array::from_fn(|i| crate::sv_center::center_axis(origin[i], mins[i], maxs[i]))
 }
 
 // HexenWorld embeds the flags in the packed channel; Hexen II sends a
