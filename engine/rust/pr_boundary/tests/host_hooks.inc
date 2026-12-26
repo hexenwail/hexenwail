@@ -83,7 +83,7 @@ static void at_host(void)
 {
 	/* This is the ONLY route to the extracted nonreturning host body.
 	 * Refuse even to enter it if a regression strands a Rust caller. */
-	CHECK(!live && (!protocol || handed_off));
+	CHECK(!live && !WorldLink_WalkPending() && (!protocol || handed_off));
 	event('H', 0);
 	CHECK(pr_functions[1].profile == (test == IMAGE_ERROR ? 0 : 1));
 	if (test == IMAGE_ERROR) {
@@ -96,11 +96,11 @@ static void at_host(void)
 		CHECK(pr_globals[slot] == 33 && strstr(diagnostic, "client.hc"));
 #endif
 	} else {
-		CHECK(pr_crc == 101 && self == 31 && other == 32);
+		CHECK(pr_crc == 101 && self == TRIGGER * pr_edict_size && other == MOVER * pr_edict_size);
 		CHECK(pr_globals[slot] == (test == ENTRY ? 11 : 22));
 	}
 	if (test == ENTRY) {
-		CHECK(pr_depth == 1 && localstack_used == 1 && pr_xstatement == 1 && pr_argc == 1);
+		CHECK(pr_depth == 1 && localstack_used == 1 && pr_xstatement == 1 && pr_argc == 2);
 		CHECK(pr_xfunction == &pr_functions[1] && strstr(diagnostic, "oracle is builtin #1"));
 	} else {
 		CHECK(localstack_used == 2 && pr_xstatement == 10 && !pr_argc);

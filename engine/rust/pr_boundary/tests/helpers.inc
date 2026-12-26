@@ -11,9 +11,10 @@ static int sound_channel, sound_volume;
 static float sound_attenuation;
 static char model_error[128];
 static byte payload[256];
+static qmodel_t world;
 
-int NUM_FOR_EDICT(edict_t *ent) { CHECK(ent == entities); return 0; }
-edict_t *EDICT_NUM(int n) { CHECK(n == 0); return entities; }
+int NUM_FOR_EDICT(edict_t *ent) { CHECK(ent == sv.edicts); return 0; }
+edict_t *EDICT_NUM(int n) { CHECK(n == 0); return sv.edicts; }
 void *Hunk_AllocName(int size, const char *name) { (void)size; (void)name; abort(); }
 #ifdef H2W
 cvar_t sv_phs, coop, deathmatch, randomclass, damageScale, shyRespawn, spartanPrint;
@@ -24,7 +25,6 @@ char localmodels[MAX_MODELS][8];
 int host_hunklevel, host_string_count;
 double host_frametime, realtime;
 client_t *host_client;
-static qmodel_t world;
 static byte visibility[4];
 mleaf_t *Mod_PointInLeaf(vec3_t point, qmodel_t *model)
 {
@@ -100,17 +100,16 @@ static void parse_effect(sizebuf_t *sb)
 #undef SV_StartSound
 #undef PR_SoundToPlay
 
-static struct action helper(void)
+static struct action helper(int number)
 {
 	sizebuf_t buffer = { .data = payload, .maxsize = sizeof(payload) };
 #ifdef H2W
-	sv.worldmodel = &world;
 	sv.pvs = sv.phs = visibility;
 	sv.multicast = buffer;
-	if (test == MODEL_BAD) {
+	if (number == 69) {
 		sv.signon = buffer;
 		put_int(OFS_PARM0, 0);
-		entities[0].v.model = 1;
+		sv.edicts[0].v.model = 1;
 		PF_makestatic();
 		return pending;
 	}
@@ -118,7 +117,7 @@ static struct action helper(void)
 	sv.reliable_datagram = buffer;
 	sv.datagram = buffer;
 #endif
-	if (test == SOUND_BAD) {
+	if (number == 8) {
 		put_int(OFS_PARM0, 0);
 		pr_globals[OFS_PARM1] = 16;
 		put_int(OFS_PARM2, 1);
@@ -126,7 +125,8 @@ static struct action helper(void)
 		pr_globals[OFS_PARM4] = 5;
 		PF_sound();
 	} else {
-		pr_globals[OFS_PARM0] = test == EFFECT_BAD ? 255 : CE_QUAKE;
+		CHECK(number == 88);
+		pr_globals[OFS_PARM0] = test == EFFECT_OK || test == EFFECT_FULL ? CE_QUAKE : 255;
 		pr_globals[OFS_RETURN] = -1;
 		if (test == EFFECT_FULL)
 			for (int i = 0; i < MAX_EFFECTS; ++i) sv.Effects[i].type = CE_RAIN;

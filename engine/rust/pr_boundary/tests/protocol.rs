@@ -22,21 +22,14 @@ pub struct Invocation {
     exit_depth: i32,
 }
 
-#[repr(C)]
-struct Entities {
-    this: i32,
-    other: i32,
-}
-
 extern "C" {
     fn frame(delta: i32);
-    fn drive(function: i32) -> Action;
-    fn replace_entities(next: Entities) -> Entities;
+    fn Phys_TryRunThink(entity: *mut u8, alive: *mut i32) -> i32;
     fn bad_depth() -> !;
 }
 
-// The C host checks the live count *before* any possible jump. The server
-// and movement guards must survive their nested FFI calls, unlike the poll.
+// The server guard survives nested FFI. The C driver also checks the
+// real world-link cursor before it can transfer to the host.
 struct Frame;
 impl Frame {
     fn enter() -> Self {
@@ -51,20 +44,9 @@ impl Drop for Frame {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn server() -> Action {
+pub unsafe extern "C" fn server(entity: *mut u8, alive: *mut i32) -> i32 {
     let _frame = Frame::enter();
-    drive(1)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn movement(touch: i32) -> Action {
-    let _frame = Frame::enter();
-    let saved = replace_entities(Entities { this: 31, other: 32 });
-    let action = drive(touch);
-    if action.tag == DONE {
-        replace_entities(saved);
-    }
-    action
+    Phys_TryRunThink(entity, alive)
 }
 
 // `operand` is one aligned VM word from the *current* image. It may have a
