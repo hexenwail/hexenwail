@@ -7,6 +7,25 @@
 
 pub mod bsp;
 pub mod pak;
+pub mod progs;
+
+/// Files written in CRT text mode used CRLF on Windows. Perform this
+/// conversion only after computing the portable CRC over logical lines.
+pub fn text_bytes(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if cfg!(windows) {
+        let mut out =
+            Vec::with_capacity(bytes.len() + bytes.iter().filter(|&&b| b == b'\n').count());
+        for &b in bytes {
+            if b == b'\n' {
+                out.push(b'\r');
+            }
+            out.push(b);
+        }
+        out.into()
+    } else {
+        bytes.into()
+    }
+}
 
 /// Utilities historically report fatal errors on stdout with exit status 1.
 pub fn run(main: impl FnOnce() -> Result<(), String>) {
