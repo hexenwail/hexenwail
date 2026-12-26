@@ -7,6 +7,7 @@
 
 pub mod bsp;
 pub mod pak;
+pub mod hw;
 pub mod progs;
 
 /// Files written in CRT text mode used CRLF on Windows. Perform this

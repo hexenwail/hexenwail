@@ -27,15 +27,23 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(tool_flags)
 endif()
 set(tool_env CARGO_HOME=${CMAKE_BINARY_DIR}/rust/cargo-home)
-if(CMAKE_CROSSCOMPILING AND MINGW AND CMAKE_C_COMPILER)
+if(WIN32)
+    set(CMAKE_EXECUTABLE_SUFFIX .exe)
+endif()
+if(CMAKE_CROSSCOMPILING AND WIN32 AND CMAKE_C_COMPILER)
     string(TOUPPER "${RUST_ENGINE_TARGET}" triple)
     string(REPLACE "-" "_" triple "${triple}")
     list(APPEND tool_env CARGO_TARGET_${triple}_LINKER=${CMAKE_C_COMPILER})
 endif()
 file(GLOB_RECURSE tool_sources CONFIGURE_DEPENDS ${tool_dir}/src/*.rs)
-set(standalone_tools
-    hcc dhcc qbsp light vis jsh2colour bsp2map bspinfo genmodel mapsearch
-    qfiles pakx paklist bsp2wal lmp2pcx)
+if(NOT HW_UTILS_ONLY)
+    set(standalone_tools
+        hcc dhcc qbsp light vis jsh2colour bsp2map bspinfo genmodel mapsearch
+        qfiles pakx paklist bsp2wal lmp2pcx)
+endif()
+if(HW_UTILS_ONLY OR BUILD_UTILS)
+    list(APPEND standalone_tools hwmaster hwmquery hwrcon hwterm)
+endif()
 foreach(tool IN LISTS standalone_tools)
     list(APPEND tool_flags --bin ${tool})
     set(binary ${tool}${CMAKE_EXECUTABLE_SUFFIX})
@@ -69,5 +77,4 @@ endforeach()
 #   progs_dump.c       -- a loose file at the top of utils/, referenced by no
 #                         Makefile and no build script.
 
-message(STATUS "uhexen2 utils: hcc dhcc qbsp light vis jsh2colour bsp2map bspinfo "
-               "genmodel mapsearch qfiles pakx paklist bsp2wal lmp2pcx")
+message(STATUS "uhexen2 utils: ${standalone_tools}")

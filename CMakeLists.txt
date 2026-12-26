@@ -12,7 +12,7 @@
 # so adding this file cannot change what any of them produce.
 
 cmake_minimum_required(VERSION 3.16)
-project(uhexen2 LANGUAGES C)
+project(uhexen2 LANGUAGES NONE)
 
 option(BUILD_ENGINE "Build the Hexen II engine (client, plus h2ded via BUILD_DEDICATED)" ON)
 
@@ -30,5 +30,4 @@ endif()
 
 if(BUILD_UTILS)
     add_subdirectory(utils)
-    add_subdirectory(hw_utils)
 endif()

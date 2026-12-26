@@ -615,10 +615,10 @@
 
           # Map/model toolchain (utils/) and HexenWorld servers (hw_utils/).
           # Configures the repo root rather than engine/, with the engine
-          # switched off. Standalone map utilities use Rust std, with no
+          # switched off. All standalone utilities use Rust std, with no
           # third-party crates. The tools need no SDL3, OpenGL or ALSA.
-          # install(TARGETS) in the two CMakeLists means the stock installPhase
-          # already places all 19 binaries in $out/bin; postInstall adds a 20th.
+          # The shared Cargo build installs all 19 binaries in $out/bin;
+          # postInstall adds the pinned release compiler as a 20th.
           utils = pkgs.stdenv.mkDerivation {
             pname = "hexenwail-utils";
             inherit version;
@@ -1666,7 +1666,11 @@
             cmakeFlags = [
               "-DBUILD_ENGINE=OFF"
               "-DBUILD_UTILS=ON"
+              "-DRUST_TARGET=x86_64-pc-windows-gnu"
             ];
+            preConfigure = ''
+              export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$CC"
+            '';
 
             meta = with pkgs.lib; {
               description = "Hexen II map, model and server tools (Windows 64-bit)";

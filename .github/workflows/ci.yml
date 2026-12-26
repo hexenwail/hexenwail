@@ -536,6 +536,8 @@ jobs:
 
       - name: HexenC bytecode and recovered source match the original tools
         run: python3 tools/test_hcc_images.py "$utils/bin"
+      - name: HexenWorld utility loopback
+        run: python3 tools/test_hw_tools.py "$utils/bin"
 
       # A recursive call overwrites whatever a function keeps outside the
       # globals EnterFunction saves, so every parameter or temporary still
