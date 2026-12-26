@@ -118,6 +118,28 @@ derived_map() {
 	engine/rust/src/pmove.rs             engine/hexenworld/shared/pmove.c
 	engine/rust/src/pmove.rs             engine/h2shared/sv_phys.c
 	engine/rust/src/pmove.rs             engine/rust/pmove/tests/serverdata.c
+	engine/rust/src/sv_redirect_hw.rs       engine/rust/sv_redirect_hw/tests/original.c
+	engine/rust/src/cl_hw_serverdata.rs     engine/rust/pmove/tests/serverdata.c
+	engine/rust/src/cl_entities_hw.rs       engine/rust/cl_entities_hw/tests/original.c
+	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c
+	engine/rust/src/cl_demo.rs              engine/hexen2/cl_demo.c
+	engine/rust/src/cl_predict_hw.rs        engine/rust/cl_predict_hw/tests/original.inc
+	engine/rust/src/host_save.rs            engine/rust/host_save/tests/original.h
+	engine/rust/src/host_save.rs            engine/hexen2/host_cmd.c
+	engine/rust/src/host_save.rs            engine/hexen2/server/host_cmd.c
+	engine/rust/src/host_save.rs            engine/hexen2/host_async.c
+	engine/rust/src/host_save.rs            engine/hexen2/menu.c
+	engine/rust/src/cl_entities.rs          engine/hexen2/cl_main.c
+	engine/rust/src/cl_entities.rs          engine/h2shared/gl_model.c
+	engine/rust/src/cl_entities.rs          engine/h2shared/model.c
+	engine/rust/src/cl_content.rs           engine/h2shared/gl_model.c
+	engine/rust/src/cl_content.rs           engine/h2shared/model.c
+	engine/rust/src/cl_content/brush.rs     engine/h2shared/gl_model.c
+	engine/rust/src/cl_content/brush.rs     engine/h2shared/model.c
+	engine/rust/src/cl_content/texture.rs   engine/h2shared/gl_model.c
+	engine/rust/src/cl_content/texture.rs   engine/h2shared/model.c
+	engine/rust/src/cl_content/alias.rs     engine/h2shared/gl_model.c
+	engine/rust/src/cl_content/alias.rs     engine/h2shared/model.c
 	engine/rust/src/host_tick.rs         engine/hexen2/host.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c

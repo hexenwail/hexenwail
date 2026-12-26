@@ -51,17 +51,12 @@ static unsigned int mod_mapdirs;	/* IMG_MAP_* directories in the current world *
 static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash);
 static qmodel_t *Mod_LoadModelBatched (qmodel_t *mod, qboolean crash);
 static void Mod_ClearLerpPairs (qmodel_t *mod);
-static void Mod_LoadSpriteModel (qmodel_t *mod, void *buffer);
+static void Mod_LoadSpriteModel (qmodel_t *mod, const byte *buffer, long filesize);
 static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize);
-static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer);
-static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer);
+static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, long filesize);
 static float RadiusFromBounds (const vec3_t mins, const vec3_t maxs);
 static void Mod_FixupMissingModelFlags (qmodel_t *mod);
 static void Mod_EnhancedModels_f (cvar_t *cvar);
-static qboolean Mod_SetupMD5Model (qmodel_t *mod, const char *srcname,
-				   const byte *data, int mdlflags,
-				   synctype_t synctype);
-static qboolean Mod_TryEnhancedModel (qmodel_t *mod, const mdl_t *mdlhdr);
 
 static void Mod_Print (void);
 
@@ -150,8 +145,6 @@ static qmodel_t	mod_known[MAX_MOD_KNOWN];
 static int	mod_numknown;
 static hashindex_t	hash_mod;
 
-static vec3_t	aliasmins, aliasmaxs;
-
 int		entity_file_size;
 
 static qboolean	spr_reload_only = false;
@@ -166,27 +159,10 @@ static void Mod_FreePendingSkins (qmodel_t *mod)
 {
 	free (mod->pending_skins);
 	mod->pending_skins = NULL;
+	mod->pending_skin_bytes = 0;
 }
 
-static void Mod_InvalidateAliasModels (void)
-{
-	int		i;
-	qmodel_t	*mod;
-
-	GL_FreeAliasGPUMeshes ();
-
-	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++)
-	{
-		if (mod->type != mod_alias || !mod->name[0])
-			continue;
-		Mod_FreePendingSkins (mod);
-		if (!mod->cache_is_hunk && Cache_Check (&mod->cache))
-			Cache_Free (&mod->cache);
-		mod->cache_is_hunk = false;
-		mod->cache.data = NULL;
-		mod->needload = NL_NEEDS_LOADED;
-	}
-}
+#include "cl_model_registry.h"
 
 /*
 ===============
@@ -240,46 +216,6 @@ void Mod_Init (void)
 
 /*
 ===============
-Mod_Extradata
-
-Caches the data if needed
-===============
-*/
-void *Mod_Extradata (qmodel_t *mod)
-{
-	void	*r;
-
-	if (mod->cache_is_hunk)
-	{
-		if (mod->cache.data)
-			return mod->cache.data;
-	}
-	else
-	{
-		r = Cache_Check (&mod->cache);
-		if (r)
-			return r;
-	}
-
-	/* A streamed MDL can lose its geometry even during upload. Keep
-	 * the current map's pimpmodel overrides when it comes back. */
-	if (mod->pending_skins || (mod->type == mod_alias && mod->needload == NL_PRESENT &&
-				   Mod_StreamAliasSkins ()))
-	{
-		int flags = mod->flags;
-		Mod_LoadModelBatched (mod, true);
-		mod->flags = flags;
-	}
-	else
-		Mod_LoadModelBatched (mod, true);
-
-	if (!mod->cache.data)
-		Sys_Error ("%s: caching failed", __thisfunc__);
-	return mod->cache.data;
-}
-
-/*
-===============
 Mod_PointInLeaf
 ===============
 */
@@ -296,647 +232,7 @@ byte *Mod_LeafPVS (mleaf_t *leaf, qmodel_t *model)
 	return Mod_DecompressVis (leaf->compressed_vis, model);
 }
 
-/*
-===================
-Mod_ClearAll
-===================
-*/
-void Mod_ClearAll (void)
-{
-	int		i, key;
-	qmodel_t	*mod;
-
-	GL_FreeAliasGPUMeshes();
-	mod_texture_world = NULL;
-	IMG_SetTextureMap (NULL);
-
-	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++)
-	{	// Cached aliases must not carry a per-map skin into the next world.
-		if (mod->type == mod_alias && !mod->cache_is_hunk)
-		{
-			if (mod->pending_skins || (flush_textures && gl_purge_maptex.integer) ||
-			    (mod_mapdirs & IMG_MAP_MODELS))
-			{
-				Mod_FreePendingSkins (mod);
-				if (Cache_Check(&(mod->cache)))
-					Cache_Free(&(mod->cache));
-				mod->needload = NL_NEEDS_LOADED;
-			}
-		}
-		else
-		{	// Clear all other models completely
-			if (mod->name[0])
-			{
-				key = Hash_GenerateKeyString (&hash_mod, mod->name, true);
-				Hash_Remove(&hash_mod, key, i);
-			}
-			memset(mod, 0, sizeof(qmodel_t));
-			mod->needload = NL_UNREFERENCED;
-		}
-	}
-}
-
-/*
-==================
-Mod_FindExisting
-
-The entry Mod_FindName would return for a name it already knows, loaded or
-not, and NULL instead of allocating one for a name it does not.  For callers
-that must not grow mod_known, such as the pimpmodel() builtin (#801).
-==================
-*/
-qmodel_t *Mod_FindExisting (const char *name)
-{
-	int		i, key;
-
-	if (!name[0])
-		return NULL;
-
-	key = Hash_GenerateKeyString (&hash_mod, name, true);
-	for (i = Hash_First(&hash_mod, key); i != -1; i = Hash_Next(&hash_mod, i))
-	{
-		if (!strcmp(mod_known[i].name, name))
-			return &(mod_known[i]);
-	}
-	return NULL;
-}
-
-/*
-==================
-Mod_FindName
-
-==================
-*/
-qmodel_t *Mod_FindName (const char *name)
-{
-	int		i, key;
-	qmodel_t	*mod;
-
-	if (!name[0])
-		Sys_Error ("%s: NULL name", __thisfunc__);
-
-//
-// search the currently loaded models
-//
-	// allow recycling of model handles (Pa3PyX)
-	mod = Mod_FindExisting (name);
-	if (mod)
-		return mod;
-
-	key = Hash_GenerateKeyString (&hash_mod, name, true);
-	if (mod_numknown == MAX_MOD_KNOWN)
-	{
-		for (i = 0; i < mod_numknown; i++)
-		{
-			if (mod_known[i].needload == NL_UNREFERENCED)
-				break;
-		}
-		if (i < mod_numknown)
-		{
-			Hash_Add (&hash_mod, key, i);
-			mod = &(mod_known[i]);
-		}
-		else // No free model handle
-			Sys_Error ("mod_numknown == MAX_MOD_KNOWN");
-	}
-	else
-	{
-		Hash_Add (&hash_mod, key, mod_numknown);
-		mod = &(mod_known[mod_numknown++]);
-	}
-	q_strlcpy (mod->name, name, MAX_QPATH);
-	mod->needload = NL_NEEDS_LOADED;
-	/* Reached only for a fresh or recycled slot, never for a name already
-	 * known.  A recycled slot must not inherit the previous model's verdict:
-	 * a stale flag would quietly placeholder a genuinely broken engine asset
-	 * that Mod_ForName(..., true) is supposed to die on. */
-	mod->is_placeholder = false;
-	return mod;
-}
-
-/*
-==================
-Mod_TouchModel
-
-==================
-*/
-void Mod_TouchModel (const char *name)
-{
-	qmodel_t	*mod;
-
-	mod = Mod_FindName (name);
-
-	if (mod->needload == NL_PRESENT)
-	{
-		if (mod->type == mod_alias && !mod->cache_is_hunk)
-			Cache_Check (&mod->cache);
-	}
-}
-
-/*
-==================
-Mod_SetMD5Bounds
-
-Derives mod->mins/maxs from the MD5 rest-pose vertices, then unions in the
-animated bounds the .md5anim declared (all-zero when it had none).  Without
-this the model keeps the all-zero bbox from Mod_ClearAll and R_CullBox
-rejects it from every view; without the anim half, a limb that swings past
-the rest silhouette pops the whole model out of view at the frame it does.
-Padded like the native alias loaders do.  uhexen2-zjux / uhexen2-7ok0.2.
-==================
-*/
-static void Mod_SetMD5Bounds (qmodel_t *mod, const aliashdr_t *hdr,
-			      const vec3_t anim_mins, const vec3_t anim_maxs)
-{
-	const iqmvert_t	*v;
-	vec3_t		mins, maxs;
-	qboolean	have_anim;
-	int		i, j;
-
-	/* An all-zero pair is the loader's "no animated bounds" signal, and it
-	 * is also the one degenerate box that can never be a real extent. */
-	have_anim = !VectorCompare (anim_mins, anim_maxs);
-
-	if (hdr->numverts <= 0 || !hdr->posedata)
-	{
-		if (have_anim)
-		{
-			VectorCopy (anim_mins, mins);
-			VectorCopy (anim_maxs, maxs);
-		}
-		else
-		{
-			mod->mins[0] = mod->mins[1] = mod->mins[2] = -16;
-			mod->maxs[0] = mod->maxs[1] = mod->maxs[2] = 16;
-			mod->radius = 0;
-			return;
-		}
-	}
-	else
-	{
-		v = (const iqmvert_t *)((const byte *)hdr + hdr->posedata);
-
-		mins[0] = maxs[0] = v[0].xyz[0];
-		mins[1] = maxs[1] = v[0].xyz[1];
-		mins[2] = maxs[2] = v[0].xyz[2];
-
-		for (i = 1; i < hdr->numverts; i++)
-		{
-			for (j = 0; j < 3; j++)
-			{
-				if (v[i].xyz[j] < mins[j])
-					mins[j] = v[i].xyz[j];
-				if (v[i].xyz[j] > maxs[j])
-					maxs[j] = v[i].xyz[j];
-			}
-		}
-
-		if (have_anim)
-		{
-			for (j = 0; j < 3; j++)
-			{
-				if (anim_mins[j] < mins[j])
-					mins[j] = anim_mins[j];
-				if (anim_maxs[j] > maxs[j])
-					maxs[j] = anim_maxs[j];
-			}
-		}
-	}
-
-	for (j = 0; j < 3; j++)
-	{
-		mod->mins[j] = mins[j] - 10;
-		mod->maxs[j] = maxs[j] + 10;
-	}
-
-	mod->radius = RadiusFromBounds (mod->mins, mod->maxs);
-}
-
-/*
-==================
-Mod_SetupMD5Model
-
-Parse an .md5mesh image and install it on `mod`.  Shared by the direct load of
-a .md5mesh QuakeC named itself and by the substitution path; they differ only
-in where the flags come from, since a direct load has no .mdl to inherit any.
-`srcname` is the file actually being parsed, which is what the sibling
-.md5anim lookup and every diagnostic inside the parser key off.
-==================
-*/
-static qboolean Mod_SetupMD5Model (qmodel_t *mod, const char *srcname,
-				   const byte *data, int mdlflags,
-				   synctype_t synctype)
-{
-	vec3_t		anim_mins, anim_maxs;
-	aliashdr_t	*ahdr;
-
-	VectorClear (anim_mins);
-	VectorClear (anim_maxs);
-	ahdr = MD5_LoadMesh (srcname, data, 1024*1024, anim_mins, anim_maxs);
-	if (!ahdr)
-		return false;
-
-	mod->type = mod_alias;
-	mod->cache_is_hunk = true;
-	mod->cache.data = (void *) ahdr;
-	Mod_SetMD5Bounds (mod, ahdr, anim_mins, anim_maxs);
-	mod->flags = mdlflags;
-	/* The replacement's frame count, not the .mdl's.  The two need not agree
-	 * and QuakeC still sends frame numbers meant for the .mdl, so a
-	 * mis-authored pair shows up as R_AliasResolveLerp clamping to frame 0
-	 * and saying so under `developer 1` -- which is the right failure. */
-	mod->numframes = ahdr->numframes;
-	mod->synctype = synctype;
-	return true;
-}
-
-/*
-==================
-Mod_SetupMD3Model
-
-The .md3 twin of Mod_SetupMD5Model.  Bounds come from the file rather than
-from the decoded vertices: MD3 stores a box per frame, so the union of them
-covers frames the caller has not asked for yet, which is exactly what culling
-a model that is about to animate needs.  uhexen2-2ah9.
-==================
-*/
-static qboolean Mod_SetupMD3Model (qmodel_t *mod, const char *srcname,
-				   const byte *data, int datasize, int mdlflags,
-				   synctype_t synctype)
-{
-	vec3_t		mins, maxs;
-	aliashdr_t	*ahdr;
-
-	VectorClear (mins);
-	VectorClear (maxs);
-	ahdr = MD3_LoadMesh (srcname, data, datasize, mins, maxs);
-	if (!ahdr)
-		return false;
-
-	mod->type = mod_alias;
-	mod->cache_is_hunk = true;
-	mod->cache.data = (void *) ahdr;
-	VectorCopy (mins, mod->mins);
-	VectorCopy (maxs, mod->maxs);
-	mod->radius = RadiusFromBounds (mod->mins, mod->maxs);
-	mod->flags = mdlflags;
-	/* The replacement's frame count, not the .mdl's -- see Mod_SetupMD5Model
-	 * for why a disagreement is the author's bug to see rather than ours to
-	 * paper over. */
-	mod->numframes = ahdr->numframes;
-	mod->synctype = synctype;
-	return true;
-}
-
-/*
-==================
-Enhanced model substitution (uhexen2-a5nn.6)
-
-Ironwail's loader shuffle, Quake/gl_model.c:3236-3370.
-==================
-*/
-typedef qboolean (*mod_enhancedload_t) (qmodel_t *mod, const char *path,
-					const mdl_t *mdlhdr);
-
-typedef struct {
-	const char		*token;	/* as written in r_enhancedmodels_priority */
-	const char		*ext;
-	mod_enhancedload_t	load;
-} mod_enhanced_t;
-
-static qboolean Mod_LoadMD5Replacement (qmodel_t *mod, const char *path,
-					const mdl_t *mdlhdr)
-{
-	byte		*text;
-	qboolean	ok;
-
-	/* The malloc loader on purpose: the .mdl this is standing in for is
-	 * still live on the temp hunk (FS_LoadStackFile spills there past 1KB)
-	 * and a second temp-hunk load would hand back the same memory. */
-	text = FS_LoadMallocFile (path, NULL);
-	if (!text)
-		return false;
-
-	Mod_SetAliasModelExtraFlags (mod);	/* ex_flags, keyed on the model name */
-	ok = Mod_SetupMD5Model (mod, path, text,
-				LittleLong (mdlhdr->flags),
-				(synctype_t) LittleLong (mdlhdr->synctype));
-	free (text);
-	if (!ok)
-		return false;
-
-	/* The .mdl's flags and the two fixups the .mdl path applies to them.
-	 * These have to be inherited: the flags live in the .mdl header and an
-	 * .md5mesh has nowhere to carry them, so dropping them stops a
-	 * substituted torch spinning and leaves a substituted gib un-holey. */
-	Mod_FixupMissingModelFlags (mod);	/* Raven's missing EF_HOLEY */
-	Mod_SetExtraFlags (mod);		/* Ironwail r_nolerp_list */
-	Mod_SaveAliasModelDefaults (mod);	/* PimpModel restore, uhexen2-oq0a */
-	return true;
-}
-
-static qboolean Mod_LoadMD3Replacement (qmodel_t *mod, const char *path,
-					const mdl_t *mdlhdr)
-{
-	byte		*data;
-	long		datasize;
-	qboolean	ok;
-
-	/* The malloc loader for the same reason the MD5 sibling uses it: the
-	 * .mdl this stands in for is still live on the temp hunk. */
-	data = FS_LoadMallocFile (path, NULL);
-	if (!data)
-		return false;
-	datasize = fs_filesize;		/* describes the call above and nothing else */
-
-	Mod_SetAliasModelExtraFlags (mod);	/* ex_flags, keyed on the model name */
-	ok = Mod_SetupMD3Model (mod, path, data, (int) datasize,
-				LittleLong (mdlhdr->flags),
-				(synctype_t) LittleLong (mdlhdr->synctype));
-	free (data);
-	if (!ok)
-		return false;
-
-	/* Same three fixups the .md5mesh path inherits from the .mdl, and for
-	 * the same reason: an .md3 has nowhere to carry Hexen II's model flags,
-	 * so a substituted torch would stop spinning without them. */
-	Mod_FixupMissingModelFlags (mod);
-	Mod_SetExtraFlags (mod);
-	Mod_SaveAliasModelDefaults (mod);
-	return true;
-}
-
-/* Order here does not decide anything -- Mod_TryEnhancedModel walks
- * r_enhancedmodels_priority and looks each token up in this table. */
-static const mod_enhanced_t mod_enhanced_loaders[] = {
-	{ "md5", ".md5mesh", Mod_LoadMD5Replacement },
-	{ "md3", ".md3",     Mod_LoadMD3Replacement },
-};
-
-static qboolean Mod_TryEnhancedModel (qmodel_t *mod, const mdl_t *mdlhdr)
-{
-	char		base[MAX_QPATH], path[MAX_QPATH];
-	const char	*p;
-
-	if (r_enhancedmodels.integer != 1)
-		return false;
-
-	COM_StripExtension (mod->name, base, sizeof(base));
-
-	/* Walk the priority string left to right.  Upstream instead sorts its
-	 * loader table by the address strstr() returns inside that string --
-	 * the same order by a longer route.  Going through the string directly
-	 * also means a token naming no loader here is simply skipped, rather
-	 * than needing a dead table entry to absorb it -- which is what "md3"
-	 * needed until uhexen2-2ah9, and what the next format named in a config
-	 * from a newer upstream will need again. */
-	for (p = r_enhancedmodels_prio.string; *p; )
-	{
-		char	token[16];
-		size_t	len = 0, i;
-
-		while (*p == ',' || *p == ' ')
-			p++;
-		while (*p && *p != ',' && *p != ' ' && len < sizeof(token) - 1)
-			token[len++] = *p++;
-		token[len] = 0;
-		while (*p && *p != ',')		/* tail of an over-long token */
-			p++;
-		if (!len)
-			continue;
-
-		for (i = 0; i < sizeof(mod_enhanced_loaders)/sizeof(mod_enhanced_loaders[0]); i++)
-		{
-			unsigned int	path_id;
-
-			if (q_strcasecmp (token, mod_enhanced_loaders[i].token))
-				continue;
-
-			q_snprintf (path, sizeof(path), "%s%s",
-				    base, mod_enhanced_loaders[i].ext);
-
-			/* Accept only from the .mdl's own gamedir or a later one.
-			 * Without this a replacement shipped with the base game
-			 * would override a mod's own .mdl, which is backwards --
-			 * the mod is the more specific answer.  Ironwail applies
-			 * the same test (`md5_path_id >= mod->path_id`). */
-			if (!FS_FileExists (path, &path_id) || path_id < mod->path_id)
-				break;
-
-			if (mod_enhanced_loaders[i].load (mod, path, mdlhdr))
-			{
-				Con_DPrintf ("%s: %s substituted for %s\n",
-					     __thisfunc__, path, mod->name);
-				return true;
-			}
-			break;	/* the file is there and would not load; do not
-				 * fall through to a lower-priority format, which
-				 * would hide a broken asset behind a working one */
-		}
-	}
-
-	return false;
-}
-
-/*
-==================
-Mod_LoadPlaceholder
-
-Stands a checkerboard box in for a model that is not on disk.  Feeds the
-ordinary alias loader a synthesised IDPO image, so the result is an ordinary
-mod_alias and no server, client or render path needs to know the difference.
-==================
-*/
-static void Mod_LoadPlaceholder (qmodel_t *mod)
-{
-	/* Mod_LoadAliasModel reads both of these, and the caller reaches us
-	 * before Mod_LoadModel's own assignments further down. */
-	COM_FileBase (mod->name, loadname, sizeof(loadname));
-	loadmodel = mod;
-
-	Mod_LoadAliasModel (mod, Mod_SynthPlaceholderMDL ());
-}
-
-/*
-==================
-Mod_LoadModel
-
-Loads a model into the cache
-==================
-*/
-static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
-{
-	byte	*buf;
-	byte	stackbuf[1024];		// avoid dirtying the cache heap
-	int	mod_type;
-	long	filesize;
-
-	// allow recycling of models (Pa3PyX)
-	if (mod->type == mod_alias && !mod->cache_is_hunk)
-	{
-		if (Cache_Check(&mod->cache))
-		{
-			mod->needload = NL_PRESENT;
-			return mod;
-		}
-	}
-	else if (mod->cache_is_hunk && mod->cache.data && mod->needload == NL_PRESENT)
-	{
-		return mod;
-	}
-	else if (mod->needload == NL_PRESENT)
-	{
-		return mod;
-	}
-
-//
-// load the file
-//
-	buf = FS_LoadStackFile (mod->name, stackbuf, sizeof(stackbuf), & mod->path_id);
-	/* fs_filesize describes the call above and nothing else; the enhanced-model
-	 * substitution below opens files of its own.  Take the copy now. */
-	filesize = fs_filesize;
-	if (!buf)
-	{
-		/* Flagged by Mod_ForNamePlaceholder, and still set on every later
-		 * load of the same slot: the file will never appear, so a cache
-		 * eviction or a Mod_ReloadModels pass has to regenerate the mesh
-		 * rather than come back here and fail. */
-		if (mod->is_placeholder)
-		{
-			Mod_LoadPlaceholder (mod);
-			mod->needload = NL_PRESENT;
-			return mod;
-		}
-		if (crash)
-			Sys_Error ("%s: %s not found", __thisfunc__, mod->name);
-		return NULL;
-	}
-
-//
-// allocate a new model
-//
-	COM_FileBase (mod->name, loadname, sizeof(loadname));
-
-	loadmodel = mod;
-	/* Whatever loads into this slot measures its own pose pairs, or has
-	 * none: an r_enhancedmodels MD3/MD5 substitute never runs
-	 * Mod_ComputeFlipbookRatio, and must not inherit the .mdl's table
-	 * (GitHub #94). */
-	Mod_ClearLerpPairs (mod);
-	/* Same for the affine-warp size: an MD3/MD5 substitute is not measured,
-	 * and keeps r_softemu_mdl_warp as a .mdl of size 0 would. */
-	mod->alias_warp.size = 0.0f;
-	mod->alias_warp.flat = 1.0f;
-
-//
-// fill it in
-//
-
-// call the apropriate loader
-	/* NL_PRESENT is set once a loader has actually finished, never before it
-	 * starts.  Marking the slot loaded up front means any exit that does not
-	 * complete the load -- a Host_Error longjmp out of a lump loader, an early
-	 * return -- leaves it cached forever as a model that claims to be present
-	 * and holds nothing: ->nodes is still NULL, and the NL_PRESENT early-out
-	 * at the top of this function hands the same empty struct to every later
-	 * Mod_ForName for that name.  The first thing to touch it dies with
-	 * "Mod_PointInLeaf: model w/o nodes", which names neither the real failure
-	 * nor the load it came from -- the player sees it on the NEXT entry to the
-	 * map, typically arriving from another level, long after the actual error
-	 * scrolled off.  Field-reported that way.  uhexen2-pc83. */
-
-	/* Check for MD5mesh skeletal format */
-	const char *ext = COM_FileGetExtension(mod->name);
-	if (ext && !strcmp(ext, "md5mesh"))
-	{
-		if (!Mod_SetupMD5Model (mod, mod->name, buf, 0, ST_SYNC))
-		{
-			/* Same answer the not-found path above gives: the slot stays
-			 * unloaded and the caller is told so.  It used to return the
-			 * model tagged mod_brush and NL_PRESENT, which is a permanent
-			 * nodeless brush model -- the brush render path dereferences
-			 * ->surfaces and ->nodes on those.  uhexen2-pc83. */
-			if (crash)
-				Sys_Error ("%s: %s is not a valid md5mesh", __thisfunc__, mod->name);
-			return NULL;
-		}
-		mod->needload = NL_PRESENT;
-		return mod;
-	}
-
-	mod_type = (buf[0] | (buf[1] << 8) | (buf[2] << 16) | (buf[3] << 24));
-
-	/* Enhanced model substitution (uhexen2-a5nn.6).  A .mdl may be stood in
-	 * for by an enhanced sibling of the same base name.  Ahead of the switch
-	 * rather than inside one loader, because both header idents reach the
-	 * same place: newmdl_t is mdl_t plus a trailing field, so flags and
-	 * synctype sit at the same offset in either and one read serves both. */
-	if ((mod_type == RAPOLYHEADER || mod_type == IDPOLYHEADER) &&
-	    Mod_TryEnhancedModel (mod, (const mdl_t *)buf))
-	{
-		mod->needload = NL_PRESENT;
-		return mod;
-	}
-	switch (mod_type)
-	{
-	case RAPOLYHEADER:
-		Mod_LoadAliasModelNew (mod, buf);
-		break;
-	case IDPOLYHEADER:
-		Mod_LoadAliasModel (mod, buf);
-		break;
-	case MD3_IDENT:
-		/* A QuakeC-named .md3, as opposed to one standing in for a .mdl
-		 * through r_enhancedmodels.  No .mdl to inherit flags from, so
-		 * the same zero the .md5mesh direct load passes.  uhexen2-2ah9. */
-		if (!Mod_SetupMD3Model (mod, mod->name, buf, (int) filesize, 0, ST_SYNC))
-		{
-			/* Not tagged loaded, for the reason spelled out on the
-			 * .md5mesh path above: a half-loaded slot cached as
-			 * NL_PRESENT is a permanent nodeless brush model. */
-			if (crash)
-				Sys_Error ("%s: %s is not a valid md3", __thisfunc__, mod->name);
-			return NULL;
-		}
-		break;
-	case IDSPRITEHEADER:
-		Mod_LoadSpriteModel (mod, buf);
-		break;
-	default:
-		/* The world is the first map BSP after Mod_ClearAll, before
-		 * signon has set cl.worldmodel (also for a listen server or
-		 * HexenWorld). Later precached BSPs must not redirect skins. */
-		if (!mod_texture_world && !q_strncasecmp (mod->name, "maps/", 5))
-		{
-			unsigned int previous = mod_mapdirs;
-			unsigned int settings = Mod_TextureSettings ();
-			qboolean changed = settings != mod_texture_settings;
-
-			mod_texture_world = mod;
-			mod_texture_settings = settings;
-			mod_mapdirs = IMG_SetTextureMap (mod->name);
-			Mod_LoadBrushModel (mod, buf, filesize);
-
-			/* Cached skins survive a same-map reload or gl_purge_maptex 0,
-			 * but not a change to the settings they were uploaded with.
-			 * TextEff was loaded at startup or at the preceding purge,
-			 * before the new map was known. Refresh only on entering
-			 * or leaving a map that can change those images. */
-			if (changed || (mod_mapdirs & IMG_MAP_MODELS))
-				Mod_InvalidateAliasModels ();
-			if ((previous | mod_mapdirs) & IMG_MAP_TEXTEFF)
-				R_TextEff_Apply ();
-		}
-		else
-			Mod_LoadBrushModel (mod, buf, filesize);
-		break;
-	}
-
-	mod->needload = NL_PRESENT;
-
-	return mod;
-}
+#include "cl_content.h"
 
 /* Mod_LoadModel inside a lookup batch (#1225): a model's skins, sidecars and
  * substitutes ask for many names that miss, and a batch checks each directory
@@ -967,39 +263,6 @@ qmodel_t *Mod_ForName (const char *name, qboolean crash)
 	return Mod_LoadModelBatched (mod, crash);
 }
 
-/*
-==================
-Mod_ForNamePlaceholder
-
-Mod_ForName for content the gamecode precached: a map built against a mod the
-player does not have must still come up, with the gaps named on the console,
-the way ED_LoadFromFile already reports entities it has no spawn function for.
-
-Only for gamecode-driven precaches.  Engine assets (cl_tent.c, cl_effect.c)
-keep Mod_ForName(..., true): one of those missing means the install's own
-data1 is broken, and a checkerboard would hide that.
-==================
-*/
-qmodel_t *Mod_ForNamePlaceholder (const char *name)
-{
-	qmodel_t	*mod;
-
-	mod = Mod_FindName (name);
-
-	if (!mod->is_placeholder)
-	{
-		qmodel_t	*loaded = Mod_LoadModelBatched (mod, false);
-
-		if (loaded)
-			return loaded;
-
-		/* Said once per model, not once per entity using it. */
-		Con_Printf ("Warning: model \"%s\" not found, using placeholder\n", name);
-		mod->is_placeholder = true;
-	}
-
-	return Mod_LoadModelBatched (mod, false);
-}
 
 /*
 ===============================================================================
@@ -1207,6 +470,8 @@ void Mod_UploadPendingTexture (texture_t *tx)
 	Mod_UploadBrushTexture (tx, name);
 }
 
+#include "cl_texture.inc"
+
 /*
 =================
 Mod_LoadTextures
@@ -1214,201 +479,28 @@ Mod_LoadTextures
 */
 static void Mod_LoadTextures (lump_t *l)
 {
-	int		i, j, pixels, num, maxanim, altmax;
+	int i, external = 0;
 	qboolean quake_palette = Mod_UsesQuakePalette (loadmodel);
-	miptex_t	*mt;
-	texture_t	*tx, *tx2;
-	texture_t	*anims[10];
-	texture_t	*altanims[10];
-	dmiptexlump_t *m;
+
+	Mod_TextureTable (l);
 #ifdef WAL_TEXTURES
-	// external WAL texture loading
-	char		texname[MAX_QPATH];
-	int		mark;
-	miptex_wal_t	*mt_wal;
+	external = Mod_ActiveTextureSettings () & R_TEX_PENDING_EXTERNAL;
 #endif
-
-	if (!l->filelen)
+	for (i = 0; i < loadmodel->numtextures; i++)
 	{
-		loadmodel->textures = NULL;
-		loadmodel->numtextures = 0;
-		return;
-	}
-	if (l->filelen < (int) sizeof(int))
-		Sys_Error ("%s: %s texture lump is too small (%i bytes)",
-			   __thisfunc__, loadmodel->name, l->filelen);
-	m = (dmiptexlump_t *)(mod_base + l->fileofs);
-
-	m->nummiptex = LittleLong (m->nummiptex);
-
-	/* The offset table has to be in the lump; nothing else bounds the
-	 * count.  No texture cap: master had none, nothing is sized by
-	 * MAX_MAP_TEXTURES, and SoT's courtyard.bsp has 522.  A division,
-	 * so the bound cannot overflow. */
-	if (m->nummiptex < 0 ||
-	    m->nummiptex > (l->filelen - (int) sizeof(int)) / (int) sizeof(int))
-		Sys_Error ("%s: %s has %i textures in a %i byte lump",
-			   __thisfunc__, loadmodel->name, m->nummiptex, l->filelen);
-
-	loadmodel->numtextures = m->nummiptex;
-	loadmodel->textures = (texture_t **) Hunk_AllocName (m->nummiptex * sizeof(*loadmodel->textures), "texture");
-
-	for (i = 0; i < m->nummiptex; i++)
-	{
-		long long	pixels64, avail;
-
-		m->dataofs[i] = LittleLong(m->dataofs[i]);
-		if (m->dataofs[i] == -1)
+		cl_miptex_t mip;
+		texture_t *tx = Mod_ReadTexture (l, i, external, NULL, &mip);
+		if (!tx)
 			continue;
-		/* An offset that does not put a whole miptex_t inside the lump
-		 * is a missing texture, like -1: its texinfo gets the
-		 * checkerboard (Mod_LoadTexinfo). */
-		if (m->dataofs[i] < 0 ||
-		    m->dataofs[i] > l->filelen - (int) sizeof(miptex_t))
-		{
-			Con_DPrintf ("%s: texture %i offset %i is outside the lump\n",
-				     loadmodel->name, i, m->dataofs[i]);
-			continue;
-		}
-		mt = (miptex_t *)((byte *)m + m->dataofs[i]);
-		mt->width = LittleLong (mt->width);
-		mt->height = LittleLong (mt->height);
-		for (j = 0; j < MIPLEVELS; j++)
-			mt->offsets[j] = LittleLong (mt->offsets[j]);
-
-		if ((mt->width & 15) || (mt->height & 15))
-			Sys_Error ("Texture %.16s is not 16 aligned", mt->name);
-		/* The dimensions are unsigned in the file, and their pixel
-		 * count went into an int allocation.  16384 is far past any
-		 * real texture and keeps the count well inside an int. */
-		if (mt->width > 16384 || mt->height > 16384)
-		{
-			Con_Printf ("%s: texture %.16s is %ux%u, ignored\n",
-				    loadmodel->name, mt->name, mt->width, mt->height);
-			continue;
-		}
-		pixels64 = (long long) mt->width * mt->height / 64 * 85;
-		/* Pixels running past the end of the lump appear in the wild,
-		 * from common Q1 compilers (QuakeSpasm and Ironwail name
-		 * jam2_tronyn.bsp and kellbase1.bsp).  As there, copy what the
-		 * lump has; the hunk is zeroed, so the rest is black. */
-		avail = (long long) l->filelen - m->dataofs[i] - (long long) sizeof(miptex_t);
-		if (pixels64 > avail)
-			Con_DPrintf ("%s: texture %.16s extends past the end of the lump\n",
-				     loadmodel->name, mt->name);
-		/* The renderer reads each mip at its offset.  One that would
-		 * read past the pixels gets the layout every compiler writes,
-		 * the mips back to back after the header. */
-		{
-			long long	std_ofs = (long long) sizeof(miptex_t);
-
-			for (j = 0; j < MIPLEVELS; j++)
-			{
-				long long	level = (long long) (mt->width >> j) * (mt->height >> j);
-
-				if ((long long) mt->offsets[j] + level >
-				    (long long) sizeof(miptex_t) + pixels64)
-				{
-					Con_DPrintf ("%s: texture %.16s mip %i offset is out of range\n",
-						     loadmodel->name, mt->name, j);
-					mt->offsets[j] = (unsigned int) std_ofs;
-				}
-				std_ofs += level;
-			}
-		}
-
-#ifdef WAL_TEXTURES
-		if (!(Mod_ActiveTextureSettings () & R_TEX_PENDING_EXTERNAL))
-			goto bsp_tex_internal;
-		// try an external wal texture file first
-		q_snprintf (texname, sizeof(texname), "textures/%.16s.wal", mt->name);
-		if (texname[sizeof(WAL_EXT_DIRNAME)] == '*')
-			texname[sizeof(WAL_EXT_DIRNAME)] = WAL_REPLACE_ASTERIX;
-		mark = Hunk_LowMark ();
-		mt_wal = (miptex_wal_t *)FS_LoadHunkFile(texname, NULL);
-		if (mt_wal != NULL)
-		{
-			long	wal_size = fs_filesize;
-
-			mt_wal->ident = LittleLong (mt_wal->ident);
-			mt_wal->version = LittleLong (mt_wal->version);
-			if (mt_wal->ident == IDWALHEADER && mt_wal->version == WALVERSION)
-			{
-				mt_wal->width = LittleLong (mt_wal->width);
-				mt_wal->height = LittleLong (mt_wal->height);
-				for (j = 0; j < MIPLEVELS; j++)
-					mt_wal->offsets[j] = LittleLong (mt_wal->offsets[j]);
-				/* Same shape as the embedded path: unsigned
-				 * dimensions, a pixel count that must not
-				 * overflow int, and pixels that must be in
-				 * the file that was just loaded. */
-				if (!mt_wal->width || !mt_wal->height ||
-				    (mt_wal->width & 15) || (mt_wal->height & 15) ||
-				    (long long) mt_wal->width * mt_wal->height / 64 * 85 >
-					wal_size - (long) sizeof(miptex_wal_t))
-				{
-					Hunk_FreeToLowMark (mark);
-					Sys_Printf ("Texture %s is not 16 aligned", texname);
-					goto bsp_tex_internal;
-				}
-
-				pixels = (int) ((long long) mt_wal->width * mt_wal->height / 64 * 85);
-				tx = (texture_t *) Hunk_AllocName (sizeof(texture_t) +pixels, "texture");
-				loadmodel->textures[i] = tx;
-
-				memcpy (tx->name, mt_wal->name, sizeof(tx->name));
-				tx->name[sizeof(tx->name) - 1] = '\0';
-
-				tx->width = mt_wal->width;
-				tx->height = mt_wal->height;
-				for (j = 0; j < MIPLEVELS; j++)
-					tx->offsets[j] = mt_wal->offsets[j] + sizeof(texture_t) - sizeof(miptex_wal_t);
-				// the pixels immediately follow the structures
-				memcpy (tx+1, mt_wal+1, pixels);
-			}
-			else
-			{
-				if (mt_wal->ident != IDWALHEADER)
-					Sys_Printf ("%s: %s is not a valid WAL file\n", __thisfunc__, texname);
-				if (mt_wal->version != WALVERSION)
-					Sys_Printf ("%s: WAL file %s has unsupported version (%d)\n", __thisfunc__, texname, mt_wal->version);
-				Hunk_FreeToLowMark (mark);
-				goto bsp_tex_internal;
-			}
-		}
-		else
-		{	// load internal bsp pixel data
-bsp_tex_internal:
-#endif /* WAL_TEXTURES */
-			/* Dimensions and pixel count were validated above,
-			 * before the WAL branch could divert here. */
-			pixels = (int) ((long long) mt->width * mt->height / 64 * 85);
-			tx = (texture_t *) Hunk_AllocName (sizeof(texture_t) +pixels, "texture" );
-			loadmodel->textures[i] = tx;
-
-			memcpy (tx->name, mt->name, sizeof(tx->name));
-			tx->name[sizeof(tx->name) - 1] = '\0';
-			tx->width = mt->width;
-			tx->height = mt->height;
-			for (j = 0; j < MIPLEVELS; j++)
-				tx->offsets[j] = mt->offsets[j] + sizeof(texture_t) - sizeof(miptex_t);
-			// the pixels immediately follow the structures
-			memcpy (tx+1, mt+1, (size_t) (pixels64 < avail ? pixels64 : avail));
-			tx->quake_palette = quake_palette;
-#ifdef WAL_TEXTURES
-		}
-#endif
-
-		if (cls.state == ca_dedicated)
-			continue;
-
-		Mod_PrepareBrushTexture (tx, loadmodel->name);
+		tx->quake_palette = !mip.wal && quake_palette;
+		if (cls.state != ca_dedicated)
+			Mod_PrepareBrushTexture (tx, loadmodel->name);
 	}
 
 	/* The jsHexen2 shine / overlay class (#809), by name, for the WAL and
 	 * the BSP texture alike.  A dedicated server never draws, so it skips
 	 * the lookup as it skips the upload above. */
-	for (i = 0; i < m->nummiptex; i++)
+	for (i = 0; i < loadmodel->numtextures; i++)
 	{
 		if (cls.state == ca_dedicated)
 			break;
@@ -1416,98 +508,7 @@ bsp_tex_internal:
 			loadmodel->textures[i]->texeff_class = TextEff_AnimSurfaceClass (loadmodel->textures[i]->name);
 	}
 
-//
-// sequence the animations
-//
-	for (i = 0; i < m->nummiptex; i++)
-	{
-		tx = loadmodel->textures[i];
-		if (!tx || tx->name[0] != '+')
-			continue;
-		if (tx->anim_next)
-			continue;	// already sequenced
-
-	// find the number of frames in the animation
-		memset (anims, 0, sizeof(anims));
-		memset (altanims, 0, sizeof(altanims));
-
-		maxanim = tx->name[1];
-		altmax = 0;
-		if (maxanim >= 'a' && maxanim <= 'z')
-			maxanim -= 'a' - 'A';
-		if (maxanim >= '0' && maxanim <= '9')
-		{
-			maxanim -= '0';
-			altmax = 0;
-			anims[maxanim] = tx;
-			maxanim++;
-		}
-		else if (maxanim >= 'A' && maxanim <= 'J')
-		{
-			altmax = maxanim - 'A';
-			maxanim = 0;
-			altanims[altmax] = tx;
-			altmax++;
-		}
-		else
-			Sys_Error ("Bad animating texture %s", tx->name);
-
-		for (j = i+1; j < m->nummiptex; j++)
-		{
-			tx2 = loadmodel->textures[j];
-			if (!tx2 || tx2->name[0] != '+')
-				continue;
-			if (strcmp (tx2->name+2, tx->name+2))
-				continue;
-
-			num = tx2->name[1];
-			if (num >= 'a' && num <= 'z')
-				num -= 'a' - 'A';
-			if (num >= '0' && num <= '9')
-			{
-				num -= '0';
-				anims[num] = tx2;
-				if (num+1 > maxanim)
-					maxanim = num + 1;
-			}
-			else if (num >= 'A' && num <= 'J')
-			{
-				num = num - 'A';
-				altanims[num] = tx2;
-				if (num+1 > altmax)
-					altmax = num+1;
-			}
-			else
-				Sys_Error ("Bad animating texture %s", tx->name);
-		}
-
-#define	ANIM_CYCLE	2
-	// link them all together
-		for (j = 0; j < maxanim; j++)
-		{
-			tx2 = anims[j];
-			if (!tx2)
-				Sys_Error ("Missing frame %i of %s",j, tx->name);
-			tx2->anim_total = maxanim * ANIM_CYCLE;
-			tx2->anim_min = j * ANIM_CYCLE;
-			tx2->anim_max = (j+1) * ANIM_CYCLE;
-			tx2->anim_next = anims[ (j+1)%maxanim ];
-			if (altmax)
-				tx2->alternate_anims = altanims[0];
-		}
-		for (j = 0; j < altmax; j++)
-		{
-			tx2 = altanims[j];
-			if (!tx2)
-				Sys_Error ("Missing frame %i of %s",j, tx->name);
-			tx2->anim_total = altmax * ANIM_CYCLE;
-			tx2->anim_min = j * ANIM_CYCLE;
-			tx2->anim_max = (j+1) * ANIM_CYCLE;
-			tx2->anim_next = altanims[ (j+1)%altmax ];
-			if (maxanim)
-				tx2->alternate_anims = anims[0];
-		}
-	}
+	Mod_SequenceTextures ();
 }
 
 /*
@@ -1530,6 +531,8 @@ static void Mod_ReloadBrushTextures (qmodel_t *mod)
 			Mod_PrepareBrushTexture (mod->textures[j], mod->name);
 	}
 }
+
+#include "cl_reload.h"
 
 void Mod_ReloadTextures (void)
 {
@@ -1558,41 +561,7 @@ void Mod_ReloadTextures (void)
 
 	// Reload alias models and sprites
 	for (j = 0; j < mod_numknown; j++)
-	{
-		/* MD3/MD5 headers live on the hunk, outside the cache LRU.
-		 * Reload just the skin; reparsing would leak the old mesh. */
-		if (mod_known[j].type == mod_alias && mod_known[j].cache_is_hunk)
-		{
-			if (mod_known[j].needload == NL_PRESENT)
-				Mod_LoadMeshSkin (mod_known[j].cache.data, mod_known[j].name, NULL);
-			continue;
-		}
-
-		if ((mod_known[j].type == mod_alias) && (mod_known[j].needload != NL_UNREFERENCED))
-		{
-			int flags = mod_known[j].flags;
-			qboolean present = mod_known[j].needload == NL_PRESENT;
-
-			/* Unseen MDLs have no GL names to replace. Their indexed
-			 * records survive a restart, just like a mesh's shader name. */
-			if (mod_known[j].pending_skins && Mod_StreamAliasSkins ())
-				continue;
-			Mod_FreePendingSkins (&mod_known[j]);
-			if (Cache_Check(&(mod_known[j].cache)))
-				Cache_Free(&(mod_known[j].cache));
-			mod_known[j].needload = NL_NEEDS_LOADED;
-			Mod_LoadModelBatched(mod_known + j, false);
-			if (present && mod_known[j].pending_skins)
-				mod_known[j].flags = flags;
-		}
-		else if ((mod_known[j].type == mod_sprite) && (mod_known[j].needload != NL_UNREFERENCED))
-		{
-			mod_known[j].needload = NL_NEEDS_LOADED;
-			spr_reload_only = true;
-			Mod_LoadModelBatched(mod_known + j, false);
-			spr_reload_only = false;
-		}
-	}
+		Mod_ReloadModel (&mod_known[j]);
 
 	// Reload player skins
 	if (cls.state == ca_active)
@@ -1643,123 +612,38 @@ qboolean Mod_MaterialMapsPresent (void)
 	return false;
 }
 
-/*
-=================
-Mod_BlendColoredLight
-
-gl_coloredlight 2: brightens coloured samples that are dimmer than the white
-lump says the same luxel is, and never lets a channel under min_light.
-=================
-*/
-static void Mod_BlendColoredLight (byte *rgb, const byte *mono, long count)
+/* A .lit is a replacement for the compiler's lighting. Only consult the
+ * map once that replacement has been ruled out. */
+static void Mod_LoadMapLighting (lump_t *l)
 {
-	int	min_light = 8;
-	long	k;
-	int	r, g, b;
-	float	l2lc = 0;
-	float	lc = 0;
-	float	li = 0;
+	cl_light_t plan = CL_LightPlan (&mod_bspx, l->filelen, gl_coloredlight.integer, false);
+	const char *source = plan.packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING";
 
-	for (k = 0; k < count; k++, rgb += 3)
+	if (plan.bad_rgb)
 	{
-		// set some minimal light level
-		r = q_max(rgb[0], min_light);
-		g = q_max(rgb[1], min_light);
-		b = q_max(rgb[2], min_light);
-
-		// compute brightness of colored ligths present in .lit file
-		lc = (r + g + b) / 3.0f;
-		li = (float) mono[k];
-		if (li == 0)
-			li = min_light;
-		if (lc == 0)
-			lc = min_light;
-
-		// compute light amplification level
-		l2lc = li / lc;
-		if (l2lc < 1.5f)
-			l2lc = 1.0f;
-
-		// update colors
-		rgb[0] = (byte) q_min (q_max(ceil(r*l2lc), min_light), 255);
-		rgb[1] = (byte) q_min (q_max(ceil(g*l2lc), min_light), 255);
-		rgb[2] = (byte) q_min (q_max(ceil(b*l2lc), min_light), 255);
-	}
-}
-
-/*
-=================
-Mod_LoadBSPXLighting
-
-The BSPX lighting lumps (#1304 L4): prefer compiler-supplied RGB bytes
-over converting packed light into the renderer's byte range. A
-.lit beside the map is read first and wins, as in FTEQW (gl_model.c
-Mod_LoadLighting: the lump is looked for only when no .lit loaded): a .lit is
-how a map's lighting is replaced without recompiling it, so it has to be able
-to override what the compiler put in.  Returns false to fall through to the
-white lump.
-=================
-*/
-static qboolean Mod_LoadBSPXLighting (lump_t *l)
-{
-	const byte	*rgb, *packed = NULL;
-	long		i, n = BSPX_RGBLighting (&mod_bspx, l->filelen, &rgb);
-
-	if (n < 0)
-	{
-		long	size;
-
+		long size;
 		BSPX_FindLump (&mod_bspx, "RGBLIGHTING", &size);
 		Con_Printf ("%s: BSPX RGBLIGHTING is %ld bytes, not %ld; ignored\n",
 			    loadmodel->name, size, 3L * l->filelen);
 	}
-	if (n <= 0)
-	{
-		n = BSPX_PackedLighting (&mod_bspx, l->filelen, &packed);
-		if (n < 0)
-		{
-			Con_Printf ("%s: invalid BSPX LIGHTING_E5BGR9 size; ignored\n", loadmodel->name);
-			return false;
-		}
-	}
-	if (!n)
-		return false;
-	/* White light was asked for, and the map has its own. */
-	if (!gl_coloredlight.integer && l->filelen)
-		return false;
-
-	loadmodel->lightdata = (byte *) Hunk_AllocName (n * 3, "light");
-	mod_lightsamples = n;
-	if (!gl_coloredlight.integer)
-	{	/* light -novanilla wrote no white lump: make it, as the
-		 * compiler would have (BSPX_RGBToMono), then expand it */
-		byte	*out = loadmodel->lightdata;
-		const byte	*mono = out + n * 2;	/* expanded front to back, as
-							 * below: never overrun */
-
-		if (packed)
-			BSPX_UnpackLighting (packed, out + n * 2, n, true);
-		else
-			BSPX_RGBToMono (rgb, out + n * 2, n);
-		for (i = 0; i < n; i++, out += 3)
-			out[0] = out[1] = out[2] = mono[i];
-		Con_Diagf (MAP, "Lighting: white from BSPX %s\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
-		return true;
-	}
-
-	if (packed)
-		BSPX_UnpackLighting (packed, loadmodel->lightdata, n, false);
+	if (plan.bad_packed)
+		Con_Printf ("%s: invalid BSPX LIGHTING_E5BGR9 size; ignored\n", loadmodel->name);
+	if (!plan.bytes)
+		return;
+	if (plan.bytes < 0)
+		Sys_Error ("%s: lighting data too large", loadmodel->name);
+	loadmodel->lightdata = (byte *) Hunk_AllocName (plan.bytes, "light");
+	mod_lightsamples = plan.samples;
+	CL_LightRead (&plan, l->filelen ? mod_base + l->fileofs : NULL, loadmodel->lightdata);
+	loadmodel->haslit = plan.color;
+	if (!plan.data)
+		Con_Diagf (MAP, "Lighting: white from the map\n");
+	else if (!plan.color)
+		Con_Diagf (MAP, "Lighting: white from BSPX %s\n", source);
+	else if (plan.blend)
+		Con_Diagf (MAP, "Lighting: BSPX %s blended with white\n", source);
 	else
-		memcpy (loadmodel->lightdata, rgb, n * 3);
-	loadmodel->haslit = true;
-	if (gl_coloredlight.integer == 2 && l->filelen)
-	{
-		Mod_BlendColoredLight (loadmodel->lightdata, mod_base + l->fileofs, n);
-		Con_Diagf (MAP, "Lighting: BSPX %s blended with white\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
-	}
-	else
-		Con_Diagf (MAP, "Lighting: color from BSPX %s\n", packed ? "LIGHTING_E5BGR9" : "RGBLIGHTING");
-	return true;
+		Con_Diagf (MAP, "Lighting: color from BSPX %s\n", source);
 }
 
 /*
@@ -1769,9 +653,7 @@ Mod_LoadLighting
 */
 static void Mod_LoadLighting (lump_t *l)
 {
-	int	i;
-	byte	*in, *out, *data;
-	byte	d;
+	byte *data;
 
 	GL_SetupLightmapFmt();	// setup the lightmap format to reflect any
 				// changes via the cvar gl_lightmapfmt
@@ -1791,6 +673,7 @@ static void Mod_LoadLighting (lump_t *l)
 		char	litfilename[MAX_QPATH];
 		unsigned int	path_id;
 		long	litsize;
+		cl_qlit_t lit;
 
 		q_strlcpy(litfilename, loadmodel->name, sizeof(litfilename));
 		COM_StripExtension(litfilename, litfilename, sizeof(litfilename));
@@ -1803,93 +686,39 @@ static void Mod_LoadLighting (lump_t *l)
 		/* fs_filesize describes the call above and nothing else, so
 		 * take a copy before anything else touches the FS. */
 		litsize = fs_filesize;
-		// use lit file only from the same gamedir as the map
-		// itself or from a searchpath with higher priority.
-		if (path_id < loadmodel->path_id)
+		lit = CL_LightSidecar (data, litsize, path_id, loadmodel->path_id, l->filelen);
+		if (lit.status != CL_LIT_OK)
 		{
-			Hunk_FreeToLowMark(mark);
-			Con_DPrintf("ignored %s from a gamedir with lower priority\n", litfilename);
-			goto _load_internal;
-		}
-		/* litsize >= 8 before the header is read: a .lit shorter than
-		 * its own header would be read past its end. */
-		if (litsize < 8 || data[0] != 'Q' || data[1] != 'L' || data[2] != 'I' || data[3] != 'T')
-		{
-			Hunk_FreeToLowMark(mark);
-			Con_Printf("Corrupt .lit file (old version?), ignoring\n");
-			goto _load_internal;
-		}
-		i = LittleLong(((int *)data)[1]);
-		if (i != 1)
-		{
-			Hunk_FreeToLowMark(mark);
-			Con_Printf("Unknown .lit file version (%d)\n", i);
-			goto _load_internal;
-		}
-		/* A .lit is only meaningful against the exact BSP it was
-		 * compiled for: it is a flat luxel array indexed by the same
-		 * offsets the faces carry, so any recompile of the map shifts
-		 * every one of them.  A stale sidecar is not "slightly off" --
-		 * every surface reads another compile's lighting at an
-		 * arbitrary offset, and a short one is read past its end.
-		 * Alias models show it worst: AliasModelGetLightInfo
-		 * (gl_rmain.c) puts R_LightPointColor's RGB nearly straight
-		 * onto the skin instead of modulating a wall texture, so a
-		 * mismatched .lit turns whole models a flat solid colour.
-		 *
-		 * Skipped when the BSP has no lighting lump: there is no
-		 * expected size to compare against, and the colored-only path
-		 * below is a deliberate feature of this engine.  uhexen2-2mwz. */
-		if (l->filelen && litsize != 8 + (long)l->filelen * 3)
-		{
-			Hunk_FreeToLowMark(mark);
-			Con_Printf("Outdated .lit file (%s should be %ld bytes, not %ld)\n",
-					litfilename, 8 + (long)l->filelen * 3, litsize);
+			Hunk_FreeToLowMark (mark);
+			if (lit.status == CL_LIT_PRIORITY)
+				Con_DPrintf ("ignored %s from a gamedir with lower priority\n", litfilename);
+			else if (lit.status == CL_LIT_CORRUPT)
+				Con_Printf ("Corrupt .lit file (old version?), ignoring\n");
+			else if (lit.status == CL_LIT_VERSION)
+				Con_Printf ("Unknown .lit file version (%d)\n", lit.version);
+			else
+				Con_Printf ("Outdated .lit file (%s should be %ld bytes, not %ld)\n",
+					    litfilename, 8 + (long)l->filelen * 3, litsize);
 			goto _load_internal;
 		}
 		Con_Diagf (MAP, "Color lighting: %s\n", litfilename);
 		loadmodel->haslit = true;
-		if (gl_coloredlight.integer == 1)
+		loadmodel->lightdata = data + 8;
+		mod_lightsamples = lit.samples;
+		if (gl_coloredlight.integer != 1)
 		{
-			loadmodel->lightdata = data + 8;
-			mod_lightsamples = (litsize - 8) / 3;
-			return;
+			if (!l->filelen)
+				Con_Printf ("No white light data. Using colored only\n");
+			else
+			{
+				CL_LightBlend (loadmodel->lightdata, mod_base + l->fileofs, l->filelen);
+				Con_Diagf (MAP, "Lighting: color blended with white\n");
+			}
 		}
-		else if (!l->filelen)
-		{
-			loadmodel->lightdata = data + 8;
-			mod_lightsamples = (litsize - 8) / 3;
-			Con_Printf("No white light data. Using colored only\n");
-			return;
-		}
-		else	// experimental blend code for gl_coloredlight.integer == 2
-		{
-			Mod_BlendColoredLight (data + 8, mod_base + l->fileofs, l->filelen);
-			loadmodel->lightdata = data + 8;
-			mod_lightsamples = l->filelen;
-			Con_Diagf (MAP, "Lighting: color blended with white\n");
-			return;
-		}
+		return;
 	}
   _load_internal:
-	if (Mod_LoadBSPXLighting (l))
-		return;
-	// no .lit found, expand the white lighting data to color
-	if (!l->filelen)
-		return;
-	loadmodel->lightdata = (byte *) Hunk_AllocName (l->filelen*3, "light");
-	mod_lightsamples = l->filelen;
-	in = loadmodel->lightdata + l->filelen*2; // place the file at the end, so it will not be overwritten until the very last write
-	out = loadmodel->lightdata;
-	memcpy (in, mod_base + l->fileofs, l->filelen);
-	for (i = 0; i < l->filelen; i++)
-	{
-		d = *in++;
-		*out++ = d;
-		*out++ = d;
-		*out++ = d;
-	}
-	Con_Diagf (MAP, "Lighting: white from the map\n");
+	Mod_LoadMapLighting (l);
 }
 
 /*
@@ -1924,6 +753,7 @@ static void Mod_LoadDeluxemap (void)
 	int		i, mark;
 	unsigned int	path_id;
 	byte		*data;
+	cl_qlit_t lit;
 
 	loadmodel->deluxdata = NULL;
 	if (!loadmodel->lightdata || mod_lightsamples <= 0)
@@ -1941,14 +771,15 @@ static void Mod_LoadDeluxemap (void)
 		if (!data)
 			continue;
 		size = fs_filesize;	/* before anything else touches the FS */
-		if (path_id < loadmodel->path_id)
+		lit = CL_LightSidecar (data, size, path_id, loadmodel->path_id, mod_lightsamples);
+		if (lit.status == CL_LIT_PRIORITY)
 			Con_DPrintf ("ignored %s from a gamedir with lower priority\n", name);
-		else if (size < 8 || memcmp (data, "QLIT", 4))
+		else if (lit.status == CL_LIT_CORRUPT)
 			Con_Printf ("%s is not a deluxemap, ignored\n", name);
-		else if (LittleLong (((int *) data)[1]) != 1)
+		else if (lit.status == CL_LIT_VERSION)
 			Con_Printf ("%s is deluxemap version %d, not 1, ignored\n",
-				    name, LittleLong (((int *) data)[1]));
-		else if (size - 8 != want)
+				    name, lit.version);
+		else if (lit.status == CL_LIT_SIZE)
 			Con_Printf ("Outdated deluxemap (%s should be %ld bytes, not %ld), ignored\n",
 				    name, 8 + want, size);
 		else
@@ -1974,378 +805,11 @@ static void Mod_LoadDeluxemap (void)
 	Con_Diagf (MAP, "Deluxemap: BSPX LIGHTINGDIR\n");
 }
 
-
-/*
-=================
-Mod_LoadVisibility
-=================
-*/
-static void Mod_LoadVisibility (lump_t *l)
-{
-	if (!l->filelen)
-	{
-		loadmodel->visdata = NULL;
-		return;
-	}
-	loadmodel->visdata = (byte *) Hunk_AllocName ( l->filelen, "vis");
-	memcpy (loadmodel->visdata, mod_base + l->fileofs, l->filelen);
-}
-
-
-/*
-=================
-Mod_LoadEntities
-=================
-*/
-static void Mod_LoadEntities (lump_t *l)
-{
-	char	entfilename[MAX_QPATH];
-	char		*ents;
-	int		mark;
-	unsigned int	path_id;
-
-	if (! external_ents.integer)
-		goto _load_embedded;
-
-	q_strlcpy(entfilename, loadmodel->name, sizeof(entfilename));
-	COM_StripExtension(entfilename, entfilename, sizeof(entfilename));
-	q_strlcat(entfilename, ".ent", sizeof(entfilename));
-	Con_Tracef ("Checking for %s\n", entfilename);
-	mark = Hunk_LowMark();
-	ents = (char *) FS_LoadHunkFile (entfilename, &path_id);
-	if (ents)
-	{
-		// use ent file only from the same gamedir as the map
-		// itself or from a searchpath with higher priority.
-		if (path_id < loadmodel->path_id)
-		{
-			Hunk_FreeToLowMark(mark);
-			Con_DPrintf("ignored %s from a gamedir with lower priority\n", entfilename);
-		}
-		else
-		{
-			entity_file_size = fs_filesize;
-			loadmodel->entities = ents;
-			Con_Diagf (MAP, "External entities: %s\n", entfilename);
-			return;
-		}
-	}
-
-_load_embedded:
-	if (!l->filelen)
-	{
-		loadmodel->entities = NULL;
-		return;
-	}
-	// entity lumps aren't guaranteed NUL-terminated on disk (Ironwail 39ba13eda)
-	loadmodel->entities = (char *) Hunk_AllocName ( l->filelen + 1, "entities");
-	memcpy (loadmodel->entities, mod_base + l->fileofs, l->filelen);
-	loadmodel->entities[l->filelen] = '\0';
-	entity_file_size = l->filelen;
-}
-
-
-/*
-=================
-Mod_LoadVertexes
-=================
-*/
-static void Mod_LoadVertexes (lump_t *l)
-{
-	dvertex_t	*in;
-	mvertex_t	*out;
-	int			i, count;
-
-	in = (dvertex_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (mvertex_t *) Hunk_AllocName (count * sizeof(*out), "vertexes");
-
-	loadmodel->vertexes = out;
-	loadmodel->numvertexes = count;
-
-	for (i = 0; i < count; i++, in++, out++)
-	{
-		out->position[0] = LittleFloat (in->point[0]);
-		out->position[1] = LittleFloat (in->point[1]);
-		out->position[2] = LittleFloat (in->point[2]);
-	}
-}
-
-/*
-=================
-Mod_LoadSubmodels
-=================
-*/
-/* Hexen II's 80-byte records or Quake's 64-byte ones: see bsp_submodels.h
- * for how the layout is told apart, and GitHub #169 for why. */
-static void Mod_LoadSubmodels (lump_t *l)
-{
-	const unsigned char	*in;
-	dmodel_t	*out;
-	bsp_submodel_limits_t	lim;
-	int			i, j, count, stride;
-
-	in = (const unsigned char *)(mod_base + l->fileofs);
-	lim.numfaces = loadmodel->numsurfaces;
-	lim.numleafs = loadmodel->numleafs;
-	lim.numnodes = loadmodel->numnodes;
-	lim.numclipnodes = loadmodel->numclipnodes;
-	stride = BSP_SubmodelStride (in, l->filelen, &lim);
-	if (!stride)
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / stride;
-	out = (dmodel_t *) Hunk_AllocName (count * sizeof(*out), "submodels");
-
-	loadmodel->submodels = out;
-	loadmodel->numsubmodels = count;
-
-	for (i = 0; i < count; i++, in += stride, out++)
-		BSP_ReadSubmodel (in, stride, out);
-
-	if (stride == BSP_SUBMODEL_STRIDE_Q1)
-	{
-		/* A Quake map builds no trees for Hexen II's hulls 2-5, so
-		 * BSP_ReadSubmodel pointed them at the player hull's.  Give them
-		 * its box too: SV_HullForEntity offsets by the hull's clip_mins,
-		 * and a box the tree was not built for would sink or float
-		 * whatever selects that hull. */
-		for (j = 2; j <= 5; j++)
-		{
-			VectorCopy (loadmodel->hulls[1].clip_mins, loadmodel->hulls[j].clip_mins);
-			VectorCopy (loadmodel->hulls[1].clip_maxs, loadmodel->hulls[j].clip_maxs);
-		}
-		Con_Printf ("%s: Quake BSP; every clip hull but the point one is the player's\n",
-			    loadmodel->name);
-	}
-}
-
-/*
-=================
-Mod_LoadEdges
-=================
-*/
-#ifndef ENABLE_BSP2
-#define Mod_LoadEdges(_l, _v) Mod_LoadEdges_V29((_l))
-#else
-static void Mod_LoadEdges_V29 (lump_t *l);
-static void Mod_LoadEdges_BSP2(lump_t *l);
-static void Mod_LoadEdges (lump_t *l, qboolean bsp2)
-{
-	if (bsp2) Mod_LoadEdges_BSP2(l);
-	else	  Mod_LoadEdges_V29 (l);
-}
-
-static void Mod_LoadEdges_BSP2(lump_t *l)
-{
-	dedge2_t *in;
-	medge_t *out;
-	int	i, count;
-
-	in = (dedge2_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (medge_t *) Hunk_AllocName ((count + 1) * sizeof(*out), "edges");
-
-	loadmodel->edges = out;
-	loadmodel->numedges = count;
-
-	for (i = 0; i < count; i++, in++, out++)
-	{
-		out->v[0] = (unsigned int)LittleLong(in->v[0]);
-		out->v[1] = (unsigned int)LittleLong(in->v[1]);
-	}
-}
-#endif
-
-static void Mod_LoadEdges_V29 (lump_t *l)
-{
-	dedge_t *in;
-	medge_t *out;
-	int	i, count;
-
-	in = (dedge_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (medge_t *) Hunk_AllocName ((count + 1) * sizeof(*out), "edges");
-
-	loadmodel->edges = out;
-	loadmodel->numedges = count;
-
-	for (i = 0; i < count; i++, in++, out++)
-	{
-		out->v[0] = (unsigned short)LittleShort(in->v[0]);
-		out->v[1] = (unsigned short)LittleShort(in->v[1]);
-	}
-}
-
-/*
-=================
-Mod_LoadTexinfo
-=================
-*/
-static void Mod_LoadTexinfo (lump_t *l)
-{
-	texinfo_t *in;
-	mtexinfo_t *out;
-	int	i, j, count;
-	int	miptex;
-
-	in = (texinfo_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (mtexinfo_t *) Hunk_AllocName (count * sizeof(*out), "texture");
-
-	loadmodel->texinfo = out;
-	loadmodel->numtexinfo = count;
-
-	for (i = 0; i < count; i++, in++, out++)
-	{
-		for (j = 0; j < 4; j++)
-		{
-			out->vecs[0][j] = LittleFloat (in->vecs[0][j]);
-			out->vecs[1][j] = LittleFloat (in->vecs[1][j]);
-		}
-
-		miptex = LittleLong (in->miptex);
-		out->flags = LittleLong (in->flags);
-
-		if (!loadmodel->textures)
-		{
-			out->texture = r_notexture_mip;	// checkerboard texture
-			out->flags = 0;
-		}
-		else
-		{
-			if (miptex >= loadmodel->numtextures)
-				Sys_Error ("miptex >= loadmodel->numtextures");
-			out->texture = loadmodel->textures[miptex];
-			if (!out->texture)
-			{
-				out->texture = r_notexture_mip; // texture not found
-				out->flags = 0;
-			}
-		}
-	}
-}
-
-/*
-================
-CalcSurfaceExtents
-
-Fills in s->texturemins[] and s->extents[], for a luxel every 1 << shift
-texture units (4, sixteen units, unless BSPX LMSHIFT says otherwise).  False
-when the lightmap that makes would be more than MAX_SURFACE_LIGHTMAP luxels
-across, which vanilla treats as a broken map.
-================
-*/
-static qboolean CalcSurfaceExtents (msurface_t *s, int shift)
-{
-	float	mins[2], maxs[2], val;
-	int		i, j, e;
-	mvertex_t	*v;
-	mtexinfo_t	*tex;
-	int		bmins[2], bmaxs[2];
-	const int	unit = 1 << shift;
-	qboolean	fits = true;
-
-	mins[0] = mins[1] = 9999999;	/* FIXME: change these two to FLT_MAX/-FLT_MAX */
-	maxs[0] = maxs[1] = -9999999;
-
-	tex = s->texinfo;
-
-	/* Rim classification later indexes both endpoints, not just the
-	 * winding's starting vertex. Validate them on this first traversal. */
-	if (s->firstedge < 0 || s->numedges < 0 ||
-	    s->firstedge > loadmodel->numsurfedges - s->numedges)
-		Sys_Error ("%s: invalid face edges in %s", __thisfunc__, loadmodel->name);
-	for (i = 0; i < s->numedges; i++)
-	{
-		const medge_t *edge;
-		e = loadmodel->surfedges[s->firstedge+i];
-		if (e <= -loadmodel->numedges || e >= loadmodel->numedges)
-			Sys_Error ("%s: invalid edge in %s", __thisfunc__, loadmodel->name);
-		edge = &loadmodel->edges[abs (e)];
-		if (edge->v[0] >= (unsigned)loadmodel->numvertexes ||
-		    edge->v[1] >= (unsigned)loadmodel->numvertexes)
-			Sys_Error ("%s: invalid edge vertex in %s", __thisfunc__, loadmodel->name);
-		v = &loadmodel->vertexes[edge->v[e < 0]];
-
-		for (j = 0; j < 2; j++)
-		{
-			/* added double casts so that 64 bit/sse2 builds' precision
-			 * matches that of x87 floating point. took from QuakeSpasm,
-			 * patch by Eric Wasylishen.  */
-			val =	((double)v->position[0] * (double)tex->vecs[j][0]) +
-				((double)v->position[1] * (double)tex->vecs[j][1]) +
-				((double)v->position[2] * (double)tex->vecs[j][2]) +
-				(double)tex->vecs[j][3];
-
-			if (val < mins[j])
-				mins[j] = val;
-			if (val > maxs[j])
-				maxs[j] = val;
-		}
-	}
-
-	for (i = 0; i < 2; i++)
-	{
-		bmins[i] = (int) floor(mins[i]/unit);
-		bmaxs[i] = (int) ceil(maxs[i]/unit);
-
-		s->texturemins[i] = bmins[i] * unit;
-		s->extents[i] = (bmaxs[i] - bmins[i]) * unit;
-		if ( !(tex->flags & TEX_SPECIAL) && (s->extents[i]>>shift)+1 > MAX_SURFACE_LIGHTMAP /* 256 */ )
-			fits = false;
-	}
-	return fits;
-}
-
-
-/*
-================
-Mod_FaceSamples
-
-A face's lightmap is smax * tmax samples for each of its styles, read by
-R_BuildLightMap and R_LightPoint without a bound.  One that runs past the
-lightdata gets none (#1304 L4): the samples may come from a BSPX lump now,
-and no map's own offsets may make the renderer read outside what was loaded.
-Every face of the 78 retail and mission-pack maps passes.
-================
-*/
-static byte *Mod_FaceSamples (const msurface_t *s, long long lightofs)
-{
-	long long	size;	/* a TEX_SPECIAL face's extents are unbounded */
-	int	maps;
-
-	if (lightofs == -1)
-		return NULL;
-	if (!loadmodel->lightdata)	/* never read: R_BuildLightMap checks first */
-		return loadmodel->lightdata + (lightofs * 3);
-
-	for (maps = 0; maps < MAXLIGHTMAPS && s->styles[maps] != 255; maps++)
-		;
-	size = (long long)SURF_LMWIDTH (s) * SURF_LMHEIGHT (s) * maps;
-	if (lightofs < 0 || lightofs > mod_lightsamples || size > mod_lightsamples - lightofs)
-	{
-		Con_DPrintf ("%s: a face lightmap at %ld runs outside the %ld light samples\n",
-			     loadmodel->name, (long)lightofs, mod_lightsamples);
-		return NULL;
-	}
-	return loadmodel->lightdata + (lightofs * 3);
-}
-
 /* The BSPX per-face lightmap lumps of the map being loaded (#1304 L4), and
  * a msurflm_t a face for the faces they give a lightmap of their own. */
 static bspx_lmlumps_t	mod_lmlumps;
 static msurflm_t	*mod_facelms;
 static int		mod_lmshifted, mod_lmdecoupled, mod_lmfellback;	/* for developer 1 */
-
-#define BSPX_MAXSHIFT	8	/* 256 texture units a luxel */
 
 static void Mod_SetupBSPXLightmaps (long numfaces)
 {
@@ -2363,213 +827,6 @@ static void Mod_SetupBSPXLightmaps (long numfaces)
 	mod_lmshifted = mod_lmdecoupled = mod_lmfellback = 0;
 	if (mod_lmlumps.shifts || mod_lmlumps.decoupled)
 		mod_facelms = (msurflm_t *) Hunk_AllocName (numfaces * sizeof(msurflm_t), "faceslm");
-}
-
-/* A DECOUPLED_LM face's geometry, or false for one no lightmap can be built
- * from: no luxels, too many, or axes that are not finite and non-zero. */
-static qboolean Mod_DecoupledGeometry (msurflm_t *lm, const bspx_facelm_t *f)
-{
-	int	i;
-
-	for (i = 0; i < 2; i++)
-	{
-		const double	len = sqrt ((double)f->vecs[i][0] * f->vecs[i][0] +
-					    (double)f->vecs[i][1] * f->vecs[i][1] +
-					    (double)f->vecs[i][2] * f->vecs[i][2]);
-
-		if (f->size[i] < 1 || f->size[i] > MAX_SURFACE_LIGHTMAP)
-			return false;
-		/* written negated so that a NaN fails */
-		if (!(len > 1e-6 && len < 1e6 && fabs (f->vecs[i][3]) < 1e9))
-			return false;
-		lm->size[i] = f->size[i];
-		lm->unitsper[i] = (float)(1.0 / len);
-		memcpy (lm->vecs[i], f->vecs[i], sizeof(lm->vecs[i]));
-	}
-	lm->shift = 0;
-	lm->decoupled = true;
-	return true;
-}
-
-/*
-=================
-Mod_FaceLighting
-
-A face's extents, styles and samples: the face's own, unless the BSPX lumps
-give it a lightmap of another scale (LMSHIFT) or on axes of its own
-(DECOUPLED_LM), as FTEQW reads them; Ironwail has neither.  A face whose
-BSPX lightmap cannot be used falls back to the face's own, which a compiler
-writes beside it unless told -novanilla.
-=================
-*/
-static void Mod_FaceLighting (msurface_t *s, long surfnum, const byte *styles, int lightofs)
-{
-	bspx_facelm_t	f;
-	msurflm_t	*lm;
-	qboolean	ok = false;
-	int		i;
-
-	for (i = 0; i < MAXLIGHTMAPS; i++)
-		s->styles[i] = styles[i];
-	s->lm = NULL;
-
-	if (!mod_lmlumps.shifts && !mod_lmlumps.offsets && !mod_lmlumps.styles && !mod_lmlumps.decoupled)
-	{
-		if (!CalcSurfaceExtents (s, 4))
-			Sys_Error ("Bad surface extents");
-		s->samples = Mod_FaceSamples (s, lightofs);
-		return;
-	}
-
-	BSPX_FaceLightmap (&mod_lmlumps, surfnum, lightofs, &f);
-	lm = mod_facelms ? &mod_facelms[surfnum] : NULL;
-	if (f.shift == BSPX_LM_DECOUPLED)
-	{
-		/* the texture-space extents stay a bound on the face, which is all
-		 * the dlight marking asks of them; the lightmap is lm's */
-		CalcSurfaceExtents (s, 4);
-		if (lm && f.lightofs == -1)
-		{	/* no lightmap: one luxel, so a face too wide for the 16-unit
-			 * grid (nothing bounds it on this one) allocates no more */
-			memset (lm, 0, sizeof(*lm));
-			lm->size[0] = lm->size[1] = 1;
-			lm->unitsper[0] = lm->unitsper[1] = 1;
-			lm->decoupled = true;
-			s->lm = lm;
-			ok = true;
-		}
-		else if (lm && Mod_DecoupledGeometry (lm, &f))
-		{
-			s->lm = lm;
-			mod_lmdecoupled++;
-			ok = true;
-		}
-	}
-	else if (f.shift == 4)
-		ok = CalcSurfaceExtents (s, 4);
-	else if (f.shift >= 0 && f.shift <= BSPX_MAXSHIFT && lm && CalcSurfaceExtents (s, f.shift))
-	{
-		lm->shift = f.shift;
-		lm->decoupled = false;
-		lm->size[0] = (s->extents[0] >> f.shift) + 1;
-		lm->size[1] = (s->extents[1] >> f.shift) + 1;
-		s->lm = lm;
-		mod_lmshifted++;
-		ok = true;
-	}
-
-	if (!ok)
-	{
-		Con_DPrintf ("%s: face %ld: its BSPX lightmap cannot be used, so its own is\n",
-			     loadmodel->name, surfnum);
-		s->lm = NULL;
-		mod_lmfellback++;
-		if (!CalcSurfaceExtents (s, 4))
-			Sys_Error ("Bad surface extents");
-		s->samples = Mod_FaceSamples (s, lightofs);
-		return;
-	}
-	if (f.hasstyles)
-		memcpy (s->styles, f.styles, MAXLIGHTMAPS);
-	s->samples = Mod_FaceSamples (s, f.lightofs);
-}
-
-/*
-=================
-Mod_LoadFaces
-=================
-*/
-static void Mod_SetDrawingFlags(msurface_t *out);
-#ifndef ENABLE_BSP2
-#define Mod_LoadFaces(_l, _v) Mod_LoadFaces_V29((_l))
-#else
-static void Mod_LoadFaces_BSP2(lump_t *l);
-static void Mod_LoadFaces_V29 (lump_t *l);
-static void Mod_LoadFaces (lump_t *l, qboolean bsp2)
-{
-	if (bsp2) Mod_LoadFaces_BSP2(l);
-	else	  Mod_LoadFaces_V29 (l);
-}
-
-static void Mod_LoadFaces_BSP2(lump_t *l)
-{
-	dface2_t	*in;
-	msurface_t	*out;
-	int			count, surfnum;
-	int			planenum, side;
-
-	in = (dface2_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (msurface_t *) Hunk_AllocName (count * sizeof(*out), "faces");
-
-	loadmodel->surfaces = out;
-	loadmodel->numsurfaces = count;
-	Mod_SetupBSPXLightmaps (count);
-
-	for (surfnum = 0; surfnum < count; surfnum++, in++, out++)
-	{
-		out->firstedge = LittleLong(in->firstedge);
-		out->numedges = LittleLong(in->numedges);
-		out->flags = 0;
-
-		planenum = LittleLong(in->planenum);
-		side = LittleLong(in->side);
-		if (side)
-			out->flags |= SURF_PLANEBACK;
-
-		out->plane = loadmodel->planes + planenum;
-
-		out->texinfo = loadmodel->texinfo + LittleLong (in->texinfo);
-
-	// extents and lighting info
-		Mod_FaceLighting (out, surfnum, in->styles, LittleLong(in->lightofs));
-
-	// set the drawing flags flag
-		Mod_SetDrawingFlags(out);
-	}
-}
-#endif
-
-static void Mod_LoadFaces_V29 (lump_t *l)
-{
-	dface_t		*in;
-	msurface_t	*out;
-	int			count, surfnum;
-	int			planenum, side;
-
-	in = (dface_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (msurface_t *) Hunk_AllocName (count * sizeof(*out), "faces");
-
-	loadmodel->surfaces = out;
-	loadmodel->numsurfaces = count;
-	Mod_SetupBSPXLightmaps (count);
-
-	for (surfnum = 0; surfnum < count; surfnum++, in++, out++)
-	{
-		out->firstedge = LittleLong(in->firstedge);
-		out->numedges = LittleShort(in->numedges);
-		out->flags = 0;
-
-		planenum = LittleShort(in->planenum);
-		side = LittleShort(in->side);
-		if (side)
-			out->flags |= SURF_PLANEBACK;
-
-		out->plane = loadmodel->planes + planenum;
-
-		out->texinfo = loadmodel->texinfo + LittleShort (in->texinfo);
-
-	// extents and lighting info
-		Mod_FaceLighting (out, surfnum, in->styles, LittleLong(in->lightofs));
-
-	// set the drawing flags flag
-		Mod_SetDrawingFlags(out);
-	}
 }
 
 static void Mod_SetDrawingFlags(msurface_t *out)
@@ -2640,961 +897,7 @@ static void Mod_SetDrawingFlags(msurface_t *out)
 		out->flags |= SURF_DRAWFENCE;
 }
 
-
-/*
-=================
-Mod_SetParent
-=================
-*/
-static void Mod_SetParent (mnode_t *node, mnode_t *parent)
-{
-	node->parent = parent;
-	if (node->contents < 0)
-		return;
-	Mod_SetParent (node->children[0], node);
-	Mod_SetParent (node->children[1], node);
-}
-
-/*
-=================
-Mod_LoadNodes
-=================
-*/
-#ifndef ENABLE_BSP2
-#define Mod_LoadNodes(_l, _v) Mod_LoadNodes_V29((_l))
-#else
-static void Mod_LoadNodes_BSP2(lump_t *l);
-static void Mod_LoadNodes_V29 (lump_t *l);
-static void Mod_LoadNodes (lump_t *l, qboolean bsp2)
-{
-	if (bsp2) Mod_LoadNodes_BSP2(l);
-	else	  Mod_LoadNodes_V29 (l);
-}
-
-static void Mod_LoadNodes_BSP2(lump_t *l)
-{
-	int			i, j, count, p;
-	dnode2_t	*in;
-	mnode_t		*out;
-
-	in = (dnode2_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (mnode_t *) Hunk_AllocName (count * sizeof(*out), "nodes");
-
-	loadmodel->nodes = out;
-	loadmodel->numnodes = count;
-
-	for (i = 0; i < count; i++, in++, out++)
-	{
-		for (j = 0; j < 3; j++)
-		{
-			out->minmaxs[j] = LittleFloat (in->mins[j]);
-			out->minmaxs[3+j] = LittleFloat (in->maxs[j]);
-		}
-
-		p = LittleLong(in->planenum);
-		out->plane = loadmodel->planes + p;
-
-		out->firstsurface = LittleLong (in->firstface);
-		out->numsurfaces = LittleLong (in->numfaces);
-
-		for (j = 0; j < 2; j++)
-		{
-			p = LittleLong (in->children[j]);
-			if (p >= 0)
-				out->children[j] = loadmodel->nodes + p;
-			else
-				out->children[j] = (mnode_t *)(loadmodel->leafs + (-1 - p));
-		}
-	}
-
-	Mod_SetParent (loadmodel->nodes, NULL);	// sets nodes and leafs
-}
-#endif
-
-static void Mod_LoadNodes_V29 (lump_t *l)
-{
-	int			i, j, count, p;
-	dnode_t		*in;
-	mnode_t		*out;
-
-	in = (dnode_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (mnode_t *) Hunk_AllocName (count * sizeof(*out), "nodes");
-
-	loadmodel->nodes = out;
-	loadmodel->numnodes = count;
-
-	for (i = 0; i < count; i++, in++, out++)
-	{
-		for (j = 0; j < 3; j++)
-		{
-			out->minmaxs[j] = LittleShort (in->mins[j]);
-			out->minmaxs[3+j] = LittleShort (in->maxs[j]);
-		}
-
-		p = LittleLong(in->planenum);
-		out->plane = loadmodel->planes + p;
-
-		out->firstsurface = (unsigned short)LittleShort (in->firstface);
-		out->numsurfaces = (unsigned short)LittleShort (in->numfaces);
-
-		for (j = 0; j < 2; j++)
-		{
-			p = LittleShort (in->children[j]);
-			if (p >= 0)
-				out->children[j] = loadmodel->nodes + p;
-			else
-				out->children[j] = (mnode_t *)(loadmodel->leafs + (-1 - p));
-		}
-	}
-
-	Mod_SetParent (loadmodel->nodes, NULL);	// sets nodes and leafs
-}
-
-/*
-=================
-Mod_LoadLeafs
-=================
-*/
-#ifndef ENABLE_BSP2
-#define Mod_LoadLeafs(_l, _v) Mod_LoadLeafs_V29((_l))
-#else
-static void Mod_LoadLeafs_BSP2(lump_t *l);
-static void Mod_LoadLeafs_V29 (lump_t *l);
-static void Mod_LoadLeafs (lump_t *l, qboolean bsp2)
-{
-	if (bsp2) Mod_LoadLeafs_BSP2(l);
-	else	  Mod_LoadLeafs_V29 (l);
-}
-
-static void Mod_LoadLeafs_BSP2(lump_t *l)
-{
-	dleaf2_t	*in;
-	mleaf_t		*out;
-	int	i, j, count, p;
-
-	in = (dleaf2_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (mleaf_t *) Hunk_AllocName (count * sizeof(*out), "leafs");
-
-	loadmodel->leafs = out;
-	loadmodel->numleafs = count;
-
-	for (i = 0; i < count; i++, in++, out++)
-	{
-		for (j = 0; j < 3; j++)
-		{
-			out->minmaxs[j] = LittleFloat (in->mins[j]);
-			out->minmaxs[3+j] = LittleFloat (in->maxs[j]);
-		}
-
-		p = LittleLong(in->contents);
-		out->contents = p;
-
-		out->firstmarksurface = loadmodel->marksurfaces + LittleLong(in->firstmarksurface);
-		out->nummarksurfaces = LittleLong(in->nummarksurfaces);
-
-		p = LittleLong(in->visofs);
-		if (p == -1)
-			out->compressed_vis = NULL;
-		else
-			out->compressed_vis = loadmodel->visdata + p;
-		out->efrags = NULL;
-
-		for (j = 0; j < 4; j++)
-			out->ambient_sound_level[j] = in->ambient_level[j];
-
-		// gl underwater warp
-		if (out->contents != CONTENTS_EMPTY)
-		{
-			for (j = 0; j < out->nummarksurfaces; j++)
-				out->firstmarksurface[j]->flags |= SURF_UNDERWATER;
-		}
-	}
-}
-#endif
-
-/* Split out of Mod_LoadLeafs_V29 so an external .vis file, whose leafs arrive
- * in a malloc'd buffer rather than at an offset into the BSP, can go through
- * exactly the same conversion.  Keeping one copy matters: the unsigned
- * marksurface handling and the underwater-warp pass below are easy to get
- * subtly wrong twice. */
-static void Mod_ProcessLeafs_V29 (dleaf_t *in, int filelen)
-{
-	mleaf_t		*out;
-	int	i, j, count, p;
-
-	if (filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = filelen / sizeof(*in);
-	out = (mleaf_t *) Hunk_AllocName (count * sizeof(*out), "leafs");
-
-	loadmodel->leafs = out;
-	loadmodel->numleafs = count;
-
-	for (i = 0; i < count; i++, in++, out++)
-	{
-		for (j = 0; j < 3; j++)
-		{
-			out->minmaxs[j] = LittleShort (in->mins[j]);
-			out->minmaxs[3+j] = LittleShort (in->maxs[j]);
-		}
-
-		p = LittleLong(in->contents);
-		out->contents = p;
-
-		/* Unsigned: the marksurfaces lump itself is read as unsigned
-		 * short, so a map with >32K marksurfaces would otherwise wrap
-		 * negative and point before the array. */
-		out->firstmarksurface = loadmodel->marksurfaces + (unsigned short)LittleShort(in->firstmarksurface);
-		out->nummarksurfaces = (unsigned short)LittleShort(in->nummarksurfaces);
-
-		p = LittleLong(in->visofs);
-		if (p == -1)
-			out->compressed_vis = NULL;
-		else
-			out->compressed_vis = loadmodel->visdata + p;
-		out->efrags = NULL;
-
-		for (j = 0; j < 4; j++)
-			out->ambient_sound_level[j] = in->ambient_level[j];
-
-		// gl underwater warp
-		if (out->contents != CONTENTS_EMPTY)
-		{
-			for (j = 0; j < out->nummarksurfaces; j++)
-				out->firstmarksurface[j]->flags |= SURF_UNDERWATER;
-		}
-	}
-}
-
-static void Mod_LoadLeafs_V29 (lump_t *l)
-{
-	Mod_ProcessLeafs_V29 ((dleaf_t *)(mod_base + l->fileofs), l->filelen);
-}
-
-/*
-=================
-External .vis support -- the "vispatch" format
-
-A .vis file is a flat concatenation of per-map records:
-
-    char mapname[32]; int filelen;      <- 36-byte header
-    int visdatalen;   byte visdata[];
-    int leafdatalen;  dleaf_t leafs[];
-
-so one file can patch a whole episode.  filelen counts everything after the
-header, which is how we skip to the next record while searching.
-
-Note this replaces the LEAF ARRAY as well as the visdata, not just the vis:
-leaf visofs values index into the vis data, so patched vis is meaningless
-against the BSP's original leafs.  That is why Mod_ProcessLeafs_V29 exists.
-=================
-*/
-typedef struct vispatch_s
-{
-	char	mapname[32];
-	int	filelen;
-} vispatch_t;
-#define VISPATCH_HEADER_LEN	36
-
-/*
-=================
-Mod_FindVisibilityExternal
-
-Locate this map's record and leave the handle positioned at its payload.
-Tries maps/<name>.vis first, then <gamedir>.vis for the episode-wide form.
-=================
-*/
-static FILE *Mod_FindVisibilityExternal (void)
-{
-	vispatch_t	header;
-	char		visfilename[MAX_QPATH];
-	const char	*shortname;
-	unsigned int	path_id;
-	FILE		*f;
-	long		pos;
-	size_t		r;
-
-	q_snprintf (visfilename, sizeof(visfilename), "maps/%s.vis", loadname);
-	if (FS_OpenFile (visfilename, &f, &path_id) < 0)
-	{
-		Con_Tracef ("Visibility: %s not found\n", visfilename);
-		q_snprintf (visfilename, sizeof(visfilename), "%s.vis", fs_gamedir_nopath);
-		Con_Tracef ("Checking for %s\n", visfilename);
-		if (FS_OpenFile (visfilename, &f, &path_id) < 0)
-		{
-			Con_Tracef ("No external visibility file found\n");
-			return NULL;
-		}
-	}
-
-	/* Same rule external_ents uses: only honour a patch from the map's own
-	 * gamedir or one ranked above it, so a stale file in data1 cannot
-	 * override a mod's own map. */
-	if (path_id < loadmodel->path_id)
-	{
-		fclose (f);
-		Con_DPrintf ("ignored %s from a gamedir with lower priority\n", visfilename);
-		return NULL;
-	}
-
-	Con_Tracef ("External visibility file: %s\n", visfilename);
-
-	shortname = COM_SkipPath (loadmodel->name);
-	pos = 0;
-	while ((r = fread (&header, 1, VISPATCH_HEADER_LEN, f)) == VISPATCH_HEADER_LEN)
-	{
-		header.filelen = LittleLong (header.filelen);
-		if (header.filelen <= 0)
-		{	/* a bad record means the rest of the chain is unreachable */
-			fclose (f);
-			return NULL;
-		}
-		header.mapname[sizeof(header.mapname) - 1] = '\0';
-		if (!q_strcasecmp (header.mapname, shortname))
-			break;
-		pos += header.filelen + VISPATCH_HEADER_LEN;
-		fseek (f, pos, SEEK_SET);
-	}
-
-	if (r != VISPATCH_HEADER_LEN)
-	{
-		fclose (f);
-		Con_DPrintf ("%s not found in %s\n", shortname, visfilename);
-		return NULL;
-	}
-
-	return f;
-}
-
-static byte *Mod_LoadVisibilityExternal (FILE *f)
-{
-	int	mark, filelen;
-	byte	*visdata;
-
-	filelen = 0;
-	if (fread (&filelen, 4, 1, f) != 1)
-		return NULL;
-	filelen = LittleLong (filelen);
-	if (filelen <= 0)
-		return NULL;
-
-	Con_Tracef ("Visibility data: %s bytes\n", Con_Count (filelen));
-	mark = Hunk_LowMark ();
-	visdata = (byte *) Hunk_AllocName (filelen, "EXT_VIS");
-	if (fread (visdata, filelen, 1, f) != 1)
-	{
-		Hunk_FreeToLowMark (mark);
-		return NULL;
-	}
-	return visdata;
-}
-
-static void Mod_LoadLeafsExternal (FILE *f)
-{
-	int	mark, filelen;
-	void	*in;
-
-	filelen = 0;
-	if (fread (&filelen, 4, 1, f) != 1)
-	{
-		Con_Printf ("Couldn't read external leaf data length\n");
-		return;
-	}
-	filelen = LittleLong (filelen);
-	if (filelen <= 0)
-		return;
-
-	Con_Tracef ("Leaf data: %s bytes\n", Con_Count (filelen));
-	mark = Hunk_LowMark ();
-	in = Hunk_AllocName (filelen, "EXT_LEAF");
-	if (fread (in, filelen, 1, f) != 1)
-	{
-		Hunk_FreeToLowMark (mark);
-		return;
-	}
-	Mod_ProcessLeafs_V29 ((dleaf_t *)in, filelen);
-}
-
-/*
-=================
-Mod_LoadClipnodes
-=================
-*/
-static void Mod_MakeHulls (int count);
-#ifndef ENABLE_BSP2
-#define Mod_LoadClipnodes(_l, _v) Mod_LoadClipnodes_V29((_l))
-#else
-static void Mod_LoadClipnodes_BSP2(lump_t *l);
-static void Mod_LoadClipnodes_V29 (lump_t *l);
-static void Mod_LoadClipnodes (lump_t *l, qboolean bsp2)
-{
-	if (bsp2) Mod_LoadClipnodes_BSP2(l);
-	else	  Mod_LoadClipnodes_V29 (l);
-}
-
-static void Mod_LoadClipnodes_BSP2(lump_t *l)
-{
-	dclipnode2_t	*in;
-	mclipnode_t	*out;
-	int			i, count;
-
-	in = (dclipnode2_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (mclipnode_t *) Hunk_AllocName (count * sizeof(*out), "clipnodes");
-
-	loadmodel->clipnodes = out;
-	loadmodel->numclipnodes = count;
-
-	for (i = 0; i < count; i++, out++, in++)
-	{
-		out->planenum = LittleLong(in->planenum);
-		out->children[0] = LittleLong(in->children[0]);
-		out->children[1] = LittleLong(in->children[1]);
-	}
-
-	Mod_MakeHulls(count);
-}
-#endif
-
-static void Mod_LoadClipnodes_V29 (lump_t *l)
-{
-	dclipnode_t	*in;
-	mclipnode_t	*out;
-	int			i, count;
-
-	in = (dclipnode_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (mclipnode_t *) Hunk_AllocName (count * sizeof(*out), "clipnodes");
-
-	loadmodel->clipnodes = out;
-	loadmodel->numclipnodes = count;
-
-	for (i = 0; i < count; i++, out++, in++)
-	{
-		out->planenum = LittleLong(in->planenum);
-		out->children[0] = LittleShort(in->children[0]);
-		out->children[1] = LittleShort(in->children[1]);
-	}
-
-	Mod_MakeHulls(count);
-}
-
-static void Mod_MakeHulls (int count)
-{
-	hull_t		*hull;
-
-//player
-	hull = &loadmodel->hulls[1];
-	hull->clipnodes = loadmodel->clipnodes;
-	hull->firstclipnode = 0;
-	hull->lastclipnode = count-1;
-	hull->planes = loadmodel->planes;
-	hull->clip_mins[0] = -16;
-	hull->clip_mins[1] = -16;
-	hull->clip_mins[2] = -24;
-	hull->clip_maxs[0] = 16;
-	hull->clip_maxs[1] = 16;
-	hull->clip_maxs[2] = 32;
-
-//scorpion
-	hull = &loadmodel->hulls[2];
-	hull->clipnodes = loadmodel->clipnodes;
-	hull->firstclipnode = 0;
-	hull->lastclipnode = count-1;
-	hull->planes = loadmodel->planes;
-	hull->clip_mins[0] = -24;
-	hull->clip_mins[1] = -24;
-	hull->clip_mins[2] = -20;
-	hull->clip_maxs[0] = 24;
-	hull->clip_maxs[1] = 24;
-	hull->clip_maxs[2] = 20;
-
-//crouch
-	hull = &loadmodel->hulls[3];
-	hull->clipnodes = loadmodel->clipnodes;
-	hull->firstclipnode = 0;
-	hull->lastclipnode = count-1;
-	hull->planes = loadmodel->planes;
-	hull->clip_mins[0] = -16;
-	hull->clip_mins[1] = -16;
-	hull->clip_mins[2] = -12;
-	hull->clip_maxs[0] = 16;
-	hull->clip_maxs[1] = 16;
-	hull->clip_maxs[2] = 16;
-
-	hull = &loadmodel->hulls[4];
-	hull->clipnodes = loadmodel->clipnodes;
-	hull->firstclipnode = 0;
-	hull->lastclipnode = count-1;
-	hull->planes = loadmodel->planes;
-	BSP_Hull4Bounds (hull->clip_mins, hull->clip_maxs);
-
-//golem - maybe change to '-28 -28 -40', '28 28 40' for Yakman
-	hull = &loadmodel->hulls[5];
-	hull->clipnodes = loadmodel->clipnodes;
-	hull->firstclipnode = 0;
-	hull->lastclipnode = count-1;
-	hull->planes = loadmodel->planes;
-#if 0	//use yak sizes
-	hull->clip_mins[0] = -28;
-	hull->clip_mins[1] = -28;
-	hull->clip_mins[2] = -40;
-	hull->clip_maxs[0] = 28;
-	hull->clip_maxs[1] = 28;
-	hull->clip_maxs[2] = 40;
-#else
-	hull->clip_mins[0] = -48;
-	hull->clip_mins[1] = -48;
-	hull->clip_mins[2] = -50;
-	hull->clip_maxs[0] = 48;
-	hull->clip_maxs[1] = 48;
-	hull->clip_maxs[2] = 50;
-#endif
-}
-
-/*
-=================
-Mod_MakeHull0
-
-Duplicate the drawing hull structure as a clipping hull
-=================
-*/
-static void Mod_MakeHull0 (void)
-{
-	mnode_t		*in, *child;
-	mclipnode_t	*out;
-	int			i, j, count;
-	hull_t		*hull;
-
-	hull = &loadmodel->hulls[0];
-
-	in = loadmodel->nodes;
-	count = loadmodel->numnodes;
-	out = (mclipnode_t *) Hunk_AllocName (count * sizeof(*out), "hull0");
-
-	hull->clipnodes = out;
-	hull->firstclipnode = 0;
-	hull->lastclipnode = count-1;
-	hull->planes = loadmodel->planes;
-
-	for (i = 0; i < count; i++, out++, in++)
-	{
-		out->planenum = in->plane - loadmodel->planes;
-		for (j = 0; j < 2; j++)
-		{
-			child = in->children[j];
-			if (child->contents < 0)
-				out->children[j] = child->contents;
-			else
-				out->children[j] = child - loadmodel->nodes;
-		}
-	}
-}
-
-/*
-=================
-Mod_LoadMarksurfaces
-=================
-*/
-#ifndef ENABLE_BSP2
-#define Mod_LoadMarksurfaces(_l, _v) Mod_LoadMarksurfaces_V29((_l))
-#else
-static void Mod_LoadMarksurfaces_BSP2(lump_t *l);
-static void Mod_LoadMarksurfaces_V29 (lump_t *l);
-static void Mod_LoadMarksurfaces (lump_t *l, qboolean bsp2)
-{
-	if (bsp2) Mod_LoadMarksurfaces_BSP2(l);
-	else	  Mod_LoadMarksurfaces_V29 (l);
-}
-
-static void Mod_LoadMarksurfaces_BSP2(lump_t *l)
-{
-	int		i, j, count;
-	int		*in;
-	msurface_t	**out;
-
-	in = (int *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (msurface_t **) Hunk_AllocName (count * sizeof(*out), "marksurfaces");
-
-	loadmodel->marksurfaces = out;
-	loadmodel->nummarksurfaces = count;
-
-	for (i = 0; i < count; i++)
-	{
-		j = LittleLong(in[i]);
-		if (j >= loadmodel->numsurfaces)
-			Sys_Error ("%s: bad surface number", __thisfunc__);
-		out[i] = loadmodel->surfaces + j;
-	}
-}
-#endif
-
-static void Mod_LoadMarksurfaces_V29 (lump_t *l)
-{
-	int		i, j, count;
-	unsigned short		*in;
-	msurface_t	**out;
-
-	in = (unsigned short *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (msurface_t **) Hunk_AllocName (count * sizeof(*out), "marksurfaces");
-
-	loadmodel->marksurfaces = out;
-	loadmodel->nummarksurfaces = count;
-
-	for (i = 0; i < count; i++)
-	{
-		j = (unsigned short)LittleShort(in[i]);
-		if (j >= loadmodel->numsurfaces)
-			Sys_Error ("%s: bad surface number", __thisfunc__);
-		out[i] = loadmodel->surfaces + j;
-	}
-}
-
-/*
-=================
-Mod_LoadSurfedges
-=================
-*/
-static void Mod_LoadSurfedges (lump_t *l)
-{
-	int		i, count;
-	int		*in, *out;
-
-	in = (int *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (int *) Hunk_AllocName (count * sizeof(*out), "surfedges");
-
-	loadmodel->surfedges = out;
-	loadmodel->numsurfedges = count;
-
-	for (i = 0; i < count; i++)
-		out[i] = LittleLong (in[i]);
-}
-
-
-/*
-=================
-Mod_LoadPlanes
-=================
-*/
-static void Mod_LoadPlanes (lump_t *l)
-{
-	int			i, j;
-	mplane_t	*out;
-	dplane_t	*in;
-	int			count;
-	int			bits;
-
-	in = (dplane_t *)(mod_base + l->fileofs);
-	if (l->filelen % sizeof(*in))
-		Sys_Error ("%s: funny lump size in %s", __thisfunc__, loadmodel->name);
-	count = l->filelen / sizeof(*in);
-	out = (mplane_t *) Hunk_AllocName (count * 2 * sizeof(*out), "planes");
-
-	loadmodel->planes = out;
-	loadmodel->numplanes = count;
-
-	for (i = 0; i < count; i++, in++, out++)
-	{
-		bits = 0;
-		for (j = 0; j < 3; j++)
-		{
-			out->normal[j] = LittleFloat (in->normal[j]);
-			if (out->normal[j] < 0)
-				bits |= 1<<j;
-		}
-
-		out->dist = LittleFloat (in->dist);
-		out->type = LittleLong (in->type);
-		out->signbits = bits;
-	}
-}
-
-/*
-=================
-RadiusFromBounds
-=================
-*/
-static float RadiusFromBounds (const vec3_t mins, const vec3_t maxs)
-{
-	int		i;
-	vec3_t	corner;
-	vec_t	a, b;
-
-	for (i = 0; i < 3; i++)
-	{
-		b = fabs(maxs[i]);
-		a = fabs(mins[i]);
-		corner[i] = (a > b)? a : b;
-	}
-
-	return VectorLength (corner);
-}
-
-/*
-=================
-Mod_SetupBSPX
-
-Finds the BSPX directory (#1304 L4), after the header's lumps have been
-swapped and bounds-checked.
-=================
-*/
-static void Mod_SetupBSPX (const qmodel_t *mod, const void *buffer, long filesize,
-			   const dheader_t *header)
-{
-	switch (BSPX_Setup (&mod_bspx, buffer, filesize,
-			    (const int *) header->lumps, HEADER_LUMPS))
-	{
-	case BSPX_OK:
-		Con_Diagf (MAP, "%s: %d BSPX lumps\n", mod->name, mod_bspx.numlumps);
-		break;
-	case BSPX_BAD:
-		Con_Printf ("%s: BSPX lump directory runs past the end of the file; ignored\n",
-			    mod->name);
-		break;
-	case BSPX_NONE:
-		break;
-	}
-}
-
-/*
-=================
-Mod_LoadBrushModel
-=================
-*/
-static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer, long filesize)
-{
-	int			i, j;
-	dheader_t	*header;
-	dmodel_t	*bm;
-	qboolean	bsp2 = false;
-
-	Mod_ClearVisCache ();
-	loadmodel->type = mod_brush;
-
-	/* The header read below is the first of many unchecked ones: every
-	 * lump loader dereferences mod_base + lump.fileofs for lump.filelen
-	 * bytes.  Nothing here used to know how big the file was, so a
-	 * crafted header pointed those reads (and the in-place endian
-	 * writes) anywhere.  The caller has the size; check the header and
-	 * every lump against it before any lump is touched. */
-	if (filesize < (long) sizeof(dheader_t))
-		Sys_Error ("%s: %s is too small to be a BSP (%ld bytes)",
-			   __thisfunc__, mod->name, filesize);
-
-	header = (dheader_t *)buffer;
-
-	i = LittleLong (header->version);
-#ifndef ENABLE_BSP2
-	(void) bsp2;
-#else
-	if (i == BSP2VERSION)
-		bsp2 = true;
-	else
-#endif
-	if (i != BSPVERSION)
-		Sys_Error ("%s: %s has unsupported version %i", __thisfunc__, mod->name, i);
-
-// swap all the lumps
-	mod_base = (byte *)header;
-
-	for (i = 0; i < (int) sizeof(dheader_t) / 4; i++)
-		((int *)header)[i] = LittleLong ( ((int *)header)[i]);
-
-	for (i = 0; i < HEADER_LUMPS; i++)
-	{
-		lump_t	*l = &header->lumps[i];
-
-		/* An empty lump's offset is never dereferenced, and some
-		 * compilers leave it past EOF; only its sign is checked. */
-		if (l->fileofs < 0 || l->filelen < 0 ||
-		    (l->filelen > 0 &&
-		     (l->fileofs > filesize || l->filelen > filesize - l->fileofs)))
-			Sys_Error ("%s: %s lump %i (%i+%i) is outside the file (%ld bytes)",
-				   __thisfunc__, mod->name, i, l->fileofs, l->filelen,
-				   filesize);
-	}
-
-	Mod_SetupBSPX (mod, buffer, filesize, header);
-
-// load into heap
-	/* Mod_SetDrawingFlags raises this while reading the faces below; a
-	 * reused mod_known slot may still carry the previous map's answer. */
-	loadmodel->haslitwater = false;
-	loadmodel->haslit = false;
-
-	Mod_LoadVertexes (&header->lumps[LUMP_VERTEXES]);
-	Mod_LoadEdges (&header->lumps[LUMP_EDGES], bsp2);
-	Mod_LoadSurfedges (&header->lumps[LUMP_SURFEDGES]);
-	Mod_LoadTextures (&header->lumps[LUMP_TEXTURES]);
-	Mod_LoadLighting (&header->lumps[LUMP_LIGHTING]);
-	Mod_LoadDeluxemap ();
-	Mod_LoadPlanes (&header->lumps[LUMP_PLANES]);
-	Mod_LoadTexinfo (&header->lumps[LUMP_TEXINFO]);
-	Mod_LoadFaces (&header->lumps[LUMP_FACES], bsp2);
-	if (mod_facelms)
-		Con_Diagf (MAP, "BSPX lightmaps: %s\n"
-			   "  Scaled faces: %s\n  Independent axes: %s\n  Original lightmaps used: %s\n",
-			   mod->name, Con_Count (mod_lmshifted), Con_Count (mod_lmdecoupled),
-			   Con_Count (mod_lmfellback));
-	Mod_LoadMarksurfaces (&header->lumps[LUMP_MARKSURFACES], bsp2);
-	/* An external .vis replaces both the visdata AND the leaf array -- leaf
-	 * visofs values index into the vis data, so patched vis against the BSP's
-	 * own leafs is meaningless.  Try it BEFORE the embedded lumps rather than
-	 * loading them and overwriting: the hunk has no free-in-the-middle, so
-	 * loading first would strand the embedded copies for the map's lifetime.
-	 *
-	 * Only for the world model of the map the server is actually running: the
-	 * format keys on map name, so a submodel or a precached-but-inactive map
-	 * would match the wrong record.  Guarded on !bsp2 because the format's
-	 * leaf records are dleaf_t and it has no way to say it carries dleaf2_t. */
-	{
-		qboolean	got_external = false;
-
-		if (!bsp2 && external_vis.integer
-		    && sv.modelname[0] && !q_strcasecmp (loadname, sv.name))
-		{
-			FILE	*fvis;
-
-			fvis = Mod_FindVisibilityExternal ();
-			if (fvis)
-			{
-				int	mark = Hunk_LowMark ();
-
-				loadmodel->leafs = NULL;
-				loadmodel->numleafs = 0;
-				loadmodel->visdata = Mod_LoadVisibilityExternal (fvis);
-				if (loadmodel->visdata)
-					Mod_LoadLeafsExternal (fvis);
-				fclose (fvis);
-
-				if (loadmodel->visdata && loadmodel->leafs && loadmodel->numleafs)
-				{
-					got_external = true;
-					Con_Diagf (MAP, "Visibility: external data\n");
-				}
-				else
-				{
-					/* Half a patch is worse than none, so give the hunk
-					 * back and fall through to the map's own lumps. */
-					Hunk_FreeToLowMark (mark);
-					Con_DPrintf ("External VIS data failed, using standard vis.\n");
-				}
-			}
-		}
-
-		if (!got_external)
-		{
-			Mod_LoadVisibility (&header->lumps[LUMP_VISIBILITY]);
-			Mod_LoadLeafs (&header->lumps[LUMP_LEAFS], bsp2);
-		}
-	}
-
-	/* Classify turb textures by liquid CONTENTS of the leaves that use
-	 * them.  Lets R_LiquidAlpha disambiguate textures whose names alone
-	 * are ambiguous across maps (e.g. *lowlight: opaque illusionary in
-	 * Arena.bsp vs. translucent water in Keep.bsp).  uhexen2-8nvj. */
-	Mod_ClassifyLiquidTextures (loadmodel);
-
-	/* Heal liquid-to-liquid joins and pin liquid-to-wall rims once all
-	 * faces are subdivided, before sharing them with the submodels. */
-	GL_FinishTurbSurfaces (loadmodel);
-
-	Mod_LoadNodes (&header->lumps[LUMP_NODES], bsp2);
-	Mod_LoadClipnodes (&header->lumps[LUMP_CLIPNODES], bsp2);
-	Mod_LoadEntities (&header->lumps[LUMP_ENTITIES]);
-	Mod_LoadSubmodels (&header->lumps[LUMP_MODELS]);
-
-	Mod_MakeHull0 ();
-
-	mod->numframes = 2;		// regular and alternate animation
-
-//
-// set up the submodels (FIXME: this is confusing)
-//
-	for (i = 0; i < mod->numsubmodels; i++)
-	{
-		bm = &mod->submodels[i];
-
-		if (!i && (unsigned)bm->headnode[0] >= (unsigned)mod->numnodes)
-			Sys_Error ("%s: invalid world BSP root for %s", __thisfunc__, mod->name);
-		mod->hulls[0].firstclipnode = bm->headnode[0];
-		for (j = 1; j < MAX_MAP_HULLS; j++)
-		{
-			mod->hulls[j].firstclipnode = bm->headnode[j];
-			mod->hulls[j].lastclipnode = mod->numclipnodes-1;
-		}
-
-		mod->firstmodelsurface = bm->firstface;
-		mod->nummodelsurfaces = bm->numfaces;
-
-		/* Cache "any sky surface" so Sky_ProcessEntities can skip
-		 * the full submodel scan for the (typical) case of doors /
-		 * platforms / decorative brushes that have no sky. */
-		{
-			int sj;
-			mod->has_sky_surf = false;
-			for (sj = 0; sj < bm->numfaces; sj++)
-			{
-				if (mod->surfaces[bm->firstface + sj].flags & SURF_DRAWSKY)
-				{
-					mod->has_sky_surf = true;
-					break;
-				}
-			}
-		}
-
-		VectorCopy (bm->maxs, mod->maxs);
-		VectorCopy (bm->mins, mod->mins);
-
-		mod->radius = RadiusFromBounds (mod->mins, mod->maxs);
-
-		mod->numleafs = bm->visleafs;
-
-		if (i < mod->numsubmodels-1)
-		{	// duplicate the basic information
-			char	name[10];
-
-			q_snprintf (name, sizeof(name), "*%i", i+1);
-			loadmodel = Mod_FindName (name);
-			*loadmodel = *mod;
-			strcpy (loadmodel->name, name);
-			/* The submodels are finished right here; nobody loads them
-			 * again.  Mod_LoadModel only marks the model it was handed,
-			 * and Mod_FindName just set these to NL_NEEDS_LOADED, so say
-			 * so explicitly -- otherwise a later Mod_ForName("*1") tries
-			 * to open a file called "*1" and returns NULL.  uhexen2-pc83. */
-			loadmodel->needload = NL_PRESENT;
-			mod = loadmodel;
-		}
-	}
-
-	/* The directory points into the load buffer, which the caller frees. */
-	memset (&mod_bspx, 0, sizeof(mod_bspx));
-	memset (&mod_lmlumps, 0, sizeof(mod_lmlumps));
-	mod_facelms = NULL;
-}
+#include "cl_brush.h"
 
 /*
 ==============================================================================
@@ -3612,158 +915,10 @@ mtriangle_t	triangles[MAXALIASTRIS];
 // a pose is a single set of vertexes.  a frame may be
 // an animating sequence of poses
 trivertx_t	*poseverts[MAXALIASFRAMES];
-static int		posenum;
 
 byte		player_8bit_texels[MAX_PLAYER_CLASS][620*245];
 
-static float	aliastransform[3][4];
-
-static void R_AliasTransformVector (vec3_t in, vec3_t out)
-{
-	out[0] = DotProduct(in, aliastransform[0]) + aliastransform[0][3];
-	out[1] = DotProduct(in, aliastransform[1]) + aliastransform[1][3];
-	out[2] = DotProduct(in, aliastransform[2]) + aliastransform[2][3];
-}
-
-/*
-=================
-Mod_LoadAliasFrame
-=================
-*/
-static void *Mod_LoadAliasFrame (void *pin, maliasframedesc_t *frame)
-{
-	trivertx_t	*pinframe;
-	int		i, j;
-	daliasframe_t	*pdaliasframe;
-	vec3_t		in, out;
-
-	pdaliasframe = (daliasframe_t *)pin;
-
-	/* Both fields are char[16] and the file's need not hold a NUL:
-	 * strcpy read on into the vertex data and wrote past frame->name. */
-	memcpy (frame->name, pdaliasframe->name, sizeof(frame->name) - 1);
-	frame->name[sizeof(frame->name) - 1] = '\0';
-	frame->firstpose = posenum;
-	frame->numposes = 1;
-
-	for (i = 0; i < 3; i++)
-	{
-	// these are byte values, so we don't have to worry about
-	// endianness
-		frame->bboxmin.v[i] = pdaliasframe->bboxmin.v[i];
-		frame->bboxmax.v[i] = pdaliasframe->bboxmax.v[i];
-	}
-
-	pinframe = (trivertx_t *)(pdaliasframe + 1);
-
-	aliastransform[0][0] = pheader->scale[0];
-	aliastransform[1][1] = pheader->scale[1];
-	aliastransform[2][2] = pheader->scale[2];
-	aliastransform[0][3] = pheader->scale_origin[0];
-	aliastransform[1][3] = pheader->scale_origin[1];
-	aliastransform[2][3] = pheader->scale_origin[2];
-
-	for (j = 0; j < pheader->numverts; j++)
-	{
-		in[0] = pinframe[j].v[0];
-		in[1] = pinframe[j].v[1];
-		in[2] = pinframe[j].v[2];
-		R_AliasTransformVector(in, out);
-		for (i = 0; i < 3; i++)
-		{
-			if (aliasmins[i] > out[i])
-				aliasmins[i] = out[i];
-			if (aliasmaxs[i] < out[i])
-				aliasmaxs[i] = out[i];
-		}
-	}
-	if (posenum >= MAXALIASFRAMES)
-		Sys_Error ("%s: too many poses", __thisfunc__);
-	poseverts[posenum] = pinframe;
-	posenum++;
-
-	pinframe += pheader->numverts;
-
-	return (void *)pinframe;
-}
-
-
-/*
-=================
-Mod_LoadAliasGroup
-=================
-*/
-static void *Mod_LoadAliasGroup (void *pin,  maliasframedesc_t *frame)
-{
-	daliasgroup_t		*pingroup;
-	int			i, j, k, numframes;
-	daliasinterval_t	*pin_intervals;
-	void			*ptemp;
-	vec3_t			in, out;
-
-	pingroup = (daliasgroup_t *)pin;
-
-	numframes = LittleLong (pingroup->numframes);
-
-	/* A negative count walked pin_intervals backwards into the
-	 * previous frame's data; a huge one is bounded by the pose cap
-	 * the loop below already enforces one pose at a time. */
-	if (numframes < 1 || numframes > MAXALIASFRAMES - posenum)
-		Sys_Error ("%s: Invalid # of group frames: %d", __thisfunc__, numframes);
-
-	frame->firstpose = posenum;
-	frame->numposes = numframes;
-
-	for (i = 0; i < 3; i++)
-	{
-	// these are byte values, so we don't have to worry about endianness
-		frame->bboxmin.v[i] = pingroup->bboxmin.v[i];
-		frame->bboxmax.v[i] = pingroup->bboxmax.v[i];
-	}
-
-	pin_intervals = (daliasinterval_t *)(pingroup + 1);
-
-	frame->interval = LittleFloat (pin_intervals->interval);
-
-	pin_intervals += numframes;
-
-	ptemp = (void *)pin_intervals;
-
-	aliastransform[0][0] = pheader->scale[0];
-	aliastransform[1][1] = pheader->scale[1];
-	aliastransform[2][2] = pheader->scale[2];
-	aliastransform[0][3] = pheader->scale_origin[0];
-	aliastransform[1][3] = pheader->scale_origin[1];
-	aliastransform[2][3] = pheader->scale_origin[2];
-
-	for (i = 0; i < numframes; i++)
-	{
-		if (posenum >= MAXALIASFRAMES)
-			Sys_Error ("%s: too many poses", __thisfunc__);
-		poseverts[posenum] = (trivertx_t *)((daliasframe_t *)ptemp + 1);
-
-		for (j = 0; j < pheader->numverts; j++)
-		{
-			in[0] = poseverts[posenum][j].v[0];
-			in[1] = poseverts[posenum][j].v[1];
-			in[2] = poseverts[posenum][j].v[2];
-			R_AliasTransformVector(in, out);
-			for (k = 0; k < 3; k++)
-			{
-				if (aliasmins[k] > out[k])
-					aliasmins[k] = out[k];
-				if (aliasmaxs[k] < out[k])
-					aliasmaxs[k] = out[k];
-			}
-		}
-
-		posenum++;
-
-		ptemp = (trivertx_t *)((daliasframe_t *)ptemp + 1) + pheader->numverts;
-	}
-
-	return ptemp;
-}
+#include "cl_alias.h"
 
 //=========================================================
 
@@ -3777,7 +932,7 @@ Fill background pixels so mipmapping doesn't have haloes - Ed
 
 typedef struct
 {
-	short		x, y;
+	int		x, y;	/* GL accepts skin widths beyond SHRT_MAX */
 } floodfill_t;
 
 // must be a power of 2
@@ -4283,8 +1438,8 @@ static void Mod_UploadAliasSkin (qmodel_t *mod, aliashdr_t *hdr, int i, int slot
 		mod->envmap_skin = true;
 }
 
-static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
-					    daliasskintype_t *start, qboolean defer)
+static void Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
+			      alias_reader_t *reader, qboolean defer)
 {
 	int		i, j, count, size;
 	/* Deferred uploads can run long after loadmodel has changed. */
@@ -4292,13 +1447,8 @@ static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 	int		tex_mode = TEX_DEFAULT | TEX_MIPMAP | palette;
 	char		base[MAX_QPATH], name[MAX_QPATH], *dot;
 	byte		*player = NULL;
-	daliasskintype_t *type = start;
+	byte		*start = reader->data;
 
-	if (hdr->numskins < 1 || hdr->numskins > MAX_SKINS)
-		Sys_Error ("%s: Invalid # of skins: %d", __thisfunc__, hdr->numskins);
-	if (hdr->skinheight <= 0 || hdr->skinwidth <= 0 ||
-	    hdr->skinwidth > INT_MAX / hdr->skinheight)
-		Sys_Error ("model %s has invalid skin dimensions", mod->name);
 	size = hdr->skinwidth * hdr->skinheight;
 	if (!mod->pending_skins)
 		player = Mod_PlayerSkin (mod->name, size);
@@ -4320,17 +1470,14 @@ static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 
 	for (i = 0; i < hdr->numskins; i++)
 	{
-		qboolean group = LittleLong (type->type) != ALIAS_SKIN_SINGLE;
-		byte *pixels = (byte *)(type + 1);
-		count = 1;
-		if (group)
-		{
-			daliasskingroup_t *g = (daliasskingroup_t *)pixels;
-			count = LittleLong (g->numskins);
-			if (count < 1)
-				Sys_Error ("%s: Invalid # of group skins: %d", __thisfunc__, count);
-			pixels = (byte *)((daliasskininterval_t *)(g + 1) + count);
-		}
+		alias_skin_t skin;
+		byte *pixels;
+		qboolean group;
+
+		Mod_AliasCheck (mod, CL_AliasSkin (reader, size, &skin));
+		group = skin.type != ALIAS_SKIN_SINGLE;
+		count = skin.count;
+		pixels = skin.pixels;
 		for (j = 0; j < count; j++, pixels += size)
 		{
 			/* Pending records have already been prepared. Flood-fill
@@ -4350,7 +1497,6 @@ static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 				q_snprintf (name, sizeof(name), "%s_%i", base, i);
 			Mod_UploadAliasSkin (mod, hdr, i, j & 3, name, pixels, tex_mode);
 		}
-		type = (daliasskintype_t *)pixels;
 		if (!defer)
 		{
 			for (; j < 4; j++)
@@ -4369,25 +1515,20 @@ static daliasskintype_t *Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 	{
 		/* Keep only the indexed section, not the model file. Neither a
 		 * temp-hunk pointer nor a cache pointer survives texture uploads. */
-		size_t bytes = (byte *)type - (byte *)start;
-		mod->pending_skins = (daliasskintype_t *)malloc (bytes);
+		size_t bytes = reader->data - start;
+		mod->pending_skins = (byte *)malloc (bytes);
 		if (!mod->pending_skins)
 			Sys_Error ("%s: out of memory for %s", __thisfunc__, mod->name);
 		memcpy (mod->pending_skins, start, bytes);
+		mod->pending_skin_bytes = bytes;
 	}
-	return type;
-}
-
-static daliasskintype_t *Mod_PrepareAliasSkins (qmodel_t *mod, daliasskintype_t *skins)
-{
-	return Mod_LoadAllSkins (mod, pheader, skins, mod->pending_skins || Mod_StreamAliasSkins ());
 }
 
 /* GL uploads grow the low hunk and can move or evict a cached MDL. Build
  * the texture slots off-cache and reacquire the header before writing them
  * back. Only a draw needs the geometry back immediately after eviction. */
 static aliashdr_t *Mod_UpdateAliasSkins (qmodel_t *mod, const aliashdr_t *hdr,
-					 daliasskintype_t *skins)
+					 alias_reader_t *skins)
 {
 	aliashdr_t	work, *live;
 
@@ -4428,7 +1569,10 @@ aliashdr_t *Mod_AliasForDraw (qmodel_t *mod)
 			mod->envmap_skin = true;	/* #31 */
 	}
 	else if (mod->pending_skins)
-		hdr = Mod_UpdateAliasSkins (mod, hdr, mod->pending_skins);
+	{
+		alias_reader_t skins = { .data = mod->pending_skins, .left = mod->pending_skin_bytes };
+		hdr = Mod_UpdateAliasSkins (mod, hdr, &skins);
+	}
 	return hdr;
 }
 
@@ -4439,10 +1583,10 @@ aliashdr_t *Mod_AliasForDraw (qmodel_t *mod)
  * mismatch on the existing gltexture_t and re-uploads with correct alpha. */
 void Mod_ReuploadAliasSkins (qmodel_t *mod)
 {
-	daliasskintype_t *skins;
+	alias_reader_t	skins = {0};
+	newmdl_t	model;
 	aliashdr_t	*live;
 	byte		*buf = NULL;
-	int		mod_type;
 	int		want_flags;
 	aliashdr_t	*saved_pheader;
 	qmodel_t	*saved_loadmodel;
@@ -4479,21 +1623,18 @@ void Mod_ReuploadAliasSkins (qmodel_t *mod)
 		goto restore;
 	}
 
-	mod_type = buf[0] | (buf[1] << 8) | (buf[2] << 16) | (buf[3] << 24);
-
-	if (mod_type == IDPOLYHEADER)
-		skins = (daliasskintype_t *)((mdl_t *)buf + 1);
-	else if (mod_type == RAPOLYHEADER)
-		skins = (daliasskintype_t *)((newmdl_t *)buf + 1);
-	else
+	skins.data = buf;
+	skins.left = fs_filesize;
+	if (CL_AliasHeader (&skins, &model) || model.numskins != live->numskins ||
+	    model.skinwidth != live->skinwidth || model.skinheight != live->skinheight)
 	{
-		Con_Printf("Mod_ReuploadAliasSkins: %s is not an alias file\n", mod->name);
+		Con_Printf ("Mod_ReuploadAliasSkins: invalid or changed alias header for %s\n", mod->name);
 		goto restore;
 	}
 
 	Con_DPrintf ("Mod_ReuploadAliasSkins: %s, %d skin(s), flags 0x%x\n",
 		     mod->name, live->numskins, mod->flags);
-	Mod_UpdateAliasSkins (mod, live, skins);
+	Mod_UpdateAliasSkins (mod, live, &skins);
 
 restore:
 	free (buf);
@@ -4582,27 +1723,6 @@ void Mod_WaterAlphaFrame (void)
 }
 
 //=========================================================================
-
-/*
-=================
-Mod_SaveAliasModelDefaults
-
-Snapshot the model's flags / ex_flags / glow_settings as the load-time
-defaults.  Called from the end of Mod_LoadAliasModel{,New}, after
-Mod_SetAliasModelExtraFlags and the MDL header flag read.  PimpModel
-writes through to the live fields; this snapshot is what
-Mod_RestoreAliasModelDefaults rolls back to on map change.
-
-uhexen2-oq0a.
-=================
-*/
-void Mod_SaveAliasModelDefaults (qmodel_t *mod)
-{
-	mod->orig_flags = mod->flags;
-	mod->orig_ex_flags = mod->ex_flags;
-	memcpy(mod->orig_glow_settings, mod->glow_settings, sizeof(mod->orig_glow_settings));
-	mod->orig_state_saved = true;
-}
 
 /*
 =================
@@ -4931,485 +2051,65 @@ static void Mod_FixupMissingModelFlags (qmodel_t *mod)
 		mod->flags |= EF_HOLEY;
 }
 
-/* Is the alias data currently resident, i.e. would Mod_Extradata return
- * without going to disk?  Mirrors the two branches at the top of
- * Mod_Extradata.  Used to keep Mod_RestoreAliasModelDefaults' skin
- * re-upload from dragging an evicted model back off disk during R_NewMap:
- * a model that is not resident gets a full Mod_LoadAliasModel the next
- * time anything asks for it, and that path re-reads the header flags and
- * re-uploads the skins anyway -- GL_LoadTexture forces a fresh upload when
- * the cached texture's TEX_ALPHA/TEX_HOLEY/TEX_FENCE bits disagree with
- * the requested ones.  uhexen2-mr2l. */
-static qboolean Mod_AliasDataResident (qmodel_t *mod)
+static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, long filesize)
 {
-	if (mod->cache_is_hunk)
-		return mod->cache.data != NULL;
-	return Cache_Check (&mod->cache) != NULL;
-}
-
-/*
-=================
-Mod_RestoreAliasModelDefaults
-
-Walk every loaded alias model and restore the snapshot taken at load
-time.  Called from R_NewMap before the renderer's pimp_overrides[]
-table is cleared.  Removes any cross-map bleed of misc_modelpimp's
-shared-state mutations (e.g. demo1 stripping EF_ROTATE for a model
-that's a real pickup on later maps).
-
-uhexen2-oq0a.
-=================
-*/
-void Mod_RestoreAliasModelDefaults (void)
-{
-	int		i;
-
-	for (i = 0; i < mod_numknown; i++)
-	{
-		qmodel_t *mod = &mod_known[i];
-		int	skinbits;
-
-		if (mod->type != mod_alias || !mod->orig_state_saved)
-			continue;
-
-		/* Which of the three flags Mod_LoadAllSkins reads to pick a
-		 * tex_mode is this restore about to change?  Sampled before the
-		 * write below, since that is what clears them. */
-		skinbits = (mod->flags ^ mod->orig_flags)
-			 & (EF_TRANSPARENT | EF_HOLEY | EF_SPECIAL_TRANS);
-
-		mod->flags = mod->orig_flags;
-		mod->ex_flags = mod->orig_ex_flags;
-		memcpy(mod->glow_settings, mod->orig_glow_settings, sizeof(mod->glow_settings));
-		/* Re-apply engine-set bits (MOD_NOLERP via r_nolerp_list) after
-		 * the rollback to orig_flags, in case the cvar changed mid-game. */
-		Mod_SetExtraFlags (mod);
-
-		/* uhexen2-mr2l: PF_pimpmodel grants EF_HOLEY into the shared
-		 * mod->flags and calls Mod_ReuploadAliasSkins so the skins go up
-		 * through GL_Upload8's TEX_HOLEY path, where every palette-index-0
-		 * texel becomes alpha 0.  Rolling the flag back here without a
-		 * matching re-upload left that alpha in a texture the renderer now
-		 * treats as opaque — and the opaque alias path still runs the
-		 * discard, at u_alpha_threshold 0.01 (the test is unconditional;
-		 * see the khsa r20 comment in salias_frag).  0 < 0.01, so every
-		 * index-0 texel kept getting punched out on the following map,
-		 * with mip/anisotropic filtering flickering the boundary as the
-		 * view angle changed.  Re-upload whenever the restore actually
-		 * moves one of those flags, so skin alpha and mod->flags cannot
-		 * disagree across a map change.
-		 *
-		 * Ordered after the mod->flags write above because
-		 * Mod_ReuploadAliasSkins passes mod->flags straight through to
-		 * Mod_LoadAllSkins. */
-		if (skinbits && Mod_AliasDataResident (mod))
-			Mod_ReuploadAliasSkins (mod);
-	}
-}
-
-/*
-=================
-Mod_LoadAliasModelNew
-reads extra field for num ST verts, and extra index list of them
-=================
-*/
-static void Mod_LoadAliasModelNew (qmodel_t *mod, void *buffer)
-{
-	int			i, j;
-	newmdl_t		*pinmodel;
-	stvert_t		*pinstverts;
-	dnewtriangle_t		*pintriangles;
-	int			version, numframes;
-	int			size;
-	daliasframetype_t	*pframetype;
-	daliasskintype_t	*pskintype;
-	int			start, end, total;
+	alias_reader_t reader = { .data = buffer, .left = filesize };
+	newmdl_t model;
+	alias_pose_t poses[MAXALIASFRAMES];
+	int i, j, start, end, total, size;
 
 	Mod_SetAliasModelExtraFlags (mod);
 
-	/* A reload after the cache evicted this model: its previous GPU mesh is
-	 * unreachable now, so give the slot back.  GitHub #387. */
+	/* On a reload after cache eviction the previous GPU mesh is unreachable. */
 	GL_ReleaseAliasGPUMesh (mod->gpu_mesh_slot, mod->gpu_mesh_slot_gen);
 	mod->gpu_mesh_slot_gen = 0;
 
 	start = Hunk_LowMark ();
-
-	pinmodel = (newmdl_t *)buffer;
-
-	version = LittleLong (pinmodel->version);
-	if (version != ALIAS_NEWVERSION)
-		Sys_Error ("%s has wrong version number (%i should be %i)",
-				 mod->name, version, ALIAS_NEWVERSION);
-
-//	Con_Printf("Loading NEW model %s\n",mod->name);
-//
-// allocate space for a working header, plus all the data except the frames,
-// skin and group info
-//
-	/* Validate before the count sizes the allocation: near 2^27 the
-	 * int size wrapped small and the frame loop then wrote far past
-	 * it.  MAXALIASFRAMES is not a new limit -- every frame carries
-	 * at least one pose and poses already cap there. */
-	numframes = LittleLong (pinmodel->numframes);
-	if (numframes < 1 || numframes > MAXALIASFRAMES)
-		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
-
-	size = 	sizeof (aliashdr_t)
-			+ (numframes - 1) * sizeof (pheader->frames[0]);
+	Mod_AliasCheck (mod, CL_AliasHeader (&reader, &model));
+	size = sizeof(*pheader) + (model.numframes - 1) * sizeof(pheader->frames[0]);
 	pheader = (aliashdr_t *) Hunk_AllocName (size, loadname);
-
-	mod->flags = LittleLong (pinmodel->flags);
-	Mod_FixupMissingModelFlags (mod);	/* Raven's missing EF_HOLEY */
-	Mod_SetExtraFlags (mod);	/* Ironwail r_nolerp_list */
-
-//
-// endian-adjust and copy the data, starting with the alias model header
-//
-	pheader->boundingradius = LittleFloat (pinmodel->boundingradius);
-	pheader->numskins = LittleLong (pinmodel->numskins);
-	pheader->skinwidth = LittleLong (pinmodel->skinwidth);
-	pheader->skinheight = LittleLong (pinmodel->skinheight);
-
-	if (pheader->skinheight > MAX_SKIN_HEIGHT)
-		Sys_Error ("model %s has a skin taller than %d", mod->name, MAX_SKIN_HEIGHT);
-
-	pheader->numverts = LittleLong (pinmodel->numverts);
-	pheader->version = LittleLong (pinmodel->num_st_verts);	//hide num_st in version
-
-	if (pheader->numverts <= 0)
-		Sys_Error ("model %s has no vertices", mod->name);
-
-	if (pheader->numverts > MAXALIASVERTS)
-		Sys_Error ("model %s has too many vertices", mod->name);
-
-	if (pheader->version <= 0)
-		Sys_Error ("model %s has no ST vertices", mod->name);
-
-	if (pheader->version > MAXALIASVERTS)
-		Sys_Error ("model %s has too many ST vertices", mod->name);
-
-	pheader->numtris = LittleLong (pinmodel->numtris);
-
-	if (pheader->numtris <= 0)
-		Sys_Error ("model %s has no triangles", mod->name);
-
-	if (pheader->numtris > MAXALIASTRIS)
-		Sys_Error ("model %s has too many triangles", mod->name);
-
-	pheader->numframes = LittleLong (pinmodel->numframes);
-	numframes = pheader->numframes;
-	if (numframes < 1)
-		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
-
-	pheader->size = LittleFloat (pinmodel->size) * ALIAS_BASE_SIZE_RATIO;
-	mod->synctype = (synctype_t) LittleLong (pinmodel->synctype);
-	mod->numframes = pheader->numframes;
-
-	for (i = 0; i < 3; i++)
-	{
-		pheader->scale[i] = LittleFloat (pinmodel->scale[i]);
-		pheader->scale_origin[i] = LittleFloat (pinmodel->scale_origin[i]);
-		pheader->eyeposition[i] = LittleFloat (pinmodel->eyeposition[i]);
-	}
-
-//
-// load the skins
-//
-	pskintype = (daliasskintype_t *)&pinmodel[1];
-	pskintype = Mod_PrepareAliasSkins (mod, pskintype);
-
-//
-// load base s and t vertices
-//
-	pinstverts = (stvert_t *)pskintype;
-
-	for (i = 0; i < pheader->version; i++)	//version holds num_st_verts
-	{
-		stverts[i].onseam = LittleLong (pinstverts[i].onseam);
-		stverts[i].s = LittleLong (pinstverts[i].s);
-		stverts[i].t = LittleLong (pinstverts[i].t);
-	}
-
-//
-// load triangle lists
-//
-	pintriangles = (dnewtriangle_t *)&pinstverts[pheader->version];
-
-	for (i = 0; i < pheader->numtris; i++)
-	{
-		triangles[i].facesfront = LittleLong (pintriangles[i].facesfront);
-
-		for (j = 0; j < 3; j++)
-		{
-			triangles[i].vertindex[j] = LittleShort (pintriangles[i].vertindex[j]);
-			triangles[i].stindex[j]	  = LittleShort (pintriangles[i].stindex[j]);
-			/* Counts are capped, indices were not: consumers
-			 * index poseverts/stverts with these unchecked. */
-			if (triangles[i].vertindex[j] >= pheader->numverts ||
-			    triangles[i].stindex[j] >= pheader->version)
-				Sys_Error ("model %s has a triangle index out of range", mod->name);
-		}
-	}
-
-//
-// load the frames
-//
-	posenum = 0;
-	pframetype = (daliasframetype_t *)&pintriangles[pheader->numtris];
-
-	aliasmins[0] = aliasmins[1] = aliasmins[2] = 32768;
-	aliasmaxs[0] = aliasmaxs[1] = aliasmaxs[2] = -32768;
-
-	for (i = 0; i < numframes; i++)
-	{
-		aliasframetype_t	frametype;
-
-		frametype = (aliasframetype_t) LittleLong (pframetype->type);
-
-		if (frametype == ALIAS_SINGLE)
-		{
-			pframetype = (daliasframetype_t *)
-					Mod_LoadAliasFrame (pframetype + 1, &pheader->frames[i]);
-		}
-		else
-		{
-			pframetype = (daliasframetype_t *)
-					Mod_LoadAliasGroup (pframetype + 1, &pheader->frames[i]);
-		}
-	}
-
-	//Con_Printf("Model is %s\n",mod->name);
-	//Con_Printf("   Mins is %5.2f, %5.2f, %5.2f\n",aliasmins[0],aliasmins[1],aliasmins[2]);
-	//Con_Printf("   Maxs is %5.2f, %5.2f, %5.2f\n",aliasmaxs[0],aliasmaxs[1],aliasmaxs[2]);
-
-	pheader->numposes = posenum;
-
-	mod->type = mod_alias;
-
-// FIXME: do this right
-//	mod->mins[0] = mod->mins[1] = mod->mins[2] = -16;
-//	mod->maxs[0] = mod->maxs[1] = mod->maxs[2] = 16;
-	mod->mins[0] = aliasmins[0] - 10;
-	mod->mins[1] = aliasmins[1] - 10;
-	mod->mins[2] = aliasmins[2] - 10;
-	mod->maxs[0] = aliasmaxs[0] + 10;
-	mod->maxs[1] = aliasmaxs[1] + 10;
-	mod->maxs[2] = aliasmaxs[2] + 10;
-
-//
-// build the draw lists
-//
-	GL_MakeAliasModelDisplayLists (mod, pheader);
-	mod->gpu_mesh_slot = pheader->gpu_mesh;
-	mod->gpu_mesh_slot_gen = pheader->gpu_mesh_gen;
-
-//
-// move the complete, relocatable alias model to the cache
-//
-	end = Hunk_LowMark ();
-	total = end - start;
-
-	if (!mod->cache.data)
-		Cache_Alloc (&mod->cache, total, loadname);
-	if (!mod->cache.data)
-		return;
-	memcpy (mod->cache.data, pheader, total);
-
-	/* uhexen2-f807: flipbook heuristic — compute BEFORE the hunk free
-	 * (poseverts[] points into the working buffer) and re-apply the
-	 * MOD_NOLERP bit now that mod->flipbook_max_ratio is known. */
-	Mod_ComputeFlipbookRatio (mod, pheader);
-	Mod_ComputeAliasTriSize (mod, pheader);
+	mod->flags = model.flags;
+	Mod_FixupMissingModelFlags (mod);
 	Mod_SetExtraFlags (mod);
+	mod->synctype = model.synctype;
+	mod->numframes = model.numframes;
 
-	Hunk_FreeToLowMark (start);
+	pheader->boundingradius = model.boundingradius;
+	pheader->numskins = model.numskins;
+	pheader->skinwidth = model.skinwidth;
+	pheader->skinheight = model.skinheight;
+	pheader->numverts = model.numverts;
+	pheader->version = model.num_st_verts;	/* GL stores the ST count here */
+	pheader->numtris = model.numtris;
+	pheader->numframes = model.numframes;
+	pheader->size = model.size;
+	VectorCopy (model.scale, pheader->scale);
+	VectorCopy (model.scale_origin, pheader->scale_origin);
+	VectorCopy (model.eyeposition, pheader->eyeposition);
 
-	/* Snapshot defaults for PimpModel restore-on-map-change. uhexen2-oq0a. */
-	Mod_SaveAliasModelDefaults (mod);
-}
-
-/*
-=================
-Mod_LoadAliasModel
-=================
-*/
-static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)
-{
-	int			i, j;
-	mdl_t			*pinmodel;
-	stvert_t		*pinstverts;
-	dtriangle_t		*pintriangles;
-	int			version, numframes;
-	int			size;
-	daliasframetype_t	*pframetype;
-	daliasskintype_t	*pskintype;
-	int			start, end, total;
-
-	Mod_SetAliasModelExtraFlags (mod);
-
-	/* A reload after the cache evicted this model: its previous GPU mesh is
-	 * unreachable now, so give the slot back.  GitHub #387. */
-	GL_ReleaseAliasGPUMesh (mod->gpu_mesh_slot, mod->gpu_mesh_slot_gen);
-	mod->gpu_mesh_slot_gen = 0;
-
-	start = Hunk_LowMark ();
-
-	pinmodel = (mdl_t *)buffer;
-
-	version = LittleLong (pinmodel->version);
-	if (version != ALIAS_VERSION_H2 && version != 6)
-		Sys_Error ("%s has wrong version number (%i, expected %i or 6)",
-				 mod->name, version, ALIAS_VERSION_H2);
-
-//
-// allocate space for a working header, plus all the data except the frames,
-// skin and group info
-//
-	/* Validate before the count sizes the allocation: near 2^27 the
-	 * int size wrapped small and the frame loop then wrote far past
-	 * it.  MAXALIASFRAMES is not a new limit -- every frame carries
-	 * at least one pose and poses already cap there. */
-	numframes = LittleLong (pinmodel->numframes);
-	if (numframes < 1 || numframes > MAXALIASFRAMES)
-		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
-
-	size = 	sizeof (aliashdr_t)
-			+ (numframes - 1) * sizeof (pheader->frames[0]);
-	pheader = (aliashdr_t *) Hunk_AllocName (size, loadname);
-
-	mod->flags = LittleLong (pinmodel->flags);
-	Mod_FixupMissingModelFlags (mod);	/* Raven's missing EF_HOLEY */
-	Mod_SetExtraFlags (mod);	/* Ironwail r_nolerp_list */
-
-//
-// endian-adjust and copy the data, starting with the alias model header
-//
-	pheader->boundingradius = LittleFloat (pinmodel->boundingradius);
-	pheader->numskins = LittleLong (pinmodel->numskins);
-	pheader->skinwidth = LittleLong (pinmodel->skinwidth);
-	pheader->skinheight = LittleLong (pinmodel->skinheight);
-
-	if (pheader->skinheight > MAX_SKIN_HEIGHT)
-		Sys_Error ("model %s has a skin taller than %d", mod->name, MAX_SKIN_HEIGHT);
-
-	pheader->numverts = LittleLong (pinmodel->numverts);
-	pheader->version = pheader->numverts;	//hide num_st in version
-
-	if (pheader->numverts <= 0)
-		Sys_Error ("model %s has no vertices", mod->name);
-
-	if (pheader->numverts > MAXALIASVERTS)
-		Sys_Error ("model %s has too many vertices", mod->name);
-
-	pheader->numtris = LittleLong (pinmodel->numtris);
-
-	if (pheader->numtris <= 0)
-		Sys_Error ("model %s has no triangles", mod->name);
-
-	if (pheader->numtris > MAXALIASTRIS)
-		Sys_Error ("model %s has too many triangles", mod->name);
-
-	pheader->numframes = LittleLong (pinmodel->numframes);
-	numframes = pheader->numframes;
-	if (numframes < 1)
-		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
-
-	pheader->size = LittleFloat (pinmodel->size) * ALIAS_BASE_SIZE_RATIO;
-	mod->synctype = (synctype_t) LittleLong (pinmodel->synctype);
-	mod->numframes = pheader->numframes;
-
-	for (i = 0; i < 3; i++)
+	Mod_LoadAllSkins (mod, pheader, &reader, mod->pending_skins || Mod_StreamAliasSkins ());
+	Mod_AliasCheck (mod, CL_AliasMesh (&reader, &model, stverts, triangles));
+	for (i = 0; i < model.numframes; ++i)
 	{
-		pheader->scale[i] = LittleFloat (pinmodel->scale[i]);
-		pheader->scale_origin[i] = LittleFloat (pinmodel->scale_origin[i]);
-		pheader->eyeposition[i] = LittleFloat (pinmodel->eyeposition[i]);
+		alias_frame_t frame;
+		maliasframedesc_t *dst = &pheader->frames[i];
+		Mod_AliasCheck (mod, CL_AliasFrame (&reader, &model, &frame, poses));
+		dst->firstpose = frame.firstpose;
+		dst->numposes = frame.count;
+		dst->interval = frame.interval;
+		dst->bboxmin = frame.bboxmin;
+		dst->bboxmax = frame.bboxmax;
+		memcpy (dst->name, frame.name, sizeof(dst->name));
+		for (j = 0; j < frame.count; ++j)
+			poseverts[frame.firstpose + j] = poses[j].verts;
 	}
-
-//
-// load the skins
-//
-	pskintype = (daliasskintype_t *)&pinmodel[1];
-	pskintype = Mod_PrepareAliasSkins (mod, pskintype);
-
-//
-// load base s and t vertices
-//
-	pinstverts = (stvert_t *)pskintype;
-
-	for (i = 0; i < pheader->version; i++)	//version holds num_st_verts
-	{
-		stverts[i].onseam = LittleLong (pinstverts[i].onseam);
-		stverts[i].s = LittleLong (pinstverts[i].s);
-		stverts[i].t = LittleLong (pinstverts[i].t);
-	}
-
-//
-// load triangle lists
-//
-	pintriangles = (dtriangle_t *)&pinstverts[pheader->numverts];
-
-	for (i = 0; i < pheader->numtris; i++)
-	{
-		triangles[i].facesfront = LittleLong (pintriangles[i].facesfront);
-
-		for (j = 0; j < 3; j++)
-		{
-			int	index = LittleLong (pintriangles[i].vertindex[j]);
-
-			/* Range-check the file's int before the cast
-			 * truncates it into a plausible-looking index. */
-			if (index < 0 || index >= pheader->numverts)
-				Sys_Error ("model %s has a triangle index out of range", mod->name);
-			triangles[i].vertindex[j] = (unsigned short)index;
-			triangles[i].stindex[j]	  = triangles[i].vertindex[j];
-		}
-	}
-
-//
-// load the frames
-//
-	posenum = 0;
-	pframetype = (daliasframetype_t *)&pintriangles[pheader->numtris];
-
-	aliasmins[0] = aliasmins[1] = aliasmins[2] = 32768;
-	aliasmaxs[0] = aliasmaxs[1] = aliasmaxs[2] = -32768;
-
-	for (i = 0; i < numframes; i++)
-	{
-		aliasframetype_t	frametype;
-
-		frametype = (aliasframetype_t) LittleLong (pframetype->type);
-
-		if (frametype == ALIAS_SINGLE)
-		{
-			pframetype = (daliasframetype_t *)
-					Mod_LoadAliasFrame (pframetype + 1, &pheader->frames[i]);
-		}
-		else
-		{
-			pframetype = (daliasframetype_t *)
-					Mod_LoadAliasGroup (pframetype + 1, &pheader->frames[i]);
-		}
-	}
-
-	//Con_Printf("Model is %s\n",mod->name);
-	//Con_Printf("   Mins is %5.2f, %5.2f, %5.2f\n",aliasmins[0],aliasmins[1],aliasmins[2]);
-	//Con_Printf("   Maxs is %5.2f, %5.2f, %5.2f\n",aliasmaxs[0],aliasmaxs[1],aliasmaxs[2]);
-
-	pheader->numposes = posenum;
-
+	pheader->numposes = reader.poses;
 	mod->type = mod_alias;
-
-// FIXME: do this right
-//	mod->mins[0] = mod->mins[1] = mod->mins[2] = -16;
-//	mod->maxs[0] = mod->maxs[1] = mod->maxs[2] = 16;
-
-	mod->mins[0] = aliasmins[0] - 10;
-	mod->mins[1] = aliasmins[1] - 10;
-	mod->mins[2] = aliasmins[2] - 10;
-	mod->maxs[0] = aliasmaxs[0] + 10;
-	mod->maxs[1] = aliasmaxs[1] + 10;
-	mod->maxs[2] = aliasmaxs[2] + 10;
+	for (i = 0; i < 3; ++i)
+	{
+		mod->mins[i] = reader.mins[i] - 10;
+		mod->maxs[i] = reader.maxs[i] + 10;
+	}
 
 //
 // build the draw lists
@@ -5430,7 +2130,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer)
 		return;
 	memcpy (mod->cache.data, pheader, total);
 
-	/* uhexen2-f807: see matching note in Mod_LoadAliasModelNew. */
+	/* Measure while the working header and borrowed pose data are live. */
 	Mod_ComputeFlipbookRatio (mod, pheader);
 	Mod_ComputeAliasTriSize (mod, pheader);
 	Mod_SetExtraFlags (mod);
@@ -5462,219 +2162,7 @@ void Mod_EnsureSpriteFrame (const char *modelname, mspriteframe_t *frame)
 	IMG_FreeReplacement (&rep);
 }
 
-/*
-=================
-Mod_LoadSpriteFrame
-=================
-*/
-static void *Mod_LoadSpriteFrame (void *pin, mspriteframe_t **ppframe, int framenum)
-{
-	dspriteframe_t		*pinframe;
-	mspriteframe_t		*pspriteframe;
-	int			width, height, size, origin[2];
-	char			name[MAX_QPATH];
-
-	pinframe = (dspriteframe_t *)pin;
-
-	width = LittleLong (pinframe->width);
-	height = LittleLong (pinframe->height);
-	size = width * height;
-
-	if (spr_reload_only && (*ppframe))
-	{
-		pspriteframe = *ppframe;
-	}
-	else
-	{
-		pspriteframe = (mspriteframe_t *) Hunk_AllocName(sizeof(mspriteframe_t), loadname);
-		*ppframe = pspriteframe;
-	}
-
-	pspriteframe->width = width;
-	pspriteframe->height = height;
-	origin[0] = LittleLong (pinframe->origin[0]);
-	origin[1] = LittleLong (pinframe->origin[1]);
-
-	pspriteframe->up = origin[1];
-	pspriteframe->down = origin[1] - height;
-	pspriteframe->left = origin[0];
-	pspriteframe->right = width + origin[0];
-
-	pspriteframe->indexed = true;
-	pspriteframe->pending_frame = framenum;
-	if (!r_texture_streaming.integer || !r_external_textures.integer)
-		Mod_EnsureSpriteFrame (loadmodel->name, pspriteframe);
-	if (pspriteframe->indexed)
-	{
-		q_snprintf (name, sizeof(name), "%s_%i", loadmodel->name, framenum);
-		pspriteframe->gl_texturenum = GL_LoadTexture (name, (byte *)(pinframe + 1),
-						width, height, TEX_MIPMAP | TEX_ALPHA |
-						(Mod_UsesQuakePalette (loadmodel) ? TEX_QUAKE_PALETTE : TEX_HOLEY));
-	}
-
-	return (void *)((byte *)pinframe + sizeof (dspriteframe_t) + size);
-}
-
-
-/*
-=================
-Mod_LoadSpriteGroup
-=================
-*/
-static void *Mod_LoadSpriteGroup (void *pin, mspriteframe_t **ppframe, int framenum)
-{
-	dspritegroup_t		*pingroup;
-	mspritegroup_t		*pspritegroup;
-	int			i, numframes;
-	dspriteinterval_t	*pin_intervals;
-	float			*poutintervals;
-	void			*ptemp;
-
-	pingroup = (dspritegroup_t *)pin;
-
-	numframes = LittleLong (pingroup->numframes);
-
-	/* mspritegroup_t.numframes is a short; past that the count the
-	 * allocation is sized from and the count stored disagree, and
-	 * near 2^28 the int size wrapped outright. */
-	if (numframes < 1 || numframes > 32767)
-		Sys_Error ("%s: Invalid # of group frames: %d", __thisfunc__, numframes);
-
-	if (spr_reload_only && (*ppframe))
-	{
-		pspritegroup = (mspritegroup_t *)(*ppframe);
-	}
-	else
-	{
-		pspritegroup = (mspritegroup_t *) Hunk_AllocName(sizeof(mspritegroup_t) + (numframes - 1) * sizeof(pspritegroup->frames[0]), loadname);
-		*ppframe = (mspriteframe_t *)pspritegroup;
-	}
-
-	pspritegroup->numframes = numframes;
-
-	pin_intervals = (dspriteinterval_t *)(pingroup + 1);
-
-	if (spr_reload_only && pspritegroup->intervals)
-	{
-		poutintervals = pspritegroup->intervals;
-	}
-	else
-	{
-		poutintervals = (float *) Hunk_AllocName (numframes * sizeof (float), loadname);
-		pspritegroup->intervals = poutintervals;
-	}
-
-	for (i = 0; i < numframes; i++)
-	{
-		*poutintervals = LittleFloat (pin_intervals->interval);
-		if (*poutintervals <= 0.0)
-			Sys_Error ("%s: interval <= 0", __thisfunc__);
-
-		poutintervals++;
-		pin_intervals++;
-	}
-
-	ptemp = (void *)pin_intervals;
-
-	for (i = 0; i < numframes; i++)
-	{
-		ptemp = Mod_LoadSpriteFrame (ptemp, &pspritegroup->frames[i], framenum * 100 + i);
-	}
-
-	return ptemp;
-}
-
-
-/*
-=================
-Mod_LoadSpriteModel
-=================
-*/
-static void Mod_LoadSpriteModel (qmodel_t *mod, void *buffer)
-{
-	int			i;
-	int			version;
-	dsprite_t		*pin;
-	msprite_t		*psprite;
-	int			numframes;
-	int			size;
-	dspriteframetype_t	*pframetype;
-
-	pin = (dsprite_t *)buffer;
-
-	version = LittleLong (pin->version);
-	if (version != SPRITE_VERSION)
-		Sys_Error ("%s has wrong version number "
-				 "(%i should be %i)", mod->name, version, SPRITE_VERSION);
-
-	numframes = LittleLong (pin->numframes);
-
-	/* Before the count sizes the allocation, for the reason on
-	 * Mod_LoadSpriteGroup: msprite_t.numframes is a short. */
-	if (numframes < 1 || numframes > 32767)
-		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
-
-	size = sizeof (msprite_t) + (numframes - 1) * sizeof (psprite->frames);
-
-	// Pa3PyX: if the pointer is set and needload == NL_NEEDS_LOADED,
-	// we are just reloading textures, and are already allocated
-	if (spr_reload_only && mod->cache.data)
-	{
-		psprite = (msprite_t *) mod->cache.data;
-	}
-	else
-	{
-		psprite = (msprite_t *) Hunk_AllocName (size, loadname);
-		mod->cache.data = psprite;
-		/* Every reader asks cache_is_hunk, not the type, whether cache.data
-		 * may go to Cache_Check; a hunk address there dies in
-		 * Cache_UnlinkLRU.  GH #128. */
-		mod->cache_is_hunk = true;
-	}
-
-	psprite->type = LittleLong (pin->type);
-	psprite->maxwidth = LittleLong (pin->width);
-	psprite->maxheight = LittleLong (pin->height);
-	psprite->beamlength = LittleFloat (pin->beamlength);
-	mod->synctype = (synctype_t) LittleLong (pin->synctype);
-	psprite->numframes = numframes;
-
-	mod->mins[0] = mod->mins[1] = -psprite->maxwidth/2;
-	mod->maxs[0] = mod->maxs[1] = psprite->maxwidth/2;
-	mod->mins[2] = -psprite->maxheight/2;
-	mod->maxs[2] = psprite->maxheight/2;
-
-//
-// load the frames
-//
-	if (numframes < 1)
-		Sys_Error ("%s: Invalid # of frames: %d", __thisfunc__, numframes);
-
-	mod->numframes = numframes;
-
-	pframetype = (dspriteframetype_t *)(pin + 1);
-
-	for (i = 0; i < numframes; i++)
-	{
-		spriteframetype_t	frametype;
-
-		frametype = (spriteframetype_t) LittleLong (pframetype->type);
-		psprite->frames[i].type = frametype;
-
-		if (frametype == SPR_SINGLE)
-		{
-			pframetype = (dspriteframetype_t *)
-					Mod_LoadSpriteFrame (pframetype + 1, &psprite->frames[i].frameptr, i);
-		}
-		else
-		{
-			pframetype = (dspriteframetype_t *)
-					Mod_LoadSpriteGroup (pframetype + 1, &psprite->frames[i].frameptr, i);
-		}
-	}
-
-	mod->type = mod_sprite;
-}
+#include "cl_sprite.h"
 
 //=============================================================================
 

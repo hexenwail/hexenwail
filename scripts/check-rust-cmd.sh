@@ -83,7 +83,7 @@ echo "== 1. build the crate with cmd, sizebuf and zone, for the harness =="
 # resolve to the same Rust implementations, so the comparison isolates cmd.c.
 cargo build --release --offline \
 	--manifest-path "$crate/Cargo.toml" \
-	--features cmd,sizebuf,zone,msg_io,vm_callbacks
+	--features cmd,sizebuf,zone,msg_io,vm_callbacks,host_save
 
 echo
 echo "== 2. differential harness: four arms, the C original and Rust =="

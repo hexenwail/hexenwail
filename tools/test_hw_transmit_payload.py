@@ -31,7 +31,7 @@ other and against the expected ones).
 
 Every run also applies a list of mutations to the sources in memory and
 requires each to be caught (the first is the pre-fix HWCL_SendCmd), so a
-check that has gone blind fails here.  Stock python3 and a C compiler;
+check that has gone blind fails here. Needs python3, rustc and a C compiler;
 compatibility.yml.
 
   python3 tools/test_hw_transmit_payload.py
@@ -43,6 +43,8 @@ import subprocess
 import argparse
 import sys
 import tempfile
+
+from hw_prediction_fixture import prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = "engine/hexen2/cl_hw.c"
@@ -81,7 +83,6 @@ enum { hwcl_disconnected, hwcl_connecting, hwcl_connected };
 static int hwcl_state = hwcl_connected, hwcl_protocol = 26;
 static struct { vec3_t viewangles; } cl;
 static double host_frametime = 1.0 / 72;
-static int HWCL_FrameMsec (double s) { return (int)(s * 1000 + 0.5); }
 static qboolean hwcl_have_cmd_history;
 static hwcl_usercmd_t hwcl_cmd_history[3];
 static hwcl_predict_t hwcl_pred;
@@ -129,7 +130,7 @@ int main (void)
 	CHECK (choked_after_x == 2, "the crowded-out and the choked ticks should both mark the ring choked (%d)", choked_after_x);
 	for (i = 0; i < hwcl_pred.count; i++)
 	{
-		hwcl_pred_cmd_t *c = HWCL_PredAt (&hwcl_pred, hwcl_pred.count - 1 - i);
+		hwcl_pred_cmd_t *c = &hwcl_pred.ring[i];
 		int on_wire = moves_on_wire[c->sequence & 63];
 
 		ring_moves++;
@@ -140,9 +141,13 @@ int main (void)
 	CHECK (ring_moves == 6, "6 moves left; the ring holds %d", ring_moves);
 	/* sequences 10 11 12(crowded) 13 14 (choke sends none) 15 16 */
 	{
-		hwcl_pred_cmd_t *a = HWCL_PredLastAcked (&hwcl_pred, 12);
-		CHECK (a && a->sequence == 11, "an ack of the crowded packet names the move before it (seq %d)",
-			a ? a->sequence : -1);
+		hwcl_pred_replay_t replay;
+		hwcl_pred_flags_t flags = {0};
+		vec3_t zero = {0};
+		HWCL_PredAck (&hwcl_pred, 12, zero, zero, &flags, 0, 0, 64);
+		CHECK (HWCL_PredBegin (&hwcl_pred, &replay) == 4 &&
+				HWCL_PredResume (&hwcl_pred, &replay) && replay.cmd.forwardmove == 16,
+			"acking crowded packet 12 must settle 11 and replay 13 first");
 	}
 	if (failures)
 		return 1;
@@ -223,7 +228,7 @@ def build_and_run(cc, src, td):
     exe = Path(td) / "t"
     c.write_text(prog)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-o", str(exe), str(c), "-lm"], capture_output=True, text=True)
+                        "-o", str(exe), str(c), *prediction_lib(td), "-lm"], capture_output=True, text=True)
     if r.returncode:
         return ["does not build:\n" + r.stderr[-3000:]], ""
     r = subprocess.run([str(exe)], capture_output=True, text=True)

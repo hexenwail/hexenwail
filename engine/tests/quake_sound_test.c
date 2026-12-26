@@ -221,7 +221,6 @@ static void TestServer (const char *dir)
 static void TestClient (const char *dir)
 {
 	char	*mem = ReadSource (dir, "h2shared/snd_mem.c");
-	char	*parse = ReadSource (dir, "hexen2/cl_parse.c");
 	char	*view = ReadSource (dir, "hexen2/view.c");
 	char	*f;
 
@@ -234,12 +233,6 @@ static void TestClient (const char *dir)
 	CHECK (Has (f, "FS_OpenPakFileFromPathID (path, &f, 0)"), "Quake's PAKs are path_id 0");
 	free (f);
 
-	f = Function (parse, "static void CL_QuakeCenterPrint (const char *str)");
-	CHECK (Has (f, "if (*p == '\\n')\n\t\t\t*p = '@';"), "Quake's centerprint newlines become line breaks");
-	free (f);
-	CHECK (Has (parse, "if (cl.stats[STAT_QUAKEHUD])\n\t\t\t\tCL_QuakeCenterPrint (str);"),
-	       "only for Quake's player code");
-
 	f = Function (view, "static void V_CalcQuakePowerupCshift (void)");
 	CHECK (Has (f, "if (cl.items & IT_QUAD)") && Has (f, "cs->percent = 30;") &&
 	       Has (f, "else if (cl.items & IT_SUIT)") && Has (f, "cs->percent = 20;") &&
@@ -251,7 +244,6 @@ static void TestClient (const char *dir)
 	       "the Quake tints are used only for Quake's player code");
 
 	free (mem);
-	free (parse);
 	free (view);
 }
 

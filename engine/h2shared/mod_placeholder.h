@@ -22,6 +22,8 @@
 #ifndef H2_MOD_PLACEHOLDER_H
 #define H2_MOD_PLACEHOLDER_H
 
+#include <stddef.h>
+
 /* Returns a complete little-endian IDPO (alias v6) model image: a 32-unit
  * cube skinned with the black/pink notexture checker.  The buffer is static
  * and is built on first call, so it stays valid for the process lifetime and
@@ -30,6 +32,6 @@
  * Lives apart from the model loaders because both of them need it and they
  * are never linked together: gl_model.c serves the GL client, model.c the
  * 8bpp software client. */
-void *Mod_SynthPlaceholderMDL (void);
+void *Mod_SynthPlaceholderMDL (size_t *size);
 
 #endif	/* H2_MOD_PLACEHOLDER_H */

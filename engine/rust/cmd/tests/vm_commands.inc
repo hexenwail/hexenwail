@@ -111,6 +111,7 @@ int SaveGamestate(qboolean clients_only)
 	return 0;
 }
 #ifdef SERVERONLY
+static ex_inventory_page_t pages[2];
 static void Host_RestoreInventoryPage(client_t *client, int n) { event('I'); }
 #else
 ex_inventory_page_t *SV_ClientInventoryPage(int n) { event('I'); return NULL; }
@@ -157,6 +158,9 @@ static void vm_setup(void)
 	svs.clients = peers;
 	svs.maxclients = 1;
 	sv.active = true;
+#ifdef SERVERONLY
+	sv.ex_inventory_pages = pages;
+#endif
 	sv.edicts = entities;
 	sv.time = 10;
 	program.entityfields = sizeof(entvars_t) / 4;

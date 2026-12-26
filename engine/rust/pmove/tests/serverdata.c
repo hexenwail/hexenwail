@@ -50,41 +50,105 @@ static void original (int hwcl_protocol)
 	}
 }
 
+/* Stop exactly where the original would disconnect, fail the mount, or
+ * clear the map. Compare both cursor positions, not just the final one. */
+static int check (sizebuf_t *buf)
+{
+	int protocol, count = -99, slot = -1, result = 0, ready = 0;
+	char gamedir[MAX_QPATH] = "", level[1024] = "";
+	int header_bytes = 0;
+	memset (&movevars, 0xa5, sizeof(movevars));
+	hwcl_server_state.maxspeed = hwcl_server_state.entgravity = 0;
+	MSG_BeginReadingFrom (buf);
+	protocol = MSG_ReadLong ();
+	if (protocol == 24 || protocol == 25 || protocol == 26 || protocol == 100) {
+		count = MSG_ReadLong ();
+		const char *dir = MSG_ReadString ();
+		result = -1;
+		if (!msg_badread && strlen (dir) < sizeof(gamedir)) {
+			result = 1;
+			q_strlcpy (gamedir, dir, sizeof(gamedir));
+			header_bytes = msg_readcount;
+			slot = MSG_ReadByte ();
+			q_strlcpy (level, MSG_ReadString (), sizeof(level));
+			original (protocol);
+			ready = !msg_badread;
+		}
+	}
+	movevars_t expected = movevars;
+	int cursor = msg_readcount;
+	qboolean bad = msg_badread;
+
+	MSG_BeginReadingFrom (buf);
+	memset (&movevars, 0xa5, sizeof(movevars));
+	hwcl_serverdata_t data;
+	int version, serial = -99;
+	float speed = 0, gravity = 0;
+	if (HWCL_ReadServerHeader (&data, &version, &serial) != result ||
+	    version != protocol || serial != count)
+		return 1;
+	if (result == 1) {
+		if (msg_readcount != header_bytes || msg_badread)
+			return 2;
+		if (HWCL_ReadServerPlayer (&data, version, &speed, &gravity) != ready ||
+		    strcmp (data.gamedir, gamedir) || strcmp (data.levelname, level))
+			return 3;
+		if (ready && (data.player != (slot & 127) || data.spectator != (slot >> 7)))
+			return 4;
+	}
+	return (memcmp (&movevars, &expected, sizeof(expected)) ||
+		cursor != msg_readcount || bad != msg_badread ||
+		speed != hwcl_server_state.maxspeed || gravity != hwcl_server_state.entgravity) ? 5 : 0;
+}
+
 int main (void)
 {
-	/* Start after an unaligned level name. Distinct little-endian words
-	 * expose swaps, canonicalization of NaNs or loss of signed zero. */
-	byte payload[] = { 0,
+	/* C-only 0.8.0-beta.r30, demo1 UDP svc_serverdata (protocol 25).
+	 * Exclude the opcode and replace the map title with ten neutral bytes. */
+	byte captured[] = {
+		25,0,0,0, 1,0,0,0, 'h','w',0, 0,
+		'L','e','v','e','l',' ','n','a','m','e',0,
+		0,0,0x48,0x44, 0,0,0xc8,0x42, 0,0,0xb4,0x43, 0,0,0xfa,0x43,
+		0,0,0x20,0x41, 0x33,0x33,0x33,0x3f, 0,0,0x20,0x41,
+		0,0,0x80,0x40, 0,0,0x80,0x3f, 0,0,0x80,0x3f
+	};
+	sizebuf_t packet = { .data = captured, .maxsize = sizeof(captured), .cursize = sizeof(captured) };
+	if (check (&packet) || msg_badread || msg_readcount != sizeof(captured) ||
+	    movevars.gravity != 800 || movevars.maxspeed != 360 || movevars.airaccelerate != 0.7f) {
+		fprintf (stderr, "HW 25 captured signon mismatch\n");
+		return 1;
+	}
+
+	/* Distinct little-endian words include a NaN and signed zero. */
+	const byte movement[] = {
 		0,0,0x48,0x44, 0,0,0xc8,0x42, 0,0,0xa0,0x43, 0,0,0xfa,0x43,
 		0,0,0x20,0x41, 0x33,0x33,0x33,0x3f, 0,0,0,0x80, 0,0,0x80,0x40,
 		0x12,0x34,0xc0,0x7f, 0,0,0,0x3f, 0xff };
-	int protocols[] = { 100, 24, 25, 26 };
+	const int protocols[] = { 100, 24, 25, 26, 23, 27, 99, 101 };
+	const int cases[][3] = { {2,5,0}, {0,0,255}, {63,1023,31}, {64,1,32}, {2,1024,128}, {3,2047,132} };
+	byte payload[2200] = { 0,0,0,0, 255,127,1,128 };
 	sizebuf_t buf = { .data = payload, .maxsize = sizeof(payload) };
 	for (size_t i = 0; i < sizeof(protocols)/sizeof(*protocols); ++i) {
-		int protocol = protocols[i];
-		for (int n = 0; n <= (int)sizeof(payload); ++n) {
-			buf.cursize = n;
-			MSG_BeginReadingFrom (&buf);
-			MSG_ReadByte ();
-			hwcl_server_state.maxspeed = hwcl_server_state.entgravity = 0;
-			original (protocol);
-			movevars_t expected = movevars;
-			int count = msg_readcount;
-			qboolean bad = msg_badread;
-
-			MSG_BeginReadingFrom (&buf);
-			MSG_ReadByte ();
-			memset (&movevars, 0xa5, sizeof(movevars));
-			float speed = 0, gravity = 0;
-			HWCL_ReadMoveVars (protocol >= HW_PROTOCOL_VERSION, &speed, &gravity);
-			if (memcmp (&movevars, &expected, sizeof(expected)) ||
-			    count != msg_readcount || bad != msg_badread ||
-			    speed != hwcl_server_state.maxspeed || gravity != hwcl_server_state.entgravity) {
-				fprintf (stderr, "HW %d: serverdata mismatch at byte %d\n", protocol, n);
-				return 1;
+		payload[0] = protocols[i];
+		for (size_t j = 0; j < sizeof(cases)/sizeof(*cases); ++j) {
+			int dir = cases[j][0], level = cases[j][1];
+			byte *p = payload + 8;
+			memset (p, 'a', dir); p += dir;
+			*p++ = 0;
+			*p++ = cases[j][2];
+			memset (p, 'b', level); p += level;
+			*p++ = 0;
+			memcpy (p, movement, sizeof(movement));
+			for (int n = 0; n <= (int)(p - payload + sizeof(movement)); ++n) {
+				buf.cursize = n;
+				int mismatch = check (&buf);
+				if (mismatch) {
+					fprintf (stderr, "HW %d case %zu byte %d mismatch %d\n", protocols[i], j, n, mismatch);
+					return 1;
+				}
 			}
 		}
 	}
-	puts ("HW 24/25/26/100: client state, cursor and badread matched C at every prefix");
+	puts ("HW serverdata: 24/25/26/100 and unsupported protocols matched C at every prefix");
 	return 0;
 }

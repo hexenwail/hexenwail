@@ -800,7 +800,7 @@ set(SOFT_RENDERER_SOURCES
 
 # Client sources from hexen2
 set(CLIENT_SOURCES
-    ${ENGINE_TOP}/hexen2/cl_demo.c
+    ${ENGINE_TOP}/rust/cl_demo_target.c
     ${ENGINE_TOP}/hexen2/cl_effect.c
     ${ENGINE_TOP}/hexen2/cl_inlude.c
     ${ENGINE_TOP}/hexen2/cl_input.c
@@ -1106,11 +1106,12 @@ set(RUST_ENGINE_COMMON_FEATURES
 # Only the listen host can recover with longjmp. Both standalone servers
 # terminate on VM failure; neither needs the client's return bridge.
 set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2)
+list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content)
 if(EMSCRIPTEN OR UNIX)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES net_bsd_h2 net_udp_h2)
 endif()
 if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES huffman net_udp_hw net_chan cl_hw_movevars)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES huffman net_udp_hw net_chan cl_hw_serverdata cl_entities_hw cl_predict_hw)
 endif()
 set(RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_COMMON_FEATURES})
 if(UNIX)
@@ -1139,7 +1140,7 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_lifecycle_h2 sv_user_h2 sv_input_
 # (#1152): SV_ParseEffect, SV_UpdateEffects, SV_SaveEffects,
 # SV_LoadLightstyles and SV_LoadEffects.  engine/rust/sv_effect_h2_target.c
 # carries its facts.  hwsv's effects are sv_effect_hw's (#1153).
-list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_effect_h2)
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_effect_h2 host_save)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # world_trace_hw: hexenworld/server/world.c's hull traces report a bad node
@@ -1189,7 +1190,7 @@ list(APPEND RUST_ENGINE_HWSV_FEATURES sv_effect_hw)
 list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ucmd_hw)
 # HexenWorld's operator console commands, sv_ccmds.c (#1171).  hwsv only;
 # engine/rust/sv_ccmds_hw_target.c carries its facts.
-list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ccmds_hw)
+list(APPEND RUST_ENGINE_HWSV_FEATURES sv_ccmds_hw sv_redirect_hw)
 
 # Each port used to have a switch that put its C original back.  A cache or a
 # packaging recipe that still says OFF is asking for that C code, and linking

@@ -102,7 +102,6 @@ HOST = "engine/hexen2/host.c"
 FRAME = "engine/hexen2/host_serverframe.h"
 SPAWN = "engine/h2shared/quakemap_spawn.h"
 BOSSES = "engine/h2shared/quake_bosses.h"
-CLPARSE = "engine/hexen2/cl_parse.c"
 GAMECODE = ("gamecode/hc/h2", "gamecode/hc/portals")
 
 
@@ -414,7 +413,7 @@ def lightning_checks(src, check):
 
 def boss_checks(src, check):
     """Quake's own Chthon and Shub-Niggurath in the Quake maps mode (#1275)."""
-    ed, ex, spawn, cl, host = src[EDICT], src[EXEC], src[SPAWN], src[CLPARSE], src[HOST]
+    ed, ex, spawn, host = src[EDICT], src[EXEC], src[SPAWN], src[HOST]
     check('"monster_boss"' not in spawn.split("qm_monsters[]")[-1] and
           '"monster_oldone"' not in spawn.split("qm_monsters[]")[-1],
           "a boss still has a Hexen II stand-in row")
@@ -548,10 +547,8 @@ def boss_checks(src, check):
           "MSG_WriteString (&sv.reliable_datagram, QB_FINALE_TEXT);" in f4 and
           "MSG_WriteByte (&sv.reliable_datagram, 3);\n\tMSG_WriteByte (&sv.reliable_datagram, 3);" in f4,
           "finale_4 is not Quake's: gibs, the end text and track 3")
-    fin = cl.split("case svc_finale:")[1].split("break;")[0] if "case svc_finale:" in cl else ""
-    check("if (FS_QuakeMode () != FS_QUAKE_MAPS)\n\t\t\t\t\tHost_Error" in fin and
-          "SbarQ_FinaleQuakeMaps (MSG_ReadString ());" in fin,
-          "the Quake maps mode's finale is not shown under Hexen II's HUD, or other gamecode's is")
+    # The client-side finale and its wrong-gamecode mutant run with actual
+    # packets in scripts/check-rust-cl-parse-h2.sh.
 
 
 MUTANTS = [
@@ -659,7 +656,6 @@ MUTANTS = [
     (QUAKEFS, '    b"progs/lavaball.mdl",\n', ""),
     (QUAKEFS, "|| (quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_MODELS.contains(&path))", "|| FS_QUAKE_MAPS_MODELS.contains(&path)"),
     (BOSSES, "\tQB_SHOCKB,", "\tQB_SHOCKB_,"),
-    (CLPARSE, "if (FS_QuakeMode () != FS_QUAKE_MAPS)\n\t\t\t\t\tHost_Error", "if (0)\n\t\t\t\t\tHost_Error"),
     # CSQC's calls, and a stale qm_fixture_calls (#1282)
     (EDICT, "\tif (!sv_globals.self || sv.state != ss_active)\n\t\treturn false;\n\ts = *sv_globals.self;",
      "\tif (sv.state != ss_active)\n\t\treturn false;\n\ts = *sv_globals.self;"),
@@ -676,7 +672,7 @@ MUTANTS = [
 
 
 def main():
-    paths = [EDICT, EXEC, QUAKEFS, HOST, FRAME, SPAWN, BOSSES, CLPARSE] + \
+    paths = [EDICT, EXEC, QUAKEFS, HOST, FRAME, SPAWN, BOSSES] + \
         ["%s/%s" % (d, f) for d in GAMECODE
          for f in ("doors.hc", "plats.hc", "triggers.hc", "client.hc", "subs.hc", "damage.hc", "constant.hc")]
     src = {p: (ROOT / p).read_text(errors="replace") for p in paths}

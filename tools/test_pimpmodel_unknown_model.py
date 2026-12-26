@@ -279,6 +279,10 @@ def lift_table(src):
     m = re.search(r"^#define\s+MAX_MOD_KNOWN\s+(\d+)", text, re.M)
     if not m:
         fail("MAX_MOD_KNOWN not defined in %s" % src)
+    # The production table size still comes from the loader. The two C
+    # variants now supply the oracle for check-rust-cl-entities.sh.
+    if src.parent == H2SHARED:
+        text = (ROOT / "engine/rust/cl_entities/tests" / src.name).read_text()
     existing = lift_function(
         text, "qmodel_t *Mod_FindExisting (const char *name)\n{", src)
     findname = lift_function(

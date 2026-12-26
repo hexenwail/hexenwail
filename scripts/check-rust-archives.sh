@@ -26,11 +26,11 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_movevars,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_parse_h2,cl_entities,cl_demo,cl_content,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=1; info=0; hw=1 ;;
-        h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2;
+        h2ded) variant=h2ded; features=$common,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=0; info=0; hw=0 ;;
-        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw,sv_ucmd_hw,sv_ccmds_hw;
+        hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw,sv_ucmd_hw,sv_ccmds_hw,sv_redirect_hw;
             wad=0; info=1; hw=1 ;;
     esac
     archive="$build/rust/$variant/libengine_rs.a"
@@ -79,8 +79,24 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" HWNET_Init "$hw"
         if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
         check_count "$file" SV_SetMoveVars "$((1-h2))"
-        check_count "$file" HWCL_ReadMoveVars "$wad"
+        check_count "$file" HWCL_ReadServerHeader "$wad"
+        check_count "$file" HWCL_ReadServerPlayer "$wad"
         if [ "$file" = "$archive" ]; then
+            for sym in H2_ParseNext HWCL_FrameMsec HWCL_PredMoveByte HWCL_PredAngle16 \
+                       HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
+                       HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
+                       HWCL_PredFinishDraw HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrush \
+                       HWCL_PredPlayer HWCL_PredSelectSolids h2_cl_relink h2_mod_find h2_mod_clear \
+                       Demo_Command Demo_Message Demo_Advance Demo_Keyframe Demo_WriteHeader CL_DemoKeys_Clear DemoState_Get \
+                       HWCL_ReadPlayer HWCL_ReadPacketEntities HWCL_ReadBaseline \
+                       CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
+                       CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
+                       HW_ModelLoad HW_ModelReload HW_MD5Bounds HW_LoadSprite; do
+                check_count "$file" "$sym" "$wad"
+            done
+            for sym in Host_SaveStep Host_GIPStep Host_SaveInfo Host_SaveComment Host_ReadSaveTitle; do
+                check_count "$file" "$sym" "$h2"
+            done
             check_count "$file" Host_PlanTicks "$h2"
             check_count "$file" Host_PhysInterval "$h2"
         fi
@@ -226,11 +242,19 @@ for target in hexenwail h2ded hwsv; do
     # archives carry all eight; hwsv's carries only HexenWorld's own
     # SV_GetLevelname and SV_SaveSpawnparms (sv_spawn_hw.rs, #1136).
     for sym in SV_ParseWorldspawnSky SV_ClientInventoryPage INV_UpdateExItem SV_GetLevelname \
-        SV_SaveSpawnparms INV_WritePage SV_LoadInventory INV_SavePages; do
+        SV_SaveSpawnparms INV_WritePage SV_TryLoadInventory INV_SavePages; do
         case "$sym" in SV_GetLevelname|SV_SaveSpawnparms) want=1 ;; *) want=$h2 ;; esac
         check_count "$archive" "$sym" "$want"
         check_count "$binary" "$sym" "$want"
     done
+    check_count "$archive" SV_LoadInventory 0
+    check_count "$binary" SV_LoadInventory "$h2"
+    for sym in SV_BeginRedirect sv_redirected SvRedirectHw_Next SvRedirectHw_Packet; do
+        check_count "$archive" "$sym" "$hwspawn"
+        check_count "$binary" "$sym" "$hwspawn"
+    done
+    check_count "$archive" SV_EndRedirect 0
+    check_count "$binary" SV_EndRedirect "$hwspawn"
     # The client resolves the public ABI in C after a checked Rust return.
     # SV_PrintMapCheck is C (sv_main_variadic.c) and in no archive.
     if [ "$variant" = client ]; then
@@ -350,7 +374,7 @@ for target in hexenwail h2ded hwsv; do
     # Only the harnesses compile the original data and control paths.
     stray=$(find "$build/CMakeFiles/$target.dir" \
         \( -name 'pmove.c.o' -o -name 'pmovetst.c.o' -o -name 'net_main_original.c.o' \
-           -o -path '*/rust/*/tests/original.c.o' \
+           -o -name 'cl_demo.c.o' -o -path '*/rust/*/tests/*.c.o' \
            -o -name 'net_dispatch_original.c.o' -o -name 'sv_user_replay.c.o' \
            -o -name 'net_dgrm.c.o' -o -name 'net_dgrm_original.c.o' \) -print -quit)
     if [ -n "$stray" ]; then

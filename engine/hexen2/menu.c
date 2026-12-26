@@ -2011,9 +2011,9 @@ static void M_ConfirmDraw (void)
 	M_Prompt_DrawAnswers (bx + 8, bx + bw - 8, by + 8, CONFIRM_HINT1, CONFIRM_HINT2);
 }
 
-static void M_ScanSaves (void)
+static void M_ScanSaveSlots (const char *prefix)
 {
-	int	i, j, version;
+	int	i;
 	char	name[MAX_OSPATH];
 	FILE	*f;
 
@@ -2021,28 +2021,18 @@ static void M_ScanSaves (void)
 	{
 		q_strlcpy (m_filenames[i], "--- UNUSED SLOT ---", SAVEGAME_COMMENT_LENGTH+1);
 		loadable[i] = false;
-		FS_MakePath_VABUF (FS_USERDIR, NULL, name, sizeof(name), "s%i/info.dat", i);
+		FS_MakePath_VABUF (FS_USERDIR, NULL, name, sizeof(name), "%s%i/info.dat", prefix, i);
 		f = Sys_fopen (name, "r");
 		if (!f)
 			continue;
-		(void) fscanf (f, "%i\n", &version);
-		if (version != SAVEGAME_VERSION)
-		{
-			fclose (f);
-			continue;
-		}
-		(void) fscanf (f, "%79s\n", name);
-		q_strlcpy (m_filenames[i], name, SAVEGAME_COMMENT_LENGTH+1);
-
-	// change _ back to space
-		for (j = 0; j < SAVEGAME_COMMENT_LENGTH; j++)
-		{
-			if (m_filenames[i][j] == '_')
-				m_filenames[i][j] = ' ';
-		}
-		loadable[i] = true;
+		loadable[i] = Host_ReadSaveTitle (f, m_filenames[i], name);
 		fclose (f);
 	}
+}
+
+static void M_ScanSaves (void)
+{
+	M_ScanSaveSlots ("s");
 }
 
 static void M_Menu_Load_f (void)
@@ -2225,36 +2215,7 @@ static void M_Save_Key (int k)
 
 static void M_ScanMSaves (void)
 {
-	int	i, j, version;
-	char	name[MAX_OSPATH];
-	FILE	*f;
-
-	for (i = 0; i < MAX_SAVEGAMES; i++)
-	{
-		q_strlcpy (m_filenames[i], "--- UNUSED SLOT ---", SAVEGAME_COMMENT_LENGTH+1);
-		loadable[i] = false;
-		FS_MakePath_VABUF (FS_USERDIR, NULL, name, sizeof(name), "ms%i/info.dat", i);
-		f = Sys_fopen (name, "r");
-		if (!f)
-			continue;
-		(void) fscanf (f, "%i\n", &version);
-		if (version != SAVEGAME_VERSION)
-		{
-			fclose (f);
-			continue;
-		}
-		(void) fscanf (f, "%79s\n", name);
-		q_strlcpy (m_filenames[i], name, SAVEGAME_COMMENT_LENGTH+1);
-
-	// change _ back to space
-		for (j = 0; j < SAVEGAME_COMMENT_LENGTH; j++)
-		{
-			if (m_filenames[i][j] == '_')
-				m_filenames[i][j] = ' ';
-		}
-		loadable[i] = true;
-		fclose (f);
-	}
+	M_ScanSaveSlots ("ms");
 }
 
 static void M_Menu_MLoad_f (void)

@@ -202,7 +202,7 @@ const CM_MSEC: c_int = 1 << 7;
 /// paths mask the same way, so those already agreed byte for byte with Rust's
 /// `as` before this.  Only positive overflow changes anything.
 #[inline]
-fn quantize(f: c_float) -> c_int {
+pub(crate) fn quantize(f: c_float) -> c_int {
     if f >= 2147483648.0 {
         c_int::MIN
     } else {

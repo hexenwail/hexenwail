@@ -49,9 +49,8 @@
 //
 //   * `(int)` of a float -- sv.edicts->v.message and *sv_globals.serverflags
 //     -- goes through c_cast.rs's cvt_c, the target's own conversion.
-//   * COM_Parse, q_strlcpy, Host_GetString, PR_GetString, Host_Error and
-//     the stdio are the engine's/C library's, called as the C calls them,
-//     on the same arguments in the same order.
+//   * Inventory failures return to sv_main_target.c before Host_Error
+//     can unwind the host.
 //   * SV_ParseWorldspawnSky's key is a 128-byte local, cut by q_strlcpy and
 //     trimmed of trailing spaces; a key that is exactly "sky", "skyname" or
 //     "qlsky" after that copies the value into sv.skybox (sizeof).
@@ -97,10 +96,7 @@
 //     inside a page" at the first EOF the item loop reads (from there the C
 //     can only end in the overrun).  Nothing is written past the page, and a
 //     hand-edited or corrupt save ends in the engine's normal "can't load"
-//     path with a message instead of a corrupted game or a crash.  This
-//     Rust frame holds only ints and raw pointers, nothing with a Drop, so
-//     Host_Error's longjmp out of it is the same as the bad-numpages one
-//     above it.
+//     path with a message instead of a corrupted game or a crash.
 //   * SV_LoadInventory with sv.ex_inventory_pages NULL dereferences NULL.
 //     SV_SpawnServer always allocates the array first, so this is
 //     unreachable; the port aborts where the C would first read through it.
@@ -213,7 +209,6 @@ extern "C" {
     fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
     fn Host_GetString(idx: c_int) -> *const c_char;
     fn PR_GetString(num: c_int) -> *const c_char;
-    fn Host_Error(error: *const c_char, ...) -> !;
 
     fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
     fn fscanf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
@@ -507,7 +502,7 @@ pub unsafe extern "C" fn INV_WritePage(file: *mut CFile, page: *mut u8, client_i
 /// `SV_LoadInventory`: read INV_SavePages' "Pages:" count and that many
 /// "Page:" lines back into sv.ex_inventory_pages.
 #[no_mangle]
-pub unsafe extern "C" fn SV_LoadInventory(file: *mut CFile) {
+pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
     let f = facts();
     let mut total: c_int = 0;
     // Zero where the C's are unspecified: see the module header.
@@ -519,7 +514,7 @@ pub unsafe extern "C" fn SV_LoadInventory(file: *mut CFile) {
 
     fscanf(file, c"Pages: %d\n".as_ptr(), &mut total as *mut c_int);
     if total < 0 || total > f.max_clients {
-        Host_Error(c"%s: bad numpages".as_ptr(), c"SV_LoadInventory".as_ptr());
+        return 1;
     }
 
     let mut count: c_int = 0;
@@ -559,17 +554,10 @@ pub unsafe extern "C" fn SV_LoadInventory(file: *mut CFile) {
         while c != NEWLINE && c != RETURN {
             // The two refusals are this port's on purpose: see the header.
             if c == f.eof {
-                Host_Error(
-                    c"%s: savegame ends inside a page".as_ptr(),
-                    c"SV_LoadInventory".as_ptr(),
-                );
+                return 2;
             }
             if item_idx >= f.max_inventory_ex {
-                Host_Error(
-                    c"%s: page has more than %d items".as_ptr(),
-                    c"SV_LoadInventory".as_ptr(),
-                    f.max_inventory_ex,
-                );
+                return 3;
             }
             fscanf(
                 file,
@@ -587,6 +575,7 @@ pub unsafe extern "C" fn SV_LoadInventory(file: *mut CFile) {
         }
         count += 1;
     }
+    0
 }
 
 /// `INV_SavePages`: "Pages: n" for the clients with a start page, then each

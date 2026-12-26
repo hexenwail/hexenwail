@@ -279,6 +279,18 @@ const sv_main_inv_facts_t SvMainInv_TargetFacts =
 	offsetof (qmodel_t, entities), sizeof (((server_t *)0)->skybox)
 };
 
+/* Keep recovery on this side of the save stream ABI. */
+extern int SV_TryLoadInventory (FILE *file);
+void SV_LoadInventory (FILE *file)
+{
+	switch (SV_TryLoadInventory (file))
+	{
+	case 1: Host_Error ("%s: bad numpages", __thisfunc__);
+	case 2: Host_Error ("%s: savegame ends inside a page", __thisfunc__);
+	case 3: Host_Error ("%s: page has more than %d items", __thisfunc__, MAX_INVENTORY_EX);
+	}
+}
+
 void *SvMain_InventoryPages (void)		{ return sv.ex_inventory_pages; }
 int *SvMain_NextPageId (void)			{ return &sv.next_page_id; }
 char *SvMain_SkyboxBuf (void)			{ return sv.skybox; }

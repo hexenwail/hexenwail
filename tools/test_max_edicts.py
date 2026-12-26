@@ -54,14 +54,8 @@ for need in ("#define	SND_LARGEENTITY	(1<<4)", "#define	SND_MAX_PACKED_ENTITY	81
 if "SND_LARGEENTITY	(1<<3)" in p:
     errors.append("bit 3 is SND_OVERFLOW2 here; SND_LARGEENTITY must not reuse it")
 
-cl = read("engine/hexen2/cl_parse.c")
-if cl.count("(unsigned short) MSG_ReadShort ()") + cl.count("(unsigned short) MSG_ReadShort()") < 5:
-    errors.append("every sound entity short must be read unsigned")
-if re.search(r"ent(_num)? > MAX_EDICTS", cl):
-    errors.append("client sound bounds must be >= MAX_EDICTS, not >")
-for svc in ("case svc_stopsound_large:", "case svc_sound_update_pos_large:", '"svc_sound_update_pos_large"'):
-    if svc not in cl:
-        errors.append(f"cl_parse.c lacks {svc}")
+# The packed and large sound messages are exercised at the actual client
+# boundary (including unsigned high edicts) by check-rust-cl-parse-h2.sh.
 
 ed = re.search(r"edict_t \*EDICT_NUM\(int n\)\s*\{(.*?)\n\}", read("engine/h2shared/pr_edict.c"), re.S)
 if not ed or "n >= sv_max_edicts" not in ed.group(1):

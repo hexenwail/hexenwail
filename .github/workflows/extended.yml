@@ -174,9 +174,6 @@ jobs:
       - name: Demo installer protects original and converted game data
         run: python3 tools/test_get_demo.py
 
-      - name: Demo rewind
-        run: python3 tools/test_demo_rewind.py
-
       - name: Surround output, stereo unchanged
         run: python3 tools/test_snd_surround.py
 
@@ -432,6 +429,9 @@ jobs:
       - uses: ./.github/actions/setup-nix
         with:
           cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+
+      - name: Demo rewind
+        run: nix develop .#rust-harness -c python3 tools/test_demo_rewind.py
 
       - name: Notices checker mutations
         run: nix develop -c bash scripts/check-rust-notices.sh --self-test

@@ -134,6 +134,7 @@ typedef struct {
 } savedata_t;
 
 void Host_WriteInfoDat (FILE *f, const savedata_t *sd);
+int Host_ReadSaveTitle (FILE *file, char *title, char *scratch);
 
 /* APC queue */
 void AsyncQueue_Init(void);
@@ -153,5 +154,9 @@ void Host_ShutdownSave(void);
 void Host_WaitForSaveThread(void);
 qboolean Host_IsSaving(void);
 void Host_SubmitSave(const savedata_t *data);
+/* Shared with rust/src/host_save.rs. Native workers report any failure on
+ * the main thread. The web command historically ignores long paths. */
+enum { SAVE_COMMITTED, SAVE_COPY_ERROR, SAVE_PATH_ERROR, SAVE_OPEN_ERROR, SAVE_WRITE_ERROR };
+int Host_CommitSave (const savedata_t *data);
 
 #endif	/* HX2_HOST_H */

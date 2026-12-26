@@ -2,7 +2,7 @@
 """jsh2colour lays each face's colour out the way the engine reads it (#531).
 
 The engine finds a face's colour at 3 * lightofs in the .lit, and reads it
-by its own lightmap size (CalcSurfaceExtents in engine/h2shared/gl_model.c),
+by its own lightmap size (engine/rust/src/cl_content/brush.rs),
 one lightmap per style the BSP gives the face, in the BSP's style order.
 jsh2colour used to write what it had worked out for itself instead:
 
@@ -15,9 +15,8 @@ jsh2colour used to write what it had worked out for itself instead:
 
 Three checks, none needing game data:
 
-  layout   lifts CalcFaceLayout out of utils/jsh2color/ltface.c and
-           CalcSurfaceExtents out of the engine, compiles both against
-           small stubs, and runs them on the same faces: crafted ones at
+  layout   lifts CalcFaceLayout out of utils/jsh2color/ltface.c, links the
+           engine's Rust brush reader, and runs both on the same faces:
            the float/double edge, and random ones.  They must agree on
            every face, and move a rotate_ face's sample grid by its offset.
   space    compiles the generated fixture (tools/test_jsh2colour_threads.py)
@@ -49,10 +48,10 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_jsh2colour_threads as fixture  # noqa: E402
+from test_bspx import BRUSH, BRUSHH, brush_lighting_api, build_readers, read  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 LTFACE = ROOT / "utils/jsh2color/ltface.c"
-GL_MODEL = ROOT / "engine/h2shared/gl_model.c"
 f32 = lambda x: struct.unpack("<f", struct.pack("<f", x))[0]
 
 
@@ -96,25 +95,17 @@ static int dsurfedges[MAXV];
 static int is_bsp2;
 static void COM_Error (const char *m, ...) { (void)m; }
 /* the engine's side */
-#define __thisfunc__ __func__
-#define TEX_SPECIAL 1
-#define MAX_SURFACE_LIGHTMAP 256
+#include "bspx.h"
 typedef struct { float vecs[2][4]; int flags; } mtexinfo_t;
 typedef struct { float position[3]; } mvertex_t;
-typedef struct { unsigned int v[2]; } medge_t;
+typedef struct { unsigned int v[2], cachededgeoffset; } medge_t;
 typedef struct {
 	mtexinfo_t *texinfo; int firstedge, numedges;
-	short texturemins[2], extents[2];
+	int texturemins[2], extents[2];
 } msurface_t;
-static struct {
-	int *surfedges; mvertex_t *vertexes; medge_t *edges;
-	int numsurfedges, numvertexes, numedges;
-	const char *name;
-} model, *loadmodel = &model;
 static mvertex_t mvertexes[MAXV];
 static medge_t medges[MAXV + 1];
 static mtexinfo_t mtex;
-static void Sys_Error (const char *m, ...) { (void)m; }
 
 @TOOL@
 @ENGINE@
@@ -148,10 +139,12 @@ int main (void)
 		@CALL@;
 		memset (&s, 0, sizeof(s));
 		s.texinfo = &mtex; s.numedges = n;
-		model.surfedges = dsurfedges; model.vertexes = mvertexes; model.edges = medges;
-		model.numsurfedges = model.numvertexes = n; model.numedges = n + 1;
-		model.name = "layout";
-		CalcSurfaceExtents (&s, 4);
+		brush_winding_t winding = {mvertexes, medges, dsurfedges, n, n + 1, n};
+		byte styles[4] = {0};
+		long long lightofs = 0;
+		if (CL_BrushLighting (&winding, 0, n, mtex.vecs, 0, 255, s.texturemins, s.extents,
+				NULL, NULL, styles, &lightofs) != 0)
+			return 1;
 		printf ("%d %d %d %d %d %d %d %d %.9g %.9g\n", L.texmins[0], L.texmins[1], L.texsize[0], L.texsize[1],
 			s.texturemins[0] / 16, s.texturemins[1] / 16, s.extents[0] / 16, s.extents[1] / 16,
 			L.texshift[0], L.texshift[1]);
@@ -190,12 +183,13 @@ def layout_faces():
 def check_layout(ltface, call, tmp):
     tool = c_function(Path(ltface).read_text(), call.split("(")[0].strip().join(
         ("static void ", " (")))
-    engine = c_function(GL_MODEL.read_text(), "static qboolean CalcSurfaceExtents (msurface_t *s, int shift)")
+    engine = brush_lighting_api(read(BRUSHH))
     src = HARNESS.replace("@TOOL@", tool).replace("@ENGINE@", engine).replace("@CALL@", call)
     (tmp / "layout.c").write_text(src)
     exe = tmp / "layout"
     # -ffast-math as utils/CMakeLists.txt builds jsh2colour (FASTMATH)
-    cc = subprocess.run(["cc", "-O2", "-ffast-math", "-o", str(exe), str(tmp / "layout.c"), "-lm"],
+    cc = subprocess.run(["cc", "-O2", "-ffast-math", "-o", str(exe), str(tmp / "layout.c"),
+                         *build_readers(tmp, {BRUSH: read(BRUSH)}), "-lm"],
                         capture_output=True, text=True)
     if cc.returncode:
         sys.exit("FAIL: layout harness does not compile\n" + cc.stderr[-3000:])

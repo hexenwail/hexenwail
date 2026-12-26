@@ -1024,8 +1024,6 @@ def check_pins(texts):
     m = re.search(r"\n\tif \(gl_coloredlight\.integer\)\n\t\{.*?_load_internal:", model, re.S)
     if not m or "loadmodel->haslit = true;" not in m.group(0):
         raise Fail("Mod_LoadLighting must set haslit on the .lit path only")
-    if "loadmodel->haslit = false;" not in model:
-        raise Fail("Mod_LoadBrushModel must clear haslit for a reused model slot")
     init = re.search(r"void R_Init \(void\)\n\{.*?\n\}", rmisc, re.S)
     newmap = re.search(r"void R_NewMap \(void\)\n\{.*?\n\}", rmisc, re.S)
     if not init or "R_RTLights_Init ();" not in init.group(0):

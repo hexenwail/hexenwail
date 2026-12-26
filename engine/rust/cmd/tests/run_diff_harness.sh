@@ -124,7 +124,7 @@ if [[ ${VM_CALLBACKS:-0} == 1 ]]; then
 	{
 		sed -n '/^static void Host_Spawn_f (/,/^}/p' "$engine/hexen2/host_signon.inc"
 		sed -n '/^static void Host_Kill_f (/,/^}/p' "$engine/hexen2/host_admin.inc"
-		sed -n '/^static void RestoreClients (.*)$/,/^}/p' "$engine/hexen2/host_save.h"
+		echo '#include "host_restore.inc"'
 		sed -n '/^static void Host_Restart (/,/^}/p' "$engine/hexen2/host_map.inc"
 		echo '#ifdef SERVERONLY'
 		sed -n '/^static void Host_Restart_f (/,/^}/p' "$engine/hexen2/server/host_cmd.c"

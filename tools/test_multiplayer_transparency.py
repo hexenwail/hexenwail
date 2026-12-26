@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Data-free regression test for HexenWorld entity-alpha wire ordering.
 
-Extracts the production client delta parser, stubs its message reader, and feeds
-it a server-format update containing U_ALPHA and U_SOUND together.  This catches
-field-order drift without proprietary game data or a live server.
+Feed the linked client reader U_ALPHA and U_SOUND together and verify the
+result survives software relinking and the renderer's alpha decisions.
 """
 from pathlib import Path
 import os
@@ -43,47 +42,31 @@ typedef struct { int drawflags; uint8_t alpha; } entity_t;
 enum { mod_brush, mod_alias, mod_sprite };
 typedef struct { int type; } model_t;
 typedef struct { int drawflags; uint8_t alpha; model_t *model; } relink_entity_t;
-typedef struct {
-    int active, modelindex, frame, colormap, skinnum, drawflags, effects;
-    float origin[3], angles[3];
-    int scale, abslight, alpha;
-} hwcl_entity_state_t;
-static const uint8_t *wire;
-static size_t wire_len, wire_pos;
-static int MSG_ReadByte(void) {
-    assert(wire_pos < wire_len);
-    return wire[wire_pos++];
-}
-static int MSG_ReadShort(void) {
-    int lo = MSG_ReadByte(), hi = MSG_ReadByte();
-    return (int16_t)(lo | (hi << 8));
-}
-static int MSG_ReadLong(void) {
-    int a = MSG_ReadShort(), b = MSG_ReadShort();
-    return a | (b << 16);
-}
-static float MSG_ReadCoord(void) { return (float)MSG_ReadShort() / 8.0f; }
-static float MSG_ReadAngle(void) { return (float)MSG_ReadByte() * (360.0f / 256.0f); }
+#include "cl_hw_entities.h"
+#include "sizebuf.h"
+sizebuf_t net_message;
+extern void MSG_BeginReading(void);
+extern int msg_readcount;
+extern qboolean msg_badread;
 '''
 
 TEST = r'''
 int main(void) {
-    hwcl_entity_state_t from, to;
-    /* SV_WriteDelta order after the entity short: extension bytes, alpha,
-     * then the little-endian weapon sound. */
-    const uint8_t update[] = {0x80, 0x12, 0x80, 0x34, 0x12};
-    const int initial_bits = (1 << 15) | (1 << 7) | 7;
-
-    memset(&from, 0, sizeof(from));
-    from.alpha = 255;
-    wire = update; wire_len = sizeof(update); wire_pos = 0;
-    HWCL_ParseEntityDelta(&from, &to, initial_bits);
-    assert(to.alpha == 0x80);
-    assert(wire_pos == wire_len);
+    static hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES], entities[HWCL_MAX_ENTITIES];
+    /* Entity 7, extension bytes, alpha, weapon sound, terminator. */
+    static byte update[] = {7, 0x80, 0x80, 0x12, 0x80, 0x34, 0x12, 0, 0};
+    int sequence = -1;
+    baselines[7].alpha = 255;
+    net_message.data = update;
+    net_message.cursize = sizeof(update);
+    MSG_BeginReading();
+    assert(HWCL_ReadPacketEntities(entities, baselines, &sequence, 2, 0));
+    assert(entities[7].alpha == 0x80 && sequence == 2);
+    assert(!msg_badread && msg_readcount == sizeof(update));
 
     for (int type = mod_brush; type <= mod_sprite; type++) {
         model_t model = {type};
-        relink_entity_t ent = {0, to.alpha, &model};
+        relink_entity_t ent = {0, entities[7].alpha, &model};
         assert(publish_entity(&ent) && ent.drawflags == 0);
         ent.alpha = ENTALPHA_DEFAULT;
         assert(publish_entity(&ent) && ent.drawflags == 0);
@@ -149,14 +132,13 @@ def main():
         "R_ScanEdges (Translucent);"
     )
 
-    relink = function("engine/hexen2/cl_main.c", "static void CL_RelinkEntities")
-    end = relink.index("if (cl_numvisedicts < MAX_VISEDICTS)", relink.index("ent->alpha == ENTALPHA_ZERO"))
-    start = relink.rindex("#ifndef GLQUAKE", 0, end)
-    publish = ("static int publish_entity(relink_entity_t *ent) { do {\n"
-               + relink[start:end] + "\nreturn 1; } while (0); return 0; }\n")
+    publish = """
+extern int h2_cl_visible(int renderer, int kind, int alpha, int *draw);
+static int publish_entity(relink_entity_t *ent) {
+    return h2_cl_visible(1, ent->model->type, ent->alpha, &ent->drawflags);
+}
+"""
     source = PRELUDE + publish + function(
-        "engine/hexen2/cl_hw.c", "static void HWCL_ParseEntityDelta"
-    ) + function(
         "engine/hexen2/gl_rsurf.c", "brush_render_state_t R_BrushEntityRenderState"
     ) + function(
         "engine/hexen2/gl_rsurf.c", "static float R_BrushFenceThreshold"
@@ -165,10 +147,13 @@ def main():
         cfile = Path(tmp) / "wire.c"
         binary = Path(tmp) / "wire"
         cfile.write_text(source)
+        subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
+                        "--offline", "--release", "--features", "cl_entities,cl_entities_hw", "--target-dir", tmp], check=True)
         subprocess.run([
             os.environ.get("CC", "cc"), "-std=c99", "-Wall", "-Wextra",
-            "-Werror", "-I" + str(ROOT / "engine/h2shared"),
-            "-I" + str(ROOT / "common"), str(cfile), "-o", str(binary)
+            "-Werror", "-I" + str(ROOT / "engine/h2shared"), "-I" + str(ROOT / "engine/hexen2"),
+            "-I" + str(ROOT / "common"), str(cfile), str(Path(tmp) / "release/libengine_rs.a"),
+            "-Wl,--gc-sections", "-lm", "-o", str(binary)
         ], check=True)
         subprocess.run([str(binary)], check=True)
 

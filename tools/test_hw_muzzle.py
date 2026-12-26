@@ -1665,7 +1665,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 
 # slice 4: what cl_hw.c's HWCL_CopyEntity and HWCL_ClearEntity and
 # cl_muzzle.c's CL_Muzzle_BeginFrame and CL_Muzzle_Clear need, after the
-# slide types.  hwcl_entity_state_t comes from cl_hw.c, its helpers from
+# slide types.  hwcl_entity_state_t comes from cl_hw_entities.h, its helpers from
 # cl_hw.c and cl_hw_clock.inc; the model lookup and the player paint are
 # stubbed.
 ENT_STUBS = r"""
@@ -2904,10 +2904,7 @@ def runtime_source(mz, fx, hw, mzh, proj, clock):
                               mz, re.M))
     out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
-    es = re.search(r"^typedef struct\n\{\n\tqboolean active;.*?^\} hwcl_entity_state_t;\n", hw, re.S | re.M)
-    if not es:
-        raise ValueError("hwcl_entity_state_t not found in cl_hw.c")
-    out += ENT_STUBS + es.group(0) + ENT_STUBS_2
+    out += ENT_STUBS + (ROOT / "engine/hexen2/cl_hw_entities.h").read_text() + ENT_STUBS_2
     out += function_body(clock, "HWCL_ClockPushSample") + "\n"
     out += function_body(hw, "HWCL_ClampModelFrame") + "\n"
     out += function_body(hw, "HWCL_TEntLive") + "\n"

@@ -361,6 +361,24 @@ pub mod sv_ucmd_hw;
 // #1171: HexenWorld's operator console commands (hwsv only).
 #[cfg(feature = "sv_ccmds_hw")]
 pub mod sv_ccmds_hw;
+#[cfg(feature = "cl_hw_serverdata")]
+pub mod cl_hw_serverdata;
+#[cfg(feature = "cl_entities_hw")]
+pub mod cl_entities_hw;
+#[cfg(feature = "cl_parse_h2")]
+pub mod cl_parse_h2;
+#[cfg(feature = "cl_predict_hw")]
+pub mod cl_predict_hw;
+#[cfg(feature = "cl_entities")]
+pub mod cl_entities;
+#[cfg(feature = "cl_demo")]
+pub mod cl_demo;
+#[cfg(feature = "host_save")]
+pub mod host_save;
+#[cfg(feature = "cl_content")]
+pub mod cl_content;
+#[cfg(feature = "sv_redirect_hw")]
+pub mod sv_redirect_hw;
 #[cfg(feature = "sv_user_hw")]
 pub mod sv_user_hw;
 

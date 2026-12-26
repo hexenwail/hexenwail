@@ -120,7 +120,7 @@ connect_symbols=(SV_ProtocolName SV_SendServerinfo SV_CheckForNewClients SV_Mode
 # E1 / slice E: the inventory and savegame helpers, all exported (the still-C
 # host_cmd.c, pr_cmds.c and cl_parse.c call them, and so does sv_main_spawn.rs)
 inv_symbols=(SV_ParseWorldspawnSky SV_ClientInventoryPage INV_UpdateExItem SV_GetLevelname
-	SV_SaveSpawnparms INV_WritePage SV_LoadInventory INV_SavePages)
+	SV_SaveSpawnparms INV_WritePage SV_TryLoadInventory SV_LoadInventory INV_SavePages)
 
 for tool in cc gcov cargo cmake nm; do
 	command -v "$tool" >/dev/null || {

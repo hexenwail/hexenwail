@@ -1,0 +1,686 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2026 Hexenwail contributors.
+//
+// Hexen II cl_main.c, gl_model.c and model.c. The client and its listen
+// server share stable C model addresses. Never retain a reference over an
+// engine call: cache operations can relocate data, and a load or renderer
+// callback can exit the frame entirely. The C drivers execute each returned
+// action synchronously. Only libc math/random and the pure profile PRNG
+// run inside a step. All cursor and pool storage is supplied by the host.
+
+use core::{ffi::{c_char, CStr}, ptr};
+
+type Vec3 = [f32; 3];
+type Glow = [f32; 10];
+
+// The two renderer layouts and pointer widths differ. These tables are
+// computed with offsetof by the compiler building the actual target. Each
+// typed accessor borrows just one initialized field, not struct padding or
+// objects reachable through pointers. Slots never alias the layout table.
+macro_rules! fields {
+    ($layout:ident, $slot:ident, $($name:ident: $ty:ty),+ $(,)?) => {
+        #[repr(C)]
+        pub struct $layout { stride: usize, $($name: usize),+ }
+        struct $slot<'a> { base: *mut u8, layout: &'a $layout }
+        impl $layout {
+            // SAFETY: base points to the table described by this layout;
+            // i is in range, and the host grants exclusive slot access.
+            unsafe fn slot(&self, base: *mut u8, i: usize) -> $slot<'_> {
+                $slot { base: base.add(i * self.stride), layout: self }
+            }
+        }
+        impl $slot<'_> {
+            $(fn $name(&mut self) -> &mut $ty {
+                unsafe { &mut *self.base.add(self.layout.$name).cast() }
+            })+
+        }
+    };
+}
+
+fields!(Models, Model,
+    name: [u8; 64], load: i32, kind: i32, placeholder: i32, data: *mut u8,
+    flags: i32, extra: i32, glow: Glow, orig_flags: i32, orig_extra: i32,
+    orig_glow: Glow, saved: i32, hunk: i32, pending: *mut u8,
+);
+const ALIAS: i32 = 2;
+const SPRITE: i32 = 1;
+const PRESENT: i32 = 0;
+const NEEDS_LOAD: i32 = 1;
+const UNREFERENCED: i32 = 2;
+
+impl Model<'_> {
+    // Zero offsets denote fields absent from the software qmodel_t.
+    fn gl(&self) -> bool { self.layout.hunk != 0 }
+    fn on_hunk(&mut self) -> bool { self.gl() && *self.hunk() != 0 }
+    fn pending_skins(&mut self) -> bool { self.gl() && !self.pending().is_null() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_mod_find(
+    layout: &Models, base: *mut u8, count: &mut i32, capacity: i32,
+    name: *const c_char, key: i32, buckets: *const i32, next: *const i32, create: i32, insert: &mut i32,
+) -> i32 {
+    let bytes = CStr::from_ptr(name).to_bytes();
+    if bytes.is_empty() { return -1; }
+    let mut index = *buckets.add(key as usize);
+    while index >= 0 {
+        // The search key may be this slot's own name (Mod_TouchModel).
+        // Do not take a mutable borrow while comparing the two strings.
+        let slot = layout.slot(base, index as usize);
+        let stored = &*slot.base.add(layout.name).cast::<[u8; 64]>();
+        if bytes.len() < stored.len() && stored[bytes.len()] == 0 && stored.starts_with(bytes) {
+            return index;
+        }
+        index = *next.add(index as usize);
+    }
+    if create == 0 { return -1; }
+    // Never recycle early: external model handles and cache users are
+    // addresses into this array. Software keeps unreferenced aliases.
+    index = *count;
+    if index < capacity {
+        *count += 1;
+    } else {
+        let Some(i) = (0..capacity).find(|&i| {
+            let mut slot = layout.slot(base, i as usize);
+            *slot.load() == UNREFERENCED && (slot.gl() || *slot.kind() != ALIAS)
+        }) else { return -2; };
+        index = i;
+        let mut slot = layout.slot(base, index as usize);
+        if !slot.gl() && *slot.kind() == SPRITE { *slot.data() = ptr::null_mut(); }
+    }
+    let mut slot = layout.slot(base, index as usize);
+    let stored = slot.name();
+    let n = bytes.len().min(stored.len() - 1);
+    stored[..n].copy_from_slice(&bytes[..n]);
+    stored[n] = 0;
+    *slot.load() = NEEDS_LOAD;
+    *slot.placeholder() = 0;
+    *insert = 1;
+    index
+}
+
+#[repr(i32)]
+pub enum Clear { Keep, Remove, FreeCache, FreeHunk }
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_mod_clear(
+    layout: &Models, base: *mut u8, invalidate: i32, flush: i32, purge: i32, skins: i32,
+) -> Clear {
+    let mut m = layout.slot(base, 0);
+    if !m.gl() {
+        *m.load() = UNREFERENCED;
+        return Clear::Keep;
+    }
+    if invalidate != 0 {
+        if *m.kind() != ALIAS || m.name()[0] == 0 { return Clear::Keep; }
+        // Enhanced meshes are hunk-backed: never pass them to Cache_Free.
+        return if m.on_hunk() { Clear::FreeHunk } else { Clear::FreeCache };
+    }
+    if *m.kind() != ALIAS || m.on_hunk() {
+        if m.name()[0] != 0 { return Clear::Remove; }
+        h2_mod_retire(layout, base, Clear::Remove, 0);
+    } else if m.pending_skins() || (flush != 0 && purge != 0) || skins != 0 {
+        return Clear::FreeCache;
+    }
+    Clear::Keep
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_mod_retire(layout: &Models, base: *mut u8, action: Clear, invalidate: i32) {
+    let mut m = layout.slot(base, 0);
+    if matches!(action, Clear::Remove) {
+        base.write_bytes(0, layout.stride);
+        *m.load() = UNREFERENCED;
+    } else {
+        if invalidate != 0 {
+            *m.hunk() = 0;
+            *m.data() = ptr::null_mut();
+        }
+        *m.load() = NEEDS_LOAD;
+    }
+}
+
+#[repr(i32)]
+pub enum Cache { Return, Check, Load, LoadKeepFlags, Failed }
+
+#[repr(i32)]
+pub enum CachePhase { Touch, Probe, Reload, Loaded }
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_mod_cache(layout: &Models, base: *mut u8, phase: CachePhase, stream: i32) -> Cache {
+    let mut m = layout.slot(base, 0);
+    match phase {
+        CachePhase::Touch if *m.load() == PRESENT && *m.kind() == ALIAS && !m.on_hunk() => Cache::Check,
+        CachePhase::Probe if !m.on_hunk() => Cache::Check,
+        CachePhase::Probe if m.data().is_null() => Cache::Load,
+        CachePhase::Reload if m.pending_skins() || (stream != 0 && *m.kind() == ALIAS && *m.load() == PRESENT) => Cache::LoadKeepFlags,
+        CachePhase::Reload => Cache::Load,
+        CachePhase::Loaded if m.data().is_null() => Cache::Failed,
+        _ => Cache::Return,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_mod_defaults(layout: &Models, base: *mut u8, save: i32) -> i32 {
+    let mut m = layout.slot(base, 0);
+    if save != 0 {
+        *m.orig_flags() = *m.flags();
+        *m.orig_extra() = *m.extra();
+        *m.orig_glow() = *m.glow();
+        *m.saved() = 1;
+        return 0;
+    }
+    if *m.kind() != ALIAS || *m.saved() == 0 { return 0; }
+    // Only alpha, holey and special-translucent changes affect GL skins.
+    let changed = (*m.flags() ^ *m.orig_flags()) & 0xd000;
+    *m.flags() = *m.orig_flags();
+    *m.extra() = *m.orig_extra();
+    *m.glow() = *m.orig_glow();
+    if changed != 0 { 3 } else { 1 }
+}
+
+// Retire statics before the host loses the previous level's count. Clear
+// the other pools separately, after the view, demo and message reset hooks.
+#[no_mangle]
+pub unsafe extern "C" fn h2_cl_clear(client: *mut u8, size: usize, statics: *mut u8, count: i32, stride: usize) {
+    statics.write_bytes(0, count as usize * stride);
+    client.write_bytes(0, size);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_cl_clear_pools(
+    frags: *mut u8, nf: usize, entities: *mut u8, ne: usize,
+    lights: *mut u8, nl: usize, styles: *mut u8, ns: usize,
+) {
+    frags.write_bytes(0, nf);
+    entities.write_bytes(0, ne);
+    lights.write_bytes(0, nl);
+    styles.write_bytes(0, ns);
+}
+
+#[repr(C)]
+pub struct Efrag { links: [*mut u8; 3], next: *mut Efrag }
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_cl_link_pool(
+    pool: *mut Efrag, count: i32, frame: &mut u8, seq: &mut u8, reference: &mut u8,
+    last: &mut u8, last_seq: &mut u8, build: &mut u8,
+) -> *mut Efrag {
+    let mut next = ptr::null_mut();
+    for i in (0..count as usize).rev() {
+        let slot = pool.add(i);
+        (*slot).next = next;
+        next = slot;
+    }
+    *frame = 99;
+    *seq = 99;
+    *reference = 199;
+    *last = 199;
+    *last_seq = 199;
+    *build = 2;
+    next
+}
+
+#[repr(C)]
+pub struct State {
+    hints: [u16; 512], seed: u32, relinks: i32, presented: i32, count: i32, discard: Light,
+}
+
+// The world walk appends statics. Re-rendering without a new client frame
+// (timerefresh, envmap) must start with just the dynamic list again.
+#[no_mangle]
+pub extern "C" fn h2_cl_present(state: &mut State, count: &mut i32) {
+    if state.presented != state.relinks {
+        state.presented = state.relinks;
+        state.count = *count;
+    } else if *count > state.count {
+        *count = state.count;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn h2_cl_lerp(time: &mut f64, msg: &mut [f64; 2], disabled: i32, timedemo: i32) -> f32 {
+    let mut tick = (msg[0] - msg[1]) as f32;
+    if tick == 0.0 || disabled != 0 || timedemo != 0 {
+        *time = msg[0];
+        return 1.0;
+    }
+    if f64::from(tick) > 0.1 {
+        msg[1] = msg[0] - 0.1;
+        tick = 0.1;
+    }
+    let frac = ((*time - msg[1]) / f64::from(tick)) as f32;
+    if f64::from(frac) < -0.01 { *time = msg[1]; }
+    if frac > 2.0 { *time = msg[0] + f64::from(tick); }
+    frac.clamp(0.0, 2.0)
+}
+
+fn blend(old: Vec3, new: Vec3, fraction: f32, angles: bool) -> Vec3 {
+    core::array::from_fn(|i| {
+        let mut d = new[i] - old[i];
+        if angles {
+            if d > 180.0 { d -= 360.0; }
+            else if d < -180.0 { d += 360.0; }
+        }
+        old[i] + fraction * d
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn h2_cl_begin(
+    state: &mut State, count: &mut i32, frac: f32, speeds: &[Vec3; 2], velocity: &mut Vec3,
+    views: &[Vec3; 2], angles: &mut Vec3, demo: i32, intro: i32,
+) {
+    *count = 0;
+    state.relinks = state.relinks.wrapping_add(1);
+    *velocity = blend(speeds[1], speeds[0], frac, false);
+    if demo != 0 && intro == 0 { *angles = blend(views[1], views[0], frac, true); }
+}
+
+#[repr(C)]
+pub struct Frame {
+    pool: Pool, latest: f64, fraction: f32, intensity: f32, view: i32, step: i32,
+    chase: i32, profiles: i32, dynamic: i32, extra: i32, torch: i32, missile: i32,
+    colored: i32, renderer: i32,
+}
+
+#[repr(C)]
+pub struct Actor {
+    index: i32, effects: i32, quake: i32, darkfield: i32, alias_flash: i32,
+    muzzle: i32, trail: i32, trail_light: i32, old: Vec3, forward: Vec3,
+}
+
+fields!(Entities, Entity,
+    model: *mut u8, force: i32, baseline: u8, msgtime: f64, origins: [Vec3; 2],
+    origin: Vec3, angles: [Vec3; 2], angle: Vec3, previous: Vec3, current: Vec3,
+    previous_angle: Vec3, current_angle: Vec3, start: f64, window: f32, flags: i32, finish: f64,
+);
+const STEP: i32 = 1;
+const RESET_MOVE: i32 = 2;
+const RESET_ANIM: i32 = 4;
+const FINISH: i32 = 16;
+const FLASH_HELD: i32 = 64;
+
+impl Entity<'_> {
+    fn step_move(&mut self, now: f64, pos: Vec3, angle: Vec3) {
+        if *self.flags() & RESET_MOVE != 0 {
+            *self.start() = 0.0;
+            *self.window() = 0.1;
+            *self.previous() = pos;
+            *self.current() = pos;
+            *self.previous_angle() = angle;
+            *self.current_angle() = angle;
+            *self.flags() &= !RESET_MOVE;
+        }
+        // Advance the old window before retargeting. A monster can move
+        // every tick while airborne, or only every think on the ground.
+        let start = *self.start();
+        let fraction = if *self.flags() & FINISH != 0 {
+            let finish = *self.finish();
+            if finish <= start { 1.0 } else { (now - start) / (finish - start) }
+        } else {
+            let window = *self.window();
+            (now - start) / f64::from(if window > 0.0 { window } else { 0.1 })
+        };
+        let f = (fraction as f32).clamp(0.0, 1.0);
+        *self.origin() = blend(*self.previous(), *self.current(), f, false);
+        *self.angle() = blend(*self.previous_angle(), *self.current_angle(), f, true);
+        if pos != *self.current() || angle != *self.current_angle() {
+            if *self.window() <= 0.0 { *self.window() = 0.1; }
+            *self.start() = now;
+            *self.previous() = *self.origin();
+            *self.current() = pos;
+            *self.previous_angle() = *self.angle();
+            *self.current_angle() = angle;
+        }
+    }
+
+    fn move_to_frame(&mut self, frame: &Frame, viewer: bool, fresh: bool) {
+        let [pos, last] = *self.origins();
+        let [angle, old] = *self.angles();
+        let teleport = fresh && (0..3).any(|i| (pos[i] - last[i]).abs() > 100.0);
+        let force = *self.force() != 0;
+        if force || teleport { *self.flags() |= RESET_MOVE | RESET_ANIM; }
+        if !force && !viewer && frame.step != 0 && *self.flags() & STEP != 0 {
+            self.step_move(frame.pool.time, pos, angle);
+        } else if force || !fresh {
+            // BE_ON holds a delta-coded entity at its last destination. Its
+            // old message pair belongs to a different interpolation window.
+            *self.origin() = pos;
+            *self.angle() = angle;
+        } else {
+            let f = if teleport || (viewer && frame.fraction > 1.0) { 1.0 } else { frame.fraction };
+            *self.origin() = blend(last, pos, f, false);
+            *self.angle() = blend(old, angle, f, true);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_cl_relink(
+    layout: &Entities, entities: *mut u8, count: i32, frame: &Frame, actor: &mut Actor,
+) -> i32 {
+    // Start after the world; skip sparse slots without crossing the ABI.
+    while actor.index + 1 < count {
+        actor.index += 1;
+        let mut ent = layout.slot(entities, actor.index as usize);
+        if ent.model().is_null() {
+            if *ent.force() != 0 { return 1; } // remove stale efrags
+            continue;
+        }
+        let fresh = *ent.msgtime() == frame.latest;
+        if !fresh && *ent.baseline() & 1 == 0 {
+            *ent.model() = ptr::null_mut();
+            *ent.force() = 1; // svc_reference may restore the model alone
+            continue;
+        }
+        actor.old = *ent.origin();
+        ent.move_to_frame(frame, actor.index == frame.view, fresh);
+        return 2; // apply local muzzle displacement before lights and trails
+    }
+    0
+}
+
+// Each relink owns the only mutable borrow of the light pool until it
+// returns to the renderer. Hint keys survive level clears, so always verify.
+#[repr(C)]
+#[derive(Default)]
+pub struct Light {
+    origin: Vec3, radius: f32, die: f32, decay: f32, minlight: f32,
+    key: i32, dark: i32, color: [f32; 4],
+}
+
+#[repr(C)]
+pub struct Profile { color: Vec3, radius: i32, jitter: u32, torch: i32 }
+#[repr(C)]
+struct Style { len: i32, map: [c_char; 64], average: c_char, peak: c_char }
+#[repr(C)]
+pub struct Pool {
+    state: *mut State, lights: *mut [Light; 128], styles: *const [Style; 256],
+    eye: *const Vec3, time: f64,
+}
+
+extern "C" {
+    fn sqrt(x: f64) -> f64;
+    fn sin(x: f64) -> f64;
+    fn rand() -> i32;
+    fn TextEff_Rand(seed: *mut u32) -> u32;
+}
+
+struct Lights<'a> {
+    state: &'a mut State, lights: &'a mut [Light; 128], styles: &'a [Style; 256],
+    eye: Vec3, now: f64,
+}
+
+impl Pool {
+    // SAFETY: the C driver owns all four arrays and exclusively lends the
+    // state and dlights until this action returns. Eye and styles are inputs.
+    unsafe fn borrow(&self) -> Lights<'_> {
+        Lights {
+            state: &mut *self.state, lights: &mut *self.lights,
+            styles: &*self.styles, eye: *self.eye, now: self.time,
+        }
+    }
+}
+
+fn distance(a: Vec3, b: Vec3) -> f64 {
+    let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    unsafe { sqrt(f64::from(x*x + y*y + z*z)) }
+}
+
+impl Lights<'_> {
+    fn choose(&self, key: i32, owner: Option<Vec3>, hint: usize) -> Option<usize> {
+        if key != 0 && self.lights[hint].key == key { return Some(hint); }
+        let mut expired = None;
+        for (i, dl) in self.lights.iter().enumerate() {
+            if key != 0 && dl.key == key { return Some(i); }
+            if expired.is_none() && f64::from(dl.die) < self.now {
+                if key == 0 { return Some(i); }
+                expired = Some(i);
+            }
+        }
+        if expired.is_some() { return expired; }
+
+        // The dead band prevents nearby and distant lights swapping places
+        // on successive frames. Unowned temporary lights always get a slot.
+        if owner.is_some_and(|org| distance(org, self.eye) > 600.0) { return None; }
+        let (mut victim, mut worst, mut far) = (0, 0.0, 0.0);
+        for (i, dl) in self.lights.iter().enumerate() {
+            let dist = distance(dl.origin, self.eye) as f32;
+            let score = dist - dl.radius.abs();
+            if i == 0 || score > worst { (victim, worst, far) = (i, score, dist); }
+        }
+        if owner.is_some() && far < 1200.0 { None } else { Some(victim) }
+    }
+
+    fn alloc(&mut self, key: i32, owner: Option<Vec3>) -> &mut Light {
+        let hash = key as u32 as usize % self.state.hints.len();
+        let dl = match self.choose(key, owner, self.state.hints[hash] as usize) {
+            Some(i) => {
+                if key != 0 { self.state.hints[hash] = i as u16; }
+                &mut self.lights[i]
+            }
+            None => &mut self.state.discard,
+        };
+        *dl = Light { key, color: [1.0; 4], ..Light::default() };
+        dl
+    }
+
+    fn emit(&mut self, key: i32, org: Vec3, radius: f32, life: f64, rgb: Vec3) -> &mut Light {
+        let die = (self.now + life) as f32;
+        let dl = self.alloc(key, Some(org));
+        dl.origin = org;
+        dl.radius = radius;
+        dl.die = die;
+        dl.color = [rgb[0], rgb[1], rgb[2], 0.7];
+        dl
+    }
+
+    fn cast(&mut self, key: i32, org: Vec3, gs: &Glow) {
+        let style = gs[8] as i32;
+        let mut intensity = 1.0;
+        if (1..256).contains(&style) {
+            let ls = &self.styles[style as usize];
+            if ls.len != 0 {
+                let i = ((self.now * 10.0) as i32).rem_euclid(ls.len) as usize;
+                intensity = ((ls.map[i] as i32 - 97) * 22) as f32 / 255.0;
+            }
+        }
+        let die = (self.now + 0.001) as f32;
+        let dl = self.alloc(key, Some(org));
+        dl.die = die;
+        dl.origin = core::array::from_fn(|i| org[i] + gs[i + 4]);
+        dl.radius = if gs[9] >= 1.0 { gs[9] } else { 200.0 };
+        for (i, c) in dl.color.iter_mut().enumerate() {
+            if gs[i] != 0.0 { *c = gs[i]; }
+            if i < 3 { *c *= intensity; }
+        }
+    }
+
+    fn profile(&mut self, key: i32, org: Vec3, p: &Profile, rotate: bool, colored: bool) {
+        let mut radius = p.radius as f32;
+        if p.jitter != 0 {
+            radius -= (unsafe { TextEff_Rand(&mut self.state.seed) } % p.jitter) as f32;
+        }
+        let now = self.now;
+        let dl = self.alloc(key, Some(org));
+        dl.origin = org;
+        if rotate {
+            let phase = f64::from(org[0] + org[1]) + now * 3.0;
+            dl.origin[2] = (f64::from(org[2]) + unsafe { sin(phase) } * 16.0) as f32;
+        }
+        dl.radius = radius;
+        dl.die = (now + 0.01) as f32;
+        if colored { dl.color[..3].copy_from_slice(&p.color); }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_cl_alloc(
+    pool: &Pool, key: i32, layout: &Entities, base: *mut u8, count: i32,
+) -> *mut Light {
+    let org = (key > 0 && key < count).then(|| *layout.slot(base, key as usize).origin());
+    pool.borrow().alloc(key, org)
+}
+
+#[no_mangle]
+pub extern "C" fn h2_cl_decay(lights: &mut [Light; 128], now: f64, frame: f32) {
+    for dl in lights {
+        if f64::from(dl.die) < now || dl.decay == 0.0 || dl.radius == 0.0 { continue; }
+        if dl.radius > 0.0 {
+            dl.radius -= frame * dl.decay;
+            if dl.radius < 0.0 { dl.radius = 0.0; }
+        } else {
+            dl.radius += frame * dl.decay;
+            if dl.radius > 0.0 { dl.radius = 0.0; }
+        }
+    }
+}
+
+const FLASH: i32 = 2;
+const BRIGHT: i32 = 4;
+const DIM: i32 = 8;
+const DARK: i32 = 16; // quad in Quake
+const FIELD: i32 = 32; // pent in Quake
+const LIGHT: i32 = 64;
+const NODRAW: i32 = 128;
+const TORCH: i32 = 1;
+const CAST: i32 = 128;
+const NO_LIGHT: i32 = 256;
+
+#[no_mangle]
+pub extern "C" fn h2_cl_visuals(
+    frame: &Frame, actor: &mut Actor, applied: i32, force: &mut i32,
+    effects: i32, flags: i32, quake: i32,
+) -> i32 {
+    if applied == 0 {
+        *force = 0;
+        return 0;
+    }
+    actor.effects = effects;
+    actor.quake = if quake != 0 { effects & (DARK | FIELD) } else { 0 };
+    actor.darkfield = effects & !actor.quake & FIELD;
+    actor.alias_flash = (effects & FLASH) | (flags & FLASH_HELD);
+    actor.muzzle = if frame.missile != 0 { effects & FLASH } else { 0 };
+    1
+}
+
+// Ordered model flags -> particle.h rt_type_t. First match wins, even
+// when a magic missile's random particle is skipped.
+fn trail(flags: i32) -> i32 {
+    const TRAILS: [(u8, i32); 18] = [
+        (2, 2), (5, 4), (23, 17), (4, 3), (6, 5), (0, 0), (8, 7), (22, 16),
+        (9, 8), (11, 9), (13, 10), (1, 1), (7, 6), (17, 11), (18, 12),
+        (19, 13), (20, 14), (21, 15),
+    ];
+    if flags != 0 {
+        for (bit, kind) in TRAILS {
+            if flags & (1 << bit) != 0 { return kind; }
+        }
+    }
+    -1
+}
+
+fn jitter(radius: i32) -> f32 { (radius + (unsafe { rand() } & 31)) as f32 }
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_cl_lights(
+    frame: &Frame, actor: &mut Actor, org: &Vec3, alpha: i32, pimp: i32, gs: &Glow,
+    kind: i32, model_flags: i32, profile: *const Profile, flags: i32,
+) {
+    let mut lights = frame.pool.borrow();
+    let key = actor.index;
+    let effects = actor.effects;
+    let profile = profile.as_ref().filter(|p| {
+        frame.profiles != 0 && frame.dynamic != 0 && frame.extra != 0 && kind == ALIAS
+            && (key != frame.view || frame.chase != 0) && effects & NODRAW == 0
+            && alpha != 1 && (p.torch == 0 || frame.torch != 0)
+    });
+    // Muzzle flashes belong to the shot, not the standing light of a prop.
+    if actor.muzzle != 0 {
+        let dl = lights.emit(key, *org, jitter(200) * frame.intensity, 0.1, [1.0, 1.0, 0.5]);
+        dl.origin[2] += 16.0;
+        for i in 0..3 { dl.origin[i] += 18.0 * actor.forward[i]; }
+        dl.minlight = 32.0;
+    }
+    if pimp & NO_LIGHT == 0 {
+        for (mask, radius, rgb) in [
+            (effects & BRIGHT, 400, [0.8, 0.8, 1.0]),
+            (effects & DIM, 200, [0.8, 0.6, 0.2]),
+            (actor.quake & DARK, 200, [0.25, 0.25, 1.0]),
+            (actor.quake & FIELD, 200, [1.0, 0.25, 0.25]),
+        ] {
+            if mask != 0 {
+                let dl = lights.emit(key, *org, jitter(radius) * frame.intensity, 0.001, rgb);
+                if mask == BRIGHT { dl.origin[2] += 16.0; }
+            }
+        }
+        if effects & !actor.quake & DARK != 0 {
+            let dl = lights.emit(key, *org, jitter(200), 0.001, [1.0; 3]);
+            dl.dark = 1;
+            dl.color[3] = 1.0;
+        }
+        if effects & LIGHT != 0 { lights.emit(key, *org, 200.0, 0.001, [0.8, 0.4, 0.2]); }
+        if pimp & CAST != 0 {
+            lights.cast(key, *org, gs);
+        } else if let Some(p) = profile {
+            if effects & (BRIGHT | DIM | DARK | LIGHT) == 0 && actor.muzzle == 0 {
+                lights.profile(key, *org, p, model_flags & 8 != 0, frame.colored != 0);
+            }
+        } else if frame.torch != 0 && pimp & TORCH != 0 {
+            lights.emit(key, *org, 150.0, 0.001, [gs[0], gs[1], gs[2]]).origin[2] += 8.0;
+        }
+    }
+    let kind = trail(flags);
+    actor.trail = if kind == 13 && rand() & 3 != 0 { -1 } else { kind };
+    actor.trail_light = if profile.is_none() { kind } else { -1 };
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_cl_publish(
+    frame: &Frame, actor: &Actor, org: &Vec3, force: &mut i32, kind: i32, alpha: i32,
+    draw: &mut i32, ent: *mut u8, list: *mut *mut u8, count: &mut i32, capacity: i32,
+) {
+    // R_RocketTrail consumes the same random stream; sample *after* it.
+    let light = match actor.trail_light {
+        7 => Some((120, 0.01, [0.8, 0.2, 0.2])),
+        16 => Some((120, 0.01, [0.2, 0.8, 0.2])),
+        9 => Some((-120, 0.05, [0.2, 0.6, 0.2])),
+        11 if frame.extra != 0 => Some((240, 0.01, [0.3, 0.3, 0.8])),
+        13 if frame.extra != 0 => Some((240, 0.01, [0.1, 0.1, 0.8])),
+        15 if frame.extra != 0 => Some((240, 0.01, [0.9, 0.6, 0.1])),
+        _ => None,
+    };
+    if let Some((radius, life, color)) = light {
+        frame.pool.borrow().emit(actor.index, *org, (radius - rand() % 20) as f32, life, color);
+    }
+    *force = 0;
+    if (actor.index == frame.view && frame.chase == 0) || actor.effects & NODRAW != 0 { return; }
+    if h2_cl_visible(frame.renderer, kind, alpha, draw) == 0 { return; }
+    if *count < capacity {
+        *list.add(*count as usize) = ent;
+        *count += 1;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn h2_cl_visible(renderer: i32, kind: i32, alpha: i32, draw: &mut i32) -> i32 {
+    if renderer != 0 && kind != 0 {
+        if alpha == 1 { return 0; }
+        // WEBSOFT reads the alpha itself and must not inherit a drawflag.
+        if renderer == 2 && alpha != 0 && alpha < 255 { *draw |= 128; }
+    }
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_cl_self_light(
+    pool: &Pool, key: i32, msgtime: f64, active: i32, extra: i32, model: i32, org: &Vec3, gs: &Glow,
+) {
+    // A slot ever seen in the PVS must go dark when it leaves it.
+    if active != 0 && msgtime == 0.0 && (extra | model) & NO_LIGHT == 0 {
+        pool.borrow().cast(key, *org, gs);
+    }
+}

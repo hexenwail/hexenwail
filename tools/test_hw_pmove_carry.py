@@ -41,7 +41,7 @@ reliable message, and disconnect, svc_serverdata and "changing" clear it.
 
 Every run also applies a list of mutations to the sources in memory and
 requires each to be caught (the first is the pre-fix client), so a check
-that has gone blind fails here.  Stock python3 and a C compiler; compatibility.yml.
+that has gone blind fails here. Needs python3, rustc and a C compiler; compatibility.yml.
 
   python3 tools/test_hw_pmove_carry.py
 """
@@ -53,9 +53,13 @@ import argparse
 import sys
 import tempfile
 
+from hw_prediction_fixture import prediction_lib
+
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = "engine/hexen2/cl_hw.c"
 INC = "engine/hexen2/cl_hw_predict.inc"
+PRED = "engine/rust/src/cl_predict_hw.rs"
+PRED_SOURCE = (ROOT / PRED).read_text()
 PMOVE_C = "engine/hexenworld/shared/pmove.c"
 PMOVE_H = "engine/hexenworld/shared/pmove.h"
 SVUSER = "engine/rust/sv_user_hw/tests/sv_user_replay.c"
@@ -278,7 +282,7 @@ static result_t session (const vec3_t start, int upmove, float teleport_left, qb
 	sv_player_t sv;
 	hwcl_pred_flags_t f;
 	hwcl_usercmd_t c;
-	hwcl_pred_state_t out;
+	hwcl_pred_replay_t replay;
 	result_t r;
 	int n, i;
 
@@ -309,13 +313,14 @@ static result_t session (const vec3_t start, int upmove, float teleport_left, qb
 		if (sv.waterjumptime > 0)
 			r.jumped = 1;
 		HWCL_PredAck (&pr, ack, hist[ack].origin, hist[ack].velocity, &f, 0, realtime, HWCL_PRED_SNAP_DIST);
-		if (HWCL_PredReplay (&pr, HWCL_PredStepPmove, NULL, &out) < 0)
+		if (HWCL_PredBegin (&pr, &replay) < 0)
 		{
 			CHECK (0, "the replay fell back at command %d", n);
 			continue;
 		}
+		HWCL_PredSteps (&pr, &replay, HWCL_PredStepPmove, NULL);
 		for (i = 0; i < 3; i++)
-			e += (out.origin[i] - sv.origin[i]) * (out.origin[i] - sv.origin[i]);
+			e += (replay.state.origin[i] - sv.origin[i]) * (replay.state.origin[i] - sv.origin[i]);
 		e = sqrt (e);
 		if (e > r.max_err)
 		{
@@ -370,7 +375,8 @@ int main (void)
 
 
 def load():
-    return {p: (ROOT / p).read_text() for p in (CLHW, INC, PMOVE_C, PMOVE_H, SVUSER, SERVER_H)}
+    return {PRED: PRED_SOURCE, **{p: (ROOT / p).read_text()
+                                 for p in (CLHW, INC, PMOVE_C, PMOVE_H, SVUSER, SERVER_H)}}
 
 
 def function_body(src, name):
@@ -462,8 +468,9 @@ def build_and_run(cc, src, td):
     c = Path(td) / "p.c"
     exe = Path(td) / "p"
     c.write_text(prog)
+    mutant = src[PRED] if src[PRED] != PRED_SOURCE else None
     r = subprocess.run([cc, "-std=gnu99", "-O1", "-Wall", "-Wno-unused-function", "-Wno-unused-variable",
-                        "-Wno-unused-but-set-variable", "-o", str(exe), str(c), "-lm"],
+                        "-Wno-unused-but-set-variable", "-o", str(exe), str(c), *prediction_lib(td, mutant), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return ["does not build:\n" + r.stderr[-3000:]], ""
@@ -507,7 +514,8 @@ MUTANTS = [
     ("the step does not store waterjumptime", lambda s: sub(s, CLHW, STEP_STORE, "")),
     ("the step ignores the teleport lock", lambda s: sub(s, CLHW, STEP_TELE, "")),
     ("the lock's time is behind", lambda s: sub(s, CLHW, "(float)(realtime + 10.0) : 0;", "(float)(realtime - 10.0) : 0;")),
-    ("the ack seeds waterjumptime 0", lambda s: sub(s, INC, "\t\tp->ack_state.waterjumptime = last->after.waterjumptime;\n", "")),
+    ("the ack seeds waterjumptime 0", lambda s: sub(s, PRED, "self.ack_state = last.after;",
+        "self.ack_state = last.after; self.ack_state.waterjumptime = 0.0;")),
     ("hwsv keeps waterjumptime in the global pmove",
      lambda s: sub(s, SVUSER, "\tpmove.waterjumptime = host_client->waterjumptime;\n", "")),
     ("hwsv does not store waterjumptime",

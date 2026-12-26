@@ -155,7 +155,7 @@ Ask for `r_lerpmove 0` first. It costs one cvar and separates two different bugs
 - Still lagging with `r_lerpmove 0` → the entity really **is** behind. That is
   this problem: a rate-dependent controller in QC.
 - Correct with `r_lerpmove 0` → the entity is only **drawn** behind. That is
-  client-side interpolation (`engine/hexen2/cl_parse.c:872`), a different
+  client-side interpolation (`engine/rust/src/cl_parse_h2.rs`), a different
   investigation entirely.
 
 ## See also

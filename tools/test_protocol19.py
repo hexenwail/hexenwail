@@ -58,7 +58,6 @@ HARNESS = r'''
 #include "net_sys.h"
 #include "quakedef.h"
 #include "net_defs.h"
-#include "cl_baseline.h"
 #include "cl_muzzle.h"
 #include "cl_steplerp.h"
 #include <assert.h>
@@ -241,15 +240,9 @@ static void server_packets(int js) {
         SV_PrepareClientEntities(&peer, e, &net_message);
         assert(net_message.cursize == (limit == size ? size : 5));
     }
-    for (int skip = 1; skip >= 0; skip--) {
-        MSG_BeginReading();
-        assert(MSG_ReadByte() == svc_reference);
-        MSG_ReadByte(); MSG_ReadByte();
-        int bits = CL_ReadUpdateBits(MSG_ReadByte() & 127);
-        if (skip) CL_ParseUpdate2(bits); else CL_ParseUpdate(bits);
-        assert(MSG_ReadByte() == svc_clear_edicts && MSG_ReadByte() == 0);
-        assert(!msg_badread && msg_readcount == size);
-    }
+    assert(packet[0] == svc_reference && packet[size-2] == svc_clear_edicts && !packet[size-1]);
+    CL_ParseServerMessage();
+    assert(msg_readcount == size);
     assert(VectorCompare(got->angles, e->v.angles));
     assert(got->scale == 125 && got->abslight == 127 && got->frame == 1);
     assert(got->alpha == (sv_protocol == 100 ? 128 : 0));
@@ -258,13 +251,17 @@ static void server_packets(int js) {
         assert(fabs(got->lerpfinish - (sv.time + 48.0 / 255)) < 1e-7);
         assert(fabs(R_DeadlineBlend(sv.time + 24.0 / 255, sv.time, got->lerpfinish) - .5) < 1e-6);
         SZ_Init(&net_message, packet, sizeof(packet));
+        MSG_WriteByte(&net_message, U_SIGNAL | U_MOREBITS);
+        MSG_WriteByte(&net_message, U_MOREBITS2 >> 8);
+        MSG_WriteByte(&net_message, U_LERPFINISH >> 16);
         MSG_WriteByte(&net_message, 1);
         MSG_WriteByte(&net_message, 0);
-        MSG_BeginReading();
-        CL_ParseUpdate(U_LERPFINISH);
+        CL_ParseServerMessage();
         assert(got->lerpfinish == sv.time && R_DeadlineBlend(sv.time, sv.time, got->lerpfinish) == 1);
-        MSG_BeginReading();
-        CL_ParseUpdate(0);
+        SZ_Clear(&net_message);
+        MSG_WriteByte(&net_message, U_SIGNAL);
+        MSG_WriteByte(&net_message, 1);
+        CL_ParseServerMessage();
         assert(!(got->lerpflags & LERP_FINISH));
     }
     puts("server packets aligned");
@@ -336,19 +333,9 @@ def cut(text, start, end):
 
 
 def build(tmp):
-    cl = (H2 / 'cl_parse.c').read_text()
     dem = (H2 / 'cl_demo.c').read_text()
     inp = (H2 / 'cl_input.c').read_text()
     parsers = '\n'.join([
-        cut(cl, 'static const char *svc_strings', '/* Whether this stream'),
-        cut(cl, 'static entity_t *CL_EntityNum', 'static void CL_ParseStartSoundPacket'),
-        cut(cl, 'static int CL_ReadUpdateBits', 'static void CL_ParseClientdata'),
-        cut(cl, 'static void CL_DumpMessageContext', 'case svc_clientdata:'),
-        cut(cl, 'case svc_setangle:', 'case svc_setview:'),
-        cut(cl, 'case svc_version:', 'case svc_disconnect:'),
-        cut(cl, 'case svc_print:', 'case svc_centerprint:'),
-        cut(cl, 'case svc_spawnbaseline:', 'case svc_spawnstatic:'),
-        '}}}',
         cut(dem, 'static int CL_ReadDemoMessage (void)\n{', 'static int CL_GetDemoMessage'),
         cut(inp, 'void CL_SendMove (const usercmd_t *cmd)', 'void CL_InitInput'),
     ])
@@ -356,6 +343,7 @@ def build(tmp):
     c.write_text(HARNESS.replace('@PARSERS@', parsers))
     rust = ENGINE / 'rust'
     features = ('sizebuf', 'msg_io', 'world_trace', 'world_hull', 'world_link',
+                'cl_parse_h2', 'cl_entities_hw', 'strlcpy',
                 'link_ops', 'mathlib', 'world_move', 'sv_phys', 'sv_main_sound',
                 'sv_main_ents', 'sv_main_datagram', 'sv_main_connect', 'sv_input_h2')
     cfg = [f'--cfg=feature=\"{feature}\"' for feature in features]
@@ -371,10 +359,11 @@ def build(tmp):
     (tmp / 'mixer.inc').write_text(
         cut(dma, 'channel_t *SND_PickChannel (', '\n}') + '\n}\n' +
         cut(dma, 'void S_StartSound (', 'void S_StopAllSounds ('))
+    host = rust / 'cl_parse_h2/tests/callbacks.c'
     subprocess.run([*cc, '-DH2W_INTEGRATED', Path(__file__).with_name('test_client_baseline.c'),
-                    '-I', tmp, obj, '-Wl,--gc-sections', '-lm', '-o', baseline], check=True)
+                    '-DTEST_BASELINE', host, '-I', tmp, obj, '-Wl,--gc-sections', '-lm', '-o', baseline], check=True)
     subprocess.run([baseline], check=True)
-    subprocess.run([*cc, c, H2 / 'sv_user.c',
+    subprocess.run([*cc, '-DTEST_WIRE', c, host, H2 / 'cl_parse.c', H2 / 'sv_user.c',
                     rust / 'world_target.c', rust / 'phys_target.c', rust / 'sv_main_target.c',
                     obj, '-Wl,--gc-sections', '-lm', '-o', exe], check=True)
     return exe

@@ -42,6 +42,32 @@ void Host_Error (const char *fmt, ...)
 	longjmp(bad_model, 1);
 }
 
+/* H2 takes a complete message, not a bare payload. The normal end probe
+ * sets msg_badread too: a short payload must instead raise Host_Error.
+ * Keep the real cursor (including the command) visible to each assertion. */
+static int h2_packet(int command, int len)
+{
+	static byte packet[128];
+	sizebuf_t old = net_message;
+	assert(len >= 0 && (size_t)len < sizeof(packet));
+	packet[0] = command;
+	memcpy(packet + 1, old.data, len);
+	net_message.data = packet;
+	net_message.cursize = len + 1;
+	int failed = setjmp(bad_model);
+	if (!failed) CL_ParseServerMessage();
+	net_message = old;
+	if (!failed) assert(msg_badread && msg_readcount == len + 1);
+	else if (msg_badread) assert(strstr(diagnostic, "Bad server message"));
+	return !failed;
+}
+
+static void aligned(void);
+static void parse_static(int hw)
+{
+	if (hw) { HWCL_ParseStatic(); aligned(); }
+	else assert(h2_packet(svc_spawnstatic, net_message.cursize - 1));
+}
 /* Entity 767 (only on HW packet baselines), model 300, distinct high-bit
  * bytes, origin (1, -4, 8), angles (45, -90, -45), then another command. */
 static byte raven[] = {255, 2, 44, 1, 255, 213, 19, 170, 128, 97,
@@ -75,15 +101,13 @@ static void pose (const vec3_t origin, const vec3_t angles, int js)
 
 static void statics (int hw, int js)
 {
-	void (*parse)(void) = hw ? HWCL_ParseStatic : CL_ParseStatic;
 	entity_t *ent = &cl_static_entities[0];
 	entity_state3_t *b = &ent->baseline;
 
 	start(js, 0);
 	b->alpha = 42;
 	b->effects = 17;
-	parse();
-	aligned();
+	parse_static(hw);
 	assert(cl.num_statics == 1 && linked == ent && ent->model == &model);
 	assert(b->modelindex == 300 && b->colormap == 213 && ent->colormap == colors);
 	assert(b->frame == 255 && ent->frame == 255 && b->skin == 19 && ent->skinnum == 19);
@@ -95,8 +119,7 @@ static void statics (int hw, int js)
 
 	start(js, 0);
 	cl.num_statics = MAX_STATIC_ENTITIES;
-	parse();
-	aligned();
+	parse_static(hw);
 	assert(!linked && cl.num_statics == MAX_STATIC_ENTITIES && strstr(diagnostic, "Too many"));
 }
 
@@ -108,11 +131,8 @@ static void invalid_model (int js, int index)
 	record[0] = index;
 	record[1] = (unsigned)index >> 8;
 	net_message.data = record;
-	if (!setjmp(bad_model)) {
-		CL_ParseStatic();
-		abort();
-	}
-	assert(msg_readcount == 2 && !msg_badread && cl.num_statics == 1 && !linked);
+	assert(!h2_packet(svc_spawnstatic, net_message.cursize - 1));
+	assert(msg_readcount == 3 && !msg_badread && cl.num_statics == 1 && !linked);
 	assert(cl_static_entities[0].baseline.modelindex == index);
 	assert(strstr(diagnostic, "CL_ParseBaseline: bad modelindex"));
 	if (cl_protocol == 19)
@@ -346,12 +366,11 @@ static void test_hw_sound_channel (void)
 	}
 }
 
-static void parse_static_sound (int hw)
+static int parse_static_sound (int hw)
 {
-	if (hw)
-		HWCL_ParseStaticSound ();
-	else
-		CL_ParseStaticSound ();
+	if (!hw) return h2_packet(svc_spawnstaticsound, net_message.cursize);
+	HWCL_ParseStaticSound ();
+	return !msg_badread;
 }
 
 static void test_static_sound_units (void)
@@ -380,8 +399,8 @@ static void test_static_sound_units (void)
 					buf[n++] = volumes[v];
 					buf[n++] = attenuations[a];
 					packet_begin (buf, n);
-					parse_static_sound (hw);
-					assert (!msg_badread && msg_readcount == n && sound_calls == 1);
+					assert (parse_static_sound (hw));
+					assert (msg_readcount == n + !hw && sound_calls == 1);
 					assert (sound_sfx == &test_sfx);
 					assert (sound_origin[0] == 8 && sound_origin[1] == -16 && sound_origin[2] == 24);
 					assert (sound_vol == volumes[v] && sound_atten == attenuations[a]);
@@ -389,14 +408,14 @@ static void test_static_sound_units (void)
 					for (int cut = 0; cut < n; cut++) {
 						int expected = 0;
 						packet_begin (buf, cut);
-						parse_static_sound (hw);
+						assert (!parse_static_sound (hw));
 						for (unsigned f = 0; f < 6; f++) {
 							int width = (f == 3) ? index_width :
 								(widths[f < 3 ? f : f - 1]);
 							if (expected + width <= cut)
 								expected += width;
 						}
-						assert (msg_badread && msg_readcount == expected);
+						assert (msg_badread && msg_readcount == expected + !hw);
 						if (hw)
 							assert (sound_calls == (cut == n));
 						else if (cut >= 6 + index_width)
@@ -412,7 +431,7 @@ static void test_static_sound_units (void)
 	put_short (buf, &n, 0); put_short (buf, &n, 0); put_short (buf, &n, 0);
 	put_short (buf, &n, 0); buf[n++] = 128; buf[n++] = 64;
 	packet_begin (buf, n);
-	CL_ParseStaticSound ();
+	assert (parse_static_sound (0));
 	assert (sound_calls == 1 && sound_sfx == NULL);
 	cl.sound_precache[5] = NULL;
 	n = 6; buf[n++] = 5; buf[n++] = 128; buf[n++] = 64;
@@ -440,10 +459,8 @@ static void put_vec (byte *buf, int *n, int x, int y, int z)
 
 static int parse_explosion (int hw)
 {
-	if (hw)
-		HWCL_ParseParticleExplosion ();
-	else
-		CL_ParticleExplosion ();
+	if (!hw) return h2_packet(svc_particle_explosion, net_message.cursize);
+	HWCL_ParseParticleExplosion ();
 	return !msg_badread;
 }
 
@@ -451,10 +468,8 @@ static int parse_rain (int hw, int js)
 {
 	cl_protocol = PROTOCOL_RAVEN_112;
 	svs.js_protocol19 = js;
-	if (hw)
-		HWCL_ParseRainEffect ();
-	else
-		CL_ParseRainEffect ();
+	if (!hw) return h2_packet(svc_raineffect, net_message.cursize);
+	HWCL_ParseRainEffect ();
 	return !msg_badread;
 }
 
@@ -475,16 +490,15 @@ static void put_coords (byte *buf, int *n)
 	put_short (buf, n, 192);
 }
 
-static void parse_particle (int hw, int variant)
+static int parse_particle (int hw, int variant)
 {
-	if (variant == 1)
-		hw ? HWCL_ParseParticle () : CL_ParseParticleEffect ();
-	else if (variant == 2)
-		hw ? HWCL_ParseParticle2 () : CL_ParseParticleEffect2 ();
-	else if (variant == 3)
-		hw ? HWCL_ParseParticle3 () : CL_ParseParticleEffect3 ();
-	else
-		hw ? HWCL_ParseParticle4 () : CL_ParseParticleEffect4 ();
+	static const int commands[] = {0, svc_particle, svc_particle2, svc_particle3, svc_particle4};
+	if (!hw) return h2_packet(commands[variant], net_message.cursize);
+	if (variant == 1) HWCL_ParseParticle ();
+	else if (variant == 2) HWCL_ParseParticle2 ();
+	else if (variant == 3) HWCL_ParseParticle3 ();
+	else HWCL_ParseParticle4 ();
+	return !msg_badread;
 }
 
 static void particle_truncation (int variant, byte *buf, int len,
@@ -495,11 +509,11 @@ static void particle_truncation (int variant, byte *buf, int len,
 			int expected = 0;
 
 			packet_begin (buf, cut);
-			parse_particle (hw, variant);
+			assert (!parse_particle (hw, variant));
 			for (int f = 0; f < count; f++)
 				if (expected + widths[f] <= cut)
 					expected += widths[f];
-			assert (msg_badread && msg_readcount == expected);
+			assert (msg_badread && msg_readcount == expected + !hw);
 			assert (fx.calls == (hw ? 0 : 1));
 		}
 }
@@ -516,7 +530,7 @@ static void world_fx (void)
 	put_short (buf, &n, (unsigned short) -32768);
 	for (int hw = 0; hw <= 1; hw++) {
 		packet_begin (buf, n);
-		assert (parse_explosion (hw) && msg_readcount == n);
+		assert (parse_explosion (hw) && msg_readcount == n + !hw);
 		assert (wfx.calls == 1 && wfx.kind == 1);
 		assert (wfx.origin[0] == 8 && wfx.origin[1] == -16 && wfx.origin[2] == 24);
 		assert (wfx.color == -1234 && wfx.radius == 32767 && wfx.counter == -32768);
@@ -524,7 +538,7 @@ static void world_fx (void)
 		for (int cut = 0; cut < n; cut++) {
 			packet_begin (buf, cut);
 			assert (!parse_explosion (hw));
-			assert (msg_readcount == expected_cursor (cut, widths, 6));
+			assert (msg_readcount == expected_cursor (cut, widths, 6) + !hw);
 			assert (wfx.calls == (hw ? 0 : 1));
 		}
 	}
@@ -543,7 +557,7 @@ static void world_fx (void)
 			put_short (buf, &n, 0x8001);
 			put_short (buf, &n, 0xffff);
 			packet_begin (buf, n);
-			assert (parse_rain (hw, js) && msg_readcount == n);
+			assert (parse_rain (hw, js) && msg_readcount == n + !hw);
 			assert (wfx.calls == 1 && wfx.kind == 2 && wfx.z_dir == 0);
 			assert (wfx.origin[0] == 8 && wfx.origin[1] == -16 && wfx.origin[2] == 24);
 			assert (wfx.size[0] == 10 && wfx.size[1] == -6 && wfx.size[2] == 20);
@@ -555,7 +569,7 @@ static void world_fx (void)
 			for (int cut = 0; cut < n; cut++) {
 				packet_begin (buf, cut);
 				assert (!parse_rain (hw, js));
-				assert (msg_readcount == expected_cursor (cut, widths, 10));
+				assert (msg_readcount == expected_cursor (cut, widths, 10) + !hw);
 				assert (wfx.calls == (hw ? 0 : 1));
 			}
 		}
@@ -572,8 +586,8 @@ static void particles (void)
 	buf[n++] = 255; buf[n++] = 7;
 	for (int hw = 0; hw <= 1; hw++) {
 		packet_begin (buf, n);
-		parse_particle (hw, 1);
-		assert (!msg_badread && msg_readcount == n && fx.calls == 1 && fx.kind == 1);
+		assert (parse_particle (hw, 1));
+		assert (msg_readcount == n + !hw && fx.calls == 1 && fx.kind == 1);
 		assert (fx.a[0] == 8 && fx.a[1] == -16 && fx.a[2] == 24);
 		assert (fx.b[0] == -1 && fx.b[1] == 0 && fx.b[2] == 1);
 		assert (fx.color == 7 && fx.count == 1024);
@@ -588,8 +602,8 @@ static void particles (void)
 	put_short (buf, &n, 0x1234); buf[n++] = 17; buf[n++] = 28;
 	for (int hw = 0; hw <= 1; hw++) {
 		packet_begin (buf, n);
-		parse_particle (hw, 2);
-		assert (!msg_badread && msg_readcount == n && fx.calls == 1 && fx.kind == 2);
+		assert (parse_particle (hw, 2));
+		assert (msg_readcount == n + !hw && fx.calls == 1 && fx.kind == 2);
 		assert (fx.a[0] == 8 && fx.a[1] == -16 && fx.a[2] == 24);
 		assert (fx.b[0] == 1.5f && fx.b[1] == -2.25f && fx.b[2] == 0.125f);
 		assert (fx.c[0] == 4.5f && fx.c[1] == 6.75f && fx.c[2] == -8.125f);
@@ -597,7 +611,7 @@ static void particles (void)
 		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
 	}
 	packet_begin (buf, n); buf[n - 1] = 255;
-	CL_ParseParticleEffect2 ();
+	assert (parse_particle (0, 2));
 	assert (fx.effect == (ptype_t) 255);
 	packet_begin (buf, n); HWCL_ParseParticle2 ();
 	assert (fx.effect == HW_H2ParticleMap (255) && fx.effect == pt_static);
@@ -611,8 +625,8 @@ static void particles (void)
 	put_short (buf, &n, (unsigned short) -123); buf[n++] = 9; buf[n++] = 28;
 	for (int hw = 0; hw <= 1; hw++) {
 		packet_begin (buf, n);
-		parse_particle (hw, 3);
-		assert (!msg_badread && msg_readcount == n && fx.calls == 1 && fx.kind == 3);
+		assert (parse_particle (hw, 3));
+		assert (msg_readcount == n + !hw && fx.calls == 1 && fx.kind == 3);
 		assert (fx.b[0] == 32 && fx.b[1] == 64 && fx.b[2] == 128);
 		assert (fx.color == -123 && fx.count == 9);
 		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
@@ -625,8 +639,8 @@ static void particles (void)
 	buf[n++] = 64; put_short (buf, &n, 321); buf[n++] = 33; buf[n++] = 28;
 	for (int hw = 0; hw <= 1; hw++) {
 		packet_begin (buf, n);
-		parse_particle (hw, 4);
-		assert (!msg_badread && msg_readcount == n && fx.calls == 1 && fx.kind == 4);
+		assert (parse_particle (hw, 4));
+		assert (msg_readcount == n + !hw && fx.calls == 1 && fx.kind == 4);
 		assert (fx.radius == 64 && fx.color == 321 && fx.count == 33);
 		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
 	}
@@ -644,6 +658,8 @@ static void check_plaque (int index, const char *expected)
 	CL_ReadPlaque ();
 	assert (!strcmp (plaque_message, expected));
 	assert (!msg_badread && msg_readcount == 2 && MSG_ReadByte () == 0x5a);
+	plaque_message = "stale";
+	assert (h2_packet(svc_plaque, 2) && !strcmp(plaque_message, expected));
 }
 
 static void plaques (void)
@@ -660,6 +676,8 @@ static void plaques (void)
 	plaque_message = "stale";
 	CL_ReadPlaque ();
 	assert (!strcmp (plaque_message, "") && msg_badread && msg_readcount == 0);
+	plaque_message = "stale";
+	assert (!h2_packet(svc_plaque, 1) && !strcmp(plaque_message, "") && msg_readcount == 1);
 }
 
 int main (void)

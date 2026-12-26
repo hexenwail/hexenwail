@@ -42,7 +42,6 @@ def main():
     assert "V_ResetPunchAngle ();" not in function(
         "engine/hexen2/cl_hw.c", "static void HWCL_ResetPresentation")
     clear_state = function("engine/hexen2/cl_main.c", "void CL_ClearState (void)")
-    assert "memset (&cl, 0, sizeof(cl));\n\tV_ResetPunchAngle ();" in clear_state
     assert "V_DecayPunchAngle ();" in hw
     assert "HWCL_ViewModelVisible" in view
 
@@ -63,7 +62,11 @@ typedef int qboolean;
 typedef struct qmodel_s { int id, numframes; } qmodel_t;
 typedef float vec3_t[3];
 typedef struct { qmodel_t *model; int frame, effects, scale, drawflags, abslight, lerpflags; } entity_t;
-typedef struct efrag_s { struct efrag_s *entnext; } efrag_t;
+typedef struct efrag_s { void *other[3]; struct efrag_s *entnext; } efrag_t;
+typedef unsigned char byte;
+extern void h2_cl_clear(void *, size_t, void *, int, size_t);
+extern void h2_cl_clear_pools(void *, size_t, void *, size_t, void *, size_t, void *, size_t);
+extern efrag_t *h2_cl_link_pool(efrag_t *, int, byte *, byte *, byte *, byte *, byte *, byte *);
 typedef struct { int value; } dlight_t;
 typedef struct { int value; } lightstyle_t;
 typedef struct { int cleared; } sizebuf_t;
@@ -73,8 +76,8 @@ typedef struct {
     vec3_t punchangle;
     double punchtime, time;
     efrag_t *free_efrags;
-    int current_frame, current_sequence, reference_frame, last_frame, last_sequence;
-    int need_build, num_statics;
+    byte current_frame, current_sequence, reference_frame, last_frame, last_sequence, need_build;
+    int num_statics;
 } client_state_t;
 typedef struct { int weaponframe, effects, scale, drawflags, abslight; } hwcl_entity_state_t;
 static struct { int stats[32]; } hwcl_server_state;
@@ -179,7 +182,7 @@ int main(void) {
               function("engine/hexen2/view.c", "void V_ResetPunchAngle") + "\n" +
               function("engine/hexen2/view.c", "void V_SetPunchAngle") + "\n" +
               function("engine/hexen2/view.c", "void V_DecayPunchAngle") + "\n" +
-              function("engine/hexen2/cl_main.c", "void CL_ClearState (void)") + "\n" +
+              clear_state + "\n" +
               function("engine/hexen2/cl_hw.c",
                        "static int HWCL_ClampModelFrame") + "\n" +
               function("engine/hexen2/cl_hw.c",
@@ -189,9 +192,12 @@ int main(void) {
         cfile = Path(tmp) / "presentation.c"
         binary = Path(tmp) / "presentation"
         cfile.write_text(source)
+        subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
+                        "--offline", "--release", "--features", "cl_entities", "--target-dir", tmp], check=True)
         subprocess.run([
             os.environ.get("CC", "cc"), "-std=c99", "-Wall", "-Wextra",
-            "-Werror", str(cfile), "-o", str(binary)
+            "-Werror", str(cfile), str(Path(tmp) / "release/libengine_rs.a"),
+            "-Wl,--gc-sections", "-lm", "-o", str(binary)
         ], check=True)
         subprocess.run([str(binary)], check=True)
 

@@ -8,7 +8,7 @@ mod that ships only music/trackNN rips was silent under ALL CODECS.  Worse,
 under CD ONLY the svc_midi_name that follows svc_cdtrack called BGM_Stop and
 closed the trackNN stream that had just opened.
 
-Three checks, stock python3 and a C compiler ($CC, default cc):
+Three checks, using Python 3, Rust and a C compiler ($CC, default cc):
 
 1. Compile the actual map, track and startup selection against a virtual
    filesystem, drive, named player and stream decoder. Archive entries are
@@ -23,7 +23,6 @@ An optional path checks another tree, e.g. master before #819, which fails.
 """
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -78,18 +77,14 @@ typedef int qboolean;
 #define CODECTYPE_VORBIS 1
 #define CODECTYPE_MP3 2
 #define CDRIPTYPE(t) ((t) & (CODECTYPE_VORBIS | CODECTYPE_MP3))
-enum { ca_disconnected, ca_connected, STREAM_NONE, svc_cdtrack, svc_midi_name };
+enum { ca_disconnected, ca_connected, STREAM_NONE, svc_serverinfo=11, svc_cdtrack=32, svc_midi_name=36 };
 static struct { unsigned int path_id; } world;
 static struct {
 	typeof(world) *worldmodel;
-	int cdtrack, looptrack;
-	char midi_name[MAX_QPATH];
 } cl = {.worldmodel = &world};
 static struct { int state, demoplayback, demorecording, demoseeking, forcetrack; } cls;
-static qboolean cl_music_from_serverinfo;
-static int incoming;
-static int MSG_ReadByte (void) { return incoming; }
-static const char *MSG_ReadString (void) { return "court"; }
+extern void CL_PlayMapMusic(void);
+extern void music_packet(int, int, const char *, int, int, int, int);
 typedef struct { const char *name; char string[32]; float value; int integer; } cvar_t;
 static cvar_t bgmtype = {"bgmtype", "", 0, 0};
 static cvar_t bgm_extmusic = {"bgm_extmusic", "", 0, 0};
@@ -470,41 +465,41 @@ int main (void)
 def check_c():
     bg = BGMUSIC.read_text(encoding="latin-1")
     sd = SND_DMA.read_text(encoding="latin-1")
-    cl = CL_PARSE.read_text(encoding="latin-1")
     parts = [lift(bg, signature + " (", BGMUSIC) for signature in (
         "void BGM_Stop", "static qboolean BGM_PlayPackFile", "static qboolean BGM_AllowStartupMusic",
         "void BGM_PlayStartupMusic", "static qboolean BGM_PlayTrack", "void BGM_PlayMapMusic")]
-    parts += [lift(cl, signature + " (", CL_PARSE) for signature in (
-        "static qboolean CL_ForcedMusicTrack", "void CL_PlayMapMusic")]
     parts.append(lift(sd, "static void S_MusicCfgMigrate_f (", SND_DMA))
     if not all(parts):
         return
     parser = r'''
 static void message (int code, int track)
 {
-    incoming = track;
-    switch (code) {
-    case svc_cdtrack: %s
-    case svc_midi_name: %s
-    }
+    music_packet(code, track, bgmtype.string, cls.demoplayback, cls.demorecording,
+                 cls.demoseeking, cls.forcetrack);
 }
 static void signon (int track)
 {
-    %s
+    message (svc_serverinfo, 0);
     message (svc_cdtrack, track);
     message (svc_midi_name, 0);
 }
-''' % (case_body(cl, "svc_cdtrack"), case_body(cl, "svc_midi_name"),
-       re.search(r"cl_music_from_serverinfo\s*=\s*\w+;",
-                 lift(cl, "static void CL_ParseServerInfo (", CL_PARSE)).group())
+'''
     src = "\n".join([PRELUDE, *parts, parser, CASES])
     cc = os.environ.get("CC", "cc")
     with tempfile.TemporaryDirectory() as tmp:
         c = Path(tmp) / "t.c"
         exe = Path(tmp) / "t"
         c.write_text(src)
+        rust = ROOT / "engine/rust"
+        subprocess.run(["cargo", "build", "--offline", "--quiet", "--release",
+                        "--manifest-path", rust / "Cargo.toml", "--target-dir", tmp,
+                        "--features", "cl_parse_h2,strlcpy"], check=True)
         r = subprocess.run([cc, "-std=gnu99", "-Wall", "-Wno-unused-function",
                             "-Wno-unused-variable", "-Wno-unused-parameter",
+                            "-DTEST_MUSIC", "-DWEBSOFT", "-I", ROOT / "common",
+                            "-I", CL_PARSE.parent, "-I", SND_DMA.parent, "-I", rust,
+                            CL_PARSE, rust / "cl_parse_h2/tests/callbacks.c",
+                            Path(tmp) / "release/libengine_rs.a", "-lm",
                             "-o", str(exe), str(c)], capture_output=True, text=True)
         if r.returncode:
             fail("compile:\n" + r.stderr)
@@ -513,11 +508,6 @@ static void signon (int track)
         sys.stdout.write(r.stdout)
         if r.returncode:
             fail("BGM_PlayMapMusic / S_MusicCfgMigrate_f cases")
-
-
-def case_body(text, label):
-    m = re.search(r"case\s+%s\s*:(.*?)(?=\n\t\tcase\s+svc_)" % label, text, re.S)
-    return m.group(1) if m else None
 
 
 check_c()

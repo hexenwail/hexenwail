@@ -1,0 +1,496 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Hexen II save slots and hub GIPs (both host_cmd.c targets and host_async.c).
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2001 contributors of the Anvil of Thyrion project
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
+// Copyright (C) 2026 Hexenwail contributors.
+//
+// Each command, nested hub restore and worker commit has its own stack cursor.
+// Only libc stream operations run inside a step: the C driver owns files,
+// paths, engine layouts and callbacks (which can re-enter or longjmp). The
+// worker borrows just its immutable savedata_t; no engine state is shared.
+
+use core::ffi::{c_char, c_int, c_void, CStr};
+
+const VERSION: i32 = 5;
+const COMMENT: usize = 39;
+const BLOCK: usize = 32768;
+const CVARS: [&CStr; 5] = [c"deathmatch", c"coop", c"teamplay", c"randomclass", c"_cl_playerclass"];
+
+// POD snapshot, never written as binary. h2ded omits the last line and keeps
+// double precision; listen snapshots round their clock before submission.
+#[repr(C)]
+pub struct Snapshot {
+    version: i32,
+    comment: [c_char; COMMENT + 1],
+    spawn: [f32; 16],
+    skill: i32,
+    map: [c_char; 64],
+    time: f64,
+    clients: i32,
+    modes: [f32; 5],
+    masks: [u32; 2],
+    artifact: i32,
+    destination: [c_char; 256],
+    userdir: [c_char; 256],
+}
+
+fn comment(level: &[u8], date: &[u8]) -> [u8; COMMENT + 1] {
+    let mut text = [b'_'; COMMENT + 1];
+    let copy = |out: &mut [u8], input: &[u8]| {
+        for (dst, &src) in out.iter_mut().zip(input) {
+            if src != b' ' { *dst = src; }
+        }
+    };
+    copy(&mut text[..20], level);
+    copy(&mut text[21..37], date);
+    text[COMMENT] = 0;
+    text
+}
+
+// Slot operations. The incoming `answer` is the result of the last callback.
+// The two worker paths (native, web) differ only in reporting errors.
+#[repr(i32)]
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind { Save, Named, Load, Delete, Erase, Commit, Purge }
+
+#[repr(i32)]
+#[derive(Clone, Copy)]
+pub enum Action {
+    Begin, Command, Usage, Inactive, Intermission, GetName, Invalid, Health, Dead,
+    Saving, Wait, SaveLevel, Directory, LongPath, Mkdir, MkdirFailed, CleanSlot,
+    UnlinkClients, Announce, Snapshot, Submit, Remember, CopyOut, InfoPath,
+    OpenWrite, CannotWrite, Write, SaveFailed, Disconnect, ClearHub, GameKeys,
+    Loading, OpenRead, BadVersion, Truncated, SetSkill, Reset, SetClients, SetMode,
+    Masks, Artifact, Close, ClearAgain, CopyIn, CopyFailed, LoadLevel, Console,
+    SpawnParms, RestoreClass, Pause, Connect, RemoveSlot, RemoveInfo, RemoveDir,
+    First, Unlink, EndSearch, Overflow, Missing, Done, Failed,
+}
+
+#[repr(C)]
+pub struct Slot {
+    action: Action,
+    kind: Kind,
+    client: i32,
+    quiet: i32,
+    answer: i32,
+    index: i32,
+    limit: i32,
+    version: i32,
+    number: i32,
+    value: f32,
+    masks: [u32; 2],
+    map: [c_char; 64],
+    name: *const c_char,
+    cvar: *const c_char,
+}
+
+impl Slot {
+    fn validate(&mut self, name: Option<&[u8]>) -> Action {
+        use Action::*;
+        let Some(name) = name else { return Invalid };
+        if (self.client != 0 && self.kind != Kind::Delete && name.is_empty())
+            || name.first() == Some(&b'.') || name.windows(2).any(|p| p == b"..") {
+            return Invalid;
+        }
+        if self.kind == Kind::Delete { Directory } else { self.check_health() }
+    }
+
+    fn check_health(&self) -> Action {
+        if self.index < self.limit { Action::Health }
+        else if self.client != 0 { Action::Saving }
+        else { Action::SaveLevel }
+    }
+
+    fn worker_error(&mut self, status: i32) -> Action {
+        self.number = status;
+        Action::Failed
+    }
+
+    fn snapshot_or_copy(&self) -> Action {
+        if self.client != 0 { Action::Snapshot } else { Action::CopyOut }
+    }
+
+    fn next_mode(&mut self, file: &mut stream::File) -> Action {
+        // Older saves can stop anywhere after the map. Failed conversions
+        // leave the reset values and the running session's masks/selection.
+        while let Some(name) = CVARS.get(self.index as usize) {
+            self.index += 1;
+            if let Some(value) = file.float() {
+                if value >= 0.0 && (self.client != 0 || self.index < 5) {
+                    self.value = value;
+                    self.cvar = name.as_ptr();
+                    return Action::SetMode;
+                }
+            }
+        }
+        file.masks(&mut self.masks);
+        Action::Masks
+    }
+
+    fn read_info(&mut self, file: &mut stream::File) -> Action {
+        self.version = file.version();
+        if self.version != VERSION { return Action::BadVersion; }
+        file.skip_comment();
+        for _ in 0..16 { file.float(); } // SV_SaveSpawnparms refreshes these after load.
+        let Some(skill) = file.float() else { return Action::Truncated };
+        // 1.06 stored skill as a float. C promotes to double before adding 0.1.
+        let skill = f64::from(skill) + 0.1;
+        self.number = if skill < 2147483648.0 { skill as i32 } else { i32::MIN };
+        Action::SetSkill
+    }
+
+    fn next(&mut self, file: &mut stream::File, name: Option<&[u8]>, userdir: &[u8]) -> Action {
+        use Action::*;
+        let client = self.client != 0;
+        let worker = self.kind == Kind::Commit;
+        let load = self.kind == Kind::Load;
+        match self.action {
+            Begin => match self.kind {
+                Kind::Purge => First,
+                Kind::Erase => if name.is_some_and(|n| n.starts_with(userdir)) { RemoveSlot } else { Failed },
+                Kind::Commit => CleanSlot,
+                Kind::Named => self.validate(name),
+                _ if self.answer == 0 => Failed,
+                _ => Command,
+            },
+            Command if self.kind == Kind::Save && self.limit == 0 => Inactive,
+            Command if self.kind == Kind::Save && client && self.number != 0 => Intermission,
+            Command if self.answer != 2 => Usage,
+            Command if load => if client { Disconnect } else { ClearHub },
+            Command => GetName,
+            GetName if load => Directory,
+            GetName => self.validate(name),
+            Health if self.answer != 0 && self.value <= 0.0 => Dead,
+            Health => { self.index += 1; self.check_health() }
+            Saving if self.answer != 0 => Wait,
+            Saving | Wait => SaveLevel,
+            SaveLevel if self.answer != 0 => Failed,
+            SaveLevel => Directory,
+            GameKeys => GetName,
+            Directory if self.kind == Kind::Delete => if self.answer == 0 { RemoveSlot } else { Failed },
+            Directory if self.answer != 0 => LongPath,
+            Directory if load => Loading,
+            Directory => Mkdir,
+            Mkdir if self.answer != 0 => MkdirFailed,
+            Mkdir if !client => CleanSlot,
+            Mkdir | CleanSlot if !worker => UnlinkClients,
+            CleanSlot => CopyOut,
+            UnlinkClients if self.quiet == 0 => Announce,
+            UnlinkClients | Announce => self.snapshot_or_copy(),
+            Snapshot if client => Submit,
+            Snapshot => Write,
+            Submit => Remember,
+            Remember if load && self.answer != 0 => Connect,
+            Remember | Connect | RemoveDir | EndSearch => Done,
+            CopyOut if self.answer != 0 => if worker { self.worker_error(1) } else { SaveFailed },
+            CopyOut | Loading => InfoPath,
+            InfoPath if self.answer != 0 => if worker { self.worker_error(2) } else { Overflow },
+            InfoPath => if load { OpenRead } else { OpenWrite },
+            OpenWrite if self.answer == 0 => if worker { self.worker_error(3) } else { CannotWrite },
+            CannotWrite => SaveFailed,
+            OpenWrite => if worker { Write } else { Snapshot },
+            Write if self.answer != 0 => if worker { self.worker_error(4) } else { SaveFailed },
+            Write => Done,
+            Disconnect => ClearHub,
+            ClearHub => if client { GameKeys } else { GetName },
+            OpenRead if self.answer == 0 => Missing,
+            OpenRead => self.read_info(file),
+            SetSkill | Reset if self.index < 4 => {
+                self.cvar = CVARS[self.index as usize].as_ptr();
+                self.index += 1;
+                Reset
+            }
+            SetSkill | Reset => {
+                if !file.map(&mut self.map) { return Truncated; }
+                file.float(); // playtime is authoritative in the GIP
+                self.index = 0;
+                if let Some(clients @ 1..) = file.decimal() {
+                    self.number = clients.min(self.limit);
+                    SetClients
+                } else { self.next_mode(file) }
+            }
+            SetClients | SetMode => self.next_mode(file),
+            Masks if client => if let Some(id) = file.decimal() { self.number = id; Artifact } else { Close },
+            Masks | Artifact => Close,
+            Close => ClearAgain,
+            ClearAgain => CopyIn,
+            CopyIn if self.answer != 0 => CopyFailed,
+            CopyIn => LoadLevel,
+            LoadLevel if self.answer == 0 => SpawnParms,
+            LoadLevel if client => Console,
+            SpawnParms => RestoreClass,
+            RestoreClass => Pause,
+            Pause => if client { Remember } else { Done },
+            RemoveSlot => RemoveInfo,
+            RemoveInfo => RemoveDir,
+            First | Unlink => if self.answer != 0 { Unlink } else { EndSearch },
+            _ => Failed,
+        }
+    }
+}
+
+// Mode 0: changelevel2, 1: clients.gip, 2: load, 3: restart restore.
+#[repr(i32)]
+#[derive(Clone, Copy)]
+pub enum Phase {
+    Save, Load, Restore, Path, ShowPath, OpenRead, OpenWrite, CannotWrite,
+    SaveFailed, Missing, BadVersion, Truncated, Overflow, Inactive, Header,
+    SaveEffects, SavePages, WriteGlobals, BeginEdicts, Inspect, WriteEdict,
+    Advance, Finish, Spawn, SpawnFailed, LoadEffects, LoadPages, ResetDropped,
+    Token, BlockOverflow, BadBrace, Globals, ParseEdict, Restored, Extend,
+    Link, Model, Correct, Close, Dropped, Warn, Clock, ServerFlags, Reenter,
+    Corrected, LoadClients, StartClients, Client, Execute, Inventory, Page,
+    Claim, NextClient, SaveClients, Done, Failed,
+}
+
+#[repr(C)]
+pub struct Gip {
+    phase: Phase,
+    mode: i32,
+    client: i32,
+    writing: i32,
+    answer: i32,
+    version: i32,
+    index: i32,
+    limit: i32,
+    number: i32,
+    free: i32,
+    model: i32,
+    corrected: i32,
+    value: f32,
+    skill: f32,
+    time: f64,
+    old_time: f64,
+    map: [c_char; 64],
+}
+
+impl Gip {
+    fn inspect(&self) -> Phase {
+        if self.index < self.limit { Phase::Inspect } else { Phase::Finish }
+    }
+
+    fn advance(&mut self, clients: bool) -> Phase {
+        self.index += 1;
+        if clients { Phase::Advance } else { self.inspect() }
+    }
+
+    fn read_header(&mut self, file: &mut stream::File) -> Phase {
+        self.version = file.version();
+        if self.version != VERSION { return Phase::BadVersion; }
+        if self.mode == 1 { return Phase::LoadPages; }
+        file.skip_comment();
+        let Some(skill) = file.float() else { return Phase::Truncated };
+        if !file.map(&mut self.map) { return Phase::Truncated; }
+        let Some(time) = file.float() else { return Phase::Truncated };
+        self.skill = skill;
+        self.time = time.into();
+        Phase::Spawn
+    }
+
+    fn finish(&self) -> Phase {
+        if self.mode != 1 && self.corrected != 0 { Phase::Corrected } else { Phase::Done }
+    }
+
+    fn next(&mut self, file: &mut stream::File) -> Phase {
+        use Phase::*;
+        let clients = self.mode == 1;
+        match self.phase {
+            Load if clients && self.answer == 0 => Inactive,
+            Save | Load => Path,
+            Path if self.answer != 0 => Overflow,
+            Path if self.writing != 0 => OpenWrite,
+            Path if self.mode == 0 => ShowPath,
+            Path | ShowPath => OpenRead,
+            OpenWrite if self.answer == 0 => CannotWrite,
+            CannotWrite => SaveFailed,
+            OpenWrite => {
+                file.integer(VERSION);
+                if clients { SavePages } else { Header }
+            }
+            Header => { file.write_header(self.skill, self.time); SaveEffects }
+            SaveEffects => SavePages,
+            SavePages if !clients => { file.integer(-1); WriteGlobals }
+            SavePages | WriteGlobals => { self.index = 1; BeginEdicts }
+            BeginEdicts | Advance => self.inspect(),
+            // Archive overrides skip *both* the write and host_client++.
+            Inspect if self.answer != 0 => self.advance(false),
+            Inspect if clients && self.free != 0 => self.advance(true),
+            Inspect => { file.integer(self.index); WriteEdict }
+            WriteEdict => self.advance(clients),
+            Finish if self.answer != 0 => SaveFailed,
+            Finish | Corrected | SaveClients => Done,
+            OpenRead if self.answer == 0 => if self.mode == 2 { Missing } else { Failed },
+            OpenRead => self.read_header(file),
+            Spawn if self.answer == 0 => SpawnFailed,
+            Spawn => LoadEffects,
+            LoadEffects => LoadPages,
+            LoadPages if self.client != 0 => ResetDropped,
+            LoadPages | ResetDropped | Globals | Correct => file.block(&mut self.number),
+            Token if self.answer == 0 => Close,
+            Token if self.answer < 0 => BadBrace,
+            Token if self.number == -1 => Globals,
+            Token => ParseEdict,
+            ParseEdict if (1..=3).contains(&self.mode) => Restored,
+            ParseEdict | Restored if self.free != 0 => file.block(&mut self.number),
+            ParseEdict | Restored if self.number >= self.limit => Extend,
+            ParseEdict | Restored | Extend => Link,
+            Link if self.model != 0 && self.value != 0.0 => Model,
+            Model if self.answer as f32 != self.value => { self.corrected = 1; Correct }
+            Link | Model => file.block(&mut self.number),
+            Close if self.client != 0 => Dropped,
+            Dropped if self.answer > 0 => Warn,
+            Close | Dropped | Warn => if clients { Done } else { Clock },
+            Clock if self.mode == 0 || self.mode == 3 => ServerFlags,
+            ServerFlags => Reenter,
+            Clock | Reenter => self.finish(),
+            Restore => LoadClients,
+            LoadClients if self.answer != 0 => Failed,
+            LoadClients => {
+                self.value = if self.mode == 3 { 0.0 } else { (self.time - self.old_time) as f32 };
+                StartClients
+            }
+            StartClients | NextClient => if self.index < self.limit { Client } else { SaveClients },
+            Client if self.answer != 0 => Execute,
+            Execute if self.client != 0 => Inventory,
+            Execute if self.limit > 0 => { self.number = 0; Page }
+            Page if self.free != 0 || self.answer == self.index => Claim,
+            Page if self.number + 1 < self.limit => { self.number += 1; Page }
+            Client | Execute | Inventory | Claim | Page => { self.index += 1; NextClient }
+            _ => Failed,
+        }
+    }
+}
+
+// Opaque libc streams share scan whitespace, float rounding, EOF and pushback
+// with the effect, inventory and VM codecs. No FILE or engine pointer escapes.
+mod stream {
+    use super::*;
+    use core::{ptr, slice};
+
+    extern "C" {
+        fn fprintf(f: *mut c_void, fmt: *const c_char, ...) -> c_int;
+        fn fscanf(f: *mut c_void, fmt: *const c_char, ...) -> c_int;
+        fn fgetc(f: *mut c_void) -> c_int;
+        fn feof(f: *mut c_void) -> c_int;
+    }
+
+    pub(super) struct File {
+        f: *mut c_void,
+        block: *mut c_char,
+        name: *const c_char,
+        styles: *const *const c_char,
+    }
+
+    impl File {
+        fn new(f: *mut c_void) -> Self {
+            Self { f, block: ptr::null_mut(), name: ptr::null(), styles: ptr::null() }
+        }
+
+        fn scan(&self, fmt: &CStr) -> Option<i32> {
+            let mut n = 0;
+            (unsafe { fscanf(self.f, fmt.as_ptr(), &mut n as *mut i32) } == 1).then_some(n)
+        }
+
+        pub(super) fn version(&self) -> i32 { self.scan(c"%i\n").unwrap_or(-1) }
+        pub(super) fn decimal(&self) -> Option<i32> { self.scan(c"%d\n") }
+        pub(super) fn skip_comment(&self) { unsafe { fscanf(self.f, c"%*32767s\n".as_ptr()); } }
+        pub(super) fn float(&self) -> Option<f32> {
+            let mut n = 0.0;
+            (unsafe { fscanf(self.f, c"%f\n".as_ptr(), &mut n as *mut f32) } == 1).then_some(n)
+        }
+        pub(super) fn map(&self, map: &mut [c_char; 64]) -> bool {
+            unsafe { fscanf(self.f, c"%63s\n".as_ptr(), map.as_mut_ptr()) == 1 }
+        }
+        pub(super) fn masks(&self, masks: &mut [u32; 2]) {
+            for n in masks { unsafe { fscanf(self.f, c"%u\n".as_ptr(), n as *mut u32); } }
+        }
+        pub(super) fn integer(&self, n: i32) { unsafe { fprintf(self.f, c"%i\n".as_ptr(), n); } }
+        fn real(&self, n: f64) { unsafe { fprintf(self.f, c"%f\n".as_ptr(), n); } }
+        unsafe fn string(&self, s: *const c_char) { fprintf(self.f, c"%s\n".as_ptr(), s); }
+
+        pub(super) fn write_header(&self, skill: f32, time: f64) {
+            unsafe {
+                self.string(self.block);
+                self.real(skill.into());
+                self.string(self.name);
+                self.real(time);
+                for &style in slice::from_raw_parts(self.styles, 256) {
+                    self.string(if style.is_null() { c"m".as_ptr() } else { style });
+                }
+            }
+        }
+
+        pub(super) fn block(&self, number: &mut i32) -> Phase {
+            unsafe {
+                if feof(self.f) != 0 { return Phase::Close; }
+                if let Some(n) = self.scan(c"%i\n") { *number = n; }
+                let mut len = 0;
+                while len < BLOCK - 1 {
+                    let c = fgetc(self.f);
+                    if c <= 0 { break; }
+                    *self.block.add(len) = c as c_char;
+                    len += 1;
+                    if c == b'}' as i32 { break; }
+                }
+                if len == BLOCK - 1 { return Phase::BlockOverflow; }
+                *self.block.add(len) = 0;
+                Phase::Token
+            }
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Host_SaveComment(out: *mut [u8; COMMENT + 1], level: *const c_char, date: *const c_char) {
+        out.write(comment(CStr::from_ptr(level).to_bytes(), CStr::from_ptr(date).to_bytes()));
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Host_ReadSaveTitle(f: *mut c_void, title: *mut u8, scratch: *mut c_char) -> i32 {
+        if File::new(f).version() != VERSION { return 0; }
+        fscanf(f, c"%79s\n".as_ptr(), scratch);
+        let name = CStr::from_ptr(scratch).to_bytes();
+        let len = name.len().min(COMMENT);
+        for (i, &c) in name[..len].iter().enumerate() {
+            *title.add(i) = if c == b'_' { b' ' } else { c };
+        }
+        *title.add(len) = 0;
+        1
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Host_SaveInfo(f: *mut c_void, data: *const Snapshot, client: i32) {
+        let file = File::new(f);
+        let sd = &*data;
+        file.integer(sd.version);
+        file.string(sd.comment.as_ptr());
+        for &v in &sd.spawn { file.real(v.into()); }
+        file.integer(sd.skill);
+        file.string(sd.map.as_ptr());
+        file.real(sd.time);
+        file.integer(sd.clients);
+        for &v in &sd.modes { file.real(v.into()); }
+        for &mask in &sd.masks { fprintf(f, c"%u\n".as_ptr(), mask); }
+        if client != 0 { file.integer(sd.artifact); }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, f: *mut c_void, userdir: *const c_char) -> Action {
+        let s = &mut *slot;
+        let name = if matches!(s.action, Action::Begin | Action::GetName) && !s.name.is_null() {
+            Some(CStr::from_ptr(s.name).to_bytes())
+        } else { None };
+        let dir = if userdir.is_null() { &[] } else { CStr::from_ptr(userdir).to_bytes() };
+        s.action = s.next(&mut File::new(f), name, dir);
+        s.action
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Host_GIPStep(gip: *mut Gip, f: *mut c_void, block: *mut c_char,
+                                          name: *const c_char, styles: *const *const c_char) -> Phase {
+        let g = &mut *gip;
+        g.phase = g.next(&mut File { f, block, name, styles });
+        g.phase
+    }
+}

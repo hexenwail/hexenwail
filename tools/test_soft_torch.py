@@ -128,17 +128,19 @@ static void check (int raven, const char *name, int expected)
     strcpy(mod->name, name);
     gl_torch_dlight.integer = 0; /* loading with it off must not bake that in */
     if (raven) {
+        newer.hdr.ident = RAPOLYHEADER;
         newer.hdr.version = ALIAS_NEWVERSION;
         newer.hdr.numskins = newer.hdr.numtris = newer.hdr.numframes = 1;
         newer.hdr.skinwidth = newer.hdr.skinheight = 4;
         newer.hdr.numverts = newer.hdr.num_st_verts = 3;
-        Mod_LoadAliasModelNew(mod, &newer);
+        Mod_LoadAliasModel(mod, &newer, sizeof(newer));
     } else {
+        old.hdr.ident = IDPOLYHEADER;
         old.hdr.version = ALIAS_VERSION_H2;
         old.hdr.numskins = old.hdr.numtris = old.hdr.numframes = 1;
         old.hdr.skinwidth = old.hdr.skinheight = 4;
         old.hdr.numverts = 3;
-        Mod_LoadAliasModel(mod, &old);
+        Mod_LoadAliasModel(mod, &old, sizeof(old));
     }
     relink(1, expected);
     relink(0, 0);
@@ -310,12 +312,16 @@ def main():
         src = Path(tmp) / "torch.c"
         exe = Path(tmp) / "torch"
         src.write_text(HARNESS + helpers + cast_light(client) + wall + RELINK)
+        subprocess.run(["cargo", "build", "--manifest-path", "engine/rust/Cargo.toml",
+                        "--offline", "--release", "--features", "cl_content,cl_entities",
+                        "--target-dir", tmp], check=True, cwd=ROOT)
         subprocess.run([os.environ.get("CC", "cc"), "-std=gnu11", "-DWEBSOFT",
                         "-DWEBQUAKE", "-DNO_SPLASHES", "-Iengine/hexen2",
                         "-Iengine/h2shared", "-Icommon", "-ffunction-sections",
                         "-fdata-sections", "-Wl,--gc-sections", str(src),
                         "engine/hexen2/r_soft_web.c", "engine/h2shared/common.c",
-                        "engine/h2shared/r_dlightmark.c", "engine/h2shared/texteff.c", "-lm",
+                        "engine/h2shared/r_dlightmark.c", "engine/h2shared/texteff.c",
+                        str(Path(tmp) / "release/libengine_rs.a"), "-lm",
                         "-o", str(exe)], check=True, cwd=ROOT)
         subprocess.run([str(exe)], check=True)
 
