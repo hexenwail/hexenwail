@@ -280,22 +280,25 @@ pub extern "C" fn h2_cl_begin(
 }
 
 #[repr(C)]
-pub struct Frame {
+pub struct Frame<'a> {
     pool: Pool, latest: f64, fraction: f32, intensity: f32, view: i32, step: i32,
     chase: i32, profiles: i32, dynamic: i32, extra: i32, torch: i32, missile: i32,
     colored: i32, renderer: i32,
+    layout: &'a Entities, model_type: usize, model_flags: usize, model_profile: usize,
+    visible: *mut *mut u8, count: *mut i32, capacity: i32,
 }
 
 #[repr(C)]
 pub struct Actor {
     index: i32, effects: i32, quake: i32, darkfield: i32, alias_flash: i32,
-    muzzle: i32, trail: i32, trail_light: i32, old: Vec3, forward: Vec3,
+    muzzle: i32, trail_light: i32, old: Vec3, forward: Vec3,
 }
 
 fields!(Entities, Entity,
     model: *mut u8, force: i32, baseline: u8, msgtime: f64, origins: [Vec3; 2],
     origin: Vec3, angles: [Vec3; 2], angle: Vec3, previous: Vec3, current: Vec3,
     previous_angle: Vec3, current_angle: Vec3, start: f64, window: f32, flags: i32, finish: f64,
+    effects: i32, alpha: u8, draw: i32,
 );
 const STEP: i32 = 1;
 const RESET_MOVE: i32 = 2;
@@ -360,12 +363,12 @@ impl Entity<'_> {
 
 #[no_mangle]
 pub unsafe extern "C" fn h2_cl_relink(
-    layout: &Entities, entities: *mut u8, count: i32, frame: &Frame, actor: &mut Actor,
+    frame: &Frame, actor: &mut Actor, entities: *mut u8, count: i32,
 ) -> i32 {
     // Start after the world; skip sparse slots without crossing the ABI.
     while actor.index + 1 < count {
         actor.index += 1;
-        let mut ent = layout.slot(entities, actor.index as usize);
+        let mut ent = frame.layout.slot(entities, actor.index as usize);
         if ent.model().is_null() {
             if *ent.force() != 0 { return 1; } // remove stale efrags
             continue;
@@ -551,18 +554,19 @@ const CAST: i32 = 128;
 const NO_LIGHT: i32 = 256;
 
 #[no_mangle]
-pub extern "C" fn h2_cl_visuals(
-    frame: &Frame, actor: &mut Actor, applied: i32, force: &mut i32,
-    effects: i32, flags: i32, quake: i32,
+pub unsafe extern "C" fn h2_cl_visuals(
+    frame: &Frame, actor: &mut Actor, base: *mut u8, applied: i32, quake: i32,
 ) -> i32 {
+    let mut ent = frame.layout.slot(base, 0);
     if applied == 0 {
-        *force = 0;
+        *ent.force() = 0;
         return 0;
     }
+    let effects = *ent.effects();
     actor.effects = effects;
     actor.quake = if quake != 0 { effects & (DARK | FIELD) } else { 0 };
     actor.darkfield = effects & !actor.quake & FIELD;
-    actor.alias_flash = (effects & FLASH) | (flags & FLASH_HELD);
+    actor.alias_flash = (effects & FLASH) | (*ent.flags() & FLASH_HELD);
     actor.muzzle = if frame.missile != 0 { effects & FLASH } else { 0 };
     1
 }
@@ -575,8 +579,11 @@ fn trail(flags: i32) -> i32 {
         (9, 8), (11, 9), (13, 10), (1, 1), (7, 6), (17, 11), (18, 12),
         (19, 13), (20, 14), (21, 15),
     ];
-    if flags != 0 {
-        for (bit, kind) in TRAILS {
+    // Ignore non-trail model flags with a single constant mask. Borrow
+    // the priority table; consuming it by value copies it to the stack.
+    let mask = TRAILS.iter().fold(0, |mask, &(bit, _)| mask | (1 << bit));
+    if flags & mask != 0 {
+        for &(bit, kind) in &TRAILS {
             if flags & (1 << bit) != 0 { return kind; }
         }
     }
@@ -585,19 +592,15 @@ fn trail(flags: i32) -> i32 {
 
 fn jitter(radius: i32) -> f32 { (radius + (unsafe { rand() } & 31)) as f32 }
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_lights(
-    frame: &Frame, actor: &mut Actor, org: &Vec3, alpha: i32, pimp: i32, gs: &Glow,
-    kind: i32, model_flags: i32, profile: *const Profile, flags: i32,
+// Keep the light pool and its scratch state out of the common unlit path.
+#[inline(never)]
+unsafe fn entity_lights(
+    frame: &Frame, actor: &Actor, org: &Vec3, pimp: i32, gs: &Glow,
+    model: *const u8, profile: Option<&Profile>,
 ) {
     let mut lights = frame.pool.borrow();
     let key = actor.index;
     let effects = actor.effects;
-    let profile = profile.as_ref().filter(|p| {
-        frame.profiles != 0 && frame.dynamic != 0 && frame.extra != 0 && kind == ALIAS
-            && (key != frame.view || frame.chase != 0) && effects & NODRAW == 0
-            && alpha != 1 && (p.torch == 0 || frame.torch != 0)
-    });
     // Muzzle flashes belong to the shot, not the standing light of a prop.
     if actor.muzzle != 0 {
         let dl = lights.emit(key, *org, jitter(200) * frame.intensity, 0.1, [1.0, 1.0, 0.5]);
@@ -627,22 +630,45 @@ pub unsafe extern "C" fn h2_cl_lights(
             lights.cast(key, *org, gs);
         } else if let Some(p) = profile {
             if effects & (BRIGHT | DIM | DARK | LIGHT) == 0 && actor.muzzle == 0 {
-                lights.profile(key, *org, p, model_flags & 8 != 0, frame.colored != 0);
+                let flags = *model.add(frame.model_flags).cast::<i32>();
+                lights.profile(key, *org, p, flags & 8 != 0, frame.colored != 0);
             }
         } else if frame.torch != 0 && pimp & TORCH != 0 {
             lights.emit(key, *org, 150.0, 0.001, [gs[0], gs[1], gs[2]]).origin[2] += 8.0;
         }
     }
-    let kind = trail(flags);
-    actor.trail = if kind == 13 && rand() & 3 != 0 { -1 } else { kind };
-    actor.trail_light = if profile.is_none() { kind } else { -1 };
 }
 
+// Most actors need no renderer call between lighting and publication. Only
+// suspend for a real trail; its callback can consume random numbers, mutate
+// the entity, or abort the frame. No borrow crosses that callback.
 #[no_mangle]
-pub unsafe extern "C" fn h2_cl_publish(
-    frame: &Frame, actor: &Actor, org: &Vec3, force: &mut i32, kind: i32, alpha: i32,
-    draw: &mut i32, ent: *mut u8, list: *mut *mut u8, count: &mut i32, capacity: i32,
-) {
+pub unsafe extern "C" fn h2_cl_submit(
+    frame: &Frame, actor: &mut Actor, base: *mut u8, pimp: i32, gs: &Glow, flags: i32,
+) -> i32 {
+    let mut ent = frame.layout.slot(base, 0);
+    let model = *ent.model();
+    let profile = (*model.add(frame.model_profile).cast::<*const Profile>()).as_ref().filter(|p| {
+        frame.profiles != 0 && frame.dynamic != 0 && frame.extra != 0
+            && *model.add(frame.model_type).cast::<i32>() == ALIAS
+            && (actor.index != frame.view || frame.chase != 0) && actor.effects & NODRAW == 0
+            && *ent.alpha() != 1 && (p.torch == 0 || frame.torch != 0)
+    });
+    if actor.effects != 0 || pimp & (CAST | TORCH) != 0 || profile.is_some() {
+        entity_lights(frame, actor, ent.origin(), pimp, gs, model, profile);
+    }
+    let kind = trail(flags);
+    if kind >= 0 {
+        actor.trail_light = if profile.is_none() { kind } else { -1 };
+        if kind != 13 || rand() & 3 == 0 { return kind; }
+        // The random skip suppresses the particle, not the missile light.
+        trail_light(frame, actor, ent.origin());
+    }
+    publish(frame, actor.index, ent);
+    -1
+}
+
+unsafe fn trail_light(frame: &Frame, actor: &Actor, org: &Vec3) {
     // R_RocketTrail consumes the same random stream; sample *after* it.
     let light = match actor.trail_light {
         7 => Some((120, 0.01, [0.8, 0.2, 0.2])),
@@ -656,11 +682,26 @@ pub unsafe extern "C" fn h2_cl_publish(
     if let Some((radius, life, color)) = light {
         frame.pool.borrow().emit(actor.index, *org, (radius - rand() % 20) as f32, life, color);
     }
-    *force = 0;
-    if (actor.index == frame.view && frame.chase == 0) || actor.effects & NODRAW != 0 { return; }
-    if h2_cl_visible(frame.renderer, kind, alpha, draw) == 0 { return; }
-    if *count < capacity {
-        *list.add(*count as usize) = ent;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn h2_cl_publish(frame: &Frame, actor: &Actor, base: *mut u8) {
+    let mut ent = frame.layout.slot(base, 0);
+    trail_light(frame, actor, ent.origin());
+    publish(frame, actor.index, ent);
+}
+
+unsafe fn publish(frame: &Frame, index: i32, mut ent: Entity<'_>) {
+    *ent.force() = 0;
+    if (index == frame.view && frame.chase == 0) || *ent.effects() & NODRAW != 0 { return; }
+    if frame.renderer != 0 {
+        let model = *ent.model();
+        let kind = if model.is_null() { ALIAS } else { *model.add(frame.model_type).cast::<i32>() };
+        if h2_cl_visible(frame.renderer, kind, i32::from(*ent.alpha()), ent.draw()) == 0 { return; }
+    }
+    let count = &mut *frame.count;
+    if *count < frame.capacity {
+        *frame.visible.add(*count as usize) = ent.base;
         *count += 1;
     }
 }

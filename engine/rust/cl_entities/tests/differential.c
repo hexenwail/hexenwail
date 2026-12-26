@@ -4,6 +4,7 @@
  * the same target storage so even interior pointers can be compared as bytes.
  */
 #include <assert.h>
+#include <setjmp.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <time.h>
@@ -60,6 +61,8 @@ texteff_blood_t v_bloodscreen;
 double host_frametime;
 qboolean intro_playing;
 static int mode, hw;
+static jmp_buf abort_frame;
+static int trail_action;
 static qmodel_t models[40];
 static pimp_override_t controllers[4];
 static model_light_t profile = {{.25f,.5f,.75f}, 240, 13, false};
@@ -92,6 +95,16 @@ void R_RocketTrail(vec3_t start, vec3_t end, int type)
 	event(5000+type);
 	observe("start", start, sizeof(vec3_t)); observe("end", end, sizeof(vec3_t));
 	(void)rand();
+	if (trail_action) {
+		entity_t *e = &cl_entities[1];
+		assert(end == e->origin);
+		SNAP(cl_numvisedicts); SNAP(e->forcelink); SNAP(cl_dlights);
+		end[2] += 9;
+		if (trail_action == 1) longjmp(abort_frame, 1);
+		if (trail_action == 2) e->effects |= EF_NODRAW;
+		if (trail_action == 3) e->alpha = ENTALPHA_ZERO;
+		if (trail_action == 5) { e->model = NULL; e->alpha = ENTALPHA_ZERO; }
+	}
 }
 int R_GetPimpFlags(entity_t *e, float **gs) { *gs = e->model->glow_settings; return e->model->ex_flags; }
 int R_GetEntityModelFlags(entity_t *e) { return e->model->flags; }
@@ -243,6 +256,24 @@ static void entities(void)
 		actor->effects = 1 << (n & 7);
 		relink();
 	}
+	// A trail may abort the frame before force is cleared or anything
+	// published. On retry its changes must reach both the light and list.
+	chase_active.integer = 1;
+	actor->model->flags = EF_FIREBALL;
+	actor->model->ex_flags = 0;
+	actor->effects = EF_BRIGHTLIGHT;
+	actor->forcelink = true;
+	trail_action = 1;
+	if (!setjmp(abort_frame)) {
+		CALL(RelinkEntities)();
+		assert(0 && "expected the trail to abort the frame");
+	}
+	SNAP(*actor); SNAP(cl_numvisedicts); SNAP(cl_dlights);
+	for (trail_action = 2; trail_action <= 5; trail_action++) {
+		actor->effects = 0; actor->alpha = ENTALPHA_DEFAULT;
+		relink();
+	}
+	trail_action = 0;
 	// Exceed the list limit with a final visible actor. Retain the first
 	// MAX_VISEDICTS entries, but still process the remaining actors.
 	bench = 1;
