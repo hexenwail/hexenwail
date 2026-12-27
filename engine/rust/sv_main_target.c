@@ -50,11 +50,7 @@ const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 };
 
 
-/* sv_main.c's `static byte fatpvs[MAX_MAP_LEAFS/8]', which SV_FatPVS fills
- * and returns; sized by this target's header */
-static byte	fatpvs[MAX_MAP_LEAFS/8];
-unsigned char *SvMain_FatPvs (void)		{ return fatpvs; }
-size_t SvMain_FatPvsSize (void)			{ return sizeof (fatpvs); }
+COMPILE_TIME_ASSERT(h2_pvs_capacity, MAX_MAP_LEAFS == 65535);
 
 /* sv_main_datagram.rs (#469 slice C): the clientdata/inventory message
  * numbers and bit masks, the entvars_t/client_t/ex_inventory_page_t member

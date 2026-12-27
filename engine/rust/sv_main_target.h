@@ -74,9 +74,6 @@ typedef struct sv_main_ents_facts_s
 extern const sv_main_ents_facts_t	SvMainEnts_TargetFacts;
 
 /* sv_update_player, _monsters, _missiles, _misc and sv_netsort .integer */
-/* the fat PVS: C storage, MAX_MAP_LEAFS/8 bytes */
-unsigned char		*SvMain_FatPvs (void);
-size_t			SvMain_FatPvsSize (void);
 
 /* sv_main_datagram.rs (#469 slice C) */
 typedef struct sv_main_datagram_facts_s

@@ -56,9 +56,7 @@
 // G2: SV_ResolveAlphaField keeps its server.h prototype (sv_init.c's
 // SV_SpawnServer calls it per map); SV_EmitPacketEntities, static in C, is
 // exported for SV_WriteEntitiesToClient and declared in server.h;
-// SV_WriteDelta stays private.  sv_alpha_field_ofs, which
-// SV_WriteEntitiesToClient reads per entity, is sv_ents_hw_target.c's storage
-// now (extern in server.h), so that caller still reads a global.
+// SV_WriteDelta stays private. The alpha field offset is reset on every map.
 //
 // G3: SV_WriteInventory keeps its server.h prototype; sv_send_hw.rs's
 // SV_UpdateToReliableMessages calls it.
@@ -71,8 +69,8 @@
 //
 // The edict, node and world model members, and the world model itself, come
 // from world_target.c (world_hull.rs's facts); the frame and scale members,
-// the world model's leaf count, CONTENTS_SOLID, the two svc numbers and the
-// fat PVS storage from engine/rust/sv_ents_hw_target.c, compiled with hwsv's
+// the world model’s leaf count, CONTENTS_SOLID and the two svc numbers
+// come from engine/rust/sv_ents_hw_target.c, compiled with hwsv’s
 // headers.  sv_magicmissmodel, sv_ravenmodel and sv_raven2model are
 // sv_send_hw_target.c's ints, read where SV_AddMissileUpdate read them.
 //
@@ -253,7 +251,6 @@ pub struct SvEntsHwFacts {
     pub model_numleafs: usize,
     pub v_frame: usize,
     pub v_scale: usize,
-    pub fatpvs_size: usize,
     // slice G2
     pub v_model: usize,
     pub edict_baseline: usize,
@@ -492,7 +489,7 @@ macro_rules! accessor {
     };
 }
 accessor!(SvEntsHwFacts_sizeof, core::mem::size_of::<SvEntsHwFacts>());
-accessor!(SvEntsHwFacts_offsetof_fatpvs_size, core::mem::offset_of!(SvEntsHwFacts, fatpvs_size));
+accessor!(SvEntsHwFacts_offsetof_v_scale, core::mem::offset_of!(SvEntsHwFacts, v_scale));
 accessor!(SvEntsHwFacts_offsetof_ddef_s_name, core::mem::offset_of!(SvEntsHwFacts, ddef_s_name));
 accessor!(SvEntsHwFacts_offsetof_contents_solid, core::mem::offset_of!(SvEntsHwFacts, contents_solid));
 accessor!(SvEntsHwFacts_offsetof_msg_packmissile, core::mem::offset_of!(SvEntsHwFacts, msg_packmissile));
@@ -519,7 +516,6 @@ extern "C" {
 
 extern "C" {
     static SvEntsHw_TargetFacts: SvEntsHwFacts;
-    fn SvEntsHw_FatPvs() -> *mut u8;
     fn World_SvWorldModel() -> *mut u8;
 
     /// sv_send_hw_target.c's model indices, set per map by SV_FindModelNumbers.
@@ -532,8 +528,6 @@ extern "C" {
     fn SV_Error(fmt: *const c_char, ...) -> !;
 
     // slice G2
-    /// sv_ents.c's `sv_alpha_field_ofs`, sv_ents_hw_target.c's storage.
-    static mut sv_alpha_field_ofs: c_int;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn ED_NumFieldDefs() -> c_int;
     fn ED_FieldDefAt(i: c_int) -> *mut u8;
@@ -574,6 +568,14 @@ use fields::{vf, vi, vp};
 #[path = "sv_fat_pvs.rs"]
 mod visibility;
 
+#[no_mangle]
+pub static mut sv_alpha_field_ofs: c_int = -1;
+
+// The frozen replay seeds and compares the untouched tail as well as the row.
+#[cfg_attr(not(feature = "engine_storage"), export_name = "hw_replay_pvs")]
+static mut FAT_PVS: [u8; visibility::CAPACITY] = [0; visibility::CAPACITY];
+
+
 /// SV_FatPVS: the inclusive OR of the PVS of every leaf within 8 units of
 /// `org`.
 #[no_mangle]
@@ -583,14 +585,14 @@ pub unsafe extern "C" fn SV_FatPVS(org: *const f32) -> *mut u8 {
     // The one departure (see the header): the C wrote past its buffer here.
     // A negative count, which no world has, would have been a memset of
     // ~2^64 bytes; it stops here too.
-    if n as u32 as usize > hf().fatpvs_size {
+    if n as usize > visibility::CAPACITY {
         SV_Error(
             c"SV_FatPVS: %i fat PVS bytes, more than the %i there is room for".as_ptr(),
             n,
-            hf().fatpvs_size as c_int,
+            visibility::CAPACITY as c_int,
         );
     }
-    let fat = core::slice::from_raw_parts_mut(SvEntsHw_FatPvs(), n as usize);
+    let fat = core::slice::from_raw_parts_mut((&raw mut FAT_PVS).cast(), n as usize);
     visibility::fill(org, world, hf().contents_solid, fat);
     fat.as_mut_ptr()
 }
