@@ -154,7 +154,14 @@ static int LoadGamestate (const char *level, const char *startspot, int mode)
 			SV_LoadLightstyles (file, block);
 			SV_LoadEffects (file);
 			break;
-		case G_LOAD_PAGES: SV_LoadInventory (file); break;
+		case G_LOAD_PAGES: {
+			const char *error = SV_TryLoadInventory (file);
+			if (error) {
+				fclose (file);
+				Host_Error ("%s", error);
+			}
+			break;
+		}
 		case G_TOKEN:
 			start = COM_Parse(block);
 			g.answer = !com_token[0] ? 0 : !strcmp(com_token, "{") ? 1 : -1;

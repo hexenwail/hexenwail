@@ -49,7 +49,7 @@
 //
 //   * `(int)` of a float -- sv.edicts->v.message and *sv_globals.serverflags
 //     -- goes through c_cast.rs's cvt_c, the target's own conversion.
-//   * Inventory failures return to sv_main_target.c before Host_Error
+//   * Inventory failures return to the save driver before Host_Error
 //     can unwind the host.
 //   * SV_ParseWorldspawnSky's key is a 128-byte local, cut by q_strlcpy and
 //     trimmed of trailing spaces; a key that is exactly "sky", "skyname" or
@@ -400,9 +400,10 @@ pub unsafe extern "C" fn INV_WritePage(file: *mut CFile, page: *mut InventoryPag
 }
 
 /// `SV_LoadInventory`: read INV_SavePages' "Pages:" count and that many
-/// "Page:" lines back into sv.ex_inventory_pages.
+/// "Page:" lines back into sv.ex_inventory_pages. Return a static diagnostic
+/// on failure so the caller can close the stream before recovering.
 #[no_mangle]
-pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
+pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> *const c_char {
     let mut total: c_int = 0;
     // Zero where the C's are unspecified: see the module header.
     let mut id: c_int = 0;
@@ -413,7 +414,7 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
 
     fscanf(file, c"Pages: %d\n".as_ptr(), &mut total as *mut c_int);
     if total < 0 || total > MAX_CLIENTS as c_int {
-        return 1;
+        return c"SV_LoadInventory: bad numpages".as_ptr();
     }
 
     let mut count: c_int = 0;
@@ -453,10 +454,11 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
         while c != NEWLINE && c != RETURN {
             // The two refusals are this port's on purpose: see the header.
             if c < 0 {
-                return 2;
+                return c"SV_LoadInventory: savegame ends inside a page".as_ptr();
             }
             if item_idx >= INVENTORY_SLOTS as c_int {
-                return 3;
+                const _: () = assert!(INVENTORY_SLOTS == 32);
+                return c"SV_LoadInventory: page has more than 32 items".as_ptr();
             }
             fscanf(
                 file,
@@ -474,7 +476,7 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
         }
         count += 1;
     }
-    0
+    core::ptr::null()
 }
 
 /// `INV_SavePages`: "Pages: n" for the clients with a start page, then each

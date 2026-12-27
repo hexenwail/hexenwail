@@ -322,8 +322,6 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" "$want"
         check_count "$binary" "$sym" "$want"
     done
-    check_count "$archive" SV_LoadInventory 0
-    check_count "$binary" SV_LoadInventory "$h2"
     for sym in SV_BeginRedirect sv_redirected SvRedirectHw_Next SvRedirectHw_Packet; do
         check_count "$archive" "$sym" "$hwspawn"
         check_count "$binary" "$sym" "$hwspawn"

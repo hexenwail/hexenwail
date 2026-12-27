@@ -104,7 +104,7 @@ mutants=(
 	# SV_LoadInventory
 	'KILL|MAX_CLIENTS pages refused|s/total > MAX_CLIENTS as c_int/total >= MAX_CLIENTS as c_int/'
 	'KILL|zero pages refused|s/if total < 0 \|\|/if total <= 0 ||/'
-	'KILL|bad count reported as truncated page|s/(if total < 0 \|\| total > MAX_CLIENTS as c_int \{\n        )return 1;/${1}return 2;/'
+	'KILL|bad count reported as truncated page|s/SV_LoadInventory: bad numpages/SV_LoadInventory: savegame ends inside a page/'
 	'KILL|load search spans the whole array|s/while i < maxclients\n            &&/while i < maxclients * INVENTORY_PAGES\n            \&\&/'
 	'KILL|load search owner test inverted|s/\(\*pages.add\(i as usize\)\).client_id != client_id/(*pages.add(i as usize)).client_id == client_id/'
 	'KILL|loaded page not cleared|s/\n        core::ptr::write_bytes\(page, 0, 1\);\n/\n/'
