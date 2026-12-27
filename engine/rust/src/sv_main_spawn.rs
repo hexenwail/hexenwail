@@ -83,7 +83,7 @@
 //   * A target whose MAX_OSPATH exceeds 4096 bytes would abort at the
 //     checklist's pointfile buffer; no target's does (256, or PATH_MAX).
 
-use crate::server_client_h2::{is_js19, sv_protocol, sv_protocol_userset};
+use crate::server_client_h2::{self as server, host_client, is_js19, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
 use crate::c_cast::cvt_c;
@@ -166,15 +166,7 @@ pub struct SvMainSpawnFacts {
     pub mc_dm_spawns: usize,
     pub mc_sp_spawns: usize,
     pub mc_skill_ents: usize,
-    pub svs_maxclients: usize,
-    pub svs_clients: usize,
-    pub svs_serverflags: usize,
-    pub svs_changelevel_issued: usize,
-    pub client_size: usize,
-    pub client_active: usize,
     pub client_edict: usize,
-    pub client_send_all_v: usize,
-    pub client_ex_inventory: usize,
     pub edict_free: usize,
     pub edict_freetime: usize,
     pub edict_v: usize,
@@ -306,17 +298,12 @@ crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw"))
 extern "C" {
     static SvMainSpawn_TargetFacts: SvMainSpawnFacts;
     fn SvMainSpawn_Server() -> *mut u8;
-    fn SvMainSpawn_Static() -> *mut u8;
     fn SvMainSpawn_Globals() -> *mut u8;
     fn SvMainSpawn_Progs() -> *mut u8;
     fn SvMainSpawn_Functions() -> *mut u8;
     fn SvMainSpawn_PhysicsWalk() -> *mut c_int;
-    fn SvMainSpawn_CurrentSkill() -> *mut c_int;
     fn SvMainSpawn_HostFrametime() -> *mut c_double;
-    fn SvMainSpawn_MaxEdicts() -> *mut c_int;
-    fn SvMainSpawn_LocalModels() -> *mut c_char;
     fn SvMainSpawn_GamedirNoPath() -> *const c_char;
-    fn SvMainSpawn_HostClient() -> *mut *mut u8;
     fn SvMainSpawn_EdictSize() -> c_int;
     fn SvMainSpawn_PrecacheDummy() -> *mut c_char;
     fn SvMainSpawn_HostnameString() -> *const c_char;
@@ -326,7 +313,6 @@ extern "C" {
     fn SvMainSpawn_SkillInteger() -> c_int;
     fn SvMainSpawn_MapChecksInteger() -> c_int;
     fn SvMainSpawn_DeveloperInteger() -> c_int;
-    fn SvMainSpawn_MaxEdictsValue() -> c_float;
     fn SvMainSpawn_MaxTempEdictsInteger() -> c_int;
     fn SvMainSpawn_RandomclassValue() -> c_float;
     fn SvMainSpawn_CenterTimeOff() -> *mut c_float;
@@ -405,15 +391,13 @@ unsafe fn mc(off: usize) -> c_int {
 /// `svs.maxclients`, read where the C reads it.
 #[inline(always)]
 unsafe fn maxclients() -> c_int {
-    *int_at(SvMainSpawn_Static(), facts().svs_maxclients)
+    svs.maxclients
 }
 
 /// `&svs.clients[i]`.
 #[inline(always)]
-unsafe fn client(i: c_int) -> *mut u8 {
-    let f = facts();
-    let clients = *ptr_at::<u8>(SvMainSpawn_Static(), f.svs_clients);
-    clients.offset(i as isize * f.client_size as isize)
+unsafe fn client(i: c_int) -> *mut ServerClient {
+    svs.clients.offset(i as isize)
 }
 
 /// `sv.worldmodel`, read where the C reads it.
@@ -794,7 +778,6 @@ crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const
 unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
     let f = facts();
     let sv = SvMainSpawn_Server();
-    let svs = SvMainSpawn_Static();
     let normal = f.print_normal as c_uint;
     let devel = f.print_devel as c_uint;
 
@@ -812,7 +795,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     // would stamp every entity with that walk's value instead of 0 (#138).
     *SvMainSpawn_PhysicsWalk() = 0;
 
-    if *int_at(svs, f.svs_changelevel_issued) != 0 {
+    if svs.changelevel_issued != 0 {
         #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
         crate::vm_callback::status(Host_TrySaveClients())?;
         #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
@@ -838,7 +821,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr());
     }
 
-    let current_skill = SvMainSpawn_CurrentSkill();
+    let current_skill = &raw mut server::current_skill;
     *current_skill = SvMainSpawn_SkillInteger();
     // (spawn_mutants.sh EQUIVALENT: `< 1` here only adds 0, which the
     // branch would store as 0 again.)
@@ -924,8 +907,8 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         c"states".as_ptr(),
     );
     // Latch the ceiling for this map before anything can allocate against it.
-    let sv_max_edicts = SvMainSpawn_MaxEdicts();
-    *sv_max_edicts = cvt_c(SvMainSpawn_MaxEdictsValue());
+    let sv_max_edicts = &raw mut server::sv_max_edicts;
+    *sv_max_edicts = cvt_c(crate::sv_settings_h2::max_edicts.value);
     if *sv_max_edicts < f.min_edicts {
         *sv_max_edicts = f.min_edicts;
     }
@@ -966,8 +949,8 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         int_at(sv, f.sv_num_edicts),
         SvMainSpawn_MaxTempEdictsInteger(),
         || maxclients(),
-        |i| client(i),
-        |cl| *int_at(cl, f.client_send_all_v) = 1,
+        |i| client(i).cast(),
+        |cl| (*cl.cast::<ServerClient>()).send_all_v = 1,
     );
 
     let mut i: c_int = 0;
@@ -1034,7 +1017,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         SvMainSpawn_PrecacheDummy(),
         chars_at(sv, f.sv_modelname),
     );
-    precache::load_inline(model_precache, models, SvMainSpawn_LocalModels(), || {
+    precache::load_inline(model_precache, models, (&raw mut server::localmodels).cast(), || {
         *int_at(worldmodel(), f.qmodel_numsubmodels)
     });
 
@@ -1070,8 +1053,8 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     // the previous array and clients survive a changelevel (uhexen2-rutp).
     let mut i: c_int = 0;
     while i < maxclients() {
-        if *int_at(client(i), f.client_active) != 0 {
-            *ptr_at::<u8>(client(i), f.client_ex_inventory) = SV_ClientInventoryPage(i);
+        if (*client(i)).active != 0 {
+            (*client(i)).ex_inventory = SV_ClientInventoryPage(i).cast();
         }
         i += 1;
     }
@@ -1098,7 +1081,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     **ptr_at::<c_int>(globals, f.g_mapname) = PR_SetEngineString(chars_at(sv, f.sv_name));
     **ptr_at::<c_int>(globals, f.g_startspot) = PR_SetEngineString(chars_at(sv, f.sv_startspot));
     // serverflags are for cross level information (sigils)
-    **ptr_at::<c_float>(globals, f.g_serverflags) = *int_at(svs, f.svs_serverflags) as c_float;
+    **ptr_at::<c_float>(globals, f.g_serverflags) = svs.serverflags as c_float;
 
     loading_step(5)?;
     crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *ptr_at::<c_char>(worldmodel(), f.qmodel_entities))?;
@@ -1137,18 +1120,17 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     );
 
     // send serverinfo to all connected clients
-    let host_client = SvMainSpawn_HostClient();
     let mut i: c_int = 0;
-    *host_client = *ptr_at::<u8>(svs, f.svs_clients);
+    host_client = svs.clients;
     while i < maxclients() {
-        if *int_at(*host_client, f.client_active) != 0 {
-            SV_SendServerinfo(*host_client);
+        if (*host_client).active != 0 {
+            SV_SendServerinfo(host_client.cast());
         }
         i += 1;
-        *host_client = (*host_client).add(f.client_size);
+        host_client = host_client.add(1);
     }
 
-    *int_at(svs, f.svs_changelevel_issued) = 0; // now safe to issue another
+    svs.changelevel_issued = 0; // now safe to issue another
 
     CON_Printf(devel, c"Server spawned.\n".as_ptr());
 

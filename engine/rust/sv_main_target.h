@@ -312,11 +312,7 @@ typedef struct sv_main_spawn_facts_s
 	size_t	mc_trigger_changelevel, mc_valid_changelevel, mc_intermission;
 	size_t	mc_skill_triggers, mc_coop_spawns, mc_dm_spawns, mc_sp_spawns;
 	size_t	mc_skill_ents;
-	/* server_static_t, relative to &svs */
-	size_t	svs_maxclients, svs_clients, svs_serverflags, svs_changelevel_issued;
-	/* client_t */
-	size_t	client_size, client_active, client_edict, client_send_all_v;
-	size_t	client_ex_inventory;
+	size_t client_edict;
 	/* edict_t, then entvars_t relative to v */
 	size_t	edict_free, edict_freetime, edict_v;
 	size_t	v_model, v_modelindex, v_solid, v_movetype, v_message;
@@ -345,17 +341,12 @@ typedef struct sv_main_spawn_facts_s
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
 
 unsigned char	*SvMainSpawn_Server (void);		/* &sv */
-unsigned char	*SvMainSpawn_Static (void);		/* &svs */
 unsigned char	*SvMainSpawn_Globals (void);		/* &sv_globals */
 unsigned char	*SvMainSpawn_Progs (void);		/* progs */
 unsigned char	*SvMainSpawn_Functions (void);		/* pr_functions */
 int		*SvMainSpawn_PhysicsWalk (void);	/* &sv_physics_walk */
-int		*SvMainSpawn_CurrentSkill (void);	/* &current_skill */
 double		*SvMainSpawn_HostFrametime (void);	/* &host_frametime */
-int		*SvMainSpawn_MaxEdicts (void);		/* &sv_max_edicts */
-char		*SvMainSpawn_LocalModels (void);	/* localmodels[0] */
 const char	*SvMainSpawn_GamedirNoPath (void);	/* fs_gamedir_nopath */
-unsigned char	**SvMainSpawn_HostClient (void);	/* &host_client */
 int		SvMainSpawn_EdictSize (void);		/* pr_edict_size */
 /* SV_SpawnServer's `static char dummy[8]', entry 0 of both precache lists:
  * C storage, one object for the life of the process, as the C's was */
@@ -368,7 +359,6 @@ float		SvMainSpawn_DeathmatchValue (void);	/* deathmatch.value */
 int		SvMainSpawn_SkillInteger (void);	/* skill.integer */
 int		SvMainSpawn_MapChecksInteger (void);	/* map_checks.integer */
 int		SvMainSpawn_DeveloperInteger (void);	/* developer.integer */
-float		SvMainSpawn_MaxEdictsValue (void);	/* max_edicts.value */
 int		SvMainSpawn_MaxTempEdictsInteger (void); /* max_temp_edicts.integer */
 float		SvMainSpawn_RandomclassValue (void);	/* randomclass.value */
 /* client builds' globals and calls; NULL, and calls that do nothing, in

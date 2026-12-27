@@ -63,6 +63,7 @@ pub use storage::*;
 
 #[cfg(not(feature = "engine_storage"))]
 extern "C" {
+    pub static max_edicts: CvarC;
     pub static mut sv_update_player: CvarC;
     pub static mut sv_update_monsters: CvarC;
     pub static mut sv_update_missiles: CvarC;

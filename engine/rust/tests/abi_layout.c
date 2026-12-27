@@ -201,17 +201,14 @@ unsigned char *SvMain_FatPvs (void) { return NULL; }
  * called. */
 const sv_main_spawn_facts_t SvMainSpawn_TargetFacts;
 unsigned char *SvMainSpawn_Server (void) { return NULL; }
-unsigned char *SvMainSpawn_Static (void) { return NULL; }
 unsigned char *SvMainSpawn_Globals (void) { return NULL; }
 unsigned char *SvMainSpawn_Progs (void) { return NULL; }
 unsigned char *SvMainSpawn_Functions (void) { return NULL; }
 int *SvMainSpawn_PhysicsWalk (void) { return NULL; }
-int *SvMainSpawn_CurrentSkill (void) { return NULL; }
+int current_skill, sv_max_edicts;
 double *SvMainSpawn_HostFrametime (void) { return NULL; }
-int *SvMainSpawn_MaxEdicts (void) { return NULL; }
-char *SvMainSpawn_LocalModels (void) { return NULL; }
+char localmodels[2048][8];
 const char *SvMainSpawn_GamedirNoPath (void) { return NULL; }
-unsigned char **SvMainSpawn_HostClient (void) { return NULL; }
 int SvMainSpawn_EdictSize (void) { return 0; }
 char *SvMainSpawn_PrecacheDummy (void) { return NULL; }
 const char *SvMainSpawn_HostnameString (void) { return NULL; }
@@ -221,7 +218,7 @@ float SvMainSpawn_DeathmatchValue (void) { return 0; }
 int SvMainSpawn_SkillInteger (void) { return 0; }
 int SvMainSpawn_MapChecksInteger (void) { return 0; }
 int SvMainSpawn_DeveloperInteger (void) { return 0; }
-float SvMainSpawn_MaxEdictsValue (void) { return 0; }
+cvar_t max_edicts;
 int SvMainSpawn_MaxTempEdictsInteger (void) { return 0; }
 float SvMainSpawn_RandomclassValue (void) { return 0; }
 float *SvMainSpawn_CenterTimeOff (void) { return NULL; }
