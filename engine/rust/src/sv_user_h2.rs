@@ -14,7 +14,8 @@ use core::ffi::c_int;
 
 use crate::cvar::CvarC;
 use crate::edict_h2::EntVars;
-use crate::player_h2::{cl_rollangle, cl_rollspeed, sv, sv_player};
+use crate::player_h2::{cl_rollangle, cl_rollspeed, sv_player};
+use crate::server_client_h2::sv;
 use crate::server_client_h2::host_client;
 use crate::world_trace::Trace;
 

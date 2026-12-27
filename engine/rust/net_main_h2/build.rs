@@ -13,11 +13,9 @@ fn main() {
         .status()
         .unwrap()
         .success());
-    for name in ["observer", "net_dgrm_h2_target"] {
-        let deps = fs::read_to_string(out.join(name).with_extension("d")).unwrap();
-        for path in deps.split_whitespace().skip(1).filter(|&s| s != "\\") {
-            println!("cargo:rerun-if-changed={path}");
-        }
-        println!("cargo:rustc-link-arg-tests={}", out.join(name).with_extension("o").display());
+    let deps = fs::read_to_string(out.join("observer.d")).unwrap();
+    for path in deps.split_whitespace().skip(1).filter(|&s| s != "\\") {
+        println!("cargo:rerun-if-changed={path}");
     }
+    println!("cargo:rustc-link-arg-tests={}", out.join("observer.o").display());
 }

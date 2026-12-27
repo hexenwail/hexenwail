@@ -27,7 +27,6 @@ extern "C" {
     static mut net_numsockets: c_int;
     static mut net_activeconnections: c_int;
     static mut net_driverlevel: c_int;
-    fn H2Dgram_MaxClients() -> c_int;
     fn Sys_DoubleTime() -> f64;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
@@ -59,7 +58,7 @@ pub unsafe extern "C" fn NET_InitSocketPool(limit: c_int, local: c_int) {
 #[no_mangle]
 pub unsafe extern "C" fn NET_NewQSocket() -> *mut QSocket {
     let sock = net_freeSockets;
-    if sock.is_null() || net_activeconnections >= H2Dgram_MaxClients() {
+    if sock.is_null() || net_activeconnections >= crate::server_client_h2::svs.maxclients {
         return ptr::null_mut();
     }
     net_freeSockets = (*sock).next;

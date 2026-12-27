@@ -146,7 +146,6 @@ pub(crate) mod client {
     }
 
     extern "C" {
-        fn H2Dgram_ServerActive() -> c_int;
         fn Sys_DoubleTime() -> f64;
         fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
         fn q_snprintf(buf: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
@@ -181,7 +180,7 @@ pub(crate) mod client {
             CON_Printf(0, c"\"maxplayers\" is \"%d\"\n".as_ptr(), svs.maxclients);
             return;
         }
-        if H2Dgram_ServerActive() != 0 {
+        if crate::server_client_h2::sv.active != 0 {
             CON_Printf(0, c"maxplayers can not be changed while a server is running.\n".as_ptr());
             return;
         }

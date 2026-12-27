@@ -28,9 +28,8 @@ hostcache_t hostcache[HOSTCACHESIZE];
 sizebuf_t net_message;
 #ifndef GENERATE
 cvar_t hostname;
-int H2Dgram_ServerActive(void) { abort(); }
-const char *H2Dgram_Map(void) { abort(); }
-int H2Dgram_MaxClients(void) { abort(); }
+server_t sv;
+server_static_t svs;
 #endif
 qsocket_t *NET_NewQSocket(void) { abort(); }
 void Datagram_SearchForHosts(qboolean x) { abort(); }

@@ -17,12 +17,7 @@ const char *H2Dgram_StrAddr (const struct qsockaddr *addr);
 unsigned int H2Dgram_ParseIP (const char *text);
 const char *H2Dgram_FormatIP (unsigned int ip);
 int H2Dgram_IPv4 (const struct qsockaddr *addr, unsigned int *ip);
-int H2Dgram_ServerActive (void);
 int H2Dgram_Deathmatch (void);
-const char *H2Dgram_Map (void);
-int H2Dgram_MaxClients (void);
-int H2Dgram_ClientActive (int index);
-const char *H2Dgram_Player (int index, int *colors, int *frags, qsocket_t **connection);
 #ifndef SERVERONLY
 void H2Dgram_ReturnMenu (void);
 #endif

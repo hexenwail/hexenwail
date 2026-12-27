@@ -18,7 +18,6 @@ case $variant in
     *) echo 'expected client or h2ded' >&2; exit 2 ;;
 esac
 observer=$here/observer.c
-target=$engine/rust/net_dgrm_h2_target.c
 bin=$out/$mode
 case $mode in
     generate)
@@ -29,12 +28,9 @@ case $mode in
             Darwin) gc=-Wl,-dead_strip ;;
             *) gc=-Wl,--gc-sections ;;
         esac
-        "${cc[@]}" "$observer" "$target" "${RUST_LIB:?missing engine archive}" "$gc" -lm -o "$bin" ;;
+        "${cc[@]}" "$observer" "${RUST_LIB:?missing engine archive}" "$gc" -lm -o "$bin" ;;
     cargo)
-        for src in "$observer" "$target"; do
-            obj=$out/$(basename "$src" .c).o
-            "${cc[@]}" -DCARGO_TEST -MMD -c "$src" -o "$obj"
-        done
+        "${cc[@]}" -DCARGO_TEST -MMD -c "$observer" -o "$out/observer.o"
         exit 0 ;;
     *) exit 2 ;;
 esac

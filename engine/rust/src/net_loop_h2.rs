@@ -124,6 +124,7 @@ pub extern "C" fn H2HostCache_addr_offset() -> usize { core::mem::offset_of!(Hos
 pub use imp::*;
 #[cfg(feature = "net_loop_h2")]
 mod imp {
+use crate::server_client_h2::{sv, svs};
 use super::{HostCache, QSocket, NET_MAXMESSAGE};
 use core::ffi::{c_char, c_int};
 use core::ptr;
@@ -144,9 +145,6 @@ extern "C" {
 }
 
 extern "C" {
-    fn H2Dgram_ServerActive() -> c_int;
-    fn H2Dgram_Map() -> *const c_char;
-    fn H2Dgram_MaxClients() -> c_int;
     static mut hostname: crate::cvar::CvarC;
     static mut hostCacheCount: c_int;
     static mut hostcache: [HostCache; 8];
@@ -170,15 +168,15 @@ pub unsafe extern "C" fn Loop_Shutdown() {}
 pub unsafe extern "C" fn Loop_Listen(_state: c_int) {}
 #[no_mangle]
 pub unsafe extern "C" fn Loop_SearchForHosts(_xmit: c_int) {
-    if H2Dgram_ServerActive() == 0 { return; }
+    if sv.active == 0 { return; }
     hostCacheCount = 1;
     let host = hostname.string;
     let cache = &raw mut hostcache[0];
     let name = if strcmp(host, c"UNNAMED".as_ptr()) == 0 { c"local".as_ptr() } else { host };
     strcpy((*cache).name.as_mut_ptr(), name);
-    strcpy((*cache).map.as_mut_ptr(), H2Dgram_Map());
+    strcpy((*cache).map.as_mut_ptr(), (&raw const sv.name).cast());
     (*cache).users = net_activeconnections;
-    (*cache).maxusers = H2Dgram_MaxClients();
+    (*cache).maxusers = svs.maxclients;
     (*cache).driver = net_driverlevel;
     strcpy((*cache).cname.as_mut_ptr(), c"local".as_ptr());
 }

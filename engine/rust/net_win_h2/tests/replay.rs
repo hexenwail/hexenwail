@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Compile the same modules as the two net_win_h2 engine archives.
+#[path = "../../src/edict_h2.rs"]
+mod edict_h2;
+#[path = "../../src/server_client_h2.rs"]
+mod server_client_h2;
 #[cfg(not(feature = "h2ded_target"))]
 #[path = "../../src/client_static.rs"]
 mod client_static;
