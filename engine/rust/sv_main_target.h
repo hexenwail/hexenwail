@@ -48,10 +48,8 @@ typedef struct sv_main_ents_facts_s
 	/* entvars_t members, relative to v */
 	size_t	v_effects, v_model, v_colormap, v_skin, v_drawflags, v_frame;
 	size_t	v_scale, v_abslight, v_cameramode;
-	/* edict_t's baseline (an entity_state_t), and client_t members */
+	/* edict_t’s baseline (an entity_state_t) */
 	size_t	edict_baseline;
-	size_t	client_size, client_playerclass, client_current_frame;
-	size_t	client_last_frame, client_current_sequence, client_last_sequence;
 	/* qmodel_t's numleafs */
 	size_t	model_numleafs;
 	/* the reference-frame layouts sv_main_ents.rs mirrors, checked against
@@ -125,13 +123,6 @@ typedef struct sv_main_datagram_facts_s
 	size_t	v_puzzle_inv1, v_puzzle_inv2, v_puzzle_inv3, v_puzzle_inv4;
 	size_t	v_puzzle_inv5, v_puzzle_inv6, v_puzzle_inv7, v_puzzle_inv8;
 	size_t	v_max_health, v_max_mana, v_frags;
-	/* client_t members */
-	size_t	client_size, client_old_v, client_send_all_v, client_edict;
-	size_t	client_message, client_datagram, client_netconnection;
-	size_t	client_active, client_spawned, client_signon_buffer;
-	size_t	client_sendsignon, client_last_message, client_dropasap;
-	size_t	client_old_frags, client_info_mask, client_info_mask2;
-	size_t	client_name, client_ex_inventory;
 	/* ex_inventory_page_t members */
 	size_t	ex_changed_items, ex_new_items, ex_item_cnt, ex_item_id, ex_next;
 } sv_main_datagram_facts_t;
@@ -154,7 +145,7 @@ typedef struct sv_main_connect_facts_s
 	int	game_coop, game_deathmatch;
 	/* quakedef.h / server.h constants */
 	int	max_models, max_sounds, max_qpath;
-	int	max_signon_size, max_signon_buffers, num_spawn_parms;
+	int	max_signon_size, max_signon_buffers;
 	int	entalpha_default;
 	/* ENGINE_VERSION, a double literal in the C */
 	double	engine_version;
@@ -163,12 +154,6 @@ typedef struct sv_main_connect_facts_s
 	 * The two offsets are only read when model_effects is 1. */
 	int	model_effects;
 	size_t	qmodel_ex_flags, qmodel_glow_settings;
-	/* client_t's layout */
-	size_t	client_size, client_message, client_msgbuf, client_msgbuf_size;
-	size_t	client_datagram, client_datagram_buf, client_datagram_buf_size;
-	size_t	client_netconnection, client_spawn_parms, client_name, client_name_size;
-	size_t	client_active, client_spawned, client_send_all_v, client_signon_buffer;
-	size_t	client_edict, client_ex_inventory, client_sendsignon;
 	size_t	client_state2_size;
 	/* edict_t's v and baseline, and entvars_t members relative to v */
 	size_t	edict_v, edict_baseline;
@@ -215,8 +200,6 @@ typedef struct sv_main_inv_facts_s
 	/* ex_inventory_page_t's layout */
 	size_t	ex_size, ex_id, ex_client_id, ex_changed_items, ex_new_items;
 	size_t	ex_item_id, ex_item_cnt, ex_next;
-	/* client_t members */
-	size_t	client_size, client_active, client_ex_inventory;
 	/* edict_t's v, and entvars_t's message and netname relative to v */
 	size_t	edict_v, v_message, v_netname;
 	/* qmodel_t's entities (the target's own qmodel_t: gl_model.h,

@@ -310,15 +310,6 @@ static int check_facts (void)
 	CKZ (v_cameramode, offsetof (entvars_t, cameramode));
 	CKZ (v_puzzle_inv8, offsetof (entvars_t, puzzle_inv8));
 	CKZ (v_frags, offsetof (entvars_t, frags));
-	CKZ (client_size, sizeof (client_t));
-	CKZ (client_old_v, offsetof (client_t, old_v));
-	CKZ (client_send_all_v, offsetof (client_t, send_all_v));
-	CKZ (client_message, offsetof (client_t, message));
-	CKZ (client_datagram, offsetof (client_t, datagram));
-	CKZ (client_netconnection, offsetof (client_t, netconnection));
-	CKZ (client_signon_buffer, offsetof (client_t, signon_buffer));
-	CKZ (client_last_message, offsetof (client_t, last_message));
-	CKZ (client_ex_inventory, offsetof (client_t, ex_inventory));
 	CKZ (ex_changed_items, offsetof (ex_inventory_page_t, changed_items));
 	CKZ (ex_item_cnt, offsetof (ex_inventory_page_t, item_cnt));
 	CKZ (ex_next, offsetof (ex_inventory_page_t, next));

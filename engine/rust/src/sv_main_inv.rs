@@ -138,9 +138,6 @@ pub struct SvMainInvFacts {
     pub ex_item_id: usize,
     pub ex_item_cnt: usize,
     pub ex_next: usize,
-    pub client_size: usize,
-    pub client_active: usize,
-    pub client_ex_inventory: usize,
     pub edict_v: usize,
     pub v_message: usize,
     pub v_netname: usize,
@@ -171,8 +168,8 @@ accessor!(
     core::mem::offset_of!(SvMainInvFacts, ex_next)
 );
 accessor!(
-    SvMainInvFacts_offsetof_client_ex_inventory,
-    core::mem::offset_of!(SvMainInvFacts, client_ex_inventory)
+    SvMainInvFacts_offsetof_edict_v,
+    core::mem::offset_of!(SvMainInvFacts, edict_v)
 );
 accessor!(
     SvMainInvFacts_offsetof_skybox_size,
@@ -570,12 +567,9 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
 /// of those pages.
 #[no_mangle]
 pub unsafe extern "C" fn INV_SavePages(file: *mut CFile) {
-    let f = facts();
-    let clients = svs.clients.cast::<u8>();
+    let clients = svs.clients;
     let maxclients = svs.maxclients;
-    let ex_inventory = |i: c_int| {
-        *(clients.add(i as usize * f.client_size + f.client_ex_inventory) as *mut *mut u8)
-    };
+    let ex_inventory = |i: c_int| (*clients.add(i as usize)).ex_inventory.cast::<u8>();
 
     let mut j: c_int = 0;
     let mut i: c_int = 0;

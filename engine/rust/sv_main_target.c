@@ -33,8 +33,6 @@ const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 	V(effects), V(model), V(colormap), V(skin), V(drawflags), V(frame),
 	V(scale), V(abslight), V(cameramode),
 	offsetof (edict_t, baseline),
-	sizeof (client_t), CL(playerclass), CL(current_frame),
-	CL(last_frame), CL(current_sequence), CL(last_sequence),
 	offsetof (qmodel_t, numleafs),
 	sizeof (entity_state_t), sizeof (entity_state2_t), sizeof (client_frames_t),
 	sizeof (client_state2_t), offsetof (client_frames_t, count),
@@ -105,12 +103,6 @@ const sv_main_datagram_facts_t SvMainDatagram_TargetFacts =
 	V(puzzle_inv1), V(puzzle_inv2), V(puzzle_inv3), V(puzzle_inv4),
 	V(puzzle_inv5), V(puzzle_inv6), V(puzzle_inv7), V(puzzle_inv8),
 	V(max_health), V(max_mana), V(frags),
-	sizeof (client_t), CL(old_v), CL(send_all_v), CL(edict),
-	CL(message), CL(datagram), CL(netconnection),
-	CL(active), CL(spawned), CL(signon_buffer),
-	CL(sendsignon), CL(last_message), CL(dropasap),
-	CL(old_frags), CL(info_mask), CL(info_mask2),
-	CL(name), CL(ex_inventory),
 	EX(changed_items), EX(new_items), EX(item_cnt), EX(item_id), EX(next)
 };
 
@@ -174,7 +166,7 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 	svc_skybox, svc_setview, svc_signonnum, svc_spawnbaseline, svc_stufftext,
 	GAME_COOP, GAME_DEATHMATCH,
 	MAX_MODELS, MAX_SOUNDS, MAX_QPATH,
-	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS, NUM_SPAWN_PARMS,
+	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS,
 	ENTALPHA_DEFAULT,
 	ENGINE_VERSION,
 	SV_MAIN_CONNECT_MODEL_EFFECTS,
@@ -183,11 +175,6 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 #else
 	0, 0,
 #endif
-	sizeof (client_t), CL(message), CL(msgbuf), sizeof (((client_t *)0)->msgbuf),
-	CL(datagram), CL(datagram_buf), sizeof (((client_t *)0)->datagram_buf),
-	CL(netconnection), CL(spawn_parms), CL(name), sizeof (((client_t *)0)->name),
-	CL(active), CL(spawned), CL(send_all_v), CL(signon_buffer),
-	CL(edict), CL(ex_inventory), CL(sendsignon),
 	sizeof (client_state2_t),
 	offsetof (edict_t, v), offsetof (edict_t, baseline),
 	offsetof (edict_t, free),
@@ -209,7 +196,6 @@ const sv_main_inv_facts_t SvMainInv_TargetFacts =
 	sizeof (ex_inventory_page_t), EXP(id), EXP(client_id),
 	EXP(changed_items), EXP(new_items),
 	EXP(item_id), EXP(item_cnt), EXP(next),
-	sizeof (client_t), CL(active), CL(ex_inventory),
 	offsetof (edict_t, v), V(message), V(netname),
 	offsetof (qmodel_t, entities), sizeof (((server_t *)0)->skybox)
 };

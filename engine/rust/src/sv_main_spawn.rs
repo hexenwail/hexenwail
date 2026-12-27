@@ -221,7 +221,7 @@ extern "C" {
 use crate::sv_main_connect::SV_SendServerinfo;
 #[cfg(not(feature = "sv_main_connect"))]
 extern "C" {
-    fn SV_SendServerinfo(client: *mut u8);
+    fn SV_SendServerinfo(client: *mut ServerClient);
 }
 #[cfg(feature = "sv_main_inv")]
 use crate::sv_main_inv::{SV_ClientInventoryPage, SV_GetLevelname, SV_ParseWorldspawnSky};
@@ -1054,7 +1054,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     host_client = svs.clients;
     while i < maxclients() {
         if (*host_client).active != 0 {
-            SV_SendServerinfo(host_client.cast());
+            SV_SendServerinfo(host_client);
         }
         i += 1;
         host_client = host_client.add(1);

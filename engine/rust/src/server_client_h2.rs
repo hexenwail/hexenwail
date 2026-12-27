@@ -35,7 +35,7 @@ pub struct ServerClient {
     pub cmd: UserCommand,
     pub wishdir: [f32; 3],
     pub message: SizeBufC,
-    pub msgbuf: [u8; 32768],
+    pub msgbuf: [u8; NET_MAXMESSAGE],
     pub datagram: SizeBufC,
     pub datagram_buf: [u8; NET_MAXMESSAGE],
     pub edict: *mut Edict,
