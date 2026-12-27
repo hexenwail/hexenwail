@@ -125,13 +125,13 @@ cvar_t	m_forward = {"m_forward", "1", CVAR_ARCHIVE};
 cvar_t	m_side = {"m_side", "0.8", CVAR_ARCHIVE};
 
 
-client_static_t	cls;
 client_state_t	cl;
 // FIXME: put these on hunk?
 efrag_t		cl_efrags[MAX_EFRAGS];
 entity_t	cl_entities[MAX_EDICTS];
 entity_t	cl_static_entities[MAX_STATIC_ENTITIES];
 lightstyle_t	cl_lightstyle[MAX_LIGHTSTYLES];
+const double *const r_lightstyle_time = &cl.time;	/* client clock for R_AnimateLight */
 dlight_t	cl_dlights[MAX_DLIGHTS];
 
 int		cl_numvisedicts;
@@ -143,6 +143,25 @@ cvar_t		devstats = {"devstats", "0", CVAR_NONE};
 entity_t	*cl_visedicts[MAX_VISEDICTS];
 
 #include "cl_entities.h"
+
+/* cl_inlude.rs publishes all fields before either callback can abort the frame. */
+enum { INTERMISSION_READY, INTERMISSION_LOAD_STRINGS, INTERMISSION_BAD_NUMBER };
+extern int h2_setup_intermission (int, int, double, double, int *, int *, int *,
+				   int *, const char **, int *, int *);
+
+void CL_SetupIntermission (int num)
+{
+	switch (h2_setup_intermission (num, oem.integer, cl.time, realtime,
+		&cl.intermission, &cl.completed_time, &cl.message_index, &cl.intermission_flags,
+		&cl.intermission_pic, &cl.lasting_time, &cl.intermission_next))
+	{
+	case INTERMISSION_LOAD_STRINGS:
+		Host_LoadStrings ();
+		break;
+	case INTERMISSION_BAD_NUMBER:
+		Host_Error ("%s: Bad intermission number %d", __thisfunc__, cl.intermission);
+	}
+}
 
 /*
 =====================
@@ -547,12 +566,10 @@ World hull only (hull 0 of cl.worldmodel), so brush models, monsters and items
 are not hit.  That is upstream's behaviour and the useful one: the question is
 almost always about level geometry.
 
-Not routed through chase.c's TraceLine, which memsets the trace and passes it
-straight in.  SV_RecursiveHullCheck returns early on a miss without ever
-writing endpos or fraction, so that helper reports a miss as the world origin
-and cannot distinguish it from a real hit there.  The trace is initialised the
-way SV_ClipMoveToEntity initialises it instead, and the miss is read off
-fraction, which is what fraction is for.
+Unlike the chase camera, tracepos must distinguish a miss from a hit at
+the world origin. SV_RecursiveHullCheck returns early on a miss without ever
+writing endpos or fraction. Initialise the trace as SV_ClipMoveToEntity
+does and read the miss off fraction.
 =============
 */
 static void CL_Tracepos_f (void)

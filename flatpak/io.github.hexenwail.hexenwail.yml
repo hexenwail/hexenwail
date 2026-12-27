@@ -48,7 +48,7 @@ modules:
     # and refuses to load it.  patches/fluidsynth-sf3-vorbisfile.patch is the
     # one flake.nix's fluidsynthPortable applies for the Linux zip and
     # AppImage: SF3 samples are decoded with libvorbisfile, which the runtime
-    # already ships for the engine's Ogg music, and which opens Ogg Vorbis and
+    # already ships, and which opens Ogg Vorbis and
     # nothing else.  Against v2.4.6 the full render of FluidSynth's own SF3
     # test font (136 presets) is byte-identical to a libsndfile build.
     build-options:
@@ -73,7 +73,7 @@ modules:
       # fluidsynth.pc then installs to /app/lib64/pkgconfig, which is not on
       # flatpak's PKG_CONFIG_PATH, so pkg_check_modules(FLUIDSYNTH fluidsynth)
       # misses it, engine/CMakeLists.txt quietly takes its else arm, and the
-      # build ships midi_nul.c + libTiMidity with every option below inert.
+      # build ships libTiMidity with every option below inert.
       # That is uhexen2-rp1z, and it is why opusfile and libxmp resolved fine
       # while this module did not: both are autotools and land in /app/lib.
       #
@@ -157,7 +157,7 @@ modules:
   # codec, so midi/<name>.mid can only play through FluidSynth.  Bare systems
   # (Steam Deck, fresh installs) ship no system soundfont, so we bundle one.
   # TimGM6mb (Tim Brechbill, GPL-2) is ~6 MB.  Installed as default.sf2, which
-  # find_soundfont() in midi_fluid.c probes first under /app/share/soundfonts.
+  # System SoundFont discovery checks /app/share/soundfonts first.
   - name: timgm6mb-soundfont
     buildsystem: simple
     build-commands:
@@ -172,9 +172,10 @@ modules:
     subdir: engine
     build-options:
       # The rust-stable extension mounts here (see sdk-extensions above).
-      # The crate has no dependencies and CMake runs cargo --offline, so the
-      # sandbox's lack of network is not a problem.
+      # The checked-in Flatpak sources mirror engine/rust/audio/Cargo.lock.
       append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_NET_OFFLINE: "true"
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DUSE_CODEC_VORBIS=ON
@@ -185,36 +186,22 @@ modules:
     sources:
       - type: dir
         path: ..
+      - audio-sources.json
     post-install:
-      # engine/CMakeLists.txt answers a missing codec with `message(STATUS
-      # ...)` and `set(USE_CODEC_x OFF)` -- it does not fail.  So if the
-      # runtime ever stops shipping vorbis or ogg, or a pkg-config file moves,
-      # this manifest would build green and produce an engine with no Ogg
-      # music and no way to notice.  Now that we depend on the runtime for
-      # those rather than building our own, assert the binary really did link
-      # them.  Plain grep rather than readelf: SONAMEs live in .dynstr, so a
-      # binary grep finds them, and binutils is not an explicit component of
-      # org.freedesktop.Sdk.
-      #
-      # Entry-point libraries only.  The first cut of this also demanded
-      # libvorbis.so.0 and libogg.so.0 and failed the build: linking against
-      # the runtime's libvorbisfile leaves those two transitive rather than
-      # direct DT_NEEDED entries, where our own nixpkgs build records all
-      # three.  libvorbisfile is the one the engine actually calls and the one
-      # USE_CODEC_VORBIS gates, so its presence is the property worth
-      # asserting.  uhexen2-bvei.
-      #
+      # CMake disables missing native codecs, so assert their direct SONAMEs.
+      # Vorbis music is built in. FluidSynth still links libvorbisfile for
+      # SF3, checked separately in its own post-install step.
       # libfluidsynth.so.3 is back in this list as of the uhexen2-rp1z fix.
       # This guard is what caught that the Flatpak had never detected
       # FluidSynth at all -- the build logged "FluidSynth MIDI: not found,
-      # disabled", compiled midi_nul.c and fell back to libTiMidity, leaving
+      # disabled", fell back to libTiMidity, leaving
       # the fluidsynth module, its stripped-out audio backends and the 6 MB
       # soundfont this manifest bundles all inert.  It was narrowed out of the
       # loop only so master would not wedge on a pre-existing bug.  Now that
       # the libdir is pinned above, asserting the SONAME is what proves the
       # fix took and stops it regressing silently a third time.
       - |
-        for so in libvorbisfile.so.3 libopusfile.so.0 libxmp.so.4 libfluidsynth.so.3; do
+        for so in libopusfile.so.0 libxmp.so.4 libfluidsynth.so.3; do
           grep -qa "$so" /app/bin/hexenwail || {
             echo "FATAL: hexenwail did not link $so -- a codec was silently disabled"
             exit 1

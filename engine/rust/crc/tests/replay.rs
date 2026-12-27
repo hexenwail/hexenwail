@@ -149,22 +149,6 @@ fn ref_block(seed: u16, d: &[u8]) -> u16 {
     d.iter().fold(seed, |c, &b| ref_step(c, b))
 }
 
-#[test]
-fn hcc_symbol_buckets() {
-    // Frozen from utils/hcc/crchash.c, lengths 0..=23 and 257. Includes
-    // non-ASCII bytes, the odd centre and both sides of the 20-byte cap.
-    let buckets = [
-        5697, 2067, 5360, 2705, 6949, 2295, 7656, 2993, 367, 1001, 731, 3953, 1695, 7630,
-        4458, 290, 5207, 3188, 9923, 5511, 6925, 3196, 7243, 3498, 3419,
-    ];
-    for (len, expected) in (0..=23).chain([257]).zip(buckets) {
-        let mut key: Vec<u8> = (0..len).map(|i| (1 + i * 97 % 255) as u8).collect();
-        key.push(0);
-        let got = unsafe { crc_rs::hcc_hash::COM_Hash(key.as_ptr().cast()) };
-        assert_eq!(got, expected, "symbol length {len}");
-    }
-}
-
 /// xorshift64*, seeded: deterministic and unrelated to the code under test.
 struct Rng(u64);
 impl Rng {

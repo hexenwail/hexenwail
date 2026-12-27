@@ -237,7 +237,7 @@ cd engine && mkdir build && cd build
 cmake .. && make -j$(nproc)
 ```
 
-**Requirements:** OpenGL 4.3 (2012+), SDL3, Rust 1.82+ (cargo; part of the engine is Rust, linked into every build), libvorbis, libogg, libopus, opusfile, libxmp, glslang (for the SDL_GPU backend; or configure `-DUSE_SDL_GPU=OFF`), ALSA (optional), FluidSynth (optional)
+**Requirements:** OpenGL 4.3 (2012+), SDL3, Rust 1.82+ (cargo; part of the engine is Rust, linked into every build), libogg, libopus, opusfile, libxmp, glslang (for the SDL_GPU backend; or configure `-DUSE_SDL_GPU=OFF`), ALSA (optional), FluidSynth (optional)
 
 **Nix:**
 ```bash
@@ -270,7 +270,6 @@ GPL-2.0-or-later. See [LICENSE](LICENSE).
 
 Vendored in this tree and compiled into the binary, so their notices ship with it:
 
-- [dr_libs](https://github.com/mackron/dr_libs) (public domain / MIT-0) — MP3, FLAC, WAV decoders
 - [miniz](https://github.com/richgel999/miniz) (MIT, with a public-domain dedication) — deflate/inflate and ZIP reading; backs `.pk3`/`.zip` searchpath mounting
 - [stb_image / stb_image_write](https://github.com/nothings/stb) (public domain / MIT) — image loading and JPG screenshot writing
 - [libTiMidity](http://libtimidity.sourceforge.net/) (LGPL-2.1) — MIDI fallback codec in `libs/timidity`, built when `USE_CODEC_TIMIDITY` is on (the default)
@@ -279,8 +278,10 @@ Vendored in this tree and compiled into the binary, so their notices ship with i
 
 Resolved from the system or the Nix flake, except for Windows SDL3:
 
+- [Symphonia](https://github.com/pdeljanov/Symphonia/tree/v0.5.5) (MPL-2.0) — WAV, Vorbis, FLAC and MPEG audio, pinned in `engine/rust/audio/Cargo.lock`
+- [riff](https://crates.io/crates/riff) (MIT) — sound effect chunks
 - [SDL3](https://www.libsdl.org/) (Zlib) — platform abstraction
-- [libogg/libvorbis](https://xiph.org/) (BSD-3) — OGG Vorbis audio
+- [libogg](https://xiph.org/) (BSD-3) — Ogg container for Opus
 - [libopus/opusfile](https://opus-codec.org/) (BSD-3) — Opus audio
 - [libxmp](https://github.com/libxmp/libxmp) (MIT) — tracker music (MOD, S3M, XM, IT)
 - [FFmpeg](https://ffmpeg.org/legal.html) (LGPL or GPL depending on configuration) — optional music decoder, not linked in release builds
@@ -298,8 +299,8 @@ target's `bin/SDL3.dll` and `lib/libSDL3.dll.a` into `lib` (i686) or `lib64`
 
 `nix build .#win64` ships that SDL DLL and codecs built from the nixpkgs revision
 in `flake.lock`. Plain Windows CMake installs the matching `SDL3.dll` beside the
-client. For Vorbis, Opus and tracker playback, make the target's `vorbisfile`,
-`vorbis`, `ogg`, `opusfile` and `libxmp` packages visible to `pkg-config` before
+client. For Opus and tracker playback, make the target's `ogg`, `opusfile`
+and `libxmp` packages visible to `pkg-config` before
 configuring. Missing codecs are disabled. Put their matching runtime DLLs and
 dependencies beside the executable or on `PATH`; the old prebuilt codec fallback
 is no longer used.

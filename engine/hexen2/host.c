@@ -1344,7 +1344,9 @@ void Host_Init (void)
 
 		S_Init ();
 		CDAudio_Init();
+#ifndef _NO_MIDIDRV
 		MIDI_Init();
+#endif
 		BGM_Init();
 		audio = Sys_DoubleTime ();
 
@@ -1470,7 +1472,9 @@ void Host_Shutdown(void)
 	{
 		BGM_Shutdown();
 		CDAudio_Shutdown ();
+#ifndef _NO_MIDIDRV
 		MIDI_Cleanup();
+#endif
 		S_Shutdown();
 		IN_Shutdown ();
 		VID_Shutdown();

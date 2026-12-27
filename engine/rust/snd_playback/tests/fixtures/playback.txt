@@ -1,0 +1,1420 @@
+format 44100 16 2
+format 44100 16 2
+format 22050 16 2
+format 22050 16 2
+format 37800 16 2
+format 37800 16 2
+format 37800 16 8
+format 37800 16 1
+format 37800 16 1
+format 37800 8 1
+print 0 Unsupported -sndspeed, using 44100 Hz
+print 0 -mixspeed must be 8000..192000 Hz, using 44100
+print 0 -sndchannels 3 not supported (2, 4, 6 or 8), using 1
+reject
+accept
+print 780 Audio: 44,100 Hz, 16-bit stereo, second
+print 782 Audio buffer: 4 KiB (1,024 frames)
+active second 1
+reject
+print 0 Audio: could not start the sound driver
+active sink 0
+accept
+print 780 Audio: 44,100 Hz, 16-bit stereo, second
+print 782 Audio buffer: 4 KiB (1,024 frames)
+active second 1
+reject
+reject
+null
+active sink 0
+rumble 0 0 0
+lock 1
+submit 1
+load 0
+load 0
+load 1
+load 1
+channels 132 raw 0 d12accbec46ecc9c
+load 2
+load 4
+channels 132 raw 0 ea642730c740a1c9
+load 0
+load 0
+load 1
+load 0
+load 3
+print 0 Sound  not looped
+load 4
+load 2
+leaf 0 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 125
+paint 125 125 1149
+submit 1
+channels 138 raw 0 f06fe3c094507bba
+leaf 0 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 536
+paint 536 1149 1560
+submit 1
+channels 138 raw 0 2d75ff1ef2dcf1cf
+leaf 0 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 947
+paint 947 1560 1971
+submit 1
+channels 138 raw 0 6d1ca13ddf798efc
+leaf 0 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 334
+paint 1358 1971 2382
+submit 1
+channels 138 raw 0 742974c2b172ceed
+leaf 23 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 745
+paint 1769 2382 2793
+submit 1
+channels 138 raw 0 186bf51cd1899465
+leaf 23 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 132
+paint 2180 2793 3204
+submit 1
+channels 138 raw 0 71f29b1a9fa605ef
+leaf 23 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 543
+paint 2591 3204 3615
+submit 1
+channels 138 raw 0 1fd7309dfb7aae14
+print 0 ----(3)----
+lock 1
+position 954
+paint 3002 3615 4026
+submit 1
+channels 138 raw 0 32ecbb699a25b974
+leaf 0 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 251
+paint 3197 4026 4221
+submit 1
+channels 138 raw 0 81014ece030c4499
+leaf 0 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 1073
+paint 3608 4221 4632
+submit 1
+channels 138 raw 0 8228efafa137f956
+leaf 0 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 1895
+paint 4019 4632 5043
+submit 1
+channels 138 raw 0 4329b50c17986677
+leaf 0 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 669
+paint 4430 5043 5454
+submit 1
+channels 138 raw 0 877c0531ecd1e6d0
+leaf 23 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 1491
+paint 4841 5454 5865
+submit 1
+channels 138 raw 0 8804f919c15ec0d7
+leaf 23 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 265
+paint 5252 5865 6276
+submit 1
+channels 138 raw 0 c704df48d615e06b
+leaf 23 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 1087
+paint 5663 6276 6687
+submit 1
+channels 138 raw 0 38c075523dbddeed
+print 0 ----(3)----
+lock 1
+position 1909
+paint 6074 6687 7098
+submit 1
+channels 138 raw 0 e89187570215ef0d
+leaf 0 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 503
+paint 6269 7098 7293
+submit 1
+channels 138 raw 0 d3a714f20d8b04d9
+leaf 0 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 2147
+paint 6680 7293 7704
+submit 1
+channels 138 raw 0 cbffd63c38bfac52
+leaf 0 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 3791
+paint 7091 7704 8115
+submit 1
+channels 138 raw 0 cbffd63c38bfac52
+leaf 0 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 1339
+paint 7502 8115 8526
+submit 1
+channels 138 raw 0 cbffd63c38bfac52
+leaf 23 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 2983
+paint 7913 8526 8937
+submit 1
+channels 138 raw 0 f817ae31ed71ff88
+leaf 23 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 531
+paint 8324 8937 9348
+submit 1
+channels 138 raw 0 68eb33a40769708a
+leaf 23 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 2175
+paint 8735 9348 9759
+submit 1
+channels 138 raw 0 80762f9b2d28e922
+print 0 ----(3)----
+lock 1
+position 3819
+paint 9146 9759 10170
+submit 1
+channels 138 raw 0 59ed94bdea7e23c2
+leaf 0 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 755
+paint 9341 10170 10365
+submit 1
+channels 138 raw 0 21afef39c09bf27b
+leaf 0 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 3221
+paint 9752 10365 10776
+submit 1
+channels 138 raw 0 e74c95c5a3f23678
+leaf 0 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 5687
+paint 10163 10776 11187
+submit 1
+channels 138 raw 0 e74c95c5a3f23678
+leaf 0 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 2009
+paint 10574 11187 11598
+submit 1
+channels 138 raw 0 e74c95c5a3f23678
+leaf 23 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 4475
+paint 10985 11598 12009
+submit 1
+channels 138 raw 0 87f95621c85e13e9
+leaf 23 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 797
+paint 11396 12009 12420
+submit 1
+channels 138 raw 0 af9f815607cd5bf7
+leaf 23 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 3263
+paint 11807 12420 12831
+submit 1
+channels 138 raw 0 77ac06f8b565992b
+print 0 ----(3)----
+lock 1
+position 5729
+paint 12218 12831 13242
+submit 1
+channels 138 raw 0 9dfaa9bdbb76998b
+leaf 0 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 1007
+paint 12413 13242 13437
+submit 1
+channels 138 raw 0 42e1c3ef0b5378c2
+leaf 0 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 4295
+paint 12824 13437 13848
+submit 1
+channels 138 raw 0 45dc0bbdfb446051
+leaf 0 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 7583
+paint 13235 13848 14259
+submit 1
+channels 138 raw 0 45dc0bbdfb446051
+leaf 0 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 2679
+paint 13646 14259 14670
+submit 1
+channels 138 raw 0 8b1f4f92178fb09d
+leaf 23 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 5967
+paint 14057 14670 15081
+submit 1
+channels 138 raw 0 01d01c8ff01e2cb3
+leaf 23 0 0
+underwater 1
+print 0 ----(6)----
+lock 1
+position 1063
+paint 14468 15081 15492
+submit 1
+channels 138 raw 0 c733e01af8d267b0
+leaf 23 0 0
+underwater 0
+print 0 ----(6)----
+lock 1
+position 4351
+paint 14879 15492 15903
+submit 1
+channels 138 raw 0 5f5a12d45f797c39
+print 0 ----(3)----
+lock 1
+position 7639
+paint 15290 15903 16314
+submit 1
+channels 138 raw 0 521a15504e040bd9
+print 0 S_StaticSound: MAX_CHANNELS reached
+rumble 0 0 0
+lock 1
+submit 1
+clear 16 0 0 9c1bda7f8c872325
+rumble 0 0 0
+lock 1
+submit 1
+clear 8 0 0 4fb29aa731434325
+rumble 0 0 0
+lock 1
+submit 1
+clear 8 1 0 3266ceb4f5434325
+rumble 0 0 0
+lock 1
+submit 1
+lock 1
+submit 1
+rumble 0 0 0
+lock 1
+submit 1
+block
+nested block
+unblock
+rumble 0 0 0
+lock 1
+submit 1
+lock 1
+position 8191
+paint 15359 16314 15469
+submit 1
+lock 1
+position 1
+rumble 0 0 0
+lock 2
+submit 2
+paint 0 1024 110
+submit 1
+raw 11025 1 1 41063 02c1333a4d2fb145
+raw 11025 1 2 41063 3f9aed8cb2258205
+print 0 S_RawSamples: 3 channel 8-bit stream not supported, playing silence
+raw 11025 1 3 41063 eb05052ea5b62325
+raw 11025 2 1 41063 fa29470138c1a6b5
+raw 11025 2 2 41063 4501179b921fc1ed
+raw 11025 2 3 41063 eb05052ea5b62325
+raw 44100 1 1 16404 9bac555826f0ca0d
+raw 44100 1 2 16404 7741a8bcabc7c0a6
+raw 44100 1 3 16404 eb05052ea5b62325
+raw 44100 2 1 16404 2ed651c4b65321a1
+raw 44100 2 2 16404 4222fa6d8da72f99
+raw 44100 2 3 16404 eb05052ea5b62325
+raw 48000 1 1 15739 8413708f35cfcd59
+raw 48000 1 2 15739 420f324e41e1c4e6
+raw 48000 1 3 15739 3b591451d16df725
+raw 48000 2 1 15739 9cbb211c2f6a0111
+raw 48000 2 2 15739 58b268c992e1d7da
+raw 48000 2 3 15739 3b591451d16df725
+raw 384000 1 1 9129 b7c852393ac34e75
+raw 384000 1 2 9129 b37f50f6b03d0054
+raw 384000 1 3 9129 0675d66486ca92a5
+raw 384000 2 1 9129 a76ec90e79e84479
+raw 384000 2 2 9129 792d503aa5111919
+raw 384000 2 3 9129 0675d66486ca92a5
+register bgm_extmusic
+command music
+command music_pause
+command music_resume
+command music_loop
+command music_stop
+command music_jump
+command bgm_remap
+print 782 Music formats: Ogg, MP3, FLAC, MID
+probe music/menu.ogg
+probe music/menu.mp3
+open music/menu.mp3 16 1
+probe music/menu.mp3
+print 2 BGM: couldn't decode music/menu.mp3
+open music/menu.ogg 32 1
+probe music/menu.ogg
+print 2 BGM: playing music/menu.ogg
+close music/menu.ogg -1
+stop disc
+probe music/raven.ogg
+probe music/portal/raven.ogg
+probe music/loose/raven.ogg
+probe music/hexen2/raven.ogg
+probe music/raven.mp3
+probe music/portal/raven.mp3
+probe music/loose/raven.mp3
+probe music/hexen2/raven.mp3
+probe music/raven.flac
+probe music/portal/raven.flac
+probe music/loose/raven.flac
+probe music/hexen2/raven.flac
+probe midi/raven.mid
+probe midi/portal/raven.mid
+probe midi/loose/raven.mid
+probe midi/hexen2/raven.mid
+probe midi/raven.mid
+probe midi/portal/raven.mid
+probe midi/loose/raven.mid
+probe midi/hexen2/raven.mid
+open music/loose/raven.mp3 16 0
+probe music/loose/raven.mp3
+print 2 BGM: playing music/loose/raven.mp3
+stop disc
+close music/loose/raven.mp3 -1
+probe music/missing.ogg
+probe music/portal/missing.ogg
+probe music/loose/missing.ogg
+probe music/hexen2/missing.ogg
+probe music/missing.mp3
+probe music/portal/missing.mp3
+probe music/loose/missing.mp3
+probe music/hexen2/missing.mp3
+probe music/missing.flac
+probe music/portal/missing.flac
+probe music/loose/missing.flac
+probe music/hexen2/missing.flac
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 2 BGM: PlayCDtrack 2 (loop=1)
+probe music/track02.ogg
+probe music/hexen2/track02.ogg
+probe music/loose/track02.ogg
+probe music/track02.mp3
+probe music/hexen2/track02.mp3
+probe music/loose/track02.mp3
+probe music/track02.flac
+probe music/hexen2/track02.flac
+probe music/loose/track02.flac
+print 2 BGM: opening music/loose/track02.mp3
+open music/loose/track02.mp3 16 1
+probe music/loose/track02.mp3
+print 2 BGM: playing music/loose/track02.mp3
+print 2 BGM: no music named "missing", playing CD track 2
+stop disc
+close music/loose/track02.mp3 -1
+stop disc
+probe music/missing.ogg
+probe music/portal/missing.ogg
+probe music/loose/missing.ogg
+probe music/hexen2/missing.ogg
+probe music/missing.mp3
+probe music/portal/missing.mp3
+probe music/loose/missing.mp3
+probe music/hexen2/missing.mp3
+probe music/missing.flac
+probe music/portal/missing.flac
+probe music/loose/missing.flac
+probe music/hexen2/missing.flac
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 2 BGM: PlayCDtrack 177 (loop=0)
+probe music/track177.ogg
+probe music/hexen2/track177.ogg
+probe music/loose/track177.ogg
+probe music/track177.mp3
+probe music/hexen2/track177.mp3
+probe music/loose/track177.mp3
+probe music/track177.flac
+probe music/hexen2/track177.flac
+probe music/loose/track177.flac
+print 2 BGM: no music file for track 177 (looked in music/ for track177.{ogg,mp3,flac,wav,...})
+print 0 BGM: no music for this map (MIDI "missing", CD track 177, Music Type ALL CODECS)
+stop disc
+probe music/raven.ogg
+probe music/portal/raven.ogg
+probe music/loose/raven.ogg
+probe music/hexen2/raven.ogg
+probe music/raven.mp3
+probe music/portal/raven.mp3
+probe music/loose/raven.mp3
+probe music/hexen2/raven.mp3
+probe music/raven.flac
+probe music/portal/raven.flac
+probe music/loose/raven.flac
+probe music/hexen2/raven.flac
+probe midi/raven.mid
+probe midi/portal/raven.mid
+probe midi/loose/raven.mid
+probe midi/hexen2/raven.mid
+probe midi/raven.mid
+probe midi/portal/raven.mid
+probe midi/loose/raven.mid
+probe midi/hexen2/raven.mid
+open music/loose/raven.mp3 16 1
+probe music/loose/raven.mp3
+print 2 BGM: playing music/loose/raven.mp3
+stop disc
+close music/loose/raven.mp3 -1
+probe music/missing.ogg
+probe music/portal/missing.ogg
+probe music/loose/missing.ogg
+probe music/hexen2/missing.ogg
+probe music/missing.mp3
+probe music/portal/missing.mp3
+probe music/loose/missing.mp3
+probe music/hexen2/missing.mp3
+probe music/missing.flac
+probe music/portal/missing.flac
+probe music/loose/missing.flac
+probe music/hexen2/missing.flac
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 2 BGM: PlayCDtrack 2 (loop=1)
+probe music/track02.ogg
+probe music/portal/track02.ogg
+probe music/loose/track02.ogg
+probe music/track02.mp3
+probe music/portal/track02.mp3
+probe music/loose/track02.mp3
+probe music/track02.flac
+probe music/portal/track02.flac
+probe music/loose/track02.flac
+print 2 BGM: opening music/loose/track02.mp3
+open music/loose/track02.mp3 16 1
+probe music/loose/track02.mp3
+print 2 BGM: playing music/loose/track02.mp3
+print 2 BGM: no music named "missing", playing CD track 2
+stop disc
+close music/loose/track02.mp3 -1
+stop disc
+probe music/missing.ogg
+probe music/portal/missing.ogg
+probe music/loose/missing.ogg
+probe music/hexen2/missing.ogg
+probe music/missing.mp3
+probe music/portal/missing.mp3
+probe music/loose/missing.mp3
+probe music/hexen2/missing.mp3
+probe music/missing.flac
+probe music/portal/missing.flac
+probe music/loose/missing.flac
+probe music/hexen2/missing.flac
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 2 BGM: PlayCDtrack 177 (loop=0)
+probe music/track177.ogg
+probe music/portal/track177.ogg
+probe music/loose/track177.ogg
+probe music/track177.mp3
+probe music/portal/track177.mp3
+probe music/loose/track177.mp3
+probe music/track177.flac
+probe music/portal/track177.flac
+probe music/loose/track177.flac
+print 2 BGM: no music file for track 177 (looked in music/ for track177.{ogg,mp3,flac,wav,...})
+print 0 BGM: no music for this map (MIDI "missing", CD track 177, Music Type ALL CODECS)
+stop disc
+probe music/raven.ogg
+probe music/portal/raven.ogg
+probe music/loose/raven.ogg
+probe music/hexen2/raven.ogg
+probe music/raven.mp3
+probe music/portal/raven.mp3
+probe music/loose/raven.mp3
+probe music/hexen2/raven.mp3
+probe music/raven.flac
+probe music/portal/raven.flac
+probe music/loose/raven.flac
+probe music/hexen2/raven.flac
+probe midi/raven.mid
+probe midi/portal/raven.mid
+probe midi/loose/raven.mid
+probe midi/hexen2/raven.mid
+probe midi/raven.mid
+probe midi/portal/raven.mid
+probe midi/loose/raven.mid
+probe midi/hexen2/raven.mid
+open music/loose/raven.mp3 16 0
+probe music/loose/raven.mp3
+print 2 BGM: playing music/loose/raven.mp3
+stop disc
+close music/loose/raven.mp3 -1
+probe music/missing.ogg
+probe music/portal/missing.ogg
+probe music/loose/missing.ogg
+probe music/hexen2/missing.ogg
+probe music/missing.mp3
+probe music/portal/missing.mp3
+probe music/loose/missing.mp3
+probe music/hexen2/missing.mp3
+probe music/missing.flac
+probe music/portal/missing.flac
+probe music/loose/missing.flac
+probe music/hexen2/missing.flac
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 2 BGM: PlayCDtrack 2 (loop=1)
+probe music/track02.ogg
+probe music/hexen2/track02.ogg
+probe music/loose/track02.ogg
+probe music/track02.mp3
+probe music/hexen2/track02.mp3
+probe music/loose/track02.mp3
+probe music/track02.flac
+probe music/hexen2/track02.flac
+probe music/loose/track02.flac
+print 2 BGM: opening music/loose/track02.mp3
+open music/loose/track02.mp3 16 1
+probe music/loose/track02.mp3
+print 2 BGM: playing music/loose/track02.mp3
+print 2 BGM: no music named "missing", playing CD track 2
+stop disc
+close music/loose/track02.mp3 -1
+stop disc
+probe music/missing.ogg
+probe music/portal/missing.ogg
+probe music/loose/missing.ogg
+probe music/hexen2/missing.ogg
+probe music/missing.mp3
+probe music/portal/missing.mp3
+probe music/loose/missing.mp3
+probe music/hexen2/missing.mp3
+probe music/missing.flac
+probe music/portal/missing.flac
+probe music/loose/missing.flac
+probe music/hexen2/missing.flac
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 2 BGM: PlayCDtrack 177 (loop=0)
+probe music/track177.ogg
+probe music/hexen2/track177.ogg
+probe music/loose/track177.ogg
+probe music/track177.mp3
+probe music/hexen2/track177.mp3
+probe music/loose/track177.mp3
+probe music/track177.flac
+probe music/hexen2/track177.flac
+probe music/loose/track177.flac
+print 2 BGM: no music file for track 177 (looked in music/ for track177.{ogg,mp3,flac,wav,...})
+print 0 BGM: no music for this map (MIDI "missing", CD track 177, Music Type ALL CODECS)
+stop disc
+probe midi/raven.mid
+probe midi/portal/raven.mid
+probe midi/loose/raven.mid
+probe midi/hexen2/raven.mid
+midi midi/raven.mid
+open midi/raven.mid 1 1
+probe midi/raven.mid
+print 2 BGM: playing midi/raven.mid
+stop disc
+close midi/raven.mid -1
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 2 BGM: PlayCDtrack 2 (loop=1)
+print 2 BGM: external music disabled (bgm_extmusic=0, no_extmusic=0)
+print 0 BGM: no music for this map (MIDI "missing", CD track 2, Music Type MIDI ONLY)
+stop disc
+stop disc
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 2 BGM: PlayCDtrack 177 (loop=0)
+print 2 BGM: external music disabled (bgm_extmusic=0, no_extmusic=0)
+print 0 BGM: no music for this map (MIDI "missing", CD track 177, Music Type MIDI ONLY)
+print 2 BGM: PlayCDtrack 2 (loop=0)
+disc 2 0
+print 2 BGM: CD audio failed, trying file fallback
+probe music/track02.ogg
+probe music/hexen2/track02.ogg
+probe music/loose/track02.ogg
+probe music/track02.mp3
+probe music/hexen2/track02.mp3
+probe music/loose/track02.mp3
+probe music/track02.flac
+probe music/hexen2/track02.flac
+probe music/loose/track02.flac
+print 2 BGM: opening music/loose/track02.mp3
+open music/loose/track02.mp3 16 0
+probe music/loose/track02.mp3
+print 2 BGM: playing music/loose/track02.mp3
+close music/loose/track02.mp3 -1
+print 2 BGM: PlayCDtrack 2 (loop=1)
+disc 2 1
+print 2 BGM: CD audio failed, trying file fallback
+probe music/track02.ogg
+probe music/hexen2/track02.ogg
+probe music/loose/track02.ogg
+probe music/track02.mp3
+probe music/hexen2/track02.mp3
+probe music/loose/track02.mp3
+probe music/track02.flac
+probe music/hexen2/track02.flac
+probe music/loose/track02.flac
+print 2 BGM: opening music/loose/track02.mp3
+open music/loose/track02.mp3 16 1
+probe music/loose/track02.mp3
+print 2 BGM: playing music/loose/track02.mp3
+stop disc
+close music/loose/track02.mp3 -1
+print 2 BGM: PlayCDtrack 177 (loop=0)
+disc 177 0
+print 2 BGM: CD audio failed, trying file fallback
+probe music/track177.ogg
+probe music/hexen2/track177.ogg
+probe music/loose/track177.ogg
+probe music/track177.mp3
+probe music/hexen2/track177.mp3
+probe music/loose/track177.mp3
+probe music/track177.flac
+probe music/hexen2/track177.flac
+probe music/loose/track177.flac
+print 2 BGM: no music file for track 177 (looked in music/ for track177.{ogg,mp3,flac,wav,...})
+stop disc
+probe music/missing.ogg
+probe music/portal/missing.ogg
+probe music/loose/missing.ogg
+probe music/hexen2/missing.ogg
+probe music/missing.mp3
+probe music/portal/missing.mp3
+probe music/loose/missing.mp3
+probe music/hexen2/missing.mp3
+probe music/missing.flac
+probe music/portal/missing.flac
+probe music/loose/missing.flac
+probe music/hexen2/missing.flac
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 0 BGM: no music for this map (MIDI "missing", CD track 177, Music Type CD ONLY)
+print 2 BGM: PlayCDtrack 2 (loop=1)
+disc 2 1
+print 2 BGM: CD audio failed, trying file fallback
+probe music/track02.ogg
+probe music/portal/track02.ogg
+probe music/loose/track02.ogg
+probe music/track02.mp3
+probe music/portal/track02.mp3
+probe music/loose/track02.mp3
+probe music/track02.flac
+probe music/portal/track02.flac
+probe music/loose/track02.flac
+print 2 BGM: opening music/loose/track02.mp3
+open music/loose/track02.mp3 16 1
+probe music/loose/track02.mp3
+print 2 BGM: playing music/loose/track02.mp3
+close music/loose/track02.mp3 -1
+print 2 BGM: PlayCDtrack 2 (loop=1)
+disc 2 1
+print 2 BGM: CD audio failed, trying file fallback
+probe music/track02.ogg
+probe music/portal/track02.ogg
+probe music/loose/track02.ogg
+probe music/track02.mp3
+probe music/portal/track02.mp3
+probe music/loose/track02.mp3
+probe music/track02.flac
+probe music/portal/track02.flac
+probe music/loose/track02.flac
+print 2 BGM: opening music/loose/track02.mp3
+open music/loose/track02.mp3 16 1
+probe music/loose/track02.mp3
+print 2 BGM: playing music/loose/track02.mp3
+stop disc
+close music/loose/track02.mp3 -1
+print 2 BGM: PlayCDtrack 177 (loop=0)
+disc 177 0
+print 2 BGM: CD audio failed, trying file fallback
+probe music/track177.ogg
+probe music/portal/track177.ogg
+probe music/loose/track177.ogg
+probe music/track177.mp3
+probe music/portal/track177.mp3
+probe music/loose/track177.mp3
+probe music/track177.flac
+probe music/portal/track177.flac
+probe music/loose/track177.flac
+print 2 BGM: no music file for track 177 (looked in music/ for track177.{ogg,mp3,flac,wav,...})
+stop disc
+probe music/missing.ogg
+probe music/portal/missing.ogg
+probe music/loose/missing.ogg
+probe music/hexen2/missing.ogg
+probe music/missing.mp3
+probe music/portal/missing.mp3
+probe music/loose/missing.mp3
+probe music/hexen2/missing.mp3
+probe music/missing.flac
+probe music/portal/missing.flac
+probe music/loose/missing.flac
+probe music/hexen2/missing.flac
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 0 BGM: no music for this map (MIDI "missing", CD track 177, Music Type CD ONLY)
+print 2 BGM: PlayCDtrack 2 (loop=0)
+disc 2 0
+print 2 BGM: PlayCDtrack 2 (loop=1)
+disc 2 1
+stop disc
+print 2 BGM: PlayCDtrack 177 (loop=0)
+disc 177 0
+print 2 BGM: PlayCDtrack 2 (loop=1)
+disc 2 1
+print 2 BGM: CD audio failed, trying file fallback
+print 2 BGM: external music disabled (bgm_extmusic=0, no_extmusic=0)
+stop disc
+probe midi/raven.mid
+probe midi/portal/raven.mid
+probe midi/loose/raven.mid
+probe midi/hexen2/raven.mid
+midi midi/raven.mid
+open midi/raven.mid 1 1
+probe midi/raven.mid
+print 2 BGM: playing midi/raven.mid
+print 2 BGM: CD track 2 has no music, playing "raven"
+close midi/raven.mid -1
+print 2 BGM: PlayCDtrack 2 (loop=1)
+disc 2 1
+print 2 BGM: CD audio failed, trying file fallback
+print 2 BGM: external music disabled (bgm_extmusic=0, no_extmusic=0)
+stop disc
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 0 BGM: no music for this map (MIDI "missing", CD track 2, Music Type CD ONLY)
+stop disc
+print 2 BGM: PlayCDtrack 177 (loop=0)
+disc 177 0
+print 2 BGM: CD audio failed, trying file fallback
+print 2 BGM: external music disabled (bgm_extmusic=0, no_extmusic=0)
+stop disc
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 0 BGM: no music for this map (MIDI "missing", CD track 177, Music Type CD ONLY)
+stop disc
+print 2 BGM: PlayCDtrack 2 (loop=0)
+probe music/hexen2/track02.ogg
+probe music/hexen2/track02.mp3
+open music/hexen2/track02.mp3 16 0
+probe music/hexen2/track02.mp3
+print 2 BGM: playing music/hexen2/track02.mp3
+stop disc
+close music/hexen2/track02.mp3 -1
+print 2 BGM: PlayCDtrack 2 (loop=1)
+probe music/hexen2/track02.ogg
+probe music/hexen2/track02.mp3
+open music/hexen2/track02.mp3 16 1
+probe music/hexen2/track02.mp3
+print 2 BGM: playing music/hexen2/track02.mp3
+stop disc
+close music/hexen2/track02.mp3 -1
+stop disc
+print 2 BGM: PlayCDtrack 177 (loop=0)
+probe music/hexen2/track177.ogg
+probe music/hexen2/track177.mp3
+probe music/missing.ogg
+probe music/portal/missing.ogg
+probe music/loose/missing.ogg
+probe music/hexen2/missing.ogg
+probe music/missing.mp3
+probe music/portal/missing.mp3
+probe music/loose/missing.mp3
+probe music/hexen2/missing.mp3
+probe music/missing.flac
+probe music/portal/missing.flac
+probe music/loose/missing.flac
+probe music/hexen2/missing.flac
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 0 BGM: no music for this map (MIDI "missing", CD track 177, Music Type MUSIC PACK)
+stop disc
+print 2 BGM: PlayCDtrack 2 (loop=1)
+probe music/portal/track02.ogg
+probe music/portal/track02.mp3
+open music/portal/track02.ogg 32 1
+probe music/portal/track02.ogg
+print 2 BGM: playing music/portal/track02.ogg
+stop disc
+close music/portal/track02.ogg -1
+print 2 BGM: PlayCDtrack 2 (loop=1)
+probe music/portal/track02.ogg
+probe music/portal/track02.mp3
+open music/portal/track02.ogg 32 1
+probe music/portal/track02.ogg
+print 2 BGM: playing music/portal/track02.ogg
+stop disc
+close music/portal/track02.ogg -1
+stop disc
+print 2 BGM: PlayCDtrack 177 (loop=0)
+probe music/portal/track177.ogg
+probe music/portal/track177.mp3
+probe music/missing.ogg
+probe music/portal/missing.ogg
+probe music/loose/missing.ogg
+probe music/hexen2/missing.ogg
+probe music/missing.mp3
+probe music/portal/missing.mp3
+probe music/loose/missing.mp3
+probe music/hexen2/missing.mp3
+probe music/missing.flac
+probe music/portal/missing.flac
+probe music/loose/missing.flac
+probe music/hexen2/missing.flac
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 0 BGM: no music for this map (MIDI "missing", CD track 177, Music Type MUSIC PACK)
+stop disc
+print 2 BGM: PlayCDtrack 2 (loop=0)
+probe music/hexen2/track02.ogg
+probe music/hexen2/track02.mp3
+open music/hexen2/track02.mp3 16 0
+probe music/hexen2/track02.mp3
+print 2 BGM: playing music/hexen2/track02.mp3
+stop disc
+close music/hexen2/track02.mp3 -1
+print 2 BGM: PlayCDtrack 2 (loop=1)
+probe music/hexen2/track02.ogg
+probe music/hexen2/track02.mp3
+open music/hexen2/track02.mp3 16 1
+probe music/hexen2/track02.mp3
+print 2 BGM: playing music/hexen2/track02.mp3
+stop disc
+close music/hexen2/track02.mp3 -1
+stop disc
+print 2 BGM: PlayCDtrack 177 (loop=0)
+probe music/hexen2/track177.ogg
+probe music/hexen2/track177.mp3
+probe music/missing.ogg
+probe music/portal/missing.ogg
+probe music/loose/missing.ogg
+probe music/hexen2/missing.ogg
+probe music/missing.mp3
+probe music/portal/missing.mp3
+probe music/loose/missing.mp3
+probe music/hexen2/missing.mp3
+probe music/missing.flac
+probe music/portal/missing.flac
+probe music/loose/missing.flac
+probe music/hexen2/missing.flac
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 0 BGM: no music for this map (MIDI "missing", CD track 177, Music Type MUSIC PACK)
+stop disc
+print 2 BGM: PlayCDtrack 2 (loop=1)
+print 2 BGM: external music disabled (bgm_extmusic=0, no_extmusic=0)
+probe midi/raven.mid
+probe midi/portal/raven.mid
+probe midi/loose/raven.mid
+probe midi/hexen2/raven.mid
+midi midi/raven.mid
+open midi/raven.mid 1 1
+probe midi/raven.mid
+print 2 BGM: playing midi/raven.mid
+print 2 BGM: CD track 2 has no music, playing "raven"
+stop disc
+close midi/raven.mid -1
+print 2 BGM: PlayCDtrack 2 (loop=1)
+print 2 BGM: external music disabled (bgm_extmusic=0, no_extmusic=0)
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 0 BGM: no music for this map (MIDI "missing", CD track 2, Music Type MUSIC PACK)
+stop disc
+stop disc
+print 2 BGM: PlayCDtrack 177 (loop=0)
+print 2 BGM: external music disabled (bgm_extmusic=0, no_extmusic=0)
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+probe midi/missing.mid
+probe midi/portal/missing.mid
+probe midi/loose/missing.mid
+probe midi/hexen2/missing.mid
+print 2 Couldn't handle music file missing
+print 0 BGM: no music for this map (MIDI "missing", CD track 177, Music Type MUSIC PACK)
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+stop disc
+print 2 BGM: PlayCDtrack 2 (loop=0)
+print 2 BGM: remap track 2 -> only
+stop disc
+probe music/only.ogg
+probe music/portal/only.ogg
+probe music/loose/only.ogg
+probe music/hexen2/only.ogg
+probe music/only.mp3
+probe music/portal/only.mp3
+probe music/loose/only.mp3
+probe music/hexen2/only.mp3
+probe music/only.flac
+probe music/portal/only.flac
+probe music/loose/only.flac
+probe music/hexen2/only.flac
+probe midi/only.mid
+probe midi/portal/only.mid
+probe midi/loose/only.mid
+probe midi/hexen2/only.mid
+midi midi/only.mid
+open midi/only.mid 1 0
+probe midi/only.mid
+print 2 BGM: playing midi/only.mid
+close midi/only.mid -1
+print 2 BGM: PlayCDtrack 2 (loop=0)
+print 2 BGM: remap track 2 -> only
+stop disc
+probe music/only.ogg
+probe music/portal/only.ogg
+probe music/loose/only.ogg
+probe music/hexen2/only.ogg
+probe music/only.mp3
+probe music/portal/only.mp3
+probe music/loose/only.mp3
+probe music/hexen2/only.mp3
+probe music/only.flac
+probe music/portal/only.flac
+probe music/loose/only.flac
+probe music/hexen2/only.flac
+probe midi/only.mid
+probe midi/portal/only.mid
+probe midi/loose/only.mid
+probe midi/hexen2/only.mid
+midi midi/only.mid
+open midi/only.mid 1 0
+probe midi/only.mid
+print 2 BGM: playing midi/only.mid
+close midi/only.mid -1
+print 2 BGM: PlayCDtrack 2 (loop=0)
+disc 2 0
+probe quake/music/track02.ogg
+open quake/music/track02.ogg 32 0
+probe quake/music/track02.ogg
+print 0 BGM: couldn't decode quake/music/track02.ogg
+probe quake/music/track02.mp3
+open quake/music/track02.mp3 16 0
+probe quake/music/track02.mp3
+print 2 BGM: playing Quake's quake/music/track02.mp3
+close quake/music/track02.mp3 -1
+print 2 BGM: PlayCDtrack 2 (loop=0)
+disc 2 0
+print 2 BGM: PlayCDtrack 255 (loop=1)
+disc 255 1
+print 2 BGM: CD audio failed, trying file fallback
+probe music/track255.ogg
+probe music/hexen2/track255.ogg
+probe music/loose/track255.ogg
+probe music/track255.mp3
+probe music/hexen2/track255.mp3
+probe music/loose/track255.mp3
+probe music/track255.flac
+probe music/hexen2/track255.flac
+probe music/loose/track255.flac
+print 2 BGM: opening music/track255.flac
+open music/track255.flac 4 1
+probe music/track255.flac
+print 2 BGM: playing music/track255.flac
+close music/track255.flac -1
+open music/direct.OGG 32 1
+probe music/direct.OGG
+close music/direct.OGG -1
+print 0 Unhandled extension for unhandled.xyz
+open music/raven.ogg 32 1
+probe music/raven.ogg
+close music/raven.ogg -1
+midi midi/only.mid
+open midi/only.mid 1 1
+probe midi/only.mid
+close midi/only.mid -1
+print 2 null music file name
+print 2 null music file name
+probe music/only.ogg
+probe music/portal/only.ogg
+probe music/loose/only.ogg
+probe music/hexen2/only.ogg
+probe music/only.mp3
+probe music/portal/only.mp3
+probe music/loose/only.mp3
+probe music/hexen2/only.mp3
+probe music/only.flac
+probe music/portal/only.flac
+probe music/loose/only.flac
+probe music/hexen2/only.flac
+probe midi/only.mid
+probe midi/portal/only.mid
+probe midi/loose/only.mid
+probe midi/hexen2/only.mid
+midi midi/only.mid
+print 2 BGM: playing midi/only.mid
+midi pause
+midi resume
+midi advance
+midi close
+midi midi/only.mid
+open midi/only.mid 1 1
+probe midi/only.mid
+loop 0 0
+loop 1 1
+loop 0 0
+loop 0 0
+loop 1 1
+loop 1 1
+close midi/only.mid -1
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+read music/direct.OGG 16384 1
+read music/direct.OGG 16384 2
+filled 0 2 16365 2 f84f977af9c97325
+close music/direct.OGG -1
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+read music/direct.OGG 16384 1
+seek music/direct.OGG
+read music/direct.OGG 16384 2
+print 0 Stream keeps returning EOF.
+close music/direct.OGG -1
+filled 1 -1 0 2 c37652056b8f2325
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+read music/direct.OGG 16384 1
+print 0 Stream read error (-19), stopping.
+close music/direct.OGG -1
+filled 2 -1 0 1 c37652056b8f2325
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+read music/direct.OGG 16384 1
+filled 3 2 8173 1 c37652056b8f2325
+close music/direct.OGG -1
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+read music/direct.OGG 16384 1
+read music/direct.OGG 16384 2
+filled 4 2 16365 2 f84f977af9c97325
+close music/direct.OGG -1
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+read music/direct.OGG 16384 1
+seek music/direct.OGG
+read music/direct.OGG 16384 2
+read music/direct.OGG 16384 3
+seek music/direct.OGG
+read music/direct.OGG 16384 4
+read music/direct.OGG 16384 5
+read music/direct.OGG 8192 6
+read music/direct.OGG 4096 7
+read music/direct.OGG 2048 8
+read music/direct.OGG 1024 9
+read music/direct.OGG 512 10
+read music/direct.OGG 256 11
+read music/direct.OGG 128 12
+read music/direct.OGG 64 13
+read music/direct.OGG 32 14
+read music/direct.OGG 16 15
+read music/direct.OGG 8 16
+read music/direct.OGG 4 17
+filled 5 2 16364 17 c3774302dd104eeb
+close music/direct.OGG -1
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+read music/direct.OGG 16384 1
+seek music/direct.OGG
+print 0 Stream seek error (-25), stopping.
+close music/direct.OGG -1
+filled 6 -1 0 1 c37652056b8f2325
+open music/direct.OGG 32 0
+probe music/direct.OGG
+paused 1 29
+read music/direct.OGG 16384 1
+close music/direct.OGG -1
+filled 7 -1 0 1 c37652056b8f2325
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 0
+filled 8 2 0 0 c37652056b8f2325
+close music/direct.OGG -1
+midi midi/only.mid
+open midi/only.mid 1 1
+probe midi/only.mid
+paused 1 29
+read midi/only.mid 16384 1
+read midi/only.mid 16384 2
+filled 9 2 16365 2 c51faf9e7906cb25
+close midi/only.mid -1
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+print 0 Stream music/direct.OGG has unsupported format (0 Hz, 2 channels, 16-bit), stopping.
+close music/direct.OGG -1
+filled 10 -1 0 0 c37652056b8f2325
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+read music/direct.OGG 16384 1
+read music/direct.OGG 16384 2
+read music/direct.OGG 16384 3
+read music/direct.OGG 16384 4
+read music/direct.OGG 16384 5
+read music/direct.OGG 16384 6
+read music/direct.OGG 16384 7
+read music/direct.OGG 16384 8
+read music/direct.OGG 16384 9
+read music/direct.OGG 16384 10
+read music/direct.OGG 16384 11
+read music/direct.OGG 16384 12
+read music/direct.OGG 16384 13
+read music/direct.OGG 16384 14
+read music/direct.OGG 16384 15
+read music/direct.OGG 16384 16
+read music/direct.OGG 16384 17
+read music/direct.OGG 6440 18
+filled 11 2 16365 18 376838f403847df7
+close music/direct.OGG -1
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+read music/direct.OGG 8192 1
+filled 12 2 16365 1 badc6cfaa87bfc25
+close music/direct.OGG -1
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+print 0 Stream music/direct.OGG has unsupported format (44100 Hz, 2 channels, 24-bit), stopping.
+close music/direct.OGG -1
+filled 13 -1 0 0 c37652056b8f2325
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+read music/direct.OGG 8192 1
+filled 14 2 16365 1 06c826a763c21b25
+close music/direct.OGG -1
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 29
+print 0 Stream music/direct.OGG has unsupported format (44100 Hz, 6 channels, 16-bit), stopping.
+close music/direct.OGG -1
+filled 15 -1 0 0 c37652056b8f2325
+open music/direct.OGG 32 1
+probe music/direct.OGG
+paused 1 8272
+read music/direct.OGG 16384 1
+read music/direct.OGG 15988 2
+filled 16 2 16365 2 6777d09f4b4d007a
+close music/direct.OGG -1

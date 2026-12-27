@@ -8,8 +8,7 @@
 //
 // HexenWorld's channel layer: the packet header, the reliable queue and its
 // resend rule, the bandwidth choke, and the receive path that hands the
-// payload on through net_message.  Four properties of the C original shape
-// this port.
+// payload on through net_message.
 //
 // 1. **`netchan_t` is caller-owned.**  It is embedded by its callers --
 //    `static netchan_t hwcl_netchan` (hexen2/cl_hw.c) and a member of the
@@ -21,19 +20,12 @@
 //
 // 2. **The storage names are per target.** net.h renames `net_drop` to
 //    `hw_net_drop` under H2W_INTEGRATED. The Rust server uses this module's
-//    HWNetchan_* functions directly. The shim owns the storage and the one
-//    variadic entry point (point 4).
+//    HWNetchan_* functions directly. The archive exports the matching storage name.
 //
 // 3. **The browser build does not contain it.**  net_chan.c is compiled into
 //    hexenwail and hwsv only: no HexenWorld transport, no channel.  The `imp`
 //    module is gated the same way, so on wasm32 this file compiles to nothing
 //    rather than to stubs that would pretend to sequence packets.
-//
-// 4. **`Netchan_OutOfBandPrint` is C-variadic**, and stable Rust cannot define
-//    a C-variadic function.  Like quakefs's two path builders, it therefore
-//    stays in the per-target shim: the shim keeps the signature, formats into
-//    a buffer, and calls the non-variadic send path this module owns.  CALLING
-//    a C variadic from Rust is fine; defining one is what is not.
 //
 // The wire format is the contract: a message header of {sequence | reliable
 // bit, acknowledge | reliable-ack bit}, the reliable part always first, the
@@ -77,12 +69,16 @@ pub(crate) mod imp {
         fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
     }
     #[cfg(feature = "net_udp_hw")]
-    use crate::net_udp_hw::{HWNET_AdrToString, HWNET_CompareAdr, HWNET_SendPacket};
+    use crate::net_udp_hw::{HWNET_AdrToString, HWNET_CompareAdr, HWNET_SendPacket, FROM, MESSAGE};
     #[cfg(not(feature = "net_udp_hw"))]
     extern "C" {
         fn HWNET_AdrToString(a: *const NetAdrC) -> *const c_char;
         fn HWNET_CompareAdr(a: *const NetAdrC, b: *const NetAdrC) -> c_int;
         fn HWNET_SendPacket(length: c_int, data: *mut c_void, to: *const NetAdrC);
+        #[link_name = "net_from"]
+        static mut FROM: NetAdrC;
+        #[link_name = "net_message"]
+        static mut MESSAGE: SizeBufC;
     }
     #[cfg(feature = "sizebuf")]
     use crate::sizebuf::{SZ_Init, SZ_Write};
@@ -94,16 +90,6 @@ pub(crate) mod imp {
 
     extern "C" {
         fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-
-        /// The per-target facts, from engine/rust/net_chan_target.c.
-        fn NetChan_TargetNotDemoPlayback() -> c_int;
-        fn NetChan_TargetDrop() -> *mut c_int;
-
-        /// The transport's storage accessors, from net_udp_hw_target.c: the
-        /// channel reads `net_message` and `net_from` through these rather than
-        /// naming either target's spelling.
-        fn NetUDP_TargetMessageBuf() -> *mut SizeBufC;
-        fn NetUDP_TargetFrom() -> *mut NetAdrC;
 
         /// engine/hexen2/host.h, hexen2/server/host.c and
         /// hexenworld/server/sv_main.c: one definition per target.
@@ -219,9 +205,32 @@ pub(crate) mod imp {
         default_string: core::ptr::null_mut(),
     };
 
+    #[cfg_attr(any(feature = "hwsv_target", feature = "sys_unix_hw"), export_name = "net_drop")]
+    #[cfg_attr(not(any(feature = "hwsv_target", feature = "sys_unix_hw")), export_name = "hw_net_drop")]
+    pub(crate) static mut NET_DROP: c_int = 0;
+
+    // Only the integrated client has cls. Its prefix ends before the first
+    // pointer, so the layout is the same on all targets (checked in cl_hw.c).
+    #[cfg(feature = "cl_demo")]
+    #[repr(C)]
+    struct ClientPrefix {
+        state: c_int,
+        spawnparms: [u8; 2048],
+        demonum: c_int,
+        demos: [[u8; 1024 - b"playdemo \"\"".len()]; 8],
+        recording: c_int,
+        playback: c_int,
+    }
+
     #[inline]
     unsafe fn not_demo_playback() -> bool {
-        NetChan_TargetNotDemoPlayback() != 0
+        #[cfg(feature = "cl_demo")]
+        {
+            extern "C" { static cls: ClientPrefix; }
+            cls.playback == 0
+        }
+        #[cfg(not(feature = "cl_demo"))]
+        { true }
     }
 
     #[inline]
@@ -540,7 +549,7 @@ pub(crate) mod imp {
         let reliable_ack: c_int;
         let reliable_message: c_int;
 
-        if not_demo_playback() && HWNET_CompareAdr(NetUDP_TargetFrom(), &(*chan).remote_address) == 0
+        if not_demo_playback() && HWNET_CompareAdr(&raw const FROM, &(*chan).remote_address) == 0
         {
             return 0;
         }
@@ -548,7 +557,7 @@ pub(crate) mod imp {
         // get sequence numbers.  The C picks MSG_BeginReading() or
         // MSG_BeginReadingFrom(&net_message) by target; both name the same
         // buffer here, so the port always passes it explicitly.
-        let msg = NetUDP_TargetMessageBuf();
+        let msg = &raw mut MESSAGE;
         MSG_BeginReadingFrom(msg);
         sequence = MSG_ReadLong() as c_uint;
         sequence_ack = MSG_ReadLong() as c_uint;
@@ -590,7 +599,7 @@ pub(crate) mod imp {
 
         // dropped packets don't keep the message from being used
         let drop = sequence as c_int - ((*chan).incoming_sequence + 1);
-        *NetChan_TargetDrop() = drop;
+        NET_DROP = drop;
         if drop > 0 {
             (*chan).drop_count += 1;
 

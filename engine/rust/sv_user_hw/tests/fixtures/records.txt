@@ -1,0 +1,90 @@
+recovery 1 6 4ca365df40a1bb71 0 -1
+recovery 1 6 ece727342d5423c9 0 0
+recovery 1 9 536bd90fcd8f774f 0 1
+recovery 1 12 eb4d3c13db1634c4 0 2
+recovery 1 15 dceeb2205a3d7577 0 3
+recovery 1 63 ebb7a3526884f4da 0 19
+recovery 1 6 8458e5d8a0d0bc51 0 20
+recovery 1 6 b13a1718fc3aac8d 0 21
+recovery 1 6 121ca575d1f494af 1 -1
+recovery 1 6 8138f3045c790707 1 0
+recovery 1 9 4da4c5eb6379f53e 1 1
+recovery 1 12 674dd470cf14a4ed 1 2
+recovery 1 15 5dde0af719fea03e 1 3
+recovery 1 63 9d143bc504d25b9e 1 19
+recovery 1 6 0ffe9c6948381e07 1 20
+recovery 1 6 51932779651a2777 1 21
+recovery 1 6 22bd34d95a5e0978 49 -1
+recovery 1 6 0b794f52e9071a30 49 0
+recovery 1 9 5b3b5094aaffa8f8 49 1
+recovery 1 12 bf01aad4e4df7dfa 49 2
+recovery 1 15 5f77bacd459cbfe1 49 3
+recovery 1 63 476b2179349b1790 49 19
+recovery 1 6 b66055eb39dcff38 49 20
+recovery 1 6 ab2a33070707e6bc 49 21
+recovery 1 6 d47caeff2e427c3a 50 -1
+recovery 1 6 01c1161c3b45810a 50 0
+recovery 1 9 f08445bb2b40bb2a 50 1
+recovery 1 12 82f192f6bf67ddb3 50 2
+recovery 1 15 b87ecb80a7eb4e25 50 3
+recovery 1 63 e3c6aace1a7f8986 50 19
+recovery 1 6 aad08280ad4963b2 50 20
+recovery 1 6 c35f02e19eab83de 50 21
+recovery 1 9 52eb2cfe8368a40a 51 -1
+recovery 1 9 b62b89c2b64622c6 51 0
+recovery 1 12 d7f47c47b8632e1f 51 1
+recovery 1 15 51c410de07190904 51 2
+recovery 1 18 f32862f1b7f78b1d 51 3
+recovery 1 66 7e879cd051ef6ba2 51 19
+recovery 1 9 b98d1c142fe46f9a 51 20
+recovery 1 9 578993a288209267 51 21
+recovery 1 9 d141d32ce540fdf7 100 -1
+recovery 1 9 8e02e988e8d4a91b 100 0
+recovery 1 12 8e915f1fb5625942 100 1
+recovery 1 15 9b29b77d014b1302 100 2
+recovery 1 18 bbc193dab86f66c8 100 3
+recovery 1 66 2504e2e4fbe5780f 100 19
+recovery 1 9 5041eec101fcb697 100 20
+recovery 1 9 6c30aedab241a362 100 21
+recovery 1 9 78a2b64c3dd0e3b2 101 -1
+recovery 1 9 d03c5a21ce172c56 101 0
+recovery 1 12 909ba3d5d4546e43 101 1
+recovery 1 15 ddb627b62b8699c7 101 2
+recovery 1 18 c4defcb2f575054d 101 3
+recovery 1 66 8edab06659c17e2e 101 19
+recovery 1 9 7fec4c423d158952 101 20
+recovery 1 9 4e81963d3f7e28e7 101 21
+recovery 1 15 ffe77cbf4a3d35f1 120 -1
+recovery 1 15 57a9f0b476c554bd 120 0
+recovery 1 18 9ba7338731b7d8dd 120 1
+recovery 1 21 f9ab27f07911045d 120 2
+recovery 1 24 cf55e1338cd10064 120 3
+recovery 1 72 eaa5433368c09356 120 19
+recovery 1 15 780e9d05de9a3ee9 120 20
+recovery 1 15 1a6a74a0387d814c 120 21
+recovery 1 27 e886164e5281b21f 255 -1
+recovery 1 27 1644b28f5630779b 255 0
+recovery 1 30 953253088f4e16a7 255 1
+recovery 1 33 99e3c5df521754ab 255 2
+recovery 1 36 1bfb38b1760ae806 255 3
+recovery 1 84 7bddaada108cb750 255 19
+recovery 1 27 43bf5fe1d68ca9d7 255 20
+recovery 1 27 0d061456e69c5dee 255 21
+area_order 3 18 f8a8cc733595e583
+area_limit 1 6 64e9b7daef8f9cc5
+contacts 2 43 e6a84fffba104937
+buttons 8 48 acad3945417a912a
+changed_by_qc 1 14 e6e65befa4e398a4
+spectator 2 3 d14049e7265f6d72
+timers 4 24 8f64a879fa1178b6
+turning 2 12 b17775be76c8e1b3
+dead_player 1 9 9bb2860d5ec0955b
+walk 64 435 64dab369438ae49d
+fault 0 1 3d298facc7068879 PlayerPreThink
+fault 1 2 1f607db2ff68587d SV_RunThink
+fault 2 3 19f32bfb1668d370 SV_LinkEdict
+fault 3 4 2dc98055d6cd4eb8 player touch
+fault 4 5 3c34104d1b3eb6a5 platform touch
+fault 5 27 2d836943b44fc453 PlayerPostThink
+fault 6 28 2a11ea3f59da42d9 SV_RunNewmis
+fault 7 1 7263cbf3481570e5 SpectatorThink

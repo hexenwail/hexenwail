@@ -3,16 +3,9 @@
 #
 # check-rust-quakefs.sh -- gate for the Rust port of engine/h2shared/quakefs.c.
 #
-# THE DIFFERENTIAL HALF is engine/rust/quakefs/tests/diff_harness.c, and it does
-# not look like the other ports' harnesses: quakefs.c exports seventy-odd
-# symbols, so instead of a vtable over both implementations in one binary, the
-# same harness source is compiled twice -- once with -DIMPL=c_ against the
-# renamed C original, once bare against the Rust module -- over the SAME Rust
-# substrate, and the two traces are compared byte for byte.  See the harness
-# header for the design and for what it deliberately does not cover.
-#
-# THE ARMS.  client and serveronly carry the general cases.  The h2w arm
-# runs FS_Init on synthetic hw/pak4 repacks over the demo base (#130).
+# Audit the frozen filesystem sessions against the original C, then exercise
+# the shipping Rust module with each target's native shims. Both general
+# targets use the demo install; hwsv adds the four hw/pak4 repacks (#130).
 #
 # THE STRUCTURAL COMPARISON is the check that caught an invented entry in the
 # cmd port: every table quakefs.c carries -- the known-pak lists, the content
@@ -35,7 +28,7 @@ set -euo pipefail
 
 for arg in "$@"; do
 	case "$arg" in
-		-h|--help) sed -n '2,45p' "$0"; exit 0 ;;
+		-h|--help) sed -n '2,/^set -euo/p' "$0"; exit 0 ;;
 		*) echo "unknown argument: $arg (try --help)" >&2; exit 2 ;;
 	esac
 done
@@ -47,24 +40,7 @@ mkdir -p "$work"
 # shellcheck source=scripts/lib/rust-gate.sh
 . "$root/scripts/lib/rust-gate.sh"
 
-# The substrate the harness links, so the comparison isolates quakefs.
-HARNESS_FEATURES=quakefs,zone,hashindex,cvar,cmd,info_str,sizebuf,crc,strlcpy,strlcat
-
-# Floors, recorded beside the numbers the arms actually produce.  The floor is
-# one decimal place below the observation, so widening the enumeration does not
-# mean editing the gate.
-# Observed: client 25 cases / 92462 trace bytes; serveronly 21 cases / 73710
-# (case-path, the case fallback against its uncached original, is ~11 KB;
-# lookup-batch, the same in a lookup batch (#1225), ~3 KB; the client's four
-# game-* cases, the `game` command through both (#1272), ~9 KB).
-# (The gate's case count collapses the demo-pk3 and old-demo-pk3 variants,
-# whose names carry digits its [a-z-]+ match stops at, so the two new cases
-# read as one.  Trace bytes vary with the fixture path, so the byte counts
-# are approximate.  The numbers are re-recorded whenever the harness changes
-# shape; the floors below are what the gate enforces, and they are one step
-# under these.)
-FLOOR_CASES=6
-FLOOR_BYTES=5000
+port="$crate/quakefs"
 
 for tool in cc cargo cmake nm python3; do
 	command -v "$tool" >/dev/null || {
@@ -73,56 +49,29 @@ for tool in cc cargo cmake nm python3; do
 	}
 done
 
-echo "== 1. build the crate with the harness's substrate =="
-cargo build --release --offline \
-	--manifest-path "$crate/Cargo.toml" \
-	--features "$HARNESS_FEATURES"
+echo "== 1. verify the frozen client, dedicated and HexenWorld sessions =="
+QF_DEMO="${QF_DEMO:-$(nix build "$root#demodata" --no-link --print-out-paths)/share/hexenwail}"
+export QF_DEMO
+bash "$port/tests/gen_fixtures.sh" --check
 
 echo
-echo "== 2. differential harness: the C original and the Rust module, per arm =="
-for arm in client serveronly; do
+echo "== 2. replay filesystem calls and check handle properties =="
+for arm in client serveronly h2w; do
 	log="$work/arm-$arm.log"
-	set +e
-	RUST_LIB="$crate/target/release/libengine_rs.a" OUT="$work/arm-$arm" \
-		bash "$crate/quakefs/tests/run_diff_harness.sh" "$arm" >"$log" 2>&1
-	status=$?
-	set -e
-	grep -E 'case |RESULT:|agree|differential harness' "$log" | sed 's/^/  /' || true
-	if [ "$status" -ne 0 ]; then
-		echo "FAIL: the $arm arm exited $status" >&2
-		cat "$log" >&2
-		exit 1
-	fi
-	cases=$(grep -oE '^case [a-z-]+' "$log" | sort -u | wc -l)
-	trace_bytes=$(stat -c%s "$work/arm-$arm/rust.trace" 2>/dev/null || echo 0)
-	if [ "$cases" -lt "$FLOOR_CASES" ]; then
-		echo "FAIL: $arm ran $cases cases, below the floor of $FLOOR_CASES" >&2
-		exit 1
-	fi
-	if [ "$trace_bytes" -lt "$FLOOR_BYTES" ]; then
-		echo "FAIL: $arm compared $trace_bytes trace bytes, below the floor of $FLOOR_BYTES" >&2
-		exit 1
-	fi
-	echo "  $arm: $cases cases, $trace_bytes trace bytes compared (floors $FLOOR_CASES/$FLOOR_BYTES)"
+	cargo test --release --offline --manifest-path "$port/Cargo.toml" --features "$arm" \
+		-- --nocapture 2>&1 | tee "$log"
+	for test in filesystem_sessions handle_boundaries; do
+		grep -Fx "test $test ... ok" "$log" >/dev/null || {
+			echo "FAIL: missing $arm $test" >&2
+			exit 1
+		}
+	done
+	case "$arm" in client) floor=32 ;; serveronly) floor=26 ;; h2w) floor=4 ;; esac
+	[ "$(wc -l <"$port/tests/fixtures/$arm.txt")" -ge "$floor" ] || exit 1
 done
 
 echo
-echo "== 3. the h2w arm: HexenWorld pk3 identification =="
-log="$work/arm-h2w.log"
-set +e
-RUST_LIB="$crate/target/release/libengine_rs.a" OUT="$work/arm-h2w" \
-	bash "$crate/quakefs/tests/run_diff_harness.sh" h2w >"$log" 2>&1
-status=$?
-set -e
-grep -E 'case |RESULT:|agree' "$log" | sed 's/^/  /' || true
-if [ "$status" -ne 0 ] || [ "$(grep -c '^case hw-' "$log")" -lt 8 ]; then
-	echo "FAIL: expected four HexenWorld cases each on C and Rust" >&2
-	cat "$log" >&2
-	exit 1
-fi
-
-echo
-echo "== 4. the tables match the C's, entry for entry =="
+echo "== 3. the tables match the C's, entry for entry =="
 python3 - "$root" <<'PY'
 import re, sys
 root = sys.argv[1]
@@ -271,12 +220,12 @@ sys.exit(1 if bad else 0)
 PY
 
 echo
-echo "== 5. the engine build: hexenwail, h2ded and hwsv =="
+echo "== 4. the engine build: hexenwail, h2ded and hwsv =="
 engine_build=$(rust_gate_engine_build "$work")
 echo "  $engine_build"
 
 echo
-echo "== 6. the archive exports the whole ABI exactly once =="
+echo "== 5. the archive exports the whole ABI exactly once =="
 archive="$engine_build/rust/client/libengine_rs.a"
 [ -f "$archive" ] || { echo "FAIL: $archive was not built" >&2; exit 1; }
 symbols=()
@@ -307,9 +256,9 @@ done
 echo "  libengine_rs.a: ${#symbols[@]}/${#symbols[@]} FS functions and ${#globals[@]}/${#globals[@]} globals once"
 
 echo
-echo "== 7. exactly one quakefs definition, and the shim symbols, in every target =="
+echo "== 6. exactly one quakefs definition, and the shim symbols, in every target =="
 targets=(hexenwail h2ded hwsv)
-predicates=(QuakeFS_TargetIsH2W QuakeFS_TargetIsH2WIntegrated QuakeFS_TargetHasClientCommands QuakeFS_TargetGameArgs QuakeFS_TargetClientReset QuakeFS_TargetClientClearState QuakeFS_TargetClientReinit QuakeFS_TargetGameUnusable QuakeFS_TargetHasConsole QuakeFS_TargetQuakeDataHint QuakeFS_TargetVidLock QuakeFS_TargetShowList QuakeFS_TargetSetHwServerinfo QuakeFS_TargetHostError Zone_TargetDefSize Zone_TargetSecSize Zone_TargetHasCache Zone_TargetDedicated Cmd_TargetHasClientLists Cmd_TargetIsH2W Cmd_TargetHasBuiltinStartupScript)
+predicates=(QuakeFS_TargetIsH2W QuakeFS_TargetIsH2WIntegrated QuakeFS_TargetHasClientCommands QuakeFS_TargetGameArgs QuakeFS_TargetClientReset QuakeFS_TargetClientClearState QuakeFS_TargetClientReinit QuakeFS_TargetGameUnusable QuakeFS_TargetHasConsole QuakeFS_TargetQuakeDataHint QuakeFS_TargetVidLock QuakeFS_TargetShowList QuakeFS_TargetSetHwServerinfo QuakeFS_TargetHostError)
 for bin in "${targets[@]}"; do
 	path="$engine_build/bin/$bin"
 	[ -x "$path" ] || { echo "FAIL: $path was not built" >&2; exit 1; }
@@ -343,7 +292,7 @@ stray=$(find "$engine_build" -name 'quakefs.c.o' | wc -l)
 }
 
 echo
-echo "PASS: Rust quakefs -- the C original and the Rust module agree byte for byte"
-echo "      on the client, SERVERONLY and H2W arms, every table"
+echo "PASS: Rust quakefs -- frozen client, SERVERONLY and H2W sessions,"
+echo "      file-handle properties and C fixture audit passed; every table"
 echo "      matches the C entry for entry, all three targets link exactly one"
 echo "      definition of every symbol, and no quakefs.c object is left."

@@ -1,14 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
- * init_harness.c -- differential harness for engine/rust/src/sv_main_init.rs
- * (#469 slice F): SV_Init, SV_Protocol_f, Max_Edicts_f, SV_Edicts and
- * Sv_Edicts_f, against their C original (sv_main_init_h2.c, through
- * c_ref_init.c, every function renamed c_*).
- *
- * Every case builds the same starting state twice, from one seed, and runs
- * the C side on one copy and the Rust side on the other.  Each side's result
- * is a byte string: the call log, then the state afterwards.  The two must be
- * equal, byte for byte.
+ * SV_Init, SV_Protocol_f, Max_Edicts_f, SV_Edicts and Sv_Edicts_f (#469 F).
+ * One process runs the original or the production Rust, recording all
+ * writes to console, registration, cvars, edict files and engine state.
  *
  *   The call log: every engine call either side makes, in order, with its
  *   arguments -- Cvar_RegisterVariable and Cvar_SetCallback (cvars by name,
@@ -28,11 +22,8 @@
  *   pr_functions, host_parms and argv, and every cvar object, so a stray
  *   write anywhere shows.
  *
- * Neither side keeps state of its own between calls (no statics in the C,
- * none in the Rust), and every global they touch is rebuilt by setup() for
- * each side of each case, so the two run in one process, one after the
- * other.  Sys_Error is noreturn: the recorder logs it and longjmps back to
- * the case; neither side's frame holds anything that needs unwinding.
+ * setup() rebuilds all input globals for every case. Sys_Error logs
+ * its message and longjmps back to the recorder.
  *
  * The commands and the callback are not called by name: SV_Init registers
  * them, so the harness runs each side's SV_Init once first and calls the
@@ -40,12 +31,12 @@
  * max_edicts.  The C side's must be c_SV_Protocol_f, c_Sv_Edicts_f and
  * c_Max_Edicts_f (checked); the Rust side's are its private functions.
  *
- * Output: one "outcomes:" line per case kind, and
- * "sv_main_init differential harness (h2): PASS (N cases, ...)".
+ * Output: registration, ordered checkpoints and per-kind outcome totals.
  */
 
 #define _GNU_SOURCE	/* memmem */
 #include "quakedef.h"
+#include "../map/tests/record.h"
 #include "sv_main_target.h"
 
 #include <math.h>
@@ -70,7 +61,7 @@ void	c_Max_Edicts_f (cvar_t *var);
 void	SV_Init (void);
 void	SV_Edicts (const char *Name);
 
-/* COM_CheckParm, verbatim from common.c (run_init_harness.sh extracts it) */
+/* COM_CheckParm, verbatim from common.c (map/tests/init.sh extracts it) */
 int	real_COM_CheckParm (const char *parm);
 
 /* ---- the engine state both sides read and write --------------------------- */
@@ -110,6 +101,7 @@ static cvar_t *const all_cvars[] = {
 	&sv_netsort, &sv_ce_scale, &sv_ce_max_size
 };
 #define NUM_CVARS	((int)(sizeof (all_cvars) / sizeof (all_cvars[0])))
+static cvar_t initial_cvars[NUM_CVARS];
 
 /* ---- the result buffer ---------------------------------------------------- */
 
@@ -436,6 +428,7 @@ static quakeparms_t	parms;
 #define MAX_ARGV	8
 static char		argv_store[MAX_ARGV][32];
 static char		*argv_ptrs[MAX_ARGV + 1];
+static char *initial_argv[MAX_ARGV + 1];
 
 /* argument words: -protocol's values, and words around them */
 static const char *const words[] = {
@@ -571,6 +564,7 @@ static void setup (const case_t *c)
 	/* argv[argc] is NULL, as main's is */
 	argv_ptrs[argc] = NULL;
 	argv_ptrs[MAX_ARGV] = NULL;
+	memcpy (initial_argv, argv_ptrs, sizeof argv_ptrs);
 	memset (&parms, 0, sizeof (parms));
 	parms.argc = argc;
 	parms.argv = argv_ptrs;
@@ -630,7 +624,7 @@ static void record_state (void)
 	FILE		*f;
 	size_t		n;
 	int		i;
-	uint64_t	h;
+	unsigned char present[MAX_ARGV + 1];
 
 	logf_ ("-- state");
 	logf_ ("sv_protocol %d, sv_protocol_userset %d, sv_kingofhill %d",
@@ -639,19 +633,27 @@ static void record_state (void)
 	logf_ ("localmodels %zu bytes:", sizeof (localmodels));
 	out_bytes (localmodels, sizeof (localmodels));
 	out_bytes ("\n", 1);
+	/* The edict arena is the only native address in these seeded spans.
+	 * Reject pointer changes before removing ASLR from the record. */
+	if (sv.edicts != (edict_t *)edict_arena || host_parms != &parms || parms.argv != argv_ptrs ||
+	    memcmp (initial_argv, argv_ptrs, sizeof argv_ptrs)) abort ();
+	sv.edicts = NULL;
 	for (i = 0; i < NUM_SV_SPANS; i++)
 		logf_ ("sv[%zu..%zu) %016llx", sv_spans[i][0], sv_spans[i][1],
 			(unsigned long long) fnv ((unsigned char *) &sv + sv_spans[i][0],
 						  sv_spans[i][1] - sv_spans[i][0]));
+	sv.edicts = (edict_t *)edict_arena;
 	logf_ ("edicts %016llx", (unsigned long long) fnv (edict_arena, edict_arena_size));
 	logf_ ("functions %016llx", (unsigned long long) fnv (functions, sizeof (functions)));
-	logf_ ("parms %016llx argv %016llx %016llx", (unsigned long long) fnv (&parms, sizeof (parms)),
-		(unsigned long long) fnv (argv_ptrs, sizeof (argv_ptrs)),
-		(unsigned long long) fnv (argv_store, sizeof (argv_store)));
-	h = 0;
+	for (i = 0; i <= MAX_ARGV; i++) present[i] = argv_ptrs[i] != NULL;
+	parms.argv = NULL;
+	logf_ ("parms %016llx argv %016llx %016llx", (unsigned long long) fnv (&parms, sizeof parms),
+		(unsigned long long) fnv (present, sizeof present),
+		(unsigned long long) fnv (argv_store, sizeof argv_store));
+	parms.argv = argv_ptrs;
+	/* The registration callbacks only observe cvars, never mutate them. */
 	for (i = 0; i < NUM_CVARS; i++)
-		h ^= fnv (all_cvars[i], sizeof (cvar_t)) * (uint64_t) (i + 1);
-	logf_ ("cvars %016llx", (unsigned long long) h);
+		if (memcmp (all_cvars[i], &initial_cvars[i], sizeof (cvar_t))) abort ();
 
 	f = fopen (out_path, "rb");
 	if (!f)
@@ -668,8 +670,11 @@ static void record_state (void)
 
 /* ---- the sides ------------------------------------------------------------ */
 
-static side_t	c_side = { "C", c_SV_Init, c_SV_Edicts, NULL, NULL, NULL, 0 };
-static side_t	rust_side = { "Rust", SV_Init, SV_Edicts, NULL, NULL, NULL, 0 };
+#ifdef ORIGINAL
+static side_t side = { "C", c_SV_Init, c_SV_Edicts, NULL, NULL, NULL, 0 };
+#else
+static side_t side = { "Rust", SV_Init, SV_Edicts, NULL, NULL, NULL, 0 };
+#endif
 
 /* outcomes, per kind: [0] cases, [1..4] see tally() */
 static long	outcomes[NUM_KINDS][5];
@@ -768,24 +773,7 @@ static void tally (const case_t *c, const out_t *o)
 	}
 }
 
-static void report_mismatch (long i, const case_t *c, const out_t *a, const out_t *b)
-{
-	size_t	k = 0, start, end;
-
-	while (k < a->len && k < b->len && a->buf[k] == b->buf[k])
-		k++;
-	start = k;
-	while (start > 0 && a->buf[start - 1] != '\n')
-		start--;
-	fprintf (stderr, "MISMATCH: case %ld (%s, seed %llu): C %zu bytes, Rust %zu bytes, first difference at byte %zu\n",
-		i, kind_names[c->kind], (unsigned long long) c->seed, a->len, b->len, k);
-	end = k + 400;
-	fprintf (stderr, "  C   : %.*s\n", (int) ((end < a->len ? end : a->len) - start), a->buf + start);
-	fprintf (stderr, "  Rust: %.*s\n", (int) ((end < b->len ? end : b->len) - start), b->buf + start);
-}
-
-/* Each side's SV_Init once, so its registered commands and callback are
- * known: the cases call those, as the engine's console and Cvar_Set do. */
+/* Run the commands and callback registered at startup, as the console does. */
 static void capture_registrations (side_t *s, out_t *o)
 {
 	case_t c;
@@ -818,9 +806,9 @@ static void capture_registrations (side_t *s, out_t *o)
 int main (int argc, char **argv)
 {
 	long	ncases = argc > 1 ? atol (argv[1]) : 100000;
-	long	i, mismatches = 0;
+	long i;
 	int	kk;
-	out_t	a = { 0 }, b = { 0 };
+	out_t a = {0};
 	char	dir[] = "/tmp/sv-main-init-XXXXXX";
 	const char *tmp = getenv ("TMPDIR");
 	char	dirbuf[900];
@@ -862,22 +850,18 @@ int main (int argc, char **argv)
 		return 2;
 	}
 
-	capture_registrations (&c_side, &a);
-	capture_registrations (&rust_side, &b);
-	if (c_side.protocol_f != c_SV_Protocol_f || c_side.edicts_f != c_Sv_Edicts_f ||
-	    c_side.maxedicts_cb != c_Max_Edicts_f)
+	for (kk = 0; kk < NUM_CVARS; kk++)
+		memcpy (&initial_cvars[kk], all_cvars[kk], sizeof (cvar_t));
+	capture_registrations (&side, &a);
+#ifdef ORIGINAL
+	if (side.protocol_f != c_SV_Protocol_f || side.edicts_f != c_Sv_Edicts_f ||
+	    side.maxedicts_cb != c_Max_Edicts_f)
 	{
 		fprintf (stderr, "harness bug: the C side registered something other than its own functions\n");
 		return 2;
 	}
-	if (a.len != b.len || memcmp (a.buf, b.buf, a.len))
-	{
-		case_t c0;
-		memset (&c0, 0, sizeof (c0));
-		report_mismatch (-1, &c0, &a, &b);
-		return 1;
-	}
-	printf ("registrations: both sides register sv_protocol, sv_edicts and the max_edicts callback\n");
+#endif
+	record ("registration", 1, 0, a.buf, a.len, 1);
 
 	for (i = 0; i < ncases; i++)
 	{
@@ -892,20 +876,9 @@ int main (int argc, char **argv)
 		if (c.kind == K_EDICTS)
 			snprintf (c.name, sizeof (c.name), "%s", names[(i / 20) % NUM_NAMES]);
 
-		run_side (&c_side, &c, &a);
-		run_side (&rust_side, &c, &b);
-		/* HARNESS_DUMP=N: case N's C-side result, to read by eye */
-		if (dump == i)
-			fwrite (a.buf, 1, a.len, stdout);
-		if (a.len != b.len || memcmp (a.buf, b.buf, a.len))
-		{
-			report_mismatch (i, &c, &a, &b);
-			/* HARNESS_FAIL_FAST (the mutation runs): stop at the first */
-			if (++mismatches >= 5 || getenv ("HARNESS_FAIL_FAST"))
-				break;
-			continue;
-		}
-		/* the tally reads sv after the Rust side, which matched the C */
+		run_side (&side, &c, &a);
+		if (dump == i) fwrite (a.buf, 1, a.len, stdout);
+		record ("init", i + 1, c.kind, a.buf, a.len, (i + 1) % 100 == 0 || i + 1 == ncases);
 		tally (&c, &a);
 	}
 
@@ -918,11 +891,6 @@ int main (int argc, char **argv)
 	*strrchr (out_path, '/') = 0;
 	rmdir (out_path);
 
-	if (mismatches)
-	{
-		printf ("sv_main_init differential harness (h2): FAIL (%ld mismatch(es))\n", mismatches);
-		return 1;
-	}
-	printf ("sv_main_init differential harness (h2): PASS (%ld cases, byte for byte: call log, console, Sys_Error, protocol state, localmodels, the edicts file)\n", ncases);
+	printf ("sv_main_init replay: PASS (%ld cases)\n", ncases);
 	return 0;
 }

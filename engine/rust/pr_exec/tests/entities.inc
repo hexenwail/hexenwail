@@ -53,42 +53,35 @@ static struct vm_edicts edict_layout(float *image, size_t bytes)
 
 static void compare_entities(int pc, int status, const char *error)
 {
-	float words[FLOW_WORDS], image[2 * sizeof(edict_t) / sizeof(float)];
-	_Static_assert(sizeof(image) == sizeof(entities), "whole edict words");
-	struct vm_edicts ed = edict_layout(image, sizeof(image));
 	ins(pc + (error != NULL), OP_RETURN, OFS_RETURN, 0, 0);
-	memcpy(words, pr_globals, sizeof(words));
-	memcpy(image, entities, sizeof(image));
-	/* Run the full frame path; keep its stack, profiles and globals separate
-	 * from the C invocation below. */
-	dfunction_t functions[8];
-	memcpy(functions, pr_functions, sizeof(functions));
-	prstack_t stack[MAX_STACK_DEPTH];
-	int locals[LOCALSTACK_SIZE];
-	struct vm_invocation inv = {0};
-	const struct vm_storage storage = { stack, locals, 0 };
-	struct vm_image rust = {
-		.words = words, .code = pr_statements, .functions = functions,
-		.storage = &storage, .num_globals = FLOW_WORDS,
-		.num_statements = progs->numstatements, .num_functions = progs->numfunctions,
-		.quake = PF_QuakeProgs(), .edicts = &ed
-	};
-	struct outcome result = VM_Poll(&rust, &inv, ENT_FUNCTION);
-	fatal_hook = flow_fatal;
-	if (!setjmp(flow_abort)) {
-		run_vm(ENT_FUNCTION);
-		CHECK(!error && !diagnostic[0] && !pr_xfunction);
-		CHECK(pr_functions[ENT_FUNCTION].profile == result.steps);
-		CHECK(functions[ENT_FUNCTION].profile == result.steps && !rust.depth && !rust.used);
+	if (generating) {
+		fatal_hook = flow_fatal;
+		if (!setjmp(flow_abort)) {
+			run_vm(ENT_FUNCTION);
+			CHECK(!error && !diagnostic[0] && !pr_xfunction);
+			CHECK(pr_functions[ENT_FUNCTION].profile == pc);
+		} else {
+			CHECK(error && strstr(diagnostic, error) && strstr(diagnostic, "Program error"));
+			CHECK(pr_xfunction == &pr_functions[ENT_FUNCTION] && !pr_xfunction->profile);
+		}
+		fatal_hook = NULL;
+		CHECK(!pr_depth && !localstack_used && pr_xstatement == pc);
 	} else {
-		CHECK(error && strstr(diagnostic, error) && strstr(diagnostic, "Program error"));
-		CHECK(pr_xfunction == &pr_functions[ENT_FUNCTION] && !pr_xfunction->profile);
+		struct vm_edicts ed = edict_layout((float *)entities, sizeof(entities));
+		struct vm_invocation inv = {0};
+		const struct vm_storage storage = { pr_stack, localstack, 0 };
+		struct vm_image vm = {
+			.words = pr_globals, .code = pr_statements, .functions = pr_functions,
+			.storage = &storage, .num_globals = FLOW_WORDS,
+			.num_statements = progs->numstatements, .num_functions = progs->numfunctions,
+			.quake = PF_QuakeProgs(), .edicts = &ed
+		};
+		struct outcome result = VM_Poll(&vm, &inv, ENT_FUNCTION);
+		CHECK(result.pc == pc && result.steps == pc && result.status == status);
+		if (!status) CHECK(pr_functions[ENT_FUNCTION].profile == pc && !vm.depth && !vm.used);
 	}
-	fatal_hook = NULL;
-	CHECK(!pr_depth && !localstack_used && pr_xstatement == pc);
-	CHECK(result.pc == pc && result.steps == pc && result.status == status);
-	CHECK(!memcmp(words, pr_globals, sizeof(words)));
-	CHECK(!memcmp(image, entities, sizeof(image)));
+	printf("entity %d %d %016llx %016llx\n", pc, status,
+	       digest(pr_globals, FLOW_WORDS * sizeof(float)), digest(entities, sizeof(entities)));
 }
 
 static void test_entities(void)

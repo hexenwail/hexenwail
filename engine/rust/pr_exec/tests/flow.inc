@@ -21,33 +21,34 @@ static void flow_fatal(void)
 	longjmp(flow_abort, 1);
 }
 
-static int same_flow(struct outcome result, const float *words)
+static void compare_flow(int pc, int steps, int status, const char *error)
 {
-	return result.pc == pr_xstatement && result.steps == pr_functions[1].profile &&
-	       result.status == 0 && !memcmp(words, pr_globals, FLOW_WORDS * sizeof(float));
-}
-
-static struct outcome compare_flow(int pc, int steps, int status, const char *error)
-{
-	float words[FLOW_WORDS];
-	memcpy(words, pr_globals, sizeof(words));
-	struct outcome result = VM_RunFlow(words, FLOW_WORDS, pr_statements,
-	                                  progs->numstatements, is_progs_v6);
-	fatal_hook = flow_fatal;
-	if (!setjmp(flow_abort)) {
-		run_vm(1);
-		CHECK(!error && !diagnostic[0] && !pr_xfunction);
-		CHECK(same_flow(result, words));
+	int detail = 0;
+	if (generating) {
+		fatal_hook = flow_fatal;
+		if (!setjmp(flow_abort)) {
+			run_vm(1);
+			CHECK(!error && !diagnostic[0] && !pr_xfunction);
+			CHECK(pr_functions[1].profile == steps);
+		} else {
+			CHECK(error && strstr(diagnostic, error) && strstr(diagnostic, "Program error"));
+			CHECK(pr_xfunction == &pr_functions[1] && !pr_functions[1].profile);
+			if (status == 5) {
+				const char *number = strstr(diagnostic, error) + strlen(error);
+				CHECK(sscanf(number, "%d", &detail) == 1);
+				CHECK(strchr(number, '\n'));
+			}
+		}
+		fatal_hook = NULL;
+		CHECK(!pr_depth && !localstack_used && pr_xstatement == pc);
 	} else {
-		/* PR_RunError clears depth but does not charge pending steps. */
-		CHECK(error && strstr(diagnostic, error) && strstr(diagnostic, "Program error"));
-		CHECK(pr_xfunction == &pr_functions[1] && pr_functions[1].profile == 0);
-		CHECK(result.pc == pr_xstatement && !memcmp(words, pr_globals, sizeof(words)));
+		struct outcome result = VM_RunFlow(pr_globals, FLOW_WORDS, pr_statements,
+		                                   progs->numstatements, is_progs_v6);
+		CHECK(result.pc == pc && result.steps == steps && result.status == status);
+		if (status == 5) detail = result.detail;
 	}
-	fatal_hook = NULL;
-	CHECK(!pr_depth && !localstack_used);
-	CHECK(result.pc == pc && result.steps == steps && result.status == status);
-	return result;
+	printf("flow %d %d %d %d %016llx\n", pc, steps, status, detail,
+	       digest(pr_globals, FLOW_WORDS * sizeof(float)));
 }
 
 static void flow_jump(int pc, int op, int offset)
@@ -114,12 +115,12 @@ static void test_flow(void)
 				ins(3, OP_RETURN, OFS_RETURN, 0, 0);
 				compare_flow((op == OP_IF) == negative ? 3 : 2, 2, 0, NULL);
 				branches++;
-				if (negative) {
+				if (negative && !generating) {
 					/* Reading +0 instead models float truth without changing any words. */
 					memcpy(wrong, pr_globals, sizeof(wrong));
 					ins(1, op, 41, 2, 0);
 					struct outcome result = VM_RunFlow(wrong, FLOW_WORDS, pr_statements, 4, v6);
-					CHECK(!result.status && !same_flow(result, wrong));
+					CHECK(!result.status && result.pc == (op == OP_IF ? 2 : 3));
 				}
 			}
 		}
@@ -139,9 +140,11 @@ static void test_flow(void)
 			flow_jump(65538, jumps[i], -65535);
 			compare_flow(v6 ? 2 : 3, v6 ? 3 : 4, 0, NULL);
 			branches++;
-			memcpy(wrong, pr_globals, sizeof(wrong));
-			struct outcome result = VM_RunFlow(wrong, FLOW_WORDS, wide, progs->numstatements, !v6);
-			CHECK(!result.status && !same_flow(result, wrong));
+			if (!generating) {
+				memcpy(wrong, pr_globals, sizeof(wrong));
+				struct outcome result = VM_RunFlow(wrong, FLOW_WORDS, wide, progs->numstatements, !v6);
+				CHECK(!result.status && result.pc == (v6 ? 3 : 2));
+			}
 		}
 	}
 

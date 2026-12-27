@@ -43,9 +43,8 @@
 # in hexenwail and hwsv and at most once in h2ded, with no huffman.c objects
 # anywhere.
 #
-# hw_utils is deliberately out of scope: hwterm and hwrcon compile
-# hexenworld/shared/huffman.c directly (hw_utils/CMakeLists.txt) and link no
-# part of the Rust archive, so they keep the C original either way.
+# The standalone hwterm client uses the frozen wire codebook and does not
+# link the engine archive. Its loopback check lives in tools/test_hw_tools.py.
 #
 # Requires cargo/rustc, cc, cmake and nm -- run inside `nix develop`.
 #

@@ -20,12 +20,12 @@ static cvar_t crosshair, scr_showfps, scr_showclock, scr_showspeed;
 static const char *plaquemessage;
 typedef int scr_readouts_t;
 
-#ifndef ORACLE
+#ifndef FREEZE
 static _Noreturn void Sys_Error (const char *fmt, int op) { fprintf (stderr, fmt, op); abort (); }
 #endif
 static void SCR_LoadingEnd (void) { printf (" end"); scr_loadactive = scr_drawloading = 0; }
 static void Con_Printf (const char *s) { printf (" log:%s", s); }
-#ifdef ORACLE
+#ifdef FREEZE
 #include "original_scr_loading.inc"
 #else
 #include "render_frame.h"
@@ -99,7 +99,7 @@ static int scr_shot_pending, scr_shot_quality = 80;
 static const char *scr_shot_ext = "png";
 static void SCR_TakeScreenShot (const char *ext, int quality) { printf (" shot:%s%d,%d", ext, quality, scr_shot_pending); }
 #endif
-#ifdef ORACLE
+#ifdef FREEZE
 #include "original_gl_screen.inc"
 #endif
 #else
@@ -114,18 +114,18 @@ DRAW(VID_UnlockBuffer)
 DRAW(Sbar_Changed)
 static void Draw_TileClear (int x, int y, int w, int h) { printf (" clear:%d,%d,%d,%d", x,y,w,h); }
 static void VID_Update (vrect_t *r) { printf (" present:%d,%d,%d,%d,%d",r->x,r->y,r->width,r->height,r->pnext != NULL); }
-#ifdef ORACLE
+#ifdef FREEZE
 #include "original_screen.inc"
 #endif
 #endif
-#ifndef ORACLE
+#ifndef FREEZE
 #include "scr_frame.inc"
 #endif
 
 int main (void)
 {
 	vid.width = 800; vid.height = 600; vid.numpages = 2;
-	for (int i = 0; i < 180; i++) {
+	for (int i = 0; i <= 180; i++) {
 		printf ("%d:", i);
 		tick = 0;
 		block_drawing = i == 1;
@@ -145,6 +145,13 @@ int main (void)
 		clock_step = (i / 3) % 5 == 0 ? 0.001 : i % 7 == 2 ? 0.025 : 0.125;
 		scr_loadcost = 0.025;
 		scr_loaddrawn = scr_loaddrawstart = 0;
+		/* In the sweep, every due frame has scr_loadframes == 0.
+		 * Exercise the rolling average after an earlier, slower draw. */
+		if (i == 180) {
+			scr_disabled_for_loading = 1;
+			scr_loadstart = -0.375;
+			scr_loadframes = 2;
+		}
 		change_zoom = i % 3 == 1;
 		scr_drawdialog = i % 17 == 7;
 		cl.intermission = i % 5 == 2;

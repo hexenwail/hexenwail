@@ -1,20 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Proves the sv_main_hw slice I2 differential harness can fail (#469).
-# Applies each mutant to engine/rust/src/sv_main_hw.rs in turn, rebuilds the
-# archive with sv_main_hw, runs run_i2_harness.sh without the coverage pass,
-# and requires a MISMATCH -- a difference between the Rust and the C -- for
-# every mutant except the CONTROL, which only edits a comment and must
-# survive.  The file is restored on exit.
+# Exercise the I2 frozen initialization traces (#469) using private source copies.
 #
 #   bash engine/rust/sv_main_hw/tests/i2_mutants.sh            # all mutants
 #   bash engine/rust/sv_main_hw/tests/i2_mutants.sh 12 30      # mutants 12 and 30
 #
-# Not part of check-rust-sv-main.sh (it rewrites a tracked source); run it
-# when sv_main_hw.rs's slice I2 or the harness changes.  HARNESS_CASES sets
-# the case count per run (default 50000).  Needs perl, cargo, cc -- run
-# inside `nix develop`.
+# Run inside `nix develop .#rust-harness` when I2 or its fixtures change.
 #
 # No mutant here is EQUIVALENT.
 #
@@ -32,16 +24,7 @@
 # byte less".
 set -euo pipefail
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-crate="$(cd "$here/../.." && pwd)"
-src="$crate/src/sv_main_hw.rs"
-work="${WORKDIR:-$(mktemp -d)}"
-mkdir -p "$work"
-orig="$work/sv_main_hw.rs.orig"
-cp "$src" "$orig"
-trap 'cp "$orig" "$src"' EXIT
-export HARNESS_CASES="${HARNESS_CASES:-50000}"
-export HARNESS_FAIL_FAST=1
+part=i2
 
 # kind|name|perl -0 substitution(s).  kind is KILL (must be a MISMATCH) or
 # CONTROL (must survive).  \Q...\E quotes the Rust.
@@ -129,60 +112,14 @@ mutants=(
 	'KILL|the cvars left locked|s/\Q    Cvar_UnlockAll();\E[^\n]*\n//'
 	'KILL|the cvars unlocked after server.cfg|s/\Q    Cvar_UnlockAll();\E[^\n]*\n//; s/(\Q    Cmd_StuffCmds_f();\E)/    Cvar_UnlockAll();\n$1/'
 	'KILL|server.cfg without its newline|s/\QCbuf_InsertText(c"exec server.cfg\n".as_ptr());\E/Cbuf_InsertText(c"exec server.cfg".as_ptr());/'
-	'KILL|server.cfg not run before the command line|s/\Q    Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n\Q    crate::vm_call!(Cbuf_Execute, Cbuf_TryExecute)?;\E\n/    Cbuf_InsertText(c"exec server.cfg\\n".as_ptr());\n/'
+	'KILL|server.cfg not run before the command line|s/(\Q    Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n)\Q    execute_buffer()?;\E\n/$1/'
 	'KILL|the command line before server.cfg|s/(\Q    Cbuf_InsertText(c"exec server.cfg\n".as_ptr());\E\n)/    Cmd_StuffCmds_f();\n$1/; s/\Q    Cmd_StuffCmds_f(); \/\/ process command line arguments\E\n//'
 	'KILL|the fallback on a live map|s/\Q    if SvMainHw_SvState() == g.ss_dead {\E\n(\Q        \/\/ no map\E)/    if SvMainHw_SvState() != g.ss_dead {\n$1/'
-	'KILL|the map state read once|s/(\Q    if SvMainHw_SvState() == g.ss_dead {\E\n\Q        \/\/ no map\E)/    let st0 = SvMainHw_SvState();\n$1/; s/\Q    if SvMainHw_SvState() == g.ss_dead {\E\n(\Q        SV_Error(\E)/    if st0 == g.ss_dead {\n$1/'
-	'KILL|the fallback from a client|s/\Qcrate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, c"map demo1".as_ptr(), h.src_command)?;\E/crate::vm_call!(Cmd_ExecuteString, Cmd_TryExecuteString, c"map demo1".as_ptr(), 0)?;/'
+	'KILL|the map state read once|s/(\Q    if SvMainHw_SvState() == g.ss_dead {\E\n\Q        \/\/ no map\E)/    let st0 = SvMainHw_SvState();\n$1/; s/\Q    if SvMainHw_SvState() == g.ss_dead {\E\n(\Q        #[cfg(not(feature = "vm_callbacks"))]\E)/    if st0 == g.ss_dead {\n$1/'
+	'KILL|the fallback from a client|s/\Qexecute_string(c"map demo1".as_ptr(), h.src_command)?;\E/execute_string(c"map demo1".as_ptr(), 0)?;/'
 	'KILL|the fallback map demo2|s/\Qc"map demo1".as_ptr()\E/c"map demo2".as_ptr()/'
-	'KILL|no SV_Error without a map|s/\Q    if SvMainHw_SvState() == g.ss_dead {\E\n\Q        SV_Error(c"Couldn'"'"'t spawn a server".as_ptr());\E\n\Q    }\E\n//'
+	'KILL|no SV_Error without a map|s/\Q    if SvMainHw_SvState() == g.ss_dead {\E\n\Q        #[cfg(not(feature = "vm_callbacks"))]\E\n\Q        SV_Error(c"Couldn'"'"'t spawn a server".as_ptr());\E\n.*?\n\Q    }\E\n//s'
 )
 
-# select by 1-based index, or all
-if [ $# -gt 0 ]; then
-	sel=("$@")
-else
-	sel=()
-	for i in "${!mutants[@]}"; do sel+=("$((i + 1))"); done
-fi
-
-lib="$work/target/release/libengine_rs.a"
-killed=0 bad=0
-for n in "${sel[@]}"; do
-	m="${mutants[$((n - 1))]}"
-	kind="${m%%|*}"; rest="${m#*|}"
-	name="${rest%%|*}"; sub="${rest#*|}"
-	perl -0pe "$sub" "$orig" >"$src"
-	if cmp -s "$src" "$orig"; then
-		echo "BROKEN MUTANT #$n (no change): $name" >&2
-		exit 2
-	fi
-	if ! cargo build --release --offline --manifest-path "$crate/Cargo.toml" \
-		--target-dir "$work/target" --features sv_main_hw >"$work/build.log" 2>&1; then
-		cat "$work/build.log" >&2
-		echo "BROKEN MUTANT #$n (does not compile): $name" >&2
-		exit 2
-	fi
-	rc=0
-	HARNESS_SKIP_COVERAGE=1 RUST_LIB="$lib" OUT="$work/run" \
-		bash "$here/run_i2_harness.sh" >"$work/run.log" 2>&1 || rc=$?
-	if grep -q '^MISMATCH' "$work/run.log"; then
-		verdict=killed
-		why=$(grep -m1 '^MISMATCH' "$work/run.log")
-	elif [ "$rc" -ne 0 ]; then
-		verdict=other
-		why=$(grep -m1 -E 'FAIL|error|harness bug' "$work/run.log" || tail -1 "$work/run.log")
-	else
-		verdict=survived
-		why=""
-	fi
-	case "$kind:$verdict" in
-	KILL:killed) killed=$((killed + 1)); echo "killed     #$n: $name -- $why" ;;
-	CONTROL:survived) echo "control    #$n: $name (survives)" ;;
-	*) bad=$((bad + 1)); echo "UNEXPECTED #$n [$kind]: $name -- $verdict ${why}" ;;
-	esac
-done
-cp "$orig" "$src"
-echo "mutants: ${#sel[@]} run, $killed killed, $bad unexpected"
-[ "$bad" -eq 0 ] || { echo "FAIL: $bad mutant(s) did not behave as declared" >&2; exit 1; }
-echo "PASS"
+# shellcheck source=engine/rust/sv_main_hw/master/tests/mutants.sh
+source "$(dirname "$0")/../master/tests/mutants.sh"

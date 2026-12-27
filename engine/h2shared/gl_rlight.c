@@ -314,7 +314,7 @@ loc0:
 			/* Already dynamic, and through another entity: one sharing
 			 * this submodel.  Recorded per light, before the bit, so
 			 * each light is measured in the space it came in through
-			 * (GitHub #496, r_dlightmark.c). */
+			 * (GitHub #496, lightmap_policy.rs). */
 			else if (ent != surf->dlightent || surf->dlightmarks)
 				R_DlightMark_Shared (surf, lnum, ent, r_dlightframecount);
 			DLIGHTBIT_SET (surf->dlightbits, lnum);

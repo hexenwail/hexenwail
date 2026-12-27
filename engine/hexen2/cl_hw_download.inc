@@ -4,7 +4,7 @@
  * its own stubs for the engine symbols below -- every path here parses data a
  * remote server chose, and a cooperative server never exercises the rejections.
  *
- * Textually included by cl_hw.c (the bgmnull.c / cd_sdl.c pattern) rather than
+ * Textually included by cl_hw.c rather than
  * linked separately: the precache name tables and HWCL_LoadModels it calls are
  * file-static there, and publishing them to keep one subsystem testable would
  * widen more than it narrows.

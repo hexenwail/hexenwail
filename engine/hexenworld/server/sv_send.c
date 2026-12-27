@@ -47,12 +47,13 @@ typedef struct {
 
 extern print_action_t SvRedirectHw_Next (print_call_t *call, const char *msg);
 extern int SvRedirectHw_Packet (byte *data);
+extern void HWNET_SendPacket (int length, void *data, const netadr_t *to);
 
 static void SV_SendRedirect (void)
 {
 	byte data[8000 + 5];
 	int len = SvRedirectHw_Packet (data);
-	NET_SendPacket (len, data, &net_from);
+	HWNET_SendPacket (len, data, &net_from);
 }
 
 static void SV_RunPrint (print_call_t *call, sizebuf_t *target, char *msg,

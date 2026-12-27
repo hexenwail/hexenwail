@@ -20,6 +20,7 @@
  */
 
 #include "q_stdinc.h"
+#include "q_endian.h"
 #include "sizebuf.h"
 #include "link_ops.h"
 #include "hashindex.h"
@@ -284,13 +285,12 @@ float SvMainHw_Timelimit (void) { return 0; }
 float SvMainHw_Fraglimit (void) { return 0; }
 float SvMainHw_DefLosses (void) { return 0; }
 float SvMainHw_AttLosses (void) { return 0; }
-/* Slice H2: &net_from, and NET_SendPacket, hwsv's net_udp_hw_target.c
- * wrapper that SV_SendBan calls; neither is ever used. */
+/* Slice H2: sender and packet send for the isolated server build. */
 unsigned char *SvMainHw_NetFrom (void) { return NULL; }
 void NET_SendPacket (int length, void *data, const netadr_t *to) { (void) length; (void) data; (void) to; abort (); }
 /* Slice H3: &net_message, &svs and sv_fraglogfile, and what the
  * connectionless handlers call outside the crate: hwsv's sv_send.c redirect
- * (its redirect_t passed as the int it is) and net_udp_hw_target.c's
+ * (its redirect_t passed as the int it is) and the transport's
  * NET_AdrToString; none is ever used.  (SVC_DirectConnect, which they call,
  * is the crate's since slice H4b.) */
 sizebuf_t *SvMainHw_NetMessage (void) { return NULL; }
@@ -313,8 +313,8 @@ void SV_BroadcastPrintf (int level, const char *fmt, ...) { (void) level; (void)
 const char *Sys_ConsoleInput (void) { abort (); }
 /* Slice H4b: sv_protocol, sv_highchars, maxclients, maxspectators and the
  * SetNewParms function and parms, and what SVC_DirectConnect calls outside
- * the crate: hwsv's net_udp_hw_target.c NET_CompareAdr and
- * net_chan_target.c Netchan_Setup and (variadic) Netchan_OutOfBandPrint
+ * the crate: hwsv's NET_CompareAdr and
+ * Netchan_Setup and Netchan_OutOfBand
  * (EDICT_NUM, ED_ClearEdict and PR_ExecuteProgram are stubbed below, and
  * Cvar_SetValueQuick is the crate's); none is ever used. */
 int SvMainHw_Protocol (void) { return 0; }
@@ -325,10 +325,10 @@ int SvMainHw_SetNewParms (void) { return 0; }
 float *SvMainHw_Parms (void) { return NULL; }
 qboolean NET_CompareAdr (const netadr_t *a, const netadr_t *b) { (void) a; (void) b; abort (); }
 void Netchan_Setup (netchan_t *chan, const netadr_t *adr) { (void) chan; (void) adr; abort (); }
-void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...) { (void) adr; (void) format; abort (); }
+void Netchan_OutOfBand (const netadr_t *adr, int n, byte *data) { (void) adr; (void) n; (void) data; abort (); }
 /* Slice H4c: &realtime and &sv.time, and what the packet reader and the
- * frame call outside the crate: hwsv's net_udp_hw_target.c NET_GetPacket,
- * net_chan_target.c Netchan_Process and sv_user.c SV_ExecuteClientMessage
+ * frame call outside the crate: hwsv's NET_GetPacket,
+ * Netchan_Process and sv_user.c SV_ExecuteClientMessage
  * (Sys_DoubleTime is stubbed below; SV_Physics, Cbuf_Execute and
  * SV_SendClientMessages are the crate's in this union of features, rand the
  * C library's, and Master_Heartbeat the crate's since slice I1); none is
@@ -340,8 +340,8 @@ qboolean Netchan_Process (netchan_t *chan) { (void) chan; abort (); }
 void SV_ExecuteClientMessage (void *cl) { (void) cl; abort (); }
 /* Slice I1: master_adr, &sv_logfile and the command line, and what the
  * heartbeat, the final message, the shutdown and the network init call
- * outside the crate: hwsv's net_udp_hw_target.c NET_Init and NET_Shutdown
- * and net_chan_target.c Netchan_Init and Netchan_Transmit (COM_CheckParm is
+ * outside the crate: hwsv's NET_Init and NET_Shutdown
+ * and Netchan_Init and Netchan_Transmit (COM_CheckParm is
  * stubbed below, and SZ_Clear is the crate's); none is ever used. */
 unsigned char *SvMainHw_MasterAdr (void) { return NULL; }
 FILE **SvMainHw_LogFileAddr (void) { return NULL; }
@@ -780,7 +780,7 @@ sizebuf_t net_message;
  * of these, the archive leaves them undefined, and the layout program never
  * reaches them. */
 /* quakefs.rs's own calls, same rule again.  The per-target QuakeFS_Target
- * shims are stubbed here as Cmd_Target and Zone_Target already are, so the
+ * shims are stubbed here so the
  * layout program does not need quakefs_target.c or the client state it resets;
  * the symbols that are not stubs -- FS_ResolveCasePath, QuakeFS_CaseCacheFlush and
  * QuakeFS_TargetHostError -- come from quakefs_variadic.c, which the gate
@@ -874,34 +874,11 @@ int q_strncasecmp (const char *s1, const char *s2, size_t n)
 const char *COM_Parse (const char *data) { (void)data; abort(); }
 char com_token[1024];
 int host_initialized;
-/* The cmd port's per-target predicates live in engine/rust/cmd_target.c, which
- * this program does not link; it checks layouts, not behaviour. */
-int Cmd_TargetHasClientLists (void) { abort(); }
-int Cmd_TargetIsH2W (void) { abort(); }
-int Cmd_TargetHasBuiltinStartupScript (void) { abort(); }
-int Cmd_TargetHasMusicDefaults (void) { abort(); }
-int Cmd_TargetHasViewDefaults (void) { abort(); }
 int q_snprintf (char *str, size_t size, const char *format, ...)
 {
 	(void)str; (void)size; (void)format; abort();
 }
 
-/* net_udp_hw's four shim accessors.  They are C functions in the engine, not in
- * the archive, so the layout program has to satisfy the link the same way it
- * does for the other ports' externs.  None is called here. */
-void *NetUDP_TargetMessageBuf (void) { abort(); }
-void *NetUDP_TargetFrom (void) { abort(); }
-void *NetUDP_TargetLocalAdr (void) { abort(); }
-void *NetUDP_TargetLoopbackAdr (void) { abort(); }
-
-
-/* net_chan's per-target facts and the engine's clock.  Same rule again: the
- * channel port reaches net_drop and the NOT_DEMOPLAYBACK predicate through
- * engine/rust/net_chan_target.c, which the layout program does not link, and
- * reads realtime, which the engine defines.  None is called here.
- * NetUDP_TargetMessageBuf/From above are the transport's and are shared. */
-int *NetChan_TargetDrop (void) { abort(); }
-int NetChan_TargetNotDemoPlayback (void) { abort(); }
 double realtime;
 
 /* zone.rs's own calls.  Same rule again; Z_Malloc, Z_Strdup, Z_Free and
@@ -910,14 +887,7 @@ double realtime;
 int COM_CheckParm (const char *parm) { (void)parm; abort(); }
 abi_quakeparms_t *host_parms;
 
-/* The zone port's four per-target values come from engine/rust/zone_target.c,
- * which each engine target compiles with its own defines; the layout program
- * links the archive without it and never calls Memory_Init, so it stubs them.
- * The zone gate is the place that proves what each target's shim answers. */
-int Zone_TargetDefSize (void) { abort(); }
-int Zone_TargetSecSize (void) { abort(); }
-int Zone_TargetHasCache (void) { abort(); }
-int Zone_TargetDedicated (void) { abort(); }
+int isDedicated;
 
 static int checked, failures;
 
@@ -937,6 +907,15 @@ static void check (const char *what, size_t c, size_t rust)
 
 int main (void)
 {
+	/* COM_ValidateByteorder relies on the Rust probe returning the values
+	 * from this target's system headers, not just a big/little flag. */
+	ByteOrder_Init();
+	check("host_byteorder", BYTE_ORDER, host_byteorder);
+	check("host_bigendian", BYTE_ORDER == BIG_ENDIAN, host_bigendian);
+	check("DetectByteorder", BYTE_ORDER, DetectByteorder());
+	check("BigShort", BYTE_ORDER == BIG_ENDIAN ? 0x1234 : 0x3412, BigShort(0x1234));
+	check("LittleLong", BYTE_ORDER == LITTLE_ENDIAN ? 0x12345678 : 0x78563412, LittleLong(0x12345678));
+
 	SIZE(sizebuf_t, SizeBufC);
 	ALIGN(sizebuf_t, SizeBufC);
 	OFF(sizebuf_t, allowoverflow, SizeBufC, allowoverflow);

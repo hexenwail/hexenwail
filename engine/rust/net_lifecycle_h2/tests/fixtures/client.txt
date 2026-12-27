@@ -1,0 +1,480 @@
+clock 100.000
+allocate qsocket 0 100.000
+allocate qsocket 1 100.000
+allocate qsocket 2 100.000
+allocate qsocket 3 100.000
+allocate qsocket 4 100.000
+message 32768
+register net_messagetimeout=300 flags=0
+register hostname=UNNAMED flags=0
+register net_allowmultiple=0 flags=1
+register command slist
+register command listen
+register command maxplayers
+register command port
+init 0 2 initialized=0 listen=0 port=26900 time=100.000
+init 1 2 initialized=0 listen=0 port=26900 time=100.000
+init 2 2 initialized=0 listen=0 port=26900 time=100.000
+started drivers=1/0/1 cursor=3 port=26900/26900 slots=5/5 listen=0
+command listen argc=1 
+print 0: "listen" is "0"
+state 0 3 26900 26900 3
+command maxplayers argc=3 
+print 0: "maxplayers" is "3"
+state 0 3 26900 26900 3
+command port argc=1 
+print 0: "port" is "26900"
+state 0 3 26900 26900 3
+command port argc=2 0
+print 0: Bad value, must be between 1 and 65534
+state 0 3 26900 26900 3
+command port argc=2 65535
+print 0: Bad value, must be between 1 and 65534
+state 0 3 26900 26900 3
+command port argc=2 1
+state 0 3 1 1 3
+command maxplayers argc=2 8
+print 0: "maxplayers" set to "4"
+queue port=1 max=3: listen 1
+set max=4 deathmatch=1
+state 0 4 1 1 3
+command listen argc=2 -2
+listen 0 1 initialized=1 listen=1 port=1 time=100.000
+listen 2 1 initialized=1 listen=1 port=1 time=100.000
+state 1 4 1 1 3
+command port argc=2 65534
+queue port=65534 max=4: listen 0
+queue port=65534 max=4: listen 1
+state 1 4 65534 65534 3
+command maxplayers argc=2 2players
+set max=2 deathmatch=1
+state 1 2 65534 65534 3
+command maxplayers argc=2 1
+print 0: maxplayers can not be changed while a server is running.
+state 1 2 65534 65534 3
+command maxplayers argc=2 -3
+queue port=65534 max=2: listen 0
+set max=1 deathmatch=0
+state 1 1 65534 65534 3
+command listen argc=2 off
+listen 0 0 initialized=1 listen=0 port=65534 time=100.000
+listen 2 0 initialized=1 listen=0 port=65534 time=100.000
+state 0 1 65534 65534 3
+command maxplayers argc=2 1
+set max=1 deathmatch=0
+state 0 1 65534 65534 3
+command slist argc=1 
+print 0: Looking for Hexen II servers...
+print 0: Server      Connect  Map         Users
+print 0: ----------- -------- ----------- -----
+clock 100.000
+clock 100.000
+clock 100.000
+state 0 1 65534 65534 3
+clock 100.000
+search 0 1 initialized=1 listen=0 port=65534 time=100.000
+search 2 1 initialized=1 listen=0 port=65534 time=100.000
+clock 100.000
+clock 100.000
+poll 7 0 1 0 1 3
+clock 100.125
+search 0 0 initialized=1 listen=0 port=65534 time=100.125
+search 2 0 initialized=1 listen=0 port=65534 time=100.125
+clock 100.125
+clock 100.125
+poll 10 0 1 0 1 3
+clock 100.250
+search 0 0 initialized=1 listen=0 port=65534 time=100.250
+search 2 0 initialized=1 listen=0 port=65534 time=100.250
+clock 100.250
+clock 100.250
+poll 13 0 1 0 1 3
+clock 100.375
+search 0 0 initialized=1 listen=0 port=65534 time=100.375
+search 2 0 initialized=1 listen=0 port=65534 time=100.375
+clock 100.375
+clock 100.375
+poll 16 0 1 0 1 3
+clock 100.500
+search 0 0 initialized=1 listen=0 port=65534 time=100.500
+search 2 0 initialized=1 listen=0 port=65534 time=100.500
+clock 100.500
+clock 100.500
+poll 19 0 1 0 1 3
+clock 100.625
+search 0 0 initialized=1 listen=0 port=65534 time=100.625
+search 2 0 initialized=1 listen=0 port=65534 time=100.625
+clock 100.625
+clock 100.625
+poll 22 0 1 0 1 3
+clock 100.750
+search 0 0 initialized=1 listen=0 port=65534 time=100.750
+search 2 0 initialized=1 listen=0 port=65534 time=100.750
+clock 100.750
+clock 100.750
+poll 25 0 1 0 1 3
+clock 100.875
+search 0 1 initialized=1 listen=0 port=65534 time=100.875
+search 2 1 initialized=1 listen=0 port=65534 time=100.875
+clock 100.875
+search 0 0 initialized=1 listen=0 port=65534 time=100.875
+search 2 0 initialized=1 listen=0 port=65534 time=100.875
+clock 100.875
+clock 100.875
+poll 29 0 1 0 1 3
+clock 101.000
+search 0 0 initialized=1 listen=0 port=65534 time=101.000
+search 2 0 initialized=1 listen=0 port=65534 time=101.000
+clock 101.000
+clock 101.000
+poll 32 0 1 0 1 3
+clock 101.125
+search 0 0 initialized=1 listen=0 port=65534 time=101.125
+search 2 0 initialized=1 listen=0 port=65534 time=101.125
+clock 101.125
+clock 101.125
+poll 35 0 1 0 1 3
+clock 101.250
+search 0 0 initialized=1 listen=0 port=65534 time=101.250
+search 2 0 initialized=1 listen=0 port=65534 time=101.250
+clock 101.250
+clock 101.250
+poll 38 0 1 0 1 3
+clock 101.375
+search 0 0 initialized=1 listen=0 port=65534 time=101.375
+search 2 0 initialized=1 listen=0 port=65534 time=101.375
+clock 101.375
+clock 101.375
+poll 41 0 1 0 1 3
+clock 101.500
+search 0 0 initialized=1 listen=0 port=65534 time=101.500
+search 2 0 initialized=1 listen=0 port=65534 time=101.500
+clock 101.500
+print 0: No Hexen II servers found.
+
+poll 43 0 0 0 1 3
+print 0: Server      Connect  Map         Users
+print 0: ----------- -------- ----------- -----
+print 0: No Hexen II servers found.
+
+command slist argc=1 
+print 0: Looking for Hexen II servers...
+print 0: Server      Connect  Map         Users
+print 0: ----------- -------- ----------- -----
+clock 101.500
+clock 101.500
+clock 101.500
+state 0 1 65534 65534 3
+clock 102.000
+search 2 1 initialized=1 listen=0 port=65534 time=102.000
+clock 102.000
+search 2 0 initialized=1 listen=0 port=65534 time=102.000
+print 0: Tower       driver-0 long map n  1/16
+clock 102.000
+clock 102.000
+poll 50 1 1 0 0 3
+clock 102.125
+search 2 0 initialized=1 listen=0 port=65534 time=102.125
+print 0: Tower       Long ser long map n
+clock 102.125
+clock 102.125
+poll 53 2 1 0 0 3
+clock 102.250
+search 2 0 initialized=1 listen=0 port=65534 time=102.250
+print 0: Cellar      UDP      long map n  3/16
+clock 102.250
+clock 102.250
+poll 56 3 1 0 0 3
+clock 102.375
+search 2 0 initialized=1 listen=0 port=65534 time=102.375
+clock 102.375
+clock 102.375
+poll 59 3 1 0 0 3
+clock 102.500
+search 2 0 initialized=1 listen=0 port=65534 time=102.500
+clock 102.500
+clock 102.500
+poll 62 3 1 0 0 3
+clock 102.625
+search 2 0 initialized=1 listen=0 port=65534 time=102.625
+clock 102.625
+clock 102.625
+poll 65 3 1 0 0 3
+clock 102.750
+search 2 0 initialized=1 listen=0 port=65534 time=102.750
+clock 102.750
+clock 102.750
+poll 68 3 1 0 0 3
+clock 102.875
+search 2 0 initialized=1 listen=0 port=65534 time=102.875
+clock 102.875
+clock 102.875
+poll 71 3 1 0 0 3
+clock 103.000
+search 2 0 initialized=1 listen=0 port=65534 time=103.000
+clock 103.000
+print 0: == end list ==
+
+poll 73 3 0 0 1 3
+print 0: Server      Connect  Map         Users
+print 0: ----------- -------- ----------- -----
+print 0: Tower       driver-0 long map n  1/16
+print 0: Tower       Long ser long map n
+print 0: Cellar      UDP      long map n  3/16
+print 0: == end list ==
+
+command slist argc=1 
+clock 103.000
+clock 103.000
+clock 103.000
+state 0 1 65534 65534 3
+clock 103.000
+search 0 1 initialized=1 listen=0 port=65534 time=103.000
+search 2 1 initialized=1 listen=0 port=65534 time=103.000
+clock 103.000
+clock 103.000
+poll 79 0 1 1 1 3
+clock 103.125
+search 0 0 initialized=1 listen=0 port=65534 time=103.125
+search 2 0 initialized=1 listen=0 port=65534 time=103.125
+clock 103.125
+clock 103.125
+poll 82 1 1 1 1 3
+clock 103.250
+search 0 0 initialized=1 listen=0 port=65534 time=103.250
+search 2 0 initialized=1 listen=0 port=65534 time=103.250
+clock 103.250
+clock 103.250
+poll 85 2 1 1 1 3
+clock 103.375
+search 0 0 initialized=1 listen=0 port=65534 time=103.375
+search 2 0 initialized=1 listen=0 port=65534 time=103.375
+clock 103.375
+clock 103.375
+poll 88 2 1 1 1 3
+clock 103.500
+search 0 0 initialized=1 listen=0 port=65534 time=103.500
+search 2 0 initialized=1 listen=0 port=65534 time=103.500
+clock 103.500
+clock 103.500
+poll 91 2 1 1 1 3
+clock 103.625
+search 0 0 initialized=1 listen=0 port=65534 time=103.625
+search 2 0 initialized=1 listen=0 port=65534 time=103.625
+clock 103.625
+clock 103.625
+poll 94 2 1 1 1 3
+clock 103.750
+search 0 0 initialized=1 listen=0 port=65534 time=103.750
+search 2 0 initialized=1 listen=0 port=65534 time=103.750
+clock 103.750
+clock 103.750
+poll 97 2 1 1 1 3
+clock 103.875
+search 0 1 initialized=1 listen=0 port=65534 time=103.875
+search 2 1 initialized=1 listen=0 port=65534 time=103.875
+clock 103.875
+search 0 0 initialized=1 listen=0 port=65534 time=103.875
+search 2 0 initialized=1 listen=0 port=65534 time=103.875
+clock 103.875
+clock 103.875
+poll 101 2 1 1 1 3
+clock 104.000
+search 0 0 initialized=1 listen=0 port=65534 time=104.000
+search 2 0 initialized=1 listen=0 port=65534 time=104.000
+clock 104.000
+clock 104.000
+poll 104 2 1 1 1 3
+clock 104.125
+search 0 0 initialized=1 listen=0 port=65534 time=104.125
+search 2 0 initialized=1 listen=0 port=65534 time=104.125
+clock 104.125
+clock 104.125
+poll 107 2 1 1 1 3
+clock 104.250
+search 0 0 initialized=1 listen=0 port=65534 time=104.250
+search 2 0 initialized=1 listen=0 port=65534 time=104.250
+clock 104.250
+clock 104.250
+poll 110 2 1 1 1 3
+clock 104.375
+search 0 0 initialized=1 listen=0 port=65534 time=104.375
+search 2 0 initialized=1 listen=0 port=65534 time=104.375
+clock 104.375
+clock 104.375
+poll 113 2 1 1 1 3
+clock 104.500
+search 0 0 initialized=1 listen=0 port=65534 time=104.500
+search 2 0 initialized=1 listen=0 port=65534 time=104.500
+clock 104.500
+poll 115 2 0 0 1 3
+print 0: Server      Connect  Map         Users
+print 0: ----------- -------- ----------- -----
+print 0: Tower       driver-0 long map n  1/16
+print 0: Tower       Long ser long map n
+print 0: == end list ==
+
+saved row: Tower       driver-0 long map n  1/16
+row -1 [] []
+row 0 [addr-4] [A           UDP      long map n  5/16
+]
+row 1 [addr-6] [A           UDP      long map n  7/16
+]
+row 2 [addr-2] [Cellar      UDP      long map n  3/16
+]
+row 3 [addr-7] [Long server Long ser long map n  8/16
+]
+row 4 [addr-0] [Tower       driver-0 long map n  1/16
+]
+row 5 [addr-1] [Tower       Long ser long map n
+]
+row 6 [addr-5] [Z           Long ser long map n  6/16
+]
+row 7 [addr-3] [cellar      Long ser long map n  4/16
+]
+row 8 [] []
+lists active=2 free=1 cursor=2 clocks=115 0:1/-1 1:1/0 2:0/3 3:0/4 4:0/-1 init=1 init=0 init=1
+clock 105.500
+clock 105.500
+close 2 driver=2 cursor=2 next=3 time=105.500
+clock 105.500
+close 3 driver=2 cursor=2 next=4 time=105.500
+clock 105.500
+close 4 driver=2 cursor=2 next=-1 time=105.500
+shutdown 0 0 initialized=1 listen=0 port=65534 time=105.500
+shutdown 2 0 initialized=1 listen=0 port=65534 time=105.500
+lists active=-1 free=4 cursor=3 clocks=119 0:1/-1 1:1/0 2:1/1 3:1/2 4:1/3 init=0 init=0 init=0
+clock 105.500
+lists active=-1 free=4 cursor=3 clocks=120 0:1/-1 1:1/0 2:1/1 3:1/2 4:1/3 init=0 init=0 init=0
+clock 100.000
+allocate qsocket 0 100.000
+allocate qsocket 1 100.000
+allocate qsocket 2 100.000
+allocate qsocket 3 100.000
+allocate qsocket 4 100.000
+message 32768
+register net_messagetimeout=300 flags=0
+register hostname=UNNAMED flags=0
+register net_allowmultiple=0 flags=1
+register command slist
+register command listen
+register command maxplayers
+register command port
+init 0 1 initialized=0 listen=1 port=23000 time=100.000
+init 1 1 initialized=0 listen=1 port=23000 time=100.000
+listen 1 1 initialized=1 listen=1 port=23000 time=100.000
+init 2 1 initialized=0 listen=1 port=23000 time=100.000
+listen 2 1 initialized=1 listen=1 port=23000 time=100.000
+print 2: TCP/IP address 192.0.2.1
+started drivers=0/1/1 cursor=3 port=23000/23000 slots=5/5 listen=1
+lists active=4 free=3 cursor=2 clocks=1 0:1/-1 1:1/0 2:1/1 3:1/2 4:0/-1 init=0 init=1 init=1
+clock 101.000
+clock 101.000
+close 4 driver=2 cursor=2 next=-1 time=101.000
+shutdown 1 0 initialized=1 listen=1 port=23000 time=101.000
+shutdown 2 0 initialized=1 listen=1 port=23000 time=101.000
+lists active=-1 free=4 cursor=3 clocks=3 0:1/-1 1:1/0 2:1/1 3:1/2 4:1/3 init=0 init=0 init=0
+clock 101.000
+lists active=-1 free=4 cursor=3 clocks=4 0:1/-1 1:1/0 2:1/1 3:1/2 4:1/3 init=0 init=0 init=0
+clock 100.000
+allocate qsocket 0 100.000
+allocate qsocket 1 100.000
+allocate qsocket 2 100.000
+allocate qsocket 3 100.000
+allocate qsocket 4 100.000
+message 32768
+register net_messagetimeout=300 flags=0
+register hostname=UNNAMED flags=0
+register net_allowmultiple=0 flags=1
+register command slist
+register command listen
+register command maxplayers
+register command port
+init 0 0 initialized=0 listen=1 port=-47 time=100.000
+listen 0 1 initialized=1 listen=1 port=-47 time=100.000
+init 1 0 initialized=0 listen=1 port=-47 time=100.000
+listen 1 1 initialized=1 listen=1 port=-47 time=100.000
+init 2 0 initialized=0 listen=1 port=-47 time=100.000
+listen 2 1 initialized=1 listen=1 port=-47 time=100.000
+print 2: TCP/IP address 192.0.2.1
+started drivers=1/1/1 cursor=3 port=-47/-47 slots=5/5 listen=1
+lists active=-1 free=4 cursor=2 clocks=1 0:1/-1 1:1/0 2:1/1 3:1/2 4:1/3 init=1 init=1 init=1
+clock 101.000
+shutdown 0 0 initialized=1 listen=1 port=-47 time=101.000
+shutdown 1 0 initialized=1 listen=1 port=-47 time=101.000
+shutdown 2 0 initialized=1 listen=1 port=-47 time=101.000
+lists active=-1 free=4 cursor=3 clocks=2 0:1/-1 1:1/0 2:1/1 3:1/2 4:1/3 init=0 init=0 init=0
+clock 101.000
+lists active=-1 free=4 cursor=3 clocks=3 0:1/-1 1:1/0 2:1/1 3:1/2 4:1/3 init=0 init=0 init=0
+clock 100.000
+allocate qsocket 0 100.000
+allocate qsocket 1 100.000
+allocate qsocket 2 100.000
+allocate qsocket 3 100.000
+allocate qsocket 4 100.000
+message 32768
+register net_messagetimeout=300 flags=0
+register hostname=UNNAMED flags=0
+register net_allowmultiple=0 flags=1
+register command slist
+register command listen
+register command maxplayers
+register command port
+init 0 7 initialized=0 listen=0 port=-47 time=100.000
+init 1 7 initialized=0 listen=0 port=-47 time=100.000
+init 2 7 initialized=0 listen=0 port=-47 time=100.000
+print 2: TCP/IP address 192.0.2.1
+started drivers=0/0/0 cursor=3 port=-47/-47 slots=5/5 listen=0
+lists active=-1 free=4 cursor=2 clocks=1 0:1/-1 1:1/0 2:1/1 3:1/2 4:1/3 init=0 init=0 init=0
+clock 101.000
+lists active=-1 free=4 cursor=3 clocks=2 0:1/-1 1:1/0 2:1/1 3:1/2 4:1/3 init=0 init=0 init=0
+clock 101.000
+lists active=-1 free=4 cursor=3 clocks=3 0:1/-1 1:1/0 2:1/1 3:1/2 4:1/3 init=0 init=0 init=0
+print 4: NET_Init: ignoring -port argument
+clock 100.000
+allocate qsocket 0 100.000
+allocate qsocket 1 100.000
+allocate qsocket 2 100.000
+allocate qsocket 3 100.000
+message 32768
+register net_messagetimeout=300 flags=0
+register hostname=UNNAMED flags=0
+register net_allowmultiple=0 flags=1
+register command slist
+register command listen
+register command maxplayers
+register command port
+init 0 3 initialized=0 listen=1 port=-47 time=100.000
+init 1 3 initialized=0 listen=1 port=-47 time=100.000
+init 2 3 initialized=0 listen=1 port=-47 time=100.000
+listen 2 1 initialized=1 listen=1 port=-47 time=100.000
+print 2: TCP/IP address 192.0.2.1
+started drivers=0/0/1 cursor=3 port=-47/-47 slots=4/4 listen=1
+lists active=2 free=1 cursor=2 clocks=1 0:1/-1 1:1/0 2:0/3 3:0/-1 init=0 init=0 init=1
+clock 101.000
+clock 101.000
+close 2 driver=2 cursor=2 next=3 time=101.000
+clock 101.000
+close 3 driver=2 cursor=2 next=-1 time=101.000
+shutdown 2 0 initialized=1 listen=1 port=-47 time=101.000
+lists active=-1 free=3 cursor=3 clocks=4 0:1/-1 1:1/0 2:1/1 3:1/2 init=0 init=0 init=0
+clock 101.000
+lists active=-1 free=3 cursor=3 clocks=5 0:1/-1 1:1/0 2:1/1 3:1/2 init=0 init=0 init=0
+print 4: NET_Init: ignoring -port argument
+clock 100.000
+allocate qsocket 0 100.000
+allocate qsocket 1 100.000
+allocate qsocket 2 100.000
+allocate qsocket 3 100.000
+message 32768
+register net_messagetimeout=300 flags=0
+register hostname=UNNAMED flags=0
+register net_allowmultiple=0 flags=1
+register command slist
+register command listen
+register command maxplayers
+register command port
+init 0 7 initialized=0 listen=1 port=26900 time=100.000
+init 1 7 initialized=0 listen=1 port=26900 time=100.000
+init 2 7 initialized=0 listen=1 port=26900 time=100.000
+error at driver=3: Network not available!

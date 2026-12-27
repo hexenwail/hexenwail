@@ -19,9 +19,9 @@
  * at the first 4-aligned offset past the end of every standard lump.  Every
  * offset is from the start of the file.  Unknown lumps are ignored.
  *
- * Everything here reads the file a byte at a time, little-endian, so it is
- * alignment- and host-order-safe, and nothing here writes to the file.  It
- * has no engine dependencies, so tools/test_bspx.py compiles it alone.
+ * The Rust reader in engine/rust/src/bspx.rs uses unaligned little-endian
+ * reads and never writes to the file. It has no engine dependencies, so
+ * tools/test_bspx.py can exercise this interface in isolation.
  */
 
 #ifndef BSPX_H

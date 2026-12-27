@@ -1,35 +1,35 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Proves the sv_main_inv differential harness can fail.  Applies each mutant
-# to sv_main_inv.rs or sv_levelname.rs in turn, rebuilds the archive with
-# sv_main_inv, runs run_inv_harness.sh without the coverage pass, and
-# requires a MISMATCH -- a difference between the Rust and the C -- for every
-# mutant except the ones marked EQUIVALENT, whose proofs are at the sites
-# they mutate, and the CONTROL, which only edits a comment and must survive.
-# Both files are restored on exit.
+# Mutate a private engine archive and run the sv_main_inv release replay.
+# Build failures are not kills. Equivalent mutants and controls must survive.
 #
 #   bash engine/rust/sv_main/tests/inv_mutants.sh            # all mutants
 #   bash engine/rust/sv_main/tests/inv_mutants.sh 12 30      # mutants 12 and 30
 #
-# Not part of check-rust-sv-main.sh (it rewrites tracked sources); run it
+# Outside the regular gate: run this campaign
 # when either module or the harness changes. HARNESS_CASES sets the random
 # case count per run (default 9000; every directed case runs regardless).
 # Needs perl, cargo, cc -- run inside `nix develop`.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-crate="$(cd "$here/../.." && pwd)"
+root=$(cd "$here/../.." && pwd)
+work=$(mktemp -d "${WORKDIR:-${TMPDIR:-/tmp}}/map-mutants.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+crate=$work/engine/rust
+mkdir -p "$crate"
+cp -r "$root"/{Cargo.toml,build.rs,src} "$crate/"
+ln -s "$root"/{mathlib,hashindex} "$crate/"
+ln -s "$root"/../hexenworld "$work/engine/"
+export MAP_MUTATION=1 CARGO_INCREMENTAL=1
 host="$crate/src/sv_main_inv.rs"
 level="$crate/src/sv_levelname.rs"
-work="${WORKDIR:-$(mktemp -d)}"
-mkdir -p "$work"
 sources=("$host" "$level")
 for file in "${sources[@]}"; do cp "$file" "$work/"; done
 restore() {
 	for file in "${sources[@]}"; do cp "$work/${file##*/}" "$file"; done
 }
-trap restore EXIT
 export HARNESS_CASES="${HARNESS_CASES:-9000}"
 export HARNESS_FAIL_FAST=1
 
@@ -157,8 +157,7 @@ for n in "${sel[@]}"; do
 		exit 2
 	fi
 	rc=0
-	HARNESS_SKIP_COVERAGE=1 RUST_LIB="$lib" OUT="$work/run" \
-		bash "$here/run_inv_harness.sh" >"$work/run.log" 2>&1 || rc=$?
+	RUST_LIB="$lib" OUT="$work/run" bash "$here/../map/tests/replay.sh" inv >"$work/run.log" 2>&1 || rc=$?
 	if grep -q '^MISMATCH' "$work/run.log"; then
 		verdict=killed
 		why=$(grep -m1 '^MISMATCH' "$work/run.log")

@@ -248,8 +248,10 @@ if (MODE === 'map') {
     if (!text.includes(EXPECT)) return finish(false, 'the local client never spawned in demo1');
     // FS_Init sets these read-only cvars before the console starts. On
     // WASM both once had null names, yet demo1 still loaded (#1033).
+    const edition = text.match(/Game: Hexen II \((registered|OEM|demo)[,)]/);
+    if (!edition) return finish(false, 'missing game edition');
     for (const name of ['oem', 'registered']) {
-      const value = text.includes('Playing the ' + name + ' ') ? '1' : '0';
+      const value = edition[1].toLowerCase() === name ? '1' : '0';
       if (!engineLines.includes('"' + name + '" is "' + value + '"'))
         return finish(false, 'expected ' + name + ' to be ' + value);
     }

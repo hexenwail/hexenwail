@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Native client BSP records shared by brush loading and renderer visibility.
+// Native client BSP and lightstyle records shared by the client and renderers.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
+
+#[repr(C)]
+pub struct Style {
+    pub len: i32,
+    pub map: [c_char; 64],
+    pub average: c_char,
+    pub peak: c_char,
+}
 
 #[repr(C)]
 pub struct Plane {

@@ -5,11 +5,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+tests=engine/rust/platform_window/tests
+bash "$tests/gen_fixtures.sh" --check
+cargo test --offline --release --manifest-path "$tests/../Cargo.toml" | tee "$work/results"
+for test in display_tables user_modes sizing recovery; do
+    grep -Fqx "test replay::$test ... ok" "$work/results"
+done
 cargo build --release --offline --manifest-path engine/rust/Cargo.toml \
     --target-dir "$work/target" --features platform_window
 
-# Compile the live adapters with the same recording SDL and renderer as the
-# frozen C implementation. No driver, actual GL context or game data needed.
+# Audit the complete native event stream too, including backend failures.
 sed -n -E '
 /^static void VID_ReadDisplay /,/^}/p
 /^static int VID_Fullscreen /,/^#endif/p
@@ -26,10 +31,10 @@ for platform in desktop metal browser; do
         metal) defines=(-DRG_ONLY) ;;
         browser) defines=(-D__EMSCRIPTEN__ -DUSE_GLES) ;;
     esac
-    cc "${flags[@]}" "${defines[@]}" -DREFERENCE "$source" -o "$work/reference"
     cc "${flags[@]}" "${defines[@]}" "$source" "$work/target/release/libengine_rs.a" -lm -o "$work/port"
-    "$work/reference" > "$work/reference.log"
     "$work/port" > "$work/port.log"
-    diff -u "$work/reference.log" "$work/port.log"
-    echo "PASS: $platform window creation, display selection, resize, restart and recovery"
+    printf '%s ' "$platform" >> "$work/calls.txt"
+    cksum < "$work/port.log" >> "$work/calls.txt"
 done
+diff -u "$tests/fixtures/calls.txt" "$work/calls.txt"
+echo 'PASS: desktop, Metal and browser window adapters match recorded events' 

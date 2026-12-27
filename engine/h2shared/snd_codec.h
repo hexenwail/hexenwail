@@ -82,7 +82,6 @@ int S_CodecReadStream (snd_stream_t *stream, int bytes, void *buffer);
 int S_CodecRewindStream (snd_stream_t *stream);
 int S_CodecJumpToOrder (snd_stream_t *stream, int to);
 
-snd_stream_t *S_CodecUtilOpen(const char *filename, snd_codec_t *codec, qboolean loop);
 void S_CodecUtilClose(snd_stream_t **stream);
 
 

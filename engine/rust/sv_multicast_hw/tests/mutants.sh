@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# In the pre-retirement tree use: tests/mutants.sh -- bash tests/run_diff_harness.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+rust=$(cd .. && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/rust"
+ln -s "$rust/../hexenworld" "$work/"
+cp -r "$rust"/{src,build.rs,Cargo.toml} "$work/rust/"
+export VM_CALLBACKS=0 VARIANT=hwsv OUT=$work/run RUST_LIB=$work/target/release/libengine_rs.a
+run=(bash tests/replay.sh)
+failure=101
+if [[ ${1:-} == -- ]]; then shift; run=("$@"); failure=1; fi
+check() {
+    local status=0
+    cargo build --release --offline -j1 --features sv_multicast_hw \
+        --manifest-path "$work/rust/Cargo.toml" --target-dir "$work/target" || exit 2
+    "${run[@]}" >"$work/log" 2>&1 || status=$?
+    if [[ $1 == baseline && $status == 0 ]]; then return; fi
+    if [[ $1 != baseline && $status == "$failure" ]] &&
+        grep -E '(diff_harness|gen_fixtures)\.c:[0-9]+: [A-Z_0-9]+( stage size [0-9]+)?: |fixture mismatch:' "$work/log"; then
+        echo "killed: $1"
+    else
+        cat "$work/log" >&2
+        echo "$1: survived or failed outside replay (status $status)" >&2
+        exit 2
+    fi
+}
+mutate() {
+    local src=src/sv_multicast_hw.rs
+    sed "$2" "$rust/$src" > "$work/rust/$src"
+    if cmp -s "$rust/$src" "$work/rust/$src"; then echo "missed: $1" >&2; exit 2; fi
+    check "$1"
+}
+check baseline
+mutate spectator 's/for i in 0..32/for i in 0..31/'
+mutate height 's/point\[2\] += 16.0/point[2] += 15.0/'
+mutate terminal 's/n <= count/n < count/g'
+mutate visibility 's/PVS_R => (\*f.pvs/PVS_R => (*f.phs/'
+mutate specific 's/clients \& bit != 0/clients \& bit == 0/'
+mutate reliability 's/to >= ALL_R/to > ALL_R/'
+mutate attenuation 's/attenuation, 32.0/attenuation, 64.0/'
+mutate precache 's/0..f.max_sounds/0..f.max_sounds - 1/'
+mutate brush 's/if brush { center }/if brush { origin }/'
+mutate rain 's/y_dir as f32/x_dir as f32/'

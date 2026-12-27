@@ -1,0 +1,39 @@
+PR_AllocStringSlots: realloc'ing for 256 slots
+PR_AllocStringSlots: realloc'ing for 512 slots
+hunk string 8 count 302
+hunk string 3 count 303
+storage -302 303 512 owned
+field 1 2 8
+field 2 4 16
+field 3 5 -1
+field 4 7 20
+field 5 4 16
+field 6 9 36
+field 7 10 40
+function 0 0 0
+function 1 1 1
+function 2 -1 -1
+function 3 2 1
+function 4 -1 -1
+function 5 6 6
+function 6 4 4
+function 7 5 5
+status normal 0
+PR_AllocStringSlots: realloc'ing for 256 slots
+PR_GetString: invalid string offset 640
+status offset 77
+PR_AllocStringSlots: realloc'ing for 256 slots
+PR_GetString: invalid string offset -2
+status slot 77
+PR_AllocStringSlots: realloc'ing for 256 slots
+PR_GetString: attempt to get a non-existant string -1
+status field 77
+PR_AllocStringSlots: realloc'ing for 256 slots
+PR_GetString: attempt to get a non-existant string -1
+status global 77
+PR_AllocStringSlots: realloc'ing for 256 slots
+PR_GetString: invalid string offset -2147483648
+status function 77
+PR_AllocStringSlots: realloc'ing for 256 slots
+PR_GetString: invalid string offset -2147483648
+status folded 77

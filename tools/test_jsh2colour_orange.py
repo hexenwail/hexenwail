@@ -2,7 +2,7 @@
 """jsh2colour gives the Hexen II fire lights their orange colour, and prints
 its own name in the usage line (sezero/uhexen2#80, by James Le Cuirot).
 
-LoadEntities in utils/jsh2color/entities.c colours a light orange
+The standalone jsh2colour entity reader colours a light orange
 (255 128 64) by its classname: every light_flame* and light_torch*, plus
 light_gem, light_candle and light_lantern.  Any other light starts uncoloured
 and gets its colour from the textures near it.  Before #80, the Portals
@@ -13,9 +13,8 @@ spawns them as flames (gamecode/hc/portals/torch.hc, gamecode/hc/hw/torch.hc).
 light_globe stays out on purpose: no retail map has one, and its editor
 definition is commented out in the gamecode (QUAK-ED).
 
-The test does not keep a copy of the rule in Python.  It lifts the
-classname test verbatim out of entities.c and the usage printf out of
-tyrlite.c, compiles each against small stubs, and runs them:
+The test compiles the production Rust classifier and runs the installed
+utility with three different executable names:
 
   - each classname below must come out orange or uncoloured as listed, in any
     letter case;
@@ -23,10 +22,7 @@ tyrlite.c, compiles each against small stubs, and runs them:
   - the usage line must begin "Usage: <argv[0]> [" for any argv[0], with the
     second line's options under the first line's.
 
-  test_jsh2colour_orange.py [--entities FILE] [--tyrlite FILE]
-
-Both options read another copy of the source, to show the test failing on
-one from before the change.
+  test_jsh2colour_orange.py JSH2COLOUR
 """
 import argparse
 from pathlib import Path
@@ -36,8 +32,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-ENTITIES = ROOT / "utils/jsh2color/entities.c"
-TYRLITE = ROOT / "utils/jsh2color/tyrlite.c"
+CLASSIFIER = ROOT / "utils/rust/src/bin/jsh2colour/orange.rs"
 GAMECODE = ROOT / "gamecode/hc"
 
 ORANGE = (255, 128, 64)
@@ -59,70 +54,7 @@ CASES = {
     "light_lanterns": False,
     "light_cand": False,
 }
-MUST_LIST = ("light_candle", "light_lantern")
-
-CLASSIFY_PRELUDE = r'''
-#include <stdio.h>
-#include <strings.h>
-#define q_strcasecmp strcasecmp
-#define q_strncasecmp strncasecmp
-typedef struct { const char *classname; int lightcolor[3]; } entity_t;
-static int num_clights;
-static void classify (entity_t *entity)
-{
-'''
-CLASSIFY_MAIN = r'''
-}
-int main (int argc, char **argv)
-{
-	int i;
-	for (i = 1; i < argc; i++)
-	{
-		entity_t e = { argv[i], { -1, -1, -1 } };
-		classify (&e);
-		printf ("%s %d %d %d\n", argv[i], e.lightcolor[0], e.lightcolor[1], e.lightcolor[2]);
-	}
-	return num_clights < 0;
-}
-'''
-USAGE_PRELUDE = r'''
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-int main (int argc, char **argv)
-{
-	(void) argc;
-'''
-USAGE_MAIN = r'''
-	return 1;
-}
-'''
-
-
-def fail(msg):
-    print("FAIL: " + msg)
-    sys.exit(1)
-
-
-def lift(text, start, end, what):
-    a = text.find(start)
-    if a < 0:
-        fail("%s: could not find %r" % (what, start))
-    b = text.find(end, a)
-    if b < 0:
-        fail("%s: could not find %r after %r" % (what, end, start))
-    return text[a:b]
-
-
-def build(tmp, name, source):
-    c = Path(tmp) / (name + ".c")
-    exe = Path(tmp) / name
-    c.write_text(source)
-    r = subprocess.run(["cc", "-std=c99", "-Wall", "-Werror", "-o", str(exe), str(c)],
-                       capture_output=True, text=True)
-    if r.returncode:
-        fail("%s did not compile:\n%s" % (name, r.stderr))
-    return exe
+FIXED = ("light_candle", "light_lantern", "light_gem")
 
 
 def spawned_lights():
@@ -133,44 +65,36 @@ def spawned_lights():
     return names
 
 
-def check_classify(src, tmp):
-    text = src.read_text()
-    block = lift(text, "if (!q_strncasecmp(entity->classname, \"light_flame\"",
-                 "if (entity->targetname[0]", "entities.c")
+def check_classify(tmp):
     errors = []
-
-    fixed = re.findall(r'q_strcasecmp\s*\(\s*entity->classname\s*,\s*"([^"]+)"\s*\)', block)
-    for name in MUST_LIST:
-        if name not in fixed:
-            errors.append("%s is not in the orange classname list" % name)
-    lights = spawned_lights()
-    for name in fixed:
-        if name not in lights:
-            errors.append("orange list names %s, which no gamecode spawns" % name)
-    for pre, n in re.findall(r'q_strncasecmp\s*\(\s*entity->classname\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\)', block):
-        if len(pre) != int(n):
-            errors.append("prefix %r compared over %s characters, not %d" % (pre, n, len(pre)))
-
-    exe = build(tmp, "classify", CLASSIFY_PRELUDE + block + CLASSIFY_MAIN)
-    out = subprocess.run([str(exe)] + list(CASES), capture_output=True, text=True, check=True).stdout
-    for line in out.splitlines():
-        name, *rgb = line.split()
-        rgb = tuple(int(c) for c in rgb)
+    for name in set(FIXED) - spawned_lights():
+        errors.append(f"orange list names {name}, which no gamecode spawns")
+    source = Path(tmp) / "classifier.rs"
+    exe = source.with_suffix("")
+    source.write_text('include!(r#"%s"#);\n' % CLASSIFIER + r'''
+fn main() {
+    for name in std::env::args().skip(1) {
+        let [r, g, b] = fire_colour(name.as_bytes()).unwrap_or_default();
+        println!("{r} {g} {b}");
+    }
+}
+''')
+    subprocess.run(["rustc", "--edition=2021", source, "-o", exe], check=True)
+    out = subprocess.run([exe, *CASES], capture_output=True, text=True, check=True).stdout
+    for name, line in zip(CASES, out.splitlines(), strict=True):
+        rgb = tuple(map(int, line.split()))
         want = ORANGE if CASES[name] else (0, 0, 0)
         if rgb != want:
-            errors.append("%s comes out %s, want %s" % (name, rgb, want))
-    print("classname rule: %d classnames run, orange list %s" % (len(CASES), ", ".join(fixed)))
+            errors.append(f"{name} comes out {rgb}, want {want}")
+    print(f"classname rule: {len(CASES)} classnames run")
     return errors
 
 
-def check_usage(src, tmp):
-    block = lift(src.read_text(), "printf (\"Usage:", "exit(0);", "tyrlite.c")
-    exe = build(tmp, "usage", USAGE_PRELUDE + block + USAGE_MAIN)
+def check_usage(exe):
     errors = []
     for argv0 in ("jsh2colour", "./jsh2colour", "/nix/store/x-utils/bin/jsh2colour"):
-        # executable= runs the stub with argv[0] set to the name under test
-        out =subprocess.run([argv0], executable=str(exe), capture_output=True, text=True).stdout
-        lines = out.splitlines()
+        out = subprocess.run([argv0], executable=str(exe), capture_output=True, text=True, check=True).stdout
+        lines = out[out.find("Usage:"):].splitlines()
         if len(lines) != 2:
             errors.append("usage for %r is %d lines, want 2: %r" % (argv0, len(lines), out))
             continue
@@ -187,11 +111,10 @@ def check_usage(src, tmp):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--entities", type=Path, default=ENTITIES)
-    ap.add_argument("--tyrlite", type=Path, default=TYRLITE)
+    ap.add_argument("jsh2colour", type=Path)
     args = ap.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        errors = check_classify(args.entities, tmp) + check_usage(args.tyrlite, tmp)
+        errors = check_classify(tmp) + check_usage(args.jsh2colour)
     if errors:
         for e in errors:
             print("FAIL: " + e)

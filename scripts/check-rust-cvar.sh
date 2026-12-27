@@ -1,28 +1,11 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # check-rust-cvar.sh -- gate for the Rust port of engine/h2shared/cvar.c.
 #
-# The differential half compiles the C original exactly as hexenwail compiles it
-# (-DGLQUAKE, the Hexen II include order) with all twenty-five exported names
-# renamed, links it beside the Rust module into one binary, and compares the two
-# after every call: the list order as Cvar_FindVarAfter reports it, every field
-# of every node the harness registered (including which strings are pointers the
-# harness's Z_Malloc handed out), the config-dirty flag, the diagnostics
-# CON_Printf produced, the callbacks that fired, and every Z_Malloc / Z_Strdup /
-# Z_Free either implementation performed.
-#
-# Each case runs in a child process, for each implementation separately.
-# cvar.c's list head and alias table are `static` in the C original and in the
-# Rust module alike, so there is no exported global to reset between cases; a
-# fresh process is the only way to start each implementation where the engine
-# starts, and it turns a crash into one reported case instead of a dead gate.
-#
-# There is one C variant to compare against.  cvar.c is in COMMON_SOURCES and in
-# HWSV_SOURCES, and it contains no H2W, SERVERONLY or H2W_INTEGRATED arm at all,
-# so all three targets compile the same translation -- unlike msg_io (H2W-only
-# symbols) or huffman (an allocation strategy per target).  The build half below
-# therefore requires all twenty-five symbols in all three binaries, not in one.
+# The fixture replay runs every scenario in a fresh process (the list and
+# aliases are private statics). It compares layout, ordered node snapshots,
+# callbacks, diagnostics, command and config bytes, and zone events. Rebuild
+# the fixture from the original C too: cvar.c has no target-specific arms.
 #
 # --engine is opt-in, as in the wad gate.  cvar registration runs at startup
 # (Cvar_Init registers the console commands and every subsystem registers its
@@ -39,7 +22,7 @@ set -euo pipefail
 run_engine=0
 for arg in "$@"; do
 	case "$arg" in
-		-h|--help) sed -n '2,45p' "$0"; exit 0 ;;
+		-h|--help) sed -n '2,/^# SPDX/p' "$0"; exit 0 ;;
 		--engine) run_engine=1 ;;
 		*) echo "unknown argument: $arg (try --help)" >&2; exit 2 ;;
 	esac
@@ -53,7 +36,7 @@ mkdir -p "$work"
 . "$root/scripts/lib/rust-gate.sh"
 
 # The exported surface, in cvar.h order, and separately the struct-layout
-# accessors the differential harness and engine/rust/tests/abi_layout.c call.
+# accessors the replay and engine/rust/tests/abi_layout.c call.
 symbols=(
 	Cvar_RegisterVariable Cvar_SetCallback Cvar_RegisterAlias Cvar_Set
 	Cvar_SetValue Cvar_Reset Cvar_HasValue Cvar_Init Cvar_SetROM
@@ -75,54 +58,35 @@ for tool in cc cargo cmake nm; do
 	}
 done
 
-echo "== 1. build the crate with cvar alone, for the differential harness =="
+echo "== 1. build the crate with cvar alone =="
 cargo build --release --offline \
 	--manifest-path "$crate/Cargo.toml" \
 	--features cvar
 
 echo
-echo "== 2. differential harness: the C as hexenwail compiles it, and Rust =="
-diff_log="$work/diff.log"
-set +e
-RUST_LIB="$crate/target/release/libengine_rs.a" \
-	OUT="$work/diff" \
-	bash "$crate/cvar/tests/run_diff_harness.sh" >"$diff_log" 2>&1
-harness_status=$?
-set -e
-grep -E 'RESULT:|checked |differential harness:' "$diff_log" || true
-if [ "$harness_status" -ne 0 ]; then
-	echo "FAIL: differential harness exited $harness_status" >&2
-	cat "$diff_log" >&2
+echo "== 2. cvar C fixture audit, isolated replay and zone grid =="
+"$crate/cvar/tests/gen_fixtures.sh" --check
+replay_log="$work/cvar-replay.log"
+if ! cargo test --release --offline --manifest-path "$crate/cvar/Cargo.toml" >"$replay_log" 2>&1; then
+	cat "$replay_log" >&2
 	exit 1
 fi
-grep -q '^RESULT: PASS$' "$diff_log" || {
-	echo "FAIL: harness did not print 'RESULT: PASS'" >&2
-	cat "$diff_log" >&2
-	exit 1
-}
-
-# The summary line carries the case count and the number of trace bytes
-# compared.  RESULT alone would still pass if the case list were cut down to
-# nothing, so both are floored rather than pinned: the floor is one decimal
-# place below what the harness produces today, which leaves room to widen the
-# enumeration without editing the gate.
-# Observed today: 11 cases, 20512 trace bytes.
-count_line=$(grep -E '^checked [0-9]+ expectations, [0-9]+ failures, [0-9]+ cases, [0-9]+ trace bytes$' "$diff_log" || true)
-cases=$(printf '%s\n' "$count_line" | grep -oE '[0-9]+' | sed -n 3p || true)
-bytes=$(printf '%s\n' "$count_line" | grep -oE '[0-9]+' | sed -n 4p || true)
-if [ -z "$cases" ] || [ "${#cases}" -lt 2 ] || [ "$cases" -lt 10 ]; then
-	echo "FAIL: harness case count is below the ten-case floor" >&2
-	echo "      observed: ${count_line:-<no summary line>}" >&2
-	cat "$diff_log" >&2
+for test_name in layout replay_cases zone_lifetime_grid; do
+	grep -q "^test $test_name \.\.\. ok\$" "$replay_log" || {
+		echo "FAIL: $test_name did not run and pass" >&2
+		cat "$replay_log" >&2
+		exit 1
+	}
+done
+fixture="$crate/cvar/tests/fixtures/cvar.txt"
+cases=$(grep -c '^case ' "$fixture")
+records=$(grep -c '^> ' "$fixture")
+bytes=$(wc -c <"$fixture")
+if (( cases < 12 || records < 680 || bytes < 50000 )); then
+	echo "FAIL: short cvar fixture ($cases scenarios, $records operations, $bytes bytes)" >&2
 	exit 1
 fi
-if [ -z "$bytes" ] || [ "$bytes" -lt 10000 ]; then
-	echo "FAIL: harness compared fewer than 10000 trace bytes" >&2
-	echo "      observed: ${count_line:-<no summary line>}" >&2
-	cat "$diff_log" >&2
-	exit 1
-fi
-echo "  $cases cases, $bytes trace bytes compared"
+echo "  layout, zone grid, $cases scenarios, $records operations, $bytes fixture bytes"
 
 echo
 echo "== 3. the engine build: hexenwail, h2ded and hwsv =="
@@ -191,7 +155,5 @@ if [ "$run_engine" -eq 1 ]; then
 fi
 
 echo
-echo "PASS: Rust cvar -- the C original and the Rust module agree byte for byte"
-echo "      across the list, the alias table, the callbacks, the allocator and"
-echo "      the diagnostics, all three targets link exactly one definition, and"
-echo "      no cvar.c object is left in the engine build."
+echo "PASS: Rust cvar -- C fixtures, layout, process-isolated replay and zone grid;"
+echo "      all three targets link once with no stray cvar.c object."

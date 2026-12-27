@@ -1,10 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
  * c_ref_connect.c -- the C original of sv_main.c's connect and signon
- * functions, as one translation unit, for the differential harness.
- * run_connect_harness.sh compiles it with -DSV_FIXTURE naming
- * sv_main_connect_h2.c, and with every ported function renamed to c_*, so
- * it and the Rust link into one binary.  Its callees are not renamed: the
+ * functions. clients/tests/gen_fixtures.sh names sv_main_connect_h2.c
+ * through SV_FIXTURE. Only the generator links these c_* functions. Its callees are not renamed: the
  * MSG_Write* and SZ_* are the already-ported Rust, SV_GetLevelname is the
  * fixture's own supporting copy, and CON_Printf, Sys_Error, Host_Error and
  * the NET_* are the harness's.

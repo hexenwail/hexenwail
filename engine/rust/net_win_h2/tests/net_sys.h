@@ -72,7 +72,11 @@ void TranslateMessage(MSG *);
 void DispatchMessage(MSG *);
 /* Avoid glibc's size_t prototype; Rust imports the Winsock symbol directly. */
 #define gethostname test_gethostname
+#ifdef __APPLE__
+int gethostname(char *, int) __asm__("_gethostname");
+#else
 int gethostname(char *, int) __asm__("gethostname");
+#endif
 struct hostent *gethostbyname(const char *);
 struct hostent *gethostbyaddr(const char *, int, int);
 char *inet_ntoa(struct in_addr);

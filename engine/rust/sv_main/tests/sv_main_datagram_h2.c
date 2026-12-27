@@ -1,5 +1,5 @@
 /* sv_main_datagram_h2.c -- the C originals of #469 slice C, verbatim.
- * Compiled by run_datagram_harness.sh with the six ported functions
+ * Compiled by clients/tests/gen_fixtures.sh with the six ported functions
  * renamed to c_*, against the Rust archive.  The supporting
  * functions (SV_ClientInventoryPage, INV_UpdateExItem, SV_ModelIndex,
  * the signon-buffer trio) keep their names: both sides call the

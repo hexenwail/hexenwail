@@ -3,6 +3,7 @@
  * backend, so the test needs the headers but no driver, window or game data. */
 #include <setjmp.h>
 #include "gl_vidsdl.c"
+#include "trace.h"
 
 #ifdef REFERENCE
 #include "cache_types.inc"
@@ -31,7 +32,7 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 	va_start (args, fmt);
 	vsnprintf (text + used, sizeof(log_text) - used, fmt, args);
 	va_end (args);
-	printf ("report:%u:%s", flags, text + used);
+	Trace ("report:%u:%s", flags, text + used);
 }
 
 void Sys_Error (const char *fmt, ...)
@@ -40,7 +41,7 @@ void Sys_Error (const char *fmt, ...)
 	va_start (args, fmt);
 	vsnprintf (error_text, sizeof(error_text), fmt, args);
 	va_end (args);
-	printf ("fatal:%s\n", error_text);
+	Trace ("fatal:%s\n", error_text);
 	longjmp (fatal, 1);
 }
 
@@ -52,6 +53,7 @@ SDL_GLContext SDLCALL SDL_GL_GetCurrentContext (void)
 static const GLubyte *APIENTRY GetString (GLenum name)
 {
 	CHECK (current);
+	Trace ("query:%x\n", name);
 	switch (name)
 	{
 	case GL_VENDOR:   vendor_queries++;   return (const GLubyte *)"Test Vendor";
@@ -85,7 +87,7 @@ static void CheckIdentity (const char *text)
 SDL_FunctionPointer SDLCALL SDL_GL_GetProcAddress (const char *name)
 {
 	CHECK (current);
-	printf ("resolve:%s\n", name);
+	Trace ("resolve:%s\n", name);
 	if (!strcmp (name, "glGetString"))
 	{
 		string_loads++;
@@ -131,6 +133,8 @@ static void Load (const char *version, const char *omit, const char *failure)
 		CHECK (!vendor_queries && !renderer_queries && !version_queries);
 		CHECK (!strstr (error_text, "Test Renderer")); /* not the last context */
 	}
+	Record ("core %d [%s] %s %s", current, version ? version : "<null>",
+		*omit ? omit : "-", *error_text ? "fatal" : "ok");
 }
 
 #ifdef USE_SDL_GPU
@@ -161,6 +165,8 @@ static void Unusable (const char *version, const char *omit, const char *expect)
 	vendor_queries = renderer_queries = version_queries = 0;
 	why[0] = 0;
 	got = VID_GLUnusable (why, sizeof(why));
+	Record ("probe %d [%s] %s %s", !!glcontext, version ? version : "<null>",
+		*omit ? omit : "-", got ? got : "ok");
 	if (!expect)
 	{
 		CHECK (!got);
@@ -188,15 +194,16 @@ static void FallbackTests (void)
 	glcontext = NULL;
 	Unusable ("4.6", "", "no OpenGL 4.3 context (Test SDL error)");
 	glcontext = (SDL_GLContext)&context;
-
-	/* Fallback ordering is exercised by check-rust-platform-window.sh. */
-	puts ("PASS: OpenGL stands aside for SDL_GPU only when it cannot run GL 4.3");
 }
 #endif
 
 #include "../tools/platform_loader/gl.inc"
 
+#ifdef LOADER_REPLAY
+int loader_gl_cases (void)
+#else
 int main (void)
+#endif
 {
 	glcontext = (SDL_GLContext)&context;
 	current = 1;
@@ -215,6 +222,5 @@ int main (void)
 	LoaderTests ();
 	current = 0;
 	Load ("4.6", "", "not current");
-	puts ("PASS: desktop GL context and required entry point diagnostics");
 	return 0;
 }

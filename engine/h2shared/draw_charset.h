@@ -11,7 +11,7 @@
  * top-left pixel is at ((g >> 5) << 11) + ((g & 31) << 3), the same address
  * Draw_Character computes.  Glyphs 256-511 are the highlight set.
  *
- * Copyright (C) 2026  Hexenwail contributors
+ * Copyright (C) 2026  Hexenwail contributors.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by

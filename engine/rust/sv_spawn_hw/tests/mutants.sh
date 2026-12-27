@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Hexenwail contributors.
+#
+# Rebuild each mutation in a private engine crate, never in the checkout.
+# Pass mutant numbers to select a subset, or -- COMMAND for a live baseline.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+crate="$(cd "$here/../.." && pwd)"
+base=${WORKDIR:-${TMPDIR:-/tmp}}
+mkdir -p "$base"
+work=$(mktemp -d "$base/spawn-mutants.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/rust"
+cp -R "$crate"/{Cargo.toml,build.rs,src} "$work/rust/"
+ln -s "$crate/../hexenworld" "$work/hexenworld"
+export VARIANT=hwsv HARNESS_SKIP_COVERAGE=1 HARNESS_SKIP_BENCH=1 HARNESS_FASTMATH=0
+unset HARNESS_MISMATCH_EXIT
+export RUST_LIB="$work/target/release/libengine_rs.a"
+features=sv_spawn_hw
+if [[ ${VM_CALLBACKS:-0} == 1 ]]; then features+=,vm_callbacks; fi
+
+# kind|name|perl -0 substitution
+# shellcheck disable=SC2016  # perl code, not shell
+mutants=(
+	'CONTROL|a comment changes|s/No retail map comes near it\./No retail map is anywhere near it./'
+	'INDEX|SV_ModelIndex matches on a difference|s/if strcmp\(entry, name\) == 0 \{/if strcmp(entry, name) != 0 {/'
+	'INDEX|SV_ModelIndex gives 1 for no name|s/\Qreturn Some(0);\E/return Some(1);/'
+	'KILL|SV_FlushSignon flushes one byte later|s/\(\*signon\)\.maxsize - 100/(*signon).maxsize - 99/'
+	'KILL|SV_FlushSignon allows one more buffer|s/if num == f\.max_signon - 1 \{/if num == f.max_signon {/'
+	'APPEARANCE|baseline scale multiplied in float|s~\Qvalue as f64 * 100.0\E~(value * 100.0) as f64~'
+	'BASELINE|baseline frame by a saturating cast|s/\Qcvt_c(frame)\E/frame as c_int/'
+	'KILL|baseline for the first non-player too|s/if number > f\.max_clients && /if number > f.max_clients + 1 \&\& /'
+	'KILL|player colormap 0|s/\*at::<c_int>\(e, f\.es_colormap\) = number;/*at::<c_int>(e, f.es_colormap) = 0;/'
+	'KILL|baselines never flush the signon|s/\n        flush_signon\(\)\?;\n/\n/'
+	'KILL|PHS expands by the bit past leaf num|s/if idx > n \{/if idx > n + 1 {/'
+	'KILL|PVS padding bit kept|s/\(1u8 << \(n & 7\)\) - 1;/(1u8 << (n \& 7)) | ((1u8 << (n \& 7)) - 1);/'
+	'KILL|visible count includes row 0|s/if i != 0 \{\n            vcount/if i < usize::MAX {\n            vcount/'
+	'KILL|spawn parms go to the old host_client|s/            let client = \*f\.host_client;\n            let parms/            let parms/'
+	'KILL|skill clamped to 4|s/clamp\(0, 3\)/clamp(0, 4)/'
+	'KILL|realtime moves once|s/\Qphysics_frame_hw()?;\E\n    \Q*f.realtime += f.frame_time;\E/physics_frame_hw()?;/'
+	'KILL|changelevel_issued left set|s/    \*f\.changelevel_issued = 0;/    *f.changelevel_issued = 1;/'
+	'LEVEL|last level title unreachable|s/idx <= count/idx < count/'
+	'KILL|datagram may not overflow|s/\(\*f\.datagram\.buf\)\.allowoverflow = 1;/(*f.datagram.buf).allowoverflow = 0;/'
+	'KILL|spartanPrint without its check|s/    if !\(\*f\.g_spartan_print\)\.is_null\(\) \{/    if true {/'
+	'KILL|last client slot not reserved|s/\Q|| f.max_clients,\E/|| f.max_clients - 1,/'
+	'KILL|old frags not reset|s/\Q*at::<c_int>(cl, f.client_old_frags) = 0\E/*at::<c_int>(cl, f.client_old_frags) = 1/'
+	'KILL|world name uses server storage|s/\Qent, (*f.world).add(f.model_name).cast()\E/ent, f.modelname/'
+	'KILL|world cleared as in Hexen II|s/\Q    edicts::init_world\E/    memset(ent.cast(), 0, *f.edict_size as usize);\n    edicts::init_world/'
+)
+
+export OUT="$work/out"
+# shellcheck source=engine/rust/sv_spawn_hw/tests/driver.sh
+source "$here/driver.sh"
+runner=(rust_replay)
+pick=()
+while (($#)); do
+	if [[ $1 == -- ]]; then shift; runner=("$@"); break; fi
+	pick+=("$1"); shift
+done
+killed=0
+for i in "${!mutants[@]}"; do
+	if ((i && ${#pick[@]})) && ! printf '%s\n' "${pick[@]}" | grep -qx "$i"; then continue; fi
+	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
+	case $kind in
+		BASELINE) file=sv_baseline.rs ;;
+		INDEX) file=sv_model_index.rs ;;
+		LEVEL) file=sv_levelname.rs ;;
+		APPEARANCE) file=sv_appearance.rs ;;
+		*) file=sv_spawn_hw.rs ;;
+	esac
+	src="$work/rust/src/$file"
+	perl -0pi -e "$subst" "$src"
+	if cmp -s "$src" "$crate/src/$file"; then echo "did not apply: $name" >&2; exit 2; fi
+	cargo build -q --release --offline --manifest-path "$work/rust/Cargo.toml" \
+		--target-dir "$work/target" --features "$features" || exit 2
+	status=0
+	( "${runner[@]}" "${MUTANT_SEEDS:-600}" ) >"$work/run.log" 2>&1 || status=$?
+	cp "$crate/src/$file" "$src"
+	if ((i == 0 && status == 0)); then
+		echo "control survives: $name"
+	elif ((i && status == 1)) && grep -Eq 'frozen mismatch|[.]c:[0-9]+: .*[(]seed [0-9]+[)]:' "$work/run.log"; then
+		echo "killed $i: $name"
+		((++killed))
+	else
+		echo "unexpected status $status for $i: $name" >&2
+		tail -30 "$work/run.log" >&2
+		exit 1
+	fi
+done
+((killed > 0))
+echo "mutants: $killed killed (+1 control)"

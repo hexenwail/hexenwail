@@ -1127,8 +1127,8 @@ MUTANTS = [
     (MODEL_C, "haslit never set", "\t\tloadmodel->haslit = true;\n", ""),
     (RMISC, "NewMap hook removed", "\tR_RTLights_NewMap ();\t/* GitHub #158 */\n", ""),
     (RMISC, "Init hook removed", "\tR_RTLights_Init ();\t/* GitHub #158, the map's realtime lights */\n", ""),
-    (CMAKE, "glue in the WEBSOFT list", "    ${COMMONDIR}/r_dlightmark.c\n    ${COMMONDIR}/r_sky.c\n",
-     "    ${COMMONDIR}/r_dlightmark.c\n    ${COMMONDIR}/gl_rtlights.c\n    ${COMMONDIR}/r_sky.c\n"),
+    (CMAKE, "glue in the WEBSOFT list", "    ${COMMONDIR}/r_sky.c\n",
+     "    ${COMMONDIR}/gl_rtlights.c\n    ${COMMONDIR}/r_sky.c\n"),
 ]
 
 

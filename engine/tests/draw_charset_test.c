@@ -1,5 +1,5 @@
 /*
- * Gate test for engine/h2shared/draw_charset.c: the per-glyph swap behind
+ * Gate test for engine/rust/src/draw_charset.rs: the per-glyph swap behind
  * scr_conchars_yellow.
  *
  * The stock red glyphs are Raven's art and do not ship in the tree (only

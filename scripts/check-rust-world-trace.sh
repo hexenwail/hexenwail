@@ -6,7 +6,7 @@
 # hull selection (the box hull, SV_HullForEntity; world_hull.rs), area
 # linking (SV_ClearWorld, SV_LinkEdict, SV_UnlinkEdict; world_link.rs) and
 # moves (SV_Move, SV_PointContents, SV_TestEntityPosition; world_move.rs) --
-# all of world.c's code; what world.c still holds is sv_areanodes' storage --
+# including the area tree (world_area.rs) --
 # and, built on them, sv_move.c's monster movement (SV_CheckBottom,
 # SV_movestep, SV_MoveToGoal; sv_move.rs), which leaves sv_move.c only the
 # sv_debugmovestep diagnostics, and sv_phys.c's base helpers (SV_FlyMove,
@@ -14,16 +14,14 @@
 # SV_PushRotate, SV_Physics_Pusher, HexenWorld's SV_Push; sv_phys_push.rs)
 # client movement (SV_WalkMove, SV_Physics_Client and their helpers;
 # sv_phys_walk.rs) and the movetype dispatch (SV_Physics and the per-movetype
-# physics; sv_phys_move.rs) -- all of sv_phys.c's code; what sv_phys.c still
-# holds is its cvars.
+# physics; sv_phys_move.rs), including the target-specific physics cvars.
 #
-# The differential half runs each port's harness twice: against the Hexen II
-# original, and against the HexenWorld original with world_trace_hw, the
-# feature hwsv's archive carries.  Each run compares what both sides return
-# and write byte for byte (NaN payloads canonicalised), and every console
-# line and fatal call; requires its outcome floors; and requires every line
-# of its C original to have run under gcov, but for lines run_diff_harness.sh
-# proves unreachable (one clamp in the traces, the two-line null-hull branch
+# Each target audits the C records under gcov and independently exercises
+# its production Rust archive on the same scenarios. The HexenWorld build
+# uses world_trace_hw, as hwsv does. Both include outcome floors, console
+# and fatal paths and normalize NaN payloads. The generators require every
+# line to execute except the pinned unreachable branches (one clamp in the
+# traces, the two-line null-hull branch
 # in hull selection, the sv_link_prev store in area linking, the startsolid
 # store in SV_ClipToLinks, Hexen II's FL_HUNTFACE dz line in SV_movestep,
 # SV_FlyMove's MAX_CLIP_PLANES guard, SV_PushRotate's empty slave loops).  The hull harness also compiles the real
@@ -31,8 +29,8 @@
 # layouts.
 #
 # The CMake half proves the shared engine build links each exported symbol
-# exactly once per binary, and that neither world.c object still defines any
-# of them.  check-rust-archives.sh holds the error-name split: only hwsv's
+# exactly once per binary without world.c or sv_phys.c objects.
+# check-rust-archives.sh holds the error-name split: only hwsv's
 # archive may reach SV_Error.
 #
 # USAGE
@@ -121,12 +119,13 @@ for part in "${parts[@]}"; do
 		link|svmove|svphys|svpush|svwalk|svmovetype)
 			feature="$feature,vm_callbacks"; callbacks=1 ;;
 	esac
+	runner=replay.sh
 	case "$port" in
 		svmove) dir=sv_move; name=sv_move ;;
 		svphys) dir=sv_phys; name=sv_phys ;;
-		svpush) dir=sv_phys; name=sv_phys_push ;;
-		svwalk) dir=sv_phys; name=sv_phys_walk ;;
-		svmovetype) dir=sv_phys; name=sv_phys_move ;;
+		svpush) dir=sv_phys; name=sv_phys_push; runner=replay_push.sh ;;
+		svwalk) dir=sv_phys/movement; name=sv_phys_walk; runner=replay_walk.sh ;;
+		svmovetype) dir=sv_phys/movement; name=sv_phys_move; runner=replay_move.sh ;;
 		*) dir=world_$port; name=world_$port ;;
 	esac
 	echo "== $step. $variant: build the crate with $feature =="
@@ -138,17 +137,17 @@ for part in "${parts[@]}"; do
 	lib="$work/target-$variant-$port/release/libengine_rs.a"
 
 	echo
-	echo "== $step. $variant: $name differential harness, Rust vs the C original =="
+	echo "== $step. $variant: $name frozen replay + fixture audit =="
 	step=$((step + 1))
-	log="$work/diff-$variant-$port.log"
+	log="$work/replay-$variant-$port.log"
 	set +e
-	VARIANT=$variant RUST_LIB="$lib" OUT="$work/diff-$variant-$port" VM_CALLBACKS=$callbacks \
-		bash "$crate/$dir/tests/$(case "$port" in svpush) echo run_push_harness.sh ;; svwalk) echo run_walk_harness.sh ;; svmovetype) echo run_move_harness.sh ;; *) echo run_diff_harness.sh ;; esac)" >"$log" 2>&1
+	VARIANT=$variant RUST_LIB="$lib" OUT="$work/replay-$variant-$port" VM_CALLBACKS=$callbacks \
+		bash "$crate/$dir/tests/$runner" >"$log" 2>&1
 	status=$?
 	set -e
-	grep -E '^(undefined in the C|outcomes:|          [0-9A-Za-z-]|generated:|            [-0-9a-z%]|timed phase:|directed:)|^(world_(trace|hull|link|move)|sv_move|sv_phys|sv_phys_push|sv_phys_walk|sv_phys_move) differential harness|^coverage:|^RESULT:' "$log" || true
+	grep -E '^(undefined in the C|outcomes:|          [0-9A-Za-z-]|generated:|            [-0-9a-z%]|timed phase:|directed:)|^(world_(trace|hull|link|move)|sv_move|sv_phys|sv_phys_push|sv_phys_walk|sv_phys_move) replay|^coverage:|^RESULT:' "$log" || true
 	if [ "$status" -ne 0 ] || ! grep -q '^RESULT: PASS$' "$log"; then
-		echo "FAIL: $variant $name differential harness (exit $status)" >&2
+		echo "FAIL: $variant $name replay (exit $status)" >&2
 		grep -E 'MISMATCH|PURSUIT:|COVERAGE|FAIL|#####|error|harness bug' "$log" >&2 || tail -40 "$log" >&2
 		exit 1
 	fi
@@ -162,7 +161,7 @@ for part in "${parts[@]}"; do
 	# the pushers and the client movement (six); 60,000 for the movetype
 	# dispatch, whose cases are whole frames (five).
 	if [ "$port" = link ] || [ "$port" = svmovetype ]; then floor_digits=5; else floor_digits=6; fi
-	count_line=$(grep -E "^$name differential harness( \([A-Za-z0-9_]+\))?: PASS \(" "$log" || true)
+	count_line=$(grep -E "^$name replay: PASS \(" "$log" || true)
 	count=$(printf '%s\n' "$count_line" | sed -n 's/.*PASS (\([0-9]*\) cases.*/\1/p')
 	if [ "${#count}" -lt "$floor_digits" ]; then
 		echo "FAIL: $variant $name harness case count is below its $floor_digits-digit floor" >&2
@@ -183,7 +182,7 @@ engine_build=$(rust_gate_engine_build "$work")
 echo "  $engine_build"
 
 echo
-echo "== $step. exactly one definition per binary, none left in world.c =="
+echo "== $step. exactly one definition per binary, no retired world or physics objects =="
 for bin in hexenwail h2ded hwsv; do
 	path="$engine_build/bin/$bin"
 	[ -x "$path" ] || { echo "FAIL: $path was not built" >&2; exit 1; }
@@ -209,23 +208,6 @@ done
 # The -q tests below read nm's output from a variable, never through a pipe:
 # grep -q exits at the match, nm dies of SIGPIPE, and pipefail turns the
 # pipeline false, so a definition went unseen.
-# Each target compiles its own h2shared/world.c with its server headers.
-objects=$(find "$engine_build" -name 'world.c.o' -o -name 'world.c.obj' | sort)
-nobj=$(printf '%s\n' "$objects" | grep -c . || true)
-if [ "$nobj" -lt 3 ]; then
-	echo "FAIL: expected a world.c object per target (3), found $nobj" >&2
-	exit 1
-fi
-while IFS= read -r obj; do
-	syms=$(nm "$obj")
-	for sym in "${symbols[@]}" WackyBugFixer SV_HullForBox SV_CreateAreaNode SV_TouchLinks SV_FindTouchedLeafs SV_ClipMoveToEntity SV_ClipToLinks SV_MoveBounds; do
-		if grep -qE " [Tt] $sym\$" <<<"$syms"; then
-			echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2
-			exit 1
-		fi
-	done
-done <<<"$objects"
-echo "  $nobj world.c object(s): none defines the traces"
 # and every sv_move.c object keeps only the diagnostics
 objects=$(find "$engine_build" -name 'sv_move.c.o' -o -name 'sv_move.c.obj' | sort)
 nobj=$(printf '%s\n' "$objects" | grep -c . || true)
@@ -249,23 +231,11 @@ while IFS= read -r obj; do
 	done
 done <<<"$objects"
 echo "  $nobj sv_move.c object(s): only the sv_debugmovestep diagnostics"
-# and no sv_phys.c object still defines a ported helper
-objects=$(find "$engine_build" -name 'sv_phys.c.o' -o -name 'sv_phys.c.obj' | sort)
-nobj=$(printf '%s\n' "$objects" | grep -c . || true)
-if [ "$nobj" -lt 3 ]; then
-	echo "FAIL: expected an sv_phys.c object per target (3), found $nobj" >&2
-	exit 1
+retired=$(find "$engine_build" \( -name 'world.c.o' -o -name 'world.c.obj' -o -name 'sv_phys.c.o' -o -name 'sv_phys.c.obj' \) -print -quit)
+if [[ -n $retired ]]; then
+    echo "FAIL: retired engine storage still compiled: $retired" >&2
+    exit 1
 fi
-while IFS= read -r obj; do
-	syms=$(nm "$obj")
-	for sym in "${sv_phys_symbols[@]}" SV_FlyExtras SV_Push SV_CheckStuck SV_CheckWater SV_WallFriction SV_TryUnstick SV_WalkMove SV_ProgStartFrame SV_RunEntity SV_RunNewmis; do
-		if grep -qE " [Tt] $sym\$" <<<"$syms"; then
-			echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2
-			exit 1
-		fi
-	done
-done <<<"$objects"
-echo "  $nobj sv_phys.c object(s): none defines the ported helpers"
 stray=$(find "$engine_build" -name 'world_trace_*.c.o' -o -name 'world_hull_*.c.o' -o -name 'world_link_*.c.o' -o -name 'world_move_*.c.o' -o -name 'sv_move_*.c.o' -o -name 'sv_phys_*.c.o' -o -name 'c_ref.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {
 	echo "FAIL: $stray harness fixture object(s) in the engine build" >&2
@@ -277,6 +247,6 @@ if [ "$mode" = --symbols-only ]; then
 	exit 0
 fi
 echo "PASS: Rust world.c ports (traces, hull selection, area linking, moves), sv_move.c's"
-echo "      monster movement and all of sv_phys.c -- each harness agrees with"
-echo "      both C originals, every reachable line of them ran, each binary links"
-echo "      each symbol once, and no world.c object defines any of them."
+echo "      monster movement and all of sv_phys.c -- each replay agrees with"
+echo "      its frozen records, every reachable C line ran, each binary links"
+echo "      each symbol once, and no retired world or physics object is built."

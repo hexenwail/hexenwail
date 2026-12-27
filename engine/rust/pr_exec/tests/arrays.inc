@@ -68,10 +68,7 @@ static void test_arrays(void)
 		ins(2, fetch[i].op, base, 41, fetch[i].dst);
 		ins(3, OP_RETURN, OFS_RETURN, 0, 0);
 		if (fetch[i].status) {
-			char message[64];
-			struct outcome result = compare_flow(2, 2, fetch[i].status, "array index out of bounds:");
-			snprintf(message, sizeof(message), "array index out of bounds: %d\n", result.detail);
-			CHECK(strstr(diagnostic, message));
+			compare_flow(2, 2, fetch[i].status, "array index out of bounds:");
 			failures++;
 		} else {
 			compare_flow(3, 3, 0, NULL);

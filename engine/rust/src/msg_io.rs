@@ -34,7 +34,7 @@
 //    sidemove, upmove; byte buttons, impulse, light_level} with forwardmove at
 //    offset 16.  UsercmdC below is the HexenWorld one, because that is what
 //    every caller passes; its offsets are asserted at compile time here and
-//    checked against the C by msg_io/tests/diff_harness.c.
+//    checked against the C layout by the msg_io fixture replay.
 //
 // 3. The PARANOID range checks at the top of the C writers are dead code in
 //    every configuration this tree can produce: h2config.h ends its option
@@ -105,9 +105,7 @@ const _: () = {
     assert!(core::mem::align_of::<UsercmdC>() == 4);
 };
 
-// These accessors let the C differential harness check the layout against the
-// real HexenWorld struct without restating Rust's assumptions in C, as the
-// sizebuf and link_ops ports do.
+// The fixture replay compares these offsets with the actual HW usercmd_t.
 #[no_mangle]
 pub extern "C" fn UsercmdC_sizeof() -> usize {
     core::mem::size_of::<UsercmdC>()
@@ -362,27 +360,14 @@ pub unsafe extern "C" fn MSG_WriteUsercmd(
 //============================================================================
 
 /// Read cursor into the selected message.  `cl_hw.c` writes this directly.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut msg_readcount: c_int = 0;
 
 /// Set by any read that runs off the end of the message, and sticky until the
 /// next MSG_BeginReading/MSG_BeginReadingFrom.  qboolean is a four-byte C int
 /// here, so this must not be a Rust bool.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut msg_badread: c_int = 0;
-
-// rustc does not export `#[no_mangle] static`s from a wasm32 staticlib: it
-// keeps the functions global and turns the data into local symbols, so the
-// web client's C would find neither.  There the storage is C's, in
-// engine/rust/wasm_globals.c, and this module uses it like any other extern.
-// Same names, types and zero initial values, so nothing below changes.
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut msg_readcount: c_int;
-    pub static mut msg_badread: c_int;
-}
 
 /// The buffer the readers consume.  Defaults to `net_message`, so a read that
 /// arrives before any MSG_BeginReading behaves as it did when net_message was

@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# The mutation run for sv_main_spawn.rs (E2 / slice E of #469) and its
-# shared spawn setup: applies each mutant in turn, rebuilds the archive
-# with sv_main_spawn, runs the differential harness (run_spawn_harness.sh,
-# all three configs, a shorter case count, no coverage pass), and requires
-# the harness to FAIL. All sources are restored on exit.
+# Mutate level initialization in a private engine archive and replay
+# all three configurations against the frozen records.
 #
 #   bash engine/rust/sv_main/tests/spawn_mutants.sh            # every mutant
 #   bash engine/rust/sv_main/tests/spawn_mutants.sh 'name re'  # matching ones
@@ -14,27 +11,26 @@
 # an error (exit 2), not a kill.  The mutants listed as EQUIVALENT are
 # expected to survive; each has its proof at the site it mutates, and the run
 # fails if one of them is killed (the proof is then wrong) or if anything
-# else survives.  Not part of check-rust-sv-main.sh (it rewrites a tracked
-# source); run it when sv_main_spawn.rs or the harness changes.  Needs perl,
+# else survives. Run it when sv_main_spawn.rs or the replay changes. Needs perl,
 # cargo, cc -- run inside `nix develop`.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-crate="$(cd "$here/../.." && pwd)"
+root=$(cd "$here/../.." && pwd)
+work=$(mktemp -d "${WORKDIR:-${TMPDIR:-/tmp}}/map-mutants.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+crate=$work/engine/rust
+mkdir -p "$crate"
+cp -r "$root"/{Cargo.toml,build.rs,src} "$crate/"
+ln -s "$root"/{mathlib,hashindex} "$crate/"
+ln -s "$root"/../hexenworld "$work/engine/"
+export MAP_MUTATION=1 CARGO_INCREMENTAL=1
 src="$crate/src/sv_main_spawn.rs"
 shared="$crate/src/sv_spawn_edicts.rs"
 precache="$crate/src/sv_spawn_precache.rs"
-work="${WORKDIR:-$(mktemp -d)}"
-mkdir -p "$work"
 sources=("$src" "$shared" "$precache")
 for file in "${sources[@]}"; do cp "$file" "$work/${file##*/}.orig"; done
-restore() {
-	for file in "${sources[@]}"; do cp "$work/${file##*/}.orig" "$file"; done
-}
-trap restore EXIT
 filter="${1:-}"
-# the harness objects are built once per campaign (HARNESS_REUSE_OBJECTS)
-rm -rf "$work/h"
 
 kill_cmd() {
 	local out
@@ -54,9 +50,15 @@ kill_cmd() {
 		cat "$work/cargo.log" >&2
 		return 2
 	fi
-	VARIANT=h2 RUST_LIB="$work/target/release/libengine_rs.a" OUT="$work/h" \
-		HARNESS_COVERAGE=0 HARNESS_REUSE_OBJECTS=1 HARNESS_SPAWN="${MUTANT_SPAWN:-1500}" \
-		bash "$here/run_spawn_harness.sh" >"$work/last.log" 2>&1
+	local rc=0
+	RUST_LIB="$work/target/release/libengine_rs.a" OUT="$work/h" \
+		HARNESS_REUSE_OBJECTS=1 HARNESS_SPAWN="${MUTANT_SPAWN:-1500}" \
+		bash "$here/../map/tests/replay.sh" spawn >"$work/last.log" 2>&1 || rc=$?
+	if ((rc)) && ! grep -Eq '^MISMATCH|^test threshold_partition .*FAILED' "$work/last.log"; then
+		tail -16 "$work/last.log" >&2
+		return 2
+	fi
+	return "$rc"
 }
 
 # name|perl substitution. "shared: " selects sv_spawn_edicts.rs and
@@ -72,7 +74,7 @@ mutants=(
 	'physics walk reset to 1|s~\Q*SvMainSpawn_PhysicsWalk() = 0;\E~*SvMainSpawn_PhysicsWalk() = 1;~'
 	'changelevel_issued test inverted|s~\Q*int_at(svs, f.svs_changelevel_issued) != 0 {\E~*int_at(svs, f.svs_changelevel_issued) == 0 {~'
 	'SaveGamestate(false)|s~\QSaveGamestate(1);\E~SaveGamestate(0);~'
-	'reconnect test inverted|s~\Q*int_at(sv, f.sv_active) != 0 {\E\n(\s*)\QSV_SendReconnect\E~*int_at(sv, f.sv_active) == 0 {\n${1}SV_SendReconnect~'
+	'reconnect test inverted|s~\Qif *int_at(sv, f.sv_active) != 0 {\E~if *int_at(sv, f.sv_active) == 0 {~'
 	'flush_textures on the wrong build|s~\Qif f.glquake_build != 0 {\E~if f.glquake_build == 0 {~'
 	'flush_textures compares 63 chars|s~\Qchars_at(sv, f.sv_name), 64)\E~chars_at(sv, f.sv_name), 63)~'
 	'flush_textures inverted|s~\Q, 64) != 0) as c_int\E~, 64) == 0) as c_int~'
@@ -83,7 +85,7 @@ mutants=(
 	'skill floor stores 1|s~\Q*current_skill = 0;\E~*current_skill = 1;~'
 	'skill ceiling 5|s~\Qif *current_skill > 4 {\E~if *current_skill > 5 {~'
 	'skill set unclamped|s~\QCvar_SetValue(c"skill".as_ptr(), *current_skill as c_float);\E~Cvar_SetValue(c"skill".as_ptr(), SvMainSpawn_SkillInteger() as c_float);~'
-	'Host_ClearMemory dropped|s~\Q    Host_ClearMemory();\E~~'
+	'Host_ClearMemory dropped|s~\Q    crate::vm_callback::invoke(Host_ClearMemory)?;\E~~'
 	'startspot copied when NULL|s~\Qif !startspot.is_null() {\E~if true {~'
 	'startspot never copied|s~\Qif !startspot.is_null() {\E~if false {~'
 	'map_checks or developer -> and|s~\QSvMainSpawn_MapChecksInteger() != 0 || SvMainSpawn_DeveloperInteger() != 0\E~SvMainSpawn_MapChecksInteger() != 0 && SvMainSpawn_DeveloperInteger() != 0~'
@@ -91,9 +93,9 @@ mutants=(
 	'loading total 99|s~\Q*SvMainSpawn_TotalLoadingSize() = 100;\E~*SvMainSpawn_TotalLoadingSize() = 99;~'
 	'loading start 1|s~\Q*SvMainSpawn_CurrentLoadingSize() = 0;\E~*SvMainSpawn_CurrentLoadingSize() = 1;~'
 	'loading stage 2|s~\Q*SvMainSpawn_LoadingStage() = 1;\E~*SvMainSpawn_LoadingStage() = 2;~'
-	'first ShowLoadingSize dropped|s~\Q*SvMainSpawn_LoadingStage() = 1;\E\n(\s*)\QSvMainSpawn_ShowLoadingSize();\E~*SvMainSpawn_LoadingStage() = 1;~'
+	'first ShowLoadingSize dropped|s~\Q*SvMainSpawn_LoadingStage() = 1;\E\n(\s*)\Qcrate::vm_callback::invoke(SvMainSpawn_ShowLoadingSize)?;\E~*SvMainSpawn_LoadingStage() = 1;~'
 	'loading arm on the wrong build|s~\Q    if f.client_build != 0 {\E\n(\s*)\Q*SvMainSpawn_TotalLoadingSize() = 100;\E~    if f.client_build == 0 {\n${1}*SvMainSpawn_TotalLoadingSize() = 100;~'
-	'PR_LoadProgs dropped|s~\Q    PR_LoadProgs();\E~~'
+	'PR_LoadProgs dropped|s~\Q    crate::vm_callback::invoke(PR_LoadProgs)?;\E~~'
 	# the protocol sniff
 	'userset test inverted|s~\Qif SvMainSpawn_ProtocolUserset() == 0 {\E~if SvMainSpawn_ProtocolUserset() != 0 {~'
 	'builtin range from 106|s~\Q&& bi >= 107 &&\E~\&\& bi >= 106 \&\&~'
@@ -110,10 +112,10 @@ mutants=(
 	'alpha test inverted|s~\QPR_HasField(c"alpha".as_ptr()) != 0\E~PR_HasField(c"alpha".as_ptr()) == 0~'
 	'alpha upgrade picks protocol 21|s~\Q*SvMainSpawn_Protocol() = f.protocol_hexenwail_1;\E~*SvMainSpawn_Protocol() = f.protocol_uh2_114;~'
 	'alpha line loses its em dash|s~\Q.alpha \xe2\x80\x94 auto\E~.alpha -- auto~'
-	'loading +10 is 11|s~\Qloading_step(10);\E~loading_step(11);~'
-	'loading +5 after strings is 6|s~\QHost_LoadStrings();\E\n(\s*)\Qloading_step(5);\E~Host_LoadStrings();\n${1}loading_step(6);~'
+	'loading +10 is 11|s~\Qloading_step(10)?;\E~loading_step(11)?;~'
+	'loading +5 after strings is 6|s~\Qcrate::vm_callback::invoke(Host_LoadStrings)?;\E\n(\s*)\Qloading_step(5)?;\E~crate::vm_callback::invoke(Host_LoadStrings)?;\n${1}loading_step(6)?;~'
 	'loading step on the wrong build|s~\Qif facts().client_build != 0 {\E~if facts().client_build == 0 {~'
-	'Host_LoadStrings dropped|s~\Q    Host_LoadStrings();\E~~'
+	'Host_LoadStrings dropped|s~\Q    crate::vm_callback::invoke(Host_LoadStrings)?;\E~~'
 	# the allocations
 	'states for one client too many|s~\Q(maxclients() as usize).wrapping_mul(f.client_state2_size)\E~(maxclients() as usize + 1).wrapping_mul(f.client_state2_size)~'
 	'max_edicts truncation saturates|s~\Q*sv_max_edicts = cvt_c(SvMainSpawn_MaxEdictsValue());\E~*sv_max_edicts = SvMainSpawn_MaxEdictsValue() as c_int;~'
@@ -148,7 +150,7 @@ mutants=(
 	# the failure path
 	'failure leaves sv active|s~\Q*int_at(sv, f.sv_active) = 0;\E~*int_at(sv, f.sv_active) = 1;~'
 	'failure does not reset the loading counters|s~\Q            loading_done();\E\n~\n~'
-	'failure does not end the plaque|s~\Q    SvMainSpawn_EndLoadingPlaque();\E~~'
+	'failure does not end the plaque|s~\Q    crate::vm_callback::invoke(SvMainSpawn_EndLoadingPlaque)?;\E~~'
 	'failure arm on the wrong build|s~\Q        if f.client_build != 0 {\E\n(\s*)\Qloading_done();\E~        if f.client_build == 0 {\n${1}loading_done();~'
 	'failure carries on|s~\Q        return Ok(());\E\n(\s*)\Q}\E\n(\s*)\Qlet models\E~    }\n${2}let models~'
 	'failure line text|s~\QCouldn'"'"'t spawn server %s\E~Could not spawn server %s~'
@@ -195,14 +197,14 @@ mutants=(
 	'mapname is the startspot|s~\QPR_SetEngineString(chars_at(sv, f.sv_name));\E~PR_SetEngineString(chars_at(sv, f.sv_startspot));~'
 	'startspot is the mapname|s~\QPR_SetEngineString(chars_at(sv, f.sv_startspot));\E~PR_SetEngineString(chars_at(sv, f.sv_name));~'
 	'serverflags off by one|s~\Q= *int_at(svs, f.svs_serverflags) as c_float;\E~= (*int_at(svs, f.svs_serverflags) + 1) as c_float;~'
-	'loading +5 before the entities is 4|s~\Q    loading_step(5);\E\n(\s*)\Qcrate::vm_call!(ED_LoadFromFile\E~    loading_step(4);\n${1}crate::vm_call!(ED_LoadFromFile~'
+	'loading +5 before the entities is 4|s~\Q    loading_step(5)?;\E\n(\s*)\Qcrate::vm_call!(ED_LoadFromFile\E~    loading_step(4)?;\n${1}crate::vm_call!(ED_LoadFromFile~'
 	'entities from the map name|s~\QED_TryLoadFromFile, *ptr_at::<c_char>(worldmodel(), f.qmodel_entities)\E~ED_TryLoadFromFile, chars_at(sv, f.sv_name)~'
 	# activation, settle frames, baselines, serverinfo
 	'not marked active|s~\Q    *int_at(sv, f.sv_active) = 1;\E~    *int_at(sv, f.sv_active) = 0;~'
 	'left loading|s~\Q*int_at(sv, f.sv_state) = f.ss_active;\E~*int_at(sv, f.sv_state) = f.ss_loading;~'
 	'settle frametime 0.2|s~\Q*SvMainSpawn_HostFrametime() = 0.1;\E~*SvMainSpawn_HostFrametime() = 0.2;~'
-	'one settle frame|s~\Qcrate::vm_call!(SV_Physics, Phys_TryPhysics)?;\E\n(\s*)\Qcrate::vm_call!(SV_Physics, Phys_TryPhysics)?;\E~crate::vm_call!(SV_Physics, Phys_TryPhysics)?;~'
-	'SV_CreateBaseline dropped|s~\Q    SV_CreateBaseline();\E~~'
+	'one settle frame|s~\Qphysics_frame()?;\E\n\s*\Qphysics_frame()?;\E~physics_frame()?;~'
+	'SV_CreateBaseline dropped|s~\Q    crate::vm_callback::invoke(SV_CreateBaseline)?;\E~~'
 	'signon total counts one buffer too many|s~\Qwhile i < *int_at(sv, f.sv_num_signon_buffers) {\E~while i <= *int_at(sv, f.sv_num_signon_buffers) {~'
 	'signon total without the open buffer|s~\Qtotal = total.wrapping_add(*int_at(sv.add(f.sv_signon), f.sizebuf_cursize));\E~~'
 	'signon buffers in use not +1|s~\Q(*int_at(sv, f.sv_num_signon_buffers)).wrapping_add(1),\E~*int_at(sv, f.sv_num_signon_buffers),~'
@@ -213,7 +215,7 @@ mutants=(
 	'changelevel_issued left set|s~\Q*int_at(svs, f.svs_changelevel_issued) = 0;\E~*int_at(svs, f.svs_changelevel_issued) = 1;~'
 	'spawned line|s~\Qc"Server spawned.\n"\E~c"Server spawned\n"~'
 	'checklist test inverted|s~\Qif *int_at(sv, f.mc_active) != 0 {\E~if *int_at(sv, f.mc_active) == 0 {~'
-	'final loading reset dropped|s~\Q    if f.client_build != 0 {\E\n(\s*)\Qloading_done();\E\n(\s*)\Q}\E\n\Q}\E~}\n~'
+	'final loading reset dropped|s~\Q    if f.client_build != 0 {\E\n\s*\Qloading_done();\E\n\s*\}\n    Ok\(\(\)\)~    Ok(())~'
 	# the checklist
 	'header uses the full model path|s~\QCOM_SkipPath(chars_at(sv, f.sv_modelname))\E~chars_at(sv, f.sv_modelname)~'
 	'header flag normal|s~\Qlet safe = f.print_safe as c_uint;\E~let safe = f.print_normal as c_uint;~'

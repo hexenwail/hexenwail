@@ -89,6 +89,10 @@ size_t SvMain_FatPvsSize (void)			{ return sizeof (fatpvs); }
 
 #define EX(member)	offsetof (ex_inventory_page_t, member)
 
+/* Quake HUD only; keep the existing datagram facts ABI unchanged. */
+const size_t SvMain_ItemsOffset = V(items);
+COMPILE_TIME_ASSERT(quake_stats_slots, MAX_CLIENTS == 16);
+
 const sv_main_datagram_facts_t SvMainDatagram_TargetFacts =
 {
 	svc_damage, svc_setangle, svc_clientdata, svc_update_inv,

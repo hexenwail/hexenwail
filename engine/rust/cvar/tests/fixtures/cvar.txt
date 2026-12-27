@@ -1,0 +1,2697 @@
+layout 56 8 0 8 16 20 24 32 40 48
+case register
+> node|alpha|1|1
+> node|beta|two%20words|0
+> reg|0
+exists alpha
+dup 1
+malloc 0 2 1
+dup 1
+malloc 1 2 1
+> state
+state 0 0 0
+order 0
+node 0 alpha 1025 3f800000 1 0 -1 1:1 0:1
+node 1 beta 0 00000000 0 0 -1 -1:two%20words -
+> reg|1
+exists beta
+dup two%20words
+malloc 2 10 1
+dup two%20words
+malloc 3 10 1
+> state
+state 0 0 0
+order 1 0
+node 0 alpha 1025 3f800000 1 0 -1 1:1 0:1
+node 1 beta 1024 00000000 0 0 0 3:two%20words 2:two%20words
+> node|alpha|9|0
+> reg|2
+print 0 Can't%20register%20variable%20alpha,%20already%20defined%0a
+> state
+state 0 0 0
+order 1 0
+node 0 alpha 1025 3f800000 1 0 -1 1:1 0:1
+node 1 beta 1024 00000000 0 0 0 3:two%20words 2:two%20words
+node 2 alpha 0 00000000 0 0 -1 -1:9 -
+> init
+add cycle
+add cycleback
+add inc
+add toggle
+add reset
+add resetall
+add resetcfg
+> state
+state 0 7 0
+order 1 0
+node 0 alpha 1025 3f800000 1 0 -1 1:1 0:1
+node 1 beta 1024 00000000 0 0 0 3:two%20words 2:two%20words
+node 2 alpha 0 00000000 0 0 -1 -1:9 -
+> node|toggle|1|0
+> reg|3
+exists toggle
+print 0 Cvar_RegisterVariable:%20toggle%20is%20a%20command%0a
+> state
+state 0 7 0
+order 1 0
+node 0 alpha 1025 3f800000 1 0 -1 1:1 0:1
+node 1 beta 1024 00000000 0 0 0 3:two%20words 2:two%20words
+node 2 alpha 0 00000000 0 0 -1 -1:9 -
+node 3 toggle 0 00000000 0 0 -1 -1:1 -
+> find|gamma
+found -1
+> state
+state 0 7 0
+order 1 0
+node 0 alpha 1025 3f800000 1 0 -1 1:1 0:1
+node 1 beta 1024 00000000 0 0 0 3:two%20words 2:two%20words
+node 2 alpha 0 00000000 0 0 -1 -1:9 -
+node 3 toggle 0 00000000 0 0 -1 -1:1 -
+> find|Alpha
+found -1
+> state
+state 0 7 0
+order 1 0
+node 0 alpha 1025 3f800000 1 0 -1 1:1 0:1
+node 1 beta 1024 00000000 0 0 0 3:two%20words 2:two%20words
+node 2 alpha 0 00000000 0 0 -1 -1:9 -
+node 3 toggle 0 00000000 0 0 -1 -1:1 -
+> find|beta
+found 1
+> state
+state 0 7 0
+order 1 0
+node 0 alpha 1025 3f800000 1 0 -1 1:1 0:1
+node 1 beta 1024 00000000 0 0 0 3:two%20words 2:two%20words
+node 2 alpha 0 00000000 0 0 -1 -1:9 -
+node 3 toggle 0 00000000 0 0 -1 -1:1 -
+case set
+> node|same|abcd|1
+> node|grow|a|1
+> node|shrink|abcdef|0
+> node|cb|0|1
+> reg|0
+exists same
+dup abcd
+malloc 0 5 1
+dup abcd
+malloc 1 5 1
+> state
+state 0 0 0
+order 0
+node 0 same 1025 00000000 0 0 -1 1:abcd 0:abcd
+node 1 grow 1 00000000 0 0 -1 -1:a -
+node 2 shrink 0 00000000 0 0 -1 -1:abcdef -
+node 3 cb 1 00000000 0 0 -1 -1:0 -
+> reg|1
+exists grow
+dup a
+malloc 2 2 1
+dup a
+malloc 3 2 1
+> state
+state 0 0 0
+order 1 0
+node 0 same 1025 00000000 0 0 -1 1:abcd 0:abcd
+node 1 grow 1025 00000000 0 0 0 3:a 2:a
+node 2 shrink 0 00000000 0 0 -1 -1:abcdef -
+node 3 cb 1 00000000 0 0 -1 -1:0 -
+> reg|2
+exists shrink
+dup abcdef
+malloc 4 7 1
+dup abcdef
+malloc 5 7 1
+> state
+state 0 0 0
+order 2 1 0
+node 0 same 1025 00000000 0 0 -1 1:abcd 0:abcd
+node 1 grow 1025 00000000 0 0 0 3:a 2:a
+node 2 shrink 1024 00000000 0 0 1 5:abcdef 4:abcdef
+node 3 cb 1 00000000 0 0 -1 -1:0 -
+> reg|3
+exists cb
+dup 0
+malloc 6 2 1
+dup 0
+malloc 7 2 1
+> state
+state 0 0 0
+order 3 2 1 0
+node 0 same 1025 00000000 0 0 -1 1:abcd 0:abcd
+node 1 grow 1025 00000000 0 0 0 3:a 2:a
+node 2 shrink 1024 00000000 0 0 1 5:abcdef 4:abcdef
+node 3 cb 1025 00000000 0 0 2 7:0 6:0
+> cb|3|1
+> state
+state 0 0 0
+order 3 2 1 0
+node 0 same 1025 00000000 0 0 -1 1:abcd 0:abcd
+node 1 grow 1025 00000000 0 0 0 3:a 2:a
+node 2 shrink 1024 00000000 0 0 1 5:abcdef 4:abcdef
+node 3 cb 66561 00000000 0 1 2 7:0 6:0
+> set|same|wxyz
+> state
+state 1 0 0
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 1:wxyz 0:abcd
+node 1 grow 1025 00000000 0 0 0 3:a 2:a
+node 2 shrink 1024 00000000 0 0 1 5:abcdef 4:abcdef
+node 3 cb 66561 00000000 0 1 2 7:0 6:0
+> written
+> state
+state 0 0 0
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 1:wxyz 0:abcd
+node 1 grow 1025 00000000 0 0 0 3:a 2:a
+node 2 shrink 1024 00000000 0 0 1 5:abcdef 4:abcdef
+node 3 cb 66561 00000000 0 1 2 7:0 6:0
+> set|same|wxyz
+> state
+state 0 0 0
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 1:wxyz 0:abcd
+node 1 grow 1025 00000000 0 0 0 3:a 2:a
+node 2 shrink 1024 00000000 0 0 1 5:abcdef 4:abcdef
+node 3 cb 66561 00000000 0 1 2 7:0 6:0
+> set|grow|0123456789
+free 3
+malloc 8 11 1
+> state
+state 1 0 0
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 1:wxyz 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1024 00000000 0 0 1 5:abcdef 4:abcdef
+node 3 cb 66561 00000000 0 1 2 7:0 6:0
+> set|shrink|x
+free 5
+malloc 9 2 1
+> state
+state 1 0 0
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 1:wxyz 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 66561 00000000 0 1 2 7:0 6:0
+> set|cb|1
+callback 1 3 1 3f800000 1 1
+> state
+state 1 0 1
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 1:wxyz 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 66577 3f800000 1 1 2 7:1 6:0
+> written
+> state
+state 0 0 1
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 1:wxyz 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 66577 3f800000 1 1 2 7:1 6:0
+> set|cb|1
+> state
+state 0 0 1
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 1:wxyz 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 66577 3f800000 1 1 2 7:1 6:0
+> set|nosuch|1
+print 0 Cvar_Set:%20variable%20nosuch%20not%20found%0a
+> state
+state 0 0 1
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 1:wxyz 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 66577 3f800000 1 1 2 7:1 6:0
+> quick|0|ab
+free 1
+malloc 10 3 1
+> state
+state 1 0 1
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 10:ab 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 66577 3f800000 1 1 2 7:1 6:0
+> quick|0|ab
+> state
+state 1 0 1
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 10:ab 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 66577 3f800000 1 1 2 7:1 6:0
+> cb|3|0
+> state
+state 1 0 1
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 10:ab 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 1041 3f800000 1 0 2 7:1 6:0
+> set|cb|2
+> state
+state 1 0 1
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 10:ab 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 1041 40000000 2 0 2 7:2 6:0
+> legacy|3
+> state
+state 1 0 1
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 10:ab 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 1041 40000000 2 0 2 7:2 -
+> reset|cb
+> state
+state 1 0 1
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 10:ab 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 1041 40000000 2 0 2 7:2 -
+> reset|nosuch
+print 0 Cvar_Reset:%20variable%20nosuch%20not%20found%0a
+> state
+state 1 0 1
+order 3 2 1 0
+node 0 same 1041 00000000 0 0 -1 10:ab 0:abcd
+node 1 grow 1041 4ceb79a3 123456792 0 0 8:0123456789 2:a
+node 2 shrink 1040 00000000 0 0 1 9:x 4:abcdef
+node 3 cb 1041 40000000 2 0 2 7:2 -
+case values
+> node|num|0|1
+> node|numq|0|0
+> reg|0
+exists num
+dup 0
+malloc 0 2 1
+dup 0
+malloc 1 2 1
+> state
+state 0 0 0
+order 0
+node 0 num 1025 00000000 0 0 -1 1:0 0:0
+node 1 numq 0 00000000 0 0 -1 -1:0 -
+> reg|1
+exists numq
+dup 0
+malloc 2 2 1
+dup 0
+malloc 3 2 1
+> state
+state 0 0 0
+order 1 0
+node 0 num 1025 00000000 0 0 -1 1:0 0:0
+node 1 numq 1024 00000000 0 0 0 3:0 2:0
+> value|num|0
+> state
+state 0 0 0
+order 1 0
+node 0 num 1025 00000000 0 0 -1 1:0 0:0
+node 1 numq 1024 00000000 0 0 0 3:0 2:0
+> valueq|1|0
+> state
+state 0 0 0
+order 1 0
+node 0 num 1025 00000000 0 0 -1 1:0 0:0
+node 1 numq 1024 00000000 0 0 0 3:0 2:0
+> value|num|1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 3f800000 1 0 -1 1:1 0:0
+node 1 numq 1024 00000000 0 0 0 3:0 2:0
+> valueq|1|1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 3f800000 1 0 -1 1:1 0:0
+node 1 numq 1040 3f800000 1 0 0 3:1 2:0
+> value|num|-1
+free 1
+malloc 4 3 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 bf800000 -1 0 -1 4:-1 0:0
+node 1 numq 1040 3f800000 1 0 0 3:1 2:0
+> valueq|1|-1
+free 3
+malloc 5 3 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 bf800000 -1 0 -1 4:-1 0:0
+node 1 numq 1040 bf800000 -1 0 0 5:-1 2:0
+> value|num|2
+free 4
+malloc 6 2 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 40000000 2 0 -1 6:2 0:0
+node 1 numq 1040 bf800000 -1 0 0 5:-1 2:0
+> valueq|1|2
+free 5
+malloc 7 2 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 40000000 2 0 -1 6:2 0:0
+node 1 numq 1040 40000000 2 0 0 7:2 2:0
+> value|num|0.5
+free 6
+malloc 8 4 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 3f000000 0 0 -1 8:0.5 0:0
+node 1 numq 1040 40000000 2 0 0 7:2 2:0
+> valueq|1|0.5
+free 7
+malloc 9 4 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 3f000000 0 0 -1 8:0.5 0:0
+node 1 numq 1040 3f000000 0 0 0 9:0.5 2:0
+> value|num|1.25
+free 8
+malloc 10 5 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 3fa00000 1 0 -1 10:1.25 0:0
+node 1 numq 1040 3f000000 0 0 0 9:0.5 2:0
+> valueq|1|1.25
+free 9
+malloc 11 5 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 3fa00000 1 0 -1 10:1.25 0:0
+node 1 numq 1040 3fa00000 1 0 0 11:1.25 2:0
+> value|num|-0.125
+free 10
+malloc 12 7 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 be000000 0 0 -1 12:-0.125 0:0
+node 1 numq 1040 3fa00000 1 0 0 11:1.25 2:0
+> valueq|1|-0.125
+free 11
+malloc 13 7 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 be000000 0 0 -1 12:-0.125 0:0
+node 1 numq 1040 be000000 0 0 0 13:-0.125 2:0
+> value|num|100
+free 12
+malloc 14 4 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 42c80000 100 0 -1 14:100 0:0
+node 1 numq 1040 be000000 0 0 0 13:-0.125 2:0
+> valueq|1|100
+free 13
+malloc 15 4 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 42c80000 100 0 -1 14:100 0:0
+node 1 numq 1040 42c80000 100 0 0 15:100 2:0
+> value|num|3.14159
+free 14
+malloc 16 8 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 40490fd0 3 0 -1 16:3.14159 0:0
+node 1 numq 1040 42c80000 100 0 0 15:100 2:0
+> valueq|1|3.14159
+free 15
+malloc 17 8 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 40490fd0 3 0 -1 16:3.14159 0:0
+node 1 numq 1040 40490fd0 3 0 0 17:3.14159 2:0
+> value|num|123456
+free 16
+malloc 18 7 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 47f12000 123456 0 -1 18:123456 0:0
+node 1 numq 1040 40490fd0 3 0 0 17:3.14159 2:0
+> valueq|1|123456
+free 17
+malloc 19 7 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 47f12000 123456 0 -1 18:123456 0:0
+node 1 numq 1040 47f12000 123456 0 0 19:123456 2:0
+> value|num|0.1
+free 18
+malloc 20 4 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 3dcccccd 0 0 -1 20:0.1 0:0
+node 1 numq 1040 47f12000 123456 0 0 19:123456 2:0
+> valueq|1|0.1
+free 19
+malloc 21 4 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 3dcccccd 0 0 -1 20:0.1 0:0
+node 1 numq 1040 3dcccccd 0 0 0 21:0.1 2:0
+> value|num|-273.15
+free 20
+malloc 22 12 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 c3889333 -273 0 -1 22:-273.149994 0:0
+node 1 numq 1040 3dcccccd 0 0 0 21:0.1 2:0
+> valueq|1|-273.15
+free 21
+malloc 23 12 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 c3889333 -273 0 -1 22:-273.149994 0:0
+node 1 numq 1040 c3889333 -273 0 0 23:-273.149994 2:0
+> value|num|0.0000001
+free 22
+malloc 24 4 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 00000000 0 0 -1 24:0.0 0:0
+node 1 numq 1040 c3889333 -273 0 0 23:-273.149994 2:0
+> valueq|1|0.0000001
+free 23
+malloc 25 4 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 00000000 0 0 -1 24:0.0 0:0
+node 1 numq 1040 00000000 0 0 0 25:0.0 2:0
+> value|num|-0
+free 24
+malloc 26 2 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 00000000 0 0 -1 26:0 0:0
+node 1 numq 1040 00000000 0 0 0 25:0.0 2:0
+> valueq|1|-0
+free 25
+malloc 27 2 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 00000000 0 0 -1 26:0 0:0
+node 1 numq 1040 00000000 0 0 0 27:0 2:0
+> value|num|1.0000001
+free 26
+malloc 28 4 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 3f800000 1 0 -1 28:1.0 0:0
+node 1 numq 1040 00000000 0 0 0 27:0 2:0
+> valueq|1|1.0000001
+free 27
+malloc 29 4 1
+> state
+state 1 0 0
+order 1 0
+node 0 num 1041 3f800000 1 0 -1 28:1.0 0:0
+node 1 numq 1040 3f800000 1 0 0 29:1.0 2:0
+case rom_locked
+> node|rom|1|64
+> node|locked|1|256
+> node|plain|1|0
+> reg|0
+exists rom
+dup 1
+malloc 0 2 1
+dup 1
+malloc 1 2 1
+> state
+state 0 0 0
+order 0
+node 0 rom 1088 3f800000 1 0 -1 1:1 0:1
+node 1 locked 256 00000000 0 0 -1 -1:1 -
+node 2 plain 0 00000000 0 0 -1 -1:1 -
+> reg|1
+exists locked
+dup 1
+malloc 2 2 1
+> state
+state 0 0 0
+order 1 0
+node 0 rom 1088 3f800000 1 0 -1 1:1 0:1
+node 1 locked 1280 00000000 0 0 0 - 2:1
+node 2 plain 0 00000000 0 0 -1 -1:1 -
+> reg|2
+exists plain
+dup 1
+malloc 3 2 1
+dup 1
+malloc 4 2 1
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1088 3f800000 1 0 -1 1:1 0:1
+node 1 locked 1280 00000000 0 0 0 - 2:1
+node 2 plain 1024 3f800000 1 0 1 4:1 3:1
+> set|rom|2
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1088 3f800000 1 0 -1 1:1 0:1
+node 1 locked 1280 00000000 0 0 0 - 2:1
+node 2 plain 1024 3f800000 1 0 1 4:1 3:1
+> rom|rom|2
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40000000 2 0 -1 1:2 0:1
+node 1 locked 1280 00000000 0 0 0 - 2:1
+node 2 plain 1024 3f800000 1 0 1 4:1 3:1
+> romval|rom|3.5
+free 1
+malloc 5 4 1
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1280 00000000 0 0 0 - 2:1
+node 2 plain 1024 3f800000 1 0 1 4:1 3:1
+> set|locked|2
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1280 00000000 0 0 0 - 2:1
+node 2 plain 1024 3f800000 1 0 1 4:1 3:1
+> unlock|locked
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1024 00000000 0 0 0 - 2:1
+node 2 plain 1024 3f800000 1 0 1 4:1 3:1
+> set|locked|2
+dup 2
+malloc 6 2 1
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1024 40000000 2 0 0 6:2 2:1
+node 2 plain 1024 3f800000 1 0 1 4:1 3:1
+> lock|locked
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1280 40000000 2 0 0 6:2 2:1
+node 2 plain 1024 3f800000 1 0 1 4:1 3:1
+> set|locked|3
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1280 40000000 2 0 0 6:2 2:1
+node 2 plain 1024 3f800000 1 0 1 4:1 3:1
+> lock|plain
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1280 40000000 2 0 0 6:2 2:1
+node 2 plain 1280 3f800000 1 0 1 4:1 3:1
+> unlockall
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1024 40000000 2 0 0 6:2 2:1
+node 2 plain 1024 3f800000 1 0 1 4:1 3:1
+> set|plain|9
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1024 40000000 2 0 0 6:2 2:1
+node 2 plain 1040 41100000 9 0 1 4:9 3:1
+> lock|nosuch
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1024 40000000 2 0 0 6:2 2:1
+node 2 plain 1040 41100000 9 0 1 4:9 3:1
+> unlock|nosuch
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1024 40000000 2 0 0 6:2 2:1
+node 2 plain 1040 41100000 9 0 1 4:9 3:1
+> rom|nosuch|1
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1024 40000000 2 0 0 6:2 2:1
+node 2 plain 1040 41100000 9 0 1 4:9 3:1
+> romval|nosuch|1
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1024 40000000 2 0 0 6:2 2:1
+node 2 plain 1040 41100000 9 0 1 4:9 3:1
+> rom|plain|5
+> state
+state 0 0 0
+order 2 1 0
+node 0 rom 1104 40600000 3 0 -1 5:3.5 0:1
+node 1 locked 1024 40000000 2 0 0 6:2 2:1
+node 2 plain 1104 40a00000 5 0 1 4:5 3:1
+case reads
+> node|num|1.000|1
+> node|str|abc|1
+> node|plain|7|0
+> reg|0
+exists num
+dup 1.000
+malloc 0 6 1
+dup 1.000
+malloc 1 6 1
+> state
+state 0 0 0
+order 0
+node 0 num 1025 3f800000 1 0 -1 1:1.000 0:1.000
+node 1 str 1 00000000 0 0 -1 -1:abc -
+node 2 plain 0 00000000 0 0 -1 -1:7 -
+> reg|1
+exists str
+dup abc
+malloc 2 4 1
+dup abc
+malloc 3 4 1
+> state
+state 0 0 0
+order 1 0
+node 0 num 1025 3f800000 1 0 -1 1:1.000 0:1.000
+node 1 str 1025 00000000 0 0 0 3:abc 2:abc
+node 2 plain 0 00000000 0 0 -1 -1:7 -
+> reg|2
+exists plain
+dup 7
+malloc 4 2 1
+dup 7
+malloc 5 2 1
+> state
+state 0 0 0
+order 2 1 0
+node 0 num 1025 3f800000 1 0 -1 1:1.000 0:1.000
+node 1 str 1025 00000000 0 0 0 3:abc 2:abc
+node 2 plain 1024 40e00000 7 0 1 5:7 4:7
+> number|num
+number 3f800000
+> number|str
+number 00000000
+> number|nosuch
+number 00000000
+> string|num
+string 1:1.000
+> string|nosuch
+string -1:
+> has|0|
+has 0
+> has|1|
+has 0
+> has|0|0
+has 0
+> has|1|0
+has 0
+> has|0|1
+has 1
+> has|1|1
+has 0
+> has|0|1.0
+has 1
+> has|1|1.0
+has 0
+> has|0|1.000
+has 1
+> has|1|1.000
+has 0
+> has|0|abc
+has 0
+> has|1|abc
+has 1
+> has|0|-2
+has 0
+> has|1|-2
+has 0
+> has|0|2
+has 0
+> has|1|2
+has 0
+> has|0|1x
+has 0
+> has|1|1x
+has 0
+> has|0|1%20
+has 0
+> has|1|1%20
+has 0
+> has|0|%201
+has 1
+> has|1|%201
+has 0
+> has|0|1e0
+has 1
+> has|1|1e0
+has 0
+> has|0|1.00000000001
+has 0
+> has|1|1.00000000001
+has 0
+> has|-|1
+has 0
+> has|0
+has 0
+> order||0
+order 2 1 0
+> order||1
+order 1 0
+> order|nosuch|0
+order
+> order|plain|65
+order 1 0
+> order||64
+order
+> state
+state 0 0 0
+order 2 1 0
+node 0 num 1025 3f800000 1 0 -1 1:1.000 0:1.000
+node 1 str 1025 00000000 0 0 0 3:abc 2:abc
+node 2 plain 1024 40e00000 7 0 1 5:7 4:7
+case order
+> node|one|1|0
+> node|two|2|0
+> node|three|3|0
+> reg|0
+exists one
+dup 1
+malloc 0 2 1
+dup 1
+malloc 1 2 1
+> state
+state 0 0 0
+order 0
+node 0 one 1024 3f800000 1 0 -1 1:1 0:1
+node 1 two 0 00000000 0 0 -1 -1:2 -
+node 2 three 0 00000000 0 0 -1 -1:3 -
+> reg|1
+exists two
+dup 2
+malloc 2 2 1
+dup 2
+malloc 3 2 1
+> state
+state 0 0 0
+order 1 0
+node 0 one 1024 3f800000 1 0 -1 1:1 0:1
+node 1 two 1024 40000000 2 0 0 3:2 2:2
+node 2 three 0 00000000 0 0 -1 -1:3 -
+> reg|2
+exists three
+dup 3
+malloc 4 2 1
+dup 3
+malloc 5 2 1
+> state
+state 0 0 0
+order 2 1 0
+node 0 one 1024 3f800000 1 0 -1 1:1 0:1
+node 1 two 1024 40000000 2 0 0 3:2 2:2
+node 2 three 1024 40400000 3 0 1 5:3 4:3
+case config
+> node|archive_a|1|1
+> node|not_archived|2|0
+> node|archive_b|3|1
+> reg|0
+exists archive_a
+dup 1
+malloc 0 2 1
+dup 1
+malloc 1 2 1
+> state
+state 0 0 0
+order 0
+node 0 archive_a 1025 3f800000 1 0 -1 1:1 0:1
+node 1 not_archived 0 00000000 0 0 -1 -1:2 -
+node 2 archive_b 1 00000000 0 0 -1 -1:3 -
+> reg|1
+exists not_archived
+dup 2
+malloc 2 2 1
+dup 2
+malloc 3 2 1
+> state
+state 0 0 0
+order 1 0
+node 0 archive_a 1025 3f800000 1 0 -1 1:1 0:1
+node 1 not_archived 1024 40000000 2 0 0 3:2 2:2
+node 2 archive_b 1 00000000 0 0 -1 -1:3 -
+> reg|2
+exists archive_b
+dup 3
+malloc 4 2 1
+dup 3
+malloc 5 2 1
+> state
+state 0 0 0
+order 2 1 0
+node 0 archive_a 1025 3f800000 1 0 -1 1:1 0:1
+node 1 not_archived 1024 40000000 2 0 0 3:2 2:2
+node 2 archive_b 1025 40400000 3 0 1 5:3 4:3
+> dirty
+dirty 0
+> state
+state 0 0 0
+order 2 1 0
+node 0 archive_a 1025 3f800000 1 0 -1 1:1 0:1
+node 1 not_archived 1024 40000000 2 0 0 3:2 2:2
+node 2 archive_b 1025 40400000 3 0 1 5:3 4:3
+> mark
+> state
+state 1 0 0
+order 2 1 0
+node 0 archive_a 1025 3f800000 1 0 -1 1:1 0:1
+node 1 not_archived 1024 40000000 2 0 0 3:2 2:2
+node 2 archive_b 1025 40400000 3 0 1 5:3 4:3
+> written
+> state
+state 0 0 0
+order 2 1 0
+node 0 archive_a 1025 3f800000 1 0 -1 1:1 0:1
+node 1 not_archived 1024 40000000 2 0 0 3:2 2:2
+node 2 archive_b 1025 40400000 3 0 1 5:3 4:3
+> set|archive_a|changed
+free 1
+malloc 6 8 1
+> state
+state 1 0 0
+order 2 1 0
+node 0 archive_a 1041 00000000 0 0 -1 6:changed 0:1
+node 1 not_archived 1024 40000000 2 0 0 3:2 2:2
+node 2 archive_b 1025 40400000 3 0 1 5:3 4:3
+> written
+> state
+state 0 0 0
+order 2 1 0
+node 0 archive_a 1041 00000000 0 0 -1 6:changed 0:1
+node 1 not_archived 1024 40000000 2 0 0 3:2 2:2
+node 2 archive_b 1025 40400000 3 0 1 5:3 4:3
+> set|not_archived|changed
+free 3
+malloc 7 8 1
+> state
+state 0 0 0
+order 2 1 0
+node 0 archive_a 1041 00000000 0 0 -1 6:changed 0:1
+node 1 not_archived 1040 00000000 0 0 0 7:changed 2:2
+node 2 archive_b 1025 40400000 3 0 1 5:3 4:3
+> write
+config 34 archive_b%20"3"%0aarchive_a%20"changed"%0a
+> state
+state 0 0 0
+order 2 1 0
+node 0 archive_a 1041 00000000 0 0 -1 6:changed 0:1
+node 1 not_archived 1040 00000000 0 0 0 7:changed 2:2
+node 2 archive_b 1025 40400000 3 0 1 5:3 4:3
+> set|archive_a|"a\b"%0a%09%ff
+free 6
+malloc 8 9 1
+> state
+state 1 0 0
+order 2 1 0
+node 0 archive_a 1041 00000000 0 0 -1 8:"a\b"%0a%09%ff 0:1
+node 1 not_archived 1040 00000000 0 0 0 7:changed 2:2
+node 2 archive_b 1025 40400000 3 0 1 5:3 4:3
+> write
+config 35 archive_b%20"3"%0aarchive_a%20""a\b"%0a%09%ff"%0a
+> state
+state 1 0 0
+order 2 1 0
+node 0 archive_a 1041 00000000 0 0 -1 8:"a\b"%0a%09%ff 0:1
+node 1 not_archived 1040 00000000 0 0 0 7:changed 2:2
+node 2 archive_b 1025 40400000 3 0 1 5:3 4:3
+case aliases
+> node|target|0|1
+> node|alias|0|1
+> node|second|0|0
+> reg|0
+exists target
+dup 0
+malloc 0 2 1
+dup 0
+malloc 1 2 1
+> state
+state 0 0 0
+order 0
+node 0 target 1025 00000000 0 0 -1 1:0 0:0
+node 1 alias 1 00000000 0 0 -1 -1:0 -
+node 2 second 0 00000000 0 0 -1 -1:0 -
+> cb|0|1
+> state
+state 0 0 0
+order 0
+node 0 target 66561 00000000 0 1 -1 1:0 0:0
+node 1 alias 1 00000000 0 0 -1 -1:0 -
+node 2 second 0 00000000 0 0 -1 -1:0 -
+> alias|1|0
+exists alias
+dup 0
+malloc 2 2 1
+dup 0
+malloc 3 2 1
+> state
+state 0 0 0
+order 1 0
+node 0 target 66561 00000000 0 1 -1 1:0 0:0
+node 1 alias 66560 00000000 0 1 0 3:0 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+> set|alias|1
+callback 1 0 1 3f800000 1 1
+> state
+state 1 0 1
+order 1 0
+node 0 target 66577 3f800000 1 1 -1 1:1 0:0
+node 1 alias 66576 3f800000 1 1 0 3:1 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+> set|target|2
+callback 2 0 1 40000000 2 2
+> state
+state 1 0 2
+order 1 0
+node 0 target 66577 40000000 2 1 -1 1:2 0:0
+node 1 alias 66576 40000000 2 1 0 3:2 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+> set|alias|2
+> state
+state 1 0 2
+order 1 0
+node 0 target 66577 40000000 2 1 -1 1:2 0:0
+node 1 alias 66576 40000000 2 1 0 3:2 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+> reset|target
+callback 3 0 1 00000000 0 0
+> state
+state 1 0 3
+order 1 0
+node 0 target 66577 00000000 0 1 -1 1:0 0:0
+node 1 alias 66576 00000000 0 1 0 3:0 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+> reset|alias
+> state
+state 1 0 3
+order 1 0
+node 0 target 66577 00000000 0 1 -1 1:0 0:0
+node 1 alias 66576 00000000 0 1 0 3:0 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+> alias|2|0
+print 0 Cvar_RegisterAlias:%20target%20is%20already%20aliased%0a
+> state
+state 1 0 3
+order 1 0
+node 0 target 66577 00000000 0 1 -1 1:0 0:0
+node 1 alias 66576 00000000 0 1 0 3:0 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+> alias|2|1
+print 0 Cvar_RegisterAlias:%20alias%20is%20already%20aliased%0a
+> state
+state 1 0 3
+order 1 0
+node 0 target 66577 00000000 0 1 -1 1:0 0:0
+node 1 alias 66576 00000000 0 1 0 3:0 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+> alias|2|2
+print 0 Cvar_RegisterAlias:%20second%20is%20not%20registered%0a
+> state
+state 1 0 3
+order 1 0
+node 0 target 66577 00000000 0 1 -1 1:0 0:0
+node 1 alias 66576 00000000 0 1 0 3:0 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+> node|extra|default|1
+> reg|3
+exists extra
+dup default
+malloc 4 8 1
+dup default
+malloc 5 8 1
+> state
+state 1 0 3
+order 3 1 0
+node 0 target 66577 00000000 0 1 -1 1:0 0:0
+node 1 alias 66576 00000000 0 1 0 3:0 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+node 3 extra 1025 00000000 0 0 1 5:default 4:default
+> set|extra|current
+> state
+state 1 0 3
+order 3 1 0
+node 0 target 66577 00000000 0 1 -1 1:0 0:0
+node 1 alias 66576 00000000 0 1 0 3:0 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+node 3 extra 1041 00000000 0 0 1 5:current 4:default
+> node|extra|x|0
+> alias|4|3
+print 0 Can't%20register%20variable%20extra,%20already%20defined%0a
+> state
+state 1 0 3
+order 3 1 0
+node 0 target 66577 00000000 0 1 -1 1:0 0:0
+node 1 alias 66576 00000000 0 1 0 3:0 2:0
+node 2 second 0 00000000 0 0 -1 -1:0 -
+node 3 extra 1041 00000000 0 0 1 5:current 4:default
+node 4 extra 0 00000000 0 0 -1 4:default -
+> alias|2|3
+exists second
+dup default
+malloc 6 8 1
+dup default
+malloc 7 8 1
+> state
+state 1 0 3
+order 2 3 1 0
+node 0 target 66577 00000000 0 1 -1 1:0 0:0
+node 1 alias 66576 00000000 0 1 0 3:0 2:0
+node 2 second 66576 00000000 0 1 3 7:current 6:default
+node 3 extra 66577 00000000 0 1 1 5:current 4:default
+node 4 extra 0 00000000 0 0 -1 4:default -
+> write
+config 27 extra%20"current"%0atarget%20"0"%0a
+> state
+state 1 0 3
+order 2 3 1 0
+node 0 target 66577 00000000 0 1 -1 1:0 0:0
+node 1 alias 66576 00000000 0 1 0 3:0 2:0
+node 2 second 66576 00000000 0 1 3 7:current 6:default
+node 3 extra 66577 00000000 0 1 1 5:current 4:default
+node 4 extra 0 00000000 0 0 -1 4:default -
+> reset|second
+> state
+state 1 0 3
+order 2 3 1 0
+node 0 target 66577 00000000 0 1 -1 1:0 0:0
+node 1 alias 66576 00000000 0 1 0 3:0 2:0
+node 2 second 66576 00000000 0 1 3 7:default 6:default
+node 3 extra 66577 00000000 0 1 1 5:default 4:default
+node 4 extra 0 00000000 0 0 -1 4:default -
+case alias_limit
+> node|base|0|0
+> reg|0
+exists base
+dup 0
+malloc 0 2 1
+dup 0
+malloc 1 2 1
+> state
+state 0 0 0
+order 0
+node 0 base 1024 00000000 0 0 -1 1:0 0:0
+> node|target_0|0|0
+> reg|1
+exists target_0
+dup 0
+malloc 2 2 1
+dup 0
+malloc 3 2 1
+> node|alias_0|0|0
+> alias|2|1
+exists alias_0
+dup 0
+malloc 4 2 1
+dup 0
+malloc 5 2 1
+> node|target_1|1|0
+> reg|3
+exists target_1
+dup 1
+malloc 6 2 1
+dup 1
+malloc 7 2 1
+> node|alias_1|1|0
+> alias|4|3
+exists alias_1
+dup 1
+malloc 8 2 1
+dup 1
+malloc 9 2 1
+> node|target_2|2|0
+> reg|5
+exists target_2
+dup 2
+malloc 10 2 1
+dup 2
+malloc 11 2 1
+> node|alias_2|2|0
+> alias|6|5
+exists alias_2
+dup 2
+malloc 12 2 1
+dup 2
+malloc 13 2 1
+> node|target_3|3|0
+> reg|7
+exists target_3
+dup 3
+malloc 14 2 1
+dup 3
+malloc 15 2 1
+> node|alias_3|3|0
+> alias|8|7
+exists alias_3
+dup 3
+malloc 16 2 1
+dup 3
+malloc 17 2 1
+> node|target_4|4|0
+> reg|9
+exists target_4
+dup 4
+malloc 18 2 1
+dup 4
+malloc 19 2 1
+> node|alias_4|4|0
+> alias|10|9
+exists alias_4
+dup 4
+malloc 20 2 1
+dup 4
+malloc 21 2 1
+> node|target_5|5|0
+> reg|11
+exists target_5
+dup 5
+malloc 22 2 1
+dup 5
+malloc 23 2 1
+> node|alias_5|5|0
+> alias|12|11
+exists alias_5
+dup 5
+malloc 24 2 1
+dup 5
+malloc 25 2 1
+> node|target_6|6|0
+> reg|13
+exists target_6
+dup 6
+malloc 26 2 1
+dup 6
+malloc 27 2 1
+> node|alias_6|6|0
+> alias|14|13
+exists alias_6
+dup 6
+malloc 28 2 1
+dup 6
+malloc 29 2 1
+> node|target_7|7|0
+> reg|15
+exists target_7
+dup 7
+malloc 30 2 1
+dup 7
+malloc 31 2 1
+> node|alias_7|7|0
+> alias|16|15
+exists alias_7
+dup 7
+malloc 32 2 1
+dup 7
+malloc 33 2 1
+> node|target_8|8|0
+> reg|17
+exists target_8
+dup 8
+malloc 34 2 1
+dup 8
+malloc 35 2 1
+> node|alias_8|8|0
+> alias|18|17
+exists alias_8
+dup 8
+malloc 36 2 1
+dup 8
+malloc 37 2 1
+> node|target_9|9|0
+> reg|19
+exists target_9
+dup 9
+malloc 38 2 1
+dup 9
+malloc 39 2 1
+> node|alias_9|9|0
+> alias|20|19
+exists alias_9
+dup 9
+malloc 40 2 1
+dup 9
+malloc 41 2 1
+> node|target_10|10|0
+> reg|21
+exists target_10
+dup 10
+malloc 42 3 1
+dup 10
+malloc 43 3 1
+> node|alias_10|10|0
+> alias|22|21
+exists alias_10
+dup 10
+malloc 44 3 1
+dup 10
+malloc 45 3 1
+> node|target_11|11|0
+> reg|23
+exists target_11
+dup 11
+malloc 46 3 1
+dup 11
+malloc 47 3 1
+> node|alias_11|11|0
+> alias|24|23
+exists alias_11
+dup 11
+malloc 48 3 1
+dup 11
+malloc 49 3 1
+> node|target_12|12|0
+> reg|25
+exists target_12
+dup 12
+malloc 50 3 1
+dup 12
+malloc 51 3 1
+> node|alias_12|12|0
+> alias|26|25
+exists alias_12
+dup 12
+malloc 52 3 1
+dup 12
+malloc 53 3 1
+> node|target_13|13|0
+> reg|27
+exists target_13
+dup 13
+malloc 54 3 1
+dup 13
+malloc 55 3 1
+> node|alias_13|13|0
+> alias|28|27
+exists alias_13
+dup 13
+malloc 56 3 1
+dup 13
+malloc 57 3 1
+> node|target_14|14|0
+> reg|29
+exists target_14
+dup 14
+malloc 58 3 1
+dup 14
+malloc 59 3 1
+> node|alias_14|14|0
+> alias|30|29
+exists alias_14
+dup 14
+malloc 60 3 1
+dup 14
+malloc 61 3 1
+> node|target_15|15|0
+> reg|31
+exists target_15
+dup 15
+malloc 62 3 1
+dup 15
+malloc 63 3 1
+> node|alias_15|15|0
+> alias|32|31
+exists alias_15
+dup 15
+malloc 64 3 1
+dup 15
+malloc 65 3 1
+> node|target_16|16|0
+> reg|33
+exists target_16
+dup 16
+malloc 66 3 1
+dup 16
+malloc 67 3 1
+> node|alias_16|16|0
+> alias|34|33
+exists alias_16
+dup 16
+malloc 68 3 1
+dup 16
+malloc 69 3 1
+> node|target_17|17|0
+> reg|35
+exists target_17
+dup 17
+malloc 70 3 1
+dup 17
+malloc 71 3 1
+> node|alias_17|17|0
+> alias|36|35
+exists alias_17
+dup 17
+malloc 72 3 1
+dup 17
+malloc 73 3 1
+> node|target_18|18|0
+> reg|37
+exists target_18
+dup 18
+malloc 74 3 1
+dup 18
+malloc 75 3 1
+> node|alias_18|18|0
+> alias|38|37
+exists alias_18
+dup 18
+malloc 76 3 1
+dup 18
+malloc 77 3 1
+> node|target_19|19|0
+> reg|39
+exists target_19
+dup 19
+malloc 78 3 1
+dup 19
+malloc 79 3 1
+> node|alias_19|19|0
+> alias|40|39
+exists alias_19
+dup 19
+malloc 80 3 1
+dup 19
+malloc 81 3 1
+> node|target_20|20|0
+> reg|41
+exists target_20
+dup 20
+malloc 82 3 1
+dup 20
+malloc 83 3 1
+> node|alias_20|20|0
+> alias|42|41
+exists alias_20
+dup 20
+malloc 84 3 1
+dup 20
+malloc 85 3 1
+> node|target_21|21|0
+> reg|43
+exists target_21
+dup 21
+malloc 86 3 1
+dup 21
+malloc 87 3 1
+> node|alias_21|21|0
+> alias|44|43
+exists alias_21
+dup 21
+malloc 88 3 1
+dup 21
+malloc 89 3 1
+> node|target_22|22|0
+> reg|45
+exists target_22
+dup 22
+malloc 90 3 1
+dup 22
+malloc 91 3 1
+> node|alias_22|22|0
+> alias|46|45
+exists alias_22
+dup 22
+malloc 92 3 1
+dup 22
+malloc 93 3 1
+> node|target_23|23|0
+> reg|47
+exists target_23
+dup 23
+malloc 94 3 1
+dup 23
+malloc 95 3 1
+> node|alias_23|23|0
+> alias|48|47
+exists alias_23
+dup 23
+malloc 96 3 1
+dup 23
+malloc 97 3 1
+> node|target_24|24|0
+> reg|49
+exists target_24
+dup 24
+malloc 98 3 1
+dup 24
+malloc 99 3 1
+> node|alias_24|24|0
+> alias|50|49
+exists alias_24
+dup 24
+malloc 100 3 1
+dup 24
+malloc 101 3 1
+> node|target_25|25|0
+> reg|51
+exists target_25
+dup 25
+malloc 102 3 1
+dup 25
+malloc 103 3 1
+> node|alias_25|25|0
+> alias|52|51
+exists alias_25
+dup 25
+malloc 104 3 1
+dup 25
+malloc 105 3 1
+> node|target_26|26|0
+> reg|53
+exists target_26
+dup 26
+malloc 106 3 1
+dup 26
+malloc 107 3 1
+> node|alias_26|26|0
+> alias|54|53
+exists alias_26
+dup 26
+malloc 108 3 1
+dup 26
+malloc 109 3 1
+> node|target_27|27|0
+> reg|55
+exists target_27
+dup 27
+malloc 110 3 1
+dup 27
+malloc 111 3 1
+> node|alias_27|27|0
+> alias|56|55
+exists alias_27
+dup 27
+malloc 112 3 1
+dup 27
+malloc 113 3 1
+> node|target_28|28|0
+> reg|57
+exists target_28
+dup 28
+malloc 114 3 1
+dup 28
+malloc 115 3 1
+> node|alias_28|28|0
+> alias|58|57
+exists alias_28
+dup 28
+malloc 116 3 1
+dup 28
+malloc 117 3 1
+> node|target_29|29|0
+> reg|59
+exists target_29
+dup 29
+malloc 118 3 1
+dup 29
+malloc 119 3 1
+> node|alias_29|29|0
+> alias|60|59
+exists alias_29
+dup 29
+malloc 120 3 1
+dup 29
+malloc 121 3 1
+> node|target_30|30|0
+> reg|61
+exists target_30
+dup 30
+malloc 122 3 1
+dup 30
+malloc 123 3 1
+> node|alias_30|30|0
+> alias|62|61
+exists alias_30
+dup 30
+malloc 124 3 1
+dup 30
+malloc 125 3 1
+> node|target_31|31|0
+> reg|63
+exists target_31
+dup 31
+malloc 126 3 1
+dup 31
+malloc 127 3 1
+> node|alias_31|31|0
+> alias|64|63
+exists alias_31
+dup 31
+malloc 128 3 1
+dup 31
+malloc 129 3 1
+> node|target_32|32|0
+> reg|65
+exists target_32
+dup 32
+malloc 130 3 1
+dup 32
+malloc 131 3 1
+> node|alias_32|32|0
+> alias|66|65
+exists alias_32
+dup 32
+malloc 132 3 1
+dup 32
+malloc 133 3 1
+> node|target_33|33|0
+> reg|67
+exists target_33
+dup 33
+malloc 134 3 1
+dup 33
+malloc 135 3 1
+> node|alias_33|33|0
+> alias|68|67
+exists alias_33
+dup 33
+malloc 136 3 1
+dup 33
+malloc 137 3 1
+> node|target_34|34|0
+> reg|69
+exists target_34
+dup 34
+malloc 138 3 1
+dup 34
+malloc 139 3 1
+> node|alias_34|34|0
+> alias|70|69
+exists alias_34
+dup 34
+malloc 140 3 1
+dup 34
+malloc 141 3 1
+> node|target_35|35|0
+> reg|71
+exists target_35
+dup 35
+malloc 142 3 1
+dup 35
+malloc 143 3 1
+> node|alias_35|35|0
+> alias|72|71
+exists alias_35
+dup 35
+malloc 144 3 1
+dup 35
+malloc 145 3 1
+> node|target_36|36|0
+> reg|73
+exists target_36
+dup 36
+malloc 146 3 1
+dup 36
+malloc 147 3 1
+> node|alias_36|36|0
+> alias|74|73
+exists alias_36
+dup 36
+malloc 148 3 1
+dup 36
+malloc 149 3 1
+> node|target_37|37|0
+> reg|75
+exists target_37
+dup 37
+malloc 150 3 1
+dup 37
+malloc 151 3 1
+> node|alias_37|37|0
+> alias|76|75
+exists alias_37
+dup 37
+malloc 152 3 1
+dup 37
+malloc 153 3 1
+> node|target_38|38|0
+> reg|77
+exists target_38
+dup 38
+malloc 154 3 1
+dup 38
+malloc 155 3 1
+> node|alias_38|38|0
+> alias|78|77
+exists alias_38
+dup 38
+malloc 156 3 1
+dup 38
+malloc 157 3 1
+> node|target_39|39|0
+> reg|79
+exists target_39
+dup 39
+malloc 158 3 1
+dup 39
+malloc 159 3 1
+> node|alias_39|39|0
+> alias|80|79
+exists alias_39
+dup 39
+malloc 160 3 1
+dup 39
+malloc 161 3 1
+> node|target_40|40|0
+> reg|81
+exists target_40
+dup 40
+malloc 162 3 1
+dup 40
+malloc 163 3 1
+> node|alias_40|40|0
+> alias|82|81
+exists alias_40
+dup 40
+malloc 164 3 1
+dup 40
+malloc 165 3 1
+> node|target_41|41|0
+> reg|83
+exists target_41
+dup 41
+malloc 166 3 1
+dup 41
+malloc 167 3 1
+> node|alias_41|41|0
+> alias|84|83
+exists alias_41
+dup 41
+malloc 168 3 1
+dup 41
+malloc 169 3 1
+> node|target_42|42|0
+> reg|85
+exists target_42
+dup 42
+malloc 170 3 1
+dup 42
+malloc 171 3 1
+> node|alias_42|42|0
+> alias|86|85
+exists alias_42
+dup 42
+malloc 172 3 1
+dup 42
+malloc 173 3 1
+> node|target_43|43|0
+> reg|87
+exists target_43
+dup 43
+malloc 174 3 1
+dup 43
+malloc 175 3 1
+> node|alias_43|43|0
+> alias|88|87
+exists alias_43
+dup 43
+malloc 176 3 1
+dup 43
+malloc 177 3 1
+> node|target_44|44|0
+> reg|89
+exists target_44
+dup 44
+malloc 178 3 1
+dup 44
+malloc 179 3 1
+> node|alias_44|44|0
+> alias|90|89
+exists alias_44
+dup 44
+malloc 180 3 1
+dup 44
+malloc 181 3 1
+> node|target_45|45|0
+> reg|91
+exists target_45
+dup 45
+malloc 182 3 1
+dup 45
+malloc 183 3 1
+> node|alias_45|45|0
+> alias|92|91
+exists alias_45
+dup 45
+malloc 184 3 1
+dup 45
+malloc 185 3 1
+> node|target_46|46|0
+> reg|93
+exists target_46
+dup 46
+malloc 186 3 1
+dup 46
+malloc 187 3 1
+> node|alias_46|46|0
+> alias|94|93
+exists alias_46
+dup 46
+malloc 188 3 1
+dup 46
+malloc 189 3 1
+> node|target_47|47|0
+> reg|95
+exists target_47
+dup 47
+malloc 190 3 1
+dup 47
+malloc 191 3 1
+> node|alias_47|47|0
+> alias|96|95
+exists alias_47
+dup 47
+malloc 192 3 1
+dup 47
+malloc 193 3 1
+> node|target_48|48|0
+> reg|97
+exists target_48
+dup 48
+malloc 194 3 1
+dup 48
+malloc 195 3 1
+> node|alias_48|48|0
+> alias|98|97
+exists alias_48
+dup 48
+malloc 196 3 1
+dup 48
+malloc 197 3 1
+> node|target_49|49|0
+> reg|99
+exists target_49
+dup 49
+malloc 198 3 1
+dup 49
+malloc 199 3 1
+> node|alias_49|49|0
+> alias|100|99
+exists alias_49
+dup 49
+malloc 200 3 1
+dup 49
+malloc 201 3 1
+> node|target_50|50|0
+> reg|101
+exists target_50
+dup 50
+malloc 202 3 1
+dup 50
+malloc 203 3 1
+> node|alias_50|50|0
+> alias|102|101
+exists alias_50
+dup 50
+malloc 204 3 1
+dup 50
+malloc 205 3 1
+> node|target_51|51|0
+> reg|103
+exists target_51
+dup 51
+malloc 206 3 1
+dup 51
+malloc 207 3 1
+> node|alias_51|51|0
+> alias|104|103
+exists alias_51
+dup 51
+malloc 208 3 1
+dup 51
+malloc 209 3 1
+> node|target_52|52|0
+> reg|105
+exists target_52
+dup 52
+malloc 210 3 1
+dup 52
+malloc 211 3 1
+> node|alias_52|52|0
+> alias|106|105
+exists alias_52
+dup 52
+malloc 212 3 1
+dup 52
+malloc 213 3 1
+> node|target_53|53|0
+> reg|107
+exists target_53
+dup 53
+malloc 214 3 1
+dup 53
+malloc 215 3 1
+> node|alias_53|53|0
+> alias|108|107
+exists alias_53
+dup 53
+malloc 216 3 1
+dup 53
+malloc 217 3 1
+> node|target_54|54|0
+> reg|109
+exists target_54
+dup 54
+malloc 218 3 1
+dup 54
+malloc 219 3 1
+> node|alias_54|54|0
+> alias|110|109
+exists alias_54
+dup 54
+malloc 220 3 1
+dup 54
+malloc 221 3 1
+> node|target_55|55|0
+> reg|111
+exists target_55
+dup 55
+malloc 222 3 1
+dup 55
+malloc 223 3 1
+> node|alias_55|55|0
+> alias|112|111
+exists alias_55
+dup 55
+malloc 224 3 1
+dup 55
+malloc 225 3 1
+> node|target_56|56|0
+> reg|113
+exists target_56
+dup 56
+malloc 226 3 1
+dup 56
+malloc 227 3 1
+> node|alias_56|56|0
+> alias|114|113
+exists alias_56
+dup 56
+malloc 228 3 1
+dup 56
+malloc 229 3 1
+> node|target_57|57|0
+> reg|115
+exists target_57
+dup 57
+malloc 230 3 1
+dup 57
+malloc 231 3 1
+> node|alias_57|57|0
+> alias|116|115
+exists alias_57
+dup 57
+malloc 232 3 1
+dup 57
+malloc 233 3 1
+> node|target_58|58|0
+> reg|117
+exists target_58
+dup 58
+malloc 234 3 1
+dup 58
+malloc 235 3 1
+> node|alias_58|58|0
+> alias|118|117
+exists alias_58
+dup 58
+malloc 236 3 1
+dup 58
+malloc 237 3 1
+> node|target_59|59|0
+> reg|119
+exists target_59
+dup 59
+malloc 238 3 1
+dup 59
+malloc 239 3 1
+> node|alias_59|59|0
+> alias|120|119
+exists alias_59
+dup 59
+malloc 240 3 1
+dup 59
+malloc 241 3 1
+> node|target_60|60|0
+> reg|121
+exists target_60
+dup 60
+malloc 242 3 1
+dup 60
+malloc 243 3 1
+> node|alias_60|60|0
+> alias|122|121
+exists alias_60
+dup 60
+malloc 244 3 1
+dup 60
+malloc 245 3 1
+> node|target_61|61|0
+> reg|123
+exists target_61
+dup 61
+malloc 246 3 1
+dup 61
+malloc 247 3 1
+> node|alias_61|61|0
+> alias|124|123
+exists alias_61
+dup 61
+malloc 248 3 1
+dup 61
+malloc 249 3 1
+> node|target_62|62|0
+> reg|125
+exists target_62
+dup 62
+malloc 250 3 1
+dup 62
+malloc 251 3 1
+> node|alias_62|62|0
+> alias|126|125
+exists alias_62
+dup 62
+malloc 252 3 1
+dup 62
+malloc 253 3 1
+> node|target_63|63|0
+> reg|127
+exists target_63
+dup 63
+malloc 254 3 1
+dup 63
+malloc 255 3 1
+> node|alias_63|63|0
+> alias|128|127
+exists alias_63
+dup 63
+malloc 256 3 1
+dup 63
+malloc 257 3 1
+> node|target_64|64|0
+> reg|129
+exists target_64
+dup 64
+malloc 258 3 1
+dup 64
+malloc 259 3 1
+> node|alias_64|64|0
+> alias|130|129
+print 0 Cvar_RegisterAlias:%20too%20many%20cvar%20aliases%0a
+> find|alias_0
+found 2
+> find|alias_63
+found 128
+> find|alias_64
+found -1
+> set|alias_63|last
+free 257
+malloc 260 5 1
+free 255
+malloc 261 5 1
+> set|target_0|first
+free 3
+malloc 262 6 1
+free 5
+malloc 263 6 1
+> state
+state 0 0 0
+order 129 128 127 126 125 124 123 122 121 120 119 118 117 116 115 114 113 112 111 110 109 108 107 106 105 104 103 102 101 100 99 98 97 96 95 94 93 92 91 90 89 88 87 86 85 84 83 82 81 80 79 78 77 76 75 74 73 72 71 70 69 68 67 66 65 64 63 62 61 60 59 58 57 56 55 54 53 52 51 50 49 48 47 46 45 44 43 42 41 40 39 38 37 36 35 34 33 32 31 30 29 28 27 26 25 24 23 22 21 20 19 18 17 16 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0
+node 0 base 1024 00000000 0 0 -1 1:0 0:0
+node 1 target_0 66576 00000000 0 1 0 262:first 2:0
+node 2 alias_0 66576 00000000 0 1 1 263:first 4:0
+node 3 target_1 66560 3f800000 1 1 2 7:1 6:1
+node 4 alias_1 66560 3f800000 1 1 3 9:1 8:1
+node 5 target_2 66560 40000000 2 1 4 11:2 10:2
+node 6 alias_2 66560 40000000 2 1 5 13:2 12:2
+node 7 target_3 66560 40400000 3 1 6 15:3 14:3
+node 8 alias_3 66560 40400000 3 1 7 17:3 16:3
+node 9 target_4 66560 40800000 4 1 8 19:4 18:4
+node 10 alias_4 66560 40800000 4 1 9 21:4 20:4
+node 11 target_5 66560 40a00000 5 1 10 23:5 22:5
+node 12 alias_5 66560 40a00000 5 1 11 25:5 24:5
+node 13 target_6 66560 40c00000 6 1 12 27:6 26:6
+node 14 alias_6 66560 40c00000 6 1 13 29:6 28:6
+node 15 target_7 66560 40e00000 7 1 14 31:7 30:7
+node 16 alias_7 66560 40e00000 7 1 15 33:7 32:7
+node 17 target_8 66560 41000000 8 1 16 35:8 34:8
+node 18 alias_8 66560 41000000 8 1 17 37:8 36:8
+node 19 target_9 66560 41100000 9 1 18 39:9 38:9
+node 20 alias_9 66560 41100000 9 1 19 41:9 40:9
+node 21 target_10 66560 41200000 10 1 20 43:10 42:10
+node 22 alias_10 66560 41200000 10 1 21 45:10 44:10
+node 23 target_11 66560 41300000 11 1 22 47:11 46:11
+node 24 alias_11 66560 41300000 11 1 23 49:11 48:11
+node 25 target_12 66560 41400000 12 1 24 51:12 50:12
+node 26 alias_12 66560 41400000 12 1 25 53:12 52:12
+node 27 target_13 66560 41500000 13 1 26 55:13 54:13
+node 28 alias_13 66560 41500000 13 1 27 57:13 56:13
+node 29 target_14 66560 41600000 14 1 28 59:14 58:14
+node 30 alias_14 66560 41600000 14 1 29 61:14 60:14
+node 31 target_15 66560 41700000 15 1 30 63:15 62:15
+node 32 alias_15 66560 41700000 15 1 31 65:15 64:15
+node 33 target_16 66560 41800000 16 1 32 67:16 66:16
+node 34 alias_16 66560 41800000 16 1 33 69:16 68:16
+node 35 target_17 66560 41880000 17 1 34 71:17 70:17
+node 36 alias_17 66560 41880000 17 1 35 73:17 72:17
+node 37 target_18 66560 41900000 18 1 36 75:18 74:18
+node 38 alias_18 66560 41900000 18 1 37 77:18 76:18
+node 39 target_19 66560 41980000 19 1 38 79:19 78:19
+node 40 alias_19 66560 41980000 19 1 39 81:19 80:19
+node 41 target_20 66560 41a00000 20 1 40 83:20 82:20
+node 42 alias_20 66560 41a00000 20 1 41 85:20 84:20
+node 43 target_21 66560 41a80000 21 1 42 87:21 86:21
+node 44 alias_21 66560 41a80000 21 1 43 89:21 88:21
+node 45 target_22 66560 41b00000 22 1 44 91:22 90:22
+node 46 alias_22 66560 41b00000 22 1 45 93:22 92:22
+node 47 target_23 66560 41b80000 23 1 46 95:23 94:23
+node 48 alias_23 66560 41b80000 23 1 47 97:23 96:23
+node 49 target_24 66560 41c00000 24 1 48 99:24 98:24
+node 50 alias_24 66560 41c00000 24 1 49 101:24 100:24
+node 51 target_25 66560 41c80000 25 1 50 103:25 102:25
+node 52 alias_25 66560 41c80000 25 1 51 105:25 104:25
+node 53 target_26 66560 41d00000 26 1 52 107:26 106:26
+node 54 alias_26 66560 41d00000 26 1 53 109:26 108:26
+node 55 target_27 66560 41d80000 27 1 54 111:27 110:27
+node 56 alias_27 66560 41d80000 27 1 55 113:27 112:27
+node 57 target_28 66560 41e00000 28 1 56 115:28 114:28
+node 58 alias_28 66560 41e00000 28 1 57 117:28 116:28
+node 59 target_29 66560 41e80000 29 1 58 119:29 118:29
+node 60 alias_29 66560 41e80000 29 1 59 121:29 120:29
+node 61 target_30 66560 41f00000 30 1 60 123:30 122:30
+node 62 alias_30 66560 41f00000 30 1 61 125:30 124:30
+node 63 target_31 66560 41f80000 31 1 62 127:31 126:31
+node 64 alias_31 66560 41f80000 31 1 63 129:31 128:31
+node 65 target_32 66560 42000000 32 1 64 131:32 130:32
+node 66 alias_32 66560 42000000 32 1 65 133:32 132:32
+node 67 target_33 66560 42040000 33 1 66 135:33 134:33
+node 68 alias_33 66560 42040000 33 1 67 137:33 136:33
+node 69 target_34 66560 42080000 34 1 68 139:34 138:34
+node 70 alias_34 66560 42080000 34 1 69 141:34 140:34
+node 71 target_35 66560 420c0000 35 1 70 143:35 142:35
+node 72 alias_35 66560 420c0000 35 1 71 145:35 144:35
+node 73 target_36 66560 42100000 36 1 72 147:36 146:36
+node 74 alias_36 66560 42100000 36 1 73 149:36 148:36
+node 75 target_37 66560 42140000 37 1 74 151:37 150:37
+node 76 alias_37 66560 42140000 37 1 75 153:37 152:37
+node 77 target_38 66560 42180000 38 1 76 155:38 154:38
+node 78 alias_38 66560 42180000 38 1 77 157:38 156:38
+node 79 target_39 66560 421c0000 39 1 78 159:39 158:39
+node 80 alias_39 66560 421c0000 39 1 79 161:39 160:39
+node 81 target_40 66560 42200000 40 1 80 163:40 162:40
+node 82 alias_40 66560 42200000 40 1 81 165:40 164:40
+node 83 target_41 66560 42240000 41 1 82 167:41 166:41
+node 84 alias_41 66560 42240000 41 1 83 169:41 168:41
+node 85 target_42 66560 42280000 42 1 84 171:42 170:42
+node 86 alias_42 66560 42280000 42 1 85 173:42 172:42
+node 87 target_43 66560 422c0000 43 1 86 175:43 174:43
+node 88 alias_43 66560 422c0000 43 1 87 177:43 176:43
+node 89 target_44 66560 42300000 44 1 88 179:44 178:44
+node 90 alias_44 66560 42300000 44 1 89 181:44 180:44
+node 91 target_45 66560 42340000 45 1 90 183:45 182:45
+node 92 alias_45 66560 42340000 45 1 91 185:45 184:45
+node 93 target_46 66560 42380000 46 1 92 187:46 186:46
+node 94 alias_46 66560 42380000 46 1 93 189:46 188:46
+node 95 target_47 66560 423c0000 47 1 94 191:47 190:47
+node 96 alias_47 66560 423c0000 47 1 95 193:47 192:47
+node 97 target_48 66560 42400000 48 1 96 195:48 194:48
+node 98 alias_48 66560 42400000 48 1 97 197:48 196:48
+node 99 target_49 66560 42440000 49 1 98 199:49 198:49
+node 100 alias_49 66560 42440000 49 1 99 201:49 200:49
+node 101 target_50 66560 42480000 50 1 100 203:50 202:50
+node 102 alias_50 66560 42480000 50 1 101 205:50 204:50
+node 103 target_51 66560 424c0000 51 1 102 207:51 206:51
+node 104 alias_51 66560 424c0000 51 1 103 209:51 208:51
+node 105 target_52 66560 42500000 52 1 104 211:52 210:52
+node 106 alias_52 66560 42500000 52 1 105 213:52 212:52
+node 107 target_53 66560 42540000 53 1 106 215:53 214:53
+node 108 alias_53 66560 42540000 53 1 107 217:53 216:53
+node 109 target_54 66560 42580000 54 1 108 219:54 218:54
+node 110 alias_54 66560 42580000 54 1 109 221:54 220:54
+node 111 target_55 66560 425c0000 55 1 110 223:55 222:55
+node 112 alias_55 66560 425c0000 55 1 111 225:55 224:55
+node 113 target_56 66560 42600000 56 1 112 227:56 226:56
+node 114 alias_56 66560 42600000 56 1 113 229:56 228:56
+node 115 target_57 66560 42640000 57 1 114 231:57 230:57
+node 116 alias_57 66560 42640000 57 1 115 233:57 232:57
+node 117 target_58 66560 42680000 58 1 116 235:58 234:58
+node 118 alias_58 66560 42680000 58 1 117 237:58 236:58
+node 119 target_59 66560 426c0000 59 1 118 239:59 238:59
+node 120 alias_59 66560 426c0000 59 1 119 241:59 240:59
+node 121 target_60 66560 42700000 60 1 120 243:60 242:60
+node 122 alias_60 66560 42700000 60 1 121 245:60 244:60
+node 123 target_61 66560 42740000 61 1 122 247:61 246:61
+node 124 alias_61 66560 42740000 61 1 123 249:61 248:61
+node 125 target_62 66560 42780000 62 1 124 251:62 250:62
+node 126 alias_62 66560 42780000 62 1 125 253:62 252:62
+node 127 target_63 66576 00000000 0 1 126 261:last 254:63
+node 128 alias_63 66576 00000000 0 1 127 260:last 256:63
+node 129 target_64 1024 42800000 64 0 128 259:64 258:64
+node 130 alias_64 0 00000000 0 0 -1 -1:64 -
+case commands
+> node|cv|start|1
+> node|other|1|1
+> init
+add cycle
+add cycleback
+add inc
+add toggle
+add reset
+add resetall
+add resetcfg
+> state
+state 0 7 0
+order
+node 0 cv 1 00000000 0 0 -1 -1:start -
+node 1 other 1 00000000 0 0 -1 -1:1 -
+> reg|0
+exists cv
+dup start
+malloc 0 6 1
+dup start
+malloc 1 6 1
+> state
+state 0 7 0
+order 0
+node 0 cv 1025 00000000 0 0 -1 1:start 0:start
+node 1 other 1 00000000 0 0 -1 -1:1 -
+> reg|1
+exists other
+dup 1
+malloc 2 2 1
+dup 1
+malloc 3 2 1
+> state
+state 0 7 0
+order 1 0
+node 0 cv 1025 00000000 0 0 -1 1:start 0:start
+node 1 other 1025 3f800000 1 0 0 3:1 2:1
+> dispatch|cv
+print 0 "cv"%20is%20"start"%0a
+handled 1
+> state
+state 0 7 0
+order 1 0
+node 0 cv 1025 00000000 0 0 -1 1:start 0:start
+node 1 other 1025 3f800000 1 0 0 3:1 2:1
+> dispatch|cv|set
+free 1
+malloc 4 4 1
+handled 1
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 4:set 0:start
+node 1 other 1025 3f800000 1 0 0 3:1 2:1
+> dispatch|nosuch
+handled 0
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 4:set 0:start
+node 1 other 1025 3f800000 1 0 0 3:1 2:1
+> dispatch
+handled 0
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 4:set 0:start
+node 1 other 1025 3f800000 1 0 0 3:1 2:1
+> cmd|cycle
+print 0 cycle%20<cvar>%20<value%20list>:%20cycle%20a%20cvar%20through%20a%20list%20of%20values%0a
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 4:set 0:start
+node 1 other 1025 3f800000 1 0 0 3:1 2:1
+> cmd|cycle|cv|a|b
+free 4
+malloc 5 2 1
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 5:a 0:start
+node 1 other 1025 3f800000 1 0 0 3:1 2:1
+> cmd|cycle|cv|a|b
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 5:b 0:start
+node 1 other 1025 3f800000 1 0 0 3:1 2:1
+> cmd|cycleback|cv|a|b
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 5:a 0:start
+node 1 other 1025 3f800000 1 0 0 3:1 2:1
+> cmd|cycle|nosuch|a
+print 0 Cvar%20"nosuch"%20not%20found%0a
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 5:a 0:start
+node 1 other 1025 3f800000 1 0 0 3:1 2:1
+> cmd|inc|other
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 5:a 0:start
+node 1 other 1041 40000000 2 0 0 3:2 2:1
+> cmd|inc|other|2.5
+free 3
+malloc 6 4 1
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 5:a 0:start
+node 1 other 1041 40900000 4 0 0 6:4.5 2:1
+> cmd|inc
+print 0 inc%20<cvar>%20[amount]%20:%20increment%20a%20cvar%0a
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 5:a 0:start
+node 1 other 1041 40900000 4 0 0 6:4.5 2:1
+> cmd|toggle|other
+free 6
+malloc 7 2 1
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 5:a 0:start
+node 1 other 1041 00000000 0 0 0 7:0 2:1
+> cmd|toggle|other
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 5:a 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+> cmd|toggle
+print 0 toggle%20<cvar>%20:%20toggle%20a%20cvar%20between%200%20and%201%0a
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 5:a 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+> set|cv|changed
+free 5
+malloc 8 8 1
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 8:changed 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+> cmd|reset|cv
+free 8
+malloc 9 6 1
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 9:start 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+> set|cv|changed
+free 9
+malloc 10 8 1
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 10:changed 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+> set|other|5
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 10:changed 0:start
+node 1 other 1041 40a00000 5 0 0 7:5 2:1
+> cmd|resetall
+free 10
+malloc 11 6 1
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 11:start 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+> set|cv|changed
+free 11
+malloc 12 8 1
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 12:changed 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+> set|other|5
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 12:changed 0:start
+node 1 other 1041 40a00000 5 0 0 7:5 2:1
+> cmd|resetcfg
+free 12
+malloc 13 6 1
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 13:start 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+> cmd|reset
+print 0 reset%20<cvar>%20:%20reset%20a%20cvar%20to%20its%20default%20value%0a
+> state
+state 1 7 0
+order 1 0
+node 0 cv 1041 00000000 0 0 -1 13:start 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+> node|local|a|0
+> reg|2
+exists local
+dup a
+malloc 14 2 1
+dup a
+malloc 15 2 1
+> state
+state 1 7 0
+order 2 1 0
+node 0 cv 1041 00000000 0 0 -1 13:start 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+node 2 local 1024 00000000 0 0 1 15:a 14:a
+> set|local|b
+> state
+state 1 7 0
+order 2 1 0
+node 0 cv 1041 00000000 0 0 -1 13:start 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+node 2 local 1040 00000000 0 0 1 15:b 14:a
+> cmd|resetcfg
+> state
+state 1 7 0
+order 2 1 0
+node 0 cv 1041 00000000 0 0 -1 13:start 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+node 2 local 1040 00000000 0 0 1 15:b 14:a
+> cmd|resetall
+> state
+state 1 7 0
+order 2 1 0
+node 0 cv 1041 00000000 0 0 -1 13:start 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+node 2 local 1040 00000000 0 0 1 15:a 14:a
+> cmd|cycleback|local|a|b|c
+> state
+state 1 7 0
+order 2 1 0
+node 0 cv 1041 00000000 0 0 -1 13:start 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+node 2 local 1040 00000000 0 0 1 15:c 14:a
+> cmd|cycle|local|a|b|c
+> state
+state 1 7 0
+order 2 1 0
+node 0 cv 1041 00000000 0 0 -1 13:start 0:start
+node 1 other 1041 3f800000 1 0 0 7:1 2:1
+node 2 local 1040 00000000 0 0 1 15:a 14:a
+case reentry
+> node|self|0|1
+> node|other|0|1
+> node|target|0|1
+> node|alias|0|0
+> reg|0
+exists self
+dup 0
+malloc 0 2 1
+dup 0
+malloc 1 2 1
+> state
+state 0 0 0
+order 0
+node 0 self 1025 00000000 0 0 -1 1:0 0:0
+node 1 other 1 00000000 0 0 -1 -1:0 -
+node 2 target 1 00000000 0 0 -1 -1:0 -
+node 3 alias 0 00000000 0 0 -1 -1:0 -
+> reg|1
+exists other
+dup 0
+malloc 2 2 1
+dup 0
+malloc 3 2 1
+> state
+state 0 0 0
+order 1 0
+node 0 self 1025 00000000 0 0 -1 1:0 0:0
+node 1 other 1025 00000000 0 0 0 3:0 2:0
+node 2 target 1 00000000 0 0 -1 -1:0 -
+node 3 alias 0 00000000 0 0 -1 -1:0 -
+> reg|2
+exists target
+dup 0
+malloc 4 2 1
+dup 0
+malloc 5 2 1
+> state
+state 0 0 0
+order 2 1 0
+node 0 self 1025 00000000 0 0 -1 1:0 0:0
+node 1 other 1025 00000000 0 0 0 3:0 2:0
+node 2 target 1025 00000000 0 0 1 5:0 4:0
+node 3 alias 0 00000000 0 0 -1 -1:0 -
+> cb|1|3
+> state
+state 0 0 0
+order 2 1 0
+node 0 self 1025 00000000 0 0 -1 1:0 0:0
+node 1 other 66561 00000000 0 1 0 3:0 2:0
+node 2 target 1025 00000000 0 0 1 5:0 4:0
+node 3 alias 0 00000000 0 0 -1 -1:0 -
+> cb|0|2
+> state
+state 0 0 0
+order 2 1 0
+node 0 self 66561 00000000 0 1 -1 1:0 0:0
+node 1 other 66561 00000000 0 1 0 3:0 2:0
+node 2 target 1025 00000000 0 0 1 5:0 4:0
+node 3 alias 0 00000000 0 0 -1 -1:0 -
+> cb|2|1
+> state
+state 0 0 0
+order 2 1 0
+node 0 self 66561 00000000 0 1 -1 1:0 0:0
+node 1 other 66561 00000000 0 1 0 3:0 2:0
+node 2 target 66561 00000000 0 1 1 5:0 4:0
+node 3 alias 0 00000000 0 0 -1 -1:0 -
+> alias|3|2
+exists alias
+dup 0
+malloc 6 2 1
+dup 0
+malloc 7 2 1
+> state
+state 0 0 0
+order 3 2 1 0
+node 0 self 66561 00000000 0 1 -1 1:0 0:0
+node 1 other 66561 00000000 0 1 0 3:0 2:0
+node 2 target 66561 00000000 0 1 1 5:0 4:0
+node 3 alias 66560 00000000 0 1 2 7:0 6:0
+> set|other|1
+callback 1 1 1 3f800000 1 1
+free 3
+malloc 8 14 1
+callback 2 1 1 00000000 0 from-callback
+> state
+state 1 0 2
+order 3 2 1 0
+node 0 self 66561 00000000 0 1 -1 1:0 0:0
+node 1 other 66577 00000000 0 1 0 8:from-callback 2:0
+node 2 target 66561 00000000 0 1 1 5:0 4:0
+node 3 alias 66560 00000000 0 1 2 7:0 6:0
+> set|self|1
+callback 3 0 1 3f800000 1 1
+free 1
+malloc 9 6 1
+callback 4 0 1 00000000 0 again
+> state
+state 1 0 4
+order 3 2 1 0
+node 0 self 66577 00000000 0 1 -1 9:again 0:0
+node 1 other 66577 00000000 0 1 0 8:from-callback 2:0
+node 2 target 66561 00000000 0 1 1 5:0 4:0
+node 3 alias 66560 00000000 0 1 2 7:0 6:0
+> set|alias|1
+callback 5 2 1 3f800000 1 1
+> state
+state 1 0 5
+order 3 2 1 0
+node 0 self 66577 00000000 0 1 -1 9:again 0:0
+node 1 other 66577 00000000 0 1 0 8:from-callback 2:0
+node 2 target 66577 3f800000 1 1 1 5:1 4:0
+node 3 alias 66576 3f800000 1 1 2 7:1 6:0
+> set|target|2
+callback 6 2 1 40000000 2 2
+> state
+state 1 0 6
+order 3 2 1 0
+node 0 self 66577 00000000 0 1 -1 9:again 0:0
+node 1 other 66577 00000000 0 1 0 8:from-callback 2:0
+node 2 target 66577 40000000 2 1 1 5:2 4:0
+node 3 alias 66576 40000000 2 1 2 7:2 6:0
+> cb|0|3
+> state
+state 1 0 6
+order 3 2 1 0
+node 0 self 66577 00000000 0 1 -1 9:again 0:0
+node 1 other 66577 00000000 0 1 0 8:from-callback 2:0
+node 2 target 66577 40000000 2 1 1 5:2 4:0
+node 3 alias 66576 40000000 2 1 2 7:2 6:0
+> set|other|reset
+free 8
+malloc 10 6 1
+callback 7 1 1 00000000 0 reset
+free 10
+malloc 11 14 1
+callback 8 1 1 00000000 0 from-callback
+> state
+state 1 0 8
+order 3 2 1 0
+node 0 self 66577 00000000 0 1 -1 9:again 0:0
+node 1 other 66577 00000000 0 1 0 11:from-callback 2:0
+node 2 target 66577 40000000 2 1 1 5:2 4:0
+node 3 alias 66576 40000000 2 1 2 7:2 6:0
+> cb|1|1
+> state
+state 1 0 8
+order 3 2 1 0
+node 0 self 66577 00000000 0 1 -1 9:again 0:0
+node 1 other 66577 00000000 0 1 0 11:from-callback 2:0
+node 2 target 66577 40000000 2 1 1 5:2 4:0
+node 3 alias 66576 40000000 2 1 2 7:2 6:0
+> set|other|before
+free 11
+malloc 12 7 1
+callback 9 1 1 00000000 0 before
+> state
+state 1 0 9
+order 3 2 1 0
+node 0 self 66577 00000000 0 1 -1 9:again 0:0
+node 1 other 66577 00000000 0 1 0 12:before 2:0
+node 2 target 66577 40000000 2 1 1 5:2 4:0
+node 3 alias 66576 40000000 2 1 2 7:2 6:0
+> written
+> state
+state 0 0 9
+order 3 2 1 0
+node 0 self 66577 00000000 0 1 -1 9:again 0:0
+node 1 other 66577 00000000 0 1 0 12:before 2:0
+node 2 target 66577 40000000 2 1 1 5:2 4:0
+node 3 alias 66576 40000000 2 1 2 7:2 6:0
+> set|self|cross
+callback 10 0 1 00000000 0 cross
+free 12
+malloc 13 14 1
+callback 11 1 1 00000000 0 from-callback
+> state
+state 1 0 11
+order 3 2 1 0
+node 0 self 66577 00000000 0 1 -1 9:cross 0:0
+node 1 other 66577 00000000 0 1 0 13:from-callback 2:0
+node 2 target 66577 40000000 2 1 1 5:2 4:0
+node 3 alias 66576 40000000 2 1 2 7:2 6:0
+case boundaries
+> node|long|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|65536|callback
+> reg|0
+exists long
+dup xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+malloc 0 512 1
+dup xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+malloc 1 512 1
+callback 1 0 0 00000000 0 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+> state
+state 0 0 1
+order 0
+node 0 long 66560 00000000 0 1 -1 1:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 0:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+> set|long|
+free 1
+malloc 2 1 1
+callback 2 0 0 00000000 0 
+> state
+state 0 0 2
+order 0
+node 0 long 66576 00000000 0 1 -1 2: 0:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+> node|plain||0|callback
+> reg|1
+exists plain
+dup 
+malloc 3 1 1
+dup 
+malloc 4 1 1
+> state
+state 0 0 2
+order 1 0
+node 0 long 66576 00000000 0 1 -1 2: 0:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+node 1 plain 1024 00000000 0 0 0 4: 3:
+> quick|1|%80%fe
+free 4
+malloc 5 3 1
+> state
+state 0 0 2
+order 1 0
+node 0 long 66576 00000000 0 1 -1 2: 0:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+node 1 plain 1040 00000000 0 0 0 5:%80%fe 3:
+> write
+config 0 
+> state
+state 0 0 2
+order 1 0
+node 0 long 66576 00000000 0 1 -1 2: 0:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+node 1 plain 1040 00000000 0 0 0 5:%80%fe 3:

@@ -88,17 +88,12 @@ test('the bundled SoundFont is precached and mounted on a path the engine search
   const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
   const sw = read('web/sw.js');
   const app = read('web/app.js');
-  const engine = read('engine/h2shared/soundfont.c');
   assert.match(sw, /'\.\/soundfont\.sf2'/);
   assert.match(sw, /'\.\/soundfont-NOTICE\.txt'/);
   const mount = app.match(/const BUNDLED_SOUNDFONT_PATH = '([^']+)';/)[1];
-  // SF_FindSoundFont's system list carries the exact path...
-  assert.ok(engine.includes(`"${mount}"`), `${mount} is not in SF_FindSoundFont's search list`);
-  // ...and SF_FindSoundFont walks that list after data1/soundfont.sf2, so an
-  // import still wins.
-  const find = engine.slice(engine.indexOf('const char *SF_FindSoundFont ('));
-  assert.ok(find.indexOf('"%s/data1/soundfont.sf2"') >= 0);
-  assert.ok(find.indexOf('"%s/data1/soundfont.sf2"') < find.indexOf('sf_paths[i]'));
+  // The engine's portable_game_install_and_web_fallback_order test exercises
+  // this mount point and the higher priority of an imported SoundFont.
+  assert.equal(mount, '/usr/share/sounds/sf2/TimGM6mb.sf2');
   // Outside /persistent, so the storage sync never copies it.
   assert.ok(!mount.startsWith('/persistent'));
   assert.match(app, /if \(state\.storedPaths\.has\('data1\/soundfont\.sf2'\)\) \{\s*return;/);

@@ -10,6 +10,7 @@
 // action synchronously. Only libc math/random and the pure profile PRNG
 // run inside a step. All cursor and pool storage is supplied by the host.
 
+use crate::brush_types::Style;
 use core::{ffi::{c_char, CStr}, ptr};
 
 type Vec3 = [f32; 3];
@@ -398,8 +399,6 @@ pub struct Light {
 #[repr(C)]
 pub struct Profile { color: Vec3, radius: i32, jitter: u32, torch: i32 }
 #[repr(C)]
-struct Style { len: i32, map: [c_char; 64], average: c_char, peak: c_char }
-#[repr(C)]
 pub struct Pool {
     state: *mut State, lights: *mut [Light; 128], styles: *const [Style; 256],
     eye: *const Vec3, time: f64,
@@ -409,7 +408,6 @@ extern "C" {
     fn sqrt(x: f64) -> f64;
     fn sin(x: f64) -> f64;
     fn rand() -> i32;
-    fn TextEff_Rand(seed: *mut u32) -> u32;
 }
 
 struct Lights<'a> {
@@ -505,7 +503,7 @@ impl Lights<'_> {
     fn profile(&mut self, key: i32, org: Vec3, p: &Profile, rotate: bool, colored: bool) {
         let mut radius = p.radius as f32;
         if p.jitter != 0 {
-            radius -= (unsafe { TextEff_Rand(&mut self.state.seed) } % p.jitter) as f32;
+            radius -= (crate::texteff::TextEff_Rand(&mut self.state.seed) % p.jitter) as f32;
         }
         let now = self.now;
         let dl = self.alloc(key, Some(org));

@@ -1,15 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Trusted Nix gamecode only. Run C until a builtin or return, then advance
- * the independent Rust VM to that same boundary before either can resume. */
+ * Trusted Nix gamecode only. Record the complete VM at each host yield. */
 #include "round.inc"
 #include "vlen.inc"
 #define Hunk_AllocName(bytes, name) calloc(1, bytes)
 #include "convert.inc"
 #undef Hunk_AllocName
 
-static struct vm_image peer;
-static struct vm_invocation invocation;
-static func_t entry;
+static struct vm_image image;
 static int yields, steps;
 
 static int function_named(const char *name)
@@ -41,28 +38,22 @@ static int field_slot(const char *name)
 
 static void checkpoint(int id)
 {
-	/* The two VMs use the same libc stream. Replay each segment with its
-	 * own seed, comparing the next draw as well as the computed words. */
-	int next = rand();
-	srand(1729);
-	struct outcome out = VM_Poll(&peer, &invocation, entry);
-	CHECK(out.status == (id ? 6 : 0) && (!id || out.detail == id));
-	CHECK(rand() == next);
-	srand(1729);
-	CHECK(pr_xstatement == peer.statement && pr_argc == peer.argc);
+	/* Save offsets, never process-local function pointers. Include popped
+	 * frames because a QC-only call can return without a builtin yield. */
 	CHECK(!pr_trace && !diagnostic[0]);
-	CHECK(peer.current == (pr_xfunction ? peer.functions + (pr_xfunction - pr_functions) : NULL));
-	CHECK(pr_depth == peer.depth && localstack_used == peer.used);
-	/* Include the popped frames as well: a QC-only call may never yield. */
+	printf("image %d %d %d %d %td %d %d", id, rand(), pr_xstatement, pr_argc,
+	       pr_xfunction ? pr_xfunction - pr_functions : -1, pr_depth, localstack_used);
+	srand(1729);
+	int stack[MAX_STACK_DEPTH][2];
 	for (int i = 0; i < MAX_STACK_DEPTH; i++) {
-		const prstack_t *frame = &peer.storage->stack[i];
-		CHECK(frame->s == pr_stack[i].s);
-		CHECK(frame->f == (pr_stack[i].f ? peer.functions + (pr_stack[i].f - pr_functions) : NULL));
+		stack[i][0] = pr_stack[i].s;
+		stack[i][1] = pr_stack[i].f ? pr_stack[i].f - pr_functions : -1;
 	}
-	CHECK(!memcmp(localstack, peer.storage->locals, sizeof(localstack)));
-	CHECK(!memcmp(pr_globals, peer.words, (progs->numglobals + PR_GLOBALS_TAIL_SLACK) * sizeof(float)));
-	CHECK(!memcmp(pr_functions, peer.functions, progs->numfunctions * sizeof(dfunction_t)));
-	CHECK(!memcmp(sv.edicts, peer.edicts->words, 2 * pr_edict_size));
+	printf(" %016llx %016llx %016llx %016llx %016llx\n",
+	       digest(stack, sizeof(stack)), digest(localstack, sizeof(localstack)),
+	       digest(pr_globals, (progs->numglobals + PR_GLOBALS_TAIL_SLACK) * sizeof(float)),
+	       digest(pr_functions, progs->numfunctions * sizeof(dfunction_t)),
+	       digest(sv.edicts, 2 * pr_edict_size));
 }
 
 /* Deterministic host inputs: skill 2, teamplay enabled, other modes off.
@@ -91,24 +82,31 @@ static void game_yield(void)
 	checkpoint(id);
 	yields++;
 	game_actions[id]();
-	float *words = pr_globals;
-	edict_t *edicts = sv.edicts;
-	pr_globals = peer.words;
-	sv.edicts = (edict_t *)peer.edicts->words;
-	game_actions[id]();
-	pr_globals = words;
-	sv.edicts = edicts;
 }
 
 static void game_run(func_t fn)
 {
-	entry = fn;
-	invocation = (struct vm_invocation){0};
 	srand(1729);
-	PR_ExecuteProgram(fn, PR_GetString(pr_functions[fn].s_name));
+	if (generating) {
+		PR_ExecuteProgram(fn, PR_GetString(pr_functions[fn].s_name));
+	} else {
+		struct vm_invocation inv = {0};
+		for (;;) {
+			struct outcome out = VM_Poll(&image, &inv, fn);
+			pr_xstatement = image.statement;
+			pr_argc = image.argc;
+			pr_xfunction = image.current;
+			pr_depth = image.depth;
+			localstack_used = image.used;
+			if (!out.status) break;
+			CHECK(out.status == 6 && out.detail > 0 && out.detail < pr_numbuiltins);
+			CHECK(-pr_functions[G_INT(pr_statements[pr_xstatement].a)].first_statement == out.detail);
+			game_yield();
+		}
+		steps += inv.steps;
+	}
 	checkpoint(0);
 	CHECK(!pr_depth && !localstack_used && !pr_xfunction);
-	steps += invocation.steps;
 }
 
 static void test_program(const char *program)
@@ -154,26 +152,19 @@ static void test_program(const char *program)
 	fields[field_slot("speed")] = 5;
 	fields[field_slot("wait")] = 1;
 
-	prstack_t stack[MAX_STACK_DEPTH] = {0};
-	int locals[LOCALSTACK_SIZE] = {0};
-	const struct vm_storage storage = { stack, locals, PR_GLOBALS_TAIL_SLACK };
-	struct vm_edicts ed = edict_layout(calloc(2, pr_edict_size), 2 * pr_edict_size);
-	size_t bytes = (progs->numglobals + PR_GLOBALS_TAIL_SLACK) * sizeof(float);
-	peer = (struct vm_image){
-		.words = malloc(bytes), .code = pr_statements, .storage = &storage,
-		.functions = malloc(progs->numfunctions * sizeof(dfunction_t)),
+	const struct vm_storage storage = { pr_stack, localstack, PR_GLOBALS_TAIL_SLACK };
+	struct vm_edicts ed = edict_layout((float *)sv.edicts, 2 * pr_edict_size);
+	image = (struct vm_image){
+		.words = pr_globals, .code = pr_statements, .storage = &storage,
+		.functions = pr_functions,
 		.num_globals = progs->numglobals, .num_statements = progs->numstatements,
 		.num_functions = progs->numfunctions, .num_builtins = pr_numbuiltins,
 		.v6 = is_progs_v6, .edicts = &ed
 	};
-	CHECK(peer.words && peer.functions && ed.words);
-	memcpy(peer.words, pr_globals, bytes);
-	memcpy(peer.functions, pr_functions, progs->numfunctions * sizeof(dfunction_t));
-	memcpy(ed.words, sv.edicts, 2 * pr_edict_size);
 	yields = steps = 0;
 	game_run(function_named("StartFrame"));
 	CHECK(pr_globals[global_slot("framecount")] == 1 && pr_globals[global_slot("skill")] == 2);
-	pr_globals[OFS_PARM0] = peer.words[OFS_PARM0] = -5;
+	pr_globals[OFS_PARM0] = -5;
 	game_run(function_named("byte_me"));
 	CHECK(pr_globals[OFS_RETURN] == -16);
 	game_run(function_named("ChunkVelocity"));
@@ -188,13 +179,9 @@ static void test_program(const char *program)
 	CHECK(pr_functions[function_named("button_done")].profile && fields[field_slot("state")] == 1);
 	int total = 0;
 	for (int i = 0; i < progs->numfunctions; i++) total += pr_functions[i].profile;
-	CHECK(steps == total);
-	printf(TARGET " %s: C/Rust StartFrame, byte_me, ChunkVelocity, button_return + think: "
-	       "%d steps, %d yields, %d globals, %d profiles, %d edict bytes matched\n",
-	       program, steps, yields, progs->numglobals, progs->numfunctions, 2 * pr_edict_size);
-	free(peer.functions);
-	free(peer.words);
-	free(ed.words);
+	if (!generating) CHECK(steps == total);
+	printf("program %s %d %d %d %d %d\n", program, total, yields,
+	       progs->numglobals, progs->numfunctions, 2 * pr_edict_size);
 	free(sv.edicts);
 	free(pr_statements);
 	free(data);

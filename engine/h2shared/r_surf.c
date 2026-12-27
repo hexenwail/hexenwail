@@ -23,6 +23,8 @@
 #include "r_local.h"
 #include "r_dlightmark.h"
 
+const dlightmark_layout_t r_dlightmark_layout = DLIGHTMARK_LAYOUT;
+
 drawsurf_t	r_drawsurf;
 
 ASM_LINKAGE_BEGIN

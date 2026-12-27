@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -euo pipefail
+bash "$(dirname "$0")/mutate.sh" pr_movement "$@" <<'MUTANTS'
+area box|args.add(6), args.add(9)|args.add(9), args.add(6)
+trace mode|mode: cvt_c(*args.add(mode))|mode: cvt_c(*args.add(mode - 1))
+step delta|*args, *args.add(3), *args.add(6)|*args, *args.add(4), *args.add(6)
+step trace|cvt_c(*args.add(9))|cvt_c(*args.add(8))
+refresh threshold|elapsed >= interval|elapsed > interval
+free slot|cast::<i32>() == 0|cast::<i32>() >= 0
+zero health|cast::<f32>() <= 0.0|cast::<f32>() < 0.0
+notarget|& fields.notarget != 0|& fields.notarget == 0
+PVS rounding|leaves.wrapping_add(7)|leaves.wrapping_add(0)
+solid leaf|leaf.wrapping_sub(1)|leaf.wrapping_sub(0)
+last recipient|client > clients|client >= clients
+local text|slot: -1, text: *args|slot: -1, text: *args.add(3)
+command text|slot: client - 1, text: *args.add(3)|slot: client - 1, text: *args.add(2)
+zero distance|*args <= 0.0|*args < 0.0
+wrong goal|enemy != goal|enemy == goal
+partial ground|flags & (rules.partial|flags & (0 * rules.partial
+swimming chase|flags & rules.swim == 0|flags & rules.swim != 0
+unaligned enemy|enemy % stride != 0|enemy % stride < 0
+hidden target|plan.visible = (target != 0)|plan.visible = (target == 0)
+fly destination|plan.destination = args.add(6)|plan.destination = args.add(5)
+MUTANTS

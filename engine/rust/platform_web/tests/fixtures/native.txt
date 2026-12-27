@@ -1,0 +1,260 @@
+case ok 0
+log 270 SDL: 3.123.45
+log 1 SDL: 3.123.45
+metadata Hexenwail HW_BASE_VERSION io.github.hexenwail.hexenwail
+init 16416
+date 12/31/1999 23:59:59
+caller 12/31/1999 23:59:59
+free 0
+paste 0 -
+free 1
+paste 0 -
+free 1
+paste 9 paste me
+free 1
+paste 256 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+free 1
+paste 256 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+free 1
+paste 256 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+free 1
+paste 255 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+opening ok old -
+opening fail old -
+log 0 Could not open fail: driver error
+after launcher system
+delay 2
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 2500000 0
+pump
+focus
+minimized
+delay 20
+vsync
+frame 0.0202500001 22750000 0
+pump
+focus
+minimized
+delay 50
+vsync
+frame 0.0502500013 73000000 1
+pump
+focus
+minimized
+delay 50
+vsync
+frame 0.0502500013 123250000 1
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 123500000 1
+pump
+focus
+minimized
+vsync
+frame 0.100000001 923750000 0
+pump
+focus
+minimized
+vsync
+delay 1
+delay 1
+delay 1
+delay 1
+delay 1
+frame 0.00800000038 931750000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 932000000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 932250000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 932500000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 932750000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 933000000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 933250000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 933500000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 933750000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 934000000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 934250000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 934500000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 934750000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 935000000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 935250000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 935500000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 935750000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 936000000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 936250000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 936500000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 936750000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 937000000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 937250000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 937500000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 937750000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 938000000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 938250000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 938500000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 938750000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 939000000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 939250000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 939500000 0
+pump
+focus
+minimized
+vsync
+frame 0.000250000012 939750000 0
+pump
+focus
+minimized
+vsync
+frame 0.00200000009 941750000 0
+pump
+focus
+minimized
+vsync
+frame 0.00200000009 943750000 0
+pump
+focus
+minimized
+vsync
+frame 0.00200000009 945750000 0
+pump
+focus
+minimized
+vsync
+frame 0.00300000003 948750000 0
+delay 1
+delay 1
+frame 0.0109999999 959750000 0
+frame 0.802999973 1762750000 0
+quit
+case init-error 7
+log 270 SDL: 3.123.45
+log 1 SDL: 3.123.45
+metadata Hexenwail HW_BASE_VERSION io.github.hexenwail.hexenwail
+init 16416
+SDL failed to initialize: driver error!

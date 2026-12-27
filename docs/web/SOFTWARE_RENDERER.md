@@ -68,7 +68,7 @@ to files that came back byte for byte include:
 - `r_light.c` and `r_surf.c`: the dlight mask, widened to 128 bits, and the larger
   `MAX_DLIGHTS`; the one-sided test (#97); a brush entity's light measured in
   its model space (#495), and in the space of the entity it came in through
-  when two share a submodel (#496, `r_dlightmark.c`); `r_light.c` asks
+  when two share a submodel (#496, `lightmap_policy.rs`); `r_light.c` asks
   `r_dlightvis.c` whether a light can see the surface it marks (#97).
 
 Do not assume any restored file is pristine. To see exactly what a file
@@ -92,7 +92,7 @@ would silently have raised it.
 
 ## The four adapters
 
-Apart from `mod_placeholder.c`, `r_dlightvis.c` (#97) and `r_dlightmark.c`
+Apart from `mod_placeholder.c`, `r_dlightvis.c` (#97) and `lightmap_policy.rs`
 (#496), which the GL build compiles too, everything new
 is in four files. They exist to keep renderer `#ifdef`s out of
 shared client code (`console.c`, `menu.c`, `sbar.c`, `cl_*.c`, `pr_csqc.c`),

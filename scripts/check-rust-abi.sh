@@ -36,16 +36,14 @@ mkdir -p "$work"
 
 # ABI probe of every feature: this is a test-only union, not an archive linked
 # into an engine binary. It covers the fields across all three feature sets.
-features=hashindex,mathlib,sizebuf,crc,link_ops,msg_io,info_str,strlcpy,strlcat,huffman,wad,cvar,cmd,zone,quakefs,net_udp_hw,net_chan,world_trace,world_hull,world_link,world_move,sv_phys,sv_phys_push,sv_phys_walk,sv_phys_move,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,sv_ents_hw,sv_main_hw
+features=byteorder,hashindex,mathlib,sizebuf,crc,link_ops,msg_io,info_str,strlcpy,strlcat,huffman,wad,cvar,cmd,zone,quakefs,net_udp_hw,net_chan,world_trace,world_hull,world_link,world_move,sv_phys,sv_phys_push,sv_phys_walk,sv_phys_move,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,sv_ents_hw,sv_main_hw
 
 if [ "$mode" = wasm ]; then
 	tools=(cargo emcc node)
 	target=(--target wasm32-unknown-emscripten)
+	export CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS=-Clink-dead-code=yes
 	lib="$work/target/wasm32-unknown-emscripten/release/libengine_rs.a"
-	# The archive's exported data lives in C on wasm32; link it as the
-	# engine does.  See engine/rust/wasm_globals.c.
-	# The wasm arm's exported statics live in C there; see the file's header.
-	extra_c=("$crate/wasm_globals.c")
+	extra_c=()
 	CC=emcc
 	exe="$work/abi_layout.js"
 	run=(node "$exe")

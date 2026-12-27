@@ -61,6 +61,17 @@
         # it is configured through emcmake.
         rustWasm = (rust-overlay.lib.mkRustBin { } pkgs).fromRustupToolchainFile
           ./engine/rust/rust-toolchain.toml;
+        # Keep Cargo offline for native, cross and browser builds. Only the
+        # audio-enabled client resolves crates outside the source tree.
+        audioVendor = pkgs.rustPlatform.importCargoLock {
+          lockFile = ./engine/rust/audio/Cargo.lock;
+        };
+        audioConfig = pkgs.writeText "hexenwail-audio.toml" ''
+          [source.crates-io]
+          replace-with = "locked-audio"
+          [source.locked-audio]
+          directory = "${audioVendor}"
+        '';
 
         # Version: extracted from engine/hexen2/quakedef.h HW_BASE_VERSION
         version = let
@@ -224,7 +235,7 @@
         };
 
         # The engine uses fluidsynth only as an offline synth
-        # (fluid_synth_write_s into its own mixer, midi_fluid.c), so none
+        # (fluid_synth_write_s into its own mixer, fluid.rs), so none
         # of its audio drivers are needed -- and nixpkgs' hard-links
         # PulseAudio, JACK and libgomp.
         #
@@ -233,7 +244,7 @@
         # autodetected format. Keep unrelated parsers off that path
         # (docs/security/libsndfile-audit-2026-11.md), regardless of
         # backports. patches/fluidsynth-sf3-vorbisfile.patch decodes SF3
-        # samples with libvorbisfile instead (already shipped for music),
+        # samples with libvorbisfile instead,
         # opening Ogg Vorbis and nothing else, with libsndfile's peak
         # normalisation reproduced sample for sample.  SF3 keeps working;
         # libsndfile and its FLAC/mpg123/LAME codecs leave the bundle.
@@ -281,6 +292,7 @@
             inherit version;
 
             src = filteredSrc;
+            HEXENWAIL_AUDIO_CONFIG = audioConfig;
 
             nativeBuildInputs = with pkgs; [
               cmake
@@ -294,7 +306,6 @@
             buildInputs = with pkgs; [
               sdl
               libGL
-              libvorbis      # Vorbis support
               libogg
               alsa-lib       # ALSA audio support
               (fluidsynthPortable pkgs) # MIDI synthesis, SF3 through libvorbisfile (#168)
@@ -447,6 +458,7 @@
 
           # Keep libav* out of the default client and release packages.
           ffmpeg-music = bundleClient (linuxClient pkgs (linuxBuildAttrs // {
+            nativeBuildInputs = linuxBuildAttrs.nativeBuildInputs ++ [ pkgs.rust-bindgen pkgs.rustPlatform.bindgenHook ];
             buildInputs = linuxBuildAttrs.buildInputs ++ [ pkgs.ffmpeg-headless ];
             cmakeFlags = linuxBuildAttrs.cmakeFlags ++ [ "-DUSE_CODEC_FFMPEG=ON" ];
           }));
@@ -615,11 +627,10 @@
 
           # Map/model toolchain (utils/) and HexenWorld servers (hw_utils/).
           # Configures the repo root rather than engine/, with the engine
-          # switched off: the tools are plain C with no external dependencies
-          # at all, so this needs neither buildInputs nor pkg-config, and
-          # skipping the engine keeps SDL3/OpenGL/ALSA out of the closure.
-          # install(TARGETS) in the two CMakeLists means the stock installPhase
-          # already places all 19 binaries in $out/bin; postInstall adds a 20th.
+          # switched off. All standalone utilities use Rust std, with no
+          # third-party crates. The tools need no SDL3, OpenGL or ALSA.
+          # The shared Cargo build installs all 19 binaries in $out/bin;
+          # postInstall adds the pinned release compiler as a 20th.
           utils = pkgs.stdenv.mkDerivation {
             pname = "hexenwail-utils";
             inherit version;
@@ -728,9 +739,9 @@
           # tools/hw_freeze.py cannot tell from Raven's (0 records differ).
           #
           # Fetched by hash from this repository at that commit, only the
-          # three directories hcc reads, and compiled the way
-          # utils/CMakeLists.txt compiles hcc.  Installed as hcc-hw so it
-          # cannot shadow the current hcc in a build that has both.
+          # three directories hcc reads, and compiled with its original C
+          # flags. Installed as hcc-hw so it cannot shadow the standalone
+          # Rust compiler in a build that has both.
           hcc-hw = pkgs.stdenv.mkDerivation {
             pname = "hexenwail-hcc-hw";
             version = "f3789138e";
@@ -1436,6 +1447,7 @@
             name = "hexenwail-win64-${version}";
 
             src = filteredSrc;
+            HEXENWAIL_AUDIO_CONFIG = audioConfig;
 
             # glslang is the build machine's (pkgs, not pkgsCross64): the
             # SDL_GPU backend's SPIR-V is compiled at build time and linked
@@ -1454,8 +1466,7 @@
 
             buildInputs = with pkgsCross64; [
               windows.pthreads
-              libvorbis      # Ogg Vorbis codec
-              libogg         # Ogg container (shared by vorbis + opus)
+              libogg         # Ogg container for opusfile
               libxmp         # XMP tracker music codec
               opusfile       # Opus codec support
             ];
@@ -1530,8 +1541,6 @@
               # Bundle codec DLLs from nix cross-compiled packages
               # libogg exports as "ogg.dll" in nix meson builds
               install -Dm755 ${pkgsCross64.libogg}/bin/libogg.dll $out/bin/ogg.dll
-              install -Dm755 ${pkgsCross64.libvorbis}/bin/libvorbis-0.dll $out/bin/
-              install -Dm755 ${pkgsCross64.libvorbis}/bin/libvorbisfile-3.dll $out/bin/
               install -Dm755 ${pkgsCross64.opusfile}/bin/libopusfile-0.dll $out/bin/
               install -Dm755 ${pkgsCross64.libopus}/bin/libopus-0.dll $out/bin/
               install -Dm755 ${pkgsCross64.libxmp}/bin/libxmp.dll $out/bin/
@@ -1653,9 +1662,7 @@
             };
           };
 
-          # Map/model toolchain for Windows.  The tools are plain C linking
-          # only the mingw runtime (and ws2_32 for the HexenWorld servers), so
-          # like h2ded-win64 this needs no buildInputs.  uhexen2-4xd7.
+          # Rust's MinGW std links the static pthread archive.
           utils-win64 = pkgsCross64.stdenv.mkDerivation {
             # Explicit `name` — see .#win64 above.
             name = "hexenwail-utils-win64-${version}";
@@ -1664,11 +1671,16 @@
 
             nativeBuildInputs = [ pkgs.cmake ] ++ rustCrossWin64.nativeBuildInputs;
             inherit (rustCrossWin64) depsBuildBuild;
+            buildInputs = [ pkgsCross64.windows.pthreads ];
 
             cmakeFlags = [
               "-DBUILD_ENGINE=OFF"
               "-DBUILD_UTILS=ON"
+              "-DRUST_TARGET=x86_64-pc-windows-gnu"
             ];
+            preConfigure = ''
+              export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$CC"
+            '';
 
             meta = with pkgs.lib; {
               description = "Hexen II map, model and server tools (Windows 64-bit)";
@@ -1701,6 +1713,7 @@
             inherit version;
 
             src = filteredSrc;
+            HEXENWAIL_AUDIO_CONFIG = audioConfig;
 
             nativeBuildInputs = with pkgs; [
               emscripten
@@ -2245,11 +2258,12 @@ to a stripped build and the symbols are never loaded while you play.
 Licenses:
 - licenses/COPYING.GPL2          Engine (GPL-2.0+)
 - licenses/LICENSE.SDL3           SDL3 (Zlib)
-- licenses/COPYING.ogg-vorbis    libogg/libvorbis (BSD-3)
+- licenses/COPYING.ogg-vorbis    libogg (BSD-3)
 - licenses/LICENSE.drmingw       Dr. MinGW crash handler (LGPL-2.1+)
 - licenses/LICENSE.libdwarf      libdwarf, via Dr. MinGW (LGPL-2.1+)
 - licenses/LICENSE.zlib          zlib, via Dr. MinGW (Zlib)
-- dr_mp3, dr_flac, dr_wav are public domain (dr_libs by David Reid)
+- WAV, FLAC and MPEG audio: Symphonia (MPL-2.0, https://github.com/pdeljanov/Symphonia)
+- Windows MIDI files: midly (Unlicense, https://github.com/negamartin/midly)
 
 Built with Nix flakes
 EOF
@@ -2340,6 +2354,7 @@ EOF
         };
 
         devShells.default = pkgs.mkShell {
+          HEXENWAIL_AUDIO_CONFIG = audioConfig;
           # Built from the engine package: inputsFrom pulls in its
           # buildInputs and nativeBuildInputs, so the shell can no longer
           # drift from the package when a dependency is added to one and
@@ -2407,6 +2422,7 @@ EOF
         # working spelling of the same shell.
         devShells.wasm = import ./shell-wasm.nix {
           inherit pkgs;
+          inherit audioConfig;
           rustToolchain = rustWasm;
         };
 

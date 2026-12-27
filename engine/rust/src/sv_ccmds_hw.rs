@@ -15,7 +15,7 @@
 // records each call into another subsystem.
 // Layouts, globals and constants come from engine/rust/sv_ccmds_hw_target.c.
 // The C is frozen in engine/rust/sv_ccmds_hw/tests/original.c; the
-// differential harness beside it holds this module to it byte for byte.
+// release tests replay the recorded command results and status lines.
 //
 // REACHABILITY
 //
@@ -103,9 +103,8 @@
 //         `1000 * active / STATFRAMES' becomes `active * 10'.  The printed
 //         packets per frame differ from 6553606 packets up (65536.06 against
 //         65536.05).  A live server counts a few hundred.
-//     run_diff_harness.sh builds a second, -ffast-math copy of the oracle
-//     and counts it against the Rust.  A case may differ only if it drew a
-//     NaN, or if the harness's own IEEE arithmetic shows one of those two
+//     The generator compares fast-math C with IEEE C. A case may differ
+//     only for NaN, or if the harness's own IEEE arithmetic shows one of those two
 //     rewrites changes its inputs' result and the difference is confined to
 //     those status lines.  Over the default 6,000 seeds the -ffast-math C
 //     differs in 68 of the 1,999 cases that drew a NaN, in 92 of the 117

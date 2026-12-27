@@ -8,6 +8,7 @@
 #include "bspx.h"
 #include <assert.h>
 #include <setjmp.h>
+#include "submodels.h"
 
 static qmodel_t world, part, *loadmodel;
 static char loadname[MAX_QPATH] = "start";
@@ -162,8 +163,6 @@ static void fixture (int wide, int quake)
 	dnode2_t nodes2[] = {{.children = {1, -1}, .numfaces = 1}, {.children = {-1, -2}, .maxs = {21.5f, 0, 0}}};
 	dclipnode_t clip = {.children = {-1, -2}};
 	dclipnode2_t clip2 = {.children = {-1, -2}};
-	dmodel_t model = {.mins = {-2, -3, -1}, .maxs = {1, 1, 0}, .origin = {11, 12, 13},
-		.headnode = {0, 0, -1, -2, -1, -2}, .visleafs = 1, .numfaces = 1};
 	byte records[160];
 	int stride = quake ? 64 : 80;
 
@@ -195,12 +194,7 @@ static void fixture (int wide, int quake)
 		lump(LUMP_NODES, nodes, sizeof(nodes));
 		lump(LUMP_CLIPNODES, &clip, sizeof(clip));
 	}
-	for (int i = 0; i < 2; i++)
-	{
-		model.headnode[0] = i;
-		memcpy(records + i * stride, &model, stride - 12);
-		memcpy(records + (i + 1) * stride - 12, &model.visleafs, 12);
-	}
+	submodel_bytes(records, 2, stride);
 	lump(LUMP_MODELS, records, 2 * stride);
 	size = (size + 3) & ~3;
 	memcpy(image + size, "BSPX", 4);
@@ -290,23 +284,15 @@ static void rejected (const char *why)
 
 static void check_records (void)
 {
-	/* Compare ambiguous 320-byte model lumps to the dedicated reader. */
-	const bsp_submodel_limits_t limits = {1, 2, 2, 1};
+	/* Ambiguous 320-byte model lumps: replay both layouts. */
 	byte records[320];
-	dmodel_t models[5], expected;
+	dmodel_t models[5];
 	for (int stride = 64; stride <= 80; stride += 16)
 	{
-		fixture(0, stride == 64);
-		for (int i = 0; i < 320 / stride; i++)
-			memcpy(records + i * stride, data(LUMP_MODELS) + (i % 2) * stride, stride);
-		assert(BSP_SubmodelStride(records, 320, &limits) == stride);
+		submodel_bytes(records, 320 / stride, stride);
 		assert(CL_BrushModelStride(records, 320, 1, 2, 2, 1) == stride);
 		assert(CL_BrushModels(records, 320 / stride, stride, models, 2, 1, 2) == 1);
-		for (int i = 0; i < 320 / stride; i++)
-		{
-			BSP_ReadSubmodel(records + i * stride, stride, &expected);
-			assert(!memcmp(&models[i], &expected, sizeof(expected)));
-		}
+		print_models(stride, models);
 	}
 
 	/* The upper half of a v29 marksurface index is not a negative short. */
@@ -375,6 +361,5 @@ int main (void)
 #ifdef GLQUAKE
 	assert(!world.surfaces->lm && !world.haslitwater);
 #endif
-	puts("BSP29/BSP2 geometry, sidecars, lightmaps, hulls and rejection cases passed");
 	return 0;
 }

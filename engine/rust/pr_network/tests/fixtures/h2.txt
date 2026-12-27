@@ -1,0 +1,246 @@
+maps
+Entity is not a client
+00000080000090bf000010c0000058c0000090c00000b4c00000d8c00000fcc0000010c1000022c1000034c1000046c1000058c100006ac100007cc1000087c1
+command 1: changelevel2 tower spot
+command 1: changelevel tower spot
+command 1: changelevel tower spot
+command 1: changelevel tower
+007014c5
+6f45af3f
+f73e743f
+755c99be
+standard
+broadcast at 0
+broadcast at 1
+broadcast at 2
+broadcast at 4
+broadcast at 8
+broadcast at 10
+broadcast at 11
+broadcast at 15
+broadcast at 21
+buffer 23: 838383ff83ffffff10fca600000080746f776572000200
+WriteDest: not a client
+WriteDest: not a client
+buffer 1: 16
+PF_plaque_draw: unexpected index -1 (host_string_count: 5)
+PF_plaque_draw: unexpected index 6 (host_string_count: 5)
+reserve 1024 at 0
+reserve 1024 at 1
+reserve 1024 at 3
+reserve 1024 at 4
+buffer 6: 2c00002c0500
+WriteDest: bad destination
+broadcast at 0
+broadcast at 1
+broadcast at 2
+broadcast at 3
+broadcast at 4
+localize tower
+broadcast at 5
+buffer 15: 03170317036c6f63616c697a656400
+buffer 25: 17801781170217831784170517061787178817091717000317
+WriteDest: bad destination
+unimplemented builtin
+reserve 24 at 0
+model spot at 1
+missing model
+buffer 1: 14
+reserve 24 at 0
+model spot at 1
+freed 1 at 18
+buffer 18: 1401020cfd001c7bb2bcffd4c6ff56d0ffd7
+static count 0
+broadcast at 0
+broadcast at 19
+buffer 32: 15d90363038b0115019f002900faefcbff9eff2dd9036303ed024e002200f7ff
+protocol19
+broadcast at 0
+broadcast at 1
+broadcast at 2
+broadcast at 4
+broadcast at 8
+broadcast at 10
+broadcast at 14
+broadcast at 18
+broadcast at 24
+buffer 26: 838383ff83ffffff10fce1fafbc200000080746f776572000200
+WriteDest: not a client
+WriteDest: not a client
+buffer 1: 16
+PF_plaque_draw: unexpected index -1 (host_string_count: 5)
+PF_plaque_draw: unexpected index 6 (host_string_count: 5)
+reserve 1024 at 0
+reserve 1024 at 1
+reserve 1024 at 3
+reserve 1024 at 4
+buffer 6: 2c00002c0500
+WriteDest: bad destination
+broadcast at 0
+broadcast at 1
+broadcast at 2
+broadcast at 3
+broadcast at 4
+localize tower
+broadcast at 5
+buffer 15: 03170317036c6f63616c697a656400
+buffer 25: 17801781170217831784170517061787178817091717000317
+WriteDest: bad destination
+unimplemented builtin
+reserve 27 at 0
+model spot at 1
+missing model
+buffer 1: 14
+reserve 27 at 0
+model spot at 1
+freed 1 at 27
+buffer 27: 1401020cfd001c7bb2bcff000076c2c6ff00c0f042d0ff00209743
+jsHexen2 protocol 19 supports only 256 static entities
+static count 257
+broadcast at 0
+broadcast at 25
+buffer 38: 15d90363038b0115019f002900000010c10000c0c1cbff9eff2dd9036303ed024e002200f7ff
+water 0 -6 0 5 1d9be7d8c9116a12
+water 0 -6 1 4 730f68b858001f09
+water 0 -6 2 4 580c2ec52a2d2e35
+water 0 -6 3 0 f7937eb5b962b502
+water 0 -5 0 5 1d9be7d8c9116a12
+water 0 -5 1 10 46c4f909fd7c226b
+water 0 -5 2 10 777a69e859e8deff
+water 0 -5 3 6 15f3e67637917fe9
+water 0 -4 0 5 1d9be7d8c9116a12
+water 0 -4 1 10 081aece62f8505da
+water 0 -4 2 10 2993f333763b94ca
+water 0 -4 3 6 95ce91caef96d972
+water 0 -3 0 5 1d9be7d8c9116a12
+water 0 -3 1 10 5c70f9224e83c8aa
+water 0 -3 2 10 ba9c593571548fe2
+water 0 -3 3 6 cfeb2dd6a5dc6e65
+water 64 -6 0 0 effd8cb38ab09630
+water 64 -6 1 0 236f486206869764
+water 64 -6 2 0 c80fce54bf105664
+water 64 -6 3 0 6022e10d52188b10
+water 64 -5 0 0 effd8cb38ab09630
+water 64 -5 1 6 e6a026dcee8aba4a
+water 64 -5 2 6 15aa1941ec56162a
+water 64 -5 3 6 74dd4695989d3862
+water 64 -4 0 0 effd8cb38ab09630
+water 64 -4 1 6 2564646375227062
+water 64 -4 2 6 bdd980739630fffa
+water 64 -4 3 6 7df201dc4e72a836
+water 64 -3 0 0 effd8cb38ab09630
+water 64 -3 1 6 a8127b283413f8de
+water 64 -3 2 6 661f8c0858ad9c32
+water 64 -3 3 6 b70ad1a9baafc7ae
+water 2 -6 0 0 bc56f8af7154b0e2
+water 2 -6 1 0 d0453d6087913c8a
+water 2 -6 2 0 65eadca6ef780562
+water 2 -6 3 0 ed7f7d4df93d4182
+water 2 -5 0 0 bc56f8af7154b0e2
+water 2 -5 1 6 edd7bd4a58e66119
+water 2 -5 2 6 5745eb167dd6a769
+water 2 -5 3 6 4e6e26b6e425dda9
+water 2 -4 0 0 bc56f8af7154b0e2
+water 2 -4 1 6 6925b9ac7aebb972
+water 2 -4 2 6 f348b7360d006fce
+water 2 -4 3 6 3a4dda079f2b2192
+water 2 -3 0 0 bc56f8af7154b0e2
+water 2 -3 1 6 4e0d4a03807445bd
+water 2 -3 2 6 ff96f42b56971439
+water 2 -3 3 6 8acb23aa125c48a5
+water 16 -6 0 11 4b4d80df871c1172
+water 16 -6 1 4 9d1af42b541e6cb1
+water 16 -6 2 4 bf66f4cc0d8c565d
+water 16 -6 3 0 6ce7a61b5ba5423a
+water 16 -5 0 11 4b4d80df871c1172
+water 16 -5 1 4 765970da4b34d9c2
+water 16 -5 2 4 ed7c120980fd6d56
+water 16 -5 3 0 6568dd8fd375d70a
+water 16 -4 0 11 4b4d80df871c1172
+water 16 -4 1 4 af03a4abfef19c9d
+water 16 -4 2 4 de5816e7250d9c5d
+water 16 -4 3 0 c7226ed9db9df5a9
+water 16 -3 0 11 4b4d80df871c1172
+water 16 -3 1 4 9d1af42b541e6cb1
+water 16 -3 2 4 bf66f4cc0d8c565d
+water 16 -3 3 0 6ce7a61b5ba5423a
+water 2048 -6 0 5 a6e6c69d02dd97c5
+water 2048 -6 1 4 f657516ab3c90c0d
+water 2048 -6 2 4 f657516ab3c90c0d
+water 2048 -6 3 0 e57ab7ce557262aa
+water 2048 -5 0 5 a6e6c69d02dd97c5
+water 2048 -5 1 10 d8f8f02e0d8d5b6f
+water 2048 -5 2 10 04bfc04d487600ef
+water 2048 -5 3 6 6788df5b69158711
+water 2048 -4 0 5 a6e6c69d02dd97c5
+water 2048 -4 1 10 752ff6d9dbba13ae
+water 2048 -4 2 10 9bbfa13f6e2ac4aa
+water 2048 -4 3 6 12dba434e7346cde
+water 2048 -3 0 5 a6e6c69d02dd97c5
+water 2048 -3 1 10 65012be6493ba3f6
+water 2048 -3 2 10 65012be6493ba3f6
+water 2048 -3 3 6 9a0558ed68f146d5
+water 131072 -6 0 0 ba90f6e5b2c92f00
+water 131072 -6 1 0 6c1ee81f0da213ac
+water 131072 -6 2 0 9089eaf81ab1c3d4
+water 131072 -6 3 0 4e50bf599a67c78c
+water 131072 -5 0 0 ba90f6e5b2c92f00
+water 131072 -5 1 6 6470b393bb6963db
+water 131072 -5 2 6 6d18850ca084c44f
+water 131072 -5 3 6 71f2f90f4711517b
+water 131072 -4 0 0 ba90f6e5b2c92f00
+water 131072 -4 1 6 d9622cf1ad6bd7a2
+water 131072 -4 2 6 8c53d40dadaa7c3e
+water 131072 -4 3 6 f354f7430cdf3c32
+water 131072 -3 0 0 ba90f6e5b2c92f00
+water 131072 -3 1 6 c0a3193c782aeb36
+water 131072 -3 2 6 bc8473dad6c8b5d2
+water 131072 -3 3 6 83a0731806093d6e
+water 262144 -6 0 5 cecba2ad74ef93ca
+water 262144 -6 1 4 89b2548c38b97aa1
+water 262144 -6 2 4 cd233db0b4e87985
+water 262144 -6 3 0 0abc00227eff72ca
+water 262144 -5 0 5 cecba2ad74ef93ca
+water 262144 -5 1 10 0f7deb1e0e0e8aa5
+water 262144 -5 2 10 120ee479b998a7cd
+water 262144 -5 3 6 ac88b0d51fe34f23
+water 262144 -4 0 5 cecba2ad74ef93ca
+water 262144 -4 1 10 dfe5dc014943fd3a
+water 262144 -4 2 10 cbc005cc34810cce
+water 262144 -4 3 6 c7951ba04ad1b7b1
+water 262144 -3 0 5 cecba2ad74ef93ca
+water 262144 -3 1 10 8efe885c0c94cdc2
+water 262144 -3 2 10 73783138f179ec7a
+water 262144 -3 3 6 8345d1e3f9168dad
+water 524288 -6 0 5 cc1e3ed530222201
+water 524288 -6 1 4 ca02d23a9cb43bcd
+water 524288 -6 2 4 e9196ae841d097c1
+water 524288 -6 3 0 0b35deae291c97f2
+water 524288 -5 0 5 cc1e3ed530222201
+water 524288 -5 1 10 5a4f6fdc995051aa
+water 524288 -5 2 10 5f8d1d24730dd8aa
+water 524288 -5 3 6 ede7f7cb2f1c28ef
+water 524288 -4 0 5 cc1e3ed530222201
+water 524288 -4 1 10 5ee84d875eb60ca2
+water 524288 -4 2 10 e3212c2091088b72
+water 524288 -4 3 6 46cdf7714a4e318a
+water 524288 -3 0 5 cc1e3ed530222201
+water 524288 -3 1 10 de3af0d2216d314a
+water 524288 -3 2 10 30063ec852ebccca
+water 524288 -3 3 6 b86757f18d77b50d
+water 18 -6 0 6 84653f6830e86579
+water 18 -6 1 0 6df8ca5d2e75f1a6
+water 18 -6 2 0 a79b8c983fa0937e
+water 18 -6 3 0 35d26eb6a79f9dba
+water 18 -5 0 6 84653f6830e86579
+water 18 -5 1 0 f4a340e9ee541b36
+water 18 -5 2 0 f4992e832e22569e
+water 18 -5 3 0 b43cfe44d8f96e8a
+water 18 -4 0 6 84653f6830e86579
+water 18 -4 1 0 e0bce5abfe8c4b61
+water 18 -4 2 0 81cf48ec834d76d5
+water 18 -4 3 0 f87b1d811142d629
+water 18 -3 0 6 84653f6830e86579
+water 18 -3 1 0 6df8ca5d2e75f1a6
+water 18 -3 2 0 a79b8c983fa0937e
+water 18 -3 3 0 35d26eb6a79f9dba

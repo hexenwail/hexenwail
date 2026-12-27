@@ -2,16 +2,10 @@
 #
 # check-rust-msg-io.sh -- gate for the Rust port of h2shared/msg_io.c.
 #
-# The differential half is a three-way comparison, because msg_io.c is the one
-# engine source compiled with different code per target: the harness builds the
-# C original twice, once as hexenwail/h2ded compile it (no H2W) and once as hwsv
-# does (-DH2W), and links both against the single Rust union.  That is the
-# evidence for the claim that the Rust module can define both variants at once,
-# and it covers golden packets per primitive, signed/unsigned boundaries, NaN
-# and Inf bit patterns, truncation, bad-read state, unterminated strings, the
-# angle and coordinate quantization edges, the usercmd_s layout for the short
-# and long message variants, and round trips through the opposite
-# implementation.
+# Replay the frozen Hexen II and HexenWorld packets against the Rust union,
+# including float bits, read state, quantization, and both usercmd layouts
+# on the wire. Regenerate with both C builds: the shared operations must
+# agree before the additional five HexenWorld functions are considered.
 #
 # The CMake half proves the engine build every gate shares
 # (scripts/lib/rust-gate.sh) links it exactly once per binary with no C object
@@ -65,40 +59,29 @@ cargo build --release --offline \
 	--features hashindex,mathlib,sizebuf,crc,link_ops,msg_io
 
 echo
-echo "== 2. differential harness: the C without H2W, the C with H2W, and Rust =="
-diff_log="$work/diff.log"
-set +e
-RUST_LIB="$crate/target/release/libengine_rs.a" \
-	OUT="$work/diff" \
-	bash "$crate/msg_io/tests/run_diff_harness.sh" >"$diff_log" 2>&1
-harness_status=$?
-set -e
-grep -E 'RESULT:|differential harness:|^NOTE:' "$diff_log" || true
-if [ "$harness_status" -ne 0 ]; then
-	echo "FAIL: differential harness exited $harness_status" >&2
-	cat "$diff_log" >&2
+echo "== 2. replay the frozen msg_io packets and check wire properties =="
+replay_log="$work/replay.log"
+if ! cargo test --release --offline --manifest-path "$crate/msg_io/Cargo.toml" >"$replay_log" 2>&1; then
+	cat "$replay_log" >&2
 	exit 1
 fi
-grep -q '^RESULT: PASS$' "$diff_log" || {
-	echo "FAIL: harness did not print 'RESULT: PASS'" >&2
-	cat "$diff_log" >&2
-	exit 1
-}
-# The summary line carries the expectation count, and RESULT alone would still
-# pass if the enumeration were cut down to nothing -- so floor the count at three
-# digits (a hundred expectations) rather than pinning it, which would mean
-# editing the gate every time the enumeration is deliberately widened.  The
-# first number on the line is the expectation count; the second is the failure
-# count, which the harness exits non-zero on.
-# Observed today: 533 expectations.  The floor is one decimal place below it.
-count_line=$(grep -E '^checked [0-9]+ expectations, [0-9]+ failures$' "$diff_log" || true)
-count=$(printf '%s\n' "$count_line" | grep -oE '[0-9]+' | head -n1 || true)
-if [ "${#count}" -lt 3 ]; then
-	echo "FAIL: harness expectation count is below the hundred-expectation floor" >&2
-	echo "      observed: ${count_line:-<no 'checked N expectations, M failures' line>}" >&2
-	cat "$diff_log" >&2
+for t in packets_from_c signed_wire_grid all_usercmd_masks string_buffers_and_caps; do
+	grep -Fxq "test $t ... ok" "$replay_log" || {
+		echo "FAIL: $t did not run and pass" >&2
+		cat "$replay_log" >&2
+		exit 1
+	}
+done
+records=$(grep -cvE '^(#|$)' "$crate/msg_io/tests/fixtures/msg_io.txt")
+if [ "$records" -lt 300 ]; then
+	echo "FAIL: msg_io fixture has $records records, below the 300 floor" >&2
 	exit 1
 fi
+echo "  4/4 tests ok ($records records; per-operation floors in replay.rs)"
+
+echo
+echo "== 2b. re-derive the shared and HexenWorld packets from both C builds =="
+bash "$crate/msg_io/tests/gen_fixtures.sh" --check
 
 echo
 echo "== 3. the engine build: hexenwail, h2ded and hwsv =="

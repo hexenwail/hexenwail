@@ -2,7 +2,7 @@
  *
  * Loads a jsHexen2 pack's TextEff/ images and puts them to use: animated
  * underwater caustics, a world detail texture, image crosshairs and the
- * blood screen.  gl_texteff.h has the design; texteff.c the names and the
+ * blood screen.  gl_texteff.h has the design; texteff.rs the names and the
  * timing, shared with the client's damage hook.  #808.
  *
  * Copyright (C) 2026  Hexenwail contributors

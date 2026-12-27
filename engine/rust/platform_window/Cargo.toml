@@ -1,0 +1,11 @@
+[package]
+name = "platform-window-replay"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+publish = false
+autotests = false
+
+[lib]
+path = "../src/platform_window.rs"
+doctest = false

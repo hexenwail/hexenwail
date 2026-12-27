@@ -1,0 +1,10 @@
+[package]
+name = "sv-main-hw-clients-replay"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+publish = false
+
+[[test]]
+name = "replay"
+path = "tests/replay.rs"

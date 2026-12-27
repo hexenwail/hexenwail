@@ -60,6 +60,7 @@ typedef struct midi_handle_s
 	qboolean	paused;
 } midi_handle_t;
 
+#ifdef PLAYBACK_ORACLE
 static inline void BGM_MidiOpened (midi_handle_t *m, midi_driver_t *driver)
 {
 	m->driver = driver;
@@ -92,5 +93,11 @@ static inline void BGM_UpdateMidi (midi_handle_t *m)
 	}
 	m->driver->mididrv_advance (&m->handle);
 }
+
+#else
+void BGM_MidiOpened (midi_handle_t *m, midi_driver_t *driver);
+void BGM_MidiPause (midi_handle_t *m, qboolean paused);
+void BGM_UpdateMidi (midi_handle_t *m);
+#endif
 
 #endif	/* _MIDI_DRV_H_ */

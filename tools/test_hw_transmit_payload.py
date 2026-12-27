@@ -24,10 +24,8 @@ advanced, false returned) or choke, and checks:
 
 and pins the contract on the netchan side: Transmit returns the "unreliable
 part fitted" test in the Rust module and in net_chan.c, false on overflow,
-declared qboolean in net.h, and the
-differential harness runs the crowded case (scripts/check-rust-net-chan.sh
-runs that harness, which checks the C and Rust return values against each
-other and against the expected ones).
+declared qboolean in net.h. The release netchan replay tests the crowded
+case and both sides of the exact-fit boundary against the recorded packets.
 
 Every run also applies a list of mutations to the sources in memory and
 requires each to be caught (the first is the pre-fix HWCL_SendCmd), so a
@@ -52,7 +50,6 @@ INC = "engine/hexen2/cl_hw_predict.inc"
 RS = "engine/rust/src/net_chan.rs"
 NETCHAN_C = "engine/hexenworld/shared/net_chan.c"
 NET_H = "engine/hexenworld/shared/net.h"
-HARNESS_C = "engine/rust/net_chan/tests/diff_harness.c"
 
 PRELUDE = r'''
 #include <math.h>
@@ -157,7 +154,7 @@ int main (void)
 
 
 def load():
-    return {p: (ROOT / p).read_text() for p in (CLHW, INC, RS, NETCHAN_C, NET_H, HARNESS_C)}
+    return {p: (ROOT / p).read_text() for p in (CLHW, INC, RS, NETCHAN_C, NET_H)}
 
 
 def function_body(src, name):
@@ -201,10 +198,6 @@ def source_checks(src):
         errs.append("net_chan.c: the C reference must return what the port returns")
     if "qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data);" not in src[NET_H]:
         errs.append("net.h: Netchan_Transmit must be declared qboolean")
-    h = src[HARNESS_C]
-    if 'run_case("reliable crowds out the unreliable", scenario_crowded);' not in h or \
-            "qboolean (*Transmit)(netchan_t *, int, byte *);" not in h:
-        errs.append("diff_harness.c must compare Transmit's result in the crowded case")
     send = function_body(src[CLHW], "HWCL_SendCmd")
     if not re.search(r"\tif \(HWNetchan_Transmit \(&hwcl_netchan, buf\.cursize, buf\.data\)\)\n\t\{\n"
                      r"(?:.*\n)*?\t\tHWCL_PredRecord \(&hwcl_pred, sequence, &sent\);\n(?:.*\n)*?\t\}\n"
@@ -268,8 +261,6 @@ MUTANTS = [
     ("the Rust channel drops a payload that exactly fits",
      lambda s: sub(s, RS, "senddata.maxsize - senddata.cursize >= length;",
                    "senddata.maxsize - senddata.cursize > length;")),
-    ("the differential harness loses the crowded case",
-     lambda s: sub(s, HARNESS_C, '\trun_case("reliable crowds out the unreliable", scenario_crowded);\n', "")),
 ]
 
 

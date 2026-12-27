@@ -14,10 +14,8 @@
 #   3. one engine build of hexenwail, h2ded and hwsv, shared by every gate
 #      below (it used to be two per gate: twenty-two builds of one tree).
 #   4. #233 archive mapping/ownership gate, then each port's gate -- crate,
-#      differential harness against the C original (crc, strlcpy, huffman,
-#      strlcat, mathlib, hashindex and info_str instead replay frozen fixtures and re-check them against the C
-#      with tests/gen_fixtures.sh --check, #475), symbol and stray-object
-#      checks on the shared build.
+#      frozen fixture replay and original regeneration
+#      check (#475), symbol and stray-object checks on the shared build.
 #   5. the Rust/C struct layouts on the host (scripts/check-rust-abi.sh; the
 #      PWA job runs the same check for wasm32).
 #   6. every port carries its C original's copyright notices
@@ -28,9 +26,8 @@
 # one exception is a failed shared build: the per-port gates all inspect it,
 # so they are reported as skipped rather than run against nothing.
 #
-# SHARDING.  Run whole, this is ~24 minutes on a GitHub runner, and ~21 of
-# them are two gates' differential harnesses: sv-main's and world-trace's
-# eighteen (nine ports x the h2 and hw variants).  Each of those is already
+# SHARDING. The two longest gates run the sv-main records and all eighteen
+# world-trace variants (nine ports x the h2 and hw variants). Each is
 # independent -- its own crate build, its own target dir, its own log, its own
 # verdict -- so CI splits them across a job matrix:
 #
@@ -329,7 +326,6 @@ if [ "$sharded" -eq 1 ]; then
 	exit 0
 fi
 echo "PASS: every Rust gate -- toolchain pinned, the old switches rejected, all"
-echo "      ${#ports[@]} ports link once and agree with their C originals (crc, strlcpy,"
-echo "      strlcat, huffman, mathlib, hashindex and info_str by frozen fixtures re-checked against the C; the"
-echo "      rest by their own differential harness or fixture), layouts match,"
+echo "      ${#ports[@]} ports link once, original fixture audits and release replays pass,"
+echo "      layouts match,"
 echo "      and each port carries its original's copyright notices."

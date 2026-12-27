@@ -4,16 +4,16 @@
 The rerelease's progs.dat prints keys such as "$qc_need_gold_key", with {}
 and {N} placeholders for the arguments after them.  The text is in
 localization/loc_<language>.txt inside QuakeEX.kpf, a zip beside the
-rerelease's id1.  engine/h2shared/loc_core.c ports Ironwail's parser,
-lookup, formatter and UTF-8 transliteration (d5979e28, Quake/common.c);
-localization.c loads it for whatever Quake PAK is mounted; pr_cmds.c's
+rerelease's id1.  engine/rust/src/localization.rs ports Ironwail's parser,
+lookup, formatter and UTF-8 transliteration (d5979e28, Quake/common.c)
+and loads the table for whatever Quake PAK is mounted; pr_cmds.c's
 PF_QuakeVarString and PF_WriteString use it for Quake's progs alone.
 
 No rerelease data is on the dev box and none may be committed, so this
 writes a synthetic QuakeEX.kpf (a deflated zip, as the rerelease's is) with
 an English and a French loc file and checks:
 
-  - loc_core.c, compiled with miniz.c, reads the entry out of the zip, parses
+  - localization.rs, linked to miniz.c, reads the entry out of the zip, parses
     it as Ironwail does (comments, a BOM, quotes, escapes, whitespace, a
     line with no `='), looks keys up by "$name" only, survives 600 keys'
     worth of hash collisions, transliterates UTF-8 to Quake's characters,
@@ -21,10 +21,10 @@ an English and a French loc file and checks:
   - PF_QuakeVarString and PF_QuakeStringArg, compiled from pr_cmds.c against
     stubs, concatenate plain arguments, format a localised one, and leave a
     string with no table untouched (an original id1's progs is unchanged);
-  - the glue is wired: Quake's progs alone take that path, WriteString is
-    localised, LOC_Init runs from both Host_InitLocals (client and h2ded), the table follows
-    FS_QuakeGeneration, QuakeEX.kpf is looked for above the pak0's folder
-    then in it, English is the fallback, and both new files are built.
+  - Quake's progs alone take that path, WriteString is localised and both
+    hosts call LOC_Init. Exercise the cvar callback, SDL locale selection,
+    mount lifetime, search path and archive precedence and English fallback
+    with both client and h2ded builds of the Rust module.
 
 Every check is run against mutants too, and each must be caught.  Live
 verification with the rerelease's own QuakeEX.kpf is still owed (#1291).
@@ -39,13 +39,12 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 H2S = ROOT / "engine/h2shared"
-CORE = H2S / "loc_core.c"
-GLUE = H2S / "localization.c"
+RUST = ROOT / "engine/rust/src"
+CORE = RUST / "localization.rs"
 PR_CMDS = H2S / "pr_cmds.c"
 HOST = ROOT / "engine/hexen2/host.c"
 SV_HOST = ROOT / "engine/hexen2/server/host.c"
-CMAKE = ROOT / "engine/CMakeLists.txt"
-QUAKEFS_RS = ROOT / "engine/rust/src/quakefs.rs"
+QUAKEFS_RS = RUST / "quakefs.rs"
 
 ENGLISH = (
     "\ufeffqc_gold_key = \"You need the gold key\"\n"
@@ -69,6 +68,56 @@ CORE_MAIN = r"""
 #include <stdlib.h>
 #include <string.h>
 #include "loc_core.h"
+typedef int qboolean;
+#include "localization.h"
+struct cvar_s;
+#include "cvar.h"
+static cvar_t *language;
+static unsigned generation;
+static int mounted, loads;
+static const char *override;
+static const char *pak = "id1/pak0.pak";
+void Cvar_RegisterVariable (cvar_t *var) { language = var; }
+void Cvar_SetCallback (cvar_t *var, cvarcallback_t callback) { var->callback = callback; }
+unsigned FS_QuakeGeneration (void) { return generation; }
+int FS_QuakeMode (void) { return mounted; }
+const char *FS_QuakePak (void) { return pak; }
+unsigned char *FS_LoadMallocFile (const char *name, unsigned *id)
+{
+	loads++;
+	if (override && !strcmp (name, "localization/loc_english.txt"))
+		return (unsigned char *) strdup (override);
+	return NULL;
+}
+#include <stdarg.h>
+char *va (const char *fmt, ...)
+{
+	static char buf[1024];
+	va_list ap;
+	va_start (ap, fmt);
+	vsnprintf (buf, sizeof(buf), fmt, ap);
+	va_end (ap);
+	return buf;
+}
+static int diagnostics;
+void CON_Printf (unsigned flags, const char *fmt, ...)
+{
+	if (flags == 2 && strstr (fmt, "malformed comment")) diagnostics++;
+}
+#ifndef SERVERONLY
+typedef struct { const char *language, *country; } Locale;
+static int queries, freed;
+Locale **SDL_GetPreferredLocales (int *n)
+{
+	static Locale langs[] = {{NULL, NULL}, {"xx", NULL}, {"FR", NULL}, {"en", NULL}};
+	Locale **prefs = malloc (4 * sizeof(*prefs));
+	queries++;
+	*n = 4;
+	for (int i = 0; i < *n; i++) prefs[i] = &langs[i];
+	return prefs;
+}
+void SDL_free (void *p) { freed++; free (p); }
+#endif
 static int fails;
 #define CHECK(c, m) do { if (!(c)) { printf ("FAIL: %s\n", m); fails++; } } while (0)
 #define IS(key, want) do { const char *v = LOC_LookupRaw (key); \
@@ -83,7 +132,7 @@ static char *zip (const char *path, const char *name)
 		fclose (f);
 	return text;
 }
-int main (int argc, char **argv)
+static int test_core (int argc, char **argv)
 {
 	char *text, out[64], big[64];
 	int i, n;
@@ -122,6 +171,12 @@ int main (int argc, char **argv)
 
 	CHECK (LOC_HasPlaceholdersIn ("a {} b"), "{} is a placeholder");
 	CHECK (LOC_HasPlaceholdersIn ("{12}"), "{12} is a placeholder");
+	CHECK (LOC_FormatWith ("{}", arg, NULL, NULL, 0) == 0, "no space for a terminator");
+	CHECK (UTF8_ToQuake (out, 2, "Ж") == 2 && !strcmp (out, "Z"), "partial two-byte remap");
+	CHECK (UTF8_ToQuake (out, sizeof(out), "·▶〚〛←\xf0\x9f\x98\x80") == 7 &&
+	       !strcmp (out, "\5\15\20\21\177\13"), "Quake glyphs and an unknown codepoint");
+	CHECK (UTF8_ToQuake (out, sizeof(out), "\xc3X!\xf0\x90") == 4 &&
+	       !strcmp (out, "\13!\13"), "bad UTF-8 consumes the offending byte");
 	CHECK (!LOC_HasPlaceholdersIn ("{x} { } {"), "{x}, { } and { are not");
 	LOC_FormatWith (LOC_Lookup ("$qc_format"), arg, NULL, out, sizeof(out));
 	CHECK (!strcmp (out, "Ranger picked up the axe and Ranger"), "{} and {N} take their arguments");
@@ -165,32 +220,18 @@ int main (int argc, char **argv)
 }
 """
 
+
 VARSTRING_MAIN = r"""
-#include <stdio.h>
-#include <string.h>
-#include <stddef.h>
-#include "loc_core.h"
-typedef int qboolean;
+#define PR_EXEC_LIVE
+size_t VM_AppendString (char *, size_t, size_t, const char *);
 #define true 1
 #define false 0
 #define OFS_PARM0 4
-static int fails;
-#define CHECK(c, m) do { if (!(c)) { printf ("FAIL: %s\n", m); fails++; } } while (0)
 static int pr_argc;
 static const char *parms[8];
 #define G_STRING(o) (parms[((o) - OFS_PARM0) / 3])
 static void Con_Printf (const char *f, ...) { (void) f; }
 static void Con_DPrintf (const char *f, ...) { (void) f; }
-static size_t q_strlcat (char *d, const char *s, size_t n)
-{
-	size_t l = strlen (d), m = strlen (s);
-	if (l + m < n) memcpy (d + l, s, m + 1);
-	else if (l < n) { memcpy (d + l, s, n - l - 1); d[n - 1] = 0; }
-	return l + m;
-}
-static const char *LOC_GetString (const char *k) { return LOC_Lookup (k); }
-static qboolean LOC_HasPlaceholders (const char *s) { return LOC_HasPlaceholdersIn (s); }
-#define LOC_Format LOC_FormatWith
 @ARG@
 @VAR@
 static const char *call (int first, int n, const char *a, const char *b, const char *c)
@@ -199,9 +240,17 @@ static const char *call (int first, int n, const char *a, const char *b, const c
 	pr_argc = n;
 	return PF_QuakeVarString (first);
 }
-int main (void)
+static int test_vm (void)
 {
+	CHECK (LOC_ParseText (strdup ("a = abc\\nxyz\na = second\nempty=\n")) == 3, "unquoted escapes");
+	IS ("$a", "abc\nxyz");
+	IS ("$empty", "");
 	char *text = malloc (256);
+	LOC_Init ();
+	CHECK (language && !strcmp (language->name, "quake_language") &&
+	       !strcmp (language->string, "auto") && language->flags == CVAR_ARCHIVE &&
+	       language->callback, "quake_language is registered and archived");
+	if (!language || !language->callback) return 1;
 	CHECK (!strcmp (call (0, 2, "$qc_got", " x", ""), "$qc_got x"), "no table: Quake 1.06's concatenation");
 	CHECK (!strcmp (call (0, 2, "{} y", "z", ""), "{} y" "z"), "no table: a brace is text");
 	strcpy (text, "qc_got = \"You got {}\"\nqc_axe = \"the Axe\"\nqc_hi = \"Hello\"\n");
@@ -214,7 +263,44 @@ int main (void)
 	       "no placeholder: every argument localised and joined");
 	CHECK (!strcmp (call (0, 1, "{}", "", ""), ""), "a placeholder past the arguments is empty");
 	CHECK (!strcmp (call (2, 2, "a", "b", ""), ""), "first past argc is empty");
+
+	mounted = 1;
+	generation++;
+	pak = "./id1/pak0.pak";
+	CHECK (!strcmp (LOC_GetString ("plain"), "plain") && !loads, "lazy lookup");
+#ifdef SERVERONLY
+	CHECK (!strcmp (LOC_GetString ("$qc_gold_key"), "You need the gold key"), "server auto is English");
+#else
+	CHECK (!strcmp (LOC_GetString ("$qc_gold_key"), "Il vous faut la cle d'or"),
+	       "auto uses first supported SDL locale");
+	CHECK (queries == 1 && freed == 1, "release SDL locales");
+#endif
+	CHECK (LOC_HasPlaceholders ("{}") && loads == 1, "cached until cvar or mount changes");
+	language->string = "klingon";
+	language->callback (language);
+	CHECK (!strcmp (LOC_GetString ("$qc_gold_key"), "You need the gold key"),
+	       "English fallback from parent before id1");
+	CHECK (diagnostics > 0, "malformed comment reported through the developer console");
+	language->string = "italian";
+	language->callback (language);
+	CHECK (!strcmp (LOC_GetString ("$qc_gold_key"), "italiano"), "second KPF in id1");
+	language->string = "english";
+	language->callback (language);
+	override = "qc_gold_key = custom";
+	CHECK (!strcmp (LOC_GetString ("$qc_gold_key"), "custom"), "loose file overrides KPF");
+	generation++;
+	mounted = 0;
+	CHECK (!LOC_HasPlaceholders ("{}") && !strcmp (LOC_GetString ("$qc_gold_key"), "$qc_gold_key"),
+	       "unmount clears table even on a placeholder check");
+	generation++;
+	mounted = 1;
+	pak = "";
+	CHECK (!strcmp (LOC_GetString ("$qc_gold_key"), "$qc_gold_key"), "no pak means no table");
 	return fails != 0;
+}
+int main (int argc, char **argv)
+{
+	return test_core (argc, argv) || test_vm ();
 }
 """
 
@@ -229,42 +315,9 @@ def function(text, signature):
     return text[start:end]
 
 
-def compile_run(cc, td, name, sources, args=()):
-    exe = Path(td) / name
-    r = subprocess.run([cc, "-std=gnu99", "-O1", "-w", "-I", str(H2S), "-o", str(exe)] + sources,
-                       capture_output=True, text=True)
-    if r.returncode:
-        return "%s: compile failed:\n%s%s" % (name, r.stdout, r.stderr[-3000:])
-    r = subprocess.run([str(exe)] + list(args), capture_output=True)
-    out = r.stdout.decode("latin-1")
-    return (out or "%s failed" % name) if r.returncode else None
-
-
-def run_core(cc, src, td):
-    core = Path(td) / "loc_core.c"
-    core.write_text(src["core"])
-    main = Path(td) / "core_main.c"
-    main.write_text(CORE_MAIN)
-    return compile_run(cc, td, "core", [str(main), str(core), str(H2S / "miniz.c")],
-                       [str(Path(td) / "QuakeEX.kpf"), str(Path(td) / "notazip.kpf")])
-
-
-def run_varstring(cc, src, td):
-    try:
-        arg = function(src["pr"], "static const char *PF_QuakeStringArg (int idx, void *userdata)")
-        var = function(src["pr"], "static char *PF_QuakeVarString (int first)")
-    except (AttributeError, ValueError):
-        return "PF_QuakeStringArg / PF_QuakeVarString not found in pr_cmds.c"
-    core = Path(td) / "loc_core.c"
-    core.write_text(src["core"])
-    main = Path(td) / "var_main.c"
-    main.write_text("#include <stdlib.h>\n" + VARSTRING_MAIN.replace("@ARG@", arg).replace("@VAR@", var))
-    return compile_run(cc, td, "var", [str(main), str(core), str(H2S / "miniz.c")])
-
-
 def source_checks(src):
     errs = []
-    pr, glue, host, cmake, rs = src["pr"], src["glue"], src["host"], src["cmake"], src["rs"]
+    pr, host, rs = src["pr"], src["host"], src["rs"]
     try:
         var = function(pr, "static char *PF_VarString (int\tfirst)")
         if not re.search(r"#ifndef H2W\s*if \(PF_QuakeProgs \(\)\)\s*return PF_QuakeVarString \(first\);\s*#endif",
@@ -282,84 +335,86 @@ def source_checks(src):
         errs.append("LOC_Init does not run from Host_InitLocal")
     if not re.search(r"Host_InitCommands \(\);\s*LOC_Init \(\);", src["svhost"]):
         errs.append("LOC_Init does not run from h2ded's Host_InitLocal (hexen2/server/host.c)")
-    try:
-        refresh = function(glue, "static void LOC_Refresh (void)")
-        if "loc_generation == FS_QuakeGeneration ()" not in refresh or \
-                "loc_generation = FS_QuakeGeneration ();" not in refresh:
-            errs.append("the table does not follow the Quake mount")
-        if "LOC_ParseText (NULL);" not in refresh or \
-                refresh.index("LOC_ParseText (NULL);") > refresh.index("FS_QuakeMode () == FS_QUAKE_NONE"):
-            errs.append("leaving a Quake mode keeps the old table")
-        if not re.search(r'if \(!LOC_LoadFile \(va\("localization/loc_%s\.txt", userlang\)\)\)\s*'
-                         r'LOC_LoadFile \("localization/loc_english\.txt"\);', refresh):
-            errs.append("loc_english.txt is not the fallback")
-        load = function(glue, "static qboolean LOC_LoadFile (const char *file)")
-        if load.index("FS_LoadMallocFile (file, NULL)") > load.index("LOC_ReadKpf (file)"):
-            errs.append("QuakeEX.kpf is read before the search path")
-        kpf = function(glue, "static char *LOC_ReadKpf (const char *file)")
-        if "for (up = 1; up >= 0; up--)" not in kpf or '"%s/QuakeEX.kpf"' not in kpf or \
-                'Sys_fopen (path, "rb")' not in kpf:
-            errs.append("QuakeEX.kpf is not looked for above id1, then in it")
-        lang = function(glue, "static void LOC_Language_f (cvar_t *var)")
-        if "loc_stale = true;" not in lang:
-            errs.append("a language change does not reload")
-        if 'static cvar_t\tquake_language = {"quake_language", "auto", CVAR_ARCHIVE};' not in glue:
-            errs.append("quake_language is not Ironwail's language (auto, archived)")
-        if '"language"' in glue:
-            errs.append("localization.c registers Hexen II's `language' (cl_string.c, #919)")
-        get = function(glue, "const char *LOC_GetString (const char *key)")
-        if "LOC_Refresh ();" not in get:
-            errs.append("LOC_GetString reads a stale table")
-    except (AttributeError, ValueError) as e:
-        errs.append("localization.c: %s" % e)
-    for f in ("loc_core.c", "localization.c"):
-        if "${COMMONDIR}/%s" % f not in cmake:
-            errs.append("%s is not built" % f)
     if 'pub unsafe extern "C" fn FS_QuakePak() -> *const c_char {' not in rs:
         errs.append("quakefs.rs does not export FS_QuakePak")
     return errs
 
 
-def check(cc, src, td):
-    errs = source_checks(src)
-    if errs:
-        return "\n".join(errs)
-    return run_core(cc, src, td) or run_varstring(cc, src, td)
+def build(cc, td, src, *, server=False, mutant=None):
+    # Compile the complete port with the same ABI types used by the engine,
+    # not a second miniz or cvar layout. Only the filesystem is substituted.
+    rs = src["rs"]
+    archive = rs[rs.index("pub type MzFileReadFunc"):rs.index("/// `mz_zip_archive_file_stat`")]
+    name = "server" if server else "client"
+    library = "mutant.a" if mutant == "core" else name + ".a"
+    obj = "mutant.o" if mutant == "pr" else name + ".o"
+    if mutant != "pr":
+        (td / "localization.rs").write_text(src["core"])
+        append = function((RUST / "pr_builtins.rs").read_text(), 'pub unsafe extern "C" fn VM_AppendString(')
+        (td / "driver.rs").write_text(f'''
+#![no_std]
+#![allow(dead_code)]
+use core::ffi::c_char;
+type Text = *const c_char;
+#[no_mangle]
+{append}
+#[path = "{RUST / "cvar.rs"}"] mod cvar;
+#[path = "{RUST / "quakestore.rs"}"] mod quakestore;
+mod quakefs {{
+    use core::ffi::{{c_int, c_void}};
+    {archive}
+}}
+mod localization;
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {{
+    extern "C" {{ fn abort() -> !; }}
+    unsafe {{ abort() }}
+}}
+// compiler_builtins references this even with panic=abort, as in lib.rs.
+#[no_mangle]
+pub extern "C" fn rust_eh_personality() {{}}
+''')
+        rustc = [os.environ.get("RUSTC", "rustc"), "--edition=2021", "--crate-type=staticlib",
+                 "-Cpanic=abort", "driver.rs", "-o", library]
+        if server:
+            rustc += ["--cfg", 'feature="h2ded_target"']
+        subprocess.run(rustc, cwd=td, check=True)
+    if mutant != "core":
+        arg = function(src["pr"], "static const char *PF_QuakeStringArg (int idx, void *userdata)")
+        var = function(src["pr"], "static char *PF_QuakeVarString (int first)")
+        (td / "main.c").write_text(CORE_MAIN + VARSTRING_MAIN.replace("@ARG@", arg).replace("@VAR@", var))
+        cmd = [cc, "-std=gnu99", "-I", str(H2S), "-c", "main.c", "-o", obj]
+        if server:
+            cmd.append("-DSERVERONLY")
+        subprocess.run(cmd, cwd=td, check=True)
+    subprocess.run([cc, "-Wl,--gc-sections", obj, library, "miniz.o", "-o", name],
+                   cwd=td, check=True)
+    r = subprocess.run(["./" + name, "QuakeEX.kpf", "notazip.kpf"], cwd=td, capture_output=True)
+    if r.returncode:
+        return r.stdout.decode("latin-1") or f"{name} exited {r.returncode}"
 
 
 MUTANTS = [
     ("Ironwail's {N} index is ignored", "core",
-     "\t\targ = arg * 10 + *str++ - '0';", "\t\tstr++;", 1),
+     "arg = arg.checked_mul(10)?.checked_add(*p as c_int - 48)?;", "arg = 0;", 1),
     ("a value keeps its surrounding blanks", "core",
-     "\t\t\t\twhile (value_dst != value && (value_dst[-1] == ' ' || value_dst[-1] == '\\t'))",
-     "\t\t\t\twhile (0)", 1),
-    ("Ironwail's trim, which ends the parse at an unquoted value", "core",
-     "\t\t\t\t\t*--value_dst = 0;", "\t\t\t\t{ *value_dst = 0; value_dst--; }", 1),
-    ("escapes are copied raw", "core",
-     "\t\t\t\tif (*value_src == '\\\\' && value_src + 1 != cursor)", "\t\t\t\tif (0)", 1),
-    ("the closing quote is kept", "core",
-     "\t\t\t\tif (*value_src == '\\\"')\n", "\t\t\t\tif (0)\n", 1),
-    ("the BOM is part of the first key", "core",
-     "\t\tcursor += 3;\n", "\t\t;\n", 1),
+     "while written > value &&", "while false &&", 1),
+    ("an unquoted value ends the parse", "core",
+     "count += 1;", """count += 1; if !line.contains(&b'"') { break; }""", 1),
+    ("escapes are copied raw", "core", r"if ch == b'\\' &&", "if false &&", 1),
+    ("the closing quote is kept", "core", """&& line[read] != b'"'""", "", 1),
+    ("the BOM is part of the first key", "core", "{ 3 } else { 0 };", "{ 0 } else { 0 };", 1),
     ("keys are looked up without the `$'", "core",
-     "\tif (!localization.numindices || !key || !*key || *key != '$')\n\t\treturn NULL;\n\tkey++;",
-     "\tif (!localization.numindices || !key || !*key)\n\t\treturn NULL;", 1),
-    ("a collision is not probed past", "core",
-     "\t\twhile (localization.indices[pos])\n\t\t{", "\t\tif (localization.indices[pos])\n\t\t{", 1),
-    ("lookups stop at the first slot", "core",
-     "\t\t++pos;\n\t\tif (pos == localization.numindices)\n\t\t\tpos = 0;\n\t} while (pos != end);",
-     "\t\tbreak;\n\t} while (pos != end);", 1),
-    ("placeholders count with no table", "core",
-     "\tif (!localization.numindices)\n\t\treturn 0;\n\twhile (*str)", "\twhile (*str)", 1),
-    ("UTF-8 is left as bytes", "core",
-     "\t\tUTF8_ToQuake (value, strlen (value) + 1, value);", "\t\t;", 1),
+     "|| *key != b'$' as c_char {\n        return null();\n    }\n    let key = key.add(1);",
+     "{ return null(); }", 1),
+    ("a collision is not probed past", "core", "while *INDICES.add(pos)", "if *INDICES.add(pos)", 1),
+    ("lookups stop at the first slot", "core", "pos = (pos + 1) % SLOTS;", "return null();", 1),
+    ("placeholders count with no table", "core", "if SLOTS == 0 {", "if false {", 1),
+    ("UTF-8 is left as bytes", "core", "UTF8_ToQuake(dst, written - value + 1, dst);", "", 1),
     ("transliteration runs before the lines are split", "core",
-     "\t\t\t/* an unquoted value an escape shortened ends at value_dst */",
-     "\t\t\tUTF8_ToQuake (value, strlen (value) + 1, value);", 1),
-    ("the formatter overruns its buffer", "core",
-     "\t\tif (insert_len > space_left)\n\t\t\tinsert_len = space_left;\n", "", 1),
-    ("the zip read never seeks", "core",
-     "if (ofs > (mz_uint64) LONG_MAX || fseek (f, (long) ofs, SEEK_SET) != 0)", "if (0)", 1),
+     "if let Some(count) = parse(", "UTF8_ToQuake(text, size, text);\n    if let Some(count) = parse(", 1),
+    ("the formatter overruns its buffer", "core", ".min(len - 1 - written)", "", 1),
+    ("the zip read never seeks", "core", "fseek(f, offset as c_long, 0) != 0", "false", 1),
     ("Hexen II's progs are localised too", "pr",
      "#ifndef H2W\n\tif (PF_QuakeProgs ())\n\t\treturn PF_QuakeVarString (first);",
      "#ifndef H2W\n\tif (1)\n\t\treturn PF_QuakeVarString (first);", 1),
@@ -370,17 +425,15 @@ MUTANTS = [
     ("the format starts at the wrong argument", "pr",
      "\t\tint offset = first + 1;", "\t\tint offset = first;", 1),
     ("joined arguments are not localised", "pr",
-     "\t\t\ts = q_strlcat (out, LOC_GetString (G_STRING(OFS_PARM0 + i * 3)), sizeof(out));",
-     "\t\t\ts = q_strlcat (out, G_STRING(OFS_PARM0 + i * 3), sizeof(out));", 1),
+     "\t\t\ts = VM_AppendString (out, sizeof(out), s, LOC_GetString (G_STRING(OFS_PARM0 + i * 3)));",
+     "\t\t\ts = VM_AppendString (out, sizeof(out), s, G_STRING(OFS_PARM0 + i * 3));", 1),
     ("WriteString is not localised", "pr",
      "\t\tMSG_WriteString (WriteDest(), LOC_GetString (G_STRING(OFS_PARM1)));",
      "\t\tMSG_WriteString (WriteDest(), G_STRING(OFS_PARM1));", 1),
-    ("the table outlives the mount", "glue",
-     "\tif (!loc_stale && loc_generation == FS_QuakeGeneration ())", "\tif (!loc_stale)", 1),
-    ("no English fallback", "glue",
-     '\t\tLOC_LoadFile ("localization/loc_english.txt");', "\t\t;", 1),
-    ("the kpf is looked for in id1 only", "glue", "for (up = 1; up >= 0; up--)", "for (up = 0; up >= 0; up--)", 1),
-    ("a language change keeps the old file", "glue", "\tloc_stale = true;\n}", "}", 1),
+    ("the table outlives the mount", "core", "!STALE && GENERATION == generation", "!STALE", 1),
+    ("no English fallback", "core", 'load(c"localization/loc_english.txt".as_ptr());', "", 1),
+    ("the kpf is looked for in id1 only", "core", "[parent(id1), Some(id1)]", "[Some(id1)]", 1),
+    ("a language change keeps the old file", "core", "    STALE = true;", "", 1),
     ("LOC_Init never runs", "host", "\tLOC_Init ();", "", 1),
     ("LOC_Init never runs on h2ded", "svhost", "\tLOC_Init ();", "", 1),
 ]
@@ -397,20 +450,31 @@ def apply(srcs, which, old, new, count):
 
 def main():
     cc = os.environ.get("CC", "cc")
-    srcs = {"core": CORE.read_text(), "glue": GLUE.read_text(), "pr": PR_CMDS.read_text(),
-            "host": HOST.read_text(), "svhost": SV_HOST.read_text(), "cmake": CMAKE.read_text(), "rs": QUAKEFS_RS.read_text()}
+    srcs = {"core": CORE.read_text(), "pr": PR_CMDS.read_text(), "host": HOST.read_text(),
+            "svhost": SV_HOST.read_text(), "rs": QUAKEFS_RS.read_text()}
     with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        subprocess.run([cc, "-c", str(H2S / "miniz.c"), "-o", str(td / "miniz.o")], check=True)
+        (td / "id1").mkdir()
+        with zipfile.ZipFile(td / "id1/QuakeEX.kpf", "w") as z:
+            z.writestr("localization/loc_english.txt", "qc_gold_key = wrong directory")
+            z.writestr("localization/loc_italian.txt", "qc_gold_key = italiano")
         with zipfile.ZipFile(Path(td) / "QuakeEX.kpf", "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("localization/loc_english.txt", ENGLISH.encode("utf-8"))
             z.writestr("localization/loc_french.txt", FRENCH.encode("utf-8"))
             z.writestr("pics/unrelated.lmp", b"\0" * 64)
         (Path(td) / "notazip.kpf").write_bytes(b"PACK" + b"\0" * 64)
-        err = check(cc, srcs, td)
+        err = "\n".join(source_checks(srcs)) or build(cc, td, srcs) or build(cc, td, srcs, server=True)
         if err:
             sys.exit("FAIL:\n" + err)
         missed = []
+        # Reuse the unchanged half of the client fixture. Compilation failures
+        # are errors, not proof that a behavioural mutant was caught.
         for name, which, old, new, count in MUTANTS:
-            if not check(cc, apply(srcs, which, old, new, count), td):
+            mutant = apply(srcs, which, old, new, count)
+            if source_checks(mutant):
+                continue
+            if not build(cc, td, mutant, mutant=which):
                 missed.append(name)
         if missed:
             sys.exit("FAIL: mutants not caught: " + "; ".join(missed))

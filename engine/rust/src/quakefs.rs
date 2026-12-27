@@ -25,10 +25,7 @@
 //
 // 2. Six globals are exported and read by C outside this file:
 //    fs_gamedir_nopath, gameflags, fs_filesize, file_from_pak, oem and
-//    registered.  On every target except wasm32 they are `#[no_mangle]
-//    static`s here; rustc emits those as local symbols in a wasm32 staticlib,
-//    so there the storage is C's, in engine/rust/wasm_globals.c, exactly as
-//    cmd_source and msg_readcount are handled.
+//    registered. Rust owns the same storage on native and wasm32.
 //
 // 3. pack_t and zippack_t embed a hashindex_t by value, so this module uses
 //    the hashindex port's HashIndexC layout rather than restating it, and the
@@ -246,19 +243,9 @@ struct ContentDataC {
     numfiles: c_int,
 }
 
-/// `fshandle_t` from quakefs.h.
-#[repr(C)]
-pub struct FSHandleC {
-    pub file: *mut CFile,
-    pub pak: c_int,
-    pub start: c_long,
-    pub length: c_long,
-    pub pos: c_long,
-    pub data: *mut u8,
-}
-
-/// `FILE` is opaque to the port: it is only ever passed to libc.
-pub type CFile = c_void;
+#[path = "fs_handle.rs"]
+mod fs_handle;
+pub use fs_handle::{CFile, FSHandleC};
 
 const PTR_SIZE: usize = core::mem::size_of::<*mut c_void>();
 const PTR_ALIGN: usize = core::mem::align_of::<*mut c_void>();
@@ -540,85 +527,32 @@ static mut FS_HW_SAVED_FLAGS: c_uint = 0;
 
 /*----------------------------------------------------------------------------
  * the exported globals
- *
- * On every target but wasm32 the port owns the storage; there rustc emits
- * #[no_mangle] statics as local symbols and the C in
- * engine/rust/wasm_globals.c owns it, with these declarations pointing at it.
- * Same names, types and initial values either way.
  *--------------------------------------------------------------------------*/
 
 /// `char fs_gamedir_nopath[MAX_QPATH]` -- the current gamedir's name.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut fs_gamedir_nopath: [c_char; MAX_QPATH] = [0; MAX_QPATH];
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut fs_gamedir_nopath: [c_char; MAX_QPATH];
-}
 
 /// `unsigned int gameflags` -- which editions' data was found at startup.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut gameflags: c_uint = 0;
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut gameflags: c_uint;
-}
 
 /// `long fs_filesize` -- the size of the last file opened through the FS API.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut fs_filesize: c_long = 0;
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut fs_filesize: c_long;
-}
 
 /// `int file_from_pak` -- whether the last file opened came from a pak.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut file_from_pak: c_int = 0;
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut file_from_pak: c_int;
-}
 
 /// `cvar_t oem = {"oem", "0", CVAR_ROM}` -- registered by FS_Init.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
-pub static mut oem: CvarC = CvarC {
-    name: c"oem".as_ptr(),
-    string: c"0".as_ptr() as *mut c_char,
-    flags: CVAR_ROM,
-    value: 0.0,
-    integer: 0,
-    callback: None,
-    next: core::ptr::null_mut(),
-    default_string: core::ptr::null_mut(),
-};
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut oem: CvarC;
-}
+pub static mut oem: CvarC = CvarC::new(c"oem", c"0", CVAR_ROM);
 
 /// `cvar_t registered = {"registered", "0", CVAR_ROM}` -- registered by
 /// FS_Init.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
-pub static mut registered: CvarC = CvarC {
-    name: c"registered".as_ptr(),
-    string: c"0".as_ptr() as *mut c_char,
-    flags: CVAR_ROM,
-    value: 0.0,
-    integer: 0,
-    callback: None,
-    next: core::ptr::null_mut(),
-    default_string: core::ptr::null_mut(),
-};
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut registered: CvarC;
-}
+pub static mut registered: CvarC = CvarC::new(c"registered", c"0", CVAR_ROM);
 
 //============================================================================
 // the four hashindex inlines, reproduced
@@ -829,8 +763,7 @@ extern "C" {
 }
 
 extern "C" {
-    // On Windows, sys_fopen.c's Sys_fopen: UTF-8 path to _wfopen (#647).  The
-    // differential harness runs on Linux and links no sys_fopen.c.
+    // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
     #[cfg_attr(windows, link_name = "Sys_fopen")]
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut LibcFile;
     fn fclose(f: *mut LibcFile) -> c_int;
@@ -1620,7 +1553,7 @@ fn fs_quake_music_leaf(name: &[u8]) -> Option<&[u8]> {
 /// its search path (Quake/bgmusic.c).  Here the Quake install is no search
 /// path -- only its PAKs are mounted, filtered -- and data1/music holds
 /// Hexen II's rips of the same names, so Quake's are asked for by the
-/// private name `quake/music/<leaf>` (bgmusic.c, for a Quake map) and found
+/// private name `quake/music/<leaf>` (for a Quake map) and found
 /// in the Quake mode's own gamedir (userdir first, then the install), then in
 /// the folder of the mounted Quake PAK (its id1).  -1 when none has it.
 unsafe fn fs_quake_music_open(
@@ -3620,8 +3553,6 @@ extern "C" {
     /// Whether this build has a console of its own, which exists only after
     /// FS_Init: the client.  The servers' console is the terminal.
     fn QuakeFS_TargetHasConsole() -> c_int;
-    /// Also true for a graphical build started with -dedicated.
-    fn Zone_TargetDedicated() -> c_int;
     /// Where Quake's data belongs instead of `game`/`-game`: the client's
     /// Mods > Quake, or a server's -quakemaps.
     fn QuakeFS_TargetQuakeDataHint() -> *const c_char;
@@ -4690,7 +4621,7 @@ const FS_QUAKE_PROGS: c_int = 2;
 /// (#1275).  pr_edict.c ED_QuakeKeySound, ED_QuakeTrySound,
 /// ED_QuakeTalkSound, ED_QuakeLightningUse and the boss code play them
 /// under the quake: name, so the client reads them from this PAK alone
-/// (snd_mem.c S_LoadQuakeSound); the lava ball's r_exp3.wav is played by
+/// (effects.rs quake_sample); the lava ball's r_exp3.wav is played by
 /// the client for the explosion Quake's code raised (quake_tent.h).
 /// Hexen II ships none of these names but weapons/r_exp3.wav, which stays
 /// its own: its PAKs are mounted above this one.  HexenWorld's hw/ has its
@@ -4841,7 +4772,7 @@ pub unsafe extern "C" fn FS_QuakeRegistered() -> c_int {
 }
 
 /// `FS_QuakePak` -- the pak0 the mounted Quake PAKs came from, "" when none
-/// is mounted.  localization.c reads QuakeEX.kpf from beside its id1 (#1291).
+/// is mounted.  localization.rs reads QuakeEX.kpf from beside its id1 (#1291).
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakePak() -> *const c_char {
     (&raw const FS_QUAKE_PAK).cast::<c_char>()
@@ -6033,7 +5964,7 @@ pub unsafe extern "C" fn FS_Init() {
             fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));
         }
     }
-    if Zone_TargetDedicated() == 0 {
+    if !crate::zone::dedicated() {
         fs_report_packs();
     }
     if QuakeFS_TargetHasConsole() == 0 {
@@ -6360,7 +6291,7 @@ unsafe fn fs_zip_data_offset(zip: *mut ZipPackC, mut localhdr: u64) -> c_int {
 }
 
 unsafe fn fs_detail_flags() -> c_uint {
-    if Zone_TargetDedicated() != 0 { PRINT_TERMONLY } else { 4 | 8 | PRINT_DEVEL }
+    if crate::zone::dedicated() { PRINT_TERMONLY } else { 4 | 8 | PRINT_DEVEL }
 }
 
 /// Individual packs belong in developer output and the `path` command.

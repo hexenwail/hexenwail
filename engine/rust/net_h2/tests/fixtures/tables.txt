@@ -1,0 +1,46 @@
+counts 2 1
+driver Loopback 0
+Init 1
+Listen 1
+SearchForHosts 1
+Connect 1
+CheckNewConnections 1
+QGetMessage 1
+QSendMessage 1
+SendUnreliableMessage 1
+CanSendMessage 1
+CanSendUnreliableMessage 1
+Close 1
+Shutdown 1
+driver Datagram 0
+Init 1
+Listen 1
+SearchForHosts 1
+Connect 1
+CheckNewConnections 1
+QGetMessage 1
+QSendMessage 1
+SendUnreliableMessage 1
+CanSendMessage 1
+CanSendUnreliableMessage 1
+Close 1
+Shutdown 1
+land UDP 0 0
+Init 1
+Shutdown 1
+Listen 1
+Open_Socket 1
+Close_Socket 1
+Connect 1
+CheckNewConnections 1
+Read 1
+Write 1
+Broadcast 1
+AddrToString 1
+StringToAddr 1
+GetSocketAddr 1
+GetNameFromAddr 1
+GetAddrFromName 1
+AddrCompare 1
+GetSocketPort 1
+SetSocketPort 1

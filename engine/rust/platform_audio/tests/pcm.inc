@@ -1,15 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * libasound's nonblocking PCM protocol, including lookup and ownership. */
-static quakeparms_t args;
-quakeparms_t *host_parms = &args;
 const int tryrates[] = {44100, 48000, 22050, 11025, 96000, 24000, 16000, 8000};
 const int MAX_TRYRATES = sizeof(tryrates) / sizeof(*tryrates);
 int paintedtime, soundtime;
-int COM_CheckParm(const char *name)
-{
-	assert(!strcmp(name, "-alsadev"));
-	return com_argc > 1;
-}
 
 static snd_pcm_t device;
 static snd_pcm_hw_params_t hardware;
@@ -17,7 +10,7 @@ static snd_pcm_sw_params_t software;
 static snd_pcm_channel_area_t area = { pcm_bytes, 0, 32 };
 static int opened, have_hw, have_sw, loaded, lookup, missing, fail_load;
 static int bad_format, bad_channels, bad_rate, odd_buffer, bad_map;
-static const char *failure;
+static const char *failure = "";
 static unsigned long frames_requested;
 static unsigned long map_offset;
 static int event(const char *name)
@@ -154,6 +147,11 @@ int __wrap_dlclose(void *handle)
 }
 void *__wrap_dlsym(void *handle, const char *name)
 {
+#ifndef STANDALONE
+	/* libtest resolves optional libc symbols, not PCM symbols. */
+	extern void *__real_dlsym(void *, const char *);
+	if (handle == RTLD_DEFAULT) return __real_dlsym(handle, name);
+#endif
 	assert(handle == &loaded && loaded);
 	printf("lookup %s\n", name);
 	if (++lookup == missing) return NULL;
@@ -165,6 +163,8 @@ void *__wrap_dlsym(void *handle, const char *name)
 
 static void alsa_case(snd_driver_t *d, const char *fail, int success)
 {
+	int formats = bad_format, layouts = bad_channels, rates = bad_rate;
+	hash = UINT64_C(14695981039346656037);
 	failure = fail;
 	map_offset = 37;
 	lookup = fallback_lines = 0;
@@ -189,7 +189,12 @@ static void alsa_case(snd_driver_t *d, const char *fail, int success)
 	assert(!shm && !opened && !d->GetDMAPos() && (!ok || !descriptor.buffer));
 	/* One intentional delta: the frozen C leaks its loader reference when
 	 * opening the PCM fails. Rust must release it without closing a PCM. */
-	assert(loaded == (reference && !strcmp(fail, "open")));
+	assert(loaded == (ORIGINAL && !strcmp(fail, "open")));
+	if (records)
+		fprintf(records, "alsa %d %d %d %d %d %d %d %d %d %d %d %d %d %s %016" PRIx64 "\n",
+		        desired_channels, desired_bits, desired_speed, com_argc, fail_load, missing,
+		        odd_buffer, formats, layouts, rates, lookup, ok, ok ? descriptor.samples : 0,
+		        *fail ? fail : "-", hash);
 	loaded = 0;
 	bad_rate = bad_channels = bad_format = 0;
 }
@@ -199,6 +204,7 @@ static void test_alsa(snd_driver_t *d)
 	static char *argv[] = {"hexenwail", "-alsadev", "hw:test", NULL};
 	const char *stages[] = {"open", "hw malloc", "hw any", "access", "set buffer", "get buffer",
 		"set period", "hw install", "sw malloc", "current", "start threshold", "stop threshold", "sw install"};
+	bad_rate = bad_channels = bad_format = odd_buffer = 0;
 	com_argv = argv;
 	com_argc = 2; /* -alsadev without a value */
 	desired_speed = 48000; desired_channels = 8; desired_bits = 16;

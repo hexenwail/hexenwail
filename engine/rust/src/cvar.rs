@@ -75,6 +75,26 @@ pub struct CvarC {
     pub default_string: *mut c_char,
 }
 
+impl CvarC {
+    /// Initial state before registration takes ownership of the string.
+    pub const fn new(
+        name: &'static core::ffi::CStr,
+        string: &'static core::ffi::CStr,
+        flags: c_uint,
+    ) -> Self {
+        Self {
+            name: name.as_ptr(),
+            string: string.as_ptr() as *mut c_char,
+            flags,
+            value: 0.0,
+            integer: 0,
+            callback: None,
+            next: core::ptr::null_mut(),
+            default_string: core::ptr::null_mut(),
+        }
+    }
+}
+
 const PTR_SIZE: usize = core::mem::size_of::<*mut CvarC>();
 const PTR_ALIGN: usize = core::mem::align_of::<*mut CvarC>();
 
@@ -100,7 +120,7 @@ const _: () = {
         == align_up(align_up(2 * PTR_SIZE + 12, PTR_ALIGN) + 3 * PTR_SIZE, PTR_ALIGN));
 };
 
-// The layout accessors let the C differential harness and engine/rust/tests/
+// The layout accessors let the fixture replay and engine/rust/tests/
 // abi_layout.c check these against the real cvar_t without restating Rust's
 // offsets in C.  They are compiled for the info_str build too, which is a
 // reader of cvar_t rather than a port of cvar.c.

@@ -1,0 +1,27 @@
+[package]
+name = "quakefs-rs"
+version = "0.0.0"
+edition = "2021"
+publish = false
+autotests = false
+
+[[test]]
+name = "replay"
+path = "tests/replay.rs"
+
+[features]
+client = []
+serveronly = []
+h2w = []
+default = ["cmd", "zone", "cvar", "quakefs", "sizebuf", "strlcpy", "strlcat", "crc"]
+cmd = []
+zone = []
+cvar = []
+quakefs = []
+sizebuf = []
+strlcpy = []
+strlcat = []
+crc = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("sys_win", "vm_callbacks"))'] }

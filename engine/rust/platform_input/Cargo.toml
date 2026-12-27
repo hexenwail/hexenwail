@@ -1,0 +1,9 @@
+[package]
+name = "platform-input-replay"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cmd", "cvar", "strlcpy"))'] }

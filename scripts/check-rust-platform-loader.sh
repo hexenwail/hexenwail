@@ -5,31 +5,29 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-src=tools/platform_loader
-read -ra sdl <<< "$(pkg-config --cflags sdl3)"
-flags=(-Wall -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections
-       -Iengine/hexen2 -Iengine/h2shared -Icommon -I"$work" -I"$src"
-       -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT "${sdl[@]}")
-sed -n '/^typedef void (APIENTRY \*rp_.*_fn)/p' engine/h2shared/gl_programcache.h > "$work/cache_types.inc"
-archive="$work/target/release/libengine_rs.a"
+tests=engine/rust/platform_loader/tests
+fixtures=$tests/fixtures
+bash "$tests/gen_fixtures.sh" --check
+grep -v '^probe ' "$fixtures/platform_vulkan.txt" > "$work/desktop.txt"
 for feature in platform_loader platform_vulkan; do
-    gpu=()
-    if [[ $feature = platform_vulkan ]]; then gpu=(-DUSE_SDL_GPU); fi
+    cargo test --release --offline --manifest-path "$tests/../Cargo.toml" \
+        --features "$feature" | tee "$work/results"
+    for test in gl version_threshold explicit_paths; do
+        grep -Fqx "test replay::$test ... ok" "$work/results"
+    done
+    if [[ $feature == platform_vulkan ]]; then
+        grep -Fqx 'test replay::vulkan ... ok' "$work/results"
+    fi
+
+    # Also exercise the shipping staticlib at the native video/renderer boundary.
     cargo build --release --offline --manifest-path engine/rust/Cargo.toml \
         --target-dir "$work/target" --features "$feature"
-    # Run the startup diagnostics and the full lookup/failure matrix with
-    # each resolver. No SDL library, window, driver or game data is required.
-    cc "${flags[@]}" "${gpu[@]}" -DREFERENCE scripts/gl_loader_test.c -o "$work/reference"
-    cc "${flags[@]}" "${gpu[@]}" scripts/gl_loader_test.c "$archive" -o "$work/port"
-    "$work/reference" > "$work/reference.log"
-    "$work/port" > "$work/port.log"
-    diff -u "$work/reference.log" "$work/port.log"
-    echo "PASS: $feature GL path selection, diagnostics, lookup order and dispatch state"
+    bash "$tests/native.sh" archive "$feature" "$work"
+    if [[ $feature == platform_vulkan ]]; then
+        diff -u "$fixtures/platform_vulkan.txt" "$work/platform_vulkan.txt"
+        diff -u "$fixtures/vk.txt" "$work/vk.txt"
+    else
+        diff -u "$work/desktop.txt" "$work/platform_loader.txt"
+    fi
+    echo "PASS: $feature release replay and engine archive match frozen loader records"
 done
-# The live SDL/VkFormat pairs come from rg_device.c; section GC drops the
-# rest of the renderer. Both probes share one recording Vulkan implementation.
-cc "${flags[@]}" -DUSE_SDL_GPU "$src/vulkan.c" engine/h2shared/rg_device.c "$archive" -o "$work/vulkan"
-"$work/vulkan" reference > "$work/reference.log"
-"$work/vulkan" port > "$work/port.log"
-diff -u "$work/reference.log" "$work/port.log"
-echo 'PASS: Vulkan instance and symbol lifetime, device limits, format masks and largePoints'

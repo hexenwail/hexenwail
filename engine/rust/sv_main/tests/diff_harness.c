@@ -1,19 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
- * diff_harness.c -- engine/rust/src/sv_main_sound.rs against the C original
- * of Hexen II's sv_main.c sound and particle messages, in one binary.
- *
- * run_diff_harness.sh builds this against sv_main_sound_h2.c (-DSERVERONLY,
- * as h2ded compiles it), with the real engine/rust/world_target.c and
- * engine/rust/sv_main_target.c compiled in.
+ * One run records the original or the release Rust sound and particle messages,
+ * under the h2ded layout. Both use production MSG_Write* and SZ_GetSpace.
  *
  * Each case sets up what these functions read -- sv_protocol, sv.datagram
  * (its contents, cursize, maxsize, allowoverflow and overflowed flags),
- * sv.sound_precache, the entity's origin, mins and maxs -- then calls one of
- * the ten exported functions once on the C and once on the Rust, from the
- * same snapshot, and compares byte for byte: the whole datagram buffer,
- * cursize and overflowed, the return value, and every console line with its
- * print level.
+ * sv.sound_precache, entity origin, mins and maxs -- then calls one of the
+ * ten entry points. Record the complete datagram, cursor, overflow status,
+ * return value and console log (including the print level).
  *
  * The inputs sit on the edges the code tests:
  *   - cursize at each message's MAX_DATAGRAM - room threshold, +/-2;
@@ -33,7 +27,7 @@
  *     under both callers.
  *
  * Host_Error and Sys_Error do not return.  A case either can reach runs
- * forked, once per side, and the child reports its log and the state it
+ * forked. The child reports its log and the state it
  * reached; a fatal call in an in-process case is a harness bug and aborts.
  *
  * WHAT THE REFERENCE CALLS.  MSG_Write* and SZ_GetSpace are the
@@ -55,6 +49,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifdef ORIGINAL
+enum { replay = 0 };
+#else
+enum { replay = 1 };
+#endif
 void	c_SV_StartParticle (vec3_t org, vec3_t dir, int color, int count);
 void	c_SV_StartParticle2 (vec3_t org, vec3_t dmin, vec3_t dmax, int color, int effect, int count);
 void	c_SV_StartParticle3 (vec3_t org, vec3_t box, int color, int effect, int count);
@@ -264,12 +263,6 @@ typedef struct
 	int	dup;		/* an index whose name repeats an earlier one, or 0 */
 	vec3_t	e_origin, e_mins, e_maxs;
 } call_t;
-
-typedef struct
-{
-	int	cursize, overflowed, ret;
-	size_t	loglen;
-} outcome_t;
 
 static byte		init_buf[sizeof (sv.datagram_buf)];
 static char		names[MAX_SOUNDS][16];
@@ -691,70 +684,61 @@ static void floor_check (const char *what, long have, long want)
 	}
 }
 
-/* Return the number of bytes appended in-process.  Only seeded cases
- * contribute to the generator's outcome floors and case counts. */
-static int compare_call (long i, const call_t *c, int seeded)
+/* Domain-separate the forked report and the complete in-process result.
+ * One checkpoint per 256 seeded calls; one per directed case. Flush before
+ * fork: the original exits through libc so gcov can write its counters. */
+static uint64_t batch = UINT64_C(14695981039346656037);
+static unsigned records;
+static void fold (const void *ptr, size_t size)
 {
-	static byte	out_c[sizeof (sv.datagram_buf)];
-	static char	log_c[sizeof (logbuf)];
-	static char	fork_c[sizeof (child_report) + 64], fork_r[sizeof (child_report) + 64];
-	outcome_t	oc, orr;
+	const byte *p = ptr;
+	while (size--) batch = (batch ^ *p++) * UINT64_C(1099511628211);
+}
 
-	if (may_be_fatal (c))
+static int record_call (long i, const call_t *c, int seeded)
+{
+	int forked = may_be_fatal (c), appended = 0;
+	fold (&c->fn, sizeof c->fn);
+	fold (&forked, sizeof forked);
+	if (forked)
 	{
-		int	okc = forked_side (0, c, fork_c, sizeof (fork_c));
-		int	okr = forked_side (1, c, fork_r, sizeof (fork_r));
-		if (!okc || !okr || strcmp (fork_c, fork_r) != 0)
-		{
-			problem (i, c, "forked");
-			if (n_problems <= 10)
-				printf ("    C    \"%.200s\"\n    Rust \"%.200s\"\n", fork_c, fork_r);
-		}
+		static char report[sizeof (child_report) + 64];
+		if (!forked_side (replay, c, report, sizeof report))
+			problem (i, c, "child failed");
+		fold (report, strlen (report) + 1);
 		if (seeded)
 		{
 			n_forked++;
-			if (strstr (fork_c, "Host_Error|") || strstr (fork_c, "Sys_Error|"))
-				o_fatal++;
-			if (strstr (fork_c, "SZ_GetSpace"))
-				o_sz_overflow++;
+			if (strstr (report, "Host_Error|") || strstr (report, "Sys_Error|")) o_fatal++;
+			if (strstr (report, "SZ_GetSpace")) o_sz_overflow++;
 		}
-		return 0;
 	}
-
-	setup (c);
-	oc.ret = call_side (0, c);
-	oc.cursize = sv.datagram.cursize;
-	oc.overflowed = sv.datagram.overflowed;
-	oc.loglen = loglen;
-	memcpy (out_c, sv.datagram_buf, sizeof (out_c));
-	memcpy (log_c, logbuf, loglen);
-	log_c[loglen] = 0;
-	if (seeded)
-		count_outcome (c, c->cursize, log_c);
-
-	setup (c);
-	orr.ret = call_side (1, c);
-	orr.cursize = sv.datagram.cursize;
-	orr.overflowed = sv.datagram.overflowed;
-	orr.loglen = loglen;
-
-	if (oc.ret != orr.ret)
-		problem (i, c, "return value");
-	else if (oc.cursize != orr.cursize || oc.overflowed != orr.overflowed)
-		problem (i, c, "cursize/overflowed");
-	else if (memcmp (out_c, sv.datagram_buf, sizeof (out_c)) != 0)
-		problem (i, c, "datagram bytes");
-	else if (oc.loglen != orr.loglen || memcmp (log_c, logbuf, loglen) != 0)
+	else
 	{
-		problem (i, c, "console");
-		if (n_problems <= 10)
-			printf ("    C    \"%.200s\"\n    Rust \"%.*s\"\n", log_c, (int) (loglen > 200 ? 200 : loglen), logbuf);
+		int ret;
+		setup (c);
+		ret = call_side (replay, c);
+		fold (&ret, sizeof ret);
+		fold (&sv.datagram.cursize, sizeof sv.datagram.cursize);
+		fold (&sv.datagram.overflowed, sizeof sv.datagram.overflowed);
+		fold (sv.datagram_buf, sizeof sv.datagram_buf);
+		fold (&loglen, sizeof loglen);
+		fold (logbuf, loglen);
+		logbuf[loglen] = 0;
+		if (seeded) count_outcome (c, c->cursize, logbuf);
+		appended = sv.datagram.cursize - c->cursize;
 	}
-	return oc.cursize - c->cursize;
+	records++;
+	if (!seeded || records % 256 == 0 || records == 120000)
+	{
+		printf ("%s %u %016llx\n", seeded ? "seed" : "packet", records, (unsigned long long)batch);
+		batch = UINT64_C(14695981039346656037);
+		fflush (stdout);
+	}
+	return appended;
 }
-
 /* A rejected sound must return the first error to C without printing or
- * writing. Compare the adapter's eventual diagnostic against the original
+ * writing. Record the adapter's eventual diagnostic
  * too. misc/null.wav takes precedence even over invalid arguments. */
 static void check_sound_errors (void)
 {
@@ -777,17 +761,17 @@ static void check_sound_errors (void)
 		c.channel = cases[k].channel;
 		c.attn = cases[k].attenuation;
 		setup (&c);
-		if (SvMain_TryStartSound (edict (c.ent), c.channel, c.sample,
+		if (replay && (SvMain_TryStartSound (edict (c.ent), c.channel, c.sample,
 					  c.volume, c.attn) != cases[k].result ||
 		    loglen || sv.datagram.cursize != c.cursize ||
-		    memcmp (sv.datagram_buf, init_buf, sizeof init_buf))
+		    memcmp (sv.datagram_buf, init_buf, sizeof init_buf)))
 			problem (k, &c, "sound validation changed state or returned wrong error");
-		compare_call (k, &c, 0);
+		record_call (k, &c, 0);
 	}
 	strcpy (c.sample, "MISC/NULL.WAV");
 	c.cursize = 0;
 	c.volume = -1;
-	if (compare_call (k, &c, 0) != 3)
+	if (record_call (k, &c, 0) != 3)
 		problem (k, &c, "expected a packed stop despite invalid sound arguments");
 }
 
@@ -845,14 +829,14 @@ static void check_packets (void)
 		 * (notably the four-byte check for sound position updates). */
 		c.maxsize = sizeof (sv.datagram_buf);
 		c.cursize = MAX_DATAGRAM - fn_room[c.fn];
-		bytes = compare_call (i++, &c, 0);
+		bytes = record_call (i++, &c, 0);
 		if (bytes <= 0)
 		{
-			problem (i - 1, &c, "C did not emit packet");
+			problem (i - 1, &c, "missing packet");
 			continue;
 		}
 		c.cursize++;
-		compare_call (i++, &c, 0);
+		record_call (i++, &c, 0);
 
 		/* Leave every possible prefix of the packet free, including
 		 * cuts inside shorts and floats.  A merged write changes both
@@ -862,15 +846,34 @@ static void check_packets (void)
 		{
 			c.cursize = c.maxsize - left;
 			c.allowoverflow = 0;
-			compare_call (i++, &c, 0);
+			record_call (i++, &c, 0);
 			c.allowoverflow = 1;
-			compare_call (i++, &c, 0);
+			record_call (i++, &c, 0);
 		}
 	}
-	printf ("packet boundaries: %ld directed cases\n", i - n_cases);
+	printf ("directed packets: %ld directed cases\n", i - n_cases);
 }
 
-int main (void)
+/* A separate property probe spans the packed/large cutoff, every channel
+ * and both protocols with and without the large-entity packet. */
+static void stops (void)
+{
+	call_t c = { .fn = F_STOP, .maxsize = sizeof sv.datagram_buf };
+	for (int large = 0; large < 2; large++) {
+		c.protocol = large ? 100 : 21;
+		for (c.ent = 8190; c.ent <= 8193; c.ent++) {
+			for (c.channel = 0; c.channel < 8; c.channel++) {
+				setup (&c);
+				call_side (replay, &c);
+				printf ("%d %d %d", large, c.ent, c.channel);
+				for (int j = 0; j < sv.datagram.cursize; j++) printf (" %u", sv.datagram_buf[j]);
+				putchar ('\n');
+			}
+		}
+	}
+}
+
+int main (int argc, char **argv)
 {
 	const long	NCASES = 120000;
 	long		i;
@@ -886,17 +889,22 @@ int main (void)
 	for (k = 0; k < sizeof (init_buf); k++)
 		init_buf[k] = (byte) rnd ();
 
-	for (i = 0; i < NCASES; i++)
+	setvbuf (stdout, NULL, _IOLBF, 0);
+	if (argc == 2 && !strcmp (argv[1], "--stops")) { stops (); return 0; }
+	if (argc == 2 && !strcmp (argv[1], "--packets")) records = NCASES;
+	else if (argc != 1) return 2;
+	for (i = records; i < NCASES; i++)
 	{
 		call_t		c;
 
 		gen_call (&c);
-		compare_call (i, &c, 1);
+		record_call (i, &c, 1);
 		n_cases++;
 	}
 	check_packets ();
 	check_sound_errors ();
 
+	if (!n_cases) return n_problems != 0;
 	printf ("outcomes: dropped (datagram full) %ld, large entity sent %ld, large dropped %ld,\n"
 		"          not precached %ld, protocol violation %ld, null.wav %ld, duplicate found %ld,\n"
 		"          SND_OVERFLOW %ld, SND_OVERFLOW2 %ld, both %ld, volume byte %ld, attenuation byte %ld,\n"
@@ -923,10 +931,11 @@ int main (void)
 
 	if (n_problems)
 	{
-		printf ("sv_main_sound differential harness (hexen2): FAIL, %ld problem(s) in %ld cases\n", n_problems, n_cases);
+		printf ("sv_main_sound replay: FAIL, %ld problem(s) in %ld cases\n", n_problems, n_cases);
 		return 1;
 	}
-	printf ("sv_main_sound differential harness (hexen2): PASS (%ld cases: %ld in-process, %ld forked)\n",
+	printf ("sv_main_sound replay: PASS (%ld cases: %ld in-process, %ld forked)\n",
 		n_cases, n_cases - n_forked, n_forked);
 	return 0;
 }
+
