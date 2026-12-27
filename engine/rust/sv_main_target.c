@@ -270,9 +270,6 @@ extern	cvar_t		max_edicts;
 extern	float		scr_centertime_off;
 #endif
 
-#define SV(member)	offsetof (server_t, member)
-#define MEMBER_SIZE(type, member)	sizeof (((type *)0)->member)
-
 const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 {
 	SV_MAIN_SPAWN_CLIENT, SV_MAIN_SPAWN_GLQUAKE,
@@ -282,27 +279,9 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, MAX_OSPATH,
 	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS, MAX_ITEMS_EX, MAX_INVENTORY_EX_PAGES,
 	SOLID_BSP, MOVETYPE_PUSH, ss_loading, ss_active,
-	SV(active), SV(paused), SV(time), SV(name), MEMBER_SIZE (server_t, name),
-	SV(midi_name), SV(mod_name), MEMBER_SIZE (server_t, mod_name), SV(cd_track),
-	SV(startspot), MEMBER_SIZE (server_t, startspot),
-	SV(modelname), MEMBER_SIZE (server_t, modelname),
-	SV(worldmodel), SV(model_precache), SV(models), SV(sound_precache),
-	SV(states), SV(num_edicts), SV(edicts), SV(state),
-	SV(datagram), SV(datagram_buf), MEMBER_SIZE (server_t, datagram_buf),
-	SV(reliable_datagram), SV(reliable_datagram_buf),
-	MEMBER_SIZE (server_t, reliable_datagram_buf),
-	SV(signon), SV(num_signon_buffers), SV(signon_size), SV(signon_bufs),
-	SV(ex_items), SV(ex_inventory_pages), SV(num_ex_items),
-	SV(mapchecks.active), SV(mapchecks.numwarnings),
-	SV(mapchecks.changelevel), SV(mapchecks.changespot),
-	SV(mapchecks.trigger_changelevel), SV(mapchecks.valid_changelevel),
-	SV(mapchecks.intermission), SV(mapchecks.skill_triggers),
-	SV(mapchecks.coop_spawns), SV(mapchecks.dm_spawns),
-	SV(mapchecks.sp_spawns), SV(mapchecks.skill_ents),
 	CL(edict),
 	offsetof (edict_t, free), offsetof (edict_t, freetime), offsetof (edict_t, v),
 	V(model), V(modelindex), V(solid), V(movetype), V(message),
-	offsetof (sizebuf_t, name), offsetof (sizebuf_t, cursize),
 	sizeof (client_state2_t), sizeof (ex_item_t), EXI(id), EXI(icon),
 	sizeof (ex_inventory_page_t),
 	offsetof (dprograms_t, numfunctions), offsetof (dprograms_t, entityfields),

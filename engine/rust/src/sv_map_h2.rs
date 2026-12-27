@@ -51,19 +51,19 @@ struct Autosave {
 }
 
 #[repr(C)]
-struct MapChecks {
-    active: i32,
-    warnings: i32,
-    changelevel: [c_char; 64],
-    changespot: [c_char; 64],
-    trigger_changelevel: i32,
-    valid_changelevel: i32,
-    intermission: i32,
-    skill_triggers: i32,
-    coop_spawns: i32,
-    dm_spawns: i32,
-    sp_spawns: i32,
-    skill_ents: [i32; 3],
+pub struct MapChecks {
+    pub active: i32,
+    pub warnings: i32,
+    pub changelevel: [c_char; 64],
+    pub changespot: [c_char; 64],
+    pub trigger_changelevel: i32,
+    pub valid_changelevel: i32,
+    pub intermission: i32,
+    pub skill_triggers: i32,
+    pub coop_spawns: i32,
+    pub dm_spawns: i32,
+    pub sp_spawns: i32,
+    pub skill_ents: [i32; 3],
 }
 
 // server_t after name. The prefix is also used by standalone network and
@@ -101,5 +101,5 @@ pub struct Map {
     pub ex_inventory_pages: *mut c_void,
     pub num_ex_items: i32,
     autosave: Autosave,
-    mapchecks: MapChecks,
+    pub mapchecks: MapChecks,
 }

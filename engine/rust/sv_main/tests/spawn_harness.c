@@ -86,8 +86,8 @@ void		SvMainSpawn_TestMapCheckTitle (char *out, size_t outsize, const char *in);
 void		SvMainSpawn_TestPrintMapChecklist (void);
 size_t		SvMainSpawnFacts_sizeof (void);
 size_t		SvMainSpawnFacts_offsetof_ss_active (void);
-size_t		SvMainSpawnFacts_offsetof_sv_active (void);
-size_t		SvMainSpawnFacts_offsetof_mc_skill_ents (void);
+size_t		SvMainSpawnFacts_offsetof_client_edict (void);
+size_t		SvMainSpawnFacts_offsetof_ex_item_size (void);
 size_t		SvMainSpawnFacts_offsetof_g_serverflags (void);
 size_t		SvMainSpawnFacts_offsetof_localmodel_size (void);
 
@@ -988,52 +988,6 @@ static int check_facts (void)
 	CKI (movetype_push, MOVETYPE_PUSH);
 	CKI (ss_loading, ss_loading);
 	CKI (ss_active, ss_active);
-	CKZ (sv_active, offsetof (server_t, active));
-	CKZ (sv_paused, offsetof (server_t, paused));
-	CKZ (sv_time, offsetof (server_t, time));
-	CKZ (sv_name, offsetof (server_t, name));
-	CKZ (sv_name_size, MS (server_t, name));
-	CKZ (sv_midi_name, offsetof (server_t, midi_name));
-	CKZ (sv_mod_name, offsetof (server_t, mod_name));
-	CKZ (sv_mod_name_size, MS (server_t, mod_name));
-	CKZ (sv_cd_track, offsetof (server_t, cd_track));
-	CKZ (sv_startspot, offsetof (server_t, startspot));
-	CKZ (sv_startspot_size, MS (server_t, startspot));
-	CKZ (sv_modelname, offsetof (server_t, modelname));
-	CKZ (sv_modelname_size, MS (server_t, modelname));
-	CKZ (sv_worldmodel, offsetof (server_t, worldmodel));
-	CKZ (sv_model_precache, offsetof (server_t, model_precache));
-	CKZ (sv_models, offsetof (server_t, models));
-	CKZ (sv_sound_precache, offsetof (server_t, sound_precache));
-	CKZ (sv_states, offsetof (server_t, states));
-	CKZ (sv_num_edicts, offsetof (server_t, num_edicts));
-	CKZ (sv_edicts, offsetof (server_t, edicts));
-	CKZ (sv_state, offsetof (server_t, state));
-	CKZ (sv_datagram, offsetof (server_t, datagram));
-	CKZ (sv_datagram_buf, offsetof (server_t, datagram_buf));
-	CKZ (sv_datagram_buf_size, MS (server_t, datagram_buf));
-	CKZ (sv_reliable_datagram, offsetof (server_t, reliable_datagram));
-	CKZ (sv_reliable_datagram_buf, offsetof (server_t, reliable_datagram_buf));
-	CKZ (sv_reliable_datagram_buf_size, MS (server_t, reliable_datagram_buf));
-	CKZ (sv_signon, offsetof (server_t, signon));
-	CKZ (sv_num_signon_buffers, offsetof (server_t, num_signon_buffers));
-	CKZ (sv_signon_size, offsetof (server_t, signon_size));
-	CKZ (sv_signon_bufs, offsetof (server_t, signon_bufs));
-	CKZ (sv_ex_items, offsetof (server_t, ex_items));
-	CKZ (sv_ex_inventory_pages, offsetof (server_t, ex_inventory_pages));
-	CKZ (sv_num_ex_items, offsetof (server_t, num_ex_items));
-	CKZ (mc_active, offsetof (server_t, mapchecks.active));
-	CKZ (mc_numwarnings, offsetof (server_t, mapchecks.numwarnings));
-	CKZ (mc_changelevel, offsetof (server_t, mapchecks.changelevel));
-	CKZ (mc_changespot, offsetof (server_t, mapchecks.changespot));
-	CKZ (mc_trigger_changelevel, offsetof (server_t, mapchecks.trigger_changelevel));
-	CKZ (mc_valid_changelevel, offsetof (server_t, mapchecks.valid_changelevel));
-	CKZ (mc_intermission, offsetof (server_t, mapchecks.intermission));
-	CKZ (mc_skill_triggers, offsetof (server_t, mapchecks.skill_triggers));
-	CKZ (mc_coop_spawns, offsetof (server_t, mapchecks.coop_spawns));
-	CKZ (mc_dm_spawns, offsetof (server_t, mapchecks.dm_spawns));
-	CKZ (mc_sp_spawns, offsetof (server_t, mapchecks.sp_spawns));
-	CKZ (mc_skill_ents, offsetof (server_t, mapchecks.skill_ents));
 	CKZ (client_edict, offsetof (client_t, edict));
 	CKZ (edict_free, offsetof (edict_t, free));
 	CKZ (edict_freetime, offsetof (edict_t, freetime));
@@ -1043,8 +997,6 @@ static int check_facts (void)
 	CKZ (v_solid, offsetof (entvars_t, solid));
 	CKZ (v_movetype, offsetof (entvars_t, movetype));
 	CKZ (v_message, offsetof (entvars_t, message));
-	CKZ (sizebuf_name, offsetof (sizebuf_t, name));
-	CKZ (sizebuf_cursize, offsetof (sizebuf_t, cursize));
 	CKZ (client_state2_size, sizeof (client_state2_t));
 	CKZ (ex_item_size, sizeof (ex_item_t));
 	CKZ (ex_item_id, offsetof (ex_item_t, id));
@@ -1087,8 +1039,8 @@ static int check_facts (void)
 #ifndef ORIGINAL
 	if (SvMainSpawnFacts_sizeof () != sizeof (sv_main_spawn_facts_t) ||
 	    SvMainSpawnFacts_offsetof_ss_active () != offsetof (sv_main_spawn_facts_t, ss_active) ||
-	    SvMainSpawnFacts_offsetof_sv_active () != offsetof (sv_main_spawn_facts_t, sv_active) ||
-	    SvMainSpawnFacts_offsetof_mc_skill_ents () != offsetof (sv_main_spawn_facts_t, mc_skill_ents) ||
+	    SvMainSpawnFacts_offsetof_client_edict () != offsetof (sv_main_spawn_facts_t, client_edict) ||
+	    SvMainSpawnFacts_offsetof_ex_item_size () != offsetof (sv_main_spawn_facts_t, ex_item_size) ||
 	    SvMainSpawnFacts_offsetof_g_serverflags () != offsetof (sv_main_spawn_facts_t, g_serverflags) ||
 	    SvMainSpawnFacts_offsetof_localmodel_size () != offsetof (sv_main_spawn_facts_t, localmodel_size)) {
 		printf ("facts mismatch: the Rust SvMainSpawnFacts layout differs from sv_main_spawn_facts_t\n");

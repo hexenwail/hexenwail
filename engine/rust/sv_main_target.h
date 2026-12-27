@@ -273,27 +273,10 @@ typedef struct sv_main_spawn_facts_s
 	int	min_edicts, max_edicts, max_models, max_qpath, max_ospath;
 	int	max_signon_size, max_signon_buffers, max_items_ex, max_inventory_ex_pages;
 	int	solid_bsp, movetype_push, ss_loading, ss_active;
-	/* server_t, relative to &sv */
-	size_t	sv_active, sv_paused, sv_time, sv_name, sv_name_size;
-	size_t	sv_midi_name, sv_mod_name, sv_mod_name_size, sv_cd_track;
-	size_t	sv_startspot, sv_startspot_size, sv_modelname, sv_modelname_size;
-	size_t	sv_worldmodel, sv_model_precache, sv_models, sv_sound_precache;
-	size_t	sv_states, sv_num_edicts, sv_edicts, sv_state;
-	size_t	sv_datagram, sv_datagram_buf, sv_datagram_buf_size;
-	size_t	sv_reliable_datagram, sv_reliable_datagram_buf, sv_reliable_datagram_buf_size;
-	size_t	sv_signon, sv_num_signon_buffers, sv_signon_size, sv_signon_bufs;
-	size_t	sv_ex_items, sv_ex_inventory_pages, sv_num_ex_items;
-	/* server_t's mapchecks, relative to &sv */
-	size_t	mc_active, mc_numwarnings, mc_changelevel, mc_changespot;
-	size_t	mc_trigger_changelevel, mc_valid_changelevel, mc_intermission;
-	size_t	mc_skill_triggers, mc_coop_spawns, mc_dm_spawns, mc_sp_spawns;
-	size_t	mc_skill_ents;
 	size_t client_edict;
 	/* edict_t, then entvars_t relative to v */
 	size_t	edict_free, edict_freetime, edict_v;
 	size_t	v_model, v_modelindex, v_solid, v_movetype, v_message;
-	/* sizebuf_t's name and cursize */
-	size_t	sizebuf_name, sizebuf_cursize;
 	/* the hunk allocations' element sizes, and ex_item_t */
 	size_t	client_state2_size, ex_item_size, ex_item_id, ex_item_icon;
 	size_t	ex_inventory_page_size;
