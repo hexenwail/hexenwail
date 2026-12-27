@@ -49,8 +49,8 @@ mutants=(
 	'KILL|fatbytes in 16-bit units|s/wrapping_add\(31\) >> 3/wrapping_add(31) >> 4/'
 	'WALK|one byte short cleared|s/\Qfat.fill(0);\E/fat[1..].fill(0);/'
 	'WALK|first row flag lost on return|s/return true;/return false;/'
-	'KILL|the guard one byte loose|s/if n as u32 as usize > hf\(\).fatpvs_size \{/if n as u32 as usize > hf().fatpvs_size + 1 {/'
-	'KILL|the guard one byte tight|s/if n as u32 as usize > hf\(\).fatpvs_size \{/if n as u32 as usize >= hf().fatpvs_size {/'
+	'KILL|the guard one byte loose|s/if n as usize > visibility::CAPACITY \{/if n as usize > visibility::CAPACITY + 1 {/'
+	'KILL|the guard one byte tight|s/if n as usize > visibility::CAPACITY \{/if n as usize >= visibility::CAPACITY {/'
 	'KILL|the guard message|s/fat PVS bytes, more than/fat PVS bytes, over/'
 	# the lists
 	'KILL|raven2s not cleared|s/\n    \*\(&raw mut NUMRAVEN2S\) = 0;\n/\n/'

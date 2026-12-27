@@ -166,7 +166,6 @@ const sv_main_inv_facts_t SvMainInv_TargetFacts;
 void *sv_globals[14];
 int host_string_count;
 const char *Host_GetString (int idx) { (void) idx; return NULL; }
-unsigned char *SvMain_FatPvs (void) { return NULL; }
 /* E2 / slice E: sv_main_spawn.rs's accessors and engine calls.  The facts
  * accessors above pull its object in, so each must resolve; none is ever
  * called. */
@@ -194,11 +193,9 @@ FILE *Sys_fopen (const char *path, const char *mode) { (void) path; (void) mode;
 /* Slice G1: sv_ents_hw.rs's facts, fat PVS storage and the model indices it
  * reads from sv_send_hw_target.c; none is ever used. */
 const sv_ents_hw_facts_t SvEntsHw_TargetFacts;
-unsigned char *SvEntsHw_FatPvs (void) { return NULL; }
 int sv_magicmissmodel, sv_ravenmodel, sv_raven2model;
 /* Slice G2: the alpha field offset's storage and the field table the
  * HexenWorld SV_ResolveAlphaField walks; none is ever used. */
-int sv_alpha_field_ofs;
 int ED_NumFieldDefs (void) { abort (); }
 void *ED_FieldDefAt (int i) { (void) i; abort (); }
 /* Slice G4: the player models sv_send_hw_target.c holds and the server globals
@@ -506,7 +503,7 @@ RUST_ACCESSOR(SvMainInitFacts_offsetof_server_size)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_server_signon)
 /* slice G1: sv_ents_hw.rs's facts table, size_ts then ints */
 RUST_ACCESSOR(SvEntsHwFacts_sizeof)
-RUST_ACCESSOR(SvEntsHwFacts_offsetof_fatpvs_size)
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_scale)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_contents_solid)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_msg_packmissile)
 /* slice G2: the last size_t and the last int it added */
@@ -959,7 +956,7 @@ int main (void)
 	OFF(sv_main_init_facts_t, server_signon, SvMainInitFacts, server_signon);
 	/* slice G1 */
 	SIZE(sv_ents_hw_facts_t, SvEntsHwFacts);
-	OFF(sv_ents_hw_facts_t, fatpvs_size, SvEntsHwFacts, fatpvs_size);
+	OFF(sv_ents_hw_facts_t, v_scale, SvEntsHwFacts, v_scale);
 	OFF(sv_ents_hw_facts_t, contents_solid, SvEntsHwFacts, contents_solid);
 	OFF(sv_ents_hw_facts_t, msg_packmissile, SvEntsHwFacts, msg_packmissile);
 	/* slice G2 */

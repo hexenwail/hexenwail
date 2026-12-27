@@ -31,10 +31,8 @@
 // client_state2_t are mirrored below as #[repr(C)]: they hold no pointers
 // and no `long`, so their layout is one on every target.  The harness
 // checks each against the sizes and offsets sv_main_target.c takes from the
-// Hexen II headers.  client_t and qmodel_t members, the cvars, sv and svs
-// come through engine/rust/sv_main_target.c; edict and node layouts through
-// world_target.c (world_hull.rs's facts).  The fat PVS buffer is
-// sv_main_target.c's C storage, sized by the target's MAX_MAP_LEAFS.
+// Hexen II headers. The packet writer reads the live map and settings,
+// and uses world_hull.rs for the edict and node layouts.
 //
 // C SEMANTICS KEPT
 //
@@ -255,7 +253,6 @@ extern "C" {
 
 extern "C" {
     static SvMainEnts_TargetFacts: SvMainEntsFacts;
-    fn SvMain_FatPvs() -> *mut u8;
 
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
@@ -306,13 +303,25 @@ unsafe fn client_byte(client: *mut u8, member: usize) -> *mut u8 {
 #[path = "sv_fat_pvs.rs"]
 mod visibility;
 
+// The frozen replay seeds and compares the untouched tail as well as the row.
+#[cfg_attr(not(feature = "engine_storage"), export_name = "h2_replay_pvs")]
+static mut FAT_PVS: [u8; visibility::CAPACITY] = [0; visibility::CAPACITY];
+
+
 /// SV_FatPVS: the inclusive OR of the PVS of all leafs within 8 units of
 /// `org`.
 unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
     let world = sv.map.worldmodel.cast::<u8>();
     let numleafs = *world.add(ef().model_numleafs).cast::<c_int>();
-    let n = (numleafs + 31) >> 3;
-    let fat = core::slice::from_raw_parts_mut(SvMain_FatPvs(), n as usize);
+    let n = numleafs.wrapping_add(31) >> 3;
+    if n as usize > visibility::CAPACITY {
+        Host_Error(
+            c"SV_FatPVS: %i fat PVS bytes, more than the %i there is room for".as_ptr(),
+            n,
+            visibility::CAPACITY as c_int,
+        );
+    }
+    let fat = core::slice::from_raw_parts_mut((&raw mut FAT_PVS).cast(), n as usize);
     visibility::fill(org.as_ptr(), world, ef().contents_solid, fat);
     fat.as_mut_ptr()
 }

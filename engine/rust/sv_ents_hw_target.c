@@ -1,5 +1,5 @@
 /* sv_ents_hw_target.c -- the facts engine/rust/src/sv_ents_hw.rs needs from
- * hwsv's own headers, the fat PVS storage, the alpha field offset and the
+ * hwsv’s own headers and the
  * server globals it reads.  See sv_ents_hw_target.h.  Nothing here is game
  * logic: each value is an offsetof, a sizeof, a header constant or a global
  * read as it stands.
@@ -13,17 +13,12 @@
 
 #define V(member)	offsetof (entvars_t, member)
 
-/* sv_ents.c's `static byte fatpvs[MAX_MAP_LEAFS/8]' */
-static byte	fatpvs[MAX_MAP_LEAFS/8];
-
-/* sv_ents.c's `static int sv_alpha_field_ofs = -1' (slice G2) */
-int	sv_alpha_field_ofs = -1;
+COMPILE_TIME_ASSERT(hw_pvs_capacity, MAX_MAP_LEAFS == 65535);
 
 const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 {
 	offsetof (qmodel_t, numleafs),
 	offsetof (entvars_t, frame), offsetof (entvars_t, scale),
-	sizeof (fatpvs),
 	offsetof (entvars_t, model), offsetof (edict_t, baseline),
 	offsetof (client_t, protocol), offsetof (client_t, playerclass),
 	offsetof (client_t, delta_sequence),
@@ -83,8 +78,6 @@ const sv_ents_hw_facts_t SvEntsHw_TargetFacts =
 	PF_CROUCH, PF_EFFECTS2, PF_DRAWFLAGS, PF_SCALE, PF_ABSLIGHT,
 	PF_SOUND
 };
-
-unsigned char *SvEntsHw_FatPvs (void)	{ return fatpvs; }
 
 /* slice G4 */
 unsigned char *SvEntsHw_Clients (void)	{ return (unsigned char *) svs.clients; }

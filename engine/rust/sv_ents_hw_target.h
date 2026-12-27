@@ -26,8 +26,6 @@ typedef struct sv_ents_hw_facts_s
 	size_t	model_numleafs;
 	/* entvars_t members, relative to v */
 	size_t	v_frame, v_scale;
-	/* sizeof sv_ents.c's `static byte fatpvs[MAX_MAP_LEAFS/8]' */
-	size_t	fatpvs_size;
 	/* G2: entvars_t's model, relative to v; edict_t's baseline */
 	size_t	v_model, edict_baseline;
 	/* G2: client_t members; sizeof (client_frame_t) and its entities */
@@ -106,15 +104,6 @@ typedef struct sv_ents_hw_facts_s
 } sv_ents_hw_facts_t;
 
 extern const sv_ents_hw_facts_t	SvEntsHw_TargetFacts;
-
-/* The fat PVS buffer SV_FatPVS fills and returns, sized by this target's
- * MAX_MAP_LEAFS. */
-unsigned char	*SvEntsHw_FatPvs (void);
-
-/* sv_ents.c's `static int sv_alpha_field_ofs = -1', which
- * SV_WriteEntitiesToClient reads and SV_ResolveAlphaField sets.  Declared
- * for hwsv in hexenworld/server/server.h. */
-extern int	sv_alpha_field_ofs;
 
 /* G4: what SV_WriteEntitiesToClient and SV_WritePlayersToClient read from
  * the server's own globals, at call time: svs.clients, sv.num_edicts,
