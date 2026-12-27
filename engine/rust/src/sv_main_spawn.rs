@@ -116,15 +116,11 @@ pub struct SvMainSpawnFacts {
     pub max_ospath: c_int,
     pub solid_bsp: c_int,
     pub movetype_push: c_int,
-    pub qmodel_name: usize,
     pub qmodel_numsubmodels: usize,
     pub qmodel_lightdata: usize,
     pub qmodel_visdata: usize,
     pub qmodel_numtextures: usize,
     pub qmodel_textures: usize,
-    pub texture_name: usize,
-    pub texture_width: usize,
-    pub texture_height: usize,
 }
 
 const SS_LOADING: c_int = 0;
@@ -149,12 +145,12 @@ accessor!(
     core::mem::offset_of!(SvMainSpawnFacts, movetype_push)
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_qmodel_name,
-    core::mem::offset_of!(SvMainSpawnFacts, qmodel_name)
+    SvMainSpawnFacts_offsetof_qmodel_numsubmodels,
+    core::mem::offset_of!(SvMainSpawnFacts, qmodel_numsubmodels)
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_texture_height,
-    core::mem::offset_of!(SvMainSpawnFacts, texture_height)
+    SvMainSpawnFacts_offsetof_qmodel_textures,
+    core::mem::offset_of!(SvMainSpawnFacts, qmodel_textures)
 );
 
 #[cfg(feature = "cvar")]
@@ -270,12 +266,6 @@ unsafe fn int_at(base: *mut u8, off: usize) -> *mut c_int {
 #[inline(always)]
 unsafe fn ptr_at<T>(base: *mut u8, off: usize) -> *mut *mut T {
     base.add(off).cast::<*mut T>()
-}
-
-/// A char array member at `off` from `base`.
-#[inline(always)]
-unsafe fn chars_at(base: *mut u8, off: usize) -> *mut c_char {
-    base.add(off).cast::<c_char>()
 }
 
 // Preserve the array bound without borrowing mutable server storage across a host call.
@@ -618,7 +608,7 @@ unsafe fn print_map_checklist() {
                 continue;
             }
             numskies += 1;
-            if !sky_256x128(f, tex) {
+            if !sky_256x128(tex) {
                 oddsized += 1;
             }
         }
@@ -641,14 +631,14 @@ unsafe fn print_map_checklist() {
                 if tex.is_null() {
                     continue;
                 }
-                let name = chars_at(tex, f.texture_name);
-                if !sky_256x128(f, tex) {
+                let name = (&raw const (*tex).name).cast::<c_char>();
+                if !sky_256x128(tex) {
                     CON_Printf(
                         safe,
                         c"      %s (%u x %u)\n".as_ptr(),
                         name,
-                        *tex.add(f.texture_width).cast::<c_uint>(),
-                        *tex.add(f.texture_height).cast::<c_uint>(),
+                        (*tex).width,
+                        (*tex).height,
                     );
                 } else {
                     CON_Printf(safe, c"      %s\n".as_ptr(), name);
@@ -678,22 +668,30 @@ unsafe fn print_map_checklist() {
     CON_Printf(safe, c"\n".as_ptr());
 }
 
+// Common prefix of the GL and software texture_t records.
+#[repr(C)]
+struct TextureHeader {
+    name: [c_char; 16],
+    width: c_uint,
+    height: c_uint,
+}
+
 /// `sv.worldmodel->textures[i]` when it is a texture whose name starts
 /// "sky", else NULL: the C's `if (!tex || strncmp (tex->name, "sky", 3) != 0)
 /// continue;`.
-unsafe fn sky_texture(f: &SvMainSpawnFacts, i: c_int) -> *mut u8 {
-    let textures = *ptr_at::<*mut u8>(worldmodel(), f.qmodel_textures);
+unsafe fn sky_texture(f: &SvMainSpawnFacts, i: c_int) -> *mut TextureHeader {
+    let textures = *ptr_at::<*mut TextureHeader>(worldmodel(), f.qmodel_textures);
     let tex = *textures.offset(i as isize);
-    if tex.is_null() || strncmp(chars_at(tex, f.texture_name), c"sky".as_ptr(), 3) != 0 {
+    if tex.is_null() || strncmp((&raw const (*tex).name).cast::<c_char>(), c"sky".as_ptr(), 3) != 0 {
         return core::ptr::null_mut();
     }
     tex
 }
 
 /// `tex->width == 256 && tex->height == 128`.
-unsafe fn sky_256x128(f: &SvMainSpawnFacts, tex: *mut u8) -> bool {
-    *tex.add(f.texture_width).cast::<c_uint>() == 256
-        && *tex.add(f.texture_height).cast::<c_uint>() == 128
+unsafe fn sky_256x128(tex: *mut TextureHeader) -> bool {
+    (*tex).width == 256
+        && (*tex).height == 128
 }
 
 // --- the spawn ---------------------------------------------------------------
@@ -998,7 +996,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         &raw mut (*ent).v.modelindex,
         &raw mut (*ent).v.solid,
         &raw mut (*ent).v.movetype,
-        chars_at(worldmodel(), f.qmodel_name),
+        worldmodel().cast::<c_char>(),
     );
 
     if coop.integer != 0 {

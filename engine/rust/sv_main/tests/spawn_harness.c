@@ -86,8 +86,8 @@ void		SvMainSpawn_TestMapCheckTitle (char *out, size_t outsize, const char *in);
 void		SvMainSpawn_TestPrintMapChecklist (void);
 size_t		SvMainSpawnFacts_sizeof (void);
 size_t		SvMainSpawnFacts_offsetof_movetype_push (void);
-size_t		SvMainSpawnFacts_offsetof_qmodel_name (void);
-size_t		SvMainSpawnFacts_offsetof_texture_height (void);
+size_t		SvMainSpawnFacts_offsetof_qmodel_numsubmodels (void);
+size_t		SvMainSpawnFacts_offsetof_qmodel_textures (void);
 
 /* ---- the engine's storage ---- */
 server_t	sv;
@@ -969,24 +969,17 @@ static int check_facts (void)
 	CKI (max_ospath, MAX_OSPATH);
 	CKI (solid_bsp, SOLID_BSP);
 	CKI (movetype_push, MOVETYPE_PUSH);
-	CKZ (qmodel_name, offsetof (qmodel_t, name));
 	CKZ (qmodel_numsubmodels, offsetof (qmodel_t, numsubmodels));
 	CKZ (qmodel_lightdata, offsetof (qmodel_t, lightdata));
 	CKZ (qmodel_visdata, offsetof (qmodel_t, visdata));
 #if HARNESS_CLIENT
 	CKZ (qmodel_numtextures, offsetof (qmodel_t, numtextures));
 	CKZ (qmodel_textures, offsetof (qmodel_t, textures));
-	CKZ (texture_name, offsetof (texture_t, name));
-	CKZ (texture_width, offsetof (texture_t, width));
-	CKZ (texture_height, offsetof (texture_t, height));
 	if (MS (texture_t, width) != sizeof (unsigned int) || MS (texture_t, height) != sizeof (unsigned int)) {
 		printf ("facts mismatch: texture_t width/height are not unsigned int\n"); bad = 1; }
 #else
 	CKZ (qmodel_numtextures, 0);
 	CKZ (qmodel_textures, 0);
-	CKZ (texture_name, 0);
-	CKZ (texture_width, 0);
-	CKZ (texture_height, 0);
 #endif
 	if (sizeof (entvars_t) % 4 != 0) {
 		printf ("facts mismatch: entvars_t is not a whole number of fields\n"); bad = 1; }
@@ -994,8 +987,8 @@ static int check_facts (void)
 #ifndef ORIGINAL
 	if (SvMainSpawnFacts_sizeof () != sizeof (sv_main_spawn_facts_t) ||
 	    SvMainSpawnFacts_offsetof_movetype_push () != offsetof (sv_main_spawn_facts_t, movetype_push) ||
-	    SvMainSpawnFacts_offsetof_qmodel_name () != offsetof (sv_main_spawn_facts_t, qmodel_name) ||
-	    SvMainSpawnFacts_offsetof_texture_height () != offsetof (sv_main_spawn_facts_t, texture_height)) {
+	    SvMainSpawnFacts_offsetof_qmodel_numsubmodels () != offsetof (sv_main_spawn_facts_t, qmodel_numsubmodels) ||
+	    SvMainSpawnFacts_offsetof_qmodel_textures () != offsetof (sv_main_spawn_facts_t, qmodel_textures)) {
 		printf ("facts mismatch: the Rust SvMainSpawnFacts layout differs from sv_main_spawn_facts_t\n");
 		bad = 1;
 	}

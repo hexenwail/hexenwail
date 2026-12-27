@@ -113,6 +113,12 @@ static const sv_loading_t sv_loading = {
 };
 #endif
 
+COMPILE_TIME_ASSERT(sv_model_name_first, offsetof (qmodel_t, name) == 0);
+#if SV_MAIN_SPAWN_CLIENT
+COMPILE_TIME_ASSERT(sv_texture_header, offsetof (texture_t, name) == 0 &&
+		    offsetof (texture_t, width) == 16 && offsetof (texture_t, height) == 20);
+#endif
+
 const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 {
 #if SV_MAIN_SPAWN_CLIENT
@@ -126,14 +132,12 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	NULL,
 #endif
 	MAX_OSPATH, SOLID_BSP, MOVETYPE_PUSH,
-	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels),
+	offsetof (qmodel_t, numsubmodels),
 	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
 #if SV_MAIN_SPAWN_CLIENT
 	offsetof (qmodel_t, numtextures), offsetof (qmodel_t, textures),
-	offsetof (texture_t, name), offsetof (texture_t, width),
-	offsetof (texture_t, height),
 #else
-	0, 0, 0, 0, 0,
+	0, 0,
 #endif
 };
 
