@@ -876,7 +876,6 @@ if(EMSCRIPTEN)
     # No MIDI driver (tier 1); MIDI plays through the libTiMidity codec instead
     add_definitions(-D_NO_MIDIDRV)
     set(MIDI_CODEC_FALLBACK ON)
-    list(APPEND PLATFORM_SOURCES ${COMMONDIR}/cd_sdl.c)
 
 elseif(WIN32)
     # Video (SDL3 backend, same as Unix)
@@ -893,9 +892,6 @@ elseif(WIN32)
 
     # MIDI (Windows native midiStream API)
     list(APPEND PLATFORM_SOURCES ${COMMONDIR}/midi_win.c ${COMMONDIR}/mid2strm.c)
-
-    # CD Audio (SDL3 -- falls back to cd_null.c)
-    list(APPEND PLATFORM_SOURCES ${COMMONDIR}/cd_sdl.c)
 
     # Resources
     set(RESOURCES ${COMMONDIR}/win32res.rc)
@@ -939,12 +935,6 @@ elseif(UNIX)
         message(STATUS "FluidSynth MIDI: not found, disabled")
     endif()
 
-    # CD Audio
-    list(APPEND PLATFORM_SOURCES
-        ${COMMONDIR}/cd_sdl.c
-        ${COMMONDIR}/cd_bsd.c
-        ${COMMONDIR}/cd_linux.c
-    )
 endif()
 
 #============================================================================
@@ -998,7 +988,7 @@ endif()
 # Only the listen host can recover with longjmp. Both standalone servers
 # terminate on VM failure; neither needs the client's return bridge.
 set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2 cl_string texteff game_rules draw_charset cl_inlude)
-list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content chase)
+list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content chase cdaudio)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis lightmap_policy render_state platform_input platform_web)
 if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
     list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window reflection)

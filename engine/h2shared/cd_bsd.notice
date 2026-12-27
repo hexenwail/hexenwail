@@ -1,4 +1,8 @@
-/* cd_null.c
+/*
+ * cd_bsd.c
+ *
+ * Copyright (C) 1996-1997  Id Software, Inc.
+ * A few BSD bits taken from the darkplaces project
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -15,38 +19,3 @@
  * with this program; if not, write to the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
-
-#include "quakedef.h"
-#include "cdaudio.h"
-
-int CDAudio_Play(byte track, qboolean looping)
-{
-	return -1;
-}
-
-void CDAudio_Stop(void)
-{
-}
-
-void CDAudio_Pause(void)
-{
-}
-
-void CDAudio_Resume(void)
-{
-}
-
-void CDAudio_Update(void)
-{
-}
-
-int CDAudio_Init(void)
-{
-	if (!safemode && !COM_CheckParm("-nocdaudio"))
-		CDAudio_ProbeFailed("this build does not support CD drives\n");
-	return -1;
-}
-
-void CDAudio_Shutdown(void)
-{
-}

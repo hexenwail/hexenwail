@@ -350,8 +350,8 @@ static CMD_ENGINE_DEFAULTS: &[u8] =
     b"alias zoom_in \"togglezoom\"\nalias zoom_out \"togglezoom\"\n\0";
 
 /// `cmd_engine_music_defaults[]` -- Music Type "ALL CODECS", injected after
-/// Raven's own default.cfg on clients with sound. CD ONLY plays a real disc only on Linux
-/// (cd_linux.c); elsewhere cd_sdl.c falls back to cd_null.c.  #786.
+/// Raven's own default.cfg on clients with sound. CD ONLY can use physical
+/// drives on Linux and BSD; elsewhere it uses track files. #786.
 static CMD_ENGINE_MUSIC_DEFAULTS: &[u8] = b"bgmtype midi\nbgm_extmusic 1\n\0";
 
 /// `cmd_engine_view_defaults[]` -- the "Full" HUD over Raven's "viewsize

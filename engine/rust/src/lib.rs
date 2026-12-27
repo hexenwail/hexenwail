@@ -456,6 +456,8 @@ pub mod host_save;
 pub mod cl_content;
 #[cfg(feature = "chase")]
 pub mod chase;
+#[cfg(feature = "cdaudio")]
+pub mod cdaudio;
 #[cfg(feature = "sv_quakestats")]
 pub mod sv_quakestats;
 #[cfg(feature = "sv_redirect_hw")]
