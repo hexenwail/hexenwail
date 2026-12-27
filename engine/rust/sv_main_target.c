@@ -11,7 +11,13 @@
 
 #include "sv_sound_target.inc"
 
-const size_t SvMain_ModelNumleafs = offsetof (qmodel_t, numleafs);
+#if defined(SERVERONLY)
+const int SvMain_ModelKind = 0;
+#elif defined(GLQUAKE)
+const int SvMain_ModelKind = 2;
+#else
+const int SvMain_ModelKind = 1;
+#endif
 COMPILE_TIME_ASSERT(h2_pvs_capacity, MAX_MAP_LEAFS == 65535);
 
 COMPILE_TIME_ASSERT(inventory_slots, MAX_INVENTORY_EX == 32 && MAX_QPATH == 64);
@@ -61,24 +67,7 @@ void SV_CreateBaseline (void)
 	}
 }
 
-#if !defined(SERVERONLY) && defined(GLQUAKE)
-#define SV_MAIN_CONNECT_MODEL_EFFECTS	1
-#else
-#define SV_MAIN_CONNECT_MODEL_EFFECTS	0
-#endif
-
-const sv_main_connect_facts_t SvMainConnect_TargetFacts =
-{
-	ENGINE_VERSION,
-	SV_MAIN_CONNECT_MODEL_EFFECTS,
-#if SV_MAIN_CONNECT_MODEL_EFFECTS
-	offsetof (qmodel_t, ex_flags), offsetof (qmodel_t, glow_settings),
-#else
-	0, 0,
-#endif
-};
-
-const size_t SvMain_ModelEntities = offsetof (qmodel_t, entities);
+const double SvMain_EngineVersion = ENGINE_VERSION;
 
 /* Keep recovery on this side of the save stream ABI. */
 extern int SV_TryLoadInventory (FILE *file);
@@ -130,13 +119,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	(int *)&flush_textures,
 #else
 	NULL,
-#endif
-	offsetof (qmodel_t, numsubmodels),
-	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
-#if SV_MAIN_SPAWN_CLIENT
-	offsetof (qmodel_t, numtextures), offsetof (qmodel_t, textures),
-#else
-	0, 0,
 #endif
 };
 

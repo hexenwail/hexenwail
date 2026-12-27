@@ -16,22 +16,8 @@
 
 #include "sv_sound_target.h"
 
-extern const size_t SvMain_ModelNumleafs;
-
-/* sv_main_connect.rs (#469 slice D) */
-typedef struct sv_main_connect_facts_s
-{
-	/* ENGINE_VERSION, a double literal in the C */
-	double	engine_version;
-	/* qmodel_t model effects: 1 when the target compiles the
-	 * !SERVERONLY && GLQUAKE block of SV_SendServerinfo, else 0.
-	 * The two offsets are only read when model_effects is 1. */
-	int	model_effects;
-	size_t	qmodel_ex_flags, qmodel_glow_settings;
-} sv_main_connect_facts_t;
-
-extern const sv_main_connect_facts_t	SvMainConnect_TargetFacts;
-
+extern const int SvMain_ModelKind;
+extern const double SvMain_EngineVersion;
 
 typedef enum
 {
@@ -50,8 +36,6 @@ typedef enum
 sv_baseline_result_t SvMain_TryCreateBaseline (void);
 void SV_CreateBaseline (void);
 
-extern const size_t SvMain_ModelEntities;
-
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
  * readout. Loading state is absent on dedicated builds; only GL builds
  * provide the texture flush flag. */
@@ -68,11 +52,6 @@ typedef struct sv_main_spawn_facts_s
 {
 	const sv_loading_t *loading;
 	int *flush_textures;
-	/* qmodel_t */
-	size_t	qmodel_numsubmodels, qmodel_lightdata;
-	size_t	qmodel_visdata;
-	/* Only clients have a texture list. */
-	size_t	qmodel_numtextures, qmodel_textures;
 } sv_main_spawn_facts_t;
 
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;

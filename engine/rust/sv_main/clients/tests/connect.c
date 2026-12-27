@@ -335,26 +335,13 @@ static float rng_float (void)
 	}
 }
 
-/* ---- the facts table, checked against this compile's headers ---- */
+/* The version literal is supplied by the target. */
 static int check_facts (void)
 {
-	const sv_main_connect_facts_t *f = &SvMainConnect_TargetFacts;
-	int bad = 0;
-#define CKZ(name, expect) \
-	if (f->name != (size_t)(expect)) { \
-		printf ("facts mismatch: %s = %zu, header says %zu\n", \
-			#name, f->name, (size_t)(expect)); bad = 1; }
-	if (f->engine_version != ENGINE_VERSION) {
-		printf ("facts mismatch: engine_version = %f, header says %f\n",
-			f->engine_version, ENGINE_VERSION); bad = 1; }
-#if !defined(SERVERONLY) && defined(GLQUAKE)
-	CKZ (qmodel_ex_flags, offsetof (qmodel_t, ex_flags));
-	CKZ (qmodel_glow_settings, offsetof (qmodel_t, glow_settings));
-#endif
-#undef CKZ
-	if (!bad)
-		fprintf (stderr, "layouts: sv_main_connect facts match the headers\n");
-	return bad;
+	if (SvMain_EngineVersion != ENGINE_VERSION) {
+		fprintf (stderr, "engine version mismatch\n"); return 1;
+	}
+	return 0;
 }
 
 /* ---- per-case backing stores ---- */
