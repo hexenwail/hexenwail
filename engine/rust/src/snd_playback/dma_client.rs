@@ -857,14 +857,7 @@ pub unsafe extern "C" fn S_UnblockSound() {
     }
 }
 
-pub(super) unsafe fn midi_gain() -> f32 {
-    let level = if midi_volume.value < 0.0 {
-        bgmvolume.value
-    } else {
-        midi_volume.value / 100.0
-    };
-    level.clamp(0.0, 1.0)
-}
+use super::music::midi::midi_gain;
 
 unsafe fn mute_level(level: *mut CvarC, saved: *mut CvarC, restore: bool) {
     // +mute can run while early config values are locked against default.cfg.

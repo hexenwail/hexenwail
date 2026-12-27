@@ -8,8 +8,7 @@
 use super::super::{
     atoi,
     dma_client::{
-        bgmtype, bgmvolume, midi_gain, paintedtime, s_rawend, s_rawsamples, shm, PRINT_DEVEL,
-        PRINT_DIAG_SND,
+        bgmtype, bgmvolume, paintedtime, s_rawend, s_rawsamples, shm, PRINT_DEVEL, PRINT_DIAG_SND,
     },
 };
 use super::*;
@@ -17,32 +16,7 @@ use crate::{cvar::CvarC, quakefs::FSHandleC};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
 type Text = *const c_char;
-type MidiAction = Option<unsafe extern "C" fn(*mut *mut c_void)>;
-
-// midi_drv.h: drivers own the opaque handle and may clear it during advance.
-#[repr(C)]
-pub struct MidiDriver {
-    available: i32,
-    desc: Text,
-    initialize: Option<unsafe extern "C" fn() -> i32>,
-    shutdown: Option<unsafe extern "C" fn()>,
-    open: Option<unsafe extern "C" fn(Text) -> *mut c_void>,
-    advance: MidiAction,
-    rewind: MidiAction,
-    close: MidiAction,
-    pause: MidiAction,
-    resume: MidiAction,
-    setvol: Option<unsafe extern "C" fn(*mut *mut c_void, f32)>,
-    next: *mut MidiDriver,
-}
-
-#[repr(C)]
-pub struct MidiHandle {
-    handle: *mut c_void,
-    driver: *mut MidiDriver,
-    volume: f32,
-    paused: i32,
-}
+use super::midi::*;
 
 // snd_codec.h. Only the type at the head of snd_codec_t is read here.
 #[repr(C)]
@@ -111,14 +85,6 @@ pub static mut bgmstream: *mut Stream = ptr::null_mut();
 #[no_mangle]
 pub static mut bgm_remap_names: [[c_char; 32]; 256] = [[0; 32]; 256];
 
-const CLOSED: MidiHandle = MidiHandle {
-    handle: ptr::null_mut(),
-    driver: ptr::null_mut(),
-    volume: 0.0,
-    paused: 0,
-};
-static mut MIDI_HANDLE: MidiHandle = CLOSED;
-static mut DRIVERS: *mut MidiDriver = ptr::null_mut();
 static mut REGISTERED: i32 = 0;
 static mut NO_EXTMUSIC: bool = false;
 static mut STARTUP: i32 = PENDING;
@@ -229,13 +195,6 @@ unsafe extern "C" fn remap_command() {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn BGM_RegisterMidiDRV(driver: *mut c_void) {
-    let driver = driver.cast::<MidiDriver>();
-    (*driver).next = DRIVERS;
-    DRIVERS = driver;
-}
-
 // Order breaks ties between files at the same search-path priority. Try
 // native MIDI before the streaming codec even for an explicit .mid name.
 const MOD: u32 = 1 << 1;
@@ -316,7 +275,7 @@ unsafe fn report_formats() {
 
 #[no_mangle]
 pub unsafe extern "C" fn BGM_Init() -> i32 {
-    MIDI_HANDLE = CLOSED;
+    reset_midi();
     Cvar_RegisterVariable(&raw mut bgm_extmusic);
     Cmd_AddCommand(c"music".as_ptr(), Some(play_command));
     Cmd_AddCommand(c"music_pause".as_ptr(), Some(BGM_Pause));
@@ -355,58 +314,6 @@ pub unsafe extern "C" fn BGM_Shutdown() {
     BGM_Stop();
     REGISTERED = 0;
     DRIVERS = ptr::null_mut();
-}
-
-// An explicit pause is independent of a temporary pause at zero volume.
-#[no_mangle]
-pub unsafe extern "C" fn BGM_MidiOpened(m: *mut MidiHandle, driver: *mut MidiDriver) {
-    (*m).driver = driver;
-    (*m).paused = 0;
-    (*m).volume = midi_gain();
-    if (*m).volume == 0.0 {
-        (*driver).pause.unwrap()(&raw mut (*m).handle);
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn BGM_MidiPause(m: *mut MidiHandle, paused: i32) {
-    (*m).paused = paused;
-    if paused != 0 {
-        (*(*m).driver).pause.unwrap()(&raw mut (*m).handle);
-    } else if (*m).volume != 0.0 && midi_gain() != 0.0 {
-        (*(*m).driver).resume.unwrap()(&raw mut (*m).handle);
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn BGM_UpdateMidi(m: *mut MidiHandle) {
-    let volume = midi_gain();
-    let handle = &raw mut (*m).handle;
-    if (*m).volume != volume {
-        (*(*m).driver).setvol.unwrap()(handle, volume);
-        if volume == 0.0 {
-            (*(*m).driver).pause.unwrap()(handle);
-        } else if (*m).volume == 0.0 && (*m).paused == 0 {
-            (*(*m).driver).resume.unwrap()(handle);
-        }
-        (*m).volume = volume;
-    }
-    (*(*m).driver).advance.unwrap()(handle);
-}
-
-unsafe fn open_midi(filename: Text) -> bool {
-    let mut driver = DRIVERS;
-    while !driver.is_null() {
-        if (*driver).available != 0 {
-            MIDI_HANDLE.handle = (*driver).open.unwrap()(filename);
-            if !MIDI_HANDLE.handle.is_null() {
-                BGM_MidiOpened(&raw mut MIDI_HANDLE, driver);
-                return true;
-            }
-        }
-        driver = (*driver).next;
-    }
-    false
 }
 
 unsafe fn search(kind: i32, name: Text, track: i32, looping: i32) -> i32 {
@@ -685,10 +592,6 @@ pub unsafe extern "C" fn BGM_PlayMapMusic(midi_name: Text, cdtrack: u8, looping:
     }
 }
 
-const CLOSE: i32 = 0;
-const PAUSE: i32 = 1;
-const RESUME: i32 = 2;
-
 unsafe fn control(command: i32) {
     let old = if bgmstream.is_null() {
         -1
@@ -701,15 +604,7 @@ unsafe fn control(command: i32) {
         &mut *(&raw mut STARTUP),
         &mut *(&raw mut s_rawend),
     );
-    if !MIDI_HANDLE.handle.is_null() {
-        if command == CLOSE {
-            (*MIDI_HANDLE.driver).close.unwrap()(&raw mut MIDI_HANDLE.handle);
-            MIDI_HANDLE.handle = ptr::null_mut();
-            MIDI_HANDLE.driver = ptr::null_mut();
-        } else {
-            BGM_MidiPause(&raw mut MIDI_HANDLE, (command == PAUSE) as i32);
-        }
-    }
+    control_midi(command);
     if !bgmstream.is_null() {
         (*bgmstream).status = status;
         if command == CLOSE {
@@ -795,9 +690,7 @@ pub unsafe extern "C" fn BGM_Update() {
     if STARTUP == PLAYING && startup(1) {
         BGM_Stop();
     }
-    if !MIDI_HANDLE.handle.is_null() {
-        BGM_UpdateMidi(&raw mut MIDI_HANDLE);
-    }
+    advance_midi();
     if !bgmstream.is_null() {
         BGM_UpdateStream();
     }

@@ -213,7 +213,11 @@ derived_map() {
 	engine/rust/src/snd_playback/music.rs   engine/h2shared/bgmusic.notice
 	engine/rust/src/snd_playback/dma_client.rs    engine/h2shared/snd_dma.notice
 	engine/rust/src/snd_playback/music_client.rs  engine/h2shared/bgmusic.notice
-	engine/rust/src/snd_playback/music_client.rs  engine/h2shared/midi_drv.h
+	engine/rust/src/snd_playback/midi.rs    engine/h2shared/midi_drv.h
+	engine/rust/src/snd_playback/midi.rs    engine/h2shared/bgmusic.notice
+	engine/rust/src/snd_playback/silent.rs  engine/h2shared/snd_null.notice
+	engine/rust/src/snd_playback/silent.rs  engine/h2shared/bgmnull_midi.notice
+	engine/rust/src/snd_playback/silent.rs  engine/h2shared/bgmnull_none.notice
 	engine/rust/src/platform_input.rs       engine/rust/platform_input/tests/original.c
 	engine/rust/src/platform_input/motion.rs engine/rust/platform_input/tests/original.c
 	engine/rust/src/platform_input/devices.rs engine/rust/platform_input/tests/original.c

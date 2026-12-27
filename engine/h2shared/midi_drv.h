@@ -60,7 +60,7 @@ typedef struct midi_handle_s
 	qboolean	paused;
 } midi_handle_t;
 
-#if defined(_NO_SOUND) || defined(PLAYBACK_ORACLE)
+#ifdef PLAYBACK_ORACLE
 static inline void BGM_MidiOpened (midi_handle_t *m, midi_driver_t *driver)
 {
 	m->driver = driver;
