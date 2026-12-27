@@ -230,10 +230,6 @@ extern "C" {
     fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
     #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
-    #[cfg(feature = "vm_callbacks")]
-    fn Host_RecordError(message: *const c_char);
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn Host_Error(format: *const c_char, ...) -> !;
     fn COM_SkipPath(pathname: *const c_char) -> *const c_char;
     fn strncmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
 }
@@ -991,13 +987,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     // create a baseline for more efficient communications
     let error = SvMain_TryCreateBaseline();
     if !error.is_null() {
-        #[cfg(feature = "vm_callbacks")]
-        {
-            Host_RecordError(error);
-            return Err(crate::vm_callback::Cancelled);
-        }
-        #[cfg(not(feature = "vm_callbacks"))]
-        Host_Error(c"%s".as_ptr(), error);
+        return crate::vm_callback::host_error(error);
     }
 
     // How much of the signon budget this map actually used (uhexen2-z5wt).

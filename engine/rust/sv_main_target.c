@@ -1,6 +1,5 @@
 /* sv_main_target.c -- the facts engine/rust/src/sv_main_*.rs need from
- * Hexen II headers, plus the
- * C error boundaries for sound and signon. See sv_main_target.h.
+ * Hexen II headers and the sound error boundary. See sv_main_target.h.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
@@ -23,32 +22,6 @@ COMPILE_TIME_ASSERT(h2_pvs_capacity, MAX_MAP_LEAFS == 65535);
 COMPILE_TIME_ASSERT(inventory_slots, MAX_INVENTORY_EX == 32 && MAX_QPATH == 64);
 
 COMPILE_TIME_ASSERT(quake_stats_slots, MAX_CLIENTS == 16);
-
-extern	double		realtime;
-
-
-/* sv_main_connect.rs (#469 slice D) */
-static FUNC_NORETURN void SvMain_SignonFull (void)
-{
-	Host_Error ("Too much signon data for this map: %d buffers of %d "
-		    "bytes are full.  Raise MAX_SIGNON_BUFFERS (server.h) "
-		    "or cut static entities / ambient sounds.",
-		    MAX_SIGNON_BUFFERS, MAX_SIGNON_SIZE);
-}
-
-void SV_ReserveSignonSpace (int length)
-{
-	switch (SvMain_TryReserveSignonSpace (length))
-	{
-	case SV_RESERVE_OK:
-		return;
-	case SV_RESERVE_TOO_LARGE:
-		Sys_Error ("%s: %d byte record does not fit a %d byte signon buffer",
-			   __func__, length, MAX_SIGNON_SIZE);
-	case SV_RESERVE_FULL:
-		SvMain_SignonFull ();
-	}
-}
 
 const double SvMain_EngineVersion = ENGINE_VERSION;
 

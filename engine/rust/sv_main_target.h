@@ -19,14 +19,6 @@
 extern const int SvMain_ModelKind;
 extern const double SvMain_EngineVersion;
 
-typedef enum
-{
-	SV_RESERVE_OK,
-	SV_RESERVE_TOO_LARGE,
-	SV_RESERVE_FULL
-} sv_reserve_result_t;
-sv_reserve_result_t SvMain_TryReserveSignonSpace (int length);
-
 /* NULL on success; consume the diagnostic before the next va() call. */
 const char *SvMain_TryCreateBaseline (void);
 
