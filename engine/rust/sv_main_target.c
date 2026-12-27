@@ -50,23 +50,6 @@ void SV_ReserveSignonSpace (int length)
 	}
 }
 
-/* Even a float-angle baseline plus the final trailer fits an empty buffer.
- * This is the spawn path; it must not call the QC reservation adapter from
- * inside the Rust baseline loop. */
-COMPILE_TIME_ASSERT(sv_baseline_fits, MAX_SIGNON_SIZE >= 29 + 2);
-void SV_CreateBaseline (void)
-{
-	switch (SvMain_TryCreateBaseline ())
-	{
-	case SV_BASELINE_OK:
-		return;
-	case SV_BASELINE_MODEL_LIMIT:
-		Host_Error ("jsHexen2 protocol 19 supports only 511 model precaches");
-	case SV_BASELINE_FULL:
-		SvMain_SignonFull ();
-	}
-}
-
 const double SvMain_EngineVersion = ENGINE_VERSION;
 
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks

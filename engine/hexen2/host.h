@@ -84,6 +84,9 @@ void Host_WriteConfiguration (const char *fname);
 void Host_Callback_Notify (cvar_t *var);	/* callback function for CVAR_NOTIFY */
 /* Host_Error and Host_EndGame doesn't return either due to Sys_Error() or longjmp() */
 FUNC_NORETURN void Host_Error (const char *error, ...) FUNC_PRINTF(1,2);
+#ifndef SERVERONLY
+void Host_RecordError (const char *message);
+#endif
 FUNC_NORETURN void Host_EndGame (const char *message, ...) FUNC_PRINTF(1,2);
 #ifdef __WATCOMC__
 #pragma aux Host_Error aborts;
