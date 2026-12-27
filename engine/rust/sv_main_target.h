@@ -230,10 +230,8 @@ typedef struct sv_main_inv_facts_s
 extern const sv_main_inv_facts_t	SvMainInv_TargetFacts;
 
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
- * readout. Remaining offsets cover client, edict, inventory and model data. The two
- * build facts stand in for SV_SpawnServer's `#if !defined(SERVERONLY)' and
- * `#ifdef GLQUAKE' arms: this file is compiled per target, so it answers
- * them for the target, and the one Rust archive branches on the answer. */
+ * readout. Loading state is absent on dedicated builds; only GL builds
+ * provide the texture flush flag. */
 
 /* sv_main.c's map_checks status, for SV_PrintMapCheck (sv_main_variadic.c) */
 typedef enum
@@ -247,12 +245,18 @@ typedef enum
 /* C-variadic, so it stays C (sv_main_variadic.c); sv_main_spawn.rs calls it */
 void	SV_PrintMapCheck (mapcheck_t status, const char *format, ...);
 
+typedef struct sv_loading_s
+{
+	float *center_time_off;
+	int *total, *current, *stage;
+	void (*show)(void);
+	void (*end)(void);
+} sv_loading_t;
+
 typedef struct sv_main_spawn_facts_s
 {
-	/* 1 when this target compiles SV_SpawnServer's !SERVERONLY arms (the
-	 * loading plaque, scr_centertime_off) and SV_PrintMapChecklist's sky
-	 * texture block; 1 when it compiles the GLQUAKE flush_textures line */
-	int	client_build, glquake_build;
+	const sv_loading_t *loading;
+	int *flush_textures;
 	/* printsys.h's flags, the mapcheck_t values */
 	int	print_normal, print_devel, print_safe;
 	int	mapcheck_failed, mapcheck_partial, mapcheck_ok, mapcheck_na;
@@ -280,17 +284,6 @@ typedef struct sv_main_spawn_facts_s
 } sv_main_spawn_facts_t;
 
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
-
-/* client builds' globals and calls; NULL, and calls that do nothing, in
- * h2ded, where sv_main_spawn.rs never reaches them (client_build is 0) */
-float		*SvMainSpawn_CenterTimeOff (void);	/* &scr_centertime_off */
-int		*SvMainSpawn_TotalLoadingSize (void);	/* &total_loading_size */
-int		*SvMainSpawn_CurrentLoadingSize (void);	/* &current_loading_size */
-int		*SvMainSpawn_LoadingStage (void);	/* &loading_stage */
-void		SvMainSpawn_ShowLoadingSize (void);	/* D_ShowLoadingSize () */
-void		SvMainSpawn_EndLoadingPlaque (void);	/* SCR_EndLoadingPlaque () */
-/* GLQUAKE's &flush_textures; NULL elsewhere (glquake_build is 0) */
-int		*SvMainSpawn_FlushTextures (void);
 
 /* sv_main_init.rs (#469 slice F): SV_Init, SV_Protocol_f, Max_Edicts_f,
  * SV_Edicts and Sv_Edicts_f.  Besides the constants and layouts, the facts
