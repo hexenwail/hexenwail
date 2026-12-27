@@ -83,6 +83,7 @@
 
 use crate::cvar::CvarC;
 use crate::sv_settings_h2::{coop, deathmatch};
+use crate::edict_h2::Edict;
 use crate::server_client_h2::{map::Item, InventoryPage};
 use crate::server_client_h2::{self as server, host_client, is_js19, pr_functions, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
@@ -131,14 +132,6 @@ pub struct SvMainSpawnFacts {
     pub movetype_push: c_int,
     pub ss_loading: c_int,
     pub ss_active: c_int,
-    pub edict_free: usize,
-    pub edict_freetime: usize,
-    pub edict_v: usize,
-    pub v_model: usize,
-    pub v_modelindex: usize,
-    pub v_solid: usize,
-    pub v_movetype: usize,
-    pub v_message: usize,
     pub client_state2_size: usize,
     pub qmodel_name: usize,
     pub qmodel_numsubmodels: usize,
@@ -170,10 +163,6 @@ accessor!(
 accessor!(
     SvMainSpawnFacts_offsetof_ss_active,
     core::mem::offset_of!(SvMainSpawnFacts, ss_active)
-);
-accessor!(
-    SvMainSpawnFacts_offsetof_edict_free,
-    core::mem::offset_of!(SvMainSpawnFacts, edict_free)
 );
 accessor!(
     SvMainSpawnFacts_offsetof_client_state2_size,
@@ -296,12 +285,6 @@ unsafe fn facts() -> &'static SvMainSpawnFacts {
 #[inline(always)]
 unsafe fn int_at(base: *mut u8, off: usize) -> *mut c_int {
     base.add(off).cast::<c_int>()
-}
-
-/// A float member at `off` from `base`.
-#[inline(always)]
-unsafe fn float_at(base: *mut u8, off: usize) -> *mut c_float {
-    base.add(off).cast::<c_float>()
 }
 
 /// A pointer member at `off` from `base`.
@@ -596,13 +579,12 @@ unsafe fn print_map_checklist() {
             buf.as_ptr().cast::<c_char>(),
         );
     } else {
-        let edicts = sv.map.edicts.cast::<u8>();
-        let message = *float_at(edicts, f.edict_v + f.v_message);
+        let message = (*sv.map.edicts.cast::<Edict>()).v.message;
         if cvt_c(message) > 0 {
             SV_PrintMapCheck(
                 f.mapcheck_partial,
                 c"map title (worldspawn \"message\" is %d, past the end of strings.txt)".as_ptr(),
-                cvt_c(*float_at(edicts, f.edict_v + f.v_message)),
+                cvt_c(message),
             );
         } else {
             SV_PrintMapCheck(
@@ -888,8 +870,9 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         let ent = EDICT_NUM(i.wrapping_add(maxclients()).wrapping_add(1));
         ED_ClearEdict(ent);
 
-        *int_at(ent, f.edict_free) = 1;
-        *float_at(ent, f.edict_freetime) = -999.0;
+        let ent = ent.cast::<Edict>();
+        (*ent).free = 1;
+        (*ent).freetime = -999.0;
         i += 1;
     }
 
@@ -990,14 +973,21 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     }
 
     // Only H2 clears all the world entity's progs fields, including extensions.
-    let ent = EDICT_NUM(0);
-    let vars = ent.add(f.edict_v);
+    let ent = EDICT_NUM(0).cast::<Edict>();
+    let vars = (&raw mut (*ent).v).cast::<u8>();
     core::ptr::write_bytes(
         vars,
         0,
         (*progs).entity_fields.wrapping_mul(4) as usize,
     );
-    edicts::init_world(int_at(ent, f.edict_free), vars, chars_at(worldmodel(), f.qmodel_name));
+    edicts::init_world(
+        &raw mut (*ent).free,
+        &raw mut (*ent).v.model,
+        &raw mut (*ent).v.modelindex,
+        &raw mut (*ent).v.solid,
+        &raw mut (*ent).v.movetype,
+        chars_at(worldmodel(), f.qmodel_name),
+    );
 
     if coop.integer != 0 {
         *sv_globals.coop = coop.value;

@@ -634,7 +634,14 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     *f.state = f.loading;
 
     let ent = EDICT_NUM(0);
-    edicts::init_world(at(ent, f.e_free), ent, (*f.world).add(f.model_name).cast());
+    edicts::init_world(
+        at(ent, f.e_free),
+        at(ent, f.v_model),
+        at(ent, f.v_modelindex),
+        at(ent, f.v_solid),
+        at(ent, f.v_movetype),
+        (*f.world).add(f.model_name).cast(),
+    );
 
     if *f.coop_integer != 0 {
         Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr());
