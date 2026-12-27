@@ -85,7 +85,7 @@ for target in listen h2ded hwsv; do
     "$work/entities"
 
     if [[ $target == listen ]]; then
-        sed -n '/^void Host_ShutdownServer *(/,/^}/p; /^void SV_DropClient *(/,/^}/p' \
+        sed -n '/^void Host_ShutdownServer *(/,/^}/p' \
             "$host" > "$work/shutdown.inc"
         sed -n '/^#define[[:space:]]*PR_STRING_ALLOCSLOTS/,/^}/p
             /^const char \*VM_TryString (/,/^}/p

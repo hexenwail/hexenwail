@@ -10,11 +10,14 @@ use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
 
 #[cfg(feature = "net_dispatch_h2")]
-use crate::net_dispatch_h2::{NET_CanSendMessage, NET_GetMessage, NET_SendMessage, NET_SendToAll};
+use crate::net_dispatch_h2::{
+    NET_CanSendMessage, NET_Close, NET_GetMessage, NET_SendMessage, NET_SendToAll,
+};
 #[cfg(not(feature = "net_dispatch_h2"))]
 use crate::net_loop_h2::QSocket;
 #[cfg(not(feature = "net_dispatch_h2"))]
 extern "C" {
+    fn NET_Close(sock: *mut QSocket);
     fn NET_CanSendMessage(sock: *mut QSocket) -> c_int;
     fn NET_GetMessage(sock: *mut QSocket) -> c_int;
     fn NET_SendMessage(sock: *mut QSocket, msg: *mut SizeBufC) -> c_int;
@@ -27,10 +30,96 @@ extern "C" {
     fn SZ_Clear(msg: *mut SizeBufC);
     fn Sys_DoubleTime() -> f64;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_DropClient(crash: c_int);
-    #[cfg(feature = "vm_callbacks")]
-    fn SV_TryDropClient(crash: c_int) -> c_int;
+    #[cfg(not(feature = "h2ded_target"))]
+    static mut isDedicated: c_int;
+    static mut net_activeconnections: c_int;
+    fn ED_ClearEdict(edict: *mut u8);
+}
+
+const SVC_DISCONNECT: u8 = 2;
+const SVC_UPDATENAME: c_int = 13;
+const SVC_UPDATEFRAGS: c_int = 14;
+const SVC_UPDATECOLORS: c_int = 17;
+
+#[cfg(feature = "msg_io")]
+use crate::msg_io::{MSG_WriteByte, MSG_WriteShort, MSG_WriteString};
+#[cfg(not(feature = "msg_io"))]
+extern "C" {
+    fn MSG_WriteByte(msg: *mut SizeBufC, value: c_int);
+    fn MSG_WriteShort(msg: *mut SizeBufC, value: c_int);
+    fn MSG_WriteString(msg: *mut SizeBufC, value: *const c_char);
+}
+
+crate::vm_export!(SV_DropClient, SV_TryDropClient, drop_client(crash: c_int));
+
+pub(crate) unsafe fn drop_client(crash: c_int) -> crate::vm_callback::VmResult<()> {
+    use crate::server_client_h2::{sv, sv_globals, PRINT_TERMONLY};
+    if crash == 0 {
+        if NET_CanSendMessage((*host_client).netconnection) != 0 {
+            MSG_WriteByte(&raw mut (*host_client).message, SVC_DISCONNECT.into());
+            NET_SendMessage(
+                (*host_client).netconnection,
+                &raw mut (*host_client).message,
+            );
+        }
+        // h2ded skips QC after deactivation. The listen host still uses it
+        // to leave the player body in its final pose during shutdown.
+        let edict = (*host_client).edict;
+        if (!cfg!(feature = "h2ded_target") || sv.active != 0)
+            && !edict.is_null()
+            && (*host_client).spawned != 0
+        {
+            let saved = *sv_globals.self_entity;
+            *sv_globals.self_entity =
+                (edict as usize).wrapping_sub(sv.map.edicts as usize) as c_int;
+            crate::vm_callback::execute(
+                *sv_globals.client_disconnect,
+                c"ClientDisconnect".as_ptr(),
+            )?;
+            *sv_globals.self_entity = saved;
+        }
+        #[cfg(feature = "h2ded_target")]
+        let announce = true;
+        #[cfg(not(feature = "h2ded_target"))]
+        let announce = svs.maxclients > 1 || isDedicated != 0;
+        if announce {
+            CON_Printf(
+                PRINT_TERMONLY,
+                c"%s disconnected\n".as_ptr(),
+                (&raw const (*host_client).name).cast::<c_char>(),
+            );
+        }
+    }
+
+    NET_Close((*host_client).netconnection);
+    (*host_client).netconnection = core::ptr::null_mut();
+    (*host_client).active = 0;
+    (*host_client).name[0] = 0;
+    (*host_client).old_frags = -999999;
+    core::ptr::write_bytes(&raw mut (*host_client).old_v, 0, 1);
+    ED_ClearEdict((*host_client).edict.cast());
+    (*host_client).send_all_v = 1;
+    net_activeconnections -= 1;
+
+    // Keep individual writes: a full reliable buffer may overflow between fields.
+    let slot = host_client.offset_from(svs.clients) as c_int;
+    for i in 0..svs.maxclients {
+        let peer = svs.clients.add(i as usize);
+        if (*peer).active == 0 {
+            continue;
+        }
+        let msg = &raw mut (*peer).message;
+        MSG_WriteByte(msg, SVC_UPDATENAME);
+        MSG_WriteByte(msg, slot);
+        MSG_WriteString(msg, c"".as_ptr());
+        MSG_WriteByte(msg, SVC_UPDATEFRAGS);
+        MSG_WriteByte(msg, slot);
+        MSG_WriteShort(msg, 0);
+        MSG_WriteByte(msg, SVC_UPDATECOLORS);
+        MSG_WriteByte(msg, slot);
+        MSG_WriteByte(msg, 0);
+    }
+    Ok(())
 }
 
 // The network driver and QC both observe the global cursor. Start a new
@@ -79,7 +168,6 @@ unsafe fn shutdown_clients(crash: c_int) -> crate::vm_callback::VmResult<()> {
         }
     }
 
-    const SVC_DISCONNECT: u8 = 2;
     let mut message = [SVC_DISCONNECT, 0, 0, 0];
     let mut packet = SizeBufC {
         data: message.as_mut_ptr(),
@@ -97,7 +185,7 @@ unsafe fn shutdown_clients(crash: c_int) -> crate::vm_callback::VmResult<()> {
             count,
         );
     }
-    visit(|| crate::vm_call!(SV_DropClient, SV_TryDropClient, crash))?;
+    visit(|| drop_client(crash))?;
     // Also clear reserved slots above maxclients. The server itself lives
     // until Host_ClearMemory at the next spawn.
     core::ptr::write_bytes(svs.clients, 0, svs.maxclientslimit as usize);
