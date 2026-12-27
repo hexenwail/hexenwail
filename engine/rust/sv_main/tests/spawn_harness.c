@@ -973,8 +973,6 @@ static int check_facts (void)
 	CKI (mapcheck_partial, MAPCHECK_PARTIAL);
 	CKI (mapcheck_ok, MAPCHECK_OK);
 	CKI (mapcheck_na, MAPCHECK_NA);
-	CKI (protocol_uh2_114, PROTOCOL_UH2_114);
-	CKI (protocol_hexenwail_1, PROTOCOL_HEXENWAIL_1);
 	CKI (min_edicts, MIN_EDICTS);
 	CKI (max_edicts, MAX_EDICTS);
 	CKI (max_models, MAX_MODELS);

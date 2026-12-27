@@ -92,9 +92,6 @@ extern const sv_main_datagram_facts_t	SvMainDatagram_TargetFacts;
 /* sv_main_connect.rs (#469 slice D) */
 typedef struct sv_main_connect_facts_s
 {
-	/* protocol.h's versions */
-	int	protocol_raven_111, protocol_raven_112, protocol_uqe_113;
-	int	protocol_uh2_114, protocol_hexenwail_1;
 	/* svc_* message numbers, named msg_* here because the
 	 * svc_* names are those macros */
 	int	msg_print, msg_serverinfo, msg_cdtrack, msg_midi_name, msg_mod_name;
@@ -181,7 +178,6 @@ typedef struct sv_main_spawn_facts_s
 	int	print_normal, print_devel, print_safe;
 	int	mapcheck_failed, mapcheck_partial, mapcheck_ok, mapcheck_na;
 	/* header constants */
-	int	protocol_uh2_114, protocol_hexenwail_1;
 	int	min_edicts, max_edicts, max_models, max_qpath, max_ospath;
 	int	max_signon_size, max_signon_buffers, max_items_ex, max_inventory_ex_pages;
 	int	solid_bsp, movetype_push, ss_loading, ss_active;
@@ -205,9 +201,6 @@ typedef struct sv_main_init_facts_s
 	/* printsys.h's flags */
 	int	print_normal, print_safe, print_termonly;
 	int	print_diag_sys;	/* zero on the dedicated server */
-	/* protocol.h's versions */
-	int	protocol_raven_111, protocol_raven_112, protocol_uqe_113;
-	int	protocol_uh2_114, protocol_hexenwail_1;
 	/* quakedef.h's MAX_MODELS and HW_VERSION_NUM; quakefs.h's FS_USERDIR */
 	int	max_models, hw_version_num, fs_userdir;
 	/* sizeof localmodels[0] */

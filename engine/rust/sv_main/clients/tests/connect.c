@@ -348,11 +348,6 @@ static int check_facts (void)
 	if (f->name != (size_t)(expect)) { \
 		printf ("facts mismatch: %s = %zu, header says %zu\n", \
 			#name, f->name, (size_t)(expect)); bad = 1; }
-	CKF (protocol_raven_111, PROTOCOL_RAVEN_111);
-	CKF (protocol_raven_112, PROTOCOL_RAVEN_112);
-	CKF (protocol_uqe_113, PROTOCOL_UQE_113);
-	CKF (protocol_uh2_114, PROTOCOL_UH2_114);
-	CKF (protocol_hexenwail_1, PROTOCOL_HEXENWAIL_1);
 	CKF (msg_print, svc_print);
 	CKF (msg_serverinfo, svc_serverinfo);
 	CKF (msg_cdtrack, svc_cdtrack);

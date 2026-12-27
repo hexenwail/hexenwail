@@ -62,6 +62,9 @@
 //     to `%s` prints `(null)` under glibc, exactly as the C's does.
 
 use crate::sv_settings_h2::{coop, deathmatch};
+use crate::server_client_h2::{
+    PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
+};
 use crate::server_client_h2::{is_js19, sv, sv_protocol, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_int, c_uint, c_ushort, c_void};
 
@@ -83,11 +86,6 @@ mod baseline;
 /// sv_main_target.h's `sv_main_connect_facts_t`.
 #[repr(C)]
 pub struct SvMainConnectFacts {
-    pub protocol_raven_111: c_int,
-    pub protocol_raven_112: c_int,
-    pub protocol_uqe_113: c_int,
-    pub protocol_uh2_114: c_int,
-    pub protocol_hexenwail_1: c_int,
     pub msg_print: c_int,
     pub msg_serverinfo: c_int,
     pub msg_cdtrack: c_int,
@@ -389,18 +387,17 @@ pub unsafe extern "C" fn SvMainConnect_TestFmt02d(buf: *mut u8, v: c_int) -> usi
 /// The name for the selected server wire format, or NULL for an unknown number.
 #[no_mangle]
 pub unsafe extern "C" fn SV_ProtocolName(protocol: c_int) -> *const c_char {
-    let f = facts();
-    if protocol == f.protocol_raven_111 {
+    if protocol == PROTOCOL_RAVEN_111 {
         c"Raven/H2/1.11".as_ptr()
     } else if is_js19(protocol) {
         c"jsHexen2/1.21".as_ptr()
-    } else if protocol == f.protocol_raven_112 {
+    } else if protocol == PROTOCOL_RAVEN_112 {
         c"Raven/MP/1.12".as_ptr()
-    } else if protocol == f.protocol_uqe_113 {
+    } else if protocol == PROTOCOL_UQE_113 {
         c"UQE/1.13".as_ptr()
-    } else if protocol == f.protocol_uh2_114 {
+    } else if protocol == PROTOCOL_UH2_114 {
         c"Raven/MP/1.14".as_ptr()
-    } else if protocol == f.protocol_hexenwail_1 {
+    } else if protocol == PROTOCOL_HEXENWAIL_1 {
         c"Hexenwail/1".as_ptr()
     } else {
         core::ptr::null()
@@ -479,7 +476,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
 
     if coop.integer == 0 && deathmatch.integer != 0 {
         MSG_WriteByte(msg, f.game_deathmatch);
-        if proto > f.protocol_raven_111 {
+        if proto > PROTOCOL_RAVEN_111 {
             MSG_WriteShort(msg, crate::sv_settings_h2::sv_kingofhill);
         }
     } else {
@@ -515,7 +512,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     }
     MSG_WriteByte(msg, 0);
 
-    if proto >= f.protocol_uh2_114 {
+    if proto >= PROTOCOL_UH2_114 {
         // send model effects.  The inner block is the target's
         // !SERVERONLY && GLQUAKE code, via the model_effects fact.
         let models = (&raw mut sv.map.models).cast::<*mut u8>();
@@ -574,7 +571,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     MSG_WriteByte(msg, f.msg_midi_name);
     MSG_WriteString(msg, (&raw const sv.map.midi_name).cast());
 
-    if proto >= f.protocol_uqe_113 {
+    if proto >= PROTOCOL_UQE_113 {
         MSG_WriteByte(msg, f.msg_mod_name);
         MSG_WriteString(msg, (&raw const sv.map.mod_name).cast());
         MSG_WriteByte(msg, f.msg_skybox);
