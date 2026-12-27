@@ -67,6 +67,9 @@
 //     QuakeC only store valid function numbers there; the port indexes the
 //     same way and reads the same byte.
 
+use crate::server_client_h2::{
+    PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
+};
 use crate::server_client_h2::{is_js19, pr_functions, sv, sv_protocol, sv_protocol_userset};
 use crate::sv_settings_h2 as settings;
 use core::ffi::{c_char, c_int, c_uint, c_void};
@@ -80,22 +83,10 @@ pub struct SvMainInitFacts {
     pub print_safe: c_int,
     pub print_termonly: c_int,
     pub print_diag_sys: c_int,
-    pub protocol_raven_111: c_int,
-    pub protocol_raven_112: c_int,
-    pub protocol_uqe_113: c_int,
-    pub protocol_uh2_114: c_int,
-    pub protocol_hexenwail_1: c_int,
     pub max_models: c_int,
     pub hw_version_num: c_int,
     pub fs_userdir: c_int,
     pub localmodel_size: usize,
-    pub edict_v: usize,
-    pub v_nextthink: usize,
-    pub v_classname: usize,
-    pub v_model: usize,
-    pub v_think: usize,
-    pub v_touch: usize,
-    pub v_use: usize,
     pub server_size: usize,
     pub server_static_size: usize,
     pub client_size: usize,
@@ -120,10 +111,6 @@ accessor!(
 accessor!(
     SvMainInitFacts_offsetof_localmodel_size,
     core::mem::offset_of!(SvMainInitFacts, localmodel_size)
-);
-accessor!(
-    SvMainInitFacts_offsetof_v_use,
-    core::mem::offset_of!(SvMainInitFacts, v_use)
 );
 accessor!(
     SvMainInitFacts_offsetof_server_size,
@@ -253,11 +240,11 @@ unsafe extern "C" fn sv_protocol_f() {
                 CON_Printf(
                     normal,
                     c"sv_protocol must be %i, %i, %i, %i or %i\n".as_ptr(),
-                    f.protocol_raven_111,
-                    f.protocol_raven_112,
-                    f.protocol_uqe_113,
-                    f.protocol_uh2_114,
-                    f.protocol_hexenwail_1,
+                    PROTOCOL_RAVEN_111,
+                    PROTOCOL_RAVEN_112,
+                    PROTOCOL_UQE_113,
+                    PROTOCOL_UH2_114,
+                    PROTOCOL_HEXENWAIL_1,
                 );
                 return;
             }
@@ -400,11 +387,11 @@ pub unsafe extern "C" fn SV_Init() {
         Sys_Error(
             c"Bad protocol version request %i. Accepted values: %i, %i, %i, %i, %i.".as_ptr(),
             *protocol,
-            f.protocol_raven_111,
-            f.protocol_raven_112,
-            f.protocol_uqe_113,
-            f.protocol_uh2_114,
-            f.protocol_hexenwail_1,
+            PROTOCOL_RAVEN_111,
+            PROTOCOL_RAVEN_112,
+            PROTOCOL_UQE_113,
+            PROTOCOL_UH2_114,
+            PROTOCOL_HEXENWAIL_1,
         );
     }
     if f.print_diag_sys != 0 {
@@ -451,18 +438,17 @@ pub unsafe extern "C" fn SV_Edicts(name: *const c_char) {
 
     let mut i: c_int = 1;
     while i < sv.map.num_edicts {
-        let v = EDICT_NUM(i).add(f.edict_v);
-        let int_at = |off: usize| *(v.add(off) as *const c_int);
+        let v = &raw const (*EDICT_NUM(i).cast::<crate::edict_h2::Edict>()).v;
         fprintf(
             fh,
             c"%3d. %8.2f %-30s %-30s %-40s %-40s %-40s\n".as_ptr(),
             i,
-            *(v.add(f.v_nextthink) as *const f32) as f64,
-            PR_GetString(int_at(f.v_classname)),
-            PR_GetString(int_at(f.v_model)),
-            PR_GetString(function_name(int_at(f.v_think))),
-            PR_GetString(function_name(int_at(f.v_touch))),
-            PR_GetString(function_name(int_at(f.v_use))),
+            (*v).nextthink as f64,
+            PR_GetString((*v).classname),
+            PR_GetString((*v).model),
+            PR_GetString(function_name((*v).think)),
+            PR_GetString(function_name((*v).touch)),
+            PR_GetString(function_name((*v).r#use)),
         );
         i += 1;
     }

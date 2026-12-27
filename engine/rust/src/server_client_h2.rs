@@ -21,16 +21,21 @@ pub struct UserCommand {
     pub up: f32,
     pub lightlevel: u8,
 }
+pub const MAX_CLIENTS: usize = 16;
+pub const INVENTORY_SLOTS: usize = u32::BITS as usize;
+pub const INVENTORY_PAGES: i32 = 8;
+pub const MAX_ITEMS: usize = INVENTORY_SLOTS * INVENTORY_PAGES as usize;
+
 #[repr(C)]
 pub struct InventoryPage {
     pub id: i32,
     pub client_id: i32,
     pub changed_items: i32,
     pub new_items: i32,
-    pub item_id: [i32; 32],
-    pub item_cnt: [i32; 32],
-    inv_order: [i32; 32],
-    item_gettime: [f32; 32],
+    pub item_id: [i32; INVENTORY_SLOTS],
+    pub item_cnt: [i32; INVENTORY_SLOTS],
+    inv_order: [i32; INVENTORY_SLOTS],
+    item_gettime: [f32; INVENTORY_SLOTS],
     pub next: *mut InventoryPage,
 }
 
@@ -137,7 +142,11 @@ extern "C" {
     pub static mut pr_functions: *mut crate::pr_records::Function;
 }
 
+pub const PROTOCOL_RAVEN_111: i32 = 18;
 pub const PROTOCOL_RAVEN_112: i32 = 19;
+pub const PROTOCOL_UQE_113: i32 = 20;
+pub const PROTOCOL_UH2_114: i32 = 21;
+pub const PROTOCOL_HEXENWAIL_1: i32 = 100;
 #[cfg(feature = "engine_storage")]
 pub use map::{current_skill, localmodels, sv_max_edicts};
 #[cfg(not(feature = "engine_storage"))]

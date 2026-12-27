@@ -17,9 +17,7 @@
 // engine/rust/sv_main/tests/sv_main_sound_h2.c.
 //
 // Hexen II only. HexenWorld's same-named exports send through SV_Multicast
-// in sv_multicast_hw.rs instead of appending to sv.datagram. The constants and
-// sv's members come through engine/rust/sv_main_target.c, the edict
-// offsets through world_target.c (world_hull.rs's facts).
+// in sv_multicast_hw.rs instead of appending to sv.datagram.
 //
 // C SEMANTICS KEPT
 //
@@ -34,91 +32,53 @@
 //     arithmetic conversions do it.
 //   * Validation returns the first failing argument. sv_main_target.c
 //     delivers the direct host error after this helper has returned.
+use crate::server_client_h2::{
+    map::MAX_SOUNDS, sv, sv_protocol, PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_UH2_114,
+};
+use crate::net_loop_h2::{MAX_DATAGRAM, MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 
-use crate::server_client_h2::{sv, sv_protocol};
+const MAX_SOUNDS_OLD: c_int = 256;
+const MAX_SOUNDS_H2MP: c_int = 512;
+const MAX_DATAGRAM_114: c_int = 2048;
+const MAX_MSGLEN_OLD: c_int = 16384;
+
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 use crate::sv_event_wire as wire;
 use wire::SoundResult;
-use crate::world_hull::{facts, v};
+use crate::edict_h2::Edict;
 
-/// sv_main_target.h's `sv_main_target_facts_t`.
-#[repr(C)]
-pub struct SvMainTargetFacts {
-    pub msg_particle: c_int,
-    pub msg_particle2: c_int,
-    pub msg_particle3: c_int,
-    pub msg_particle4: c_int,
-    pub msg_sound: c_int,
-    pub msg_stopsound: c_int,
-    pub msg_stopsound_large: c_int,
-    pub msg_sound_update_pos: c_int,
-    pub msg_sound_update_pos_large: c_int,
-    pub snd_volume: c_int,
-    pub snd_attenuation: c_int,
-    pub snd_overflow: c_int,
-    pub snd_overflow2: c_int,
-    pub snd_largeentity: c_int,
-    pub snd_max_packed_entity: c_int,
-    pub default_sound_packet_volume: c_int,
-    pub max_datagram: c_int,
-    pub max_datagram_old: c_int,
-    pub max_datagram_114: c_int,
-    pub max_msglen: c_int,
-    pub max_msglen_old: c_int,
-    pub max_sounds: c_int,
-    pub max_sounds_old: c_int,
-    pub max_sounds_h2mp: c_int,
-    pub max_sounds_uh2: c_int,
-    pub protocol_raven_111: c_int,
-    pub protocol_uh2_114: c_int,
-    pub protocol_hexenwail_1: c_int,
-    pub default_sound_packet_attenuation: f64,
-}
+// Hexen II protocol.h. Protocol 100 adds separate entity and channel fields.
+const SVC_SOUND: c_int = 6;
+const SVC_STOPSOUND: c_int = 16;
+const SVC_PARTICLE: c_int = 18;
+const SVC_PARTICLE2: c_int = 34;
+const SVC_PARTICLE3: c_int = 38;
+const SVC_PARTICLE4: c_int = 39;
+const SVC_SOUND_UPDATE_POS: c_int = 53;
+const SVC_STOPSOUND_LARGE: c_int = 57;
+const SVC_SOUND_UPDATE_POS_LARGE: c_int = 58;
 
-// ABI accessors for engine/rust/tests/abi_layout.c.
-#[no_mangle]
-pub extern "C" fn SvMainTargetFacts_sizeof() -> usize {
-    core::mem::size_of::<SvMainTargetFacts>()
-}
-#[no_mangle]
-pub extern "C" fn SvMainTargetFacts_offsetof_msg_sound_update_pos_large() -> usize {
-    core::mem::offset_of!(SvMainTargetFacts, msg_sound_update_pos_large)
-}
-#[no_mangle]
-pub extern "C" fn SvMainTargetFacts_offsetof_default_sound_packet_volume() -> usize {
-    core::mem::offset_of!(SvMainTargetFacts, default_sound_packet_volume)
-}
-#[no_mangle]
-pub extern "C" fn SvMainTargetFacts_offsetof_max_sounds_uh2() -> usize {
-    core::mem::offset_of!(SvMainTargetFacts, max_sounds_uh2)
-}
-#[no_mangle]
-pub extern "C" fn SvMainTargetFacts_offsetof_protocol_hexenwail_1() -> usize {
-    core::mem::offset_of!(SvMainTargetFacts, protocol_hexenwail_1)
-}
-#[no_mangle]
-pub extern "C" fn SvMainTargetFacts_offsetof_default_sound_packet_attenuation() -> usize {
-    core::mem::offset_of!(SvMainTargetFacts, default_sound_packet_attenuation)
-}
+const SND_VOLUME: c_int = 1 << 0;
+const SND_ATTENUATION: c_int = 1 << 1;
+const SND_OVERFLOW: c_int = 1 << 2;
+const SND_OVERFLOW2: c_int = 1 << 3;
+const SND_LARGEENTITY: c_int = 1 << 4;
+const SND_MAX_PACKED_ENTITY: c_int = 1 << 13;
+const DEFAULT_SOUND_PACKET_VOLUME: c_int = 255;
+const DEFAULT_SOUND_PACKET_ATTENUATION: f64 = 1.0;
 
 /// printsys.h: Con_Printf is _PRINT_NORMAL, Con_DPrintf _PRINT_DEVEL.
 const PRINT_NORMAL: c_uint = 0;
 const PRINT_DEVEL: c_uint = 2;
 
 extern "C" {
-    static SvMain_TargetFacts: SvMainTargetFacts;
     fn NUM_FOR_EDICT(e: *mut u8) -> c_int;
     fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn strcmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-}
-
-#[inline(always)]
-unsafe fn sf() -> &'static SvMainTargetFacts {
-    &*(&raw const SvMain_TargetFacts)
 }
 
 #[cfg(any(feature = "sv_main_connect", feature = "sv_main_ents"))]
@@ -137,56 +97,17 @@ pub(crate) unsafe fn write_angle(msg: *mut SizeBufC, angle: f32, js: bool) {
     }
 }
 
-/// PROTOCOL_HEXENWAIL_1, for sv_main_ents.rs's U_ALPHA test.
-#[cfg(feature = "sv_main_ents")]
-#[inline(always)]
-pub(crate) unsafe fn protocol_hexenwail_1() -> c_int {
-    sf().protocol_hexenwail_1
-}
-
-/// PROTOCOL_RAVEN_111, for sv_main_datagram.rs's mission-pack objective test.
-#[cfg(feature = "sv_main_datagram")]
-#[inline(always)]
-pub(crate) unsafe fn protocol_raven_111() -> c_int {
-    sf().protocol_raven_111
-}
-
-/// PROTOCOL_UH2_114, for sv_main_datagram.rs's extended-inventory test.
-#[cfg(feature = "sv_main_datagram")]
-#[inline(always)]
-pub(crate) unsafe fn protocol_uh2_114() -> c_int {
-    sf().protocol_uh2_114
-}
-
-/// MAX_DATAGRAM_OLD, SV_MAXDATAGRAM_FLOOR's value, for sv_main_datagram.rs.
-#[cfg(feature = "sv_main_datagram")]
-#[inline(always)]
-pub(crate) unsafe fn max_datagram_old() -> c_int {
-    sf().max_datagram_old
-}
-
-#[inline(always)]
-unsafe fn protocol() -> c_int {
-    *(&raw const sv_protocol)
-}
-
 /// `sv.datagram.cursize > MAX_DATAGRAM - room`: the message would not fit.
 #[inline(always)]
 unsafe fn datagram_full(room: c_int) -> bool {
-    sv.map.datagram.cursize > sf().max_datagram - room
-}
-
-/// An edict's vec3 member, as `float[3]`.
-#[inline(always)]
-unsafe fn vec3(ent: *mut u8, member: usize) -> *const [f32; 3] {
-    v(ent, member).cast::<[f32; 3]>()
+    sv.map.datagram.cursize > MAX_DATAGRAM as c_int - room
 }
 
 /// `entity->v.origin[i] + 0.5*(entity->v.mins[i]+entity->v.maxs[i])` for
 /// each axis, written as coords.
 unsafe fn write_sound_origin(msg: *mut SizeBufC, entity: *mut u8) {
-    let f = facts();
-    let center = wire::sound_center(*vec3(entity, f.v_origin), *vec3(entity, f.v_mins), *vec3(entity, f.v_maxs));
+    let vars = &raw const (*entity.cast::<Edict>()).v;
+    let center = wire::sound_center((*vars).origin, (*vars).mins, (*vars).maxs);
     wire::coords(msg, center.as_ptr());
 }
 
@@ -196,7 +117,7 @@ pub unsafe extern "C" fn SV_StartParticle(org: *const f32, dir: *const f32, colo
     if datagram_full(16) {
         return;
     }
-    wire::particle(&raw mut sv.map.datagram, sf().msg_particle, org, dir, color, count);
+    wire::particle(&raw mut sv.map.datagram, SVC_PARTICLE, org, dir, color, count);
 }
 
 /// SV_StartParticle2: svc_particle2, a box of velocities as floats.
@@ -212,7 +133,7 @@ pub unsafe extern "C" fn SV_StartParticle2(
     if datagram_full(36) {
         return;
     }
-    wire::particle2(&raw mut sv.map.datagram, sf().msg_particle2, org, [dmin, dmax], color, effect, count);
+    wire::particle2(&raw mut sv.map.datagram, SVC_PARTICLE2, org, [dmin, dmax], color, effect, count);
 }
 
 /// SV_StartParticle3: svc_particle3, the box's size in bytes.
@@ -227,7 +148,7 @@ pub unsafe extern "C" fn SV_StartParticle3(
     if datagram_full(15) {
         return;
     }
-    wire::particle3(&raw mut sv.map.datagram, sf().msg_particle3, org, bx, color, effect, count);
+    wire::particle3(&raw mut sv.map.datagram, SVC_PARTICLE3, org, bx, color, effect, count);
 }
 
 /// SV_StartParticle4: svc_particle4, a radius in a byte.
@@ -242,7 +163,7 @@ pub unsafe extern "C" fn SV_StartParticle4(
     if datagram_full(13) {
         return;
     }
-    wire::particle4(&raw mut sv.map.datagram, sf().msg_particle4, org, radius, color, effect, count);
+    wire::particle4(&raw mut sv.map.datagram, SVC_PARTICLE4, org, radius, color, effect, count);
 }
 
 /// SV_SoundEntityFits: whether this protocol can name `ent` in a sound
@@ -251,8 +172,8 @@ pub unsafe extern "C" fn SV_StartParticle4(
 /// large forms; on 18..21 the message is dropped (GitHub #411).
 #[inline]
 unsafe fn sound_entity_fits(ent: c_int, large: &mut bool) -> bool {
-    *large = ent >= sf().snd_max_packed_entity;
-    !*large || protocol() >= sf().protocol_hexenwail_1
+    *large = ent >= SND_MAX_PACKED_ENTITY;
+    !*large || sv_protocol >= PROTOCOL_HEXENWAIL_1
 }
 
 /// SV_StopSound.
@@ -268,12 +189,12 @@ pub unsafe extern "C" fn SV_StopSound(entity: *mut u8, channel: c_int) {
     }
     let msg = &raw mut sv.map.datagram;
     if large {
-        MSG_WriteByte(msg, sf().msg_stopsound_large);
+        MSG_WriteByte(msg, SVC_STOPSOUND_LARGE);
         MSG_WriteShort(msg, ent);
         MSG_WriteByte(msg, channel);
         return;
     }
-    MSG_WriteByte(msg, sf().msg_stopsound);
+    MSG_WriteByte(msg, SVC_STOPSOUND);
     MSG_WriteShort(msg, wire::packed_channel(ent, channel));
 }
 
@@ -290,11 +211,11 @@ pub unsafe extern "C" fn SV_UpdateSoundPos(entity: *mut u8, channel: c_int) {
     }
     let msg = &raw mut sv.map.datagram;
     if large {
-        MSG_WriteByte(msg, sf().msg_sound_update_pos_large);
+        MSG_WriteByte(msg, SVC_SOUND_UPDATE_POS_LARGE);
         MSG_WriteShort(msg, ent);
         MSG_WriteByte(msg, channel);
     } else {
-        MSG_WriteByte(msg, sf().msg_sound_update_pos);
+        MSG_WriteByte(msg, SVC_SOUND_UPDATE_POS);
         MSG_WriteShort(msg, wire::packed_channel(ent, channel));
     }
     write_sound_origin(msg, entity);
@@ -303,39 +224,33 @@ pub unsafe extern "C" fn SV_UpdateSoundPos(entity: *mut u8, channel: c_int) {
 /// SV_MaxSounds: sound indices this protocol can express in svc_sound.
 #[no_mangle]
 pub unsafe extern "C" fn SV_MaxSounds() -> c_int {
-    let f = sf();
-    if protocol() <= f.protocol_raven_111 {
-        return f.max_sounds_old; // bare byte
+    if sv_protocol <= PROTOCOL_RAVEN_111 {
+        MAX_SOUNDS_OLD // bare byte
+    } else if sv_protocol < PROTOCOL_UH2_114 {
+        MAX_SOUNDS_H2MP // byte + SND_OVERFLOW
+    } else {
+        MAX_SOUNDS as c_int // byte + both overflow flags
     }
-    if protocol() < f.protocol_uh2_114 {
-        return f.max_sounds_h2mp; // byte + SND_OVERFLOW
-    }
-    f.max_sounds_uh2 // byte + SND_OVERFLOW + SND_OVERFLOW2
 }
 
 /// SV_MaxDatagram: the largest unreliable message the client can receive,
 /// which is each engine's own compile-time MAX_DATAGRAM.  See protocol.h.
 #[no_mangle]
 pub unsafe extern "C" fn SV_MaxDatagram() -> c_int {
-    let f = sf();
-    if protocol() < f.protocol_uh2_114 {
-        return f.max_datagram_old; // 18-20: upstream uHexen2
+    if sv_protocol < PROTOCOL_UH2_114 {
+        MAX_DATAGRAM_OLD as c_int
+    } else if sv_protocol < PROTOCOL_HEXENWAIL_1 {
+        MAX_DATAGRAM_114
+    } else {
+        MAX_DATAGRAM as c_int
     }
-    if protocol() < f.protocol_hexenwail_1 {
-        return f.max_datagram_114; // 21: Shanjaq
-    }
-    f.max_datagram
 }
 
 /// SV_MaxReliableMessage: the largest reliable message the client can
 /// reassemble without overrunning its socket structure.
 #[no_mangle]
 pub unsafe extern "C" fn SV_MaxReliableMessage() -> c_int {
-    let f = sf();
-    if protocol() < f.protocol_uh2_114 {
-        return f.max_msglen_old;
-    }
-    f.max_msglen
+    if sv_protocol < PROTOCOL_UH2_114 { MAX_MSGLEN_OLD } else { NET_MAXMESSAGE as c_int }
 }
 
 /// SV_StartSound: eight sound channels per entity; channel 0 auto-allocates
@@ -348,7 +263,6 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
     volume: c_int,
     attenuation: f32,
 ) -> SoundResult {
-    let f = sf();
 
     if q_strcasecmp(sample, c"misc/null.wav".as_ptr()) == 0 {
         SV_StopSound(entity, channel);
@@ -365,7 +279,7 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
 
     // find precache number for sound
     let precache = (&raw const sv.map.sound_precache).cast::<*const c_char>();
-    let max_sounds = f.max_sounds;
+    let max_sounds = MAX_SOUNDS as c_int;
     let mut sound_num: c_int = 1;
     while sound_num < max_sounds && !(*precache.add(sound_num as usize)).is_null() {
         if strcmp(sample, *precache.add(sound_num as usize)) == 0 {
@@ -389,12 +303,12 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
         return SoundResult::Ok;
     }
 
-    let mut field_mask = if large { f.snd_largeentity } else { 0 };
-    if volume != f.default_sound_packet_volume {
-        field_mask |= f.snd_volume;
+    let mut field_mask = if large { SND_LARGEENTITY } else { 0 };
+    if volume != DEFAULT_SOUND_PACKET_VOLUME {
+        field_mask |= SND_VOLUME;
     }
-    if attenuation as f64 != f.default_sound_packet_attenuation {
-        field_mask |= f.snd_attenuation;
+    if attenuation as f64 != DEFAULT_SOUND_PACKET_ATTENUATION {
+        field_mask |= SND_ATTENUATION;
     }
     if sound_num >= SV_MaxSounds() {
         // Precache is clamped to SV_MaxSounds(), so this only fires if
@@ -403,7 +317,7 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
             PRINT_DEVEL,
             c"%s: protocol %i violation: %s sound_num == %i >= %i\n".as_ptr(),
             c"SV_StartSound".as_ptr(),
-            protocol(),
+            sv_protocol,
             sample,
             sound_num,
             SV_MaxSounds(),
@@ -412,20 +326,20 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
     }
     // Split the index across the byte and the two overflow mask bits.  Both
     // bits may be set at once on protocol 21 (=> +768).
-    if sound_num >= f.max_sounds_h2mp {
-        field_mask |= f.snd_overflow2;
-        sound_num -= f.max_sounds_h2mp;
+    if sound_num >= MAX_SOUNDS_H2MP {
+        field_mask |= SND_OVERFLOW2;
+        sound_num -= MAX_SOUNDS_H2MP;
     }
-    if sound_num >= f.max_sounds_old {
-        field_mask |= f.snd_overflow;
-        sound_num -= f.max_sounds_old;
+    if sound_num >= MAX_SOUNDS_OLD {
+        field_mask |= SND_OVERFLOW;
+        sound_num -= MAX_SOUNDS_OLD;
     }
 
     let msg = &raw mut sv.map.datagram;
-    MSG_WriteByte(msg, f.msg_sound);
+    MSG_WriteByte(msg, SVC_SOUND);
     MSG_WriteByte(msg, field_mask);
-    wire::sound_options(msg, field_mask, f.snd_volume, f.snd_attenuation, volume, attenuation, 64.0);
-    if field_mask & f.snd_largeentity != 0 {
+    wire::sound_options(msg, field_mask, SND_VOLUME, SND_ATTENUATION, volume, attenuation, 64.0);
+    if field_mask & SND_LARGEENTITY != 0 {
         MSG_WriteShort(msg, ent);
         MSG_WriteByte(msg, channel);
     } else {

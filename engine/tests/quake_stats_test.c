@@ -24,13 +24,6 @@ sv_globals_t sv_globals = {.serverflags = &serverflags};
 static dprograms_t quake, hexen2, linked;
 dprograms_t *progs, *pr_qplayer_image;
 
-const sv_main_datagram_facts_t SvMainDatagram_TargetFacts = {
-	.edict_v = offsetof (edict_t, v),
-	.v_health = offsetof (entvars_t, health),
-	.v_weapon = offsetof (entvars_t, weapon),
-};
-const size_t SvMain_ItemsOffset = offsetof (entvars_t, items);
-
 static struct {
 	eval_t current, shells, nails, rockets, cells;
 	eval_t qc_current, qc_shells, qc_nails, qc_rockets;

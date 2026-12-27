@@ -119,7 +119,6 @@ const char *Phys_WaterSound (void) { return NULL; }
 float Phys_MaxTic (void) { return 0; }
 /* Hexen II's sv_main.c ports (#469); the parenthesised name keeps a
  * Host_Error macro, if a header ever brings one, from rewriting the stub */
-const sv_main_target_facts_t SvMain_TargetFacts;
 int sv_protocol, sv_protocol_userset;
 void (Host_Error) (const char *error, ...) { (void) error; abort (); }
 /* The physics and spawn objects call these sv_main_target.c adapters. */
@@ -129,7 +128,7 @@ void SV_StartSound (struct edict_s *entity, int channel, const char *sample, int
 	abort ();
 }
 void SV_CreateBaseline (void) { abort (); }
-const sv_main_ents_facts_t SvMainEnts_TargetFacts;
+const size_t SvMain_ModelNumleafs;
 /* Link-only storage: this HW layout probe never runs the H2 frame. */
 double sv[16], svs[4];
 struct client_s *host_client;
@@ -151,7 +150,6 @@ int NET_SendToAll (void *data, double blocktime) { (void) data; (void) blocktime
  * all-features link resolves to Hexen II's Rust version (slice C), so what
  * that one reaches has to be stood in for here. hwsv itself links
  * sv_send_hw.rs's HexenWorld version and never sees these. */
-const sv_main_datagram_facts_t SvMainDatagram_TargetFacts;
 int sv_datagram_dropped;
 unsigned int info_mask, info_mask2;
 cvar_t sv_maxdatagram;
@@ -162,7 +160,7 @@ int NET_SendMessage (void *sock, struct sizebuf_s *msg) { (void) sock; (void) ms
 /* E1 / slice E (#469): SV_ClientInventoryPage and SV_GetLevelname, which
  * slice D's port calls, are the archive's own now (sv_main_inv.rs); its
  * accessors and the engine functions it calls are stood in for here. */
-const sv_main_inv_facts_t SvMainInv_TargetFacts;
+const size_t SvMain_ModelEntities;
 void *sv_globals[14];
 int host_string_count;
 const char *Host_GetString (int idx) { (void) idx; return NULL; }
@@ -467,36 +465,17 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_v_v_angle)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_movetype_fly)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_edict_spawnwalk)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
-RUST_ACCESSOR(SvMainEntsFacts_sizeof)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_v_cameramode)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_client_frames_count)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_max_client_states)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_max_qpath)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_u_alpha)
-RUST_ACCESSOR(SvMainTargetFacts_sizeof)
-RUST_ACCESSOR(SvMainTargetFacts_offsetof_msg_sound_update_pos_large)
-RUST_ACCESSOR(SvMainTargetFacts_offsetof_default_sound_packet_volume)
-RUST_ACCESSOR(SvMainTargetFacts_offsetof_max_sounds_uh2)
-RUST_ACCESSOR(SvMainTargetFacts_offsetof_protocol_hexenwail_1)
-RUST_ACCESSOR(SvMainTargetFacts_offsetof_default_sound_packet_attenuation)
-RUST_ACCESSOR(SvMainInvFacts_sizeof)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_max_clients)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_eof)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_qmodel_entities)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_skybox_size)
 /* E2 / slice E: sv_main_spawn.rs's facts table, ints then size_ts, so
- * wasm32's 4-byte size_t moves every offset after ss_active */
+ * wasm32's 4-byte size_t moves every offset after movetype_push */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ss_active)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_client_state2_size)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_movetype_push)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_qmodel_name)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_localmodel_size)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_texture_height)
 /* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
  * cvar pointers */
 RUST_ACCESSOR(SvMainInitFacts_sizeof)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_fs_userdir)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_localmodel_size)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_v_use)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_server_size)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_server_signon)
 /* slice G1: sv_ents_hw.rs's facts table, size_ts then ints */
@@ -917,37 +896,14 @@ int main (void)
 	OFF(phys_target_facts_t, edict_spawnwalk, PhysTargetFacts, edict_spawnwalk);
 	OFF(phys_target_facts_t, max_clients, PhysTargetFacts, max_clients);
 
-	SIZE(sv_main_ents_facts_t, SvMainEntsFacts);
-	OFF(sv_main_ents_facts_t, v_cameramode, SvMainEntsFacts, v_cameramode);
-	OFF(sv_main_ents_facts_t, client_frames_count, SvMainEntsFacts, client_frames_count);
-	OFF(sv_main_ents_facts_t, max_client_states, SvMainEntsFacts, max_client_states);
-	OFF(sv_main_ents_facts_t, max_qpath, SvMainEntsFacts, max_qpath);
-	OFF(sv_main_ents_facts_t, u_alpha, SvMainEntsFacts, u_alpha);
-
-	SIZE(sv_main_target_facts_t, SvMainTargetFacts);
-	OFF(sv_main_target_facts_t, msg_sound_update_pos_large, SvMainTargetFacts, msg_sound_update_pos_large);
-	OFF(sv_main_target_facts_t, default_sound_packet_volume, SvMainTargetFacts, default_sound_packet_volume);
-	OFF(sv_main_target_facts_t, max_sounds_uh2, SvMainTargetFacts, max_sounds_uh2);
-	OFF(sv_main_target_facts_t, protocol_hexenwail_1, SvMainTargetFacts, protocol_hexenwail_1);
-	OFF(sv_main_target_facts_t, default_sound_packet_attenuation, SvMainTargetFacts, default_sound_packet_attenuation);
-
-	/* E1 / slice E (#469): sv_main_inv.rs's SvMainInvFacts */
-	SIZE(sv_main_inv_facts_t, SvMainInvFacts);
-	OFF(sv_main_inv_facts_t, max_clients, SvMainInvFacts, max_clients);
-	OFF(sv_main_inv_facts_t, eof, SvMainInvFacts, eof);
-	OFF(sv_main_inv_facts_t, qmodel_entities, SvMainInvFacts, qmodel_entities);
-	OFF(sv_main_inv_facts_t, skybox_size, SvMainInvFacts, skybox_size);
-	/* E2 / slice E */
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
-	OFF(sv_main_spawn_facts_t, ss_active, SvMainSpawnFacts, ss_active);
-	OFF(sv_main_spawn_facts_t, client_state2_size, SvMainSpawnFacts, client_state2_size);
+	OFF(sv_main_spawn_facts_t, movetype_push, SvMainSpawnFacts, movetype_push);
 	OFF(sv_main_spawn_facts_t, qmodel_name, SvMainSpawnFacts, qmodel_name);
-	OFF(sv_main_spawn_facts_t, localmodel_size, SvMainSpawnFacts, localmodel_size);
+	OFF(sv_main_spawn_facts_t, texture_height, SvMainSpawnFacts, texture_height);
 	/* slice F */
 	SIZE(sv_main_init_facts_t, SvMainInitFacts);
 	OFF(sv_main_init_facts_t, fs_userdir, SvMainInitFacts, fs_userdir);
 	OFF(sv_main_init_facts_t, localmodel_size, SvMainInitFacts, localmodel_size);
-	OFF(sv_main_init_facts_t, v_use, SvMainInitFacts, v_use);
 	OFF(sv_main_init_facts_t, server_size, SvMainInitFacts, server_size);
 	OFF(sv_main_init_facts_t, server_signon, SvMainInitFacts, server_signon);
 	/* slice G1 */

@@ -30,7 +30,7 @@ mutants=(
 	'KILL|SV_FlushSignon flushes one byte later|s/\(\*signon\)\.maxsize - 100/(*signon).maxsize - 99/'
 	'KILL|SV_FlushSignon allows one more buffer|s/if num == f\.max_signon - 1 \{/if num == f.max_signon {/'
 	'APPEARANCE|baseline scale multiplied in float|s~\Qvalue as f64 * 100.0\E~(value * 100.0) as f64~'
-	'BASELINE|baseline frame by a saturating cast|s/\Qcvt_c(frame)\E/frame as c_int/'
+	'KILL|baseline frame by a saturating cast|s/\Qcvt_c(frame)\E/frame as c_int/'
 	'KILL|baseline for the first non-player too|s/if number > f\.max_clients && /if number > f.max_clients + 1 \&\& /'
 	'KILL|player colormap 0|s/\*at::<c_int>\(e, f\.es_colormap\) = number;/*at::<c_int>(e, f.es_colormap) = 0;/'
 	'KILL|baselines never flush the signon|s/\n        flush_signon\(\)\?;\n/\n/'
@@ -64,7 +64,6 @@ for i in "${!mutants[@]}"; do
 	if ((i && ${#pick[@]})) && ! printf '%s\n' "${pick[@]}" | grep -qx "$i"; then continue; fi
 	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
 	case $kind in
-		BASELINE) file=sv_baseline.rs ;;
 		INDEX) file=sv_model_index.rs ;;
 		LEVEL) file=sv_levelname.rs ;;
 		APPEARANCE) file=sv_appearance.rs ;;

@@ -7,15 +7,15 @@
 
 use core::ffi::{c_char, c_int};
 
-use super::{facts, strcmp};
+use super::strcmp;
 
 // Null and empty names are valid requests for slot zero. Only an absent
 // nonempty name goes through the host's warning or fatal error path.
-pub(super) unsafe fn lookup(name: *const c_char, precache: *const *const c_char) -> Option<c_int> {
+pub(super) unsafe fn lookup(name: *const c_char, precache: *const *const c_char, max_models: c_int) -> Option<c_int> {
     if name.is_null() || *name == 0 {
         return Some(0);
     }
-    for i in 0..facts().max_models {
+    for i in 0..max_models {
         let entry = *precache.add(i as usize);
         if entry.is_null() {
             break;

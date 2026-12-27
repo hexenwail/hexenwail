@@ -1,5 +1,5 @@
 /* sv_main_target.c -- the facts engine/rust/src/sv_main_*.rs need from
- * Hexen II's headers and globals, the fat PVS buffer's storage, and the
+ * Hexen II headers, plus the
  * C error boundaries for sound and signon. See sv_main_target.h.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -9,98 +9,14 @@
 #include "quakedef.h"
 #include "sv_main_target.h"
 
-const sv_main_target_facts_t SvMain_TargetFacts =
-{
-	svc_particle, svc_particle2, svc_particle3, svc_particle4,
-	svc_sound, svc_stopsound, svc_stopsound_large,
-	svc_sound_update_pos, svc_sound_update_pos_large,
-	SND_VOLUME, SND_ATTENUATION, SND_OVERFLOW, SND_OVERFLOW2,
-	SND_LARGEENTITY, SND_MAX_PACKED_ENTITY, DEFAULT_SOUND_PACKET_VOLUME,
-	MAX_DATAGRAM, MAX_DATAGRAM_OLD, MAX_DATAGRAM_114,
-	MAX_MSGLEN, MAX_MSGLEN_OLD,
-	MAX_SOUNDS, MAX_SOUNDS_OLD, MAX_SOUNDS_H2MP, MAX_SOUNDS_UH2,
-	PROTOCOL_RAVEN_111, PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1,
-	DEFAULT_SOUND_PACKET_ATTENUATION
-};
-
 #include "sv_sound_target.inc"
 
-#define V(member)	offsetof (entvars_t, member)
-
-const sv_main_ents_facts_t SvMainEnts_TargetFacts =
-{
-	V(effects), V(model), V(colormap), V(skin), V(drawflags), V(frame),
-	V(scale), V(abslight), V(cameramode),
-	offsetof (edict_t, baseline),
-	offsetof (qmodel_t, numleafs),
-	sizeof (entity_state_t), sizeof (entity_state2_t), sizeof (client_frames_t),
-	sizeof (client_state2_t), offsetof (client_frames_t, count),
-	MAX_CLIENT_STATES, MAX_FRAMES, CLEAR_LIMIT, MAX_CLEAR_EDICTS_PER_MSG,
-	ENT_CLEARED, EF_NODRAW, EF_MUZZLEFLASH, FL_CLIENT, FL_CLASS_DEPENDENT,
-	MOVETYPE_FLYMISSILE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_BOUNCE, MOVETYPE_STEP,
-	CONTENTS_SOLID, ENTALPHA_DEFAULT, MAX_QPATH,
-	svc_reference, svc_clear_edicts,
-	U_MOREBITS, U_ORIGIN1, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_NOLERP, U_FRAME,
-	U_SIGNAL, U_MODEL, U_CLEAR_ENT, U_LONGENTITY, U_MOREBITS2, U_SKIN,
-	U_EFFECTS, U_SCALE, U_COLORMAP, U_ALPHA,
-	V(nextthink), offsetof (edict_t, sendinterval)
-};
-
-
+const size_t SvMain_ModelNumleafs = offsetof (qmodel_t, numleafs);
 COMPILE_TIME_ASSERT(h2_pvs_capacity, MAX_MAP_LEAFS == 65535);
 
-/* sv_main_datagram.rs (#469 slice C): the clientdata/inventory message
- * numbers and bit masks and the entvars_t member offsets. */
 COMPILE_TIME_ASSERT(inventory_slots, MAX_INVENTORY_EX == 32 && MAX_QPATH == 64);
 
-/* Quake HUD only; keep the existing datagram facts ABI unchanged. */
-const size_t SvMain_ItemsOffset = V(items);
 COMPILE_TIME_ASSERT(quake_stats_slots, MAX_CLIENTS == 16);
-
-const sv_main_datagram_facts_t SvMainDatagram_TargetFacts =
-{
-	svc_damage, svc_setangle, svc_clientdata, svc_update_inv,
-	svc_time, svc_nop, svc_updatefrags, svc_signonnum,
-	SU_VIEWHEIGHT, SU_IDEALPITCH, SU_IDEALROLL,
-	SU_PUNCH1, SU_VELOCITY1,
-	SU_ONGROUND, SU_WEAPONFRAME, SU_ARMOR, SU_WEAPON,
-	SC1_HEALTH, SC1_LEVEL, SC1_INTELLIGENCE, SC1_WISDOM, SC1_STRENGTH,
-	SC1_DEXTERITY, SC1_WEAPON, SC1_BLUEMANA, SC1_GREENMANA,
-	SC1_EXPERIENCE, SC1_CNT_TORCH, SC1_CNT_H_BOOST, SC1_CNT_SH_BOOST,
-	SC1_CNT_MANA_BOOST, SC1_CNT_TELEPORT, SC1_CNT_TOME, SC1_CNT_SUMMON,
-	SC1_CNT_INVISIBILITY, SC1_CNT_GLYPH, SC1_CNT_HASTE, SC1_CNT_BLAST,
-	SC1_CNT_POLYMORPH, SC1_CNT_FLIGHT, SC1_CNT_CUBEOFFORCE,
-	SC1_CNT_INVINCIBILITY, SC1_ARTIFACT_ACTIVE, SC1_ARTIFACT_LOW,
-	SC1_MOVETYPE, SC1_CAMERAMODE, SC1_HASTED, SC1_INVENTORY,
-	SC1_RINGS_ACTIVE,
-	SC2_RINGS_LOW, SC2_AMULET, SC2_BRACER, SC2_BREASTPLATE, SC2_HELMET,
-	SC2_FLIGHT_T, SC2_WATER_T, SC2_TURNING_T, SC2_REGEN_T,
-	SC2_HASTE_T, SC2_TOME_T,
-	SC2_PUZZLE1, SC2_PUZZLE2, SC2_PUZZLE3, SC2_PUZZLE4,
-	SC2_PUZZLE5, SC2_PUZZLE6, SC2_PUZZLE7, SC2_PUZZLE8,
-	SC2_MAXHEALTH, SC2_MAXMANA, SC2_FLAGS, SC2_OBJ, SC2_OBJ2,
-	MAX_INVENTORY_EX, FL_ONGROUND,
-	offsetof (edict_t, v), sizeof (entvars_t),
-	V(dmg_take), V(dmg_save), V(dmg_inflictor),
-	V(origin), V(mins), V(maxs),
-	V(fixangle), V(angles), V(view_ofs), V(idealpitch), V(idealroll),
-	V(punchangle), V(velocity),
-	V(weaponframe), V(armorvalue), V(weaponmodel), V(flags),
-	V(health), V(level), V(intelligence), V(wisdom), V(strength),
-	V(dexterity), V(weapon), V(bluemana), V(greenmana), V(experience),
-	V(cnt_torch), V(cnt_h_boost), V(cnt_sh_boost), V(cnt_mana_boost),
-	V(cnt_teleport), V(cnt_tome), V(cnt_summon), V(cnt_invisibility),
-	V(cnt_glyph), V(cnt_haste), V(cnt_blast), V(cnt_polymorph),
-	V(cnt_flight), V(cnt_cubeofforce), V(cnt_invincibility),
-	V(artifact_active), V(artifact_low), V(movetype), V(cameramode),
-	V(hasted), V(inventory), V(rings_active), V(rings_low),
-	V(armor_amulet), V(armor_bracer), V(armor_breastplate), V(armor_helmet),
-	V(ring_flight), V(ring_water), V(ring_turning), V(ring_regeneration),
-	V(haste_time), V(tome_time),
-	V(puzzle_inv1), V(puzzle_inv2), V(puzzle_inv3), V(puzzle_inv4),
-	V(puzzle_inv5), V(puzzle_inv6), V(puzzle_inv7), V(puzzle_inv8),
-	V(max_health), V(max_mana), V(frags),
-};
 
 extern	double		realtime;
 
@@ -151,18 +67,8 @@ void SV_CreateBaseline (void)
 #define SV_MAIN_CONNECT_MODEL_EFFECTS	0
 #endif
 
-#define ES(member)	offsetof (entity_state_t, member)
-
 const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 {
-	PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113,
-	PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1,
-	svc_print, svc_serverinfo, svc_cdtrack, svc_midi_name, svc_mod_name,
-	svc_skybox, svc_setview, svc_signonnum, svc_spawnbaseline, svc_stufftext,
-	GAME_COOP, GAME_DEATHMATCH,
-	MAX_MODELS, MAX_SOUNDS,
-	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS,
-	ENTALPHA_DEFAULT,
 	ENGINE_VERSION,
 	SV_MAIN_CONNECT_MODEL_EFFECTS,
 #if SV_MAIN_CONNECT_MODEL_EFFECTS
@@ -170,21 +76,9 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 #else
 	0, 0,
 #endif
-	sizeof (client_state2_t),
-	offsetof (edict_t, v), offsetof (edict_t, baseline),
-	offsetof (edict_t, free),
-	V(origin), V(angles), V(frame), V(skin), V(scale), V(drawflags),
-	V(abslight), V(model), V(modelindex),
-	ES(origin), ES(angles), ES(modelindex), ES(frame), ES(colormap),
-	ES(skin), ES(scale), ES(drawflags), ES(abslight), ES(alpha),
-	ES(ClearCount),
 };
 
-const sv_main_inv_facts_t SvMainInv_TargetFacts =
-{
-	MAX_INVENTORY_EX, MAX_INVENTORY_EX_PAGES, MAX_CLIENTS, EOF,
-	offsetof (qmodel_t, entities), sizeof (((server_t *)0)->skybox)
-};
+const size_t SvMain_ModelEntities = offsetof (qmodel_t, entities);
 
 /* Keep recovery on this side of the save stream ABI. */
 extern int SV_TryLoadInventory (FILE *file);
@@ -234,14 +128,9 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 #endif
 	_PRINT_NORMAL, _PRINT_DEVEL, _PRINT_SAFE,
 	MAPCHECK_FAILED, MAPCHECK_PARTIAL, MAPCHECK_OK, MAPCHECK_NA,
-	PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1,
-	MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, MAX_OSPATH,
-	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS, MAX_ITEMS_EX, MAX_INVENTORY_EX_PAGES,
-	SOLID_BSP, MOVETYPE_PUSH, ss_loading, ss_active,
-	sizeof (client_state2_t),
+	MAX_OSPATH, SOLID_BSP, MOVETYPE_PUSH,
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels),
 	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
-	offsetof (qmodel_t, entities),
 #if SV_MAIN_SPAWN_CLIENT
 	offsetof (qmodel_t, numtextures), offsetof (qmodel_t, textures),
 	offsetof (texture_t, name), offsetof (texture_t, width),
@@ -249,7 +138,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 #else
 	0, 0, 0, 0, 0,
 #endif
-	sizeof (localmodels[0])
 };
 
 const sv_main_init_facts_t SvMainInit_TargetFacts =
@@ -260,12 +148,8 @@ const sv_main_init_facts_t SvMainInit_TargetFacts =
 #else
 	0,
 #endif
-	PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113,
-	PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1,
 	MAX_MODELS, HW_VERSION_NUM, FS_USERDIR,
 	sizeof (localmodels[0]),
-	offsetof (edict_t, v), V(nextthink), V(classname), V(model), V(think),
-	V(touch), V(use),
 	sizeof(server_t), sizeof(server_static_t), sizeof(client_t),
 	offsetof(server_t, datagram), offsetof(server_t, signon)
 };

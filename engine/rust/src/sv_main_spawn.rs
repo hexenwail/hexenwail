@@ -84,7 +84,10 @@
 use crate::cvar::CvarC;
 use crate::sv_settings_h2::{coop, deathmatch};
 use crate::edict_h2::Edict;
-use crate::server_client_h2::{map::Item, InventoryPage};
+use crate::server_client_h2::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
+use crate::server_client_h2::{INVENTORY_PAGES, MAX_ITEMS};
+use crate::server_client_h2::map::{MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH};
+use crate::server_client_h2::{map::{ClientState2, Item, SIGNON_BUFFERS, SIGNON_SIZE}, InventoryPage};
 use crate::server_client_h2::{self as server, host_client, is_js19, pr_functions, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
@@ -117,34 +120,22 @@ pub struct SvMainSpawnFacts {
     pub mapcheck_partial: c_int,
     pub mapcheck_ok: c_int,
     pub mapcheck_na: c_int,
-    pub protocol_uh2_114: c_int,
-    pub protocol_hexenwail_1: c_int,
-    pub min_edicts: c_int,
-    pub max_edicts: c_int,
-    pub max_models: c_int,
-    pub max_qpath: c_int,
     pub max_ospath: c_int,
-    pub max_signon_size: c_int,
-    pub max_signon_buffers: c_int,
-    pub max_items_ex: c_int,
-    pub max_inventory_ex_pages: c_int,
     pub solid_bsp: c_int,
     pub movetype_push: c_int,
-    pub ss_loading: c_int,
-    pub ss_active: c_int,
-    pub client_state2_size: usize,
     pub qmodel_name: usize,
     pub qmodel_numsubmodels: usize,
     pub qmodel_lightdata: usize,
     pub qmodel_visdata: usize,
-    pub qmodel_entities: usize,
     pub qmodel_numtextures: usize,
     pub qmodel_textures: usize,
     pub texture_name: usize,
     pub texture_width: usize,
     pub texture_height: usize,
-    pub localmodel_size: usize,
 }
+
+const SS_LOADING: c_int = 0;
+const SS_ACTIVE: c_int = 1;
 
 // Layout accessors, for engine/rust/tests/abi_layout.c (the facts table)
 // and the differential harness.
@@ -161,20 +152,16 @@ accessor!(
     core::mem::size_of::<SvMainSpawnFacts>()
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_ss_active,
-    core::mem::offset_of!(SvMainSpawnFacts, ss_active)
-);
-accessor!(
-    SvMainSpawnFacts_offsetof_client_state2_size,
-    core::mem::offset_of!(SvMainSpawnFacts, client_state2_size)
+    SvMainSpawnFacts_offsetof_movetype_push,
+    core::mem::offset_of!(SvMainSpawnFacts, movetype_push)
 );
 accessor!(
     SvMainSpawnFacts_offsetof_qmodel_name,
     core::mem::offset_of!(SvMainSpawnFacts, qmodel_name)
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_localmodel_size,
-    core::mem::offset_of!(SvMainSpawnFacts, localmodel_size)
+    SvMainSpawnFacts_offsetof_texture_height,
+    core::mem::offset_of!(SvMainSpawnFacts, texture_height)
 );
 
 #[cfg(feature = "cvar")]
@@ -790,7 +777,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
             fi += 1;
         }
         if needs_114 {
-            sv_protocol = f.protocol_uh2_114;
+            sv_protocol = PROTOCOL_UH2_114;
             CON_Printf(
                 normal,
                 c"Progs uses extended builtins \xe2\x80\x94 auto-upgraded to protocol %d\n".as_ptr(),
@@ -799,7 +786,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         }
 
         if PR_HasField(c"alpha".as_ptr()) != 0 {
-            sv_protocol = f.protocol_hexenwail_1;
+            sv_protocol = PROTOCOL_HEXENWAIL_1;
             CON_Printf(
                 normal,
                 c"Progs uses .alpha \xe2\x80\x94 auto-upgraded to protocol %d\n".as_ptr(),
@@ -814,17 +801,17 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 
     // allocate server memory (Host_ClearMemory cleared the whole of sv)
     sv.map.states = Hunk_AllocName(
-        (maxclients() as usize).wrapping_mul(f.client_state2_size) as c_int,
+        (maxclients() as usize).wrapping_mul(core::mem::size_of::<ClientState2>()) as c_int,
         c"states".as_ptr(),
-    );
+    ).cast();
     // Latch the ceiling for this map before anything can allocate against it.
     let sv_max_edicts = &raw mut server::sv_max_edicts;
     *sv_max_edicts = cvt_c(crate::sv_settings_h2::max_edicts.value);
-    if *sv_max_edicts < f.min_edicts {
-        *sv_max_edicts = f.min_edicts;
+    if *sv_max_edicts < MIN_EDICTS {
+        *sv_max_edicts = MIN_EDICTS;
     }
-    if *sv_max_edicts > f.max_edicts {
-        *sv_max_edicts = f.max_edicts;
+    if *sv_max_edicts > MAX_EDICTS {
+        *sv_max_edicts = MAX_EDICTS;
     }
     // The original client hard-stops on entity numbers >= 600, even
     // for baseline records. Limit allocation, not just visible updates.
@@ -851,7 +838,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     sv.map.reliable_datagram.name = c"sv.reliable_datagram".as_ptr();
     // Start the signon list over: buffer 0 is the one being filled.
     sv.map.num_signon_buffers = 0;
-    SZ_Init((&raw mut sv.map.signon).cast(), (&raw mut sv.map.signon_bufs).cast(), f.max_signon_size);
+    SZ_Init((&raw mut sv.map.signon).cast(), (&raw mut sv.map.signon_bufs).cast(), SIGNON_SIZE as c_int);
     sv.map.signon.name = c"sv.signon".as_ptr();
 
     edicts::reserve_clients(
@@ -876,7 +863,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         i += 1;
     }
 
-    sv.map.state = f.ss_loading;
+    sv.map.state = SS_LOADING;
     sv.paused = 0;
 
     sv.time = 1.0;
@@ -930,14 +917,16 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         (&raw mut PRECACHE_DUMMY).cast(),
         (&raw mut sv.map.modelname).cast::<c_char>(),
     );
-    precache::load_inline(model_precache, models, (&raw mut server::localmodels).cast(), || {
-        *int_at(worldmodel(), f.qmodel_numsubmodels)
-    });
+    precache::load_inline(
+        model_precache, models, MAX_MODELS,
+        |i| (&raw const server::localmodels[i]).cast(),
+        || *int_at(worldmodel(), f.qmodel_numsubmodels),
+    );
 
     sv.map.num_ex_items = 0;
     if sv.map.ex_items.is_null() {
         sv.map.ex_items = Hunk_AllocName(
-            (f.max_items_ex as usize).wrapping_mul(core::mem::size_of::<Item>()) as c_int,
+            MAX_ITEMS.wrapping_mul(core::mem::size_of::<Item>()) as c_int,
             c"ex_items".as_ptr(),
         ).cast();
         let mut i: c_int = 0;
@@ -948,7 +937,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
             q_strlcpy(
                 (&raw mut (*item).icon).cast(),
                 va(c"gfx/arti%02d.lmp".as_ptr(), i),
-                f.max_qpath as usize,
+                MAX_QPATH,
             );
             i += 1;
         }
@@ -956,7 +945,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 
     if sv.map.ex_inventory_pages.is_null() {
         sv.map.ex_inventory_pages = Hunk_AllocName(
-            (maxclients().wrapping_mul(f.max_inventory_ex_pages) as usize)
+            (maxclients().wrapping_mul(INVENTORY_PAGES) as usize)
                 .wrapping_mul(core::mem::size_of::<InventoryPage>()) as c_int,
             c"ex_pages".as_ptr(),
         ).cast();
@@ -1003,12 +992,12 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     *sv_globals.serverflags = svs.serverflags as c_float;
 
     loading_step(5)?;
-    crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *ptr_at::<c_char>(worldmodel(), f.qmodel_entities))?;
+    crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, server::map::entities(worldmodel()))?;
 
     sv.active = 1;
 
     // all setup is completed, any further precache statements are errors
-    sv.map.state = f.ss_active;
+    sv.map.state = SS_ACTIVE;
 
     // run two frames to allow everything to settle
     host_frametime = 0.1;
@@ -1035,7 +1024,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         c"Signon: %d bytes in %d/%d buffers\n".as_ptr(),
         total,
         (sv.map.num_signon_buffers).wrapping_add(1),
-        f.max_signon_buffers,
+        SIGNON_BUFFERS as c_int,
     );
 
     // send serverinfo to all connected clients
