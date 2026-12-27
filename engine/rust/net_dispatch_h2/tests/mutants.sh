@@ -14,7 +14,7 @@ mutant receive-counter 's/2 => unreliableMessagesReceived/2 => messagesReceived/
 mutant send-counter 's/if result == 1 \&\& !is_loop/if result > 0 \&\& !is_loop/'
 mutant unreliable-driver 's/else { (\*d).send_unreliable_message }/else { (*d).send_message }/'
 mutant payload-limit 's/else { MAX_DATAGRAM as c_int }/else { MAX_DATAGRAM as c_int - 1 }/'
-mutant active-clients 's/H2Dgram_ClientActive(i as c_int) != 0/true/'
+mutant active-clients 's/(\*host_client).active != 0/true/'
 mutant ack 's/\*stage = Stage::AwaitingAck;/\*stage = Stage::Done;/'
 mutant deadline 's/start > blocktime/start >= blocktime/'
 echo "killed $killed dispatch mutants"

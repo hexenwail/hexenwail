@@ -568,6 +568,8 @@ pub mod pmove;
 pub mod net_main_h2;
 #[cfg(feature = "net_dispatch_h2")]
 pub mod net_dispatch_h2;
+#[cfg(feature = "net_dispatch_h2")]
+pub mod net_state_h2;
 #[cfg(feature = "net_lifecycle_h2")]
 pub mod net_lifecycle_h2;
 

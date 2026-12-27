@@ -7,8 +7,8 @@
 
 use crate::cvar::CvarC;
 use crate::net_dgrm_h2::MAX_MESSAGE;
-use crate::net_dispatch_h2::{driver, net_driverlevel, net_messagetimeout, net_numdrivers, NET_Close};
-use crate::net_loop_h2::QSocket;
+use crate::net_dispatch_h2::{driver, net_numdrivers, NET_Close};
+use crate::net_state_h2::*;
 use crate::net_main_h2::{NET_InitSocketPool, SetNetTime};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
@@ -28,16 +28,7 @@ extern "C" {
 }
 
 extern "C" {
-    static mut DEFAULTnet_hostport: c_int;
-    static mut net_hostport: c_int;
-    static mut net_message: SizeBufC;
-    static mut net_activeSockets: *mut QSocket;
-    static mut hostname: CvarC;
-    static mut net_allowmultiple: CvarC;
-    static mut my_tcpip_address: [c_char; 64];
-    fn H2Net_Argc() -> c_int;
-    fn H2Net_Argv(index: c_int) -> *const c_char;
-    fn H2Net_MaxClientsLimit() -> c_int;
+    static host_parms: *const crate::net_loop_h2::QuakeParmsC;
     fn COM_CheckParm(name: *const c_char) -> c_int;
     fn atoi(s: *const c_char) -> c_int;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
@@ -68,8 +59,8 @@ pub unsafe extern "C" fn NET_Init() {
         i = COM_CheckParm(c"-udpport".as_ptr());
     }
     if i != 0 {
-        if i < H2Net_Argc() - 1 {
-            DEFAULTnet_hostport = atoi(H2Net_Argv(i + 1));
+        if i < (*host_parms).argc - 1 {
+            DEFAULTnet_hostport = atoi(*(*host_parms).argv.add((i + 1) as usize));
         } else {
             CON_Printf(4, c"%s: ignoring -port argument\n".as_ptr(), c"NET_Init".as_ptr());
         }
@@ -77,9 +68,9 @@ pub unsafe extern "C" fn NET_Init() {
     net_hostport = DEFAULTnet_hostport;
     #[cfg(not(feature = "h2ded_target"))]
     if COM_CheckParm(c"-listen".as_ptr()) != 0 || dedicated() {
-        crate::net_dispatch_h2::net_listening = 1;
+        net_listening = 1;
     }
-    NET_InitSocketPool(H2Net_MaxClientsLimit(), !dedicated() as c_int);
+    NET_InitSocketPool(svs.maxclientslimit, !dedicated() as c_int);
     SZ_Init(&raw mut net_message, ptr::null_mut(), MAX_MESSAGE as c_int);
     Cvar_RegisterVariable(&raw mut net_messagetimeout);
     Cvar_RegisterVariable(&raw mut hostname);
@@ -126,8 +117,8 @@ pub unsafe extern "C" fn NET_Shutdown() {
 pub(crate) mod client {
     use super::*;
     use crate::net_bsd_h2::NetLandriver;
-    use crate::net_dispatch_h2::{is_loop, net_listening};
-    use crate::net_loop_h2::{HostCache, PollProcedure};
+    use crate::net_dispatch_h2::is_loop;
+    use crate::net_loop_h2::PollProcedure;
     use crate::net_main_h2::SchedulePollProcedure;
     use core::ffi::c_void;
 
@@ -154,14 +145,7 @@ pub(crate) mod client {
     }
 
     extern "C" {
-        static mut hostCacheCount: c_int;
-        static mut hostcache: [HostCache; 8];
-        static mut slistInProgress: c_int;
-        static mut slistSilent: c_int;
-        static mut slistLocal: c_int;
         fn H2Dgram_ServerActive() -> c_int;
-        fn H2Dgram_MaxClients() -> c_int;
-        fn H2Net_SetMaxClients(count: c_int);
         fn Sys_DoubleTime() -> f64;
         fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
         fn q_snprintf(buf: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
@@ -193,7 +177,7 @@ pub(crate) mod client {
 
     unsafe extern "C" fn max_players() {
         if Cmd_Argc() != 2 {
-            CON_Printf(0, c"\"maxplayers\" is \"%d\"\n".as_ptr(), H2Dgram_MaxClients());
+            CON_Printf(0, c"\"maxplayers\" is \"%d\"\n".as_ptr(), svs.maxclients);
             return;
         }
         if H2Dgram_ServerActive() != 0 {
@@ -201,7 +185,7 @@ pub(crate) mod client {
             return;
         }
         let mut n = atoi(Cmd_Argv(1)).max(1);
-        let limit = H2Net_MaxClientsLimit();
+        let limit = svs.maxclientslimit;
         if n > limit {
             n = limit;
             CON_Printf(0, c"\"maxplayers\" set to \"%d\"\n".as_ptr(), n);
@@ -211,7 +195,7 @@ pub(crate) mod client {
         } else if n > 1 && !listening() {
             Cbuf_AddText(c"listen 1\n".as_ptr());
         }
-        H2Net_SetMaxClients(n);
+        svs.maxclients = n;
         Cvar_Set(c"deathmatch".as_ptr(), if n == 1 { c"0" } else { c"1" }.as_ptr());
     }
 

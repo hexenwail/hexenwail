@@ -44,6 +44,15 @@ pub extern "C" fn H2QSocket_driverdata_offset() -> usize {
 
 use core::ffi::{c_char, c_int};
 
+// Shared command-line prefix of host_parms for both transports and NET_Init.
+#[repr(C)]
+pub(crate) struct QuakeParmsC {
+    pub basedir: *mut c_char,
+    pub userdir: *mut c_char,
+    pub argc: c_int,
+    pub argv: *mut *mut c_char,
+}
+
 // The caller owns each node, including across callbacks that reschedule it.
 #[repr(C)]
 pub struct PollProcedure {
@@ -63,8 +72,8 @@ pub extern "C" fn H2PollProcedure_procedure_offset() -> usize {
     core::mem::offset_of!(PollProcedure, procedure)
 }
 
-const NET_MAXMESSAGE: usize = 32768; // hexen2/net.h
-const NET_NAMELEN: usize = 64;
+pub(crate) const NET_MAXMESSAGE: usize = 32768; // hexen2/net.h
+pub(crate) const NET_NAMELEN: usize = 64;
 #[cfg(any(windows, feature = "net_win_h2"))]
 pub(crate) type Socket = usize;
 #[cfg(not(any(windows, feature = "net_win_h2")))]

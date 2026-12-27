@@ -29,6 +29,9 @@ _Static_assert(offsetof(h2_dgram_state_t, packetsSent) == NET_DATAGRAMSIZE &&
 	sizeof(h2_dgram_state_t) == NET_DATAGRAMSIZE + 24, "H2 datagram state");
 _Static_assert(HOSTCACHESIZE == 8 && MAX_CLIENTS == 16 && CVAR_SERVERINFO == 4 &&
 	src_command == 1, "H2 control constants");
+_Static_assert(sizeof(entvars_t) == 166 * 4 && sizeof(usercmd_t) == 28 &&
+	MAX_MSGLEN == 32768 && NUM_SPAWN_PARMS == 16 && NUM_PING_TIMES == 16 &&
+	offsetof(client_t, netconnection) == 32, "H2 network client layout");
 #ifdef _WIN64
 _Static_assert(sizeof(sys_socket_t) == 8 && offsetof(qsocket_t, socket) == 56 &&
 	offsetof(qsocket_t, ackSequence) == 72 && offsetof(net_landriver_t, Read) == 80,

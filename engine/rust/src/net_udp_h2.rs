@@ -28,11 +28,7 @@ macro_rules! driver_fn {
     }};
 }
 
-#[repr(C)]
-struct QuakeParmsC {
-    basedir: *mut c_char, userdir: *mut c_char,
-    argc: c_int, argv: *mut *mut c_char,
-}
+use crate::net_loop_h2::QuakeParmsC;
 
 /* H2-only platform facts. */
 extern "C" {

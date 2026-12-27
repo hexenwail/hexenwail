@@ -7,7 +7,7 @@ mod client_static;
 #[path = "../../src/fs_handle.rs"]
 mod quakefs;
 #[path = "../../src/cvar.rs"]
-mod cvar;
+pub mod cvar;
 #[path = "../../src/net_bsd_h2.rs"]
 pub mod net_bsd_h2;
 #[path = "../../src/net_ipv4.rs"]

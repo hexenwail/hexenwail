@@ -810,7 +810,6 @@ set(COMMON_SOURCES
     ${ENGINE_TOP}/hexen2/sv_main.c
     ${ENGINE_TOP}/hexen2/sv_user.c
     # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
-    ${ENGINE_TOP}/hexen2/net_main.c
     ${ENGINE_TOP}/rust/net_dgrm_h2_target.c
     # Command and allocator policy is compiled into each Rust target.
     ${SERVER_PHYSICS_SOURCES}

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Script the lifecycle through driver callbacks and registered commands. */
-#include "net_main.c"
+#include "../../net_dispatch_h2/tests/storage.h"
 #include <time.h>
 #include <unistd.h>
 

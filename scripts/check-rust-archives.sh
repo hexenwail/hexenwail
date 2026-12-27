@@ -81,12 +81,11 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" Info_ValueForKey "$info"
         check_count "$file" HWNET_Init "$hw"
         if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
-        for sym in net_from net_local_adr net_loopback_adr net_message net_drop; do
+        check_count "$file" net_message 1
+        check_count "$file" hw_net_message "$wad"
+        for sym in net_from net_local_adr net_loopback_adr net_drop; do
             check_count "$file" "hw_$sym" "$wad"
-            # The H2 client and dedicated server have their own net_message.
-            if [ "$sym" != net_message ] || [ "$file" = "$archive" ] || [ "$target" = hwsv ]; then
-                check_count "$file" "$sym" "$((1 - h2))"
-            fi
+            check_count "$file" "$sym" "$((1 - h2))"
         done
         for sym in LOG_Init LOG_Close LOG_Print con_debuglog; do
             check_count "$file" "$sym" "$h2"

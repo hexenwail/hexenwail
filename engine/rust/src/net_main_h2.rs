@@ -5,8 +5,8 @@
 // Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// All calls are on the engine thread. net_main.c still owns the globals
-// shared with drivers. Never borrow a list across a poll or hunk callback.
+// All calls are on the engine thread. The driver pool shares net_state_h2
+// storage. Never borrow a list across a poll or hunk callback.
 
 use crate::net_loop_h2::{PollProcedure, QSocket};
 use core::ffi::{c_char, c_int};
