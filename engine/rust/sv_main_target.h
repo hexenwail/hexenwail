@@ -40,16 +40,7 @@ typedef struct sv_main_spawn_facts_s
 
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
 
-/* sv_main_init.rs (#469 slice F): SV_Init, SV_Protocol_f, Max_Edicts_f,
- * SV_Edicts and Sv_Edicts_f. */
-typedef struct sv_main_init_facts_s
-{
-	int	client_build;
-	/* quakedef.h's HW_VERSION_NUM; quakefs.h's FS_USERDIR */
-	int	hw_version_num, fs_userdir;
-	size_t server_size, server_static_size, client_size, server_datagram, server_signon;
-} sv_main_init_facts_t;
-
-extern const sv_main_init_facts_t	SvMainInit_TargetFacts;
+/* Live startup check: sizes of server, server_static and client, then offsets of datagram and signon. */
+extern const size_t SvMain_ServerLayout[5];
 
 #endif	/* SV_MAIN_TARGET_H */

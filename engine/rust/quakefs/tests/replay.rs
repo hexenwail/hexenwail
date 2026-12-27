@@ -31,6 +31,8 @@ const MUSIC: bool = CLIENT;
 #[path = "../../src/cmd.rs"] mod cmd;
 #[path = "../../src/crc.rs"] mod crc;
 #[path = "../../src/cvar.rs"] mod cvar;
+#[path = "../../src/fs_bases.rs"]
+pub mod fs_bases;
 #[path = "../../hashindex/src/ffi.rs"] mod hashindex;
 #[path = "../../src/info_str.rs"] mod info_str;
 #[path = "../../src/quakefs.rs"] mod quakefs;

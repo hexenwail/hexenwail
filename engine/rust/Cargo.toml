@@ -198,8 +198,7 @@ sv_main_inv = ["sv_main_sound", "world_trace"]
 # engine/rust/sv_main_target.c and uses world_hull for cvt_c.
 sv_main_spawn = ["world_hull"]
 # Slice F of #469: Hexen II's SV_Init, the sv_protocol and sv_edicts verbs,
-# the max_edicts callback and SV_Edicts.  Reads engine/rust/sv_main_target.c
-# only; cvar.rs provides the cvar_t layout.
+# the max_edicts callback and SV_Edicts. Only live hosts check C storage.
 sv_main_init = []
 # Slice G1 of #469: HexenWorld's sv_ents.c fat PVS and packed missile and
 # raven updates (SV_FatPVS, SV_AddMissileUpdate, SV_EmitPackedEntities and

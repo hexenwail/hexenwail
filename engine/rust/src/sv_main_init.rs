@@ -20,7 +20,7 @@
 // Hexen II only, like the other sv_main_* slices.  HexenWorld's server has its
 // own SV_Init (hexenworld/server/sv_main.c's, sv_main_hw.rs's since #469
 // slice I2) and none of the rest. Register each live console node directly;
-// the target facts supply only constants and layout checks.
+// only the live host supplies the server layout for the startup check.
 //
 // Max_Edicts_f, SV_Protocol_f and Sv_Edicts_f were static in the C and are
 // private here: the engine reaches them only through the pointers SV_Init
@@ -78,41 +78,8 @@ use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::cvar::CvarC;
 
-/// sv_main_target.h's `sv_main_init_facts_t`.
-#[repr(C)]
-pub struct SvMainInitFacts {
-    pub client_build: c_int,
-    pub hw_version_num: c_int,
-    pub fs_userdir: c_int,
-    pub server_size: usize,
-    pub server_static_size: usize,
-    pub client_size: usize,
-    pub server_datagram: usize,
-    pub server_signon: usize,
-}
-
-// Layout accessors, for engine/rust/tests/abi_layout.c and the harness.
-macro_rules! accessor {
-    ($name:ident, $e:expr) => {
-        #[no_mangle]
-        pub extern "C" fn $name() -> usize {
-            $e
-        }
-    };
-}
-accessor!(SvMainInitFacts_sizeof, core::mem::size_of::<SvMainInitFacts>());
-accessor!(
-    SvMainInitFacts_offsetof_fs_userdir,
-    core::mem::offset_of!(SvMainInitFacts, fs_userdir)
-);
-accessor!(
-    SvMainInitFacts_offsetof_server_size,
-    core::mem::offset_of!(SvMainInitFacts, server_size)
-);
-accessor!(
-    SvMainInitFacts_offsetof_server_signon,
-    core::mem::offset_of!(SvMainInitFacts, server_signon)
-);
+use crate::fs_bases::MAKEPATH_USERDIR;
+const HW_VERSION_NUM: c_int = include!(concat!(env!("OUT_DIR"), "/version_num.rs"));
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_inv.rs
 /// spell it so the crate's declarations of the same functions agree.
@@ -157,7 +124,6 @@ extern "C" {
 }
 
 extern "C" {
-    static SvMainInit_TargetFacts: SvMainInitFacts;
     static mut host_parms: *mut crate::net_loop_h2::QuakeParmsC;
     static mut sv_maxvelocity: CvarC;
     static mut sv_gravity: CvarC;
@@ -192,11 +158,6 @@ extern "C" {
     fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
     fn fclose(stream: *mut c_void) -> c_int;
 
-}
-
-#[inline(always)]
-unsafe fn facts() -> &'static SvMainInitFacts {
-    &*(&raw const SvMainInit_TargetFacts)
 }
 
 /// `Max_Edicts_f`: the max_edicts callback.  sv.edicts is sized at map load,
@@ -286,17 +247,17 @@ fn write_localmodel(dst: &mut map::LocalModel, mut n: usize) {
 /// and settle the protocol from -protocol or the default.
 #[no_mangle]
 pub unsafe extern "C" fn SV_Init() {
-    let f = facts();
     #[cfg(feature = "engine_storage")]
     {
         use crate::server_client_h2::{Server, ServerClient, ServerStatic};
         use core::mem::{offset_of, size_of};
-        if f.server_size != size_of::<Server>()
-            || f.server_static_size != size_of::<ServerStatic>()
-            || f.client_size != size_of::<ServerClient>()
-            || f.server_datagram != offset_of!(Server, map.datagram)
-            || f.server_signon != offset_of!(Server, map.signon)
-        {
+        extern "C" {
+            static SvMain_ServerLayout: [usize; 5];
+        }
+        if SvMain_ServerLayout != [
+            size_of::<Server>(), size_of::<ServerStatic>(), size_of::<ServerClient>(),
+            offset_of!(Server, map.datagram), offset_of!(Server, map.signon),
+        ] {
             Sys_Error(c"Hexen II server storage layout mismatch".as_ptr());
         }
     }
@@ -327,7 +288,7 @@ pub unsafe extern "C" fn SV_Init() {
     Cvar_RegisterVariable(&raw mut pr_checkextension);
     Cvar_RegisterVariable(&raw mut settings::hexenwail_version);
     // CVAR_ROM: Cvar_SetValueROM is the only way to stamp the real value.
-    Cvar_SetValueROM(c"hexenwail".as_ptr(), f.hw_version_num as f32);
+    Cvar_SetValueROM(c"hexenwail".as_ptr(), HW_VERSION_NUM as f32);
     Cvar_RegisterVariable(&raw mut sv_flypitch);
     Cvar_RegisterVariable(&raw mut sv_debugmovestep);
     Cvar_SetCallback(&raw mut sv_debugmovestep, Some(SV_DebugMoveStep_Changed));
@@ -372,7 +333,9 @@ pub unsafe extern "C" fn SV_Init() {
             PROTOCOL_HEXENWAIL_1,
         );
     }
-    if f.client_build != 0 {
+    // The standalone replay exercises h2ded; -dedicated on a graphical
+    // build still has the client's console.
+    if cfg!(all(feature = "engine_storage", not(feature = "h2ded_target"))) {
         CON_Printf(
             PRINT_DIAG_SYS,
             c"Server protocol: %i (%s)\n".as_ptr(),
@@ -400,9 +363,7 @@ unsafe fn function_name(func: c_int) -> c_int {
 /// of its think, touch and use functions.
 #[no_mangle]
 pub unsafe extern "C" fn SV_Edicts(name: *const c_char) {
-    let f = facts();
-
-    let fh = Sys_fopen(FS_MakePath(f.fs_userdir, core::ptr::null_mut(), name), c"w".as_ptr());
+    let fh = Sys_fopen(FS_MakePath(MAKEPATH_USERDIR, core::ptr::null_mut(), name), c"w".as_ptr());
     if fh.is_null() {
         CON_Printf(PRINT_NORMAL, c"Could not open %s\n".as_ptr(), name);
         return;

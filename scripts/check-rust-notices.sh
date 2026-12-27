@@ -287,6 +287,7 @@ derived_map() {
 	engine/rust/src/pr_exec/random.rs     common/pr_comp.h
 	engine/rust/src/quakefs.rs             engine/h2shared/quakefs.c
 	engine/rust/src/fs_handle.rs           engine/h2shared/quakefs.c
+	engine/rust/src/fs_bases.rs            engine/h2shared/quakefs.h
 	engine/rust/src/quakestore.rs          engine/rust/quakestore/tests/original_steam.c
 	engine/rust/src/sizebuf.rs            engine/h2shared/sizebuf.c
 	engine/rust/src/sv_move.rs            engine/h2shared/sv_move.c

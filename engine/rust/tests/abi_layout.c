@@ -167,9 +167,7 @@ double host_frametime;
 char localmodels[2048][8];
 cvar_t hostname, skill, map_checks, max_temp_edicts, randomclass;
 cvar_t max_edicts;
-/* Slice F: sv_main_init.rs's facts, accessors and engine calls; none is
- * ever called. */
-const sv_main_init_facts_t SvMainInit_TargetFacts;
+/* Slice F: engine calls; none is ever called. */
 cvar_t sv_maxvelocity, sv_gravity, sv_friction, sv_edgefriction;
 cvar_t sv_stopspeed, sv_maxspeed, sv_accelerate, sv_altnoclip;
 cvar_t sv_idealpitchscale, sv_idealrollscale, sv_aim, sv_nostep;
@@ -459,12 +457,6 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
 /* Spawn loading pointers. */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_flush_textures)
-/* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
- * cvar pointers */
-RUST_ACCESSOR(SvMainInitFacts_sizeof)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_fs_userdir)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_server_size)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_server_signon)
 /* slice G1: sv_ents_hw.rs's facts table, size_ts then ints */
 RUST_ACCESSOR(SvEntsHwFacts_sizeof)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_scale)
@@ -885,11 +877,6 @@ int main (void)
 
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
 	OFF(sv_main_spawn_facts_t, flush_textures, SvMainSpawnFacts, flush_textures);
-	/* slice F */
-	SIZE(sv_main_init_facts_t, SvMainInitFacts);
-	OFF(sv_main_init_facts_t, fs_userdir, SvMainInitFacts, fs_userdir);
-	OFF(sv_main_init_facts_t, server_size, SvMainInitFacts, server_size);
-	OFF(sv_main_init_facts_t, server_signon, SvMainInitFacts, server_signon);
 	/* slice G1 */
 	SIZE(sv_ents_hw_facts_t, SvEntsHwFacts);
 	OFF(sv_ents_hw_facts_t, v_scale, SvEntsHwFacts, v_scale);

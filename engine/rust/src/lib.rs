@@ -568,6 +568,9 @@ extern "C" {
     fn abort() -> !;
 }
 
+#[cfg(any(feature = "cmd", feature = "quakefs", feature = "sv_main_init"))]
+pub mod fs_bases;
+
 #[cfg(feature = "quakefs")]
 pub mod quakefs;
 #[cfg(all(any(feature = "playback_client", any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target")))), not(feature = "quakefs")))]
