@@ -33,9 +33,11 @@ python3 engine/tests/md3/gen.py       # rewrites quad.md3 in place
 `md3mesh.c` links against a handful of stubs and runs standalone:
 
 ```bash
+nix develop --command cargo build --offline --release --manifest-path engine/rust/Cargo.toml \
+    --features reflection --target-dir /tmp/reflection
 nix develop --command gcc -o /tmp/md3check \
     engine/tests/md3/md3check.c engine/h2shared/md3mesh.c \
-    engine/h2shared/gl_alias_skin.c engine/h2shared/envmap.c \
+    engine/h2shared/gl_alias_skin.c /tmp/reflection/release/libengine_rs.a \
     common/strlcpy.c common/qsnprint.c \
     -Iengine/hexen2 -Iengine/h2shared -Icommon \
     -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \

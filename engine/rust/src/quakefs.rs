@@ -773,8 +773,7 @@ extern "C" {
 }
 
 extern "C" {
-    // On Windows, sys_fopen.c's Sys_fopen: UTF-8 path to _wfopen (#647).  The
-    // differential harness runs on Linux and links no sys_fopen.c.
+    // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
     #[cfg_attr(windows, link_name = "Sys_fopen")]
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut LibcFile;
     fn fclose(f: *mut LibcFile) -> c_int;
@@ -4785,7 +4784,7 @@ pub unsafe extern "C" fn FS_QuakeRegistered() -> c_int {
 }
 
 /// `FS_QuakePak` -- the pak0 the mounted Quake PAKs came from, "" when none
-/// is mounted.  localization.c reads QuakeEX.kpf from beside its id1 (#1291).
+/// is mounted.  localization.rs reads QuakeEX.kpf from beside its id1 (#1291).
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakePak() -> *const c_char {
     (&raw const FS_QUAKE_PAK).cast::<c_char>()

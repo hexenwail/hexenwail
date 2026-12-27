@@ -11,7 +11,7 @@
  * Redrawn:     169 of 256 glyphs differ from the stock red
  *
  * conchars_red_hash[] holds FNV-1a 64 hashes of the stock red glyphs, not
- * their pixels; draw_charset.c compares against them.
+ * their pixels; draw_charset.rs compares against them.
  */
 #ifndef H2_CONCHARS_YELLOW_H
 #define H2_CONCHARS_YELLOW_H

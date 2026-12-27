@@ -118,7 +118,7 @@ cvar_t	scr_infoscale       = {"scr_infoscale",       "0", CVAR_ARCHIVE};
  * RGB so users can darken or lighten it independent of alpha. */
 cvar_t	scr_conalpha        = {"scr_conalpha",        "1", CVAR_ARCHIVE};
 cvar_t	scr_conbrightness   = {"scr_conbrightness",   "1", CVAR_ARCHIVE};
-/* Inky's yellow highlight font in place of the stock red (draw_charset.c). */
+/* Inky's yellow highlight font in place of the stock red (draw_charset.rs). */
 cvar_t	scr_conchars_yellow = {"scr_conchars_yellow", "0", CVAR_ARCHIVE};
 
 static GLuint		menuplyr_textures[MAX_PLAYER_CLASS];	// player textures in multiplayer config screens

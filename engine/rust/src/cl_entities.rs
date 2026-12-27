@@ -409,7 +409,6 @@ extern "C" {
     fn sqrt(x: f64) -> f64;
     fn sin(x: f64) -> f64;
     fn rand() -> i32;
-    fn TextEff_Rand(seed: *mut u32) -> u32;
 }
 
 struct Lights<'a> {
@@ -505,7 +504,7 @@ impl Lights<'_> {
     fn profile(&mut self, key: i32, org: Vec3, p: &Profile, rotate: bool, colored: bool) {
         let mut radius = p.radius as f32;
         if p.jitter != 0 {
-            radius -= (unsafe { TextEff_Rand(&mut self.state.seed) } % p.jitter) as f32;
+            radius -= (crate::texteff::TextEff_Rand(&mut self.state.seed) % p.jitter) as f32;
         }
         let now = self.now;
         let dl = self.alloc(key, Some(org));

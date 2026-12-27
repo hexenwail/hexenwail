@@ -1,5 +1,5 @@
 /*
- * Gate test for engine/h2shared/envmap.c: cubemap chrome on alias models
+ * Gate test for engine/rust/src/reflection.rs: cubemap chrome on alias models
  * (#31).  The strength rule r_skychrome reaches the shader through, the
  * _reflect sidecar name, the octahedral normal the immediate path streams,
  * the normal matrix under scaled and mirrored modelviews, and the eye ->

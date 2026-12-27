@@ -109,6 +109,7 @@ function(engine_rs_archive variant)
                 ${RUST_ENGINE_RS_DIR}/build.rs
                 ${RUST_ENGINE_RS_SOURCES}
                 ${UHEXEN2_TOP}/engine/hexenworld/shared/hufffreq.h
+                ${UHEXEN2_TOP}/engine/h2shared/conchars_yellow.h
                 ${UHEXEN2_TOP}/engine/h2shared/sincos.h
         COMMENT "Building Rust engine archive (${variant}: ${_rust_features})"
         VERBATIM)

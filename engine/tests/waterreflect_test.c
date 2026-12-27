@@ -1,5 +1,5 @@
 /*
- * Gate test for engine/h2shared/waterreflect.c: planar water reflections
+ * Gate test for engine/rust/src/reflection.rs: planar water reflections
  * (#30).  The r_water_planar presets, the reflection target's size and
  * viewport, the mirrored camera against the view it has to line up with,
  * the plane scoring that picks the water, and the oblique near plane in both

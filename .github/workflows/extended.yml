@@ -421,7 +421,8 @@ jobs:
       - name: Build the shared Rust rendering policy for native fixtures
         run: |
           nix develop -c cargo build --release --offline --manifest-path engine/rust/Cargo.toml \
-            --features render_frame,render_vis,render_state --target-dir "$RUNNER_TEMP/renderer"
+            --features render_frame,render_vis,render_state,texteff,reflection,draw_charset \
+            --target-dir "$RUNNER_TEMP/renderer"
           echo "RENDER_LIB=$RUNNER_TEMP/renderer/release/libengine_rs.a" >> "$GITHUB_ENV"
 
       - name: Demo rewind
@@ -681,7 +682,7 @@ jobs:
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
             -Iengine/h2shared -o draw_charset_test \
-            engine/tests/draw_charset_test.c engine/h2shared/draw_charset.c
+            engine/tests/draw_charset_test.c "$RENDER_LIB" -lm
           ./draw_charset_test
 
       - name: Test software console cropping, stretch and blending
@@ -699,25 +700,23 @@ jobs:
             -fdata-sections -Wl,--gc-sections -o soft_glyph_test engine/tests/soft_glyph_test.c "$RENDER_LIB" -lm
           ./soft_glyph_test
 
-      # jsHexen2 TextEff/ names, sequences and the blood screen's timing
-      # (#808): texteff.c includes no engine header.
+      # jsHexen2 TextEff/ names, sequences and the blood screen's timing (#808).
       - name: Unit test TextEff effect-map naming and timing
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
             -Iengine/h2shared -o texteff_test \
-            engine/tests/texteff_test.c engine/h2shared/texteff.c -lm
+            engine/tests/texteff_test.c "$RENDER_LIB" -lm
           ./texteff_test
 
       # Cubemap chrome (#31): strength rule, _reflect name, octahedral
-      # normal, normal matrix and cube basis.  envmap.c includes no engine
-      # header.
+      # normal, normal matrix and cube basis.
       - name: Unit test cubemap chrome maths
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
             -Iengine/h2shared -Icommon -o envmap_test \
-            engine/tests/envmap_test.c engine/h2shared/envmap.c -lm
+            engine/tests/envmap_test.c "$RENDER_LIB" -lm
           ./envmap_test
 
       # ...and the switches that reach the draw: cvar, menu row, sampler
@@ -727,13 +726,13 @@ jobs:
 
       # Planar water reflection maths (#30): presets, target and viewport
       # scaling, the mirrored eye, plane scoring and the oblique near plane
-      # in both clip conventions.  waterreflect.c includes no engine header.
+      # in both clip conventions.
       - name: Unit test planar water reflection maths
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
             -Iengine/h2shared -o waterreflect_test \
-            engine/tests/waterreflect_test.c engine/h2shared/waterreflect.c -lm
+            engine/tests/waterreflect_test.c "$RENDER_LIB" -lm
           ./waterreflect_test
 
       - name: Unit test vid_restart context lifetime

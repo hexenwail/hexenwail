@@ -56,6 +56,24 @@ macro_rules! vm_import {
 pub mod byteorder;
 #[cfg(feature = "bspx")]
 pub mod bspx;
+#[cfg(feature = "draw_charset")]
+pub mod draw_charset;
+#[cfg(feature = "sys_files")]
+pub mod sys_files;
+#[cfg(feature = "host_string")]
+pub mod host_string;
+#[cfg(feature = "cl_string")]
+pub mod cl_string;
+#[cfg(feature = "cfgfile")]
+pub mod cfgfile;
+#[cfg(feature = "localization")]
+pub mod localization;
+#[cfg(feature = "texteff")]
+pub mod texteff;
+#[cfg(feature = "game_rules")]
+pub mod game_rules;
+#[cfg(feature = "reflection")]
+pub mod reflection;
 
 #[cfg(any(feature = "hashindex", feature = "quakefs"))]
 #[path = "../hashindex/src/ffi.rs"]
@@ -80,7 +98,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "engine_storage", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "engine_storage", feature = "cl_string", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
 // zone is the Phase 6 allocator/ownership port.  It has no ABI half of its own
@@ -491,7 +509,7 @@ pub mod quakefs;
 
 // Steam, GOG and Epic Quake installs for the Quake modes (#1186), searched
 // when quake_path is unset; its OS half is engine/rust/quakefs_store.c.
-#[cfg(any(feature = "quakefs", feature = "sys_unix"))]
+#[cfg(any(feature = "quakefs", feature = "sys_unix", feature = "host_string", feature = "sys_files"))]
 pub mod quakestore;
 
 #[cfg(any(feature = "net_win_h2", feature = "net_udp_h2", all(feature = "net_udp_hw", any(unix, windows))))]

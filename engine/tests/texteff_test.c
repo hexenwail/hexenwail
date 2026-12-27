@@ -1,5 +1,5 @@
 /*
- * Gate test for engine/h2shared/texteff.c: the jsHexen2 TextEff/ naming,
+ * Gate test for engine/rust/src/texteff.rs: the jsHexen2 TextEff/ naming,
  * sequence loading and the blood screen's timing (#808).
  *
  * The fake loader distinguishes a missing frame, a failed load and a
@@ -7,6 +7,7 @@
  * (raw dds, png, tga, jpg, pcx; any case) is img_load.c's, covered by
  * engine/tests/img_load/imgcheck.c's TextEff case.
  */
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,9 +78,14 @@ static void TestFrameNames (void)
 	       !strcmp (buf, "TextEff/blood12"), "variant 0 of 12 is %s", buf);
 	CHECK (TextEff_FrameName (buf, sizeof(buf), "blood", 12, 1) == 0,
 	       "variant 1 of 12 must report a repeat");
+	CHECK (TextEff_FrameName (buf, sizeof(buf), "blood", INT_MIN, 1) == 0 &&
+	       !strcmp (buf, "TextEff/blood-2147483648"), "negative repeat is %s", buf);
 	/* Truncation still terminates. */
 	CHECK (TextEff_FrameName (buf, 6, "caust", 1, 0) == 1 && strlen (buf) == 5,
 	       "a short buffer is not terminated: '%s'", buf);
+	CHECK (TextEff_FrameName (buf, sizeof("TextEff/caust0"), "caust", 5, 1) == 1 &&
+	       !strcmp (buf, "TextEff/caust0"), "truncated padded suffix is %s", buf);
+	CHECK (TextEff_FrameName (NULL, 0, "cross", 0, 0) == 0, "zero capacity reports no name");
 }
 
 static void TestSequence (const char *base, int pack_count, int max)

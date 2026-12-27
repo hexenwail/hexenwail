@@ -5,6 +5,8 @@
 
 // Exercise the production implementation directly, with private layouts. The
 // gate separately compares every observation made by the actual C callers.
+#[path = "../../src/texteff.rs"]
+mod texteff;
 include!("../../src/cl_entities.rs");
 
 use std::mem::{offset_of, size_of, zeroed};

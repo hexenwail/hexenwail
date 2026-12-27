@@ -119,7 +119,7 @@ char *FS_MakePath(int base, int *error, const char *path)
 	return fs_path_buf;
 }
 
-/* sys_fopen.c's non-Windows half: cmd.c's Cmd_WriteCommands_f calls it. */
+/* Sys_fopen on Unix: cmd.c's Cmd_WriteCommands_f calls it. */
 FILE *Sys_fopen(const char *path, const char *mode)
 {
 	return fopen(path, mode);

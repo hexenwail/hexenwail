@@ -23,7 +23,7 @@ replay() {
     cargo test --offline --release --manifest-path cl_entities/Cargo.toml --no-run || return 2
     cargo build --offline --release --features cl_entities,hashindex,strlcpy,mathlib || return 2
     for renderer in gl gles software; do
-        cc "$work/$renderer.o" "$work/$renderer-texteff.o" "$CARGO_TARGET_DIR/release/libengine_rs.a" \
+        cc "$work/$renderer.o" "$CARGO_TARGET_DIR/release/libengine_rs.a" \
             -Wl,--gc-sections -lm -o "$work/$renderer" || return 2
     done
     cargo test --offline --release --manifest-path cl_entities/Cargo.toml > "$work/test.log" 2>&1 || status=$?

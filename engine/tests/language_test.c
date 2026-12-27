@@ -19,7 +19,9 @@ static file_t files[] = {
 	{"infolist.txt", "Go\nReturn\n", 1},
 	{"gfx/language/strings.txt", translated, 1},
 	{"gfx/language/puzzles.txt", "2\r\nkey\tK \r\nlens \xfe Name", 1},
-	{"gfx/language/infolist.txt", "\xfb\rEnd", 1}
+	{"gfx/language/infolist.txt", "\xfb\rEnd", 1},
+	{"bundle/siege/strings.txt", "Bundled Siege^\n", 0},
+	{"bundle/hw/strings.txt", "Bundled HW^\n", 0}
 };
 long fs_filesize;
 char fs_gamedir_nopath[MAX_QPATH] = "data1";
@@ -83,8 +85,8 @@ byte *FS_LoadHunkFile (const char *name, unsigned int *path)
 	return (byte *)memcpy (Hunk_AllocName (fs_filesize + 1, name), src, fs_filesize + 1);
 }
 
-/* No engine bundle; the HW case supplies a higher-priority mod table. */
-const char *PR_BundleDir (void) { return NULL; }
+static const char *bundle;
+const char *PR_BundleDir (void) { return bundle; }
 unsigned int FS_GetPortalsPathID (void) { return 2; }
 /* quakefs.rs's table, for the gamedirs this test switches to */
 int FS_QuakeModeForGame (const char *dir)
@@ -95,7 +97,7 @@ int FS_QuakeModeForGame (const char *dir)
 	return FS_QUAKE_NONE;
 }
 unsigned int FS_GetGamedirPathID (void) { return 4; }
-byte *FS_LoadHunkFileFromOSPath (const char *path) { (void) path; abort (); }
+byte *FS_LoadHunkFileFromOSPath (const char *path) { return FS_LoadHunkFile (path, NULL); }
 int q_strcasecmp (const char *a, const char *b)
 {
 	while (*a && tolower ((byte)*a) == tolower ((byte)*b)) { a++; b++; }
@@ -216,9 +218,33 @@ int main (void)
 	}
 	ClearMap ();
 	CHECK (!CL_FindPuzzleString ("lens") && !*CL_GetInfoString (0));
+	/* An installed Siege table beats its bundle, which beats inherited
+	 * HW. Never take a table from portals or data1 for indexed prints. */
+	strcpy (fs_gamedir_nopath, "siege");
+	bundle = "bundle";
 	files[0].data = "Obituary^\n\nPickup\n";
 	CHECK (Host_LoadHWStrings () && !strcmp (Host_GetString (0), "Obituary\n"));
 	ClearMap ();
+	files[0].path = 3;
+	CHECK (Host_LoadHWStrings () && !strcmp (Host_GetString (0), "Bundled Siege\n"));
+	ClearMap ();
+	strcpy (fs_gamedir_nopath, "mod");
+	CHECK (Host_LoadHWStrings () && !strcmp (Host_GetString (0), "Obituary\n"));
+	ClearMap ();
+	files[0].path = 2;
+	CHECK (Host_LoadHWStrings () && !strcmp (Host_GetString (0), "Bundled HW\n"));
+	ClearMap ();
+	bundle = NULL;
+	files[0].path = 1;
+	CHECK (Host_LoadHWStrings () && !strcmp (Host_GetString (401), "Divine Intervention"));
+	CHECK (!strcmp (Host_GetString (467), " suicides\n"));
+	ClearMap ();
+	strcpy (fs_gamedir_nopath, "Siege");
+	files[0].path = 4;
+	files[0].data = "unterminated";
+	CHECK (Host_LoadHWStrings () && !strcmp (Host_GetString (401), "Revivification"));
+	ClearMap ();
+	strcpy (fs_gamedir_nopath, "data1");
 
 	files[0].data = NULL;
 	Cvar_SetQuick (&cl_language, "0");

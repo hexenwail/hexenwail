@@ -37,11 +37,33 @@ fn main() {
         .find(|p| p.exists())
         .unwrap_or_else(|| panic!("hufffreq.h not found relative to {manifest_dir}"));
     emit_table(&header, false);
+    if env::var_os("CARGO_FEATURE_DRAW_CHARSET").is_some() {
+        emit_charset(&Path::new(&manifest_dir).join("../h2shared/conchars_yellow.h"));
+    }
     if env::var_os("CARGO_FEATURE_PLATFORM_WEB_SOFT").is_some()
         && env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|v| v.split(',').any(|f| f == "wasm"))
     {
         emit_table(&Path::new(&manifest_dir).join("../h2shared/sincos.h"), true);
     }
+}
+
+// Inky's artwork and the stock glyph hashes have one checked-in data
+// source, also consumed by the standalone atlas test. Rust checks lengths.
+fn emit_charset(header: &Path) {
+    println!("cargo:rerun-if-changed={}", header.display());
+    let source = fs::read_to_string(header).expect("read conchars_yellow.h");
+    let mut out = String::new();
+    for (table, declaration) in [
+        ("conchars_yellow_hi[", "YELLOW_HI: [u8; 16384]"),
+        ("conchars_red_hash[256]", "RED_HASH: [u64; 256]"),
+    ] {
+        let (_, tail) = source.split_once(table).expect("charset table");
+        let (_, body) = tail.split_once('{').expect("charset opening brace");
+        let (values, _) = body.split_once('}').expect("charset closing brace");
+        out.push_str(&format!("static {declaration} = [{}];\n", values.replace("ULL", "")));
+    }
+    let dir = env::var_os("OUT_DIR").expect("OUT_DIR");
+    fs::write(Path::new(&dir).join("conchars.rs"), out).expect("write charset tables");
 }
 
 fn emit_table(header: &Path, sincos: bool) {

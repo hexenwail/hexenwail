@@ -9,6 +9,7 @@
 
 #include <windows.h>
 #include <wchar.h>
+#include <sys/stat.h>
 
 COMPILE_TIME_ASSERT(win_paths, MAX_OSPATH == 260 && MAX_PATH == 260 && MAX_NUM_ARGVS == 50);
 COMPILE_TIME_ASSERT(win_find, sizeof(WIN32_FIND_DATAW) == 592 &&
@@ -17,6 +18,8 @@ COMPILE_TIME_ASSERT(win_input, sizeof(INPUT_RECORD) == 20 &&
 	offsetof(INPUT_RECORD, Event.KeyEvent.bKeyDown) == 4 &&
 	offsetof(INPUT_RECORD, Event.KeyEvent.uChar.AsciiChar) == 14);
 COMPILE_TIME_ASSERT(win_time, sizeof(SYSTEMTIME) == 16);
+COMPILE_TIME_ASSERT(win_stat64, sizeof(struct _stat64) == 56 &&
+	offsetof(struct _stat64, st_mtime) == 40 && sizeof(((struct _stat64 *)0)->st_mtime) == 8);
 
 int HW_WinMkdir (const char *path, int crash, const char **error);
 const char *HW_WinConsoleInput (const char **error);

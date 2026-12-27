@@ -1,13 +1,16 @@
 /* loc_core.h -- the 2021 Quake rerelease's localised text (#1291).
  *
- * Ported from Ironwail (d5979e28, Quake/common.c LOC_LoadFile,
- * LOC_GetRawString, LOC_GetString, LOC_ParseArg, LOC_HasPlaceholders,
- * LOC_Format, UTF8_ReadCodePoint and UTF8_ToQuake; Quake/unicode_translit.h
- * verbatim).  GPL-2.0-or-later, as Ironwail is.
+ * Copyright (C) 1996-2001 Id Software, Inc.
+ * Copyright (C) 2002-2009 John Fitzgibbons and others
+ * Copyright (C) 2010-2014 QuakeSpasm developers
  *
- * Pure: libc and miniz only, no engine state, so
- * tools/test_quake_localization.py compiles it on its own.  localization.c
- * is the engine glue: when to load, from where, and quake_language.
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation; either version 2 of the License, or (at your option)
+ * any later version.
+ *
+ * Ironwail d5979e28 (Quake/common.c and Quake/unicode_translit.h).
+ * The parser, formatter and mount lifecycle live in rust/src/localization.rs.
  */
 
 #ifndef LOC_CORE_H
@@ -16,7 +19,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
-/* What the parser and the zip reader say; NULL prints nothing. */
+/* Optional parser diagnostic sink. The engine uses developer output by default. */
 extern void (*loc_print) (const char *fmt, ...);
 
 /* Replace the table with the loc_*.txt in `text', which must be a malloc'd,
