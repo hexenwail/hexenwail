@@ -85,7 +85,7 @@ int		SvMainSpawn_TestMapCheckThresh (int current, int target);
 void		SvMainSpawn_TestMapCheckTitle (char *out, size_t outsize, const char *in);
 void		SvMainSpawn_TestPrintMapChecklist (void);
 size_t		SvMainSpawnFacts_sizeof (void);
-size_t		SvMainSpawnFacts_offsetof_movetype_push (void);
+size_t		SvMainSpawnFacts_offsetof_flush_textures (void);
 size_t		SvMainSpawnFacts_offsetof_qmodel_numsubmodels (void);
 size_t		SvMainSpawnFacts_offsetof_qmodel_textures (void);
 
@@ -949,10 +949,6 @@ static int check_facts (void)
 {
 	const sv_main_spawn_facts_t *f = &SvMainSpawn_TargetFacts;
 	int bad = 0;
-#define CKI(name, expect) \
-	if (f->name != (expect)) { \
-		printf ("facts mismatch: %s = %d, header says %d\n", \
-			#name, (int)f->name, (int)(expect)); bad = 1; }
 #define CKZ(name, expect) \
 	if (f->name != (size_t)(expect)) { \
 		printf ("facts mismatch: %s = %zu, header says %zu\n", \
@@ -966,9 +962,6 @@ static int check_facts (void)
 	if (f->flush_textures != NULL)
 #endif
 		bad = 1;
-	CKI (max_ospath, MAX_OSPATH);
-	CKI (solid_bsp, SOLID_BSP);
-	CKI (movetype_push, MOVETYPE_PUSH);
 	CKZ (qmodel_numsubmodels, offsetof (qmodel_t, numsubmodels));
 	CKZ (qmodel_lightdata, offsetof (qmodel_t, lightdata));
 	CKZ (qmodel_visdata, offsetof (qmodel_t, visdata));
@@ -986,14 +979,13 @@ static int check_facts (void)
 	/* the Rust struct's layout against this one */
 #ifndef ORIGINAL
 	if (SvMainSpawnFacts_sizeof () != sizeof (sv_main_spawn_facts_t) ||
-	    SvMainSpawnFacts_offsetof_movetype_push () != offsetof (sv_main_spawn_facts_t, movetype_push) ||
+	    SvMainSpawnFacts_offsetof_flush_textures () != offsetof (sv_main_spawn_facts_t, flush_textures) ||
 	    SvMainSpawnFacts_offsetof_qmodel_numsubmodels () != offsetof (sv_main_spawn_facts_t, qmodel_numsubmodels) ||
 	    SvMainSpawnFacts_offsetof_qmodel_textures () != offsetof (sv_main_spawn_facts_t, qmodel_textures)) {
 		printf ("facts mismatch: the Rust SvMainSpawnFacts layout differs from sv_main_spawn_facts_t\n");
 		bad = 1;
 	}
 #endif
-#undef CKI
 #undef CKZ
 #undef MS
 	if (!bad)

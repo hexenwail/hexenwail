@@ -77,8 +77,6 @@
 //     loader caps numsubmodels; the model cache (MAX_MOD_KNOWN, also 2048)
 //     Host_Errors first unless the world and its "*N" entries are all it
 //     holds, which a first map load on h2ded can be.  Filed separately.
-//   * A target whose MAX_OSPATH exceeds 4096 bytes would abort at the
-//     checklist's pointfile buffer; no target's does (256, or PATH_MAX).
 
 use crate::cvar::CvarC;
 use crate::sv_settings_h2::{coop, deathmatch};
@@ -113,9 +111,6 @@ pub struct Loading {
 pub struct SvMainSpawnFacts {
     pub loading: *const Loading,
     pub flush_textures: *mut c_int,
-    pub max_ospath: c_int,
-    pub solid_bsp: c_int,
-    pub movetype_push: c_int,
     pub qmodel_numsubmodels: usize,
     pub qmodel_lightdata: usize,
     pub qmodel_visdata: usize,
@@ -141,8 +136,8 @@ accessor!(
     core::mem::size_of::<SvMainSpawnFacts>()
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_movetype_push,
-    core::mem::offset_of!(SvMainSpawnFacts, movetype_push)
+    SvMainSpawnFacts_offsetof_flush_textures,
+    core::mem::offset_of!(SvMainSpawnFacts, flush_textures)
 );
 accessor!(
     SvMainSpawnFacts_offsetof_qmodel_numsubmodels,
@@ -416,11 +411,8 @@ unsafe fn print_map_checklist() {
 
     // vis data
     if (*ptr_at::<u8>(worldmodel(), f.qmodel_visdata)).is_null() {
-        // (spawn_mutants.sh EQUIVALENT: one byte less changes nothing --
-        // sv.name holds at most 63 chars, so "maps/<name>.pts" is at most
-        // 72 bytes, far inside MAX_OSPATH, 256 or PATH_MAX.)
-        let mut storage = [0 as c_char; 4096];
-        let pointfile = &mut storage[..f.max_ospath as usize];
+        // MAX_QPATH includes the terminating NUL of sv.name.
+        let mut pointfile = [0 as c_char; MAX_QPATH + b"maps/.pts".len()];
         q_snprintf(
             pointfile.as_mut_ptr(),
             pointfile.len(),

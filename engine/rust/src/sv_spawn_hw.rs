@@ -224,8 +224,6 @@ struct TargetFacts {
     dead: c_int,
     loading: c_int,
     active: c_int,
-    solid_bsp: c_int,
-    movetype_push: c_int,
     spawnbaseline: c_int,
     normal: c_int,
     developer: c_int,
