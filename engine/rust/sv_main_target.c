@@ -151,8 +151,6 @@ void SV_CreateBaseline (void)
 #define SV_MAIN_CONNECT_MODEL_EFFECTS	0
 #endif
 
-#define ES(member)	offsetof (entity_state_t, member)
-
 const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 {
 	PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113,
@@ -171,13 +169,6 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 	0, 0,
 #endif
 	sizeof (client_state2_t),
-	offsetof (edict_t, v), offsetof (edict_t, baseline),
-	offsetof (edict_t, free),
-	V(origin), V(angles), V(frame), V(skin), V(scale), V(drawflags),
-	V(abslight), V(model), V(modelindex),
-	ES(origin), ES(angles), ES(modelindex), ES(frame), ES(colormap),
-	ES(skin), ES(scale), ES(drawflags), ES(abslight), ES(alpha),
-	ES(ClearCount),
 };
 
 const sv_main_inv_facts_t SvMainInv_TargetFacts =
