@@ -84,6 +84,7 @@ use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL, PRINT_SAFE};
 use crate::edict_h2::Edict;
 use crate::server_client_h2::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
 use crate::server_client_h2::{INVENTORY_PAGES, MAX_ITEMS};
+use crate::sv_model_h2::{self as brush, TextureHeader};
 use crate::server_client_h2::map::{MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH};
 use crate::server_client_h2::{map::{ClientState2, Item, SIGNON_BUFFERS, SIGNON_SIZE}, InventoryPage};
 use crate::server_client_h2::{self as server, host_client, is_js19, pr_functions, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
@@ -111,11 +112,6 @@ pub struct Loading {
 pub struct SvMainSpawnFacts {
     pub loading: *const Loading,
     pub flush_textures: *mut c_int,
-    pub qmodel_numsubmodels: usize,
-    pub qmodel_lightdata: usize,
-    pub qmodel_visdata: usize,
-    pub qmodel_numtextures: usize,
-    pub qmodel_textures: usize,
 }
 
 const SS_LOADING: c_int = 0;
@@ -138,14 +134,6 @@ accessor!(
 accessor!(
     SvMainSpawnFacts_offsetof_flush_textures,
     core::mem::offset_of!(SvMainSpawnFacts, flush_textures)
-);
-accessor!(
-    SvMainSpawnFacts_offsetof_qmodel_numsubmodels,
-    core::mem::offset_of!(SvMainSpawnFacts, qmodel_numsubmodels)
-);
-accessor!(
-    SvMainSpawnFacts_offsetof_qmodel_textures,
-    core::mem::offset_of!(SvMainSpawnFacts, qmodel_textures)
 );
 
 #[cfg(feature = "cvar")]
@@ -249,18 +237,6 @@ extern "C" {
 #[inline(always)]
 unsafe fn facts() -> &'static SvMainSpawnFacts {
     &*(&raw const SvMainSpawn_TargetFacts)
-}
-
-/// An int (or qboolean, or enum) member at `off` from `base`.
-#[inline(always)]
-unsafe fn int_at(base: *mut u8, off: usize) -> *mut c_int {
-    base.add(off).cast::<c_int>()
-}
-
-/// A pointer member at `off` from `base`.
-#[inline(always)]
-unsafe fn ptr_at<T>(base: *mut u8, off: usize) -> *mut *mut T {
-    base.add(off).cast::<*mut T>()
 }
 
 // Preserve the array bound without borrowing mutable server storage across a host call.
@@ -401,7 +377,7 @@ unsafe fn print_map_checklist() {
 
     // light data
     check!(
-        if !(*ptr_at::<u8>(worldmodel(), f.qmodel_lightdata)).is_null() {
+        if !brush::lightdata(worldmodel()).is_null() {
             MapCheck::Ok
         } else {
             MapCheck::Failed
@@ -410,7 +386,7 @@ unsafe fn print_map_checklist() {
     );
 
     // vis data
-    if (*ptr_at::<u8>(worldmodel(), f.qmodel_visdata)).is_null() {
+    if brush::visdata(worldmodel()).is_null() {
         // MAX_QPATH includes the terminating NUL of sv.name.
         let mut pointfile = [0 as c_char; MAX_QPATH + b"maps/.pts".len()];
         q_snprintf(
@@ -593,8 +569,8 @@ unsafe fn print_map_checklist() {
         let mut oddsized: c_int = 0;
 
         let mut i: c_int = 0;
-        while i < *int_at(worldmodel(), f.qmodel_numtextures) {
-            let tex = sky_texture(f, i);
+        while i < brush::numtextures(worldmodel()) {
+            let tex = sky_texture(i);
             i += 1;
             if tex.is_null() {
                 continue;
@@ -617,8 +593,8 @@ unsafe fn print_map_checklist() {
                 numskies,
             );
             let mut i: c_int = 0;
-            while i < *int_at(worldmodel(), f.qmodel_numtextures) {
-                let tex = sky_texture(f, i);
+            while i < brush::numtextures(worldmodel()) {
+                let tex = sky_texture(i);
                 i += 1;
                 if tex.is_null() {
                     continue;
@@ -660,20 +636,11 @@ unsafe fn print_map_checklist() {
     CON_Printf(safe, c"\n".as_ptr());
 }
 
-// Common prefix of the GL and software texture_t records.
-#[repr(C)]
-struct TextureHeader {
-    name: [c_char; 16],
-    width: c_uint,
-    height: c_uint,
-}
-
 /// `sv.worldmodel->textures[i]` when it is a texture whose name starts
 /// "sky", else NULL: the C's `if (!tex || strncmp (tex->name, "sky", 3) != 0)
 /// continue;`.
-unsafe fn sky_texture(f: &SvMainSpawnFacts, i: c_int) -> *mut TextureHeader {
-    let textures = *ptr_at::<*mut TextureHeader>(worldmodel(), f.qmodel_textures);
-    let tex = *textures.offset(i as isize);
+unsafe fn sky_texture(i: c_int) -> *mut TextureHeader {
+    let tex = brush::texture(worldmodel(), i);
     if tex.is_null() || strncmp((&raw const (*tex).name).cast::<c_char>(), c"sky".as_ptr(), 3) != 0 {
         return core::ptr::null_mut();
     }
@@ -933,7 +900,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     precache::load_inline(
         model_precache, models, MAX_MODELS,
         |i| (&raw const server::localmodels[i]).cast(),
-        || *int_at(worldmodel(), f.qmodel_numsubmodels),
+        || brush::numsubmodels(worldmodel()),
     );
 
     sv.map.num_ex_items = 0;
@@ -1005,7 +972,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     *sv_globals.serverflags = svs.serverflags as c_float;
 
     loading_step(5)?;
-    crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, server::map::entities(worldmodel()))?;
+    crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, brush::entities(worldmodel()))?;
 
     sv.active = 1;
 
