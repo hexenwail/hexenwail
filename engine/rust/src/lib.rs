@@ -411,11 +411,11 @@ pub mod sv_ents_hw;
 pub mod sv_main_hw;
 #[cfg(any(feature = "chase", feature = "sv_user_h2", feature = "pmovetst", feature = "world_move"))]
 mod movement;
-#[cfg(any(feature = "net_main_h2", feature = "net_dgrm_control", feature = "net_loop_h2", feature = "sv_main_ents", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
+#[cfg(any(feature = "net_main_h2", feature = "net_dgrm_h2", feature = "net_loop_h2", feature = "sv_main_ents", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
 pub mod edict_h2;
 #[cfg(any(feature = "sv_user_h2", feature = "sv_input_h2"))]
 pub mod player_h2;
-#[cfg(any(feature = "net_main_h2", feature = "net_dgrm_control", feature = "net_loop_h2", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
+#[cfg(any(feature = "net_main_h2", feature = "net_dgrm_h2", feature = "net_loop_h2", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
 pub mod server_client_h2;
 #[cfg(feature = "sv_user_h2")]
 pub mod sv_user_h2;
@@ -454,7 +454,7 @@ pub mod cl_parse_h2;
 pub mod cl_predict_hw;
 #[cfg(feature = "cl_entities")]
 pub mod cl_entities;
-#[cfg(any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_lifecycle_h2", not(feature = "h2ded_target"))))]
+#[cfg(any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target"))))]
 pub mod client_static;
 
 #[cfg(feature = "cl_demo")]
@@ -539,7 +539,7 @@ extern "C" {
 
 #[cfg(feature = "quakefs")]
 pub mod quakefs;
-#[cfg(all(any(feature = "playback_client", any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_lifecycle_h2", not(feature = "h2ded_target")))), not(feature = "quakefs")))]
+#[cfg(all(any(feature = "playback_client", any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target")))), not(feature = "quakefs")))]
 #[path = "fs_handle.rs"]
 pub mod quakefs;
 

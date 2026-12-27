@@ -13,13 +13,9 @@ typedef struct {
 
 extern h2_dgram_state_t h2_dgram;
 extern const int h2_dgram_debug;
-const char *H2Dgram_StrAddr (const struct qsockaddr *addr);
 unsigned int H2Dgram_ParseIP (const char *text);
 const char *H2Dgram_FormatIP (unsigned int ip);
 int H2Dgram_IPv4 (const struct qsockaddr *addr, unsigned int *ip);
 int H2Dgram_Deathmatch (void);
-#ifndef SERVERONLY
-void H2Dgram_ReturnMenu (void);
-#endif
 
 #endif

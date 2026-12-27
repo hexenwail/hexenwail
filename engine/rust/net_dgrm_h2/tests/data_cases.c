@@ -23,7 +23,9 @@
 server_static_t svs;
 int sv_protocol;
 #ifndef SERVERONLY
+#ifdef ORIGINAL
 client_static_t cls;
+#endif
 int cl_protocol;
 #endif
 double net_time;

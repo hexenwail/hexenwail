@@ -37,15 +37,6 @@ _Static_assert(sizeof(sys_socket_t) == 8 && offsetof(qsocket_t, socket) == 56 &&
 	"Win64 driver ABI");
 #endif
 
-int H2Dgram_JS19 (const qsocket_t *sock)
-{
-#ifndef SERVERONLY
-	if (sock == cls.netcon)
-		return H2_JSProtocol19 (cl_protocol);
-#endif
-	return H2_JSProtocol19 (sv_protocol);
-}
-
 /* Keep sockaddr_in and Winsock's by-value in_addr out of the Rust ABI. */
 unsigned int H2Dgram_ParseIP (const char *text) { return inet_addr(text); }
 const char *H2Dgram_FormatIP (unsigned int ip)
@@ -65,10 +56,3 @@ int H2Dgram_IPv4 (const struct qsockaddr *addr, unsigned int *ip)
 }
 
 int H2Dgram_Deathmatch (void) { return *sv_globals.deathmatch != 0; }
-#ifndef SERVERONLY
-void H2Dgram_ReturnMenu (void)
-{
-	Key_SetDest (key_menu);
-	m_state = m_return_state;
-}
-#endif
