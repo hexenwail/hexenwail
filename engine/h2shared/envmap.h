@@ -11,7 +11,7 @@
  * Pure logic, no engine header: gl_envmap.c and the immediate alias path in
  * gl_rmain.c call it, and engine/tests/envmap_test.c gate-tests it alone.
  *
- * Copyright (C) 2026  Hexenwail contributors
+ * Copyright (C) 2026  Hexenwail contributors.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by

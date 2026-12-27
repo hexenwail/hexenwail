@@ -13,7 +13,7 @@ for tool in cmake nm; do
     command -v "$tool" >/dev/null || { echo "FAIL: $tool missing" >&2; exit 2; }
 done
 build=$(rust_gate_engine_build "$work")
-common=engine_storage,byteorder,bspx,hashindex,mathlib,sizebuf,crc,link_ops,msg_io,strlcpy,strlcat,cvar,zone,cmd,quakefs,world_trace,world_hull,world_link,world_move,sv_move,sv_phys,sv_phys_push,sv_phys_walk,sv_phys_move
+common=engine_storage,byteorder,bspx,sys_files,host_string,hashindex,mathlib,sizebuf,crc,link_ops,msg_io,strlcpy,strlcat,cvar,zone,cmd,quakefs,world_trace,world_hull,world_link,world_move,sv_move,sv_phys,sv_phys_push,sv_phys_walk,sv_phys_move
 
 check_count() { # file symbol expected-count
     local count
@@ -26,9 +26,9 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_parse_h2,cl_entities,cl_demo,cl_content,render_frame,render_vis,render_state,platform_input,platform_web,platform_window,platform_loader,platform_vulkan,snd_mix,snd_playback,platform_audio,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_parse_h2,cl_entities,cl_demo,cl_content,render_frame,render_vis,render_state,platform_input,platform_web,platform_window,reflection,platform_loader,platform_vulkan,snd_mix,snd_playback,platform_audio,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=1; info=0; hw=1 ;;
-        h2ded) variant=h2ded; features=$common,sys_unix_server,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
+        h2ded) variant=h2ded; features=$common,sys_unix_server,net_bsd_h2,net_udp_h2,h2ded_target,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=0; info=0; hw=0 ;;
         hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sys_unix_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw,sv_ucmd_hw,sv_ccmds_hw,sv_redirect_hw;
             wad=0; info=1; hw=1 ;;
@@ -81,6 +81,16 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" Info_ValueForKey "$info"
         check_count "$file" HWNET_Init "$hw"
         if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
+        for sym in Sys_fopen Sys_open Sys_FileMTime Sys_GetExeDir Host_ClearStrings; do
+            check_count "$file" "$sym" 1
+        done
+        for sym in CFG_OpenConfig CFG_CloseConfig CFG_ReadCvars LOC_Init LOC_Format; do
+            check_count "$file" "$sym" "$h2"
+        done
+        for sym in Draw_ApplyCharsetVariant Charset_Remap Game_ClassAvailable Game_NextClass game_classes color_offsets TextEff_FrameName EnvMap_NormalMatrix WaterReflect_Oblique \
+                   CL_ClearStrings CL_LoadGameStrings CL_LoadPuzzleStrings CL_FindPuzzleString CL_LoadInfoStrings CL_GetInfoString; do
+            check_count "$file" "$sym" "$wad"
+        done
         for sym in sv_areanodes sv_maxvelocity sv_stopspeed sv_flypitch sv_walkpitch sv_gravity sv_friction \
                    host_byteorder host_bigendian ByteOrder_Init DetectByteorder; do
             check_count "$file" "$sym" 1
@@ -418,6 +428,10 @@ for target in hexenwail h2ded hwsv; do
         \( -name 'pmove.c.o' -o -name 'pmovetst.c.o' -o -name 'net_main_original.c.o' \
            -o -name 'world.c.o' -o -name 'sv_phys.c.o' -o -name 'pmove_target.c.o' -o -name 'pmovetst_target.c.o' \
            -o -name 'q_endian.c.o' -o -name 'bspx.c.o' \
+           -o -name 'host_string.c.o' -o -name 'cl_string.c.o' -o -name 'game_rules.c.o' \
+           -o -name 'sys_fopen.c.o' -o -name 'sys_exedir.c.o' -o -name 'cfgfile.c.o' \
+           -o -name 'localization.c.o' -o -name 'loc_core.c.o' -o -name 'texteff.c.o' \
+           -o -name 'envmap.c.o' -o -name 'waterreflect.c.o' -o -name 'draw_charset.c.o' \
            -o -name 'cl_demo.c.o' -o -path '*/rust/*/tests/*.c.o' \
            -o -name 'net_dispatch_original.c.o' -o -name 'sv_user_replay.c.o' \
            -o -name 'net_dgrm.c.o' -o -name 'net_dgrm_original.c.o' \) -print -quit)

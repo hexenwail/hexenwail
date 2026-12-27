@@ -611,7 +611,7 @@ extern	int		num_intro_msg;	/* for the mission pack intro */
 					/* skip_start and num_intro_msg are not used at present - O.S */
 
 //
-// cl_string.c
+// cl_string.rs
 //
 extern	cvar_t	cl_language;
 char *CL_LoadGameStrings (qboolean for_menu);

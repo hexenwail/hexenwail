@@ -158,7 +158,7 @@ extern "C" {
 }
 
 extern "C" {
-    // On Windows, sys_fopen.c's Sys_fopen: the paths are UTF-8 (#647).
+    // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
     #[cfg_attr(windows, link_name = "Sys_fopen")]
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     fn fclose(f: *mut c_void) -> c_int;

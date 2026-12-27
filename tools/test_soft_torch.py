@@ -320,7 +320,7 @@ def main():
                         "-Iengine/h2shared", "-Icommon", "-ffunction-sections",
                         "-fdata-sections", "-Wl,--gc-sections", str(src),
                         "engine/hexen2/r_soft_web.c", "engine/h2shared/common.c",
-                        "engine/h2shared/r_dlightmark.c", "engine/h2shared/texteff.c",
+                        "engine/h2shared/r_dlightmark.c",
                         str(Path(tmp) / "release/libengine_rs.a"), "-lm",
                         "-o", str(exe)], check=True, cwd=ROOT)
         subprocess.run([str(exe)], check=True)

@@ -20,7 +20,7 @@ cargo build --release --offline --quiet --manifest-path engine/rust/Cargo.toml \
     --features cl_entities,hashindex,strlcpy,mathlib --target-dir "$work"
 build_adapters "$work"
 for renderer in gl gles software; do
-    cc "$work/$renderer.o" "$work/$renderer-texteff.o" "$work/release/libengine_rs.a" \
+    cc "$work/$renderer.o" "$work/release/libengine_rs.a" \
         -Wl,--gc-sections -lm -o "$work/$renderer"
     fixture=$src/fixtures/$renderer.txt
     "$work/$renderer" > "$work/$renderer.txt"

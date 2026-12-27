@@ -12947,7 +12947,7 @@ static time_t	mapskill_lastplayed;	/* 0: unknown */
 static void M_Maps_OpenSkill (const mapentry_t *e)
 {
 	char		info[MAX_OSPATH];
-	time_t		mtime;
+	int64_t		mtime;
 	int		error_state;
 
 	q_strlcpy (mapskill_name, e->name, sizeof(mapskill_name));

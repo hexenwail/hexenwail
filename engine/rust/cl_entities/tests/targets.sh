@@ -19,6 +19,5 @@ build_adapters() {
     for renderer in gl gles software; do
         target "$renderer"
         cc "${flags[@]}" "${defs[@]}" -c "$src/adapter.c" -o "$1/$renderer.o"
-        cc "${flags[@]}" "${defs[@]}" -c engine/h2shared/texteff.c -o "$1/$renderer-texteff.o"
     done
 }

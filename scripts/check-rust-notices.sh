@@ -119,6 +119,15 @@ derived_map() {
 	engine/rust/src/pmove.rs             engine/hexenworld/shared/pmove.c
 	engine/rust/src/byteorder.rs         common/q_endian.c
 	engine/rust/src/bspx.rs              engine/h2shared/bspx.h
+	engine/rust/src/draw_charset.rs       engine/h2shared/draw_charset.h
+	engine/rust/src/host_string.rs       engine/h2shared/host_string.h
+	engine/rust/src/cl_string.rs         engine/hexen2/client.h
+	engine/rust/src/cfgfile.rs           engine/h2shared/cfgfile.h
+	engine/rust/src/texteff.rs           engine/h2shared/texteff.h
+	engine/rust/src/localization.rs      engine/h2shared/loc_core.h
+	engine/rust/src/sys_files.rs         engine/rust/sys_files/sys_files.notice
+	engine/rust/src/reflection.rs         engine/h2shared/envmap.h
+	engine/rust/src/reflection.rs         engine/h2shared/waterreflect.h
 	engine/rust/src/pmove.rs             engine/rust/sv_phys/tests/sv_phys_base_h2.c
 	engine/rust/src/pmove.rs             engine/rust/pmove/tests/serverdata.c
 	engine/rust/src/sv_redirect_hw.rs       engine/rust/sv_redirect_hw/tests/original.c
@@ -336,6 +345,8 @@ derived_map() {
 original_files() {
 	cat <<-'EOF'
 	engine/rust/src/lib.rs
+	engine/rust/src/game_rules.rs
+	engine/rust/src/host_string/tables.rs
 	engine/rust/src/sv_pursuit.rs
 	engine/rust/crc/src/lib.rs
 	engine/rust/strlcpy/src/lib.rs

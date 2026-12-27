@@ -25,9 +25,11 @@ vertices land at `(0,0,0)`, `(0,0,10)` and `(0,-10,10)`.
 `md5check.c` links `md5mesh.c` against a handful of stubs and runs standalone:
 
 ```bash
+nix develop --command cargo build --offline --release --manifest-path engine/rust/Cargo.toml \
+    --features reflection --target-dir /tmp/reflection
 nix develop --command gcc -o /tmp/md5check \
     engine/tests/md5/md5check.c engine/h2shared/md5mesh.c \
-    engine/h2shared/gl_alias_skin.c engine/h2shared/envmap.c \
+    engine/h2shared/gl_alias_skin.c /tmp/reflection/release/libengine_rs.a \
     common/strlcpy.c common/qsnprint.c \
     -Iengine/hexen2 -Iengine/h2shared -Icommon \
     -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \

@@ -34,7 +34,7 @@
 #include "hashindex.h"
 #include "miniz.h"
 
-/* UTF-8 paths on Windows: Sys_fopen (sys_fopen.c), the one helper the whole
+/* UTF-8 paths on Windows: Sys_fopen (sys_files.rs), the one helper the whole
  * engine opens files through.  GitHub #647. */
 static FILE *FS_FOpen (const char *path, const char *mode)
 {

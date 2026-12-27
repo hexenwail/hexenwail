@@ -16,6 +16,7 @@ on:
       - 'engine/h2shared/debuglog.c'
       - 'engine/rust/src/quakefs.rs'
       - 'engine/rust/src/sys_win.rs'
+      - 'engine/rust/src/sys_files.rs'
       - 'engine/rust/src/sys_start.rs'
       - 'engine/rust/src/sys_win/**'
       - 'engine/rust/src/net_win_h2.rs'

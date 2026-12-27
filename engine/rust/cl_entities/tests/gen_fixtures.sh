@@ -13,7 +13,7 @@ esac
 for renderer in gl gles software; do
     target "$renderer"
     cc "${flags[@]}" "${defs[@]}" "$src/gen_fixtures.c" \
-        engine/h2shared/{hashindex,mathlib,sizebuf,texteff}.c common/strlcpy.c \
+        engine/h2shared/{hashindex,mathlib,sizebuf}.c common/strlcpy.c \
         -Wl,--gc-sections -lm -o "$work/$renderer"
     "$work/$renderer" > "$work/$renderer.txt"
 done

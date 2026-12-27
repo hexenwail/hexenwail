@@ -4,7 +4,7 @@
  * chrome models as extra GL passes with a texture coordinate it computes per
  * vertex on the CPU.  These are the same expressions, read out of the exe
  * (the shiny pass at 0x41a960, the chrome pass at 0x415a60) and kept in step
- * with their C twins in texteff.c, TextEff_ShinyUV and TextEff_ChromeUV;
+ * with their Rust twins in texteff.rs, TextEff_ShinyUV and TextEff_ChromeUV;
  * tools/test_texteff_chrome.py pins the two together.  0.2 is the exe's
  * constant: the reflection is 2 (v.n) n - 0.2 v, not the textbook - v.
  */

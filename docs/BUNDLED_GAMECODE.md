@@ -376,7 +376,7 @@ Where to read the code this section argues for:
 | bundle discovery, three layers | `pr_edict.c :: PR_FindBundleDir()` |
 | the gating predicate | `pr_edict.c :: PR_BundledProgsPath()` |
 | the substitution itself | `pr_edict.c :: PR_LoadProgs()`, via `FS_LoadHunkFileFromOSPath()` |
-| resolving `<exedir>` | `sys_exedir.c :: Sys_GetExeDir()` |
+| resolving `<exedir>` | `engine/rust/src/sys_files.rs :: Sys_GetExeDir()` |
 | the opt-out | `-vanillaprogs`, checked in `PR_BundledProgsPath()` |
 | the startup provenance line | the `Gamecode:` print, `uhexen2-zixe` / `f619026e1` |
 | the player-facing source choice | `sv_gamecode`, four states — `pr_edict.c :: PR_GamecodeState()` |

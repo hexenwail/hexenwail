@@ -702,7 +702,6 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_screen.c
     ${COMMONDIR}/gl_warp.c
     ${COMMONDIR}/gl_draw.c
-    ${COMMONDIR}/draw_charset.c
     ${COMMONDIR}/gl_fog.c
     ${COMMONDIR}/gl_mesh.c
     ${COMMONDIR}/gl_model.c
@@ -731,10 +730,8 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_vbo.c
     ${COMMONDIR}/gl_texteff.c
     ${COMMONDIR}/gl_envmap.c
-    ${COMMONDIR}/envmap.c
     # Planar water reflections (#30): the pass, and its maths alone.
     ${COMMONDIR}/gl_waterreflect.c
-    ${COMMONDIR}/waterreflect.c
     ${COMMONDIR}/img_load.c
     ${COMMONDIR}/img_dds.c
 )
@@ -789,7 +786,6 @@ set(SOFT_RENDERER_SOURCES
     ${COMMONDIR}/model.c
     ${COMMONDIR}/mod_placeholder.c
     ${COMMONDIR}/draw.c
-    ${COMMONDIR}/draw_charset.c
     ${COMMONDIR}/screen.c
     # Browser adapters
     ${COMMONDIR}/draw_soft_web.c
@@ -805,12 +801,10 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/cl_main.c
     ${ENGINE_TOP}/hexen2/cl_muzzle.c
     ${ENGINE_TOP}/hexen2/cl_parse.c
-    ${ENGINE_TOP}/hexen2/cl_string.c
     ${ENGINE_TOP}/hexen2/cl_tent.c
     ${ENGINE_TOP}/hexen2/cl_cmd.c
     ${ENGINE_TOP}/hexen2/console.c
     ${ENGINE_TOP}/hexen2/keys.c
-    ${ENGINE_TOP}/hexen2/game_rules.c
     ${ENGINE_TOP}/hexen2/menu.c
     ${ENGINE_TOP}/hexen2/menu_quake.c
     ${ENGINE_TOP}/hexen2/sbar.c
@@ -821,9 +815,6 @@ set(CLIENT_SOURCES
     ${COMMONDIR}/pr_csqc.c
     # Both renderers use the PNG and JPEG screenshot writers.
     ${COMMONDIR}/image.c
-    # jsHexen2 TextEff naming and the blood screen's timing (#808): pure C,
-    # read by view.c and cl_main.c, so every client build links it.
-    ${COMMONDIR}/texteff.c
 )
 
 # Monster movement diagnostics; the world and physics state lives in Rust.
@@ -852,16 +843,8 @@ set(COMMON_SOURCES
     ${COMMONDIR}/pr_edict.c
     ${COMMONDIR}/pr_exec.c
     ${COMMONDIR}/miniz.c
-    # The 2021 Quake rerelease's `$' strings, for the Quake VM (#1291).
-    ${COMMONDIR}/loc_core.c
-    ${COMMONDIR}/localization.c
     ${COMMONDIR}/debuglog.c
-    ${COMMONDIR}/host_string.c
-    # The BSPX lump directory every BSP loader reads (#1304 L4).
-    ${COMMONDIR}/cfgfile.c
     ${COMMONDIR}/common.c
-    ${COMMONDIR}/sys_exedir.c
-    ${COMMONDIR}/sys_fopen.c
     # From common directory
     ${UHEXEN2_SHARED}/qsnprint.c
     # hashindex, mathlib, sizebuf, link_ops, msg_io, wad, strlcpy, strlcat and
@@ -1086,7 +1069,7 @@ endif()
 # #233 selects per-target archives so a port may use symbols that exist only
 # in its target, without forcing C shims to own an entire source file.
 set(RUST_ENGINE_COMMON_FEATURES
-    pr_exec_live engine_storage byteorder bspx
+    pr_exec_live engine_storage byteorder bspx sys_files host_string
     hashindex mathlib sizebuf crc link_ops msg_io strlcpy strlcat
     cvar zone cmd quakefs world_trace world_hull world_link world_move sv_move sv_phys sv_phys_push sv_phys_walk sv_phys_move)
 if(WIN32)
@@ -1094,11 +1077,11 @@ if(WIN32)
 endif()
 # Only the listen host can recover with longjmp. Both standalone servers
 # terminate on VM failure; neither needs the client's return bridge.
-set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2)
+set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2 cl_string texteff game_rules draw_charset)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis render_state platform_input platform_web)
 if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window reflection)
 else()
     list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_web_soft)
 endif()
@@ -1133,7 +1116,7 @@ list(APPEND RUST_ENGINE_H2DED_FEATURES h2ded_target)
 # server and h2ded.  hwsv's server is HexenWorld's own sv_main.c.
 # Slice D (connect/signon) rides along with C (datagrams): each needs only
 # sv_main_sound/sv_main_ents, and both share sv_main_target.c.
-set(RUST_ENGINE_H2_SERVER_FEATURES sv_main_sound sv_main_ents sv_main_datagram sv_main_connect)
+set(RUST_ENGINE_H2_SERVER_FEATURES cfgfile localization sv_main_sound sv_main_ents sv_main_datagram sv_main_connect)
 # E1 / slice E: the extended inventory, worldspawn sky, level name and
 # savegame helpers (sv_main_inv.rs); sv_main_target.c again.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_inv)
@@ -1495,11 +1478,25 @@ if(BUILD_TESTING)
         target_link_libraries(anim_cycle_test PRIVATE m)
     endif()
     add_test(NAME anim_cycle COMMAND anim_cycle_test)
-    add_executable(language_test tests/language_test.c hexen2/cl_string.c
-        h2shared/host_string.c ${UHEXEN2_SHARED}/qsnprint.c)
+    # Keep standalone hosts independent of the full renderer and VM.
+    engine_rs_archive(runtime_tests sys_files host_string cl_string texteff game_rules reflection draw_charset)
+    set(runtime_test_archive ${_rust_lib})
+    function(link_runtime_test target)
+        add_dependencies(${target} engine_rs_runtime_tests)
+        target_link_libraries(${target} PRIVATE ${runtime_test_archive})
+        # Each host supplies only the engine services its test exercises.
+        if(APPLE)
+            target_link_options(${target} PRIVATE -Wl,-dead_strip)
+        elseif(NOT MSVC)
+            target_link_options(${target} PRIVATE -Wl,--gc-sections)
+        endif()
+    endfunction()
+    add_executable(language_test tests/language_test.c ${UHEXEN2_SHARED}/qsnprint.c)
+    link_runtime_test(language_test)
     target_compile_definitions(language_test PRIVATE WEBSOFT WEBQUAKE NO_SPLASHES)
     add_test(NAME language COMMAND language_test)
-    add_executable(game_rules_test tests/game_rules_test.c hexen2/game_rules.c)
+    add_executable(game_rules_test tests/game_rules_test.c)
+    link_runtime_test(game_rules_test)
     target_compile_definitions(game_rules_test PRIVATE WEBSOFT WEBQUAKE NO_SPLASHES)
     add_test(NAME game_rules COMMAND game_rules_test)
     # cl_muzzle's arithmetic and rules (#567): header-only.
@@ -1535,35 +1532,31 @@ if(BUILD_TESTING)
     add_test(NAME menu_pointer COMMAND menu_pointer_test)
     # Real loose-file lookup in temporary install/user trees (mkdtemp).
     if(UNIX)
-        add_executable(mod_package_test tests/mod_package_test.c
-            h2shared/sys_fopen.c ${UHEXEN2_SHARED}/qsnprint.c)
+        add_executable(mod_package_test tests/mod_package_test.c ${UHEXEN2_SHARED}/qsnprint.c)
+        link_runtime_test(mod_package_test)
         target_compile_definitions(mod_package_test PRIVATE SERVERONLY)
         add_test(NAME mod_package COMMAND mod_package_test)
     endif()
-    # scr_conchars_yellow's per-glyph swap: draw_charset.c includes no engine
-    # header, so the test links the real file.
-    add_executable(draw_charset_test tests/draw_charset_test.c h2shared/draw_charset.c)
+    add_executable(draw_charset_test tests/draw_charset_test.c)
+    link_runtime_test(draw_charset_test)
     target_include_directories(draw_charset_test PRIVATE h2shared)
     add_test(NAME draw_charset COMMAND draw_charset_test)
-    # jsHexen2 TextEff frame names, sequences and the blood screen's timing
-    # (#808): texteff.c includes no engine header either.
-    add_executable(texteff_test tests/texteff_test.c h2shared/texteff.c)
+    add_executable(texteff_test tests/texteff_test.c)
+    link_runtime_test(texteff_test)
     target_include_directories(texteff_test PRIVATE h2shared)
     if(NOT MSVC)
         target_link_libraries(texteff_test PRIVATE m)
     endif()
     add_test(NAME texteff COMMAND texteff_test)
-    # Cubemap chrome's strength rule, mask name, octahedral normal, normal
-    # matrix and cube basis (#31): envmap.c includes no engine header either.
-    add_executable(envmap_test tests/envmap_test.c h2shared/envmap.c)
+    add_executable(envmap_test tests/envmap_test.c)
+    link_runtime_test(envmap_test)
     target_include_directories(envmap_test PRIVATE h2shared ${UHEXEN2_SHARED})
     if(NOT MSVC)
         target_link_libraries(envmap_test PRIVATE m)
     endif()
     add_test(NAME envmap COMMAND envmap_test)
-    # Planar water reflection maths (#30): waterreflect.c includes no engine
-    # header, so the test links the real file.
-    add_executable(waterreflect_test tests/waterreflect_test.c h2shared/waterreflect.c)
+    add_executable(waterreflect_test tests/waterreflect_test.c)
+    link_runtime_test(waterreflect_test)
     target_include_directories(waterreflect_test PRIVATE h2shared)
     if(NOT MSVC)
         target_link_libraries(waterreflect_test PRIVATE m)
@@ -1799,17 +1792,11 @@ else()
         # which this target compiles with -DSERVERONLY.
         ${COMMONDIR}/common.c
         ${COMMONDIR}/miniz.c
-        ${COMMONDIR}/host_string.c
         ${COMMONDIR}/sv_model.c
         ${SERVER_PHYSICS_SOURCES}
         ${COMMONDIR}/pr_cmds.c
         ${COMMONDIR}/pr_edict.c
         ${COMMONDIR}/pr_exec.c
-        # PR_FindBundleDir: hwsv falls back to the hwprogs.dat shipped
-        # beside it when the gamedir has none (#37).
-        ${COMMONDIR}/sys_exedir.c
-        # Sys_fopen: UTF-8 paths on Windows (#647).
-        ${COMMONDIR}/sys_fopen.c
         # HexenWorld's own shared layer.  info_str and huffman, like the
         # h2shared ports above, come from the Rust engine archive, and so do
         # the transport and the channel: net_udp.c and net_chan.c are not

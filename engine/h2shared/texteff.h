@@ -159,7 +159,7 @@ float	TextEff_BloodAmount (int armor, int blood);
  * pack ships): Mod_LoadFaces at 0x424600 classifies every world texture by
  * name, Mod_LoadAliasModel's helper at 0x426b50 every model, the shiny pass
  * at 0x41a960 and the overlay pass at 0x41b0e0 draw the surfaces, and the
- * chrome pass at 0x415a60 the models.  The tables in texteff.c carry the
+ * chrome pass at 0x415a60 the models.  The tables in texteff.rs carry the
  * per-row detail; tools/test_texteff_chrome.py and engine/tests/texteff_test.c
  * pin them.
  * ------------------------------------------------------------------------ */

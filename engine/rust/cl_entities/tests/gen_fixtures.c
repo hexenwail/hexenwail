@@ -20,6 +20,27 @@ int cl_numvisedicts;
 entity_t *cl_visedicts[MAX_VISEDICTS];
 cvar_t cl_nolerp, r_lerpmove, r_dlight_profiles;
 
+/* Frozen dependencies from h2shared/texteff.c. The reference client must
+ * not get its profile jitter or level reset from the Rust implementation. */
+unsigned int TextEff_Rand (unsigned int *state)
+{
+	unsigned int	x = *state ? *state : 0x9E3779B9u;
+
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	*state = x;
+	return x;
+}
+
+void TextEff_BloodReset (texteff_blood_t *b)
+{
+	b->start = -1.0;
+	b->strength = 0.0f;
+	b->remaining = 0.0;
+	b->pick = 0;
+}
+
 #include "cl_main.c"
 #define ORIGINAL
 #include "schedule.h"

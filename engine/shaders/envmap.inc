@@ -6,7 +6,7 @@
  * decodes it here, per vertex, so the rasteriser interpolates a direction
  * and never the encoding, whose fold would tear across a triangle.
  *
- * EnvOctDecode is the GLSL twin of envmap.c's EnvMap_OctDecode, and
+ * EnvOctDecode is the GLSL twin of reflection.rs's EnvMap_OctDecode, and
  * engine/tests/envmap_test.c round-trips the C pair; keep the two in step.
  */
 #ifndef ENVMAP_INC
