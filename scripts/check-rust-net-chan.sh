@@ -13,10 +13,7 @@
 # what the transport does: net.h renames every symbol under H2W_INTEGRATED, so
 # the client's C calls HWNetchan_Transmit and reads hw_net_drop while hwsv
 # calls the same Rust function directly and reads net_drop. The module exports the
-# HWNetchan_* spelling; engine/rust/net_chan_target.c owns the storage under
-# each target's name, the NOT_DEMOPLAYBACK predicate (there is no `cls` in any
-# dedicated binary) and the C-variadic Netchan_OutOfBandPrint, which stable
-# Rust cannot define.
+# HWNetchan_* spelling and the target-specific storage.
 #
 # The structural half compares the port's exported name set and every printf
 # format string against the C source, entry for entry: a channel that quietly
@@ -45,12 +42,10 @@ mkdir -p "$work"
 # shellcheck source=scripts/lib/rust-gate.sh
 . "$root/scripts/lib/rust-gate.sh"
 
-# Compare all eight original names, including the variadic C entry point.
+# Connection replies now use the binary channel entry directly.
 hw_functions=(HWNetchan_Init HWNetchan_OutOfBand HWNetchan_Setup
 	HWNetchan_CanPacket HWNetchan_CanReliable HWNetchan_Transmit
 	HWNetchan_Process)
-hw_extra=(HWNetchan_OutOfBandPrint)
-accessors=(NetChan_TargetDrop NetChan_TargetNotDemoPlayback)
 formats=('--> s=%i(%i) a=%i(%i) %i' '<-- s=%u(%i) a=%u(%i) %i'
 	'%s:Outgoing message overflow' '%s:Out of order packet %u at %i'
 	'%s:Dropped %u packets at %u')
@@ -72,8 +67,8 @@ bash "$crate/net_chan/tests/gen_fixtures.sh" --check
 echo
 echo "== 3. the C's exported names and format strings, against the port =="
 c_names=$(sed -n 's/^\(void\|int\|qboolean\|const char \*\)[[:space:]]*\(Netchan_[A-Za-z]*\)[[:space:]]*(.*/\2/p' \
-	"$root/engine/hexenworld/shared/net_chan.c" | sort -u)
-r_names=$(printf '%s\n' "${hw_functions[@]}" "${hw_extra[@]}" | sed 's/^HWNetchan_/Netchan_/' | sort -u)
+	"$root/engine/hexenworld/shared/net_chan.c" | grep -vx Netchan_OutOfBandPrint | sort -u)
+r_names=$(printf '%s\n' "${hw_functions[@]}" | sed 's/^HWNetchan_/Netchan_/' | sort -u)
 if [ "$c_names" != "$r_names" ]; then
 	echo "FAIL: the port's function set differs from the C's" >&2
 	diff <(printf '%s\n' "$c_names") <(printf '%s\n' "$r_names") >&2 || true
@@ -109,9 +104,6 @@ for sym in "${hw_functions[@]}"; do
 		exit 1
 	fi
 done
-# The accessors are not here: they live in the per-target shim, which is
-# compiled into each binary rather than into the archive.  Step 6 checks them
-# where they are.
 echo "  libengine_rs.a: ${#hw_functions[@]} HWNetchan_* functions once"
 
 echo
@@ -133,30 +125,22 @@ check_at_most_once() {
 	}
 }
 
-# hexenwail: H2W_INTEGRATED, so the renamed spellings, and the shim's storage
-# for net_drop together with the transport's for the message buffers.
-for sym in "${hw_functions[@]}" "${hw_extra[@]}"; do
+# Integrated clients prefix channel functions and storage.
+for sym in "${hw_functions[@]}"; do
 	check_once "$engine_build/bin/hexenwail" "$sym" hexenwail
 done
 check_once "$engine_build/bin/hexenwail" hw_net_drop hexenwail
-for sym in "${accessors[@]}"; do
-	check_once "$engine_build/bin/hexenwail" "$sym" hexenwail
-done
-echo "  hexenwail: ${#hw_functions[@]} HWNetchan_* functions, the variadic $(printf '%s' "${hw_extra[@]}"), hw_net_drop and ${#accessors[@]} accessors exactly once"
+echo "  hexenwail: ${#hw_functions[@]} HWNetchan_* functions and hw_net_drop exactly once"
 
-# hwsv needs only the C variadic under its plain name.
-for sym in Netchan_OutOfBandPrint "${hw_functions[@]}"; do
+for sym in "${hw_functions[@]}"; do
 	check_once "$engine_build/bin/hwsv" "$sym" hwsv
 done
 check_once "$engine_build/bin/hwsv" net_drop hwsv
-for sym in "${accessors[@]}"; do
-	check_once "$engine_build/bin/hwsv" "$sym" hwsv
-done
-echo "  hwsv: Netchan_OutOfBandPrint, ${#hw_functions[@]} HWNetchan_* entry points, net_drop and ${#accessors[@]} accessors exactly once"
+echo "  hwsv: ${#hw_functions[@]} HWNetchan_* entry points and net_drop exactly once"
 
 # h2ded builds no channel, but links the archive: its symbols may exist and
 # must never be duplicated.
-for sym in "${hw_functions[@]}" "${accessors[@]}"; do
+for sym in "${hw_functions[@]}"; do
 	check_at_most_once "$engine_build/bin/h2ded" "$sym" h2ded
 done
 echo "  h2ded: every channel symbol at most once (no HexenWorld channel in this target)"

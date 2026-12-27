@@ -3,6 +3,7 @@
 #include "quakedef.h"
 
 client_state_t cl;
+const double *const r_lightstyle_time = &cl.time;
 lightstyle_t cl_lightstyle[MAX_LIGHTSTYLES];
 int d_lightstylevalue[256];
 
@@ -83,6 +84,15 @@ int main (void)
 	assert (d_lightstylevalue[0] == 264 && d_lightstylevalue[3] == 264);
 	Sample (NAN, 1, 0);
 	assert (d_lightstylevalue[0] == 264 && d_lightstylevalue[3] == 264);
+	/* The clock is rounded to float after multiplying in double; 2^31
+	 * is outside the signed frame range, even though (float)INT_MAX equals it. */
+	SetStyle (0, "azm");
+	Sample (0.094, 1, 0);
+	assert (d_lightstylevalue[0] == 517); /* early clock rounding or double blending gives 516 */
+	Sample (0.099999999, 1, 0);
+	assert (d_lightstylevalue[0] == 550);
+	Sample (214748364.8, 1, 0);
+	assert (d_lightstylevalue[0] == 0);
 
 	/* Dropping the highest style must clear the previous map's value
 	 * without skipping the last remaining style. */

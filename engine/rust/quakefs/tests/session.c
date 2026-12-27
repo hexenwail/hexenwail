@@ -235,9 +235,7 @@ qboolean host_initialized;
 /* Globals read by the substrate and the target shims. */
 cvar_t developer;
 int sv_protocol;
-/* hwsv does not have this symbol at all: hexenworld/server/host.h defines
- * isDedicated as the macro 1, which is exactly why the zone and cmd shims
- * answer that question in C instead of letting Rust read a global. */
+/* In hwsv isDedicated is the constant 1 rather than a global. */
 #ifndef isDedicated
 qboolean isDedicated;
 #endif

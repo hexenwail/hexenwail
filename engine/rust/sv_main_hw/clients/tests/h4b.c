@@ -841,6 +841,7 @@ qboolean NET_CompareAdr (const netadr_t *a, const netadr_t *b)
 	return same;
 }
 
+#ifdef GENERATE
 void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...)
 {
 	static char	text[1024];
@@ -850,12 +851,17 @@ void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...)
 	va_start (ap, format);
 	n = vsnprintf (text, sizeof (text), format, ap);
 	va_end (ap);
+#else
+void Netchan_OutOfBand (const netadr_t *adr, int n, byte *data)
+{
+    const char *text = (const char *)data;
+#endif
 	logf_ ("OOBPRINT ");
 	log_adr (adr);
 	logf_ (" %d \"", n);
 	log_bytes (text, n > 0 ? (size_t) n : 0);
 	logf_ ("\"\n");
-	if (!strcmp (format, "%c\nserver is full\n\n"))
+	if (n == (int)sizeof("\nserver is full\n\n") && !memcmp(text + 1, "\nserver is full\n\n", n - 1))
 		count (new_slot == -2 ? O_FULL_SPEC : O_FULL_PLAYER);
 }
 

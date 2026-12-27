@@ -41,7 +41,7 @@ mutants=(
 	'KILL|the spectator "none" by strcmp|s/\Q&& q_strcasecmp((*spw).string, c"none".as_ptr()) != 0\E/\&\& strcmp((*spw).string, c"none".as_ptr()) != 0/'
 	'KILL|an empty spectator password checked|s/\Qif *(*spw).string != 0\E\n/if true\n/'
 	'KILL|the spectator password in any case|s/\Q&& strcmp((*spw).string, s) != 0\E/\&\& q_strcasecmp((*spw).string, s) != 0/'
-	'KILL|the spectator refusal sent from a copy|s/\QNetchan_OutOfBandPrint(net_from(), c"%c\E/Netchan_OutOfBandPrint(\&core::ptr::read(net_from()), c"%c/'
+	'KILL|the spectator refusal sent from a copy|s/\Qconnect_reply(net_from(), h.a2c_print\E/connect_reply(\&core::ptr::read(net_from()), h.a2c_print/'
 	'KILL|the spectator refusal not printed|s/\Q            CON_Printf(print_normal(), c"%s:spectator password failed\E[^\n]*\n//'
 	'KILL|the spectator refusal goes on|s/(requires a spectator password[^\n]*\n)\s*return Ok\(\(\)\);\n/$1/'
 	'KILL|*spectator not set|s/\Q        Info_SetValueForStarKey(ui, c"*spectator".as_ptr(), c"1".as_ptr(), h.max_info_string as usize);\E\n//'
@@ -92,7 +92,7 @@ mutants=(
 	'KILL|spectators full past the limit|s/\Qspectators >= (*maxspectators).integer\E/spectators > (*maxspectators).integer/'
 	'KILL|players full past the limit|s/\Qnclients >= (*maxclients).integer\E/nclients > (*maxclients).integer/'
 	'KILL|spectators against maxclients|s/\Qspectators >= (*maxspectators).integer\E/spectators >= (*maxclients).integer/'
-	'KILL|the full refusal sent to net_from|s/\QNetchan_OutOfBandPrint(&adr, c"%c\E(\\nserver is full)/Netchan_OutOfBandPrint(net_from(), c"%c$1/'
+	'KILL|the full refusal sent to net_from|s/\Qconnect_reply(&adr, h.a2c_print\E/connect_reply(net_from(), h.a2c_print/'
 	'KILL|the full refusal goes on|s/(server is full[^\n]*\n)\s*return Ok\(\(\)\);\n/$1/'
 	# the slot
 	'KILL|the last free slot|s/(            newcl = cl;\n)\s*break;\n/$1/'
@@ -104,7 +104,7 @@ mutants=(
 	'KILL|sv_protocol ignored|s/\Qif protocol != 0 {\E/if false {/'
 	'KILL|*cap from the stored userinfo|s/\QInfo_ValueForKey(ui, c"*cap".as_ptr())\E/Info_ValueForKey(newcl.add(h.client_userinfo).cast::<c_char>(), c"*cap".as_ptr())/'
 	# the new connection
-	'KILL|the connection sent to net_from|s/\QNetchan_OutOfBandPrint(&adr, c"%c".as_ptr(), h.s2c_connection);\E/Netchan_OutOfBandPrint(net_from(), c"%c".as_ptr(), h.s2c_connection);/'
+	'KILL|the connection sent to net_from|s/\Qconnect_reply(&adr, h.s2c_connection\E/connect_reply(net_from(), h.s2c_connection/'
 	'KILL|the edict one off|s/\Q\/ h.client_size) as c_int + 1;\E/\/ h.client_size) as c_int;/'
 	'KILL|the channel from net_from|s/\QNetchan_Setup(newcl.add(h.client_netchan).cast(), &adr);\E/Netchan_Setup(newcl.add(h.client_netchan).cast(), net_from());/'
 	'KILL|the client spawned|s/\Q*newcl.add(h.client_state).cast::<c_int>() = h.cs_connected;\E/*newcl.add(h.client_state).cast::<c_int>() = h.cs_spawned;/'

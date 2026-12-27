@@ -47,10 +47,9 @@ FUNC_NORETURN void Sys_Error(const char *fmt, ...)
 static quakeparms_t parms;
 quakeparms_t *host_parms = &parms;
 qboolean host_initialized;
-int Zone_TargetDefSize(void) { return 0x200000; }
-int Zone_TargetSecSize(void) { return 0x40000; }
-int Zone_TargetHasCache(void) { return 0; }
-int Zone_TargetDedicated(void) { return 0; }
+#ifndef SERVERONLY
+qboolean isDedicated;
+#endif
 
 void set_args(const char *args)
 {

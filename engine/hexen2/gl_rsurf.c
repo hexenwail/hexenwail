@@ -42,6 +42,8 @@
 extern cvar_t r_simd;
 #endif
 
+const dlightmark_layout_t r_dlightmark_layout = DLIGHTMARK_LAYOUT;
+
 /* fog globals from gl_fog.c */
 extern float r_fog_density;
 extern float r_fog_color[3];

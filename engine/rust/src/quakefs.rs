@@ -3563,8 +3563,6 @@ extern "C" {
     /// Whether this build has a console of its own, which exists only after
     /// FS_Init: the client.  The servers' console is the terminal.
     fn QuakeFS_TargetHasConsole() -> c_int;
-    /// Also true for a graphical build started with -dedicated.
-    fn Zone_TargetDedicated() -> c_int;
     /// Where Quake's data belongs instead of `game`/`-game`: the client's
     /// Mods > Quake, or a server's -quakemaps.
     fn QuakeFS_TargetQuakeDataHint() -> *const c_char;
@@ -5976,7 +5974,7 @@ pub unsafe extern "C" fn FS_Init() {
             fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));
         }
     }
-    if Zone_TargetDedicated() == 0 {
+    if !crate::zone::dedicated() {
         fs_report_packs();
     }
     if QuakeFS_TargetHasConsole() == 0 {
@@ -6303,7 +6301,7 @@ unsafe fn fs_zip_data_offset(zip: *mut ZipPackC, mut localhdr: u64) -> c_int {
 }
 
 unsafe fn fs_detail_flags() -> c_uint {
-    if Zone_TargetDedicated() != 0 { PRINT_TERMONLY } else { 4 | 8 | PRINT_DEVEL }
+    if crate::zone::dedicated() { PRINT_TERMONLY } else { 4 | 8 | PRINT_DEVEL }
 }
 
 /// Individual packs belong in developer output and the `path` command.

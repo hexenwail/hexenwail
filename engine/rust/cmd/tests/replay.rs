@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
-use cmd_rs::{cmd::*, cvar::CvarC, zone::{Hunk_LowMark, Memory_Init}};
+include!("host.rs");
+use crate::{cmd::*, cvar::CvarC, zone::{Hunk_LowMark, Memory_Init}};
 use std::{cell::{Cell, RefCell}, env, ffi::{c_char, CStr, CString}, process::Command, ptr};
 
 extern "C" {

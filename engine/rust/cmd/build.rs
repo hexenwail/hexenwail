@@ -17,7 +17,7 @@ fn main() {
     modules.push_str("pub(crate) use vm_export;\n");
     fs::write(out.join("callbacks.rs"), modules).unwrap();
     for file in ["../src/lib.rs", "tests/build_native.sh", "tests/native.c", "tests/vm_commands.inc",
-                 "../cmd_target.c", "../vm_disposition.h", "../pr_boundary/tests/disposition.c",
+                 "../vm_disposition.h", "../pr_boundary/tests/disposition.c",
                  "../../../scripts/build-vm-disposition.sh", "../../hexen2/host_cmd.c", "../../hexen2/server/host_cmd.c",
                  "../../hexen2/host_signon.inc", "../../hexen2/host_admin.inc", "../../hexen2/host_restore.inc",
                  "../../hexen2/host_map.inc", "../../hexen2/host.c", "../../hexen2/server/host.c",
@@ -25,6 +25,6 @@ fn main() {
         println!("cargo:rerun-if-changed={file}");
     }
     assert!(Command::new("bash").arg("tests/build_native.sh").arg(&out)
-        .env_remove("GEN_LIB").status().unwrap().success());
+        .env_remove("GENERATE").status().unwrap().success());
     println!("cargo:rustc-link-search=native={}", out.display());
 }

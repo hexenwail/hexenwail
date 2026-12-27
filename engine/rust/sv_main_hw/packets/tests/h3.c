@@ -24,7 +24,7 @@
  * (a copy of the engine's, cmd.rs's Cmd_TokenizeString over common.c's
  * COM_Parse, so the tokens are the ones hwsv makes), Cmd_Argc, Cmd_Argv,
  * Cmd_ExecuteString, SV_BeginRedirect, SV_EndRedirect, CON_Printf,
- * NET_SendPacket, NET_AdrToString and Netchan_OutOfBandPrint.
+ * NET_SendPacket, NET_AdrToString and Netchan_OutOfBand.
  *
  * "connect" goes to SVC_DirectConnect, which is the Rust archive's since
  * slice H4b, so both sides call the same one, as they share the other
@@ -356,15 +356,9 @@ void Cmd_ExecuteString (const char *text, cmd_source_t src)
 
 /* SVC_DirectConnect, the archive's, prints its password refusal through
  * this; nothing it calls past the refusal is reached here */
-void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...)
+void Netchan_OutOfBand (const netadr_t *adr, int n, byte *data)
 {
-	char	text[256];
-	va_list	ap;
-
-	va_start (ap, format);
-	vsnprintf (text, sizeof (text), format, ap);
-	va_end (ap);
-	logf_ ("OOBPRINT %s \"%s\"\n", adr == &net_from ? "net_from" : "other", text);
+    logf_ ("OOBPRINT %s \"%.*s\"\n", adr == &net_from ? "net_from" : "other", n, (const char *)data);
 }
 
 /* common.c's, as the engine compiles it: the password tests call it */

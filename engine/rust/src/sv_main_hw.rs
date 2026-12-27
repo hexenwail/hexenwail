@@ -183,7 +183,7 @@
 // and its count are private statics; the cvar is the exported `filterban',
 // a cvar_t as the C's was, which SV_InitLocal registers.  net_from comes
 // through engine/rust/sv_main_hw_target.c; Cmd_Argv, FS_MakePath and
-// NET_SendPacket (net_udp_hw_target.c's, which hands it to net_udp_hw.rs)
+// HWNET_SendPacket (net_udp_hw.rs)
 // are the engine's, and CON_Printf (Con_Printf's function), Sys_fopen,
 // atoi, fprintf and fclose are called as the C calls them: the variadic
 // ones stay C.  Three test hooks let the differential harness read and seed
@@ -490,8 +490,8 @@
 // function-local `static int userid' is the private static USERID, and the
 // 314 KB `client_t temp' on the C's stack is CLIENT_TEMP_BUF, a private
 // static of 1 MB (a byte buffer client_size of which is used; the harness
-// checks sizeof (client_t) fits). CON_Printf and Netchan_OutOfBandPrint
-// stay C because they are variadic.
+// checks sizeof (client_t) fits). Replies are a one-byte opcode followed
+// by an optional, unterminated byte string.
 //
 // The progs run once here, SetNewParms, and once more inside SV_DropClient
 // on a reconnect.  The contract with them is which function runs under
@@ -1108,6 +1108,7 @@ extern "C" {
 }
 #[cfg(all(feature = "net_chan", any(unix, windows)))]
 use crate::net_chan::imp::{
+    HWNetchan_OutOfBand as Netchan_OutOfBand,
     HWNetchan_Setup as Netchan_Setup,
     HWNetchan_Process as Netchan_Process,
     HWNetchan_Transmit as Netchan_Transmit,
@@ -1115,6 +1116,7 @@ use crate::net_chan::imp::{
 };
 #[cfg(not(all(feature = "net_chan", any(unix, windows))))]
 extern "C" {
+    fn Netchan_OutOfBand(adr: *const NetAdrC, length: c_int, data: *mut u8);
     fn Netchan_Setup(chan: *mut u8, adr: *const NetAdrC);
     fn Netchan_Process(chan: *mut u8) -> c_int;
     fn Netchan_Transmit(chan: *mut u8, length: c_int, data: *mut u8) -> c_int;
@@ -1242,7 +1244,6 @@ extern "C" {
     fn SvMainHw_MaxSpectators() -> *mut CvarC;
     fn SvMainHw_SetNewParms() -> c_int;
     fn SvMainHw_Parms() -> *mut u32;
-    fn Netchan_OutOfBandPrint(adr: *const NetAdrC, format: *const c_char, ...);
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn ED_ClearEdict(e: *mut u8);
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
@@ -2293,6 +2294,12 @@ unsafe fn client_temp(client_size: usize) -> *mut u8 {
     (&raw mut CLIENT_TEMP_BUF).cast::<u8>()
 }
 
+// Reserve byte zero for the protocol opcode. No trailing NUL goes on the wire.
+unsafe fn connect_reply<const N: usize>(adr: *const NetAdrC, op: c_int, mut packet: [u8; N]) {
+    packet[0] = op as u8;
+    Netchan_OutOfBand(adr, N as c_int, packet.as_mut_ptr());
+}
+
 /// SVC_DirectConnect's `static int userid`, so every client gets a unique
 /// id.
 static mut USERID: c_int = 0;
@@ -2320,7 +2327,7 @@ unsafe fn direct_connect() -> VmResult<()> {
         {
             // failed
             CON_Printf(print_normal(), c"%s:spectator password failed\n".as_ptr(), NET_AdrToString(net_from()));
-            Netchan_OutOfBandPrint(net_from(), c"%c\nrequires a spectator password\n\n".as_ptr(), h.a2c_print);
+            connect_reply(net_from(), h.a2c_print, *b"\0\nrequires a spectator password\n\n");
             return Ok(());
         }
         Info_SetValueForStarKey(ui, c"*spectator".as_ptr(), c"1".as_ptr(), h.max_info_string as usize);
@@ -2331,7 +2338,7 @@ unsafe fn direct_connect() -> VmResult<()> {
         let pw = &raw const PASSWORD;
         if *(*pw).string != 0 && q_strcasecmp((*pw).string, c"none".as_ptr()) != 0 && strcmp((*pw).string, s) != 0 {
             CON_Printf(print_normal(), c"%s:password failed\n".as_ptr(), NET_AdrToString(net_from()));
-            Netchan_OutOfBandPrint(net_from(), c"%c\nserver requires a password\n\n".as_ptr(), h.a2c_print);
+            connect_reply(net_from(), h.a2c_print, *b"\0\nserver requires a password\n\n");
             return Ok(());
         }
         spectator = 0;
@@ -2416,7 +2423,7 @@ unsafe fn direct_connect() -> VmResult<()> {
         || (spectator == 0 && nclients >= (*maxclients).integer)
     {
         CON_Printf(print_normal(), c"%s:full connect\n".as_ptr(), NET_AdrToString(&adr));
-        Netchan_OutOfBandPrint(&adr, c"%c\nserver is full\n\n".as_ptr(), h.a2c_print);
+        connect_reply(&adr, h.a2c_print, *b"\0\nserver is full\n\n");
         return Ok(());
     }
 
@@ -2459,7 +2466,7 @@ unsafe fn direct_connect() -> VmResult<()> {
         };
     }
 
-    Netchan_OutOfBandPrint(&adr, c"%c".as_ptr(), h.s2c_connection);
+    connect_reply(&adr, h.s2c_connection, [0]);
 
     let edictnum = ((newcl as usize - clients as usize) / h.client_size) as c_int + 1;
 

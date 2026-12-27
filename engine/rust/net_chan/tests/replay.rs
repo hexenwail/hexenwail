@@ -47,8 +47,11 @@ extern "C" {
     static mut realtime: f64;
     static mut net_message: SizeBufC;
     static mut net_from: Addr;
+    #[cfg(feature = "c-oracle")]
     static mut net_drop: i32;
 }
+#[cfg(not(feature = "c-oracle"))]
+use channel::imp::NET_DROP as net_drop;
 thread_local! {static SWEEP:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};static WIRE:RefCell<Option<Vec<u8>>>=const{RefCell::new(None)};}
 #[no_mangle]
 unsafe extern "C" fn Observe(flags: u32, text: *const c_char) {

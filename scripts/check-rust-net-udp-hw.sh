@@ -13,7 +13,7 @@
 #   * the **names** are per target.  hexenworld/shared/net.h renames every
 #     symbol here under H2W_INTEGRATED, so the client's C calls HWNET_Init and
 #     reads hw_net_message while hwsv uses the same transport with net_message.
-#     The C redirect in hwsv also needs the plain NET_SendPacket name.
+#     The redirect sender calls HWNET_SendPacket directly.
 #   * there is exactly one definition of each exported global per target,
 #     including the client's, where Hexen II's net_main.c already owns a
 #     `net_message`.
@@ -43,8 +43,6 @@ hw_functions=(HWNET_Init HWNET_Shutdown HWNET_GetPacket HWNET_SendPacket
 	HWNET_AdrToString HWNET_BaseAdrToString HWNET_StringToAdr)
 hw_globals=(hw_net_local_adr hw_net_loopback_adr hw_net_from hw_net_message)
 plain_globals=(net_local_adr net_loopback_adr net_from net_message)
-accessors=(NetUDP_TargetMessageBuf NetUDP_TargetFrom NetUDP_TargetLocalAdr
-	NetUDP_TargetLoopbackAdr)
 for tool in cc cargo cmake nm; do
 	command -v "$tool" >/dev/null || {
 		echo "error: $tool not on PATH -- run this inside 'nix develop'" >&2
@@ -108,9 +106,6 @@ echo
 echo "== 5. the archive exports the whole ABI exactly once =="
 archive="$engine_build/rust/client/libengine_rs.a"
 [ -f "$archive" ] || { echo "FAIL: $archive was not built" >&2; exit 1; }
-# The accessors are not here: they live in the per-target shim, which is
-# compiled into each binary rather than into the archive.  Step 6 checks them
-# where they are.
 for sym in "${hw_functions[@]}"; do
 	n=$(nm "$archive" 2>/dev/null | grep -cE " T $sym\$" || true)
 	if [ "$n" -ne 1 ]; then
@@ -141,20 +136,20 @@ check_at_most_once() {
 
 # hexenwail: H2W_INTEGRATED, so the renamed spellings, and Hexen II's own
 # net_message/NET_Init stay Hexen II's.
-for sym in "${hw_functions[@]}" "${hw_globals[@]}" "${accessors[@]}"; do
+for sym in "${hw_functions[@]}" "${hw_globals[@]}"; do
 	check_once "$engine_build/bin/hexenwail" "$sym" hexenwail
 done
-echo "  hexenwail: ${#hw_functions[@]} HWNET_* functions, ${#hw_globals[@]} hw_net_* globals and ${#accessors[@]} shim accessors exactly once"
+echo "  hexenwail: ${#hw_functions[@]} HWNET_* functions, ${#hw_globals[@]} hw_net_* globals exactly once"
 
-# hwsv: the C redirect sender, shared transport functions and shim storage.
-for sym in NET_SendPacket "${plain_globals[@]}" "${hw_functions[@]}" "${accessors[@]}"; do
+# hwsv uses the unprefixed globals with the same transport functions.
+for sym in "${plain_globals[@]}" "${hw_functions[@]}"; do
 	check_once "$engine_build/bin/hwsv" "$sym" hwsv
 done
-echo "  hwsv: NET_SendPacket, ${#plain_globals[@]} globals and the HWNET_* entry points exactly once"
+echo "  hwsv: ${#plain_globals[@]} globals and the HWNET_* entry points exactly once"
 
 # h2ded builds no transport, but links the archive: the symbols may exist and
 # must never be duplicated.
-for sym in "${hw_functions[@]}" "${accessors[@]}" net_message NET_Init; do
+for sym in "${hw_functions[@]}" net_message NET_Init; do
 	check_at_most_once "$engine_build/bin/h2ded" "$sym" h2ded
 done
 echo "  h2ded: every transport symbol at most once (no transport in this target)"

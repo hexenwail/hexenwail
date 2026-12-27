@@ -18,15 +18,11 @@
 //    qsocket layer.  That is how the two `net_message` definitions in this
 //    tree avoid colliding, and it makes the symbol names per target.
 //
-//    The Rust server and the integrated client share the HWNET_* functions.
-//    The shim owns the globals under the names each target expects and
-//    forwards sv_send.c's NET_SendPacket for the dedicated server.
+//    Both archives export HWNET_* functions. Only the integrated client
+//    prefixes the globals, so it can also link Hexen II's net_message.
 //
-// 2. **The exported globals are storage, not logic.**  `net_message`,
-//    `net_from`, `net_local_adr` and `net_loopback_adr` are read directly by C
-//    (`net_chan.c`, `sv_send.c`, `sv_ccmds.c`, the message reader), so the shim
-//    owns them.  `net_socket`, `huffbuff` and `net_message_buffer` are `static`
-//    in the C and stay private here.
+// 2. **Transport and channel share the same packet.** C still addresses
+//    the storage by its exported names; Rust uses it directly.
 //
 // 3. **The browser build does not contain this transport.**  net_udp.c is
 //    compiled into hexenwail and hwsv only -- never h2ded, never Emscripten --
@@ -115,14 +111,6 @@ mod imp {
     }
 
     extern "C" {
-        /// The shim's accessors for the C-visible globals.  Naming them here
-        /// would put a second definition in whichever target does not expect
-        /// it -- see the module header.
-        fn NetUDP_TargetMessageBuf() -> *mut SizeBufC;
-        fn NetUDP_TargetFrom() -> *mut NetAdrC;
-        fn NetUDP_TargetLocalAdr() -> *mut NetAdrC;
-        fn NetUDP_TargetLoopbackAdr() -> *mut NetAdrC;
-
         fn NetUDP_WaitReadable(fd: sys::Socket, sec: c_long, usec: c_long) -> c_int;
         #[cfg(windows)]
         fn NetUDP_Startup() -> c_int;
@@ -162,6 +150,23 @@ mod imp {
         assert!(core::mem::offset_of!(NetAdrC, pad) == 6);
         assert!(core::mem::size_of::<NetAdrC>() == 8);
     };
+    const EMPTY: NetAdrC = NetAdrC { ip: [0; 4], port: 0, pad: 0 };
+    #[cfg_attr(any(feature = "hwsv_target", feature = "sys_unix_hw"), export_name = "net_from")]
+    #[cfg_attr(not(any(feature = "hwsv_target", feature = "sys_unix_hw")), export_name = "hw_net_from")]
+    pub(crate) static mut FROM: NetAdrC = EMPTY;
+    #[cfg_attr(any(feature = "hwsv_target", feature = "sys_unix_hw"), export_name = "net_local_adr")]
+    #[cfg_attr(not(any(feature = "hwsv_target", feature = "sys_unix_hw")), export_name = "hw_net_local_adr")]
+    pub(crate) static mut LOCAL: NetAdrC = EMPTY;
+    #[cfg_attr(any(feature = "hwsv_target", feature = "sys_unix_hw"), export_name = "net_loopback_adr")]
+    #[cfg_attr(not(any(feature = "hwsv_target", feature = "sys_unix_hw")), export_name = "hw_net_loopback_adr")]
+    pub(crate) static mut LOOPBACK: NetAdrC = EMPTY;
+    #[cfg_attr(any(feature = "hwsv_target", feature = "sys_unix_hw"), export_name = "net_message")]
+    #[cfg_attr(not(any(feature = "hwsv_target", feature = "sys_unix_hw")), export_name = "hw_net_message")]
+    pub(crate) static mut MESSAGE: SizeBufC = SizeBufC {
+        allowoverflow: 0, overflowed: 0, data: core::ptr::null_mut(),
+        maxsize: 0, cursize: 0, name: core::ptr::null(),
+    };
+
 
     /// `static` in the C, so private here.
     static mut NET_SOCKET: sys::Socket = sys::INVALID_SOCKET;
@@ -310,7 +315,7 @@ mod imp {
                     CON_Printf(
                         PRINT_NORMAL,
                         c"Oversize packet from %s\n".as_ptr(),
-                        HWNET_AdrToString(NetUDP_TargetFrom()),
+                        HWNET_AdrToString(&raw mut FROM),
                     );
                     return 0;
                 }
@@ -318,7 +323,7 @@ mod imp {
                     CON_Printf(
                         PRINT_NORMAL,
                         c"Connection reset by peer %s\n".as_ptr(),
-                        HWNET_AdrToString(NetUDP_TargetFrom()),
+                        HWNET_AdrToString(&raw mut FROM),
                     );
                     return 0;
                 }
@@ -330,13 +335,13 @@ mod imp {
             );
         }
 
-        sockadr_to_netadr(&from, NetUDP_TargetFrom());
+        sockadr_to_netadr(&from, &raw mut FROM);
 
         if ret as usize == MAX_UDP_PACKET {
             CON_Printf(
                 PRINT_NORMAL,
                 c"Oversize packet from %s\n".as_ptr(),
-                HWNET_AdrToString(NetUDP_TargetFrom()),
+                HWNET_AdrToString(&raw mut FROM),
             );
             return 0;
         }
@@ -355,12 +360,12 @@ mod imp {
             CON_Printf(
                 PRINT_NORMAL,
                 c"Oversize compressed data from %s\n".as_ptr(),
-                HWNET_AdrToString(NetUDP_TargetFrom()),
+                HWNET_AdrToString(&raw mut FROM),
             );
             return 0;
         }
 
-        (*NetUDP_TargetMessageBuf()).cursize = outlen;
+        MESSAGE.cursize = outlen;
         outlen
     }
 
@@ -491,7 +496,7 @@ mod imp {
         }
         buff[MAXHOSTNAMELEN - 1] = 0;
 
-        HWNET_StringToAdr(buff.as_ptr(), NetUDP_TargetLocalAdr());
+        HWNET_StringToAdr(buff.as_ptr(), &raw mut LOCAL);
 
         if !sys::get_sock_name(NET_SOCKET, &mut address) {
             let err = sys::last_error();
@@ -501,12 +506,12 @@ mod imp {
                 sys::error_string(err),
             );
         }
-        (*NetUDP_TargetLocalAdr()).port = address.sin_port;
+        LOCAL.port = address.sin_port;
 
         CON_Printf(
             PRINT_SAFE,
             c"IP address %s\n".as_ptr(),
-            HWNET_AdrToString(NetUDP_TargetLocalAdr()),
+            HWNET_AdrToString(&raw mut LOCAL),
         );
     }
 
@@ -529,14 +534,14 @@ mod imp {
 
         // the message buffer, and the sizebuf that reads out of it
         SZ_Init(
-            NetUDP_TargetMessageBuf(),
+            &raw mut MESSAGE,
             (&raw mut NET_MESSAGE_BUFFER).cast::<u8>(),
             MAX_UDP_PACKET as c_int,
         );
 
         net_get_local_address();
 
-        NetUDP_TargetLoopbackAdr().write(NetAdrC { ip: [127, 0, 0, 1], port: 0, pad: 0 });
+        LOOPBACK = NetAdrC { ip: [127, 0, 0, 1], port: 0, pad: 0 };
 
         CON_Printf(PRINT_SAFE, c"UDP Initialized\n".as_ptr());
     }

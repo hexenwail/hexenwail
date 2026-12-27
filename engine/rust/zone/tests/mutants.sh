@@ -32,11 +32,9 @@ if [[ $# -gt 0 ]]; then
 else
     dest="$work/engine/rust/zone"
     mkdir -p "$dest/tests"
-    cp -R zone/{Cargo.toml,build.rs,src} "$dest/"
-    cp -R zone/tests/{fixtures,replay.rs,client.rs,serveronly.rs,native.c} "$dest/tests/"
+    cp -R zone/{Cargo.toml,build.rs} "$dest/"
+    cp -R zone/tests/{fixtures,replay.rs,host.rs,client.rs,serveronly.rs,native.c} "$dest/tests/"
     cp src/strlcpy.rs "$work/engine/rust/src/"
-    cp zone_target.c "$work/engine/rust/"
-    cp ../h2shared/zone_target.h "$work/engine/h2shared/"
     kill_cmd=(replay)
 fi
 cd "$work/engine/rust"
@@ -58,11 +56,11 @@ while IFS='|' read -r name before after; do
     esac
     count=$((count + 1))
 done <<'MUTANTS'
-wrong default|let mut zonesize = Zone_TargetDefSize();|let mut zonesize = Zone_TargetDefSize() / 2;
+wrong default|let mut zonesize = MAIN_BYTES;|let mut zonesize = MAIN_BYTES / 2;
 wrong override units|isize + 1)) * 1024;|isize + 1)) * 512;
-ignore dedicated flag|if Zone_TargetDedicated() == 0|if true
-wrong secondary size|zonesize += secsize;|zonesize += secsize / 2;
-register flush on server|if Zone_TargetHasCache() != 0|if true
+ignore dedicated flag|SECONDARY_BYTES > 0 && !dedicated()|SECONDARY_BYTES > 0
+wrong secondary size|ZMAGIC2, SECONDARY_BYTES);|ZMAGIC2, SECONDARY_BYTES / 2);
+register flush on server|    if crate::CLIENT {|    if true {
 wrong command|c"flush"|c"purge"
 wrong zone rounding|size = (size + 7) & !7;|size = (size + 15) & !15;
 no split|if extra > MINFRAGMENT|if extra > 1000000

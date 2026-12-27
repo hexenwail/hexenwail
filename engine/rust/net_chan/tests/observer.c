@@ -65,15 +65,3 @@ const char *NET_AdrToString (const netadr_t *a)
 {
 	return HWNET_AdrToString (a);
 }
-
-// The transport's storage accessors, which the Rust module reads net_message
-// and net_from through rather than naming either target's spelling.
-sizebuf_t *NetUDP_TargetMessageBuf (void)
-{
-	return &net_message;
-}
-
-netadr_t *NetUDP_TargetFrom (void)
-{
-	return &net_from;
-}

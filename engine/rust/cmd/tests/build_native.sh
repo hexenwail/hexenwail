@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Share the parser, host callbacks and string routines. Only the generator
-# links cmd.c; the Rust host uses the engine's target predicates instead.
+# links cmd.c; both variants use the production allocator for each arm.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 engine=$(cd "$here/../../.." && pwd)
@@ -34,7 +34,7 @@ build() {
     else
         flags+=(-I"$engine/hexen2")
     fi
-    if [[ -n ${GEN_LIB:-} ]]; then
+    if [[ -n ${GENERATE:-} ]]; then
         flags+=(-DGENERATE)
     elif [[ $arm != nosound ]]; then
         # Both client variants use the listen host.
@@ -42,13 +42,19 @@ build() {
     fi
     cc "${flags[@]}" -c "$here/native.c" -o "$OUT/native.o"
     cc "${flags[@]}" -c "$engine/h2shared/common.c" -o "$OUT/common.o"
-    if [[ -n ${GEN_LIB:-} ]]; then
+    if [[ -n ${GENERATE:-} ]]; then
+        local target=zone,sizebuf,msg_io,host_save,strlcpy,strlcat
+        case $arm in
+            h2ded) target+=,h2ded_target ;;
+            hwsv) target+=,hwsv_target ;;
+        esac
+        cargo build --release --offline --manifest-path "$engine/rust/Cargo.toml" \
+            --target-dir "$OUT/deps" --features "$target"
         cc "${flags[@]}" -Wl,--gc-sections "$here/gen_fixtures.c" "$OUT"/{native,common}.o \
-            "$GEN_LIB" -lm -o "$OUT/generate"
+            "$OUT/deps/release/libengine_rs.a" -lm -o "$OUT/generate"
         timeout 60 "$OUT/generate" >"$OUT/$arm.txt"
     else
-        cc "${flags[@]}" -c "$engine/rust/cmd_target.c" -o "$OUT/target.o"
-        ar rcs "$OUT/lib$arm.a" "$OUT"/{native,common,target}.o
+        ar rcs "$OUT/lib$arm.a" "$OUT"/{native,common}.o
     fi
 }
 build client listen -DGLQUAKE

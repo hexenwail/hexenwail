@@ -6,10 +6,6 @@ license = "GPL-3.0-or-later"
 publish = false
 autotests = false
 
-[lib]
-test = false
-doctest = false
-
 [features]
 default = ["cmd", "zone", "sizebuf", "vm_callbacks", "strlcpy", "strlcat"]
 cmd = []

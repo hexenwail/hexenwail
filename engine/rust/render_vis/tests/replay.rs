@@ -3,7 +3,7 @@
 // Replay the native sweep without linking C. Include the production module at
 // this level so the tests can populate its private, offset-driven ABI records.
 #[path = "../../src/brush_types.rs"]
-mod brush_types;
+pub mod brush_types;
 include!("../../src/render_vis.rs");
 
 use std::{cell::Cell, mem::{offset_of, size_of, zeroed}};

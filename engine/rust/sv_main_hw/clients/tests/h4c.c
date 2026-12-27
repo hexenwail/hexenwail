@@ -934,7 +934,7 @@ void SV_BeginRedirect (redirect_t rd)
 	unreached ("SV_BeginRedirect");
 }
 void SV_EndRedirect (void) { unreached ("SV_EndRedirect"); }
-void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...) { (void) adr; (void) format; unreached ("Netchan_OutOfBandPrint"); }
+void Netchan_OutOfBand (const netadr_t *adr, int n, byte *data) { (void) adr; (void) n; (void) data; unreached ("Netchan_OutOfBand"); }
 void Netchan_Setup (netchan_t *chan, const netadr_t *adr) { (void) chan; (void) adr; unreached ("Netchan_Setup"); }
 void Cvar_SetValueQuick (cvar_t *var, const float value) { (void) var; (void) value; unreached ("Cvar_SetValueQuick"); }
 edict_t *EDICT_NUM (int n) { (void) n; unreached ("EDICT_NUM"); }

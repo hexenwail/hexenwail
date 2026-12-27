@@ -172,9 +172,10 @@ modules:
     subdir: engine
     build-options:
       # The rust-stable extension mounts here (see sdk-extensions above).
-      # The crate has no dependencies and CMake runs cargo --offline, so the
-      # sandbox's lack of network is not a problem.
+      # The checked-in Flatpak sources mirror engine/rust/audio/Cargo.lock.
       append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_NET_OFFLINE: "true"
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DUSE_CODEC_VORBIS=ON
@@ -185,6 +186,7 @@ modules:
     sources:
       - type: dir
         path: ..
+      - audio-sources.json
     post-install:
       # engine/CMakeLists.txt answers a missing codec with `message(STATUS
       # ...)` and `set(USE_CODEC_x OFF)` -- it does not fail.  So if the

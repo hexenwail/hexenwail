@@ -5,6 +5,8 @@
 
 // Exercise the production implementation directly, with private layouts. The
 // gate separately compares every observation made by the actual C callers.
+#[path = "../../src/brush_types.rs"]
+pub mod brush_types;
 #[path = "../../src/texteff.rs"]
 mod texteff;
 include!("../../src/cl_entities.rs");

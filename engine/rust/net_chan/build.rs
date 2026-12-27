@@ -5,6 +5,6 @@ fn main() {
     native::link(if cfg!(feature = "c-oracle") {
         &["../../hexenworld/shared/net_chan.c"]
     } else {
-        &["../net_chan_target.c"]
+        &[]
     });
 }

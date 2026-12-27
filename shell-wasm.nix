@@ -8,12 +8,13 @@
 # standard library the engine's Rust archive is built against.  Called on its
 # own (nix-shell) it defers to that same shell, so both routes get one Rust.
 
-{ pkgs ? null, rustToolchain ? null }:
+{ pkgs ? null, rustToolchain ? null, audioConfig ? null }:
 
 if pkgs == null then
   (builtins.getFlake (toString ./.)).devShells.${builtins.currentSystem}.wasm
 else
 pkgs.mkShell {
+  HEXENWAIL_AUDIO_CONFIG = audioConfig;
   buildInputs = with pkgs; [
     emscripten
     cmake

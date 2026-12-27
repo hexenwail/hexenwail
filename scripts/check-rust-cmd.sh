@@ -27,9 +27,7 @@ mkdir -p "$work"
 # shellcheck source=scripts/lib/rust-gate.sh
 . "$root/scripts/lib/rust-gate.sh"
 
-# The exported surface, in cmd.h order, and the per-target predicates
-# engine/rust/cmd_target.c adds, and the layout accessors the replay and
-# engine/rust/tests/abi_layout.c call.
+# The exported command surface and layout accessors.
 symbols=(
 	Cbuf_Init Cbuf_Clear Cbuf_AddText Cbuf_InsertText Cbuf_Execute
 	Cmd_StuffCmds_f Cmd_StartupScript Cmd_Unalias_f Cmd_Unaliasall_f
@@ -37,11 +35,6 @@ symbols=(
 	Cmd_Exists Cmd_AliasExists Cmd_CheckCommand
 	Cmd_ExecuteString Cmd_CheckParm ListCommands ListCvars ListAlias
 	Cmd_Init
-)
-predicates=(
-	Cmd_TargetHasClientLists Cmd_TargetIsH2W
-	Cmd_TargetHasBuiltinStartupScript Cmd_TargetHasMusicDefaults
-	Cmd_TargetHasViewDefaults
 )
 accessors=(
 	CmdFunctionC_sizeof CmdFunctionC_alignof CmdFunctionC_offsetof_next
@@ -118,11 +111,7 @@ done
 echo "  libengine_rs.a: ${#symbols[@]}/${#symbols[@]} functions and ${#accessors[@]}/${#accessors[@]} accessors once"
 
 echo
-echo "== 5. exactly one cmd definition, and the predicates, in every target =="
-# cmd.c is compiled into all three: COMMON_SOURCES for hexenwail and h2ded,
-# HWSV_SOURCES for hwsv, with the SERVERONLY guard inside it.  So every target
-# has callers and every target must define the whole surface exactly once, plus
-# the per-target predicates engine_rs_attach compiles in.
+echo "== 5. exactly one cmd definition in every target =="
 for bin in hexenwail h2ded hwsv; do
 	path="$engine_build/bin/$bin"
 	[ -x "$path" ] || { echo "FAIL: $path was not built" >&2; exit 1; }
@@ -133,14 +122,7 @@ for bin in hexenwail h2ded hwsv; do
 			exit 1
 		fi
 	done
-	for sym in "${predicates[@]}"; do
-		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
-		if [ "$n" -ne 1 ]; then
-			echo "FAIL: $bin: $sym has $n definitions, expected exactly 1" >&2
-			exit 1
-		fi
-	done
-	echo "  $bin: ${#symbols[@]}/${#symbols[@]} cmd symbols and ${#predicates[@]}/${#predicates[@]} predicates exactly once"
+	echo "  $bin: ${#symbols[@]} cmd symbols exactly once"
 done
 stray=$(find "$engine_build" -name 'cmd.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {

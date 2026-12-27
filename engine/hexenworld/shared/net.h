@@ -45,7 +45,6 @@
 #define Netchan_Init			HWNetchan_Init
 #define Netchan_Transmit		HWNetchan_Transmit
 #define Netchan_OutOfBand		HWNetchan_OutOfBand
-#define Netchan_OutOfBandPrint		HWNetchan_OutOfBandPrint
 #define Netchan_Process			HWNetchan_Process
 #define Netchan_Setup			HWNetchan_Setup
 #define Netchan_CanPacket		HWNetchan_CanPacket
@@ -136,7 +135,6 @@ extern	int	net_drop;		// packets dropped before this one
 void Netchan_Init (void);
 qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data);
 void Netchan_OutOfBand (const netadr_t *adr, int length, byte *data);
-void Netchan_OutOfBandPrint (const netadr_t *adr, const char *format, ...) FUNC_PRINTF(2,3);
 qboolean Netchan_Process (netchan_t *chan);
 void Netchan_Setup (netchan_t *chan, const netadr_t *adr);
 

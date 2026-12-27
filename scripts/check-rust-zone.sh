@@ -3,8 +3,8 @@
 #
 # check-rust-zone.sh -- gate for the Rust port of engine/h2shared/zone.c.
 #
-# Each test executable links the production target shim with the same defines
-# as its engine target. Both replay the Rust allocator against frozen zone.c
+# Each test executable selects the client or dedicated policy in Rust and
+# replays the allocator against frozen zone.c
 # records; the C original runs separately to audit the fixtures and benchmark.
 #
 # The benchmark is required by #61's quality gates (the first hot-path port) and
@@ -29,7 +29,6 @@ symbols=(
 	Hunk_LowMark Hunk_FreeToLowMark Hunk_HighMark Hunk_FreeToHighMark Hunk_Check
 	Cache_Flush Cache_Check Cache_Free Cache_Alloc Cache_Report
 )
-target_fns=(Zone_TargetDefSize Zone_TargetSecSize Zone_TargetHasCache Zone_TargetDedicated)
 accessors=(
 	ZonelistC_sizeof ZonelistC_offsetof_id ZonelistC_offsetof_magic
 	ZonelistC_offsetof_name ZonelistC_offsetof_zone ZonelistC_offsetof_next
@@ -92,7 +91,7 @@ cargo build --release --offline --manifest-path "$crate/Cargo.toml" --features z
 bench=(-O1 -Wall -DGLQUAKE -I"$root/engine/hexen2" -I"$root/engine/h2shared" \
 	-I"$root/common" "$tests/bench.c" "$root/common/strlcpy.c")
 cc "${bench[@]}" "$root/engine/h2shared/zone.c" -o "$work/bench-c"
-cc "${bench[@]}" "$crate/zone_target.c" \
+cc "${bench[@]}" \
 	"${CARGO_TARGET_DIR:-$crate/target}/release/libengine_rs.a" -lm -o "$work/bench-rust"
 tc=$(timeout -k 5 "${HARNESS_TIMEOUT:-120}" "$work/bench-c")
 tr=$(timeout -k 5 "${HARNESS_TIMEOUT:-120}" "$work/bench-rust")
@@ -128,23 +127,18 @@ echo "== 6. exactly one zone definition in every target =="
 for bin in hexenwail h2ded hwsv; do
 	path="$engine_build/bin/$bin"
 	[ -x "$path" ] || { echo "FAIL: $path was not built" >&2; exit 1; }
-	for sym in "${symbols[@]}" "${target_fns[@]}"; do
+	for sym in "${symbols[@]}"; do
 		n=$(nm "$path" | grep -cE " [Tt] $sym\$" || true)
 		if [ "$n" -ne 1 ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected exactly 1" >&2
 			exit 1
 		fi
 	done
-	echo "  $bin: ${#symbols[@]}/${#symbols[@]} zone symbols and ${#target_fns[@]}/${#target_fns[@]} shim symbols exactly once"
+	echo "  $bin: ${#symbols[@]} zone symbols exactly once"
 done
 stray=$(find "$engine_build" -name 'zone.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {
 	echo "FAIL: $stray zone.c object(s) in the engine build" >&2
-	exit 1
-}
-shim=$(find "$engine_build" -name 'zone_target.c.o' | wc -l)
-[ "$shim" -eq 3 ] || {
-	echo "FAIL: $shim zone_target.c object(s), expected 3 (one per target)" >&2
 	exit 1
 }
 

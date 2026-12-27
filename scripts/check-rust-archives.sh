@@ -26,9 +26,9 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_parse_h2,cl_entities,cl_demo,cl_content,render_frame,render_vis,render_state,platform_input,platform_web,platform_window,reflection,platform_loader,platform_vulkan,snd_mix,snd_playback,platform_audio,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_parse_h2,cl_entities,cl_demo,cl_content,render_frame,render_vis,lightmap_policy,render_state,platform_input,platform_web,platform_window,reflection,platform_loader,platform_vulkan,snd_mix,snd_playback,platform_audio,audio_runtime,mp3,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=1; info=0; hw=1 ;;
-        h2ded) variant=h2ded; features=$common,sys_unix_server,net_bsd_h2,net_udp_h2,h2ded_target,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
+        h2ded) variant=h2ded; features=$common,sys_unix_server,net_bsd_h2,net_udp_h2,h2ded_target,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=0; info=0; hw=0 ;;
         hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sys_unix_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw,sv_ucmd_hw,sv_ccmds_hw,sv_redirect_hw;
             wad=0; info=1; hw=1 ;;
@@ -81,6 +81,20 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" Info_ValueForKey "$info"
         check_count "$file" HWNET_Init "$hw"
         if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
+        for sym in net_from net_local_adr net_loopback_adr net_message net_drop; do
+            check_count "$file" "hw_$sym" "$wad"
+            # The H2 client and dedicated server have their own net_message.
+            if [ "$sym" != net_message ] || [ "$file" = "$archive" ] || [ "$target" = hwsv ]; then
+                check_count "$file" "$sym" "$((1 - h2))"
+            fi
+        done
+        for sym in LOG_Init LOG_Close LOG_Print con_debuglog; do
+            check_count "$file" "$sym" "$h2"
+        done
+        for sym in R_AnimateLight R_DlightMark_Shared R_DlightMark_NewMap R_DlightSurfaceOrigin \
+                   r_lerplightstyles r_flatlightstyles wav_codec mp3_codec; do
+            check_count "$file" "$sym" "$wad"
+        done
         for sym in Sys_fopen Sys_open Sys_FileMTime Sys_GetExeDir Host_ClearStrings; do
             check_count "$file" "$sym" 1
         done
@@ -428,6 +442,9 @@ for target in hexenwail h2ded hwsv; do
         \( -name 'pmove.c.o' -o -name 'pmovetst.c.o' -o -name 'net_main_original.c.o' \
            -o -name 'world.c.o' -o -name 'sv_phys.c.o' -o -name 'pmove_target.c.o' -o -name 'pmovetst_target.c.o' \
            -o -name 'q_endian.c.o' -o -name 'bspx.c.o' \
+           -o -name 'zone_target.c.o' -o -name 'cmd_target.c.o' -o -name 'debuglog.c.o' \
+           -o -name 'net_udp_hw_target.c.o' -o -name 'net_chan_target.c.o' \
+           -o -name 'r_lightstyles.c.o' -o -name 'r_dlightmark.c.o' -o -name 'snd_wave.c.o' -o -name 'snd_mp3tag.c.o' -o -name 'snd_mp3.c.o' \
            -o -name 'host_string.c.o' -o -name 'cl_string.c.o' -o -name 'game_rules.c.o' \
            -o -name 'sys_fopen.c.o' -o -name 'sys_exedir.c.o' -o -name 'cfgfile.c.o' \
            -o -name 'localization.c.o' -o -name 'loc_core.c.o' -o -name 'texteff.c.o' \

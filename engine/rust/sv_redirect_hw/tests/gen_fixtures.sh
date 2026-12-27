@@ -24,7 +24,7 @@ if [[ $mode == --adapter ]]; then
 	# Keep only the reader names visible to the driver; MSG_Write* stays Rust.
 	nm -g --defined-only -P msg_io.o | awk '/^(MSG_|msg_)/ {print $1, "c_" $1}' >rename
 	objcopy --redefine-syms=rename msg_io.o
-	flags+=(-DMSG_BeginReadingFrom=c_MSG_BeginReadingFrom -DMSG_ReadByte=c_MSG_ReadByte
+	flags+=(-DNET_SendPacket=HWNET_SendPacket -DMSG_BeginReadingFrom=c_MSG_BeginReadingFrom -DMSG_ReadByte=c_MSG_ReadByte
 		-Dmsg_readcount=c_msg_readcount -Dmsg_badread=c_msg_badread)
 	sender=$engine/hexenworld/server/sv_send.c
 	wire=("$archive")
