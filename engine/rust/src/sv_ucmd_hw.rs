@@ -14,8 +14,8 @@
 // pointers and the pmove area walk. A clc_move runs sv_user_hw.rs's replay
 // directly when it is linked. Layouts, globals and constants come from
 // engine/rust/sv_ucmd_hw_target.c.  The C is frozen in
-// engine/rust/sv_ucmd_hw/tests/original.c; the differential harness beside
-// it holds this module to it byte for byte.
+// engine/rust/sv_ucmd_hw/tests/original.c, which supplies the command
+// and message records for the replay.
 //
 // C SEMANTICS KEPT
 //
@@ -55,12 +55,8 @@
 //     the flood window test and the siege skin test (`skin == 102') can
 //     therefore come out the other way on a NaN in the shipped C.  The port
 //     takes the IEEE reading, as sv_send_hw and sv_spawn_hw do.
-//     run_diff_harness.sh builds a second, -ffast-math copy of the oracle
-//     and counts it against the Rust, failing on any difference in a case
-//     that drew no NaN.  Over the default 6,000 seeds 1 of the 3,017 cases
-//     that drew a NaN differs (say_team's siege skin test; kill's health
-//     and deadflag test differs the same way on other seeds), and none of
-//     the 3,040 finite cases or the 3,040 with infinities and no NaN.
+//     The generator checks fast-math C against IEEE C, permitting only
+//     differences on NaN inputs (e.g. say_team's siege skin test).
 //   * Undefined in the C, and the port gives what GCC on x86 gives: the
 //     float conversions above, the download percentage's
 //     `downloadcount * 100' overflowing (wraps), and FS_OpenFile's long

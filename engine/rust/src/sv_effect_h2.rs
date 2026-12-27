@@ -4,8 +4,8 @@
 // the client effects (#1152, Phase 7 of #294): SV_ClearEffects,
 // SV_SendEffect, SV_UpdateEffects, SV_ParseEffect, SV_SaveEffects,
 // SV_LoadLightstyles and SV_LoadEffects.  The C is frozen in
-// engine/rust/sv_effect_h2/tests/original.c, and the differential harness
-// beside it holds this module to it byte for byte.
+// engine/rust/sv_effect_h2/tests/original.c. Its full-state checkpoints
+// cover the listen and dedicated adapters independently.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
@@ -121,15 +121,11 @@
 //     buffer's cursize converted to float.
 //   * The tests are the C source's in IEEE.  The engine compiles the C with
 //     -O2 -ffast-math, under which GCC may answer an ordered comparison
-//     with a NaN either way.  run_diff_harness.sh builds a second,
-//     -ffast-math copy of the oracle and counts its differences from the
-//     Rust.  Every one is a case whose sv_ce_scale is NaN (`sv_ce_scale nan`
-//     at the console sets that): the IEEE `NaN > 0` is false, so the effect
-//     goes to sv.reliable_datagram untested, and the shipped C read it as
-//     true and range-tested against a NaN distance instead (6 of the 6,014
-//     NaN fixtures of the default 3,000 seeds; none of the 15,154 finite or
-//     6,087 infinity-only ones).  The harness fails on any other difference,
-//     a NaN expire_time, origin, sv.time or QC parameter included.  This
+//     with a NaN either way. The generator checks fast-math C against
+//     IEEE C. All differences must involve NaN sv_ce_scale: IEEE reads
+//     `NaN > 0` as false and sends untested to sv.reliable_datagram,
+//     while fast math can range-test against a NaN distance. The audit
+//     rejects any other difference, including NaN times and origins. This
 //     port takes the IEEE reading, as the other server ports do.
 //
 // UNSPECIFIED, NOT UNDEFINED
