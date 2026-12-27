@@ -1,8 +1,5 @@
 /* sv_main_target.h -- the facts engine/rust/src/sv_main_*.rs read from
- * Hexen II's headers and server state.  sv_main_sound.rs: the protocol
- * constants of the sound and particle messages, sv.datagram and
- * sv.sound_precache.  sv_main_ents.rs: the entity-update layouts and
- * constants, the client and server state it reads, and the fat PVS buffer.
+ * Hexen II headers, plus the error boundaries for server messages.
  *
  * Hexen II only: HexenWorld's server has its own sv_main.c, and no
  * sv_protocol.  CMake compiles this into the targets that link the
@@ -16,23 +13,6 @@
 #define SV_MAIN_TARGET_H
 
 #include <stddef.h>
-
-typedef struct sv_main_target_facts_s
-{
-	/* protocol.h's svc_* message numbers, named msg_* here because the
-	 * svc_* names are those macros */
-	int	msg_particle, msg_particle2, msg_particle3, msg_particle4;
-	int	msg_sound, msg_stopsound, msg_stopsound_large;
-	int	msg_sound_update_pos, msg_sound_update_pos_large;
-	/* svc_sound's field mask and limits */
-	int	snd_volume, snd_attenuation, snd_overflow, snd_overflow2;
-	int	snd_largeentity, snd_max_packed_entity, default_sound_packet_volume;
-	/* DEFAULT_SOUND_PACKET_ATTENUATION, a double literal in the C */
-	double	default_sound_packet_attenuation;
-} sv_main_target_facts_t;
-
-extern const sv_main_target_facts_t	SvMain_TargetFacts;
-
 
 #include "sv_sound_target.h"
 

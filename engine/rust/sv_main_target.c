@@ -1,5 +1,5 @@
 /* sv_main_target.c -- the facts engine/rust/src/sv_main_*.rs need from
- * Hexen II's headers and globals, the fat PVS buffer's storage, and the
+ * Hexen II headers, plus the
  * C error boundaries for sound and signon. See sv_main_target.h.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -8,16 +8,6 @@
 
 #include "quakedef.h"
 #include "sv_main_target.h"
-
-const sv_main_target_facts_t SvMain_TargetFacts =
-{
-	svc_particle, svc_particle2, svc_particle3, svc_particle4,
-	svc_sound, svc_stopsound, svc_stopsound_large,
-	svc_sound_update_pos, svc_sound_update_pos_large,
-	SND_VOLUME, SND_ATTENUATION, SND_OVERFLOW, SND_OVERFLOW2,
-	SND_LARGEENTITY, SND_MAX_PACKED_ENTITY, DEFAULT_SOUND_PACKET_VOLUME,
-	DEFAULT_SOUND_PACKET_ATTENUATION
-};
 
 #include "sv_sound_target.inc"
 

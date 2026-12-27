@@ -30,12 +30,12 @@ mutant() {
 }
 run || { tail -18 "$work/log"; exit 2; }
 mutant room 's/cursize > MAX_DATAGRAM/cursize >= MAX_DATAGRAM/'
-mutant packed 's/ent >= sf().snd_max_packed_entity/ent > sf().snd_max_packed_entity/'
-mutant stop 's/sf().msg_stopsound_large/sf().msg_stopsound/'
-mutant position 's/sf().msg_sound_update_pos_large/sf().msg_sound_update_pos/'
+mutant packed 's/ent >= SND_MAX_PACKED_ENTITY/ent > SND_MAX_PACKED_ENTITY/'
+mutant stop 's/msg, SVC_STOPSOUND_LARGE/msg, SVC_STOPSOUND/'
+mutant position 's/msg, SVC_SOUND_UPDATE_POS_LARGE/msg, SVC_SOUND_UPDATE_POS/'
 mutant attenuation 's/attenuation, 64.0/attenuation, 63.0/'
-mutant high 's/field_mask |= f.snd_overflow2;/field_mask |= f.snd_overflow;/'
+mutant high 's/field_mask |= SND_OVERFLOW2;/field_mask |= SND_OVERFLOW;/'
 mutant low 's/if sound_num >= MAX_SOUNDS_OLD/if sound_num > MAX_SOUNDS_OLD/'
-mutant volume 's/field_mask |= f.snd_volume;/field_mask |= f.snd_attenuation;/'
+mutant volume 's/field_mask |= SND_VOLUME;/field_mask |= SND_ATTENUATION;/'
 mutant box 's/\[dmin, dmax\]/[dmax, dmin]/'
 mutant particle 's/org, dir, color, count);/org, dir, count, color);/'
