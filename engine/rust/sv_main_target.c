@@ -35,10 +35,6 @@ const char **SvMain_SoundPrecache (void)
 
 #include "sv_sound_target.inc"
 
-/* sv_main.c's entity-update cvars; no header declares them */
-extern	cvar_t	sv_update_player, sv_update_monsters, sv_update_missiles;
-extern	cvar_t	sv_update_misc, sv_netsort;
-
 #define V(member)	offsetof (entvars_t, member)
 #define CL(member)	offsetof (client_t, member)
 
@@ -68,11 +64,6 @@ int SvMain_NumEdicts (void)			{ return sv.num_edicts; }
 int SvMain_EdictSize (void)			{ return pr_edict_size; }
 struct qmodel_s *SvMain_WorldModel (void)	{ return sv.worldmodel; }
 void *SvMain_States (void)			{ return sv.states; }
-int SvMain_UpdatePlayer (void)			{ return sv_update_player.integer; }
-int SvMain_UpdateMonsters (void)		{ return sv_update_monsters.integer; }
-int SvMain_UpdateMissiles (void)		{ return sv_update_missiles.integer; }
-int SvMain_UpdateMisc (void)			{ return sv_update_misc.integer; }
-int SvMain_NetSort (void)			{ return sv_netsort.integer; }
 
 /* sv_main.c's `static byte fatpvs[MAX_MAP_LEAFS/8]', which SV_FatPVS fills
  * and returns; sized by this target's header */
@@ -142,17 +133,9 @@ const sv_main_datagram_facts_t SvMainDatagram_TargetFacts =
 	EX(changed_items), EX(new_items), EX(item_cnt), EX(item_id), EX(next)
 };
 
-/* sv_main.c's file-scope globals this slice reads and writes */
-extern	unsigned int	info_mask, info_mask2;
-extern	cvar_t		sv_maxdatagram;
 extern	double		realtime;
 
 struct sizebuf_s *SvMain_ReliableDatagram (void) { return &sv.reliable_datagram; }
-int SvMain_DatagramDropped (void)		{ return sv_datagram_dropped; }
-void SvMain_SetDatagramDropped (int v)		{ sv_datagram_dropped = v; }
-unsigned int SvMain_InfoMask (void)		{ return info_mask; }
-unsigned int SvMain_InfoMask2 (void)		{ return info_mask2; }
-int SvMain_MaxDatagramCvar (void)		{ return sv_maxdatagram.integer; }
 double SvMain_Realtime (void)			{ return realtime; }
 
 /* sv_main_connect.rs (#469 slice D) */
@@ -239,7 +222,6 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 
 int SvMain_Coop (void)				{ return coop.integer; }
 int SvMain_Deathmatch (void)			{ return deathmatch.integer; }
-int SvMain_KingOfHill (void)			{ return sv_kingofhill; }
 unsigned short SvMain_PrecacheCRC (void)	{ return pr_crc; }
 struct sizebuf_s *SvMain_Signon (void)		{ return &sv.signon; }
 unsigned char *SvMain_SignonBufs (void)		{ return (unsigned char *)sv.signon_bufs; }
@@ -424,19 +406,15 @@ int *SvMainSpawn_FlushTextures (void)		{ return (int *)&flush_textures; }
 int *SvMainSpawn_FlushTextures (void)		{ return NULL; }
 #endif
 
-/* sv_main_init.rs (#469 slice F): SV_Init and its console verbs.  The cvars
- * SV_Init registers, by address: sv_main.c had these extern declarations
- * (they moved with SV_Init into its fixture) and defines the rest itself;
- * none is static, so the table can name them.  sv_update_* and sv_netsort
- * are declared above (slice B), max_edicts above (slice E), sv_maxdatagram
- * above (slice C), pr_checkextension in progs.h. */
+/* SV_Init registration order, including Rust-owned server settings. */
+extern cvar_t sv_update_player, sv_update_monsters, sv_update_missiles;
+extern cvar_t sv_update_misc, sv_netsort, sv_maxdatagram;
 extern	cvar_t	sv_maxvelocity, sv_gravity, sv_friction, sv_edgefriction;
 extern	cvar_t	sv_stopspeed, sv_maxspeed, sv_accelerate, sv_altnoclip;
 extern	cvar_t	sv_idealpitchscale, sv_idealrollscale, sv_aim, sv_nostep;
 extern	cvar_t	sv_walkpitch, sv_gameplayfix_elevators, sv_freezenonclients;
 extern	cvar_t	sv_cheats, sv_gameplayfix_random, hexenwail_version, sv_flypitch;
 extern	cvar_t	sv_debugmovestep, sv_sound_distance, sv_ce_scale, sv_ce_max_size;
-extern	int	sv_kingofhill;
 
 #define FN(member)	offsetof (dfunction_t, member)
 
@@ -466,6 +444,5 @@ const sv_main_init_facts_t SvMainInit_TargetFacts =
 	&sv_netsort, &sv_ce_scale, &sv_ce_max_size
 };
 
-int *SvMainInit_KingOfHill (void)		{ return &sv_kingofhill; }
 int SvMainInit_Argc (void)			{ return com_argc; }
 char **SvMainInit_Argv (void)			{ return com_argv; }

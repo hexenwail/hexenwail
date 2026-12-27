@@ -208,7 +208,6 @@ extern "C" {
 
 extern "C" {
     static SvMainInit_TargetFacts: SvMainInitFacts;
-    fn SvMainInit_KingOfHill() -> *mut c_int;
     fn SvMainInit_Argc() -> c_int;
     fn SvMainInit_Argv() -> *const *const c_char;
     fn SvMainSpawn_LocalModels() -> *mut c_char;
@@ -386,7 +385,7 @@ pub unsafe extern "C" fn SV_Init() {
     }
 
     // initialize King of Hill to world
-    *SvMainInit_KingOfHill() = 0;
+    crate::sv_settings_h2::sv_kingofhill = 0;
 
     let protocol = &raw mut sv_protocol;
     let i = COM_CheckParm(c"-protocol".as_ptr());

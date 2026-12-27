@@ -66,6 +66,7 @@
 //     SERVERONLY variant, as info_str.rs does for its own split; h2ded's C
 //     never writes it either.
 
+use crate::sv_settings_h2::{info_mask, info_mask2, sv_datagram_dropped, sv_maxdatagram};
 use crate::server_client_h2::{host_client, sv, sv_protocol, svs};
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
@@ -323,10 +324,6 @@ extern "C" {
     static SvMainDatagram_TargetFacts: SvMainDatagramFacts;
     fn SvMain_Datagram() -> *mut SizeBufC;
     fn SvMain_ReliableDatagram() -> *mut SizeBufC;
-    fn SvMain_SetDatagramDropped(v: c_int);
-    fn SvMain_InfoMask() -> c_uint;
-    fn SvMain_InfoMask2() -> c_uint;
-    fn SvMain_MaxDatagramCvar() -> c_int;
     fn SvMain_Realtime() -> f64;
     fn SvMain_Edicts() -> *mut u8;
 
@@ -445,7 +442,7 @@ static mut NEXT_COUNT: c_int = 0;
 #[no_mangle]
 pub unsafe extern "C" fn SV_ClearDatagram() {
     SZ_Clear(SvMain_Datagram());
-    SvMain_SetDatagramDropped(0);
+    sv_datagram_dropped = 0;
 }
 
 /// SV_WriteClientdataToMessage: the per-client delta block -- damage,
@@ -699,10 +696,10 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         // mission pack, objectives.  info_mask is the file-scope global;
         // client->info_mask is the parameter's.
         if sv_protocol > protocol_raven_111() {
-            if SvMain_InfoMask() != *(client.add(f.client_info_mask) as *mut c_uint) {
+            if info_mask != *(client.add(f.client_info_mask) as *mut c_uint) {
                 sc2 |= f.sc2_obj;
             }
-            if SvMain_InfoMask2() != *(client.add(f.client_info_mask2) as *mut c_uint) {
+            if info_mask2 != *(client.add(f.client_info_mask2) as *mut c_uint) {
                 sc2 |= f.sc2_obj2;
             }
         }
@@ -862,12 +859,12 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         // mission pack, objectives.  client->info_mask is the parameter's.
         if sv_protocol > protocol_raven_111() {
             if sc2 & f.sc2_obj != 0 {
-                MSG_WriteLong(hc_msg, SvMain_InfoMask() as c_int);
-                *(client.add(f.client_info_mask) as *mut c_uint) = SvMain_InfoMask();
+                MSG_WriteLong(hc_msg, info_mask as c_int);
+                *(client.add(f.client_info_mask) as *mut c_uint) = info_mask;
             }
             if sc2 & f.sc2_obj2 != 0 {
-                MSG_WriteLong(hc_msg, SvMain_InfoMask2() as c_int);
-                *(client.add(f.client_info_mask2) as *mut c_uint) = SvMain_InfoMask2();
+                MSG_WriteLong(hc_msg, info_mask2 as c_int);
+                *(client.add(f.client_info_mask2) as *mut c_uint) = info_mask2;
             }
         }
 
@@ -973,7 +970,7 @@ unsafe fn send_client_datagram(client: *mut u8) -> c_int {
     }
 
     // ...and no larger than sv_maxdatagram, when set (GitHub #82).
-    let cap0 = SvMain_MaxDatagramCvar();
+    let cap0 = sv_maxdatagram.integer;
     if cap0 > 0 {
         let mut cap = cap0;
         if cap < sv_maxdatagram_floor() {

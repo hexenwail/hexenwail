@@ -140,18 +140,14 @@ void *SvMain_States (void) { return NULL; }
 /* Link-only storage: this HW layout probe never runs the H2 frame. */
 double sv[16], svs[4];
 struct client_s *host_client;
-int SvMain_UpdatePlayer (void) { return 0; }
-int SvMain_UpdateMonsters (void) { return 0; }
-int SvMain_UpdateMissiles (void) { return 0; }
-int SvMain_UpdateMisc (void) { return 0; }
-int SvMain_NetSort (void) { return 0; }
+cvar_t sv_update_player, sv_update_monsters, sv_update_missiles, sv_update_misc, sv_netsort;
 /* Slice D's connect/signon accessors (#469).  Slice C's SV_SendClientMessages
  * calls SV_SendSignonBuffer, so the archive object holding it is pulled in
  * and every accessor it names must resolve; none is ever called. */
 const sv_main_connect_facts_t SvMainConnect_TargetFacts;
 int SvMain_Coop (void) { return 0; }
 int SvMain_Deathmatch (void) { return 0; }
-int SvMain_KingOfHill (void) { return 0; }
+int sv_kingofhill;
 unsigned short SvMain_PrecacheCRC (void) { return 0; }
 struct sizebuf_s *SvMain_Signon (void) { return NULL; }
 unsigned char *SvMain_SignonBufs (void) { return NULL; }
@@ -180,10 +176,9 @@ int NET_SendToAll (void *data, double blocktime) { (void) data; (void) blocktime
  * sv_send_hw.rs's HexenWorld version and never sees these. */
 const sv_main_datagram_facts_t SvMainDatagram_TargetFacts;
 struct sizebuf_s *SvMain_ReliableDatagram (void) { return NULL; }
-void SvMain_SetDatagramDropped (int v) { (void) v; }
-unsigned int SvMain_InfoMask (void) { return 0; }
-unsigned int SvMain_InfoMask2 (void) { return 0; }
-int SvMain_MaxDatagramCvar (void) { return 0; }
+int sv_datagram_dropped;
+unsigned int info_mask, info_mask2;
+cvar_t sv_maxdatagram;
 double SvMain_Realtime (void) { return 0.0; }
 void SV_SetIdealPitch (void) { }
 int NET_CanSendMessage (void *sock) { (void) sock; return 0; }
@@ -239,7 +234,6 @@ int *SvMainSpawn_FlushTextures (void) { return NULL; }
 /* Slice F: sv_main_init.rs's facts, accessors and engine calls; none is
  * ever called. */
 const sv_main_init_facts_t SvMainInit_TargetFacts;
-int *SvMainInit_KingOfHill (void) { return NULL; }
 int SvMainInit_Argc (void) { return 0; }
 char **SvMainInit_Argv (void) { return NULL; }
 void Host_Callback_Notify (void *var) { (void) var; abort (); }
