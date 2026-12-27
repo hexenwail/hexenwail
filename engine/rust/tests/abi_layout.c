@@ -119,7 +119,6 @@ const char *Phys_WaterSound (void) { return NULL; }
 float Phys_MaxTic (void) { return 0; }
 /* Hexen II's sv_main.c ports (#469); the parenthesised name keeps a
  * Host_Error macro, if a header ever brings one, from rewriting the stub */
-const sv_main_target_facts_t SvMain_TargetFacts;
 int sv_protocol, sv_protocol_userset;
 void (Host_Error) (const char *error, ...) { (void) error; abort (); }
 /* The physics and spawn objects call these sv_main_target.c adapters. */
@@ -472,10 +471,6 @@ RUST_ACCESSOR(SvMainEntsFacts_offsetof_model_numleafs)
 RUST_ACCESSOR(SvMainEntsFacts_offsetof_clear_limit)
 RUST_ACCESSOR(SvMainEntsFacts_offsetof_max_qpath)
 RUST_ACCESSOR(SvMainEntsFacts_offsetof_u_alpha)
-RUST_ACCESSOR(SvMainTargetFacts_sizeof)
-RUST_ACCESSOR(SvMainTargetFacts_offsetof_msg_sound_update_pos_large)
-RUST_ACCESSOR(SvMainTargetFacts_offsetof_default_sound_packet_volume)
-RUST_ACCESSOR(SvMainTargetFacts_offsetof_default_sound_packet_attenuation)
 RUST_ACCESSOR(SvMainInvFacts_sizeof)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_max_clients)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_eof)
@@ -917,11 +912,6 @@ int main (void)
 	OFF(sv_main_ents_facts_t, clear_limit, SvMainEntsFacts, clear_limit);
 	OFF(sv_main_ents_facts_t, max_qpath, SvMainEntsFacts, max_qpath);
 	OFF(sv_main_ents_facts_t, u_alpha, SvMainEntsFacts, u_alpha);
-
-	SIZE(sv_main_target_facts_t, SvMainTargetFacts);
-	OFF(sv_main_target_facts_t, msg_sound_update_pos_large, SvMainTargetFacts, msg_sound_update_pos_large);
-	OFF(sv_main_target_facts_t, default_sound_packet_volume, SvMainTargetFacts, default_sound_packet_volume);
-	OFF(sv_main_target_facts_t, default_sound_packet_attenuation, SvMainTargetFacts, default_sound_packet_attenuation);
 
 	/* E1 / slice E (#469): sv_main_inv.rs's SvMainInvFacts */
 	SIZE(sv_main_inv_facts_t, SvMainInvFacts);
