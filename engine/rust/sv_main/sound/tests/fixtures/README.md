@@ -1,0 +1,7 @@
+# H2 sound and particle packets (#1746)
+
+On x86-64 Linux, run `nix develop .#rust-harness -c bash engine/rust/sv_main/sound/tests/gen_fixtures.sh` from the repository root. Append `--check` to audit without writing. The original is `sv_main/tests/sv_main_sound_h2.c`, built with the h2ded layout. It shares the production MSG and sizebuf primitives, but does not link the Rust sound port. Optimized and gcov captures agree, with 151 executable lines covered.
+
+Checkpoints are FNV-1a over each ordered group of 256 seeded calls (last group 192), then a record for each directed case. Inputs and outputs include all ten functions, protocol limits, precache lookup, cursor, overflow flag, full buffer, return and console bytes. The isolated children include the final cursor, overflow, datagram fingerprint and fatal log. The 120,000 generated calls include 20,437 isolated cases. The 466 additional cases cover packet admission, every truncated payload prefix, both overflow policies and error ordering. The independent stop-sound test checks all eight channels on four entities spanning the packed/large boundary, under both protocol widths.
+
+`tests/mutants.sh` runs the directed cases in a private source tree. Both the pre-retirement live packet and sound-error probes and release replay rejected all ten: room, packed, stop, position, attenuation, high, low, volume, box and particle. Both unmodified controls passed. A build failure is not a kill.

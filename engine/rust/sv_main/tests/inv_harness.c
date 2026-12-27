@@ -1,17 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
- * inv_harness.c -- engine/rust/src/sv_main_inv.rs against the C original of
- * Hexen II's sv_main.c extended inventory, worldspawn sky, level name and
- * savegame helpers, in one binary (#469 slice E, unit E1).
- *
- * run_inv_harness.sh builds this against sv_main_inv_h2.c (-DSERVERONLY, as
+ * Extended inventory, worldspawn sky, level name and saves (#469 E1).
+ * map/tests/inv.sh builds this against sv_main_inv_h2.c (-DSERVERONLY, as
  * h2ded compiles it), with the real engine/rust/world_target.c and
  * engine/rust/sv_main_target.c compiled in, COM_Parse extracted from
  * engine/h2shared/common.c and q_strlcpy from common/strlcpy.c.  The eight
  * ported functions go in renamed to c_*.
  *
  * Each case builds the state the function reads, once, in the parent; then
- * forks twice from that snapshot, once to run the C and once to run the Rust.
+ * forks a child running the selected implementation.
  * The child serializes everything the call can have written -- the pages
  * (every byte, changed_items/new_items and the ->next links included),
  * sv.next_page_id, sv.skybox and com_token, svs.serverflags, host_client and
@@ -19,8 +16,7 @@
  * in the file and the stream's position, EOF and error flags and every byte
  * left unread -- plus the call log (COM_Parse, q_strlcpy, Host_GetString,
  * PR_GetString, Host_Error, with their arguments and results) into memory it
- * shares with the parent; the parent compares the two sides' bytes, and the
- * two exit statuses.
+ * shares with the parent; record the bytes and the terminal status.
  *
  * How a child ends is part of what is compared:
  *
@@ -55,6 +51,7 @@
  */
 
 #include "quakedef.h"
+#include "../map/tests/record.h"
 #include "sv_main_target.h"
 
 #include <errno.h>
@@ -200,7 +197,6 @@ static const char *kind_names[NKINDS] = {
 	"writepage", "load", "savepages", "roundtrip"
 };
 static int	case_kind;
-static int	harness_side;		/* 0 = C, 1 = Rust */
 static int	case_clientnum;		/* K_PAGE */
 static int	case_start;		/* K_UPDATE / K_WRITEPAGE: page index, -1 = NULL */
 static int	case_inv_id, case_inv_cnt, case_inc;
@@ -217,18 +213,14 @@ static int	in_child;		/* set in the child as it starts */
 static int	selftest_hang;		/* HARNESS_SELFTEST_HANG: children stall in finish_child */
 
 /* ---- output serialization ----
- * Each side's child writes straight into its own MAP_SHARED region, mapped
- * by main before the first fork, and the parent compares the two regions
- * where they lie.  This was a file per side: written by the child, read back
- * and unlinked by the parent, through a freshly mapped heap buffer the child
- * had to fault in -- up to 1.2 MB a side (the clients), and half the run's
- * time.  len is -1 until the child has written all of it. */
+ * The child writes up to 1.2 MB of client state directly into MAP_SHARED
+ * memory. The parent records it only once len changes from -1. */
 #define OUT_CAP	((size_t)64 << 20)	/* far past any case: the log stops at 1 MB */
 typedef struct {
 	long	len;
 	char	data[];
 } out_region_t;
-static out_region_t	*out_region[2];	/* by side */
+static out_region_t *out_region;
 static char	*outbuf;
 static size_t	outlen;
 
@@ -244,8 +236,39 @@ static void out_bytes (const void *p, size_t n)
 static void out_int (int v) { out_bytes (&v, sizeof v); }
 static void out_long (long v) { out_bytes (&v, sizeof v); }
 
+/* A forked child serializes once, immediately before exit. Use offsets
+ * in the actual stores instead of process addresses, preserving NULL and
+ * the caller's distinguished invalid host_client separately. */
+static uintptr_t index_token (const void *p, const void *base, size_t size, size_t stride)
+{
+	uintptr_t offset;
+	if (!p) return 0;
+	offset = (uintptr_t)p - (uintptr_t)base;
+	if (offset >= size || offset % stride) _exit (3);
+	return 1 + offset / stride;
+}
+
+static ex_inventory_page_t *page_token (ex_inventory_page_t *p)
+{
+	return (ex_inventory_page_t *)index_token (p, page_store, sizeof page_store, sizeof *p);
+}
+
+static void out_clients (void)
+{
+	const uintptr_t host = (uintptr_t)host_client == 0x5a5a5a50 ? UINTPTR_MAX :
+		index_token (host_client, clients, sizeof clients, sizeof *host_client);
+	for (int i = 0; i <= MAX_CLIENTS; ++i)
+		clients[i].ex_inventory = page_token (clients[i].ex_inventory);
+	out_bytes (&host, sizeof host);
+	out_bytes (clients, sizeof clients);
+}
+
+static const char *last_string;
+
 static void out_pages (void)
 {
+	for (int i = 0; i < NSTORE; ++i) page_store[i].next = page_token (page_store[i].next);
+	sv.ex_inventory_pages = page_token (sv.ex_inventory_pages);
 	out_bytes (page_store, sizeof page_store);
 	out_int (sv.next_page_id);
 	out_bytes (&sv.ex_inventory_pages, sizeof sv.ex_inventory_pages);
@@ -296,10 +319,13 @@ static void out_written_file (void)
 
 static void serialize_side (void)
 {
-	outbuf = out_region[harness_side]->data;
+	outbuf = out_region->data;
 	outlen = 0;
 	out_int (case_ret_valid);
-	out_bytes (&case_ret, sizeof case_ret);
+	if (case_kind == K_LEVELNAME) {
+		if (case_ret_valid && (const char *)case_ret != last_string) _exit (3);
+		out_int (case_ret != 0);
+	} else out_bytes (&case_ret, sizeof case_ret);
 	switch (case_kind) {
 	case K_SKY:
 		out_bytes (sv.skybox, sizeof sv.skybox);
@@ -315,16 +341,14 @@ static void serialize_side (void)
 		break;
 	case K_SPAWNPARMS:
 		out_int (svs.serverflags);
-		out_bytes (&host_client, sizeof host_client);
-		out_bytes (clients, sizeof clients);
+		out_clients ();
 		break;
 	case K_WRITEPAGE:
 	case K_SAVEPAGES:
 	case K_ROUNDTRIP:
 		out_written_file ();
 		out_pages ();
-		out_bytes (&host_client, sizeof host_client);
-		out_bytes (clients, sizeof clients);
+		out_clients ();
 		break;
 	case K_LOAD:
 		out_read_stream ();
@@ -356,7 +380,7 @@ static void finish_child (int code)
 			pause ();
 	serialize_side ();
 	/* last: the parent reads it only after waitpid, so all of data is in */
-	out_region[harness_side]->len = (long)outlen;
+	out_region->len = (long)outlen;
 	exit (code);
 }
 
@@ -408,16 +432,16 @@ const char *Host_GetString (int idx)
 {
 	log_call ("Host_GetString(%d)\n", idx);
 	if (idx >= 0 && idx < host_string_count && idx < 16)
-		return host_strings[idx];
-	return "<Host_GetString out of range>";
+		return last_string = host_strings[idx];
+	return last_string = "<Host_GetString out of range>";
 }
 
 const char *PR_GetString (int num)
 {
 	log_call ("PR_GetString(%d)\n", num);
 	if (num >= 0 && num < pr_stringssize)
-		return pr_strings + num;
-	return "<PR_GetString out of range>";
+		return last_string = pr_strings + num;
+	return last_string = "<PR_GetString out of range>";
 }
 
 FUNC_NORETURN void Host_Error (const char *error, ...)
@@ -595,6 +619,7 @@ static int check_facts (void)
 	CKZ (skybox_size, sizeof (sv.skybox));
 	/* the struct itself, against the Rust's mirror of it */
 	CKZ (ex_size, sizeof (ex_inventory_page_t));
+#ifndef ORIGINAL
 	if (SvMainInvFacts_sizeof () != sizeof (sv_main_inv_facts_t) ||
 	    SvMainInvFacts_offsetof_max_clients () != offsetof (sv_main_inv_facts_t, max_clients) ||
 	    SvMainInvFacts_offsetof_ex_size () != offsetof (sv_main_inv_facts_t, ex_size) ||
@@ -604,6 +629,7 @@ static int check_facts (void)
 		printf ("facts mismatch: sv_main_inv_facts_t's layout differs from SvMainInvFacts\n");
 		bad = 1;
 	}
+#endif
 #undef CKF
 #undef CKZ
 	if (!bad)
@@ -1121,10 +1147,6 @@ static void run_child (void)
 	sigaction (SIGTERM, &sa, NULL);
 	/* the parent blocks SIGCHLD for its timed wait; nothing here forks */
 	sigprocmask (SIG_SETMASK, &parent_orig_mask, NULL);
-	/* the other side's output is shared memory now, not a file: out of
-	 * reach, so a stray write here cannot touch what this side is held to */
-	if (mprotect (out_region[!harness_side], sizeof (out_region_t) + OUT_CAP, PROT_NONE))
-		_exit (3);
 	calllog_len = 0;
 	c_item_fgetcs = 0;
 	case_fp = NULL;
@@ -1224,7 +1246,7 @@ static void run_child (void)
 	finish_child (0);
 }
 
-/* ---- the parent: fork both sides, compare ---- */
+/* ---- the parent: supervise and record one isolated invocation ---- */
 static const char *tmpdir_g;
 static long	cases_run, cases_pass;
 /* returned, Host_Error, too-many-items stop, EOF stop, spin, crash */
@@ -1411,13 +1433,12 @@ static int outcome_of (int status)
 	}
 }
 
-static pid_t fork_side (int side)
+static pid_t fork_case (void)
 {
 	pid_t pid;
 	fflush (stdout);
-	harness_side = side;
-	snprintf (save_path, sizeof save_path, "%s/%s.sav", tmpdir_g, side ? "rust" : "c");
-	out_region[side]->len = -1;
+	snprintf (save_path, sizeof save_path, "%s/case.sav", tmpdir_g);
+	out_region->len = -1;
 	pid = fork ();
 	if (pid == 0) {
 		in_child = 1;
@@ -1429,68 +1450,34 @@ static pid_t fork_side (int side)
 /* run the prepared case (state already built in this process) */
 static int run_prepared (const char *label)
 {
-	const char *bufc = out_region[0]->data, *bufr = out_region[1]->data;
-	long szc, szr;
-	int sc, sr, oc, orr, ec, er;
+	int status, code, outcome;
 	pid_t pid;
-	int w;
-
-	if (hung)
-		return 1;
+	if (hung) return 1;
 	cur_label = label;
-	pid = fork_side (0);
-	if (pid < 0 || (w = wait_child (pid, &sc)) < 0) {
-		printf ("case %ld (%s): fork/wait failed: %s\n", cases_run, label, strerror (errno));
+	pid = fork_case ();
+	if (pid < 0 || wait_child (pid, &status) || !WIFEXITED (status)) {
+		printf ("FAIL: inventory child failed %ld (%s)\n", cases_run, label);
 		return 1;
 	}
-	if (w)
-		return 1;
-	pid = fork_side (1);
-	if (pid < 0 || (w = wait_child (pid, &sr)) < 0) {
-		printf ("case %ld (%s): fork/wait failed (rust): %s\n", cases_run, label, strerror (errno));
+	code = WEXITSTATUS (status);
+	/* A synchronous fault is a changed outcome, unlike an incomplete
+	 * capture, watchdog or infrastructure failure. */
+	if (code == 100 + SIGSEGV || code == 100 + SIGBUS || code == 100 + SIGFPE) {
+		printf ("MISMATCH inventory case %ld (%s): signal %d\n", cases_run, label, code - 100);
 		return 1;
 	}
-	if (w)
+	if (out_region->len < 0) {
+		printf ("FAIL: incomplete inventory case %ld (%s)\n", cases_run, label);
 		return 1;
+	}
+	outcome = outcome_of (status);
+	if (outcome == 5 || (harness_side && (outcome == 2 || outcome == 3))) return 1;
+	/* C's two undefined reads have distinct coverage floors. The Rust
+	 * must refuse both with Host_Error before touching the same bytes. */
+	if (code == 43 || code == 46) code = 42;
+	outcomes[case_kind][outcome]++;
 	cases_run++;
-	oc = outcome_of (sc);
-	orr = outcome_of (sr);
-	if ((oc == 2 || oc == 3) && orr == 1)	/* the C's UB stop, the port's refusal */
-		orr = oc;
-	ec = WIFEXITED (sc) ? WEXITSTATUS (sc) : -1;
-	er = WIFEXITED (sr) ? WEXITSTATUS (sr) : -1;
-	/* 43 is the C's undefined-behaviour stop, and pairs only with the
-	 * Rust's Host_Error (42) */
-	if (oc != orr || ((oc == 2 || oc == 3) && er != 42) ||
-	    (oc != 2 && oc != 3 && ec != er) || oc == 5) {
-		printf ("MISMATCH case %ld (%s, kind %s): C exit %d/status %d, Rust exit %d/status %d\n",
-			cases_run - 1, label, kind_names[case_kind], ec, sc, er, sr);
-		return 1;
-	}
-	szc = out_region[0]->len;
-	szr = out_region[1]->len;
-	if (szr < 0 || szc < 0) {
-		printf ("case %ld (%s): a side wrote no output\n", cases_run - 1, label);
-		return 1;
-	}
-	if (szc != szr || memcmp (bufc, bufr, (size_t)szc) != 0) {
-		long i, n = szc < szr ? szc : szr;
-		for (i = 0; i < n && bufc[i] == bufr[i]; i++)
-			;
-		printf ("MISMATCH case %ld (%s, kind %s): %ld vs %ld bytes, first difference at %ld\n",
-			cases_run - 1, label, kind_names[case_kind], szc, szr, i);
-		if (getenv ("HARNESS_KEEP")) {
-			char kp[400];
-			FILE *f;
-			snprintf (kp, sizeof kp, "%s/mismatch_%ld_c.bin", tmpdir_g, cases_run - 1);
-			if ((f = fopen (kp, "wb"))) { fwrite (bufc, 1, (size_t)szc, f); fclose (f); }
-			snprintf (kp, sizeof kp, "%s/mismatch_%ld_rust.bin", tmpdir_g, cases_run - 1);
-			if ((f = fopen (kp, "wb"))) { fwrite (bufr, 1, (size_t)szr, f); fclose (f); }
-			printf ("  kept in %s\n", tmpdir_g);
-		}
-		return 1;
-	}
-	outcomes[case_kind][oc]++;
+	record ("inv", cases_run, code, out_region->data, (size_t)out_region->len, 1);
 	cases_pass++;
 	return 0;
 }
@@ -1861,7 +1848,7 @@ static int rust_null_pages (void)
 	snprintf (textbuf, sizeof textbuf, "Pages: 1\nPage: 1 -1 0\n");
 	textlen = strlen (textbuf);
 	write_input ();
-	pid = fork_side (1);
+	pid = fork_case ();
 	if (pid < 0 || wait_child (pid, &status) != 0)
 		return 1;
 	if (!WIFEXITED (status) || WEXITSTATUS (status) != 44) {
@@ -1896,11 +1883,9 @@ int main (int argc, char **argv)
 	if (getenv ("HARNESS_CHILD_WALL_S") && atoi (getenv ("HARNESS_CHILD_WALL_S")) > 0)
 		child_wall_s = atoi (getenv ("HARNESS_CHILD_WALL_S"));
 	selftest_hang = getenv ("HARNESS_SELFTEST_HANG") != NULL;
-	for (k = 0; k < 2; k++) {
-		out_region[k] = mmap (NULL, sizeof (out_region_t) + OUT_CAP, PROT_READ | PROT_WRITE,
-				      MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-		if (out_region[k] == MAP_FAILED) { perror ("mmap"); return 2; }
-	}
+	out_region = mmap (NULL, sizeof (out_region_t) + OUT_CAP, PROT_READ | PROT_WRITE,
+	                   MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+	if (out_region == MAP_FAILED) { perror ("mmap"); return 2; }
 	if (!mkdtemp (tmpdir)) { perror ("mkdtemp"); return 2; }
 	tmpdir_g = tmpdir;
 	snprintf (in_path, sizeof in_path, "%s/in.sav", tmpdir);
@@ -1909,13 +1894,13 @@ int main (int argc, char **argv)
 	setup_strings ();
 
 	target = argc > 1 ? atol (argv[1]) : 36000;
-	printf ("sv_main_inv differential harness\n");
+	printf ("sv_main_inv replay\n");
 
 	/* HARNESS_FAIL_FAST (the mutation runs): stop at the first mismatch.
 	 * The directed cases go first because they sit on the boundaries. */
 	fail_fast = getenv ("HARNESS_FAIL_FAST") != NULL;
 	bad |= directed ();
-	bad |= rust_null_pages ();
+	if (harness_side) bad |= rust_null_pages ();
 	printf ("progress: directed cases done (%ld), %.1f s\n", cases_run, elapsed_s ());
 	for (i = 0; i < target && !(bad && fail_fast) && !hung; i++) {
 		if (run_seeded (0x1E1E0000ULL + (uint64_t)i, (int)(i % NKINDS)))
@@ -1931,8 +1916,8 @@ int main (int argc, char **argv)
 		printf ("          %-11s %8ld %10ld %8ld %6ld %5ld\n", kind_names[k],
 			outcomes[k][0], outcomes[k][1], outcomes[k][2],
 			outcomes[k][3], outcomes[k][4]);
-	printf ("sv_main_inv differential harness (%s): %s (%ld cases, %ld pass)\n",
-		"h2", bad ? "FAIL" : "PASS", cases_run, cases_pass);
+	printf ("sv_main_inv replay: %s (%ld cases, %ld pass)\n",
+	        bad ? "FAIL" : "PASS", cases_run, cases_pass);
 	if (!getenv ("HARNESS_KEEP_TMP")) {
 		char cmd[400];
 		snprintf (cmd, sizeof cmd, "rm -rf '%s'", tmpdir);

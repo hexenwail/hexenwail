@@ -106,6 +106,13 @@ jobs:
             engine/rust/{world_trace,world_hull,sv_move}/tests/build.sh \
             engine/rust/world_link/tests/{native,mutation_runner}.sh engine/rust/sv_phys/tests/replay_push.sh \
             engine/rust/sv_phys/movement/tests/{replay_move,replay_walk,run,gen_fixtures,mutants,native}.sh \
+            scripts/check-rust-sv-main.sh \
+            engine/rust/sv_main/{sound,map,clients}/tests/{gen_fixtures,replay}.sh \
+            engine/rust/sv_main/{sound/tests/{build,mutants},clients/tests/{target,mutants},map/tests/{inv,init,spawn},tests/{inv,init,spawn}_mutants}.sh \
+            engine/rust/sv_ents_hw/tests/{driver,gen_fixtures,replay,mutants,g{1,2,3,4}_mutants}.sh \
+            engine/rust/sv_main_hw/{clients,packets,master}/tests/{gen_fixtures,replay}.sh \
+            engine/rust/sv_main_hw/{clients/tests/{build,mutants},packets/tests/{build,mutate},master/tests/{host,mutants}}.sh \
+            engine/rust/sv_main_hw/tests/{h1,h2,h3,h4a,h4b,h4c,i1,i2}_mutants.sh \
             engine/rust/tests/abi_mutants.sh
 
       # The metainfo is what GNOME Software and KDE Discover read, and Flathub

@@ -1,20 +1,13 @@
 /* Focused test for SV_SendReconnect's listen-server arm
- * (engine/rust/src/sv_main_connect.rs): the differential harness builds
- * its fixture -DSERVERONLY, so the arm is dead there by construction.
+ * (engine/rust/src/sv_main_connect.rs): the C fixture generator builds
+ * with -DSERVERONLY, so the arm is dead there by construction.
  * This links the Rust archive against the real sv_main_target.o and
  * stubs the rest, then checks both sides of the `SvMain_IsDedicated()`
  * gate: dedicated sends only the stufftext; a listen server also runs
  * Cmd_ExecuteString("reconnect\n") with the live cmd_source.
  *
- * Build (from the worktree root):
- *   cc -I engine/hexen2 -I engine/h2shared -I common -I engine/rust \
- *      -DSERVERONLY -c engine/rust/sv_main/tests/test_listen_branch.c \
- *      -o /tmp/lb/test_listen_branch.o
- *   cc -I ... -DSERVERONLY -c engine/rust/sv_main_target.c -o /tmp/lb/sv_main_target.o
- *   cc /tmp/lb/test_listen_branch.o /tmp/lb/sv_main_target.o \
- *      engine/rust/target/release/libengine_rs.a -o /tmp/lb/test_listen_branch -lm
- *   /tmp/lb/test_listen_branch
- * (libengine_rs.a built with --features sv_main_connect)
+ * Run by sv_main/clients/tests/target.sh connect with the sv_main_connect
+ * release archive and the same target object as the frozen replay.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */

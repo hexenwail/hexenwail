@@ -1,21 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Proves the sv_ents_hw slice G3 differential harness can fail (#469).
-# Applies each mutant to engine/rust/src/sv_ents_hw.rs in turn, rebuilds the
-# archive with sv_ents_hw,world_trace_hw, runs run_g3_harness.sh without the
-# coverage pass, and requires a MISMATCH -- a difference between the Rust and
-# the C -- for every mutant except the CONTROL, which only edits a comment
-# and must survive.  The file is restored on exit.
-#
-#   bash engine/rust/sv_ents_hw/tests/g3_mutants.sh            # all mutants
-#   bash engine/rust/sv_ents_hw/tests/g3_mutants.sh 12 30      # mutants 12 and 30
-#
-# Not part of check-rust-sv-main.sh (it rewrites a tracked source); run it
-# when the G3 part of sv_ents_hw.rs or g3_harness.c changes.  HARNESS_CASES
-# sets the case count per run (default 50000).  Needs perl, cargo, cc -- run
-# inside `nix develop`.  g1_mutants.sh and g2_mutants.sh cover the rest of
-# the module.
+# Run all G3 mutants, or supply their 1-based numbers as arguments.
+# Each is applied to a private copy; the comment control must survive.
 #
 # Not listed, because they are equivalent by construction rather than
 # untested (each is the mutation one would try first):
@@ -29,17 +16,6 @@
 #     sv.time), so the bits come out the same in any order.  The order of
 #     the writes is what the wire sees, and its mutants are listed.
 set -euo pipefail
-
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-crate="$(cd "$here/../.." && pwd)"
-src="$crate/src/sv_ents_hw.rs"
-work="${WORKDIR:-$(mktemp -d)}"
-mkdir -p "$work"
-orig="$work/sv_ents_hw.rs.orig"
-cp "$src" "$orig"
-trap 'cp "$orig" "$src"' EXIT
-export HARNESS_CASES="${HARNESS_CASES:-50000}"
-export HARNESS_FAIL_FAST=1
 
 # kind|name|perl -0 substitution.  kind is KILL (must be a MISMATCH) or
 # CONTROL (must survive).
@@ -96,51 +72,6 @@ mutants=(
 	'KILL|old_v refreshed only with a message|s/(        put!\(sc2, sc2_flags, [^\n]*\n    \}\n)\n    \/\/ the C.s `end:., reached with or without a message\n    core::ptr::copy\(v, old, h\.entvars_size\);\n/        core::ptr::copy(v, old, h.entvars_size);\n$1/'
 )
 
-# select by 1-based index, or all
-if [ $# -gt 0 ]; then
-	sel=("$@")
-else
-	sel=()
-	for i in "${!mutants[@]}"; do sel+=("$((i + 1))"); done
-fi
-
-lib="$work/target/release/libengine_rs.a"
-killed=0 bad=0
-for n in "${sel[@]}"; do
-	m="${mutants[$((n - 1))]}"
-	kind="${m%%|*}"; rest="${m#*|}"
-	name="${rest%%|*}"; sub="${rest#*|}"
-	perl -0pe "$sub" "$orig" >"$src"
-	if cmp -s "$src" "$orig"; then
-		echo "BROKEN MUTANT #$n (no change): $name" >&2
-		exit 2
-	fi
-	if ! cargo build --release --offline --manifest-path "$crate/Cargo.toml" \
-		--target-dir "$work/target" --features sv_ents_hw,world_trace_hw >"$work/build.log" 2>&1; then
-		cat "$work/build.log" >&2
-		echo "BROKEN MUTANT #$n (does not compile): $name" >&2
-		exit 2
-	fi
-	rc=0
-	HARNESS_SKIP_COVERAGE=1 RUST_LIB="$lib" OUT="$work/run" \
-		bash "$here/run_g3_harness.sh" >"$work/run.log" 2>&1 || rc=$?
-	if grep -q '^MISMATCH' "$work/run.log"; then
-		verdict=killed
-		why=$(grep -m1 '^MISMATCH' "$work/run.log")
-	elif [ "$rc" -ne 0 ]; then
-		verdict=other
-		why=$(grep -m1 -E 'FAIL|error|harness bug' "$work/run.log" || tail -1 "$work/run.log")
-	else
-		verdict=survived
-		why=""
-	fi
-	case "$kind:$verdict" in
-	KILL:killed) killed=$((killed + 1)); echo "killed     #$n: $name -- $why" ;;
-	CONTROL:survived) echo "control    #$n: $name (survives)" ;;
-	*) bad=$((bad + 1)); echo "UNEXPECTED #$n [$kind]: $name -- $verdict ${why}" ;;
-	esac
-done
-cp "$orig" "$src"
-echo "mutants: ${#sel[@]} run, $killed killed, $bad unexpected"
-[ "$bad" -eq 0 ] || { echo "FAIL: $bad mutant(s) did not behave as declared" >&2; exit 1; }
-echo "PASS"
+# shellcheck source=engine/rust/sv_ents_hw/tests/mutants.sh
+source "$(dirname "${BASH_SOURCE[0]}")/mutants.sh"
+mutate g3 "$@"
