@@ -1,5 +1,5 @@
 /* sv_main_target.c -- the facts engine/rust/src/sv_main_*.rs need from
- * Hexen II headers and the sound error boundary. See sv_main_target.h.
+ * Hexen II headers. See sv_main_target.h.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
@@ -7,8 +7,6 @@
 
 #include "quakedef.h"
 #include "sv_main_target.h"
-
-#include "sv_sound_target.inc"
 
 #if defined(SERVERONLY)
 const int SvMain_ModelKind = 0;

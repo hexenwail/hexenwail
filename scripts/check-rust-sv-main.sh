@@ -431,9 +431,8 @@ done
 # The binary names overlap. Check that hwsv owns its encoders in Rust
 # alongside multicast, never via the Hexen II sound implementation.
 syms=$(nm -g --defined-only "$engine_build/rust/hwsv/libengine_rs.a")
-for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect SvMulticastHw_TryStartSound \
-		SvMain_TryStartSound "${sound_symbols[@]}"; do
-	case "$sym" in SV_Max*|SV_StartSound|SvMain_TryStartSound) want=0 ;; *) want=1 ;; esac
+for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect "${sound_symbols[@]}"; do
+	case "$sym" in SV_Max*) want=0 ;; *) want=1 ;; esac
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq "$want" ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected $want" >&2; exit 1; }
 done

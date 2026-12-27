@@ -238,17 +238,14 @@ for target in hexenwail h2ded hwsv; do
                    SV_StopSound SV_UpdateSoundPos; do
             check_count "$file" "$sym" 1
         done
-        check_count "$file" SvMulticastHw_TryStartSound "$((1 - h2))"
-        for sym in SvMain_TryStartSound SvMain_TryCreateBaseline; do
-            check_count "$file" "$sym" "$h2"
-        done
+        check_count "$file" SvMain_TryCreateBaseline "$h2"
     done
-    # Both hosts deliver direct sound errors from C after Rust returns.
-    check_count "$archive" SV_StartSound 0
     check_count "$binary" SV_StartSound 1
     if [ "$variant" = client ]; then
+        check_count "$archive" SV_TryStartSound 1
         check_count "$archive" SV_TryReserveSignonSpace 1
     else
+        check_count "$archive" SV_StartSound 1
         check_count "$archive" SV_ReserveSignonSpace "$h2"
     fi
     check_count "$binary" SV_ReserveSignonSpace "$h2"

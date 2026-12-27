@@ -1,5 +1,5 @@
 /* sv_main_target.h -- the facts engine/rust/src/sv_main_*.rs read from
- * Hexen II headers, plus the error boundaries for server messages.
+ * Hexen II headers.
  *
  * Hexen II only: HexenWorld's server has its own sv_main.c, and no
  * sv_protocol.  CMake compiles this into the targets that link the
@@ -13,8 +13,6 @@
 #define SV_MAIN_TARGET_H
 
 #include <stddef.h>
-
-#include "sv_sound_target.h"
 
 extern const int SvMain_ModelKind;
 extern const double SvMain_EngineVersion;

@@ -247,7 +247,11 @@ pub mod vm_callback {
 
     /// Only the listen host can recover. Record its diagnostic before returning
     /// through Rust; the outer C driver will perform the non-local exit.
-    #[cfg(any(feature = "sv_main_spawn", feature = "sv_main_connect"))]
+    #[cfg(any(
+        feature = "sv_main_spawn",
+        feature = "sv_main_connect",
+        all(feature = "vm_callbacks", any(feature = "sv_main_sound", feature = "sv_multicast_hw")),
+    ))]
     pub unsafe fn host_error(message: *const c_char) -> VmResult<()> {
         #[cfg(feature = "vm_callbacks")]
         {
