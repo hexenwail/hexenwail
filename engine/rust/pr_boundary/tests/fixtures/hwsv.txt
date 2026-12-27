@@ -1,0 +1,141 @@
+case resume 0
+W image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=1072 other=0
+B image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+R image=101 fn=1 pc=11 argc=0 stack=1/1 slot=11 ret=1 self=1072 other=0
+D image=101 fn=-1 pc=2 argc=0 stack=0/0 slot=-11 ret=11 self=1072 other=0
+case entry 77
+W image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=1072 other=0
+H image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=2144 other=1072
+M image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=2144 other=1072
+V image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=2144 other=1072
+N image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=2144 other=1072
+S image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=2144 other=1072
+X image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=2144 other=1072
+PR_ExecuteProgram: oracle is builtin #1, not a QuakeC functionSV_Error: PR_ExecuteProgram: oracle is builtin #1, not a QuakeC function
+Sending heartbeat to master
+SV_Error: PR_ExecuteProgram: oracle is builtin #1, not a QuakeC function
+
+case inner 77
+NULL function
+W image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=1072 other=0
+H image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=0 self=2144 other=1072
+M image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=0 self=2144 other=1072
+V image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=0 self=2144 other=1072
+N image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=0 self=2144 other=1072
+S image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=0 self=2144 other=1072
+X image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=0 self=2144 other=1072
+CALL0      g41
+   oracle.hc : main
+   oracle.hc : main
+<NO FUNCTION>
+NULL function
+Program errorSV_Error: Program error
+Sending heartbeat to master
+SV_Error: Program error
+
+case callback 77
+W image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=1072 other=0
+B image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+H image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+M image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+V image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+N image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+S image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+X image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+callback 22SV_Error: callback 22
+Sending heartbeat to master
+SV_Error: callback 22
+
+case effect-ok 0
+W image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=1072 other=0
+B image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+R image=101 fn=1 pc=11 argc=0 stack=1/1 slot=11 ret=1 self=1072 other=0
+D image=101 fn=-1 pc=2 argc=0 stack=0/0 slot=-11 ret=11 self=1072 other=0
+case effect-bad 77
+SV_ParseEffect: bad type
+W image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=1072 other=0
+B image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+H image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+M image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+V image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+N image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+S image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+X image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+CALL0      g42
+   oracle.hc : main
+   oracle.hc : main
+<NO FUNCTION>
+SV_ParseEffect: bad type
+Program errorSV_Error: Program error
+Sending heartbeat to master
+SV_Error: Program error
+
+case effect-full 77
+MAX_EFFECTS reached
+W image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=1072 other=0
+B image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+H image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+M image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+V image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+N image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+S image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+X image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+CALL0      g42
+   oracle.hc : main
+   oracle.hc : main
+<NO FUNCTION>
+MAX_EFFECTS reached
+Program errorSV_Error: Program error
+Sending heartbeat to master
+SV_Error: Program error
+
+case sound-bad 77
+W image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=1072 other=0
+B image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+H image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+M image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+V image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+N image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+S image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+X image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+SV_StartSound: volume = 510SV_Error: SV_StartSound: volume = 510
+Sending heartbeat to master
+SV_Error: SV_StartSound: volume = 510
+
+case goal-ok 0
+W image=101 fn=1 pc=1 argc=1 stack=1/1 slot=11 ret=0 self=1072 other=0
+B image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+R image=101 fn=1 pc=11 argc=0 stack=1/1 slot=11 ret=23 self=1072 other=0
+D image=101 fn=-1 pc=2 argc=0 stack=0/0 slot=-11 ret=11 self=1072 other=0
+case goal-error 77
+SV_ParseEffect: bad type
+W image=101 fn=1 pc=1 argc=1 stack=1/1 slot=11 ret=0 self=1072 other=0
+B image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+H image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+M image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+V image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+N image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+S image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+X image=101 fn=2 pc=10 argc=0 stack=0/2 slot=22 ret=-1 self=2144 other=1072
+CALL0      g42
+   oracle.hc : main
+   oracle.hc : main
+<NO FUNCTION>
+SV_ParseEffect: bad type
+Program errorSV_Error: Program error
+Sending heartbeat to master
+SV_Error: Program error
+
+case model-bad 77
+W image=101 fn=1 pc=1 argc=2 stack=1/1 slot=11 ret=0 self=1072 other=0
+B image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+H image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+M image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+V image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+N image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+S image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+X image=101 fn=2 pc=10 argc=0 stack=2/2 slot=22 ret=0 self=2144 other=1072
+SV_ModelIndex: model oracle.hc not precachedSV_Error: SV_ModelIndex: model oracle.hc not precached
+Sending heartbeat to master
+SV_Error: SV_ModelIndex: model oracle.hc not precached
+
