@@ -178,13 +178,6 @@ double host_frametime;
 char localmodels[2048][8];
 cvar_t hostname, skill, map_checks, max_temp_edicts, randomclass;
 cvar_t max_edicts;
-float *SvMainSpawn_CenterTimeOff (void) { return NULL; }
-int *SvMainSpawn_TotalLoadingSize (void) { return NULL; }
-int *SvMainSpawn_CurrentLoadingSize (void) { return NULL; }
-int *SvMainSpawn_LoadingStage (void) { return NULL; }
-void SvMainSpawn_ShowLoadingSize (void) { }
-void SvMainSpawn_EndLoadingPlaque (void) { }
-int *SvMainSpawn_FlushTextures (void) { return NULL; }
 /* Slice F: sv_main_init.rs's facts, accessors and engine calls; none is
  * ever called. */
 const sv_main_init_facts_t SvMainInit_TargetFacts;

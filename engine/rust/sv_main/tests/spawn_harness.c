@@ -960,12 +960,14 @@ static int check_facts (void)
 		printf ("facts mismatch: %s = %zu, header says %zu\n", \
 			#name, f->name, (size_t)(expect)); bad = 1; }
 #define MS(type, member)	sizeof (((type *)0)->member)
-	CKI (client_build, HARNESS_CLIENT);
+	if ((f->loading != NULL) != HARNESS_CLIENT)
+		bad = 1;
 #if defined(GLQUAKE)
-	CKI (glquake_build, 1);
+	if (f->flush_textures != (int *)&flush_textures)
 #else
-	CKI (glquake_build, 0);
+	if (f->flush_textures != NULL)
 #endif
+		bad = 1;
 	CKI (print_normal, _PRINT_NORMAL);
 	CKI (print_devel, _PRINT_DEVEL);
 	CKI (print_safe, _PRINT_SAFE);

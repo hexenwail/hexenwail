@@ -238,27 +238,33 @@ void SV_LoadInventory (FILE *file)
 #else
 #define SV_MAIN_SPAWN_CLIENT	0
 #endif
-#if defined(GLQUAKE)
-#define SV_MAIN_SPAWN_GLQUAKE	1
-#else
-#define SV_MAIN_SPAWN_GLQUAKE	0
-#endif
 
 /* qboolean is an enum; the Rust reads and writes these members as int */
 COMPILE_TIME_ASSERT(sv_main_spawn_qboolean, sizeof (qboolean) == sizeof (int));
 
-/* sv_main.c's file-scope state SV_SpawnServer reads; not static there for
- * this file's sake */
 extern	char		localmodels[MAX_MODELS][8];
 extern	cvar_t		max_edicts;
 #if SV_MAIN_SPAWN_CLIENT
 /* gl_screen.c's / screen.c's; no header declares it (sv_main.c had its own) */
 extern	float		scr_centertime_off;
+static const sv_loading_t sv_loading = {
+	&scr_centertime_off, &total_loading_size, &current_loading_size,
+	&loading_stage, D_ShowLoadingSize, SCR_EndLoadingPlaque
+};
 #endif
 
 const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 {
-	SV_MAIN_SPAWN_CLIENT, SV_MAIN_SPAWN_GLQUAKE,
+#if SV_MAIN_SPAWN_CLIENT
+	&sv_loading,
+#else
+	NULL,
+#endif
+#if defined(GLQUAKE)
+	(int *)&flush_textures,
+#else
+	NULL,
+#endif
 	_PRINT_NORMAL, _PRINT_DEVEL, _PRINT_SAFE,
 	MAPCHECK_FAILED, MAPCHECK_PARTIAL, MAPCHECK_OK, MAPCHECK_NA,
 	PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1,
@@ -282,28 +288,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 #endif
 	sizeof (localmodels[0])
 };
-
-
-#if SV_MAIN_SPAWN_CLIENT
-float *SvMainSpawn_CenterTimeOff (void)		{ return &scr_centertime_off; }
-int *SvMainSpawn_TotalLoadingSize (void)	{ return &total_loading_size; }
-int *SvMainSpawn_CurrentLoadingSize (void)	{ return &current_loading_size; }
-int *SvMainSpawn_LoadingStage (void)		{ return &loading_stage; }
-void SvMainSpawn_ShowLoadingSize (void)		{ D_ShowLoadingSize (); }
-void SvMainSpawn_EndLoadingPlaque (void)	{ SCR_EndLoadingPlaque (); }
-#else
-float *SvMainSpawn_CenterTimeOff (void)		{ return NULL; }
-int *SvMainSpawn_TotalLoadingSize (void)	{ return NULL; }
-int *SvMainSpawn_CurrentLoadingSize (void)	{ return NULL; }
-int *SvMainSpawn_LoadingStage (void)		{ return NULL; }
-void SvMainSpawn_ShowLoadingSize (void)		{ }
-void SvMainSpawn_EndLoadingPlaque (void)	{ }
-#endif
-#if SV_MAIN_SPAWN_GLQUAKE
-int *SvMainSpawn_FlushTextures (void)		{ return (int *)&flush_textures; }
-#else
-int *SvMainSpawn_FlushTextures (void)		{ return NULL; }
-#endif
 
 /* SV_Init registration order, including Rust-owned server settings. */
 extern cvar_t sv_update_player, sv_update_monsters, sv_update_missiles;

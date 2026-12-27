@@ -38,8 +38,8 @@
 //   * The `#if !defined(SERVERONLY)` arms (scr_centertime_off, the loading
 //     plaque counters and D_ShowLoadingSize, SCR_EndLoadingPlaque on the
 //     failure path) and SV_PrintMapChecklist's `#ifndef SERVERONLY` sky
-//     texture block run when the target's facts say client_build; the
-//     `#ifdef GLQUAKE` flush_textures line when they say glquake_build.  These
+//     texture block require the loading record; only GL builds supply
+//     the flush_textures pointer. These
 //     are build-time facts, not isDedicated: hexenwail -dedicated compiled
 //     the client arms and ran them, so it still does.
 //   * `(int) max_edicts.value` and `(int) sv.edicts->v.message` are the
@@ -93,11 +93,21 @@ mod edicts;
 #[path = "sv_spawn_precache.rs"]
 mod precache;
 
+#[repr(C)]
+pub struct Loading {
+    center_time_off: *mut c_float,
+    total: *mut c_int,
+    current: *mut c_int,
+    stage: *mut c_int,
+    show: unsafe extern "C" fn(),
+    end: unsafe extern "C" fn(),
+}
+
 /// sv_main_target.h's `sv_main_spawn_facts_t`.
 #[repr(C)]
 pub struct SvMainSpawnFacts {
-    pub client_build: c_int,
-    pub glquake_build: c_int,
+    pub loading: *const Loading,
+    pub flush_textures: *mut c_int,
     pub print_normal: c_int,
     pub print_devel: c_int,
     pub print_safe: c_int,
@@ -251,14 +261,6 @@ extern "C" {
     static mut developer: CvarC;
     static mut max_temp_edicts: CvarC;
     static mut randomclass: CvarC;
-    fn SvMainSpawn_CenterTimeOff() -> *mut c_float;
-    fn SvMainSpawn_TotalLoadingSize() -> *mut c_int;
-    fn SvMainSpawn_CurrentLoadingSize() -> *mut c_int;
-    fn SvMainSpawn_LoadingStage() -> *mut c_int;
-    fn SvMainSpawn_ShowLoadingSize();
-    fn SvMainSpawn_EndLoadingPlaque();
-    fn SvMainSpawn_FlushTextures() -> *mut c_int;
-
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn SV_PrintMapCheck(status: c_int, format: *const c_char, ...);
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
@@ -344,10 +346,11 @@ unsafe fn worldmodel() -> *mut u8 {
 /// `current_loading_size += n; D_ShowLoadingSize ();`, client builds only.
 #[inline(always)]
 unsafe fn loading_step(n: c_int) -> crate::vm_callback::VmResult<()> {
-    if facts().client_build != 0 {
-        let p = SvMainSpawn_CurrentLoadingSize();
+    let f = facts();
+    if !f.loading.is_null() {
+        let p = (*f.loading).current;
         *p = (*p).wrapping_add(n);
-        crate::vm_callback::invoke(SvMainSpawn_ShowLoadingSize)?;
+        crate::vm_callback::invoke((*f.loading).show)?;
     }
     Ok(())
 }
@@ -355,8 +358,9 @@ unsafe fn loading_step(n: c_int) -> crate::vm_callback::VmResult<()> {
 /// `total_loading_size = 0; loading_stage = 0;`, client builds only.
 #[inline(always)]
 unsafe fn loading_done() {
-    *SvMainSpawn_TotalLoadingSize() = 0;
-    *SvMainSpawn_LoadingStage() = 0;
+    let f = facts();
+    *(*f.loading).total = 0;
+    *(*f.loading).stage = 0;
 }
 
 // --- the map checklist -------------------------------------------------------
@@ -614,7 +618,7 @@ unsafe fn print_map_checklist() {
 
     // Sky textures: the C's `#ifndef SERVERONLY` block (h2ded's sv_model.h
     // has no texture list).
-    if f.client_build != 0 {
+    if !f.loading.is_null() {
         let mut numskies: c_int = 0;
         let mut oddsized: c_int = 0;
 
@@ -717,8 +721,8 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     if *hostname.string == 0 {
         Cvar_Set(c"hostname".as_ptr(), c"UNNAMED".as_ptr());
     }
-    if f.client_build != 0 {
-        *SvMainSpawn_CenterTimeOff() = 0.0;
+    if !f.loading.is_null() {
+        *(*f.loading).center_time_off = 0.0;
     }
 
     CON_Printf(devel, c"%s: %s\n".as_ptr(), c"SV_SpawnServer".as_ptr(), server);
@@ -743,8 +747,8 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     }
 
     // GL builds: tell D_FlushCaches whether to flush the textures
-    if f.glquake_build != 0 {
-        *SvMainSpawn_FlushTextures() =
+    if !f.flush_textures.is_null() {
+        *f.flush_textures =
             (q_strncasecmp(server, (&raw mut sv.name).cast::<c_char>(), 64) != 0) as c_int;
     }
 
@@ -780,11 +784,11 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     }
 
     // load progs to get entity field count
-    if f.client_build != 0 {
-        *SvMainSpawn_TotalLoadingSize() = 100;
-        *SvMainSpawn_CurrentLoadingSize() = 0;
-        *SvMainSpawn_LoadingStage() = 1;
-        crate::vm_callback::invoke(SvMainSpawn_ShowLoadingSize)?;
+    if !f.loading.is_null() {
+        *(*f.loading).total = 100;
+        *(*f.loading).current = 0;
+        *(*f.loading).stage = 1;
+        crate::vm_callback::invoke((*f.loading).show)?;
     }
     crate::vm_callback::invoke(PR_LoadProgs)?;
 
@@ -915,12 +919,12 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
             (&raw mut sv.map.modelname).cast::<c_char>(),
         );
         sv.active = 0;
-        if f.client_build != 0 {
+        if !f.loading.is_null() {
             loading_done();
             // Every caller reaches here through SCR_BeginLoadingPlaque;
             // returning without ending it left the window painting nothing
             // (uhexen2-h9zy, the C's note).
-            crate::vm_callback::invoke(SvMainSpawn_EndLoadingPlaque)?;
+            crate::vm_callback::invoke((*f.loading).end)?;
         }
         return Ok(());
     }
@@ -1064,7 +1068,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         print_map_checklist();
     }
 
-    if f.client_build != 0 {
+    if !f.loading.is_null() {
         loading_done();
     }
     Ok(())
