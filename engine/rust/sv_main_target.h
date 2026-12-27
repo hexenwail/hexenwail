@@ -80,7 +80,6 @@ int			SvMain_NumEdicts (void);	/* sv.num_edicts */
 int			SvMain_EdictSize (void);	/* pr_edict_size */
 struct qmodel_s		*SvMain_WorldModel (void);	/* sv.worldmodel */
 void			*SvMain_States (void);		/* sv.states */
-struct client_s		*SvMain_Clients (void);		/* svs.clients */
 int			SvMain_Protocol (void);		/* sv_protocol */
 int			SvMain_JSProtocol19 (int protocol);
 /* sv_update_player, _monsters, _missiles, _misc and sv_netsort .integer */
@@ -157,10 +156,7 @@ typedef struct sv_main_datagram_facts_s
 extern const sv_main_datagram_facts_t	SvMainDatagram_TargetFacts;
 extern const size_t			SvMain_ItemsOffset;
 
-struct client_s	**SvMain_HostClient (void);	/* &host_client */
-int		SvMain_MaxClients (void);	/* svs.maxclients */
 struct sizebuf_s *SvMain_ReliableDatagram (void);	/* &sv.reliable_datagram */
-double		SvMain_Time (void);		/* sv.time */
 int		SvMain_DatagramDropped (void);	/* sv_datagram_dropped */
 void		SvMain_SetDatagramDropped (int v);
 unsigned int	SvMain_InfoMask (void);		/* info_mask, sv_main.c */
@@ -217,7 +213,6 @@ extern const sv_main_connect_facts_t	SvMainConnect_TargetFacts;
 int			SvMain_Coop (void);		/* coop.integer */
 int			SvMain_Deathmatch (void);	/* deathmatch.integer */
 int			SvMain_KingOfHill (void);	/* sv_kingofhill */
-int			SvMain_LoadGame (void);		/* sv.loadgame */
 unsigned short		SvMain_PrecacheCRC (void);	/* pr_crc */
 struct sizebuf_s	*SvMain_Signon (void);		/* &sv.signon */
 unsigned char		*SvMain_SignonBufs (void);	/* sv.signon_bufs */
@@ -278,7 +273,6 @@ extern const sv_main_inv_facts_t	SvMainInv_TargetFacts;
 void		*SvMain_InventoryPages (void);	/* sv.ex_inventory_pages */
 int		*SvMain_NextPageId (void);	/* &sv.next_page_id */
 char		*SvMain_SkyboxBuf (void);	/* sv.skybox, for writing */
-int		*SvMain_ServerFlags (void);	/* &svs.serverflags */
 float		*SvMain_GlobalServerFlags (void); /* sv_globals.serverflags */
 int		SvMain_HostStringCount (void);	/* host_string_count */
 char		*SvMain_ComToken (void);	/* com_token */
@@ -438,7 +432,6 @@ typedef struct sv_main_init_facts_s
 
 extern const sv_main_init_facts_t	SvMainInit_TargetFacts;
 
-int		SvMainInit_Active (void);		/* sv.active */
 int		*SvMainInit_ProtocolUserset (void);	/* &sv_protocol_userset */
 int		*SvMainInit_KingOfHill (void);		/* &sv_kingofhill */
 int		SvMainInit_Argc (void);			/* com_argc */

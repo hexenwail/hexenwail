@@ -63,6 +63,7 @@
 //   * SV_ProtocolName returns a nullable `*const c_char`; a NULL passed
 //     to `%s` prints `(null)` under glibc, exactly as the C's does.
 
+use crate::server_client_h2::{sv, svs};
 use core::ffi::{c_char, c_double, c_int, c_uchar, c_uint, c_ushort, c_void};
 
 use crate::msg_io::{
@@ -226,11 +227,9 @@ extern "C" {
 
 extern "C" {
     static SvMainConnect_TargetFacts: SvMainConnectFacts;
-    fn SvMain_MaxClients() -> c_int;
     fn SvMain_Coop() -> c_int;
     fn SvMain_Deathmatch() -> c_int;
     fn SvMain_KingOfHill() -> c_int;
-    fn SvMain_LoadGame() -> c_int;
     fn SvMain_PrecacheCRC() -> c_ushort;
     fn SvMain_Signon() -> *mut SizeBufC;
     fn SvMain_SignonBufs() -> *mut u8;
@@ -249,7 +248,6 @@ extern "C" {
     fn SvMain_NetActiveConnections() -> *mut c_int;
     fn SvMain_Models() -> *mut *mut u8;
     fn SvMain_Protocol() -> c_int;
-    fn SvMain_Clients() -> *mut u8;
     fn SvMain_States() -> *mut u8;
     fn SvMain_Edicts() -> *mut u8;
     fn SvMain_NumEdicts() -> c_int;
@@ -596,7 +594,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
 
     MSG_WriteByte(msg, f.msg_serverinfo);
     MSG_WriteLong(msg, proto);
-    MSG_WriteByte(msg, SvMain_MaxClients());
+    MSG_WriteByte(msg, svs.maxclients);
 
     if SvMain_Coop() == 0 && SvMain_Deathmatch() != 0 {
         MSG_WriteByte(msg, f.game_deathmatch);
@@ -730,7 +728,7 @@ unsafe fn ex_item_size() -> usize {
 /// Private: only SV_CheckForNewClients calls it.
 unsafe fn sv_connect_client(clientnum: c_int) {
     let f = facts();
-    let clients = SvMain_Clients();
+    let clients = svs.clients.cast::<u8>();
     let client = clients.add(clientnum as usize * f.client_size);
 
     CON_Printf(
@@ -746,7 +744,7 @@ unsafe fn sv_connect_client(clientnum: c_int) {
     // spawn_parms only when loading a game.
     let netconnection = clp(client, f.client_netconnection);
     let mut spawn_parms = [0f32; 16];
-    let loadgame = SvMain_LoadGame() != 0;
+    let loadgame = sv.loadgame != 0;
     if loadgame {
         let src = client.add(f.client_spawn_parms).cast::<f32>();
         let mut k = 0;
@@ -818,8 +816,8 @@ unsafe fn sv_connect_client(clientnum: c_int) {
 #[no_mangle]
 pub unsafe extern "C" fn SV_CheckForNewClients() {
     let f = facts();
-    let clients = SvMain_Clients();
-    let maxclients = SvMain_MaxClients();
+    let clients = svs.clients.cast::<u8>();
+    let maxclients = svs.maxclients;
     loop {
         let ret = NET_CheckNewConnections();
         if ret.is_null() {
@@ -962,7 +960,7 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
     let edicts = SvMain_Edicts();
     let edict_size = SvMain_EdictSize() as usize;
     let num_edicts = SvMain_NumEdicts();
-    let maxclients = SvMain_MaxClients();
+    let maxclients = svs.maxclients;
     let mut entnum = 0;
     while entnum < num_edicts {
         let svent = edicts.add(entnum as usize * edict_size);

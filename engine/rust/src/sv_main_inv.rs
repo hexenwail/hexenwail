@@ -115,6 +115,7 @@
 // item-loop refusal changes what the engine does, and only on input whose C
 // behaviour was undefined.
 
+use crate::server_client_h2::{host_client, svs};
 use core::ffi::{c_char, c_int, c_void};
 
 use crate::c_cast::cvt_c;
@@ -202,15 +203,11 @@ extern "C" {
     fn SvMain_InventoryPages() -> *mut u8;
     fn SvMain_NextPageId() -> *mut c_int;
     fn SvMain_SkyboxBuf() -> *mut c_char;
-    fn SvMain_ServerFlags() -> *mut c_int;
     fn SvMain_GlobalServerFlags() -> *mut f32;
     fn SvMain_HostStringCount() -> c_int;
     fn SvMain_ComToken() -> *mut c_char;
     fn SvMain_WorldModel() -> *mut u8;
     fn SvMain_Edicts() -> *mut u8;
-    fn SvMain_Clients() -> *mut u8;
-    fn SvMain_MaxClients() -> c_int;
-    fn SvMain_HostClient() -> *mut *mut u8;
 
     fn COM_Parse(data: *const c_char) -> *const c_char;
     fn Host_GetString(idx: c_int) -> *const c_char;
@@ -345,7 +342,7 @@ pub unsafe extern "C" fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8 {
         return core::ptr::null_mut();
     }
 
-    let npages = SvMain_MaxClients().wrapping_mul(f.max_inventory_ex_pages);
+    let npages = svs.maxclients.wrapping_mul(f.max_inventory_ex_pages);
 
     let mut i: c_int = 0;
     while i < npages {
@@ -460,17 +457,8 @@ pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
 /// host_client one past the last client.
 #[no_mangle]
 pub unsafe extern "C" fn SV_SaveSpawnparms() {
-    let f = facts();
-    *SvMain_ServerFlags() = cvt_c(*SvMain_GlobalServerFlags());
-
-    let maxclients = SvMain_MaxClients();
-    let mut client = SvMain_Clients();
-    let mut i: c_int = 0;
-    while i < maxclients {
-        i += 1;
-        client = client.wrapping_add(f.client_size);
-    }
-    *SvMain_HostClient() = client;
+    svs.serverflags = cvt_c(*SvMain_GlobalServerFlags());
+    host_client = svs.clients.wrapping_add(svs.maxclients.max(0) as usize);
 }
 
 // ---- the savegame -------------------------------------------------------------
@@ -536,7 +524,7 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
         if pages.is_null() {
             abort(); // the C dereferences NULL here: see the module header
         }
-        let maxclients = SvMain_MaxClients();
+        let maxclients = svs.maxclients;
         let mut i: c_int = 0;
         while i < maxclients
             && *pint(page_at(pages, i), f.ex_id) != 0
@@ -589,8 +577,8 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn INV_SavePages(file: *mut CFile) {
     let f = facts();
-    let clients = SvMain_Clients();
-    let maxclients = SvMain_MaxClients();
+    let clients = svs.clients.cast::<u8>();
+    let maxclients = svs.maxclients;
     let ex_inventory = |i: c_int| {
         *(clients.add(i as usize * f.client_size + f.client_ex_inventory) as *mut *mut u8)
     };

@@ -66,6 +66,7 @@
 //     SERVERONLY variant, as info_str.rs does for its own split; h2ded's C
 //     never writes it either.
 
+use crate::server_client_h2::{host_client, sv, svs};
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::msg_io::{
@@ -320,12 +321,8 @@ extern "C" {
 
 extern "C" {
     static SvMainDatagram_TargetFacts: SvMainDatagramFacts;
-    fn SvMain_HostClient() -> *mut *mut u8;
-    pub(crate) fn SvMain_Clients() -> *mut u8;
-    pub(crate) fn SvMain_MaxClients() -> c_int;
     fn SvMain_Datagram() -> *mut SizeBufC;
     fn SvMain_ReliableDatagram() -> *mut SizeBufC;
-    fn SvMain_Time() -> f64;
     fn SvMain_Protocol() -> c_int;
     fn SvMain_SetDatagramDropped(v: c_int);
     fn SvMain_InfoMask() -> c_uint;
@@ -469,7 +466,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     let f = facts();
     let old_v = client.add(f.client_old_v);
     // host_client, the global this half of the function is written against.
-    let hc = *SvMain_HostClient();
+    let hc = host_client.cast::<u8>();
     let hc_old_v = hc.add(f.client_old_v);
     let hc_msg = clmsg(hc, f.client_message);
     let ex = clp(hc, f.client_ex_inventory);
@@ -992,7 +989,7 @@ unsafe fn send_client_datagram(client: *mut u8) -> c_int {
     msg.name = c"client datagram".as_ptr();
 
     MSG_WriteByte(&mut msg, f.msg_time);
-    MSG_WriteFloat(&mut msg, SvMain_Time() as f32);
+    MSG_WriteFloat(&mut msg, sv.time as f32);
 
     // add the client specific data to the datagram
     let edict = clp(client, f.client_edict);
@@ -1047,14 +1044,14 @@ unsafe fn send_client_datagram(client: *mut u8) -> c_int {
 /// datagram, onto every active client's reliable stream.
 unsafe fn update_to_reliable_messages() {
     let f = facts();
-    let maxclients = SvMain_MaxClients();
-    let clients = SvMain_Clients();
+    let maxclients = svs.maxclients;
+    let clients = svs.clients.cast::<u8>();
 
     // check for changes to be sent over the reliable streams
     let mut i: c_int = 0;
     while i < maxclients {
         let hc = clients.add(i as usize * f.client_size);
-        *SvMain_HostClient() = hc;
+        host_client = hc.cast();
         let ent = clp(hc, f.client_edict);
         // int != float: the int widens, as C's usual arithmetic
         // conversions do it.
@@ -1121,12 +1118,12 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
     update_to_reliable_messages();
 
     // build individual updates
-    let maxclients = SvMain_MaxClients();
-    let clients = SvMain_Clients();
+    let maxclients = svs.maxclients;
+    let clients = svs.clients.cast::<u8>();
     let mut i: c_int = 0;
     while i < maxclients {
         let hc = clients.add(i as usize * f.client_size);
-        *SvMain_HostClient() = hc;
+        host_client = hc.cast();
         if clb(hc, f.client_active) != 0 {
             // Whether the frame reaches the reliable-send half below;
             // the C spells it with `continue`.
@@ -1213,7 +1210,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
     }
     // The C's for loop increments host_client past the last client before
     // the condition fails; match it.
-    *SvMain_HostClient() = clients.add(maxclients as usize * f.client_size);
+    host_client = svs.clients.add(maxclients as usize);
 
     // clear muzzle flashes
     SV_CleanupEnts();
