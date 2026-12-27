@@ -24,7 +24,7 @@
  * WHAT THIS PINS
  *
  * `hexenwail' is a CVAR_ROM cvar carrying HW_VERSION_NUM, and it is the only
- * way a HexenC mod can ask which engine it is running under (sv_main.c, and
+ * way a HexenC mod can ask which engine it is running under (sv_settings_h2.rs, and
  * the long comment on HW_VERSION_MAJOR in hexen2/quakedef.h for why it is a
  * number and not checkextension()).  Mods branch on it with `>=', so a value
  * that lags the release it claims to be is worse than no value: the mod

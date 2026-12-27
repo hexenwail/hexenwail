@@ -131,6 +131,11 @@ pub struct SvMainInitFacts {
     pub sv_netsort: *mut CvarC,
     pub sv_ce_scale: *mut CvarC,
     pub sv_ce_max_size: *mut CvarC,
+    pub server_size: usize,
+    pub server_static_size: usize,
+    pub client_size: usize,
+    pub server_datagram: usize,
+    pub server_signon: usize,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c and the harness.
@@ -328,6 +333,21 @@ unsafe fn write_localmodel(dst: *mut c_char, size: usize, i: c_int) {
 #[no_mangle]
 pub unsafe extern "C" fn SV_Init() {
     let f = facts();
+    #[cfg(feature = "engine_storage")]
+    {
+        use crate::server_client_h2::{map, Server, ServerClient, ServerStatic};
+        use core::mem::{offset_of, size_of};
+        if f.server_size != size_of::<Server>()
+            || f.server_static_size != size_of::<ServerStatic>()
+            || f.client_size != size_of::<ServerClient>()
+            || f.server_datagram != offset_of!(Server, map.datagram)
+            || f.server_signon != offset_of!(Server, map.signon)
+            || f.max_models as usize != map::MAX_MODELS
+            || f.localmodel_size != 8
+        {
+            Sys_Error(c"Hexen II server storage layout mismatch".as_ptr());
+        }
+    }
 
     Cvar_RegisterVariable(f.sv_maxvelocity);
     Cvar_RegisterVariable(f.sv_gravity);

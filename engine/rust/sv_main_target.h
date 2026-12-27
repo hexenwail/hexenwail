@@ -413,6 +413,7 @@ typedef struct sv_main_init_facts_s
 	struct cvar_s	*sv_debugmovestep, *sv_sound_distance, *sv_update_player;
 	struct cvar_s	*sv_update_monsters, *sv_update_missiles, *sv_update_misc;
 	struct cvar_s	*sv_netsort, *sv_ce_scale, *sv_ce_max_size;
+	size_t server_size, server_static_size, client_size, server_datagram, server_signon;
 } sv_main_init_facts_t;
 
 extern const sv_main_init_facts_t	SvMainInit_TargetFacts;

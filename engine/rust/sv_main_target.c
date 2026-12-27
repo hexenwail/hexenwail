@@ -441,7 +441,9 @@ const sv_main_init_facts_t SvMainInit_TargetFacts =
 	&pr_checkextension, &hexenwail_version, &sv_flypitch,
 	&sv_debugmovestep, &sv_sound_distance, &sv_update_player,
 	&sv_update_monsters, &sv_update_missiles, &sv_update_misc,
-	&sv_netsort, &sv_ce_scale, &sv_ce_max_size
+	&sv_netsort, &sv_ce_scale, &sv_ce_max_size,
+	sizeof(server_t), sizeof(server_static_t), sizeof(client_t),
+	offsetof(server_t, datagram), offsetof(server_t, signon)
 };
 
 int SvMainInit_Argc (void)			{ return com_argc; }
