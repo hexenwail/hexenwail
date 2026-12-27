@@ -115,7 +115,7 @@
 // item-loop refusal changes what the engine does, and only on input whose C
 // behaviour was undefined.
 
-use crate::server_client_h2::{host_client, svs};
+use crate::server_client_h2::{host_client, sv, svs};
 use core::ffi::{c_char, c_int, c_void};
 
 use crate::c_cast::cvt_c;
@@ -200,14 +200,9 @@ extern "C" {
 
 extern "C" {
     static SvMainInv_TargetFacts: SvMainInvFacts;
-    fn SvMain_InventoryPages() -> *mut u8;
-    fn SvMain_NextPageId() -> *mut c_int;
-    fn SvMain_SkyboxBuf() -> *mut c_char;
     fn SvMain_GlobalServerFlags() -> *mut f32;
     fn SvMain_HostStringCount() -> c_int;
     fn SvMain_ComToken() -> *mut c_char;
-    fn SvMain_WorldModel() -> *mut u8;
-    fn SvMain_Edicts() -> *mut u8;
 
     fn COM_Parse(data: *const c_char) -> *const c_char;
     fn Host_GetString(idx: c_int) -> *const c_char;
@@ -278,13 +273,13 @@ fn key_is(key: &[c_char; KEY_SIZE], want: &[u8]) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn SV_ParseWorldspawnSky() {
     let f = facts();
-    let skybox = SvMain_SkyboxBuf();
+    let skybox = (&raw mut sv.map.skybox).cast::<c_char>();
     let token = SvMain_ComToken();
     let mut key: [c_char; KEY_SIZE] = [0; KEY_SIZE];
 
     *skybox = 0;
 
-    let world = SvMain_WorldModel();
+    let world = sv.map.worldmodel.cast::<u8>();
     if world.is_null() {
         return;
     }
@@ -337,7 +332,7 @@ pub unsafe extern "C" fn SV_ParseWorldspawnSky() {
 #[no_mangle]
 pub unsafe extern "C" fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8 {
     let f = facts();
-    let pages = SvMain_InventoryPages();
+    let pages = sv.map.ex_inventory_pages.cast::<u8>();
     if pages.is_null() {
         return core::ptr::null_mut();
     }
@@ -352,7 +347,7 @@ pub unsafe extern "C" fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8 {
             continue; // in use by someone else
         }
         if *pint(page, f.ex_id) == 0 {
-            let next_id = SvMain_NextPageId();
+            let next_id = &raw mut sv.map.next_page_id;
             *next_id = (*next_id).wrapping_add(1);
             *pint(page, f.ex_id) = *next_id;
         }
@@ -449,7 +444,7 @@ pub unsafe extern "C" fn INV_UpdateExItem(
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
-    levelname::resolve(SvMain_Edicts().add(facts().edict_v), || SvMain_HostStringCount())
+    levelname::resolve(sv.map.edicts.cast::<u8>().add(facts().edict_v), || SvMain_HostStringCount())
 }
 
 /// `SV_SaveSpawnparms`: svs.serverflags from the progs global; the client
@@ -520,7 +515,7 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
             &mut next_id as *mut c_int,
             &mut client_id as *mut c_int,
         );
-        let pages = SvMain_InventoryPages();
+        let pages = sv.map.ex_inventory_pages.cast::<u8>();
         if pages.is_null() {
             abort(); // the C dereferences NULL here: see the module header
         }
@@ -536,7 +531,7 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
         core::ptr::write_bytes(page, 0, f.ex_size);
         *pint(page, f.ex_id) = id;
         *pint(page, f.ex_client_id) = client_id;
-        let next_page_id = SvMain_NextPageId();
+        let next_page_id = &raw mut sv.map.next_page_id;
         // Mutation-equivalent: `>=` would also store when id equals
         // sv.next_page_id, which writes the value already there.
         if id > *next_page_id {

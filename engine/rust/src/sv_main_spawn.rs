@@ -297,7 +297,6 @@ crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw"))
 
 extern "C" {
     static SvMainSpawn_TargetFacts: SvMainSpawnFacts;
-    fn SvMainSpawn_Server() -> *mut u8;
     fn SvMainSpawn_Globals() -> *mut u8;
     fn SvMainSpawn_Progs() -> *mut u8;
     fn SvMainSpawn_Functions() -> *mut u8;
@@ -385,7 +384,7 @@ unsafe fn chars_at(base: *mut u8, off: usize) -> *mut c_char {
 /// `sv.mapchecks.<member>`.
 #[inline(always)]
 unsafe fn mc(off: usize) -> c_int {
-    *int_at(SvMainSpawn_Server(), off)
+    *int_at((&raw mut server::sv).cast::<u8>(), off)
 }
 
 /// `svs.maxclients`, read where the C reads it.
@@ -403,7 +402,7 @@ unsafe fn client(i: c_int) -> *mut ServerClient {
 /// `sv.worldmodel`, read where the C reads it.
 #[inline(always)]
 unsafe fn worldmodel() -> *mut u8 {
-    *ptr_at::<u8>(SvMainSpawn_Server(), facts().sv_worldmodel)
+    *ptr_at::<u8>((&raw mut server::sv).cast::<u8>(), facts().sv_worldmodel)
 }
 
 /// `current_loading_size += n; D_ShowLoadingSize ();`, client builds only.
@@ -473,7 +472,7 @@ unsafe fn print_map_checklist() {
     const MIN_COOP_SPAWN_POINTS: c_int = 3;
 
     let f = facts();
-    let sv = SvMainSpawn_Server();
+    let sv = (&raw mut server::sv).cast::<u8>();
     let safe = f.print_safe as c_uint;
     let mut buf = [0u8; 1024];
 
@@ -777,7 +776,7 @@ crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const
 /// SV_SpawnServer: the start of every level.
 unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
     let f = facts();
-    let sv = SvMainSpawn_Server();
+    let sv = (&raw mut server::sv).cast::<u8>();
     let normal = f.print_normal as c_uint;
     let devel = f.print_devel as c_uint;
 

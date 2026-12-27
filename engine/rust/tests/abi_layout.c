@@ -120,8 +120,6 @@ float Phys_MaxTic (void) { return 0; }
 /* Hexen II's sv_main.c ports (#469); the parenthesised name keeps a
  * Host_Error macro, if a header ever brings one, from rewriting the stub */
 const sv_main_target_facts_t SvMain_TargetFacts;
-struct sizebuf_s *SvMain_Datagram (void) { return NULL; }
-const char **SvMain_SoundPrecache (void) { return NULL; }
 int sv_protocol, sv_protocol_userset;
 void (Host_Error) (const char *error, ...) { (void) error; abort (); }
 /* The physics and spawn objects call these sv_main_target.c adapters. */
@@ -132,11 +130,7 @@ void SV_StartSound (struct edict_s *entity, int channel, const char *sample, int
 }
 void SV_CreateBaseline (void) { abort (); }
 const sv_main_ents_facts_t SvMainEnts_TargetFacts;
-struct edict_s *SvMain_Edicts (void) { return NULL; }
-int SvMain_NumEdicts (void) { return 0; }
 int SvMain_EdictSize (void) { return 0; }
-struct qmodel_s *SvMain_WorldModel (void) { return NULL; }
-void *SvMain_States (void) { return NULL; }
 /* Link-only storage: this HW layout probe never runs the H2 frame. */
 double sv[16], svs[4];
 struct client_s *host_client;
@@ -149,21 +143,7 @@ int SvMain_Coop (void) { return 0; }
 int SvMain_Deathmatch (void) { return 0; }
 int sv_kingofhill;
 unsigned short SvMain_PrecacheCRC (void) { return 0; }
-struct sizebuf_s *SvMain_Signon (void) { return NULL; }
-unsigned char *SvMain_SignonBufs (void) { return NULL; }
-int SvMain_NumSignonBuffers (void) { return 0; }
-void SvMain_SetNumSignonBuffers (int v) { (void) v; }
-int SvMain_SignonSize (int i) { (void) i; return 0; }
-void SvMain_SetSignonSize (int i, int v) { (void) i; (void) v; }
-const char **SvMain_ModelPrecache (void) { return NULL; }
-int SvMain_NumExItems (void) { return 0; }
-void *SvMain_ExItems (void) { return NULL; }
-unsigned char SvMain_CdTrack (void) { return 0; }
-const char *SvMain_MidiName (void) { return NULL; }
-const char *SvMain_ModName (void) { return NULL; }
-const char *SvMain_Skybox (void) { return NULL; }
 int *SvMain_NetActiveConnections (void) { return NULL; }
-struct qmodel_s **SvMain_Models (void) { return NULL; }
 int SvMain_IsDedicated (void) { return 0; }
 void *NET_CheckNewConnections (void) { return NULL; }
 int NET_IsLocalConnection (void *sock) { (void) sock; return 0; }
@@ -175,7 +155,6 @@ int NET_SendToAll (void *data, double blocktime) { (void) data; (void) blocktime
  * that one reaches has to be stood in for here. hwsv itself links
  * sv_send_hw.rs's HexenWorld version and never sees these. */
 const sv_main_datagram_facts_t SvMainDatagram_TargetFacts;
-struct sizebuf_s *SvMain_ReliableDatagram (void) { return NULL; }
 int sv_datagram_dropped;
 unsigned int info_mask, info_mask2;
 cvar_t sv_maxdatagram;
@@ -188,9 +167,6 @@ int NET_SendMessage (void *sock, struct sizebuf_s *msg) { (void) sock; (void) ms
  * slice D's port calls, are the archive's own now (sv_main_inv.rs); its
  * accessors and the engine functions it calls are stood in for here. */
 const sv_main_inv_facts_t SvMainInv_TargetFacts;
-void *SvMain_InventoryPages (void) { return NULL; }
-int *SvMain_NextPageId (void) { return NULL; }
-char *SvMain_SkyboxBuf (void) { return NULL; }
 float *SvMain_GlobalServerFlags (void) { return NULL; }
 int SvMain_HostStringCount (void) { return 0; }
 char *SvMain_ComToken (void) { return NULL; }
@@ -200,7 +176,6 @@ unsigned char *SvMain_FatPvs (void) { return NULL; }
  * accessors above pull its object in, so each must resolve; none is ever
  * called. */
 const sv_main_spawn_facts_t SvMainSpawn_TargetFacts;
-unsigned char *SvMainSpawn_Server (void) { return NULL; }
 unsigned char *SvMainSpawn_Globals (void) { return NULL; }
 unsigned char *SvMainSpawn_Progs (void) { return NULL; }
 unsigned char *SvMainSpawn_Functions (void) { return NULL; }

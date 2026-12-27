@@ -23,16 +23,6 @@ const sv_main_target_facts_t SvMain_TargetFacts =
 	DEFAULT_SOUND_PACKET_ATTENUATION
 };
 
-struct sizebuf_s *SvMain_Datagram (void)
-{
-	return &sv.datagram;
-}
-
-const char **SvMain_SoundPrecache (void)
-{
-	return sv.sound_precache;
-}
-
 #include "sv_sound_target.inc"
 
 #define V(member)	offsetof (entvars_t, member)
@@ -59,11 +49,7 @@ const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 	V(nextthink), offsetof (edict_t, sendinterval)
 };
 
-struct edict_s *SvMain_Edicts (void)		{ return sv.edicts; }
-int SvMain_NumEdicts (void)			{ return sv.num_edicts; }
 int SvMain_EdictSize (void)			{ return pr_edict_size; }
-struct qmodel_s *SvMain_WorldModel (void)	{ return sv.worldmodel; }
-void *SvMain_States (void)			{ return sv.states; }
 
 /* sv_main.c's `static byte fatpvs[MAX_MAP_LEAFS/8]', which SV_FatPVS fills
  * and returns; sized by this target's header */
@@ -135,7 +121,6 @@ const sv_main_datagram_facts_t SvMainDatagram_TargetFacts =
 
 extern	double		realtime;
 
-struct sizebuf_s *SvMain_ReliableDatagram (void) { return &sv.reliable_datagram; }
 double SvMain_Realtime (void)			{ return realtime; }
 
 /* sv_main_connect.rs (#469 slice D) */
@@ -223,21 +208,7 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 int SvMain_Coop (void)				{ return coop.integer; }
 int SvMain_Deathmatch (void)			{ return deathmatch.integer; }
 unsigned short SvMain_PrecacheCRC (void)	{ return pr_crc; }
-struct sizebuf_s *SvMain_Signon (void)		{ return &sv.signon; }
-unsigned char *SvMain_SignonBufs (void)		{ return (unsigned char *)sv.signon_bufs; }
-int SvMain_NumSignonBuffers (void)		{ return sv.num_signon_buffers; }
-void SvMain_SetNumSignonBuffers (int v)		{ sv.num_signon_buffers = v; }
-int SvMain_SignonSize (int i)			{ return sv.signon_size[i]; }
-void SvMain_SetSignonSize (int i, int v)	{ sv.signon_size[i] = v; }
-const char **SvMain_ModelPrecache (void)	{ return sv.model_precache; }
-int SvMain_NumExItems (void)			{ return sv.num_ex_items; }
-void *SvMain_ExItems (void)			{ return sv.ex_items; }
-unsigned char SvMain_CdTrack (void)		{ return sv.cd_track; }
-const char *SvMain_MidiName (void)		{ return sv.midi_name; }
-const char *SvMain_ModName (void)		{ return sv.mod_name; }
-const char *SvMain_Skybox (void)		{ return sv.skybox; }
 int *SvMain_NetActiveConnections (void)		{ return &net_activeconnections; }
-struct qmodel_s **SvMain_Models (void)		{ return sv.models; }
 /* host.h's isDedicated; the dedicated server's own sys_unix.c defines it
  * true, the client's sets it from -dedicated. */
 extern qboolean	isDedicated;
@@ -270,9 +241,6 @@ void SV_LoadInventory (FILE *file)
 	}
 }
 
-void *SvMain_InventoryPages (void)		{ return sv.ex_inventory_pages; }
-int *SvMain_NextPageId (void)			{ return &sv.next_page_id; }
-char *SvMain_SkyboxBuf (void)			{ return sv.skybox; }
 float *SvMain_GlobalServerFlags (void)		{ return sv_globals.serverflags; }
 int SvMain_HostStringCount (void)		{ return host_string_count; }
 char *SvMain_ComToken (void)			{ return com_token; }
@@ -358,7 +326,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 /* SV_SpawnServer's `static char dummy[8] = { 0,0,0,0,0,0,0,0 };' */
 static char	precache_dummy[8];
 
-unsigned char *SvMainSpawn_Server (void)	{ return (unsigned char *)&sv; }
 unsigned char *SvMainSpawn_Globals (void)	{ return (unsigned char *)&sv_globals; }
 unsigned char *SvMainSpawn_Progs (void)		{ return (unsigned char *)progs; }
 unsigned char *SvMainSpawn_Functions (void)	{ return (unsigned char *)pr_functions; }

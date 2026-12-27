@@ -39,8 +39,6 @@ typedef struct sv_main_target_facts_s
 
 extern const sv_main_target_facts_t	SvMain_TargetFacts;
 
-struct sizebuf_s	*SvMain_Datagram (void);	/* &sv.datagram */
-const char		**SvMain_SoundPrecache (void);	/* sv.sound_precache */
 
 #include "sv_sound_target.h"
 
@@ -75,11 +73,7 @@ typedef struct sv_main_ents_facts_s
 
 extern const sv_main_ents_facts_t	SvMainEnts_TargetFacts;
 
-struct edict_s		*SvMain_Edicts (void);		/* sv.edicts */
-int			SvMain_NumEdicts (void);	/* sv.num_edicts */
 int			SvMain_EdictSize (void);	/* pr_edict_size */
-struct qmodel_s		*SvMain_WorldModel (void);	/* sv.worldmodel */
-void			*SvMain_States (void);		/* sv.states */
 /* sv_update_player, _monsters, _missiles, _misc and sv_netsort .integer */
 /* the fat PVS: C storage, MAX_MAP_LEAFS/8 bytes */
 unsigned char		*SvMain_FatPvs (void);
@@ -149,7 +143,6 @@ typedef struct sv_main_datagram_facts_s
 extern const sv_main_datagram_facts_t	SvMainDatagram_TargetFacts;
 extern const size_t			SvMain_ItemsOffset;
 
-struct sizebuf_s *SvMain_ReliableDatagram (void);	/* &sv.reliable_datagram */
 double		SvMain_Realtime (void);		/* realtime */
 
 /* sv_main_connect.rs (#469 slice D) */
@@ -201,21 +194,7 @@ extern const sv_main_connect_facts_t	SvMainConnect_TargetFacts;
 int			SvMain_Coop (void);		/* coop.integer */
 int			SvMain_Deathmatch (void);	/* deathmatch.integer */
 unsigned short		SvMain_PrecacheCRC (void);	/* pr_crc */
-struct sizebuf_s	*SvMain_Signon (void);		/* &sv.signon */
-unsigned char		*SvMain_SignonBufs (void);	/* sv.signon_bufs */
-int			SvMain_NumSignonBuffers (void);	/* sv.num_signon_buffers */
-void			SvMain_SetNumSignonBuffers (int v);
-int			SvMain_SignonSize (int i);	/* sv.signon_size[i] */
-void			SvMain_SetSignonSize (int i, int v);
-const char		**SvMain_ModelPrecache (void);	/* sv.model_precache */
-int			SvMain_NumExItems (void);	/* sv.num_ex_items */
-void			*SvMain_ExItems (void);		/* sv.ex_items */
-unsigned char		SvMain_CdTrack (void);		/* sv.cd_track */
-const char		*SvMain_MidiName (void);	/* sv.midi_name */
-const char		*SvMain_ModName (void);		/* sv.mod_name */
-const char		*SvMain_Skybox (void);		/* sv.skybox */
 int			*SvMain_NetActiveConnections (void); /* &net_activeconnections */
-struct qmodel_s		**SvMain_Models (void);		/* sv.models */
 int			SvMain_IsDedicated (void);	/* isDedicated */
 
 typedef enum
@@ -257,9 +236,6 @@ typedef struct sv_main_inv_facts_s
 
 extern const sv_main_inv_facts_t	SvMainInv_TargetFacts;
 
-void		*SvMain_InventoryPages (void);	/* sv.ex_inventory_pages */
-int		*SvMain_NextPageId (void);	/* &sv.next_page_id */
-char		*SvMain_SkyboxBuf (void);	/* sv.skybox, for writing */
 float		*SvMain_GlobalServerFlags (void); /* sv_globals.serverflags */
 int		SvMain_HostStringCount (void);	/* host_string_count */
 char		*SvMain_ComToken (void);	/* com_token */
@@ -340,7 +316,6 @@ typedef struct sv_main_spawn_facts_s
 
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
 
-unsigned char	*SvMainSpawn_Server (void);		/* &sv */
 unsigned char	*SvMainSpawn_Globals (void);		/* &sv_globals */
 unsigned char	*SvMainSpawn_Progs (void);		/* progs */
 unsigned char	*SvMainSpawn_Functions (void);		/* pr_functions */
