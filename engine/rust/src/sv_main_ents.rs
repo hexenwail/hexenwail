@@ -119,7 +119,7 @@ const MOVETYPE_FLYMISSILE: c_int = 9;
 const MOVETYPE_BOUNCE: c_int = 10;
 const MOVETYPE_BOUNCEMISSILE: c_int = 11;
 const CONTENTS_SOLID: c_int = -2;
-const MAX_QPATH: usize = 64;
+use crate::server_client_h2::map::MAX_QPATH;
 const CLEAR_LIMIT: c_int = 2;
 const MAX_CLEAR_EDICTS_PER_MSG: c_int = 255;
 const ENT_CLEARED: c_int = 2;

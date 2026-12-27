@@ -128,8 +128,7 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 #endif
 	_PRINT_NORMAL, _PRINT_DEVEL, _PRINT_SAFE,
 	MAPCHECK_FAILED, MAPCHECK_PARTIAL, MAPCHECK_OK, MAPCHECK_NA,
-	MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, MAX_OSPATH,
-	SOLID_BSP, MOVETYPE_PUSH, ss_loading, ss_active,
+	MAX_OSPATH, SOLID_BSP, MOVETYPE_PUSH,
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels),
 	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
 #if SV_MAIN_SPAWN_CLIENT
@@ -139,7 +138,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 #else
 	0, 0, 0, 0, 0,
 #endif
-	sizeof (localmodels[0])
 };
 
 const sv_main_init_facts_t SvMainInit_TargetFacts =
