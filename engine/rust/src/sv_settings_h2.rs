@@ -69,7 +69,12 @@ pub use storage::*;
 
 #[cfg(not(feature = "engine_storage"))]
 extern "C" {
-    pub static max_edicts: CvarC;
+    pub static mut max_edicts: CvarC;
+    pub static mut sv_cheats: CvarC;
+    pub static mut hexenwail_version: CvarC;
+    pub static mut sv_sound_distance: CvarC;
+    pub static mut sv_ce_scale: CvarC;
+    pub static mut sv_ce_max_size: CvarC;
     pub static mut sv_update_player: CvarC;
     pub static mut sv_update_monsters: CvarC;
     pub static mut sv_update_missiles: CvarC;

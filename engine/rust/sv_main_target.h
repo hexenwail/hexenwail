@@ -286,10 +286,7 @@ typedef struct sv_main_spawn_facts_s
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
 
 /* sv_main_init.rs (#469 slice F): SV_Init, SV_Protocol_f, Max_Edicts_f,
- * SV_Edicts and Sv_Edicts_f.  Besides the constants and layouts, the facts
- * carry the address of every cvar SV_Init registers, one field per cvar, so
- * the Rust registers the C's own objects (most are defined in other files,
- * and sv_main.c's are its own; see sv_main_target.c). */
+ * SV_Edicts and Sv_Edicts_f. */
 typedef struct sv_main_init_facts_s
 {
 	/* printsys.h's flags */
@@ -304,22 +301,9 @@ typedef struct sv_main_init_facts_s
 	size_t	localmodel_size;
 	/* edict_t's v, then entvars_t members relative to v */
 	size_t	edict_v, v_nextthink, v_classname, v_model, v_think, v_touch, v_use;
-	/* the cvars, in the order SV_Init registers them */
-	struct cvar_s	*sv_maxvelocity, *sv_gravity, *sv_friction, *sv_edgefriction;
-	struct cvar_s	*sv_stopspeed, *sv_maxspeed, *sv_accelerate, *sv_altnoclip;
-	struct cvar_s	*sv_idealpitchscale, *sv_idealrollscale, *sv_aim, *sv_nostep;
-	struct cvar_s	*sv_walkpitch, *sv_gameplayfix_elevators, *sv_freezenonclients;
-	struct cvar_s	*max_edicts, *sv_maxdatagram, *sv_cheats, *sv_gameplayfix_random;
-	struct cvar_s	*pr_checkextension, *hexenwail_version, *sv_flypitch;
-	struct cvar_s	*sv_debugmovestep, *sv_sound_distance, *sv_update_player;
-	struct cvar_s	*sv_update_monsters, *sv_update_missiles, *sv_update_misc;
-	struct cvar_s	*sv_netsort, *sv_ce_scale, *sv_ce_max_size;
 	size_t server_size, server_static_size, client_size, server_datagram, server_signon;
 } sv_main_init_facts_t;
 
 extern const sv_main_init_facts_t	SvMainInit_TargetFacts;
-
-int		SvMainInit_Argc (void);			/* com_argc */
-char		**SvMainInit_Argv (void);		/* com_argv */
 
 #endif	/* SV_MAIN_TARGET_H */

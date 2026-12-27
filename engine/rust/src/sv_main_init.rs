@@ -19,11 +19,8 @@
 //
 // Hexen II only, like the other sv_main_* slices.  HexenWorld's server has its
 // own SV_Init (hexenworld/server/sv_main.c's, sv_main_hw.rs's since #469
-// slice I2) and none of the rest.  The
-// constants, layouts and globals come through engine/rust/sv_main_target.c,
-// which also hands over every cvar by address: the cvars stay C objects
-// (most are defined in sv_phys.c, sv_user.c, pr_cmds.c and sv_move.c, the rest
-// in sv_main.c), and Cvar_RegisterVariable links the C's own nodes, as before.
+// slice I2) and none of the rest. Register each live console node directly;
+// the target facts supply only constants and layout checks.
 //
 // Max_Edicts_f, SV_Protocol_f and Sv_Edicts_f were static in the C and are
 // private here: the engine reaches them only through the pointers SV_Init
@@ -71,6 +68,7 @@
 //     same way and reads the same byte.
 
 use crate::server_client_h2::{is_js19, pr_functions, sv, sv_protocol, sv_protocol_userset};
+use crate::sv_settings_h2 as settings;
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::cvar::CvarC;
@@ -98,37 +96,6 @@ pub struct SvMainInitFacts {
     pub v_think: usize,
     pub v_touch: usize,
     pub v_use: usize,
-    pub sv_maxvelocity: *mut CvarC,
-    pub sv_gravity: *mut CvarC,
-    pub sv_friction: *mut CvarC,
-    pub sv_edgefriction: *mut CvarC,
-    pub sv_stopspeed: *mut CvarC,
-    pub sv_maxspeed: *mut CvarC,
-    pub sv_accelerate: *mut CvarC,
-    pub sv_altnoclip: *mut CvarC,
-    pub sv_idealpitchscale: *mut CvarC,
-    pub sv_idealrollscale: *mut CvarC,
-    pub sv_aim: *mut CvarC,
-    pub sv_nostep: *mut CvarC,
-    pub sv_walkpitch: *mut CvarC,
-    pub sv_gameplayfix_elevators: *mut CvarC,
-    pub sv_freezenonclients: *mut CvarC,
-    pub max_edicts: *mut CvarC,
-    pub sv_maxdatagram: *mut CvarC,
-    pub sv_cheats: *mut CvarC,
-    pub sv_gameplayfix_random: *mut CvarC,
-    pub pr_checkextension: *mut CvarC,
-    pub hexenwail_version: *mut CvarC,
-    pub sv_flypitch: *mut CvarC,
-    pub sv_debugmovestep: *mut CvarC,
-    pub sv_sound_distance: *mut CvarC,
-    pub sv_update_player: *mut CvarC,
-    pub sv_update_monsters: *mut CvarC,
-    pub sv_update_missiles: *mut CvarC,
-    pub sv_update_misc: *mut CvarC,
-    pub sv_netsort: *mut CvarC,
-    pub sv_ce_scale: *mut CvarC,
-    pub sv_ce_max_size: *mut CvarC,
     pub server_size: usize,
     pub server_static_size: usize,
     pub client_size: usize,
@@ -159,12 +126,12 @@ accessor!(
     core::mem::offset_of!(SvMainInitFacts, v_use)
 );
 accessor!(
-    SvMainInitFacts_offsetof_sv_maxvelocity,
-    core::mem::offset_of!(SvMainInitFacts, sv_maxvelocity)
+    SvMainInitFacts_offsetof_server_size,
+    core::mem::offset_of!(SvMainInitFacts, server_size)
 );
 accessor!(
-    SvMainInitFacts_offsetof_sv_ce_max_size,
-    core::mem::offset_of!(SvMainInitFacts, sv_ce_max_size)
+    SvMainInitFacts_offsetof_server_signon,
+    core::mem::offset_of!(SvMainInitFacts, server_signon)
 );
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_inv.rs
@@ -211,8 +178,26 @@ extern "C" {
 
 extern "C" {
     static SvMainInit_TargetFacts: SvMainInitFacts;
-    fn SvMainInit_Argc() -> c_int;
-    fn SvMainInit_Argv() -> *const *const c_char;
+    static mut host_parms: *mut crate::net_loop_h2::QuakeParmsC;
+    static mut sv_maxvelocity: CvarC;
+    static mut sv_gravity: CvarC;
+    static mut sv_friction: CvarC;
+    static mut sv_edgefriction: CvarC;
+    static mut sv_stopspeed: CvarC;
+    static mut sv_maxspeed: CvarC;
+    static mut sv_accelerate: CvarC;
+    static mut sv_altnoclip: CvarC;
+    static mut sv_idealpitchscale: CvarC;
+    static mut sv_idealrollscale: CvarC;
+    static mut sv_aim: CvarC;
+    static mut sv_nostep: CvarC;
+    static mut sv_walkpitch: CvarC;
+    static mut sv_gameplayfix_elevators: CvarC;
+    static mut sv_freezenonclients: CvarC;
+    static mut sv_gameplayfix_random: CvarC;
+    static mut pr_checkextension: CvarC;
+    static mut sv_flypitch: CvarC;
+    static mut sv_debugmovestep: CvarC;
 
     fn Host_Callback_Notify(var: *mut CvarC);
     fn SV_DebugMoveStep_Changed(var: *mut CvarC);
@@ -344,44 +329,44 @@ pub unsafe extern "C" fn SV_Init() {
         }
     }
 
-    Cvar_RegisterVariable(f.sv_maxvelocity);
-    Cvar_RegisterVariable(f.sv_gravity);
-    Cvar_RegisterVariable(f.sv_friction);
-    Cvar_SetCallback(f.sv_gravity, Some(Host_Callback_Notify));
-    Cvar_SetCallback(f.sv_friction, Some(Host_Callback_Notify));
-    Cvar_RegisterVariable(f.sv_edgefriction);
-    Cvar_RegisterVariable(f.sv_stopspeed);
-    Cvar_RegisterVariable(f.sv_maxspeed);
-    Cvar_SetCallback(f.sv_maxspeed, Some(Host_Callback_Notify));
-    Cvar_RegisterVariable(f.sv_accelerate);
-    Cvar_RegisterVariable(f.sv_altnoclip);
-    Cvar_RegisterVariable(f.sv_idealpitchscale);
-    Cvar_RegisterVariable(f.sv_idealrollscale);
-    Cvar_RegisterVariable(f.sv_aim);
-    Cvar_RegisterVariable(f.sv_nostep);
-    Cvar_RegisterVariable(f.sv_walkpitch);
-    Cvar_RegisterVariable(f.sv_gameplayfix_elevators);
-    Cvar_RegisterVariable(f.sv_freezenonclients);
-    Cvar_RegisterVariable(f.max_edicts);
-    Cvar_RegisterVariable(f.sv_maxdatagram);
-    Cvar_SetCallback(f.max_edicts, Some(max_edicts_f));
-    Cvar_RegisterVariable(f.sv_cheats);
-    Cvar_RegisterVariable(f.sv_gameplayfix_random);
-    Cvar_RegisterVariable(f.pr_checkextension);
-    Cvar_RegisterVariable(f.hexenwail_version);
+    Cvar_RegisterVariable(&raw mut sv_maxvelocity);
+    Cvar_RegisterVariable(&raw mut sv_gravity);
+    Cvar_RegisterVariable(&raw mut sv_friction);
+    Cvar_SetCallback(&raw mut sv_gravity, Some(Host_Callback_Notify));
+    Cvar_SetCallback(&raw mut sv_friction, Some(Host_Callback_Notify));
+    Cvar_RegisterVariable(&raw mut sv_edgefriction);
+    Cvar_RegisterVariable(&raw mut sv_stopspeed);
+    Cvar_RegisterVariable(&raw mut sv_maxspeed);
+    Cvar_SetCallback(&raw mut sv_maxspeed, Some(Host_Callback_Notify));
+    Cvar_RegisterVariable(&raw mut sv_accelerate);
+    Cvar_RegisterVariable(&raw mut sv_altnoclip);
+    Cvar_RegisterVariable(&raw mut sv_idealpitchscale);
+    Cvar_RegisterVariable(&raw mut sv_idealrollscale);
+    Cvar_RegisterVariable(&raw mut sv_aim);
+    Cvar_RegisterVariable(&raw mut sv_nostep);
+    Cvar_RegisterVariable(&raw mut sv_walkpitch);
+    Cvar_RegisterVariable(&raw mut sv_gameplayfix_elevators);
+    Cvar_RegisterVariable(&raw mut sv_freezenonclients);
+    Cvar_RegisterVariable(&raw mut settings::max_edicts);
+    Cvar_RegisterVariable(&raw mut settings::sv_maxdatagram);
+    Cvar_SetCallback(&raw mut settings::max_edicts, Some(max_edicts_f));
+    Cvar_RegisterVariable(&raw mut settings::sv_cheats);
+    Cvar_RegisterVariable(&raw mut sv_gameplayfix_random);
+    Cvar_RegisterVariable(&raw mut pr_checkextension);
+    Cvar_RegisterVariable(&raw mut settings::hexenwail_version);
     // CVAR_ROM: Cvar_SetValueROM is the only way to stamp the real value.
     Cvar_SetValueROM(c"hexenwail".as_ptr(), f.hw_version_num as f32);
-    Cvar_RegisterVariable(f.sv_flypitch);
-    Cvar_RegisterVariable(f.sv_debugmovestep);
-    Cvar_SetCallback(f.sv_debugmovestep, Some(SV_DebugMoveStep_Changed));
-    Cvar_RegisterVariable(f.sv_sound_distance);
-    Cvar_RegisterVariable(f.sv_update_player);
-    Cvar_RegisterVariable(f.sv_update_monsters);
-    Cvar_RegisterVariable(f.sv_update_missiles);
-    Cvar_RegisterVariable(f.sv_update_misc);
-    Cvar_RegisterVariable(f.sv_netsort);
-    Cvar_RegisterVariable(f.sv_ce_scale);
-    Cvar_RegisterVariable(f.sv_ce_max_size);
+    Cvar_RegisterVariable(&raw mut sv_flypitch);
+    Cvar_RegisterVariable(&raw mut sv_debugmovestep);
+    Cvar_SetCallback(&raw mut sv_debugmovestep, Some(SV_DebugMoveStep_Changed));
+    Cvar_RegisterVariable(&raw mut settings::sv_sound_distance);
+    Cvar_RegisterVariable(&raw mut settings::sv_update_player);
+    Cvar_RegisterVariable(&raw mut settings::sv_update_monsters);
+    Cvar_RegisterVariable(&raw mut settings::sv_update_missiles);
+    Cvar_RegisterVariable(&raw mut settings::sv_update_misc);
+    Cvar_RegisterVariable(&raw mut settings::sv_netsort);
+    Cvar_RegisterVariable(&raw mut settings::sv_ce_scale);
+    Cvar_RegisterVariable(&raw mut settings::sv_ce_max_size);
 
     SV_UserInit();
 
@@ -404,8 +389,8 @@ pub unsafe extern "C" fn SV_Init() {
 
     let protocol = &raw mut sv_protocol;
     let i = COM_CheckParm(c"-protocol".as_ptr());
-    if i != 0 && i < SvMainInit_Argc().wrapping_sub(1) {
-        *protocol = atoi(*SvMainInit_Argv().add(i as usize + 1));
+    if i != 0 && i < (*host_parms).argc.wrapping_sub(1) {
+        *protocol = atoi(*(*host_parms).argv.add(i as usize + 1));
         sv_protocol_userset = TRUE;
     }
     let p = SV_ProtocolName(*protocol);

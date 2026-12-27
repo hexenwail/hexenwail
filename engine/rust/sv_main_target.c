@@ -243,7 +243,6 @@ void SV_LoadInventory (FILE *file)
 COMPILE_TIME_ASSERT(sv_main_spawn_qboolean, sizeof (qboolean) == sizeof (int));
 
 extern	char		localmodels[MAX_MODELS][8];
-extern	cvar_t		max_edicts;
 #if SV_MAIN_SPAWN_CLIENT
 /* gl_screen.c's / screen.c's; no header declares it (sv_main.c had its own) */
 extern	float		scr_centertime_off;
@@ -289,17 +288,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	sizeof (localmodels[0])
 };
 
-/* SV_Init registration order, including Rust-owned server settings. */
-extern cvar_t sv_update_player, sv_update_monsters, sv_update_missiles;
-extern cvar_t sv_update_misc, sv_netsort, sv_maxdatagram;
-extern	cvar_t	sv_maxvelocity, sv_gravity, sv_friction, sv_edgefriction;
-extern	cvar_t	sv_stopspeed, sv_maxspeed, sv_accelerate, sv_altnoclip;
-extern	cvar_t	sv_idealpitchscale, sv_idealrollscale, sv_aim, sv_nostep;
-extern	cvar_t	sv_walkpitch, sv_gameplayfix_elevators, sv_freezenonclients;
-extern	cvar_t	sv_cheats, sv_gameplayfix_random, hexenwail_version, sv_flypitch;
-extern	cvar_t	sv_debugmovestep, sv_sound_distance, sv_ce_scale, sv_ce_max_size;
-
-
 const sv_main_init_facts_t SvMainInit_TargetFacts =
 {
 	_PRINT_NORMAL, _PRINT_SAFE, _PRINT_TERMONLY,
@@ -314,18 +302,6 @@ const sv_main_init_facts_t SvMainInit_TargetFacts =
 	sizeof (localmodels[0]),
 	offsetof (edict_t, v), V(nextthink), V(classname), V(model), V(think),
 	V(touch), V(use),
-	&sv_maxvelocity, &sv_gravity, &sv_friction, &sv_edgefriction,
-	&sv_stopspeed, &sv_maxspeed, &sv_accelerate, &sv_altnoclip,
-	&sv_idealpitchscale, &sv_idealrollscale, &sv_aim, &sv_nostep,
-	&sv_walkpitch, &sv_gameplayfix_elevators, &sv_freezenonclients,
-	&max_edicts, &sv_maxdatagram, &sv_cheats, &sv_gameplayfix_random,
-	&pr_checkextension, &hexenwail_version, &sv_flypitch,
-	&sv_debugmovestep, &sv_sound_distance, &sv_update_player,
-	&sv_update_monsters, &sv_update_missiles, &sv_update_misc,
-	&sv_netsort, &sv_ce_scale, &sv_ce_max_size,
 	sizeof(server_t), sizeof(server_static_t), sizeof(client_t),
 	offsetof(server_t, datagram), offsetof(server_t, signon)
 };
-
-int SvMainInit_Argc (void)			{ return com_argc; }
-char **SvMainInit_Argv (void)			{ return com_argv; }
