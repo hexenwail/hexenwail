@@ -10,6 +10,7 @@
 
 use super::{h2_dgram, net_message, net_time, CON_Printf, SZ_Clear, CTL, LENGTH_MASK};
 use crate::server_client_h2::{sv, svs};
+use crate::net_udp_socket::{self as sys, inet_addr, inet_ntoa};
 use crate::cvar::CvarC;
 use super::driver;
 use crate::net_loop_h2::{QSockAddr, QSocket, Socket};
@@ -100,10 +101,21 @@ extern "C" {
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
-    fn H2Dgram_ParseIP(text: *const c_char) -> u32;
-    fn H2Dgram_FormatIP(ip: u32) -> *const c_char;
-    fn H2Dgram_IPv4(addr: *const QSockAddr, ip: *mut u32) -> c_int;
-    fn H2Dgram_Deathmatch() -> c_int;
+    static sv_globals: ServerGlobals;
+}
+
+// progdefs.h: pointers into the loaded VM, through the deathmatch slot.
+#[repr(C)]
+struct ServerGlobals {
+    self_entity: *mut i32,
+    other: *mut i32,
+    world: *mut i32,
+    time: *mut f32,
+    frametime: *mut f32,
+    force_retouch: *mut f32,
+    mapname: *mut i32,
+    startspot: *mut i32,
+    deathmatch: *mut f32,
 }
 
 // Land drivers may cast qsockaddr to sockaddr_in.
@@ -209,7 +221,7 @@ unsafe extern "C" fn ban() {
         }
         CON_Printf
     } else {
-        if H2Dgram_Deathmatch() != 0 { return; }
+        if *sv_globals.deathmatch != 0.0 { return; }
         SV_ClientPrintf
     };
     match Cmd_Argc() {
@@ -217,17 +229,17 @@ unsafe extern "C" fn ban() {
         1 => {
             // inet_ntoa returns the same buffer on the next call.
             let mut text = [0; 32];
-            copy(&raw mut text, H2Dgram_FormatIP(BAN_ADDR));
-            print(0, c"Banning %s [%s]\n".as_ptr(), text.as_ptr(), H2Dgram_FormatIP(BAN_MASK));
+            copy(&raw mut text, inet_ntoa(BAN_ADDR));
+            print(0, c"Banning %s [%s]\n".as_ptr(), text.as_ptr(), inet_ntoa(BAN_MASK));
         }
         2 => {
             let ip = Cmd_Argv(1);
-            BAN_ADDR = if eq(ip, c"off".as_ptr()) { 0 } else { H2Dgram_ParseIP(ip) };
+            BAN_ADDR = if eq(ip, c"off".as_ptr()) { 0 } else { inet_addr(ip) };
             BAN_MASK = u32::MAX;
         }
         3 => {
-            BAN_ADDR = H2Dgram_ParseIP(Cmd_Argv(1));
-            BAN_MASK = H2Dgram_ParseIP(Cmd_Argv(2));
+            BAN_ADDR = inet_addr(Cmd_Argv(1));
+            BAN_MASK = inet_addr(Cmd_Argv(2));
         }
         _ => print(0, c"BAN ip_address [mask]\n".as_ptr()),
     }
@@ -375,10 +387,13 @@ impl Request {
             self.reject(c"Incompatible version.\n".as_ptr());
             return none;
         }
-        let mut ip = 0;
-        if H2Dgram_IPv4(&self.from.0, &mut ip) != 0 && ip & BAN_MASK == BAN_ADDR {
-            self.reject(c"You have been banned.\n".as_ptr());
-            return none;
+        let addr = self.from.0.storage.as_ptr();
+        if sys::address_family(addr) as c_int == sys::NetUDP_AF_INET {
+            let ip = sys::address_ip(addr);
+            if ip & BAN_MASK == BAN_ADDR {
+                self.reject(c"You have been banned.\n".as_ptr());
+                return none;
+            }
         }
         let d = driver(self.index);
         let mut s = net_activeSockets;

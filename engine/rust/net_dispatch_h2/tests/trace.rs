@@ -10,6 +10,8 @@ mod quakefs;
 mod cvar;
 #[path = "../../src/net_bsd_h2.rs"]
 mod net_bsd_h2;
+#[path = "../../src/net_udp_socket.rs"]
+mod net_udp_socket;
 #[path = "../../src/net_dgrm_h2.rs"]
 mod net_dgrm_h2;
 #[path = "../../src/edict_h2.rs"]

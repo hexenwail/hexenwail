@@ -104,6 +104,7 @@ derived_map() {
 	engine/rust/src/net_bsd_h2.rs            engine/hexen2/net_bsd.c
 	engine/rust/src/net_dgrm_h2.rs           engine/rust/net_dgrm_h2/tests/net_dgrm_original.c
 	engine/rust/src/net_dgrm_control.rs        engine/hexen2/net_dgrm.c
+	engine/rust/src/net_dgrm_control.rs        engine/hexen2/progdefs.h
 	engine/rust/src/net_dgrm_control/client.rs engine/hexen2/net_dgrm.c
 	engine/rust/src/net_main_h2.rs            engine/rust/net_main_h2/tests/net_main_original.c
 	engine/rust/src/net_state_h2.rs           engine/rust/net_dispatch_h2/tests/storage.h
