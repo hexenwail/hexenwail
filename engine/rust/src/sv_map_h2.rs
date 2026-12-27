@@ -8,6 +8,7 @@ use crate::{edict_h2::Edict, net_loop_h2::NET_MAXMESSAGE, sizebuf::SizeBufC};
 use core::ffi::{c_char, c_void};
 
 pub const MAX_MODELS: usize = 2048;
+pub const MAX_SOUNDS: usize = 1024;
 pub const MAX_EDICTS: i32 = 32000;
 const SIGNON_BUFFERS: usize = 48;
 
@@ -123,7 +124,7 @@ pub struct Map {
     pub worldmodel: *mut c_void,
     pub model_precache: [*const c_char; MAX_MODELS],
     pub models: [*mut c_void; MAX_MODELS],
-    pub sound_precache: [*const c_char; 1024],
+    pub sound_precache: [*const c_char; MAX_SOUNDS],
     pub lightstyles: [*const c_char; 256],
     effects: [Effect; 256],
     pub states: *mut ClientState2,

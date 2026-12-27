@@ -74,6 +74,8 @@ use crate::msg_io::{
 };
 use crate::sizebuf::{SZ_Clear, SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_main_ents::{SV_CleanupEnts, SV_PrepareClientEntities};
+use crate::server_client_h2::{PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
+use crate::net_loop_h2::MAX_DATAGRAM_OLD;
 use crate::sv_main_sound::{js_protocol19, write_angle, SV_MaxDatagram, SV_MaxReliableMessage};
 use crate::c_cast::cvt_c;
 
@@ -222,23 +224,6 @@ extern "C" {
 #[inline(always)]
 unsafe fn facts() -> &'static SvMainDatagramFacts {
     &*(&raw const SvMainDatagram_TargetFacts)
-}
-
-/// PROTOCOL_RAVEN_111 / PROTOCOL_UH2_114, from slice A's facts.
-#[inline(always)]
-unsafe fn protocol_raven_111() -> c_int {
-    crate::sv_main_sound::protocol_raven_111()
-}
-
-#[inline(always)]
-unsafe fn protocol_uh2_114() -> c_int {
-    crate::sv_main_sound::protocol_uh2_114()
-}
-
-/// MAX_DATAGRAM_OLD, SV_MAXDATAGRAM_FLOOR's value, from slice A's facts.
-#[inline(always)]
-unsafe fn sv_maxdatagram_floor() -> c_int {
-    crate::sv_main_sound::max_datagram_old()
 }
 
 /// sv_main.c's function-local `static int next_update` / `static int
@@ -431,7 +416,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     } else {
         sc1 = 0;
         sc2 = 0;
-        if sv_protocol >= protocol_uh2_114() {
+        if sv_protocol >= PROTOCOL_UH2_114 {
             sc3 = (*ex).changed_items;
             sc4 = (*ex).new_items;
         } else {
@@ -500,7 +485,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
 
         // mission pack, objectives.  info_mask is the file-scope global;
         // client->info_mask is the parameter's.
-        if sv_protocol > protocol_raven_111() {
+        if sv_protocol > PROTOCOL_RAVEN_111 {
             if info_mask != (*client).info_mask {
                 sc2 |= f.sc2_obj;
             }
@@ -662,7 +647,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         }
 
         // mission pack, objectives.  client->info_mask is the parameter's.
-        if sv_protocol > protocol_raven_111() {
+        if sv_protocol > PROTOCOL_RAVEN_111 {
             if sc2 & f.sc2_obj != 0 {
                 MSG_WriteLong(hc_msg, info_mask as c_int);
                 (*client).info_mask = info_mask;
@@ -676,7 +661,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         // extended inventory.  The page loop zeroes each page's change
         // flags after writing it; a page with a next page always sends
         // its test byte, even when nothing changed.
-        if sv_protocol >= protocol_uh2_114() {
+        if sv_protocol >= PROTOCOL_UH2_114 {
             let mut page = ex;
             while !page.is_null() {
                 sc3 = (*page).changed_items;
@@ -772,8 +757,8 @@ unsafe fn send_client_datagram(client: *mut ServerClient) -> c_int {
     let cap0 = sv_maxdatagram.integer;
     if cap0 > 0 {
         let mut cap = cap0;
-        if cap < sv_maxdatagram_floor() {
-            cap = sv_maxdatagram_floor();
+        if cap < MAX_DATAGRAM_OLD as c_int {
+            cap = MAX_DATAGRAM_OLD as c_int;
         }
         if wire > cap {
             wire = cap;

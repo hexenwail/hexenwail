@@ -33,8 +33,16 @@
 //     arithmetic conversions do it.
 //   * Validation returns the first failing argument. sv_main_target.c
 //     delivers the direct host error after this helper has returned.
+use crate::server_client_h2::{
+    map::MAX_SOUNDS, sv, sv_protocol, PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_UH2_114,
+};
+use crate::net_loop_h2::{MAX_DATAGRAM, MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 
-use crate::server_client_h2::{sv, sv_protocol};
+const MAX_SOUNDS_OLD: c_int = 256;
+const MAX_SOUNDS_H2MP: c_int = 512;
+const MAX_DATAGRAM_114: c_int = 2048;
+const MAX_MSGLEN_OLD: c_int = 16384;
+
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
@@ -62,18 +70,6 @@ pub struct SvMainTargetFacts {
     pub snd_largeentity: c_int,
     pub snd_max_packed_entity: c_int,
     pub default_sound_packet_volume: c_int,
-    pub max_datagram: c_int,
-    pub max_datagram_old: c_int,
-    pub max_datagram_114: c_int,
-    pub max_msglen: c_int,
-    pub max_msglen_old: c_int,
-    pub max_sounds: c_int,
-    pub max_sounds_old: c_int,
-    pub max_sounds_h2mp: c_int,
-    pub max_sounds_uh2: c_int,
-    pub protocol_raven_111: c_int,
-    pub protocol_uh2_114: c_int,
-    pub protocol_hexenwail_1: c_int,
     pub default_sound_packet_attenuation: f64,
 }
 
@@ -89,14 +85,6 @@ pub extern "C" fn SvMainTargetFacts_offsetof_msg_sound_update_pos_large() -> usi
 #[no_mangle]
 pub extern "C" fn SvMainTargetFacts_offsetof_default_sound_packet_volume() -> usize {
     core::mem::offset_of!(SvMainTargetFacts, default_sound_packet_volume)
-}
-#[no_mangle]
-pub extern "C" fn SvMainTargetFacts_offsetof_max_sounds_uh2() -> usize {
-    core::mem::offset_of!(SvMainTargetFacts, max_sounds_uh2)
-}
-#[no_mangle]
-pub extern "C" fn SvMainTargetFacts_offsetof_protocol_hexenwail_1() -> usize {
-    core::mem::offset_of!(SvMainTargetFacts, protocol_hexenwail_1)
 }
 #[no_mangle]
 pub extern "C" fn SvMainTargetFacts_offsetof_default_sound_packet_attenuation() -> usize {
@@ -136,43 +124,10 @@ pub(crate) unsafe fn write_angle(msg: *mut SizeBufC, angle: f32, js: bool) {
     }
 }
 
-/// PROTOCOL_HEXENWAIL_1, for sv_main_ents.rs's U_ALPHA test.
-#[cfg(feature = "sv_main_ents")]
-#[inline(always)]
-pub(crate) unsafe fn protocol_hexenwail_1() -> c_int {
-    sf().protocol_hexenwail_1
-}
-
-/// PROTOCOL_RAVEN_111, for sv_main_datagram.rs's mission-pack objective test.
-#[cfg(feature = "sv_main_datagram")]
-#[inline(always)]
-pub(crate) unsafe fn protocol_raven_111() -> c_int {
-    sf().protocol_raven_111
-}
-
-/// PROTOCOL_UH2_114, for sv_main_datagram.rs's extended-inventory test.
-#[cfg(feature = "sv_main_datagram")]
-#[inline(always)]
-pub(crate) unsafe fn protocol_uh2_114() -> c_int {
-    sf().protocol_uh2_114
-}
-
-/// MAX_DATAGRAM_OLD, SV_MAXDATAGRAM_FLOOR's value, for sv_main_datagram.rs.
-#[cfg(feature = "sv_main_datagram")]
-#[inline(always)]
-pub(crate) unsafe fn max_datagram_old() -> c_int {
-    sf().max_datagram_old
-}
-
-#[inline(always)]
-unsafe fn protocol() -> c_int {
-    *(&raw const sv_protocol)
-}
-
 /// `sv.datagram.cursize > MAX_DATAGRAM - room`: the message would not fit.
 #[inline(always)]
 unsafe fn datagram_full(room: c_int) -> bool {
-    sv.map.datagram.cursize > sf().max_datagram - room
+    sv.map.datagram.cursize > MAX_DATAGRAM as c_int - room
 }
 
 /// `entity->v.origin[i] + 0.5*(entity->v.mins[i]+entity->v.maxs[i])` for
@@ -245,7 +200,7 @@ pub unsafe extern "C" fn SV_StartParticle4(
 #[inline]
 unsafe fn sound_entity_fits(ent: c_int, large: &mut bool) -> bool {
     *large = ent >= sf().snd_max_packed_entity;
-    !*large || protocol() >= sf().protocol_hexenwail_1
+    !*large || sv_protocol >= PROTOCOL_HEXENWAIL_1
 }
 
 /// SV_StopSound.
@@ -296,39 +251,33 @@ pub unsafe extern "C" fn SV_UpdateSoundPos(entity: *mut u8, channel: c_int) {
 /// SV_MaxSounds: sound indices this protocol can express in svc_sound.
 #[no_mangle]
 pub unsafe extern "C" fn SV_MaxSounds() -> c_int {
-    let f = sf();
-    if protocol() <= f.protocol_raven_111 {
-        return f.max_sounds_old; // bare byte
+    if sv_protocol <= PROTOCOL_RAVEN_111 {
+        MAX_SOUNDS_OLD // bare byte
+    } else if sv_protocol < PROTOCOL_UH2_114 {
+        MAX_SOUNDS_H2MP // byte + SND_OVERFLOW
+    } else {
+        MAX_SOUNDS as c_int // byte + both overflow flags
     }
-    if protocol() < f.protocol_uh2_114 {
-        return f.max_sounds_h2mp; // byte + SND_OVERFLOW
-    }
-    f.max_sounds_uh2 // byte + SND_OVERFLOW + SND_OVERFLOW2
 }
 
 /// SV_MaxDatagram: the largest unreliable message the client can receive,
 /// which is each engine's own compile-time MAX_DATAGRAM.  See protocol.h.
 #[no_mangle]
 pub unsafe extern "C" fn SV_MaxDatagram() -> c_int {
-    let f = sf();
-    if protocol() < f.protocol_uh2_114 {
-        return f.max_datagram_old; // 18-20: upstream uHexen2
+    if sv_protocol < PROTOCOL_UH2_114 {
+        MAX_DATAGRAM_OLD as c_int
+    } else if sv_protocol < PROTOCOL_HEXENWAIL_1 {
+        MAX_DATAGRAM_114
+    } else {
+        MAX_DATAGRAM as c_int
     }
-    if protocol() < f.protocol_hexenwail_1 {
-        return f.max_datagram_114; // 21: Shanjaq
-    }
-    f.max_datagram
 }
 
 /// SV_MaxReliableMessage: the largest reliable message the client can
 /// reassemble without overrunning its socket structure.
 #[no_mangle]
 pub unsafe extern "C" fn SV_MaxReliableMessage() -> c_int {
-    let f = sf();
-    if protocol() < f.protocol_uh2_114 {
-        return f.max_msglen_old;
-    }
-    f.max_msglen
+    if sv_protocol < PROTOCOL_UH2_114 { MAX_MSGLEN_OLD } else { NET_MAXMESSAGE as c_int }
 }
 
 /// SV_StartSound: eight sound channels per entity; channel 0 auto-allocates
@@ -358,7 +307,7 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
 
     // find precache number for sound
     let precache = (&raw const sv.map.sound_precache).cast::<*const c_char>();
-    let max_sounds = f.max_sounds;
+    let max_sounds = MAX_SOUNDS as c_int;
     let mut sound_num: c_int = 1;
     while sound_num < max_sounds && !(*precache.add(sound_num as usize)).is_null() {
         if strcmp(sample, *precache.add(sound_num as usize)) == 0 {
@@ -396,7 +345,7 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
             PRINT_DEVEL,
             c"%s: protocol %i violation: %s sound_num == %i >= %i\n".as_ptr(),
             c"SV_StartSound".as_ptr(),
-            protocol(),
+            sv_protocol,
             sample,
             sound_num,
             SV_MaxSounds(),
@@ -405,13 +354,13 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
     }
     // Split the index across the byte and the two overflow mask bits.  Both
     // bits may be set at once on protocol 21 (=> +768).
-    if sound_num >= f.max_sounds_h2mp {
+    if sound_num >= MAX_SOUNDS_H2MP {
         field_mask |= f.snd_overflow2;
-        sound_num -= f.max_sounds_h2mp;
+        sound_num -= MAX_SOUNDS_H2MP;
     }
-    if sound_num >= f.max_sounds_old {
+    if sound_num >= MAX_SOUNDS_OLD {
         field_mask |= f.snd_overflow;
-        sound_num -= f.max_sounds_old;
+        sound_num -= MAX_SOUNDS_OLD;
     }
 
     let msg = &raw mut sv.map.datagram;
