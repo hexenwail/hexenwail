@@ -468,7 +468,7 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_movetype_fly)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_edict_spawnwalk)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
 RUST_ACCESSOR(SvMainEntsFacts_sizeof)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_v_cameramode)
+RUST_ACCESSOR(SvMainEntsFacts_offsetof_model_numleafs)
 RUST_ACCESSOR(SvMainEntsFacts_offsetof_client_frames_count)
 RUST_ACCESSOR(SvMainEntsFacts_offsetof_max_client_states)
 RUST_ACCESSOR(SvMainEntsFacts_offsetof_max_qpath)
@@ -918,7 +918,7 @@ int main (void)
 	OFF(phys_target_facts_t, max_clients, PhysTargetFacts, max_clients);
 
 	SIZE(sv_main_ents_facts_t, SvMainEntsFacts);
-	OFF(sv_main_ents_facts_t, v_cameramode, SvMainEntsFacts, v_cameramode);
+	OFF(sv_main_ents_facts_t, model_numleafs, SvMainEntsFacts, model_numleafs);
 	OFF(sv_main_ents_facts_t, client_frames_count, SvMainEntsFacts, client_frames_count);
 	OFF(sv_main_ents_facts_t, max_client_states, SvMainEntsFacts, max_client_states);
 	OFF(sv_main_ents_facts_t, max_qpath, SvMainEntsFacts, max_qpath);

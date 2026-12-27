@@ -45,11 +45,6 @@ extern const sv_main_target_facts_t	SvMain_TargetFacts;
 /* sv_main_ents.rs (#469 slice B) */
 typedef struct sv_main_ents_facts_s
 {
-	/* entvars_t members, relative to v */
-	size_t	v_effects, v_model, v_colormap, v_skin, v_drawflags, v_frame;
-	size_t	v_scale, v_abslight, v_cameramode;
-	/* edict_t’s baseline (an entity_state_t) */
-	size_t	edict_baseline;
 	/* qmodel_t's numleafs */
 	size_t	model_numleafs;
 	/* the reference-frame layouts sv_main_ents.rs mirrors, checked against
@@ -66,7 +61,6 @@ typedef struct sv_main_ents_facts_s
 	int	u_morebits, u_origin1, u_angle1, u_angle2, u_angle3, u_nolerp, u_frame;
 	int	u_signal, u_model, u_clear_ent, u_longentity, u_morebits2, u_skin;
 	int	u_effects, u_scale, u_colormap, u_alpha;
-	size_t	v_nextthink, edict_sendinterval;
 } sv_main_ents_facts_t;
 
 extern const sv_main_ents_facts_t	SvMainEnts_TargetFacts;

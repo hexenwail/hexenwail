@@ -918,7 +918,7 @@ unsafe fn send_client_datagram(client: *mut ServerClient) -> c_int {
     }
     msg.maxsize = wire - pending;
 
-    SV_PrepareClientEntities(client, edict, &mut msg);
+    SV_PrepareClientEntities(client, edict.cast(), &mut msg);
 
     msg.maxsize = wire;
 
