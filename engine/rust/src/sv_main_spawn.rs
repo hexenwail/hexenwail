@@ -131,7 +131,6 @@ pub struct SvMainSpawnFacts {
     pub movetype_push: c_int,
     pub ss_loading: c_int,
     pub ss_active: c_int,
-    pub client_edict: usize,
     pub edict_free: usize,
     pub edict_freetime: usize,
     pub edict_v: usize,
@@ -173,8 +172,8 @@ accessor!(
     core::mem::offset_of!(SvMainSpawnFacts, ss_active)
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_client_edict,
-    core::mem::offset_of!(SvMainSpawnFacts, client_edict)
+    SvMainSpawnFacts_offsetof_edict_free,
+    core::mem::offset_of!(SvMainSpawnFacts, edict_free)
 );
 accessor!(
     SvMainSpawnFacts_offsetof_client_state2_size,
@@ -877,8 +876,11 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         &raw mut sv.map.num_edicts,
         max_temp_edicts.integer,
         || maxclients(),
-        |i| client(i).cast(),
-        |cl| (*cl.cast::<ServerClient>()).send_all_v = 1,
+        |i, ent| {
+            let cl = client(i);
+            (*cl).edict = ent.cast();
+            (*cl).send_all_v = 1;
+        },
     );
 
     let mut i: c_int = 0;
