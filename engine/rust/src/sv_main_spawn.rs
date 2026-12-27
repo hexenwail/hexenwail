@@ -83,7 +83,7 @@
 //   * A target whose MAX_OSPATH exceeds 4096 bytes would abort at the
 //     checklist's pointfile buffer; no target's does (256, or PATH_MAX).
 
-use crate::server_client_h2::{self as server, host_client, is_js19, sv_protocol, sv_protocol_userset, svs, ServerClient};
+use crate::server_client_h2::{self as server, host_client, is_js19, sv, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
 use crate::c_cast::cvt_c;
@@ -120,52 +120,6 @@ pub struct SvMainSpawnFacts {
     pub movetype_push: c_int,
     pub ss_loading: c_int,
     pub ss_active: c_int,
-    pub sv_active: usize,
-    pub sv_paused: usize,
-    pub sv_time: usize,
-    pub sv_name: usize,
-    pub sv_name_size: usize,
-    pub sv_midi_name: usize,
-    pub sv_mod_name: usize,
-    pub sv_mod_name_size: usize,
-    pub sv_cd_track: usize,
-    pub sv_startspot: usize,
-    pub sv_startspot_size: usize,
-    pub sv_modelname: usize,
-    pub sv_modelname_size: usize,
-    pub sv_worldmodel: usize,
-    pub sv_model_precache: usize,
-    pub sv_models: usize,
-    pub sv_sound_precache: usize,
-    pub sv_states: usize,
-    pub sv_num_edicts: usize,
-    pub sv_edicts: usize,
-    pub sv_state: usize,
-    pub sv_datagram: usize,
-    pub sv_datagram_buf: usize,
-    pub sv_datagram_buf_size: usize,
-    pub sv_reliable_datagram: usize,
-    pub sv_reliable_datagram_buf: usize,
-    pub sv_reliable_datagram_buf_size: usize,
-    pub sv_signon: usize,
-    pub sv_num_signon_buffers: usize,
-    pub sv_signon_size: usize,
-    pub sv_signon_bufs: usize,
-    pub sv_ex_items: usize,
-    pub sv_ex_inventory_pages: usize,
-    pub sv_num_ex_items: usize,
-    pub mc_active: usize,
-    pub mc_numwarnings: usize,
-    pub mc_changelevel: usize,
-    pub mc_changespot: usize,
-    pub mc_trigger_changelevel: usize,
-    pub mc_valid_changelevel: usize,
-    pub mc_intermission: usize,
-    pub mc_skill_triggers: usize,
-    pub mc_coop_spawns: usize,
-    pub mc_dm_spawns: usize,
-    pub mc_sp_spawns: usize,
-    pub mc_skill_ents: usize,
     pub client_edict: usize,
     pub edict_free: usize,
     pub edict_freetime: usize,
@@ -175,8 +129,6 @@ pub struct SvMainSpawnFacts {
     pub v_solid: usize,
     pub v_movetype: usize,
     pub v_message: usize,
-    pub sizebuf_name: usize,
-    pub sizebuf_cursize: usize,
     pub client_state2_size: usize,
     pub ex_item_size: usize,
     pub ex_item_id: usize,
@@ -224,12 +176,12 @@ accessor!(
     core::mem::offset_of!(SvMainSpawnFacts, ss_active)
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_sv_active,
-    core::mem::offset_of!(SvMainSpawnFacts, sv_active)
+    SvMainSpawnFacts_offsetof_client_edict,
+    core::mem::offset_of!(SvMainSpawnFacts, client_edict)
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_mc_skill_ents,
-    core::mem::offset_of!(SvMainSpawnFacts, mc_skill_ents)
+    SvMainSpawnFacts_offsetof_ex_item_size,
+    core::mem::offset_of!(SvMainSpawnFacts, ex_item_size)
 );
 accessor!(
     SvMainSpawnFacts_offsetof_g_serverflags,
@@ -381,10 +333,9 @@ unsafe fn chars_at(base: *mut u8, off: usize) -> *mut c_char {
     base.add(off).cast::<c_char>()
 }
 
-/// `sv.mapchecks.<member>`.
-#[inline(always)]
-unsafe fn mc(off: usize) -> c_int {
-    *int_at((&raw mut server::sv).cast::<u8>(), off)
+// Preserve the array bound without borrowing mutable server storage across a host call.
+const fn array_len<T, const N: usize>(_: *const [T; N]) -> usize {
+    N
 }
 
 /// `svs.maxclients`, read where the C reads it.
@@ -402,7 +353,7 @@ unsafe fn client(i: c_int) -> *mut ServerClient {
 /// `sv.worldmodel`, read where the C reads it.
 #[inline(always)]
 unsafe fn worldmodel() -> *mut u8 {
-    *ptr_at::<u8>((&raw mut server::sv).cast::<u8>(), facts().sv_worldmodel)
+    sv.map.worldmodel.cast()
 }
 
 /// `current_loading_size += n; D_ShowLoadingSize ();`, client builds only.
@@ -472,7 +423,6 @@ unsafe fn print_map_checklist() {
     const MIN_COOP_SPAWN_POINTS: c_int = 3;
 
     let f = facts();
-    let sv = (&raw mut server::sv).cast::<u8>();
     let safe = f.print_safe as c_uint;
     let mut buf = [0u8; 1024];
 
@@ -483,7 +433,7 @@ unsafe fn print_map_checklist() {
     CON_Printf(
         safe,
         c"Map checklist (%s):\n\n".as_ptr(),
-        COM_SkipPath(chars_at(sv, f.sv_modelname)),
+        COM_SkipPath((&raw mut sv.map.modelname).cast::<c_char>()),
     );
 
     // light data
@@ -507,7 +457,7 @@ unsafe fn print_map_checklist() {
             pointfile.as_mut_ptr(),
             pointfile.len(),
             c"maps/%s.pts".as_ptr(),
-            chars_at(sv, f.sv_name),
+            (&raw mut sv.name).cast::<c_char>(),
         );
         if FS_FileExists(pointfile.as_ptr(), core::ptr::null_mut()) != 0 {
             SV_PrintMapCheck(
@@ -523,22 +473,22 @@ unsafe fn print_map_checklist() {
     }
 
     // changelevel trigger
-    if mc(f.mc_trigger_changelevel) == 0 {
+    if sv.map.mapchecks.trigger_changelevel == 0 {
         SV_PrintMapCheck(f.mapcheck_failed, c"trigger_changelevel".as_ptr());
-    } else if mc(f.mc_trigger_changelevel) == 1 {
-        if mc(f.mc_valid_changelevel) == mc(f.mc_trigger_changelevel) {
-            if *chars_at(sv, f.mc_changespot) != 0 {
+    } else if sv.map.mapchecks.trigger_changelevel == 1 {
+        if sv.map.mapchecks.valid_changelevel == sv.map.mapchecks.trigger_changelevel {
+            if *(&raw mut sv.map.mapchecks.changespot).cast::<c_char>() != 0 {
                 SV_PrintMapCheck(
                     f.mapcheck_ok,
                     c"trigger_changelevel (%s, startspot \"%s\")".as_ptr(),
-                    chars_at(sv, f.mc_changelevel),
-                    chars_at(sv, f.mc_changespot),
+                    (&raw mut sv.map.mapchecks.changelevel).cast::<c_char>(),
+                    (&raw mut sv.map.mapchecks.changespot).cast::<c_char>(),
                 );
             } else {
                 SV_PrintMapCheck(
                     f.mapcheck_ok,
                     c"trigger_changelevel (%s)".as_ptr(),
-                    chars_at(sv, f.mc_changelevel),
+                    (&raw mut sv.map.mapchecks.changelevel).cast::<c_char>(),
                 );
             }
         } else {
@@ -547,29 +497,29 @@ unsafe fn print_map_checklist() {
                 c"trigger_changelevel (missing \"map\" key)".as_ptr(),
             );
         }
-    } else if mc(f.mc_valid_changelevel) == mc(f.mc_trigger_changelevel) {
+    } else if sv.map.mapchecks.valid_changelevel == sv.map.mapchecks.trigger_changelevel {
         SV_PrintMapCheck(
             f.mapcheck_ok,
             c"trigger_changelevel (%d)".as_ptr(),
-            mc(f.mc_trigger_changelevel),
+            sv.map.mapchecks.trigger_changelevel,
         );
     } else {
         SV_PrintMapCheck(
             f.mapcheck_partial,
             c"trigger_changelevel (%d/%d missing \"map\" key)".as_ptr(),
-            mc(f.mc_trigger_changelevel).wrapping_sub(mc(f.mc_valid_changelevel)),
-            mc(f.mc_trigger_changelevel),
+            sv.map.mapchecks.trigger_changelevel.wrapping_sub(sv.map.mapchecks.valid_changelevel),
+            sv.map.mapchecks.trigger_changelevel,
         );
     }
 
     // intermission camera: never a warning (see the C)
-    if mc(f.mc_intermission) != 0 {
+    if sv.map.mapchecks.intermission != 0 {
         SV_PrintMapCheck(
             f.mapcheck_ok,
             c"info_intermission (%d)".as_ptr(),
-            mc(f.mc_intermission),
+            sv.map.mapchecks.intermission,
         );
-    } else if mc(f.mc_dm_spawns) > 0 {
+    } else if sv.map.mapchecks.dm_spawns > 0 {
         SV_PrintMapCheck(
             f.mapcheck_na,
             c"info_intermission (none: deathmatch views the round end from info_player_start)"
@@ -584,13 +534,12 @@ unsafe fn print_map_checklist() {
     }
 
     // skill levels
-    let ents = f.mc_skill_ents;
-    let int = core::mem::size_of::<c_int>();
+    let ents = sv.map.mapchecks.skill_ents;
     // (spawn_mutants.sh EQUIVALENT: comparing [0] with [2] in the second
     // test is the same predicate -- if [0] != [1] the first test is already
     // true, and if [0] == [1] the two second tests coincide.)
-    let skill_levels = mc(f.mc_skill_triggers) > 0
-        || (mc(ents) != mc(ents + int) || mc(ents + int) != mc(ents + 2 * int));
+    let skill_levels = sv.map.mapchecks.skill_triggers > 0
+        || (ents[0] != ents[1] || ents[1] != ents[2]);
     SV_PrintMapCheck(
         if skill_levels {
             f.mapcheck_ok
@@ -602,30 +551,30 @@ unsafe fn print_map_checklist() {
 
     // single player spawn point
     SV_PrintMapCheck(
-        if mc(f.mc_sp_spawns) > 0 {
+        if sv.map.mapchecks.sp_spawns > 0 {
             f.mapcheck_ok
         } else {
             f.mapcheck_failed
         },
         c"info_player_start (%d)".as_ptr(),
-        mc(f.mc_sp_spawns),
+        sv.map.mapchecks.sp_spawns,
     );
 
     // coop spawn points
     SV_PrintMapCheck(
-        map_check_thresh(f, mc(f.mc_coop_spawns), MIN_COOP_SPAWN_POINTS),
+        map_check_thresh(f, sv.map.mapchecks.coop_spawns, MIN_COOP_SPAWN_POINTS),
         c"info_player_coop (%d/%d+)".as_ptr(),
-        mc(f.mc_coop_spawns),
+        sv.map.mapchecks.coop_spawns,
         MIN_COOP_SPAWN_POINTS,
     );
 
     // deathmatch spawn points
     SV_PrintMapCheck(
-        map_check_thresh(f, mc(f.mc_dm_spawns), MIN_DM_SPAWN_POINTS),
+        map_check_thresh(f, sv.map.mapchecks.dm_spawns, MIN_DM_SPAWN_POINTS),
         c"info_player_deathmatch (%d/%d+)%s".as_ptr(),
-        mc(f.mc_dm_spawns),
+        sv.map.mapchecks.dm_spawns,
         MIN_DM_SPAWN_POINTS,
-        if mc(f.mc_dm_spawns) != 0 {
+        if sv.map.mapchecks.dm_spawns != 0 {
             c"".as_ptr()
         } else {
             c" -- deathmatch on this map would hang the spawn search".as_ptr()
@@ -633,8 +582,8 @@ unsafe fn print_map_checklist() {
     );
 
     // music track: worldspawn's MIDI and CD keys (see the C)
-    let midi = chars_at(sv, f.sv_midi_name);
-    let cd = *sv.add(f.sv_cd_track);
+    let midi = (&raw mut sv.map.midi_name).cast::<c_char>();
+    let cd = sv.map.cd_track;
     if *midi != 0 && cd != 0 {
         SV_PrintMapCheck(
             f.mapcheck_ok,
@@ -662,7 +611,7 @@ unsafe fn print_map_checklist() {
             buf.as_ptr().cast::<c_char>(),
         );
     } else {
-        let edicts = *ptr_at::<u8>(sv, f.sv_edicts);
+        let edicts = sv.map.edicts.cast::<u8>();
         let message = *float_at(edicts, f.edict_v + f.v_message);
         if cvt_c(message) > 0 {
             SV_PrintMapCheck(
@@ -732,7 +681,7 @@ unsafe fn print_map_checklist() {
     }
 
     // footer
-    let warnings = mc(f.mc_numwarnings);
+    let warnings = sv.map.mapchecks.warnings;
     CON_Printf(safe, c"\n".as_ptr());
     if warnings != 0 {
         CON_Printf(
@@ -776,7 +725,6 @@ crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const
 /// SV_SpawnServer: the start of every level.
 unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
     let f = facts();
-    let sv = (&raw mut server::sv).cast::<u8>();
     let normal = f.print_normal as c_uint;
     let devel = f.print_devel as c_uint;
 
@@ -802,7 +750,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     }
 
     // tell all connected clients that we are going to a new level
-    if *int_at(sv, f.sv_active) != 0 {
+    if sv.active != 0 {
         #[cfg(feature = "sv_main_connect")]
         crate::sv_main_connect::send_reconnect()?;
         #[cfg(not(feature = "sv_main_connect"))]
@@ -812,7 +760,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     // GL builds: tell D_FlushCaches whether to flush the textures
     if f.glquake_build != 0 {
         *SvMainSpawn_FlushTextures() =
-            (q_strncasecmp(server, chars_at(sv, f.sv_name), 64) != 0) as c_int;
+            (q_strncasecmp(server, (&raw mut sv.name).cast::<c_char>(), 64) != 0) as c_int;
     }
 
     // make cvars consistant
@@ -836,14 +784,14 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     // set up the new server
     crate::vm_callback::invoke(Host_ClearMemory)?;
 
-    q_strlcpy(chars_at(sv, f.sv_name), server, f.sv_name_size);
+    q_strlcpy((&raw mut sv.name).cast::<c_char>(), server, array_len(&raw const sv.name));
     if !startspot.is_null() {
-        q_strlcpy(chars_at(sv, f.sv_startspot), startspot, f.sv_startspot_size);
+        q_strlcpy((&raw mut sv.map.startspot).cast::<c_char>(), startspot, array_len(&raw const sv.map.startspot));
     }
 
     // Set before ED_LoadFromFile runs, which is where the census happens.
     if SvMainSpawn_MapChecksInteger() != 0 || SvMainSpawn_DeveloperInteger() != 0 {
-        *int_at(sv, f.mc_active) = 1;
+        sv.map.mapchecks.active = 1;
     }
 
     // load progs to get entity field count
@@ -901,7 +849,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     loading_step(5)?;
 
     // allocate server memory (Host_ClearMemory cleared the whole of sv)
-    *ptr_at::<c_void>(sv, f.sv_states) = Hunk_AllocName(
+    sv.map.states = Hunk_AllocName(
         (maxclients() as usize).wrapping_mul(f.client_state2_size) as c_int,
         c"states".as_ptr(),
     );
@@ -920,32 +868,30 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         *sv_max_edicts = (*sv_max_edicts).min(600);
     }
 
-    *ptr_at::<c_void>(sv, f.sv_edicts) = Hunk_AllocName(
+    sv.map.edicts = Hunk_AllocName(
         (*sv_max_edicts).wrapping_mul(SvMainSpawn_EdictSize()),
         c"edicts".as_ptr(),
-    );
+    ).cast();
 
     SZ_Init(
-        sv.add(f.sv_datagram).cast(),
-        sv.add(f.sv_datagram_buf),
-        f.sv_datagram_buf_size as c_int,
+        (&raw mut sv.map.datagram).cast(),
+        (&raw mut sv.map.datagram_buf).cast(),
+        array_len(&raw const sv.map.datagram_buf) as c_int,
     );
-    *ptr_at::<c_char>(sv.add(f.sv_datagram), f.sizebuf_name) =
-        c"sv.datagram".as_ptr().cast_mut();
+    sv.map.datagram.name = c"sv.datagram".as_ptr();
     SZ_Init(
-        sv.add(f.sv_reliable_datagram).cast(),
-        sv.add(f.sv_reliable_datagram_buf),
-        f.sv_reliable_datagram_buf_size as c_int,
+        (&raw mut sv.map.reliable_datagram).cast(),
+        (&raw mut sv.map.reliable_datagram_buf).cast(),
+        array_len(&raw const sv.map.reliable_datagram_buf) as c_int,
     );
-    *ptr_at::<c_char>(sv.add(f.sv_reliable_datagram), f.sizebuf_name) =
-        c"sv.reliable_datagram".as_ptr().cast_mut();
+    sv.map.reliable_datagram.name = c"sv.reliable_datagram".as_ptr();
     // Start the signon list over: buffer 0 is the one being filled.
-    *int_at(sv, f.sv_num_signon_buffers) = 0;
-    SZ_Init(sv.add(f.sv_signon).cast(), sv.add(f.sv_signon_bufs), f.max_signon_size);
-    *ptr_at::<c_char>(sv.add(f.sv_signon), f.sizebuf_name) = c"sv.signon".as_ptr().cast_mut();
+    sv.map.num_signon_buffers = 0;
+    SZ_Init((&raw mut sv.map.signon).cast(), (&raw mut sv.map.signon_bufs).cast(), f.max_signon_size);
+    sv.map.signon.name = c"sv.signon".as_ptr();
 
     edicts::reserve_clients(
-        int_at(sv, f.sv_num_edicts),
+        &raw mut sv.map.num_edicts,
         SvMainSpawn_MaxTempEdictsInteger(),
         || maxclients(),
         |i| client(i).cast(),
@@ -962,31 +908,31 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         i += 1;
     }
 
-    *int_at(sv, f.sv_state) = f.ss_loading;
-    *int_at(sv, f.sv_paused) = 0;
+    sv.map.state = f.ss_loading;
+    sv.paused = 0;
 
-    *sv.add(f.sv_time).cast::<c_double>() = 1.0;
+    sv.time = 1.0;
 
-    q_strlcpy(chars_at(sv, f.sv_name), server, f.sv_name_size);
+    q_strlcpy((&raw mut sv.name).cast::<c_char>(), server, array_len(&raw const sv.name));
     q_snprintf(
-        chars_at(sv, f.sv_modelname),
-        f.sv_modelname_size,
+        (&raw mut sv.map.modelname).cast::<c_char>(),
+        array_len(&raw const sv.map.modelname),
         c"maps/%s.bsp".as_ptr(),
         server,
     );
 
-    let model = ptr_at::<u8>(sv, f.sv_worldmodel);
+    let model = (&raw mut sv.map.worldmodel).cast::<*mut u8>();
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
-    crate::vm_callback::status(Host_TryLoadWorld(chars_at(sv, f.sv_modelname), model))?;
+    crate::vm_callback::status(Host_TryLoadWorld((&raw mut sv.map.modelname).cast::<c_char>(), model))?;
     #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
-    { *model = Mod_ForName(chars_at(sv, f.sv_modelname), 0); }
+    { *model = Mod_ForName((&raw mut sv.map.modelname).cast::<c_char>(), 0); }
     if worldmodel().is_null() {
         CON_Printf(
             normal,
             c"Couldn't spawn server %s\n".as_ptr(),
-            chars_at(sv, f.sv_modelname),
+            (&raw mut sv.map.modelname).cast::<c_char>(),
         );
-        *int_at(sv, f.sv_active) = 0;
+        sv.active = 0;
         if f.client_build != 0 {
             loading_done();
             // Every caller reaches here through SCR_BeginLoadingPlaque;
@@ -996,40 +942,40 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         }
         return Ok(());
     }
-    let models = ptr_at::<u8>(sv, f.sv_models);
+    let models = (&raw mut sv.map.models).cast::<*mut u8>();
     *models.add(1) = worldmodel();
 
     SV_ParseWorldspawnSky();
     q_strlcpy(
-        chars_at(sv, f.sv_mod_name),
+        (&raw mut sv.map.mod_name).cast::<c_char>(),
         SvMainSpawn_GamedirNoPath(),
-        f.sv_mod_name_size,
+        array_len(&raw const sv.map.mod_name),
     );
 
     // clear world interaction links
     SV_ClearWorld();
 
-    let model_precache = ptr_at::<c_char>(sv, f.sv_model_precache).cast::<*const c_char>();
+    let model_precache = (&raw mut sv.map.model_precache).cast::<*const c_char>();
     precache::seed(
-        ptr_at::<c_char>(sv, f.sv_sound_precache).cast(),
+        (&raw mut sv.map.sound_precache).cast(),
         model_precache,
         SvMainSpawn_PrecacheDummy(),
-        chars_at(sv, f.sv_modelname),
+        (&raw mut sv.map.modelname).cast::<c_char>(),
     );
     precache::load_inline(model_precache, models, (&raw mut server::localmodels).cast(), || {
         *int_at(worldmodel(), f.qmodel_numsubmodels)
     });
 
-    *int_at(sv, f.sv_num_ex_items) = 0;
-    if (*ptr_at::<u8>(sv, f.sv_ex_items)).is_null() {
-        *ptr_at::<c_void>(sv, f.sv_ex_items) = Hunk_AllocName(
+    sv.map.num_ex_items = 0;
+    if sv.map.ex_items.is_null() {
+        sv.map.ex_items = Hunk_AllocName(
             (f.max_items_ex as usize).wrapping_mul(f.ex_item_size) as c_int,
             c"ex_items".as_ptr(),
         );
         let mut i: c_int = 0;
         while i < 15 {
-            *int_at(sv, f.sv_num_ex_items) += 1;
-            let item = (*ptr_at::<u8>(sv, f.sv_ex_items)).add(i as usize * f.ex_item_size);
+            sv.map.num_ex_items += 1;
+            let item = sv.map.ex_items.cast::<u8>().add(i as usize * f.ex_item_size);
             *int_at(item, f.ex_item_id) = i + 1;
             q_strlcpy(
                 chars_at(item, f.ex_item_icon),
@@ -1040,8 +986,8 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         }
     }
 
-    if (*ptr_at::<u8>(sv, f.sv_ex_inventory_pages)).is_null() {
-        *ptr_at::<c_void>(sv, f.sv_ex_inventory_pages) = Hunk_AllocName(
+    if sv.map.ex_inventory_pages.is_null() {
+        sv.map.ex_inventory_pages = Hunk_AllocName(
             (maxclients().wrapping_mul(f.max_inventory_ex_pages) as usize)
                 .wrapping_mul(f.ex_inventory_page_size) as c_int,
             c"ex_pages".as_ptr(),
@@ -1077,18 +1023,18 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     if !(*ptr_at::<c_float>(globals, f.g_randomclass)).is_null() {
         **ptr_at::<c_float>(globals, f.g_randomclass) = SvMainSpawn_RandomclassValue();
     }
-    **ptr_at::<c_int>(globals, f.g_mapname) = PR_SetEngineString(chars_at(sv, f.sv_name));
-    **ptr_at::<c_int>(globals, f.g_startspot) = PR_SetEngineString(chars_at(sv, f.sv_startspot));
+    **ptr_at::<c_int>(globals, f.g_mapname) = PR_SetEngineString((&raw mut sv.name).cast::<c_char>());
+    **ptr_at::<c_int>(globals, f.g_startspot) = PR_SetEngineString((&raw mut sv.map.startspot).cast::<c_char>());
     // serverflags are for cross level information (sigils)
     **ptr_at::<c_float>(globals, f.g_serverflags) = svs.serverflags as c_float;
 
     loading_step(5)?;
     crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *ptr_at::<c_char>(worldmodel(), f.qmodel_entities))?;
 
-    *int_at(sv, f.sv_active) = 1;
+    sv.active = 1;
 
     // all setup is completed, any further precache statements are errors
-    *int_at(sv, f.sv_state) = f.ss_active;
+    sv.map.state = f.ss_active;
 
     // run two frames to allow everything to settle
     *SvMainSpawn_HostFrametime() = 0.1;
@@ -1099,22 +1045,22 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     crate::vm_callback::invoke(SV_CreateBaseline)?;
 
     // How much of the signon budget this map actually used (uhexen2-z5wt).
-    let signon_size = sv.add(f.sv_signon_size).cast::<c_int>();
+    let signon_size = (&raw const sv.map.signon_size).cast::<c_int>();
     let mut total: c_int = 0;
     let mut i: c_int = 0;
-    while i < *int_at(sv, f.sv_num_signon_buffers) {
+    while i < sv.map.num_signon_buffers {
         // A raw read, as the C's: a count past MAX_SIGNON_BUFFERS (which
         // SV_ReserveSignonSpace never leaves) reads on into signon_bufs,
         // inside sv either way.
         total = total.wrapping_add(*signon_size.offset(i as isize));
         i += 1;
     }
-    total = total.wrapping_add(*int_at(sv.add(f.sv_signon), f.sizebuf_cursize));
+    total = total.wrapping_add(sv.map.signon.cursize);
     CON_Printf(
         devel,
         c"Signon: %d bytes in %d/%d buffers\n".as_ptr(),
         total,
-        (*int_at(sv, f.sv_num_signon_buffers)).wrapping_add(1),
+        (sv.map.num_signon_buffers).wrapping_add(1),
         f.max_signon_buffers,
     );
 
@@ -1133,7 +1079,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 
     CON_Printf(devel, c"Server spawned.\n".as_ptr());
 
-    if *int_at(sv, f.mc_active) != 0 {
+    if sv.map.mapchecks.active != 0 {
         print_map_checklist();
     }
 

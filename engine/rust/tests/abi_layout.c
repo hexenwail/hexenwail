@@ -513,8 +513,8 @@ RUST_ACCESSOR(SvMainInvFacts_offsetof_skybox_size)
  * wasm32's 4-byte size_t moves every offset after ss_active */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ss_active)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_sv_active)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_mc_skill_ents)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_client_edict)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ex_item_size)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_g_serverflags)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_localmodel_size)
 /* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
@@ -967,8 +967,8 @@ int main (void)
 	/* E2 / slice E */
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
 	OFF(sv_main_spawn_facts_t, ss_active, SvMainSpawnFacts, ss_active);
-	OFF(sv_main_spawn_facts_t, sv_active, SvMainSpawnFacts, sv_active);
-	OFF(sv_main_spawn_facts_t, mc_skill_ents, SvMainSpawnFacts, mc_skill_ents);
+	OFF(sv_main_spawn_facts_t, client_edict, SvMainSpawnFacts, client_edict);
+	OFF(sv_main_spawn_facts_t, ex_item_size, SvMainSpawnFacts, ex_item_size);
 	OFF(sv_main_spawn_facts_t, g_serverflags, SvMainSpawnFacts, g_serverflags);
 	OFF(sv_main_spawn_facts_t, localmodel_size, SvMainSpawnFacts, localmodel_size);
 	/* slice F */
