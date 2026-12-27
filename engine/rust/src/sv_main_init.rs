@@ -70,7 +70,7 @@
 //     QuakeC only store valid function numbers there; the port indexes the
 //     same way and reads the same byte.
 
-use crate::server_client_h2::{is_js19, sv, sv_protocol, sv_protocol_userset};
+use crate::server_client_h2::{is_js19, pr_functions, sv, sv_protocol, sv_protocol_userset};
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::cvar::CvarC;
@@ -98,8 +98,6 @@ pub struct SvMainInitFacts {
     pub v_think: usize,
     pub v_touch: usize,
     pub v_use: usize,
-    pub function_size: usize,
-    pub function_s_name: usize,
     pub sv_maxvelocity: *mut CvarC,
     pub sv_gravity: *mut CvarC,
     pub sv_friction: *mut CvarC,
@@ -157,8 +155,8 @@ accessor!(
     core::mem::offset_of!(SvMainInitFacts, localmodel_size)
 );
 accessor!(
-    SvMainInitFacts_offsetof_function_s_name,
-    core::mem::offset_of!(SvMainInitFacts, function_s_name)
+    SvMainInitFacts_offsetof_v_use,
+    core::mem::offset_of!(SvMainInitFacts, v_use)
 );
 accessor!(
     SvMainInitFacts_offsetof_sv_maxvelocity,
@@ -215,7 +213,6 @@ extern "C" {
     static SvMainInit_TargetFacts: SvMainInitFacts;
     fn SvMainInit_Argc() -> c_int;
     fn SvMainInit_Argv() -> *const *const c_char;
-    fn SvMainSpawn_Functions() -> *mut u8;
 
     fn Host_Callback_Notify(var: *mut CvarC);
     fn SV_DebugMoveStep_Changed(var: *mut CvarC);
@@ -444,11 +441,8 @@ pub unsafe extern "C" fn SV_Init() {
 
 /// `pr_functions[func].s_name`.
 #[inline(always)]
-unsafe fn function_name(f: &SvMainInitFacts, func: c_int) -> c_int {
-    let functions = SvMainSpawn_Functions();
-    *(functions
-        .offset(func as isize * f.function_size as isize)
-        .add(f.function_s_name) as *const c_int)
+unsafe fn function_name(func: c_int) -> c_int {
+    (*pr_functions.offset(func as isize)).name
 }
 
 /// `SV_Edicts`: write `name`, in the user directory, as a table of every
@@ -481,9 +475,9 @@ pub unsafe extern "C" fn SV_Edicts(name: *const c_char) {
             *(v.add(f.v_nextthink) as *const f32) as f64,
             PR_GetString(int_at(f.v_classname)),
             PR_GetString(int_at(f.v_model)),
-            PR_GetString(function_name(f, int_at(f.v_think))),
-            PR_GetString(function_name(f, int_at(f.v_touch))),
-            PR_GetString(function_name(f, int_at(f.v_use))),
+            PR_GetString(function_name(int_at(f.v_think))),
+            PR_GetString(function_name(int_at(f.v_touch))),
+            PR_GetString(function_name(int_at(f.v_use))),
         );
         i += 1;
     }

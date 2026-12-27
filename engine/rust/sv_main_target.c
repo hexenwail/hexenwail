@@ -230,7 +230,6 @@ void SV_LoadInventory (FILE *file)
 	}
 }
 
-float *SvMain_GlobalServerFlags (void)		{ return sv_globals.serverflags; }
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
  * readout.  The build facts are the C's own preprocessor tests, answered
  * here because this file is compiled per target. */
@@ -271,11 +270,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	V(model), V(modelindex), V(solid), V(movetype), V(message),
 	sizeof (client_state2_t), sizeof (ex_item_t), EXI(id), EXI(icon),
 	sizeof (ex_inventory_page_t),
-	offsetof (dprograms_t, numfunctions), offsetof (dprograms_t, entityfields),
-	sizeof (dfunction_t), offsetof (dfunction_t, first_statement),
-	offsetof (sv_globals_t, coop), offsetof (sv_globals_t, deathmatch),
-	offsetof (sv_globals_t, randomclass), offsetof (sv_globals_t, mapname),
-	offsetof (sv_globals_t, startspot), offsetof (sv_globals_t, serverflags),
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels),
 	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
 	offsetof (qmodel_t, entities),
@@ -289,9 +283,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	sizeof (localmodels[0])
 };
 
-unsigned char *SvMainSpawn_Globals (void)	{ return (unsigned char *)&sv_globals; }
-unsigned char *SvMainSpawn_Progs (void)		{ return (unsigned char *)progs; }
-unsigned char *SvMainSpawn_Functions (void)	{ return (unsigned char *)pr_functions; }
 
 #if SV_MAIN_SPAWN_CLIENT
 float *SvMainSpawn_CenterTimeOff (void)		{ return &scr_centertime_off; }
@@ -324,7 +315,6 @@ extern	cvar_t	sv_walkpitch, sv_gameplayfix_elevators, sv_freezenonclients;
 extern	cvar_t	sv_cheats, sv_gameplayfix_random, hexenwail_version, sv_flypitch;
 extern	cvar_t	sv_debugmovestep, sv_sound_distance, sv_ce_scale, sv_ce_max_size;
 
-#define FN(member)	offsetof (dfunction_t, member)
 
 const sv_main_init_facts_t SvMainInit_TargetFacts =
 {
@@ -340,7 +330,6 @@ const sv_main_init_facts_t SvMainInit_TargetFacts =
 	sizeof (localmodels[0]),
 	offsetof (edict_t, v), V(nextthink), V(classname), V(model), V(think),
 	V(touch), V(use),
-	sizeof (dfunction_t), FN(s_name),
 	&sv_maxvelocity, &sv_gravity, &sv_friction, &sv_edgefriction,
 	&sv_stopspeed, &sv_maxspeed, &sv_accelerate, &sv_altnoclip,
 	&sv_idealpitchscale, &sv_idealrollscale, &sv_aim, &sv_nostep,

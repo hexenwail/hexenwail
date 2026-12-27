@@ -133,6 +133,9 @@ pub mod crc;
 #[cfg(feature = "link_ops")]
 pub mod link_ops;
 
+#[cfg(any(feature = "pr_exec", feature = "sv_main_init", feature = "sv_main_spawn"))]
+pub mod pr_records;
+
 #[cfg(feature = "pr_exec")]
 pub mod pr_exec;
 #[cfg(feature = "pr_exec")]

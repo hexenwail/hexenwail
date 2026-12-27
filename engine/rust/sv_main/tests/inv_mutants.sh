@@ -90,8 +90,8 @@ mutants=(
 	'LEVEL|message converted by Rust as|s/\Qcvt_c(*v.add(f.v_message).cast::<f32>())\E/*v.add(f.v_message).cast::<f32>() as c_int/'
 	'LEVEL|netname read from message|s/f\.v_netname/f.v_message/'
 	# SV_SaveSpawnparms
-	'KILL|serverflags converted by Rust as|s/= cvt_c\(\*SvMain_GlobalServerFlags\(\)\);/= *SvMain_GlobalServerFlags() as c_int;/'
-	'KILL|serverflags not saved|s/\n    svs\.serverflags = cvt_c\(\*SvMain_GlobalServerFlags\(\)\);\n/\n/'
+	'KILL|serverflags converted by Rust as|s/= cvt_c\(\*sv_globals\.serverflags\);/= *sv_globals.serverflags as c_int;/'
+	'KILL|serverflags not saved|s/\n    svs\.serverflags = cvt_c\(\*sv_globals\.serverflags\);\n/\n/'
 	'KILL|host_client one client further|s/svs\.clients\.wrapping_add\(svs\.maxclients\.max\(0\) as usize\)/svs.clients.wrapping_add(svs.maxclients.max(0) as usize + 1)/'
 	'KILL|host_client left alone|s/    host_client = svs\.clients\.wrapping_add[^;]+;//'
 	# INV_WritePage

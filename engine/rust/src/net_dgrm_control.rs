@@ -9,7 +9,7 @@
 // driver's actual index rather than a shared cursor: callbacks can reenter.
 
 use super::{h2_dgram, net_message, net_time, CON_Printf, SZ_Clear, CTL, LENGTH_MASK};
-use crate::server_client_h2::{sv, svs};
+use crate::server_client_h2::{sv, sv_globals, svs};
 use crate::net_udp_socket::{self as sys, inet_addr, inet_ntoa};
 use crate::cvar::CvarC;
 use super::driver;
@@ -101,21 +101,6 @@ extern "C" {
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
-    static sv_globals: ServerGlobals;
-}
-
-// progdefs.h: pointers into the loaded VM, through the deathmatch slot.
-#[repr(C)]
-struct ServerGlobals {
-    self_entity: *mut i32,
-    other: *mut i32,
-    world: *mut i32,
-    time: *mut f32,
-    frametime: *mut f32,
-    force_retouch: *mut f32,
-    mapname: *mut i32,
-    startspot: *mut i32,
-    deathmatch: *mut f32,
 }
 
 // Land drivers may cast qsockaddr to sockaddr_in.

@@ -20,6 +20,7 @@ static edict_t players[2];
 server_t sv;
 server_static_t svs = {.maxclients = 1, .clients = clients};
 static float serverflags;
+sv_globals_t sv_globals = {.serverflags = &serverflags};
 static dprograms_t quake, hexen2, linked;
 dprograms_t *progs, *pr_qplayer_image;
 
@@ -34,7 +35,6 @@ const sv_main_datagram_facts_t SvMainDatagram_TargetFacts = {
 	.client_message = offsetof (client_t, message)
 };
 const size_t SvMain_ItemsOffset = offsetof (entvars_t, items);
-float *SvMain_GlobalServerFlags (void) { return &serverflags; }
 
 static struct {
 	eval_t current, shells, nails, rockets, cells;

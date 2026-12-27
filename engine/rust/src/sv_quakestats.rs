@@ -3,7 +3,7 @@
 // and quake_stats.h.
 // Copyright (C) 2026 Hexenwail contributors.
 
-use crate::server_client_h2::{sv, svs};
+use crate::server_client_h2::{sv, sv_globals, svs};
 use core::ffi::{c_char, c_int, CStr};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteLong};
@@ -14,7 +14,6 @@ extern "C" {
     static mut progs: *const Program;
     static mut pr_qplayer_image: *const Program;
     static SvMain_ItemsOffset: usize;
-    fn SvMain_GlobalServerFlags() -> *mut f32;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
 }
 
@@ -63,7 +62,7 @@ unsafe fn write_stats(client: *mut u8, ent: *mut u8, slot: usize, hud: Hud, forc
     let f = facts();
     // Rust's f32 -> i32 truncates, saturates and maps NaN to zero. Only
     // then narrow to protocol 15 widths. Keep the axe (4096) intact.
-    let items = vf(ent, SvMain_ItemsOffset) as c_int | ((*SvMain_GlobalServerFlags() as c_int) << 28);
+    let items = vf(ent, SvMain_ItemsOffset) as c_int | ((*sv_globals.serverflags as c_int) << 28);
     let stats: [(_, _); STAT_COUNT] = [
         (31, hud as c_int), // STAT_QUAKEHUD must precede the values it selects.
         (0, vf(ent, f.v_health) as c_int as i16 as c_int),

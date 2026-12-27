@@ -229,11 +229,8 @@ typedef struct sv_main_inv_facts_s
 
 extern const sv_main_inv_facts_t	SvMainInv_TargetFacts;
 
-float		*SvMain_GlobalServerFlags (void); /* sv_globals.serverflags */
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
- * readout.  Every server_t, server_static_t, client_t, edict_t, entvars_t,
- * dprograms_t, dfunction_t, sv_globals_t, qmodel_t and texture_t member is
- * an offset into the object the matching accessor below returns.  The two
+ * readout. Remaining offsets cover client, edict, inventory and model data. The two
  * build facts stand in for SV_SpawnServer's `#if !defined(SERVERONLY)' and
  * `#ifdef GLQUAKE' arms: this file is compiled per target, so it answers
  * them for the target, and the one Rust archive branches on the answer. */
@@ -271,12 +268,6 @@ typedef struct sv_main_spawn_facts_s
 	/* the hunk allocations' element sizes, and ex_item_t */
 	size_t	client_state2_size, ex_item_size, ex_item_id, ex_item_icon;
 	size_t	ex_inventory_page_size;
-	/* dprograms_t and dfunction_t */
-	size_t	progs_numfunctions, progs_entityfields;
-	size_t	function_size, function_first_statement;
-	/* sv_globals_t's pointer members */
-	size_t	g_coop, g_deathmatch, g_randomclass, g_mapname, g_startspot;
-	size_t	g_serverflags;
 	/* qmodel_t */
 	size_t	qmodel_name, qmodel_numsubmodels, qmodel_lightdata;
 	size_t	qmodel_visdata, qmodel_entities;
@@ -290,9 +281,6 @@ typedef struct sv_main_spawn_facts_s
 
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
 
-unsigned char	*SvMainSpawn_Globals (void);		/* &sv_globals */
-unsigned char	*SvMainSpawn_Progs (void);		/* progs */
-unsigned char	*SvMainSpawn_Functions (void);		/* pr_functions */
 /* client builds' globals and calls; NULL, and calls that do nothing, in
  * h2ded, where sv_main_spawn.rs never reaches them (client_build is 0) */
 float		*SvMainSpawn_CenterTimeOff (void);	/* &scr_centertime_off */
@@ -323,8 +311,6 @@ typedef struct sv_main_init_facts_s
 	size_t	localmodel_size;
 	/* edict_t's v, then entvars_t members relative to v */
 	size_t	edict_v, v_nextthink, v_classname, v_model, v_think, v_touch, v_use;
-	/* dfunction_t */
-	size_t	function_size, function_s_name;
 	/* the cvars, in the order SV_Init registers them */
 	struct cvar_s	*sv_maxvelocity, *sv_gravity, *sv_friction, *sv_edgefriction;
 	struct cvar_s	*sv_stopspeed, *sv_maxspeed, *sv_accelerate, *sv_altnoclip;

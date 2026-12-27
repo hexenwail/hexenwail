@@ -88,7 +88,7 @@ size_t		SvMainSpawnFacts_sizeof (void);
 size_t		SvMainSpawnFacts_offsetof_ss_active (void);
 size_t		SvMainSpawnFacts_offsetof_client_edict (void);
 size_t		SvMainSpawnFacts_offsetof_ex_item_size (void);
-size_t		SvMainSpawnFacts_offsetof_g_serverflags (void);
+size_t		SvMainSpawnFacts_offsetof_qmodel_name (void);
 size_t		SvMainSpawnFacts_offsetof_localmodel_size (void);
 
 /* ---- the engine's storage ---- */
@@ -1002,16 +1002,6 @@ static int check_facts (void)
 	CKZ (ex_item_id, offsetof (ex_item_t, id));
 	CKZ (ex_item_icon, offsetof (ex_item_t, icon));
 	CKZ (ex_inventory_page_size, sizeof (ex_inventory_page_t));
-	CKZ (progs_numfunctions, offsetof (dprograms_t, numfunctions));
-	CKZ (progs_entityfields, offsetof (dprograms_t, entityfields));
-	CKZ (function_size, sizeof (dfunction_t));
-	CKZ (function_first_statement, offsetof (dfunction_t, first_statement));
-	CKZ (g_coop, offsetof (sv_globals_t, coop));
-	CKZ (g_deathmatch, offsetof (sv_globals_t, deathmatch));
-	CKZ (g_randomclass, offsetof (sv_globals_t, randomclass));
-	CKZ (g_mapname, offsetof (sv_globals_t, mapname));
-	CKZ (g_startspot, offsetof (sv_globals_t, startspot));
-	CKZ (g_serverflags, offsetof (sv_globals_t, serverflags));
 	CKZ (qmodel_name, offsetof (qmodel_t, name));
 	CKZ (qmodel_numsubmodels, offsetof (qmodel_t, numsubmodels));
 	CKZ (qmodel_lightdata, offsetof (qmodel_t, lightdata));
@@ -1041,7 +1031,7 @@ static int check_facts (void)
 	    SvMainSpawnFacts_offsetof_ss_active () != offsetof (sv_main_spawn_facts_t, ss_active) ||
 	    SvMainSpawnFacts_offsetof_client_edict () != offsetof (sv_main_spawn_facts_t, client_edict) ||
 	    SvMainSpawnFacts_offsetof_ex_item_size () != offsetof (sv_main_spawn_facts_t, ex_item_size) ||
-	    SvMainSpawnFacts_offsetof_g_serverflags () != offsetof (sv_main_spawn_facts_t, g_serverflags) ||
+	    SvMainSpawnFacts_offsetof_qmodel_name () != offsetof (sv_main_spawn_facts_t, qmodel_name) ||
 	    SvMainSpawnFacts_offsetof_localmodel_size () != offsetof (sv_main_spawn_facts_t, localmodel_size)) {
 		printf ("facts mismatch: the Rust SvMainSpawnFacts layout differs from sv_main_spawn_facts_t\n");
 		bad = 1;
