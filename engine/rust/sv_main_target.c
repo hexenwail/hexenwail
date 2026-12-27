@@ -11,7 +11,13 @@
 
 #include "sv_sound_target.inc"
 
-const size_t SvMain_ModelNumleafs = offsetof (qmodel_t, numleafs);
+#if defined(SERVERONLY)
+const int SvMain_ModelKind = 0;
+#elif defined(GLQUAKE)
+const int SvMain_ModelKind = 2;
+#else
+const int SvMain_ModelKind = 1;
+#endif
 COMPILE_TIME_ASSERT(h2_pvs_capacity, MAX_MAP_LEAFS == 65535);
 
 COMPILE_TIME_ASSERT(inventory_slots, MAX_INVENTORY_EX == 32 && MAX_QPATH == 64);
@@ -61,24 +67,7 @@ void SV_CreateBaseline (void)
 	}
 }
 
-#if !defined(SERVERONLY) && defined(GLQUAKE)
-#define SV_MAIN_CONNECT_MODEL_EFFECTS	1
-#else
-#define SV_MAIN_CONNECT_MODEL_EFFECTS	0
-#endif
-
-const sv_main_connect_facts_t SvMainConnect_TargetFacts =
-{
-	ENGINE_VERSION,
-	SV_MAIN_CONNECT_MODEL_EFFECTS,
-#if SV_MAIN_CONNECT_MODEL_EFFECTS
-	offsetof (qmodel_t, ex_flags), offsetof (qmodel_t, glow_settings),
-#else
-	0, 0,
-#endif
-};
-
-const size_t SvMain_ModelEntities = offsetof (qmodel_t, entities);
+const double SvMain_EngineVersion = ENGINE_VERSION;
 
 /* Keep recovery on this side of the save stream ABI. */
 extern int SV_TryLoadInventory (FILE *file);
@@ -104,7 +93,6 @@ void SV_LoadInventory (FILE *file)
 /* qboolean is an enum; the Rust reads and writes these members as int */
 COMPILE_TIME_ASSERT(sv_main_spawn_qboolean, sizeof (qboolean) == sizeof (int));
 
-extern	char		localmodels[MAX_MODELS][8];
 #if SV_MAIN_SPAWN_CLIENT
 /* gl_screen.c's / screen.c's; no header declares it (sv_main.c had its own) */
 extern	float		scr_centertime_off;
@@ -112,6 +100,12 @@ static const sv_loading_t sv_loading = {
 	&scr_centertime_off, &total_loading_size, &current_loading_size,
 	&loading_stage, D_ShowLoadingSize, SCR_EndLoadingPlaque
 };
+#endif
+
+COMPILE_TIME_ASSERT(sv_model_name_first, offsetof (qmodel_t, name) == 0);
+#if SV_MAIN_SPAWN_CLIENT
+COMPILE_TIME_ASSERT(sv_texture_header, offsetof (texture_t, name) == 0 &&
+		    offsetof (texture_t, width) == 16 && offsetof (texture_t, height) == 20);
 #endif
 
 const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
@@ -126,30 +120,12 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 #else
 	NULL,
 #endif
-	_PRINT_NORMAL, _PRINT_DEVEL, _PRINT_SAFE,
-	MAPCHECK_FAILED, MAPCHECK_PARTIAL, MAPCHECK_OK, MAPCHECK_NA,
-	MAX_OSPATH, SOLID_BSP, MOVETYPE_PUSH,
-	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels),
-	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
-#if SV_MAIN_SPAWN_CLIENT
-	offsetof (qmodel_t, numtextures), offsetof (qmodel_t, textures),
-	offsetof (texture_t, name), offsetof (texture_t, width),
-	offsetof (texture_t, height),
-#else
-	0, 0, 0, 0, 0,
-#endif
 };
 
 const sv_main_init_facts_t SvMainInit_TargetFacts =
 {
-	_PRINT_NORMAL, _PRINT_SAFE, _PRINT_TERMONLY,
-#if SV_MAIN_SPAWN_CLIENT
-	CON_REPORT_FLAGS(SYS) | _PRINT_DEVEL,
-#else
-	0,
-#endif
-	MAX_MODELS, HW_VERSION_NUM, FS_USERDIR,
-	sizeof (localmodels[0]),
+	SV_MAIN_SPAWN_CLIENT,
+	HW_VERSION_NUM, FS_USERDIR,
 	sizeof(server_t), sizeof(server_static_t), sizeof(client_t),
 	offsetof(server_t, datagram), offsetof(server_t, signon)
 };

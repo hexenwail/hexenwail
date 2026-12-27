@@ -369,6 +369,9 @@ mod sv_appearance;
 #[cfg(any(feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_init", feature = "sv_main_connect"))]
 pub mod sv_settings_h2;
 
+#[cfg(any(feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_inv", feature = "sv_main_connect"))]
+pub mod sv_model_h2;
+
 // Hexen II's sv_main.c sound and particle messages and protocol limits
 // (#469 slice A).
 #[cfg(feature = "sv_main_sound")]

@@ -13,14 +13,6 @@ pub const MIN_EDICTS: i32 = 256;
 pub const MAX_QPATH: usize = 64;
 pub const SKYBOX_SIZE: usize = 64;
 
-// qmodel_t differs across renderers and the dedicated server.
-pub unsafe fn entities(world: *mut u8) -> *mut c_char {
-    extern "C" {
-        static SvMain_ModelEntities: usize;
-    }
-    *world.add(SvMain_ModelEntities).cast::<*mut c_char>()
-}
-
 pub const MAX_EDICTS: i32 = 32000;
 pub const SIGNON_BUFFERS: usize = 48;
 pub const SIGNON_SIZE: usize = NET_MAXMESSAGE / 2;
@@ -62,9 +54,12 @@ pub struct ClientState2 {
     pub frames: [ClientFrames; MAX_FRAMES + 2],
 }
 
+pub type LocalModel = [c_char; 8];
+pub type LocalModels = [LocalModel; MAX_MODELS];
+
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
-pub static mut localmodels: [[c_char; 8]; MAX_MODELS] = [[0; 8]; MAX_MODELS];
+pub static mut localmodels: LocalModels = [[0; 8]; MAX_MODELS];
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub static mut current_skill: i32 = 0;

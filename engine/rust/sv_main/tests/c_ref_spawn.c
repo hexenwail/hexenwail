@@ -3,8 +3,7 @@
  * c_ref_spawn.c -- the C original of sv_main.c's SV_SpawnServer and its
  * map_checks readout (E2 / slice E of #469). map/tests/spawn.sh selects
  * sv_main_spawn_h2.c via SV_FIXTURE. Only the generator links c_*; both
- * sides call the harness's recorders, and SV_PrintMapCheck, which stays C,
- * is engine/rust/sv_main_variadic.c's for both.
+ * sides call the harness recorders.
  *
  * Unlike the earlier slices' c_ref files, `static' is NOT defined away
  * around the include: SV_SpawnServer's `static char dummy[8]' is the
@@ -15,6 +14,7 @@
 
 #include "quakedef.h"
 #include "sv_main_target.h"
+#include "mapcheck.h"
 
 /* sv_main.c's file-scope declarations the fixture's text relies on: sv_main.c
  * defines these above the moved functions, or (scr_centertime_off) declares

@@ -16,22 +16,8 @@
 
 #include "sv_sound_target.h"
 
-extern const size_t SvMain_ModelNumleafs;
-
-/* sv_main_connect.rs (#469 slice D) */
-typedef struct sv_main_connect_facts_s
-{
-	/* ENGINE_VERSION, a double literal in the C */
-	double	engine_version;
-	/* qmodel_t model effects: 1 when the target compiles the
-	 * !SERVERONLY && GLQUAKE block of SV_SendServerinfo, else 0.
-	 * The two offsets are only read when model_effects is 1. */
-	int	model_effects;
-	size_t	qmodel_ex_flags, qmodel_glow_settings;
-} sv_main_connect_facts_t;
-
-extern const sv_main_connect_facts_t	SvMainConnect_TargetFacts;
-
+extern const int SvMain_ModelKind;
+extern const double SvMain_EngineVersion;
 
 typedef enum
 {
@@ -50,23 +36,9 @@ typedef enum
 sv_baseline_result_t SvMain_TryCreateBaseline (void);
 void SV_CreateBaseline (void);
 
-extern const size_t SvMain_ModelEntities;
-
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
  * readout. Loading state is absent on dedicated builds; only GL builds
  * provide the texture flush flag. */
-
-/* sv_main.c's map_checks status, for SV_PrintMapCheck (sv_main_variadic.c) */
-typedef enum
-{
-	MAPCHECK_FAILED,
-	MAPCHECK_PARTIAL,
-	MAPCHECK_OK,
-	MAPCHECK_NA		/* passes because it does not apply here */
-} mapcheck_t;
-
-/* C-variadic, so it stays C (sv_main_variadic.c); sv_main_spawn.rs calls it */
-void	SV_PrintMapCheck (mapcheck_t status, const char *format, ...);
 
 typedef struct sv_loading_s
 {
@@ -80,18 +52,6 @@ typedef struct sv_main_spawn_facts_s
 {
 	const sv_loading_t *loading;
 	int *flush_textures;
-	/* printsys.h's flags, the mapcheck_t values */
-	int	print_normal, print_devel, print_safe;
-	int	mapcheck_failed, mapcheck_partial, mapcheck_ok, mapcheck_na;
-	/* header constants */
-	int	max_ospath, solid_bsp, movetype_push;
-	/* qmodel_t */
-	size_t	qmodel_name, qmodel_numsubmodels, qmodel_lightdata;
-	size_t	qmodel_visdata;
-	/* qmodel_t's texture list and texture_t: read only when client_build
-	 * is 1 (h2ded's sv_model.h has neither), and 0 otherwise */
-	size_t	qmodel_numtextures, qmodel_textures;
-	size_t	texture_name, texture_width, texture_height;
 } sv_main_spawn_facts_t;
 
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
@@ -100,13 +60,9 @@ extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
  * SV_Edicts and Sv_Edicts_f. */
 typedef struct sv_main_init_facts_s
 {
-	/* printsys.h's flags */
-	int	print_normal, print_safe, print_termonly;
-	int	print_diag_sys;	/* zero on the dedicated server */
-	/* quakedef.h's MAX_MODELS and HW_VERSION_NUM; quakefs.h's FS_USERDIR */
-	int	max_models, hw_version_num, fs_userdir;
-	/* sizeof localmodels[0] */
-	size_t	localmodel_size;
+	int	client_build;
+	/* quakedef.h's HW_VERSION_NUM; quakefs.h's FS_USERDIR */
+	int	hw_version_num, fs_userdir;
 	size_t server_size, server_static_size, client_size, server_datagram, server_signon;
 } sv_main_init_facts_t;
 

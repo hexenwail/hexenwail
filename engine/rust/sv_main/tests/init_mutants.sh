@@ -13,11 +13,8 @@
 # Needs perl, cargo, cc -- run inside `nix develop`.
 #
 # EQUIVALENT, with proofs:
-#   * "localmodel bound one tighter": write_localmodel aborts when "*<i>" and
-#     its NUL do not fit.  SV_Init calls it for i < MAX_MODELS = 2048, at most
-#     four digits, six bytes with the star and the NUL, against
-#     sizeof localmodels[0] = 8; the bound changes the answer only for names
-#     of seven or more bytes, which no i reaches.
+#   * "localmodel bound one tighter": even one extra byte fits: four digits,
+#     a star and a NUL take six bytes of each eight-byte slot.
 #   * "argc - 1 without wrapping": argc - 1 overflows only for
 #     argc == INT_MIN; release builds wrap either way (no overflow checks),
 #     so the two spellings compile to the same code.
@@ -49,9 +46,9 @@ export HARNESS_FAIL_FAST=1
 mutants=(
 	'CONTROL|a comment changes|s/initialize King of Hill to world/initialize the King of Hill to world/'
 	# Max_Edicts_f
-	'KILL|max_edicts note without a map|s/if sv\.active != 0 \{\n        CON_Printf\(\n            facts\(\).print_normal/if true {\n        CON_Printf(\n            facts().print_normal/'
-	'KILL|max_edicts note only for active 1|s/if sv\.active != 0 \{\n        CON_Printf\(\n            facts\(\).print_normal/if sv.active == 1 {\n        CON_Printf(\n            facts().print_normal/'
-	'KILL|max_edicts note printed safe|s/facts\(\).print_normal as c_uint,\n            c"max_edicts/facts().print_safe as c_uint,\n            c"max_edicts/'
+	'KILL|max_edicts note without a map|s/if sv\.active != 0 \{\n        CON_Printf\(\n            PRINT_NORMAL/if true {\n        CON_Printf(\n            PRINT_NORMAL/'
+	'KILL|max_edicts note only for active 1|s/if sv\.active != 0 \{\n        CON_Printf\(\n            PRINT_NORMAL/if sv.active == 1 {\n        CON_Printf(\n            PRINT_NORMAL/'
+	'KILL|max_edicts note printed safe|s/PRINT_NORMAL,\n            c"max_edicts/PRINT_SAFE,\n            c"max_edicts/'
 	# SV_Protocol_f
 	'KILL|argc 0 shows instead of usage|s/        1 => \{/        0 | 1 => {/'
 	'KILL|argc 3 parses instead of usage|s/        2 => \{/        2 | 3 => {/'
@@ -63,15 +60,15 @@ mutants=(
 	'KILL|the verb marks userset 2|s/(            sv_protocol_userset = )TRUE/${1}2/'
 	'KILL|the verb does not store|s/\n            \*protocol = i;\n/\n/'
 	'KILL|next-map note without a map|s/if sv\.active != 0 \{\n                CON_Printf/if true {\n                CON_Printf/'
-	'KILL|usage printed normal|s/f.print_safe as c_uint, c"usage/f.print_normal as c_uint, c"usage/'
+	'KILL|usage printed normal|s/PRINT_SAFE, c"usage/PRINT_NORMAL, c"usage/'
 	# write_localmodel and the loop
 	'KILL|model digits reversed|s/digits\[len - 1 - k\]/digits[k]/'
-	'KILL|model name not terminated|s/\n    \*dst.add\(1 \+ len\) = 0;\n/\n/'
-	'KILL|model name without its star|s/\*dst = b.\*. as c_char;/*dst = b'"'"'#'"'"' as c_char;/'
-	'KILL|model slot padded with a NUL|s/(\*dst.add\(1 \+ len\) = 0;\n)/$1    *dst.add(size - 1) = 0;\n/'
-	'EQUIVALENT|localmodel bound one tighter|s/if len \+ 2 > size/if len + 3 > size/'
-	'KILL|last model unnamed|s/while i < f.max_models \{/while i < f.max_models - 1 {/'
-	'KILL|model slots overlap|s/i as usize \* f.localmodel_size/i as usize * (f.localmodel_size - 1)/'
+	'KILL|model name not terminated|s/\n    dst\[1 \+ len\] = 0;\n/\n/'
+	'KILL|model name without its star|s/dst\[0\] = b.\*. as c_char;/dst[0] = b'"'"'#'"'"' as c_char;/'
+	'KILL|model slot padded with a NUL|s/(dst\[1 \+ len\] = 0;\n)/$1    dst[dst.len() - 1] = 0;\n/'
+	'EQUIVALENT|localmodel bound one tighter|s/DIGITS \+ 2 <=/DIGITS + 3 <=/'
+	'KILL|last model unnamed|s/0\.\.map::MAX_MODELS \{/0..map::MAX_MODELS - 1 {/'
+	'KILL|model slots overlap|s/mut localmodels\[i\]/mut localmodels[i \& !1]/'
 	# SV_Init's registrations
 	'KILL|sv_sound_distance not registered|s/\n    Cvar_RegisterVariable\(&raw mut settings::sv_sound_distance\);\n/\n/'
 	'KILL|two registrations swapped|s/Cvar_RegisterVariable\(&raw mut settings::sv_update_player\);\n    Cvar_RegisterVariable\(&raw mut settings::sv_update_monsters\);/Cvar_RegisterVariable(&raw mut settings::sv_update_monsters);\n    Cvar_RegisterVariable(&raw mut settings::sv_update_player);/'
@@ -91,7 +88,7 @@ mutants=(
 	'KILL|-protocol does not mark userset|s/\n        sv_protocol_userset = TRUE;\n    \}/\n    }/'
 	'KILL|a bad protocol is not fatal|s/if p.is_null\(\) \{/if false {/'
 	'KILL|Sys_Error reports 0|s/as_ptr\(\),\n            \*protocol,\n            PROTOCOL_RAVEN_111/as_ptr(),\n            0,\n            PROTOCOL_RAVEN_111/'
-	'KILL|startup line printed normal|s/f.print_termonly as c_uint/f.print_normal as c_uint/'
+	'KILL|startup line printed normal|s/PRINT_TERMONLY,\n            c"Server using/PRINT_NORMAL,\n            c"Server using/'
 	# SV_Edicts
 	'KILL|file in another base|s/FS_MakePath\(f.fs_userdir,/FS_MakePath(f.fs_userdir + 1,/'
 	'KILL|file opened for append|s/c"w".as_ptr\(\)\);/c"a".as_ptr());/'
@@ -113,7 +110,7 @@ mutants=(
 	'KILL|class column right-aligned|s/%-30s %-30s %-40s/%30s %-30s %-40s/'
 	# Sv_Edicts_f
 	'KILL|map check inverted|s/if sv\.active == 0 \{/if sv.active != 0 {/'
-	'KILL|no-map message printed safe|s/facts\(\).print_normal as c_uint,\n            c"This command/facts().print_safe as c_uint,\n            c"This command/'
+	'KILL|no-map message printed safe|s/PRINT_NORMAL,\n            c"This command/PRINT_SAFE,\n            c"This command/'
 	'KILL|runs without a map|s/(running a map\\n".as_ptr\(\),\n        \);\n)        return;\n/$1/'
 	'KILL|default file renamed|s/c"edicts.txt".as_ptr\(\)/c"edict.txt".as_ptr()/'
 	'KILL|a named file ignored at argc 2|s/if Cmd_Argc\(\) < 2 \{/if Cmd_Argc() < 3 {/'

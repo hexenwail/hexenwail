@@ -1184,12 +1184,6 @@ function(engine_rs_attach tgt variant)
     if(_h2_sv_effect_feature GREATER -1)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_effect_h2_target.c)
     endif()
-    # E2 / slice E: SV_PrintMapCheck, the C-variadic half of the map_checks
-    # readout sv_main_spawn.rs prints.  See the file's header.
-    list(FIND ARGN sv_main_spawn _h2_sv_main_spawn_feature)
-    if(_h2_sv_main_spawn_feature GREATER -1)
-        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_main_variadic.c)
-    endif()
 
     # HexenWorld's sv_ents.c ports (#469 slice G): hwsv's layouts, the fat
     # PVS storage and sv_alpha_field_ofs.  Only hwsv links the feature.

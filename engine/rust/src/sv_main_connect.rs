@@ -46,8 +46,7 @@
 //     NET_CheckNewConnections; the full-server Sys_Error aborts, as C's
 //     does (FUNC_NORETURN).
 //   * The model-effects loop honors the target's build: the
-//     `!SERVERONLY && GLQUAKE` block runs only when the facts say the
-//     target compiled it (sv_main_target.c sets model_effects).
+//     `!SERVERONLY && GLQUAKE` block runs only on the GL model layout.
 //   * SV_SendReconnect's `#if !defined(SERVERONLY)` listen-server arm is
 //     a runtime `isDedicated` check instead: h2ded defines
 //     isDedicated true, so it is dead there exactly where the C's #if
@@ -98,18 +97,9 @@ const GAME_COOP: c_int = 0;
 const GAME_DEATHMATCH: c_int = 1;
 const ENTALPHA_DEFAULT: c_int = 0;
 
-/// sv_main_target.h's `sv_main_connect_facts_t`.
-#[repr(C)]
-pub struct SvMainConnectFacts {
-    pub engine_version: c_double,
-    pub model_effects: c_int,
-    pub qmodel_ex_flags: usize,
-    pub qmodel_glow_settings: usize,
-}
+use crate::sv_model_h2::{GlModel, Kind, SvMain_ModelKind};
 
-/// printsys.h: Con_Printf is _PRINT_NORMAL, Con_DPrintf _PRINT_DEVEL.
-const PRINT_NORMAL: c_uint = 0;
-const PRINT_DEVEL: c_uint = 2;
+use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
 #[cfg(feature = "cmd")]
 use crate::cmd::cmd_source;
@@ -143,7 +133,7 @@ extern "C" {
 }
 
 extern "C" {
-    static SvMainConnect_TargetFacts: SvMainConnectFacts;
+    static SvMain_EngineVersion: c_double;
     static mut pr_crc: c_ushort;
     static mut net_activeconnections: c_int;
     static mut isDedicated: c_int;
@@ -155,11 +145,6 @@ extern "C" {
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
     fn PR_GetString(num: c_int) -> *const c_char;
     fn strcmp(s1: *const c_char, s2: *const c_char) -> c_int;
-}
-
-#[inline(always)]
-unsafe fn facts() -> &'static SvMainConnectFacts {
-    &*(&raw const SvMainConnect_TargetFacts)
 }
 
 /// Copy a byte string into `buf`; returns bytes written.
@@ -403,7 +388,6 @@ unsafe fn signon_buffer_size(i: c_int) -> c_int {
 /// SV_SendServerinfo: the first reliable message to a connected client.
 #[no_mangle]
 pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
-    let f = facts();
     let msg = &raw mut (*client).message;
 
     MSG_WriteByte(msg, SVC_PRINT);
@@ -414,7 +398,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     message[n] = 2;
     n += 1;
     n += write_str(&mut message[n..], b"\nVERSION ");
-    n += fmt_4_2f(&mut message[n..], f.engine_version);
+    n += fmt_4_2f(&mut message[n..], SvMain_EngineVersion);
     n += write_str(&mut message[n..], b" SERVER (");
     n += fmt_int(&mut message[n..], pr_crc as c_int);
     n += write_str(&mut message[n..], b" CRC)");
@@ -492,8 +476,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     MSG_WriteByte(msg, 0);
 
     if proto >= PROTOCOL_UH2_114 {
-        // send model effects.  The inner block is the target's
-        // !SERVERONLY && GLQUAKE code, via the model_effects fact.
+        // Only GL builds send model effects.
         let models = (&raw mut sv.map.models).cast::<*mut u8>();
         i = 1;
         while i < MAX_MODELS as c_int {
@@ -501,14 +484,12 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
             if s.is_null() {
                 break;
             }
-            if f.model_effects != 0 {
-                let model = *models.add(i as usize);
-                if !model.is_null()
-                    && *(model.add(f.qmodel_ex_flags) as *mut c_int) != 0
-                {
+            if matches!(SvMain_ModelKind, Kind::Gl) {
+                let model = (*models.add(i as usize)).cast::<GlModel>();
+                if !model.is_null() && GlModel::flags(model) != 0 {
                     MSG_WriteString(msg, s);
-                    MSG_WriteShort(msg, *(model.add(f.qmodel_ex_flags) as *mut c_int));
-                    let glow = model.add(f.qmodel_glow_settings).cast::<f32>();
+                    MSG_WriteShort(msg, GlModel::flags(model));
+                    let glow = (&raw const (*model).glow).cast::<f32>();
                     MSG_WriteFloat(msg, *glow.add(0));
                     MSG_WriteFloat(msg, *glow.add(1));
                     MSG_WriteFloat(msg, *glow.add(2));
