@@ -107,9 +107,7 @@ pub struct SvMainConnectFacts {
     pub qmodel_glow_settings: usize,
 }
 
-/// printsys.h: Con_Printf is _PRINT_NORMAL, Con_DPrintf _PRINT_DEVEL.
-const PRINT_NORMAL: c_uint = 0;
-const PRINT_DEVEL: c_uint = 2;
+use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
 #[cfg(feature = "cmd")]
 use crate::cmd::cmd_source;

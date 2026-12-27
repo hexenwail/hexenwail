@@ -218,7 +218,7 @@ mutants=(
 	'final loading reset dropped|s~\Q    if !f.loading.is_null() {\E\n\s*\Qloading_done();\E\n\s*\}\n    Ok\(\(\)\)~    Ok(())~'
 	# the checklist
 	'header uses the full model path|s~\QCOM_SkipPath((&raw mut sv.map.modelname).cast::<c_char>())\E~(&raw mut sv.map.modelname).cast::<c_char>()~'
-	'header flag normal|s~\Qlet safe = f.print_safe as c_uint;\E~let safe = f.print_normal as c_uint;~'
+	'header flag normal|s~\Qlet safe = PRINT_SAFE;\E~let safe = PRINT_NORMAL;~'
 	'warning for every result|s~\Qif matches!(status, MapCheck::Failed | MapCheck::Partial) {\E~if true {~'
 	'ok mark missing|s~\QMapCheck::Ok => b'\''x'\'',\E~MapCheck::Ok => b'\''-'\'',~'
 	'lightdata test inverted|s~\Q(*ptr_at::<u8>(worldmodel(), f.qmodel_lightdata)).is_null()\E~(*ptr_at::<u8>(worldmodel(), f.qmodel_lightdata)).is_null() == false~'

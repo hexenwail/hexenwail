@@ -966,9 +966,6 @@ static int check_facts (void)
 	if (f->flush_textures != NULL)
 #endif
 		bad = 1;
-	CKI (print_normal, _PRINT_NORMAL);
-	CKI (print_devel, _PRINT_DEVEL);
-	CKI (print_safe, _PRINT_SAFE);
 	CKI (max_ospath, MAX_OSPATH);
 	CKI (solid_bsp, SOLID_BSP);
 	CKI (movetype_push, MOVETYPE_PUSH);

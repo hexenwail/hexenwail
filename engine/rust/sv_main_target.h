@@ -68,8 +68,6 @@ typedef struct sv_main_spawn_facts_s
 {
 	const sv_loading_t *loading;
 	int *flush_textures;
-	/* printsys.h flags */
-	int	print_normal, print_devel, print_safe;
 	/* header constants */
 	int	max_ospath, solid_bsp, movetype_push;
 	/* qmodel_t */
@@ -87,9 +85,7 @@ extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
  * SV_Edicts and Sv_Edicts_f. */
 typedef struct sv_main_init_facts_s
 {
-	/* printsys.h's flags */
-	int	print_normal, print_safe, print_termonly;
-	int	print_diag_sys;	/* zero on the dedicated server */
+	int	client_build;
 	/* quakedef.h's MAX_MODELS and HW_VERSION_NUM; quakefs.h's FS_USERDIR */
 	int	max_models, hw_version_num, fs_userdir;
 	/* sizeof localmodels[0] */

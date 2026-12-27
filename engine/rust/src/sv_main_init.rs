@@ -67,6 +67,7 @@
 //     QuakeC only store valid function numbers there; the port indexes the
 //     same way and reads the same byte.
 
+use crate::server_client_h2::{PRINT_DIAG_SYS, PRINT_NORMAL, PRINT_SAFE, PRINT_TERMONLY};
 use crate::server_client_h2::{
     PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
 };
@@ -79,10 +80,7 @@ use crate::cvar::CvarC;
 /// sv_main_target.h's `sv_main_init_facts_t`.
 #[repr(C)]
 pub struct SvMainInitFacts {
-    pub print_normal: c_int,
-    pub print_safe: c_int,
-    pub print_termonly: c_int,
-    pub print_diag_sys: c_int,
+    pub client_build: c_int,
     pub max_models: c_int,
     pub hw_version_num: c_int,
     pub fs_userdir: c_int,
@@ -212,7 +210,7 @@ unsafe fn facts() -> &'static SvMainInitFacts {
 unsafe extern "C" fn max_edicts_f(_var: *mut CvarC) {
     if sv.active != 0 {
         CON_Printf(
-            facts().print_normal as c_uint,
+            PRINT_NORMAL,
             c"max_edicts will not take effect until the next map load.\n".as_ptr(),
         );
     }
@@ -221,8 +219,7 @@ unsafe extern "C" fn max_edicts_f(_var: *mut CvarC) {
 /// `SV_Protocol_f`: `sv_protocol` prints the protocol and its name;
 /// `sv_protocol N` sets it, for the next map, when SV_ProtocolName knows N.
 unsafe extern "C" fn sv_protocol_f() {
-    let f = facts();
-    let normal = f.print_normal as c_uint;
+    let normal = PRINT_NORMAL;
     let protocol = &raw mut sv_protocol;
 
     match Cmd_Argc() {
@@ -265,7 +262,7 @@ unsafe extern "C" fn sv_protocol_f() {
             }
         }
         _ => {
-            CON_Printf(f.print_safe as c_uint, c"usage: sv_protocol <protocol>\n".as_ptr());
+            CON_Printf(PRINT_SAFE, c"usage: sv_protocol <protocol>\n".as_ptr());
         }
     }
 }
@@ -394,16 +391,16 @@ pub unsafe extern "C" fn SV_Init() {
             PROTOCOL_HEXENWAIL_1,
         );
     }
-    if f.print_diag_sys != 0 {
+    if f.client_build != 0 {
         CON_Printf(
-            f.print_diag_sys as c_uint,
+            PRINT_DIAG_SYS,
             c"Server protocol: %i (%s)\n".as_ptr(),
             *protocol,
             p,
         );
     } else {
         CON_Printf(
-            f.print_termonly as c_uint,
+            PRINT_TERMONLY,
             c"Server using protocol %i (%s)\n".as_ptr(),
             *protocol,
             p,
@@ -426,7 +423,7 @@ pub unsafe extern "C" fn SV_Edicts(name: *const c_char) {
 
     let fh = Sys_fopen(FS_MakePath(f.fs_userdir, core::ptr::null_mut(), name), c"w".as_ptr());
     if fh.is_null() {
-        CON_Printf(f.print_normal as c_uint, c"Could not open %s\n".as_ptr(), name);
+        CON_Printf(PRINT_NORMAL, c"Could not open %s\n".as_ptr(), name);
         return;
     }
 
@@ -460,7 +457,7 @@ pub unsafe extern "C" fn SV_Edicts(name: *const c_char) {
 unsafe extern "C" fn sv_edicts_f() {
     if sv.active == 0 {
         CON_Printf(
-            facts().print_normal as c_uint,
+            PRINT_NORMAL,
             c"This command can only be executed on a server running a map\n".as_ptr(),
         );
         return;

@@ -70,9 +70,7 @@ const SND_MAX_PACKED_ENTITY: c_int = 1 << 13;
 const DEFAULT_SOUND_PACKET_VOLUME: c_int = 255;
 const DEFAULT_SOUND_PACKET_ATTENUATION: f64 = 1.0;
 
-/// printsys.h: Con_Printf is _PRINT_NORMAL, Con_DPrintf _PRINT_DEVEL.
-const PRINT_NORMAL: c_uint = 0;
-const PRINT_DEVEL: c_uint = 2;
+use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
 extern "C" {
     fn NUM_FOR_EDICT(e: *mut u8) -> c_int;
