@@ -22,9 +22,7 @@
 // hands those buffers to each client one per reliable message.  The C
 // originals moved verbatim into engine/rust/sv_main/tests/sv_main_connect_h2.c.
 //
-// Hexen II only, like the other sv_main_* slices.  The constants, the
-// client/server layouts and the globals come through
-// engine/rust/sv_main_target.c; the protocol numbers and per-protocol
+// Hexen II only. Target constants come from sv_main_target.c; protocol numbers and
 // limits through sv_main_sound.rs's SV_MaxDatagram/SV_MaxReliableMessage.
 //
 // C SEMANTICS KEPT
@@ -64,6 +62,10 @@
 //     to `%s` prints `(null)` under glibc, exactly as the C's does.
 
 use crate::sv_settings_h2::{coop, deathmatch};
+use crate::server_client_h2::map::{MAX_MODELS, MAX_SOUNDS, SIGNON_BUFFERS, SIGNON_SIZE};
+use crate::server_client_h2::{
+    PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
+};
 use crate::server_client_h2::{is_js19, sv, sv_protocol, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_int, c_uint, c_ushort, c_void};
 
@@ -72,7 +74,8 @@ use crate::msg_io::{
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
-use crate::sv_appearance::entalpha_encode;
+use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
+use crate::c_cast::cvt_c;
 use crate::sv_main_sound::{js_protocol19, write_angle, SV_MaxDatagram, SV_MaxReliableMessage};
 
 #[path = "sv_model_index.rs"]
@@ -80,86 +83,29 @@ mod model_index;
 
 #[path = "sv_baseline.rs"]
 mod baseline;
-type BaselineField = u8;
-type BaselineModel = u16;
+
+const SVC_SETVIEW: c_int = 5;
+const SVC_PRINT: c_int = 8;
+const SVC_STUFFTEXT: c_int = 9;
+const SVC_SERVERINFO: c_int = 11;
+const SVC_SPAWNBASELINE: c_int = 22;
+const SVC_SIGNONNUM: c_int = 25;
+const SVC_CDTRACK: c_int = 32;
+const SVC_MIDI_NAME: c_int = 36;
+const SVC_MOD_NAME: c_int = 54;
+const SVC_SKYBOX: c_int = 55;
+const GAME_COOP: c_int = 0;
+const GAME_DEATHMATCH: c_int = 1;
+const ENTALPHA_DEFAULT: c_int = 0;
 
 /// sv_main_target.h's `sv_main_connect_facts_t`.
 #[repr(C)]
 pub struct SvMainConnectFacts {
-    pub protocol_raven_111: c_int,
-    pub protocol_raven_112: c_int,
-    pub protocol_uqe_113: c_int,
-    pub protocol_uh2_114: c_int,
-    pub protocol_hexenwail_1: c_int,
-    pub msg_print: c_int,
-    pub msg_serverinfo: c_int,
-    pub msg_cdtrack: c_int,
-    pub msg_midi_name: c_int,
-    pub msg_mod_name: c_int,
-    pub msg_skybox: c_int,
-    pub msg_setview: c_int,
-    pub msg_signonnum: c_int,
-    pub msg_spawnbaseline: c_int,
-    pub msg_stufftext: c_int,
-    pub game_coop: c_int,
-    pub game_deathmatch: c_int,
-    pub max_models: c_int,
-    pub max_sounds: c_int,
-    pub max_signon_size: c_int,
-    pub max_signon_buffers: c_int,
-    pub entalpha_default: c_int,
     pub engine_version: c_double,
     pub model_effects: c_int,
     pub qmodel_ex_flags: usize,
     pub qmodel_glow_settings: usize,
-    pub client_state2_size: usize,
-    pub edict_v: usize,
-    pub edict_baseline: usize,
-    pub edict_free: usize,
-    pub v_origin: usize,
-    pub v_angles: usize,
-    pub v_frame: usize,
-    pub v_skin: usize,
-    pub v_scale: usize,
-    pub v_drawflags: usize,
-    pub v_abslight: usize,
-    pub v_model: usize,
-    pub v_modelindex: usize,
-    pub es_origin: usize,
-    pub es_angles: usize,
-    pub es_modelindex: usize,
-    pub es_frame: usize,
-    pub es_colormap: usize,
-    pub es_skin: usize,
-    pub es_scale: usize,
-    pub es_drawflags: usize,
-    pub es_abslight: usize,
-    pub es_alpha: usize,
-    pub es_clearcount: usize,
 }
-
-// Layout accessors, for engine/rust/tests/abi_layout.c (the facts table)
-// and the differential harness.
-macro_rules! accessor {
-    ($name:ident, $e:expr) => {
-        #[no_mangle]
-        pub extern "C" fn $name() -> usize {
-            $e
-        }
-    };
-}
-accessor!(
-    SvMainConnectFacts_sizeof,
-    core::mem::size_of::<SvMainConnectFacts>()
-);
-accessor!(
-    SvMainConnectFacts_offsetof_msg_spawnbaseline,
-    core::mem::offset_of!(SvMainConnectFacts, msg_spawnbaseline)
-);
-accessor!(
-    SvMainConnectFacts_offsetof_es_clearcount,
-    core::mem::offset_of!(SvMainConnectFacts, es_clearcount)
-);
 
 /// printsys.h: Con_Printf is _PRINT_NORMAL, Con_DPrintf _PRINT_DEVEL.
 const PRINT_NORMAL: c_uint = 0;
@@ -214,17 +160,6 @@ extern "C" {
 #[inline(always)]
 unsafe fn facts() -> &'static SvMainConnectFacts {
     &*(&raw const SvMainConnect_TargetFacts)
-}
-
-#[path = "sv_edict_fields.rs"]
-mod fields;
-use fields::{vf, vi};
-
-/// edict_t's `free` qboolean at an absolute offset from the edict start
-/// (it is NOT in entvars_t).
-#[inline(always)]
-unsafe fn vb(ent: *mut u8, off: usize) -> c_int {
-    *(ent.add(off) as *mut c_int)
 }
 
 /// Copy a byte string into `buf`; returns bytes written.
@@ -431,18 +366,17 @@ pub unsafe extern "C" fn SvMainConnect_TestFmt02d(buf: *mut u8, v: c_int) -> usi
 /// The name for the selected server wire format, or NULL for an unknown number.
 #[no_mangle]
 pub unsafe extern "C" fn SV_ProtocolName(protocol: c_int) -> *const c_char {
-    let f = facts();
-    if protocol == f.protocol_raven_111 {
+    if protocol == PROTOCOL_RAVEN_111 {
         c"Raven/H2/1.11".as_ptr()
     } else if is_js19(protocol) {
         c"jsHexen2/1.21".as_ptr()
-    } else if protocol == f.protocol_raven_112 {
+    } else if protocol == PROTOCOL_RAVEN_112 {
         c"Raven/MP/1.12".as_ptr()
-    } else if protocol == f.protocol_uqe_113 {
+    } else if protocol == PROTOCOL_UQE_113 {
         c"UQE/1.13".as_ptr()
-    } else if protocol == f.protocol_uh2_114 {
+    } else if protocol == PROTOCOL_UH2_114 {
         c"Raven/MP/1.14".as_ptr()
-    } else if protocol == f.protocol_hexenwail_1 {
+    } else if protocol == PROTOCOL_HEXENWAIL_1 {
         c"Hexenwail/1".as_ptr()
     } else {
         core::ptr::null()
@@ -472,7 +406,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     let f = facts();
     let msg = &raw mut (*client).message;
 
-    MSG_WriteByte(msg, f.msg_print);
+    MSG_WriteByte(msg, SVC_PRINT);
     // sprintf(message, "%c\nVERSION %4.2f SERVER (%i CRC)", 2,
     //         ENGINE_VERSION, pr_crc)
     let mut message = [0u8; 2048];
@@ -515,17 +449,17 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
         },
     );
 
-    MSG_WriteByte(msg, f.msg_serverinfo);
+    MSG_WriteByte(msg, SVC_SERVERINFO);
     MSG_WriteLong(msg, proto);
     MSG_WriteByte(msg, svs.maxclients);
 
     if coop.integer == 0 && deathmatch.integer != 0 {
-        MSG_WriteByte(msg, f.game_deathmatch);
-        if proto > f.protocol_raven_111 {
+        MSG_WriteByte(msg, GAME_DEATHMATCH);
+        if proto > PROTOCOL_RAVEN_111 {
             MSG_WriteShort(msg, crate::sv_settings_h2::sv_kingofhill);
         }
     } else {
-        MSG_WriteByte(msg, f.game_coop);
+        MSG_WriteByte(msg, GAME_COOP);
     }
 
     // send full levelname
@@ -535,7 +469,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     // array stops at MAX_MODELS/MAX_SOUNDS, as the C's `i <` guard does.
     let model_precache = (&raw const sv.map.model_precache).cast::<*const c_char>();
     let mut i = 1;
-    while i < f.max_models {
+    while i < MAX_MODELS as c_int {
         let s = *model_precache.add(i as usize);
         if s.is_null() {
             break;
@@ -547,7 +481,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
 
     let sound_precache = (&raw const sv.map.sound_precache).cast::<*const c_char>();
     i = 1;
-    while i < f.max_sounds {
+    while i < MAX_SOUNDS as c_int {
         let s = *sound_precache.add(i as usize);
         if s.is_null() {
             break;
@@ -557,12 +491,12 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     }
     MSG_WriteByte(msg, 0);
 
-    if proto >= f.protocol_uh2_114 {
+    if proto >= PROTOCOL_UH2_114 {
         // send model effects.  The inner block is the target's
         // !SERVERONLY && GLQUAKE code, via the model_effects fact.
         let models = (&raw mut sv.map.models).cast::<*mut u8>();
         i = 1;
-        while i < f.max_models {
+        while i < MAX_MODELS as c_int {
             let s = *model_precache.add(i as usize);
             if s.is_null() {
                 break;
@@ -609,28 +543,28 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     }
 
     // send music
-    MSG_WriteByte(msg, f.msg_cdtrack);
+    MSG_WriteByte(msg, SVC_CDTRACK);
     MSG_WriteByte(msg, sv.map.cd_track as c_int);
     MSG_WriteByte(msg, sv.map.cd_track as c_int);
 
-    MSG_WriteByte(msg, f.msg_midi_name);
+    MSG_WriteByte(msg, SVC_MIDI_NAME);
     MSG_WriteString(msg, (&raw const sv.map.midi_name).cast());
 
-    if proto >= f.protocol_uqe_113 {
-        MSG_WriteByte(msg, f.msg_mod_name);
+    if proto >= PROTOCOL_UQE_113 {
+        MSG_WriteByte(msg, SVC_MOD_NAME);
         MSG_WriteString(msg, (&raw const sv.map.mod_name).cast());
-        MSG_WriteByte(msg, f.msg_skybox);
+        MSG_WriteByte(msg, SVC_SKYBOX);
         MSG_WriteString(msg, (&raw const sv.map.skybox).cast());
     }
 
     // set view
-    MSG_WriteByte(msg, f.msg_setview);
+    MSG_WriteByte(msg, SVC_SETVIEW);
     let edict = (*client).edict.cast::<u8>();
     let edicts = sv.map.edicts.cast::<u8>();
     let edict_size = crate::server_client_h2::pr_edict_size as usize;
     MSG_WriteShort(msg, ((edict as usize - edicts as usize) / edict_size) as c_int);
 
-    MSG_WriteByte(msg, f.msg_signonnum);
+    MSG_WriteByte(msg, SVC_SIGNONNUM);
     MSG_WriteByte(msg, 1);
 
     (*client).sendsignon = 1;
@@ -643,7 +577,6 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
 /// SV_ConnectClient: initialize a client_t for a new net connection.
 /// Private: only SV_CheckForNewClients calls it.
 unsafe fn sv_connect_client(clientnum: c_int) {
-    let f = facts();
     let clients = svs.clients;
     let client = clients.add(clientnum as usize);
 
@@ -687,13 +620,7 @@ unsafe fn sv_connect_client(clientnum: c_int) {
         crate::net_loop_h2::NET_MAXMESSAGE as c_int,
     );
 
-    // memset(&sv.states[clientnum], 0, sizeof(client_state2_t))
-    let states = sv.map.states.cast::<u8>();
-    core::ptr::write_bytes(
-        states.add(clientnum as usize * f.client_state2_size),
-        0,
-        f.client_state2_size,
-    );
+    core::ptr::write_bytes(sv.map.states.add(clientnum as usize), 0, 1);
 
     if let Some(parms) = saved {
         (*client).spawn_parms = parms;
@@ -736,7 +663,7 @@ pub unsafe extern "C" fn SV_CheckForNewClients() {
 /// or not precached (with a console line naming the miss).
 #[no_mangle]
 pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
-    if let Some(i) = model_index::lookup(name, (&raw const sv.map.model_precache).cast::<*const c_char>()) {
+    if let Some(i) = model_index::lookup(name, (&raw const sv.map.model_precache).cast::<*const c_char>(), MAX_MODELS as c_int) {
         i
     } else {
         CON_Printf(
@@ -761,7 +688,7 @@ pub enum ReserveResult {
 #[no_mangle]
 pub unsafe extern "C" fn SvMain_TryReserveSignonSpace(length: c_int) -> ReserveResult {
     let js = js_protocol19();
-    if length > facts().max_signon_size - signon_trailer(js) {
+    if length > SIGNON_SIZE as c_int - signon_trailer(js) {
         return ReserveResult::TooLarge;
     }
     if reserve_signon_space(length, js) {
@@ -779,21 +706,19 @@ fn signon_trailer(js: bool) -> c_int {
 /// Reserve one record known to fit an empty buffer. On exhaustion do not
 /// seal the current buffer or advance the cursor.
 unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
-    let f = facts();
     let signon = &raw mut sv.map.signon;
     if (*signon).cursize + length <= (*signon).maxsize - signon_trailer(js) {
         return true;
     }
-    if sv.map.num_signon_buffers + 1 >= f.max_signon_buffers {
+    if sv.map.num_signon_buffers + 1 >= SIGNON_BUFFERS as c_int {
         return false;
     }
     sv.map.signon_size[sv.map.num_signon_buffers as usize] = (*signon).cursize;
     sv.map.num_signon_buffers += 1;
     SZ_Init(
         signon,
-        (&raw mut sv.map.signon_bufs).cast::<u8>()
-            .add(sv.map.num_signon_buffers as usize * f.max_signon_size as usize),
-        f.max_signon_size,
+        (&raw mut sv.map.signon_bufs[sv.map.num_signon_buffers as usize]).cast(),
+        SIGNON_SIZE as c_int,
     );
     (*signon).name = c"sv.signon".as_ptr();
     true
@@ -805,7 +730,6 @@ unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
 /// Host_PreSpawn_f.
 #[no_mangle]
 pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut ServerClient) {
-    let f = facts();
     let msg = &raw mut (*client).message;
     let i = (*client).signon_buffer;
     if i < 0 || i >= signon_buffer_count() {
@@ -814,14 +738,14 @@ pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut ServerClient) {
     }
     SZ_Write(
         msg,
-        (&raw mut sv.map.signon_bufs).cast::<u8>().add(i as usize * f.max_signon_size as usize).cast::<c_void>(),
+        (&raw const sv.map.signon_bufs[i as usize]).cast::<c_void>(),
         signon_buffer_size(i),
     );
     if i + 1 < signon_buffer_count() {
         (*client).signon_buffer = i + 1;
     } else {
         (*client).signon_buffer = -1;
-        MSG_WriteByte(msg, f.msg_signonnum);
+        MSG_WriteByte(msg, SVC_SIGNONNUM);
         MSG_WriteByte(msg, 2);
     }
     (*client).sendsignon = 1;
@@ -840,54 +764,62 @@ pub enum BaselineResult {
 /// a model, appended to sv.signon as svc_spawnbaseline records.
 #[no_mangle]
 pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
-    let f = facts();
     let js = js_protocol19();
-    if js && f.max_models > 512 && !(*(&raw const sv.map.model_precache).cast::<*const c_char>().add(512)).is_null() {
+    if js && !sv.map.model_precache[512].is_null() {
         return BaselineResult::ModelLimit;
     }
     let signon = &raw mut sv.map.signon;
-    let edicts = sv.map.edicts.cast::<u8>();
+    let edicts = sv.map.edicts;
     let edict_size = crate::server_client_h2::pr_edict_size as usize;
     let num_edicts = sv.map.num_edicts;
     let maxclients = svs.maxclients;
     let mut entnum = 0;
     while entnum < num_edicts {
-        let svent = edicts.add(entnum as usize * edict_size);
-        if vb(svent, f.edict_free) != 0 {
+        let svent = edicts.byte_add(entnum as usize * edict_size);
+        if (*svent).free != 0 {
             entnum += 1;
             continue;
         }
-        if entnum > maxclients && vf(svent, f.v_modelindex) == 0.0 {
+        if entnum > maxclients && (*svent).v.modelindex == 0.0 {
             entnum += 1;
             continue;
         }
 
         // create entity baseline
-        let baseline = svent.add(f.edict_baseline);
-        let vars = svent.add(f.edict_v);
-        baseline::init(vars, baseline);
-        baseline::appearance(vars, baseline);
-        let val = GetEdictFieldValue(svent, c"alpha".as_ptr());
-        *(baseline.add(f.es_alpha) as *mut u8) = if val.is_null() {
-            f.entalpha_default as u8
+        let baseline = &raw mut (*svent).baseline;
+        let vars = &raw const (*svent).v;
+        (*baseline).origin = (*vars).origin;
+        (*baseline).angles = (*vars).angles;
+        (*baseline).frame = cvt_c((*vars).frame) as u8;
+        (*baseline).skin = cvt_c((*vars).skin) as u8;
+        (*baseline).scale = percent_byte((*vars).scale) as u8;
+        (*baseline).drawflags = cvt_c((*vars).drawflags) as u8;
+        (*baseline).abslight = light_byte((*vars).abslight) as u8;
+        let val = GetEdictFieldValue(svent.cast(), c"alpha".as_ptr());
+        (*baseline).alpha = if val.is_null() {
+            ENTALPHA_DEFAULT as u8
         } else {
-            entalpha_encode(f.entalpha_default, *val)
+            entalpha_encode(ENTALPHA_DEFAULT, *val)
         };
         if entnum > 0 && entnum <= maxclients {
-            *(baseline.add(f.es_colormap) as *mut u8) = entnum as u8;
-            *(baseline.add(f.es_modelindex) as *mut u16) = 0;
+            (*baseline).colormap = entnum as u8;
+            (*baseline).modelindex = 0;
         } else {
-            *(baseline.add(f.es_colormap) as *mut u8) = 0;
-            *(baseline.add(f.es_modelindex) as *mut u16) =
-                SV_ModelIndex(PR_GetString(vi(svent, f.v_model))) as u16;
+            (*baseline).colormap = 0;
+            (*baseline).modelindex = SV_ModelIndex(PR_GetString((*vars).model)) as i16;
         }
-        core::ptr::write_bytes(baseline.add(f.es_clearcount), 99, 32);
+        (*baseline).clear_count = [99; 32];
 
         // Keep the native reservation; a float-angle record is 11 + 3*(2+4).
         if !reserve_signon_space(if js { 29 } else { 24 }, js) {
             return BaselineResult::Full;
         }
-        baseline::write(signon, f.msg_spawnbaseline, entnum, baseline, |a| write_angle(signon, a, js));
+        let b = &*baseline;
+        baseline::write(
+            signon, SVC_SPAWNBASELINE, entnum, b.modelindex as u16 as c_int,
+            [b.frame, b.colormap, b.skin, b.scale, b.drawflags, b.abslight].map(c_int::from),
+            b.origin.as_ptr(), b.angles.as_ptr(), |a| write_angle(signon, a, js),
+        );
         entnum += 1;
     }
     BaselineResult::Ok
@@ -896,7 +828,6 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
 crate::vm_export!(SV_SendReconnect, SV_TrySendReconnect, send_reconnect());
 /// SV_SendReconnect: tell all clients the server is changing levels.
 pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
-    let f = facts();
     let mut data = [0u8; 128];
     let mut msg = SizeBufC {
         allowoverflow: 0,
@@ -906,7 +837,7 @@ pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
         cursize: 0,
         name: core::ptr::null(),
     };
-    MSG_WriteChar(&mut msg as *mut SizeBufC, f.msg_stufftext);
+    MSG_WriteChar(&mut msg as *mut SizeBufC, SVC_STUFFTEXT);
     MSG_WriteString(&mut msg as *mut SizeBufC, c"reconnect\n".as_ptr());
     // The C original ignores the count of clients reached.
     let _ = NET_SendToAll(&mut msg as *mut SizeBufC, 5.0);

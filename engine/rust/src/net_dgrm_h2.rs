@@ -10,7 +10,7 @@
 
 use crate::server_client_h2::{is_js19, sv_protocol};
 use crate::net_bsd_h2::NetLandriver;
-use crate::net_loop_h2::{QSockAddr, QSocket};
+use crate::net_loop_h2::{QSockAddr, QSocket, MAX_DATAGRAM, MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
 use core::mem::{offset_of, size_of};
@@ -21,8 +21,6 @@ use core::ptr;
 pub(crate) mod control;
 
 const HEADER: usize = 8;
-pub(crate) const MAX_DATAGRAM: usize = 4096;
-pub(crate) const MAX_MESSAGE: usize = 32768;
 const LENGTH_MASK: u32 = 0xffff;
 const DATA: u32 = 0x0001_0000;
 const ACK: u32 = 0x0002_0000;
@@ -52,8 +50,8 @@ struct ReadAddr(QSockAddr);
 const _: () = {
     assert!(offset_of!(DatagramState, packets_sent) == HEADER + MAX_DATAGRAM);
     assert!(size_of::<DatagramState>() == HEADER + MAX_DATAGRAM + 24);
-    assert!(offset_of!(QSocket, receive_sequence) - offset_of!(QSocket, send_message) == MAX_MESSAGE);
-    assert!(offset_of!(QSocket, addr) - offset_of!(QSocket, receive_message) == MAX_MESSAGE);
+    assert!(offset_of!(QSocket, receive_sequence) - offset_of!(QSocket, send_message) == NET_MAXMESSAGE);
+    assert!(offset_of!(QSocket, addr) - offset_of!(QSocket, receive_message) == NET_MAXMESSAGE);
     #[cfg(all(windows, target_pointer_width = "64"))]
     {
         assert!(offset_of!(QSocket, socket) == 56);
@@ -122,7 +120,7 @@ unsafe fn fragment_size(_sock: *const QSocket) -> usize {
     };
     #[cfg(feature = "h2ded_target")]
     let protocol = sv_protocol;
-    if is_js19(protocol) { 1024 } else { MAX_DATAGRAM }
+    if is_js19(protocol) { MAX_DATAGRAM_OLD } else { MAX_DATAGRAM }
 }
 
 unsafe fn valid_length(len: c_int, max: usize, name: *const c_char) -> bool {
@@ -182,7 +180,7 @@ unsafe fn send_fragment(sock: *mut QSocket, kind: Send) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn Datagram_SendMessage(sock: *mut QSocket, data: *mut SizeBufC) -> c_int {
     let len = (*data).cursize;
-    if !valid_length(len, MAX_MESSAGE, c"Datagram_SendMessage".as_ptr()) {
+    if !valid_length(len, NET_MAXMESSAGE, c"Datagram_SendMessage".as_ptr()) {
         return -1;
     }
     if h2_dgram_debug != 0 && (*sock).can_send == 0 {
@@ -316,7 +314,7 @@ pub unsafe extern "C" fn Datagram_GetMessage(sock: *mut QSocket) -> c_int {
         }
 
         let used = (*sock).receive_message_length;
-        if seq == (*sock).receive_sequence && used as usize > MAX_MESSAGE - len {
+        if seq == (*sock).receive_sequence && used as usize > NET_MAXMESSAGE - len {
             return -1;
         }
         // ACK even a duplicate or future fragment; do not count ACK writes

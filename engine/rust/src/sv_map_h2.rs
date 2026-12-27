@@ -8,8 +8,59 @@ use crate::{edict_h2::Edict, net_loop_h2::NET_MAXMESSAGE, sizebuf::SizeBufC};
 use core::ffi::{c_char, c_void};
 
 pub const MAX_MODELS: usize = 2048;
+pub const MAX_SOUNDS: usize = 1024;
+pub const MIN_EDICTS: i32 = 256;
+pub const MAX_QPATH: usize = 64;
+pub const SKYBOX_SIZE: usize = 64;
+
+// qmodel_t differs across renderers and the dedicated server.
+pub unsafe fn entities(world: *mut u8) -> *mut c_char {
+    extern "C" {
+        static SvMain_ModelEntities: usize;
+    }
+    *world.add(SvMain_ModelEntities).cast::<*mut c_char>()
+}
+
 pub const MAX_EDICTS: i32 = 32000;
-const SIGNON_BUFFERS: usize = 48;
+pub const SIGNON_BUFFERS: usize = 48;
+pub const SIGNON_SIZE: usize = NET_MAXMESSAGE / 2;
+
+/// `MAX_CLIENT_STATES` and `MAX_FRAMES`, protocol.h; the harness checks the
+/// mirrored sizes against the header's.
+pub const MAX_CLIENT_STATES: usize = 8192;
+pub const MAX_FRAMES: usize = 5;
+/// protocol.h's `entity_state2_t`: one entry of a client frame.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EntityState2 {
+    pub flags: u8,
+    pub index: i16,
+    pub origin: [f32; 3],
+    pub angles: [f32; 3],
+    pub modelindex: i16,
+    pub frame: u8,
+    pub colormap: u8,
+    pub skin: u8,
+    pub effects: u8,
+    pub scale: u8,
+    pub drawflags: u8,
+    pub abslight: u8,
+    pub alpha: u8,
+}
+
+/// protocol.h's `client_frames_t`.
+#[repr(C)]
+pub struct ClientFrames {
+    pub states: [EntityState2; MAX_CLIENT_STATES],
+    pub count: i32,
+}
+
+/// protocol.h's `client_state2_t`: 0 = base, 1..MAX_FRAMES = proposed,
+/// MAX_FRAMES+1 = too late.
+#[repr(C)]
+pub struct ClientState2 {
+    pub frames: [ClientFrames; MAX_FRAMES + 2],
+}
 
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
@@ -54,7 +105,7 @@ struct Autosave {
 pub struct MapChecks {
     pub active: i32,
     pub warnings: i32,
-    pub changelevel: [c_char; 64],
+    pub changelevel: [c_char; MAX_QPATH],
     pub changespot: [c_char; 64],
     pub trigger_changelevel: i32,
     pub valid_changelevel: i32,
@@ -69,7 +120,7 @@ pub struct MapChecks {
 #[repr(C)]
 pub struct Item {
     pub id: i32,
-    pub icon: [c_char; 64],
+    pub icon: [c_char; MAX_QPATH],
 }
 
 // server_t after name. The prefix is also used by standalone network and
@@ -78,18 +129,18 @@ pub struct Item {
 pub struct Map {
     pub midi_name: [c_char; 128],
     pub mod_name: [c_char; 128],
-    pub skybox: [c_char; 64],
+    pub skybox: [c_char; SKYBOX_SIZE],
     pub cd_track: u8,
     pub startspot: [c_char; 64],
     pub lastsave: crate::quakestore::Path,
-    pub modelname: [c_char; 64],
+    pub modelname: [c_char; MAX_QPATH],
     pub worldmodel: *mut c_void,
     pub model_precache: [*const c_char; MAX_MODELS],
     pub models: [*mut c_void; MAX_MODELS],
-    pub sound_precache: [*const c_char; 1024],
+    pub sound_precache: [*const c_char; MAX_SOUNDS],
     pub lightstyles: [*const c_char; 256],
     effects: [Effect; 256],
-    pub states: *mut c_void,
+    pub states: *mut ClientState2,
     pub num_edicts: i32,
     pub edicts: *mut Edict,
     pub state: i32,
@@ -101,7 +152,7 @@ pub struct Map {
     pub num_signon_buffers: i32,
     pub num_static_entities: i32,
     pub signon_size: [i32; SIGNON_BUFFERS],
-    pub signon_bufs: [[u8; NET_MAXMESSAGE / 2]; SIGNON_BUFFERS],
+    pub signon_bufs: [[u8; SIGNON_SIZE]; SIGNON_BUFFERS],
     pub ex_items: *mut Item,
     pub next_page_id: i32,
     pub ex_inventory_pages: *mut super::InventoryPage,

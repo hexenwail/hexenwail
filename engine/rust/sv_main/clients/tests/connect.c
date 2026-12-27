@@ -340,68 +340,17 @@ static int check_facts (void)
 {
 	const sv_main_connect_facts_t *f = &SvMainConnect_TargetFacts;
 	int bad = 0;
-#define CKF(name, expect) \
-	if (f->name != (expect)) { \
-		printf ("facts mismatch: %s = %d, header says %d\n", \
-			#name, (int)f->name, (int)(expect)); bad = 1; }
 #define CKZ(name, expect) \
 	if (f->name != (size_t)(expect)) { \
 		printf ("facts mismatch: %s = %zu, header says %zu\n", \
 			#name, f->name, (size_t)(expect)); bad = 1; }
-	CKF (protocol_raven_111, PROTOCOL_RAVEN_111);
-	CKF (protocol_raven_112, PROTOCOL_RAVEN_112);
-	CKF (protocol_uqe_113, PROTOCOL_UQE_113);
-	CKF (protocol_uh2_114, PROTOCOL_UH2_114);
-	CKF (protocol_hexenwail_1, PROTOCOL_HEXENWAIL_1);
-	CKF (msg_print, svc_print);
-	CKF (msg_serverinfo, svc_serverinfo);
-	CKF (msg_cdtrack, svc_cdtrack);
-	CKF (msg_midi_name, svc_midi_name);
-	CKF (msg_mod_name, svc_mod_name);
-	CKF (msg_skybox, svc_skybox);
-	CKF (msg_setview, svc_setview);
-	CKF (msg_signonnum, svc_signonnum);
-	CKF (msg_spawnbaseline, svc_spawnbaseline);
-	CKF (msg_stufftext, svc_stufftext);
-	CKF (game_coop, GAME_COOP);
-	CKF (game_deathmatch, GAME_DEATHMATCH);
-	CKF (max_models, MAX_MODELS);
-	CKF (max_sounds, MAX_SOUNDS);
-	CKF (max_signon_size, MAX_SIGNON_SIZE);
-	CKF (max_signon_buffers, MAX_SIGNON_BUFFERS);
-	CKF (entalpha_default, ENTALPHA_DEFAULT);
 	if (f->engine_version != ENGINE_VERSION) {
 		printf ("facts mismatch: engine_version = %f, header says %f\n",
 			f->engine_version, ENGINE_VERSION); bad = 1; }
-	CKZ (client_state2_size, sizeof (client_state2_t));
-	CKZ (edict_v, offsetof (edict_t, v));
-	CKZ (edict_baseline, offsetof (edict_t, baseline));
-	CKZ (edict_free, offsetof (edict_t, free));
-	CKZ (v_origin, offsetof (entvars_t, origin));
-	CKZ (v_angles, offsetof (entvars_t, angles));
-	CKZ (v_model, offsetof (entvars_t, model));
-	CKZ (v_modelindex, offsetof (entvars_t, modelindex));
-	CKZ (v_frame, offsetof (entvars_t, frame));
-	CKZ (v_skin, offsetof (entvars_t, skin));
-	CKZ (v_scale, offsetof (entvars_t, scale));
-	CKZ (v_drawflags, offsetof (entvars_t, drawflags));
-	CKZ (v_abslight, offsetof (entvars_t, abslight));
-	CKZ (es_origin, offsetof (entity_state_t, origin));
-	CKZ (es_angles, offsetof (entity_state_t, angles));
-	CKZ (es_modelindex, offsetof (entity_state_t, modelindex));
-	CKZ (es_frame, offsetof (entity_state_t, frame));
-	CKZ (es_colormap, offsetof (entity_state_t, colormap));
-	CKZ (es_skin, offsetof (entity_state_t, skin));
-	CKZ (es_scale, offsetof (entity_state_t, scale));
-	CKZ (es_drawflags, offsetof (entity_state_t, drawflags));
-	CKZ (es_abslight, offsetof (entity_state_t, abslight));
-	CKZ (es_alpha, offsetof (entity_state_t, alpha));
-	CKZ (es_clearcount, offsetof (entity_state_t, ClearCount));
 #if !defined(SERVERONLY) && defined(GLQUAKE)
 	CKZ (qmodel_ex_flags, offsetof (qmodel_t, ex_flags));
 	CKZ (qmodel_glow_settings, offsetof (qmodel_t, glow_settings));
 #endif
-#undef CKF
 #undef CKZ
 	if (!bad)
 		fprintf (stderr, "layouts: sv_main_connect facts match the headers\n");

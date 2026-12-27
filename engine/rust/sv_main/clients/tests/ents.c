@@ -327,8 +327,6 @@ static int check_layouts (void)
 	L ("sizeof client_frames_t", sizeof (client_frames_t), SvMainEnts_ClientFrames_sizeof ());
 	L ("client_frames_t.count", offsetof (client_frames_t, count), SvMainEnts_ClientFrames_offsetof_count ());
 	L ("sizeof client_state2_t", sizeof (client_state2_t), SvMainEnts_ClientState2_sizeof ());
-	L ("facts: sizeof entity_state2_t", SvMainEnts_TargetFacts.entity_state2_size, SvMainEnts_EntityState2_sizeof ());
-	L ("facts: sizeof client_state2_t", SvMainEnts_TargetFacts.client_state2_size, SvMainEnts_ClientState2_sizeof ());
 #undef L
 	return bad;
 }

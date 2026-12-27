@@ -11,8 +11,7 @@
 use crate::net_state_h2::*;
 use crate::server_client_h2::host_client;
 use crate::net_bsd_h2::NetDriver;
-use crate::net_dgrm_h2::{MAX_DATAGRAM, MAX_MESSAGE};
-use crate::net_loop_h2::QSocket;
+use crate::net_loop_h2::{QSocket, MAX_DATAGRAM, NET_MAXMESSAGE};
 use crate::net_main_h2::{NET_FreeQSocket, SetNetTime};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
@@ -216,7 +215,7 @@ pub unsafe extern "C" fn NET_IsLocalConnection(sock: *mut QSocket) -> c_int {
 
 #[no_mangle]
 pub unsafe extern "C" fn NET_MaxUnreliableMessage(sock: *mut QSocket) -> c_int {
-    if NET_IsLocalConnection(sock) != 0 { MAX_MESSAGE as c_int } else { MAX_DATAGRAM as c_int }
+    if NET_IsLocalConnection(sock) != 0 { NET_MAXMESSAGE as c_int } else { MAX_DATAGRAM as c_int }
 }
 
 #[no_mangle]

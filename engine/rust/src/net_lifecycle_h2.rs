@@ -6,7 +6,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 use crate::cvar::CvarC;
-use crate::net_dgrm_h2::MAX_MESSAGE;
+use crate::net_loop_h2::NET_MAXMESSAGE;
 use crate::net_dispatch_h2::{driver, net_numdrivers, NET_Close};
 use crate::net_state_h2::*;
 use crate::server_client_h2::svs;
@@ -72,7 +72,7 @@ pub unsafe extern "C" fn NET_Init() {
         net_listening = 1;
     }
     NET_InitSocketPool(svs.maxclientslimit, !dedicated() as c_int);
-    SZ_Init(&raw mut net_message, ptr::null_mut(), MAX_MESSAGE as c_int);
+    SZ_Init(&raw mut net_message, ptr::null_mut(), NET_MAXMESSAGE as c_int);
     Cvar_RegisterVariable(&raw mut net_messagetimeout);
     Cvar_RegisterVariable(&raw mut hostname);
     Cvar_RegisterVariable(&raw mut net_allowmultiple);

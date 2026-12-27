@@ -7,7 +7,7 @@
 
 use core::ffi::{c_char, c_int};
 
-use super::{facts, Mod_ForName};
+use super::Mod_ForName;
 
 // Slot zero is a shared, non-null empty string, not the end of either list.
 pub(super) unsafe fn seed(
@@ -26,16 +26,15 @@ pub(super) unsafe fn seed(
 pub(super) unsafe fn load_inline(
     names: *mut *const c_char,
     models: *mut *mut u8,
-    localmodels: *const c_char,
+    max_models: usize,
+    local_name: impl Fn(usize) -> *const c_char,
     count: impl Fn() -> c_int,
 ) {
-    let f = facts();
-    let max_models = f.max_models as usize;
     let mut i: c_int = 1;
     while i < count() {
         let slot = 1 + i as usize;
         assert!(slot < max_models);
-        let name = localmodels.add(i as usize * f.localmodel_size);
+        let name = local_name(i as usize);
         *names.add(slot) = name;
         *models.add(slot) = Mod_ForName(name, 0);
         i += 1;

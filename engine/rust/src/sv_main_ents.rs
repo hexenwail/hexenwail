@@ -27,12 +27,9 @@
 //
 // LAYOUTS
 //
-// entity_state_t (an edict's baseline), entity_state2_t, client_frames_t and
-// client_state2_t are mirrored below as #[repr(C)]: they hold no pointers
-// and no `long`, so their layout is one on every target.  The harness
-// checks each against the sizes and offsets sv_main_target.c takes from the
-// Hexen II headers. The packet writer reads the live map and settings,
-// and uses world_hull.rs for the edict and node layouts.
+// The harness checks the shared frame and baseline records directly against
+// the Hexen II headers. The packet writer reads the live map and settings,
+// and uses world_hull.rs for visibility limits and monster flags.
 //
 // C SEMANTICS KEPT
 //
@@ -80,12 +77,11 @@ use crate::sv_main_sound::{js_protocol19, write_angle};
 use crate::sizebuf::SizeBufC;
 use crate::c_cast::{cvt_c, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
+use crate::edict_h2::Edict;
 use crate::world_hull::facts;
 
-/// `MAX_CLIENT_STATES` and `MAX_FRAMES`, protocol.h; the harness checks the
-/// mirrored sizes against the header's.
-const MAX_CLIENT_STATES: usize = 8192;
-const MAX_FRAMES: usize = 5;
+use crate::server_client_h2::map::{ClientFrames, ClientState2, EntityState2, MAX_CLIENT_STATES, MAX_FRAMES};
+
 /// sv_main.c's frame markers.
 const CLIENT_FRAME_INIT: u8 = 255;
 const CLIENT_FRAME_RESET: u8 = 254;
@@ -96,25 +92,6 @@ const NETSORT_BINS: c_int = 256;
 const FLAGS_INVALID: u32 = 0xff00_0000;
 
 use crate::edict_h2::EntityState;
-
-/// protocol.h's `entity_state2_t`: one entry of a client frame.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct EntityState2 {
-    pub flags: u8,
-    pub index: i16,
-    pub origin: [f32; 3],
-    pub angles: [f32; 3],
-    pub modelindex: i16,
-    pub frame: u8,
-    pub colormap: u8,
-    pub skin: u8,
-    pub effects: u8,
-    pub scale: u8,
-    pub drawflags: u8,
-    pub abslight: u8,
-    pub alpha: u8,
-}
 
 const ZERO_STATE2: EntityState2 = EntityState2 {
     flags: 0,
@@ -132,81 +109,45 @@ const ZERO_STATE2: EntityState2 = EntityState2 {
     alpha: 0,
 };
 
-/// protocol.h's `client_frames_t`.
-#[repr(C)]
-pub struct ClientFrames {
-    pub states: [EntityState2; MAX_CLIENT_STATES],
-    pub count: c_int,
-}
+// Hexen II protocol.h, server.h and model.h.
+const EF_NODRAW: c_int = 0x80;
+const EF_MUZZLEFLASH: c_int = 2;
+const FL_CLIENT: c_int = 8;
+const FL_CLASS_DEPENDENT: c_int = 1 << 21;
+const MOVETYPE_STEP: c_int = 4;
+const MOVETYPE_FLYMISSILE: c_int = 9;
+const MOVETYPE_BOUNCE: c_int = 10;
+const MOVETYPE_BOUNCEMISSILE: c_int = 11;
+const CONTENTS_SOLID: c_int = -2;
+use crate::server_client_h2::map::MAX_QPATH;
+const CLEAR_LIMIT: c_int = 2;
+const MAX_CLEAR_EDICTS_PER_MSG: c_int = 255;
+const ENT_CLEARED: c_int = 2;
+const ENTALPHA_DEFAULT: c_int = 0;
+const SVC_REFERENCE: c_int = 47;
+const SVC_CLEAR_EDICTS: c_int = 48;
+const U_MOREBITS: c_int = 1 << 0;
+const U_ORIGIN1: c_int = 1 << 1;
+const U_ANGLE1: c_int = 1 << 8;
+const U_ANGLE2: c_int = 1 << 4;
+const U_ANGLE3: c_int = 1 << 9;
+const U_NOLERP: c_int = 1 << 5;
+const U_FRAME: c_int = 1 << 6;
+const U_SIGNAL: c_int = 1 << 7;
+const U_MODEL: c_int = 1 << 10;
+const U_CLEAR_ENT: c_int = 1 << 11;
+const U_LONGENTITY: c_int = 1 << 14;
+const U_MOREBITS2: c_int = 1 << 15;
+const U_SKIN: c_int = 1 << 16;
+const U_EFFECTS: c_int = 1 << 17;
+const U_SCALE: c_int = 1 << 18;
+const U_COLORMAP: c_int = 1 << 19;
+const U_ALPHA: c_int = 1 << 20;
 
-/// protocol.h's `client_state2_t`: 0 = base, 1..MAX_FRAMES = proposed,
-/// MAX_FRAMES+1 = too late.
-#[repr(C)]
-pub struct ClientState2 {
-    pub frames: [ClientFrames; MAX_FRAMES + 2],
-}
+// Opcode, count byte and at most one short per cleared entity.
+const TRAILER_RESERVE: c_int = 2 + 2 * MAX_CLEAR_EDICTS_PER_MSG;
 
-/// sv_main_target.h's `sv_main_ents_facts_t`.
-#[repr(C)]
-pub struct SvMainEntsFacts {
-    pub v_effects: usize,
-    pub v_model: usize,
-    pub v_colormap: usize,
-    pub v_skin: usize,
-    pub v_drawflags: usize,
-    pub v_frame: usize,
-    pub v_scale: usize,
-    pub v_abslight: usize,
-    pub v_cameramode: usize,
-    pub edict_baseline: usize,
-    pub model_numleafs: usize,
-    pub entity_state_size: usize,
-    pub entity_state2_size: usize,
-    pub client_frames_size: usize,
-    pub client_state2_size: usize,
-    pub client_frames_count: usize,
-    pub max_client_states: c_int,
-    pub max_frames: c_int,
-    pub clear_limit: c_int,
-    pub max_clear_edicts_per_msg: c_int,
-    pub ent_cleared: c_int,
-    pub ef_nodraw: c_int,
-    pub ef_muzzleflash: c_int,
-    pub fl_client: c_int,
-    pub fl_class_dependent: c_int,
-    pub movetype_flymissile: c_int,
-    pub movetype_bouncemissile: c_int,
-    pub movetype_bounce: c_int,
-    pub movetype_step: c_int,
-    pub contents_solid: c_int,
-    pub entalpha_default: c_int,
-    pub max_qpath: c_int,
-    pub msg_reference: c_int,
-    pub msg_clear_edicts: c_int,
-    pub u_morebits: c_int,
-    pub u_origin1: c_int,
-    pub u_angle1: c_int,
-    pub u_angle2: c_int,
-    pub u_angle3: c_int,
-    pub u_nolerp: c_int,
-    pub u_frame: c_int,
-    pub u_signal: c_int,
-    pub u_model: c_int,
-    pub u_clear_ent: c_int,
-    pub u_longentity: c_int,
-    pub u_morebits2: c_int,
-    pub u_skin: c_int,
-    pub u_effects: c_int,
-    pub u_scale: c_int,
-    pub u_colormap: c_int,
-    pub u_alpha: c_int,
-    pub v_nextthink: usize,
-    pub edict_sendinterval: usize,
-}
-
-// Layout accessors, for engine/rust/tests/abi_layout.c (the facts table) and
-// the differential harness (the mirrored reference-frame structs, which only
-// a Hexen II compile can check).
+// The reference-frame replay checks these against the Hexen II headers.
 macro_rules! accessor {
     ($name:ident, $e:expr) => {
         #[no_mangle]
@@ -215,12 +156,6 @@ macro_rules! accessor {
         }
     };
 }
-accessor!(SvMainEntsFacts_sizeof, core::mem::size_of::<SvMainEntsFacts>());
-accessor!(SvMainEntsFacts_offsetof_v_cameramode, core::mem::offset_of!(SvMainEntsFacts, v_cameramode));
-accessor!(SvMainEntsFacts_offsetof_client_frames_count, core::mem::offset_of!(SvMainEntsFacts, client_frames_count));
-accessor!(SvMainEntsFacts_offsetof_max_client_states, core::mem::offset_of!(SvMainEntsFacts, max_client_states));
-accessor!(SvMainEntsFacts_offsetof_max_qpath, core::mem::offset_of!(SvMainEntsFacts, max_qpath));
-accessor!(SvMainEntsFacts_offsetof_u_alpha, core::mem::offset_of!(SvMainEntsFacts, u_alpha));
 accessor!(SvMainEnts_EntityState_sizeof, core::mem::size_of::<EntityState>());
 accessor!(SvMainEnts_EntityState_offsetof_modelindex, core::mem::offset_of!(EntityState, modelindex));
 accessor!(SvMainEnts_EntityState_offsetof_alpha, core::mem::offset_of!(EntityState, alpha));
@@ -246,7 +181,7 @@ extern "C" {
 }
 
 extern "C" {
-    static SvMainEnts_TargetFacts: SvMainEntsFacts;
+    static SvMain_ModelNumleafs: usize;
 
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
@@ -258,33 +193,10 @@ extern "C" {
     fn Host_Error(error: *const c_char, ...) -> !;
 }
 
-/// `PROTOCOL_HEXENWAIL_1`, the first protocol with U_ALPHA; from slice A's
-/// facts, which carry the protocol numbers.
-#[inline(always)]
-unsafe fn protocol_hexenwail_1() -> c_int {
-    crate::sv_main_sound::protocol_hexenwail_1()
-}
-
-#[inline(always)]
-unsafe fn ef() -> &'static SvMainEntsFacts {
-    &*(&raw const SvMainEnts_TargetFacts)
-}
-
 /// A float stored to a byte or char: the low byte of the int conversion.
 #[inline(always)]
 fn f2b(f: f32) -> u8 {
     cvt_c(f) as u8
-}
-
-// --- field access -----------------------------------------------------------
-
-#[path = "sv_edict_fields.rs"]
-mod fields;
-use fields::{vf, vi, vp};
-
-#[inline(always)]
-unsafe fn baseline(ent: *mut u8) -> *mut EntityState {
-    ent.add(ef().edict_baseline).cast::<EntityState>()
 }
 
 // --- the fat PVS ------------------------------------------------------------
@@ -301,7 +213,7 @@ static mut FAT_PVS: [u8; visibility::CAPACITY] = [0; visibility::CAPACITY];
 /// `org`.
 unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
     let world = sv.map.worldmodel.cast::<u8>();
-    let numleafs = *world.add(ef().model_numleafs).cast::<c_int>();
+    let numleafs = *world.add(SvMain_ModelNumleafs).cast::<c_int>();
     let n = numleafs.wrapping_add(31) >> 3;
     if n as usize > visibility::CAPACITY {
         Host_Error(
@@ -311,7 +223,7 @@ unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
         );
     }
     let fat = core::slice::from_raw_parts_mut((&raw mut FAT_PVS).cast(), n as usize);
-    visibility::fill(org.as_ptr(), world, ef().contents_solid, fat);
+    visibility::fill(org.as_ptr(), world, CONTENTS_SOLID, fat);
     fat.as_mut_ptr()
 }
 
@@ -319,31 +231,31 @@ unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
 
 /// SV_EntityUpdateSize: the exact size of the update the writer below emits
 /// for `bits`.  Kept in step with that write block.
-fn entity_update_size(f: &SvMainEntsFacts, bits: c_int, js: bool) -> c_int {
+fn entity_update_size(bits: c_int, js: bool) -> c_int {
     let angle_bytes = if js { 4 } else { 1 };
     let mut len = 1; // bits | U_SIGNAL
-    if bits & f.u_morebits != 0 {
+    if bits & U_MOREBITS != 0 {
         len += 1;
     }
-    if bits & f.u_morebits2 != 0 {
+    if bits & U_MOREBITS2 != 0 {
         len += 1;
     }
-    len += if bits & f.u_longentity != 0 { 2 } else { 1 }; // entity number
+    len += if bits & U_LONGENTITY != 0 { 2 } else { 1 }; // entity number
 
     let fields: [(c_int, c_int); 13] = [
-        (f.u_model, 2),
-        (f.u_frame, 1),
-        (f.u_colormap, 1),
-        (f.u_skin, 2), // skin + drawflags
-        (f.u_effects, 1),
-        (f.u_origin1, 2),
-        (f.u_angle1, angle_bytes),
-        (f.u_origin1 << 1, 2), // U_ORIGIN2
-        (f.u_angle2, angle_bytes),
-        (f.u_origin1 << 2, 2), // U_ORIGIN3
-        (f.u_angle3, angle_bytes),
-        (f.u_scale, 2), // scale + abslight
-        (f.u_alpha, 1), // bit 20: either alpha or jsHexen2's deadline
+        (U_MODEL, 2),
+        (U_FRAME, 1),
+        (U_COLORMAP, 1),
+        (U_SKIN, 2), // skin + drawflags
+        (U_EFFECTS, 1),
+        (U_ORIGIN1, 2),
+        (U_ANGLE1, angle_bytes),
+        (U_ORIGIN1 << 1, 2), // U_ORIGIN2
+        (U_ANGLE2, angle_bytes),
+        (U_ORIGIN1 << 2, 2), // U_ORIGIN3
+        (U_ANGLE3, angle_bytes),
+        (U_SCALE, 2), // scale + abslight
+        (U_ALPHA, 1), // bit 20: either alpha or jsHexen2's deadline
     ];
     for (bit, n) in fields {
         if bits & bit != 0 {
@@ -356,13 +268,12 @@ fn entity_update_size(f: &SvMainEntsFacts, bits: c_int, js: bool) -> c_int {
 /// SV_EntityPriority: Ironwail's key, the scaled fourth root of the squared
 /// distance from `org` to the box over the box's squared diagonal.  Lower
 /// is more important; the client's own entity is 0.
-unsafe fn entity_priority(ent: *mut u8, org: &[f32; 3], is_clent: bool) -> c_int {
+unsafe fn entity_priority(ent: *mut Edict, org: &[f32; 3], is_clent: bool) -> c_int {
     if is_clent {
         return 0;
     }
-    let f = facts();
-    let absmin = &*vp(ent, f.v_absmin).cast::<[f32; 3]>();
-    let absmax = &*vp(ent, f.v_absmax).cast::<[f32; 3]>();
+    let absmin = &(*ent).v.absmin;
+    let absmax = &(*ent).v.absmax;
     let mut dist: f32 = 0.0;
     let mut size: f32 = 0.0;
     for i in 0..3 {
@@ -426,8 +337,7 @@ fn frame_extent(count: c_int) -> usize {
 
 /// SV_PrepareClientEntities.
 #[no_mangle]
-pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, clent: *mut u8, msg: *mut SizeBufC) {
-    let f = ef();
+pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, clent: *mut Edict, msg: *mut SizeBufC) {
     let w = facts();
     let js = js_protocol19();
     let now = if js { sv.time } else { 0.0 };
@@ -442,11 +352,11 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
     let mut scratch_ref_store: EntityState2 = ZERO_STATE2;
     let mut scratch_set: EntityState2 = ZERO_STATE2;
     let scratch_ref: *mut EntityState2 = &raw mut scratch_ref_store;
-    let mut new_name = [0u8; 256];
-    let mut trailer_reserve: c_int = 2 + 2 * f.max_clear_edicts_per_msg;
+    let mut new_name = [0u8; MAX_QPATH];
+    let mut trailer_reserve = TRAILER_RESERVE;
 
     let client_num = client.offset_from(svs.clients) as usize;
-    let state = sv.map.states.cast::<u8>().cast::<ClientState2>().add(client_num);
+    let state = sv.map.states.add(client_num);
     let reference: *mut ClientFrames = frame(state, 0);
 
     let current_frame = &raw mut (*client).current_frame;
@@ -480,15 +390,15 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
         let mut i: c_int = 0;
         while i < (*reference).count {
             let rs = st(reference, i as usize);
-            if ((*rs).flags as c_int) & f.ent_cleared != 0 {
+            if ((*rs).flags as c_int) & ENT_CLEARED != 0 {
                 let e = (*rs).index as c_int;
-                let ent = EDICT_NUM(e);
-                let cc = (&raw mut (*baseline(ent)).clear_count).cast::<u8>().add(client_num);
-                if (*cc as c_int) < f.clear_limit {
+                let ent = EDICT_NUM(e).cast::<Edict>();
+                let cc = (&raw mut (*ent).baseline.clear_count).cast::<u8>().add(client_num);
+                if (*cc as c_int) < CLEAR_LIMIT {
                     *cc = (*cc).wrapping_add(1);
-                } else if *cc as c_int == f.clear_limit {
+                } else if *cc as c_int == CLEAR_LIMIT {
                     *cc = 3;
-                    (*rs).flags &= !(f.ent_cleared as u8);
+                    (*rs).flags &= !(ENT_CLEARED as u8);
                 }
             }
             i += 1;
@@ -515,7 +425,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
     (*build).count = 0;
     *last_frame = CLIENT_FRAME_RESET;
 
-    MSG_WriteByte(msg, f.msg_reference);
+    MSG_WriteByte(msg, SVC_REFERENCE);
     MSG_WriteByte(msg, *current_frame as c_int);
     MSG_WriteByte(msg, *current_sequence as c_int);
 
@@ -523,16 +433,16 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
     let mut org = [0.0f32; 3];
     // Snapshot generation does not run gamecode. Both the sizing and
     // writing passes walk the same edict allocation and active range.
-    let edicts = sv.map.edicts.cast::<u8>();
+    let edicts = sv.map.edicts;
     let stride = crate::server_client_h2::pr_edict_size as usize;
     let count = sv.map.num_edicts;
-    let cameramode = vi(clent, f.v_cameramode);
+    let cameramode = (*clent).v.cameramode;
     if cameramode != 0 {
-        let cam = edicts.offset(cameramode as isize);
-        org = *vp(cam, w.v_origin).cast::<[f32; 3]>();
+        let cam = edicts.byte_offset(cameramode as isize);
+        org = (*cam).v.origin;
     } else {
-        let o = &*vp(clent, w.v_origin).cast::<[f32; 3]>();
-        let vo = &*vp(clent, w.v_view_ofs).cast::<[f32; 3]>();
+        let o = &(*clent).v.origin;
+        let vo = &(*clent).v.view_ofs;
         for i in 0..3 {
             org[i] = o[i] + vo[i];
         }
@@ -544,7 +454,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
     // cannot overflow even if every edict sent its largest update.
     let mut netsort_cutoff: c_int = NETSORT_BINS;
     let mut measuring = sv_netsort.integer != 0
-        && (*msg).cursize + count * max_update + trailer_reserve_worst(f) > (*msg).maxsize;
+        && (*msg).cursize + count * max_update + TRAILER_RESERVE > (*msg).maxsize;
 
     let mut num_to_remove: i16;
     let mut num_deferred: c_int;
@@ -569,29 +479,29 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             if bcount >= state_limit {
                 break;
             }
-            let ent = edicts.add(e as usize * stride);
+            let ent = edicts.byte_add(e as usize * stride);
 
             let mut do_remove = false;
             // don't send if flagged for NODRAW and there are no lighting effects
-            if vf(ent, f.v_effects) == f.ef_nodraw as f32 {
+            if (*ent).v.effects == EF_NODRAW as f32 {
                 do_remove = true;
             } else if ent != clent {
                 // clent is ALWAYS sent; ignore ents without visible models
-                if vf(ent, w.v_modelindex) == 0.0 || *PR_GetString(vi(ent, f.v_model)) == 0 {
+                if (*ent).v.modelindex == 0.0 || *PR_GetString((*ent).v.model) == 0 {
                     do_remove = true;
                 } else {
-                    let num_leafs = *ent.add(w.edict_num_leafs).cast::<c_int>();
+                    let num_leafs = (*ent).num_leafs;
                     // A full list may have overflowed: send without probing the PVS.
-                    do_remove = num_leafs < w.max_ent_leafs && !visibility::touches_pvs(ent, pvs);
+                    do_remove = num_leafs < w.max_ent_leafs && !visibility::touches_pvs(ent.cast(), pvs);
                 }
             }
 
             // skipA:
             let mut ignore_ent = false;
-            let flagtest = cvt_c_long(vf(ent, w.v_flags));
+            let flagtest = cvt_c_long((*ent).v.flags);
             if !do_remove {
-                let mt = vf(ent, w.v_movetype);
-                if flagtest & f.fl_client as c_long != 0 {
+                let mt = (*ent).v.movetype;
+                if flagtest & FL_CLIENT as c_long != 0 {
                     if !do_player {
                         ignore_ent = true;
                     }
@@ -599,9 +509,9 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
                     if !do_monsters {
                         ignore_ent = true;
                     }
-                } else if mt == f.movetype_flymissile as f32
-                    || mt == f.movetype_bouncemissile as f32
-                    || mt == f.movetype_bounce as f32
+                } else if mt == MOVETYPE_FLYMISSILE as f32
+                    || mt == MOVETYPE_BOUNCEMISSILE as f32
+                    || mt == MOVETYPE_BOUNCE as f32
                 {
                     if !do_missiles {
                         ignore_ent = true;
@@ -622,7 +532,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             if position < (*reference).count && (*st(reference, position as usize)).index as c_int == e {
                 found_in_list = true;
                 if do_remove {
-                    if (num_to_remove as c_int) < f.max_clear_edicts_per_msg {
+                    if (num_to_remove as c_int) < MAX_CLEAR_EDICTS_PER_MSG {
                         remove_list[num_to_remove as usize] = e as i16;
                         num_to_remove += 1;
                         continue;
@@ -645,7 +555,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
                     continue;
                 }
 
-                let b = &*baseline(ent);
+                let b = &(*ent).baseline;
                 build_ent.index = e as i16;
                 build_ent.origin = b.origin;
                 build_ent.angles = b.angles;
@@ -680,7 +590,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             };
             bcount += 1;
             let clear_count = clear_count_now(ent, client_num);
-            if clear_count < f.clear_limit {
+            if clear_count < CLEAR_LIMIT {
                 *ref_ent = ZERO_STATE2;
                 (*ref_ent).index = e as i16;
             }
@@ -691,73 +601,73 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             }
 
             // send an update
-            let origin = &*vp(ent, w.v_origin).cast::<[f32; 3]>();
+            let origin = &(*ent).v.origin;
             for i in 0..3 {
                 let miss = origin[i] - (*ref_ent).origin[i];
                 if (miss as f64) < -0.1 || miss as f64 > 0.1 {
-                    bits |= f.u_origin1 << i;
+                    bits |= U_ORIGIN1 << i;
                     (*set_ent).origin[i] = origin[i];
                 }
             }
 
-            let angles = &*vp(ent, w.v_angles).cast::<[f32; 3]>();
+            let angles = &(*ent).v.angles;
             if angles[0] != (*ref_ent).angles[0] {
-                bits |= f.u_angle1;
+                bits |= U_ANGLE1;
                 (*set_ent).angles[0] = angles[0];
             }
             if angles[1] != (*ref_ent).angles[1] {
-                bits |= f.u_angle2;
+                bits |= U_ANGLE2;
                 (*set_ent).angles[1] = angles[1];
             }
             if angles[2] != (*ref_ent).angles[2] {
-                bits |= f.u_angle3;
+                bits |= U_ANGLE3;
                 (*set_ent).angles[2] = angles[2];
             }
 
-            if vf(ent, w.v_movetype) == f.movetype_step as f32 {
-                bits |= f.u_nolerp; // don't mess up the step animation
+            if (*ent).v.movetype == MOVETYPE_STEP as f32 {
+                bits |= U_NOLERP; // don't mess up the step animation
             }
 
-            let colormap = vf(ent, f.v_colormap);
+            let colormap = (*ent).v.colormap;
             if (*ref_ent).colormap as f32 != colormap {
-                bits |= f.u_colormap;
+                bits |= U_COLORMAP;
                 (*set_ent).colormap = f2b(colormap);
             }
 
-            let skin = vf(ent, f.v_skin);
-            let drawflags = vf(ent, f.v_drawflags);
+            let skin = (*ent).v.skin;
+            let drawflags = (*ent).v.drawflags;
             if (*ref_ent).skin as f32 != skin || (*ref_ent).drawflags as f32 != drawflags {
-                bits |= f.u_skin;
+                bits |= U_SKIN;
                 (*set_ent).skin = f2b(skin);
                 (*set_ent).drawflags = f2b(drawflags);
             }
 
-            let frame = vf(ent, f.v_frame);
+            let frame = (*ent).v.frame;
             if (*ref_ent).frame as f32 != frame {
-                bits |= f.u_frame;
+                bits |= U_FRAME;
                 (*set_ent).frame = f2b(frame);
             }
 
-            let effects = vf(ent, f.v_effects);
+            let effects = (*ent).v.effects;
             if (*ref_ent).effects as f32 != effects {
-                bits |= f.u_effects;
+                bits |= U_EFFECTS;
                 (*set_ent).effects = f2b(effects);
             }
 
             if (flagtest as u64) & (FLAGS_INVALID as u64) != 0 {
                 Host_Error(
                     c"Invalid flags setting for class %s".as_ptr(),
-                    PR_GetString(vi(ent, w.v_classname)),
+                    PR_GetString((*ent).v.classname),
                 );
             }
 
-            let mut temp_index = cvt_c(vf(ent, w.v_modelindex));
-            let model = vi(ent, f.v_model);
-            if (cvt_c(vf(ent, w.v_flags)) & f.fl_class_dependent) != 0 && model != 0 {
+            let mut temp_index = cvt_c((*ent).v.modelindex);
+            let model = (*ent).v.model;
+            if (cvt_c((*ent).v.flags) & FL_CLASS_DEPENDENT) != 0 && model != 0 {
                 // strcpy into a MAX_QPATH buffer; see the header on the
                 // departure for names the C overflows with
                 let name = PR_GetString(model);
-                let cap = (f.max_qpath as usize).clamp(1, new_name.len()) - 1;
+                let cap = new_name.len() - 1;
                 let len = strlen(name).min(cap);
                 core::ptr::copy_nonoverlapping(name.cast::<u8>(), new_name.as_mut_ptr(), len);
                 new_name[len] = 0;
@@ -769,38 +679,38 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             }
 
             if (*ref_ent).modelindex as c_int != temp_index {
-                bits |= f.u_model;
+                bits |= U_MODEL;
                 (*set_ent).modelindex = temp_index as i16;
             }
 
-            let scale = percent_byte(vf(ent, f.v_scale));
-            let abslight = light_byte(vf(ent, f.v_abslight));
+            let scale = percent_byte((*ent).v.scale);
+            let abslight = light_byte((*ent).v.abslight);
             if (*ref_ent).scale as c_int != scale || (*ref_ent).abslight as c_int != abslight {
-                bits |= f.u_scale;
+                bits |= U_SCALE;
                 (*set_ent).scale = scale as u8;
                 (*set_ent).abslight = abslight as u8;
             }
 
             // Bit 20 has two mutually exclusive layouts. The deadline is
             // per update, not part of the reference frame's alpha state.
-            if js && *ent.add(f.edict_sendinterval).cast::<c_int>() != 0 {
-                bits |= f.u_alpha;
-            } else if sv_protocol >= protocol_hexenwail_1() {
-                let val = GetEdictFieldValue(ent, c"alpha".as_ptr());
+            if js && (*ent).sendinterval != 0 {
+                bits |= U_ALPHA;
+            } else if sv_protocol >= crate::server_client_h2::PROTOCOL_HEXENWAIL_1 {
+                let val = GetEdictFieldValue(ent.cast(), c"alpha".as_ptr());
                 let newalpha = if val.is_null() {
-                    f.entalpha_default as u8
+                    ENTALPHA_DEFAULT as u8
                 } else {
-                    entalpha_encode(f.entalpha_default, *val)
+                    entalpha_encode(ENTALPHA_DEFAULT, *val)
                 };
                 if (*ref_ent).alpha != newalpha {
-                    bits |= f.u_alpha;
+                    bits |= U_ALPHA;
                     (*set_ent).alpha = newalpha;
                 }
             }
 
-            if clear_count_now(ent, client_num) < f.clear_limit {
-                bits |= f.u_clear_ent;
-                (*set_ent).flags |= f.ent_cleared as u8;
+            if clear_count_now(ent, client_num) < CLEAR_LIMIT {
+                bits |= U_CLEAR_ENT;
+                (*set_ent).flags |= ENT_CLEARED as u8;
             }
 
             if bits == 0 && found_in_list {
@@ -808,10 +718,10 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             }
 
             if e >= 256 {
-                bits |= f.u_longentity;
+                bits |= U_LONGENTITY;
             }
             if bits >= 256 {
-                bits |= f.u_morebits;
+                bits |= U_MOREBITS;
             }
             // 65535 is unreachable, so this test and `bits >= 65535' agree
             // on every value the code can build: the lowest bit that can
@@ -821,10 +731,10 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             // U_LONGENTITY = 20351.  U_ENT_OFF (1 << 13) is HexenWorld's and
             // this code never sets it.  Its mutant survives for that reason.
             if bits >= 65536 {
-                bits |= f.u_morebits2;
+                bits |= U_MOREBITS2;
             }
 
-            let bytes = entity_update_size(f, bits, js);
+            let bytes = entity_update_size(bits, js);
 
             // only worth the square roots when it can change the outcome
             let prio = if measuring || netsort_cutoff < NETSORT_BINS {
@@ -864,73 +774,73 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
 
                 *set_ent = saved_ref;
                 // no U_CLEAR_ENT went out
-                (*set_ent).flags &= !(f.ent_cleared as u8);
+                (*set_ent).flags &= !(ENT_CLEARED as u8);
 
                 continue;
             }
 
             // write the message
-            MSG_WriteByte(msg, bits | f.u_signal);
+            MSG_WriteByte(msg, bits | U_SIGNAL);
 
-            if bits & f.u_morebits != 0 {
+            if bits & U_MOREBITS != 0 {
                 MSG_WriteByte(msg, bits >> 8);
             }
-            if bits & f.u_morebits2 != 0 {
+            if bits & U_MOREBITS2 != 0 {
                 MSG_WriteByte(msg, bits >> 16);
             }
 
-            if bits & f.u_longentity != 0 {
+            if bits & U_LONGENTITY != 0 {
                 MSG_WriteShort(msg, e);
             } else {
                 MSG_WriteByte(msg, e);
             }
 
-            if bits & f.u_model != 0 {
+            if bits & U_MODEL != 0 {
                 MSG_WriteShort(msg, temp_index);
             }
-            if bits & f.u_frame != 0 {
-                MSG_WriteByte(msg, cvt_c(vf(ent, f.v_frame)));
+            if bits & U_FRAME != 0 {
+                MSG_WriteByte(msg, cvt_c((*ent).v.frame));
             }
-            if bits & f.u_colormap != 0 {
-                MSG_WriteByte(msg, cvt_c(vf(ent, f.v_colormap)));
+            if bits & U_COLORMAP != 0 {
+                MSG_WriteByte(msg, cvt_c((*ent).v.colormap));
             }
-            if bits & f.u_skin != 0 {
+            if bits & U_SKIN != 0 {
                 // skin and drawflags
-                MSG_WriteByte(msg, cvt_c(vf(ent, f.v_skin)));
-                MSG_WriteByte(msg, cvt_c(vf(ent, f.v_drawflags)));
+                MSG_WriteByte(msg, cvt_c((*ent).v.skin));
+                MSG_WriteByte(msg, cvt_c((*ent).v.drawflags));
             }
-            if bits & f.u_effects != 0 {
-                MSG_WriteByte(msg, cvt_c(vf(ent, f.v_effects)));
+            if bits & U_EFFECTS != 0 {
+                MSG_WriteByte(msg, cvt_c((*ent).v.effects));
             }
-            if bits & f.u_origin1 != 0 {
+            if bits & U_ORIGIN1 != 0 {
                 MSG_WriteCoord(msg, origin[0]);
             }
-            if bits & f.u_angle1 != 0 {
+            if bits & U_ANGLE1 != 0 {
                 write_angle(msg, angles[0], js);
             }
-            if bits & (f.u_origin1 << 1) != 0 {
+            if bits & (U_ORIGIN1 << 1) != 0 {
                 MSG_WriteCoord(msg, origin[1]);
             }
-            if bits & f.u_angle2 != 0 {
+            if bits & U_ANGLE2 != 0 {
                 write_angle(msg, angles[1], js);
             }
-            if bits & (f.u_origin1 << 2) != 0 {
+            if bits & (U_ORIGIN1 << 2) != 0 {
                 MSG_WriteCoord(msg, origin[2]);
             }
-            if bits & f.u_angle3 != 0 {
+            if bits & U_ANGLE3 != 0 {
                 write_angle(msg, angles[2], js);
             }
-            if js && bits & f.u_alpha != 0 {
+            if js && bits & U_ALPHA != 0 {
                 // Round the remaining server time, saturating rather than
                 // wrapping an expired or rescheduled think around a byte.
-                let remaining = vf(ent, f.v_nextthink) as f64 - now;
+                let remaining = (*ent).v.nextthink as f64 - now;
                 MSG_WriteByte(msg, (remaining * 255.0 + 0.5) as u8 as c_int);
             }
-            if bits & f.u_scale != 0 {
+            if bits & U_SCALE != 0 {
                 MSG_WriteByte(msg, scale);
                 MSG_WriteByte(msg, abslight);
             }
-            if !js && bits & f.u_alpha != 0 {
+            if !js && bits & U_ALPHA != 0 {
                 MSG_WriteByte(msg, (*set_ent).alpha as c_int);
             }
 
@@ -972,8 +882,8 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
     (*build).count = bcount;
 
     // the count goes out as a byte
-    if num_to_remove as c_int > f.max_clear_edicts_per_msg {
-        num_to_remove = f.max_clear_edicts_per_msg as i16;
+    if num_to_remove as c_int > MAX_CLEAR_EDICTS_PER_MSG {
+        num_to_remove = MAX_CLEAR_EDICTS_PER_MSG as i16;
     }
 
     if (*msg).cursize + 2 + 2 * num_to_remove as c_int > (*msg).maxsize {
@@ -1014,35 +924,27 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
         );
     }
 
-    MSG_WriteByte(msg, f.msg_clear_edicts);
+    MSG_WriteByte(msg, SVC_CLEAR_EDICTS);
     MSG_WriteByte(msg, num_to_remove as c_int);
     for i in 0..num_to_remove.max(0) as usize {
         MSG_WriteShort(msg, remove_list[i] as c_int);
     }
 }
 
-/// `DATAGRAM_TRAILER_RESERVE`: the opcode, the count byte and up to
-/// MAX_CLEAR_EDICTS_PER_MSG shorts.
-#[inline(always)]
-fn trailer_reserve_worst(f: &SvMainEntsFacts) -> c_int {
-    2 + 2 * f.max_clear_edicts_per_msg
-}
-
 /// `ent->baseline.ClearCount[client_num]`, read where the C reads it.
 #[inline(always)]
-unsafe fn clear_count_now(ent: *mut u8, client_num: usize) -> c_int {
-    *(&raw const (*baseline(ent)).clear_count).cast::<u8>().add(client_num) as c_int
+unsafe fn clear_count_now(ent: *mut Edict, client_num: usize) -> c_int {
+    *(&raw const (*ent).baseline.clear_count).cast::<u8>().add(client_num) as c_int
 }
 
 /// SV_CleanupEnts: the muzzle flash lasts one frame.
 #[no_mangle]
 pub unsafe extern "C" fn SV_CleanupEnts() {
-    let f = ef();
-    let edicts = sv.map.edicts.cast::<u8>();
+    let edicts = sv.map.edicts;
     let stride = crate::server_client_h2::pr_edict_size as usize;
     for e in 1..sv.map.num_edicts {
-        let ent = edicts.add(e as usize * stride);
-        let effects = vp(ent, f.v_effects);
-        *effects = (cvt_c(*effects) & !f.ef_muzzleflash) as f32;
+        let ent = edicts.byte_add(e as usize * stride);
+        let effects = &raw mut (*ent).v.effects;
+        *effects = (cvt_c(*effects) & !EF_MUZZLEFLASH) as f32;
     }
 }
