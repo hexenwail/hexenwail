@@ -117,7 +117,7 @@ mutants=(
 	'loading step on the wrong build|s~\Qif !f.loading.is_null() {\E\n(\s*)\Qlet p = (*f.loading).current;\E~if f.loading.is_null() {\n${1}let p = (*f.loading).current;~'
 	'Host_LoadStrings dropped|s~\Q    crate::vm_callback::invoke(Host_LoadStrings)?;\E~~'
 	# the allocations
-	'states for one client too many|s~\Q(maxclients() as usize).wrapping_mul(f.client_state2_size)\E~(maxclients() as usize + 1).wrapping_mul(f.client_state2_size)~'
+	'states for one client too many|s~\Q(maxclients() as usize).wrapping_mul(core::mem::size_of::<ClientState2>())\E~(maxclients() as usize + 1).wrapping_mul(core::mem::size_of::<ClientState2>())~'
 	'max_edicts truncation saturates|s~\Q*sv_max_edicts = cvt_c(crate::sv_settings_h2::max_edicts.value);\E~*sv_max_edicts = crate::sv_settings_h2::max_edicts.value as c_int;~'
 	'max_edicts floor +1|s~\Q*sv_max_edicts = f.min_edicts;\E~*sv_max_edicts = f.min_edicts + 1;~'
 	'max_edicts floor test <=|s~\Qif *sv_max_edicts < f.min_edicts {\E~if *sv_max_edicts < f.min_edicts - 1 {~'

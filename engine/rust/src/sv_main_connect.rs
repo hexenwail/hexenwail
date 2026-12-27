@@ -109,7 +109,6 @@ pub struct SvMainConnectFacts {
     pub model_effects: c_int,
     pub qmodel_ex_flags: usize,
     pub qmodel_glow_settings: usize,
-    pub client_state2_size: usize,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c (the facts table)
@@ -602,7 +601,6 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
 /// SV_ConnectClient: initialize a client_t for a new net connection.
 /// Private: only SV_CheckForNewClients calls it.
 unsafe fn sv_connect_client(clientnum: c_int) {
-    let f = facts();
     let clients = svs.clients;
     let client = clients.add(clientnum as usize);
 
@@ -646,13 +644,7 @@ unsafe fn sv_connect_client(clientnum: c_int) {
         crate::net_loop_h2::NET_MAXMESSAGE as c_int,
     );
 
-    // memset(&sv.states[clientnum], 0, sizeof(client_state2_t))
-    let states = sv.map.states.cast::<u8>();
-    core::ptr::write_bytes(
-        states.add(clientnum as usize * f.client_state2_size),
-        0,
-        f.client_state2_size,
-    );
+    core::ptr::write_bytes(sv.map.states.add(clientnum as usize), 0, 1);
 
     if let Some(parms) = saved {
         (*client).spawn_parms = parms;

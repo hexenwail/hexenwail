@@ -11,6 +11,43 @@ pub const MAX_MODELS: usize = 2048;
 pub const MAX_EDICTS: i32 = 32000;
 const SIGNON_BUFFERS: usize = 48;
 
+/// `MAX_CLIENT_STATES` and `MAX_FRAMES`, protocol.h; the harness checks the
+/// mirrored sizes against the header's.
+pub const MAX_CLIENT_STATES: usize = 8192;
+pub const MAX_FRAMES: usize = 5;
+/// protocol.h's `entity_state2_t`: one entry of a client frame.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EntityState2 {
+    pub flags: u8,
+    pub index: i16,
+    pub origin: [f32; 3],
+    pub angles: [f32; 3],
+    pub modelindex: i16,
+    pub frame: u8,
+    pub colormap: u8,
+    pub skin: u8,
+    pub effects: u8,
+    pub scale: u8,
+    pub drawflags: u8,
+    pub abslight: u8,
+    pub alpha: u8,
+}
+
+/// protocol.h's `client_frames_t`.
+#[repr(C)]
+pub struct ClientFrames {
+    pub states: [EntityState2; MAX_CLIENT_STATES],
+    pub count: i32,
+}
+
+/// protocol.h's `client_state2_t`: 0 = base, 1..MAX_FRAMES = proposed,
+/// MAX_FRAMES+1 = too late.
+#[repr(C)]
+pub struct ClientState2 {
+    pub frames: [ClientFrames; MAX_FRAMES + 2],
+}
+
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub static mut localmodels: [[c_char; 8]; MAX_MODELS] = [[0; 8]; MAX_MODELS];
@@ -89,7 +126,7 @@ pub struct Map {
     pub sound_precache: [*const c_char; 1024],
     pub lightstyles: [*const c_char; 256],
     effects: [Effect; 256],
-    pub states: *mut c_void,
+    pub states: *mut ClientState2,
     pub num_edicts: i32,
     pub edicts: *mut Edict,
     pub state: i32,

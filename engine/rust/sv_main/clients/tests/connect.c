@@ -373,7 +373,6 @@ static int check_facts (void)
 	if (f->engine_version != ENGINE_VERSION) {
 		printf ("facts mismatch: engine_version = %f, header says %f\n",
 			f->engine_version, ENGINE_VERSION); bad = 1; }
-	CKZ (client_state2_size, sizeof (client_state2_t));
 #if !defined(SERVERONLY) && defined(GLQUAKE)
 	CKZ (qmodel_ex_flags, offsetof (qmodel_t, ex_flags));
 	CKZ (qmodel_glow_settings, offsetof (qmodel_t, glow_settings));

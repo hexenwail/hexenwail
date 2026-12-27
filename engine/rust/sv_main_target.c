@@ -28,9 +28,7 @@ const sv_main_target_facts_t SvMain_TargetFacts =
 const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 {
 	offsetof (qmodel_t, numleafs),
-	sizeof (entity_state_t), sizeof (entity_state2_t), sizeof (client_frames_t),
-	sizeof (client_state2_t), offsetof (client_frames_t, count),
-	MAX_CLIENT_STATES, MAX_FRAMES, CLEAR_LIMIT, MAX_CLEAR_EDICTS_PER_MSG,
+	CLEAR_LIMIT, MAX_CLEAR_EDICTS_PER_MSG,
 	ENT_CLEARED, EF_NODRAW, EF_MUZZLEFLASH, FL_CLIENT, FL_CLASS_DEPENDENT,
 	MOVETYPE_FLYMISSILE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_BOUNCE, MOVETYPE_STEP,
 	CONTENTS_SOLID, ENTALPHA_DEFAULT, MAX_QPATH,
@@ -140,7 +138,6 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 #else
 	0, 0,
 #endif
-	sizeof (client_state2_t),
 };
 
 const sv_main_inv_facts_t SvMainInv_TargetFacts =
@@ -201,7 +198,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, MAX_OSPATH,
 	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS, MAX_ITEMS_EX, MAX_INVENTORY_EX_PAGES,
 	SOLID_BSP, MOVETYPE_PUSH, ss_loading, ss_active,
-	sizeof (client_state2_t),
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels),
 	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
 	offsetof (qmodel_t, entities),

@@ -47,13 +47,7 @@ typedef struct sv_main_ents_facts_s
 {
 	/* qmodel_t's numleafs */
 	size_t	model_numleafs;
-	/* the reference-frame layouts sv_main_ents.rs mirrors, checked against
-	 * these by its harness: sizeof entity_state_t, entity_state2_t,
-	 * client_frames_t and client_state2_t, and client_frames_t's count */
-	size_t	entity_state_size, entity_state2_size, client_frames_size;
-	size_t	client_state2_size, client_frames_count;
-	/* header constants */
-	int	max_client_states, max_frames, clear_limit, max_clear_edicts_per_msg;
+	int	clear_limit, max_clear_edicts_per_msg;
 	int	ent_cleared, ef_nodraw, ef_muzzleflash, fl_client, fl_class_dependent;
 	int	movetype_flymissile, movetype_bouncemissile, movetype_bounce, movetype_step;
 	int	contents_solid, entalpha_default, max_qpath;
@@ -124,7 +118,6 @@ typedef struct sv_main_connect_facts_s
 	 * The two offsets are only read when model_effects is 1. */
 	int	model_effects;
 	size_t	qmodel_ex_flags, qmodel_glow_settings;
-	size_t	client_state2_size;
 } sv_main_connect_facts_t;
 
 extern const sv_main_connect_facts_t	SvMainConnect_TargetFacts;
@@ -198,7 +191,6 @@ typedef struct sv_main_spawn_facts_s
 	int	min_edicts, max_edicts, max_models, max_qpath, max_ospath;
 	int	max_signon_size, max_signon_buffers, max_items_ex, max_inventory_ex_pages;
 	int	solid_bsp, movetype_push, ss_loading, ss_active;
-	size_t client_state2_size;
 	/* qmodel_t */
 	size_t	qmodel_name, qmodel_numsubmodels, qmodel_lightdata;
 	size_t	qmodel_visdata, qmodel_entities;

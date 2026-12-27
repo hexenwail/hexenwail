@@ -469,8 +469,7 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_edict_spawnwalk)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
 RUST_ACCESSOR(SvMainEntsFacts_sizeof)
 RUST_ACCESSOR(SvMainEntsFacts_offsetof_model_numleafs)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_client_frames_count)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_max_client_states)
+RUST_ACCESSOR(SvMainEntsFacts_offsetof_clear_limit)
 RUST_ACCESSOR(SvMainEntsFacts_offsetof_max_qpath)
 RUST_ACCESSOR(SvMainEntsFacts_offsetof_u_alpha)
 RUST_ACCESSOR(SvMainTargetFacts_sizeof)
@@ -488,7 +487,6 @@ RUST_ACCESSOR(SvMainInvFacts_offsetof_skybox_size)
  * wasm32's 4-byte size_t moves every offset after ss_active */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ss_active)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_client_state2_size)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_qmodel_name)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_localmodel_size)
 /* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
@@ -918,8 +916,7 @@ int main (void)
 
 	SIZE(sv_main_ents_facts_t, SvMainEntsFacts);
 	OFF(sv_main_ents_facts_t, model_numleafs, SvMainEntsFacts, model_numleafs);
-	OFF(sv_main_ents_facts_t, client_frames_count, SvMainEntsFacts, client_frames_count);
-	OFF(sv_main_ents_facts_t, max_client_states, SvMainEntsFacts, max_client_states);
+	OFF(sv_main_ents_facts_t, clear_limit, SvMainEntsFacts, clear_limit);
 	OFF(sv_main_ents_facts_t, max_qpath, SvMainEntsFacts, max_qpath);
 	OFF(sv_main_ents_facts_t, u_alpha, SvMainEntsFacts, u_alpha);
 
@@ -939,7 +936,6 @@ int main (void)
 	/* E2 / slice E */
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
 	OFF(sv_main_spawn_facts_t, ss_active, SvMainSpawnFacts, ss_active);
-	OFF(sv_main_spawn_facts_t, client_state2_size, SvMainSpawnFacts, client_state2_size);
 	OFF(sv_main_spawn_facts_t, qmodel_name, SvMainSpawnFacts, qmodel_name);
 	OFF(sv_main_spawn_facts_t, localmodel_size, SvMainSpawnFacts, localmodel_size);
 	/* slice F */
