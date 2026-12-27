@@ -8,11 +8,16 @@ use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 pub use engine_rs::*;
 use quakefs::{FSHandleC, FS_fread, FS_ftell};
+#[cfg(feature = "mixer")]
 mod effects;
 #[cfg(feature = "fluidsynth")]
 mod fluid;
-#[cfg(feature = "fluidsynth")]
+#[cfg(any(feature = "fluidsynth", all(windows,feature = "winmm")))]
 mod midi;
+#[cfg(feature = "winmm")]
+mod sequence;
+#[cfg(all(windows,feature = "winmm"))]
+mod winmm;
 #[cfg(any(feature = "fluidsynth", feature = "timidity"))]
 mod soundfont;
 #[cfg(feature = "timidity")]

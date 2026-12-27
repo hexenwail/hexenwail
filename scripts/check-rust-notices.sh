@@ -132,6 +132,8 @@ derived_map() {
 	engine/rust/audio/src/fluid.rs         engine/h2shared/midi_fluid.notice
 	engine/rust/audio/src/midi.rs          engine/h2shared/midi_drv.h
 	engine/rust/audio/src/midi.rs          engine/h2shared/q_sound.h
+	engine/rust/audio/src/sequence.rs      engine/h2shared/mid2strm.notice
+	engine/rust/audio/src/winmm.rs         engine/h2shared/midi_win.notice
 	engine/rust/audio/src/timidity.rs      engine/h2shared/snd_timidity.notice
 	engine/rust/audio/src/tracker.rs       engine/h2shared/snd_timidity.notice
 	engine/rust/audio/src/effects.rs       engine/h2shared/snd_mem.notice

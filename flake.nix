@@ -2262,6 +2262,7 @@ Licenses:
 - licenses/LICENSE.libdwarf      libdwarf, via Dr. MinGW (LGPL-2.1+)
 - licenses/LICENSE.zlib          zlib, via Dr. MinGW (Zlib)
 - WAV, FLAC and MPEG audio: Symphonia (MPL-2.0, https://github.com/pdeljanov/Symphonia)
+- Windows MIDI files: midly (Unlicense, https://github.com/negamartin/midly)
 
 Built with Nix flakes
 EOF

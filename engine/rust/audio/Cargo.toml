@@ -5,12 +5,15 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
 
-# Only sound-enabled clients link std and the media libraries. The root
+# Clients with a mixer or system MIDI link std and the media libraries. The root
 # manifest remains usable offline by all servers and isolated replay hosts.
 [lib]
 crate-type = ["staticlib"]
 
 [features]
+default = ["mixer"]
+mixer = ["engine-rs/snd_mix"]
+winmm = ["dep:midly"]
 mp3 = ["symphonia/mpa"]
 flac = ["symphonia/flac", "symphonia/ogg"]
 vorbis = ["symphonia/ogg", "symphonia/vorbis"]
@@ -23,7 +26,8 @@ timidity = ["engine-rs/sys_files", "engine-rs/cvar"]
 fluidsynth = ["engine-rs/sys_files", "engine-rs/cvar"]
 
 [dependencies]
-engine-rs = { path = "..", features = ["audio_runtime", "snd_mix", "quakefs", "zone", "strlcpy"] }
+engine-rs = { path = "..", features = ["audio_runtime", "quakefs", "zone", "strlcpy"] }
+midly = { version = "=0.5.3", optional = true, default-features = false, features = ["strict"] }
 riff = "=2.0.0"
 symphonia = { version = "=0.5.5", default-features = false, features = ["wav", "aiff", "pcm", "adpcm"] }
 
