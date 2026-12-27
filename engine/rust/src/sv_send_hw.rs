@@ -6,8 +6,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// The verbatim C is engine/rust/sv_send_hw/tests/original.c; the differential
-// harness beside it runs both over the same client and edict states.
+// The C original in engine/rust/sv_send_hw/tests/original.c generates the
+// client and edict state records for both callback modes.
 //
 // Every client, edict, cvar and buffer is the server's, reached through
 // SvSendHw_TargetFacts (engine/rust/sv_send_hw_target.c). Nothing is cached
@@ -33,10 +33,8 @@
 //     because `old_frags = (int)NaN' is INT_MIN and never equals NaN, and does
 //     the same with svc_entgravity and svc_maxspeed for a NaN gravity or
 //     maxspeed field.  This port takes the IEEE reading, as sv_ents_hw's G1
-//     to G4 and world_trace.rs do.  run_diff_harness.sh builds a second,
-//     -ffast-math copy of the oracle and counts it against the Rust: 2,704 of
-//     the 3,336 cases whose fixture drew a NaN differ, and none of the 3,334
-//     finite cases or the 3,330 cases with infinities and no NaN.
+//     to G4 and world_trace.rs do. The generator checks fast-math C against
+//     the IEEE oracle. Only cases containing NaN may differ.
 //   * Undefined in the C, and the port gives what GCC on x86 gives:
 //     `1 << 31' for the last client's PIV bit (bit 31 of the unsigned mask),
 //     `chokecount++' past INT_MAX and `playerclass << 5' overflowing (both

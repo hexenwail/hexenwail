@@ -6,8 +6,8 @@
 // SV_ParseEffect and SV_ParseMultiEffect, SV_GetMultiEffectId, the seeded
 // random generator QuakeC shares with the client (SV_setseed, SV_seedrand),
 // and SV_SaveEffects and SV_LoadEffects.  The whole file moved; the C is
-// frozen in engine/rust/sv_effect_hw/tests/original.c, and the differential
-// harness beside it holds this module to it byte for byte.
+// frozen in engine/rust/sv_effect_hw/tests/original.c. The replay checks
+// the adapter against its recorded effect state and wire bytes.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
@@ -63,11 +63,8 @@
 //     every client (MULTICAST_ALL_R).  This port takes the IEEE reading, as
 //     sv_send_hw and sv_spawn_hw do.  A NaN expire_time is no difference: the
 //     slot stays taken in both readings (`NaN &&' is true, `NaN <= t' false).
-//     run_diff_harness.sh builds a second, -ffast-math copy of the oracle and
-//     counts it against the Rust: of the default 14,000 cases, 198 of the
-//     4,669 whose fixture drew a NaN differ, every one with a NaN sv_ce_scale,
-//     and none of the 4,669 finite cases or the 4,662 with infinities and no
-//     NaN.
+//     The generator audits fast-math C against IEEE C, accepting only
+//     cases with a NaN sv_ce_scale.
 //   * SV_seedrand's `(float)randomseed / 9968' is the one finite departure
 //     from the IEEE C, and it is deliberate.  The engine's -ffast-math build
 //     multiplies by the float reciprocal of 9968 instead, which rounds 15 of

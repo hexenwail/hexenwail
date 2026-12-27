@@ -90,6 +90,9 @@ jobs:
             engine/rust/net_dispatch_h2/tests/{mutate,network}.sh \
             engine/rust/{pmove,pmovetst,sv_input_h2,sv_user_h2}/tests/{gen_fixtures,mutants,replay}.sh \
             engine/rust/{pmovetst,sv_input_h2,sv_user_h2}/tests/native.sh engine/rust/pmovetst/tests/mutate.sh \
+            engine/rust/sv_{effect_h2,user_hw,multicast_hw,send_hw,spawn_hw,effect_hw,ucmd_hw,ccmds_hw}/tests/{gen_fixtures,mutants,replay}.sh \
+            engine/rust/sv_effect_{h2,hw}/tests/build.sh engine/rust/sv_{user,ucmd}_hw/tests/native.sh \
+            engine/rust/sv_{send,spawn}_hw/tests/driver.sh engine/rust/sv_ccmds_hw/tests/host.sh \
             engine/rust/tests/abi_mutants.sh
 
       # The metainfo is what GNOME Software and KDE Discover read, and Flathub

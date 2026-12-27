@@ -17,7 +17,6 @@ check_port() {
 		features=$feature
 		case $feature in
 			net_dgrm_control) runner=$crate/net_dgrm_h2/tests/replay_control.sh ;;
-			sv_effect_h2|sv_*_hw) runner=$crate/$feature/tests/run_diff_harness.sh ;;
 			*) runner=$crate/$feature/tests/replay.sh ;;
 		esac
 		case $feature:$variant in
@@ -26,14 +25,15 @@ check_port() {
 		esac
 		callbacks=0
 		case $feature in
-			sv_input_h2|sv_user_hw|sv_send_hw|sv_spawn_hw|sv_ucmd_hw|sv_ccmds_hw)
+			sv_send_hw) if [[ $variant == hwsv ]]; then features+=,vm_callbacks; callbacks=1; fi ;;
+			sv_input_h2|sv_user_hw|sv_spawn_hw|sv_ucmd_hw|sv_ccmds_hw)
 				features+=,vm_callbacks; callbacks=1 ;;
 		esac
 		target=$work/target-$features
 		cargo build --release --offline --manifest-path "$crate/Cargo.toml" \
 			--target-dir "$target" --features "$features"
 		echo "== $feature: $variant =="
-		VM_CALLBACKS=$callbacks VARIANT=$variant OUT="$work/$feature-$variant" RUST_LIB="$target/release/libengine_rs.a" \
+		VM_CALLBACKS=$callbacks VARIANT=${variant%-plain} OUT="$work/$feature-$variant" RUST_LIB="$target/release/libengine_rs.a" \
 			bash "$runner"
 	done
 }
@@ -50,7 +50,7 @@ check_port pmovetst client hwsv
 check_port pmove client hwsv
 check_port sv_user_hw hwsv
 check_port sv_multicast_hw hwsv
-check_port sv_send_hw hwsv
+check_port sv_send_hw hwsv-plain hwsv
 check_port sv_spawn_hw hwsv
 check_port sv_effect_hw hwsv
 check_port sv_ucmd_hw hwsv
