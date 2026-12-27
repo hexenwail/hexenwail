@@ -52,6 +52,11 @@ macro_rules! vm_import {
     }};
 }
 
+#[cfg(feature = "byteorder")]
+pub mod byteorder;
+#[cfg(feature = "bspx")]
+pub mod bspx;
+
 #[cfg(any(feature = "hashindex", feature = "quakefs"))]
 #[path = "../hashindex/src/ffi.rs"]
 pub mod hashindex;
@@ -75,7 +80,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "engine_storage", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
 // zone is the Phase 6 allocator/ownership port.  It has no ABI half of its own
@@ -470,13 +475,12 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 pub extern "C" fn rust_eh_personality() {}
 
 /// The engine's C callers link against this existing global symbol.
-///
-/// Not on wasm: rustc makes `#[no_mangle] static`s local in a wasm32
-/// staticlib, so the web client takes the storage from
-/// engine/rust/wasm_globals.c instead.  Nothing in Rust reads it.
-#[cfg(all(feature = "mathlib", not(target_family = "wasm")))]
+#[cfg(feature = "mathlib")]
 #[no_mangle]
 pub static mut vec3_origin: mathlib::Vec3 = [0.0, 0.0, 0.0];
+
+#[cfg(all(target_family = "wasm", feature = "platform_web_soft"))]
+include!(concat!(env!("OUT_DIR"), "/sincos.rs"));
 
 extern "C" {
     fn abort() -> !;

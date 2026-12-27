@@ -5,15 +5,17 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// The movement target supplies the command, player bounds and physents.
-// Queries are single-threaded and non-reentrant: only the reusable six-plane
-// box is ours. BSP storage is borrowed from each model during a query.
+// The engine and the isolated C movement caller share one playermove_t layout.
+// Queries are single-threaded and non-reentrant. Only the reusable six-plane
+// box is local; BSP storage is borrowed from each model during a query.
 
 use core::ffi::{c_char, c_int, CStr};
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::mathlib::{MPlane, Vec3};
 use crate::movement::{dot, local_segment, trace_angles};
+use crate::msg_io::UsercmdC;
+use crate::world_hull::facts;
 use crate::world_trace::{contents, hull_check, BoxHull, Hull, HullQuery, Trace, TracePlane};
 
 #[repr(C)]
@@ -26,20 +28,44 @@ pub(super) struct Physent {
     pub(super) info: c_int,
 }
 
+pub(super) const MAX_PHYSENTS: usize = 64;
+
+#[repr(C)]
+pub(super) struct PlayerMoveState {
+    sequence: c_int,
+    pub(super) origin: Vec3,
+    pub(super) angles: Vec3,
+    pub(super) velocity: Vec3,
+    pub(super) oldbuttons: c_int,
+    pub(super) waterjumptime: f32,
+    pub(super) teleport_time: f32,
+    pub(super) dead: c_int,
+    pub(super) spectator: c_int,
+    pub(super) hasted: f32,
+    pub(super) movetype: c_int,
+    pub(super) crouched: c_int,
+    pub(super) numphysent: c_int,
+    pub(super) physents: [Physent; MAX_PHYSENTS],
+    pub(super) cmd: UsercmdC,
+    pub(super) numtouch: c_int,
+    pub(super) touchindex: [c_int; MAX_PHYSENTS],
+}
+
 // pmtrace_t is returned by value. Unlike world_trace::Trace, ent is the
 // physent array index, not an edict pointer (nor the physent's info field).
 pub type PmTrace = Trace<c_int>;
 
+#[cfg(all(feature = "pmove", feature = "engine_storage"))]
+pub(super) use crate::pmove::storage::{player_maxs, player_maxs_crouch, player_mins, pmove};
+#[cfg(not(all(feature = "pmove", feature = "engine_storage")))]
 extern "C" {
-    // pmovetst_target.c, compiled against the target's own headers.
-    static PM_Physents: *const Physent;
-    static PM_NumPhysent: *const c_int;
-    static PM_Crouched: *const c_int;
-    static PM_ModelHulls: usize;
-
+    pub(super) static mut pmove: PlayerMoveState;
     pub(super) static mut player_mins: Vec3;
     static mut player_maxs: Vec3;
     static mut player_maxs_crouch: Vec3;
+}
+
+extern "C" {
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
 
@@ -58,7 +84,7 @@ unsafe fn hull_for_box(pe: &Physent, crouched: bool) -> *const Hull {
 }
 
 unsafe fn model_hull(pe: &Physent, index: usize) -> *const Hull {
-    pe.model.add(PM_ModelHulls).cast::<Hull>().add(index)
+    pe.model.add(facts().model_hulls).cast::<Hull>().add(index)
 }
 
 struct Player;
@@ -87,7 +113,7 @@ pub unsafe extern "C" fn PM_HullPointContents(hull: *const Hull, num: c_int, p: 
 
 #[no_mangle]
 pub unsafe extern "C" fn PM_PointContents(p: *const f32) -> c_int {
-    let hull = model_hull(&*PM_Physents, 0);
+    let hull = model_hull(&pmove.physents[0], 0);
     contents::<Player>(hull, (*hull).firstclipnode, p, c"PM_PointContents")
 }
 
@@ -97,9 +123,9 @@ pub unsafe extern "C" fn PM_PlayerMove(start: *const f32, end: *const f32) -> Pm
     let end = *end.cast::<Vec3>();
     let mut total = PmTrace::sweep(end, -1);
     total.allsolid = 0;
-    let crouched = *PM_Crouched != 0;
-    for i in 0..*PM_NumPhysent {
-        let pe = &*PM_Physents.add(i as usize);
+    let crouched = pmove.crouched != 0;
+    for i in 0..pmove.numphysent {
+        let pe = &pmove.physents[i as usize];
         // The old beast-speed branch is commented out in pmovetst.c. Even
         // at hasted == 1.666, only crouched changes hulls or player bounds.
         let hull = if pe.model.is_null() {
@@ -158,6 +184,17 @@ macro_rules! layout {
 #[cfg(feature = "pmove")]
 pub(super) use layout;
 
+// The movement replay checks both targets, including msg_io's UsercmdC.
+layout!(PlayerMoveState, PMPlayerMove_sizeof, PMPlayerMove_alignof,
+    sequence => PMPlayerMove_offsetof_sequence, origin => PMPlayerMove_offsetof_origin,
+    angles => PMPlayerMove_offsetof_angles, velocity => PMPlayerMove_offsetof_velocity,
+    oldbuttons => PMPlayerMove_offsetof_oldbuttons, waterjumptime => PMPlayerMove_offsetof_waterjumptime,
+    teleport_time => PMPlayerMove_offsetof_teleport_time, dead => PMPlayerMove_offsetof_dead,
+    spectator => PMPlayerMove_offsetof_spectator, hasted => PMPlayerMove_offsetof_hasted,
+    movetype => PMPlayerMove_offsetof_movetype, crouched => PMPlayerMove_offsetof_crouched,
+    numphysent => PMPlayerMove_offsetof_numphysent, physents => PMPlayerMove_offsetof_physents,
+    cmd => PMPlayerMove_offsetof_cmd, numtouch => PMPlayerMove_offsetof_numtouch,
+    touchindex => PMPlayerMove_offsetof_touchindex);
 layout!(Physent, PMPhysent_sizeof, PMPhysent_alignof,
     origin => PMPhysent_offsetof_origin, model => PMPhysent_offsetof_model,
     mins => PMPhysent_offsetof_mins, maxs => PMPhysent_offsetof_maxs,

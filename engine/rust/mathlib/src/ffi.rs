@@ -27,12 +27,8 @@
 // They stay in C.  This crate only has to keep the struct layout identical,
 // which `#[repr(C)]` gives us.
 //
-// # Why vec3_origin is not a global in the crate
-//
-// `vec3_origin` is a `vec3_t` (float[3]) global in mathlib.c that the engine
-// reads and writes.  The C side keeps it; the crate only needs to honour the
-// same values.  `sincos_tab` is likewise kept on the C side and only
-// referenced via a C function if needed.
+// The engine crate owns vec3_origin and the software client's sincos_tab.
+// Neither is needed by this standalone math implementation.
 
 use core::ffi::{c_char, c_int, c_float, c_double, c_uchar};
 

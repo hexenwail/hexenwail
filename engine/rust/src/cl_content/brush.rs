@@ -12,6 +12,7 @@
 use core::ffi::{c_char, c_long, c_void, CStr};
 use core::{ptr, slice};
 use crate::brush_types::{Leaf, Node, Plane};
+use crate::bspx::FaceLight;
 
 extern "C" {
     fn sqrt(x: f64) -> f64;
@@ -281,17 +282,8 @@ impl Bounds {
     }
 }
 
-// bspx_facelm_t from bspx.h and GL's msurflm_t. The software renderer uses
-// the original grid and BSPX_MonoSamples, never a shifted or decoupled grid.
-#[repr(C)]
-pub struct FaceLight {
-    shift: i32,
-    lightofs: i64,
-    size: [i32; 2],
-    vecs: [[f32; 4]; 2],
-    hasstyles: i32,
-    styles: [u8; 4],
-}
+// GL's msurflm_t. The software renderer uses the original grid and
+// BSPX_MonoSamples, never a shifted or decoupled grid.
 #[repr(C)]
 #[derive(Default)]
 pub struct Lightmap {

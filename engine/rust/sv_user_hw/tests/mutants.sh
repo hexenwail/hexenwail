@@ -16,7 +16,7 @@ failure=101
 if [[ ${1:-} == -- ]]; then shift; run=("$@"); failure=1; fi
 check() {
     local status=0
-    cargo build --release --offline -j1 --features sv_user_hw,vm_callbacks \
+    cargo build --release --offline -j1 --features sv_user_hw,vm_callbacks,engine_storage \
         --manifest-path "$work/rust/Cargo.toml" --target-dir "$work/target" || exit 2
     "${run[@]}" >"$work/log" 2>&1 || status=$?
     if [[ $1 == baseline && $status == 0 ]]; then return; fi

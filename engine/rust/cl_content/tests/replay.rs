@@ -6,6 +6,8 @@ use std::process::{Command, Stdio};
 // Preserve the production module tree, including cl_content's private children.
 #[path = "../../src/brush_types.rs"]
 mod brush_types;
+#[path = "../../src/bspx.rs"]
+mod bspx;
 #[path = "../../src"]
 pub mod production {
     pub mod cl_content;

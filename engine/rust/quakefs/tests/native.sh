@@ -14,7 +14,7 @@ case "$1" in
 esac
 rust=$root/engine/rust
 sources=("$rust"/quakefs/tests/{session,compat}.c "$rust"/{cmd_target,zone_target,quakefs_target}.c
-         "$root"/common/{qsnprint,q_endian}.c "$root/engine/h2shared/miniz.c")
+         "$root/common/qsnprint.c" "$root/engine/h2shared/miniz.c")
 wrap=('-Wl,--wrap=opendir,--wrap=time,--wrap=stat,--wrap=readdir,--wrap=Cmd_StartupScript')
 if [[ $# == 3 ]]; then
     # The original defines the path formatters itself. Take only the batch
@@ -32,6 +32,6 @@ else
         echo "cargo:rustc-link-arg-tests=$PWD/${base%.c}.o"
     done
     echo "cargo:rustc-link-arg-tests=${wrap[0]}"
-    # Track included engine headers as well as the ten C translation units.
+    # Track included engine headers as well as the C translation units.
     awk '{for(i=1;i<=NF;i++) if ($i ~ /^\//) print "cargo:rerun-if-changed=" $i}' ./*.d | sort -u
 fi

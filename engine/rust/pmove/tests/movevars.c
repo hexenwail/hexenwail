@@ -7,20 +7,10 @@
 #include "quakedef.h"
 #include <stdint.h>
 
-#include "sv_phys.c"  /* the actual hwsv cvar storage */
-static void C_SetMoveVars (void)
-{
-	movevars.gravity = sv_gravity.value;
-	movevars.stopspeed = sv_stopspeed.value;
-	movevars.maxspeed = sv_maxspeed.value;
-	movevars.spectatormaxspeed = sv_spectatormaxspeed.value;
-	movevars.accelerate = sv_accelerate.value;
-	movevars.airaccelerate = sv_airaccelerate.value;
-	movevars.wateraccelerate = sv_wateraccelerate.value;
-	movevars.friction = sv_friction.value;
-	movevars.waterfriction = sv_waterfriction.value;
-	movevars.entgravity = 1.0;
-}
+/* The archive owns the hwsv cvars. server.h already declares sv_maxspeed. */
+extern cvar_t sv_gravity, sv_stopspeed, sv_spectatormaxspeed;
+extern cvar_t sv_accelerate, sv_airaccelerate, sv_wateraccelerate;
+extern cvar_t sv_friction, sv_waterfriction;
 
 int main (void)
 {
@@ -33,15 +23,9 @@ int main (void)
 			uint32_t bits = n == 0 ? 0x80000000u : seed;
 			memcpy(&vars[i]->value, &bits, sizeof(bits));
 		}
-		C_SetMoveVars();
-		movevars_t expected = movevars;
 		memset(&movevars, 0xa5, sizeof(movevars));
 		SV_SetMoveVars();
-		if (memcmp(&movevars, &expected, sizeof(expected))) {
-			fprintf(stderr, "movevars differ at map spawn %d\n", n);
-			return 1;
-		}
+		if (fwrite (&movevars, sizeof(movevars), 1, stdout) != 1) return 1;
 	}
-	puts("hwsv: 4096 cvar snapshots and per-map gravity resets matched C");
 	return 0;
 }

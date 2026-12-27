@@ -138,16 +138,16 @@ macro_rules! driver {
     }};
 }
 
-#[cfg(all(not(feature = "h2ded_target"), not(target_family = "wasm")))]
+#[cfg(not(feature = "h2ded_target"))]
 #[no_mangle]
 pub static mut net_drivers: [NetDriver; 2] = [driver!(Loop), driver!(Datagram)];
-#[cfg(all(feature = "h2ded_target", not(target_family = "wasm")))]
+#[cfg(feature = "h2ded_target")]
 #[no_mangle]
 pub static mut net_drivers: [NetDriver; 1] = [driver!(Datagram)];
-#[cfg(all(not(feature = "h2ded_target"), not(target_family = "wasm")))]
+#[cfg(not(feature = "h2ded_target"))]
 #[no_mangle]
 pub static net_numdrivers: c_int = 2;
-#[cfg(all(feature = "h2ded_target", not(target_family = "wasm")))]
+#[cfg(feature = "h2ded_target")]
 #[no_mangle]
 pub static net_numdrivers: c_int = 1;
 
@@ -164,28 +164,9 @@ const fn landriver() -> NetLandriver { NetLandriver {
     get_addr_from_name: Some(udp::get_addr_from_name), addr_compare: Some(udp::addr_compare),
     get_socket_port: Some(udp::get_socket_port), set_socket_port: Some(udp::set_socket_port),
 } }
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut net_landrivers: [NetLandriver; 1] = [landriver()];
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static net_numlandrivers: c_int = 1;
-
-// rustc's wasm32 staticlib makes exported data local even with #[no_mangle].
-// C owns only the four data objects there; all table entries, including each
-// function pointer, are constructed here before the first NET_Init traversal.
-#[cfg(target_family = "wasm")]
-extern "C" {
-    static mut net_drivers: [NetDriver; 2];
-    static mut net_landrivers: [NetLandriver; 1];
-}
-#[cfg(target_family = "wasm")]
-#[no_mangle]
-pub unsafe extern "C" fn NetH2_InitDriverTables() {
-    let drivers = [driver!(Loop), driver!(Datagram)];
-    core::ptr::copy_nonoverlapping(drivers.as_ptr(), (&raw mut net_drivers).cast::<NetDriver>(), 2);
-    let land = [landriver()];
-    core::ptr::copy_nonoverlapping(land.as_ptr(), (&raw mut net_landrivers).cast::<NetLandriver>(), 1);
-}
 
 }

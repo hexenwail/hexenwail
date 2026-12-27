@@ -117,7 +117,9 @@ derived_map() {
 	engine/rust/src/net_ipv4.rs          engine/hexenworld/shared/net_udp.c
 	engine/rust/src/movement.rs          engine/hexenworld/shared/pmove.c
 	engine/rust/src/pmove.rs             engine/hexenworld/shared/pmove.c
-	engine/rust/src/pmove.rs             engine/h2shared/sv_phys.c
+	engine/rust/src/byteorder.rs         common/q_endian.c
+	engine/rust/src/bspx.rs              engine/h2shared/bspx.h
+	engine/rust/src/pmove.rs             engine/rust/sv_phys/tests/sv_phys_base_h2.c
 	engine/rust/src/pmove.rs             engine/rust/pmove/tests/serverdata.c
 	engine/rust/src/sv_redirect_hw.rs       engine/rust/sv_redirect_hw/tests/original.c
 	engine/rust/src/cl_hw_serverdata.rs     engine/rust/pmove/tests/serverdata.c
@@ -210,6 +212,7 @@ derived_map() {
 	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa_funcs.h
 	engine/rust/src/host_tick.rs         engine/hexen2/host.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
+	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmove.h
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec.rs            common/pr_comp.h
 	engine/rust/src/pr_image.rs           engine/h2shared/pr_edict.c
@@ -240,10 +243,10 @@ derived_map() {
 	engine/rust/src/quakestore.rs          engine/rust/quakestore/tests/original_steam.c
 	engine/rust/src/sizebuf.rs            engine/h2shared/sizebuf.c
 	engine/rust/src/sv_move.rs            engine/h2shared/sv_move.c
-	engine/rust/src/sv_phys.rs            engine/h2shared/sv_phys.c
-	engine/rust/src/sv_phys_push.rs       engine/h2shared/sv_phys.c
-	engine/rust/src/sv_phys_walk.rs       engine/h2shared/sv_phys.c
-	engine/rust/src/sv_phys_move.rs       engine/h2shared/sv_phys.c
+	engine/rust/src/sv_phys.rs            engine/rust/sv_phys/tests/sv_phys_base_h2.c
+	engine/rust/src/sv_phys_push.rs       engine/rust/sv_phys/tests/sv_phys_base_h2.c
+	engine/rust/src/sv_phys_walk.rs       engine/rust/sv_phys/tests/sv_phys_base_h2.c
+	engine/rust/src/sv_phys_move.rs       engine/rust/sv_phys/tests/sv_phys_base_h2.c
 	engine/rust/src/sv_main_sound.rs      engine/hexen2/sv_main.c
 	engine/rust/src/sv_center.rs          engine/hexen2/sv_main.c
 	engine/rust/src/sv_center.rs          engine/rust/sv_multicast_hw/tests/original.c
@@ -302,7 +305,7 @@ derived_map() {
 	engine/rust/src/strlcat.rs            common/strlcat.c
 	engine/rust/src/strlcpy.rs            common/strlcpy.c
 	engine/rust/src/wad.rs                engine/h2shared/wad.c
-	engine/rust/src/c_cast.rs             engine/h2shared/world.c
+	engine/rust/src/c_cast.rs             engine/rust/world_link/tests/world_link_h2.c
 	engine/rust/src/c_cast.rs             engine/hexen2/sv_main.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
@@ -314,11 +317,11 @@ derived_map() {
 	engine/rust/src/c_cast.rs             engine/rust/sv_ucmd_hw/tests/original.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_ccmds_hw/tests/original.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_user_hw/tests/sv_user_replay.c
-	engine/rust/src/world_hull.rs         engine/h2shared/world.c
-	engine/rust/src/world_link.rs         engine/h2shared/world.c
-	engine/rust/src/world_area.rs         engine/h2shared/world.c
-	engine/rust/src/world_move.rs         engine/h2shared/world.c
-	engine/rust/src/world_trace.rs        engine/h2shared/world.c
+	engine/rust/src/world_hull.rs         engine/rust/world_link/tests/world_link_h2.c
+	engine/rust/src/world_link.rs         engine/rust/world_link/tests/world_link_h2.c
+	engine/rust/src/world_area.rs         engine/rust/world_link/tests/world_link_h2.c
+	engine/rust/src/world_move.rs         engine/rust/world_link/tests/world_link_h2.c
+	engine/rust/src/world_trace.rs        engine/rust/world_link/tests/world_link_h2.c
 	engine/rust/src/zone.rs               engine/h2shared/zone.c
 	engine/rust/hashindex/src/lib.rs      engine/h2shared/hashindex.c
 	engine/rust/hashindex/src/ffi.rs      engine/h2shared/hashindex.c

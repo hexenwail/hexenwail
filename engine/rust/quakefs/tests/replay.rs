@@ -23,6 +23,7 @@ macro_rules! vm_export {
     };
 }
 
+#[path = "../../src/byteorder.rs"] mod byteorder;
 #[path = "../../src/cmd.rs"] mod cmd;
 #[path = "../../src/crc.rs"] mod crc;
 #[path = "../../src/cvar.rs"] mod cvar;

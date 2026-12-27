@@ -5,6 +5,8 @@ set -euo pipefail
 # Both ports use the same release-archive gate. Run in a private copy, never
 # patch the checkout. -- COMMAND selects a pre-retirement kill command.
 port=$1; shift
+features=$port
+if [[ $port == pmove ]]; then features+=,engine_storage; fi
 crate=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -18,7 +20,7 @@ if [[ ${1:-} == -- ]]; then shift; runner=("$@"); fi
 export RUST_LIB="$work/target/release/libengine_rs.a" VM_CALLBACKS=0
 export PM_MUTANT=1
 check() {
-    cargo build --release --offline --target-dir "$work/target" --features "$port" || return 2
+    cargo build --release --offline --target-dir "$work/target" --features "$features" || return 2
     VARIANT=$1 OUT="$work/$1" "${runner[@]}"
 }
 for variant in client hwsv; do

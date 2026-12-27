@@ -13,7 +13,7 @@ demo=${QF_DEMO:-$(nix build ../..#demodata --no-link --print-out-paths)/share/he
 demo=$(realpath -e "$demo")
 # Only the substrate: the archive must not contain the Rust filesystem.
 cargo build --release --offline --target-dir "$work/target" \
-    --features zone,hashindex,cvar,cmd,info_str,sizebuf,crc,strlcpy,strlcat
+    --features zone,hashindex,cvar,cmd,info_str,sizebuf,byteorder,crc,strlcpy,strlcat
 for arm in client serveronly h2w; do
     mkdir "$work/$arm"
     ln -s "$demo" "$work/$arm/demo"

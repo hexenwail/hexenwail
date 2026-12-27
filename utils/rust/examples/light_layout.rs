@@ -4,6 +4,8 @@
 #![allow(dead_code)]
 #[path = "../../../engine/rust/src/brush_types.rs"]
 mod brush_types;
+#[path = "../../../engine/rust/src/bspx.rs"]
+mod bspx;
 #[path = "../src/bin/light/samples.rs"]
 mod samples;
 #[path = "../src/bin/light/trace.rs"]

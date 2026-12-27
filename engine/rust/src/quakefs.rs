@@ -25,10 +25,7 @@
 //
 // 2. Six globals are exported and read by C outside this file:
 //    fs_gamedir_nopath, gameflags, fs_filesize, file_from_pak, oem and
-//    registered.  On every target except wasm32 they are `#[no_mangle]
-//    static`s here; rustc emits those as local symbols in a wasm32 staticlib,
-//    so there the storage is C's, in engine/rust/wasm_globals.c, exactly as
-//    cmd_source and msg_readcount are handled.
+//    registered. Rust owns the same storage on native and wasm32.
 //
 // 3. pack_t and zippack_t embed a hashindex_t by value, so this module uses
 //    the hashindex port's HashIndexC layout rather than restating it, and the
@@ -540,85 +537,32 @@ static mut FS_HW_SAVED_FLAGS: c_uint = 0;
 
 /*----------------------------------------------------------------------------
  * the exported globals
- *
- * On every target but wasm32 the port owns the storage; there rustc emits
- * #[no_mangle] statics as local symbols and the C in
- * engine/rust/wasm_globals.c owns it, with these declarations pointing at it.
- * Same names, types and initial values either way.
  *--------------------------------------------------------------------------*/
 
 /// `char fs_gamedir_nopath[MAX_QPATH]` -- the current gamedir's name.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut fs_gamedir_nopath: [c_char; MAX_QPATH] = [0; MAX_QPATH];
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut fs_gamedir_nopath: [c_char; MAX_QPATH];
-}
 
 /// `unsigned int gameflags` -- which editions' data was found at startup.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut gameflags: c_uint = 0;
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut gameflags: c_uint;
-}
 
 /// `long fs_filesize` -- the size of the last file opened through the FS API.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut fs_filesize: c_long = 0;
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut fs_filesize: c_long;
-}
 
 /// `int file_from_pak` -- whether the last file opened came from a pak.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut file_from_pak: c_int = 0;
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut file_from_pak: c_int;
-}
 
 /// `cvar_t oem = {"oem", "0", CVAR_ROM}` -- registered by FS_Init.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
-pub static mut oem: CvarC = CvarC {
-    name: c"oem".as_ptr(),
-    string: c"0".as_ptr() as *mut c_char,
-    flags: CVAR_ROM,
-    value: 0.0,
-    integer: 0,
-    callback: None,
-    next: core::ptr::null_mut(),
-    default_string: core::ptr::null_mut(),
-};
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut oem: CvarC;
-}
+pub static mut oem: CvarC = CvarC::new(c"oem", c"0", CVAR_ROM);
 
 /// `cvar_t registered = {"registered", "0", CVAR_ROM}` -- registered by
 /// FS_Init.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
-pub static mut registered: CvarC = CvarC {
-    name: c"registered".as_ptr(),
-    string: c"0".as_ptr() as *mut c_char,
-    flags: CVAR_ROM,
-    value: 0.0,
-    integer: 0,
-    callback: None,
-    next: core::ptr::null_mut(),
-    default_string: core::ptr::null_mut(),
-};
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut registered: CvarC;
-}
+pub static mut registered: CvarC = CvarC::new(c"registered", c"0", CVAR_ROM);
 
 //============================================================================
 // the four hashindex inlines, reproduced

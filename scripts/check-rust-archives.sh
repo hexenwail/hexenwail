@@ -13,7 +13,7 @@ for tool in cmake nm; do
     command -v "$tool" >/dev/null || { echo "FAIL: $tool missing" >&2; exit 2; }
 done
 build=$(rust_gate_engine_build "$work")
-common=hashindex,mathlib,sizebuf,crc,link_ops,msg_io,strlcpy,strlcat,cvar,zone,cmd,quakefs,world_trace,world_hull,world_link,world_move,sv_move,sv_phys,sv_phys_push,sv_phys_walk,sv_phys_move
+common=engine_storage,byteorder,bspx,hashindex,mathlib,sizebuf,crc,link_ops,msg_io,strlcpy,strlcat,cvar,zone,cmd,quakefs,world_trace,world_hull,world_link,world_move,sv_move,sv_phys,sv_phys_push,sv_phys_walk,sv_phys_move
 
 check_count() { # file symbol expected-count
     local count
@@ -70,6 +70,9 @@ for target in hexenwail h2ded hwsv; do
     for file in "$archive" "$binary"; do
         check_count "$file" rust_eh_personality 1
         check_count "$file" VM_PollNative 1
+        for sym in BSPX_Setup BSPX_FindLump BSPX_LightmapLumps BSPX_FaceLightmap; do
+            check_count "$file" "$sym" 1
+        done
         for sym in VM_DecodeStatements VM_ValidateBytecode VM_TransferImage VM_StringAt \
                    VM_NextSave VM_Frame VM_Normalize VM_CheckClient VM_WriteByte VM_EffectSlot; do
             check_count "$file" "$sym" 1
@@ -78,6 +81,26 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" Info_ValueForKey "$info"
         check_count "$file" HWNET_Init "$hw"
         if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
+        for sym in sv_areanodes sv_maxvelocity sv_stopspeed sv_flypitch sv_walkpitch sv_gravity sv_friction \
+                   host_byteorder host_bigendian ByteOrder_Init DetectByteorder; do
+            check_count "$file" "$sym" 1
+        done
+        for sym in sv_nostep sv_gameplayfix_elevators sv_freezenonclients; do
+            check_count "$file" "$sym" "$h2"
+        done
+        # Hexen II's input driver still defines these two, with a
+        # different maxspeed. Only hwsv takes them from Rust physics.
+        speed=1
+        if [[ $file == "$archive" ]]; then speed=$((1-h2)); fi
+        for sym in sv_maxspeed sv_accelerate; do
+            check_count "$file" "$sym" "$speed"
+        done
+        for sym in sv_spectatormaxspeed sv_airaccelerate sv_wateraccelerate sv_waterfriction; do
+            check_count "$file" "$sym" "$((1-h2))"
+        done
+        for sym in pmove movevars onground waterlevel watertype player_mins player_maxs player_maxs_crouch beast_mins beast_maxs; do
+            check_count "$file" "$sym" "$hw"
+        done
         check_count "$file" SV_SetMoveVars "$((1-h2))"
         check_count "$file" HWCL_ReadServerHeader "$wad"
         check_count "$file" HWCL_ReadServerPlayer "$wad"
@@ -393,11 +416,13 @@ for target in hexenwail h2ded hwsv; do
     # Only the harnesses compile the original data and control paths.
     stray=$(find "$build/CMakeFiles/$target.dir" \
         \( -name 'pmove.c.o' -o -name 'pmovetst.c.o' -o -name 'net_main_original.c.o' \
+           -o -name 'world.c.o' -o -name 'sv_phys.c.o' -o -name 'pmove_target.c.o' -o -name 'pmovetst_target.c.o' \
+           -o -name 'q_endian.c.o' -o -name 'bspx.c.o' \
            -o -name 'cl_demo.c.o' -o -path '*/rust/*/tests/*.c.o' \
            -o -name 'net_dispatch_original.c.o' -o -name 'sv_user_replay.c.o' \
            -o -name 'net_dgrm.c.o' -o -name 'net_dgrm_original.c.o' \) -print -quit)
     if [ -n "$stray" ]; then
-        echo "FAIL: $target compiled differential fixture $stray" >&2
+        echo "FAIL: $target compiled retired C source $stray" >&2
         exit 1
     fi
 done

@@ -64,9 +64,9 @@ extern "C" {
     fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
     fn MSG_WriteString(buf: *mut SizeBufC, value: *const c_char);
 }
-#[cfg(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm")))]
+#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
 use crate::net_bsd_h2::{net_landrivers, net_numlandrivers};
-#[cfg(not(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm"))))]
+#[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
 extern "C" {
     static mut net_landrivers: NetLandriver;
     static net_numlandrivers: c_int;
