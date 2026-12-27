@@ -216,7 +216,6 @@ extern "C" {
     fn SvMainInit_Argc() -> c_int;
     fn SvMainInit_Argv() -> *const *const c_char;
     fn SvMainSpawn_Functions() -> *mut u8;
-    fn SvMain_NumEdicts() -> c_int;
 
     fn Host_Callback_Notify(var: *mut CvarC);
     fn SV_DebugMoveStep_Changed(var: *mut CvarC);
@@ -465,14 +464,14 @@ pub unsafe extern "C" fn SV_Edicts(name: *const c_char) {
         return;
     }
 
-    fprintf(fh, c"Number of Edicts: %d\n".as_ptr(), SvMain_NumEdicts());
+    fprintf(fh, c"Number of Edicts: %d\n".as_ptr(), sv.map.num_edicts);
     fprintf(fh, c"Server Time: %f\n".as_ptr(), sv.time);
     fprintf(fh, c"\n".as_ptr());
     fprintf(fh, c"Num.     Time Class Name                     Model                          Think                                    Touch                                    Use\n".as_ptr());
     fprintf(fh, c"---- -------- ------------------------------ ------------------------------ ---------------------------------------- ---------------------------------------- ----------------------------------------\n".as_ptr());
 
     let mut i: c_int = 1;
-    while i < SvMain_NumEdicts() {
+    while i < sv.map.num_edicts {
         let v = EDICT_NUM(i).add(f.edict_v);
         let int_at = |off: usize| *(v.add(off) as *const c_int);
         fprintf(

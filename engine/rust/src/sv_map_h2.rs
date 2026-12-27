@@ -11,11 +11,14 @@ pub const MAX_MODELS: usize = 2048;
 pub const MAX_EDICTS: i32 = 32000;
 const SIGNON_BUFFERS: usize = 48;
 
+#[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub static mut localmodels: [[c_char; 8]; MAX_MODELS] = [[0; 8]; MAX_MODELS];
+#[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub static mut current_skill: i32 = 0;
 // Latched when the map allocates its edicts, not when the cvar changes.
+#[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub static mut sv_max_edicts: i32 = MAX_EDICTS;
 

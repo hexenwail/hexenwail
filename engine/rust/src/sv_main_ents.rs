@@ -255,11 +255,7 @@ extern "C" {
 
 extern "C" {
     static SvMainEnts_TargetFacts: SvMainEntsFacts;
-    fn SvMain_Edicts() -> *mut u8;
-    fn SvMain_NumEdicts() -> c_int;
     fn SvMain_EdictSize() -> c_int;
-    fn SvMain_WorldModel() -> *mut u8;
-    fn SvMain_States() -> *mut u8;
     fn SvMain_FatPvs() -> *mut u8;
 
     fn EDICT_NUM(n: c_int) -> *mut u8;
@@ -314,7 +310,7 @@ mod visibility;
 /// SV_FatPVS: the inclusive OR of the PVS of all leafs within 8 units of
 /// `org`.
 unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
-    let world = SvMain_WorldModel();
+    let world = sv.map.worldmodel.cast::<u8>();
     let numleafs = *world.add(ef().model_numleafs).cast::<c_int>();
     let n = (numleafs + 31) >> 3;
     let fat = core::slice::from_raw_parts_mut(SvMain_FatPvs(), n as usize);
@@ -453,7 +449,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     let mut trailer_reserve: c_int = 2 + 2 * f.max_clear_edicts_per_msg;
 
     let client_num = ((client as isize - svs.clients.cast::<u8>() as isize) / f.client_size as isize) as usize;
-    let state = SvMain_States().cast::<ClientState2>().add(client_num);
+    let state = sv.map.states.cast::<u8>().cast::<ClientState2>().add(client_num);
     let reference: *mut ClientFrames = frame(state, 0);
 
     let current_frame = client_byte(client, f.client_current_frame);
@@ -530,9 +526,9 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     let mut org = [0.0f32; 3];
     // Snapshot generation does not run gamecode. Both the sizing and
     // writing passes walk the same edict allocation and active range.
-    let edicts = SvMain_Edicts();
+    let edicts = sv.map.edicts.cast::<u8>();
     let stride = SvMain_EdictSize() as usize;
-    let count = SvMain_NumEdicts();
+    let count = sv.map.num_edicts;
     let cameramode = vi(clent, f.v_cameramode);
     if cameramode != 0 {
         let cam = edicts.offset(cameramode as isize);
@@ -1045,9 +1041,9 @@ unsafe fn clear_count_now(ent: *mut u8, client_num: usize) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn SV_CleanupEnts() {
     let f = ef();
-    let edicts = SvMain_Edicts();
+    let edicts = sv.map.edicts.cast::<u8>();
     let stride = SvMain_EdictSize() as usize;
-    for e in 1..SvMain_NumEdicts() {
+    for e in 1..sv.map.num_edicts {
         let ent = edicts.add(e as usize * stride);
         let effects = vp(ent, f.v_effects);
         *effects = (cvt_c(*effects) & !f.ef_muzzleflash) as f32;

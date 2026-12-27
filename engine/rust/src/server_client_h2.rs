@@ -56,11 +56,11 @@ pub struct ServerClient {
     pub ex_inventory: *mut c_void,
 }
 
-#[cfg(feature = "engine_storage")]
+#[cfg(any(feature = "engine_storage", feature = "sv_main_sound", feature = "sv_main_init", feature = "sv_main_spawn"))]
 #[path = "sv_map_h2.rs"]
 pub mod map;
 
-// Replay hosts own the map allocation; they need only the common prefix.
+// Network-only hosts use just the prefix; frame replays use the whole map.
 #[repr(C)]
 pub struct Server {
     pub active: i32,
@@ -70,7 +70,7 @@ pub struct Server {
     pub lastcheck: i32,
     pub lastchecktime: f64,
     pub name: [c_char; 64],
-    #[cfg(feature = "engine_storage")]
+    #[cfg(any(feature = "engine_storage", feature = "sv_main_sound", feature = "sv_main_init", feature = "sv_main_spawn"))]
     pub map: map::Map,
 }
 

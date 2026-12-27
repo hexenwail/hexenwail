@@ -322,10 +322,7 @@ extern "C" {
 
 extern "C" {
     static SvMainDatagram_TargetFacts: SvMainDatagramFacts;
-    fn SvMain_Datagram() -> *mut SizeBufC;
-    fn SvMain_ReliableDatagram() -> *mut SizeBufC;
     fn SvMain_Realtime() -> f64;
-    fn SvMain_Edicts() -> *mut u8;
 
     fn SV_DropClient(crash: c_int);
     fn PR_GetString(num: c_int) -> *const c_char;
@@ -441,7 +438,7 @@ static mut NEXT_COUNT: c_int = 0;
 /// flag this clears).
 #[no_mangle]
 pub unsafe extern "C" fn SV_ClearDatagram() {
-    SZ_Clear(SvMain_Datagram());
+    SZ_Clear(&raw mut sv.map.datagram);
     sv_datagram_dropped = 0;
 }
 
@@ -472,7 +469,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     //
     if vf(ent, f.v_dmg_take) != 0.0 || vf(ent, f.v_dmg_save) != 0.0 {
         // PROG_TO_EDICT: a pure byte offset from sv.edicts (progs.h).
-        let other = SvMain_Edicts().offset(vi(ent, f.v_dmg_inflictor) as isize);
+        let other = sv.map.edicts.cast::<u8>().offset(vi(ent, f.v_dmg_inflictor) as isize);
         MSG_WriteByte(msg, f.msg_damage);
         MSG_WriteByte(msg, cvt_c(vf(ent, f.v_dmg_save)));
         MSG_WriteByte(msg, cvt_c(vf(ent, f.v_dmg_take)));
@@ -997,7 +994,7 @@ unsafe fn send_client_datagram(client: *mut u8) -> c_int {
     // simply gone if it does not fit.  Never squeeze the entity section
     // below half, though: QC that keeps sv.datagram permanently full would
     // otherwise freeze the visible world rather than lose an effect.
-    let sv_datagram = SvMain_Datagram();
+    let sv_datagram = &raw mut sv.map.datagram;
     let client_datagram = clmsg(client, f.client_datagram);
     let mut pending = (*sv_datagram).cursize + (*client_datagram).cursize;
     if pending > wire / 2 {
@@ -1072,7 +1069,7 @@ unsafe fn update_to_reliable_messages() {
     while j < maxclients {
         let client = clients.add(j as usize * f.client_size);
         if clb(client, f.client_active) != 0 {
-            let rel = SvMain_ReliableDatagram();
+            let rel = &raw mut sv.map.reliable_datagram;
             SZ_Write(
                 clmsg(client, f.client_message),
                 (*rel).data as *const c_void,
@@ -1081,7 +1078,7 @@ unsafe fn update_to_reliable_messages() {
         }
         j += 1;
     }
-    SZ_Clear(SvMain_ReliableDatagram());
+    SZ_Clear(&raw mut sv.map.reliable_datagram);
 }
 
 /// SV_SendNop: a nop keepalive that neither trashes nor sends the
