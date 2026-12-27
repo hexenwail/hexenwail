@@ -101,6 +101,15 @@ extern "C" {
 }
 
 pub const PROTOCOL_RAVEN_112: i32 = 19;
+#[cfg(feature = "engine_storage")]
+pub use map::{current_skill, localmodels, sv_max_edicts};
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    pub static mut current_skill: i32;
+    pub static mut localmodels: [[c_char; 8]; 2048];
+    pub static mut sv_max_edicts: i32;
+}
+
 
 // An explicit choice of the default must suppress automatic map upgrades.
 #[cfg(feature = "engine_storage")]

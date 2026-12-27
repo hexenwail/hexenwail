@@ -215,7 +215,6 @@ extern "C" {
     static SvMainInit_TargetFacts: SvMainInitFacts;
     fn SvMainInit_Argc() -> c_int;
     fn SvMainInit_Argv() -> *const *const c_char;
-    fn SvMainSpawn_LocalModels() -> *mut c_char;
     fn SvMainSpawn_Functions() -> *mut u8;
     fn SvMain_NumEdicts() -> c_int;
 
@@ -393,7 +392,7 @@ pub unsafe extern "C" fn SV_Init() {
     Cmd_AddCommand(c"sv_edicts".as_ptr(), Some(sv_edicts_f));
     Cmd_AddCommand(c"sv_protocol".as_ptr(), Some(sv_protocol_f));
 
-    let localmodels = SvMainSpawn_LocalModels();
+    let localmodels = (&raw mut crate::server_client_h2::localmodels).cast::<c_char>();
     let mut i: c_int = 0;
     while i < f.max_models {
         write_localmodel(

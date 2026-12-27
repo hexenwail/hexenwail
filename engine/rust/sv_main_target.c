@@ -303,7 +303,6 @@ extern	float		scr_centertime_off;
 #endif
 
 #define SV(member)	offsetof (server_t, member)
-#define SVS(member)	offsetof (server_static_t, member)
 #define MEMBER_SIZE(type, member)	sizeof (((type *)0)->member)
 
 const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
@@ -332,8 +331,7 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	SV(mapchecks.intermission), SV(mapchecks.skill_triggers),
 	SV(mapchecks.coop_spawns), SV(mapchecks.dm_spawns),
 	SV(mapchecks.sp_spawns), SV(mapchecks.skill_ents),
-	SVS(maxclients), SVS(clients), SVS(serverflags), SVS(changelevel_issued),
-	sizeof (client_t), CL(active), CL(edict), CL(send_all_v), CL(ex_inventory),
+	CL(edict),
 	offsetof (edict_t, free), offsetof (edict_t, freetime), offsetof (edict_t, v),
 	V(model), V(modelindex), V(solid), V(movetype), V(message),
 	offsetof (sizebuf_t, name), offsetof (sizebuf_t, cursize),
@@ -361,17 +359,12 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 static char	precache_dummy[8];
 
 unsigned char *SvMainSpawn_Server (void)	{ return (unsigned char *)&sv; }
-unsigned char *SvMainSpawn_Static (void)	{ return (unsigned char *)&svs; }
 unsigned char *SvMainSpawn_Globals (void)	{ return (unsigned char *)&sv_globals; }
 unsigned char *SvMainSpawn_Progs (void)		{ return (unsigned char *)progs; }
 unsigned char *SvMainSpawn_Functions (void)	{ return (unsigned char *)pr_functions; }
 int *SvMainSpawn_PhysicsWalk (void)		{ return &sv_physics_walk; }
-int *SvMainSpawn_CurrentSkill (void)		{ return &current_skill; }
 double *SvMainSpawn_HostFrametime (void)	{ return &host_frametime; }
-int *SvMainSpawn_MaxEdicts (void)		{ return &sv_max_edicts; }
-char *SvMainSpawn_LocalModels (void)		{ return localmodels[0]; }
 const char *SvMainSpawn_GamedirNoPath (void)	{ return fs_gamedir_nopath; }
-unsigned char **SvMainSpawn_HostClient (void)	{ return (unsigned char **)&host_client; }
 int SvMainSpawn_EdictSize (void)		{ return pr_edict_size; }
 char *SvMainSpawn_PrecacheDummy (void)		{ return precache_dummy; }
 const char *SvMainSpawn_HostnameString (void)	{ return hostname.string; }
@@ -381,7 +374,6 @@ float SvMainSpawn_DeathmatchValue (void)	{ return deathmatch.value; }
 int SvMainSpawn_SkillInteger (void)		{ return skill.integer; }
 int SvMainSpawn_MapChecksInteger (void)		{ return map_checks.integer; }
 int SvMainSpawn_DeveloperInteger (void)		{ return developer.integer; }
-float SvMainSpawn_MaxEdictsValue (void)		{ return max_edicts.value; }
 int SvMainSpawn_MaxTempEdictsInteger (void)	{ return max_temp_edicts.integer; }
 float SvMainSpawn_RandomclassValue (void)	{ return randomclass.value; }
 

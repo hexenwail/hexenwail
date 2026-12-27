@@ -1034,15 +1034,7 @@ static int check_facts (void)
 	CKZ (mc_dm_spawns, offsetof (server_t, mapchecks.dm_spawns));
 	CKZ (mc_sp_spawns, offsetof (server_t, mapchecks.sp_spawns));
 	CKZ (mc_skill_ents, offsetof (server_t, mapchecks.skill_ents));
-	CKZ (svs_maxclients, offsetof (server_static_t, maxclients));
-	CKZ (svs_clients, offsetof (server_static_t, clients));
-	CKZ (svs_serverflags, offsetof (server_static_t, serverflags));
-	CKZ (svs_changelevel_issued, offsetof (server_static_t, changelevel_issued));
-	CKZ (client_size, sizeof (client_t));
-	CKZ (client_active, offsetof (client_t, active));
 	CKZ (client_edict, offsetof (client_t, edict));
-	CKZ (client_send_all_v, offsetof (client_t, send_all_v));
-	CKZ (client_ex_inventory, offsetof (client_t, ex_inventory));
 	CKZ (edict_free, offsetof (edict_t, free));
 	CKZ (edict_freetime, offsetof (edict_t, freetime));
 	CKZ (edict_v, offsetof (edict_t, v));
