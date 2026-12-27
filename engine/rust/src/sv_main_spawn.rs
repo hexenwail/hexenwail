@@ -83,6 +83,7 @@
 //   * A target whose MAX_OSPATH exceeds 4096 bytes would abort at the
 //     checklist's pointfile buffer; no target's does (256, or PATH_MAX).
 
+use crate::server_client_h2::{is_js19, sv_protocol, sv_protocol_userset};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
 use crate::c_cast::cvt_c;
@@ -312,9 +313,6 @@ extern "C" {
     fn SvMainSpawn_PhysicsWalk() -> *mut c_int;
     fn SvMainSpawn_CurrentSkill() -> *mut c_int;
     fn SvMainSpawn_HostFrametime() -> *mut c_double;
-    fn SvMainSpawn_Protocol() -> *mut c_int;
-    fn SvMain_JSProtocol19(protocol: c_int) -> c_int;
-    fn SvMainSpawn_ProtocolUserset() -> c_int;
     fn SvMainSpawn_MaxEdicts() -> *mut c_int;
     fn SvMainSpawn_LocalModels() -> *mut c_char;
     fn SvMainSpawn_GamedirNoPath() -> *const c_char;
@@ -877,7 +875,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 
     // Auto-detect protocol: extended builtins (107-112) need protocol 21
     // (UH2_114), and a .alpha field needs PROTOCOL_HEXENWAIL_1.
-    if SvMainSpawn_ProtocolUserset() == 0 {
+    if sv_protocol_userset == 0 {
         let mut needs_114 = false;
         let mut fi: c_int = 0;
         while fi < *int_at(SvMainSpawn_Progs(), f.progs_numfunctions) {
@@ -898,20 +896,20 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
             fi += 1;
         }
         if needs_114 {
-            *SvMainSpawn_Protocol() = f.protocol_uh2_114;
+            sv_protocol = f.protocol_uh2_114;
             CON_Printf(
                 normal,
                 c"Progs uses extended builtins \xe2\x80\x94 auto-upgraded to protocol %d\n".as_ptr(),
-                *SvMainSpawn_Protocol(),
+                sv_protocol,
             );
         }
 
         if PR_HasField(c"alpha".as_ptr()) != 0 {
-            *SvMainSpawn_Protocol() = f.protocol_hexenwail_1;
+            sv_protocol = f.protocol_hexenwail_1;
             CON_Printf(
                 normal,
                 c"Progs uses .alpha \xe2\x80\x94 auto-upgraded to protocol %d\n".as_ptr(),
-                *SvMainSpawn_Protocol(),
+                sv_protocol,
             );
         }
     }
@@ -936,7 +934,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     }
     // The original client hard-stops on entity numbers >= 600, even
     // for baseline records. Limit allocation, not just visible updates.
-    if SvMain_JSProtocol19(*SvMainSpawn_Protocol()) != 0 {
+    if is_js19(sv_protocol) {
         *sv_max_edicts = (*sv_max_edicts).min(600);
     }
 

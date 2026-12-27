@@ -81,3 +81,23 @@ extern "C" {
     pub static mut svs: ServerStatic;
     pub static mut host_client: *mut ServerClient;
 }
+
+pub const PROTOCOL_RAVEN_112: i32 = 19;
+
+// An explicit choice of the default must suppress automatic map upgrades.
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub static mut sv_protocol: i32 = PROTOCOL_RAVEN_112;
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub static mut sv_protocol_userset: i32 = 0;
+
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    pub static mut sv_protocol: i32;
+    pub static mut sv_protocol_userset: i32;
+}
+
+pub unsafe fn is_js19(protocol: i32) -> bool {
+    protocol == PROTOCOL_RAVEN_112 && svs.js_protocol19 != 0
+}

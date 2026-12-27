@@ -80,8 +80,6 @@ int			SvMain_NumEdicts (void);	/* sv.num_edicts */
 int			SvMain_EdictSize (void);	/* pr_edict_size */
 struct qmodel_s		*SvMain_WorldModel (void);	/* sv.worldmodel */
 void			*SvMain_States (void);		/* sv.states */
-int			SvMain_Protocol (void);		/* sv_protocol */
-int			SvMain_JSProtocol19 (int protocol);
 /* sv_update_player, _monsters, _missiles, _misc and sv_netsort .integer */
 int			SvMain_UpdatePlayer (void);
 int			SvMain_UpdateMonsters (void);
@@ -365,8 +363,6 @@ unsigned char	*SvMainSpawn_Functions (void);		/* pr_functions */
 int		*SvMainSpawn_PhysicsWalk (void);	/* &sv_physics_walk */
 int		*SvMainSpawn_CurrentSkill (void);	/* &current_skill */
 double		*SvMainSpawn_HostFrametime (void);	/* &host_frametime */
-int		*SvMainSpawn_Protocol (void);		/* &sv_protocol */
-int		SvMainSpawn_ProtocolUserset (void);	/* sv_protocol_userset */
 int		*SvMainSpawn_MaxEdicts (void);		/* &sv_max_edicts */
 char		*SvMainSpawn_LocalModels (void);	/* localmodels[0] */
 const char	*SvMainSpawn_GamedirNoPath (void);	/* fs_gamedir_nopath */
@@ -432,7 +428,6 @@ typedef struct sv_main_init_facts_s
 
 extern const sv_main_init_facts_t	SvMainInit_TargetFacts;
 
-int		*SvMainInit_ProtocolUserset (void);	/* &sv_protocol_userset */
 int		*SvMainInit_KingOfHill (void);		/* &sv_kingofhill */
 int		SvMainInit_Argc (void);			/* com_argc */
 char		**SvMainInit_Argv (void);		/* com_argv */

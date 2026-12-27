@@ -113,19 +113,6 @@ cvar_t	sv_ce_max_size		= {"sv_ce_max_size", "0", CVAR_ARCHIVE};
  * declares them for sv_main_init.rs. */
 
 int		current_skill;
-int		sv_protocol = PROTOCOL_VERSION;	/* protocol version to use */
-
-/* Whether sv_protocol got its value from the operator (-protocol or the
- * console verb) rather than from the default.  The auto-detect in
- * SV_SpawnServer used to test `sv_protocol == PROTOCOL_VERSION` for this,
- * which cannot distinguish "nobody chose" from "chose 19 on purpose" -- so
- * asking a server for maximum compatibility silently got you upgraded off it
- * again by the first mod whose progs tripped the sniff.  That is the exact
- * failure this protocol split exists to remove, so it has to be a separate
- * bit rather than an inference from the value.  Not static:
- * engine/rust/sv_main_target.c reads it for SV_SpawnServer (E2 / slice E),
- * and hands it to SV_Init and the sv_protocol verb to set (slice F). */
-qboolean	sv_protocol_userset = false;
 int		sv_kingofhill;		/* mission pack, king of the hill. */
 unsigned int	info_mask, info_mask2;	/* mission pack, objectives */
 

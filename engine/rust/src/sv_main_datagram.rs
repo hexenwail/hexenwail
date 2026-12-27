@@ -66,7 +66,7 @@
 //     SERVERONLY variant, as info_str.rs does for its own split; h2ded's C
 //     never writes it either.
 
-use crate::server_client_h2::{host_client, sv, svs};
+use crate::server_client_h2::{host_client, sv, sv_protocol, svs};
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::msg_io::{
@@ -323,7 +323,6 @@ extern "C" {
     static SvMainDatagram_TargetFacts: SvMainDatagramFacts;
     fn SvMain_Datagram() -> *mut SizeBufC;
     fn SvMain_ReliableDatagram() -> *mut SizeBufC;
-    fn SvMain_Protocol() -> c_int;
     fn SvMain_SetDatagramDropped(v: c_int);
     fn SvMain_InfoMask() -> c_uint;
     fn SvMain_InfoMask2() -> c_uint;
@@ -623,7 +622,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     } else {
         sc1 = 0;
         sc2 = 0;
-        if SvMain_Protocol() >= protocol_uh2_114() {
+        if sv_protocol >= protocol_uh2_114() {
             sc3 = *(ex.add(f.ex_changed_items) as *mut c_int);
             sc4 = *(ex.add(f.ex_new_items) as *mut c_int);
         } else {
@@ -699,7 +698,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
 
         // mission pack, objectives.  info_mask is the file-scope global;
         // client->info_mask is the parameter's.
-        if SvMain_Protocol() > protocol_raven_111() {
+        if sv_protocol > protocol_raven_111() {
             if SvMain_InfoMask() != *(client.add(f.client_info_mask) as *mut c_uint) {
                 sc2 |= f.sc2_obj;
             }
@@ -861,7 +860,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         }
 
         // mission pack, objectives.  client->info_mask is the parameter's.
-        if SvMain_Protocol() > protocol_raven_111() {
+        if sv_protocol > protocol_raven_111() {
             if sc2 & f.sc2_obj != 0 {
                 MSG_WriteLong(hc_msg, SvMain_InfoMask() as c_int);
                 *(client.add(f.client_info_mask) as *mut c_uint) = SvMain_InfoMask();
@@ -875,7 +874,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         // extended inventory.  The page loop zeroes each page's change
         // flags after writing it; a page with a next page always sends
         // its test byte, even when nothing changed.
-        if SvMain_Protocol() >= protocol_uh2_114() {
+        if sv_protocol >= protocol_uh2_114() {
             let mut page = ex;
             while !page.is_null() {
                 sc3 = *(page.add(f.ex_changed_items) as *mut c_int);
@@ -1190,7 +1189,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                                 c"SV_SendClientMessages".as_ptr(),
                                 (*hmsg).cursize,
                                 SV_MaxReliableMessage(),
-                                SvMain_Protocol(),
+                                sv_protocol,
                                 hc.add(f.client_name) as *const c_char,
                             );
                             SV_DropClient(1);
