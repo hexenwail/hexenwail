@@ -84,8 +84,7 @@ typedef struct sv_main_spawn_facts_s
 	int	print_normal, print_devel, print_safe;
 	int	mapcheck_failed, mapcheck_partial, mapcheck_ok, mapcheck_na;
 	/* header constants */
-	int	min_edicts, max_edicts, max_models, max_qpath, max_ospath;
-	int	solid_bsp, movetype_push, ss_loading, ss_active;
+	int	max_ospath, solid_bsp, movetype_push;
 	/* qmodel_t */
 	size_t	qmodel_name, qmodel_numsubmodels, qmodel_lightdata;
 	size_t	qmodel_visdata;
@@ -93,8 +92,6 @@ typedef struct sv_main_spawn_facts_s
 	 * is 1 (h2ded's sv_model.h has neither), and 0 otherwise */
 	size_t	qmodel_numtextures, qmodel_textures;
 	size_t	texture_name, texture_width, texture_height;
-	/* sizeof localmodels[0] */
-	size_t	localmodel_size;
 } sv_main_spawn_facts_t;
 
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;

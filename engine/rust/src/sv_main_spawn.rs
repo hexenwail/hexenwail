@@ -86,6 +86,7 @@ use crate::sv_settings_h2::{coop, deathmatch};
 use crate::edict_h2::Edict;
 use crate::server_client_h2::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
 use crate::server_client_h2::{INVENTORY_PAGES, MAX_ITEMS};
+use crate::server_client_h2::map::{MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH};
 use crate::server_client_h2::{map::{ClientState2, Item, SIGNON_BUFFERS, SIGNON_SIZE}, InventoryPage};
 use crate::server_client_h2::{self as server, host_client, is_js19, pr_functions, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
@@ -119,15 +120,9 @@ pub struct SvMainSpawnFacts {
     pub mapcheck_partial: c_int,
     pub mapcheck_ok: c_int,
     pub mapcheck_na: c_int,
-    pub min_edicts: c_int,
-    pub max_edicts: c_int,
-    pub max_models: c_int,
-    pub max_qpath: c_int,
     pub max_ospath: c_int,
     pub solid_bsp: c_int,
     pub movetype_push: c_int,
-    pub ss_loading: c_int,
-    pub ss_active: c_int,
     pub qmodel_name: usize,
     pub qmodel_numsubmodels: usize,
     pub qmodel_lightdata: usize,
@@ -137,8 +132,10 @@ pub struct SvMainSpawnFacts {
     pub texture_name: usize,
     pub texture_width: usize,
     pub texture_height: usize,
-    pub localmodel_size: usize,
 }
+
+const SS_LOADING: c_int = 0;
+const SS_ACTIVE: c_int = 1;
 
 // Layout accessors, for engine/rust/tests/abi_layout.c (the facts table)
 // and the differential harness.
@@ -155,16 +152,16 @@ accessor!(
     core::mem::size_of::<SvMainSpawnFacts>()
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_ss_active,
-    core::mem::offset_of!(SvMainSpawnFacts, ss_active)
+    SvMainSpawnFacts_offsetof_movetype_push,
+    core::mem::offset_of!(SvMainSpawnFacts, movetype_push)
 );
 accessor!(
     SvMainSpawnFacts_offsetof_qmodel_name,
     core::mem::offset_of!(SvMainSpawnFacts, qmodel_name)
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_localmodel_size,
-    core::mem::offset_of!(SvMainSpawnFacts, localmodel_size)
+    SvMainSpawnFacts_offsetof_texture_height,
+    core::mem::offset_of!(SvMainSpawnFacts, texture_height)
 );
 
 #[cfg(feature = "cvar")]
@@ -810,11 +807,11 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     // Latch the ceiling for this map before anything can allocate against it.
     let sv_max_edicts = &raw mut server::sv_max_edicts;
     *sv_max_edicts = cvt_c(crate::sv_settings_h2::max_edicts.value);
-    if *sv_max_edicts < f.min_edicts {
-        *sv_max_edicts = f.min_edicts;
+    if *sv_max_edicts < MIN_EDICTS {
+        *sv_max_edicts = MIN_EDICTS;
     }
-    if *sv_max_edicts > f.max_edicts {
-        *sv_max_edicts = f.max_edicts;
+    if *sv_max_edicts > MAX_EDICTS {
+        *sv_max_edicts = MAX_EDICTS;
     }
     // The original client hard-stops on entity numbers >= 600, even
     // for baseline records. Limit allocation, not just visible updates.
@@ -866,7 +863,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         i += 1;
     }
 
-    sv.map.state = f.ss_loading;
+    sv.map.state = SS_LOADING;
     sv.paused = 0;
 
     sv.time = 1.0;
@@ -920,9 +917,11 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         (&raw mut PRECACHE_DUMMY).cast(),
         (&raw mut sv.map.modelname).cast::<c_char>(),
     );
-    precache::load_inline(model_precache, models, (&raw mut server::localmodels).cast(), || {
-        *int_at(worldmodel(), f.qmodel_numsubmodels)
-    });
+    precache::load_inline(
+        model_precache, models, MAX_MODELS,
+        |i| (&raw const server::localmodels[i]).cast(),
+        || *int_at(worldmodel(), f.qmodel_numsubmodels),
+    );
 
     sv.map.num_ex_items = 0;
     if sv.map.ex_items.is_null() {
@@ -938,7 +937,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
             q_strlcpy(
                 (&raw mut (*item).icon).cast(),
                 va(c"gfx/arti%02d.lmp".as_ptr(), i),
-                f.max_qpath as usize,
+                MAX_QPATH,
             );
             i += 1;
         }
@@ -998,7 +997,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     sv.active = 1;
 
     // all setup is completed, any further precache statements are errors
-    sv.map.state = f.ss_active;
+    sv.map.state = SS_ACTIVE;
 
     // run two frames to allow everything to settle
     host_frametime = 0.1;

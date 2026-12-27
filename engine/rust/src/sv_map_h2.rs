@@ -9,6 +9,8 @@ use core::ffi::{c_char, c_void};
 
 pub const MAX_MODELS: usize = 2048;
 pub const MAX_SOUNDS: usize = 1024;
+pub const MIN_EDICTS: i32 = 256;
+pub const MAX_QPATH: usize = 64;
 pub const SKYBOX_SIZE: usize = 64;
 
 // qmodel_t differs across renderers and the dedicated server.
@@ -103,7 +105,7 @@ struct Autosave {
 pub struct MapChecks {
     pub active: i32,
     pub warnings: i32,
-    pub changelevel: [c_char; 64],
+    pub changelevel: [c_char; MAX_QPATH],
     pub changespot: [c_char; 64],
     pub trigger_changelevel: i32,
     pub valid_changelevel: i32,
@@ -118,7 +120,7 @@ pub struct MapChecks {
 #[repr(C)]
 pub struct Item {
     pub id: i32,
-    pub icon: [c_char; 64],
+    pub icon: [c_char; MAX_QPATH],
 }
 
 // server_t after name. The prefix is also used by standalone network and
@@ -131,7 +133,7 @@ pub struct Map {
     pub cd_track: u8,
     pub startspot: [c_char; 64],
     pub lastsave: crate::quakestore::Path,
-    pub modelname: [c_char; 64],
+    pub modelname: [c_char; MAX_QPATH],
     pub worldmodel: *mut c_void,
     pub model_precache: [*const c_char; MAX_MODELS],
     pub models: [*mut c_void; MAX_MODELS],

@@ -85,9 +85,9 @@ int		SvMainSpawn_TestMapCheckThresh (int current, int target);
 void		SvMainSpawn_TestMapCheckTitle (char *out, size_t outsize, const char *in);
 void		SvMainSpawn_TestPrintMapChecklist (void);
 size_t		SvMainSpawnFacts_sizeof (void);
-size_t		SvMainSpawnFacts_offsetof_ss_active (void);
+size_t		SvMainSpawnFacts_offsetof_movetype_push (void);
 size_t		SvMainSpawnFacts_offsetof_qmodel_name (void);
-size_t		SvMainSpawnFacts_offsetof_localmodel_size (void);
+size_t		SvMainSpawnFacts_offsetof_texture_height (void);
 
 /* ---- the engine's storage ---- */
 server_t	sv;
@@ -973,15 +973,9 @@ static int check_facts (void)
 	CKI (mapcheck_partial, MAPCHECK_PARTIAL);
 	CKI (mapcheck_ok, MAPCHECK_OK);
 	CKI (mapcheck_na, MAPCHECK_NA);
-	CKI (min_edicts, MIN_EDICTS);
-	CKI (max_edicts, MAX_EDICTS);
-	CKI (max_models, MAX_MODELS);
-	CKI (max_qpath, MAX_QPATH);
 	CKI (max_ospath, MAX_OSPATH);
 	CKI (solid_bsp, SOLID_BSP);
 	CKI (movetype_push, MOVETYPE_PUSH);
-	CKI (ss_loading, ss_loading);
-	CKI (ss_active, ss_active);
 	CKZ (qmodel_name, offsetof (qmodel_t, name));
 	CKZ (qmodel_numsubmodels, offsetof (qmodel_t, numsubmodels));
 	CKZ (qmodel_lightdata, offsetof (qmodel_t, lightdata));
@@ -1001,15 +995,14 @@ static int check_facts (void)
 	CKZ (texture_width, 0);
 	CKZ (texture_height, 0);
 #endif
-	CKZ (localmodel_size, sizeof (localmodels[0]));
 	if (sizeof (entvars_t) % 4 != 0) {
 		printf ("facts mismatch: entvars_t is not a whole number of fields\n"); bad = 1; }
 	/* the Rust struct's layout against this one */
 #ifndef ORIGINAL
 	if (SvMainSpawnFacts_sizeof () != sizeof (sv_main_spawn_facts_t) ||
-	    SvMainSpawnFacts_offsetof_ss_active () != offsetof (sv_main_spawn_facts_t, ss_active) ||
+	    SvMainSpawnFacts_offsetof_movetype_push () != offsetof (sv_main_spawn_facts_t, movetype_push) ||
 	    SvMainSpawnFacts_offsetof_qmodel_name () != offsetof (sv_main_spawn_facts_t, qmodel_name) ||
-	    SvMainSpawnFacts_offsetof_localmodel_size () != offsetof (sv_main_spawn_facts_t, localmodel_size)) {
+	    SvMainSpawnFacts_offsetof_texture_height () != offsetof (sv_main_spawn_facts_t, texture_height)) {
 		printf ("facts mismatch: the Rust SvMainSpawnFacts layout differs from sv_main_spawn_facts_t\n");
 		bad = 1;
 	}

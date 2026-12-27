@@ -466,11 +466,11 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_movetype_fly)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_edict_spawnwalk)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
 /* E2 / slice E: sv_main_spawn.rs's facts table, ints then size_ts, so
- * wasm32's 4-byte size_t moves every offset after ss_active */
+ * wasm32's 4-byte size_t moves every offset after movetype_push */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ss_active)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_movetype_push)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_qmodel_name)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_localmodel_size)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_texture_height)
 /* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
  * cvar pointers */
 RUST_ACCESSOR(SvMainInitFacts_sizeof)
@@ -897,9 +897,9 @@ int main (void)
 	OFF(phys_target_facts_t, max_clients, PhysTargetFacts, max_clients);
 
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
-	OFF(sv_main_spawn_facts_t, ss_active, SvMainSpawnFacts, ss_active);
+	OFF(sv_main_spawn_facts_t, movetype_push, SvMainSpawnFacts, movetype_push);
 	OFF(sv_main_spawn_facts_t, qmodel_name, SvMainSpawnFacts, qmodel_name);
-	OFF(sv_main_spawn_facts_t, localmodel_size, SvMainSpawnFacts, localmodel_size);
+	OFF(sv_main_spawn_facts_t, texture_height, SvMainSpawnFacts, texture_height);
 	/* slice F */
 	SIZE(sv_main_init_facts_t, SvMainInitFacts);
 	OFF(sv_main_init_facts_t, fs_userdir, SvMainInitFacts, fs_userdir);

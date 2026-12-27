@@ -641,9 +641,11 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
 
     precache::seed(f.sound_precache, f.model_precache, f.dummy, f.modelname);
     *f.models.add(1) = *f.world;
-    precache::load_inline(f.model_precache, f.models, f.localmodels, || {
-        *at::<c_int>(*f.world, f.model_submodels)
-    });
+    precache::load_inline(
+        f.model_precache, f.models, f.max_models as usize,
+        |i| f.localmodels.add(i * f.localmodel_size),
+        || *at::<c_int>(*f.world, f.model_submodels),
+    );
 
     // spawn the rest of the entities on the map; precache and static
     // commands can be issued during map initialization
