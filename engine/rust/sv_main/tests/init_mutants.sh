@@ -81,7 +81,7 @@ mutants=(
 	'KILL|version stamped on another name|s/c"hexenwail".as_ptr\(\)/c"hexenwail_version".as_ptr()/'
 	'KILL|SV_UserInit skipped|s/\n    SV_UserInit\(\);\n/\n/'
 	'KILL|the verbs swapped|s/Some\(sv_edicts_f\)\);\n    Cmd_AddCommand\(c"sv_protocol".as_ptr\(\), Some\(sv_protocol_f\)\)/Some(sv_protocol_f));\n    Cmd_AddCommand(c"sv_protocol".as_ptr(), Some(sv_edicts_f))/'
-	'KILL|king of the hill kept|s/\n    \*SvMainInit_KingOfHill\(\) = 0;\n/\n/'
+	'KILL|king of the hill kept|s/\n    crate::sv_settings_h2::sv_kingofhill = 0;\n/\n/'
 	# SV_Init's -protocol
 	'KILL|another parameter checked|s/c"-protocol".as_ptr/c"-proto".as_ptr/'
 	'KILL|-protocol first is ignored|s/if i != 0 && i < SvMainInit_Argc/if i > 1 \&\& i < SvMainInit_Argc/'

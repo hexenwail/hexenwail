@@ -22,7 +22,7 @@ if (($# == 0)); then set -- ents datagram connect; fi
 for part in "$@"; do
 	case $part in
 		ents) change='s/1\.\.SvMain_NumEdicts()/2..SvMain_NumEdicts()/' ;;
-		datagram) change='s/SvMain_SetDatagramDropped(0)/SvMain_SetDatagramDropped(1)/' ;;
+		datagram) change='s/sv_datagram_dropped = 0/sv_datagram_dropped = 1/' ;;
 		connect) change='s@Raven/H2/1.11@Raven/H2/1.10@' ;;
 		*) exit 2 ;;
 	esac

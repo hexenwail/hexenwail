@@ -81,11 +81,6 @@ int			SvMain_EdictSize (void);	/* pr_edict_size */
 struct qmodel_s		*SvMain_WorldModel (void);	/* sv.worldmodel */
 void			*SvMain_States (void);		/* sv.states */
 /* sv_update_player, _monsters, _missiles, _misc and sv_netsort .integer */
-int			SvMain_UpdatePlayer (void);
-int			SvMain_UpdateMonsters (void);
-int			SvMain_UpdateMissiles (void);
-int			SvMain_UpdateMisc (void);
-int			SvMain_NetSort (void);
 /* the fat PVS: C storage, MAX_MAP_LEAFS/8 bytes */
 unsigned char		*SvMain_FatPvs (void);
 size_t			SvMain_FatPvsSize (void);
@@ -155,11 +150,6 @@ extern const sv_main_datagram_facts_t	SvMainDatagram_TargetFacts;
 extern const size_t			SvMain_ItemsOffset;
 
 struct sizebuf_s *SvMain_ReliableDatagram (void);	/* &sv.reliable_datagram */
-int		SvMain_DatagramDropped (void);	/* sv_datagram_dropped */
-void		SvMain_SetDatagramDropped (int v);
-unsigned int	SvMain_InfoMask (void);		/* info_mask, sv_main.c */
-unsigned int	SvMain_InfoMask2 (void);	/* info_mask2, sv_main.c */
-int		SvMain_MaxDatagramCvar (void);	/* sv_maxdatagram.integer */
 double		SvMain_Realtime (void);		/* realtime */
 
 /* sv_main_connect.rs (#469 slice D) */
@@ -210,7 +200,6 @@ extern const sv_main_connect_facts_t	SvMainConnect_TargetFacts;
 
 int			SvMain_Coop (void);		/* coop.integer */
 int			SvMain_Deathmatch (void);	/* deathmatch.integer */
-int			SvMain_KingOfHill (void);	/* sv_kingofhill */
 unsigned short		SvMain_PrecacheCRC (void);	/* pr_crc */
 struct sizebuf_s	*SvMain_Signon (void);		/* &sv.signon */
 unsigned char		*SvMain_SignonBufs (void);	/* sv.signon_bufs */
@@ -428,7 +417,6 @@ typedef struct sv_main_init_facts_s
 
 extern const sv_main_init_facts_t	SvMainInit_TargetFacts;
 
-int		*SvMainInit_KingOfHill (void);		/* &sv_kingofhill */
 int		SvMainInit_Argc (void);			/* com_argc */
 char		**SvMainInit_Argv (void);		/* com_argv */
 

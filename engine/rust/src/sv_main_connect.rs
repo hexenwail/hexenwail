@@ -229,7 +229,6 @@ extern "C" {
     static SvMainConnect_TargetFacts: SvMainConnectFacts;
     fn SvMain_Coop() -> c_int;
     fn SvMain_Deathmatch() -> c_int;
-    fn SvMain_KingOfHill() -> c_int;
     fn SvMain_PrecacheCRC() -> c_ushort;
     fn SvMain_Signon() -> *mut SizeBufC;
     fn SvMain_SignonBufs() -> *mut u8;
@@ -598,7 +597,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     if SvMain_Coop() == 0 && SvMain_Deathmatch() != 0 {
         MSG_WriteByte(msg, f.game_deathmatch);
         if proto > f.protocol_raven_111 {
-            MSG_WriteShort(msg, SvMain_KingOfHill());
+            MSG_WriteShort(msg, crate::sv_settings_h2::sv_kingofhill);
         }
     } else {
         MSG_WriteByte(msg, f.game_coop);

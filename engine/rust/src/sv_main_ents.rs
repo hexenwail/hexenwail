@@ -73,6 +73,7 @@
 //     same clamp (#471), so the two are compared on NaN boxes like any
 //     other input.
 
+use crate::sv_settings_h2::{sv_netsort, sv_update_misc, sv_update_missiles, sv_update_monsters, sv_update_player};
 use crate::server_client_h2::{sv, sv_protocol, svs};
 use core::ffi::{c_char, c_int, c_long, c_uint};
 
@@ -259,11 +260,6 @@ extern "C" {
     fn SvMain_EdictSize() -> c_int;
     fn SvMain_WorldModel() -> *mut u8;
     fn SvMain_States() -> *mut u8;
-    fn SvMain_UpdatePlayer() -> c_int;
-    fn SvMain_UpdateMonsters() -> c_int;
-    fn SvMain_UpdateMissiles() -> c_int;
-    fn SvMain_UpdateMisc() -> c_int;
-    fn SvMain_NetSort() -> c_int;
     fn SvMain_FatPvs() -> *mut u8;
 
     fn EDICT_NUM(n: c_int) -> *mut u8;
@@ -515,22 +511,11 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     }
 
     let seq = *current_sequence as c_int;
-    let mut do_player = false;
-    let mut do_monsters = false;
-    let mut do_missiles = false;
-    let mut do_misc = false;
-    if SvMain_UpdatePlayer() != 0 {
-        do_player = seq % SvMain_UpdatePlayer() == 0;
-    }
-    if SvMain_UpdateMonsters() != 0 {
-        do_monsters = seq % SvMain_UpdateMonsters() == 0;
-    }
-    if SvMain_UpdateMissiles() != 0 {
-        do_missiles = seq % SvMain_UpdateMissiles() == 0;
-    }
-    if SvMain_UpdateMisc() != 0 {
-        do_misc = seq % SvMain_UpdateMisc() == 0;
-    }
+    let due = |interval: c_int| interval != 0 && seq % interval == 0;
+    let do_player = due(sv_update_player.integer);
+    let do_monsters = due(sv_update_monsters.integer);
+    let do_missiles = due(sv_update_missiles.integer);
+    let do_misc = due(sv_update_misc.integer);
 
     let build: *mut ClientFrames = frame(state, *current_frame as usize);
     core::ptr::write_bytes(st(build, 0), 0, frame_extent((*build).count));
@@ -565,7 +550,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     // sv_netsort: see the C original.  Measuring is skipped when the frame
     // cannot overflow even if every edict sent its largest update.
     let mut netsort_cutoff: c_int = NETSORT_BINS;
-    let mut measuring = SvMain_NetSort() != 0
+    let mut measuring = sv_netsort.integer != 0
         && (*msg).cursize + count * max_update + trailer_reserve_worst(f) > (*msg).maxsize;
 
     let mut num_to_remove: i16;
