@@ -255,7 +255,6 @@ extern "C" {
 
 extern "C" {
     static SvMainEnts_TargetFacts: SvMainEntsFacts;
-    fn SvMain_EdictSize() -> c_int;
     fn SvMain_FatPvs() -> *mut u8;
 
     fn EDICT_NUM(n: c_int) -> *mut u8;
@@ -527,7 +526,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     // Snapshot generation does not run gamecode. Both the sizing and
     // writing passes walk the same edict allocation and active range.
     let edicts = sv.map.edicts.cast::<u8>();
-    let stride = SvMain_EdictSize() as usize;
+    let stride = crate::server_client_h2::pr_edict_size as usize;
     let count = sv.map.num_edicts;
     let cameramode = vi(clent, f.v_cameramode);
     if cameramode != 0 {
@@ -1042,7 +1041,7 @@ unsafe fn clear_count_now(ent: *mut u8, client_num: usize) -> c_int {
 pub unsafe extern "C" fn SV_CleanupEnts() {
     let f = ef();
     let edicts = sv.map.edicts.cast::<u8>();
-    let stride = SvMain_EdictSize() as usize;
+    let stride = crate::server_client_h2::pr_edict_size as usize;
     for e in 1..sv.map.num_edicts {
         let ent = edicts.add(e as usize * stride);
         let effects = vp(ent, f.v_effects);

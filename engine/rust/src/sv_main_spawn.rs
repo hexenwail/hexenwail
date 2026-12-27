@@ -66,9 +66,7 @@
 //     on every iteration, and host_client is the global the serverinfo loop
 //     walks, left one past the last client as the C leaves it.
 //   * The two "auto-upgraded" lines carry the C's UTF-8 em dash, E2 80 94.
-//   * `static char dummy[8]` is C storage (SvMainSpawn_PrecacheDummy in
-//     sv_main_target.c): one zeroed, writable object for the life of the
-//     process, the same address every map, as the C's function-local static.
+//   * Both precaches start with the same writable, process-lifetime string.
 //   * SV_MapCheckTitle works on bytes: below 32 and 127 become one space, no
 //     leading, doubled or trailing space; 128..255 pass through.
 //
@@ -83,6 +81,8 @@
 //   * A target whose MAX_OSPATH exceeds 4096 bytes would abort at the
 //     checklist's pointfile buffer; no target's does (256, or PATH_MAX).
 
+use crate::cvar::CvarC;
+use crate::sv_settings_h2::{coop, deathmatch};
 use crate::server_client_h2::{self as server, host_client, is_js19, sv, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
@@ -247,25 +247,22 @@ extern "C" {
 crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw")), sv_phys_move::physics_frame,
     SV_Physics, Phys_TryPhysics, ());
 
+static mut PRECACHE_DUMMY: [c_char; 8] = [0; 8];
+
 extern "C" {
     static SvMainSpawn_TargetFacts: SvMainSpawnFacts;
     fn SvMainSpawn_Globals() -> *mut u8;
     fn SvMainSpawn_Progs() -> *mut u8;
     fn SvMainSpawn_Functions() -> *mut u8;
-    fn SvMainSpawn_PhysicsWalk() -> *mut c_int;
-    fn SvMainSpawn_HostFrametime() -> *mut c_double;
-    fn SvMainSpawn_GamedirNoPath() -> *const c_char;
-    fn SvMainSpawn_EdictSize() -> c_int;
-    fn SvMainSpawn_PrecacheDummy() -> *mut c_char;
-    fn SvMainSpawn_HostnameString() -> *const c_char;
-    fn SvMainSpawn_CoopInteger() -> c_int;
-    fn SvMainSpawn_CoopValue() -> c_float;
-    fn SvMainSpawn_DeathmatchValue() -> c_float;
-    fn SvMainSpawn_SkillInteger() -> c_int;
-    fn SvMainSpawn_MapChecksInteger() -> c_int;
-    fn SvMainSpawn_DeveloperInteger() -> c_int;
-    fn SvMainSpawn_MaxTempEdictsInteger() -> c_int;
-    fn SvMainSpawn_RandomclassValue() -> c_float;
+    static mut sv_physics_walk: c_int;
+    static mut host_frametime: c_double;
+    static mut fs_gamedir_nopath: [c_char; 64];
+    static mut hostname: CvarC;
+    static mut skill: CvarC;
+    static mut map_checks: CvarC;
+    static mut developer: CvarC;
+    static mut max_temp_edicts: CvarC;
+    static mut randomclass: CvarC;
     fn SvMainSpawn_CenterTimeOff() -> *mut c_float;
     fn SvMainSpawn_TotalLoadingSize() -> *mut c_int;
     fn SvMainSpawn_CurrentLoadingSize() -> *mut c_int;
@@ -729,7 +726,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     let devel = f.print_devel as c_uint;
 
     // let's not have any servers with no name
-    if *SvMainSpawn_HostnameString() == 0 {
+    if *hostname.string == 0 {
         Cvar_Set(c"hostname".as_ptr(), c"UNNAMED".as_ptr());
     }
     if f.client_build != 0 {
@@ -740,7 +737,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 
     // A Host_Error out of SV_Physics skips its reset; a map loaded after it
     // would stamp every entity with that walk's value instead of 0 (#138).
-    *SvMainSpawn_PhysicsWalk() = 0;
+    sv_physics_walk = 0;
 
     if svs.changelevel_issued != 0 {
         #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
@@ -764,12 +761,12 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     }
 
     // make cvars consistant
-    if SvMainSpawn_CoopInteger() != 0 {
+    if coop.integer != 0 {
         Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr());
     }
 
     let current_skill = &raw mut server::current_skill;
-    *current_skill = SvMainSpawn_SkillInteger();
+    *current_skill = skill.integer;
     // (spawn_mutants.sh EQUIVALENT: `< 1` here only adds 0, which the
     // branch would store as 0 again.)
     if *current_skill < 0 {
@@ -790,7 +787,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     }
 
     // Set before ED_LoadFromFile runs, which is where the census happens.
-    if SvMainSpawn_MapChecksInteger() != 0 || SvMainSpawn_DeveloperInteger() != 0 {
+    if map_checks.integer != 0 || developer.integer != 0 {
         sv.map.mapchecks.active = 1;
     }
 
@@ -869,7 +866,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     }
 
     sv.map.edicts = Hunk_AllocName(
-        (*sv_max_edicts).wrapping_mul(SvMainSpawn_EdictSize()),
+        (*sv_max_edicts).wrapping_mul(server::pr_edict_size),
         c"edicts".as_ptr(),
     ).cast();
 
@@ -892,14 +889,14 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 
     edicts::reserve_clients(
         &raw mut sv.map.num_edicts,
-        SvMainSpawn_MaxTempEdictsInteger(),
+        max_temp_edicts.integer,
         || maxclients(),
         |i| client(i).cast(),
         |cl| (*cl.cast::<ServerClient>()).send_all_v = 1,
     );
 
     let mut i: c_int = 0;
-    while i < SvMainSpawn_MaxTempEdictsInteger() {
+    while i < max_temp_edicts.integer {
         let ent = EDICT_NUM(i.wrapping_add(maxclients()).wrapping_add(1));
         ED_ClearEdict(ent);
 
@@ -948,7 +945,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     SV_ParseWorldspawnSky();
     q_strlcpy(
         (&raw mut sv.map.mod_name).cast::<c_char>(),
-        SvMainSpawn_GamedirNoPath(),
+        (&raw const fs_gamedir_nopath).cast(),
         array_len(&raw const sv.map.mod_name),
     );
 
@@ -959,7 +956,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     precache::seed(
         (&raw mut sv.map.sound_precache).cast(),
         model_precache,
-        SvMainSpawn_PrecacheDummy(),
+        (&raw mut PRECACHE_DUMMY).cast(),
         (&raw mut sv.map.modelname).cast::<c_char>(),
     );
     precache::load_inline(model_precache, models, (&raw mut server::localmodels).cast(), || {
@@ -1015,13 +1012,13 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     edicts::init_world(int_at(ent, f.edict_free), vars, chars_at(worldmodel(), f.qmodel_name));
 
     let globals = SvMainSpawn_Globals();
-    if SvMainSpawn_CoopInteger() != 0 {
-        **ptr_at::<c_float>(globals, f.g_coop) = SvMainSpawn_CoopValue();
+    if coop.integer != 0 {
+        **ptr_at::<c_float>(globals, f.g_coop) = coop.value;
     } else {
-        **ptr_at::<c_float>(globals, f.g_deathmatch) = SvMainSpawn_DeathmatchValue();
+        **ptr_at::<c_float>(globals, f.g_deathmatch) = deathmatch.value;
     }
     if !(*ptr_at::<c_float>(globals, f.g_randomclass)).is_null() {
-        **ptr_at::<c_float>(globals, f.g_randomclass) = SvMainSpawn_RandomclassValue();
+        **ptr_at::<c_float>(globals, f.g_randomclass) = randomclass.value;
     }
     **ptr_at::<c_int>(globals, f.g_mapname) = PR_SetEngineString((&raw mut sv.name).cast::<c_char>());
     **ptr_at::<c_int>(globals, f.g_startspot) = PR_SetEngineString((&raw mut sv.map.startspot).cast::<c_char>());
@@ -1037,7 +1034,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     sv.map.state = f.ss_active;
 
     // run two frames to allow everything to settle
-    *SvMainSpawn_HostFrametime() = 0.1;
+    host_frametime = 0.1;
     physics_frame()?;
     physics_frame()?;
 

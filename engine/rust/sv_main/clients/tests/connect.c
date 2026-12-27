@@ -57,7 +57,7 @@ int		sv_kingofhill;
 unsigned short	pr_crc;
 int		net_activeconnections;
 int		pr_edict_size = sizeof (edict_t);
-/* SvMain_IsDedicated's global: the harness is always the dedicated
+/* isDedicated: the harness is always the dedicated
  * server, so SV_SendReconnect's listen-server arm stays dead -- exactly
  * what the -DSERVERONLY fixture does. */
 qboolean	isDedicated = true;

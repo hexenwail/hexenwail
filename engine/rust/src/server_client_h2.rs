@@ -98,6 +98,7 @@ extern "C" {
 }
 extern "C" {
     pub static mut host_client: *mut ServerClient;
+    pub static mut pr_edict_size: i32;
 }
 
 pub const PROTOCOL_RAVEN_112: i32 = 19;

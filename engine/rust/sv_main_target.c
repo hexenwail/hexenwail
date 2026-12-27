@@ -49,7 +49,6 @@ const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 	V(nextthink), offsetof (edict_t, sendinterval)
 };
 
-int SvMain_EdictSize (void)			{ return pr_edict_size; }
 
 /* sv_main.c's `static byte fatpvs[MAX_MAP_LEAFS/8]', which SV_FatPVS fills
  * and returns; sized by this target's header */
@@ -121,7 +120,6 @@ const sv_main_datagram_facts_t SvMainDatagram_TargetFacts =
 
 extern	double		realtime;
 
-double SvMain_Realtime (void)			{ return realtime; }
 
 /* sv_main_connect.rs (#469 slice D) */
 static FUNC_NORETURN void SvMain_SignonFull (void)
@@ -205,15 +203,6 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 	EXI(id), EXI(icon)
 };
 
-int SvMain_Coop (void)				{ return coop.integer; }
-int SvMain_Deathmatch (void)			{ return deathmatch.integer; }
-unsigned short SvMain_PrecacheCRC (void)	{ return pr_crc; }
-int *SvMain_NetActiveConnections (void)		{ return &net_activeconnections; }
-/* host.h's isDedicated; the dedicated server's own sys_unix.c defines it
- * true, the client's sets it from -dedicated. */
-extern qboolean	isDedicated;
-int SvMain_IsDedicated (void)			{ return isDedicated; }
-
 /* E1 / slice E: sv_main_inv.rs (#469 slice E, unit E1).  EX() and CL() are
  * slice C's and D's macros above; V() is slice B's. */
 #define EXP(member)	offsetof (ex_inventory_page_t, member)
@@ -242,8 +231,6 @@ void SV_LoadInventory (FILE *file)
 }
 
 float *SvMain_GlobalServerFlags (void)		{ return sv_globals.serverflags; }
-int SvMain_HostStringCount (void)		{ return host_string_count; }
-char *SvMain_ComToken (void)			{ return com_token; }
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
  * readout.  The build facts are the C's own preprocessor tests, answered
  * here because this file is compiled per target. */
@@ -302,26 +289,9 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	sizeof (localmodels[0])
 };
 
-/* SV_SpawnServer's `static char dummy[8] = { 0,0,0,0,0,0,0,0 };' */
-static char	precache_dummy[8];
-
 unsigned char *SvMainSpawn_Globals (void)	{ return (unsigned char *)&sv_globals; }
 unsigned char *SvMainSpawn_Progs (void)		{ return (unsigned char *)progs; }
 unsigned char *SvMainSpawn_Functions (void)	{ return (unsigned char *)pr_functions; }
-int *SvMainSpawn_PhysicsWalk (void)		{ return &sv_physics_walk; }
-double *SvMainSpawn_HostFrametime (void)	{ return &host_frametime; }
-const char *SvMainSpawn_GamedirNoPath (void)	{ return fs_gamedir_nopath; }
-int SvMainSpawn_EdictSize (void)		{ return pr_edict_size; }
-char *SvMainSpawn_PrecacheDummy (void)		{ return precache_dummy; }
-const char *SvMainSpawn_HostnameString (void)	{ return hostname.string; }
-int SvMainSpawn_CoopInteger (void)		{ return coop.integer; }
-float SvMainSpawn_CoopValue (void)		{ return coop.value; }
-float SvMainSpawn_DeathmatchValue (void)	{ return deathmatch.value; }
-int SvMainSpawn_SkillInteger (void)		{ return skill.integer; }
-int SvMainSpawn_MapChecksInteger (void)		{ return map_checks.integer; }
-int SvMainSpawn_DeveloperInteger (void)		{ return developer.integer; }
-int SvMainSpawn_MaxTempEdictsInteger (void)	{ return max_temp_edicts.integer; }
-float SvMainSpawn_RandomclassValue (void)	{ return randomclass.value; }
 
 #if SV_MAIN_SPAWN_CLIENT
 float *SvMainSpawn_CenterTimeOff (void)		{ return &scr_centertime_off; }

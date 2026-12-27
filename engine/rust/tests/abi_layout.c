@@ -130,7 +130,6 @@ void SV_StartSound (struct edict_s *entity, int channel, const char *sample, int
 }
 void SV_CreateBaseline (void) { abort (); }
 const sv_main_ents_facts_t SvMainEnts_TargetFacts;
-int SvMain_EdictSize (void) { return 0; }
 /* Link-only storage: this HW layout probe never runs the H2 frame. */
 double sv[16], svs[4];
 struct client_s *host_client;
@@ -139,12 +138,10 @@ cvar_t sv_update_player, sv_update_monsters, sv_update_missiles, sv_update_misc,
  * calls SV_SendSignonBuffer, so the archive object holding it is pulled in
  * and every accessor it names must resolve; none is ever called. */
 const sv_main_connect_facts_t SvMainConnect_TargetFacts;
-int SvMain_Coop (void) { return 0; }
-int SvMain_Deathmatch (void) { return 0; }
+cvar_t coop, deathmatch;
 int sv_kingofhill;
-unsigned short SvMain_PrecacheCRC (void) { return 0; }
-int *SvMain_NetActiveConnections (void) { return NULL; }
-int SvMain_IsDedicated (void) { return 0; }
+unsigned short pr_crc;
+int net_activeconnections;
 void *NET_CheckNewConnections (void) { return NULL; }
 int NET_IsLocalConnection (void *sock) { (void) sock; return 0; }
 int NET_MaxUnreliableMessage (void *sock) { (void) sock; return 0; }
@@ -158,7 +155,6 @@ const sv_main_datagram_facts_t SvMainDatagram_TargetFacts;
 int sv_datagram_dropped;
 unsigned int info_mask, info_mask2;
 cvar_t sv_maxdatagram;
-double SvMain_Realtime (void) { return 0.0; }
 void SV_SetIdealPitch (void) { }
 int NET_CanSendMessage (void *sock) { (void) sock; return 0; }
 int NET_SendUnreliableMessage (void *sock, struct sizebuf_s *msg) { (void) sock; (void) msg; return 0; }
@@ -168,8 +164,7 @@ int NET_SendMessage (void *sock, struct sizebuf_s *msg) { (void) sock; (void) ms
  * accessors and the engine functions it calls are stood in for here. */
 const sv_main_inv_facts_t SvMainInv_TargetFacts;
 float *SvMain_GlobalServerFlags (void) { return NULL; }
-int SvMain_HostStringCount (void) { return 0; }
-char *SvMain_ComToken (void) { return NULL; }
+int host_string_count;
 const char *Host_GetString (int idx) { (void) idx; return NULL; }
 unsigned char *SvMain_FatPvs (void) { return NULL; }
 /* E2 / slice E: sv_main_spawn.rs's accessors and engine calls.  The facts
@@ -179,23 +174,12 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts;
 unsigned char *SvMainSpawn_Globals (void) { return NULL; }
 unsigned char *SvMainSpawn_Progs (void) { return NULL; }
 unsigned char *SvMainSpawn_Functions (void) { return NULL; }
-int *SvMainSpawn_PhysicsWalk (void) { return NULL; }
+int sv_physics_walk;
 int current_skill, sv_max_edicts;
-double *SvMainSpawn_HostFrametime (void) { return NULL; }
+double host_frametime;
 char localmodels[2048][8];
-const char *SvMainSpawn_GamedirNoPath (void) { return NULL; }
-int SvMainSpawn_EdictSize (void) { return 0; }
-char *SvMainSpawn_PrecacheDummy (void) { return NULL; }
-const char *SvMainSpawn_HostnameString (void) { return NULL; }
-int SvMainSpawn_CoopInteger (void) { return 0; }
-float SvMainSpawn_CoopValue (void) { return 0; }
-float SvMainSpawn_DeathmatchValue (void) { return 0; }
-int SvMainSpawn_SkillInteger (void) { return 0; }
-int SvMainSpawn_MapChecksInteger (void) { return 0; }
-int SvMainSpawn_DeveloperInteger (void) { return 0; }
+cvar_t hostname, skill, map_checks, max_temp_edicts, randomclass;
 cvar_t max_edicts;
-int SvMainSpawn_MaxTempEdictsInteger (void) { return 0; }
-float SvMainSpawn_RandomclassValue (void) { return 0; }
 float *SvMainSpawn_CenterTimeOff (void) { return NULL; }
 int *SvMainSpawn_TotalLoadingSize (void) { return NULL; }
 int *SvMainSpawn_CurrentLoadingSize (void) { return NULL; }
