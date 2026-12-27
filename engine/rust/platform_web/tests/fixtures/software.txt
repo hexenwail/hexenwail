@@ -1,0 +1,1238 @@
+case ok 0
+cvar _enable_mouse 1
+cvar vid_soft_mode 0
+cvar vid_soft_filter 0
+cvar vid_soft_stretch 0
+command vid_softmode
+renderer cvars
+attr 0 8
+attr 1 8
+attr 2 8
+attr 3 8
+attr 6 0
+attr 7 0
+attr 5 1
+attr 17 3
+attr 18 0
+attr 20 4
+window Hexen II 1024 768 8194
+context
+disable b71
+disable b44
+disable be2
+disable c11
+disable b90
+store cf5 1
+shader 8b31
+source 1 vertex
+compile 1
+shader 8b30
+source 2 fragment
+compile 2
+program
+attach 3 1
+attach 3 2
+link 3
+delete shader 1
+delete shader 2
+uniform 3 u_indexed
+uniform 3 u_palette
+uniform 3 u_srcsize
+uniform 3 u_smooth
+texture de1 9
+param de1 2801 2600
+param de1 2800 2600
+param de1 2802 812f
+param de1 2803 812f
+texture de1 10
+param de1 2801 2600
+param de1 2800 2600
+param de1 2802 812f
+param de1 2803 812f
+image de1 0 8058 256 1 0 1908 1401 dca25f80
+texture de1 10
+upload de1 0 0 0 256 1 1908 1401 dca25f80
+cache 512 384 1
+framebuffer 0 196608
+alloc 393728 video
+cache start 393216 size 512
+texture de1 9
+image de1 0 8232 512 384 0 8d94 1401 0
+log 4 Software renderer: 512 x 384 on webgl2 canvas 1024x768
+title Hexen II
+title Hexen II
+title playing - Hexen II
+texture de1 10
+upload de1 0 0 0 256 1 1908 1401 a3398ced
+tables d32f1c30 a3398bee
+window state 0 0
+window state 0 1
+window state 1 0
+window state 1 0
+deactivate
+reactivate
+lock 512 1
+lock 320 0
+texture de1 9
+upload de1 0 0 0 512 384 8d94 1401 0
+viewport 0 0 1024 768
+use 3
+int 4 0
+int 5 1
+size 6 512 384
+int 7 0
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 4:3 512 384 512 384 512 1 1 1 0 0
+pointer -0 -0
+pointer 0 0
+pointer 0 0
+pointer 0 0
+log 0 software resolutions (vid_soft_mode):
+log 0   0 : auto (currently 512 x 384)
+log 0    1 : 320 x 240
+log 0    2 : 400 x 300
+log 0 *  3 : 512 x 384
+log 0    4 : 640 x 480
+log 0    5 : 683 x 512
+log 0    6 : 800 x 600
+log 0    7 : 960 x 720
+log 0    8 : 1024 x 768
+log 0    9 : 1152 x 864
+log 0   10 : 1280 x 960
+resize 1366 1024
+sync
+cache 683 512 1
+framebuffer 1 349696
+flush
+release 1234
+alloc 699904 video
+cache start 699392 size 512
+texture de1 9
+image de1 0 8232 683 512 0 8d94 1401 0
+log 2 software resolution: 683 x 512 (canvas 2732x2048, webgl2)
+texture de1 9
+upload de1 0 0 0 683 512 8d94 1401 0
+viewport 0 0 2732 2048
+use 3
+int 4 0
+int 5 1
+size 6 683 512
+int 7 0
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 4:3 683 512 683 512 683 0.999511957 1 1 0 0
+pointer 0 0
+pointer 0 0
+pointer 341.5 256
+pointer 682 511
+resize 1024 768
+sync
+cache 1024 768 1
+framebuffer 1 786432
+flush
+release 1234
+alloc 1573376 video
+cache start 1572864 size 512
+texture de1 9
+image de1 0 8232 1024 768 0 8d94 1401 0
+log 2 software resolution: 1024 x 768 (canvas 2048x1536, webgl2)
+texture de1 9
+upload de1 0 0 0 1024 768 8d94 1401 0
+viewport 0 0 2048 1536
+use 3
+int 4 0
+int 5 1
+size 6 1024 768
+int 7 0
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 4:3 1024 768 1024 768 1024 1 1 1 0 0
+pointer 0 0
+pointer 0 0
+pointer 512 384
+pointer 1023 767
+resize 900 550
+sync
+cache 683 512 1
+flush
+release 1234
+alloc 699904 video
+cache start 699392 size 512
+texture de1 9
+image de1 0 8232 683 512 0 8d94 1401 0
+log 2 software resolution: 683 x 512 (canvas 1800x1100, webgl2)
+texture de1 9
+upload de1 0 0 0 683 512 8d94 1401 0
+viewport 0 0 1800 1100
+clearcolor 0 0 0 1
+clear 4000
+viewport 166 0 1467 1100
+use 3
+int 4 0
+int 5 1
+size 6 683 512
+int 7 0
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 4:3 683 512 683 512 683 0.999511957 1 1 0 0
+pointer 0 0
+pointer 0 0
+pointer 341.733 256
+pointer 682 511
+resize 512 768
+sync
+cache 512 384 1
+flush
+release 1234
+alloc 393728 video
+cache start 393216 size 512
+texture de1 9
+image de1 0 8232 512 384 0 8d94 1401 0
+log 2 software resolution: 512 x 384 (canvas 1024x1536, webgl2)
+texture de1 9
+upload de1 0 0 0 512 384 8d94 1401 0
+viewport 0 0 1024 1536
+clearcolor 0 0 0 1
+clear 4000
+viewport 0 384 1024 768
+use 3
+int 4 0
+int 5 1
+size 6 512 384
+int 7 0
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 4:3 512 384 512 384 512 1 1 1 0 0
+pointer 0 0
+pointer 0 0
+pointer 256 192
+pointer 511 383
+resize 320 240
+sync
+cache 320 240 1
+flush
+release 1234
+alloc 154112 video
+cache start 153600 size 512
+texture de1 9
+image de1 0 8232 320 240 0 8d94 1401 0
+log 2 software resolution: 320 x 240 (canvas 640x480, webgl2)
+texture de1 9
+upload de1 0 0 0 320 240 8d94 1401 0
+viewport 0 0 640 480
+use 3
+int 4 0
+int 5 1
+size 6 320 240
+int 7 0
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 4:3 320 240 320 240 320 1 1 1 0 0
+pointer 0 0
+pointer 0 0
+pointer 160 120
+pointer 319 239
+resize 1 1
+sync
+texture de1 9
+upload de1 0 0 0 320 240 8d94 1401 63
+viewport 0 0 2 2
+use 3
+int 4 0
+int 5 1
+size 6 320 240
+int 7 0
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 4:3 320 240 320 240 320 1 1 1 0 0
+pointer 0 0
+pointer 0 0
+pointer 160 120
+pointer 319 239
+resize 320 240
+sync
+texture de1 9
+upload de1 0 0 0 320 240 8d94 1401 63
+viewport 0 0 640 480
+use 3
+int 4 0
+int 5 1
+size 6 320 240
+int 7 0
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 4:3 320 240 320 240 320 1 1 1 0 0
+pointer 0 0
+pointer 0 0
+pointer 160 120
+pointer 319 239
+cache 640 480 1
+flush
+release 1234
+alloc 614912 video
+cache start 614400 size 512
+texture de1 9
+image de1 0 8232 640 480 0 8d94 1401 0
+log 2 software resolution: 640 x 480 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 640 480 8d94 1401 0
+viewport 0 0 2331 1427
+clearcolor 0 0 0 1
+clear 4000
+viewport 214 0 1903 1427
+use 3
+int 4 0
+int 5 1
+size 6 640 480
+int 7 0
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 4:3 640 480 640 480 640 1 1 1 0 0
+pointer 0 0
+pointer 0 0
+pointer 320 240
+pointer 639 479
+set vid_soft_stretch 1
+set vid_soft_filter 1
+texture de1 9
+upload de1 0 0 0 640 480 8d94 1401 63
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 640 480
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 Stretch 640 480 640 480 640 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 320 240
+pointer 639 479
+set vid_soft_mode -123
+texture de1 9
+upload de1 0 0 0 640 480 8d94 1401 63
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 640 480
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 Stretch 640 480 640 480 640 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 320 240
+pointer 639 479
+set vid_soft_mode 10
+cache 1280 960 1
+framebuffer 1 1228800
+flush
+release 1234
+alloc 2458112 video
+cache start 2457600 size 512
+texture de1 9
+image de1 0 8232 1280 960 0 8d94 1401 0
+log 2 software resolution: 1280 x 960 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 1280 960 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 1280 960
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 1280 x 960 1 Stretch 1280 960 1280 960 1280 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 640 480
+pointer 1279 959
+set vid_soft_mode 0
+cache 640 480 1
+flush
+release 1234
+alloc 614912 video
+cache start 614400 size 512
+texture de1 9
+image de1 0 8232 640 480 0 8d94 1401 0
+log 2 software resolution: 640 x 480 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 640 480 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 640 480
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 Stretch 640 480 640 480 640 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 320 240
+pointer 639 479
+set vid_soft_mode 1
+cache 320 240 1
+flush
+release 1234
+alloc 154112 video
+cache start 153600 size 512
+texture de1 9
+image de1 0 8232 320 240 0 8d94 1401 0
+log 2 software resolution: 320 x 240 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 320 240 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 320 240
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 320 x 240 1 Stretch 320 240 320 240 320 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 160 120
+pointer 319 239
+set vid_soft_mode 2
+cache 400 300 1
+flush
+release 1234
+alloc 240512 video
+cache start 240000 size 512
+texture de1 9
+image de1 0 8232 400 300 0 8d94 1401 0
+log 2 software resolution: 400 x 300 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 400 300 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 400 300
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 400 x 300 1 Stretch 400 300 400 300 400 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 200 150
+pointer 399 299
+set vid_soft_mode 3
+cache 512 384 1
+flush
+release 1234
+alloc 393728 video
+cache start 393216 size 512
+texture de1 9
+image de1 0 8232 512 384 0 8d94 1401 0
+log 2 software resolution: 512 x 384 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 512 384 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 512 384
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 512 x 384 1 Stretch 512 384 512 384 512 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 256 192
+pointer 511 383
+set vid_soft_mode 4
+cache 640 480 1
+flush
+release 1234
+alloc 614912 video
+cache start 614400 size 512
+texture de1 9
+image de1 0 8232 640 480 0 8d94 1401 0
+log 2 software resolution: 640 x 480 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 640 480 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 640 480
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 640 x 480 1 Stretch 640 480 640 480 640 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 320 240
+pointer 639 479
+set vid_soft_mode 5
+cache 683 512 1
+flush
+release 1234
+alloc 699904 video
+cache start 699392 size 512
+texture de1 9
+image de1 0 8232 683 512 0 8d94 1401 0
+log 2 software resolution: 683 x 512 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 683 512 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 683 512
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 683 x 512 1 Stretch 683 512 683 512 683 0.999511957 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 341.5 256
+pointer 682 511
+set vid_soft_mode 6
+cache 800 600 1
+flush
+release 1234
+alloc 960512 video
+cache start 960000 size 512
+texture de1 9
+image de1 0 8232 800 600 0 8d94 1401 0
+log 2 software resolution: 800 x 600 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 800 600 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 800 600
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 800 x 600 1 Stretch 800 600 800 600 800 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 400 300
+pointer 799 599
+set vid_soft_mode 7
+cache 960 720 1
+flush
+release 1234
+alloc 1382912 video
+cache start 1382400 size 512
+texture de1 9
+image de1 0 8232 960 720 0 8d94 1401 0
+log 2 software resolution: 960 x 720 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 960 720 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 960 720
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 960 x 720 1 Stretch 960 720 960 720 960 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 480 360
+pointer 959 719
+set vid_soft_mode 8
+cache 1024 768 1
+flush
+release 1234
+alloc 1573376 video
+cache start 1572864 size 512
+texture de1 9
+image de1 0 8232 1024 768 0 8d94 1401 0
+log 2 software resolution: 1024 x 768 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 1024 768 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 1024 768
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 1024 x 768 1 Stretch 1024 768 1024 768 1024 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 512 384
+pointer 1023 767
+set vid_soft_mode 9
+cache 1152 864 1
+flush
+release 1234
+alloc 1991168 video
+cache start 1990656 size 512
+texture de1 9
+image de1 0 8232 1152 864 0 8d94 1401 0
+log 2 software resolution: 1152 x 864 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 1152 864 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 1152 864
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 1152 x 864 1 Stretch 1152 864 1152 864 1152 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 576 432
+pointer 1151 863
+set vid_soft_mode 10
+cache 1280 960 1
+flush
+release 1234
+alloc 2458112 video
+cache start 2457600 size 512
+texture de1 9
+image de1 0 8232 1280 960 0 8d94 1401 0
+log 2 software resolution: 1280 x 960 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 1280 960 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 1280 960
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 1280 x 960 1 Stretch 1280 960 1280 960 1280 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 640 480
+pointer 1279 959
+set vid_soft_mode 0
+cache 640 480 1
+flush
+release 1234
+alloc 614912 video
+cache start 614400 size 512
+texture de1 9
+image de1 0 8232 640 480 0 8d94 1401 0
+log 2 software resolution: 640 x 480 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 640 480 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 640 480
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 Stretch 640 480 640 480 640 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 320 240
+pointer 639 479
+set vid_soft_mode 99
+set vid_soft_mode 1
+cache 320 240 1
+flush
+release 1234
+alloc 154112 video
+cache start 153600 size 512
+texture de1 9
+image de1 0 8232 320 240 0 8d94 1401 0
+log 2 software resolution: 320 x 240 (canvas 2331x1427, webgl2)
+texture de1 9
+upload de1 0 0 0 320 240 8d94 1401 0
+viewport 0 0 2331 1427
+use 3
+int 4 0
+int 5 1
+size 6 320 240
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+swap
+mode 320 x 240 1 Stretch 320 240 320 240 320 1 1 1 0 1
+pointer 0 0
+pointer 0 0
+pointer 160 120
+pointer 319 239
+texture de1 9
+image de1 0 8232 3 2 0 8d94 1401 0
+texture de1 9
+upload de1 0 0 0 3 1 8d94 1401 402
+upload de1 0 0 1 3 1 8d94 1401 fa5
+viewport 0 0 10 10
+clearcolor 0 0 0 1
+clear 4000
+viewport 1 2 8 6
+use 3
+int 4 0
+int 5 1
+size 6 3 2
+int 7 1
+unit 84c0
+texture de1 9
+unit 84c1
+texture de1 10
+unit 84c0
+vao 8
+draw 4 0 3
+vao 0
+delete texture 9
+delete texture 10
+delete program 3
+delete vao 8
+destroy context
+destroy window
+down 0 0 0
+cvar _enable_mouse 1
+cvar vid_soft_mode 0
+cvar vid_soft_filter 0
+cvar vid_soft_stretch 0
+command vid_softmode
+renderer cvars
+attr 0 8
+attr 1 8
+attr 2 8
+attr 3 8
+attr 6 0
+attr 7 0
+attr 5 1
+attr 17 3
+attr 18 0
+attr 20 4
+window Hexen II 1024 768 8194
+context
+disable b71
+disable b44
+disable be2
+disable c11
+disable b90
+store cf5 1
+shader 8b31
+source 11 vertex
+compile 11
+shader 8b30
+source 12 fragment
+compile 12
+program
+attach 13 11
+attach 13 12
+link 13
+delete shader 11
+delete shader 12
+uniform 13 u_indexed
+uniform 13 u_palette
+uniform 13 u_srcsize
+uniform 13 u_smooth
+texture de1 19
+param de1 2801 2600
+param de1 2800 2600
+param de1 2802 812f
+param de1 2803 812f
+texture de1 20
+param de1 2801 2600
+param de1 2800 2600
+param de1 2802 812f
+param de1 2803 812f
+image de1 0 8058 256 1 0 1908 1401 a3398ced
+cache 640 480 1
+framebuffer 0 307200
+flush
+release 1234
+alloc 614912 video
+cache start 614400 size 512
+texture de1 19
+image de1 0 8232 640 480 0 8d94 1401 0
+log 4 Software renderer: 640 x 480 on webgl2 canvas 2331x1427
+texture de1 19
+upload de1 0 0 0 640 480 8d94 1401 0
+viewport 0 0 2331 1427
+clearcolor 0 0 0 1
+clear 4000
+viewport 214 0 1903 1427
+use 13
+int 14 0
+int 15 1
+size 16 640 480
+int 17 0
+unit 84c0
+texture de1 19
+unit 84c1
+texture de1 20
+unit 84c0
+vao 18
+draw 4 0 3
+vao 0
+swap
+mode Auto 1 4:3 640 480 640 480 640 1 1 1 0 0
+pointer 0 0
+pointer 0 0
+pointer 320 240
+pointer 639 479
+delete texture 19
+delete texture 20
+delete program 13
+delete vao 18
+destroy context
+destroy window
+case 1 7
+cvar _enable_mouse 1
+cvar vid_soft_mode 0
+cvar vid_soft_filter 0
+cvar vid_soft_stretch 0
+command vid_softmode
+renderer cvars
+attr 0 8
+attr 1 8
+attr 2 8
+attr 3 8
+attr 6 0
+attr 7 0
+attr 5 1
+attr 17 3
+attr 18 0
+attr 20 4
+init 32
+Couldn't init video: driver failure!
+case 2 7
+cvar _enable_mouse 1
+cvar vid_soft_mode 0
+cvar vid_soft_filter 0
+cvar vid_soft_stretch 0
+command vid_softmode
+renderer cvars
+attr 0 8
+attr 1 8
+attr 2 8
+attr 3 8
+attr 6 0
+attr 7 0
+attr 5 1
+attr 17 3
+attr 18 0
+attr 20 4
+window Hexen II 1024 768 8194
+Couldn't create the game window: driver failure!
+case 3 7
+cvar _enable_mouse 1
+cvar vid_soft_mode 0
+cvar vid_soft_filter 0
+cvar vid_soft_stretch 0
+command vid_softmode
+renderer cvars
+attr 0 8
+attr 1 8
+attr 2 8
+attr 3 8
+attr 6 0
+attr 7 0
+attr 5 1
+attr 17 3
+attr 18 0
+attr 20 4
+window Hexen II 1024 768 8194
+context
+destroy window
+Couldn't create gl context: driver failure!
+case 4 7
+cvar _enable_mouse 1
+cvar vid_soft_mode 0
+cvar vid_soft_filter 0
+cvar vid_soft_stretch 0
+command vid_softmode
+renderer cvars
+attr 0 8
+attr 1 8
+attr 2 8
+attr 3 8
+attr 6 0
+attr 7 0
+attr 5 1
+attr 17 3
+attr 18 0
+attr 20 4
+window Hexen II 1024 768 8194
+context
+disable b71
+disable b44
+disable be2
+disable c11
+disable b90
+store cf5 1
+shader 8b31
+source 1 vertex
+compile 1
+web canvas shader: bad shader 1!
+case 5 7
+cvar _enable_mouse 1
+cvar vid_soft_mode 0
+cvar vid_soft_filter 0
+cvar vid_soft_stretch 0
+command vid_softmode
+renderer cvars
+attr 0 8
+attr 1 8
+attr 2 8
+attr 3 8
+attr 6 0
+attr 7 0
+attr 5 1
+attr 17 3
+attr 18 0
+attr 20 4
+window Hexen II 1024 768 8194
+context
+disable b71
+disable b44
+disable be2
+disable c11
+disable b90
+store cf5 1
+shader 8b31
+source 1 vertex
+compile 1
+shader 8b30
+source 2 fragment
+compile 2
+web canvas shader: bad shader 2!
+case 6 7
+cvar _enable_mouse 1
+cvar vid_soft_mode 0
+cvar vid_soft_filter 0
+cvar vid_soft_stretch 0
+command vid_softmode
+renderer cvars
+attr 0 8
+attr 1 8
+attr 2 8
+attr 3 8
+attr 6 0
+attr 7 0
+attr 5 1
+attr 17 3
+attr 18 0
+attr 20 4
+window Hexen II 1024 768 8194
+context
+disable b71
+disable b44
+disable be2
+disable c11
+disable b90
+store cf5 1
+shader 8b31
+source 1 vertex
+compile 1
+shader 8b30
+source 2 fragment
+compile 2
+program
+attach 3 1
+attach 3 2
+link 3
+delete shader 1
+delete shader 2
+web canvas program: bad program 3!
+case 7 7
+cvar _enable_mouse 1
+cvar vid_soft_mode 0
+cvar vid_soft_filter 0
+cvar vid_soft_stretch 0
+command vid_softmode
+renderer cvars
+attr 0 8
+attr 1 8
+attr 2 8
+attr 3 8
+attr 6 0
+attr 7 0
+attr 5 1
+attr 17 3
+attr 18 0
+attr 20 4
+window Hexen II 1024 768 8194
+context
+disable b71
+disable b44
+disable be2
+disable c11
+disable b90
+store cf5 1
+shader 8b31
+source 1 vertex
+compile 1
+shader 8b30
+source 2 fragment
+compile 2
+program
+attach 3 1
+attach 3 2
+link 3
+delete shader 1
+delete shader 2
+uniform 3 u_indexed
+uniform 3 u_palette
+uniform 3 u_srcsize
+uniform 3 u_smooth
+texture de1 9
+param de1 2801 2600
+param de1 2800 2600
+param de1 2802 812f
+param de1 2803 812f
+texture de1 10
+param de1 2801 2600
+param de1 2800 2600
+param de1 2802 812f
+param de1 2803 812f
+image de1 0 8058 256 1 0 1908 1401 dca25f80
+texture de1 10
+upload de1 0 0 0 256 1 1908 1401 dca25f80
+cache 512 384 1
+framebuffer 0 196608
+Not enough memory for a 512x384 software framebuffer!
+case 8 7
+cvar _enable_mouse 1
+cvar vid_soft_mode 0
+cvar vid_soft_filter 0
+cvar vid_soft_stretch 0
+command vid_softmode
+renderer cvars
+attr 0 8
+attr 1 8
+attr 2 8
+attr 3 8
+attr 6 0
+attr 7 0
+attr 5 1
+attr 17 3
+attr 18 0
+attr 20 4
+window Hexen II 1024 768 8194
+context
+disable b71
+disable b44
+disable be2
+disable c11
+disable b90
+store cf5 1
+shader 8b31
+source 1 vertex
+compile 1
+shader 8b30
+source 2 fragment
+compile 2
+program
+attach 3 1
+attach 3 2
+link 3
+delete shader 1
+delete shader 2
+uniform 3 u_indexed
+uniform 3 u_palette
+uniform 3 u_srcsize
+uniform 3 u_smooth
+texture de1 9
+param de1 2801 2600
+param de1 2800 2600
+param de1 2802 812f
+param de1 2803 812f
+texture de1 10
+param de1 2801 2600
+param de1 2800 2600
+param de1 2802 812f
+param de1 2803 812f
+image de1 0 8058 256 1 0 1908 1401 dca25f80
+texture de1 10
+upload de1 0 0 0 256 1 1908 1401 dca25f80
+cache 512 384 1
+framebuffer 0 196608
+alloc 393728 video
+cache start 393216 size 512
+texture de1 9
+image de1 0 8232 512 384 0 8d94 1401 0
+log 4 Software renderer: 512 x 384 on webgl2 canvas 1024x768
+Unbalanced unlock!

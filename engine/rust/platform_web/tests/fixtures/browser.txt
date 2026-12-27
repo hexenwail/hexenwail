@@ -1,0 +1,208 @@
+case ok 0
+log 270 SDL: 3.123.45
+log 1 SDL: 3.123.45
+metadata Hexenwail HW_BASE_VERSION io.github.hexenwail.hexenwail
+init 16416
+date 12/31/1999 23:59:59
+caller 12/31/1999 23:59:59
+free 0
+paste 0 -
+free 1
+paste 0 -
+free 1
+paste 9 paste me
+free 1
+paste 256 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+free 1
+paste 256 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+free 1
+paste 256 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+free 1
+paste 255 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+opening ok launcher system
+opening fail launcher system
+log 0 Could not open fail: driver error
+after launcher system
+delay 2
+animation 0 1
+pump
+focus
+minimized
+frame 0.000250000012 2500000 0
+pump
+focus
+minimized
+frame 0.000250000012 2750000 0
+pump
+focus
+minimized
+frame 0.000250000012 3000000 1
+pump
+focus
+minimized
+frame 0.000250000012 3250000 1
+pump
+focus
+minimized
+frame 0.000250000012 3500000 1
+pump
+focus
+minimized
+frame 0.100000001 803750000 0
+pump
+focus
+minimized
+frame 0.000250000012 804000000 0
+pump
+focus
+minimized
+frame 0.000250000012 804250000 0
+pump
+focus
+minimized
+frame 0.000250000012 804500000 0
+pump
+focus
+minimized
+frame 0.000250000012 804750000 0
+pump
+focus
+minimized
+frame 0.000250000012 805000000 0
+pump
+focus
+minimized
+frame 0.000250000012 805250000 0
+pump
+focus
+minimized
+frame 0.000250000012 805500000 0
+pump
+focus
+minimized
+frame 0.000250000012 805750000 0
+pump
+focus
+minimized
+frame 0.000250000012 806000000 0
+pump
+focus
+minimized
+frame 0.000250000012 806250000 0
+pump
+focus
+minimized
+frame 0.000250000012 806500000 0
+pump
+focus
+minimized
+frame 0.000250000012 806750000 0
+pump
+focus
+minimized
+frame 0.000250000012 807000000 0
+pump
+focus
+minimized
+frame 0.000250000012 807250000 0
+pump
+focus
+minimized
+frame 0.000250000012 807500000 0
+pump
+focus
+minimized
+frame 0.000250000012 807750000 0
+pump
+focus
+minimized
+frame 0.000250000012 808000000 0
+pump
+focus
+minimized
+frame 0.000250000012 808250000 0
+pump
+focus
+minimized
+frame 0.000250000012 808500000 0
+pump
+focus
+minimized
+frame 0.000250000012 808750000 0
+pump
+focus
+minimized
+frame 0.000250000012 809000000 0
+pump
+focus
+minimized
+frame 0.000250000012 809250000 0
+pump
+focus
+minimized
+frame 0.000250000012 809500000 0
+pump
+focus
+minimized
+frame 0.000250000012 809750000 0
+pump
+focus
+minimized
+frame 0.000250000012 810000000 0
+pump
+focus
+minimized
+frame 0.000250000012 810250000 0
+pump
+focus
+minimized
+frame 0.000250000012 810500000 0
+pump
+focus
+minimized
+frame 0.000250000012 810750000 0
+pump
+focus
+minimized
+frame 0.000250000012 811000000 0
+pump
+focus
+minimized
+frame 0.000250000012 811250000 0
+pump
+focus
+minimized
+frame 0.000250000012 811500000 0
+pump
+focus
+minimized
+frame 0.000250000012 811750000 0
+pump
+focus
+minimized
+frame 0.000250000012 812000000 0
+pump
+focus
+minimized
+frame 0.000250000012 812250000 0
+pump
+focus
+minimized
+frame 0.000250000012 812500000 0
+pump
+focus
+minimized
+frame 0.000250000012 812750000 0
+pump
+focus
+minimized
+frame 0.00300000003 815750000 0
+frame 0.00300000003 818750000 0
+frame 0.802999973 1621750000 0
+quit
+case init-error 7
+log 270 SDL: 3.123.45
+log 1 SDL: 3.123.45
+metadata Hexenwail HW_BASE_VERSION io.github.hexenwail.hexenwail
+init 16416
+SDL failed to initialize: driver error!

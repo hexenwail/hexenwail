@@ -1,0 +1,17 @@
+[package]
+name = "sys-win-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Native process replay for the Windows client and dedicated servers"
+publish = false
+
+[features]
+default = ["sys_win"]
+sys_win = ["zone"]
+zone = []
+h2ded_target = []
+hwsv_target = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cmd", "cvar", "net_udp_hw", "platform_web", "quakefs", "strlcpy", "sv_main_hw", "sys_unix_server", "sys_unix_hw"))'] }

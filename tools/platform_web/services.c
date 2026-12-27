@@ -51,7 +51,8 @@ void SDL_Delay(Uint32 ms) { printf("delay %u\n", ms); ticks += (Uint64)ms * 1000
 int SDL_GetVersion(void) { return SDL_VERSIONNUM(3, 123, 45); }
 bool SDL_SetAppMetadata(const char *name, const char *version, const char *id)
 {
-	printf("metadata %s %s %s\n", name, version, id);
+	assert(!strcmp(version, HW_BASE_VERSION));
+	printf("metadata %s HW_BASE_VERSION %s\n", name, id);
 	return true;
 }
 bool SDL_Init(SDL_InitFlags flags) { printf("init %u\n", flags); return !fail_init; }

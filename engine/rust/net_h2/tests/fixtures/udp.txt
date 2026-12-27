@@ -1,0 +1,28 @@
+long 0
+address 127.255.254.253:65535
+high-port 0
+address 127.255.254.253:32769
+wrap 0
+partial 0.0.254.255:26900
+parse 0
+address 127.0.0.1:26000 26000
+bad-name -1
+bad-octet -1
+name 0
+address 127.0.0.1:26001
+different-port 1
+same-port 0
+log 6 UDP_Read, recvfrom: <EBADF>
+bad-read -1
+log 6 UDP_Write, sendto: <EBADF>
+bad-write -1
+log 4 UDP_MakeSocketBroadcastCapable, setsockopt: <EBADF>
+log 0 Unable to make socket broadcast capable
+bad-broadcast -1
+log 4 UDP_OpenSocket: <EADDRINUSE>
+connect 0
+empty 0
+write 17
+peer 17 52757374206f722043202d3e2070656572
+truncated 4 00ff8000
+following 17 70656572202d3e2052757374206f722043

@@ -1,0 +1,11 @@
+case ok 0
+ok   - no HEXENWAIL_LAUNCHER_ENV: environment untouched
+ok   - restore: a value the player had comes back
+ok   - restore: a variable the player never had is unset
+ok   - restore: an unlisted variable is not touched
+ok   - restore: a name listed twice is handled once
+ok   - restore: a child process sees the player's environment
+ok   - reapply: the launcher's values are back
+ok   - reapply: a later child sees the launcher's values
+ok   - reapply: state cleared
+launcherenv: all passed

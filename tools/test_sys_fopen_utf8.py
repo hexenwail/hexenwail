@@ -52,8 +52,8 @@ MENU = "engine/hexen2/menu.c"
 SOUNDFONT = "engine/h2shared/soundfont.c"
 TIMIDITY = "engine/h2shared/snd_timidity.c"
 HARNESSES = (
-    "engine/rust/cmd/tests/diff_harness.c",
-    "engine/rust/quakefs/tests/diff_harness.c",
+    "engine/rust/cmd/tests/native.c",
+    "engine/rust/quakefs/tests/session.c",
 )
 # Vendored single-header libraries, by name: a new one that calls fopen must
 # be looked at, not waved through by a pattern.

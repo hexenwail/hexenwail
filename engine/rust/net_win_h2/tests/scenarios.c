@@ -1,25 +1,20 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Run each arm in a fresh process so sticky startup failures, singletons and
- * noreturn Sys_Error paths need no resets or jumps across Rust frames. */
+ * Deterministic API boundary and scenario inputs, linked to one driver only.
+ * The caller starts a fresh process for each scenario, including fatal exits. */
 #include "q_stdinc.h"
 #include "arch_def.h"
 #include "net_sys.h"
 #include "quakedef.h"
 #include "net_defs.h"
 #include "net_dgrm.h"
+#include "net_loop.h"
 #include "net_wins.h"
 #include <assert.h>
 #include <inttypes.h>
 
-extern net_driver_t c_net_drivers[];
-extern net_landriver_t c_net_landrivers[];
-extern const int c_net_numdrivers, c_net_numlandrivers;
-extern int winsock_initialized, c_winsock_initialized;
-extern WSADATA winsockdata, c_winsockdata;
-extern size_t H2NetDriver_sizeof(void), H2NetLandriver_sizeof(void), H2QSocket_sizeof(void);
-static net_landriver_t *lan;
-static int *refs;
-static WSADATA *data;
+extern int winsock_initialized;
+extern WSADATA winsockdata;
+static net_landriver_t *const lan = net_landrivers;
 static quakeparms_t parms;
 quakeparms_t *host_parms = &parms;
 qboolean isDedicated, tcpipAvailable;
@@ -51,29 +46,53 @@ qboolean Datagram_CanSendUnreliableMessage(qsocket_t *s) { abort(); }
 void Datagram_Close(qsocket_t *s) { abort(); }
 void Datagram_Shutdown(void) { abort(); }
 
-static void check_tables(void)
+/* Validate the native ABI and identify every callback by its actual symbol,
+ * not an address (ASLR) or just the presence of a non-null function pointer. */
+static void tables(void)
 {
-	assert(net_numdrivers == c_net_numdrivers && net_numlandrivers == c_net_numlandrivers);
+#ifndef GENERATE
+	extern size_t H2NetDriver_sizeof(void), H2NetLandriver_sizeof(void);
+	extern size_t H2QSocket_sizeof(void), H2QSockAddr_sizeof(void);
+	extern size_t H2NetDriver_init_offset(void), H2NetDriver_shutdown_offset(void);
+	extern size_t H2NetLandriver_read_offset(void);
 	assert(H2NetDriver_sizeof() == sizeof(net_driver_t));
 	assert(H2NetLandriver_sizeof() == sizeof(net_landriver_t));
 	assert(H2QSocket_sizeof() == sizeof(qsocket_t));
-	for (int i = 0; i < net_numdrivers; ++i) {
-		assert(!strcmp(net_drivers[i].name, c_net_drivers[i].name));
-#define DRIVER(field) assert(net_drivers[i].field == c_net_drivers[i].field)
-		DRIVER(initialized); DRIVER(Init); DRIVER(Listen);
-#ifndef SERVERONLY
-		DRIVER(SearchForHosts); DRIVER(Connect);
+	assert(H2QSockAddr_sizeof() == sizeof(struct qsockaddr));
+	assert(H2NetDriver_init_offset() == offsetof(net_driver_t, Init));
+	assert(H2NetDriver_shutdown_offset() == offsetof(net_driver_t, Shutdown));
+	assert(H2NetLandriver_read_offset() == offsetof(net_landriver_t, Read));
 #endif
-		DRIVER(CheckNewConnections); DRIVER(QGetMessage); DRIVER(QSendMessage);
-		DRIVER(SendUnreliableMessage); DRIVER(CanSendMessage);
-		DRIVER(CanSendUnreliableMessage); DRIVER(Close); DRIVER(Shutdown);
+	assert(net_numlandrivers == 1);
+#ifndef SERVERONLY
+	assert(net_numdrivers == 2);
+#else
+	assert(net_numdrivers == 1);
+#endif
+	printf("tables %d %d\n", net_numdrivers, net_numlandrivers);
+#define DRIVER(i, prefix) do { \
+	const net_driver_t *d = &net_drivers[i]; \
+	printf("driver %s %d " #prefix "\n", d->name, d->initialized); \
+	assert(d->Init == prefix##_Init && d->Listen == prefix##_Listen); \
+	assert(d->CheckNewConnections == prefix##_CheckNewConnections); \
+	assert(d->QGetMessage == prefix##_GetMessage && d->QSendMessage == prefix##_SendMessage); \
+	assert(d->SendUnreliableMessage == prefix##_SendUnreliableMessage); \
+	assert(d->CanSendMessage == prefix##_CanSendMessage); \
+	assert(d->CanSendUnreliableMessage == prefix##_CanSendUnreliableMessage); \
+	assert(d->Close == prefix##_Close && d->Shutdown == prefix##_Shutdown); \
+} while (0)
+#ifndef SERVERONLY
+	DRIVER(0, Loop);
+	assert(net_drivers[0].SearchForHosts == Loop_SearchForHosts);
+	assert(net_drivers[0].Connect == Loop_Connect);
+	assert(net_drivers[1].SearchForHosts == Datagram_SearchForHosts);
+	assert(net_drivers[1].Connect == Datagram_Connect);
+#endif
+	DRIVER(net_numdrivers - 1, Datagram);
 #undef DRIVER
-	}
-	assert(!strcmp(net_landrivers[0].name, c_net_landrivers[0].name));
-	assert(net_landrivers[0].initialized == c_net_landrivers[0].initialized);
-	assert(net_landrivers[0].controlSock == c_net_landrivers[0].controlSock);
-	assert(net_landrivers[0].Open_Socket == WINS_OpenSocket);
-	assert(net_landrivers[0].Close_Socket == WINS_CloseSocket);
+	printf("lan %s %d %jx\n", lan->name, lan->initialized, (uintmax_t)lan->controlSock);
+	assert(lan->Open_Socket == WINS_OpenSocket);
+	assert(lan->Close_Socket == WINS_CloseSocket);
 #define LAN(field) assert(net_landrivers[0].field == WINS_##field)
 	LAN(Init); LAN(Shutdown); LAN(Listen); LAN(Connect); LAN(CheckNewConnections);
 	LAN(Read); LAN(Write); LAN(Broadcast); LAN(AddrToString); LAN(StringToAddr);
@@ -97,7 +116,7 @@ void CON_Printf(unsigned int flags, const char *fmt, ...)
 void Sys_Error(const char *fmt, ...)
 {
 	va_list args;
-	printf("fatal refs=%d ", *refs);
+	printf("fatal refs=%d ", winsock_initialized);
 	va_start(args, fmt); vprintf(fmt, args); va_end(args);
 	putchar('\n');
 	exit(71);
@@ -126,12 +145,12 @@ static sys_socket_t next_fd = UINTPTR_MAX / 2 + 42;
 
 int WSAStartup(int version, WSADATA *out)
 {
-	assert(out == data);
+	assert(out == &winsockdata);
 	printf("startup %d %d\n", version, startup_error);
 	out->version = version;
 	return startup_error;
 }
-int WSACleanup(void) { printf("cleanup refs=%d\n", *refs); return 0; }
+int WSACleanup(void) { printf("cleanup refs=%d\n", winsock_initialized); return 0; }
 int WSAGetLastError(void) { printf("error %d\n", error); return error; }
 void WSASetBlockingHook(INT_PTR (*fn)(void)) { puts("install"); hook = fn; }
 void WSAUnhookBlockingHook(void) { puts("unhook"); hook = NULL; error = 1234; }
@@ -234,21 +253,21 @@ static sys_socket_t init(int argc, char **argv)
 {
 	parms.argc = argc; parms.argv = argv;
 	sys_socket_t fd = lan->Init();
-	printf("init %jx refs=%d available=%d ip=%s\n", (uintmax_t)fd, *refs, tcpipAvailable, my_tcpip_address);
+	printf("init %jx refs=%d available=%d ip=%s\n", (uintmax_t)fd, winsock_initialized, tcpipAvailable, my_tcpip_address);
 	return fd;
 }
 #define INIT(...) init((int)(sizeof((char *[]){"h2", ##__VA_ARGS__}) / sizeof(char *)), (char *[]){"h2", ##__VA_ARGS__})
 static void shutdown_driver(void)
 {
 	lan->Shutdown();
-	printf("shutdown refs=%d available=%d\n", *refs, tcpipAvailable);
+	printf("shutdown refs=%d available=%d\n", winsock_initialized, tcpipAvailable);
 }
 static void packets(void)
 {
 	byte buf[8] = {1, 2, 0, 0xff};
 	struct qsockaddr addr = {0};
 	sys_socket_t fd = INIT();
-	assert(fd != INVALID_SOCKET && *refs == 1);
+	assert(fd != INVALID_SOCKET && winsock_initialized == 1);
 	assert(lan->CheckNewConnections() == INVALID_SOCKET);
 	lan->Listen(true); lan->Listen(true);
 	recv_error = NET_EWOULDBLOCK;
@@ -327,31 +346,25 @@ static void lookup(void)
 	other = addr; other.qsa_data[2] ^= 1; assert(lan->AddrCompare(&addr, &other) == -1);
 	shutdown_driver();
 }
-int main(int argc, char **argv)
+void run_scenario(const char *s)
 {
-	assert(argc == 3);
-	check_tables();
-	int oracle = !strcmp(argv[1], "c");
-	lan = oracle ? c_net_landrivers : net_landrivers;
-	refs = oracle ? &c_winsock_initialized : &winsock_initialized;
-	data = oracle ? &c_winsockdata : &winsockdata;
 #ifdef SERVERONLY
 	isDedicated = true;
 #endif
-	const char *s = argv[2];
-	if (!strcmp(s, "packets")) packets();
+	if (!strcmp(s, "tables")) tables();
+	else if (!strcmp(s, "packets")) packets();
 	else if (!strcmp(s, "options")) options();
 	else if (!strcmp(s, "lookup")) lookup();
 	else if (!strcmp(s, "startup")) {
-		assert(INIT("-noudp") == INVALID_SOCKET && *refs == 0);
-		startup_error = 10091; assert(INIT() == INVALID_SOCKET && *refs == -1);
-		startup_error = 0; assert(INIT() == INVALID_SOCKET && *refs == -1);
+		assert(INIT("-noudp") == INVALID_SOCKET && winsock_initialized == 0);
+		startup_error = 10091; assert(INIT() == INVALID_SOCKET && winsock_initialized == -1);
+		startup_error = 0; assert(INIT() == INVALID_SOCKET && winsock_initialized == -1);
 	} else if (!strcmp(s, "failures")) {
 		socket_error = 10024; INIT(); socket_error = 0;
 		ioctl_error = 10038; INIT(); ioctl_error = 0;
 		bind_error = 10048; INIT(); bind_error = 0;
-		INIT(); INIT(); assert(*refs == 2);
-		shutdown_driver(); shutdown_driver(); assert(*refs == 0);
+		INIT(); INIT(); assert(winsock_initialized == 2);
+		shutdown_driver(); shutdown_driver(); assert(winsock_initialized == 0);
 	} else if (!strcmp(s, "bad-ip")) INIT("-ip", "invalid");
 	else if (!strcmp(s, "bad-local")) INIT("-localip", "255.255.255.255");
 	else if (!strcmp(s, "bind-fatal")) {
@@ -363,5 +376,4 @@ int main(int argc, char **argv)
 		sys_socket_t fd = INIT();
 		lan->Broadcast(fd, &b, 1); lan->Broadcast(fd + 1, &b, 1);
 	} else abort();
-	return 0;
 }

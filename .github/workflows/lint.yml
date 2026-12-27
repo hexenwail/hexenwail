@@ -80,6 +80,10 @@ jobs:
             scripts/check-rust-{cl-entities,cl-parse-h2,cl-content,platform-input,platform-window,platform-audio}.sh \
             engine/rust/{cl_entities,cl_parse_h2,cl_content,platform_input,platform_window,platform_audio}/tests/{gen_fixtures,mutants}.sh \
             engine/rust/cl_entities/tests/targets.sh engine/rust/cl_content/tests/compile.sh \
+            scripts/check-rust-{platform-web,platform-loader,sys-unix,sys-win,net-h2,net-win-h2}.sh \
+            engine/rust/{platform_web,platform_loader,sys_unix,sys_win,net_h2,net_win_h2}/tests/{gen_fixtures,mutants}.sh \
+            scripts/check-rust-net-h2-fixture.sh engine/rust/{platform_web,sys_unix}/tests/build.sh \
+            engine/rust/platform_loader/tests/native.sh \
             engine/rust/tests/abi_mutants.sh
 
       # The metainfo is what GNOME Software and KDE Discover read, and Flathub

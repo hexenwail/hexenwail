@@ -15,10 +15,9 @@ in the C original (engine/h2shared/quakefs.c) and the live Rust port
   - the reports are upstream's: `"game" is "..."`, `"game" is already
     "..."`, `"game" changed to "..."`.
 
-The behaviour itself is tested by the quakefs differential harness
-(engine/rust/quakefs/tests/diff_harness.c, cases game-dirs, game-portals,
-game-paths, game-edicts), which drives the command through the C original and
-the port and checks what each does, then compares the two byte for byte.  It
+The quakefs replay drives the command through the C fixture generator and
+Rust independently, checking game-dirs, game-portals, game-paths and
+game-edicts against the same frozen sessions. It
 needs cargo and the demo data, so it runs as scripts/check-rust-quakefs.sh.
 
 This file is the fast lane: it pins the wiring on both sides, the menu's
@@ -43,8 +42,8 @@ FILES = {
     "c": ROOT / "engine/h2shared/quakefs.c",
     "rs": ROOT / "engine/rust/src/quakefs.rs",
     "menu": ROOT / "engine/hexen2/menu.c",
-    "harness": ROOT / "engine/rust/quakefs/tests/diff_harness.c",
-    "run": ROOT / "engine/rust/quakefs/tests/run_diff_harness.sh",
+    "harness": ROOT / "engine/rust/quakefs/tests/session.c",
+    "run": ROOT / "engine/rust/quakefs/tests/native.sh",
     "usage": ROOT / "USAGE.md",
 }
 
@@ -170,14 +169,14 @@ def source_checks(s):
     # the harness drives all four
     h = s["harness"]
     for case in ("game-dirs", "game-portals", "game-paths", "game-edicts"):
-        if 'run_case("%s",' % case not in h:
+        if '{"%s",' % case not in h:
             errs.append("the harness does not run " + case)
     for need in ('"game x:y"', '"game moda -portals"', '"game moda 1"', '"game moda modb"',
                  'Cvar_Set("max_edicts", "2048");'):
         if need not in h:
             errs.append("the harness lost " + need)
-    if s["run"].count("-Wl,--wrap=Cmd_StartupScript") != 2:
-        errs.append("the harness arms do not both wrap Cmd_StartupScript")
+    if "--wrap=Cmd_StartupScript" not in s["run"]:
+        errs.append("the native session driver does not wrap Cmd_StartupScript")
 
     if '`game mymod -portals`' not in s["usage"] or "`game mymod 1`" not in s["usage"]:
         errs.append("USAGE.md does not document the syntax")
@@ -215,9 +214,8 @@ MUTANTS = [
     ("the menu sends the number", "menu", 'with_portals ? " -portals\\n" : "\\n"',
      'with_portals ? " 1\\n" : " 0\\n"', 1),
     ("Mods > Quake sends a trailing 0", "menu", 'va("game %s\\n", m->game)', 'va("game %s 0\\n", m->game)', 1),
-    ("the harness drops the path case", "harness", '\t\trun_case("game-paths", scenario_game_paths);\n', "", 1),
-    ("one arm does not wrap the startup script", "run", "-Wl,--wrap=readdir -Wl,--wrap=Cmd_StartupScript -o \"$OUT/h_c\"",
-     "-Wl,--wrap=readdir -o \"$OUT/h_c\"", 1),
+    ("the harness drops the path case", "harness", '{"game-paths", scenario_game_paths},', "", 1),
+    ("the driver does not wrap the startup script", "run", ",--wrap=Cmd_StartupScript", "", 1),
 ]
 
 
@@ -230,8 +228,7 @@ def apply(srcs, which, old, new, count):
     return out
 
 
-# Behaviour mutants for --harness: each must make the differential harness
-# fail, through a check() on the wrong behaviour or a C/Rust divergence.
+# Behaviour mutants must fail the native checks or disagree with the recording.
 HARNESS_MUTANTS = [
     ("C forgets ':'", "c", " ||\n\t\t\t    strchr(p, '\\\\') || strchr(p, ':') ||", " ||\n\t\t\t    strchr(p, '\\\\') ||"),
     ("C keeps max_edicts", "c", "\t\tCvar_SetQuick (var, var->default_string);\n", ""),
@@ -255,8 +252,7 @@ HARNESS_MUTANTS = [
 
 
 def harness_lane():
-    """Each behaviour mutant, applied to a copy of the tree, through the real
-    client-arm harness.  The Rust archive is rebuilt only for Rust mutants."""
+    """Check each mutation against the client sessions without editing the checkout."""
     work = Path(tempfile.mkdtemp(prefix="game1272-mut-"))
     try:
         tree = work / "tree"
@@ -264,26 +260,37 @@ def harness_lane():
         for d in ("engine", "common"):
             shutil.copytree(ROOT / d, tree / d, ignore=shutil.ignore_patterns("target"))
         target = work / "target"
-        features = "quakefs,zone,hashindex,cvar,cmd,info_str,sizebuf,crc,strlcpy,strlcat"
+        features = "zone,hashindex,cvar,cmd,info_str,sizebuf,crc,strlcpy,strlcat"
         demo = subprocess.run(["nix", "build", str(ROOT) + "#demodata", "--no-link", "--print-out-paths"],
                               capture_output=True, text=True, check=True).stdout.strip()
         env = dict(os.environ, CARGO_TARGET_DIR=str(target), QF_DEMO=demo + "/share/hexenwail")
         rel = {"c": "engine/h2shared/quakefs.c", "rs": "engine/rust/src/quakefs.rs"}
         pristine = {k: (tree / v).read_text() for k, v in rel.items()}
 
-        def build():
-            return subprocess.run(["cargo", "build", "--release", "--offline", "--manifest-path",
-                                   str(tree / "engine/rust/Cargo.toml"), "--features", features],
-                                  env=env, capture_output=True, text=True).returncode == 0
+        rust = tree / "engine/rust"
+        tests = rust / "quakefs/tests"
+        subprocess.run(["cargo", "build", "--release", "--offline", "--manifest-path",
+                        rust / "Cargo.toml", "--features", features], env=env, check=True)
+        expected = (tests / "fixtures/client.txt").read_bytes()
 
-        def harness():
-            r = subprocess.run(["bash", str(tree / "engine/rust/quakefs/tests/run_diff_harness.sh"), "client"],
-                               env=dict(env, RUST_LIB=str(target / "release/libengine_rs.a"),
-                                        OUT=str(work / "out")),
-                               capture_output=True, text=True)
-            return r.returncode == 0
+        def harness(which):
+            if which == "c":
+                with tempfile.TemporaryDirectory(dir=work) as out:
+                    (Path(out) / "demo").symlink_to(env["QF_DEMO"])
+                    subprocess.run(["bash", tests / "native.sh", "client", out,
+                                    target / "release/libengine_rs.a"], check=True)
+                    r = subprocess.run(["./generate"], cwd=out, capture_output=True, timeout=45)
+                    if r.returncode and b"failed to freeze case" not in r.stderr:
+                        sys.exit(r.stderr.decode())
+                    return r.returncode == 0 and r.stdout == expected
+            r = subprocess.run(["cargo", "test", "--release", "--offline", "--manifest-path",
+                                rust / "quakefs/Cargo.toml", "--features", "client", "filesystem_sessions"],
+                               env=env, capture_output=True, text=True, timeout=90)
+            if r.returncode and "test filesystem_sessions ... FAILED" not in r.stdout:
+                sys.exit(r.stderr)
+            return "test filesystem_sessions ... ok" in r.stdout
 
-        if not build() or not harness():
+        if not all(harness(which) for which in rel):
             sys.exit("FAIL: the unmutated tree does not pass the harness")
         survived = []
         for name, which, old, new in HARNESS_MUTANTS:
@@ -291,7 +298,7 @@ def harness_lane():
             if src.count(old) != 1:
                 sys.exit("FAIL: harness mutant anchor %r matches %d times" % (old[:70], src.count(old)))
             (tree / rel[which]).write_text(src.replace(old, new))
-            ok = (build() if which == "rs" else True) and harness()
+            ok = harness(which)
             (tree / rel[which]).write_text(src)
             print("  %-48s %s" % (name, "SURVIVED" if ok else "caught"))
             if ok:

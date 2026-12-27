@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * The old main and the new main each run in a fresh process. Keep the OS
- * filesystem, descriptors, allocation and exit; supply controlled host,
- * browser and clock boundaries so whole traces (including failures) compare.
+ * Foreground host for both fixture generation and release replay. Each
+ * executable owns main, descriptors, filesystem, allocation and exit.
  * Copyright (C) 2026 Hexenwail contributors.
  */
 #include "quakedef.h"
@@ -13,6 +12,15 @@
 #include <time.h>
 #include <unistd.h>
 #include <utime.h>
+
+/* Keep the banner formatting and argument order independent of the build
+ * machine and release number. The target still supplies its engine version. */
+#undef PLATFORM_STRING
+#define PLATFORM_STRING "<platform>"
+#ifndef H2W
+#undef HW_VERSION
+#define HW_VERSION "<version>"
+#endif
 
 static const char *scenario;
 static int frames, ticks;
@@ -57,17 +65,7 @@ static void emscripten_cancel_main_loop (void) { puts("cancel web frames"); }
 #define getpwuid fixture_pw
 #define gettimeofday fixture_clock
 #define time fixture_time
-#ifdef ORIGINAL
-#ifdef H2W
-#include "original_hwsv.c"
-#elif defined(SERVERONLY)
-#include "original_h2ded.c"
-#else
-#include "original_client.c"
-#endif
-#else
-#include "../../sys_unix_target.c"
-#endif
+#include DRIVER
 #undef time
 #undef gettimeofday
 #undef getpwuid
@@ -121,6 +119,11 @@ FILE *Sys_fopen (const char *path, const char *mode)
 	return fopen(path, mode);
 }
 
+static int compare_names (const void *a, const void *b)
+{
+	return strcmp(a, b);
+}
+
 static void files (void)
 {
 	char dirs[4][64];
@@ -163,6 +166,8 @@ static void files (void)
 	const char *first = Sys_FindFirstFile(&a, "saves", "*.sav");
 	const char *second = Sys_FindFirstFile(&b, "other", "c[oa]*.sav");
 	assert(first == a.name && second == b.name);
+	/* HFS+ returns the decomposed spelling of the same filename. */
+	if (!strcmp(first, "he\xcc\x81x.sav")) first = "héx.sav";
 	printf("first %s second %s\n", first, second);
 	assert(!Sys_FindNextFile(&a) && !Sys_FindNextFile(&b));
 	Sys_FindClose(&b);
@@ -178,6 +183,7 @@ static void files (void)
 	printf("listing %d %d %d\n", Sys_ListDirectories("saves", dirs, 0),
 		Sys_ListDirectories("none", dirs, 4), Sys_ListDirectories(".", dirs, 1));
 	int n = Sys_ListDirectories(".", dirs, 4);
+	qsort(dirs, n, sizeof(dirs[0]), compare_names);
 	for (int i = 0; i < n; ++i) printf("dir %s\n", dirs[i]);
 	assert(!Sys_unlink("other/copy.sav"));
 	assert(!Sys_rmdir("other"));
@@ -217,6 +223,14 @@ static void initialized (void)
 		host_parms->argc, host_parms->memsize, isDedicated);
 	if (is("console") || is("dumb") || is("raw") || is("pipe")) console();
 	if (is("files")) files();
+	if (is("properties")) {
+		printf("short read %d\n", Sys_CopyFile("short", "short-copy"));
+		for (int i = 0; i < 256; ++i) {
+			const char *line = Sys_ConsoleInput();
+			assert(line);
+			printf("input[%zu] %s|\n", strlen(line), line);
+		}
+	}
 	if (is("mkdir-error")) Sys_mkdir("missing/sub", true);
 	if (is("fatal") || is("nolog")) Sys_Error("bad %d %% %s", 23, "text");
 	if (is("quit")) Sys_Quit();
@@ -238,6 +252,15 @@ static void initialized (void)
 #endif
 }
 
+#ifdef SERVERONLY
+static unsigned bits (float dt)
+{
+	uint32_t word;
+	memcpy(&word, &dt, sizeof(word));
+	return word;
+}
+#endif
+
 #ifdef H2W
 FILE *sv_logfile;
 int isatty (int fd) { return fd == 0 && !is("pipe"); }
@@ -257,7 +280,7 @@ int NET_CheckReadTimeout (long sec, long usec)
 }
 void SV_Frame (float dt)
 {
-	printf("SV_Frame %a\n", dt);
+	printf("SV_Frame %08x\n", bits(dt));
 	if (++frames == 4) exit(0);
 }
 #else
@@ -276,7 +299,7 @@ cvar_t sys_ticrate = {"sys_ticrate", "0.02", CVAR_NONE, .value = 0.02f};
 int usleep (useconds_t usec) { printf("sleep %u\n", (unsigned)usec); return 0; }
 void Host_Frame (float dt)
 {
-	printf("Host_Frame %a\n", dt);
+	printf("Host_Frame %08x\n", bits(dt));
 	sys_ticrate.value = 0.04f;
 	if (++frames == 2) exit(0);
 }
@@ -311,7 +334,14 @@ __attribute__((constructor)) static void setup (void)
 	setenv("TERM", is("dumb") || is("raw") ? scenario : "xterm", 1);
 	if (is("no-home")) unsetenv("HOME");
 	if (is("relative")) setenv("XDG_DATA_HOME", "relative", 1);
-	if (is("legacy")) assert(!mkdir(".hexen2", 0700));
+#if DO_USERDIRS
+	assert(!mkdir("profile", 0700));
+#ifdef PLATFORM_OSX
+	assert(!mkdir("profile/Library", 0700));
+	assert(!mkdir("profile/Library/Application Support", 0700));
+#endif
+	if (is("legacy")) assert(!mkdir("profile/.hexen2", 0700));
+#endif
 	if (is("cwd-error")) {
 		assert(!mkdir("lost", 0700) && !chdir("lost") && !rmdir("../lost"));
 	}

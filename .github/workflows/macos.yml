@@ -31,8 +31,6 @@ jobs:
       - name: Check native Apple silicon runner
         run: test "$(uname -m)" = arm64
       - uses: actions/checkout@v6
-      # As macos-transport below: the pinned toolchain, and no Homebrew
-      # watchdog (the harness falls back to perl's alarm).
       - name: Install the pinned Rust toolchain
         run: |
           set -euo pipefail
@@ -41,7 +39,7 @@ jobs:
           rustup toolchain install "$version" --profile minimal --no-self-update
           rustup default "$version"
           rustc --version
-      - name: Hexen II transport differential fixture
+      - name: Hexen II transport fixture replay
         run: bash scripts/check-rust-net-h2-fixture.sh
 
   # The Hexen II transport is Rust on every Unix now, not only Linux.  What
@@ -51,12 +49,9 @@ jobs:
   # and is one byte wide, and the ioctl request numbers and the errno values
   # compared against are different numbers again.
   #
-  # Only the differential fixture runs here, not scripts/check-rust.sh.  The
-  # engine does not build on macOS yet -- hexenwail is behind ANGLE
-  # (uhexen2-6wj4, and docs/COMPILE still lists Linux and Windows) -- and the
-  # fixture does not need it: it links the Rust archive against the C originals
-  # compiled by the same host compiler, which is the comparison that decides
-  # whether the port is portable.
+  # Only the transport fixture runs here, not scripts/check-rust.sh. The
+  # host C compiler builds the original to audit the records, then the
+  # production transport replays them using the host socket layout.
   #
   # continue-on-error: GitHub's hosted macOS arm64 pool has run out of
   # capacity often enough ("The job was not acquired by Runner of type hosted
@@ -88,11 +83,8 @@ jobs:
           rustup toolchain install "$version" --profile minimal --no-self-update
           rustup default "$version"
           rustc --version
-      # No Homebrew step for a watchdog: macOS has no timeout(1), and the
-      # harness falls back to perl's alarm (run_diff_harness.sh).  Installing
-      # coreutils stalled this job past its limit on #685, #686, #691, #694
-      # and #701.
-      - name: Hexen II transport differential fixture
+      # The observer uses alarm(60); no Homebrew coreutils needed.
+      - name: Hexen II transport fixture replay
         run: bash scripts/check-rust-net-h2-fixture.sh
 
   # The macOS client, which renders through SDL_GPU's Metal driver only
