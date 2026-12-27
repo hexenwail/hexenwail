@@ -7,17 +7,7 @@
 use super::{run, Outcome, Statement};
 use core::slice;
 
-#[repr(C)]
-pub struct Function {
-    pub(crate) first: i32,
-    pub(crate) start: i32,
-    pub(crate) locals: i32,
-    pub(crate) profile: i32,
-    pub(crate) name: i32,
-    pub(crate) file: i32,
-    pub(crate) num_params: i32,
-    pub(crate) widths: [u8; 8],
-}
+use crate::pr_records::{Function, Program};
 
 #[repr(C)]
 struct Caller {
@@ -388,26 +378,6 @@ extern "C" {
     static mut is_progs_v6: i32;
     #[cfg(feature = "pr_exec_live")]
     static mut pr_trace: i32;
-}
-
-// dprograms_t: all offsets are bytes from the beginning of the image.
-#[repr(C)]
-pub struct Program {
-    pub(crate) version: i32,
-    pub(crate) crc: i32,
-    pub(crate) statement_offset: i32,
-    pub(crate) statements: i32,
-    pub(crate) globaldef_offset: i32,
-    pub(crate) globaldefs: i32,
-    pub(crate) fielddef_offset: i32,
-    pub(crate) fielddefs: i32,
-    pub(crate) function_offset: i32,
-    pub(crate) functions: i32,
-    pub(crate) string_offset: i32,
-    pub(crate) strings: i32,
-    pub(crate) global_offset: i32,
-    pub(crate) globals: i32,
-    pub(crate) entity_fields: i32,
 }
 
 #[repr(C)]

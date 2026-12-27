@@ -51,7 +51,7 @@
 //     `!SERVERONLY && GLQUAKE` block runs only when the facts say the
 //     target compiled it (sv_main_target.c sets model_effects).
 //   * SV_SendReconnect's `#if !defined(SERVERONLY)` listen-server arm is
-//     a runtime `SvMain_IsDedicated()` check instead: h2ded defines
+//     a runtime `isDedicated` check instead: h2ded defines
 //     isDedicated true, so it is dead there exactly where the C's #if
 //     removed it, and the SERVERONLY differential fixture never takes
 //     it.  The command goes through the Rust cmd port's
@@ -63,7 +63,9 @@
 //   * SV_ProtocolName returns a nullable `*const c_char`; a NULL passed
 //     to `%s` prints `(null)` under glibc, exactly as the C's does.
 
-use core::ffi::{c_char, c_double, c_int, c_uchar, c_uint, c_ushort, c_void};
+use crate::sv_settings_h2::{coop, deathmatch};
+use crate::server_client_h2::{is_js19, sv, sv_protocol, svs};
+use core::ffi::{c_char, c_double, c_int, c_uint, c_ushort, c_void};
 
 use crate::msg_io::{
     MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat,
@@ -71,7 +73,7 @@ use crate::msg_io::{
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_appearance::entalpha_encode;
-use crate::sv_main_sound::{js_protocol19, write_angle, SvMain_JSProtocol19, SV_MaxDatagram, SV_MaxReliableMessage};
+use crate::sv_main_sound::{js_protocol19, write_angle, SV_MaxDatagram, SV_MaxReliableMessage};
 
 #[path = "sv_model_index.rs"]
 mod model_index;
@@ -226,38 +228,12 @@ extern "C" {
 
 extern "C" {
     static SvMainConnect_TargetFacts: SvMainConnectFacts;
-    fn SvMain_MaxClients() -> c_int;
-    fn SvMain_Coop() -> c_int;
-    fn SvMain_Deathmatch() -> c_int;
-    fn SvMain_KingOfHill() -> c_int;
-    fn SvMain_LoadGame() -> c_int;
-    fn SvMain_PrecacheCRC() -> c_ushort;
-    fn SvMain_Signon() -> *mut SizeBufC;
-    fn SvMain_SignonBufs() -> *mut u8;
-    fn SvMain_NumSignonBuffers() -> c_int;
-    fn SvMain_SetNumSignonBuffers(v: c_int);
-    fn SvMain_SignonSize(i: c_int) -> c_int;
-    fn SvMain_SetSignonSize(i: c_int, v: c_int);
-    fn SvMain_ModelPrecache() -> *const *const c_char;
-    fn SvMain_SoundPrecache() -> *const *const c_char;
-    fn SvMain_NumExItems() -> c_int;
-    fn SvMain_ExItems() -> *mut u8;
-    fn SvMain_CdTrack() -> c_uchar;
-    fn SvMain_MidiName() -> *const c_char;
-    fn SvMain_ModName() -> *const c_char;
-    fn SvMain_Skybox() -> *const c_char;
-    fn SvMain_NetActiveConnections() -> *mut c_int;
-    fn SvMain_Models() -> *mut *mut u8;
-    fn SvMain_Protocol() -> c_int;
-    fn SvMain_Clients() -> *mut u8;
-    fn SvMain_States() -> *mut u8;
-    fn SvMain_Edicts() -> *mut u8;
-    fn SvMain_NumEdicts() -> c_int;
-    fn SvMain_EdictSize() -> c_int;
+    static mut pr_crc: c_ushort;
+    static mut net_activeconnections: c_int;
+    static mut isDedicated: c_int;
 
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Sys_Error(error: *const c_char, ...) -> !;
-    fn SvMain_IsDedicated() -> c_int;
     #[cfg(not(feature = "cmd"))]
     fn Cmd_ExecuteString(text: *const c_char, src: c_int);
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
@@ -512,7 +488,7 @@ pub unsafe extern "C" fn SV_ProtocolName(protocol: c_int) -> *const c_char {
     let f = facts();
     if protocol == f.protocol_raven_111 {
         c"Raven/H2/1.11".as_ptr()
-    } else if SvMain_JSProtocol19(protocol) != 0 {
+    } else if is_js19(protocol) {
         c"jsHexen2/1.21".as_ptr()
     } else if protocol == f.protocol_raven_112 {
         c"Raven/MP/1.12".as_ptr()
@@ -530,17 +506,17 @@ pub unsafe extern "C" fn SV_ProtocolName(protocol: c_int) -> *const c_char {
 /// SV_SignonBufferCount: the sealed buffers plus the one being filled.
 #[inline(always)]
 unsafe fn signon_buffer_count() -> c_int {
-    SvMain_NumSignonBuffers() + 1
+    sv.map.num_signon_buffers + 1
 }
 
 /// SV_SignonBufferSize: sealed buffers read sv.signon_size[i]; the filling
 /// buffer's length is sv.signon.cursize.
 #[inline(always)]
 unsafe fn signon_buffer_size(i: c_int) -> c_int {
-    if i < SvMain_NumSignonBuffers() {
-        SvMain_SignonSize(i)
+    if i < sv.map.num_signon_buffers {
+        sv.map.signon_size[i as usize]
     } else {
-        (*SvMain_Signon()).cursize
+        sv.map.signon.cursize
     }
 }
 
@@ -561,7 +537,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     n += write_str(&mut message[n..], b"\nVERSION ");
     n += fmt_4_2f(&mut message[n..], f.engine_version);
     n += write_str(&mut message[n..], b" SERVER (");
-    n += fmt_int(&mut message[n..], SvMain_PrecacheCRC() as c_int);
+    n += fmt_int(&mut message[n..], pr_crc as c_int);
     n += write_str(&mut message[n..], b" CRC)");
     message[n] = 0;
     MSG_WriteString(msg, message.as_ptr().cast::<c_char>());
@@ -570,7 +546,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     // The C evaluates NET_IsLocalConnection three times; the harness's
     // call log records every stub call, so this does too.
     let netconnection = clp(client, f.client_netconnection).cast();
-    let proto = SvMain_Protocol();
+    let proto = sv_protocol;
     CON_Printf(
         PRINT_DEVEL,
         c"%s: %s, protocol %i (%s), datagram %i, reliable %i\n".as_ptr(),
@@ -596,12 +572,12 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
 
     MSG_WriteByte(msg, f.msg_serverinfo);
     MSG_WriteLong(msg, proto);
-    MSG_WriteByte(msg, SvMain_MaxClients());
+    MSG_WriteByte(msg, svs.maxclients);
 
-    if SvMain_Coop() == 0 && SvMain_Deathmatch() != 0 {
+    if coop.integer == 0 && deathmatch.integer != 0 {
         MSG_WriteByte(msg, f.game_deathmatch);
         if proto > f.protocol_raven_111 {
-            MSG_WriteShort(msg, SvMain_KingOfHill());
+            MSG_WriteShort(msg, crate::sv_settings_h2::sv_kingofhill);
         }
     } else {
         MSG_WriteByte(msg, f.game_coop);
@@ -612,7 +588,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
 
     // The precache walks rely on the NULL terminator; a completely full
     // array stops at MAX_MODELS/MAX_SOUNDS, as the C's `i <` guard does.
-    let model_precache = SvMain_ModelPrecache();
+    let model_precache = (&raw const sv.map.model_precache).cast::<*const c_char>();
     let mut i = 1;
     while i < f.max_models {
         let s = *model_precache.add(i as usize);
@@ -624,7 +600,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     }
     MSG_WriteByte(msg, 0);
 
-    let sound_precache = SvMain_SoundPrecache();
+    let sound_precache = (&raw const sv.map.sound_precache).cast::<*const c_char>();
     i = 1;
     while i < f.max_sounds {
         let s = *sound_precache.add(i as usize);
@@ -639,7 +615,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     if proto >= f.protocol_uh2_114 {
         // send model effects.  The inner block is the target's
         // !SERVERONLY && GLQUAKE code, via the model_effects fact.
-        let models = SvMain_Models();
+        let models = (&raw mut sv.map.models).cast::<*mut u8>();
         i = 1;
         while i < f.max_models {
             let s = *model_precache.add(i as usize);
@@ -665,8 +641,8 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
         MSG_WriteByte(msg, 0);
 
         // send inventory extension info: only new/changed artifacts
-        let num_ex_items = SvMain_NumExItems();
-        let ex_items = SvMain_ExItems();
+        let num_ex_items = sv.map.num_ex_items;
+        let ex_items = sv.map.ex_items.cast::<u8>();
         let mut tmp = [0u8; 64];
         i = 0;
         while i < num_ex_items {
@@ -689,24 +665,24 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
 
     // send music
     MSG_WriteByte(msg, f.msg_cdtrack);
-    MSG_WriteByte(msg, SvMain_CdTrack() as c_int);
-    MSG_WriteByte(msg, SvMain_CdTrack() as c_int);
+    MSG_WriteByte(msg, sv.map.cd_track as c_int);
+    MSG_WriteByte(msg, sv.map.cd_track as c_int);
 
     MSG_WriteByte(msg, f.msg_midi_name);
-    MSG_WriteString(msg, SvMain_MidiName());
+    MSG_WriteString(msg, (&raw const sv.map.midi_name).cast());
 
     if proto >= f.protocol_uqe_113 {
         MSG_WriteByte(msg, f.msg_mod_name);
-        MSG_WriteString(msg, SvMain_ModName());
+        MSG_WriteString(msg, (&raw const sv.map.mod_name).cast());
         MSG_WriteByte(msg, f.msg_skybox);
-        MSG_WriteString(msg, SvMain_Skybox());
+        MSG_WriteString(msg, (&raw const sv.map.skybox).cast());
     }
 
     // set view
     MSG_WriteByte(msg, f.msg_setview);
     let edict = clp(client, f.client_edict);
-    let edicts = SvMain_Edicts();
-    let edict_size = SvMain_EdictSize() as usize;
+    let edicts = sv.map.edicts.cast::<u8>();
+    let edict_size = crate::server_client_h2::pr_edict_size as usize;
     MSG_WriteShort(msg, ((edict as usize - edicts as usize) / edict_size) as c_int);
 
     MSG_WriteByte(msg, f.msg_signonnum);
@@ -730,7 +706,7 @@ unsafe fn ex_item_size() -> usize {
 /// Private: only SV_CheckForNewClients calls it.
 unsafe fn sv_connect_client(clientnum: c_int) {
     let f = facts();
-    let clients = SvMain_Clients();
+    let clients = svs.clients.cast::<u8>();
     let client = clients.add(clientnum as usize * f.client_size);
 
     CON_Printf(
@@ -740,13 +716,13 @@ unsafe fn sv_connect_client(clientnum: c_int) {
     );
 
     let edictnum = clientnum + 1;
-    let ent = SvMain_Edicts().add(edictnum as usize * SvMain_EdictSize() as usize);
+    let ent = sv.map.edicts.cast::<u8>().add(edictnum as usize * crate::server_client_h2::pr_edict_size as usize);
 
     // set up the client_t: netconnection always survives the memset,
     // spawn_parms only when loading a game.
     let netconnection = clp(client, f.client_netconnection);
     let mut spawn_parms = [0f32; 16];
-    let loadgame = SvMain_LoadGame() != 0;
+    let loadgame = sv.loadgame != 0;
     if loadgame {
         let src = client.add(f.client_spawn_parms).cast::<f32>();
         let mut k = 0;
@@ -793,7 +769,7 @@ unsafe fn sv_connect_client(clientnum: c_int) {
     );
 
     // memset(&sv.states[clientnum], 0, sizeof(client_state2_t))
-    let states = SvMain_States();
+    let states = sv.map.states.cast::<u8>();
     core::ptr::write_bytes(
         states.add(clientnum as usize * f.client_state2_size),
         0,
@@ -818,8 +794,8 @@ unsafe fn sv_connect_client(clientnum: c_int) {
 #[no_mangle]
 pub unsafe extern "C" fn SV_CheckForNewClients() {
     let f = facts();
-    let clients = SvMain_Clients();
-    let maxclients = SvMain_MaxClients();
+    let clients = svs.clients.cast::<u8>();
+    let maxclients = svs.maxclients;
     loop {
         let ret = NET_CheckNewConnections();
         if ret.is_null() {
@@ -841,7 +817,7 @@ pub unsafe extern "C" fn SV_CheckForNewClients() {
         let client = clients.add(i as usize * f.client_size);
         *(client.add(f.client_netconnection) as *mut *mut u8) = ret.cast();
         sv_connect_client(i);
-        *SvMain_NetActiveConnections() += 1;
+        net_activeconnections += 1;
     }
 }
 
@@ -849,7 +825,7 @@ pub unsafe extern "C" fn SV_CheckForNewClients() {
 /// or not precached (with a console line naming the miss).
 #[no_mangle]
 pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
-    if let Some(i) = model_index::lookup(name, SvMain_ModelPrecache()) {
+    if let Some(i) = model_index::lookup(name, (&raw const sv.map.model_precache).cast::<*const c_char>()) {
         i
     } else {
         CON_Printf(
@@ -893,19 +869,19 @@ fn signon_trailer(js: bool) -> c_int {
 /// seal the current buffer or advance the cursor.
 unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
     let f = facts();
-    let signon = SvMain_Signon();
+    let signon = &raw mut sv.map.signon;
     if (*signon).cursize + length <= (*signon).maxsize - signon_trailer(js) {
         return true;
     }
-    if SvMain_NumSignonBuffers() + 1 >= f.max_signon_buffers {
+    if sv.map.num_signon_buffers + 1 >= f.max_signon_buffers {
         return false;
     }
-    SvMain_SetSignonSize(SvMain_NumSignonBuffers(), (*signon).cursize);
-    SvMain_SetNumSignonBuffers(SvMain_NumSignonBuffers() + 1);
+    sv.map.signon_size[sv.map.num_signon_buffers as usize] = (*signon).cursize;
+    sv.map.num_signon_buffers += 1;
     SZ_Init(
         signon,
-        SvMain_SignonBufs()
-            .add(SvMain_NumSignonBuffers() as usize * f.max_signon_size as usize),
+        (&raw mut sv.map.signon_bufs).cast::<u8>()
+            .add(sv.map.num_signon_buffers as usize * f.max_signon_size as usize),
         f.max_signon_size,
     );
     (*signon).name = c"sv.signon".as_ptr();
@@ -927,7 +903,7 @@ pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut u8) {
     }
     SZ_Write(
         msg,
-        SvMain_SignonBufs().add(i as usize * f.max_signon_size as usize).cast::<c_void>(),
+        (&raw mut sv.map.signon_bufs).cast::<u8>().add(i as usize * f.max_signon_size as usize).cast::<c_void>(),
         signon_buffer_size(i),
     );
     if i + 1 < signon_buffer_count() {
@@ -955,14 +931,14 @@ pub enum BaselineResult {
 pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
     let f = facts();
     let js = js_protocol19();
-    if js && f.max_models > 512 && !(*SvMain_ModelPrecache().add(512)).is_null() {
+    if js && f.max_models > 512 && !(*(&raw const sv.map.model_precache).cast::<*const c_char>().add(512)).is_null() {
         return BaselineResult::ModelLimit;
     }
-    let signon = SvMain_Signon();
-    let edicts = SvMain_Edicts();
-    let edict_size = SvMain_EdictSize() as usize;
-    let num_edicts = SvMain_NumEdicts();
-    let maxclients = SvMain_MaxClients();
+    let signon = &raw mut sv.map.signon;
+    let edicts = sv.map.edicts.cast::<u8>();
+    let edict_size = crate::server_client_h2::pr_edict_size as usize;
+    let num_edicts = sv.map.num_edicts;
+    let maxclients = svs.maxclients;
     let mut entnum = 0;
     while entnum < num_edicts {
         let svent = edicts.add(entnum as usize * edict_size);
@@ -1030,7 +1006,7 @@ pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
     // isDedicated is always true, so this is dead there -- exactly where
     // the C's #if removed it -- and the SERVERONLY harness never takes
     // it either.
-    if SvMain_IsDedicated() == 0 {
+    if isDedicated == 0 {
         #[cfg(feature = "cmd")]
         crate::cmd::execute_string(c"reconnect\n".as_ptr(), cmd_source)?;
         #[cfg(not(feature = "cmd"))]

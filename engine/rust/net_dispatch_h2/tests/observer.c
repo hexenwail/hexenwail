@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Script the clock, driver callbacks and console around the public net API. */
-#include "net_main.c"
+#include "storage.h"
 /* The dispatch-only archive leaves discovery external. Supply its original
  * dependency, never the dispatch routines under test. */
 #ifdef SERVERONLY

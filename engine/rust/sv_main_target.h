@@ -39,8 +39,6 @@ typedef struct sv_main_target_facts_s
 
 extern const sv_main_target_facts_t	SvMain_TargetFacts;
 
-struct sizebuf_s	*SvMain_Datagram (void);	/* &sv.datagram */
-const char		**SvMain_SoundPrecache (void);	/* sv.sound_precache */
 
 #include "sv_sound_target.h"
 
@@ -75,23 +73,7 @@ typedef struct sv_main_ents_facts_s
 
 extern const sv_main_ents_facts_t	SvMainEnts_TargetFacts;
 
-struct edict_s		*SvMain_Edicts (void);		/* sv.edicts */
-int			SvMain_NumEdicts (void);	/* sv.num_edicts */
-int			SvMain_EdictSize (void);	/* pr_edict_size */
-struct qmodel_s		*SvMain_WorldModel (void);	/* sv.worldmodel */
-void			*SvMain_States (void);		/* sv.states */
-struct client_s		*SvMain_Clients (void);		/* svs.clients */
-int			SvMain_Protocol (void);		/* sv_protocol */
-int			SvMain_JSProtocol19 (int protocol);
 /* sv_update_player, _monsters, _missiles, _misc and sv_netsort .integer */
-int			SvMain_UpdatePlayer (void);
-int			SvMain_UpdateMonsters (void);
-int			SvMain_UpdateMissiles (void);
-int			SvMain_UpdateMisc (void);
-int			SvMain_NetSort (void);
-/* the fat PVS: C storage, MAX_MAP_LEAFS/8 bytes */
-unsigned char		*SvMain_FatPvs (void);
-size_t			SvMain_FatPvsSize (void);
 
 /* sv_main_datagram.rs (#469 slice C) */
 typedef struct sv_main_datagram_facts_s
@@ -157,16 +139,6 @@ typedef struct sv_main_datagram_facts_s
 extern const sv_main_datagram_facts_t	SvMainDatagram_TargetFacts;
 extern const size_t			SvMain_ItemsOffset;
 
-struct client_s	**SvMain_HostClient (void);	/* &host_client */
-int		SvMain_MaxClients (void);	/* svs.maxclients */
-struct sizebuf_s *SvMain_ReliableDatagram (void);	/* &sv.reliable_datagram */
-double		SvMain_Time (void);		/* sv.time */
-int		SvMain_DatagramDropped (void);	/* sv_datagram_dropped */
-void		SvMain_SetDatagramDropped (int v);
-unsigned int	SvMain_InfoMask (void);		/* info_mask, sv_main.c */
-unsigned int	SvMain_InfoMask2 (void);	/* info_mask2, sv_main.c */
-int		SvMain_MaxDatagramCvar (void);	/* sv_maxdatagram.integer */
-double		SvMain_Realtime (void);		/* realtime */
 
 /* sv_main_connect.rs (#469 slice D) */
 typedef struct sv_main_connect_facts_s
@@ -214,27 +186,6 @@ typedef struct sv_main_connect_facts_s
 
 extern const sv_main_connect_facts_t	SvMainConnect_TargetFacts;
 
-int			SvMain_Coop (void);		/* coop.integer */
-int			SvMain_Deathmatch (void);	/* deathmatch.integer */
-int			SvMain_KingOfHill (void);	/* sv_kingofhill */
-int			SvMain_LoadGame (void);		/* sv.loadgame */
-unsigned short		SvMain_PrecacheCRC (void);	/* pr_crc */
-struct sizebuf_s	*SvMain_Signon (void);		/* &sv.signon */
-unsigned char		*SvMain_SignonBufs (void);	/* sv.signon_bufs */
-int			SvMain_NumSignonBuffers (void);	/* sv.num_signon_buffers */
-void			SvMain_SetNumSignonBuffers (int v);
-int			SvMain_SignonSize (int i);	/* sv.signon_size[i] */
-void			SvMain_SetSignonSize (int i, int v);
-const char		**SvMain_ModelPrecache (void);	/* sv.model_precache */
-int			SvMain_NumExItems (void);	/* sv.num_ex_items */
-void			*SvMain_ExItems (void);		/* sv.ex_items */
-unsigned char		SvMain_CdTrack (void);		/* sv.cd_track */
-const char		*SvMain_MidiName (void);	/* sv.midi_name */
-const char		*SvMain_ModName (void);		/* sv.mod_name */
-const char		*SvMain_Skybox (void);		/* sv.skybox */
-int			*SvMain_NetActiveConnections (void); /* &net_activeconnections */
-struct qmodel_s		**SvMain_Models (void);		/* sv.models */
-int			SvMain_IsDedicated (void);	/* isDedicated */
 
 typedef enum
 {
@@ -275,20 +226,9 @@ typedef struct sv_main_inv_facts_s
 
 extern const sv_main_inv_facts_t	SvMainInv_TargetFacts;
 
-void		*SvMain_InventoryPages (void);	/* sv.ex_inventory_pages */
-int		*SvMain_NextPageId (void);	/* &sv.next_page_id */
-char		*SvMain_SkyboxBuf (void);	/* sv.skybox, for writing */
-int		*SvMain_ServerFlags (void);	/* &svs.serverflags */
-float		*SvMain_GlobalServerFlags (void); /* sv_globals.serverflags */
-int		SvMain_HostStringCount (void);	/* host_string_count */
-char		*SvMain_ComToken (void);	/* com_token */
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
- * readout.  Every server_t, server_static_t, client_t, edict_t, entvars_t,
- * dprograms_t, dfunction_t, sv_globals_t, qmodel_t and texture_t member is
- * an offset into the object the matching accessor below returns.  The two
- * build facts stand in for SV_SpawnServer's `#if !defined(SERVERONLY)' and
- * `#ifdef GLQUAKE' arms: this file is compiled per target, so it answers
- * them for the target, and the one Rust archive branches on the answer. */
+ * readout. Loading state is absent on dedicated builds; only GL builds
+ * provide the texture flush flag. */
 
 /* sv_main.c's map_checks status, for SV_PrintMapCheck (sv_main_variadic.c) */
 typedef enum
@@ -302,12 +242,18 @@ typedef enum
 /* C-variadic, so it stays C (sv_main_variadic.c); sv_main_spawn.rs calls it */
 void	SV_PrintMapCheck (mapcheck_t status, const char *format, ...);
 
+typedef struct sv_loading_s
+{
+	float *center_time_off;
+	int *total, *current, *stage;
+	void (*show)(void);
+	void (*end)(void);
+} sv_loading_t;
+
 typedef struct sv_main_spawn_facts_s
 {
-	/* 1 when this target compiles SV_SpawnServer's !SERVERONLY arms (the
-	 * loading plaque, scr_centertime_off) and SV_PrintMapChecklist's sky
-	 * texture block; 1 when it compiles the GLQUAKE flush_textures line */
-	int	client_build, glquake_build;
+	const sv_loading_t *loading;
+	int *flush_textures;
 	/* printsys.h's flags, the mapcheck_t values */
 	int	print_normal, print_devel, print_safe;
 	int	mapcheck_failed, mapcheck_partial, mapcheck_ok, mapcheck_na;
@@ -316,40 +262,13 @@ typedef struct sv_main_spawn_facts_s
 	int	min_edicts, max_edicts, max_models, max_qpath, max_ospath;
 	int	max_signon_size, max_signon_buffers, max_items_ex, max_inventory_ex_pages;
 	int	solid_bsp, movetype_push, ss_loading, ss_active;
-	/* server_t, relative to &sv */
-	size_t	sv_active, sv_paused, sv_time, sv_name, sv_name_size;
-	size_t	sv_midi_name, sv_mod_name, sv_mod_name_size, sv_cd_track;
-	size_t	sv_startspot, sv_startspot_size, sv_modelname, sv_modelname_size;
-	size_t	sv_worldmodel, sv_model_precache, sv_models, sv_sound_precache;
-	size_t	sv_states, sv_num_edicts, sv_edicts, sv_state;
-	size_t	sv_datagram, sv_datagram_buf, sv_datagram_buf_size;
-	size_t	sv_reliable_datagram, sv_reliable_datagram_buf, sv_reliable_datagram_buf_size;
-	size_t	sv_signon, sv_num_signon_buffers, sv_signon_size, sv_signon_bufs;
-	size_t	sv_ex_items, sv_ex_inventory_pages, sv_num_ex_items;
-	/* server_t's mapchecks, relative to &sv */
-	size_t	mc_active, mc_numwarnings, mc_changelevel, mc_changespot;
-	size_t	mc_trigger_changelevel, mc_valid_changelevel, mc_intermission;
-	size_t	mc_skill_triggers, mc_coop_spawns, mc_dm_spawns, mc_sp_spawns;
-	size_t	mc_skill_ents;
-	/* server_static_t, relative to &svs */
-	size_t	svs_maxclients, svs_clients, svs_serverflags, svs_changelevel_issued;
-	/* client_t */
-	size_t	client_size, client_active, client_edict, client_send_all_v;
-	size_t	client_ex_inventory;
+	size_t client_edict;
 	/* edict_t, then entvars_t relative to v */
 	size_t	edict_free, edict_freetime, edict_v;
 	size_t	v_model, v_modelindex, v_solid, v_movetype, v_message;
-	/* sizebuf_t's name and cursize */
-	size_t	sizebuf_name, sizebuf_cursize;
 	/* the hunk allocations' element sizes, and ex_item_t */
 	size_t	client_state2_size, ex_item_size, ex_item_id, ex_item_icon;
 	size_t	ex_inventory_page_size;
-	/* dprograms_t and dfunction_t */
-	size_t	progs_numfunctions, progs_entityfields;
-	size_t	function_size, function_first_statement;
-	/* sv_globals_t's pointer members */
-	size_t	g_coop, g_deathmatch, g_randomclass, g_mapname, g_startspot;
-	size_t	g_serverflags;
 	/* qmodel_t */
 	size_t	qmodel_name, qmodel_numsubmodels, qmodel_lightdata;
 	size_t	qmodel_visdata, qmodel_entities;
@@ -363,51 +282,8 @@ typedef struct sv_main_spawn_facts_s
 
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
 
-unsigned char	*SvMainSpawn_Server (void);		/* &sv */
-unsigned char	*SvMainSpawn_Static (void);		/* &svs */
-unsigned char	*SvMainSpawn_Globals (void);		/* &sv_globals */
-unsigned char	*SvMainSpawn_Progs (void);		/* progs */
-unsigned char	*SvMainSpawn_Functions (void);		/* pr_functions */
-int		*SvMainSpawn_PhysicsWalk (void);	/* &sv_physics_walk */
-int		*SvMainSpawn_CurrentSkill (void);	/* &current_skill */
-double		*SvMainSpawn_HostFrametime (void);	/* &host_frametime */
-int		*SvMainSpawn_Protocol (void);		/* &sv_protocol */
-int		SvMainSpawn_ProtocolUserset (void);	/* sv_protocol_userset */
-int		*SvMainSpawn_MaxEdicts (void);		/* &sv_max_edicts */
-char		*SvMainSpawn_LocalModels (void);	/* localmodels[0] */
-const char	*SvMainSpawn_GamedirNoPath (void);	/* fs_gamedir_nopath */
-unsigned char	**SvMainSpawn_HostClient (void);	/* &host_client */
-int		SvMainSpawn_EdictSize (void);		/* pr_edict_size */
-/* SV_SpawnServer's `static char dummy[8]', entry 0 of both precache lists:
- * C storage, one object for the life of the process, as the C's was */
-char		*SvMainSpawn_PrecacheDummy (void);
-/* the cvars, each read where the C reads it */
-const char	*SvMainSpawn_HostnameString (void);	/* hostname.string */
-int		SvMainSpawn_CoopInteger (void);		/* coop.integer */
-float		SvMainSpawn_CoopValue (void);		/* coop.value */
-float		SvMainSpawn_DeathmatchValue (void);	/* deathmatch.value */
-int		SvMainSpawn_SkillInteger (void);	/* skill.integer */
-int		SvMainSpawn_MapChecksInteger (void);	/* map_checks.integer */
-int		SvMainSpawn_DeveloperInteger (void);	/* developer.integer */
-float		SvMainSpawn_MaxEdictsValue (void);	/* max_edicts.value */
-int		SvMainSpawn_MaxTempEdictsInteger (void); /* max_temp_edicts.integer */
-float		SvMainSpawn_RandomclassValue (void);	/* randomclass.value */
-/* client builds' globals and calls; NULL, and calls that do nothing, in
- * h2ded, where sv_main_spawn.rs never reaches them (client_build is 0) */
-float		*SvMainSpawn_CenterTimeOff (void);	/* &scr_centertime_off */
-int		*SvMainSpawn_TotalLoadingSize (void);	/* &total_loading_size */
-int		*SvMainSpawn_CurrentLoadingSize (void);	/* &current_loading_size */
-int		*SvMainSpawn_LoadingStage (void);	/* &loading_stage */
-void		SvMainSpawn_ShowLoadingSize (void);	/* D_ShowLoadingSize () */
-void		SvMainSpawn_EndLoadingPlaque (void);	/* SCR_EndLoadingPlaque () */
-/* GLQUAKE's &flush_textures; NULL elsewhere (glquake_build is 0) */
-int		*SvMainSpawn_FlushTextures (void);
-
 /* sv_main_init.rs (#469 slice F): SV_Init, SV_Protocol_f, Max_Edicts_f,
- * SV_Edicts and Sv_Edicts_f.  Besides the constants and layouts, the facts
- * carry the address of every cvar SV_Init registers, one field per cvar, so
- * the Rust registers the C's own objects (most are defined in other files,
- * and sv_main.c's are its own; see sv_main_target.c). */
+ * SV_Edicts and Sv_Edicts_f. */
 typedef struct sv_main_init_facts_s
 {
 	/* printsys.h's flags */
@@ -422,26 +298,9 @@ typedef struct sv_main_init_facts_s
 	size_t	localmodel_size;
 	/* edict_t's v, then entvars_t members relative to v */
 	size_t	edict_v, v_nextthink, v_classname, v_model, v_think, v_touch, v_use;
-	/* dfunction_t */
-	size_t	function_size, function_s_name;
-	/* the cvars, in the order SV_Init registers them */
-	struct cvar_s	*sv_maxvelocity, *sv_gravity, *sv_friction, *sv_edgefriction;
-	struct cvar_s	*sv_stopspeed, *sv_maxspeed, *sv_accelerate, *sv_altnoclip;
-	struct cvar_s	*sv_idealpitchscale, *sv_idealrollscale, *sv_aim, *sv_nostep;
-	struct cvar_s	*sv_walkpitch, *sv_gameplayfix_elevators, *sv_freezenonclients;
-	struct cvar_s	*max_edicts, *sv_maxdatagram, *sv_cheats, *sv_gameplayfix_random;
-	struct cvar_s	*pr_checkextension, *hexenwail_version, *sv_flypitch;
-	struct cvar_s	*sv_debugmovestep, *sv_sound_distance, *sv_update_player;
-	struct cvar_s	*sv_update_monsters, *sv_update_missiles, *sv_update_misc;
-	struct cvar_s	*sv_netsort, *sv_ce_scale, *sv_ce_max_size;
+	size_t server_size, server_static_size, client_size, server_datagram, server_signon;
 } sv_main_init_facts_t;
 
 extern const sv_main_init_facts_t	SvMainInit_TargetFacts;
-
-int		SvMainInit_Active (void);		/* sv.active */
-int		*SvMainInit_ProtocolUserset (void);	/* &sv_protocol_userset */
-int		*SvMainInit_KingOfHill (void);		/* &sv_kingofhill */
-int		SvMainInit_Argc (void);			/* com_argc */
-char		**SvMainInit_Argv (void);		/* com_argv */
 
 #endif	/* SV_MAIN_TARGET_H */

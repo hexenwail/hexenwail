@@ -30,6 +30,9 @@ extern "C" {
     static mut hostCacheCount: c_int;
     static mut hostcache: [HostCache; HOST_CACHE_SIZE];
     static mut net_connect_no_response: c_int;
+    fn Key_SetDest(dest: c_int);
+    static mut m_state: c_int;
+    static mut m_return_state: c_int;
     static mut m_return_onerror: c_int;
     static mut m_return_reason: [c_char; 32];
     fn SCR_UpdateScreen();
@@ -319,8 +322,7 @@ unsafe fn handshake(sock: *mut QSocket, host: *const c_char, to: *mut QSockAddr)
             if len > 0 {
                 if (*d).addr_compare.unwrap()(&raw mut from.0, to) != 0 {
                     CON_Printf(0, c"wrong reply address\n".as_ptr());
-                    CON_Printf(0, c"Expected: %s\n".as_ptr(), H2Dgram_StrAddr(to));
-                    CON_Printf(0, c"Received: %s\n".as_ptr(), H2Dgram_StrAddr(&raw mut from.0));
+                    super::super::report_addresses(to, &from.0);
                     SCR_UpdateScreen();
                 } else if len >= 4 && valid(len) {
                     return connect_reply(sock, to);
@@ -355,7 +357,9 @@ pub unsafe extern "C" fn Datagram_Connect(host: *const c_char) -> *mut QSocket {
         }
         (*d).close_socket.unwrap()(socket);
         if m_return_onerror != 0 {
-            H2Dgram_ReturnMenu();
+            const KEY_MENU: c_int = 1 << 2;
+            Key_SetDest(KEY_MENU);
+            m_state = m_return_state;
             m_return_onerror = 0;
         }
     }

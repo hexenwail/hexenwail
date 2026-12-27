@@ -113,6 +113,19 @@ extern "system" {
     pub fn inet_ntoa(addr: u32) -> *const c_char;
 }
 
+// qsockaddr storage may be byte-aligned even on a strict-alignment host.
+pub unsafe fn address_family(p: *const u8) -> i16 {
+    if NetUDP_FamilyOffset == 1 {
+        *p.add(1) as i16
+    } else {
+        p.cast::<i16>().read_unaligned()
+    }
+}
+
+pub unsafe fn address_ip(p: *const u8) -> u32 {
+    p.add(core::mem::offset_of!(SockAddrIn, sin_addr)).cast::<u32>().read_unaligned()
+}
+
 // H2 writes only the family, leaving sin_len zero on a fresh address and
 // preserving it when filling caller-owned storage.
 pub unsafe fn set_family(prefix: *mut u8) {

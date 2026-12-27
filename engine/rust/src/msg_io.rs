@@ -66,9 +66,7 @@ extern "C" {
     fn strlen(s: *const c_char) -> usize;
     fn memset(dst: *mut c_void, value: c_int, n: usize) -> *mut c_void;
 
-    /// Defined by hexen2/net_main.c for the Hexen II targets and by
-    /// hexenworld/shared/net_udp.c for hwsv.  Every target that links this
-    /// module defines it.
+    /// Shared receive buffer: net_state_h2 on Hexen II, net_udp_hw on hwsv.
     static mut net_message: SizeBufC;
 }
 

@@ -11,4 +11,4 @@ net_main_h2 = []
 h2ded_target = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("net_loop_h2", "net_win_h2", "zone", "cmd", "quakefs"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("engine_storage", "sizebuf", "net_loop_h2", "net_win_h2", "zone", "cmd", "quakefs"))'] }

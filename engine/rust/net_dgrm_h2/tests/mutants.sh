@@ -25,10 +25,8 @@ if [[ $# != 0 ]]; then
 fi
 run() {
     local features=$PORT runner=replay.sh
-    if [[ $PORT == net_dgrm_control ]]; then
-        runner=replay_control.sh
-        if [[ $VARIANT == h2ded ]]; then features+=,h2ded_target; fi
-    fi
+    if [[ $PORT == net_dgrm_control ]]; then runner=replay_control.sh; fi
+    if [[ $VARIANT == h2ded ]]; then features+=,h2ded_target; fi
     cargo build --release --offline --manifest-path "$work/rust/Cargo.toml" \
         --target-dir "$work/target-$features" --features "$features" || return 2
     export RUST_LIB=$work/target-$features/release/libengine_rs.a
@@ -58,7 +56,7 @@ while IFS='@' read -r file VARIANT name before after; do
     esac
     count=$((count+1))
 done <<'MUTANTS'
-net_dgrm_h2@client@JS width@!= 0 { 1024 }@!= 0 { 1025 }
+net_dgrm_h2@client@JS width@is_js19(protocol) { 1024 }@is_js19(protocol) { 1025 }
 net_dgrm_h2@h2ded@EOM boundary@if len == remaining@if len < remaining
 net_dgrm_h2@client@timeout equality@last_send_time > 1.0@last_send_time >= 1.0
 net_dgrm_h2@h2ded@resend sequence@seq = seq.wrapping_sub(1)@seq = seq.wrapping_sub(2)

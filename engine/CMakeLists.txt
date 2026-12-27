@@ -807,11 +807,7 @@ set(COMMON_SOURCES
     ${ENGINE_TOP}/hexen2/host.c
     ${ENGINE_TOP}/hexen2/host_cmd.c
     ${ENGINE_TOP}/hexen2/host_async.c
-    ${ENGINE_TOP}/hexen2/sv_main.c
-    ${ENGINE_TOP}/hexen2/sv_user.c
     # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
-    ${ENGINE_TOP}/hexen2/net_main.c
-    ${ENGINE_TOP}/rust/net_dgrm_h2_target.c
     # Command and allocator policy is compiled into each Rust target.
     ${SERVER_PHYSICS_SOURCES}
     ${COMMONDIR}/pr_cmds.c
@@ -1050,7 +1046,7 @@ if(WIN32)
     list(APPEND RUST_ENGINE_H2DED_FEATURES net_win_h2)
 endif()
 list(APPEND RUST_ENGINE_H2DED_FEATURES h2ded_target)
-# Hexen II's server, engine/hexen2/sv_main.c (#469): the client's listen
+# Hexen II’s Rust server (#469): the client’s listen
 # server and h2ded.  hwsv's server is HexenWorld's own sv_main.c.
 # Slice D (connect/signon) rides along with C (datagrams): each needs only
 # sv_main_sound/sv_main_ents, and both share sv_main_target.c.
@@ -1517,7 +1513,6 @@ if(BUILD_TESTING)
 endif()
 
 engine_rs_attach(${EXECUTABLE_NAME} client ${RUST_ENGINE_CLIENT_FEATURES})
-target_sources(${EXECUTABLE_NAME} PRIVATE ${RUST_ENGINE_RS_DIR}/net_loop_h2_target.c)
 
 #============================================================================
 # Link Libraries

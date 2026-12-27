@@ -35,6 +35,7 @@
 //   * Validation returns the first failing argument. sv_main_target.c
 //     delivers the direct host error after this helper has returned.
 
+use crate::server_client_h2::{sv, sv_protocol};
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
@@ -109,10 +110,6 @@ const PRINT_DEVEL: c_uint = 2;
 
 extern "C" {
     static SvMain_TargetFacts: SvMainTargetFacts;
-    fn SvMain_Datagram() -> *mut SizeBufC;
-    fn SvMain_SoundPrecache() -> *const *const c_char;
-    static sv_protocol: c_int;
-    pub(crate) fn SvMain_JSProtocol19(protocol: c_int) -> c_int;
     fn NUM_FOR_EDICT(e: *mut u8) -> c_int;
     fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn strcmp(s1: *const c_char, s2: *const c_char) -> c_int;
@@ -127,7 +124,7 @@ unsafe fn sf() -> &'static SvMainTargetFacts {
 #[cfg(any(feature = "sv_main_connect", feature = "sv_main_ents"))]
 #[inline]
 pub(crate) unsafe fn js_protocol19() -> bool {
-    SvMain_JSProtocol19(sv_protocol) != 0
+    crate::server_client_h2::is_js19(sv_protocol)
 }
 
 #[cfg(any(feature = "sv_main_connect", feature = "sv_main_ents"))]
@@ -176,7 +173,7 @@ unsafe fn protocol() -> c_int {
 /// `sv.datagram.cursize > MAX_DATAGRAM - room`: the message would not fit.
 #[inline(always)]
 unsafe fn datagram_full(room: c_int) -> bool {
-    (*SvMain_Datagram()).cursize > sf().max_datagram - room
+    sv.map.datagram.cursize > sf().max_datagram - room
 }
 
 /// An edict's vec3 member, as `float[3]`.
@@ -199,7 +196,7 @@ pub unsafe extern "C" fn SV_StartParticle(org: *const f32, dir: *const f32, colo
     if datagram_full(16) {
         return;
     }
-    wire::particle(SvMain_Datagram(), sf().msg_particle, org, dir, color, count);
+    wire::particle(&raw mut sv.map.datagram, sf().msg_particle, org, dir, color, count);
 }
 
 /// SV_StartParticle2: svc_particle2, a box of velocities as floats.
@@ -215,7 +212,7 @@ pub unsafe extern "C" fn SV_StartParticle2(
     if datagram_full(36) {
         return;
     }
-    wire::particle2(SvMain_Datagram(), sf().msg_particle2, org, [dmin, dmax], color, effect, count);
+    wire::particle2(&raw mut sv.map.datagram, sf().msg_particle2, org, [dmin, dmax], color, effect, count);
 }
 
 /// SV_StartParticle3: svc_particle3, the box's size in bytes.
@@ -230,7 +227,7 @@ pub unsafe extern "C" fn SV_StartParticle3(
     if datagram_full(15) {
         return;
     }
-    wire::particle3(SvMain_Datagram(), sf().msg_particle3, org, bx, color, effect, count);
+    wire::particle3(&raw mut sv.map.datagram, sf().msg_particle3, org, bx, color, effect, count);
 }
 
 /// SV_StartParticle4: svc_particle4, a radius in a byte.
@@ -245,7 +242,7 @@ pub unsafe extern "C" fn SV_StartParticle4(
     if datagram_full(13) {
         return;
     }
-    wire::particle4(SvMain_Datagram(), sf().msg_particle4, org, radius, color, effect, count);
+    wire::particle4(&raw mut sv.map.datagram, sf().msg_particle4, org, radius, color, effect, count);
 }
 
 /// SV_SoundEntityFits: whether this protocol can name `ent` in a sound
@@ -269,7 +266,7 @@ pub unsafe extern "C" fn SV_StopSound(entity: *mut u8, channel: c_int) {
     if !sound_entity_fits(ent, &mut large) {
         return;
     }
-    let msg = SvMain_Datagram();
+    let msg = &raw mut sv.map.datagram;
     if large {
         MSG_WriteByte(msg, sf().msg_stopsound_large);
         MSG_WriteShort(msg, ent);
@@ -291,7 +288,7 @@ pub unsafe extern "C" fn SV_UpdateSoundPos(entity: *mut u8, channel: c_int) {
     if !sound_entity_fits(ent, &mut large) {
         return;
     }
-    let msg = SvMain_Datagram();
+    let msg = &raw mut sv.map.datagram;
     if large {
         MSG_WriteByte(msg, sf().msg_sound_update_pos_large);
         MSG_WriteShort(msg, ent);
@@ -367,7 +364,7 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
     }
 
     // find precache number for sound
-    let precache = SvMain_SoundPrecache();
+    let precache = (&raw const sv.map.sound_precache).cast::<*const c_char>();
     let max_sounds = f.max_sounds;
     let mut sound_num: c_int = 1;
     while sound_num < max_sounds && !(*precache.add(sound_num as usize)).is_null() {
@@ -424,7 +421,7 @@ pub unsafe extern "C" fn SvMain_TryStartSound(
         sound_num -= f.max_sounds_old;
     }
 
-    let msg = SvMain_Datagram();
+    let msg = &raw mut sv.map.datagram;
     MSG_WriteByte(msg, f.msg_sound);
     MSG_WriteByte(msg, field_mask);
     wire::sound_options(msg, field_mask, f.snd_volume, f.snd_attenuation, volume, attenuation, 64.0);

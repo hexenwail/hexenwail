@@ -5,8 +5,8 @@
 // Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// All calls are on the engine thread. net_main.c still owns the globals
-// shared with drivers. Never borrow a list across a poll or hunk callback.
+// All calls are on the engine thread. The driver pool shares net_state_h2
+// storage. Never borrow a list across a poll or hunk callback.
 
 use crate::net_loop_h2::{PollProcedure, QSocket};
 use core::ffi::{c_char, c_int};
@@ -27,7 +27,6 @@ extern "C" {
     static mut net_numsockets: c_int;
     static mut net_activeconnections: c_int;
     static mut net_driverlevel: c_int;
-    fn H2Dgram_MaxClients() -> c_int;
     fn Sys_DoubleTime() -> f64;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
@@ -59,7 +58,7 @@ pub unsafe extern "C" fn NET_InitSocketPool(limit: c_int, local: c_int) {
 #[no_mangle]
 pub unsafe extern "C" fn NET_NewQSocket() -> *mut QSocket {
     let sock = net_freeSockets;
-    if sock.is_null() || net_activeconnections >= H2Dgram_MaxClients() {
+    if sock.is_null() || net_activeconnections >= crate::server_client_h2::svs.maxclients {
         return ptr::null_mut();
     }
     net_freeSockets = (*sock).next;

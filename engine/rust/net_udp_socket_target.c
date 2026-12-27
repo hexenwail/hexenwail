@@ -20,6 +20,14 @@ COMPILE_TIME_ASSERT(udp_socklen, sizeof(socklen_t) == 4);
 COMPILE_TIME_ASSERT(udp_socket_error, SOCKET_ERROR == -1);
 COMPILE_TIME_ASSERT(udp_invalid_socket, INVALID_SOCKET == (sys_socket_t)-1);
 
+#ifndef H2W
+#ifdef DEBUG_BUILD
+const int h2_dgram_debug = 1;
+#else
+const int h2_dgram_debug = 0;
+#endif
+#endif
+
 const int NetUDP_FamilyOffset = offsetof(struct sockaddr_in, sin_family);
 const int NetUDP_AF_INET = AF_INET;
 const int NetUDP_PF_INET = PF_INET;

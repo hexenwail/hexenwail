@@ -59,14 +59,13 @@ extern byte	c_fatpvs[MAX_MAP_LEAFS/8];
 #else
 void	SV_PrepareClientEntities (client_t *client, edict_t *clent, sizebuf_t *msg);
 void	SV_CleanupEnts (void);
-#define PVS SvMain_FatPvs ()
+extern byte h2_replay_pvs[MAX_MAP_LEAFS/8];
+#define PVS h2_replay_pvs
 #endif
 
 /* the engine's storage */
 server_t	sv;
 server_static_t	svs;
-/* SvMain_IsDedicated's global, new in slice D's half of sv_main_target.c:
- * this harness is always the dedicated server. */
 qboolean	isDedicated = true;
 int		sv_protocol;
 int		sv_max_edicts;
@@ -1328,7 +1327,7 @@ int main (int argc, char **argv)
 	svs.maxclients = MAXC;
 	svs.maxclientslimit = MAXC;
 #ifndef ORACLE
-	if (check_layouts () || SvMain_FatPvsSize () != MAX_MAP_LEAFS / 8)
+	if (check_layouts ())
 		return 2;
 	fprintf (stderr, "layouts: entity_state_t, entity_state2_t, client_frames_t, client_state2_t agree\n");
 	if (argc == 2 && !strcmp (argv[1], "probe")) {

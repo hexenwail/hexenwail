@@ -211,7 +211,9 @@ static void tables(void)
 }
 
 #ifndef SERVERONLY
+#ifdef GENERATE
 client_static_t cls;
+#endif
 server_t sv;
 server_static_t svs;
 cvar_t hostname = {"hostname", "UNNAMED", CVAR_NONE};

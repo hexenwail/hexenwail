@@ -29,8 +29,6 @@ client_t	*host_client;
 unsigned int	info_mask, info_mask2;
 qboolean	sv_datagram_dropped;
 double		realtime;
-/* SvMain_IsDedicated's global (slice D's half of sv_main_target.c): always
- * the dedicated server here. */
 qboolean	isDedicated = true;
 /* sv_main_target.c's slice D accessors name these.  Unused here, but the
  * object is linked whole, so each must resolve. */

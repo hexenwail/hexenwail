@@ -57,7 +57,9 @@ static int accept_id, timing;
 static const char *expected_fatal;
 
 #ifndef SERVERONLY
+#ifdef ORIGINAL
 client_static_t cls;
+#endif
 int cl_protocol, hostCacheCount;
 hostcache_t hostcache[HOSTCACHESIZE];
 qboolean m_return_onerror, net_connect_no_response;

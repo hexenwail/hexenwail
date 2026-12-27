@@ -14,42 +14,11 @@ use crate::sv_buttons::Buttons;
 use crate::vm_callback::VmResult;
 use core::ffi::{c_char, c_int, c_uint, CStr};
 
-// C owns the clients, edicts, roll cvars and message storage. Only these
-// offsets and addresses are immutable; commands can change the live state.
-#[repr(C)]
-struct Facts {
-    clients: *const *mut u8,
-    maxclients: *const c_int,
-    js_protocol19: *mut c_int,
-    paused: *const c_int,
-    time: *const f64,
-    rollspeed: *mut CvarC,
-    rollangle: *mut CvarC,
-    client_size: usize,
-    cmd_size: usize,
-    active: usize,
-    spawned: usize,
-    connection: usize,
-    edict: usize,
-    name: usize,
-    cmd: usize,
-    forwardmove: usize,
-    sidemove: usize,
-    upmove: usize,
-    ping_times: usize,
-    num_pings: usize,
-    last_frame: usize,
-    last_sequence: usize,
-    v_angle: usize,
-    button0: usize,
-    button2: usize,
-    flags2: usize,
-    impulse: usize,
-    light_level: usize,
-    inventory: usize,
-    ping_count: c_int,
-    crouched: c_int,
-}
+use crate::server_client_h2::{host_client, is_js19, sv, sv_protocol, sv_protocol_userset, svs, PROTOCOL_RAVEN_112};
+
+use crate::player_h2::{cl_rollangle, cl_rollspeed, sv_player};
+
+const FL2_CROUCHED: c_int = 4096;
 
 #[cfg(feature = "cvar")]
 use crate::cvar::Cvar_RegisterVariable;
@@ -74,11 +43,6 @@ crate::vm_import!(feature = "cmd", cmd::execute_string,
     Cmd_ExecuteString, Cmd_TryExecuteString, (text: *const c_char, src: c_int));
 
 extern "C" {
-    static SvInputH2_TargetFacts: Facts;
-    static mut host_client: *mut u8;
-    static mut sv_player: *mut u8;
-    static mut sv_protocol: c_int;
-    static mut sv_protocol_userset: c_int;
     static mut net_message: SizeBufC;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn SV_ClientPrintf(flags: c_uint, fmt: *const c_char, ...);
@@ -93,7 +57,6 @@ extern "C" {
     fn Key_GetDest() -> c_int;
 }
 
-const PROTOCOL_RAVEN_112: c_int = 19;
 const CLC_NOP: u8 = 1;
 const CLC_DISCONNECT: u8 = 2;
 const CLC_MOVE: u8 = 3;
@@ -159,39 +122,33 @@ unsafe fn read_angle(js: bool) -> f32 {
     }
 }
 
-unsafe fn edict(f: &Facts) -> *mut u8 {
-    *host_client.add(f.edict).cast::<*mut u8>()
-}
-
-unsafe fn read_client_move(f: &Facts, js: bool) {
+unsafe fn read_client_move(js: bool) {
     let timestamp = MSG_ReadFloat();
     let angles = [read_angle(js), read_angle(js), read_angle(js)];
     if msg_badread != 0 {
         return;
     }
-    let count = host_client.add(f.num_pings).cast::<c_int>();
-    let ping = host_client.add(f.ping_times).cast::<f32>();
-    *ping.add((*count % f.ping_count) as usize) = (*f.time - timestamp as f64) as f32;
-    *count += 1;
-    let player = edict(f);
-    *player.add(f.v_angle).cast::<[f32; 3]>() = angles;
-    *host_client.add(f.forwardmove).cast::<f32>() = MSG_ReadShort() as f32;
-    *host_client.add(f.sidemove).cast::<f32>() = MSG_ReadShort() as f32;
-    *host_client.add(f.upmove).cast::<f32>() = MSG_ReadShort() as f32;
+    let slot = (*host_client).num_pings as usize % 16;
+    (*host_client).ping_times[slot] = (sv.time - timestamp as f64) as f32;
+    (*host_client).num_pings = (*host_client).num_pings.wrapping_add(1);
+    let player = (*host_client).edict;
+    (*player).v.v_angle = angles;
+    (*host_client).cmd.forward = MSG_ReadShort() as f32;
+    (*host_client).cmd.side = MSG_ReadShort() as f32;
+    (*host_client).cmd.up = MSG_ReadShort() as f32;
 
     let buttons = Buttons(MSG_ReadByte());
-    *player.add(f.button0).cast::<f32>() = buttons.attack();
-    *player.add(f.button2).cast::<f32>() = buttons.jump();
-    let flags = player.add(f.flags2).cast::<f32>();
-    *flags = buttons.flags2(*flags as c_int, f.crouched, false);
+    (*player).v.button0 = buttons.attack();
+    (*player).v.button2 = buttons.jump();
+    (*player).v.flags2 = buttons.flags2((*player).v.flags2 as c_int, FL2_CROUCHED, false);
     let impulse = MSG_ReadByte();
     if impulse != 0 {
-        *player.add(f.impulse).cast::<f32>() = impulse as f32;
+        (*player).v.impulse = impulse as f32;
     }
-    *player.add(f.light_level).cast::<f32>() = MSG_ReadByte() as f32;
+    (*player).v.light_level = MSG_ReadByte() as f32;
 }
 
-unsafe fn check_move_stream(f: &Facts, js: bool) -> bool {
+unsafe fn check_move_stream(js: bool) -> bool {
     // MSG_ReadChar successfully read the first move, so the cursor is in
     // bounds. End the packet borrow before any diagnostic callback.
     let start = msg_readcount as usize;
@@ -204,14 +161,14 @@ unsafe fn check_move_stream(f: &Facts, js: bool) -> bool {
     } else {
         c"Invalid Raven protocol 19 move. jsHexen2 float angles are incompatible; use -jsprotocol19 on both ends.\n"
     };
-    CON_Printf(PRINT_NORMAL, c"%s: %s".as_ptr(), host_client.add(f.name).cast::<c_char>(), reason.as_ptr());
+    CON_Printf(PRINT_NORMAL, c"%s: %s".as_ptr(), (*host_client).name.as_ptr(), reason.as_ptr());
     SV_ClientPrintf(0, c"%s".as_ptr(), reason.as_ptr());
     false
 }
 
-unsafe fn read_client_message(f: &Facts) -> VmResult<bool> {
+unsafe fn read_client_message() -> VmResult<bool> {
     loop {
-        match NET_GetMessage((*host_client.add(f.connection).cast::<*mut u8>()).cast()) {
+        match NET_GetMessage((*host_client).netconnection.cast()) {
             -1 => {
                 CON_Printf(PRINT_TERMONLY, c"SV_ReadClientMessage: NET_GetMessage failed\n".as_ptr());
                 return Ok(false);
@@ -221,7 +178,7 @@ unsafe fn read_client_message(f: &Facts) -> VmResult<bool> {
         }
         let mut check_moves = sv_protocol == PROTOCOL_RAVEN_112;
         loop {
-            if *host_client.add(f.active).cast::<c_int>() == 0 {
+            if (*host_client).active == 0 {
                 return Ok(false);
             }
             if msg_badread != 0 {
@@ -240,21 +197,21 @@ unsafe fn read_client_message(f: &Facts) -> VmResult<bool> {
                     if allowed(CStr::from_ptr(text).to_bytes()) {
                         execute_string(text, SRC_CLIENT)?;
                     } else {
-                        CON_Printf(PRINT_DEVEL, c"%s tried to %s\n".as_ptr(), host_client.add(f.name).cast::<c_char>(), text);
+                        CON_Printf(PRINT_DEVEL, c"%s tried to %s\n".as_ptr(), (*host_client).name.as_ptr(), text);
                     }
                 }
                 CLC_MOVE => {
-                    let js = sv_protocol == PROTOCOL_RAVEN_112 && *f.js_protocol19 != 0;
-                    if check_moves && !check_move_stream(f, js) {
+                    let js = is_js19(sv_protocol);
+                    if check_moves && !check_move_stream(js) {
                         return Ok(false);
                     }
                     check_moves = false;
-                    read_client_move(f, js);
+                    read_client_move(js);
                 }
-                CLC_INV_SELECT => *edict(f).add(f.inventory).cast::<f32>() = MSG_ReadByte() as f32,
+                CLC_INV_SELECT => (*(*host_client).edict).v.inventory = MSG_ReadByte() as f32,
                 CLC_FRAME => {
-                    *host_client.add(f.last_frame) = MSG_ReadByte() as u8;
-                    *host_client.add(f.last_sequence) = MSG_ReadByte() as u8;
+                    (*host_client).last_frame = MSG_ReadByte() as u8;
+                    (*host_client).last_sequence = MSG_ReadByte() as u8;
                 }
                 _ => {
                     CON_Printf(PRINT_TERMONLY, c"SV_ReadClientMessage: unknown command char\n".as_ptr());
@@ -266,19 +223,18 @@ unsafe fn read_client_message(f: &Facts) -> VmResult<bool> {
 }
 
 unsafe fn run_clients() -> VmResult<()> {
-    let f = &SvInputH2_TargetFacts;
-    host_client = *f.clients;
+    host_client = svs.clients;
     let mut i = 0;
-    while i < *f.maxclients {
-        if *host_client.add(f.active).cast::<c_int>() != 0 {
-            sv_player = edict(f);
-            if !read_client_message(f)? {
+    while i < svs.maxclients {
+        if (*host_client).active != 0 {
+            sv_player = (*host_client).edict;
+            if !read_client_message()? {
                 crate::vm_call!(SV_DropClient, SV_TryDropClient, 0)?;
-            } else if *host_client.add(f.spawned).cast::<c_int>() == 0 {
-                host_client.add(f.cmd).write_bytes(0, f.cmd_size);
-            } else if *f.paused == 0 {
+            } else if (*host_client).spawned == 0 {
+                (&raw mut (*host_client).cmd).write_bytes(0, 1);
+            } else if sv.paused == 0 {
                 #[cfg(not(feature = "h2ded_target"))]
-                let play = *f.maxclients > 1 || Key_GetDest() == 0; // key_game
+                let play = svs.maxclients > 1 || Key_GetDest() == 0; // key_game
                 #[cfg(feature = "h2ded_target")]
                 let play = true;
                 if play {
@@ -286,7 +242,7 @@ unsafe fn run_clients() -> VmResult<()> {
                 }
             }
         }
-        host_client = host_client.add(f.client_size);
+        host_client = host_client.add(1);
         i += 1;
     }
     Ok(())
@@ -296,10 +252,9 @@ crate::vm_export!(SV_RunClients, SV_TryRunClients, run_clients());
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_UserInit() {
-    let f = &SvInputH2_TargetFacts;
     // SV_Init processes an explicit -protocol after this default.
-    *f.js_protocol19 = (COM_CheckParm(c"-jsprotocol19".as_ptr()) != 0) as c_int;
-    if *f.js_protocol19 != 0 {
+    svs.js_protocol19 = (COM_CheckParm(c"-jsprotocol19".as_ptr()) != 0) as c_int;
+    if svs.js_protocol19 != 0 {
         sv_protocol = PROTOCOL_RAVEN_112;
         sv_protocol_userset = 1;
     }
@@ -307,6 +262,6 @@ pub unsafe extern "C" fn SV_UserInit() {
     if isDedicated == 0 {
         return;
     }
-    Cvar_RegisterVariable(f.rollspeed);
-    Cvar_RegisterVariable(f.rollangle);
+    Cvar_RegisterVariable(&raw mut cl_rollspeed);
+    Cvar_RegisterVariable(&raw mut cl_rollangle);
 }

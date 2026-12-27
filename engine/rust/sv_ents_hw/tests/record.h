@@ -21,7 +21,8 @@ void SV_ClearPackedEntities (void)
 }
 static byte *primary_pvs (void) { return fatpvs; }
 #else
-static byte *primary_pvs (void) { return SvEntsHw_FatPvs (); }
+extern byte hw_replay_pvs[MAX_MAP_LEAFS/8];
+static byte *primary_pvs (void) { return hw_replay_pvs; }
 #endif
 #endif
 

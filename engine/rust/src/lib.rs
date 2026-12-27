@@ -98,7 +98,7 @@ pub mod mathlib;
 // in a harness build that leaves the sizebuf functions to the C original.  The
 // layout lives in one place; which half of sizebuf.rs is compiled is decided
 // there.
-#[cfg(any(feature = "sizebuf", feature = "msg_io", feature = "cmd", feature = "net_udp_hw", feature = "net_chan", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
+#[cfg(any(feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "sv_user_h2", feature = "sizebuf", feature = "msg_io", feature = "cmd", feature = "net_udp_hw", feature = "net_chan", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
 pub mod sizebuf;
 
 // cvar is the Phase 6 engine-state port, and info_str reads
@@ -107,7 +107,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "lightmap_policy", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_connect", feature = "sv_user_h2", feature = "net_loop_h2", feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "lightmap_policy", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
 // Dedicated binaries have no client zone or UI commands. A graphical
@@ -132,6 +132,9 @@ pub mod crc;
 
 #[cfg(feature = "link_ops")]
 pub mod link_ops;
+
+#[cfg(any(feature = "pr_exec", feature = "sv_main_init", feature = "sv_main_spawn"))]
+pub mod pr_records;
 
 #[cfg(feature = "pr_exec")]
 pub mod pr_exec;
@@ -362,6 +365,9 @@ mod sv_artifacts;
 ))]
 mod sv_appearance;
 
+#[cfg(any(feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_init", feature = "sv_main_connect"))]
+pub mod sv_settings_h2;
+
 // Hexen II's sv_main.c sound and particle messages and protocol limits
 // (#469 slice A).
 #[cfg(feature = "sv_main_sound")]
@@ -411,6 +417,12 @@ pub mod sv_ents_hw;
 pub mod sv_main_hw;
 #[cfg(any(feature = "chase", feature = "sv_user_h2", feature = "pmovetst", feature = "world_move"))]
 mod movement;
+#[cfg(any(feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "net_dgrm_h2", feature = "net_loop_h2", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
+pub mod edict_h2;
+#[cfg(any(feature = "sv_user_h2", feature = "sv_input_h2"))]
+pub mod player_h2;
+#[cfg(any(feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "net_dgrm_h2", feature = "net_loop_h2", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
+pub mod server_client_h2;
 #[cfg(feature = "sv_user_h2")]
 pub mod sv_user_h2;
 // #1152: Hexen II's sv_effect.c, the server side of the client effects.
@@ -448,6 +460,9 @@ pub mod cl_parse_h2;
 pub mod cl_predict_hw;
 #[cfg(feature = "cl_entities")]
 pub mod cl_entities;
+#[cfg(any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target"))))]
+pub mod client_static;
+
 #[cfg(feature = "cl_demo")]
 pub mod cl_demo;
 #[cfg(feature = "host_save")]
@@ -530,13 +545,13 @@ extern "C" {
 
 #[cfg(feature = "quakefs")]
 pub mod quakefs;
-#[cfg(all(any(feature = "playback_client", feature = "cl_demo"), not(feature = "quakefs")))]
+#[cfg(all(any(feature = "playback_client", any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target")))), not(feature = "quakefs")))]
 #[path = "fs_handle.rs"]
 pub mod quakefs;
 
 // Steam, GOG and Epic Quake installs for the Quake modes (#1186), searched
 // when quake_path is unset; its OS half is engine/rust/quakefs_store.c.
-#[cfg(any(feature = "quakefs", feature = "sys_unix", feature = "host_string", feature = "sys_files"))]
+#[cfg(any(feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "engine_storage", feature = "quakefs", feature = "sys_unix", feature = "host_string", feature = "sys_files"))]
 pub mod quakestore;
 
 #[cfg(any(feature = "net_win_h2", feature = "net_udp_h2", all(feature = "net_udp_hw", any(unix, windows))))]
@@ -565,14 +580,16 @@ pub mod pmove;
 pub mod net_main_h2;
 #[cfg(feature = "net_dispatch_h2")]
 pub mod net_dispatch_h2;
+#[cfg(feature = "net_dispatch_h2")]
+pub mod net_state_h2;
 #[cfg(feature = "net_lifecycle_h2")]
 pub mod net_lifecycle_h2;
 
-#[cfg(any(feature = "net_win_h2", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_udp_h2", feature = "net_dgrm_h2", feature = "net_main_h2"))]
+#[cfg(any(feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "sv_user_h2", feature = "sv_input_h2", feature = "net_win_h2", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_udp_h2", feature = "net_dgrm_h2", feature = "net_main_h2"))]
 pub mod net_loop_h2;
-#[cfg(any(feature = "net_win_h2", feature = "net_bsd_h2", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "net_win_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
 pub mod net_bsd_h2;
-#[cfg(any(feature = "net_win_h2", all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
+#[cfg(any(feature = "net_dgrm_control", feature = "net_win_h2", all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
 mod net_udp_socket;
 #[cfg(any(feature = "net_win_h2", all(feature = "net_udp_h2", not(windows))))]
 pub mod net_udp_h2;

@@ -14,6 +14,7 @@
 /* sv_phys.c's cvars; no header declares them */
 extern	cvar_t	sv_maxvelocity;
 #ifndef H2W
+const int sv_aot_friction = USE_AOT_FRICTION;
 extern	cvar_t	sv_gravity;
 extern	cvar_t	sv_gameplayfix_elevators;
 extern	cvar_t	sv_nostep;
