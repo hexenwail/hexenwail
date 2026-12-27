@@ -12,9 +12,16 @@ crate-type = ["staticlib"]
 
 [features]
 mp3 = ["symphonia/mpa"]
+flac = ["symphonia/flac", "symphonia/ogg"]
+vorbis = []
+opus = []
+umx = []
+xmp = []
+ffmpeg = []
+timidity = []
 
 [dependencies]
-engine-rs = { path = "..", features = ["audio_runtime", "quakefs"] }
+engine-rs = { path = "..", features = ["audio_runtime", "quakefs", "zone", "strlcpy"] }
 symphonia = { version = "=0.5.5", default-features = false, features = ["wav", "aiff", "pcm", "adpcm"] }
 
 [profile.release]

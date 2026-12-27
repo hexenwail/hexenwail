@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// SDL3 audio backend, from engine/h2shared/snd_sdl.c.
+// Driver registry and SDL3 audio backend, from h2shared/snd_sys.c and snd_sdl.c.
 // Copyright (C) 1999-2005 Id Software, Inc.
 // Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
+// Copyright (C) 2007-2012 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // snd_dma owns the descriptor. Exactly one driver publishes it via shm and
@@ -24,11 +25,69 @@ extern "C" {
     static mut desired_speed: i32;
     static mut desired_bits: i32;
     static mut desired_channels: i32;
+    static safemode: i32;
+    fn COM_CheckParm(name: Text) -> i32;
+    static mut snddrv_sdl: Driver;
+    #[cfg(feature = "platform_alsa")]
+    static mut snddrv_alsa: Driver;
     fn CON_Printf(flags: u32, fmt: Text, ...);
 }
 
 macro_rules! print {
     ($fmt:literal $(, $arg:expr)* $(,)?) => { CON_Printf(0, $fmt.as_ptr(), $($arg),*) };
+}
+
+unsafe extern "C" fn null_init(_: *mut Dma) -> i32 {
+    print!(c"Audio: no sound driver could start\n");
+    shm = null_mut();
+    0
+}
+
+unsafe extern "C" fn null_position() -> i32 { 0 }
+unsafe extern "C" fn null_action() {}
+
+static mut NULL_DRIVER: Driver = Driver {
+    init: Some(null_init),
+    shutdown: Some(null_action),
+    position: Some(null_position),
+    lock: Some(null_action),
+    submit: Some(null_action),
+    block: Some(null_action),
+    unblock: Some(null_action),
+    name: c"NULL".as_ptr(),
+    id: 0,
+    preferred: 0,
+    next: null_mut(),
+};
+
+// Before registration even a client without a device has a valid sink.
+// All sound-enabled targets have SDL; ALSA is the optional second choice.
+static mut FIRST: *mut Driver = &raw mut NULL_DRIVER;
+
+#[no_mangle]
+pub unsafe extern "C" fn S_DriversInit() {
+    if FIRST != &raw mut NULL_DRIVER { return; }
+    NULL_DRIVER.preferred = (safemode != 0 || COM_CheckParm(c"-nosound".as_ptr()) != 0
+        || COM_CheckParm(c"-s".as_ptr()) != 0) as i32;
+    #[cfg(feature = "platform_alsa")]
+    {
+        snddrv_alsa.preferred = (COM_CheckParm(c"-sndalsa".as_ptr()) != 0) as i32;
+        snddrv_alsa.next = FIRST;
+        FIRST = &raw mut snddrv_alsa;
+    }
+    snddrv_sdl.preferred = (COM_CheckParm(c"-sndsdl".as_ptr()) != 0) as i32;
+    snddrv_sdl.next = FIRST;
+    FIRST = &raw mut snddrv_sdl;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn S_GetDriverList(out: *mut *mut Driver) {
+    *out = FIRST;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn S_GetNullDriver(out: *mut *mut Driver) {
+    *out = &raw mut NULL_DRIVER;
 }
 
 unsafe fn install(dma: *mut Dma, channels: i32, bits: i32, rate: i32, frames: i32) {
@@ -65,7 +124,6 @@ struct Spec {
 
 type Callback = unsafe extern "C" fn(Handle, Handle, i32, i32);
 extern "C" {
-    static mut snddrv_sdl: Driver;
     static hw_sdl_default_speed: i32;
     fn hw_sdl_report(driver: Text);
     fn calloc(count: usize, size: usize) -> Handle;

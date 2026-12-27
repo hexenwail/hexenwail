@@ -41,6 +41,15 @@ volatile dma_t *shm;
 int desired_speed, desired_bits, desired_channels;
 static int fallback_lines;
 static dma_t descriptor;
+static quakeparms_t args;
+quakeparms_t *host_parms = &args;
+int safemode;
+int COM_CheckParm(const char *name)
+{
+	for (int i = 1; i < com_argc; ++i)
+		if (!strcmp(com_argv[i], name)) return i;
+	return 0;
+}
 
 void CON_Printf(unsigned flags, const char *fmt, ...)
 {
@@ -328,6 +337,48 @@ static void failed_mapping(void)
 #endif
 
 #ifdef STANDALONE
+#if !ORIGINAL
+#include "../../snd_playback.h"
+static void test_drivers(int argc, char **argv)
+{
+	snd_driver_t *first, *sink, *expected;
+	S_GetNullDriver(&sink);
+	S_GetDriverList(&first);
+	assert(first == sink && sink->snddrv_id == SNDDRV_ID_NULL && !sink->next);
+	assert(!strcmp(sink->snddrv_name, "NULL"));
+	com_argc = argc;
+	com_argv = argv;
+	safemode = COM_CheckParm("-safe");
+	S_DriversInit();
+	S_GetDriverList(&first);
+	assert(first == &snddrv_sdl);
+	assert(first->userpreferred == !!COM_CheckParm("-sndsdl"));
+	assert(sink->userpreferred == !!(safemode || COM_CheckParm("-s") || COM_CheckParm("-nosound")));
+	expected = sink->userpreferred ? sink : first;
+#if HAVE_ALSA_SOUND
+	assert(first->next == &snddrv_alsa && snddrv_alsa.next == sink);
+	assert(snddrv_alsa.userpreferred == !!COM_CheckParm("-sndalsa"));
+	if (snddrv_alsa.userpreferred) expected = &snddrv_alsa;
+#else
+	assert(first->next == sink);
+#endif
+	if (first->userpreferred) expected = first;
+	com_argc = 0;
+	safemode = 0;
+	S_DriversInit();
+	assert(hw_snd_driver(first, 0) == expected);
+	assert(hw_snd_driver(expected, 1) == (expected->userpreferred ? NULL : expected->next));
+	shm = &descriptor;
+	assert(!sink->Init(&descriptor) && !shm);
+	sink->LockBuffer();
+	assert(!sink->GetDMAPos());
+	sink->Submit();
+	sink->BlockSound();
+	sink->UnblockSound();
+	sink->Shutdown();
+}
+#endif
+
 /* Time the steady-state 48 kHz stereo stream including natural ring wraps.
  * A fake SDL still copies bytes, but does not wait for a physical device. */
 static double time_callback(snd_driver_t *d)
@@ -350,6 +401,10 @@ int main(int argc, char **argv)
 {
 	if (argc == 1) {
 		audio_trace(stdout);
+#if !ORIGINAL
+	} else if (!strcmp(argv[1], "drivers")) {
+		test_drivers(argc - 1, argv + 1);
+#endif
 	} else if (argc == 2 && !strcmp(argv[1], "benchmark")) {
 		tracking = 1;
 		fprintf(stdout, "%.9f\n", time_callback(&snddrv_sdl));

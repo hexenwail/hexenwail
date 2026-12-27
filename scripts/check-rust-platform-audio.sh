@@ -52,6 +52,12 @@ for target in desktop web; do
     # The surround suite distinguishes unified diffs and assertion failures
     # from a broken mutant that did not compile or link.
     diff -u "$fixture" "$work/rs"
+    "$work/audio" drivers
+    "$work/audio" drivers -safe
+    "$work/audio" drivers -s
+    "$work/audio" drivers -nosound
+    "$work/audio" drivers -sndalsa
+    "$work/audio" drivers -sndsdl -sndalsa
     if [[ $target == desktop ]]; then "$work/audio" failed-mapping > /dev/null; fi
     echo "PASS $target audio: backend calls, diagnostics, DMA state and PCM bytes"
     if [[ ${1:-} == --mutant ]]; then break; fi

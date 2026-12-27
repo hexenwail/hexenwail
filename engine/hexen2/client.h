@@ -629,7 +629,7 @@ void CL_LoadInfoStrings (void);
 const char *CL_GetInfoString (int idx);
 
 //
-// cl_interlude.c
+// cl_inlude.rs
 //
 #define	INTERMISSION_NOT_CONNECTED	(1<<0)	/* can not use cl.time, use realtime */
 #define	INTERMISSION_NO_MENUS		(1<<1)	/* don't allow drawing the menus */

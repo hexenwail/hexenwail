@@ -8,8 +8,9 @@
 #elif defined(ORACLE)
 #include "original.c"
 #else
-#include "../../../h2shared/snd_mix.c"
-#define paintbuffer mixer.front
+#include "quakedef.h"
+extern const portable_samplepair_t *hw_snd_test_front (void);
+#define paintbuffer hw_snd_test_front()
 #endif
 
 static unsigned int rng_state = 1;

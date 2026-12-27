@@ -60,7 +60,6 @@ HARNESSES = (
 VENDORED = {
     "engine/h2shared/stb_image.h",
     "engine/h2shared/stb_image_write.h",
-    "engine/h2shared/dr_flac.h",
 }
 # Host-side test programs: they run on Linux CI, never ship.
 TEST_DIRS = re.compile(r"^engine/(tests|rust/[^/]+/tests)/")

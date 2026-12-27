@@ -59,6 +59,8 @@ macro_rules! vm_import {
 pub mod byteorder;
 #[cfg(feature = "bspx")]
 pub mod bspx;
+#[cfg(feature = "cl_inlude")]
+pub mod cl_inlude;
 #[cfg(feature = "debuglog")]
 pub mod debuglog;
 #[cfg(feature = "lightmap_policy")]
@@ -105,7 +107,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "engine_storage", feature = "cl_string", feature = "lightmap_policy", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "lightmap_policy", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
 // Dedicated binaries have no client zone or UI commands. A graphical
@@ -188,6 +190,7 @@ pub mod wad;
 
 // Prediction and server features also build independently of the world ABI.
 #[cfg(any(
+    feature = "cl_inlude",
     feature = "pr_exec",
     feature = "world_hull",
     feature = "pmove",

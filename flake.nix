@@ -2265,8 +2265,7 @@ Licenses:
 - licenses/LICENSE.drmingw       Dr. MinGW crash handler (LGPL-2.1+)
 - licenses/LICENSE.libdwarf      libdwarf, via Dr. MinGW (LGPL-2.1+)
 - licenses/LICENSE.zlib          zlib, via Dr. MinGW (Zlib)
-- dr_flac is public domain (dr_libs by David Reid)
-- WAV and MPEG audio: Symphonia (MPL-2.0, https://github.com/pdeljanov/Symphonia)
+- WAV, FLAC and MPEG audio: Symphonia (MPL-2.0, https://github.com/pdeljanov/Symphonia)
 
 Built with Nix flakes
 EOF

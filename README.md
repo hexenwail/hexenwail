@@ -270,7 +270,6 @@ GPL-2.0-or-later. See [LICENSE](LICENSE).
 
 Vendored in this tree and compiled into the binary, so their notices ship with it:
 
-- [dr_libs](https://github.com/mackron/dr_libs) (public domain / MIT-0) — FLAC decoder
 - [miniz](https://github.com/richgel999/miniz) (MIT, with a public-domain dedication) — deflate/inflate and ZIP reading; backs `.pk3`/`.zip` searchpath mounting
 - [stb_image / stb_image_write](https://github.com/nothings/stb) (public domain / MIT) — image loading and JPG screenshot writing
 - [libTiMidity](http://libtimidity.sourceforge.net/) (LGPL-2.1) — MIDI fallback codec in `libs/timidity`, built when `USE_CODEC_TIMIDITY` is on (the default)
@@ -279,7 +278,7 @@ Vendored in this tree and compiled into the binary, so their notices ship with i
 
 Resolved from the system or the Nix flake, except for Windows SDL3:
 
-- [Symphonia](https://github.com/pdeljanov/Symphonia/tree/v0.5.5) (MPL-2.0) — WAV and MPEG audio, pinned in `engine/rust/audio/Cargo.lock`
+- [Symphonia](https://github.com/pdeljanov/Symphonia/tree/v0.5.5) (MPL-2.0) — WAV, FLAC and MPEG audio, pinned in `engine/rust/audio/Cargo.lock`
 
 - [SDL3](https://www.libsdl.org/) (Zlib) — platform abstraction
 - [libogg/libvorbis](https://xiph.org/) (BSD-3) — OGG Vorbis audio

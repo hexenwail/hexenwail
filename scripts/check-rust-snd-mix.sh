@@ -11,9 +11,9 @@ cargo test --offline --release --manifest-path "$tests/../Cargo.toml" | tee "$wo
 for test in replay_dma speaker_clipping; do
     grep -Fxq "test $test ... ok" "$work/results"
 done
-# Preserve the independent speaker levels and actual native adapter boundary.
-cargo build --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
-    --features snd_mix --target-dir "$work/rust"
+# Expose the pre-clamp sums only to the native differential.
+cargo rustc --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
+    --features snd_mix --target-dir "$work/rust" -- --cfg test
 flags=(-std=gnu11 -O3 -fwrapv -fno-strict-aliasing -ffp-contract=off -Wall -Wextra -Werror
        -DWEBSOFT -DWEBQUAKE -Icommon -Iengine/hexen2 -Iengine/h2shared -Iengine/rust)
 fixture=$tests/driver.c

@@ -8,7 +8,11 @@ use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 pub use engine_rs::*;
 use quakefs::{FSHandleC, FS_fread, FS_ftell};
+mod registry;
 mod stream;
+#[cfg(feature = "umx")]
+mod umx;
+use registry::S_CodecUtilClose;
 use stream::Audio;
 
 // snd_codec.h and snd_codeci.h. The codec list owns the next link; each
@@ -54,7 +58,6 @@ pub struct Codec {
 
 extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-    fn S_CodecUtilClose(stream: *mut *mut Stream);
 }
 
 unsafe fn open(s: *mut Stream, format: &str) -> c_int {
@@ -88,6 +91,10 @@ unsafe fn open(s: *mut Stream, format: &str) -> c_int {
 
 unsafe extern "C" fn open_wave(s: *mut Stream) -> c_int {
     open(s, "wav")
+}
+#[cfg(feature = "flac")]
+unsafe extern "C" fn open_flac(s: *mut Stream) -> c_int {
+    open(s, "flac")
 }
 #[cfg(feature = "mp3")]
 unsafe extern "C" fn open_mpeg(s: *mut Stream) -> c_int {
@@ -142,3 +149,6 @@ pub static mut wav_codec: Codec = codec(1 << 3, c"wav", open_wave);
 #[cfg(feature = "mp3")]
 #[no_mangle]
 pub static mut mp3_codec: Codec = codec(1 << 4, c"mp3", open_mpeg);
+#[cfg(feature = "flac")]
+#[no_mangle]
+pub static mut flac_codec: Codec = codec(1 << 2, c"flac", open_flac);

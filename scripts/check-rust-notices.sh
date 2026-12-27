@@ -123,6 +123,8 @@ derived_map() {
 	engine/rust/src/lightmap_policy.rs    engine/h2shared/r_dlightmark.h
 	engine/rust/src/debuglog.rs           engine/h2shared/debuglog.h
 	engine/rust/audio/src/lib.rs          engine/h2shared/snd_wave.notice
+	engine/rust/audio/src/registry.rs     engine/h2shared/snd_codec.h
+	engine/rust/audio/src/umx.rs          engine/h2shared/snd_umx.notice
 	engine/rust/src/draw_charset.rs       engine/h2shared/draw_charset.h
 	engine/rust/src/host_string.rs       engine/h2shared/host_string.h
 	engine/rust/src/cl_string.rs         engine/hexen2/client.h
@@ -190,7 +192,7 @@ derived_map() {
 	engine/rust/src/render_state.rs         engine/hexen2/r_alphasort.inc
 	engine/rust/src/render_state.rs         engine/hexen2/r_alias.c
 	engine/rust/src/snd_types.rs            engine/h2shared/q_sound.h
-	engine/rust/src/snd_mix.rs              engine/h2shared/snd_mix.c
+	engine/rust/src/snd_mix.rs              engine/rust/snd_mix/tests/original.c
 	engine/rust/src/snd_playback.rs         engine/h2shared/snd_dma.c
 	engine/rust/src/snd_playback.rs         engine/h2shared/snd_sys.h
 	engine/rust/src/snd_playback/music.rs   engine/h2shared/bgmusic.c
@@ -221,6 +223,8 @@ derived_map() {
 	engine/rust/src/platform_loader.rs      engine/h2shared/gl_shader.c
 	engine/rust/src/platform_loader.rs      engine/h2shared/rg_device.c
 	engine/rust/src/platform_audio.rs       engine/rust/platform_audio/tests/sdl.c
+	engine/rust/src/platform_audio.rs       engine/rust/src/platform_audio/snd_sys.notice
+	engine/rust/src/cl_inlude.rs           engine/hexen2/cl_inlude.notice
 	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa.c
 	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa_funcs.h
 	engine/rust/src/host_tick.rs         engine/hexen2/host.c

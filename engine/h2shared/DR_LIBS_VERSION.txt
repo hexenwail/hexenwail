@@ -1,9 +1,0 @@
-dr_libs - single-header audio decoders by David Reid (mackron)
-https://github.com/mackron/dr_libs
-
-Fetched from master commit: 4d74802a098a2abbef4d063dd211e89260521313
-Date fetched: 2026-03-19
-
-  dr_flac.h  v0.13.3  (FLAC decoder, 2026-01-17)
-
-License: Public domain or MIT-0

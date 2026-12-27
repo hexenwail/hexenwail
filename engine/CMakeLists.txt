@@ -626,8 +626,7 @@ if(NOT EMSCRIPTEN)
             set(USE_ALSA_FOUND ON)
         endif()
 
-        # MP3 and WAV: linked into the Rust client archive.
-        # FLAC: uses built-in dr_flac (no external library needed)
+        # FLAC, MP3 and WAV are linked into the Rust client archive.
 
         # m and dl
         find_library(M_LIBRARY m)
@@ -674,8 +673,7 @@ if(NOT EMSCRIPTEN AND (PKG_CONFIG_FOUND OR WIN32))
         set(USE_CODEC_OPUS OFF)
     endif()
 endif()
-# MP3/FLAC/UMX are deliberately not listed: MP3 is in the Rust archive,
-# dr_flac is header-only and UMX is built in.
+# MP3/FLAC/UMX need no external development packages.
 
 #============================================================================
 # Source Files
@@ -792,7 +790,6 @@ set(SOFT_RENDERER_SOURCES
 set(CLIENT_SOURCES
     ${ENGINE_TOP}/rust/cl_demo_target.c
     ${ENGINE_TOP}/hexen2/cl_effect.c
-    ${ENGINE_TOP}/hexen2/cl_inlude.c
     ${ENGINE_TOP}/hexen2/cl_input.c
     ${ENGINE_TOP}/hexen2/cl_main.c
     ${ENGINE_TOP}/hexen2/cl_muzzle.c
@@ -848,12 +845,9 @@ set(COMMON_SOURCES
 #============================================================================
 if(USE_SOUND)
     set(SOUND_SOURCES
-        ${COMMONDIR}/snd_sys.c
         ${COMMONDIR}/snd_dma.c
-        ${COMMONDIR}/snd_mix.c
         ${COMMONDIR}/snd_mem.c
         ${COMMONDIR}/bgmusic.c
-        ${COMMONDIR}/snd_codec.c
     )
 
     # Optional codecs
@@ -866,19 +860,9 @@ if(USE_SOUND)
         add_definitions(-DUSE_CODEC_MP3)
     endif()
 
-    if(USE_CODEC_FLAC)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_flac.c)
-        add_definitions(-DUSE_CODEC_FLAC)
-    endif()
-
     if(USE_CODEC_XMP)
         list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_xmp.c)
         add_definitions(-DUSE_CODEC_XMP)
-    endif()
-
-    if(USE_CODEC_UMX)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_umx.c)
-        add_definitions(-DUSE_CODEC_UMX)
     endif()
 
     if(USE_CODEC_OPUS)
@@ -1066,7 +1050,7 @@ if(WIN32)
 endif()
 # Only the listen host can recover with longjmp. Both standalone servers
 # terminate on VM failure; neither needs the client's return bridge.
-set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2 cl_string texteff game_rules draw_charset)
+set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2 cl_string texteff game_rules draw_charset cl_inlude)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis lightmap_policy render_state platform_input platform_web)
 if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
@@ -1082,9 +1066,17 @@ if("GL_DLSYM" IN_LIST CLIENT_DEFINITIONS)
 endif()
 if(USE_SOUND)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES snd_mix snd_playback platform_audio audio_runtime)
-    if(USE_CODEC_MP3)
-        list(APPEND RUST_ENGINE_CLIENT_FEATURES mp3)
+    set(RUST_AUDIO_FEATURES)
+    foreach(codec MP3 FLAC VORBIS OPUS UMX XMP FFMPEG)
+        if(USE_CODEC_${codec})
+            string(TOLOWER "${codec}" feature)
+            list(APPEND RUST_AUDIO_FEATURES ${feature})
+        endif()
+    endforeach()
+    if(TIMIDITY_CODEC_ENABLED)
+        list(APPEND RUST_AUDIO_FEATURES timidity)
     endif()
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_AUDIO_FEATURES})
     if(USE_ALSA_FOUND)
         list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_alsa)
     endif()

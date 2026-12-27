@@ -86,22 +86,22 @@ impl Run {
     fn id(&self, i: usize) -> *mut Sfx {
         self.ids.as_ptr().wrapping_add(i).cast_mut().cast()
     }
-    fn index(&self, p: *mut Sfx) -> i32 {
+    fn index(ids: &[u8; 9], p: *mut Sfx) -> i32 {
         if p.is_null() {
             return -1;
         }
         let i = (p as usize)
-            .checked_sub(self.ids.as_ptr() as usize)
+            .checked_sub(ids.as_ptr() as usize)
             .unwrap();
         assert!(i < 9);
         i as i32
     }
     fn volume(&mut self, v: f32) {
         self.volume = v;
-        unsafe { hw_snd_mix_scale(&mut self.mixer, v) }
+        init_scale(&mut self.mixer, v);
     }
     fn water(&mut self, target: f32, fx: f32, dt: f64) {
-        unsafe { hw_snd_mix_water(&mut self.mixer, target, fx, dt) }
+        unsafe { set_water(&mut self.mixer, target, fx, dt) }
     }
     fn paint(&mut self, endtime: i32) {
         let mut job = PaintJob {
@@ -112,32 +112,26 @@ impl Run {
             rawend: self.rawend,
             total: self.total as i32,
             endtime,
-            volume: self.volume,
-            next: 0,
             end: 0,
-            gain: 0,
+            gain: (self.volume * 256.0) as i32,
         };
         job.dma.buffer = self.ring.as_mut_ptr().cast();
-        let mut cache = ptr::null();
-        loop {
-            let p = unsafe { hw_snd_mix_next(&mut self.mixer, &mut job, cache) };
-            if p.is_null() {
-                break;
-            }
-            let i = self.index(p);
-            self.trace.int(i);
-            self.trace.int(self.time);
-            cache = self
-                .sounds
-                .get(i as usize)
-                .map_or(ptr::null(), |s| &raw const s.header);
+        unsafe {
+            paint_channels(&raw mut self.mixer, &mut job, |p, time| {
+                let i = Self::index(&self.ids, p);
+                self.trace.int(i);
+                self.trace.int(time);
+                self.sounds
+                    .get(i as usize)
+                    .map_or(ptr::null(), |s| &raw const s.header)
+            });
         }
     }
     fn snapshot(&mut self) {
         self.trace.int(self.time);
         self.trace.int(self.total as i32);
         for c in &self.channels[..self.total] {
-            self.trace.int(self.index(c.sfx));
+            self.trace.int(Self::index(&self.ids, c.sfx));
             for x in [c.pos, c.end, c.leftvol, c.rightvol]
                 .into_iter()
                 .chain(c.extravol)
