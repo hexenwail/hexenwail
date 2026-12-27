@@ -141,8 +141,7 @@ export function mapImportedPath(inputPath) {
   const lowered = segments.map((segment) => segment.toLowerCase());
 
   // A General MIDI SoundFont for the MIDI music (GitHub #114).  The web build
-  // has no executable directory, so of SF_FindSoundFont's search
-  // (engine/h2shared/soundfont.c) the reachable spot is
+  // has no executable directory, so SF_FindSoundFont looks for imports at
   // <basedir>/data1/soundfont.sf2 -- whatever the file was called and wherever
   // it sat in the picked folder.  The launcher writes stored files before the
   // engine starts, so the codec finds it at init.  SF3 is not taken: the web

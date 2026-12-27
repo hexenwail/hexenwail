@@ -235,7 +235,7 @@
         };
 
         # The engine uses fluidsynth only as an offline synth
-        # (fluid_synth_write_s into its own mixer, midi_fluid.c), so none
+        # (fluid_synth_write_s into its own mixer, fluid.rs), so none
         # of its audio drivers are needed -- and nixpkgs' hard-links
         # PulseAudio, JACK and libgomp.
         #

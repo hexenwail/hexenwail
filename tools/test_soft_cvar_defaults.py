@@ -57,7 +57,7 @@ NOT_WEB = {
         "cmd.c", "cvar.c", "hashindex.c", "link_ops.c", "mathlib.c", "msg_io.c",
         "quakefs.c", "sizebuf.c", "wad.c", "zone.c",
         "bgmnull.c", "bgmnull_midi.c", "bgmnull_none.c", "cd_bsd.c", "cd_linux.c",
-        "cd_null.c", "in_svgalib.c", "mid2strm.c", "midi_fluid.c", "midi_win.c",
+        "cd_null.c", "in_svgalib.c", "mid2strm.c", "midi_win.c",
         "no_dxe.c", "snd_null.c")
 } | {
     "hexen2/" + f for f in (

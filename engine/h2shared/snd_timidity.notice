@@ -1,6 +1,8 @@
-/* midi_nul.c -- NULL midi driver
+/* MIDI streaming music support using Timidity library.
+ * libTiMidity v0.2.0 or newer needed
+ * https://sf.net/p/libtimidity/ (local copy included under libs/)
  *
- * Copyright (C) 2006-2012 O.Sezer <sezero@users.sourceforge.net>
+ * Copyright (C) 2010-2026 O.Sezer <sezero@users.sourceforge.net>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,16 +19,3 @@
  * with this program; if not, write to the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
-
-#include "quakedef.h"
-#include "bgmusic.h"
-#include "midi_drv.h"
-
-qboolean MIDI_Init (void)
-{
-	return false;
-}
-
-void MIDI_Cleanup(void)
-{
-}

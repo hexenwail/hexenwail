@@ -9,11 +9,19 @@ use core::ptr;
 pub use engine_rs::*;
 use quakefs::{FSHandleC, FS_fread, FS_ftell};
 mod effects;
+#[cfg(feature = "fluidsynth")]
+mod fluid;
+#[cfg(feature = "fluidsynth")]
+mod midi;
+#[cfg(any(feature = "fluidsynth", feature = "timidity"))]
+mod soundfont;
+#[cfg(feature = "timidity")]
+mod timidity;
 #[cfg(feature = "opus")]
 mod opus;
 mod registry;
 mod stream;
-#[cfg(feature = "xmp")]
+#[cfg(any(feature = "xmp", feature = "timidity"))]
 mod tracker;
 #[cfg(feature = "xmp")]
 mod xmp;

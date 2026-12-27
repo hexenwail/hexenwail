@@ -49,9 +49,11 @@ qboolean BGM_PlayMIDIorMusic (const char *filename);
  * is missing.  Stops everything under Music Type None. */
 void BGM_PlayMapMusic (const char *midi_name, byte cdtrack, qboolean looping);
 
+#ifndef _NO_MIDIDRV
 /* init and shutdown procedures for midi driver: */
 qboolean MIDI_Init (void);
 void MIDI_Cleanup (void);
+#endif
 
 #endif	/* _BGMUSIC_H_ */
 

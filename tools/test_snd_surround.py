@@ -21,9 +21,9 @@ remaining components against stubs:
       own level, clamps, keeps music on the front pair, filters every slot
       underwater, and writes nothing outside the painted frames;
   (e) music: the real BGM_UpdateStream and S_RawSamples, fed a looping
-      tracker stream at every output channel count, fill the raw buffer
-      and return (tracker.rs and snd_timidity.c ask their libraries for
-      stereo at most), and S_RawSamples advances, silently, even for a
+      tracker or MIDI stream at every output channel count, fill the raw
+      buffer and return (the Rust adapters ask libxmp and libTiMidity
+      for stereo at most), and S_RawSamples advances, silently, even for a
       channel count no caller sends, so no future codec can hang the loop;
   (d) the platform audio differential checks the SDL backend falls back to what the
       device has, in one console line, and leaves shm->channels equal to the
@@ -55,8 +55,7 @@ FILES = {
     "alsa": ROOT / "engine/rust/src/platform_audio/alsa.rs",
     "bgm": H2 / "bgmusic.c",
     "midi": H2 / "midi_drv.h",
-    "xmp": ROOT / "engine/rust/audio/src/tracker.rs",
-    "tim": H2 / "snd_timidity.c",
+    "tracker": ROOT / "engine/rust/audio/src/tracker.rs",
 }
 REF_SPAT = ROOT / "tools/snd_surround/snd_spatialize_ref.c"
 
@@ -359,11 +358,12 @@ int main (void)
 # its buffer (a looping tracker module), at every output channel count.
 # BGM_UpdateStream loops until S_RawSamples has advanced s_rawend by a
 # whole MAX_RAW_SAMPLES; a stream S_RawSamples writes nothing for hangs the
-# main loop (GitHub #22 review: tracker.rs and snd_timidity.c used to ask
+# main loop (GitHub #22 review: both tracker and MIDI codecs used to ask
 # their libraries for shm->channels).
 RAW_STUBS = r'''
+#include "timidity.h"
 extern int tracker_channels(int, int);
-#define XMP_CHANNELS tracker_channels(shm->channels, shm->samplebits)
+extern MidSongOptions timidity_options(int, int, int);
 #ifdef __SSE2__
 #include <emmintrin.h>
 #endif
@@ -430,24 +430,35 @@ int main (void)
 		{
 			dma.channels = ns[ni];
 			dma.samplebits = width * 8;
-			/* what tracker.rs and snd_timidity.c ask their libraries for */
-			CHECK (XMP_CHANNELS >= 1 && XMP_CHANNELS <= 2, "%d ch: xmp renders %d channels", ns[ni], XMP_CHANNELS);
-			CHECK (TIM_CHANNELS >= 1 && TIM_CHANNELS <= 2, "%d ch: TiMidity renders %d channels (it takes 1 or 2)", ns[ni], TIM_CHANNELS);
-			stream.info.rate = 44100;
-			stream.info.width = width;
-			stream.info.bits = width * 8;
-			stream.info.channels = XMP_CHANNELS;
-			stream.status = STREAM_PLAY;
-			paintedtime = 100000 * (ni + 1);
-			s_rawend = 0;
-			reads = 0;
-			BGM_UpdateStream ();
-			CHECK (s_rawend == paintedtime + MAX_RAW_SAMPLES, "%d ch %d-bit tracker music: s_rawend %d, want %d",
-			       ns[ni], width * 8, s_rawend, paintedtime + MAX_RAW_SAMPLES);
+			int want = ns[ni] == 1 ? 1 : 2;
+			int xmp = tracker_channels(dma.channels, dma.samplebits);
+			MidSongOptions tim = timidity_options(dma.speed, dma.channels, dma.samplebits);
+			const unsigned short one = 1;
+			int format = width == 1 ? MID_AUDIO_U8 : *(const byte *)&one ? MID_AUDIO_S16LSB : MID_AUDIO_S16MSB;
+			CHECK (xmp == want, "%d ch: xmp renders %d channels", ns[ni], xmp);
+			CHECK (tim.channels == want, "%d ch: TiMidity renders %d channels", ns[ni], tim.channels);
+			CHECK (tim.rate == dma.speed && tim.format == format && tim.buffer_size * width * want == 4096,
+			       "%d ch %d-bit TiMidity: %d Hz format %#x %u frames", ns[ni], dma.samplebits, tim.rate, tim.format, tim.buffer_size);
+			for (int mid = 0; mid <= 1; mid++)
+			{
+				codec.type = mid ? CODECTYPE_MID : 0;
+				stream.info.rate = mid ? tim.rate : dma.speed;
+				stream.info.width = width;
+				stream.info.bits = width * 8;
+				stream.info.channels = mid ? tim.channels : xmp;
+				stream.status = STREAM_PLAY;
+				paintedtime = 100000 * (ni + 1);
+				s_rawend = 0;
+				reads = 0;
+				BGM_UpdateStream ();
+				CHECK (s_rawend == paintedtime + MAX_RAW_SAMPLES, "%d ch %d-bit %s: s_rawend %d, want %d",
+				       ns[ni], width * 8, mid ? "MIDI" : "tracker", s_rawend, paintedtime + MAX_RAW_SAMPLES);
+			}
 		}
 	}
 	/* Same decoder output, different winning codecs. Only MIDI follows
 	 * the override, even with ordinary music turned all the way down. */
+	codec.type = 0;
 	stream.info.channels = 2;
 	bgmvolume.value = 0;
 	midi_volume.value = 25;
@@ -540,13 +551,6 @@ int main (void)
 '''
 
 
-def assigned_expr(src, lhs, what):
-    m = re.search(r"^\t%s = ([^;\n]+);$" % re.escape(lhs), src, re.M)
-    if not m:
-        raise ValueError("%s: no `%s = ...;` line" % (what, lhs))
-    return m.group(1)
-
-
 def function_body(src, name):
     m = re.search(r"^(?:static )?\w[\w \*]*\b%s \([^)]*\)\n\{\n" % re.escape(name), src, re.M)
     if not m:
@@ -567,6 +571,7 @@ def build(cc, td, name, text, objects=()):
     c.write_text(text)
     r = subprocess.run([cc, "-std=gnu99", "-O1", "-Wall", "-Wno-unused-function", "-Wno-unused-variable",
                         "-Wno-unused-but-set-variable", "-I", ROOT / "engine/rust",
+                        "-I", ROOT / "libs/timidity",
                         "-o", str(exe), str(c), *objects, Path(td) / "release/libengine_rs.a", "-Wl,--gc-sections", "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
@@ -619,16 +624,20 @@ def check(cc, s, ref_spat, td):
                      + function_body(s["dma"], "S_ProcessCmdline") + PROC_MAIN)
         tracker = Path(td) / "tracker.o"
         subprocess.run(["rustc", "--edition=2021", "--crate-name", "tracker", "--crate-type=lib",
+                        '--cfg=feature="xmp"', '--cfg=feature="timidity"', "-Cpanic=abort",
                         "--emit=obj", "-O", "-o", tracker, "-"], check=True, text=True,
-                       input=s["xmp"] + """
+                       input=s["tracker"] + """
 #[no_mangle]
 pub extern "C" fn tracker_channels(channels: i32, bits: i32) -> i32 {
     format(44100, channels, bits, 0x040700).channels
 }
+#[no_mangle]
+pub extern "C" fn timidity_options(rate: i32, channels: i32, bits: i32) -> MidSongOptions {
+    MidSongOptions::new(rate, channels, bits)
+}
 """)
         raw = build(cc, td, "raw", head + RAW_STUBS
                     + s["midi"] + function_body(s["dma"], "S_MuteLevel") + function_body(s["dma"], "S_ToggleMute")
-                    + "#define TIM_CHANNELS (%s)\n" % assigned_expr(s["tim"], "options.channels", "snd_timidity.c")
                     + function_body(s["dma"], "S_RawSamples") + function_body(s["bgm"], "BGM_UpdateStream") + RAW_MAIN, [tracker])
     except (ValueError, RuntimeError) as e:
         return str(e)
@@ -647,10 +656,10 @@ MUTANTS = [
     ("SDL mixes the device's count when the stream could not be switched to it", "sdl",
      'print!(c"SDL audio: device has %d channels, could not switch',
      'spec = want; print!(c"SDL audio: device has %d channels, could not switch', 1),
-    ("tracker.rs asks libxmp for shm->channels again (tracker music hangs the main loop)", "xmp",
-     "channels.min(2)", "channels", 1),
-    ("snd_timidity.c asks TiMidity for shm->channels again (MIDI silent)", "tim",
-     "\toptions.channels = q_min (shm->channels, 2);\n", "\toptions.channels = shm->channels;\n", 1),
+    ("libxmp gets the device channel count again (tracker music hangs the main loop)", "tracker",
+     "let channels = music_channels(channels);", "let channels = channels;", 1),
+    ("TiMidity gets the device channel count again (MIDI silent)", "tracker",
+     "music_channels(channels) as u8", "channels as u8", 1),
     ("SDL trusts the re-query after switching the stream", "sdl",
      "spec = want;",
      "if SDL_GetAudioStreamFormat(stream, &mut spec, null_mut()) { spec = want; }", 1),
@@ -699,6 +708,8 @@ def main():
             why = check_audio(m, td) if which in ("sdl", "alsa") else check(cc, m, ref_spat, td)
             if why is None:
                 blind.append(name)
+            elif which == "tracker" and "renders" not in why:
+                sys.exit("FAIL: %s did not reach the channel assertion:\n%s" % (name, why))
             elif "-v" in sys.argv[1:]:
                 print("caught: %s\n    %s" % (name, why.strip().splitlines()[-1][:150]))
         if blind:

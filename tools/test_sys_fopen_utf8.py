@@ -20,8 +20,8 @@ a non-ASCII install directory fails, or opens some other file.  This pins:
     an ANSI-macro file API. scripts/check-rust-sys-win.sh exercises basedir
     and the strict UTF-8 / ANSI fallback against the three C originals;
   - the open/stat/third-party stragglers: qconsole.log (debuglog.rs), the Maps
-    menu's resume stat (menu.c), SF_FileExists (soundfont.c), and the paths
-    handed to libTiMidity, which opens with the ANSI fopen (snd_timidity.c);
+    menu's resume stat (menu.c), SF_FileExists (soundfont.rs), and the paths
+    handed to libTiMidity, which opens with the ANSI fopen (timidity.rs);
   - the differential harnesses that compile cmd.c and quakefs.c define the
     Sys_fopen those now call.
 
@@ -49,8 +49,8 @@ SYS_WIN = (
 )
 DEBUGLOG = "engine/rust/src/debuglog.rs"
 MENU = "engine/hexen2/menu.c"
-SOUNDFONT = "engine/h2shared/soundfont.c"
-TIMIDITY = "engine/h2shared/snd_timidity.c"
+SOUNDFONT = "engine/rust/audio/src/soundfont.rs"
+TIMIDITY = "engine/rust/audio/src/timidity.rs"
 HARNESSES = (
     "engine/rust/cmd/tests/native.c",
     "engine/rust/quakefs/tests/session.c",
@@ -145,7 +145,7 @@ def check(src):
 
     # 2. the Rust archive: fopen externs resolve to Sys_fopen on Windows
     for path, text in src.items():
-        if path == HELPER or not (path.startswith("engine/rust/src/") and path.endswith(".rs")):
+        if path == HELPER or not (path.startswith(("engine/rust/src/", "engine/rust/audio/src/")) and path.endswith(".rs")):
             continue
         if "fopen" not in text:
             continue
@@ -209,15 +209,13 @@ def check(src):
     body = c_block(strip_c(src.get(MENU, "")), "static void M_Maps_OpenSkill (")
     if body is None or "Sys_FileMTime (info, &mtime)" not in body or re.search(r"(?<![\w])stat\s*\(", body):
         f.append("%s: the resume check does not use Sys_FileMTime" % MENU)
-    if re.search(r"(?<![\w])stat\s*\(", strip_c(src.get(SOUNDFONT, ""))):
+    if re.search(r"(?<![\w])stat\s*\(", strip_rs(src.get(SOUNDFONT, ""))):
         f.append("%s: stat( takes the ANSI codepage on Windows" % SOUNDFONT)
-    t = strip_c(src.get(TIMIDITY, ""))
-    for m in re.finditer(r"\b(mid_init|mid_set_soundfont)\s*\(\s*(\w+)\s*\)", t):
-        if m.group(2) not in ("native", "timi_env", "NULL"):
-            f.append("%s: %s(%s) hands libTiMidity's ANSI fopen a UTF-8 path; pass Sys_NativePath's"
-                     % (TIMIDITY, m.group(1), m.group(2)))
-    if t.count("Sys_NativePath(") < 2:
-        f.append("%s: the soundfont and timidity.cfg paths are not both converted" % TIMIDITY)
+    t = strip_rs(src.get(TIMIDITY, ""))
+    for call, arg in (("mid_init", "path.as_ptr().cast()"), ("mid_set_soundfont", "sf2")):
+        native = r"let\s+native\s*=\s*Sys_NativePath\(\s*" + re.escape(arg) + r",[^;]*;"
+        if not re.search(native + r"[^{}]*?\b" + call + r"\(native\)", t):
+            f.append("%s: %s does not pass a native path to libTiMidity" % (TIMIDITY, call))
 
     # 6. the harnesses that compile the C originals
     for path in HARNESSES:
@@ -282,10 +280,9 @@ MUTANTS = [
     ("Maps menu stats the ANSI path",
      lambda s: sub(s, MENU, "Sys_FileMTime (info, &mtime) == 0", "stat (info, &mtime) == 0")),
     ("SF_FileExists stats the ANSI path",
-     lambda s: sub(s, SOUNDFONT, "return Sys_FileType(path) == FS_ENT_FILE;",
-                   "struct stat st; return stat(path, &st) == 0;")),
+     lambda s: sub(s, SOUNDFONT, "Sys_FileType(path) == FS_ENT_FILE", "stat(path, &mut st) == 0")),
     ("libTiMidity gets the UTF-8 timidity.cfg path",
-     lambda s: sub(s, TIMIDITY, "return mid_init(native);", "return mid_init(path);")),
+     lambda s: sub(s, TIMIDITY, "mid_init(native)", "mid_init(path.as_ptr().cast())")),
     ("libTiMidity gets the UTF-8 soundfont path",
      lambda s: sub(s, TIMIDITY, "mid_set_soundfont(native)", "mid_set_soundfont(sf2)")),
     ("quakefs harness loses its Sys_fopen stub",
