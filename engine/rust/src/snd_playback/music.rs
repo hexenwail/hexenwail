@@ -10,6 +10,12 @@
 use super::{hw_snd_raw, SamplePair, MAX_RAW_SAMPLES};
 use core::{ffi::{c_char, CStr}, slice};
 
+#[cfg(any(feature = "playback_client", feature = "silent_client"))]
+#[path = "midi.rs"]
+pub(super) mod midi;
+#[cfg(feature = "silent_client")]
+#[path = "silent.rs"]
+mod silent;
 #[cfg(feature = "playback_client")]
 #[path = "music_client.rs"]
 mod music_client;
