@@ -9,22 +9,16 @@ use engine_rs::{
     cvar::CvarC,
     quakefs::{fs_filesize, FS_LoadStackFile, FS_OpenPakFileFromPathID},
     snd_mix::Cache,
-    snd_types::Dma,
-    zone::{CacheSystemC, CacheUserC, Cache_Alloc, Cache_Check, Hunk_TempAlloc},
+    snd_types::{Dma, Effect},
+    zone::{CacheSystemC, Cache_Alloc, Cache_Check, Hunk_TempAlloc},
 };
 use std::{
     f64::consts::PI,
-    ffi::{c_char, c_void, CStr},
+    ffi::{c_void, CStr},
     io::Cursor,
     mem::size_of,
     ptr, slice,
 };
-
-#[repr(C)]
-struct Effect {
-    name: [c_char; 64],
-    cache: CacheUserC,
-}
 
 extern "C" {
     static shm: *const Dma;

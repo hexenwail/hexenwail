@@ -829,10 +829,7 @@ set(COMMON_SOURCES
 # Sound Sources
 #============================================================================
 if(USE_SOUND)
-    set(SOUND_SOURCES
-        ${COMMONDIR}/snd_dma.c
-        ${COMMONDIR}/bgmusic.c
-    )
+    set(SOUND_SOURCES ${ENGINE_TOP}/rust/snd_playback_target.c)
 
     # Optional codecs
     if(USE_CODEC_FFMPEG)
@@ -1002,7 +999,7 @@ if("GL_DLSYM" IN_LIST CLIENT_DEFINITIONS)
     endif()
 endif()
 if(USE_SOUND)
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES snd_mix snd_playback platform_audio audio_runtime)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES snd_mix playback_client platform_audio audio_runtime)
     set(RUST_AUDIO_FEATURES)
     foreach(codec MP3 FLAC VORBIS OPUS UMX XMP FFMPEG)
         if(USE_CODEC_${codec})

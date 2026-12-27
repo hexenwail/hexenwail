@@ -378,7 +378,7 @@ void RG_Init (void)
 {
 	/* VID_Init runs before the command line's +commands are executed, and
 	 * the device is created inside it, so +gpu_allow_software 1 has to be
-	 * read now, the way snd_dma.c reads its early cvars. */
+	 * read now, the way the mixer reads its early cvars. */
 	const char	*early[] = { "gpu_allow_software", "gpu_debug", "gpu_clearcolor" };
 	/* r_renderer decides whether SDL_GPU starts at all (RG_Requested), so it
 	 * is read from config.cfg now, before VID_Init's own early read (#103) */

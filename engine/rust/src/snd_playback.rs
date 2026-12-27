@@ -5,15 +5,16 @@
 // Copyright (C) 2010-2011 O. Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// The platform backends own the device; C owns the cvars and fixed channel
-// storage (snd_playback.h). Entries borrow them only during the call. The
-// client performs effect loading, BSP queries and painting after playback
-// policy returns, so they may re-enter without aliasing these borrows.
+// The platform backends own the device. The client owns the cvars and fixed
+// channel storage; policy borrows them only during each call. Effect loading,
+// BSP queries and painting can re-enter without aliasing those borrows.
 
 use crate::snd_types::*;
 use core::{ffi::c_char, ptr, slice};
 
 mod music;
+#[cfg(feature = "playback_client")]
+mod dma_client;
 
 const AMBIENTS: usize = 4;
 const STATIC: usize = AMBIENTS + 128;

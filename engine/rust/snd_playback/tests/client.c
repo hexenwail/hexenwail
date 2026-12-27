@@ -2,8 +2,24 @@
  * Run the real client adapters with the Rust policies, both in Cargo's
  * replay and across the shipped no_std archive boundary. */
 #include <math.h>
-#include "../../../h2shared/snd_dma.c"
-#include "../../../h2shared/bgmusic.c"
+#include "../../snd_playback_target.c"
+#include "snd_sys.h"
+#include "snd_codec.h"
+#include "snd_codeci.h"
+#include "bgmusic.h"
+#include "cdaudio.h"
+#include "midi_drv.h"
+
+extern snd_driver_t *qsnd_driver;
+extern dma_t sn;
+extern qboolean snd_initialized, sound_started;
+extern sfx_t *ambient_sfx[NUM_AMBIENTS];
+extern cvar_t ambient_level, ambient_fade, snd_show, _snd_mixahead;
+extern snd_stream_t *bgmstream;
+extern char bgm_remap_names[256][32];
+void S_ProcessCmdline(void);
+void BGM_Loop_f(void);
+
 #include "trace.inc"
 
 #ifdef STANDALONE

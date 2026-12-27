@@ -206,9 +206,12 @@ derived_map() {
 	engine/rust/src/render_state.rs         engine/hexen2/r_alias.c
 	engine/rust/src/snd_types.rs            engine/h2shared/q_sound.h
 	engine/rust/src/snd_mix.rs              engine/rust/snd_mix/tests/original.c
-	engine/rust/src/snd_playback.rs         engine/h2shared/snd_dma.c
+	engine/rust/src/snd_playback.rs         engine/h2shared/snd_dma.notice
 	engine/rust/src/snd_playback.rs         engine/h2shared/snd_sys.h
-	engine/rust/src/snd_playback/music.rs   engine/h2shared/bgmusic.c
+	engine/rust/src/snd_playback/music.rs   engine/h2shared/bgmusic.notice
+	engine/rust/src/snd_playback/dma_client.rs    engine/h2shared/snd_dma.notice
+	engine/rust/src/snd_playback/music_client.rs  engine/h2shared/bgmusic.notice
+	engine/rust/src/snd_playback/music_client.rs  engine/h2shared/midi_drv.h
 	engine/rust/src/platform_input.rs       engine/rust/platform_input/tests/original.c
 	engine/rust/src/platform_input/motion.rs engine/rust/platform_input/tests/original.c
 	engine/rust/src/platform_input/devices.rs engine/rust/platform_input/tests/original.c
@@ -270,6 +273,7 @@ derived_map() {
 	engine/rust/src/pr_exec/random.rs     engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec/random.rs     common/pr_comp.h
 	engine/rust/src/quakefs.rs             engine/h2shared/quakefs.c
+	engine/rust/src/fs_handle.rs           engine/h2shared/quakefs.c
 	engine/rust/src/quakestore.rs          engine/rust/quakestore/tests/original_steam.c
 	engine/rust/src/sizebuf.rs            engine/h2shared/sizebuf.c
 	engine/rust/src/sv_move.rs            engine/h2shared/sv_move.c

@@ -3,7 +3,7 @@
 playdemo files and raw client datagrams for standalone engine checks.
 
 Compile the H2 and HW signon readers and the relevant production parser cases.
-Link the Rust input loop, readers, server writers and think timing against them.
+Link the Rust input loop, readers, playback, server writers and think timing.
 No game data needed. A .dem holds server packets, never clc_move.
 """
 import argparse
@@ -102,7 +102,7 @@ void CL_SignonReply(void) { abort(); }
 qboolean CL_Muzzle_TakeRemoved(int n) { return false; }
 void CL_Muzzle_NewEntity(int n) { abort(); }
 void Sys_Error(const char *fmt, ...) { abort(); }
-void *Hunk_AllocName(int size, const char *name) { abort(); }
+void *Record_AllocName(int size, const char *name) { abort(); }
 void Host_Error(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt); vfprintf(stderr, fmt, args); va_end(args);
@@ -342,27 +342,23 @@ def build(tmp):
     c = tmp / 'wire.c'
     c.write_text(HARNESS.replace('@PARSERS@', parsers))
     rust = ENGINE / 'rust'
-    features = ('sizebuf', 'msg_io', 'world_trace', 'world_hull', 'world_link',
-                'cl_parse_h2', 'cl_entities_hw', 'strlcpy', 'snd_playback',
-                'link_ops', 'mathlib', 'world_move', 'sv_phys', 'sv_main_sound',
-                'sv_main_ents', 'sv_main_datagram', 'sv_main_connect', 'sv_input_h2')
-    cfg = [f'--cfg=feature=\"{feature}\"' for feature in features]
-    obj = tmp / 'libwire.a'
-    subprocess.run(['rustc', '--edition=2021', '--crate-type=staticlib', '-O',
-                    '-Cpanic=abort', *cfg, '-o', obj, rust / 'src/lib.rs'], check=True)
+    features = ('cl_entities_hw', 'playback_client', 'strlcpy', 'strlcat',
+                'sv_phys', 'sv_main_datagram', 'sv_main_connect', 'sv_input_h2')
+    subprocess.run(['cargo', 'build', '--release', '--offline', '--quiet',
+                    '--manifest-path', rust / 'Cargo.toml', '--target-dir', tmp,
+                    '--features', ','.join(features)], check=True)
+    obj = tmp / 'release/libengine_rs.a'
     exe = tmp / 'wire'
     cc = [os.environ.get('CC', 'cc'), '-std=gnu99', '-DWEBSOFT', '-Wno-unused',
           '-I', H2, '-I', ENGINE / 'h2shared', '-I', ENGINE.parent / 'common',
           '-I', rust, '-ffunction-sections', '-fdata-sections']
     baseline = tmp / 'baseline'
-    dma = (ENGINE / 'h2shared/snd_dma.c').read_text()
-    (tmp / 'mixer.inc').write_text(
-        cut(dma, 'static hw_listener_t S_Listener (', 'void S_StopAllSounds ('))
     host = rust / 'cl_parse_h2/tests/callbacks.c'
     subprocess.run([*cc, '-DH2W_INTEGRATED', Path(__file__).with_name('test_client_baseline.c'),
-                    '-DTEST_BASELINE', host, '-I', tmp, obj, '-Wl,--gc-sections', '-lm', '-o', baseline], check=True)
+                    '-DTEST_BASELINE', host, rust / 'snd_playback_target.c', obj,
+                    '-Wl,--gc-sections', '-lm', '-o', baseline], check=True)
     subprocess.run([baseline], check=True)
-    subprocess.run([*cc, '-DTEST_WIRE', c, host, H2 / 'cl_parse.c', H2 / 'sv_user.c',
+    subprocess.run([*cc, '-DTEST_WIRE', c, host, H2 / 'sv_user.c',
                     rust / 'world_target.c', rust / 'phys_target.c', rust / 'sv_main_target.c',
                     obj, '-Wl,--gc-sections', '-lm', '-o', exe], check=True)
     return exe

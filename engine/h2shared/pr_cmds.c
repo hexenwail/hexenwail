@@ -6092,7 +6092,7 @@ static void PF_walkpathtogoal (void)
 
 /* void(entity client, string sample) localsound: a sound only that client
  * hears.  Ironwail sends svc_localsound, which Hexen II's protocol lacks;
- * the client's own `play' (snd_dma.c S_Play) is the same thing -- a local,
+ * the client's own `play' is the same thing -- a local,
  * unspatialised sound -- and every Hexen II client has it.  As Ironwail,
  * the sample must be precached; PR_SoundToPlay picks the copy sound()
  * would, so in the cross modes a Quake sample plays as its "quake:" name.

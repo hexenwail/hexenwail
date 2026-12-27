@@ -20,7 +20,7 @@ done
 flags=(-std=gnu11 -O2 -fwrapv -ffp-contract=off -ffunction-sections -fdata-sections
        -DWEBQUAKE -DWEBSOFT -Icommon -Iengine/hexen2 -Iengine/h2shared -Iengine/rust)
 cargo build --offline --quiet --release --manifest-path engine/rust/Cargo.toml \
-    --features snd_playback,strlcpy,strlcat --target-dir "$work/rust"
+    --features playback_client,strlcpy,strlcat --target-dir "$work/rust"
 "$cc" "${flags[@]}" -DSTANDALONE "$tests/client.c" engine/h2shared/common.c common/qsnprint.c \
     "$work/rust/release/libengine_rs.a" -Wl,--gc-sections -lm -o "$work/client"
 "$work/client" > "$work/client.out"
