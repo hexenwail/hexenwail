@@ -25,8 +25,6 @@ const sv_main_target_facts_t SvMain_TargetFacts =
 
 #include "sv_sound_target.inc"
 
-#define V(member)	offsetof (entvars_t, member)
-
 const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 {
 	offsetof (qmodel_t, numleafs),
@@ -229,8 +227,6 @@ const sv_main_init_facts_t SvMainInit_TargetFacts =
 	PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1,
 	MAX_MODELS, HW_VERSION_NUM, FS_USERDIR,
 	sizeof (localmodels[0]),
-	offsetof (edict_t, v), V(nextthink), V(classname), V(model), V(think),
-	V(touch), V(use),
 	sizeof(server_t), sizeof(server_static_t), sizeof(client_t),
 	offsetof(server_t, datagram), offsetof(server_t, signon)
 };

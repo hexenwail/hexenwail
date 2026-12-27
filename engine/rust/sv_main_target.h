@@ -226,8 +226,6 @@ typedef struct sv_main_init_facts_s
 	int	max_models, hw_version_num, fs_userdir;
 	/* sizeof localmodels[0] */
 	size_t	localmodel_size;
-	/* edict_t's v, then entvars_t members relative to v */
-	size_t	edict_v, v_nextthink, v_classname, v_model, v_think, v_touch, v_use;
 	size_t server_size, server_static_size, client_size, server_datagram, server_signon;
 } sv_main_init_facts_t;
 
