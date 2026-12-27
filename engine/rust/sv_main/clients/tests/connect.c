@@ -340,31 +340,10 @@ static int check_facts (void)
 {
 	const sv_main_connect_facts_t *f = &SvMainConnect_TargetFacts;
 	int bad = 0;
-#define CKF(name, expect) \
-	if (f->name != (expect)) { \
-		printf ("facts mismatch: %s = %d, header says %d\n", \
-			#name, (int)f->name, (int)(expect)); bad = 1; }
 #define CKZ(name, expect) \
 	if (f->name != (size_t)(expect)) { \
 		printf ("facts mismatch: %s = %zu, header says %zu\n", \
 			#name, f->name, (size_t)(expect)); bad = 1; }
-	CKF (msg_print, svc_print);
-	CKF (msg_serverinfo, svc_serverinfo);
-	CKF (msg_cdtrack, svc_cdtrack);
-	CKF (msg_midi_name, svc_midi_name);
-	CKF (msg_mod_name, svc_mod_name);
-	CKF (msg_skybox, svc_skybox);
-	CKF (msg_setview, svc_setview);
-	CKF (msg_signonnum, svc_signonnum);
-	CKF (msg_spawnbaseline, svc_spawnbaseline);
-	CKF (msg_stufftext, svc_stufftext);
-	CKF (game_coop, GAME_COOP);
-	CKF (game_deathmatch, GAME_DEATHMATCH);
-	CKF (max_models, MAX_MODELS);
-	CKF (max_sounds, MAX_SOUNDS);
-	CKF (max_signon_size, MAX_SIGNON_SIZE);
-	CKF (max_signon_buffers, MAX_SIGNON_BUFFERS);
-	CKF (entalpha_default, ENTALPHA_DEFAULT);
 	if (f->engine_version != ENGINE_VERSION) {
 		printf ("facts mismatch: engine_version = %f, header says %f\n",
 			f->engine_version, ENGINE_VERSION); bad = 1; }
@@ -372,7 +351,6 @@ static int check_facts (void)
 	CKZ (qmodel_ex_flags, offsetof (qmodel_t, ex_flags));
 	CKZ (qmodel_glow_settings, offsetof (qmodel_t, glow_settings));
 #endif
-#undef CKF
 #undef CKZ
 	if (!bad)
 		fprintf (stderr, "layouts: sv_main_connect facts match the headers\n");

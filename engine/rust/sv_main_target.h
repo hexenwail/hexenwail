@@ -21,16 +21,6 @@ extern const size_t SvMain_ModelNumleafs;
 /* sv_main_connect.rs (#469 slice D) */
 typedef struct sv_main_connect_facts_s
 {
-	/* svc_* message numbers, named msg_* here because the
-	 * svc_* names are those macros */
-	int	msg_print, msg_serverinfo, msg_cdtrack, msg_midi_name, msg_mod_name;
-	int	msg_skybox, msg_setview, msg_signonnum, msg_spawnbaseline, msg_stufftext;
-	/* protocol.h's game types */
-	int	game_coop, game_deathmatch;
-	/* quakedef.h / server.h constants */
-	int	max_models, max_sounds;
-	int	max_signon_size, max_signon_buffers;
-	int	entalpha_default;
 	/* ENGINE_VERSION, a double literal in the C */
 	double	engine_version;
 	/* qmodel_t model effects: 1 when the target compiles the
@@ -108,7 +98,7 @@ typedef struct sv_main_spawn_facts_s
 	int	mapcheck_failed, mapcheck_partial, mapcheck_ok, mapcheck_na;
 	/* header constants */
 	int	min_edicts, max_edicts, max_models, max_qpath, max_ospath;
-	int	max_signon_size, max_signon_buffers, max_items_ex, max_inventory_ex_pages;
+	int	max_items_ex, max_inventory_ex_pages;
 	int	solid_bsp, movetype_push, ss_loading, ss_active;
 	/* qmodel_t */
 	size_t	qmodel_name, qmodel_numsubmodels, qmodel_lightdata;

@@ -129,7 +129,7 @@ mutants=(
 	'reliable datagram on the datagram buffer|s~\Q(&raw mut sv.map.reliable_datagram_buf).cast(),\E~(&raw mut sv.map.datagram_buf).cast(),~'
 	'reliable datagram name|s~\Qc"sv.reliable_datagram".as_ptr()\E~c"sv.reliable".as_ptr()~'
 	'signon count left at 1|s~\Qsv.map.num_signon_buffers = 0;\E~sv.map.num_signon_buffers = 1;~'
-	'signon buffer size -1|s~\Q(&raw mut sv.map.signon_bufs).cast(), f.max_signon_size)\E~(&raw mut sv.map.signon_bufs).cast(), f.max_signon_size - 1)~'
+	'signon buffer size -1|s~\Q(&raw mut sv.map.signon_bufs).cast(), SIGNON_SIZE as c_int)\E~(&raw mut sv.map.signon_bufs).cast(), SIGNON_SIZE as c_int - 1)~'
 	'signon name|s~\Qc"sv.signon".as_ptr()\E~c"sv.signo".as_ptr()~'
 	# the client and temp edicts
 	'shared: num_edicts one more|s~\Q.wrapping_add(1).wrapping_add(temp_edicts)\E~.wrapping_add(2).wrapping_add(temp_edicts)~'
@@ -208,7 +208,7 @@ mutants=(
 	'signon total counts one buffer too many|s~\Qwhile i < sv.map.num_signon_buffers {\E~while i <= sv.map.num_signon_buffers {~'
 	'signon total without the open buffer|s~\Qtotal = total.wrapping_add(sv.map.signon.cursize);\E~~'
 	'signon buffers in use not +1|s~\Q(sv.map.num_signon_buffers).wrapping_add(1),\E~sv.map.num_signon_buffers,~'
-	'signon line names the buffer size|s~\Q        f.max_signon_buffers,\E~        f.max_signon_size,~'
+	'signon line names the buffer size|s~\Q        SIGNON_BUFFERS as c_int,\E~        SIGNON_SIZE as c_int,~'
 	'serverinfo to inactive clients|s~\Qif (*host_client).active != 0 {\E~if (*host_client).active == 0 {~'
 	'host_client not advanced|s~\Qhost_client = host_client.add(1);\E~~'
 	'host_client starts at client 1|s~\Qhost_client = svs.clients;\E~host_client = svs.clients.add(1);~'

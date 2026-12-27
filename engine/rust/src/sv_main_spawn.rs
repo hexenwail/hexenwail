@@ -85,7 +85,7 @@ use crate::cvar::CvarC;
 use crate::sv_settings_h2::{coop, deathmatch};
 use crate::edict_h2::Edict;
 use crate::server_client_h2::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
-use crate::server_client_h2::{map::{ClientState2, Item}, InventoryPage};
+use crate::server_client_h2::{map::{ClientState2, Item, SIGNON_BUFFERS, SIGNON_SIZE}, InventoryPage};
 use crate::server_client_h2::{self as server, host_client, is_js19, pr_functions, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
@@ -123,8 +123,6 @@ pub struct SvMainSpawnFacts {
     pub max_models: c_int,
     pub max_qpath: c_int,
     pub max_ospath: c_int,
-    pub max_signon_size: c_int,
-    pub max_signon_buffers: c_int,
     pub max_items_ex: c_int,
     pub max_inventory_ex_pages: c_int,
     pub solid_bsp: c_int,
@@ -845,7 +843,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     sv.map.reliable_datagram.name = c"sv.reliable_datagram".as_ptr();
     // Start the signon list over: buffer 0 is the one being filled.
     sv.map.num_signon_buffers = 0;
-    SZ_Init((&raw mut sv.map.signon).cast(), (&raw mut sv.map.signon_bufs).cast(), f.max_signon_size);
+    SZ_Init((&raw mut sv.map.signon).cast(), (&raw mut sv.map.signon_bufs).cast(), SIGNON_SIZE as c_int);
     sv.map.signon.name = c"sv.signon".as_ptr();
 
     edicts::reserve_clients(
@@ -1029,7 +1027,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         c"Signon: %d bytes in %d/%d buffers\n".as_ptr(),
         total,
         (sv.map.num_signon_buffers).wrapping_add(1),
-        f.max_signon_buffers,
+        SIGNON_BUFFERS as c_int,
     );
 
     // send serverinfo to all connected clients

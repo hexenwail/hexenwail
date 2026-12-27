@@ -69,12 +69,6 @@ void SV_CreateBaseline (void)
 
 const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 {
-	svc_print, svc_serverinfo, svc_cdtrack, svc_midi_name, svc_mod_name,
-	svc_skybox, svc_setview, svc_signonnum, svc_spawnbaseline, svc_stufftext,
-	GAME_COOP, GAME_DEATHMATCH,
-	MAX_MODELS, MAX_SOUNDS,
-	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS,
-	ENTALPHA_DEFAULT,
 	ENGINE_VERSION,
 	SV_MAIN_CONNECT_MODEL_EFFECTS,
 #if SV_MAIN_CONNECT_MODEL_EFFECTS
@@ -139,7 +133,7 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	_PRINT_NORMAL, _PRINT_DEVEL, _PRINT_SAFE,
 	MAPCHECK_FAILED, MAPCHECK_PARTIAL, MAPCHECK_OK, MAPCHECK_NA,
 	MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, MAX_OSPATH,
-	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS, MAX_ITEMS_EX, MAX_INVENTORY_EX_PAGES,
+	MAX_ITEMS_EX, MAX_INVENTORY_EX_PAGES,
 	SOLID_BSP, MOVETYPE_PUSH, ss_loading, ss_active,
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels),
 	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),

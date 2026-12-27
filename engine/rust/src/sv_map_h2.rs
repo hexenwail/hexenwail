@@ -10,7 +10,8 @@ use core::ffi::{c_char, c_void};
 pub const MAX_MODELS: usize = 2048;
 pub const MAX_SOUNDS: usize = 1024;
 pub const MAX_EDICTS: i32 = 32000;
-const SIGNON_BUFFERS: usize = 48;
+pub const SIGNON_BUFFERS: usize = 48;
+pub const SIGNON_SIZE: usize = NET_MAXMESSAGE / 2;
 
 /// `MAX_CLIENT_STATES` and `MAX_FRAMES`, protocol.h; the harness checks the
 /// mirrored sizes against the header's.
@@ -139,7 +140,7 @@ pub struct Map {
     pub num_signon_buffers: i32,
     pub num_static_entities: i32,
     pub signon_size: [i32; SIGNON_BUFFERS],
-    pub signon_bufs: [[u8; NET_MAXMESSAGE / 2]; SIGNON_BUFFERS],
+    pub signon_bufs: [[u8; SIGNON_SIZE]; SIGNON_BUFFERS],
     pub ex_items: *mut Item,
     pub next_page_id: i32,
     pub ex_inventory_pages: *mut super::InventoryPage,
