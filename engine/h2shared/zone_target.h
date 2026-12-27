@@ -32,35 +32,11 @@
 #define	ZONE_DEFSIZE	0x200000	/* 2 mb */
 #endif	/* SERVERONLY */
 
-/* setup size for secondary zone: */
-#define	MEM_STATIC_TEX	0x40000
-
-#define	MEM_CODEC_MEM	0
-#if defined(CODECS_USE_ZONE)
-/* this setup assumes only one codec
- * would be active at a time. */
-#if defined(USE_CODEC_MP3)
-#if (MEM_CODEC_MEM < LIBMAD_NEEDMEM)
-#undef	MEM_CODEC_MEM
-#define	MEM_CODEC_MEM	LIBMAD_NEEDMEM
-#endif
-#endif	/* LIBMAD */
-#if defined(USE_CODEC_VORBIS)
-#if (MEM_CODEC_MEM < VORBIS_NEEDMEM)
-#undef	MEM_CODEC_MEM
-#define	MEM_CODEC_MEM	VORBIS_NEEDMEM
-#endif
-#endif	/* VORBIS */
-#endif	/* CODECS_USE_ZONE */
-
+/* Only the client static texture store uses the secondary zone. */
 #if defined(SERVERONLY)
-#undef	MEM_STATIC_TEX
-#define	MEM_STATIC_TEX	0
-#undef	MEM_CODEC_MEM
-#define	MEM_CODEC_MEM	0
+#define SECZONE_SIZE 0
+#else
+#define SECZONE_SIZE 0x40000
 #endif
-
-#define	SECZONE_SIZE			\
-	(MEM_STATIC_TEX + MEM_CODEC_MEM)
 
 #endif	/* ZONE_TARGET_H_ */
