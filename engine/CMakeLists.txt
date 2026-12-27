@@ -874,7 +874,6 @@ if(EMSCRIPTEN)
     # tables and UDP exports as well as the working loopback driver.
 
     # No MIDI driver (tier 1); MIDI plays through the libTiMidity codec instead
-    list(APPEND PLATFORM_SOURCES ${COMMONDIR}/midi_nul.c)
     add_definitions(-D_NO_MIDIDRV)
     set(MIDI_CODEC_FALLBACK ON)
     list(APPEND PLATFORM_SOURCES ${COMMONDIR}/cd_sdl.c)
@@ -925,19 +924,16 @@ elseif(UNIX)
     # do have FluidSynth, which is the only way to exercise it in a test.
     if(USE_SOUND AND PKG_CONFIG_FOUND AND USE_FLUIDSYNTH)
         pkg_check_modules(FLUIDSYNTH fluidsynth)
+    else()
+        set(FLUIDSYNTH_FOUND OFF)
     endif()
     if(USE_SOUND AND FLUIDSYNTH_FOUND)
-        list(APPEND PLATFORM_SOURCES ${COMMONDIR}/midi_fluid.c)
-        set(SOUNDFONT_SOURCES ${COMMONDIR}/soundfont.c)
-        include_directories(${FLUIDSYNTH_INCLUDE_DIRS})
         if(SOUNDFONT_PATH)
-            add_definitions(-DSOUNDFONT_PATH="${SOUNDFONT_PATH}")
             message(STATUS "FluidSynth MIDI: enabled (soundfont: ${SOUNDFONT_PATH})")
         else()
             message(STATUS "FluidSynth MIDI: enabled")
         endif()
     else()
-        list(APPEND PLATFORM_SOURCES ${COMMONDIR}/midi_nul.c)
         add_definitions(-D_NO_MIDIDRV)
         set(MIDI_CODEC_FALLBACK ON)
         message(STATUS "FluidSynth MIDI: not found, disabled")
@@ -954,15 +950,11 @@ endif()
 #============================================================================
 # MIDI Fallback Codec (libTiMidity, vendored)
 #============================================================================
-# BGM runs MIDI as two tiers (see bgmusic.c): a MIDI driver first, then this
-# streamer codec.  It is compiled only where tier 1 is midi_nul.c, so it can
-# never displace FluidSynth or the Windows midiStream driver.  Pure C with no
-# external dependencies, which is why it -- and not FluidSynth -- can go to
-# WASM.  Reads the same SF2 file FluidSynth uses (libtimidity >= 0.2.8).
+# The libTiMidity codec is used only without a native MIDI driver.
+# The fallback also runs in the browser and uses the same SF2 files.
 if(USE_SOUND AND USE_CODEC_TIMIDITY AND MIDI_CODEC_FALLBACK)
     set(TIMIDITY_DIR ${LIBS_DIR}/timidity)
     list(APPEND SOUND_SOURCES
-        ${COMMONDIR}/snd_timidity.c
         ${TIMIDITY_DIR}/common.c
         ${TIMIDITY_DIR}/instrum.c
         ${TIMIDITY_DIR}/mix.c
@@ -976,11 +968,9 @@ if(USE_SOUND AND USE_CODEC_TIMIDITY AND MIDI_CODEC_FALLBACK)
         ${TIMIDITY_DIR}/tables.c
         ${TIMIDITY_DIR}/timidity.c
     )
-    include_directories(${TIMIDITY_DIR})
     # Compiled straight into the executable, not linked as a DLL: keeps
     # TIMI_EXPORT empty instead of __declspec(dllimport) on Windows/OS2.
-    add_definitions(-DUSE_CODEC_TIMIDITY -DTIMIDITY_BUILD=1 -DTIMIDITY_STATIC=1)
-    set(SOUNDFONT_SOURCES ${COMMONDIR}/soundfont.c)
+    add_definitions(-DTIMIDITY_BUILD=1 -DTIMIDITY_STATIC=1)
     set(TIMIDITY_CODEC_ENABLED ON)
 else()
     set(TIMIDITY_CODEC_ENABLED OFF)
@@ -1033,7 +1023,9 @@ if(USE_SOUND)
     if(USE_CODEC_XMP AND XMP_VERSION VERSION_LESS 4.5)
         list(APPEND RUST_AUDIO_FEATURES xmp_legacy)
     endif()
-    if(TIMIDITY_CODEC_ENABLED)
+    if(FLUIDSYNTH_FOUND)
+        list(APPEND RUST_AUDIO_FEATURES fluidsynth)
+    elseif(TIMIDITY_CODEC_ENABLED)
         list(APPEND RUST_AUDIO_FEATURES timidity)
     endif()
     list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_AUDIO_FEATURES})
@@ -1251,7 +1243,6 @@ set(ALL_SOURCES
     ${CLIENT_SOURCES}
     ${COMMON_SOURCES}
     ${SOUND_SOURCES}
-    ${SOUNDFONT_SOURCES}
     ${PLATFORM_SOURCES}
     ${HW_CLIENT_NET_SOURCES}
 )
@@ -1611,7 +1602,6 @@ endif()
 # FluidSynth MIDI
 if(USE_SOUND AND FLUIDSYNTH_FOUND)
     target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${FLUIDSYNTH_LIBRARIES})
-    target_include_directories(${EXECUTABLE_NAME} PRIVATE ${FLUIDSYNTH_INCLUDE_DIRS})
 endif()
 
 #============================================================================

@@ -73,7 +73,7 @@ modules:
       # fluidsynth.pc then installs to /app/lib64/pkgconfig, which is not on
       # flatpak's PKG_CONFIG_PATH, so pkg_check_modules(FLUIDSYNTH fluidsynth)
       # misses it, engine/CMakeLists.txt quietly takes its else arm, and the
-      # build ships midi_nul.c + libTiMidity with every option below inert.
+      # build ships libTiMidity with every option below inert.
       # That is uhexen2-rp1z, and it is why opusfile and libxmp resolved fine
       # while this module did not: both are autotools and land in /app/lib.
       #
@@ -157,7 +157,7 @@ modules:
   # codec, so midi/<name>.mid can only play through FluidSynth.  Bare systems
   # (Steam Deck, fresh installs) ship no system soundfont, so we bundle one.
   # TimGM6mb (Tim Brechbill, GPL-2) is ~6 MB.  Installed as default.sf2, which
-  # find_soundfont() in midi_fluid.c probes first under /app/share/soundfonts.
+  # System SoundFont discovery checks /app/share/soundfonts first.
   - name: timgm6mb-soundfont
     buildsystem: simple
     build-commands:
@@ -194,7 +194,7 @@ modules:
       # libfluidsynth.so.3 is back in this list as of the uhexen2-rp1z fix.
       # This guard is what caught that the Flatpak had never detected
       # FluidSynth at all -- the build logged "FluidSynth MIDI: not found,
-      # disabled", compiled midi_nul.c and fell back to libTiMidity, leaving
+      # disabled", fell back to libTiMidity, leaving
       # the fluidsynth module, its stripped-out audio backends and the 6 MB
       # soundfont this manifest bundles all inert.  It was narrowed out of the
       # loop only so master would not wedge on a pre-existing bug.  Now that

@@ -19,7 +19,8 @@ umx = []
 xmp = []
 xmp_legacy = ["xmp"]
 ffmpeg = []
-timidity = []
+timidity = ["engine-rs/sys_files", "engine-rs/cvar"]
+fluidsynth = ["engine-rs/sys_files", "engine-rs/cvar"]
 
 [dependencies]
 engine-rs = { path = "..", features = ["audio_runtime", "snd_mix", "quakefs", "zone", "strlcpy"] }

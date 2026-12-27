@@ -128,6 +128,12 @@ derived_map() {
 	engine/rust/audio/src/opus.rs         engine/h2shared/snd_opus.notice
 	engine/rust/audio/src/tracker.rs       engine/h2shared/snd_xmp.notice
 	engine/rust/audio/src/xmp.rs           engine/h2shared/snd_xmp.notice
+	engine/rust/audio/src/soundfont.rs     engine/h2shared/soundfont.notice
+	engine/rust/audio/src/fluid.rs         engine/h2shared/midi_fluid.notice
+	engine/rust/audio/src/midi.rs          engine/h2shared/midi_drv.h
+	engine/rust/audio/src/midi.rs          engine/h2shared/q_sound.h
+	engine/rust/audio/src/timidity.rs      engine/h2shared/snd_timidity.notice
+	engine/rust/audio/src/tracker.rs       engine/h2shared/snd_timidity.notice
 	engine/rust/audio/src/effects.rs       engine/h2shared/snd_mem.notice
 	engine/rust/src/chase.rs               engine/hexen2/chase.notice
 	engine/rust/src/draw_charset.rs       engine/h2shared/draw_charset.h

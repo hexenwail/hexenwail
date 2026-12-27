@@ -109,6 +109,11 @@ function(engine_rs_archive variant)
             endif()
         endforeach()
         string(JOIN "," _cargo_features ${_features})
+        if(SOUNDFONT_PATH AND "fluidsynth" IN_LIST ARGN)
+            set(_soundfont_env "SOUNDFONT_PATH=${SOUNDFONT_PATH}")
+        else()
+            set(_soundfont_env --unset=SOUNDFONT_PATH)
+        endif()
         if(DEFINED ENV{HEXENWAIL_AUDIO_CONFIG})
             set(_cargo_config --offline --config "$ENV{HEXENWAIL_AUDIO_CONFIG}")
         else()
@@ -131,6 +136,7 @@ function(engine_rs_archive variant)
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/rust/${variant}
         COMMAND ${CMAKE_COMMAND} -E env
                 ${_rust_export_env}
+                ${_soundfont_env}
                 ${_rust_version_env}
                 CARGO_TARGET_DIR=${_rust_target_dir}
                 ${CARGO_EXECUTABLE} build --release --locked ${_cargo_config}

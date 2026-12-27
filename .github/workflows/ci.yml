@@ -263,7 +263,7 @@ jobs:
             -Iengine/h2shared -o quake_sound_test \
             engine/tests/quake_sound_test.c
           ./quake_sound_test
-          nix develop --command bash -ec 'cargo test --locked --offline --config "$HEXENWAIL_AUDIO_CONFIG" --manifest-path engine/rust/audio/Cargo.toml --release'
+          nix develop --command bash -ec 'cargo test --locked --offline --config "$HEXENWAIL_AUDIO_CONFIG" --manifest-path engine/rust/audio/Cargo.toml --release --features fluidsynth,timidity'
 
       - name: Unit test Quake and Hexen II temp-entity sounds by source
         run: |

@@ -21,8 +21,6 @@ extern "C" {
     fn COM_FileGetExtension(path: *const c_char) -> *const c_char;
     fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
     fn q_snprintf(buf: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
-    #[cfg(feature = "timidity")]
-    static mut timidity_codec: Codec;
     #[cfg(feature = "ffmpeg")]
     static mut ffmpeg_m4a_codec: Codec;
     #[cfg(feature = "ffmpeg")]
@@ -77,7 +75,7 @@ unsafe extern "C" fn S_CodecInit() {
         #[cfg(feature = "xmp")]
         &raw mut super::xmp::XMP,
         #[cfg(feature = "timidity")]
-        &raw mut timidity_codec,
+        &raw mut super::timidity::TIMIDITY,
     ] {
         (*codec).next = HEAD;
         HEAD = codec;
