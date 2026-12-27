@@ -1,0 +1,27 @@
+/*
+ * mid2strm.c -- Convert MIDI data to a MIDI stream for playback using
+ * the Windows midiStream API.
+ *
+ * Originally from Hexen II source (C) Raven Software Corp.
+ * based on an old DirectX5 sample code.
+ * Few bits from Doom Legacy: Copyright (C) 1998-2000 by DooM Legacy Team.
+ * Multiple fixes and cleanups and adaptation into new Hammer of Thyrion
+ * (uHexen2) code by O.Sezer:
+ * Copyright (C) 2006-2012 O.Sezer <sezero@users.sourceforge.net>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or (at
+ * your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
+ *
+ */

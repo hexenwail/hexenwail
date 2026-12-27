@@ -887,9 +887,6 @@ elseif(WIN32)
         ${COMMONDIR}/sys_sdl.c
     )
 
-    # MIDI (Windows native midiStream API)
-    list(APPEND PLATFORM_SOURCES ${COMMONDIR}/midi_win.c ${COMMONDIR}/mid2strm.c)
-
     # Resources
     set(RESOURCES ${COMMONDIR}/win32res.rc)
 
@@ -1000,7 +997,7 @@ if("GL_DLSYM" IN_LIST CLIENT_DEFINITIONS)
 endif()
 if(USE_SOUND)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES snd_mix playback_client platform_audio audio_runtime)
-    set(RUST_AUDIO_FEATURES)
+    set(RUST_AUDIO_FEATURES mixer)
     foreach(codec MP3 FLAC VORBIS OPUS UMX XMP FFMPEG)
         if(USE_CODEC_${codec})
             string(TOLOWER "${codec}" feature)
@@ -1010,7 +1007,9 @@ if(USE_SOUND)
     if(USE_CODEC_XMP AND XMP_VERSION VERSION_LESS 4.5)
         list(APPEND RUST_AUDIO_FEATURES xmp_legacy)
     endif()
-    if(FLUIDSYNTH_FOUND)
+    if(WIN32)
+        list(APPEND RUST_AUDIO_FEATURES winmm)
+    elseif(FLUIDSYNTH_FOUND)
         list(APPEND RUST_AUDIO_FEATURES fluidsynth)
     elseif(TIMIDITY_CODEC_ENABLED)
         list(APPEND RUST_AUDIO_FEATURES timidity)
@@ -1019,6 +1018,10 @@ if(USE_SOUND)
     if(USE_ALSA_FOUND)
         list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_alsa)
     endif()
+elseif(WIN32)
+    # A standalone WinMM synth also works without a DMA mixer.
+    set(RUST_AUDIO_FEATURES winmm)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES audio_runtime winmm)
 endif()
 if(EMSCRIPTEN OR UNIX)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES sys_unix net_bsd_h2 net_udp_h2)
@@ -1538,9 +1541,7 @@ elseif(WIN32)
         winmm
         shell32     # CommandLineToArgvW
     )
-    if(USE_SOUND)
-        target_link_libraries(${EXECUTABLE_NAME} PRIVATE userenv bcrypt ntdll)
-    endif()
+    target_link_libraries(${EXECUTABLE_NAME} PRIVATE userenv bcrypt ntdll)
 
     # Target codec packages discovered via pkg-config.
     if(USE_CODEC_XMP AND XMP_FOUND)

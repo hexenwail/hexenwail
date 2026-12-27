@@ -56,7 +56,7 @@ NOT_WEB = {
     "h2shared/" + f for f in (
         "cmd.c", "cvar.c", "hashindex.c", "link_ops.c", "mathlib.c", "msg_io.c",
         "quakefs.c", "sizebuf.c", "wad.c", "zone.c",
-        "bgmnull.c", "bgmnull_midi.c", "bgmnull_none.c", "in_svgalib.c", "mid2strm.c", "midi_win.c",
+        "bgmnull.c", "bgmnull_midi.c", "bgmnull_none.c", "in_svgalib.c",
         "no_dxe.c", "snd_null.c")
 } | {
     "hexen2/" + f for f in (
