@@ -70,7 +70,7 @@
 //     QuakeC only store valid function numbers there; the port indexes the
 //     same way and reads the same byte.
 
-use crate::server_client_h2::sv;
+use crate::server_client_h2::{is_js19, sv, sv_protocol, sv_protocol_userset};
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::cvar::CvarC;
@@ -208,12 +208,9 @@ extern "C" {
 
 extern "C" {
     static SvMainInit_TargetFacts: SvMainInitFacts;
-    fn SvMain_JSProtocol19(protocol: c_int) -> c_int;
-    fn SvMainInit_ProtocolUserset() -> *mut c_int;
     fn SvMainInit_KingOfHill() -> *mut c_int;
     fn SvMainInit_Argc() -> c_int;
     fn SvMainInit_Argv() -> *const *const c_char;
-    fn SvMainSpawn_Protocol() -> *mut c_int;
     fn SvMainSpawn_LocalModels() -> *mut c_char;
     fn SvMainSpawn_Functions() -> *mut u8;
     fn SvMain_NumEdicts() -> c_int;
@@ -255,7 +252,7 @@ unsafe extern "C" fn max_edicts_f(_var: *mut CvarC) {
 unsafe extern "C" fn sv_protocol_f() {
     let f = facts();
     let normal = f.print_normal as c_uint;
-    let protocol = SvMainSpawn_Protocol();
+    let protocol = &raw mut sv_protocol;
 
     match Cmd_Argc() {
         1 => {
@@ -282,12 +279,12 @@ unsafe extern "C" fn sv_protocol_f() {
             }
             // The signon buffers were already built with a fixed angle
             // width. Never change that width under connected clients.
-            if SvMain_JSProtocol19(i) != SvMain_JSProtocol19(*protocol) && sv.active != 0 {
+            if is_js19(i) != is_js19(*protocol) && sv.active != 0 {
                 CON_Printf(normal, c"Stop the server before changing the protocol 19 dialect.\n".as_ptr());
                 return;
             }
             *protocol = i;
-            *SvMainInit_ProtocolUserset() = TRUE;
+            sv_protocol_userset = TRUE;
             CON_Printf(normal, c"sv_protocol set to %i (%s)\n".as_ptr(), i, SV_ProtocolName(i));
             if sv.active != 0 {
                 CON_Printf(
@@ -391,11 +388,11 @@ pub unsafe extern "C" fn SV_Init() {
     // initialize King of Hill to world
     *SvMainInit_KingOfHill() = 0;
 
-    let protocol = SvMainSpawn_Protocol();
+    let protocol = &raw mut sv_protocol;
     let i = COM_CheckParm(c"-protocol".as_ptr());
     if i != 0 && i < SvMainInit_Argc().wrapping_sub(1) {
         *protocol = atoi(*SvMainInit_Argv().add(i as usize + 1));
-        *SvMainInit_ProtocolUserset() = TRUE;
+        sv_protocol_userset = TRUE;
     }
     let p = SV_ProtocolName(*protocol);
     if p.is_null() {

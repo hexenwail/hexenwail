@@ -14,10 +14,9 @@ use crate::sv_buttons::Buttons;
 use crate::vm_callback::VmResult;
 use core::ffi::{c_char, c_int, c_uint, CStr};
 
-use crate::server_client_h2::{host_client, svs};
+use crate::server_client_h2::{host_client, is_js19, sv, sv_protocol, sv_protocol_userset, svs, PROTOCOL_RAVEN_112};
 
 use crate::player_h2::{cl_rollangle, cl_rollspeed, sv_player};
-use crate::server_client_h2::sv;
 
 const FL2_CROUCHED: c_int = 4096;
 
@@ -44,8 +43,6 @@ crate::vm_import!(feature = "cmd", cmd::execute_string,
     Cmd_ExecuteString, Cmd_TryExecuteString, (text: *const c_char, src: c_int));
 
 extern "C" {
-    static mut sv_protocol: c_int;
-    static mut sv_protocol_userset: c_int;
     static mut net_message: SizeBufC;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn SV_ClientPrintf(flags: c_uint, fmt: *const c_char, ...);
@@ -60,7 +57,6 @@ extern "C" {
     fn Key_GetDest() -> c_int;
 }
 
-const PROTOCOL_RAVEN_112: c_int = 19;
 const CLC_NOP: u8 = 1;
 const CLC_DISCONNECT: u8 = 2;
 const CLC_MOVE: u8 = 3;
@@ -205,7 +201,7 @@ unsafe fn read_client_message() -> VmResult<bool> {
                     }
                 }
                 CLC_MOVE => {
-                    let js = sv_protocol == PROTOCOL_RAVEN_112 && svs.js_protocol19 != 0;
+                    let js = is_js19(sv_protocol);
                     if check_moves && !check_move_stream(js) {
                         return Ok(false);
                     }

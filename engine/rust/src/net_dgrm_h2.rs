@@ -8,6 +8,7 @@
 // The data and control paths share packet storage on the engine thread.
 // Never hold a Rust borrow of shared storage across a driver callback.
 
+use crate::server_client_h2::{is_js19, sv_protocol};
 use crate::net_bsd_h2::NetLandriver;
 use crate::net_loop_h2::{QSockAddr, QSocket};
 use crate::sizebuf::SizeBufC;
@@ -103,7 +104,6 @@ extern "C" {
     static h2_dgram_debug: c_int;
     static mut net_time: f64;
     static mut net_message: SizeBufC;
-    static mut sv_protocol: c_int;
     #[cfg(not(feature = "h2ded_target"))]
     static mut cl_protocol: c_int;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
@@ -122,7 +122,7 @@ unsafe fn fragment_size(_sock: *const QSocket) -> usize {
     };
     #[cfg(feature = "h2ded_target")]
     let protocol = sv_protocol;
-    if protocol == 19 && crate::server_client_h2::svs.js_protocol19 != 0 { 1024 } else { MAX_DATAGRAM }
+    if is_js19(protocol) { 1024 } else { MAX_DATAGRAM }
 }
 
 unsafe fn valid_length(len: c_int, max: usize, name: *const c_char) -> bool {

@@ -35,6 +35,7 @@
 //   * Validation returns the first failing argument. sv_main_target.c
 //     delivers the direct host error after this helper has returned.
 
+use crate::server_client_h2::sv_protocol;
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
@@ -111,8 +112,6 @@ extern "C" {
     static SvMain_TargetFacts: SvMainTargetFacts;
     fn SvMain_Datagram() -> *mut SizeBufC;
     fn SvMain_SoundPrecache() -> *const *const c_char;
-    static sv_protocol: c_int;
-    pub(crate) fn SvMain_JSProtocol19(protocol: c_int) -> c_int;
     fn NUM_FOR_EDICT(e: *mut u8) -> c_int;
     fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn strcmp(s1: *const c_char, s2: *const c_char) -> c_int;
@@ -127,7 +126,7 @@ unsafe fn sf() -> &'static SvMainTargetFacts {
 #[cfg(any(feature = "sv_main_connect", feature = "sv_main_ents"))]
 #[inline]
 pub(crate) unsafe fn js_protocol19() -> bool {
-    SvMain_JSProtocol19(sv_protocol) != 0
+    crate::server_client_h2::is_js19(sv_protocol)
 }
 
 #[cfg(any(feature = "sv_main_connect", feature = "sv_main_ents"))]

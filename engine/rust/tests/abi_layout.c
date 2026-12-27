@@ -122,7 +122,7 @@ float Phys_MaxTic (void) { return 0; }
 const sv_main_target_facts_t SvMain_TargetFacts;
 struct sizebuf_s *SvMain_Datagram (void) { return NULL; }
 const char **SvMain_SoundPrecache (void) { return NULL; }
-int sv_protocol;
+int sv_protocol, sv_protocol_userset;
 void (Host_Error) (const char *error, ...) { (void) error; abort (); }
 /* The physics and spawn objects call these sv_main_target.c adapters. */
 void SV_StartSound (struct edict_s *entity, int channel, const char *sample, int volume, float attenuation)
@@ -140,8 +140,6 @@ void *SvMain_States (void) { return NULL; }
 /* Link-only storage: this HW layout probe never runs the H2 frame. */
 double sv[16], svs[4];
 struct client_s *host_client;
-int SvMain_Protocol (void) { return 0; }
-int SvMain_JSProtocol19 (int protocol) { (void) protocol; return 0; }
 int SvMain_UpdatePlayer (void) { return 0; }
 int SvMain_UpdateMonsters (void) { return 0; }
 int SvMain_UpdateMissiles (void) { return 0; }
@@ -215,8 +213,6 @@ unsigned char *SvMainSpawn_Functions (void) { return NULL; }
 int *SvMainSpawn_PhysicsWalk (void) { return NULL; }
 int *SvMainSpawn_CurrentSkill (void) { return NULL; }
 double *SvMainSpawn_HostFrametime (void) { return NULL; }
-int *SvMainSpawn_Protocol (void) { return NULL; }
-int SvMainSpawn_ProtocolUserset (void) { return 0; }
 int *SvMainSpawn_MaxEdicts (void) { return NULL; }
 char *SvMainSpawn_LocalModels (void) { return NULL; }
 const char *SvMainSpawn_GamedirNoPath (void) { return NULL; }
@@ -243,7 +239,6 @@ int *SvMainSpawn_FlushTextures (void) { return NULL; }
 /* Slice F: sv_main_init.rs's facts, accessors and engine calls; none is
  * ever called. */
 const sv_main_init_facts_t SvMainInit_TargetFacts;
-int *SvMainInit_ProtocolUserset (void) { return NULL; }
 int *SvMainInit_KingOfHill (void) { return NULL; }
 int SvMainInit_Argc (void) { return 0; }
 char **SvMainInit_Argv (void) { return NULL; }

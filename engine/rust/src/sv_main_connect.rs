@@ -63,7 +63,7 @@
 //   * SV_ProtocolName returns a nullable `*const c_char`; a NULL passed
 //     to `%s` prints `(null)` under glibc, exactly as the C's does.
 
-use crate::server_client_h2::{sv, svs};
+use crate::server_client_h2::{is_js19, sv, sv_protocol, svs};
 use core::ffi::{c_char, c_double, c_int, c_uchar, c_uint, c_ushort, c_void};
 
 use crate::msg_io::{
@@ -72,7 +72,7 @@ use crate::msg_io::{
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_appearance::entalpha_encode;
-use crate::sv_main_sound::{js_protocol19, write_angle, SvMain_JSProtocol19, SV_MaxDatagram, SV_MaxReliableMessage};
+use crate::sv_main_sound::{js_protocol19, write_angle, SV_MaxDatagram, SV_MaxReliableMessage};
 
 #[path = "sv_model_index.rs"]
 mod model_index;
@@ -247,7 +247,6 @@ extern "C" {
     fn SvMain_Skybox() -> *const c_char;
     fn SvMain_NetActiveConnections() -> *mut c_int;
     fn SvMain_Models() -> *mut *mut u8;
-    fn SvMain_Protocol() -> c_int;
     fn SvMain_States() -> *mut u8;
     fn SvMain_Edicts() -> *mut u8;
     fn SvMain_NumEdicts() -> c_int;
@@ -510,7 +509,7 @@ pub unsafe extern "C" fn SV_ProtocolName(protocol: c_int) -> *const c_char {
     let f = facts();
     if protocol == f.protocol_raven_111 {
         c"Raven/H2/1.11".as_ptr()
-    } else if SvMain_JSProtocol19(protocol) != 0 {
+    } else if is_js19(protocol) {
         c"jsHexen2/1.21".as_ptr()
     } else if protocol == f.protocol_raven_112 {
         c"Raven/MP/1.12".as_ptr()
@@ -568,7 +567,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     // The C evaluates NET_IsLocalConnection three times; the harness's
     // call log records every stub call, so this does too.
     let netconnection = clp(client, f.client_netconnection).cast();
-    let proto = SvMain_Protocol();
+    let proto = sv_protocol;
     CON_Printf(
         PRINT_DEVEL,
         c"%s: %s, protocol %i (%s), datagram %i, reliable %i\n".as_ptr(),

@@ -73,7 +73,7 @@
 //     same clamp (#471), so the two are compared on NaN boxes like any
 //     other input.
 
-use crate::server_client_h2::{sv, svs};
+use crate::server_client_h2::{sv, sv_protocol, svs};
 use core::ffi::{c_char, c_int, c_long, c_uint};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
@@ -259,7 +259,6 @@ extern "C" {
     fn SvMain_EdictSize() -> c_int;
     fn SvMain_WorldModel() -> *mut u8;
     fn SvMain_States() -> *mut u8;
-    fn SvMain_Protocol() -> c_int;
     fn SvMain_UpdatePlayer() -> c_int;
     fn SvMain_UpdateMonsters() -> c_int;
     fn SvMain_UpdateMissiles() -> c_int;
@@ -808,7 +807,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
             // per update, not part of the reference frame's alpha state.
             if js && *ent.add(f.edict_sendinterval).cast::<c_int>() != 0 {
                 bits |= f.u_alpha;
-            } else if SvMain_Protocol() >= protocol_hexenwail_1() {
+            } else if sv_protocol >= protocol_hexenwail_1() {
                 let val = GetEdictFieldValue(ent, c"alpha".as_ptr());
                 let newalpha = if val.is_null() {
                     f.entalpha_default as u8

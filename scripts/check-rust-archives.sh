@@ -173,6 +173,8 @@ for target in hexenwail h2ded hwsv; do
         done
         check_count "$file" net_landrivers "$h2"
         check_count "$file" UDP_Init "$h2"
+        check_count "$file" sv_protocol_userset "$h2"
+        if [[ $h2 == 1 ]]; then check_count "$file" sv_protocol 1; fi
         for sym in SV_SetIdealPitch SV_ClientThink SV_RunClients; do
             if [ "$variant" = client ] && [ "$file" = "$archive" ] && [ "$sym" = SV_RunClients ]; then
                 sym=SV_TryRunClients
