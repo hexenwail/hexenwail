@@ -64,7 +64,7 @@
 //     to `%s` prints `(null)` under glibc, exactly as the C's does.
 
 use crate::sv_settings_h2::{coop, deathmatch};
-use crate::server_client_h2::{is_js19, sv, sv_protocol, svs};
+use crate::server_client_h2::{is_js19, sv, sv_protocol, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_int, c_uint, c_ushort, c_void};
 
 use crate::msg_io::{
@@ -108,30 +108,11 @@ pub struct SvMainConnectFacts {
     pub max_qpath: c_int,
     pub max_signon_size: c_int,
     pub max_signon_buffers: c_int,
-    pub num_spawn_parms: c_int,
     pub entalpha_default: c_int,
     pub engine_version: c_double,
     pub model_effects: c_int,
     pub qmodel_ex_flags: usize,
     pub qmodel_glow_settings: usize,
-    pub client_size: usize,
-    pub client_message: usize,
-    pub client_msgbuf: usize,
-    pub client_msgbuf_size: usize,
-    pub client_datagram: usize,
-    pub client_datagram_buf: usize,
-    pub client_datagram_buf_size: usize,
-    pub client_netconnection: usize,
-    pub client_spawn_parms: usize,
-    pub client_name: usize,
-    pub client_name_size: usize,
-    pub client_active: usize,
-    pub client_spawned: usize,
-    pub client_send_all_v: usize,
-    pub client_signon_buffer: usize,
-    pub client_edict: usize,
-    pub client_ex_inventory: usize,
-    pub client_sendsignon: usize,
     pub client_state2_size: usize,
     pub edict_v: usize,
     pub edict_baseline: usize,
@@ -177,10 +158,6 @@ accessor!(
 accessor!(
     SvMainConnectFacts_offsetof_msg_spawnbaseline,
     core::mem::offset_of!(SvMainConnectFacts, msg_spawnbaseline)
-);
-accessor!(
-    SvMainConnectFacts_offsetof_client_message,
-    core::mem::offset_of!(SvMainConnectFacts, client_message)
 );
 accessor!(
     SvMainConnectFacts_offsetof_es_clearcount,
@@ -244,30 +221,6 @@ extern "C" {
 #[inline(always)]
 unsafe fn facts() -> &'static SvMainConnectFacts {
     &*(&raw const SvMainConnect_TargetFacts)
-}
-
-/// A client_t int (qboolean) member.
-#[inline(always)]
-unsafe fn cli(client: *mut u8, member: usize) -> c_int {
-    *(client.add(member) as *mut c_int)
-}
-
-/// A client_t int member's address, for writes.
-#[inline(always)]
-unsafe fn clip(client: *mut u8, member: usize) -> *mut c_int {
-    client.add(member) as *mut c_int
-}
-
-/// A client_t pointer member.
-#[inline(always)]
-unsafe fn clp(client: *mut u8, member: usize) -> *mut u8 {
-    *(client.add(member) as *mut *mut u8)
-}
-
-/// A client_t sizebuf_t member.
-#[inline(always)]
-unsafe fn clmsg(client: *mut u8, member: usize) -> *mut SizeBufC {
-    client.add(member) as *mut SizeBufC
 }
 
 #[path = "sv_edict_fields.rs"]
@@ -521,11 +474,10 @@ unsafe fn signon_buffer_size(i: c_int) -> c_int {
 }
 
 /// SV_SendServerinfo: the first reliable message to a connected client.
-/// #[no_mangle] because the still-C SV_SpawnServer (slice E) calls it.
 #[no_mangle]
-pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
+pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     let f = facts();
-    let msg = clmsg(client, f.client_message);
+    let msg = &raw mut (*client).message;
 
     MSG_WriteByte(msg, f.msg_print);
     // sprintf(message, "%c\nVERSION %4.2f SERVER (%i CRC)", 2,
@@ -545,7 +497,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     // Con_DPrintf ("%s: %s, protocol %i (%s), datagram %i, reliable %i\n", ...)
     // The C evaluates NET_IsLocalConnection three times; the harness's
     // call log records every stub call, so this does too.
-    let netconnection = clp(client, f.client_netconnection).cast();
+    let netconnection = (*client).netconnection.cast();
     let proto = sv_protocol;
     CON_Printf(
         PRINT_DEVEL,
@@ -564,7 +516,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
             SV_MaxDatagram()
         },
         if NET_IsLocalConnection(netconnection) != 0 {
-            f.client_msgbuf_size as c_int
+            crate::net_loop_h2::NET_MAXMESSAGE as c_int
         } else {
             SV_MaxReliableMessage()
         },
@@ -680,7 +632,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
 
     // set view
     MSG_WriteByte(msg, f.msg_setview);
-    let edict = clp(client, f.client_edict);
+    let edict = (*client).edict.cast::<u8>();
     let edicts = sv.map.edicts.cast::<u8>();
     let edict_size = crate::server_client_h2::pr_edict_size as usize;
     MSG_WriteShort(msg, ((edict as usize - edicts as usize) / edict_size) as c_int);
@@ -688,11 +640,11 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     MSG_WriteByte(msg, f.msg_signonnum);
     MSG_WriteByte(msg, 1);
 
-    *clip(client, f.client_sendsignon) = 1;
-    *clip(client, f.client_spawned) = 0;
+    (*client).sendsignon = 1;
+    (*client).spawned = 0;
     // Void anything the previous map's signon list still owed this client
     // (uhexen2-z5wt): prespawn restarts the list from 0.
-    *clip(client, f.client_signon_buffer) = -1;
+    (*client).signon_buffer = -1;
 }
 
 /// sizeof(ex_item_t): the icon (char[MAX_QPATH]) is the last field.
@@ -706,13 +658,13 @@ unsafe fn ex_item_size() -> usize {
 /// Private: only SV_CheckForNewClients calls it.
 unsafe fn sv_connect_client(clientnum: c_int) {
     let f = facts();
-    let clients = svs.clients.cast::<u8>();
-    let client = clients.add(clientnum as usize * f.client_size);
+    let clients = svs.clients;
+    let client = clients.add(clientnum as usize);
 
     CON_Printf(
         PRINT_DEVEL,
         c"Client %s connected\n".as_ptr(),
-        NET_QSocketGetAddressString(clp(client, f.client_netconnection).cast()),
+        NET_QSocketGetAddressString((*client).netconnection.cast()),
     );
 
     let edictnum = clientnum + 1;
@@ -720,52 +672,33 @@ unsafe fn sv_connect_client(clientnum: c_int) {
 
     // set up the client_t: netconnection always survives the memset,
     // spawn_parms only when loading a game.
-    let netconnection = clp(client, f.client_netconnection);
-    let mut spawn_parms = [0f32; 16];
-    let loadgame = sv.loadgame != 0;
-    if loadgame {
-        let src = client.add(f.client_spawn_parms).cast::<f32>();
-        let mut k = 0;
-        while k < f.num_spawn_parms as usize {
-            spawn_parms[k] = *src.add(k);
-            k += 1;
-        }
-    }
-    core::ptr::write_bytes(client, 0, f.client_size);
-    *clip(client, f.client_send_all_v) = 1;
-    *(client.add(f.client_netconnection) as *mut *mut u8) = netconnection;
+    let netconnection = (*client).netconnection;
+    let saved = (sv.loadgame != 0).then(|| (*client).spawn_parms);
+    core::ptr::write_bytes(client, 0, 1);
+    (*client).send_all_v = 1;
+    (*client).netconnection = netconnection;
 
     // strcpy (client->name, "unconnected")
-    let name = client.add(f.client_name).cast::<c_char>();
-    let src = c"unconnected".as_ptr();
-    let mut k = 0;
-    loop {
-        let b = *src.add(k);
-        *name.add(k) = b;
-        if b == 0 {
-            break;
-        }
-        k += 1;
-    }
-    *clip(client, f.client_active) = 1;
-    *clip(client, f.client_spawned) = 0;
-    *clip(client, f.client_signon_buffer) = -1;
-    *(client.add(f.client_edict) as *mut *mut u8) = ent;
+    let name = c"unconnected".to_bytes_with_nul();
+    core::ptr::copy_nonoverlapping(name.as_ptr(), (&raw mut (*client).name).cast(), name.len());
+    (*client).active = 1;
+    (*client).spawned = 0;
+    (*client).signon_buffer = -1;
+    (*client).edict = ent.cast();
 
-    *(client.add(f.client_ex_inventory) as *mut *mut u8) =
-        SV_ClientInventoryPage(clientnum);
+    (*client).ex_inventory = SV_ClientInventoryPage(clientnum).cast();
 
-    let msg = clmsg(client, f.client_message);
+    let msg = &raw mut (*client).message;
     SZ_Init(
         msg,
-        client.add(f.client_msgbuf),
-        f.client_msgbuf_size as c_int,
+        (&raw mut (*client).msgbuf).cast(),
+        crate::net_loop_h2::NET_MAXMESSAGE as c_int,
     );
     (*msg).allowoverflow = 1; // we can catch it
     SZ_Init(
-        clmsg(client, f.client_datagram),
-        client.add(f.client_datagram_buf),
-        f.client_datagram_buf_size as c_int,
+        &raw mut (*client).datagram,
+        (&raw mut (*client).datagram_buf).cast(),
+        crate::net_loop_h2::NET_MAXMESSAGE as c_int,
     );
 
     // memset(&sv.states[clientnum], 0, sizeof(client_state2_t))
@@ -776,16 +709,9 @@ unsafe fn sv_connect_client(clientnum: c_int) {
         f.client_state2_size,
     );
 
-    if loadgame {
-        let dst = client.add(f.client_spawn_parms).cast::<f32>();
-        let mut k = 0;
-        while k < f.num_spawn_parms as usize {
-            *dst.add(k) = spawn_parms[k];
-            k += 1;
-        }
+    if let Some(parms) = saved {
+        (*client).spawn_parms = parms;
     }
-    // The commented-out PR_ExecuteProgram block is dead code; not ported.
-
     SV_SendServerinfo(client);
 }
 
@@ -793,8 +719,7 @@ unsafe fn sv_connect_client(clientnum: c_int) {
 /// #[no_mangle]: called from host.c and HexenWorld's host.c.
 #[no_mangle]
 pub unsafe extern "C" fn SV_CheckForNewClients() {
-    let f = facts();
-    let clients = svs.clients.cast::<u8>();
+    let clients = svs.clients;
     let maxclients = svs.maxclients;
     loop {
         let ret = NET_CheckNewConnections();
@@ -803,7 +728,7 @@ pub unsafe extern "C" fn SV_CheckForNewClients() {
         }
         let mut i = 0;
         while i < maxclients {
-            if cli(clients.add(i as usize * f.client_size), f.client_active) == 0 {
+            if (*clients.add(i as usize)).active == 0 {
                 break;
             }
             i += 1;
@@ -814,8 +739,8 @@ pub unsafe extern "C" fn SV_CheckForNewClients() {
                 c"SV_CheckForNewClients".as_ptr(),
             );
         }
-        let client = clients.add(i as usize * f.client_size);
-        *(client.add(f.client_netconnection) as *mut *mut u8) = ret.cast();
+        let client = clients.add(i as usize);
+        (*client).netconnection = ret.cast();
         sv_connect_client(i);
         net_activeconnections += 1;
     }
@@ -893,12 +818,12 @@ unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
 /// #[no_mangle]: called from SV_SendClientMessages (slice C) and
 /// Host_PreSpawn_f.
 #[no_mangle]
-pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut u8) {
+pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut ServerClient) {
     let f = facts();
-    let msg = clmsg(client, f.client_message);
-    let i = cli(client, f.client_signon_buffer);
+    let msg = &raw mut (*client).message;
+    let i = (*client).signon_buffer;
     if i < 0 || i >= signon_buffer_count() {
-        *clip(client, f.client_signon_buffer) = -1;
+        (*client).signon_buffer = -1;
         return;
     }
     SZ_Write(
@@ -907,13 +832,13 @@ pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut u8) {
         signon_buffer_size(i),
     );
     if i + 1 < signon_buffer_count() {
-        *clip(client, f.client_signon_buffer) = i + 1;
+        (*client).signon_buffer = i + 1;
     } else {
-        *clip(client, f.client_signon_buffer) = -1;
+        (*client).signon_buffer = -1;
         MSG_WriteByte(msg, f.msg_signonnum);
         MSG_WriteByte(msg, 2);
     }
-    *clip(client, f.client_sendsignon) = 1;
+    (*client).sendsignon = 1;
 }
 
 /// sv_main_target.h's sv_baseline_result_t. Spawn, not a QC builtin,

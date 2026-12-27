@@ -370,26 +370,10 @@ static int check_facts (void)
 	CKF (max_qpath, MAX_QPATH);
 	CKF (max_signon_size, MAX_SIGNON_SIZE);
 	CKF (max_signon_buffers, MAX_SIGNON_BUFFERS);
-	CKF (num_spawn_parms, NUM_SPAWN_PARMS);
 	CKF (entalpha_default, ENTALPHA_DEFAULT);
 	if (f->engine_version != ENGINE_VERSION) {
 		printf ("facts mismatch: engine_version = %f, header says %f\n",
 			f->engine_version, ENGINE_VERSION); bad = 1; }
-	CKZ (client_size, sizeof (client_t));
-	CKZ (client_message, offsetof (client_t, message));
-	CKZ (client_datagram, offsetof (client_t, datagram));
-	CKZ (client_msgbuf_size, sizeof (((client_t *)0)->msgbuf));
-	CKZ (client_datagram_buf_size, sizeof (((client_t *)0)->datagram_buf));
-	CKZ (client_netconnection, offsetof (client_t, netconnection));
-	CKZ (client_spawn_parms, offsetof (client_t, spawn_parms));
-	CKZ (client_name, offsetof (client_t, name));
-	CKZ (client_active, offsetof (client_t, active));
-	CKZ (client_spawned, offsetof (client_t, spawned));
-	CKZ (client_send_all_v, offsetof (client_t, send_all_v));
-	CKZ (client_signon_buffer, offsetof (client_t, signon_buffer));
-	CKZ (client_edict, offsetof (client_t, edict));
-	CKZ (client_ex_inventory, offsetof (client_t, ex_inventory));
-	CKZ (client_sendsignon, offsetof (client_t, sendsignon));
 	CKZ (client_state2_size, sizeof (client_state2_t));
 	CKZ (edict_v, offsetof (edict_t, v));
 	CKZ (edict_baseline, offsetof (edict_t, baseline));

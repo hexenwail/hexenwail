@@ -483,7 +483,7 @@ RUST_ACCESSOR(SvMainInvFacts_sizeof)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_max_clients)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_ex_size)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_ex_next)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_client_ex_inventory)
+RUST_ACCESSOR(SvMainInvFacts_offsetof_edict_v)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_skybox_size)
 /* E2 / slice E: sv_main_spawn.rs's facts table, ints then size_ts, so
  * wasm32's 4-byte size_t moves every offset after ss_active */
@@ -938,7 +938,7 @@ int main (void)
 	OFF(sv_main_inv_facts_t, max_clients, SvMainInvFacts, max_clients);
 	OFF(sv_main_inv_facts_t, ex_size, SvMainInvFacts, ex_size);
 	OFF(sv_main_inv_facts_t, ex_next, SvMainInvFacts, ex_next);
-	OFF(sv_main_inv_facts_t, client_ex_inventory, SvMainInvFacts, client_ex_inventory);
+	OFF(sv_main_inv_facts_t, edict_v, SvMainInvFacts, edict_v);
 	OFF(sv_main_inv_facts_t, skybox_size, SvMainInvFacts, skybox_size);
 	/* E2 / slice E */
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);

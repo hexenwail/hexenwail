@@ -87,7 +87,7 @@ size_t	SvMainInvFacts_sizeof (void);
 size_t	SvMainInvFacts_offsetof_max_clients (void);
 size_t	SvMainInvFacts_offsetof_ex_size (void);
 size_t	SvMainInvFacts_offsetof_ex_next (void);
-size_t	SvMainInvFacts_offsetof_client_ex_inventory (void);
+size_t	SvMainInvFacts_offsetof_edict_v (void);
 size_t	SvMainInvFacts_offsetof_skybox_size (void);
 /* the engine's own C, renamed by the runner and wrapped below */
 const char *real_COM_Parse (const char *data);
@@ -609,9 +609,6 @@ static int check_facts (void)
 	CKZ (ex_item_id, offsetof (ex_inventory_page_t, item_id));
 	CKZ (ex_item_cnt, offsetof (ex_inventory_page_t, item_cnt));
 	CKZ (ex_next, offsetof (ex_inventory_page_t, next));
-	CKZ (client_size, sizeof (client_t));
-	CKZ (client_active, offsetof (client_t, active));
-	CKZ (client_ex_inventory, offsetof (client_t, ex_inventory));
 	CKZ (edict_v, offsetof (edict_t, v));
 	CKZ (v_message, offsetof (entvars_t, message));
 	CKZ (v_netname, offsetof (entvars_t, netname));
@@ -624,7 +621,7 @@ static int check_facts (void)
 	    SvMainInvFacts_offsetof_max_clients () != offsetof (sv_main_inv_facts_t, max_clients) ||
 	    SvMainInvFacts_offsetof_ex_size () != offsetof (sv_main_inv_facts_t, ex_size) ||
 	    SvMainInvFacts_offsetof_ex_next () != offsetof (sv_main_inv_facts_t, ex_next) ||
-	    SvMainInvFacts_offsetof_client_ex_inventory () != offsetof (sv_main_inv_facts_t, client_ex_inventory) ||
+	    SvMainInvFacts_offsetof_edict_v () != offsetof (sv_main_inv_facts_t, edict_v) ||
 	    SvMainInvFacts_offsetof_skybox_size () != offsetof (sv_main_inv_facts_t, skybox_size)) {
 		printf ("facts mismatch: sv_main_inv_facts_t's layout differs from SvMainInvFacts\n");
 		bad = 1;
