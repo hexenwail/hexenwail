@@ -1,0 +1,480 @@
+case 0 mode=0 world=0 globals=0 input=} tail
+consumed 1
+{
+}
+free=1 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664
+globals 4096 128:20
+hunk 0
+status 0
+case 1 mode=0 world=0 globals=0 input=_editor x }
+consumed 11
+{
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664
+globals 4096 128:20
+hunk 0
+status 0
+case 2 mode=0 world=0 globals=0 input=// skip
+ classname "thing" angle -45.75 light -0 text "a\nb\q\\c\" target 2 property light_lev think use } next
+console 3: PR_AllocStringSlots: realloc'ing for 256 slots
+allocate 6 string
+allocate 11 string
+consumed 106
+{
+"classname" "thing"
+"angles" "0.000000 -45.750000 0.000000"
+"light_lev" "-0.000000"
+"text" "a
+b\\c\"
+"target" "0"
+"property" "light_lev"
+"think" "use"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 112:ffffffff 122:37c2 131:80feffffff1008 140:20 144:01
+globals 4096 128:20
+hunk 17 0:7468696e67 6:610a625c5c635c
+status 0
+case 3 mode=0 world=0 globals=0 input=angles "1  3" "light_lev  " -1.75e2 fog x "angle " 8 }
+console 0: 'fog' is not a field
+console 0: 'angle' is not a field
+consumed 54
+{
+"angles" "1.000000 0.000000 3.000000"
+"light_lev" "-175.000000"
+}
+free=0 dropped=2 midi= cd=1 token=}
+quake=0/0/
+vars 664 118:803f 126:4040 130:2fc3
+globals 4096 128:20
+hunk 0
+status 0
+case 4 mode=0 world=0 globals=0 input=angles "1 2 3" angles "4	5 6" angles "" }
+console 2: Avoided reading garbage for "angles" "4	5 6"
+console 2: Avoided reading garbage for "angles" ""
+consumed 41
+{
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664
+globals 4096 128:20
+hunk 0
+status 0
+case 5 mode=0 world=0 globals=0 input=angle 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005 angles "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004 3 4" text 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008 5 }
+console 2: Avoided reading garbage for "angles" "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004 3 4"
+console 3: PR_AllocStringSlots: realloc'ing for 256 slots
+allocate 1024 string
+console 0: '000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' is not a field
+consumed 1651
+{
+"text" "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+}
+free=0 dropped=1 midi= cd=1 token=}
+quake=0/0/
+vars 664 132:ffffffff
+globals 4096 128:20
+hunk 1024 0:303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030
+status 0
+case 6 mode=0 world=1 globals=0 input=sky 123 skyname a qlsky b skyfog c fog d wad e mapversion f _sky g bad h }
+console 0: 'bad' is not a field
+consumed 74
+{
+"light_lev" "1.000000"
+"sky" "123.000000"
+}
+free=0 dropped=1 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:803f 162:f642
+globals 4096 128:20
+hunk 0
+status 0
+case 7 mode=0 world=1 globals=0 input=miDi "midi name" cD 260 sounds 7 worldtype 2 }
+consumed 46
+{
+"light_lev" "1.000000"
+"sounds" "7.000000"
+"worldtype" "2.000000"
+}
+free=0 dropped=0 midi=midi name cd=7 token=}
+quake=0/2/
+vars 664 130:803f 150:e040 159:40
+globals 4096 128:20
+hunk 0
+status 0
+case 8 mode=4 world=1 globals=0 input=CD 4 sounds 7 worldtype 2 }
+consumed 27
+{
+"light_lev" "1.000000"
+"sounds" "7.000000"
+"worldtype" "2.000000"
+}
+free=0 dropped=0 midi= cd=4 token=}
+quake=0/0/
+vars 664 130:803f 150:e040 159:40
+globals 4096 128:20
+hunk 0
+status 0
+case 9 mode=0 world=0 globals=0 input=sounds 7 worldtype 2 }
+consumed 22
+{
+"sounds" "7.000000"
+"worldtype" "2.000000"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 150:e040 159:40
+globals 4096 128:20
+hunk 0
+status 0
+case 10 mode=7 world=1 globals=0 input=pointer 123 nothing 333 }
+consumed 25
+{
+"light_lev" "1.000000"
+"pointer" "bad type 7"
+"nothing" "void"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:803f 164:01 168:01
+globals 4096 128:20
+hunk 0
+status 0
+case 11 mode=8 world=0 globals=0 input=classname door angle 180 text msg target 1 think use property light_lev }
+console 3: PR_AllocStringSlots: realloc'ing for 256 slots
+allocate 5 string
+allocate 4 string
+consumed 73
+{
+"classname" "door"
+"angles" "0.000000 180.000000 0.000000"
+"text" "msg"
+"target" "1"
+"property" "light_lev"
+"think" "use"
+}
+allocate 5 string
+allocate 4 string
+{
+"classname" "door"
+"angles" "0.000000 180.000000 0.000000"
+"text" "msg"
+"target" "1"
+"property" "light_lev"
+"think" "use"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 112:fdffffff 122:3443 132:fcffffff0804 140:20 144:01
+globals 4096 128:20
+hunk 18 0:646f6f72 5:6d7367 9:646f6f72 14:6d7367
+status 0
+case 12 mode=0 world=0 globals=1 input=time 0.123456789 mapname "map\nname" self 2 direction "1 2 3" unsaved -7 use use attr light_lev bogus 11 }
+console 3: PR_AllocStringSlots: realloc'ing for 256 slots
+allocate 10 string
+console 0: 'bogus' is not a global
+{
+"time" "0.123457"
+"mapname" "map
+name"
+"self" "2"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:803f
+globals 4096 0:ead6fc3dffffffff1008 14:803f 19:40 22:4040 26:e0c001 32:20 128:20
+hunk 10 0:6d61700a6e616d65
+status 0
+case 13 mode=0 world=0 globals=1 input=time -0 direction "5" }
+console 2: Avoided reading garbage for "direction" "5"
+{
+"time" "-0.000000"
+"mapname" ""
+"self" "0"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:803f
+globals 4096 3:80 14:a040 128:20
+hunk 0
+status 0
+case 14 mode=0 world=0 globals=1 input=abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz 77 }
+console 0: 'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk' is not a global
+{
+"time" "0.000000"
+"mapname" ""
+"self" "0"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:803f
+globals 4096 128:20
+hunk 0
+status 0
+case 15 mode=0 world=0 globals=0 input=angle 000000000000000000000000000000045 }
+consumed 41
+{
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664
+globals 4096 128:20
+hunk 0
+status 0
+case 16 mode=0 world=0 globals=0 input=angles "0 0 -0" light -0 text "" }
+console 3: PR_AllocStringSlots: realloc'ing for 256 slots
+allocate 1 string
+consumed 34
+{
+"angles" "0.000000 0.000000 -0.000000"
+"light_lev" "-0.000000"
+"text" ""
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 127:80 131:80ffffffff
+globals 4096 128:20
+hunk 1
+status 0
+case 17 mode=0 world=0 globals=1 input=time 1
+fatal: ED_ParseGlobals: EOF without closing brace
+free=0 dropped=0 midi= cd=1 token=
+quake=0/0/
+vars 664 130:803f
+globals 4096 2:803f 128:20
+hunk 0
+status 42
+case 18 mode=0 world=0 globals=1 input=mapname }
+fatal: ED_ParseGlobals: closing brace without data
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:803f
+globals 4096 128:20
+hunk 0
+status 42
+case 19 mode=0 world=0 globals=1 input=use unknown }
+console 0: Can't find function unknown
+fatal: ED_ParseGlobals: parse error
+free=0 dropped=0 midi= cd=1 token=unknown
+quake=0/0/
+vars 664 130:803f
+globals 4096 128:20
+hunk 0
+status 42
+case 20 mode=0 world=0 globals=0 input=key
+fatal: ED_ParseEdict: EOF without closing brace
+free=0 dropped=0 midi= cd=1 token=
+quake=0/0/
+vars 664
+globals 4096 128:20
+hunk 0
+status 42
+case 21 mode=0 world=0 globals=0 input=classname test light }
+console 3: PR_AllocStringSlots: realloc'ing for 256 slots
+allocate 5 string
+fatal: ED_ParseEdict: closing brace without data
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 112:ffffffff
+globals 4096 128:20
+hunk 5 0:74657374
+status 42
+case 22 mode=0 world=0 globals=0 input=target -1 }
+fatal: EDICT_NUM: bad number -1
+free=0 dropped=0 midi= cd=1 token=-1
+quake=0/0/
+vars 664
+globals 4096 128:20
+hunk 0
+status 42
+case 23 mode=0 world=0 globals=0 input=property nonexistent }
+console 0: Can't find field nonexistent
+fatal: ED_ParseEdict: parse error
+free=0 dropped=0 midi= cd=1 token=nonexistent
+quake=0/0/
+vars 664
+globals 4096 128:20
+hunk 0
+status 42
+case 24 mode=0 world=0 globals=0 input=think nonexistent }
+console 0: Can't find function nonexistent
+fatal: ED_ParseEdict: parse error
+free=0 dropped=0 midi= cd=1 token=nonexistent
+quake=0/0/
+vars 664
+globals 4096 128:20
+hunk 0
+status 42
+case 25 mode=5 world=0 globals=0 input=classname foo }
+console 3: PR_AllocStringSlots: realloc'ing for 256 slots
+allocate 4 string
+consumed 15
+{
+"classname" "foo"
+fatal: PR_GetString: invalid string offset 54321
+
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 112:ffffffff
+globals 4096 128:20
+hunk 4 0:666f6f
+status 42
+case 26 mode=6 world=0 globals=0 input=light 5 }
+consumed 9
+{
+"light_lev" "5.000000"
+"text" fatal: PR_GetString: invalid string offset -1234
+
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:a0402efbffff
+globals 4096 128:20
+hunk 0
+status 42
+case 27 mode=3 world=1 globals=0 input=message "the key" sounds 8 worldtype 1 }
+consumed 40
+{
+"light_lev" "1.000000"
+}
+free=0 dropped=0 midi= cd=8 token=}
+quake=8/1/the key
+vars 664 130:803f
+globals 4096 128:20
+hunk 0
+status 0
+case 28 mode=1 world=1 globals=0 input=message "Quake text" sounds 9 think qc.use }
+consumed 44
+{
+"light_lev" "1.000000"
+"think" "qc.use"
+"qc.sounds" "9.000000"
+}
+free=0 dropped=0 midi= cd=9 token=}
+quake=0/0/Quake text
+vars 664 130:803f 144:03 150:1041
+globals 4096 128:20
+hunk 0
+status 0
+case 29 mode=1 world=0 globals=0 input=think use }
+consumed 11
+{
+"think" "use"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 144:01
+globals 4096 128:20
+hunk 0
+status 0
+case 30 mode=1 world=0 globals=1 input=qc.program 65535:50000 use qc.use }
+{
+"qc.program" "65535:50000"
+"time" "0.000000"
+"mapname" ""
+"self" "0"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:803f
+globals 4096 28:03 128:20
+hunk 0
+status 0
+case 31 mode=1 world=0 globals=0 input=think qc.absent }
+console 0: Can't find function qc.absent
+fatal: ED_ParseEdict: parse error
+free=0 dropped=0 midi= cd=1 token=qc.absent
+quake=0/0/
+vars 664
+globals 4096 128:20
+hunk 0
+status 42
+case 32 mode=2 world=0 globals=0 input=think qc.other }
+consumed 16
+{
+"think" "qc.other"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 144:02
+globals 4096 128:20
+hunk 0
+status 0
+case 33 mode=1 world=0 globals=1 input=qc.program 65535:50000 time 3 }
+{
+"qc.program" "65535:50000"
+"time" "3.000000"
+"mapname" ""
+"self" "0"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:803f
+globals 4096 2:4040 128:20
+hunk 0
+status 0
+case 34 mode=2 world=0 globals=1 input=time 3 qc.player 65535:50000 }
+{
+"qc.player" "65535:50000"
+"time" "3.000000"
+"mapname" ""
+"self" "0"
+}
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:803f
+globals 4096 2:4040 128:20
+hunk 0
+status 0
+case 35 mode=1 world=0 globals=1 input=qc.program 1:2 }
+fatal: Crossover save requires matching Hexen II and Quake gamecode
+free=0 dropped=0 midi= cd=1 token=1:2
+quake=0/0/
+vars 664 130:803f
+globals 4096 128:20
+hunk 0
+status 42
+case 36 mode=2 world=0 globals=1 input=qc.player 065535:50000 }
+fatal: Quake player save requires matching Hexen II and Quake gamecode
+free=0 dropped=0 midi= cd=1 token=065535:50000
+quake=0/0/
+vars 664 130:803f
+globals 4096 128:20
+hunk 0
+status 42
+case 37 mode=1 world=0 globals=1 input=time 3 }
+fatal: Not a crossover save; load it outside the Quake crossover mode
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:803f
+globals 4096 2:4040 128:20
+hunk 0
+status 42
+case 38 mode=2 world=0 globals=1 input=}
+fatal: Not a Quake player save; load it outside the Quake player mode
+free=0 dropped=0 midi= cd=1 token=}
+quake=0/0/
+vars 664 130:803f
+globals 4096 128:20
+hunk 0
+status 42
+case 39 mode=1 world=0 globals=1 input=qc.player 65535:50000 }
+fatal: This save is from the Quake player mode (Mods > Quake > Reverse crossover, or -quakeplayer)
+free=0 dropped=0 midi= cd=1 token=65535:50000
+quake=0/0/
+vars 664 130:803f
+globals 4096 128:20
+hunk 0
+status 42
+case 40 mode=2 world=0 globals=1 input=qc.program 65535:50000 }
+fatal: This save is from the Quake crossover mode (Mods > Quake, or -quakecross)
+free=0 dropped=0 midi= cd=1 token=65535:50000
+quake=0/0/
+vars 664 130:803f
+globals 4096 128:20
+hunk 0
+status 42
