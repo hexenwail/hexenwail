@@ -139,6 +139,7 @@ extern "C" {
 
 pub const PROTOCOL_RAVEN_111: i32 = 18;
 pub const PROTOCOL_RAVEN_112: i32 = 19;
+pub const PROTOCOL_UQE_113: i32 = 20;
 pub const PROTOCOL_UH2_114: i32 = 21;
 pub const PROTOCOL_HEXENWAIL_1: i32 = 100;
 #[cfg(feature = "engine_storage")]

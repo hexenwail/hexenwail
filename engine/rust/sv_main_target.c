@@ -119,8 +119,6 @@ void SV_CreateBaseline (void)
 
 const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 {
-	PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113,
-	PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1,
 	svc_print, svc_serverinfo, svc_cdtrack, svc_midi_name, svc_mod_name,
 	svc_skybox, svc_setview, svc_signonnum, svc_spawnbaseline, svc_stufftext,
 	GAME_COOP, GAME_DEATHMATCH,
@@ -190,7 +188,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 #endif
 	_PRINT_NORMAL, _PRINT_DEVEL, _PRINT_SAFE,
 	MAPCHECK_FAILED, MAPCHECK_PARTIAL, MAPCHECK_OK, MAPCHECK_NA,
-	PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1,
 	MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, MAX_OSPATH,
 	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS, MAX_ITEMS_EX, MAX_INVENTORY_EX_PAGES,
 	SOLID_BSP, MOVETYPE_PUSH, ss_loading, ss_active,
@@ -215,8 +212,6 @@ const sv_main_init_facts_t SvMainInit_TargetFacts =
 #else
 	0,
 #endif
-	PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113,
-	PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1,
 	MAX_MODELS, HW_VERSION_NUM, FS_USERDIR,
 	sizeof (localmodels[0]),
 	sizeof(server_t), sizeof(server_static_t), sizeof(client_t),

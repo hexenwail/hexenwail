@@ -67,6 +67,9 @@
 //     QuakeC only store valid function numbers there; the port indexes the
 //     same way and reads the same byte.
 
+use crate::server_client_h2::{
+    PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
+};
 use crate::server_client_h2::{is_js19, pr_functions, sv, sv_protocol, sv_protocol_userset};
 use crate::sv_settings_h2 as settings;
 use core::ffi::{c_char, c_int, c_uint, c_void};
@@ -80,11 +83,6 @@ pub struct SvMainInitFacts {
     pub print_safe: c_int,
     pub print_termonly: c_int,
     pub print_diag_sys: c_int,
-    pub protocol_raven_111: c_int,
-    pub protocol_raven_112: c_int,
-    pub protocol_uqe_113: c_int,
-    pub protocol_uh2_114: c_int,
-    pub protocol_hexenwail_1: c_int,
     pub max_models: c_int,
     pub hw_version_num: c_int,
     pub fs_userdir: c_int,
@@ -242,11 +240,11 @@ unsafe extern "C" fn sv_protocol_f() {
                 CON_Printf(
                     normal,
                     c"sv_protocol must be %i, %i, %i, %i or %i\n".as_ptr(),
-                    f.protocol_raven_111,
-                    f.protocol_raven_112,
-                    f.protocol_uqe_113,
-                    f.protocol_uh2_114,
-                    f.protocol_hexenwail_1,
+                    PROTOCOL_RAVEN_111,
+                    PROTOCOL_RAVEN_112,
+                    PROTOCOL_UQE_113,
+                    PROTOCOL_UH2_114,
+                    PROTOCOL_HEXENWAIL_1,
                 );
                 return;
             }
@@ -389,11 +387,11 @@ pub unsafe extern "C" fn SV_Init() {
         Sys_Error(
             c"Bad protocol version request %i. Accepted values: %i, %i, %i, %i, %i.".as_ptr(),
             *protocol,
-            f.protocol_raven_111,
-            f.protocol_raven_112,
-            f.protocol_uqe_113,
-            f.protocol_uh2_114,
-            f.protocol_hexenwail_1,
+            PROTOCOL_RAVEN_111,
+            PROTOCOL_RAVEN_112,
+            PROTOCOL_UQE_113,
+            PROTOCOL_UH2_114,
+            PROTOCOL_HEXENWAIL_1,
         );
     }
     if f.print_diag_sys != 0 {

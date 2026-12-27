@@ -84,6 +84,7 @@
 use crate::cvar::CvarC;
 use crate::sv_settings_h2::{coop, deathmatch};
 use crate::edict_h2::Edict;
+use crate::server_client_h2::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
 use crate::server_client_h2::{map::{ClientState2, Item}, InventoryPage};
 use crate::server_client_h2::{self as server, host_client, is_js19, pr_functions, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
@@ -117,8 +118,6 @@ pub struct SvMainSpawnFacts {
     pub mapcheck_partial: c_int,
     pub mapcheck_ok: c_int,
     pub mapcheck_na: c_int,
-    pub protocol_uh2_114: c_int,
-    pub protocol_hexenwail_1: c_int,
     pub min_edicts: c_int,
     pub max_edicts: c_int,
     pub max_models: c_int,
@@ -785,7 +784,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
             fi += 1;
         }
         if needs_114 {
-            sv_protocol = f.protocol_uh2_114;
+            sv_protocol = PROTOCOL_UH2_114;
             CON_Printf(
                 normal,
                 c"Progs uses extended builtins \xe2\x80\x94 auto-upgraded to protocol %d\n".as_ptr(),
@@ -794,7 +793,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         }
 
         if PR_HasField(c"alpha".as_ptr()) != 0 {
-            sv_protocol = f.protocol_hexenwail_1;
+            sv_protocol = PROTOCOL_HEXENWAIL_1;
             CON_Printf(
                 normal,
                 c"Progs uses .alpha \xe2\x80\x94 auto-upgraded to protocol %d\n".as_ptr(),
