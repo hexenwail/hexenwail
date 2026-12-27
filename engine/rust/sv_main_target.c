@@ -11,20 +11,7 @@
 
 #include "sv_sound_target.inc"
 
-const sv_main_ents_facts_t SvMainEnts_TargetFacts =
-{
-	offsetof (qmodel_t, numleafs),
-	CLEAR_LIMIT, MAX_CLEAR_EDICTS_PER_MSG,
-	ENT_CLEARED, EF_NODRAW, EF_MUZZLEFLASH, FL_CLIENT, FL_CLASS_DEPENDENT,
-	MOVETYPE_FLYMISSILE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_BOUNCE, MOVETYPE_STEP,
-	CONTENTS_SOLID, ENTALPHA_DEFAULT, MAX_QPATH,
-	svc_reference, svc_clear_edicts,
-	U_MOREBITS, U_ORIGIN1, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_NOLERP, U_FRAME,
-	U_SIGNAL, U_MODEL, U_CLEAR_ENT, U_LONGENTITY, U_MOREBITS2, U_SKIN,
-	U_EFFECTS, U_SCALE, U_COLORMAP, U_ALPHA,
-};
-
-
+const size_t SvMain_ModelNumleafs = offsetof (qmodel_t, numleafs);
 COMPILE_TIME_ASSERT(h2_pvs_capacity, MAX_MAP_LEAFS == 65535);
 
 COMPILE_TIME_ASSERT(inventory_slots, MAX_INVENTORY_EX == 32 && MAX_QPATH == 64);
