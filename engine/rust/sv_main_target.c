@@ -183,7 +183,6 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 const sv_main_inv_facts_t SvMainInv_TargetFacts =
 {
 	MAX_INVENTORY_EX, MAX_INVENTORY_EX_PAGES, MAX_CLIENTS, EOF,
-	offsetof (edict_t, v), V(message), V(netname),
 	offsetof (qmodel_t, entities), sizeof (((server_t *)0)->skybox)
 };
 

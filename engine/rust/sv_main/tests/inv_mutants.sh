@@ -87,8 +87,8 @@ mutants=(
 	'LEVEL|message 0 is a string|s/idx > 0/idx >= 0/'
 	'LEVEL|the last string unreachable|s/idx <= count/idx < count/'
 	'LEVEL|strings indexed from 1|s/Host_GetString\(idx - 1\)/Host_GetString(idx)/'
-	'LEVEL|message converted by Rust as|s/\Qcvt_c(*v.add(f.v_message).cast::<f32>())\E/*v.add(f.v_message).cast::<f32>() as c_int/'
-	'LEVEL|netname read from message|s/f\.v_netname/f.v_message/'
+	'LEVEL|message converted by Rust as|s/\Qcvt_c(message)\E/message as c_int/'
+	'KILL|netname read from message|s/\Q(*world).v.netname\E/(*world).v.message.to_bits() as c_int/'
 	# SV_SaveSpawnparms
 	'KILL|serverflags converted by Rust as|s/= cvt_c\(\*sv_globals\.serverflags\);/= *sv_globals.serverflags as c_int;/'
 	'KILL|serverflags not saved|s/\n    svs\.serverflags = cvt_c\(\*sv_globals\.serverflags\);\n/\n/'

@@ -130,9 +130,6 @@ pub struct SvMainInvFacts {
     pub max_inventory_ex_pages: c_int,
     pub max_clients: c_int,
     pub eof: c_int,
-    pub edict_v: usize,
-    pub v_message: usize,
-    pub v_netname: usize,
     pub qmodel_entities: usize,
     pub skybox_size: usize,
 }
@@ -156,12 +153,8 @@ accessor!(
     core::mem::offset_of!(SvMainInvFacts, eof)
 );
 accessor!(
-    SvMainInvFacts_offsetof_v_netname,
-    core::mem::offset_of!(SvMainInvFacts, v_netname)
-);
-accessor!(
-    SvMainInvFacts_offsetof_edict_v,
-    core::mem::offset_of!(SvMainInvFacts, edict_v)
+    SvMainInvFacts_offsetof_qmodel_entities,
+    core::mem::offset_of!(SvMainInvFacts, qmodel_entities)
 );
 accessor!(
     SvMainInvFacts_offsetof_skybox_size,
@@ -407,7 +400,8 @@ pub unsafe extern "C" fn INV_UpdateExItem(
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
-    levelname::resolve(sv.map.edicts.cast::<u8>().add(facts().edict_v), || host_string_count)
+    let world = sv.map.edicts;
+    levelname::resolve((*world).v.message, || host_string_count, || (*world).v.netname)
 }
 
 /// `SV_SaveSpawnparms`: svs.serverflags from the progs global; the client

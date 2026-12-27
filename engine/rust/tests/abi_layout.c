@@ -482,8 +482,7 @@ RUST_ACCESSOR(SvMainTargetFacts_offsetof_default_sound_packet_attenuation)
 RUST_ACCESSOR(SvMainInvFacts_sizeof)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_max_clients)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_eof)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_v_netname)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_edict_v)
+RUST_ACCESSOR(SvMainInvFacts_offsetof_qmodel_entities)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_skybox_size)
 /* E2 / slice E: sv_main_spawn.rs's facts table, ints then size_ts, so
  * wasm32's 4-byte size_t moves every offset after ss_active */
@@ -936,8 +935,7 @@ int main (void)
 	SIZE(sv_main_inv_facts_t, SvMainInvFacts);
 	OFF(sv_main_inv_facts_t, max_clients, SvMainInvFacts, max_clients);
 	OFF(sv_main_inv_facts_t, eof, SvMainInvFacts, eof);
-	OFF(sv_main_inv_facts_t, v_netname, SvMainInvFacts, v_netname);
-	OFF(sv_main_inv_facts_t, edict_v, SvMainInvFacts, edict_v);
+	OFF(sv_main_inv_facts_t, qmodel_entities, SvMainInvFacts, qmodel_entities);
 	OFF(sv_main_inv_facts_t, skybox_size, SvMainInvFacts, skybox_size);
 	/* E2 / slice E */
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
