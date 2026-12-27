@@ -135,11 +135,10 @@ extern "C" {
 }
 
 extern "C" {
-    fn Loop_TargetDedicated() -> c_int;
-    fn Loop_TargetServerActive() -> c_int;
-    fn Loop_TargetMapName() -> *const c_char;
-    fn Loop_TargetMaxClients() -> c_int;
-    fn Loop_TargetHostname() -> *const c_char;
+    fn H2Dgram_ServerActive() -> c_int;
+    fn H2Dgram_Map() -> *const c_char;
+    fn H2Dgram_MaxClients() -> c_int;
+    static mut hostname: crate::cvar::CvarC;
     static mut hostCacheCount: c_int;
     static mut hostcache: [HostCache; 8];
     static net_activeconnections: c_int;
@@ -155,22 +154,22 @@ static mut LOOP_CLIENT: *mut QSocket = ptr::null_mut();
 static mut LOOP_SERVER: *mut QSocket = ptr::null_mut();
 
 #[no_mangle]
-pub unsafe extern "C" fn Loop_Init() -> c_int { if Loop_TargetDedicated() != 0 { -1 } else { 0 } }
+pub unsafe extern "C" fn Loop_Init() -> c_int { if crate::client_static::dedicated() { -1 } else { 0 } }
 #[no_mangle]
 pub unsafe extern "C" fn Loop_Shutdown() {}
 #[no_mangle]
 pub unsafe extern "C" fn Loop_Listen(_state: c_int) {}
 #[no_mangle]
 pub unsafe extern "C" fn Loop_SearchForHosts(_xmit: c_int) {
-    if Loop_TargetServerActive() == 0 { return; }
+    if H2Dgram_ServerActive() == 0 { return; }
     hostCacheCount = 1;
-    let host = Loop_TargetHostname();
+    let host = hostname.string;
     let cache = &raw mut hostcache[0];
     let name = if strcmp(host, c"UNNAMED".as_ptr()) == 0 { c"local".as_ptr() } else { host };
     strcpy((*cache).name.as_mut_ptr(), name);
-    strcpy((*cache).map.as_mut_ptr(), Loop_TargetMapName());
+    strcpy((*cache).map.as_mut_ptr(), H2Dgram_Map());
     (*cache).users = net_activeconnections;
-    (*cache).maxusers = Loop_TargetMaxClients();
+    (*cache).maxusers = H2Dgram_MaxClients();
     (*cache).driver = net_driverlevel;
     strcpy((*cache).cname.as_mut_ptr(), c"local".as_ptr());
 }

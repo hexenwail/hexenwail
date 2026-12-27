@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Compile the same modules as the two net_win_h2 engine archives.
+#[cfg(not(feature = "h2ded_target"))]
+#[path = "../../src/client_static.rs"]
+mod client_static;
+#[cfg(not(feature = "h2ded_target"))]
+#[path = "../../src/fs_handle.rs"]
+mod quakefs;
+#[path = "../../src/cvar.rs"]
+mod cvar;
 #[path = "../../src/net_bsd_h2.rs"]
 pub mod net_bsd_h2;
 #[path = "../../src/net_ipv4.rs"]

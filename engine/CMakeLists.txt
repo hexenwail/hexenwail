@@ -1517,7 +1517,6 @@ if(BUILD_TESTING)
 endif()
 
 engine_rs_attach(${EXECUTABLE_NAME} client ${RUST_ENGINE_CLIENT_FEATURES})
-target_sources(${EXECUTABLE_NAME} PRIVATE ${RUST_ENGINE_RS_DIR}/net_loop_h2_target.c)
 
 #============================================================================
 # Link Libraries

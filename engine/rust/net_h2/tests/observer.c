@@ -211,7 +211,13 @@ static void tables(void)
 }
 
 #ifndef SERVERONLY
+#ifdef GENERATE
 client_static_t cls;
+#else
+int H2Dgram_ServerActive(void) { return sv.active; }
+const char *H2Dgram_Map(void) { return sv.name; }
+int H2Dgram_MaxClients(void) { return svs.maxclients; }
+#endif
 server_t sv;
 server_static_t svs;
 cvar_t hostname = {"hostname", "UNNAMED", CVAR_NONE};

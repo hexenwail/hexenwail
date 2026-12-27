@@ -10,9 +10,6 @@ fn main() {
     let mut files = vec!["tests/observer.c", "../net_dgrm_h2_target.c", "../../h2shared/common.c"];
     if cfg!(feature = "net_lifecycle_h2") {
         files.push("../../../common/qsnprint.c");
-        if !cfg!(feature = "h2ded_target") {
-            files.push("../net_loop_h2_target.c");
-        }
     }
     for file in files {
         let obj = out.join(std::path::Path::new(file).file_stem().unwrap()).with_extension("o");

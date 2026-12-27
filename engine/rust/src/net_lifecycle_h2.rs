@@ -159,7 +159,6 @@ pub(crate) mod client {
         static mut slistInProgress: c_int;
         static mut slistSilent: c_int;
         static mut slistLocal: c_int;
-        fn Loop_TargetDedicated() -> c_int;
         fn H2Dgram_ServerActive() -> c_int;
         fn H2Dgram_MaxClients() -> c_int;
         fn H2Net_SetMaxClients(count: c_int);
@@ -168,7 +167,7 @@ pub(crate) mod client {
         fn q_snprintf(buf: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
     }
 
-    pub(super) unsafe fn dedicated() -> bool { Loop_TargetDedicated() != 0 }
+    pub(super) use crate::client_static::dedicated;
     pub(super) unsafe fn listening() -> bool { net_listening != 0 }
 
     pub(super) unsafe fn register_commands() {

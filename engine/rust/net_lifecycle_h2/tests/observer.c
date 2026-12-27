@@ -20,7 +20,9 @@ quakeparms_t *host_parms = &parms;
 server_static_t svs;
 server_t sv;
 #ifndef SERVERONLY
+#ifdef GENERATE
 client_static_t cls;
+#endif
 net_landriver_t net_landrivers[] = {{.name = "UDP"}, {.name = "Long service name"}};
 #endif
 static qsocket_t pool[5];
