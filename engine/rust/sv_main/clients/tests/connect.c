@@ -374,29 +374,6 @@ static int check_facts (void)
 		printf ("facts mismatch: engine_version = %f, header says %f\n",
 			f->engine_version, ENGINE_VERSION); bad = 1; }
 	CKZ (client_state2_size, sizeof (client_state2_t));
-	CKZ (edict_v, offsetof (edict_t, v));
-	CKZ (edict_baseline, offsetof (edict_t, baseline));
-	CKZ (edict_free, offsetof (edict_t, free));
-	CKZ (v_origin, offsetof (entvars_t, origin));
-	CKZ (v_angles, offsetof (entvars_t, angles));
-	CKZ (v_model, offsetof (entvars_t, model));
-	CKZ (v_modelindex, offsetof (entvars_t, modelindex));
-	CKZ (v_frame, offsetof (entvars_t, frame));
-	CKZ (v_skin, offsetof (entvars_t, skin));
-	CKZ (v_scale, offsetof (entvars_t, scale));
-	CKZ (v_drawflags, offsetof (entvars_t, drawflags));
-	CKZ (v_abslight, offsetof (entvars_t, abslight));
-	CKZ (es_origin, offsetof (entity_state_t, origin));
-	CKZ (es_angles, offsetof (entity_state_t, angles));
-	CKZ (es_modelindex, offsetof (entity_state_t, modelindex));
-	CKZ (es_frame, offsetof (entity_state_t, frame));
-	CKZ (es_colormap, offsetof (entity_state_t, colormap));
-	CKZ (es_skin, offsetof (entity_state_t, skin));
-	CKZ (es_scale, offsetof (entity_state_t, scale));
-	CKZ (es_drawflags, offsetof (entity_state_t, drawflags));
-	CKZ (es_abslight, offsetof (entity_state_t, abslight));
-	CKZ (es_alpha, offsetof (entity_state_t, alpha));
-	CKZ (es_clearcount, offsetof (entity_state_t, ClearCount));
 #if !defined(SERVERONLY) && defined(GLQUAKE)
 	CKZ (qmodel_ex_flags, offsetof (qmodel_t, ex_flags));
 	CKZ (qmodel_glow_settings, offsetof (qmodel_t, glow_settings));

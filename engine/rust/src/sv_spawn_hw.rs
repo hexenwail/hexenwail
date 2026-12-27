@@ -74,8 +74,7 @@ mod model_index;
 
 #[path = "sv_baseline.rs"]
 mod baseline;
-type BaselineField = c_int;
-type BaselineModel = c_int;
+use crate::sv_appearance::{light_byte, percent_byte};
 
 #[path = "sv_spawn_edicts.rs"]
 mod edicts;
@@ -391,7 +390,12 @@ unsafe fn create_baseline() -> VmResult<()> {
         if number > f.max_clients && *at::<f32>(e, f.v_modelindex) == 0.0 {
             continue;
         }
-        baseline::init(e, e);
+        for (src, dst) in [(f.v_origin, f.es_origin), (f.v_angles, f.es_angles)] {
+            *at::<[f32; 3]>(e, dst) = *at::<[f32; 3]>(e, src);
+        }
+        let frame = *at::<f32>(e, f.v_frame);
+        *at::<c_int>(e, f.es_frame) = cvt_c(frame);
+        *at::<c_int>(e, f.es_skin) = cvt_c(*at(e, f.v_skin));
         if number > 0 && number <= f.max_clients {
             *at::<c_int>(e, f.es_colormap) = number;
             *at::<c_int>(e, f.es_modelindex) = model_index(c"models/paladin.mdl".as_ptr())?;
@@ -399,12 +403,19 @@ unsafe fn create_baseline() -> VmResult<()> {
             *at::<c_int>(e, f.es_colormap) = 0;
             *at::<c_int>(e, f.es_modelindex) = model_index(PR_GetString(*at::<c_int>(e, f.v_model)))?;
         }
-        baseline::appearance(e, e);
+        *at::<c_int>(e, f.es_scale) = percent_byte(*at(e, f.v_scale)) as c_int;
+        *at::<c_int>(e, f.es_drawflags) = cvt_c(*at(e, f.v_drawflags));
+        *at::<c_int>(e, f.es_abslight) = light_byte(*at(e, f.v_abslight)) as c_int;
         // baseline.alpha stays 0: see the note in the C original.
 
         flush_signon()?;
 
-        baseline::write(msg, f.spawnbaseline, number, e, |a| MSG_WriteAngle(msg, a));
+        baseline::write(
+            msg, f.spawnbaseline, number, *at(e, f.es_modelindex),
+            [f.es_frame, f.es_colormap, f.es_skin, f.es_scale, f.es_drawflags, f.es_abslight]
+                .map(|offset| *at::<c_int>(e, offset)),
+            at(e, f.es_origin), at(e, f.es_angles), |a| MSG_WriteAngle(msg, a),
+        );
     }
     Ok(())
 }

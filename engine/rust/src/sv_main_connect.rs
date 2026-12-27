@@ -22,9 +22,7 @@
 // hands those buffers to each client one per reliable message.  The C
 // originals moved verbatim into engine/rust/sv_main/tests/sv_main_connect_h2.c.
 //
-// Hexen II only, like the other sv_main_* slices.  The constants, the
-// client/server layouts and the globals come through
-// engine/rust/sv_main_target.c; the protocol numbers and per-protocol
+// Hexen II only. Target constants come from sv_main_target.c; protocol numbers and
 // limits through sv_main_sound.rs's SV_MaxDatagram/SV_MaxReliableMessage.
 //
 // C SEMANTICS KEPT
@@ -72,7 +70,8 @@ use crate::msg_io::{
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
-use crate::sv_appearance::entalpha_encode;
+use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
+use crate::c_cast::cvt_c;
 use crate::sv_main_sound::{js_protocol19, write_angle, SV_MaxDatagram, SV_MaxReliableMessage};
 
 #[path = "sv_model_index.rs"]
@@ -80,8 +79,6 @@ mod model_index;
 
 #[path = "sv_baseline.rs"]
 mod baseline;
-type BaselineField = u8;
-type BaselineModel = u16;
 
 /// sv_main_target.h's `sv_main_connect_facts_t`.
 #[repr(C)]
@@ -113,29 +110,6 @@ pub struct SvMainConnectFacts {
     pub qmodel_ex_flags: usize,
     pub qmodel_glow_settings: usize,
     pub client_state2_size: usize,
-    pub edict_v: usize,
-    pub edict_baseline: usize,
-    pub edict_free: usize,
-    pub v_origin: usize,
-    pub v_angles: usize,
-    pub v_frame: usize,
-    pub v_skin: usize,
-    pub v_scale: usize,
-    pub v_drawflags: usize,
-    pub v_abslight: usize,
-    pub v_model: usize,
-    pub v_modelindex: usize,
-    pub es_origin: usize,
-    pub es_angles: usize,
-    pub es_modelindex: usize,
-    pub es_frame: usize,
-    pub es_colormap: usize,
-    pub es_skin: usize,
-    pub es_scale: usize,
-    pub es_drawflags: usize,
-    pub es_abslight: usize,
-    pub es_alpha: usize,
-    pub es_clearcount: usize,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c (the facts table)
@@ -155,10 +129,6 @@ accessor!(
 accessor!(
     SvMainConnectFacts_offsetof_msg_spawnbaseline,
     core::mem::offset_of!(SvMainConnectFacts, msg_spawnbaseline)
-);
-accessor!(
-    SvMainConnectFacts_offsetof_es_clearcount,
-    core::mem::offset_of!(SvMainConnectFacts, es_clearcount)
 );
 
 /// printsys.h: Con_Printf is _PRINT_NORMAL, Con_DPrintf _PRINT_DEVEL.
@@ -214,17 +184,6 @@ extern "C" {
 #[inline(always)]
 unsafe fn facts() -> &'static SvMainConnectFacts {
     &*(&raw const SvMainConnect_TargetFacts)
-}
-
-#[path = "sv_edict_fields.rs"]
-mod fields;
-use fields::{vf, vi};
-
-/// edict_t's `free` qboolean at an absolute offset from the edict start
-/// (it is NOT in entvars_t).
-#[inline(always)]
-unsafe fn vb(ent: *mut u8, off: usize) -> c_int {
-    *(ent.add(off) as *mut c_int)
 }
 
 /// Copy a byte string into `buf`; returns bytes written.
@@ -846,48 +805,57 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
         return BaselineResult::ModelLimit;
     }
     let signon = &raw mut sv.map.signon;
-    let edicts = sv.map.edicts.cast::<u8>();
+    let edicts = sv.map.edicts;
     let edict_size = crate::server_client_h2::pr_edict_size as usize;
     let num_edicts = sv.map.num_edicts;
     let maxclients = svs.maxclients;
     let mut entnum = 0;
     while entnum < num_edicts {
-        let svent = edicts.add(entnum as usize * edict_size);
-        if vb(svent, f.edict_free) != 0 {
+        let svent = edicts.byte_add(entnum as usize * edict_size);
+        if (*svent).free != 0 {
             entnum += 1;
             continue;
         }
-        if entnum > maxclients && vf(svent, f.v_modelindex) == 0.0 {
+        if entnum > maxclients && (*svent).v.modelindex == 0.0 {
             entnum += 1;
             continue;
         }
 
         // create entity baseline
-        let baseline = svent.add(f.edict_baseline);
-        let vars = svent.add(f.edict_v);
-        baseline::init(vars, baseline);
-        baseline::appearance(vars, baseline);
-        let val = GetEdictFieldValue(svent, c"alpha".as_ptr());
-        *(baseline.add(f.es_alpha) as *mut u8) = if val.is_null() {
+        let baseline = &raw mut (*svent).baseline;
+        let vars = &raw const (*svent).v;
+        (*baseline).origin = (*vars).origin;
+        (*baseline).angles = (*vars).angles;
+        (*baseline).frame = cvt_c((*vars).frame) as u8;
+        (*baseline).skin = cvt_c((*vars).skin) as u8;
+        (*baseline).scale = percent_byte((*vars).scale) as u8;
+        (*baseline).drawflags = cvt_c((*vars).drawflags) as u8;
+        (*baseline).abslight = light_byte((*vars).abslight) as u8;
+        let val = GetEdictFieldValue(svent.cast(), c"alpha".as_ptr());
+        (*baseline).alpha = if val.is_null() {
             f.entalpha_default as u8
         } else {
             entalpha_encode(f.entalpha_default, *val)
         };
         if entnum > 0 && entnum <= maxclients {
-            *(baseline.add(f.es_colormap) as *mut u8) = entnum as u8;
-            *(baseline.add(f.es_modelindex) as *mut u16) = 0;
+            (*baseline).colormap = entnum as u8;
+            (*baseline).modelindex = 0;
         } else {
-            *(baseline.add(f.es_colormap) as *mut u8) = 0;
-            *(baseline.add(f.es_modelindex) as *mut u16) =
-                SV_ModelIndex(PR_GetString(vi(svent, f.v_model))) as u16;
+            (*baseline).colormap = 0;
+            (*baseline).modelindex = SV_ModelIndex(PR_GetString((*vars).model)) as i16;
         }
-        core::ptr::write_bytes(baseline.add(f.es_clearcount), 99, 32);
+        (*baseline).clear_count = [99; 32];
 
         // Keep the native reservation; a float-angle record is 11 + 3*(2+4).
         if !reserve_signon_space(if js { 29 } else { 24 }, js) {
             return BaselineResult::Full;
         }
-        baseline::write(signon, f.msg_spawnbaseline, entnum, baseline, |a| write_angle(signon, a, js));
+        let b = &*baseline;
+        baseline::write(
+            signon, f.msg_spawnbaseline, entnum, b.modelindex as u16 as c_int,
+            [b.frame, b.colormap, b.skin, b.scale, b.drawflags, b.abslight].map(c_int::from),
+            b.origin.as_ptr(), b.angles.as_ptr(), |a| write_angle(signon, a, js),
+        );
         entnum += 1;
     }
     BaselineResult::Ok
