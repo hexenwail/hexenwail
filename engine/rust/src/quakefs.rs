@@ -243,19 +243,9 @@ struct ContentDataC {
     numfiles: c_int,
 }
 
-/// `fshandle_t` from quakefs.h.
-#[repr(C)]
-pub struct FSHandleC {
-    pub file: *mut CFile,
-    pub pak: c_int,
-    pub start: c_long,
-    pub length: c_long,
-    pub pos: c_long,
-    pub data: *mut u8,
-}
-
-/// `FILE` is opaque to the port: it is only ever passed to libc.
-pub type CFile = c_void;
+#[path = "fs_handle.rs"]
+mod fs_handle;
+pub use fs_handle::{CFile, FSHandleC};
 
 const PTR_SIZE: usize = core::mem::size_of::<*mut c_void>();
 const PTR_ALIGN: usize = core::mem::align_of::<*mut c_void>();
@@ -1563,7 +1553,7 @@ fn fs_quake_music_leaf(name: &[u8]) -> Option<&[u8]> {
 /// its search path (Quake/bgmusic.c).  Here the Quake install is no search
 /// path -- only its PAKs are mounted, filtered -- and data1/music holds
 /// Hexen II's rips of the same names, so Quake's are asked for by the
-/// private name `quake/music/<leaf>` (bgmusic.c, for a Quake map) and found
+/// private name `quake/music/<leaf>` (for a Quake map) and found
 /// in the Quake mode's own gamedir (userdir first, then the install), then in
 /// the folder of the mounted Quake PAK (its id1).  -1 when none has it.
 unsafe fn fs_quake_music_open(

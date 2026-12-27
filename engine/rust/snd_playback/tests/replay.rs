@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
-#[path = "../../src"]
-mod engine {
-    pub mod snd_playback;
-    pub mod snd_types;
-    mod strlcat;
-    mod strlcpy;
-}
-use engine::{snd_playback::*, snd_types};
+use engine_rs::{snd_playback::*, snd_types};
 use snd_types::{Dma, SamplePair, MAX_RAW_SAMPLES};
 use std::ffi::CStr;
 

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <math.h>
 #include <stdio.h>
+#define PLAYBACK_ORACLE 1
 #include "dma_ref.inc"
 #include "startup_ref.inc"
 #include "music_ref.inc"

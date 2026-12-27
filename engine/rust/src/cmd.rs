@@ -362,7 +362,7 @@ static CMD_ENGINE_VIEW_DEFAULTS: &[u8] = b"viewsize 110\ndefaultcontrols retail\
 
 /// `cmd_config_music_pre[]` / `cmd_config_music_post[]` -- around config.cfg,
 /// on clients with sound: bgm_cfgversion reads 0 unless
-/// the file sets it, and bgm_cfgmigrate (snd_dma.c) moves an older file's
+/// the file sets it, and bgm_cfgmigrate moves an older file's
 /// "bgmtype cd" to ALL CODECS once.  #819.
 static CMD_CONFIG_MUSIC_PRE: &[u8] = b"bgm_cfgversion 0\n\0";
 static CMD_CONFIG_MUSIC_POST: &[u8] = b"bgm_cfgmigrate\n\0";

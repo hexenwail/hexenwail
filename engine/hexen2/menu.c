@@ -5826,7 +5826,7 @@ static const struct
 };
 
 /* bgm_extmusic tells only the two midi states apart; callers pass the
- * boolean bgmusic.c reads (value != 0), so 0.5 is ALL CODECS, as it plays.
+ * boolean the music player reads (value != 0), so 0.5 is ALL CODECS, as it plays.
  * An unknown bgmtype draws as MIDI ONLY, as it always has. */
 static int M_MusicType_Index (const char *type, int extmusic)
 {

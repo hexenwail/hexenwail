@@ -12,7 +12,7 @@
 #   tables a real map load drives.  This runs the engine and compares.
 #
 #   It was written for hashindex, whose motivation was the eight by-value
-#   embedding sites (model.c, gl_model.c, draw.c, gl_draw.c, snd_dma.c,
+#   embedding sites (model.c, gl_model.c, draw.c, gl_draw.c, dma_client.rs,
 #   gl_rmisc.c and the two members inside pack_t/zippack_t).  sizebuf, link_ops
 #   and msg_io reuse it unchanged, because its guards -- engine started, pak
 #   loaded, map loaded -- are subsystem-neutral.  The subsystem argument below
@@ -27,7 +27,7 @@
 #              Hash_Add once per entry: 797 of them against the Nov 1997 demo
 #              pak.  This is the densest hashindex traffic in the server.
 #   hexenwail -- the same pak load plus a real map load, which also drives the
-#              MODEL and SOUND tables (model.c hash_mod, snd_dma.c hash_sfx)
+#              MODEL and SOUND tables (model.c hash_mod, dma_client.rs hash_sfx)
 #              and the texture table (gl_draw.c).  Those three are only
 #              reachable in the client -- h2ded does not compile them.
 #

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Built by test_protocol19.py. Exercise the private signon readers with the
  * engine's real types and MSG_* implementation, without a renderer or data. */
-#include "cl_parse.c"
+#define S_StaticSound Record_StaticSound
 #include "cl_hw.c"
 #undef net_message /* Undo the HW transport alias for MSG_BeginReading's default buffer. */
 #include <assert.h>
@@ -295,14 +295,8 @@ static void put_short (byte *buf, int *n, unsigned value)
 }
 
 /* Real mixer channel selection, start, update and stop without a device. */
-static qboolean sound_started = true;
-static cvar_t nosound;
-#include "snd_playback.h"
-int paintedtime;
-vec3_t listener_origin, listener_forward, listener_right;
+extern qboolean sound_started;
 static dma_t output = {.speed = 44100, .channels = 2};
-volatile dma_t *shm = &output;
-channel_t snd_channels[MAX_CHANNELS];
 sfxcache_t *S_LoadSound (sfx_t *s)
 {
 	static sfxcache_t sample;
@@ -310,13 +304,14 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 	sample.length = 512;
 	return &sample;
 }
-#include "mixer.inc"
 
 static void test_hw_sound_channel (void)
 {
 	byte buf[16];
 	vec3_t moved = {10, 20, 30};
 	channel_t *ch = &snd_channels[NUM_AMBIENTS];
+	shm = &output;
+	sound_started = true;
 	for (int flags = 0; flags < 4; flags++)
 	for (int ent = 1; ent < HWCL_MAX_ENTITIES; ent += HWCL_MAX_ENTITIES - 2)
 	for (int chan = 0; chan <= 7; chan += 7)

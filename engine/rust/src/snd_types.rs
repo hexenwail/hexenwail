@@ -10,6 +10,15 @@ pub const SND_EXTRA_CHANNELS: usize = SND_MAX_OUTPUT_CHANNELS - 2;
 
 pub type Sfx = core::ffi::c_void;
 
+// Only the effect loader and the playback client need the contents of sfx_t.
+// The mixer and playback policy also build without the zone allocator.
+#[cfg(feature = "zone")]
+#[repr(C)]
+pub struct Effect {
+    pub name: [core::ffi::c_char; 64],
+    pub cache: crate::zone::CacheUserC,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct SamplePair {
