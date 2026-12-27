@@ -26,6 +26,7 @@
 #include "quakedef.h"
 #include "net_defs.h"
 
+#ifdef GENERATE
 qsocket_t	*net_activeSockets = NULL;
 qsocket_t	*net_freeSockets = NULL;
 int		net_numsockets = 0;
@@ -46,8 +47,6 @@ qboolean	slistLocal = true;
 int		hostCacheCount = 0;
 hostcache_t	hostcache[HOSTCACHESIZE];
 qboolean	net_connect_no_response;
-
-void H2Net_SetMaxClients (int n) { svs.maxclients = n; }
 #endif	/* SERVERONLY */
 
 sizebuf_t	net_message;
@@ -66,19 +65,9 @@ cvar_t	net_allowmultiple = {"net_allowmultiple", "0", CVAR_ARCHIVE};
 int		net_driverlevel;
 
 double		net_time;
-
-/* net_main_h2, net_dispatch_h2 and net_lifecycle_h2 own the network
- * logic. Keep target-specific layouts and the client cursor in C. */
-int H2Net_Argc (void) { return com_argc; }
-const char *H2Net_Argv (int i) { return com_argv[i]; }
-int H2Net_MaxClientsLimit (void) { return svs.maxclientslimit; }
-
-int H2Net_BeginClients (void)
-{
-	host_client = svs.clients;
-	return svs.maxclients;
-}
-
-void H2Net_NextClient (void) { host_client++; }
-qsocket_t *H2Net_HostConnection (void) { return host_client->netconnection; }
-
+#else
+extern cvar_t net_messagetimeout;
+#ifndef SERVERONLY
+extern qboolean net_listening;
+#endif
+#endif

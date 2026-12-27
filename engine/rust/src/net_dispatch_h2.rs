@@ -8,7 +8,7 @@
 // The driver and client cursors are observable by callbacks. Access the
 // engine's live globals and never borrow a socket across a driver call.
 
-use crate::cvar::CvarC;
+use crate::net_state_h2::*;
 use crate::net_bsd_h2::NetDriver;
 use crate::net_dgrm_h2::{MAX_DATAGRAM, MAX_MESSAGE};
 use crate::net_loop_h2::QSocket;
@@ -31,21 +31,8 @@ extern "C" {
 }
 
 extern "C" {
-    pub(crate) static mut net_driverlevel: c_int;
-    static mut net_time: f64;
-    static mut messagesSent: c_int;
-    static mut messagesReceived: c_int;
-    static mut unreliableMessagesSent: c_int;
-    static mut unreliableMessagesReceived: c_int;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_DoubleTime() -> f64;
-    pub(crate) static mut net_messagetimeout: CvarC;
-    fn H2Net_BeginClients() -> c_int;
-    fn H2Net_NextClient();
-    fn H2Net_HostConnection() -> *mut QSocket;
-    fn H2Dgram_ClientActive(index: c_int) -> c_int;
-    #[cfg(not(feature = "h2ded_target"))]
-    pub(crate) static mut net_listening: c_int;
 }
 
 pub(crate) fn is_loop(index: c_int) -> bool {
@@ -75,7 +62,6 @@ unsafe fn first_connection(try_driver: impl Fn(*mut NetDriver) -> *mut QSocket) 
 #[cfg(not(feature = "h2ded_target"))]
 mod client {
     use super::*;
-    use crate::net_loop_h2::HostCache;
     use crate::net_main_h2::NET_Poll;
 
     #[cfg(feature = "net_lifecycle_h2")]
@@ -87,11 +73,6 @@ mod client {
     }
 
     extern "C" {
-        static mut hostcache: [HostCache; 8];
-        static mut hostCacheCount: c_int;
-        static mut net_connect_no_response: c_int;
-        static mut slistSilent: c_int;
-        static mut slistInProgress: c_int;
         fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
     }
 
@@ -258,9 +239,9 @@ pub unsafe extern "C" fn NET_SendToAll(data: *mut SizeBufC, blocktime: f64) -> c
     const MAX_CLIENTS: usize = 16;
     let mut stages = [Stage::Done; MAX_CLIENTS];
     let mut count = 0;
-    for (i, stage) in stages[..H2Net_BeginClients() as usize].iter_mut().enumerate() {
-        let sock = H2Net_HostConnection();
-        if !sock.is_null() && H2Dgram_ClientActive(i as c_int) != 0 {
+    for stage in &mut stages[..begin_clients()] {
+        let sock = (*host_client).netconnection;
+        if !sock.is_null() && (*host_client).active != 0 {
             if is_loop((*sock).driver) {
                 NET_SendMessage(sock, data);
             } else {
@@ -268,27 +249,27 @@ pub unsafe extern "C" fn NET_SendToAll(data: *mut SizeBufC, blocktime: f64) -> c
                 count += 1;
             }
         }
-        H2Net_NextClient();
+        host_client = host_client.add(1);
     }
 
     let start = Sys_DoubleTime();
     while count != 0 {
         count = 0;
-        for stage in &mut stages[..H2Net_BeginClients() as usize] {
+        for stage in &mut stages[..begin_clients()] {
             // Count clients pending on entry, even if this pass gets the ACK.
             // The next sweep observes completion unless the deadline wins.
             if !matches!(stage, Stage::Done) {
                 count += 1;
-                if NET_CanSendMessage(H2Net_HostConnection()) == 0 {
-                    NET_GetMessage(H2Net_HostConnection());
+                if NET_CanSendMessage((*host_client).netconnection) == 0 {
+                    NET_GetMessage((*host_client).netconnection);
                 } else if matches!(stage, Stage::ReadyToSend) {
                     *stage = Stage::AwaitingAck;
-                    NET_SendMessage(H2Net_HostConnection(), data);
+                    NET_SendMessage((*host_client).netconnection, data);
                 } else {
                     *stage = Stage::Done;
                 }
             }
-            H2Net_NextClient();
+            host_client = host_client.add(1);
         }
         if Sys_DoubleTime() - start > blocktime {
             break;
