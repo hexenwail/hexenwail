@@ -1048,11 +1048,9 @@ endif()
 list(APPEND RUST_ENGINE_H2DED_FEATURES h2ded_target)
 # Hexen II’s Rust server (#469): the client’s listen
 # server and h2ded.  hwsv's server is HexenWorld's own sv_main.c.
-# Slice D (connect/signon) rides along with C (datagrams): each needs only
-# sv_main_sound/sv_main_ents, and both share sv_main_target.c.
 set(RUST_ENGINE_H2_SERVER_FEATURES debuglog cfgfile localization sv_main_sound sv_main_ents sv_main_datagram sv_main_connect)
 # E1 / slice E: the extended inventory, worldspawn sky, level name and
-# savegame helpers (sv_main_inv.rs); sv_main_target.c again.
+# savegame helpers (sv_main_inv.rs).
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_inv)
 # E2 / slice E: SV_SpawnServer and the map_checks readout.  hwsv's
 # SV_SpawnServer is HexenWorld's own, sv_spawn_hw's since #1136.
@@ -1173,12 +1171,6 @@ function(engine_rs_attach tgt variant)
         # sv_player and the physics cvars.  See phys_target.h.
         ${RUST_ENGINE_RS_DIR}/phys_target.c)
 
-    # Hexen II's server state and protocol constants, for the sv_main.c
-    # ports (#469).  Only Hexen II's targets link those features.
-    list(FIND ARGN sv_main_sound _h2_sv_main_feature)
-    if(_h2_sv_main_feature GREATER -1)
-        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sv_main_target.c)
-    endif()
     # Hexen II's effect table layout and globals, for sv_effect_h2.rs (#1152).
     list(FIND ARGN sv_effect_h2 _h2_sv_effect_feature)
     if(_h2_sv_effect_feature GREATER -1)

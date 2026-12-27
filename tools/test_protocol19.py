@@ -57,6 +57,7 @@ HARNESS = r'''
 #include "arch_def.h"
 #include "net_sys.h"
 #include "quakedef.h"
+#include "sv_main/tests/sv_main_target.h"
 #include "net_defs.h"
 #include "cl_muzzle.h"
 #include "cl_steplerp.h"
@@ -153,7 +154,6 @@ void PR_ExecuteProgram(func_t fn, const char *name) {
     e->v.nextthink = *sv_globals.time + next_interval;
     e->v.frame += advance_pose;
 }
-void SV_CreateBaseline(void);
 void SV_PrepareClientEntities(client_t *, edict_t *, sizebuf_t *);
 
 @PARSERS@
@@ -192,7 +192,8 @@ static void server_packets(int js) {
     /* 25 bytes left: too little for the float baseline, fine for Raven. */
     SZ_Init(&sv.signon, sv.signon_bufs[0], MAX_SIGNON_SIZE);
     sv.signon.cursize = MAX_SIGNON_SIZE - 25;
-    SV_CreateBaseline();
+    const char *error = SvMain_TryCreateBaseline();
+    if (error) Host_Error("%s", error);
     assert(sv.num_signon_buffers == js);
     int base_len = js ? 29 : 20;
     memcpy(packet, sv.signon.data + sv.signon.cursize - base_len, base_len);
@@ -359,7 +360,7 @@ def build(tmp):
                     '-Wl,--gc-sections', '-lm', '-o', baseline], check=True)
     subprocess.run([baseline], check=True)
     subprocess.run([*cc, '-DTEST_WIRE', c, host,
-                    rust / 'world_target.c', rust / 'phys_target.c', rust / 'sv_main_target.c',
+                    rust / 'world_target.c', rust / 'phys_target.c', rust / 'sv_main/tests/sv_main_target.c',
                     obj, '-Wl,--gc-sections', '-lm', '-o', exe], check=True)
     return exe
 

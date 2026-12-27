@@ -4,9 +4,7 @@
  * release replay run separately and replace pointer values with tokens.
  * map/tests/spawn.sh builds this three times, once per way the engine
  * compiles sv_main.c: -DSERVERONLY (h2ded), -DGLQUAKE (hexenwail, gles) and
- * -DWEBSOFT (the web software renderer), each with the real
- * engine/rust/sv_main_target.c compiled
- * the same way. Only release replay links the Rust archive. The fixture's
+ * -DWEBSOFT (web software). Only the replay links the Rust archive. The fixture's
  * SV_SpawnServer goes in renamed to c_SV_SpawnServer; its three static
  * helpers are reached through c_ref_spawn.c's doors, and the Rust's through
  * its SvMainSpawn_Test* hooks.

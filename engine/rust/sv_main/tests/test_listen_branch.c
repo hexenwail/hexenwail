@@ -1,8 +1,7 @@
 /* Focused test for SV_SendReconnect's listen-server arm
  * (engine/rust/src/sv_main_connect.rs): the C fixture generator builds
  * with -DSERVERONLY, so the arm is dead there by construction.
- * This links the Rust archive against the real sv_main_target.o and
- * stubs the rest, then checks both sides of the `isDedicated`
+ * This links the Rust archive to recorders and checks both sides of the `isDedicated`
  * gate: dedicated sends only the stufftext; a listen server also runs
  * Cmd_ExecuteString("reconnect\n") with the live cmd_source.
  *
@@ -16,7 +15,7 @@
 
 #include "quakedef.h"
 
-/* ---- engine storage sv_main_target.o needs ---- */
+/* ---- engine storage ---- */
 server_t		sv;
 server_static_t		svs;
 int			sv_protocol;
@@ -29,12 +28,6 @@ int			net_activeconnections;
 int			pr_edict_size;
 qboolean		isDedicated;
 cmd_source_t		cmd_source;
-/* slice C's accessors in sv_main_target.c, linked whole; never read here */
-client_t		*host_client;
-unsigned int		info_mask, info_mask2;
-qboolean		sv_datagram_dropped;
-cvar_t			sv_maxdatagram;
-double			realtime;
 
 /* ---- recorders ---- */
 static int	ces_calls;

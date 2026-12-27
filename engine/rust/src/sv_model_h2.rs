@@ -81,19 +81,31 @@ impl GlModel {
 
 #[repr(i32)]
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // constructed in the target translation unit
+#[allow(dead_code)] // A shipping archive constructs only its own variant.
 pub enum Kind {
     Dedicated,
     Software,
     Gl,
 }
+#[cfg(feature = "engine_storage")]
+pub const MODEL_KIND: Kind = if cfg!(feature = "h2ded_target") {
+    Kind::Dedicated
+} else if cfg!(feature = "platform_web_soft") {
+    Kind::Software
+} else {
+    Kind::Gl
+};
+
+// The isolated replay links one archive to each of the three C layouts.
+#[cfg(not(feature = "engine_storage"))]
 extern "C" {
-    pub static SvMain_ModelKind: Kind;
+    #[link_name = "SvMain_ModelKind"]
+    pub static MODEL_KIND: Kind;
 }
 
 macro_rules! field {
     ($model:expr, $($member:ident).+) => {
-        match SvMain_ModelKind {
+        match MODEL_KIND {
             Kind::Dedicated => (*$model.cast::<Dedicated>()).$($member).+,
             Kind::Software => (*$model.cast::<Software>()).$($member).+,
             Kind::Gl => (*$model.cast::<GlBrush>()).$($member).+,
@@ -118,7 +130,7 @@ pub unsafe fn visdata(model: *mut u8) -> *mut u8 {
 }
 
 unsafe fn textures(model: *mut u8) -> *const List<*mut TextureHeader> {
-    match SvMain_ModelKind {
+    match MODEL_KIND {
         Kind::Gl => &raw const (*model.cast::<GlBrush>()).textures,
         Kind::Software => &raw const (*model.cast::<Software>()).textures,
         Kind::Dedicated => unreachable!(),
@@ -153,7 +165,7 @@ pub unsafe extern "C" fn SvMain_CheckModelLayout(offsets: *const [usize; 9]) -> 
             ]
         }};
     }
-    let expected = match SvMain_ModelKind {
+    let expected = match MODEL_KIND {
         Kind::Dedicated => layout!(Dedicated, [0; 2], [0; 2]),
         Kind::Software => layout!(
             Software,

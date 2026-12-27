@@ -18,8 +18,7 @@
 // engine/rust/sv_main/tests/sv_main_spawn_h2.c.
 //
 // Hexen II only: hwsv's SV_SpawnServer is in sv_spawn_hw.rs. Both use
-// sv_spawn_edicts.rs. Hexen II's layouts, constants and globals come through
-// engine/rust/sv_main_target.c, which is compiled per target.
+// sv_spawn_edicts.rs. The archive features select the loading UI and model layout.
 //
 // EVERYTHING ELSE IS THE ENGINE'S C, CALLED AS THE C CALLS IT
 //
@@ -119,6 +118,7 @@ const SS_ACTIVE: c_int = 1;
 
 // Layout accessors, for engine/rust/tests/abi_layout.c (the facts table)
 // and the differential harness.
+#[cfg(not(feature = "engine_storage"))]
 macro_rules! accessor {
     ($name:ident, $e:expr) => {
         #[no_mangle]
@@ -127,10 +127,12 @@ macro_rules! accessor {
         }
     };
 }
+#[cfg(not(feature = "engine_storage"))]
 accessor!(
     SvMainSpawnFacts_sizeof,
     core::mem::size_of::<SvMainSpawnFacts>()
 );
+#[cfg(not(feature = "engine_storage"))]
 accessor!(
     SvMainSpawnFacts_offsetof_flush_textures,
     core::mem::offset_of!(SvMainSpawnFacts, flush_textures)
@@ -195,6 +197,7 @@ crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw"))
 static mut PRECACHE_DUMMY: [c_char; 8] = [0; 8];
 
 extern "C" {
+    #[cfg(not(feature = "engine_storage"))]
     static SvMainSpawn_TargetFacts: SvMainSpawnFacts;
     static mut progs: *const crate::pr_records::Program;
     static mut sv_physics_walk: c_int;
@@ -234,9 +237,45 @@ extern "C" {
     fn strncmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
 }
 
+#[cfg(not(feature = "engine_storage"))]
 #[inline(always)]
 unsafe fn facts() -> &'static SvMainSpawnFacts {
     &*(&raw const SvMainSpawn_TargetFacts)
+}
+
+#[cfg(feature = "engine_storage")]
+#[inline(always)]
+unsafe fn facts() -> SvMainSpawnFacts {
+    #[cfg(not(feature = "h2ded_target"))]
+    let loading = {
+        extern "C" {
+            static mut scr_centertime_off: c_float;
+            static mut total_loading_size: c_int;
+            static mut current_loading_size: c_int;
+            static mut loading_stage: c_int;
+            fn D_ShowLoadingSize();
+            fn SCR_EndLoadingPlaque();
+        }
+        static mut LOADING: Loading = Loading {
+            center_time_off: &raw mut scr_centertime_off,
+            total: &raw mut total_loading_size,
+            current: &raw mut current_loading_size,
+            stage: &raw mut loading_stage,
+            show: D_ShowLoadingSize,
+            end: SCR_EndLoadingPlaque,
+        };
+        &raw const LOADING
+    };
+    #[cfg(feature = "h2ded_target")]
+    let loading = core::ptr::null();
+    #[cfg(not(any(feature = "h2ded_target", feature = "platform_web_soft")))]
+    let flush_textures = {
+        extern "C" { static mut flush_textures: c_int; }
+        &raw mut flush_textures
+    };
+    #[cfg(any(feature = "h2ded_target", feature = "platform_web_soft"))]
+    let flush_textures = core::ptr::null_mut();
+    SvMainSpawnFacts { loading, flush_textures }
 }
 
 // Preserve the array bound without borrowing mutable server storage across a host call.
