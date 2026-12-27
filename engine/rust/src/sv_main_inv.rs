@@ -115,6 +115,7 @@
 // item-loop refusal changes what the engine does, and only on input whose C
 // behaviour was undefined.
 
+use crate::server_client_h2::{map::{entities, SKYBOX_SIZE}, INVENTORY_PAGES, INVENTORY_SLOTS, MAX_CLIENTS};
 use crate::server_client_h2::{host_client, sv, sv_globals, svs, InventoryPage};
 use core::ffi::{c_char, c_int, c_void};
 
@@ -122,44 +123,6 @@ use crate::c_cast::cvt_c;
 
 #[path = "sv_levelname.rs"]
 mod levelname;
-
-/// sv_main_target.h's `sv_main_inv_facts_t`.
-#[repr(C)]
-pub struct SvMainInvFacts {
-    pub max_inventory_ex: c_int,
-    pub max_inventory_ex_pages: c_int,
-    pub max_clients: c_int,
-    pub eof: c_int,
-    pub qmodel_entities: usize,
-    pub skybox_size: usize,
-}
-
-// Layout accessors, for engine/rust/tests/abi_layout.c and the harness.
-macro_rules! accessor {
-    ($name:ident, $e:expr) => {
-        #[no_mangle]
-        pub extern "C" fn $name() -> usize {
-            $e
-        }
-    };
-}
-accessor!(SvMainInvFacts_sizeof, core::mem::size_of::<SvMainInvFacts>());
-accessor!(
-    SvMainInvFacts_offsetof_max_clients,
-    core::mem::offset_of!(SvMainInvFacts, max_clients)
-);
-accessor!(
-    SvMainInvFacts_offsetof_eof,
-    core::mem::offset_of!(SvMainInvFacts, eof)
-);
-accessor!(
-    SvMainInvFacts_offsetof_qmodel_entities,
-    core::mem::offset_of!(SvMainInvFacts, qmodel_entities)
-);
-accessor!(
-    SvMainInvFacts_offsetof_skybox_size,
-    core::mem::offset_of!(SvMainInvFacts, skybox_size)
-);
 
 /// The C library's `FILE`, opaque: only ever handed back to the library.
 /// `c_void`, as cvar.rs's fprintf and quakefs.rs's LibcFile spell it, so the
@@ -181,7 +144,6 @@ extern "C" {
 }
 
 extern "C" {
-    static SvMainInv_TargetFacts: SvMainInvFacts;
     static mut host_string_count: c_int;
     static mut com_token: [c_char; 1024];
 
@@ -194,11 +156,6 @@ extern "C" {
     fn fgetc(stream: *mut CFile) -> c_int;
 
     fn abort() -> !;
-}
-
-#[inline(always)]
-unsafe fn facts() -> &'static SvMainInvFacts {
-    &*(&raw const SvMainInv_TargetFacts)
 }
 
 /// `1 << i`, i in 0..32: slot 31 gives INT_MIN, as the compiled C does.
@@ -228,7 +185,6 @@ fn key_is(key: &[c_char; KEY_SIZE], want: &[u8]) -> bool {
 /// qlsky key (a leading underscore and trailing spaces ignored), else "".
 #[no_mangle]
 pub unsafe extern "C" fn SV_ParseWorldspawnSky() {
-    let f = facts();
     let skybox = (&raw mut sv.map.skybox).cast::<c_char>();
     let token = (&raw mut com_token).cast::<c_char>();
     let mut key: [c_char; KEY_SIZE] = [0; KEY_SIZE];
@@ -239,7 +195,7 @@ pub unsafe extern "C" fn SV_ParseWorldspawnSky() {
     if world.is_null() {
         return;
     }
-    let entities = *(world.add(f.qmodel_entities) as *const *const c_char);
+    let entities = entities(world);
     if entities.is_null() {
         return;
     }
@@ -276,7 +232,7 @@ pub unsafe extern "C" fn SV_ParseWorldspawnSky() {
         }
 
         if key_is(&key, b"sky\0") || key_is(&key, b"skyname\0") || key_is(&key, b"qlsky\0") {
-            q_strlcpy(skybox, token, f.skybox_size);
+            q_strlcpy(skybox, token, SKYBOX_SIZE);
         }
     }
 }
@@ -287,13 +243,12 @@ pub unsafe extern "C" fn SV_ParseWorldspawnSky() {
 /// claimed with the next page id when free; NULL when there is none.
 #[no_mangle]
 pub unsafe extern "C" fn SV_ClientInventoryPage(clientnum: c_int) -> *mut InventoryPage {
-    let f = facts();
     let pages = sv.map.ex_inventory_pages;
     if pages.is_null() {
         return core::ptr::null_mut();
     }
 
-    let npages = svs.maxclients.wrapping_mul(f.max_inventory_ex_pages);
+    let npages = svs.maxclients.wrapping_mul(INVENTORY_PAGES);
 
     let mut i: c_int = 0;
     while i < npages {
@@ -325,8 +280,7 @@ pub unsafe extern "C" fn INV_UpdateExItem(
     inv_cnt: c_int,
     inc: c_int,
 ) -> c_int {
-    let f = facts();
-    let max = f.max_inventory_ex;
+    let max = INVENTORY_SLOTS as c_int;
     let mut found = false;
     let mut result: c_int = 0;
 
@@ -419,7 +373,6 @@ pub unsafe extern "C" fn SV_SaveSpawnparms() {
 /// listing the slots with an item and a positive count.
 #[no_mangle]
 pub unsafe extern "C" fn INV_WritePage(file: *mut CFile, page: *mut InventoryPage, client_id: c_int) {
-    let f = facts();
     let next_page = (*page).next;
     let next_id = if next_page.is_null() {
         -1
@@ -434,7 +387,7 @@ pub unsafe extern "C" fn INV_WritePage(file: *mut CFile, page: *mut InventoryPag
         client_id,
     );
     let mut i: c_int = 0;
-    while i < f.max_inventory_ex {
+    while i < INVENTORY_SLOTS as c_int {
         let id = (*page).item_id[i as usize];
         let cnt = (*page).item_cnt[i as usize];
         if id != 0 && cnt > 0 {
@@ -449,7 +402,6 @@ pub unsafe extern "C" fn INV_WritePage(file: *mut CFile, page: *mut InventoryPag
 /// "Page:" lines back into sv.ex_inventory_pages.
 #[no_mangle]
 pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
-    let f = facts();
     let mut total: c_int = 0;
     // Zero where the C's are unspecified: see the module header.
     let mut id: c_int = 0;
@@ -459,7 +411,7 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
     let mut item_cnt: c_int = 0;
 
     fscanf(file, c"Pages: %d\n".as_ptr(), &mut total as *mut c_int);
-    if total < 0 || total > f.max_clients {
+    if total < 0 || total > MAX_CLIENTS as c_int {
         return 1;
     }
 
@@ -499,10 +451,10 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
         let mut c = fgetc(file); // read one char, see what it is
         while c != NEWLINE && c != RETURN {
             // The two refusals are this port's on purpose: see the header.
-            if c == f.eof {
+            if c < 0 {
                 return 2;
             }
-            if item_idx >= f.max_inventory_ex {
+            if item_idx >= INVENTORY_SLOTS as c_int {
                 return 3;
             }
             fscanf(

@@ -978,8 +978,6 @@ static int check_facts (void)
 	CKI (max_models, MAX_MODELS);
 	CKI (max_qpath, MAX_QPATH);
 	CKI (max_ospath, MAX_OSPATH);
-	CKI (max_items_ex, MAX_ITEMS_EX);
-	CKI (max_inventory_ex_pages, MAX_INVENTORY_EX_PAGES);
 	CKI (solid_bsp, SOLID_BSP);
 	CKI (movetype_push, MOVETYPE_PUSH);
 	CKI (ss_loading, ss_loading);
@@ -988,7 +986,6 @@ static int check_facts (void)
 	CKZ (qmodel_numsubmodels, offsetof (qmodel_t, numsubmodels));
 	CKZ (qmodel_lightdata, offsetof (qmodel_t, lightdata));
 	CKZ (qmodel_visdata, offsetof (qmodel_t, visdata));
-	CKZ (qmodel_entities, offsetof (qmodel_t, entities));
 #if HARNESS_CLIENT
 	CKZ (qmodel_numtextures, offsetof (qmodel_t, numtextures));
 	CKZ (qmodel_textures, offsetof (qmodel_t, textures));

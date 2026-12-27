@@ -85,6 +85,7 @@ use crate::cvar::CvarC;
 use crate::sv_settings_h2::{coop, deathmatch};
 use crate::edict_h2::Edict;
 use crate::server_client_h2::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
+use crate::server_client_h2::{INVENTORY_PAGES, MAX_ITEMS};
 use crate::server_client_h2::{map::{ClientState2, Item, SIGNON_BUFFERS, SIGNON_SIZE}, InventoryPage};
 use crate::server_client_h2::{self as server, host_client, is_js19, pr_functions, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
@@ -123,8 +124,6 @@ pub struct SvMainSpawnFacts {
     pub max_models: c_int,
     pub max_qpath: c_int,
     pub max_ospath: c_int,
-    pub max_items_ex: c_int,
-    pub max_inventory_ex_pages: c_int,
     pub solid_bsp: c_int,
     pub movetype_push: c_int,
     pub ss_loading: c_int,
@@ -133,7 +132,6 @@ pub struct SvMainSpawnFacts {
     pub qmodel_numsubmodels: usize,
     pub qmodel_lightdata: usize,
     pub qmodel_visdata: usize,
-    pub qmodel_entities: usize,
     pub qmodel_numtextures: usize,
     pub qmodel_textures: usize,
     pub texture_name: usize,
@@ -929,7 +927,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     sv.map.num_ex_items = 0;
     if sv.map.ex_items.is_null() {
         sv.map.ex_items = Hunk_AllocName(
-            (f.max_items_ex as usize).wrapping_mul(core::mem::size_of::<Item>()) as c_int,
+            MAX_ITEMS.wrapping_mul(core::mem::size_of::<Item>()) as c_int,
             c"ex_items".as_ptr(),
         ).cast();
         let mut i: c_int = 0;
@@ -948,7 +946,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 
     if sv.map.ex_inventory_pages.is_null() {
         sv.map.ex_inventory_pages = Hunk_AllocName(
-            (maxclients().wrapping_mul(f.max_inventory_ex_pages) as usize)
+            (maxclients().wrapping_mul(INVENTORY_PAGES) as usize)
                 .wrapping_mul(core::mem::size_of::<InventoryPage>()) as c_int,
             c"ex_pages".as_ptr(),
         ).cast();
@@ -995,7 +993,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     *sv_globals.serverflags = svs.serverflags as c_float;
 
     loading_step(5)?;
-    crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *ptr_at::<c_char>(worldmodel(), f.qmodel_entities))?;
+    crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, server::map::entities(worldmodel()))?;
 
     sv.active = 1;
 

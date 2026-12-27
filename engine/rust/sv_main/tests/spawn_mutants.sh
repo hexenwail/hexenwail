@@ -170,7 +170,7 @@ mutants=(
 	# the extended inventory
 	'num_ex_items starts at 1|s~\Qsv.map.num_ex_items = 0;\E~sv.map.num_ex_items = 1;~'
 	'ex_items always reallocated|s~\Qif sv.map.ex_items.is_null() {\E~if true {~'
-	'ex_items allocation one item short|s~\Q(f.max_items_ex as usize).wrapping_mul(core::mem::size_of::<Item>())\E~(f.max_items_ex as usize - 1).wrapping_mul(core::mem::size_of::<Item>())~'
+	'ex_items allocation one item short|s~\QMAX_ITEMS.wrapping_mul(core::mem::size_of::<Item>())\E~(MAX_ITEMS - 1).wrapping_mul(core::mem::size_of::<Item>())~'
 	'14 artifact icons|s~\Qwhile i < 15 {\E~while i < 14 {~'
 	'artifact ids from 0|s~\Q(*item).id = i + 1;\E~(*item).id = i;~'
 	'artifact icon format|s~\Qc"gfx/arti%02d.lmp".as_ptr(), i)\E~c"gfx/arti%d.lmp".as_ptr(), i)~'
@@ -178,7 +178,7 @@ mutants=(
 	'artifact icon truncated at 8|s~\Qf.max_qpath as usize,\E~8,~'
 	'num_ex_items not counted|s~\Qsv.map.num_ex_items += 1;\E~~'
 	'pages always reallocated|s~\Qif sv.map.ex_inventory_pages.is_null() {\E~if true {~'
-	'pages one per client short|s~\Qmaxclients().wrapping_mul(f.max_inventory_ex_pages)\E~maxclients().wrapping_mul(f.max_inventory_ex_pages - 1)~'
+	'pages one per client short|s~\Qmaxclients().wrapping_mul(INVENTORY_PAGES)\E~maxclients().wrapping_mul(INVENTORY_PAGES - 1)~'
 	'inactive clients re-pointed|s~\Qif (*client(i)).active != 0 {\E\n(\s*)\Q(*client(i)).ex_inventory\E~if (*client(i)).active == 0 {\n${1}(*client(i)).ex_inventory~'
 	'every client gets page 0|s~\QSV_ClientInventoryPage(i);\E~SV_ClientInventoryPage(0);~'
 	# the world entity and the progs globals
@@ -198,7 +198,7 @@ mutants=(
 	'startspot is the mapname|s~\QPR_SetEngineString((&raw mut sv.map.startspot).cast::<c_char>());\E~PR_SetEngineString((&raw mut sv.name).cast::<c_char>());~'
 	'serverflags off by one|s~\Q= svs.serverflags as c_float;\E~= (svs.serverflags + 1) as c_float;~'
 	'loading +5 before the entities is 4|s~\Q    loading_step(5)?;\E\n(\s*)\Qcrate::vm_call!(ED_LoadFromFile\E~    loading_step(4)?;\n${1}crate::vm_call!(ED_LoadFromFile~'
-	'entities from the map name|s~\QED_TryLoadFromFile, *ptr_at::<c_char>(worldmodel(), f.qmodel_entities)\E~ED_TryLoadFromFile, (&raw mut sv.name).cast::<c_char>()~'
+	'entities from the map name|s~\QED_TryLoadFromFile, server::map::entities(worldmodel())\E~ED_TryLoadFromFile, (&raw mut sv.name).cast::<c_char>()~'
 	# activation, settle frames, baselines, serverinfo
 	'not marked active|s~\Q    sv.active = 1;\E~    sv.active = 0;~'
 	'left loading|s~\Qsv.map.state = f.ss_active;\E~sv.map.state = f.ss_loading;~'
