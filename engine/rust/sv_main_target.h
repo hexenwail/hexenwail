@@ -27,14 +27,8 @@ typedef enum
 } sv_reserve_result_t;
 sv_reserve_result_t SvMain_TryReserveSignonSpace (int length);
 
-typedef enum
-{
-	SV_BASELINE_OK,
-	SV_BASELINE_MODEL_LIMIT,
-	SV_BASELINE_FULL
-} sv_baseline_result_t;
-sv_baseline_result_t SvMain_TryCreateBaseline (void);
-void SV_CreateBaseline (void);
+/* NULL on success; consume the diagnostic before the next va() call. */
+const char *SvMain_TryCreateBaseline (void);
 
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
  * readout. Loading state is absent on dedicated builds; only GL builds

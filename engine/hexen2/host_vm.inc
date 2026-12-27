@@ -9,15 +9,26 @@ static enum host_failure host_failure;
 static char host_diagnostic[1024];
 static jmp_buf *host_callback;
 
-static void Host_DeferAbort (enum host_failure kind, const char *message)
+static void Host_RecordFailure (enum host_failure kind, const char *message)
 {
-	if (!host_callback)
-		return;
 	if (!host_failure)
 	{
 		host_failure = kind;
 		q_strlcpy (host_diagnostic, message, sizeof(host_diagnostic));
 	}
+}
+
+/* A checked Rust operation returns cancellation itself; never longjmp here. */
+void Host_RecordError (const char *message)
+{
+	Host_RecordFailure (HOST_ERROR, message);
+}
+
+static void Host_DeferAbort (enum host_failure kind, const char *message)
+{
+	if (!host_callback)
+		return;
+	Host_RecordFailure (kind, message);
 	longjmp (*host_callback, 1);
 }
 

@@ -36,6 +36,11 @@ int	SV_ModelIndex (const char *name);
 void	SV_ReserveSignonSpace (int length);
 void	SV_SendSignonBuffer (client_t *client);
 void	SV_SendReconnect (void);
+static void SV_CreateBaseline (void)
+{
+	const char *error = SvMain_TryCreateBaseline ();
+	if (error) Host_Error ("%s", error);
+}
 /* formatter test hooks */
 size_t	SvMainConnect_TestFmt42 (unsigned char *buf, double v);
 size_t	SvMainConnect_TestFmtInt (unsigned char *buf, int v);
@@ -1000,6 +1005,7 @@ static int test_wire_baseline (int protocol, int js)
 static int test_signon_errors (void)
 {
 	entity_state_t before;
+	const char *error;
 	int last = MAX_SIGNON_BUFFERS - 1;
 
 	setup_baseline (16);
@@ -1021,13 +1027,16 @@ static int test_signon_errors (void)
 	memcpy (&before, &edicts[0].baseline, sizeof before);
 	if (SvMain_TryReserveSignonSpace (16) != SV_RESERVE_FULL ||
 	    SvMain_TryReserveSignonSpace (MAX_SIGNON_SIZE - 1) != SV_RESERVE_TOO_LARGE ||
-	    SvMain_TryCreateBaseline () != SV_BASELINE_MODEL_LIMIT ||
+	    !(error = SvMain_TryCreateBaseline ()) ||
+	    strcmp (error, "jsHexen2 protocol 19 supports only 511 model precaches") ||
 	    memcmp (&before, &edicts[0].baseline, sizeof before)) {
 		printf ("FAIL: jsHexen2 signon trailer or model limit\n");
 		return 1;
 	}
 	sv.model_precache[512] = NULL;
-	if (SvMain_TryCreateBaseline () != SV_BASELINE_FULL ||
+	error = SvMain_TryCreateBaseline ();
+	if (!error || strcmp (error, "Too much signon data for this map: 48 buffers of 16384 bytes are full.  "
+	                     "Raise MAX_SIGNON_BUFFERS (server.h) or cut static entities / ambient sounds.") ||
 	    !memcmp (&before, &edicts[0].baseline, sizeof before) ||
 	    sv.signon.cursize != MAX_SIGNON_SIZE - 16) {
 		printf ("FAIL: expected baseline initialization before signon exhaustion\n");

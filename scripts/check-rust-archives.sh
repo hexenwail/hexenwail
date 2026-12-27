@@ -246,10 +246,8 @@ for target in hexenwail h2ded hwsv; do
     # Both hosts deliver direct sound errors from C after Rust returns.
     check_count "$archive" SV_StartSound 0
     check_count "$binary" SV_StartSound 1
-    for sym in SV_ReserveSignonSpace SV_CreateBaseline; do
-        check_count "$archive" "$sym" 0
-        check_count "$binary" "$sym" "$h2"
-    done
+    check_count "$archive" SV_ReserveSignonSpace 0
+    check_count "$binary" SV_ReserveSignonSpace "$h2"
     # SV_UserInit is every archive's: Hexen II's sv_input_h2.rs, HexenWorld's
     # sv_ucmd_hw.rs (#1151).  The client send loop and client data block are
     # every archive's too: Hexen II's sv_main_datagram.rs, HexenWorld's
