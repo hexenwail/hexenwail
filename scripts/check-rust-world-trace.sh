@@ -17,13 +17,12 @@
 # physics; sv_phys_move.rs) -- all of sv_phys.c's code; what sv_phys.c still
 # holds is its cvars.
 #
-# The differential half runs each port's harness twice: against the Hexen II
-# original, and against the HexenWorld original with world_trace_hw, the
-# feature hwsv's archive carries.  Each run compares what both sides return
-# and write byte for byte (NaN payloads canonicalised), and every console
-# line and fatal call; requires its outcome floors; and requires every line
-# of its C original to have run under gcov, but for lines run_diff_harness.sh
-# proves unreachable (one clamp in the traces, the two-line null-hull branch
+# Each target audits the C records under gcov and independently exercises
+# its production Rust archive on the same scenarios. The HexenWorld build
+# uses world_trace_hw, as hwsv does. Both include outcome floors, console
+# and fatal paths and normalize NaN payloads. The generators require every
+# line to execute except the pinned unreachable branches (one clamp in the
+# traces, the two-line null-hull branch
 # in hull selection, the sv_link_prev store in area linking, the startsolid
 # store in SV_ClipToLinks, Hexen II's FL_HUNTFACE dz line in SV_movestep,
 # SV_FlyMove's MAX_CLIP_PLANES guard, SV_PushRotate's empty slave loops).  The hull harness also compiles the real
@@ -121,12 +120,13 @@ for part in "${parts[@]}"; do
 		link|svmove|svphys|svpush|svwalk|svmovetype)
 			feature="$feature,vm_callbacks"; callbacks=1 ;;
 	esac
+	runner=replay.sh
 	case "$port" in
 		svmove) dir=sv_move; name=sv_move ;;
 		svphys) dir=sv_phys; name=sv_phys ;;
-		svpush) dir=sv_phys; name=sv_phys_push ;;
-		svwalk) dir=sv_phys; name=sv_phys_walk ;;
-		svmovetype) dir=sv_phys; name=sv_phys_move ;;
+		svpush) dir=sv_phys; name=sv_phys_push; runner=replay_push.sh ;;
+		svwalk) dir=sv_phys/movement; name=sv_phys_walk; runner=replay_walk.sh ;;
+		svmovetype) dir=sv_phys/movement; name=sv_phys_move; runner=replay_move.sh ;;
 		*) dir=world_$port; name=world_$port ;;
 	esac
 	echo "== $step. $variant: build the crate with $feature =="
@@ -138,17 +138,17 @@ for part in "${parts[@]}"; do
 	lib="$work/target-$variant-$port/release/libengine_rs.a"
 
 	echo
-	echo "== $step. $variant: $name differential harness, Rust vs the C original =="
+	echo "== $step. $variant: $name frozen replay + fixture audit =="
 	step=$((step + 1))
-	log="$work/diff-$variant-$port.log"
+	log="$work/replay-$variant-$port.log"
 	set +e
-	VARIANT=$variant RUST_LIB="$lib" OUT="$work/diff-$variant-$port" VM_CALLBACKS=$callbacks \
-		bash "$crate/$dir/tests/$(case "$port" in svpush) echo run_push_harness.sh ;; svwalk) echo run_walk_harness.sh ;; svmovetype) echo run_move_harness.sh ;; *) echo run_diff_harness.sh ;; esac)" >"$log" 2>&1
+	VARIANT=$variant RUST_LIB="$lib" OUT="$work/replay-$variant-$port" VM_CALLBACKS=$callbacks \
+		bash "$crate/$dir/tests/$runner" >"$log" 2>&1
 	status=$?
 	set -e
-	grep -E '^(undefined in the C|outcomes:|          [0-9A-Za-z-]|generated:|            [-0-9a-z%]|timed phase:|directed:)|^(world_(trace|hull|link|move)|sv_move|sv_phys|sv_phys_push|sv_phys_walk|sv_phys_move) differential harness|^coverage:|^RESULT:' "$log" || true
+	grep -E '^(undefined in the C|outcomes:|          [0-9A-Za-z-]|generated:|            [-0-9a-z%]|timed phase:|directed:)|^(world_(trace|hull|link|move)|sv_move|sv_phys|sv_phys_push|sv_phys_walk|sv_phys_move) replay|^coverage:|^RESULT:' "$log" || true
 	if [ "$status" -ne 0 ] || ! grep -q '^RESULT: PASS$' "$log"; then
-		echo "FAIL: $variant $name differential harness (exit $status)" >&2
+		echo "FAIL: $variant $name replay (exit $status)" >&2
 		grep -E 'MISMATCH|PURSUIT:|COVERAGE|FAIL|#####|error|harness bug' "$log" >&2 || tail -40 "$log" >&2
 		exit 1
 	fi
@@ -162,7 +162,7 @@ for part in "${parts[@]}"; do
 	# the pushers and the client movement (six); 60,000 for the movetype
 	# dispatch, whose cases are whole frames (five).
 	if [ "$port" = link ] || [ "$port" = svmovetype ]; then floor_digits=5; else floor_digits=6; fi
-	count_line=$(grep -E "^$name differential harness( \([A-Za-z0-9_]+\))?: PASS \(" "$log" || true)
+	count_line=$(grep -E "^$name replay: PASS \(" "$log" || true)
 	count=$(printf '%s\n' "$count_line" | sed -n 's/.*PASS (\([0-9]*\) cases.*/\1/p')
 	if [ "${#count}" -lt "$floor_digits" ]; then
 		echo "FAIL: $variant $name harness case count is below its $floor_digits-digit floor" >&2
@@ -277,6 +277,6 @@ if [ "$mode" = --symbols-only ]; then
 	exit 0
 fi
 echo "PASS: Rust world.c ports (traces, hull selection, area linking, moves), sv_move.c's"
-echo "      monster movement and all of sv_phys.c -- each harness agrees with"
-echo "      both C originals, every reachable line of them ran, each binary links"
+echo "      monster movement and all of sv_phys.c -- each replay agrees with"
+echo "      its frozen records, every reachable C line ran, each binary links"
 echo "      each symbol once, and no world.c object defines any of them."

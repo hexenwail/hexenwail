@@ -101,6 +101,11 @@ jobs:
             engine/rust/pr_strings/tests/vm_mutants.sh engine/rust/pr_movement/tests/mutate.sh \
             scripts/check-rust-pr-{exec,boundary}.sh \
             engine/rust/{pr_exec,pr_boundary}/tests/{build,gen_fixtures,mutants}.sh \
+            scripts/check-rust-world-trace.sh \
+            engine/rust/{world_trace,world_hull,world_move,world_link,sv_move,sv_phys}/tests/{replay,gen_fixtures,mutants}.sh \
+            engine/rust/{world_trace,world_hull,sv_move}/tests/build.sh \
+            engine/rust/world_link/tests/{native,mutation_runner}.sh engine/rust/sv_phys/tests/replay_push.sh \
+            engine/rust/sv_phys/movement/tests/{replay_move,replay_walk,run,gen_fixtures,mutants,native}.sh \
             engine/rust/tests/abi_mutants.sh
 
       # The metainfo is what GNOME Software and KDE Discover read, and Flathub
