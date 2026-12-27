@@ -10,7 +10,7 @@
 
 use super::{h2_dgram, net_message, net_time, CON_Printf, SZ_Clear, CTL, LENGTH_MASK};
 use crate::cvar::CvarC;
-use crate::net_bsd_h2::NetLandriver;
+use super::driver;
 use crate::net_loop_h2::{QSockAddr, QSocket, Socket};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
@@ -65,10 +65,9 @@ extern "C" {
     fn MSG_WriteString(buf: *mut SizeBufC, value: *const c_char);
 }
 #[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
-use crate::net_bsd_h2::{net_landrivers, net_numlandrivers};
+use crate::net_bsd_h2::net_numlandrivers;
 #[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
 extern "C" {
-    static mut net_landrivers: NetLandriver;
     static net_numlandrivers: c_int;
 }
 #[cfg(feature = "net_dispatch_h2")]
@@ -116,11 +115,6 @@ extern "C" {
 type Addr = super::ReadAddr;
 impl Addr {
     fn new() -> Self { Self(QSockAddr::zeroed()) }
-}
-
-#[inline]
-unsafe fn driver(index: c_int) -> *mut NetLandriver {
-    (&raw mut net_landrivers).cast::<NetLandriver>().add(index as usize)
 }
 
 unsafe fn eq(a: *const c_char, b: *const c_char) -> bool {
@@ -251,7 +245,6 @@ use core::ffi::c_void;
 #[cfg(not(feature = "h2ded_target"))]
 extern "C" {
     fn Cmd_ForwardToServer();
-    fn H2Dgram_StrAddr(addr: *const QSockAddr) -> *const c_char;
     fn H2Dgram_ReturnMenu();
 }
 

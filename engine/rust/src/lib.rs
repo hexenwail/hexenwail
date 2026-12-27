@@ -581,7 +581,7 @@ pub mod net_lifecycle_h2;
 
 #[cfg(any(feature = "sv_user_h2", feature = "sv_input_h2", feature = "net_win_h2", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_udp_h2", feature = "net_dgrm_h2", feature = "net_main_h2"))]
 pub mod net_loop_h2;
-#[cfg(any(feature = "net_win_h2", feature = "net_bsd_h2", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "net_win_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
 pub mod net_bsd_h2;
 #[cfg(any(feature = "net_win_h2", all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
 mod net_udp_socket;

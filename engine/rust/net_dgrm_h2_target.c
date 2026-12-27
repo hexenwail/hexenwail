@@ -15,7 +15,6 @@
 #include "net_defs.h"
 #include "net_dgrm_h2_target.h"
 
-h2_dgram_state_t h2_dgram;
 #ifdef DEBUG_BUILD
 const int h2_dgram_debug = 1;
 #else
@@ -38,16 +37,6 @@ _Static_assert(sizeof(sys_socket_t) == 8 && offsetof(qsocket_t, socket) == 56 &&
 	"Win64 driver ABI");
 #endif
 
-const char *H2Dgram_StrAddr (const struct qsockaddr *addr)
-{
-	static char buf[34];
-	const byte *p = (const byte *)addr;
-	int n;
-	for (n = 0; n < 16; n++)
-		sprintf (buf + n * 2, "%02x", *p++);
-	return buf;
-}
-
 int H2Dgram_JS19 (const qsocket_t *sock)
 {
 #ifndef SERVERONLY
@@ -56,30 +45,6 @@ int H2Dgram_JS19 (const qsocket_t *sock)
 #endif
 	return H2_JSProtocol19 (sv_protocol);
 }
-
-#define sfunc net_landrivers[sock->landriver]
-int H2Dgram_Read (qsocket_t *sock, struct qsockaddr *from)
-{
-	return sfunc.Read (sock->socket, (byte *)&h2_dgram, NET_DATAGRAMSIZE, from);
-}
-
-int H2Dgram_AddrCompare (qsocket_t *sock, struct qsockaddr *from)
-{
-	int result = sfunc.AddrCompare (from, &sock->addr);
-	if (result != 0)
-	{
-		Con_Printf("Forged packet received\n");
-		Con_Printf("Expected: %s\n", H2Dgram_StrAddr (&sock->addr));
-		Con_Printf("Received: %s\n", H2Dgram_StrAddr (from));
-	}
-	return result;
-}
-
-int H2Dgram_Write (qsocket_t *sock, int length, struct qsockaddr *to)
-{
-	return sfunc.Write (sock->socket, (byte *)&h2_dgram, length, to);
-}
-#undef sfunc
 
 /* Keep sockaddr_in and Winsock's by-value in_addr out of the Rust ABI. */
 unsigned int H2Dgram_ParseIP (const char *text) { return inet_addr(text); }

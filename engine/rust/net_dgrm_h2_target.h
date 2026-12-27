@@ -13,10 +13,6 @@ typedef struct {
 
 extern h2_dgram_state_t h2_dgram;
 extern const int h2_dgram_debug;
-int H2Dgram_JS19 (const qsocket_t *sock);
-int H2Dgram_Read (qsocket_t *sock, struct qsockaddr *from);
-int H2Dgram_AddrCompare (qsocket_t *sock, struct qsockaddr *from);
-int H2Dgram_Write (qsocket_t *sock, int length, struct qsockaddr *to);
 const char *H2Dgram_StrAddr (const struct qsockaddr *addr);
 unsigned int H2Dgram_ParseIP (const char *text);
 const char *H2Dgram_FormatIP (unsigned int ip);

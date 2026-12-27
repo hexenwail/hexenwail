@@ -319,8 +319,7 @@ unsafe fn handshake(sock: *mut QSocket, host: *const c_char, to: *mut QSockAddr)
             if len > 0 {
                 if (*d).addr_compare.unwrap()(&raw mut from.0, to) != 0 {
                     CON_Printf(0, c"wrong reply address\n".as_ptr());
-                    CON_Printf(0, c"Expected: %s\n".as_ptr(), H2Dgram_StrAddr(to));
-                    CON_Printf(0, c"Received: %s\n".as_ptr(), H2Dgram_StrAddr(&raw mut from.0));
+                    super::super::report_addresses(to, &from.0);
                     SCR_UpdateScreen();
                 } else if len >= 4 && valid(len) {
                     return connect_reply(sock, to);
