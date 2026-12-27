@@ -84,7 +84,7 @@
 use crate::cvar::CvarC;
 use crate::sv_settings_h2::{coop, deathmatch};
 use crate::edict_h2::Edict;
-use crate::server_client_h2::{map::Item, InventoryPage};
+use crate::server_client_h2::{map::{ClientState2, Item}, InventoryPage};
 use crate::server_client_h2::{self as server, host_client, is_js19, pr_functions, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
@@ -132,7 +132,6 @@ pub struct SvMainSpawnFacts {
     pub movetype_push: c_int,
     pub ss_loading: c_int,
     pub ss_active: c_int,
-    pub client_state2_size: usize,
     pub qmodel_name: usize,
     pub qmodel_numsubmodels: usize,
     pub qmodel_lightdata: usize,
@@ -163,10 +162,6 @@ accessor!(
 accessor!(
     SvMainSpawnFacts_offsetof_ss_active,
     core::mem::offset_of!(SvMainSpawnFacts, ss_active)
-);
-accessor!(
-    SvMainSpawnFacts_offsetof_client_state2_size,
-    core::mem::offset_of!(SvMainSpawnFacts, client_state2_size)
 );
 accessor!(
     SvMainSpawnFacts_offsetof_qmodel_name,
@@ -814,9 +809,9 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 
     // allocate server memory (Host_ClearMemory cleared the whole of sv)
     sv.map.states = Hunk_AllocName(
-        (maxclients() as usize).wrapping_mul(f.client_state2_size) as c_int,
+        (maxclients() as usize).wrapping_mul(core::mem::size_of::<ClientState2>()) as c_int,
         c"states".as_ptr(),
-    );
+    ).cast();
     // Latch the ceiling for this map before anything can allocate against it.
     let sv_max_edicts = &raw mut server::sv_max_edicts;
     *sv_max_edicts = cvt_c(crate::sv_settings_h2::max_edicts.value);

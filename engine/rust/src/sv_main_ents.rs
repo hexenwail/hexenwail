@@ -27,11 +27,8 @@
 //
 // LAYOUTS
 //
-// entity_state_t (an edict's baseline), entity_state2_t, client_frames_t and
-// client_state2_t are mirrored below as #[repr(C)]: they hold no pointers
-// and no `long`, so their layout is one on every target.  The harness
-// checks each against the sizes and offsets sv_main_target.c takes from the
-// Hexen II headers. The packet writer reads the live map and settings,
+// The harness checks the shared frame and baseline records directly against
+// the Hexen II headers. The packet writer reads the live map and settings,
 // and uses world_hull.rs for visibility limits and monster flags.
 //
 // C SEMANTICS KEPT
@@ -83,10 +80,8 @@ use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::edict_h2::Edict;
 use crate::world_hull::facts;
 
-/// `MAX_CLIENT_STATES` and `MAX_FRAMES`, protocol.h; the harness checks the
-/// mirrored sizes against the header's.
-const MAX_CLIENT_STATES: usize = 8192;
-const MAX_FRAMES: usize = 5;
+use crate::server_client_h2::map::{ClientFrames, ClientState2, EntityState2, MAX_CLIENT_STATES, MAX_FRAMES};
+
 /// sv_main.c's frame markers.
 const CLIENT_FRAME_INIT: u8 = 255;
 const CLIENT_FRAME_RESET: u8 = 254;
@@ -97,25 +92,6 @@ const NETSORT_BINS: c_int = 256;
 const FLAGS_INVALID: u32 = 0xff00_0000;
 
 use crate::edict_h2::EntityState;
-
-/// protocol.h's `entity_state2_t`: one entry of a client frame.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct EntityState2 {
-    pub flags: u8,
-    pub index: i16,
-    pub origin: [f32; 3],
-    pub angles: [f32; 3],
-    pub modelindex: i16,
-    pub frame: u8,
-    pub colormap: u8,
-    pub skin: u8,
-    pub effects: u8,
-    pub scale: u8,
-    pub drawflags: u8,
-    pub abslight: u8,
-    pub alpha: u8,
-}
 
 const ZERO_STATE2: EntityState2 = EntityState2 {
     flags: 0,
@@ -133,31 +109,10 @@ const ZERO_STATE2: EntityState2 = EntityState2 {
     alpha: 0,
 };
 
-/// protocol.h's `client_frames_t`.
-#[repr(C)]
-pub struct ClientFrames {
-    pub states: [EntityState2; MAX_CLIENT_STATES],
-    pub count: c_int,
-}
-
-/// protocol.h's `client_state2_t`: 0 = base, 1..MAX_FRAMES = proposed,
-/// MAX_FRAMES+1 = too late.
-#[repr(C)]
-pub struct ClientState2 {
-    pub frames: [ClientFrames; MAX_FRAMES + 2],
-}
-
 /// sv_main_target.h's `sv_main_ents_facts_t`.
 #[repr(C)]
 pub struct SvMainEntsFacts {
     pub model_numleafs: usize,
-    pub entity_state_size: usize,
-    pub entity_state2_size: usize,
-    pub client_frames_size: usize,
-    pub client_state2_size: usize,
-    pub client_frames_count: usize,
-    pub max_client_states: c_int,
-    pub max_frames: c_int,
     pub clear_limit: c_int,
     pub max_clear_edicts_per_msg: c_int,
     pub ent_cleared: c_int,
@@ -206,8 +161,7 @@ macro_rules! accessor {
 }
 accessor!(SvMainEntsFacts_sizeof, core::mem::size_of::<SvMainEntsFacts>());
 accessor!(SvMainEntsFacts_offsetof_model_numleafs, core::mem::offset_of!(SvMainEntsFacts, model_numleafs));
-accessor!(SvMainEntsFacts_offsetof_client_frames_count, core::mem::offset_of!(SvMainEntsFacts, client_frames_count));
-accessor!(SvMainEntsFacts_offsetof_max_client_states, core::mem::offset_of!(SvMainEntsFacts, max_client_states));
+accessor!(SvMainEntsFacts_offsetof_clear_limit, core::mem::offset_of!(SvMainEntsFacts, clear_limit));
 accessor!(SvMainEntsFacts_offsetof_max_qpath, core::mem::offset_of!(SvMainEntsFacts, max_qpath));
 accessor!(SvMainEntsFacts_offsetof_u_alpha, core::mem::offset_of!(SvMainEntsFacts, u_alpha));
 accessor!(SvMainEnts_EntityState_sizeof, core::mem::size_of::<EntityState>());
@@ -423,7 +377,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
     let mut trailer_reserve: c_int = 2 + 2 * f.max_clear_edicts_per_msg;
 
     let client_num = client.offset_from(svs.clients) as usize;
-    let state = sv.map.states.cast::<u8>().cast::<ClientState2>().add(client_num);
+    let state = sv.map.states.add(client_num);
     let reference: *mut ClientFrames = frame(state, 0);
 
     let current_frame = &raw mut (*client).current_frame;
