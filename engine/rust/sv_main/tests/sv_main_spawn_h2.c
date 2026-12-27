@@ -2,11 +2,8 @@
  * sv_main_spawn_h2.c -- the C original of the server's map spawn and its
  * map_checks readout, moved verbatim out of engine/hexen2/sv_main.c:
  * SV_MapCheckThresh, SV_MapCheckTitle, SV_PrintMapChecklist and
- * SV_SpawnServer, with the MAP CHECKLIST note above them.  SV_PrintMapCheck,
- * which is C-variadic, stays C in engine/rust/sv_main_variadic.c, and its
- * mapcheck_t moved to engine/rust/sv_main_target.h; both sides of the
- * harness call that one.  The differential harness beside this file
- * includes it; no engine target compiles it.  The engine's implementation
+ * SV_SpawnServer and SV_PrintMapCheck. Only the fixture generator
+ * includes this file. The engine implementation
  * is engine/rust/src/sv_main_spawn.rs (E2 / slice E of #469).
  *
  * (from sv_main.c -- server main program)
@@ -31,9 +28,33 @@
  */
 
 /* sv_main.c's own include, quakedef.h, comes from c_ref_spawn.c, and so do
- * sv_main_target.h (mapcheck_t, SV_PrintMapCheck) and the declarations of
+ * sv_main_target.h, mapcheck.h and the declarations of
  * sv_main.c's file-scope localmodels, sv_protocol_userset and
  * scr_centertime_off that these functions read. */
+
+static void SV_PrintMapCheck (mapcheck_t status, const char *format, ...)
+{
+	char		str[1024];
+	va_list		argptr;
+	char		mark;
+
+	va_start (argptr, format);
+	q_vsnprintf (str, sizeof(str), format, argptr);
+	va_end (argptr);
+
+	switch (status)
+	{
+	case MAPCHECK_OK:	mark = 'x'; break;
+	case MAPCHECK_NA:	mark = '-'; break;
+	case MAPCHECK_PARTIAL:	mark = '~'; break;
+	default:		mark = ' '; break;
+	}
+
+	Con_SafePrintf ("[%c] %s\n", mark, str);
+
+	if (status == MAPCHECK_FAILED || status == MAPCHECK_PARTIAL)
+		sv.mapchecks.numwarnings++;
+}
 
 /*
 ==============================================================================

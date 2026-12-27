@@ -56,18 +56,6 @@ extern const size_t SvMain_ModelEntities;
  * readout. Loading state is absent on dedicated builds; only GL builds
  * provide the texture flush flag. */
 
-/* sv_main.c's map_checks status, for SV_PrintMapCheck (sv_main_variadic.c) */
-typedef enum
-{
-	MAPCHECK_FAILED,
-	MAPCHECK_PARTIAL,
-	MAPCHECK_OK,
-	MAPCHECK_NA		/* passes because it does not apply here */
-} mapcheck_t;
-
-/* C-variadic, so it stays C (sv_main_variadic.c); sv_main_spawn.rs calls it */
-void	SV_PrintMapCheck (mapcheck_t status, const char *format, ...);
-
 typedef struct sv_loading_s
 {
 	float *center_time_off;
@@ -80,9 +68,8 @@ typedef struct sv_main_spawn_facts_s
 {
 	const sv_loading_t *loading;
 	int *flush_textures;
-	/* printsys.h's flags, the mapcheck_t values */
+	/* printsys.h flags */
 	int	print_normal, print_devel, print_safe;
-	int	mapcheck_failed, mapcheck_partial, mapcheck_ok, mapcheck_na;
 	/* header constants */
 	int	max_ospath, solid_bsp, movetype_push;
 	/* qmodel_t */

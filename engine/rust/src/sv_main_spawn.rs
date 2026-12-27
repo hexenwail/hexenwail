@@ -30,8 +30,7 @@
 //   q_strlcpy, q_snprintf, q_strncasecmp, COM_SkipPath, FS_FileExists,
 //   SV_GetLevelname, SV_ClientInventoryPage, CON_Printf; and slice D's
 //   SV_SendReconnect, SV_CreateBaseline, SV_SendServerinfo. The isolated
-//   harness records calls to modules omitted from its build. SV_PrintMapCheck is
-//   C-variadic and stays C (engine/rust/sv_main_variadic.c).
+//   harness records calls to modules omitted from its build.
 //
 // C SEMANTICS KEPT
 //
@@ -116,10 +115,6 @@ pub struct SvMainSpawnFacts {
     pub print_normal: c_int,
     pub print_devel: c_int,
     pub print_safe: c_int,
-    pub mapcheck_failed: c_int,
-    pub mapcheck_partial: c_int,
-    pub mapcheck_ok: c_int,
-    pub mapcheck_na: c_int,
     pub max_ospath: c_int,
     pub solid_bsp: c_int,
     pub movetype_push: c_int,
@@ -234,7 +229,6 @@ extern "C" {
     static mut max_temp_edicts: CvarC;
     static mut randomclass: CvarC;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-    fn SV_PrintMapCheck(status: c_int, format: *const c_char, ...);
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
     fn Host_TrySaveClients() -> c_int;
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
@@ -331,16 +325,37 @@ unsafe fn loading_done() {
 
 // --- the map checklist -------------------------------------------------------
 
+#[derive(Clone, Copy)]
+enum MapCheck {
+    Failed,
+    Partial,
+    Ok,
+    NotApplicable,
+}
+
+unsafe fn print_check(safe: c_uint, status: MapCheck, text: *const c_char) {
+    let mark = match status {
+        MapCheck::Failed => b' ',
+        MapCheck::Partial => b'~',
+        MapCheck::Ok => b'x',
+        MapCheck::NotApplicable => b'-',
+    };
+    CON_Printf(safe, c"[%c] %s\n".as_ptr(), mark as c_int, text);
+    if matches!(status, MapCheck::Failed | MapCheck::Partial) {
+        sv.map.mapchecks.warnings += 1;
+    }
+}
+
 /// SV_MapCheckThresh: FAILED at or below zero, OK at or past the target,
 /// PARTIAL between.
-fn map_check_thresh(f: &SvMainSpawnFacts, current: c_int, target: c_int) -> c_int {
+fn map_check_thresh(current: c_int, target: c_int) -> MapCheck {
     if current <= 0 {
-        return f.mapcheck_failed;
+        return MapCheck::Failed;
     }
     if current >= target {
-        return f.mapcheck_ok;
+        return MapCheck::Ok;
     }
-    f.mapcheck_partial
+    MapCheck::Partial
 }
 
 /// SV_MapCheckTitle: `in` squeezed onto one line into `out`, which it
@@ -381,6 +396,16 @@ unsafe fn print_map_checklist() {
     let safe = f.print_safe as c_uint;
     let mut buf = [0u8; 1024];
 
+    // Bound the text before adding the mark and newline, as in the C readout.
+    let mut line = [0 as c_char; 1024];
+    macro_rules! check {
+        ($status:expr, $fmt:expr $(, $arg:expr)* $(,)?) => {{
+            let status = $status;
+            q_snprintf(line.as_mut_ptr(), line.len(), $fmt $(, $arg)*);
+            print_check(safe, status, line.as_ptr());
+        }};
+    }
+
     // header
     CON_Printf(safe, c"\n".as_ptr());
     CON_Printf(safe, c"=====================================\n".as_ptr());
@@ -392,11 +417,11 @@ unsafe fn print_map_checklist() {
     );
 
     // light data
-    SV_PrintMapCheck(
+    check!(
         if !(*ptr_at::<u8>(worldmodel(), f.qmodel_lightdata)).is_null() {
-            f.mapcheck_ok
+            MapCheck::Ok
         } else {
-            f.mapcheck_failed
+            MapCheck::Failed
         },
         c"lightmap data".as_ptr(),
     );
@@ -415,52 +440,52 @@ unsafe fn print_map_checklist() {
             (&raw mut sv.name).cast::<c_char>(),
         );
         if FS_FileExists(pointfile.as_ptr(), core::ptr::null_mut()) != 0 {
-            SV_PrintMapCheck(
-                f.mapcheck_failed,
+            check!(
+                MapCheck::Failed,
                 c"vis data (unsealed map? %s exists)".as_ptr(),
                 pointfile.as_ptr(),
             );
         } else {
-            SV_PrintMapCheck(f.mapcheck_failed, c"vis data".as_ptr());
+            check!(MapCheck::Failed, c"vis data".as_ptr());
         }
     } else {
-        SV_PrintMapCheck(f.mapcheck_ok, c"vis data".as_ptr());
+        check!(MapCheck::Ok, c"vis data".as_ptr());
     }
 
     // changelevel trigger
     if sv.map.mapchecks.trigger_changelevel == 0 {
-        SV_PrintMapCheck(f.mapcheck_failed, c"trigger_changelevel".as_ptr());
+        check!(MapCheck::Failed, c"trigger_changelevel".as_ptr());
     } else if sv.map.mapchecks.trigger_changelevel == 1 {
         if sv.map.mapchecks.valid_changelevel == sv.map.mapchecks.trigger_changelevel {
             if *(&raw mut sv.map.mapchecks.changespot).cast::<c_char>() != 0 {
-                SV_PrintMapCheck(
-                    f.mapcheck_ok,
+                check!(
+                    MapCheck::Ok,
                     c"trigger_changelevel (%s, startspot \"%s\")".as_ptr(),
                     (&raw mut sv.map.mapchecks.changelevel).cast::<c_char>(),
                     (&raw mut sv.map.mapchecks.changespot).cast::<c_char>(),
                 );
             } else {
-                SV_PrintMapCheck(
-                    f.mapcheck_ok,
+                check!(
+                    MapCheck::Ok,
                     c"trigger_changelevel (%s)".as_ptr(),
                     (&raw mut sv.map.mapchecks.changelevel).cast::<c_char>(),
                 );
             }
         } else {
-            SV_PrintMapCheck(
-                f.mapcheck_partial,
+            check!(
+                MapCheck::Partial,
                 c"trigger_changelevel (missing \"map\" key)".as_ptr(),
             );
         }
     } else if sv.map.mapchecks.valid_changelevel == sv.map.mapchecks.trigger_changelevel {
-        SV_PrintMapCheck(
-            f.mapcheck_ok,
+        check!(
+            MapCheck::Ok,
             c"trigger_changelevel (%d)".as_ptr(),
             sv.map.mapchecks.trigger_changelevel,
         );
     } else {
-        SV_PrintMapCheck(
-            f.mapcheck_partial,
+        check!(
+            MapCheck::Partial,
             c"trigger_changelevel (%d/%d missing \"map\" key)".as_ptr(),
             sv.map.mapchecks.trigger_changelevel.wrapping_sub(sv.map.mapchecks.valid_changelevel),
             sv.map.mapchecks.trigger_changelevel,
@@ -469,20 +494,20 @@ unsafe fn print_map_checklist() {
 
     // intermission camera: never a warning (see the C)
     if sv.map.mapchecks.intermission != 0 {
-        SV_PrintMapCheck(
-            f.mapcheck_ok,
+        check!(
+            MapCheck::Ok,
             c"info_intermission (%d)".as_ptr(),
             sv.map.mapchecks.intermission,
         );
     } else if sv.map.mapchecks.dm_spawns > 0 {
-        SV_PrintMapCheck(
-            f.mapcheck_na,
+        check!(
+            MapCheck::NotApplicable,
             c"info_intermission (none: deathmatch views the round end from info_player_start)"
                 .as_ptr(),
         );
     } else {
-        SV_PrintMapCheck(
-            f.mapcheck_na,
+        check!(
+            MapCheck::NotApplicable,
             c"info_intermission (n/a: Hexen II shows the intermission in deathmatch only)"
                 .as_ptr(),
         );
@@ -495,37 +520,37 @@ unsafe fn print_map_checklist() {
     // true, and if [0] == [1] the two second tests coincide.)
     let skill_levels = sv.map.mapchecks.skill_triggers > 0
         || (ents[0] != ents[1] || ents[1] != ents[2]);
-    SV_PrintMapCheck(
+    check!(
         if skill_levels {
-            f.mapcheck_ok
+            MapCheck::Ok
         } else {
-            f.mapcheck_failed
+            MapCheck::Failed
         },
         c"skill spawnflags/triggers".as_ptr(),
     );
 
     // single player spawn point
-    SV_PrintMapCheck(
+    check!(
         if sv.map.mapchecks.sp_spawns > 0 {
-            f.mapcheck_ok
+            MapCheck::Ok
         } else {
-            f.mapcheck_failed
+            MapCheck::Failed
         },
         c"info_player_start (%d)".as_ptr(),
         sv.map.mapchecks.sp_spawns,
     );
 
     // coop spawn points
-    SV_PrintMapCheck(
-        map_check_thresh(f, sv.map.mapchecks.coop_spawns, MIN_COOP_SPAWN_POINTS),
+    check!(
+        map_check_thresh(sv.map.mapchecks.coop_spawns, MIN_COOP_SPAWN_POINTS),
         c"info_player_coop (%d/%d+)".as_ptr(),
         sv.map.mapchecks.coop_spawns,
         MIN_COOP_SPAWN_POINTS,
     );
 
     // deathmatch spawn points
-    SV_PrintMapCheck(
-        map_check_thresh(f, sv.map.mapchecks.dm_spawns, MIN_DM_SPAWN_POINTS),
+    check!(
+        map_check_thresh(sv.map.mapchecks.dm_spawns, MIN_DM_SPAWN_POINTS),
         c"info_player_deathmatch (%d/%d+)%s".as_ptr(),
         sv.map.mapchecks.dm_spawns,
         MIN_DM_SPAWN_POINTS,
@@ -540,19 +565,19 @@ unsafe fn print_map_checklist() {
     let midi = (&raw mut sv.map.midi_name).cast::<c_char>();
     let cd = sv.map.cd_track;
     if *midi != 0 && cd != 0 {
-        SV_PrintMapCheck(
-            f.mapcheck_ok,
+        check!(
+            MapCheck::Ok,
             c"music (MIDI \"%s\", CD track %d)".as_ptr(),
             midi,
             cd as c_int,
         );
     } else if *midi != 0 {
-        SV_PrintMapCheck(f.mapcheck_ok, c"music (MIDI \"%s\")".as_ptr(), midi);
+        check!(MapCheck::Ok, c"music (MIDI \"%s\")".as_ptr(), midi);
     } else if cd != 0 {
-        SV_PrintMapCheck(f.mapcheck_ok, c"music (CD track %d)".as_ptr(), cd as c_int);
+        check!(MapCheck::Ok, c"music (CD track %d)".as_ptr(), cd as c_int);
     } else {
-        SV_PrintMapCheck(
-            f.mapcheck_failed,
+        check!(
+            MapCheck::Failed,
             c"music (worldspawn \"MIDI\" or \"CD\" key)".as_ptr(),
         );
     }
@@ -560,22 +585,22 @@ unsafe fn print_map_checklist() {
     // map title: strings.txt's entry, or netname (see the C)
     map_check_title(&mut buf, SV_GetLevelname());
     if buf[0] != 0 {
-        SV_PrintMapCheck(
-            f.mapcheck_ok,
+        check!(
+            MapCheck::Ok,
             c"map title (%s)".as_ptr(),
             buf.as_ptr().cast::<c_char>(),
         );
     } else {
         let message = (*sv.map.edicts.cast::<Edict>()).v.message;
         if cvt_c(message) > 0 {
-            SV_PrintMapCheck(
-                f.mapcheck_partial,
+            check!(
+                MapCheck::Partial,
                 c"map title (worldspawn \"message\" is %d, past the end of strings.txt)".as_ptr(),
                 cvt_c(message),
             );
         } else {
-            SV_PrintMapCheck(
-                f.mapcheck_failed,
+            check!(
+                MapCheck::Failed,
                 c"map title (worldspawn \"message\" index or \"netname\" string)".as_ptr(),
             );
         }
@@ -601,8 +626,8 @@ unsafe fn print_map_checklist() {
         }
 
         if numskies > 1 || oddsized > 0 {
-            SV_PrintMapCheck(
-                f.mapcheck_failed,
+            check!(
+                MapCheck::Failed,
                 c"compat: single %ssky texture (%d found)".as_ptr(),
                 if oddsized > 0 {
                     c"256 x 128 ".as_ptr()
@@ -1057,7 +1082,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
 /// SV_MapCheckThresh, for the harness.
 #[no_mangle]
 pub unsafe extern "C" fn SvMainSpawn_TestMapCheckThresh(current: c_int, target: c_int) -> c_int {
-    map_check_thresh(facts(), current, target)
+    map_check_thresh(current, target) as c_int
 }
 
 /// SV_MapCheckTitle, for the harness; `outsize` must be at least 1.

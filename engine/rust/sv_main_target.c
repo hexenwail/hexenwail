@@ -127,7 +127,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	NULL,
 #endif
 	_PRINT_NORMAL, _PRINT_DEVEL, _PRINT_SAFE,
-	MAPCHECK_FAILED, MAPCHECK_PARTIAL, MAPCHECK_OK, MAPCHECK_NA,
 	MAX_OSPATH, SOLID_BSP, MOVETYPE_PUSH,
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels),
 	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
