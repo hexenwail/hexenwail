@@ -98,7 +98,7 @@ pub mod mathlib;
 // in a harness build that leaves the sizebuf functions to the C original.  The
 // layout lives in one place; which half of sizebuf.rs is compiled is decided
 // there.
-#[cfg(any(feature = "net_main_h2", feature = "sv_user_h2", feature = "sizebuf", feature = "msg_io", feature = "cmd", feature = "net_udp_hw", feature = "net_chan", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
+#[cfg(any(feature = "sv_main_sound", feature = "sv_main_init", feature = "net_main_h2", feature = "sv_user_h2", feature = "sizebuf", feature = "msg_io", feature = "cmd", feature = "net_udp_hw", feature = "net_chan", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
 pub mod sizebuf;
 
 // cvar is the Phase 6 engine-state port, and info_str reads
@@ -411,11 +411,11 @@ pub mod sv_ents_hw;
 pub mod sv_main_hw;
 #[cfg(any(feature = "chase", feature = "sv_user_h2", feature = "pmovetst", feature = "world_move"))]
 mod movement;
-#[cfg(any(feature = "net_main_h2", feature = "net_dgrm_h2", feature = "net_loop_h2", feature = "sv_main_ents", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
+#[cfg(any(feature = "sv_main_sound", feature = "sv_main_init", feature = "net_main_h2", feature = "net_dgrm_h2", feature = "net_loop_h2", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
 pub mod edict_h2;
 #[cfg(any(feature = "sv_user_h2", feature = "sv_input_h2"))]
 pub mod player_h2;
-#[cfg(any(feature = "net_main_h2", feature = "net_dgrm_h2", feature = "net_loop_h2", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
+#[cfg(any(feature = "sv_main_sound", feature = "sv_main_init", feature = "net_main_h2", feature = "net_dgrm_h2", feature = "net_loop_h2", feature = "net_dispatch_h2", feature = "sv_user_h2", feature = "sv_input_h2"))]
 pub mod server_client_h2;
 #[cfg(feature = "sv_user_h2")]
 pub mod sv_user_h2;
@@ -579,7 +579,7 @@ pub mod net_state_h2;
 #[cfg(feature = "net_lifecycle_h2")]
 pub mod net_lifecycle_h2;
 
-#[cfg(any(feature = "sv_user_h2", feature = "sv_input_h2", feature = "net_win_h2", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_udp_h2", feature = "net_dgrm_h2", feature = "net_main_h2"))]
+#[cfg(any(feature = "sv_main_sound", feature = "sv_main_init", feature = "sv_user_h2", feature = "sv_input_h2", feature = "net_win_h2", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_udp_h2", feature = "net_dgrm_h2", feature = "net_main_h2"))]
 pub mod net_loop_h2;
 #[cfg(any(feature = "net_win_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
 pub mod net_bsd_h2;

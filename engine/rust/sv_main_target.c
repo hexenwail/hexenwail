@@ -68,7 +68,6 @@ int SvMain_NumEdicts (void)			{ return sv.num_edicts; }
 int SvMain_EdictSize (void)			{ return pr_edict_size; }
 struct qmodel_s *SvMain_WorldModel (void)	{ return sv.worldmodel; }
 void *SvMain_States (void)			{ return sv.states; }
-struct client_s *SvMain_Clients (void)		{ return svs.clients; }
 int SvMain_Protocol (void)			{ return sv_protocol; }
 int SvMain_JSProtocol19 (int protocol)		{ return H2_JSProtocol19 (protocol); }
 int SvMain_UpdatePlayer (void)			{ return sv_update_player.integer; }
@@ -150,10 +149,7 @@ extern	unsigned int	info_mask, info_mask2;
 extern	cvar_t		sv_maxdatagram;
 extern	double		realtime;
 
-struct client_s **SvMain_HostClient (void)	{ return &host_client; }
-int SvMain_MaxClients (void)			{ return svs.maxclients; }
 struct sizebuf_s *SvMain_ReliableDatagram (void) { return &sv.reliable_datagram; }
-double SvMain_Time (void)			{ return sv.time; }
 int SvMain_DatagramDropped (void)		{ return sv_datagram_dropped; }
 void SvMain_SetDatagramDropped (int v)		{ sv_datagram_dropped = v; }
 unsigned int SvMain_InfoMask (void)		{ return info_mask; }
@@ -246,7 +242,6 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 int SvMain_Coop (void)				{ return coop.integer; }
 int SvMain_Deathmatch (void)			{ return deathmatch.integer; }
 int SvMain_KingOfHill (void)			{ return sv_kingofhill; }
-int SvMain_LoadGame (void)			{ return sv.loadgame; }
 unsigned short SvMain_PrecacheCRC (void)	{ return pr_crc; }
 struct sizebuf_s *SvMain_Signon (void)		{ return &sv.signon; }
 unsigned char *SvMain_SignonBufs (void)		{ return (unsigned char *)sv.signon_bufs; }
@@ -298,7 +293,6 @@ void SV_LoadInventory (FILE *file)
 void *SvMain_InventoryPages (void)		{ return sv.ex_inventory_pages; }
 int *SvMain_NextPageId (void)			{ return &sv.next_page_id; }
 char *SvMain_SkyboxBuf (void)			{ return sv.skybox; }
-int *SvMain_ServerFlags (void)			{ return &svs.serverflags; }
 float *SvMain_GlobalServerFlags (void)		{ return sv_globals.serverflags; }
 int SvMain_HostStringCount (void)		{ return host_string_count; }
 char *SvMain_ComToken (void)			{ return com_token; }
@@ -476,7 +470,6 @@ const sv_main_init_facts_t SvMainInit_TargetFacts =
 	&sv_netsort, &sv_ce_scale, &sv_ce_max_size
 };
 
-int SvMainInit_Active (void)			{ return sv.active; }
 int *SvMainInit_ProtocolUserset (void)		{ return (int *)&sv_protocol_userset; }
 int *SvMainInit_KingOfHill (void)		{ return &sv_kingofhill; }
 int SvMainInit_Argc (void)			{ return com_argc; }

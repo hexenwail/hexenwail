@@ -73,6 +73,7 @@
 //     same clamp (#471), so the two are compared on NaN boxes like any
 //     other input.
 
+use crate::server_client_h2::{sv, svs};
 use core::ffi::{c_char, c_int, c_long, c_uint};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
@@ -258,9 +259,7 @@ extern "C" {
     fn SvMain_EdictSize() -> c_int;
     fn SvMain_WorldModel() -> *mut u8;
     fn SvMain_States() -> *mut u8;
-    fn SvMain_Clients() -> *mut u8;
     fn SvMain_Protocol() -> c_int;
-    fn SvMain_Time() -> f64;
     fn SvMain_UpdatePlayer() -> c_int;
     fn SvMain_UpdateMonsters() -> c_int;
     fn SvMain_UpdateMissiles() -> c_int;
@@ -443,7 +442,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     let f = ef();
     let w = facts();
     let js = js_protocol19();
-    let now = if js { SvMain_Time() } else { 0.0 };
+    let now = if js { sv.time } else { 0.0 };
     // jsHexen2 has a smaller reference-frame array. Its updates can
     // also be nine bytes larger (three floats instead of three bytes).
     let state_limit = if js { 150 } else { MAX_CLIENT_STATES as c_int };
@@ -458,7 +457,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     let mut new_name = [0u8; 256];
     let mut trailer_reserve: c_int = 2 + 2 * f.max_clear_edicts_per_msg;
 
-    let client_num = ((client as isize - SvMain_Clients() as isize) / f.client_size as isize) as usize;
+    let client_num = ((client as isize - svs.clients.cast::<u8>() as isize) / f.client_size as isize) as usize;
     let state = SvMain_States().cast::<ClientState2>().add(client_num);
     let reference: *mut ClientFrames = frame(state, 0);
 

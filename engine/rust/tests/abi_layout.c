@@ -137,7 +137,9 @@ int SvMain_NumEdicts (void) { return 0; }
 int SvMain_EdictSize (void) { return 0; }
 struct qmodel_s *SvMain_WorldModel (void) { return NULL; }
 void *SvMain_States (void) { return NULL; }
-struct client_s *SvMain_Clients (void) { return NULL; }
+/* Link-only storage: this HW layout probe never runs the H2 frame. */
+double sv[16], svs[4];
+struct client_s *host_client;
 int SvMain_Protocol (void) { return 0; }
 int SvMain_JSProtocol19 (int protocol) { (void) protocol; return 0; }
 int SvMain_UpdatePlayer (void) { return 0; }
@@ -149,11 +151,9 @@ int SvMain_NetSort (void) { return 0; }
  * calls SV_SendSignonBuffer, so the archive object holding it is pulled in
  * and every accessor it names must resolve; none is ever called. */
 const sv_main_connect_facts_t SvMainConnect_TargetFacts;
-int SvMain_MaxClients (void) { return 0; }
 int SvMain_Coop (void) { return 0; }
 int SvMain_Deathmatch (void) { return 0; }
 int SvMain_KingOfHill (void) { return 0; }
-int SvMain_LoadGame (void) { return 0; }
 unsigned short SvMain_PrecacheCRC (void) { return 0; }
 struct sizebuf_s *SvMain_Signon (void) { return NULL; }
 unsigned char *SvMain_SignonBufs (void) { return NULL; }
@@ -198,11 +198,9 @@ const sv_main_inv_facts_t SvMainInv_TargetFacts;
 void *SvMain_InventoryPages (void) { return NULL; }
 int *SvMain_NextPageId (void) { return NULL; }
 char *SvMain_SkyboxBuf (void) { return NULL; }
-int *SvMain_ServerFlags (void) { return NULL; }
 float *SvMain_GlobalServerFlags (void) { return NULL; }
 int SvMain_HostStringCount (void) { return 0; }
 char *SvMain_ComToken (void) { return NULL; }
-struct client_s **SvMain_HostClient (void) { return NULL; }
 const char *Host_GetString (int idx) { (void) idx; return NULL; }
 unsigned char *SvMain_FatPvs (void) { return NULL; }
 /* E2 / slice E: sv_main_spawn.rs's accessors and engine calls.  The facts
@@ -245,12 +243,10 @@ int *SvMainSpawn_FlushTextures (void) { return NULL; }
 /* Slice F: sv_main_init.rs's facts, accessors and engine calls; none is
  * ever called. */
 const sv_main_init_facts_t SvMainInit_TargetFacts;
-int SvMainInit_Active (void) { return 0; }
 int *SvMainInit_ProtocolUserset (void) { return NULL; }
 int *SvMainInit_KingOfHill (void) { return NULL; }
 int SvMainInit_Argc (void) { return 0; }
 char **SvMainInit_Argv (void) { return NULL; }
-double SvMain_Time (void) { return 0; }
 void Host_Callback_Notify (void *var) { (void) var; abort (); }
 void SV_DebugMoveStep_Changed (void *var) { (void) var; abort (); }
 void SV_UserInit (void) { abort (); }

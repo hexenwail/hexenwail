@@ -70,6 +70,7 @@
 //     QuakeC only store valid function numbers there; the port indexes the
 //     same way and reads the same byte.
 
+use crate::server_client_h2::sv;
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::cvar::CvarC;
@@ -207,7 +208,6 @@ extern "C" {
 
 extern "C" {
     static SvMainInit_TargetFacts: SvMainInitFacts;
-    fn SvMainInit_Active() -> c_int;
     fn SvMain_JSProtocol19(protocol: c_int) -> c_int;
     fn SvMainInit_ProtocolUserset() -> *mut c_int;
     fn SvMainInit_KingOfHill() -> *mut c_int;
@@ -217,7 +217,6 @@ extern "C" {
     fn SvMainSpawn_LocalModels() -> *mut c_char;
     fn SvMainSpawn_Functions() -> *mut u8;
     fn SvMain_NumEdicts() -> c_int;
-    fn SvMain_Time() -> f64;
 
     fn Host_Callback_Notify(var: *mut CvarC);
     fn SV_DebugMoveStep_Changed(var: *mut CvarC);
@@ -243,7 +242,7 @@ unsafe fn facts() -> &'static SvMainInitFacts {
 /// `Max_Edicts_f`: the max_edicts callback.  sv.edicts is sized at map load,
 /// so a change made with a map up waits for the next one, and says so.
 unsafe extern "C" fn max_edicts_f(_var: *mut CvarC) {
-    if SvMainInit_Active() != 0 {
+    if sv.active != 0 {
         CON_Printf(
             facts().print_normal as c_uint,
             c"max_edicts will not take effect until the next map load.\n".as_ptr(),
@@ -283,14 +282,14 @@ unsafe extern "C" fn sv_protocol_f() {
             }
             // The signon buffers were already built with a fixed angle
             // width. Never change that width under connected clients.
-            if SvMain_JSProtocol19(i) != SvMain_JSProtocol19(*protocol) && SvMainInit_Active() != 0 {
+            if SvMain_JSProtocol19(i) != SvMain_JSProtocol19(*protocol) && sv.active != 0 {
                 CON_Printf(normal, c"Stop the server before changing the protocol 19 dialect.\n".as_ptr());
                 return;
             }
             *protocol = i;
             *SvMainInit_ProtocolUserset() = TRUE;
             CON_Printf(normal, c"sv_protocol set to %i (%s)\n".as_ptr(), i, SV_ProtocolName(i));
-            if SvMainInit_Active() != 0 {
+            if sv.active != 0 {
                 CON_Printf(
                     normal,
                     c"changes will not take effect until the next map load.\n".as_ptr(),
@@ -452,7 +451,7 @@ pub unsafe extern "C" fn SV_Edicts(name: *const c_char) {
     }
 
     fprintf(fh, c"Number of Edicts: %d\n".as_ptr(), SvMain_NumEdicts());
-    fprintf(fh, c"Server Time: %f\n".as_ptr(), SvMain_Time());
+    fprintf(fh, c"Server Time: %f\n".as_ptr(), sv.time);
     fprintf(fh, c"\n".as_ptr());
     fprintf(fh, c"Num.     Time Class Name                     Model                          Think                                    Touch                                    Use\n".as_ptr());
     fprintf(fh, c"---- -------- ------------------------------ ------------------------------ ---------------------------------------- ---------------------------------------- ----------------------------------------\n".as_ptr());
@@ -480,7 +479,7 @@ pub unsafe extern "C" fn SV_Edicts(name: *const c_char) {
 /// `Sv_Edicts_f`: `sv_edicts [file]`, edicts.txt by default; only with a
 /// map up.
 unsafe extern "C" fn sv_edicts_f() {
-    if SvMainInit_Active() == 0 {
+    if sv.active == 0 {
         CON_Printf(
             facts().print_normal as c_uint,
             c"This command can only be executed on a server running a map\n".as_ptr(),

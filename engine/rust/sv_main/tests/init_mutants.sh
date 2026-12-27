@@ -49,8 +49,8 @@ export HARNESS_FAIL_FAST=1
 mutants=(
 	'CONTROL|a comment changes|s/initialize King of Hill to world/initialize the King of Hill to world/'
 	# Max_Edicts_f
-	'KILL|max_edicts note without a map|s/if SvMainInit_Active\(\) != 0 \{\n        CON_Printf\(\n            facts\(\).print_normal/if true {\n        CON_Printf(\n            facts().print_normal/'
-	'KILL|max_edicts note only for active 1|s/if SvMainInit_Active\(\) != 0 \{\n        CON_Printf\(\n            facts\(\).print_normal/if SvMainInit_Active() == 1 {\n        CON_Printf(\n            facts().print_normal/'
+	'KILL|max_edicts note without a map|s/if sv\.active != 0 \{\n        CON_Printf\(\n            facts\(\).print_normal/if true {\n        CON_Printf(\n            facts().print_normal/'
+	'KILL|max_edicts note only for active 1|s/if sv\.active != 0 \{\n        CON_Printf\(\n            facts\(\).print_normal/if sv.active == 1 {\n        CON_Printf(\n            facts().print_normal/'
 	'KILL|max_edicts note printed safe|s/facts\(\).print_normal as c_uint,\n            c"max_edicts/facts().print_safe as c_uint,\n            c"max_edicts/'
 	# SV_Protocol_f
 	'KILL|argc 0 shows instead of usage|s/        1 => \{/        0 | 1 => {/'
@@ -62,7 +62,7 @@ mutants=(
 	'KILL|the verb does not mark userset|s/\n            \*SvMainInit_ProtocolUserset\(\) = TRUE;\n/\n/'
 	'KILL|the verb marks userset 2|s/(            \*SvMainInit_ProtocolUserset\(\) = )TRUE/${1}2/'
 	'KILL|the verb does not store|s/\n            \*protocol = i;\n/\n/'
-	'KILL|next-map note without a map|s/if SvMainInit_Active\(\) != 0 \{\n                CON_Printf/if true {\n                CON_Printf/'
+	'KILL|next-map note without a map|s/if sv\.active != 0 \{\n                CON_Printf/if true {\n                CON_Printf/'
 	'KILL|usage printed normal|s/f.print_safe as c_uint, c"usage/f.print_normal as c_uint, c"usage/'
 	# write_localmodel and the loop
 	'KILL|model digits reversed|s/digits\[len - 1 - k\]/digits[k]/'
@@ -97,7 +97,7 @@ mutants=(
 	'KILL|file opened for append|s/c"w".as_ptr\(\)\);/c"a".as_ptr());/'
 	'KILL|open failure worded differently|s/c"Could not open %s/c"Could not open: %s/'
 	'KILL|edict count one low|s/c"Number of Edicts: %d\\n".as_ptr\(\), SvMain_NumEdicts\(\)/c"Number of Edicts: %d\\n".as_ptr(), SvMain_NumEdicts() - 1/'
-	'KILL|server time through a float|s/SvMain_Time\(\)\);/SvMain_Time() as f32 as f64);/'
+	'KILL|server time through a float|s/sv\.time\);/sv.time as f32 as f64);/'
 	'KILL|blank line dropped|s/\n    fprintf\(fh, c"\\n".as_ptr\(\)\);\n/\n/'
 	'KILL|the world listed|s/let mut i: c_int = 1;\n    while i < SvMain_NumEdicts/let mut i: c_int = 0;\n    while i < SvMain_NumEdicts/'
 	'KILL|one edict past the end|s/while i < SvMain_NumEdicts\(\) \{/while i <= SvMain_NumEdicts() {/'
@@ -112,7 +112,7 @@ mutants=(
 	'KILL|file never closed|s/\n    fclose\(fh\);\n/\n/'
 	'KILL|class column right-aligned|s/%-30s %-30s %-40s/%30s %-30s %-40s/'
 	# Sv_Edicts_f
-	'KILL|map check inverted|s/if SvMainInit_Active\(\) == 0 \{/if SvMainInit_Active() != 0 {/'
+	'KILL|map check inverted|s/if sv\.active == 0 \{/if sv.active != 0 {/'
 	'KILL|no-map message printed safe|s/facts\(\).print_normal as c_uint,\n            c"This command/facts().print_safe as c_uint,\n            c"This command/'
 	'KILL|runs without a map|s/(running a map\\n".as_ptr\(\),\n        \);\n)        return;\n/$1/'
 	'KILL|default file renamed|s/c"edicts.txt".as_ptr\(\)/c"edict.txt".as_ptr()/'
