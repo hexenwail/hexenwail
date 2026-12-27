@@ -238,9 +238,6 @@ typedef struct sv_main_spawn_facts_s
 	int	min_edicts, max_edicts, max_models, max_qpath, max_ospath;
 	int	max_signon_size, max_signon_buffers, max_items_ex, max_inventory_ex_pages;
 	int	solid_bsp, movetype_push, ss_loading, ss_active;
-	/* edict_t, then entvars_t relative to v */
-	size_t	edict_free, edict_freetime, edict_v;
-	size_t	v_model, v_modelindex, v_solid, v_movetype, v_message;
 	size_t client_state2_size;
 	/* qmodel_t */
 	size_t	qmodel_name, qmodel_numsubmodels, qmodel_lightdata;

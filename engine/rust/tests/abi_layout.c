@@ -489,7 +489,6 @@ RUST_ACCESSOR(SvMainInvFacts_offsetof_skybox_size)
  * wasm32's 4-byte size_t moves every offset after ss_active */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ss_active)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_edict_free)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_client_state2_size)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_qmodel_name)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_localmodel_size)
@@ -943,7 +942,6 @@ int main (void)
 	/* E2 / slice E */
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
 	OFF(sv_main_spawn_facts_t, ss_active, SvMainSpawnFacts, ss_active);
-	OFF(sv_main_spawn_facts_t, edict_free, SvMainSpawnFacts, edict_free);
 	OFF(sv_main_spawn_facts_t, client_state2_size, SvMainSpawnFacts, client_state2_size);
 	OFF(sv_main_spawn_facts_t, qmodel_name, SvMainSpawnFacts, qmodel_name);
 	OFF(sv_main_spawn_facts_t, localmodel_size, SvMainSpawnFacts, localmodel_size);

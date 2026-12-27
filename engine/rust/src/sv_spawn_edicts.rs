@@ -27,13 +27,19 @@ pub(super) unsafe fn reserve_clients(
     }
 }
 
-/// H2's v_* offsets are relative to ent->v; HW's are relative to ent.
-/// The caller passes the corresponding base, after any host-specific clear.
-pub(super) unsafe fn init_world(free: *mut c_int, base: *mut u8, model_name: *const c_char) {
+/// Only the caller knows the target's edict layout and whether to clear VM extensions.
+pub(super) unsafe fn init_world(
+    free: *mut c_int,
+    model: *mut c_int,
+    modelindex: *mut c_float,
+    solid: *mut c_float,
+    movetype: *mut c_float,
+    model_name: *const c_char,
+) {
     let f = facts();
     *free = 0;
-    *base.add(f.v_model).cast::<c_int>() = PR_SetEngineString(model_name);
-    *base.add(f.v_modelindex).cast::<c_float>() = 1.0;
-    *base.add(f.v_solid).cast::<c_float>() = f.solid_bsp as c_float;
-    *base.add(f.v_movetype).cast::<c_float>() = f.movetype_push as c_float;
+    *model = PR_SetEngineString(model_name);
+    *modelindex = 1.0;
+    *solid = f.solid_bsp as c_float;
+    *movetype = f.movetype_push as c_float;
 }
