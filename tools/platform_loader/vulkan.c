@@ -1,18 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Compare loader calls, instance flags, physical device queries, output bits
+/* Record loader calls, instance flags, physical device queries, output bits
  * and cleanup ordering. No SDL or Vulkan runtime is linked. */
 #include "quakedef.h"
 #include "sdl_inc.h"
 #include <SDL3/SDL_vulkan.h>
 #include <stddef.h>
 
-#define RG_VulkanMax2D Reference_Max2D
-#define RG_VulkanLargePointsAll Reference_LargePointsAll
+#include "trace.h"
+#ifdef REFERENCE
 #include "original_vk.inc"
-#undef RG_VulkanMax2D
-#undef RG_VulkanLargePointsAll
+#else
+#include "vk_types.inc"
 int RG_VulkanMax2D (const char *name, Uint32 *depth, Uint32 *blend);
 int RG_VulkanLargePointsAll (void);
+#endif
 
 static const char *problem;
 static int instance, devices[16];
@@ -22,13 +23,13 @@ static int instance, devices[16];
 bool SDLCALL SDL_Vulkan_LoadLibrary (const char *path)
 {
 	CHECK (!path);
-	puts ("load");
+	Trace ("load\n");
 	return !CASE("load");
 }
 
 void SDLCALL SDL_Vulkan_UnloadLibrary (void)
 {
-	puts ("unload");
+	Trace ("unload\n");
 }
 
 #ifndef SDL_memset
@@ -40,20 +41,20 @@ void *SDLCALL SDL_memset (void *p, int value, size_t size)
 
 void *SDLCALL SDL_calloc (size_t n, size_t size)
 {
-	printf ("allocate:%zu:%zu\n", n, size);
+	Trace ("allocate:%zu:%zu\n", n, size);
 	return CASE("oom") ? NULL : calloc (n, size);
 }
 
 void SDLCALL SDL_free (void *p)
 {
-	puts ("free");
+	Trace ("free\n");
 	free (p);
 }
 
 static int RG_VKAPI Extensions (const char *layer, Uint32 *n, rgvkextprops_t *ep)
 {
 	CHECK (!layer);
-	printf ("extensions:%d:%u\n", !!ep, *n);
+	Trace ("extensions:%d:%u\n", !!ep, *n);
 	if (!ep)
 	{
 		*n = CASE("empty-extensions") ? 0 : 2;
@@ -70,7 +71,7 @@ static int RG_VKAPI Create (const rgvkinstinfo_t *info, const void *alloc, void 
 	CHECK (!alloc && !*inst && info->stype == 1 && !info->next && !info->app);
 	CHECK (!info->nlayers && !info->layers && info->nexts <= 1);
 	CHECK (!!info->exts == !!info->nexts);
-	printf ("create:%u:%u:%s\n", info->flags, info->nexts, info->nexts ? info->exts[0] : "-");
+	Trace ("create:%u:%u:%s\n", info->flags, info->nexts, info->nexts ? info->exts[0] : "-");
 	*inst = CASE("null-instance") ? NULL : &instance;
 	return CASE("create-error") ? -1 : 0;
 }
@@ -78,13 +79,13 @@ static int RG_VKAPI Create (const rgvkinstinfo_t *info, const void *alloc, void 
 static void RG_VKAPI Destroy (void *inst, const void *alloc)
 {
 	CHECK (inst == &instance && !alloc);
-	puts ("destroy");
+	Trace ("destroy\n");
 }
 
 static int RG_VKAPI Enumerate (void *inst, Uint32 *n, void **dev)
 {
 	CHECK (inst == &instance && *n == 16);
-	puts ("enumerate");
+	Trace ("enumerate\n");
 	for (int i = 0; i < 16; ++i)
 		dev[i] = &devices[i];
 	*n = CASE("empty") ? 0 : CASE("overflow") ? 17 : CASE("sixteen") || CASE("incomplete") ? 16 : 3;
@@ -94,7 +95,7 @@ static int RG_VKAPI Enumerate (void *inst, Uint32 *n, void **dev)
 static void RG_VKAPI Features (void *dev, Uint32 *f)
 {
 	int i = (int *)dev - devices;
-	printf ("features:%d\n", i);
+	Trace ("features:%d\n", i);
 	for (int k = 0; k < RGV_NUM_FEATURES; ++k)
 	{
 		CHECK (!f[k]);
@@ -108,7 +109,7 @@ static void RG_VKAPI Properties (void *dev, void *raw)
 {
 	int i = (int *)dev - devices;
 	rgvkprops_t *p = raw;
-	printf ("properties:%d\n", i);
+	Trace ("properties:%d\n", i);
 	memset (raw, 0, 824);
 	if (i == 1 && !CASE("absent") && !CASE("sixteen"))
 		strcpy (p->device_name, "chosen");
@@ -121,7 +122,7 @@ static void RG_VKAPI Properties (void *dev, void *raw)
 
 static void RG_VKAPI FormatProperties (void *dev, int format, rgvkfmtprops_t *p)
 {
-	printf ("format:%td:%d\n", (int *)dev - devices, format);
+	Trace ("format:%td:%d\n", (int *)dev - devices, format);
 	CHECK (!p->optimal && !p->linear && !p->buffer);
 	p->linear = p->buffer = ~0u;
 	if (!CASE("no-formats"))
@@ -131,7 +132,7 @@ static void RG_VKAPI FormatProperties (void *dev, int format, rgvkfmtprops_t *p)
 static void *RG_VKAPI Lookup (void *inst, const char *name)
 {
 	CHECK (!inst || inst == &instance);
-	printf ("lookup:%d:%s\n", !!inst, name);
+	Trace ("lookup:%d:%s\n", !!inst, name);
 	if (CASE(name)) return NULL;
 	if (!strcmp (name, "vkCreateInstance")) return Create;
 	if (!strcmp (name, "vkEnumerateInstanceExtensionProperties")) return Extensions;
@@ -145,11 +146,15 @@ static void *RG_VKAPI Lookup (void *inst, const char *name)
 
 SDL_FunctionPointer SDLCALL SDL_Vulkan_GetVkGetInstanceProcAddr (void)
 {
-	puts ("get-proc");
+	Trace ("get-proc\n");
 	return CASE("no-lookup") ? NULL : (SDL_FunctionPointer)Lookup;
 }
 
-int main (int argc, char **argv)
+#ifdef LOADER_REPLAY
+int loader_vk_cases (void)
+#else
+int main (void)
+#endif
 {
 	const char *const cases[] = {
 		"success", "load", "no-lookup", "vkCreateInstance", "create-error", "null-instance",
@@ -159,17 +164,15 @@ int main (int argc, char **argv)
 		"vkGetPhysicalDeviceFeatures", "enum-error", "empty", "sixteen", "overflow", "incomplete",
 		"no-large", "absent", "zero-limit", "no-formats", "null-name"
 	};
-	int reference = argc == 2 && !strcmp (argv[1], "reference");
 	for (size_t i = 0; i < SDL_arraysize(cases); i++)
 	{
 		Uint32 depth = 0x40, blend = 0x80;
 		problem = cases[i];
-		puts (problem);
 		const char *name = CASE("null-name") ? NULL : "chosen";
-		int result = reference ? Reference_Max2D (name, &depth, &blend) : RG_VulkanMax2D (name, &depth, &blend);
-		printf ("max:%d,depth:%x,blend:%x\n", result, depth, blend);
-		result = reference ? Reference_LargePointsAll () : RG_VulkanLargePointsAll ();
-		printf ("large:%d\n", result);
+		int max2d = RG_VulkanMax2D (name, &depth, &blend);
+		Trace ("max:%d,depth:%x,blend:%x\n", max2d, depth, blend);
+		int large = RG_VulkanLargePointsAll ();
+		Record ("vk %s %d %x %x %d", problem, max2d, depth, blend, large);
 	}
 	return 0;
 }

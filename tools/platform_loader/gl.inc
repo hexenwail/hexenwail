@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Included by scripts/gl_loader_test.c. Section GC keeps only the live video
- * adapter under test. The C reference above replaces it in the other run. */
+/* Included by scripts/gl_loader_test.c. Reference routines are built only
+ * when generating the fixture. Replay exercises the native video adapter. */
 static int succeeds, loads, local_type, extensions;
 
 bool SDLCALL SDL_GL_LoadLibrary (const char *name)
 {
-	printf ("open:%s\n", name ? name : "<default>");
+	Trace ("open:%s\n", name ? name : "<default>");
 	return ++loads == succeeds;
 }
 
@@ -18,13 +18,13 @@ char *FS_MakePath_BUF (int base, int *error, char *buf, size_t size, const char 
 
 int Sys_FileType (const char *path)
 {
-	printf ("stat:%s\n", path);
+	Trace ("stat:%s\n", path);
 	return local_type;
 }
 
 bool SDLCALL SDL_GL_ExtensionSupported (const char *name)
 {
-	printf ("extension:%s\n", name);
+	Trace ("extension:%s\n", name);
 	if (!strcmp (name, "GL_KHR_parallel_shader_compile"))
 		return extensions & 1;
 	CHECK (!strcmp (name, "GL_ARB_parallel_shader_compile"));
@@ -37,7 +37,8 @@ static void TryOpen (const char *name, int attempt, int type)
 	loads = 0;
 	local_type = type;
 	log_text[0] = diagnostic_text[0] = 0;
-	printf ("opened:%d\n", GL_OpenLibrary (name));
+	int opened = GL_OpenLibrary (name);
+	Record ("open %s %d %d %d", name ? name : "<default>", attempt, type, opened);
 }
 
 static void Optional (const char *omit)
@@ -46,7 +47,7 @@ static void Optional (const char *omit)
 	GL_ResetFunctions ();
 	glDebugMessageCallback_fp = NULL;
 	missing = omit;
-	printf ("omit:%s\n", omit);
+	error_text[0] = 0;
 	if (!setjmp (fatal))
 	{
 #ifdef REFERENCE
@@ -57,26 +58,26 @@ static void Optional (const char *omit)
 #endif
 		GL_LoadFunctionPointers ();
 #ifdef REFERENCE
-		printf ("fbo:%d\n", Reference_Framebuffers ());
+		Trace ("fbo:%d\n", Reference_Framebuffers ());
 		Reference_Cache (cache);
 #else
-		printf ("fbo:%d\n", hw_gl_framebuffers ());
+		Trace ("fbo:%d\n", hw_gl_framebuffers ());
 		hw_gl_cache (cache);
 #endif
-		printf ("cache:%d%d%d\n", !!cache[0], !!cache[1], !!cache[2]);
+		Trace ("cache:%d%d%d\n", !!cache[0], !!cache[1], !!cache[2]);
 		for (extensions = 0; extensions < 4; extensions++)
 #ifdef REFERENCE
-			printf ("threads:%d\n", !!Reference_Threads ());
+			Trace ("threads:%d\n", !!Reference_Threads ());
 #else
-			printf ("threads:%d\n", !!hw_gl_threads ());
+			Trace ("threads:%d\n", !!hw_gl_threads ());
 #endif
 	}
 	/* Include partial state after failures, not just the resolver trace. */
-	printf ("slots:%d", !!glDebugMessageCallback_fp);
+	Trace ("slots:%d", !!glDebugMessageCallback_fp);
 #define GL_FUNCTION(ret, func, params)
-#define GL_FUNCTION_OPT(ret, func, params) putchar (func##_fp ? '1' : '0');
+#define GL_FUNCTION_OPT(ret, func, params) Trace ("%d", !!func##_fp);
 #include "gl_func.h"
-	putchar ('\n');
+	Record ("optional %s %s", *omit ? omit : "-", *error_text ? "fatal" : "ok");
 }
 
 static void LoaderTests (void)
@@ -98,6 +99,7 @@ static void LoaderTests (void)
 #include "gl_func.h"
 	Load ("4.3", "", NULL);
 	GL_Init_Functions (); /* only glGetString is re-resolved */
+	Record ("restart");
 	Optional ("");
 #define GL_FUNCTION(ret, func, params)
 #define GL_FUNCTION_OPT(ret, func, params) Optional (#func);
