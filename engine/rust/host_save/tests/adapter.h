@@ -1,12 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-typedef struct {
-	void (*save)(void), (*load)(void), (*remove)(void);
-	int (*save_gip)(qboolean);
-	int (*load_gip)(const char *, const char *, int);
-	void (*restore)(int);
-	void (*erase)(const char *);
+static double old_svtime = 12.125;
+static int LoadGamestate(const char *, const char *, int);
+static void RestoreClients(int);
 #ifndef SERVERONLY
-	qboolean (*named)(const char *, qboolean);
+static void Host_Reconnect_f(void) { puts("reconnect"); }
 #endif
-} save_api_t;
-extern const save_api_t reference, port;
+
+/* Log the actual VM token and the cursor returned to the savegame parser. */
+static const char *save_token(const char *block)
+{
+	const char *start = COM_Parse(block);
+	printf("token %td [%s]\n", start ? start-block : (ptrdiff_t)-1, com_token);
+	return start;
+}
+#define COM_Parse save_token

@@ -5,8 +5,8 @@
 // SV_SaveSpawnparms, SV_CalcPHS and SV_SpawnServer (#1136, Phase 7 of #294).
 // sv_init.c keeps only the server's globals (sv, svs, localmodels,
 // localinfo).  The C originals are frozen in
-// engine/rust/sv_spawn_hw/tests/original.c, and the differential harness
-// beside it holds this module to them byte for byte.
+// engine/rust/sv_spawn_hw/tests/original.c, the source of the frozen
+// signon and VM callback records.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
@@ -44,11 +44,8 @@
 //     therefore made no baseline for an edict past the player slots whose
 //     v.modelindex is NaN; the IEEE reading, `!NaN` false, does, and sends
 //     it in the signon.  That one test is the only difference:
-//     run_diff_harness.sh builds a second, -ffast-math copy of the oracle and
-//     counts it against the Rust, and every difference is a NaN-fixture case
-//     whose first divergence is that skipped baseline (979 of the 2,998 NaN
-//     cases of the default 3,000 seeds; none of the 3,004 finite cases or
-//     the 2,998 with infinities and no NaN).  This
+//     the generator checks fast-math C against IEEE C and permits only
+//     NaN fixtures whose first difference is that skipped baseline. This
 //     port takes the IEEE reading, as sv_ents_hw's G1 to G4 and sv_send_hw do.
 //   * Undefined in the C, and the port gives what GCC on x86 gives: the float
 //     conversions above, svs.spawncount++ past INT_MAX and the edict count

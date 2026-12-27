@@ -6,7 +6,7 @@ chrome category, the uv maths) are gate-tested in C by
 engine/tests/texteff_test.c.  This checks what spans files and fails silently
 at run time:
 
-  * the uv maths: texteff.inc's ShinyUV / ChromeUV and texteff.c's
+  * the uv maths: texteff.inc's ShinyUV / ChromeUV and texteff.rs's
     TextEff_ShinyUV / TextEff_ChromeUV agree numerically (the
     immediate alias path computes the chrome uv on the CPU, the skeletal stage
     on the GPU, and the two must draw the same model the same way);
@@ -149,7 +149,6 @@ def check_gated(name, code, kind):
                               f"{g!r}, not `if ({want})`")
 
 
-TEXTEFF_C = strip(read("engine/h2shared/texteff.c"))
 INC = strip(read("engine/shaders/texteff.inc"))
 GL_TEXTEFF = strip(read("engine/h2shared/gl_texteff.c"))
 GL_TEXTEFF_H = strip(read("engine/h2shared/gl_texteff.h"))
@@ -158,7 +157,7 @@ GL_TEXTEFF_H = strip(read("engine/h2shared/gl_texteff.h"))
 # Compare the two implementations numerically: texteff.inc's functions run through
 # a small evaluator for the GLSL they are written in (vec2/vec3 with swizzles,
 # dot, normalize, abs, roundEven -- Python's round() is half-to-even too), and
-# texteff.c's, compiled with cc, at the same fixed inputs.
+# texteff.rs's exported functions at the same fixed inputs.
 class V:
     def __init__(self, *c):
         self.c = [float(x) for x in c]
@@ -212,51 +211,51 @@ def glsl_fn(src, name):
 
 
 def check_uv_numbers():
-    import shutil
+    from ctypes import CDLL, POINTER, c_char_p, c_float, c_int
     import subprocess
     import tempfile
-    cc = shutil.which("cc") or shutil.which("gcc")
     shiny, chrome = glsl_fn(INC, "ShinyUV"), glsl_fn(INC, "ChromeUV")
     if not shiny or not chrome:
         errors.append("texteff.inc: cannot evaluate ShinyUV / ChromeUV")
-        return
+        return []
     cases_s = [((1, 0, 1), (0, 0, 1), 0.5, 1, 2.0), ((3, -2, 5), (1, 0, 0), 0.25, 0, 6.0),
                ((-4, 7, 1), (0.6, 0.8, 0), 1.0, 1, 1.0), ((0, 1, 0), (0.5, 0.5, 0.70710678), 0.5, 0, 8.0),
                ((2, 2, -9), (0, -1, 0), 0.75, 1, 4.0)]
     cases_c = [((100, 0, 0), (0, 0, 0), (1, 0, 0), 2.0, (0, 0)), ((5, -8, 20), (1, 2, 3), (0, 0, 1), 0.2, (0.3, 0.9)),
                ((-30, 12, 4), (2, -1, 0), (0.267261, 0.534522, 0.801784), 8.0, (0.5, 1.0))]
-    drv = ["#include <stdio.h>", '#include "texteff.h"', "int main (void) { float o[2];"]
-    for v, n, f, nz, sc in cases_s:
-        drv.append("{ const float v[3] = {%r,%r,%r}, n[3] = {%r,%r,%r}; TextEff_ShinyUV (v, n, %rf, %d, %rf, o);"
-                   ' printf ("%%.6f %%.6f\\n", o[0], o[1]); }' % (*map(float, v), *map(float, n), f, nz, sc))
-    for e, p, n, sc, d in cases_c:
-        drv.append("{ const float e[3] = {%r,%r,%r}, p[3] = {%r,%r,%r}, n[3] = {%r,%r,%r}, d[2] = {%r,%r};"
-                   ' TextEff_ChromeUV (e, p, n, %rf, d, o); printf ("%%.6f %%.6f\\n", o[0], o[1]); }'
-                   % (*map(float, e), *map(float, p), *map(float, n), *map(float, d), sc))
-    drv.append("return 0; }")
-    if not cc:
-        errors.append("no cc: cannot run texteff.c's uv functions against texteff.inc's")
-        return
     with tempfile.TemporaryDirectory() as tmp:
-        t = Path(tmp)
-        (t / "d.c").write_text("\n".join(drv) + "\n")
-        r = subprocess.run([cc, "-O0", f"-I{ROOT}/engine/h2shared", "-o", str(t / "d"), str(t / "d.c"),
-                            str(ROOT / "engine/h2shared/texteff.c"), "-lm"], capture_output=True, text=True)
-        if r.returncode:
-            errors.append("cannot build the uv driver: " + r.stderr.strip()[-200:])
-            return
-        got = [tuple(map(float, l.split())) for l in
-               subprocess.run([str(t / "d")], capture_output=True, text=True).stdout.split("\n") if l.strip()]
+        lib = Path(tmp) / "texteff.so"
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=cdylib", "-O",
+                        ROOT / "engine/rust/src/texteff.rs", "-o", lib], check=True)
+        effects = CDLL(str(lib))
+        vec2, vec3 = c_float * 2, c_float * 3
+        vec = POINTER(c_float)
+        effects.TextEff_ShinyUV.argtypes = [vec, vec, c_float, c_int, c_float, vec]
+        effects.TextEff_ShinyUV.restype = None
+        effects.TextEff_ChromeUV.argtypes = [vec, vec, vec, c_float, vec, vec]
+        effects.TextEff_ChromeUV.restype = None
+        effects.TextEff_ChromeScaleName.argtypes = [c_int]
+        effects.TextEff_ChromeScaleName.restype = c_char_p
+        names = [effects.TextEff_ChromeScaleName(i).decode("ascii") for i in range(16)]
+        got = []
+        out = vec2()
+        for v, n, f, nz, sc in cases_s:
+            effects.TextEff_ShinyUV(vec3(*v), vec3(*n), f, nz, sc, out)
+            got.append(tuple(out))
+        for e, p, n, sc, d in cases_c:
+            effects.TextEff_ChromeUV(vec3(*e), vec3(*p), vec3(*n), sc, vec2(*d), out)
+            got.append(tuple(out))
     want = [shiny(V(*v), V(*n), V(sc, f, float(nz))) for v, n, f, nz, sc in cases_s]
     want += [chrome(V(*e), V(*p), V(*n), sc, V(*d)) for e, p, n, sc, d in cases_c]
     for i, (g, w) in enumerate(zip(got, want)):
-        if any(abs(a - b) > 2e-4 for a, b in zip(g, w.c)):
-            errors.append(f"uv case {i}: texteff.c gives {g}, texteff.inc {tuple(round(x, 6) for x in w.c)}")
+        if not all(abs(a - b) <= 2e-4 for a, b in zip(g, w.c)):
+            errors.append(f"uv case {i}: texteff.rs gives {g}, texteff.inc {tuple(round(x, 6) for x in w.c)}")
     if len(got) != len(want):
         errors.append(f"uv driver printed {len(got)} results, want {len(want)}")
+    return names
 
 
-check_uv_numbers()
+scale_names = check_uv_numbers()
 
 # ------------------------------------------------------------ off means off
 WORLD = {"sworld_frag": strip(read("engine/shaders/sworld_frag.glsl")),
@@ -496,12 +495,10 @@ for arr, (enums, word) in ORDER.items():
         w = word[e.rsplit("_", 1)[1]]
         if (w and f"_{w}_" not in n and not n.endswith(f"_{w}")) or (not w and n.count("_") != 2):
             errors.append(f"{arr}: entry {n} is not {e}'s")
-scale_names = re.search(r"texeff_chrome_scale_names\s*\[[^\]]*\]\s*=\s*\{(.*?)\};", TEXTEFF_C, re.S)
-scale_names = re.findall(r'"(\w+)"', scale_names.group(1)) if scale_names else []
 got = [n for n, _ in arrays.get("r_chrome_scale", [])]
 want = ["r_chrome_scale_" + ("puzzle" if n == "pazzles" else n) for n in scale_names]
 if got != want or len(got) != 16:
-    errors.append(f"r_chrome_scale order {got} != texeff.c's scale names {want}")
+    errors.append(f"r_chrome_scale order {got} != TextEff_ChromeScaleName order {want}")
 for i, n in enumerate(scale_names):
     js = [a for a, _ in cvar_arrays(GL_TEXTEFF).get("alias_gl_chrome_scale", [])]
     if i >= len(js) or js[i] != f"gl_{n}_chromescale":
@@ -708,5 +705,5 @@ if errors:
     for e in errors:
         print("FAIL:", e)
     sys.exit(1)
-print(f"PASS texteff chrome: uv maths agree C/GLSL, off-gates in 3 stages, sampler budget "
+print(f"PASS texteff chrome: uv maths agree Rust/GLSL, off-gates in 3 stages, sampler budget "
       f"(world OIT {rows.get('sworld_oit.frag')}/16), units 16/17, {len(EXE)} jsHexen2 cvar names, wiring (#809)")

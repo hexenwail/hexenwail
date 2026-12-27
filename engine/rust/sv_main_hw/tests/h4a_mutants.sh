@@ -1,21 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Proves the sv_main_hw slice H4a differential harness can fail (#469).
-# Applies each mutant to engine/rust/src/sv_main_hw.rs in turn, rebuilds the
-# archive with sv_main_hw, runs run_h4a_harness.sh without the coverage pass,
-# and requires a MISMATCH -- a difference between the Rust and the C -- for
-# every mutant except the ones marked EQUIVALENT, whose proofs are below, and
-# the CONTROL, which only edits a comment and must survive.  The file is
-# restored on exit.
+# H4A: require a replay mismatch for every KILL, survival for
+# equivalents and the comment control. Only a private copy is mutated.
 #
 #   bash engine/rust/sv_main_hw/tests/h4a_mutants.sh            # all mutants
 #   bash engine/rust/sv_main_hw/tests/h4a_mutants.sh 12 30      # mutants 12 and 30
 #
-# Not part of check-rust-sv-main.sh (it rewrites a tracked source); run it
-# when sv_main_hw.rs's slice H4a or the harness changes.  HARNESS_CASES sets
-# the case count per run (default 50000).  Needs perl, cargo, cc -- run
-# inside `nix develop`.
+# Run under nix develop .#rust-harness. HARNESS_CASES selects a prefix
+# in batches of 250 (default 50000).
 #
 # EQUIVALENT, with proofs:
 #   * "zombie test as else": SV_CheckTimeouts' zombie test made the else of
@@ -36,15 +29,6 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-crate="$(cd "$here/../.." && pwd)"
-src="$crate/src/sv_main_hw.rs"
-work="${WORKDIR:-$(mktemp -d)}"
-mkdir -p "$work"
-orig="$work/sv_main_hw.rs.orig"
-cp "$src" "$orig"
-trap 'cp "$orig" "$src"' EXIT
-export HARNESS_CASES="${HARNESS_CASES:-50000}"
-export HARNESS_FAIL_FAST=1
 
 # kind|name|perl -0 substitution(s).  kind is KILL (must be a MISMATCH),
 # EQUIVALENT (must survive; proof above) or CONTROL (must survive).  \Q...\E
@@ -119,52 +103,4 @@ mutants=(
 	'KILL|needpass under another key|s/\QInfo_SetValueForKey(info, c"needpass".as_ptr(), va(\E/Info_SetValueForKey(info, c"needpas".as_ptr(), va(/'
 )
 
-# select by 1-based index, or all
-if [ $# -gt 0 ]; then
-	sel=("$@")
-else
-	sel=()
-	for i in "${!mutants[@]}"; do sel+=("$((i + 1))"); done
-fi
-
-lib="$work/target/release/libengine_rs.a"
-killed=0 bad=0
-for n in "${sel[@]}"; do
-	m="${mutants[$((n - 1))]}"
-	kind="${m%%|*}"; rest="${m#*|}"
-	name="${rest%%|*}"; sub="${rest#*|}"
-	perl -0pe "$sub" "$orig" >"$src"
-	if cmp -s "$src" "$orig"; then
-		echo "BROKEN MUTANT #$n (no change): $name" >&2
-		exit 2
-	fi
-	if ! cargo build --release --offline --manifest-path "$crate/Cargo.toml" \
-		--target-dir "$work/target" --features sv_main_hw >"$work/build.log" 2>&1; then
-		cat "$work/build.log" >&2
-		echo "BROKEN MUTANT #$n (does not compile): $name" >&2
-		exit 2
-	fi
-	rc=0
-	HARNESS_SKIP_COVERAGE=1 RUST_LIB="$lib" OUT="$work/run" \
-		bash "$here/run_h4a_harness.sh" >"$work/run.log" 2>&1 || rc=$?
-	if grep -q '^MISMATCH' "$work/run.log"; then
-		verdict=killed
-		why=$(grep -m1 '^MISMATCH' "$work/run.log")
-	elif [ "$rc" -ne 0 ]; then
-		verdict=other
-		why=$(grep -m1 -E 'FAIL|error|harness bug' "$work/run.log" || tail -1 "$work/run.log")
-	else
-		verdict=survived
-		why=""
-	fi
-	case "$kind:$verdict" in
-	KILL:killed) killed=$((killed + 1)); echo "killed     #$n: $name -- $why" ;;
-	EQUIVALENT:survived) echo "equivalent #$n: $name (survives; proof in the header)" ;;
-	CONTROL:survived) echo "control    #$n: $name (survives)" ;;
-	*) bad=$((bad + 1)); echo "UNEXPECTED #$n [$kind]: $name -- $verdict ${why}" ;;
-	esac
-done
-cp "$orig" "$src"
-echo "mutants: ${#sel[@]} run, $killed killed, $bad unexpected"
-[ "$bad" -eq 0 ] || { echo "FAIL: $bad mutant(s) did not behave as declared" >&2; exit 1; }
-echo "PASS"
+exec bash "$here/../clients/tests/mutants.sh" h4a "$@" -- "${mutants[@]}"

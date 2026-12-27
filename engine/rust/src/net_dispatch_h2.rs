@@ -17,15 +17,15 @@ use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
 use core::ptr;
 
-#[cfg(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm")))]
+#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
 use crate::net_bsd_h2::net_drivers;
-#[cfg(not(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm"))))]
+#[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
 extern "C" {
     static mut net_drivers: NetDriver;
 }
-#[cfg(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm")))]
+#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
 pub(crate) use crate::net_bsd_h2::net_numdrivers;
-#[cfg(not(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm"))))]
+#[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
 extern "C" {
     pub(crate) static net_numdrivers: c_int;
 }

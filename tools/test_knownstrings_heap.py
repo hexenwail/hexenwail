@@ -93,7 +93,8 @@ if "free ((void *)csqc_state.knownstrings);" not in shutdown:
     errors.append("cl_csqc.c: CL_ShutdownCSProgs must release the CSQC table with free")
 
 for rel in ("engine/h2shared/zone.h", "engine/h2shared/zone.c", "engine/rust/src/zone.rs",
-            "engine/rust/zone/tests/diff_harness.c", "engine/rust/zone/tests/run_diff_harness.sh",
+            "engine/rust/zone/tests/native.c", "engine/rust/zone/tests/gen_fixtures.sh",
+            "engine/rust/zone/tests/replay.rs",
             "scripts/check-rust-zone.sh"):
     if re.search(r"\bZ_Realloc\b", strip((ROOT / rel).read_text())):
         errors.append(f"{rel}: Z_Realloc is back")

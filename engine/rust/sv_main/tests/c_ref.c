@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
  * c_ref.c -- the C original of sv_main.c's sound and particle messages, as
- * one translation unit, for the differential harness.  run_diff_harness.sh
- * compiles it with -DSV_FIXTURE naming sv_main_sound_h2.c, and with every
- * function renamed to c_*, so it and the Rust link into one binary.  Its
+ * one translation unit for sound/tests/build.sh. The generator uses
+ * -DSV_FIXTURE naming sv_main_sound_h2.c and renames its entry points to
+ * c_* so the linker cannot select a production implementation. Its
  * callees are not renamed: the MSG_Write* and SZ_GetSpace are the
  * already-ported Rust, NUM_FOR_EDICT, q_strcasecmp, CON_Printf and
  * Host_Error the harness's.

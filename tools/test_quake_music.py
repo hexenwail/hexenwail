@@ -8,7 +8,7 @@ its music with "CD" and "MIDI", so a Quake map in any Quake mode played
 nothing.  This pins, without game data:
 
   - Worldspawn "sounds" handling is exercised by the H2 and HexenWorld
-    differential in scripts/check-rust-pr-persist.sh (including the Quake
+    fixture replay in scripts/check-rust-pr-persist.sh (including the Quake
     map, non-world and non-Quake map cases).
   - The playback differential drives Quake maps through real disc selection
     and file search, including remaps, mode gating and decoder failure;

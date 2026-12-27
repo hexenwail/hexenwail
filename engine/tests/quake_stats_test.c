@@ -1,287 +1,271 @@
-/*
- * quake_stats_test.c -- the Quake player's HUD stats (#997)
- *
- * quake_stats.h maps a Quake player entity's fields onto the cl.stats[]
- * indices Quake's status bar reads, cut to the widths Quake's protocol 15
- * gave them.  This pins three things:
- *
- * 1. The indices are Quake's (Ironwail Quake/quakedef.h) and STAT_ITEMS is
- *    QuakeWorld's 15 -- the same index engine/hexenworld/shared/quakedef.h
- *    uses -- and none of them lands on an index Hexen II's own client fills
- *    (STAT_FRAGS 1, STAT_WEAPON 2, STAT_ARMOR 4, STAT_WEAPONFRAME 5 and the
- *    level totals 11..14), so a Quake stat can never overwrite one.
- * 2. The wire widths: health a signed short, ammo a byte, items a full
- *    long with serverflags' episode sigils in bits 28..31.
- * 3. Values QuakeC can produce that C cannot convert (NaN, out of range)
- *    come out defined.
- *
- * The client parser is exercised with real packets by check-rust-cl-parse-h2.
- * Check the server send sites here (spawn and every frame), and that the
- * map change's texture purge tells the HUD its art is gone (without that,
- * e1m2 drew e1m1's dead texture names).
- *
- * Usage: ./quake_stats_test [engine source dir]
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Run the Quake player HUD sender against real client, edict and message
+ * layouts. Compare the reliable bytes, including the order of updates.
  */
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
+#include "quakedef.h"
 #include "quake_stats.h"
+#include "../rust/sv_main_target.h"
 
-static int failures;
+#include <math.h>
+#include <stdint.h>
+#include <stdarg.h>
 
-#define CHECK(cond, what) do { if (!(cond)) { printf ("FAIL: %s\n", what); failures++; } } while (0)
+#define CHECK(cond) do { if (!(cond)) { \
+	fprintf (stderr, "quake_stats:%d: %s\n", __LINE__, #cond); exit (1); \
+} } while (0)
 
-static const char *EngineSourceDir (int argc, char **argv)
+/* Only the server state and QC fields consumed by the sender. */
+static client_t clients[2];
+static edict_t players[2];
+static int active, maxclients = 1;
+static float serverflags;
+static dprograms_t quake, hexen2, linked;
+dprograms_t *progs, *pr_qplayer_image;
+
+const sv_main_datagram_facts_t SvMainDatagram_TargetFacts = {
+	.edict_v = offsetof (edict_t, v),
+	.v_health = offsetof (entvars_t, health),
+	.v_weapon = offsetof (entvars_t, weapon),
+	.client_size = sizeof (client_t),
+	.client_active = offsetof (client_t, active),
+	.client_spawned = offsetof (client_t, spawned),
+	.client_edict = offsetof (client_t, edict),
+	.client_message = offsetof (client_t, message)
+};
+const size_t SvMain_ItemsOffset = offsetof (entvars_t, items);
+client_t *SvMain_Clients (void) { return clients; }
+int SvMain_MaxClients (void) { return maxclients; }
+int SvMainInit_Active (void) { return active; }
+float *SvMain_GlobalServerFlags (void) { return &serverflags; }
+
+static struct {
+	eval_t current, shells, nails, rockets, cells;
+	eval_t qc_current, qc_shells, qc_nails, qc_rockets;
+} ammo[2];
+
+static int lookups;
+
+eval_t *GetEdictFieldValue (edict_t *ed, const char *field)
 {
-#ifdef QUAKE_STATS_TEST_ENGINE_SOURCE_DIR
-	(void)argc; (void)argv;
-	return QUAKE_STATS_TEST_ENGINE_SOURCE_DIR;
-#else
-	static char	dir[1024];
-	const char	*self = __FILE__;
-	const char	*tail = strstr (self, "tests/");
-	size_t		len;
-
-	if (argc > 1)
-		return argv[1];
-	if (!tail || tail == self)
-		return ".";
-	len = (size_t)(tail - self) - 1;
-	if (len >= sizeof(dir))
-		return ".";
-	memcpy (dir, self, len);
-	dir[len] = '\0';
-	return dir;
-#endif
+	int i = (int)(ed - players);
+	lookups++;
+	if (!strcmp (field, "currentammo")) return &ammo[i].current;
+	if (!strcmp (field, "ammo_shells")) return &ammo[i].shells;
+	if (!strcmp (field, "ammo_nails")) return &ammo[i].nails;
+	if (!strcmp (field, "ammo_rockets")) return &ammo[i].rockets;
+	if (!strcmp (field, "ammo_cells") && i == 0) return &ammo[i].cells;
+	if (!strcmp (field, "qc.currentammo")) return &ammo[i].qc_current;
+	if (!strcmp (field, "qc.ammo_shells")) return &ammo[i].qc_shells;
+	if (!strcmp (field, "qc.ammo_nails")) return &ammo[i].qc_nails;
+	if (!strcmp (field, "qc.ammo_rockets")) return &ammo[i].qc_rockets;
+	return NULL;
 }
 
-static char *ReadSource (const char *dir, const char *relative)
+/* Both recoverable and fatal message overflows fail the test. */
+void CON_Printf (unsigned int flags, const char *fmt, ...)
 {
-	char	path[2048];
-	FILE	*f;
-	long	size;
-	char	*buf;
-
-	snprintf (path, sizeof(path), "%s/%s", dir, relative);
-	f = fopen (path, "rb");
-	if (!f)
-	{
-		printf ("FAIL: cannot open %s\n", path);
-		failures++;
-		return NULL;
-	}
-	fseek (f, 0, SEEK_END);
-	size = ftell (f);
-	fseek (f, 0, SEEK_SET);
-	buf = (char *) malloc (size + 1);
-	if (!buf || fread (buf, 1, size, f) != (size_t) size)
-	{
-		printf ("FAIL: cannot read %s\n", path);
-		failures++;
-		fclose (f);
-		free (buf);
-		return NULL;
-	}
-	buf[size] = 0;
-	fclose (f);
-	return buf;
+	va_list ap;
+	(void)flags;
+	va_start (ap, fmt);
+	vfprintf (stderr, fmt, ap);
+	va_end (ap);
+	exit (1);
 }
 
-/* needle appears in src, and after `after' if that is given. */
-static int Contains (const char *src, const char *after, const char *needle)
+FUNC_NORETURN void Sys_Error (const char *fmt, ...)
 {
-	if (!src)
-		return 0;
-	if (after)
-	{
-		src = strstr (src, after);
-		if (!src)
-			return 0;
-	}
-	return strstr (src, needle) != NULL;
+	va_list ap;
+	va_start (ap, fmt);
+	vfprintf (stderr, fmt, ap);
+	va_end (ap);
+	exit (1);
 }
 
-static void TestIndices (void)
+static int consumed[2];
+
+static void Expect (int slot, int index, uint32_t value)
 {
-	static const int hexen2_owned[] = { 1, 2, 4, 5, 11, 12, 13, 14 };
-	int	i, j;
-
-	CHECK (STAT_HEALTH == 0, "STAT_HEALTH is Quake's 0");
-	CHECK (STAT_AMMO == 3, "STAT_AMMO is Quake's 3");
-	CHECK (STAT_SHELLS == 6 && STAT_NAILS == 7 && STAT_ROCKETS == 8 && STAT_CELLS == 9,
-	       "ammo stats are Quake's 6..9, in Sbar_DrawInventory's STAT_SHELLS+i order");
-	CHECK (STAT_ACTIVEWEAPON == 10, "STAT_ACTIVEWEAPON is Quake's 10");
-	CHECK (STAT_ITEMS == 15, "STAT_ITEMS is QuakeWorld's 15");
-	CHECK (STAT_QUAKEHUD == 31, "STAT_QUAKEHUD is the last of MAX_CL_STATS (32)");
-	CHECK (QStat_Index (0) == STAT_QUAKEHUD, "the HUD switch is sent first");
-	CHECK (QStat_Index (-1) == -1 && QStat_Index (QSTAT_COUNT) == -1, "QStat_Index bounds");
-
-	for (i = 0; i < QSTAT_COUNT; i++)
-	{
-		int idx = QStat_Index (i);
-
-		CHECK (idx >= 0 && idx < 32, "every stat fits cl.stats[MAX_CL_STATS]");
-		for (j = 0; j < (int)(sizeof(hexen2_owned) / sizeof(hexen2_owned[0])); j++)
-			CHECK (idx != hexen2_owned[j], "no Quake stat lands on a Hexen II client stat");
-		for (j = 0; j < i; j++)
-			CHECK (idx != QStat_Index (j), "no two Quake stats share an index");
-	}
+	const sizebuf_t *msg = &clients[slot].message;
+	const byte *p = msg->data + consumed[slot];
+	CHECK (msg->cursize >= consumed[slot] + 6);
+	CHECK (p[0] == svc_updatestat && p[1] == index);
+	CHECK (p[2] == (byte)value && p[3] == (byte)(value >> 8));
+	CHECK (p[4] == (byte)(value >> 16) && p[5] == (byte)(value >> 24));
+	consumed[slot] += 6;
 }
 
-static void Compute (const qstat_source_t *s, int out[QSTAT_COUNT])
+static void End (int slot)
 {
-	memset (out, 0x55, sizeof(int) * QSTAT_COUNT);
-	QStat_Compute (s, out);
+	client_t *cl = &clients[slot];
+	CHECK (cl->message.cursize == consumed[slot]);
+	CHECK (!cl->message.overflowed && !cl->datagram.cursize);
+	SZ_Clear (&cl->message);
+	consumed[slot] = 0;
+}
+
+static void Spawn (int slot, int hud, int health, int current, int shells, int nails,
+		   int rockets, int cells, int weapon, uint32_t items)
+{
+	SV_SpawnQuakeStats (&clients[slot]);
+	Expect (slot, STAT_QUAKEHUD, hud);
+	Expect (slot, STAT_HEALTH, health);
+	Expect (slot, STAT_AMMO, current);
+	Expect (slot, STAT_SHELLS, shells);
+	Expect (slot, STAT_NAILS, nails);
+	Expect (slot, STAT_ROCKETS, rockets);
+	Expect (slot, STAT_CELLS, cells);
+	Expect (slot, STAT_ACTIVEWEAPON, weapon);
+	Expect (slot, STAT_ITEMS, items);
+	End (slot);
+}
+
+static void Inactive (void)
+{
+	lookups = 0;
+	SV_SpawnQuakeStats (&clients[0]);
+	SV_UpdateQuakeStats ();
+	CHECK (lookups == 0);
+	End (0);
+}
+
+static void TestImages (void)
+{
+	progs = &quake;
+	Inactive (); /* server not running */
+	active = 1;
+	progs = NULL;
+	Inactive (); /* two NULL image pointers are not a linked player */
+	progs = &hexen2;
+	Inactive ();
+	pr_qplayer_image = &linked;
+	Inactive (); /* matching CRC isn't image identity */
+
+	/* Private fields win even when zero. Cells fall back to a shared
+	 * field on one client, and are entirely absent on the other. */
+	progs = &linked;
+	ammo[0].current._float = 55;
+	ammo[0].qc_shells._float = 11;
+	ammo[0].qc_nails._float = 22;
+	ammo[0].qc_rockets._float = 33;
+	ammo[0].cells._float = 44;
+	Spawn (0, QHUD_HEXEN2_WORLD, 0, 0, 11, 22, 33, 44, 0, 0);
+	maxclients = 2;
+	ammo[1].qc_current._float = 9;
+	Spawn (1, QHUD_HEXEN2_WORLD, 0, 9, 0, 0, 0, 0, 0, 0);
+	maxclients = 1;
+	progs = &quake;
+	ammo[0].cells._float = 0;
 }
 
 static void TestValues (void)
 {
-	qstat_source_t	s;
-	int		out[QSTAT_COUNT];
+	entvars_t *v = &players[0].v;
+	v->health = 100;
+	ammo[0].current._float = ammo[0].shells._float = 25;
+	v->weapon = 1;
+	v->items = 1 | 256 | 4096;
+	Spawn (0, QHUD_QUAKE, 100, 25, 25, 0, 0, 0, 1, 4353);
 
-	/* A Quake player at E1M1's start: 100 health, the shotgun, 25 shells. */
-	memset (&s, 0, sizeof(s));
-	s.health = 100;
-	s.currentammo = 25;
-	s.ammo_shells = 25;
-	s.weapon = 1;		/* IT_SHOTGUN */
-	s.items = 1 | 256 | 4096;	/* IT_SHOTGUN | IT_SHELLS | IT_AXE */
-	Compute (&s, out);
-	CHECK (out[0] == QHUD_QUAKE && QHUD_QUAKE == 1, "STAT_QUAKEHUD is 1 for Quake's maps");
-	CHECK (out[1] == 100, "health");
-	CHECK (out[2] == 25, "currentammo");
-	CHECK (out[3] == 25 && out[4] == 0 && out[5] == 0 && out[6] == 0, "shells, nails, rockets, cells");
-	CHECK (out[7] == 1, "active weapon");
-	CHECK (out[8] == (1 | 256 | 4096), "items");
+	ammo[0].shells._float = ammo[0].rockets._float = 100;
+	ammo[0].nails._float = ammo[0].cells._float = 200;
+	v->weapon = 4096; /* the axe is not cut to a byte */
+	v->health = -40;
+	Spawn (0, 1, -40, 25, 100, 200, 100, 200, 4096, 4353);
+	v->health = 99.9f;
+	ammo[0].nails._float = 300;
+	v->items = 4096;
+	serverflags = 15;
+	Spawn (0, 1, 99, 25, 100, 44, 100, 200, 4096, 0xf0001000u);
+	v->health = 40000;
+	serverflags = 2;
+	Spawn (0, 1, -25536, 25, 100, 44, 100, 200, 4096, 0x20001000u);
 
-	/* Every weapon, full ammo (impulse 9), the axe in hand. */
-	s.ammo_shells = 100;
-	s.ammo_nails = 200;
-	s.ammo_rockets = 100;
-	s.ammo_cells = 200;
-	s.weapon = 4096;
-	Compute (&s, out);
-	CHECK (out[3] == 100 && out[4] == 200 && out[5] == 100 && out[6] == 200, "full ammo fits a byte");
-	CHECK (out[7] == 4096, "the axe is not cut to Quake's byte");
-
-	/* Ammo past a byte wraps as Quake's MSG_WriteByte did. */
-	s.ammo_nails = 300;
-	Compute (&s, out);
-	CHECK (out[4] == 300 - 256, "ammo is a byte on the wire");
-
-	/* Health: a gib takes it far below zero; a short keeps the sign. */
-	s.health = -40;
-	Compute (&s, out);
-	CHECK (out[1] == -40, "negative health survives");
-	s.health = 99.9f;
-	Compute (&s, out);
-	CHECK (out[1] == 99, "health truncates toward zero, as C's conversion");
-	s.health = 40000;
-	Compute (&s, out);
-	CHECK (out[1] == 40000 - 65536, "health is a signed short on the wire");
-
-	/* Sigils: serverflags 1..15 become items bits 28..31. */
-	s.items = 4096;
-	s.serverflags = 15;
-	Compute (&s, out);
-	CHECK ((unsigned int) out[8] == (4096u | 0xf0000000u), "sigils in bits 28..31");
-	s.serverflags = 2;
-	Compute (&s, out);
-	CHECK ((unsigned int) out[8] == (4096u | (2u << 28)), "the second sigil alone");
-
-	/* Nothing undefined from QuakeC's floats. */
-	s.health = NAN;
-	s.currentammo = 1e30f;
-	s.ammo_shells = -1e30f;
-	s.items = NAN;
-	s.serverflags = 0;
-	Compute (&s, out);
-	CHECK (out[1] == 0, "NaN health is 0");
-	CHECK (out[2] == 255, "an enormous count saturates before the byte cut");
-	CHECK (out[3] == 0, "an enormous negative count saturates before the byte cut");
-	CHECK (out[8] == 0, "NaN items is 0");
-	CHECK (QStat_Int (2147483648.0f) == 2147483647, "QStat_Int saturates high");
-	CHECK (QStat_Int (2147483520.0f) == 2147483520, "last float below 2^31 survives");
-	CHECK (QStat_Int (INFINITY) == INT32_MAX, "positive infinity saturates high");
-	CHECK (QStat_Int (-INFINITY) == INT32_MIN, "negative infinity saturates low");
-
-	s.weapon = -NAN;
-	s.serverflags = 2;
-	Compute (&s, out);
-	CHECK (out[7] == 0, "negative NaN weapon is 0");
-	CHECK (out[8] == (2 << 28), "NaN items preserve the episode sigil");
-
-	/* The Quake player on Hexen II's maps (#1174): the same bar, Hexen
-	 * II's intermission. */
-	s.hexen2_world = 1;
-	Compute (&s, out);
-	CHECK (out[0] == QHUD_HEXEN2_WORLD && QHUD_HEXEN2_WORLD != QHUD_QUAKE && QHUD_HEXEN2_WORLD != 0,
-	       "STAT_QUAKEHUD says Hexen II's world");
-	CHECK (QStat_Int (-3e9f) == (-2147483647 - 1), "QStat_Int saturates low");
+	/* Saturate to int before narrowing; NaN is zero even under fast-math. */
+	v->health = v->items = NAN;
+	v->weapon = -NAN;
+	ammo[0].current._float = 1e30f;
+	ammo[0].shells._float = -1e30f;
+	Spawn (0, 1, 0, 255, 0, 44, 100, 200, 0, 0x20000000u);
+	serverflags = 0;
+	v->weapon = 2147483648.0f;
+	Spawn (0, 1, 0, 255, 0, 44, 100, 200, INT32_MAX, 0);
+	v->weapon = 2147483520.0f;
+	v->items = -3e9f;
+	Spawn (0, 1, 0, 255, 0, 44, 100, 200, 2147483520, 0x80000000u);
+	v->weapon = -INFINITY;
+	v->items = INFINITY;
+	Spawn (0, 1, 0, 255, 0, 44, 100, 200, INT32_MIN, INT32_MAX);
 }
 
-static void TestSites (const char *dir)
+static void TestChanges (void)
 {
-	char	*sv = ReadSource (dir, "hexen2/sv_quakestats.c");
-	char	*frame = ReadSource (dir, "hexen2/host_serverframe.h");
-	char	*host = ReadSource (dir, "hexen2/host.c");
-	char	*dhost = ReadSource (dir, "hexen2/server/host.c");
-	char	*cmd = ReadSource (dir, "hexen2/host_cmd.c");
-	char	*dcmd = ReadSource (dir, "hexen2/server/host_cmd.c");
-	char	*signon = ReadSource (dir, "hexen2/host_signon.inc");
-	char	*sbar = ReadSource (dir, "hexen2/sbar.c");
-	char	*rmisc = ReadSource (dir, "hexen2/gl_rmisc.c");
-	char	*overlays = ReadSource (dir, "h2shared/scr_overlays.inc");
+	client_t *second = &clients[1];
+	maxclients = 2;
+	players[1].v.health = 70;
+	second->spawned = false;
+	Spawn (1, 1, 70, 0, 0, 0, 0, 0, 0, 0);
+	players[1].v.health = 71;
+	SV_UpdateQuakeStats ();
+	End (0);
+	End (1);
+	second->spawned = true;
+	second->active = false;
+	SV_UpdateQuakeStats ();
+	End (1);
+	second->active = true;
+	second->edict = NULL;
+	SV_UpdateQuakeStats ();
+	End (1);
+	second->edict = &players[1];
 
-	CHECK (Contains (sv, NULL, "progs->crc == 5927"),
-	       "the server sends Quake stats only for Quake's v6 player code");
-	CHECK (Contains (sv, "SV_WriteQuakeStats", "svc_updatestat"), "stats travel as svc_updatestat");
-	CHECK (Contains (sv, "SV_WriteQuakeStats", "&client->message"), "on the reliable channel");
-	CHECK (Contains (host, NULL, "host_serverframe.h") && Contains (dhost, NULL, "host_serverframe.h") &&
-	       Contains (frame, "SV_UpdateQuakeStats ();", "SV_SendClientMessagesQuake ();"),
-	       "both H2 hosts send changes before flushing");
-	CHECK (Contains (cmd, NULL, "host_signon.inc") && Contains (dcmd, NULL, "host_signon.inc") &&
-	       Contains (signon, "STAT_MONSTERS", "SV_SpawnQuakeStats (host_client);"),
-	       "both H2 hosts send every stat at spawn");
-	CHECK (Contains (sv, NULL, "progs == pr_qplayer_image"),
-	       "the Quake player on Hexen II's maps gets Quake's HUD too (#1174)");
-	CHECK (Contains (sv, "SV_QuakeField", "va(\"qc.%s\", name)"),
-	       "there, Quake's private fields are read under their qc. names");
-	CHECK (Contains (sv, "SV_WriteQuakeStats", "src.hexen2_world = (progs == pr_qplayer_image);"),
-	       "and the client is told the world is Hexen II's");
-	/* View suppression and overlay ordering run in check-rust-render-frame.sh. */
-	CHECK (Contains (overlays, "static void SCR_DrawIntermission", "if (SbarQ_Screens ())\n\t\tSbarQ_IntermissionScreen ();\n\telse\n\t\tSB_IntermissionOverlay ();"),
-	       "Hexen II's intermission screen on Hexen II's maps, GL/GLES and software");
-	CHECK (Contains (sbar, "int Sbar_Draw(void)", "if (SbarQ_Active ())\n\t\treturn SbarQ_Draw ();"),
-	       "Sbar_Draw hands over to the Quake HUD");
-	CHECK (Contains (rmisc, "void D_ClearOpenGLTextures", "SbarQ_TexturesPurged ();"),
-	       "a map change's texture purge drops the Quake HUD's late-loaded art");
+	/* Compare wire values, not raw floats; append to the reliable queue. */
+	ammo[0].nails._float = 44;
+	players[0].v.health = 12;
+	ammo[1].shells._float = 23;
+	MSG_WriteByte (&second->message, svc_nop);
+	SV_UpdateQuakeStats ();
+	Expect (0, STAT_HEALTH, 12);
+	End (0);
+	CHECK (second->message.data[0] == svc_nop);
+	consumed[1] = 1;
+	Expect (1, STAT_HEALTH, 71);
+	Expect (1, STAT_SHELLS, 23);
+	End (1);
+	SV_UpdateQuakeStats ();
+	End (0);
+	End (1);
 
-	free (sv);
-	free (frame);
-	free (host);
-	free (dhost);
-	free (cmd);
-	free (dcmd);
-	free (signon);
-	free (sbar);
-	free (rmisc);
-	free (overlays);
+	/* Same slot, new signon: even unchanged values and zeros must arrive. */
+	Spawn (1, 1, 71, 0, 23, 0, 0, 0, 0, 0);
+	progs = &hexen2;
+	players[1].v.health = 20;
+	Inactive ();
+	End (1);
 }
 
-int main (int argc, char **argv)
+int main (void)
 {
-	TestIndices ();
-	TestValues ();
-	TestSites (EngineSourceDir (argc, argv));
-
-	if (failures)
+	int i;
+	CHECK (STAT_QUAKEHUD == 31 && STAT_QUAKEHUD < MAX_CL_STATS);
+	CHECK (STAT_HEALTH == 0 && STAT_AMMO == 3);
+	CHECK (STAT_SHELLS == 6 && STAT_NAILS == 7 && STAT_ROCKETS == 8 && STAT_CELLS == 9);
+	CHECK (STAT_ACTIVEWEAPON == 10 && STAT_ITEMS == 15);
+	CHECK (QHUD_QUAKE == 1 && QHUD_HEXEN2_WORLD == 2);
+	quake.crc = 5927;
+	hexen2.crc = linked.crc = PROGHEADER_CRC;
+	for (i = 0; i < 2; i++)
 	{
-		printf ("%d failure(s)\n", failures);
-		return 1;
+		client_t *cl = &clients[i];
+		cl->active = cl->spawned = true;
+		cl->edict = &players[i];
+		cl->message.data = cl->msgbuf;
+		cl->message.maxsize = sizeof (cl->msgbuf);
+		cl->datagram.data = cl->datagram_buf;
+		cl->datagram.maxsize = sizeof (cl->datagram_buf);
 	}
-	printf ("quake_stats_test: all checks passed\n");
+	TestImages ();
+	TestValues ();
+	TestChanges ();
+	puts ("quake_stats_test: all checks passed");
 	return 0;
 }

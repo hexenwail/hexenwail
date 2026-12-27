@@ -4,29 +4,16 @@
 # check-rust-net-chan.sh -- gate for the Rust port of HexenWorld's channel
 # layer, engine/hexenworld/shared/net_chan.c.
 #
-# The differential half links the renamed C original beside the Rust module and
-# drives both through one table of function pointers.  Every framing case
-# records three things: the bytes the implementation under test put on the
-# wire, the state it derived from those bytes, and what the *other*
-# implementation derived from the same bytes when they were handed to it.  So
-# the traces can only agree if both ends of the protocol agree -- the bytes
-# must be identical for the arms to be comparable at all, and the other side
-# must read the same state out of them.
-#
-# Each case runs in a child process per implementation: the channel's buffers
-# and the engine's clock are process-wide, so a fresh process is how each arm
-# starts where the engine starts, and a crash is one reported case rather than
-# a dead gate.  A child that dies without producing a trace counts as a
-# failure; two arms that both crash must never "agree".
+# Eight fresh processes exercise both ends of the protocol. Compare every
+# emitted datagram before trusting the resulting sender and receiver state.
+# The generation audit links the original separately; neither side uses a
+# renamed copy or a runtime function table.
 #
 # The build half proves the naming overlay, which is this port's version of
 # what the transport does: net.h renames every symbol under H2W_INTEGRATED, so
 # the client's C calls HWNetchan_Transmit and reads hw_net_drop while hwsv
 # calls the same Rust function directly and reads net_drop. The module exports the
-# HWNetchan_* spelling; engine/rust/net_chan_target.c owns the storage under
-# each target's name, the NOT_DEMOPLAYBACK predicate (there is no `cls` in any
-# dedicated binary) and the C-variadic Netchan_OutOfBandPrint, which stable
-# Rust cannot define.
+# HWNetchan_* spelling and the target-specific storage.
 #
 # The structural half compares the port's exported name set and every printf
 # format string against the C source, entry for entry: a channel that quietly
@@ -55,21 +42,13 @@ mkdir -p "$work"
 # shellcheck source=scripts/lib/rust-gate.sh
 . "$root/scripts/lib/rust-gate.sh"
 
-# Compare all eight original names, including the variadic C entry point.
+# Connection replies now use the binary channel entry directly.
 hw_functions=(HWNetchan_Init HWNetchan_OutOfBand HWNetchan_Setup
 	HWNetchan_CanPacket HWNetchan_CanReliable HWNetchan_Transmit
 	HWNetchan_Process)
-hw_extra=(HWNetchan_OutOfBandPrint)
-globals=(net_drop)
-accessors=(NetChan_TargetDrop NetChan_TargetNotDemoPlayback)
 formats=('--> s=%i(%i) a=%i(%i) %i' '<-- s=%u(%i) a=%u(%i) %i'
 	'%s:Outgoing message overflow' '%s:Out of order packet %u at %i'
 	'%s:Dropped %u packets at %u')
-# The harness links the sizebuf and the message reader from the archive: they
-# are Rust ports, and the C original calls the same functions, so they are the
-# substrate both arms share rather than a second implementation.
-HARNESS_FEATURES="net_chan,sizebuf,msg_io"
-
 for tool in cc cargo cmake nm; do
 	command -v "$tool" >/dev/null || {
 		echo "error: $tool not on PATH -- run this inside 'nix develop'" >&2
@@ -77,56 +56,19 @@ for tool in cc cargo cmake nm; do
 	}
 done
 
-echo "== 1. build the crate with the harness's substrate =="
-cargo build --release --offline \
-	--manifest-path "$crate/Cargo.toml" \
-	--features "$HARNESS_FEATURES"
+echo "== 1. compare the channel and its peer with frozen C traces =="
+args=(--offline --release --manifest-path "$crate/net_chan/Cargo.toml" --test replay)
+cargo test "${args[@]}" --no-run
+timeout -k 5 "${HARNESS_TIMEOUT:-60}" cargo test "${args[@]}" | tee "$work/replay.log"
+grep -q '^HW channel: eight isolated scenarios,' "$work/replay.log"
 
-echo
-echo "== 2. differential harness: the C original and the Rust module, both ways =="
-diff_log="$work/diff.log"
-set +e
-RUST_LIB="$crate/target/release/libengine_rs.a" \
-	OUT="$work/diff" \
-	bash "$crate/net_chan/tests/run_diff_harness.sh" >"$diff_log" 2>&1
-harness_status=$?
-set -e
-grep -E 'RESULT:|checked |differential harness' "$diff_log" || true
-if [ "$harness_status" -ne 0 ]; then
-	echo "FAIL: differential harness exited $harness_status" >&2
-	cat "$diff_log" >&2
-	exit 1
-fi
-grep -q '^RESULT: PASS$' "$diff_log" || {
-	echo "FAIL: harness did not print 'RESULT: PASS'" >&2
-	cat "$diff_log" >&2
-	exit 1
-}
-# Floors rather than pins: RESULT alone would still pass if the case list were
-# cut down to nothing, so the count and the number of bytes compared are both
-# bounded below. Includes a truncated ACK and a full 7500-byte packet (#652).
-count_line=$(grep -E '^checked [0-9]+ expectations, [0-9]+ failures, [0-9]+ cases, [0-9]+ trace bytes$' "$diff_log" || true)
-cases=$(printf '%s\n' "$count_line" | grep -oE '[0-9]+' | sed -n 3p || true)
-bytes=$(printf '%s\n' "$count_line" | grep -oE '[0-9]+' | sed -n 4p || true)
-if [ -z "$cases" ] || [ "$cases" -lt 8 ]; then
-	echo "FAIL: harness case count is below the eight-case floor" >&2
-	echo "      observed: ${count_line:-<no summary line>}" >&2
-	cat "$diff_log" >&2
-	exit 1
-fi
-if [ -z "$bytes" ] || [ "$bytes" -lt 12000 ]; then
-	echo "FAIL: harness compared fewer than 12000 trace bytes" >&2
-	echo "      observed: ${count_line:-<no summary line>}" >&2
-	cat "$diff_log" >&2
-	exit 1
-fi
-echo "  $cases cases, $bytes trace bytes compared"
-
+echo "== 2. regenerate records with the original channel =="
+bash "$crate/net_chan/tests/gen_fixtures.sh" --check
 echo
 echo "== 3. the C's exported names and format strings, against the port =="
 c_names=$(sed -n 's/^\(void\|int\|qboolean\|const char \*\)[[:space:]]*\(Netchan_[A-Za-z]*\)[[:space:]]*(.*/\2/p' \
-	"$root/engine/hexenworld/shared/net_chan.c" | sort -u)
-r_names=$(printf '%s\n' "${hw_functions[@]}" "${hw_extra[@]}" | sed 's/^HWNetchan_/Netchan_/' | sort -u)
+	"$root/engine/hexenworld/shared/net_chan.c" | grep -vx Netchan_OutOfBandPrint | sort -u)
+r_names=$(printf '%s\n' "${hw_functions[@]}" | sed 's/^HWNetchan_/Netchan_/' | sort -u)
 if [ "$c_names" != "$r_names" ]; then
 	echo "FAIL: the port's function set differs from the C's" >&2
 	diff <(printf '%s\n' "$c_names") <(printf '%s\n' "$r_names") >&2 || true
@@ -162,9 +104,6 @@ for sym in "${hw_functions[@]}"; do
 		exit 1
 	fi
 done
-# The accessors are not here: they live in the per-target shim, which is
-# compiled into each binary rather than into the archive.  Step 6 checks them
-# where they are.
 echo "  libengine_rs.a: ${#hw_functions[@]} HWNetchan_* functions once"
 
 echo
@@ -186,30 +125,22 @@ check_at_most_once() {
 	}
 }
 
-# hexenwail: H2W_INTEGRATED, so the renamed spellings, and the shim's storage
-# for net_drop together with the transport's for the message buffers.
-for sym in "${hw_functions[@]}" "${hw_extra[@]}"; do
+# Integrated clients prefix channel functions and storage.
+for sym in "${hw_functions[@]}"; do
 	check_once "$engine_build/bin/hexenwail" "$sym" hexenwail
 done
 check_once "$engine_build/bin/hexenwail" hw_net_drop hexenwail
-for sym in "${accessors[@]}"; do
-	check_once "$engine_build/bin/hexenwail" "$sym" hexenwail
-done
-echo "  hexenwail: ${#hw_functions[@]} HWNetchan_* functions, the variadic $(printf '%s' "${hw_extra[@]}"), hw_net_drop and ${#accessors[@]} accessors exactly once"
+echo "  hexenwail: ${#hw_functions[@]} HWNetchan_* functions and hw_net_drop exactly once"
 
-# hwsv needs only the C variadic under its plain name.
-for sym in Netchan_OutOfBandPrint "${hw_functions[@]}"; do
+for sym in "${hw_functions[@]}"; do
 	check_once "$engine_build/bin/hwsv" "$sym" hwsv
 done
 check_once "$engine_build/bin/hwsv" net_drop hwsv
-for sym in "${accessors[@]}"; do
-	check_once "$engine_build/bin/hwsv" "$sym" hwsv
-done
-echo "  hwsv: Netchan_OutOfBandPrint, ${#hw_functions[@]} HWNetchan_* entry points, net_drop and ${#accessors[@]} accessors exactly once"
+echo "  hwsv: ${#hw_functions[@]} HWNetchan_* entry points and net_drop exactly once"
 
 # h2ded builds no channel, but links the archive: its symbols may exist and
 # must never be duplicated.
-for sym in "${hw_functions[@]}" "${accessors[@]}"; do
+for sym in "${hw_functions[@]}"; do
 	check_at_most_once "$engine_build/bin/h2ded" "$sym" h2ded
 done
 echo "  h2ded: every channel symbol at most once (no HexenWorld channel in this target)"
@@ -221,7 +152,5 @@ stray=$(find "$engine_build" -name 'net_chan.c.o' | wc -l)
 }
 
 echo
-echo "PASS: Rust net_chan -- the C original and the Rust channel agree byte for"
-echo "      byte on the packets they emit and on the state each derives from the"
-echo "      other's packets; each target gets the spelling its own C calls,"
-echo "      exactly once; no net_chan.c object is left in the engine build."
+echo "PASS: Rust net_chan -- peer state and wire bytes match the frozen C traces;"
+echo "      target names and symbol ownership match with no net_chan.c object."

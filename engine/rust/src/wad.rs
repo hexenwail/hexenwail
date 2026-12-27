@@ -9,13 +9,9 @@
 // client and the menu draw -- and then edits the *mapped bytes* rather than
 // copying them.  Three properties of the C original shape this port.
 //
-// 1. It is compiled into exactly one target.  wad.c is in COMMON_SOURCES
-//    (engine/CMakeLists.txt:716) and is removed again for h2ded (:1308, "gfx.wad
-//    lumps are renderer-only data"); HWSV_SOURCES never lists it.  Every caller
-//    of W_LoadWadFile, W_GetLumpName and SwapPic -- gl_draw.c, draw.c, menu.c,
-//    host.c, gl_vidsdl.c -- is client-only.  So the differential harness
-//    compares against the one C that ships, and the gate expects exactly one
-//    definition in hexenwail and at most one in h2ded and hwsv.
+// 1. Every caller of W_LoadWadFile, W_GetLumpName and SwapPic is client-only.
+//    The gate expects one definition in hexenwail and at most one in h2ded
+//    and hwsv. The frozen fixture is generated with the client layout.
 //
 // 2. The mutation is in place, inside the zone allocation.  W_CleanupName is
 //    documented "Can safely be performed in place" and the call site marks it
@@ -76,8 +72,7 @@ pub struct WadInfoC {
 }
 
 /// `lumpinfo_t` from engine/h2shared/wad.h.  This is also the on-disk entry
-/// layout, which is why the differential harness checks every field offset
-/// against the C struct rather than only the total size.
+/// layout, so the replay checks every field offset, not only the total size.
 #[repr(C)]
 pub struct LumpInfoC {
     pub filepos: c_int,
@@ -123,9 +118,7 @@ const _: () = {
     assert!(core::mem::size_of::<QPicC>() == 12);
 };
 
-// The layout accessors let the C differential harness check these structs
-// against the real wad.h ones without restating Rust's offsets in C, as the
-// sizebuf, msg_io, info_str and huffman ports do.
+// The replay checks these layouts against the C records from wad.h.
 #[no_mangle]
 pub extern "C" fn WadInfoC_sizeof() -> usize {
     core::mem::size_of::<WadInfoC>()

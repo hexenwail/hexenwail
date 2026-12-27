@@ -23,13 +23,9 @@
 //
 // # Why the struct is not owned by Rust
 //
-// `hashindex_t` is embedded *by value* at eight sites -- four static globals
-// (model.c:56, gl_model.c:101, draw.c:63, snd_dma.c:85), two non-static globals
-// (gl_draw.c:180,198, extern'd from gl_rmisc.c:63-64), and two struct members
-// (quakefs.c:69 inside `pack_t`, quakefs.c:140 inside `zippack_t`).  The C side
-// allocates it, either as static storage or inside a Z_Malloc'd struct, and
-// Rust only ever receives a pointer to it.  An RAII wrapper that allocated its
-// own struct would be unusable here, so there is none.
+// Models, textures, sound effects and mounted archives embed hashindex_t
+// by value. Both C and Rust callers own that storage, either static or in
+// a larger zone allocation; the hash operations only borrow it.
 
 use core::ffi::{c_char, c_int, c_void};
 

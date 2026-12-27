@@ -13,6 +13,9 @@
 
 #![no_std]
 
+#[cfg(feature = "audio_runtime")]
+extern crate std;
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]
@@ -52,6 +55,35 @@ macro_rules! vm_import {
     }};
 }
 
+#[cfg(feature = "byteorder")]
+pub mod byteorder;
+#[cfg(feature = "bspx")]
+pub mod bspx;
+#[cfg(feature = "cl_inlude")]
+pub mod cl_inlude;
+#[cfg(feature = "debuglog")]
+pub mod debuglog;
+#[cfg(feature = "lightmap_policy")]
+pub mod lightmap_policy;
+#[cfg(feature = "draw_charset")]
+pub mod draw_charset;
+#[cfg(feature = "sys_files")]
+pub mod sys_files;
+#[cfg(feature = "host_string")]
+pub mod host_string;
+#[cfg(feature = "cl_string")]
+pub mod cl_string;
+#[cfg(feature = "cfgfile")]
+pub mod cfgfile;
+#[cfg(feature = "localization")]
+pub mod localization;
+#[cfg(feature = "texteff")]
+pub mod texteff;
+#[cfg(feature = "game_rules")]
+pub mod game_rules;
+#[cfg(feature = "reflection")]
+pub mod reflection;
+
 #[cfg(any(feature = "hashindex", feature = "quakefs"))]
 #[path = "../hashindex/src/ffi.rs"]
 pub mod hashindex;
@@ -75,35 +107,28 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "lightmap_policy", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
-// zone is the Phase 6 allocator/ownership port.  It has no ABI half of its own
-// that another port needs -- its structs are private to zone.c -- so it is
-// compiled only for its own feature.
+// Dedicated binaries have no client zone or UI commands. A graphical
+// binary started with -dedicated still has those commands.
+#[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
+const HWSV: bool = cfg!(any(feature = "hwsv_target", feature = "sys_unix_hw"));
+#[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
+const CLIENT: bool = !HWSV && !cfg!(feature = "h2ded_target");
+#[cfg(feature = "cmd")]
+const MUSIC: bool = CLIENT && cfg!(feature = "snd_mix");
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 pub mod zone;
 
 // cmd is the Phase 6 command/registry port.  It needs cvar_t (Cmd_CheckCommand
 // walks the list directly), SizeBufC (cmd_text), QuakeParmsC (com_argc/com_argv
-// are macros over host_parms) and the per-target predicates in cmd_target.c.
+// are macros over host_parms) and the archive target above.
 #[cfg(feature = "cmd")]
 pub mod cmd;
 
 #[cfg(feature = "crc")]
 pub mod crc;
-
-#[cfg(feature = "tools")]
-mod hcc_hash;
-
-#[cfg(feature = "tool_cmd")]
-pub mod tool_cmd;
-#[cfg(feature = "tool_io")]
-pub mod tool_io;
-#[cfg(feature = "tool_path")]
-pub mod tool_path;
-#[cfg(feature = "tool_endian")]
-pub mod tool_endian;
 
 #[cfg(feature = "link_ops")]
 pub mod link_ops;
@@ -165,6 +190,7 @@ pub mod wad;
 
 // Prediction and server features also build independently of the world ABI.
 #[cfg(any(
+    feature = "cl_inlude",
     feature = "pr_exec",
     feature = "world_hull",
     feature = "pmove",
@@ -383,7 +409,7 @@ pub mod sv_ents_hw;
 // SV_ReadPackets and SV_Frame (hwsv only).
 #[cfg(feature = "sv_main_hw")]
 pub mod sv_main_hw;
-#[cfg(any(feature = "sv_user_h2", feature = "pmovetst", feature = "world_move"))]
+#[cfg(any(feature = "chase", feature = "sv_user_h2", feature = "pmovetst", feature = "world_move"))]
 mod movement;
 #[cfg(feature = "sv_user_h2")]
 pub mod sv_user_h2;
@@ -428,19 +454,25 @@ pub mod cl_demo;
 pub mod host_save;
 #[cfg(feature = "cl_content")]
 pub mod cl_content;
+#[cfg(feature = "chase")]
+pub mod chase;
+#[cfg(feature = "cdaudio")]
+pub mod cdaudio;
+#[cfg(feature = "sv_quakestats")]
+pub mod sv_quakestats;
 #[cfg(feature = "sv_redirect_hw")]
 pub mod sv_redirect_hw;
-#[cfg(any(feature = "cl_content", feature = "render_vis"))]
-mod brush_types;
+#[cfg(any(feature = "lightmap_policy", feature = "cl_entities", feature = "cl_content", feature = "render_vis"))]
+pub mod brush_types;
 #[cfg(any(feature = "snd_mix", feature = "snd_playback"))]
-mod snd_types;
+pub mod snd_types;
 #[cfg(feature = "render_frame")]
 pub mod render_frame;
 #[cfg(feature = "render_vis")]
 pub mod render_vis;
 #[cfg(feature = "render_state")]
 pub mod render_state;
-#[cfg(feature = "snd_mix")]
+#[cfg(any(feature = "snd_mix", feature = "playback_client"))]
 pub mod snd_mix;
 #[cfg(feature = "snd_playback")]
 pub mod snd_playback;
@@ -470,6 +502,7 @@ pub mod sv_user_hw;
 
 /// There is exactly one panic handler for every combination of Rust ports.
 /// Panics must never unwind through a C caller.
+#[cfg(not(feature = "audio_runtime"))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     unsafe { abort() }
@@ -478,37 +511,39 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 /// `compiler_builtins` emits a relocation for this symbol even with
 /// `panic = "abort"`. Each target links one staticlib with this definition,
 /// rather than multiple per-subsystem archives with duplicate runtimes.
+#[cfg(not(feature = "audio_runtime"))]
 #[no_mangle]
 pub extern "C" fn rust_eh_personality() {}
 
 /// The engine's C callers link against this existing global symbol.
-///
-/// Not on wasm: rustc makes `#[no_mangle] static`s local in a wasm32
-/// staticlib, so the web client takes the storage from
-/// engine/rust/wasm_globals.c instead.  Nothing in Rust reads it.
-#[cfg(all(feature = "mathlib", not(target_family = "wasm")))]
+#[cfg(feature = "mathlib")]
 #[no_mangle]
 pub static mut vec3_origin: mathlib::Vec3 = [0.0, 0.0, 0.0];
 
+#[cfg(all(target_family = "wasm", feature = "platform_web_soft"))]
+include!(concat!(env!("OUT_DIR"), "/sincos.rs"));
+
+#[cfg(not(feature = "audio_runtime"))]
 extern "C" {
     fn abort() -> !;
 }
 
 #[cfg(feature = "quakefs")]
 pub mod quakefs;
+#[cfg(all(any(feature = "playback_client", feature = "cl_demo"), not(feature = "quakefs")))]
+#[path = "fs_handle.rs"]
+pub mod quakefs;
 
 // Steam, GOG and Epic Quake installs for the Quake modes (#1186), searched
 // when quake_path is unset; its OS half is engine/rust/quakefs_store.c.
-#[cfg(any(feature = "quakefs", feature = "sys_unix"))]
+#[cfg(any(feature = "quakefs", feature = "sys_unix", feature = "host_string", feature = "sys_files"))]
 pub mod quakestore;
 
 #[cfg(any(feature = "net_win_h2", feature = "net_udp_h2", all(feature = "net_udp_hw", any(unix, windows))))]
 mod net_ipv4;
 
-// net_udp_hw is HexenWorld's transport.  Its C original is compiled into
-// hexenwail and hwsv only, and net.h renames every symbol of it in the client,
-// so the module exports the unambiguous HWNET_* spelling and the per-target C
-// shim owns the C-visible storage and hwsv's NET_SendPacket entry point.
+// net_udp_hw is HexenWorld's transport in hexenwail and hwsv only.
+// The integrated client exports its storage as hw_net_* alongside H2.
 #[cfg(feature = "net_udp_hw")]
 pub mod net_udp_hw;
 

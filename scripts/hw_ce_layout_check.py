@@ -15,9 +15,9 @@ are written by the engine's own server:
     svc_turn_effect    PF_turneffect       engine/h2shared/pr_cmds.c
 
 SV_SendEffect and SV_ParseMultiEffect are Rust since #1153.  This script
-reads their C original, engine/rust/sv_effect_hw/tests/original.c, which
-the sv_effect_hw differential harness holds the Rust to byte for byte (it
-runs from scripts/check-rust-datagram-pmove.sh).
+reads their C original, engine/rust/sv_effect_hw/tests/original.c. The
+sv_effect_hw replay checks the production adapter against its frozen wire
+records in scripts/check-rust-datagram-pmove.sh.
 
 So those four functions are the contract, and this script derives the wire
 size of every case arm in them independently -- by walking the MSG_Write*

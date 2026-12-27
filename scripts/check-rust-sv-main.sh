@@ -59,8 +59,8 @@
 # feature, its own harness), part hwinit, after which hwsv's sv_main.c keeps
 # only its globals, its cvars and SV_Error.
 #
-# The differential half runs each slice's harness against its C original:
-# each compares the datagram the call writes, byte for byte, with its
+# Each slice audits its original C fixture and independently replays the
+# Rust archive. Check the datagram the call writes, byte for byte, with its
 # cursize and overflow flag, every console line and fatal call, and what
 # else the call writes (return values; the client's reference frames, frame
 # bytes, ClearCounts, effects and fat PVS); requires its outcome floors; and
@@ -201,41 +201,41 @@ hwinit_private=(SV_InitLocal SV_Callback_Serverinfo)
 hwinit_private_rs=(sv_init_local sv_callback_serverinfo)
 
 for port in "${parts[@]}"; do
-	tests=sv_main; variant=h2
+	variant=h2
 	case "$port" in
-		sound) feature=sv_main_sound; name=sv_main_sound; runner=run_diff_harness.sh; floor_digits=6 ;;
-		ents) feature=sv_main_ents; name=sv_main_ents; runner=run_ents_harness.sh; floor_digits=5 ;;
-		datagram) feature=sv_main_datagram; name=sv_main_datagram; runner=run_datagram_harness.sh; floor_digits=5 ;;
-		connect) feature=sv_main_connect; name=sv_main_connect; runner=run_connect_harness.sh; floor_digits=6 ;;
-		inv) feature=sv_main_inv; name=sv_main_inv; runner=run_inv_harness.sh; floor_digits=5 ;;
-		spawn) feature=sv_main_spawn; name=sv_main_spawn; runner=run_spawn_harness.sh; floor_digits=6 ;;
-		init) feature=sv_main_init; name=sv_main_init; runner=run_init_harness.sh; floor_digits=6 ;;
+		sound) feature=sv_main_sound; name=sv_main_sound; part=sound; tests=sv_main/sound; floor_digits=6 ;;
+		ents) feature=sv_main_ents; name=sv_main_ents; part=ents; tests=sv_main/clients; floor_digits=5 ;;
+		datagram) feature=sv_main_datagram; name=sv_main_datagram; part=datagram; tests=sv_main/clients; floor_digits=5 ;;
+		connect) feature=sv_main_connect; name=sv_main_connect; part=connect; tests=sv_main/clients; floor_digits=6 ;;
+		inv) feature=sv_main_inv; name=sv_main_inv; part=inv; tests=sv_main/map; floor_digits=5 ;;
+		spawn) feature=sv_main_spawn; name=sv_main_spawn; part=spawn; tests=sv_main/map; floor_digits=6 ;;
+		init) feature=sv_main_init; name=sv_main_init; part=init; tests=sv_main/map; floor_digits=6 ;;
 		# hwsv's archive carries world_trace_hw, which picks SV_Error over
 		# Sys_Error in the world.c ports this one reads facts from
-		hwents) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; runner=run_g1_harness.sh; floor_digits=6
-			tests=sv_ents_hw; variant=hw ;;
-		hwdelta) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; runner=run_g2_harness.sh; floor_digits=6
-			tests=sv_ents_hw; variant=hw ;;
-		hwinv) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; runner=run_g3_harness.sh; floor_digits=6
-			tests=sv_ents_hw; variant=hw ;;
-		hwplayers) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; runner=run_g4_harness.sh; floor_digits=6
-			tests=sv_ents_hw; variant=hw ;;
-		hwuserinfo) feature=sv_main_hw; name=sv_main_hw; runner=run_h1_harness.sh; floor_digits=6
-			tests=sv_main_hw; variant=hw ;;
-		hwfilter) feature=sv_main_hw; name=sv_main_hw; runner=run_h2_harness.sh; floor_digits=6
-			tests=sv_main_hw; variant=hw ;;
-		hwconnless) feature=sv_main_hw; name=sv_main_hw; runner=run_h3_harness.sh; floor_digits=6
-			tests=sv_main_hw; variant=hw ;;
-		hwdrop) feature=sv_main_hw; name=sv_main_hw; runner=run_h4a_harness.sh; floor_digits=6
-			tests=sv_main_hw; variant=hw ;;
-		hwconnect) feature=sv_main_hw; name=sv_main_hw; runner=run_h4b_harness.sh; floor_digits=6
-			tests=sv_main_hw; variant=hw ;;
-		hwframe) feature=sv_main_hw; name=sv_main_hw; runner=run_h4c_harness.sh; floor_digits=6
-			tests=sv_main_hw; variant=hw ;;
-		hwmaster) feature=sv_main_hw; name=sv_main_hw; runner=run_i1_harness.sh; floor_digits=6
-			tests=sv_main_hw; variant=hw ;;
-		hwinit) feature=sv_main_hw; name=sv_main_hw; runner=run_i2_harness.sh; floor_digits=6
-			tests=sv_main_hw; variant=hw ;;
+		hwents) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; part=g1; tests=sv_ents_hw; floor_digits=6
+			variant=hw ;;
+		hwdelta) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; part=g2; tests=sv_ents_hw; floor_digits=6
+			variant=hw ;;
+		hwinv) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; part=g3; tests=sv_ents_hw; floor_digits=6
+			variant=hw ;;
+		hwplayers) feature=sv_ents_hw,world_trace_hw; name=sv_ents_hw; part=g4; tests=sv_ents_hw; floor_digits=6
+			variant=hw ;;
+		hwuserinfo) feature=sv_main_hw; name=sv_main_hw; part=h1; tests=sv_main_hw/packets; floor_digits=6
+			variant=hw ;;
+		hwfilter) feature=sv_main_hw; name=sv_main_hw; part=h2; tests=sv_main_hw/packets; floor_digits=6
+			variant=hw ;;
+		hwconnless) feature=sv_main_hw; name=sv_main_hw; part=h3; tests=sv_main_hw/packets; floor_digits=6
+			variant=hw ;;
+		hwdrop) feature=sv_main_hw; name=sv_main_hw; part=h4a; tests=sv_main_hw/clients; floor_digits=6
+			variant=hw ;;
+		hwconnect) feature=sv_main_hw; name=sv_main_hw; part=h4b; tests=sv_main_hw/clients; floor_digits=6
+			variant=hw ;;
+		hwframe) feature=sv_main_hw; name=sv_main_hw; part=h4c; tests=sv_main_hw/clients; floor_digits=6
+			variant=hw ;;
+		hwmaster) feature=sv_main_hw; name=sv_main_hw; part=i1; tests=sv_main_hw/master; floor_digits=6
+			variant=hw ;;
+		hwinit) feature=sv_main_hw; name=sv_main_hw; part=i2; tests=sv_main_hw/master; floor_digits=6
+			variant=hw ;;
 	esac
 	case "$port" in
 		spawn|hwconnless|hwconnect|hwframe|hwinit)
@@ -251,17 +251,17 @@ for port in "${parts[@]}"; do
 	lib="$work/target-$port/release/libengine_rs.a"
 
 	echo
-	echo "== $step. $name differential harness, Rust vs the C original =="
+	echo "== $step. $name/$part frozen replay and fixture audit =="
 	step=$((step + 1))
-	log="$work/diff-$port.log"
+	log="$work/replay-$port.log"
 	set +e
-	VARIANT=$variant RUST_LIB="$lib" OUT="$work/diff-$port" VM_CALLBACKS=$callbacks \
-		bash "$crate/$tests/tests/$runner" >"$log" 2>&1
+	VARIANT=$variant RUST_LIB="$lib" OUT="$work/replay-$port" VM_CALLBACKS=$callbacks \
+		bash "$crate/$tests/tests/replay.sh" "$part" >"$log" 2>&1
 	status=$?
 	set -e
-	grep -E '^(layouts:|outcomes:|engine flags:|          [0-9A-Za-z-])|^sv_[a-z_]+ differential harness|^coverage:|^RESULT:' "$log" || true
+	grep -E '^(layouts:|outcomes:|engine flags:|          [0-9A-Za-z-])|^sv_[a-z_]+ replay|^coverage:|^RESULT:' "$log" || true
 	if [ "$status" -ne 0 ] || ! grep -q '^RESULT: PASS$' "$log"; then
-		echo "FAIL: $name differential harness (exit $status)" >&2
+		echo "FAIL: $name replay (exit $status)" >&2
 		grep -E 'MISMATCH|COVERAGE|FAIL|#####|error|harness bug' "$log" >&2 || tail -40 "$log" >&2
 		exit 1
 	fi
@@ -280,7 +280,7 @@ for port in "${parts[@]}"; do
 	# request (six), 200,000 for its packet reader and frame (six),
 	# 200,000 for its master heartbeat, final message, shutdown and network
 	# init (six), and 200,000 for its server init (six).
-	count_line=$(grep -E "^$name differential harness \([a-z0-9]+\): PASS \(" "$log" || true)
+	count_line=$(grep -E "^$name replay: PASS \(" "$log" || true)
 	count=$(printf '%s\n' "$count_line" | sed -n 's/.*PASS (\([0-9]*\) cases.*/\1/p')
 	if [ "${#count}" -lt "$floor_digits" ]; then
 		echo "FAIL: $name harness case count is below its $floor_digits-digit floor" >&2
@@ -696,7 +696,7 @@ echo "      player and entity frame, and its sv_main.c scoreboard and userinfo"
 echo "      functions, packet filtering, connectionless packet handlers, client"
 echo "      drop and frame helpers, connection request, packet reader and frame,"
 echo "      master heartbeat, final message, shutdown and network init, and server"
-echo "      init -- each harness agrees with its"
-echo "      C original, every line of it ran, each binary links each symbol once"
+echo "      init -- each replay agrees with its frozen records, each executable"
+echo "      C line ran and each binary links each symbol once"
 echo "      where it belongs and not elsewhere, no sv_main.c defines any of them,"
 echo "      and hwsv compiles no sv_ents.c."

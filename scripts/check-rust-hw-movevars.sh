@@ -9,15 +9,23 @@ case $(uname -s) in
     Darwin) gc=-Wl,-dead_strip ;;
     *) gc=-Wl,--gc-sections ;;
 esac
-cargo build --release --offline --manifest-path engine/rust/Cargo.toml \
-    --target-dir "$work/target" --features sv_user_hw,cl_hw_serverdata
+tests=engine/rust/pmove/tests
+fixture=$tests/fixtures/serverdata.txt
+client=(-std=gnu11 -O2 -Wall -Werror -DGLQUAKE -DH2W_INTEGRATED -Iengine/hexen2 -Iengine/h2shared -Icommon)
+archive=$work/target/release/libengine_rs.a
+build() {
+    cargo build --release --offline --manifest-path engine/rust/Cargo.toml \
+        --target-dir "$work/target" --features "$1"
+}
+build msg_io,strlcpy
+cc "${client[@]}" -DORIGINAL "$tests/serverdata.c" "$archive" "$gc" -lm -o "$work/original"
+"$work/original" >"$work/records"
+if [[ ${1:-} == --generate ]]; then cp "$work/records" "$fixture"; exit 0; fi
+diff -u "$fixture" "$work/records"
+build sv_user_hw,cl_hw_serverdata,sv_phys,world_trace_hw,engine_storage
 cc -std=gnu11 -O2 -Wall -Werror -DH2W -DSERVERONLY \
     -Iengine/hexenworld/server -Iengine/hexenworld/shared -Iengine/h2shared -Icommon \
-    engine/rust/pmove/tests/movevars.c engine/rust/pmove_target.c \
-    "$work/target/release/libengine_rs.a" "$gc" -lm -o "$work/snapshot"
-"$work/snapshot"
-cc -std=gnu11 -O2 -Wall -Werror -DGLQUAKE -DH2W_INTEGRATED \
-    -Iengine/hexen2 -Iengine/h2shared -Icommon \
-    engine/rust/pmove/tests/serverdata.c engine/rust/pmove_target.c \
-    "$work/target/release/libengine_rs.a" "$gc" -lm -o "$work/serverdata"
-"$work/serverdata"
+    "$tests/movevars.c" "$archive" "$gc" -lm -o "$work/snapshot"
+cc "${client[@]}" "$tests/serverdata.c" "$archive" "$gc" -lm -o "$work/serverdata"
+rustc --edition 2021 --test -O "$tests/movevars.rs" -o "$work/check"
+OUT="$work" "$work/check"

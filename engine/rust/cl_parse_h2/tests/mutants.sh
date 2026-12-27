@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# -- COMMAND runs the old gate in the private tree (1 = mismatch, 2 = broken).
+# --finale keeps the original gate's wrong-gamecode negative control.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export CARGO_TARGET_DIR="$work/target"
+mkdir -p "$work/engine/rust/src"
+ln -s "$PWD/../../common" "$work/common"
+for dir in h2shared hexen2; do ln -s "$PWD/../$dir" "$work/engine/$dir"; done
+cp src/{lib,cl_parse_h2,msg_io,sizebuf,strlcpy}.rs "$work/engine/rust/src/"
+cp src/cl_parse_h2.rs "$work/original"
+mkdir "$work/engine/rust/cl_parse_h2"
+cp -R cl_parse_h2/tests "$work/engine/rust/cl_parse_h2/"
+replay() {
+    cargo test --release --offline --manifest-path cl_parse_h2/Cargo.toml --no-run || return 2
+    local name bin
+    for name in gl web; do
+        for bin in "$CARGO_TARGET_DIR"/release/deps/"$name"-*; do
+            [[ -x $bin ]] || continue
+            "$bin" || return 1
+            break
+        done
+        [[ -x $bin ]] || return 2
+    done
+}
+finale=false
+case ${1:-} in
+    --) shift; kill_cmd=("$@") ;;
+    --finale|'')
+        if [[ ${1:-} == --finale ]]; then finale=true; fi
+        cp cl_parse_h2/{Cargo.toml,build.rs} "$work/engine/rust/cl_parse_h2/"
+        kill_cmd=(replay) ;;
+    *) echo "usage: $0 [--finale | -- COMMAND ...]" >&2; exit 2 ;;
+esac
+cd "$work/engine/rust"
+"${kill_cmd[@]}" >"$work/log" 2>&1 || { cat "$work/log"; exit 2; }
+count=0
+survived=0
+while IFS='@' read -r name before after; do
+    BEFORE=$before AFTER=$after perl -0pe '
+        s/\Q$ENV{BEFORE}\E/$ENV{AFTER}/g == 1 or die "mutant anchor not unique\n";
+    ' "$work/original" >src/cl_parse_h2.rs
+    status=0
+    "${kill_cmd[@]}" >"$work/log" 2>&1 || status=$?
+    case $status in
+        0) echo "SURVIVED: $name"; survived=$((survived+1)) ;;
+        1)
+            if $finale && ! grep -q 'packet trace mismatch' "$work/log"; then
+                cat "$work/log"; echo 'Expected a trace difference, not a crash or timeout' >&2; exit 2
+            fi
+            echo "killed: $name ($(grep -m1 -E 'packet trace mismatch|Assertion|divergence' "$work/log" || true))" ;;
+        *) cat "$work/log"; echo "BROKEN: $name" >&2; exit 2 ;;
+    esac
+    count=$((count+1))
+    if $finale; then break; fi
+done <<'MUTANTS'
+wrong-gamecode Quake finale@FS_QuakeMode() != QUAKEMAPS@FS_QuakeMode() == -QUAKEMAPS
+old inventory tail@cl_protocol >= UH2 && !old@cl_protocol >= UH2
+page count high bit@count & 127@count & 255
+page capacity@next < F.pages.add(8) { (*page).next@next < F.pages.add(7) { (*page).next
+inventory callback order@self.x = i - 9;@self.x = 25 - i;
+model glow@H2_ParseGlow(i, flags,@H2_ParseGlow(i, flags ^ 1,
+keepalive interval@time - LAST_NOP < 5.0@time - LAST_NOP < 50.0
+packed sound channel@self.y = word & 7;@self.y = word & 3;
+js angle wrapping@value % 360.0@value % 180.0
+static alpha@field!(e, alpha, u8) = b.alpha;@field!(e, alpha, u8) = b.alpha ^ 1;
+entity extension bit@self.bits & BIT20 != 0 && cl_protocol@self.bits & BIT20 == 0 && cl_protocol
+puzzle name bound@string(), 10);@string(), 9);
+seek suppression@STUFF_TEXT => { self.s = string(); if *F.seeking == 0@STUFF_TEXT => { self.s = string(); if *F.seeking != 0
+peak packet size@LastServerMessageSize.max(net_message.cursize)@net_message.cursize
+MUTANTS
+(( survived == 0 )) || { echo "FAIL: $survived of $count survived"; exit 1; }
+echo "PASS: all $count killed"

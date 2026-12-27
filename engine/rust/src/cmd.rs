@@ -34,8 +34,7 @@
 // 4. The target differences are presence, not constants.  The client-only list
 //    surface and the four registrations at the end of Cmd_Init exist only when
 //    SERVERONLY is absent, and the #if defined(H2W) dispatch arm exists only in
-//    hwsv.  Both come from the per-target shim (engine/rust/cmd_target.c,
-//    decided on #233): registering commands/cmdlist/cvarlist/aliaslist in
+//    hwsv. Registering commands/cmdlist/cvarlist/aliaslist in
 //    h2ded or hwsv would give those targets commands the C does not have, which
 //    Cmd_Exists makes observable, and hwsv's NULL-handler diagnostic is
 //    reproduced only where that arm is compiled.
@@ -52,8 +51,8 @@
 //        registers a NULL handler (the only reason the H2W arm exists is that
 //        an H2W client does), so both that path and hwsv's diagnostic are
 //        unreachable today.  The port still makes the branch explicit: call the
-//        handler when there is one, print hwsv's diagnostic where the shim says
-//        this target is H2W, and abort with a diagnostic otherwise rather than
+//        handler when there is one, print hwsv's diagnostic only for that
+//        archive, and abort with a diagnostic otherwise rather than
 //        silently continuing where the C would fault.
 //
 // The cfg_enginedefaults cvar and the built-in startup script are ordinary
@@ -84,10 +83,6 @@ const MAX_MATCHES: c_int = 128;
 const LINE_LEN: usize = 1024;
 
 /// `cmd_source_t` from cmd.h: a two-value enum, so an int across the ABI.
-/// `SRC_CLIENT` is the initial value of the exported `cmd_source`; on wasm32
-/// that storage is C's and zero-initialised there, so the constant has no use
-/// on that target.
-#[cfg(not(target_family = "wasm"))]
 const SRC_CLIENT: c_int = 0;
 const SRC_COMMAND: c_int = 1;
 
@@ -290,19 +285,11 @@ extern "C" {
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
     fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
     fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
-    // On Windows, sys_fopen.c's Sys_fopen: UTF-8 path to _wfopen (#647).  The
-    // differential harness runs on Linux and links no sys_fopen.c.
+    // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
     #[cfg_attr(windows, link_name = "Sys_fopen")]
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;
     fn fclose(stream: *mut c_void) -> c_int;
-
-    // The per-target predicates (engine/rust/cmd_target.c).
-    fn Cmd_TargetHasClientLists() -> c_int;
-    fn Cmd_TargetIsH2W() -> c_int;
-    fn Cmd_TargetHasBuiltinStartupScript() -> c_int;
-    fn Cmd_TargetHasMusicDefaults() -> c_int;
-    fn Cmd_TargetHasViewDefaults() -> c_int;
 }
 
 //============================================================================
@@ -321,21 +308,8 @@ static mut CMD_TEXT: SizeBufC = SizeBufC {
 
 /// `cmd_source_t cmd_source` -- exported, written by Cmd_ExecuteString and
 /// read by the C that dispatches commands.
-#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub static mut cmd_source: c_int = SRC_CLIENT;
-
-// rustc does not export `#[no_mangle] static`s from a wasm32 staticlib: it
-// keeps the functions global and turns the data into local symbols, so the web
-// client's C would not find cmd_source and the link fails on it.  There the
-// storage is C's, in engine/rust/wasm_globals.c, and this module uses it like
-// any other extern -- the same treatment msg_readcount, msg_badread and
-// vec3_origin already get.  Same name, type and zero initial value, so nothing
-// below changes.
-#[cfg(target_family = "wasm")]
-extern "C" {
-    pub static mut cmd_source: c_int;
-}
 
 /// `static cmdalias_t *cmd_alias`.
 static mut CMD_ALIAS: *mut CmdAliasC = core::ptr::null_mut();
@@ -376,21 +350,19 @@ static CMD_ENGINE_DEFAULTS: &[u8] =
     b"alias zoom_in \"togglezoom\"\nalias zoom_out \"togglezoom\"\n\0";
 
 /// `cmd_engine_music_defaults[]` -- Music Type "ALL CODECS", injected after
-/// Raven's own default.cfg only, and only where the shim says this target
-/// compiles it (a client with sound).  CD ONLY plays a real disc only on Linux
-/// (cd_linux.c); elsewhere cd_sdl.c falls back to cd_null.c.  #786.
+/// Raven's own default.cfg on clients with sound. CD ONLY can use physical
+/// drives on Linux and BSD; elsewhere it uses track files. #786.
 static CMD_ENGINE_MUSIC_DEFAULTS: &[u8] = b"bgmtype midi\nbgm_extmusic 1\n\0";
 
 /// `cmd_engine_view_defaults[]` -- the "Full" HUD over Raven's "viewsize
-/// 100", injected after Raven's own default.cfg only, and only where the shim
-/// says this target compiles it (a client).  At 100 the view ends above a
+/// 100", injected only on clients after Raven's own default.cfg. At 100 the view ends above a
 /// strip of backtile that the HUD Layout row calls "Full"; Ironwail's own
 /// default.cfg makes the same change.  #1252.
 static CMD_ENGINE_VIEW_DEFAULTS: &[u8] = b"viewsize 110\ndefaultcontrols retail\n\0";
 
 /// `cmd_config_music_pre[]` / `cmd_config_music_post[]` -- around config.cfg,
-/// where the shim says this target has music: bgm_cfgversion reads 0 unless
-/// the file sets it, and bgm_cfgmigrate (snd_dma.c) moves an older file's
+/// on clients with sound: bgm_cfgversion reads 0 unless
+/// the file sets it, and bgm_cfgmigrate moves an older file's
 /// "bgmtype cd" to ALL CODECS once.  #819.
 static CMD_CONFIG_MUSIC_PRE: &[u8] = b"bgm_cfgversion 0\n\0";
 static CMD_CONFIG_MUSIC_POST: &[u8] = b"bgm_cfgmigrate\n\0";
@@ -659,7 +631,7 @@ pub unsafe extern "C" fn Cmd_StuffCmds_f() {
 /// Look up hexen.rc on every gamedir change so a mod's own script wins.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_StartupScript() -> *const c_char {
-    if Cmd_TargetHasBuiltinStartupScript() != 0
+    if crate::CLIENT
         && FS_FileExists(c"hexen.rc".as_ptr(), core::ptr::null_mut()) == 0
     {
         CON_Printf(
@@ -708,7 +680,7 @@ unsafe extern "C" fn Cmd_Exec_f() {
     let mut custom_defaults = false;
     if (*cfg).integer != 0 && q_strcasecmp(Cmd_Argv(1), c"default.cfg".as_ptr()) == 0 {
         let retail = cmd_is_retail_default_cfg(f);
-        if Cmd_TargetHasViewDefaults() != 0 {
+        if crate::CLIENT {
             if retail {
                 Cbuf_InsertText(CMD_ENGINE_VIEW_DEFAULTS.as_ptr().cast::<c_char>());
             } else {
@@ -716,25 +688,25 @@ unsafe extern "C" fn Cmd_Exec_f() {
                 Cbuf_InsertText(c"defaultcontrols inherited\n".as_ptr());
             }
         }
-        if Cmd_TargetHasMusicDefaults() != 0 && retail {
+        if crate::MUSIC && retail {
             Cbuf_InsertText(CMD_ENGINE_MUSIC_DEFAULTS.as_ptr().cast::<c_char>());
         }
         Cbuf_InsertText(CMD_ENGINE_DEFAULTS.as_ptr().cast::<c_char>());
     }
     if (*cfg).integer != 0
-        && Cmd_TargetHasViewDefaults() != 0
+        && crate::CLIENT
         && q_strcasecmp(Cmd_Argv(1), c"autoexec.cfg".as_ptr()) == 0
     {
         Cbuf_InsertText(c"defaultcontrols autoexec\n".as_ptr());
     }
     if (*cfg).integer != 0
-        && Cmd_TargetHasViewDefaults() != 0
+        && crate::CLIENT
         && q_strcasecmp(Cmd_Argv(1), c"config.cfg".as_ptr()) == 0
     {
         Cbuf_InsertText(c"defaultcontrols config\n".as_ptr());
     }
     if (*cfg).integer != 0
-        && Cmd_TargetHasMusicDefaults() != 0
+        && crate::MUSIC
         && q_strcasecmp(Cmd_Argv(1), c"config.cfg".as_ptr()) == 0
     {
         // pre -> config.cfg -> post, inserted in reverse
@@ -1108,7 +1080,7 @@ pub(crate) unsafe fn execute_string(text: *const c_char, src: c_int) -> VmResult
                     // command in this tree registers a NULL handler, and the
                     // non-H2W C has no check at all, calling through NULL; the
                     // port refuses loudly rather than continuing.
-                    if Cmd_TargetIsH2W() != 0 {
+                    if crate::HWSV {
                         CON_Printf(
                             PRINT_TERMONLY,
                             c"FIXME: command %s has NULL handler function\n".as_ptr(),
@@ -1467,8 +1439,8 @@ pub unsafe extern "C" fn Cmd_Init() {
 
     // The client-only four.  Registering them in h2ded or hwsv would give
     // those targets commands the C does not have, which Cmd_Exists makes
-    // observable -- so the target answers, not the port.
-    if Cmd_TargetHasClientLists() != 0 {
+    // observable.
+    if crate::CLIENT {
         Cmd_AddCommand(c"commands".as_ptr(), Some(Cmd_WriteCommands_f));
         Cmd_AddCommand(c"cmdlist".as_ptr(), Some(Cmd_List_f));
         Cmd_AddCommand(c"cvarlist".as_ptr(), Some(Cmd_ListCvar_f));

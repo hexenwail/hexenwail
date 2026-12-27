@@ -10,7 +10,7 @@
 // Adapted from quake-srp: https://github.com/terrapapagalli1516/quake-srp/blob/f3f372bc0779199f2bffc7b77b0dd081edd6624a/quake-rs/src/world.rs
 //
 // Every collision query in the engine ends here: SV_Move, droptofloor, the
-// monster step checks, the chase camera (hexen2/chase.c) and the client's
+// monster step checks, the chase camera (chase.rs) and the client's
 // view-blend probe (hexen2/cl_main.c) all walk a hull_t's clipnode tree
 // through these two functions. HW player traces use the same walk with
 // single-precision oblique planes. The two server oracles live in
@@ -135,7 +135,7 @@ pub(crate) const CONTENTS_SOLID: c_int = -2;
 pub(crate) const CONTENTS_WATER: c_int = -3;
 
 /// `#define DIST_EPSILON (0.03125)` -- a double, in both quakedef.h files.
-const DIST_EPSILON: f64 = 0.03125;
+pub(crate) const DIST_EPSILON: f64 = 0.03125;
 
 /// `_PRINT_DEVEL`, engine/h2shared/printsys.h: what the Con_DPrintf macro
 /// passes as CON_Printf's first argument.

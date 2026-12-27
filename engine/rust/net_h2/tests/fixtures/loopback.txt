@@ -1,0 +1,13 @@
+init -1
+cache 1 local demo1 local 3 8
+connected localhost LOCAL
+reliable 1
+can-send 0
+frame 16 010a00006c6f6f702d68656c6c6f0000
+receive 1
+payload 10 6c6f6f702d68656c6c6f
+can-send 1
+unreliable 1
+receive 2
+payload 10 6c6f6f702d68656c6c6f
+closed 0

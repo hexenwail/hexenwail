@@ -1,0 +1,10 @@
+[package]
+name = "sv-send-hw-replay"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "GPL-2.0-or-later"
+
+[[test]]
+name = "replay"
+path = "tests/replay.rs"

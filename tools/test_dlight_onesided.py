@@ -15,7 +15,7 @@ The CPU half is tested by running it.  Lifted out of the engine source
 verbatim, compiled against stubs and run with one light and one surface: each
 R_AddDynamicLights prologue (from `rad = ...` through the impact loop), each
 R_MarkLights surface loop, R_DlightModelOrigin (client.h) with the
-AngleVectors it calls, r_dlightmark.c whole (the space R_AddDynamicLights
+AngleVectors it calls, the Rust lightmap policy (the space R_AddDynamicLights
 measures in, #496), and the dlight loop of each of the three brush-entity
 marking sites -- R_DrawBrushModel (gl_rsurf.c), R_CollectBrushInstances
 (gl_rmain.c) and the software R_DrawBEntitiesOnList (r_main.c) -- with
@@ -55,12 +55,13 @@ gl_rmisc.c and R_SoftWebInitCvars.
     python3 tools/test_dlight_onesided.py
 """
 import math
-import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+
+from dlight_harness import MARK_LAYOUT, build_policy, link_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
@@ -196,7 +197,7 @@ typedef vec_t vec3_t[3];
 typedef int qboolean;
 #define true 1
 #define false 0
-#define Con_DPrintf(...) ((void)0)
+void CON_Printf (unsigned int flags, const char *fmt, ...) { __builtin_abort(); }
 #define PITCH 0
 #define YAW 1
 #define ROLL 2
@@ -211,7 +212,7 @@ typedef int qboolean;
 typedef struct entity_s { vec3_t origin, angles; } entity_t;
 typedef struct { vec3_t normal; float dist; int type; } mplane_t;
 typedef struct { float vecs[2][4]; } mtexinfo_t;
-typedef struct msurface_s { mplane_t *plane; int flags; mtexinfo_t *texinfo; short texturemins[2], extents[2];
+typedef struct msurface_s { mplane_t *plane; int flags; mtexinfo_t *texinfo; int texturemins[2], extents[2];
                  int dlightframe; unsigned int dlightbits[4]; const struct entity_s *dlightent;
                  struct dlightmark_s *dlightmarks; } msurface_t;
 typedef struct mnode_s { int numsurfaces; } mnode_t;
@@ -350,20 +351,6 @@ def world_of(ent, local):
     return tuple(origin[j] + sum(m[i][j] * local[i] for i in range(3)) for j in range(3))
 
 
-def dlightmark_c():
-    """r_dlightmark.c whole (GitHub #496): R_AddDynamicLights takes the light's
-    model-space origin from it, R_MarkLights hands it a second entity's marks.
-    One entity per surface here, so it answers with dlightent's space;
-    tools/test_dlight_shared_submodel.py runs the rest."""
-    src, hdr = read("engine/h2shared/r_dlightmark.c"), read("engine/h2shared/r_dlightmark.h")
-    if not src or not hdr:
-        errors.append("r_dlightmark.c / r_dlightmark.h missing")
-        return None
-    hdr = re.sub(r"^#(ifndef|define)\s+R_DLIGHTMARK_H.*$|^#endif\s+/\* R_DLIGHTMARK_H \*/$", "", hdr, flags=re.M)
-    src = re.sub(r"^#if defined\(WEBSOFT\)\n#include \"r_local.h\"\n#endif\n", "", src, flags=re.M)
-    return hdr + "\n" + re.sub(r"^#include .*$", "", src, flags=re.M)
-
-
 def run_c():
     eps = define("engine/hexen2/client.h", "DLIGHT_PLANE_EPSILON")
     consts = ["#define DLIGHT_PLANE_EPSILON %s" % eps]
@@ -377,7 +364,7 @@ def run_c():
         "sw_mark": mark_loop(R_LIGHT),
     }
     loops = {name: site_loop(rel, head) for name, rel, head, _ in SITES}
-    fns = [angle_vectors(), helper(), dlightmark_c()]
+    fns = [angle_vectors(), helper(), MARK_LAYOUT]
     if any(v is None for v in list(sites.values()) + list(loops.values()) + fns):
         return None
     # the GL path builds against gl_model.h, the software one against model.h
@@ -448,8 +435,7 @@ def run_c():
     with tempfile.TemporaryDirectory() as work:
         c, exe = Path(work) / "onesided.c", Path(work) / "onesided"
         c.write_text(src)
-        r = subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-w", "-o", str(exe), str(c), "-lm"],
-                           capture_output=True, text=True)
+        r = link_policy(c, exe, build_policy(work))
         if r.returncode:
             errors.append("the lifted C no longer compiles against the stubs:\n" + r.stderr[-2500:])
             return None

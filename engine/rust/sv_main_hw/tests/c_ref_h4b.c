@@ -19,6 +19,7 @@
  */
 
 #include "quakedef.h"
+extern void Netchan_OutOfBandPrint (const netadr_t *, const char *, ...);
 
 /* sv_main.c declares these itself: the two passwords are sv_main_hw.rs's
  * (slice H4a), maxspectators and sv_protocol sv_main.c's own */

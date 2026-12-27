@@ -1,10 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
  * c_ref_spawn.c -- the C original of sv_main.c's SV_SpawnServer and its
- * map_checks readout, as one translation unit, for the differential harness
- * (E2 / slice E of #469).  run_spawn_harness.sh compiles it with -DSV_FIXTURE
- * naming sv_main_spawn_h2.c and every ported function renamed to c_*, so it
- * and the Rust link into one binary.  Its callees are not renamed: both
+ * map_checks readout (E2 / slice E of #469). map/tests/spawn.sh selects
+ * sv_main_spawn_h2.c via SV_FIXTURE. Only the generator links c_*; both
  * sides call the harness's recorders, and SV_PrintMapCheck, which stays C,
  * is engine/rust/sv_main_variadic.c's for both.
  *

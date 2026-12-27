@@ -2,9 +2,8 @@
  *
  * c_ref_inv.c -- the C original of sv_main.c's extended inventory, worldspawn
  * sky, level name and savegame helpers, as one translation unit, for the
- * differential harness.  run_inv_harness.sh compiles it with -DSV_FIXTURE
- * naming sv_main_inv_h2.c, and with every ported function renamed to c_*, so
- * it and the Rust link into one binary.  Its callees are not renamed:
+ * fixture generator. map/tests/inv.sh selects sv_main_inv_h2.c via
+ * SV_FIXTURE. Only that binary links the renamed c_* functions.
  * COM_Parse and q_strlcpy are the harness's logging wrappers around the
  * engine's own C (extracted from engine/h2shared/common.c, and
  * common/strlcpy.c), and Host_GetString, PR_GetString and Host_Error are the

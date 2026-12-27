@@ -153,7 +153,7 @@ void PR_LoadProgs (void);
 
 /* Directory of the data shipped beside the engine (<exedir>/gamecode,
  * <exedir>/../share/hexenwail, ...), or NULL.  Per-gamedir subdirectories.
- * Every build, hwsv included: host_string.c reads HexenWorld's strings.txt
+ * Every build, hwsv included: Host_LoadHWStrings reads HexenWorld's strings.txt
  * from it, and hwsv falls back to its hwprogs.dat (#37). */
 const char *PR_BundleDir (void);
 

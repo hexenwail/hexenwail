@@ -11,9 +11,9 @@ shipped Hexen II progs shares a brush submodel (every setmodel (a, b.model) in
 gamecode/hc copies a player's alias model), so the repro is this lint, not a
 map.
 
-engine/h2shared/r_dlightmark.c records which entity brought which light to a
-shared surface.  It is compiled here whole, twice -- against the GL model
-layer's SURF_* values and the software one's -- with each tier's R_MarkLights
+engine/rust/src/lightmap_policy.rs records which entity brought which light to
+a shared surface. Its archive is linked twice -- against the GL model layer's
+SURF_* values and the software one's -- with each tier's R_MarkLights
 surface loop (gl_rlight.c / r_light.c, the live version) and its
 R_AddDynamicLights prologue (gl_rsurf.c / r_surf.c, `rad = ...` through the
 impact loop) lifted verbatim, and R_DlightModelOrigin (client.h) with the
@@ -43,37 +43,36 @@ with radius left 200 - |h| and its foot on the plane at its own copy's
 model-space (x, y).  The records are compared with the (entity, light) pairs
 that a fresh surface says marked, in first-marked order.
 
-  frames    with the pool at 2 records, a conflict in frame 7 and another in
+  frames    with 2 records left, a conflict in frame 7 and another in
             frame 8 both fit (the pool restarts with r_dlightframecount), a
             frame-9 surface marked by one entity has no records left over, and
             after R_DlightMark_NewMap a conflict in a frame 8 again fits (a
             new map starts r_framecount over and can meet the old stamp).
-  overflow  with the pool at 1, the surface is ambiguous: R_DlightSurfaceOrigin
+  overflow  with 1 record left, the surface is ambiguous: R_DlightSurfaceOrigin
             returns false, the light is measured in dlightent's space and the
             one-sided test is skipped, so the stacked case's lights are
             misplaced but not dropped.
 
 Pinned too: the reset path clears dlightmarks, R_DlightMark_Shared runs before
 the bit is set, R_AddDynamicLights asks R_DlightSurfaceOrigin and gates the
-one-sided test on its answer, and r_dlightmark.c is in both renderers' source
-lists.
+one-sided test on its answer, and both renderers link the lighting policy.
 
     python3 tools/test_dlight_shared_submodel.py
 """
 import math
-import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 
+from dlight_harness import MARK_LAYOUT, build_policy, link_policy
+
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
 
 GL_RSURF, R_SURF = "engine/hexen2/gl_rsurf.c", "engine/h2shared/r_surf.c"
 GL_RLIGHT, R_LIGHT = "engine/h2shared/gl_rlight.c", "engine/h2shared/r_light.c"
-MARKC, MARKH = "engine/h2shared/r_dlightmark.c", "engine/h2shared/r_dlightmark.h"
 CLIENT_H, MATHLIB = "engine/hexen2/client.h", "engine/h2shared/mathlib.c"
 MARK_SIG = "void R_MarkLights (dlight_t *light, int lnum, mnode_t *node, const entity_t *ent)"
 
@@ -163,25 +162,8 @@ def angle_vectors():
     return m.group(0)
 
 
-def dlightmark_c(pool):
-    """r_dlightmark.c whole, its includes dropped and its header's body put in
-    their place; `pool` overrides DM_POOL when given."""
-    src, hdr = read(MARKC), read(MARKH)
-    if not src or not hdr:
-        errors.append("r_dlightmark.c / r_dlightmark.h missing")
-        return None
-    if not re.search(r"^#define\s+DM_POOL\s+\d+\s*$", src, re.M):
-        errors.append("r_dlightmark.c: no #define DM_POOL <n>")
-        return None
-    hdr = re.sub(r"^#(ifndef|define)\s+R_DLIGHTMARK_H.*$|^#endif\s+/\* R_DLIGHTMARK_H \*/$", "", hdr, flags=re.M)
-    src = re.sub(r"^#if defined\(WEBSOFT\)\n#include \"r_local.h\"\n#endif\n", "", src, flags=re.M)
-    src = re.sub(r"^#include .*$", "", src, flags=re.M)
-    if pool is not None:
-        src = re.sub(r"^#define\s+DM_POOL\s+\d+", "#define DM_POOL %d" % pool, src, flags=re.M)
-    return hdr + "\n" + src
-
-
 PRELUDE = r"""
+#include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -202,7 +184,7 @@ typedef int qboolean;
 #define DLIGHTBIT_SET(b,i) ((b)[(i) >> 5] |= (1u << ((i) & 31)))
 #define DLIGHTBITS_CLEAR(b) memset ((b), 0, sizeof(unsigned int) * DLIGHTBITS_WORDS)
 static int con_dprints;
-#define Con_DPrintf(...) (con_dprints++)
+void CON_Printf (unsigned int flags, const char *fmt, ...) { assert(flags == 2); con_dprints++; }
 typedef struct entity_s { vec3_t origin, angles; } entity_t;
 typedef struct { vec3_t normal; float dist; int type; } mplane_t;
 typedef struct { float vecs[2][4]; } mtexinfo_t;
@@ -261,6 +243,38 @@ static void fresh (msurface_t *s)
 	s->plane = &plane; s->flags = 0; s->texinfo = &texinfo;
 	s->texturemins[0] = s->texturemins[1] = -64; s->extents[0] = s->extents[1] = 128;
 }
+/* Leave room for just two marks, or one to force the second allocation
+ * to fail. Exercise the full production pool and both ends of its bitset. */
+static void fill_pool (int left)
+{
+	msurface_t scratch;
+	entity_t pair[2] = {0};
+	vec3_t world = {10, 20, 24}, local;
+	/* Both copies cover the footprint. Moving the second in X cannot
+	 * break a tie in its favour, even on the high bit. Moving it closer
+	 * to the light along the normal must then win. */
+	pair[1].origin[0] = 10;
+	fresh (&scratch);
+	scratch.dlightent = &pair[0];
+	DLIGHTBIT_SET (scratch.dlightbits, 127);
+	R_DlightMark_Shared (&scratch, 127, &pair[1], r_dlightframecount);
+	assert (R_DlightSurfaceOrigin (&scratch, 127, world, local));
+	assert (local[0] == 10);
+	pair[1].origin[2] = 1;
+	assert (R_DlightSurfaceOrigin (&scratch, 127, world, local));
+	assert (local[0] == 0 && local[2] == 23);
+	for (int i = 1; i < 511; ++i) {
+		fresh (&scratch);
+		scratch.dlightent = &ents[0];
+		DLIGHTBIT_SET (scratch.dlightbits, 0);
+		R_DlightMark_Shared (&scratch, 127, &ents[1], r_dlightframecount);
+		assert (scratch.dlightmarks && scratch.dlightmarks->next);
+		assert (DLIGHTBIT_TEST (scratch.dlightmarks->bits, 0));
+		assert (DLIGHTBIT_TEST (scratch.dlightmarks->next->bits, 127));
+	}
+	if (left == 1)
+		R_DlightMark_Shared (&scratch, 63, &ents[2], r_dlightframecount);
+}
 /* would (ent, lnum) mark a surface on its own? */
 static int marks (int e, int lnum)
 {
@@ -271,6 +285,7 @@ static int marks (int e, int lnum)
 static void dump (const char *tag, int nlights)
 {
 	const dlightmark_t *m; int k, e;
+	vec3_t local;
 	for (k = 0; k < nlights; k++)
 	{
 		float rad = 0, imp[3] = {0, 0, 0}; int known = -1, a = 0;
@@ -282,7 +297,7 @@ static void dump (const char *tag, int nlights)
 	for (e = 0; e < 3; e++)
 		if (S.dlightent == &ents[e])
 			printf ("O %s %d\n", tag, e);
-	if (S.dlightmarks == &dm_unknown)
+	if (S.dlightmarks && !R_DlightSurfaceOrigin (&S, 0, cl_dlights[0].origin, local))
 		printf ("U %s\n", tag);
 	else
 		for (m = S.dlightmarks; m; m = m->next)
@@ -356,7 +371,7 @@ def reach2(local):
     return over(local[0]) ** 2 + over(local[1]) ** 2 + local[2] ** 2
 
 
-def program(tier, pool, body):
+def program(tier, body):
     consts = ["#define DLIGHT_PLANE_EPSILON %s" % define(CLIENT_H, "DLIGHT_PLANE_EPSILON")]
     hdr = "engine/h2shared/gl_model.h" if tier == "GL" else "engine/h2shared/model.h"
     for n in ("SURF_PLANEBACK", "SURF_DRAWTURB"):
@@ -364,19 +379,18 @@ def program(tier, pool, body):
     loop = mark_loop(GL_RLIGHT if tier == "GL" else R_LIGHT)
     pro = prologue(GL_RSURF, "rad = cl_dlights[lnum].radius;") if tier == "GL" \
         else prologue(R_SURF, "rad = fabs(cl_dlights[lnum].radius);")
-    parts = [angle_vectors(), helper(), dlightmark_c(pool), loop, pro]
+    parts = [angle_vectors(), helper(), MARK_LAYOUT, loop, pro]
     if any(p is None for p in parts):
         return None
     return "\n".join([PRELUDE] + consts + parts[:3] + [MARK % {"body": loop}, ADD % {"body": pro}, MAIN_HEAD,
                                                          "int main (void)\n{\n" + body + "\n\treturn 0;\n}\n"])
 
 
-def run(src, name):
+def run(src, name, library):
     with tempfile.TemporaryDirectory() as work:
         c, exe = Path(work) / (name + ".c"), Path(work) / name
         c.write_text(src)
-        r = subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-w", "-o", str(exe), str(c), "-lm"],
-                           capture_output=True, text=True)
+        r = link_policy(c, exe, library)
         if r.returncode:
             errors.append("%s: the lifted C no longer compiles against the stubs:\n%s" % (name, r.stderr[-2500:]))
             return None
@@ -520,21 +534,24 @@ def main_body():
 
 
 def frames_body():
-    """pool 2: a conflict in each of frames 7 and 8 fits; frame 9, one entity;
+    """Two free records: a conflict in each of frames 7 and 8 fits; frame 9, one entity;
     then a new map whose frame count meets 8 again: it fits too."""
     st = SEQS["stacked"]["AB"]
     return "\n".join([
         setup_c("stacked"), "\tfresh (&S);",
-        "\tr_dlightframecount = 7;", seq_c(st), '\tdump ("f7", 2);',
-        "\tr_dlightframecount = 8;", seq_c(st), '\tdump ("f8", 2);',
+        "\tr_dlightframecount = 7; fill_pool (2);", seq_c(st), '\tdump ("f7", 2);',
+        "\tr_dlightframecount = 8; fill_pool (2);", seq_c(st), '\tdump ("f8", 2);',
         "\tr_dlightframecount = 9;", seq_c([(0, [0, 1])]), '\tdump ("f9", 2);',
-        "\tR_DlightMark_NewMap (); fresh (&S); r_dlightframecount = 8;", seq_c(st), '\tdump ("n8", 2);',
+        "\tR_DlightMark_NewMap (); fresh (&S); r_dlightframecount = 8; fill_pool (2);",
+        seq_c(st), '\tdump ("n8", 2);',
         '\tprintf ("P %d\\n", con_dprints);'])
 
 
 def overflow_body():
-    return "\n".join([setup_c("stacked"), "\tfresh (&S); r_dlightframecount = 7;",
-                      seq_c(SEQS["stacked"]["AB"]), '\tdump ("ov", 2);', '\tprintf ("P %d\\n", con_dprints);'])
+    return "\n".join([setup_c("stacked"), "\tfresh (&S); r_dlightframecount = 7; fill_pool (1);",
+                      seq_c(SEQS["stacked"]["AB"]), '\tdump ("ov", 2);',
+                      "\tfresh (&S);", seq_c(SEQS["stacked"]["AB"]), '\tdump ("full", 2);',
+                      '\tprintf ("P %d\\n", con_dprints);'])
 
 
 def check_frames(tier, out):
@@ -567,7 +584,9 @@ def check_overflow(tier, out):
         errors.append("%s overflow: no output" % tier)
         return
     if not d["U"]:
-        errors.append("%s overflow: with the pool at 1 the surface must go ambiguous (dm_unknown)" % tier)
+        errors.append("%s overflow: with one free record the surface must go ambiguous" % tier)
+    if not got.get("full", {}).get("U"):
+        errors.append("%s overflow: a completely full pool must also report ambiguity" % tier)
     for k, (owner, local) in enumerate(LIGHTS["stacked"]):
         bit, a, known, rad, imp = d["L"][k]
         print("%s overflow   light %d: %s, known %d" % (tier, k, "lit" if a else "DROPPED", known))
@@ -616,22 +635,22 @@ def check_source():
             errors.append("%s: R_DlightMark_NewMap must run beside R_DlightVis_NewMap (a new map starts "
                           "r_framecount over)" % rel)
     cm = read("engine/CMakeLists.txt")
-    for lst in ("GL_RENDERER_SOURCES", "SOFT_RENDERER_SOURCES"):
-        blk = re.search(r"set\(%s\n(.*?)\n\)" % lst, cm, re.S)
-        if not blk or "${COMMONDIR}/r_dlightmark.c" not in blk.group(1):
-            errors.append("engine/CMakeLists.txt: r_dlightmark.c must be in %s" % lst)
+    if not re.search(r"list\(APPEND RUST_ENGINE_CLIENT_FEATURES [^)]*\blightmap_policy\b", cm):
+        errors.append("engine/CMakeLists.txt: both renderers need the lightmap_policy client feature")
 
 
-for tier in ("GL", "SW"):
-    src = program(tier, None, main_body())
-    if src:
-        check_main(tier, parse(run(src, "shared_" + tier)))
-    src = program(tier, 2, frames_body())
-    if src:
-        check_frames(tier, run(src, "frames_" + tier))
-    src = program(tier, 1, overflow_body())
-    if src:
-        check_overflow(tier, run(src, "overflow_" + tier))
+with tempfile.TemporaryDirectory() as target:
+    library = build_policy(target)
+    for tier in ("GL", "SW"):
+        src = program(tier, main_body())
+        if src:
+            check_main(tier, parse(run(src, "shared_" + tier, library)))
+        src = program(tier, frames_body())
+        if src:
+            check_frames(tier, run(src, "frames_" + tier, library))
+        src = program(tier, overflow_body())
+        if src:
+            check_overflow(tier, run(src, "overflow_" + tier, library))
 check_source()
 
 if errors:

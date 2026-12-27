@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <setjmp.h>
 #include "quakedef.h"
+#include "digest.h"
 #ifndef GLQUAKE
 #include "r_local.h"
 #define MAXALIASFRAMES 256
@@ -172,9 +173,10 @@ static int load (int size)
 	return 1;
 }
 
-#define emit(x) fwrite(&(x), sizeof(x), 1, stdout)
-static void compare (void)
+#define emit(x) hsum = digest(hsum, &(x), sizeof(x))
+static void trace (int version, int mode)
 {
+	uint64_t hsum = FNV_OFFSET;
 	assert(load(length));
 	emit(model.flags); emit(model.orig_flags); emit(model.numframes); emit(model.synctype);
 	emit(model.mins); emit(model.maxs);
@@ -195,13 +197,14 @@ static void compare (void)
 	assert(filled == 3 && uploaded == 3 && model.alias_warp.size > 0);
 	emit(player); emit(uploads); emit(model.alias_warp);
 	emit(model.gpu_mesh_slot); emit(model.gpu_mesh_slot_gen);
-	fwrite(stverts, sizeof(*stverts), h->version, stdout);
-	fwrite(triangles, sizeof(*triangles), h->numtris, stdout);
+	hsum = digest(hsum, stverts, sizeof(*stverts) * h->version);
+	hsum = digest(hsum, triangles, sizeof(*triangles) * h->numtris);
 	for (int i = 0; i < h->numposes; ++i)
-		fwrite(poseverts[i], sizeof(trivertx_t), h->numverts, stdout);
+		hsum = digest(hsum, poseverts[i], sizeof(trivertx_t) * h->numverts);
 #endif
 	emit(cached_size);
-	fwrite(cached, 1, cached_size, stdout);
+	hsum = digest(hsum, cached, cached_size);
+	printf("%d %d %d %016" PRIx64 "\n", version, mode, cached_size, hsum);
 }
 static void change (int offset, int value, int accepted)
 {
@@ -226,11 +229,11 @@ int main (void)
 		int raven = versions[i] == 50;
 		build(versions[i]);
 #ifdef GLQUAKE
-		defer_upload = 1; compare();
-		defer_upload = 0; compare();
+		defer_upload = 1; trace(versions[i], defer_upload);
+		defer_upload = 0; trace(versions[i], defer_upload);
 #else
-		r_pixbytes = 2; compare();
-		r_pixbytes = 1; compare();
+		r_pixbytes = 2; trace(versions[i], r_pixbytes);
+		r_pixbytes = 1; trace(versions[i], r_pixbytes);
 #endif
 		change(4, raven ? 8 : 50, 0);
 		change(offsetof(mdl_t, numframes), 1 << 27, 0);

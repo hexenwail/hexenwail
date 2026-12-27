@@ -1,0 +1,31 @@
+[package]
+name = "cmd-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+autotests = false
+
+[features]
+default = ["cmd", "zone", "sizebuf", "vm_callbacks", "strlcpy", "strlcat"]
+cmd = []
+zone = []
+sizebuf = []
+vm_callbacks = []
+strlcpy = []
+strlcat = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cvar", "quakefs", "pr_exec_live"))'] }
+
+[[test]]
+name = "client"
+
+[[test]]
+name = "nosound"
+
+[[test]]
+name = "h2ded"
+
+[[test]]
+name = "hwsv"

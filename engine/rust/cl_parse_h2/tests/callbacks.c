@@ -1,7 +1,32 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Link both decoders to the same host. Record the cursor at callback entry,
- * not just after a packet: ordering and partial updates are observable. The
- * protocol, mixer and music tests supply some of these interfaces themselves. */
+/* Record the cursor at callback entry, not just after a packet: ordering
+ * and partial updates are observable. The protocol, mixer and music tests
+ * supply some of these interfaces themselves. */
+/* These clients link the real playback archive. Keep the parser's other
+ * audio sinks local to the fixture, without overriding engine symbols. */
+#if defined(TEST_WIRE) || defined(TEST_BASELINE) || defined(TEST_MUSIC)
+// The playback archive also owns the production hunk. Keep parser allocations
+// in this fixture, where their size and ordering are observable.
+#define Hunk_AllocName Record_AllocName
+#define Hunk_Check Record_HunkCheck
+#define S_TouchSound Record_TouchSound
+#define S_PrecacheSound Record_PrecacheSound
+#define S_BeginPrecaching Record_BeginPrecaching
+#define S_ClearPrecache Record_ClearPrecache
+#define S_EndPrecaching Record_EndPrecaching
+#define S_StaticSound Record_StaticSound
+#ifndef TEST_BASELINE
+#define S_StartSound Record_StartSound
+#define S_StopSound Record_StopSound
+#define S_UpdateSoundPos Record_UpdateSoundPos
+#endif
+#ifndef TEST_MUSIC
+#define BGM_PlayMapMusic Record_PlayMapMusic
+#define BGM_Pause Record_MusicPause
+#define BGM_Resume Record_MusicResume
+#endif
+#include "cl_parse.c"
+#endif
 #include "quakedef.h"
 #include "game_rules.h"
 #include "cl_muzzle.h"
@@ -10,13 +35,26 @@
 #include <setjmp.h>
 #include <strings.h>
 
+#ifdef TRACE_PARSER
+unsigned long long trace_hash;
+unsigned trace_events;
+#endif
+
 static void event(const char *name, const char *fmt, ...)
 {
 #ifdef TRACE_PARSER
+	char text[8192];
 	va_list ap;
-	printf("%d/%d %s ", msg_readcount, msg_badread, name);
-	va_start(ap, fmt); vprintf(fmt, ap); va_end(ap);
-	putchar('\n');
+	int n = snprintf(text, sizeof(text), "%d/%d %s ", msg_readcount, msg_badread, name);
+	assert(n >= 0 && n < (int)sizeof(text));
+	va_start(ap, fmt);
+	int len = vsnprintf(text + n, sizeof(text) - n, fmt, ap);
+	va_end(ap);
+	assert(len >= 0 && len < (int)sizeof(text) - n);
+	text[n + len] = '\n';
+	for (int i = 0; i <= n + len; i++)
+		trace_hash = (trace_hash ^ (byte)text[i]) * 1099511628211ULL;
+	trace_events++;
 #else
 	(void) name; (void) fmt;
 #endif
@@ -29,6 +67,7 @@ client_state_t cl;
 server_static_t svs;
 viddef_t vid;
 sizebuf_t net_message;
+#ifndef TEST_MUSIC
 void CON_Printf(unsigned flags, const char *fmt, ...)
 {
 	va_list ap;
@@ -36,6 +75,7 @@ void CON_Printf(unsigned flags, const char *fmt, ...)
 	va_start(ap, fmt); vsnprintf(line, sizeof(line), fmt, ap); va_end(ap);
 	EV("%u %s", flags, line);
 }
+#endif
 #endif
 
 jmp_buf parse_abort;
@@ -120,7 +160,9 @@ int sv_kingofhill, total_loading_size, current_loading_size, loading_stage;
 qboolean menu_disabled_mouse;
 vec3_t v_punchangles[2];
 lightstyle_t cl_lightstyle[MAX_LIGHTSTYLES];
+#if !defined(TEST_WIRE) && !defined(TEST_BASELINE) && !defined(TEST_MUSIC)
 cvar_t precache, bgmtype;
+#endif
 const game_class_t game_classes[MAX_PLAYER_CLASS] = {{.model="player.mdl"}};
 qboolean Game_ClassAvailable(int n) { EV("%d", n); return n == 1; }
 qboolean Game_HasPortals(void) { EV("%d", cl_protocol); return cl_protocol >= 19; }
@@ -188,15 +230,15 @@ void VID_HandlePause(qboolean pause) { EV("%d", pause); }
 void Sky_LoadSkyBox(const char *s) { EV("%s", s); }
 #ifndef TEST_MUSIC
 void BGM_PlayMapMusic(const char *s, byte track, qboolean loop) { EV("%s %u %d", s, track, loop); }
+RECORD(BGM_Pause)
+RECORD(BGM_Resume)
 #else
 /* Bridge the virtual music filesystem fixture to the actual client. */
-void music_packet(int code, int track, const char *type, int playback, int recording, int seeking, int forced)
+void music_packet(int code, int track)
 {
 	byte info[] = {svc_serverinfo, 19,0,0,0, 1,0, 'a',0, 'm',0, 0,0};
 	byte cd[] = {svc_cdtrack, track, track};
 	byte midi[] = {svc_midi_name, 'c','o','u','r','t',0};
-	bgmtype.string = (char *)type;
-	cls.demoplayback = playback; cls.demorecording = recording; cls.demoseeking = seeking; cls.forcetrack = forced;
 	sv.active = true;
 	if (code == svc_serverinfo) SZ_Init(&net_message, info, sizeof(info));
 	else if (code == svc_cdtrack) SZ_Init(&net_message, cd, sizeof(cd));
@@ -207,8 +249,6 @@ void music_packet(int code, int track, const char *type, int playback, int recor
 	assert(msg_readcount == net_message.cursize);
 }
 #endif
-RECORD(BGM_Pause)
-RECORD(BGM_Resume)
 RECORD(CDAudio_Pause)
 RECORD(CDAudio_Resume)
 RECORD(CL_DemoKeys_Clear)

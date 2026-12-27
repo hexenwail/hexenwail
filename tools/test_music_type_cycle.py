@@ -13,7 +13,7 @@ M_MusicType_* helpers when present, are lifted out of engine/hexen2/menu.c,
 compiled with the host C compiler ($CC, default cc) against fake cvars, and
 stepped from every state, and from the off-menu values a console can leave
 (bgmtype cd or none with bgm_extmusic 0; midi with bgm_extmusic 0.5, which
-plays external music because bgmusic.c reads .value, so it is ALL CODECS),
+plays external music because playback reads .value, so it is ALL CODECS),
 in both directions.  Every step must
 land on the state's own pair:
 

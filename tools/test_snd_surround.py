@@ -2,8 +2,8 @@
 """-sndchannels 4/6/8: quad, 5.1 and 7.1 output from the DMA mixer (GitHub #22).
 
 The default stays stereo, and stereo must stay exactly what it was.  This
-checks the mixer through scripts/check-rust-snd-mix.sh and compiles the
-remaining components against stubs:
+checks the mixer through scripts/check-rust-snd-mix.sh and links the Rust
+playback client against a C host using the engine's own headers:
 
   (a) stereo identity: the live mixer and SND_Spatialize against frozen
       pre-#22 copies (tools/snd_surround/), fed the same seeded random
@@ -20,10 +20,10 @@ remaining components against stubs:
       interleaved in SDL channel order across the ring wrap with each slot's
       own level, clamps, keeps music on the front pair, filters every slot
       underwater, and writes nothing outside the painted frames;
-  (e) music: the real BGM_UpdateStream and S_RawSamples, fed a looping
-      tracker stream at every output channel count, fill the raw buffer
-      and return (snd_xmp.c and snd_timidity.c ask their libraries for
-      stereo at most), and S_RawSamples advances, silently, even for a
+  (e) music: the real BGM_UpdateStream and raw PCM writer, fed a looping
+      tracker or MIDI stream at every output channel count, fill the raw
+      buffer and return (the Rust adapters ask libxmp and libTiMidity
+      for stereo at most), and S_RawSamples advances, silently, even for a
       channel count no caller sends, so no future codec can hang the loop;
   (d) the platform audio differential checks the SDL backend falls back to what the
       device has, in one console line, and leaves shm->channels equal to the
@@ -38,63 +38,39 @@ Stock python3, a C compiler and Rust; extended.yml.
   python3 tools/test_snd_surround.py [-v]   # -v: how each mutant was caught
 """
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-H2 = ROOT / "engine/h2shared"
+RUST = ROOT / "engine/rust"
 FILES = {
-    "dma": H2 / "snd_dma.c",
-    "pan": H2 / "snd_pan_math.h",
-    "math": H2 / "mathlib.h",
-    "qs": H2 / "q_sound.h",
-    "sdl": ROOT / "engine/rust/src/platform_audio.rs",
-    "alsa": ROOT / "engine/rust/src/platform_audio/alsa.rs",
-    "bgm": H2 / "bgmusic.c",
-    "midi": H2 / "midi_drv.h",
-    "xmp": H2 / "snd_xmp.c",
-    "tim": H2 / "snd_timidity.c",
+    "playback": RUST / "src/snd_playback.rs",
+    "sdl": RUST / "src/platform_audio.rs",
+    "alsa": RUST / "src/platform_audio/alsa.rs",
+    "tracker": RUST / "audio/src/tracker.rs",
 }
-REF_SPAT = ROOT / "tools/snd_surround/snd_spatialize_ref.c"
 
 PRELUDE = r'''
-#include <math.h>
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-typedef unsigned char byte;
-typedef int qboolean;
-#define true 1
-#define false 0
-typedef float vec_t;
-typedef vec_t vec3_t[3];
-#define MAX_QPATH 64
-typedef struct cache_user_s { void *data; } cache_user_t;
-typedef struct cvar_s { const char *name; const char *string; int flags; float value; int integer; } cvar_t;
-#define id386 0
-#define id68k 0
-#define ASM_LINKAGE_BEGIN
-#define ASM_LINKAGE_END
-#define CLAMP(min,val,max) ((val) < (min) ? (min) : ((val) > (max) ? (max) : (val)))
-#define q_min(a, b) (((a) < (b)) ? (a) : (b))
-#define q_max(a, b) (((a) > (b)) ? (a) : (b))
-static unsigned int rng_state = 1;
-static unsigned int rng (void) { rng_state = rng_state * 1664525u + 1013904223u; return rng_state >> 8; }
-static int rnd (int lo, int hi) { return lo + (int)(rng () % (unsigned int)(hi - lo + 1)); }
+#include "quakedef.h"
+static int nprints;
+void CON_Printf (unsigned int flags, const char *fmt, ...) { nprints++; }
 static int failures;
 #define CHECK(c, ...) do { if (!(c)) { if (failures < 20) { printf ("FAIL line %d: ", __LINE__); printf (__VA_ARGS__); printf ("\n"); } failures++; } } while (0)
 '''
 
 SPAT_STUBS = r'''
-static struct { int viewentity; } cl = { 1 };
-vec3_t	listener_origin, listener_forward, listener_right, listener_up;
-volatile dma_t	*shm;
-static dma_t	dma;
-typedef int fixed16_t;
+client_state_t cl;
+int hw_snd_viewentity (void) { return cl.viewentity; }
+static dma_t dma;
+static unsigned int rng_state = 1;
+static unsigned int rng (void) { rng_state = rng_state * 1664525u + 1013904223u; return rng_state >> 8; }
+static int rnd (int lo, int hi) { return lo + (int)(rng () % (unsigned int)(hi - lo + 1)); }
+
+#define SND_Spatialize REF_SND_Spatialize
+#include "snd_spatialize_ref.c"
+#undef SND_Spatialize
 '''
 
 SPAT_MAIN = r'''
@@ -149,6 +125,7 @@ int main (void)
 	channel_t a, b;
 
 	shm = &dma;
+	cl.viewentity = 1;
 
 	/* (a) stereo and mono: bit for bit the pre-#22 spatializer */
 	for (n = 1; n <= 2; n++)
@@ -286,9 +263,11 @@ int main (void)
 
 # S_ProcessCmdline, against a fake command line.
 PROC_STUBS = r'''
-static int com_argc;
-static char *com_argv[16];
-static int COM_CheckParm (const char *p)
+extern void S_ProcessCmdline (void);
+static char *args[16];
+static quakeparms_t parms = { .argv = args };
+quakeparms_t *host_parms = &parms;
+int COM_CheckParm (const char *p)
 {
 	int i;
 	for (i = 1; i < com_argc; i++)
@@ -296,12 +275,6 @@ static int COM_CheckParm (const char *p)
 			return i;
 	return 0;
 }
-cvar_t snd_mixspeed = {"snd_mixspeed", "44100", 0, 44100.f, 44100};
-int desired_speed = 44100, desired_bits = 16, desired_channels = 2;
-const int tryrates[] = { 44100, 48000, 22050, 11025, 96000, 24000, 16000, 8000 };
-const int MAX_TRYRATES = 8;
-static int nprints;
-static void Con_Printf (const char *fmt, ...) { (void) fmt; nprints++; }
 '''
 
 PROC_MAIN = r'''
@@ -331,6 +304,8 @@ int main (void)
 		{ "-sndchannels 6 -sndmono", 1, 0 }, { "-sndmono -sndchannels 8", 1, 0 }, { "-sndmono", 1, 0 },
 	};
 	int i, p, got;
+	CHECK (desired_channels == 2, "default output is not stereo");
+	snd_mixspeed.integer = 44100;
 	for (i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++)
 	{
 		got = run (cases[i].args, &p);
@@ -357,47 +332,40 @@ int main (void)
 
 # The real BGM_UpdateStream and S_RawSamples, with a codec that always fills
 # its buffer (a looping tracker module), at every output channel count.
-# BGM_UpdateStream loops until S_RawSamples has advanced s_rawend by a
-# whole MAX_RAW_SAMPLES; a stream S_RawSamples writes nothing for hangs the
-# main loop (GitHub #22 review: snd_xmp.c and snd_timidity.c used to ask
+# BGM_UpdateStream loops until the raw writer has advanced s_rawend by a
+# whole MAX_RAW_SAMPLES; a stream the writer ignores hangs the
+# main loop (GitHub #22 review: both tracker and MIDI codecs used to ask
 # their libraries for shm->channels).
 RAW_STUBS = r'''
-#ifdef __SSE2__
-#include <emmintrin.h>
-#endif
-typedef enum { STREAM_NONE = -1, STREAM_INIT, STREAM_PAUSE, STREAM_PLAY } stream_status_t;
-typedef struct { int rate, bits, width, channels; } snd_info_t;
-#define CODECTYPE_MID 1
-static struct codec { unsigned type; } codec;
-typedef struct { char name[64]; snd_info_t info; stream_status_t status; struct codec *codec; } snd_stream_t;
-volatile dma_t	*shm;
-static dma_t	dma;
-int		paintedtime, s_rawend;
-portable_samplepair_t	s_rawsamples[MAX_RAW_SAMPLES];
-cvar_t		bgmvolume = {"bgmvolume", "1", 0, 1.f, 1};
-cvar_t		midi_volume = {"midi_volume", "-1", 0, -1.f, -1};
-cvar_t		sfxvolume, sfx_mutedvol, bgm_mutedvol, midi_mutedvol;
-#define CVAR_LOCKED 256
-static void Cvar_UnlockVar (const char *s) { if (!strcmp (s, "midi_volume")) midi_volume.flags &= ~CVAR_LOCKED; }
-static void Cvar_LockVar (const char *s) { if (!strcmp (s, "midi_volume")) midi_volume.flags |= CVAR_LOCKED; }
-static void Cvar_SetValueQuick (cvar_t *v, float f) { if (!(v->flags & CVAR_LOCKED)) v->value = f; }
-static void Cvar_SetQuick (cvar_t *v, const char *s) { Cvar_SetValueQuick (v, (float) atof (s)); }
+#include "snd_codec.h"
+#include "snd_codeci.h"
+#include "bgmusic.h"
+#include "midi_drv.h"
+#include "timidity.h"
+extern int tracker_channels(int, int);
+extern MidSongOptions timidity_options(int, int, int);
+extern void S_ToggleMute (void);
+extern void BGM_UpdateStream (void);
+extern snd_stream_t *bgmstream;
+static snd_codec_t codec;
+static snd_stream_t stream;
+static dma_t dma;
+void Cvar_UnlockVar (const char *s) { if (!strcmp (s, "midi_volume")) midi_volume.flags &= ~CVAR_LOCKED; }
+void Cvar_LockVar (const char *s) { if (!strcmp (s, "midi_volume")) midi_volume.flags |= CVAR_LOCKED; }
+void Cvar_SetValueQuick (cvar_t *v, float f) { if (!(v->flags & CVAR_LOCKED)) v->value = f; }
+void Cvar_SetQuick (cvar_t *v, const char *s) { Cvar_SetValueQuick (v, (float) atof (s)); }
 static int paused;
 static float gain;
 static void pause_midi (void **p) { paused = 1; }
 static void resume_midi (void **p) { paused = 0; }
 static void advance_midi (void **p) { }
 static void gain_midi (void **p, float v) { gain = v; }
-qboolean	bgmloop = true;
-static snd_stream_t	stream, *bgmstream = &stream;
 static long	reads;
-static int	nprints;
-static void Con_Printf (const char *fmt, ...) { (void) fmt; nprints++; }
-static void BGM_Stop (void) { bgmstream->status = STREAM_NONE; }
-static int S_CodecRewindStream (snd_stream_t *s) { (void) s; return 0; }
-static int S_CodecReadStream (snd_stream_t *s, int bytes, void *buf)
+void S_CodecCloseStream (snd_stream_t *s) { s->status = STREAM_NONE; }
+int S_CodecRewindStream (snd_stream_t *s) { CHECK (false, "unexpected rewind"); return -1; }
+int S_CodecReadStream (snd_stream_t *s, int bytes, void *buf)
 {
-	(void) s;
+	CHECK (s == &stream, "read from wrong stream");
 	if (++reads > 200000)
 	{
 		printf ("FAIL: BGM_UpdateStream still looping after %ld reads, s_rawend %d of %d\n",
@@ -420,6 +388,10 @@ int main (void)
 		.mididrv_setvol = gain_midi, .mididrv_advance = advance_midi };
 	midi_handle_t midi = { .handle = &driver };
 	stream.codec = &codec;
+	bgmloop = true;
+	bgmvolume.value = 1;
+	midi_volume.value = -1;
+	sfxvolume.value = 0;
 	shm = &dma;
 	dma.speed = 44100;
 	for (ni = 0; ni < 5; ni++)
@@ -428,24 +400,43 @@ int main (void)
 		{
 			dma.channels = ns[ni];
 			dma.samplebits = width * 8;
-			/* what snd_xmp.c and snd_timidity.c ask their libraries for */
-			CHECK (XMP_CHANNELS >= 1 && XMP_CHANNELS <= 2, "%d ch: xmp renders %d channels", ns[ni], XMP_CHANNELS);
-			CHECK (TIM_CHANNELS >= 1 && TIM_CHANNELS <= 2, "%d ch: TiMidity renders %d channels (it takes 1 or 2)", ns[ni], TIM_CHANNELS);
-			stream.info.rate = 44100;
-			stream.info.width = width;
-			stream.info.bits = width * 8;
-			stream.info.channels = XMP_CHANNELS;
-			stream.status = STREAM_PLAY;
-			paintedtime = 100000 * (ni + 1);
-			s_rawend = 0;
-			reads = 0;
-			BGM_UpdateStream ();
-			CHECK (s_rawend == paintedtime + MAX_RAW_SAMPLES, "%d ch %d-bit tracker music: s_rawend %d, want %d",
-			       ns[ni], width * 8, s_rawend, paintedtime + MAX_RAW_SAMPLES);
+			int want = ns[ni] == 1 ? 1 : 2;
+			int xmp = tracker_channels(dma.channels, dma.samplebits);
+			MidSongOptions tim = timidity_options(dma.speed, dma.channels, dma.samplebits);
+			const unsigned short one = 1;
+			int format = width == 1 ? MID_AUDIO_U8 : *(const byte *)&one ? MID_AUDIO_S16LSB : MID_AUDIO_S16MSB;
+			CHECK (xmp == want, "%d ch: xmp renders %d channels", ns[ni], xmp);
+			CHECK (tim.channels == want, "%d ch: TiMidity renders %d channels", ns[ni], tim.channels);
+			CHECK (tim.rate == dma.speed && tim.format == format && tim.buffer_size * width * want == 4096,
+			       "%d ch %d-bit TiMidity: %d Hz format %#x %u frames", ns[ni], dma.samplebits, tim.rate, tim.format, tim.buffer_size);
+			for (int mid = 0; mid <= 1; mid++)
+			{
+				bgmstream = &stream;
+				codec.type = mid ? CODECTYPE_MID : CODECTYPE_MOD;
+				stream.info.rate = mid ? tim.rate : dma.speed;
+				stream.info.width = width;
+				stream.info.bits = width * 8;
+				stream.info.channels = mid ? tim.channels : xmp;
+				stream.status = STREAM_PLAY;
+				paintedtime = 100000 * (ni + 1);
+				s_rawend = 0;
+				reads = 0;
+				memset (s_rawsamples, 0, sizeof(s_rawsamples));
+				BGM_UpdateStream ();
+				CHECK (s_rawend == paintedtime + MAX_RAW_SAMPLES, "%d ch %d-bit %s: s_rawend %d, want %d",
+				       ns[ni], width * 8, mid ? "MIDI" : "tracker", s_rawend, paintedtime + MAX_RAW_SAMPLES);
+				int sample = width == 1 ? (0x40 - 128) * 256 * 256 : 0x4040 * 256;
+				for (int j = 0; j < MAX_RAW_SAMPLES; j++)
+					CHECK (s_rawsamples[j].left == sample && s_rawsamples[j].right == sample,
+					       "%d ch %d-bit %s: bad PCM at %d", ns[ni], width * 8, mid ? "MIDI" : "tracker", j);
+			}
 		}
 	}
 	/* Same decoder output, different winning codecs. Only MIDI follows
 	 * the override, even with ordinary music turned all the way down. */
+	bgmstream = &stream;
+	stream.status = STREAM_PLAY;
+	codec.type = CODECTYPE_MOD;
 	stream.info.channels = 2;
 	bgmvolume.value = 0;
 	midi_volume.value = 25;
@@ -524,9 +515,13 @@ int main (void)
 		{
 			paintedtime = 5000;
 			s_rawend = 0;
+			memset (&s_rawsamples[paintedtime], 0x55, 64 * sizeof(s_rawsamples[0]));
 			S_RawSamples (64, 44100, width, ch, data, 1.f);
 			CHECK (s_rawend == 5064, "S_RawSamples, %d channel %d-bit stream: s_rawend %d, want 5064",
 			       ch, width * 8, s_rawend);
+			for (int j = 0; j < 64; j++)
+				CHECK (!s_rawsamples[paintedtime+j].left && !s_rawsamples[paintedtime+j].right,
+				       "unsupported %d channel %d-bit PCM not silent at %d", ch, width * 8, j);
 		}
 	}
 	CHECK (nprints == 1, "an unsupported stream is reported once (%d lines)", nprints);
@@ -538,48 +533,43 @@ int main (void)
 '''
 
 
-def assigned_expr(src, lhs, what):
-    m = re.search(r"^\t%s = ([^;\n]+);$" % re.escape(lhs), src, re.M)
-    if not m:
-        raise ValueError("%s: no `%s = ...;` line" % (what, lhs))
-    return m.group(1)
+def build_playback(td, mutant=None):
+    crate = RUST
+    target = td
+    if mutant is not None:
+        # Keep Cargo's production feature selection. Only the policy file is
+        # writable; the client modules and other sources stay in the checkout.
+        crate = td / "mutant"
+        target = crate / "target"
+        if not crate.exists():
+            (crate / "src").mkdir(parents=True)
+            shutil.copyfile(RUST / "Cargo.toml", crate / "Cargo.toml")
+            (crate / "build.rs").symlink_to(RUST / "build.rs")
+            (td / "hexenworld").symlink_to(RUST.parent / "hexenworld")  # build.rs reads hufffreq.h
+            (crate / "hashindex").symlink_to(RUST / "hashindex")
+            for src in (RUST / "src").iterdir():
+                if src != FILES["playback"]:
+                    (crate / "src" / src.name).symlink_to(src)
+        (crate / "src/snd_playback.rs").write_text(mutant)
+    subprocess.run(["cargo", "build", "--release", "--offline", "--quiet",
+                    "--manifest-path", crate / "Cargo.toml", "--target-dir", target,
+                    "--features", "playback_client,strlcpy,strlcat"], check=True)
+    return target / "release/libengine_rs.a"
 
 
-def function_body(src, name):
-    m = re.search(r"^(?:static )?\w[\w \*]*\b%s \([^)]*\)\n\{\n" % re.escape(name), src, re.M)
-    if not m:
-        raise ValueError("%s not found" % name)
-    end = src.index("\n}\n", m.end())
-    return src[m.start():end + 3]
-
-
-def sound_header(s):
-    if '#include "snd_pan_math.h"' not in s["qs"]:
-        raise ValueError('q_sound.h must include "snd_pan_math.h"')
-    return s["pan"] + s["qs"].replace('#include "snd_pan_math.h"', "")
-
-
-def build(cc, td, name, text):
-    c = Path(td) / (name + ".c")
-    exe = Path(td) / name
-    c.write_text(text)
-    r = subprocess.run([cc, "-std=gnu99", "-O1", "-Wall", "-Wno-unused-function", "-Wno-unused-variable",
-                        "-Wno-unused-but-set-variable", "-I", ROOT / "engine/rust",
-                        "-o", str(exe), str(c), Path(td) / "release/libengine_rs.a", "-Wl,--gc-sections", "-lm"],
-                       capture_output=True, text=True)
-    if r.returncode:
-        raise RuntimeError("%s does not build against the harness:\n%s" % (name, r.stderr[-3000:]))
-    return exe
-
-
-def run(exe, *args):
-    r = subprocess.run([str(exe)] + [str(a) for a in args], capture_output=True, text=True, timeout=120)
-    return r.returncode, r.stdout
+def build_drivers(cc, td):
+    for name, text in (("spat", SPAT_STUBS + SPAT_MAIN), ("proc", PROC_STUBS + PROC_MAIN),
+                       ("raw", RAW_STUBS + RAW_MAIN)):
+        subprocess.run([cc, "-std=gnu11", "-O1", "-Wall", "-ffp-contract=off",
+                        "-ffunction-sections", "-fdata-sections", "-DWEBSOFT", "-DWEBQUAKE",
+                        "-Icommon", "-Iengine/hexen2", "-Iengine/h2shared", "-Ilibs/timidity",
+                        "-Itools/snd_surround", "-c", "-x", "c", "-", "-o", td / (name + ".o")],
+                       cwd=ROOT, input=PRELUDE + text, text=True, check=True)
 
 
 def check_audio(s, td):
     """Run the same device scenarios on the mutated Rust source, not a C excerpt."""
-    src = ROOT / "engine/rust/src"
+    src = RUST / "src"
     work = Path(td) / "audio"
     if not work.exists():
         (work / "platform_audio").mkdir(parents=True)
@@ -603,30 +593,47 @@ def check_audio(s, td):
     run.check_returncode()
 
 
-def check(cc, s, ref_spat, td):
-    """Returns None on pass, else the failure text."""
-    try:
-        head = PRELUDE + sound_header(s) + '\n#include "snd_playback.h"\n#include "snd_music.h"\n'
-        spat_ref = ref_spat.replace("void SND_Spatialize (channel_t *ch)", "static void REF_SND_Spatialize (channel_t *ch)")
-        if spat_ref == ref_spat:
-            return "frozen SND_Spatialize reference not recognised"
-        spat = build(cc, td, "spat", head + SPAT_STUBS + s["math"]
-                     + function_body(s["dma"], "S_Listener")
-                     + function_body(s["dma"], "SND_Spatialize") + spat_ref + SPAT_MAIN)
-        proc = build(cc, td, "proc", head + PROC_STUBS + function_body(s["dma"], "S_Switch")
-                     + function_body(s["dma"], "S_ProcessCmdline") + PROC_MAIN)
-        raw = build(cc, td, "raw", head + RAW_STUBS
-                    + s["midi"] + function_body(s["dma"], "S_MuteLevel") + function_body(s["dma"], "S_ToggleMute")
-                    + "#define XMP_CHANNELS (%s)\n" % assigned_expr(s["xmp"], "stream->info.channels", "snd_xmp.c")
-                    + "#define TIM_CHANNELS (%s)\n" % assigned_expr(s["tim"], "options.channels", "snd_timidity.c")
-                    + function_body(s["dma"], "S_RawSamples") + function_body(s["bgm"], "BGM_UpdateStream") + RAW_MAIN)
-    except (ValueError, RuntimeError) as e:
-        return str(e)
+def build_tracker(obj, source):
+    subprocess.run(["rustc", "--edition=2021", "--crate-name", "tracker", "--crate-type=lib",
+                    '--cfg=feature="xmp"', '--cfg=feature="timidity"', "-Cpanic=abort",
+                    "--emit=obj", "-O", "-o", obj, "-"], check=True, text=True,
+                   input=source + """
+#[no_mangle]
+pub extern "C" fn tracker_channels(channels: i32, bits: i32) -> i32 {
+    format(44100, channels, bits, 0x040700).channels
+}
+#[no_mangle]
+pub extern "C" fn timidity_options(rate: i32, channels: i32, bits: i32) -> MidSongOptions {
+    MidSongOptions::new(rate, channels, bits)
+}
+""")
 
-    for exe in (spat, proc, raw):
-        rc, out = run(exe)
-        if rc or "ok" not in out.splitlines():
-            return "%s (rc %d):\n%s" % (exe.name, rc, out[-3000:])
+
+def check(cc, s, td, which=None):
+    """Only a runtime assertion can catch a mutant, never a failed build."""
+    if which in ("sdl", "alsa"):
+        return check_audio(s, td)
+    tracker = td / ("tracker-mutant.o" if which == "tracker" else "tracker.o")
+    if which in (None, "tracker"):
+        build_tracker(tracker, s["tracker"])
+    if which == "tracker":
+        lib = td / "release/libengine_rs.a"
+        cases = ("raw",)
+    else:
+        lib = build_playback(td, s["playback"] if which else None)
+        cases = ("spat", "proc", "raw")
+
+    for name in cases:
+        exe = td / name
+        objects = [td / (name + ".o")]
+        if name == "raw":
+            objects.append(tracker)
+        subprocess.run([cc, "-o", exe, *objects, lib, "-Wl,--gc-sections", "-lm"], check=True)
+        result = subprocess.run([exe], capture_output=True, text=True, timeout=120)
+        if result.returncode == 1 and "FAIL line " in result.stdout:
+            return f"{name}:\n{result.stdout}"
+        if result.returncode or result.stdout.strip() != "ok":
+            sys.exit(f"FAIL: {name} (rc {result.returncode}):\n{result.stdout}{result.stderr}")
     return None
 
 
@@ -637,21 +644,24 @@ MUTANTS = [
     ("SDL mixes the device's count when the stream could not be switched to it", "sdl",
      'print!(c"SDL audio: device has %d channels, could not switch',
      'spec = want; print!(c"SDL audio: device has %d channels, could not switch', 1),
-    ("snd_xmp.c asks libxmp for shm->channels again (tracker music hangs the main loop)", "xmp",
-     "\tstream->info.channels = q_min (shm->channels, 2);\n", "\tstream->info.channels = shm->channels;\n", 1),
-    ("snd_timidity.c asks TiMidity for shm->channels again (MIDI silent)", "tim",
-     "\toptions.channels = q_min (shm->channels, 2);\n", "\toptions.channels = shm->channels;\n", 1),
+    ("libxmp gets the device channel count again (tracker music hangs the main loop)", "tracker",
+     "let channels = music_channels(channels);", "let channels = channels;", 1),
+    ("TiMidity gets the device channel count again (MIDI silent)", "tracker",
+     "music_channels(channels) as u8", "channels as u8", 1),
     ("SDL trusts the re-query after switching the stream", "sdl",
      "spec = want;",
      "if SDL_GetAudioStreamFormat(stream, &mut spec, null_mut()) { spec = want; }", 1),
-    ("-sndchannels is ignored", "dma", 'S_Switch ("-sndchannels")', 'NULL', 1),
-    ("-sndchannels beats -sndmono", "dma", 'COM_CheckParm ("-sndmono")', '0', 1),
+    ("-sndchannels is ignored", "playback",
+     "options.channels = options.requested;", "options.channels = 2;", 1),
+    ("-sndchannels beats -sndmono", "playback",
+     "if mono != 0 {", "if mono != 0 && channels.is_null() {", 1),
     ("ALSA takes a surround request", "alsa",
      "channels = 2;", "channels = desired_channels;", 1),
 ]
 
 CONTROLS = [
-    ("a comment in S_ProcessCmdline", "dma", "int warnings =", "/* control */ int warnings =", 1),
+    ("a comment in the sound options parser", "playback",
+     "let mut warnings = 0;", "/* control */ let mut warnings = 0;", 1),
 ]
 
 
@@ -670,12 +680,10 @@ def main():
     if not cc:
         sys.exit("FAIL: no C compiler")
     srcs = {k: p.read_text() for k, p in FILES.items()}
-    ref_spat = REF_SPAT.read_text()
-    with tempfile.TemporaryDirectory() as td:
-        subprocess.run(["cargo", "build", "--release", "--offline", "--quiet",
-                        "--manifest-path", ROOT / "engine/rust/Cargo.toml",
-                        "--target-dir", td, "--features", "snd_playback"], check=True)
-        err = check(cc, srcs, ref_spat, td)
+    with tempfile.TemporaryDirectory() as work:
+        td = Path(work)
+        build_drivers(cc, td)
+        err = check(cc, srcs, td)
         if not err:
             err = check_audio(srcs, td)
         if err:
@@ -686,9 +694,13 @@ def main():
                 m = apply(srcs, which, old, new, count)
             except ValueError as e:
                 sys.exit("FAIL: %s: %s" % (name, e))
-            why = check_audio(m, td) if which in ("sdl", "alsa") else check(cc, m, ref_spat, td)
+            why = check(cc, m, td, which)
             if why is None:
                 blind.append(name)
+            elif which == "tracker" and "renders" not in why:
+                sys.exit("FAIL: %s did not reach the channel assertion:\n%s" % (name, why))
+            elif which == "playback" and '"-sndchannels ' not in why:
+                sys.exit("FAIL: %s did not reach the command-line assertion:\n%s" % (name, why))
             elif "-v" in sys.argv[1:]:
                 print("caught: %s\n    %s" % (name, why.strip().splitlines()[-1][:150]))
         if blind:
@@ -698,7 +710,7 @@ def main():
                 m = apply(srcs, which, old, new, count)
             except ValueError as e:
                 sys.exit("FAIL: control %s: %s" % (name, e))
-            err = check(cc, m, ref_spat, td)
+            err = check(cc, m, td, which)
             if err:
                 sys.exit("FAIL: control %s fails:\n%s" % (name, err))
     print("PASS -sndchannels 4/6/8 with stereo unchanged (#22): %d mutants caught, %d controls pass"

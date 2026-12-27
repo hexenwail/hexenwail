@@ -14,7 +14,7 @@ The header holds two tables:
   conchars_red_hash[256]     FNV-1a 64 of each stock red glyph, glyphs
                              256-511, in Charset_GlyphHash's byte order.
 
-Only hashes of the stock red art ship, not the pixels: draw_charset.c swaps a
+Only hashes of the stock red art ship, not the pixels: draw_charset.rs swaps a
 glyph only when the loaded charset's glyph hashes to the stock one, so a mod
 that redrew a glyph keeps its own art.
 
@@ -72,7 +72,7 @@ def glyph_offset(g):
 
 def glyph_hash(atlas, g):
     """FNV-1a 64 over the glyph's 8 rows of 8 pixels, top to bottom.
-    Must match Charset_GlyphHash in engine/h2shared/draw_charset.c."""
+    Must match Charset_GlyphHash in engine/rust/src/draw_charset.rs."""
     h = 0xcbf29ce484222325
     base = glyph_offset(g)
     for y in range(8):
@@ -116,7 +116,7 @@ def main():
     out.append(" * Redrawn:     %d of 256 glyphs differ from the stock red" % changed)
     out.append(" *")
     out.append(" * conchars_red_hash[] holds FNV-1a 64 hashes of the stock red glyphs, not")
-    out.append(" * their pixels; draw_charset.c compares against them.")
+    out.append(" * their pixels; draw_charset.rs compares against them.")
     out.append(" */")
     out.append("#ifndef H2_CONCHARS_YELLOW_H")
     out.append("#define H2_CONCHARS_YELLOW_H")

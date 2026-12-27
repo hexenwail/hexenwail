@@ -39,16 +39,17 @@ long Sys_filesize (const char *path);
 int Sys_CopyFile (const char *frompath, const char *topath);
 
 /* Every path the engine builds is UTF-8: basedir, userdir and the exe dir
- * included, on Windows too (sys_win.c and sys_exedir.c convert them from the
+ * included, on Windows too (sys_win.rs and sys_files.rs convert them from the
  * W APIs).  The C runtime's fopen/open/stat take the ANSI codepage on
- * Windows, so engine code opens files through these instead (sys_fopen.c);
+ * Windows, so engine code opens files through these instead (sys_files.rs);
  * elsewhere they are the plain calls.  tools/test_sys_fopen_utf8.py fails on
  * a bare fopen under engine/. */
 FILE *Sys_fopen (const char *path, const char *mode);
 int Sys_open (const char *path, int flags, int mode);
 	/* open(2) with a UTF-8 path; returns -1 and sets errno on failure */
-int Sys_FileMTime (const char *path, time_t *mtime);
-	/* 0 and the modification time if path exists, -1 otherwise */
+int Sys_FileMTime (const char *path, int64_t *mtime);
+	/* 0 and the modification time in seconds, -1 on failure. Use the same
+	 * width on all targets, independent of the host's time_t and long. */
 const char *Sys_NativePath (const char *path, char *buf, size_t bufsize);
 	/* For third-party code that opens files with the ANSI CRT (libTiMidity):
 	 * on Windows, path in the ANSI codepage, or its 8.3 short form when the
@@ -78,7 +79,7 @@ int Sys_ListDirectories (const char *path, char dirs[][64], int maxdirs);
 
 const char *Sys_GetExeDir (void);
 /* Directory containing the running executable, with no trailing slash, or
- * NULL where the platform cannot answer (everything but Linux and Windows).
+ * NULL where the platform cannot answer (including Emscripten).
  * This is NOT host_parms->basedir: basedir is the working directory the game
  * was launched from, so anything shipped beside the binary must be looked up
  * through here instead. Callers must treat NULL as "try the next lookup

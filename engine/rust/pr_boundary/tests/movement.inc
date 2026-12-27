@@ -104,6 +104,7 @@ static void prepare_world(void)
  * inner caller already failed. */
 int PR_TryExecuteProgram(func_t function, const char *name)
 {
+	CHECK(protocol); /* The original calls QC directly, never through Rust. */
 	CHECK(!pending.tag);
 	if (!strcmp(name, "touch")) {
 		CHECK(WorldLink_WalkPending());

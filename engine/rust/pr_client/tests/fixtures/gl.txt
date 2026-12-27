@@ -1,0 +1,188 @@
+image v6 fields 17 globals 64@928 op 0 entries 256 288 320 352 320 crc 40891
+hunk csqcglob 264
+console 0: CSQC: csprogs.dat is v6 format (unsupported, use v7)
+
+state reject active 0 calls 0 aborts 0 crc 0 edict 0 argc 0 slots 0/0
+image v7 fields -1 globals 64@928 op 0 entries 256 288 320 352 320 crc 29542
+console 0: CSQC: csprogs.dat has bad entityfields (-1)
+
+state reject active 0 calls 0 aborts 0 crc 0 edict 0 argc 0 slots 0/0
+image v7 fields 2147483647 globals 64@928 op 0 entries 256 288 320 352 320 crc 34589
+console 0: CSQC: csprogs.dat has bad entityfields (2147483647)
+
+state reject active 0 calls 0 aborts 0 crc 0 edict 0 argc 0 slots 0/0
+image v7 fields 17 globals 27@928 op 0 entries 256 288 320 352 320 crc 46737
+console 0: CSQC: csprogs.dat declares 27 globals, the reserved block needs 28
+
+state reject active 0 calls 0 aborts 0 crc 0 edict 0 argc 0 slots 0/0
+image v7 fields 17 globals 64@928 op 0 entries 256 288 384 352 384 crc 37832
+hunk csqcglob 264
+console 0: CSQC: csprogs.dat has no CSQC_DrawHud, ignoring
+
+state reject active 0 calls 0 aborts 0 crc 0 edict 0 argc 0 slots 0/0
+image v7 fields 17 globals 64@928 op 999 entries 256 288 320 352 320 crc 13423
+hunk csqcglob 264
+console 0: CSQC: ignoring csprogs.dat: statement 0 has opcode 999
+
+state reject active 0 calls 0 aborts 0 crc 0 edict 0 argc 0 slots 0/0
+image v7 fields 17 globals 64@-1 op 0 entries 256 288 320 352 320 crc 37769
+console 0: CSQC: ignoring csprogs.dat: globals go past end of file
+
+state reject active 0 calls 0 aborts 0 crc 0 edict 0 argc 0 slots 0/0
+image v7 fields 17 globals 64@928 op 0 entries 256 288 320 352 320 crc 52306
+hunk csqcglob 264
+console 0: CSQC: loaded csprogs.dat (9 functions)
+
+console 3: PR_AllocStringSlots: realloc'ing for 256 slots
+
+context builtins 400 slots 1/256 globals 20652
+enter CSQC_Init fn 1 argc 3 edict 440 crc 52306 00000000 00000000 00000000 ffffffff 00000000 00000000 3fa51eb8
+state init active 1 calls 1 aborts 0 crc 52306 edict 440 argc 3 slots 1/256
+context builtins 400 slots 1/256 globals 65504
+enter CSQC_DrawHud fn 5 argc 2 edict 440 crc 52306 44a00000 44340000 00000000 00000000 00000000 00000000 3fa51eb8
+state hud active 1 calls 2 aborts 0 crc 52306 edict 440 argc 2 slots 1/256
+context builtins 400 slots 1/256 globals 7237
+enter CSQC_DrawScores fn 4 argc 2 edict 440 crc 52306 44a00000 44340000 00000000 3f800000 00000000 00000000 3fa51eb8
+state scores active 1 calls 3 aborts 0 crc 52306 edict 440 argc 2 slots 1/256
+console 0: hello
+console 0: pic
+console 0: name
+#1 429a0000 429c0000 429e0000
+cvar hello
+#45 bfa00000 429c0000 429e0000
+cmd hello
+#46 429a0000 429c0000 429e0000
+find hello
+#99 00000000 429c0000 429e0000
+find hello
+ask 9 hello
+#99 00000000 429c0000 429e0000
+#114 40a00000 429c0000 429e0000
+#115 fffffffe 429c0000 429e0000 [hellopic]
+#327 42200000 429c0000 429e0000
+#116 fffffffd 429c0000 429e0000 [he]
+#116 fffffffd 429c0000 429e0000 [lo]
+#116 fffffffd 429c0000 429e0000 []
+#26 fffffffc 429c0000 429e0000 [-9.75]
+#27 fffffffb 429c0000 429e0000 [' -9.8   4.9  13.0']
+#26 fffffffc 429c0000 429e0000 [-9]
+char -9 4 65
+#320 3f800000 429c0000 429e0000
+text -9 4 hello
+#321 3f800000 429c0000 429e0000
+text -9 4 hello
+#326 3f800000 429c0000 429e0000
+cache hello
+#316 00000000 429c0000 429e0000
+cache hello
+#317 00000020 429c0000 429e0000 [hello]
+cache hello
+#318 00000000 00000000 00000000
+cache hello
+#328 429a0000 429c0000 429e0000
+cache hello
+#322 429a0000 429c0000 429e0000
+cache hello
+#322 429a0000 429c0000 429e0000
+cache hello
+#322 429a0000 429c0000 429e0000
+cache pic
+#316 3f800000 429c0000 429e0000
+cache pic
+#317 00000040 429c0000 429e0000 [pic]
+cache pic
+#318 422c0000 424c0000 00000000
+cache pic
+sub -9 4 10 31 32 20
+#328 429a0000 429c0000 429e0000
+cache pic
+alpha -9 4 0x1.8p-1
+#322 429a0000 429c0000 429e0000
+cache pic
+pic -9 4
+#322 429a0000 429c0000 429e0000
+cache pic
+alpha -9 4 0x0p+0
+#322 429a0000 429c0000 429e0000
+fill -9 4 18 11 251
+#323 429a0000 429c0000 429e0000
+fill -9 4 18 11 184
+#323 429a0000 429c0000 429e0000
+fill -9 4 18 11 208
+#323 429a0000 429c0000 429e0000
+fill -9 4 18 11 0
+#323 429a0000 429c0000 429e0000
+clip -9 673 12 27
+#324 00000000 429c0000 429e0000
+reset
+#325 429a0000 429c0000 429e0000
+#330 00000000 429c0000 429e0000
+#331 00000000 429c0000 429e0000
+#330 4eff8024 429c0000 429e0000
+#331 7fc01234 429c0000 429e0000
+#330 c2280000 429c0000 429e0000
+#331 ffffffd6 429c0000 429e0000
+#330 00000000 429c0000 429e0000
+#331 00000000 429c0000 429e0000
+#332 fffffffa 429c0000 429e0000 []
+#348 fffffffa 429c0000 429e0000 []
+#348 fffffffa 429c0000 429e0000 []
+#348 fffffffa 429c0000 429e0000 []
+#348 fffffffa 429c0000 429e0000 []
+#348 fffffffa 429c0000 429e0000 []
+#348 fffffff9 429c0000 429e0000 [Ada]
+#348 fffffff8 429c0000 429e0000 [-5]
+#348 fffffff7 429c0000 429e0000 [164]
+#348 fffffff6 429c0000 429e0000 [2.25]
+#348 fffffffa 429c0000 429e0000 []
+#348 fffffffa 429c0000 429e0000 []
+#348 fffffffa 429c0000 429e0000 []
+#348 fffffffa 429c0000 429e0000 []
+#348 fffffffa 429c0000 429e0000 []
+#348 fffffffa 429c0000 429e0000 []
+state builtins active 1 calls 3 aborts 0 crc 52306 edict 440 argc 3 slots 10/256
+context builtins 400 slots 10/256 globals 53250
+enter CSQC_Shutdown fn 2 argc 0 edict 440 crc 52306 3f800000 409ccccd 41500000 000000e0 41380000 00000000 4144cccd
+state shutdown active 0 calls 4 aborts 0 crc 0 edict 0 argc 0 slots 0/0
+image v7 fields 17 globals 64@928 op 0 entries 0 0 320 0 320 crc 37222
+hunk csqcglob 264
+console 0: CSQC: loaded csprogs.dat (9 functions)
+
+context builtins 400 slots 0/0 globals 18494
+enter CSQC_DrawHud fn 5 argc 2 edict 440 crc 37222 44a00000 44340000 00000000 00000000 00000000 00000000 00000000
+state hud-only active 1 calls 5 aborts 0 crc 37222 edict 440 argc 2 slots 0/0
+state shutdown active 0 calls 5 aborts 0 crc 0 edict 0 argc 0 slots 0/0
+image v7 fields 17 globals 64@928 op 0 entries 256 288 320 352 320 crc 52306
+hunk csqcglob 264
+console 0: CSQC: loaded csprogs.dat (9 functions)
+
+console 3: PR_AllocStringSlots: realloc'ing for 256 slots
+
+context builtins 400 slots 1/256 globals 20652
+enter CSQC_Init fn 1 argc 3 edict 440 crc 52306 00000000 00000000 00000000 ffffffff 00000000 00000000 3fa51eb8
+state init active 1 calls 6 aborts 0 crc 52306 edict 440 argc 3 slots 1/256
+context builtins 400 slots 1/256 globals 65504
+enter CSQC_DrawHud fn 5 argc 2 edict 440 crc 52306 44a00000 44340000 00000000 00000000 00000000 00000000 3fa51eb8
+temporary fffffffe [33]
+error PR_RunError: unimplemented CSQC builtin
+state abort active 1 calls 7 aborts 1 crc 52306 edict 440 argc 2 slots 2/256
+state recovered active 0 calls 7 aborts 1 crc 0 edict 0 argc 0 slots 0/0
+state shutdown active 0 calls 7 aborts 1 crc 0 edict 0 argc 0 slots 0/0
+image v7 fields 17 globals 64@928 op 0 entries 256 288 320 352 320 crc 52306
+hunk csqcglob 264
+console 0: CSQC: loaded csprogs.dat (9 functions)
+
+console 3: PR_AllocStringSlots: realloc'ing for 256 slots
+
+context builtins 400 slots 1/256 globals 20652
+enter CSQC_Init fn 1 argc 3 edict 440 crc 52306 00000000 00000000 00000000 ffffffff 00000000 00000000 3fa51eb8
+state init active 1 calls 8 aborts 1 crc 52306 edict 440 argc 3 slots 1/256
+context builtins 400 slots 1/256 globals 20652
+enter CSQC_Shutdown fn 2 argc 0 edict 440 crc 52306 00000000 00000000 00000000 ffffffff 00000000 00000000 3fa51eb8
+temporary fffffffe [33]
+console 0: hello
+error Host_Error: PR_GetString: invalid string offset 9999
+
+state abort active 1 calls 9 aborts 2 crc 52306 edict 440 argc 2 slots 2/256
+state recovered active 0 calls 9 aborts 2 crc 0 edict 0 argc 0 slots 0/0
+state shutdown active 0 calls 9 aborts 2 crc 0 edict 0 argc 0 slots 0/0

@@ -611,7 +611,7 @@ extern	int		num_intro_msg;	/* for the mission pack intro */
 					/* skip_start and num_intro_msg are not used at present - O.S */
 
 //
-// cl_string.c
+// cl_string.rs
 //
 extern	cvar_t	cl_language;
 char *CL_LoadGameStrings (qboolean for_menu);
@@ -629,7 +629,7 @@ void CL_LoadInfoStrings (void);
 const char *CL_GetInfoString (int idx);
 
 //
-// cl_interlude.c
+// cl_inlude.rs
 //
 #define	INTERMISSION_NOT_CONNECTED	(1<<0)	/* can not use cl.time, use realtime */
 #define	INTERMISSION_NO_MENUS		(1<<1)	/* don't allow drawing the menus */
@@ -726,11 +726,11 @@ void CL_UpdateTEnts (void);
 //
 // chase
 //
+struct hull_s;
 extern	cvar_t	chase_active;
 
 void Chase_Init (void);
-void Chase_Reset (void);
-void Chase_Update (void);
+float Chase_Update (struct hull_s *world, const vec3_t angles, vec3_t origin);
 
 #endif	/* __HX2_CLIENT_H */
 

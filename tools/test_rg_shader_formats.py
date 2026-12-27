@@ -46,7 +46,7 @@ typedef uint32_t SDL_GPUShaderFormat;
 #define SDL_GPU_SHADERFORMAT_DXIL  (1u << 3)
 #define SDL_GPU_SHADERFORMAT_MSL   (1u << 4)
 #define q_snprintf snprintf
-/* sys_fopen.c's non-Windows half (#647) */
+/* Sys_fopen on Unix (#647) */
 #define Sys_fopen fopen
 static void q_strlcpy (char *d, const char *s, size_t n) { snprintf (d, n, "%s", s); }
 static int said;

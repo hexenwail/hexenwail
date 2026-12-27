@@ -39,6 +39,15 @@ extern "C" {
     fn q_strlcpy(dst: *mut c_char, src: Text, len: usize) -> usize;
 }
 
+#[cfg(feature = "cfgfile")]
+use crate::cfgfile::{CFG_CloseConfig, CFG_OpenConfig, CFG_ReadCvars};
+#[cfg(not(feature = "cfgfile"))]
+extern "C" {
+    fn CFG_OpenConfig(name: Text) -> i32;
+    fn CFG_CloseConfig();
+    fn CFG_ReadCvars(vars: *const Text, count: i32);
+}
+
 extern "C" {
     fn SDL_InitSubSystem(flags: u32) -> bool;
     fn SDL_QuitSubSystem(flags: u32);
@@ -72,9 +81,6 @@ extern "C" {
     fn IN_ReadLED(s: Text, rgb: *mut i32) -> i32;
     fn Key_IsDown(key: i32) -> i32;
     fn atoi(s: Text) -> i32;
-    fn CFG_OpenConfig(name: Text) -> i32;
-    fn CFG_CloseConfig();
-    fn CFG_ReadCvars(vars: *const Text, count: i32);
     static mut joy_altmodifier_pressed: i32;
 }
 

@@ -1,0 +1,200 @@
+layout 24 8 0 8 16 48 8 0 8 40 80 32
+case init
+init		409	e4bf79687db90996
+buffer		409	f9c6623605424825
+init		989	55fc3997466f026f
+case tokens
+token		377	c546dd01101993ec
+token	 	377	c546dd01101993ec
+token	one	385	a6d02e36a69102f5
+token	one two three	412	6230b4b237883a8e
+token	   spaced\ttabs  	403	1ee68be20c6af7e8
+token	"quoted string" tail	408	b35c76e8a917c4fd
+token	a // comment\nb	401	e6580f577a2b8a40
+token	a /* block */ b	402	d0ecc018a08accd8
+token	\nsecond	377	c546dd01101993ec
+token	cmd arg1;arg2	408	31c6ddbda3e29b18
+token	"unterminated	394	7a8ecb00b19526e3
+token	caret"with space"	409	3b4e5d37de17d3a5
+token	t0 t1 t2 t3 t4 t5 t6 t7 t8 t9 t10 t11 t12 t13 t14 t15 t16 t17 t18 t19 t20 t21 t22 t23 t24 t25 t26 t27 t28 t29 t30 t31 t32 t33 t34 t35 t36 t37 t38 t39 t40 t41 t42 t43 t44 t45 t46 t47 t48 t49 t50 t51 t52 t53 t54 t55 t56 t57 t58 t59 t60 t61 t62 t63 t64 t65 t66 t67 t68 t69 t70 t71 t72 t73 t74 t75 t76 t77 t78 t79 t80 t81 	1322	b91da1d6810faa63
+case buffer
+buffer		376	adb3b100a186c083
+add	echo a\n	376	adb3b100a186c083
+add	echo b;echo c\n	376	adb3b100a186c083
+add	echo "d;e"\n	376	adb3b100a186c083
+drain		505	0ffa4ef378a4f0e9
+insert	echo f\n	393	10f996acebea88e9
+drain		404	dd0aa48440745b52
+add	wait\necho g\n	376	0db904f84b5103f2
+drain		447	14f2057c86a4fade
+drain		391	a8fc3902c40edd62
+clear		391	a8fc3902c40edd62
+init		424	b5a5869c84aad824
+add	echo a;wait;echo "b;c"\n	424	b5a5869c84aad824
+drain		431	76c654928978d721
+drain		441	c9e17a43fdcfca6d
+case aliases
+buffer		376	adb3b100a186c083
+init		409	f9c6623605424825
+exec	alias	448	7bfa6dd875ba34d0
+exec	alias greet echo hello	448	efb5d124bb15eb24
+exec	alias greet	454	6778fd2bd8c4632a
+exec	alias greet echo goodbye	450	41ebd27ef1f432e6
+exec	greet	419	75f5717e731b2c1c
+drain		428	40d3a72134758651
+exec	alias nosuch	457	87cce479a33c4803
+exec	alias xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx echo x	507	f166feb03ef6a1f5
+exec	unalias greet	431	e377aa6ed5ad268f
+exec	unalias nosuch	459	7ab20c50de14f50d
+unaliasall		432	6233d789858f445f
+exec	alias a1 echo one	443	5681b23ed635baa3
+exec	alias a2 echo two	443	bf5fb7464eefa5ad
+unaliasall		443	19c678c3875e158d
+case dispatch
+buffer		376	adb3b100a186c083
+init		409	f9c6623605424825
+register	harnesscmd	409	c557ad4f3d1090f5
+exec	harnesscmd arg1 arg2	456	325dd3f3f4c4d254
+exec	HarnessCmd	438	4350bb1e4d81d6b8
+register	harnesscmd	472	28c35606e3e75e1f
+register	cfg_enginedefaults	489	9dee85cb54798a12
+exec	gl_ztrick 1	429	3f59f64bc5dae080
+exec	gl_max_size 1	431	0060d6aca9783557
+exec	sys_delay 1	429	1805215b3a6141b4
+exec	r_transwater 1	432	cfd12a8eb8ade2d5
+exec	_windowed_mouse 1	435	a3e481f4368b7745
+exec	vid_stretch_by_2 1	436	0e6906c9c8b8f481
+exec	vid_config_y 1	432	a26f161235f22609
+exec	vid_config_x 1	432	53ffbefc4813a7e6
+exec	_vid_default_mode_win 1	441	2d7765cd2bfecab8
+exec	_vid_default_mode 1	437	66a18d9039db6e15
+exec	_vid_wait_override 1	438	56624d962fabb8fa
+exec	vid_nopageflip 1	434	09d32ad23582dc28
+exec	sys_quake2 1	430	eb0f5992eba7cc80
+exec	nosuchcommand x	470	15886e43e5eaaf43
+exec		409	255d0146e6dad464
+exec	harnesscmd -width 320 +height 200	477	94c642b923e51f91
+parm	-width	467	820322be25db9ffb
+parm	+height	467	3e43754f00ac0e45
+parm	-nosuch	467	d3b1d4e7732a33ec
+nullparm	Cmd_CheckParm: null input\n	490	bdcd78e6ab720e1a
+case vm
+vm		1386	8218db57f63accb9
+case startup
+init		409	e4bf79687db90996
+script		558	c1724d16a8ec0080
+file	hexen.rc	409	e4bf79687db90996
+script		424	437bcd9d75757686
+args	hexenwail -width 320	409	e4bf79687db90996
+stuff		409	e4bf79687db90996
+args	hexenwail +map demo1 +skill 3 -nosound	409	e4bf79687db90996
+stuff		409	e4bf79687db90996
+case after_init
+init		409	e4bf79687db90996
+register	earlycommand	409	e9831ba1650c0546
+late	Cmd_AddCommand after host_initialized	447	603df6cea7939678
+register	latecommand	409	c3ec48077f4e24f6
+case defaults
+buffer		376	adb3b100a186c083
+init		409	f9c6623605424825
+var	bgmtype midi	434	caaeba8c03583315
+var	bgm_extmusic 1	461	b2694fffbd6e5a76
+var	viewsize 110	486	a52780f6e1f01ff7
+file	default pak0	486	a52780f6e1f01ff7
+exec	bgm_extmusic 0	509	eaa3ce8d3cbaf034
+add	exec default.cfg\n	509	eaa3ce8d3cbaf034
+drain		550	67a0710cfaa59124
+exec	viewsize 120	505	9b6a078ed51da0e8
+add	exec default.cfg\nexec config.cfg\n	505	9b6a078ed51da0e8
+drain		613	197614b706a9c19c
+file	default pak3	508	e8bfd9417670a914
+exec	bgm_extmusic 0	507	9039dc99ad0503ee
+add	exec default.cfg\n	507	9039dc99ad0503ee
+drain		550	67a0710cfaa59124
+file	default aug97	484	8326e1d0aee10d49
+exec	bgm_extmusic 0	507	3390dacfc407fb3b
+add	exec default.cfg\n	507	3390dacfc407fb3b
+drain		550	67a0710cfaa59124
+file	default bgmtype cd\nviewsize 100\n	484	8326e1d0aee10d49
+exec	bgmtype midi	507	141f62965a710cac
+add	exec default.cfg\n	507	141f62965a710cac
+drain		589	7a57a8a20bfabc9f
+file	default near	484	27a04b2c0d63196a
+exec	bgmtype midi	507	97b99b30fa8ff702
+add	exec default.cfg\n	507	97b99b30fa8ff702
+drain		589	7a57a8a20bfabc9f
+file	default pak0	484	27a04b2c0d63196a
+file	config bgmtype "cd"\nbgm_extmusic "0"\nviewsize "130"\n	484	27a04b2c0d63196a
+add	exec default.cfg\nexec config.cfg\n	484	27a04b2c0d63196a
+drain		615	7d4b409a43f96375
+file	config	484	bf3053dfe3328f28
+exec	bgm_extmusic 1	507	39e849f14f375b42
+exec	cfg_enginedefaults 0	513	5a9d7a427bdeb898
+add	exec default.cfg\nexec config.cfg\n	513	5a9d7a427bdeb898
+drain		574	fc7acad96ee494ac
+exec	cfg_enginedefaults 1	513	aef9408d79ab36ee
+file	config bgmtype "cd"\nbgm_extmusic "0"\n	513	aef9408d79ab36ee
+file	shared bgmtype "midi"\nbgm_extmusic "1"\n	513	aef9408d79ab36ee
+add	exec default.cfg\nexec config.cfg\n	513	aef9408d79ab36ee
+drain		617	4a7fe631c17062ef
+file	shared	486	ea692afda6a90346
+exec	bgmtype midi	507	b01a29d2f06653f9
+add	exec config.cfg\n	507	b01a29d2f06653f9
+drain		549	f3ad8e61cd29b346
+case hook
+buffer		376	adb3b100a186c083
+init		409	f9c6623605424825
+var	bgmtype midi	434	caaeba8c03583315
+var	bgm_cfgversion 1	463	230249d3567f57c2
+file	config bgmtype "cd"\n	463	230249d3567f57c2
+add	exec config.cfg\n	463	230249d3567f57c2
+drain		526	0e66a1ea7c5d42db
+file	config bgmtype "cd"\nbgm_cfgversion "1"\n	461	b85a9dcea905a189
+add	exec config.cfg\n	461	b85a9dcea905a189
+drain		526	0e66a1ea7c5d42db
+file	config large	461	b85a9dcea905a189
+add	exec config.cfg\n	461	b85a9dcea905a189
+drain		528	62ed447a95568c11
+exec	bgm_cfgversion 1	488	eb0accd93734ad79
+file	config	488	eb0accd93734ad79
+add	exec config.cfg\n	488	eb0accd93734ad79
+drain		526	da4d3a1bbb51d2e5
+exec	cfg_enginedefaults 0	492	ae928bd36abcdd8d
+file	config bgmtype "cd"\n	492	ae928bd36abcdd8d
+add	exec config.cfg\n	492	ae928bd36abcdd8d
+drain		487	df3cfbf0979488bc
+exec	cfg_enginedefaults 1	490	472225c7de5f6f9d
+file	config	490	472225c7de5f6f9d
+file	default bgmtype cd\n	490	472225c7de5f6f9d
+add	exec default.cfg\n	490	472225c7de5f6f9d
+drain		566	c68317c9861487de
+case mod_switch
+buffer		376	adb3b100a186c083
+init		409	f9c6623605424825
+var	midi_volume 0	435	c9405142605d348e
+args	hexenwail +mark_args +midi_volume -1 -window	435	c9405142605d348e
+file	default alias mark_config "alias from_config echo"\n	435	c9405142605d348e
+file	config midi_volume 50\nmark_config\nalias mark_autoexec "alias from_autoexec echo"\n	435	c9405142605d348e
+file	autoexec mark_autoexec\nalias mark_args "alias from_args echo"\n	435	c9405142605d348e
+boot		500	6be3c775a2ca9544
+drain		739	dc2ab59b90bcd6d0
+file	hexen.rc alias from_mod echo\n	436	74d1773599251082
+file	default alias unwanted echo\n	436	74d1773599251082
+boot		436	74d1773599251082
+drain		460	ab0800f0fb5c97e7
+case lists
+init		409	e4bf79687db90996
+register	harnesscmd	409	cf208d8bd876f246
+exec	alias ha echo hello	445	32b38d7908c1e777
+commands		655	fdd446cdf049aadb
+commands	cmd	463	ad8c7c8240051c59
+matches	cmd	457	c105c4c07570e84c
+cvars		474	6b6a5f6ab594af16
+cvars	cfg_	474	6b6a5f6ab594af16
+aliases		458	df8d4aff1062a06a
+aliases	ha	458	df8d4aff1062a06a
+exec	cmdlist	627	be82ab6ba14aa391
+exec	cvarlist cfg_	491	3631cdc352854c00
+exec	aliaslist	432	dece0dd0b218c834
+exec	apropos harness	490	3e1388c45b2468b1
+exec	find cfg_	493	72d71e3360a23ba3

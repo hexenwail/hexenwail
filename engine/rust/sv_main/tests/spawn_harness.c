@@ -1,14 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
- * spawn_harness.c -- engine/rust/src/sv_main_spawn.rs against the C original
- * of Hexen II's SV_SpawnServer and its map_checks readout (E2 / slice E of
- * #469), in one binary.
- *
- * run_spawn_harness.sh builds this three times, once per way the engine
+ * SV_SpawnServer and its map_checks readout (#469 E2). The generator and
+ * release replay run separately and replace pointer values with tokens.
+ * map/tests/spawn.sh builds this three times, once per way the engine
  * compiles sv_main.c: -DSERVERONLY (h2ded), -DGLQUAKE (hexenwail, gles) and
  * -DWEBSOFT (the web software renderer), each with the real
  * engine/rust/sv_main_target.c and engine/rust/sv_main_variadic.c compiled
- * the same way and linked against the one Rust archive.  The fixture's
+ * the same way. Only release replay links the Rust archive. The fixture's
  * SV_SpawnServer goes in renamed to c_SV_SpawnServer; its three static
  * helpers are reached through c_ref_spawn.c's doors, and the Rust's through
  * its SvMainSpawn_Test* hooks.
@@ -29,9 +27,8 @@
  *              written -- sv field by field and as a whole with its pointers
  *              made position-independent, svs and all sixteen client slots,
  *              the arena allocations, the progs globals, the cvars, and the
- *              engine globals -- and the parent compares the two byte for
- *              byte.  Sys_Error and Host_Error record and exit(42), so a
- *              fatal case compares too.
+ *              engine globals. The parent records both bytes and status,
+ *              including the exit(42) from Sys_Error or Host_Error.
  *   checklist  SV_PrintMapChecklist alone, in process: the console text,
  *              the call log and numwarnings.
  *   title      SV_MapCheckTitle over random byte strings and buffer sizes,
@@ -45,6 +42,7 @@
  */
 
 #include "quakedef.h"
+#include "../map/tests/record.h"
 #include "q_ctype.h"
 #include "filenames.h"
 #include "sv_main_target.h"
@@ -1094,6 +1092,7 @@ static int check_facts (void)
 	if (sizeof (entvars_t) % 4 != 0) {
 		printf ("facts mismatch: entvars_t is not a whole number of fields\n"); bad = 1; }
 	/* the Rust struct's layout against this one */
+#ifndef ORIGINAL
 	if (SvMainSpawnFacts_sizeof () != sizeof (sv_main_spawn_facts_t) ||
 	    SvMainSpawnFacts_offsetof_ss_active () != offsetof (sv_main_spawn_facts_t, ss_active) ||
 	    SvMainSpawnFacts_offsetof_sv_active () != offsetof (sv_main_spawn_facts_t, sv_active) ||
@@ -1103,6 +1102,7 @@ static int check_facts (void)
 		printf ("facts mismatch: the Rust SvMainSpawnFacts layout differs from sv_main_spawn_facts_t\n");
 		bad = 1;
 	}
+#endif
 #undef CKI
 #undef CKZ
 #undef MS
@@ -1445,7 +1445,6 @@ static void setup_spawn (uint64_t seed)
 }
 
 /* ---- running a side ---- */
-static int	harness_side;	/* 0 = C, 1 = Rust */
 
 static void spawn_once (int which)
 {
@@ -1567,36 +1566,6 @@ static int cancel_spawns (void)
 }
 #endif
 
-static void report_mismatch (const char *kind, uint64_t seed,
-			     const unsigned char *a, size_t alen,
-			     const unsigned char *b, size_t blen)
-{
-	size_t i, n = alen < blen ? alen : blen, t;
-	for (i = 0; i < n && a[i] == b[i]; i++)
-		;
-	printf ("MISMATCH %s seed %llu: %zu vs %zu bytes, first difference at %zu",
-		kind, (unsigned long long)seed, alen, blen, i);
-	/* the tag before the difference */
-	for (t = i; t > 0 && !(a[t - 1] == '\n' && t >= 2 && a[t - 2] == '#'); t--)
-		;
-	for (t = i; t > 1; t--)
-		if (a[t - 2] == '\n' && a[t - 1] == '#')
-			break;
-	if (t > 1) {
-		size_t e = t;
-		while (e < alen && a[e] != '\n')
-			e++;
-		printf (" (in #%.*s)", (int)(e - t), a + t);
-	}
-	printf ("\n");
-	if (getenv ("HARNESS_KEEP")) {
-		FILE *f = fopen ("mismatch_c.bin", "wb");
-		if (f) { fwrite (a, 1, alen, f); fclose (f); }
-		f = fopen ("mismatch_rust.bin", "wb");
-		if (f) { fwrite (b, 1, blen, f); fclose (f); }
-		printf ("  wrote mismatch_c.bin and mismatch_rust.bin\n");
-	}
-}
 
 static long	spawn_cases, spawn_fatal, spawn_fail_world, spawn_two, spawn_checklists;
 static long	spawn_upgrades_114, spawn_upgrades_alpha;
@@ -1629,39 +1598,17 @@ static void count_arm (int arm, int taken)
 
 static int run_spawn_case (uint64_t seed)
 {
-	unsigned char *r;
-	size_t len_c, len_r;
-	int st_c, st_r;
-	static unsigned char *keep;
-	static size_t keepcap;
-
+	unsigned char *keep;
+	size_t len_c;
+	int st_c;
 	setup_spawn (seed);
-	harness_side = 0;
-	if (run_forked (run_spawn_child, &r, &len_c, &st_c) < 0)
-		return 1;
-	if (len_c > keepcap) {
-		keepcap = len_c * 2;
-		keep = realloc (keep, keepcap);
-	}
-	memcpy (keep, r, len_c);
-	harness_side = 1;
-	if (run_forked (run_spawn_child, &r, &len_r, &st_r) < 0)
-		return 1;
+	if (run_forked (run_spawn_child, &keep, &len_c, &st_c) < 0) return 1;
 	spawn_cases++;
-	if (st_c != st_r) {
-		printf ("MISMATCH spawn seed %llu: the C child exited %#x, the Rust child %#x\n",
-			(unsigned long long)seed, st_c, st_r);
-		return 1;
-	}
 	if (!WIFEXITED (st_c) || (WEXITSTATUS (st_c) != 0 && WEXITSTATUS (st_c) != 42)) {
-		printf ("FAIL spawn seed %llu: both children died the same unexpected way (%#x); harness bug\n",
-			(unsigned long long)seed, st_c);
+		printf ("MISMATCH spawn seed %llu: status %#x\n", (unsigned long long)seed, st_c);
 		return 1;
 	}
-	if (len_c != len_r || memcmp (keep, r, len_c) != 0) {
-		report_mismatch ("spawn", seed, keep, len_c, r, len_r);
-		return 1;
-	}
+	record ("spawn", spawn_cases, WEXITSTATUS (st_c), keep, len_c, 1);
 	if (WEXITSTATUS (st_c) == 42)
 		spawn_fatal++;
 	if (memmem (keep, len_c, "Couldn't spawn server", 21))
@@ -1717,7 +1664,7 @@ static int run_abort_case (void)
 	if (run_forked (run_abort_child, &r, &len, &st) < 0)
 		return 1;
 	if (!WIFSIGNALED (st) || WTERMSIG (st) != SIGABRT) {
-		printf ("FAIL abort case: MAX_MODELS submodels did not abort the port (status %#x)\n", st);
+		printf ("MISMATCH abort case: MAX_MODELS submodels did not abort the port (status %#x)\n", st);
 		return 1;
 	}
 	return 0;
@@ -1806,6 +1753,7 @@ static void setup_checklist (uint64_t seed)
 static void checklist_side (int side, uint64_t seed)
 {
 	setup_checklist (seed);
+	edict_t *before = sv.edicts;
 	if (side == 0)
 		c_ref_PrintMapChecklist ();
 	else
@@ -1817,6 +1765,9 @@ static void checklist_side (int side, uint64_t seed)
 	out_tag ("numwarnings");
 	out_int (sv.mapchecks.numwarnings);
 	out_tag ("sv whole");
+	if (sv.worldmodel != &world_model || sv.edicts != before) abort ();
+	sv.worldmodel = NULL;
+	sv.edicts = NULL;
 	out_u64 (hash_bytes (&sv, sizeof sv));
 }
 
@@ -1824,22 +1775,9 @@ static long	checklist_cases, checklist_warnings_shapes[3];
 
 static int run_checklist_case (uint64_t seed)
 {
-	static unsigned char *keep;
-	static size_t keepcap;
-	size_t len_c;
-	checklist_side (0, seed);
-	len_c = outlen;
-	if (len_c > keepcap) {
-		keepcap = len_c * 2;
-		keep = realloc (keep, keepcap);
-	}
-	memcpy (keep, outbuf, len_c);
-	checklist_side (1, seed);
+	checklist_side (harness_side, seed);
 	checklist_cases++;
-	if (outlen != len_c || memcmp (keep, outbuf, len_c) != 0) {
-		report_mismatch ("checklist", seed, keep, len_c, outbuf, outlen);
-		return 1;
-	}
+	record ("check", checklist_cases, 0, outbuf, outlen, checklist_cases % 100 == 0);
 	if (strstr (conlog, "Nothing to look at."))
 		checklist_warnings_shapes[0]++;
 	else if (strstr (conlog, " 1 item to look at."))
@@ -1855,7 +1793,7 @@ static long	title_cases;
 static int run_title_case (uint64_t seed)
 {
 	static char in[3000];
-	char a[1100], b[1100];
+	char a[1100];
 	size_t outsize;
 	const char *src = in;
 	rng_seed (seed);
@@ -1870,15 +1808,10 @@ static int run_title_case (uint64_t seed)
 		src = NULL;
 	outsize = rng_int (0, 3) ? (size_t)rng_int (1, 12) : (one_in (2) ? 1024 : (size_t)rng_int (1, 1024));
 	memset (a, 0xee, sizeof a);
-	memset (b, 0xee, sizeof b);
-	c_ref_MapCheckTitle (a, outsize, src);
-	SvMainSpawn_TestMapCheckTitle (b, outsize, src);
+	if (harness_side) SvMainSpawn_TestMapCheckTitle (a, outsize, src);
+	else c_ref_MapCheckTitle (a, outsize, src);
 	title_cases++;
-	if (memcmp (a, b, sizeof a) != 0) {
-		printf ("MISMATCH title seed %llu: outsize %zu, \"%s\" vs \"%s\"\n",
-			(unsigned long long)seed, outsize, a, b);
-		return 1;
-	}
+	record ("title", title_cases, 0, a, sizeof a, title_cases % 100 == 0);
 	return 0;
 }
 
@@ -1887,13 +1820,11 @@ static long	thresh_cases;
 
 static int run_thresh_case (int current, int target)
 {
-	int a = (int)c_ref_MapCheckThresh (current, target);
-	int b = SvMainSpawn_TestMapCheckThresh (current, target);
+	int value = harness_side ? SvMainSpawn_TestMapCheckThresh (current, target) :
+	                           (int)c_ref_MapCheckThresh (current, target);
 	thresh_cases++;
-	if (a != b) {
-		printf ("MISMATCH thresh (%d, %d): C %d, Rust %d\n", current, target, a, b);
-		return 1;
-	}
+	record ("threshold", thresh_cases, value, &current, sizeof current,
+	        thresh_cases <= 169 || (thresh_cases - 169) % 100 == 0);
 	return 0;
 }
 
@@ -1905,7 +1836,15 @@ int main (int argc, char **argv)
 	uint64_t seed0 = 1;
 	int fails = 0;
 	const char *s;
-	(void)argc; (void)argv;
+	if (harness_side && argc == 2 && !strcmp (argv[1], "--threshold")) {
+		for (int current = -2; current <= 32; current++)
+			for (int target = -2; target <= 32; target++) {
+				int value = SvMainSpawn_TestMapCheckThresh (current, target);
+				puts (value == MAPCHECK_FAILED ? "failed" : value == MAPCHECK_PARTIAL ? "partial" :
+				      value == MAPCHECK_OK ? "ok" : "invalid");
+			}
+		return 0;
+	}
 
 	setvbuf (stdout, NULL, _IOLBF, 0);
 	if ((s = getenv ("HARNESS_SCALE")) != NULL)
@@ -1942,7 +1881,7 @@ int main (int argc, char **argv)
 
 	for (i = 0; i < n_spawn && fails < 5; i++)
 		fails += run_spawn_case (seed0 + (uint64_t)i);
-	if (!fails)
+	if (harness_side && !fails)
 		fails += run_abort_case ();
 	for (i = 0; i < n_check && fails < 5; i++)
 		fails += run_checklist_case (seed0 * 7919 + (uint64_t)i);

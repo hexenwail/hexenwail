@@ -20,14 +20,6 @@ use crate::cvar::Cvar_RegisterVariable;
 extern "C" {
     fn Cvar_RegisterVariable(var: *mut CvarC);
 }
-#[cfg(target_family = "wasm")]
-#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
-use crate::net_bsd_h2::NetH2_InitDriverTables;
-#[cfg(target_family = "wasm")]
-#[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
-extern "C" {
-    fn NetH2_InitDriverTables();
-}
 #[cfg(feature = "sizebuf")]
 use crate::sizebuf::SZ_Init;
 #[cfg(not(feature = "sizebuf"))]
@@ -71,10 +63,6 @@ use client::{dedicated, listening};
 
 #[no_mangle]
 pub unsafe extern "C" fn NET_Init() {
-    // On wasm C supplies storage, not the driver table initializers.
-    #[cfg(target_family = "wasm")]
-    NetH2_InitDriverTables();
-
     let mut i = COM_CheckParm(c"-port".as_ptr());
     if i == 0 {
         i = COM_CheckParm(c"-udpport".as_ptr());
@@ -158,9 +146,9 @@ pub(crate) mod client {
     extern "C" {
         fn Cvar_Set(name: *const c_char, value: *const c_char);
     }
-    #[cfg(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm")))]
+    #[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
     use crate::net_bsd_h2::net_landrivers;
-    #[cfg(not(all(any(feature = "net_bsd_h2", feature = "net_win_h2"), not(target_family = "wasm"))))]
+    #[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
     extern "C" {
         static mut net_landrivers: NetLandriver;
     }

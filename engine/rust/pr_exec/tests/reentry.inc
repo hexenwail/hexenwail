@@ -37,8 +37,7 @@ static void test_v6_call (qboolean quake_code)
 	CHECK (pr_argc == 3);
 	CHECK (!memcmp (pr_globals + OFS_PARM0, quake_code ? quake_slots : h2_slots, sizeof(h2_slots)));
 	CHECK (!memcmp (pr_globals + packed, quake_code ? quake_args : h2_args, sizeof(h2_args)));
-	static struct snapshot expected[2];
-	compare_fixture(&expected[quake_code]);
+	frame_record();
 }
 
 /* Ordered snapshots at builtin entry, nested builtin entry and resumption.

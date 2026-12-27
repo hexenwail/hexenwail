@@ -13,7 +13,7 @@ for tool in cmake nm; do
     command -v "$tool" >/dev/null || { echo "FAIL: $tool missing" >&2; exit 2; }
 done
 build=$(rust_gate_engine_build "$work")
-common=hashindex,mathlib,sizebuf,crc,link_ops,msg_io,strlcpy,strlcat,cvar,zone,cmd,quakefs,world_trace,world_hull,world_link,world_move,sv_move,sv_phys,sv_phys_push,sv_phys_walk,sv_phys_move
+common=engine_storage,byteorder,bspx,sys_files,host_string,hashindex,mathlib,sizebuf,crc,link_ops,msg_io,strlcpy,strlcat,cvar,zone,cmd,quakefs,world_trace,world_hull,world_link,world_move,sv_move,sv_phys,sv_phys_push,sv_phys_walk,sv_phys_move
 
 check_count() { # file symbol expected-count
     local count
@@ -26,9 +26,9 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_parse_h2,cl_entities,cl_demo,cl_content,render_frame,render_vis,render_state,platform_input,platform_web,platform_window,platform_loader,platform_vulkan,snd_mix,snd_playback,platform_audio,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_inlude,cl_parse_h2,cl_entities,cl_demo,cl_content,chase,cdaudio,render_frame,render_vis,lightmap_policy,render_state,platform_input,platform_web,platform_window,reflection,platform_loader,platform_vulkan,snd_mix,playback_client,platform_audio,audio_runtime,mixer,mp3,flac,vorbis,opus,umx,xmp,fluidsynth,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save,sv_quakestats;
             wad=1; info=0; hw=1 ;;
-        h2ded) variant=h2ded; features=$common,sys_unix_server,net_bsd_h2,net_udp_h2,h2ded_target,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
+        h2ded) variant=h2ded; features=$common,sys_unix_server,net_bsd_h2,net_udp_h2,h2ded_target,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save,sv_quakestats;
             wad=0; info=0; hw=0 ;;
         hwsv) variant=hwsv; features=$common,info_str,huffman,net_udp_hw,net_chan,pmove,world_trace_hw,sys_unix_hw,sv_ents_hw,sv_main_hw,sv_user_hw,sv_multicast_hw,sv_send_hw,sv_spawn_hw,sv_effect_hw,sv_ucmd_hw,sv_ccmds_hw,sv_redirect_hw;
             wad=0; info=1; hw=1 ;;
@@ -70,6 +70,9 @@ for target in hexenwail h2ded hwsv; do
     for file in "$archive" "$binary"; do
         check_count "$file" rust_eh_personality 1
         check_count "$file" VM_PollNative 1
+        for sym in BSPX_Setup BSPX_FindLump BSPX_LightmapLumps BSPX_FaceLightmap; do
+            check_count "$file" "$sym" 1
+        done
         for sym in VM_DecodeStatements VM_ValidateBytecode VM_TransferImage VM_StringAt \
                    VM_NextSave VM_Frame VM_Normalize VM_CheckClient VM_WriteByte VM_EffectSlot; do
             check_count "$file" "$sym" 1
@@ -78,6 +81,53 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" Info_ValueForKey "$info"
         check_count "$file" HWNET_Init "$hw"
         if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
+        for sym in net_from net_local_adr net_loopback_adr net_message net_drop; do
+            check_count "$file" "hw_$sym" "$wad"
+            # The H2 client and dedicated server have their own net_message.
+            if [ "$sym" != net_message ] || [ "$file" = "$archive" ] || [ "$target" = hwsv ]; then
+                check_count "$file" "$sym" "$((1 - h2))"
+            fi
+        done
+        for sym in LOG_Init LOG_Close LOG_Print con_debuglog; do
+            check_count "$file" "$sym" "$h2"
+        done
+        for sym in R_AnimateLight R_DlightMark_Shared R_DlightMark_NewMap R_DlightSurfaceOrigin \
+                   r_lerplightstyles r_flatlightstyles h2_setup_intermission vorbis_codec wav_codec mp3_codec flac_codec S_CodecInit S_CodecShutdown S_CodecReadStream MIDI_Init MIDI_Cleanup S_LoadSound Chase_Init Chase_Update chase_active \
+                   CDAudio_Init CDAudio_Play CDAudio_Stop CDAudio_Pause CDAudio_Resume CDAudio_Shutdown CDAudio_Update \
+                   S_Init S_Startup S_Update S_StartSound S_PrecacheSound S_StopAllSounds S_RawSamples \
+                   BGM_PlayMapMusic BGM_Init BGM_Shutdown BGM_Update BGM_PlayCDtrack BGM_Stop; do
+            check_count "$file" "$sym" "$wad"
+        done
+        for sym in Sys_fopen Sys_open Sys_FileMTime Sys_GetExeDir Host_ClearStrings; do
+            check_count "$file" "$sym" 1
+        done
+        for sym in CFG_OpenConfig CFG_CloseConfig CFG_ReadCvars LOC_Init LOC_Format; do
+            check_count "$file" "$sym" "$h2"
+        done
+        for sym in Draw_ApplyCharsetVariant Charset_Remap Game_ClassAvailable Game_NextClass game_classes color_offsets TextEff_FrameName EnvMap_NormalMatrix WaterReflect_Oblique \
+                   CL_ClearStrings CL_LoadGameStrings CL_LoadPuzzleStrings CL_FindPuzzleString CL_LoadInfoStrings CL_GetInfoString; do
+            check_count "$file" "$sym" "$wad"
+        done
+        for sym in sv_areanodes sv_maxvelocity sv_stopspeed sv_flypitch sv_walkpitch sv_gravity sv_friction \
+                   host_byteorder host_bigendian ByteOrder_Init DetectByteorder; do
+            check_count "$file" "$sym" 1
+        done
+        for sym in sv_nostep sv_gameplayfix_elevators sv_freezenonclients; do
+            check_count "$file" "$sym" "$h2"
+        done
+        # Hexen II's input driver still defines these two, with a
+        # different maxspeed. Only hwsv takes them from Rust physics.
+        speed=1
+        if [[ $file == "$archive" ]]; then speed=$((1-h2)); fi
+        for sym in sv_maxspeed sv_accelerate; do
+            check_count "$file" "$sym" "$speed"
+        done
+        for sym in sv_spectatormaxspeed sv_airaccelerate sv_wateraccelerate sv_waterfriction; do
+            check_count "$file" "$sym" "$((1-h2))"
+        done
+        for sym in pmove movevars onground waterlevel watertype player_mins player_maxs player_maxs_crouch beast_mins beast_maxs; do
+            check_count "$file" "$sym" "$hw"
+        done
         check_count "$file" SV_SetMoveVars "$((1-h2))"
         check_count "$file" HWCL_ReadServerHeader "$wad"
         check_count "$file" HWCL_ReadServerPlayer "$wad"
@@ -107,7 +157,8 @@ for target in hexenwail h2ded hwsv; do
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
                        R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \
                        RenderVis_WalkSoft RenderVis_CullBox h2_rs_bind_pipeline h2_rs_brush h2_rs_sprite_alpha \
-                       hw_snd_mix_next hw_snd_mix_water hw_snd_mix_scale hw_snd_driver hw_snd_schedule hw_snd_raw hw_bgm_next \
+                       S_PaintChannels S_SetUnderwaterIntensity SND_InitScaletable S_DriversInit S_GetDriverList S_GetNullDriver \
+                       hw_snd_driver hw_snd_schedule hw_snd_raw hw_bgm_next \
                        Sys_FlushTerm S_SDL_Init S_ALSA_Init hw_gl_open hw_gl_probe hw_gl_bootstrap hw_gl_core \
                        hw_gl_active_texture hw_gl_shaders hw_gl_framebuffers hw_gl_cache hw_gl_threads \
                        RG_VulkanMax2D RG_VulkanLargePointsAll \
@@ -393,11 +444,26 @@ for target in hexenwail h2ded hwsv; do
     # Only the harnesses compile the original data and control paths.
     stray=$(find "$build/CMakeFiles/$target.dir" \
         \( -name 'pmove.c.o' -o -name 'pmovetst.c.o' -o -name 'net_main_original.c.o' \
+           -o -name 'world.c.o' -o -name 'sv_phys.c.o' -o -name 'pmove_target.c.o' -o -name 'pmovetst_target.c.o' \
+           -o -name 'q_endian.c.o' -o -name 'bspx.c.o' \
+           -o -name 'zone_target.c.o' -o -name 'cmd_target.c.o' -o -name 'debuglog.c.o' \
+           -o -name 'net_udp_hw_target.c.o' -o -name 'net_chan_target.c.o' \
+           -o -name 'r_lightstyles.c.o' -o -name 'r_dlightmark.c.o' -o -name 'snd_wave.c.o' -o -name 'snd_mp3tag.c.o' -o -name 'snd_mp3.c.o' \
+           -o -name 'snd_flac.c.o' -o -name 'snd_umx.c.o' -o -name 'snd_codec.c.o' \
+           -o -name 'snd_mix.c.o' -o -name 'snd_sys.c.o' -o -name 'cl_inlude.c.o' \
+           -o -name 'snd_dma.c.o' -o -name 'bgmusic.c.o' \
+           -o -name 'snd_alsa.c.o' -o -name 'snd_sdl.c.o' -o -name 'snd_opus.c.o' \
+           -o -name 'snd_vorbis.c.o' -o -name 'snd_xmp.c.o' -o -name 'snd_mem.c.o' -o -name 'chase.c.o' -o -name 'sv_quakestats.c.o' \
+           -o -name 'midi_nul.c.o' -o -name 'midi_fluid.c.o' -o -name 'soundfont.c.o' -o -name 'snd_timidity.c.o' \
+           -o -name 'host_string.c.o' -o -name 'cl_string.c.o' -o -name 'game_rules.c.o' \
+           -o -name 'sys_fopen.c.o' -o -name 'sys_exedir.c.o' -o -name 'cfgfile.c.o' \
+           -o -name 'localization.c.o' -o -name 'loc_core.c.o' -o -name 'texteff.c.o' \
+           -o -name 'envmap.c.o' -o -name 'waterreflect.c.o' -o -name 'draw_charset.c.o' \
            -o -name 'cl_demo.c.o' -o -path '*/rust/*/tests/*.c.o' \
            -o -name 'net_dispatch_original.c.o' -o -name 'sv_user_replay.c.o' \
            -o -name 'net_dgrm.c.o' -o -name 'net_dgrm_original.c.o' \) -print -quit)
     if [ -n "$stray" ]; then
-        echo "FAIL: $target compiled differential fixture $stray" >&2
+        echo "FAIL: $target compiled retired C source $stray" >&2
         exit 1
     fi
 done

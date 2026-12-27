@@ -1,0 +1,1634 @@
+@@client|version|0|-v|--help
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+exit err=-1
+@@client|help|0|-ignored|-?|--version
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+con(1): Usage: hexenwail [options]
+     [-v | --version]        Display version information
+     [-developer]            Show startup diagnostics
+     [-trace]                Show detailed diagnostics
+     [-devlog]               Write a full diagnostic log
+     [-portals | -h2mp ]     Run the Portal of Praevus mission pack
+     [-w | -window ]         Run the game windowed
+     [-f | -fullscreen]      Run the game fullscreen
+     [-width X [-height Y]]  Select screen size
+     [-bpp]                  Depth for GL fullscreen mode
+     [-vsync]                Enable sync with monitor refresh
+     [-g | -gllibrary]       Select 3D rendering library
+     [-fsaa N]               Enable N sample antialiasing
+     [-s | -nosound]         Run the game without sound
+     [-sndchannels N]        Speakers: 2 (default), 4, 6 (5.1), 8 (7.1)
+     [-sndsdl]               Use SDL sound
+     [-nomouse]              Disable mouse usage
+     [-listen N]             Enable multiplayer with max N players
+     [-heapsize KB]          Heapsize (memory to allocate, in KB)
+     [-vanillaprogs]         Ignore the bundled gamecode, use the game's own
+     [-userdir DIR]          Write configs and savegames to DIR
+
+exit err=-1
+@@client|help|0|--help
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+con(1): Usage: hexenwail [options]
+     [-v | --version]        Display version information
+     [-developer]            Show startup diagnostics
+     [-trace]                Show detailed diagnostics
+     [-devlog]               Write a full diagnostic log
+     [-portals | -h2mp ]     Run the Portal of Praevus mission pack
+     [-w | -window ]         Run the game windowed
+     [-f | -fullscreen]      Run the game fullscreen
+     [-width X [-height Y]]  Select screen size
+     [-bpp]                  Depth for GL fullscreen mode
+     [-vsync]                Enable sync with monitor refresh
+     [-g | -gllibrary]       Select 3D rendering library
+     [-fsaa N]               Enable N sample antialiasing
+     [-s | -nosound]         Run the game without sound
+     [-sndchannels N]        Speakers: 2 (default), 4, 6 (5.1), 8 (7.1)
+     [-sndsdl]               Use SDL sound
+     [-nomouse]              Disable mouse usage
+     [-listen N]             Enable multiplayer with max N players
+     [-heapsize KB]          Heapsize (memory to allocate, in KB)
+     [-vanillaprogs]         Ignore the bundled gamecode, use the game's own
+     [-userdir DIR]          Write configs and savegames to DIR
+
+exit err=-1
+@@client|default|0
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 1 536870912 0
+SDL loop
+shutdown SDL
+exit err=0
+@@client|dedicated|0|-dedicated|-devlog|-heapsize|64
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 1
+check -heapsize
+init SDL
+init <cwd> <userdir> 5 65536 1
+SDL loop
+shutdown SDL
+exit err=0
+@@client|missing-size|0|-heapsize
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 2 536870912 0
+SDL loop
+shutdown SDL
+exit err=0
+@@client|console|0|-heapsize|128
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 3 131072 0
+line[5] abdef|
+line[0] |
+line[255] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
+
+Console input too long!
+no line
+line[3] end|
+
+stdin at EOF, console input disabled
+no line
+no line
+no line
+SDL loop
+shutdown SDL
+exit err=0
+@@client|terminal|0
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 1 536870912 0
+visible<89>
+SDL loop
+shutdown SDL
+exit err=0
+@@client|files|0
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 1 536870912 0
+missing 0 -1 -1
+dirs 2 -1
+open saves/héx.sav rb
+open other/copy.sav wb
+copy 1 16389
+con(0): Sys_CopyFile: unable to stat absent
+open other/copy.sav rb
+open none/sub wb
+con(0): Sys_CopyFile: unable to create none/sub
+open empty rb
+open empty-copy wb
+open other/copy.sav rb
+open short wb
+con(0): Sys_CopyFile: unable to stat short
+open empty rb
+open denied-copy wb
+open denied rb
+con(0): Sys_CopyFile: unable to open denied
+fifo 0 -1
+first héx.sav second copy.sav
+link ref.txt
+listing 0 0 1
+dir other
+dir profile
+dir saves
+SDL loop
+shutdown SDL
+exit err=0
+@@client|quit|0
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 1 536870912 0
+shutdown err=0
+shutdown SDL
+exit err=0
+@@client|cwd-error|1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+shutdown err=1
+
+FATAL ERROR: Couldn't determine current directory
+
+exit err=1
+@@client|alloc-error|1|-heapsize|-1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+log[
+FATAL ERROR: ]
+log[Insufficient memory.]
+log[
+
+]
+shutdown err=1
+
+FATAL ERROR: Insufficient memory.
+
+exit err=1
+@@client|fatal|1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 1 536870912 0
+log[
+FATAL ERROR: ]
+log[bad 23 % text]
+log[
+
+]
+shutdown err=1
+
+FATAL ERROR: bad 23 % text
+
+shutdown SDL
+exit err=1
+@@client|nolog|1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 1 536870912 0
+shutdown err=1
+
+FATAL ERROR: bad 23 % text
+
+shutdown SDL
+exit err=1
+@@client|mkdir-error|1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 1 536870912 0
+log[
+FATAL ERROR: ]
+log[Unable to create directory missing/sub: No such file or directory]
+log[
+
+]
+shutdown err=1
+
+FATAL ERROR: Unable to create directory missing/sub: No such file or directory
+
+shutdown SDL
+exit err=1
+@@client|explicit|0|-userdir|custom paths/slot 1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> custom paths/slot 1
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> custom paths/slot 1 3 536870912 0
+SDL loop
+shutdown SDL
+exit err=0
+@@client|fallback-home|0
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 1 536870912 0
+SDL loop
+shutdown SDL
+exit err=0
+@@client|legacy|0
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 1 536870912 0
+SDL loop
+shutdown SDL
+exit err=0
+@@client|relative|0
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+LOG_Init <cwd> <userdir>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <userdir> 1 536870912 0
+SDL loop
+shutdown SDL
+exit err=0
+@@client|no-home|1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+shutdown err=1
+
+FATAL ERROR: Couldn't determine userspace directory
+
+exit err=1
+@@client|missing|1|-userdir
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+shutdown err=1
+
+FATAL ERROR: -userdir requires a directory path
+
+exit err=1
+@@client|empty|1|-userdir|
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+shutdown err=1
+
+FATAL ERROR: -userdir requires a directory path
+
+exit err=1
+@@client|flag|1|-userdir|-notadir
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+shutdown err=1
+
+FATAL ERROR: -userdir requires a directory path
+
+exit err=1
+@@client|long|1|-userdir|<long>
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+check -userdir
+shutdown err=1
+
+FATAL ERROR: -userdir path is too long (max <limit>)
+
+exit err=1
+@@web|version|0|-v|--help
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+exit err=-1
+@@web|help|0|-ignored|-?|--version
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+con(1): Usage: hexenwail [options]
+     [-v | --version]        Display version information
+     [-developer]            Show startup diagnostics
+     [-trace]                Show detailed diagnostics
+     [-devlog]               Write a full diagnostic log
+     [-w | -window ]         Run the game windowed
+     [-f | -fullscreen]      Run the game fullscreen
+     [-width X [-height Y]]  Select screen size
+     [-nomouse]              Disable mouse usage
+     [-listen N]             Enable multiplayer with max N players
+     [-heapsize KB]          Heapsize (memory to allocate, in KB)
+     [-vanillaprogs]         Ignore the bundled gamecode, use the game's own
+
+exit err=-1
+@@web|help|0|--help
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+con(1): Usage: hexenwail [options]
+     [-v | --version]        Display version information
+     [-developer]            Show startup diagnostics
+     [-trace]                Show detailed diagnostics
+     [-devlog]               Write a full diagnostic log
+     [-w | -window ]         Run the game windowed
+     [-f | -fullscreen]      Run the game fullscreen
+     [-width X [-height Y]]  Select screen size
+     [-nomouse]              Disable mouse usage
+     [-listen N]             Enable multiplayer with max N players
+     [-heapsize KB]          Heapsize (memory to allocate, in KB)
+     [-vanillaprogs]         Ignore the bundled gamecode, use the game's own
+
+exit err=-1
+@@web|default|0
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <cwd> 1 536870912 0
+SDL loop
+shutdown SDL
+exit err=0
+@@web|dedicated|0|-dedicated|-devlog|-heapsize|64
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 1
+check -heapsize
+init SDL
+init <cwd> <cwd> 5 65536 1
+SDL loop
+shutdown SDL
+exit err=0
+@@web|missing-size|0|-heapsize
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <cwd> 2 536870912 0
+SDL loop
+shutdown SDL
+exit err=0
+@@web|console|0|-heapsize|128
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <cwd> 3 131072 0
+line[5] abdef|
+line[0] |
+line[255] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
+
+Console input too long!
+no line
+line[3] end|
+
+stdin at EOF, console input disabled
+no line
+no line
+no line
+SDL loop
+shutdown SDL
+exit err=0
+@@web|terminal|0
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <cwd> 1 536870912 0
+visible<89>
+SDL loop
+shutdown SDL
+exit err=0
+@@web|files|0
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <cwd> 1 536870912 0
+missing 0 -1 -1
+dirs 2 -1
+open saves/héx.sav rb
+open other/copy.sav wb
+copy 1 16389
+con(0): Sys_CopyFile: unable to stat absent
+open other/copy.sav rb
+open none/sub wb
+con(0): Sys_CopyFile: unable to create none/sub
+open empty rb
+open empty-copy wb
+open other/copy.sav rb
+open short wb
+con(0): Sys_CopyFile: unable to stat short
+open empty rb
+open denied-copy wb
+open denied rb
+con(0): Sys_CopyFile: unable to open denied
+fifo 0 -1
+first héx.sav second copy.sav
+link ref.txt
+listing 0 0 1
+dir other
+dir saves
+SDL loop
+shutdown SDL
+exit err=0
+@@web|quit|0
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <cwd> 1 536870912 0
+shutdown err=0
+cancel web frames
+browser fs_gamedir_nopath: switched-mod
+shutdown SDL
+exit err=0
+@@web|cwd-error|1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+shutdown err=1
+cancel web frames
+browser text: Couldn't determine current directory
+
+FATAL ERROR: Couldn't determine current directory
+
+exit err=1
+@@web|alloc-error|1|-heapsize|-1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+log[
+FATAL ERROR: ]
+log[Insufficient memory.]
+log[
+
+]
+shutdown err=1
+cancel web frames
+browser text: Insufficient memory.
+
+FATAL ERROR: Insufficient memory.
+
+exit err=1
+@@web|fatal|1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <cwd> 1 536870912 0
+log[
+FATAL ERROR: ]
+log[bad 23 % text]
+log[
+
+]
+shutdown err=1
+cancel web frames
+browser text: bad 23 % text
+
+FATAL ERROR: bad 23 % text
+
+shutdown SDL
+exit err=1
+@@web|nolog|1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <cwd> 1 536870912 0
+shutdown err=1
+cancel web frames
+browser text: bad 23 % text
+
+FATAL ERROR: bad 23 % text
+
+shutdown SDL
+exit err=1
+@@web|mkdir-error|1
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <cwd> 1 536870912 0
+log[
+FATAL ERROR: ]
+log[Unable to create directory missing/sub: No such file or directory]
+log[
+
+]
+shutdown err=1
+cancel web frames
+browser text: Unable to create directory missing/sub: No such file or directory
+
+FATAL ERROR: Unable to create directory missing/sub: No such file or directory
+
+shutdown SDL
+exit err=1
+@@web|ignore-userdir|0|-userdir|-bad
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init <cwd> <cwd>
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init <cwd> <cwd> 3 536870912 0
+SDL loop
+shutdown SDL
+exit err=0
+@@h2ded|version|0|-v|--help
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+exit err=-1
+@@h2ded|help|0|-ignored|-?|--version
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+con(1): Usage: hexenwail [options]
+     [-v | --version]        Display version information
+     [-portals | -h2mp ]     Run the Portal of Praevus mission pack
+     [-heapsize KB]          Heapsize (memory to allocate, in KB)
+     [-vanillaprogs]         Ignore the bundled gamecode, use the game's own
+     [-userdir DIR]          Write configs and savegames to DIR
+
+exit err=-1
+@@h2ded|help|0|--help
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+con(1): Usage: hexenwail [options]
+     [-v | --version]        Display version information
+     [-portals | -h2mp ]     Run the Portal of Praevus mission pack
+     [-heapsize KB]          Heapsize (memory to allocate, in KB)
+     [-vanillaprogs]         Ignore the bundled gamecode, use the game's own
+     [-userdir DIR]          Write configs and savegames to DIR
+
+exit err=-1
+@@h2ded|default|0
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 1 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+clock 900000
+clock 901000
+sleep 1000
+clock 921000
+Host_Frame 3cac0800
+clock 945000
+sleep 1000
+clock 989000
+Host_Frame 3d8b43a0
+exit err=0
+@@h2ded|dedicated|0|-dedicated|-devlog|-heapsize|64
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 5 65536 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+clock 900000
+clock 901000
+sleep 1000
+clock 921000
+Host_Frame 3cac0800
+clock 945000
+sleep 1000
+clock 989000
+Host_Frame 3d8b43a0
+exit err=0
+@@h2ded|missing-size|0|-heapsize
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 2 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+clock 900000
+clock 901000
+sleep 1000
+clock 921000
+Host_Frame 3cac0800
+clock 945000
+sleep 1000
+clock 989000
+Host_Frame 3d8b43a0
+exit err=0
+@@h2ded|console|0|-heapsize|128
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 3 131072 1
+line[5] abdef|
+line[0] |
+line[255] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
+
+Console input too long!
+no line
+line[3] end|
+
+stdin at EOF, console input disabled
+no line
+no line
+no line
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+clock 900000
+clock 901000
+sleep 1000
+clock 921000
+Host_Frame 3cac0800
+clock 945000
+sleep 1000
+clock 989000
+Host_Frame 3d8b43a0
+exit err=0
+@@h2ded|terminal|0
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 1 536870912 1
+visible<89>
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+clock 900000
+clock 901000
+sleep 1000
+clock 921000
+Host_Frame 3cac0800
+clock 945000
+sleep 1000
+clock 989000
+Host_Frame 3d8b43a0
+exit err=0
+@@h2ded|files|0
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 1 536870912 1
+missing 0 -1 -1
+dirs 2 -1
+open saves/héx.sav rb
+open other/copy.sav wb
+copy 1 16389
+con(0): Sys_CopyFile: unable to stat absent
+open other/copy.sav rb
+open none/sub wb
+con(0): Sys_CopyFile: unable to create none/sub
+open empty rb
+open empty-copy wb
+open other/copy.sav rb
+open short wb
+con(0): Sys_CopyFile: unable to stat short
+open empty rb
+open denied-copy wb
+open denied rb
+con(0): Sys_CopyFile: unable to open denied
+fifo 0 -1
+first héx.sav second copy.sav
+link ref.txt
+listing 0 0 1
+dir other
+dir profile
+dir saves
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+clock 900000
+clock 901000
+sleep 1000
+clock 921000
+Host_Frame 3cac0800
+clock 945000
+sleep 1000
+clock 989000
+Host_Frame 3d8b43a0
+exit err=0
+@@h2ded|quit|0
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 1 536870912 1
+shutdown err=0
+exit err=0
+@@h2ded|cwd-error|1
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+shutdown err=1
+
+FATAL ERROR: Couldn't determine current directory
+
+exit err=1
+@@h2ded|alloc-error|1|-heapsize|-1
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+log[
+FATAL ERROR: ]
+log[Insufficient memory.]
+log[
+
+]
+shutdown err=1
+
+FATAL ERROR: Insufficient memory.
+
+exit err=1
+@@h2ded|fatal|1
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 1 536870912 1
+log[
+FATAL ERROR: ]
+log[bad 23 % text]
+log[
+
+]
+shutdown err=1
+
+FATAL ERROR: bad 23 % text
+
+exit err=1
+@@h2ded|nolog|1
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 1 536870912 1
+shutdown err=1
+
+FATAL ERROR: bad 23 % text
+
+exit err=1
+@@h2ded|mkdir-error|1
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 1 536870912 1
+log[
+FATAL ERROR: ]
+log[Unable to create directory missing/sub: No such file or directory]
+log[
+
+]
+shutdown err=1
+
+FATAL ERROR: Unable to create directory missing/sub: No such file or directory
+
+exit err=1
+@@h2ded|explicit|0|-userdir|custom paths/slot 1
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> custom paths/slot 1
+con(1): basedir is: <cwd>
+con(1): userdir is: custom paths/slot 1
+validate
+check -heapsize
+init <cwd> custom paths/slot 1 3 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+clock 900000
+clock 901000
+sleep 1000
+clock 921000
+Host_Frame 3cac0800
+clock 945000
+sleep 1000
+clock 989000
+Host_Frame 3d8b43a0
+exit err=0
+@@h2ded|fallback-home|0
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 1 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+clock 900000
+clock 901000
+sleep 1000
+clock 921000
+Host_Frame 3cac0800
+clock 945000
+sleep 1000
+clock 989000
+Host_Frame 3d8b43a0
+exit err=0
+@@h2ded|legacy|0
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 1 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+clock 900000
+clock 901000
+sleep 1000
+clock 921000
+Host_Frame 3cac0800
+clock 945000
+sleep 1000
+clock 989000
+Host_Frame 3d8b43a0
+exit err=0
+@@h2ded|relative|0
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+LOG_Init <cwd> <userdir>
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+init <cwd> <userdir> 1 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+clock 900000
+clock 901000
+sleep 1000
+clock 921000
+Host_Frame 3cac0800
+clock 945000
+sleep 1000
+clock 989000
+Host_Frame 3d8b43a0
+exit err=0
+@@h2ded|no-home|1
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+shutdown err=1
+
+FATAL ERROR: Couldn't determine userspace directory
+
+exit err=1
+@@h2ded|missing|1|-userdir
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+shutdown err=1
+
+FATAL ERROR: -userdir requires a directory path
+
+exit err=1
+@@h2ded|empty|1|-userdir|
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+shutdown err=1
+
+FATAL ERROR: -userdir requires a directory path
+
+exit err=1
+@@h2ded|flag|1|-userdir|-notadir
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+shutdown err=1
+
+FATAL ERROR: -userdir requires a directory path
+
+exit err=1
+@@h2ded|long|1|-userdir|<long>
+con(1): Hexenwail <version> (<platform>)
+con(1): Hexen II dedicated server 1.29
+check -userdir
+shutdown err=1
+
+FATAL ERROR: -userdir path is too long (max <limit>)
+
+exit err=1
+@@hwsv|version|0|-v|--help
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+exit err=-1
+@@hwsv|help|0|-ignored|-?|--version
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+See the documentation for details
+exit err=-1
+@@hwsv|help|0|--help
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+See the documentation for details
+exit err=-1
+@@hwsv|default|0
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|dedicated|0|-dedicated|-devlog|-heapsize|64
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=2
+init <cwd> <userdir> 5 65536 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|missing-size|0|-heapsize
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 2 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|console|0|-heapsize|128
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 3 131072 1
+line[6] abdef
+|
+line[1] 
+|
+line[256] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+|
+
+Console input too long!
+no line
+line[4] end
+|
+line[8] partial
+|
+no line
+no line
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|terminal|0
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+visible<89>
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|files|0
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+missing 0 -1 -1
+dirs 2 -1
+open saves/héx.sav rb
+open other/copy.sav wb
+copy 1 16389
+con(0): Sys_CopyFile: unable to stat absent
+open other/copy.sav rb
+open none/sub wb
+con(0): Sys_CopyFile: unable to create none/sub
+open empty rb
+open empty-copy wb
+open other/copy.sav rb
+open short wb
+con(0): Sys_CopyFile: unable to stat short
+open empty rb
+open denied-copy wb
+open denied rb
+con(0): Sys_CopyFile: unable to open denied
+fifo 0 -1
+first héx.sav second copy.sav
+link ref.txt
+listing 0 0 1
+dir other
+dir profile
+dir saves
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|quit|0
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+exit err=0
+@@hwsv|cwd-error|1
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+
+FATAL ERROR: Couldn't determine current directory
+
+exit err=1
+@@hwsv|alloc-error|1|-heapsize|-1
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+
+FATAL ERROR: Insufficient memory.
+
+exit err=1
+@@hwsv|fatal|1
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+
+FATAL ERROR: bad 23 % text
+
+
+FATAL ERROR: bad 23 % text
+
+exit err=1
+@@hwsv|nolog|1
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+
+FATAL ERROR: bad 23 % text
+
+exit err=1
+@@hwsv|mkdir-error|1
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+
+FATAL ERROR: Unable to create directory missing/sub: No such file or directory
+
+
+FATAL ERROR: Unable to create directory missing/sub: No such file or directory
+
+exit err=1
+@@hwsv|explicit|0|-userdir|custom paths/slot 1
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: custom paths/slot 1
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> custom paths/slot 1 3 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|fallback-home|0
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|legacy|0
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|relative|0
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|no-home|1
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+
+FATAL ERROR: Couldn't determine userspace directory
+
+exit err=1
+@@hwsv|missing|1|-userdir
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+
+FATAL ERROR: -userdir requires a directory path
+
+exit err=1
+@@hwsv|empty|1|-userdir|
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+
+FATAL ERROR: -userdir requires a directory path
+
+exit err=1
+@@hwsv|flag|1|-userdir|-notadir
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+
+FATAL ERROR: -userdir requires a directory path
+
+exit err=1
+@@hwsv|long|1|-userdir|<long>
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+
+FATAL ERROR: -userdir path is too long (max <limit>)
+
+exit err=1
+@@hwsv|pipe|0
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+con(1): Terminal input not available.
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+no line
+no line
+no line
+no line
+no line
+no line
+no line
+no line
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|dumb|0
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+con(1): Terminal input not available.
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+no line
+no line
+no line
+no line
+no line
+no line
+no line
+no line
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0
+@@hwsv|raw|0
+con(1): HexenWorld server 0.29 (<platform>)
+con(1): Hammer of Thyrion, release 1.5.10 (2026-08-10)
+check -userdir
+check -devlog
+con(1): basedir is: <cwd>
+con(1): userdir is: <userdir>
+validate
+check -heapsize
+con(1): Terminal input not available.
+SV_Init devlog=0
+init <cwd> <userdir> 1 536870912 1
+no line
+no line
+no line
+no line
+no line
+no line
+no line
+no line
+date 02/29/2000 12:34:56 02/29/2000 12:34:56
+con(1): gamedir is: game-dir
+con(1): userdir is: user-dir
+SV_Frame 3d4ccccd
+clock 900000
+wait 0 10000
+wait 0 10000
+clock 901000
+SV_Frame 3d50e54d
+wait 0 10000
+clock 921000
+SV_Frame 3ca3d700
+wait 0 10000
+clock 945000
+SV_Frame 3cc49b80
+exit err=0

@@ -23,7 +23,4 @@
 
 #include <windows.h>
 
-void MIDI_SetChannelVolume(DWORD chn, DWORD percent);
-void MIDI_SetAllChannelVolumes (DWORD percent);
-
 #endif	/* __WINQUAKE_H */

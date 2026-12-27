@@ -8,8 +8,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // Both prediction and hwsv run one command at a time. Work directly on the
-// target's pmove, without borrowing the whole block mutably: collision queries
-// read its crouch flag and physents through pmovetst_target.c during the move.
+// live pmove, without borrowing the whole block mutably: collision queries
+// read its crouch flag and physents during the move.
 
 use core::ffi::c_int;
 use core::mem::{align_of, offset_of, size_of};
@@ -20,39 +20,19 @@ use crate::movement::{
     self, advance, basis, dot, length_f32, normalize, wish_velocity, Slide, GROUND_NORMAL_Z, STEP_SIZE,
 };
 use crate::movement::water::{self, Probe};
-use crate::msg_io::UsercmdC;
+#[cfg(feature = "sv_user_hw")]
+pub(super) use crate::pmovetst::MAX_PHYSENTS;
+pub(super) use crate::pmovetst::pmove;
 use crate::pmovetst::{
-    layout, player_mins, Physent, PmTrace,
+    layout, player_mins, PmTrace,
     PM_InitBoxHull, PM_PlayerMove, PM_PointContents, PM_TestPlayerPosition,
 };
 use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER};
 
-pub(super) const MAX_PHYSENTS: usize = 64;
 const MOVETYPE_NONE: c_int = 0;
 const MOVETYPE_FLY: c_int = 5;
 const CONTENTS_SLIME: c_int = -4;
 const BUTTON_JUMP: c_int = 2;
-
-#[repr(C)]
-pub(super) struct PlayerMoveState {
-    sequence: c_int,
-    pub(super) origin: Vec3,
-    pub(super) angles: Vec3,
-    pub(super) velocity: Vec3,
-    pub(super) oldbuttons: c_int,
-    pub(super) waterjumptime: f32,
-    pub(super) teleport_time: f32,
-    pub(super) dead: c_int,
-    pub(super) spectator: c_int,
-    pub(super) hasted: f32,
-    pub(super) movetype: c_int,
-    pub(super) crouched: c_int,
-    pub(super) numphysent: c_int,
-    pub(super) physents: [Physent; MAX_PHYSENTS],
-    pub(super) cmd: UsercmdC,
-    pub(super) numtouch: c_int,
-    pub(super) touchindex: [c_int; MAX_PHYSENTS],
-}
 
 #[repr(C)]
 pub(super) struct MoveVars {
@@ -68,12 +48,47 @@ pub(super) struct MoveVars {
     pub(super) entgravity: f32,
 }
 
+// The isolated collision replay links the original pmove.c instead. Keep the
+// engine's bounds writable: callers change them when switching player hulls.
+#[cfg(feature = "engine_storage")]
+pub(super) mod storage {
+    use super::{c_int, MoveVars, Vec3};
+    use crate::pmovetst::PlayerMoveState;
+
+    // Both C records contain only numbers, arrays and nullable model pointers.
+    #[no_mangle]
+    pub(crate) static mut pmove: PlayerMoveState = unsafe { core::mem::zeroed() };
+    #[no_mangle]
+    pub(crate) static mut movevars: MoveVars = unsafe { core::mem::zeroed() };
+    #[no_mangle]
+    pub(crate) static mut onground: c_int = 0;
+    #[no_mangle]
+    pub(crate) static mut waterlevel: c_int = 0;
+    #[no_mangle]
+    pub(crate) static mut watertype: c_int = 0;
+    #[no_mangle]
+    pub(crate) static mut player_mins: Vec3 = [-16.0, -16.0, 0.0];
+    #[no_mangle]
+    pub(crate) static mut player_maxs: Vec3 = [16.0, 16.0, 56.0];
+    #[no_mangle]
+    pub(crate) static mut player_maxs_crouch: Vec3 = [16.0, 16.0, 28.0];
+    #[no_mangle]
+    pub(crate) static mut beast_mins: Vec3 = [-48.0, -48.0, 0.0];
+    #[no_mangle]
+    pub(crate) static mut beast_maxs: Vec3 = [48.0, 48.0, 100.0];
+}
+
+#[cfg(feature = "engine_storage")]
+pub(super) use storage::{movevars, onground, waterlevel, watertype};
+#[cfg(not(feature = "engine_storage"))]
 extern "C" {
-    pub(super) static mut pmove: PlayerMoveState;
     pub(super) static mut movevars: MoveVars;
     pub(super) static mut onground: c_int;
     pub(super) static mut waterlevel: c_int;
     pub(super) static mut watertype: c_int;
+}
+
+extern "C" {
     pub(super) static mut realtime: f64;
 }
 
@@ -538,17 +553,6 @@ pub unsafe extern "C" fn PlayerMove() {
     categorize_position();
 }
 
-// The differential harness checks both targets, including msg_io's UsercmdC.
-layout!(PlayerMoveState, PMPlayerMove_sizeof, PMPlayerMove_alignof,
-    sequence => PMPlayerMove_offsetof_sequence, origin => PMPlayerMove_offsetof_origin,
-    angles => PMPlayerMove_offsetof_angles, velocity => PMPlayerMove_offsetof_velocity,
-    oldbuttons => PMPlayerMove_offsetof_oldbuttons, waterjumptime => PMPlayerMove_offsetof_waterjumptime,
-    teleport_time => PMPlayerMove_offsetof_teleport_time, dead => PMPlayerMove_offsetof_dead,
-    spectator => PMPlayerMove_offsetof_spectator, hasted => PMPlayerMove_offsetof_hasted,
-    movetype => PMPlayerMove_offsetof_movetype, crouched => PMPlayerMove_offsetof_crouched,
-    numphysent => PMPlayerMove_offsetof_numphysent, physents => PMPlayerMove_offsetof_physents,
-    cmd => PMPlayerMove_offsetof_cmd, numtouch => PMPlayerMove_offsetof_numtouch,
-    touchindex => PMPlayerMove_offsetof_touchindex);
 layout!(MoveVars, PMMoveVars_sizeof, PMMoveVars_alignof,
     gravity => PMMoveVars_offsetof_gravity, stopspeed => PMMoveVars_offsetof_stopspeed,
     maxspeed => PMMoveVars_offsetof_maxspeed, spectatormaxspeed => PMMoveVars_offsetof_spectatormaxspeed,

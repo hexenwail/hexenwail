@@ -23,7 +23,7 @@ stick mode to the left stick.
 It also compiles the real IN_GyroPeekConfig, IN_GyroNewGame and
 IN_GyroModeChanged, which carry an old config.cfg over (2 -> 4, 3 -> 2,
 only when config.cfg lacks the in_gyro_cfgver marker), with the real
-CFG_ReadCvars out of cfgfile.c reading a config.cfg held in memory, and
+Rust config reader and filesystem handles reading an in-memory config.cfg, and
 replays the engine's order against a stub cvar system: peek at init, exec
 config.cfg, exec autoexec.cfg, a later console set, then optionally a
 gamedir switch (peek the new config.cfg, exec it and the mod's
@@ -50,8 +50,7 @@ import sys
 import tempfile
 
 from input_harness import compile_input
-CFG = "engine/h2shared/cfgfile.c"
-FILES = [CFG, "engine/hexen2/host.c", "engine/h2shared/cmd.c",
+FILES = ["engine/hexen2/host.c", "engine/h2shared/cmd.c",
          "gamecode/res/h2/hexen.rc", "gamecode/res/portals/hexen.rc",
          "engine/rust/src/quakefs.rs", "engine/rust/quakefs_target.c",
          "engine/h2shared/quakefs.c"]
@@ -102,47 +101,42 @@ int main (void)
 }
 '''
 
-PRELUDE_MIG = r"""
+HARNESS_MIG = r"""
 #define REAL_CONFIG
 #include "input_fixture.h"
-char *va (const char *fmt, ...)
-{
-	static char b[1024];
-	va_list ap;
-	va_start (ap, fmt);
-	vsnprintf (b, sizeof(b), fmt, ap);
-	va_end (ap);
-	return b;
-}
+#include "cfgshare.h"
 
-/* the real CFG_ReadCvars runs on a file in memory: the gamedir's config.cfg */
-static const char *config_text;	/* NULL: no config.cfg on the searchpath */
-static fshandle_t cfg_fh, *cfg_file;
-char *FS_fgets (char *s, int size, fshandle_t *fh)
+/* Supply the searchpath entry; the Rust filesystem reads, rewinds and
+ * releases it exactly as it would a deflated .pk3 member. */
+static const char *config_text;
+static const char *shared_text;
+long __wrap_FS_OpenFileHandle (const char *name, fshandle_t *fh, unsigned *id)
 {
-	int n = 0;
-	if (!config_text[fh->pos])
-		return NULL;
-	while (n < size - 1 && config_text[fh->pos])
-	{
-		s[n++] = config_text[fh->pos++];
-		if (s[n - 1] == '\n')
-			break;
-	}
-	s[n] = 0;
-	return s;
+	assert(!strcmp(name, "config.cfg") && !id);
+	if (!config_text)
+		return -1;
+	*fh = (fshandle_t){ .data = (unsigned char *)strdup(config_text),
+			     .length = strlen(config_text), .pak = true };
+	return fh->length;
 }
-int FS_feof (fshandle_t *fh) { return !config_text[fh->pos]; }
-int FS_ferror (fshandle_t *fh) { (void)fh; return 0; }
-void FS_rewind (fshandle_t *fh) { fh->pos = 0; }
-int CFG_OpenConfig (const char *name)
+int FS_SharedConfigPath (const char *name, int write, char *buf, size_t size)
 {
-	(void)name;
-	cfg_fh.pos = 0;
-	cfg_file = config_text ? &cfg_fh : NULL;
-	return cfg_file ? 0 : -1;
+	assert(!strcmp(name, "config.cfg") && !write);
+	if (!shared_text)
+		return 0;
+	q_strlcpy(buf, "data1/config.cfg", size);
+	return 1;
 }
-void CFG_CloseConfig (void) { cfg_file = NULL; }
+long Sys_filesize (const char *path)
+{
+	assert(!strcmp(path, "data1/config.cfg"));
+	return strlen(shared_text);
+}
+FILE *Sys_fopen (const char *path, const char *mode)
+{
+	assert(!strcmp(path, "data1/config.cfg") && !strcmp(mode, "rb"));
+	return fmemopen((void *)shared_text, strlen(shared_text), mode);
+}
 
 /* exec: each line's first token is the command, the value is quoted or one
  * plain token, and a later line overrides an earlier one */
@@ -161,9 +155,7 @@ static void exec_text (const char *text)
 		Cvar_Set (name, val);
 	}
 }
-"""
 
-HARNESS_MIG = r"""
 #define NOCFG ((const char *)0)
 /* config.cfg (NOCFG = none), whether the startup script reaches it,
  * autoexec.cfg, a console set after startup; then optionally a gamedir
@@ -171,6 +163,7 @@ HARNESS_MIG = r"""
 static const struct {
 	const char *config; int exec_config; const char *autoexec, *later;
 	int sw; const char *sw_config, *sw_autoexec;
+	const char *shared;
 } sc[] = {
 	{ "gyro_mode \"2\"\nsensitivity \"3\"\n", 1, NULL, NULL, 0, NULL, NULL },
 	{ "gyro_mode \"3\"\n", 1, NULL, NULL, 0, NULL, NULL },
@@ -212,6 +205,10 @@ static const struct {
 	/* boot's config.cfg never exec'd (its remap left pending), then a
 	 * switch to an old config.cfg 2 */
 	{ "gyro_mode \"2\"\n", 0, NULL, NULL, 1, "gyro_mode \"2\"\n", NULL },
+	{ "gyro_mode\t 3  \r\n", 1, NULL, NULL, 0, NULL, NULL },
+	{ "gyro_mode \"2\"", 1, NULL, NULL, 0, NULL, NULL },
+	/* Portals finds stale marked settings but shares data1's old mode. */
+	{ "in_gyro_cfgver 1\ngyro_mode 2\n", 1, NULL, NULL, 0, NULL, NULL, "gyro_mode 3\n" },
 };
 int main (int argc, char **argv)
 {
@@ -219,12 +216,13 @@ int main (int argc, char **argv)
 	(void)argc;
 	/* IN_Init, while host.c holds config.cfg open */
 	config_text = sc[i].config;
+	shared_text = sc[i].shared;
 	CFG_OpenConfig ("config.cfg");
 	IN_Init ();
 	CFG_CloseConfig ();
 	/* hexen.rc: exec default.cfg, config.cfg, autoexec.cfg */
 	if (sc[i].exec_config)
-		exec_text (sc[i].config);
+		exec_text (shared_text ? shared_text : sc[i].config);
 	exec_text (sc[i].autoexec);
 	exec_text (sc[i].later);
 	if (sc[i].sw)
@@ -266,6 +264,9 @@ MIG_WANT = [
     ("game switch, old mod config 2, mod autoexec.cfg sets 2", "2", "1"),
     ("old config 3 at boot, then game switch to an old config 2", "4", "1"),
     ("boot config never exec'd, then game switch to an old config 2", "4", "1"),
+    ("old config, tabs, trailing spaces and CRLF", "2", "1"),
+    ("old config, no final newline", "4", "1"),
+    ("Portals peeks data1's old config instead of its own marked copy", "2", "1"),
 ]
 
 
@@ -299,9 +300,8 @@ def check_order(texts, errors):
         errors.append("quakefs.c's Host_Game_f must call IN_GyroNewGame, as the shim does")
 
 
-def run_migration(texts, root, workdir, errors):
-    reader = re.search(r"void CFG_ReadCvars \([^)]*\)\n\{.*?\n\}\n", texts[CFG], re.S)
-    exe = compile_input(workdir, PRELUDE_MIG + reader.group(0) + HARNESS_MIG, "migration", root)
+def run_migration(root, workdir, errors):
+    exe = compile_input(workdir, HARNESS_MIG, "migration", root, config=True)
     for i, (what, mode, marker) in enumerate(MIG_WANT):
         got = subprocess.run([str(exe), str(i)], capture_output=True, text=True,
                              check=True).stdout.split()
@@ -330,7 +330,7 @@ def expected_sign(mode, held, stick):
 def run_checks(texts, root, workdir):
     errors = []
     check_order(texts, errors)
-    run_migration(texts, root, workdir, errors)
+    run_migration(root, workdir, errors)
     exe = compile_input(workdir, HARNESS, root=root)
     out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
 

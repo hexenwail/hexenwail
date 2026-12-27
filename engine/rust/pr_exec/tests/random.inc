@@ -21,28 +21,24 @@ static void test_random(void)
 	static const float initial[] = {
 		6.25f, -0.0f, 31, -42, -3.125f, 17.25f, 5, 0.1f, -0.3f, 5, 11, 12, 13
 	};
-	float rust[sizeof(initial) / sizeof(float)];
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		for (size_t j = 0; j < sizeof(seeds) / sizeof(seeds[0]); j++) {
 			reset_vm();
 			memcpy(pr_globals, initial, sizeof(initial));
-			memcpy(rust, initial, sizeof(initial));
 			ins(1, cases[i].op, cases[i].a, cases[i].b, OFS_PARM2);
 			ins(2, OP_RETURN, OFS_RETURN, 0, 0);
 			srand(seeds[j]);
-			run_vm(1);
-			int next = rand();
-			srand(seeds[j]);
-			struct outcome result = VM_RunFlow(rust, sizeof(rust) / sizeof(float),
-			                                   pr_statements, 3, is_progs_v6);
-			CHECK(result.status == 0 && result.pc == pr_xstatement);
-			CHECK(result.steps == pr_functions[1].profile);
-			if (rand() != next || memcmp(pr_globals, rust, sizeof(rust))) {
-				fprintf(stderr, TARGET " %s %d %d seed %u: RNG stream or words differ\n",
-				        pr_opnames[cases[i].op], cases[i].a, cases[i].b, seeds[j]);
-				exit(1);
+			if (generating) {
+				run_vm(1);
+				CHECK(pr_xstatement == 2 && pr_functions[1].profile == 2);
+			} else {
+				struct outcome r = VM_RunFlow(pr_globals, sizeof(initial) / sizeof(float),
+				                              pr_statements, 3, is_progs_v6);
+				CHECK(!r.status && r.pc == 2 && r.steps == 2);
 			}
+			printf("random %d %u %d %016llx\n", cases[i].op, seeds[j], rand(),
+			       digest(pr_globals, sizeof(initial)));
 		}
 	}
 }

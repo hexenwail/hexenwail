@@ -4,11 +4,21 @@
 // Copyright (C) 2010-2018 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// File lookup, disc and codec calls can enter the engine error path. Yield
-// requests to C instead of invoking them while a Rust frame is on the stack.
+// Selection and fill return one request at a time, so the client can call
+// out to drivers, codecs and the engine without borrowing their state.
 
 use super::{hw_snd_raw, SamplePair, MAX_RAW_SAMPLES};
 use core::{ffi::{c_char, CStr}, slice};
+
+#[cfg(any(feature = "playback_client", feature = "silent_client"))]
+#[path = "midi.rs"]
+pub(super) mod midi;
+#[cfg(feature = "silent_client")]
+#[path = "silent.rs"]
+mod silent;
+#[cfg(feature = "playback_client")]
+#[path = "music_client.rs"]
+mod music_client;
 
 const MID: u32 = 1;
 const DRIVER: u32 = 1 << 31;
@@ -121,7 +131,7 @@ impl Search {
 }
 
 // Continue after an unsuccessful open or the previous probe. A successful
-// open terminates the request in C. Handler order breaks equal path-ID ties.
+// open terminates the request. Handler order breaks equal path-ID ties.
 #[no_mangle]
 pub unsafe extern "C" fn hw_bgm_search(s: &mut Search, table: *const Handler, count: i32, id: u32) -> i32 {
     const SCAN: i32 = 0;
@@ -185,13 +195,14 @@ pub unsafe extern "C" fn hw_bgm_search(s: &mut Search, table: *const Handler, co
     OPEN
 }
 
+const REMAP: i32 = 10;
+const DISC: i32 = 11;
+const NO_HANDLERS: i32 = 12;
+const DISABLED: i32 = 13;
+const SKIP: i32 = 14;
+
 #[no_mangle]
 pub extern "C" fn hw_bgm_track(quake: i32, remapped: i32, disc: i32, registered: i32, external: i32, pack: i32) -> i32 {
-    const REMAP: i32 = 10;
-    const DISC: i32 = 11;
-    const NO_HANDLERS: i32 = 12;
-    const DISABLED: i32 = 13;
-    const SKIP: i32 = 14;
     if quake == 0 && remapped != 0 { return REMAP; }
     if disc != 0 { return DISC; }
     if quake != 0 { return if registered != 0 && external != 0 { QUAKE } else { SKIP }; }
@@ -227,17 +238,18 @@ pub struct MapMusic {
     stage: i32,
 }
 
+const MAP_DONE: i32 = 0;
+const STOP_DISC: i32 = 1;
+const STOP_PLAYER: i32 = 2;
+const TRY_NAME: i32 = 3;
+const TRY_TRACK: i32 = 4;
+const FAILED: i32 = 5;
+
 // Stop the previous map's stream unconditionally, but let CD audio keep a
 // currently playing physical disc on the same track across a changelevel.
 #[no_mangle]
 pub extern "C" fn hw_bgm_map(m: &mut MapMusic, playing: i32) -> i32 {
-    const DONE: i32 = 0;
-    const STOP_DISC: i32 = 1;
-    const STOP_PLAYER: i32 = 2;
-    const TRY_NAME: i32 = 3;
-    const TRY_TRACK: i32 = 4;
-    const FAILED: i32 = 5;
-    if playing != 0 { return DONE; }
+    if playing != 0 { return MAP_DONE; }
     let cd = m.mode == CD && m.track != 0;
     let named_first = m.mode == MIDI;
     loop {
@@ -245,7 +257,7 @@ pub extern "C" fn hw_bgm_map(m: &mut MapMusic, playing: i32) -> i32 {
         match m.stage {
             1 if !cd => return STOP_DISC,
             2 => return STOP_PLAYER,
-            3 if m.mode == NONE || (m.have_name == 0 && m.track == 0) => return DONE,
+            3 if m.mode == NONE || (m.have_name == 0 && m.track == 0) => return MAP_DONE,
             3 if named_first && m.have_name != 0 => return TRY_NAME,
             4 if m.track != 0 => return TRY_TRACK,
             5 if cd => return STOP_DISC,
@@ -311,18 +323,20 @@ pub struct Fill {
     rewound: i32,
 }
 
+const READ_BYTES: usize = 16384;
+const FILLED: i32 = 0;
+const REWIND: i32 = -1;
+const FINISH: i32 = -2;
+const BAD_FORMAT: i32 = -3;
+const READ_ERROR: i32 = -4;
+const SEEK_ERROR: i32 = -5;
+const REPEAT_EOF: i32 = -6;
+
 // A positive result requests that many bytes. All other results are actions
 // from snd_music.h; the next call supplies the result of that read or seek.
 #[no_mangle]
 pub unsafe extern "C" fn hw_bgm_next(f: &mut Fill, out: &mut [SamplePair; MAX_RAW_SAMPLES],
     end: &mut i32, painted: i32, result: i32, data: *const u8) -> i32 {
-    const FILLED: i32 = 0;
-    const REWIND: i32 = -1;
-    const FINISH: i32 = -2;
-    const BAD_FORMAT: i32 = -3;
-    const READ_ERROR: i32 = -4;
-    const SEEK_ERROR: i32 = -5;
-    const REPEAT_EOF: i32 = -6;
     let volume = if f.codec == MID { f.midi } else { f.music };
     if f.requested == 0 {
         if volume <= 0.0 { *end = 0; return FILLED; }
@@ -353,6 +367,6 @@ pub unsafe extern "C" fn hw_bgm_next(f: &mut Fill, out: &mut [SamplePair; MAX_RA
     if room <= 0 { return FILLED; }
     let frames = room * f.rate as i64 / f.speed as i64;
     let stride = (f.width * f.channels) as i64;
-    f.requested = (frames.min(16384 / stride) * stride) as i32;
+    f.requested = (frames.min(READ_BYTES as i64 / stride) * stride) as i32;
     f.requested
 }

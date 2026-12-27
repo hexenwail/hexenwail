@@ -1,0 +1,15 @@
+[package]
+name = "cl-predict-hw-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Test-only replay of HexenWorld client prediction fixtures"
+publish = false
+# The replay needs private ring and cursor fields, so it is a unit test.
+autotests = false
+
+[lib]
+doctest = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("sizebuf"))'] }

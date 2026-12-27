@@ -254,12 +254,7 @@ jobs:
           ./bmodel_vbo_test
 
       - name: Unit test the Quake player's HUD stats
-        run: |
-          set -euo pipefail
-          nix develop --command cc -Wall -Wextra -Werror -O2 -ffast-math \
-            -Iengine/hexen2 -o quake_stats_test \
-            engine/tests/quake_stats_test.c -lm
-          ./quake_stats_test
+        run: nix develop .#rust-harness --command bash scripts/check-rust-quake-stats.sh
 
       - name: Unit test Quake and Hexen II sounds by source
         run: |
@@ -268,6 +263,7 @@ jobs:
             -Iengine/h2shared -o quake_sound_test \
             engine/tests/quake_sound_test.c
           ./quake_sound_test
+          nix develop --command bash -ec 'cargo test --locked --offline --config "$HEXENWAIL_AUDIO_CONFIG" --manifest-path engine/rust/audio/Cargo.toml --release --features fluidsynth,timidity,winmm'
 
       - name: Unit test Quake and Hexen II temp-entity sounds by source
         run: |
@@ -364,17 +360,8 @@ jobs:
             common/strlcpy.c common/qsnprint.c -lm
           ./va_test
 
-      # The tools' directory walker must find files under a path longer than
-      # 256 bytes (upstream uHexen2: "utils/util_io.c: use MAX_OSPATH for
-      # filename arrays").
-      - name: Unit test util_io finds files under a long path
-        run: nix develop .#rust-harness -c bash scripts/check-rust-tool-io.sh
-
-      - name: Utility argument and token parsing
-        run: nix develop .#rust-harness -c bash scripts/check-rust-tool-cmd.sh
-
-      - name: Utility byte order and path handling
-        run: nix develop .#rust-harness -c bash scripts/check-rust-tool-path.sh
+      - name: Standalone utility formats, parser, long paths and file handling
+        run: nix develop .#rust-harness -c cargo test --release --offline --locked --manifest-path utils/rust/Cargo.toml
 
       - name: Unit test desktop GL loader diagnostics
         run: nix develop -c bash scripts/check-rust-platform-loader.sh
@@ -386,10 +373,12 @@ jobs:
       - name: Unit test MD3 and MD5 loaders
         run: |
           set -euo pipefail
+          nix develop -c cargo build --manifest-path engine/rust/Cargo.toml --offline --release \
+            --features reflection --target-dir "$RUNNER_TEMP/reflection"
           for k in md3 md5; do
             nix develop --command sh -c "cc -o ${k}check \
               engine/tests/$k/${k}check.c engine/h2shared/${k}mesh.c \
-              engine/h2shared/gl_alias_skin.c engine/h2shared/envmap.c \
+              engine/h2shared/gl_alias_skin.c $RUNNER_TEMP/reflection/release/libengine_rs.a \
               common/strlcpy.c common/qsnprint.c \
               -Iengine/hexen2 -Iengine/h2shared -Icommon \
               -DGLQUAKE -DSDLQUAKE -DGL_DLSYM -D_GNU_SOURCE=1 -D_REENTRANT \
@@ -531,6 +520,11 @@ jobs:
 
       - name: hcc and dhcc reject oversized declarations and full tables without crashing
         run: python3 tools/test_hcc_limits.py "$utils/bin/hcc" "$utils/bin/dhcc"
+
+      - name: HexenC bytecode and recovered source match the original tools
+        run: python3 tools/test_hcc_images.py "$utils/bin"
+      - name: HexenWorld utility loopback
+        run: python3 tools/test_hw_tools.py "$utils/bin"
 
       # A recursive call overwrites whatever a function keeps outside the
       # globals EnterFunction saves, so every parameter or temporary still

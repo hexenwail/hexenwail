@@ -132,6 +132,23 @@ static void put_int(int i, int value) { memcpy(pr_globals + i, &value, sizeof(va
 static void (*executor)(func_t, const char *) = PR_ExecuteProgram;
 static void run_vm(int n) { executor(n, "oracle"); }
 
+#ifdef VM_GENERATE
+enum { generating = 1 };
+#else
+enum { generating = 0 };
+#endif
+
+/* Preserve all bits (including NaN payloads and signed zero) without
+ * recording process addresses or thousands of untouched global words. */
+static unsigned long long digest(const void *data, size_t length)
+{
+	const byte *p = data;
+	uint64_t hash = UINT64_C(14695981039346656037);
+	for (size_t i = 0; i < length; ++i)
+		hash = (hash ^ p[i]) * UINT64_C(1099511628211);
+	return hash;
+}
+
 /* A pointer-free result, suitable for comparing another interpreter. */
 struct snapshot {
 	float words[4096];
@@ -151,20 +168,13 @@ static void capture(struct snapshot *s)
 	s->nextthink = entities[1].v.nextthink;
 }
 
-/* test_frames runs each fixture first with C and then with Rust. */
-static void compare_fixture(struct snapshot *expected)
+static void frame_record(void)
 {
-	if (executor == PR_ExecuteProgram) {
-		capture(expected);
-		return;
-	}
-	struct snapshot actual;
-	capture(&actual);
-	CHECK(!memcmp(expected->words, actual.words, sizeof(actual.words)));
-	CHECK(!memcmp(expected->profile, actual.profile, sizeof(actual.profile)));
-	CHECK(expected->depth == actual.depth && expected->locals == actual.locals);
-	CHECK(expected->function == actual.function && expected->pc == actual.pc);
-	CHECK(expected->argc == actual.argc && expected->nextthink == actual.nextthink);
+	struct snapshot s;
+	capture(&s);
+	printf("frame %016llx %016llx %d %d %d %d %d %016llx\n",
+	       digest(s.words, sizeof(s.words)), digest(s.profile, sizeof(s.profile)),
+	       s.depth, s.locals, s.function, s.pc, s.argc, digest(&s.nextthink, sizeof(float)));
 }
 static void test_stores(void)
 {
@@ -196,7 +206,6 @@ static void test_stores(void)
 #ifndef H2W
 static void switch_image(void)
 {
-	static struct snapshot expected;
 	pr_vmstate_t server, restored;
 	struct image client = {0};
 	pr_vmstate_t csqc = { .progs = &client.header, .functions = client.functions,
@@ -222,7 +231,7 @@ static void switch_image(void)
 	executor(1, "CSQC_DrawHud");
 	CHECK(client.words[OFS_RETURN] == 800.f / 600 && client.words[60] == 23);
 	CHECK(!pr_builtins && !sv_globals.time && pr_argc == 2);
-	compare_fixture(&expected);
+	frame_record();
 	PR_RestoreVMState(&server);
 	PR_SaveVMState(&restored);
 	CHECK(restored.progs == &server_image.header && restored.globals == server_image.words);
@@ -232,7 +241,6 @@ static void switch_image(void)
 }
 static void test_image(void)
 {
-	static struct snapshot expected;
 	reset_vm();
 	is_progs_v6 = true;
 	pr_crc = 123;
@@ -247,9 +255,7 @@ static void test_image(void)
 	run_vm(1);
 	CHECK(pr_globals[OFS_RETURN] == 17 && !pr_depth && !localstack_used);
 	CHECK(pr_globals[60] == -12 && !pr_argc);
-	compare_fixture(&expected);
-	if (executor != PR_ExecuteProgram)
-		puts(TARGET ": C/Rust Quake v6 parameter slots and CSQC DrawHud image restoration passed");
+	frame_record();
 }
 #endif
 
@@ -277,10 +283,32 @@ void VM_Observed(unsigned short op)
 #include "images.inc"
 #endif
 
+/* Independent bit-truth probe for the release interpreter. */
+static void truth_grid(void)
+{
+	for (int op = OP_IF; op <= OP_IFNOT; op++) {
+		for (unsigned bit = 0; bit <= 32; bit++) {
+			reset_flow(0);
+			uint32_t value = bit ? UINT32_C(1) << (bit - 1) : 0;
+			memcpy(pr_globals + 40, &value, sizeof(value));
+			ins(1, op, 40, 2, 0);
+			ins(2, OP_RETURN, OFS_RETURN, 0, 0);
+			ins(3, OP_RETURN, OFS_RETURN, 0, 0);
+			struct outcome r = VM_RunFlow(pr_globals, FLOW_WORDS, pr_statements, 4, 0);
+			CHECK(!r.status && r.steps == 2);
+			printf("%d %u %d\n", op == OP_IF, value, r.pc);
+		}
+	}
+}
+
 int main(int argc, char **argv)
 {
+	if (!generating && argc == 2 && !strcmp(argv[1], "--truth")) {
+		truth_grid();
+		return 0;
+	}
 	CHECK(argc == 1 || (argc == 2 && !strcmp(argv[1], "--bench")));
-	test_stores();
+	if (generating) test_stores();
 	test_ops();
 	test_flow();
 	test_arrays();
@@ -300,6 +328,6 @@ int main(int argc, char **argv)
 #ifdef VM_IMAGES
 	test_bundled();
 #endif
-	if (argc == 2) benchmark();
+	if (!generating && argc == 2) benchmark();
 	return 0;
 }

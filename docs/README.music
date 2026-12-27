@@ -334,7 +334,8 @@ play it. Check the separate MIDI line for MIDI support.
 
 For AAC (.m4a or .aac), AC-3 (.ac3) and Windows Media Audio (.wma),
 build the optional native client with "nix build .#ffmpeg-music".
-For a CMake build, set -DUSE_CODEC_FFMPEG=ON with FFmpeg 6 or newer
+For a CMake build, set -DUSE_CODEC_FFMPEG=ON with the bindgen CLI,
+libclang and FFmpeg 6 or newer
 development files for libavformat, libavcodec, libavutil and
 libswresample available through pkg-config. Installing the ffmpeg
 command does not add formats to an existing client.

@@ -5,12 +5,16 @@ import os
 import subprocess
 
 
-def compile_input(work, source, name='input', root=Path(__file__).resolve().parents[1]):
+def compile_input(work, source, name='input', root=Path(__file__).resolve().parents[1], *, config=False):
     work = Path(work)
     target = work / 'rust'
-    subprocess.run(['cargo', 'build', '--quiet', '--release', '--offline',
+    # Keep the searchpath lookup in a separate object for ld --wrap. With
+    # thin LTO, rustc can inline it into CFG_OpenConfig before the link.
+    profile = ['--config', 'profile.release.lto="off"'] if config else []
+    subprocess.run(['cargo', 'build', '--quiet', '--release', '--offline', *profile,
                     '--manifest-path', 'engine/rust/Cargo.toml', '--target-dir', target,
-                    '--features', 'platform_input'], cwd=root, check=True)
+                    '--features', 'platform_input,cfgfile' if config else 'platform_input'],
+                   cwd=root, check=True)
     em = work / 'emscripten'
     em.mkdir(exist_ok=True)
     (em / 'emscripten.h').write_text('#define EMSCRIPTEN_KEEPALIVE\n')
@@ -23,5 +27,6 @@ def compile_input(work, source, name='input', root=Path(__file__).resolve().pare
                     '-Iengine/hexen2', '-Iengine/h2shared', '-Icommon',
                     '-Ioslibs/windows/SDL3/include', '-I' + str(work),
                     '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
+                    *(['-Wl,--wrap=FS_OpenFileHandle'] if config else []),
                     '-o', exe, c, target / 'release/libengine_rs.a', '-lm'], cwd=root, check=True)
     return exe

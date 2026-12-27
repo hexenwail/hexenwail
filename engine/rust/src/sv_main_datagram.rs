@@ -321,8 +321,8 @@ extern "C" {
 extern "C" {
     static SvMainDatagram_TargetFacts: SvMainDatagramFacts;
     fn SvMain_HostClient() -> *mut *mut u8;
-    fn SvMain_Clients() -> *mut u8;
-    fn SvMain_MaxClients() -> c_int;
+    pub(crate) fn SvMain_Clients() -> *mut u8;
+    pub(crate) fn SvMain_MaxClients() -> c_int;
     fn SvMain_Datagram() -> *mut SizeBufC;
     fn SvMain_ReliableDatagram() -> *mut SizeBufC;
     fn SvMain_Time() -> f64;
@@ -341,7 +341,7 @@ extern "C" {
 }
 
 #[inline(always)]
-unsafe fn facts() -> &'static SvMainDatagramFacts {
+pub(crate) unsafe fn facts() -> &'static SvMainDatagramFacts {
     &*(&raw const SvMainDatagram_TargetFacts)
 }
 
@@ -364,7 +364,8 @@ unsafe fn sv_maxdatagram_floor() -> c_int {
 
 #[path = "sv_edict_fields.rs"]
 mod fields;
-use fields::{vf, vi, vp};
+pub(crate) use fields::vf;
+use fields::{vi, vp};
 
 /// A float member of an entvars_t* directly (client_t.old_v): no edict_v.
 #[inline(always)]
@@ -398,13 +399,13 @@ unsafe fn clip(client: *mut u8, member: usize) -> *mut c_int {
 
 /// A client_t pointer member.
 #[inline(always)]
-unsafe fn clp(client: *mut u8, member: usize) -> *mut u8 {
+pub(crate) unsafe fn clp(client: *mut u8, member: usize) -> *mut u8 {
     *(client.add(member) as *mut *mut u8)
 }
 
 /// A client_t sizebuf_t member.
 #[inline(always)]
-unsafe fn clmsg(client: *mut u8, member: usize) -> *mut SizeBufC {
+pub(crate) unsafe fn clmsg(client: *mut u8, member: usize) -> *mut SizeBufC {
     client.add(member) as *mut SizeBufC
 }
 
@@ -425,7 +426,7 @@ unsafe fn cldp(client: *mut u8, member: usize) -> *mut f64 {
 /// earlier revision read only the low byte; qboolean is int, so a value
 /// with nonzero high bytes would have misread.)
 #[inline(always)]
-unsafe fn clb(client: *mut u8, member: usize) -> c_int {
+pub(crate) unsafe fn clb(client: *mut u8, member: usize) -> c_int {
     *(client.add(member) as *mut c_int)
 }
 

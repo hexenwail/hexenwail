@@ -21,6 +21,8 @@
 
 _Static_assert(MAX_QPATH == 64 && sizeof(hwcl_serverdata_t) == 1096,
 		"cl_hw_serverdata.rs wire scratch layout");
+_Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (1024 - 11) + 4,
+        "net_chan.rs client playback flag");
 
 #define HW_PORT_CLIENT 26901
 #define HW_PORT_SERVER 26950

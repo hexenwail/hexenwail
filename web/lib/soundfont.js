@@ -3,8 +3,8 @@
  *
  * The web build's MIDI synth is libTiMidity, which reads SF2 and cannot decode
  * SF3 (Vorbis-compressed samples).  The importer stores any .sf2 as
- * data1/soundfont.sf2, the spot SF_FindSoundFont (engine/h2shared/soundfont.c)
- * can reach on the web -- so the extension is all it has seen.  An SF3 renamed
+ * data1/soundfont.sf2, the spot SF_FindSoundFont can reach on the web --
+ * so the extension is all it has seen.  An SF3 renamed
  * to .sf2 is common (FluidR3 circulates that way), and the engine skips one
  * with a developer-only message, which would leave a player with silent music
  * and no reason.  So the file is read here, at import, and refused out loud.

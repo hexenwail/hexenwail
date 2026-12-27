@@ -1,0 +1,49 @@
+@@wasm|loop|0|-heapsize|128
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init / /
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init / / 4 131072 0
+SDL loop
+shutdown SDL
+@@wasm|quit|0|-heapsize|128
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init / /
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init / / 4 131072 0
+shutdown err=0
+hexenwailquit {"kind":"quit","gamedir":"switched-mod"}
+onQuit {"kind":"quit","gamedir":"switched-mod"}
+shutdown SDL
+@@wasm|fatal|1|-heapsize|128
+con(268): Hexenwail <version> (<platform>)
+con(268): Based on Hexen II 1.29 and Hammer of Thyrion 1.5.10
+LOG_Init / /
+check -dedicated
+validate
+check SDL 0
+check -heapsize
+init SDL
+init / / 4 131072 0
+log[
+FATAL ERROR: ]
+log[bad 23 % text]
+log[
+
+]
+shutdown err=1
+hexenwailquit {"kind":"fatal","message":"bad 23 % text"}
+onQuit {"kind":"fatal","message":"bad 23 % text"}
+
+FATAL ERROR: bad 23 % text
+
+shutdown SDL

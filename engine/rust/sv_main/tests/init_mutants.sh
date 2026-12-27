@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Proves the sv_main_init differential harness can fail (#469 slice F).
-# Applies each mutant to engine/rust/src/sv_main_init.rs in turn, rebuilds
-# the archive with sv_main_init, runs run_init_harness.sh without the
-# coverage pass, and requires a MISMATCH -- a difference between the Rust and
-# the C -- for every mutant except the ones marked EQUIVALENT, whose proofs
-# are below, and the CONTROL, which only edits a comment and must survive.
-# The file is restored on exit.
+# Mutate a private engine archive and run the sv_main_init release replay.
+# Build failures are not kills. Equivalent mutants and controls must survive.
 #
 #   bash engine/rust/sv_main/tests/init_mutants.sh            # all mutants
 #   bash engine/rust/sv_main/tests/init_mutants.sh 12 30      # mutants 12 and 30
 #
-# Not part of check-rust-sv-main.sh (it rewrites a tracked source); run it
+# Outside the regular gate: run this campaign
 # when sv_main_init.rs or the harness changes.  HARNESS_CASES sets the case
 # count per run (default 20000, enough for every outcome floor).
 # Needs perl, cargo, cc -- run inside `nix develop`.
@@ -33,13 +28,18 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-crate="$(cd "$here/../.." && pwd)"
+root=$(cd "$here/../.." && pwd)
+work=$(mktemp -d "${WORKDIR:-${TMPDIR:-/tmp}}/map-mutants.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+crate=$work/engine/rust
+mkdir -p "$crate"
+cp -r "$root"/{Cargo.toml,build.rs,src} "$crate/"
+ln -s "$root"/{mathlib,hashindex} "$crate/"
+ln -s "$root"/../hexenworld "$work/engine/"
+export MAP_MUTATION=1 CARGO_INCREMENTAL=1
 src="$crate/src/sv_main_init.rs"
-work="${WORKDIR:-$(mktemp -d)}"
-mkdir -p "$work"
 orig="$work/sv_main_init.rs.orig"
 cp "$src" "$orig"
-trap 'cp "$orig" "$src"' EXIT
 export HARNESS_CASES="${HARNESS_CASES:-20000}"
 export HARNESS_FAIL_FAST=1
 
@@ -145,8 +145,7 @@ for n in "${sel[@]}"; do
 		exit 2
 	fi
 	rc=0
-	HARNESS_SKIP_COVERAGE=1 RUST_LIB="$lib" OUT="$work/run" \
-		bash "$here/run_init_harness.sh" >"$work/run.log" 2>&1 || rc=$?
+	RUST_LIB="$lib" OUT="$work/run" bash "$here/../map/tests/replay.sh" init >"$work/run.log" 2>&1 || rc=$?
 	if grep -q '^MISMATCH' "$work/run.log"; then
 		verdict=killed
 		why=$(grep -m1 '^MISMATCH' "$work/run.log")

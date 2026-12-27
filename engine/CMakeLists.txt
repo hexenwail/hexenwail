@@ -26,8 +26,8 @@ option(USE_DEBUG "Debug build" OFF)
 option(USE_DEBUGINFO "Release build, but keep DWARF so crashes can be backtraced" OFF)
 option(USE_SOUND "Enable sound support" ON)
 option(USE_ALSA "Enable ALSA audio (Linux)" ON)
-option(USE_CODEC_VORBIS "Enable Ogg Vorbis codec" ON)
-option(USE_CODEC_MP3 "Enable MP3 codec (dr_mp3)" ON)
+option(USE_CODEC_VORBIS "Enable Ogg Vorbis codec (Symphonia)" ON)
+option(USE_CODEC_MP3 "Enable MP3 codec (Symphonia)" ON)
 option(USE_CODEC_FLAC "Enable FLAC codec" ON)
 option(USE_CODEC_XMP "Enable tracker music via libxmp" ON)
 option(USE_CODEC_UMX "Enable Unreal UMX container support" ON)
@@ -43,11 +43,9 @@ option(USE_CODEC_TIMIDITY "Enable the vendored libTiMidity MIDI fallback codec" 
 # link_ops, msg_io, info_str, strlcpy, strlcat, huffman and wad -- in every
 # target that compiled the C: the client, h2ded, hwsv, the MinGW cross builds
 # and the WebAssembly client.
-# Their C originals stay in the tree only as the reference the differential
-# harnesses under engine/rust/*/tests compare against (crc, strlcpy, strlcat, huffman,
-# mathlib, hashindex and info_str: the frozen fixtures that `gen_fixtures.sh --check`
-# re-proves against them); no engine target compiles them.  See "Rust engine archive" below for how the archive is
-# built and which target triple it is built for.
+# The C originals are references for the frozen fixture generators under
+# engine/rust/*/tests. No engine target compiles them. See "Rust engine
+# archive" below for how the archive and target triple are selected.
 
 # Dedicated servers are separate, rarely-wanted artifacts.  HexenWorld client
 # networking, by contrast, is part of Hexenwail itself; there is deliberately
@@ -628,8 +626,7 @@ if(NOT EMSCRIPTEN)
             set(USE_ALSA_FOUND ON)
         endif()
 
-        # MP3: uses built-in dr_mp3 (no external library needed)
-        # FLAC: uses built-in dr_flac (no external library needed)
+        # Vorbis, FLAC, MP3 and WAV are linked into the Rust client archive.
 
         # m and dl
         find_library(M_LIBRARY m)
@@ -642,11 +639,8 @@ endif()
 if(NOT EMSCRIPTEN)
     find_package(PkgConfig QUIET)
     if(PKG_CONFIG_FOUND)
-        if(USE_CODEC_VORBIS)
-            pkg_check_modules(VORBIS vorbisfile vorbis ogg)
-        endif()
         if(USE_CODEC_XMP)
-            pkg_check_modules(XMP libxmp)
+            pkg_check_modules(XMP libxmp>=4.2)
         endif()
         if(USE_CODEC_OPUS)
             pkg_check_modules(OPUS opusfile)
@@ -655,18 +649,8 @@ if(NOT EMSCRIPTEN)
 endif()
 
 # Degrade instead of failing when an optional codec's dev files are absent.
-# The USE_CODEC_* options default to ON and were used directly to add the
-# source file and -DUSE_CODEC_x, while only the *link* step was guarded by
-# the pkg-config result — so a missing libvorbis/libxmp/opusfile dev package
-# broke the build (missing headers, or an unresolved symbol at link) instead
-# of simply dropping that codec.  Only auto-disable when pkg-config actually
-# ran and reported the module missing; if pkg-config itself is unavailable we
-# cannot conclude anything and leave the user's choice alone.
+# Disable native codecs that the target package search did not find.
 if(NOT EMSCRIPTEN AND (PKG_CONFIG_FOUND OR WIN32))
-    if(USE_CODEC_VORBIS AND NOT VORBIS_FOUND)
-        message(STATUS "Vorbis dev files not found - disabling USE_CODEC_VORBIS")
-        set(USE_CODEC_VORBIS OFF)
-    endif()
     if(USE_CODEC_XMP AND NOT XMP_FOUND)
         message(STATUS "libxmp not found - disabling USE_CODEC_XMP")
         set(USE_CODEC_XMP OFF)
@@ -676,8 +660,7 @@ if(NOT EMSCRIPTEN AND (PKG_CONFIG_FOUND OR WIN32))
         set(USE_CODEC_OPUS OFF)
     endif()
 endif()
-# MP3/FLAC/UMX are deliberately not listed: dr_mp3/dr_flac are header-only and
-# UMX is built in, so they have no external dev files that can go missing.
+# Vorbis/MP3/FLAC/UMX need no external development packages.
 
 #============================================================================
 # Source Files
@@ -697,14 +680,11 @@ set(GL_RENDERER_SOURCES
     # From h2shared
     ${COMMONDIR}/gl_refrag.c
     ${COMMONDIR}/gl_rlight.c
-    ${COMMONDIR}/r_lightstyles.c
     ${COMMONDIR}/r_dlightvis.c
-    ${COMMONDIR}/r_dlightmark.c
     ${COMMONDIR}/gl_sky.c
     ${COMMONDIR}/gl_screen.c
     ${COMMONDIR}/gl_warp.c
     ${COMMONDIR}/gl_draw.c
-    ${COMMONDIR}/draw_charset.c
     ${COMMONDIR}/gl_fog.c
     ${COMMONDIR}/gl_mesh.c
     ${COMMONDIR}/gl_model.c
@@ -733,10 +713,8 @@ set(GL_RENDERER_SOURCES
     ${COMMONDIR}/gl_vbo.c
     ${COMMONDIR}/gl_texteff.c
     ${COMMONDIR}/gl_envmap.c
-    ${COMMONDIR}/envmap.c
     # Planar water reflections (#30): the pass, and its maths alone.
     ${COMMONDIR}/gl_waterreflect.c
-    ${COMMONDIR}/waterreflect.c
     ${COMMONDIR}/img_load.c
     ${COMMONDIR}/img_dds.c
 )
@@ -767,9 +745,7 @@ set(SOFT_RENDERER_SOURCES
     ${COMMONDIR}/r_edge.c
     ${COMMONDIR}/r_efrag.c
     ${COMMONDIR}/r_light.c
-    ${COMMONDIR}/r_lightstyles.c
     ${COMMONDIR}/r_dlightvis.c
-    ${COMMONDIR}/r_dlightmark.c
     ${COMMONDIR}/r_sky.c
     ${COMMONDIR}/r_sprite.c
     ${COMMONDIR}/r_surf.c
@@ -791,7 +767,6 @@ set(SOFT_RENDERER_SOURCES
     ${COMMONDIR}/model.c
     ${COMMONDIR}/mod_placeholder.c
     ${COMMONDIR}/draw.c
-    ${COMMONDIR}/draw_charset.c
     ${COMMONDIR}/screen.c
     # Browser adapters
     ${COMMONDIR}/draw_soft_web.c
@@ -802,37 +777,28 @@ set(SOFT_RENDERER_SOURCES
 set(CLIENT_SOURCES
     ${ENGINE_TOP}/rust/cl_demo_target.c
     ${ENGINE_TOP}/hexen2/cl_effect.c
-    ${ENGINE_TOP}/hexen2/cl_inlude.c
     ${ENGINE_TOP}/hexen2/cl_input.c
     ${ENGINE_TOP}/hexen2/cl_main.c
     ${ENGINE_TOP}/hexen2/cl_muzzle.c
     ${ENGINE_TOP}/hexen2/cl_parse.c
-    ${ENGINE_TOP}/hexen2/cl_string.c
     ${ENGINE_TOP}/hexen2/cl_tent.c
     ${ENGINE_TOP}/hexen2/cl_cmd.c
     ${ENGINE_TOP}/hexen2/console.c
     ${ENGINE_TOP}/hexen2/keys.c
-    ${ENGINE_TOP}/hexen2/game_rules.c
     ${ENGINE_TOP}/hexen2/menu.c
     ${ENGINE_TOP}/hexen2/menu_quake.c
     ${ENGINE_TOP}/hexen2/sbar.c
     ${ENGINE_TOP}/hexen2/sbar_quake.c
     ${ENGINE_TOP}/hexen2/view.c
-    ${ENGINE_TOP}/hexen2/chase.c
     ${ENGINE_TOP}/hexen2/cl_csqc.c
     ${COMMONDIR}/pr_csqc.c
     # Both renderers use the PNG and JPEG screenshot writers.
     ${COMMONDIR}/image.c
-    # jsHexen2 TextEff naming and the blood screen's timing (#808): pure C,
-    # read by view.c and cl_main.c, so every client build links it.
-    ${COMMONDIR}/texteff.c
 )
 
-# Shared storage, diagnostics and cvars for the Rust world and physics ports.
+# Monster movement diagnostics; the world and physics state lives in Rust.
 set(SERVER_PHYSICS_SOURCES
-    ${COMMONDIR}/world.c
     ${COMMONDIR}/sv_move.c
-    ${COMMONDIR}/sv_phys.c
 )
 
 # Server and common sources
@@ -842,34 +808,19 @@ set(COMMON_SOURCES
     ${ENGINE_TOP}/hexen2/host_cmd.c
     ${ENGINE_TOP}/hexen2/host_async.c
     ${ENGINE_TOP}/hexen2/sv_main.c
-    ${ENGINE_TOP}/hexen2/sv_quakestats.c
     ${ENGINE_TOP}/hexen2/sv_user.c
     # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
     ${ENGINE_TOP}/hexen2/net_main.c
     ${ENGINE_TOP}/rust/net_dgrm_h2_target.c
-    # From h2shared.  cvar.c, zone.c and cmd.c are not compiled here: all three
-    # are ported, and the C originals are now only differential harness
-    # fixtures.  The per-target constants and predicates the ports need come
-    # from engine/rust/{zone,cmd}_target.c, which each target compiles itself.
+    # Command and allocator policy is compiled into each Rust target.
     ${SERVER_PHYSICS_SOURCES}
     ${COMMONDIR}/pr_cmds.c
     ${COMMONDIR}/pr_edict.c
     ${COMMONDIR}/pr_exec.c
     ${COMMONDIR}/miniz.c
-    # The 2021 Quake rerelease's `$' strings, for the Quake VM (#1291).
-    ${COMMONDIR}/loc_core.c
-    ${COMMONDIR}/localization.c
-    ${COMMONDIR}/debuglog.c
-    ${COMMONDIR}/host_string.c
-    # The BSPX lump directory every BSP loader reads (#1304 L4).
-    ${COMMONDIR}/bspx.c
-    ${COMMONDIR}/cfgfile.c
     ${COMMONDIR}/common.c
-    ${COMMONDIR}/sys_exedir.c
-    ${COMMONDIR}/sys_fopen.c
     # From common directory
     ${UHEXEN2_SHARED}/qsnprint.c
-    ${UHEXEN2_SHARED}/q_endian.c
     # hashindex, mathlib, sizebuf, link_ops, msg_io, wad, strlcpy, strlcat and
     # crc come from the Rust engine archive; see "Rust engine archive" below.
 )
@@ -878,69 +829,31 @@ set(COMMON_SOURCES
 # Sound Sources
 #============================================================================
 if(USE_SOUND)
-    set(SOUND_SOURCES
-        ${COMMONDIR}/snd_sys.c
-        ${COMMONDIR}/snd_dma.c
-        ${COMMONDIR}/snd_mix.c
-        ${COMMONDIR}/snd_mem.c
-        ${COMMONDIR}/snd_wave.c
-        ${COMMONDIR}/snd_mp3tag.c
-        ${COMMONDIR}/bgmusic.c
-        ${COMMONDIR}/snd_codec.c
-    )
+    set(SOUND_SOURCES ${ENGINE_TOP}/rust/snd_playback_target.c)
 
     # Optional codecs
-    if(USE_CODEC_VORBIS)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_vorbis.c)
-        add_definitions(-DUSE_CODEC_VORBIS)
-    endif()
-
-    if(USE_CODEC_MP3)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_mp3.c)
-        add_definitions(-DUSE_CODEC_MP3)
-    endif()
-
-    if(USE_CODEC_FLAC)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_flac.c)
-        add_definitions(-DUSE_CODEC_FLAC)
-    endif()
-
-    if(USE_CODEC_XMP)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_xmp.c)
-        add_definitions(-DUSE_CODEC_XMP)
-    endif()
-
-    if(USE_CODEC_UMX)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_umx.c)
-        add_definitions(-DUSE_CODEC_UMX)
-    endif()
-
-    if(USE_CODEC_OPUS)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_opus.c)
-        add_definitions(-DUSE_CODEC_OPUS)
-    endif()
-
     if(USE_CODEC_FFMPEG)
         # Explicit opt-in: don't silently build a client without this backend.
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
             libavformat>=60 libavcodec>=60 libavutil>=58 libswresample>=4)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_ffmpeg.c)
+        find_program(BINDGEN_EXECUTABLE bindgen REQUIRED)
+        set(FFMPEG_BINDINGS ${CMAKE_CURRENT_BINARY_DIR}/ffmpeg.rs)
+        set(_av_header ${ENGINE_TOP}/rust/audio/ffmpeg.h)
+        add_custom_command(OUTPUT ${FFMPEG_BINDINGS}
+            COMMAND ${BINDGEN_EXECUTABLE} ${_av_header}
+                --no-layout-tests --no-prepend-enum-name --no-doc-comments
+                --allowlist-function "av_channel_layout_default|av_find_input_format|av_frame_alloc|av_frame_free|av_frame_unref|av_free|av_malloc|av_packet_alloc|av_packet_free|av_packet_unref|av_read_frame|av_strdup|av_strerror|avcodec_alloc_context3|avcodec_find_decoder|avcodec_free_context|avcodec_open2|avcodec_parameters_to_context|avcodec_receive_frame|avcodec_send_packet|avformat_alloc_context|avformat_close_input|avformat_open_input|avio_alloc_context|avio_context_free|swr_alloc|swr_convert_frame|swr_free"
+                --allowlist-var "HW_.*|AVSEEK_.*|AVFMT_FLAG_CUSTOM_IO"
+                --no-derive-debug --formatter none
+                -o ${FFMPEG_BINDINGS} -- ${FFMPEG_CFLAGS}
+            DEPENDS ${_av_header} VERBATIM)
     endif()
 
-    # Platform-specific sound (SDL3 on all platforms)
-    if(WIN32)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_sdl.c)
-    elseif(UNIX)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_sdl.c)
-        if(USE_ALSA_FOUND)
-            list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_alsa.c)
-        else()
-            add_definitions(-DNO_ALSA_AUDIO)
-        endif()
+    if(UNIX AND NOT USE_ALSA_FOUND)
+        add_definitions(-DNO_ALSA_AUDIO)
     endif()
 else()
-    set(SOUND_SOURCES ${COMMONDIR}/snd_null.c ${COMMONDIR}/bgmnull.c)
     add_definitions(-D_NO_SOUND)
 endif()
 
@@ -967,10 +880,8 @@ if(EMSCRIPTEN)
     # tables and UDP exports as well as the working loopback driver.
 
     # No MIDI driver (tier 1); MIDI plays through the libTiMidity codec instead
-    list(APPEND PLATFORM_SOURCES ${COMMONDIR}/midi_nul.c)
     add_definitions(-D_NO_MIDIDRV)
     set(MIDI_CODEC_FALLBACK ON)
-    list(APPEND PLATFORM_SOURCES ${COMMONDIR}/cd_sdl.c)
 
 elseif(WIN32)
     # Video (SDL3 backend, same as Unix)
@@ -984,12 +895,6 @@ elseif(WIN32)
         ${ENGINE_TOP}/hexen2/sys_win.c
         ${COMMONDIR}/sys_sdl.c
     )
-
-    # MIDI (Windows native midiStream API)
-    list(APPEND PLATFORM_SOURCES ${COMMONDIR}/midi_win.c ${COMMONDIR}/mid2strm.c)
-
-    # CD Audio (SDL3 -- falls back to cd_null.c)
-    list(APPEND PLATFORM_SOURCES ${COMMONDIR}/cd_sdl.c)
 
     # Resources
     set(RESOURCES ${COMMONDIR}/win32res.rc)
@@ -1018,44 +923,31 @@ elseif(UNIX)
     # do have FluidSynth, which is the only way to exercise it in a test.
     if(USE_SOUND AND PKG_CONFIG_FOUND AND USE_FLUIDSYNTH)
         pkg_check_modules(FLUIDSYNTH fluidsynth)
+    else()
+        set(FLUIDSYNTH_FOUND OFF)
     endif()
     if(USE_SOUND AND FLUIDSYNTH_FOUND)
-        list(APPEND PLATFORM_SOURCES ${COMMONDIR}/midi_fluid.c)
-        set(SOUNDFONT_SOURCES ${COMMONDIR}/soundfont.c)
-        include_directories(${FLUIDSYNTH_INCLUDE_DIRS})
         if(SOUNDFONT_PATH)
-            add_definitions(-DSOUNDFONT_PATH="${SOUNDFONT_PATH}")
             message(STATUS "FluidSynth MIDI: enabled (soundfont: ${SOUNDFONT_PATH})")
         else()
             message(STATUS "FluidSynth MIDI: enabled")
         endif()
     else()
-        list(APPEND PLATFORM_SOURCES ${COMMONDIR}/midi_nul.c)
         add_definitions(-D_NO_MIDIDRV)
         set(MIDI_CODEC_FALLBACK ON)
         message(STATUS "FluidSynth MIDI: not found, disabled")
     endif()
 
-    # CD Audio
-    list(APPEND PLATFORM_SOURCES
-        ${COMMONDIR}/cd_sdl.c
-        ${COMMONDIR}/cd_bsd.c
-        ${COMMONDIR}/cd_linux.c
-    )
 endif()
 
 #============================================================================
 # MIDI Fallback Codec (libTiMidity, vendored)
 #============================================================================
-# BGM runs MIDI as two tiers (see bgmusic.c): a MIDI driver first, then this
-# streamer codec.  It is compiled only where tier 1 is midi_nul.c, so it can
-# never displace FluidSynth or the Windows midiStream driver.  Pure C with no
-# external dependencies, which is why it -- and not FluidSynth -- can go to
-# WASM.  Reads the same SF2 file FluidSynth uses (libtimidity >= 0.2.8).
+# The libTiMidity codec is used only without a native MIDI driver.
+# The fallback also runs in the browser and uses the same SF2 files.
 if(USE_SOUND AND USE_CODEC_TIMIDITY AND MIDI_CODEC_FALLBACK)
     set(TIMIDITY_DIR ${LIBS_DIR}/timidity)
     list(APPEND SOUND_SOURCES
-        ${COMMONDIR}/snd_timidity.c
         ${TIMIDITY_DIR}/common.c
         ${TIMIDITY_DIR}/instrum.c
         ${TIMIDITY_DIR}/mix.c
@@ -1069,11 +961,9 @@ if(USE_SOUND AND USE_CODEC_TIMIDITY AND MIDI_CODEC_FALLBACK)
         ${TIMIDITY_DIR}/tables.c
         ${TIMIDITY_DIR}/timidity.c
     )
-    include_directories(${TIMIDITY_DIR})
     # Compiled straight into the executable, not linked as a DLL: keeps
     # TIMI_EXPORT empty instead of __declspec(dllimport) on Windows/OS2.
-    add_definitions(-DUSE_CODEC_TIMIDITY -DTIMIDITY_BUILD=1 -DTIMIDITY_STATIC=1)
-    set(SOUNDFONT_SOURCES ${COMMONDIR}/soundfont.c)
+    add_definitions(-DTIMIDITY_BUILD=1 -DTIMIDITY_STATIC=1)
     set(TIMIDITY_CODEC_ENABLED ON)
 else()
     set(TIMIDITY_CODEC_ENABLED OFF)
@@ -1092,7 +982,7 @@ endif()
 # #233 selects per-target archives so a port may use symbols that exist only
 # in its target, without forcing C shims to own an entire source file.
 set(RUST_ENGINE_COMMON_FEATURES
-    pr_exec_live
+    pr_exec_live engine_storage byteorder bspx sys_files host_string
     hashindex mathlib sizebuf crc link_ops msg_io strlcpy strlcat
     cvar zone cmd quakefs world_trace world_hull world_link world_move sv_move sv_phys sv_phys_push sv_phys_walk sv_phys_move)
 if(WIN32)
@@ -1100,11 +990,11 @@ if(WIN32)
 endif()
 # Only the listen host can recover with longjmp. Both standalone servers
 # terminate on VM failure; neither needs the client's return bridge.
-set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2)
-list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content)
-list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis render_state platform_input platform_web)
+set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2 cl_string texteff game_rules draw_charset cl_inlude)
+list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content chase cdaudio)
+list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis lightmap_policy render_state platform_input platform_web)
 if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window reflection)
 else()
     list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_web_soft)
 endif()
@@ -1114,11 +1004,36 @@ if("GL_DLSYM" IN_LIST CLIENT_DEFINITIONS)
         list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_vulkan)
     endif()
 endif()
+if(NOT USE_SOUND)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES silent_client)
+endif()
 if(USE_SOUND)
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES snd_mix snd_playback platform_audio)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES snd_mix playback_client platform_audio audio_runtime)
+    set(RUST_AUDIO_FEATURES mixer)
+    foreach(codec MP3 FLAC VORBIS OPUS UMX XMP FFMPEG)
+        if(USE_CODEC_${codec})
+            string(TOLOWER "${codec}" feature)
+            list(APPEND RUST_AUDIO_FEATURES ${feature})
+        endif()
+    endforeach()
+    if(USE_CODEC_XMP AND XMP_VERSION VERSION_LESS 4.5)
+        list(APPEND RUST_AUDIO_FEATURES xmp_legacy)
+    endif()
+    if(WIN32)
+        list(APPEND RUST_AUDIO_FEATURES winmm)
+    elseif(FLUIDSYNTH_FOUND)
+        list(APPEND RUST_AUDIO_FEATURES fluidsynth)
+    elseif(TIMIDITY_CODEC_ENABLED)
+        list(APPEND RUST_AUDIO_FEATURES timidity)
+    endif()
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_AUDIO_FEATURES})
     if(USE_ALSA_FOUND)
         list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_alsa)
     endif()
+elseif(WIN32)
+    # A standalone WinMM synth also works without a DMA mixer.
+    set(RUST_AUDIO_FEATURES winmm)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES audio_runtime winmm)
 endif()
 if(EMSCRIPTEN OR UNIX)
     list(APPEND RUST_ENGINE_CLIENT_FEATURES sys_unix net_bsd_h2 net_udp_h2)
@@ -1139,7 +1054,7 @@ list(APPEND RUST_ENGINE_H2DED_FEATURES h2ded_target)
 # server and h2ded.  hwsv's server is HexenWorld's own sv_main.c.
 # Slice D (connect/signon) rides along with C (datagrams): each needs only
 # sv_main_sound/sv_main_ents, and both share sv_main_target.c.
-set(RUST_ENGINE_H2_SERVER_FEATURES sv_main_sound sv_main_ents sv_main_datagram sv_main_connect)
+set(RUST_ENGINE_H2_SERVER_FEATURES debuglog cfgfile localization sv_main_sound sv_main_ents sv_main_datagram sv_main_connect)
 # E1 / slice E: the extended inventory, worldspawn sky, level name and
 # savegame helpers (sv_main_inv.rs); sv_main_target.c again.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_inv)
@@ -1156,7 +1071,7 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_lifecycle_h2 sv_user_h2 sv_input_
 # (#1152): SV_ParseEffect, SV_UpdateEffects, SV_SaveEffects,
 # SV_LoadLightstyles and SV_LoadEffects.  engine/rust/sv_effect_h2_target.c
 # carries its facts.  hwsv's effects are sv_effect_hw's (#1153).
-list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_effect_h2 host_save)
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_effect_h2 host_save sv_quakestats)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # world_trace_hw: hexenworld/server/world.c's hull traces report a bad node
@@ -1244,13 +1159,8 @@ function(engine_rs_attach tgt variant)
     file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/rust/link-libraries-${tgt}.txt
         CONTENT "$<TARGET_PROPERTY:${tgt},LINK_LIBRARIES>\n")
 
-    # The per-target shims still provide C-variadic entry points and target
-    # facts (including H2W_INTEGRATED's names); archives cannot replace those
-    # ABI or compile-time decisions.  zone_target.h stays the source of zone
-    # constants shared with zone.c.
+    # Remaining target facts and variadic entry points.
     target_sources(${tgt} PRIVATE
-        ${RUST_ENGINE_RS_DIR}/zone_target.c
-        ${RUST_ENGINE_RS_DIR}/cmd_target.c
         ${RUST_ENGINE_RS_DIR}/quakefs_target.c
         # The two C-variadic entry points, FS_ResolveCasePath (struct dirent),
         # and QuakeFS_TargetHostError, whose C name differs per build: H2W has
@@ -1259,13 +1169,6 @@ function(engine_rs_attach tgt variant)
         # The home folder, registry keys and ProgramData the Steam, GOG and
         # Epic Quake lookup starts from (quakestore.rs, #1186).
         ${RUST_ENGINE_RS_DIR}/quakefs_store.c
-        # HexenWorld transport storage and the remaining plain NET_SendPacket
-        # call from hwsv's C send path (the client uses the HWNET_ prefix).
-        ${RUST_ENGINE_RS_DIR}/net_udp_hw_target.c
-        # The same for the channel layer: net_drop under each target's name,
-        # the NOT_DEMOPLAYBACK predicate (cls exists in no dedicated binary),
-        # and the C-variadic Netchan_OutOfBandPrint.  See the file's header.
-        ${RUST_ENGINE_RS_DIR}/net_chan_target.c
         # The layouts hull selection reads -- edict_t, entvars_t, qmodel_t,
         # server_t -- are each target's own; this fills world_hull.rs's
         # table of offsets from them.  See world_target.h.
@@ -1312,12 +1215,6 @@ function(engine_rs_attach tgt variant)
     if(net_udp_h2 IN_LIST ARGN OR net_win_h2 IN_LIST ARGN)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/net_udp_h2_target.c)
     endif()
-
-    # rustc emits the archive's exported statics as local symbols on wasm32,
-    # so there the C owns their storage.  See the file's header.
-    if(EMSCRIPTEN)
-        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/wasm_globals.c)
-    endif()
 endfunction()
 
 # Combine all sources
@@ -1335,15 +1232,8 @@ endif()
 if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
     set(HW_CLIENT_NET_SOURCES
         ${ENGINE_TOP}/hexen2/cl_hw.c
-        ${RUST_ENGINE_RS_DIR}/pmove_target.c
-        ${RUST_ENGINE_RS_DIR}/pmovetst_target.c
     )
-    # net_udp.c and net_chan.c are not compiled here: HexenWorld's transport
-    # and its channel layer are ported.  The transport's C-visible storage and
-    # hwsv's NET_SendPacket come from engine/rust/net_udp_hw_target.c, and
-    # the channel's net_drop, its NOT_DEMOPLAYBACK predicate and its variadic
-    # Netchan_OutOfBandPrint from engine/rust/net_chan_target.c, both of which
-    # this target compiles itself.
+    # The Rust transport and channel use separate names from Hexen II.
     # Each target's archive contains the Huffman codec, which allocates its
     # tree with malloc in both the client and hwsv (the H2W_INTEGRATED C arm).
     list(APPEND CLIENT_DEFINITIONS H2W_INTEGRATED)
@@ -1355,7 +1245,6 @@ set(ALL_SOURCES
     ${CLIENT_SOURCES}
     ${COMMON_SOURCES}
     ${SOUND_SOURCES}
-    ${SOUNDFONT_SOURCES}
     ${PLATFORM_SOURCES}
     ${HW_CLIENT_NET_SOURCES}
 )
@@ -1484,8 +1373,7 @@ if(BUILD_TESTING)
     # header plus source text.
     add_executable(quake_stats_test tests/quake_stats_test.c)
     target_include_directories(quake_stats_test PRIVATE hexen2)
-    target_compile_definitions(quake_stats_test PRIVATE
-        QUAKE_STATS_TEST_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(quake_stats_test PRIVATE SERVERONLY)
     if(NOT MSVC)
         target_link_libraries(quake_stats_test PRIVATE m)
     endif()
@@ -1509,11 +1397,26 @@ if(BUILD_TESTING)
         target_link_libraries(anim_cycle_test PRIVATE m)
     endif()
     add_test(NAME anim_cycle COMMAND anim_cycle_test)
-    add_executable(language_test tests/language_test.c hexen2/cl_string.c
-        h2shared/host_string.c ${UHEXEN2_SHARED}/qsnprint.c)
+    # Keep standalone hosts independent of the full renderer and VM.
+    engine_rs_archive(runtime_tests sys_files host_string cl_string texteff game_rules reflection draw_charset sv_quakestats)
+    set(runtime_test_archive ${_rust_lib})
+    function(link_runtime_test target)
+        add_dependencies(${target} engine_rs_runtime_tests)
+        target_link_libraries(${target} PRIVATE ${runtime_test_archive})
+        # Each host supplies only the engine services its test exercises.
+        if(APPLE)
+            target_link_options(${target} PRIVATE -Wl,-dead_strip)
+        elseif(NOT MSVC)
+            target_link_options(${target} PRIVATE -Wl,--gc-sections)
+        endif()
+    endfunction()
+    link_runtime_test(quake_stats_test)
+    add_executable(language_test tests/language_test.c ${UHEXEN2_SHARED}/qsnprint.c)
+    link_runtime_test(language_test)
     target_compile_definitions(language_test PRIVATE WEBSOFT WEBQUAKE NO_SPLASHES)
     add_test(NAME language COMMAND language_test)
-    add_executable(game_rules_test tests/game_rules_test.c hexen2/game_rules.c)
+    add_executable(game_rules_test tests/game_rules_test.c)
+    link_runtime_test(game_rules_test)
     target_compile_definitions(game_rules_test PRIVATE WEBSOFT WEBQUAKE NO_SPLASHES)
     add_test(NAME game_rules COMMAND game_rules_test)
     # cl_muzzle's arithmetic and rules (#567): header-only.
@@ -1549,35 +1452,31 @@ if(BUILD_TESTING)
     add_test(NAME menu_pointer COMMAND menu_pointer_test)
     # Real loose-file lookup in temporary install/user trees (mkdtemp).
     if(UNIX)
-        add_executable(mod_package_test tests/mod_package_test.c
-            h2shared/sys_fopen.c ${UHEXEN2_SHARED}/qsnprint.c)
+        add_executable(mod_package_test tests/mod_package_test.c ${UHEXEN2_SHARED}/qsnprint.c)
+        link_runtime_test(mod_package_test)
         target_compile_definitions(mod_package_test PRIVATE SERVERONLY)
         add_test(NAME mod_package COMMAND mod_package_test)
     endif()
-    # scr_conchars_yellow's per-glyph swap: draw_charset.c includes no engine
-    # header, so the test links the real file.
-    add_executable(draw_charset_test tests/draw_charset_test.c h2shared/draw_charset.c)
+    add_executable(draw_charset_test tests/draw_charset_test.c)
+    link_runtime_test(draw_charset_test)
     target_include_directories(draw_charset_test PRIVATE h2shared)
     add_test(NAME draw_charset COMMAND draw_charset_test)
-    # jsHexen2 TextEff frame names, sequences and the blood screen's timing
-    # (#808): texteff.c includes no engine header either.
-    add_executable(texteff_test tests/texteff_test.c h2shared/texteff.c)
+    add_executable(texteff_test tests/texteff_test.c)
+    link_runtime_test(texteff_test)
     target_include_directories(texteff_test PRIVATE h2shared)
     if(NOT MSVC)
         target_link_libraries(texteff_test PRIVATE m)
     endif()
     add_test(NAME texteff COMMAND texteff_test)
-    # Cubemap chrome's strength rule, mask name, octahedral normal, normal
-    # matrix and cube basis (#31): envmap.c includes no engine header either.
-    add_executable(envmap_test tests/envmap_test.c h2shared/envmap.c)
+    add_executable(envmap_test tests/envmap_test.c)
+    link_runtime_test(envmap_test)
     target_include_directories(envmap_test PRIVATE h2shared ${UHEXEN2_SHARED})
     if(NOT MSVC)
         target_link_libraries(envmap_test PRIVATE m)
     endif()
     add_test(NAME envmap COMMAND envmap_test)
-    # Planar water reflection maths (#30): waterreflect.c includes no engine
-    # header, so the test links the real file.
-    add_executable(waterreflect_test tests/waterreflect_test.c h2shared/waterreflect.c)
+    add_executable(waterreflect_test tests/waterreflect_test.c)
+    link_runtime_test(waterreflect_test)
     target_include_directories(waterreflect_test PRIVATE h2shared)
     if(NOT MSVC)
         target_link_libraries(waterreflect_test PRIVATE m)
@@ -1654,15 +1553,11 @@ elseif(WIN32)
         winmm
         shell32     # CommandLineToArgvW
     )
+    target_link_libraries(${EXECUTABLE_NAME} PRIVATE userenv bcrypt ntdll)
 
     # Target codec packages discovered via pkg-config.
-    if(USE_CODEC_VORBIS AND VORBIS_FOUND)
-        target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${VORBIS_LIBRARIES})
-        target_include_directories(${EXECUTABLE_NAME} PRIVATE ${VORBIS_INCLUDE_DIRS})
-    endif()
     if(USE_CODEC_XMP AND XMP_FOUND)
         target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${XMP_LIBRARIES})
-        target_include_directories(${EXECUTABLE_NAME} PRIVATE ${XMP_INCLUDE_DIRS})
     endif()
     if(USE_CODEC_OPUS AND OPUS_FOUND)
         target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${OPUS_LIBRARIES})
@@ -1690,14 +1585,8 @@ elseif(UNIX)
     endif()
 
     # Codec libraries for Linux
-    if(USE_CODEC_VORBIS AND VORBIS_FOUND)
-        target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${VORBIS_LIBRARIES})
-        target_include_directories(${EXECUTABLE_NAME} PRIVATE ${VORBIS_INCLUDE_DIRS})
-    endif()
-    # FLAC/MP3: dr_flac/dr_mp3 are built-in, no external libraries to link
     if(USE_CODEC_XMP AND XMP_FOUND)
         target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${XMP_LIBRARIES})
-        target_include_directories(${EXECUTABLE_NAME} PRIVATE ${XMP_INCLUDE_DIRS})
     endif()
     if(USE_CODEC_OPUS AND OPUS_FOUND)
         target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${OPUS_LIBRARIES})
@@ -1706,14 +1595,12 @@ elseif(UNIX)
 endif()
 
 if(USE_SOUND AND USE_CODEC_FFMPEG)
-    target_compile_definitions(${EXECUTABLE_NAME} PRIVATE USE_CODEC_FFMPEG)
     target_link_libraries(${EXECUTABLE_NAME} PRIVATE PkgConfig::FFMPEG)
 endif()
 
 # FluidSynth MIDI
 if(USE_SOUND AND FLUIDSYNTH_FOUND)
     target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${FLUIDSYNTH_LIBRARIES})
-    target_include_directories(${EXECUTABLE_NAME} PRIVATE ${FLUIDSYNTH_INCLUDE_DIRS})
 endif()
 
 #============================================================================
@@ -1804,36 +1691,19 @@ else()
 
     set(HWSV_SOURCES
         # portable bits shared with every other target
-        ${UHEXEN2_SHARED}/q_endian.c
         ${UHEXEN2_SHARED}/qsnprint.c
-        # h2shared, compiled here with -DH2W.  cvar.c, zone.c and cmd.c are not
-        # compiled: all three are ported and live in the Rust archive, and none
-        # of them has an H2W arm that changes what is compiled into this target
-        # (cmd.c's H2W arm only selects a diagnostic).  The per-target values and
-        # predicates the ports need come from engine/rust/{zone,cmd}_target.c,
-        # which this target compiles with -DSERVERONLY.
+        # The Rust archive selects the dedicated HexenWorld policy.
         ${COMMONDIR}/common.c
         ${COMMONDIR}/miniz.c
-        ${COMMONDIR}/host_string.c
         ${COMMONDIR}/sv_model.c
-        ${COMMONDIR}/bspx.c
         ${SERVER_PHYSICS_SOURCES}
         ${COMMONDIR}/pr_cmds.c
         ${COMMONDIR}/pr_edict.c
         ${COMMONDIR}/pr_exec.c
-        # PR_FindBundleDir: hwsv falls back to the hwprogs.dat shipped
-        # beside it when the gamedir has none (#37).
-        ${COMMONDIR}/sys_exedir.c
-        # Sys_fopen: UTF-8 paths on Windows (#647).
-        ${COMMONDIR}/sys_fopen.c
         # HexenWorld's own shared layer.  info_str and huffman, like the
         # h2shared ports above, come from the Rust engine archive, and so do
-        # the transport and the channel: net_udp.c and net_chan.c are not
-        # compiled here. Only NET_SendPacket and the variadic
-        # Netchan_OutOfBandPrint still need plain names for C callers.
-        ${RUST_ENGINE_RS_DIR}/pmove_target.c
+        # the transport and channel, including their storage.
         ${RUST_ENGINE_RS_DIR}/sv_user_hw_target.c
-        ${RUST_ENGINE_RS_DIR}/pmovetst_target.c
         # the server proper
         # sv_effect.c is engine/rust/src/sv_effect_hw.rs (#1153)
         ${RUST_ENGINE_RS_DIR}/sv_effect_hw_target.c

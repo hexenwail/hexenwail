@@ -95,13 +95,6 @@ derived_map() {
 	cat <<-'EOF'
 	engine/rust/src/cmd.rs                engine/h2shared/cmd.c
 	engine/rust/src/crc.rs                common/crc.c
-	engine/rust/src/hcc_hash.rs             utils/hcc/crchash.h
-	engine/rust/src/tool_endian.rs          common/q_endian.c
-	engine/rust/src/tool_endian.rs          utils/common/byteordr.h
-	engine/rust/src/tool_cmd.rs             utils/common/cmdlib.c
-	engine/rust/src/tool_path.rs            utils/common/pathutil.c
-	engine/rust/src/tool_path.rs            utils/common/qdir.c
-	engine/rust/src/tool_io.rs              utils/common/util_io.h
 	engine/rust/src/cvar.rs               engine/h2shared/cvar.c
 	engine/rust/src/huffman.rs            engine/hexenworld/shared/huffman.c
 	engine/rust/src/info_str.rs           engine/hexenworld/shared/info_str.c
@@ -124,13 +117,46 @@ derived_map() {
 	engine/rust/src/net_ipv4.rs          engine/hexenworld/shared/net_udp.c
 	engine/rust/src/movement.rs          engine/hexenworld/shared/pmove.c
 	engine/rust/src/pmove.rs             engine/hexenworld/shared/pmove.c
-	engine/rust/src/pmove.rs             engine/h2shared/sv_phys.c
+	engine/rust/src/byteorder.rs         common/q_endian.c
+	engine/rust/src/bspx.rs              engine/h2shared/bspx.h
+	engine/rust/src/lightmap_policy.rs    engine/hexen2/render.h
+	engine/rust/src/lightmap_policy.rs    engine/h2shared/r_dlightmark.h
+	engine/rust/src/debuglog.rs           engine/h2shared/debuglog.h
+	engine/rust/audio/src/lib.rs          engine/h2shared/snd_wave.notice
+	engine/rust/audio/src/registry.rs     engine/h2shared/snd_codec.h
+	engine/rust/audio/src/umx.rs          engine/h2shared/snd_umx.notice
+	engine/rust/audio/src/opus.rs         engine/h2shared/snd_opus.notice
+	engine/rust/audio/src/tracker.rs       engine/h2shared/snd_xmp.notice
+	engine/rust/audio/src/xmp.rs           engine/h2shared/snd_xmp.notice
+	engine/rust/audio/src/soundfont.rs     engine/h2shared/soundfont.notice
+	engine/rust/audio/src/fluid.rs         engine/h2shared/midi_fluid.notice
+	engine/rust/audio/src/midi.rs          engine/h2shared/midi_drv.h
+	engine/rust/audio/src/midi.rs          engine/h2shared/q_sound.h
+	engine/rust/audio/src/sequence.rs      engine/h2shared/mid2strm.notice
+	engine/rust/audio/src/winmm.rs         engine/h2shared/midi_win.notice
+	engine/rust/audio/src/timidity.rs      engine/h2shared/snd_timidity.notice
+	engine/rust/audio/src/tracker.rs       engine/h2shared/snd_timidity.notice
+	engine/rust/audio/src/effects.rs       engine/h2shared/snd_mem.notice
+	engine/rust/src/chase.rs               engine/hexen2/chase.notice
+	engine/rust/src/cdaudio.rs             engine/h2shared/cd_linux.notice
+	engine/rust/src/cdaudio.rs             engine/h2shared/cd_bsd.notice
+	engine/rust/src/draw_charset.rs       engine/h2shared/draw_charset.h
+	engine/rust/src/host_string.rs       engine/h2shared/host_string.h
+	engine/rust/src/cl_string.rs         engine/hexen2/client.h
+	engine/rust/src/cfgfile.rs           engine/h2shared/cfgfile.h
+	engine/rust/src/texteff.rs           engine/h2shared/texteff.h
+	engine/rust/src/localization.rs      engine/h2shared/loc_core.h
+	engine/rust/src/sys_files.rs         engine/rust/sys_files/sys_files.notice
+	engine/rust/src/reflection.rs         engine/h2shared/envmap.h
+	engine/rust/src/reflection.rs         engine/h2shared/waterreflect.h
+	engine/rust/src/pmove.rs             engine/rust/sv_phys/tests/sv_phys_base_h2.c
 	engine/rust/src/pmove.rs             engine/rust/pmove/tests/serverdata.c
 	engine/rust/src/sv_redirect_hw.rs       engine/rust/sv_redirect_hw/tests/original.c
 	engine/rust/src/cl_hw_serverdata.rs     engine/rust/pmove/tests/serverdata.c
 	engine/rust/src/cl_entities_hw.rs       engine/rust/cl_entities_hw/tests/original.c
 	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_demo.rs              engine/hexen2/cl_demo.c
+	engine/rust/src/cl_demo.rs              engine/hexen2/client.h
 	engine/rust/src/cl_predict_hw.rs        engine/rust/cl_predict_hw/tests/original.inc
 	engine/rust/src/host_save.rs            engine/rust/host_save/tests/original.h
 	engine/rust/src/host_save.rs            engine/hexen2/host_cmd.c
@@ -182,10 +208,17 @@ derived_map() {
 	engine/rust/src/render_state.rs         engine/hexen2/r_alphasort.inc
 	engine/rust/src/render_state.rs         engine/hexen2/r_alias.c
 	engine/rust/src/snd_types.rs            engine/h2shared/q_sound.h
-	engine/rust/src/snd_mix.rs              engine/h2shared/snd_mix.c
-	engine/rust/src/snd_playback.rs         engine/h2shared/snd_dma.c
+	engine/rust/src/snd_mix.rs              engine/rust/snd_mix/tests/original.c
+	engine/rust/src/snd_playback.rs         engine/h2shared/snd_dma.notice
 	engine/rust/src/snd_playback.rs         engine/h2shared/snd_sys.h
-	engine/rust/src/snd_playback/music.rs   engine/h2shared/bgmusic.c
+	engine/rust/src/snd_playback/music.rs   engine/h2shared/bgmusic.notice
+	engine/rust/src/snd_playback/dma_client.rs    engine/h2shared/snd_dma.notice
+	engine/rust/src/snd_playback/music_client.rs  engine/h2shared/bgmusic.notice
+	engine/rust/src/snd_playback/midi.rs    engine/h2shared/midi_drv.h
+	engine/rust/src/snd_playback/midi.rs    engine/h2shared/bgmusic.notice
+	engine/rust/src/snd_playback/silent.rs  engine/h2shared/snd_null.notice
+	engine/rust/src/snd_playback/silent.rs  engine/h2shared/bgmnull_midi.notice
+	engine/rust/src/snd_playback/silent.rs  engine/h2shared/bgmnull_none.notice
 	engine/rust/src/platform_input.rs       engine/rust/platform_input/tests/original.c
 	engine/rust/src/platform_input/motion.rs engine/rust/platform_input/tests/original.c
 	engine/rust/src/platform_input/devices.rs engine/rust/platform_input/tests/original.c
@@ -213,10 +246,13 @@ derived_map() {
 	engine/rust/src/platform_loader.rs      engine/h2shared/gl_shader.c
 	engine/rust/src/platform_loader.rs      engine/h2shared/rg_device.c
 	engine/rust/src/platform_audio.rs       engine/rust/platform_audio/tests/sdl.c
+	engine/rust/src/platform_audio.rs       engine/rust/src/platform_audio/snd_sys.notice
+	engine/rust/src/cl_inlude.rs           engine/hexen2/cl_inlude.notice
 	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa.c
 	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa_funcs.h
 	engine/rust/src/host_tick.rs         engine/hexen2/host.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
+	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmove.h
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec.rs            common/pr_comp.h
 	engine/rust/src/pr_image.rs           engine/h2shared/pr_edict.c
@@ -244,13 +280,14 @@ derived_map() {
 	engine/rust/src/pr_exec/random.rs     engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec/random.rs     common/pr_comp.h
 	engine/rust/src/quakefs.rs             engine/h2shared/quakefs.c
+	engine/rust/src/fs_handle.rs           engine/h2shared/quakefs.c
 	engine/rust/src/quakestore.rs          engine/rust/quakestore/tests/original_steam.c
 	engine/rust/src/sizebuf.rs            engine/h2shared/sizebuf.c
 	engine/rust/src/sv_move.rs            engine/h2shared/sv_move.c
-	engine/rust/src/sv_phys.rs            engine/h2shared/sv_phys.c
-	engine/rust/src/sv_phys_push.rs       engine/h2shared/sv_phys.c
-	engine/rust/src/sv_phys_walk.rs       engine/h2shared/sv_phys.c
-	engine/rust/src/sv_phys_move.rs       engine/h2shared/sv_phys.c
+	engine/rust/src/sv_phys.rs            engine/rust/sv_phys/tests/sv_phys_base_h2.c
+	engine/rust/src/sv_phys_push.rs       engine/rust/sv_phys/tests/sv_phys_base_h2.c
+	engine/rust/src/sv_phys_walk.rs       engine/rust/sv_phys/tests/sv_phys_base_h2.c
+	engine/rust/src/sv_phys_move.rs       engine/rust/sv_phys/tests/sv_phys_base_h2.c
 	engine/rust/src/sv_main_sound.rs      engine/hexen2/sv_main.c
 	engine/rust/src/sv_center.rs          engine/hexen2/sv_main.c
 	engine/rust/src/sv_center.rs          engine/rust/sv_multicast_hw/tests/original.c
@@ -309,7 +346,7 @@ derived_map() {
 	engine/rust/src/strlcat.rs            common/strlcat.c
 	engine/rust/src/strlcpy.rs            common/strlcpy.c
 	engine/rust/src/wad.rs                engine/h2shared/wad.c
-	engine/rust/src/c_cast.rs             engine/h2shared/world.c
+	engine/rust/src/c_cast.rs             engine/rust/world_link/tests/world_link_h2.c
 	engine/rust/src/c_cast.rs             engine/hexen2/sv_main.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
@@ -321,11 +358,11 @@ derived_map() {
 	engine/rust/src/c_cast.rs             engine/rust/sv_ucmd_hw/tests/original.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_ccmds_hw/tests/original.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_user_hw/tests/sv_user_replay.c
-	engine/rust/src/world_hull.rs         engine/h2shared/world.c
-	engine/rust/src/world_link.rs         engine/h2shared/world.c
-	engine/rust/src/world_area.rs         engine/h2shared/world.c
-	engine/rust/src/world_move.rs         engine/h2shared/world.c
-	engine/rust/src/world_trace.rs        engine/h2shared/world.c
+	engine/rust/src/world_hull.rs         engine/rust/world_link/tests/world_link_h2.c
+	engine/rust/src/world_link.rs         engine/rust/world_link/tests/world_link_h2.c
+	engine/rust/src/world_area.rs         engine/rust/world_link/tests/world_link_h2.c
+	engine/rust/src/world_move.rs         engine/rust/world_link/tests/world_link_h2.c
+	engine/rust/src/world_trace.rs        engine/rust/world_link/tests/world_link_h2.c
 	engine/rust/src/zone.rs               engine/h2shared/zone.c
 	engine/rust/hashindex/src/lib.rs      engine/h2shared/hashindex.c
 	engine/rust/hashindex/src/ffi.rs      engine/h2shared/hashindex.c
@@ -334,20 +371,32 @@ derived_map() {
 	EOF
 }
 
-# Rust sources that translate no C file: the crate root that wires the ports
-# together, and the test-only host crates that compile crc.rs, strlcpy.rs, strlcat.rs and the ffi.rs of mathlib and hashindex for
-# their fixture replays (they only include the file, which carries the notices).  (build.rs
-# reads hufffreq.h as data at build time and is outside the src/ directories
-# this gate walks.)
+# Original crate roots wire modules into production or their test-only hosts.
+# The included modules carry their own notices. build.rs reads hufffreq.h
+# as data outside the src/ directories this gate walks.
 original_files() {
 	cat <<-'EOF'
 	engine/rust/src/lib.rs
+	engine/rust/audio/src/stream.rs
+	engine/rust/audio/src/ffmpeg.rs
+	engine/rust/src/game_rules.rs
+	engine/rust/src/sv_quakestats.rs
+	engine/rust/src/host_string/tables.rs
 	engine/rust/src/sv_pursuit.rs
 	engine/rust/crc/src/lib.rs
 	engine/rust/strlcpy/src/lib.rs
 	engine/rust/strlcat/src/lib.rs
 	engine/rust/huffman/src/lib.rs
 	engine/rust/info_str/src/lib.rs
+	engine/rust/sizebuf/src/lib.rs
+	engine/rust/link_ops/src/lib.rs
+	engine/rust/msg_io/src/lib.rs
+	engine/rust/wad/src/lib.rs
+	engine/rust/cvar/src/lib.rs
+	engine/rust/cl_entities_hw/src/lib.rs
+	engine/rust/cl_predict_hw/src/lib.rs
+	engine/rust/sv_redirect_hw/src/lib.rs
+	engine/rust/cl_demo/src/lib.rs
 	engine/rust/mathlib/replay/src/lib.rs
 	engine/rust/hashindex/replay/src/lib.rs
 	EOF

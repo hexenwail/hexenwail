@@ -22,6 +22,14 @@ pub(crate) struct AreaNode {
     pub solid_edicts: LinkC,
 }
 
+// One zero-initialized area tree per engine, shared with the C server.
+// All fields are numbers or nullable raw pointers. The single simulation
+// thread rebuilds the links in SV_ClearWorld before traversing them.
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+static mut sv_areanodes: [AreaNode; AREA_NODES] = unsafe { core::mem::zeroed() };
+
+#[cfg(not(feature = "engine_storage"))]
 extern "C" {
     static mut sv_areanodes: [AreaNode; AREA_NODES];
 }

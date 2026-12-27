@@ -2,26 +2,26 @@
 """Every file the engine opens goes through one UTF-8 path helper (#647).
 
 On Windows the engine's paths are UTF-8: sys_win.rs and Sys_GetExeDir
-(h2shared/sys_exedir.c) build them from
+(sys_files.rs) build them from
 GetCurrentDirectoryW / GetModuleFileNameW, and the Sys_* file calls decode
 them with CP_UTF8 for the W APIs.  The C runtime's fopen, open and stat read
 their path in the ANSI codepage instead, so one of them left on a path under
 a non-ASCII install directory fails, or opens some other file.  This pins:
 
-  - no bare fopen( in engine C outside sys_fopen.c, the helper, and a named
+  - no bare fopen( in engine C outside a named
     list of vendored headers (stb_image_write is pinned by
     test_stbiw_utf8.py; the others' file-open entry points are unused);
-  - the Rust archive's fopen externs link to Sys_fopen on Windows, and
-    nothing there calls _wfopen itself;
-  - sys_fopen.c's Windows half calls _wfopen / _wopen / _wstat64 on a CP_UTF8
+  - outside sys_files.rs the Rust archive's fopen externs link to Sys_fopen
+    on Windows, and nothing else calls _wfopen itself;
+  - sys_files.rs's Windows half calls _wfopen / _wopen / _wstat64 on a CP_UTF8
     conversion, the helpers are declared in sys.h, and the file is compiled
     into the Hexen II targets and hwsv;
   - Sys_GetExeDir uses the W calls and CP_UTF8; no Windows C adapter calls
     an ANSI-macro file API. scripts/check-rust-sys-win.sh exercises basedir
     and the strict UTF-8 / ANSI fallback against the three C originals;
-  - the open/stat/third-party stragglers: qconsole.log (debuglog.c), the Maps
-    menu's resume stat (menu.c), SF_FileExists (soundfont.c), and the paths
-    handed to libTiMidity, which opens with the ANSI fopen (snd_timidity.c);
+  - the open/stat/third-party stragglers: qconsole.log (debuglog.rs), the Maps
+    menu's resume stat (menu.c), SF_FileExists (soundfont.rs), and the paths
+    handed to libTiMidity, which opens with the ANSI fopen (timidity.rs);
   - the differential harnesses that compile cmd.c and quakefs.c define the
     Sys_fopen those now call.
 
@@ -31,38 +31,35 @@ that has gone blind fails here.  Stock python3, no compiler; extended.yml.
 
   python3 tools/test_sys_fopen_utf8.py
 """
+from functools import cache
 from pathlib import Path
 import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
-HELPER = "engine/h2shared/sys_fopen.c"
+HELPER = "engine/rust/src/sys_files.rs"
 SYS_H = "engine/h2shared/sys.h"
 CMAKE = "engine/CMakeLists.txt"
-EXEDIR = "engine/h2shared/sys_exedir.c"
 SYS_WIN = (
     "engine/hexen2/sys_win.c",
     "engine/hexen2/server/sys_win.c",
     "engine/hexenworld/server/sys_win.c",
     "engine/rust/sys_win_target.h",
 )
-DEBUGLOG = "engine/h2shared/debuglog.c"
+DEBUGLOG = "engine/rust/src/debuglog.rs"
 MENU = "engine/hexen2/menu.c"
-SOUNDFONT = "engine/h2shared/soundfont.c"
-TIMIDITY = "engine/h2shared/snd_timidity.c"
+SOUNDFONT = "engine/rust/audio/src/soundfont.rs"
+TIMIDITY = "engine/rust/audio/src/timidity.rs"
 HARNESSES = (
-    "engine/rust/cmd/tests/diff_harness.c",
-    "engine/rust/quakefs/tests/diff_harness.c",
+    "engine/rust/cmd/tests/native.c",
+    "engine/rust/quakefs/tests/session.c",
 )
 # Vendored single-header libraries, by name: a new one that calls fopen must
 # be looked at, not waved through by a pattern.
 VENDORED = {
     "engine/h2shared/stb_image.h",
     "engine/h2shared/stb_image_write.h",
-    "engine/h2shared/dr_wav.h",
-    "engine/h2shared/dr_mp3.h",
-    "engine/h2shared/dr_flac.h",
 }
 # Host-side test programs: they run on Linux CI, never ship.
 TEST_DIRS = re.compile(r"^engine/(tests|rust/[^/]+/tests)/")
@@ -73,6 +70,7 @@ ANSI_FILE_APIS = re.compile(
     r"FindNextFile)\s*\(")
 
 
+@cache
 def strip_c(t):
     """C source without comments or string/char literals, newlines kept."""
     out = []
@@ -99,6 +97,7 @@ def strip_c(t):
     return "".join(out)
 
 
+@cache
 def strip_rs(t):
     return re.sub(r"//[^\n]*", "", t)
 
@@ -136,7 +135,7 @@ def check(src):
 
     # 1. no bare fopen in engine C
     for path, text in src.items():
-        if not path.endswith((".c", ".h")) or path == HELPER or path in VENDORED:
+        if not path.endswith((".c", ".h")) or path in VENDORED or "fopen" not in text:
             continue
         if TEST_DIRS.match(path):
             continue
@@ -146,7 +145,9 @@ def check(src):
 
     # 2. the Rust archive: fopen externs resolve to Sys_fopen on Windows
     for path, text in src.items():
-        if not (path.startswith("engine/rust/src/") and path.endswith(".rs")):
+        if path == HELPER or not (path.startswith(("engine/rust/src/", "engine/rust/audio/src/")) and path.endswith(".rs")):
+            continue
+        if "fopen" not in text:
             continue
         t = strip_rs(text)
         for m in re.finditer(r"\bfn fopen\s*\(", t):
@@ -157,40 +158,36 @@ def check(src):
             f.append("%s: calls _wfopen itself instead of Sys_fopen" % path)
 
     # 3. the helper
-    helper = strip_c(src.get(HELPER, ""))
-    # the second PLATFORM_WINDOWS block; the first is the includes
-    i, j = helper.rfind("#if defined(PLATFORM_WINDOWS)"), helper.rfind("#else")
-    win = helper[i:j] if 0 <= i < j and helper.count("#if defined(PLATFORM_WINDOWS)") == 2 else ""
-    if not win:
-        f.append("%s: no PLATFORM_WINDOWS half" % HELPER)
-    else:
-        widen = c_block(win, "static widen_t Sys_Widen (") or ""
-        calls = re.findall(r"MultiByteToWideChar\(CP_UTF8, (\w+),", widen)
-        if len(calls) != 2 or set(calls) != {"MB_ERR_INVALID_CHARS"}:
-            f.append("%s: Sys_Widen does not size and decode paths as strict UTF-8" % HELPER)
-        for fn, call in (("FILE *Sys_fopen (", "_wfopen ("), ("int Sys_open (", "_wopen ("),
-                         ("int Sys_FileMTime (", "_wstat64 (")):
-            body = c_block(win, fn)
-            if body is None:
-                f.append("%s: Windows %s...) missing" % (HELPER, fn))
-            elif call + "wpath" not in body or "Sys_Widen(path" not in body:
-                f.append("%s: Windows %s...) does not call %s...) on the UTF-16 path" % (HELPER, fn, call))
-        body = c_block(win, "const char *Sys_NativePath (")
-        if body is None or "WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS" not in win \
-                or "GetShortPathNameW" not in body:
-            f.append("%s: Sys_NativePath does not convert to the ANSI codepage / 8.3 name" % HELPER)
+    helper = strip_rs(src.get(HELPER, ""))
+    win = c_block(helper, "#[cfg(windows)]\nmod platform") or ""
+    widen = c_block(win, "fn with_path<") or ""
+    calls = re.findall(r"MultiByteToWideChar\(CP_UTF8, (\w+),", widen)
+    if len(calls) != 2 or set(calls) != {"MB_ERR_INVALID_CHARS"}:
+        f.append("%s: with_path does not size and decode paths as strict UTF-8" % HELPER)
+    for fn, call in (("Sys_fopen", "_wfopen"), ("Sys_open", "_wopen"),
+                     ("Sys_FileMTime", "_wstat64")):
+        body = c_block(win, "fn " + fn + "(") or ""
+        if call + "(wpath," not in body or "with_path(path," not in body:
+            f.append("%s: Windows %s does not call %s on the UTF-16 path" % (HELPER, fn, call))
+    body = c_block(win, "fn Sys_NativePath(") or ""
+    if "WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS" not in win \
+            or "GetShortPathNameW" not in body or "to_acp(wpath," not in body:
+        f.append("%s: Sys_NativePath does not convert to the ANSI codepage / 8.3 name" % HELPER)
     hdr = strip_c(src.get(SYS_H, ""))
     for decl in ("FILE *Sys_fopen (const char *path, const char *mode);",
                  "int Sys_open (const char *path, int flags, int mode);",
-                 "int Sys_FileMTime (const char *path, time_t *mtime);",
+                 "int Sys_FileMTime (const char *path, int64_t *mtime);",
                  "const char *Sys_NativePath (const char *path, char *buf, size_t bufsize);"):
         if decl not in hdr:
             f.append("%s: missing %s" % (SYS_H, decl))
-    cm = src.get(CMAKE, "")
-    for name in ("COMMON_SOURCES", "HWSV_SOURCES"):
-        m = re.search(r"set\(%s\b(.*?)\n\s*\)" % name, cm, flags=re.S)
-        if not m or "${COMMONDIR}/sys_fopen.c" not in re.sub(r"#[^\n]*", "", m.group(1)):
-            f.append("%s: sys_fopen.c is not in %s" % (CMAKE, name))
+    cm = re.sub(r"#[^\n]*", "", src.get(CMAKE, ""))
+    common = re.search(r"set\(RUST_ENGINE_COMMON_FEATURES\b([^)]*)\)", cm)
+    if not common or "sys_files" not in common.group(1).split():
+        f.append("%s: sys_files is not in the common Rust archive features" % CMAKE)
+    for name in ("CLIENT", "H2DED", "HWSV"):
+        features = re.search(r"set\(RUST_ENGINE_%s_FEATURES\b([^)]*)\)" % name, cm)
+        if not features or "${RUST_ENGINE_COMMON_FEATURES}" not in features.group(1).split():
+            f.append("%s: %s lacks the common Rust archive features" % (CMAKE, name))
 
     # 4. the W calls that make the paths UTF-8 in the first place
     for path in SYS_WIN:
@@ -199,29 +196,26 @@ def check(src):
             f.append("%s: ANSI %s( takes a UTF-8 path, use the W form" % (path, m.group(1)))
         if re.search(r"\bWIN32_FIND_DATA\b", t):
             f.append("%s: WIN32_FIND_DATA is the ANSI find record" % path)
-    t = strip_c(src.get(EXEDIR, ""))
-    body = c_block(t, "const char *Sys_GetExeDir (")
+    body = c_block(win, "fn executable(")
     if body is None or "GetModuleFileNameW(" not in body or "WideCharToMultiByte(CP_UTF8," not in body:
-        f.append("%s: Sys_GetExeDir is not GetModuleFileNameW + CP_UTF8" % EXEDIR)
-    for m in ANSI_FILE_APIS.finditer(t):
-        f.append("%s: ANSI %s(, use the W form" % (EXEDIR, m.group(1)))
+        f.append("%s: Sys_GetExeDir is not GetModuleFileNameW + CP_UTF8" % HELPER)
+    for m in ANSI_FILE_APIS.finditer(win):
+        f.append("%s: ANSI %s(, use the W form" % (HELPER, m.group(1)))
 
     # 5. the stragglers
-    body = c_block(strip_c(src.get(DEBUGLOG, "")), "void LOG_Init (")
-    if body is None or "Sys_open (logfilename," not in body or re.search(r"(?<![\w])open\s*\(", body):
+    body = c_block(strip_rs(src.get(DEBUGLOG, "")), "fn LOG_Init(")
+    if body is None or "Sys_open(path.as_ptr().cast()," not in body or re.search(r"\b_?open\s*\(", body):
         f.append("%s: qconsole.log is not opened through Sys_open" % DEBUGLOG)
     body = c_block(strip_c(src.get(MENU, "")), "static void M_Maps_OpenSkill (")
     if body is None or "Sys_FileMTime (info, &mtime)" not in body or re.search(r"(?<![\w])stat\s*\(", body):
         f.append("%s: the resume check does not use Sys_FileMTime" % MENU)
-    if re.search(r"(?<![\w])stat\s*\(", strip_c(src.get(SOUNDFONT, ""))):
+    if re.search(r"(?<![\w])stat\s*\(", strip_rs(src.get(SOUNDFONT, ""))):
         f.append("%s: stat( takes the ANSI codepage on Windows" % SOUNDFONT)
-    t = strip_c(src.get(TIMIDITY, ""))
-    for m in re.finditer(r"\b(mid_init|mid_set_soundfont)\s*\(\s*(\w+)\s*\)", t):
-        if m.group(2) not in ("native", "timi_env", "NULL"):
-            f.append("%s: %s(%s) hands libTiMidity's ANSI fopen a UTF-8 path; pass Sys_NativePath's"
-                     % (TIMIDITY, m.group(1), m.group(2)))
-    if t.count("Sys_NativePath(") < 2:
-        f.append("%s: the soundfont and timidity.cfg paths are not both converted" % TIMIDITY)
+    t = strip_rs(src.get(TIMIDITY, ""))
+    for call, arg in (("mid_init", "path.as_ptr().cast()"), ("mid_set_soundfont", "sf2")):
+        native = r"let\s+native\s*=\s*Sys_NativePath\(\s*" + re.escape(arg) + r",[^;]*;"
+        if not re.search(native + r"[^{}]*?\b" + call + r"\(native\)", t):
+            f.append("%s: %s does not pass a native path to libTiMidity" % (TIMIDITY, call))
 
     # 6. the harnesses that compile the C originals
     for path in HARNESSES:
@@ -262,33 +256,33 @@ MUTANTS = [
      lambda s: sub(s, "engine/rust/src/quakefs.rs", "    fopen(path, mode)\n}",
                    "    _wfopen(path, mode)\n}")),
     ("Sys_fopen calls the ANSI fopen on Windows",
-     lambda s: sub(s, HELPER, "f = _wfopen (wpath, modebuf);", "f = fopen (path, mode);")),
+     lambda s: sub(s, HELPER, "_wfopen(wpath, wmode)", "fopen(path, mode)")),
     ("Sys_FileMTime stats the ANSI path on Windows",
-     lambda s: sub(s, HELPER, "rc = _wstat64 (wpath, &st);", "rc = _stat64 (path, &st);")),
+     lambda s: sub(s, HELPER, "_wstat64(wpath, p)", "_stat64(path, p)")),
     ("Sys_open opens the ANSI path on Windows",
-     lambda s: sub(s, HELPER, "fd = _wopen (wpath, flags, mode);", "fd = _open (path, flags, mode);")),
+     lambda s: sub(s, HELPER, "_wopen(wpath, flags, mode)", "open(path, flags, mode)")),
     ("UTF-8 decoding is lenient",
-     lambda s: sub(s, HELPER, "MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0)",
-                   "MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0)")),
+     lambda s: sub(s, HELPER, "MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,",
+                   "MultiByteToWideChar(CP_UTF8, 0,")),
     ("sys.h loses Sys_fopen",
      lambda s: sub(s, SYS_H, "FILE *Sys_fopen (const char *path, const char *mode);\n", "")),
-    ("hwsv does not compile sys_fopen.c",
-     lambda s: sub(s, CMAKE, "        ${COMMONDIR}/sys_fopen.c\n", "")),
+    ("hwsv does not compile sys_files",
+     lambda s: sub(s, CMAKE, "set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}",
+                   "set(RUST_ENGINE_HWSV_FEATURES")),
     ("hwsv Sys_FileType is ANSI",
      lambda s: add(s, SYS_WIN[2], s[SYS_WIN[2]] + "\nint attrs(void) { return GetFileAttributes(path); }\n")),
     ("h2ded find record is ANSI",
      lambda s: add(s, SYS_WIN[1], s[SYS_WIN[1]] + "\nWIN32_FIND_DATA data;\n")),
     ("exe dir is ANSI",
-     lambda s: sub(s, EXEDIR, "GetModuleFileNameW(NULL, wide, MAX_OSPATH)", "GetModuleFileName(NULL, exedir, MAX_OSPATH)")),
+     lambda s: sub(s, HELPER, "GetModuleFileNameW(null_mut(), wide,", "GetModuleFileName(null_mut(), dst,")),
     ("qconsole.log opened with the ANSI open",
-     lambda s: sub(s, DEBUGLOG, "Sys_open (logfilename,", "open (logfilename,")),
+     lambda s: sub(s, DEBUGLOG, "Sys_open(path.as_ptr().cast(),", "open(path.as_ptr().cast(),")),
     ("Maps menu stats the ANSI path",
      lambda s: sub(s, MENU, "Sys_FileMTime (info, &mtime) == 0", "stat (info, &mtime) == 0")),
     ("SF_FileExists stats the ANSI path",
-     lambda s: sub(s, SOUNDFONT, "return Sys_FileType(path) == FS_ENT_FILE;",
-                   "struct stat st; return stat(path, &st) == 0;")),
+     lambda s: sub(s, SOUNDFONT, "Sys_FileType(path) == FS_ENT_FILE", "stat(path, &mut st) == 0")),
     ("libTiMidity gets the UTF-8 timidity.cfg path",
-     lambda s: sub(s, TIMIDITY, "return mid_init(native);", "return mid_init(path);")),
+     lambda s: sub(s, TIMIDITY, "mid_init(native)", "mid_init(path.as_ptr().cast())")),
     ("libTiMidity gets the UTF-8 soundfont path",
      lambda s: sub(s, TIMIDITY, "mid_set_soundfont(native)", "mid_set_soundfont(sf2)")),
     ("quakefs harness loses its Sys_fopen stub",

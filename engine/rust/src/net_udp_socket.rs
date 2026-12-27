@@ -86,6 +86,11 @@ extern "C" {
     // Variadic even on arm64 macOS: the third argument goes on the stack.
     #[cfg(not(any(windows, feature = "net_win_h2")))]
     pub fn ioctl(fd: Socket, req: c_ulong, ...) -> c_int;
+    // std also imports close on Unix. Match its literal ABI, not just the
+    // calling convention that "system" resolves to on this platform.
+    #[cfg(not(any(windows, feature = "net_win_h2")))]
+    #[link_name = "close"]
+    pub fn close_socket(fd: Socket) -> c_int;
 }
 
 // "system" is C on Unix and the Winsock calling convention on Windows.
@@ -99,8 +104,8 @@ extern "system" {
     fn sendto(fd: Socket, buf: *const u8, len: BufferLen, flags: c_int,
               to: *const SockAddrIn, addrlen: SockLen) -> IoResult;
     fn getsockname(fd: Socket, out: *mut SockAddrIn, len: *mut SockLen) -> c_int;
-    #[cfg_attr(any(windows, feature = "net_win_h2"), link_name = "closesocket")]
-    #[cfg_attr(not(any(windows, feature = "net_win_h2")), link_name = "close")]
+    #[cfg(any(windows, feature = "net_win_h2"))]
+    #[link_name = "closesocket"]
     pub fn close_socket(fd: Socket) -> c_int;
     fn gethostname(name: *mut c_char, len: BufferLen) -> c_int;
     pub fn gethostbyname(name: *const c_char) -> *mut HostEnt;

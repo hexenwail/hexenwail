@@ -1,0 +1,769 @@
+register net_stats
+register net_stats
+register net_stats
+init 0
+init 1
+init 2
+register net_stats
+init 0
+init 1
+init 2
+register ban
+register test
+register test2
+listen 0 1
+listen 2 1
+listen 0 0
+listen 2 0
+shutdown 0
+shutdown 2
+register net_stats
+init 0
+init 1
+init 2
+register ban
+register test
+register test2
+allocate 0
+ net_stats:
+console 0: "unreliable messages sent   = 30\n"
+console 0: "unreliable messages recv   = 40\n"
+console 0: "reliable messages sent     = 10\n"
+console 0: "reliable messages received = 20\n"
+console 0: "packetsSent                = 11\n"
+console 0: "packetsReSent              = 22\n"
+console 0: "packetsReceived            = 33\n"
+console 0: "receivedDuplicateCount     = 44\n"
+console 0: "shortPacketCount           = 55\n"
+console 0: "droppedDatagrams           = 66\n"
+ net_stats *:
+console 0: "canSend =    1   \n"
+console 0: "sendSeq = 9999   "
+console 0: "recvSeq =   77   \n"
+console 0: "\n"
+console 0: "canSend =    0   \n"
+console 0: "sendSeq =   88   "
+console 0: "recvSeq =    0   \n"
+console 0: "\n"
+console 0: "canSend =    0   \n"
+console 0: "sendSeq =    0   "
+console 0: "recvSeq =    0   \n"
+console 0: "\n"
+ net_stats PLAYING:
+console 0: "canSend =    1   \n"
+console 0: "sendSeq = 9999   "
+console 0: "recvSeq =   77   \n"
+console 0: "\n"
+ net_stats idle:
+console 0: "canSend =    0   \n"
+console 0: "sendSeq =   88   "
+console 0: "recvSeq =    0   \n"
+console 0: "\n"
+ net_stats absent:
+free 0
+ ban:
+forward
+ ban:
+console 0: "Banning not active\n"
+ ban too many args:
+console 0: "BAN ip_address [mask]\n"
+ ban 10.0.0.7:
+ ban:
+console 0: "Banning 10.0.0.7 [255.255.255.255]\n"
+check 2
+read 22 14 10.0.0.7:29500
+write 22 10.0.0.7:29500 8000001c82596f752068617665206265656e2062616e6e65642e0a00
+result -1 size 0 overflow 0 cursor 14 badread 0
+ ban off:
+ ban:
+client 0: Banning 10.0.0.7 [255.255.255.255]
+ ban 10.0.0.0 255.255.255.0:
+ ban:
+client 0: Banning 10.0.0.0 [255.255.255.0]
+check 2
+read 22 14 10.0.0.7:29500
+write 22 10.0.0.7:29500 8000001c82596f752068617665206265656e2062616e6e65642e0a00
+result -1 size 0 overflow 0 cursor 14 badread 0
+ ban OfF:
+ ban:
+console 0: "Banning not active\n"
+check 2
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 -1 10.0.0.7:29500
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 3 10.0.0.7:29500
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 4 10.0.0.7:29500
+result -1 size 4 overflow 0 cursor 4 badread 0
+check 2
+read 22 5 10.0.0.7:29500
+result -1 size 5 overflow 0 cursor 4 badread 0
+check 2
+read 22 5 10.0.0.7:29500
+result -1 size 5 overflow 0 cursor 4 badread 0
+check 2
+read 22 5 10.0.0.7:29500
+result -1 size 5 overflow 0 cursor 5 badread 0
+check 2
+read 22 7 10.0.0.7:29500
+result -1 size 7 overflow 0 cursor 7 badread 0
+check 2
+read 22 7 10.0.0.7:29500
+result -1 size 7 overflow 0 cursor 7 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+local 22
+write 22 10.0.0.7:29500 800000238331302e302e302e313a323639303000546f7765720064656d6f3200020305
+result -1 size 0 overflow 0 cursor 13 badread 0
+check 2
+read 22 6 10.0.0.7:29500
+write 22 10.0.0.7:29500 8000001c8401416461002f000000fdffffff7d000000677565737400
+result -1 size 0 overflow 0 cursor 6 badread 0
+check 2
+read 22 6 10.0.0.7:29500
+result -1 size 6 overflow 0 cursor 6 badread 0
+check 2
+read 22 6 10.0.0.7:29500
+rule after ''
+write 22 10.0.0.7:29500 8000001285667261676c696d697400313200
+result -1 size 0 overflow 0 cursor 6 badread 0
+check 2
+read 22 15 10.0.0.7:29500
+rule after 'fraglimit'
+write 22 10.0.0.7:29500 8000001485686f73746e616d6500546f77657200
+result -1 size 0 overflow 0 cursor 15 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+rule after 'hostname'
+write 22 10.0.0.7:29500 8000000585
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+write 22 10.0.0.7:29500 8000001c82496e636f6d70617469626c652076657273696f6e2e0a00
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+allocate -1
+write 22 10.0.0.7:29500 80000016825365727665722069732066756c6c2e0a00
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+allocate 0
+open 0
+free 0
+result -1 size 14 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+allocate 0
+open 0
+connect 100 10.0.0.7:29500
+close 100
+free 0
+result -1 size 14 overflow 0 cursor 14 badread 0
+allocate 0
+check 2
+read 22 14 10.0.0.7:29500
+allocate 1
+open 0
+connect 101 10.0.0.7:29500
+local 101
+write 22 10.0.0.7:29500 800000098134120000
+result 1 size 0 overflow 0 cursor 14 badread 0
+socket 3 2 101 10.0.0.7:29500 10.0.0.7:29500 0.00
+check 2
+read 22 14 10.0.0.7:29500
+local 101
+write 22 10.0.0.7:29500 800000098134120000
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+NET_Close 1
+close 101
+free 1
+result -1 size 14 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+allocate 1
+open 0
+connect 102 10.0.0.7:29500
+local 102
+write 22 10.0.0.7:29500 800000098134120000
+result 1 size 0 overflow 0 cursor 14 badread 0
+socket 3 2 102 10.0.0.7:29500 10.0.0.7:29500 0.00
+check 2
+read 22 14 10.0.0.7:29501
+NET_Close 1
+close 102
+free 1
+result -1 size 14 overflow 0 cursor 14 badread 0
+free 0
+resolve missing
+result -1 size 14 overflow 0 cursor 14 badread 0
+menu 0 1 0 ''
+resolve remote
+open 0
+result -1 size 14 overflow 0 cursor 14 badread 0
+menu 0 1 0 ''
+resolve remote
+open 0
+allocate -1
+close 103
+menu
+result -1 size 14 overflow 0 cursor 14 badread 0
+menu 24 0 0 ''
+resolve remote
+open 0
+allocate 0
+connect 104 10.0.0.1:26900
+free 0
+close 104
+menu
+result -1 size 14 overflow 0 cursor 14 badread 0
+menu 24 0 0 ''
+resolve remote
+open 0
+allocate 0
+connect 105 10.0.0.1:26900
+console 0: "trying...\n"
+refresh
+status Connecting to remote...
+write 105 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 105 empty
+time 202.75
+tick
+read 105 empty
+time 203.25
+tick
+read 105 empty
+time 203.75
+tick
+read 105 empty
+time 204.25
+tick
+read 105 empty
+time 204.75
+console 0: "still trying...\n"
+refresh
+time 205.25
+retry Connecting to remote... (retry 1)
+write 105 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 105 empty
+time 205.75
+tick
+read 105 empty
+time 206.25
+tick
+read 105 empty
+time 206.75
+tick
+read 105 empty
+time 207.25
+tick
+read 105 empty
+time 207.75
+console 0: "still trying...\n"
+refresh
+time 208.25
+retry Connecting to remote... (retry 2)
+write 105 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 105 empty
+time 208.75
+tick
+read 105 empty
+time 209.25
+tick
+read 105 empty
+time 209.75
+tick
+read 105 empty
+time 210.25
+tick
+read 105 empty
+time 210.75
+console 0: "still trying...\n"
+refresh
+time 211.25
+console 0: "No Response\n"
+free 0
+close 105
+menu
+result -1 size 0 overflow 0 cursor 14 badread 0
+menu 24 0 1 'No Response'
+resolve remote
+open 0
+allocate 0
+connect 106 10.0.0.1:26900
+console 0: "trying...\n"
+refresh
+status Connecting to remote...
+write 106 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 106 -1 10.0.0.1:26900
+console 0: "Network Error\n"
+free 0
+close 106
+menu
+result -1 size 0 overflow 0 cursor 14 badread 0
+menu 24 0 1 'Network Error'
+resolve remote
+open 0
+allocate 0
+connect 107 10.0.0.1:26900
+console 0: "trying...\n"
+refresh
+status Connecting to remote...
+write 107 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 107 42 10.0.0.1:26900
+console 0: "abcdefghijklmnopqrstuvwxyz0123456789\n"
+free 0
+close 107
+menu
+result -1 size 42 overflow 0 cursor 42 badread 0
+menu 24 0 0 'abcdefghijklmnopqrstuvwxyz01234'
+resolve remote
+open 0
+allocate 0
+connect 108 10.0.0.1:26900
+console 0: "trying...\n"
+refresh
+status Connecting to remote...
+write 108 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 108 18 10.0.0.1:26900
+console 0: "Bad Response\n"
+free 0
+close 108
+menu
+result -1 size 18 overflow 0 cursor 5 badread 0
+menu 24 0 0 'Bad Response'
+resolve remote
+open 0
+allocate 0
+connect 109 10.0.0.1:26900
+console 0: "trying...\n"
+refresh
+status Connecting to remote...
+write 109 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 109 9 10.0.0.1:26900
+set port 4660
+reverse 10.0.0.1:26900
+console 0: "Connection accepted\n"
+time 211.75
+connect 109 10.0.0.1:4660
+console 0: "Connect to Game failed\n"
+free 0
+close 109
+menu
+result -1 size 9 overflow 0 cursor 9 badread 0
+menu 24 0 0 'Connect to Game failed'
+resolve remote
+open 0
+allocate 0
+connect 110 10.0.0.1:26900
+console 0: "trying...\n"
+refresh
+status Connecting to remote...
+write 110 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 110 9 10.0.0.1:26901
+console 0: "wrong reply address\n"
+console 0: "Expected: IPv4:69140a0000010000000000000000\n"
+console 0: "Received: IPv4:69150a0000010000000000000000\n"
+refresh
+time 212.25
+tick
+read 110 3 10.0.0.1:26900
+time 212.75
+tick
+read 110 4 10.0.0.1:26900
+time 213.25
+tick
+read 110 5 10.0.0.1:26900
+time 213.75
+tick
+read 110 5 10.0.0.1:26900
+time 214.25
+console 0: "still trying...\n"
+refresh
+time 214.75
+retry Connecting to remote... (retry 1)
+write 110 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 110 9 10.0.0.1:26900
+set port 4660
+reverse 10.0.0.1:26900
+console 0: "Connection accepted\n"
+time 215.25
+connect 110 10.0.0.1:4660
+result 0 size 9 overflow 0 cursor 9 badread 0
+socket 3 2 110 10.0.0.1:4660 remote 215.25
+menu 0 0 0 ''
+NET_Close 0
+close 110
+free 0
+resolve remote
+open 0
+allocate 0
+connect 111 10.0.0.1:26900
+console 0: "trying...\n"
+refresh
+status Connecting to remote...
+write 111 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 111 5 10.0.0.1:26900
+set port -1
+reverse 10.0.0.1:26900
+console 0: "Connection accepted\n"
+time 215.75
+connect 111 10.0.0.1:65535
+result 0 size 5 overflow 0 cursor 5 badread 1
+socket 3 2 111 10.0.0.1:65535 remote 215.75
+menu 0 0 0 ''
+NET_Close 0
+close 111
+free 0
+resolve remote
+open 0
+allocate 0
+connect 112 10.0.0.1:26900
+console 0: "trying...\n"
+refresh
+status Connecting to remote...
+write 112 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 112 empty
+time 216.25
+tick
+read 112 empty
+time 216.75
+tick
+read 112 empty
+time 217.25
+tick
+read 112 empty
+time 217.75
+tick
+read 112 empty
+time 218.25
+console 0: "still trying...\n"
+refresh
+time 218.75
+retry Connecting to remote... (retry 1)
+write 112 10.0.0.1:26900 8000000e01484558454e49490005
+tick
+read 112 9 10.0.0.1:26900
+set port 4660
+reverse 10.0.0.1:26900
+console 0: "Connection accepted\n"
+time 219.25
+connect 112 10.0.0.1:4660
+result 0 size 9 overflow 0 cursor 9 badread 0
+socket 3 2 112 10.0.0.1:4660 remote 219.25
+menu 0 0 0 ''
+NET_Close 0
+close 112
+free 0
+local 12
+write 12 10.0.0.255:26900 8000000e02484558454e49490005
+read 12 35 10.0.0.9:26901
+read 12 3 10.0.0.1:26900
+read 12 4 10.0.0.1:26900
+read 12 5 10.0.0.1:26900
+read 12 9 10.0.0.1:26900
+read 12 35 10.0.0.1:26900
+resolve 10.0.0.1:26900
+read 12 35 10.0.0.1:26900
+resolve 10.0.0.1:26900
+read 12 35 10.0.0.1:26900
+resolve 10.0.0.2:26900
+read 12 35 10.0.0.1:26900
+resolve 10.0.0.3:26900
+read 12 35 10.0.0.1:26900
+resolve 10.0.0.4:26900
+read 12 empty
+cache 0 Tower demo2 10.0.0.1:26900 2 3 3 2 10.0.0.1:26900
+cache 1 Tower0 demo2 10.0.0.2:26900 2 3 3 2 10.0.0.2:26900
+cache 2 Tower1 demo2 10.0.0.3:26900 2 3 3 2 10.0.0.3:26900
+cache 3 *Tower demo2 10.0.0.4:26900 2 3 3 2 10.0.0.4:26900
+result -1 size 35 overflow 0 cursor 35 badread 0
+local 12
+read 12 35 10.0.0.1:26900
+resolve 10.0.0.5:26900
+read 12 35 10.0.0.1:26900
+resolve 10.0.0.6:26900
+read 12 35 10.0.0.1:26900
+resolve 10.0.0.7:26900
+read 12 35 10.0.0.1:26900
+resolve 10.0.0.8:26900
+read 12 35 10.0.0.1:26900
+read 12 empty
+cache 0 Tower demo2 10.0.0.1:26900 2 3 3 2 10.0.0.1:26900
+cache 1 Tower0 demo2 10.0.0.2:26900 2 3 3 2 10.0.0.2:26900
+cache 2 Tower1 demo2 10.0.0.3:26900 2 3 3 2 10.0.0.3:26900
+cache 3 *Tower demo2 10.0.0.4:26900 2 3 3 2 10.0.0.4:26900
+cache 4 Tower2 demo2 10.0.0.5:26900 2 3 3 2 10.0.0.5:26900
+cache 5 Tower3 demo2 10.0.0.6:26900 2 3 3 2 10.0.0.6:26900
+cache 6 Tower4 demo2 10.0.0.7:26900 2 3 3 2 10.0.0.7:26900
+cache 7 Tower5 demo2 10.0.0.8:26900 2 3 3 2 10.0.0.8:26900
+result -1 size 35 overflow 0 cursor 35 badread 0
+ test unknown:
+resolve unknown
+ test2 unknown:
+resolve unknown
+ test remote:
+resolve remote
+open 0
+ test2 remote:
+resolve remote
+open 0
+ test2 Tower0:
+open 0
+write 113 10.0.0.2:26900 800000060400
+schedule 0.050000000000000003
+ test2 remote:
+ test tOwEr:
+open 0
+write 114 10.0.0.1:26900 800000060300
+write 114 10.0.0.1:26900 800000060301
+write 114 10.0.0.1:26900 800000060302
+schedule 0.10000000000000001
+ test remote:
+poll 219.300
+read 113 empty
+schedule 0.050000000000000003
+result -1 size 0 overflow 0 cursor 35 badread 0
+poll 219.350
+read 113 18 10.0.0.4:1111
+console 0: "fraglimit         12              \n"
+write 113 10.0.0.4:1111 8000000f04667261676c696d697400
+schedule 0.050000000000000003
+result -1 size 0 overflow 0 cursor 18 badread 0
+fatal Unexpected response to Player Info request
+poll 219.375
+read 114 28 10.0.0.1:26900
+console 0: "Ada\n  frags: -3  colors:2 15  time:2\n  guest\n"
+read 114 28 10.0.0.1:26900
+console 0: "Ada\n  frags: -3  colors:2 15  time:2\n  guest\n"
+read 114 5 10.0.0.1:26900
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 4 badread 0
+poll 219.400
+read 113 5 10.0.0.1:26900
+close 113
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 219.475
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 219.575
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 219.675
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 219.775
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 219.875
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 219.975
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 220.075
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 220.175
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 220.275
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 220.375
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 220.475
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 220.575
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 220.675
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 220.775
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 220.875
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 220.975
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 221.075
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 221.175
+read 114 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 221.275
+read 114 empty
+close 114
+result -1 size 5 overflow 0 cursor 5 badread 1
+ test2 remote:
+resolve remote
+open 0
+write 115 10.0.0.1:26900 800000060400
+schedule 0.050000000000000003
+poll 221.325
+read 115 9 10.0.0.1:26900
+console 0: "Unexpected response to Rule Info request\n"
+close 115
+result -1 size 9 overflow 0 cursor 5 badread 0
+ test2 remote:
+resolve remote
+open 0
+write 116 10.0.0.1:26900 800000060400
+schedule 0.050000000000000003
+poll 221.375
+read 116 4 10.0.0.1:26900
+console 0: "Unexpected response to Rule Info request\n"
+close 116
+result -1 size 4 overflow 0 cursor 4 badread 0
+ test Tower:
+resolve Tower
+ test remote:
+resolve remote
+open 0
+write 117 10.0.0.1:26900 800000060300
+write 117 10.0.0.1:26900 800000060301
+write 117 10.0.0.1:26900 800000060302
+write 117 10.0.0.1:26900 800000060303
+write 117 10.0.0.1:26900 800000060304
+write 117 10.0.0.1:26900 800000060305
+write 117 10.0.0.1:26900 800000060306
+write 117 10.0.0.1:26900 800000060307
+write 117 10.0.0.1:26900 800000060308
+write 117 10.0.0.1:26900 800000060309
+write 117 10.0.0.1:26900 80000006030a
+write 117 10.0.0.1:26900 80000006030b
+write 117 10.0.0.1:26900 80000006030c
+write 117 10.0.0.1:26900 80000006030d
+write 117 10.0.0.1:26900 80000006030e
+write 117 10.0.0.1:26900 80000006030f
+schedule 0.10000000000000001
+ test2 remote:
+resolve remote
+open 0
+write 118 10.0.0.1:26900 800000060400
+schedule 0.050000000000000003
+shutdown 2
+poll 221.425
+read 118 5 10.0.0.1:26900
+close 118
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 221.475
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 221.575
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 221.675
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 221.775
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 221.875
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 221.975
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 222.075
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 222.175
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 222.275
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 222.375
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 222.475
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 222.575
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 222.675
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 222.775
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 222.875
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 222.975
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 223.075
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 223.175
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 223.275
+read 117 empty
+schedule 0.10000000000000001
+result -1 size 5 overflow 0 cursor 5 badread 1
+poll 223.375
+read 117 empty
+close 117
+result -1 size 5 overflow 0 cursor 5 badread 1

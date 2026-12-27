@@ -191,7 +191,7 @@ lines and portals' 562. Siege has its own table. No pak ships one.
 
 A legacy install (retail `data1` plus `hw/pak4.pak`) needs no extra file.
 Both `hwsv` and the client carry HW's and Siege's tables compiled in
-(`engine/h2shared/hw_strings_data.h`, generated from `gamecode/res/` by
+(`engine/rust/src/host_string/tables.rs`, generated from `gamecode/res/` by
 `scripts/gen_hw_strings.py`; CI fails if it goes stale). A copy on disk still
 wins, so a mod can edit its table. The lookup order:
 

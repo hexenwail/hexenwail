@@ -1,0 +1,11 @@
+[package]
+name = "sv-main-hw-packets-replay"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-2.0-or-later"
+autotests = false
+
+[[test]]
+name = "packets"
+path = "tests/replay.rs"

@@ -13,30 +13,20 @@ static int same_words(const float *rust)
 
 static void compare_ops(float *rust, int len)
 {
-	memcpy(rust, pr_globals, sizeof(server_image.words));
 	/* No parameters or locals. Returning the return slots to themselves
 	 * leaves every payload word observable, including the result slots. */
 	ins(len + 1, OP_RETURN, OFS_RETURN, 0, 0);
-	run_vm(1);
-	CHECK(pr_functions[1].profile == len + 1);
-	const dstatement_t *code = pr_statements + 1;
-	struct outcome result = VM_RunFlow(rust, progs->numglobals, pr_statements, len + 2, 0);
-	CHECK(!result.status && result.pc == len + 1 && result.steps == len + 1);
-	if (!same_words(rust)) {
-		for (int i = 0; i < len; i++)
-			fprintf(stderr, TARGET " %s %d %d %d\n", pr_opnames[code[i].op],
-			        code[i].a, code[i].b, code[i].c);
-		for (int i = 0; i < progs->numglobals; i++) {
-			uint32_t c_word, rust_word;
-			memcpy(&c_word, pr_globals + i, sizeof(c_word));
-			memcpy(&rust_word, rust + i, sizeof(rust_word));
-			if (c_word != rust_word) {
-				fprintf(stderr, TARGET " global %d: C %08x, Rust %08x\n", i, c_word, rust_word);
-				break;
-			}
-		}
-		exit(1);
+	if (generating) {
+		run_vm(1);
+		CHECK(pr_functions[1].profile == len + 1);
+	} else {
+		struct outcome result = VM_RunFlow(pr_globals, progs->numglobals, pr_statements, len + 2, 0);
+		CHECK(!result.status && result.pc == len + 1 && result.steps == len + 1);
 	}
+	printf("ops %d %d %016llx\n", pr_statements[1].op, len,
+	       digest(pr_globals, sizeof(server_image.words)));
+	/* The two corruption probes below need a private copy of the result. */
+	memcpy(rust, pr_globals, sizeof(server_image.words));
 }
 
 static void test_ops(void)
@@ -131,7 +121,7 @@ static void test_ops(void)
 		}
 	}
 	ins(1, 65535, 0, 0, 0);
-	CHECK(VM_RunFlow(rust, progs->numglobals, pr_statements, 2, 0).status == 2);
+	if (!generating) CHECK(VM_RunFlow(rust, progs->numglobals, pr_statements, 2, 0).status == 2);
 	printf(TARGET ": %d arithmetic, %d store, 12 string and 24 handle cases passed; rejected wrong zero sign, "
 	       "snapshot copy and unsupported opcode\n", math_cases, store_cases);
 }

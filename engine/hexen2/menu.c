@@ -5826,7 +5826,7 @@ static const struct
 };
 
 /* bgm_extmusic tells only the two midi states apart; callers pass the
- * boolean bgmusic.c reads (value != 0), so 0.5 is ALL CODECS, as it plays.
+ * boolean the music player reads (value != 0), so 0.5 is ALL CODECS, as it plays.
  * An unknown bgmtype draws as MIDI ONLY, as it always has. */
 static int M_MusicType_Index (const char *type, int extmusic)
 {
@@ -11011,7 +11011,9 @@ static void M_Quit_Draw (void)
 			{
 				MaxLines = MAX_LINES2_MP;
 				LineText = Credit2TextMP;
+#ifndef _NO_SOUND
 				BGM_PlayCDtrack (12, false);
+#endif
 			}
 			else
 			{
@@ -12470,9 +12472,9 @@ which is why this step has no counterpart in Ironwail's ExtraMaps and why a
 straight port of it lists a column of three-digit numbers.
 
 The engine's own table (Host_LoadStrings / Host_GetString) is NOT usable
-here.  It is loaded only when a map spawns -- cl_parse.c:687, sv_main.c:2958,
-cl_inlude.c:141, and nowhere in Host_Init -- so at the main menu, which is
-exactly where you browse for a map to load, host_string_count is 0.  Calling
+here.  It is loaded when a map spawns or the mission pack intro starts,
+not in Host_Init, so at the main menu, which is exactly where you browse
+for a map to load, host_string_count is 0.  Calling
 Host_LoadStrings from the menu to fix that would be worse: it allocates on
 the hunk, which the next map load resets underneath it, and it Host_Errors on
 a missing file, which is not an acceptable way for a menu to behave.
@@ -12947,7 +12949,7 @@ static time_t	mapskill_lastplayed;	/* 0: unknown */
 static void M_Maps_OpenSkill (const mapentry_t *e)
 {
 	char		info[MAX_OSPATH];
-	time_t		mtime;
+	int64_t		mtime;
 	int		error_state;
 
 	q_strlcpy (mapskill_name, e->name, sizeof(mapskill_name));

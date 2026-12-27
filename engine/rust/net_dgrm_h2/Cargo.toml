@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[package]
+name = "net-dgrm-h2-replay"
+version = "0.0.0"
+edition = "2021"
+publish = false
+autotests = false
+
+# The engine archive has its own panic handler. Invoke it via the C ABI
+# executables passed by tests/replay{,_control}.sh, never a second Rust port.
+[[test]]
+name = "replay"
+path = "tests/replay.rs"

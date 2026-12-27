@@ -700,3 +700,7 @@ pub extern "C" fn hw_window_mouse(enabled: i32, previous: i32, paused: i32) -> i
         if enabled == 0 { 0 } else if paused != 0 { -1 } else { 1 }
     } else if enabled == previous { 0 } else if enabled != 0 { 1 } else { -1 }
 }
+
+#[cfg(test)]
+#[path = "../platform_window/tests/replay.rs"]
+mod replay;
