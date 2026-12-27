@@ -5,7 +5,7 @@
  * map/tests/spawn.sh builds this three times, once per way the engine
  * compiles sv_main.c: -DSERVERONLY (h2ded), -DGLQUAKE (hexenwail, gles) and
  * -DWEBSOFT (the web software renderer), each with the real
- * engine/rust/sv_main_target.c and engine/rust/sv_main_variadic.c compiled
+ * engine/rust/sv_main_target.c compiled
  * the same way. Only release replay links the Rust archive. The fixture's
  * SV_SpawnServer goes in renamed to c_SV_SpawnServer; its three static
  * helpers are reached through c_ref_spawn.c's doors, and the Rust's through
@@ -17,8 +17,7 @@
  * (Host_ClearMemory zeroes sv, Hunk_AllocName hands out arena memory, the
  * cvar setters set the cvar, PR_LoadProgs installs the case's progs,
  * ED_LoadFromFile the case's map_checks census, SV_CreateBaseline the case's
- * signon sizes, ...).  CON_Printf records every console line with its flag;
- * SV_PrintMapCheck is the real C, so the checklist text goes through it.
+ * signon sizes, ...). CON_Printf records every console line with its flag.
  *
  * Four kinds of case:
  *   spawn      SV_SpawnServer (sometimes twice, a changelevel), forked once
@@ -46,6 +45,7 @@
 #include "q_ctype.h"
 #include "filenames.h"
 #include "sv_main_target.h"
+#include "mapcheck.h"
 
 #include <math.h>
 #include <signal.h>
@@ -85,9 +85,8 @@ int		SvMainSpawn_TestMapCheckThresh (int current, int target);
 void		SvMainSpawn_TestMapCheckTitle (char *out, size_t outsize, const char *in);
 void		SvMainSpawn_TestPrintMapChecklist (void);
 size_t		SvMainSpawnFacts_sizeof (void);
-size_t		SvMainSpawnFacts_offsetof_movetype_push (void);
-size_t		SvMainSpawnFacts_offsetof_qmodel_name (void);
-size_t		SvMainSpawnFacts_offsetof_texture_height (void);
+size_t		SvMainSpawnFacts_offsetof_flush_textures (void);
+int SvMain_CheckModelLayout (const size_t *offsets);
 
 /* ---- the engine's storage ---- */
 server_t	sv;
@@ -949,14 +948,6 @@ static int check_facts (void)
 {
 	const sv_main_spawn_facts_t *f = &SvMainSpawn_TargetFacts;
 	int bad = 0;
-#define CKI(name, expect) \
-	if (f->name != (expect)) { \
-		printf ("facts mismatch: %s = %d, header says %d\n", \
-			#name, (int)f->name, (int)(expect)); bad = 1; }
-#define CKZ(name, expect) \
-	if (f->name != (size_t)(expect)) { \
-		printf ("facts mismatch: %s = %zu, header says %zu\n", \
-			#name, f->name, (size_t)(expect)); bad = 1; }
 #define MS(type, member)	sizeof (((type *)0)->member)
 	if ((f->loading != NULL) != HARNESS_CLIENT)
 		bad = 1;
@@ -966,49 +957,35 @@ static int check_facts (void)
 	if (f->flush_textures != NULL)
 #endif
 		bad = 1;
-	CKI (print_normal, _PRINT_NORMAL);
-	CKI (print_devel, _PRINT_DEVEL);
-	CKI (print_safe, _PRINT_SAFE);
-	CKI (mapcheck_failed, MAPCHECK_FAILED);
-	CKI (mapcheck_partial, MAPCHECK_PARTIAL);
-	CKI (mapcheck_ok, MAPCHECK_OK);
-	CKI (mapcheck_na, MAPCHECK_NA);
-	CKI (max_ospath, MAX_OSPATH);
-	CKI (solid_bsp, SOLID_BSP);
-	CKI (movetype_push, MOVETYPE_PUSH);
-	CKZ (qmodel_name, offsetof (qmodel_t, name));
-	CKZ (qmodel_numsubmodels, offsetof (qmodel_t, numsubmodels));
-	CKZ (qmodel_lightdata, offsetof (qmodel_t, lightdata));
-	CKZ (qmodel_visdata, offsetof (qmodel_t, visdata));
 #if HARNESS_CLIENT
-	CKZ (qmodel_numtextures, offsetof (qmodel_t, numtextures));
-	CKZ (qmodel_textures, offsetof (qmodel_t, textures));
-	CKZ (texture_name, offsetof (texture_t, name));
-	CKZ (texture_width, offsetof (texture_t, width));
-	CKZ (texture_height, offsetof (texture_t, height));
 	if (MS (texture_t, width) != sizeof (unsigned int) || MS (texture_t, height) != sizeof (unsigned int)) {
 		printf ("facts mismatch: texture_t width/height are not unsigned int\n"); bad = 1; }
-#else
-	CKZ (qmodel_numtextures, 0);
-	CKZ (qmodel_textures, 0);
-	CKZ (texture_name, 0);
-	CKZ (texture_width, 0);
-	CKZ (texture_height, 0);
 #endif
 	if (sizeof (entvars_t) % 4 != 0) {
 		printf ("facts mismatch: entvars_t is not a whole number of fields\n"); bad = 1; }
 	/* the Rust struct's layout against this one */
 #ifndef ORIGINAL
-	if (SvMainSpawnFacts_sizeof () != sizeof (sv_main_spawn_facts_t) ||
-	    SvMainSpawnFacts_offsetof_movetype_push () != offsetof (sv_main_spawn_facts_t, movetype_push) ||
-	    SvMainSpawnFacts_offsetof_qmodel_name () != offsetof (sv_main_spawn_facts_t, qmodel_name) ||
-	    SvMainSpawnFacts_offsetof_texture_height () != offsetof (sv_main_spawn_facts_t, texture_height)) {
-		printf ("facts mismatch: the Rust SvMainSpawnFacts layout differs from sv_main_spawn_facts_t\n");
+	const size_t offsets[] = {
+		offsetof (qmodel_t, numsubmodels), offsetof (qmodel_t, numleafs),
+		offsetof (qmodel_t, visdata), offsetof (qmodel_t, lightdata), offsetof (qmodel_t, entities),
+#if HARNESS_CLIENT
+		offsetof (qmodel_t, numtextures), offsetof (qmodel_t, textures),
+#else
+		0, 0,
+#endif
+#if HARNESS_CLIENT && defined(GLQUAKE)
+		offsetof (qmodel_t, ex_flags), offsetof (qmodel_t, glow_settings)
+#else
+		0, 0
+#endif
+	};
+	if (!SvMain_CheckModelLayout (offsets) ||
+	    SvMainSpawnFacts_sizeof () != sizeof (sv_main_spawn_facts_t) ||
+	    SvMainSpawnFacts_offsetof_flush_textures () != offsetof (sv_main_spawn_facts_t, flush_textures)) {
+		printf ("facts mismatch: Rust model or spawn layout differs from target\n");
 		bad = 1;
 	}
 #endif
-#undef CKI
-#undef CKZ
 #undef MS
 	if (!bad)
 		printf ("layouts: sv_main_spawn facts match the headers (%s)\n", HARNESS_CONFIG);

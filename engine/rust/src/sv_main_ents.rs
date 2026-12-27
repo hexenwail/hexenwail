@@ -169,9 +169,7 @@ accessor!(SvMainEnts_ClientFrames_sizeof, core::mem::size_of::<ClientFrames>());
 accessor!(SvMainEnts_ClientFrames_offsetof_count, core::mem::offset_of!(ClientFrames, count));
 accessor!(SvMainEnts_ClientState2_sizeof, core::mem::size_of::<ClientState2>());
 
-/// printsys.h: Con_Printf is _PRINT_NORMAL, Con_DPrintf _PRINT_DEVEL.
-const PRINT_NORMAL: c_uint = 0;
-const PRINT_DEVEL: c_uint = 2;
+use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
 #[cfg(feature = "sv_main_connect")]
 use crate::sv_main_connect::SV_ModelIndex;
@@ -181,8 +179,6 @@ extern "C" {
 }
 
 extern "C" {
-    static SvMain_ModelNumleafs: usize;
-
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
@@ -213,7 +209,7 @@ static mut FAT_PVS: [u8; visibility::CAPACITY] = [0; visibility::CAPACITY];
 /// `org`.
 unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
     let world = sv.map.worldmodel.cast::<u8>();
-    let numleafs = *world.add(SvMain_ModelNumleafs).cast::<c_int>();
+    let numleafs = crate::sv_model_h2::numleafs(world);
     let n = numleafs.wrapping_add(31) >> 3;
     if n as usize > visibility::CAPACITY {
         Host_Error(

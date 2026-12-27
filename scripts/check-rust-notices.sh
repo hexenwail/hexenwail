@@ -330,6 +330,9 @@ derived_map() {
 	engine/rust/src/sv_map_h2.rs            engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_map_h2.rs            engine/hexen2/server.h
 	engine/rust/src/sv_map_h2.rs            engine/hexen2/effects.h
+	engine/rust/src/sv_model_h2.rs          engine/h2shared/model.h
+	engine/rust/src/sv_model_h2.rs          engine/h2shared/sv_model.h
+	engine/rust/src/sv_model_h2.rs          engine/h2shared/gl_model.h
 	engine/rust/src/sv_ents_hw.rs         engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
 	engine/rust/src/sv_main_hw.rs         engine/hexenworld/server/sv_main.c
 	engine/rust/src/sv_user_h2.rs         engine/rust/sv_user_h2/tests/original.c

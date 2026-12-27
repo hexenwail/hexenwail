@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // SV_SpawnServer's edict setup, shared by Hexen II (sv_main.c) and
-// HexenWorld (sv_init.c). Each parent supplies its own C layout facts.
+// HexenWorld (sv_init.c). The world uses the same QuakeC values in both.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
-use super::{facts, EDICT_NUM, PR_SetEngineString};
+use super::{EDICT_NUM, PR_SetEngineString};
 use core::ffi::{c_char, c_float, c_int};
 
 /// Reserve world, player and temporary slots before looking up any edict.
@@ -36,10 +36,11 @@ pub(super) unsafe fn init_world(
     movetype: *mut c_float,
     model_name: *const c_char,
 ) {
-    let f = facts();
+    const SOLID_BSP: c_float = 4.0;
+    const MOVETYPE_PUSH: c_float = 7.0;
     *free = 0;
     *model = PR_SetEngineString(model_name);
     *modelindex = 1.0;
-    *solid = f.solid_bsp as c_float;
-    *movetype = f.movetype_push as c_float;
+    *solid = SOLID_BSP;
+    *movetype = MOVETYPE_PUSH;
 }

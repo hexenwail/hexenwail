@@ -115,7 +115,8 @@
 // item-loop refusal changes what the engine does, and only on input whose C
 // behaviour was undefined.
 
-use crate::server_client_h2::{map::{entities, SKYBOX_SIZE}, INVENTORY_PAGES, INVENTORY_SLOTS, MAX_CLIENTS};
+use crate::server_client_h2::{map::SKYBOX_SIZE, INVENTORY_PAGES, INVENTORY_SLOTS, MAX_CLIENTS};
+use crate::sv_model_h2::entities;
 use crate::server_client_h2::{host_client, sv, sv_globals, svs, InventoryPage};
 use core::ffi::{c_char, c_int, c_void};
 

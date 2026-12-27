@@ -331,15 +331,12 @@ for target in hexenwail h2ded hwsv; do
     check_count "$archive" SV_EndRedirect 0
     check_count "$binary" SV_EndRedirect "$hwspawn"
     # The client resolves the public ABI in C after a checked Rust return.
-    # SV_PrintMapCheck is C (sv_main_variadic.c) and in no archive.
     if [ "$variant" = client ]; then
         check_count "$archive" SV_TrySpawnServer 1
     else
         check_count "$archive" SV_SpawnServer 1
     fi
     check_count "$binary" SV_SpawnServer 1
-    check_count "$archive" SV_PrintMapCheck 0
-    check_count "$binary" SV_PrintMapCheck "$h2"
     # slice F: SV_Init is the archive's in the Hexen II targets
     # (sv_main_init.rs); SV_Edicts is Hexen II's alone.  Slice I2: hwsv's
     # SV_Init is its archive's too (sv_main_hw.rs, HexenWorld's), so every

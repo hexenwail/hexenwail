@@ -128,7 +128,7 @@ void SV_StartSound (struct edict_s *entity, int channel, const char *sample, int
 	abort ();
 }
 void SV_CreateBaseline (void) { abort (); }
-const size_t SvMain_ModelNumleafs;
+const int SvMain_ModelKind;
 /* Link-only storage: this HW layout probe never runs the H2 frame. */
 double sv[16], svs[4];
 struct client_s *host_client;
@@ -136,7 +136,7 @@ cvar_t sv_update_player, sv_update_monsters, sv_update_missiles, sv_update_misc,
 /* Slice D's connect/signon accessors (#469).  Slice C's SV_SendClientMessages
  * calls SV_SendSignonBuffer, so the archive object holding it is pulled in
  * and every accessor it names must resolve; none is ever called. */
-const sv_main_connect_facts_t SvMainConnect_TargetFacts;
+const double SvMain_EngineVersion;
 cvar_t coop, deathmatch;
 int sv_kingofhill;
 unsigned short pr_crc;
@@ -160,7 +160,6 @@ int NET_SendMessage (void *sock, struct sizebuf_s *msg) { (void) sock; (void) ms
 /* E1 / slice E (#469): SV_ClientInventoryPage and SV_GetLevelname, which
  * slice D's port calls, are the archive's own now (sv_main_inv.rs); its
  * accessors and the engine functions it calls are stood in for here. */
-const size_t SvMain_ModelEntities;
 void *sv_globals[14];
 int host_string_count;
 const char *Host_GetString (int idx) { (void) idx; return NULL; }
@@ -301,7 +300,6 @@ void COM_Init (void) { abort (); }
 void PR_Init (void) { abort (); }
 void Mod_Init (void) { abort (); }
 void Pmove_Init (void) { abort (); }
-void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
 void PR_LoadProgs (void) { abort (); }
@@ -465,17 +463,13 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_v_v_angle)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_movetype_fly)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_edict_spawnwalk)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
-/* E2 / slice E: sv_main_spawn.rs's facts table, ints then size_ts, so
- * wasm32's 4-byte size_t moves every offset after movetype_push */
+/* Spawn loading pointers. */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_movetype_push)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_qmodel_name)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_texture_height)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_flush_textures)
 /* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
  * cvar pointers */
 RUST_ACCESSOR(SvMainInitFacts_sizeof)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_fs_userdir)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_localmodel_size)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_server_size)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_server_signon)
 /* slice G1: sv_ents_hw.rs's facts table, size_ts then ints */
@@ -897,13 +891,10 @@ int main (void)
 	OFF(phys_target_facts_t, max_clients, PhysTargetFacts, max_clients);
 
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
-	OFF(sv_main_spawn_facts_t, movetype_push, SvMainSpawnFacts, movetype_push);
-	OFF(sv_main_spawn_facts_t, qmodel_name, SvMainSpawnFacts, qmodel_name);
-	OFF(sv_main_spawn_facts_t, texture_height, SvMainSpawnFacts, texture_height);
+	OFF(sv_main_spawn_facts_t, flush_textures, SvMainSpawnFacts, flush_textures);
 	/* slice F */
 	SIZE(sv_main_init_facts_t, SvMainInitFacts);
 	OFF(sv_main_init_facts_t, fs_userdir, SvMainInitFacts, fs_userdir);
-	OFF(sv_main_init_facts_t, localmodel_size, SvMainInitFacts, localmodel_size);
 	OFF(sv_main_init_facts_t, server_size, SvMainInitFacts, server_size);
 	OFF(sv_main_init_facts_t, server_signon, SvMainInitFacts, server_signon);
 	/* slice G1 */
