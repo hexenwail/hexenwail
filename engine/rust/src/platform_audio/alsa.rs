@@ -20,13 +20,25 @@ const MMAP_INTERLEAVED: i32 = 0;
 const PREPARED: i32 = 2;
 const RUNNING: i32 = 3;
 
+const S16_FORMAT: i32 = if cfg!(target_endian = "little") { 2 } else { 3 };
+// Linux dlfcn.h: MIPS uses a different RTLD_GLOBAL bit.
+const RTLD_GLOBAL: i32 = if cfg!(any(target_arch = "mips", target_arch = "mips64")) { 4 } else { 0x100 };
+const RTLD_NOW: i32 = 2;
+
+// The command-line portion of quakeparms_t. The audio-only replay does not
+// include the allocator or any other host subsystem.
+#[repr(C)]
+struct HostArgs {
+    basedir: Text,
+    userdir: Text,
+    argc: i32,
+    argv: *const Text,
+}
+
 extern "C" {
-    static hw_alsa_dlopen_flags: i32;
-    static hw_alsa_s16: i32;
-    fn hw_alsa_device_arg() -> Text;
-    fn hw_alsa_report(device: Text);
+    static host_parms: *const HostArgs;
     static MAX_TRYRATES: i32;
-    static hw_alsa_rates: *const i32;
+    static tryrates: i32;
     static mut paintedtime: i32;
     static mut soundtime: i32;
     fn dlopen(name: Text, flags: i32) -> Handle;
@@ -50,7 +62,7 @@ macro_rules! bindings {
         }
         impl Api {
             unsafe fn load() -> Option<Self> {
-                let handle = dlopen(c"libasound.so.2".as_ptr(), hw_alsa_dlopen_flags);
+                let handle = dlopen(c"libasound.so.2".as_ptr(), RTLD_GLOBAL | RTLD_NOW);
                 if handle.is_null() {
                     print!(c"Couldn't load libasound.so.2: %s\n", dlerror());
                     return None;
@@ -129,7 +141,7 @@ impl Device {
         let mut rate = requested as u32;
         if set(&mut rate) < 0 {
             print!(c"Problems setting sample rate, trying alternatives..\n");
-            for &candidate in core::slice::from_raw_parts(hw_alsa_rates, MAX_TRYRATES as usize) {
+            for &candidate in core::slice::from_raw_parts(&raw const tryrates, MAX_TRYRATES as usize) {
                 requested = candidate;
                 rate = requested as u32;
                 if set(&mut rate) >= 0 { break; }
@@ -165,7 +177,7 @@ impl Device {
         check!((a.snd_pcm_hw_params_set_access)(pcm, hw, MMAP_INTERLEAVED),
             c"ALSA: unable to set interleaved access. %s\n");
 
-        let format = |bits| if bits == 8 { U8_FORMAT } else { hw_alsa_s16 };
+        let format = |bits| if bits == 8 { U8_FORMAT } else { S16_FORMAT };
         let mut bits = if desired_bits == 8 { 8 } else { 16 };
         if (a.snd_pcm_hw_params_set_format)(pcm, hw, format(bits)) < 0 {
             print!(c"Problems setting %d bit format, trying alternatives..\n", desired_bits);
@@ -209,7 +221,7 @@ impl Device {
             c"ALSA: unable to set playback stop threshold. %s\n");
         check!((a.snd_pcm_sw_params)(pcm, sw), c"ALSA: unable to install software params. %s\n");
         install(dma, channels, bits, rate as i32, frames as i32);
-        hw_alsa_report(DEVICE_NAME);
+        CON_Printf(SND_DIAGNOSTIC, c"Audio backend: ALSA (device: %s, interleaved mmap)\n".as_ptr(), DEVICE_NAME);
         self.position()?;
         Some(())
     }
@@ -239,8 +251,10 @@ impl Device {
 #[no_mangle]
 pub unsafe extern "C" fn S_ALSA_Init(dma: *mut Dma) -> i32 {
     let Some(api) = Api::load() else { return 0; };
-    let name = hw_alsa_device_arg();
-    if !name.is_null() { DEVICE_NAME = name; }
+    let i = COM_CheckParm(c"-alsadev".as_ptr());
+    if i != 0 && i < (*host_parms).argc - 1 {
+        DEVICE_NAME = *(*host_parms).argv.add(i as usize + 1);
+    }
     let mut pcm = null_mut();
     let err = (api.snd_pcm_open)(&mut pcm, DEVICE_NAME, PLAYBACK, NONBLOCK);
     if err < 0 {

@@ -58,7 +58,7 @@ NOT_WEB = {
         "quakefs.c", "sizebuf.c", "wad.c", "zone.c",
         "bgmnull.c", "bgmnull_midi.c", "bgmnull_none.c", "cd_bsd.c", "cd_linux.c",
         "cd_null.c", "in_svgalib.c", "mid2strm.c", "midi_fluid.c", "midi_win.c",
-        "no_dxe.c", "snd_alsa.c", "snd_null.c", "snd_opus.c",
+        "no_dxe.c", "snd_null.c",
         "snd_vorbis.c", "snd_xmp.c")
 } | {
     "hexen2/" + f for f in (

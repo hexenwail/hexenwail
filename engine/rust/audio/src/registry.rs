@@ -23,8 +23,6 @@ extern "C" {
     fn q_snprintf(buf: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
     #[cfg(feature = "vorbis")]
     static mut vorbis_codec: Codec;
-    #[cfg(feature = "opus")]
-    static mut opus_codec: Codec;
     #[cfg(feature = "xmp")]
     static mut xmp_codec: Codec;
     #[cfg(feature = "timidity")]
@@ -77,7 +75,7 @@ unsafe extern "C" fn S_CodecInit() {
         #[cfg(feature = "vorbis")]
         &raw mut vorbis_codec,
         #[cfg(feature = "opus")]
-        &raw mut opus_codec,
+        &raw mut super::opus::OPUS,
         #[cfg(feature = "umx")]
         &raw mut super::umx::UMX,
         #[cfg(feature = "xmp")]

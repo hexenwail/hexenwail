@@ -27,9 +27,6 @@ extern "C" {
     static mut desired_channels: i32;
     static safemode: i32;
     fn COM_CheckParm(name: Text) -> i32;
-    static mut snddrv_sdl: Driver;
-    #[cfg(feature = "platform_alsa")]
-    static mut snddrv_alsa: Driver;
     fn CON_Printf(flags: u32, fmt: Text, ...);
 }
 
@@ -56,6 +53,37 @@ static mut NULL_DRIVER: Driver = Driver {
     unblock: Some(null_action),
     name: c"NULL".as_ptr(),
     id: 0,
+    preferred: 0,
+    next: null_mut(),
+};
+
+#[no_mangle]
+pub static mut snddrv_sdl: Driver = Driver {
+    init: Some(S_SDL_Init),
+    shutdown: Some(S_SDL_Shutdown),
+    position: Some(S_SDL_GetDMAPos),
+    lock: Some(S_SDL_LockBuffer),
+    submit: Some(S_SDL_Submit),
+    block: Some(S_SDL_BlockSound),
+    unblock: Some(S_SDL_UnblockSound),
+    name: c"SDL".as_ptr(),
+    id: 2,
+    preferred: 0,
+    next: null_mut(),
+};
+
+#[cfg(feature = "platform_alsa")]
+#[no_mangle]
+pub static mut snddrv_alsa: Driver = Driver {
+    init: Some(alsa::S_ALSA_Init),
+    shutdown: Some(alsa::S_ALSA_Shutdown),
+    position: Some(alsa::S_ALSA_GetDMAPos),
+    lock: Some(alsa::S_ALSA_LockBuffer),
+    submit: Some(alsa::S_ALSA_Submit),
+    block: Some(alsa::S_ALSA_BlockSound),
+    unblock: Some(alsa::S_ALSA_UnblockSound),
+    name: c"ALSA".as_ptr(),
+    id: 1,
     preferred: 0,
     next: null_mut(),
 };
@@ -108,6 +136,11 @@ unsafe fn detach() {
 #[cfg(feature = "platform_alsa")]
 mod alsa;
 
+// Con_Diagf(SND): keep the backend in the interactive sound report,
+// suppress the notify overlay, and only emit to the developer console.
+const SND_DIAGNOSTIC: u32 = (3 << 8) | 4 | 8 | 2;
+const DEFAULT_SPEED: i32 = 44100;
+
 const INIT_AUDIO: u32 = 0x10;
 const DEFAULT_PLAYBACK: u32 = u32::MAX;
 const U8: u32 = 0x0008;
@@ -124,8 +157,6 @@ struct Spec {
 
 type Callback = unsafe extern "C" fn(Handle, Handle, i32, i32);
 extern "C" {
-    static hw_sdl_default_speed: i32;
-    fn hw_sdl_report(driver: Text);
     fn calloc(count: usize, size: usize) -> Handle;
     fn free(p: Handle);
     fn SDL_InitSubSystem(flags: u32) -> bool;
@@ -257,10 +288,10 @@ pub unsafe extern "C" fn S_SDL_Init(dma: *mut Dma) -> i32 {
     };
     let open = |spec: &Spec| SDL_OpenAudioDeviceStream(DEFAULT_PLAYBACK, spec, paint, null_mut());
     let mut stream = open(&request);
-    if stream.is_null() && request.freq != hw_sdl_default_speed {
+    if stream.is_null() && request.freq != DEFAULT_SPEED {
         print!(c"SDL audio: couldn't open %d Hz (%s), trying %d Hz\n",
-            request.freq, SDL_GetError(), hw_sdl_default_speed);
-        request.freq = hw_sdl_default_speed;
+            request.freq, SDL_GetError(), DEFAULT_SPEED);
+        request.freq = DEFAULT_SPEED;
         stream = open(&request);
     }
     if stream.is_null() {
@@ -287,11 +318,11 @@ pub unsafe extern "C" fn S_SDL_Init(dma: *mut Dma) -> i32 {
         return 0;
     }
     let driver = SDL_GetCurrentAudioDriver();
+    let reported = if driver.is_null() { c"unknown".as_ptr() } else { driver };
+    CON_Printf(SND_DIAGNOSTIC, c"Audio backend: SDL (driver: %s)\n".as_ptr(), reported);
     if driver.is_null() {
-        hw_sdl_report(c"unknown".as_ptr());
         snddrv_sdl.name = c"SDL".as_ptr();
     } else {
-        hw_sdl_report(driver);
         snddrv_sdl.name = driver_name(CStr::from_ptr(driver)).as_ptr();
     }
     STREAM = stream;
