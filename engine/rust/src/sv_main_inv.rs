@@ -115,7 +115,7 @@
 // item-loop refusal changes what the engine does, and only on input whose C
 // behaviour was undefined.
 
-use crate::server_client_h2::{host_client, sv, sv_globals, svs};
+use crate::server_client_h2::{host_client, sv, sv_globals, svs, InventoryPage};
 use core::ffi::{c_char, c_int, c_void};
 
 use crate::c_cast::cvt_c;
@@ -130,14 +130,6 @@ pub struct SvMainInvFacts {
     pub max_inventory_ex_pages: c_int,
     pub max_clients: c_int,
     pub eof: c_int,
-    pub ex_size: usize,
-    pub ex_id: usize,
-    pub ex_client_id: usize,
-    pub ex_changed_items: usize,
-    pub ex_new_items: usize,
-    pub ex_item_id: usize,
-    pub ex_item_cnt: usize,
-    pub ex_next: usize,
     pub edict_v: usize,
     pub v_message: usize,
     pub v_netname: usize,
@@ -160,12 +152,12 @@ accessor!(
     core::mem::offset_of!(SvMainInvFacts, max_clients)
 );
 accessor!(
-    SvMainInvFacts_offsetof_ex_size,
-    core::mem::offset_of!(SvMainInvFacts, ex_size)
+    SvMainInvFacts_offsetof_eof,
+    core::mem::offset_of!(SvMainInvFacts, eof)
 );
 accessor!(
-    SvMainInvFacts_offsetof_ex_next,
-    core::mem::offset_of!(SvMainInvFacts, ex_next)
+    SvMainInvFacts_offsetof_v_netname,
+    core::mem::offset_of!(SvMainInvFacts, v_netname)
 );
 accessor!(
     SvMainInvFacts_offsetof_edict_v,
@@ -214,31 +206,6 @@ extern "C" {
 #[inline(always)]
 unsafe fn facts() -> &'static SvMainInvFacts {
     &*(&raw const SvMainInv_TargetFacts)
-}
-
-// ---- ex_inventory_page_t, by the target's offsets ----------------------------
-
-#[inline(always)]
-unsafe fn pint(page: *mut u8, member: usize) -> *mut c_int {
-    page.add(member) as *mut c_int
-}
-
-/// `&page->item_id[i]` (`which` is ex_item_id) or `&page->item_cnt[i]`.
-/// Only ever called with 0 <= i < MAX_INVENTORY_EX.
-#[inline(always)]
-unsafe fn slot(page: *mut u8, which: usize, i: c_int) -> *mut c_int {
-    (page.add(which) as *mut c_int).add(i as usize)
-}
-
-#[inline(always)]
-unsafe fn next(page: *mut u8) -> *mut *mut u8 {
-    page.add(facts().ex_next) as *mut *mut u8
-}
-
-/// `&sv.ex_inventory_pages[i]`, i >= 0.
-#[inline(always)]
-unsafe fn page_at(pages: *mut u8, i: c_int) -> *mut u8 {
-    pages.add(i as usize * facts().ex_size)
 }
 
 /// `1 << i`, i in 0..32: slot 31 gives INT_MIN, as the compiled C does.
@@ -326,9 +293,9 @@ pub unsafe extern "C" fn SV_ParseWorldspawnSky() {
 /// `SV_ClientInventoryPage`: the first page that is free or `clientnum`'s,
 /// claimed with the next page id when free; NULL when there is none.
 #[no_mangle]
-pub unsafe extern "C" fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8 {
+pub unsafe extern "C" fn SV_ClientInventoryPage(clientnum: c_int) -> *mut InventoryPage {
     let f = facts();
-    let pages = sv.map.ex_inventory_pages.cast::<u8>();
+    let pages = sv.map.ex_inventory_pages;
     if pages.is_null() {
         return core::ptr::null_mut();
     }
@@ -337,15 +304,15 @@ pub unsafe extern "C" fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8 {
 
     let mut i: c_int = 0;
     while i < npages {
-        let page = page_at(pages, i);
-        if *pint(page, f.ex_id) != 0 && *pint(page, f.ex_client_id) != clientnum {
+        let page = pages.add(i as usize);
+        if (*page).id != 0 && (*page).client_id != clientnum {
             i += 1;
             continue; // in use by someone else
         }
-        if *pint(page, f.ex_id) == 0 {
+        if (*page).id == 0 {
             let next_id = &raw mut sv.map.next_page_id;
             *next_id = (*next_id).wrapping_add(1);
-            *pint(page, f.ex_id) = *next_id;
+            (*page).id = *next_id;
         }
         return page;
     }
@@ -360,7 +327,7 @@ pub unsafe extern "C" fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8 {
 /// written, or 0.
 #[no_mangle]
 pub unsafe extern "C" fn INV_UpdateExItem(
-    start_page: *mut u8,
+    start_page: *mut InventoryPage,
     inv_id: c_int,
     inv_cnt: c_int,
     inc: c_int,
@@ -375,21 +342,21 @@ pub unsafe extern "C" fn INV_UpdateExItem(
         // try to find a matching slot
         let mut i: c_int = 0;
         while i < max {
-            if *slot(page, f.ex_item_id, i) == inv_id {
-                let cnt = slot(page, f.ex_item_cnt, i);
+            if (*page).item_id[i as usize] == inv_id {
+                let cnt = &raw mut (*page).item_cnt[i as usize];
                 if inc != 0 {
                     *cnt = (*cnt).wrapping_add(inv_cnt);
                 } else {
                     *cnt = inv_cnt;
                 }
-                *pint(page, f.ex_changed_items) |= bit(i);
+                (*page).changed_items |= bit(i);
                 result = *cnt;
                 found = true;
                 break;
             }
             i += 1;
         }
-        page = *next(page);
+        page = (*page).next;
     }
 
     if inv_cnt > 0 && !found {
@@ -398,16 +365,16 @@ pub unsafe extern "C" fn INV_UpdateExItem(
         while !page.is_null() {
             let mut i: c_int = 0;
             while i < max {
-                if *slot(page, f.ex_item_id, i) == 0 {
-                    *slot(page, f.ex_item_id, i) = inv_id;
-                    let cnt = slot(page, f.ex_item_cnt, i);
+                if (*page).item_id[i as usize] == 0 {
+                    (*page).item_id[i as usize] = inv_id;
+                    let cnt = &raw mut (*page).item_cnt[i as usize];
                     if inc != 0 {
                         *cnt = (*cnt).wrapping_add(inv_cnt);
                     } else {
                         *cnt = inv_cnt;
                     }
-                    *pint(page, f.ex_changed_items) |= bit(i);
-                    *pint(page, f.ex_new_items) |= bit(i);
+                    (*page).changed_items |= bit(i);
+                    (*page).new_items |= bit(i);
                     result = *cnt;
                     found = true;
                     break;
@@ -418,18 +385,18 @@ pub unsafe extern "C" fn INV_UpdateExItem(
             if found {
                 break;
             }
-            if (*next(page)).is_null() {
+            if (*page).next.is_null() {
                 // The owner is whoever owns the chain being extended.
-                *next(page) = SV_ClientInventoryPage(*pint(start_page, f.ex_client_id));
+                (*page).next = SV_ClientInventoryPage((*start_page).client_id);
                 // Mutation-equivalent: without this break the loop goes on
-                // to `page = *next(page)`, which is NULL here, and the while
+                // to `page = (*page).next`, which is NULL here, and the while
                 // condition ends it with nothing executed in between -- the
                 // same exit.  Kept because it is the C's text.
-                if (*next(page)).is_null() {
+                if (*page).next.is_null() {
                     break; // out of pages
                 }
             }
-            page = *next(page);
+            page = (*page).next;
         }
     }
 
@@ -457,25 +424,25 @@ pub unsafe extern "C" fn SV_SaveSpawnparms() {
 /// `INV_WritePage`: one "Page: id next_id client_id {item_id item_cnt}" line,
 /// listing the slots with an item and a positive count.
 #[no_mangle]
-pub unsafe extern "C" fn INV_WritePage(file: *mut CFile, page: *mut u8, client_id: c_int) {
+pub unsafe extern "C" fn INV_WritePage(file: *mut CFile, page: *mut InventoryPage, client_id: c_int) {
     let f = facts();
-    let next_page = *next(page);
+    let next_page = (*page).next;
     let next_id = if next_page.is_null() {
         -1
     } else {
-        *pint(next_page, f.ex_id)
+        (*next_page).id
     };
     fprintf(
         file,
         c"Page: %i %i %i".as_ptr(),
-        *pint(page, f.ex_id),
+        (*page).id,
         next_id,
         client_id,
     );
     let mut i: c_int = 0;
     while i < f.max_inventory_ex {
-        let id = *slot(page, f.ex_item_id, i);
-        let cnt = *slot(page, f.ex_item_cnt, i);
+        let id = (*page).item_id[i as usize];
+        let cnt = (*page).item_cnt[i as usize];
         if id != 0 && cnt > 0 {
             fprintf(file, c" %i %i".as_ptr(), id, cnt);
         }
@@ -511,22 +478,22 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
             &mut next_id as *mut c_int,
             &mut client_id as *mut c_int,
         );
-        let pages = sv.map.ex_inventory_pages.cast::<u8>();
+        let pages = sv.map.ex_inventory_pages;
         if pages.is_null() {
             abort(); // the C dereferences NULL here: see the module header
         }
         let maxclients = svs.maxclients;
         let mut i: c_int = 0;
         while i < maxclients
-            && *pint(page_at(pages, i), f.ex_id) != 0
-            && *pint(page_at(pages, i), f.ex_client_id) != client_id
+            && (*pages.add(i as usize)).id != 0
+            && (*pages.add(i as usize)).client_id != client_id
         {
             i += 1;
         }
-        let page = page_at(pages, i);
-        core::ptr::write_bytes(page, 0, f.ex_size);
-        *pint(page, f.ex_id) = id;
-        *pint(page, f.ex_client_id) = client_id;
+        let page = pages.add(i as usize);
+        core::ptr::write_bytes(page, 0, 1);
+        (*page).id = id;
+        (*page).client_id = client_id;
         let next_page_id = &raw mut sv.map.next_page_id;
         // Mutation-equivalent: `>=` would also store when id equals
         // sv.next_page_id, which writes the value already there.
@@ -550,10 +517,10 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
                 &mut item_id as *mut c_int,
                 &mut item_cnt as *mut c_int,
             );
-            *slot(page, f.ex_item_id, item_idx) = item_id;
-            *slot(page, f.ex_item_cnt, item_idx) = item_cnt;
-            *pint(page, f.ex_changed_items) |= bit(item_idx);
-            *pint(page, f.ex_new_items) |= bit(item_idx);
+            (*page).item_id[item_idx as usize] = item_id;
+            (*page).item_cnt[item_idx as usize] = item_cnt;
+            (*page).changed_items |= bit(item_idx);
+            (*page).new_items |= bit(item_idx);
 
             item_idx += 1;
             c = fgetc(file); // read one char, see what it is
@@ -569,7 +536,7 @@ pub unsafe extern "C" fn SV_TryLoadInventory(file: *mut CFile) -> c_int {
 pub unsafe extern "C" fn INV_SavePages(file: *mut CFile) {
     let clients = svs.clients;
     let maxclients = svs.maxclients;
-    let ex_inventory = |i: c_int| (*clients.add(i as usize)).ex_inventory.cast::<u8>();
+    let ex_inventory = |i: c_int| (*clients.add(i as usize)).ex_inventory;
 
     let mut j: c_int = 0;
     let mut i: c_int = 0;

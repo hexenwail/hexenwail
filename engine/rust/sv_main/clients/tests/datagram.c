@@ -310,9 +310,6 @@ static int check_facts (void)
 	CKZ (v_cameramode, offsetof (entvars_t, cameramode));
 	CKZ (v_puzzle_inv8, offsetof (entvars_t, puzzle_inv8));
 	CKZ (v_frags, offsetof (entvars_t, frags));
-	CKZ (ex_changed_items, offsetof (ex_inventory_page_t, changed_items));
-	CKZ (ex_item_cnt, offsetof (ex_inventory_page_t, item_cnt));
-	CKZ (ex_next, offsetof (ex_inventory_page_t, next));
 #undef CKF
 #undef CKZ
 	if (!bad)

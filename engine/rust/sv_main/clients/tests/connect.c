@@ -367,7 +367,6 @@ static int check_facts (void)
 	CKF (game_deathmatch, GAME_DEATHMATCH);
 	CKF (max_models, MAX_MODELS);
 	CKF (max_sounds, MAX_SOUNDS);
-	CKF (max_qpath, MAX_QPATH);
 	CKF (max_signon_size, MAX_SIGNON_SIZE);
 	CKF (max_signon_buffers, MAX_SIGNON_BUFFERS);
 	CKF (entalpha_default, ENTALPHA_DEFAULT);
@@ -398,8 +397,6 @@ static int check_facts (void)
 	CKZ (es_abslight, offsetof (entity_state_t, abslight));
 	CKZ (es_alpha, offsetof (entity_state_t, alpha));
 	CKZ (es_clearcount, offsetof (entity_state_t, ClearCount));
-	CKZ (ex_item_id, offsetof (ex_item_t, id));
-	CKZ (ex_item_icon, offsetof (ex_item_t, icon));
 #if !defined(SERVERONLY) && defined(GLQUAKE)
 	CKZ (qmodel_ex_flags, offsetof (qmodel_t, ex_flags));
 	CKZ (qmodel_glow_settings, offsetof (qmodel_t, glow_settings));

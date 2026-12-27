@@ -170,9 +170,9 @@ mutants=(
 	# the extended inventory
 	'num_ex_items starts at 1|s~\Qsv.map.num_ex_items = 0;\E~sv.map.num_ex_items = 1;~'
 	'ex_items always reallocated|s~\Qif sv.map.ex_items.is_null() {\E~if true {~'
-	'ex_items allocation one item short|s~\Q(f.max_items_ex as usize).wrapping_mul(f.ex_item_size)\E~(f.max_items_ex as usize - 1).wrapping_mul(f.ex_item_size)~'
+	'ex_items allocation one item short|s~\Q(f.max_items_ex as usize).wrapping_mul(core::mem::size_of::<Item>())\E~(f.max_items_ex as usize - 1).wrapping_mul(core::mem::size_of::<Item>())~'
 	'14 artifact icons|s~\Qwhile i < 15 {\E~while i < 14 {~'
-	'artifact ids from 0|s~\Q*int_at(item, f.ex_item_id) = i + 1;\E~*int_at(item, f.ex_item_id) = i;~'
+	'artifact ids from 0|s~\Q(*item).id = i + 1;\E~(*item).id = i;~'
 	'artifact icon format|s~\Qc"gfx/arti%02d.lmp".as_ptr(), i)\E~c"gfx/arti%d.lmp".as_ptr(), i)~'
 	'artifact icon from the next index|s~\Qc"gfx/arti%02d.lmp".as_ptr(), i)\E~c"gfx/arti%02d.lmp".as_ptr(), i + 1)~'
 	'artifact icon truncated at 8|s~\Qf.max_qpath as usize,\E~8,~'
@@ -180,7 +180,7 @@ mutants=(
 	'pages always reallocated|s~\Qif sv.map.ex_inventory_pages.is_null() {\E~if true {~'
 	'pages one per client short|s~\Qmaxclients().wrapping_mul(f.max_inventory_ex_pages)\E~maxclients().wrapping_mul(f.max_inventory_ex_pages - 1)~'
 	'inactive clients re-pointed|s~\Qif (*client(i)).active != 0 {\E\n(\s*)\Q(*client(i)).ex_inventory\E~if (*client(i)).active == 0 {\n${1}(*client(i)).ex_inventory~'
-	'every client gets page 0|s~\QSV_ClientInventoryPage(i).cast();\E~SV_ClientInventoryPage(0).cast();~'
+	'every client gets page 0|s~\QSV_ClientInventoryPage(i);\E~SV_ClientInventoryPage(0);~'
 	# the world entity and the progs globals
 	'world entity cleared three bytes per field|s~\Q.wrapping_mul(4) as usize,\E~.wrapping_mul(3) as usize,~'
 	'shared: world entity left free|s~\Q*free = 0;\E~*free = 1;~'
