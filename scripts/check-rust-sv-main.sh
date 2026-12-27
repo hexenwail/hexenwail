@@ -114,13 +114,13 @@ sound_symbols=(SV_StartParticle SV_StartParticle2 SV_StartParticle3 SV_StartPart
 # Hexen II's alone, hwsv's entity updates being its sv_ents.c
 ents_symbols=(SV_PrepareClientEntities SV_CleanupEnts)
 # slice D: the connect and signon functions; SV_ProtocolName, SV_SendServerinfo,
-# SV_CreateBaseline and SV_SendReconnect stay C-visible for the still-C callers
+# and SV_SendReconnect stay C-visible for the still-C callers
 connect_symbols=(SV_ProtocolName SV_SendServerinfo SV_CheckForNewClients SV_ModelIndex
-	SV_ReserveSignonSpace SV_SendSignonBuffer SV_CreateBaseline SV_SendReconnect)
+	SV_ReserveSignonSpace SV_SendSignonBuffer SvMain_TryCreateBaseline SV_SendReconnect)
 # E1 / slice E: the inventory and savegame helpers, all exported (the still-C
 # host_cmd.c, pr_cmds.c and cl_parse.c call them, and so does sv_main_spawn.rs)
 inv_symbols=(SV_ParseWorldspawnSky SV_ClientInventoryPage INV_UpdateExItem SV_GetLevelname
-	SV_SaveSpawnparms INV_WritePage SV_TryLoadInventory SV_LoadInventory INV_SavePages)
+	SV_SaveSpawnparms INV_WritePage SV_TryLoadInventory INV_SavePages)
 
 for tool in cc gcov cargo cmake nm; do
 	command -v "$tool" >/dev/null || {
