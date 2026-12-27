@@ -27,7 +27,7 @@ no Rust archive in generation, no original in either replay.
 Client has 25 socket, 13 status, 9 poll and 2 fatal records. Dedicated has
 12, 6, 9 and 1. `tests/replay.sh` checks regeneration, the release archive and
 the private offline release Cargo tests against the selected file. Both Rust
-runs retain the native ABI probes and `net_dgrm_h2_target.c` maxclients accessor.
+runs retain the native ABI probes and read the live client limit from `svs`.
 Cargo also sweeps 17 live limits against 18 connection counts, and all 243
 assignments of five callbacks to three deadlines. The separate timing gate
 uses the best of five 200,000-iteration open/open/schedule/poll/free/free

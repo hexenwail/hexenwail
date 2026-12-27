@@ -16,7 +16,8 @@ use core::ffi::{c_char, c_int, c_uint, CStr};
 
 use crate::server_client_h2::{host_client, svs};
 
-use crate::player_h2::{cl_rollangle, cl_rollspeed, sv, sv_player};
+use crate::player_h2::{cl_rollangle, cl_rollspeed, sv_player};
+use crate::server_client_h2::sv;
 
 const FL2_CROUCHED: c_int = 4096;
 

@@ -64,20 +64,7 @@ int H2Dgram_IPv4 (const struct qsockaddr *addr, unsigned int *ip)
 	return 1;
 }
 
-int H2Dgram_ServerActive (void) { return sv.active; }
 int H2Dgram_Deathmatch (void) { return *sv_globals.deathmatch != 0; }
-const char *H2Dgram_Map (void) { return sv.name; }
-int H2Dgram_MaxClients (void) { return svs.maxclients; }
-int H2Dgram_ClientActive (int index) { return svs.clients[index].active; }
-const char *H2Dgram_Player (int index, int *colors, int *frags, qsocket_t **connection)
-{
-	client_t *client = &svs.clients[index];
-	*colors = client->colors;
-	*frags = (int)client->edict->v.frags;
-	*connection = client->netconnection;
-	return client->name;
-}
-
 #ifndef SERVERONLY
 void H2Dgram_ReturnMenu (void)
 {

@@ -10,7 +10,6 @@ ln -s "$rust/../../common" "$work/common"
 ln -s "$rust"/../{hexenworld,h2shared,hexen2} "$work/engine/"
 cd "$work/engine/rust"
 cp -R "$rust/src" "$rust"/{build.rs,Cargo.toml} .
-ln -s "$rust"/net_dgrm_h2_target.{c,h} .
 cp -R "$rust/net_main_h2/tests" net_main_h2/
 export CARGO_TARGET_DIR=$work/target
 if [[ ${1:-} == -- ]]; then

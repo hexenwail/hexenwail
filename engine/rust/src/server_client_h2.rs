@@ -55,6 +55,18 @@ pub struct ServerClient {
     pub info_mask2: u32,
     pub ex_inventory: *mut c_void,
 }
+// Fixed server_t prefix through the map name. The map host owns sv.
+#[repr(C)]
+pub struct Server {
+    pub active: i32,
+    pub paused: i32,
+    pub loadgame: i32,
+    pub time: f64,
+    pub lastcheck: i32,
+    pub lastchecktime: f64,
+    pub name: [c_char; 64],
+}
+
 #[repr(C)]
 pub struct ServerStatic {
     pub maxclients: i32,
@@ -65,6 +77,7 @@ pub struct ServerStatic {
     pub js_protocol19: i32,
 }
 extern "C" {
+    pub static mut sv: Server;
     pub static mut svs: ServerStatic;
     pub static mut host_client: *mut ServerClient;
 }

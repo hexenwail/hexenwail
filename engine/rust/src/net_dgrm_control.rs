@@ -9,6 +9,7 @@
 // driver's actual index rather than a shared cursor: callbacks can reenter.
 
 use super::{h2_dgram, net_message, net_time, CON_Printf, SZ_Clear, CTL, LENGTH_MASK};
+use crate::server_client_h2::{sv, svs};
 use crate::cvar::CvarC;
 use super::driver;
 use crate::net_loop_h2::{QSockAddr, QSocket, Socket};
@@ -102,13 +103,7 @@ extern "C" {
     fn H2Dgram_ParseIP(text: *const c_char) -> u32;
     fn H2Dgram_FormatIP(ip: u32) -> *const c_char;
     fn H2Dgram_IPv4(addr: *const QSockAddr, ip: *mut u32) -> c_int;
-    fn H2Dgram_ServerActive() -> c_int;
     fn H2Dgram_Deathmatch() -> c_int;
-    fn H2Dgram_Map() -> *const c_char;
-    fn H2Dgram_MaxClients() -> c_int;
-    fn H2Dgram_ClientActive(index: c_int) -> c_int;
-    fn H2Dgram_Player(index: c_int, colors: *mut c_int, frags: *mut c_int,
-                      connection: *mut *mut QSocket) -> *const c_char;
 }
 
 // Land drivers may cast qsockaddr to sockaddr_in.
@@ -205,7 +200,7 @@ static mut BAN_MASK: u32 = u32::MAX;
 
 unsafe extern "C" fn ban() {
     let print: unsafe extern "C" fn(u32, *const c_char, ...) = if cmd_source == 1 {
-        if H2Dgram_ServerActive() == 0 {
+        if sv.active == 0 {
             #[cfg(not(feature = "h2ded_target"))]
             Cmd_ForwardToServer();
             #[cfg(feature = "h2ded_target")]
@@ -333,9 +328,9 @@ impl Request {
         (*d).get_socket_addr.unwrap()(self.socket, &raw mut local.0);
         MSG_WriteString(msg(), (*d).addr_to_string.unwrap()(&raw mut local.0));
         MSG_WriteString(msg(), hostname.string);
-        MSG_WriteString(msg(), H2Dgram_Map());
+        MSG_WriteString(msg(), (&raw const sv.name).cast());
         MSG_WriteByte(msg(), net_activeconnections);
-        MSG_WriteByte(msg(), H2Dgram_MaxClients());
+        MSG_WriteByte(msg(), svs.maxclients);
         MSG_WriteByte(msg(), VERSION);
         self.reply();
     }
@@ -343,14 +338,16 @@ impl Request {
     unsafe fn player_info(&mut self) {
         let number = MSG_ReadByte();
         let mut active = 0;
-        for i in 0..H2Dgram_MaxClients() {
-            if H2Dgram_ClientActive(i) == 0 { continue; }
+        for i in 0..svs.maxclients {
+            let player = svs.clients.add(i as usize);
+            if (*player).active == 0 { continue; }
             if active == number {
-                let (mut colors, mut frags, mut connection) = (0, 0, ptr::null_mut());
-                let name = H2Dgram_Player(i, &mut colors, &mut frags, &mut connection);
+                let connection = (*player).netconnection;
+                let colors = (*player).colors;
+                let frags = (*(*player).edict).v.frags as c_int;
                 begin(REP_PLAYER_INFO);
                 MSG_WriteByte(msg(), number);
-                MSG_WriteString(msg(), name);
+                MSG_WriteString(msg(), (&raw const (*player).name).cast());
                 MSG_WriteLong(msg(), colors);
                 MSG_WriteLong(msg(), frags);
                 MSG_WriteLong(msg(), (net_time - (*connection).connecttime) as c_int);

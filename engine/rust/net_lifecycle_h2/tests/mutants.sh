@@ -14,7 +14,7 @@ mutant socket-drain 's/while !net_activeSockets.is_null()/if !net_activeSockets.
 mutant shutdown 's/(\*driver(net_driverlevel)).initialized = 0;/(*driver(net_driverlevel)).initialized = 1;/'
 mutant port-limit 's/1..=65534/1..=65535/'
 mutant maxplayers 's/let limit = svs.maxclientslimit;/let limit = svs.maxclientslimit + 1;/'
-mutant server-active 's/if H2Dgram_ServerActive() != 0/if false/'
+mutant server-active 's/if crate::server_client_h2::sv.active != 0/if false/'
 mutant listen-queue 's/Cbuf_AddText(c"listen 1/Cbuf_AddText(c"listen 0/'
 mutant retry 's/START < 0.5/START <= 0.5/'
 mutant poll-deadline 's/START < 1.5/START <= 1.5/'

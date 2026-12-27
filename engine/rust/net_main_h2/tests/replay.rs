@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#[path = "../../src/edict_h2.rs"]
+mod edict_h2;
+#[path = "../../src/server_client_h2.rs"]
+mod server_client_h2;
+#[path = "../../src/sizebuf.rs"]
+mod sizebuf;
 #[allow(dead_code)]
 #[path = "../../src/net_loop_h2.rs"]
 mod net_loop_h2;
