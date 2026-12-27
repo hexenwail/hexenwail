@@ -412,7 +412,12 @@ unsafe fn create_baseline() -> VmResult<()> {
 #[no_mangle]
 pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
     let f = facts();
-    levelname::resolve(*f.edicts, || *f.string_count)
+    let world = *f.edicts;
+    levelname::resolve(
+        *world.add(f.v_message).cast::<f32>(),
+        || *f.string_count,
+        || *world.add(f.v_netname).cast::<c_int>(),
+    )
 }
 
 crate::vm_export!(SV_SaveSpawnparms, SV_TrySaveSpawnparms, save_spawnparms());
@@ -598,8 +603,11 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
         f.num_edicts,
         *f.temp_edicts,
         || f.max_clients,
-        |i| f.clients.add(i as usize * f.client_size),
-        |cl| *at::<c_int>(cl, f.client_old_frags) = 0,
+        |i, ent| {
+            let cl = f.clients.add(i as usize * f.client_size);
+            *at::<*mut u8>(cl, f.client_edict) = ent;
+            *at::<c_int>(cl, f.client_old_frags) = 0;
+        },
     );
 
     *f.time = 1.0;
@@ -631,7 +639,14 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     *f.state = f.loading;
 
     let ent = EDICT_NUM(0);
-    edicts::init_world(at(ent, f.e_free), ent, (*f.world).add(f.model_name).cast());
+    edicts::init_world(
+        at(ent, f.e_free),
+        at(ent, f.v_model),
+        at(ent, f.v_modelindex),
+        at(ent, f.v_solid),
+        at(ent, f.v_movetype),
+        (*f.world).add(f.model_name).cast(),
+    );
 
     if *f.coop_integer != 0 {
         Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr());

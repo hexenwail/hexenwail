@@ -26,15 +26,12 @@ const sv_main_target_facts_t SvMain_TargetFacts =
 #include "sv_sound_target.inc"
 
 #define V(member)	offsetof (entvars_t, member)
-#define CL(member)	offsetof (client_t, member)
 
 const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 {
 	V(effects), V(model), V(colormap), V(skin), V(drawflags), V(frame),
 	V(scale), V(abslight), V(cameramode),
 	offsetof (edict_t, baseline),
-	sizeof (client_t), CL(playerclass), CL(current_frame),
-	CL(last_frame), CL(current_sequence), CL(last_sequence),
 	offsetof (qmodel_t, numleafs),
 	sizeof (entity_state_t), sizeof (entity_state2_t), sizeof (client_frames_t),
 	sizeof (client_state2_t), offsetof (client_frames_t, count),
@@ -53,10 +50,8 @@ const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 COMPILE_TIME_ASSERT(h2_pvs_capacity, MAX_MAP_LEAFS == 65535);
 
 /* sv_main_datagram.rs (#469 slice C): the clientdata/inventory message
- * numbers and bit masks, the entvars_t/client_t/ex_inventory_page_t member
- * offsets, and the globals the six functions read and write. */
-
-#define EX(member)	offsetof (ex_inventory_page_t, member)
+ * numbers and bit masks and the entvars_t member offsets. */
+COMPILE_TIME_ASSERT(inventory_slots, MAX_INVENTORY_EX == 32 && MAX_QPATH == 64);
 
 /* Quake HUD only; keep the existing datagram facts ABI unchanged. */
 const size_t SvMain_ItemsOffset = V(items);
@@ -105,13 +100,6 @@ const sv_main_datagram_facts_t SvMainDatagram_TargetFacts =
 	V(puzzle_inv1), V(puzzle_inv2), V(puzzle_inv3), V(puzzle_inv4),
 	V(puzzle_inv5), V(puzzle_inv6), V(puzzle_inv7), V(puzzle_inv8),
 	V(max_health), V(max_mana), V(frags),
-	sizeof (client_t), CL(old_v), CL(send_all_v), CL(edict),
-	CL(message), CL(datagram), CL(netconnection),
-	CL(active), CL(spawned), CL(signon_buffer),
-	CL(sendsignon), CL(last_message), CL(dropasap),
-	CL(old_frags), CL(info_mask), CL(info_mask2),
-	CL(name), CL(ex_inventory),
-	EX(changed_items), EX(new_items), EX(item_cnt), EX(item_id), EX(next)
 };
 
 extern	double		realtime;
@@ -164,7 +152,6 @@ void SV_CreateBaseline (void)
 #endif
 
 #define ES(member)	offsetof (entity_state_t, member)
-#define EXI(member)	offsetof (ex_item_t, member)
 
 const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 {
@@ -173,8 +160,8 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 	svc_print, svc_serverinfo, svc_cdtrack, svc_midi_name, svc_mod_name,
 	svc_skybox, svc_setview, svc_signonnum, svc_spawnbaseline, svc_stufftext,
 	GAME_COOP, GAME_DEATHMATCH,
-	MAX_MODELS, MAX_SOUNDS, MAX_QPATH,
-	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS, NUM_SPAWN_PARMS,
+	MAX_MODELS, MAX_SOUNDS,
+	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS,
 	ENTALPHA_DEFAULT,
 	ENGINE_VERSION,
 	SV_MAIN_CONNECT_MODEL_EFFECTS,
@@ -183,11 +170,6 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 #else
 	0, 0,
 #endif
-	sizeof (client_t), CL(message), CL(msgbuf), sizeof (((client_t *)0)->msgbuf),
-	CL(datagram), CL(datagram_buf), sizeof (((client_t *)0)->datagram_buf),
-	CL(netconnection), CL(spawn_parms), CL(name), sizeof (((client_t *)0)->name),
-	CL(active), CL(spawned), CL(send_all_v), CL(signon_buffer),
-	CL(edict), CL(ex_inventory), CL(sendsignon),
 	sizeof (client_state2_t),
 	offsetof (edict_t, v), offsetof (edict_t, baseline),
 	offsetof (edict_t, free),
@@ -196,21 +178,11 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 	ES(origin), ES(angles), ES(modelindex), ES(frame), ES(colormap),
 	ES(skin), ES(scale), ES(drawflags), ES(abslight), ES(alpha),
 	ES(ClearCount),
-	EXI(id), EXI(icon)
 };
-
-/* E1 / slice E: sv_main_inv.rs (#469 slice E, unit E1).  EX() and CL() are
- * slice C's and D's macros above; V() is slice B's. */
-#define EXP(member)	offsetof (ex_inventory_page_t, member)
 
 const sv_main_inv_facts_t SvMainInv_TargetFacts =
 {
 	MAX_INVENTORY_EX, MAX_INVENTORY_EX_PAGES, MAX_CLIENTS, EOF,
-	sizeof (ex_inventory_page_t), EXP(id), EXP(client_id),
-	EXP(changed_items), EXP(new_items),
-	EXP(item_id), EXP(item_cnt), EXP(next),
-	sizeof (client_t), CL(active), CL(ex_inventory),
-	offsetof (edict_t, v), V(message), V(netname),
 	offsetof (qmodel_t, entities), sizeof (((server_t *)0)->skybox)
 };
 
@@ -266,11 +238,7 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, MAX_OSPATH,
 	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS, MAX_ITEMS_EX, MAX_INVENTORY_EX_PAGES,
 	SOLID_BSP, MOVETYPE_PUSH, ss_loading, ss_active,
-	CL(edict),
-	offsetof (edict_t, free), offsetof (edict_t, freetime), offsetof (edict_t, v),
-	V(model), V(modelindex), V(solid), V(movetype), V(message),
-	sizeof (client_state2_t), sizeof (ex_item_t), EXI(id), EXI(icon),
-	sizeof (ex_inventory_page_t),
+	sizeof (client_state2_t),
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels),
 	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
 	offsetof (qmodel_t, entities),

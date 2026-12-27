@@ -16,28 +16,30 @@ pub(super) unsafe fn reserve_clients(
     num_edicts: *mut c_int,
     temp_edicts: c_int,
     maxclients: impl Fn() -> c_int,
-    client: impl Fn(c_int) -> *mut u8,
-    reset: impl Fn(*mut u8),
+    assign: impl Fn(c_int, *mut u8),
 ) {
-    let f = facts();
     *num_edicts = maxclients().wrapping_add(1).wrapping_add(temp_edicts);
     let mut i = 0;
     while i < maxclients() {
         let ent = EDICT_NUM(i + 1);
-        let cl = client(i);
-        *cl.add(f.client_edict).cast::<*mut u8>() = ent;
-        reset(cl);
+        assign(i, ent);
         i += 1;
     }
 }
 
-/// H2's v_* offsets are relative to ent->v; HW's are relative to ent.
-/// The caller passes the corresponding base, after any host-specific clear.
-pub(super) unsafe fn init_world(free: *mut c_int, base: *mut u8, model_name: *const c_char) {
+/// Only the caller knows the target's edict layout and whether to clear VM extensions.
+pub(super) unsafe fn init_world(
+    free: *mut c_int,
+    model: *mut c_int,
+    modelindex: *mut c_float,
+    solid: *mut c_float,
+    movetype: *mut c_float,
+    model_name: *const c_char,
+) {
     let f = facts();
     *free = 0;
-    *base.add(f.v_model).cast::<c_int>() = PR_SetEngineString(model_name);
-    *base.add(f.v_modelindex).cast::<c_float>() = 1.0;
-    *base.add(f.v_solid).cast::<c_float>() = f.solid_bsp as c_float;
-    *base.add(f.v_movetype).cast::<c_float>() = f.movetype_push as c_float;
+    *model = PR_SetEngineString(model_name);
+    *modelindex = 1.0;
+    *solid = f.solid_bsp as c_float;
+    *movetype = f.movetype_push as c_float;
 }

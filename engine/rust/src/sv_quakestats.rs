@@ -3,12 +3,12 @@
 // and quake_stats.h.
 // Copyright (C) 2026 Hexenwail contributors.
 
-use crate::server_client_h2::{sv, sv_globals, svs};
+use crate::server_client_h2::{sv, sv_globals, svs, ServerClient};
 use core::ffi::{c_char, c_int, CStr};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteLong};
 use crate::pr_exec::Program;
-use crate::sv_main_datagram::{clb, clmsg, clp, facts, vf};
+use crate::sv_main_datagram::{facts, vf};
 
 extern "C" {
     static mut progs: *const Program;
@@ -58,7 +58,7 @@ unsafe fn ammo(ent: *mut u8, hud: Hud, private_name: &CStr) -> c_int {
     if field.is_null() { 0 } else { *field as c_int as u8 as c_int }
 }
 
-unsafe fn write_stats(client: *mut u8, ent: *mut u8, slot: usize, hud: Hud, force: bool) {
+unsafe fn write_stats(client: *mut ServerClient, ent: *mut u8, slot: usize, hud: Hud, force: bool) {
     let f = facts();
     // Rust's f32 -> i32 truncates, saturates and maps NaN to zero. Only
     // then narrow to protocol 15 widths. Keep the axe (4096) intact.
@@ -74,7 +74,7 @@ unsafe fn write_stats(client: *mut u8, ent: *mut u8, slot: usize, hud: Hud, forc
         (10, vf(ent, f.v_weapon) as c_int),
         (15, items),
     ];
-    let msg = clmsg(client, f.client_message);
+    let msg = &raw mut (*client).message;
     for (i, (index, value)) in stats.into_iter().enumerate() {
         if force || SENT[slot][i] != value {
             SENT[slot][i] = value;
@@ -88,11 +88,10 @@ unsafe fn write_stats(client: *mut u8, ent: *mut u8, slot: usize, hud: Hud, forc
 /// # Safety
 /// Host_Spawn_f supplies a client in svs.clients with its player edict set.
 #[no_mangle]
-pub unsafe extern "C" fn SV_SpawnQuakeStats(client: *mut u8) {
+pub unsafe extern "C" fn SV_SpawnQuakeStats(client: *mut ServerClient) {
     if let Some(hud) = hud() {
-        let f = facts();
-        let slot = client.offset_from(svs.clients.cast::<u8>()) as usize / f.client_size;
-        write_stats(client, clp(client, f.client_edict), slot, hud, true);
+        let slot = client.offset_from(svs.clients) as usize;
+        write_stats(client, (*client).edict.cast::<u8>(), slot, hud, true);
     }
 }
 
@@ -101,12 +100,11 @@ pub unsafe extern "C" fn SV_SpawnQuakeStats(client: *mut u8) {
 #[no_mangle]
 pub unsafe extern "C" fn SV_UpdateQuakeStats() {
     let Some(hud) = hud() else { return };
-    let f = facts();
-    let clients = svs.clients.cast::<u8>();
+    let clients = svs.clients;
     for slot in 0..svs.maxclients {
-        let client = clients.add(slot as usize * f.client_size);
-        if clb(client, f.client_active) != 0 && clb(client, f.client_spawned) != 0 {
-            let ent = clp(client, f.client_edict);
+        let client = clients.add(slot as usize);
+        if (*client).active != 0 && (*client).spawned != 0 {
+            let ent = (*client).edict.cast::<u8>();
             if !ent.is_null() {
                 write_stats(client, ent, slot as usize, hud, false);
             }

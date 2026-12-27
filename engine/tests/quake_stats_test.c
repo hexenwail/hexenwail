@@ -28,11 +28,6 @@ const sv_main_datagram_facts_t SvMainDatagram_TargetFacts = {
 	.edict_v = offsetof (edict_t, v),
 	.v_health = offsetof (entvars_t, health),
 	.v_weapon = offsetof (entvars_t, weapon),
-	.client_size = sizeof (client_t),
-	.client_active = offsetof (client_t, active),
-	.client_spawned = offsetof (client_t, spawned),
-	.client_edict = offsetof (client_t, edict),
-	.client_message = offsetof (client_t, message)
 };
 const size_t SvMain_ItemsOffset = offsetof (entvars_t, items);
 

@@ -10,7 +10,7 @@ use crate::{
     net_loop_h2::{QSocket, NET_MAXMESSAGE},
     sizebuf::SizeBufC,
 };
-use core::ffi::{c_char, c_void};
+use core::ffi::c_char;
 
 // H2's command is not the packed HexenWorld wire command.
 #[repr(C)]
@@ -21,6 +21,19 @@ pub struct UserCommand {
     pub up: f32,
     pub lightlevel: u8,
 }
+#[repr(C)]
+pub struct InventoryPage {
+    pub id: i32,
+    pub client_id: i32,
+    pub changed_items: i32,
+    pub new_items: i32,
+    pub item_id: [i32; 32],
+    pub item_cnt: [i32; 32],
+    inv_order: [i32; 32],
+    item_gettime: [f32; 32],
+    pub next: *mut InventoryPage,
+}
+
 
 #[repr(C)]
 pub struct ServerClient {
@@ -35,7 +48,7 @@ pub struct ServerClient {
     pub cmd: UserCommand,
     pub wishdir: [f32; 3],
     pub message: SizeBufC,
-    pub msgbuf: [u8; 32768],
+    pub msgbuf: [u8; NET_MAXMESSAGE],
     pub datagram: SizeBufC,
     pub datagram_buf: [u8; NET_MAXMESSAGE],
     pub edict: *mut Edict,
@@ -54,7 +67,7 @@ pub struct ServerClient {
     pub last_sequence: u8,
     pub info_mask: u32,
     pub info_mask2: u32,
-    pub ex_inventory: *mut c_void,
+    pub ex_inventory: *mut InventoryPage,
 }
 
 #[cfg(any(feature = "engine_storage", feature = "sv_main_sound", feature = "sv_main_init", feature = "sv_main_spawn"))]

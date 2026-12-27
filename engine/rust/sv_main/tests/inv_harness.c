@@ -85,9 +85,8 @@ void	SV_ParseWorldspawnSky (void);
 /* sv_main_inv.rs's layout accessors */
 size_t	SvMainInvFacts_sizeof (void);
 size_t	SvMainInvFacts_offsetof_max_clients (void);
-size_t	SvMainInvFacts_offsetof_ex_size (void);
-size_t	SvMainInvFacts_offsetof_ex_next (void);
-size_t	SvMainInvFacts_offsetof_client_ex_inventory (void);
+size_t	SvMainInvFacts_offsetof_eof (void);
+size_t	SvMainInvFacts_offsetof_qmodel_entities (void);
 size_t	SvMainInvFacts_offsetof_skybox_size (void);
 /* the engine's own C, renamed by the runner and wrapped below */
 const char *real_COM_Parse (const char *data);
@@ -601,30 +600,13 @@ static int check_facts (void)
 	CKF (max_inventory_ex_pages, MAX_INVENTORY_EX_PAGES);
 	CKF (max_clients, MAX_CLIENTS);
 	CKF (eof, EOF);
-	CKZ (ex_size, sizeof (ex_inventory_page_t));
-	CKZ (ex_id, offsetof (ex_inventory_page_t, id));
-	CKZ (ex_client_id, offsetof (ex_inventory_page_t, client_id));
-	CKZ (ex_changed_items, offsetof (ex_inventory_page_t, changed_items));
-	CKZ (ex_new_items, offsetof (ex_inventory_page_t, new_items));
-	CKZ (ex_item_id, offsetof (ex_inventory_page_t, item_id));
-	CKZ (ex_item_cnt, offsetof (ex_inventory_page_t, item_cnt));
-	CKZ (ex_next, offsetof (ex_inventory_page_t, next));
-	CKZ (client_size, sizeof (client_t));
-	CKZ (client_active, offsetof (client_t, active));
-	CKZ (client_ex_inventory, offsetof (client_t, ex_inventory));
-	CKZ (edict_v, offsetof (edict_t, v));
-	CKZ (v_message, offsetof (entvars_t, message));
-	CKZ (v_netname, offsetof (entvars_t, netname));
 	CKZ (qmodel_entities, offsetof (qmodel_t, entities));
 	CKZ (skybox_size, sizeof (sv.skybox));
-	/* the struct itself, against the Rust's mirror of it */
-	CKZ (ex_size, sizeof (ex_inventory_page_t));
 #ifndef ORIGINAL
 	if (SvMainInvFacts_sizeof () != sizeof (sv_main_inv_facts_t) ||
 	    SvMainInvFacts_offsetof_max_clients () != offsetof (sv_main_inv_facts_t, max_clients) ||
-	    SvMainInvFacts_offsetof_ex_size () != offsetof (sv_main_inv_facts_t, ex_size) ||
-	    SvMainInvFacts_offsetof_ex_next () != offsetof (sv_main_inv_facts_t, ex_next) ||
-	    SvMainInvFacts_offsetof_client_ex_inventory () != offsetof (sv_main_inv_facts_t, client_ex_inventory) ||
+	    SvMainInvFacts_offsetof_eof () != offsetof (sv_main_inv_facts_t, eof) ||
+	    SvMainInvFacts_offsetof_qmodel_entities () != offsetof (sv_main_inv_facts_t, qmodel_entities) ||
 	    SvMainInvFacts_offsetof_skybox_size () != offsetof (sv_main_inv_facts_t, skybox_size)) {
 		printf ("facts mismatch: sv_main_inv_facts_t's layout differs from SvMainInvFacts\n");
 		bad = 1;
