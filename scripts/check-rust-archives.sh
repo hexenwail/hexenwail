@@ -449,7 +449,7 @@ for target in hexenwail h2ded hwsv; do
            -o -name 'snd_flac.c.o' -o -name 'snd_umx.c.o' -o -name 'snd_codec.c.o' \
            -o -name 'snd_mix.c.o' -o -name 'snd_sys.c.o' -o -name 'cl_inlude.c.o' \
            -o -name 'snd_alsa.c.o' -o -name 'snd_sdl.c.o' -o -name 'snd_opus.c.o' \
-           -o -name 'snd_mem.c.o' -o -name 'chase.c.o' -o -name 'sv_quakestats.c.o' \
+           -o -name 'snd_xmp.c.o' -o -name 'snd_mem.c.o' -o -name 'chase.c.o' -o -name 'sv_quakestats.c.o' \
            -o -name 'host_string.c.o' -o -name 'cl_string.c.o' -o -name 'game_rules.c.o' \
            -o -name 'sys_fopen.c.o' -o -name 'sys_exedir.c.o' -o -name 'cfgfile.c.o' \
            -o -name 'localization.c.o' -o -name 'loc_core.c.o' -o -name 'texteff.c.o' \

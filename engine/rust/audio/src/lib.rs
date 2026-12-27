@@ -13,6 +13,10 @@ mod effects;
 mod opus;
 mod registry;
 mod stream;
+#[cfg(feature = "xmp")]
+mod tracker;
+#[cfg(feature = "xmp")]
+mod xmp;
 #[cfg(feature = "umx")]
 mod umx;
 use registry::S_CodecUtilClose;
