@@ -5,44 +5,32 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-src=engine/rust/cl_parse_h2/tests
-cc=${CC:-cc}
-flags=(-std=gnu11 -O2 -Wall -Werror -Icommon -Iengine/h2shared -Iengine/hexen2 -Iengine/rust -DTRACE_PARSER)
-cargo build --offline --quiet --release --manifest-path engine/rust/Cargo.toml \
-    --target-dir "$work" --features cl_parse_h2,strlcpy
-lib=$work/release/libengine_rs.a
-for target in WEBSOFT GLQUAKE; do
-    dir=$work/$target
-    mkdir "$dir"
-    for file in callbacks diff; do
-        "$cc" "${flags[@]}" -D"$target" -Wextra -c "$src/$file.c" -o "$dir/$file.o"
-    done
-    for decoder in original port; do
-        input=$src/original.c
-        if [[ $decoder == port ]]; then input=engine/hexen2/cl_parse.c; fi
-        "$cc" "${flags[@]}" -D"$target" -c "$input" -o "$dir/$decoder.o"
-        "$cc" -Wl,--gc-sections "$dir"/{callbacks,diff}.o "$dir/$decoder.o" "$lib" -lm -o "$dir/$decoder"
-        timeout 8 "$dir/$decoder" "$@" > "$dir/$decoder.trace"
-    done
-    diff -u "$dir/original.trace" "$dir/port.trace"
-    echo "$target: $(tail -1 "$dir/port.trace"), $(wc -l < "$dir/port.trace") identical C/Rust trace lines"
-    timeout 8 "$dir/port" truncated-item > "$dir/item.trace"
-done
-if [[ $# != 0 ]]; then exit 0; fi
+src=engine/rust/cl_parse_h2
+tests=(inventory inventory_pages truncated_item)
+case $#:${1:-} in
+    0:) tests+=(packets packed_channels) ;;
+    1:inventory|1:truncated-item) ;;
+    *) echo "usage: $0 [inventory|truncated-item]" >&2; exit 2 ;;
+esac
 
-# Former test_quake_fixtures wrong-gamecode mutant. Change the Rust decision
-# alone. The illegal finale must stop before the text is read. Compare traces
-# rather than accepting a failed build, timeout or crash as mutant rejection.
-cp engine/rust/src/{lib,msg_io,sizebuf,strlcpy}.rs "$work/"
-sed 's/FS_QuakeMode() != QUAKEMAPS/FS_QuakeMode() == -QUAKEMAPS/' \
-    engine/rust/src/cl_parse_h2.rs > "$work/cl_parse_h2.rs"
-rustc --edition=2021 --crate-type=staticlib -Cpanic=abort -O \
-    --cfg 'feature="cl_parse_h2"' --cfg 'feature="msg_io"' --cfg 'feature="sizebuf"' \
-    --cfg 'feature="strlcpy"' "$work/lib.rs" -o "$work/mutant.a"
-"$cc" "$dir"/{callbacks,diff,port}.o "$work/mutant.a" -lm -o "$work/mutant"
-timeout 8 "$work/mutant" > "$work/mutant.trace"
-if cmp -s "$dir/original.trace" "$work/mutant.trace"; then
-    echo 'Quake finale mutant survived' >&2
-    exit 1
+# The Python inventory gate needs only the common prefix, including the
+# over-capacity chains. Never feed the Rust-only unterminated item to C.
+if (( $# )); then
+    bash "$src/tests/gen_fixtures.sh" --check inventory
+else
+    bash "$src/tests/gen_fixtures.sh" --check
 fi
-echo 'Wrong-gamecode Quake finale mutant rejected'
+for target in WEBSOFT GLQUAKE; do
+    awk 'NF == 13 {rows++; if ($1 == "inventory") inv++}
+         END {exit !(inv >= 17 && rows >= 150)}' "$src/tests/fixtures/$target.txt"
+done
+cargo test --release --offline --manifest-path "$src/Cargo.toml" --target-dir "$work" \
+    -- --exact "${tests[@]}" | tee "$work/tests"
+for test in "${tests[@]}"; do
+    # Both GLQUAKE and WEBSOFT must run every selected test.
+    [[ $(grep -Fxc "test $test ... ok" "$work/tests") == 2 ]]
+done
+if (( $# == 0 )); then
+    bash "$src/tests/mutants.sh" --finale
+    echo 'Wrong-gamecode Quake finale mutant rejected'
+fi

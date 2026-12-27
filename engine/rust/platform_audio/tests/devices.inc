@@ -1,27 +1,45 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Both driver tables are linked in one executable. Replay in separate
- * processes so neither one's private statics can influence the other. */
+ * One driver table per executable. The original and the production adapter
+ * see the same scripted backend, but are never linked to one another. */
 #include <assert.h>
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#define snddrv_sdl oracle_sdl
-#include "sdl.c"
-#undef snddrv_sdl
-extern snd_driver_t snddrv_sdl;
-#if HAVE_ALSA_SOUND
-#define snddrv_alsa oracle_alsa
-#include "alsa.c"
-#undef snddrv_alsa
-extern snd_driver_t snddrv_alsa;
-#endif
+
+/* Digest each session separately: the lookup prefixes, diagnostics, device
+ * calls and DMA observations repeat thousands of lines across the grid. */
+static FILE *records;
+static uint64_t hash;
+static void digest(const unsigned char *data, size_t len)
+{
+	while (len--) hash = (hash ^ *data++) * UINT64_C(1099511628211);
+}
+
+static void tracev(const char *fmt, va_list args)
+{
+	char line[512];
+	int n = vsnprintf(line, sizeof(line), fmt, args);
+	assert(n >= 0 && (size_t)n < sizeof(line));
+	digest((const unsigned char *)line, n);
+}
+static void tracef(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void tracef(const char *fmt, ...)
+{
+	va_list args;
+	va_start(args, fmt);
+	tracev(fmt, args);
+	va_end(args);
+}
+#define printf tracef
+#define puts(s) tracef("%s\n", (s))
 
 volatile dma_t *shm;
 int desired_speed, desired_bits, desired_channels;
-static int reference, fallback_lines;
+static int fallback_lines;
 static dma_t descriptor;
 
 void CON_Printf(unsigned flags, const char *fmt, ...)
@@ -29,7 +47,7 @@ void CON_Printf(unsigned flags, const char *fmt, ...)
 	va_list args;
 	printf("print %u ", flags);
 	va_start(args, fmt);
-	vprintf(fmt, args);
+	tracev(fmt, args);
 	va_end(args);
 	if (strstr(fmt, "device has") || strstr(fmt, "channel output is not supported")) fallback_lines++;
 }
@@ -43,13 +61,15 @@ static void trace_dma(const snd_driver_t *d)
 }
 
 static int fail_alloc;
-static void *allocation;
+/* Cargo's test runner allocates concurrently with the fake audio thread. */
+static _Thread_local int tracking;
+static _Thread_local void *allocation;
 static size_t allocated_bytes;
 void *__real_calloc(size_t, size_t);
 void __real_free(void *);
 void *__wrap_calloc(size_t n, size_t size)
 {
-	if (!shm) return __real_calloc(n, size);
+	if (!tracking || !shm) return __real_calloc(n, size);
 	assert(!allocation);
 	allocated_bytes = n * size;
 	return allocation = fail_alloc ? NULL : __real_calloc(n, size);
@@ -172,6 +192,7 @@ static void callback(snd_driver_t *d, int position, int bytes)
 	descriptor.samplepos = position;
 	fake.callback(fake.data, &fake, bytes, bytes + 80);
 	assert(emitted == bytes);
+	digest(pcm_bytes, emitted);
 	d->LockBuffer();
 	printf("pcm %d %d %d\n", position, bytes, shm ? d->GetDMAPos() : -1);
 	for (int i = 0; i < bytes; i++) {
@@ -184,6 +205,7 @@ static void callback(snd_driver_t *d, int position, int bytes)
 static void sdl_case(snd_driver_t *d, int success, int paint)
 {
 	int requested = desired_channels;
+	hash = UINT64_C(14695981039346656037);
 	did_set = fallback_lines = 0;
 	memset(&descriptor, 0xa5, sizeof(descriptor));
 	int ok = d->Init(&descriptor);
@@ -225,6 +247,11 @@ static void sdl_case(snd_driver_t *d, int success, int paint)
 	d->LockBuffer(); d->Submit(); d->BlockSound(); d->UnblockSound();
 	assert(!initialized && !fake.open && !allocation && !shm && (!ok || !descriptor.buffer));
 	assert(!strcmp(d->snddrv_name, "SDL"));
+	fprintf(records, "sdl %d %d %d %d %d %d %d %d %d %d %d %d %u %s %d %d %d %016" PRIx64 "\n",
+	        requested, desired_bits, desired_speed, device_channels, max_rate, fail_set,
+	        fail_requery, fail_init, fail_query, fail_alloc, paint, ok, (unsigned)override_format,
+	        driver ? driver : "-", ok ? descriptor.channels : 0, ok ? descriptor.samples : 0,
+	        ok ? descriptor.speed : 0, hash);
 }
 
 static void test_sdl(snd_driver_t *d)
@@ -233,6 +260,7 @@ static void test_sdl(snd_driver_t *d)
 	const int devices[] = {-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 16};
 	const int rates[] = {8000, 11025, 11026, 22050, 22051, 44100, 44101, 56000, 56001, 192000};
 	const char *names[] = {NULL, "pipewire", "pulseaudio", "alsa", "wasapi", "coreaudio", "emscripten", "other"};
+	max_rate = 192000;
 	driver = "emscripten";
 	desired_speed = 44100;
 	for (int fail = 0; fail < 3; fail++) {
@@ -276,6 +304,30 @@ static void test_sdl(snd_driver_t *d)
 #include "pcm.inc"
 #endif
 
+static void audio_trace(FILE *out)
+{
+	records = out;
+	tracking = 1;
+	test_sdl(&snddrv_sdl);
+#if HAVE_ALSA_SOUND
+	test_alsa(&snddrv_alsa);
+#endif
+	tracking = 0;
+	records = NULL;
+}
+
+#if HAVE_ALSA_SOUND && !ORIGINAL
+static void failed_mapping(void)
+{
+	/* Undefined in C: the original dereferences uninitialized areas. */
+	bad_map = 1;
+	desired_speed = 44100; desired_channels = 2; desired_bits = 16;
+	alsa_case(&snddrv_alsa, "", 0);
+	bad_map = 0;
+}
+#endif
+
+#ifdef STANDALONE
 /* Time the steady-state 48 kHz stereo stream including natural ring wraps.
  * A fake SDL still copies bytes, but does not wait for a physical device. */
 static double time_callback(snd_driver_t *d)
@@ -296,27 +348,18 @@ static double time_callback(snd_driver_t *d)
 
 int main(int argc, char **argv)
 {
-	assert(argc == 2);
-	reference = !strcmp(argv[1], "reference");
-	if (!strcmp(argv[1], "benchmark")) {
-		double c = time_callback(&oracle_sdl);
-		double rs = time_callback(&snddrv_sdl);
-		fprintf(stderr, "SDL stream: C %.2f ns/callback, Rust %.2f ns/callback\n", c, rs);
-		return rs > c * 2.0;
-	}
-#if HAVE_ALSA_SOUND
-	if (!strcmp(argv[1], "failed-mapping")) {
-		/* C dereferences uninitialized areas on mmap failure. There
-		 * is no defined reference trace for this error. */
-		bad_map = 1;
-		desired_speed = 44100; desired_channels = 2; desired_bits = 16;
-		alsa_case(&snddrv_alsa, "", 0);
-		return 0;
-	}
+	if (argc == 1) {
+		audio_trace(stdout);
+	} else if (argc == 2 && !strcmp(argv[1], "benchmark")) {
+		tracking = 1;
+		fprintf(stdout, "%.9f\n", time_callback(&snddrv_sdl));
+#if HAVE_ALSA_SOUND && !ORIGINAL
+	} else if (argc == 2 && !strcmp(argv[1], "failed-mapping")) {
+		failed_mapping();
 #endif
-	test_sdl(reference ? &oracle_sdl : &snddrv_sdl);
-#if HAVE_ALSA_SOUND
-	test_alsa(reference ? &oracle_alsa : &snddrv_alsa);
-#endif
-	return 0;
+	} else {
+		return 2;
+	}
+	return fflush(stdout) || ferror(stdout);
 }
+#endif

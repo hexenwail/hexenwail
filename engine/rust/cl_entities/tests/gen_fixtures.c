@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 Hexenwail contributors.
+ * The archived functions expect their host to supply the client globals.
+ * No production client adapter or Rust object is used by the generator.
+ */
+#include "quakedef.h"
+#include "cl_csqc.h"
+#include "cl_muzzle.h"
+#include "cl_hw.h"
+#include "texteff.h"
+#include "quake_effects.h"
+
+client_static_t cls;
+client_state_t cl;
+efrag_t cl_efrags[MAX_EFRAGS];
+entity_t cl_entities[MAX_EDICTS], cl_static_entities[MAX_STATIC_ENTITIES];
+lightstyle_t cl_lightstyle[MAX_LIGHTSTYLES];
+dlight_t cl_dlights[MAX_DLIGHTS];
+int cl_numvisedicts;
+entity_t *cl_visedicts[MAX_VISEDICTS];
+cvar_t cl_nolerp, r_lerpmove, r_dlight_profiles;
+
+#include "cl_main.c"
+#define ORIGINAL
+#include "schedule.h"

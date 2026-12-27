@@ -1,0 +1,23 @@
+[package]
+name = "cl-parse-h2-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+publish = false
+autotests = false
+
+[[test]]
+name = "gl"
+path = "tests/gl.rs"
+
+[[test]]
+name = "web"
+path = "tests/web.rs"
+
+[features]
+default = ["sizebuf", "strlcpy"]
+sizebuf = []
+strlcpy = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("zone", "cmd", "quakefs"))'] }

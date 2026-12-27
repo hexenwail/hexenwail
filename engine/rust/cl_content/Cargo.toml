@@ -1,0 +1,11 @@
+[package]
+name = "cl-content-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Test-only replay of client model and texture loads"
+publish = false
+
+[[test]]
+name = "replay"
+path = "tests/replay.rs"

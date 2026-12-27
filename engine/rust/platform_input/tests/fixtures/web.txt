@@ -1,0 +1,481 @@
+set in_gyro_cfgver 0
+set in_gyro_cfgver 1
+hint SDL_MOUSE_RELATIVE_SYSTEM_SCALE 0
+log 2 mouse: captured
+capture 1
+log 0 Couldn't init SDL gamepad: scripted failure
+log 0 Gamepads: could not list devices (scripted failure)
+log 2 Gamepads: none detected
+scans 0 63 7788628d18568ca9
+scans 0 127 fdbaf3601ff98647
+scans 0 191 27a638753bbbcbb5
+scans 0 255 c6f17eb58bbcbe5d
+scans 0 319 e4ab828049bdc259
+scans 0 383 c733eb08321a1305
+scans 0 447 509a3bc489b94561
+scans 0 511 70d5cff0926177c9
+scans 1 63 9603fbd51f427a8e
+scans 1 127 698d84cc9b432ba1
+scans 1 191 8e9986ce15960845
+scans 1 255 b4dce698ddb97359
+scans 1 319 e4ab828049bdc259
+scans 1 383 c733eb08321a1305
+scans 1 447 509a3bc489b94561
+scans 1 511 70d5cff0926177c9
+scans 2 63 9603fbd51f427a8e
+scans 2 127 ccb7117785a7318b
+scans 2 191 8e9986ce15960845
+scans 2 255 b4dce698ddb97359
+scans 2 319 e4ab828049bdc259
+scans 2 383 c733eb08321a1305
+scans 2 447 509a3bc489b94561
+scans 2 511 70d5cff0926177c9
+poll 300
+fullscreen
+poll 300
+capture 0
+poll 300
+toggle console
+poll 300
+key 97 dest=1 touch=0 cursor=0,0,0,0,0
+poll 303
+text Qé
+poll 301
+key -113 dest=1 touch=0 cursor=0,0,0,0,0
+poll 206
+poll 207
+poll 214
+poll 217
+poll 218
+poll 209
+poll 20b
+poll 209
+poll 204
+poll 400
+console 8 11
+poll 401
+console 8 11
+poll 402
+console 8 11
+key -200 dest=1 touch=0 cursor=17,23,0,0,0
+capture 0
+log 2 mouse: released
+poll 20e
+unblock
+poll 400
+poll 400
+poll 400
+poll 401
+poll 402
+poll 401
+log 0 in_debugmouse: down mouse button 1 -> 200 (dest 4, captured 0) sent to Key_Event
+key 200 dest=4 touch=0 cursor=17,25,1,1,1
+poll 402
+log 0 in_debugmouse: up mouse button 1 -> 200 (dest 4, captured 0) sent to Key_Event
+key -200 dest=4 touch=0 cursor=17,25,1,1,0
+poll 401
+log 0 in_debugmouse: down mouse button 2 -> 202 (dest 4, captured 0) not sent to Key_Event: menu navigation
+poll 402
+log 0 in_debugmouse: up mouse button 2 -> 202 (dest 4, captured 0) sent to Key_Event
+key -202 dest=4 touch=0 cursor=17,25,1,1,0
+poll 401
+log 0 in_debugmouse: down mouse button 3 -> 201 (dest 4, captured 0) not sent to Key_Event: menu navigation
+poll 402
+log 0 in_debugmouse: up mouse button 3 -> 201 (dest 4, captured 0) sent to Key_Event
+key -201 dest=4 touch=0 cursor=17,25,1,1,0
+poll 401
+log 0 in_debugmouse: down mouse button 4 -> 205 (dest 4, captured 0) not sent to Key_Event: menu navigation
+poll 402
+log 0 in_debugmouse: up mouse button 4 -> 205 (dest 4, captured 0) sent to Key_Event
+key -205 dest=4 touch=0 cursor=17,25,1,1,0
+poll 401
+log 0 in_debugmouse: down mouse button 5 -> 206 (dest 4, captured 0) not sent to Key_Event: menu navigation
+poll 402
+log 0 in_debugmouse: up mouse button 5 -> 206 (dest 4, captured 0) sent to Key_Event
+key -206 dest=4 touch=0 cursor=17,25,1,1,0
+poll 401
+poll 402
+poll 401
+log 0 in_debugmouse: down mouse button 1 -> 200 (dest 4, captured 0) sent to Key_Event
+key 200 dest=4 touch=0 cursor=17,25,1,1,1
+poll 20f
+block
+clear 0
+poll 20e
+unblock
+hide
+show
+poll 403
+poll 403
+poll 403
+key 204 dest=4 touch=0 cursor=17,25,0,1,0
+key -204 dest=4 touch=0 cursor=17,25,0,1,0
+poll 403
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+poll 403
+poll 403
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+poll 403
+key 204 dest=4 touch=0 cursor=17,25,0,1,0
+key -204 dest=4 touch=0 cursor=17,25,0,1,0
+poll 403
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+poll 403
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+poll 403
+poll 403
+key 203 dest=4 touch=0 cursor=17,25,0,1,0
+key -203 dest=4 touch=0 cursor=17,25,0,1,0
+poll 403
+capture 1
+log 2 mouse: captured
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view 0x1p+0 0x1p+2 -0x1.4p+3 analog 0x0p+0 0x0p+0
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.3p+1 0x1.6cp+2 -0x1.4p+3 analog 0x0p+0 0x0p+0
+stop
+move 0x1.4p+2 0x1.9p+1 -0x1.04p+2 7 view -0x1.3p+1 0x1.6cp+2 -0x1.4p+3 analog 0x0p+0 0x0p+0
+move -0x1p+2 0x1p+1 0x1p+0 7 view -0x1.28p+2 0x1.6cp+2 -0x1.4p+3 analog 0x0p+0 0x0p+0
+key 271 dest=0 touch=1 cursor=17,25,0,1,0
+key -200 dest=0 touch=1 cursor=17,25,0,1,0
+stop
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.88p+2 0x1.18p+1 -0x1.4p+3 analog 0x0p+0 0x0p+0
+move 0x0p+0 0x0p+0 0x0p+0 0 view -0x1.88p+2 0x1.18p+1 -0x1.4p+3 analog 0x0p+0 0x0p+0
+hint SDL_MOUSE_RELATIVE_SYSTEM_SCALE 1
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.88p+2 0x1.18p+1 -0x1.4p+3 analog 0x0p+0 0x0p+0
+log 0 gyro_calibrate: no gyro-capable gamepad open
+set joy_led 500 -1 10
+poll 653
+open 6
+log 0 Gamepad connected: "mapped pad" (PlayStation)
+LED 6 255 0 10
+log 0   gyro: enabled
+set joy_led not an RGB
+poll 651
+key 243 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 244 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 245 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 246 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 253 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+poll 651
+key 254 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 251 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 252 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 247 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 248 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 268 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 269 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 270 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+key 271 dest=0 touch=0 cursor=17,25,0,1,0
+poll 651
+poll 651
+poll 651
+poll 651
+poll 651
+poll 651
+poll 651
+poll 651
+poll 651
+poll 651
+poll 651
+poll 651
+rumble 6 32767 8191 111
+poll 400
+rumble 6 32767 32767 112
+poll 403
+rumble 6 32767 32767 114
+key 249 dest=0 touch=0 cursor=17,25,0,1,0
+key 250 dest=0 touch=0 cursor=17,25,0,1,0
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.d2737p+2 0x1.28218cp+1 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.0e737p+3 0x1.384318p+1 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+set joy_flick 1
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.0266c8p+5 0x1.3770ccp+1 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.b0d0fap+5 0x1.484eccp+1 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.2501b4p+6 0x1.6a8b6ap+1 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.65b8ccp+6 0x1.9dc86p+1 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.99e0e2p+6 0x1.e19d38p+1 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.c11d5ep+6 0x1.1accd4p+2 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.db3bf4p+6 0x1.4ca3f6p+2 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.e85ba4p+6 0x1.8609a6p+2 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.f0ef9p+6 0x1.c4c006p+2 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.f93d62p+6 0x1.03c354p+3 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.007ebap+7 0x1.2710b6p+3 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.0461e6p+7 0x1.4c2ad4p+3 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+set joy_flick 0
+key 130 dest=4 touch=0 cursor=17,25,0,1,0
+key -13 dest=4 touch=0 cursor=17,25,0,1,0
+key -13 dest=4 touch=0 cursor=17,25,0,1,0
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.0461e6p+7 0x1.4c2ad4p+3 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.0461e6p+7 0x1.4c2ad4p+3 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+key -130 dest=4 touch=0 cursor=17,25,0,1,0
+key 131 dest=4 touch=0 cursor=17,25,0,1,0
+key 13 dest=4 touch=0 cursor=17,25,0,1,0
+key 13 dest=4 touch=0 cursor=17,25,0,1,0
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.0461e6p+7 0x1.4c2ad4p+3 -0x1.4p+3 analog 0x1.f48f3p+6 0x1.34615ap+7
+log 0 Calibrating gyro — hold controller still for ~3 seconds...
+key -249 dest=0 touch=0 cursor=17,25,0,1,0
+key -250 dest=0 touch=0 cursor=17,25,0,1,0
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.0461e6p+7 0x1.4c2ad4p+3 -0x1.4p+3 analog -0x0p+0 0x0p+0
+sample 299 0x0p+0 0x0p+0 0x0p+0
+set gyro_calibration_x 11.4592
+set gyro_calibration_y -17.1888
+set gyro_calibration_z 40.1071
+log 0 Gyro calibrated: x=11.459 y=-17.189 z=40.107 deg/s
+sample 300 0x1.6eb1c4p+3 -0x1.130554p+4 0x1.40db58p+5
+rumble 6 32767 32767 116
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.0461e6p+7 0x1.4c2ad4p+3 -0x1.4p+3 analog -0x0p+0 0x0p+0
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.0461e6p+7 0x1.4c2ad4p+3 -0x1.4p+3 analog -0x0p+0 0x0p+0
+stop
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.0251dcp+7 0x1.4c2ad4p+3 -0x1.4p+3 analog -0x0p+0 0x0p+0
+poll 653
+set joy_device 1
+close 6
+open 3
+log 0 Gamepad open failed: scripted failure
+open 6
+log 0 Gamepad opened: "mapped pad" (PlayStation)
+log 0   gyro: enabled
+close 6
+open 3
+log 0 Gamepad opened: "mapped pad" (Xbox)
+set joy_device 0
+poll 654
+log 0 Gamepad disconnected
+close 3
+open 6
+log 0 Gamepad opened: "mapped pad" (PlayStation)
+log 0   gyro: enable failed (scripted failure)
+log 0 gyro_calibrate: no gyro-capable gamepad open
+set joy_device -1
+LED 6 0 0 0
+close 6
+poll 653
+set joy_device 12
+open 6
+log 0 Gamepad opened: "mapped pad" (PlayStation)
+log 0   gyro: enable failed (scripted failure)
+set joy_device 0
+poll 654
+log 0 Gamepad disconnected
+close 6
+set joystick 1
+log 0 Joystick open failed: scripted failure
+log 0 Joystick opened: "stick" (6 axes)
+log 0 Joystick: stick
+log 0   joyadvaxisx: +0.000
+log 0   joyadvaxisy: +0.000
+log 0   joyadvaxisz: +0.000
+log 0   joyadvaxisr: +0.000
+log 0   joyadvaxisu: +0.000
+log 0   joyadvaxisv: +0.000
+poll 603
+key 207 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 208 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 209 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 210 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 215 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 216 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 217 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 218 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 219 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 220 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 221 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 222 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 223 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 224 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 225 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 226 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 227 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 228 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 229 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 230 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 231 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 232 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 233 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 234 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 235 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 236 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 237 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+key 238 dest=0 touch=0 cursor=17,25,0,1,0
+poll 603
+poll 603
+poll 603
+poll 603
+poll 603
+poll 603
+poll 602
+poll 602
+key 239 dest=0 touch=0 cursor=17,25,0,1,0
+poll 602
+key -239 dest=0 touch=0 cursor=17,25,0,1,0
+key 240 dest=0 touch=0 cursor=17,25,0,1,0
+poll 602
+key 239 dest=0 touch=0 cursor=17,25,0,1,0
+poll 602
+key -239 dest=0 touch=0 cursor=17,25,0,1,0
+key -240 dest=0 touch=0 cursor=17,25,0,1,0
+key 241 dest=0 touch=0 cursor=17,25,0,1,0
+poll 602
+key 239 dest=0 touch=0 cursor=17,25,0,1,0
+poll 602
+key -239 dest=0 touch=0 cursor=17,25,0,1,0
+key 240 dest=0 touch=0 cursor=17,25,0,1,0
+poll 602
+key 239 dest=0 touch=0 cursor=17,25,0,1,0
+poll 600
+poll 600
+poll 600
+poll 600
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.e351dcp+7 0x1.4c2ad4p+3 -0x1.4p+3 analog -0x0p+0 0x0p+0
+move 0x1.4p+2 0x1p+1 0x1p+0 7 view -0x1.e351dcp+7 0x1.4c2ad4p+3 -0x1.4p+3 analog -0x0p+0 0x0p+0
+poll 655
+key -207 dest=0 touch=0 cursor=17,25,0,1,0
+key -208 dest=0 touch=0 cursor=17,25,0,1,0
+key -209 dest=0 touch=0 cursor=17,25,0,1,0
+key -210 dest=0 touch=0 cursor=17,25,0,1,0
+key -215 dest=0 touch=0 cursor=17,25,0,1,0
+key -216 dest=0 touch=0 cursor=17,25,0,1,0
+key -217 dest=0 touch=0 cursor=17,25,0,1,0
+key -218 dest=0 touch=0 cursor=17,25,0,1,0
+key -219 dest=0 touch=0 cursor=17,25,0,1,0
+key -220 dest=0 touch=0 cursor=17,25,0,1,0
+key -221 dest=0 touch=0 cursor=17,25,0,1,0
+key -222 dest=0 touch=0 cursor=17,25,0,1,0
+key -223 dest=0 touch=0 cursor=17,25,0,1,0
+key -224 dest=0 touch=0 cursor=17,25,0,1,0
+key -225 dest=0 touch=0 cursor=17,25,0,1,0
+key -226 dest=0 touch=0 cursor=17,25,0,1,0
+key -227 dest=0 touch=0 cursor=17,25,0,1,0
+key -228 dest=0 touch=0 cursor=17,25,0,1,0
+key -229 dest=0 touch=0 cursor=17,25,0,1,0
+key -230 dest=0 touch=0 cursor=17,25,0,1,0
+key -231 dest=0 touch=0 cursor=17,25,0,1,0
+key -232 dest=0 touch=0 cursor=17,25,0,1,0
+key -233 dest=0 touch=0 cursor=17,25,0,1,0
+key -234 dest=0 touch=0 cursor=17,25,0,1,0
+key -235 dest=0 touch=0 cursor=17,25,0,1,0
+key -236 dest=0 touch=0 cursor=17,25,0,1,0
+key -237 dest=0 touch=0 cursor=17,25,0,1,0
+key -238 dest=0 touch=0 cursor=17,25,0,1,0
+key -239 dest=0 touch=0 cursor=17,25,0,1,0
+key -240 dest=0 touch=0 cursor=17,25,0,1,0
+key -241 dest=0 touch=0 cursor=17,25,0,1,0
+close raw 21
+log 0 Joystick closed
+log 0 Joystick open failed: scripted failure
+poll 605
+log 0 Joystick opened: "stick" (6 axes)
+poll 603
+key 242 dest=0 touch=0 cursor=17,25,0,1,0
+poll 606
+key -242 dest=0 touch=0 cursor=17,25,0,1,0
+close raw 22
+log 0 Joystick closed
+log 0 No active unmapped joystick (joystick 1)
+virtual Virtual DualSense 1356 3302 6 26 0 1
+virtual Virtual Xbox 1118 746 6 26 0 0
+virtual Virtual Stick 0 0 6 32 1 0
+find 103
+axis 1 -30432
+detach 102
+find 103
+button 2 1
+log 0 in_virtualpad: device not open
+detach 103
+detach 101
+log 0 usage: in_virtualpad [add] ps5 | xbox | stick, remove N, set N button|axis|hat INDEX VALUE, off
+capture 0
+log 2 mouse: released
+shutdown 8192
+poll 100
+disconnect
+quit
