@@ -17,6 +17,7 @@ vorbis = []
 opus = []
 umx = []
 xmp = []
+xmp_legacy = ["xmp"]
 ffmpeg = []
 timidity = []
 
