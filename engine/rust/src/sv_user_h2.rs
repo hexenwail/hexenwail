@@ -12,7 +12,9 @@ use crate::movement::{
 use core::array::from_fn;
 use core::ffi::c_int;
 
-// sv_user.c supplies the actual target's edict/client offsets and live cvars.
+use crate::server_client_h2::host_client;
+
+// sv_user.c supplies the target edict offsets and live cvars.
 #[repr(C)]
 struct Facts {
     flags: usize,
@@ -34,9 +36,6 @@ struct Facts {
     movedir: usize,
     playerclass: usize,
     level: usize,
-    forwardmove: usize,
-    sidemove: usize,
-    upmove: usize,
     time: *const f64,
     pitchscale: *const f32,
     rollspeed: *const f32,
@@ -61,7 +60,6 @@ struct Facts {
 extern "C" {
     static SvUserH2_TargetFacts: Facts;
     static mut sv_player: *mut u8;
-    static mut host_client: *mut u8;
     static mut host_frametime: f64;
     fn SvUserH2_V112() -> c_int;
     fn SvUserH2_Trace(start: *mut f32, end: *mut f32, allsolid: *mut c_int) -> f32;
@@ -287,7 +285,7 @@ pub unsafe extern "C" fn SV_ClientThink() {
     if *p.scalar(f.health) <= 0.0 {
         return;
     }
-    let cmd = [f.forwardmove, f.sidemove, f.upmove].map(|off| *host_client.add(off).cast::<f32>());
+    let cmd = [(*host_client).cmd.forward, (*host_client).cmd.side, (*host_client).cmd.up];
     let view = *p.vector(f.v_angle);
     let angles = &mut *p.vector(f.angles);
     angles[2] = model_roll(*angles, *p.vector(f.velocity), *f.rollangle, *f.rollspeed);

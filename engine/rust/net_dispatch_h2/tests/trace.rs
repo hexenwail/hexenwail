@@ -6,6 +6,8 @@ mod cvar;
 mod net_bsd_h2;
 #[path = "../../src/net_dgrm_h2.rs"]
 mod net_dgrm_h2;
+#[path = "../../src/server_client_h2.rs"]
+mod server_client_h2;
 #[path = "../../src/net_state_h2.rs"]
 mod net_state_h2;
 #[path = "../../src/net_dispatch_h2.rs"]
