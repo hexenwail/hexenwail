@@ -11011,7 +11011,9 @@ static void M_Quit_Draw (void)
 			{
 				MaxLines = MAX_LINES2_MP;
 				LineText = Credit2TextMP;
+#ifndef _NO_SOUND
 				BGM_PlayCDtrack (12, false);
+#endif
 			}
 			else
 			{
