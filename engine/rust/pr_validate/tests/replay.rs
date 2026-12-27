@@ -4,6 +4,7 @@
 pub mod production {
     pub mod c_cast;
     pub mod pr_exec;
+    pub mod pr_records;
     pub mod pr_image;
     pub mod pr_validate;
 }

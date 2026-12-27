@@ -163,7 +163,7 @@ int NET_SendMessage (void *sock, struct sizebuf_s *msg) { (void) sock; (void) ms
  * slice D's port calls, are the archive's own now (sv_main_inv.rs); its
  * accessors and the engine functions it calls are stood in for here. */
 const sv_main_inv_facts_t SvMainInv_TargetFacts;
-float *SvMain_GlobalServerFlags (void) { return NULL; }
+void *sv_globals[14];
 int host_string_count;
 const char *Host_GetString (int idx) { (void) idx; return NULL; }
 unsigned char *SvMain_FatPvs (void) { return NULL; }
@@ -171,9 +171,7 @@ unsigned char *SvMain_FatPvs (void) { return NULL; }
  * accessors above pull its object in, so each must resolve; none is ever
  * called. */
 const sv_main_spawn_facts_t SvMainSpawn_TargetFacts;
-unsigned char *SvMainSpawn_Globals (void) { return NULL; }
-unsigned char *SvMainSpawn_Progs (void) { return NULL; }
-unsigned char *SvMainSpawn_Functions (void) { return NULL; }
+void *progs, *pr_functions;
 int sv_physics_walk;
 int current_skill, sv_max_edicts;
 double host_frametime;
@@ -499,14 +497,14 @@ RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ss_active)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_client_edict)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ex_item_size)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_g_serverflags)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_qmodel_name)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_localmodel_size)
 /* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
  * cvar pointers */
 RUST_ACCESSOR(SvMainInitFacts_sizeof)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_fs_userdir)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_localmodel_size)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_function_s_name)
+RUST_ACCESSOR(SvMainInitFacts_offsetof_v_use)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_sv_maxvelocity)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_sv_ce_max_size)
 /* slice G1: sv_ents_hw.rs's facts table, size_ts then ints */
@@ -953,13 +951,13 @@ int main (void)
 	OFF(sv_main_spawn_facts_t, ss_active, SvMainSpawnFacts, ss_active);
 	OFF(sv_main_spawn_facts_t, client_edict, SvMainSpawnFacts, client_edict);
 	OFF(sv_main_spawn_facts_t, ex_item_size, SvMainSpawnFacts, ex_item_size);
-	OFF(sv_main_spawn_facts_t, g_serverflags, SvMainSpawnFacts, g_serverflags);
+	OFF(sv_main_spawn_facts_t, qmodel_name, SvMainSpawnFacts, qmodel_name);
 	OFF(sv_main_spawn_facts_t, localmodel_size, SvMainSpawnFacts, localmodel_size);
 	/* slice F */
 	SIZE(sv_main_init_facts_t, SvMainInitFacts);
 	OFF(sv_main_init_facts_t, fs_userdir, SvMainInitFacts, fs_userdir);
 	OFF(sv_main_init_facts_t, localmodel_size, SvMainInitFacts, localmodel_size);
-	OFF(sv_main_init_facts_t, function_s_name, SvMainInitFacts, function_s_name);
+	OFF(sv_main_init_facts_t, v_use, SvMainInitFacts, v_use);
 	OFF(sv_main_init_facts_t, sv_maxvelocity, SvMainInitFacts, sv_maxvelocity);
 	OFF(sv_main_init_facts_t, sv_ce_max_size, SvMainInitFacts, sv_ce_max_size);
 	/* slice G1 */

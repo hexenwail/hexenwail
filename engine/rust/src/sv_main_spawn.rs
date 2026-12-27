@@ -83,7 +83,7 @@
 
 use crate::cvar::CvarC;
 use crate::sv_settings_h2::{coop, deathmatch};
-use crate::server_client_h2::{self as server, host_client, is_js19, sv, sv_protocol, sv_protocol_userset, svs, ServerClient};
+use crate::server_client_h2::{self as server, host_client, is_js19, pr_functions, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
 use crate::c_cast::cvt_c;
@@ -134,16 +134,6 @@ pub struct SvMainSpawnFacts {
     pub ex_item_id: usize,
     pub ex_item_icon: usize,
     pub ex_inventory_page_size: usize,
-    pub progs_numfunctions: usize,
-    pub progs_entityfields: usize,
-    pub function_size: usize,
-    pub function_first_statement: usize,
-    pub g_coop: usize,
-    pub g_deathmatch: usize,
-    pub g_randomclass: usize,
-    pub g_mapname: usize,
-    pub g_startspot: usize,
-    pub g_serverflags: usize,
     pub qmodel_name: usize,
     pub qmodel_numsubmodels: usize,
     pub qmodel_lightdata: usize,
@@ -184,8 +174,8 @@ accessor!(
     core::mem::offset_of!(SvMainSpawnFacts, ex_item_size)
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_g_serverflags,
-    core::mem::offset_of!(SvMainSpawnFacts, g_serverflags)
+    SvMainSpawnFacts_offsetof_qmodel_name,
+    core::mem::offset_of!(SvMainSpawnFacts, qmodel_name)
 );
 accessor!(
     SvMainSpawnFacts_offsetof_localmodel_size,
@@ -251,9 +241,7 @@ static mut PRECACHE_DUMMY: [c_char; 8] = [0; 8];
 
 extern "C" {
     static SvMainSpawn_TargetFacts: SvMainSpawnFacts;
-    fn SvMainSpawn_Globals() -> *mut u8;
-    fn SvMainSpawn_Progs() -> *mut u8;
-    fn SvMainSpawn_Functions() -> *mut u8;
+    static mut progs: *const crate::pr_records::Program;
     static mut sv_physics_walk: c_int;
     static mut host_frametime: c_double;
     static mut fs_gamedir_nopath: [c_char; 64];
@@ -805,11 +793,8 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     if sv_protocol_userset == 0 {
         let mut needs_114 = false;
         let mut fi: c_int = 0;
-        while fi < *int_at(SvMainSpawn_Progs(), f.progs_numfunctions) {
-            let first_statement = *int_at(
-                SvMainSpawn_Functions(),
-                fi as usize * f.function_size + f.function_first_statement,
-            );
+        while fi < (*progs).functions {
+            let first_statement = (*pr_functions.add(fi as usize)).first;
             let bi = first_statement.wrapping_neg();
             // (spawn_mutants.sh EQUIVALENT, both kept because the C has
             // them: `first_statement < 0` is implied by 107 <= bi <= 112,
@@ -1007,23 +992,22 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     core::ptr::write_bytes(
         vars,
         0,
-        (*int_at(SvMainSpawn_Progs(), f.progs_entityfields)).wrapping_mul(4) as usize,
+        (*progs).entity_fields.wrapping_mul(4) as usize,
     );
     edicts::init_world(int_at(ent, f.edict_free), vars, chars_at(worldmodel(), f.qmodel_name));
 
-    let globals = SvMainSpawn_Globals();
     if coop.integer != 0 {
-        **ptr_at::<c_float>(globals, f.g_coop) = coop.value;
+        *sv_globals.coop = coop.value;
     } else {
-        **ptr_at::<c_float>(globals, f.g_deathmatch) = deathmatch.value;
+        *sv_globals.deathmatch = deathmatch.value;
     }
-    if !(*ptr_at::<c_float>(globals, f.g_randomclass)).is_null() {
-        **ptr_at::<c_float>(globals, f.g_randomclass) = randomclass.value;
+    if !sv_globals.randomclass.is_null() {
+        *sv_globals.randomclass = randomclass.value;
     }
-    **ptr_at::<c_int>(globals, f.g_mapname) = PR_SetEngineString((&raw mut sv.name).cast::<c_char>());
-    **ptr_at::<c_int>(globals, f.g_startspot) = PR_SetEngineString((&raw mut sv.map.startspot).cast::<c_char>());
+    *sv_globals.mapname = PR_SetEngineString((&raw mut sv.name).cast::<c_char>());
+    *sv_globals.startspot = PR_SetEngineString((&raw mut sv.map.startspot).cast::<c_char>());
     // serverflags are for cross level information (sigils)
-    **ptr_at::<c_float>(globals, f.g_serverflags) = svs.serverflags as c_float;
+    *sv_globals.serverflags = svs.serverflags as c_float;
 
     loading_step(5)?;
     crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *ptr_at::<c_char>(worldmodel(), f.qmodel_entities))?;

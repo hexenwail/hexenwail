@@ -104,13 +104,13 @@ derived_map() {
 	engine/rust/src/net_bsd_h2.rs            engine/hexen2/net_bsd.c
 	engine/rust/src/net_dgrm_h2.rs           engine/rust/net_dgrm_h2/tests/net_dgrm_original.c
 	engine/rust/src/net_dgrm_control.rs        engine/hexen2/net_dgrm.c
-	engine/rust/src/net_dgrm_control.rs        engine/hexen2/progdefs.h
 	engine/rust/src/net_dgrm_control/client.rs engine/hexen2/net_dgrm.c
 	engine/rust/src/net_main_h2.rs            engine/rust/net_main_h2/tests/net_main_original.c
 	engine/rust/src/net_state_h2.rs           engine/rust/net_dispatch_h2/tests/storage.h
 	engine/rust/src/server_client_h2.rs       engine/hexen2/server.h
 	engine/rust/src/server_client_h2.rs       engine/hexen2/protocol.h
 	engine/rust/src/server_client_h2.rs       engine/hexen2/quakeinc.h
+	engine/rust/src/server_client_h2.rs       engine/hexen2/progdefs.h
 	engine/rust/src/net_dispatch_h2.rs        engine/rust/net_dispatch_h2/tests/net_dispatch_original.c
 	engine/rust/src/net_lifecycle_h2.rs       engine/rust/net_lifecycle_h2/tests/original.c
 	engine/rust/src/net_loop_h2.rs           engine/hexen2/net_loop.c
@@ -260,6 +260,7 @@ derived_map() {
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmove.h
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec.rs            common/pr_comp.h
+	engine/rust/src/pr_records.rs         common/pr_comp.h
 	engine/rust/src/pr_image.rs           engine/h2shared/pr_edict.c
 	engine/rust/src/pr_image.rs           common/pr_comp.h
 	engine/rust/src/pr_validate.rs        engine/h2shared/pr_edict.c

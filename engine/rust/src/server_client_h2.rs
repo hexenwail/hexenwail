@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Hexen II server peer and input command from hexen2/server.h and protocol.h.
+// Hexen II peers, commands and globals from server.h, protocol.h and progdefs.h.
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 1997-1998 Raven Software Corp.
+// Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
 use crate::{
@@ -96,9 +97,31 @@ extern "C" {
     pub static mut sv: Server;
     pub static mut svs: ServerStatic;
 }
+// progdefs.h: live VM pointers through the cross-level server flags.
+#[repr(C)]
+pub struct ServerGlobals {
+    self_entity: *mut i32,
+    other: *mut i32,
+    world: *mut i32,
+    time: *mut f32,
+    frametime: *mut f32,
+    force_retouch: *mut f32,
+    pub mapname: *mut i32,
+    pub startspot: *mut i32,
+    pub deathmatch: *mut f32,
+    pub randomclass: *mut f32,
+    pub coop: *mut f32,
+    teamplay: *mut f32,
+    cl_playerclass: *mut f32,
+    pub serverflags: *mut f32,
+}
+
 extern "C" {
     pub static mut host_client: *mut ServerClient;
     pub static mut pr_edict_size: i32;
+    pub static mut sv_globals: ServerGlobals;
+    #[cfg(any(feature = "sv_main_spawn", feature = "sv_main_init"))]
+    pub static mut pr_functions: *mut crate::pr_records::Function;
 }
 
 pub const PROTOCOL_RAVEN_112: i32 = 19;

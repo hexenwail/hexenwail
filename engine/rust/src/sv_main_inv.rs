@@ -115,7 +115,7 @@
 // item-loop refusal changes what the engine does, and only on input whose C
 // behaviour was undefined.
 
-use crate::server_client_h2::{host_client, sv, svs};
+use crate::server_client_h2::{host_client, sv, sv_globals, svs};
 use core::ffi::{c_char, c_int, c_void};
 
 use crate::c_cast::cvt_c;
@@ -200,7 +200,6 @@ extern "C" {
 
 extern "C" {
     static SvMainInv_TargetFacts: SvMainInvFacts;
-    fn SvMain_GlobalServerFlags() -> *mut f32;
     static mut host_string_count: c_int;
     static mut com_token: [c_char; 1024];
 
@@ -452,7 +451,7 @@ pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
 /// host_client one past the last client.
 #[no_mangle]
 pub unsafe extern "C" fn SV_SaveSpawnparms() {
-    svs.serverflags = cvt_c(*SvMain_GlobalServerFlags());
+    svs.serverflags = cvt_c(*sv_globals.serverflags);
     host_client = svs.clients.wrapping_add(svs.maxclients.max(0) as usize);
 }
 
