@@ -17,4 +17,4 @@ sizebuf = []
 winsock2 = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("zone", "cmd", "quakefs", "net_udp_hw", "net_main_h2", "net_bsd_h2", "net_dgrm_control", "net_dgrm_h2"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cvar", "zone", "cmd", "quakefs", "net_udp_hw", "net_main_h2", "net_bsd_h2", "net_dgrm_control", "net_dgrm_h2"))'] }

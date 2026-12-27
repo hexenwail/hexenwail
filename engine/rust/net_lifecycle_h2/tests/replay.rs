@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #![allow(dead_code, non_snake_case)]
+#[cfg(not(feature = "h2ded_target"))]
+#[path = "../../src/client_static.rs"]
+mod client_static;
+#[cfg(not(feature = "h2ded_target"))]
+#[path = "../../src/fs_handle.rs"]
+mod quakefs;
 include!("../../net_dispatch_h2/tests/trace.rs");
 
 #[test]

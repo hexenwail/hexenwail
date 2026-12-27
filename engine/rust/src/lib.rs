@@ -107,7 +107,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "lightmap_policy", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "net_loop_h2", feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "lightmap_policy", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
 // Dedicated binaries have no client zone or UI commands. A graphical
@@ -448,6 +448,9 @@ pub mod cl_parse_h2;
 pub mod cl_predict_hw;
 #[cfg(feature = "cl_entities")]
 pub mod cl_entities;
+#[cfg(any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_lifecycle_h2", not(feature = "h2ded_target"))))]
+pub mod client_static;
+
 #[cfg(feature = "cl_demo")]
 pub mod cl_demo;
 #[cfg(feature = "host_save")]
@@ -530,7 +533,7 @@ extern "C" {
 
 #[cfg(feature = "quakefs")]
 pub mod quakefs;
-#[cfg(all(any(feature = "playback_client", feature = "cl_demo"), not(feature = "quakefs")))]
+#[cfg(all(any(feature = "playback_client", any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_lifecycle_h2", not(feature = "h2ded_target")))), not(feature = "quakefs")))]
 #[path = "fs_handle.rs"]
 pub mod quakefs;
 
