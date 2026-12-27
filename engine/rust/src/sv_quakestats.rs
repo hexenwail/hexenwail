@@ -8,12 +8,11 @@ use core::ffi::{c_char, c_int, CStr};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteLong};
 use crate::pr_exec::Program;
-use crate::sv_main_datagram::{facts, vf};
+use crate::edict_h2::Edict;
 
 extern "C" {
     static mut progs: *const Program;
     static mut pr_qplayer_image: *const Program;
-    static SvMain_ItemsOffset: usize;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
 }
 
@@ -59,19 +58,19 @@ unsafe fn ammo(ent: *mut u8, hud: Hud, private_name: &CStr) -> c_int {
 }
 
 unsafe fn write_stats(client: *mut ServerClient, ent: *mut u8, slot: usize, hud: Hud, force: bool) {
-    let f = facts();
+    let vars = &raw const (*ent.cast::<Edict>()).v;
     // Rust's f32 -> i32 truncates, saturates and maps NaN to zero. Only
     // then narrow to protocol 15 widths. Keep the axe (4096) intact.
-    let items = vf(ent, SvMain_ItemsOffset) as c_int | ((*sv_globals.serverflags as c_int) << 28);
+    let items = (*vars).items as c_int | ((*sv_globals.serverflags as c_int) << 28);
     let stats: [(_, _); STAT_COUNT] = [
         (31, hud as c_int), // STAT_QUAKEHUD must precede the values it selects.
-        (0, vf(ent, f.v_health) as c_int as i16 as c_int),
+        (0, (*vars).health as c_int as i16 as c_int),
         (3, ammo(ent, hud, c"qc.currentammo")),
         (6, ammo(ent, hud, c"qc.ammo_shells")),
         (7, ammo(ent, hud, c"qc.ammo_nails")),
         (8, ammo(ent, hud, c"qc.ammo_rockets")),
         (9, ammo(ent, hud, c"qc.ammo_cells")),
-        (10, vf(ent, f.v_weapon) as c_int),
+        (10, (*vars).weapon as c_int),
         (15, items),
     ];
     let msg = &raw mut (*client).message;

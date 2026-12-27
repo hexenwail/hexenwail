@@ -46,11 +46,9 @@ const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 COMPILE_TIME_ASSERT(h2_pvs_capacity, MAX_MAP_LEAFS == 65535);
 
 /* sv_main_datagram.rs (#469 slice C): the clientdata/inventory message
- * numbers and bit masks and the entvars_t member offsets. */
+ * numbers and bit masks. */
 COMPILE_TIME_ASSERT(inventory_slots, MAX_INVENTORY_EX == 32 && MAX_QPATH == 64);
 
-/* Quake HUD only; keep the existing datagram facts ABI unchanged. */
-const size_t SvMain_ItemsOffset = V(items);
 COMPILE_TIME_ASSERT(quake_stats_slots, MAX_CLIENTS == 16);
 
 const sv_main_datagram_facts_t SvMainDatagram_TargetFacts =
@@ -76,26 +74,6 @@ const sv_main_datagram_facts_t SvMainDatagram_TargetFacts =
 	SC2_PUZZLE5, SC2_PUZZLE6, SC2_PUZZLE7, SC2_PUZZLE8,
 	SC2_MAXHEALTH, SC2_MAXMANA, SC2_FLAGS, SC2_OBJ, SC2_OBJ2,
 	MAX_INVENTORY_EX, FL_ONGROUND,
-	offsetof (edict_t, v), sizeof (entvars_t),
-	V(dmg_take), V(dmg_save), V(dmg_inflictor),
-	V(origin), V(mins), V(maxs),
-	V(fixangle), V(angles), V(view_ofs), V(idealpitch), V(idealroll),
-	V(punchangle), V(velocity),
-	V(weaponframe), V(armorvalue), V(weaponmodel), V(flags),
-	V(health), V(level), V(intelligence), V(wisdom), V(strength),
-	V(dexterity), V(weapon), V(bluemana), V(greenmana), V(experience),
-	V(cnt_torch), V(cnt_h_boost), V(cnt_sh_boost), V(cnt_mana_boost),
-	V(cnt_teleport), V(cnt_tome), V(cnt_summon), V(cnt_invisibility),
-	V(cnt_glyph), V(cnt_haste), V(cnt_blast), V(cnt_polymorph),
-	V(cnt_flight), V(cnt_cubeofforce), V(cnt_invincibility),
-	V(artifact_active), V(artifact_low), V(movetype), V(cameramode),
-	V(hasted), V(inventory), V(rings_active), V(rings_low),
-	V(armor_amulet), V(armor_bracer), V(armor_breastplate), V(armor_helmet),
-	V(ring_flight), V(ring_water), V(ring_turning), V(ring_regeneration),
-	V(haste_time), V(tome_time),
-	V(puzzle_inv1), V(puzzle_inv2), V(puzzle_inv3), V(puzzle_inv4),
-	V(puzzle_inv5), V(puzzle_inv6), V(puzzle_inv7), V(puzzle_inv8),
-	V(max_health), V(max_mana), V(frags),
 };
 
 extern	double		realtime;

@@ -284,10 +284,6 @@ static int check_facts (void)
 	if (f->name != (expect)) { \
 		printf ("facts mismatch: %s = %d, header says %d\n", \
 			#name, (int)f->name, (int)(expect)); bad = 1; }
-#define CKZ(name, expect) \
-	if (f->name != (size_t)(expect)) { \
-		printf ("facts mismatch: %s = %zu, header says %zu\n", \
-			#name, f->name, (size_t)(expect)); bad = 1; }
 	CKF (msg_damage, svc_damage); CKF (msg_setangle, svc_setangle);
 	CKF (msg_clientdata, svc_clientdata); CKF (msg_update_inv, svc_update_inv);
 	CKF (msg_time, svc_time); CKF (msg_nop, svc_nop);
@@ -303,15 +299,7 @@ static int check_facts (void)
 	CKF (sc2_rings_low, SC2_RINGS_LOW); CKF (sc2_obj2, SC2_OBJ2);
 	CKF (sc2_puzzle1, SC2_PUZZLE1); CKF (sc2_maxhealth, SC2_MAXHEALTH);
 	CKF (max_inventory_ex, MAX_INVENTORY_EX); CKF (fl_onground, FL_ONGROUND);
-	CKZ (edict_v, offsetof (edict_t, v));
-	CKZ (entvars_size, sizeof (entvars_t));
-	CKZ (v_dmg_take, offsetof (entvars_t, dmg_take));
-	CKZ (v_dmg_inflictor, offsetof (entvars_t, dmg_inflictor));
-	CKZ (v_cameramode, offsetof (entvars_t, cameramode));
-	CKZ (v_puzzle_inv8, offsetof (entvars_t, puzzle_inv8));
-	CKZ (v_frags, offsetof (entvars_t, frags));
 #undef CKF
-#undef CKZ
 	if (!bad)
 		fprintf (stderr, "layouts: sv_main_datagram facts match the headers\n");
 	return bad;
