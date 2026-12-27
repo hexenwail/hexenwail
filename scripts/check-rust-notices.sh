@@ -377,6 +377,7 @@ original_files() {
 	cat <<-'EOF'
 	engine/rust/src/lib.rs
 	engine/rust/audio/src/stream.rs
+	engine/rust/audio/src/ffmpeg.rs
 	engine/rust/src/game_rules.rs
 	engine/rust/src/sv_quakestats.rs
 	engine/rust/src/host_string/tables.rs

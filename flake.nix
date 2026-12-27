@@ -458,6 +458,7 @@
 
           # Keep libav* out of the default client and release packages.
           ffmpeg-music = bundleClient (linuxClient pkgs (linuxBuildAttrs // {
+            nativeBuildInputs = linuxBuildAttrs.nativeBuildInputs ++ [ pkgs.rust-bindgen pkgs.rustPlatform.bindgenHook ];
             buildInputs = linuxBuildAttrs.buildInputs ++ [ pkgs.ffmpeg-headless ];
             cmakeFlags = linuxBuildAttrs.cmakeFlags ++ [ "-DUSE_CODEC_FFMPEG=ON" ];
           }));

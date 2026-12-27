@@ -21,14 +21,6 @@ extern "C" {
     fn COM_FileGetExtension(path: *const c_char) -> *const c_char;
     fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
     fn q_snprintf(buf: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
-    #[cfg(feature = "ffmpeg")]
-    static mut ffmpeg_m4a_codec: Codec;
-    #[cfg(feature = "ffmpeg")]
-    static mut ffmpeg_aac_codec: Codec;
-    #[cfg(feature = "ffmpeg")]
-    static mut ffmpeg_ac3_codec: Codec;
-    #[cfg(feature = "ffmpeg")]
-    static mut ffmpeg_wma_codec: Codec;
 }
 
 // The mixer never touches the registry. Init, open and shutdown run on the
@@ -54,13 +46,13 @@ unsafe extern "C" fn S_CodecInit() {
     HEAD = ptr::null_mut();
     for codec in [
         #[cfg(feature = "ffmpeg")]
-        &raw mut ffmpeg_wma_codec,
+        &raw mut super::ffmpeg::WMA,
         #[cfg(feature = "ffmpeg")]
-        &raw mut ffmpeg_ac3_codec,
+        &raw mut super::ffmpeg::AC3,
         #[cfg(feature = "ffmpeg")]
-        &raw mut ffmpeg_aac_codec,
+        &raw mut super::ffmpeg::AAC,
         #[cfg(feature = "ffmpeg")]
-        &raw mut ffmpeg_m4a_codec,
+        &raw mut super::ffmpeg::M4A,
         &raw mut super::wav_codec,
         #[cfg(feature = "flac")]
         &raw mut super::flac_codec,

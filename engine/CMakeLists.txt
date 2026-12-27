@@ -837,7 +837,17 @@ if(USE_SOUND)
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
             libavformat>=60 libavcodec>=60 libavutil>=58 libswresample>=4)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_ffmpeg.c)
+        find_program(BINDGEN_EXECUTABLE bindgen REQUIRED)
+        set(FFMPEG_BINDINGS ${CMAKE_CURRENT_BINARY_DIR}/ffmpeg.rs)
+        set(_av_header ${ENGINE_TOP}/rust/audio/ffmpeg.h)
+        add_custom_command(OUTPUT ${FFMPEG_BINDINGS}
+            COMMAND ${BINDGEN_EXECUTABLE} ${_av_header}
+                --no-layout-tests --no-prepend-enum-name --no-doc-comments
+                --allowlist-function "av_channel_layout_default|av_find_input_format|av_frame_alloc|av_frame_free|av_frame_unref|av_free|av_malloc|av_packet_alloc|av_packet_free|av_packet_unref|av_read_frame|av_strdup|av_strerror|avcodec_alloc_context3|avcodec_find_decoder|avcodec_free_context|avcodec_open2|avcodec_parameters_to_context|avcodec_receive_frame|avcodec_send_packet|avformat_alloc_context|avformat_close_input|avformat_open_input|avio_alloc_context|avio_context_free|swr_alloc|swr_convert_frame|swr_free"
+                --allowlist-var "HW_.*|AVSEEK_.*|AVFMT_FLAG_CUSTOM_IO"
+                --no-derive-debug --formatter none
+                -o ${FFMPEG_BINDINGS} -- ${FFMPEG_CFLAGS}
+            DEPENDS ${_av_header} VERBATIM)
     endif()
 
     if(UNIX AND NOT USE_ALSA_FOUND)
@@ -1585,7 +1595,6 @@ elseif(UNIX)
 endif()
 
 if(USE_SOUND AND USE_CODEC_FFMPEG)
-    target_compile_definitions(${EXECUTABLE_NAME} PRIVATE USE_CODEC_FFMPEG)
     target_link_libraries(${EXECUTABLE_NAME} PRIVATE PkgConfig::FFMPEG)
 endif()
 

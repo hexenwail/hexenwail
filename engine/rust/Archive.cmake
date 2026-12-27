@@ -96,6 +96,10 @@ function(engine_rs_archive variant)
     set(_archive_name ${_rust_lib_name})
     set(_cargo_features ${_rust_features})
     if("audio_runtime" IN_LIST ARGN)
+        if("ffmpeg" IN_LIST ARGN)
+            set(_av_env "HW_FFMPEG_BINDINGS=${FFMPEG_BINDINGS}")
+            set(_av_dep ${FFMPEG_BINDINGS})
+        endif()
         # The audio crate is the final staticlib. Cargo forwards engine-rs/*
         # to its path dependency and supplies std exactly once.
         set(_manifest ${RUST_ENGINE_RS_DIR}/audio/Cargo.toml)
@@ -137,6 +141,7 @@ function(engine_rs_archive variant)
         COMMAND ${CMAKE_COMMAND} -E env
                 ${_rust_export_env}
                 ${_soundfont_env}
+                ${_av_env}
                 ${_rust_version_env}
                 CARGO_TARGET_DIR=${_rust_target_dir}
                 ${CARGO_EXECUTABLE} build --release --locked ${_cargo_config}
@@ -150,6 +155,7 @@ function(engine_rs_archive variant)
                 ${RUST_ENGINE_RS_DIR}/audio/Cargo.toml
                 ${RUST_ENGINE_RS_DIR}/audio/Cargo.lock
                 ${RUST_ENGINE_RS_DIR}/build.rs
+                ${_av_dep}
                 ${RUST_ENGINE_RS_SOURCES}
                 ${_rust_version_header}
                 ${UHEXEN2_TOP}/engine/hexenworld/shared/hufffreq.h
