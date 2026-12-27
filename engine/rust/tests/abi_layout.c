@@ -181,8 +181,12 @@ cvar_t max_edicts;
 /* Slice F: sv_main_init.rs's facts, accessors and engine calls; none is
  * ever called. */
 const sv_main_init_facts_t SvMainInit_TargetFacts;
-int SvMainInit_Argc (void) { return 0; }
-char **SvMainInit_Argv (void) { return NULL; }
+cvar_t sv_maxvelocity, sv_gravity, sv_friction, sv_edgefriction;
+cvar_t sv_stopspeed, sv_maxspeed, sv_accelerate, sv_altnoclip;
+cvar_t sv_idealpitchscale, sv_idealrollscale, sv_aim, sv_nostep;
+cvar_t sv_walkpitch, sv_gameplayfix_elevators, sv_freezenonclients, sv_cheats;
+cvar_t sv_gameplayfix_random, pr_checkextension, hexenwail_version, sv_flypitch;
+cvar_t sv_debugmovestep, sv_sound_distance, sv_ce_scale, sv_ce_max_size;
 void Host_Callback_Notify (void *var) { (void) var; abort (); }
 void SV_DebugMoveStep_Changed (void *var) { (void) var; abort (); }
 void SV_UserInit (void) { abort (); }
@@ -498,8 +502,8 @@ RUST_ACCESSOR(SvMainInitFacts_sizeof)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_fs_userdir)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_localmodel_size)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_v_use)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_sv_maxvelocity)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_sv_ce_max_size)
+RUST_ACCESSOR(SvMainInitFacts_offsetof_server_size)
+RUST_ACCESSOR(SvMainInitFacts_offsetof_server_signon)
 /* slice G1: sv_ents_hw.rs's facts table, size_ts then ints */
 RUST_ACCESSOR(SvEntsHwFacts_sizeof)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_fatpvs_size)
@@ -951,8 +955,8 @@ int main (void)
 	OFF(sv_main_init_facts_t, fs_userdir, SvMainInitFacts, fs_userdir);
 	OFF(sv_main_init_facts_t, localmodel_size, SvMainInitFacts, localmodel_size);
 	OFF(sv_main_init_facts_t, v_use, SvMainInitFacts, v_use);
-	OFF(sv_main_init_facts_t, sv_maxvelocity, SvMainInitFacts, sv_maxvelocity);
-	OFF(sv_main_init_facts_t, sv_ce_max_size, SvMainInitFacts, sv_ce_max_size);
+	OFF(sv_main_init_facts_t, server_size, SvMainInitFacts, server_size);
+	OFF(sv_main_init_facts_t, server_signon, SvMainInitFacts, server_signon);
 	/* slice G1 */
 	SIZE(sv_ents_hw_facts_t, SvEntsHwFacts);
 	OFF(sv_ents_hw_facts_t, fatpvs_size, SvEntsHwFacts, fatpvs_size);

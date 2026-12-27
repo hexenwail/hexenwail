@@ -18,7 +18,7 @@
 #     four digits, six bytes with the star and the NUL, against
 #     sizeof localmodels[0] = 8; the bound changes the answer only for names
 #     of seven or more bytes, which no i reaches.
-#   * "argc - 1 without wrapping": SvMainInit_Argc() - 1 overflows only for
+#   * "argc - 1 without wrapping": argc - 1 overflows only for
 #     argc == INT_MIN; release builds wrap either way (no overflow checks),
 #     so the two spellings compile to the same code.
 #
@@ -73,10 +73,10 @@ mutants=(
 	'KILL|last model unnamed|s/while i < f.max_models \{/while i < f.max_models - 1 {/'
 	'KILL|model slots overlap|s/i as usize \* f.localmodel_size/i as usize * (f.localmodel_size - 1)/'
 	# SV_Init's registrations
-	'KILL|sv_sound_distance not registered|s/\n    Cvar_RegisterVariable\(f.sv_sound_distance\);\n/\n/'
-	'KILL|two registrations swapped|s/Cvar_RegisterVariable\(f.sv_update_player\);\n    Cvar_RegisterVariable\(f.sv_update_monsters\);/Cvar_RegisterVariable(f.sv_update_monsters);\n    Cvar_RegisterVariable(f.sv_update_player);/'
-	'KILL|maxspeed gets the movestep callback|s/Cvar_SetCallback\(f.sv_maxspeed, Some\(Host_Callback_Notify\)\)/Cvar_SetCallback(f.sv_maxspeed, Some(SV_DebugMoveStep_Changed))/'
-	'KILL|max_edicts callback set early|s/    Cvar_RegisterVariable\(f.sv_maxdatagram\);\n    Cvar_SetCallback\(f.max_edicts, Some\(max_edicts_f\)\);\n/    Cvar_SetCallback(f.max_edicts, Some(max_edicts_f));\n    Cvar_RegisterVariable(f.sv_maxdatagram);\n/'
+	'KILL|sv_sound_distance not registered|s/\n    Cvar_RegisterVariable\(&raw mut settings::sv_sound_distance\);\n/\n/'
+	'KILL|two registrations swapped|s/Cvar_RegisterVariable\(&raw mut settings::sv_update_player\);\n    Cvar_RegisterVariable\(&raw mut settings::sv_update_monsters\);/Cvar_RegisterVariable(&raw mut settings::sv_update_monsters);\n    Cvar_RegisterVariable(&raw mut settings::sv_update_player);/'
+	'KILL|maxspeed gets the movestep callback|s/Cvar_SetCallback\(&raw mut sv_maxspeed, Some\(Host_Callback_Notify\)\)/Cvar_SetCallback(&raw mut sv_maxspeed, Some(SV_DebugMoveStep_Changed))/'
+	'KILL|max_edicts callback set early|s/    Cvar_RegisterVariable\(&raw mut settings::sv_maxdatagram\);\n    Cvar_SetCallback\(&raw mut settings::max_edicts, Some\(max_edicts_f\)\);\n/    Cvar_SetCallback(&raw mut settings::max_edicts, Some(max_edicts_f));\n    Cvar_RegisterVariable(&raw mut settings::sv_maxdatagram);\n/'
 	'KILL|version stamped one high|s/f.hw_version_num as f32/(f.hw_version_num + 1) as f32/'
 	'KILL|version stamped on another name|s/c"hexenwail".as_ptr\(\)/c"hexenwail_version".as_ptr()/'
 	'KILL|SV_UserInit skipped|s/\n    SV_UserInit\(\);\n/\n/'
@@ -84,9 +84,9 @@ mutants=(
 	'KILL|king of the hill kept|s/\n    crate::sv_settings_h2::sv_kingofhill = 0;\n/\n/'
 	# SV_Init's -protocol
 	'KILL|another parameter checked|s/c"-protocol".as_ptr/c"-proto".as_ptr/'
-	'KILL|-protocol first is ignored|s/if i != 0 && i < SvMainInit_Argc/if i > 1 \&\& i < SvMainInit_Argc/'
-	'KILL|-protocol next to last ignored|s/i < SvMainInit_Argc\(\).wrapping_sub\(1\)/i < SvMainInit_Argc().wrapping_sub(2)/'
-	'EQUIVALENT|argc - 1 without wrapping|s/SvMainInit_Argc\(\).wrapping_sub\(1\)/SvMainInit_Argc() - 1/'
+	'KILL|-protocol first is ignored|s/if i != 0 && i < \(\*host_parms\)/if i > 1 \&\& i < (*host_parms)/'
+	'KILL|-protocol next to last ignored|s/argc\.wrapping_sub\(1\)/argc.wrapping_sub(2)/'
+	'EQUIVALENT|argc - 1 without wrapping|s/argc\.wrapping_sub\(1\)/argc - 1/'
 	'KILL|-protocol parses itself|s/add\(i as usize \+ 1\)/add(i as usize)/'
 	'KILL|-protocol does not mark userset|s/\n        sv_protocol_userset = TRUE;\n    \}/\n    }/'
 	'KILL|a bad protocol is not fatal|s/if p.is_null\(\) \{/if false {/'
