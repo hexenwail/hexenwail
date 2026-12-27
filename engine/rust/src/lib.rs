@@ -530,7 +530,7 @@ extern "C" {
 
 #[cfg(feature = "quakefs")]
 pub mod quakefs;
-#[cfg(all(feature = "playback_client", not(feature = "quakefs")))]
+#[cfg(all(any(feature = "playback_client", feature = "cl_demo"), not(feature = "quakefs")))]
 #[path = "fs_handle.rs"]
 pub mod quakefs;
 

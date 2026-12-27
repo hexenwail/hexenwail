@@ -18,7 +18,7 @@ fn main() {
         for src in ["tests/session.c", "../cl_demo_target.c", "../../h2shared/common.c", "../../../common/qsnprint.c"] {
             let obj = out.join(PathBuf::from(src).file_stem().unwrap()).with_extension("o");
             let status = Command::new(&cc)
-                .args(["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE",
+                .args(["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE", "-DCARGO_REPLAY",
                        "-ffunction-sections", "-fdata-sections", "-I../../hexen2", "-I../../h2shared",
                        "-I../../../common", "-MMD", "-c"])
                 .args(flags).arg(src).arg("-o").arg(&obj).status().unwrap();

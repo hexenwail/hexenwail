@@ -156,6 +156,7 @@ derived_map() {
 	engine/rust/src/cl_entities_hw.rs       engine/rust/cl_entities_hw/tests/original.c
 	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_demo.rs              engine/hexen2/cl_demo.c
+	engine/rust/src/cl_demo.rs              engine/hexen2/client.h
 	engine/rust/src/cl_predict_hw.rs        engine/rust/cl_predict_hw/tests/original.inc
 	engine/rust/src/host_save.rs            engine/rust/host_save/tests/original.h
 	engine/rust/src/host_save.rs            engine/hexen2/host_cmd.c

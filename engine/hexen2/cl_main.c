@@ -125,7 +125,6 @@ cvar_t	m_forward = {"m_forward", "1", CVAR_ARCHIVE};
 cvar_t	m_side = {"m_side", "0.8", CVAR_ARCHIVE};
 
 
-client_static_t	cls;
 client_state_t	cl;
 // FIXME: put these on hunk?
 efrag_t		cl_efrags[MAX_EFRAGS];

@@ -11,8 +11,6 @@
 #include "cl_muzzle.h"
 #include <stddef.h>
 
-qboolean intro_playing;
-
 _Static_assert(SIGNONS == 4 && ca_connected == 2 && ca_disconnected == 1 && svc_nop == 1,
                "demo state constants");
 
@@ -22,22 +20,7 @@ typedef struct {
 	int frame, last_frame, start_frame, signon, playback, timedemo;
 } demo_clock_t;
 
-static demo_clock_t DemoClock(void)
-{
-	demo_clock_t c = {
-		cl.time, cl.mtime[0], realtime, cls.demospeed, cls.td_starttime,
-		host_framecount, cls.td_lastframe, cls.td_startframe,
-		cls.signon, cls.demoplayback, cls.timedemo
-	};
-	return c;
-}
-
-typedef struct {
-	demo_clock_t clock;
-	double oldtime;
-	float base;
-	int paused, recording, seeking, mute, connection, intro, track, number;
-} demo_state_t;
+extern demo_clock_t Demo_Clock(double, double);
 
 typedef struct {
 	int action, result;
@@ -76,7 +59,7 @@ enum {
 	D_CAPTURE, D_PARTICLES, D_PRINT, D_NO_MEMORY, D_CORRUPT, D_SHORT_DECODE, D_DONE
 };
 
-extern int Demo_Command(demo_command_t *, demo_state_t *);
+extern int Demo_Command(demo_command_t *, double *, double *, double);
 extern int Demo_Advance(demo_clock_t *, double, float, int, int, int);
 extern int Demo_Message(demo_message_t *, demo_clock_t *, sizebuf_t *, vec3_t *, int, int);
 extern void Demo_WriteHeader(byte *, int, const float *);
@@ -147,7 +130,7 @@ static void DemoSnapshot(demostate_t *save, const byte **cur)
 
 void CL_DemoKeyframe(void)
 {
-	demo_clock_t clock = DemoClock();
+	demo_clock_t clock = Demo_Clock(cl.time, cl.mtime[0]);
 	demostate_t raw = {0};
 	int ok;
 	if (!Demo_Keyframe(&clock, cls.demoseeking, NULL, 0))
@@ -171,7 +154,7 @@ static void DemoWrite(void)
 static int DemoReceive(int action)
 {
 	demo_message_t m = {0};
-	demo_clock_t clock = DemoClock();
+	demo_clock_t clock = Demo_Clock(cl.time, cl.mtime[0]);
 	m.action = action;
 	for (;;) {
 		switch (Demo_Message(&m, &clock, &net_message, cl.mviewangles, cls.demorecording, MAX_MSGLEN)) {
@@ -213,36 +196,6 @@ static int DemoReceive(int action)
 
 int CL_GetMessage(void) { return DemoReceive(PK_POLL); }
 
-static int DemoNext(demo_command_t *cmd)
-{
-	demo_state_t s = {
-		DemoClock(), cl.oldtime, cls.basedemospeed, cls.demopaused,
-		cls.demorecording, cls.demoseeking, snd_mute_starts, cls.state,
-		intro_playing, cls.forcetrack, cls.demonum
-	};
-	int action;
-	cmd->portals = !!(gameflags & GAME_PORTALS);
-	action = Demo_Command(cmd, &s);
-	cl.time = s.clock.time;
-	cl.oldtime = s.oldtime;
-	cls.demospeed = s.clock.speed;
-	cls.basedemospeed = s.base;
-	cls.demopaused = s.paused;
-	cls.td_lastframe = s.clock.last_frame;
-	cls.td_startframe = s.clock.start_frame;
-	cls.signon = s.clock.signon;
-	cls.demoplayback = s.clock.playback;
-	cls.timedemo = s.clock.timedemo;
-	cls.demorecording = s.recording;
-	cls.demoseeking = s.seeking;
-	snd_mute_starts = s.mute;
-	cls.state = s.connection;
-	intro_playing = s.intro;
-	cls.forcetrack = s.track;
-	cls.demonum = s.number;
-	return action;
-}
-
 static void DemoClose(void)
 {
 	FS_fclose(&cls.demofh);
@@ -263,7 +216,8 @@ static void DemoRun(int action, double target)
 	cmd.stem = cls.demopath;
 	cmd.stem_size = sizeof(cls.demopath);
 	for (;;) {
-		switch (DemoNext(&cmd)) {
+		cmd.portals = !!(gameflags & GAME_PORTALS);
+		switch (Demo_Command(&cmd, &cl.time, &cl.oldtime, cl.mtime[0])) {
 		case D_STOP_RECORDING:
 			CL_Stop_f();
 			break;
@@ -410,7 +364,7 @@ static void DemoRun(int action, double target)
 
 void CL_AdvanceTime(void)
 {
-	demo_clock_t clock = DemoClock();
+	demo_clock_t clock = Demo_Clock(cl.time, cl.mtime[0]);
 	int direction = 0, slow = 0, rewind;
 	cl.oldtime = cl.time;
 	if (cls.demoplayback && Key_GetDest() == key_game) {
