@@ -19,29 +19,4 @@ const size_t SvMain_ServerLayout[5] =
 };
 
 void Host_FindMaxClients (void);
-
-/* Release level resources before rewinding the hunk to the startup mark. */
-void Host_ClearMemory (void)
-{
-	Con_DPrintf ("Clearing memory\n");
-#ifndef SERVERONLY
-	/* The listen server can rewind the hunk before CL_ClearState runs.
-	 * Shutdown must still see the old CSQC statements and globals. */
-	CL_ShutdownCSProgs ();
-	D_FlushCaches ();
-#endif
-	Mod_ClearAll ();
-#ifndef SERVERONLY
-	Host_ClearStrings ();
-	CL_ClearStrings ();
-#endif
-	Hunk_FreeToLowMark (host_hunklevel);
-
-#ifndef SERVERONLY
-	cls.signon = 0;
-#endif
-	memset (&sv, 0, sizeof(sv));
-#ifndef SERVERONLY
-	memset (&cl, 0, sizeof(cl));
-#endif
-}
+void Host_MarkLevelMemory (void);

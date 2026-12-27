@@ -38,7 +38,6 @@ qboolean	host_initialized;		// true if into command execution
 double		host_frametime;
 double		realtime;			// without any filtering or bounding
 
-int		host_hunklevel;
 
 client_t	*host_client;			// current client
 
@@ -546,8 +545,7 @@ void Host_Init (void)
 
 	Con_DPrintf ("Heap: %.0f MiB\n", host_parms->memsize / (1024 * 1024.0));
 
-	Hunk_AllocName (0, "-HOST_HUNKLEVEL-");
-	host_hunklevel = Hunk_LowMark ();
+	Host_MarkLevelMemory ();
 
 	host_initialized = true;
 	Con_Printf("\n===== Hexen II dedicated server initialized ======\n\n");

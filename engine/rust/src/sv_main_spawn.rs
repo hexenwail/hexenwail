@@ -6,6 +6,8 @@
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2001 contributors of the Anvil of Thyrion project
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // SV_SpawnServer is the start of every level: it settles the cvars, clears
@@ -219,6 +221,7 @@ extern "C" {
     #[cfg(not(feature = "sv_main_connect"))]
     fn SV_SendReconnect();
     fn q_strncasecmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
+    #[cfg(not(feature = "engine_storage"))]
     fn Host_ClearMemory();
     fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
     fn PR_LoadProgs();
@@ -692,6 +695,61 @@ unsafe fn sky_256x128(tex: *mut TextureHeader) -> bool {
         && (*tex).height == 128
 }
 
+#[cfg(feature = "engine_storage")]
+static mut LEVEL_MARK: c_int = 0;
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_MarkLevelMemory() {
+    crate::zone::Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());
+    LEVEL_MARK = crate::zone::Hunk_LowMark();
+}
+
+#[cfg(feature = "engine_storage")]
+crate::vm_export!(Host_ClearMemory, Host_TryClearMemory, clear_memory());
+
+#[cfg(feature = "engine_storage")]
+unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
+    use crate::vm_callback::invoke;
+    extern "C" { fn Mod_ClearAll(); }
+    CON_Printf(PRINT_DEVEL, c"Clearing memory\n".as_ptr());
+    #[cfg(not(feature = "h2ded_target"))]
+    {
+        extern "C" {
+            fn CL_ShutdownCSProgs();
+            fn D_FlushCaches();
+        }
+        // Shutdown can run QC. Keep its statements and globals alive until
+        // it returns, and never rewind the hunk after a failed callback.
+        invoke(CL_ShutdownCSProgs)?;
+        invoke(D_FlushCaches)?;
+    }
+    invoke(Mod_ClearAll)?;
+    #[cfg(not(feature = "h2ded_target"))]
+    {
+        crate::host_string::Host_ClearStrings();
+        crate::cl_string::CL_ClearStrings();
+    }
+    crate::zone::Hunk_FreeToLowMark(LEVEL_MARK);
+    #[cfg(not(feature = "h2ded_target"))]
+    { crate::client_static::cls.signon = 0; }
+    core::ptr::write_bytes(&raw mut sv, 0, 1);
+    #[cfg(not(feature = "h2ded_target"))]
+    {
+        extern "C" {
+            static cl_state_bytes: *mut u8;
+            static cl_state_size: usize;
+        }
+        core::ptr::write_bytes(cl_state_bytes, 0, cl_state_size);
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "engine_storage"))]
+unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
+    crate::vm_callback::invoke(Host_ClearMemory)
+}
+
 // --- the spawn ---------------------------------------------------------------
 
 crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const c_char, startspot: *const c_char));
@@ -755,7 +813,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     Cvar_SetValue(c"skill".as_ptr(), *current_skill as c_float);
 
     // set up the new server
-    crate::vm_callback::invoke(Host_ClearMemory)?;
+    clear_memory()?;
 
     q_strlcpy((&raw mut sv.name).cast::<c_char>(), server, array_len(&raw const sv.name));
     if !startspot.is_null() {

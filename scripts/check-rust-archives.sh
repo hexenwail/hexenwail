@@ -241,11 +241,15 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" SvMain_TryCreateBaseline "$h2"
     done
     check_count "$binary" SV_StartSound 1
+    check_count "$binary" Host_ClearMemory "$h2"
+    check_count "$archive" Host_MarkLevelMemory "$h2"
     if [ "$variant" = client ]; then
         check_count "$archive" SV_TryStartSound 1
+        check_count "$archive" Host_TryClearMemory 1
         check_count "$archive" SV_TryReserveSignonSpace 1
     else
         check_count "$archive" SV_StartSound 1
+        check_count "$archive" Host_ClearMemory "$h2"
         check_count "$archive" SV_ReserveSignonSpace "$h2"
     fi
     check_count "$binary" SV_ReserveSignonSpace "$h2"

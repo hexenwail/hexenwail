@@ -126,6 +126,9 @@ cvar_t	m_side = {"m_side", "0.8", CVAR_ARCHIVE};
 
 
 client_state_t	cl;
+/* The host clears this opaque, renderer-specific record after a level. */
+byte *const cl_state_bytes = (byte *)&cl;
+const size_t cl_state_size = sizeof(cl);
 // FIXME: put these on hunk?
 efrag_t		cl_efrags[MAX_EFRAGS];
 entity_t	cl_entities[MAX_EDICTS];
