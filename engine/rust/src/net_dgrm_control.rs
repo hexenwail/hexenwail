@@ -240,7 +240,6 @@ use core::ffi::c_void;
 #[cfg(not(feature = "h2ded_target"))]
 extern "C" {
     fn Cmd_ForwardToServer();
-    fn H2Dgram_ReturnMenu();
 }
 
 #[no_mangle]

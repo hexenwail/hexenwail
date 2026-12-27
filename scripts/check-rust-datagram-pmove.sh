@@ -23,7 +23,7 @@ check_port() {
 			*) runner=$crate/$feature/tests/replay.sh ;;
 		esac
 		case $feature:$variant in
-			net_dgrm_control:h2ded|net_dispatch_h2:h2ded|net_lifecycle_h2:h2ded|sv_user_h2:h2ded|sv_input_h2:h2ded)
+			net_dgrm_h2:h2ded|net_dgrm_control:h2ded|net_dispatch_h2:h2ded|net_lifecycle_h2:h2ded|sv_user_h2:h2ded|sv_input_h2:h2ded)
 				features+=,h2ded_target ;;
 		esac
 		callbacks=0

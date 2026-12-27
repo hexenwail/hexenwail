@@ -25,10 +25,8 @@ if [[ $# != 0 ]]; then
 fi
 run() {
     local features=$PORT runner=replay.sh
-    if [[ $PORT == net_dgrm_control ]]; then
-        runner=replay_control.sh
-        if [[ $VARIANT == h2ded ]]; then features+=,h2ded_target; fi
-    fi
+    if [[ $PORT == net_dgrm_control ]]; then runner=replay_control.sh; fi
+    if [[ $VARIANT == h2ded ]]; then features+=,h2ded_target; fi
     cargo build --release --offline --manifest-path "$work/rust/Cargo.toml" \
         --target-dir "$work/target-$features" --features "$features" || return 2
     export RUST_LIB=$work/target-$features/release/libengine_rs.a

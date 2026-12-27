@@ -103,7 +103,9 @@ extern "C" {
     static h2_dgram_debug: c_int;
     static mut net_time: f64;
     static mut net_message: SizeBufC;
-    fn H2Dgram_JS19(sock: *const QSocket) -> c_int;
+    static mut sv_protocol: c_int;
+    #[cfg(not(feature = "h2ded_target"))]
+    static mut cl_protocol: c_int;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
@@ -111,8 +113,16 @@ extern "C" {
 // jsHexen2 accepts only 1024 bytes, even for reliable signon fragments.
 // Re-evaluate for this socket on each send and ACK: a listen server's peer
 // need not speak the same protocol as the local client's cls.netcon.
-unsafe fn fragment_size(sock: *const QSocket) -> usize {
-    if H2Dgram_JS19(sock) != 0 { 1024 } else { MAX_DATAGRAM }
+unsafe fn fragment_size(_sock: *const QSocket) -> usize {
+    #[cfg(not(feature = "h2ded_target"))]
+    let protocol = if _sock.cast_mut().cast() == crate::client_static::cls.netcon {
+        cl_protocol
+    } else {
+        sv_protocol
+    };
+    #[cfg(feature = "h2ded_target")]
+    let protocol = sv_protocol;
+    if protocol == 19 && crate::server_client_h2::svs.js_protocol19 != 0 { 1024 } else { MAX_DATAGRAM }
 }
 
 unsafe fn valid_length(len: c_int, max: usize, name: *const c_char) -> bool {

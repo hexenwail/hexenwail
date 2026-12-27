@@ -30,6 +30,9 @@ extern "C" {
     static mut hostCacheCount: c_int;
     static mut hostcache: [HostCache; HOST_CACHE_SIZE];
     static mut net_connect_no_response: c_int;
+    fn Key_SetDest(dest: c_int);
+    static mut m_state: c_int;
+    static mut m_return_state: c_int;
     static mut m_return_onerror: c_int;
     static mut m_return_reason: [c_char; 32];
     fn SCR_UpdateScreen();
@@ -354,7 +357,9 @@ pub unsafe extern "C" fn Datagram_Connect(host: *const c_char) -> *mut QSocket {
         }
         (*d).close_socket.unwrap()(socket);
         if m_return_onerror != 0 {
-            H2Dgram_ReturnMenu();
+            const KEY_MENU: c_int = 1 << 2;
+            Key_SetDest(KEY_MENU);
+            m_state = m_return_state;
             m_return_onerror = 0;
         }
     }
