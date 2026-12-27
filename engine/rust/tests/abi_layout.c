@@ -481,16 +481,14 @@ RUST_ACCESSOR(SvMainTargetFacts_offsetof_protocol_hexenwail_1)
 RUST_ACCESSOR(SvMainTargetFacts_offsetof_default_sound_packet_attenuation)
 RUST_ACCESSOR(SvMainInvFacts_sizeof)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_max_clients)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_ex_size)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_ex_next)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_client_ex_inventory)
+RUST_ACCESSOR(SvMainInvFacts_offsetof_eof)
+RUST_ACCESSOR(SvMainInvFacts_offsetof_qmodel_entities)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_skybox_size)
 /* E2 / slice E: sv_main_spawn.rs's facts table, ints then size_ts, so
  * wasm32's 4-byte size_t moves every offset after ss_active */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ss_active)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_client_edict)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ex_item_size)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_client_state2_size)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_qmodel_name)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_localmodel_size)
 /* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
@@ -936,15 +934,13 @@ int main (void)
 	/* E1 / slice E (#469): sv_main_inv.rs's SvMainInvFacts */
 	SIZE(sv_main_inv_facts_t, SvMainInvFacts);
 	OFF(sv_main_inv_facts_t, max_clients, SvMainInvFacts, max_clients);
-	OFF(sv_main_inv_facts_t, ex_size, SvMainInvFacts, ex_size);
-	OFF(sv_main_inv_facts_t, ex_next, SvMainInvFacts, ex_next);
-	OFF(sv_main_inv_facts_t, client_ex_inventory, SvMainInvFacts, client_ex_inventory);
+	OFF(sv_main_inv_facts_t, eof, SvMainInvFacts, eof);
+	OFF(sv_main_inv_facts_t, qmodel_entities, SvMainInvFacts, qmodel_entities);
 	OFF(sv_main_inv_facts_t, skybox_size, SvMainInvFacts, skybox_size);
 	/* E2 / slice E */
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
 	OFF(sv_main_spawn_facts_t, ss_active, SvMainSpawnFacts, ss_active);
-	OFF(sv_main_spawn_facts_t, client_edict, SvMainSpawnFacts, client_edict);
-	OFF(sv_main_spawn_facts_t, ex_item_size, SvMainSpawnFacts, ex_item_size);
+	OFF(sv_main_spawn_facts_t, client_state2_size, SvMainSpawnFacts, client_state2_size);
 	OFF(sv_main_spawn_facts_t, qmodel_name, SvMainSpawnFacts, qmodel_name);
 	OFF(sv_main_spawn_facts_t, localmodel_size, SvMainSpawnFacts, localmodel_size);
 	/* slice F */

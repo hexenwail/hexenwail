@@ -66,6 +66,12 @@ pub struct MapChecks {
     pub skill_ents: [i32; 3],
 }
 
+#[repr(C)]
+pub struct Item {
+    pub id: i32,
+    pub icon: [c_char; 64],
+}
+
 // server_t after name. The prefix is also used by standalone network and
 // movement replays, which have no filesystem or map storage of their own.
 #[repr(C)]
@@ -96,9 +102,9 @@ pub struct Map {
     pub num_static_entities: i32,
     pub signon_size: [i32; SIGNON_BUFFERS],
     pub signon_bufs: [[u8; NET_MAXMESSAGE / 2]; SIGNON_BUFFERS],
-    pub ex_items: *mut c_void,
+    pub ex_items: *mut Item,
     pub next_page_id: i32,
-    pub ex_inventory_pages: *mut c_void,
+    pub ex_inventory_pages: *mut super::InventoryPage,
     pub num_ex_items: i32,
     autosave: Autosave,
     pub mapchecks: MapChecks,

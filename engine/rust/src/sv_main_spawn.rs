@@ -83,6 +83,8 @@
 
 use crate::cvar::CvarC;
 use crate::sv_settings_h2::{coop, deathmatch};
+use crate::edict_h2::Edict;
+use crate::server_client_h2::{map::Item, InventoryPage};
 use crate::server_client_h2::{self as server, host_client, is_js19, pr_functions, sv, sv_globals, sv_protocol, sv_protocol_userset, svs, ServerClient};
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 
@@ -130,20 +132,7 @@ pub struct SvMainSpawnFacts {
     pub movetype_push: c_int,
     pub ss_loading: c_int,
     pub ss_active: c_int,
-    pub client_edict: usize,
-    pub edict_free: usize,
-    pub edict_freetime: usize,
-    pub edict_v: usize,
-    pub v_model: usize,
-    pub v_modelindex: usize,
-    pub v_solid: usize,
-    pub v_movetype: usize,
-    pub v_message: usize,
     pub client_state2_size: usize,
-    pub ex_item_size: usize,
-    pub ex_item_id: usize,
-    pub ex_item_icon: usize,
-    pub ex_inventory_page_size: usize,
     pub qmodel_name: usize,
     pub qmodel_numsubmodels: usize,
     pub qmodel_lightdata: usize,
@@ -176,12 +165,8 @@ accessor!(
     core::mem::offset_of!(SvMainSpawnFacts, ss_active)
 );
 accessor!(
-    SvMainSpawnFacts_offsetof_client_edict,
-    core::mem::offset_of!(SvMainSpawnFacts, client_edict)
-);
-accessor!(
-    SvMainSpawnFacts_offsetof_ex_item_size,
-    core::mem::offset_of!(SvMainSpawnFacts, ex_item_size)
+    SvMainSpawnFacts_offsetof_client_state2_size,
+    core::mem::offset_of!(SvMainSpawnFacts, client_state2_size)
 );
 accessor!(
     SvMainSpawnFacts_offsetof_qmodel_name,
@@ -221,13 +206,13 @@ extern "C" {
 use crate::sv_main_connect::SV_SendServerinfo;
 #[cfg(not(feature = "sv_main_connect"))]
 extern "C" {
-    fn SV_SendServerinfo(client: *mut u8);
+    fn SV_SendServerinfo(client: *mut ServerClient);
 }
 #[cfg(feature = "sv_main_inv")]
 use crate::sv_main_inv::{SV_ClientInventoryPage, SV_GetLevelname, SV_ParseWorldspawnSky};
 #[cfg(not(feature = "sv_main_inv"))]
 extern "C" {
-    fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8;
+    fn SV_ClientInventoryPage(clientnum: c_int) -> *mut InventoryPage;
     fn SV_GetLevelname() -> *const c_char;
     fn SV_ParseWorldspawnSky();
 }
@@ -300,12 +285,6 @@ unsafe fn facts() -> &'static SvMainSpawnFacts {
 #[inline(always)]
 unsafe fn int_at(base: *mut u8, off: usize) -> *mut c_int {
     base.add(off).cast::<c_int>()
-}
-
-/// A float member at `off` from `base`.
-#[inline(always)]
-unsafe fn float_at(base: *mut u8, off: usize) -> *mut c_float {
-    base.add(off).cast::<c_float>()
 }
 
 /// A pointer member at `off` from `base`.
@@ -600,13 +579,12 @@ unsafe fn print_map_checklist() {
             buf.as_ptr().cast::<c_char>(),
         );
     } else {
-        let edicts = sv.map.edicts.cast::<u8>();
-        let message = *float_at(edicts, f.edict_v + f.v_message);
+        let message = (*sv.map.edicts.cast::<Edict>()).v.message;
         if cvt_c(message) > 0 {
             SV_PrintMapCheck(
                 f.mapcheck_partial,
                 c"map title (worldspawn \"message\" is %d, past the end of strings.txt)".as_ptr(),
-                cvt_c(*float_at(edicts, f.edict_v + f.v_message)),
+                cvt_c(message),
             );
         } else {
             SV_PrintMapCheck(
@@ -880,8 +858,11 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         &raw mut sv.map.num_edicts,
         max_temp_edicts.integer,
         || maxclients(),
-        |i| client(i).cast(),
-        |cl| (*cl.cast::<ServerClient>()).send_all_v = 1,
+        |i, ent| {
+            let cl = client(i);
+            (*cl).edict = ent.cast();
+            (*cl).send_all_v = 1;
+        },
     );
 
     let mut i: c_int = 0;
@@ -889,8 +870,9 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
         let ent = EDICT_NUM(i.wrapping_add(maxclients()).wrapping_add(1));
         ED_ClearEdict(ent);
 
-        *int_at(ent, f.edict_free) = 1;
-        *float_at(ent, f.edict_freetime) = -999.0;
+        let ent = ent.cast::<Edict>();
+        (*ent).free = 1;
+        (*ent).freetime = -999.0;
         i += 1;
     }
 
@@ -955,16 +937,16 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     sv.map.num_ex_items = 0;
     if sv.map.ex_items.is_null() {
         sv.map.ex_items = Hunk_AllocName(
-            (f.max_items_ex as usize).wrapping_mul(f.ex_item_size) as c_int,
+            (f.max_items_ex as usize).wrapping_mul(core::mem::size_of::<Item>()) as c_int,
             c"ex_items".as_ptr(),
-        );
+        ).cast();
         let mut i: c_int = 0;
         while i < 15 {
             sv.map.num_ex_items += 1;
-            let item = sv.map.ex_items.cast::<u8>().add(i as usize * f.ex_item_size);
-            *int_at(item, f.ex_item_id) = i + 1;
+            let item = sv.map.ex_items.add(i as usize);
+            (*item).id = i + 1;
             q_strlcpy(
-                chars_at(item, f.ex_item_icon),
+                (&raw mut (*item).icon).cast(),
                 va(c"gfx/arti%02d.lmp".as_ptr(), i),
                 f.max_qpath as usize,
             );
@@ -975,9 +957,9 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     if sv.map.ex_inventory_pages.is_null() {
         sv.map.ex_inventory_pages = Hunk_AllocName(
             (maxclients().wrapping_mul(f.max_inventory_ex_pages) as usize)
-                .wrapping_mul(f.ex_inventory_page_size) as c_int,
+                .wrapping_mul(core::mem::size_of::<InventoryPage>()) as c_int,
             c"ex_pages".as_ptr(),
-        );
+        ).cast();
     }
 
     // Re-point every client that is still connected: Host_ClearMemory freed
@@ -985,20 +967,27 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     let mut i: c_int = 0;
     while i < maxclients() {
         if (*client(i)).active != 0 {
-            (*client(i)).ex_inventory = SV_ClientInventoryPage(i).cast();
+            (*client(i)).ex_inventory = SV_ClientInventoryPage(i);
         }
         i += 1;
     }
 
     // Only H2 clears all the world entity's progs fields, including extensions.
-    let ent = EDICT_NUM(0);
-    let vars = ent.add(f.edict_v);
+    let ent = EDICT_NUM(0).cast::<Edict>();
+    let vars = (&raw mut (*ent).v).cast::<u8>();
     core::ptr::write_bytes(
         vars,
         0,
         (*progs).entity_fields.wrapping_mul(4) as usize,
     );
-    edicts::init_world(int_at(ent, f.edict_free), vars, chars_at(worldmodel(), f.qmodel_name));
+    edicts::init_world(
+        &raw mut (*ent).free,
+        &raw mut (*ent).v.model,
+        &raw mut (*ent).v.modelindex,
+        &raw mut (*ent).v.solid,
+        &raw mut (*ent).v.movetype,
+        chars_at(worldmodel(), f.qmodel_name),
+    );
 
     if coop.integer != 0 {
         *sv_globals.coop = coop.value;
@@ -1054,7 +1043,7 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     host_client = svs.clients;
     while i < maxclients() {
         if (*host_client).active != 0 {
-            SV_SendServerinfo(host_client.cast());
+            SV_SendServerinfo(host_client);
         }
         i += 1;
         host_client = host_client.add(1);

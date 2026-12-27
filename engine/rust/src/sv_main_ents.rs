@@ -72,7 +72,7 @@
 //     other input.
 
 use crate::sv_settings_h2::{sv_netsort, sv_update_misc, sv_update_missiles, sv_update_monsters, sv_update_player};
-use crate::server_client_h2::{sv, sv_protocol, svs};
+use crate::server_client_h2::{sv, sv_protocol, svs, ServerClient};
 use core::ffi::{c_char, c_int, c_long, c_uint};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
@@ -159,12 +159,6 @@ pub struct SvMainEntsFacts {
     pub v_abslight: usize,
     pub v_cameramode: usize,
     pub edict_baseline: usize,
-    pub client_size: usize,
-    pub client_playerclass: usize,
-    pub client_current_frame: usize,
-    pub client_last_frame: usize,
-    pub client_current_sequence: usize,
-    pub client_last_sequence: usize,
     pub model_numleafs: usize,
     pub entity_state_size: usize,
     pub entity_state2_size: usize,
@@ -291,11 +285,6 @@ use fields::{vf, vi, vp};
 #[inline(always)]
 unsafe fn baseline(ent: *mut u8) -> *mut EntityState {
     ent.add(ef().edict_baseline).cast::<EntityState>()
-}
-
-#[inline(always)]
-unsafe fn client_byte(client: *mut u8, member: usize) -> *mut u8 {
-    client.add(member)
 }
 
 // --- the fat PVS ------------------------------------------------------------
@@ -437,7 +426,7 @@ fn frame_extent(count: c_int) -> usize {
 
 /// SV_PrepareClientEntities.
 #[no_mangle]
-pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u8, msg: *mut SizeBufC) {
+pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, clent: *mut u8, msg: *mut SizeBufC) {
     let f = ef();
     let w = facts();
     let js = js_protocol19();
@@ -456,14 +445,14 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     let mut new_name = [0u8; 256];
     let mut trailer_reserve: c_int = 2 + 2 * f.max_clear_edicts_per_msg;
 
-    let client_num = ((client as isize - svs.clients.cast::<u8>() as isize) / f.client_size as isize) as usize;
+    let client_num = client.offset_from(svs.clients) as usize;
     let state = sv.map.states.cast::<u8>().cast::<ClientState2>().add(client_num);
     let reference: *mut ClientFrames = frame(state, 0);
 
-    let current_frame = client_byte(client, f.client_current_frame);
-    let last_frame = client_byte(client, f.client_last_frame);
-    let current_sequence = client_byte(client, f.client_current_sequence);
-    let last_sequence = client_byte(client, f.client_last_sequence);
+    let current_frame = &raw mut (*client).current_frame;
+    let last_frame = &raw mut (*client).last_frame;
+    let current_sequence = &raw mut (*client).current_sequence;
+    let last_sequence = &raw mut (*client).last_sequence;
     let max_frames_1 = (MAX_FRAMES + 1) as c_int;
 
     if *last_sequence != *current_sequence {
@@ -773,7 +762,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
                 core::ptr::copy_nonoverlapping(name.cast::<u8>(), new_name.as_mut_ptr(), len);
                 new_name[len] = 0;
                 if len >= 5 {
-                    let pc = *client.add(f.client_playerclass).cast::<f32>();
+                    let pc = (*client).playerclass;
                     new_name[len - 5] = f2b(pc + 48.0);
                 }
                 temp_index = SV_ModelIndex(new_name.as_ptr().cast::<c_char>());
