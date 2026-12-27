@@ -2,9 +2,8 @@
  *
  * c_ref_init.c -- the C original of sv_main.c's SV_Init, Max_Edicts_f,
  * SV_Protocol_f, SV_Edicts and Sv_Edicts_f, as one translation unit, for the
- * differential harness.  run_init_harness.sh compiles it with -DSV_FIXTURE
- * naming sv_main_init_h2.c, and with every ported function renamed to c_*,
- * so it and the Rust link into one binary.  Its callees are not renamed: they
+ * fixture generator. map/tests/init.sh selects sv_main_init_h2.c via
+ * SV_FIXTURE and renames the ported functions to c_*. Their callees
  * are init_harness.c's recorders (and the engine's own COM_CheckParm,
  * extracted from engine/h2shared/common.c), the same ones the Rust calls.
  *

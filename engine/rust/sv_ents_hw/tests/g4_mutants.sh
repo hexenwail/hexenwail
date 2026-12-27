@@ -1,22 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Proves the sv_ents_hw slice G4 differential harness can fail (#469).
-# Applies each mutant to sv_ents_hw.rs or a shared module, rebuilds the
-# archive with sv_ents_hw,world_trace_hw, runs run_g4_harness.sh without the
-# coverage pass, and requires a MISMATCH -- a difference between the Rust and
-# the C -- for every mutant except the CONTROL, which only edits a comment
-# and must survive. Host mutations must stay within the G4 section. Both
-# sources are restored on exit.
-#
-#   bash engine/rust/sv_ents_hw/tests/g4_mutants.sh            # all mutants
-#   bash engine/rust/sv_ents_hw/tests/g4_mutants.sh 12 30      # mutants 12 and 30
-#
-# Not part of check-rust-sv-main.sh (it rewrites tracked sources); run it
-# when G4, the shared visibility test or g4_harness.c changes. HARNESS_CASES
-# sets the case count per run (default 50000).  Needs perl, cargo, cc -- run
-# inside `nix develop`.  g1_mutants.sh, g2_mutants.sh and g3_mutants.sh cover
-# the rest of the module.
+# Run all G4 mutants, or supply their 1-based numbers as arguments.
+# Each is applied to a private copy; the comment control must survive.
 #
 # Not listed, because they are equivalent by construction rather than
 # untested (each is the mutation one would try first):
@@ -34,24 +20,6 @@
 #     catches it but not as a MISMATCH.  Listed instead: EDICT_NUM per step,
 #     the same edicts with extra calls.
 set -euo pipefail
-
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-crate="$(cd "$here/../.." && pwd)"
-host="$crate/src/sv_ents_hw.rs"
-visibility="$crate/src/sv_fat_pvs.rs"
-work="${WORKDIR:-$(mktemp -d)}"
-mkdir -p "$work"
-appearance="$crate/src/sv_appearance.rs"
-sources=("$host" "$visibility" "$appearance")
-for file in "${sources[@]}"; do cp "$file" "$work/"; done
-restore() {
-	for file in "${sources[@]}"; do cp "$work/${file##*/}" "$file"; done
-}
-trap restore EXIT
-export HARNESS_CASES="${HARNESS_CASES:-50000}"
-export HARNESS_FAIL_FAST=1
-g4_start=$(grep -n -- '^// --- the players and the entity frame (slice G4)' "$host" | cut -d: -f1)
-[ -n "$g4_start" ] || { echo "error: no G4 section marker in $host" >&2; exit 2; }
 
 # kind|name|perl -0 substitution. KILL, PVS and APPEARANCE must mismatch; CONTROL survives.
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
@@ -133,60 +101,6 @@ mutants=(
 	'PVS|a negative leaf count invisible|s/    i != n\n\}/    i < n\n}/'
 )
 
-# select by 1-based index, or all
-if [ $# -gt 0 ]; then
-	sel=("$@")
-else
-	sel=()
-	for i in "${!mutants[@]}"; do sel+=("$((i + 1))"); done
-fi
-
-lib="$work/target/release/libengine_rs.a"
-killed=0 bad=0
-for n in "${sel[@]}"; do
-	m="${mutants[$((n - 1))]}"
-	kind="${m%%|*}"; rest="${m#*|}"
-	name="${rest%%|*}"; sub="${rest#*|}"
-	restore
-	src=$host
-	if [ "$kind" = PVS ]; then src=$visibility; kind=KILL; fi
-	if [ "$kind" = APPEARANCE ]; then src=$appearance; kind=KILL; fi
-	orig="$work/${src##*/}"
-	perl -0pe "$sub" "$orig" >"$src"
-	if cmp -s "$src" "$orig"; then
-		echo "BROKEN MUTANT #$n (no change): $name" >&2
-		exit 2
-	fi
-	first=$(cmp "$src" "$orig" | sed -n 's/.* line \([0-9]*\)$/\1/p' || true)
-	if [ "$src" = "$host" ] && [ -n "$first" ] && [ "$first" -lt "$g4_start" ]; then
-		echo "BROKEN MUTANT #$n (changes line $first, before the G4 section at $g4_start): $name" >&2
-		exit 2
-	fi
-	if ! cargo build --release --offline --manifest-path "$crate/Cargo.toml" \
-		--target-dir "$work/target" --features sv_ents_hw,world_trace_hw >"$work/build.log" 2>&1; then
-		cat "$work/build.log" >&2
-		echo "BROKEN MUTANT #$n (does not compile): $name" >&2
-		exit 2
-	fi
-	rc=0
-	HARNESS_SKIP_COVERAGE=1 RUST_LIB="$lib" OUT="$work/run" \
-		bash "$here/run_g4_harness.sh" >"$work/run.log" 2>&1 || rc=$?
-	if grep -q '^MISMATCH' "$work/run.log"; then
-		verdict=killed
-		why=$(grep -m1 '^MISMATCH' "$work/run.log")
-	elif [ "$rc" -ne 0 ]; then
-		verdict=other
-		why=$(grep -m1 -E 'FAIL|error|harness bug' "$work/run.log" || tail -1 "$work/run.log")
-	else
-		verdict=survived
-		why=""
-	fi
-	case "$kind:$verdict" in
-	KILL:killed) killed=$((killed + 1)); echo "killed     #$n: $name -- $why" ;;
-	CONTROL:survived) echo "control    #$n: $name (survives)" ;;
-	*) bad=$((bad + 1)); echo "UNEXPECTED #$n [$kind]: $name -- $verdict ${why}" ;;
-	esac
-done
-echo "mutants: ${#sel[@]} run, $killed killed, $bad unexpected"
-[ "$bad" -eq 0 ] || { echo "FAIL: $bad mutant(s) did not behave as declared" >&2; exit 1; }
-echo "PASS"
+# shellcheck source=engine/rust/sv_ents_hw/tests/mutants.sh
+source "$(dirname "${BASH_SOURCE[0]}")/mutants.sh"
+mutate g4 "$@"

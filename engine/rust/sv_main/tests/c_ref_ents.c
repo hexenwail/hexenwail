@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
  * c_ref_ents.c -- the C original of sv_main.c's entity updates, as one
- * translation unit, for the differential harness.  run_ents_harness.sh
- * compiles it with -DSV_FIXTURE naming sv_main_ents_h2.c, and with every
- * function and file-scope static renamed to c_*, so it and the Rust link
- * into one binary.  Its callees are not renamed: MSG_Write* and SZ_GetSpace
+ * translation unit for clients/tests/gen_fixtures.sh. SV_FIXTURE names
+ * sv_main_ents_h2.c. Only the generator links the renamed functions.
+ * Its callees are not renamed: MSG_Write* and SZ_GetSpace
  * are the already-ported Rust; EDICT_NUM, SV_ModelIndex, Mod_LeafPVS,
  * GetEdictFieldValue, PR_GetString, CON_Printf and Host_Error the harness's.
  *

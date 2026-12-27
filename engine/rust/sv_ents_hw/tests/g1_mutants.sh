@@ -1,21 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Proves the sv_ents_hw differential harness can fail (#469 slice G1).
-# Applies each mutant to sv_ents_hw.rs or sv_fat_pvs.rs, rebuilds the
-# archive with sv_ents_hw,world_trace_hw, runs run_g1_harness.sh without the
-# coverage pass, and requires a MISMATCH -- a difference between the Rust and
-# the C -- for every mutant except the ones marked EQUIVALENT, whose proofs
-# are below, and the CONTROL, which only edits a comment and must survive.
-# Both modules are restored on exit.
-#
-#   bash engine/rust/sv_ents_hw/tests/g1_mutants.sh            # all mutants
-#   bash engine/rust/sv_ents_hw/tests/g1_mutants.sh 12 30      # mutants 12 and 30
-#
-# Not part of check-rust-sv-main.sh (it rewrites tracked sources); run it
-# when either module or the harness changes. HARNESS_CASES sets the case
-# count per run (default 50000).  Needs perl, cargo, cc -- run inside
-# `nix develop`.
+# Run all G1 mutants, or supply their 1-based numbers as arguments.
+# Each is applied to a private copy; the comment control must survive.
 #
 # EQUIVALENT, with proofs:
 #   * "list full at >= 32": a count starts at 0 (static initialiser, or
@@ -34,21 +21,6 @@
 #     byte is the same for every frame (the C's own `& 7' says what the wire
 #     carries, and the port keeps it).
 set -euo pipefail
-
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-crate="$(cd "$here/../.." && pwd)"
-host="$crate/src/sv_ents_hw.rs"
-walk="$crate/src/sv_fat_pvs.rs"
-work="${WORKDIR:-$(mktemp -d)}"
-mkdir -p "$work"
-sources=("$host" "$walk")
-for file in "${sources[@]}"; do cp "$file" "$work/"; done
-restore() {
-	for file in "${sources[@]}"; do cp "$work/${file##*/}" "$file"; done
-}
-trap restore EXIT
-export HARNESS_CASES="${HARNESS_CASES:-50000}"
-export HARNESS_FAIL_FAST=1
 
 # kind|name|perl -0 substitution. KILL and WALK (shared traversal) must mismatch,
 # EQUIVALENT (must survive; proof above) or CONTROL (must survive).
@@ -118,55 +90,6 @@ mutants=(
 	'KILL|ravens before missiles|s/    emit_missile_update\(msg\);\n    emit_raven_update\(msg\);/    emit_raven_update(msg);\n    emit_missile_update(msg);/'
 )
 
-# select by 1-based index, or all
-if [ $# -gt 0 ]; then
-	sel=("$@")
-else
-	sel=()
-	for i in "${!mutants[@]}"; do sel+=("$((i + 1))"); done
-fi
-
-lib="$work/target/release/libengine_rs.a"
-killed=0 equivalent=0 bad=0
-for n in "${sel[@]}"; do
-	m="${mutants[$((n - 1))]}"
-	kind="${m%%|*}"; rest="${m#*|}"
-	name="${rest%%|*}"; sub="${rest#*|}"
-	restore
-	src=$host
-	if [ "$kind" = WALK ]; then src=$walk; kind=KILL; fi
-	orig="$work/${src##*/}"
-	perl -0pe "$sub" "$orig" >"$src"
-	if cmp -s "$src" "$orig"; then
-		echo "BROKEN MUTANT #$n (no change): $name" >&2
-		exit 2
-	fi
-	if ! cargo build --release --offline --manifest-path "$crate/Cargo.toml" \
-		--target-dir "$work/target" --features sv_ents_hw,world_trace_hw >"$work/build.log" 2>&1; then
-		cat "$work/build.log" >&2
-		echo "BROKEN MUTANT #$n (does not compile): $name" >&2
-		exit 2
-	fi
-	rc=0
-	HARNESS_SKIP_COVERAGE=1 RUST_LIB="$lib" OUT="$work/run" \
-		bash "$here/run_g1_harness.sh" >"$work/run.log" 2>&1 || rc=$?
-	if grep -q '^MISMATCH' "$work/run.log"; then
-		verdict=killed
-		why=$(grep -m1 '^MISMATCH' "$work/run.log")
-	elif [ "$rc" -ne 0 ]; then
-		verdict=other
-		why=$(grep -m1 -E 'FAIL|error|harness bug' "$work/run.log" || tail -1 "$work/run.log")
-	else
-		verdict=survived
-		why=""
-	fi
-	case "$kind:$verdict" in
-	KILL:killed) killed=$((killed + 1)); echo "killed     #$n: $name -- $why" ;;
-	EQUIVALENT:survived) equivalent=$((equivalent + 1)); echo "equivalent #$n: $name (survives, as proved above)" ;;
-	CONTROL:survived) echo "control    #$n: $name (survives)" ;;
-	*) bad=$((bad + 1)); echo "UNEXPECTED #$n [$kind]: $name -- $verdict ${why}" ;;
-	esac
-done
-echo "mutants: ${#sel[@]} run, $killed killed, $equivalent equivalent, $bad unexpected"
-[ "$bad" -eq 0 ] || { echo "FAIL: $bad mutant(s) did not behave as declared" >&2; exit 1; }
-echo "PASS"
+# shellcheck source=engine/rust/sv_ents_hw/tests/mutants.sh
+source "$(dirname "${BASH_SOURCE[0]}")/mutants.sh"
+mutate g1 "$@"
