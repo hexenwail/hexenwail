@@ -62,6 +62,7 @@
 //     to `%s` prints `(null)` under glibc, exactly as the C's does.
 
 use crate::sv_settings_h2::{coop, deathmatch};
+use crate::server_client_h2::map::{MAX_MODELS, MAX_SOUNDS, SIGNON_BUFFERS, SIGNON_SIZE};
 use crate::server_client_h2::{
     PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
 };
@@ -83,50 +84,28 @@ mod model_index;
 #[path = "sv_baseline.rs"]
 mod baseline;
 
+const SVC_SETVIEW: c_int = 5;
+const SVC_PRINT: c_int = 8;
+const SVC_STUFFTEXT: c_int = 9;
+const SVC_SERVERINFO: c_int = 11;
+const SVC_SPAWNBASELINE: c_int = 22;
+const SVC_SIGNONNUM: c_int = 25;
+const SVC_CDTRACK: c_int = 32;
+const SVC_MIDI_NAME: c_int = 36;
+const SVC_MOD_NAME: c_int = 54;
+const SVC_SKYBOX: c_int = 55;
+const GAME_COOP: c_int = 0;
+const GAME_DEATHMATCH: c_int = 1;
+const ENTALPHA_DEFAULT: c_int = 0;
+
 /// sv_main_target.h's `sv_main_connect_facts_t`.
 #[repr(C)]
 pub struct SvMainConnectFacts {
-    pub msg_print: c_int,
-    pub msg_serverinfo: c_int,
-    pub msg_cdtrack: c_int,
-    pub msg_midi_name: c_int,
-    pub msg_mod_name: c_int,
-    pub msg_skybox: c_int,
-    pub msg_setview: c_int,
-    pub msg_signonnum: c_int,
-    pub msg_spawnbaseline: c_int,
-    pub msg_stufftext: c_int,
-    pub game_coop: c_int,
-    pub game_deathmatch: c_int,
-    pub max_models: c_int,
-    pub max_sounds: c_int,
-    pub max_signon_size: c_int,
-    pub max_signon_buffers: c_int,
-    pub entalpha_default: c_int,
     pub engine_version: c_double,
     pub model_effects: c_int,
     pub qmodel_ex_flags: usize,
     pub qmodel_glow_settings: usize,
 }
-
-// Layout accessors, for engine/rust/tests/abi_layout.c (the facts table)
-// and the differential harness.
-macro_rules! accessor {
-    ($name:ident, $e:expr) => {
-        #[no_mangle]
-        pub extern "C" fn $name() -> usize {
-            $e
-        }
-    };
-}
-accessor!(
-    SvMainConnectFacts_sizeof,
-    core::mem::size_of::<SvMainConnectFacts>()
-);
-accessor!(
-    SvMainConnectFacts_offsetof_msg_spawnbaseline,
-    core::mem::offset_of!(SvMainConnectFacts, msg_spawnbaseline)
-);
 
 /// printsys.h: Con_Printf is _PRINT_NORMAL, Con_DPrintf _PRINT_DEVEL.
 const PRINT_NORMAL: c_uint = 0;
@@ -427,7 +406,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     let f = facts();
     let msg = &raw mut (*client).message;
 
-    MSG_WriteByte(msg, f.msg_print);
+    MSG_WriteByte(msg, SVC_PRINT);
     // sprintf(message, "%c\nVERSION %4.2f SERVER (%i CRC)", 2,
     //         ENGINE_VERSION, pr_crc)
     let mut message = [0u8; 2048];
@@ -470,17 +449,17 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
         },
     );
 
-    MSG_WriteByte(msg, f.msg_serverinfo);
+    MSG_WriteByte(msg, SVC_SERVERINFO);
     MSG_WriteLong(msg, proto);
     MSG_WriteByte(msg, svs.maxclients);
 
     if coop.integer == 0 && deathmatch.integer != 0 {
-        MSG_WriteByte(msg, f.game_deathmatch);
+        MSG_WriteByte(msg, GAME_DEATHMATCH);
         if proto > PROTOCOL_RAVEN_111 {
             MSG_WriteShort(msg, crate::sv_settings_h2::sv_kingofhill);
         }
     } else {
-        MSG_WriteByte(msg, f.game_coop);
+        MSG_WriteByte(msg, GAME_COOP);
     }
 
     // send full levelname
@@ -490,7 +469,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     // array stops at MAX_MODELS/MAX_SOUNDS, as the C's `i <` guard does.
     let model_precache = (&raw const sv.map.model_precache).cast::<*const c_char>();
     let mut i = 1;
-    while i < f.max_models {
+    while i < MAX_MODELS as c_int {
         let s = *model_precache.add(i as usize);
         if s.is_null() {
             break;
@@ -502,7 +481,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
 
     let sound_precache = (&raw const sv.map.sound_precache).cast::<*const c_char>();
     i = 1;
-    while i < f.max_sounds {
+    while i < MAX_SOUNDS as c_int {
         let s = *sound_precache.add(i as usize);
         if s.is_null() {
             break;
@@ -517,7 +496,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
         // !SERVERONLY && GLQUAKE code, via the model_effects fact.
         let models = (&raw mut sv.map.models).cast::<*mut u8>();
         i = 1;
-        while i < f.max_models {
+        while i < MAX_MODELS as c_int {
             let s = *model_precache.add(i as usize);
             if s.is_null() {
                 break;
@@ -564,28 +543,28 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     }
 
     // send music
-    MSG_WriteByte(msg, f.msg_cdtrack);
+    MSG_WriteByte(msg, SVC_CDTRACK);
     MSG_WriteByte(msg, sv.map.cd_track as c_int);
     MSG_WriteByte(msg, sv.map.cd_track as c_int);
 
-    MSG_WriteByte(msg, f.msg_midi_name);
+    MSG_WriteByte(msg, SVC_MIDI_NAME);
     MSG_WriteString(msg, (&raw const sv.map.midi_name).cast());
 
     if proto >= PROTOCOL_UQE_113 {
-        MSG_WriteByte(msg, f.msg_mod_name);
+        MSG_WriteByte(msg, SVC_MOD_NAME);
         MSG_WriteString(msg, (&raw const sv.map.mod_name).cast());
-        MSG_WriteByte(msg, f.msg_skybox);
+        MSG_WriteByte(msg, SVC_SKYBOX);
         MSG_WriteString(msg, (&raw const sv.map.skybox).cast());
     }
 
     // set view
-    MSG_WriteByte(msg, f.msg_setview);
+    MSG_WriteByte(msg, SVC_SETVIEW);
     let edict = (*client).edict.cast::<u8>();
     let edicts = sv.map.edicts.cast::<u8>();
     let edict_size = crate::server_client_h2::pr_edict_size as usize;
     MSG_WriteShort(msg, ((edict as usize - edicts as usize) / edict_size) as c_int);
 
-    MSG_WriteByte(msg, f.msg_signonnum);
+    MSG_WriteByte(msg, SVC_SIGNONNUM);
     MSG_WriteByte(msg, 1);
 
     (*client).sendsignon = 1;
@@ -684,7 +663,7 @@ pub unsafe extern "C" fn SV_CheckForNewClients() {
 /// or not precached (with a console line naming the miss).
 #[no_mangle]
 pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
-    if let Some(i) = model_index::lookup(name, (&raw const sv.map.model_precache).cast::<*const c_char>()) {
+    if let Some(i) = model_index::lookup(name, (&raw const sv.map.model_precache).cast::<*const c_char>(), MAX_MODELS as c_int) {
         i
     } else {
         CON_Printf(
@@ -709,7 +688,7 @@ pub enum ReserveResult {
 #[no_mangle]
 pub unsafe extern "C" fn SvMain_TryReserveSignonSpace(length: c_int) -> ReserveResult {
     let js = js_protocol19();
-    if length > facts().max_signon_size - signon_trailer(js) {
+    if length > SIGNON_SIZE as c_int - signon_trailer(js) {
         return ReserveResult::TooLarge;
     }
     if reserve_signon_space(length, js) {
@@ -727,21 +706,19 @@ fn signon_trailer(js: bool) -> c_int {
 /// Reserve one record known to fit an empty buffer. On exhaustion do not
 /// seal the current buffer or advance the cursor.
 unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
-    let f = facts();
     let signon = &raw mut sv.map.signon;
     if (*signon).cursize + length <= (*signon).maxsize - signon_trailer(js) {
         return true;
     }
-    if sv.map.num_signon_buffers + 1 >= f.max_signon_buffers {
+    if sv.map.num_signon_buffers + 1 >= SIGNON_BUFFERS as c_int {
         return false;
     }
     sv.map.signon_size[sv.map.num_signon_buffers as usize] = (*signon).cursize;
     sv.map.num_signon_buffers += 1;
     SZ_Init(
         signon,
-        (&raw mut sv.map.signon_bufs).cast::<u8>()
-            .add(sv.map.num_signon_buffers as usize * f.max_signon_size as usize),
-        f.max_signon_size,
+        (&raw mut sv.map.signon_bufs[sv.map.num_signon_buffers as usize]).cast(),
+        SIGNON_SIZE as c_int,
     );
     (*signon).name = c"sv.signon".as_ptr();
     true
@@ -753,7 +730,6 @@ unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
 /// Host_PreSpawn_f.
 #[no_mangle]
 pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut ServerClient) {
-    let f = facts();
     let msg = &raw mut (*client).message;
     let i = (*client).signon_buffer;
     if i < 0 || i >= signon_buffer_count() {
@@ -762,14 +738,14 @@ pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut ServerClient) {
     }
     SZ_Write(
         msg,
-        (&raw mut sv.map.signon_bufs).cast::<u8>().add(i as usize * f.max_signon_size as usize).cast::<c_void>(),
+        (&raw const sv.map.signon_bufs[i as usize]).cast::<c_void>(),
         signon_buffer_size(i),
     );
     if i + 1 < signon_buffer_count() {
         (*client).signon_buffer = i + 1;
     } else {
         (*client).signon_buffer = -1;
-        MSG_WriteByte(msg, f.msg_signonnum);
+        MSG_WriteByte(msg, SVC_SIGNONNUM);
         MSG_WriteByte(msg, 2);
     }
     (*client).sendsignon = 1;
@@ -788,9 +764,8 @@ pub enum BaselineResult {
 /// a model, appended to sv.signon as svc_spawnbaseline records.
 #[no_mangle]
 pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
-    let f = facts();
     let js = js_protocol19();
-    if js && f.max_models > 512 && !(*(&raw const sv.map.model_precache).cast::<*const c_char>().add(512)).is_null() {
+    if js && !sv.map.model_precache[512].is_null() {
         return BaselineResult::ModelLimit;
     }
     let signon = &raw mut sv.map.signon;
@@ -822,9 +797,9 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
         (*baseline).abslight = light_byte((*vars).abslight) as u8;
         let val = GetEdictFieldValue(svent.cast(), c"alpha".as_ptr());
         (*baseline).alpha = if val.is_null() {
-            f.entalpha_default as u8
+            ENTALPHA_DEFAULT as u8
         } else {
-            entalpha_encode(f.entalpha_default, *val)
+            entalpha_encode(ENTALPHA_DEFAULT, *val)
         };
         if entnum > 0 && entnum <= maxclients {
             (*baseline).colormap = entnum as u8;
@@ -841,7 +816,7 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
         }
         let b = &*baseline;
         baseline::write(
-            signon, f.msg_spawnbaseline, entnum, b.modelindex as u16 as c_int,
+            signon, SVC_SPAWNBASELINE, entnum, b.modelindex as u16 as c_int,
             [b.frame, b.colormap, b.skin, b.scale, b.drawflags, b.abslight].map(c_int::from),
             b.origin.as_ptr(), b.angles.as_ptr(), |a| write_angle(signon, a, js),
         );
@@ -853,7 +828,6 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
 crate::vm_export!(SV_SendReconnect, SV_TrySendReconnect, send_reconnect());
 /// SV_SendReconnect: tell all clients the server is changing levels.
 pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
-    let f = facts();
     let mut data = [0u8; 128];
     let mut msg = SizeBufC {
         allowoverflow: 0,
@@ -863,7 +837,7 @@ pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
         cursize: 0,
         name: core::ptr::null(),
     };
-    MSG_WriteChar(&mut msg as *mut SizeBufC, f.msg_stufftext);
+    MSG_WriteChar(&mut msg as *mut SizeBufC, SVC_STUFFTEXT);
     MSG_WriteString(&mut msg as *mut SizeBufC, c"reconnect\n".as_ptr());
     // The C original ignores the count of clients reached.
     let _ = NET_SendToAll(&mut msg as *mut SizeBufC, 5.0);

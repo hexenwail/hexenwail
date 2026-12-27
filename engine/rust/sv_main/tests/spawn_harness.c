@@ -978,8 +978,6 @@ static int check_facts (void)
 	CKI (max_models, MAX_MODELS);
 	CKI (max_qpath, MAX_QPATH);
 	CKI (max_ospath, MAX_OSPATH);
-	CKI (max_signon_size, MAX_SIGNON_SIZE);
-	CKI (max_signon_buffers, MAX_SIGNON_BUFFERS);
 	CKI (max_items_ex, MAX_ITEMS_EX);
 	CKI (max_inventory_ex_pages, MAX_INVENTORY_EX_PAGES);
 	CKI (solid_bsp, SOLID_BSP);

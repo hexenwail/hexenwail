@@ -343,7 +343,7 @@ macro_rules! spawn_error {
 
 crate::vm_export!(SV_ModelIndex, SV_TryModelIndex, model_index(name: *const c_char) -> c_int);
 pub(crate) unsafe fn model_index(name: *const c_char) -> VmResult<c_int> {
-    if let Some(index) = model_index::lookup(name, facts().model_precache) {
+    if let Some(index) = model_index::lookup(name, facts().model_precache, facts().max_models) {
         return Ok(index);
     }
     spawn_error!(c"%s: model %s not precached".as_ptr(), c"SV_ModelIndex".as_ptr(), name);
