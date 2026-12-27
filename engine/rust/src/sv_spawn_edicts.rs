@@ -16,17 +16,13 @@ pub(super) unsafe fn reserve_clients(
     num_edicts: *mut c_int,
     temp_edicts: c_int,
     maxclients: impl Fn() -> c_int,
-    client: impl Fn(c_int) -> *mut u8,
-    reset: impl Fn(*mut u8),
+    assign: impl Fn(c_int, *mut u8),
 ) {
-    let f = facts();
     *num_edicts = maxclients().wrapping_add(1).wrapping_add(temp_edicts);
     let mut i = 0;
     while i < maxclients() {
         let ent = EDICT_NUM(i + 1);
-        let cl = client(i);
-        *cl.add(f.client_edict).cast::<*mut u8>() = ent;
-        reset(cl);
+        assign(i, ent);
         i += 1;
     }
 }

@@ -86,7 +86,7 @@ void		SvMainSpawn_TestMapCheckTitle (char *out, size_t outsize, const char *in);
 void		SvMainSpawn_TestPrintMapChecklist (void);
 size_t		SvMainSpawnFacts_sizeof (void);
 size_t		SvMainSpawnFacts_offsetof_ss_active (void);
-size_t		SvMainSpawnFacts_offsetof_client_edict (void);
+size_t		SvMainSpawnFacts_offsetof_edict_free (void);
 size_t		SvMainSpawnFacts_offsetof_client_state2_size (void);
 size_t		SvMainSpawnFacts_offsetof_qmodel_name (void);
 size_t		SvMainSpawnFacts_offsetof_localmodel_size (void);
@@ -990,7 +990,6 @@ static int check_facts (void)
 	CKI (movetype_push, MOVETYPE_PUSH);
 	CKI (ss_loading, ss_loading);
 	CKI (ss_active, ss_active);
-	CKZ (client_edict, offsetof (client_t, edict));
 	CKZ (edict_free, offsetof (edict_t, free));
 	CKZ (edict_freetime, offsetof (edict_t, freetime));
 	CKZ (edict_v, offsetof (edict_t, v));
@@ -1027,7 +1026,7 @@ static int check_facts (void)
 #ifndef ORIGINAL
 	if (SvMainSpawnFacts_sizeof () != sizeof (sv_main_spawn_facts_t) ||
 	    SvMainSpawnFacts_offsetof_ss_active () != offsetof (sv_main_spawn_facts_t, ss_active) ||
-	    SvMainSpawnFacts_offsetof_client_edict () != offsetof (sv_main_spawn_facts_t, client_edict) ||
+	    SvMainSpawnFacts_offsetof_edict_free () != offsetof (sv_main_spawn_facts_t, edict_free) ||
 	    SvMainSpawnFacts_offsetof_client_state2_size () != offsetof (sv_main_spawn_facts_t, client_state2_size) ||
 	    SvMainSpawnFacts_offsetof_qmodel_name () != offsetof (sv_main_spawn_facts_t, qmodel_name) ||
 	    SvMainSpawnFacts_offsetof_localmodel_size () != offsetof (sv_main_spawn_facts_t, localmodel_size)) {

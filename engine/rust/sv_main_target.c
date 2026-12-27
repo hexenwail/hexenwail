@@ -26,7 +26,6 @@ const sv_main_target_facts_t SvMain_TargetFacts =
 #include "sv_sound_target.inc"
 
 #define V(member)	offsetof (entvars_t, member)
-#define CL(member)	offsetof (client_t, member)
 
 const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 {
@@ -240,7 +239,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, MAX_OSPATH,
 	MAX_SIGNON_SIZE, MAX_SIGNON_BUFFERS, MAX_ITEMS_EX, MAX_INVENTORY_EX_PAGES,
 	SOLID_BSP, MOVETYPE_PUSH, ss_loading, ss_active,
-	CL(edict),
 	offsetof (edict_t, free), offsetof (edict_t, freetime), offsetof (edict_t, v),
 	V(model), V(modelindex), V(solid), V(movetype), V(message),
 	sizeof (client_state2_t),

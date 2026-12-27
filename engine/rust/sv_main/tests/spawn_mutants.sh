@@ -134,7 +134,7 @@ mutants=(
 	# the client and temp edicts
 	'shared: num_edicts one more|s~\Q.wrapping_add(1).wrapping_add(temp_edicts)\E~.wrapping_add(2).wrapping_add(temp_edicts)~'
 	'shared: client edicts start at 2|s~\Qlet ent = EDICT_NUM(i + 1);\E~let ent = EDICT_NUM(i + 2);~'
-	'send_all_v not set|s~\Q(*cl.cast::<ServerClient>()).send_all_v = 1\E~(*cl.cast::<ServerClient>()).send_all_v = 0~'
+	'send_all_v not set|s~\Q(*cl).send_all_v = 1\E~(*cl).send_all_v = 0~'
 	'shared: client loop one short|s~\Qlet ent = EDICT_NUM(i + 1);\E~if i + 1 == maxclients() { break; }\n        let ent = EDICT_NUM(i + 1);~'
 	'temp edicts start one early|s~\QEDICT_NUM(i.wrapping_add(maxclients()).wrapping_add(1))\E~EDICT_NUM(i.wrapping_add(maxclients()))~'
 	'ED_ClearEdict dropped|s~\QED_ClearEdict(ent);\E~~'
