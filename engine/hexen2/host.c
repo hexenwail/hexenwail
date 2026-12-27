@@ -651,33 +651,6 @@ void Host_ClientCommands (const char *fmt, ...)
 	MSG_WriteString (&host_client->message, string);
 }
 
-/*
-==================
-Host_ShutdownServer
-
-This only happens at the end of a game, not between levels
-==================
-*/
-void Host_ShutdownServer(qboolean crash)
-{
-	if (!sv.active)
-		return;
-
-	Host_WaitForSaveThread();
-
-	sv.active = false;
-	/* the Quake map hooks are this server's: a CSQC or a later server
-	 * must not see them (#1282) */
-	qm_fixture_calls = false;
-
-// stop all client sounds immediately
-	if (cls.state == ca_connected)
-		CL_Disconnect ();
-
-	Host_ShutdownClients (crash);
-}
-
-
 //============================================================================
 
 

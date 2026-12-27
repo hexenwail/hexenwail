@@ -340,23 +340,6 @@ void Host_ClientCommands (const char *fmt, ...)
 	MSG_WriteString (&host_client->message, string);
 }
 
-/*
-==================
-Host_ShutdownServer
-
-This only happens at the end of a game, not between levels
-==================
-*/
-void Host_ShutdownServer(qboolean crash)
-{
-	if (!sv.active)
-		return;
-
-	sv.active = false;
-	Host_ShutdownClients (crash);
-}
-
-
 //============================================================================
 
 
