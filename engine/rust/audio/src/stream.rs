@@ -4,7 +4,9 @@
 use std::{io::Cursor, ptr};
 use symphonia::core::{
     audio::SampleBuffer,
-    codecs::{Decoder, CODEC_TYPE_FLAC, CODEC_TYPE_MP1, CODEC_TYPE_MP2, CODEC_TYPE_MP3},
+    codecs::{
+        Decoder, CODEC_TYPE_FLAC, CODEC_TYPE_MP1, CODEC_TYPE_MP2, CODEC_TYPE_MP3, CODEC_TYPE_VORBIS,
+    },
     errors::Error,
     formats::{FormatReader, SeekMode, SeekTo},
     io::MediaSourceStream,
@@ -12,10 +14,38 @@ use symphonia::core::{
 };
 use symphonia::default::{get_codecs, get_probe};
 
+// Symphonia reports a new logical bitstream only during playback, too late
+// for the music chooser to fall back. Check the page boundaries at open;
+// an embedded cover or comment can itself contain the OggS capture pattern.
+#[cfg(feature = "vorbis")]
+fn single_stream(mut data: &[u8]) -> bool {
+    let mut first = true;
+    while !data.is_empty() {
+        let Some(header) = data.get(..27) else {
+            return false;
+        };
+        if &header[..5] != b"OggS\0" || (header[5] & 2 != 0) != first {
+            return false;
+        }
+        first = false;
+        let end = 27 + header[26] as usize;
+        let Some(lacing) = data.get(27..end) else {
+            return false;
+        };
+        let payload: usize = lacing.iter().map(|&n| n as usize).sum();
+        let Some(rest) = data.get(end + payload..) else {
+            return false;
+        };
+        data = rest;
+    }
+    !first
+}
+
 pub struct Audio {
     reader: Box<dyn FormatReader>,
     decoder: Box<dyn Decoder>,
     track: u32,
+    start: u64,
     pcm: SampleBuffer<i16>,
     offset: usize,
     pub rate: i32,
@@ -24,6 +54,10 @@ pub struct Audio {
 
 impl Audio {
     pub fn open(input: Vec<u8>, format: &str) -> Option<Self> {
+        #[cfg(feature = "vorbis")]
+        if format == "ogg" && !single_stream(&input) {
+            return None;
+        }
         let mut hint = Hint::new();
         hint.with_extension(format);
         let source = MediaSourceStream::new(Box::new(Cursor::new(input)), Default::default());
@@ -37,6 +71,7 @@ impl Audio {
         let family = match params.codec {
             CODEC_TYPE_MP1 | CODEC_TYPE_MP2 | CODEC_TYPE_MP3 => "mp3",
             CODEC_TYPE_FLAC => "flac",
+            CODEC_TYPE_VORBIS => "ogg",
             _ => "wav",
         };
         if family != format {
@@ -54,6 +89,7 @@ impl Audio {
         );
         let mut audio = Self {
             track: track.id,
+            start: params.start_ts,
             reader,
             decoder,
             pcm,
@@ -120,7 +156,7 @@ impl Audio {
             .seek(
                 SeekMode::Accurate,
                 SeekTo::TimeStamp {
-                    ts: 0,
+                    ts: self.start,
                     track_id: self.track,
                 },
             )

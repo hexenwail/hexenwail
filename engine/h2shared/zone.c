@@ -30,7 +30,7 @@
  * commands. see in Memory_Init()	*/
 #define	Z_DEBUG_COMMANDS	0
 
-#include "zone_target.h"	/* ZONE_DEFSIZE, MEM_STATIC_TEX, SECZONE_SIZE: per target */
+#include "zone_target.h"	/* ZONE_DEFSIZE, SECZONE_SIZE: per target */
 #define	ZMAGIC		0x1d4a11
 #define	ZMAGIC2		0xf382da
 #define	HUNK_SENTINAL	0x1df001ed
@@ -1226,14 +1226,8 @@ void Memory_Init (void *buf, int size)
 	Memory_InitZone (mainzone, Z_MAINZONE, ZMAGIC, zonesize);
 
 #if (SECZONE_SIZE > 0)
-	zonesize = 0;
 	if (!isDedicated)
-	{
-		zonesize += MEM_STATIC_TEX;
-		zonesize += MEM_CODEC_MEM;
-	}
-	if (zonesize > 0)
-		Memory_InitZone (sec_zone, Z_SECZONE, ZMAGIC2, zonesize);
+		Memory_InitZone (sec_zone, Z_SECZONE, ZMAGIC2, SECZONE_SIZE);
 #endif	/* SECONDARY ZONE */
 
 #if !defined(SERVERONLY)

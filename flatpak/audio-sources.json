@@ -183,6 +183,19 @@
   },
   {
     "type": "archive",
+    "url": "https://static.crates.io/crates/symphonia-codec-vorbis/symphonia-codec-vorbis-0.5.5.crate",
+    "sha256": "f025837c309cd69ffef572750b4a2257b59552c5399a5e49707cc5b1b85d1c73",
+    "dest": "engine/vendor/symphonia-codec-vorbis-0.5.5",
+    "archive-type": "tar-gzip"
+  },
+  {
+    "type": "inline",
+    "contents": "{\"files\": {}, \"package\": \"f025837c309cd69ffef572750b4a2257b59552c5399a5e49707cc5b1b85d1c73\"}",
+    "dest": "engine/vendor/symphonia-codec-vorbis-0.5.5",
+    "dest-filename": ".cargo-checksum.json"
+  },
+  {
+    "type": "archive",
     "url": "https://static.crates.io/crates/symphonia-core/symphonia-core-0.5.5.crate",
     "sha256": "ea00cc4f79b7f6bb7ff87eddc065a1066f3a43fe1875979056672c9ef948c2af",
     "dest": "engine/vendor/symphonia-core-0.5.5",

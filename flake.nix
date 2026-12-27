@@ -244,7 +244,7 @@
         # autodetected format. Keep unrelated parsers off that path
         # (docs/security/libsndfile-audit-2026-11.md), regardless of
         # backports. patches/fluidsynth-sf3-vorbisfile.patch decodes SF3
-        # samples with libvorbisfile instead (already shipped for music),
+        # samples with libvorbisfile instead,
         # opening Ogg Vorbis and nothing else, with libsndfile's peak
         # normalisation reproduced sample for sample.  SF3 keeps working;
         # libsndfile and its FLAC/mpg123/LAME codecs leave the bundle.
@@ -306,7 +306,6 @@
             buildInputs = with pkgs; [
               sdl
               libGL
-              libvorbis      # Vorbis support
               libogg
               alsa-lib       # ALSA audio support
               (fluidsynthPortable pkgs) # MIDI synthesis, SF3 through libvorbisfile (#168)
@@ -1466,8 +1465,7 @@
 
             buildInputs = with pkgsCross64; [
               windows.pthreads
-              libvorbis      # Ogg Vorbis codec
-              libogg         # Ogg container (shared by vorbis + opus)
+              libogg         # Ogg container for opusfile
               libxmp         # XMP tracker music codec
               opusfile       # Opus codec support
             ];
@@ -1542,8 +1540,6 @@
               # Bundle codec DLLs from nix cross-compiled packages
               # libogg exports as "ogg.dll" in nix meson builds
               install -Dm755 ${pkgsCross64.libogg}/bin/libogg.dll $out/bin/ogg.dll
-              install -Dm755 ${pkgsCross64.libvorbis}/bin/libvorbis-0.dll $out/bin/
-              install -Dm755 ${pkgsCross64.libvorbis}/bin/libvorbisfile-3.dll $out/bin/
               install -Dm755 ${pkgsCross64.opusfile}/bin/libopusfile-0.dll $out/bin/
               install -Dm755 ${pkgsCross64.libopus}/bin/libopus-0.dll $out/bin/
               install -Dm755 ${pkgsCross64.libxmp}/bin/libxmp.dll $out/bin/
@@ -2261,7 +2257,7 @@ to a stripped build and the symbols are never loaded while you play.
 Licenses:
 - licenses/COPYING.GPL2          Engine (GPL-2.0+)
 - licenses/LICENSE.SDL3           SDL3 (Zlib)
-- licenses/COPYING.ogg-vorbis    libogg/libvorbis (BSD-3)
+- licenses/COPYING.ogg-vorbis    libogg (BSD-3)
 - licenses/LICENSE.drmingw       Dr. MinGW crash handler (LGPL-2.1+)
 - licenses/LICENSE.libdwarf      libdwarf, via Dr. MinGW (LGPL-2.1+)
 - licenses/LICENSE.zlib          zlib, via Dr. MinGW (Zlib)

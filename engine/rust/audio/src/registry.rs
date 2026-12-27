@@ -21,8 +21,6 @@ extern "C" {
     fn COM_FileGetExtension(path: *const c_char) -> *const c_char;
     fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
     fn q_snprintf(buf: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
-    #[cfg(feature = "vorbis")]
-    static mut vorbis_codec: Codec;
     #[cfg(feature = "timidity")]
     static mut timidity_codec: Codec;
     #[cfg(feature = "ffmpeg")]
@@ -71,7 +69,7 @@ unsafe extern "C" fn S_CodecInit() {
         #[cfg(feature = "mp3")]
         &raw mut super::mp3_codec,
         #[cfg(feature = "vorbis")]
-        &raw mut vorbis_codec,
+        &raw mut super::vorbis_codec,
         #[cfg(feature = "opus")]
         &raw mut super::opus::OPUS,
         #[cfg(feature = "umx")]

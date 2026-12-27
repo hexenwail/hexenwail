@@ -92,7 +92,7 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" "$sym" "$h2"
         done
         for sym in R_AnimateLight R_DlightMark_Shared R_DlightMark_NewMap R_DlightSurfaceOrigin \
-                   r_lerplightstyles r_flatlightstyles h2_setup_intermission wav_codec mp3_codec flac_codec S_CodecInit S_CodecShutdown S_CodecReadStream S_LoadSound Chase_Init Chase_Update chase_active; do
+                   r_lerplightstyles r_flatlightstyles h2_setup_intermission vorbis_codec wav_codec mp3_codec flac_codec S_CodecInit S_CodecShutdown S_CodecReadStream S_LoadSound Chase_Init Chase_Update chase_active; do
             check_count "$file" "$sym" "$wad"
         done
         for sym in Sys_fopen Sys_open Sys_FileMTime Sys_GetExeDir Host_ClearStrings; do
@@ -449,7 +449,7 @@ for target in hexenwail h2ded hwsv; do
            -o -name 'snd_flac.c.o' -o -name 'snd_umx.c.o' -o -name 'snd_codec.c.o' \
            -o -name 'snd_mix.c.o' -o -name 'snd_sys.c.o' -o -name 'cl_inlude.c.o' \
            -o -name 'snd_alsa.c.o' -o -name 'snd_sdl.c.o' -o -name 'snd_opus.c.o' \
-           -o -name 'snd_xmp.c.o' -o -name 'snd_mem.c.o' -o -name 'chase.c.o' -o -name 'sv_quakestats.c.o' \
+           -o -name 'snd_vorbis.c.o' -o -name 'snd_xmp.c.o' -o -name 'snd_mem.c.o' -o -name 'chase.c.o' -o -name 'sv_quakestats.c.o' \
            -o -name 'host_string.c.o' -o -name 'cl_string.c.o' -o -name 'game_rules.c.o' \
            -o -name 'sys_fopen.c.o' -o -name 'sys_exedir.c.o' -o -name 'cfgfile.c.o' \
            -o -name 'localization.c.o' -o -name 'loc_core.c.o' -o -name 'texteff.c.o' \

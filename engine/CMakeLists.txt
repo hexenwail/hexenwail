@@ -26,7 +26,7 @@ option(USE_DEBUG "Debug build" OFF)
 option(USE_DEBUGINFO "Release build, but keep DWARF so crashes can be backtraced" OFF)
 option(USE_SOUND "Enable sound support" ON)
 option(USE_ALSA "Enable ALSA audio (Linux)" ON)
-option(USE_CODEC_VORBIS "Enable Ogg Vorbis codec" ON)
+option(USE_CODEC_VORBIS "Enable Ogg Vorbis codec (Symphonia)" ON)
 option(USE_CODEC_MP3 "Enable MP3 codec (Symphonia)" ON)
 option(USE_CODEC_FLAC "Enable FLAC codec" ON)
 option(USE_CODEC_XMP "Enable tracker music via libxmp" ON)
@@ -626,7 +626,7 @@ if(NOT EMSCRIPTEN)
             set(USE_ALSA_FOUND ON)
         endif()
 
-        # FLAC, MP3 and WAV are linked into the Rust client archive.
+        # Vorbis, FLAC, MP3 and WAV are linked into the Rust client archive.
 
         # m and dl
         find_library(M_LIBRARY m)
@@ -639,9 +639,6 @@ endif()
 if(NOT EMSCRIPTEN)
     find_package(PkgConfig QUIET)
     if(PKG_CONFIG_FOUND)
-        if(USE_CODEC_VORBIS)
-            pkg_check_modules(VORBIS vorbisfile vorbis ogg)
-        endif()
         if(USE_CODEC_XMP)
             pkg_check_modules(XMP libxmp>=4.2)
         endif()
@@ -652,18 +649,8 @@ if(NOT EMSCRIPTEN)
 endif()
 
 # Degrade instead of failing when an optional codec's dev files are absent.
-# The USE_CODEC_* options default to ON and were used directly to add the
-# source file and -DUSE_CODEC_x, while only the *link* step was guarded by
-# the pkg-config result — so a missing libvorbis/libxmp/opusfile dev package
-# broke the build (missing headers, or an unresolved symbol at link) instead
-# of simply dropping that codec.  Only auto-disable when pkg-config actually
-# ran and reported the module missing; if pkg-config itself is unavailable we
-# cannot conclude anything and leave the user's choice alone.
+# Disable native codecs that the target package search did not find.
 if(NOT EMSCRIPTEN AND (PKG_CONFIG_FOUND OR WIN32))
-    if(USE_CODEC_VORBIS AND NOT VORBIS_FOUND)
-        message(STATUS "Vorbis dev files not found - disabling USE_CODEC_VORBIS")
-        set(USE_CODEC_VORBIS OFF)
-    endif()
     if(USE_CODEC_XMP AND NOT XMP_FOUND)
         message(STATUS "libxmp not found - disabling USE_CODEC_XMP")
         set(USE_CODEC_XMP OFF)
@@ -673,7 +660,7 @@ if(NOT EMSCRIPTEN AND (PKG_CONFIG_FOUND OR WIN32))
         set(USE_CODEC_OPUS OFF)
     endif()
 endif()
-# MP3/FLAC/UMX need no external development packages.
+# Vorbis/MP3/FLAC/UMX need no external development packages.
 
 #============================================================================
 # Source Files
@@ -848,15 +835,6 @@ if(USE_SOUND)
     )
 
     # Optional codecs
-    if(USE_CODEC_VORBIS)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_vorbis.c)
-        add_definitions(-DUSE_CODEC_VORBIS)
-    endif()
-
-    if(USE_CODEC_MP3)
-        add_definitions(-DUSE_CODEC_MP3)
-    endif()
-
     if(USE_CODEC_FFMPEG)
         # Explicit opt-in: don't silently build a client without this backend.
         find_package(PkgConfig REQUIRED)
@@ -1587,10 +1565,6 @@ elseif(WIN32)
     endif()
 
     # Target codec packages discovered via pkg-config.
-    if(USE_CODEC_VORBIS AND VORBIS_FOUND)
-        target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${VORBIS_LIBRARIES})
-        target_include_directories(${EXECUTABLE_NAME} PRIVATE ${VORBIS_INCLUDE_DIRS})
-    endif()
     if(USE_CODEC_XMP AND XMP_FOUND)
         target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${XMP_LIBRARIES})
     endif()
@@ -1620,11 +1594,6 @@ elseif(UNIX)
     endif()
 
     # Codec libraries for Linux
-    if(USE_CODEC_VORBIS AND VORBIS_FOUND)
-        target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${VORBIS_LIBRARIES})
-        target_include_directories(${EXECUTABLE_NAME} PRIVATE ${VORBIS_INCLUDE_DIRS})
-    endif()
-    # FLAC/MP3: built in; no external libraries to link
     if(USE_CODEC_XMP AND XMP_FOUND)
         target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${XMP_LIBRARIES})
     endif()

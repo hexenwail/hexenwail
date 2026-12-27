@@ -99,6 +99,10 @@ unsafe fn open(s: *mut Stream, format: &str) -> c_int {
 unsafe extern "C" fn open_wave(s: *mut Stream) -> c_int {
     open(s, "wav")
 }
+#[cfg(feature = "vorbis")]
+unsafe extern "C" fn open_vorbis(s: *mut Stream) -> c_int {
+    open(s, "ogg")
+}
 #[cfg(feature = "flac")]
 unsafe extern "C" fn open_flac(s: *mut Stream) -> c_int {
     open(s, "flac")
@@ -153,6 +157,9 @@ const fn codec(
 }
 #[no_mangle]
 pub static mut wav_codec: Codec = codec(1 << 3, c"wav", open_wave);
+#[cfg(feature = "vorbis")]
+#[no_mangle]
+pub static mut vorbis_codec: Codec = codec(1 << 5, c"ogg", open_vorbis);
 #[cfg(feature = "mp3")]
 #[no_mangle]
 pub static mut mp3_codec: Codec = codec(1 << 4, c"mp3", open_mpeg);
