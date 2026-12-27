@@ -128,7 +128,7 @@ void SV_StartSound (struct edict_s *entity, int channel, const char *sample, int
 	abort ();
 }
 void SV_CreateBaseline (void) { abort (); }
-const sv_main_ents_facts_t SvMainEnts_TargetFacts;
+const size_t SvMain_ModelNumleafs;
 /* Link-only storage: this HW layout probe never runs the H2 frame. */
 double sv[16], svs[4];
 struct client_s *host_client;
@@ -465,11 +465,6 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_v_v_angle)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_movetype_fly)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_edict_spawnwalk)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
-RUST_ACCESSOR(SvMainEntsFacts_sizeof)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_model_numleafs)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_clear_limit)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_max_qpath)
-RUST_ACCESSOR(SvMainEntsFacts_offsetof_u_alpha)
 RUST_ACCESSOR(SvMainInvFacts_sizeof)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_max_clients)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_eof)
@@ -905,12 +900,6 @@ int main (void)
 	OFF(phys_target_facts_t, movetype_fly, PhysTargetFacts, movetype_fly);
 	OFF(phys_target_facts_t, edict_spawnwalk, PhysTargetFacts, edict_spawnwalk);
 	OFF(phys_target_facts_t, max_clients, PhysTargetFacts, max_clients);
-
-	SIZE(sv_main_ents_facts_t, SvMainEntsFacts);
-	OFF(sv_main_ents_facts_t, model_numleafs, SvMainEntsFacts, model_numleafs);
-	OFF(sv_main_ents_facts_t, clear_limit, SvMainEntsFacts, clear_limit);
-	OFF(sv_main_ents_facts_t, max_qpath, SvMainEntsFacts, max_qpath);
-	OFF(sv_main_ents_facts_t, u_alpha, SvMainEntsFacts, u_alpha);
 
 	/* E1 / slice E (#469): sv_main_inv.rs's SvMainInvFacts */
 	SIZE(sv_main_inv_facts_t, SvMainInvFacts);

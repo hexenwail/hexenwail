@@ -16,22 +16,7 @@
 
 #include "sv_sound_target.h"
 
-/* sv_main_ents.rs (#469 slice B) */
-typedef struct sv_main_ents_facts_s
-{
-	/* qmodel_t's numleafs */
-	size_t	model_numleafs;
-	int	clear_limit, max_clear_edicts_per_msg;
-	int	ent_cleared, ef_nodraw, ef_muzzleflash, fl_client, fl_class_dependent;
-	int	movetype_flymissile, movetype_bouncemissile, movetype_bounce, movetype_step;
-	int	contents_solid, entalpha_default, max_qpath;
-	int	msg_reference, msg_clear_edicts;
-	int	u_morebits, u_origin1, u_angle1, u_angle2, u_angle3, u_nolerp, u_frame;
-	int	u_signal, u_model, u_clear_ent, u_longentity, u_morebits2, u_skin;
-	int	u_effects, u_scale, u_colormap, u_alpha;
-} sv_main_ents_facts_t;
-
-extern const sv_main_ents_facts_t	SvMainEnts_TargetFacts;
+extern const size_t SvMain_ModelNumleafs;
 
 /* sv_main_connect.rs (#469 slice D) */
 typedef struct sv_main_connect_facts_s
