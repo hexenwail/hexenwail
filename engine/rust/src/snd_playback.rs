@@ -6,9 +6,9 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // The platform backends own the device; C owns the cvars and fixed channel
-// storage (snd_playback.h). Entries borrow them only during the call. Loading
-// an effect, querying a BSP leaf and painting run outside Rust: a cache miss or
-// Host_Error must never unwind through a playback frame.
+// storage (snd_playback.h). Entries borrow them only during the call. The
+// client performs effect loading, BSP queries and painting after playback
+// policy returns, so they may re-enter without aliasing these borrows.
 
 use crate::snd_types::*;
 use core::{ffi::c_char, ptr, slice};
@@ -30,21 +30,21 @@ extern "C" {
     fn atoi(value: *const c_char) -> i32;
 }
 
-// The registered list is owned by snd_sys.c. Do not call its function
-// pointers here; the client performs Init and feeds back failure.
+// platform_audio links the registered list. The client performs Init and
+// feeds back failure; selection itself never calls into a driver.
 #[repr(C)]
 pub struct Driver {
-    init: Option<unsafe extern "C" fn(*mut Dma) -> i32>,
-    shutdown: Option<unsafe extern "C" fn()>,
-    position: Option<unsafe extern "C" fn() -> i32>,
-    lock: Option<unsafe extern "C" fn()>,
-    submit: Option<unsafe extern "C" fn()>,
-    block: Option<unsafe extern "C" fn()>,
-    unblock: Option<unsafe extern "C" fn()>,
+    pub(crate) init: Option<unsafe extern "C" fn(*mut Dma) -> i32>,
+    pub(crate) shutdown: Option<unsafe extern "C" fn()>,
+    pub(crate) position: Option<unsafe extern "C" fn() -> i32>,
+    pub(crate) lock: Option<unsafe extern "C" fn()>,
+    pub(crate) submit: Option<unsafe extern "C" fn()>,
+    pub(crate) block: Option<unsafe extern "C" fn()>,
+    pub(crate) unblock: Option<unsafe extern "C" fn()>,
     pub(crate) name: *const c_char,
-    id: i32,
-    preferred: i32,
-    next: *mut Driver,
+    pub(crate) id: i32,
+    pub(crate) preferred: i32,
+    pub(crate) next: *mut Driver,
 }
 
 #[no_mangle]

@@ -12470,9 +12470,9 @@ which is why this step has no counterpart in Ironwail's ExtraMaps and why a
 straight port of it lists a column of three-digit numbers.
 
 The engine's own table (Host_LoadStrings / Host_GetString) is NOT usable
-here.  It is loaded only when a map spawns -- cl_parse.c:687, sv_main.c:2958,
-cl_inlude.c:141, and nowhere in Host_Init -- so at the main menu, which is
-exactly where you browse for a map to load, host_string_count is 0.  Calling
+here.  It is loaded when a map spawns or the mission pack intro starts,
+not in Host_Init, so at the main menu, which is exactly where you browse
+for a map to load, host_string_count is 0.  Calling
 Host_LoadStrings from the menu to fix that would be worse: it allocates on
 the hunk, which the next map load resets underneath it, and it Host_Errors on
 a missing file, which is not an acceptable way for a menu to behave.

@@ -50,8 +50,5 @@ struct snd_codec_s
 	snd_codec_t *next;
 };
 
-qboolean S_CodecForwardStream (snd_stream_t *stream, unsigned int type);
-			/* Forward a stream to another codec of 'type' type. */
-
 #endif	/* _SND_CODECI_H_ */
 

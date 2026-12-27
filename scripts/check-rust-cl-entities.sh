@@ -17,9 +17,13 @@ for test in relink_frames light_pool model_registry movement_windows alpha_modes
 done
 
 cargo build --release --offline --quiet --manifest-path engine/rust/Cargo.toml \
-    --features cl_entities,hashindex,strlcpy,mathlib --target-dir "$work"
+    --features cl_entities,cl_inlude,hashindex,strlcpy,mathlib --target-dir "$work"
 build_adapters "$work"
 for renderer in gl gles software; do
+    target "$renderer"
+    cc "${flags[@]}" "${defs[@]}" engine/hexen2/cl_main.c engine/rust/cl_inlude/tests/driver.c \
+        "$work/release/libengine_rs.a" -Wl,--gc-sections -lm -o "$work/intermission-$renderer"
+    "$work/intermission-$renderer"
     cc "$work/$renderer.o" "$work/release/libengine_rs.a" \
         -Wl,--gc-sections -lm -o "$work/$renderer"
     fixture=$src/fixtures/$renderer.txt

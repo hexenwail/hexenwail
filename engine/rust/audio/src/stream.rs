@@ -4,7 +4,7 @@
 use std::{io::Cursor, ptr};
 use symphonia::core::{
     audio::SampleBuffer,
-    codecs::{Decoder, CODEC_TYPE_MP1, CODEC_TYPE_MP2, CODEC_TYPE_MP3},
+    codecs::{Decoder, CODEC_TYPE_FLAC, CODEC_TYPE_MP1, CODEC_TYPE_MP2, CODEC_TYPE_MP3},
     errors::Error,
     formats::{FormatReader, SeekMode, SeekTo},
     io::MediaSourceStream,
@@ -34,11 +34,12 @@ impl Audio {
         let track = reader.default_track()?;
         let params = &track.codec_params;
         // A hint alone doesn't constrain the probe. UMX also forwards Layer II.
-        let mpeg = matches!(
-            params.codec,
-            CODEC_TYPE_MP1 | CODEC_TYPE_MP2 | CODEC_TYPE_MP3
-        );
-        if mpeg != (format == "mp3") {
+        let family = match params.codec {
+            CODEC_TYPE_MP1 | CODEC_TYPE_MP2 | CODEC_TYPE_MP3 => "mp3",
+            CODEC_TYPE_FLAC => "flac",
+            _ => "wav",
+        };
+        if family != format {
             return None;
         }
         let decoder = get_codecs().make(params, &Default::default()).ok()?;

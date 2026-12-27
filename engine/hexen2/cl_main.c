@@ -145,6 +145,25 @@ entity_t	*cl_visedicts[MAX_VISEDICTS];
 
 #include "cl_entities.h"
 
+/* cl_inlude.rs publishes all fields before either callback can abort the frame. */
+enum { INTERMISSION_READY, INTERMISSION_LOAD_STRINGS, INTERMISSION_BAD_NUMBER };
+extern int h2_setup_intermission (int, int, double, double, int *, int *, int *,
+				   int *, const char **, int *, int *);
+
+void CL_SetupIntermission (int num)
+{
+	switch (h2_setup_intermission (num, oem.integer, cl.time, realtime,
+		&cl.intermission, &cl.completed_time, &cl.message_index, &cl.intermission_flags,
+		&cl.intermission_pic, &cl.lasting_time, &cl.intermission_next))
+	{
+	case INTERMISSION_LOAD_STRINGS:
+		Host_LoadStrings ();
+		break;
+	case INTERMISSION_BAD_NUMBER:
+		Host_Error ("%s: Bad intermission number %d", __thisfunc__, cl.intermission);
+	}
+}
+
 /*
 =====================
 CL_ClearState

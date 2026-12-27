@@ -23,7 +23,7 @@ Prerequisites:
     names the version CI uses).  Not optional: part of the engine is
     written in Rust and linked into every build as a static library.  CMake
     finds cargo on PATH, or pass -DCARGO_EXECUTABLE=/path/to/cargo.
-    Sound-enabled clients use Symphonia for WAV and MPEG music. Plain CMake
+    Sound-enabled clients use Symphonia for WAV, FLAC and MPEG music. Plain CMake
     resolves engine/rust/audio/Cargo.lock through Cargo. To build offline,
     first run cargo fetch --locked --manifest-path engine/rust/audio/Cargo.toml
     from the repo root. Nix and Flatpak supply the locked sources themselves.

@@ -1,15 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * libasound's nonblocking PCM protocol, including lookup and ownership. */
-static quakeparms_t args;
-quakeparms_t *host_parms = &args;
 const int tryrates[] = {44100, 48000, 22050, 11025, 96000, 24000, 16000, 8000};
 const int MAX_TRYRATES = sizeof(tryrates) / sizeof(*tryrates);
 int paintedtime, soundtime;
-int COM_CheckParm(const char *name)
-{
-	assert(!strcmp(name, "-alsadev"));
-	return com_argc > 1;
-}
 
 static snd_pcm_t device;
 static snd_pcm_hw_params_t hardware;

@@ -15,10 +15,7 @@ use core::{ptr, slice};
 
 const BLOCK: usize = 2048;
 
-// Storage and per-call continuation in h2shared/snd_mix.c. No references into
-// the cache survive the return to C for S_LoadSound, including on a cache miss.
-#[repr(C)]
-pub struct Mixer {
+struct Mixer {
     front: [SamplePair; BLOCK],
     extra: [[i32; SND_EXTRA_CHANNELS]; BLOCK],
     scale: [i32; 32],
@@ -27,8 +24,7 @@ pub struct Mixer {
     accum: [f32; SND_MAX_OUTPUT_CHANNELS],
 }
 
-#[repr(C)]
-pub struct PaintJob {
+struct PaintJob {
     channels: *mut [Channel; MAX_CHANNELS],
     raw: *const [SamplePair; MAX_RAW_SAMPLES],
     time: *mut i32,
@@ -36,15 +32,13 @@ pub struct PaintJob {
     rawend: i32,
     total: i32,
     endtime: i32,
-    volume: f32,
-    next: i32,
     end: i32,
     gain: i32,
 }
 
 // q_sound.h sfxcache_t up to the variable-length, native-endian PCM payload.
 #[repr(C)]
-pub struct Cache {
+struct Cache {
     length: i32,
     loopstart: i32,
     speed: i32,
@@ -57,8 +51,7 @@ extern "C" {
     fn log(x: f64) -> f64;
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn hw_snd_mix_scale(mix: &mut Mixer, volume: f32) {
+fn init_scale(mix: &mut Mixer, volume: f32) {
     // Only the row gain is needed. Multiplying a sign-extended sample by
     // that *integer* is exact, including the truncation before the product.
     for (i, gain) in mix.scale.iter_mut().enumerate() {
@@ -66,8 +59,7 @@ pub unsafe extern "C" fn hw_snd_mix_scale(mix: &mut Mixer, volume: f32) {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn hw_snd_mix_water(mix: &mut Mixer, target: f32, waterfx: f32, dt: f64) {
+unsafe fn set_water(mix: &mut Mixer, target: f32, waterfx: f32, dt: f64) {
     let target = target * waterfx.clamp(0.0, 2.0);
     let old = f64::from(mix.intensity);
     mix.intensity = if mix.intensity < target {
@@ -291,38 +283,31 @@ impl Mixer {
     }
 }
 
-/// Start with next=0 and a null cache; then resume with the requested
-/// S_LoadSound result (possibly null). A null return completes the job.
-/// The caller owns the locked DMA ring and the channels. snd_mem.c supplies
-/// native mono PCM, bounds the loop point and resamples before playback.
-#[no_mangle]
-pub unsafe extern "C" fn hw_snd_mix_next(
-    mix: &mut Mixer,
+// Loading can relocate cache blocks or leave via Host_Error. Keep only raw
+// pointers to engine storage across the call, and consume each native mono
+// cache before asking for the next one. No guard or allocation needs cleanup.
+unsafe fn paint_channels(
+    mix: *mut Mixer,
     job: &mut PaintJob,
-    cache: *const Cache,
-) -> *mut Sfx {
+    mut load: impl FnMut(*mut Sfx, i32) -> *const Cache,
+) {
     let extra = (job.dma.channels - 2).max(0) as usize;
-    let channels = &mut *job.channels;
-    if job.next == 0 {
-        job.gain = (job.volume * 256.0) as i32;
-    } else if !cache.is_null() {
-        mix.paint(&mut channels[job.next as usize - 1], cache, job, extra);
-    }
     while *job.time < job.endtime {
         let start = *job.time;
-        if job.next == 0 {
-            job.end = start + (job.endtime - start).min(BLOCK as i32);
-            mix.clear(&*job.raw, start, job.end, job.rawend, extra);
-        }
-        while job.next < job.total {
-            let ch = &channels[job.next as usize];
-            job.next += 1;
+        job.end = start + (job.endtime - start).min(BLOCK as i32);
+        (*mix).clear(&*job.raw, start, job.end, job.rawend, extra);
+        for i in 0..job.total as usize {
+            let ch = &(*job.channels)[i];
             if !ch.sfx.is_null() && (ch.leftvol != 0 || ch.rightvol != 0
                 || ch.extravol[..extra].iter().any(|&v| v != 0))
             {
-                return ch.sfx;
+                let cache = load(ch.sfx, start);
+                if !cache.is_null() {
+                    (*mix).paint(&mut (*job.channels)[i], cache, job, extra);
+                }
             }
         }
+        let mix = &mut *mix;
         let n = (job.end - start) as usize;
         mix.filter(n, extra);
         match job.dma.channels {
@@ -334,7 +319,65 @@ pub unsafe extern "C" fn hw_snd_mix_next(
             _ => unreachable!(),
         }
         *job.time = job.end;
-        job.next = 0;
     }
-    ptr::null_mut()
+}
+
+#[cfg(feature = "snd_mix")]
+mod engine {
+    use super::*;
+    use crate::cvar::CvarC;
+
+    extern "C" {
+        static mut shm: *mut Dma;
+        static mut snd_channels: [Channel; MAX_CHANNELS];
+        static mut s_rawsamples: [SamplePair; MAX_RAW_SAMPLES];
+        static mut paintedtime: i32;
+        static mut s_rawend: i32;
+        static mut total_channels: i32;
+        static mut sfxvolume: CvarC;
+        static mut snd_waterfx: CvarC;
+        static mut host_frametime: f64;
+    }
+
+    extern "C-unwind" {
+        fn S_LoadSound(sfx: *mut Sfx) -> *const Cache;
+    }
+
+    // Main thread only; retain filter history between updates and keep the
+    // block-sized scratch buffers off the stack, including on the web.
+    static mut MIXER: Mixer = unsafe { core::mem::zeroed() };
+
+    #[no_mangle]
+    pub unsafe extern "C" fn SND_InitScaletable() {
+        init_scale(&mut *(&raw mut MIXER), sfxvolume.value);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn S_SetUnderwaterIntensity(target: f32) {
+        set_water(&mut *(&raw mut MIXER), target, snd_waterfx.value, host_frametime);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C-unwind" fn S_PaintChannels(endtime: i32) {
+        // S_Update_ holds the driver's buffer lock until Submit.
+        let mut job = PaintJob {
+            channels: &raw mut snd_channels,
+            raw: &raw const s_rawsamples,
+            time: &raw mut paintedtime,
+            dma: ptr::read_volatile(shm),
+            rawend: s_rawend,
+            total: total_channels,
+            endtime,
+            end: 0,
+            gain: (sfxvolume.value * 256.0) as i32,
+        };
+        paint_channels(&raw mut MIXER, &mut job, |sfx, _| S_LoadSound(sfx));
+    }
+
+    // Native differential also compares the fixed-point sums before clipping.
+    #[cfg(test)]
+    #[no_mangle]
+    pub unsafe extern "C" fn hw_snd_test_front() -> *const SamplePair {
+        (&raw const MIXER.front).cast()
+    }
 }

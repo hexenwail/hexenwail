@@ -26,7 +26,7 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_parse_h2,cl_entities,cl_demo,cl_content,render_frame,render_vis,lightmap_policy,render_state,platform_input,platform_web,platform_window,reflection,platform_loader,platform_vulkan,snd_mix,snd_playback,platform_audio,audio_runtime,mp3,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_inlude,cl_parse_h2,cl_entities,cl_demo,cl_content,render_frame,render_vis,lightmap_policy,render_state,platform_input,platform_web,platform_window,reflection,platform_loader,platform_vulkan,snd_mix,snd_playback,platform_audio,audio_runtime,mp3,flac,vorbis,opus,umx,xmp,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,sys_unix_server,net_bsd_h2,net_udp_h2,h2ded_target,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save;
             wad=0; info=0; hw=0 ;;
@@ -92,7 +92,7 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" "$sym" "$h2"
         done
         for sym in R_AnimateLight R_DlightMark_Shared R_DlightMark_NewMap R_DlightSurfaceOrigin \
-                   r_lerplightstyles r_flatlightstyles wav_codec mp3_codec; do
+                   r_lerplightstyles r_flatlightstyles h2_setup_intermission wav_codec mp3_codec flac_codec S_CodecInit S_CodecShutdown S_CodecReadStream; do
             check_count "$file" "$sym" "$wad"
         done
         for sym in Sys_fopen Sys_open Sys_FileMTime Sys_GetExeDir Host_ClearStrings; do
@@ -154,7 +154,8 @@ for target in hexenwail h2ded hwsv; do
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
                        R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \
                        RenderVis_WalkSoft RenderVis_CullBox h2_rs_bind_pipeline h2_rs_brush h2_rs_sprite_alpha \
-                       hw_snd_mix_next hw_snd_mix_water hw_snd_mix_scale hw_snd_driver hw_snd_schedule hw_snd_raw hw_bgm_next \
+                       S_PaintChannels S_SetUnderwaterIntensity SND_InitScaletable S_DriversInit S_GetDriverList S_GetNullDriver \
+                       hw_snd_driver hw_snd_schedule hw_snd_raw hw_bgm_next \
                        Sys_FlushTerm S_SDL_Init S_ALSA_Init hw_gl_open hw_gl_probe hw_gl_bootstrap hw_gl_core \
                        hw_gl_active_texture hw_gl_shaders hw_gl_framebuffers hw_gl_cache hw_gl_threads \
                        RG_VulkanMax2D RG_VulkanLargePointsAll \
@@ -445,6 +446,8 @@ for target in hexenwail h2ded hwsv; do
            -o -name 'zone_target.c.o' -o -name 'cmd_target.c.o' -o -name 'debuglog.c.o' \
            -o -name 'net_udp_hw_target.c.o' -o -name 'net_chan_target.c.o' \
            -o -name 'r_lightstyles.c.o' -o -name 'r_dlightmark.c.o' -o -name 'snd_wave.c.o' -o -name 'snd_mp3tag.c.o' -o -name 'snd_mp3.c.o' \
+           -o -name 'snd_flac.c.o' -o -name 'snd_umx.c.o' -o -name 'snd_codec.c.o' \
+           -o -name 'snd_mix.c.o' -o -name 'snd_sys.c.o' -o -name 'cl_inlude.c.o' \
            -o -name 'host_string.c.o' -o -name 'cl_string.c.o' -o -name 'game_rules.c.o' \
            -o -name 'sys_fopen.c.o' -o -name 'sys_exedir.c.o' -o -name 'cfgfile.c.o' \
            -o -name 'localization.c.o' -o -name 'loc_core.c.o' -o -name 'texteff.c.o' \

@@ -22,7 +22,7 @@ TYPES = {'.c': 'unit', '.cc': 'unit', '.cpp': 'unit', '.m': 'unit', '.mm': 'unit
 def group(path):
     top = path.parts[0]
     if top in ('libs', 'oslibs') or (path.parent == Path('engine/h2shared') and
-            path.stem in ('dr_flac', 'miniz', 'stb_image', 'stb_image_write')):
+            path.stem in ('miniz', 'stb_image', 'stb_image_write')):
         return 'vendor'
     if ('tests' in path.parts or top == 'tools' or
             (top == 'scripts' and 'test' in path.stem)):
