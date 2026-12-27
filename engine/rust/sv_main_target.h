@@ -68,8 +68,6 @@ typedef struct sv_main_spawn_facts_s
 {
 	const sv_loading_t *loading;
 	int *flush_textures;
-	/* header constants */
-	int	max_ospath, solid_bsp, movetype_push;
 	/* qmodel_t */
 	size_t	qmodel_numsubmodels, qmodel_lightdata;
 	size_t	qmodel_visdata;

@@ -464,10 +464,9 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_v_v_angle)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_movetype_fly)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_edict_spawnwalk)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
-/* E2 / slice E: sv_main_spawn.rs's facts table, ints then size_ts, so
- * wasm32's 4-byte size_t moves every offset after movetype_push */
+/* Spawn facts: loading pointers and model offsets. */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_movetype_push)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_flush_textures)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_qmodel_numsubmodels)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_qmodel_textures)
 /* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
@@ -895,7 +894,7 @@ int main (void)
 	OFF(phys_target_facts_t, max_clients, PhysTargetFacts, max_clients);
 
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
-	OFF(sv_main_spawn_facts_t, movetype_push, SvMainSpawnFacts, movetype_push);
+	OFF(sv_main_spawn_facts_t, flush_textures, SvMainSpawnFacts, flush_textures);
 	OFF(sv_main_spawn_facts_t, qmodel_numsubmodels, SvMainSpawnFacts, qmodel_numsubmodels);
 	OFF(sv_main_spawn_facts_t, qmodel_textures, SvMainSpawnFacts, qmodel_textures);
 	/* slice F */

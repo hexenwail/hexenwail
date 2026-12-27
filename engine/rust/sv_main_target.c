@@ -131,7 +131,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 #else
 	NULL,
 #endif
-	MAX_OSPATH, SOLID_BSP, MOVETYPE_PUSH,
 	offsetof (qmodel_t, numsubmodels),
 	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
 #if SV_MAIN_SPAWN_CLIENT

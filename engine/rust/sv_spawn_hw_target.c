@@ -71,7 +71,7 @@ typedef struct {
 	const float	*fixed_level, *auto_items, *dm_mode, *easy_fourth, *pattern_runner, *maxclients;
 	int		max_models, max_signon, max_clients, spawn_parms, max_leafs, max_edicts;
 	int		connected, spawned, dead, loading, active;
-	int		solid_bsp, movetype_push, spawnbaseline, normal, developer;
+	int		spawnbaseline, normal, developer;
 	double		frame_time;
 } sv_spawn_hw_facts_t;
 
@@ -110,7 +110,7 @@ const sv_spawn_hw_facts_t SvSpawnHw_TargetFacts = {
 	&autoItems.value, &dmMode.value, &easyFourth.value, &patternRunner.value, &maxclients.value,
 	MAX_MODELS, MAX_SIGNON_BUFFERS, MAX_CLIENTS, NUM_SPAWN_PARMS, MAX_MAP_LEAFS, MAX_EDICTS,
 	cs_connected, cs_spawned, ss_dead, ss_loading, ss_active,
-	SOLID_BSP, MOVETYPE_PUSH, svc_spawnbaseline, _PRINT_NORMAL, _PRINT_DEVEL,
+	svc_spawnbaseline, _PRINT_NORMAL, _PRINT_DEVEL,
 	HX_FRAME_TIME
 };
 
