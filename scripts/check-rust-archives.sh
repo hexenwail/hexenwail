@@ -175,7 +175,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" UDP_Init "$h2"
         check_count "$file" sv_protocol_userset "$h2"
         if [[ $h2 == 1 ]]; then
-            for sym in sv_protocol sv_kingofhill sv_datagram_dropped info_mask info_mask2 \
+            for sym in sv svs localmodels current_skill sv_max_edicts sv_protocol sv_kingofhill sv_datagram_dropped info_mask info_mask2 \
                        sv_sound_distance sv_update_player sv_update_monsters sv_update_missiles \
                        sv_update_misc sv_netsort hexenwail_version max_edicts sv_maxdatagram \
                        sv_cheats sv_ce_scale sv_ce_max_size; do

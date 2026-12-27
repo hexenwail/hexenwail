@@ -55,7 +55,12 @@ pub struct ServerClient {
     pub info_mask2: u32,
     pub ex_inventory: *mut c_void,
 }
-// Fixed server_t prefix through the map name. The map host owns sv.
+
+#[cfg(feature = "engine_storage")]
+#[path = "sv_map_h2.rs"]
+pub mod map;
+
+// Replay hosts own the map allocation; they need only the common prefix.
 #[repr(C)]
 pub struct Server {
     pub active: i32,
@@ -65,6 +70,8 @@ pub struct Server {
     pub lastcheck: i32,
     pub lastchecktime: f64,
     pub name: [c_char; 64],
+    #[cfg(feature = "engine_storage")]
+    pub map: map::Map,
 }
 
 #[repr(C)]
@@ -76,9 +83,20 @@ pub struct ServerStatic {
     pub changelevel_issued: i32,
     pub js_protocol19: i32,
 }
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub static mut sv: Server = unsafe { core::mem::zeroed() };
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub static mut svs: ServerStatic = unsafe { core::mem::zeroed() };
+
+#[cfg(not(feature = "engine_storage"))]
 extern "C" {
     pub static mut sv: Server;
     pub static mut svs: ServerStatic;
+}
+extern "C" {
     pub static mut host_client: *mut ServerClient;
 }
 

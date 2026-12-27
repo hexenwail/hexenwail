@@ -553,31 +553,13 @@ for sym in "${hwccmds_private[@]}"; do
 	[ "$n" -eq 0 ] || { echo "FAIL: hwsv defines $sym, which is private to sv_ccmds_hw.rs" >&2; exit 1; }
 done
 echo "  hwsv: the operator commands are sv_ccmds_hw.rs's alone"
-# Every Hexen II sv_main.c object -- the client's and h2ded's -- must define
-# none of them now.  The pattern anchors on the object's own source directory
-# (<target>.dir/hexen2/): a bare *hexen2* also matched hwsv's
-# hexenworld/server/sv_main.c.o whenever the build tree sat under a path
-# naming the repo (uhexen2), and hwsv's object is not a Hexen II one.
+# Restrict this to Hexen II; HexenWorld still builds its own sv_main.c.
 objects=$(find "$engine_build" -path '*.dir/hexen2/*' \( -name 'sv_main.c.o' -o -name 'sv_main.c.obj' \) | sort)
-nobj=$(printf '%s\n' "$objects" | grep -c . || true)
-if [ "$nobj" -lt 2 ]; then
-	echo "FAIL: expected a Hexen II sv_main.c object per target (2), found $nobj" >&2
-	exit 1
+if [[ -n $objects ]]; then
+    echo "FAIL: retired Hexen II sv_main.c still compiled: $objects" >&2
+    exit 1
 fi
-while IFS= read -r obj; do
-	syms=$(nm "$obj")
-	for sym in "${sound_symbols[@]}" SV_SoundEntityFits "${ents_symbols[@]}" \
-		SV_AddToFatPVS SV_FatPVS SV_EntityUpdateSize SV_EntityPriority \
-		"${connect_symbols[@]}" "${inv_symbols[@]}" "${spawn_symbols[@]}" \
-		SV_PrintMapChecklist SV_MapCheckThresh SV_MapCheckTitle \
-		"${init_symbols[@]}" SV_Protocol_f Max_Edicts_f Sv_Edicts_f; do
-		if grep -qE " [Tt] $sym\$" <<<"$syms"; then
-			echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2
-			exit 1
-		fi
-	done
-done <<<"$objects"
-echo "  $nobj Hexen II sv_main.c object(s): none defines the ported functions"
+echo "  Hexen II: no sv_main.c object"
 # Slice G4 took the last of HexenWorld's sv_ents.c, so hwsv compiles none: an
 # object of that name in the build means the file came back to the source
 # list, with whatever it defines beside the Rust.  (sv_alpha_field_ofs,
