@@ -201,8 +201,8 @@ extern "C" {
 extern "C" {
     static SvMainInv_TargetFacts: SvMainInvFacts;
     fn SvMain_GlobalServerFlags() -> *mut f32;
-    fn SvMain_HostStringCount() -> c_int;
-    fn SvMain_ComToken() -> *mut c_char;
+    static mut host_string_count: c_int;
+    static mut com_token: [c_char; 1024];
 
     fn COM_Parse(data: *const c_char) -> *const c_char;
     fn Host_GetString(idx: c_int) -> *const c_char;
@@ -274,7 +274,7 @@ fn key_is(key: &[c_char; KEY_SIZE], want: &[u8]) -> bool {
 pub unsafe extern "C" fn SV_ParseWorldspawnSky() {
     let f = facts();
     let skybox = (&raw mut sv.map.skybox).cast::<c_char>();
-    let token = SvMain_ComToken();
+    let token = (&raw mut com_token).cast::<c_char>();
     let mut key: [c_char; KEY_SIZE] = [0; KEY_SIZE];
 
     *skybox = 0;
@@ -444,7 +444,7 @@ pub unsafe extern "C" fn INV_UpdateExItem(
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
-    levelname::resolve(sv.map.edicts.cast::<u8>().add(facts().edict_v), || SvMain_HostStringCount())
+    levelname::resolve(sv.map.edicts.cast::<u8>().add(facts().edict_v), || host_string_count)
 }
 
 /// `SV_SaveSpawnparms`: svs.serverflags from the progs global; the client

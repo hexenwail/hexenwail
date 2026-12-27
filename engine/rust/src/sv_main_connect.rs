@@ -51,7 +51,7 @@
 //     `!SERVERONLY && GLQUAKE` block runs only when the facts say the
 //     target compiled it (sv_main_target.c sets model_effects).
 //   * SV_SendReconnect's `#if !defined(SERVERONLY)` listen-server arm is
-//     a runtime `SvMain_IsDedicated()` check instead: h2ded defines
+//     a runtime `isDedicated` check instead: h2ded defines
 //     isDedicated true, so it is dead there exactly where the C's #if
 //     removed it, and the SERVERONLY differential fixture never takes
 //     it.  The command goes through the Rust cmd port's
@@ -63,6 +63,7 @@
 //   * SV_ProtocolName returns a nullable `*const c_char`; a NULL passed
 //     to `%s` prints `(null)` under glibc, exactly as the C's does.
 
+use crate::sv_settings_h2::{coop, deathmatch};
 use crate::server_client_h2::{is_js19, sv, sv_protocol, svs};
 use core::ffi::{c_char, c_double, c_int, c_uint, c_ushort, c_void};
 
@@ -227,15 +228,12 @@ extern "C" {
 
 extern "C" {
     static SvMainConnect_TargetFacts: SvMainConnectFacts;
-    fn SvMain_Coop() -> c_int;
-    fn SvMain_Deathmatch() -> c_int;
-    fn SvMain_PrecacheCRC() -> c_ushort;
-    fn SvMain_NetActiveConnections() -> *mut c_int;
-    fn SvMain_EdictSize() -> c_int;
+    static mut pr_crc: c_ushort;
+    static mut net_activeconnections: c_int;
+    static mut isDedicated: c_int;
 
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Sys_Error(error: *const c_char, ...) -> !;
-    fn SvMain_IsDedicated() -> c_int;
     #[cfg(not(feature = "cmd"))]
     fn Cmd_ExecuteString(text: *const c_char, src: c_int);
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
@@ -539,7 +537,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     n += write_str(&mut message[n..], b"\nVERSION ");
     n += fmt_4_2f(&mut message[n..], f.engine_version);
     n += write_str(&mut message[n..], b" SERVER (");
-    n += fmt_int(&mut message[n..], SvMain_PrecacheCRC() as c_int);
+    n += fmt_int(&mut message[n..], pr_crc as c_int);
     n += write_str(&mut message[n..], b" CRC)");
     message[n] = 0;
     MSG_WriteString(msg, message.as_ptr().cast::<c_char>());
@@ -576,7 +574,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     MSG_WriteLong(msg, proto);
     MSG_WriteByte(msg, svs.maxclients);
 
-    if SvMain_Coop() == 0 && SvMain_Deathmatch() != 0 {
+    if coop.integer == 0 && deathmatch.integer != 0 {
         MSG_WriteByte(msg, f.game_deathmatch);
         if proto > f.protocol_raven_111 {
             MSG_WriteShort(msg, crate::sv_settings_h2::sv_kingofhill);
@@ -684,7 +682,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut u8) {
     MSG_WriteByte(msg, f.msg_setview);
     let edict = clp(client, f.client_edict);
     let edicts = sv.map.edicts.cast::<u8>();
-    let edict_size = SvMain_EdictSize() as usize;
+    let edict_size = crate::server_client_h2::pr_edict_size as usize;
     MSG_WriteShort(msg, ((edict as usize - edicts as usize) / edict_size) as c_int);
 
     MSG_WriteByte(msg, f.msg_signonnum);
@@ -718,7 +716,7 @@ unsafe fn sv_connect_client(clientnum: c_int) {
     );
 
     let edictnum = clientnum + 1;
-    let ent = sv.map.edicts.cast::<u8>().add(edictnum as usize * SvMain_EdictSize() as usize);
+    let ent = sv.map.edicts.cast::<u8>().add(edictnum as usize * crate::server_client_h2::pr_edict_size as usize);
 
     // set up the client_t: netconnection always survives the memset,
     // spawn_parms only when loading a game.
@@ -819,7 +817,7 @@ pub unsafe extern "C" fn SV_CheckForNewClients() {
         let client = clients.add(i as usize * f.client_size);
         *(client.add(f.client_netconnection) as *mut *mut u8) = ret.cast();
         sv_connect_client(i);
-        *SvMain_NetActiveConnections() += 1;
+        net_activeconnections += 1;
     }
 }
 
@@ -938,7 +936,7 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
     }
     let signon = &raw mut sv.map.signon;
     let edicts = sv.map.edicts.cast::<u8>();
-    let edict_size = SvMain_EdictSize() as usize;
+    let edict_size = crate::server_client_h2::pr_edict_size as usize;
     let num_edicts = sv.map.num_edicts;
     let maxclients = svs.maxclients;
     let mut entnum = 0;
@@ -1008,7 +1006,7 @@ pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
     // isDedicated is always true, so this is dead there -- exactly where
     // the C's #if removed it -- and the SERVERONLY harness never takes
     // it either.
-    if SvMain_IsDedicated() == 0 {
+    if isDedicated == 0 {
         #[cfg(feature = "cmd")]
         crate::cmd::execute_string(c"reconnect\n".as_ptr(), cmd_source)?;
         #[cfg(not(feature = "cmd"))]

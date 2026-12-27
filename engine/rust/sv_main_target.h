@@ -73,7 +73,6 @@ typedef struct sv_main_ents_facts_s
 
 extern const sv_main_ents_facts_t	SvMainEnts_TargetFacts;
 
-int			SvMain_EdictSize (void);	/* pr_edict_size */
 /* sv_update_player, _monsters, _missiles, _misc and sv_netsort .integer */
 /* the fat PVS: C storage, MAX_MAP_LEAFS/8 bytes */
 unsigned char		*SvMain_FatPvs (void);
@@ -143,7 +142,6 @@ typedef struct sv_main_datagram_facts_s
 extern const sv_main_datagram_facts_t	SvMainDatagram_TargetFacts;
 extern const size_t			SvMain_ItemsOffset;
 
-double		SvMain_Realtime (void);		/* realtime */
 
 /* sv_main_connect.rs (#469 slice D) */
 typedef struct sv_main_connect_facts_s
@@ -191,11 +189,6 @@ typedef struct sv_main_connect_facts_s
 
 extern const sv_main_connect_facts_t	SvMainConnect_TargetFacts;
 
-int			SvMain_Coop (void);		/* coop.integer */
-int			SvMain_Deathmatch (void);	/* deathmatch.integer */
-unsigned short		SvMain_PrecacheCRC (void);	/* pr_crc */
-int			*SvMain_NetActiveConnections (void); /* &net_activeconnections */
-int			SvMain_IsDedicated (void);	/* isDedicated */
 
 typedef enum
 {
@@ -237,8 +230,6 @@ typedef struct sv_main_inv_facts_s
 extern const sv_main_inv_facts_t	SvMainInv_TargetFacts;
 
 float		*SvMain_GlobalServerFlags (void); /* sv_globals.serverflags */
-int		SvMain_HostStringCount (void);	/* host_string_count */
-char		*SvMain_ComToken (void);	/* com_token */
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
  * readout.  Every server_t, server_static_t, client_t, edict_t, entvars_t,
  * dprograms_t, dfunction_t, sv_globals_t, qmodel_t and texture_t member is
@@ -302,23 +293,6 @@ extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
 unsigned char	*SvMainSpawn_Globals (void);		/* &sv_globals */
 unsigned char	*SvMainSpawn_Progs (void);		/* progs */
 unsigned char	*SvMainSpawn_Functions (void);		/* pr_functions */
-int		*SvMainSpawn_PhysicsWalk (void);	/* &sv_physics_walk */
-double		*SvMainSpawn_HostFrametime (void);	/* &host_frametime */
-const char	*SvMainSpawn_GamedirNoPath (void);	/* fs_gamedir_nopath */
-int		SvMainSpawn_EdictSize (void);		/* pr_edict_size */
-/* SV_SpawnServer's `static char dummy[8]', entry 0 of both precache lists:
- * C storage, one object for the life of the process, as the C's was */
-char		*SvMainSpawn_PrecacheDummy (void);
-/* the cvars, each read where the C reads it */
-const char	*SvMainSpawn_HostnameString (void);	/* hostname.string */
-int		SvMainSpawn_CoopInteger (void);		/* coop.integer */
-float		SvMainSpawn_CoopValue (void);		/* coop.value */
-float		SvMainSpawn_DeathmatchValue (void);	/* deathmatch.value */
-int		SvMainSpawn_SkillInteger (void);	/* skill.integer */
-int		SvMainSpawn_MapChecksInteger (void);	/* map_checks.integer */
-int		SvMainSpawn_DeveloperInteger (void);	/* developer.integer */
-int		SvMainSpawn_MaxTempEdictsInteger (void); /* max_temp_edicts.integer */
-float		SvMainSpawn_RandomclassValue (void);	/* randomclass.value */
 /* client builds' globals and calls; NULL, and calls that do nothing, in
  * h2ded, where sv_main_spawn.rs never reaches them (client_build is 0) */
 float		*SvMainSpawn_CenterTimeOff (void);	/* &scr_centertime_off */

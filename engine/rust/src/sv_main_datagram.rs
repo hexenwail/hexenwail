@@ -322,7 +322,7 @@ extern "C" {
 
 extern "C" {
     static SvMainDatagram_TargetFacts: SvMainDatagramFacts;
-    fn SvMain_Realtime() -> f64;
+    static mut realtime: f64;
 
     fn SV_DropClient(crash: c_int);
     fn PR_GetString(num: c_int) -> *const c_char;
@@ -1095,7 +1095,7 @@ unsafe fn send_nop(client: *mut u8) {
     if NET_SendUnreliableMessage(clp(client, f.client_netconnection).cast(), &mut msg) == -1 {
         SV_DropClient(1); // if the message couldn't send, kick off
     }
-    *cldp(client, f.client_last_message) = SvMain_Realtime();
+    *cldp(client, f.client_last_message) = realtime;
 }
 
 /// SV_SendClientMessages: the per-frame server-to-client pass.  Frags and
@@ -1142,7 +1142,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                     SV_SendSignonBuffer(hc);
                 }
                 if clb(hc, f.client_sendsignon) == 0 {
-                    if SvMain_Realtime() - cld(hc, f.client_last_message) > 5.0 {
+                    if realtime - cld(hc, f.client_last_message) > 5.0 {
                         send_nop(hc);
                     }
                     // don't send out non-signon messages
@@ -1192,7 +1192,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                                 SV_DropClient(1); // if the message couldn't send, kick off
                             }
                             SZ_Clear(hmsg);
-                            *cldp(hc, f.client_last_message) = SvMain_Realtime();
+                            *cldp(hc, f.client_last_message) = realtime;
                             *clbp(hc, f.client_sendsignon) = 0;
                         }
                     }
