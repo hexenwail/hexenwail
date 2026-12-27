@@ -5,8 +5,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // A demo wraps packets, not service commands: all H2 dialects go to the
-// ordinary parser, including during a silent seek. The C adapter owns FILEs,
-// target-dependent client storage, allocation and all escaping calls. Each
+// ordinary parser, including during a silent seek. C still handles I/O,
+// the renderer-dependent map snapshot, allocation and escaping calls. Each
 // operation has its own stack-local continuation. In particular, disconnect,
 // map and message parsing can re-enter the demo API or leave by longjmp;
 // never borrow a client field, command token or key across those calls.
@@ -20,6 +20,57 @@ const SIGNONS: c_int = 4;
 const CONNECTED: c_int = 2;
 const DISCONNECTED: c_int = 1;
 const SVC_NOP: u8 = 1;
+
+// Persistent client state (client_static_t in hexen2/client.h). Unlike cl,
+// this survives a signon and has the same fields on both renderer paths.
+const COMMAND_SIZE: usize = 1024;
+#[repr(C)]
+pub struct ClientStatic {
+    pub state: c_int,
+    pub spawnparms: [c_char; 2048],
+    pub demonum: c_int,
+    pub demos: [[c_char; COMMAND_SIZE - b"playdemo \"\"".len()]; 8],
+    pub demorecording: c_int,
+    pub demoplayback: c_int,
+    pub demoseeking: c_int,
+    pub timedemo: c_int,
+    pub forcetrack: c_int,
+    pub demofile: *mut c_void,
+    pub demofh: crate::quakefs::FSHandleC,
+    pub demopath: [c_char; COMMAND_SIZE - b"exec \"start.cfg\"".len()],
+    pub demofilename: [c_char; 29],
+    pub demoactivity: f64,
+    pub demospeed: f32,
+    pub basedemospeed: f32,
+    pub demopaused: c_int,
+    pub td_lastframe: c_int,
+    pub td_startframe: c_int,
+    pub td_starttime: f32,
+    pub signon: c_int,
+    pub netcon: *mut c_void,
+    pub message: SizeBufC,
+}
+
+#[no_mangle]
+pub static mut cls: ClientStatic = unsafe { core::mem::zeroed() };
+#[no_mangle]
+pub static mut intro_playing: c_int = 0;
+
+extern "C" {
+    static mut snd_mute_starts: c_int;
+    static mut host_framecount: c_int;
+    static mut realtime: f64;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Demo_Clock(time: f64, mtime: f64) -> Clock {
+    Clock {
+        time, mtime, realtime, speed: cls.demospeed, start_time: cls.td_starttime,
+        frame: host_framecount, last_frame: cls.td_lastframe, start_frame: cls.td_startframe,
+        signon: cls.signon, playback: cls.demoplayback, timedemo: cls.timedemo,
+    }
+}
+
 
 // -------------------------------------------------------------------------
 // Clocks and packet transport. No parser or protocol-specific state here.
@@ -378,8 +429,7 @@ pub unsafe extern "C" fn DemoState_Get(cur: *mut *const u8, dst: *mut u8, len: u
 // Commands and silent replay. State is gathered anew on each resume, so map,
 // disconnect, intro menu callbacks and parsing can replace it underneath us.
 
-#[repr(C)]
-pub struct State {
+struct State {
     clock: Clock,
     oldtime: f64,
     base: f32,
@@ -645,8 +695,34 @@ unsafe fn copy_name(dst: *mut u8, src: &[u8]) {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn Demo_Command(cmd: *mut Command, state: *mut State) -> Action {
+pub unsafe extern "C" fn Demo_Command(
+    cmd: *mut Command, time: *mut f64, oldtime: *mut f64, mtime: f64,
+) -> Action {
+    let mut s = State {
+        clock: Demo_Clock(*time, mtime), oldtime: *oldtime,
+        base: cls.basedemospeed, paused: cls.demopaused,
+        recording: cls.demorecording, seeking: cls.demoseeking,
+        mute: snd_mute_starts, connection: cls.state, intro: intro_playing,
+        track: cls.forcetrack, number: cls.demonum,
+    };
     let cmd = &mut *cmd;
-    cmd.action = cmd.next(&mut *state, &mut *(&raw mut HISTORY));
+    cmd.action = cmd.next(&mut s, &mut *(&raw mut HISTORY));
+    *time = s.clock.time;
+    *oldtime = s.oldtime;
+    cls.demospeed = s.clock.speed;
+    cls.basedemospeed = s.base;
+    cls.demopaused = s.paused;
+    cls.td_lastframe = s.clock.last_frame;
+    cls.td_startframe = s.clock.start_frame;
+    cls.signon = s.clock.signon;
+    cls.demoplayback = s.clock.playback;
+    cls.timedemo = s.clock.timedemo;
+    cls.demorecording = s.recording;
+    cls.demoseeking = s.seeking;
+    snd_mute_starts = s.mute;
+    cls.state = s.connection;
+    intro_playing = s.intro;
+    cls.forcetrack = s.track;
+    cls.demonum = s.number;
     cmd.action
 }

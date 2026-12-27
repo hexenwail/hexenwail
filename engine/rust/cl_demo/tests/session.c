@@ -9,7 +9,9 @@
 #include <setjmp.h>
 #include <stdint.h>
 #include <time.h>
+#ifndef CARGO_REPLAY
 client_static_t cls;
+#endif
 client_state_t cl;
 entity_t cl_entities[MAX_EDICTS];
 lightstyle_t cl_lightstyle[MAX_LIGHTSTYLES];
