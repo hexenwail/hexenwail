@@ -154,36 +154,26 @@ static void test_redirect(void)
 
 static void test_frames(void)
 {
+	executor = generating ? PR_ExecuteProgram : run_rust;
 	for (int argc = 0; argc <= 8; ++argc) {
-		struct snapshot c, rust;
-		for (int lane = 0; lane < 2; ++lane) {
-			reset_vm();
-			executor = lane ? run_rust : PR_ExecuteProgram;
-			hook = observe_args;
-			builtin_argc = argc;
-			put_int(40, 7);
-			pr_globals[41] = 13;
-			pr_globals[44] = 17;
-			ins(1, OP_CALL0 + argc, 40, 41, 44);
-			ins(2, OP_RETURN, OFS_RETURN, 0, 0);
-			run_vm(1);
-			CHECK(pr_globals[OFS_RETURN] == 99 && !pr_depth);
-			capture(lane ? &rust : &c);
-		}
-		CHECK(!memcmp(c.words, rust.words, sizeof(c.words)));
-		CHECK(!memcmp(c.profile, rust.profile, sizeof(c.profile)));
-		CHECK(c.pc == rust.pc && c.argc == rust.argc && c.function == rust.function);
+		reset_vm();
+		hook = observe_args;
+		builtin_argc = argc;
+		put_int(40, 7);
+		pr_globals[41] = 13;
+		pr_globals[44] = 17;
+		ins(1, OP_CALL0 + argc, 40, 41, 44);
+		ins(2, OP_RETURN, OFS_RETURN, 0, 0);
+		run_vm(1);
+		CHECK(pr_globals[OFS_RETURN] == 99 && !pr_depth);
+		frame_record();
 	}
-	for (int lane = 0; lane < 2; ++lane) {
-		executor = lane ? run_rust : PR_ExecuteProgram;
-		test_legacy_frames();
-		test_redirect();
-		test_reentry();
+	test_legacy_frames();
+	test_redirect();
+	test_reentry();
 #ifndef H2W
-		test_image();
+	test_image();
 #endif
-		test_limits();
-	}
-	executor = PR_ExecuteProgram;
-	puts(TARGET ": C/Rust CALL0..8, variadic frames, tail slack, reentry and isolated limits passed");
+	test_limits();
+	puts(TARGET ": CALL0..8, variadic frames, tail slack, reentry and isolated limits passed");
 }

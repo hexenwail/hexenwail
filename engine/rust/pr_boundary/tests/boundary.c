@@ -41,7 +41,8 @@ extern int server(edict_t *entity, int *alive);
 static enum { RESUME, ENTRY, INNER, CALLBACK, IMAGE, IMAGE_ERROR, EFFECT_OK, EFFECT_BAD,
               EFFECT_FULL, SOUND_BAD, MODEL_BAD, GOAL_OK, GOAL_ERROR, PURSUE_OK,
               PURSUE_ERROR, CASE_COUNT } test;
-static int protocol, live, handed_off;
+enum { protocol = !generating };
+static int live, handed_off;
 static int self = 11, other = 12;
 static char events[32];
 static size_t count;
@@ -224,10 +225,8 @@ int main(int argc, char **argv)
 	static const char *const names[CASE_COUNT] = { "resume", "entry", "inner", "callback", "image",
 		"image-error", "effect-ok", "effect-bad", "effect-full", "sound-bad", "model-bad",
 		"goal-ok", "goal-error", "pursue-ok", "pursue-error" };
-	CHECK(argc == 3);
-	protocol = !strcmp(argv[1], "protocol");
-	CHECK(protocol || !strcmp(argv[1], "c"));
-	for (test = RESUME; test < CASE_COUNT && strcmp(names[test], argv[2]); ++test) {}
+	CHECK(argc == 2);
+	for (test = RESUME; test < CASE_COUNT && strcmp(names[test], argv[1]); ++test) {}
 	CHECK(test < CASE_COUNT);
 	setup();
 	prepare_world();

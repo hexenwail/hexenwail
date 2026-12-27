@@ -19,26 +19,23 @@ static void test_leaf_resume(void)
 {
 	leaf_table = math_table;
 	leaves = math_leaves;
-	for (int lane = 0; lane < 2; lane++) {
-		reset_vm();
-		pr_builtins = math_table;
-		pr_numbuiltins = 3;
-		hook = rebind;
-		callbacks = 0;
-		pr_functions[6].first_statement = -2;
-		put_int(40, 7);
-		put_int(41, 6);
-		pr_globals[43] = -3.5f;
-		ins(1, OP_CALL1, 40, 43, 0);
-		ins(2, OP_CALL0, 41, 0, 0);
-		ins(3, OP_CALL0, 40, 0, 0);
-		ins(4, OP_RETURN, OFS_RETURN, 0, 0);
-		executor = lane ? run_rust : PR_ExecuteProgram;
-		run_vm(1);
-		CHECK(callbacks == 1 && pr_functions[1].profile == 4);
-		CHECK(pr_globals[OFS_RETURN] == 3.5f && !pr_depth);
-	}
-	executor = PR_ExecuteProgram;
+	reset_vm();
+	pr_builtins = math_table;
+	pr_numbuiltins = 3;
+	hook = rebind;
+	callbacks = 0;
+	pr_functions[6].first_statement = -2;
+	put_int(40, 7);
+	put_int(41, 6);
+	pr_globals[43] = -3.5f;
+	ins(1, OP_CALL1, 40, 43, 0);
+	ins(2, OP_CALL0, 41, 0, 0);
+	ins(3, OP_CALL0, 40, 0, 0);
+	ins(4, OP_RETURN, OFS_RETURN, 0, 0);
+	run_vm(1);
+	CHECK(callbacks == 1 && pr_functions[1].profile == 4);
+	CHECK(pr_globals[OFS_RETURN] == 3.5f && !pr_depth);
+	frame_record();
 	leaf_table = NULL;
 	leaves = NULL;
 }

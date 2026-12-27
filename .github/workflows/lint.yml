@@ -99,6 +99,8 @@ jobs:
             engine/rust/{pr_strings,pr_persist,pr_network,pr_effects}/tests/native.sh \
             engine/rust/{pr_builtins,pr_movement,pr_client}/tests/build.sh \
             engine/rust/pr_strings/tests/vm_mutants.sh engine/rust/pr_movement/tests/mutate.sh \
+            scripts/check-rust-pr-{exec,boundary}.sh \
+            engine/rust/{pr_exec,pr_boundary}/tests/{build,gen_fixtures,mutants}.sh \
             engine/rust/tests/abi_mutants.sh
 
       # The metainfo is what GNOME Software and KDE Discover read, and Flathub
