@@ -130,7 +130,7 @@ pub(super) fn model_roll(angles: Vec3, velocity: Vec3, angle: f32, speed: f32) -
     (if side < 0.0 { -amount } else { amount }) * 4.0
 }
 
-#[cfg(any(feature = "sv_user_h2", feature = "pmove", feature = "sv_phys"))]
+#[cfg(any(feature = "sv_user_h2", feature = "pmove", feature = "sv_phys", feature = "chase"))]
 #[inline]
 pub(super) fn advance(start: Vec3, scale: f32, delta: Vec3) -> Vec3 {
     core::array::from_fn(|i| start[i] + scale * delta[i])

@@ -136,7 +136,7 @@ static void S_MusicCfgMigrate_f (void)
 cvar_t		precache = {"precache", "1", CVAR_NONE};
 cvar_t		loadas8bit = {"loadas8bit", "0", CVAR_NONE};
 /* 0 = legacy nearest-sample resample, 1 = band-limited windowed sinc.
- * See the header comment in snd_mem.c for the measurements.  Archived so a
+ * See the header comment in effects.rs for the measurements.  Archived so a
  * user who prefers it keeps it; default off because it is a taste change,
  * not a bug fix, and this one has been reverted once already. */
 cvar_t		snd_resample = {"snd_resample", "0", CVAR_ARCHIVE | CVAR_CALLBACK};

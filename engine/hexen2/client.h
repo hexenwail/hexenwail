@@ -726,11 +726,11 @@ void CL_UpdateTEnts (void);
 //
 // chase
 //
+struct hull_s;
 extern	cvar_t	chase_active;
 
 void Chase_Init (void);
-void Chase_Reset (void);
-void Chase_Update (void);
+float Chase_Update (struct hull_s *world, const vec3_t angles, vec3_t origin);
 
 #endif	/* __HX2_CLIENT_H */
 

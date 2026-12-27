@@ -409,7 +409,7 @@ pub mod sv_ents_hw;
 // SV_ReadPackets and SV_Frame (hwsv only).
 #[cfg(feature = "sv_main_hw")]
 pub mod sv_main_hw;
-#[cfg(any(feature = "sv_user_h2", feature = "pmovetst", feature = "world_move"))]
+#[cfg(any(feature = "chase", feature = "sv_user_h2", feature = "pmovetst", feature = "world_move"))]
 mod movement;
 #[cfg(feature = "sv_user_h2")]
 pub mod sv_user_h2;
@@ -454,12 +454,16 @@ pub mod cl_demo;
 pub mod host_save;
 #[cfg(feature = "cl_content")]
 pub mod cl_content;
+#[cfg(feature = "chase")]
+pub mod chase;
+#[cfg(feature = "sv_quakestats")]
+pub mod sv_quakestats;
 #[cfg(feature = "sv_redirect_hw")]
 pub mod sv_redirect_hw;
 #[cfg(any(feature = "lightmap_policy", feature = "cl_entities", feature = "cl_content", feature = "render_vis"))]
 pub mod brush_types;
 #[cfg(any(feature = "snd_mix", feature = "snd_playback"))]
-mod snd_types;
+pub mod snd_types;
 #[cfg(feature = "render_frame")]
 pub mod render_frame;
 #[cfg(feature = "render_vis")]

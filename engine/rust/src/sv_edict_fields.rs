@@ -16,7 +16,7 @@ pub(super) unsafe fn vp(ent: *mut u8, member: usize) -> *mut f32 {
 }
 
 #[inline(always)]
-pub(super) unsafe fn vf(ent: *mut u8, member: usize) -> f32 {
+pub(crate) unsafe fn vf(ent: *mut u8, member: usize) -> f32 {
     *vp(ent, member)
 }
 

@@ -155,6 +155,7 @@ typedef struct sv_main_datagram_facts_s
 } sv_main_datagram_facts_t;
 
 extern const sv_main_datagram_facts_t	SvMainDatagram_TargetFacts;
+extern const size_t			SvMain_ItemsOffset;
 
 struct client_s	**SvMain_HostClient (void);	/* &host_client */
 int		SvMain_MaxClients (void);	/* svs.maxclients */

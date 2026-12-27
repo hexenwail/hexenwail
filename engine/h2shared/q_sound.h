@@ -78,18 +78,6 @@ typedef struct
 	int	extravol[SND_EXTRA_CHANNELS];
 } channel_t;
 
-#define WAV_FORMAT_PCM	1
-
-typedef struct
-{
-	int	rate;
-	int	width;
-	int	channels;
-	int	loopstart;
-	int	samples;
-	int	dataofs;		/* chunk starts this many bytes from file start	*/
-} wavinfo_t;
-
 void S_Init (void);
 void S_Startup (void);
 void S_Shutdown (void);
@@ -183,10 +171,6 @@ static inline float S_MidiVolume (void)
 
 void S_LocalSound (const char *name);
 sfxcache_t *S_LoadSound (sfx_t *s);
-int SND_ResampledWidth (int inwidth, float stepscale);
-
-wavinfo_t GetWavinfo (const char *name, byte *wav, int wavlength);
-
 void SND_InitScaletable (void);
 
 #endif	/* __HX2_SOUND_H */
