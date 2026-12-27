@@ -245,6 +245,23 @@ pub mod vm_callback {
     pub type Cancelled = core::convert::Infallible;
     pub type VmResult<T> = Result<T, Cancelled>;
 
+    /// Only the listen host can recover. Record its diagnostic before returning
+    /// through Rust; the outer C driver will perform the non-local exit.
+    #[cfg(any(feature = "sv_main_spawn", feature = "sv_main_connect"))]
+    pub unsafe fn host_error(message: *const c_char) -> VmResult<()> {
+        #[cfg(feature = "vm_callbacks")]
+        {
+            extern "C" { fn Host_RecordError(message: *const c_char); }
+            Host_RecordError(message);
+            Err(Cancelled)
+        }
+        #[cfg(not(feature = "vm_callbacks"))]
+        {
+            extern "C" { fn Host_Error(format: *const c_char, ...) -> !; }
+            Host_Error(c"%s".as_ptr(), message);
+        }
+    }
+
     #[cfg(feature = "vm_callbacks")]
     pub fn status(value: c_int) -> VmResult<()> {
         if value == 0 { Ok(()) } else { Err(Cancelled) }

@@ -658,7 +658,7 @@ pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
     }
 }
 
-/// sv_main_target.h's sv_reserve_result_t. The QC paths are ambientsound,
+/// The QC paths are ambientsound,
 /// makestatic and MSG_INIT. An oversized record is a system, not host, error.
 #[repr(C)]
 pub enum ReserveResult {
@@ -667,8 +667,8 @@ pub enum ReserveResult {
     Full,
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn SvMain_TryReserveSignonSpace(length: c_int) -> ReserveResult {
+#[cfg_attr(not(feature = "engine_storage"), export_name = "SvMain_TryReserveSignonSpace")]
+unsafe extern "C" fn try_reserve(length: c_int) -> ReserveResult {
     let js = js_protocol19();
     if length > SIGNON_SIZE as c_int - signon_trailer(js) {
         return ReserveResult::TooLarge;
@@ -677,6 +677,27 @@ pub unsafe extern "C" fn SvMain_TryReserveSignonSpace(length: c_int) -> ReserveR
         ReserveResult::Ok
     } else {
         ReserveResult::Full
+    }
+}
+
+unsafe fn signon_full() -> *const c_char {
+    va(
+        c"Too much signon data for this map: %d buffers of %d bytes are full.  Raise MAX_SIGNON_BUFFERS (server.h) or cut static entities / ambient sounds.".as_ptr(),
+        SIGNON_BUFFERS as c_int,
+        SIGNON_SIZE as c_int,
+    )
+}
+
+crate::vm_export!(SV_ReserveSignonSpace, SV_TryReserveSignonSpace, reserve_record(length: c_int));
+unsafe fn reserve_record(length: c_int) -> crate::vm_callback::VmResult<()> {
+    match try_reserve(length) {
+        ReserveResult::Ok => Ok(()),
+        ReserveResult::TooLarge => Sys_Error(
+            c"SV_ReserveSignonSpace: %d byte record does not fit a %d byte signon buffer".as_ptr(),
+            length,
+            SIGNON_SIZE as c_int,
+        ),
+        ReserveResult::Full => crate::vm_callback::host_error(signon_full()),
     }
 }
 
@@ -788,11 +809,7 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> *const c_char {
 
         // Keep the native reservation; a float-angle record is 11 + 3*(2+4).
         if !reserve_signon_space(if js { 29 } else { 24 }, js) {
-            return va(
-                c"Too much signon data for this map: %d buffers of %d bytes are full.  Raise MAX_SIGNON_BUFFERS (server.h) or cut static entities / ambient sounds.".as_ptr(),
-                SIGNON_BUFFERS as c_int,
-                SIGNON_SIZE as c_int,
-            );
+            return signon_full();
         }
         let b = &*baseline;
         baseline::write(

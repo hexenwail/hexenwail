@@ -34,6 +34,13 @@ void	SV_SendServerinfo (client_t *client);
 void	SV_CheckForNewClients (void);
 int	SV_ModelIndex (const char *name);
 void	SV_ReserveSignonSpace (int length);
+typedef enum
+{
+	SV_RESERVE_OK,
+	SV_RESERVE_TOO_LARGE,
+	SV_RESERVE_FULL
+} sv_reserve_result_t;
+sv_reserve_result_t SvMain_TryReserveSignonSpace (int length);
 void	SV_SendSignonBuffer (client_t *client);
 void	SV_SendReconnect (void);
 static void SV_CreateBaseline (void)
