@@ -82,6 +82,34 @@ use crate::cvar::CvarC;
 
 use crate::fs_bases::MAKEPATH_USERDIR;
 
+/// Drain terminal input before the next tick. Both Hexen II platform
+/// readers strip line endings, including in a graphical binary run with
+/// -dedicated. Restore them so a burst of commands cannot become one.
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_GetConsoleCommands() {
+    use crate::cmd::Cbuf_AddText;
+    #[cfg(feature = "sys_unix")]
+    use crate::sys_unix::Sys_ConsoleInput;
+    #[cfg(not(feature = "sys_unix"))]
+    extern "C" { fn Sys_ConsoleInput() -> *const c_char; }
+    #[cfg(not(feature = "h2ded_target"))]
+    {
+        extern "C" { static mut isDedicated: c_int; }
+        if isDedicated == 0 {
+            return;
+        }
+    }
+    loop {
+        let line = Sys_ConsoleInput();
+        if line.is_null() {
+            return;
+        }
+        Cbuf_AddText(line);
+        Cbuf_AddText(c"\n".as_ptr());
+    }
+}
+
 // -dedicated and -listen take an optional count. A missing count, another
 // switch or a value below two all select the eight-player default.
 #[cfg(feature = "engine_storage")]

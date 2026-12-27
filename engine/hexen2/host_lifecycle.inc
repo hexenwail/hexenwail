@@ -19,4 +19,5 @@ const size_t SvMain_ServerLayout[5] =
 };
 
 void Host_FindMaxClients (void);
+void Host_GetConsoleCommands (void);
 void Host_MarkLevelMemory (void);

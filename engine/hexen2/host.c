@@ -653,32 +653,6 @@ void Host_ClientCommands (const char *fmt, ...)
 
 //============================================================================
 
-
-
-/*
-===================
-Host_GetConsoleCommands
-
-Add them exactly as if they had been typed at the console
-===================
-*/
-static void Host_GetConsoleCommands (void)
-{
-	const char	*cmd;
-
-	if (!isDedicated)
-		return;	// no stdin necessary in graphical mode
-
-	while (1)
-	{
-		cmd = Sys_ConsoleInput ();
-		if (!cmd)
-			break;
-		Cbuf_AddText (cmd);
-	}
-}
-
-
 /*
 ==================
 Host_CheckAutosave
