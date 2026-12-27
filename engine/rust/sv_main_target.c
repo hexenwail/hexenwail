@@ -29,9 +29,6 @@ const sv_main_target_facts_t SvMain_TargetFacts =
 
 const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 {
-	V(effects), V(model), V(colormap), V(skin), V(drawflags), V(frame),
-	V(scale), V(abslight), V(cameramode),
-	offsetof (edict_t, baseline),
 	offsetof (qmodel_t, numleafs),
 	sizeof (entity_state_t), sizeof (entity_state2_t), sizeof (client_frames_t),
 	sizeof (client_state2_t), offsetof (client_frames_t, count),
@@ -43,7 +40,6 @@ const sv_main_ents_facts_t SvMainEnts_TargetFacts =
 	U_MOREBITS, U_ORIGIN1, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_NOLERP, U_FRAME,
 	U_SIGNAL, U_MODEL, U_CLEAR_ENT, U_LONGENTITY, U_MOREBITS2, U_SKIN,
 	U_EFFECTS, U_SCALE, U_COLORMAP, U_ALPHA,
-	V(nextthink), offsetof (edict_t, sendinterval)
 };
 
 
