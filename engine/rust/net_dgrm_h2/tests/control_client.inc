@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Client/listen-only half of the control harness. Never linked in h2ded. */
+ * Client/listen-only control cases. Never linked in h2ded. */
 void Cmd_ForwardToServer(void) { puts("forward"); }
 void Key_SetDest(keydest_t dest) { CHECK(dest == key_menu); puts("menu"); }
 void SCR_UpdateScreen(void) { puts("refresh"); }
@@ -90,15 +90,17 @@ static void connections(void)
 	NET_Close(s);
 }
 
-/* Drive the opposite implementation as a separate listen server, sharing
- * neither its static callbacks nor net_message, clock or qsocket lists.
+/* Drive a separate listen server with the frozen CONNECT/ACCEPT wire contract,
+ * sharing neither its static callbacks nor net_message, clock or socket lists.
  * A local datagram pair carries the actual packets, not re-encoded fields. */
 static int wire;
 static int peer_read(sys_socket_t fd, byte *buf, int len, struct qsockaddr *from)
 {
 	CHECK(fd == 22);
 	*from = client;
-	return recv(wire, buf, len, 0);
+	int n = recv(wire, buf, len, 0);
+	CHECK(n == sizeof(CONNECT) - 1 && !memcmp(buf, CONNECT, n));
+	return n;
 }
 static int peer_write(sys_socket_t fd, byte *buf, int len, struct qsockaddr *to)
 {
@@ -123,7 +125,7 @@ static void child_passed(pid_t pid, int code)
 	int status;
 	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == code);
 }
-static void mixed_peers(void)
+static void retry_peer(void)
 {
 	int pair[2];
 	CHECK(!socketpair(AF_UNIX, SOCK_DGRAM, 0, pair));
@@ -135,7 +137,6 @@ static void mixed_peers(void)
 		CHECK(freopen("/dev/null", "w", stdout));
 		close(pair[0]);
 		wire = pair[1];
-		driver = driver == &rust ? &control_original : &rust;
 		net_landrivers[2] = LAN(2);
 		net_landrivers[2].Read = peer_read;
 		net_landrivers[2].Write = peer_write;
@@ -262,6 +263,7 @@ static void queries(void)
 		_exit(1);
 	}
 	child_passed(pid, 77);
+	puts("fatal Unexpected response to Player Info request");
 	enqueue(server, WIRE(PLAYER_REPLY));
 	enqueue(server, WIRE(PLAYER_REPLY));
 	enqueue(server, WIRE("\x80\0\0\6\1"));

@@ -1,0 +1,118 @@
+clock 100.000
+allocate qsocket 0 100.000
+allocate qsocket 1 100.000
+allocate qsocket 2 100.000
+allocate qsocket 3 100.000
+message 32768
+register net_messagetimeout=300 flags=0
+register hostname=UNNAMED flags=0
+register net_allowmultiple=0 flags=1
+init 0 2 initialized=0 listen=1 port=26900 time=100.000
+listen 0 1 initialized=1 listen=1 port=26900 time=100.000
+init 1 2 initialized=0 listen=1 port=26900 time=100.000
+init 2 2 initialized=0 listen=1 port=26900 time=100.000
+listen 2 1 initialized=1 listen=1 port=26900 time=100.000
+started drivers=1/0/1 cursor=3 port=26900/26900 slots=4/4 listen=1
+lists active=1 free=0 cursor=2 clocks=1 0:1/-1 1:0/2 2:0/3 3:0/-1 init=1 init=0 init=1
+clock 101.000
+clock 101.000
+close 1 driver=2 cursor=2 next=2 time=101.000
+clock 101.000
+close 2 driver=2 cursor=2 next=3 time=101.000
+clock 101.000
+close 3 driver=2 cursor=2 next=-1 time=101.000
+shutdown 0 0 initialized=1 listen=1 port=26900 time=101.000
+shutdown 2 0 initialized=1 listen=1 port=26900 time=101.000
+lists active=-1 free=3 cursor=3 clocks=5 0:1/-1 1:1/0 2:1/1 3:1/2 init=0 init=0 init=0
+clock 101.000
+lists active=-1 free=3 cursor=3 clocks=6 0:1/-1 1:1/0 2:1/1 3:1/2 init=0 init=0 init=0
+clock 100.000
+allocate qsocket 0 100.000
+allocate qsocket 1 100.000
+allocate qsocket 2 100.000
+allocate qsocket 3 100.000
+message 32768
+register net_messagetimeout=300 flags=0
+register hostname=UNNAMED flags=0
+register net_allowmultiple=0 flags=1
+init 0 1 initialized=0 listen=1 port=23000 time=100.000
+init 1 1 initialized=0 listen=1 port=23000 time=100.000
+listen 1 1 initialized=1 listen=1 port=23000 time=100.000
+init 2 1 initialized=0 listen=1 port=23000 time=100.000
+listen 2 1 initialized=1 listen=1 port=23000 time=100.000
+print 2: TCP/IP address 192.0.2.1
+started drivers=0/1/1 cursor=3 port=23000/23000 slots=4/4 listen=1
+lists active=3 free=2 cursor=2 clocks=1 0:1/-1 1:1/0 2:1/1 3:0/-1 init=0 init=1 init=1
+clock 101.000
+clock 101.000
+close 3 driver=2 cursor=2 next=-1 time=101.000
+shutdown 1 0 initialized=1 listen=1 port=23000 time=101.000
+shutdown 2 0 initialized=1 listen=1 port=23000 time=101.000
+lists active=-1 free=3 cursor=3 clocks=3 0:1/-1 1:1/0 2:1/1 3:1/2 init=0 init=0 init=0
+clock 101.000
+lists active=-1 free=3 cursor=3 clocks=4 0:1/-1 1:1/0 2:1/1 3:1/2 init=0 init=0 init=0
+clock 100.000
+allocate qsocket 0 100.000
+allocate qsocket 1 100.000
+allocate qsocket 2 100.000
+allocate qsocket 3 100.000
+message 32768
+register net_messagetimeout=300 flags=0
+register hostname=UNNAMED flags=0
+register net_allowmultiple=0 flags=1
+init 0 0 initialized=0 listen=1 port=-47 time=100.000
+listen 0 1 initialized=1 listen=1 port=-47 time=100.000
+init 1 0 initialized=0 listen=1 port=-47 time=100.000
+listen 1 1 initialized=1 listen=1 port=-47 time=100.000
+init 2 0 initialized=0 listen=1 port=-47 time=100.000
+listen 2 1 initialized=1 listen=1 port=-47 time=100.000
+print 2: TCP/IP address 192.0.2.1
+started drivers=1/1/1 cursor=3 port=-47/-47 slots=4/4 listen=1
+lists active=-1 free=3 cursor=2 clocks=1 0:1/-1 1:1/0 2:1/1 3:1/2 init=1 init=1 init=1
+clock 101.000
+shutdown 0 0 initialized=1 listen=1 port=-47 time=101.000
+shutdown 1 0 initialized=1 listen=1 port=-47 time=101.000
+shutdown 2 0 initialized=1 listen=1 port=-47 time=101.000
+lists active=-1 free=3 cursor=3 clocks=2 0:1/-1 1:1/0 2:1/1 3:1/2 init=0 init=0 init=0
+clock 101.000
+lists active=-1 free=3 cursor=3 clocks=3 0:1/-1 1:1/0 2:1/1 3:1/2 init=0 init=0 init=0
+print 4: NET_Init: ignoring -port argument
+clock 100.000
+allocate qsocket 0 100.000
+allocate qsocket 1 100.000
+allocate qsocket 2 100.000
+allocate qsocket 3 100.000
+message 32768
+register net_messagetimeout=300 flags=0
+register hostname=UNNAMED flags=0
+register net_allowmultiple=0 flags=1
+init 0 3 initialized=0 listen=1 port=-47 time=100.000
+init 1 3 initialized=0 listen=1 port=-47 time=100.000
+init 2 3 initialized=0 listen=1 port=-47 time=100.000
+listen 2 1 initialized=1 listen=1 port=-47 time=100.000
+print 2: TCP/IP address 192.0.2.1
+started drivers=0/0/1 cursor=3 port=-47/-47 slots=4/4 listen=1
+lists active=2 free=1 cursor=2 clocks=1 0:1/-1 1:1/0 2:0/3 3:0/-1 init=0 init=0 init=1
+clock 101.000
+clock 101.000
+close 2 driver=2 cursor=2 next=3 time=101.000
+clock 101.000
+close 3 driver=2 cursor=2 next=-1 time=101.000
+shutdown 2 0 initialized=1 listen=1 port=-47 time=101.000
+lists active=-1 free=3 cursor=3 clocks=4 0:1/-1 1:1/0 2:1/1 3:1/2 init=0 init=0 init=0
+clock 101.000
+lists active=-1 free=3 cursor=3 clocks=5 0:1/-1 1:1/0 2:1/1 3:1/2 init=0 init=0 init=0
+print 4: NET_Init: ignoring -port argument
+clock 100.000
+allocate qsocket 0 100.000
+allocate qsocket 1 100.000
+allocate qsocket 2 100.000
+allocate qsocket 3 100.000
+message 32768
+register net_messagetimeout=300 flags=0
+register hostname=UNNAMED flags=0
+register net_allowmultiple=0 flags=1
+init 0 7 initialized=0 listen=1 port=26900 time=100.000
+init 1 7 initialized=0 listen=1 port=26900 time=100.000
+init 2 7 initialized=0 listen=1 port=26900 time=100.000
+error at driver=3: Network not available!

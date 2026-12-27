@@ -1,0 +1,305 @@
+print 0: Looking for Hexen II servers...
+print 0: Server      Connect  Map         Users
+print 0: ----------- -------- ----------- -----
+search 0 xmit=1 silent=0 time=100.500
+search 1 xmit=1 silent=0 time=100.500
+search 0 xmit=0 silent=0 time=100.500
+search 1 xmit=0 silent=0 time=100.500
+search 0 xmit=0 silent=0 time=101.000
+search 1 xmit=0 silent=0 time=101.000
+search 0 xmit=0 silent=0 time=101.375
+search 1 xmit=0 silent=0 time=101.375
+search 0 xmit=0 silent=0 time=101.750
+search 1 xmit=0 silent=0 time=101.750
+print 0: No Hexen II servers found.
+
+connect -1 driver=2 host=0 clocks=16 time=101.750 lists=1/-1 stats=9/19/29/39
+cache=0 silent=0 fallback=0
+print 0: Looking for Hexen II servers...
+print 0: Server      Connect  Map         Users
+print 0: ----------- -------- ----------- -----
+search 0 xmit=1 silent=0 time=102.500
+search 1 xmit=1 silent=0 time=102.500
+search 0 xmit=0 silent=0 time=102.500
+search 1 xmit=0 silent=0 time=102.500
+print 0: Tower       UDP      demo1       1/ 4
+print 0: Cellar      loop               
+search 0 xmit=0 silent=0 time=103.000
+search 1 xmit=0 silent=0 time=103.000
+search 0 xmit=0 silent=0 time=103.375
+search 1 xmit=0 silent=0 time=103.375
+search 0 xmit=0 silent=0 time=103.750
+search 1 xmit=0 silent=0 time=103.750
+print 0: == end list ==
+
+connect -1 driver=2 host=0 clocks=32 time=103.750 lists=1/-1 stats=9/19/29/39
+cache=2 silent=0 fallback=0
+connect 0 local fallback=0 time=104.000
+connect 0 driver=0 host=0 clocks=33 time=104.000 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+cache=2 silent=0 fallback=0
+connect 0 192.0.2.1:26900 fallback=0 time=104.125
+connect 1 192.0.2.1:26900 fallback=0 time=104.125
+connect 1 driver=1 host=0 clocks=34 time=104.125 lists=1/-1 stats=9/19/29/39 socket=1/0/95.000
+cache=2 silent=0 fallback=0
+print 0: Looking for Hexen II servers...
+print 0: Server      Connect  Map         Users
+print 0: ----------- -------- ----------- -----
+search 0 xmit=1 silent=0 time=104.750
+search 1 xmit=1 silent=0 time=104.750
+search 0 xmit=0 silent=0 time=104.750
+search 1 xmit=0 silent=0 time=104.750
+print 0: Tower       UDP      demo1       1/ 4
+search 0 xmit=0 silent=0 time=105.250
+search 1 xmit=0 silent=0 time=105.250
+search 0 xmit=0 silent=0 time=105.625
+search 1 xmit=0 silent=0 time=105.625
+search 0 xmit=0 silent=0 time=106.000
+search 1 xmit=0 silent=0 time=106.000
+print 0: == end list ==
+
+print 0: Connecting to...
+Tower @ 192.0.2.1:26900
+
+connect 0 192.0.2.1:26900 fallback=0 time=106.000
+connect 1 192.0.2.1:26900 fallback=0 time=106.000
+connect 1 driver=1 host=0 clocks=50 time=106.000 lists=1/-1 stats=9/19/29/39 socket=1/0/95.000
+cache=1 silent=0 fallback=0
+search 0 xmit=1 silent=1 time=106.750
+search 1 xmit=1 silent=1 time=106.750
+search 0 xmit=0 silent=1 time=106.750
+search 1 xmit=0 silent=1 time=106.750
+search 0 xmit=0 silent=1 time=107.250
+search 1 xmit=0 silent=1 time=107.250
+search 0 xmit=0 silent=1 time=107.625
+search 1 xmit=0 silent=1 time=107.625
+search 0 xmit=0 silent=1 time=108.000
+search 1 xmit=0 silent=1 time=108.000
+connect 0 192.0.2.1:26900 fallback=0 time=108.000
+connect 1 192.0.2.1:26900 fallback=0 time=108.000
+connect 1 driver=1 host=0 clocks=66 time=108.000 lists=1/-1 stats=9/19/29/39 socket=1/0/95.000
+cache=2 silent=0 fallback=0
+search 1 xmit=1 silent=1 time=108.750
+search 1 xmit=0 silent=1 time=108.750
+search 1 xmit=0 silent=1 time=109.250
+search 1 xmit=0 silent=1 time=109.625
+search 1 xmit=0 silent=1 time=110.000
+connect 1 198.51.100.2 fallback=0 time=110.000
+connect 1 driver=1 host=0 clocks=82 time=110.000 lists=1/-1 stats=9/19/29/39 socket=1/0/95.000
+cache=0 silent=0 fallback=0
+search 1 xmit=1 silent=1 time=110.750
+search 1 xmit=0 silent=1 time=110.750
+search 1 xmit=0 silent=1 time=111.250
+search 1 xmit=0 silent=1 time=111.625
+search 1 xmit=0 silent=1 time=112.000
+connect 1 rejected fallback=0 time=112.000
+print 0: 
+print 0: Server      Connect  Map         Users
+print 0: ----------- -------- ----------- -----
+print 0: Tower       UDP      demo1       1/ 4
+print 0: Cellar      loop               
+print 0: == end list ==
+
+connect -1 driver=2 host=0 clocks=98 time=112.000 lists=1/-1 stats=9/19/29/39
+cache=2 silent=0 fallback=0
+search 1 xmit=1 silent=1 time=112.750
+search 1 xmit=0 silent=1 time=112.750
+search 1 xmit=0 silent=1 time=113.250
+search 1 xmit=0 silent=1 time=113.625
+search 1 xmit=0 silent=1 time=114.000
+connect 1 silent fallback=0 time=114.000
+print 0: 
+print 0: Server      Connect  Map         Users
+print 0: ----------- -------- ----------- -----
+print 0: No Hexen II servers found.
+
+connect -1 driver=2 host=0 clocks=114 time=114.000 lists=1/-1 stats=9/19/29/39
+cache=0 silent=0 fallback=1
+accept 0 100.000
+not listening -1 driver=2 host=0 clocks=1 time=100.000 lists=1/-1 stats=9/19/29/39
+accept 0 100.125
+local only 0 driver=0 host=0 clocks=2 time=100.125 lists=1/-1 stats=9/19/29/39
+accept 0 100.250
+accept 1 100.250
+listening 1 driver=1 host=0 clocks=3 time=100.250 lists=1/-1 stats=9/19/29/39
+accept 0 100.375
+uninitialized -1 driver=2 host=0 clocks=4 time=100.375 lists=1/-1 stats=9/19/29/39
+accept 0 100.500
+accept 1 100.500
+none -1 driver=2 host=0 clocks=5 time=100.500 lists=1/-1 stats=9/19/29/39
+local 0 driver=7 host=0 clocks=0 time=0.000 lists=1/-1 stats=9/19/29/39
+limit 4096 driver=7 host=0 clocks=0 time=0.000 lists=1/-1 stats=9/19/29/39
+can 0 driver=7 host=0 clocks=0 time=0.000 lists=1/-1 stats=9/19/29/39
+get -1 driver=7 host=0 clocks=0 time=0.000 lists=1/-1 stats=9/19/29/39
+send -1 driver=7 host=0 clocks=0 time=0.000 lists=1/-1 stats=9/19/29/39
+unreliable -1 driver=7 host=0 clocks=0 time=0.000 lists=1/-1 stats=9/19/29/39
+local 1 driver=7 host=0 clocks=0 time=0.000 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+limit 32768 driver=7 host=0 clocks=0 time=0.000 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+can driver=0 slot=0 host=0 clocks=1 time=100.000
+can 0 driver=7 host=0 clocks=1 time=100.000 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+get driver=0 slot=0 host=0 clocks=2 time=100.125
+get -1 driver=7 host=0 clocks=2 time=100.125 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+send driver=0 slot=0 host=0 clocks=3 time=100.250
+send -1 driver=7 host=0 clocks=3 time=100.250 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+unreliable driver=0 slot=0 host=0 clocks=4 time=100.375
+unreliable -1 driver=7 host=0 clocks=4 time=100.375 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+local 1 driver=7 host=0 clocks=4 time=100.375 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+limit 32768 driver=7 host=0 clocks=4 time=100.375 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+can driver=0 slot=0 host=0 clocks=5 time=100.500
+can 1 driver=7 host=0 clocks=5 time=100.500 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+get driver=0 slot=0 host=0 clocks=6 time=100.625
+get 0 driver=7 host=0 clocks=6 time=100.625 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+send driver=0 slot=0 host=0 clocks=7 time=100.750
+send 0 driver=7 host=0 clocks=7 time=100.750 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+unreliable driver=0 slot=0 host=0 clocks=8 time=100.875
+unreliable 0 driver=7 host=0 clocks=8 time=100.875 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+local 1 driver=7 host=0 clocks=8 time=100.875 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+limit 32768 driver=7 host=0 clocks=8 time=100.875 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+can driver=0 slot=0 host=0 clocks=9 time=101.000
+can 0 driver=7 host=0 clocks=9 time=101.000 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+get driver=0 slot=0 host=0 clocks=10 time=101.125
+get 1 driver=7 host=0 clocks=10 time=101.125 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+send driver=0 slot=0 host=0 clocks=11 time=101.250
+send 1 driver=7 host=0 clocks=11 time=101.250 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+unreliable driver=0 slot=0 host=0 clocks=12 time=101.375
+unreliable 1 driver=7 host=0 clocks=12 time=101.375 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+local 1 driver=7 host=0 clocks=12 time=101.375 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+limit 32768 driver=7 host=0 clocks=12 time=101.375 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+can driver=0 slot=0 host=0 clocks=13 time=101.500
+can 1 driver=7 host=0 clocks=13 time=101.500 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+get driver=0 slot=0 host=0 clocks=14 time=101.625
+get 2 driver=7 host=0 clocks=14 time=101.625 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+send driver=0 slot=0 host=0 clocks=15 time=101.750
+send 2 driver=7 host=0 clocks=15 time=101.750 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+unreliable driver=0 slot=0 host=0 clocks=16 time=101.875
+unreliable 2 driver=7 host=0 clocks=16 time=101.875 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+local 1 driver=7 host=0 clocks=16 time=101.875 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+limit 32768 driver=7 host=0 clocks=16 time=101.875 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+can driver=0 slot=0 host=0 clocks=17 time=102.000
+can 0 driver=7 host=0 clocks=17 time=102.000 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+get driver=0 slot=0 host=0 clocks=18 time=102.125
+get 3 driver=7 host=0 clocks=18 time=102.125 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+send driver=0 slot=0 host=0 clocks=19 time=102.250
+send 3 driver=7 host=0 clocks=19 time=102.250 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+unreliable driver=0 slot=0 host=0 clocks=20 time=102.375
+unreliable 3 driver=7 host=0 clocks=20 time=102.375 lists=1/-1 stats=9/19/29/39 socket=0/0/95.000
+get driver=0 slot=0 host=0 clocks=21 time=102.500
+at timeout 0 driver=7 host=0 clocks=21 time=102.500 lists=1/-1 stats=9/19/29/39 socket=0/0/101.000
+get driver=0 slot=0 host=0 clocks=22 time=102.625
+past timeout 0 driver=7 host=0 clocks=22 time=102.625 lists=1/-1 stats=9/19/29/39 socket=0/0/101.000
+close driver=0 slot=0 host=0 clocks=23 time=102.750
+closed 0 driver=7 host=0 clocks=23 time=102.750 lists=1/0 stats=9/19/29/39 socket=0/1/101.000
+local 1 driver=7 host=0 clocks=23 time=102.750 lists=1/0 stats=9/19/29/39 socket=0/1/101.000
+limit 32768 driver=7 host=0 clocks=23 time=102.750 lists=1/0 stats=9/19/29/39 socket=0/1/101.000
+can 0 driver=7 host=0 clocks=23 time=102.750 lists=1/0 stats=9/19/29/39 socket=0/1/101.000
+print 0: NET_GetMessage: disconnected socket
+get -1 driver=7 host=0 clocks=23 time=102.750 lists=1/0 stats=9/19/29/39 socket=0/1/101.000
+print 0: NET_SendMessage: disconnected socket
+send -1 driver=7 host=0 clocks=23 time=102.750 lists=1/0 stats=9/19/29/39 socket=0/1/101.000
+print 0: NET_SendUnreliableMessage: disconnected socket
+unreliable -1 driver=7 host=0 clocks=23 time=102.750 lists=1/0 stats=9/19/29/39 socket=0/1/101.000
+local 0 driver=7 host=0 clocks=23 time=102.750 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+limit 4096 driver=7 host=0 clocks=23 time=102.750 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+can driver=1 slot=1 host=0 clocks=24 time=102.875
+can 0 driver=7 host=0 clocks=24 time=102.875 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+get driver=1 slot=1 host=0 clocks=25 time=103.000
+get -1 driver=7 host=0 clocks=25 time=103.000 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+send driver=1 slot=1 host=0 clocks=26 time=103.125
+send -1 driver=7 host=0 clocks=26 time=103.125 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+unreliable driver=1 slot=1 host=0 clocks=27 time=103.250
+unreliable -1 driver=7 host=0 clocks=27 time=103.250 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+local 0 driver=7 host=0 clocks=27 time=103.250 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+limit 4096 driver=7 host=0 clocks=27 time=103.250 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+can driver=1 slot=1 host=0 clocks=28 time=103.375
+can 1 driver=7 host=0 clocks=28 time=103.375 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+get driver=1 slot=1 host=0 clocks=29 time=103.500
+get 0 driver=7 host=0 clocks=29 time=103.500 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+send driver=1 slot=1 host=0 clocks=30 time=103.625
+send 0 driver=7 host=0 clocks=30 time=103.625 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+unreliable driver=1 slot=1 host=0 clocks=31 time=103.750
+unreliable 0 driver=7 host=0 clocks=31 time=103.750 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+local 0 driver=7 host=0 clocks=31 time=103.750 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+limit 4096 driver=7 host=0 clocks=31 time=103.750 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+can driver=1 slot=1 host=0 clocks=32 time=103.875
+can 0 driver=7 host=0 clocks=32 time=103.875 lists=1/0 stats=9/19/29/39 socket=1/0/95.000
+get driver=1 slot=1 host=0 clocks=33 time=104.000
+get 1 driver=7 host=0 clocks=33 time=104.000 lists=1/0 stats=9/20/29/39 socket=1/0/104.000
+send driver=1 slot=1 host=0 clocks=34 time=104.125
+send 1 driver=7 host=0 clocks=34 time=104.125 lists=1/0 stats=10/20/29/39 socket=1/0/104.000
+unreliable driver=1 slot=1 host=0 clocks=35 time=104.250
+unreliable 1 driver=7 host=0 clocks=35 time=104.250 lists=1/0 stats=10/20/30/39 socket=1/0/104.000
+local 0 driver=7 host=0 clocks=35 time=104.250 lists=1/0 stats=10/20/30/39 socket=1/0/104.000
+limit 4096 driver=7 host=0 clocks=35 time=104.250 lists=1/0 stats=10/20/30/39 socket=1/0/104.000
+can driver=1 slot=1 host=0 clocks=36 time=104.375
+can 1 driver=7 host=0 clocks=36 time=104.375 lists=1/0 stats=10/20/30/39 socket=1/0/104.000
+get driver=1 slot=1 host=0 clocks=37 time=104.500
+get 2 driver=7 host=0 clocks=37 time=104.500 lists=1/0 stats=10/20/30/40 socket=1/0/104.500
+send driver=1 slot=1 host=0 clocks=38 time=104.625
+send 2 driver=7 host=0 clocks=38 time=104.625 lists=1/0 stats=10/20/30/40 socket=1/0/104.500
+unreliable driver=1 slot=1 host=0 clocks=39 time=104.750
+unreliable 2 driver=7 host=0 clocks=39 time=104.750 lists=1/0 stats=10/20/30/40 socket=1/0/104.500
+local 0 driver=7 host=0 clocks=39 time=104.750 lists=1/0 stats=10/20/30/40 socket=1/0/104.500
+limit 4096 driver=7 host=0 clocks=39 time=104.750 lists=1/0 stats=10/20/30/40 socket=1/0/104.500
+can driver=1 slot=1 host=0 clocks=40 time=104.875
+can 0 driver=7 host=0 clocks=40 time=104.875 lists=1/0 stats=10/20/30/40 socket=1/0/104.500
+get driver=1 slot=1 host=0 clocks=41 time=105.000
+get 3 driver=7 host=0 clocks=41 time=105.000 lists=1/0 stats=10/20/30/40 socket=1/0/105.000
+send driver=1 slot=1 host=0 clocks=42 time=105.125
+send 3 driver=7 host=0 clocks=42 time=105.125 lists=1/0 stats=10/20/30/40 socket=1/0/105.000
+unreliable driver=1 slot=1 host=0 clocks=43 time=105.250
+unreliable 3 driver=7 host=0 clocks=43 time=105.250 lists=1/0 stats=10/20/30/40 socket=1/0/105.000
+get driver=1 slot=1 host=0 clocks=44 time=105.375
+at timeout 0 driver=7 host=0 clocks=44 time=105.375 lists=1/0 stats=10/20/30/40 socket=1/0/103.875
+get driver=1 slot=1 host=0 clocks=45 time=105.500
+close driver=1 slot=1 host=0 clocks=46 time=105.625
+past timeout -1 driver=7 host=0 clocks=46 time=105.625 lists=-1/1 stats=10/20/30/40 socket=1/1/103.875
+closed 0 driver=7 host=0 clocks=46 time=105.625 lists=-1/1 stats=10/20/30/40 socket=1/1/103.875
+local 0 driver=7 host=0 clocks=46 time=105.625 lists=-1/1 stats=10/20/30/40 socket=1/1/103.875
+limit 4096 driver=7 host=0 clocks=46 time=105.625 lists=-1/1 stats=10/20/30/40 socket=1/1/103.875
+can 0 driver=7 host=0 clocks=46 time=105.625 lists=-1/1 stats=10/20/30/40 socket=1/1/103.875
+print 0: NET_GetMessage: disconnected socket
+get -1 driver=7 host=0 clocks=46 time=105.625 lists=-1/1 stats=10/20/30/40 socket=1/1/103.875
+print 0: NET_SendMessage: disconnected socket
+send -1 driver=7 host=0 clocks=46 time=105.625 lists=-1/1 stats=10/20/30/40 socket=1/1/103.875
+print 0: NET_SendUnreliableMessage: disconnected socket
+unreliable -1 driver=7 host=0 clocks=46 time=105.625 lists=-1/1 stats=10/20/30/40 socket=1/1/103.875
+broadcast 0 driver=7 host=0 clocks=1 time=0.000 lists=-1/-1 stats=9/19/29/39 socket=0/1/101.000
+send driver=0 slot=0 host=0 clocks=1 time=100.000
+broadcast 0 driver=7 host=1 clocks=2 time=100.000 lists=0/-1 stats=9/19/29/39 socket=0/0/95.000
+send driver=0 slot=3 host=3 clocks=1 time=100.000
+can driver=1 slot=0 host=0 clocks=3 time=100.250
+get driver=1 slot=0 host=0 clocks=4 time=100.375
+can driver=1 slot=15 host=15 clocks=5 time=100.500
+send driver=1 slot=15 host=15 clocks=6 time=100.625
+can driver=1 slot=0 host=0 clocks=8 time=100.875
+send driver=1 slot=0 host=0 clocks=9 time=101.000
+can driver=1 slot=15 host=15 clocks=10 time=101.125
+can driver=1 slot=0 host=0 clocks=12 time=101.375
+get driver=1 slot=0 host=0 clocks=13 time=101.500
+can driver=1 slot=0 host=0 clocks=15 time=101.750
+broadcast 0 driver=7 host=16 clocks=17 time=101.750 lists=15/-1 stats=11/19/29/41 socket=0/0/101.500
+can driver=1 slot=0 host=0 clocks=2 time=100.125
+send driver=1 slot=0 host=0 clocks=3 time=100.250
+can driver=1 slot=0 host=0 clocks=5 time=100.500
+broadcast 0 driver=7 host=1 clocks=7 time=100.500 lists=0/-1 stats=9/19/29/39 socket=0/0/95.000
+can driver=1 slot=0 host=0 clocks=2 time=100.125
+send driver=1 slot=0 host=0 clocks=3 time=100.250
+can driver=1 slot=0 host=0 clocks=5 time=100.500
+broadcast 1 driver=7 host=1 clocks=6 time=100.500 lists=0/-1 stats=10/19/29/39 socket=0/0/95.000
+can driver=1 slot=0 host=0 clocks=2 time=100.125
+get driver=1 slot=0 host=0 clocks=3 time=100.250
+can driver=1 slot=1 host=1 clocks=4 time=100.375
+send driver=1 slot=1 host=1 clocks=5 time=100.500
+broadcast 2 driver=7 host=2 clocks=6 time=100.500 lists=1/-1 stats=10/19/29/39 socket=0/0/95.000
+can driver=1 slot=0 host=0 clocks=2 time=100.125
+get driver=1 slot=0 host=0 clocks=3 time=100.250
+close driver=1 slot=0 host=0 clocks=4 time=100.375
+can driver=1 slot=1 host=1 clocks=5 time=100.500
+send driver=1 slot=1 host=1 clocks=6 time=100.625
+print 0: NET_GetMessage: disconnected socket
+can driver=1 slot=1 host=1 clocks=8 time=100.875
+print 0: NET_GetMessage: disconnected socket
+print 0: NET_GetMessage: disconnected socket
+print 0: NET_GetMessage: disconnected socket
+print 0: NET_GetMessage: disconnected socket
+print 0: NET_GetMessage: disconnected socket
+broadcast 1 driver=7 host=2 clocks=14 time=100.875 lists=1/0 stats=10/19/29/39 socket=0/1/95.000

@@ -1,0 +1,199 @@
+register net_stats
+register net_stats
+register net_stats
+init 0
+init 1
+init 2
+register net_stats
+init 0
+init 1
+init 2
+register ban
+listen 0 1
+listen 2 1
+listen 0 0
+listen 2 0
+shutdown 0
+shutdown 2
+register net_stats
+init 0
+init 1
+init 2
+register ban
+allocate 0
+ net_stats:
+console 0: "unreliable messages sent   = 30\n"
+console 0: "unreliable messages recv   = 40\n"
+console 0: "reliable messages sent     = 10\n"
+console 0: "reliable messages received = 20\n"
+console 0: "packetsSent                = 11\n"
+console 0: "packetsReSent              = 22\n"
+console 0: "packetsReceived            = 33\n"
+console 0: "receivedDuplicateCount     = 44\n"
+console 0: "shortPacketCount           = 55\n"
+console 0: "droppedDatagrams           = 66\n"
+ net_stats *:
+console 0: "canSend =    1   \n"
+console 0: "sendSeq = 9999   "
+console 0: "recvSeq =   77   \n"
+console 0: "\n"
+console 0: "canSend =    0   \n"
+console 0: "sendSeq =   88   "
+console 0: "recvSeq =    0   \n"
+console 0: "\n"
+console 0: "canSend =    0   \n"
+console 0: "sendSeq =    0   "
+console 0: "recvSeq =    0   \n"
+console 0: "\n"
+ net_stats PLAYING:
+console 0: "canSend =    1   \n"
+console 0: "sendSeq = 9999   "
+console 0: "recvSeq =   77   \n"
+console 0: "\n"
+ net_stats idle:
+console 0: "canSend =    0   \n"
+console 0: "sendSeq =   88   "
+console 0: "recvSeq =    0   \n"
+console 0: "\n"
+ net_stats absent:
+free 0
+ ban:
+console 0: "Server not active\n"
+ ban:
+console 0: "Banning not active\n"
+ ban too many args:
+console 0: "BAN ip_address [mask]\n"
+ ban 10.0.0.7:
+ ban:
+console 0: "Banning 10.0.0.7 [255.255.255.255]\n"
+check 2
+read 22 14 10.0.0.7:29500
+write 22 10.0.0.7:29500 8000001c82596f752068617665206265656e2062616e6e65642e0a00
+result -1 size 0 overflow 0 cursor 14 badread 0
+ ban off:
+ ban:
+client 0: Banning 10.0.0.7 [255.255.255.255]
+ ban 10.0.0.0 255.255.255.0:
+ ban:
+client 0: Banning 10.0.0.0 [255.255.255.0]
+check 2
+read 22 14 10.0.0.7:29500
+write 22 10.0.0.7:29500 8000001c82596f752068617665206265656e2062616e6e65642e0a00
+result -1 size 0 overflow 0 cursor 14 badread 0
+ ban OfF:
+ ban:
+console 0: "Banning not active\n"
+check 2
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 -1 10.0.0.7:29500
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 3 10.0.0.7:29500
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 4 10.0.0.7:29500
+result -1 size 4 overflow 0 cursor 4 badread 0
+check 2
+read 22 5 10.0.0.7:29500
+result -1 size 5 overflow 0 cursor 4 badread 0
+check 2
+read 22 5 10.0.0.7:29500
+result -1 size 5 overflow 0 cursor 4 badread 0
+check 2
+read 22 5 10.0.0.7:29500
+result -1 size 5 overflow 0 cursor 5 badread 0
+check 2
+read 22 7 10.0.0.7:29500
+result -1 size 7 overflow 0 cursor 7 badread 0
+check 2
+read 22 7 10.0.0.7:29500
+result -1 size 7 overflow 0 cursor 7 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+local 22
+write 22 10.0.0.7:29500 800000238331302e302e302e313a323639303000546f7765720064656d6f3200020305
+result -1 size 0 overflow 0 cursor 13 badread 0
+check 2
+read 22 6 10.0.0.7:29500
+write 22 10.0.0.7:29500 8000001c8401416461002f000000fdffffff7d000000677565737400
+result -1 size 0 overflow 0 cursor 6 badread 0
+check 2
+read 22 6 10.0.0.7:29500
+result -1 size 6 overflow 0 cursor 6 badread 0
+check 2
+read 22 6 10.0.0.7:29500
+rule after ''
+write 22 10.0.0.7:29500 8000001285667261676c696d697400313200
+result -1 size 0 overflow 0 cursor 6 badread 0
+check 2
+read 22 15 10.0.0.7:29500
+rule after 'fraglimit'
+write 22 10.0.0.7:29500 8000001485686f73746e616d6500546f77657200
+result -1 size 0 overflow 0 cursor 15 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+rule after 'hostname'
+write 22 10.0.0.7:29500 8000000585
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+write 22 10.0.0.7:29500 8000001c82496e636f6d70617469626c652076657273696f6e2e0a00
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+allocate -1
+write 22 10.0.0.7:29500 80000016825365727665722069732066756c6c2e0a00
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+allocate 0
+open 0
+free 0
+result -1 size 14 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+allocate 0
+open 0
+connect 100 10.0.0.7:29500
+close 100
+free 0
+result -1 size 14 overflow 0 cursor 14 badread 0
+allocate 0
+check 2
+read 22 14 10.0.0.7:29500
+allocate 1
+open 0
+connect 101 10.0.0.7:29500
+local 101
+write 22 10.0.0.7:29500 800000098134120000
+result 1 size 0 overflow 0 cursor 14 badread 0
+socket 3 2 101 10.0.0.7:29500 10.0.0.7:29500 0.00
+check 2
+read 22 14 10.0.0.7:29500
+local 101
+write 22 10.0.0.7:29500 800000098134120000
+result -1 size 0 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+NET_Close 1
+close 101
+free 1
+result -1 size 14 overflow 0 cursor 14 badread 0
+check 2
+read 22 14 10.0.0.7:29500
+allocate 1
+open 0
+connect 102 10.0.0.7:29500
+local 102
+write 22 10.0.0.7:29500 800000098134120000
+result 1 size 0 overflow 0 cursor 14 badread 0
+socket 3 2 102 10.0.0.7:29500 10.0.0.7:29500 0.00
+check 2
+read 22 14 10.0.0.7:29501
+NET_Close 1
+close 102
+free 1
+result -1 size 14 overflow 0 cursor 14 badread 0
+free 0
+shutdown 2
