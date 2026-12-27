@@ -5,10 +5,10 @@
 // Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// Like the control path, this runs on the engine thread. C owns the socket
-// pool, packet scratch, statistics, driver tables, net_time and net_message.
+// The data and control paths share packet storage on the engine thread.
 // Never hold a Rust borrow of shared storage across a driver callback.
 
+use crate::net_bsd_h2::NetLandriver;
 use crate::net_loop_h2::{QSockAddr, QSocket};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
@@ -68,15 +68,42 @@ extern "C" {
     fn SZ_Write(buf: *mut SizeBufC, data: *const core::ffi::c_void, len: c_int);
 }
 
+#[no_mangle]
+static mut h2_dgram: DatagramState = unsafe { core::mem::zeroed() };
+
+#[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
+use crate::net_bsd_h2::net_landrivers;
+#[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
 extern "C" {
-    static mut h2_dgram: DatagramState;
+    static mut net_landrivers: NetLandriver;
+}
+
+unsafe fn driver(index: c_int) -> *mut NetLandriver {
+    (&raw mut net_landrivers).cast::<NetLandriver>().add(index as usize)
+}
+
+unsafe fn write_packet(sock: *mut QSocket, len: c_int, to: *mut QSockAddr) -> c_int {
+    let write = (*driver((*sock).landriver)).write.unwrap();
+    write((*sock).socket, (&raw mut h2_dgram).cast(), len, to)
+}
+
+unsafe fn report_addresses(expected: *const QSockAddr, received: *const QSockAddr) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut text = [0u8; 33];
+    for (label, addr) in [(c"Expected: %s\n", expected), (c"Received: %s\n", received)] {
+        for (i, byte) in (*addr).storage.into_iter().enumerate() {
+            text[i * 2] = HEX[(byte >> 4) as usize];
+            text[i * 2 + 1] = HEX[(byte & 15) as usize];
+        }
+        CON_Printf(0, label.as_ptr(), text.as_ptr());
+    }
+}
+
+extern "C" {
     static h2_dgram_debug: c_int;
     static mut net_time: f64;
     static mut net_message: SizeBufC;
     fn H2Dgram_JS19(sock: *const QSocket) -> c_int;
-    fn H2Dgram_Read(sock: *mut QSocket, from: *mut QSockAddr) -> c_int;
-    fn H2Dgram_AddrCompare(sock: *mut QSocket, from: *mut QSockAddr) -> c_int;
-    fn H2Dgram_Write(sock: *mut QSocket, len: c_int, to: *mut QSockAddr) -> c_int;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
@@ -130,7 +157,7 @@ unsafe fn send_fragment(sock: *mut QSocket, kind: Send) -> c_int {
     } else {
         (*sock).send_next = 0;
     }
-    if H2Dgram_Write(sock, total, &raw mut (*sock).addr) == -1 {
+    if write_packet(sock, total, &raw mut (*sock).addr) == -1 {
         return -1;
     }
     (*sock).last_send_time = net_time;
@@ -182,7 +209,7 @@ pub unsafe extern "C" fn Datagram_SendUnreliableMessage(
     let seq = (*sock).unreliable_send_sequence;
     (*sock).unreliable_send_sequence = seq.wrapping_add(1);
     let total = packet(UNRELIABLE, seq, (*data).data, len as usize);
-    if H2Dgram_Write(sock, total, &raw mut (*sock).addr) == -1 {
+    if write_packet(sock, total, &raw mut (*sock).addr) == -1 {
         return -1;
     }
     h2_dgram.packets_sent = h2_dgram.packets_sent.wrapping_add(1);
@@ -219,7 +246,9 @@ pub unsafe extern "C" fn Datagram_GetMessage(sock: *mut QSocket) -> c_int {
 
     let mut from = ReadAddr(QSockAddr::zeroed());
     let result = loop {
-        let n = H2Dgram_Read(sock, &raw mut from.0);
+        let read = (*driver((*sock).landriver)).read.unwrap();
+        let n = read((*sock).socket, (&raw mut h2_dgram).cast(),
+                     (HEADER + MAX_DATAGRAM) as c_int, &raw mut from.0);
         if n == 0 {
             break 0;
         }
@@ -227,7 +256,10 @@ pub unsafe extern "C" fn Datagram_GetMessage(sock: *mut QSocket) -> c_int {
             CON_Printf(0, c"Read error\n".as_ptr());
             return -1;
         }
-        if H2Dgram_AddrCompare(sock, &raw mut from.0) != 0 {
+        let compare = (*driver((*sock).landriver)).addr_compare.unwrap();
+        if compare(&raw mut from.0, &raw mut (*sock).addr) != 0 {
+            CON_Printf(0, c"Forged packet received\n".as_ptr());
+            report_addresses(&raw const (*sock).addr, &from.0);
             continue;
         }
         if n < HEADER as c_int {
@@ -280,7 +312,7 @@ pub unsafe extern "C" fn Datagram_GetMessage(sock: *mut QSocket) -> c_int {
         // ACK even a duplicate or future fragment; do not count ACK writes
         // as sends. The sequence and payload are already in the packet.
         h2_dgram.length = (HEADER as u32 | ACK).to_be();
-        H2Dgram_Write(sock, HEADER as c_int, &raw mut from.0);
+        write_packet(sock, HEADER as c_int, &raw mut from.0);
         if seq != (*sock).receive_sequence {
             h2_dgram.duplicates = h2_dgram.duplicates.wrapping_add(1);
             continue;
