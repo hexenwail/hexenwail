@@ -18,7 +18,7 @@
 // setview and signonnum 1, arming the signon state machine.  Later,
 // SV_CreateBaseline appends one svc_spawnbaseline (20 bytes, 29 with float angles) per
 // visible edict to sv.signon, sealing full buffers or returning an error
-// to sv_main_target.c past MAX_SIGNON_BUFFERS. SV_SendSignonBuffer
+// to the spawn driver past MAX_SIGNON_BUFFERS. SV_SendSignonBuffer
 // hands those buffers to each client one per reliable message.  The C
 // originals moved verbatim into engine/rust/sv_main/tests/sv_main_connect_h2.c.
 //
@@ -134,6 +134,7 @@ extern "C" {
 
 extern "C" {
     static SvMain_EngineVersion: c_double;
+    fn va(format: *const c_char, ...) -> *mut c_char;
     static mut pr_crc: c_ushort;
     static mut net_activeconnections: c_int;
     static mut isDedicated: c_int;
@@ -657,7 +658,7 @@ pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
     }
 }
 
-/// sv_main_target.h's sv_reserve_result_t. The QC paths are ambientsound,
+/// The QC paths are ambientsound,
 /// makestatic and MSG_INIT. An oversized record is a system, not host, error.
 #[repr(C)]
 pub enum ReserveResult {
@@ -666,8 +667,8 @@ pub enum ReserveResult {
     Full,
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn SvMain_TryReserveSignonSpace(length: c_int) -> ReserveResult {
+#[cfg_attr(not(feature = "engine_storage"), export_name = "SvMain_TryReserveSignonSpace")]
+unsafe extern "C" fn try_reserve(length: c_int) -> ReserveResult {
     let js = js_protocol19();
     if length > SIGNON_SIZE as c_int - signon_trailer(js) {
         return ReserveResult::TooLarge;
@@ -676,6 +677,27 @@ pub unsafe extern "C" fn SvMain_TryReserveSignonSpace(length: c_int) -> ReserveR
         ReserveResult::Ok
     } else {
         ReserveResult::Full
+    }
+}
+
+unsafe fn signon_full() -> *const c_char {
+    va(
+        c"Too much signon data for this map: %d buffers of %d bytes are full.  Raise MAX_SIGNON_BUFFERS (server.h) or cut static entities / ambient sounds.".as_ptr(),
+        SIGNON_BUFFERS as c_int,
+        SIGNON_SIZE as c_int,
+    )
+}
+
+crate::vm_export!(SV_ReserveSignonSpace, SV_TryReserveSignonSpace, reserve_record(length: c_int));
+unsafe fn reserve_record(length: c_int) -> crate::vm_callback::VmResult<()> {
+    match try_reserve(length) {
+        ReserveResult::Ok => Ok(()),
+        ReserveResult::TooLarge => Sys_Error(
+            c"SV_ReserveSignonSpace: %d byte record does not fit a %d byte signon buffer".as_ptr(),
+            length,
+            SIGNON_SIZE as c_int,
+        ),
+        ReserveResult::Full => crate::vm_callback::host_error(signon_full()),
     }
 }
 
@@ -732,22 +754,16 @@ pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut ServerClient) {
     (*client).sendsignon = 1;
 }
 
-/// sv_main_target.h's sv_baseline_result_t. Spawn, not a QC builtin,
-/// owns this loop; a failed reservation must leave it before C reports it.
-#[repr(C)]
-pub enum BaselineResult {
-    Ok,
-    ModelLimit,
-    Full,
-}
+// A float-angle record and the final trailer fit in an empty buffer.
+const _: () = assert!(SIGNON_SIZE >= 29 + 2);
 
 /// SV_CreateBaseline: per-entity baselines for every non-free edict with
-/// a model, appended to sv.signon as svc_spawnbaseline records.
+/// a model. Return NULL on success; consume any diagnostic before the next va call.
 #[no_mangle]
-pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
+pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> *const c_char {
     let js = js_protocol19();
     if js && !sv.map.model_precache[512].is_null() {
-        return BaselineResult::ModelLimit;
+        return c"jsHexen2 protocol 19 supports only 511 model precaches".as_ptr();
     }
     let signon = &raw mut sv.map.signon;
     let edicts = sv.map.edicts;
@@ -793,7 +809,7 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
 
         // Keep the native reservation; a float-angle record is 11 + 3*(2+4).
         if !reserve_signon_space(if js { 29 } else { 24 }, js) {
-            return BaselineResult::Full;
+            return signon_full();
         }
         let b = &*baseline;
         baseline::write(
@@ -803,7 +819,7 @@ pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> BaselineResult {
         );
         entnum += 1;
     }
-    BaselineResult::Ok
+    core::ptr::null()
 }
 
 crate::vm_export!(SV_SendReconnect, SV_TrySendReconnect, send_reconnect());

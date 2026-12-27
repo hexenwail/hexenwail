@@ -121,13 +121,12 @@ float Phys_MaxTic (void) { return 0; }
  * Host_Error macro, if a header ever brings one, from rewriting the stub */
 int sv_protocol, sv_protocol_userset;
 void (Host_Error) (const char *error, ...) { (void) error; abort (); }
-/* The physics and spawn objects call these sv_main_target.c adapters. */
+/* Physics calls the sv_main_target.c sound adapter. */
 void SV_StartSound (struct edict_s *entity, int channel, const char *sample, int volume, float attenuation)
 {
 	(void) entity; (void) channel; (void) sample; (void) volume; (void) attenuation;
 	abort ();
 }
-void SV_CreateBaseline (void) { abort (); }
 const int SvMain_ModelKind;
 /* Link-only storage: this HW layout probe never runs the H2 frame. */
 double sv[16], svs[4];

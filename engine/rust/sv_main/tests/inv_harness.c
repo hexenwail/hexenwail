@@ -452,6 +452,13 @@ FUNC_NORETURN void Host_Error (const char *error, ...)
 	_exit (99);
 }
 
+static void load_pages (FILE *file)
+{
+	const char *error = SV_TryLoadInventory (file);
+	if (error)
+		Host_Error ("%s", error);
+}
+
 FUNC_NORETURN void Sys_Error (const char *error, ...)
 {
 	va_list	ap;
@@ -1162,7 +1169,7 @@ static void run_child (void)
 			if (harness_side == 0)
 				c_SV_LoadInventory (case_fp);
 			else
-				SV_LoadInventory (case_fp);
+				load_pages (case_fp);
 			fseek (case_fp, 0, SEEK_END);
 		}
 		break;
@@ -1179,7 +1186,7 @@ static void run_child (void)
 		if (harness_side == 0)
 			c_SV_LoadInventory (case_fp);
 		else
-			SV_LoadInventory (case_fp);
+			load_pages (case_fp);
 		break;
 	}
 	}

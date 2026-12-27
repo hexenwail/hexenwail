@@ -204,7 +204,7 @@ mutants=(
 	'left loading|s~\Qsv.map.state = SS_ACTIVE;\E~sv.map.state = SS_LOADING;~'
 	'settle frametime 0.2|s~\Qhost_frametime = 0.1;\E~host_frametime = 0.2;~'
 	'one settle frame|s~\Qphysics_frame()?;\E\n\s*\Qphysics_frame()?;\E~physics_frame()?;~'
-	'SV_CreateBaseline dropped|s~\Q    crate::vm_callback::invoke(SV_CreateBaseline)?;\E~~'
+	'SV_CreateBaseline dropped|s~\Qlet error = SvMain_TryCreateBaseline();\E~let error = core::ptr::null::<c_char>();~'
 	'signon total counts one buffer too many|s~\Qwhile i < sv.map.num_signon_buffers {\E~while i <= sv.map.num_signon_buffers {~'
 	'signon total without the open buffer|s~\Qtotal = total.wrapping_add(sv.map.signon.cursize);\E~~'
 	'signon buffers in use not +1|s~\Q(sv.map.num_signon_buffers).wrapping_add(1),\E~sv.map.num_signon_buffers,~'

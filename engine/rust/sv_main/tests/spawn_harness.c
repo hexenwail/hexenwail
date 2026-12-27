@@ -845,8 +845,8 @@ void SV_Physics (void)
 }
 
 #ifdef VM_CALLBACKS
-enum spawn_step { COMPLETE, LOAD_ENTITIES, SETTLE_ONE, SETTLE_TWO };
-static const char *const failure[] = { NULL, "H2 worldspawn", "H2 settle one", "H2 settle two" };
+enum spawn_step { COMPLETE, LOAD_ENTITIES, SETTLE_ONE, SETTLE_TWO, BASELINE };
+static const char *const failure[] = { NULL, "H2 worldspawn", "H2 settle one", "H2 settle two", "H2 baseline" };
 static int fail_step, failed_step, settling;
 static size_t failed_calls, failed_console;
 static uint64_t failed_server;
@@ -860,6 +860,12 @@ static int vm_step (int step)
 	failed_console = conlog_len;
 	failed_server = hash_bytes (&sv, sizeof sv);
 	return -1;
+}
+
+void Host_RecordError (const char *message)
+{
+	if (strcmp (message, failure[BASELINE]) || !vm_step (BASELINE))
+		abort ();
 }
 
 int ED_TryLoadFromFile (const char *data)
@@ -876,7 +882,7 @@ int Phys_TryPhysics (void)
 }
 #endif
 
-sv_baseline_result_t SvMain_TryCreateBaseline (void)
+const char *SvMain_TryCreateBaseline (void)
 {
 	int i;
 	log_call ("SV_CreateBaseline signon=%d/%d\n", sv.num_signon_buffers, sv.signon.cursize);
@@ -887,7 +893,10 @@ sv_baseline_result_t SvMain_TryCreateBaseline (void)
 	for (i = 0; i < MAX_SIGNON_BUFFERS; i++)
 		sv.signon_size[i] = case_bufsize[i];
 	sv.signon.cursize = case_cursize;
-	return SV_BASELINE_OK;
+#ifdef VM_CALLBACKS
+	if (fail_step == BASELINE) return failure[BASELINE];
+#endif
+	return NULL;
 }
 
 void SV_SendServerinfo (client_t *client)
@@ -1413,7 +1422,7 @@ static void cancel_spawn_child (void)
 	svs.changelevel_issued = true;
 	calllog_len = conlog_len = 0;
 	if (!SV_TrySpawnServer ("demo2", NULL) || failed_step != step ||
-	    settling != step - LOAD_ENTITIES || !svs.changelevel_issued ||
+	    settling != (step == BASELINE ? 2 : step - LOAD_ENTITIES) || !svs.changelevel_issued ||
 	    !!strstr (calllog, "SV_SendReconnect") != !!case_two ||
 	    failed_calls != calllog_len || failed_console != conlog_len ||
 	    failed_server != hash_bytes (&sv, sizeof sv))
@@ -1433,7 +1442,7 @@ static int cancel_spawns (void)
 		clients[0].active = true;
 		case_two = change;
 		case_world_fail[0] = case_world_fail[1] = 0;
-		for (fail_step = LOAD_ENTITIES; fail_step <= SETTLE_TWO; fail_step++) {
+		for (fail_step = LOAD_ENTITIES; fail_step <= BASELINE; fail_step++) {
 			if (run_forked (cancel_spawn_child, &data, &len, &status) < 0 ||
 			    !WIFEXITED (status) || WEXITSTATUS (status)) {
 				fprintf (stderr, "FAIL: %s cancellation, changelevel=%d\n", failure[fail_step], change);
@@ -1442,7 +1451,7 @@ static int cancel_spawns (void)
 		}
 	}
 	fail_step = COMPLETE;
-	puts ("outcomes: H2 initial/changelevel cancelled at worldspawn and each settle frame");
+	puts ("outcomes: H2 initial/changelevel cancelled at worldspawn, both settle frames and baseline creation");
 	return 0;
 }
 #endif

@@ -162,10 +162,11 @@ extern "C" {
     fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
 }
 #[cfg(feature = "sv_main_connect")]
-use crate::sv_main_connect::SV_SendServerinfo;
+use crate::sv_main_connect::{SvMain_TryCreateBaseline, SV_SendServerinfo};
 #[cfg(not(feature = "sv_main_connect"))]
 extern "C" {
     fn SV_SendServerinfo(client: *mut ServerClient);
+    fn SvMain_TryCreateBaseline() -> *const c_char;
 }
 #[cfg(feature = "sv_main_inv")]
 use crate::sv_main_inv::{SV_ClientInventoryPage, SV_GetLevelname, SV_ParseWorldspawnSky};
@@ -229,7 +230,6 @@ extern "C" {
     fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
     #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
-    fn SV_CreateBaseline();
     fn COM_SkipPath(pathname: *const c_char) -> *const c_char;
     fn strncmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
 }
@@ -985,7 +985,10 @@ unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate
     physics_frame()?;
 
     // create a baseline for more efficient communications
-    crate::vm_callback::invoke(SV_CreateBaseline)?;
+    let error = SvMain_TryCreateBaseline();
+    if !error.is_null() {
+        return crate::vm_callback::host_error(error);
+    }
 
     // How much of the signon budget this map actually used (uhexen2-z5wt).
     let signon_size = (&raw const sv.map.signon_size).cast::<c_int>();

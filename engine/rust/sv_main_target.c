@@ -1,6 +1,5 @@
 /* sv_main_target.c -- the facts engine/rust/src/sv_main_*.rs need from
- * Hexen II headers, plus the
- * C error boundaries for sound and signon. See sv_main_target.h.
+ * Hexen II headers and the sound error boundary. See sv_main_target.h.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
@@ -24,62 +23,7 @@ COMPILE_TIME_ASSERT(inventory_slots, MAX_INVENTORY_EX == 32 && MAX_QPATH == 64);
 
 COMPILE_TIME_ASSERT(quake_stats_slots, MAX_CLIENTS == 16);
 
-extern	double		realtime;
-
-
-/* sv_main_connect.rs (#469 slice D) */
-static FUNC_NORETURN void SvMain_SignonFull (void)
-{
-	Host_Error ("Too much signon data for this map: %d buffers of %d "
-		    "bytes are full.  Raise MAX_SIGNON_BUFFERS (server.h) "
-		    "or cut static entities / ambient sounds.",
-		    MAX_SIGNON_BUFFERS, MAX_SIGNON_SIZE);
-}
-
-void SV_ReserveSignonSpace (int length)
-{
-	switch (SvMain_TryReserveSignonSpace (length))
-	{
-	case SV_RESERVE_OK:
-		return;
-	case SV_RESERVE_TOO_LARGE:
-		Sys_Error ("%s: %d byte record does not fit a %d byte signon buffer",
-			   __func__, length, MAX_SIGNON_SIZE);
-	case SV_RESERVE_FULL:
-		SvMain_SignonFull ();
-	}
-}
-
-/* Even a float-angle baseline plus the final trailer fits an empty buffer.
- * This is the spawn path; it must not call the QC reservation adapter from
- * inside the Rust baseline loop. */
-COMPILE_TIME_ASSERT(sv_baseline_fits, MAX_SIGNON_SIZE >= 29 + 2);
-void SV_CreateBaseline (void)
-{
-	switch (SvMain_TryCreateBaseline ())
-	{
-	case SV_BASELINE_OK:
-		return;
-	case SV_BASELINE_MODEL_LIMIT:
-		Host_Error ("jsHexen2 protocol 19 supports only 511 model precaches");
-	case SV_BASELINE_FULL:
-		SvMain_SignonFull ();
-	}
-}
-
 const double SvMain_EngineVersion = ENGINE_VERSION;
-
-/* Keep recovery on this side of the save stream ABI. */
-extern int SV_TryLoadInventory (FILE *file);
-void SV_LoadInventory (FILE *file)
-{
-	switch (SV_TryLoadInventory (file))
-	{
-	case 1: Host_Error ("%s: bad numpages", __thisfunc__);
-	case 2: Host_Error ("%s: savegame ends inside a page", __thisfunc__);
-	case 3: Host_Error ("%s: page has more than %d items", __thisfunc__, MAX_INVENTORY_EX);
-	}
-}
 
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
  * readout.  The build facts are the C's own preprocessor tests, answered

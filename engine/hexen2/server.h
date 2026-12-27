@@ -468,6 +468,7 @@ void SV_LoadEffects (FILE *FH);
 /* Inventory save/load functions */
 void INV_WritePage(FILE *f, struct ex_inventory_page_s *page, int clientId);
 void INV_SavePages(FILE *FH);
-void SV_LoadInventory(FILE *FH);
+/* NULL on success, otherwise a static diagnostic. The caller owns FH. */
+const char *SV_TryLoadInventory(FILE *FH);
 
 #endif	/* __HX2_SERVER_H */
