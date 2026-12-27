@@ -9,6 +9,7 @@
 // engine's live globals and never borrow a socket across a driver call.
 
 use crate::net_state_h2::*;
+use crate::server_client_h2::host_client;
 use crate::net_bsd_h2::NetDriver;
 use crate::net_dgrm_h2::{MAX_DATAGRAM, MAX_MESSAGE};
 use crate::net_loop_h2::QSocket;

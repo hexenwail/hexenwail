@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Hexen II network storage and server cursor (net_main.c and server.h).
+// Hexen II network storage (net_main.c).
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
@@ -7,13 +7,10 @@
 
 use crate::{
     cvar::CvarC,
-    net_loop_h2::{QSocket, NET_MAXMESSAGE, NET_NAMELEN},
+    net_loop_h2::{QSocket, NET_NAMELEN},
     sizebuf::SizeBufC,
 };
-use core::{
-    ffi::{c_char, c_void},
-    ptr,
-};
+use core::{ffi::c_char, ptr};
 
 // The driver tables and C callers share this storage with both Rust targets.
 macro_rules! globals {
@@ -53,63 +50,7 @@ globals! {
     net_connect_no_response: i32 = 0;
 }
 
-// H2's command is not the packed HexenWorld wire command.
-#[repr(C)]
-pub struct UserCommand {
-    pub viewangles: [f32; 3],
-    pub forward: f32,
-    pub side: f32,
-    pub up: f32,
-    pub lightlevel: u8,
-}
-
-#[repr(C)]
-pub struct ServerClient {
-    pub active: i32,
-    pub spawned: i32,
-    pub dropasap: i32,
-    pub sendsignon: i32,
-    pub printcmds: i32,
-    pub signon_buffer: i32,
-    pub last_message: f64,
-    pub netconnection: *mut QSocket,
-    pub cmd: UserCommand,
-    pub wishdir: [f32; 3],
-    pub message: SizeBufC,
-    pub msgbuf: [u8; 32768],
-    pub datagram: SizeBufC,
-    pub datagram_buf: [u8; NET_MAXMESSAGE],
-    pub edict: *mut c_void,
-    pub name: [c_char; 32],
-    pub colors: i32,
-    pub playerclass: f32,
-    pub ping_times: [f32; 16],
-    pub num_pings: i32,
-    pub spawn_parms: [f32; 16],
-    pub old_frags: i32,
-    pub old_v: [u32; 166], // entvars_t, in VM words
-    pub send_all_v: i32,
-    pub current_frame: u8,
-    pub last_frame: u8,
-    pub current_sequence: u8,
-    pub last_sequence: u8,
-    pub info_mask: u32,
-    pub info_mask2: u32,
-    pub ex_inventory: *mut c_void,
-}
-#[repr(C)]
-pub struct ServerStatic {
-    pub maxclients: i32,
-    pub maxclientslimit: i32,
-    pub clients: *mut ServerClient,
-    pub serverflags: i32,
-    pub changelevel_issued: i32,
-    pub js_protocol19: i32,
-}
-extern "C" {
-    pub static mut svs: ServerStatic;
-    pub static mut host_client: *mut ServerClient;
-}
+use crate::server_client_h2::{host_client, svs};
 
 // Drivers can observe and change host_client. Reset it for each sweep and
 // advance the live pointer, leaving it one past the final slot on return.

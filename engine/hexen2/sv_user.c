@@ -51,7 +51,6 @@ const struct {
 	size_t flags, movetype, angles, origin, view_ofs, hull, idealpitch;
 	size_t velocity, mins, friction, punchangle, v_angle, health, fixangle;
 	size_t teleport_time, waterlevel, movedir, playerclass, level;
-	size_t forwardmove, sidemove, upmove;
 	const double *time;
 	const float *pitchscale, *rollspeed, *rollangle, *maxspeed, *accelerate;
 	const float *friction_value, *edgefriction, *stopspeed;
@@ -61,8 +60,6 @@ const struct {
 	V(flags), V(movetype), V(angles), V(origin), V(view_ofs), V(hull), V(idealpitch),
 	V(velocity), V(mins), V(friction), V(punchangle), V(v_angle), V(health), V(fixangle),
 	V(teleport_time), V(waterlevel), V(movedir), V(playerclass), V(level),
-	offsetof (client_t, cmd.forwardmove), offsetof (client_t, cmd.sidemove),
-	offsetof (client_t, cmd.upmove),
 	&sv.time, &sv_idealpitchscale.value, &cl_rollspeed.value, &cl_rollangle.value,
 	&sv_maxspeed.value, &sv_accelerate.value, &sv_friction.value, &sv_edgefriction.value,
 	&sv_stopspeed.value, &sv_altnoclip.integer,
@@ -92,30 +89,18 @@ void SvUserH2_ResetDrift (void)
 #endif
 
 
-/* sv_input_h2.rs borrows the live server state. Keep both the H2-specific
- * usercmd layout and the dedicated server's private roll cvars here. */
-#define C(field) offsetof (client_t, field)
+/* Live map state and edict fields for sv_input_h2.rs. */
 #define V(field) offsetof (edict_t, v.field)
 const struct {
-	client_t **clients;
-	const int *maxclients;
-	qboolean *js_protocol19;
 	const qboolean *paused;
 	const double *time;
 	cvar_t *rollspeed, *rollangle;
-	size_t client_size, cmd_size, active, spawned, connection, edict, name;
-	size_t cmd, forwardmove, sidemove, upmove, ping_times, num_pings;
-	size_t last_frame, last_sequence;
 	size_t v_angle, button0, button2, flags2, impulse, light_level, inventory;
-	int ping_count, crouched;
+	int crouched;
 } SvInputH2_TargetFacts = {
-	&svs.clients, &svs.maxclients, &svs.js_protocol19, &sv.paused, &sv.time,
+	&sv.paused, &sv.time,
 	&cl_rollspeed, &cl_rollangle,
-	sizeof (client_t), sizeof (usercmd_t), C(active), C(spawned), C(netconnection),
-	C(edict), C(name), C(cmd), C(cmd.forwardmove), C(cmd.sidemove), C(cmd.upmove),
-	C(ping_times), C(num_pings), C(last_frame), C(last_sequence),
 	V(v_angle), V(button0), V(button2), V(flags2), V(impulse), V(light_level), V(inventory),
-	NUM_PING_TIMES, FL2_CROUCHED
+	FL2_CROUCHED
 };
 #undef V
-#undef C

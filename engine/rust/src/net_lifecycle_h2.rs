@@ -9,6 +9,7 @@ use crate::cvar::CvarC;
 use crate::net_dgrm_h2::MAX_MESSAGE;
 use crate::net_dispatch_h2::{driver, net_numdrivers, NET_Close};
 use crate::net_state_h2::*;
+use crate::server_client_h2::svs;
 use crate::net_main_h2::{NET_InitSocketPool, SetNetTime};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
