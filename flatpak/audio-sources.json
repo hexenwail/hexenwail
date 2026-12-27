@@ -105,6 +105,19 @@
   },
   {
     "type": "archive",
+    "url": "https://static.crates.io/crates/riff/riff-2.0.0.crate",
+    "sha256": "3c601484456988d75017d86700d3743b949c21cdc7399f940c75e34680d185c5",
+    "dest": "engine/vendor/riff-2.0.0",
+    "archive-type": "tar-gzip"
+  },
+  {
+    "type": "inline",
+    "contents": "{\"files\": {}, \"package\": \"3c601484456988d75017d86700d3743b949c21cdc7399f940c75e34680d185c5\"}",
+    "dest": "engine/vendor/riff-2.0.0",
+    "dest-filename": ".cargo-checksum.json"
+  },
+  {
+    "type": "archive",
     "url": "https://static.crates.io/crates/symphonia/symphonia-0.5.5.crate",
     "sha256": "5773a4c030a19d9bfaa090f49746ff35c75dfddfa700df7a5939d5e076a57039",
     "dest": "engine/vendor/symphonia-0.5.5",

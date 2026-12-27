@@ -21,7 +21,8 @@ ffmpeg = []
 timidity = []
 
 [dependencies]
-engine-rs = { path = "..", features = ["audio_runtime", "quakefs", "zone", "strlcpy"] }
+engine-rs = { path = "..", features = ["audio_runtime", "snd_mix", "quakefs", "zone", "strlcpy"] }
+riff = "=2.0.0"
 symphonia = { version = "=0.5.5", default-features = false, features = ["wav", "aiff", "pcm", "adpcm"] }
 
 [profile.release]

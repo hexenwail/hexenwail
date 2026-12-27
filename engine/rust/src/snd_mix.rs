@@ -38,12 +38,12 @@ struct PaintJob {
 
 // q_sound.h sfxcache_t up to the variable-length, native-endian PCM payload.
 #[repr(C)]
-struct Cache {
-    length: i32,
-    loopstart: i32,
-    speed: i32,
-    width: i32,
-    stereo: i32,
+pub struct Cache {
+    pub length: i32,
+    pub loopstart: i32,
+    pub speed: i32,
+    pub width: i32,
+    pub stereo: i32,
 }
 
 extern "C" {

@@ -4631,7 +4631,7 @@ const FS_QUAKE_PROGS: c_int = 2;
 /// (#1275).  pr_edict.c ED_QuakeKeySound, ED_QuakeTrySound,
 /// ED_QuakeTalkSound, ED_QuakeLightningUse and the boss code play them
 /// under the quake: name, so the client reads them from this PAK alone
-/// (snd_mem.c S_LoadQuakeSound); the lava ball's r_exp3.wav is played by
+/// (effects.rs quake_sample); the lava ball's r_exp3.wav is played by
 /// the client for the explosion Quake's code raised (quake_tent.h).
 /// Hexen II ships none of these names but weapons/r_exp3.wav, which stays
 /// its own: its PAKs are mounted above this one.  HexenWorld's hw/ has its

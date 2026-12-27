@@ -50,3 +50,14 @@ for renderer in gl gles software; do
     done
     if ((within < 2)); then echo "FAIL: relink over 1.25x C budget" >&2; exit 1; fi
 done
+
+# Keep the camera's actual cvar and command registries separate from the
+# relink harness, which owns its own chase_active and console state.
+cargo build --release --offline --quiet --manifest-path engine/rust/Cargo.toml \
+    --features chase,strlcpy,sizebuf --target-dir "$work"
+for renderer in gl gles software; do
+    target "$renderer"
+    cc "${flags[@]}" "${defs[@]}" engine/h2shared/common.c engine/rust/chase/tests/driver.c \
+        "$work/release/libengine_rs.a" -Wl,--gc-sections -lm -o "$work/chase-$renderer"
+    "$work/chase-$renderer"
+done

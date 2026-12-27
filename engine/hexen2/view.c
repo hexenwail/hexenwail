@@ -1345,7 +1345,7 @@ static void V_CalcRefdef (void)
 		oldz = ent->origin[2];
 
 	if (chase_active.integer)
-		Chase_Update ();
+		r_refdef.viewangles[PITCH] = Chase_Update (cl.worldmodel->hulls, cl.viewangles, r_refdef.vieworg);
 }
 
 /*

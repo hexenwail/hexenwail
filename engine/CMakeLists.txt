@@ -803,7 +803,6 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/sbar.c
     ${ENGINE_TOP}/hexen2/sbar_quake.c
     ${ENGINE_TOP}/hexen2/view.c
-    ${ENGINE_TOP}/hexen2/chase.c
     ${ENGINE_TOP}/hexen2/cl_csqc.c
     ${COMMONDIR}/pr_csqc.c
     # Both renderers use the PNG and JPEG screenshot writers.
@@ -822,7 +821,6 @@ set(COMMON_SOURCES
     ${ENGINE_TOP}/hexen2/host_cmd.c
     ${ENGINE_TOP}/hexen2/host_async.c
     ${ENGINE_TOP}/hexen2/sv_main.c
-    ${ENGINE_TOP}/hexen2/sv_quakestats.c
     ${ENGINE_TOP}/hexen2/sv_user.c
     # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
     ${ENGINE_TOP}/hexen2/net_main.c
@@ -846,7 +844,6 @@ set(COMMON_SOURCES
 if(USE_SOUND)
     set(SOUND_SOURCES
         ${COMMONDIR}/snd_dma.c
-        ${COMMONDIR}/snd_mem.c
         ${COMMONDIR}/bgmusic.c
     )
 
@@ -1038,7 +1035,7 @@ endif()
 # Only the listen host can recover with longjmp. Both standalone servers
 # terminate on VM failure; neither needs the client's return bridge.
 set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2 cl_string texteff game_rules draw_charset cl_inlude)
-list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content)
+list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content chase)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis lightmap_policy render_state platform_input platform_web)
 if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
     list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window reflection)
@@ -1104,7 +1101,7 @@ list(APPEND RUST_ENGINE_H2_SERVER_FEATURES net_lifecycle_h2 sv_user_h2 sv_input_
 # (#1152): SV_ParseEffect, SV_UpdateEffects, SV_SaveEffects,
 # SV_LoadLightstyles and SV_LoadEffects.  engine/rust/sv_effect_h2_target.c
 # carries its facts.  hwsv's effects are sv_effect_hw's (#1153).
-list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_effect_h2 host_save)
+list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_effect_h2 host_save sv_quakestats)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 list(APPEND RUST_ENGINE_H2DED_FEATURES ${RUST_ENGINE_H2_SERVER_FEATURES})
 # world_trace_hw: hexenworld/server/world.c's hull traces report a bad node
@@ -1407,8 +1404,7 @@ if(BUILD_TESTING)
     # header plus source text.
     add_executable(quake_stats_test tests/quake_stats_test.c)
     target_include_directories(quake_stats_test PRIVATE hexen2)
-    target_compile_definitions(quake_stats_test PRIVATE
-        QUAKE_STATS_TEST_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(quake_stats_test PRIVATE SERVERONLY)
     if(NOT MSVC)
         target_link_libraries(quake_stats_test PRIVATE m)
     endif()
@@ -1433,7 +1429,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME anim_cycle COMMAND anim_cycle_test)
     # Keep standalone hosts independent of the full renderer and VM.
-    engine_rs_archive(runtime_tests sys_files host_string cl_string texteff game_rules reflection draw_charset)
+    engine_rs_archive(runtime_tests sys_files host_string cl_string texteff game_rules reflection draw_charset sv_quakestats)
     set(runtime_test_archive ${_rust_lib})
     function(link_runtime_test target)
         add_dependencies(${target} engine_rs_runtime_tests)
@@ -1445,6 +1441,7 @@ if(BUILD_TESTING)
             target_link_options(${target} PRIVATE -Wl,--gc-sections)
         endif()
     endfunction()
+    link_runtime_test(quake_stats_test)
     add_executable(language_test tests/language_test.c ${UHEXEN2_SHARED}/qsnprint.c)
     link_runtime_test(language_test)
     target_compile_definitions(language_test PRIVATE WEBSOFT WEBQUAKE NO_SPLASHES)

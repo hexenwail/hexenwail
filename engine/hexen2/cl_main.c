@@ -567,12 +567,10 @@ World hull only (hull 0 of cl.worldmodel), so brush models, monsters and items
 are not hit.  That is upstream's behaviour and the useful one: the question is
 almost always about level geometry.
 
-Not routed through chase.c's TraceLine, which memsets the trace and passes it
-straight in.  SV_RecursiveHullCheck returns early on a miss without ever
-writing endpos or fraction, so that helper reports a miss as the world origin
-and cannot distinguish it from a real hit there.  The trace is initialised the
-way SV_ClipMoveToEntity initialises it instead, and the miss is read off
-fraction, which is what fraction is for.
+Unlike the chase camera, tracepos must distinguish a miss from a hit at
+the world origin. SV_RecursiveHullCheck returns early on a miss without ever
+writing endpos or fraction. Initialise the trace as SV_ClipMoveToEntity
+does and read the miss off fraction.
 =============
 */
 static void CL_Tracepos_f (void)

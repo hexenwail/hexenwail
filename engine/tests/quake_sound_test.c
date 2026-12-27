@@ -16,8 +16,8 @@
  *    bmodel_vbo_test.c pattern; they cannot link without the engine):
  *    Quake's gamecode precaches and plays under the private name, Hexen II's
  *    plays the copy it precached, a Quake map's fixtures and the Quake
- *    splash are Quake's files, the client loads a private name from path_id
- *    0, ambient_drip is a crossover spawn again, and HexenWorld is untouched;
+ *    splash are Quake's files, ambient_drip is a crossover spawn again,
+ *    and HexenWorld is untouched. The Rust effects tests exercise client lookup;
  * 3. the other Quake-gamecode pieces of the same PR: cvar("registered")
  *    answers from Quake's data, the powerup tints, centerprint line breaks.
  *
@@ -220,18 +220,8 @@ static void TestServer (const char *dir)
 
 static void TestClient (const char *dir)
 {
-	char	*mem = ReadSource (dir, "h2shared/snd_mem.c");
 	char	*view = ReadSource (dir, "hexen2/view.c");
 	char	*f;
-
-	f = Function (mem, "sfxcache_t *S_LoadSound (sfx_t *s)");
-	CHECK (Has (f, "QuakeSound_FileName (s->name)"), "the file is the name without the prefix");
-	CHECK (Has (f, "data = QuakeSound_IsQuake (s->name) ? S_LoadQuakeSound (namebuffer) : NULL;"),
-	       "a private name is read from the Quake PAKs first");
-	free (f);
-	f = Function (mem, "static byte *S_LoadQuakeSound (const char *path)");
-	CHECK (Has (f, "FS_OpenPakFileFromPathID (path, &f, 0)"), "Quake's PAKs are path_id 0");
-	free (f);
 
 	f = Function (view, "static void V_CalcQuakePowerupCshift (void)");
 	CHECK (Has (f, "if (cl.items & IT_QUAD)") && Has (f, "cs->percent = 30;") &&
@@ -243,7 +233,6 @@ static void TestClient (const char *dir)
 	CHECK (Has (view, "if (cl.stats[STAT_QUAKEHUD])\n\t{\n\t\tV_CalcQuakePowerupCshift ();"),
 	       "the Quake tints are used only for Quake's player code");
 
-	free (mem);
 	free (view);
 }
 
