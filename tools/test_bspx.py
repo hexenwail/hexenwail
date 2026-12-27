@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The BSPX lump directory and RGBLIGHTING (#1304 L4).
 
-engine/h2shared/bspx.c is compiled alone, under AddressSanitizer, with each
+engine/rust/src/bspx.rs is compiled under AddressSanitizer, with each
 test BSP held in a heap block of exactly its own size, so any read past the
 file is a crash, not a silent pass.  On it:
 
@@ -23,7 +23,7 @@ file is a crash, not a silent pass.  On it:
   random    5000 seeded corruptions of a good file: setup never reads outside
             it, and every lump it returns lies inside it
 
-tools/bspx_tool.py's writer round-trips through the C reader.
+tools/bspx_tool.py's writer round-trips through the Rust reader's C ABI.
 
 gl_model.c's face and lighting loaders and model.c's software lighting loader
 are lifted out as written and run with their Rust readers:
@@ -58,7 +58,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import bspx_tool  # noqa: E402
 
-BSPXC = "engine/h2shared/bspx.c"
+BSPX = "engine/rust/src/bspx.rs"
 BSPXH = "engine/h2shared/bspx.h"
 BRUSH = "engine/rust/src/cl_content/brush.rs"
 BRUSHH = "engine/h2shared/cl_brush.h"
@@ -69,7 +69,7 @@ SWMOD = "engine/h2shared/model.c"
 SVMOD = "engine/h2shared/sv_model.c"
 CMAKE = "engine/CMakeLists.txt"
 USAGE = "USAGE.md"
-FILES = (BSPXC, BSPXH, BRUSH, BRUSHH, TEXTURE, GLMOD, GLMODH, SWMOD, SVMOD, CMAKE, USAGE)
+FILES = (BSPX, BSPXH, BRUSH, BRUSHH, TEXTURE, GLMOD, GLMODH, SWMOD, SVMOD, CMAKE, USAGE)
 
 
 class Fail(Exception):
@@ -94,7 +94,7 @@ def build_readers(td, texts):
     parts = []
     if BRUSH in texts:
         parts.append("mod brush_types {\n%s\n}\n" % read("engine/rust/src/brush_types.rs"))
-    for rel in (TEXTURE, BRUSH):
+    for rel in (BSPX, TEXTURE, BRUSH):
         if rel in texts:
             parts.append("mod %s {\n%s\n}\n" % (Path(rel).stem, texts[rel]))
     src = Path(td) / "readers.rs"
@@ -108,8 +108,12 @@ pub extern "C" fn rust_eh_personality() {}
 """ + "".join(parts)
     if not archive.exists() or src.read_text() != code:
         src.write_text(code)
-        r = subprocess.run(["rustc", "--edition=2021", "--crate-type=staticlib", "-Cpanic=abort",
-                            "-Copt-level=1", src, "-o", archive], capture_output=True, text=True)
+        # Instrument Rust accesses as well as the C driver's allocations.
+        # Enable the unstable sanitizer flag only for this isolated test crate;
+        # the final C link supplies the ASan runtime.
+        r = subprocess.run(["rustc", "--crate-name=readers", "--edition=2021", "--crate-type=staticlib",
+                            "-Cpanic=abort", "-Zsanitizer=address", "-Copt-level=1", src, "-o", archive],
+                           env=dict(os.environ, RUSTC_BOOTSTRAP="readers"), capture_output=True, text=True)
         if r.returncode:
             archive.unlink(missing_ok=True)
             raise Fail("does not build: Rust readers:\n" + r.stderr[-2000:])
@@ -134,7 +138,7 @@ def block(text, sig, where):
 
 
 # ---------------------------------------------------------------------------
-# bspx.c on its own
+# BSPX directory and lighting through bspx.h
 
 DRIVER = r"""
 #include <stdio.h>
@@ -723,11 +727,9 @@ def check_gl(cc, td, texts):
     lm = h[h.index("typedef struct msurflm_s"):h.index("typedef struct msurface_s")]
     src.write_text(GL_SHIM.replace("@MSURFLM@", lm) + "\n".join(parts) + GL_DRIVER)
     exe = Path(td) / "glmod"
-    bx = Path(td) / "bspx.c"
-    bx.write_text(texts[BSPXC])
     (Path(td) / "bspx.h").write_text(texts[BSPXH])
     r = subprocess.run([cc, "-std=gnu11", "-O1", "-w", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-                        "-I", td, "-o", str(exe), str(src), str(bx), *build_readers(td, texts), "-lm"],
+                        "-I", td, "-o", str(exe), str(src), *build_readers(td, texts), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         raise Fail("does not build: gl_model.c pieces:\n" + r.stderr[-2000:])
@@ -747,64 +749,54 @@ def check_pins(texts):
     expect(bm.rstrip("}\n\t ").endswith("memset (&mod_bspx, 0, sizeof(mod_bspx));"),
            "%s: the directory must be forgotten when the load ends" % SVMOD)
     cm = texts[CMAKE]
-    common = cm[cm.index("set(COMMON_SOURCES"):]
-    common = common[:common.index("\n)")]
-    expect("${COMMONDIR}/bspx.c" in common, "CMakeLists: bspx.c is not in COMMON_SOURCES (client, h2ded)")
-    hw = cm[cm.index("set(HWSV_SOURCES"):]
-    hw = hw[:hw.index("\n    )")]
-    expect("${COMMONDIR}/bspx.c" in hw, "CMakeLists: bspx.c is not in HWSV_SOURCES")
+    common = re.search(r"set\(RUST_ENGINE_COMMON_FEATURES\s+([^)]*)\)", cm)
+    expect(common and "bspx" in common[1].split(), "CMakeLists: missing common Rust BSPX reader")
+    for target in ("CLIENT", "H2DED", "HWSV"):
+        expect("set(RUST_ENGINE_%s_FEATURES ${RUST_ENGINE_COMMON_FEATURES}" % target in cm,
+               "CMakeLists: %s does not inherit BSPX" % target)
     u = texts[USAGE]
     expect("RGBLIGHTING" in u and "BSPX" in u, "USAGE.md: BSPX lighting is not documented")
 
 
 def build_parser(cc, td, texts):
-    (Path(td) / "bspx.c").write_text(texts[BSPXC])
     (Path(td) / "bspx.h").write_text(texts[BSPXH])
     (Path(td) / "drv.c").write_text(DRIVER)
     exe = Path(td) / "drv"
     r = subprocess.run([cc, "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-fsanitize=address,undefined",
                         "-fno-sanitize-recover=all", "-I", td, "-o", str(exe),
-                        str(Path(td) / "drv.c"), str(Path(td) / "bspx.c")], capture_output=True, text=True)
+                        str(Path(td) / "drv.c"), *build_readers(td, texts), "-lm"], capture_output=True, text=True)
     if r.returncode:
-        raise Fail("does not build: bspx.c:\n" + r.stderr[-2000:])
+        raise Fail("does not build: BSPX parser:\n" + r.stderr[-2000:])
     return exe
 
 
-def run_all(cc, td, texts, quick=False):
+def run_all(cc, td, texts, base=None):
     check_pins(texts)
+    if base is None or texts[BSPX] != base[BSPX] or texts[BSPXH] != base[BSPXH]:
+        exe = build_parser(cc, td, texts)
+        check_parser(Driver(exe, td))
     check_gl(cc, td, texts)
-    exe = build_parser(cc, td, texts)
-    check_parser(Driver(exe, td))
 
 
 MUTANTS = [
-    (BSPXC, "setup: no alignment", "end = (end + 3) & ~3LL;", "end = end;"),
-    (BSPXC, "setup: empty lumps move the directory", "		if (len <= 0)\n			continue;\n", ""),
-    (BSPXC, "setup: no room check for the id", "	if (end > size || size - end < 8)\n		return BSPX_NONE;\n", ""),
-    (BSPXC, "setup: no count check", "	if (count > (size - end - 8) / BSPX_ENTRYSIZE)\n		return BSPX_BAD;\n", ""),
-    (BSPXC, "setup: count check off by one entry",
-     "	if (count > (size - end - 8) / BSPX_ENTRYSIZE)", "	if (count > (size - end - 8) / BSPX_ENTRYSIZE + 1)"),
-    (BSPXC, "setup: FTEQW's wrapping sum",
-     "		if (ofs > size || len > size - ofs)\n			return BSPX_BAD;",
-     "		if ((unsigned int)(ofs + len) > (unsigned int) size)\n			return BSPX_BAD;"),
-    (BSPXC, "setup: entries not checked", "		if (ofs > size || len > size - ofs)\n			return BSPX_BAD;\n", ""),
-    (BSPXC, "setup: last byte refused", "		if (ofs > size || len > size - ofs)\n			return BSPX_BAD;",
-     "		if (ofs > size || len >= size - ofs)\n			return BSPX_BAD;"),
-    (BSPXC, "setup: 32-bit offsets on win64",
-     "		long long	ofs = BSPX_ReadU32 (e + BSPX_NAMELEN);",
-     "		int	ofs = (int) BSPX_ReadU32 (e + BSPX_NAMELEN);"),
-    (BSPXC, "setup: bad keeps the directory", "	bx->dir = file + end + 8;\n	bx->numlumps = (int) count;\n	return BSPX_OK;",
-     "	return BSPX_OK;"),
-    (BSPXC, "find: prefix match", "		if (strncmp ((const char *) e, name, BSPX_NAMELEN))",
-     "		if (strncmp ((const char *) e, name, strlen (name)))"),
-    (BSPXC, "find: last of a name wins", "		*size = (long) BSPX_ReadU32 (e + BSPX_NAMELEN + 4);\n		if (!*size)\n			return NULL;\n		return bx->base + BSPX_ReadU32 (e + BSPX_NAMELEN);\n	}\n	return NULL;",
-     "		*size = (long) BSPX_ReadU32 (e + BSPX_NAMELEN + 4);\n		if (!*size)\n			return NULL;\n		if (i + 1 < bx->numlumps && !strncmp ((const char *) e + BSPX_ENTRYSIZE, name, BSPX_NAMELEN)) continue;\n		return bx->base + BSPX_ReadU32 (e + BSPX_NAMELEN);\n	}\n	return NULL;"),
-    (BSPXC, "find: empty lumps found", "		if (!*size)\n			return NULL;\n", ""),
-    (BSPXC, "rgb: any size with a white lump", "	if (monolen > 0 ? size != monolen * 3 : size % 3)",
-     "	if (size % 3)"),
-    (BSPXC, "rgb: no white lump refused", "	if (monolen > 0 ? size != monolen * 3 : size % 3)",
-     "	if (size != monolen * 3)"),
-    (BSPXC, "mono: average", "		if (rgb[2] > m)\n			m = rgb[2];\n", ""),
+    (BSPX, "setup: no alignment", "end = (end + 3) & !3;", ""),
+    (BSPX, "setup: empty lumps move the directory", "if len <= 0 {", "if len < 0 {"),
+    (BSPX, "setup: no room check for the id", "if end + 8 > size {", "if false {"),
+    (BSPX, "setup: no count check", "count > capacity || count > c_int::MAX as usize", "false"),
+    (BSPX, "setup: count check off by one entry", "count > capacity", "count > capacity + 1"),
+    (BSPX, "setup: FTEQW's wrapping sum", "if offset + len > size {", "if (offset + len) as u32 > size as u32 {"),
+    (BSPX, "setup: entries not checked", "if offset + len > size {", "if false {"),
+    (BSPX, "setup: last byte refused", "if offset + len > size {", "if offset + len >= size {"),
+    (BSPX, "setup: 32-bit offsets on win64", "i64::from(u32::from_le_bytes(entry.offset))",
+     "i64::from(i32::from_le_bytes(entry.offset))"),
+    (BSPX, "setup: bad keeps the directory", "if offset + len > size {",
+     "if offset + len > size { (*bx).dir = dir; (*bx).numlumps = count as c_int;"),
+    (BSPX, "find: prefix match", " && (name.len() == NAME_LEN || e.name[name.len()] == 0)", ""),
+    (BSPX, "find: last of a name wins", "entries.iter().find(", "entries.iter().rfind("),
+    (BSPX, "find: empty lumps found", "if size == 0 {", "if false {"),
+    (BSPX, "rgb: any size with a white lump", " || (mono > 0 && size / stride != mono)", ""),
+    (BSPX, "rgb: no white lump refused", "mono > 0 && size / stride != mono", "size / stride != mono"),
+    (BSPX, "mono: ignore blue", "write(r.max(g).max(b))", "write(r.max(g))"),
     (BRUSH, "faces: no bound", "offset >= 0 && offset <= samples as i64 && size <= (samples as i64 - offset) as u64",
      "offset >= 0"),
     (BRUSH, "faces: one style", "width as u64 * height as u64 * maps", "width as u64 * height as u64"),
@@ -824,8 +816,8 @@ MUTANTS = [
      "if (l->filelen) CL_LightRead (&plan, mod_base + l->fileofs, loadmodel->lightdata);"),
     (SVMOD, "server: no setup", "	if (BSPX_Setup (&mod_bspx, buffer, filesize, (const int *) header->lumps,",
      "	if (0 && BSPX_Setup (&mod_bspx, buffer, filesize, (const int *) header->lumps,"),
-    (CMAKE, "cmake: hwsv without bspx.c", "        ${COMMONDIR}/sv_model.c\n        ${COMMONDIR}/bspx.c\n",
-     "        ${COMMONDIR}/sv_model.c\n"),
+    (CMAKE, "cmake: hwsv without common Rust reader", "set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}",
+     "set(RUST_ENGINE_HWSV_FEATURES"),
 ]
 
 
@@ -846,7 +838,7 @@ def main():
             texts = dict(base)
             texts[rel] = base[rel].replace(old, new)
             try:
-                run_all(cc, td, texts)
+                run_all(cc, td, texts, base)
                 blind.append(name)
             except Fail as f:
                 if str(f).startswith("does not build"):

@@ -34,14 +34,12 @@ build() {
     if [[ $target == original ]]; then
         sources+=("$shared/pmove.c" "$shared/pmovetst.c" "$OUT/math/release/libengine_rs.a")
     else
-        flags+=(-DREPLAY)
-        if [[ $port == pmove ]]; then
-            sources+=("$crate/pmove_target.c")
-        else
+        flags+=(-DREPLAY -ffunction-sections -fdata-sections)
+        if [[ $port == pmovetst ]]; then
             # The caller of the isolated query port is still real pmove.c.
             sources+=("$shared/pmove.c")
         fi
-        sources+=("$crate/pmovetst_target.c")
+        sources+=("$crate/world_target.c")
         if [[ ${PM_MUTANT:-0} == 1 ]]; then
             # Only Rust changes inside one private, single-variant OUT.
             if [[ ! -e $OUT/gen_fixtures.o ]]; then

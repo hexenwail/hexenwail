@@ -20,6 +20,7 @@
  */
 
 #include "q_stdinc.h"
+#include "q_endian.h"
 #include "sizebuf.h"
 #include "link_ops.h"
 #include "hashindex.h"
@@ -937,6 +938,15 @@ static void check (const char *what, size_t c, size_t rust)
 
 int main (void)
 {
+	/* COM_ValidateByteorder relies on the Rust probe returning the values
+	 * from this target's system headers, not just a big/little flag. */
+	ByteOrder_Init();
+	check("host_byteorder", BYTE_ORDER, host_byteorder);
+	check("host_bigendian", BYTE_ORDER == BIG_ENDIAN, host_bigendian);
+	check("DetectByteorder", BYTE_ORDER, DetectByteorder());
+	check("BigShort", BYTE_ORDER == BIG_ENDIAN ? 0x1234 : 0x3412, BigShort(0x1234));
+	check("LittleLong", BYTE_ORDER == LITTLE_ENDIAN ? 0x12345678 : 0x78563412, LittleLong(0x12345678));
+
 	SIZE(sizebuf_t, SizeBufC);
 	ALIGN(sizebuf_t, SizeBufC);
 	OFF(sizebuf_t, allowoverflow, SizeBufC, allowoverflow);

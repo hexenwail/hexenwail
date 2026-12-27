@@ -18,6 +18,9 @@ extern void c_SetRoll (float, float);
 #endif
 
 server_t sv;
+#ifndef REPLAY
+areanode_t sv_areanodes[AREA_NODES];
+#endif
 client_t *host_client;
 sv_globals_t sv_globals;
 double realtime, host_frametime;

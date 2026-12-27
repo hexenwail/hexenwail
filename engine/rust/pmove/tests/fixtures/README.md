@@ -11,8 +11,8 @@ Regeneration requires the integrated client (`GLQUAKE`, `H2W_INTEGRATED`)
 and hwsv (`H2W`, `SERVERONLY`) to emit identical text with `-O2
 -fno-fast-math -ffp-contract=off`. `../gen_fixtures.sh --check` audits both
 unless `VARIANT` selects one. `../replay.sh` audits that variant and tests the
-release `RUST_LIB` built with `--features pmove` (including `pmovetst` and
-`msg_io`), linked with `pmove_target.c` and `pmovetst_target.c`. Cargo drives
+release `RUST_LIB` built with `--features pmove,engine_storage` (including
+`pmovetst` and `msg_io`), linked with `world_target.c`. Cargo drives
 the archive in its own native process to keep its panic handler separate
 from the test runtime. The C adapter checks layouts against each target's
 headers; it does not compute movement. The independent Rust free-fall grid
@@ -62,3 +62,19 @@ Each killed the following controls in both variants:
 - Keep a frozen button down.
 - Halve the nudge conversion scale.
 - Apply side input to the flight up vector.
+
+## Server settings and signon (#1746)
+
+Run `nix develop .#rust-harness -c bash scripts/check-rust-hw-movevars.sh`
+from the repository root. `--generate` refreshes `serverdata.txt` from the
+old client reader with only the shared MSG and string ports. The first row
+is the captured protocol-25 signon. Each other row gives protocol, string
+case, number of packet prefixes and a 64-bit FNV-1a fingerprint over every
+prefix in increasing length. It covers both cursors, status, player slot,
+spectator flag, strings, movement bits and client speed and gravity. The
+36,416 prefixes include unsupported versions and truncated fields.
+
+The separate hwsv host emits 4,096 raw movement snapshots. The Rust property
+checks all nine words against the seeded inputs (including signed zero),
+and checks that the tenth word resets entity gravity to one on each map.
+The live comparison passed before retirement.

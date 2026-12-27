@@ -4,7 +4,7 @@ From `engine/rust` in `nix develop .#rust-harness`:
 
 ```sh
 sv_user_hw/tests/gen_fixtures.sh --check
-cargo build --release --offline --features sv_user_hw,vm_callbacks
+cargo build --release --offline --features sv_user_hw,vm_callbacks,engine_storage
 VARIANT=hwsv VM_CALLBACKS=1 RUST_LIB="$PWD/target/release/libengine_rs.a" sv_user_hw/tests/replay.sh
 sv_user_hw/tests/mutants.sh
 ```
@@ -14,11 +14,11 @@ Omit `--check` to regenerate. The audit compiles `tests/sv_user_replay.c`
 carry tools), `hexenworld/shared/pmove.c` and `pmovetst.c` unchanged. Its
 archive enables **only** mathlib and link_ops, shared dependencies of the
 old two-sided test. Both processes use `hexenworld/server/sv_user.c` for
-player storage and `h2shared/world.c` for the area tree. Both use `H2W`,
-`SERVERONLY`, `-O2 -fno-fast-math -ffp-contract=off`.
+player storage. The audit host supplies the area tree; replay uses Rust storage. Both use `H2W`,
+archive's tree. Both use `H2W`, `SERVERONLY`, `-O2 -fno-fast-math -ffp-contract=off`.
 
 `replay.sh` checks the audit first, then drives the supplied release archive
-through the real sv_user_hw, pmove, pmovetst, world and phys adapters. The
+through the real sv_user_hw, world and phys adapters. The
 private Cargo test keeps the engine's panic handler in a child process. It
 checks 160 packets in 82 scripts: the nine duration boundaries crossed with
 eight drop counts, area filtering and capacity, repeated contacts, button

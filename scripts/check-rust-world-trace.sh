@@ -6,7 +6,7 @@
 # hull selection (the box hull, SV_HullForEntity; world_hull.rs), area
 # linking (SV_ClearWorld, SV_LinkEdict, SV_UnlinkEdict; world_link.rs) and
 # moves (SV_Move, SV_PointContents, SV_TestEntityPosition; world_move.rs) --
-# all of world.c's code; what world.c still holds is sv_areanodes' storage --
+# including the area tree (world_area.rs) --
 # and, built on them, sv_move.c's monster movement (SV_CheckBottom,
 # SV_movestep, SV_MoveToGoal; sv_move.rs), which leaves sv_move.c only the
 # sv_debugmovestep diagnostics, and sv_phys.c's base helpers (SV_FlyMove,
@@ -14,8 +14,7 @@
 # SV_PushRotate, SV_Physics_Pusher, HexenWorld's SV_Push; sv_phys_push.rs)
 # client movement (SV_WalkMove, SV_Physics_Client and their helpers;
 # sv_phys_walk.rs) and the movetype dispatch (SV_Physics and the per-movetype
-# physics; sv_phys_move.rs) -- all of sv_phys.c's code; what sv_phys.c still
-# holds is its cvars.
+# physics; sv_phys_move.rs), including the target-specific physics cvars.
 #
 # Each target audits the C records under gcov and independently exercises
 # its production Rust archive on the same scenarios. The HexenWorld build
@@ -30,8 +29,8 @@
 # layouts.
 #
 # The CMake half proves the shared engine build links each exported symbol
-# exactly once per binary, and that neither world.c object still defines any
-# of them.  check-rust-archives.sh holds the error-name split: only hwsv's
+# exactly once per binary without world.c or sv_phys.c objects.
+# check-rust-archives.sh holds the error-name split: only hwsv's
 # archive may reach SV_Error.
 #
 # USAGE
@@ -183,7 +182,7 @@ engine_build=$(rust_gate_engine_build "$work")
 echo "  $engine_build"
 
 echo
-echo "== $step. exactly one definition per binary, none left in world.c =="
+echo "== $step. exactly one definition per binary, no retired world or physics objects =="
 for bin in hexenwail h2ded hwsv; do
 	path="$engine_build/bin/$bin"
 	[ -x "$path" ] || { echo "FAIL: $path was not built" >&2; exit 1; }
@@ -209,23 +208,6 @@ done
 # The -q tests below read nm's output from a variable, never through a pipe:
 # grep -q exits at the match, nm dies of SIGPIPE, and pipefail turns the
 # pipeline false, so a definition went unseen.
-# Each target compiles its own h2shared/world.c with its server headers.
-objects=$(find "$engine_build" -name 'world.c.o' -o -name 'world.c.obj' | sort)
-nobj=$(printf '%s\n' "$objects" | grep -c . || true)
-if [ "$nobj" -lt 3 ]; then
-	echo "FAIL: expected a world.c object per target (3), found $nobj" >&2
-	exit 1
-fi
-while IFS= read -r obj; do
-	syms=$(nm "$obj")
-	for sym in "${symbols[@]}" WackyBugFixer SV_HullForBox SV_CreateAreaNode SV_TouchLinks SV_FindTouchedLeafs SV_ClipMoveToEntity SV_ClipToLinks SV_MoveBounds; do
-		if grep -qE " [Tt] $sym\$" <<<"$syms"; then
-			echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2
-			exit 1
-		fi
-	done
-done <<<"$objects"
-echo "  $nobj world.c object(s): none defines the traces"
 # and every sv_move.c object keeps only the diagnostics
 objects=$(find "$engine_build" -name 'sv_move.c.o' -o -name 'sv_move.c.obj' | sort)
 nobj=$(printf '%s\n' "$objects" | grep -c . || true)
@@ -249,23 +231,11 @@ while IFS= read -r obj; do
 	done
 done <<<"$objects"
 echo "  $nobj sv_move.c object(s): only the sv_debugmovestep diagnostics"
-# and no sv_phys.c object still defines a ported helper
-objects=$(find "$engine_build" -name 'sv_phys.c.o' -o -name 'sv_phys.c.obj' | sort)
-nobj=$(printf '%s\n' "$objects" | grep -c . || true)
-if [ "$nobj" -lt 3 ]; then
-	echo "FAIL: expected an sv_phys.c object per target (3), found $nobj" >&2
-	exit 1
+retired=$(find "$engine_build" \( -name 'world.c.o' -o -name 'world.c.obj' -o -name 'sv_phys.c.o' -o -name 'sv_phys.c.obj' \) -print -quit)
+if [[ -n $retired ]]; then
+    echo "FAIL: retired engine storage still compiled: $retired" >&2
+    exit 1
 fi
-while IFS= read -r obj; do
-	syms=$(nm "$obj")
-	for sym in "${sv_phys_symbols[@]}" SV_FlyExtras SV_Push SV_CheckStuck SV_CheckWater SV_WallFriction SV_TryUnstick SV_WalkMove SV_ProgStartFrame SV_RunEntity SV_RunNewmis; do
-		if grep -qE " [Tt] $sym\$" <<<"$syms"; then
-			echo "FAIL: ${obj#"$engine_build"/} still defines $sym" >&2
-			exit 1
-		fi
-	done
-done <<<"$objects"
-echo "  $nobj sv_phys.c object(s): none defines the ported helpers"
 stray=$(find "$engine_build" -name 'world_trace_*.c.o' -o -name 'world_hull_*.c.o' -o -name 'world_link_*.c.o' -o -name 'world_move_*.c.o' -o -name 'sv_move_*.c.o' -o -name 'sv_phys_*.c.o' -o -name 'c_ref.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {
 	echo "FAIL: $stray harness fixture object(s) in the engine build" >&2
@@ -279,4 +249,4 @@ fi
 echo "PASS: Rust world.c ports (traces, hull selection, area linking, moves), sv_move.c's"
 echo "      monster movement and all of sv_phys.c -- each replay agrees with"
 echo "      its frozen records, every reachable C line ran, each binary links"
-echo "      each symbol once, and no world.c object defines any of them."
+echo "      each symbol once, and no retired world or physics object is built."

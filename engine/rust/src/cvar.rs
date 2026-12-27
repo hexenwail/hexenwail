@@ -75,6 +75,26 @@ pub struct CvarC {
     pub default_string: *mut c_char,
 }
 
+impl CvarC {
+    /// Initial state before registration takes ownership of the string.
+    pub const fn new(
+        name: &'static core::ffi::CStr,
+        string: &'static core::ffi::CStr,
+        flags: c_uint,
+    ) -> Self {
+        Self {
+            name: name.as_ptr(),
+            string: string.as_ptr() as *mut c_char,
+            flags,
+            value: 0.0,
+            integer: 0,
+            callback: None,
+            next: core::ptr::null_mut(),
+            default_string: core::ptr::null_mut(),
+        }
+    }
+}
+
 const PTR_SIZE: usize = core::mem::size_of::<*mut CvarC>();
 const PTR_ALIGN: usize = core::mem::align_of::<*mut CvarC>();
 

@@ -11,6 +11,7 @@
 
 use core::ffi::{c_int, c_long, c_uint, c_void};
 use core::{ptr, slice};
+use crate::bspx::{BSPX_PackedLighting, BSPX_RGBLighting, BSPX_RGBToMono, BSPX_UnpackLighting};
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
@@ -286,15 +287,6 @@ pub unsafe extern "C" fn CL_LightSidecar(
     result
 }
 
-// Shared pure BSPX routines also used by sv_model.c. None allocate, call
-// back into the engine, or raise errors. Negative counts flag bad lengths.
-extern "C" {
-    fn BSPX_RGBLighting(bx: *const c_void, mono: c_long, rgb: *mut *const u8) -> c_long;
-    fn BSPX_PackedLighting(bx: *const c_void, mono: c_long, packed: *mut *const u8) -> c_long;
-    fn BSPX_RGBToMono(rgb: *const u8, mono: *mut u8, count: c_long);
-    fn BSPX_UnpackLighting(data: *const u8, out: *mut u8, count: c_long, mono: c_int);
-}
-
 #[repr(C)]
 pub struct Light {
     data: *const u8,
@@ -320,10 +312,10 @@ pub unsafe extern "C" fn CL_LightPlan(
     };
     if software == 0 || mono == 0 {
         let mut data = ptr::null();
-        let mut n = BSPX_RGBLighting(bx, mono as c_long, &mut data);
+        let mut n = BSPX_RGBLighting(bx.cast(), mono as c_long, &mut data);
         plan.bad_rgb = (n < 0) as c_int;
         if n <= 0 {
-            n = BSPX_PackedLighting(bx, mono as c_long, &mut data);
+            n = BSPX_PackedLighting(bx.cast(), mono as c_long, &mut data);
             plan.bad_packed = (n < 0) as c_int;
             plan.packed = (n > 0) as c_int;
         }

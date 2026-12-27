@@ -2088,42 +2088,28 @@ unsafe fn connectionless_packet() -> VmResult<()> {
 
 // --- slice H4a: the client drop and the frame helpers ------------------------
 
-/// A `cvar_t {name, string, CVAR_NONE}` before registration.
-const fn cvar_none(name: &'static core::ffi::CStr, string: &'static core::ffi::CStr) -> CvarC {
-    CvarC {
-        name: name.as_ptr(),
-        string: string.as_ptr() as *mut c_char,
-        flags: 0,
-        value: 0.0,
-        integer: 0,
-        callback: None,
-        next: core::ptr::null_mut(),
-        default_string: core::ptr::null_mut(),
-    }
-}
-
 /// `cvar_t timeout = {"timeout", "65", CVAR_NONE}`, seconds without any
 /// message; static in the C, exported because sv_main_hw_target.c's I2
 /// table names it, by which SV_InitLocal registers it.
 #[no_mangle]
-pub static mut timeout: CvarC = cvar_none(c"timeout", c"65");
+pub static mut timeout: CvarC = CvarC::new(c"timeout", c"65", 0);
 
 /// `cvar_t zombietime = {"zombietime", "2", CVAR_NONE}`, seconds to sink
 /// messages after disconnect; likewise.
 #[no_mangle]
-pub static mut zombietime: CvarC = cvar_none(c"zombietime", c"2");
+pub static mut zombietime: CvarC = CvarC::new(c"zombietime", c"2", 0);
 
 /// `cvar_t password = {"password", "", CVAR_NONE}`, the password for
 /// entering the game; SV_InitLocal registers it and SVC_DirectConnect reads
 /// it.  Exported as `password'; named apart here because
 /// Rcon_Validate's local of that name may not shadow a static.
 #[export_name = "password"]
-pub static mut PASSWORD: CvarC = cvar_none(c"password", c"");
+pub static mut PASSWORD: CvarC = CvarC::new(c"password", c"", 0);
 
 /// `cvar_t spectator_password = {"spectator_password", "", CVAR_NONE}`, the
 /// password for entering as a spectator; likewise.
 #[export_name = "spectator_password"]
-pub static mut SPECTATOR_PASSWORD: CvarC = cvar_none(c"spectator_password", c"");
+pub static mut SPECTATOR_PASSWORD: CvarC = CvarC::new(c"spectator_password", c"", 0);
 
 /// `EDICT_TO_PROG(e)`: `(byte *)e - (byte *)sv.edicts`, stored to an int.
 #[inline(always)]

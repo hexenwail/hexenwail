@@ -57,6 +57,12 @@ else()
     set(_rust_target_args)
     message(STATUS "Rust engine archives: host target")
 endif()
+# Emscripten otherwise internalizes exported data before wasm-ld sees
+# references from other objects. Keep it through rustc; wasm-ld still GCs
+# unreachable sections in the final link.
+if(RUST_ENGINE_TARGET STREQUAL "wasm32-unknown-emscripten")
+    set(_rust_export_env CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS=-Clink-dead-code=yes)
+endif()
 if(RUST_ENGINE_TARGET MATCHES "msvc$")
     set(_rust_lib_name engine_rs.lib)
 else()
@@ -90,6 +96,7 @@ function(engine_rs_archive variant)
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/rust/${variant}
         COMMAND ${CMAKE_COMMAND} -E env
                 CARGO_HOME=${CMAKE_BINARY_DIR}/rust/cargo-home
+                ${_rust_export_env}
                 CARGO_TARGET_DIR=${_rust_target_dir}
                 ${CARGO_EXECUTABLE} build --release --offline
                 --manifest-path ${RUST_ENGINE_RS_DIR}/Cargo.toml
@@ -102,6 +109,7 @@ function(engine_rs_archive variant)
                 ${RUST_ENGINE_RS_DIR}/build.rs
                 ${RUST_ENGINE_RS_SOURCES}
                 ${UHEXEN2_TOP}/engine/hexenworld/shared/hufffreq.h
+                ${UHEXEN2_TOP}/engine/h2shared/sincos.h
         COMMENT "Building Rust engine archive (${variant}: ${_rust_features})"
         VERBATIM)
     add_custom_target(engine_rs_${variant} DEPENDS ${_rust_lib})

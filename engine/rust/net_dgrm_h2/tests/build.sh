@@ -20,7 +20,7 @@ case $(uname -s) in
     Darwin) gc=-Wl,-dead_strip ;;
     *) gc=-Wl,--gc-sections ;;
 esac
-sources=("$engine/h2shared/sizebuf.c" "$engine/../common/q_endian.c")
+sources=("$engine/h2shared/sizebuf.c")
 case $kind:$mode in
     control:release)
         flags+=(-DCONTROL)
@@ -31,7 +31,8 @@ case $kind:$mode in
 esac
 case $impl in
     original)
-        sources+=("$here/gen_fixtures.c")
+        # Keep fixture generation independent of the Rust archive.
+        sources+=("$here/gen_fixtures.c" "$engine/../common/q_endian.c")
         if [[ $kind == control ]]; then sources+=("$engine/hexen2/net_dgrm.c"); fi ;;
     rust)
         sources+=("$here/${kind}_cases.c" "$engine/rust/net_dgrm_h2_target.c" "${RUST_LIB:?}") ;;

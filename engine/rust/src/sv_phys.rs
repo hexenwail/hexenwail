@@ -56,6 +56,57 @@ use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_Move;
 use crate::world_trace::Trace;
 
+// The engine and registered cvar list share these objects for the process
+// lifetime. Isolated physics hosts provide independent, per-case storage.
+#[cfg(feature = "engine_storage")]
+mod settings {
+    use crate::cvar::CvarC;
+
+    const ADVERTISED: u32 = (1 << 1) | (1 << 2); // CVAR_NOTIFY | CVAR_SERVERINFO
+    const H2_FLAGS: u32 = if cfg!(feature = "world_trace_hw") { 0 } else { ADVERTISED };
+
+    macro_rules! setting {
+        ($name:ident, $value:literal, $flags:expr) => {
+            #[no_mangle]
+            static mut $name: CvarC = CvarC::new(
+                // Both pieces are literals, with exactly one trailing NUL.
+                match core::ffi::CStr::from_bytes_with_nul(concat!(stringify!($name), "\0").as_bytes()) {
+                    Ok(name) => name,
+                    Err(_) => panic!("invalid cvar name"),
+                },
+                $value,
+                $flags,
+            );
+        };
+    }
+
+    setting!(sv_maxvelocity, c"2000", 0);
+    setting!(sv_stopspeed, c"100", 0);
+    setting!(sv_flypitch, c"20", 0);
+    setting!(sv_walkpitch, c"0", 0);
+    setting!(sv_gravity, c"800", H2_FLAGS);
+    setting!(sv_friction, c"4", H2_FLAGS);
+
+    #[cfg(feature = "world_trace_hw")]
+    mod hw {
+        use super::*;
+        setting!(sv_maxspeed, c"360", ADVERTISED);
+        setting!(sv_spectatormaxspeed, c"500", 0);
+        setting!(sv_accelerate, c"10", 0);
+        setting!(sv_airaccelerate, c"0.7", 0);
+        setting!(sv_wateraccelerate, c"10", 0);
+        setting!(sv_waterfriction, c"1", 0);
+    }
+
+    #[cfg(not(feature = "world_trace_hw"))]
+    mod h2 {
+        use super::*;
+        setting!(sv_nostep, c"0", 0);
+        setting!(sv_gameplayfix_elevators, c"1", 1); // CVAR_ARCHIVE
+        setting!(sv_freezenonclients, c"0", 0);
+    }
+}
+
 /// engine/rust/phys_target.h's `phys_target_facts_t`.
 #[repr(C)]
 pub struct PhysTargetFacts {

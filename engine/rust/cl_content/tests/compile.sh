@@ -44,11 +44,11 @@ for renderer in gl gles software; do
         else
             sed -n '/^static bspx_lmlumps_t[[:space:]]*mod_lmlumps;/,/^}/p; /^static void Mod_SetDrawingFlags(/,/^}/p' engine/h2shared/gl_model.c
         fi > "$out/brush_renderer.inc"
-        "$cc" "${flags[@]}" "${strict[@]}" "${defs[@]}" "$src/brush.c" engine/h2shared/{common,bspx}.c \
+        "$cc" "${flags[@]}" "${strict[@]}" "${defs[@]}" "$src/brush.c" engine/h2shared/common.c \
             common/{qsnprint,strlcat}.c "$lib" -lm -o "$out/brush-$renderer"
     fi
 done
 if [[ -n $lib ]]; then
-    "$cc" -std=c11 -Wall -Wextra -Werror -Iengine/h2shared "$src/texture.c" engine/h2shared/bspx.c \
+    "$cc" -std=c11 -Wall -Wextra -Werror -Iengine/h2shared "$src/texture.c" \
         "$lib" -Wl,--gc-sections -lm -o "$out/texture"
 fi

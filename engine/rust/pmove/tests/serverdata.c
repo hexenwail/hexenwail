@@ -10,6 +10,8 @@
 #include "../../../hexenworld/shared/pmove.h"
 
 sizebuf_t net_message;
+#ifdef ORIGINAL
+movevars_t movevars;
 static struct { float maxspeed, entgravity; } hwcl_server_state;
 #define HW_PROTOCOL_VERSION 25
 
@@ -49,15 +51,32 @@ static void original (int hwcl_protocol)
 		hwcl_server_state.entgravity = movevars.entgravity;
 	}
 }
+#endif
+
+static uint64_t hash = UINT64_C(14695981039346656037);
+static void feed (const void *data, size_t len)
+{
+	const unsigned char *bytes = data;
+	while (len--) hash = (hash ^ *bytes++) * UINT64_C(1099511628211);
+}
+
+static void checkpoint (int protocol, int variant, int prefixes)
+{
+	printf ("%d %d %d %016llx\n", protocol, variant, prefixes, (unsigned long long)hash);
+	hash = UINT64_C(14695981039346656037);
+}
 
 /* Stop exactly where the original would disconnect, fail the mount, or
  * clear the map. Compare both cursor positions, not just the final one. */
 static int check (sizebuf_t *buf)
 {
-	int protocol, count = -99, slot = -1, result = 0, ready = 0;
-	char gamedir[MAX_QPATH] = "", level[1024] = "";
+	int protocol, count = -99, result, ready = 0, player = -1, spectator = -1;
+	hwcl_serverdata_t data = {0};
+	float speed = 0, gravity = 0;
 	int header_bytes = 0;
 	memset (&movevars, 0xa5, sizeof(movevars));
+#ifdef ORIGINAL
+	result = 0;
 	hwcl_server_state.maxspeed = hwcl_server_state.entgravity = 0;
 	MSG_BeginReadingFrom (buf);
 	protocol = MSG_ReadLong ();
@@ -65,40 +84,39 @@ static int check (sizebuf_t *buf)
 		count = MSG_ReadLong ();
 		const char *dir = MSG_ReadString ();
 		result = -1;
-		if (!msg_badread && strlen (dir) < sizeof(gamedir)) {
+		if (!msg_badread && strlen (dir) < sizeof(data.gamedir)) {
 			result = 1;
-			q_strlcpy (gamedir, dir, sizeof(gamedir));
+			q_strlcpy (data.gamedir, dir, sizeof(data.gamedir));
 			header_bytes = msg_readcount;
-			slot = MSG_ReadByte ();
-			q_strlcpy (level, MSG_ReadString (), sizeof(level));
+			int slot = MSG_ReadByte ();
+			q_strlcpy (data.levelname, MSG_ReadString (), sizeof(data.levelname));
 			original (protocol);
 			ready = !msg_badread;
+			if (ready) { player = slot & 127; spectator = slot >> 7; }
+			speed = hwcl_server_state.maxspeed;
+			gravity = hwcl_server_state.entgravity;
 		}
 	}
-	movevars_t expected = movevars;
-	int cursor = msg_readcount;
-	qboolean bad = msg_badread;
-
+#else
 	MSG_BeginReadingFrom (buf);
-	memset (&movevars, 0xa5, sizeof(movevars));
-	hwcl_serverdata_t data;
-	int version, serial = -99;
-	float speed = 0, gravity = 0;
-	if (HWCL_ReadServerHeader (&data, &version, &serial) != result ||
-	    version != protocol || serial != count)
-		return 1;
+	result = HWCL_ReadServerHeader (&data, &protocol, &count);
 	if (result == 1) {
-		if (msg_readcount != header_bytes || msg_badread)
-			return 2;
-		if (HWCL_ReadServerPlayer (&data, version, &speed, &gravity) != ready ||
-		    strcmp (data.gamedir, gamedir) || strcmp (data.levelname, level))
-			return 3;
-		if (ready && (data.player != (slot & 127) || data.spectator != (slot >> 7)))
-			return 4;
+		if (msg_badread) return 1;
+		header_bytes = msg_readcount;
+		ready = HWCL_ReadServerPlayer (&data, protocol, &speed, &gravity);
+		if (ready) { player = data.player; spectator = data.spectator; }
 	}
-	return (memcmp (&movevars, &expected, sizeof(expected)) ||
-		cursor != msg_readcount || bad != msg_badread ||
-		speed != hwcl_server_state.maxspeed || gravity != hwcl_server_state.entgravity) ? 5 : 0;
+#endif
+	int fields[] = { protocol, count, result, header_bytes, ready, player, spectator, msg_readcount, msg_badread };
+	feed (fields, sizeof(fields));
+	if (result == 1) {
+		feed (data.gamedir, strlen(data.gamedir) + 1);
+		feed (data.levelname, strlen(data.levelname) + 1);
+	}
+	feed (&movevars, sizeof(movevars));
+	feed (&speed, sizeof(speed));
+	feed (&gravity, sizeof(gravity));
+	return 0;
 }
 
 int main (void)
@@ -119,6 +137,7 @@ int main (void)
 		return 1;
 	}
 
+	checkpoint (25, -1, 1);
 	/* Distinct little-endian words include a NaN and signed zero. */
 	const byte movement[] = {
 		0,0,0x48,0x44, 0,0,0xc8,0x42, 0,0,0xa0,0x43, 0,0,0xfa,0x43,
@@ -147,8 +166,8 @@ int main (void)
 					return 1;
 				}
 			}
+			checkpoint (protocols[i], (int)j, buf.cursize + 1);
 		}
 	}
-	puts ("HW serverdata: 24/25/26/100 and unsupported protocols matched C at every prefix");
 	return 0;
 }

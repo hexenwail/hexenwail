@@ -826,11 +826,9 @@ set(CLIENT_SOURCES
     ${COMMONDIR}/texteff.c
 )
 
-# Shared storage, diagnostics and cvars for the Rust world and physics ports.
+# Monster movement diagnostics; the world and physics state lives in Rust.
 set(SERVER_PHYSICS_SOURCES
-    ${COMMONDIR}/world.c
     ${COMMONDIR}/sv_move.c
-    ${COMMONDIR}/sv_phys.c
 )
 
 # Server and common sources
@@ -860,14 +858,12 @@ set(COMMON_SOURCES
     ${COMMONDIR}/debuglog.c
     ${COMMONDIR}/host_string.c
     # The BSPX lump directory every BSP loader reads (#1304 L4).
-    ${COMMONDIR}/bspx.c
     ${COMMONDIR}/cfgfile.c
     ${COMMONDIR}/common.c
     ${COMMONDIR}/sys_exedir.c
     ${COMMONDIR}/sys_fopen.c
     # From common directory
     ${UHEXEN2_SHARED}/qsnprint.c
-    ${UHEXEN2_SHARED}/q_endian.c
     # hashindex, mathlib, sizebuf, link_ops, msg_io, wad, strlcpy, strlcat and
     # crc come from the Rust engine archive; see "Rust engine archive" below.
 )
@@ -1090,7 +1086,7 @@ endif()
 # #233 selects per-target archives so a port may use symbols that exist only
 # in its target, without forcing C shims to own an entire source file.
 set(RUST_ENGINE_COMMON_FEATURES
-    pr_exec_live
+    pr_exec_live engine_storage byteorder bspx
     hashindex mathlib sizebuf crc link_ops msg_io strlcpy strlcat
     cvar zone cmd quakefs world_trace world_hull world_link world_move sv_move sv_phys sv_phys_push sv_phys_walk sv_phys_move)
 if(WIN32)
@@ -1310,12 +1306,6 @@ function(engine_rs_attach tgt variant)
     if(net_udp_h2 IN_LIST ARGN OR net_win_h2 IN_LIST ARGN)
         target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/net_udp_h2_target.c)
     endif()
-
-    # rustc emits the archive's exported statics as local symbols on wasm32,
-    # so there the C owns their storage.  See the file's header.
-    if(EMSCRIPTEN)
-        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/wasm_globals.c)
-    endif()
 endfunction()
 
 # Combine all sources
@@ -1333,8 +1323,6 @@ endif()
 if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
     set(HW_CLIENT_NET_SOURCES
         ${ENGINE_TOP}/hexen2/cl_hw.c
-        ${RUST_ENGINE_RS_DIR}/pmove_target.c
-        ${RUST_ENGINE_RS_DIR}/pmovetst_target.c
     )
     # net_udp.c and net_chan.c are not compiled here: HexenWorld's transport
     # and its channel layer are ported.  The transport's C-visible storage and
@@ -1802,7 +1790,6 @@ else()
 
     set(HWSV_SOURCES
         # portable bits shared with every other target
-        ${UHEXEN2_SHARED}/q_endian.c
         ${UHEXEN2_SHARED}/qsnprint.c
         # h2shared, compiled here with -DH2W.  cvar.c, zone.c and cmd.c are not
         # compiled: all three are ported and live in the Rust archive, and none
@@ -1814,7 +1801,6 @@ else()
         ${COMMONDIR}/miniz.c
         ${COMMONDIR}/host_string.c
         ${COMMONDIR}/sv_model.c
-        ${COMMONDIR}/bspx.c
         ${SERVER_PHYSICS_SOURCES}
         ${COMMONDIR}/pr_cmds.c
         ${COMMONDIR}/pr_edict.c
@@ -1829,9 +1815,7 @@ else()
         # the transport and the channel: net_udp.c and net_chan.c are not
         # compiled here. Only NET_SendPacket and the variadic
         # Netchan_OutOfBandPrint still need plain names for C callers.
-        ${RUST_ENGINE_RS_DIR}/pmove_target.c
         ${RUST_ENGINE_RS_DIR}/sv_user_hw_target.c
-        ${RUST_ENGINE_RS_DIR}/pmovetst_target.c
         # the server proper
         # sv_effect.c is engine/rust/src/sv_effect_hw.rs (#1153)
         ${RUST_ENGINE_RS_DIR}/sv_effect_hw_target.c

@@ -12,7 +12,7 @@ Regeneration requires equal integrated client (`GLQUAKE`, `H2W_INTEGRATED`)
 and hwsv (`H2W`, `SERVERONLY`) output at `-O2 -fno-fast-math -ffp-contract=off`.
 `../gen_fixtures.sh --check` audits both unless `VARIANT` selects one.
 `../replay.sh` audits that variant and runs release Cargo tests against
-`RUST_LIB` built with `--features pmovetst`, `pmovetst_target.c` and the real
+`RUST_LIB` built with `--features pmovetst`, `world_target.c` and the real
 C movement caller. The caller keeps its target's native model layout and
 checks the exported Rust layouts. Cargo drives it as a process, separate
 from the test runtime. Rust independently checks 112 sweeps against the

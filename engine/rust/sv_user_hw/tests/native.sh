@@ -27,10 +27,10 @@ esac
 sources=("$here/gen_fixtures.c")
 case $port in
     sv_user_hw)
-        sources+=("$server/sv_user.c" "$engine/h2shared/world.c")
+        sources+=("$server/sv_user.c")
         original=("$here/sv_user_replay.c" "$shared/pmove.c" "$shared/pmovetst.c")
         dependencies=mathlib,link_ops
-        adapters=("$rust/"{sv_user_hw,pmove,pmovetst,world,phys}_target.c)
+        adapters=("$rust/"{sv_user_hw,world,phys}_target.c)
         property=subdivision ;;
     sv_multicast_hw)
         # original.c strips c_ from __func__ in diagnostics.

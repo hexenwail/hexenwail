@@ -4,7 +4,7 @@
 
 Three parts, each against the code as written:
 
-  loader    gl_model.c's Mod_LoadDeluxemap, lifted out with the real bspx.c
+  loader    gl_model.c's Mod_LoadDeluxemap, lifted out with the Rust readers
             and compiled under AddressSanitizer, every file it is offered in
             a heap block of exactly its size: maps/NAME.lux, luxs/NAME.lux,
             maps/NAME.dlit and the BSPX LIGHTINGDIR lump are tried in that
@@ -54,10 +54,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-from test_bspx import base_bsp, block, build_readers, TEXTURE, Fail, ASAN_ENV  # noqa: E402
+from test_bspx import base_bsp, block, build_readers, BSPX, BSPXH, TEXTURE, Fail, ASAN_ENV  # noqa: E402
 
-BSPXC = "engine/h2shared/bspx.c"
-BSPXH = "engine/h2shared/bspx.h"
 GLMOD = "engine/h2shared/gl_model.c"
 GLMODH = "engine/h2shared/gl_model.h"
 RSURF = "engine/hexen2/gl_rsurf.c"
@@ -73,7 +71,7 @@ RMAIN = "engine/hexen2/gl_rmain.c"
 RMISC = "engine/hexen2/gl_rmisc.c"
 USAGE = "USAGE.md"
 EXTENDED = ".github/workflows/extended.yml"
-FILES = (BSPXC, BSPXH, TEXTURE, GLMOD, GLMODH, RSURF, MATERIAL, WORLDINC, SWORLD, SOPAQUE, UNIFC, SHADERC,
+FILES = (BSPX, BSPXH, TEXTURE, GLMOD, GLMODH, RSURF, MATERIAL, WORLDINC, SWORLD, SOPAQUE, UNIFC, SHADERC,
          SHADERH, TEXBINDH, RMAIN, RMISC, USAGE, EXTENDED)
 
 SAN = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
@@ -395,9 +393,8 @@ def loader_cases():
 def check_loader(cc, td, texts):
     g = texts[GLMOD]
     src = LOADER_SHIM + block(g, "static void Mod_LoadDeluxemap (", GLMOD) + LOADER_DRIVER
-    (Path(td) / "bspx.c").write_text(texts[BSPXC])
     (Path(td) / "bspx.h").write_text(texts[BSPXH])
-    exe = build(cc, td, "deluxe_loader", src, [str(Path(td) / "bspx.c"), *build_readers(td, texts)])
+    exe = build(cc, td, "deluxe_loader", src, build_readers(td, texts))
     cases = loader_cases()
     inp = Path(td) / "loader.bin"
     inp.write_bytes(struct.pack("<I", len(cases)) + b"".join(loader_case_bytes(c) for _, c in cases))
@@ -720,7 +717,7 @@ def check_pins(texts):
 # ---------------------------------------------------------------------------
 
 PARTS = [
-    ("loader", (BSPXC, BSPXH, GLMOD, TEXTURE), check_loader),
+    ("loader", (BSPX, BSPXH, GLMOD, TEXTURE), check_loader),
     ("atlas", (RSURF, GLMODH), check_atlas),
 ]
 

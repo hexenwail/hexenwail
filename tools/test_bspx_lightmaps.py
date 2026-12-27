@@ -4,7 +4,7 @@
 The per-face lightmap lumps, read as FTEQW reads them (Ironwail reads none).
 Four parts, each against the code as written:
 
-  lumps     engine/h2shared/bspx.c's BSPX_LightmapLumps and BSPX_FaceLightmap,
+  lumps     engine/rust/src/bspx.rs's BSPX_LightmapLumps and BSPX_FaceLightmap,
             compiled alone under AddressSanitizer, each test BSP in a heap
             block of exactly its size and the lump under test last in it, so
             a read past a lump is a crash.  Against a Python oracle: each lump
@@ -58,10 +58,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 from test_bspx import (base_bsp, block, Fail, ASAN_ENV, BRUSH, BRUSHH,  # noqa: E402
-                       brush_lighting_api, build_readers)
+                       BSPX, BSPXH, brush_lighting_api, build_readers)
 
-BSPXC = "engine/h2shared/bspx.c"
-BSPXH = "engine/h2shared/bspx.h"
 GLMOD = "engine/h2shared/gl_model.c"
 GLMODH = "engine/h2shared/gl_model.h"
 RSURF = "engine/hexen2/gl_rsurf.c"
@@ -70,7 +68,7 @@ PROBEH = "engine/h2shared/gl_lightprobe.h"
 PROBET = "engine/tests/lightprobe_test.c"
 USAGE = "USAGE.md"
 EXTENDED = ".github/workflows/extended.yml"
-FILES = (BSPXC, BSPXH, BRUSH, BRUSHH, GLMOD, GLMODH, RSURF, RLIGHT, PROBEH, PROBET, USAGE, EXTENDED)
+FILES = (BSPX, BSPXH, BRUSH, BRUSHH, GLMOD, GLMODH, RSURF, RLIGHT, PROBEH, PROBET, USAGE, EXTENDED)
 
 
 def read(rel):
@@ -103,7 +101,7 @@ def run(cmd, what, env=None):
 SAN = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 
 # ---------------------------------------------------------------------------
-# lumps: bspx.c on its own
+# lumps: bspx.rs on its own
 
 LUMP_DRIVER = r"""
 #include <stdio.h>
@@ -355,12 +353,12 @@ def lump_cases():
 def check_lumps(cc, td, texts):
     d = Path(td) / "lumps"
     d.mkdir(exist_ok=True)
-    (d / "bspx.c").write_text(texts[BSPXC])
     (d / "bspx.h").write_text(texts[BSPXH])
     (d / "drv.c").write_text(LUMP_DRIVER)
     exe = d / "drv"
     run([cc, "-std=gnu11", "-O1", "-g", "-w"] + SAN +
-        ["-I", str(d), "-o", str(exe), str(d / "drv.c"), str(d / "bspx.c")], "does not build: bspx.c")
+        ["-I", str(d), "-o", str(exe), str(d / "drv.c"), *build_readers(d, {BSPX: texts[BSPX]})],
+        "does not build: BSPX lightmap lumps")
     cases = lump_cases()
     blob = bytearray(struct.pack("<I", len(cases)))
     for lumps, numfaces in cases:
@@ -728,12 +726,11 @@ def check_loader(cc, td, texts):
              block(g, "static void Mod_SetupBSPXLightmaps (", GLMOD),
              block(header, "static byte *Mod_FaceSamples (", BRUSHH),
              block(header, "static void Mod_FaceLighting (", BRUSHH)]
-    (d / "bspx.c").write_text(texts[BSPXC])
     (d / "bspx.h").write_text(texts[BSPXH])
     (d / "t.c").write_text(LOADER_SHIM.replace("@MSURFLM@", msurflm(texts)) + "\n".join(parts) + LOADER_DRIVER)
     exe = d / "t"
     run([cc, "-std=gnu11", "-O1", "-g", "-w"] + SAN + ["-I", str(d), "-o", str(exe), str(d / "t.c"),
-                                                        str(d / "bspx.c"), *build_readers(d, texts), "-lm"], "does not build: brush lighting")
+                                                        *build_readers(d, texts), "-lm"], "does not build: brush lighting")
     out = run([str(exe)], "gl_model.c face lighting", ASAN_ENV)
     expect("ok" in out, "gl_model.c face lighting:\n" + out)
 
@@ -1113,8 +1110,8 @@ def check_pins(texts):
 # ---------------------------------------------------------------------------
 
 PARTS = [
-    ("lumps", (BSPXC, BSPXH), check_lumps),
-    ("loader", (BSPXC, BSPXH, BRUSH, BRUSHH, GLMOD, GLMODH), check_loader),
+    ("lumps", (BSPX, BSPXH), check_lumps),
+    ("loader", (BSPX, BSPXH, BRUSH, BRUSHH, GLMOD, GLMODH), check_loader),
     ("render", (RSURF, GLMODH), check_render),
     ("probe", (GLMODH, RLIGHT, PROBEH, PROBET), check_probe),
 ]
@@ -1130,33 +1127,27 @@ def run_all(cc, td, texts, base=None):
 
 
 MUTANTS = [
-    # bspx.c
-    (BSPXC, "lumps: sizes in 32 bits", "	if (count <= 0 || (long long)size != count * each)",
-     "	if (count <= 0 || size != (long)(int)(count * each))"),
-    (BSPXC, "lumps: any size", "	if (count <= 0 || (long long)size != count * each)\n	{\n		*bad = 1;",
-     "	if (count <= 0)\n	{\n		*bad = 1;"),
-    (BSPXC, "lumps: styles any size", "	if (count <= 0 || size % (count * bytes) || size / (count * bytes) > 255)",
-     "	if (count <= 0)"),
-    (BSPXC, "lumps: bad shift keeps offsets", "		mask |= BSPX_BAD_LMSHIFT;\n		lm->offsets = NULL;\n", "		mask |= BSPX_BAD_LMSHIFT;\n"),
-    (BSPXC, "lumps: bad shift keeps styles", "		lm->offsets = NULL;\n		lm->styles = NULL;\n", "		lm->offsets = NULL;\n"),
-    (BSPXC, "lumps: LMSTYLE wins", "	lm->styles = BSPX_StylesLump (bx, \"LMSTYLE16\", numfaces, 2, &perface, &bad);",
-     "	lm->styles = NULL; bad = 0;"),
-    (BSPXC, "lumps: no fallback from a bad LMSTYLE16", "	else\n	{\n		lm->styles = BSPX_StylesLump (bx, \"LMSTYLE\"",
-     "	else if (!(mask & BSPX_BAD_LMSTYLE))\n	{\n		lm->styles = BSPX_StylesLump (bx, \"LMSTYLE\""),
-    (BSPXC, "face: LMSHIFT wins over decoupled", "	if (lm->decoupled)\n	{\n		const unsigned char	*d",
-     "	if (lm->decoupled && !lm->shifts)\n	{\n		const unsigned char	*d"),
-    (BSPXC, "face: 0xffffffff is an offset", "		out->lightofs = ofs == 0xffffffffu ? -1 : (long long)ofs;",
-     "		out->lightofs = (long long)ofs;"),
-    (BSPXC, "face: decoupled offset signed", "		out->lightofs = ofs == 0xffffffffu ? -1 : (long long)ofs;",
-     "		out->lightofs = (int)ofs;"),
-    (BSPXC, "face: vecs misread", "				out->vecs[i][j] = BSPX_ReadFloat (d + 8 + (i * 4 + j) * 4);",
-     "				out->vecs[i][j] = BSPX_ReadFloat (d + 8 + (j * 2 + i) * 4);"),
-    (BSPXC, "face: styles stride", "			(long long)face * lm->stylesperface * lm->stylebytes;",
-     "			(long long)face * 4 * lm->stylebytes;"),
-    (BSPXC, "face: styles past 255 kept", "			if (st >= 255)\n			{\n				st = 255;\n				ended = 1;\n			}",
-     "			if (st == 255 || st == 0xffff)\n			{\n				st = 255;\n				ended = 1;\n			}"),
-    (BSPXC, "face: styles go on past the end", "			if (!ended && i < lm->stylesperface)", "			if (i < lm->stylesperface)"),
-    (BSPXC, "face: reads past the face's styles", "			if (!ended && i < lm->stylesperface)", "			if (!ended)"),
+    # bspx.rs
+    (BSPX, "lumps: sizes in 32 bits", "count.checked_mul(each)", "Some((count * each) as i32 as i64)"),
+    (BSPX, "lumps: any size", "count.checked_mul(each) != Some(size as i64)", "count <= 0"),
+    (BSPX, "lumps: styles any size", "stride <= 0 || size % stride != 0 || size / stride > 255", "stride <= 0"),
+    (BSPX, "lumps: bad shift keeps offsets", "lm.offsets = ptr::null();", ""),
+    (BSPX, "lumps: bad shift keeps styles", "lm.styles = ptr::null();", ""),
+    (BSPX, "lumps: LMSTYLE wins", 'b"LMSTYLE16".as_slice()', 'b"IGNORED".as_slice()'),
+    (BSPX, "lumps: no fallback from a bad LMSTYLE16", "mask |= BAD_STYLE;\n            continue;",
+     "mask |= BAD_STYLE;\n            break;"),
+    (BSPX, "face: LMSHIFT wins over decoupled", "if !lm.decoupled.is_null() {",
+     "if !lm.decoupled.is_null() && lm.shifts.is_null() {"),
+    (BSPX, "face: 0xffffffff is an offset", "if offset == u32::MAX { -1 } else { i64::from(offset) }",
+     "i64::from(offset)"),
+    (BSPX, "face: decoupled offset signed", "if offset == u32::MAX { -1 } else { i64::from(offset) }",
+     "i64::from(offset as i32)"),
+    (BSPX, "face: vecs misread", "(i * 4 + j) * 4", "(j * 2 + i) * 4"),
+    (BSPX, "face: styles stride", "face * per_face * lm.stylebytes", "face * 4 * lm.stylebytes"),
+    (BSPX, "face: styles past 255 kept", "if value >= 255 {", "if value == 255 || value == u16::MAX {"),
+    (BSPX, "face: styles go on past the end", "if value >= 255 {\n                break;",
+     "if value >= 255 {\n                continue;"),
+    (BSPX, "face: reads past the face's styles", ".take(per_face)", ""),
     # brush.rs
     (BRUSH, "extents: vanilla grid always", "let unit = (1 << shift) as f64;", "let unit = 16.0;"),
     (BRUSH, "extents: limit at 16 units", "(s >> shift) + 1 <= limit", "(s >> 4) + 1 <= limit"),

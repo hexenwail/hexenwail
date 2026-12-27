@@ -16,6 +16,9 @@ check_port() {
 	for variant in "$@"; do
 		features=$feature
 		case $feature in
+			pmove|sv_user_hw) features+=,engine_storage ;;
+		esac
+		case $feature in
 			net_dgrm_control) runner=$crate/net_dgrm_h2/tests/replay_control.sh ;;
 			*) runner=$crate/$feature/tests/replay.sh ;;
 		esac
