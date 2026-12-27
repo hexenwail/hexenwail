@@ -78,7 +78,7 @@ file(GLOB RUST_ENGINE_RS_SOURCES CONFIGURE_DEPENDS
     ${RUST_ENGINE_RS_DIR}/src/*/*.rs
     ${RUST_ENGINE_RS_DIR}/*/src/*.rs)
 
-# --offline is deliberate. Each variant has an isolated Cargo target dir: a
+# Each variant has an isolated Cargo target dir: a
 # parallel build cannot overwrite another variant's libengine_rs.a (nor race
 # Cargo's fingerprint/lock). Native and cross builds still use the C target's
 # triple. No --all-features: target-only symbols must stay out of other bins.
@@ -91,23 +91,59 @@ function(engine_rs_archive variant)
         set(_rust_out_dir ${_rust_target_dir}/release)
     endif()
     string(JOIN "," _rust_features ${ARGN})
+    set(_cargo_config --offline)
+    set(_manifest ${RUST_ENGINE_RS_DIR}/Cargo.toml)
+    set(_archive_name ${_rust_lib_name})
+    set(_cargo_features ${_rust_features})
+    if("audio_runtime" IN_LIST ARGN)
+        # The audio crate is the final staticlib. Cargo forwards engine-rs/*
+        # to its path dependency and supplies std exactly once.
+        set(_manifest ${RUST_ENGINE_RS_DIR}/audio/Cargo.toml)
+        string(REPLACE engine_rs engine_audio _archive_name ${_rust_lib_name})
+        set(_features ${ARGN})
+        list(REMOVE_ITEM _features mp3)
+        list(TRANSFORM _features PREPEND "engine-rs/")
+        if("mp3" IN_LIST ARGN)
+            list(APPEND _features mp3)
+        endif()
+        string(JOIN "," _cargo_features ${_features})
+        if(DEFINED ENV{HEXENWAIL_AUDIO_CONFIG})
+            set(_cargo_config --offline --config "$ENV{HEXENWAIL_AUDIO_CONFIG}")
+        else()
+            # Plain CMake uses Cargo's normal registry/cache. Flatpak supplies
+            # an offline directory source in the engine build tree.
+            unset(_cargo_config)
+        endif()
+    endif()
+    if("debuglog" IN_LIST ARGN)
+        # Match the HW_GIT_VERSION selected for the engine, including the
+        # no-Git case where quakedef.h supplies HW_BASE_VERSION instead.
+        set(_rust_version_env "HW_GIT_VERSION=")
+        if(GIT_RESULT EQUAL 0 AND GIT_VERSION)
+            set(_rust_version_env "HW_GIT_VERSION=${GIT_VERSION}")
+        endif()
+        set(_rust_version_header ${UHEXEN2_TOP}/engine/hexen2/quakedef.h)
+    endif()
     add_custom_command(
         OUTPUT ${_rust_lib}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/rust/${variant}
         COMMAND ${CMAKE_COMMAND} -E env
-                CARGO_HOME=${CMAKE_BINARY_DIR}/rust/cargo-home
                 ${_rust_export_env}
+                ${_rust_version_env}
                 CARGO_TARGET_DIR=${_rust_target_dir}
-                ${CARGO_EXECUTABLE} build --release --offline
-                --manifest-path ${RUST_ENGINE_RS_DIR}/Cargo.toml
+                ${CARGO_EXECUTABLE} build --release --locked ${_cargo_config}
+                --manifest-path ${_manifest}
                 ${_rust_target_args}
-                --no-default-features --features ${_rust_features}
+                --no-default-features --features ${_cargo_features}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${_rust_out_dir}/${_rust_lib_name} ${_rust_lib}
+                ${_rust_out_dir}/${_archive_name} ${_rust_lib}
         DEPENDS ${RUST_ENGINE_RS_DIR}/Cargo.toml
                 ${RUST_ENGINE_RS_DIR}/Cargo.lock
+                ${RUST_ENGINE_RS_DIR}/audio/Cargo.toml
+                ${RUST_ENGINE_RS_DIR}/audio/Cargo.lock
                 ${RUST_ENGINE_RS_DIR}/build.rs
                 ${RUST_ENGINE_RS_SOURCES}
+                ${_rust_version_header}
                 ${UHEXEN2_TOP}/engine/hexenworld/shared/hufffreq.h
                 ${UHEXEN2_TOP}/engine/h2shared/conchars_yellow.h
                 ${UHEXEN2_TOP}/engine/h2shared/sincos.h

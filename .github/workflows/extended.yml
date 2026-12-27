@@ -421,7 +421,7 @@ jobs:
       - name: Build the shared Rust rendering policy for native fixtures
         run: |
           nix develop -c cargo build --release --offline --manifest-path engine/rust/Cargo.toml \
-            --features render_frame,render_vis,render_state,texteff,reflection,draw_charset \
+            --features render_frame,render_vis,render_state,texteff,reflection,draw_charset,lightmap_policy \
             --target-dir "$RUNNER_TEMP/renderer"
           echo "RENDER_LIB=$RUNNER_TEMP/renderer/release/libengine_rs.a" >> "$GITHUB_ENV"
 
@@ -579,7 +579,7 @@ jobs:
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined,float-cast-overflow \
             -fno-sanitize-recover=all -o soft_lightmap_test engine/tests/soft_lightmap_test.c \
-            engine/hexen2/r_main.c engine/h2shared/{r_surf,d_surf,r_dlightmark,mathlib}.c "$RENDER_LIB" -lm
+            engine/hexen2/r_main.c engine/h2shared/{r_surf,d_surf,mathlib}.c "$RENDER_LIB" -lm
           ./soft_lightmap_test
 
       - name: Test map lighting rates, interpolation and steady levels
@@ -588,7 +588,7 @@ jobs:
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
             -fno-sanitize-recover=all -o lightstyles_test engine/tests/lightstyles_test.c \
-            engine/h2shared/r_lightstyles.c engine/hexen2/cl_parse.c -lm
+            engine/hexen2/cl_parse.c "$RENDER_LIB" -lm
           ./lightstyles_test
 
       - name: Restore map visibility after switching off r_novis in place

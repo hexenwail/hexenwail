@@ -37,6 +37,7 @@ static struct { int integer; } r_simd = {1};
 #endif
 #include "model.c"
 #include "r_dlightmark.h"
+const dlightmark_layout_t r_dlightmark_layout = DLIGHTMARK_LAYOUT;
 #include "texteff.h"
 #include "quake_effects.h"
 
@@ -313,14 +314,13 @@ def main():
         exe = Path(tmp) / "torch"
         src.write_text(HARNESS + helpers + cast_light(client) + wall + RELINK)
         subprocess.run(["cargo", "build", "--manifest-path", "engine/rust/Cargo.toml",
-                        "--offline", "--release", "--features", "cl_content,cl_entities",
+                        "--offline", "--release", "--features", "cl_content,cl_entities,lightmap_policy",
                         "--target-dir", tmp], check=True, cwd=ROOT)
         subprocess.run([os.environ.get("CC", "cc"), "-std=gnu11", "-DWEBSOFT",
                         "-DWEBQUAKE", "-DNO_SPLASHES", "-Iengine/hexen2",
                         "-Iengine/h2shared", "-Icommon", "-ffunction-sections",
                         "-fdata-sections", "-Wl,--gc-sections", str(src),
                         "engine/hexen2/r_soft_web.c", "engine/h2shared/common.c",
-                        "engine/h2shared/r_dlightmark.c",
                         str(Path(tmp) / "release/libengine_rs.a"), "-lm",
                         "-o", str(exe)], check=True, cwd=ROOT)
         subprocess.run([str(exe)], check=True)

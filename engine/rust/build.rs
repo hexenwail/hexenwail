@@ -28,6 +28,9 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    if env::var_os("CARGO_FEATURE_DEBUGLOG").is_some() {
+        engine_versions(&Path::new(&manifest_dir).join("../hexen2/quakedef.h"));
+    }
     // engine/rust is the manifest dir for the engine archive; the test-only
     // host crate engine/rust/huffman reuses this script (build = "../build.rs")
     // and sits one level deeper, so look for the header from both.
@@ -45,6 +48,29 @@ fn main() {
     {
         emit_table(&Path::new(&manifest_dir).join("../h2shared/sincos.h"), true);
     }
+}
+
+// Keep qconsole.log's banner in sync with the startup console. Resolve the
+// fixed %4.2f at build time; the logger needs neither varargs nor float I/O.
+fn engine_versions(header: &Path) {
+    println!("cargo:rerun-if-changed={}", header.display());
+    println!("cargo:rerun-if-env-changed=HW_GIT_VERSION");
+    let source = fs::read_to_string(header).expect("read Hexen II quakedef.h");
+    let define = |name: &str| {
+        source.lines().find_map(|line| {
+            let mut fields = line.split_whitespace();
+            if fields.next() == Some("#define") && fields.next() == Some(name) {
+                fields.next()
+            } else {
+                None
+            }
+        }).unwrap_or_else(|| panic!("missing {name} in {}", header.display()))
+    };
+    let git = env::var("HW_GIT_VERSION").unwrap_or_default();
+    let version = if git.is_empty() { define("HW_BASE_VERSION").trim_matches('"') } else { &git };
+    let engine: f64 = define("ENGINE_VERSION").parse().expect("numeric ENGINE_VERSION");
+    println!("cargo:rustc-env=HW_VERSION={version}");
+    println!("cargo:rustc-env=ENGINE_VERSION={engine:4.2}");
 }
 
 // Inky's artwork and the stock glyph hashes have one checked-in data

@@ -16,4 +16,4 @@ msg_io = []
 c-oracle = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("zone", "cmd", "quakefs", "net_udp_hw", "cvar", "strlcpy"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cl_demo", "hwsv_target", "sys_unix_hw", "zone", "cmd", "quakefs", "net_udp_hw", "cvar", "strlcpy"))'] }

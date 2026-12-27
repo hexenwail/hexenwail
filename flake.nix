@@ -61,6 +61,17 @@
         # it is configured through emcmake.
         rustWasm = (rust-overlay.lib.mkRustBin { } pkgs).fromRustupToolchainFile
           ./engine/rust/rust-toolchain.toml;
+        # Keep Cargo offline for native, cross and browser builds. Only the
+        # audio-enabled client resolves crates outside the source tree.
+        audioVendor = pkgs.rustPlatform.importCargoLock {
+          lockFile = ./engine/rust/audio/Cargo.lock;
+        };
+        audioConfig = pkgs.writeText "hexenwail-audio.toml" ''
+          [source.crates-io]
+          replace-with = "locked-audio"
+          [source.locked-audio]
+          directory = "${audioVendor}"
+        '';
 
         # Version: extracted from engine/hexen2/quakedef.h HW_BASE_VERSION
         version = let
@@ -281,6 +292,7 @@
             inherit version;
 
             src = filteredSrc;
+            HEXENWAIL_AUDIO_CONFIG = audioConfig;
 
             nativeBuildInputs = with pkgs; [
               cmake
@@ -1435,6 +1447,7 @@
             name = "hexenwail-win64-${version}";
 
             src = filteredSrc;
+            HEXENWAIL_AUDIO_CONFIG = audioConfig;
 
             # glslang is the build machine's (pkgs, not pkgsCross64): the
             # SDL_GPU backend's SPIR-V is compiled at build time and linked
@@ -1703,6 +1716,7 @@
             inherit version;
 
             src = filteredSrc;
+            HEXENWAIL_AUDIO_CONFIG = audioConfig;
 
             nativeBuildInputs = with pkgs; [
               emscripten
@@ -2251,7 +2265,8 @@ Licenses:
 - licenses/LICENSE.drmingw       Dr. MinGW crash handler (LGPL-2.1+)
 - licenses/LICENSE.libdwarf      libdwarf, via Dr. MinGW (LGPL-2.1+)
 - licenses/LICENSE.zlib          zlib, via Dr. MinGW (Zlib)
-- dr_mp3, dr_flac, dr_wav are public domain (dr_libs by David Reid)
+- dr_flac is public domain (dr_libs by David Reid)
+- WAV and MPEG audio: Symphonia (MPL-2.0, https://github.com/pdeljanov/Symphonia)
 
 Built with Nix flakes
 EOF
@@ -2342,6 +2357,7 @@ EOF
         };
 
         devShells.default = pkgs.mkShell {
+          HEXENWAIL_AUDIO_CONFIG = audioConfig;
           # Built from the engine package: inputsFrom pulls in its
           # buildInputs and nativeBuildInputs, so the shell can no longer
           # drift from the package when a dependency is added to one and
@@ -2409,6 +2425,7 @@ EOF
         # working spelling of the same shell.
         devShells.wasm = import ./shell-wasm.nix {
           inherit pkgs;
+          inherit audioConfig;
           rustToolchain = rustWasm;
         };
 

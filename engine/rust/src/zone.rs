@@ -29,11 +29,7 @@
 //    channel; there is no NULL to check except where the C itself returns one
 //    (Hunk_HighAllocName on exhaustion, Cache_Check for an empty entry).
 //
-// 4. The target configuration comes from outside.  One archive serves all three
-//    binaries while ZONE_DEFSIZE, the secondary zone, the cache API and the
-//    dedicated flag differ between them, so the module asks
-//    engine/rust/zone_target.c -- the per-target shim decided on #233 -- rather
-//    than assuming.  Two consequences are load-bearing and easy to get wrong:
+// 4. Select pool sizes and cache registration per binary. Two consequences:
 //    Cache_Init must run even where the cache is unused, or the Cache_FreeLow
 //    call sites in Hunk_AllocName would read uninitialised list heads; and the
 //    "flush" command is registered only where the target has the cache API,
@@ -52,27 +48,14 @@
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-//============================================================================
-// the target configuration, from engine/rust/zone_target.c
-//============================================================================
+pub(crate) const MAIN_BYTES: c_int = if crate::CLIENT { 2 << 20 } else { 1 << 20 };
+pub(crate) const SECONDARY_BYTES: c_int = if crate::CLIENT { 0x40000 } else { 0 };
 
-extern "C" {
-    /// `ZONE_DEFSIZE` as the target compiled it: 2 MB for the client, 1 MB
-    /// under SERVERONLY.
-    fn Zone_TargetDefSize() -> c_int;
-
-    /// `SECZONE_SIZE` as the target compiled it: 0x40000 for the client, 0
-    /// (the block compiled out) under SERVERONLY.
-    fn Zone_TargetSecSize() -> c_int;
-
-    /// Non-zero where the target compiled the cache API in -- and therefore
-    /// where the C registers the "flush" command.
-    fn Zone_TargetHasCache() -> c_int;
-
-    /// The live dedicated flag.  The client reads its isDedicated variable
-    /// (set from -dedicated before Memory_Init runs); the SERVERONLY targets
-    /// answer 1, because hwsv's isDedicated is a macro and not a symbol.
-    fn Zone_TargetDedicated() -> c_int;
+// Only the graphical executable can change modes via -dedicated. In hwsv
+// isDedicated is a C macro, not a symbol.
+pub(crate) unsafe fn dedicated() -> bool {
+    extern "C" { static isDedicated: c_int; }
+    !crate::CLIENT || isDedicated != 0
 }
 
 //============================================================================
@@ -1181,7 +1164,7 @@ pub unsafe extern "C" fn Memory_Init(buf: *mut c_void, size: c_int) {
      * behaviour matches the C's no-op macro. */
     cache_init();
 
-    let mut zonesize = Zone_TargetDefSize();
+    let mut zonesize = MAIN_BYTES;
 
     let p = COM_CheckParm(c"-zone".as_ptr());
     if p != 0 && p < (*host_parms).argc - 1 {
@@ -1190,18 +1173,10 @@ pub unsafe extern "C" fn Memory_Init(buf: *mut c_void, size: c_int) {
 
     memory_init_zone(MAINZONE.as_ptr(), Z_MAINZONE, ZMAGIC, zonesize);
 
-    let secsize = Zone_TargetSecSize();
-    if secsize > 0 {
-        let mut zonesize = 0;
-        if Zone_TargetDedicated() == 0 {
-            zonesize += secsize;
-        }
-        if zonesize > 0 {
-            memory_init_zone(SEC_ZONE.as_ptr(), Z_SECZONE, ZMAGIC2, zonesize);
-        }
+    if SECONDARY_BYTES > 0 && !dedicated() {
+        memory_init_zone(SEC_ZONE.as_ptr(), Z_SECZONE, ZMAGIC2, SECONDARY_BYTES);
     }
-
-    if Zone_TargetHasCache() != 0 {
+    if crate::CLIENT {
         Cmd_AddCommand(c"flush".as_ptr(), Some(Cache_Flush));
     }
 }

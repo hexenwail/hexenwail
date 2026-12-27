@@ -16,6 +16,7 @@ pub mod strlcat;
 pub mod quakefs;
 #[path = "../../src/quakestore.rs"]
 pub mod quakestore;
+const CLIENT: bool = true;
 #[path = "../../src/zone.rs"]
 pub mod zone;
 #[path = "../../src/cvar.rs"]

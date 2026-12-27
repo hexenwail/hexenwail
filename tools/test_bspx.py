@@ -93,7 +93,7 @@ def build_readers(td, texts):
     """Compile the actual readers, including any Rust mutant, once per change."""
     parts = []
     if BRUSH in texts:
-        parts.append("mod brush_types {\n%s\n}\n" % read("engine/rust/src/brush_types.rs"))
+        parts.append("pub mod brush_types {\n%s\n}\n" % read("engine/rust/src/brush_types.rs"))
     for rel in (BSPX, TEXTURE, BRUSH):
         if rel in texts:
             parts.append("mod %s {\n%s\n}\n" % (Path(rel).stem, texts[rel]))

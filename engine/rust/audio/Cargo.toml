@@ -1,0 +1,21 @@
+[package]
+name = "engine-audio"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Only sound-enabled clients link std and the media libraries. The root
+# manifest remains usable offline by all servers and isolated replay hosts.
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+mp3 = ["symphonia/mpa"]
+
+[dependencies]
+engine-rs = { path = "..", features = ["audio_runtime", "quakefs"] }
+symphonia = { version = "=0.5.5", default-features = false, features = ["wav", "aiff", "pcm", "adpcm"] }
+
+[profile.release]
+panic = "abort"

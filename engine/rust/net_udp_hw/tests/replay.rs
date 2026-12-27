@@ -26,6 +26,7 @@ use net_udp_hw::{
     HWNET_CompareBaseAdr as NET_CompareBaseAdr, HWNET_GetPacket as NET_GetPacket,
     HWNET_Init as NET_Init, HWNET_SendPacket as NET_SendPacket, HWNET_Shutdown as NET_Shutdown,
     HWNET_StringToAdr as NET_StringToAdr, NetAdrC as Address,
+    FROM as net_from, LOCAL as net_local_adr, LOOPBACK as net_loopback_adr, MESSAGE as net_message,
 };
 #[cfg(feature = "c-oracle")]
 use std::ffi::{c_int, c_long, c_void};
@@ -43,6 +44,7 @@ struct Address {
     pad: u16,
 }
 const LIMIT: usize = 7500 + 9;
+#[cfg(feature = "c-oracle")]
 extern "C" {
     static mut net_local_adr: Address;
     static mut net_from: Address;

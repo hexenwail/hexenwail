@@ -132,6 +132,7 @@ efrag_t		cl_efrags[MAX_EFRAGS];
 entity_t	cl_entities[MAX_EDICTS];
 entity_t	cl_static_entities[MAX_STATIC_ENTITIES];
 lightstyle_t	cl_lightstyle[MAX_LIGHTSTYLES];
+const double *const r_lightstyle_time = &cl.time;	/* client clock for R_AnimateLight */
 dlight_t	cl_dlights[MAX_DLIGHTS];
 
 int		cl_numvisedicts;

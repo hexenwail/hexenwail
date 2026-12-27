@@ -19,7 +19,7 @@ a non-ASCII install directory fails, or opens some other file.  This pins:
   - Sys_GetExeDir uses the W calls and CP_UTF8; no Windows C adapter calls
     an ANSI-macro file API. scripts/check-rust-sys-win.sh exercises basedir
     and the strict UTF-8 / ANSI fallback against the three C originals;
-  - the open/stat/third-party stragglers: qconsole.log (debuglog.c), the Maps
+  - the open/stat/third-party stragglers: qconsole.log (debuglog.rs), the Maps
     menu's resume stat (menu.c), SF_FileExists (soundfont.c), and the paths
     handed to libTiMidity, which opens with the ANSI fopen (snd_timidity.c);
   - the differential harnesses that compile cmd.c and quakefs.c define the
@@ -47,7 +47,7 @@ SYS_WIN = (
     "engine/hexenworld/server/sys_win.c",
     "engine/rust/sys_win_target.h",
 )
-DEBUGLOG = "engine/h2shared/debuglog.c"
+DEBUGLOG = "engine/rust/src/debuglog.rs"
 MENU = "engine/hexen2/menu.c"
 SOUNDFONT = "engine/h2shared/soundfont.c"
 TIMIDITY = "engine/h2shared/snd_timidity.c"
@@ -60,8 +60,6 @@ HARNESSES = (
 VENDORED = {
     "engine/h2shared/stb_image.h",
     "engine/h2shared/stb_image_write.h",
-    "engine/h2shared/dr_wav.h",
-    "engine/h2shared/dr_mp3.h",
     "engine/h2shared/dr_flac.h",
 }
 # Host-side test programs: they run on Linux CI, never ship.
@@ -206,8 +204,8 @@ def check(src):
         f.append("%s: ANSI %s(, use the W form" % (HELPER, m.group(1)))
 
     # 5. the stragglers
-    body = c_block(strip_c(src.get(DEBUGLOG, "")), "void LOG_Init (")
-    if body is None or "Sys_open (logfilename," not in body or re.search(r"(?<![\w])open\s*\(", body):
+    body = c_block(strip_rs(src.get(DEBUGLOG, "")), "fn LOG_Init(")
+    if body is None or "Sys_open(path.as_ptr().cast()," not in body or re.search(r"\b_?open\s*\(", body):
         f.append("%s: qconsole.log is not opened through Sys_open" % DEBUGLOG)
     body = c_block(strip_c(src.get(MENU, "")), "static void M_Maps_OpenSkill (")
     if body is None or "Sys_FileMTime (info, &mtime)" not in body or re.search(r"(?<![\w])stat\s*\(", body):
@@ -281,7 +279,7 @@ MUTANTS = [
     ("exe dir is ANSI",
      lambda s: sub(s, HELPER, "GetModuleFileNameW(null_mut(), wide,", "GetModuleFileName(null_mut(), dst,")),
     ("qconsole.log opened with the ANSI open",
-     lambda s: sub(s, DEBUGLOG, "Sys_open (logfilename,", "open (logfilename,")),
+     lambda s: sub(s, DEBUGLOG, "Sys_open(path.as_ptr().cast(),", "open(path.as_ptr().cast(),")),
     ("Maps menu stats the ANSI path",
      lambda s: sub(s, MENU, "Sys_FileMTime (info, &mtime) == 0", "stat (info, &mtime) == 0")),
     ("SF_FileExists stats the ANSI path",

@@ -14,7 +14,7 @@ fn main() {
     let files = if cfg!(feature = "c-oracle") {
         &["../../hexenworld/shared/net_udp.c"][..]
     } else {
-        &["../net_udp_socket_target.c", "../net_udp_hw_target.c"][..]
+        &["../net_udp_socket_target.c"][..]
     };
     native::link(files);
 }

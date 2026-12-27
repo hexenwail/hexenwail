@@ -23,6 +23,10 @@ macro_rules! vm_export {
     };
 }
 
+const CLIENT: bool = cfg!(feature = "client");
+const HWSV: bool = cfg!(feature = "h2w");
+const MUSIC: bool = CLIENT;
+
 #[path = "../../src/byteorder.rs"] mod byteorder;
 #[path = "../../src/cmd.rs"] mod cmd;
 #[path = "../../src/crc.rs"] mod crc;

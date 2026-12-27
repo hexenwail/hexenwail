@@ -13,7 +13,6 @@ cp -r "$rust"/src .
 cp "$rust"/{build.rs,Cargo.toml,Cargo.lock} .
 mkdir tests
 cp "$rust"/tests/hw_replay{,_build}.rs tests/
-ln -s "$rust"/net_chan_target.c .
 export CARGO_TARGET_DIR=$work/target
 if [[ ${1:-} == -- ]]; then
     shift
@@ -55,7 +54,7 @@ mutant ring 's/\& (MAX_LATENT - 1);/\& (MAX_LATENT - 2);/'
 mutant clear 's/cleartime +=/cleartime -=/'
 mutant old 's/if sequence <=/if sequence </'
 mutant drops 's/drop_count += 1/drop_count += 2/'
-mutant net-drop 's/TargetDrop() = drop/TargetDrop() = 0/'
+mutant net-drop 's/NET_DROP = drop/NET_DROP = 0/'
 mutant release 's/if reliable_ack ==/if reliable_ack !=/'
 mutant accept 's/good_count += 1/good_count += 0/'
 mutant latency 's/OLD_AVG: f64 = 0.99/OLD_AVG: f64 = 0.98/'

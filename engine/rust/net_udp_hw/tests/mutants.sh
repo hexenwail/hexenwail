@@ -13,7 +13,7 @@ cp -r "$rust"/src .
 cp "$rust"/{build.rs,Cargo.toml,Cargo.lock} .
 mkdir tests
 cp "$rust"/tests/hw_replay{,_build}.rs tests/
-ln -s "$rust"/{net_udp_hw_target.c,net_udp_socket_target.c} .
+ln -s "$rust"/net_udp_socket_target.c .
 export CARGO_TARGET_DIR=$work/target
 if [[ ${1:-} == -- ]]; then
     shift
@@ -48,9 +48,9 @@ mutant port 's/(atoi(copy.as_ptr().add(i + 1)) as u16).to_be()/(atoi(copy.as_ptr
 mutant formatting 's/let s = (\&raw mut BASE_STRING)/let s = (\&raw mut ADR_STRING)/'
 mutant boundary 's/if ret as usize == MAX_UDP_PACKET/if ret as usize > MAX_UDP_PACKET/'
 mutant message 's/cursize = outlen;/cursize = outlen + 1;/'
-mutant sender 's/sockadr_to_netadr(\&from, NetUDP_TargetFrom());/sockadr_to_netadr(\&from, NetUDP_TargetLocalAdr());/'
+mutant sender 's/sockadr_to_netadr(\&from, \&raw mut FROM);/sockadr_to_netadr(\&from, \&raw mut LOCAL);/'
 mutant loopback 's/127, 0, 0, 1/127, 0, 0, 2/'
 mutant send 's/^            outlen,$/            outlen - 1,/'
 mutant readable 's/NetUDP_WaitReadable(NET_SOCKET, sec, usec)/NetUDP_WaitReadable(NET_SOCKET, sec, usec) + 1/'
 mutant rebind 's/address.sin_port = (port as u16).to_be();/address.sin_port = 0;/'
-mutant drained '/if err == sys::EWOULDBLOCK_ERR {/a\                (*NetUDP_TargetMessageBuf()).cursize = 0;'
+mutant drained '/if err == sys::EWOULDBLOCK_ERR {/a\                MESSAGE.cursize = 0;'

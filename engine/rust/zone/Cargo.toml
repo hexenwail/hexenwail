@@ -7,10 +7,6 @@ description = "Test-only host for the two zone.c fixture variants"
 publish = false
 autotests = false
 
-[lib]
-test = false
-doctest = false
-
 [[test]]
 name = "client"
 

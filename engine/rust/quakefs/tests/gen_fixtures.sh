@@ -12,9 +12,14 @@ trap 'rm -rf "$work"' EXIT
 demo=${QF_DEMO:-$(nix build ../..#demodata --no-link --print-out-paths)/share/hexenwail}
 demo=$(realpath -e "$demo")
 # Only the substrate: the archive must not contain the Rust filesystem.
-cargo build --release --offline --target-dir "$work/target" \
-    --features zone,hashindex,cvar,cmd,info_str,sizebuf,byteorder,crc,strlcpy,strlcat
 for arm in client serveronly h2w; do
+    case $arm in
+        client) target=snd_mix ;;
+        serveronly) target=h2ded_target ;;
+        h2w) target=hwsv_target ;;
+    esac
+    cargo build --release --offline --target-dir "$work/target" \
+        --features "zone,hashindex,cvar,cmd,info_str,sizebuf,byteorder,crc,strlcpy,strlcat,$target"
     mkdir "$work/$arm"
     ln -s "$demo" "$work/$arm/demo"
     bash "$here/native.sh" "$arm" "$work/$arm" "$work/target/release/libengine_rs.a"

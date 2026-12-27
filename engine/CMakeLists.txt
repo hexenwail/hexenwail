@@ -27,7 +27,7 @@ option(USE_DEBUGINFO "Release build, but keep DWARF so crashes can be backtraced
 option(USE_SOUND "Enable sound support" ON)
 option(USE_ALSA "Enable ALSA audio (Linux)" ON)
 option(USE_CODEC_VORBIS "Enable Ogg Vorbis codec" ON)
-option(USE_CODEC_MP3 "Enable MP3 codec (dr_mp3)" ON)
+option(USE_CODEC_MP3 "Enable MP3 codec (Symphonia)" ON)
 option(USE_CODEC_FLAC "Enable FLAC codec" ON)
 option(USE_CODEC_XMP "Enable tracker music via libxmp" ON)
 option(USE_CODEC_UMX "Enable Unreal UMX container support" ON)
@@ -626,7 +626,7 @@ if(NOT EMSCRIPTEN)
             set(USE_ALSA_FOUND ON)
         endif()
 
-        # MP3: uses built-in dr_mp3 (no external library needed)
+        # MP3 and WAV: linked into the Rust client archive.
         # FLAC: uses built-in dr_flac (no external library needed)
 
         # m and dl
@@ -674,8 +674,8 @@ if(NOT EMSCRIPTEN AND (PKG_CONFIG_FOUND OR WIN32))
         set(USE_CODEC_OPUS OFF)
     endif()
 endif()
-# MP3/FLAC/UMX are deliberately not listed: dr_mp3/dr_flac are header-only and
-# UMX is built in, so they have no external dev files that can go missing.
+# MP3/FLAC/UMX are deliberately not listed: MP3 is in the Rust archive,
+# dr_flac is header-only and UMX is built in.
 
 #============================================================================
 # Source Files
@@ -695,9 +695,7 @@ set(GL_RENDERER_SOURCES
     # From h2shared
     ${COMMONDIR}/gl_refrag.c
     ${COMMONDIR}/gl_rlight.c
-    ${COMMONDIR}/r_lightstyles.c
     ${COMMONDIR}/r_dlightvis.c
-    ${COMMONDIR}/r_dlightmark.c
     ${COMMONDIR}/gl_sky.c
     ${COMMONDIR}/gl_screen.c
     ${COMMONDIR}/gl_warp.c
@@ -762,9 +760,7 @@ set(SOFT_RENDERER_SOURCES
     ${COMMONDIR}/r_edge.c
     ${COMMONDIR}/r_efrag.c
     ${COMMONDIR}/r_light.c
-    ${COMMONDIR}/r_lightstyles.c
     ${COMMONDIR}/r_dlightvis.c
-    ${COMMONDIR}/r_dlightmark.c
     ${COMMONDIR}/r_sky.c
     ${COMMONDIR}/r_sprite.c
     ${COMMONDIR}/r_surf.c
@@ -834,16 +830,12 @@ set(COMMON_SOURCES
     # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
     ${ENGINE_TOP}/hexen2/net_main.c
     ${ENGINE_TOP}/rust/net_dgrm_h2_target.c
-    # From h2shared.  cvar.c, zone.c and cmd.c are not compiled here: all three
-    # are ported, and the C originals are now only differential harness
-    # fixtures.  The per-target constants and predicates the ports need come
-    # from engine/rust/{zone,cmd}_target.c, which each target compiles itself.
+    # Command and allocator policy is compiled into each Rust target.
     ${SERVER_PHYSICS_SOURCES}
     ${COMMONDIR}/pr_cmds.c
     ${COMMONDIR}/pr_edict.c
     ${COMMONDIR}/pr_exec.c
     ${COMMONDIR}/miniz.c
-    ${COMMONDIR}/debuglog.c
     ${COMMONDIR}/common.c
     # From common directory
     ${UHEXEN2_SHARED}/qsnprint.c
@@ -860,8 +852,6 @@ if(USE_SOUND)
         ${COMMONDIR}/snd_dma.c
         ${COMMONDIR}/snd_mix.c
         ${COMMONDIR}/snd_mem.c
-        ${COMMONDIR}/snd_wave.c
-        ${COMMONDIR}/snd_mp3tag.c
         ${COMMONDIR}/bgmusic.c
         ${COMMONDIR}/snd_codec.c
     )
@@ -873,7 +863,6 @@ if(USE_SOUND)
     endif()
 
     if(USE_CODEC_MP3)
-        list(APPEND SOUND_SOURCES ${COMMONDIR}/snd_mp3.c)
         add_definitions(-DUSE_CODEC_MP3)
     endif()
 
@@ -1079,7 +1068,7 @@ endif()
 # terminate on VM failure; neither needs the client's return bridge.
 set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2 cl_string texteff game_rules draw_charset)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content)
-list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis render_state platform_input platform_web)
+list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis lightmap_policy render_state platform_input platform_web)
 if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
     list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window reflection)
 else()
@@ -1092,7 +1081,10 @@ if("GL_DLSYM" IN_LIST CLIENT_DEFINITIONS)
     endif()
 endif()
 if(USE_SOUND)
-    list(APPEND RUST_ENGINE_CLIENT_FEATURES snd_mix snd_playback platform_audio)
+    list(APPEND RUST_ENGINE_CLIENT_FEATURES snd_mix snd_playback platform_audio audio_runtime)
+    if(USE_CODEC_MP3)
+        list(APPEND RUST_ENGINE_CLIENT_FEATURES mp3)
+    endif()
     if(USE_ALSA_FOUND)
         list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_alsa)
     endif()
@@ -1116,7 +1108,7 @@ list(APPEND RUST_ENGINE_H2DED_FEATURES h2ded_target)
 # server and h2ded.  hwsv's server is HexenWorld's own sv_main.c.
 # Slice D (connect/signon) rides along with C (datagrams): each needs only
 # sv_main_sound/sv_main_ents, and both share sv_main_target.c.
-set(RUST_ENGINE_H2_SERVER_FEATURES cfgfile localization sv_main_sound sv_main_ents sv_main_datagram sv_main_connect)
+set(RUST_ENGINE_H2_SERVER_FEATURES debuglog cfgfile localization sv_main_sound sv_main_ents sv_main_datagram sv_main_connect)
 # E1 / slice E: the extended inventory, worldspawn sky, level name and
 # savegame helpers (sv_main_inv.rs); sv_main_target.c again.
 list(APPEND RUST_ENGINE_H2_SERVER_FEATURES sv_main_inv)
@@ -1221,13 +1213,8 @@ function(engine_rs_attach tgt variant)
     file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/rust/link-libraries-${tgt}.txt
         CONTENT "$<TARGET_PROPERTY:${tgt},LINK_LIBRARIES>\n")
 
-    # The per-target shims still provide C-variadic entry points and target
-    # facts (including H2W_INTEGRATED's names); archives cannot replace those
-    # ABI or compile-time decisions.  zone_target.h stays the source of zone
-    # constants shared with zone.c.
+    # Remaining target facts and variadic entry points.
     target_sources(${tgt} PRIVATE
-        ${RUST_ENGINE_RS_DIR}/zone_target.c
-        ${RUST_ENGINE_RS_DIR}/cmd_target.c
         ${RUST_ENGINE_RS_DIR}/quakefs_target.c
         # The two C-variadic entry points, FS_ResolveCasePath (struct dirent),
         # and QuakeFS_TargetHostError, whose C name differs per build: H2W has
@@ -1236,13 +1223,6 @@ function(engine_rs_attach tgt variant)
         # The home folder, registry keys and ProgramData the Steam, GOG and
         # Epic Quake lookup starts from (quakestore.rs, #1186).
         ${RUST_ENGINE_RS_DIR}/quakefs_store.c
-        # HexenWorld transport storage and the remaining plain NET_SendPacket
-        # call from hwsv's C send path (the client uses the HWNET_ prefix).
-        ${RUST_ENGINE_RS_DIR}/net_udp_hw_target.c
-        # The same for the channel layer: net_drop under each target's name,
-        # the NOT_DEMOPLAYBACK predicate (cls exists in no dedicated binary),
-        # and the C-variadic Netchan_OutOfBandPrint.  See the file's header.
-        ${RUST_ENGINE_RS_DIR}/net_chan_target.c
         # The layouts hull selection reads -- edict_t, entvars_t, qmodel_t,
         # server_t -- are each target's own; this fills world_hull.rs's
         # table of offsets from them.  See world_target.h.
@@ -1307,12 +1287,7 @@ if(USE_HEXENWORLD_CLIENT AND NOT EMSCRIPTEN)
     set(HW_CLIENT_NET_SOURCES
         ${ENGINE_TOP}/hexen2/cl_hw.c
     )
-    # net_udp.c and net_chan.c are not compiled here: HexenWorld's transport
-    # and its channel layer are ported.  The transport's C-visible storage and
-    # hwsv's NET_SendPacket come from engine/rust/net_udp_hw_target.c, and
-    # the channel's net_drop, its NOT_DEMOPLAYBACK predicate and its variadic
-    # Netchan_OutOfBandPrint from engine/rust/net_chan_target.c, both of which
-    # this target compiles itself.
+    # The Rust transport and channel use separate names from Hexen II.
     # Each target's archive contains the Huffman codec, which allocates its
     # tree with malloc in both the client and hwsv (the H2W_INTEGRATED C arm).
     list(APPEND CLIENT_DEFINITIONS H2W_INTEGRATED)
@@ -1633,6 +1608,9 @@ elseif(WIN32)
         winmm
         shell32     # CommandLineToArgvW
     )
+    if(USE_SOUND)
+        target_link_libraries(${EXECUTABLE_NAME} PRIVATE userenv bcrypt ntdll)
+    endif()
 
     # Target codec packages discovered via pkg-config.
     if(USE_CODEC_VORBIS AND VORBIS_FOUND)
@@ -1673,7 +1651,7 @@ elseif(UNIX)
         target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${VORBIS_LIBRARIES})
         target_include_directories(${EXECUTABLE_NAME} PRIVATE ${VORBIS_INCLUDE_DIRS})
     endif()
-    # FLAC/MP3: dr_flac/dr_mp3 are built-in, no external libraries to link
+    # FLAC/MP3: built in; no external libraries to link
     if(USE_CODEC_XMP AND XMP_FOUND)
         target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${XMP_LIBRARIES})
         target_include_directories(${EXECUTABLE_NAME} PRIVATE ${XMP_INCLUDE_DIRS})
@@ -1784,12 +1762,7 @@ else()
     set(HWSV_SOURCES
         # portable bits shared with every other target
         ${UHEXEN2_SHARED}/qsnprint.c
-        # h2shared, compiled here with -DH2W.  cvar.c, zone.c and cmd.c are not
-        # compiled: all three are ported and live in the Rust archive, and none
-        # of them has an H2W arm that changes what is compiled into this target
-        # (cmd.c's H2W arm only selects a diagnostic).  The per-target values and
-        # predicates the ports need come from engine/rust/{zone,cmd}_target.c,
-        # which this target compiles with -DSERVERONLY.
+        # The Rust archive selects the dedicated HexenWorld policy.
         ${COMMONDIR}/common.c
         ${COMMONDIR}/miniz.c
         ${COMMONDIR}/sv_model.c
@@ -1799,9 +1772,7 @@ else()
         ${COMMONDIR}/pr_exec.c
         # HexenWorld's own shared layer.  info_str and huffman, like the
         # h2shared ports above, come from the Rust engine archive, and so do
-        # the transport and the channel: net_udp.c and net_chan.c are not
-        # compiled here. Only NET_SendPacket and the variadic
-        # Netchan_OutOfBandPrint still need plain names for C callers.
+        # the transport and channel, including their storage.
         ${RUST_ENGINE_RS_DIR}/sv_user_hw_target.c
         # the server proper
         # sv_effect.c is engine/rust/src/sv_effect_hw.rs (#1153)

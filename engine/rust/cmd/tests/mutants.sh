@@ -11,7 +11,7 @@ mkdir -p "$work/engine/rust/cmd/tests"
 ln -s "$rust"/../../{common,scripts} "$work/"
 ln -s "$rust"/../{hexen2,hexenworld,h2shared} "$work/engine/"
 cd "$work/engine/rust"
-ln -s "$rust"/{vm_disposition.h,cmd_target.c,pr_boundary} .
+ln -s "$rust"/{vm_disposition.h,pr_boundary} .
 cp -R "$rust"/{src,Cargo.toml,build.rs} .
 cp -R "$here"/. cmd/tests/
 export CARGO_TARGET_DIR="$work/target"
@@ -32,7 +32,7 @@ replay() {
 }
 
 if [[ $# == 0 ]]; then
-    cp -R "$here"/../{Cargo.toml,build.rs,src} cmd/
+    cp -R "$here"/../{Cargo.toml,build.rs} cmd/
     run=(replay)
 else
     [[ $1 == -- && $# -gt 1 ]] || { echo "usage: $0 [-- command ...]" >&2; exit 2; }
@@ -57,9 +57,9 @@ mutants=(
     'drop legacy entry|s/gl_ztrick/gl_unused/'
     'alias query diagnostic|s/No alias named/No such alias/'
     'wrong alias value|s/let mut i: c_int = 2;/let mut i: c_int = 3;/'
-    'client lists on servers|s/if Cmd_TargetHasClientLists\(\) != 0/if true/'
+    'client lists on servers|s/if crate::CLIENT \{\n        Cmd_AddCommand/if true {\n        Cmd_AddCommand/'
     'HW null callback diagnostic|s/has NULL handler function/has no handler/'
-    'forget built-in startup|s/if Cmd_TargetHasBuiltinStartupScript\(\) != 0/if false/'
+    'forget built-in startup|s/if crate::CLIENT\n        && FS_FileExists/if false\n        && FS_FileExists/'
     'wrong retail view|s/viewsize 110/viewsize 100/'
     'wrong config migration version|s/bgm_cfgversion 0/bgm_cfgversion 1/'
     'ignore callback cancellation|s/crate::vm_callback::status\(Cmd_TryInvoke\(f\)\)\?;/let _ = Cmd_TryInvoke(f);/'

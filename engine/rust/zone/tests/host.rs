@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#[path = "../../src/strlcpy.rs"]
-mod strlcpy;
-
 // Include at module scope so the host can identify the three static pointers
 // in a snapshot and read high usage without freeing a live temp allocation.
 include!("../../src/zone.rs");
@@ -15,5 +12,5 @@ pub unsafe fn high_usage() -> i32 {
 }
 
 pub unsafe fn target() -> [i32; 4] {
-    [Zone_TargetDefSize(), Zone_TargetSecSize(), Zone_TargetHasCache(), Zone_TargetDedicated()]
+    [MAIN_BYTES, SECONDARY_BYTES, crate::CLIENT as i32, dedicated() as i32]
 }
