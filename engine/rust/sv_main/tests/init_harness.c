@@ -840,9 +840,7 @@ int main (int argc, char **argv)
 		return 2;
 
 	/* the layouts the Rust reads must be this build's */
-	if (SvMainInit_TargetFacts.localmodel_size != sizeof (localmodels[0]) ||
-	    SvMainInit_TargetFacts.max_models != MAX_MODELS ||
-	    SvMainInit_TargetFacts.server_size != sizeof (server_t))
+	if (SvMainInit_TargetFacts.server_size != sizeof (server_t))
 	{
 		fprintf (stderr, "harness bug: sv_main_target.c's facts disagree with this build\n");
 		return 2;

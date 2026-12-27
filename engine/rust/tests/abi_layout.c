@@ -474,7 +474,6 @@ RUST_ACCESSOR(SvMainSpawnFacts_offsetof_texture_height)
  * cvar pointers */
 RUST_ACCESSOR(SvMainInitFacts_sizeof)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_fs_userdir)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_localmodel_size)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_server_size)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_server_signon)
 /* slice G1: sv_ents_hw.rs's facts table, size_ts then ints */
@@ -902,7 +901,6 @@ int main (void)
 	/* slice F */
 	SIZE(sv_main_init_facts_t, SvMainInitFacts);
 	OFF(sv_main_init_facts_t, fs_userdir, SvMainInitFacts, fs_userdir);
-	OFF(sv_main_init_facts_t, localmodel_size, SvMainInitFacts, localmodel_size);
 	OFF(sv_main_init_facts_t, server_size, SvMainInitFacts, server_size);
 	OFF(sv_main_init_facts_t, server_signon, SvMainInitFacts, server_signon);
 	/* slice G1 */

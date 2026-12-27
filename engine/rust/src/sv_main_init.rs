@@ -61,12 +61,13 @@
 //
 //   * sprintf (localmodels[i], "*%i", i) overruns the 8-byte name for an i
 //     of seven digits or more.  MAX_MODELS is 2048, so the C never does; the
-//     port aborts before writing a name that would not fit.
+//     port checks the slot capacity at compile time.
 //   * pr_functions[e->v.think] (touch, use) with an index outside the progs'
 //     functions reads out of bounds in the C.  The engine's progs loader and
 //     QuakeC only store valid function numbers there; the port indexes the
 //     same way and reads the same byte.
 
+use crate::server_client_h2::{localmodels, map};
 use crate::server_client_h2::{PRINT_DIAG_SYS, PRINT_NORMAL, PRINT_SAFE, PRINT_TERMONLY};
 use crate::server_client_h2::{
     PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UH2_114, PROTOCOL_UQE_113,
@@ -81,10 +82,8 @@ use crate::cvar::CvarC;
 #[repr(C)]
 pub struct SvMainInitFacts {
     pub client_build: c_int,
-    pub max_models: c_int,
     pub hw_version_num: c_int,
     pub fs_userdir: c_int,
-    pub localmodel_size: usize,
     pub server_size: usize,
     pub server_static_size: usize,
     pub client_size: usize,
@@ -105,10 +104,6 @@ accessor!(SvMainInitFacts_sizeof, core::mem::size_of::<SvMainInitFacts>());
 accessor!(
     SvMainInitFacts_offsetof_fs_userdir,
     core::mem::offset_of!(SvMainInitFacts, fs_userdir)
-);
-accessor!(
-    SvMainInitFacts_offsetof_localmodel_size,
-    core::mem::offset_of!(SvMainInitFacts, localmodel_size)
 );
 accessor!(
     SvMainInitFacts_offsetof_server_size,
@@ -197,7 +192,6 @@ extern "C" {
     fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
     fn fclose(stream: *mut c_void) -> c_int;
 
-    fn abort() -> !;
 }
 
 #[inline(always)]
@@ -267,12 +261,11 @@ unsafe extern "C" fn sv_protocol_f() {
     }
 }
 
-/// Writes `"*<i>"` and its NUL to `dst`, as `sprintf (dst, "*%i", i)` with
-/// 0 <= i; aborts where the name would not fit in `size` bytes (see the
-/// header: the C would overrun localmodels[i]).
-unsafe fn write_localmodel(dst: *mut c_char, size: usize, i: c_int) {
-    let mut digits = [0u8; 10];
-    let mut n = i as u32;
+/// Write only the name and its NUL; the remaining bytes must stay untouched.
+fn write_localmodel(dst: &mut map::LocalModel, mut n: usize) {
+    const DIGITS: usize = (map::MAX_MODELS - 1).ilog10() as usize + 1;
+    const _: () = assert!(DIGITS + 2 <= core::mem::size_of::<map::LocalModel>());
+    let mut digits = [0u8; DIGITS];
     let mut len = 0;
     loop {
         digits[len] = b'0' + (n % 10) as u8;
@@ -282,14 +275,11 @@ unsafe fn write_localmodel(dst: *mut c_char, size: usize, i: c_int) {
             break;
         }
     }
-    if len + 2 > size {
-        abort();
-    }
-    *dst = b'*' as c_char;
+    dst[0] = b'*' as c_char;
     for k in 0..len {
-        *dst.add(1 + k) = digits[len - 1 - k] as c_char;
+        dst[1 + k] = digits[len - 1 - k] as c_char;
     }
-    *dst.add(1 + len) = 0;
+    dst[1 + len] = 0;
 }
 
 /// `SV_Init`: register the server cvars and verbs, name the inline models,
@@ -299,15 +289,13 @@ pub unsafe extern "C" fn SV_Init() {
     let f = facts();
     #[cfg(feature = "engine_storage")]
     {
-        use crate::server_client_h2::{map, Server, ServerClient, ServerStatic};
+        use crate::server_client_h2::{Server, ServerClient, ServerStatic};
         use core::mem::{offset_of, size_of};
         if f.server_size != size_of::<Server>()
             || f.server_static_size != size_of::<ServerStatic>()
             || f.client_size != size_of::<ServerClient>()
             || f.server_datagram != offset_of!(Server, map.datagram)
             || f.server_signon != offset_of!(Server, map.signon)
-            || f.max_models as usize != map::MAX_MODELS
-            || f.localmodel_size != 8
         {
             Sys_Error(c"Hexen II server storage layout mismatch".as_ptr());
         }
@@ -357,15 +345,8 @@ pub unsafe extern "C" fn SV_Init() {
     Cmd_AddCommand(c"sv_edicts".as_ptr(), Some(sv_edicts_f));
     Cmd_AddCommand(c"sv_protocol".as_ptr(), Some(sv_protocol_f));
 
-    let localmodels = (&raw mut crate::server_client_h2::localmodels).cast::<c_char>();
-    let mut i: c_int = 0;
-    while i < f.max_models {
-        write_localmodel(
-            localmodels.add(i as usize * f.localmodel_size),
-            f.localmodel_size,
-            i,
-        );
-        i += 1;
+    for i in 0..map::MAX_MODELS {
+        write_localmodel(&mut localmodels[i], i);
     }
 
     // initialize King of Hill to world

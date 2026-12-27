@@ -86,10 +86,8 @@ extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
 typedef struct sv_main_init_facts_s
 {
 	int	client_build;
-	/* quakedef.h's MAX_MODELS and HW_VERSION_NUM; quakefs.h's FS_USERDIR */
-	int	max_models, hw_version_num, fs_userdir;
-	/* sizeof localmodels[0] */
-	size_t	localmodel_size;
+	/* quakedef.h's HW_VERSION_NUM; quakefs.h's FS_USERDIR */
+	int	hw_version_num, fs_userdir;
 	size_t server_size, server_static_size, client_size, server_datagram, server_signon;
 } sv_main_init_facts_t;
 
