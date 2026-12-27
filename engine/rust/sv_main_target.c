@@ -78,11 +78,7 @@ const sv_main_connect_facts_t SvMainConnect_TargetFacts =
 #endif
 };
 
-const sv_main_inv_facts_t SvMainInv_TargetFacts =
-{
-	MAX_INVENTORY_EX, MAX_INVENTORY_EX_PAGES, MAX_CLIENTS, EOF,
-	offsetof (qmodel_t, entities), sizeof (((server_t *)0)->skybox)
-};
+const size_t SvMain_ModelEntities = offsetof (qmodel_t, entities);
 
 /* Keep recovery on this side of the save stream ABI. */
 extern int SV_TryLoadInventory (FILE *file);
@@ -133,11 +129,9 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 	_PRINT_NORMAL, _PRINT_DEVEL, _PRINT_SAFE,
 	MAPCHECK_FAILED, MAPCHECK_PARTIAL, MAPCHECK_OK, MAPCHECK_NA,
 	MIN_EDICTS, MAX_EDICTS, MAX_MODELS, MAX_QPATH, MAX_OSPATH,
-	MAX_ITEMS_EX, MAX_INVENTORY_EX_PAGES,
 	SOLID_BSP, MOVETYPE_PUSH, ss_loading, ss_active,
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels),
 	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
-	offsetof (qmodel_t, entities),
 #if SV_MAIN_SPAWN_CLIENT
 	offsetof (qmodel_t, numtextures), offsetof (qmodel_t, textures),
 	offsetof (texture_t, name), offsetof (texture_t, width),

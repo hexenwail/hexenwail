@@ -50,20 +50,7 @@ typedef enum
 sv_baseline_result_t SvMain_TryCreateBaseline (void);
 void SV_CreateBaseline (void);
 
-/* E1 / slice E: sv_main_inv.rs (#469 slice E, unit E1) -- the extended
- * inventory pages, the worldspawn sky, the level name and the savegame
- * stdio helpers. */
-typedef struct sv_main_inv_facts_s
-{
-	/* quakedef.h's MAX_INVENTORY_EX, MAX_INVENTORY_EX_PAGES, MAX_CLIENTS;
-	 * stdio.h's EOF */
-	int	max_inventory_ex, max_inventory_ex_pages, max_clients, eof;
-	/* qmodel_t's entities (the target's own qmodel_t: gl_model.h,
-	 * model.h or sv_model.h), and sizeof sv.skybox */
-	size_t	qmodel_entities, skybox_size;
-} sv_main_inv_facts_t;
-
-extern const sv_main_inv_facts_t	SvMainInv_TargetFacts;
+extern const size_t SvMain_ModelEntities;
 
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
  * readout. Loading state is absent on dedicated builds; only GL builds
@@ -98,11 +85,10 @@ typedef struct sv_main_spawn_facts_s
 	int	mapcheck_failed, mapcheck_partial, mapcheck_ok, mapcheck_na;
 	/* header constants */
 	int	min_edicts, max_edicts, max_models, max_qpath, max_ospath;
-	int	max_items_ex, max_inventory_ex_pages;
 	int	solid_bsp, movetype_push, ss_loading, ss_active;
 	/* qmodel_t */
 	size_t	qmodel_name, qmodel_numsubmodels, qmodel_lightdata;
-	size_t	qmodel_visdata, qmodel_entities;
+	size_t	qmodel_visdata;
 	/* qmodel_t's texture list and texture_t: read only when client_build
 	 * is 1 (h2ded's sv_model.h has neither), and 0 otherwise */
 	size_t	qmodel_numtextures, qmodel_textures;

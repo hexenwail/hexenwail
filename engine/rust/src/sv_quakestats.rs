@@ -3,7 +3,7 @@
 // and quake_stats.h.
 // Copyright (C) 2026 Hexenwail contributors.
 
-use crate::server_client_h2::{sv, sv_globals, svs, ServerClient};
+use crate::server_client_h2::{sv, sv_globals, svs, ServerClient, MAX_CLIENTS};
 use core::ffi::{c_char, c_int, CStr};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteLong};
@@ -17,7 +17,6 @@ extern "C" {
 }
 
 const SVC_UPDATESTAT: c_int = 3;
-const MAX_CLIENTS: usize = 16;
 const STAT_COUNT: usize = 9;
 
 // Signon always overwrites the entire row, even on a load or a reused slot.

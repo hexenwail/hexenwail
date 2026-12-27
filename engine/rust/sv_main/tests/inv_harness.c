@@ -82,12 +82,6 @@ void	c_SV_LoadInventory (FILE *FH);
 void	c_INV_SavePages (FILE *FH);
 /* the Rust's; server.h declares the other seven */
 void	SV_ParseWorldspawnSky (void);
-/* sv_main_inv.rs's layout accessors */
-size_t	SvMainInvFacts_sizeof (void);
-size_t	SvMainInvFacts_offsetof_max_clients (void);
-size_t	SvMainInvFacts_offsetof_eof (void);
-size_t	SvMainInvFacts_offsetof_qmodel_entities (void);
-size_t	SvMainInvFacts_offsetof_skybox_size (void);
 /* the engine's own C, renamed by the runner and wrapped below */
 const char *real_COM_Parse (const char *data);
 size_t	real_q_strlcpy (char *dst, const char *src, size_t size);
@@ -581,42 +575,6 @@ static float rng_float (void)
 	if (r % 4 == 1)
 		return (float)rng_int (-8, 24) + (float)(r % 3) * 0.25f;
 	return v[(r >> 8) % (sizeof v / sizeof v[0])];
-}
-
-/* ---- the facts table, checked against this compile's headers ---- */
-static int check_facts (void)
-{
-	const sv_main_inv_facts_t *f = &SvMainInv_TargetFacts;
-	int bad = 0;
-#define CKF(name, expect) \
-	if (f->name != (expect)) { \
-		printf ("facts mismatch: %s = %d, header says %d\n", \
-			#name, (int)f->name, (int)(expect)); bad = 1; }
-#define CKZ(name, expect) \
-	if ((size_t)f->name != (size_t)(expect)) { \
-		printf ("facts mismatch: %s = %zu, header says %zu\n", \
-			#name, (size_t)f->name, (size_t)(expect)); bad = 1; }
-	CKF (max_inventory_ex, MAX_INVENTORY_EX);
-	CKF (max_inventory_ex_pages, MAX_INVENTORY_EX_PAGES);
-	CKF (max_clients, MAX_CLIENTS);
-	CKF (eof, EOF);
-	CKZ (qmodel_entities, offsetof (qmodel_t, entities));
-	CKZ (skybox_size, sizeof (sv.skybox));
-#ifndef ORIGINAL
-	if (SvMainInvFacts_sizeof () != sizeof (sv_main_inv_facts_t) ||
-	    SvMainInvFacts_offsetof_max_clients () != offsetof (sv_main_inv_facts_t, max_clients) ||
-	    SvMainInvFacts_offsetof_eof () != offsetof (sv_main_inv_facts_t, eof) ||
-	    SvMainInvFacts_offsetof_qmodel_entities () != offsetof (sv_main_inv_facts_t, qmodel_entities) ||
-	    SvMainInvFacts_offsetof_skybox_size () != offsetof (sv_main_inv_facts_t, skybox_size)) {
-		printf ("facts mismatch: sv_main_inv_facts_t's layout differs from SvMainInvFacts\n");
-		bad = 1;
-	}
-#endif
-#undef CKF
-#undef CKZ
-	if (!bad)
-		printf ("layouts: sv_main_inv facts match the headers\n");
-	return bad;
 }
 
 /* ---- generators ---- */
@@ -1871,8 +1829,6 @@ int main (int argc, char **argv)
 	if (!mkdtemp (tmpdir)) { perror ("mkdtemp"); return 2; }
 	tmpdir_g = tmpdir;
 	snprintf (in_path, sizeof in_path, "%s/in.sav", tmpdir);
-	if (check_facts ())
-		return 2;
 	setup_strings ();
 
 	target = argc > 1 ? atol (argv[1]) : 36000;

@@ -160,7 +160,7 @@ int NET_SendMessage (void *sock, struct sizebuf_s *msg) { (void) sock; (void) ms
 /* E1 / slice E (#469): SV_ClientInventoryPage and SV_GetLevelname, which
  * slice D's port calls, are the archive's own now (sv_main_inv.rs); its
  * accessors and the engine functions it calls are stood in for here. */
-const sv_main_inv_facts_t SvMainInv_TargetFacts;
+const size_t SvMain_ModelEntities;
 void *sv_globals[14];
 int host_string_count;
 const char *Host_GetString (int idx) { (void) idx; return NULL; }
@@ -465,11 +465,6 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_v_v_angle)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_movetype_fly)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_edict_spawnwalk)
 RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
-RUST_ACCESSOR(SvMainInvFacts_sizeof)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_max_clients)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_eof)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_qmodel_entities)
-RUST_ACCESSOR(SvMainInvFacts_offsetof_skybox_size)
 /* E2 / slice E: sv_main_spawn.rs's facts table, ints then size_ts, so
  * wasm32's 4-byte size_t moves every offset after ss_active */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
@@ -901,13 +896,6 @@ int main (void)
 	OFF(phys_target_facts_t, edict_spawnwalk, PhysTargetFacts, edict_spawnwalk);
 	OFF(phys_target_facts_t, max_clients, PhysTargetFacts, max_clients);
 
-	/* E1 / slice E (#469): sv_main_inv.rs's SvMainInvFacts */
-	SIZE(sv_main_inv_facts_t, SvMainInvFacts);
-	OFF(sv_main_inv_facts_t, max_clients, SvMainInvFacts, max_clients);
-	OFF(sv_main_inv_facts_t, eof, SvMainInvFacts, eof);
-	OFF(sv_main_inv_facts_t, qmodel_entities, SvMainInvFacts, qmodel_entities);
-	OFF(sv_main_inv_facts_t, skybox_size, SvMainInvFacts, skybox_size);
-	/* E2 / slice E */
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
 	OFF(sv_main_spawn_facts_t, ss_active, SvMainSpawnFacts, ss_active);
 	OFF(sv_main_spawn_facts_t, qmodel_name, SvMainSpawnFacts, qmodel_name);

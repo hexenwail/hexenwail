@@ -9,6 +9,16 @@ use core::ffi::{c_char, c_void};
 
 pub const MAX_MODELS: usize = 2048;
 pub const MAX_SOUNDS: usize = 1024;
+pub const SKYBOX_SIZE: usize = 64;
+
+// qmodel_t differs across renderers and the dedicated server.
+pub unsafe fn entities(world: *mut u8) -> *mut c_char {
+    extern "C" {
+        static SvMain_ModelEntities: usize;
+    }
+    *world.add(SvMain_ModelEntities).cast::<*mut c_char>()
+}
+
 pub const MAX_EDICTS: i32 = 32000;
 pub const SIGNON_BUFFERS: usize = 48;
 pub const SIGNON_SIZE: usize = NET_MAXMESSAGE / 2;
@@ -117,7 +127,7 @@ pub struct Item {
 pub struct Map {
     pub midi_name: [c_char; 128],
     pub mod_name: [c_char; 128],
-    pub skybox: [c_char; 64],
+    pub skybox: [c_char; SKYBOX_SIZE],
     pub cd_track: u8,
     pub startspot: [c_char; 64],
     pub lastsave: crate::quakestore::Path,
