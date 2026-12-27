@@ -196,6 +196,7 @@ pub mod wad;
     feature = "cl_inlude",
     feature = "pr_exec",
     feature = "world_hull",
+    feature = "sv_main_sound",
     feature = "pmove",
     feature = "sv_multicast_hw",
     feature = "sv_spawn_hw",

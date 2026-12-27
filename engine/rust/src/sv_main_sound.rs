@@ -17,9 +17,8 @@
 // engine/rust/sv_main/tests/sv_main_sound_h2.c.
 //
 // Hexen II only. HexenWorld's same-named exports send through SV_Multicast
-// in sv_multicast_hw.rs instead of appending to sv.datagram. The constants and
-// sv's members come through engine/rust/sv_main_target.c, the edict
-// offsets through world_target.c (world_hull.rs's facts).
+// in sv_multicast_hw.rs instead of appending to sv.datagram. Protocol constants
+// come from sv_main_target.c; the entity uses the shared Hexen II layout.
 //
 // C SEMANTICS KEPT
 //
@@ -42,7 +41,7 @@ use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 use crate::sv_event_wire as wire;
 use wire::SoundResult;
-use crate::world_hull::{facts, v};
+use crate::edict_h2::Edict;
 
 /// sv_main_target.h's `sv_main_target_facts_t`.
 #[repr(C)]
@@ -176,17 +175,11 @@ unsafe fn datagram_full(room: c_int) -> bool {
     sv.map.datagram.cursize > sf().max_datagram - room
 }
 
-/// An edict's vec3 member, as `float[3]`.
-#[inline(always)]
-unsafe fn vec3(ent: *mut u8, member: usize) -> *const [f32; 3] {
-    v(ent, member).cast::<[f32; 3]>()
-}
-
 /// `entity->v.origin[i] + 0.5*(entity->v.mins[i]+entity->v.maxs[i])` for
 /// each axis, written as coords.
 unsafe fn write_sound_origin(msg: *mut SizeBufC, entity: *mut u8) {
-    let f = facts();
-    let center = wire::sound_center(*vec3(entity, f.v_origin), *vec3(entity, f.v_mins), *vec3(entity, f.v_maxs));
+    let vars = &raw const (*entity.cast::<Edict>()).v;
+    let center = wire::sound_center((*vars).origin, (*vars).mins, (*vars).maxs);
     wire::coords(msg, center.as_ptr());
 }
 
