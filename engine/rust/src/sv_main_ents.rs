@@ -201,13 +201,6 @@ extern "C" {
     fn Host_Error(error: *const c_char, ...) -> !;
 }
 
-/// `PROTOCOL_HEXENWAIL_1`, the first protocol with U_ALPHA; from slice A's
-/// facts, which carry the protocol numbers.
-#[inline(always)]
-unsafe fn protocol_hexenwail_1() -> c_int {
-    crate::sv_main_sound::protocol_hexenwail_1()
-}
-
 #[inline(always)]
 unsafe fn ef() -> &'static SvMainEntsFacts {
     &*(&raw const SvMainEnts_TargetFacts)
@@ -716,7 +709,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             // per update, not part of the reference frame's alpha state.
             if js && (*ent).sendinterval != 0 {
                 bits |= f.u_alpha;
-            } else if sv_protocol >= protocol_hexenwail_1() {
+            } else if sv_protocol >= crate::server_client_h2::PROTOCOL_HEXENWAIL_1 {
                 let val = GetEdictFieldValue(ent.cast(), c"alpha".as_ptr());
                 let newalpha = if val.is_null() {
                     f.entalpha_default as u8

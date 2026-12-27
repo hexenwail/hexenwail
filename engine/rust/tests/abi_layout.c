@@ -475,8 +475,6 @@ RUST_ACCESSOR(SvMainEntsFacts_offsetof_u_alpha)
 RUST_ACCESSOR(SvMainTargetFacts_sizeof)
 RUST_ACCESSOR(SvMainTargetFacts_offsetof_msg_sound_update_pos_large)
 RUST_ACCESSOR(SvMainTargetFacts_offsetof_default_sound_packet_volume)
-RUST_ACCESSOR(SvMainTargetFacts_offsetof_max_sounds_uh2)
-RUST_ACCESSOR(SvMainTargetFacts_offsetof_protocol_hexenwail_1)
 RUST_ACCESSOR(SvMainTargetFacts_offsetof_default_sound_packet_attenuation)
 RUST_ACCESSOR(SvMainInvFacts_sizeof)
 RUST_ACCESSOR(SvMainInvFacts_offsetof_max_clients)
@@ -923,8 +921,6 @@ int main (void)
 	SIZE(sv_main_target_facts_t, SvMainTargetFacts);
 	OFF(sv_main_target_facts_t, msg_sound_update_pos_large, SvMainTargetFacts, msg_sound_update_pos_large);
 	OFF(sv_main_target_facts_t, default_sound_packet_volume, SvMainTargetFacts, default_sound_packet_volume);
-	OFF(sv_main_target_facts_t, max_sounds_uh2, SvMainTargetFacts, max_sounds_uh2);
-	OFF(sv_main_target_facts_t, protocol_hexenwail_1, SvMainTargetFacts, protocol_hexenwail_1);
 	OFF(sv_main_target_facts_t, default_sound_packet_attenuation, SvMainTargetFacts, default_sound_packet_attenuation);
 
 	/* E1 / slice E (#469): sv_main_inv.rs's SvMainInvFacts */

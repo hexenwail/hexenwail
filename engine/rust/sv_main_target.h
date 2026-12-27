@@ -27,12 +27,6 @@ typedef struct sv_main_target_facts_s
 	/* svc_sound's field mask and limits */
 	int	snd_volume, snd_attenuation, snd_overflow, snd_overflow2;
 	int	snd_largeentity, snd_max_packed_entity, default_sound_packet_volume;
-	/* quakedef.h's per-protocol limits */
-	int	max_datagram, max_datagram_old, max_datagram_114;
-	int	max_msglen, max_msglen_old;
-	int	max_sounds, max_sounds_old, max_sounds_h2mp, max_sounds_uh2;
-	/* protocol.h's versions */
-	int	protocol_raven_111, protocol_uh2_114, protocol_hexenwail_1;
 	/* DEFAULT_SOUND_PACKET_ATTENUATION, a double literal in the C */
 	double	default_sound_packet_attenuation;
 } sv_main_target_facts_t;

@@ -29,13 +29,13 @@ mutant() {
     echo "killed: $1"
 }
 run || { tail -18 "$work/log"; exit 2; }
-mutant room 's/cursize > sf()/cursize >= sf()/'
+mutant room 's/cursize > MAX_DATAGRAM/cursize >= MAX_DATAGRAM/'
 mutant packed 's/ent >= sf().snd_max_packed_entity/ent > sf().snd_max_packed_entity/'
 mutant stop 's/sf().msg_stopsound_large/sf().msg_stopsound/'
 mutant position 's/sf().msg_sound_update_pos_large/sf().msg_sound_update_pos/'
 mutant attenuation 's/attenuation, 64.0/attenuation, 63.0/'
 mutant high 's/field_mask |= f.snd_overflow2;/field_mask |= f.snd_overflow;/'
-mutant low 's/if sound_num >= f.max_sounds_old/if sound_num > f.max_sounds_old/'
+mutant low 's/if sound_num >= MAX_SOUNDS_OLD/if sound_num > MAX_SOUNDS_OLD/'
 mutant volume 's/field_mask |= f.snd_volume;/field_mask |= f.snd_attenuation;/'
 mutant box 's/\[dmin, dmax\]/[dmax, dmin]/'
 mutant particle 's/org, dir, color, count);/org, dir, count, color);/'

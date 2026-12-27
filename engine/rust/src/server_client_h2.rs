@@ -137,7 +137,10 @@ extern "C" {
     pub static mut pr_functions: *mut crate::pr_records::Function;
 }
 
+pub const PROTOCOL_RAVEN_111: i32 = 18;
 pub const PROTOCOL_RAVEN_112: i32 = 19;
+pub const PROTOCOL_UH2_114: i32 = 21;
+pub const PROTOCOL_HEXENWAIL_1: i32 = 100;
 #[cfg(feature = "engine_storage")]
 pub use map::{current_skill, localmodels, sv_max_edicts};
 #[cfg(not(feature = "engine_storage"))]
