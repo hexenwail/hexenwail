@@ -9,8 +9,11 @@
 #include <time.h>
 #include <inttypes.h>
 
-/* Include even the dedicated build's private roll cvars. */
-#include "sv_user.c"
+#ifdef ORIGINAL_STORAGE
+#include "../../sv_user_h2/tests/storage.h"
+#else
+extern cvar_t cl_rollspeed, cl_rollangle;
+#endif
 
 static int cases;
 #define CHECK(x) do { if (!(x)) { \

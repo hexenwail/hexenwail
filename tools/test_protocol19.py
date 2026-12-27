@@ -358,7 +358,7 @@ def build(tmp):
                     '-DTEST_BASELINE', host, rust / 'snd_playback_target.c', obj,
                     '-Wl,--gc-sections', '-lm', '-o', baseline], check=True)
     subprocess.run([baseline], check=True)
-    subprocess.run([*cc, '-DTEST_WIRE', c, host, H2 / 'sv_user.c',
+    subprocess.run([*cc, '-DTEST_WIRE', c, host,
                     rust / 'world_target.c', rust / 'phys_target.c', rust / 'sv_main_target.c',
                     obj, '-Wl,--gc-sections', '-lm', '-o', exe], check=True)
     return exe

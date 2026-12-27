@@ -111,15 +111,12 @@ for target in hexenwail h2ded hwsv; do
                    host_byteorder host_bigendian ByteOrder_Init DetectByteorder; do
             check_count "$file" "$sym" 1
         done
-        for sym in sv_nostep sv_gameplayfix_elevators sv_freezenonclients; do
+        for sym in sv_edgefriction sv_altnoclip sv_idealpitchscale sv_idealrollscale sv_nostep sv_gameplayfix_elevators sv_freezenonclients; do
             check_count "$file" "$sym" "$h2"
         done
-        # Hexen II's input driver still defines these two, with a
-        # different maxspeed. Only hwsv takes them from Rust physics.
-        speed=1
-        if [[ $file == "$archive" ]]; then speed=$((1-h2)); fi
+        # H2 movement and HW physics supply different speed defaults.
         for sym in sv_maxspeed sv_accelerate; do
-            check_count "$file" "$sym" "$speed"
+            check_count "$file" "$sym" 1
         done
         for sym in sv_spectatormaxspeed sv_airaccelerate sv_wateraccelerate sv_waterfriction; do
             check_count "$file" "$sym" "$((1-h2))"

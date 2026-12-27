@@ -95,23 +95,7 @@ const NETSORT_BINS: c_int = 256;
 /// `0xff000000`: flag bits QuakeC may not set.
 const FLAGS_INVALID: u32 = 0xff00_0000;
 
-/// protocol.h's `entity_state_t`: an edict's baseline.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct EntityState {
-    pub origin: [f32; 3],
-    pub angles: [f32; 3],
-    pub modelindex: i16,
-    pub frame: u8,
-    pub colormap: u8,
-    pub skin: u8,
-    pub effects: u8,
-    pub scale: u8,
-    pub drawflags: u8,
-    pub abslight: u8,
-    pub alpha: u8,
-    pub clear_count: [u8; 32],
-}
+use crate::edict_h2::EntityState;
 
 /// protocol.h's `entity_state2_t`: one entry of a client frame.
 #[repr(C)]
