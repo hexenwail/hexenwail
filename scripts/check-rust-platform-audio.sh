@@ -16,11 +16,9 @@ flags=(-std=gnu11 -O2 -Wall -Werror -Wno-unused-function -ffunction-sections -fd
        -DSDLQUAKE -DNO_SPLASHES -Icommon -Iengine/hexen2 -Iengine/h2shared
        -Ioslibs/windows/SDL3/include -I"$src" "-Wl,--gc-sections,--wrap=calloc,--wrap=free")
 for target in desktop web; do
-    sources=(engine/h2shared/snd_sdl.c)
     if [[ $target == desktop ]]; then
         feature=platform_alsa
         defs=(-DGLQUAKE -DGL_DLSYM "-Wl,--wrap=dlopen,--wrap=dlclose,--wrap=dlsym,--wrap=dlerror")
-        sources+=(engine/h2shared/snd_alsa.c)
     else
         feature=platform_audio
         fixture=$work/web.txt
@@ -47,7 +45,7 @@ for target in desktop web; do
             --target-dir "$work/target" --features "$feature"
         lib=$work/target/release/libengine_rs.a
     fi
-    "${CC:-cc}" "${flags[@]}" "${defs[@]}" -DSTANDALONE "$src/client.c" "${sources[@]}" "$lib" -lm -o "$work/audio"
+    "${CC:-cc}" "${flags[@]}" "${defs[@]}" -DSTANDALONE "$src/client.c" "$lib" -lm -o "$work/audio"
     "$work/audio" > "$work/rs"
     # The surround suite distinguishes unified diffs and assertion failures
     # from a broken mutant that did not compile or link.

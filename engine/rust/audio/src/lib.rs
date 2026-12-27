@@ -8,6 +8,8 @@ use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 pub use engine_rs::*;
 use quakefs::{FSHandleC, FS_fread, FS_ftell};
+#[cfg(feature = "opus")]
+mod opus;
 mod registry;
 mod stream;
 #[cfg(feature = "umx")]

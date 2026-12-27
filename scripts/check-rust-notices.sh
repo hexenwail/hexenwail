@@ -125,6 +125,7 @@ derived_map() {
 	engine/rust/audio/src/lib.rs          engine/h2shared/snd_wave.notice
 	engine/rust/audio/src/registry.rs     engine/h2shared/snd_codec.h
 	engine/rust/audio/src/umx.rs          engine/h2shared/snd_umx.notice
+	engine/rust/audio/src/opus.rs         engine/h2shared/snd_opus.notice
 	engine/rust/src/draw_charset.rs       engine/h2shared/draw_charset.h
 	engine/rust/src/host_string.rs       engine/h2shared/host_string.h
 	engine/rust/src/cl_string.rs         engine/hexen2/client.h
