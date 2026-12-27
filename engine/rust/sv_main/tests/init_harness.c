@@ -840,9 +840,7 @@ int main (int argc, char **argv)
 		return 2;
 
 	/* the layouts the Rust reads must be this build's */
-	if (SvMainInit_TargetFacts.v_nextthink != offsetof (entvars_t, nextthink) ||
-	    SvMainInit_TargetFacts.v_use != offsetof (entvars_t, use) ||
-	    SvMainInit_TargetFacts.localmodel_size != sizeof (localmodels[0]) ||
+	if (SvMainInit_TargetFacts.localmodel_size != sizeof (localmodels[0]) ||
 	    SvMainInit_TargetFacts.max_models != MAX_MODELS ||
 	    SvMainInit_TargetFacts.server_size != sizeof (server_t))
 	{

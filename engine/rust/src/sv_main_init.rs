@@ -89,13 +89,6 @@ pub struct SvMainInitFacts {
     pub hw_version_num: c_int,
     pub fs_userdir: c_int,
     pub localmodel_size: usize,
-    pub edict_v: usize,
-    pub v_nextthink: usize,
-    pub v_classname: usize,
-    pub v_model: usize,
-    pub v_think: usize,
-    pub v_touch: usize,
-    pub v_use: usize,
     pub server_size: usize,
     pub server_static_size: usize,
     pub client_size: usize,
@@ -120,10 +113,6 @@ accessor!(
 accessor!(
     SvMainInitFacts_offsetof_localmodel_size,
     core::mem::offset_of!(SvMainInitFacts, localmodel_size)
-);
-accessor!(
-    SvMainInitFacts_offsetof_v_use,
-    core::mem::offset_of!(SvMainInitFacts, v_use)
 );
 accessor!(
     SvMainInitFacts_offsetof_server_size,
@@ -451,18 +440,17 @@ pub unsafe extern "C" fn SV_Edicts(name: *const c_char) {
 
     let mut i: c_int = 1;
     while i < sv.map.num_edicts {
-        let v = EDICT_NUM(i).add(f.edict_v);
-        let int_at = |off: usize| *(v.add(off) as *const c_int);
+        let v = &raw const (*EDICT_NUM(i).cast::<crate::edict_h2::Edict>()).v;
         fprintf(
             fh,
             c"%3d. %8.2f %-30s %-30s %-40s %-40s %-40s\n".as_ptr(),
             i,
-            *(v.add(f.v_nextthink) as *const f32) as f64,
-            PR_GetString(int_at(f.v_classname)),
-            PR_GetString(int_at(f.v_model)),
-            PR_GetString(function_name(int_at(f.v_think))),
-            PR_GetString(function_name(int_at(f.v_touch))),
-            PR_GetString(function_name(int_at(f.v_use))),
+            (*v).nextthink as f64,
+            PR_GetString((*v).classname),
+            PR_GetString((*v).model),
+            PR_GetString(function_name((*v).think)),
+            PR_GetString(function_name((*v).touch)),
+            PR_GetString(function_name((*v).r#use)),
         );
         i += 1;
     }
