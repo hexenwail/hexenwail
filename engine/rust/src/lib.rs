@@ -422,6 +422,9 @@ pub mod sv_main_spawn;
 // Slice F of #469: Hexen II's SV_Init, its console verbs and SV_Edicts.
 #[cfg(feature = "sv_main_init")]
 pub mod sv_main_init;
+// The combined ABI probe also links HexenWorld's incompatible SV_DropClient.
+#[cfg(all(feature = "sv_main_init", not(feature = "sv_main_hw")))]
+mod host_shutdown;
 // Slice G1 of #469: HexenWorld's sv_ents.c fat PVS and packed missile and
 // raven updates; slice G2, its packet entities; slice G3, its inventory
 // update; slice G4, its player and entity frame, the last of it (hwsv only).

@@ -96,6 +96,7 @@ void Host_Frame (float time);
 void Host_Quit_f (void);
 void Host_ClientCommands (const char *fmt, ...) FUNC_PRINTF(1,2);
 void Host_ShutdownServer (qboolean crash);
+void Host_ShutdownClients (qboolean crash);
 
 void Host_ClearMemory (void);
 

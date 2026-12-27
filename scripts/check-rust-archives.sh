@@ -242,14 +242,17 @@ for target in hexenwail h2ded hwsv; do
     done
     check_count "$binary" SV_StartSound 1
     check_count "$binary" Host_ClearMemory "$h2"
+    check_count "$binary" Host_ShutdownClients "$h2"
     check_count "$archive" Host_MarkLevelMemory "$h2"
     if [ "$variant" = client ]; then
         check_count "$archive" SV_TryStartSound 1
         check_count "$archive" Host_TryClearMemory 1
+        check_count "$archive" Host_TryShutdownClients 1
         check_count "$archive" SV_TryReserveSignonSpace 1
     else
         check_count "$archive" SV_StartSound 1
         check_count "$archive" Host_ClearMemory "$h2"
+        check_count "$archive" Host_ShutdownClients "$h2"
         check_count "$archive" SV_ReserveSignonSpace "$h2"
     fi
     check_count "$binary" SV_ReserveSignonSpace "$h2"
