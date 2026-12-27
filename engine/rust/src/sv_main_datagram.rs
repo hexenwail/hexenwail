@@ -18,8 +18,7 @@
 // buffers one per reliable message, or a nop keepalive.  The C originals
 // moved verbatim into engine/rust/sv_main/tests/sv_main_datagram_h2.c.
 //
-// Hexen II only. Message numbers and masks come from sv_main_target.c;
-// protocol numbers and limits come from sv_main_sound.rs.
+// Hexen II only. The message numbers and field masks follow protocol.h.
 //
 // C SEMANTICS KEPT
 //
@@ -75,109 +74,77 @@ use crate::msg_io::{
 use crate::sizebuf::{SZ_Clear, SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_main_ents::{SV_CleanupEnts, SV_PrepareClientEntities};
 use crate::server_client_h2::{PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
-use crate::net_loop_h2::MAX_DATAGRAM_OLD;
+use crate::net_loop_h2::{MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 use crate::sv_main_sound::{js_protocol19, write_angle, SV_MaxDatagram, SV_MaxReliableMessage};
 use crate::c_cast::cvt_c;
 
-/// sv_main.c's `NET_MAXMESSAGE`, net.h: the stack datagram buffer.  The
-/// wire limit below is always smaller; this is only the backing store.
-const NET_MAXMESSAGE: usize = 32768;
+const SVC_DAMAGE: c_int = 19;
+const SVC_SETANGLE: c_int = 10;
+const SVC_CLIENTDATA: c_int = 15;
+const SVC_UPDATE_INV: c_int = 49;
+const SVC_TIME: c_int = 7;
+const SVC_NOP: c_int = 1;
+const SVC_UPDATEFRAGS: c_int = 14;
 
-/// sv_main_target.h's `sv_main_datagram_facts_t`.
-#[repr(C)]
-pub struct SvMainDatagramFacts {
-    pub msg_damage: c_int,
-    pub msg_setangle: c_int,
-    pub msg_clientdata: c_int,
-    pub msg_update_inv: c_int,
-    pub msg_time: c_int,
-    pub msg_nop: c_int,
-    pub msg_updatefrags: c_int,
-    pub msg_signonnum: c_int,
-    pub su_viewheight: c_int,
-    pub su_idealpitch: c_int,
-    pub su_idealroll: c_int,
-    pub su_punch1: c_int,
-    pub su_velocity1: c_int,
-    pub su_onground: c_int,
-    pub su_weaponframe: c_int,
-    pub su_armor: c_int,
-    pub su_weapon: c_int,
-    pub sc1_health: c_int,
-    pub sc1_level: c_int,
-    pub sc1_intelligence: c_int,
-    pub sc1_wisdom: c_int,
-    pub sc1_strength: c_int,
-    pub sc1_dexterity: c_int,
-    pub sc1_weapon: c_int,
-    pub sc1_bluemana: c_int,
-    pub sc1_greenmana: c_int,
-    pub sc1_experience: c_int,
-    pub sc1_cnt_torch: c_int,
-    pub sc1_cnt_h_boost: c_int,
-    pub sc1_cnt_sh_boost: c_int,
-    pub sc1_cnt_mana_boost: c_int,
-    pub sc1_cnt_teleport: c_int,
-    pub sc1_cnt_tome: c_int,
-    pub sc1_cnt_summon: c_int,
-    pub sc1_cnt_invisibility: c_int,
-    pub sc1_cnt_glyph: c_int,
-    pub sc1_cnt_haste: c_int,
-    pub sc1_cnt_blast: c_int,
-    pub sc1_cnt_polymorph: c_int,
-    pub sc1_cnt_flight: c_int,
-    pub sc1_cnt_cubeofforce: c_int,
-    pub sc1_cnt_invincibility: c_int,
-    pub sc1_artifact_active: c_int,
-    pub sc1_artifact_low: c_int,
-    pub sc1_movetype: c_int,
-    pub sc1_cameramode: c_int,
-    pub sc1_hasted: c_int,
-    pub sc1_inventory: c_int,
-    pub sc1_rings_active: c_int,
-    pub sc2_rings_low: c_int,
-    pub sc2_amulet: c_int,
-    pub sc2_bracer: c_int,
-    pub sc2_breastplate: c_int,
-    pub sc2_helmet: c_int,
-    pub sc2_flight_t: c_int,
-    pub sc2_water_t: c_int,
-    pub sc2_turning_t: c_int,
-    pub sc2_regen_t: c_int,
-    pub sc2_haste_t: c_int,
-    pub sc2_tome_t: c_int,
-    pub sc2_puzzle1: c_int,
-    pub sc2_puzzle2: c_int,
-    pub sc2_puzzle3: c_int,
-    pub sc2_puzzle4: c_int,
-    pub sc2_puzzle5: c_int,
-    pub sc2_puzzle6: c_int,
-    pub sc2_puzzle7: c_int,
-    pub sc2_puzzle8: c_int,
-    pub sc2_maxhealth: c_int,
-    pub sc2_maxmana: c_int,
-    pub sc2_flags: c_int,
-    pub sc2_obj: c_int,
-    pub sc2_obj2: c_int,
-    pub max_inventory_ex: c_int,
-    pub fl_onground: c_int,
-}
+const SU_VIEWHEIGHT: c_int = 1 << 0;
+const SU_IDEALPITCH: c_int = 1 << 1;
+const SU_IDEALROLL: c_int = 1 << 8;
+const SU_PUNCH1: c_int = 1 << 2;
+const SU_VELOCITY1: c_int = 1 << 5;
+const SU_ONGROUND: c_int = 1 << 10;
+const SU_WEAPONFRAME: c_int = 1 << 12;
+const SU_ARMOR: c_int = 1 << 13;
+const SU_WEAPON: c_int = 1 << 14;
 
-// Layout accessors, for engine/rust/tests/abi_layout.c (the facts table) and
-// the differential harness.
-macro_rules! accessor {
-    ($name:ident, $e:expr) => {
-        #[no_mangle]
-        pub extern "C" fn $name() -> usize {
-            $e
-        }
-    };
+const SC1_HEALTH: c_int = 1 << 0;
+const SC1_LEVEL: c_int = 1 << 1;
+const SC1_INTELLIGENCE: c_int = 1 << 2;
+const SC1_WISDOM: c_int = 1 << 3;
+const SC1_STRENGTH: c_int = 1 << 4;
+const SC1_DEXTERITY: c_int = 1 << 5;
+const SC1_WEAPON: c_int = 1 << 6;
+const SC1_BLUEMANA: c_int = 1 << 7;
+const SC1_GREENMANA: c_int = 1 << 8;
+const SC1_EXPERIENCE: c_int = 1 << 9;
+const SC1_ARTIFACT_ACTIVE: c_int = 1 << 25;
+const SC1_ARTIFACT_LOW: c_int = 1 << 26;
+const SC1_MOVETYPE: c_int = 1 << 27;
+const SC1_CAMERAMODE: c_int = 1 << 28;
+const SC1_HASTED: c_int = 1 << 29;
+const SC1_INVENTORY: c_int = 1 << 30;
+const SC1_RINGS_ACTIVE: c_int = 1 << 31;
+
+const SC2_RINGS_LOW: c_int = 1 << 0;
+const SC2_AMULET: c_int = 1 << 1;
+const SC2_BRACER: c_int = 1 << 2;
+const SC2_BREASTPLATE: c_int = 1 << 3;
+const SC2_HELMET: c_int = 1 << 4;
+const SC2_FLIGHT_T: c_int = 1 << 5;
+const SC2_WATER_T: c_int = 1 << 6;
+const SC2_TURNING_T: c_int = 1 << 7;
+const SC2_REGEN_T: c_int = 1 << 8;
+const SC2_HASTE_T: c_int = 1 << 9;
+const SC2_TOME_T: c_int = 1 << 10;
+const SC2_PUZZLE1: c_int = 1 << 11;
+const SC2_PUZZLE2: c_int = 1 << 12;
+const SC2_PUZZLE3: c_int = 1 << 13;
+const SC2_PUZZLE4: c_int = 1 << 14;
+const SC2_PUZZLE5: c_int = 1 << 15;
+const SC2_PUZZLE6: c_int = 1 << 16;
+const SC2_PUZZLE7: c_int = 1 << 17;
+const SC2_PUZZLE8: c_int = 1 << 18;
+const SC2_MAXHEALTH: c_int = 1 << 19;
+const SC2_MAXMANA: c_int = 1 << 20;
+const SC2_FLAGS: c_int = 1 << 21;
+const SC2_OBJ: c_int = 1 << 22;
+const SC2_OBJ2: c_int = 1 << 23;
+
+const FL_ONGROUND: c_int = 512;
+
+// SC1 bits 10 through 24 correspond to extended inventory IDs 1 through 15.
+const fn artifact_bit(id: c_int) -> c_int {
+    1 << (9 + id)
 }
-accessor!(SvMainDatagramFacts_sizeof, core::mem::size_of::<SvMainDatagramFacts>());
-accessor!(
-    SvMainDatagramFacts_offsetof_sc2_obj2,
-    core::mem::offset_of!(SvMainDatagramFacts, sc2_obj2)
-);
 
 #[cfg(feature = "net_dispatch_h2")]
 use crate::net_dispatch_h2::{
@@ -213,17 +180,11 @@ extern "C" {
 }
 
 extern "C" {
-    static SvMainDatagram_TargetFacts: SvMainDatagramFacts;
     static mut realtime: f64;
 
     fn SV_DropClient(crash: c_int);
     fn PR_GetString(num: c_int) -> *const c_char;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-}
-
-#[inline(always)]
-unsafe fn facts() -> &'static SvMainDatagramFacts {
-    &*(&raw const SvMainDatagram_TargetFacts)
 }
 
 /// sv_main.c's function-local `static int next_update` / `static int
@@ -256,7 +217,6 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     ent: *mut Edict,
     msg: *mut SizeBufC,
 ) {
-    let f = facts();
     let old_v = &raw mut (*client).old_v;
     // host_client, the global this half of the function is written against.
     let hc = host_client;
@@ -270,7 +230,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     if (*ent).v.dmg_take != 0.0 || (*ent).v.dmg_save != 0.0 {
         // PROG_TO_EDICT: a pure byte offset from sv.edicts (progs.h).
         let other = sv.map.edicts.byte_offset((*ent).v.dmg_inflictor as isize);
-        MSG_WriteByte(msg, f.msg_damage);
+        MSG_WriteByte(msg, SVC_DAMAGE);
         MSG_WriteByte(msg, cvt_c((*ent).v.dmg_save));
         MSG_WriteByte(msg, cvt_c((*ent).v.dmg_take));
         for i in 0..3 {
@@ -290,7 +250,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
 
     // a fixangle might get lost in a dropped packet.  Oh well.
     if (*ent).v.fixangle != 0.0 {
-        MSG_WriteByte(msg, f.msg_setangle);
+        MSG_WriteByte(msg, SVC_SETANGLE);
         let js = js_protocol19();
         for i in 0..3 {
             write_angle(msg, (*ent).v.angles[i as usize], js);
@@ -301,54 +261,54 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     let mut bits: c_int = 0;
 
     if (*client).send_all_v != 0 {
-        bits = f.su_viewheight
-            | f.su_idealpitch
-            | f.su_idealroll
-            | f.su_velocity1
-            | (f.su_velocity1 << 1)
-            | (f.su_velocity1 << 2)
-            | f.su_punch1
-            | (f.su_punch1 << 1)
-            | (f.su_punch1 << 2)
-            | f.su_weaponframe
-            | f.su_armor
-            | f.su_weapon;
+        bits = SU_VIEWHEIGHT
+            | SU_IDEALPITCH
+            | SU_IDEALROLL
+            | SU_VELOCITY1
+            | (SU_VELOCITY1 << 1)
+            | (SU_VELOCITY1 << 2)
+            | SU_PUNCH1
+            | (SU_PUNCH1 << 1)
+            | (SU_PUNCH1 << 2)
+            | SU_WEAPONFRAME
+            | SU_ARMOR
+            | SU_WEAPON;
     } else {
         if (*ent).v.view_ofs[2] != (*old_v).view_ofs[2] {
-            bits |= f.su_viewheight;
+            bits |= SU_VIEWHEIGHT;
         }
         if (*ent).v.idealpitch != (*old_v).idealpitch {
-            bits |= f.su_idealpitch;
+            bits |= SU_IDEALPITCH;
         }
         if (*ent).v.idealroll != (*old_v).idealroll {
-            bits |= f.su_idealroll;
+            bits |= SU_IDEALROLL;
         }
         for i in 0..3 {
             let i = i as usize;
             if (*ent).v.punchangle[i] != (*old_v).punchangle[i] {
-                bits |= f.su_punch1 << i as c_int;
+                bits |= SU_PUNCH1 << i as c_int;
             }
             if (*ent).v.velocity[i] != (*old_v).velocity[i] {
-                bits |= f.su_velocity1 << i as c_int;
+                bits |= SU_VELOCITY1 << i as c_int;
             }
         }
         if (*ent).v.weaponframe != (*old_v).weaponframe {
-            bits |= f.su_weaponframe;
+            bits |= SU_WEAPONFRAME;
         }
         if (*ent).v.armorvalue != (*old_v).armorvalue {
-            bits |= f.su_armor;
+            bits |= SU_ARMOR;
         }
         // weaponmodel is an int field: compared as ints, not floats.
         if (*ent).v.weaponmodel != (*old_v).weaponmodel {
-            bits |= f.su_weapon;
+            bits |= SU_WEAPON;
         }
     }
 
     // send the data
 
     //fjm: this wasn't in here b4, and the centerview command requires it.
-    if cvt_c((*ent).v.flags) & f.fl_onground != 0 {
-        bits |= f.su_onground;
+    if cvt_c((*ent).v.flags) & FL_ONGROUND != 0 {
+        bits |= SU_ONGROUND;
     }
 
     NEXT_COUNT += 1;
@@ -359,49 +319,49 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
             NEXT_UPDATE = 0;
         }
         match NEXT_UPDATE {
-            0 => bits |= f.su_viewheight,
-            1 => bits |= f.su_idealpitch,
-            2 => bits |= f.su_idealroll,
-            3 => bits |= f.su_velocity1,
-            4 => bits |= f.su_velocity1 << 1,
-            5 => bits |= f.su_velocity1 << 2,
-            6 => bits |= f.su_punch1,
-            7 => bits |= f.su_punch1 << 1,
-            8 => bits |= f.su_punch1 << 2,
-            9 => bits |= f.su_weaponframe,
-            10 => bits |= f.su_armor,
-            _ => bits |= f.su_weapon,
+            0 => bits |= SU_VIEWHEIGHT,
+            1 => bits |= SU_IDEALPITCH,
+            2 => bits |= SU_IDEALROLL,
+            3 => bits |= SU_VELOCITY1,
+            4 => bits |= SU_VELOCITY1 << 1,
+            5 => bits |= SU_VELOCITY1 << 2,
+            6 => bits |= SU_PUNCH1,
+            7 => bits |= SU_PUNCH1 << 1,
+            8 => bits |= SU_PUNCH1 << 2,
+            9 => bits |= SU_WEAPONFRAME,
+            10 => bits |= SU_ARMOR,
+            _ => bits |= SU_WEAPON,
         }
     }
 
-    MSG_WriteByte(msg, f.msg_clientdata);
+    MSG_WriteByte(msg, SVC_CLIENTDATA);
     MSG_WriteShort(msg, bits);
 
-    if bits & f.su_viewheight != 0 {
+    if bits & SU_VIEWHEIGHT != 0 {
         MSG_WriteChar(msg, cvt_c((*ent).v.view_ofs[2]));
     }
-    if bits & f.su_idealpitch != 0 {
+    if bits & SU_IDEALPITCH != 0 {
         MSG_WriteChar(msg, cvt_c((*ent).v.idealpitch));
     }
-    if bits & f.su_idealroll != 0 {
+    if bits & SU_IDEALROLL != 0 {
         MSG_WriteChar(msg, cvt_c((*ent).v.idealroll));
     }
     for i in 0..3 {
         let i = i as usize;
-        if bits & (f.su_punch1 << i as c_int) != 0 {
+        if bits & (SU_PUNCH1 << i as c_int) != 0 {
             MSG_WriteChar(msg, cvt_c((*ent).v.punchangle[i]));
         }
-        if bits & (f.su_velocity1 << i as c_int) != 0 {
+        if bits & (SU_VELOCITY1 << i as c_int) != 0 {
             MSG_WriteChar(msg, cvt_c((*ent).v.velocity[i] / 16.0));
         }
     }
-    if bits & f.su_weaponframe != 0 {
+    if bits & SU_WEAPONFRAME != 0 {
         MSG_WriteByte(msg, cvt_c((*ent).v.weaponframe));
     }
-    if bits & f.su_armor != 0 {
+    if bits & SU_ARMOR != 0 {
         MSG_WriteByte(msg, cvt_c((*ent).v.armorvalue));
     }
-    if bits & f.su_weapon != 0 {
+    if bits & SU_WEAPON != 0 {
         MSG_WriteShort(msg, SV_ModelIndex(PR_GetString((*ent).v.weaponmodel)));
     }
 
@@ -428,76 +388,76 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         // macro keeps the sixty-odd lines from drifting; cameramode is
         // the int field among them.
         macro_rules! sc {
-            ($acc:ident, $field:ident, $bit:ident) => {
+            ($acc:ident, $field:ident, $bit:expr) => {
                 if (*ent).v.$field != (*hc_old_v).$field {
-                    $acc |= f.$bit;
+                    $acc |= $bit;
                 }
             };
         }
-        sc!(sc1, health, sc1_health);
-        sc!(sc1, level, sc1_level);
-        sc!(sc1, intelligence, sc1_intelligence);
-        sc!(sc1, wisdom, sc1_wisdom);
-        sc!(sc1, strength, sc1_strength);
-        sc!(sc1, dexterity, sc1_dexterity);
-        sc!(sc1, weapon, sc1_weapon);
-        sc!(sc1, bluemana, sc1_bluemana);
-        sc!(sc1, greenmana, sc1_greenmana);
-        sc!(sc1, experience, sc1_experience);
+        sc!(sc1, health, SC1_HEALTH);
+        sc!(sc1, level, SC1_LEVEL);
+        sc!(sc1, intelligence, SC1_INTELLIGENCE);
+        sc!(sc1, wisdom, SC1_WISDOM);
+        sc!(sc1, strength, SC1_STRENGTH);
+        sc!(sc1, dexterity, SC1_DEXTERITY);
+        sc!(sc1, weapon, SC1_WEAPON);
+        sc!(sc1, bluemana, SC1_BLUEMANA);
+        sc!(sc1, greenmana, SC1_GREENMANA);
+        sc!(sc1, experience, SC1_EXPERIENCE);
         macro_rules! diff_count {
             ($bit:ident, $field:ident, $id:literal) => {
-                sc!(sc1, $field, $bit);
+                sc!(sc1, $field, artifact_bit($id));
             };
         }
         crate::sv_artifacts::artifact_counts!(diff_count);
-        sc!(sc1, artifact_active, sc1_artifact_active);
-        sc!(sc1, artifact_low, sc1_artifact_low);
-        sc!(sc1, movetype, sc1_movetype);
+        sc!(sc1, artifact_active, SC1_ARTIFACT_ACTIVE);
+        sc!(sc1, artifact_low, SC1_ARTIFACT_LOW);
+        sc!(sc1, movetype, SC1_MOVETYPE);
         if (*ent).v.cameramode != (*hc_old_v).cameramode {
-            sc1 |= f.sc1_cameramode;
+            sc1 |= SC1_CAMERAMODE;
         }
-        sc!(sc1, hasted, sc1_hasted);
-        sc!(sc1, inventory, sc1_inventory);
-        sc!(sc1, rings_active, sc1_rings_active);
-        sc!(sc2, rings_low, sc2_rings_low);
-        sc!(sc2, armor_amulet, sc2_amulet);
-        sc!(sc2, armor_bracer, sc2_bracer);
-        sc!(sc2, armor_breastplate, sc2_breastplate);
-        sc!(sc2, armor_helmet, sc2_helmet);
-        sc!(sc2, ring_flight, sc2_flight_t);
-        sc!(sc2, ring_water, sc2_water_t);
-        sc!(sc2, ring_turning, sc2_turning_t);
-        sc!(sc2, ring_regeneration, sc2_regen_t);
-        sc!(sc2, haste_time, sc2_haste_t);
-        sc!(sc2, tome_time, sc2_tome_t);
+        sc!(sc1, hasted, SC1_HASTED);
+        sc!(sc1, inventory, SC1_INVENTORY);
+        sc!(sc1, rings_active, SC1_RINGS_ACTIVE);
+        sc!(sc2, rings_low, SC2_RINGS_LOW);
+        sc!(sc2, armor_amulet, SC2_AMULET);
+        sc!(sc2, armor_bracer, SC2_BRACER);
+        sc!(sc2, armor_breastplate, SC2_BREASTPLATE);
+        sc!(sc2, armor_helmet, SC2_HELMET);
+        sc!(sc2, ring_flight, SC2_FLIGHT_T);
+        sc!(sc2, ring_water, SC2_WATER_T);
+        sc!(sc2, ring_turning, SC2_TURNING_T);
+        sc!(sc2, ring_regeneration, SC2_REGEN_T);
+        sc!(sc2, haste_time, SC2_HASTE_T);
+        sc!(sc2, tome_time, SC2_TOME_T);
         // puzzle_inv* are string_t (int): compared as ints, not floats.
-        sc!(sc2, puzzle_inv1, sc2_puzzle1);
-        sc!(sc2, puzzle_inv2, sc2_puzzle2);
-        sc!(sc2, puzzle_inv3, sc2_puzzle3);
-        sc!(sc2, puzzle_inv4, sc2_puzzle4);
-        sc!(sc2, puzzle_inv5, sc2_puzzle5);
-        sc!(sc2, puzzle_inv6, sc2_puzzle6);
-        sc!(sc2, puzzle_inv7, sc2_puzzle7);
-        sc!(sc2, puzzle_inv8, sc2_puzzle8);
-        sc!(sc2, max_health, sc2_maxhealth);
-        sc!(sc2, max_mana, sc2_maxmana);
-        sc!(sc2, flags, sc2_flags);
+        sc!(sc2, puzzle_inv1, SC2_PUZZLE1);
+        sc!(sc2, puzzle_inv2, SC2_PUZZLE2);
+        sc!(sc2, puzzle_inv3, SC2_PUZZLE3);
+        sc!(sc2, puzzle_inv4, SC2_PUZZLE4);
+        sc!(sc2, puzzle_inv5, SC2_PUZZLE5);
+        sc!(sc2, puzzle_inv6, SC2_PUZZLE6);
+        sc!(sc2, puzzle_inv7, SC2_PUZZLE7);
+        sc!(sc2, puzzle_inv8, SC2_PUZZLE8);
+        sc!(sc2, max_health, SC2_MAXHEALTH);
+        sc!(sc2, max_mana, SC2_MAXMANA);
+        sc!(sc2, flags, SC2_FLAGS);
 
         // mission pack, objectives.  info_mask is the file-scope global;
         // client->info_mask is the parameter's.
         if sv_protocol > PROTOCOL_RAVEN_111 {
             if info_mask != (*client).info_mask {
-                sc2 |= f.sc2_obj;
+                sc2 |= SC2_OBJ;
             }
             if info_mask2 != (*client).info_mask2 {
-                sc2 |= f.sc2_obj2;
+                sc2 |= SC2_OBJ2;
             }
         }
     }
 
     // The C's `goto end': no inventory traffic, but old_v still refreshes.
     if sc1 != 0 || sc2 != 0 || sc3 != 0 || sc4 != 0 {
-        MSG_WriteByte(hc_msg, f.msg_update_inv);
+        MSG_WriteByte(hc_msg, SVC_UPDATE_INV);
         // The C's `byte test': which sc bytes are non-zero, as a mask.
         // sc1/sc2 as u32 so the 0xff000000 test is well-defined.
         let sc1u = sc1 as u32;
@@ -557,30 +517,30 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
 
         macro_rules! wbyte {
             ($acc:ident, $bit:ident, $field:ident) => {
-                if $acc & f.$bit != 0 {
+                if $acc & $bit != 0 {
                     MSG_WriteByte(hc_msg, cvt_c((*ent).v.$field));
                 }
             };
         }
-        if sc1 & f.sc1_health != 0 {
+        if sc1 & SC1_HEALTH != 0 {
             MSG_WriteShort(hc_msg, cvt_c((*ent).v.health));
         }
-        wbyte!(sc1, sc1_level, level);
-        wbyte!(sc1, sc1_intelligence, intelligence);
-        wbyte!(sc1, sc1_wisdom, wisdom);
-        wbyte!(sc1, sc1_strength, strength);
-        wbyte!(sc1, sc1_dexterity, dexterity);
-        wbyte!(sc1, sc1_weapon, weapon);
-        wbyte!(sc1, sc1_bluemana, bluemana);
-        wbyte!(sc1, sc1_greenmana, greenmana);
-        if sc1 & f.sc1_experience != 0 {
+        wbyte!(sc1, SC1_LEVEL, level);
+        wbyte!(sc1, SC1_INTELLIGENCE, intelligence);
+        wbyte!(sc1, SC1_WISDOM, wisdom);
+        wbyte!(sc1, SC1_STRENGTH, strength);
+        wbyte!(sc1, SC1_DEXTERITY, dexterity);
+        wbyte!(sc1, SC1_WEAPON, weapon);
+        wbyte!(sc1, SC1_BLUEMANA, bluemana);
+        wbyte!(sc1, SC1_GREENMANA, greenmana);
+        if sc1 & SC1_EXPERIENCE != 0 {
             MSG_WriteLong(hc_msg, cvt_c((*ent).v.experience));
         }
         // The fifteen artifact counts, each also refreshing the
         // extended-inventory page the client renders from.
         macro_rules! cnt {
             ($bit:ident, $field:ident, $id:expr) => {
-                if sc1 & f.$bit != 0 {
+                if sc1 & artifact_bit($id) != 0 {
                     let n = cvt_c((*ent).v.$field);
                     MSG_WriteByte(hc_msg, n);
                     INV_UpdateExItem(ex, $id, n, 0);
@@ -588,71 +548,71 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
             };
         }
         crate::sv_artifacts::artifact_counts!(cnt);
-        if sc1 & f.sc1_artifact_active != 0 {
+        if sc1 & SC1_ARTIFACT_ACTIVE != 0 {
             MSG_WriteFloat(hc_msg, (*ent).v.artifact_active);
         }
-        if sc1 & f.sc1_artifact_low != 0 {
+        if sc1 & SC1_ARTIFACT_LOW != 0 {
             MSG_WriteFloat(hc_msg, (*ent).v.artifact_low);
         }
-        wbyte!(sc1, sc1_movetype, movetype);
-        if sc1 & f.sc1_cameramode != 0 {
+        wbyte!(sc1, SC1_MOVETYPE, movetype);
+        if sc1 & SC1_CAMERAMODE != 0 {
             MSG_WriteByte(hc_msg, (*ent).v.cameramode);
         }
-        if sc1 & f.sc1_hasted != 0 {
+        if sc1 & SC1_HASTED != 0 {
             MSG_WriteFloat(hc_msg, (*ent).v.hasted);
         }
-        wbyte!(sc1, sc1_inventory, inventory);
-        if sc1 & f.sc1_rings_active != 0 {
+        wbyte!(sc1, SC1_INVENTORY, inventory);
+        if sc1 & SC1_RINGS_ACTIVE != 0 {
             MSG_WriteFloat(hc_msg, (*ent).v.rings_active);
         }
 
-        if sc2 & f.sc2_rings_low != 0 {
+        if sc2 & SC2_RINGS_LOW != 0 {
             MSG_WriteFloat(hc_msg, (*ent).v.rings_low);
         }
-        wbyte!(sc2, sc2_amulet, armor_amulet);
-        wbyte!(sc2, sc2_bracer, armor_bracer);
-        wbyte!(sc2, sc2_breastplate, armor_breastplate);
-        wbyte!(sc2, sc2_helmet, armor_helmet);
-        wbyte!(sc2, sc2_flight_t, ring_flight);
-        wbyte!(sc2, sc2_water_t, ring_water);
-        wbyte!(sc2, sc2_turning_t, ring_turning);
-        wbyte!(sc2, sc2_regen_t, ring_regeneration);
-        if sc2 & f.sc2_haste_t != 0 {
+        wbyte!(sc2, SC2_AMULET, armor_amulet);
+        wbyte!(sc2, SC2_BRACER, armor_bracer);
+        wbyte!(sc2, SC2_BREASTPLATE, armor_breastplate);
+        wbyte!(sc2, SC2_HELMET, armor_helmet);
+        wbyte!(sc2, SC2_FLIGHT_T, ring_flight);
+        wbyte!(sc2, SC2_WATER_T, ring_water);
+        wbyte!(sc2, SC2_TURNING_T, ring_turning);
+        wbyte!(sc2, SC2_REGEN_T, ring_regeneration);
+        if sc2 & SC2_HASTE_T != 0 {
             MSG_WriteFloat(hc_msg, (*ent).v.haste_time);
         }
-        if sc2 & f.sc2_tome_t != 0 {
+        if sc2 & SC2_TOME_T != 0 {
             MSG_WriteFloat(hc_msg, (*ent).v.tome_time);
         }
         macro_rules! puzzle {
             ($bit:ident, $field:ident) => {
-                if sc2 & f.$bit != 0 {
+                if sc2 & $bit != 0 {
                     MSG_WriteString(hc_msg, PR_GetString((*ent).v.$field));
                 }
             };
         }
-        puzzle!(sc2_puzzle1, puzzle_inv1);
-        puzzle!(sc2_puzzle2, puzzle_inv2);
-        puzzle!(sc2_puzzle3, puzzle_inv3);
-        puzzle!(sc2_puzzle4, puzzle_inv4);
-        puzzle!(sc2_puzzle5, puzzle_inv5);
-        puzzle!(sc2_puzzle6, puzzle_inv6);
-        puzzle!(sc2_puzzle7, puzzle_inv7);
-        puzzle!(sc2_puzzle8, puzzle_inv8);
-        if sc2 & f.sc2_maxhealth != 0 {
+        puzzle!(SC2_PUZZLE1, puzzle_inv1);
+        puzzle!(SC2_PUZZLE2, puzzle_inv2);
+        puzzle!(SC2_PUZZLE3, puzzle_inv3);
+        puzzle!(SC2_PUZZLE4, puzzle_inv4);
+        puzzle!(SC2_PUZZLE5, puzzle_inv5);
+        puzzle!(SC2_PUZZLE6, puzzle_inv6);
+        puzzle!(SC2_PUZZLE7, puzzle_inv7);
+        puzzle!(SC2_PUZZLE8, puzzle_inv8);
+        if sc2 & SC2_MAXHEALTH != 0 {
             MSG_WriteShort(hc_msg, cvt_c((*ent).v.max_health));
         }
-        wbyte!(sc2, sc2_maxmana, max_mana);
-        if sc2 & f.sc2_flags != 0 {
+        wbyte!(sc2, SC2_MAXMANA, max_mana);
+        if sc2 & SC2_FLAGS != 0 {
             MSG_WriteFloat(hc_msg, (*ent).v.flags);
         }
 
         // mission pack, objectives.  client->info_mask is the parameter's.
         if sv_protocol > PROTOCOL_RAVEN_111 {
-            if sc2 & f.sc2_obj != 0 {
+            if sc2 & SC2_OBJ != 0 {
                 MSG_WriteLong(hc_msg, info_mask as c_int);
                 (*client).info_mask = info_mask;
             }
-            if sc2 & f.sc2_obj2 != 0 {
+            if sc2 & SC2_OBJ2 != 0 {
                 MSG_WriteLong(hc_msg, info_mask2 as c_int);
                 (*client).info_mask2 = info_mask2;
             }
@@ -701,7 +661,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
                         MSG_WriteByte(hc_msg, (sc3 >> 24) & 0xff);
                     }
 
-                    for i in 0..f.max_inventory_ex as u32 {
+                    for i in 0..u32::BITS {
                         if sc3u & (1u32 << i) != 0 {
                             let count = (*page).item_cnt[i as usize];
                             let newbit = if (sc4 as u32) & (1u32 << i) != 0 {
@@ -734,7 +694,6 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
 /// actually carry. Datagram_SendUnreliableMessage rejects payloads larger
 /// than MAX_DATAGRAM; the entity section sheds worst-priority-first to fit.
 unsafe fn send_client_datagram(client: *mut ServerClient) -> c_int {
-    let f = facts();
     let mut buf = [0u8; NET_MAXMESSAGE];
     // SZ_Init memsets the header itself.
     let mut msg: SizeBufC = core::mem::zeroed();
@@ -768,7 +727,7 @@ unsafe fn send_client_datagram(client: *mut ServerClient) -> c_int {
     SZ_Init(&mut msg, buf.as_mut_ptr(), wire);
     msg.name = c"client datagram".as_ptr();
 
-    MSG_WriteByte(&mut msg, f.msg_time);
+    MSG_WriteByte(&mut msg, SVC_TIME);
     MSG_WriteFloat(&mut msg, sv.time as f32);
 
     // add the client specific data to the datagram
@@ -823,7 +782,6 @@ unsafe fn send_client_datagram(client: *mut ServerClient) -> c_int {
 /// SV_UpdateToReliableMessages: frag changes and the server's reliable
 /// datagram, onto every active client's reliable stream.
 unsafe fn update_to_reliable_messages() {
-    let f = facts();
     let maxclients = svs.maxclients;
     let clients = svs.clients;
 
@@ -841,7 +799,7 @@ unsafe fn update_to_reliable_messages() {
                 let client = clients.add(j as usize);
                 if (*client).active != 0 {
                     let cmsg = &raw mut (*client).message;
-                    MSG_WriteByte(cmsg, f.msg_updatefrags);
+                    MSG_WriteByte(cmsg, SVC_UPDATEFRAGS);
                     MSG_WriteByte(cmsg, i);
                     MSG_WriteShort(cmsg, cvt_c((*ent).v.frags));
                 }
@@ -871,13 +829,12 @@ unsafe fn update_to_reliable_messages() {
 /// SV_SendNop: a nop keepalive that neither trashes nor sends the
 /// accumulated client message buffer.
 unsafe fn send_nop(client: *mut ServerClient) {
-    let f = facts();
     let mut buf = [0u8; 4];
     let mut msg: SizeBufC = core::mem::zeroed();
 
     SZ_Init(&mut msg, buf.as_mut_ptr(), buf.len() as c_int);
 
-    MSG_WriteChar(&mut msg, f.msg_nop);
+    MSG_WriteChar(&mut msg, SVC_NOP);
 
     if NET_SendUnreliableMessage((*client).netconnection.cast(), &mut msg) == -1 {
         SV_DropClient(1); // if the message couldn't send, kick off

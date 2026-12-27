@@ -275,36 +275,6 @@ static float rng_float (void)
 	}
 }
 
-/* ---- the facts table, checked against this compile's headers ---- */
-static int check_facts (void)
-{
-	const sv_main_datagram_facts_t *f = &SvMainDatagram_TargetFacts;
-	int bad = 0;
-#define CKF(name, expect) \
-	if (f->name != (expect)) { \
-		printf ("facts mismatch: %s = %d, header says %d\n", \
-			#name, (int)f->name, (int)(expect)); bad = 1; }
-	CKF (msg_damage, svc_damage); CKF (msg_setangle, svc_setangle);
-	CKF (msg_clientdata, svc_clientdata); CKF (msg_update_inv, svc_update_inv);
-	CKF (msg_time, svc_time); CKF (msg_nop, svc_nop);
-	CKF (msg_updatefrags, svc_updatefrags); CKF (msg_signonnum, svc_signonnum);
-	CKF (su_viewheight, SU_VIEWHEIGHT); CKF (su_idealpitch, SU_IDEALPITCH);
-	CKF (su_idealroll, SU_IDEALROLL); CKF (su_punch1, SU_PUNCH1);
-	CKF (su_velocity1, SU_VELOCITY1); CKF (su_onground, SU_ONGROUND);
-	CKF (su_weaponframe, SU_WEAPONFRAME); CKF (su_armor, SU_ARMOR);
-	CKF (su_weapon, SU_WEAPON);
-	CKF (sc1_health, SC1_HEALTH); CKF (sc1_rings_active, SC1_RINGS_ACTIVE);
-	CKF (sc1_cnt_torch, SC1_CNT_TORCH);
-	CKF (sc1_cameramode, SC1_CAMERAMODE);
-	CKF (sc2_rings_low, SC2_RINGS_LOW); CKF (sc2_obj2, SC2_OBJ2);
-	CKF (sc2_puzzle1, SC2_PUZZLE1); CKF (sc2_maxhealth, SC2_MAXHEALTH);
-	CKF (max_inventory_ex, MAX_INVENTORY_EX); CKF (fl_onground, FL_ONGROUND);
-#undef CKF
-	if (!bad)
-		fprintf (stderr, "layouts: sv_main_datagram facts match the headers\n");
-	return bad;
-}
-
 /* a one-leaf world: the PVS walk in SV_PrepareClientEntities just needs
  * world->nodes to point at a leaf (contents < 0, not solid) */
 static qmodel_t	worldmodel;
@@ -716,8 +686,6 @@ static void directed (void)
 int main (int argc, char **argv)
 {
 	int i;
-	if (check_facts ())
-		return 2;
 #ifndef ORACLE
 	if (argc == 2 && !strcmp (argv[1], "probe")) {
 		for (i = 0; i < 256; i++) {

@@ -33,42 +33,6 @@ typedef struct sv_main_ents_facts_s
 
 extern const sv_main_ents_facts_t	SvMainEnts_TargetFacts;
 
-/* sv_update_player, _monsters, _missiles, _misc and sv_netsort .integer */
-
-/* sv_main_datagram.rs (#469 slice C) */
-typedef struct sv_main_datagram_facts_s
-{
-	/* protocol.h's svc_* message numbers */
-	int	msg_damage, msg_setangle, msg_clientdata, msg_update_inv;
-	int	msg_time, msg_nop, msg_updatefrags, msg_signonnum;
-	/* protocol.h's SU_* clientdata bits */
-	int	su_viewheight, su_idealpitch, su_idealroll;
-	int	su_punch1, su_velocity1;
-	int	su_onground, su_weaponframe, su_armor, su_weapon;
-	/* protocol.h's SC1_* inventory bits */
-	int	sc1_health, sc1_level, sc1_intelligence, sc1_wisdom, sc1_strength;
-	int	sc1_dexterity, sc1_weapon, sc1_bluemana, sc1_greenmana;
-	int	sc1_experience, sc1_cnt_torch, sc1_cnt_h_boost, sc1_cnt_sh_boost;
-	int	sc1_cnt_mana_boost, sc1_cnt_teleport, sc1_cnt_tome, sc1_cnt_summon;
-	int	sc1_cnt_invisibility, sc1_cnt_glyph, sc1_cnt_haste, sc1_cnt_blast;
-	int	sc1_cnt_polymorph, sc1_cnt_flight, sc1_cnt_cubeofforce;
-	int	sc1_cnt_invincibility, sc1_artifact_active, sc1_artifact_low;
-	int	sc1_movetype, sc1_cameramode, sc1_hasted, sc1_inventory;
-	int	sc1_rings_active;
-	/* protocol.h's SC2_* inventory bits */
-	int	sc2_rings_low, sc2_amulet, sc2_bracer, sc2_breastplate, sc2_helmet;
-	int	sc2_flight_t, sc2_water_t, sc2_turning_t, sc2_regen_t;
-	int	sc2_haste_t, sc2_tome_t;
-	int	sc2_puzzle1, sc2_puzzle2, sc2_puzzle3, sc2_puzzle4;
-	int	sc2_puzzle5, sc2_puzzle6, sc2_puzzle7, sc2_puzzle8;
-	int	sc2_maxhealth, sc2_maxmana, sc2_flags, sc2_obj, sc2_obj2;
-	/* quakedef.h's MAX_INVENTORY_EX; server.h's FL_ONGROUND */
-	int	max_inventory_ex, fl_onground;
-} sv_main_datagram_facts_t;
-
-extern const sv_main_datagram_facts_t	SvMainDatagram_TargetFacts;
-
-
 /* sv_main_connect.rs (#469 slice D) */
 typedef struct sv_main_connect_facts_s
 {

@@ -150,7 +150,6 @@ int NET_SendToAll (void *data, double blocktime) { (void) data; (void) blocktime
  * all-features link resolves to Hexen II's Rust version (slice C), so what
  * that one reaches has to be stood in for here. hwsv itself links
  * sv_send_hw.rs's HexenWorld version and never sees these. */
-const sv_main_datagram_facts_t SvMainDatagram_TargetFacts;
 int sv_datagram_dropped;
 unsigned int info_mask, info_mask2;
 cvar_t sv_maxdatagram;
