@@ -7,16 +7,18 @@
 
 use core::ffi::{c_char, c_int};
 
-use super::{facts, Host_GetString, PR_GetString};
+use super::{Host_GetString, PR_GetString};
 use crate::c_cast::cvt_c;
 
-// H2 passes entvars, HW the edict; each host's offsets use that base.
 // A valid message is one-based in strings.txt. Otherwise use the map's netname.
-pub(super) unsafe fn resolve(v: *const u8, count: impl FnOnce() -> c_int) -> *const c_char {
-    let f = facts();
-    let idx = cvt_c(*v.add(f.v_message).cast::<f32>());
+pub(super) unsafe fn resolve(
+    message: f32,
+    count: impl FnOnce() -> c_int,
+    netname: impl FnOnce() -> c_int,
+) -> *const c_char {
+    let idx = cvt_c(message);
     if idx > 0 && idx <= count() {
         return Host_GetString(idx - 1);
     }
-    PR_GetString(*v.add(f.v_netname).cast::<c_int>())
+    PR_GetString(netname())
 }

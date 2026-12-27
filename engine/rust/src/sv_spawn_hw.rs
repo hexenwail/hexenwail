@@ -412,7 +412,12 @@ unsafe fn create_baseline() -> VmResult<()> {
 #[no_mangle]
 pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
     let f = facts();
-    levelname::resolve(*f.edicts, || *f.string_count)
+    let world = *f.edicts;
+    levelname::resolve(
+        *world.add(f.v_message).cast::<f32>(),
+        || *f.string_count,
+        || *world.add(f.v_netname).cast::<c_int>(),
+    )
 }
 
 crate::vm_export!(SV_SaveSpawnparms, SV_TrySaveSpawnparms, save_spawnparms());

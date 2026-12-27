@@ -193,8 +193,6 @@ typedef struct sv_main_inv_facts_s
 	/* quakedef.h's MAX_INVENTORY_EX, MAX_INVENTORY_EX_PAGES, MAX_CLIENTS;
 	 * stdio.h's EOF */
 	int	max_inventory_ex, max_inventory_ex_pages, max_clients, eof;
-	/* edict_t's v, and entvars_t's message and netname relative to v */
-	size_t	edict_v, v_message, v_netname;
 	/* qmodel_t's entities (the target's own qmodel_t: gl_model.h,
 	 * model.h or sv_model.h), and sizeof sv.skybox */
 	size_t	qmodel_entities, skybox_size;
