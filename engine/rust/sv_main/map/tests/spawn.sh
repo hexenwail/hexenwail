@@ -51,7 +51,7 @@ build() { # dir config ref-cflags...
 				-c "$here/c_ref_spawn.c" -o "$OUT/$dir/c_ref.o"
 	fi
 		local src
-		for src in "$rust_root/sv_main_target.c" "$rust_root/sv_main_variadic.c" \
+		for src in "$rust_root/sv_main_target.c" \
 			"$here/spawn_harness.c" "$root/common/strlcpy.c" "$root/common/qsnprint.c"; do
 			cc "${INCS[@]}" "${defs[@]}" "${WARN[@]}" "${original[@]}" "${SECT[@]}" -O2 -g \
 				-c "$src" -o "$OUT/$dir/$(basename "$src" .c).o"
@@ -59,7 +59,7 @@ build() { # dir config ref-cflags...
 	fi
 	cc "$@" -Wl,--gc-sections -o "$OUT/$dir/spawn_harness" \
 		"$OUT/$dir/spawn_harness.o" "${ref[@]}" \
-		"$OUT/$dir/sv_main_target.o" "$OUT/$dir/sv_main_variadic.o" \
+		"$OUT/$dir/sv_main_target.o" \
 		"$OUT/$dir/strlcpy.o" "$OUT/$dir/qsnprint.o" "${libs[@]}" -lm
 }
 

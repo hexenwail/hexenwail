@@ -301,7 +301,6 @@ void COM_Init (void) { abort (); }
 void PR_Init (void) { abort (); }
 void Mod_Init (void) { abort (); }
 void Pmove_Init (void) { abort (); }
-void SV_PrintMapCheck (mapcheck_t status, const char *format, ...) { (void) status; (void) format; abort (); }
 int SaveGamestate (int clients_only) { (void) clients_only; abort (); }
 void Host_ClearMemory (void) { abort (); }
 void PR_LoadProgs (void) { abort (); }

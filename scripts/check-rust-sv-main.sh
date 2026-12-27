@@ -130,10 +130,6 @@ for tool in cc gcov cargo cmake nm; do
 done
 
 step=1
-# E2 / slice E: SV_SpawnServer is the archive's in hexenwail and h2ded and
-# hwsv's own (HexenWorld's, sv_spawn_hw.rs since #1136) in hwsv; SV_PrintMapCheck, the
-# C-variadic half of the checklist, is sv_main_variadic.c's, Hexen II only.
-spawn_symbols=(SV_SpawnServer SV_PrintMapCheck)
 # Slice F: SV_Init is the archive's in hexenwail and h2ded; SV_Edicts is
 # Hexen II's alone.  hwsv's SV_Init is the archive's too since slice I2
 # (sv_main_hw.rs, HexenWorld's), so every binary has one.
@@ -425,16 +421,11 @@ for bin in hexenwail h2ded hwsv; do
 		echo "FAIL: $bin: SV_DropClient has $n definitions, expected 1" >&2
 		exit 1
 	fi
-	# E2 / slice E
-	for sym in "${spawn_symbols[@]}"; do
-		want=1
-		[ "$bin" = hwsv ] && [ "$sym" = SV_PrintMapCheck ] && want=0
-		n=$(grep -cE " [Tt] $sym\$" <<<"$syms" || true)
-		if [ "$n" -ne "$want" ]; then
-			echo "FAIL: $bin: $sym has $n definitions, expected $want" >&2
-			exit 1
-		fi
-	done
+	n=$(grep -cE ' [Tt] SV_SpawnServer$' <<<"$syms" || true)
+	if [ "$n" -ne 1 ]; then
+		echo "FAIL: $bin: SV_SpawnServer has $n definitions, expected 1" >&2
+		exit 1
+	fi
 	echo "  $bin: each defined once$([ "$bin" = hwsv ] && echo ' (HexenWorld multicast), SV_Max* and the Hexen II entity updates absent' || echo ', the HexenWorld entity updates absent')"
 done
 # The binary names overlap. Check that hwsv owns its encoders in Rust

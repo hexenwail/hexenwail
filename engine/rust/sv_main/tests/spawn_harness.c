@@ -5,7 +5,7 @@
  * map/tests/spawn.sh builds this three times, once per way the engine
  * compiles sv_main.c: -DSERVERONLY (h2ded), -DGLQUAKE (hexenwail, gles) and
  * -DWEBSOFT (the web software renderer), each with the real
- * engine/rust/sv_main_target.c and engine/rust/sv_main_variadic.c compiled
+ * engine/rust/sv_main_target.c compiled
  * the same way. Only release replay links the Rust archive. The fixture's
  * SV_SpawnServer goes in renamed to c_SV_SpawnServer; its three static
  * helpers are reached through c_ref_spawn.c's doors, and the Rust's through
@@ -17,8 +17,7 @@
  * (Host_ClearMemory zeroes sv, Hunk_AllocName hands out arena memory, the
  * cvar setters set the cvar, PR_LoadProgs installs the case's progs,
  * ED_LoadFromFile the case's map_checks census, SV_CreateBaseline the case's
- * signon sizes, ...).  CON_Printf records every console line with its flag;
- * SV_PrintMapCheck is the real C, so the checklist text goes through it.
+ * signon sizes, ...). CON_Printf records every console line with its flag.
  *
  * Four kinds of case:
  *   spawn      SV_SpawnServer (sometimes twice, a changelevel), forked once
@@ -46,6 +45,7 @@
 #include "q_ctype.h"
 #include "filenames.h"
 #include "sv_main_target.h"
+#include "mapcheck.h"
 
 #include <math.h>
 #include <signal.h>
@@ -969,10 +969,6 @@ static int check_facts (void)
 	CKI (print_normal, _PRINT_NORMAL);
 	CKI (print_devel, _PRINT_DEVEL);
 	CKI (print_safe, _PRINT_SAFE);
-	CKI (mapcheck_failed, MAPCHECK_FAILED);
-	CKI (mapcheck_partial, MAPCHECK_PARTIAL);
-	CKI (mapcheck_ok, MAPCHECK_OK);
-	CKI (mapcheck_na, MAPCHECK_NA);
 	CKI (max_ospath, MAX_OSPATH);
 	CKI (solid_bsp, SOLID_BSP);
 	CKI (movetype_push, MOVETYPE_PUSH);
