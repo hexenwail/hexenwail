@@ -71,12 +71,10 @@ typedef struct sv_main_spawn_facts_s
 	/* header constants */
 	int	max_ospath, solid_bsp, movetype_push;
 	/* qmodel_t */
-	size_t	qmodel_name, qmodel_numsubmodels, qmodel_lightdata;
+	size_t	qmodel_numsubmodels, qmodel_lightdata;
 	size_t	qmodel_visdata;
-	/* qmodel_t's texture list and texture_t: read only when client_build
-	 * is 1 (h2ded's sv_model.h has neither), and 0 otherwise */
+	/* Only clients have a texture list. */
 	size_t	qmodel_numtextures, qmodel_textures;
-	size_t	texture_name, texture_width, texture_height;
 } sv_main_spawn_facts_t;
 
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
