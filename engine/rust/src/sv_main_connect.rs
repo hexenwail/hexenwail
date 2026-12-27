@@ -105,7 +105,6 @@ pub struct SvMainConnectFacts {
     pub game_deathmatch: c_int,
     pub max_models: c_int,
     pub max_sounds: c_int,
-    pub max_qpath: c_int,
     pub max_signon_size: c_int,
     pub max_signon_buffers: c_int,
     pub entalpha_default: c_int,
@@ -137,8 +136,6 @@ pub struct SvMainConnectFacts {
     pub es_abslight: usize,
     pub es_alpha: usize,
     pub es_clearcount: usize,
-    pub ex_item_id: usize,
-    pub ex_item_icon: usize,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c (the facts table)
@@ -162,10 +159,6 @@ accessor!(
 accessor!(
     SvMainConnectFacts_offsetof_es_clearcount,
     core::mem::offset_of!(SvMainConnectFacts, es_clearcount)
-);
-accessor!(
-    SvMainConnectFacts_offsetof_ex_item_icon,
-    core::mem::offset_of!(SvMainConnectFacts, ex_item_icon)
 );
 
 /// printsys.h: Con_Printf is _PRINT_NORMAL, Con_DPrintf _PRINT_DEVEL.
@@ -199,7 +192,7 @@ extern "C" {
 use crate::sv_main_inv::{SV_ClientInventoryPage, SV_GetLevelname};
 #[cfg(not(feature = "sv_main_inv"))]
 extern "C" {
-    fn SV_ClientInventoryPage(clientnum: c_int) -> *mut u8;
+    fn SV_ClientInventoryPage(clientnum: c_int) -> *mut crate::server_client_h2::InventoryPage;
     fn SV_GetLevelname() -> *const c_char;
 }
 
@@ -594,13 +587,13 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
 
         // send inventory extension info: only new/changed artifacts
         let num_ex_items = sv.map.num_ex_items;
-        let ex_items = sv.map.ex_items.cast::<u8>();
+        let ex_items = sv.map.ex_items;
         let mut tmp = [0u8; 64];
         i = 0;
         while i < num_ex_items {
-            let item = ex_items.add(i as usize * ex_item_size());
-            let id = *(item.add(f.ex_item_id) as *mut c_int);
-            let icon = item.add(f.ex_item_icon).cast::<c_char>();
+            let item = ex_items.add(i as usize);
+            let id = (*item).id;
+            let icon = (&raw const (*item).icon).cast::<c_char>();
             // va("gfx/arti%02d.lmp", id)
             let mut n = write_str(&mut tmp, b"gfx/arti");
             n += fmt_02d(&mut tmp[n..], id);
@@ -647,13 +640,6 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     (*client).signon_buffer = -1;
 }
 
-/// sizeof(ex_item_t): the icon (char[MAX_QPATH]) is the last field.
-#[inline(always)]
-unsafe fn ex_item_size() -> usize {
-    let f = facts();
-    f.ex_item_icon + f.max_qpath as usize
-}
-
 /// SV_ConnectClient: initialize a client_t for a new net connection.
 /// Private: only SV_CheckForNewClients calls it.
 unsafe fn sv_connect_client(clientnum: c_int) {
@@ -686,7 +672,7 @@ unsafe fn sv_connect_client(clientnum: c_int) {
     (*client).signon_buffer = -1;
     (*client).edict = ent.cast();
 
-    (*client).ex_inventory = SV_ClientInventoryPage(clientnum).cast();
+    (*client).ex_inventory = SV_ClientInventoryPage(clientnum);
 
     let msg = &raw mut (*client).message;
     SZ_Init(

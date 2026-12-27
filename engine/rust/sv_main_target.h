@@ -123,8 +123,6 @@ typedef struct sv_main_datagram_facts_s
 	size_t	v_puzzle_inv1, v_puzzle_inv2, v_puzzle_inv3, v_puzzle_inv4;
 	size_t	v_puzzle_inv5, v_puzzle_inv6, v_puzzle_inv7, v_puzzle_inv8;
 	size_t	v_max_health, v_max_mana, v_frags;
-	/* ex_inventory_page_t members */
-	size_t	ex_changed_items, ex_new_items, ex_item_cnt, ex_item_id, ex_next;
 } sv_main_datagram_facts_t;
 
 extern const sv_main_datagram_facts_t	SvMainDatagram_TargetFacts;
@@ -144,7 +142,7 @@ typedef struct sv_main_connect_facts_s
 	/* protocol.h's game types */
 	int	game_coop, game_deathmatch;
 	/* quakedef.h / server.h constants */
-	int	max_models, max_sounds, max_qpath;
+	int	max_models, max_sounds;
 	int	max_signon_size, max_signon_buffers;
 	int	entalpha_default;
 	/* ENGINE_VERSION, a double literal in the C */
@@ -165,8 +163,6 @@ typedef struct sv_main_connect_facts_s
 	size_t	es_origin, es_angles, es_modelindex, es_frame, es_colormap;
 	size_t	es_skin, es_scale, es_drawflags, es_abslight, es_alpha;
 	size_t	es_clearcount;
-	/* ex_item_t's layout */
-	size_t	ex_item_id, ex_item_icon;
 } sv_main_connect_facts_t;
 
 extern const sv_main_connect_facts_t	SvMainConnect_TargetFacts;
@@ -197,9 +193,6 @@ typedef struct sv_main_inv_facts_s
 	/* quakedef.h's MAX_INVENTORY_EX, MAX_INVENTORY_EX_PAGES, MAX_CLIENTS;
 	 * stdio.h's EOF */
 	int	max_inventory_ex, max_inventory_ex_pages, max_clients, eof;
-	/* ex_inventory_page_t's layout */
-	size_t	ex_size, ex_id, ex_client_id, ex_changed_items, ex_new_items;
-	size_t	ex_item_id, ex_item_cnt, ex_next;
 	/* edict_t's v, and entvars_t's message and netname relative to v */
 	size_t	edict_v, v_message, v_netname;
 	/* qmodel_t's entities (the target's own qmodel_t: gl_model.h,
@@ -249,9 +242,7 @@ typedef struct sv_main_spawn_facts_s
 	/* edict_t, then entvars_t relative to v */
 	size_t	edict_free, edict_freetime, edict_v;
 	size_t	v_model, v_modelindex, v_solid, v_movetype, v_message;
-	/* the hunk allocations' element sizes, and ex_item_t */
-	size_t	client_state2_size, ex_item_size, ex_item_id, ex_item_icon;
-	size_t	ex_inventory_page_size;
+	size_t client_state2_size;
 	/* qmodel_t */
 	size_t	qmodel_name, qmodel_numsubmodels, qmodel_lightdata;
 	size_t	qmodel_visdata, qmodel_entities;

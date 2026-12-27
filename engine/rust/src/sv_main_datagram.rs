@@ -234,11 +234,6 @@ pub struct SvMainDatagramFacts {
     pub v_max_health: usize,
     pub v_max_mana: usize,
     pub v_frags: usize,
-    pub ex_changed_items: usize,
-    pub ex_new_items: usize,
-    pub ex_item_cnt: usize,
-    pub ex_item_id: usize,
-    pub ex_next: usize,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c (the facts table) and
@@ -255,10 +250,6 @@ accessor!(SvMainDatagramFacts_sizeof, core::mem::size_of::<SvMainDatagramFacts>(
 accessor!(
     SvMainDatagramFacts_offsetof_v_cameramode,
     core::mem::offset_of!(SvMainDatagramFacts, v_cameramode)
-);
-accessor!(
-    SvMainDatagramFacts_offsetof_ex_next,
-    core::mem::offset_of!(SvMainDatagramFacts, ex_next)
 );
 accessor!(
     SvMainDatagramFacts_offsetof_sc2_obj2,
@@ -289,7 +280,7 @@ extern "C" {
 use crate::sv_main_inv::INV_UpdateExItem;
 #[cfg(not(feature = "sv_main_inv"))]
 extern "C" {
-    fn INV_UpdateExItem(page: *mut u8, inv_id: c_int, inv_cnt: c_int, inc: c_int) -> c_int;
+    fn INV_UpdateExItem(page: *mut crate::server_client_h2::InventoryPage, inv_id: c_int, inv_cnt: c_int, inc: c_int) -> c_int;
 }
 #[cfg(feature = "sv_user_h2")]
 use crate::sv_user_h2::SV_SetIdealPitch;
@@ -389,7 +380,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     let hc = host_client;
     let hc_old_v = (&raw mut (*hc).old_v).cast::<u8>();
     let hc_msg = &raw mut (*hc).message;
-    let ex = (*hc).ex_inventory.cast::<u8>();
+    let ex = (*hc).ex_inventory;
 
     //
     // send a damage message
@@ -544,8 +535,8 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         sc1 = 0;
         sc2 = 0;
         if sv_protocol >= protocol_uh2_114() {
-            sc3 = *(ex.add(f.ex_changed_items) as *mut c_int);
-            sc4 = *(ex.add(f.ex_new_items) as *mut c_int);
+            sc3 = (*ex).changed_items;
+            sc4 = (*ex).new_items;
         } else {
             sc3 = 0;
             sc4 = 0;
@@ -798,8 +789,8 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         if sv_protocol >= protocol_uh2_114() {
             let mut page = ex;
             while !page.is_null() {
-                sc3 = *(page.add(f.ex_changed_items) as *mut c_int);
-                sc4 = *(page.add(f.ex_new_items) as *mut c_int);
+                sc3 = (*page).changed_items;
+                sc4 = (*page).new_items;
                 let sc3u = sc3 as u32;
 
                 test = 0;
@@ -815,7 +806,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
                 if sc3u & 0xff000000 != 0 {
                     test |= 8;
                 }
-                if !(*(page.add(f.ex_next) as *mut *mut u8)).is_null() {
+                if !(*page).next.is_null() {
                     test |= 16;
                 }
 
@@ -837,26 +828,24 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
 
                     for i in 0..f.max_inventory_ex as u32 {
                         if sc3u & (1u32 << i) != 0 {
-                            let cntp = (page.add(f.ex_item_cnt) as *mut c_int).add(i as usize);
+                            let count = (*page).item_cnt[i as usize];
                             let newbit = if (sc4 as u32) & (1u32 << i) != 0 {
                                 128
                             } else {
                                 0
                             };
-                            MSG_WriteByte(hc_msg, *cntp + newbit);
+                            MSG_WriteByte(hc_msg, count + newbit);
                             if (sc4 as u32) & (1u32 << i) != 0 {
-                                let idp =
-                                    (page.add(f.ex_item_id) as *mut c_int).add(i as usize);
-                                MSG_WriteByte(hc_msg, *idp);
+                                MSG_WriteByte(hc_msg, (*page).item_id[i as usize]);
                             }
                         }
                     }
 
-                    *(page.add(f.ex_changed_items) as *mut c_int) = 0;
-                    *(page.add(f.ex_new_items) as *mut c_int) = 0;
+                    (*page).changed_items = 0;
+                    (*page).new_items = 0;
                 }
 
-                page = *(page.add(f.ex_next) as *mut *mut u8);
+                page = (*page).next;
             }
         }
     }

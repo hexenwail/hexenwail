@@ -87,7 +87,7 @@ void		SvMainSpawn_TestPrintMapChecklist (void);
 size_t		SvMainSpawnFacts_sizeof (void);
 size_t		SvMainSpawnFacts_offsetof_ss_active (void);
 size_t		SvMainSpawnFacts_offsetof_client_edict (void);
-size_t		SvMainSpawnFacts_offsetof_ex_item_size (void);
+size_t		SvMainSpawnFacts_offsetof_client_state2_size (void);
 size_t		SvMainSpawnFacts_offsetof_qmodel_name (void);
 size_t		SvMainSpawnFacts_offsetof_localmodel_size (void);
 
@@ -1000,10 +1000,6 @@ static int check_facts (void)
 	CKZ (v_movetype, offsetof (entvars_t, movetype));
 	CKZ (v_message, offsetof (entvars_t, message));
 	CKZ (client_state2_size, sizeof (client_state2_t));
-	CKZ (ex_item_size, sizeof (ex_item_t));
-	CKZ (ex_item_id, offsetof (ex_item_t, id));
-	CKZ (ex_item_icon, offsetof (ex_item_t, icon));
-	CKZ (ex_inventory_page_size, sizeof (ex_inventory_page_t));
 	CKZ (qmodel_name, offsetof (qmodel_t, name));
 	CKZ (qmodel_numsubmodels, offsetof (qmodel_t, numsubmodels));
 	CKZ (qmodel_lightdata, offsetof (qmodel_t, lightdata));
@@ -1032,7 +1028,7 @@ static int check_facts (void)
 	if (SvMainSpawnFacts_sizeof () != sizeof (sv_main_spawn_facts_t) ||
 	    SvMainSpawnFacts_offsetof_ss_active () != offsetof (sv_main_spawn_facts_t, ss_active) ||
 	    SvMainSpawnFacts_offsetof_client_edict () != offsetof (sv_main_spawn_facts_t, client_edict) ||
-	    SvMainSpawnFacts_offsetof_ex_item_size () != offsetof (sv_main_spawn_facts_t, ex_item_size) ||
+	    SvMainSpawnFacts_offsetof_client_state2_size () != offsetof (sv_main_spawn_facts_t, client_state2_size) ||
 	    SvMainSpawnFacts_offsetof_qmodel_name () != offsetof (sv_main_spawn_facts_t, qmodel_name) ||
 	    SvMainSpawnFacts_offsetof_localmodel_size () != offsetof (sv_main_spawn_facts_t, localmodel_size)) {
 		printf ("facts mismatch: the Rust SvMainSpawnFacts layout differs from sv_main_spawn_facts_t\n");
