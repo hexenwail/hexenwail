@@ -12,10 +12,10 @@ or live socket service is needed. Source SHA-256 at freeze:
 
 `tests/replay.sh` and `tests/replay_control.sh` check the matching originals,
 then run the private Cargo release tests offline. Each native replay process
-links **only** the caller's `RUST_LIB` and production `net_dgrm_h2_target.c`
-for the driver, plus the engine codec and test environment. Use `VARIANT=client`
-(GLQUAKE) or `VARIANT=h2ded` (SERVERONLY). The data archive uses `net_dgrm_h2`
-for both; control uses `net_dgrm_control` plus `h2ded_target` on h2ded. Debug
+links the caller's `RUST_LIB`, native socket facts, engine codec and test
+environment. Use `VARIANT=client` (GLQUAKE) or `VARIANT=h2ded` (SERVERONLY).
+Data uses `net_dgrm_h2`, control uses `net_dgrm_control`; both add
+`h2ded_target` on the dedicated server. Debug
 means `DEBUG_BUILD` on the native side, still with the release Rust archive.
 The normal gate supplies these settings and `OUT`.
 

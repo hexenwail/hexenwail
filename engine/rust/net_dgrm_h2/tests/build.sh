@@ -35,7 +35,7 @@ case $impl in
         sources+=("$here/gen_fixtures.c" "$engine/../common/q_endian.c")
         if [[ $kind == control ]]; then sources+=("$engine/hexen2/net_dgrm.c"); fi ;;
     rust)
-        sources+=("$here/${kind}_cases.c" "$engine/rust/net_dgrm_h2_target.c" "${RUST_LIB:?}") ;;
+        sources+=("$here/${kind}_cases.c" "$engine/rust/net_udp_socket_target.c" "${RUST_LIB:?}") ;;
     *) exit 2 ;;
 esac
 cc "${flags[@]}" "${sources[@]}" "$gc" -lm -o "$exe"

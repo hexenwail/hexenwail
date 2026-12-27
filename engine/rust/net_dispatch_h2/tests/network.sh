@@ -31,7 +31,7 @@ compile() {
         flags+=(-DGENERATE)
         sources+=("$engine/rust/net_dispatch_h2/tests/gen_fixtures.c")
     else
-        sources+=("$engine/rust/net_dgrm_h2_target.c" "${RUST_LIB:?set RUST_LIB to the release archive}")
+        sources+=("$engine/rust/net_udp_socket_target.c" "${RUST_LIB:?set RUST_LIB to the release archive}")
     fi
     case $(uname -s) in
         Darwin) gc=-Wl,-dead_strip ;;

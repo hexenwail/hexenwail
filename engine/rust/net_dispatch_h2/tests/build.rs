@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The dispatch and lifecycle crates each link their own scripted driver table
-// and the real target accessors. The engine modules come from tests/replay.rs.
+// and native socket facts. The engine modules come from tests/replay.rs.
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-env-changed=CC");
     println!("cargo:rerun-if-env-changed=CPPFLAGS");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let mut files = vec!["tests/observer.c", "../net_dgrm_h2_target.c", "../../h2shared/common.c"];
+    let mut files = vec!["tests/observer.c", "../net_udp_socket_target.c", "../../h2shared/common.c"];
     if cfg!(feature = "net_lifecycle_h2") {
         files.push("../../../common/qsnprint.c");
     }
