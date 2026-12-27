@@ -69,6 +69,16 @@ typedef struct { uint16_t EventType; union { struct { BOOL bKeyDown;
 	uint16_t repeat, key, scan; union { char AsciiChar; WCHAR UnicodeChar; } uChar;
 	DWORD control; } KeyEvent; } Event; } INPUT_RECORD;
 typedef struct { uint16_t wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds; } SYSTEMTIME;
+/* Match the Win64 CRT rather than the replay host's struct stat. */
+#include <sys/stat.h>
+#undef st_mtime
+struct _stat64 {
+	uint32_t dev;
+	uint16_t ino, mode;
+	int16_t nlink, uid, gid;
+	uint32_t rdev;
+	int64_t size, access_time, st_mtime, change_time;
+};
 typedef struct { void *priv; char name[MAX_OSPATH]; } fsfind_t;
 typedef struct { const char *name, *string; unsigned flags; float value; int integer;
 	void (*callback)(void); void *next; const char *default_string; } cvar_t;
