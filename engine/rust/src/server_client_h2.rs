@@ -161,7 +161,8 @@ pub use map::{current_skill, localmodels, sv_max_edicts};
 #[cfg(not(feature = "engine_storage"))]
 extern "C" {
     pub static mut current_skill: i32;
-    pub static mut localmodels: [[c_char; 8]; 2048];
+    #[cfg(any(feature = "sv_main_init", feature = "sv_main_spawn"))]
+    pub static mut localmodels: map::LocalModels;
     pub static mut sv_max_edicts: i32;
 }
 

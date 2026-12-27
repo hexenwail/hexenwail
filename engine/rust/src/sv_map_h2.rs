@@ -62,9 +62,12 @@ pub struct ClientState2 {
     pub frames: [ClientFrames; MAX_FRAMES + 2],
 }
 
+pub type LocalModel = [c_char; 8];
+pub type LocalModels = [LocalModel; MAX_MODELS];
+
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
-pub static mut localmodels: [[c_char; 8]; MAX_MODELS] = [[0; 8]; MAX_MODELS];
+pub static mut localmodels: LocalModels = [[0; 8]; MAX_MODELS];
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub static mut current_skill: i32 = 0;

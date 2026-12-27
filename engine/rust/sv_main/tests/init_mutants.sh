@@ -13,11 +13,8 @@
 # Needs perl, cargo, cc -- run inside `nix develop`.
 #
 # EQUIVALENT, with proofs:
-#   * "localmodel bound one tighter": write_localmodel aborts when "*<i>" and
-#     its NUL do not fit.  SV_Init calls it for i < MAX_MODELS = 2048, at most
-#     four digits, six bytes with the star and the NUL, against
-#     sizeof localmodels[0] = 8; the bound changes the answer only for names
-#     of seven or more bytes, which no i reaches.
+#   * "localmodel bound one tighter": even one extra byte fits: four digits,
+#     a star and a NUL take six bytes of each eight-byte slot.
 #   * "argc - 1 without wrapping": argc - 1 overflows only for
 #     argc == INT_MIN; release builds wrap either way (no overflow checks),
 #     so the two spellings compile to the same code.
@@ -66,12 +63,12 @@ mutants=(
 	'KILL|usage printed normal|s/PRINT_SAFE, c"usage/PRINT_NORMAL, c"usage/'
 	# write_localmodel and the loop
 	'KILL|model digits reversed|s/digits\[len - 1 - k\]/digits[k]/'
-	'KILL|model name not terminated|s/\n    \*dst.add\(1 \+ len\) = 0;\n/\n/'
-	'KILL|model name without its star|s/\*dst = b.\*. as c_char;/*dst = b'"'"'#'"'"' as c_char;/'
-	'KILL|model slot padded with a NUL|s/(\*dst.add\(1 \+ len\) = 0;\n)/$1    *dst.add(size - 1) = 0;\n/'
-	'EQUIVALENT|localmodel bound one tighter|s/if len \+ 2 > size/if len + 3 > size/'
-	'KILL|last model unnamed|s/while i < f.max_models \{/while i < f.max_models - 1 {/'
-	'KILL|model slots overlap|s/i as usize \* f.localmodel_size/i as usize * (f.localmodel_size - 1)/'
+	'KILL|model name not terminated|s/\n    dst\[1 \+ len\] = 0;\n/\n/'
+	'KILL|model name without its star|s/dst\[0\] = b.\*. as c_char;/dst[0] = b'"'"'#'"'"' as c_char;/'
+	'KILL|model slot padded with a NUL|s/(dst\[1 \+ len\] = 0;\n)/$1    dst[dst.len() - 1] = 0;\n/'
+	'EQUIVALENT|localmodel bound one tighter|s/DIGITS \+ 2 <=/DIGITS + 3 <=/'
+	'KILL|last model unnamed|s/0\.\.map::MAX_MODELS \{/0..map::MAX_MODELS - 1 {/'
+	'KILL|model slots overlap|s/mut localmodels\[i\]/mut localmodels[i \& !1]/'
 	# SV_Init's registrations
 	'KILL|sv_sound_distance not registered|s/\n    Cvar_RegisterVariable\(&raw mut settings::sv_sound_distance\);\n/\n/'
 	'KILL|two registrations swapped|s/Cvar_RegisterVariable\(&raw mut settings::sv_update_player\);\n    Cvar_RegisterVariable\(&raw mut settings::sv_update_monsters\);/Cvar_RegisterVariable(&raw mut settings::sv_update_monsters);\n    Cvar_RegisterVariable(&raw mut settings::sv_update_player);/'

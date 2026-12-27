@@ -104,7 +104,6 @@ void SV_LoadInventory (FILE *file)
 /* qboolean is an enum; the Rust reads and writes these members as int */
 COMPILE_TIME_ASSERT(sv_main_spawn_qboolean, sizeof (qboolean) == sizeof (int));
 
-extern	char		localmodels[MAX_MODELS][8];
 #if SV_MAIN_SPAWN_CLIENT
 /* gl_screen.c's / screen.c's; no header declares it (sv_main.c had its own) */
 extern	float		scr_centertime_off;
@@ -141,8 +140,7 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 const sv_main_init_facts_t SvMainInit_TargetFacts =
 {
 	SV_MAIN_SPAWN_CLIENT,
-	MAX_MODELS, HW_VERSION_NUM, FS_USERDIR,
-	sizeof (localmodels[0]),
+	HW_VERSION_NUM, FS_USERDIR,
 	sizeof(server_t), sizeof(server_static_t), sizeof(client_t),
 	offsetof(server_t, datagram), offsetof(server_t, signon)
 };
