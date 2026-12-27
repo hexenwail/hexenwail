@@ -18,11 +18,8 @@
 // buffers one per reliable message, or a nop keepalive.  The C originals
 // moved verbatim into engine/rust/sv_main/tests/sv_main_datagram_h2.c.
 //
-// Hexen II only, like the other sv_main_* slices.  The constants, the
-// client and server layouts and the globals come through
-// engine/rust/sv_main_target.c; the edict offsets through world_target.c
-// (world_hull.rs's facts); the protocol numbers and per-protocol limits
-// through sv_main_sound.rs's facts.
+// Hexen II only. Message numbers and masks come from sv_main_target.c;
+// protocol numbers and limits come from sv_main_sound.rs.
 //
 // C SEMANTICS KEPT
 //
@@ -68,6 +65,7 @@
 
 use crate::sv_settings_h2::{info_mask, info_mask2, sv_datagram_dropped, sv_maxdatagram};
 use crate::server_client_h2::{host_client, sv, sv_protocol, svs, ServerClient};
+use crate::edict_h2::Edict;
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::msg_io::{
@@ -161,79 +159,6 @@ pub struct SvMainDatagramFacts {
     pub sc2_obj2: c_int,
     pub max_inventory_ex: c_int,
     pub fl_onground: c_int,
-    pub edict_v: usize,
-    pub entvars_size: usize,
-    pub v_dmg_take: usize,
-    pub v_dmg_save: usize,
-    pub v_dmg_inflictor: usize,
-    pub v_origin: usize,
-    pub v_mins: usize,
-    pub v_maxs: usize,
-    pub v_fixangle: usize,
-    pub v_angles: usize,
-    pub v_view_ofs: usize,
-    pub v_idealpitch: usize,
-    pub v_idealroll: usize,
-    pub v_punchangle: usize,
-    pub v_velocity: usize,
-    pub v_weaponframe: usize,
-    pub v_armorvalue: usize,
-    pub v_weaponmodel: usize,
-    pub v_flags: usize,
-    pub v_health: usize,
-    pub v_level: usize,
-    pub v_intelligence: usize,
-    pub v_wisdom: usize,
-    pub v_strength: usize,
-    pub v_dexterity: usize,
-    pub v_weapon: usize,
-    pub v_bluemana: usize,
-    pub v_greenmana: usize,
-    pub v_experience: usize,
-    pub v_cnt_torch: usize,
-    pub v_cnt_h_boost: usize,
-    pub v_cnt_sh_boost: usize,
-    pub v_cnt_mana_boost: usize,
-    pub v_cnt_teleport: usize,
-    pub v_cnt_tome: usize,
-    pub v_cnt_summon: usize,
-    pub v_cnt_invisibility: usize,
-    pub v_cnt_glyph: usize,
-    pub v_cnt_haste: usize,
-    pub v_cnt_blast: usize,
-    pub v_cnt_polymorph: usize,
-    pub v_cnt_flight: usize,
-    pub v_cnt_cubeofforce: usize,
-    pub v_cnt_invincibility: usize,
-    pub v_artifact_active: usize,
-    pub v_artifact_low: usize,
-    pub v_movetype: usize,
-    pub v_cameramode: usize,
-    pub v_hasted: usize,
-    pub v_inventory: usize,
-    pub v_rings_active: usize,
-    pub v_rings_low: usize,
-    pub v_armor_amulet: usize,
-    pub v_armor_bracer: usize,
-    pub v_armor_breastplate: usize,
-    pub v_armor_helmet: usize,
-    pub v_ring_flight: usize,
-    pub v_ring_water: usize,
-    pub v_ring_turning: usize,
-    pub v_ring_regeneration: usize,
-    pub v_haste_time: usize,
-    pub v_tome_time: usize,
-    pub v_puzzle_inv1: usize,
-    pub v_puzzle_inv2: usize,
-    pub v_puzzle_inv3: usize,
-    pub v_puzzle_inv4: usize,
-    pub v_puzzle_inv5: usize,
-    pub v_puzzle_inv6: usize,
-    pub v_puzzle_inv7: usize,
-    pub v_puzzle_inv8: usize,
-    pub v_max_health: usize,
-    pub v_max_mana: usize,
-    pub v_frags: usize,
 }
 
 // Layout accessors, for engine/rust/tests/abi_layout.c (the facts table) and
@@ -247,10 +172,6 @@ macro_rules! accessor {
     };
 }
 accessor!(SvMainDatagramFacts_sizeof, core::mem::size_of::<SvMainDatagramFacts>());
-accessor!(
-    SvMainDatagramFacts_offsetof_v_cameramode,
-    core::mem::offset_of!(SvMainDatagramFacts, v_cameramode)
-);
 accessor!(
     SvMainDatagramFacts_offsetof_sc2_obj2,
     core::mem::offset_of!(SvMainDatagramFacts, sc2_obj2)
@@ -296,11 +217,10 @@ extern "C" {
     fn SV_DropClient(crash: c_int);
     fn PR_GetString(num: c_int) -> *const c_char;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-    fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
 }
 
 #[inline(always)]
-pub(crate) unsafe fn facts() -> &'static SvMainDatagramFacts {
+unsafe fn facts() -> &'static SvMainDatagramFacts {
     &*(&raw const SvMainDatagram_TargetFacts)
 }
 
@@ -319,29 +239,6 @@ unsafe fn protocol_uh2_114() -> c_int {
 #[inline(always)]
 unsafe fn sv_maxdatagram_floor() -> c_int {
     crate::sv_main_sound::max_datagram_old()
-}
-
-#[path = "sv_edict_fields.rs"]
-mod fields;
-pub(crate) use fields::vf;
-use fields::{vi, vp};
-
-/// A float member of an entvars_t* directly (client_t.old_v): no edict_v.
-#[inline(always)]
-unsafe fn vf_ev(ev: *mut u8, member: usize) -> f32 {
-    *ev.add(member).cast::<f32>()
-}
-
-/// A float member's address in an entvars_t* directly.
-#[inline(always)]
-unsafe fn vp_ev(ev: *mut u8, member: usize) -> *mut f32 {
-    ev.add(member).cast::<f32>()
-}
-
-/// An int member of an entvars_t* directly.
-#[inline(always)]
-unsafe fn vi_ev(ev: *mut u8, member: usize) -> c_int {
-    *ev.add(member).cast::<c_int>()
 }
 
 /// sv_main.c's function-local `static int next_update` / `static int
@@ -371,34 +268,34 @@ pub unsafe extern "C" fn SV_ClearDatagram() {
 #[no_mangle]
 pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     client: *mut ServerClient,
-    ent: *mut u8,
+    ent: *mut Edict,
     msg: *mut SizeBufC,
 ) {
     let f = facts();
-    let old_v = (&raw mut (*client).old_v).cast::<u8>();
+    let old_v = &raw mut (*client).old_v;
     // host_client, the global this half of the function is written against.
     let hc = host_client;
-    let hc_old_v = (&raw mut (*hc).old_v).cast::<u8>();
+    let hc_old_v = &raw const (*hc).old_v;
     let hc_msg = &raw mut (*hc).message;
     let ex = (*hc).ex_inventory;
 
     //
     // send a damage message
     //
-    if vf(ent, f.v_dmg_take) != 0.0 || vf(ent, f.v_dmg_save) != 0.0 {
+    if (*ent).v.dmg_take != 0.0 || (*ent).v.dmg_save != 0.0 {
         // PROG_TO_EDICT: a pure byte offset from sv.edicts (progs.h).
-        let other = sv.map.edicts.cast::<u8>().offset(vi(ent, f.v_dmg_inflictor) as isize);
+        let other = sv.map.edicts.byte_offset((*ent).v.dmg_inflictor as isize);
         MSG_WriteByte(msg, f.msg_damage);
-        MSG_WriteByte(msg, cvt_c(vf(ent, f.v_dmg_save)));
-        MSG_WriteByte(msg, cvt_c(vf(ent, f.v_dmg_take)));
+        MSG_WriteByte(msg, cvt_c((*ent).v.dmg_save));
+        MSG_WriteByte(msg, cvt_c((*ent).v.dmg_take));
         for i in 0..3 {
-            let o = *vp(other, f.v_origin).add(i);
-            let mn = *vp(other, f.v_mins).add(i);
-            let mx = *vp(other, f.v_maxs).add(i);
+            let o = (*other).v.origin[i];
+            let mn = (*other).v.mins[i];
+            let mx = (*other).v.maxs[i];
             MSG_WriteCoord(msg, crate::sv_center::center_axis(o, mn, mx));
         }
-        *vp(ent, f.v_dmg_take) = 0.0;
-        *vp(ent, f.v_dmg_save) = 0.0;
+        (*ent).v.dmg_take = 0.0;
+        (*ent).v.dmg_save = 0.0;
     }
 
     //
@@ -407,13 +304,13 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     SV_SetIdealPitch(); // how much to look up / down ideally
 
     // a fixangle might get lost in a dropped packet.  Oh well.
-    if vf(ent, f.v_fixangle) != 0.0 {
+    if (*ent).v.fixangle != 0.0 {
         MSG_WriteByte(msg, f.msg_setangle);
         let js = js_protocol19();
         for i in 0..3 {
-            write_angle(msg, *vp(ent, f.v_angles).add(i as usize), js);
+            write_angle(msg, (*ent).v.angles[i as usize], js);
         }
-        *vp(ent, f.v_fixangle) = 0.0;
+        (*ent).v.fixangle = 0.0;
     }
 
     let mut bits: c_int = 0;
@@ -432,32 +329,32 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
             | f.su_armor
             | f.su_weapon;
     } else {
-        if *vp(ent, f.v_view_ofs).add(2) != *vp_ev(old_v, f.v_view_ofs).add(2) {
+        if (*ent).v.view_ofs[2] != (*old_v).view_ofs[2] {
             bits |= f.su_viewheight;
         }
-        if vf(ent, f.v_idealpitch) != vf_ev(old_v, f.v_idealpitch) {
+        if (*ent).v.idealpitch != (*old_v).idealpitch {
             bits |= f.su_idealpitch;
         }
-        if vf(ent, f.v_idealroll) != vf_ev(old_v, f.v_idealroll) {
+        if (*ent).v.idealroll != (*old_v).idealroll {
             bits |= f.su_idealroll;
         }
         for i in 0..3 {
             let i = i as usize;
-            if *vp(ent, f.v_punchangle).add(i) != *vp_ev(old_v, f.v_punchangle).add(i) {
+            if (*ent).v.punchangle[i] != (*old_v).punchangle[i] {
                 bits |= f.su_punch1 << i as c_int;
             }
-            if *vp(ent, f.v_velocity).add(i) != *vp_ev(old_v, f.v_velocity).add(i) {
+            if (*ent).v.velocity[i] != (*old_v).velocity[i] {
                 bits |= f.su_velocity1 << i as c_int;
             }
         }
-        if vf(ent, f.v_weaponframe) != vf_ev(old_v, f.v_weaponframe) {
+        if (*ent).v.weaponframe != (*old_v).weaponframe {
             bits |= f.su_weaponframe;
         }
-        if vf(ent, f.v_armorvalue) != vf_ev(old_v, f.v_armorvalue) {
+        if (*ent).v.armorvalue != (*old_v).armorvalue {
             bits |= f.su_armor;
         }
         // weaponmodel is an int field: compared as ints, not floats.
-        if vi(ent, f.v_weaponmodel) != vi_ev(old_v, f.v_weaponmodel) {
+        if (*ent).v.weaponmodel != (*old_v).weaponmodel {
             bits |= f.su_weapon;
         }
     }
@@ -465,7 +362,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     // send the data
 
     //fjm: this wasn't in here b4, and the centerview command requires it.
-    if cvt_c(vf(ent, f.v_flags)) & f.fl_onground != 0 {
+    if cvt_c((*ent).v.flags) & f.fl_onground != 0 {
         bits |= f.su_onground;
     }
 
@@ -496,31 +393,31 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     MSG_WriteShort(msg, bits);
 
     if bits & f.su_viewheight != 0 {
-        MSG_WriteChar(msg, cvt_c(*vp(ent, f.v_view_ofs).add(2)));
+        MSG_WriteChar(msg, cvt_c((*ent).v.view_ofs[2]));
     }
     if bits & f.su_idealpitch != 0 {
-        MSG_WriteChar(msg, cvt_c(vf(ent, f.v_idealpitch)));
+        MSG_WriteChar(msg, cvt_c((*ent).v.idealpitch));
     }
     if bits & f.su_idealroll != 0 {
-        MSG_WriteChar(msg, cvt_c(vf(ent, f.v_idealroll)));
+        MSG_WriteChar(msg, cvt_c((*ent).v.idealroll));
     }
     for i in 0..3 {
         let i = i as usize;
         if bits & (f.su_punch1 << i as c_int) != 0 {
-            MSG_WriteChar(msg, cvt_c(*vp(ent, f.v_punchangle).add(i)));
+            MSG_WriteChar(msg, cvt_c((*ent).v.punchangle[i]));
         }
         if bits & (f.su_velocity1 << i as c_int) != 0 {
-            MSG_WriteChar(msg, cvt_c(*vp(ent, f.v_velocity).add(i) / 16.0));
+            MSG_WriteChar(msg, cvt_c((*ent).v.velocity[i] / 16.0));
         }
     }
     if bits & f.su_weaponframe != 0 {
-        MSG_WriteByte(msg, cvt_c(vf(ent, f.v_weaponframe)));
+        MSG_WriteByte(msg, cvt_c((*ent).v.weaponframe));
     }
     if bits & f.su_armor != 0 {
-        MSG_WriteByte(msg, cvt_c(vf(ent, f.v_armorvalue)));
+        MSG_WriteByte(msg, cvt_c((*ent).v.armorvalue));
     }
     if bits & f.su_weapon != 0 {
-        MSG_WriteShort(msg, SV_ModelIndex(PR_GetString(vi(ent, f.v_weaponmodel))));
+        MSG_WriteShort(msg, SV_ModelIndex(PR_GetString((*ent).v.weaponmodel)));
     }
 
     // The inventory half: host_client's old_v, host_client's message.
@@ -547,66 +444,59 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         // the int field among them.
         macro_rules! sc {
             ($acc:ident, $field:ident, $bit:ident) => {
-                if vf(ent, f.$field) != vf_ev(hc_old_v, f.$field) {
+                if (*ent).v.$field != (*hc_old_v).$field {
                     $acc |= f.$bit;
                 }
             };
         }
-        sc!(sc1, v_health, sc1_health);
-        sc!(sc1, v_level, sc1_level);
-        sc!(sc1, v_intelligence, sc1_intelligence);
-        sc!(sc1, v_wisdom, sc1_wisdom);
-        sc!(sc1, v_strength, sc1_strength);
-        sc!(sc1, v_dexterity, sc1_dexterity);
-        sc!(sc1, v_weapon, sc1_weapon);
-        sc!(sc1, v_bluemana, sc1_bluemana);
-        sc!(sc1, v_greenmana, sc1_greenmana);
-        sc!(sc1, v_experience, sc1_experience);
+        sc!(sc1, health, sc1_health);
+        sc!(sc1, level, sc1_level);
+        sc!(sc1, intelligence, sc1_intelligence);
+        sc!(sc1, wisdom, sc1_wisdom);
+        sc!(sc1, strength, sc1_strength);
+        sc!(sc1, dexterity, sc1_dexterity);
+        sc!(sc1, weapon, sc1_weapon);
+        sc!(sc1, bluemana, sc1_bluemana);
+        sc!(sc1, greenmana, sc1_greenmana);
+        sc!(sc1, experience, sc1_experience);
         macro_rules! diff_count {
             ($bit:ident, $field:ident, $id:literal) => {
                 sc!(sc1, $field, $bit);
             };
         }
         crate::sv_artifacts::artifact_counts!(diff_count);
-        sc!(sc1, v_artifact_active, sc1_artifact_active);
-        sc!(sc1, v_artifact_low, sc1_artifact_low);
-        sc!(sc1, v_movetype, sc1_movetype);
-        if vi(ent, f.v_cameramode) != vi_ev(hc_old_v, f.v_cameramode) {
+        sc!(sc1, artifact_active, sc1_artifact_active);
+        sc!(sc1, artifact_low, sc1_artifact_low);
+        sc!(sc1, movetype, sc1_movetype);
+        if (*ent).v.cameramode != (*hc_old_v).cameramode {
             sc1 |= f.sc1_cameramode;
         }
-        sc!(sc1, v_hasted, sc1_hasted);
-        sc!(sc1, v_inventory, sc1_inventory);
-        sc!(sc1, v_rings_active, sc1_rings_active);
-        sc!(sc2, v_rings_low, sc2_rings_low);
-        sc!(sc2, v_armor_amulet, sc2_amulet);
-        sc!(sc2, v_armor_bracer, sc2_bracer);
-        sc!(sc2, v_armor_breastplate, sc2_breastplate);
-        sc!(sc2, v_armor_helmet, sc2_helmet);
-        sc!(sc2, v_ring_flight, sc2_flight_t);
-        sc!(sc2, v_ring_water, sc2_water_t);
-        sc!(sc2, v_ring_turning, sc2_turning_t);
-        sc!(sc2, v_ring_regeneration, sc2_regen_t);
-        sc!(sc2, v_haste_time, sc2_haste_t);
-        sc!(sc2, v_tome_time, sc2_tome_t);
+        sc!(sc1, hasted, sc1_hasted);
+        sc!(sc1, inventory, sc1_inventory);
+        sc!(sc1, rings_active, sc1_rings_active);
+        sc!(sc2, rings_low, sc2_rings_low);
+        sc!(sc2, armor_amulet, sc2_amulet);
+        sc!(sc2, armor_bracer, sc2_bracer);
+        sc!(sc2, armor_breastplate, sc2_breastplate);
+        sc!(sc2, armor_helmet, sc2_helmet);
+        sc!(sc2, ring_flight, sc2_flight_t);
+        sc!(sc2, ring_water, sc2_water_t);
+        sc!(sc2, ring_turning, sc2_turning_t);
+        sc!(sc2, ring_regeneration, sc2_regen_t);
+        sc!(sc2, haste_time, sc2_haste_t);
+        sc!(sc2, tome_time, sc2_tome_t);
         // puzzle_inv* are string_t (int): compared as ints, not floats.
-        macro_rules! sc_i {
-            ($acc:ident, $field:ident, $bit:ident) => {
-                if vi(ent, f.$field) != vi_ev(hc_old_v, f.$field) {
-                    $acc |= f.$bit;
-                }
-            };
-        }
-        sc_i!(sc2, v_puzzle_inv1, sc2_puzzle1);
-        sc_i!(sc2, v_puzzle_inv2, sc2_puzzle2);
-        sc_i!(sc2, v_puzzle_inv3, sc2_puzzle3);
-        sc_i!(sc2, v_puzzle_inv4, sc2_puzzle4);
-        sc_i!(sc2, v_puzzle_inv5, sc2_puzzle5);
-        sc_i!(sc2, v_puzzle_inv6, sc2_puzzle6);
-        sc_i!(sc2, v_puzzle_inv7, sc2_puzzle7);
-        sc_i!(sc2, v_puzzle_inv8, sc2_puzzle8);
-        sc!(sc2, v_max_health, sc2_maxhealth);
-        sc!(sc2, v_max_mana, sc2_maxmana);
-        sc!(sc2, v_flags, sc2_flags);
+        sc!(sc2, puzzle_inv1, sc2_puzzle1);
+        sc!(sc2, puzzle_inv2, sc2_puzzle2);
+        sc!(sc2, puzzle_inv3, sc2_puzzle3);
+        sc!(sc2, puzzle_inv4, sc2_puzzle4);
+        sc!(sc2, puzzle_inv5, sc2_puzzle5);
+        sc!(sc2, puzzle_inv6, sc2_puzzle6);
+        sc!(sc2, puzzle_inv7, sc2_puzzle7);
+        sc!(sc2, puzzle_inv8, sc2_puzzle8);
+        sc!(sc2, max_health, sc2_maxhealth);
+        sc!(sc2, max_mana, sc2_maxmana);
+        sc!(sc2, flags, sc2_flags);
 
         // mission pack, objectives.  info_mask is the file-scope global;
         // client->info_mask is the parameter's.
@@ -683,30 +573,30 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         macro_rules! wbyte {
             ($acc:ident, $bit:ident, $field:ident) => {
                 if $acc & f.$bit != 0 {
-                    MSG_WriteByte(hc_msg, cvt_c(vf(ent, f.$field)));
+                    MSG_WriteByte(hc_msg, cvt_c((*ent).v.$field));
                 }
             };
         }
         if sc1 & f.sc1_health != 0 {
-            MSG_WriteShort(hc_msg, cvt_c(vf(ent, f.v_health)));
+            MSG_WriteShort(hc_msg, cvt_c((*ent).v.health));
         }
-        wbyte!(sc1, sc1_level, v_level);
-        wbyte!(sc1, sc1_intelligence, v_intelligence);
-        wbyte!(sc1, sc1_wisdom, v_wisdom);
-        wbyte!(sc1, sc1_strength, v_strength);
-        wbyte!(sc1, sc1_dexterity, v_dexterity);
-        wbyte!(sc1, sc1_weapon, v_weapon);
-        wbyte!(sc1, sc1_bluemana, v_bluemana);
-        wbyte!(sc1, sc1_greenmana, v_greenmana);
+        wbyte!(sc1, sc1_level, level);
+        wbyte!(sc1, sc1_intelligence, intelligence);
+        wbyte!(sc1, sc1_wisdom, wisdom);
+        wbyte!(sc1, sc1_strength, strength);
+        wbyte!(sc1, sc1_dexterity, dexterity);
+        wbyte!(sc1, sc1_weapon, weapon);
+        wbyte!(sc1, sc1_bluemana, bluemana);
+        wbyte!(sc1, sc1_greenmana, greenmana);
         if sc1 & f.sc1_experience != 0 {
-            MSG_WriteLong(hc_msg, cvt_c(vf(ent, f.v_experience)));
+            MSG_WriteLong(hc_msg, cvt_c((*ent).v.experience));
         }
         // The fifteen artifact counts, each also refreshing the
         // extended-inventory page the client renders from.
         macro_rules! cnt {
             ($bit:ident, $field:ident, $id:expr) => {
                 if sc1 & f.$bit != 0 {
-                    let n = cvt_c(vf(ent, f.$field));
+                    let n = cvt_c((*ent).v.$field);
                     MSG_WriteByte(hc_msg, n);
                     INV_UpdateExItem(ex, $id, n, 0);
                 }
@@ -714,61 +604,61 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         }
         crate::sv_artifacts::artifact_counts!(cnt);
         if sc1 & f.sc1_artifact_active != 0 {
-            MSG_WriteFloat(hc_msg, vf(ent, f.v_artifact_active));
+            MSG_WriteFloat(hc_msg, (*ent).v.artifact_active);
         }
         if sc1 & f.sc1_artifact_low != 0 {
-            MSG_WriteFloat(hc_msg, vf(ent, f.v_artifact_low));
+            MSG_WriteFloat(hc_msg, (*ent).v.artifact_low);
         }
-        wbyte!(sc1, sc1_movetype, v_movetype);
+        wbyte!(sc1, sc1_movetype, movetype);
         if sc1 & f.sc1_cameramode != 0 {
-            MSG_WriteByte(hc_msg, vi(ent, f.v_cameramode));
+            MSG_WriteByte(hc_msg, (*ent).v.cameramode);
         }
         if sc1 & f.sc1_hasted != 0 {
-            MSG_WriteFloat(hc_msg, vf(ent, f.v_hasted));
+            MSG_WriteFloat(hc_msg, (*ent).v.hasted);
         }
-        wbyte!(sc1, sc1_inventory, v_inventory);
+        wbyte!(sc1, sc1_inventory, inventory);
         if sc1 & f.sc1_rings_active != 0 {
-            MSG_WriteFloat(hc_msg, vf(ent, f.v_rings_active));
+            MSG_WriteFloat(hc_msg, (*ent).v.rings_active);
         }
 
         if sc2 & f.sc2_rings_low != 0 {
-            MSG_WriteFloat(hc_msg, vf(ent, f.v_rings_low));
+            MSG_WriteFloat(hc_msg, (*ent).v.rings_low);
         }
-        wbyte!(sc2, sc2_amulet, v_armor_amulet);
-        wbyte!(sc2, sc2_bracer, v_armor_bracer);
-        wbyte!(sc2, sc2_breastplate, v_armor_breastplate);
-        wbyte!(sc2, sc2_helmet, v_armor_helmet);
-        wbyte!(sc2, sc2_flight_t, v_ring_flight);
-        wbyte!(sc2, sc2_water_t, v_ring_water);
-        wbyte!(sc2, sc2_turning_t, v_ring_turning);
-        wbyte!(sc2, sc2_regen_t, v_ring_regeneration);
+        wbyte!(sc2, sc2_amulet, armor_amulet);
+        wbyte!(sc2, sc2_bracer, armor_bracer);
+        wbyte!(sc2, sc2_breastplate, armor_breastplate);
+        wbyte!(sc2, sc2_helmet, armor_helmet);
+        wbyte!(sc2, sc2_flight_t, ring_flight);
+        wbyte!(sc2, sc2_water_t, ring_water);
+        wbyte!(sc2, sc2_turning_t, ring_turning);
+        wbyte!(sc2, sc2_regen_t, ring_regeneration);
         if sc2 & f.sc2_haste_t != 0 {
-            MSG_WriteFloat(hc_msg, vf(ent, f.v_haste_time));
+            MSG_WriteFloat(hc_msg, (*ent).v.haste_time);
         }
         if sc2 & f.sc2_tome_t != 0 {
-            MSG_WriteFloat(hc_msg, vf(ent, f.v_tome_time));
+            MSG_WriteFloat(hc_msg, (*ent).v.tome_time);
         }
         macro_rules! puzzle {
             ($bit:ident, $field:ident) => {
                 if sc2 & f.$bit != 0 {
-                    MSG_WriteString(hc_msg, PR_GetString(vi(ent, f.$field)));
+                    MSG_WriteString(hc_msg, PR_GetString((*ent).v.$field));
                 }
             };
         }
-        puzzle!(sc2_puzzle1, v_puzzle_inv1);
-        puzzle!(sc2_puzzle2, v_puzzle_inv2);
-        puzzle!(sc2_puzzle3, v_puzzle_inv3);
-        puzzle!(sc2_puzzle4, v_puzzle_inv4);
-        puzzle!(sc2_puzzle5, v_puzzle_inv5);
-        puzzle!(sc2_puzzle6, v_puzzle_inv6);
-        puzzle!(sc2_puzzle7, v_puzzle_inv7);
-        puzzle!(sc2_puzzle8, v_puzzle_inv8);
+        puzzle!(sc2_puzzle1, puzzle_inv1);
+        puzzle!(sc2_puzzle2, puzzle_inv2);
+        puzzle!(sc2_puzzle3, puzzle_inv3);
+        puzzle!(sc2_puzzle4, puzzle_inv4);
+        puzzle!(sc2_puzzle5, puzzle_inv5);
+        puzzle!(sc2_puzzle6, puzzle_inv6);
+        puzzle!(sc2_puzzle7, puzzle_inv7);
+        puzzle!(sc2_puzzle8, puzzle_inv8);
         if sc2 & f.sc2_maxhealth != 0 {
-            MSG_WriteShort(hc_msg, cvt_c(vf(ent, f.v_max_health)));
+            MSG_WriteShort(hc_msg, cvt_c((*ent).v.max_health));
         }
-        wbyte!(sc2, sc2_maxmana, v_max_mana);
+        wbyte!(sc2, sc2_maxmana, max_mana);
         if sc2 & f.sc2_flags != 0 {
-            MSG_WriteFloat(hc_msg, vf(ent, f.v_flags));
+            MSG_WriteFloat(hc_msg, (*ent).v.flags);
         }
 
         // mission pack, objectives.  client->info_mask is the parameter's.
@@ -851,11 +741,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     }
 
     // end: old_v is the parameter client's, refreshed every call.
-    memcpy(
-        old_v.cast(),
-        ent.add(f.edict_v) as *const c_void,
-        f.entvars_size,
-    );
+    core::ptr::copy_nonoverlapping(&raw const (*ent).v, old_v, 1);
 }
 
 /// SV_SendClientDatagram: one client's unreliable datagram for this frame.
@@ -901,7 +787,7 @@ unsafe fn send_client_datagram(client: *mut ServerClient) -> c_int {
     MSG_WriteFloat(&mut msg, sv.time as f32);
 
     // add the client specific data to the datagram
-    let edict = (*client).edict.cast::<u8>();
+    let edict = (*client).edict;
     SV_WriteClientdataToMessage(client, edict, &mut msg);
 
     // Hold room for the two datagrams appended below before handing the
@@ -918,7 +804,7 @@ unsafe fn send_client_datagram(client: *mut ServerClient) -> c_int {
     }
     msg.maxsize = wire - pending;
 
-    SV_PrepareClientEntities(client, edict.cast(), &mut msg);
+    SV_PrepareClientEntities(client, edict, &mut msg);
 
     msg.maxsize = wire;
 
@@ -961,10 +847,10 @@ unsafe fn update_to_reliable_messages() {
     while i < maxclients {
         let hc = clients.add(i as usize);
         host_client = hc;
-        let ent = (*hc).edict.cast::<u8>();
+        let ent = (*hc).edict;
         // int != float: the int widens, as C's usual arithmetic
         // conversions do it.
-        if (*hc).old_frags as f32 != vf(ent, f.v_frags) {
+        if (*hc).old_frags as f32 != (*ent).v.frags {
             let mut j: c_int = 0;
             while j < maxclients {
                 let client = clients.add(j as usize);
@@ -972,11 +858,11 @@ unsafe fn update_to_reliable_messages() {
                     let cmsg = &raw mut (*client).message;
                     MSG_WriteByte(cmsg, f.msg_updatefrags);
                     MSG_WriteByte(cmsg, i);
-                    MSG_WriteShort(cmsg, cvt_c(vf(ent, f.v_frags)));
+                    MSG_WriteShort(cmsg, cvt_c((*ent).v.frags));
                 }
                 j += 1;
             }
-            (*hc).old_frags = cvt_c(vf(ent, f.v_frags));
+            (*hc).old_frags = cvt_c((*ent).v.frags);
         }
         i += 1;
     }

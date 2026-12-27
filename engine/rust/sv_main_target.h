@@ -96,31 +96,9 @@ typedef struct sv_main_datagram_facts_s
 	int	sc2_maxhealth, sc2_maxmana, sc2_flags, sc2_obj, sc2_obj2;
 	/* quakedef.h's MAX_INVENTORY_EX; server.h's FL_ONGROUND */
 	int	max_inventory_ex, fl_onground;
-	/* entvars_t members, relative to v */
-	size_t	edict_v, entvars_size;
-	size_t	v_dmg_take, v_dmg_save, v_dmg_inflictor;
-	size_t	v_origin, v_mins, v_maxs;
-	size_t	v_fixangle, v_angles, v_view_ofs, v_idealpitch, v_idealroll;
-	size_t	v_punchangle, v_velocity;
-	size_t	v_weaponframe, v_armorvalue, v_weaponmodel, v_flags;
-	size_t	v_health, v_level, v_intelligence, v_wisdom, v_strength;
-	size_t	v_dexterity, v_weapon, v_bluemana, v_greenmana, v_experience;
-	size_t	v_cnt_torch, v_cnt_h_boost, v_cnt_sh_boost, v_cnt_mana_boost;
-	size_t	v_cnt_teleport, v_cnt_tome, v_cnt_summon, v_cnt_invisibility;
-	size_t	v_cnt_glyph, v_cnt_haste, v_cnt_blast, v_cnt_polymorph;
-	size_t	v_cnt_flight, v_cnt_cubeofforce, v_cnt_invincibility;
-	size_t	v_artifact_active, v_artifact_low, v_movetype, v_cameramode;
-	size_t	v_hasted, v_inventory, v_rings_active, v_rings_low;
-	size_t	v_armor_amulet, v_armor_bracer, v_armor_breastplate, v_armor_helmet;
-	size_t	v_ring_flight, v_ring_water, v_ring_turning, v_ring_regeneration;
-	size_t	v_haste_time, v_tome_time;
-	size_t	v_puzzle_inv1, v_puzzle_inv2, v_puzzle_inv3, v_puzzle_inv4;
-	size_t	v_puzzle_inv5, v_puzzle_inv6, v_puzzle_inv7, v_puzzle_inv8;
-	size_t	v_max_health, v_max_mana, v_frags;
 } sv_main_datagram_facts_t;
 
 extern const sv_main_datagram_facts_t	SvMainDatagram_TargetFacts;
-extern const size_t			SvMain_ItemsOffset;
 
 
 /* sv_main_connect.rs (#469 slice D) */
