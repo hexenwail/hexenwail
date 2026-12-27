@@ -10,6 +10,8 @@ pub use engine_rs::*;
 use quakefs::{FSHandleC, FS_fread, FS_ftell};
 #[cfg(feature = "mixer")]
 mod effects;
+#[cfg(feature = "ffmpeg")]
+mod ffmpeg;
 #[cfg(feature = "fluidsynth")]
 mod fluid;
 #[cfg(any(feature = "fluidsynth", all(windows,feature = "winmm")))]
