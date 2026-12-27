@@ -12,23 +12,21 @@ typedef struct {
 } h2_dgram_state_t;
 
 extern h2_dgram_state_t h2_dgram;
-extern const int h2_dgram_debug;
-int H2Dgram_JS19 (const qsocket_t *sock);
-int H2Dgram_Read (qsocket_t *sock, struct qsockaddr *from);
-int H2Dgram_AddrCompare (qsocket_t *sock, struct qsockaddr *from);
-int H2Dgram_Write (qsocket_t *sock, int length, struct qsockaddr *to);
-const char *H2Dgram_StrAddr (const struct qsockaddr *addr);
-unsigned int H2Dgram_ParseIP (const char *text);
-const char *H2Dgram_FormatIP (unsigned int ip);
-int H2Dgram_IPv4 (const struct qsockaddr *addr, unsigned int *ip);
-int H2Dgram_ServerActive (void);
-int H2Dgram_Deathmatch (void);
-const char *H2Dgram_Map (void);
-int H2Dgram_MaxClients (void);
-int H2Dgram_ClientActive (int index);
-const char *H2Dgram_Player (int index, int *colors, int *frags, qsocket_t **connection);
-#ifndef SERVERONLY
-void H2Dgram_ReturnMenu (void);
+_Static_assert(sizeof(struct qsockaddr) == 16, "QSockAddr storage");
+_Static_assert(NET_HEADERSIZE == 8 && MAX_DATAGRAM == 4096 &&
+	MAX_DATAGRAM_OLD == 1024 && NET_MAXMESSAGE == 32768, "H2 packet sizes");
+_Static_assert(offsetof(h2_dgram_state_t, packetsSent) == NET_DATAGRAMSIZE &&
+	sizeof(h2_dgram_state_t) == NET_DATAGRAMSIZE + 24, "H2 datagram state");
+_Static_assert(HOSTCACHESIZE == 8 && MAX_CLIENTS == 16 && CVAR_SERVERINFO == 4 &&
+	src_command == 1, "H2 control constants");
+_Static_assert(sizeof(entvars_t) == 166 * 4 && sizeof(usercmd_t) == 28 &&
+	MAX_MSGLEN == 32768 && NUM_SPAWN_PARMS == 16 && NUM_PING_TIMES == 16 &&
+	offsetof(client_t, netconnection) == 32, "H2 network client layout");
+#ifdef _WIN64
+_Static_assert(sizeof(sys_socket_t) == 8 && offsetof(qsocket_t, socket) == 56 &&
+	offsetof(qsocket_t, ackSequence) == 72 && offsetof(net_landriver_t, Read) == 80,
+	"Win64 driver ABI");
 #endif
+_Static_assert(offsetof(sv_globals_t, deathmatch) == 8 * sizeof(void *), "H2 VM global prefix");
 
 #endif

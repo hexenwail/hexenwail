@@ -44,6 +44,15 @@ pub extern "C" fn H2QSocket_driverdata_offset() -> usize {
 
 use core::ffi::{c_char, c_int};
 
+// Shared command-line prefix of host_parms for both transports and NET_Init.
+#[repr(C)]
+pub(crate) struct QuakeParmsC {
+    pub basedir: *mut c_char,
+    pub userdir: *mut c_char,
+    pub argc: c_int,
+    pub argv: *mut *mut c_char,
+}
+
 // The caller owns each node, including across callbacks that reschedule it.
 #[repr(C)]
 pub struct PollProcedure {
@@ -63,8 +72,8 @@ pub extern "C" fn H2PollProcedure_procedure_offset() -> usize {
     core::mem::offset_of!(PollProcedure, procedure)
 }
 
-const NET_MAXMESSAGE: usize = 32768; // hexen2/net.h
-const NET_NAMELEN: usize = 64;
+pub(crate) const NET_MAXMESSAGE: usize = 32768; // hexen2/net.h
+pub(crate) const NET_NAMELEN: usize = 64;
 #[cfg(any(windows, feature = "net_win_h2"))]
 pub(crate) type Socket = usize;
 #[cfg(not(any(windows, feature = "net_win_h2")))]
@@ -115,6 +124,7 @@ pub extern "C" fn H2HostCache_addr_offset() -> usize { core::mem::offset_of!(Hos
 pub use imp::*;
 #[cfg(feature = "net_loop_h2")]
 mod imp {
+use crate::server_client_h2::{sv, svs};
 use super::{HostCache, QSocket, NET_MAXMESSAGE};
 use core::ffi::{c_char, c_int};
 use core::ptr;
@@ -135,11 +145,7 @@ extern "C" {
 }
 
 extern "C" {
-    fn Loop_TargetDedicated() -> c_int;
-    fn Loop_TargetServerActive() -> c_int;
-    fn Loop_TargetMapName() -> *const c_char;
-    fn Loop_TargetMaxClients() -> c_int;
-    fn Loop_TargetHostname() -> *const c_char;
+    static mut hostname: crate::cvar::CvarC;
     static mut hostCacheCount: c_int;
     static mut hostcache: [HostCache; 8];
     static net_activeconnections: c_int;
@@ -155,22 +161,22 @@ static mut LOOP_CLIENT: *mut QSocket = ptr::null_mut();
 static mut LOOP_SERVER: *mut QSocket = ptr::null_mut();
 
 #[no_mangle]
-pub unsafe extern "C" fn Loop_Init() -> c_int { if Loop_TargetDedicated() != 0 { -1 } else { 0 } }
+pub unsafe extern "C" fn Loop_Init() -> c_int { if crate::client_static::dedicated() { -1 } else { 0 } }
 #[no_mangle]
 pub unsafe extern "C" fn Loop_Shutdown() {}
 #[no_mangle]
 pub unsafe extern "C" fn Loop_Listen(_state: c_int) {}
 #[no_mangle]
 pub unsafe extern "C" fn Loop_SearchForHosts(_xmit: c_int) {
-    if Loop_TargetServerActive() == 0 { return; }
+    if sv.active == 0 { return; }
     hostCacheCount = 1;
-    let host = Loop_TargetHostname();
+    let host = hostname.string;
     let cache = &raw mut hostcache[0];
     let name = if strcmp(host, c"UNNAMED".as_ptr()) == 0 { c"local".as_ptr() } else { host };
     strcpy((*cache).name.as_mut_ptr(), name);
-    strcpy((*cache).map.as_mut_ptr(), Loop_TargetMapName());
+    strcpy((*cache).map.as_mut_ptr(), (&raw const sv.name).cast());
     (*cache).users = net_activeconnections;
-    (*cache).maxusers = Loop_TargetMaxClients();
+    (*cache).maxusers = svs.maxclients;
     (*cache).driver = net_driverlevel;
     strcpy((*cache).cname.as_mut_ptr(), c"local".as_ptr());
 }

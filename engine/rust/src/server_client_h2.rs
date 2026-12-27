@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Hexen II peers, commands and globals from server.h, protocol.h and progdefs.h.
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
+// Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
+// Copyright (C) 2026 Hexenwail contributors.
+
+use crate::{
+    edict_h2::{Edict, EntVars},
+    net_loop_h2::{QSocket, NET_MAXMESSAGE},
+    sizebuf::SizeBufC,
+};
+use core::ffi::{c_char, c_void};
+
+// H2's command is not the packed HexenWorld wire command.
+#[repr(C)]
+pub struct UserCommand {
+    pub viewangles: [f32; 3],
+    pub forward: f32,
+    pub side: f32,
+    pub up: f32,
+    pub lightlevel: u8,
+}
+
+#[repr(C)]
+pub struct ServerClient {
+    pub active: i32,
+    pub spawned: i32,
+    pub dropasap: i32,
+    pub sendsignon: i32,
+    pub printcmds: i32,
+    pub signon_buffer: i32,
+    pub last_message: f64,
+    pub netconnection: *mut QSocket,
+    pub cmd: UserCommand,
+    pub wishdir: [f32; 3],
+    pub message: SizeBufC,
+    pub msgbuf: [u8; 32768],
+    pub datagram: SizeBufC,
+    pub datagram_buf: [u8; NET_MAXMESSAGE],
+    pub edict: *mut Edict,
+    pub name: [c_char; 32],
+    pub colors: i32,
+    pub playerclass: f32,
+    pub ping_times: [f32; 16],
+    pub num_pings: i32,
+    pub spawn_parms: [f32; 16],
+    pub old_frags: i32,
+    pub old_v: EntVars,
+    pub send_all_v: i32,
+    pub current_frame: u8,
+    pub last_frame: u8,
+    pub current_sequence: u8,
+    pub last_sequence: u8,
+    pub info_mask: u32,
+    pub info_mask2: u32,
+    pub ex_inventory: *mut c_void,
+}
+
+#[cfg(any(feature = "engine_storage", feature = "sv_main_sound", feature = "sv_main_init", feature = "sv_main_spawn"))]
+#[path = "sv_map_h2.rs"]
+pub mod map;
+
+// Network-only hosts use just the prefix; frame replays use the whole map.
+#[repr(C)]
+pub struct Server {
+    pub active: i32,
+    pub paused: i32,
+    pub loadgame: i32,
+    pub time: f64,
+    pub lastcheck: i32,
+    pub lastchecktime: f64,
+    pub name: [c_char; 64],
+    #[cfg(any(feature = "engine_storage", feature = "sv_main_sound", feature = "sv_main_init", feature = "sv_main_spawn"))]
+    pub map: map::Map,
+}
+
+#[repr(C)]
+pub struct ServerStatic {
+    pub maxclients: i32,
+    pub maxclientslimit: i32,
+    pub clients: *mut ServerClient,
+    pub serverflags: i32,
+    pub changelevel_issued: i32,
+    pub js_protocol19: i32,
+}
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub static mut sv: Server = unsafe { core::mem::zeroed() };
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub static mut svs: ServerStatic = unsafe { core::mem::zeroed() };
+
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    pub static mut sv: Server;
+    pub static mut svs: ServerStatic;
+}
+// progdefs.h: live VM pointers through the cross-level server flags.
+#[repr(C)]
+pub struct ServerGlobals {
+    self_entity: *mut i32,
+    other: *mut i32,
+    world: *mut i32,
+    time: *mut f32,
+    frametime: *mut f32,
+    force_retouch: *mut f32,
+    pub mapname: *mut i32,
+    pub startspot: *mut i32,
+    pub deathmatch: *mut f32,
+    pub randomclass: *mut f32,
+    pub coop: *mut f32,
+    teamplay: *mut f32,
+    cl_playerclass: *mut f32,
+    pub serverflags: *mut f32,
+}
+
+extern "C" {
+    pub static mut host_client: *mut ServerClient;
+    pub static mut pr_edict_size: i32;
+    pub static mut sv_globals: ServerGlobals;
+    #[cfg(any(feature = "sv_main_spawn", feature = "sv_main_init"))]
+    pub static mut pr_functions: *mut crate::pr_records::Function;
+}
+
+pub const PROTOCOL_RAVEN_112: i32 = 19;
+#[cfg(feature = "engine_storage")]
+pub use map::{current_skill, localmodels, sv_max_edicts};
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    pub static mut current_skill: i32;
+    pub static mut localmodels: [[c_char; 8]; 2048];
+    pub static mut sv_max_edicts: i32;
+}
+
+
+// An explicit choice of the default must suppress automatic map upgrades.
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub static mut sv_protocol: i32 = PROTOCOL_RAVEN_112;
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub static mut sv_protocol_userset: i32 = 0;
+
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    pub static mut sv_protocol: i32;
+    pub static mut sv_protocol_userset: i32;
+}
+
+pub unsafe fn is_js19(protocol: i32) -> bool {
+    protocol == PROTOCOL_RAVEN_112 && svs.js_protocol19 != 0
+}

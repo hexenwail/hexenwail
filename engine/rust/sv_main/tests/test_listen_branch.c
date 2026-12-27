@@ -2,7 +2,7 @@
  * (engine/rust/src/sv_main_connect.rs): the C fixture generator builds
  * with -DSERVERONLY, so the arm is dead there by construction.
  * This links the Rust archive against the real sv_main_target.o and
- * stubs the rest, then checks both sides of the `SvMain_IsDedicated()`
+ * stubs the rest, then checks both sides of the `isDedicated`
  * gate: dedicated sends only the stufftext; a listen server also runs
  * Cmd_ExecuteString("reconnect\n") with the live cmd_source.
  *

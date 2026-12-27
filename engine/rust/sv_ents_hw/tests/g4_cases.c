@@ -74,7 +74,8 @@ int		sv_magicmissmodel, sv_playermodel[MAX_PLAYER_CLASS], sv_ravenmodel, sv_rave
 #define NSTR		24
 #define STRMAX		48
 
-#define primary_pvs SvEntsHw_FatPvs
+extern byte hw_replay_pvs[MAX_MAP_LEAFS/8];
+#define primary_pvs() hw_replay_pvs
 #include "record.h"
 
 /* --- random --------------------------------------------------------------- */
@@ -632,7 +633,7 @@ static void run_side (int s)
 	msgs[s].data = msgdata[s];
 	memcpy (msgdata[s], msginit, MSGMAX);
 	/* past the bytes SV_FatPVS clears, the buffer reads as this case's */
-	memset (primary_pvs (), fatpvs_fill, SvEntsHw_TargetFacts.fatpvs_size);
+	memset (primary_pvs (), fatpvs_fill, sizeof hw_replay_pvs);
 	fatal_armed = 1;
 	if (setjmp (fatal_jmp) == 0)
 	{

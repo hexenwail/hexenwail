@@ -87,7 +87,8 @@ def static_checks(tree):
 
     sin = rd("engine/rust/src/sv_input_h2.rs")
     buttons = rd("engine/rust/src/sv_buttons.rs")
-    if ("Buttons(MSG_ReadByte())" not in sin or "buttons.flags2(*flags as c_int, f.crouched, false)" not in sin
+    if (f"const FL2_CROUCHED: c_int = {consts.get('QP_FL2_CROUCHED')};" not in sin
+            or "Buttons(MSG_ReadByte())" not in sin or "buttons.flags2((*player).v.flags2 as c_int, FL2_CROUCHED, false)" not in sin
             or "self.0 & 4 != 0 || force_crouch" not in buttons
             or "if crouch { old | mask } else { old & !mask }" not in buttons):
         errs.append("the H2 input path no longer sets FL2_CROUCHED from the move's bit 4")

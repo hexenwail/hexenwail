@@ -15,7 +15,7 @@
 #     reads hw_net_message while hwsv uses the same transport with net_message.
 #     The redirect sender calls HWNET_SendPacket directly.
 #   * there is exactly one definition of each exported global per target,
-#     including the client's, where Hexen II's net_main.c already owns a
+#     including the client's, where Hexen II's net_state_h2 already owns a
 #     `net_message`.
 #
 # It also compares the port's exported name set and its two format strings

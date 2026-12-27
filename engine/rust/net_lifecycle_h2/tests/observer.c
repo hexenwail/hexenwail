@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Script the lifecycle through driver callbacks and registered commands. */
-#include "net_main.c"
+#include "../../net_dispatch_h2/tests/storage.h"
 #include <time.h>
 #include <unistd.h>
 
@@ -20,7 +20,9 @@ quakeparms_t *host_parms = &parms;
 server_static_t svs;
 server_t sv;
 #ifndef SERVERONLY
+#ifdef GENERATE
 client_static_t cls;
+#endif
 net_landriver_t net_landrivers[] = {{.name = "UDP"}, {.name = "Long service name"}};
 #endif
 static qsocket_t pool[5];

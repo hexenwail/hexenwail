@@ -4,6 +4,8 @@
 // private continuations without exporting test hooks from the engine.
 include!("../../src/cl_demo.rs");
 
+#[path = "../../src/client_static.rs"]
+pub mod client_static;
 #[path = "../../src/sizebuf.rs"]
 pub mod sizebuf;
 #[path = "../../src/msg_io.rs"]

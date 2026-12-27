@@ -120,9 +120,7 @@ float Phys_MaxTic (void) { return 0; }
 /* Hexen II's sv_main.c ports (#469); the parenthesised name keeps a
  * Host_Error macro, if a header ever brings one, from rewriting the stub */
 const sv_main_target_facts_t SvMain_TargetFacts;
-struct sizebuf_s *SvMain_Datagram (void) { return NULL; }
-const char **SvMain_SoundPrecache (void) { return NULL; }
-int sv_protocol;
+int sv_protocol, sv_protocol_userset;
 void (Host_Error) (const char *error, ...) { (void) error; abort (); }
 /* The physics and spawn objects call these sv_main_target.c adapters. */
 void SV_StartSound (struct edict_s *entity, int channel, const char *sample, int volume, float attenuation)
@@ -132,45 +130,18 @@ void SV_StartSound (struct edict_s *entity, int channel, const char *sample, int
 }
 void SV_CreateBaseline (void) { abort (); }
 const sv_main_ents_facts_t SvMainEnts_TargetFacts;
-struct edict_s *SvMain_Edicts (void) { return NULL; }
-int SvMain_NumEdicts (void) { return 0; }
-int SvMain_EdictSize (void) { return 0; }
-struct qmodel_s *SvMain_WorldModel (void) { return NULL; }
-void *SvMain_States (void) { return NULL; }
-struct client_s *SvMain_Clients (void) { return NULL; }
-int SvMain_Protocol (void) { return 0; }
-int SvMain_JSProtocol19 (int protocol) { (void) protocol; return 0; }
-int SvMain_UpdatePlayer (void) { return 0; }
-int SvMain_UpdateMonsters (void) { return 0; }
-int SvMain_UpdateMissiles (void) { return 0; }
-int SvMain_UpdateMisc (void) { return 0; }
-int SvMain_NetSort (void) { return 0; }
+/* Link-only storage: this HW layout probe never runs the H2 frame. */
+double sv[16], svs[4];
+struct client_s *host_client;
+cvar_t sv_update_player, sv_update_monsters, sv_update_missiles, sv_update_misc, sv_netsort;
 /* Slice D's connect/signon accessors (#469).  Slice C's SV_SendClientMessages
  * calls SV_SendSignonBuffer, so the archive object holding it is pulled in
  * and every accessor it names must resolve; none is ever called. */
 const sv_main_connect_facts_t SvMainConnect_TargetFacts;
-int SvMain_MaxClients (void) { return 0; }
-int SvMain_Coop (void) { return 0; }
-int SvMain_Deathmatch (void) { return 0; }
-int SvMain_KingOfHill (void) { return 0; }
-int SvMain_LoadGame (void) { return 0; }
-unsigned short SvMain_PrecacheCRC (void) { return 0; }
-struct sizebuf_s *SvMain_Signon (void) { return NULL; }
-unsigned char *SvMain_SignonBufs (void) { return NULL; }
-int SvMain_NumSignonBuffers (void) { return 0; }
-void SvMain_SetNumSignonBuffers (int v) { (void) v; }
-int SvMain_SignonSize (int i) { (void) i; return 0; }
-void SvMain_SetSignonSize (int i, int v) { (void) i; (void) v; }
-const char **SvMain_ModelPrecache (void) { return NULL; }
-int SvMain_NumExItems (void) { return 0; }
-void *SvMain_ExItems (void) { return NULL; }
-unsigned char SvMain_CdTrack (void) { return 0; }
-const char *SvMain_MidiName (void) { return NULL; }
-const char *SvMain_ModName (void) { return NULL; }
-const char *SvMain_Skybox (void) { return NULL; }
-int *SvMain_NetActiveConnections (void) { return NULL; }
-struct qmodel_s **SvMain_Models (void) { return NULL; }
-int SvMain_IsDedicated (void) { return 0; }
+cvar_t coop, deathmatch;
+int sv_kingofhill;
+unsigned short pr_crc;
+int net_activeconnections;
 void *NET_CheckNewConnections (void) { return NULL; }
 int NET_IsLocalConnection (void *sock) { (void) sock; return 0; }
 int NET_MaxUnreliableMessage (void *sock) { (void) sock; return 0; }
@@ -181,12 +152,9 @@ int NET_SendToAll (void *data, double blocktime) { (void) data; (void) blocktime
  * that one reaches has to be stood in for here. hwsv itself links
  * sv_send_hw.rs's HexenWorld version and never sees these. */
 const sv_main_datagram_facts_t SvMainDatagram_TargetFacts;
-struct sizebuf_s *SvMain_ReliableDatagram (void) { return NULL; }
-void SvMain_SetDatagramDropped (int v) { (void) v; }
-unsigned int SvMain_InfoMask (void) { return 0; }
-unsigned int SvMain_InfoMask2 (void) { return 0; }
-int SvMain_MaxDatagramCvar (void) { return 0; }
-double SvMain_Realtime (void) { return 0.0; }
+int sv_datagram_dropped;
+unsigned int info_mask, info_mask2;
+cvar_t sv_maxdatagram;
 void SV_SetIdealPitch (void) { }
 int NET_CanSendMessage (void *sock) { (void) sock; return 0; }
 int NET_SendUnreliableMessage (void *sock, struct sizebuf_s *msg) { (void) sock; (void) msg; return 0; }
@@ -195,62 +163,29 @@ int NET_SendMessage (void *sock, struct sizebuf_s *msg) { (void) sock; (void) ms
  * slice D's port calls, are the archive's own now (sv_main_inv.rs); its
  * accessors and the engine functions it calls are stood in for here. */
 const sv_main_inv_facts_t SvMainInv_TargetFacts;
-void *SvMain_InventoryPages (void) { return NULL; }
-int *SvMain_NextPageId (void) { return NULL; }
-char *SvMain_SkyboxBuf (void) { return NULL; }
-int *SvMain_ServerFlags (void) { return NULL; }
-float *SvMain_GlobalServerFlags (void) { return NULL; }
-int SvMain_HostStringCount (void) { return 0; }
-char *SvMain_ComToken (void) { return NULL; }
-struct client_s **SvMain_HostClient (void) { return NULL; }
+void *sv_globals[14];
+int host_string_count;
 const char *Host_GetString (int idx) { (void) idx; return NULL; }
-unsigned char *SvMain_FatPvs (void) { return NULL; }
 /* E2 / slice E: sv_main_spawn.rs's accessors and engine calls.  The facts
  * accessors above pull its object in, so each must resolve; none is ever
  * called. */
 const sv_main_spawn_facts_t SvMainSpawn_TargetFacts;
-unsigned char *SvMainSpawn_Server (void) { return NULL; }
-unsigned char *SvMainSpawn_Static (void) { return NULL; }
-unsigned char *SvMainSpawn_Globals (void) { return NULL; }
-unsigned char *SvMainSpawn_Progs (void) { return NULL; }
-unsigned char *SvMainSpawn_Functions (void) { return NULL; }
-int *SvMainSpawn_PhysicsWalk (void) { return NULL; }
-int *SvMainSpawn_CurrentSkill (void) { return NULL; }
-double *SvMainSpawn_HostFrametime (void) { return NULL; }
-int *SvMainSpawn_Protocol (void) { return NULL; }
-int SvMainSpawn_ProtocolUserset (void) { return 0; }
-int *SvMainSpawn_MaxEdicts (void) { return NULL; }
-char *SvMainSpawn_LocalModels (void) { return NULL; }
-const char *SvMainSpawn_GamedirNoPath (void) { return NULL; }
-unsigned char **SvMainSpawn_HostClient (void) { return NULL; }
-int SvMainSpawn_EdictSize (void) { return 0; }
-char *SvMainSpawn_PrecacheDummy (void) { return NULL; }
-const char *SvMainSpawn_HostnameString (void) { return NULL; }
-int SvMainSpawn_CoopInteger (void) { return 0; }
-float SvMainSpawn_CoopValue (void) { return 0; }
-float SvMainSpawn_DeathmatchValue (void) { return 0; }
-int SvMainSpawn_SkillInteger (void) { return 0; }
-int SvMainSpawn_MapChecksInteger (void) { return 0; }
-int SvMainSpawn_DeveloperInteger (void) { return 0; }
-float SvMainSpawn_MaxEdictsValue (void) { return 0; }
-int SvMainSpawn_MaxTempEdictsInteger (void) { return 0; }
-float SvMainSpawn_RandomclassValue (void) { return 0; }
-float *SvMainSpawn_CenterTimeOff (void) { return NULL; }
-int *SvMainSpawn_TotalLoadingSize (void) { return NULL; }
-int *SvMainSpawn_CurrentLoadingSize (void) { return NULL; }
-int *SvMainSpawn_LoadingStage (void) { return NULL; }
-void SvMainSpawn_ShowLoadingSize (void) { }
-void SvMainSpawn_EndLoadingPlaque (void) { }
-int *SvMainSpawn_FlushTextures (void) { return NULL; }
+void *progs, *pr_functions;
+int sv_physics_walk;
+int current_skill, sv_max_edicts;
+double host_frametime;
+char localmodels[2048][8];
+cvar_t hostname, skill, map_checks, max_temp_edicts, randomclass;
+cvar_t max_edicts;
 /* Slice F: sv_main_init.rs's facts, accessors and engine calls; none is
  * ever called. */
 const sv_main_init_facts_t SvMainInit_TargetFacts;
-int SvMainInit_Active (void) { return 0; }
-int *SvMainInit_ProtocolUserset (void) { return NULL; }
-int *SvMainInit_KingOfHill (void) { return NULL; }
-int SvMainInit_Argc (void) { return 0; }
-char **SvMainInit_Argv (void) { return NULL; }
-double SvMain_Time (void) { return 0; }
+cvar_t sv_maxvelocity, sv_gravity, sv_friction, sv_edgefriction;
+cvar_t sv_stopspeed, sv_maxspeed, sv_accelerate, sv_altnoclip;
+cvar_t sv_idealpitchscale, sv_idealrollscale, sv_aim, sv_nostep;
+cvar_t sv_walkpitch, sv_gameplayfix_elevators, sv_freezenonclients, sv_cheats;
+cvar_t sv_gameplayfix_random, pr_checkextension, hexenwail_version, sv_flypitch;
+cvar_t sv_debugmovestep, sv_sound_distance, sv_ce_scale, sv_ce_max_size;
 void Host_Callback_Notify (void *var) { (void) var; abort (); }
 void SV_DebugMoveStep_Changed (void *var) { (void) var; abort (); }
 void SV_UserInit (void) { abort (); }
@@ -258,11 +193,9 @@ FILE *Sys_fopen (const char *path, const char *mode) { (void) path; (void) mode;
 /* Slice G1: sv_ents_hw.rs's facts, fat PVS storage and the model indices it
  * reads from sv_send_hw_target.c; none is ever used. */
 const sv_ents_hw_facts_t SvEntsHw_TargetFacts;
-unsigned char *SvEntsHw_FatPvs (void) { return NULL; }
 int sv_magicmissmodel, sv_ravenmodel, sv_raven2model;
 /* Slice G2: the alpha field offset's storage and the field table the
  * HexenWorld SV_ResolveAlphaField walks; none is ever used. */
-int sv_alpha_field_ofs;
 int ED_NumFieldDefs (void) { abort (); }
 void *ED_FieldDefAt (int i) { (void) i; abort (); }
 /* Slice G4: the player models sv_send_hw_target.c holds and the server globals
@@ -556,21 +489,21 @@ RUST_ACCESSOR(SvMainInvFacts_offsetof_skybox_size)
  * wasm32's 4-byte size_t moves every offset after ss_active */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ss_active)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_sv_active)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_mc_skill_ents)
-RUST_ACCESSOR(SvMainSpawnFacts_offsetof_g_serverflags)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_client_edict)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_ex_item_size)
+RUST_ACCESSOR(SvMainSpawnFacts_offsetof_qmodel_name)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_localmodel_size)
 /* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
  * cvar pointers */
 RUST_ACCESSOR(SvMainInitFacts_sizeof)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_fs_userdir)
 RUST_ACCESSOR(SvMainInitFacts_offsetof_localmodel_size)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_function_s_name)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_sv_maxvelocity)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_sv_ce_max_size)
+RUST_ACCESSOR(SvMainInitFacts_offsetof_v_use)
+RUST_ACCESSOR(SvMainInitFacts_offsetof_server_size)
+RUST_ACCESSOR(SvMainInitFacts_offsetof_server_signon)
 /* slice G1: sv_ents_hw.rs's facts table, size_ts then ints */
 RUST_ACCESSOR(SvEntsHwFacts_sizeof)
-RUST_ACCESSOR(SvEntsHwFacts_offsetof_fatpvs_size)
+RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_scale)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_contents_solid)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_msg_packmissile)
 /* slice G2: the last size_t and the last int it added */
@@ -1010,20 +943,20 @@ int main (void)
 	/* E2 / slice E */
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
 	OFF(sv_main_spawn_facts_t, ss_active, SvMainSpawnFacts, ss_active);
-	OFF(sv_main_spawn_facts_t, sv_active, SvMainSpawnFacts, sv_active);
-	OFF(sv_main_spawn_facts_t, mc_skill_ents, SvMainSpawnFacts, mc_skill_ents);
-	OFF(sv_main_spawn_facts_t, g_serverflags, SvMainSpawnFacts, g_serverflags);
+	OFF(sv_main_spawn_facts_t, client_edict, SvMainSpawnFacts, client_edict);
+	OFF(sv_main_spawn_facts_t, ex_item_size, SvMainSpawnFacts, ex_item_size);
+	OFF(sv_main_spawn_facts_t, qmodel_name, SvMainSpawnFacts, qmodel_name);
 	OFF(sv_main_spawn_facts_t, localmodel_size, SvMainSpawnFacts, localmodel_size);
 	/* slice F */
 	SIZE(sv_main_init_facts_t, SvMainInitFacts);
 	OFF(sv_main_init_facts_t, fs_userdir, SvMainInitFacts, fs_userdir);
 	OFF(sv_main_init_facts_t, localmodel_size, SvMainInitFacts, localmodel_size);
-	OFF(sv_main_init_facts_t, function_s_name, SvMainInitFacts, function_s_name);
-	OFF(sv_main_init_facts_t, sv_maxvelocity, SvMainInitFacts, sv_maxvelocity);
-	OFF(sv_main_init_facts_t, sv_ce_max_size, SvMainInitFacts, sv_ce_max_size);
+	OFF(sv_main_init_facts_t, v_use, SvMainInitFacts, v_use);
+	OFF(sv_main_init_facts_t, server_size, SvMainInitFacts, server_size);
+	OFF(sv_main_init_facts_t, server_signon, SvMainInitFacts, server_signon);
 	/* slice G1 */
 	SIZE(sv_ents_hw_facts_t, SvEntsHwFacts);
-	OFF(sv_ents_hw_facts_t, fatpvs_size, SvEntsHwFacts, fatpvs_size);
+	OFF(sv_ents_hw_facts_t, v_scale, SvEntsHwFacts, v_scale);
 	OFF(sv_ents_hw_facts_t, contents_solid, SvEntsHwFacts, contents_solid);
 	OFF(sv_ents_hw_facts_t, msg_packmissile, SvEntsHwFacts, msg_packmissile);
 	/* slice G2 */

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Native observer, layout checks and the production socket/loopback adapters.
+// Native observer, layout checks and production socket adapters.
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
@@ -14,11 +14,7 @@ fn main() {
         "tests/observer.c",
         "../net_udp_h2_target.c",
         "../net_udp_socket_target.c",
-        "../net_loop_h2_target.c",
     ] {
-        if dedicated && file == "../net_loop_h2_target.c" {
-            continue;
-        }
         let obj = out.join(std::path::Path::new(file).file_stem().unwrap()).with_extension("o");
         let dep = obj.with_extension("d");
         let mut cc = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()));

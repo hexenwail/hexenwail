@@ -10,6 +10,9 @@ use core::ffi::c_int;
 use super::Mod_LeafPVS;
 use crate::world_hull::facts;
 
+// MAX_MAP_LEAFS from bspfile.h; each server owns a separate scratch row.
+pub(super) const CAPACITY: usize = 65535 / 8;
+
 // The host has sized its own buffer and resolved the world for this packet.
 pub(super) unsafe fn fill(org: *const f32, world: *mut u8, solid: c_int, fat: &mut [u8]) {
     let root = *world.add(facts().model_nodes).cast::<*mut u8>();

@@ -14,7 +14,8 @@ use core::slice;
 mod arrays;
 mod entities;
 mod frames;
-pub(crate) use frames::{Function, Program, OFS_PARM0};
+pub(crate) use crate::pr_records::{Function, Program};
+pub(crate) use frames::OFS_PARM0;
 mod random;
 
 extern "C" {

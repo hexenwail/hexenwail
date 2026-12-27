@@ -26,11 +26,11 @@ int net_hostport = 26900;
 int net_activeconnections, net_driverlevel, hostCacheCount;
 hostcache_t hostcache[HOSTCACHESIZE];
 sizebuf_t net_message;
-int Loop_TargetDedicated(void) { return isDedicated; }
-int Loop_TargetServerActive(void) { abort(); }
-const char *Loop_TargetMapName(void) { abort(); }
-int Loop_TargetMaxClients(void) { abort(); }
-const char *Loop_TargetHostname(void) { abort(); }
+#ifndef GENERATE
+cvar_t hostname;
+server_t sv;
+server_static_t svs;
+#endif
 qsocket_t *NET_NewQSocket(void) { abort(); }
 void Datagram_SearchForHosts(qboolean x) { abort(); }
 qsocket_t *Datagram_Connect(const char *name) { abort(); }

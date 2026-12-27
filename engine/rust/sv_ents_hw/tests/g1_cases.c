@@ -715,13 +715,6 @@ int main (int argc, char **argv)
 	int	rc[NE_MAX];
 	int	j;
 
-	if (SvEntsHw_TargetFacts.fatpvs_size != MAX_MAP_LEAFS/8)
-	{
-		printf ("sv_ents_hw driver: FAIL, the facts table's fat PVS size is %zu\n",
-			SvEntsHw_TargetFacts.fatpvs_size);
-		return 1;
-	}
-
 	for (i = 0; i < ncases; i++)
 	{
 		int	twice;

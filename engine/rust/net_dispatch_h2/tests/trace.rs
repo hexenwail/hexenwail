@@ -1,11 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // These are the same modules and feature gates as the production archive.
+#[cfg(not(feature = "h2ded_target"))]
+#[path = "../../src/client_static.rs"]
+mod client_static;
+#[cfg(not(feature = "h2ded_target"))]
+#[path = "../../src/fs_handle.rs"]
+mod quakefs;
 #[path = "../../src/cvar.rs"]
 mod cvar;
 #[path = "../../src/net_bsd_h2.rs"]
 mod net_bsd_h2;
+#[path = "../../src/net_udp_socket.rs"]
+mod net_udp_socket;
 #[path = "../../src/net_dgrm_h2.rs"]
 mod net_dgrm_h2;
+#[path = "../../src/edict_h2.rs"]
+mod edict_h2;
+#[path = "../../src/server_client_h2.rs"]
+mod server_client_h2;
+#[path = "../../src/net_state_h2.rs"]
+mod net_state_h2;
 #[path = "../../src/net_dispatch_h2.rs"]
 mod net_dispatch_h2;
 #[cfg(feature = "net_lifecycle_h2")]

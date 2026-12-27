@@ -106,6 +106,11 @@ derived_map() {
 	engine/rust/src/net_dgrm_control.rs        engine/hexen2/net_dgrm.c
 	engine/rust/src/net_dgrm_control/client.rs engine/hexen2/net_dgrm.c
 	engine/rust/src/net_main_h2.rs            engine/rust/net_main_h2/tests/net_main_original.c
+	engine/rust/src/net_state_h2.rs           engine/rust/net_dispatch_h2/tests/storage.h
+	engine/rust/src/server_client_h2.rs       engine/hexen2/server.h
+	engine/rust/src/server_client_h2.rs       engine/hexen2/protocol.h
+	engine/rust/src/server_client_h2.rs       engine/hexen2/quakeinc.h
+	engine/rust/src/server_client_h2.rs       engine/hexen2/progdefs.h
 	engine/rust/src/net_dispatch_h2.rs        engine/rust/net_dispatch_h2/tests/net_dispatch_original.c
 	engine/rust/src/net_lifecycle_h2.rs       engine/rust/net_lifecycle_h2/tests/original.c
 	engine/rust/src/net_loop_h2.rs           engine/hexen2/net_loop.c
@@ -156,7 +161,7 @@ derived_map() {
 	engine/rust/src/cl_entities_hw.rs       engine/rust/cl_entities_hw/tests/original.c
 	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_demo.rs              engine/hexen2/cl_demo.c
-	engine/rust/src/cl_demo.rs              engine/hexen2/client.h
+	engine/rust/src/client_static.rs        engine/hexen2/client.h
 	engine/rust/src/cl_predict_hw.rs        engine/rust/cl_predict_hw/tests/original.inc
 	engine/rust/src/host_save.rs            engine/rust/host_save/tests/original.h
 	engine/rust/src/host_save.rs            engine/hexen2/host_cmd.c
@@ -255,6 +260,7 @@ derived_map() {
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmove.h
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec.rs            common/pr_comp.h
+	engine/rust/src/pr_records.rs         common/pr_comp.h
 	engine/rust/src/pr_image.rs           engine/h2shared/pr_edict.c
 	engine/rust/src/pr_image.rs           common/pr_comp.h
 	engine/rust/src/pr_validate.rs        engine/h2shared/pr_edict.c
@@ -288,41 +294,49 @@ derived_map() {
 	engine/rust/src/sv_phys_push.rs       engine/rust/sv_phys/tests/sv_phys_base_h2.c
 	engine/rust/src/sv_phys_walk.rs       engine/rust/sv_phys/tests/sv_phys_base_h2.c
 	engine/rust/src/sv_phys_move.rs       engine/rust/sv_phys/tests/sv_phys_base_h2.c
-	engine/rust/src/sv_main_sound.rs      engine/hexen2/sv_main.c
-	engine/rust/src/sv_center.rs          engine/hexen2/sv_main.c
+	engine/rust/src/sv_main_sound.rs      engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_center.rs          engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_center.rs          engine/rust/sv_multicast_hw/tests/original.c
 	engine/rust/src/sv_center.rs          engine/rust/sv_send_hw/tests/original.c
-	engine/rust/src/sv_event_wire.rs      engine/hexen2/sv_main.c
+	engine/rust/src/sv_event_wire.rs      engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_event_wire.rs      engine/rust/sv_multicast_hw/tests/original.c
-	engine/rust/src/sv_main_ents.rs       engine/hexen2/sv_main.c
-	engine/rust/src/sv_fat_pvs.rs         engine/hexen2/sv_main.c
+	engine/rust/src/sv_main_ents.rs       engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_fat_pvs.rs         engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_fat_pvs.rs         engine/rust/sv_ents_hw/tests/sv_ents_hw_g1.c
 	engine/rust/src/sv_fat_pvs.rs         engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
-	engine/rust/src/sv_main_datagram.rs   engine/hexen2/sv_main.c
-	engine/rust/src/sv_main_connect.rs    engine/hexen2/sv_main.c
-	engine/rust/src/sv_edict_fields.rs    engine/hexen2/sv_main.c
+	engine/rust/src/sv_main_datagram.rs   engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_main_connect.rs    engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_edict_fields.rs    engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_edict_fields.rs    engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
-	engine/rust/src/sv_artifacts.rs       engine/hexen2/sv_main.c
+	engine/rust/src/sv_artifacts.rs       engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_artifacts.rs       engine/rust/sv_ents_hw/tests/sv_ents_hw_g3.c
-	engine/rust/src/sv_model_index.rs     engine/hexen2/sv_main.c
+	engine/rust/src/sv_model_index.rs     engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_model_index.rs     engine/rust/sv_spawn_hw/tests/original.c
-	engine/rust/src/sv_baseline.rs        engine/hexen2/sv_main.c
+	engine/rust/src/sv_baseline.rs        engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_baseline.rs        engine/rust/sv_spawn_hw/tests/original.c
-	engine/rust/src/sv_appearance.rs      engine/hexen2/sv_main.c
+	engine/rust/src/sv_appearance.rs      engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_appearance.rs      engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_appearance.rs      engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
-	engine/rust/src/sv_main_inv.rs        engine/hexen2/sv_main.c
-	engine/rust/src/sv_levelname.rs       engine/hexen2/sv_main.c
+	engine/rust/src/sv_main_inv.rs        engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_levelname.rs       engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_levelname.rs       engine/rust/sv_spawn_hw/tests/original.c
-	engine/rust/src/sv_main_spawn.rs      engine/hexen2/sv_main.c
-	engine/rust/src/sv_spawn_edicts.rs    engine/hexen2/sv_main.c
+	engine/rust/src/sv_main_spawn.rs      engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_spawn_edicts.rs    engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_spawn_edicts.rs    engine/rust/sv_spawn_hw/tests/original.c
-	engine/rust/src/sv_spawn_precache.rs  engine/hexen2/sv_main.c
+	engine/rust/src/sv_spawn_precache.rs  engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_spawn_precache.rs  engine/rust/sv_spawn_hw/tests/original.c
-	engine/rust/src/sv_main_init.rs       engine/hexen2/sv_main.c
+	engine/rust/src/sv_main_init.rs       engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_settings_h2.rs     engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_map_h2.rs            engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_map_h2.rs            engine/hexen2/server.h
+	engine/rust/src/sv_map_h2.rs            engine/hexen2/effects.h
 	engine/rust/src/sv_ents_hw.rs         engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
 	engine/rust/src/sv_main_hw.rs         engine/hexenworld/server/sv_main.c
 	engine/rust/src/sv_user_h2.rs         engine/rust/sv_user_h2/tests/original.c
+	engine/rust/src/player_h2.rs            engine/rust/sv_user_h2/tests/storage.h
+	engine/rust/src/edict_h2.rs             engine/hexen2/progdefs.h
+	engine/rust/src/edict_h2.rs             engine/h2shared/progs.h
+	engine/rust/src/edict_h2.rs             engine/hexen2/protocol.h
 	engine/rust/src/sv_buttons.rs         engine/rust/sv_input_h2/tests/original.c
 	engine/rust/src/sv_buttons.rs         engine/rust/sv_user_hw/tests/sv_user_replay.c
 	engine/rust/src/sv_input_h2.rs        engine/rust/sv_input_h2/tests/original.c
@@ -347,7 +361,7 @@ derived_map() {
 	engine/rust/src/strlcpy.rs            common/strlcpy.c
 	engine/rust/src/wad.rs                engine/h2shared/wad.c
 	engine/rust/src/c_cast.rs             engine/rust/world_link/tests/world_link_h2.c
-	engine/rust/src/c_cast.rs             engine/hexen2/sv_main.c
+	engine/rust/src/c_cast.rs             engine/rust/sv_main/sv_main.notice
 	engine/rust/src/c_cast.rs             engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/c_cast.rs             engine/rust/sv_ents_hw/tests/sv_ents_hw_g4.c
 	engine/rust/src/c_cast.rs             engine/hexenworld/server/sv_main.c

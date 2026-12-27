@@ -28,11 +28,7 @@ macro_rules! driver_fn {
     }};
 }
 
-#[repr(C)]
-struct QuakeParmsC {
-    basedir: *mut c_char, userdir: *mut c_char,
-    argc: c_int, argv: *mut *mut c_char,
-}
+use crate::net_loop_h2::QuakeParmsC;
 
 /* H2-only platform facts. */
 extern "C" {
@@ -93,12 +89,7 @@ const _: () = assert!(core::mem::size_of::<sys::SockAddrIn>() == QSOCKADDR_SIZE)
 
 #[inline]
 unsafe fn family(addr: *const QSockAddr) -> i16 {
-    let p = (*addr).storage.as_ptr();
-    if sys::NetUDP_FamilyOffset == 1 {
-        *p.add(1) as i16
-    } else {
-        ptr::read_unaligned(p.cast::<i16>())
-    }
+    sys::address_family((*addr).storage.as_ptr())
 }
 #[inline]
 unsafe fn port(addr: *const QSockAddr) -> u16 {
@@ -110,7 +101,7 @@ unsafe fn set_port(addr: *mut QSockAddr, value: u16) {
 }
 #[inline]
 unsafe fn ip(addr: *const QSockAddr) -> u32 {
-    ptr::read_unaligned((*addr).storage.as_ptr().add(IP_OFFSET).cast::<u32>())
+    sys::address_ip((*addr).storage.as_ptr())
 }
 #[inline]
 unsafe fn set_ip(addr: *mut QSockAddr, value: u32) {

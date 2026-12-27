@@ -9,8 +9,10 @@
 // driver's actual index rather than a shared cursor: callbacks can reenter.
 
 use super::{h2_dgram, net_message, net_time, CON_Printf, SZ_Clear, CTL, LENGTH_MASK};
+use crate::server_client_h2::{sv, sv_globals, svs};
+use crate::net_udp_socket::{self as sys, inet_addr, inet_ntoa};
 use crate::cvar::CvarC;
-use crate::net_bsd_h2::NetLandriver;
+use super::driver;
 use crate::net_loop_h2::{QSockAddr, QSocket, Socket};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int};
@@ -65,10 +67,9 @@ extern "C" {
     fn MSG_WriteString(buf: *mut SizeBufC, value: *const c_char);
 }
 #[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
-use crate::net_bsd_h2::{net_landrivers, net_numlandrivers};
+use crate::net_bsd_h2::net_numlandrivers;
 #[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
 extern "C" {
-    static mut net_landrivers: NetLandriver;
     static net_numlandrivers: c_int;
 }
 #[cfg(feature = "net_dispatch_h2")]
@@ -100,27 +101,12 @@ extern "C" {
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
-    fn H2Dgram_ParseIP(text: *const c_char) -> u32;
-    fn H2Dgram_FormatIP(ip: u32) -> *const c_char;
-    fn H2Dgram_IPv4(addr: *const QSockAddr, ip: *mut u32) -> c_int;
-    fn H2Dgram_ServerActive() -> c_int;
-    fn H2Dgram_Deathmatch() -> c_int;
-    fn H2Dgram_Map() -> *const c_char;
-    fn H2Dgram_MaxClients() -> c_int;
-    fn H2Dgram_ClientActive(index: c_int) -> c_int;
-    fn H2Dgram_Player(index: c_int, colors: *mut c_int, frags: *mut c_int,
-                      connection: *mut *mut QSocket) -> *const c_char;
 }
 
 // Land drivers may cast qsockaddr to sockaddr_in.
 type Addr = super::ReadAddr;
 impl Addr {
     fn new() -> Self { Self(QSockAddr::zeroed()) }
-}
-
-#[inline]
-unsafe fn driver(index: c_int) -> *mut NetLandriver {
-    (&raw mut net_landrivers).cast::<NetLandriver>().add(index as usize)
 }
 
 unsafe fn eq(a: *const c_char, b: *const c_char) -> bool {
@@ -211,7 +197,7 @@ static mut BAN_MASK: u32 = u32::MAX;
 
 unsafe extern "C" fn ban() {
     let print: unsafe extern "C" fn(u32, *const c_char, ...) = if cmd_source == 1 {
-        if H2Dgram_ServerActive() == 0 {
+        if sv.active == 0 {
             #[cfg(not(feature = "h2ded_target"))]
             Cmd_ForwardToServer();
             #[cfg(feature = "h2ded_target")]
@@ -220,7 +206,7 @@ unsafe extern "C" fn ban() {
         }
         CON_Printf
     } else {
-        if H2Dgram_Deathmatch() != 0 { return; }
+        if *sv_globals.deathmatch != 0.0 { return; }
         SV_ClientPrintf
     };
     match Cmd_Argc() {
@@ -228,17 +214,17 @@ unsafe extern "C" fn ban() {
         1 => {
             // inet_ntoa returns the same buffer on the next call.
             let mut text = [0; 32];
-            copy(&raw mut text, H2Dgram_FormatIP(BAN_ADDR));
-            print(0, c"Banning %s [%s]\n".as_ptr(), text.as_ptr(), H2Dgram_FormatIP(BAN_MASK));
+            copy(&raw mut text, inet_ntoa(BAN_ADDR));
+            print(0, c"Banning %s [%s]\n".as_ptr(), text.as_ptr(), inet_ntoa(BAN_MASK));
         }
         2 => {
             let ip = Cmd_Argv(1);
-            BAN_ADDR = if eq(ip, c"off".as_ptr()) { 0 } else { H2Dgram_ParseIP(ip) };
+            BAN_ADDR = if eq(ip, c"off".as_ptr()) { 0 } else { inet_addr(ip) };
             BAN_MASK = u32::MAX;
         }
         3 => {
-            BAN_ADDR = H2Dgram_ParseIP(Cmd_Argv(1));
-            BAN_MASK = H2Dgram_ParseIP(Cmd_Argv(2));
+            BAN_ADDR = inet_addr(Cmd_Argv(1));
+            BAN_MASK = inet_addr(Cmd_Argv(2));
         }
         _ => print(0, c"BAN ip_address [mask]\n".as_ptr()),
     }
@@ -251,8 +237,6 @@ use core::ffi::c_void;
 #[cfg(not(feature = "h2ded_target"))]
 extern "C" {
     fn Cmd_ForwardToServer();
-    fn H2Dgram_StrAddr(addr: *const QSockAddr) -> *const c_char;
-    fn H2Dgram_ReturnMenu();
 }
 
 #[no_mangle]
@@ -340,9 +324,9 @@ impl Request {
         (*d).get_socket_addr.unwrap()(self.socket, &raw mut local.0);
         MSG_WriteString(msg(), (*d).addr_to_string.unwrap()(&raw mut local.0));
         MSG_WriteString(msg(), hostname.string);
-        MSG_WriteString(msg(), H2Dgram_Map());
+        MSG_WriteString(msg(), (&raw const sv.name).cast());
         MSG_WriteByte(msg(), net_activeconnections);
-        MSG_WriteByte(msg(), H2Dgram_MaxClients());
+        MSG_WriteByte(msg(), svs.maxclients);
         MSG_WriteByte(msg(), VERSION);
         self.reply();
     }
@@ -350,14 +334,16 @@ impl Request {
     unsafe fn player_info(&mut self) {
         let number = MSG_ReadByte();
         let mut active = 0;
-        for i in 0..H2Dgram_MaxClients() {
-            if H2Dgram_ClientActive(i) == 0 { continue; }
+        for i in 0..svs.maxclients {
+            let player = svs.clients.add(i as usize);
+            if (*player).active == 0 { continue; }
             if active == number {
-                let (mut colors, mut frags, mut connection) = (0, 0, ptr::null_mut());
-                let name = H2Dgram_Player(i, &mut colors, &mut frags, &mut connection);
+                let connection = (*player).netconnection;
+                let colors = (*player).colors;
+                let frags = (*(*player).edict).v.frags as c_int;
                 begin(REP_PLAYER_INFO);
                 MSG_WriteByte(msg(), number);
-                MSG_WriteString(msg(), name);
+                MSG_WriteString(msg(), (&raw const (*player).name).cast());
                 MSG_WriteLong(msg(), colors);
                 MSG_WriteLong(msg(), frags);
                 MSG_WriteLong(msg(), (net_time - (*connection).connecttime) as c_int);
@@ -386,10 +372,13 @@ impl Request {
             self.reject(c"Incompatible version.\n".as_ptr());
             return none;
         }
-        let mut ip = 0;
-        if H2Dgram_IPv4(&self.from.0, &mut ip) != 0 && ip & BAN_MASK == BAN_ADDR {
-            self.reject(c"You have been banned.\n".as_ptr());
-            return none;
+        let addr = self.from.0.storage.as_ptr();
+        if sys::address_family(addr) as c_int == sys::NetUDP_AF_INET {
+            let ip = sys::address_ip(addr);
+            if ip & BAN_MASK == BAN_ADDR {
+                self.reject(c"You have been banned.\n".as_ptr());
+                return none;
+            }
         }
         let d = driver(self.index);
         let mut s = net_activeSockets;

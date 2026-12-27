@@ -17,8 +17,10 @@
 /* Only the server state and QC fields consumed by the sender. */
 static client_t clients[2];
 static edict_t players[2];
-static int active, maxclients = 1;
+server_t sv;
+server_static_t svs = {.maxclients = 1, .clients = clients};
 static float serverflags;
+sv_globals_t sv_globals = {.serverflags = &serverflags};
 static dprograms_t quake, hexen2, linked;
 dprograms_t *progs, *pr_qplayer_image;
 
@@ -33,10 +35,6 @@ const sv_main_datagram_facts_t SvMainDatagram_TargetFacts = {
 	.client_message = offsetof (client_t, message)
 };
 const size_t SvMain_ItemsOffset = offsetof (entvars_t, items);
-client_t *SvMain_Clients (void) { return clients; }
-int SvMain_MaxClients (void) { return maxclients; }
-int SvMainInit_Active (void) { return active; }
-float *SvMain_GlobalServerFlags (void) { return &serverflags; }
 
 static struct {
 	eval_t current, shells, nails, rockets, cells;
@@ -132,7 +130,7 @@ static void TestImages (void)
 {
 	progs = &quake;
 	Inactive (); /* server not running */
-	active = 1;
+	sv.active = 1;
 	progs = NULL;
 	Inactive (); /* two NULL image pointers are not a linked player */
 	progs = &hexen2;
@@ -149,10 +147,10 @@ static void TestImages (void)
 	ammo[0].qc_rockets._float = 33;
 	ammo[0].cells._float = 44;
 	Spawn (0, QHUD_HEXEN2_WORLD, 0, 0, 11, 22, 33, 44, 0, 0);
-	maxclients = 2;
+	svs.maxclients = 2;
 	ammo[1].qc_current._float = 9;
 	Spawn (1, QHUD_HEXEN2_WORLD, 0, 9, 0, 0, 0, 0, 0, 0);
-	maxclients = 1;
+	svs.maxclients = 1;
 	progs = &quake;
 	ammo[0].cells._float = 0;
 }
@@ -200,7 +198,7 @@ static void TestValues (void)
 static void TestChanges (void)
 {
 	client_t *second = &clients[1];
-	maxclients = 2;
+	svs.maxclients = 2;
 	players[1].v.health = 70;
 	second->spawned = false;
 	Spawn (1, 1, 70, 0, 0, 0, 0, 0, 0, 0);

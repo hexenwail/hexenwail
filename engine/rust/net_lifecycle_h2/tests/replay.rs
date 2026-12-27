@@ -60,7 +60,7 @@ fn driver_availability() {
                     assert_eq!({ net_numsockets }, 5 - dedicated);
                     #[cfg(not(feature = "h2ded_target"))]
                     {
-                        assert_eq!({ net_dispatch_h2::net_listening }, dedicated | listen);
+                        assert_eq!({ net_state_h2::net_listening }, dedicated | listen);
                         if fail == 0 && dedicated == 0 { port_range(); }
                     }
                     net_lifecycle_h2::NET_Shutdown();

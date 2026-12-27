@@ -653,6 +653,7 @@ extern	int		cl_protocol;	/* protocol version used by the server */
 //
 // view
 //
+void V_ResetPitchDrift (void);
 void V_StartPitchDrift (void);
 void V_StopPitchDrift (void);
 

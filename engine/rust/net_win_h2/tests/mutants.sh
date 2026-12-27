@@ -10,7 +10,7 @@ mkdir -p "$work/engine/rust/src"
 ln -s "$here/../../../common" "$work/common"
 for dir in hexen2 h2shared; do ln -s "$here/../../$dir" "$work/engine/$dir"; done
 cd "$work/engine/rust"
-cp "$here"/../src/{lib,net_win_h2,net_udp_h2,net_udp_socket,net_ipv4,net_bsd_h2,net_loop_h2,sizebuf}.rs src/
+cp "$here"/../src/{lib,net_win_h2,net_udp_h2,net_udp_socket,net_ipv4,net_bsd_h2,net_loop_h2,sizebuf,server_client_h2,edict_h2,client_static,fs_handle,cvar}.rs src/
 cp "$here"/../net_udp_{socket,h2}_target.c .
 mkdir net_win_h2
 cp -R "$here/tests" net_win_h2/

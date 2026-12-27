@@ -81,12 +81,11 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" Info_ValueForKey "$info"
         check_count "$file" HWNET_Init "$hw"
         if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
-        for sym in net_from net_local_adr net_loopback_adr net_message net_drop; do
+        check_count "$file" net_message 1
+        check_count "$file" hw_net_message "$wad"
+        for sym in net_from net_local_adr net_loopback_adr net_drop; do
             check_count "$file" "hw_$sym" "$wad"
-            # The H2 client and dedicated server have their own net_message.
-            if [ "$sym" != net_message ] || [ "$file" = "$archive" ] || [ "$target" = hwsv ]; then
-                check_count "$file" "$sym" "$((1 - h2))"
-            fi
+            check_count "$file" "$sym" "$((1 - h2))"
         done
         for sym in LOG_Init LOG_Close LOG_Print con_debuglog; do
             check_count "$file" "$sym" "$h2"
@@ -112,15 +111,12 @@ for target in hexenwail h2ded hwsv; do
                    host_byteorder host_bigendian ByteOrder_Init DetectByteorder; do
             check_count "$file" "$sym" 1
         done
-        for sym in sv_nostep sv_gameplayfix_elevators sv_freezenonclients; do
+        for sym in sv_edgefriction sv_altnoclip sv_idealpitchscale sv_idealrollscale sv_nostep sv_gameplayfix_elevators sv_freezenonclients; do
             check_count "$file" "$sym" "$h2"
         done
-        # Hexen II's input driver still defines these two, with a
-        # different maxspeed. Only hwsv takes them from Rust physics.
-        speed=1
-        if [[ $file == "$archive" ]]; then speed=$((1-h2)); fi
+        # H2 movement and HW physics supply different speed defaults.
         for sym in sv_maxspeed sv_accelerate; do
-            check_count "$file" "$sym" "$speed"
+            check_count "$file" "$sym" 1
         done
         for sym in sv_spectatormaxspeed sv_airaccelerate sv_wateraccelerate sv_waterfriction; do
             check_count "$file" "$sym" "$((1-h2))"
@@ -177,6 +173,15 @@ for target in hexenwail h2ded hwsv; do
         done
         check_count "$file" net_landrivers "$h2"
         check_count "$file" UDP_Init "$h2"
+        check_count "$file" sv_protocol_userset "$h2"
+        if [[ $h2 == 1 ]]; then
+            for sym in sv svs localmodels current_skill sv_max_edicts sv_protocol sv_kingofhill sv_datagram_dropped info_mask info_mask2 \
+                       sv_sound_distance sv_update_player sv_update_monsters sv_update_missiles \
+                       sv_update_misc sv_netsort hexenwail_version max_edicts sv_maxdatagram \
+                       sv_cheats sv_ce_scale sv_ce_max_size; do
+                check_count "$file" "$sym" 1
+            done
+        fi
         for sym in SV_SetIdealPitch SV_ClientThink SV_RunClients; do
             if [ "$variant" = client ] && [ "$file" = "$archive" ] && [ "$sym" = SV_RunClients ]; then
                 sym=SV_TryRunClients
@@ -348,8 +353,7 @@ for target in hexenwail h2ded hwsv; do
     if [ "$target" = hwsv ]; then hwents=1; else hwents=0; fi
     check_count "$archive" SV_ReplayCommands "$hwents"
     check_count "$binary" SV_ReplayCommands "$hwents"
-    # Slice G2 likewise: the packet entities.  sv_alpha_field_ofs is
-    # sv_ents_hw_target.c's, so hwsv's binary has it and no archive does.
+    # Slice G2 owns packet entities and the per-map alpha field offset.
     # Slice G3 likewise: the inventory update.  Slice G4 likewise: the player
     # and entity frame, which hwsv's own C defined before (sv_ents.c, gone).
     for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect \
@@ -360,7 +364,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" "$hwents"
         check_count "$binary" "$sym" "$hwents"
     done
-    check_count "$archive" sv_alpha_field_ofs 0
+    check_count "$archive" sv_alpha_field_ofs "$hwents"
     check_count "$binary" sv_alpha_field_ofs "$hwents"
     # The model numbers SV_FindModelNumbers sets are sv_send_hw_target.c's.
     for sym in sv_playermodel sv_magicmissmodel sv_ravenmodel sv_raven2model; do

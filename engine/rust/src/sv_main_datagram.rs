@@ -66,6 +66,8 @@
 //     SERVERONLY variant, as info_str.rs does for its own split; h2ded's C
 //     never writes it either.
 
+use crate::sv_settings_h2::{info_mask, info_mask2, sv_datagram_dropped, sv_maxdatagram};
+use crate::server_client_h2::{host_client, sv, sv_protocol, svs};
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::msg_io::{
@@ -320,19 +322,7 @@ extern "C" {
 
 extern "C" {
     static SvMainDatagram_TargetFacts: SvMainDatagramFacts;
-    fn SvMain_HostClient() -> *mut *mut u8;
-    pub(crate) fn SvMain_Clients() -> *mut u8;
-    pub(crate) fn SvMain_MaxClients() -> c_int;
-    fn SvMain_Datagram() -> *mut SizeBufC;
-    fn SvMain_ReliableDatagram() -> *mut SizeBufC;
-    fn SvMain_Time() -> f64;
-    fn SvMain_Protocol() -> c_int;
-    fn SvMain_SetDatagramDropped(v: c_int);
-    fn SvMain_InfoMask() -> c_uint;
-    fn SvMain_InfoMask2() -> c_uint;
-    fn SvMain_MaxDatagramCvar() -> c_int;
-    fn SvMain_Realtime() -> f64;
-    fn SvMain_Edicts() -> *mut u8;
+    static mut realtime: f64;
 
     fn SV_DropClient(crash: c_int);
     fn PR_GetString(num: c_int) -> *const c_char;
@@ -448,8 +438,8 @@ static mut NEXT_COUNT: c_int = 0;
 /// flag this clears).
 #[no_mangle]
 pub unsafe extern "C" fn SV_ClearDatagram() {
-    SZ_Clear(SvMain_Datagram());
-    SvMain_SetDatagramDropped(0);
+    SZ_Clear(&raw mut sv.map.datagram);
+    sv_datagram_dropped = 0;
 }
 
 /// SV_WriteClientdataToMessage: the per-client delta block -- damage,
@@ -469,7 +459,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     let f = facts();
     let old_v = client.add(f.client_old_v);
     // host_client, the global this half of the function is written against.
-    let hc = *SvMain_HostClient();
+    let hc = host_client.cast::<u8>();
     let hc_old_v = hc.add(f.client_old_v);
     let hc_msg = clmsg(hc, f.client_message);
     let ex = clp(hc, f.client_ex_inventory);
@@ -479,7 +469,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     //
     if vf(ent, f.v_dmg_take) != 0.0 || vf(ent, f.v_dmg_save) != 0.0 {
         // PROG_TO_EDICT: a pure byte offset from sv.edicts (progs.h).
-        let other = SvMain_Edicts().offset(vi(ent, f.v_dmg_inflictor) as isize);
+        let other = sv.map.edicts.cast::<u8>().offset(vi(ent, f.v_dmg_inflictor) as isize);
         MSG_WriteByte(msg, f.msg_damage);
         MSG_WriteByte(msg, cvt_c(vf(ent, f.v_dmg_save)));
         MSG_WriteByte(msg, cvt_c(vf(ent, f.v_dmg_take)));
@@ -626,7 +616,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     } else {
         sc1 = 0;
         sc2 = 0;
-        if SvMain_Protocol() >= protocol_uh2_114() {
+        if sv_protocol >= protocol_uh2_114() {
             sc3 = *(ex.add(f.ex_changed_items) as *mut c_int);
             sc4 = *(ex.add(f.ex_new_items) as *mut c_int);
         } else {
@@ -702,11 +692,11 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
 
         // mission pack, objectives.  info_mask is the file-scope global;
         // client->info_mask is the parameter's.
-        if SvMain_Protocol() > protocol_raven_111() {
-            if SvMain_InfoMask() != *(client.add(f.client_info_mask) as *mut c_uint) {
+        if sv_protocol > protocol_raven_111() {
+            if info_mask != *(client.add(f.client_info_mask) as *mut c_uint) {
                 sc2 |= f.sc2_obj;
             }
-            if SvMain_InfoMask2() != *(client.add(f.client_info_mask2) as *mut c_uint) {
+            if info_mask2 != *(client.add(f.client_info_mask2) as *mut c_uint) {
                 sc2 |= f.sc2_obj2;
             }
         }
@@ -864,21 +854,21 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
         }
 
         // mission pack, objectives.  client->info_mask is the parameter's.
-        if SvMain_Protocol() > protocol_raven_111() {
+        if sv_protocol > protocol_raven_111() {
             if sc2 & f.sc2_obj != 0 {
-                MSG_WriteLong(hc_msg, SvMain_InfoMask() as c_int);
-                *(client.add(f.client_info_mask) as *mut c_uint) = SvMain_InfoMask();
+                MSG_WriteLong(hc_msg, info_mask as c_int);
+                *(client.add(f.client_info_mask) as *mut c_uint) = info_mask;
             }
             if sc2 & f.sc2_obj2 != 0 {
-                MSG_WriteLong(hc_msg, SvMain_InfoMask2() as c_int);
-                *(client.add(f.client_info_mask2) as *mut c_uint) = SvMain_InfoMask2();
+                MSG_WriteLong(hc_msg, info_mask2 as c_int);
+                *(client.add(f.client_info_mask2) as *mut c_uint) = info_mask2;
             }
         }
 
         // extended inventory.  The page loop zeroes each page's change
         // flags after writing it; a page with a next page always sends
         // its test byte, even when nothing changed.
-        if SvMain_Protocol() >= protocol_uh2_114() {
+        if sv_protocol >= protocol_uh2_114() {
             let mut page = ex;
             while !page.is_null() {
                 sc3 = *(page.add(f.ex_changed_items) as *mut c_int);
@@ -977,7 +967,7 @@ unsafe fn send_client_datagram(client: *mut u8) -> c_int {
     }
 
     // ...and no larger than sv_maxdatagram, when set (GitHub #82).
-    let cap0 = SvMain_MaxDatagramCvar();
+    let cap0 = sv_maxdatagram.integer;
     if cap0 > 0 {
         let mut cap = cap0;
         if cap < sv_maxdatagram_floor() {
@@ -992,7 +982,7 @@ unsafe fn send_client_datagram(client: *mut u8) -> c_int {
     msg.name = c"client datagram".as_ptr();
 
     MSG_WriteByte(&mut msg, f.msg_time);
-    MSG_WriteFloat(&mut msg, SvMain_Time() as f32);
+    MSG_WriteFloat(&mut msg, sv.time as f32);
 
     // add the client specific data to the datagram
     let edict = clp(client, f.client_edict);
@@ -1004,7 +994,7 @@ unsafe fn send_client_datagram(client: *mut u8) -> c_int {
     // simply gone if it does not fit.  Never squeeze the entity section
     // below half, though: QC that keeps sv.datagram permanently full would
     // otherwise freeze the visible world rather than lose an effect.
-    let sv_datagram = SvMain_Datagram();
+    let sv_datagram = &raw mut sv.map.datagram;
     let client_datagram = clmsg(client, f.client_datagram);
     let mut pending = (*sv_datagram).cursize + (*client_datagram).cursize;
     if pending > wire / 2 {
@@ -1047,14 +1037,14 @@ unsafe fn send_client_datagram(client: *mut u8) -> c_int {
 /// datagram, onto every active client's reliable stream.
 unsafe fn update_to_reliable_messages() {
     let f = facts();
-    let maxclients = SvMain_MaxClients();
-    let clients = SvMain_Clients();
+    let maxclients = svs.maxclients;
+    let clients = svs.clients.cast::<u8>();
 
     // check for changes to be sent over the reliable streams
     let mut i: c_int = 0;
     while i < maxclients {
         let hc = clients.add(i as usize * f.client_size);
-        *SvMain_HostClient() = hc;
+        host_client = hc.cast();
         let ent = clp(hc, f.client_edict);
         // int != float: the int widens, as C's usual arithmetic
         // conversions do it.
@@ -1079,7 +1069,7 @@ unsafe fn update_to_reliable_messages() {
     while j < maxclients {
         let client = clients.add(j as usize * f.client_size);
         if clb(client, f.client_active) != 0 {
-            let rel = SvMain_ReliableDatagram();
+            let rel = &raw mut sv.map.reliable_datagram;
             SZ_Write(
                 clmsg(client, f.client_message),
                 (*rel).data as *const c_void,
@@ -1088,7 +1078,7 @@ unsafe fn update_to_reliable_messages() {
         }
         j += 1;
     }
-    SZ_Clear(SvMain_ReliableDatagram());
+    SZ_Clear(&raw mut sv.map.reliable_datagram);
 }
 
 /// SV_SendNop: a nop keepalive that neither trashes nor sends the
@@ -1105,7 +1095,7 @@ unsafe fn send_nop(client: *mut u8) {
     if NET_SendUnreliableMessage(clp(client, f.client_netconnection).cast(), &mut msg) == -1 {
         SV_DropClient(1); // if the message couldn't send, kick off
     }
-    *cldp(client, f.client_last_message) = SvMain_Realtime();
+    *cldp(client, f.client_last_message) = realtime;
 }
 
 /// SV_SendClientMessages: the per-frame server-to-client pass.  Frags and
@@ -1121,12 +1111,12 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
     update_to_reliable_messages();
 
     // build individual updates
-    let maxclients = SvMain_MaxClients();
-    let clients = SvMain_Clients();
+    let maxclients = svs.maxclients;
+    let clients = svs.clients.cast::<u8>();
     let mut i: c_int = 0;
     while i < maxclients {
         let hc = clients.add(i as usize * f.client_size);
-        *SvMain_HostClient() = hc;
+        host_client = hc.cast();
         if clb(hc, f.client_active) != 0 {
             // Whether the frame reaches the reliable-send half below;
             // the C spells it with `continue`.
@@ -1152,7 +1142,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                     SV_SendSignonBuffer(hc);
                 }
                 if clb(hc, f.client_sendsignon) == 0 {
-                    if SvMain_Realtime() - cld(hc, f.client_last_message) > 5.0 {
+                    if realtime - cld(hc, f.client_last_message) > 5.0 {
                         send_nop(hc);
                     }
                     // don't send out non-signon messages
@@ -1193,7 +1183,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                                 c"SV_SendClientMessages".as_ptr(),
                                 (*hmsg).cursize,
                                 SV_MaxReliableMessage(),
-                                SvMain_Protocol(),
+                                sv_protocol,
                                 hc.add(f.client_name) as *const c_char,
                             );
                             SV_DropClient(1);
@@ -1202,7 +1192,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                                 SV_DropClient(1); // if the message couldn't send, kick off
                             }
                             SZ_Clear(hmsg);
-                            *cldp(hc, f.client_last_message) = SvMain_Realtime();
+                            *cldp(hc, f.client_last_message) = realtime;
                             *clbp(hc, f.client_sendsignon) = 0;
                         }
                     }
@@ -1213,7 +1203,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
     }
     // The C's for loop increments host_client past the last client before
     // the condition fails; match it.
-    *SvMain_HostClient() = clients.add(maxclients as usize * f.client_size);
+    host_client = svs.clients.add(maxclients as usize);
 
     // clear muzzle flashes
     SV_CleanupEnts();

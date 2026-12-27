@@ -12,7 +12,7 @@ ln -s "$rust/../../common" "$work/common"
 ln -s "$rust"/../{hexenworld,h2shared,hexen2} "$work/engine/"
 cd "$work/engine/rust"
 cp -R "$rust/src" .
-ln -s "$rust"/net_{loop_h2,udp_socket,udp_h2}_target.c .
+ln -s "$rust"/net_{udp_socket,udp_h2}_target.c .
 export CARGO_TARGET_DIR=$work/target
 if [[ ${1:-} == -- ]]; then
     shift

@@ -213,6 +213,12 @@ static	cvar_t	v_centermove = {"v_centermove", "0.15", CVAR_NONE};
 static	cvar_t	v_centerspeed = {"v_centerspeed", "500", CVAR_NONE};
 static	cvar_t	v_centerrollspeed = {"v_centerrollspeed", "125", CVAR_NONE};
 
+void V_ResetPitchDrift (void)
+{
+	cl.nodrift = false;
+	cl.driftmove = 0;
+}
+
 void V_StartPitchDrift (void)
 {
 #if 1
@@ -222,8 +228,7 @@ void V_StartPitchDrift (void)
 	if (cl.nodrift || !cl.pitchvel)
 	{
 		cl.pitchvel = v_centerspeed.value;
-		cl.nodrift = false;
-		cl.driftmove = 0;
+		V_ResetPitchDrift ();
 	}
 }
 

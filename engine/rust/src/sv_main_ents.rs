@@ -31,10 +31,8 @@
 // client_state2_t are mirrored below as #[repr(C)]: they hold no pointers
 // and no `long`, so their layout is one on every target.  The harness
 // checks each against the sizes and offsets sv_main_target.c takes from the
-// Hexen II headers.  client_t and qmodel_t members, the cvars, sv and svs
-// come through engine/rust/sv_main_target.c; edict and node layouts through
-// world_target.c (world_hull.rs's facts).  The fat PVS buffer is
-// sv_main_target.c's C storage, sized by the target's MAX_MAP_LEAFS.
+// Hexen II headers. The packet writer reads the live map and settings,
+// and uses world_hull.rs for the edict and node layouts.
 //
 // C SEMANTICS KEPT
 //
@@ -73,6 +71,8 @@
 //     same clamp (#471), so the two are compared on NaN boxes like any
 //     other input.
 
+use crate::sv_settings_h2::{sv_netsort, sv_update_misc, sv_update_missiles, sv_update_monsters, sv_update_player};
+use crate::server_client_h2::{sv, sv_protocol, svs};
 use core::ffi::{c_char, c_int, c_long, c_uint};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
@@ -95,23 +95,7 @@ const NETSORT_BINS: c_int = 256;
 /// `0xff000000`: flag bits QuakeC may not set.
 const FLAGS_INVALID: u32 = 0xff00_0000;
 
-/// protocol.h's `entity_state_t`: an edict's baseline.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct EntityState {
-    pub origin: [f32; 3],
-    pub angles: [f32; 3],
-    pub modelindex: i16,
-    pub frame: u8,
-    pub colormap: u8,
-    pub skin: u8,
-    pub effects: u8,
-    pub scale: u8,
-    pub drawflags: u8,
-    pub abslight: u8,
-    pub alpha: u8,
-    pub clear_count: [u8; 32],
-}
+use crate::edict_h2::EntityState;
 
 /// protocol.h's `entity_state2_t`: one entry of a client frame.
 #[repr(C)]
@@ -269,20 +253,6 @@ extern "C" {
 
 extern "C" {
     static SvMainEnts_TargetFacts: SvMainEntsFacts;
-    fn SvMain_Edicts() -> *mut u8;
-    fn SvMain_NumEdicts() -> c_int;
-    fn SvMain_EdictSize() -> c_int;
-    fn SvMain_WorldModel() -> *mut u8;
-    fn SvMain_States() -> *mut u8;
-    fn SvMain_Clients() -> *mut u8;
-    fn SvMain_Protocol() -> c_int;
-    fn SvMain_Time() -> f64;
-    fn SvMain_UpdatePlayer() -> c_int;
-    fn SvMain_UpdateMonsters() -> c_int;
-    fn SvMain_UpdateMissiles() -> c_int;
-    fn SvMain_UpdateMisc() -> c_int;
-    fn SvMain_NetSort() -> c_int;
-    fn SvMain_FatPvs() -> *mut u8;
 
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
@@ -333,13 +303,25 @@ unsafe fn client_byte(client: *mut u8, member: usize) -> *mut u8 {
 #[path = "sv_fat_pvs.rs"]
 mod visibility;
 
+// The frozen replay seeds and compares the untouched tail as well as the row.
+#[cfg_attr(not(feature = "engine_storage"), export_name = "h2_replay_pvs")]
+static mut FAT_PVS: [u8; visibility::CAPACITY] = [0; visibility::CAPACITY];
+
+
 /// SV_FatPVS: the inclusive OR of the PVS of all leafs within 8 units of
 /// `org`.
 unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
-    let world = SvMain_WorldModel();
+    let world = sv.map.worldmodel.cast::<u8>();
     let numleafs = *world.add(ef().model_numleafs).cast::<c_int>();
-    let n = (numleafs + 31) >> 3;
-    let fat = core::slice::from_raw_parts_mut(SvMain_FatPvs(), n as usize);
+    let n = numleafs.wrapping_add(31) >> 3;
+    if n as usize > visibility::CAPACITY {
+        Host_Error(
+            c"SV_FatPVS: %i fat PVS bytes, more than the %i there is room for".as_ptr(),
+            n,
+            visibility::CAPACITY as c_int,
+        );
+    }
+    let fat = core::slice::from_raw_parts_mut((&raw mut FAT_PVS).cast(), n as usize);
     visibility::fill(org.as_ptr(), world, ef().contents_solid, fat);
     fat.as_mut_ptr()
 }
@@ -459,7 +441,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     let f = ef();
     let w = facts();
     let js = js_protocol19();
-    let now = if js { SvMain_Time() } else { 0.0 };
+    let now = if js { sv.time } else { 0.0 };
     // jsHexen2 has a smaller reference-frame array. Its updates can
     // also be nine bytes larger (three floats instead of three bytes).
     let state_limit = if js { 150 } else { MAX_CLIENT_STATES as c_int };
@@ -474,8 +456,8 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     let mut new_name = [0u8; 256];
     let mut trailer_reserve: c_int = 2 + 2 * f.max_clear_edicts_per_msg;
 
-    let client_num = ((client as isize - SvMain_Clients() as isize) / f.client_size as isize) as usize;
-    let state = SvMain_States().cast::<ClientState2>().add(client_num);
+    let client_num = ((client as isize - svs.clients.cast::<u8>() as isize) / f.client_size as isize) as usize;
+    let state = sv.map.states.cast::<u8>().cast::<ClientState2>().add(client_num);
     let reference: *mut ClientFrames = frame(state, 0);
 
     let current_frame = client_byte(client, f.client_current_frame);
@@ -533,22 +515,11 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     }
 
     let seq = *current_sequence as c_int;
-    let mut do_player = false;
-    let mut do_monsters = false;
-    let mut do_missiles = false;
-    let mut do_misc = false;
-    if SvMain_UpdatePlayer() != 0 {
-        do_player = seq % SvMain_UpdatePlayer() == 0;
-    }
-    if SvMain_UpdateMonsters() != 0 {
-        do_monsters = seq % SvMain_UpdateMonsters() == 0;
-    }
-    if SvMain_UpdateMissiles() != 0 {
-        do_missiles = seq % SvMain_UpdateMissiles() == 0;
-    }
-    if SvMain_UpdateMisc() != 0 {
-        do_misc = seq % SvMain_UpdateMisc() == 0;
-    }
+    let due = |interval: c_int| interval != 0 && seq % interval == 0;
+    let do_player = due(sv_update_player.integer);
+    let do_monsters = due(sv_update_monsters.integer);
+    let do_missiles = due(sv_update_missiles.integer);
+    let do_misc = due(sv_update_misc.integer);
 
     let build: *mut ClientFrames = frame(state, *current_frame as usize);
     core::ptr::write_bytes(st(build, 0), 0, frame_extent((*build).count));
@@ -563,9 +534,9 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     let mut org = [0.0f32; 3];
     // Snapshot generation does not run gamecode. Both the sizing and
     // writing passes walk the same edict allocation and active range.
-    let edicts = SvMain_Edicts();
-    let stride = SvMain_EdictSize() as usize;
-    let count = SvMain_NumEdicts();
+    let edicts = sv.map.edicts.cast::<u8>();
+    let stride = crate::server_client_h2::pr_edict_size as usize;
+    let count = sv.map.num_edicts;
     let cameramode = vi(clent, f.v_cameramode);
     if cameramode != 0 {
         let cam = edicts.offset(cameramode as isize);
@@ -583,7 +554,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
     // sv_netsort: see the C original.  Measuring is skipped when the frame
     // cannot overflow even if every edict sent its largest update.
     let mut netsort_cutoff: c_int = NETSORT_BINS;
-    let mut measuring = SvMain_NetSort() != 0
+    let mut measuring = sv_netsort.integer != 0
         && (*msg).cursize + count * max_update + trailer_reserve_worst(f) > (*msg).maxsize;
 
     let mut num_to_remove: i16;
@@ -825,7 +796,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut u8, clent: *mut u
             // per update, not part of the reference frame's alpha state.
             if js && *ent.add(f.edict_sendinterval).cast::<c_int>() != 0 {
                 bits |= f.u_alpha;
-            } else if SvMain_Protocol() >= protocol_hexenwail_1() {
+            } else if sv_protocol >= protocol_hexenwail_1() {
                 let val = GetEdictFieldValue(ent, c"alpha".as_ptr());
                 let newalpha = if val.is_null() {
                     f.entalpha_default as u8
@@ -1078,9 +1049,9 @@ unsafe fn clear_count_now(ent: *mut u8, client_num: usize) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn SV_CleanupEnts() {
     let f = ef();
-    let edicts = SvMain_Edicts();
-    let stride = SvMain_EdictSize() as usize;
-    for e in 1..SvMain_NumEdicts() {
+    let edicts = sv.map.edicts.cast::<u8>();
+    let stride = crate::server_client_h2::pr_edict_size as usize;
+    for e in 1..sv.map.num_edicts {
         let ent = edicts.add(e as usize * stride);
         let effects = vp(ent, f.v_effects);
         *effects = (cvt_c(*effects) & !f.ef_muzzleflash) as f32;
