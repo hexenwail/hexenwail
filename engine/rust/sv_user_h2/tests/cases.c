@@ -9,8 +9,13 @@
 #undef USE_AOT_FRICTION
 #define USE_AOT_FRICTION 1
 #endif
-/* Include rather than link so we can set the dedicated static roll cvars. */
-#include "sv_user.c"
+#ifdef ORIGINAL_STORAGE
+#include "storage.h"
+#else
+extern cvar_t cl_rollspeed, cl_rollangle, sv_idealpitchscale;
+extern cvar_t sv_maxspeed, sv_accelerate, sv_edgefriction, sv_altnoclip;
+const int sv_aot_friction = USE_AOT_FRICTION;
+#endif
 
 server_t sv;
 static edict_t player;

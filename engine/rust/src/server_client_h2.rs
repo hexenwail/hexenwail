@@ -5,6 +5,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 use crate::{
+    edict_h2::{Edict, EntVars},
     net_loop_h2::{QSocket, NET_MAXMESSAGE},
     sizebuf::SizeBufC,
 };
@@ -36,7 +37,7 @@ pub struct ServerClient {
     pub msgbuf: [u8; 32768],
     pub datagram: SizeBufC,
     pub datagram_buf: [u8; NET_MAXMESSAGE],
-    pub edict: *mut c_void,
+    pub edict: *mut Edict,
     pub name: [c_char; 32],
     pub colors: i32,
     pub playerclass: f32,
@@ -44,7 +45,7 @@ pub struct ServerClient {
     pub num_pings: i32,
     pub spawn_parms: [f32; 16],
     pub old_frags: i32,
-    pub old_v: [u32; 166], // entvars_t, in VM words
+    pub old_v: EntVars,
     pub send_all_v: i32,
     pub current_frame: u8,
     pub last_frame: u8,
