@@ -93,6 +93,12 @@ jobs:
             engine/rust/sv_{effect_h2,user_hw,multicast_hw,send_hw,spawn_hw,effect_hw,ucmd_hw,ccmds_hw}/tests/{gen_fixtures,mutants,replay}.sh \
             engine/rust/sv_effect_{h2,hw}/tests/build.sh engine/rust/sv_{user,ucmd}_hw/tests/native.sh \
             engine/rust/sv_{send,spawn}_hw/tests/driver.sh engine/rust/sv_ccmds_hw/tests/host.sh \
+            scripts/check-rust-{pr-image,pr-validate,pr-strings,pr-persist,pr-builtins,pr-movement,pr-network,pr-effects,pr-client}.sh \
+            engine/rust/{pr_image,pr_validate,pr_strings,pr_persist,pr_builtins,pr_movement,pr_network,pr_effects,pr_client}/tests/{gen_fixtures,mutants}.sh \
+            engine/rust/{pr_image,pr_validate}/tests/compile.sh \
+            engine/rust/{pr_strings,pr_persist,pr_network,pr_effects}/tests/native.sh \
+            engine/rust/{pr_builtins,pr_movement,pr_client}/tests/build.sh \
+            engine/rust/pr_strings/tests/vm_mutants.sh engine/rust/pr_movement/tests/mutate.sh \
             engine/rust/tests/abi_mutants.sh
 
       # The metainfo is what GNOME Software and KDE Discover read, and Flathub

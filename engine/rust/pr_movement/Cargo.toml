@@ -1,0 +1,14 @@
+[package]
+name = "pr-movement-replay"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+publish = false
+autotests = false
+
+[[test]]
+name = "replay"
+path = "tests/replay.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("world_trace_hw", "pr_exec_live", "sv_main_connect", "sv_main_ents", "sv_ents_hw", "sv_spawn_hw", "sv_main_hw", "sv_ccmds_hw", "sv_ucmd_hw"))'] }

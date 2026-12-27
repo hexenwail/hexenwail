@@ -1,0 +1,229 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Record the original loader checks, or exercise the production ABI separately. */
+#include <inttypes.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "quakedef.h"
+#include "widths.inc"
+
+#include "validation.inc"
+
+#include "cross.inc"
+
+static int cases, accepted, padded;
+static uint64_t digest = UINT64_C(14695981039346656037);
+
+static void feed(unsigned n, int bytes)
+{
+	for (int i = 0; i < bytes; ++i, n >>= 8)
+		digest = (digest ^ (n & 255)) * UINT64_C(1099511628211);
+}
+
+static void record(const char *message, int pad)
+{
+	cases++;
+	accepted += !message;
+	padded += pad == 1;
+	if (message)
+		while (*message)
+			feed((unsigned char)*message++, 1);
+	feed(0, 1);
+	feed(pad, 1);
+}
+
+static void finish(const char *group, int id)
+{
+	printf("%s %d %d %d %d %016" PRIx64 "\n", group, id, cases, accepted, padded, digest);
+	cases = accepted = padded = 0;
+	digest = UINT64_C(14695981039346656037);
+}
+
+static void extents(dprograms_t h, long len, int last_byte)
+{
+	/* Deliberately unaligned input: a bundle candidate is not decoded yet. */
+	byte raw[257] = {0}, copy[sizeof(raw)];
+	int *words = (int *)&h;
+	for (size_t i = 0; i < sizeof(h) / 4; ++i)
+		words[i] = LittleLong(words[i]);
+	memcpy(raw + 1, &h, sizeof(h));
+	raw[1 + 183] = last_byte;
+	memcpy(copy, raw, sizeof(raw));
+	record(PR_CheckProgsExtents((const dprograms_t *)(raw + 1), len), 0);
+	if (memcmp(raw, copy, sizeof(raw))) {
+		fprintf(stderr, "validation case %d mutated candidate image\n", cases);
+		exit(1);
+	}
+}
+
+static void containers(void)
+{
+	static const int bad[] = { INT_MIN, -1, 0, 1, 4, 59, 60, 61, 62, 64, 76, 88,
+		100, 136, 181, 184, 188, 192, 220, 252, 255, 256, 257, INT_MAX };
+	for (int version = 6; version <= 7; ++version) {
+		dprograms_t h = { .version = version, .ofs_statements = 60, .numstatements = 1,
+			.ofs_globaldefs = 76, .numglobaldefs = 1, .ofs_fielddefs = 88, .numfielddefs = 1,
+			.ofs_functions = 100, .numfunctions = 2, .ofs_strings = 181, .numstrings = 3,
+			.ofs_globals = 184, .numglobals = 18 };
+		extents(h, 256, 0);
+		extents(h, 256, 'x');
+		for (long len = -1; len <= 256; ++len)
+			extents(h, len, 0);
+		/* Each lump before/after each other one, including empty, unaligned,
+		 * header overlap, huge count, and v6-only fit cases. */
+		for (int word = 2; word < 14; ++word) {
+			for (size_t k = 0; k < sizeof(bad) / sizeof(*bad); ++k) {
+				dprograms_t test = h;
+				((int *)&test)[word] = bad[k];
+				extents(test, 256, 0);
+				if (!(word & 1)) {
+					((int *)&test)[word + 1] = 0;
+					extents(test, 256, 0);
+				}
+			}
+		}
+		h.ofs_strings = 253;
+		extents(h, 256, 0); /* strict EOF even when the last byte is NUL */
+		h.ofs_globals = 255;
+		extents(h, 256, 0); /* globals fail before strings */
+		h.version = -1;
+		extents(h, 256, 0);
+		finish("extents", version);
+	}
+}
+
+static void definitions(void)
+{
+	static const int types[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 0x7fff };
+	static const int offsets[] = { INT_MIN, -1, 0, 5, 6, 7, 8, 9, 10, INT_MAX };
+	record(PR_ValidateDefs(NULL, 0, NULL, 0, 0, 0), 0);
+	for (int table = 0; table < 2; ++table)
+	for (size_t t = 0; t < sizeof(types) / sizeof(*types); ++t)
+	for (int save = 0; save <= DEF_SAVEGLOBAL; save += DEF_SAVEGLOBAL)
+	for (size_t k = 0; k < sizeof(offsets) / sizeof(*offsets); ++k) {
+		ddef_t defs[2][2] = {0};
+		defs[table][1].type = types[t] | save;
+		defs[table][1].ofs = offsets[k];
+		/* A bad field must not mask a bad global. */
+		if (!table)
+			defs[1][0].ofs = -1;
+		record(PR_ValidateDefs(defs[0], 2, defs[1], 2, 8, 10), 0);
+	}
+	finish("definitions", 0);
+}
+
+static void code(const dstatement_t *st, int n, const dfunction_t *fn, int nf,
+		 qboolean v6, int slack, int allow_copy)
+{
+	qboolean pad = true;
+	const char *message = PR_ValidateBytecode(st, n, fn, nf, 32, v6, slack, allow_copy ? &pad : NULL);
+	record(message, pad);
+}
+
+static void functions(void)
+{
+	static const int bounds[] = { INT_MIN, -88, -1, 0, 1, 2, 3, 8, 9, 29, 30, 32, 33, INT_MAX };
+	dstatement_t st[2] = {0};
+	dfunction_t fn[2] = {0};
+	code(NULL, 0, fn, 2, false, 0, 1);
+	code(st, 2, NULL, 0, false, 0, 1);
+	for (size_t i = 0; i < sizeof(bounds) / sizeof(*bounds); ++i) {
+		int n = bounds[i];
+		fn[1] = (dfunction_t){ .first_statement = n };
+		code(st, 2, fn, 2, false, 0, 1);
+		fn[1] = (dfunction_t){ .first_statement = -88, .parm_start = INT_MAX,
+			.locals = -1, .numparms = n };
+		code(st, 2, fn, 2, false, 0, 1);
+		fn[1] = (dfunction_t){ .parm_start = n, .numparms = 1, .parm_size = {3} };
+		code(st, 2, fn, 2, false, 0, 1);
+		fn[1] = (dfunction_t){ .parm_start = 2, .locals = n };
+		code(st, 2, fn, 2, false, 0, 1);
+	}
+	fn[1] = (dfunction_t){ .numparms = MAX_PARMS, .parm_start = 8 };
+	memset(fn[1].parm_size, 3, sizeof(fn[1].parm_size));
+	for (int j = 0; j < MAX_PARMS; ++j) {
+		fn[1].parm_size[j] = 255;
+		code(st, 2, fn, 2, false, 0, 1);
+		fn[1].parm_size[j] = 3;
+	}
+	code(st, 2, fn, 2, false, 0, 1);
+	fn[1].parm_start++;
+	code(st, 2, fn, 2, false, 0, 1);
+	finish("functions", 0);
+}
+
+static void operands(void)
+{
+	static const int bounds[] = { INT_MIN, -2, -1, 0, 1, 2, 29, 30, 31, 32, 65534, 65535, INT_MAX };
+	dfunction_t fn = {0};
+	dstatement_t st[3] = {0};
+	for (int op = OP_DONE; op <= OP_CASERANGE + 1; ++op) {
+		st[1] = (dstatement_t){ .op = op, .a = 1, .b = 1, .c = 1 };
+		for (int arg = 0; arg < 3; ++arg) {
+			int *p = arg == 0 ? &st[1].a : arg == 1 ? &st[1].b : &st[1].c;
+			for (size_t i = 0; i < sizeof(bounds) / sizeof(*bounds); ++i) {
+				*p = bounds[i];
+				for (int slack = 0; slack <= 3; ++slack)
+				for (int copy = 0; copy <= 1; ++copy) {
+					code(st, 3, &fn, 1, false, slack, copy);
+					code(st, 3, &fn, 1, true, slack, copy);
+				}
+			}
+			*p = 1;
+		}
+		st[1].b = st[1].c = 0;
+		code(st, 2, &fn, 1, false, 0, 1); /* last-op fallthrough */
+		finish("operands", op);
+	}
+	st[1] = (dstatement_t){ .op = OP_CALL2, .b = 31, .c = 32 };
+	code(st, 3, &fn, 1, false, 0, 1); /* tail request followed by invalid read */
+	st[1].op = 65535;
+	code(st, 3, &fn, 1, true, 0, 1);
+	finish("invalid", 0);
+}
+
+/* Include the full partially relocated image, even on failure. */
+static void crossover(void)
+{
+	static const int offsets[] = { -1, 0, 1, 28, 29, 30, 31, 32, 65535 };
+	int remap[32];
+	for (int i = 0; i < 32; ++i)
+		remap[i] = i < RESERVED_OFS ? i : 64 + i;
+	for (int op = OP_DONE; op <= OP_CASERANGE; ++op) {
+		for (int arg = 0; arg < 3; ++arg)
+		for (size_t k = 0; k < sizeof(offsets) / sizeof(*offsets); ++k) {
+			dstatement_t c[3] = { { .op = OP_RETURN, .a = 28 },
+				{ .op = op, .a = 28, .b = 29, .c = 28 },
+				{ .op = OP_DONE, .a = 28 } };
+			int *p = arg == 0 ? &c[1].a : arg == 1 ? &c[1].b : &c[1].c;
+			int bad = 0;
+			*p = offsets[k];
+			int result = PR_CrossOperands(c, 3, remap, 32, 64, &bad);
+			accepted += result == -1;
+			feed(result, 4);
+			feed(bad, 4);
+			for (int i = 0; i < 3; ++i) {
+				unsigned short pad;
+				memcpy(&pad, &c[i], sizeof(pad));
+				feed(pad, 2);
+				feed(c[i].op, 2);
+				feed(c[i].a, 4);
+				feed(c[i].b, 4);
+				feed(c[i].c, 4);
+			}
+			cases++;
+		}
+		finish("crossover", op);
+	}
+}
+
+int main(void)
+{
+	containers();
+	definitions();
+	functions();
+	operands();
+	crossover();
+	return 0;
+}

@@ -6,17 +6,22 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Compile the original validators and production wrappers in the same fixture.
-sed -n '/^static int[[:space:]]*type_size\[8\] = {/,/^};/p' engine/h2shared/pr_edict.c > "$work/widths.inc"
-sed -n '/^#ifndef PR_EXEC_LIVE .*C validation oracle/,/^#endif .*PR_EXEC_LIVE validation/p' \
-    engine/h2shared/pr_edict.c > "$work/validation.inc"
-sed -n '/^static int PR_CrossOperands (/,/^}/p' engine/h2shared/pr_cross_globals.h > "$work/cross.inc"
+port=engine/rust/pr_validate
+bash "$port/tests/gen_fixtures.sh" --check
+records="$port/tests/fixtures/validate.txt"
+(( $(wc -l < "$records") >= 216 )) || { echo "truncated $records" >&2; exit 1; }
+
+# Keep the production PR_* wrappers in the gate, not in the C oracle.
 cargo build --release --offline --manifest-path engine/rust/Cargo.toml \
     --target-dir "$work/target" --features pr_exec_live
+bash "$port/tests/compile.sh" "$work" "$work/target/release/libengine_rs.a" > "$work/abi"
+diff -u "$records" "$work/abi"
 
-# -fwrapv defines the int-valued diagnostic for overflowing jump destinations.
-cc -std=gnu11 -O2 -fno-strict-aliasing -fwrapv -ffunction-sections -fdata-sections \
-    -Wall -Wextra -Werror -DSERVERONLY -DGLQUAKE -Iengine/hexen2/server -Iengine/hexen2 \
-    -Iengine/h2shared -Icommon -I"$work" engine/rust/pr_exec/tests/validate.c \
-    common/qsnprint.c "$work/target/release/libengine_rs.a" -Wl,--gc-sections -lm -o "$work/validate"
-"$work/validate"
+cargo test --release --offline --manifest-path "$port/Cargo.toml" \
+    --target-dir "$work/replay" --test replay -- --test-threads=1 | tee "$work/results"
+for test in validation return_span first_failure_after_tail_request; do
+    grep -Fxq "test $test ... ok" "$work/results" || {
+        echo "FAIL: missing pr_validate replay $test" >&2
+        exit 1
+    }
+done
