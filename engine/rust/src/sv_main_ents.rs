@@ -169,9 +169,7 @@ accessor!(SvMainEnts_ClientFrames_sizeof, core::mem::size_of::<ClientFrames>());
 accessor!(SvMainEnts_ClientFrames_offsetof_count, core::mem::offset_of!(ClientFrames, count));
 accessor!(SvMainEnts_ClientState2_sizeof, core::mem::size_of::<ClientState2>());
 
-/// printsys.h: Con_Printf is _PRINT_NORMAL, Con_DPrintf _PRINT_DEVEL.
-const PRINT_NORMAL: c_uint = 0;
-const PRINT_DEVEL: c_uint = 2;
+use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
 #[cfg(feature = "sv_main_connect")]
 use crate::sv_main_connect::SV_ModelIndex;

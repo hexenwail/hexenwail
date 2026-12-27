@@ -921,7 +921,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                             // cause; sv_protocol 100 raises the ceiling from
                             // 16 KB to 32 KB for clients that can take it.
                             CON_Printf(
-                                0, // _PRINT_NORMAL, as Con_Printf does
+                                crate::server_client_h2::PRINT_NORMAL,
                                 c"%s: %d byte reliable message exceeds the %d byte limit of protocol %i; dropping %s\n".as_ptr(),
                                 c"SV_SendClientMessages".as_ptr(),
                                 (*hmsg).cursize,

@@ -126,7 +126,6 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 #else
 	NULL,
 #endif
-	_PRINT_NORMAL, _PRINT_DEVEL, _PRINT_SAFE,
 	MAX_OSPATH, SOLID_BSP, MOVETYPE_PUSH,
 	offsetof (qmodel_t, name), offsetof (qmodel_t, numsubmodels),
 	offsetof (qmodel_t, lightdata), offsetof (qmodel_t, visdata),
@@ -141,12 +140,7 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 
 const sv_main_init_facts_t SvMainInit_TargetFacts =
 {
-	_PRINT_NORMAL, _PRINT_SAFE, _PRINT_TERMONLY,
-#if SV_MAIN_SPAWN_CLIENT
-	CON_REPORT_FLAGS(SYS) | _PRINT_DEVEL,
-#else
-	0,
-#endif
+	SV_MAIN_SPAWN_CLIENT,
 	MAX_MODELS, HW_VERSION_NUM, FS_USERDIR,
 	sizeof (localmodels[0]),
 	sizeof(server_t), sizeof(server_static_t), sizeof(client_t),

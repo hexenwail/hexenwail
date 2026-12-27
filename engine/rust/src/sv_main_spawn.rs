@@ -82,6 +82,7 @@
 
 use crate::cvar::CvarC;
 use crate::sv_settings_h2::{coop, deathmatch};
+use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL, PRINT_SAFE};
 use crate::edict_h2::Edict;
 use crate::server_client_h2::{PROTOCOL_HEXENWAIL_1, PROTOCOL_UH2_114};
 use crate::server_client_h2::{INVENTORY_PAGES, MAX_ITEMS};
@@ -112,9 +113,6 @@ pub struct Loading {
 pub struct SvMainSpawnFacts {
     pub loading: *const Loading,
     pub flush_textures: *mut c_int,
-    pub print_normal: c_int,
-    pub print_devel: c_int,
-    pub print_safe: c_int,
     pub max_ospath: c_int,
     pub solid_bsp: c_int,
     pub movetype_push: c_int,
@@ -393,7 +391,7 @@ unsafe fn print_map_checklist() {
     const MIN_COOP_SPAWN_POINTS: c_int = 3;
 
     let f = facts();
-    let safe = f.print_safe as c_uint;
+    let safe = PRINT_SAFE;
     let mut buf = [0u8; 1024];
 
     // Bound the text before adding the mark and newline, as in the C readout.
@@ -704,8 +702,8 @@ crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const
 /// SV_SpawnServer: the start of every level.
 unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
     let f = facts();
-    let normal = f.print_normal as c_uint;
-    let devel = f.print_devel as c_uint;
+    let normal = PRINT_NORMAL;
+    let devel = PRINT_DEVEL;
 
     // let's not have any servers with no name
     if *hostname.string == 0 {
