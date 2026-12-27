@@ -69,18 +69,6 @@ void SV_CreateBaseline (void)
 
 const double SvMain_EngineVersion = ENGINE_VERSION;
 
-/* Keep recovery on this side of the save stream ABI. */
-extern int SV_TryLoadInventory (FILE *file);
-void SV_LoadInventory (FILE *file)
-{
-	switch (SV_TryLoadInventory (file))
-	{
-	case 1: Host_Error ("%s: bad numpages", __thisfunc__);
-	case 2: Host_Error ("%s: savegame ends inside a page", __thisfunc__);
-	case 3: Host_Error ("%s: page has more than %d items", __thisfunc__, MAX_INVENTORY_EX);
-	}
-}
-
 /* sv_main_spawn.rs (E2 / slice E of #469): SV_SpawnServer and the map_checks
  * readout.  The build facts are the C's own preprocessor tests, answered
  * here because this file is compiled per target. */
