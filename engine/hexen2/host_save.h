@@ -37,7 +37,6 @@ COMPILE_TIME_ASSERT(save_format, SAVEGAME_VERSION == 5 && SAVEGAME_COMMENT_LENGT
 		   NUM_SPAWN_PARMS == 16 && MAX_QPATH == 64 && MAX_LIGHTSTYLES == 256);
 
 void Host_SavegameComment (char *out);
-void Host_SnapshotSave (savedata_t *sd, int client, float playerclass, int artifact);
 #ifndef SERVERONLY
 void Host_Reconnect_f (void);
 #endif
@@ -255,26 +254,12 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 	char dir[MAX_OSPATH], path[MAX_OSPATH] = {0};
 	savedata_t sd = {0};
 	FILE *file = NULL;
-	edict_t *ent;
 
 	for (;;)
 	{
 		switch (Host_SaveStep (&s, &file, dir, path, &sd))
 		{
-#if !defined(SERVERONLY) && !defined(__EMSCRIPTEN__)
-		case S_SAVING: s.answer = Host_IsSaving(); break;
-		case S_WAIT:
-			Host_WaitForSaveThread ();
-			break;
-#endif
 		case S_SAVE_LEVEL: s.answer = SaveGamestate(false); break;
-		case S_SNAPSHOT:
-#ifdef SERVERONLY
-			Host_SnapshotSave (&sd, SAVE_CLIENT, 1.0f, 0);
-#else
-			Host_SnapshotSave (&sd, SAVE_CLIENT, cl_playerclass.value, SB_GetSelectedArtifact ());
-#endif
-			break;
 #ifndef SERVERONLY
 		case S_REMEMBER:
 			q_strlcpy (sv.lastsave, kind == SLOT_LOAD ? Cmd_Argv(1) : s.name, sizeof(sv.lastsave));
@@ -287,9 +272,6 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			Host_WaitForSaveThread ();
 #endif
 			break;
-		case S_GAME_KEYS: Key_SetDest (key_game); break;
-		case S_ARTIFACT: SB_SetSelectedArtifact (s.number); break;
-		case S_CONSOLE: Key_SetDest (key_console); break;
 		case S_CONNECT:
 			CL_EstablishConnection ("local");
 			Host_Reconnect_f ();
@@ -305,14 +287,6 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			Host_Error ("%s: ERROR: truncated savefile", caller);
 		case S_COPY_FAILED: Host_Error ("%s: The game could not be loaded properly!", caller);
 		case S_LOAD_LEVEL: s.answer = LoadGamestate (s.map, NULL, 2); break;
-		case S_RESTORE_CLASS:
-			ent = EDICT_NUM(1);
-#ifndef SERVERONLY
-			Cvar_SetValue ("_cl_playerclass", ent->v.playerclass);
-#endif
-			if (sv_globals.cl_playerclass) *sv_globals.cl_playerclass = ent->v.playerclass;
-			svs.clients->playerclass = ent->v.playerclass;
-			break;
 		case S_DONE: return true;
 		default: return false;
 		}
