@@ -38,25 +38,8 @@ mod live {
     #[no_mangle]
     static mut cl_effect_used: Slots = [0; 8];
     use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
-    use crate::server_client_h2::map::Effect;
+    use crate::server_client_h2::map::effect_types::{Effect, Xbow};
     type Vec3 = [f32; 3];
-
-    #[repr(C)]
-    pub struct Xbow {
-        origin: [Vec3; 5],
-        velocity: Vec3,
-        angle: Vec3,
-        vel: [Vec3; 5],
-        ent: [i32; 5],
-        state: [i32; 5],
-        gone: [f32; 5],
-        time: f32,
-        active: i32,
-        turned: i32,
-        bolts: i32,
-        seed: i32,
-    }
-    const _: () = assert!(core::mem::size_of::<Xbow>() == 224);
 
     #[repr(C)]
     pub struct Volley {
@@ -160,37 +143,149 @@ mod live {
         entity
     }
 
-    #[repr(C)]
-    struct Fields {
-        smoke: usize,
-        flash: usize,
-        teleporter: usize,
-        missile: usize,
-        chain: usize,
-        star: usize,
-        outer: usize,
-        inner: usize,
-        bow: usize,
-        count: usize,
-        chunks: usize,
-    }
-    extern "C" {
-        static cl_effect_fields: Fields;
-    }
-
-    // The client and server use the same EffectT storage. Only read the
-    // fields belonging to the active union arm, by native compiler offsets.
-    unsafe fn member<T>(effect: &Effect, offset: usize) -> &T {
-        &*ptr::from_ref(effect).cast::<u8>().add(offset).cast::<T>()
+    // Read the fixed payload before renderer/model work. Volley messages are
+    // interleaved with allocation, so their decoder remains per bolt.
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_ReadEffect(
+        override_type: i32,
+        hw: i32,
+        protocol: i32,
+        js: i32,
+        skin: *mut f32,
+    ) -> i32 {
+        use crate::msg_io::{MSG_ReadFloat as float, MSG_ReadShort as short};
+        let index = byte();
+        let wire = byte();
+        if index < 0 {
+            return -1;
+        }
+        let kind = if override_type >= 0 {
+            override_type
+        } else {
+            wire
+        };
+        CL_StartEffect(index, kind);
+        let d = &mut cl.effects[index as usize].data;
+        let point = || [coord(), coord(), coord()];
+        let vector = || [float(), float(), float()];
+        match kind {
+            1 | 43 => {
+                let rain = &mut d.rain;
+                rain.min = point();
+                rain.max = point();
+                if kind == 1 {
+                    rain.size = point();
+                    rain.dir = point();
+                    rain.color = short();
+                    rain.count = short();
+                    rain.wait = float();
+                } else {
+                    rain.flags = byte();
+                    rain.dir = point();
+                    rain.count = byte();
+                }
+            }
+            2 => {
+                let f = &mut d.fountain;
+                f.pos = point();
+                f.angle =
+                    core::array::from_fn(|_| crate::cl_parse_h2::wire_angle(hw == 0 && js != 0));
+                f.movedir = point();
+                f.color = short();
+                f.count = byte();
+                AngleVectors(&f.angle, &mut f.forward, &mut f.right, &mut f.up);
+            }
+            3 => {
+                d.quake.origin = point();
+                d.quake.radius = float();
+            }
+            4 | 20..=23 | 26 | 27 | 35 | 37 | 42 | 46 | 59 | 60 | 62 | 75 => {
+                let smoke = &mut d.smoke;
+                smoke.origin = point();
+                smoke.velocity = vector();
+                smoke.framelength = float();
+                // Mission pack smoke carries an extra frame; HW ripple never does.
+                if kind != 75 && hw == 0 && protocol > 18 {
+                    smoke.frame = float();
+                }
+            }
+            10 | 12..=14 => d.flash.origin = point(),
+            18 | 44 => {
+                d.rider.origin = point();
+                if kind == 44 {
+                    d.rider.color = short();
+                    d.rider.lifetime = float();
+                }
+            }
+            38 | 39 => {
+                let t = &mut d.teleporter;
+                t.origin = point();
+                if kind == 39 {
+                    t.velocity[0] = vector();
+                    *skin = float();
+                }
+                t.framelength = 0.05;
+            }
+            40 | 41 | 67 | 68 | 72 | 73 => {
+                let m = &mut d.missile;
+                m.origin = point();
+                if kind == 73 {
+                    m.angle = [angle(), angle(), 0.0];
+                    m.speed = short() as f32;
+                    let mut forward = [0.0; 3];
+                    AngleVectors(&m.angle, &mut forward, ptr::null_mut(), ptr::null_mut());
+                    m.velocity = forward.map(|a| a * m.speed);
+                } else {
+                    m.velocity = vector();
+                    if matches!(kind, 41 | 67) || (kind == 40 && hw == 0) {
+                        m.angle = vector();
+                        m.angular = vector();
+                    }
+                }
+            }
+            55 => {
+                d.chunk.origin = point();
+                d.chunk.material = byte() as u8;
+                d.chunk.source_velocity = point();
+                d.chunk.count = byte() as u8;
+            }
+            63 | 64 => {
+                d.star.origin = point();
+                d.star.velocity = vector();
+            }
+            66 | 69 | 70 => {
+                let chain = &mut d.chain;
+                chain.origin = point();
+                if kind == 70 {
+                    let owner = short();
+                    chain.tag = byte();
+                    chain.material = owner >> 12;
+                    chain.owner = owner & 0xfff;
+                    chain.height = 16.0;
+                } else {
+                    chain.velocity = vector();
+                }
+            }
+            74 => {
+                d.bubble.owner = short();
+                d.bubble.offset = core::array::from_fn(|_| byte() as f32);
+                d.bubble.count = byte();
+            }
+            // All remaining base-game sprites carry only the impact point.
+            5..=9 | 11 | 15..=17 | 19 | 24 | 25 | 28..=34 | 36 | 45 | 47..=54 | 56..=58 | 61 => {
+                d.smoke.origin = point()
+            }
+            _ => (), // Volley continuation or unknown type reported by the host.
+        }
+        index
     }
 
     unsafe fn missiles(effect: &Effect) -> &[i32] {
-        let f = &cl_effect_fields;
         match effect.kind {
-            40 | 41 | 67 | 68 | 72 | 73 => core::slice::from_ref(member(effect, f.missile)),
+            40 | 41 | 67 | 68 | 72 | 73 => core::slice::from_ref(&effect.data.missile.entity),
             65 | 71 => {
                 // MSG_ReadByte returns -1 for a truncated bolt count.
-                let x: &Xbow = member(effect, f.bow);
+                let x = &effect.data.xbow;
                 &x.ent[..x.bolts.max(0) as usize]
             }
             _ => &[],
@@ -212,33 +307,32 @@ mod live {
 
     unsafe fn free(index: usize) {
         let e = &mut cl.effects[index];
-        let f = &cl_effect_fields;
         let used = &mut *(&raw mut cl_effect_used);
         // Ownership differs from rendering: a teleporter body has only
         // one entity, for example, while a puff effect has eight.
         match e.kind {
             4..=9 | 11 | 15..=17 | 19..=37 | 42 | 45..=54 | 56..=62 | 75 => {
-                release(used, *member(e, f.smoke))
+                release(used, e.data.smoke.entity)
             }
-            10 | 12..=14 => release(used, *member(e, f.flash)),
+            10 | 12..=14 => release(used, e.data.flash.entity),
             38 | 39 => {
                 let count = if e.kind == 38 { 8 } else { 1 };
-                for &i in &member::<[i32; 16]>(e, f.teleporter)[..count] {
+                for &i in &e.data.teleporter.entities[..count] {
                     release(used, i);
                 }
             }
             55 => {
-                let count = *member::<u8>(e, f.count) as usize;
-                for &i in &member::<[i32; 16]>(e, f.chunks)[..count] {
+                let count = e.data.chunk.count as usize;
+                for &i in &e.data.chunk.entities[..count] {
                     release(used, i);
                 }
             }
             63 | 64 => {
-                for offset in [f.star, f.outer, f.inner] {
-                    release(used, *member(e, offset));
+                for i in e.data.star.entities {
+                    release(used, i);
                 }
             }
-            66 | 69 | 70 => release(used, *member(e, f.chain)),
+            66 | 69 | 70 => release(used, e.data.chain.entity),
             _ => {
                 for &i in missiles(e) {
                     release(used, i);
