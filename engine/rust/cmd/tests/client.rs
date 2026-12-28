@@ -11,3 +11,5 @@ const RECORDS: &str = include_str!("fixtures/client.txt");
 include!(concat!(env!("OUT_DIR"), "/callbacks.rs"));
 include!("replay.rs");
 include!("signon.rs");
+#[path = "../../src/host_create.rs"]
+pub mod host_create;

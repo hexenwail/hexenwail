@@ -266,6 +266,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" Host_TryQuit 1
         check_count "$archive" Host_TryReconnect 1
         check_count "$archive" CL_TryNextDemo 1
+        check_count "$archive" Host_Create_f 1
         check_count "$archive" SV_TryReserveSignonSpace 1
     else
         check_count "$archive" SV_StartSound 1

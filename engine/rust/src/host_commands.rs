@@ -38,7 +38,6 @@ extern "C" {
     fn Host_Viewframe_f();
     fn Host_Viewnext_f();
     fn Host_Viewprev_f();
-    fn Host_Create_f();
 }
 
 crate::vm_export!(Host_Quit_f, Host_TryQuit, quit());
@@ -146,5 +145,5 @@ pub(crate) unsafe fn Host_InitCommands() {
     #[cfg(not(feature = "h2ded_target"))]
     Cmd_AddCommand(c"viewprev".as_ptr(), Some(Host_Viewprev_f));
     #[cfg(not(feature = "h2ded_target"))]
-    Cmd_AddCommand(c"create".as_ptr(), Some(Host_Create_f));
+    Cmd_AddCommand(c"create".as_ptr(), Some(crate::host_create::Host_Create_f));
 }
