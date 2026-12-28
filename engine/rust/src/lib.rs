@@ -98,7 +98,7 @@ pub mod mathlib;
 // in a harness build that leaves the sizebuf functions to the C original.  The
 // layout lives in one place; which half of sizebuf.rs is compiled is decided
 // there.
-#[cfg(any(feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "sv_user_h2", feature = "sizebuf", feature = "msg_io", feature = "cmd", feature = "net_udp_hw", feature = "net_chan", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
+#[cfg(any(feature = "quakefs", feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "sv_user_h2", feature = "sizebuf", feature = "msg_io", feature = "cmd", feature = "net_udp_hw", feature = "net_chan", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
 pub mod sizebuf;
 
 // cvar is the Phase 6 engine-state port, and info_str reads
@@ -540,7 +540,7 @@ pub mod cl_parse_h2;
 pub mod cl_predict_hw;
 #[cfg(feature = "cl_entities")]
 pub mod cl_entities;
-#[cfg(any(all(feature = "host_save", feature = "sv_main_inv", not(feature = "h2ded_target")), feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target"))))]
+#[cfg(any(all(feature = "quakefs", not(feature = "engine_storage")), all(feature = "host_save", feature = "sv_main_inv", not(feature = "h2ded_target")), feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target"))))]
 pub mod client_static;
 
 #[cfg(feature = "cl_demo")]

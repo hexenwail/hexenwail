@@ -667,14 +667,7 @@ sizebuf_t net_message;
 /* cvar.rs's own calls.  Same rule as the block above: the engine provides all
  * of these, the archive leaves them undefined, and the layout program never
  * reaches them. */
-/* quakefs.rs's own calls, same rule again.  The per-target QuakeFS_Target
- * shims are stubbed here so the
- * layout program does not need quakefs_target.c or the client state it resets;
- * the symbols that are not stubs -- FS_ResolveCasePath, QuakeFS_CaseCacheFlush and
- * QuakeFS_TargetHostError -- come from quakefs_variadic.c, which the gate
- * links.  SV_Error is what the H2W arm of that forwarder calls, because
- * hexenworld/server/host.h:62 makes Host_Error a macro for it and the gate
- * compiles with -DH2W. */
+/* External calls from the filesystem; the layout test never reaches them. */
 void COM_FileBase (const char *in, char *out, size_t outsize)
 {
 	(void)in; (void)out; (void)outsize; abort();
@@ -688,15 +681,19 @@ size_t qerr_strlcpy (const char *caller, int linenum, char *dst,
 int Sys_FileType (const char *path) { (void)path; abort(); }
 void SV_Error (const char *error, ...) { (void)error; abort(); }
 cvar_t developer;
-void QuakeFS_TargetClientReset (void) { abort(); }
-void QuakeFS_TargetClientClearState (void) { abort(); }
-void QuakeFS_TargetClientReinit (void) { abort(); }
+void Host_WriteConfiguration (const char *name) { (void)name; abort(); }
+void CL_Disconnect (void) { abort(); }
+void Host_ShutdownServer (int crash) { (void)crash; abort(); }
+void TexMgr_NewGame (void) { abort(); }
+void Draw_ReInit (void) { abort(); }
+void BGM_Stop (void) { abort(); }
+void M_BuildBindList (void) { abort(); }
+void IN_GyroNewGame (void) { abort(); }
 void VID_Lock (void) { abort(); }
 void Con_ShowList (int num, const char **list)
 {
 	(void)num; (void)list; abort();
 }
-void QuakeFS_TargetSetHwServerinfo (const char *dir) { (void)dir; abort(); }
 
 int q_vsnprintf (char *str, size_t size, const char *format, va_list args)
 {

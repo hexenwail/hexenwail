@@ -149,7 +149,7 @@ derived_map() {
 	engine/rust/src/host_string.rs       engine/h2shared/host_string.h
 	engine/rust/src/cl_string.rs         engine/hexen2/client.h
 	engine/rust/src/cfgfile.rs           engine/h2shared/cfgfile.h
-	engine/rust/src/cfgshare.rs          engine/rust/quakefs_target.c
+	engine/rust/src/cfgshare.rs          engine/h2shared/quakefs.c
 	engine/rust/src/texteff.rs           engine/h2shared/texteff.h
 	engine/rust/src/localization.rs      engine/h2shared/loc_core.h
 	engine/rust/src/sys_files.rs         engine/rust/sys_files/sys_files.notice

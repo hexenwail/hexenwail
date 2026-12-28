@@ -707,7 +707,7 @@ pub unsafe extern "C" fn Host_MarkLevelMemory() {
 crate::vm_export!(Host_ClearMemory, Host_TryClearMemory, clear_memory());
 
 #[cfg(feature = "engine_storage")]
-unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
+pub(crate) unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
     use crate::vm_callback::invoke;
     extern "C" { fn Mod_ClearAll(); }
     CON_Printf(PRINT_DEVEL, c"Clearing memory\n".as_ptr());
