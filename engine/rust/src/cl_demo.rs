@@ -45,7 +45,7 @@ extern "C" {
     fn NET_GetMessage(socket: *mut c_void) -> c_int;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     static CL_TEnts_Regions: [Region; 3];
-    static CL_Effects_Regions: [Region; 4];
+    static CL_Effects_Regions: [Region; 3];
     static CL_Muzzle_Regions: [Region; 2];
     static V_Regions: [Region; 5];
     fn CL_Muzzle_AfterRestore();

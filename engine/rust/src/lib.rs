@@ -551,6 +551,8 @@ pub mod cl_entities;
 mod cl_storage;
 #[cfg(all(feature = "engine_storage", feature = "cl_entities", feature = "cl_parse_h2"))]
 mod cl_stream;
+#[cfg(all(feature = "engine_storage", feature = "cl_entities", feature = "cl_parse_h2"))]
+mod cl_effect;
 #[cfg(any(all(feature = "quakefs", not(feature = "engine_storage")), all(feature = "host_save", feature = "sv_main_inv", not(feature = "h2ded_target")), feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target"))))]
 pub mod client_static;
 

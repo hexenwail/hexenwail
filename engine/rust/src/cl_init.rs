@@ -65,7 +65,6 @@ pub static mut m_side: CvarC = CvarC::new(c"m_side", c"0.8", CVAR_ARCHIVE);
 pub(crate) unsafe fn init() {
     extern "C" {
         fn CL_PrecacheTEntSounds();
-        fn CL_InitEffects();
         fn CL_Muzzle_Init();
         #[cfg(feature = "cl_hw_serverdata")]
         fn HWCL_Init();
@@ -75,7 +74,6 @@ pub(crate) unsafe fn init() {
     CL_InitInput();
     Cvar_RegisterVariable(&raw mut cl_truelightning);
     CL_PrecacheTEntSounds();
-    CL_InitEffects();
     CL_Muzzle_Init();
     Cvar_RegisterVariable(&raw mut cl_nocsqc);
     #[cfg(feature = "cl_hw_serverdata")]

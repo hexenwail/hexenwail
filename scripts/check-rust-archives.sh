@@ -154,6 +154,7 @@ for target in hexenwail h2ded hwsv; do
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
                        CL_InstallStream CL_ClearTEnts cl_Streams CL_DrawStreams StreamEntities StreamEntityCount \
                        CL_DecodeTEnt CL_TEntSound cl_tent_sounds cl_truelightning \
+                       CL_NewEffectEntity CL_FreeEffectEntity CL_ClearEffects CL_LinkEffectEntity EffectEntities cl_effect_used \
                        HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
                        HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
                        HWCL_PredFinishDraw HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrush \
