@@ -91,7 +91,7 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" "$sym" "$h2"
         done
         for sym in R_AnimateLight R_DlightMark_Shared R_DlightMark_NewMap R_DlightSurfaceOrigin \
-                   r_lerplightstyles r_flatlightstyles h2_setup_intermission vorbis_codec wav_codec mp3_codec flac_codec S_CodecInit S_CodecShutdown S_CodecReadStream MIDI_Init MIDI_Cleanup S_LoadSound Chase_Init Chase_Update chase_active \
+                   r_lerplightstyles r_flatlightstyles CL_TrySetupIntermission vorbis_codec wav_codec mp3_codec flac_codec S_CodecInit S_CodecShutdown S_CodecReadStream MIDI_Init MIDI_Cleanup S_LoadSound Chase_Init Chase_Update chase_active \
                    CDAudio_Init CDAudio_Play CDAudio_Stop CDAudio_Pause CDAudio_Resume CDAudio_Shutdown CDAudio_Update \
                    S_Init S_Startup S_Update S_StartSound S_PrecacheSound S_StopAllSounds S_RawSamples \
                    BGM_PlayMapMusic BGM_Init BGM_Shutdown BGM_Update BGM_PlayCDtrack BGM_Stop; do
