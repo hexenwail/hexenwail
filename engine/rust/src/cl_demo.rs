@@ -45,7 +45,14 @@ extern "C" {
     fn Key_IsDown(key: c_int) -> c_int;
     fn NET_GetMessage(socket: *mut c_void) -> c_int;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-    fn DemoSnapshot(save: *mut Buffer, cursor: *mut *const u8);
+    fn CL_TEnts_SaveState(save: *mut Buffer);
+    fn CL_TEnts_RestoreState(cursor: *mut *const u8);
+    fn CL_Effects_SaveState(save: *mut Buffer);
+    fn CL_Effects_RestoreState(cursor: *mut *const u8);
+    fn CL_Muzzle_SaveState(save: *mut Buffer);
+    fn CL_Muzzle_RestoreState(cursor: *mut *const u8);
+    fn V_SaveState(save: *mut Buffer);
+    fn V_RestoreState(cursor: *mut *const u8);
 }
 
 unsafe fn clock(time: f64, mtime: f64) -> Clock {
@@ -397,7 +404,7 @@ pub unsafe extern "C" fn CL_DemoKeyframe() {
     // Capture and restore never overlap. Reuse the decoder allocation
     // instead of allocating and freeing an entire world image per key.
     h.scratch.size = 0;
-    DemoSnapshot(&raw mut h.scratch, ptr::null_mut());
+    Snapshot::Save(&mut h.scratch).visit();
     let raw_size = h.scratch.size;
     let mut packed = Buffer::EMPTY;
     if !packed.encode(slice::from_raw_parts(h.scratch.data, raw_size)) {
@@ -426,6 +433,66 @@ pub unsafe extern "C" fn DemoState_Get(cur: *mut *const u8, dst: *mut u8, len: u
 }
 
 // -------------------------------------------------------------------------
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Region {
+    data: *mut u8,
+    size: usize,
+}
+
+#[repr(C)]
+struct DeltaFrame {
+    count: *mut c_int,
+    states: *mut u8,
+}
+
+enum Snapshot<'a> {
+    Save(&'a mut Buffer),
+    Restore(&'a mut *const u8),
+}
+
+impl Snapshot<'_> {
+    unsafe fn transfer(&mut self, region: Region) {
+        match self {
+            Self::Save(buf) => DemoState_Put(*buf, region.data, region.size),
+            Self::Restore(cursor) => DemoState_Get(*cursor, region.data, region.size),
+        }
+    }
+
+    // Never store the unused tails of the three delta bases. On restore
+    // each count and the scoreboard pointer must be read from the restored
+    // client, not from the level state being replaced.
+    unsafe fn visit(mut self) {
+        let f = &Demo_Fields;
+        self.transfer(f.prefix);
+        for frame in &f.frames {
+            self.transfer(Region { data: frame.count.cast(), size: core::mem::size_of::<c_int>() });
+            self.transfer(Region { data: frame.states, size: *frame.count as usize * f.state_size });
+        }
+        self.transfer(f.tail);
+        if !(*f.scores).is_null() && *f.maxclients > 0 {
+            self.transfer(Region { data: *f.scores, size: *f.maxclients as usize * f.score_size });
+        }
+        self.transfer(Region { data: f.entities, size: *f.num_entities as usize * f.entity_size });
+        self.transfer(f.styles);
+        self.transfer(f.lights);
+        match self {
+            Self::Save(buf) => {
+                CL_TEnts_SaveState(buf);
+                CL_Effects_SaveState(buf);
+                CL_Muzzle_SaveState(buf);
+                V_SaveState(buf);
+            }
+            Self::Restore(cursor) => {
+                CL_TEnts_RestoreState(cursor);
+                CL_Effects_RestoreState(cursor);
+                CL_Muzzle_RestoreState(cursor);
+                V_RestoreState(cursor);
+            }
+        }
+    }
+}
+
 // Only client_state_t depends on the renderer. Pointers refer to fields of
 // the permanent cl object, not to allocations replaced by a map change.
 #[repr(C)]
@@ -435,6 +502,18 @@ struct Fields {
     mtime: *const f64,
     angles: *const [f32; 3],
     views: *mut [[f32; 3]; 2],
+    prefix: Region,
+    tail: Region,
+    styles: Region,
+    lights: Region,
+    frames: [DeltaFrame; 3],
+    state_size: usize,
+    scores: *const *mut u8,
+    maxclients: *const c_int,
+    score_size: usize,
+    entities: *mut u8,
+    num_entities: *const c_int,
+    entity_size: usize,
 }
 
 extern "C" {
@@ -723,7 +802,7 @@ unsafe fn seek(mut target: f64, backward: bool) -> DemoResult<()> {
         let Some(key) = (*(&raw mut HISTORY)).rewind(target)? else { return Ok(()) };
         target = key.target;
         let mut cursor = key.raw.as_ptr();
-        DemoSnapshot(ptr::null_mut(), &mut cursor);
+        Snapshot::Restore(&mut cursor).visit();
         let used = cursor.offset_from(key.raw.as_ptr()) as usize;
         if used != key.raw.len() { return Err(Failure::Layout(used, key.raw.len())); }
         FS_fseek(&raw mut cls.demofh, key.offset, 0);

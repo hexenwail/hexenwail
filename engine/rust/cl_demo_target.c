@@ -7,7 +7,6 @@
  * Only C can propagate a recorded host failure after Rust returns.
  */
 #include "quakedef.h"
-#include "cl_muzzle.h"
 #include <stddef.h>
 
 _Static_assert(MAX_MSGLEN == 32768 && SIGNONS == 4 && ca_connected == 2 && ca_disconnected == 1 && svc_nop == 1,
@@ -25,46 +24,33 @@ typedef struct {
 } demo_outcome_t;
 extern demo_outcome_t Demo_Run(int entry);
 
+typedef struct { void *data; size_t size; } demo_region_t;
+typedef struct { int *count; entity_state2_t *states; } demo_frame_t;
+#define DEMO_FRAME(i) { &cl.frames[i].count, cl.frames[i].states }
+#define DEMO_TAIL (offsetof(client_state_t, frames) + sizeof(cl.frames))
 const struct {
 	double *time, *oldtime;
 	const double *mtime;
 	const vec3_t *angles;
 	vec3_t (*views)[2];
-} Demo_Fields = { &cl.time, &cl.oldtime, cl.mtime, &cl.viewangles, &cl.mviewangles };
-
-/* The state image is private to this target and this level, never on disk.
- * A single field list keeps capture and restore in lockstep. Counts precede
- * the live ranges they size, including each of the three delta bases. */
-void DemoSnapshot(demostate_t *save, const byte **cur)
-{
-	const size_t before = offsetof(client_state_t, frames);
-	const size_t after = before + sizeof(cl.frames);
-	int i;
-#define FIELD(p, n) do { if (save) DemoState_Put(save, p, n); else DemoState_Get(cur, p, n); } while (0)
-	FIELD(&cl, before);
-	for (i = 0; i < 3; i++) {
-		FIELD(&cl.frames[i].count, sizeof(cl.frames[i].count));
-		FIELD(cl.frames[i].states, cl.frames[i].count * sizeof(entity_state2_t));
-	}
-	FIELD((byte *)&cl + after, sizeof(cl) - after);
-	if (cl.scores && cl.maxclients > 0)
-		FIELD(cl.scores, cl.maxclients * sizeof(scoreboard_t));
-	FIELD(cl_entities, cl.num_entities * sizeof(entity_t));
-	FIELD(cl_lightstyle, sizeof(cl_lightstyle));
-	FIELD(cl_dlights, sizeof(cl_dlights));
-#undef FIELD
-	if (save) {
-		CL_TEnts_SaveState(save);
-		CL_Effects_SaveState(save);
-		CL_Muzzle_SaveState(save);
-		V_SaveState(save);
-	} else {
-		CL_TEnts_RestoreState(cur);
-		CL_Effects_RestoreState(cur);
-		CL_Muzzle_RestoreState(cur);
-		V_RestoreState(cur);
-	}
-}
+	demo_region_t prefix, tail, styles, lights;
+	demo_frame_t frames[3];
+	size_t state_size;
+	scoreboard_t **scores;
+	int *maxclients;
+	size_t score_size;
+	entity_t *entities;
+	int *num_entities;
+	size_t entity_size;
+} Demo_Fields = {
+	&cl.time, &cl.oldtime, cl.mtime, &cl.viewangles, &cl.mviewangles,
+	{ &cl, offsetof(client_state_t, frames) }, { (byte *)&cl + DEMO_TAIL, sizeof(cl) - DEMO_TAIL },
+	{ cl_lightstyle, sizeof(cl_lightstyle) }, { cl_dlights, sizeof(cl_dlights) },
+	{ DEMO_FRAME(0), DEMO_FRAME(1), DEMO_FRAME(2) }, sizeof(entity_state2_t),
+	&cl.scores, &cl.maxclients, sizeof(scoreboard_t), cl_entities, &cl.num_entities, sizeof(entity_t)
+};
+#undef DEMO_FRAME
+#undef DEMO_TAIL
 
 /* The caller can unwind a host frame or terminate only after Rust returns. */
 static int DemoRun(int entry)
