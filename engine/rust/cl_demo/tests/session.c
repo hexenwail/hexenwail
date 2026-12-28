@@ -171,6 +171,7 @@ int NET_GetMessage(struct qsocket_s *socket)
 
 /* Distinct values and sizes detect omission, reordering and wrong offsets in
  * the target snapshot, including a gap right at the zero-run threshold. */
+#ifdef DEMO_ORACLE
 static void save(demostate_t *s, int i)
 {
 	byte gap[9] = {0};
@@ -195,6 +196,22 @@ STATIC_STATE(CL_TEnts, 0)
 STATIC_STATE(CL_Effects, 1)
 STATIC_STATE(CL_Muzzle, 2)
 STATIC_STATE(V, 3)
+#else
+static byte gap[4][9];
+#define GAP(i, off, len) { &gap[i][off], len }
+const demo_region_t CL_TEnts_Regions[] = { DEMO_REGION(extra[0]), GAP(0,0,3), GAP(0,3,3) };
+const demo_region_t CL_Effects_Regions[] = { DEMO_REGION(extra[1]), GAP(1,0,2), GAP(1,2,2), GAP(1,4,3) };
+const demo_region_t CL_Muzzle_Regions[] = { DEMO_REGION(extra[2]), GAP(2,0,8) };
+const demo_region_t V_Regions[] = { DEMO_REGION(extra[3]), GAP(3,0,2), GAP(3,2,2), GAP(3,4,2), GAP(3,6,3) };
+void CL_Muzzle_AfterRestore(void)
+{
+	restores++;
+	for (int i = 0; i < 4; i++)
+		for (int j = 0; j < 6 + i; j++) assert(!gap[i][j]);
+}
+void captured(void) { saves++; }
+extern void extend_keyframe(void);
+#endif
 
 static void world(int n)
 {
@@ -516,6 +533,9 @@ static void fatal(int negative, int layout)
 			world(1); cl.time = 2;
 			CL_DemoKeyframe();
 			expected_error = 2;
+#ifdef CARGO_REPLAY
+			extend_keyframe();
+#endif
 			args[1] = "1";
 			seek();
 		} else {

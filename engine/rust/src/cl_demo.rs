@@ -45,14 +45,11 @@ extern "C" {
     fn Key_IsDown(key: c_int) -> c_int;
     fn NET_GetMessage(socket: *mut c_void) -> c_int;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-    fn CL_TEnts_SaveState(save: *mut Buffer);
-    fn CL_TEnts_RestoreState(cursor: *mut *const u8);
-    fn CL_Effects_SaveState(save: *mut Buffer);
-    fn CL_Effects_RestoreState(cursor: *mut *const u8);
-    fn CL_Muzzle_SaveState(save: *mut Buffer);
-    fn CL_Muzzle_RestoreState(cursor: *mut *const u8);
-    fn V_SaveState(save: *mut Buffer);
-    fn V_RestoreState(cursor: *mut *const u8);
+    static CL_TEnts_Regions: [Region; 3];
+    static CL_Effects_Regions: [Region; 4];
+    static CL_Muzzle_Regions: [Region; 2];
+    static V_Regions: [Region; 5];
+    fn CL_Muzzle_AfterRestore();
 }
 
 unsafe fn clock(time: f64, mtime: f64) -> Clock {
@@ -227,8 +224,7 @@ unsafe fn close_playback() {
 // Keys and the reusable decode workspace are private to the main thread.
 
 #[derive(Clone, Copy)]
-#[repr(C)]
-pub struct Buffer {
+struct Buffer {
     data: *mut u8,
     size: usize,
     cap: usize,
@@ -414,10 +410,8 @@ pub unsafe extern "C" fn CL_DemoKeyframe() {
     h.push(Key { time: mtime, offset: FS_ftell(&raw mut cls.demofh), packed, raw_size });
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn DemoState_Put(buf: *mut Buffer, src: *const u8, len: usize) {
+unsafe fn put(buf: &mut Buffer, src: *const u8, len: usize) {
     if len == 0 { return; }
-    let buf = &mut *buf;
     let end = buf.size.saturating_add(len);
     if let Err(cap) = buf.reserve(end) {
         Sys_Error(c"DemoState_Put: out of memory (%lu bytes)".as_ptr(), cap as core::ffi::c_ulong);
@@ -426,8 +420,7 @@ pub unsafe extern "C" fn DemoState_Put(buf: *mut Buffer, src: *const u8, len: us
     buf.size = end;
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn DemoState_Get(cur: *mut *const u8, dst: *mut u8, len: usize) {
+unsafe fn get(cur: &mut *const u8, dst: *mut u8, len: usize) {
     ptr::copy_nonoverlapping(*cur, dst, len);
     *cur = (*cur).add(len);
 }
@@ -454,8 +447,8 @@ enum Snapshot<'a> {
 impl Snapshot<'_> {
     unsafe fn transfer(&mut self, region: Region) {
         match self {
-            Self::Save(buf) => DemoState_Put(*buf, region.data, region.size),
-            Self::Restore(cursor) => DemoState_Get(*cursor, region.data, region.size),
+            Self::Save(buf) => put(buf, region.data, region.size),
+            Self::Restore(cursor) => get(cursor, region.data, region.size),
         }
     }
 
@@ -476,19 +469,13 @@ impl Snapshot<'_> {
         self.transfer(Region { data: f.entities, size: *f.num_entities as usize * f.entity_size });
         self.transfer(f.styles);
         self.transfer(f.lights);
-        match self {
-            Self::Save(buf) => {
-                CL_TEnts_SaveState(buf);
-                CL_Effects_SaveState(buf);
-                CL_Muzzle_SaveState(buf);
-                V_SaveState(buf);
+        for regions in [&CL_TEnts_Regions[..], &CL_Effects_Regions, &CL_Muzzle_Regions, &V_Regions] {
+            for &region in regions {
+                self.transfer(region);
             }
-            Self::Restore(cursor) => {
-                CL_TEnts_RestoreState(cursor);
-                CL_Effects_RestoreState(cursor);
-                CL_Muzzle_RestoreState(cursor);
-                V_RestoreState(cursor);
-            }
+        }
+        if matches!(self, Self::Restore(_)) {
+            CL_Muzzle_AfterRestore();
         }
     }
 }

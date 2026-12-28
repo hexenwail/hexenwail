@@ -698,6 +698,7 @@ void CL_InitTEnts (void);
 void CL_PrecacheTEntSounds (void);
 void CL_ClearTEnts (void);
 
+#ifdef DEMO_ORACLE
 /* Demo rewind keyframes (cl_demo.c, GitHub #76): a growing byte buffer, and
  * the savers for client state that lives in other files' statics. */
 typedef struct
@@ -713,6 +714,13 @@ void CL_Effects_SaveState (demostate_t *s);
 void CL_Effects_RestoreState (const byte **cur);
 void V_SaveState (demostate_t *s);
 void V_RestoreState (const byte **cur);
+#else
+/* Demo rewind: module-private storage, in snapshot order. */
+typedef struct { void *data; size_t size; } demo_region_t;
+#define DEMO_REGION(field) { &(field), sizeof(field) }
+extern const demo_region_t CL_TEnts_Regions[3], CL_Effects_Regions[4];
+extern const demo_region_t CL_Muzzle_Regions[2], V_Regions[5];
+#endif
 void CL_DemoKeyframe (void);
 void CL_DemoKeys_Clear (void);
 void CL_InitDemo (void);

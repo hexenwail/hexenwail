@@ -24,7 +24,6 @@ typedef struct {
 } demo_outcome_t;
 extern demo_outcome_t Demo_Run(int entry);
 
-typedef struct { void *data; size_t size; } demo_region_t;
 typedef struct { int *count; entity_state2_t *states; } demo_frame_t;
 #define DEMO_FRAME(i) { &cl.frames[i].count, cl.frames[i].states }
 #define DEMO_TAIL (offsetof(client_state_t, frames) + sizeof(cl.frames))

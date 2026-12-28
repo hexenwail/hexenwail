@@ -1776,21 +1776,18 @@ void CL_Muzzle_Clear (void)
 	MZ_HW_Reset ();
 }
 
-void CL_Muzzle_SaveState (demostate_t *s)
-{
-	DemoState_Put (s, mz_slides, sizeof(mz_slides));
-	DemoState_Put (s, &mz_count, sizeof(mz_count));
-}
+const demo_region_t CL_Muzzle_Regions[] = {
+	DEMO_REGION(mz_slides),
+	DEMO_REGION(mz_count),
+};
 
 /* The slides come back with the entities whose origins they wrote, so the
  * next frame puts the right real origins back.  An effect still waiting to be
  * judged would be judged against the camera from before the rewind: drop it. */
-void CL_Muzzle_RestoreState (const byte **cur)
+void CL_Muzzle_AfterRestore (void)
 {
 	int	i;
 
-	DemoState_Get (cur, mz_slides, sizeof(mz_slides));
-	DemoState_Get (cur, &mz_count, sizeof(mz_count));
 	memset (mz_removed, 0, sizeof(mz_removed));
 	for (i = 0; i < MZ_MAX_SLIDES; i++)
 	{
