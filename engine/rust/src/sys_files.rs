@@ -91,7 +91,7 @@ mod platform {
     const EINVAL: c_int = 22;
 
     // The CRT's _stat64, not the default struct stat (which can have a
-    // 32-bit size). Checked against the target headers in sys_win_target.h.
+    // 32-bit size). Checked against the target headers in sys_win_target.c.
     #[repr(C)]
     struct Stat64 {
         dev: u32,

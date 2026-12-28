@@ -237,12 +237,12 @@ derived_map() {
 	engine/rust/src/platform_window.rs      engine/h2shared/gl_vidsdl.c
 	engine/rust/src/net_win_h2.rs           engine/hexen2/net_wins.c
 	engine/rust/src/net_bsd_h2.rs           engine/hexen2/net_win.c
-	engine/rust/src/sys_win.rs              engine/hexen2/sys_win.c
-	engine/rust/src/sys_win.rs              engine/hexen2/server/sys_win.c
-	engine/rust/src/sys_win.rs              engine/hexenworld/server/sys_win.c
-	engine/rust/src/sys_start.rs            engine/hexen2/sys_win.c
-	engine/rust/src/sys_start.rs            engine/hexen2/server/sys_win.c
-	engine/rust/src/sys_start.rs            engine/hexenworld/server/sys_win.c
+	engine/rust/src/sys_win.rs             engine/rust/sys_win/tests/original_client.c
+	engine/rust/src/sys_win.rs             engine/rust/sys_win/tests/original_h2ded.c
+	engine/rust/src/sys_win.rs             engine/rust/sys_win/tests/original_hwsv.c
+	engine/rust/src/sys_start.rs           engine/rust/sys_win/tests/original_client.c
+	engine/rust/src/sys_start.rs           engine/rust/sys_win/tests/original_h2ded.c
+	engine/rust/src/sys_start.rs           engine/rust/sys_win/tests/original_hwsv.c
 	engine/rust/src/sys_unix.rs             engine/rust/sys_unix/tests/userdir.h
 	engine/rust/src/launcher_env.rs         tools/platform_web/reference/sys_launcherenv.h
 	engine/rust/src/sys_unix.rs             engine/rust/sys_unix/tests/original_client.c

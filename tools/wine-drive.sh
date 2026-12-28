@@ -88,7 +88,7 @@ sleep 2
 cd "$OUT/base" || exit 1
 export DISPLAY=:$D WINEPREFIX="$OUT/prefix" WINEDEBUG=-all \
   WINEDLLOVERRIDES="mscoree,mshtml=${EXTRA_DLLOVERRIDES:+;$EXTRA_DLLOVERRIDES}"
-# Sys_Error's MessageBox ("Hexenwail Error", sys_win.c) has nobody to answer
+# Sys_Error's MessageBox ("Hexenwail Error", sys_win.rs) has nobody to answer
 # it: unanswered, the run sits in it until TIMEOUT and reports 124, not 1.
 WP=
 if [ -x "$XDOTOOL" ]; then

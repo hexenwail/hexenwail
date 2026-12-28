@@ -88,8 +88,8 @@ cvar_t sys_ticrate = {.value = 0.0035f};
 extern cvar_t sys_nostdout;
 extern int devlog;
 extern qboolean isDedicated;
-static int con_debuglog = 1;
-static FILE *sv_logfile;
+unsigned con_debuglog = 1;
+FILE *sv_logfile;
 #define com_argc host_parms->argc
 #define com_argv host_parms->argv
 
@@ -113,7 +113,7 @@ static void dump_output(void)
 	written = 0;
 }
 
-static _Noreturn void finish(int code)
+_Noreturn void finish(int code)
 {
 	assert(!open_searches && !shell_blocks);
 	dump_output();
@@ -395,7 +395,7 @@ int ReadConsoleInputA(HANDLE h, INPUT_RECORD *rec, DWORD count, DWORD *n)
 	*n = CASE("read-short") && !host_parms->errstate ? 0 : 1;
 	return !CASE("read-error") || host_parms->errstate;
 }
-int MessageBox(void *owner, const char *text, const char *title, DWORD flags)
+int MessageBoxA(void *owner, const char *text, const char *title, DWORD flags)
 {
 	printf("dialog %s %s %u\n", title, text, flags);
 	return 1;
@@ -414,7 +414,11 @@ int NET_CheckReadTimeout(long sec, long us)
 void CON_Printf(unsigned flags, const char *fmt, ...)
 {
 	va_list ap;
+#ifdef CLIENT
+	assert(flags == (4 | 8 | (1 << 8)));
+#else
 	assert(flags == 1);
+#endif
 	va_start(ap, fmt);
 	vprintf(fmt, ap);
 	va_end(ap);
@@ -423,6 +427,8 @@ void Sys_PrintTerm(const char *);
 const char *Sys_FindNextFile(fsfind_t *);
 const char *Sys_ConsoleInput(void);
 _Noreturn void Sys_Error(const char *, ...);
+void Sys_Quit(void);
+int Sys_mkdir(const char *, qboolean);
 int Sys_rmdir(const char *);
 int Sys_unlink(const char *);
 int Sys_rename(const char *, const char *);
@@ -437,7 +443,7 @@ void Host_Init(void);
 #define Host_Frame SV_Frame
 #endif
 void SV_Init(void) { Host_Init(); }
-static void Host_Shutdown(void) { puts("shutdown"); }
+void Host_Shutdown(void) { puts("shutdown"); }
 void Host_Frame(float dt)
 {
 	uint32_t bits;
@@ -452,7 +458,7 @@ void Sys_SDLInit(void) { puts("init SDL"); if (CASE("sdl-error")) Sys_Error("SDL
 void Sys_SDLShutdown(void) { puts("shutdown SDL"); }
 void COM_ValidateByteorder(void) { puts("byteorder"); }
 void LOG_Init(quakeparms_t *p) { assert(p == host_parms); puts("log init"); }
-static void LOG_Print(const char *s) { printf("log:%s", s); }
+void LOG_Print(const char *s) { printf("log:%s", s); }
 const char *FS_GetGamedir(void) { return "game"; }
 const char *FS_GetUserdir(void) { return "user"; }
 double Sys_DoubleTime(void);
@@ -463,6 +469,8 @@ double Sys_DoubleTime(void) { printf("poll %u\n", ticks); return ticks++ * 15.0;
 int WinMain(HINSTANCE, HINSTANCE, LPSTR, int);
 int engine_main(int, char **);
 
+#define MessageBox MessageBoxA
+#define FUNC_NORETURN _Noreturn
 #define main engine_main
 #define exit finish
 #include "system_under_test.c"

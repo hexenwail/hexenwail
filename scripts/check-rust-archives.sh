@@ -141,7 +141,7 @@ for target in hexenwail h2ded hwsv; do
             for sym in WINS_Init WINS_Read winsock_initialized WinMain Sys_GetUTF8Argv WebCanvas_Present; do
                 check_count "$file" "$sym" 0
             done
-            for sym in main HW_UnixFatal Sys_Quit Sys_ConsoleInput Sys_PrintTerm Sys_mkdir Sys_rmdir \
+            for sym in main HW_SysFatal Sys_Quit Sys_ConsoleInput Sys_PrintTerm Sys_mkdir Sys_rmdir \
                        Sys_rename Sys_unlink Sys_FileType Sys_filesize Sys_CopyFile Sys_FindFirstFile \
                        Sys_FindNextFile Sys_FindClose Sys_ListDirectories Sys_DoubleTime; do
                 check_count "$file" "$sym" 1
