@@ -179,26 +179,24 @@ void Replay_S_EndPrecaching(void) { S_EndPrecaching(); }
 static jmp_buf action_abort;
 extern void CL_ParseAction(void *);
 extern int CL_TryParseServerMessage(void);
-int Host_TryParseAction(void *packet)
-{
-	switch (setjmp(action_abort)) {
-	case 0: CL_ParseAction(packet); return 0;
-	case 1: return 1;
-	case 2: return 2;
-	case 3: return 3;
-	default: abort();
-	}
-}
-int Cmd_TryInvoke(xcommand_t callback)
-{
-	switch (setjmp(action_abort)) {
-	case 0: callback(); return 0;
-	case 1: return 1;
-	case 2: return 2;
-	case 3: return 3;
-	default: abort();
-	}
-}
+#define REPLAY_CALL(call) do { \
+    switch (setjmp(action_abort)) { \
+    case 0: call; return 0; \
+    case 1: return 1; \
+    case 2: return 2; \
+    case 3: return 3; \
+    default: abort(); \
+    } \
+} while (0)
+int Host_TryParseAction(void *packet) { REPLAY_CALL(CL_ParseAction(packet)); }
+int Cmd_TryInvoke(xcommand_t callback) { REPLAY_CALL(callback()); }
+int Host_TryText(void (*callback)(const char *), const char *text) { REPLAY_CALL(callback(text)); }
+int Host_TryIndex(void (*callback)(int), int index) { REPLAY_CALL(callback(index)); }
+int Host_TryAddEfrags(entity_t *e) { REPLAY_CALL(R_AddEfrags(e)); }
+int Host_TryLoadModel(const char *s, qmodel_t **out) { REPLAY_CALL(*out = Mod_ForName(s, false)); }
+int Host_TryFindModel(const char *s, qmodel_t **out) { REPLAY_CALL(*out = Mod_FindName(s)); }
+#undef REPLAY_CALL
+void Replay_S_TouchSound(const char *s) { S_TouchSound(s); }
 int Host_PacketError(int kind, const char *message)
 {
 	if (setjmp(action_abort)) return kind;
