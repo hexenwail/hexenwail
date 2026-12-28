@@ -10,6 +10,15 @@ use crate::server_client_h2::{svs, PRINT_NORMAL};
 use core::ffi::{c_char, c_int};
 
 #[no_mangle]
+pub static mut host_parms: *mut crate::zone::QuakeParmsC = core::ptr::null_mut();
+#[no_mangle]
+pub static mut host_initialized: c_int = 0;
+#[no_mangle]
+pub static mut realtime: f64 = 0.0;
+#[no_mangle]
+pub static mut host_frametime: f64 = 0.0;
+
+#[no_mangle]
 pub static mut serverprofile: CvarC = CvarC::new(c"serverprofile", c"0", 0);
 #[no_mangle]
 pub static mut host_framerate: CvarC = CvarC::new(c"host_framerate", c"0", 0);
@@ -30,8 +39,6 @@ unsafe fn Host_RunFrame(delta: f32) {
     use crate::server_client_h2::{sv, sv_globals};
     extern "C" {
         fn rand() -> c_int;
-        static mut realtime: f64;
-        static mut host_frametime: f64;
         fn SV_SendClientMessagesQuake();
     }
     rand();

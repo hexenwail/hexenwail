@@ -262,6 +262,8 @@ derived_map() {
 	engine/rust/src/host_tick.rs         engine/hexen2/host.c
 	engine/rust/src/host_frame.rs        engine/hexen2/host.c
 	engine/rust/src/host_frame.rs        engine/hexen2/server/host.c
+	engine/rust/src/sv_main_connect.rs    engine/hexen2/host.c
+	engine/rust/src/sv_main_connect.rs    engine/hexen2/server/host.c
 	engine/rust/src/host_rules.rs        engine/hexen2/host.c
 	engine/rust/src/host_rules.rs        engine/hexen2/server/host.c
 	engine/rust/src/host_dedicated.rs    engine/hexen2/server/host.c

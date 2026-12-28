@@ -52,9 +52,6 @@ extern int VID_MenuGetVSync (void);
 
 void Host_WriteConfiguration (const char *fname);
 
-quakeparms_t	*host_parms;
-
-qboolean	host_initialized;		// true if into command execution
 qboolean	host_startup_script;	/* see host.h */
 
 static jmp_buf	host_abort;
@@ -62,19 +59,13 @@ static jmp_buf	host_abort;
 #include "host_vm.inc"
 #endif
 
-double		host_frametime;
 double		host_tick_remainder;
-double		realtime;			// without any filtering or bounding
 static double	oldrealtime;			// last frame run
 
 // config.cfg flush debounce, see the end of Host_RunFrame.  uhexen2-ghv0
 #define CONFIG_FLUSH_DELAY	2.0		// seconds
 static double	config_flush_time;
 int		host_framecount;
-
-
-client_t	*host_client;			// current client
-
 byte		*host_basepal;
 byte		*host_colormap;
 long		host_colormapsize;
@@ -400,75 +391,6 @@ void Host_WriteConfiguration (const char *fname)
 		// uhexen2-ghv0
 		Cvar_ConfigWritten ();
 	}
-}
-
-
-/*
-=================
-SV_ClientPrintf
-
-Sends text across to be displayed 
-FIXME: make this just a stuffed echo?
-=================
-*/
-void SV_ClientPrintf (unsigned int unused, const char *fmt, ...)
-{
-	va_list		argptr;
-	char		string[1024];
-
-	va_start (argptr,fmt);
-	q_vsnprintf (string, sizeof (string), fmt, argptr);
-	va_end (argptr);
-
-	MSG_WriteByte (&host_client->message, svc_print);
-	MSG_WriteString (&host_client->message, string);
-}
-
-/*
-=================
-SV_BroadcastPrintf
-
-Sends text to all active clients
-=================
-*/
-void SV_BroadcastPrintf (const char *fmt, ...)
-{
-	va_list		argptr;
-	char		string[1024];
-	int			i;
-
-	va_start (argptr,fmt);
-	q_vsnprintf (string, sizeof (string), fmt, argptr);
-	va_end (argptr);
-
-	for (i = 0; i < svs.maxclients; i++)
-	{
-		if (svs.clients[i].active && svs.clients[i].spawned)
-		{
-			MSG_WriteByte (&svs.clients[i].message, svc_print);
-			MSG_WriteString (&svs.clients[i].message, string);
-		}
-	}
-}
-
-/*
-=================
-Host_ClientCommands
-
-Send text over to the client to be executed
-=================
-*/
-void Host_ClientCommands (const char *fmt, ...)
-{
-	va_list		argptr;
-	char		string[1024];
-
-	va_start (argptr,fmt);
-	q_vsnprintf (string, sizeof (string), fmt, argptr);
-	va_end (argptr);
-
-	MSG_WriteByte (&host_client->message, svc_stufftext);
-	MSG_WriteString (&host_client->message, string);
 }
 
 //============================================================================

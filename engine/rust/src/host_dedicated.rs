@@ -9,12 +9,11 @@ use crate::cmd::{
     Cbuf_Execute, Cbuf_Init, Cbuf_InsertText, Cmd_ExecuteString, Cmd_Init, Cmd_StuffCmds_f,
     SRC_COMMAND,
 };
+use crate::host_frame::{host_initialized, host_parms};
 use crate::server_client_h2::{sv, PRINT_DEVEL, PRINT_NORMAL};
 use core::ffi::{c_char, c_int};
 
 extern "C" {
-    static mut host_parms: *mut crate::zone::QuakeParmsC;
-    static mut host_initialized: c_int;
     fn COM_Init();
     fn PR_Init();
     fn Mod_Init();

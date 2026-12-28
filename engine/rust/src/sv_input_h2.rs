@@ -48,6 +48,7 @@ crate::vm_import!(all(feature = "sv_main_init", not(feature = "sv_main_hw")),
 extern "C" {
     static mut net_message: SizeBufC;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
+    #[cfg(not(all(feature = "engine_storage", feature = "sv_main_connect")))]
     fn SV_ClientPrintf(flags: c_uint, fmt: *const c_char, ...);
     fn COM_CheckParm(parm: *const c_char) -> c_int;
     #[cfg(not(feature = "h2ded_target"))]
@@ -161,6 +162,9 @@ unsafe fn check_move_stream(js: bool) -> bool {
         c"Invalid Raven protocol 19 move. jsHexen2 float angles are incompatible; use -jsprotocol19 on both ends.\n"
     };
     CON_Printf(PRINT_NORMAL, c"%s: %s".as_ptr(), (*host_client).name.as_ptr(), reason.as_ptr());
+    #[cfg(all(feature = "engine_storage", feature = "sv_main_connect"))]
+    crate::sv_main_connect::Host_PrintClient(reason.as_ptr());
+    #[cfg(not(all(feature = "engine_storage", feature = "sv_main_connect")))]
     SV_ClientPrintf(0, c"%s".as_ptr(), reason.as_ptr());
     false
 }
