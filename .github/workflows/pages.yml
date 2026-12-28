@@ -58,6 +58,28 @@ jobs:
         with:
           path: dist
 
+  # On master the only WASM build is here, not in CI. Read this attempt's
+  # finished build log without granting the reporter deployment permissions.
+  wasm-reuse:
+    needs: build
+    if: ${{ !cancelled() }}
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-transfer.py
+          sparse-checkout-cone-mode: false
+      - name: Report WebAssembly cache reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci-transfer.py --pages >> "$GITHUB_STEP_SUMMARY"
+
   deploy:
     needs: build
     runs-on: ubuntu-latest

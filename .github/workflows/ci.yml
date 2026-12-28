@@ -50,6 +50,8 @@ jobs:
         run: |
           python3 scripts/test_ci_plan.py
           python3 -I scripts/test_nix_reuse_history.py
+          python3 -I scripts/test_ci_transfer.py
+          python3 tools/test_gl_gles_compare.py
 
   # Extracted to a reusable workflow so release.yml runs the same gate.
   # This workflow carries `tags-ignore: **`, so before uhexen2-5zei the tag
@@ -856,7 +858,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    needs: [build, cross, gpu-validation]
+    needs: [build, cross, gpu-validation, pwa, flatpak]
     if: ${{ !cancelled() && (needs.build.result != 'skipped' || needs.cross.result != 'skipped' || needs.gpu-validation.result != 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -868,6 +870,7 @@ jobs:
           sparse-checkout: |
             scripts/nix-ci.py
             scripts/nix-reuse-history.py
+            scripts/ci-transfer.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
@@ -880,6 +883,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/nix-reuse-history.py "$RUNNER_TEMP/reuse" >> "$GITHUB_STEP_SUMMARY"
+      - name: Report WebAssembly and Flatpak cache transfers
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci-transfer.py >> "$GITHUB_STEP_SUMMARY"
 
   flatpak:
     needs: plan
@@ -893,17 +901,14 @@ jobs:
       # job uses the same action.  The reasons behind each part are in
       # .github/actions/setup-flatpak/action.yml.
       - uses: ./.github/actions/setup-flatpak
-      # No cache-key: the action's default is
-      # flatpak-builder-<arch>-<sha256(manifest)[:20]>, and its only restore
-      # fallback is the prefix "flatpak-builder-<arch>".  A key containing
-      # ${{ github.sha }} sorts as flatpak-builder-<sha>-x86_64, which that
-      # prefix can never match, so every run logged "No cache was found" and
-      # rebuilt fluidsynth/ogg/vorbis/opus/opusfile/libxmp from scratch (~87s)
-      # before uploading a 69 MiB cache nobody would read.  With the default,
-      # an unchanged manifest is an exact hit (which also skips the save), and
-      # a changed manifest still warm-restores via the prefix and rebuilds
-      # only from the edited module onward.
+      # Builder v6 keys on the manifest text. Include pinned dependency
+      # inputs, not the engine revision, and keep the default restore prefix.
+      - name: Resolve Flatpak dependency inputs
+        run: python3 -I scripts/flatpak-manifest.py > flatpak/ci.json
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: hexenwail.flatpak
-          manifest-path: flatpak/io.github.hexenwail.hexenwail.yml
+          manifest-path: flatpak/ci.json
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+      - name: Verify offline dependency reuse and payload parity
+        run: bash scripts/flatpak-check-rust-cache.sh

@@ -50,14 +50,16 @@ runs:
 
     # Caching emsdk also caches its ports directory, which is where the built
     # SDL3 port lands -- that is the expensive half.
-    - name: Cache emsdk
+    # Restore-only on PRs. Only Pages on a default-branch push saves below.
+    - name: Restore emsdk
       id: cache-emsdk
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: emsdk
         key: emsdk-${{ runner.os }}-${{ inputs.emsdk-version }}
 
     - name: Install emsdk
+      id: install-emsdk
       shell: bash
       run: |
         set -euo pipefail
@@ -77,6 +79,7 @@ runs:
     # later cargo use it whatever directory it runs from -- CMake runs cargo
     # from the build tree, where rustup would not find the toolchain file.
     - name: Install Rust (pinned, with the Emscripten target)
+      id: install-rust
       shell: bash
       run: |
         set -euo pipefail
@@ -97,7 +100,23 @@ runs:
         ./scripts/check-rust-abi.sh --wasm
         bash ./scripts/check-rust-sys-unix.sh --wasm
 
+    # SDL3 shares the SDK archive, but an SDK hit alone doesn't prove the
+    # port is warm. Time a cold port build separately from both renderers.
+    - name: Prepare Emscripten SDL3 port
+      id: sdl3
+      shell: bash
+      run: |
+        set -euo pipefail
+        source "$PWD/emsdk/emsdk_env.sh"
+        if [[ -s emsdk/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/libSDL3.a ]]; then
+          echo 'SDL3 port: hit'
+        else
+          echo 'SDL3 port: miss'
+          embuilder build sdl3
+        fi
+
     - name: Build WebAssembly client (webgl2 renderer, shipping default)
+      id: webgl2
       shell: bash
       run: |
         set -euo pipefail
@@ -110,6 +129,7 @@ runs:
     # been deleted with extra steps.  Built here, into its own directory, so the
     # artifact assembled below is unambiguously the shipping one.
     - name: Build WebAssembly client (software renderer, regression guard)
+      id: software
       shell: bash
       run: |
         set -euo pipefail
@@ -132,3 +152,11 @@ runs:
     - name: Assemble PWA artifact
       shell: bash
       run: ./scripts/wasm-assemble-artifact.sh "${{ inputs.dist-dir }}"
+
+    - name: Save emsdk and ports
+      if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.cache-emsdk.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        path: emsdk
+        key: ${{ steps.cache-emsdk.outputs.cache-primary-key }}

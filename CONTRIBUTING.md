@@ -129,13 +129,19 @@ These do not block PRs or releases. Run the relevant tests locally when
 changing a feature; the workflow lists each command. For new tests, check
 observable behaviour, not the spelling or placement of source code.
 
-### Reading Nix cache results
+### Reading CI cache results
 
 The `nix-reuse` summary separates Cachix downloads, other substitutes,
 runner-local results and builds. A hit can still download a large runtime
 closure. Compare bytes and command time by target; concurrent commands do
 not add up to workflow elapsed time. Validation tools and the first-parent
 renderer are separate from the current Linux client.
+
+For WebAssembly and Flatpak, check **Cache transfer** in the same summary
+or the Pages `wasm-reuse` job. Archive bytes count Actions downloads, not
+upstream fetches or installed size. A Flatpak archive hit can still rebuild
+individual modules. Likewise the SDL3 port can be cold inside a restored
+SDK. Missing data is not a cache miss. Reruns report only their own jobs.
 
 Run `python3 -I scripts/nix-reuse-history.py` with an authenticated `gh`
 to compare recent CI runs. Pull requests and reruns are not the baseline.

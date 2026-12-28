@@ -93,15 +93,14 @@ jobs:
             exit 1
           }
 
-      # No cache-key — see the same block in ci.yml.  A key built from
-      # ${{ github.sha }} can never be matched by the action's only restore
-      # fallback (the prefix "flatpak-builder-<arch>"), so the dependency
-      # modules were rebuilt on every single run.  Leaving it at the default
-      # also makes tag builds share the cache CI already warmed on master.
+      # Restore the same dependency stages as CI. Only master publishes.
+      - name: Resolve Flatpak dependency inputs
+        run: python3 -I scripts/flatpak-manifest.py > flatpak/ci.json
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: hexenwail-${{ github.ref_name }}.flatpak
-          manifest-path: flatpak/io.github.hexenwail.hexenwail.yml
+          manifest-path: flatpak/ci.json
+          save-cache: false
           upload-artifact: true
 
   build:
