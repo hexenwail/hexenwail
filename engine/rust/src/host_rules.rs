@@ -226,10 +226,7 @@ unsafe extern "C" fn mapname() {
     };
     #[cfg(not(feature = "h2ded_target"))]
     let name = if name.is_null() {
-        extern "C" {
-            fn Host_ClientMapName() -> *const c_char;
-        }
-        Host_ClientMapName()
+        crate::cl_storage::connected_map()
     } else {
         name
     };

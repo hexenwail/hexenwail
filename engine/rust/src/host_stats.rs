@@ -6,6 +6,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 use crate::client_static::cls;
+use crate::cl_storage::cl;
 use crate::cvar::{CvarC, CVAR_ARCHIVE};
 use crate::host_frame::host_frametime;
 use crate::host_rules::skill;
@@ -25,34 +26,20 @@ pub static mut dev_stats: [i32; 7] = [0; 7];
 #[no_mangle]
 pub static mut dev_peakstats: [i32; 7] = [0; 7];
 
-#[repr(C)]
-struct ClientStats {
-    map: *const c_char,
-    level: *const c_char,
-    kills: *const i32,
-    total: *const i32,
-    efrags: *const i32,
-    active_effects: *const [u32; 8],
-    time: *const f64,
-}
-
 // Sample after both effect and temporary entity updates. Packet size,
 // server edicts and streams retain the values published by their owners.
-#[no_mangle]
-pub unsafe extern "C" fn CL_UpdateDevStats() {
+pub(crate) unsafe fn sample() {
     if devstats.integer == 0 { return; }
-    let f = &CL_Stats;
     dev_stats[2] = crate::cl_storage::cl_numvisedicts;
-    dev_stats[3] = *f.efrags;
-    dev_stats[4] = (*f.active_effects).iter().map(|word| word.count_ones() as i32).sum();
-    dev_stats[6] = crate::cl_entities::active_lights(*f.time);
+    dev_stats[3] = cl.num_efrags;
+    dev_stats[4] = (&*(&raw const cl.active_effects)).iter().map(|word| word.count_ones() as i32).sum();
+    dev_stats[6] = crate::cl_entities::active_lights(cl.time);
     for i in 0..7 {
         dev_peakstats[i] = dev_peakstats[i].max(dev_stats[i]);
     }
 }
 
 extern "C" {
-    static CL_Stats: ClientStats;
     fn EDICT_NUM(index: i32) -> *mut u8;
     fn VID_SetWindowTitle(title: *const c_char);
     fn q_snprintf(dst: *mut c_char, len: usize, fmt: *const c_char, ...) -> i32;
@@ -60,7 +47,7 @@ extern "C" {
 
 // At most eight title updates per second. Avoid a window-manager round trip
 // when the text hasn't changed, including when the stats are disabled.
-unsafe fn title(map: *const c_char, level: *const c_char, kills: i32, total: i32) {
+unsafe fn title() {
     static mut REMAINING: f32 = 0.0;
     static mut LAST: [c_char; 192] = [0; 192];
     REMAINING -= host_frametime as f32;
@@ -69,8 +56,12 @@ unsafe fn title(map: *const c_char, level: *const c_char, kills: i32, total: i32
     }
     REMAINING = 0.125;
     let mut text = [0; 192];
+    let map = (&raw const cl.map_name).cast::<c_char>();
     if cl_titlestats.integer != 0 && cls.state == 2 && cls.signon == 4 && *map != 0 {
         // The gold glyph row shares its low seven bits with the normal row.
+        let level = (&raw const cl.level_name).cast::<c_char>();
+        let kills = cl.stats[14];
+        let total = cl.stats[12];
         let mut plain = [0; 40];
         for (i, dst) in plain[..39].iter_mut().enumerate() {
             let glyph = *level.add(i) as u8;
@@ -115,8 +106,7 @@ unsafe fn title(map: *const c_char, level: *const c_char, kills: i32, total: i32
 }
 
 pub(crate) unsafe fn update() {
-    let f = &CL_Stats;
-    title(f.map, f.level, *f.kills, *f.total);
+    title();
     // Skip the linear scan unless requested. A remote client's last local
     // count stays intact: the remote server's allocation is unknown here.
     if devstats.integer != 0 && sv.active != 0 {

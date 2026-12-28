@@ -42,22 +42,6 @@ static jmp_buf	host_abort;
 #include "host_vm.inc"
 #endif
 
-
-const char *Host_ClientMapName (void)
-{
-	return cls.state == ca_connected ? cl.mapname : NULL;
-}
-
-const char *Host_ClientLevelName (void)
-{
-	return cl.levelname;
-}
-
-int Host_ClientIntermission (void)
-{
-	return cl.intermission;
-}
-
 /*
 ================
 Host_EndGame
@@ -124,15 +108,7 @@ _Static_assert(sizeof(devstats_t) == 7 * sizeof(int) && MAX_EFFECTS == 256 &&
 	       offsetof(devstats_t, visedicts) == 2 * sizeof(int) && offsetof(devstats_t, efrags) == 3 * sizeof(int) &&
 	       offsetof(devstats_t, effects) == 4 * sizeof(int) && offsetof(devstats_t, streams) == 5 * sizeof(int) &&
 	       offsetof(devstats_t, dlights) == 6 * sizeof(int), "client statistics ABI");
-const struct {
-	const char *map, *level;
-	const int *kills, *total, *efrags;
-	const unsigned int *active_effects;
-	const double *time;
-} CL_Stats = {
-	cl.mapname, cl.levelname, &cl.stats[STAT_MONSTERS], &cl.stats[STAT_TOTALMONSTERS],
-	&cl.num_efrags, cl.active_effects, &cl.time
-};
+_Static_assert(STAT_MONSTERS == 14 && STAT_TOTALMONSTERS == 12, "title stat indices");
 
 demo_outcome_t Host_TryRenderFrame (float time, int split);
 void Host_RunFrame (float time)

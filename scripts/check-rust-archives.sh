@@ -289,7 +289,6 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" Host_TryClearMemory 1
         check_count "$archive" Host_TryShutdownServer 1
         check_count "$archive" Host_TryQuit 1
-        check_count "$archive" CL_UpdateDevStats 1
         check_count "$archive" Host_RecoverError 1
         check_count "$archive" Host_RecoverEndGame 1
         check_count "$archive" Host_WriteConfiguration 1
