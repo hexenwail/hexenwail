@@ -652,11 +652,10 @@ void	RG_DeviceFailed (int frames, const char *err);
 void	RG_Frame_Flush (void);
 /* Serial of the open segment, for RG_Res_ForDraw's hazard stamp. */
 unsigned int RG_Frame_Segment (void);
-/* What a draw's sampler bindings resolve from changed: bumped by every writer
- * of a texture unit's binding, a texture's SDL object, definition or
- * sampler state, a placeholder, and a program's sampler units.
- * RGF_RecordStage reuses a stage's last resolution while it holds, in the
- * same segment and target (#340 P6h). */
+/* A unit rebind dirties just its bit, independently for each graphics
+ * stage. Changes to a texture object, definition, sampler state,
+ * placeholder or program mapping invalidate both stages wholesale. */
+extern Uint32 rg_unit_dirty[RPROG_MAX_STAGES];
 extern unsigned int rg_bind_gen;
 #define RG_BIND_CHANGED()	(rg_bind_gen++)
 /* Every RG_NoteUnhandled call, so a memo never skips a counted one. */

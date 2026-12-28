@@ -117,6 +117,8 @@ static int		rgt_numfree, rgt_maxfree;
 
 /* Per unit, per dimensionality: RG_BindTexture's exact record. */
 static GLuint		rgt_units[RT_MAX_TEXTURE_UNITS][RG_TT_COUNT];
+COMPILE_TIME_ASSERT (rg_unit_mask, RT_MAX_TEXTURE_UNITS <= 32);
+Uint32			rg_unit_dirty[RPROG_MAX_STAGES];
 
 /* GL's image units, as glBindImageTexture left them (#340 P5a-2). */
 typedef struct {
@@ -1069,7 +1071,8 @@ void RG_BindTexture (GLuint unit, GLenum target, GLuint tex)
 	if (rgt_units[unit][type] != tex)
 	{
 		rgt_units[unit][type] = tex;
-		RG_BIND_CHANGED ();
+		rg_unit_dirty[RPROG_STAGE_VERTEX] |= 1u << unit;
+		rg_unit_dirty[RPROG_STAGE_FRAGMENT] |= 1u << unit;
 	}
 }
 
@@ -1269,8 +1272,7 @@ qboolean RG_Res_ForDraw (GLuint unit, rg_textype_t type, rg_sampclass_t sclass, 
 			RG_NoteUnhandled ("texture of a format its sampler cannot read (placeholder bound)");
 		else
 		{
-			/* One changed unit misses the whole stage memo. Don't
-			 * walk the mip chain again for each already complete
+			/* Don't walk the mip chain again for an already complete
 			 * texture; a definition beyond the allocation still needs
 			 * RGT_Realize's full-chain clamp and possible re-creation. */
 			if (!t->tex || t->tex_levels < t->levels)

@@ -125,7 +125,7 @@ def check(src):
     need(choose, "!WR_WorldFace (s)", "R_WaterReflect_Choose (world faces only)")
     need(choose, "fabsf (s->plane->normal[2]) < WATERREFLECT_MIN_NZ", "R_WaterReflect_Choose (level only)")
 
-    emit = body(c["warp"], r"void EmitWaterPolys \(msurface_t \*fa\)")
+    emit = body(c["warp"], r"void EmitWaterPolys \(msurface_t \*fa, const msurface_t \*last\)")
     order(emit, ["if (R_WaterReflect_Hidden (fa)) return;", "R_WaterReflect_Surface (fa)",
                  "GL_ImmEnd (GL_TRIANGLES, prog);", "if (planar) R_WaterReflect_Release ();"], "EmitWaterPolys")
 
@@ -192,7 +192,7 @@ def check(src):
     # against mixed refracting and ordinary faces in a single chain.
     drl = body(rs, r"static void R_DrawRefractingLiquids \(")
     order(drl, ["if (!R_WaterReflect_Refracts (s)) {", "R_OpaqueWaterState ();", "GL_ImmColor4f (1, 1, 1, a);",
-                "R_WaterReflect_RefractDraw (true);", "EmitWaterPolys (s);", "*link = s->texturechain;",
+                "R_WaterReflect_RefractDraw (true);", "EmitWaterPolys (s, s);", "*link = s->texturechain;",
                 "R_WaterReflect_RefractDraw (false);"], "R_DrawRefractingLiquids")
     need(body(rs, r"float R_LiquidDrawAlpha \("), "return a >= 1.0f ? R_ForcedLiquidAlpha (t) : a;",
          "R_LiquidDrawAlpha")

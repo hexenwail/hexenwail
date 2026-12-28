@@ -462,7 +462,7 @@ if "R_SetWorldLMStyles (lm_gpu_styles ? 1.0f : 0.0f, gl_overbright.integer ? 1.0
 spc = body_of(rmain, r"void R_SetSpanCell \(const glprogram_t \*p, float cell\)\s*\{") or ""
 if not re.search(r"if \(p->ub_wfrag >= 0\)\s*R_SetWorldSpans \(cell\);", spc):
     errors.append("R_SetSpanCell must put a world program's cell in the frame record")
-ewp = body_of(warp, r"void EmitWaterPolys \(msurface_t \*fa\)\s*\{") or ""
+ewp = body_of(warp, r"void EmitWaterPolys \(msurface_t \*fa, const msurface_t \*last\)\s*\{") or ""
 if not re.search(r"R_SetSpanCell \(prog, R_SpanCell \(true\)\);.*R_SetSpanCell \(prog, lit \? R_SpanCell \(false\) : 0\.0f\);", ewp, re.S):
     errors.append("lit water must bracket its batches' span cell and leave the frame's behind")
 if not re.search(r"R_SetWorldLiquid \(true\);.*GL_ImmBegin \(\);.*GL_ImmEnd \(GL_TRIANGLES, prog\);.*"

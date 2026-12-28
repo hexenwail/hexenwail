@@ -94,7 +94,7 @@ static qboolean	r_waterpass_entities;
 
 static float	model_constant_alpha;
 static qboolean	model_fullbright_pass;	// true during fullbright overlay pass
-/* Set by R_DrawAliasModel's lighting chain: true when THIS entity's dynamic
+/* Set by R_SetupAliasLight: true when THIS entity's dynamic
  * light was left to the froxel grid instead of being accumulated into
  * lightcolor here.  Only the ordinary arm of that chain ever accumulated any --
  * EF_ROTATE, MLS_ABSLIGHT, model-lightstyle and viewmodel entities take a fixed
@@ -1343,9 +1343,8 @@ static float R_AliasDlightScale (qboolean want)
 =================
 R_AliasFinishLight
 
-The last step of both alias lighting setups (R_DrawAliasModel, which every
-non-instanced path draws through -- MDL, MD3, skeletal and the viewmodel --
-and R_CollectAliasInstance for r_alias_gpu): takes lightcolor from 0..255 to
+The last step of R_SetupAliasLight, shared by immediate and instanced models:
+takes lightcolor from 0..255 to
 the shader's range, or under r_fullbright replaces it with the flat light that
 draws the skin at nominal unlit brightness.  One function, so no alias path can
 stay lit under r_fullbright while the others go flat (GitHub #490).
@@ -2923,37 +2922,22 @@ static void R_AddAliasLights (entity_t *e)
 	}
 }
 
-static void R_DrawAliasModel (entity_t *e)
+static qboolean R_AliasCulled (const entity_t *e)
 {
-	int		i;
-	qmodel_t	*clmodel;
-	vec3_t		mins, maxs;
-	aliashdr_t	*paliashdr;
-	float		an;
-	int		skinnum;
-	int		mls;
-	float		mdl_t[3], mdl_s[3];	/* model translate/scale, replayed for the caustics matrix (uhexen2-0gn3) */
-	float		caustics = R_CausticsIntensity();
-	qboolean	sampled = false;
-	/* uhexen2-fc1c: the viewmodel is the one alias entity that keeps
-	 * writing depth when it draws blended.  It does NOT ignore its
-	 * model's translucency flags -- that was uhexen2-ac4c, reverted; see
-	 * the branch chain below.  Otherwise used only for r_aliasinfo /
-	 * r_vm_watch capture. */
-	qboolean	viewmodel = (e == &cl.viewent);
-	alias_draw_t	state;
-	int		lerp_prevpose, lerp_pose;
-	float		lerp_blend;
+	vec3_t mins, maxs;
 
-	clmodel = e->model;
+	VectorAdd (e->origin, e->model->mins, mins);
+	VectorAdd (e->origin, e->model->maxs, maxs);
+	return R_CullBox (mins, maxs);
+}
 
-	VectorAdd (e->origin, clmodel->mins, mins);
-	VectorAdd (e->origin, clmodel->maxs, maxs);
-
-	if (!AlwaysDrawModel && R_CullBox (mins, maxs))
-		return;
-	if (h2_rs_skip_alias (e->alpha, e->drawflags, clmodel->flags, r_model_alpha.value))
-		return;
+/* Advance sampled lighting once per visible entity, regardless of how
+ * its mesh will be submitted. Projected shadows also need lightspot. */
+static void R_SetupAliasLight (entity_t *e)
+{
+	int i, mls;
+	qboolean sampled = false;
+	qboolean viewmodel = (e == &cl.viewent);
 
 	VectorCopy (e->origin, r_entorigin);
 	VectorSubtract (r_origin, r_entorigin, modelorg);
@@ -3066,7 +3050,35 @@ static void R_DrawAliasModel (entity_t *e)
 	}
 
 	R_AliasFinishLight (e, sampled);
+}
 
+static void R_DrawAliasModel (entity_t *e)
+{
+	int		i;
+	qmodel_t	*clmodel;
+	aliashdr_t	*paliashdr;
+	float		an;
+	int		skinnum;
+	float		mdl_t[3], mdl_s[3];	/* model translate/scale, replayed for the caustics matrix (uhexen2-0gn3) */
+	float		caustics = R_CausticsIntensity();
+	/* uhexen2-fc1c: the viewmodel is the one alias entity that keeps
+	 * writing depth when it draws blended.  It does NOT ignore its
+	 * model's translucency flags -- that was uhexen2-ac4c, reverted; see
+	 * the branch chain below.  Otherwise used only for r_aliasinfo /
+	 * r_vm_watch capture. */
+	qboolean	viewmodel = (e == &cl.viewent);
+	alias_draw_t	state;
+	int		lerp_prevpose, lerp_pose;
+	float		lerp_blend;
+
+	clmodel = e->model;
+
+	if (!AlwaysDrawModel && R_AliasCulled (e))
+		return;
+	if (h2_rs_skip_alias (e->alpha, e->drawflags, clmodel->flags, r_model_alpha.value))
+		return;
+
+	R_SetupAliasLight (e);
 	an = e->angles[1] / 180 * M_PI;
 	shadevector[0] = cos(-an);
 	shadevector[1] = sin(-an);
@@ -3520,7 +3532,7 @@ static int		num_alias_batches;
  * provides per-frame storage with fence-guarded reuse, eliminating the
  * driver-implicit-sync hazard of the old static SSBO + glBufferSubData
  * pattern. */
-static qboolean		inst_collected[MAX_VISEDICTS]; /* true if visedict was instanced */
+static qboolean		inst_handled[MAX_VISEDICTS]; /* drawn or rejected in this view */
 
 /* Per-entity bookkeeping for shadow/batch passes after instanced draw */
 typedef struct {
@@ -4065,9 +4077,8 @@ static int inst_sort_cmp (const void *a, const void *b)
 =============
 R_CollectAliasInstance
 
-Compute per-entity data and add to the instance list.
-Returns true if the entity was collected, false if it should
-be drawn the traditional way (translucent, special, etc.)
+Compute per-entity data and add to the instance list. Return true if
+drawn or culled, false if it needs the per-entity loop.
 =============
 */
 static qboolean R_CollectAliasInstance (entity_t *e)
@@ -4076,16 +4087,9 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	alias_gpu_mesh_t *gm;
 	aliashdr_t	*paliashdr;
 	qmodel_t	*clmodel;
-	vec3_t		mins, maxs;
-	int		mls, skinnum, anim;
+	int		skinnum, anim;
 	int		pose, prevpose;
-	qboolean	sampled = false;
-	float		lerpfrac, entScale;
-	float		xyfact = 1.0, zfact = 1.0;
-	/* Switch fall-throughs below leave these uninitialized when
-	 * drawflags has unrecognized bits — gcc -Wmaybe-uninitialized
-	 * warns under aggressive inlining. */
-	float		tscale[3] = {0,0,0}, torigin[3] = {0,0,0};
+	float		lerpfrac, tmatrix[3][4], tscale[3], torigin[3];
 	float		world[16], saved_mv[16];
 	byte		cs;
 
@@ -4096,16 +4100,14 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	if (!clmodel)
 		return false;
 
-	/* r_entdist: beyond it, leave the entity to the legacy loop, which
-	 * applies the same cull (R_DrawEntitiesOnList).  The instanced path
-	 * used to draw it regardless.  GitHub #174 (a). */
+	/* Distance rejects are handled, not candidates for the legacy loop. */
 	if (r_entdist.value > 0 && e != &cl_entities[cl.viewentity])
 	{
 		float dx = e->origin[0] - r_origin[0];
 		float dy = e->origin[1] - r_origin[1];
 		float dz = e->origin[2] - r_origin[2];
 		if (dx*dx + dy*dy + dz*dz > r_entdist.value * r_entdist.value)
-			return false;
+			return true;
 	}
 
 	/* Skip translucent / special blend entities — drawn separately.
@@ -4139,10 +4141,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	    (e->colormap != vid.colormap && !gl_nocolors.integer))
 		return false;
 
-	/* Frustum cull */
-	VectorAdd(e->origin, clmodel->mins, mins);
-	VectorAdd(e->origin, clmodel->maxs, maxs);
-	if (R_CullBox(mins, maxs))
+	if (R_AliasCulled (e))
 		return true;	/* culled, but don't fall back to non-instanced */
 
 	/* Legacy LOD cull (radius * radius * 40000) removed — see the
@@ -4169,83 +4168,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	clmodel->gpu_mesh_slot = paliashdr->gpu_mesh;
 	clmodel->gpu_mesh_slot_gen = paliashdr->gpu_mesh_gen;
 
-	/* --- Lighting (same as R_DrawAliasModel) --- */
-	VectorCopy(e->origin, r_entorigin);
-	VectorSubtract(r_origin, r_entorigin, modelorg);
-
-	if (r_shadows.integer)
-		AliasModelGetLightInfo(e);
-
-	/* Mirror of the flag R_DrawAliasModel's chain sets, for the mirror of
-	 * that chain below.  It rides to the shader in the instance record
-	 * rather than in a uniform, because one instanced draw call batches
-	 * entities from DIFFERENT arms of this chain and only this one takes
-	 * dynamic light.  uhexen2-waum. */
-	model_dlight_gpu = false;
-
-	mls = e->drawflags & MLS_MASKIN;
-	if ((clmodel->flags & EF_ROTATE) ||
-	    (R_GetPimpFlags(e, NULL) & (EF_SPIN | EF_FLOAT)))
-	{
-		ambientlight = shadelight =
-		lightcolor[0] = lightcolor[1] = lightcolor[2] =
-			60 + 34 + sin(e->origin[0] + e->origin[1] + (cl.time*3.8)) * 34;
-	}
-	else if (mls == MLS_ABSLIGHT)
-	{
-		lightcolor[0] = lightcolor[1] = lightcolor[2] =
-		ambientlight = shadelight = e->abslight;
-	}
-	else if (mls != MLS_NONE)
-	{
-		lightcolor[0] = lightcolor[1] = lightcolor[2] =
-		ambientlight = shadelight = d_lightstylevalue[24+mls]/2;
-	}
-	else
-	{
-		sampled = true;
-		AliasModelSampleLight (e);
-
-		/* See the twin of this loop in R_DrawAliasModel for why it stands
-		 * down and what that costs.  uhexen2-waum. */
-		model_dlight_gpu = R_LightCluster_ShadesAlias ();
-
-		if (!model_dlight_gpu)
-			R_AddAliasLights (e);
-
-		/* Ironwail-style: only clamp when overbright is OFF.  uhexen2-f29y. */
-		if (!gl_overbright_models.integer)
-		{
-			int i;
-			if (ambientlight > 128) ambientlight = 128;
-			if (ambientlight + shadelight > 192)
-				shadelight = 192 - ambientlight;
-			for (i = 0; i < 3; i++)
-				if (lightcolor[i] > 192) lightcolor[i] = 192;
-		}
-
-		/* uhexen2-khsa: Ironwail-style RGB-sum minlight floor.  Mirror of
-		 * the legacy path above so instanced + non-instanced alias draws
-		 * see the same floor.  Applied after dlights, before /200. */
-		if (r_alias_minlight.value > 0.0f)
-		{
-			float minlight = r_alias_minlight.value;
-			float sum = lightcolor[0] + lightcolor[1] + lightcolor[2];
-			if (sum < minlight)
-			{
-				float lift = (minlight - sum) / 3.0f;
-				lightcolor[0] += lift;
-				lightcolor[1] += lift;
-				lightcolor[2] += lift;
-				if (ambientlight < minlight / 3.0f)
-					ambientlight = minlight / 3.0f;
-				if (shadelight < minlight / 3.0f)
-					shadelight = minlight / 3.0f;
-			}
-		}
-	}
-
-	R_AliasFinishLight (e, sampled);
+	R_SetupAliasLight (e);
 
 	/* --- Build world matrix with scale/origin baked in --- */
 	/* Save current modelview (which is the VIEW matrix), load identity,
@@ -4254,64 +4177,7 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	GL_LoadIdentity();
 	R_RotateForEntity2(e);
 
-	/* Compute per-entity scale/origin (handles Hexen II entity scaling) */
-	if (e->scale != 0 && e->scale != 100)
-	{
-		entScale = (float)e->scale / 100.0f;
-		switch (e->drawflags & SCALE_TYPE_MASKIN)
-		{
-		default:	/* 24, both type bits: undefined; read as 0 (#174 f) */
-		case SCALE_TYPE_UNIFORM:
-			tscale[0] = paliashdr->scale[0]*entScale;
-			tscale[1] = paliashdr->scale[1]*entScale;
-			tscale[2] = paliashdr->scale[2]*entScale;
-			xyfact = zfact = (entScale-1.0)*127.95;
-			break;
-		case SCALE_TYPE_XYONLY:
-			tscale[0] = paliashdr->scale[0]*entScale;
-			tscale[1] = paliashdr->scale[1]*entScale;
-			tscale[2] = paliashdr->scale[2];
-			xyfact = (entScale-1.0)*127.95;
-			zfact = 1.0;
-			break;
-		case SCALE_TYPE_ZONLY:
-			tscale[0] = paliashdr->scale[0];
-			tscale[1] = paliashdr->scale[1];
-			tscale[2] = paliashdr->scale[2]*entScale;
-			xyfact = 1.0;
-			zfact = (entScale-1.0)*127.95;
-			break;
-		}
-		switch (e->drawflags & SCALE_ORIGIN_MASKIN)
-		{
-		default:	/* 96, both origin bits: undefined; read as 0 (#174 f) */
-		case SCALE_ORIGIN_CENTER:
-			torigin[0] = paliashdr->scale_origin[0]-paliashdr->scale[0]*xyfact;
-			torigin[1] = paliashdr->scale_origin[1]-paliashdr->scale[1]*xyfact;
-			torigin[2] = paliashdr->scale_origin[2]-paliashdr->scale[2]*zfact;
-			break;
-		case SCALE_ORIGIN_BOTTOM:
-			torigin[0] = paliashdr->scale_origin[0]-paliashdr->scale[0]*xyfact;
-			torigin[1] = paliashdr->scale_origin[1]-paliashdr->scale[1]*xyfact;
-			torigin[2] = paliashdr->scale_origin[2];
-			break;
-		case SCALE_ORIGIN_TOP:
-			torigin[0] = paliashdr->scale_origin[0]-paliashdr->scale[0]*xyfact;
-			torigin[1] = paliashdr->scale_origin[1]-paliashdr->scale[1]*xyfact;
-			torigin[2] = paliashdr->scale_origin[2]-paliashdr->scale[2]*zfact*2.0;
-			break;
-		}
-	}
-	else
-	{
-		VectorCopy(paliashdr->scale, tscale);
-		VectorCopy(paliashdr->scale_origin, torigin);
-	}
-
-	/* Floating motion */
-	if ((clmodel->flags & EF_ROTATE) ||
-	    (R_GetPimpFlags(e, NULL) & EF_FLOAT))
-		torigin[2] += sin(e->origin[0] + e->origin[1] + (cl.time*3)) * 5.5;
+	R_AliasModelTransform (e, paliashdr, tmatrix, torigin, tscale);
 
 	/* Bake scale_origin and scale into the world matrix:
 	 * world = EntityRot * Translate(torigin) * Scale(tscale) */
@@ -4467,7 +4333,7 @@ static void R_CollectAndBatchAliasInstances (void)
 	num_alias_instances = 0;
 	num_alias_batches = 0;
 	num_inst_entities = 0;
-	memset (inst_collected, 0, cl_numvisedicts * sizeof(inst_collected[0]));
+	memset (inst_handled, 0, cl_numvisedicts * sizeof(inst_handled[0]));
 
 	if (!r_drawentities.integer)
 		return;
@@ -4483,9 +4349,8 @@ static void R_CollectAndBatchAliasInstances (void)
 		if (R_InGunSpace (e))
 			continue;	/* drawn alone, in the gun's slice */
 
-		int old_count = num_alias_instances;
-		if (R_CollectAliasInstance (e) && num_alias_instances > old_count)
-			inst_collected[i] = true;
+		/* A distance or frustum reject is final for this view too. */
+		inst_handled[i] = R_CollectAliasInstance (e);
 	}
 
 	if (num_alias_instances == 0)
@@ -4520,6 +4385,11 @@ static void R_CollectAndBatchAliasInstances (void)
 	}
 }
 
+static gl_alias_inst_prog_t *R_AliasInstProgram (qboolean affine)
+{
+	return (affine && gl_shader_alias_inst_np.program) ? &gl_shader_alias_inst_np : &gl_shader_alias_inst;
+}
+
 /*
 =============
 R_DrawAliasInstanced
@@ -4532,8 +4402,7 @@ static void R_DrawAliasInstanced (void)
 	int	b, i;
 	/* uhexen2-ktjv: the affine twin when r_softemu_mdl_warp asks for it, and
 	 * only if it built. */
-	gl_alias_inst_prog_t *prog = (R_SoftEmuMdlWarp() && gl_shader_alias_inst_np.program)
-				   ? &gl_shader_alias_inst_np : &gl_shader_alias_inst;
+	gl_alias_inst_prog_t *prog = R_AliasInstProgram (R_SoftEmuMdlWarp());
 	extern float r_fog_density;
 	extern float r_fog_color[3];
 	GLuint		inst_buf;
@@ -5431,6 +5300,9 @@ static void R_DrawEntitiesOnList (void)
 		{
 		case mod_alias:
 		{
+			if (use_instancing && inst_handled[i])
+				continue;
+
 			/* Optional hard entity draw distance (r_entdist).
 			 *
 			 * The legacy "< 4 px screen size" LOD cull
@@ -5452,15 +5324,12 @@ static void R_DrawEntitiesOnList (void)
 			item_trans = h2_rs_alias_translucent (e->alpha, e->drawflags, e->model->flags);
 			if (!item_trans)
 			{
-				if (!use_instancing || !inst_collected[i])
+				double _t0al = (r_speeds.integer >= 2) ? Sys_DoubleTime() : 0;
+				R_DrawAliasModelInGunSpace (e);
+				if (r_speeds.integer >= 2)
 				{
-					double _t0al = (r_speeds.integer >= 2) ? Sys_DoubleTime() : 0;
-					R_DrawAliasModelInGunSpace (e);
-					if (r_speeds.integer >= 2)
-					{
-						rprof_cpu_alias_legacy += Sys_DoubleTime() - _t0al;
-						rprof_ents_n_alias_loop++;
-					}
+					rprof_cpu_alias_legacy += Sys_DoubleTime() - _t0al;
+					rprof_ents_n_alias_loop++;
 				}
 			}
 			break;
@@ -5496,6 +5365,178 @@ static void R_DrawEntitiesOnList (void)
 	R_UseProgram (0);
 }
 
+
+/* A masked instance spans two InstanceData records (salias_inst_vert).
+ * Preserve the immediate path's exact CPU matrix products: multiplying
+ * viewproj * (world * vertex) instead changes cutout coverage under MSAA.
+ * The first record holds modelview rows instead of world rows. */
+typedef struct {
+	alias_instance_t vertex;
+	float mvp[16];
+	float tint[4];
+} masked_alias_t;
+
+static void R_MaskedPose (alias_instance_t *v, const alias_gpu_mesh_t *gm,
+			  int prev, int pose, float blend)
+{
+	/* Match R_SetupAliasFrame, including which normal supplies the
+	 * stepped shadedot at the very start of a transition. */
+	if (pose < 0 || pose >= gm->numposes) pose = 0;
+	if (prev < 0 || prev >= gm->numposes) prev = pose;
+	if (blend <= 0.0f) pose = prev;
+	if (blend >= 1.0f) prev = pose;
+	v->pose0 = pose * gm->poseverts;
+	v->pose1 = prev * gm->poseverts;
+	v->blend = pose == prev ? 0.0f : blend;
+}
+
+static void R_BuildMaskedInstance (masked_alias_t *out, entity_t *e,
+				   aliashdr_t *hdr, const alias_gpu_mesh_t *gm)
+{
+	alias_instance_t *v = &out->vertex;
+	float tmatrix[3][4], translate[3], scale[3], mv[16], blend;
+	int prev, pose, cs = e->colorshade;
+
+	R_SetupAliasLight (e);
+	GL_PushMatrix ();
+	R_RotateForEntity2 (e);
+	R_AliasModelTransform (e, hdr, tmatrix, translate, scale);
+	GL_Translatef (translate[0], translate[1], translate[2]);
+	GL_Scalef (scale[0], scale[1], scale[2]);
+	GL_GetModelview (mv);
+	GL_GetMVP (out->mvp);
+	GL_PopMatrix ();
+	Mat4_Transpose4x3 (mv, v->worldmatrix);
+
+	R_AliasResolveLerp (e, hdr, &prev, &pose, &blend);
+	R_MaskedPose (v, gm, prev, pose, blend);
+	v->shadedot_row = R_AliasShadeRow (e) | (model_dlight_gpu ? ALIAS_INST_DLIGHT_BIT : 0);
+	VectorCopy (lightcolor, v->light_color);
+	v->alpha = 1.0f;
+	out->tint[0] = cs ? RTint[cs] : 1.0f;
+	out->tint[1] = cs ? GTint[cs] : 1.0f;
+	out->tint[2] = cs ? BTint[cs] : 1.0f;
+	out->tint[3] = 1.0f;
+}
+
+static qboolean R_MaskedAliasState (const entity_t *e, alias_draw_t *state)
+{
+	*state = h2_rs_alias_draw (e->alpha, e->drawflags, e->model->flags,
+		e->model->skin_soft_alpha, r_model_alpha.value, r_wateralpha.value,
+		false, r_alphatocoverage.integer);
+	/* Let the same Rust policy as R_DrawAliasModel distinguish a solid
+	 * cutout from soft skins, fading, and authored blend modes. */
+	return state->threshold >= 0 && !state->blend;
+}
+
+/* Consume only a contiguous run in the already sorted water/air queue.
+ * No sorting by skin here: even a depth-writing mask must not cross a
+ * translucent draw. A zero return leaves the first entity to the caller. */
+static int R_DrawMaskedRun (const sortedent_t *list, int remaining)
+{
+	static masked_alias_t instances[64];
+	entity_t *first = list->ent;
+	qmodel_t *model = first->model;
+	gl_alias_inst_prog_t *prog = NULL;
+	aliashdr_t *hdr = NULL;
+	alias_gpu_mesh_t *gm = NULL;
+	alias_draw_t state, candidate;
+	int i, count = 0, skin = first->skinnum, anim = (int)(cl.time * 10) & 3;
+	GLuint buf;
+	GLintptr ofs;
+	size_t bytes;
+	extern float r_fog_density, r_fog_color[3];
+
+	/* The instanced program has no OIT outputs or chrome varyings.
+	 * Keep individual floor projections and underwater world XY on the
+	 * original path, as well as special skins and translated players. */
+	if (OIT_InPass () || R_CausticsIntensity () > 0 || skin < 0 || skin >= 100)
+		return 0;
+
+	for (i = 0; i < remaining && count < (int)(sizeof(instances) / sizeof(instances[0])); i++)
+	{
+		entity_t *e = list[i].ent;
+		gl_alias_inst_prog_t *p;
+
+		if (e->model != model || e->skinnum != skin || e == &cl.viewent ||
+		    (e->colormap != vid.colormap && !gl_nocolors.integer) ||
+		    (i && R_IsMenuPanel (e)) || R_InGunSpace (e))
+			break;
+		if (R_AliasCulled (e))
+			continue;
+		/* A lazy skin upload can set skin_soft_alpha or discover a
+		 * reflection map. Classify only after resolving the live skin. */
+		if (!count)
+		{
+			hdr = Mod_AliasForDraw (model);
+			if ((r_shadows.integer && !(model->flags & MOD_NOSHADOW)) ||
+			    (r_texeff_live && R_TextEff_ChromeWanted (model)))
+				break;
+		}
+		if (!R_MaskedAliasState (e, &candidate) ||
+		    (r_skychrome.value > 0 && R_EnvMap_Wanted (model, R_GetPimpFlags (e, NULL))))
+			break;
+		p = R_AliasInstProgram (R_AliasWarp(e));
+		if (count && prog != p)
+			break;
+		if (!count)
+		{
+			state = candidate;
+			prog = p;
+			/* An additive overlay belongs immediately after its own
+			 * base, not after a run of depth-writing bases. */
+			if (hdr->poseverttype != PV_QUAKE1 || skin >= hdr->numskins ||
+			    (gl_fullbrights.integer && !r_fullbright.integer && hdr->gl_fb_texturenum[skin][anim]) ||
+			    (r_materialmaps.integer && (hdr->gl_norm_texturenum[skin][anim] ||
+							hdr->gl_gloss_texturenum[skin][anim])))
+				break;
+			gm = GL_GetAliasGPUMesh (hdr);
+			if (!gm || !gm->ssbo_pose)
+				break;
+			/* Reload must release even a mesh rebuilt lazily after vid_restart. */
+			model->gpu_mesh_slot = hdr->gpu_mesh;
+			model->gpu_mesh_slot_gen = hdr->gpu_mesh_gen;
+		}
+		R_BuildMaskedInstance (&instances[count++], e, hdr, gm);
+	}
+	if (!count)
+		return i;
+
+	c_alias_polys += count * hdr->numtris;
+	R_SetBlend (false);
+	if (state.coverage)
+		R_SetAlphaToCoverage (true);
+	R_BindTextureSlot (0, hdr->gl_texturenum[skin][anim]);
+	bytes = count * sizeof(instances[0]);
+	GL_Upload (GL_SHADER_STORAGE_BUFFER, instances, bytes, &buf, &ofs);
+	GL_BindBufferRange (GL_SHADER_STORAGE_BUFFER, 0, buf, ofs, bytes);
+	GL_BindBufferBase (GL_SHADER_STORAGE_BUFFER, 1, gm->ssbo_pose);
+	GL_BindBufferBase (GL_SHADER_STORAGE_BUFFER, 2, prog->ubo_shadedots);
+	R_UseProgram (prog->program);
+	R_SetInstBase (-1);	/* paired records, range starts at the first */
+	R_SetPoseVertType (PV_QUAKE1);
+	R_SetAliasDlight (R_AliasDlightScale (true));
+	R_SetFog (r_fog_density, r_fog_color);
+	R_SetAlphaMask (state.threshold, state.force_opaque);
+	R_SetAliasCausticsU (0, 0);
+	R_SetSoftParams (0, 0, 0);
+	R_SetAliasTurb (0, 0);
+	R_SetAliasSpans (0);
+	R_SetAliasMaterialU (0, 0, 1, 0);
+	R_BindVertexArray (gm->vao);
+	R_FlushUniforms ();
+	R_DrawElementsInstanced (GL_TRIANGLES, gm->num_indices, GL_UNSIGNED_SHORT, NULL, count);
+	R_BindVertexArray (0);
+	R_UseProgram (0);
+	GL_BindBufferBase (GL_SHADER_STORAGE_BUFFER, 0, 0);
+	GL_BindBufferBase (GL_SHADER_STORAGE_BUFFER, 1, 0);
+	GL_BindBufferBase (GL_SHADER_STORAGE_BUFFER, 2, 0);
+	if (state.restore_coverage)
+		R_SetAlphaToCoverage (false);
+	GL_SetAlphaThreshold (0.01f);
+	GL_SetForceOpaqueAlpha (0);
+	return i;
+}
 
 /*
 ================
@@ -5555,6 +5596,16 @@ static void R_DrawTransEntitiesOnList (qboolean inwater)
 			}
 			else
 			{
+				if ((e->model->flags & EF_HOLEY) && r_alias_gpu.integer >= 1 &&
+				    gl_shader_alias_inst.program && gl_renderer_caps.shader_storage)
+				{
+					int consumed = R_DrawMaskedRun (&theents[i], numents - i);
+					if (consumed)
+					{
+						i += consumed - 1;
+						break;
+					}
+				}
 				R_DrawAliasModelInGunSpace (e);
 			}
 			break;

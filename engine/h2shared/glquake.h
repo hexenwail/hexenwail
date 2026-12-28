@@ -700,7 +700,7 @@ void R_ClearSkyBox (void);
 #endif
 void GL_SubdivideSurface (qmodel_t *m, msurface_t *fa);
 void GL_FinishTurbSurfaces (qmodel_t *mod);
-void EmitWaterPolys (msurface_t *fa);
+void EmitWaterPolys (msurface_t *fa, const msurface_t *last);
 /* Lit water (uhexen2-a5nn.2).  Defined in gl_rsurf.c, where the lightmap
  * atlas and the texture-binding helpers live; used by EmitWaterPolys. */
 qboolean R_LitWaterSurface (const msurface_t *fa);

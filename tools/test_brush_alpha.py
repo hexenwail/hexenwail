@@ -154,7 +154,8 @@ static msurface_t *refract_face;
 #define R_WaterReflect_RefractReady() refract_ready
 #define R_WaterReflect_Refracts(s) (refract_ready && (s) == refract_face)
 #define R_WaterReflect_RefractDraw(on) (refract_draw = (on))
-static void EmitWaterPolys(msurface_t *s)
+static int batches;
+static void EmitWaterPolys(msurface_t *s, const msurface_t *end)
 {
     if (refract_draw)
     {
@@ -165,6 +166,13 @@ static void EmitWaterPolys(msurface_t *s)
     }
     else
         assert(blend == (alpha < 1) && depth == !blend && forced == !blend);
+    batches++;
+    while (s != end)
+    {
+        assert(s->texturechain && s->plane == end->plane);
+        emitted++;
+        s = s->texturechain;
+    }
     last = s;
     drawn = alpha;
     emitted++;
@@ -307,13 +315,14 @@ static void check_refraction(void)
     /* No refraction this frame: the opaque phase leaves the pool alone. */
     refract_ready = 0;
     refract_face = &near;
-    emitted = refracted = 0;
+    batches = emitted = refracted = 0;
     pool.texturechain = &far;
     gold.texturechain = &gpool;
     R_DrawWaterSurfaces(WATER_PHASE_OPAQUE);
     assert(emitted == 1 && last == &gpool && drawn == 1 && pool.texturechain == &far);
     R_DrawWaterSurfaces(WATER_PHASE_TRANSLUCENT);
     assert(emitted == 3 && !refracted && fabsf(drawn - 0.4f) < 1e-6f && !pool.texturechain);
+    assert(batches == 2 && last == &near);
 
     for (oit = 0; oit <= 1; oit++) {
         /* The refracting face goes with the opaque liquids, the other

@@ -267,6 +267,9 @@ jobs:
       - name: SDL_GPU multi-draw runs
         run: python3 tools/test_rg_multidraw.py
 
+      - name: SDL_GPU vertex and index stream transfers
+        run: python3 tools/test_rg_stream.py
+
       - name: SDL_GPU device failure
         run: python3 tools/test_rg_device_loss.py
 

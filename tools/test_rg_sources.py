@@ -3929,11 +3929,9 @@ P6D_NEEDS_PP = (r"#\s*ifdef\s+USE_SDL_GPU\s*if\s*\(\s*R_GPU\s*\(\s*\)\s*&&\s*PP_
 
 
 def check_p6h(root):
-    """#340 P6h: RGF_RecordStage reuses a stage's last sampler resolution while
-    rg_bind_gen, the segment and the target are unchanged.  The memo is only as
-    good as its invalidation, so every writer of what RG_Res_ForDraw reads must
-    bump rg_bind_gen: pinned per function, and a scan of rg_resource.c fails
-    any function that writes that state and bumps nothing."""
+    """#340 P6h: guard the global invalidations of the sampler memo.
+    test_rg_record_stage.py exercises RG_BindTexture's per-stage dirty units
+    and the recorder's segment, target and program checks together."""
     rr, rf, rs, rd, ri = ("engine/h2shared/rg_resource.c", "engine/h2shared/rg_frame.c", "engine/h2shared/rg_shader.c",
                           "engine/h2shared/rg_device.c", "engine/h2shared/rg_internal.h")
     for rel in (rr, rf, rs, rd, ri):
@@ -3952,8 +3950,6 @@ def check_p6h(root):
 
     # Each writer, and what must hold of its bump.
     for rel, fn, piece, why in (
-            (rr, "RG_BindTexture", "if(rgt_units[unit][type]!=tex){rgt_units[unit][type]=tex;RG_BIND_CHANGED();}",
-             "a unit bound to another texture (and only then: the world rebinds the same one per chain)"),
             (rr, "RG_DeleteTextures", "RG_BIND_CHANGED();", "a texture deleted (its units are cleared)"),
             (rr, "RG_TexImage", "RG_BIND_CHANGED();", "a texture (re)defined: type, format, levels"),
             (rr, "RG_TexParameter", "RG_BIND_CHANGED();", "sampler state or the compare mode"),
@@ -3983,8 +3979,9 @@ def check_p6h(root):
     # RGT_Scratch's textures are compute scratch, never a unit's;
     # RG_Res_ForDraw's writes are its output; RG_BindImageTexture sets an
     # image unit, which no draw's sampler reads (a re-creation it causes is
-    # RGT_AddStorage's, which bumps).
-    exempt = {"RGT_Reset", "RGT_Sampler", "RGT_Scratch", "RG_Res_ForDraw", "RG_BindImageTexture"}
+    # RGT_AddStorage's, which bumps). RG_BindTexture changes only the named
+    # unit, exercised against both stages in test_rg_record_stage.py.
+    exempt = {"RGT_Reset", "RGT_Sampler", "RGT_Scratch", "RG_Res_ForDraw", "RG_BindImageTexture", "RG_BindTexture"}
     for m in re.finditer(r"^(?:static\s+)?[A-Za-z_][\w\s\*]*?\b(\w+)\s*\([^;{]*\)\s*\{", code, re.M):
         name = m.group(1)
         if name in exempt:
@@ -3996,15 +3993,11 @@ def check_p6h(root):
 
     rec = body(rf, "RGF_RecordStage")
     for piece, why in (
-            ("if(st->num_samplers&&!RGF_SamplersFromMemo(st,stage,out,&n))", "the memo is asked first"),
             ("unsignedlongnotes=rg_unhandled_calls;m->st=NULL;", "a resolution starts by dropping the memo"),
             ("if(rg_unhandled_calls==notes){m->st=st;m->gen=rg_bind_gen;m->segment=rgf_segment;m->tgt=rgf_tgt_serial;",
              "kept only when nothing was noted, keyed on all three")):
         if piece not in rec:
             fail("%s: RGF_RecordStage: %s (#340 P6h)" % (rf, why))
-    if ("if(m->st!=st||m->gen!=rg_bind_gen||m->segment!=rgf_segment||m->tgt!=rgf_tgt_serial)returnfalse;"
-            not in body(rf, "RGF_SamplersFromMemo")):
-        fail("%s: RGF_SamplersFromMemo must match the stage, generation, segment and target (#340 P6h)" % rf)
     if "rgf_tgt_serial++;" not in body(rf, "RGF_ResolveTarget"):
         fail("%s: RGF_ResolveTarget must bump the target serial the memo keys on (#340 P6h)" % rf)
 
@@ -5335,70 +5328,18 @@ def check_compute_backend(root):
     if b is not None and "if(!rgf_active)RGF_Submit();" not in squash(b):
         fail("%s: RG_Frame_ComputeEnd outside a frame must submit -- the boot-time LUT is otherwise "
              "never run (#340 P5a-2)" % rf)
-    # sync validation: the stream's indices from an INDEX-only buffer
-    b = body_named(root, rf, "RGF_CopyPass")
-    if b is not None:
-        s = squash(b)
-        if "RGF_EnsureBuffer(&rgf_vbuf,&rgf_vbuf_size,svb,SDL_GPU_BUFFERUSAGE_VERTEX)" not in s or \
-                "RGF_EnsureBuffer(&rgf_ibuf,&rgf_ibuf_size,svb,SDL_GPU_BUFFERUSAGE_INDEX)" not in s or \
-                "dst.buffer=rgf_ibuf;SDL_UploadToGPUBuffer(copy,&src,&dst,true);" not in s:
-            fail("%s: the stream must be a VERTEX-only buffer and its indices an INDEX-only copy, "
-                 "rgf_ibuf: SDL syncs a copy for the first usage alone (#340 P5a-2, sync validation)" % rf)
-        # the stream written in place (#340 per-draw cost): its transfer
-        # buffer is unmapped before anything in the pass, uploaded from when
-        # mapped, and staged in rgf_tbuf only on the CPU fallback
-        for piece, why in (
-                ("Uint32svb=(rgf_streamlen+15)&~15u;qbooleaninplace=(rgf_stream_mode==RGS_MAPPED);"
-                 "Uint32stream=inplace?0:svb;", "the stream is in rgf_tbuf only when it is not in place"),
-                ("Uint8*cpu=rgf_stream;", "the fallback arena's pointer is taken before the unmap clears it"),
-                ("rgf_runs_indirect=false;RGF_StreamUnmap();", "the stream's mapping ends before anything else"),
-                ("src.transfer_buffer=inplace?rgf_stbuf:rgf_tbuf;src.offset=0;dst.buffer=rgf_vbuf;",
-                 "an in-place stream uploads from its own transfer buffer"),
-                ("if(stream&&rgf_streamlen)memcpy(map,cpu,rgf_streamlen);",
-                 "only the CPU fallback is copied into rgf_tbuf")):
-            if piece not in s:
-                fail("%s: RGF_CopyPass: %s (#340 per-draw cost)" % (rf, why))
+    # test_rg_stream.py exercises actual copy ranges, usage flags, growth,
+    # fallback, cycling and unmapping. Keep the recorder lifecycle checks
+    # outside that harness: the two streams must always be spent together.
     for fn in ("RGF_ResetSegment", "RGF_CopyOnly"):
         b = body_named(root, rf, fn)
-        if b is not None and "RGF_StreamUnmap();rgf_streamlen=0;" not in squash(b):
-            fail("%s: %s must end the stream's mapping as it drops the stream (#340 per-draw cost)" % (rf, fn))
-    b = body_named(root, rf, "RGF_StreamAlloc")
-    if b is not None and ("if(rgf_stream_mode==RGS_NONE||need>rgf_streammax){if(rgf_stream_mode==RGS_CPU||rgf_stream_force_cpu||"
-                          "!RGF_StreamMap(rgf_streamlen,need))RGF_StreamToCpu(rgf_streamlen,need);}") not in squash(b):
-        fail("%s: RGF_StreamAlloc must map the stream at a segment's first allocation and on growth, falling "
-             "back to the CPU arena, and never leave CPU mode within a segment (#340 per-draw cost)" % rf)
-    b = body_named(root, rf, "RGF_StreamToCpu")
-    if b is not None and "if(rgf_stream_mode==RGS_MAPPED)SDL_UnmapGPUTransferBuffer(rg_dev,rgf_stbuf);" not in squash(b):
-        fail("%s: RGF_StreamToCpu must unmap a mapped stream it copies out (#340 per-draw cost)" % rf)
-    b = body_named(root, rf, "RGF_StreamMap")
-    if b is not None and "map=(Uint8*)SDL_MapGPUTransferBuffer(rg_dev,rgf_stbuf,true);" not in squash(b):
-        fail("%s: RGF_StreamMap must map the reused transfer buffer cycled: an earlier segment's copy may "
-             "still read it (#340 per-draw cost)" % rf)
+        if b is not None and "RGF_ResetStreams();" not in squash(b):
+            fail("%s: %s must discard both streams with the segment (#340, #1876)" % (rf, fn))
+    b = body_named(root, rf, "RG_Frame_Shutdown")
     if b is not None:
-        sm = squash(b)
-        for piece, why in (
-                ("map=(Uint8*)SDL_MapGPUTransferBuffer(rg_dev,nb,false);", "a brand-new buffer is mapped uncycled"),
-                ("if(keep&&rgf_stream)memcpy(map,rgf_stream,keep);", "growing keeps the bytes already written"),
-                ("if(rgf_stream_mode==RGS_MAPPED)SDL_UnmapGPUTransferBuffer(rg_dev,rgf_stbuf);"
-                 "SDL_ReleaseGPUTransferBuffer(rg_dev,rgf_stbuf);", "the old buffer is unmapped before its release")):
-            if piece not in sm:
-                fail("%s: RGF_StreamMap: %s (#340 per-draw cost)" % (rf, why))
-    b = body_named(root, rf, "RGF_StreamUnmap")
-    if b is not None and squash(b) != ("{if(rgf_stream_mode==RGS_MAPPED)SDL_UnmapGPUTransferBuffer(rg_dev,rgf_stbuf);"
-                                       "rgf_stream=NULL;rgf_streammax=0;rgf_stream_mode=RGS_NONE;"):
-        fail("%s: RGF_StreamUnmap must unmap a mapped stream and leave no pointer, room or mode behind "
-             "(#340 per-draw cost)" % rf)
-    b = body_named(root, rf, "RGF_StreamToCpu")
-    if b is not None and "if(keep&&old&&rgf_stream_mode==RGS_MAPPED)memcpy(rgf_stream_cpu,old,keep);" not in squash(b):
-        fail("%s: RGF_StreamToCpu must copy out of a mapping only: when the arena itself grows, realloc has "
-             "moved the bytes and freed the old block (#340 per-draw cost)" % rf)
-    b = body_named(root, rf, "RGF_StreamAlloc")
-    if b is not None and "if(rgf_stream_mode==RGS_NONE&&rgf_streamlen)Sys_Error(" not in squash(b):
-        fail("%s: RGF_StreamAlloc must refuse an allocation between a segment's copy pass and its reset "
-             "(#340 per-draw cost)" % rf)
-    code_rf = (root / rf).read_text(errors="replace")
-    if not re.search(r"RGF_StreamUnmap \(\);\s*if \(rgf_stbuf\)\s*SDL_ReleaseGPUTransferBuffer \(rg_dev, rgf_stbuf\);", code_rf):
-        fail("%s: shutdown must unmap the stream before releasing its transfer buffer (#340 per-draw cost)" % rf)
+        for stream in ("rgf_vertices", "rgf_indices"):
+            if "RGF_FreeStream(&%s);" % stream not in squash(b):
+                fail("%s: shutdown must unmap and release %s (#340, #1876)" % (rf, stream))
     b = body_named(root, rf, "RGF_Replay")
     if b is not None and "(d->indexed==RGD_BUFFER||d->indexed==RGD_INDIRECT)?d->ib:rgf_ibuf;" not in squash(b):
         fail("%s: RGF_Replay must draw the stream's indices from rgf_ibuf, a buffer draw's and an indirect "

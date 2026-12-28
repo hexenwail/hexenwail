@@ -3,11 +3,11 @@
  * GL takes a draw the moment it is issued; SDL_GPU wants copies (stream data,
  * texture uploads) in a copy pass and draws in a render pass, and no copy
  * inside a render pass.  So draws are recorded, not issued: each carries its
- * pipeline, its vertex/index bytes (copied into a stream arena), its
+ * pipeline, its vertex/index bytes (copied into separate streams), its
  * texture+sampler bindings, its uniform snapshot, viewport and scissor.  A
  * SEGMENT is a run of them into one render target; ending it does
  *
- *   1. one copy pass: the segment's stream arena into the stream buffer,
+ *   1. one copy pass: the segment's streams into their GPU buffers,
  *      every queued texture upload (rg_resource.c), the quad index buffer
  *      the first time;
  *   2. one render pass on the segment's render target, replaying the draws
@@ -175,7 +175,7 @@ typedef struct {
 /* Where a draw's indices come from. */
 enum {
 	RGD_ARRAYS,		/* none */
-	RGD_STREAM,		/* 16-bit, in the stream arena at ib_ofs */
+	RGD_STREAM,		/* 16-bit, in the index stream at ib_ofs */
 	RGD_QUADS,		/* 16-bit, the static quad buffer */
 	RGD_BUFFER,		/* the VAO's element buffer, ib_size wide (#340 P2d) */
 	RGD_INDIRECT		/* the VAO's element buffer, the count and first index
@@ -190,7 +190,7 @@ enum {
 typedef struct {
 	SDL_GPUGraphicsPipeline		*pipe;
 	Uint8				nvb;		/* vertex buffer slots */
-	Uint32				ib_ofs;		/* RGD_STREAM: stream arena */
+	Uint32				ib_ofs;		/* RGD_STREAM: index stream */
 	Uint8				indexed;	/* RGD_* */
 	SDL_GPUBuffer			*ib;		/* RGD_BUFFER */
 	SDL_GPUIndexElementSize		ib_size;
@@ -267,22 +267,21 @@ static qboolean			rgf_tgt_ok, rgf_tgt_dirty = true;
 /* Recording */
 static rgdraw_t			*rgf_draws;
 static int			rgf_numdraws, rgf_maxdraws;
-/* The open segment's vertex + index bytes.  Written in place: rgf_stream
- * points into rgf_stbuf, an upload transfer buffer mapped (cycled) at the
- * segment's first allocation and unmapped before its copy pass, which
- * uploads from it.  So each byte is written once by the CPU; copying a CPU
- * arena into the transfer buffer at the copy pass was a second memcpy of
- * ~1.3 MB a segment (#340 per-draw cost).  When the transfer buffer cannot
- * be made or mapped, the stream falls back to the CPU arena (rgf_stream_cpu)
- * and the copy pass stages it in rgf_tbuf, as before. */
-static Uint8			*rgf_stream;
-static Uint32			rgf_streamlen, rgf_streammax;
+/* Write directly into a cycled upload buffer, mapped on the first allocation
+ * of each segment.  Only a stream that cannot map falls back to a CPU arena
+ * staged in rgf_tbuf.  Keep the two independent: a few fans must not cause
+ * megabytes of vertex data to be uploaded again as indices (#1876). */
 enum { RGS_NONE, RGS_MAPPED, RGS_CPU };
-static int			rgf_stream_mode;	/* this segment's: RGS_* */
-static SDL_GPUTransferBuffer	*rgf_stbuf;
-static Uint32			rgf_stbuf_size;
-static Uint8			*rgf_stream_cpu;	/* the fallback arena */
-static Uint32			rgf_stream_cpumax;
+typedef struct {
+	Uint8			*data;
+	Uint32			len, capacity;
+	int			mode;
+	SDL_GPUTransferBuffer	*transfer;
+	Uint32			transfer_size;
+	Uint8			*cpu;
+	Uint32			cpu_size;
+} rgstream_t;
+static rgstream_t		rgf_vertices, rgf_indices;
 static qboolean			rgf_stream_force_cpu;	/* -gpustreamcpu: test the fallback */
 static Uint8			*rgf_uarena;	/* uniform snapshots */
 static Uint32			rgf_ulen, rgf_umax;
@@ -290,14 +289,12 @@ static Uint32			rgf_ulen, rgf_umax;
 /* GPU-side */
 static SDL_GPUBuffer		*rgf_vbuf;	/* the stream, vertex usage */
 static Uint32			rgf_vbuf_size;
-/* The stream again, index usage, for the draws whose indices are in it.
- * One buffer with both usages is read as indices after a copy SDL syncs
+/* One buffer with both usages is read as indices after a copy SDL syncs
  * for vertex reads alone: SDL's Vulkan backend returns a buffer to the first
  * of its usages after each write, and syncval reports every such draw as a
  * read-after-write hazard (#340 P5a-2). */
 static SDL_GPUBuffer		*rgf_ibuf;
 static Uint32			rgf_ibuf_size;
-static qboolean			rgf_stream_indices;	/* the open segment has RGD_STREAM draws */
 static SDL_GPUBuffer		*rgf_quadbuf;	/* static quad indices */
 static qboolean			rgf_quad_uploaded;
 /* RG_SSBO_STANDIN_BYTES of zeros, for a storage slot with nothing bound */
@@ -586,113 +583,122 @@ static void *RGF_Grow (void *p, Uint32 *max, Uint32 need, const char *what)
 	return p;
 }
 
-/* The stream to the CPU arena, keeping the `keep` bytes already written. */
-static void RGF_StreamToCpu (Uint32 keep, Uint32 need)
+/* End a mapping before the copy pass (returning its source), on growth,
+ * or when discarding a segment.  Offsets remain live until reset. */
+static SDL_GPUTransferBuffer *RGF_StreamUnmap (rgstream_t *s)
 {
-	Uint8	*old = rgf_stream;
+	SDL_GPUTransferBuffer	*src = s->mode == RGS_MAPPED ? s->transfer : NULL;
 
-	rgf_stream_cpu = (Uint8 *) RGF_Grow (rgf_stream_cpu, &rgf_stream_cpumax, need, "stream arena");
-	/* Copy out of a mapping only: growing the arena itself, realloc has
-	 * moved the bytes and freed `old` already. */
-	if (keep && old && rgf_stream_mode == RGS_MAPPED)
-		memcpy (rgf_stream_cpu, old, keep);
-	/* a mapped stream that could not grow: its bytes are copied out */
-	if (rgf_stream_mode == RGS_MAPPED)
-		SDL_UnmapGPUTransferBuffer (rg_dev, rgf_stbuf);
-	rgf_stream = rgf_stream_cpu;
-	rgf_streammax = rgf_stream_cpumax;
-	rgf_stream_mode = RGS_CPU;
+	if (src)
+		SDL_UnmapGPUTransferBuffer (rg_dev, src);
+	s->data = NULL;
+	s->capacity = 0;
+	s->mode = RGS_NONE;
+	return src;
 }
 
-/* A mapped upload transfer buffer of at least `need` bytes for the stream,
- * keeping the `keep` bytes already written; false when none could be had
- * (the caller falls back to the CPU arena).  A larger buffer replaces the
- * old one for good, so a map settles at its largest segment. */
-static qboolean RGF_StreamMap (Uint32 keep, Uint32 need)
+static void RGF_ResetStreams (void)
+{
+	RGF_StreamUnmap (&rgf_vertices);
+	RGF_StreamUnmap (&rgf_indices);
+	rgf_vertices.len = rgf_indices.len = 0;
+}
+
+static void RGF_FreeStream (rgstream_t *s)
+{
+	RGF_StreamUnmap (s);
+	if (s->transfer)
+		SDL_ReleaseGPUTransferBuffer (rg_dev, s->transfer);
+	free (s->cpu);
+	SDL_zero (*s);
+}
+
+static void RGF_StreamToCpu (rgstream_t *s, Uint32 need)
+{
+	s->cpu = (Uint8 *) RGF_Grow (s->cpu, &s->cpu_size, need, "stream arena");
+	/* When already on the CPU, realloc itself preserved the bytes. */
+	if (s->mode == RGS_MAPPED)
+	{
+		memcpy (s->cpu, s->data, s->len);
+		RGF_StreamUnmap (s);
+	}
+	s->data = s->cpu;
+	s->capacity = s->cpu_size;
+	s->mode = RGS_CPU;
+}
+
+/* A failed growth leaves the old mapping intact for RGF_StreamToCpu. */
+static qboolean RGF_StreamMap (rgstream_t *s, Uint32 need)
 {
 	SDL_GPUTransferBufferCreateInfo	ci;
 	SDL_GPUTransferBuffer		*nb;
 	Uint8				*map;
-	Uint32				n;
+	Uint32				n = s->transfer_size;
 
-	if (rgf_stbuf && need <= rgf_stbuf_size)
+	if (s->transfer && need <= n)
 	{
 		/* cycle: an earlier segment's copy may still read the old bytes */
-		map = (Uint8 *) SDL_MapGPUTransferBuffer (rg_dev, rgf_stbuf, true);
+		map = (Uint8 *) SDL_MapGPUTransferBuffer (rg_dev, s->transfer, true);
 		if (!map)
 			return false;
-		rgf_stream = map;
-		rgf_streammax = rgf_stbuf_size;
-		rgf_stream_mode = RGS_MAPPED;
-		return true;
 	}
-	n = rgf_stbuf_size ? rgf_stbuf_size : 1u << 20;
-	while (n < need)
+	else
 	{
-		if (n > 0x7FFFFFFFu)
+		if (!n)
+			n = s == &rgf_vertices ? 1u << 20 : 4096u;
+		while (n < need)
+			n *= 2;
+		SDL_zero (ci);
+		ci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		ci.size = n;
+		nb = SDL_CreateGPUTransferBuffer (rg_dev, &ci);
+		if (!nb)
 			return false;
-		n *= 2;
+		map = (Uint8 *) SDL_MapGPUTransferBuffer (rg_dev, nb, false);
+		if (!map)
+		{
+			SDL_ReleaseGPUTransferBuffer (rg_dev, nb);
+			return false;
+		}
+		if (s->len)
+			memcpy (map, s->data, s->len);
+		if (s->transfer)
+		{
+			RGF_StreamUnmap (s);
+			SDL_ReleaseGPUTransferBuffer (rg_dev, s->transfer);
+		}
+		s->transfer = nb;
+		s->transfer_size = n;
 	}
-	SDL_zero (ci);
-	ci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-	ci.size = n;
-	nb = SDL_CreateGPUTransferBuffer (rg_dev, &ci);
-	if (!nb)
-		return false;
-	map = (Uint8 *) SDL_MapGPUTransferBuffer (rg_dev, nb, false);
-	if (!map)
-	{
-		SDL_ReleaseGPUTransferBuffer (rg_dev, nb);
-		return false;
-	}
-	if (keep && rgf_stream)
-		memcpy (map, rgf_stream, keep);
-	if (rgf_stbuf)
-	{
-		/* nothing has read this segment's mapping; SDL defers the release
-		 * past any earlier segment's copy still in flight */
-		if (rgf_stream_mode == RGS_MAPPED)
-			SDL_UnmapGPUTransferBuffer (rg_dev, rgf_stbuf);
-		SDL_ReleaseGPUTransferBuffer (rg_dev, rgf_stbuf);
-	}
-	rgf_stbuf = nb;
-	rgf_stbuf_size = n;
-	rgf_stream = map;
-	rgf_streammax = n;
-	rgf_stream_mode = RGS_MAPPED;
+	s->data = map;
+	s->capacity = n;
+	s->mode = RGS_MAPPED;
 	return true;
 }
 
-/* The stream's mapping ends: before the copy pass that reads it, and
- * whenever a segment's stream is dropped. */
-static void RGF_StreamUnmap (void)
+static Uint32 RGF_StreamAligned (Uint32 len)
 {
-	if (rgf_stream_mode == RGS_MAPPED)
-		SDL_UnmapGPUTransferBuffer (rg_dev, rgf_stbuf);
-	rgf_stream = NULL;
-	rgf_streammax = 0;
-	rgf_stream_mode = RGS_NONE;
+	return (len + RG_STREAM_ALIGN - 1) & ~(Uint32)(RG_STREAM_ALIGN - 1);
 }
 
 /* Reserve `len` bytes of stream, 16-byte aligned; the offset. */
-static Uint32 RGF_StreamAlloc (Uint32 len)
+static Uint32 RGF_StreamAlloc (rgstream_t *s, Uint64 len)
 {
-	Uint32	ofs = (rgf_streamlen + RG_STREAM_ALIGN - 1) & ~(Uint32)(RG_STREAM_ALIGN - 1);
-	Uint32	need = ofs + len;
+	Uint32	ofs = RGF_StreamAligned (s->len), need;
 
-	if (need < ofs)
-		Sys_Error ("SDL_GPU: the stream arena would pass 4 GB");
-	/* The stream's bytes live in its mapping or arena from the segment's
-	 * first allocation to its reset; an allocation after the copy pass
-	 * and before the reset would have nowhere to keep them from. */
-	if (rgf_stream_mode == RGS_NONE && rgf_streamlen)
+	/* Largest power of two the transfer and destination sizes can hold.
+	 * Check before narrowing the payload or doubling either allocation. */
+	if (len > (1u << 31) - ofs)
+		Sys_Error ("SDL_GPU: the stream arena would pass 2 GB");
+	need = ofs + (Uint32) len;
+	if (s->mode == RGS_NONE && s->len)
 		Sys_Error ("SDL_GPU: stream allocated between a segment's copy pass and its reset");
-	if (rgf_stream_mode == RGS_NONE || need > rgf_streammax)
+	if (s->mode == RGS_NONE || need > s->capacity)
 	{
-		if (rgf_stream_mode == RGS_CPU || rgf_stream_force_cpu || !RGF_StreamMap (rgf_streamlen, need))
-			RGF_StreamToCpu (rgf_streamlen, need);
+		if (s->mode == RGS_CPU || rgf_stream_force_cpu || !RGF_StreamMap (s, need))
+			RGF_StreamToCpu (s, need);
 	}
-	rgf_streamlen = need;
+	s->len = need;
 	return ofs;
 }
 
@@ -938,81 +944,75 @@ static qboolean RGF_StandinExpected (const rgstage_t *st, const rgssbo_t *sb)
 	}
 }
 
-/* A stage's last sampler resolution (#340 P6h).  RG_Res_ForDraw per
- * sampler per draw was the largest piece of -gpu's per-draw cost (18% of a
- * courtyard profile), and runs of draws resolve the same stage to the same
- * bindings.  Reused only while everything the resolution read is unchanged:
- * rg_bind_gen (unit bindings, texture objects, definitions and sampler
- * state, placeholders, program sampler units), the segment (RG_Res_ForDraw
- * marks each texture read in it, which the memo's first resolution did for
- * this segment) and the target (a texture the target holds resolves to a
- * placeholder).  Never kept when the resolution noted something: each such
- * draw is counted. */
+/* Each graphics stage consumes its own dirty units: resolving a vertex
+ * sampler must not hide a change from the fragment stage. Other binding
+ * changes, a different stage, a new segment (texture read stamps) or a
+ * new target (feedback hazards) require a complete resolution. */
 typedef struct {
 	const rgstage_t			*st;
 	unsigned int			gen, segment, tgt;
-	int				n;
 	SDL_GPUTextureSamplerBinding	b[RG_MAX_STAGE_SAMPLERS];
 } rgf_smemo_t;
 static rgf_smemo_t	rgf_smemo[RPROG_MAX_STAGES];
 static unsigned long	rgf_smemo_hits, rgf_smemo_misses;
-
-static qboolean RGF_SamplersFromMemo (const rgstage_t *st, int stage, SDL_GPUTextureSamplerBinding *out, int *n)
-{
-	const rgf_smemo_t	*m = &rgf_smemo[stage];
-
-	if (m->st != st || m->gen != rg_bind_gen || m->segment != rgf_segment || m->tgt != rgf_tgt_serial)
-		return false;
-	memcpy (out, m->b, (size_t) m->n * sizeof(*out));
-	*n = m->n;
-	rgf_smemo_hits++;
-	return true;
-}
 
 /* False when the stage cannot be bound whole: the draw is dropped. */
 static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 {
 	const rgstage_t	*st = &prog->stage[stage];
 	SDL_GPUTextureSamplerBinding *out = (stage == RPROG_STAGE_VERTEX) ? d->vs : d->fs;
-	int		i, n = 0;
+	int		i;
 
-	if (st->num_samplers && !RGF_SamplersFromMemo (st, stage, out, &n))
+	if (st->num_samplers)
 	{
 		rgf_smemo_t	*m = &rgf_smemo[stage];
-		unsigned long	notes = rg_unhandled_calls;
+		Uint32		dirty = rg_unit_dirty[stage];
 
-		m->st = NULL;
-		rgf_smemo_misses++;
-		for (i = 0; i < st->num_samplers; i++)
+		if (m->st != st || m->gen != rg_bind_gen || m->segment != rgf_segment || m->tgt != rgf_tgt_serial)
+			dirty = ~(Uint32) 0;
+		if (!dirty)
+			rgf_smemo_hits++;
+		else
 		{
-			const rgsampler_t *s = &st->samplers[i];
+			unsigned long	notes = rg_unhandled_calls;
 
-			if (s->ms)
+			/* Patch in place, but never reuse a partial or noted result. */
+			m->st = NULL;
+			rg_unit_dirty[stage] = 0;
+			rgf_smemo_misses++;
+			for (i = 0; i < st->num_samplers; i++)
 			{
-				RG_NoteUnhandled ("multisample sampler (SDL_GPU samples none; P6) -- draw dropped");
-				return false;
+				const rgsampler_t *s = &st->samplers[i];
+
+				if (s->ms)
+				{
+					RG_NoteUnhandled ("multisample sampler (SDL_GPU samples none; P6) -- draw dropped");
+					return false;
+				}
+				if (s->unit == RG_UNIT_NONE)
+					RG_NoteUnhandled ("sampler with no GL unit mapping (bound to a placeholder)");
+				else if (!(dirty & (1u << s->unit)))
+					continue;
+				if (!RG_Res_ForDraw (s->unit, (rg_textype_t) s->type, (rg_sampclass_t) s->sclass,
+						     s->shadow, &m->b[s->binding]))
+					return false;
 			}
-			if (s->unit == RG_UNIT_NONE)
-				RG_NoteUnhandled ("sampler with no GL unit mapping (bound to a placeholder)");
-			if (!RG_Res_ForDraw (s->unit, (rg_textype_t) s->type, (rg_sampclass_t) s->sclass,
-					     s->shadow, &out[s->binding]))
-				return false;
-			n = q_max (n, s->binding + 1);
+			if (rg_unhandled_calls == notes)
+			{
+				m->st = st;
+				m->gen = rg_bind_gen;
+				m->segment = rgf_segment;
+				m->tgt = rgf_tgt_serial;
+			}
 		}
-		if (rg_unhandled_calls == notes)
-		{
-			m->st = st;
-			m->gen = rg_bind_gen;
-			m->segment = rgf_segment;
-			m->tgt = rgf_tgt_serial;
-			m->n = n;
-			memcpy (m->b, out, (size_t) n * sizeof(*out));
-		}
+		/* Reflection guarantees dense slots. Each draw owns its complete
+		 * snapshot, including for replay after a descriptor split. */
+		memcpy (out, m->b, (size_t) st->num_samplers * sizeof(*out));
 	}
 	if (stage == RPROG_STAGE_VERTEX)
-		d->nvs = n;
+		d->nvs = st->num_samplers;
 	else
-		d->nfs = n;
+		d->nfs = st->num_samplers;
 
 	/* Read-only storage textures (#340 P7c), slots 0..n-1 after the
 	 * samplers (RG_CheckStage made `binding` the slot): the texture on the
@@ -1251,8 +1251,8 @@ void RG_DrawImm (GLenum mode, const void *verts, int count, int stride)
 
 	d->nvb = 1;
 	d->vb[0] = NULL;
-	d->vb_ofs[0] = RGF_StreamAlloc ((Uint32)count * stride);
-	memcpy (rgf_stream + d->vb_ofs[0], verts, (size_t)count * stride);
+	d->vb_ofs[0] = RGF_StreamAlloc (&rgf_vertices, (Uint64)count * stride);
+	memcpy (rgf_vertices.data + d->vb_ofs[0], verts, (size_t)count * stride);
 	d->indexed = indexed;
 	d->ib_size = SDL_GPU_INDEXELEMENTSIZE_16BIT;
 	d->count = (indexed != RGD_ARRAYS) ? nidx : (Uint32)count;
@@ -1260,9 +1260,8 @@ void RG_DrawImm (GLenum mode, const void *verts, int count, int stride)
 	{
 		Uint16	*ix;
 
-		rgf_stream_indices = true;
-		d->ib_ofs = RGF_StreamAlloc (nidx * sizeof(Uint16));
-		ix = (Uint16 *)(rgf_stream + d->ib_ofs);
+		d->ib_ofs = RGF_StreamAlloc (&rgf_indices, nidx * sizeof(Uint16));
+		ix = (Uint16 *)(rgf_indices.data + d->ib_ofs);
 		if (mode == GL_LINE_LOOP)
 		{
 			for (i = 0; i < count; i++)
@@ -1297,9 +1296,9 @@ static Uint32 RGF_ConstRecord (const rgvinput_t *in, Uint32 instances)
 	if (instances == 1 && rgf_const_segment == rgf_segment && rgf_const_n == in->nconst &&
 	    !memcmp (rgf_const_vals, in->consts, rec))
 		return rgf_const_ofs;
-	ofs = RGF_StreamAlloc (rec * instances);
+	ofs = RGF_StreamAlloc (&rgf_vertices, (Uint64)rec * instances);
 	for (i = 0; i < instances; i++)
-		memcpy (rgf_stream + ofs + i * rec, in->consts, rec);
+		memcpy (rgf_vertices.data + ofs + i * rec, in->consts, rec);
 	if (instances == 1)
 	{
 		rgf_const_ofs = ofs;
@@ -1599,7 +1598,7 @@ static qboolean RGF_EnsureBuffer (SDL_GPUBuffer **buf, Uint32 *size, Uint32 need
 				  SDL_GPUBufferUsageFlags usage)
 {
 	SDL_GPUBufferCreateInfo	ci;
-	Uint32			n = *size ? *size : (usage == SDL_GPU_BUFFERUSAGE_INDIRECT ? 4096u : 1u << 20);
+	Uint32			n = *size ? *size : (usage == SDL_GPU_BUFFERUSAGE_VERTEX ? 1u << 20 : 4096u);
 
 	if (*buf && need <= *size)
 		return true;
@@ -1616,7 +1615,7 @@ static qboolean RGF_EnsureBuffer (SDL_GPUBuffer **buf, Uint32 *size, Uint32 need
 	return *buf != NULL;
 }
 
-static SDL_GPUTransferBuffer *RGF_Transfer (Uint32 need)
+static SDL_GPUTransferBuffer *RGF_Transfer (Uint64 need)
 {
 	SDL_GPUTransferBufferCreateInfo	ci;
 	unsigned int			shift = RGF_UPLOAD_SHIFT;
@@ -1709,43 +1708,43 @@ static qboolean RGF_DescRoom (Uint32 samplers, Uint32 views)
 	return RGF_DescFits (samplers, views);
 }
 
-/* The copy pass: stream, quad indices (once), texture uploads. */
+/* The copy pass: streams, quad indices (once), texture uploads. */
 static qboolean RGF_CopyPass (void)
 {
-	/* svb: the stream's size in rgf_vbuf; stream: its bytes in rgf_tbuf,
-	 * only when it fell back to the CPU arena (RGF_StreamAlloc) */
-	Uint32			svb = (rgf_streamlen + 15) & ~15u;
-	qboolean		inplace = (rgf_stream_mode == RGS_MAPPED);
-	Uint32			stream = inplace ? 0 : svb;
+	/* Unmap both before any failure exit. Only CPU fallbacks occupy the
+	 * front of rgf_tbuf, vertices first if both streams need staging. */
+	SDL_GPUTransferBuffer	*vsrc = RGF_StreamUnmap (&rgf_vertices);
+	SDL_GPUTransferBuffer	*isrc = RGF_StreamUnmap (&rgf_indices);
+	Uint32			svb = RGF_StreamAligned (rgf_vertices.len);
+	Uint32			sib = RGF_StreamAligned (rgf_indices.len);
+	Uint32			vstage = vsrc ? 0 : svb;
+	Uint32			istage = isrc ? 0 : sib;
+	Uint32			stream;
 	Uint32			quad = rgf_quad_uploaded ? 0 : RG_QUAD_INDICES * sizeof(Uint16);
 	Uint32			ssbo = (rgf_ssbo_uploaded || !rgf_ssbo) ? 0 : RG_SSBO_STANDIN_BYTES;
 	Uint32			tex = RG_Res_PendingBytes ();
 	Uint32			bufs = RG_Buf_PendingBytes ();
 	Uint32			runs = (Uint32) rgf_numruns * RGF_RUN_CMD_BYTES;
-	Uint32			total = stream + quad + ssbo + tex + bufs + runs;
+	Uint64			total = (Uint64)vstage + istage + quad + ssbo + tex + bufs + runs;
 	SDL_GPUTransferBuffer	*rgf_tbuf;
 	Uint8			*map;
-	Uint8			*cpu = rgf_stream;
 	SDL_GPUCopyPass		*copy;
 	SDL_GPUTransferBufferLocation src;
 	SDL_GPUBufferRegion	dst;
 
 	rgf_runs_indirect = false;
-	/* the GPU reads the stream's transfer buffer in this pass: unmap it
-	 * first, whatever happens below */
-	RGF_StreamUnmap ();
-	if (!total && !svb)
+	if (!total && !svb && !sib)
 		return true;
 	rgf_tbuf = total ? RGF_Transfer (total) : NULL;
 	if (total && !rgf_tbuf)
 		return false;
+	stream = vstage + istage;
 	/* Not fatal: without it the runs are drawn one call each. */
 	if (runs && !RGF_EnsureBuffer (&rgf_runbuf, &rgf_runbuf_size, runs, SDL_GPU_BUFFERUSAGE_INDIRECT))
 		runs = 0;
 	if (svb && !RGF_EnsureBuffer (&rgf_vbuf, &rgf_vbuf_size, svb, SDL_GPU_BUFFERUSAGE_VERTEX))
 		return false;
-	if (svb && rgf_stream_indices &&
-	    !RGF_EnsureBuffer (&rgf_ibuf, &rgf_ibuf_size, svb, SDL_GPU_BUFFERUSAGE_INDEX))
+	if (sib && !RGF_EnsureBuffer (&rgf_ibuf, &rgf_ibuf_size, sib, SDL_GPU_BUFFERUSAGE_INDEX))
 		return false;
 	if (quad && !rgf_quadbuf)
 	{
@@ -1760,8 +1759,10 @@ static qboolean RGF_CopyPass (void)
 		RGF_Warn ("SDL_GPU: cannot map the transfer buffer (%s)\n", SDL_GetError ());
 		return false;
 	}
-	if (stream && rgf_streamlen)
-		memcpy (map, cpu, rgf_streamlen);
+	if (vstage)
+		memcpy (map, rgf_vertices.cpu, rgf_vertices.len);
+	if (istage)
+		memcpy (map + vstage, rgf_indices.cpu, rgf_indices.len);
 	if (quad)
 	{
 		Uint16	*ix = (Uint16 *)(map + stream);
@@ -1807,18 +1808,22 @@ static qboolean RGF_CopyPass (void)
 	RG_Frame_CountCopyPass ();
 	if (svb)
 	{
-		src.transfer_buffer = inplace ? rgf_stbuf : rgf_tbuf;
+		src.transfer_buffer = vsrc ? vsrc : rgf_tbuf;
 		src.offset = 0;
 		dst.buffer = rgf_vbuf;
 		dst.offset = 0;
 		dst.size = svb;
 		/* cycle: an earlier segment's draws still read the old contents */
 		SDL_UploadToGPUBuffer (copy, &src, &dst, true);
-		if (rgf_stream_indices)
-		{
-			dst.buffer = rgf_ibuf;
-			SDL_UploadToGPUBuffer (copy, &src, &dst, true);
-		}
+	}
+	if (sib)
+	{
+		src.transfer_buffer = isrc ? isrc : rgf_tbuf;
+		src.offset = isrc ? 0 : vstage;
+		dst.buffer = rgf_ibuf;
+		dst.offset = 0;
+		dst.size = sib;
+		SDL_UploadToGPUBuffer (copy, &src, &dst, true);
 	}
 	if (quad)
 	{
@@ -2128,9 +2133,7 @@ static void RGF_ResetSegment (void)
 {
 	rgf_numdraws = 0;
 	rgf_numruns = 0;
-	RGF_StreamUnmap ();
-	rgf_streamlen = 0;
-	rgf_stream_indices = false;
+	RGF_ResetStreams ();
 	rgf_ulen = 0;
 	rgf_segment++;
 }
@@ -2248,7 +2251,7 @@ static void RGF_EndSegment (void)
 		rgf_clear_mask = 0;
 		rgf_clear_cbits = 0;
 	}
-	rgf_frame_stream += rgf_streamlen;
+	rgf_frame_stream += rgf_vertices.len + rgf_indices.len;
 	RGF_ResetSegment ();
 	rgf_frame_seg_ns += SDL_GetTicksNS () - t0;
 }
@@ -2763,10 +2766,8 @@ static qboolean RGF_CopyOnly (void)
 	RG_Res_ClearPlaceholders (rgf_cmd);
 	/* The stream is the draws', and there are none; what it held went out
 	 * in that pass, so it starts again. */
-	rgf_frame_stream += rgf_streamlen;
-	RGF_StreamUnmap ();
-	rgf_streamlen = 0;
-	rgf_stream_indices = false;
+	rgf_frame_stream += rgf_vertices.len + rgf_indices.len;
+	RGF_ResetStreams ();
 	return ok;
 }
 
@@ -3271,10 +3272,8 @@ void RG_Frame_Shutdown (void)
 			rgf_uploads[i] = NULL;
 		}
 	}
-	RGF_StreamUnmap ();
-	if (rgf_stbuf)	SDL_ReleaseGPUTransferBuffer (rg_dev, rgf_stbuf);
-	rgf_stbuf = NULL;
-	rgf_stbuf_size = 0;
+	RGF_FreeStream (&rgf_vertices);
+	RGF_FreeStream (&rgf_indices);
 	if (rgf_color)	SDL_ReleaseGPUTexture (rg_dev, rgf_color);
 	if (rgf_depth)	SDL_ReleaseGPUTexture (rg_dev, rgf_depth);
 	rgf_vbuf = rgf_quadbuf = NULL;
@@ -3282,10 +3281,9 @@ void RG_Frame_Shutdown (void)
 	rgf_vbuf_size = 0;
 	rgf_tw = rgf_th = 0;
 	free (rgf_draws); rgf_draws = NULL;
-	free (rgf_stream_cpu); rgf_stream_cpu = NULL; rgf_stream_cpumax = 0;
 	free (rgf_uarena); rgf_uarena = NULL;
 	rgf_numdraws = rgf_maxdraws = 0;
-	rgf_streamlen = rgf_streammax = rgf_ulen = rgf_umax = 0;
+	rgf_ulen = rgf_umax = 0;
 }
 
 void RG_Frame_Status (void)

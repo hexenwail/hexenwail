@@ -420,6 +420,50 @@ static void check_instance_order (void)
 	assert (draw[0].blend == 0.75f && draw[1].blend == 0.5f && draw[2].blend == 1);
 }
 
+static void check_masked_state (void)
+{
+	static qmodel_t tree;
+	entity_t e = {0};
+	alias_draw_t state;
+
+	tree.flags = EF_HOLEY;
+	e.model = &tree;
+	r_alphatocoverage.integer = 1;
+	assert (R_MaskedAliasState (&e, &state));
+	assert (state.coverage && state.restore_coverage && !state.no_depth);
+	assert (state.threshold == 0.666f && state.force_opaque == 1);
+	e.alpha = 128;
+	assert (!R_MaskedAliasState (&e, &state));
+	e.alpha = 255;
+	assert (R_MaskedAliasState (&e, &state));
+	/* Same model after a replacement skin resolves, or an entity
+	 * requesting translucency next to a solid instance of that model. */
+	tree.skin_soft_alpha = true;
+	assert (!R_MaskedAliasState (&e, &state));
+	tree.skin_soft_alpha = false;
+	e.drawflags = DRF_TRANSLUCENT;
+	assert (!R_MaskedAliasState (&e, &state));
+	r_alphatocoverage.integer = 0;
+}
+
+static void check_masked_poses (void)
+{
+	alias_gpu_mesh_t mesh = {.numposes = 3, .poseverts = 17};
+	alias_instance_t v;
+
+	/* A zero blend also selects the OLD pose's normal, not merely its
+	 * position. Neither endpoint should perform interpolated lighting. */
+	R_MaskedPose (&v, &mesh, 1, 2, 0);
+	assert (v.pose0 == 17 && v.pose1 == 17 && v.blend == 0);
+	R_MaskedPose (&v, &mesh, 1, 2, 0.25f);
+	assert (v.pose0 == 34 && v.pose1 == 17 && v.blend == 0.25f);
+	R_MaskedPose (&v, &mesh, 1, 2, 1);
+	assert (v.pose0 == 34 && v.pose1 == 34 && v.blend == 0);
+	/* Stale previous pose after a model change. */
+	R_MaskedPose (&v, &mesh, 3, 1, 0.5f);
+	assert (v.pose0 == 17 && v.pose1 == 17 && v.blend == 0);
+}
+
 static void check_box_culling (void)
 {
 	vec3_t mins = {-8, -3, 2}, maxs = {1, 7, 13};
@@ -452,6 +496,8 @@ int main (void)
 	model.path_id = replacement.path_id = 1;
 	check_box_culling ();
 	check_instance_order ();
+	check_masked_state ();
+	check_masked_poses ();
 	check_quake_models ();
 	check_timing ();
 	check_flash ();

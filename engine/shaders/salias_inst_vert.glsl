@@ -149,8 +149,44 @@ vec3 MD3_DecodeNormal(uvec2 vdata) {
     return vec3(sinlng * cos(lat), sinlng * sin(lat), cos(lng));
 }
 
+/* R_DrawMaskedRun keeps the immediate draw's matrix products, eye-space
+ * lighting and interpolation order. Each masked_alias_t spans two slots:
+ * modelview rows + light + poses, then four MVP columns + a vec4 tint.
+ * The last vec4 overlaps the regular slot's int/int/float/int fields. */
+void DrawMasked(InstanceData inst, vec3 a, vec3 b, int old, int n) {
+    InstanceData ext = instances[2 * gl_InstanceID + 1];
+    mat4 mvp = mat4(ext.WorldMatrix0, ext.WorldMatrix1, ext.WorldMatrix2, ext.LightAlpha);
+    vec3 tint = vec3(intBitsToFloat(ext.Pose0), intBitsToFloat(ext.Pose1), ext.Blend);
+    mat4x3 mv = transpose(mat3x4(inst.WorldMatrix0, inst.WorldMatrix1, inst.WorldMatrix2));
+    precise vec3 pos = a + (b - a) * inst.Blend;
+    int row = inst.ShadedotRow & ALIAS_INST_SHADEDOT_ROW_MASK;
+    int fraction = inst.ShadedotRow >> ALIAS_INST_YAW_SHIFT;
+    precise float l = shadedots[row * 256 + n];
+    if (fraction != 0) {
+        int next = ((row + 1) & 15) * 256;
+        float p = shadedots[row * 256 + old], q = shadedots[next + old];
+        float x = p + inst.Blend * (l - p);
+        float y = q + inst.Blend * (shadedots[next + n] - q);
+        l = x + float(fraction - 1) * (1.0 / 4096.0) * (y - x);
+    }
+    precise vec3 rgb = l * inst.LightAlpha.rgb * tint;
+    v_color = vec4(rgb, inst.LightAlpha.a);
+    v_texcoord = a_texcoord;
+    v_worldxy = pos.xy; /* caustics use the immediate path */
+    v_eyepos = mv * vec4(pos, 1.0);
+    v_matpos = v_eyepos;
+    v_fogdist = length(v_eyepos);
+    v_dlightscale = ((inst.ShadedotRow & ALIAS_INST_DLIGHT_BIT) != 0) ? u_alias_dlight : 0.0;
+    gl_Position = mvp * vec4(pos, 1.0);
+    VK_FLIP_Y()
+}
+
 void main() {
-    InstanceData inst = instances[u_inst_base + gl_InstanceID];
+    InstanceData inst;
+    if (u_inst_base < 0)
+        inst = instances[2 * gl_InstanceID];
+    else
+        inst = instances[u_inst_base + gl_InstanceID];
     vec3 local_pos, normal;
     uint ni, prev_ni;
 
@@ -171,6 +207,10 @@ void main() {
         vec3 v1 = vec3(float(p1 & 0xFFu), float((p1>>8)&0xFFu), float((p1>>16)&0xFFu));
         ni = (p0 >> 24) & 0xFFu;
         prev_ni = p1 >> 24;
+        if (u_inst_base < 0) {
+            DrawMasked(inst, v1, v0, int(prev_ni), int(ni));
+            return;
+        }
         local_pos = mix(v1, v0, inst.Blend);
     }
 

@@ -438,13 +438,13 @@ static void TestWiring (const char *dir)
 		Check(CountWord(rmain, "gl_shader_skeletal_np") + CountWord(rmain, "gl_shader_skeletal_np_oit") == 2,
 		      "gl_shader_skeletal_np{,_oit} are named only in R_SkeletalProgram");
 		Check(CountWord(rmain, "gl_shader_alias_inst_np") == 2,
-		      "gl_shader_alias_inst_np is named only in the instanced draw");
+		      "gl_shader_alias_inst_np is named only in the instanced selector");
 		/* Frame-wide reads of the cvar decision: R_AliasWarp, the collector
 		 * and the instanced draw.  The last is safe only because the
 		 * collector hands exempt models back. */
 		/* Before the instance slot is taken: a guard after it would draw
 		 * the entity twice, once affine in the batch and once on the
-		 * per-entity path (inst_collected is set only on a true return). */
+		 * per-entity path (inst_handled is set only on a true return). */
 		Check(BodyOrder(rmain, "static qboolean R_CollectAliasInstance (entity_t *e)",
 				"R_SoftEmuMdlWarp() && !R_AliasWarp(e)",
 				"inst = &alias_instances[num_alias_instances];"),
@@ -454,8 +454,10 @@ static void TestWiring (const char *dir)
 		      "the collector's warp guard is a statement of its own, not another if's body");
 		Check(CountCalls(rmain, "R_SoftEmuMdlWarp") == 3,
 		      "R_SoftEmuMdlWarp is called from R_AliasWarp, the collector and the instanced draw only");
-		Check(CountCalls(rmain, "R_AliasWarp") == 4 && CountWord(rmain, "R_AliasWarp(e)") == 3,
-		      "R_AliasWarp: its definition, each selector and the collector, each passing e");
+		Check(CountCalls(rmain, "R_AliasWarp") == 1 + CountWord(rmain, "R_AliasWarp(e)") &&
+		      BodyHas(rmain, "static int R_DrawMaskedRun (const sortedent_t *list, int remaining)",
+		              "R_AliasInstProgram (R_AliasWarp(e))"),
+		      "every warp decision passes its own entity");
 		free(rmain);
 	}
 	if (model)

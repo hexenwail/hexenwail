@@ -4,14 +4,15 @@
 The per-draw recording is pinned by source in tools/test_rg_sources.py and
 exercised end to end by the -gpu sweeps; this runs it.  The real
 rgsampler_t / rgubo_t / rgssbo_t / rgimage_t / rgstage_t (rg_internal.h),
-rgpush_t / rgdraw_t (rg_frame.c) and RGF_RecordStage are compiled against
-fakes for what it calls -- RG_Res_ForDraw, RG_Res_StorageRead (#340 P7c),
-RG_Buf_Storage, the uniform-block registry -- each of which answers with
-something that names its arguments, so a binding in the wrong slot, from
-the wrong unit or stage, or with the wrong count shows.  Checked:
+rgpush_t / rgdraw_t (rg_frame.c), RGF_RecordStage, RG_BindTexture and
+RG_Res_ForDraw are compiled against a small texture table, storage and
+uniform registry. Checked:
 
   * samplers: each binding's slot holds its own unit's texture, and the
     count is the highest binding plus one, in the stage's own array;
+  * a rebind changes just the affected sampler slots, independently per
+    stage. Test read hazards, target feedback, resource changes, failed
+    resolution, program switches and snapshots across a descriptor split;
   * read-only storage textures (the light grid): each slot holds its own
     unit's texture, asked for as a graphics read (graphics = true), the
     count is the stage's, and the vertex stage's land in vrot, the
@@ -35,6 +36,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 INTERNAL = ROOT / "engine/h2shared/rg_internal.h"
 FRAME = ROOT / "engine/h2shared/rg_frame.c"
+RESOURCE = FRAME.with_name("rg_resource.c")
+TEXBIND = FRAME.with_name("gl_texbind.h")
 
 PRELUDE = r'''
 #include <stdio.h>
@@ -52,7 +55,7 @@ typedef unsigned int GLuint;
 #define RG_MAX_VBUFS 8
 #define RPROG_STAGE_VERTEX 0
 #define RPROG_STAGE_FRAGMENT 1
-#define RPROG_MAX_STAGES 3
+#define RPROG_MAX_STAGES 2
 typedef enum { RG_TT_2D, RG_TT_3D, RG_TT_CUBE, RG_TT_2D_ARRAY, RG_TT_CUBE_ARRAY, RG_TT_COUNT } rg_textype_t;
 typedef enum { RG_SC_FLOAT, RG_SC_SINT, RG_SC_UINT, RG_SC_COUNT } rg_sampclass_t;
 typedef struct SDL_GPUTexture { int id; } SDL_GPUTexture;
@@ -63,6 +66,12 @@ typedef struct { SDL_GPUTexture *texture; SDL_GPUSampler *sampler; } SDL_GPUText
 typedef int SDL_GPUIndexElementSize;
 typedef struct { float x, y, w, h, min_depth, max_depth; } SDL_GPUViewport;
 typedef struct { int x, y, w, h; } SDL_Rect;
+typedef unsigned int GLenum;
+typedef int GLint, SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags;
+typedef struct rgupload_s rgupload_t;
+enum { GL_TEXTURE_2D, GL_TEXTURE_3D, GL_TEXTURE_2D_ARRAY, GL_TEXTURE_CUBE_MAP, GL_TEXTURE_CUBE_MAP_ARRAY,
+       GL_TEXTURE_CUBE_MAP_POSITIVE_X, GL_TEXTURE_CUBE_MAP_NEGATIVE_Z = 10, GL_COMPARE_REF_TO_TEXTURE };
+#define SDL_GPU_TEXTUREUSAGE_SAMPLER 1
 '''
 
 FAKES = r'''
@@ -73,21 +82,28 @@ static int notes;
 static unsigned long rg_unhandled_calls;
 static unsigned int rg_bind_gen = 1, rgf_segment = 1, rgf_tgt_serial = 1;
 static void RG_NoteUnhandled (const char *what) { (void) what; notes++; rg_unhandled_calls++; }
-static int fordraw_calls;
-
-/* textures named by their unit: sampled 100 + unit, storage 500 + unit */
-static SDL_GPUTexture tex[1024];
+static Uint32 rg_unit_dirty[RPROG_MAX_STAGES];
+static Uint32 rgf_desc_used[2], rgf_desc_cap[2], rgf_frame_desc_peak[2];
+static GLuint rgt_units[RT_MAX_TEXTURE_UNITS][RG_TT_COUNT];
+static SDL_GPUTexture *rgt_ph[RG_SC_COUNT][RG_TT_COUNT], *rgt_ph_shadow, *rgt_ph_shadow2d;
+static SDL_GPUSampler *rgt_ph_sampler, *rgt_ph_shadow_sampler;
+static SDL_GPUTexture tex[1024], *target;
 static SDL_GPUSampler smp[256];
+static rgtex_t textures[64];
+static int lookups, flushes;
+static rgtex_t *RGT_Get (GLuint name) { lookups++; return name ? &textures[name] : NULL; }
+static void RGT_Realize (rgtex_t *t) { t->tex = &tex[300]; RG_BIND_CHANGED (); }
+static SDL_GPUSampler *RGT_Sampler (rgtex_t *t) { return t->sampler = &smp[50]; }
+static qboolean RGT_IsDepth (SDL_GPUTextureFormat fmt) { return false; }
+static rg_sampclass_t RGT_FormatClass (SDL_GPUTextureFormat fmt) { return RG_SC_FLOAT; }
+static qboolean RG_Frame_TargetHolds (const SDL_GPUTexture *t) { return t && t == target; }
+static qboolean RG_Frame_ComputeBinding (void) { return false; }
+static unsigned int RG_Frame_Segment (void) { return rgf_segment; }
+static qboolean RG_Frame_SegmentHasDraws (void) { return true; }
+static qboolean RG_Frame_SegmentWritesTarget (void) { return true; }
+static void RG_Frame_Flush (void) { flushes++; rgf_segment++; }
+
 static int sr_graphics = -1, sr_fail_unit = -1;
-static qboolean RG_Res_ForDraw (unsigned unit, rg_textype_t type, rg_sampclass_t sclass, qboolean shadow,
-				SDL_GPUTextureSamplerBinding *out)
-{
-	(void) type; (void) sclass; (void) shadow;
-	fordraw_calls++;
-	out->texture = &tex[100 + unit];
-	out->sampler = &smp[unit];
-	return true;
-}
 static qboolean RG_Res_StorageRead (unsigned unit, rg_textype_t type, rg_sampclass_t sclass, qboolean graphics,
 				    SDL_GPUTexture **out)
 {
@@ -145,11 +161,107 @@ static void storage_tex (rgstage_t *st, const char *name, int slot, int unit)
 	s->unit = (Uint8) unit;
 }
 
+static void incremental (void)
+{
+	static rgprog_t prog, other;
+	rgstage_t *fs = &prog.stage[RPROG_STAGE_FRAGMENT], *vs = &prog.stage[RPROG_STAGE_VERTEX];
+	rgdraw_t a = {0}, b = {0}, d = {0};
+	SDL_GPUTextureSamplerBinding bound[RG_MAX_STAGE_SAMPLERS] = {{0}};
+	const int high = RT_MAX_TEXTURE_UNITS - 1;
+	int c, first;
+	Uint32 ns, nv;
+
+	/* Out of order; two slots and both stages read the same high unit. */
+	sampler (fs, "u_a", 2, high);
+	sampler (fs, "u_b", 0, 1);
+	sampler (fs, "u_c", 1, high);
+	sampler (vs, "u_v", 0, high);
+	CHECK (RGF_RecordStage (&a, &prog, RPROG_STAGE_VERTEX) &&
+	       RGF_RecordStage (&a, &prog, RPROG_STAGE_FRAGMENT), "initial bindings");
+	RG_BindTexture (high, GL_TEXTURE_2D, 31);
+	RG_BindTexture (1, GL_TEXTURE_2D, 2);
+	c = lookups;
+	CHECK (RGF_RecordStage (&b, &prog, RPROG_STAGE_VERTEX) && b.vs[0].texture == &tex[130] &&
+	       RGF_RecordStage (&b, &prog, RPROG_STAGE_FRAGMENT) && b.fs[1].texture == &tex[130] &&
+	       b.fs[2].texture == &tex[130] && b.fs[0].texture == &tex[101] && lookups == c + 3,
+	       "one rebind refreshes both stages and every alias, not the unchanged slot");
+	CHECK (a.fs[2].texture == &tex[100 + high] && a.vs[0].texture == &tex[100 + high],
+	       "previously recorded draws retain the old handles");
+
+	/* A changed span dirties the whole stage for descriptor accounting.
+	 * test_rg_descriptor_budget.py exercises the pass reopen itself. */
+	rgf_desc_cap[0] = 4;
+	RGF_DrawDescriptors (&a, true, true, &ns, &nv);
+	CHECK (RGF_DescFits (ns, nv) && RGF_SamplerSpan (a.fs, a.nfs, bound, &first) == 3,
+	       "initial draw fills the descriptor budget");
+	CHECK (RGF_SamplerSpan (b.fs, b.nfs, bound, &first) == 2 && first == 1, "only the changed span binds");
+	RGF_DrawDescriptors (&b, true, true, &ns, &nv);
+	CHECK (ns == 4 && nv == 4 && !RGF_DescFits (ns, nv), "next draw requires a descriptor split");
+	memset (bound, 0, sizeof(bound));
+	CHECK (RGF_SamplerSpan (b.fs, b.nfs, bound, &first) == 3 && first == 0 &&
+	       bound[0].texture == &tex[101] && bound[0].sampler == &smp[1] && bound[2].texture == &tex[130],
+	       "new pass can bind all slots, including those not patched");
+
+	RGT_FlushIfRead (&textures[31]);
+	CHECK (flushes == 1, "an upload to the newly selected texture ends the segment");
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT), "record after upload");
+	RG_BindTexture (high, GL_TEXTURE_2D, 32);
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT), "change only the high unit");
+	RGT_FlushIfRead (&textures[2]);
+	CHECK (flushes == 2, "unchanged slots were stamped again in the new segment");
+
+	/* Definition and sampler writers bump the shared generation (#340 P6h). */
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT), "warm before redefinition");
+	textures[2].tex = NULL;
+	RG_BIND_CHANGED ();
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && d.fs[0].texture == &tex[300],
+	       "a redefinition realizes the new object without rebinding");
+	textures[2].sampler = NULL;
+	RG_BIND_CHANGED ();
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && d.fs[0].sampler == &smp[50],
+	       "a sampler state change replaces the sampler without rebinding");
+	target = &tex[300];
+	rgf_tgt_serial++;
+	c = notes;
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && d.fs[0].texture == &tex[0] &&
+	       RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && notes == c + 2,
+	       "target feedback binds a placeholder and is reported on every draw");
+	target = NULL;
+	rgf_tgt_serial++;
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && d.fs[0].texture == &tex[300],
+	       "leaving the target restores the texture");
+
+	RG_BindTexture (high, GL_TEXTURE_2D, 33);
+	RG_BindTexture (1, GL_TEXTURE_2D, 0);
+	rgt_ph[RG_SC_FLOAT][RG_TT_2D] = NULL;
+	CHECK (!RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT), "missing placeholder drops the draw mid-patch");
+	rgt_ph[RG_SC_FLOAT][RG_TT_2D] = &tex[0];
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && d.fs[0].texture == &tex[0] &&
+	       d.fs[1].texture == &tex[132] && d.fs[2].texture == &tex[132], "failed patch is retried in full");
+	sampler (&other.stage[RPROG_STAGE_FRAGMENT], "u_alt", 0, 0);
+	CHECK (RGF_RecordStage (&d, &other, RPROG_STAGE_FRAGMENT) && d.nfs == 1 && d.fs[0].texture == &tex[100] &&
+	       RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && d.nfs == 3 && d.fs[0].texture == &tex[0],
+	       "a pipeline change resolves the new stage even with no rebind");
+}
+
 int main (void)
 {
 	static rgprog_t prog;
 	static rgdraw_t d;
 	rgstage_t *fs = &prog.stage[RPROG_STAGE_FRAGMENT], *vs = &prog.stage[RPROG_STAGE_VERTEX];
+
+	rgt_ph[RG_SC_FLOAT][RG_TT_2D] = &tex[0];
+	rgt_ph_sampler = &smp[0];
+	for (int i = 0; i < 63; i++)
+	{
+		rgtex_t *t = &textures[i + 1];
+		t->defined = true;
+		t->tex_usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		t->tex = &tex[100 + i];
+		t->sampler = &smp[i];
+		if (i < RT_MAX_TEXTURE_UNITS)
+			RG_BindTexture (i, GL_TEXTURE_2D, i + 1);
+	}
 
 	/* the world's fragment stage, shaped like sworld_frag: samplers on
 	 * units 0, 1, 7; the light grid on unit 5 as a storage texture; the
@@ -212,43 +324,44 @@ int main (void)
 		fs->num_rotex = 0;
 		rg_bind_gen++;
 		memset (&d, 0, sizeof(d));
-		c = fordraw_calls;
-		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c + 3,
+		c = lookups;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && lookups == c + 3,
 		       "a new generation resolves every sampler");
 		memset (&d, 0, sizeof(d));
-		c = fordraw_calls;
-		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c, "nothing changed: reused");
+		c = lookups;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && lookups == c, "nothing changed: reused");
 		CHECK (d.nfs == 3 && d.fs[0].texture == &tex[100] && d.fs[1].texture == &tex[101] &&
 		       d.fs[2].texture == &tex[107] && d.fs[2].sampler == &smp[7], "the reused bindings are the resolved ones");
 		memset (&d, 0, sizeof(d));
-		c = fordraw_calls;
-		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_VERTEX) && fordraw_calls == c + 1 && d.nvs == 1,
+		c = lookups;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_VERTEX) && lookups == c + 1 && d.nvs == 1,
 		       "the vertex stage resolves its own");
 		memset (&d, 0, sizeof(d));
-		c = fordraw_calls;
-		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c && d.nfs == 3,
+		c = lookups;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && lookups == c && d.nfs == 3,
 		       "and leaves the fragment stage's memo standing");
 		rgf_segment++;
-		c = fordraw_calls;
-		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c + 3,
+		c = lookups;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && lookups == c + 3,
 		       "a new segment resolves again (each texture is marked read in it)");
 		rgf_tgt_serial++;
-		c = fordraw_calls;
-		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c + 3,
+		c = lookups;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && lookups == c + 3,
 		       "a new target resolves again (a texture it holds binds a placeholder)");
 		rg_bind_gen++;
-		c = fordraw_calls;
-		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && fordraw_calls == c + 3,
+		c = lookups;
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && lookups == c + 3,
 		       "a binding change resolves again");
 		/* a sampler with no unit is noted per draw: never memoized */
 		fs->samplers[1].unit = RG_UNIT_NONE;
 		rg_bind_gen++;
-		c = fordraw_calls;
+		c = lookups;
 		notes = 0;
 		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) &&
-		       fordraw_calls == c + 6 && notes >= 2, "a resolution that noted something is not reused, and each draw notes it");
+		       lookups == c + 4 && notes == 2, "an unmapped unit is noted per draw; the mapped units resolve each time");
 	}
 
+	incremental ();
 	if (failures)
 		return 1;
 	puts ("ok");
@@ -275,24 +388,30 @@ def main():
         sys.exit("FAIL: no C compiler")
     hdr = INTERNAL.read_text()
     frame = FRAME.read_text()
+    resource = RESOURCE.read_text()
     try:
         defs = [re.search(r"#define %s\s+\d+" % d, hdr).group(0)
                 for d in ("RG_MAX_STAGE_SAMPLERS", "RG_MAX_STAGE_UBOS", "RG_MAX_STAGE_SSBOS", "RG_MAX_STAGE_IMAGES")]
+        defs.append(re.search(r"#define RT_MAX_TEXTURE_UNITS\s+\d+", TEXBIND.read_text()).group(0))
+        defs.append(re.search(r"#define RG_BIND_CHANGED\(\).*", hdr).group(0))
         types = [re.search(r"typedef struct \{[^{}]*\} %s;" % t, hdr).group(0)
                  for t in ("rgsampler_t", "rgubo_t", "rgssbo_t", "rgimage_t", "rgstage_t")]
         types.append(re.search(r"typedef struct \{[^{}]*\} rgpush_t;", frame).group(0))
         types.append(re.search(r"typedef struct \{[^{}]*\} rgdraw_t;", frame).group(0))
+        types.append(re.search(r"typedef struct \{[^{}]*\} rgtex_t;", resource).group(0))
+        bindings = [function(resource, r"^[\w \t]+\b%s \(" % name, name)
+                    for name in ("RGT_Target", "RG_BindTexture", "RG_Res_ForDraw", "RGT_FlushIfRead")]
+        bindings += [function(frame, r"^static \w+ %s \(" % name, name)
+                     for name in ("RGF_SamplerSpan", "RGF_DescFits", "RGF_DrawDescriptors")]
         record = function(frame, r"^static qboolean RGF_RecordStage \(", "RGF_RecordStage")
-        # the memo it consults (#340 P6h): its type, its two statics, its reader
+        # the sampler memo and its counters
         memo = "\n".join([
             re.search(r"typedef struct \{[^{}]*\} rgf_smemo_t;", frame).group(0),
             re.search(r"^static rgf_smemo_t\s+rgf_smemo\[RPROG_MAX_STAGES\];", frame, re.M).group(0),
-            re.search(r"^static unsigned long\s+rgf_smemo_hits, rgf_smemo_misses;", frame, re.M).group(0),
-            function(frame, r"^static qboolean RGF_SamplersFromMemo \(", "RGF_SamplersFromMemo")])
-        record = memo + "\n" + record
+            re.search(r"^static unsigned long\s+rgf_smemo_hits, rgf_smemo_misses;", frame, re.M).group(0)])
     except (AttributeError, AssertionError) as e:
         sys.exit("FAIL: cannot lift RGF_RecordStage and its types: %s" % e)
-    code = "\n".join([PRELUDE, "\n".join(defs), "\n".join(types), FAKES, record, HARNESS])
+    code = "\n".join([PRELUDE, *defs, *types, FAKES, *bindings, memo, record, HARNESS])
     with tempfile.TemporaryDirectory() as td:
         c = Path(td) / "h.c"
         c.write_text(code)
@@ -304,9 +423,8 @@ def main():
         r = subprocess.run([str(exe)], capture_output=True, text=True)
         if r.returncode:
             sys.exit("FAIL: RGF_RecordStage records the wrong bindings:\n" + r.stdout[-3000:])
-    print("PASS RGF_RecordStage records each stage's samplers, read-only storage textures (graphics reads, "
-          "own slots, own stage), storage buffers and uniform pushes exactly, and drops a draw with a storage "
-          "texture it cannot bind (#340)")
+    print("PASS RGF_RecordStage: incremental samplers, hazards, target and pipeline changes, failed resolution, "
+          "descriptor splits, storage reads, buffers and uniform pushes")
 
 
 if __name__ == "__main__":

@@ -48,8 +48,8 @@ with a doorway in it, under a lintel, and a slanted (non-axial) corner.
 Then the hooks are lifted out of the engine and run: R_MarkLights' surface
 loop in gl_rlight.c and r_light.c (asks only for a world surface, after the
 one-sided test, after GL's reach test, under r_dlight_occlusion >= 1; an
-unseen surface is not marked), and the alias dlight loops -- both of
-gl_rmain.c's and r_main.c's R_PrepareAlias (asked only for a light in range,
+unseen surface is not marked), and the alias dlight loops in
+gl_rmain.c's R_SetupAliasLight and r_main.c's R_PrepareAlias (asked only for a light in range,
 under the cvar, and on GL not while the GPU grid lights the world; GL's dark
 lights and the software renderer's negative radius too).  And pinned: R_DlightVis_BeginFrame first thing in both R_PushDlights,
 _NewMap in both R_NewMap, _Init in both R_Init, r_dlightvis.c in both
@@ -706,17 +706,13 @@ def mark_loop(rel):
     return braced(fn, a)
 
 
-def gl_alias_loops():
-    text = read(GL_RMAIN)
-    calls = []
-    for name in ("R_DrawAliasModel", "R_CollectAliasInstance"):
-        fn = body_of(text, rf"static \w+ {name} \(entity_t \*e\)\s*\{{") or ""
-        call = re.search(r"if \(!model_dlight_gpu\)\s*R_AddAliasLights \(e\);", fn)
-        if not call:
-            errors.append(f"gl_rmain.c: {name} has no CPU alias light pass")
-            return []
-        calls.append(call.group())
-    return calls
+def gl_alias_loop():
+    fn = body_of(read(GL_RMAIN), r"static void R_SetupAliasLight \(entity_t \*e\)\s*\{") or ""
+    call = re.search(r"if \(!model_dlight_gpu\)\s*R_AddAliasLights \(e\);", fn)
+    if not call:
+        errors.append("gl_rmain.c: R_SetupAliasLight has no CPU alias light pass")
+        return None
+    return call.group()
 
 
 def sw_alias_loop():
@@ -794,7 +790,7 @@ static int mark_%(name)s (dlight_t *light, int lnum, float h, float lateral, con
 """
 
 HOOK_GL_ALIAS = r"""
-static float gl_alias_%(n)d (entity_t *e, float *amb_out)
+static float gl_alias (entity_t *e, float *amb_out)
 {
 	qboolean model_dlight_gpu = 0;
 	ambientlight = *amb_out;
@@ -820,8 +816,8 @@ static int sw_alias (entity_t *currententity, int amb)
 
 def run_hooks():
     marks = {"gl": mark_loop(GL_RLIGHT), "sw": mark_loop(R_LIGHT)}
-    gls, sw = gl_alias_loops(), sw_alias_loop()
-    if any(v is None for v in marks.values()) or sw is None or len(gls) != 2:
+    gl, sw = gl_alias_loop(), sw_alias_loop()
+    if any(v is None for v in marks.values()) or sw is None or gl is None:
         return None
     prog = [HOOK_PRELUDE]
     text = read(GL_RMAIN)
@@ -831,8 +827,7 @@ def run_hooks():
     for k, v in marks.items():
         # GL's luxel offsets are s and t; the harness's surface is `s` only inside the macro
         prog.append(HOOK_MARK % dict(name=k, body=v))
-    for n, body in enumerate(gls):
-        prog.append(HOOK_GL_ALIAS % dict(n=n, body=body))
+    prog.append(HOOK_GL_ALIAS % dict(body=gl))
     prog.append(HOOK_SW_ALIAS % dict(body=sw))
     calls = []
     # mark loops: name, cvar, vis, h (light height over the face), lateral, ent?
@@ -860,13 +855,11 @@ def run_hooks():
 	  memset (cl_dlights, 0, sizeof(cl_dlights)); for (k = 0; k < MAX_DLIGHTS; k++) cl_dlights[k].die = -1;
 	  cl_dlights[5].origin[0] = %d; cl_dlights[5].radius = %d; cl_dlights[5].die = 20; cl_dlights[5].dark = %d;
 	  cl_dlights[5].color[0] = 1;""" % (vis, cvar, name.startswith("gpuworld"), d, rad, dark))
-        for n in range(2):
-            if rad < 0:
-                continue        # GL marks dark lights with .dark, not a negative radius
+        if rad >= 0:     # GL marks dark lights with .dark, not a negative radius
             calls.append(r"""
 	{ static entity_t E; float amb = %d; int k; %s
-	  gl_alias_%d (&E, &amb); printf ("alias gl%d %s %%.1f %%d %%d\n", amb, vis_calls, vis_what == &E && vis_lnum == 5); }"""
-                         % (amb, setup, n, n, name))
+	  gl_alias (&E, &amb); printf ("alias gl %s %%.1f %%d %%d\n", amb, vis_calls, vis_what == &E && vis_lnum == 5); }"""
+                         % (amb, setup, name))
         if not dark and not name.startswith("gpuworld"):     # no GPU grid in the software renderer
             calls.append(r"""
 	{ static entity_t E; int k, r; %s
@@ -916,8 +909,7 @@ def check_hooks(out):
             wa, wk = want_alias[name]
             if amb != wa or asked != wk or (asked and not right):
                 errors.append("%s alias dlight loop, %s: ambient %g asked %d (with the entity and lnum: %d), "
-                              "want ambient %g asked %d" % ({"gl0": "gl_rmain.c R_DrawAliasModel",
-                                                             "gl1": "gl_rmain.c instanced",
+                              "want ambient %g asked %d" % ({"gl": "gl_rmain.c R_SetupAliasLight",
                                                              "sw": "r_main.c R_PrepareAlias"}[site],
                                                             name, amb, asked, right, wa, wk))
     for tier in ("gl", "sw"):
@@ -925,7 +917,7 @@ def check_hooks(out):
             if ("mark", tier, name) not in seen:
                 errors.append("mark %s %s: no result" % (tier, name))
     for name in want_alias:
-        for site in ("gl0", "gl1", "sw"):
+        for site in ("gl", "sw"):
             if site == "sw" and (name.startswith("dark") or name.startswith("gpuworld")):
                 continue
             if site != "sw" and name.startswith("negradius"):
@@ -987,4 +979,4 @@ if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(dict.fromkeys(errors)))
 print("PASS a dynamic light does not light what it cannot see (GitHub #97 P2): r_dlightvis.c run on a "
       "synthetic BSP against the oracle's segments and samples, cascade, cache and dump checked; "
-      "R_MarkLights (GL, SW) and the three alias loops run; hooks pinned")
+      "R_MarkLights (GL, SW) and both alias loops run; hooks pinned")

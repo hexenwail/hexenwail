@@ -1406,7 +1406,7 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 			else
 				GL_ImmColor4f(intensity, intensity, intensity, alpha_val);
 		}
-		EmitWaterPolys (fa);
+		EmitWaterPolys (fa, fa);
 		if (plan.restore)
 		{
 			R_SetDepthMask (true);
@@ -1584,7 +1584,7 @@ void R_RenderBrushPolyMTex (entity_t *e, msurface_t *fa, qboolean override)
 			R_SetDepthMask (false);
 		}
 		GL_ImmColor4f(1.0f, 1.0f, 1.0f, plan.state.translucent ? plan.state.alpha : alpha_val);
-		EmitWaterPolys (fa);
+		EmitWaterPolys (fa, fa);
 		if (plan.state.translucent && plan.restore)
 		{
 			/* See R_RenderBrushPoly's matching cleanup. */
@@ -1769,7 +1769,7 @@ static void R_DrawBlockedLiquids (texture_t *t)
 			R_BindTextureSlot (0, t->gl_texturenum);
 			bound = true;
 		}
-		EmitWaterPolys (s);
+		EmitWaterPolys (s, s);
 		*link = s->texturechain;
 	}
 }
@@ -1810,7 +1810,7 @@ static void R_DrawRefractingLiquids (texture_t *t, float a)
 			R_WaterReflect_RefractDraw (true);
 			bound = true;
 		}
-		EmitWaterPolys (s);
+		EmitWaterPolys (s, s);
 		*link = s->texturechain;
 	}
 	if (bound)
@@ -1946,8 +1946,18 @@ void R_DrawWaterSurfaces (int phase)
 		// set modulate mode explicitly
 		R_BindTextureSlot (0, t->gl_texturenum);
 
-		for ( ; s ; s = s->texturechain)
-			EmitWaterPolys (s);
+		/* Consecutive unlit world faces on one plane share the reflection
+		 * and warp state. Never sort a blended chain or cross a lightmap. */
+		while (s)
+		{
+			msurface_t *last = s;
+			if (!R_LitWaterSurface (s))
+				while (last->texturechain && last->texturechain->plane == s->plane &&
+				       !R_LitWaterSurface (last->texturechain))
+					last = last->texturechain;
+			EmitWaterPolys (s, last);
+			s = last->texturechain;
+		}
 
 		/* Only NULL the chain for textures we actually drained — the
 		 * phase-gated skips above leave their chains intact for the

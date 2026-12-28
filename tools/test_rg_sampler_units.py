@@ -1274,7 +1274,7 @@ def check_backend(root, verbose):
     if not re.search(r"if \(s->unit == RG_UNIT_NONE\)\s*RG_NoteUnhandled \(\"sampler with no GL unit mapping", rs):
         fail("RGF_RecordStage must note a sampler with no GL unit mapping, at draw time")
     if not re.search(r"if \(!RG_Res_ForDraw \(s->unit, \(rg_textype_t\) s->type, \(rg_sampclass_t\) s->sclass,"
-                     r"\s*s->shadow, &out\[s->binding\]\)\)\s*return false;", rs):
+                     r"\s*s->shadow, &m->b\[s->binding\]\)\)\s*return false;", rs):
         fail("RGF_RecordStage must bind each sampler by its unit, type, class and shadow flag, and drop "
              "the draw when there is nothing to bind")
     if not re.search(r"d->nvssbo = \(Uint8\) st->num_ssbos;", rs) or \

@@ -357,10 +357,10 @@ static float R_WaterRipple (float x, float y, float wtime, float depth)
 =============
 EmitWaterPolys
 
-Does a water warp on the pre-fragmented glpoly_t chain
+Draw an inclusive run of liquid faces with the same bindings and plane.
 =============
 */
-void EmitWaterPolys (msurface_t *fa)
+void EmitWaterPolys (msurface_t *fa, const msurface_t *last)
 {
 	glpoly_t	*p;
 	float		*v;
@@ -434,8 +434,15 @@ void EmitWaterPolys (msurface_t *fa)
 
 	/* Batch all polygons as triangles in one draw call */
 	GL_ImmBegin ();
-	for (p = fa->polys ; p ; p = p->next)
+	for (p = fa->polys; ; p = p->next)
 	{
+		while (!p)
+		{
+			if (fa == last)
+				goto flush;
+			fa = fa->texturechain;
+			p = fa->polys;
+		}
 		if (p->numverts < 3)
 			continue;
 
@@ -497,6 +504,7 @@ void EmitWaterPolys (msurface_t *fa)
 			}
 		}
 	}
+flush:
 	GL_ImmEnd (GL_TRIANGLES, prog);
 
 	/* Back to rest before anything else draws.  gl_shader_alias is shared with
