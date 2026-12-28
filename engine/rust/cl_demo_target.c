@@ -16,7 +16,7 @@ _Static_assert(key_game == 0 && K_LEFTARROW == 130 && K_RIGHTARROW == 131 &&
 
 _Static_assert(CMD_LINE_SIZE == 1024 && src_command == 1, "demo commands");
 
-enum { D_STOP, D_RECORD, D_PLAY, D_TIMED, D_STOP_PLAYBACK, D_SEEK, D_ADVANCE, D_POLL };
+enum { D_RECORD, D_PLAY, D_TIMED, D_STOP_PLAYBACK, D_SEEK, D_ADVANCE, D_POLL };
 
 typedef struct {
 	int status, result;
@@ -72,7 +72,6 @@ static int DemoRun(int entry)
 int CL_GetMessage(void) { return DemoRun(D_POLL); }
 void CL_AdvanceTime(void) { DemoRun(D_ADVANCE); }
 void CL_StopPlayback(void) { DemoRun(D_STOP_PLAYBACK); }
-void CL_Stop_f(void) { DemoRun(D_STOP); }
 void CL_Record_f(void) { DemoRun(D_RECORD); }
 void CL_PlayDemo_f(void) { DemoRun(D_PLAY); }
 void CL_TimeDemo_f(void) { DemoRun(D_TIMED); }
