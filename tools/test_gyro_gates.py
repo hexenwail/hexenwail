@@ -218,6 +218,20 @@ static void joystick_inputs (void)
 	CL_BaseMove (&keyboard);
 	assert(keyboard.forwardmove == 200 && cl.analogmove.forwardmove == 100);
 	assert(cl.viewangles[YAW] == 0);
+	cl.v.hasted = 1.5f;
+	cl_movespeedkey.value = 2;
+	in_speed.state = 1;
+	CL_BaseMove (&keyboard);
+	assert(keyboard.forwardmove == 300); /* haste replaces run */
+	cl.v.hasted = 0.5f;
+	CL_BaseMove (&keyboard);
+	assert(keyboard.forwardmove == 200); /* slow stacks with run */
+	cl.v.hasted = 0;
+	in_speed.state = 0;
+	cl.v.cameramode = 1;
+	CL_BaseMove (&keyboard);
+	assert(!keyboard.forwardmove && !keyboard.sidemove && !keyboard.upmove);
+	cl.v.cameramode = 0;
 	in_strafe.state = freelook.integer = 1;
 	raw_samples[0] = 16384;
 	move ();
@@ -279,7 +293,7 @@ int main (int argc, char **argv)
 """
         with tempfile.TemporaryDirectory() as td:
             try:
-                exe = compile_input(td, harness)
+                exe = compile_input(td, harness, motion=True)
             except subprocess.CalledProcessError as e:
                 errors.append(f"SCR_ZoomFovScale harness did not compile: {e}")
             else:

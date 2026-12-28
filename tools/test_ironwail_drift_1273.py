@@ -9,7 +9,7 @@ r_simd (engine/h2shared/gl_draw.c)
   * "1", CVAR_NONE.  Upstream archives it; here it is a bisection tool for the
     SSE2 mipmap path, and a saved 0 would silently persist a debugging state.
 
-cl_sidespeed / cl_backspeed (engine/hexen2/cl_input.c, cl_main.c)
+cl_sidespeed / cl_backspeed (engine/hexen2/cl_input.c, cl_main.c, engine/rust/src/cl_motion.rs)
   * "225" CVAR_NONE / "200" CVAR_ARCHIVE, Raven's values;
   * CL_BaseMove still never reads either (Hexen II movement is Raven's
     hardcoded 225 / 200; making them live would change how the game plays);
@@ -39,11 +39,12 @@ import ironwail_inventory as ii  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 DRAW = "engine/h2shared/gl_draw.c"
 INPUT = "engine/hexen2/cl_input.c"
+MOTION = "engine/rust/src/cl_motion.rs"
 MAIN = "engine/hexen2/cl_main.c"
 CVAR = "engine/h2shared/cvar.c"
 USAGE = "USAGE.md"
 SCORECARD = "history/ARE_WE_IRONWAIL_YET.md"
-FILES = (DRAW, INPUT, MAIN, CVAR, USAGE, SCORECARD)
+FILES = (DRAW, INPUT, MOTION, MAIN, CVAR, USAGE, SCORECARD)
 
 NOTICE = "has no effect in Hexen II; movement speeds are fixed"
 
@@ -98,26 +99,26 @@ DEFAULT_MUTANTS = [
 # ------------------------------------------------------------- base movement
 
 def check_basemove(t, cc, work):
-    body = function(t[INPUT], r"void CL_BaseMove \(usercmd_t \*cmd\)")
+    body = re.search(r'^pub unsafe extern "C" fn CL_BaseMove\(.*?^\}', t[MOTION], re.S | re.M)
     if not body:
         return ["CL_BaseMove not found"]
-    code = ii.strip_c_comments(body)
+    code = ii.strip_c_comments(body.group(0))
     errs = []
     for name in ("cl_sidespeed", "cl_backspeed"):
         if name in code:
             errs.append("CL_BaseMove reads %s; Hexen II movement would change" % name)
-    if len(re.findall(r"\b225\s*\*\s*CL_KeyState", code)) != 4:
+    if code.count("225.0 * sample!") != 4:
         errs.append("CL_BaseMove no longer strafes at Raven's hardcoded 225")
-    if not re.search(r"-=\s*200\s*\*\s*CL_KeyState\s*\(\s*&in_back\s*\)", code):
+    if "-= 200.0 * sample!(in_back)" not in code:
         errs.append("CL_BaseMove no longer backpedals at Raven's hardcoded 200")
     return errs
 
 
 BASEMOVE_MUTANTS = [
-    (INPUT, "\t\tcmd->forwardmove -= 200 * CL_KeyState (&in_back);",
-     "\t\tcmd->forwardmove -= cl_backspeed.value * CL_KeyState (&in_back);", "cl_backspeed made live"),
-    (INPUT, "\tcmd->sidemove += 225 * CL_KeyState (&in_moveright);",
-     "\tcmd->sidemove += cl_sidespeed.value * CL_KeyState (&in_moveright);", "cl_sidespeed made live"),
+    (MOTION, "cmd.forward -= 200.0 * sample!(in_back);",
+     "cmd.forward -= cl_backspeed.value * sample!(in_back);", "cl_backspeed made live"),
+    (MOTION, "cmd.side += 225.0 * sample!(in_moveright);",
+     "cmd.side += cl_sidespeed.value * sample!(in_moveright);", "cl_sidespeed made live"),
 ]
 
 

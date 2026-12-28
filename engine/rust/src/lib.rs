@@ -549,8 +549,10 @@ pub mod client_static;
 pub mod cl_demo;
 #[cfg(feature = "cl_input")]
 mod cl_input;
-#[cfg(all(feature = "cl_input", feature = "engine_storage"))]
+#[cfg(all(feature = "cl_input", feature = "platform_input"))]
 mod cl_buttons;
+#[cfg(all(feature = "cl_input", feature = "platform_input"))]
+mod cl_motion;
 #[cfg(feature = "host_save")]
 pub mod host_save;
 #[cfg(feature = "host_save")]

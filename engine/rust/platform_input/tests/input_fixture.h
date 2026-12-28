@@ -9,6 +9,7 @@
 #include "../../../h2shared/menu_pointer.h"
 #ifdef REAL_CLIENT
 #include "../../../hexen2/cl_input.c"
+extern kbutton_t in_forward, in_lookup, in_lookdown;
 #include "../../../h2shared/scr_zoom.inc"
 #endif
 #ifdef WEBQUAKE
