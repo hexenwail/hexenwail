@@ -71,7 +71,7 @@ int ED_TryLoadFromFile (const char *data)
 {
 	HOST_CALLBACK (ED_LoadFromFile (data));
 }
-int Host_TryLoadWorld (const char *name, qmodel_t **model)
+int Host_TryLoadModel (const char *name, qmodel_t **model)
 {
 	HOST_CALLBACK (*model = Mod_ForName (name, false));
 }
@@ -95,6 +95,20 @@ int Host_TryConnect (const char *name)
 int Host_TryAllocEdict (edict_t **out)
 {
 	HOST_CALLBACK (*out = ED_Alloc ());
+}
+qmodel_t **Host_ModelSlots (void)
+{
+	return cl.model_precache;
+}
+int Host_AliasFrames (qmodel_t *model)
+{
+	return model->type == mod_alias ? model->numframes : 0;
+}
+int Host_TryFrameName (qmodel_t *model, int frame, const char **name)
+{
+	aliashdr_t *hdr;
+	HOST_CALLBACK (hdr = (aliashdr_t *)Mod_Extradata (model);
+		       *name = hdr ? hdr->frames[frame].name : NULL);
 }
 #undef HOST_CALLBACK
 

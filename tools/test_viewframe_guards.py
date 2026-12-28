@@ -19,9 +19,7 @@ Bugs this pins:
   - FindViewthing walked sv's edicts after a disconnect, when they are
     stale.
 
-This lifts the source from FindViewthing through Host_Viewprev_f out of
-engine/hexen2/host_cmd.c verbatim (so Host_Viewmodel_f, PrintFrameName and
-any helper between them come along), compiles it against stubs, and runs
+This links the Rust commands against a small renderer fixture and runs
 every case in a forked child so a bad dereference shows up as a crash
 instead of killing the test.
 
@@ -43,20 +41,11 @@ It requires:
     name of the frame they land on;
   - viewmodel into a valid slot loads the model there and resets the frame.
 
-An optional argument names another host_cmd.c, for showing the test fails
+An optional argument names another host_view.rs, for showing the test fails
 without the fix.
 """
-import os
-from pathlib import Path
-import subprocess
 import sys
-import tempfile
-
-ROOT = Path(__file__).resolve().parent.parent
-HOST_CMD = ROOT / "engine" / "hexen2" / "host_cmd.c"
-
-FIRST = "static edict_t *FindViewthing (void)\n{"
-LAST = "void Host_Viewprev_f (void)\n{"
+from view_commands import run_commands
 
 PRELUDE = r'''
 #include <math.h>
@@ -80,9 +69,8 @@ typedef struct {
 } edict_t;
 
 #define MAX_MODELS 8
-static struct { int active; int num_edicts; } sv;
+struct { int active; int num_edicts; } sv;
 static edict_t edicts[2];
-#define EDICT_NUM(n) (&edicts[(n)])
 /* before[] and after[] catch any slot read or write outside
  * model_precache; pointer arrays pack with no padding. */
 static struct {
@@ -93,11 +81,11 @@ static struct {
 
 /* offset 0 is "", 1 is "worldspawn", 12 is "viewthing" */
 static const char pr_strings[] = "\0worldspawn\0viewthing";
-static const char *PR_GetString (int s) { return pr_strings + s; }
+const char *PR_GetString (int s) { return pr_strings + s; }
 
 static const char *argv1 = "";
-static int Cmd_Argc (void) { return 2; }
-static const char *Cmd_Argv (int i) { return i == 1 ? argv1 : ""; }
+int Cmd_Argc (void) { return 2; }
+const char *Cmd_Argv (int i) { return i == 1 ? argv1 : ""; }
 
 /* Frame names "f0".."f7" preceded by frames named "OOB", so a negative
  * index lands on "OOB" instead of off the end of a real allocation. */
@@ -109,7 +97,7 @@ static struct {
 
 static int extradata_calls, forname_calls, prints;
 static char last_print[256];
-static void Con_Printf (const char *f, ...)
+void CON_Printf (unsigned flags, const char *f, ...)
 {
 	va_list ap;
 	va_start (ap, f);
@@ -130,6 +118,12 @@ static void *Mod_Extradata (qmodel_t *m)
 		_exit (0);
 	}
 	return &alias_data.hdr;
+}
+int Host_AliasFrames(qmodel_t *m) { return m->type == mod_alias ? m->numframes : 0; }
+int Host_TryFrameName(qmodel_t *m, int frame, const char **name) {
+	aliashdr_t *hdr = Mod_Extradata(m);
+	*name = hdr->frames[frame].name;
+	return 0;
 }
 static qmodel_t loaded = { mod_alias, 4 };
 static qmodel_t *Mod_ForName (const char *n, qboolean crash)
@@ -291,32 +285,8 @@ def fail(msg):
     sys.exit("FAIL: " + msg)
 
 
-def lift(src):
-    text = src.read_text()
-    a = text.find(FIRST)
-    b = text.find(LAST)
-    if a < 0 or b < a or text.find(FIRST, a + 1) >= 0 or text.find(LAST, b + 1) >= 0:
-        fail("expected one FindViewthing followed by one Host_Viewprev_f in %s"
-             % src)
-    return text[a:text.find("\n}\n", b) + 3]
-
-
 def main():
-    src = Path(sys.argv[1]) if len(sys.argv) > 1 else HOST_CMD
-    program = "\n".join([PRELUDE, lift(src), MAIN])
-
-    with tempfile.TemporaryDirectory() as work:
-        c = Path(work) / "viewframe.c"
-        exe = Path(work) / "viewframe"
-        c.write_text(program)
-        r = subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-w",
-                            "-o", str(exe), str(c), "-lm"],
-                           capture_output=True, text=True)
-        if r.returncode:
-            fail("the lifted view commands no longer compile against the "
-                 "stubs:\n" + r.stderr[-3000:])
-        out = subprocess.run([str(exe)], check=True, capture_output=True,
-                             text=True).stdout.splitlines()
+    out = run_commands(PRELUDE, MAIN)
 
     errors = []
     fmt = "%-16s %-10s %-4s %-6s %-10s %-6s %-6s %-6s %-10s %s"

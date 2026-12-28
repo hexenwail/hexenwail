@@ -20,6 +20,8 @@ use crate::sv_main_connect::{Host_Begin_f, Host_PreSpawn_f};
 use crate::host_client_commands::{
     Host_Connect_f, Host_Demos_f, Host_Startdemos_f, Host_Stopdemo_f,
 };
+#[cfg(not(feature = "h2ded_target"))]
+use crate::host_view::{Host_Viewframe_f, Host_Viewmodel_f, Host_Viewnext_f, Host_Viewprev_f};
 
 extern "C" {
     fn Host_Loadgame_f();
@@ -34,10 +36,6 @@ extern "C" {
     fn CL_Disconnect();
     fn Host_Quit_f();
     fn Host_Reconnect_f();
-    fn Host_Viewmodel_f();
-    fn Host_Viewframe_f();
-    fn Host_Viewnext_f();
-    fn Host_Viewprev_f();
 }
 
 crate::vm_export!(Host_Quit_f, Host_TryQuit, quit());

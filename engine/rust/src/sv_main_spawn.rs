@@ -213,7 +213,7 @@ extern "C" {
     static mut randomclass: CvarC;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
-    fn Host_TryLoadWorld(name: *const c_char, model: *mut *mut u8) -> c_int;
+    fn Host_TryLoadModel(name: *const c_char, model: *mut *mut u8) -> c_int;
     #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
     fn SaveGamestate(clients_only: c_int) -> c_int;
     #[cfg(not(feature = "sv_main_connect"))]
@@ -953,7 +953,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
 
     let model = (&raw mut sv.map.worldmodel).cast::<*mut u8>();
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
-    crate::vm_callback::status(Host_TryLoadWorld((&raw mut sv.map.modelname).cast::<c_char>(), model))?;
+    crate::vm_callback::status(Host_TryLoadModel((&raw mut sv.map.modelname).cast::<c_char>(), model))?;
     #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
     { *model = Mod_ForName((&raw mut sv.map.modelname).cast::<c_char>(), 0); }
     if worldmodel().is_null() {

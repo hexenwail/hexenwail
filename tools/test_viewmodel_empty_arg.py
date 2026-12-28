@@ -8,8 +8,7 @@ Sys_Error("NULL name") whatever Mod_ForName's crash flag says.  It only
 bites when FindViewthing() finds a viewthing entity, since otherwise the
 command returns first.
 
-This lifts FindViewthing and Host_Viewmodel_f out of
-engine/hexen2/host_cmd.c verbatim, compiles them against stubs whose
+This links the Rust viewmodel command against stubs whose
 Mod_FindName("") does what the real one does -- never returns -- and runs
 the command with no argument, with "", and with a real model name, each with
 and without a viewthing on the map.  It requires:
@@ -21,22 +20,11 @@ and without a viewthing on the map.  It requires:
   - a real name without a viewthing prints "No viewthing on map" and loads
     nothing.
 
-An optional argument names another host_cmd.c, for showing the test fails
+An optional argument names another host_view.rs, for showing the test fails
 without the fix.
 """
-import os
-from pathlib import Path
-import subprocess
 import sys
-import tempfile
-
-ROOT = Path(__file__).resolve().parent.parent
-HOST_CMD = ROOT / "engine" / "hexen2" / "host_cmd.c"
-
-SIGS = [
-    "static edict_t *FindViewthing (void)\n{",
-    "void Host_Viewmodel_f (void)\n{",
-]
+from view_commands import run_commands
 
 PRELUDE = r'''
 #include <setjmp.h>
@@ -52,27 +40,26 @@ typedef struct {
 	} v;
 } edict_t;
 
-#define MAX_MODELS 4
-static struct { int active; int num_edicts; } sv;
+#define MAX_MODELS 8
+struct { int active; int num_edicts; } sv;
 static edict_t edicts[2];
-#define EDICT_NUM(n) (&edicts[(n)])
 
 static struct { qmodel_t *model_precache[MAX_MODELS]; } cl;
 static qmodel_t old_model, new_model;
 
 /* offset 0 is "", 1 is "worldspawn", 12 is "viewthing" */
 static const char pr_strings[] = "\0worldspawn\0viewthing";
-static const char *PR_GetString (int s) { return pr_strings + s; }
+const char *PR_GetString (int s) { return pr_strings + s; }
 
 static int argc;
 static const char *argv1;
-static int Cmd_Argc (void) { return argc; }
-static const char *Cmd_Argv (int i) { return i == 1 && argc > 1 ? argv1 : ""; }
+int Cmd_Argc (void) { return argc; }
+const char *Cmd_Argv (int i) { return i == 1 && argc > 1 ? argv1 : ""; }
 
 static jmp_buf sys_error;
 static int findname_calls, prints;
 static char last_print[256];
-static void Con_Printf (const char *f, ...)
+void CON_Printf (unsigned flags, const char *f, ...)
 {
 	prints++;
 	snprintf (last_print, sizeof(last_print), "%s", f);
@@ -146,34 +133,8 @@ def fail(msg):
     sys.exit("FAIL: " + msg)
 
 
-def lift(src):
-    text = src.read_text()
-    bodies = []
-    for sig in SIGS:
-        a = text.find(sig)
-        if a < 0 or text.find(sig, a + 1) >= 0:
-            fail("expected exactly one %r in %s" % (sig.split("\n")[0], src))
-        b = text.find("\n}\n", a)
-        bodies.append(text[a:b + 3])
-    return bodies
-
-
 def main():
-    src = Path(sys.argv[1]) if len(sys.argv) > 1 else HOST_CMD
-    program = "\n".join([PRELUDE] + lift(src) + [MAIN])
-
-    with tempfile.TemporaryDirectory() as work:
-        c = Path(work) / "viewmodel.c"
-        exe = Path(work) / "viewmodel"
-        c.write_text(program)
-        r = subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-w",
-                            "-o", str(exe), str(c)],
-                           capture_output=True, text=True)
-        if r.returncode:
-            fail("the lifted Host_Viewmodel_f no longer compiles against the "
-                 "stubs:\n" + r.stderr[-3000:])
-        out = subprocess.run([str(exe)], check=True, capture_output=True,
-                             text=True).stdout.splitlines()
+    out = run_commands(PRELUDE, MAIN)
 
     errors = []
     print("%-17s %-9s %-9s %-9s %-6s %-5s %-6s %s" % (
