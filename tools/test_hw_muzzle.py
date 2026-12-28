@@ -172,6 +172,7 @@ FILES = {
     "muzzle": "engine/hexen2/cl_muzzle.c",
     "effect": "engine/hexen2/cl_effect.c",
     "clmain": "engine/hexen2/cl_main.c",
+    "hostvm": "engine/hexen2/host_vm.inc",
     "clhw": "engine/hexen2/cl_hw.c",
     "tentfx": "engine/hexen2/cl_hw_tent_fx.inc",
     "tent": "engine/hexen2/cl_hw_tent.inc",
@@ -3022,8 +3023,8 @@ def source_checks(s):
             errs.append("CL_ReadFromServer must report the HexenWorld ack to cl_muzzle")
         if not re.search(r"CL_UpdateEffects \(\);\n\t\tCL_Muzzle_ApplyEffects \(\);", hwb):
             errs.append("CL_ReadFromServer's HexenWorld branch must run CL_Muzzle_ApplyEffects after CL_UpdateEffects")
-        send = function_body(cm, "CL_SendCmd")
-        if not re.search(r"CL_Muzzle_HWSent \(HWCL_OutgoingSequence \(\)\);\n\t\tHWCL_SendCmd \(", send):
+        send = function_body(s["hostvm"], "Host_TryHWMove")
+        if not re.search(r"CL_Muzzle_HWSent \(HWCL_OutgoingSequence \(\)\);\s+HWCL_SendCmd \(", send):
             errs.append("CL_SendCmd must stamp the outgoing sequence just before HWCL_SendCmd")
         if "return hwcl_netchan.outgoing_sequence;" not in function_body(hw, "HWCL_OutgoingSequence") \
                 or "return hwcl_netchan.incoming_acknowledged;" not in function_body(hw, "HWCL_IncomingAcknowledged"):

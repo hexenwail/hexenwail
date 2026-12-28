@@ -11,6 +11,10 @@ use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
 use crate::server_client_h2::{is_js19, write_angle, UserCommand};
 use crate::sizebuf::{SizeBufC, SZ_Init};
 use core::mem::MaybeUninit;
+use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
+use core::ffi::c_char;
+#[cfg(feature = "platform_input")]
+use crate::cl_motion::CL_BuildMove;
 
 #[cfg(feature = "platform_input")]
 use crate::cl_buttons::{CL_GetButtonBits, CL_GetImpulse};
@@ -18,6 +22,7 @@ use crate::cl_buttons::{CL_GetButtonBits, CL_GetImpulse};
 extern "C" {
     fn CL_GetButtonBits(edges: *mut i32) -> i32;
     fn CL_GetImpulse() -> i32;
+    fn CL_BuildMove(cmd: *mut UserCommand);
 }
 
 extern "C" {
@@ -26,6 +31,12 @@ extern "C" {
     fn NET_SendUnreliableMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
     fn NET_CanSendMessage(socket: *mut u8) -> i32;
     fn NET_SendMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
+    fn CL_Disconnect();
+    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
+    #[cfg(feature = "cl_entities_hw")]
+    fn HWCL_Active() -> i32;
+    #[cfg(feature = "cl_entities_hw")]
+    fn Host_TryHWMove(cmd: *const UserCommand, buttons: i32, edges: i32, impulse: i32) -> i32;
 }
 
 // The renderer owns the surrounding client_state_t. All fields here are
@@ -41,12 +52,13 @@ struct Fields {
     angles: *const [f32; 3],
     command: *mut UserCommand,
     reliable: *mut SizeBufC,
+    state: *const i32,
+    signon: *const i32,
 }
 
 // A demo and the first two samples of a new level consume the input, but
 // must not send it. Defer packet construction until we know it will go out.
-#[no_mangle]
-pub unsafe extern "C" fn CL_SendMove(cmd: *const UserCommand) -> i32 {
+unsafe fn send_move(cmd: *const UserCommand) -> i32 {
     let f = &CL_MoveFields;
     core::ptr::copy(cmd, f.command, 1);
     let buttons = CL_GetButtonBits(core::ptr::null_mut());
@@ -78,10 +90,8 @@ pub unsafe extern "C" fn CL_SendMove(cmd: *const UserCommand) -> i32 {
     NET_SendUnreliableMessage(*f.socket, msg)
 }
 
-// Keep a blocked queue intact. Report failures to the C caller so the host
-// can abort without unwinding through this frame.
-#[no_mangle]
-pub unsafe extern "C" fn CL_FlushReliable() -> i32 {
+// A blocked queue stays intact until the next tick.
+unsafe fn flush_reliable() -> i32 {
     let f = &CL_MoveFields;
     let msg = f.reliable;
     if *f.playback == 0 {
@@ -91,4 +101,37 @@ pub unsafe extern "C" fn CL_FlushReliable() -> i32 {
     }
     crate::sizebuf::SZ_Clear(msg);
     1
+}
+
+// Both local and remote physics ticks enter here. A HexenWorld handshake
+// owns the tick even before signon; never fall through to the H2 socket.
+#[no_mangle]
+pub unsafe extern "C" fn CL_SendCmd() -> i32 {
+    let f = &CL_MoveFields;
+    let mut storage = MaybeUninit::<UserCommand>::uninit();
+    let cmd = storage.as_mut_ptr();
+    #[cfg(feature = "cl_entities_hw")]
+    if HWCL_Active() != 0 {
+        if *f.signon != 4 { return 0; }
+        CL_BuildMove(cmd);
+        // Prediction and transmission share one destructive sample.
+        let mut edges = 0;
+        let buttons = CL_GetButtonBits(&mut edges);
+        let impulse = CL_GetImpulse();
+        return Host_TryHWMove(cmd, buttons, edges, impulse);
+    }
+    if *f.state != 2 { return 0; }
+    if *f.signon == 4 {
+        CL_BuildMove(cmd);
+        if send_move(cmd) == -1 {
+            CON_Printf(PRINT_NORMAL, c"CL_SendMove: lost server connection\n".as_ptr());
+            if crate::vm_callback::invoke(CL_Disconnect).is_err() { return 1; }
+        }
+    }
+    match flush_reliable() {
+        0 => CON_Printf(PRINT_DEVEL, c"CL_SendCmd: can't send\n".as_ptr()),
+        -1 => return crate::vm_callback::host_error(c"CL_SendCmd: lost server connection".as_ptr()).is_err() as i32,
+        _ => (),
+    }
+    0
 }

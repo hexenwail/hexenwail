@@ -133,7 +133,20 @@ void Cmd_ExecuteString(const char *s, cmd_source_t src) {
 }
 void CL_LatchFixAngle(void) {}
 static int samples, impulses, disconnects, lost;
-int CL_GetButtonBits(int *edges) { assert(!edges); samples++; return 3; }
+extern int CL_SendCmd(void);
+static int hw, hw_sent;
+qboolean HWCL_Active(void) { return hw; }
+int CL_GetButtonBits(int *edges) {
+    assert(!!edges == hw);
+    if (edges) *edges = 2;
+    samples++;
+    return 3;
+}
+int Host_TryHWMove(const usercmd_t *cmd, int buttons, int edges, int impulse) {
+    assert(hw && buttons == 3 && edges == 2 && impulse == 17 && cmd->forwardmove == 320);
+    hw_sent++;
+    return lost;
+}
 int CL_GetImpulse(void) { impulses++; return 17; }
 void CL_Disconnect(void) { assert(lost); disconnects++; }
 static usercmd_t sample;
@@ -315,6 +328,17 @@ int main(int argc, char **argv) {
         lost = 1;
         CL_SendCmd();
         assert(disconnects == 1);
+    } else if (!strcmp(argv[1], "hw-tick")) {
+        hw = 1;
+        cls.state = ca_connected;
+        cls.signon = SIGNONS - 1;
+        sample.forwardmove = 320;
+        assert(!CL_SendCmd() && !samples && !impulses && !hw_sent);
+        cls.signon = SIGNONS;
+        assert(!CL_SendCmd() && samples == 1 && impulses == 1 && hw_sent == 1);
+        lost = 1;
+        assert(CL_SendCmd() && samples == 2 && impulses == 2 && hw_sent == 2);
+        assert(!cl.movemessages && !disconnects);
     } else if (!strncmp(argv[1], "reliable", 8)) {
         byte message[16];
         SZ_Init(&cls.message, message, sizeof(message));
@@ -380,11 +404,9 @@ def cut(text, start, end):
 
 def build(tmp):
     dem = (H2 / 'cl_demo.c').read_text()
-    inp = (H2 / 'cl_main.c').read_text()
     parsers = '\n'.join([
         cut(dem, 'static int CL_ReadDemoMessage (void)\n{', 'static int CL_GetDemoMessage'),
         '#include "cl_input_fields.inc"',
-        cut(inp, 'void CL_SendCmd (void)', 'static void CL_Sensitivity_save_f'),
     ])
     c = tmp / 'wire.c'
     c.write_text(HARNESS.replace('@PARSERS@', parsers))
@@ -452,6 +474,7 @@ def main():
                 sent = subprocess.check_output([exe, 'send', str(p), str(opt)])
                 assert sent == move(bool(opt and p == 19)), (p, opt, sent)
         assert subprocess.check_output([exe, 'lost', '19', '0']) == b'CL_SendMove: lost server connection\n'
+        subprocess.run([exe, 'hw-tick', '19', '0'], check=True)
         subprocess.run([exe, 'reliable', '19', '0'], check=True, capture_output=True)
         failure = subprocess.run([exe, 'reliable-lost', '19', '0'], capture_output=True)
         assert failure.returncode == 19 and failure.stderr == b'CL_SendCmd: lost server connection', failure

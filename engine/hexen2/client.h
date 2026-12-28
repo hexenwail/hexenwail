@@ -582,7 +582,6 @@ extern	int		in_impulse;
 extern	qboolean	info_up;
 
 void CL_InitInput (void);
-void CL_SendCmd (void);
 void CL_AdjustAngles (void);
 void CL_ClampPitch (void);
 float CL_MouseAccel (int mx, int my);
@@ -590,7 +589,6 @@ void CL_BaseMove (usercmd_t *cmd);
 void CL_BuildMove (usercmd_t *cmd);
 int CL_GetButtonBits (int *edges);
 int CL_GetImpulse (void);
-int CL_SendMove (const usercmd_t *cmd);
 
 //
 // cl_demo.c
