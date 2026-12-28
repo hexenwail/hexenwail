@@ -42,8 +42,7 @@ H2S = ROOT / "engine/h2shared"
 RUST = ROOT / "engine/rust/src"
 CORE = RUST / "localization.rs"
 PR_CMDS = H2S / "pr_cmds.c"
-HOST = ROOT / "engine/hexen2/host.c"
-SV_HOST = ROOT / "engine/hexen2/server/host.c"
+HOST = ROOT / "engine/rust/src/host_rules.rs"
 QUAKEFS_RS = RUST / "quakefs.rs"
 
 ENGLISH = (
@@ -331,10 +330,8 @@ def source_checks(src):
             errs.append("WriteString from Quake's progs is not localised")
     except (AttributeError, ValueError) as e:
         errs.append("pr_cmds.c: %s" % e)
-    if not re.search(r"Host_InitCommands \(\);\s*LOC_Init \(\);", host):
-        errs.append("LOC_Init does not run from Host_InitLocal")
-    if not re.search(r"Host_InitCommands \(\);\s*LOC_Init \(\);", src["svhost"]):
-        errs.append("LOC_Init does not run from h2ded's Host_InitLocal (hexen2/server/host.c)")
+    if not re.search(r"Host_InitCommands\(\);\s*crate::localization::LOC_Init\(\);", host):
+        errs.append("LOC_Init does not follow Host_InitCommands on both hosts")
     if 'pub unsafe extern "C" fn FS_QuakePak() -> *const c_char {' not in rs:
         errs.append("quakefs.rs does not export FS_QuakePak")
     return errs
@@ -434,8 +431,7 @@ MUTANTS = [
     ("no English fallback", "core", 'load(c"localization/loc_english.txt".as_ptr());', "", 1),
     ("the kpf is looked for in id1 only", "core", "[parent(id1), Some(id1)]", "[Some(id1)]", 1),
     ("a language change keeps the old file", "core", "    STALE = true;", "", 1),
-    ("LOC_Init never runs", "host", "\tLOC_Init ();", "", 1),
-    ("LOC_Init never runs on h2ded", "svhost", "\tLOC_Init ();", "", 1),
+    ("LOC_Init never runs", "host", "crate::localization::LOC_Init();", "", 1),
 ]
 
 
@@ -451,7 +447,7 @@ def apply(srcs, which, old, new, count):
 def main():
     cc = os.environ.get("CC", "cc")
     srcs = {"core": CORE.read_text(), "pr": PR_CMDS.read_text(), "host": HOST.read_text(),
-            "svhost": SV_HOST.read_text(), "rs": QUAKEFS_RS.read_text()}
+            "rs": QUAKEFS_RS.read_text()}
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         subprocess.run([cc, "-c", str(H2S / "miniz.c"), "-o", str(td / "miniz.o")], check=True)

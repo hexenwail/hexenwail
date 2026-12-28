@@ -177,7 +177,7 @@ use crate::quakefs::FSFindC as FindC;
 #[cfg(not(feature = "quakefs"))]
 /// sys.h's `fsfind_t`: `name` is MAX_OSPATH, which is PATH_MAX above.
 #[repr(C)]
-struct FindC {
+pub(crate) struct FindC {
     priv_: *mut c_void,
     name: [c_char; PATH_MAX],
 }

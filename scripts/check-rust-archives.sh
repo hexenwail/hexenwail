@@ -166,6 +166,7 @@ for target in hexenwail h2ded hwsv; do
                        HW_ModelLoad HW_ModelReload HW_MD5Bounds HW_LoadSprite; do
                 check_count "$file" "$sym" "$wad"
             done
+            check_count "$file" Host_CommitSave "$wad"
             for sym in Host_SaveStep Host_GIPStep Host_SaveInfo Host_SaveComment Host_ReadSaveTitle; do
                 check_count "$file" "$sym" "$h2"
             done
@@ -359,8 +360,12 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Init 1
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
-    check_count "$archive" Host_FindMaxClients "$h2"
-    check_count "$binary" Host_FindMaxClients "$h2"
+    if [[ $h2 == 1 ]]; then
+        for sym in Host_DeleteSave Host_RemoveGIPFiles Host_CopyFiles Host_InitLocal sys_ticrate map_checks developer campaign horde randomclass pausable; do
+            check_count "$archive" "$sym" 1
+            check_count "$binary" "$sym" 1
+        done
+    fi
     check_count "$archive" Host_GetConsoleCommands "$h2"
     check_count "$binary" Host_GetConsoleCommands "$h2"
     # slice G1: HexenWorld's sv_ents.c fat PVS and packed updates are hwsv's

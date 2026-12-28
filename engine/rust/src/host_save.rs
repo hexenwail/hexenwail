@@ -53,7 +53,7 @@ fn comment(level: &[u8], date: &[u8]) -> [u8; COMMENT + 1] {
 // The two worker paths (native, web) differ only in reporting errors.
 #[repr(i32)]
 #[derive(Clone, Copy, PartialEq)]
-pub enum Kind { Save, Named, Load, Delete, Erase, Commit, Purge }
+pub enum Kind { Save, Named, Load, Delete, Commit }
 
 #[repr(i32)]
 #[derive(Clone, Copy)]
@@ -64,8 +64,8 @@ pub enum Action {
     OpenWrite, CannotWrite, Write, SaveFailed, Disconnect, ClearHub, GameKeys,
     Loading, OpenRead, BadVersion, Truncated, SetSkill, Reset, SetClients, SetMode,
     Masks, Artifact, Close, ClearAgain, CopyIn, CopyFailed, LoadLevel, Console,
-    SpawnParms, RestoreClass, Pause, Connect, RemoveSlot, RemoveInfo, RemoveDir,
-    First, Unlink, EndSearch, Overflow, Missing, Done, Failed,
+    SpawnParms, RestoreClass, Pause, Connect, RemoveSlot,
+    Overflow, Missing, Done, Failed,
 }
 
 #[repr(C)]
@@ -141,15 +141,13 @@ impl Slot {
         Action::SetSkill
     }
 
-    fn next(&mut self, file: &mut stream::File, name: Option<&[u8]>, userdir: &[u8]) -> Action {
+    fn next(&mut self, file: &mut stream::File, name: Option<&[u8]>) -> Action {
         use Action::*;
         let client = self.client != 0;
         let worker = self.kind == Kind::Commit;
         let load = self.kind == Kind::Load;
         match self.action {
             Begin => match self.kind {
-                Kind::Purge => First,
-                Kind::Erase => if name.is_some_and(|n| n.starts_with(userdir)) { RemoveSlot } else { Failed },
                 Kind::Commit => CleanSlot,
                 Kind::Named => self.validate(name),
                 _ if self.answer == 0 => Failed,
@@ -183,7 +181,7 @@ impl Slot {
             Snapshot => Write,
             Submit => Remember,
             Remember if load && self.answer != 0 => Connect,
-            Remember | Connect | RemoveDir | EndSearch => Done,
+            Remember | Connect => Done,
             CopyOut if self.answer != 0 => if worker { self.worker_error(1) } else { SaveFailed },
             CopyOut | Loading => InfoPath,
             InfoPath if self.answer != 0 => if worker { self.worker_error(2) } else { Overflow },
@@ -223,9 +221,7 @@ impl Slot {
             SpawnParms => RestoreClass,
             RestoreClass => Pause,
             Pause => if client { Remember } else { Done },
-            RemoveSlot => RemoveInfo,
-            RemoveInfo => RemoveDir,
-            First | Unlink => if self.answer != 0 { Unlink } else { EndSearch },
+            RemoveSlot => Done,
             _ => Failed,
         }
     }
@@ -476,13 +472,62 @@ mod stream {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, f: *mut c_void, userdir: *const c_char) -> Action {
+    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, f: *mut c_void) -> Action {
+    // The worker borrows the submitted snapshot, never the active server.
+    // The standalone host replay supplies its own filesystem and copy events.
+    #[cfg(all(not(test), not(feature = "h2ded_target")))]
+    #[no_mangle]
+    pub unsafe extern "C" fn Host_CommitSave(data: *const Snapshot) -> c_int {
+        use crate::host_copy::Host_RemoveGIPFiles;
+        use crate::quakestore::{join, PATH_MAX};
+        #[cfg(feature = "engine_storage")]
+        use crate::host_copy::Host_CopyFiles;
+        #[cfg(feature = "sys_files")]
+        use crate::sys_files::Sys_fopen;
+        extern "C" {
+            #[cfg(not(feature = "engine_storage"))]
+            fn Host_CopyFiles(src: *const c_char, pattern: *const c_char, dest: *const c_char) -> c_int;
+            #[cfg(not(feature = "sys_files"))]
+            fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+            fn ferror(file: *mut c_void) -> c_int;
+            fn fclose(file: *mut c_void) -> c_int;
+        }
+        let sd = &*data;
+        let dest = sd.destination.as_ptr();
+        let mut path = [0; PATH_MAX];
+        let mut file = ptr::null_mut();
+        // Zero selects Begin and clears the status, as in the host cursor.
+        let mut slot: Slot = core::mem::zeroed();
+        slot.kind = Kind::Commit;
+        slot.client = 1;
+        loop {
+            slot.action = slot.next(&mut File::new(file), None);
+            slot.answer = match slot.action {
+                Action::CleanSlot => { Host_RemoveGIPFiles(dest); 0 }
+                Action::CopyOut => Host_CopyFiles(sd.userdir.as_ptr(), c"*.gip".as_ptr(), dest),
+                Action::InfoPath => (!join(&mut path, &[CStr::from_ptr(dest).to_bytes(), b"/info.dat"])) as i32,
+                Action::OpenWrite => {
+                    file = Sys_fopen(path.as_ptr(), c"w".as_ptr());
+                    (!file.is_null()) as i32
+                }
+                Action::Write => {
+                    Host_SaveInfo(file, data, 1);
+                    let error = ferror(file);
+                    let closed = fclose(file);
+                    file = ptr::null_mut();
+                    (error != 0 || closed != 0) as i32
+                }
+                Action::Done | Action::Failed => return slot.number,
+                _ => unreachable!(),
+            };
+        }
+    }
+
         let s = &mut *slot;
         let name = if matches!(s.action, Action::Begin | Action::GetName) && !s.name.is_null() {
             Some(CStr::from_ptr(s.name).to_bytes())
         } else { None };
-        let dir = if userdir.is_null() { &[] } else { CStr::from_ptr(userdir).to_bytes() };
-        s.action = s.next(&mut File::new(f), name, dir);
+        s.action = s.next(&mut File::new(f), name);
         s.action
     }
 

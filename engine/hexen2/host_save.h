@@ -34,11 +34,6 @@ static void Host_SavegameComment (char *text)
 	Host_SaveComment (text, level, date);
 }
 
-void Host_WriteInfoDat (FILE *file, const savedata_t *data)
-{
-	Host_SaveInfo (file, data, SAVE_CLIENT);
-}
-
 static void Host_GIPPath (gip_t *g, char *path, const char *level)
 {
 	if (g->mode == 1)
@@ -221,7 +216,7 @@ static int LoadGamestate (const char *level, const char *startspot, int mode)
 	}
 }
 
-enum save_kind { SLOT_SAVE, SLOT_NAMED, SLOT_LOAD, SLOT_DELETE, SLOT_ERASE, SLOT_COMMIT, SLOT_PURGE };
+enum save_kind { SLOT_SAVE, SLOT_NAMED, SLOT_LOAD, SLOT_DELETE };
 enum save_action {
 	S_BEGIN, S_COMMAND, S_USAGE, S_INACTIVE, S_INTERMISSION, S_GET_NAME, S_INVALID, S_HEALTH, S_DEAD,
 	S_SAVING, S_WAIT, S_SAVE_LEVEL, S_DIRECTORY, S_LONG_PATH, S_MKDIR, S_MKDIR_FAILED, S_CLEAN_SLOT,
@@ -229,8 +224,8 @@ enum save_action {
 	S_OPEN_WRITE, S_CANNOT_WRITE, S_WRITE, S_SAVE_FAILED, S_DISCONNECT, S_CLEAR_HUB, S_GAME_KEYS,
 	S_LOADING, S_OPEN_READ, S_BAD_VERSION, S_TRUNCATED, S_SET_SKILL, S_RESET, S_SET_CLIENTS, S_SET_MODE,
 	S_MASKS, S_ARTIFACT, S_CLOSE, S_CLEAR_AGAIN, S_COPY_IN, S_COPY_FAILED, S_LOAD_LEVEL, S_CONSOLE,
-	S_SPAWN_PARMS, S_RESTORE_CLASS, S_PAUSE, S_CONNECT, S_REMOVE_SLOT, S_REMOVE_INFO, S_REMOVE_DIR,
-	S_FIRST, S_UNLINK, S_END_SEARCH, S_OVERFLOW, S_MISSING, S_DONE, S_FAILED
+	S_SPAWN_PARMS, S_RESTORE_CLASS, S_PAUSE, S_CONNECT, S_REMOVE_SLOT,
+	S_OVERFLOW, S_MISSING, S_DONE, S_FAILED
 };
 typedef struct {
 	int action, kind, client, quiet, answer, index, limit, version, number;
@@ -239,87 +234,7 @@ typedef struct {
 	char map[MAX_QPATH];
 	const char *name, *cvar;
 } slot_t;
-int Host_SaveStep (slot_t *s, FILE *file, const char *userdir);
-
-void Host_RemoveGIPFiles (const char *path)
-{
-	slot_t s = { .kind = SLOT_PURGE };
-	char dir[MAX_OSPATH];
-	fsfind_t find;
-	const char *name = NULL;
-	size_t len;
-
-	q_strlcpy (dir, path ? path : FS_GetUserdir(), sizeof(dir));
-	len = strlen(dir);
-	for (;;)
-	{
-		switch (Host_SaveStep (&s, NULL, NULL))
-		{
-		case S_FIRST: name = Sys_FindFirstFile (&find, dir, "*.gip"); break;
-		case S_UNLINK:
-			q_snprintf (dir + len, sizeof(dir) - len, "/%s", name);
-			Sys_unlink (dir);
-			dir[len] = '\0';
-			name = Sys_FindNextFile (&find);
-			break;
-		case S_END_SEARCH: Sys_FindClose (&find); return;
-		default: return;
-		}
-		s.answer = name != NULL;
-	}
-}
-
-void Host_DeleteSave (const char *dir)
-{
-	slot_t s = { .kind = SLOT_ERASE, .name = dir };
-	const char *userdir = FS_GetUserdir();
-	char path[MAX_OSPATH];
-	for (;;)
-	{
-		switch (Host_SaveStep (&s, NULL, userdir))
-		{
-		case S_REMOVE_SLOT: Host_RemoveGIPFiles (dir); break;
-		case S_REMOVE_INFO:
-			q_snprintf (path, sizeof(path), "%s/info.dat", dir);
-			Sys_unlink (path);
-			break;
-		case S_REMOVE_DIR: Sys_rmdir (dir); return;
-		default: return;
-		}
-	}
-}
-
-#ifndef SERVERONLY
-/* Worker-safe. No console or mutable game state, even on failure. */
-int Host_CommitSave (const savedata_t *sd)
-{
-	slot_t s = { .kind = SLOT_COMMIT, .client = 1 };
-	char path[MAX_OSPATH];
-	FILE *file = NULL;
-	for (;;)
-	{
-		switch (Host_SaveStep (&s, file, NULL))
-		{
-		case S_CLEAN_SLOT: Host_RemoveGIPFiles (sd->savedest); break;
-		case S_COPY_OUT: s.answer = Host_CopyFiles (sd->userdir, "*.gip", sd->savedest); break;
-		case S_INFO_PATH:
-			s.answer = q_snprintf (path, sizeof(path), "%s/info.dat", sd->savedest) >= (int)sizeof(path);
-			break;
-		case S_OPEN_WRITE:
-			file = Sys_fopen (path, "w");
-			s.answer = file != NULL;
-			break;
-		case S_WRITE:
-			Host_WriteInfoDat (file, sd);
-			s.answer = ferror(file);
-			fclose (file);
-			file = NULL;
-			break;
-		default: return s.number;
-		}
-	}
-}
-#endif
+int Host_SaveStep (slot_t *s, FILE *file);
 
 static void Host_SnapshotSave (savedata_t *sd)
 {
@@ -357,7 +272,7 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 
 	for (;;)
 	{
-		switch (Host_SaveStep (&s, file, NULL))
+		switch (Host_SaveStep (&s, file))
 		{
 		case S_COMMAND:
 			s.answer = Cmd_Argc();
@@ -435,7 +350,7 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			break;
 		case S_CANNOT_WRITE: Con_Printf ("%s: Unable to open %s for writing!\n", caller, path); break;
 		case S_WRITE:
-			Host_WriteInfoDat (file, &sd);
+			Host_SaveInfo (file, &sd, SAVE_CLIENT);
 			s.answer = ferror(file);
 			fclose (file);
 			file = NULL;
