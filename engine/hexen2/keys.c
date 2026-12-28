@@ -1164,7 +1164,7 @@ Key_IsDown
 Live state of one key, for callers that need to know a key is HELD rather than
 that it was pressed.  keydown[] stays static here; demo speed control is the
 one consumer so far and it queries per frame precisely so it never has to track
-transitions itself (cl_demo.c, CL_UpdateDemoSpeed).  uhexen2-ofl9.
+transitions itself (cl_demo.rs, advance_time).  uhexen2-ofl9.
 ===================
 */
 qboolean Key_IsDown (int keynum)

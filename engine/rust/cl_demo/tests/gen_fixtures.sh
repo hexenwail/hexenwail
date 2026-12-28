@@ -29,7 +29,7 @@ for layout in gl web; do
     "${CC:-cc}" "${flags[@]}" -c engine/h2shared/quakefs.c -o "$work/fs.o"
     "${CC:-cc}" "${flags[@]}" -Wall -Wextra -Werror "$work/fs.o" \
         engine/h2shared/{common,msg_io,sizebuf}.c common/{qsnprint,strlcpy,strlcat}.c \
-        "$src/gen_fixtures.c" "$src/session.c" engine/hexen2/cl_demo.c \
+        "$src/gen_fixtures.c" "$src/session.c" "$src/cl_demo.c" \
         -Wl,--gc-sections,--wrap=FS_OpenFileHandle,--wrap=FS_MakePath_BUF -lm -o "$work/$layout"
     (cd "$work" && "./$layout" "${names[@]}" > "$layout.txt")
 done

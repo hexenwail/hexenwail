@@ -75,12 +75,7 @@ void CL_Muzzle_ViewReady (void);
  * slice (GitHub #1197, MZ_InGunReach). */
 qboolean CL_Muzzle_InGunSpace (const entity_t *ent);
 
-/* Demo rewind (cl_demo.c, GitHub #76). */
-#ifdef DEMO_ORACLE
-void CL_Muzzle_SaveState (demostate_t *s);
-void CL_Muzzle_RestoreState (const byte **cur);
-#else
+/* Demo rewind (cl_demo.rs, GitHub #76). */
 void CL_Muzzle_AfterRestore (void);
-#endif
 
 #endif	/* H2_CL_MUZZLE_H */

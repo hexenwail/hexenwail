@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Hexen II demo recording, playback and rewind (hexen2/cl_demo.c).
+// Hexen II demo recording, playback and rewind (cl_demo/tests/cl_demo.c).
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.

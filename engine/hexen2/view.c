@@ -1410,7 +1410,7 @@ void V_RenderView (void)
 V_Init
 =============
 */
-/* Demo rewind (cl_demo.c, GitHub #76): the damage kick and punch a message
+/* Demo rewind (cl_demo.rs, GitHub #76): the damage kick and punch a message
  * sets, and the empty-contents shift a stuffed v_cshift sets. */
 const demo_region_t V_Regions[] = {
 	DEMO_REGION(v_dmg_time),

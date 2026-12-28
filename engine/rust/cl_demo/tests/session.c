@@ -5,6 +5,9 @@
  * The same callbacks exercise real FILE/pack and inflated quakefs handles. */
 #include "quakedef.h"
 #include "cl_muzzle.h"
+#ifdef DEMO_ORACLE
+#include "oracle.h"
+#endif
 #include <assert.h>
 #include <setjmp.h>
 #include <stdint.h>
