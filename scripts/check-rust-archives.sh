@@ -253,16 +253,19 @@ for target in hexenwail h2ded hwsv; do
     done
     check_count "$binary" SV_StartSound 1
     check_count "$binary" Host_ClearMemory "$h2"
+    check_count "$binary" Host_ReenterClients "$h2"
     check_count "$binary" Host_ShutdownServer "$h2"
     check_count "$archive" Host_MarkLevelMemory "$h2"
     if [ "$variant" = client ]; then
         check_count "$archive" SV_TryStartSound 1
         check_count "$archive" Host_TryClearMemory 1
+        check_count "$archive" Host_TryReenterClients 1
         check_count "$archive" Host_TryShutdownServer 1
         check_count "$archive" SV_TryReserveSignonSpace 1
     else
         check_count "$archive" SV_StartSound 1
         check_count "$archive" Host_ClearMemory "$h2"
+        check_count "$archive" Host_ReenterClients "$h2"
         check_count "$archive" Host_ShutdownServer "$h2"
         check_count "$archive" SV_ReserveSignonSpace "$h2"
     fi
@@ -370,7 +373,7 @@ for target in hexenwail h2ded hwsv; do
     if [[ $h2 == 1 ]]; then
         for sym in host_parms host_initialized host_client realtime host_frametime Host_PrintClient Host_PrintAll Host_StuffClient \
                    Host_God_f Host_Notarget_f Host_Noclip_f Host_Fly_f Host_Give_f Host_Pause_f \
-                   Host_Say_f Host_Say_Team_f Host_Tell_f Host_Kick_f Host_Kill_f Host_PreSpawn_f Host_Begin_f \
+                   Host_Say_f Host_Say_Team_f Host_Tell_f Host_Kick_f Host_Kill_f Host_PreSpawn_f Host_Spawn_f Host_Begin_f \
                    Host_Name_f Host_Class_f Host_Color_f \
                    Host_Status_f Host_Ping_f Host_DeleteSave Host_RemoveGIPFiles Host_InitLocal sys_ticrate map_checks developer campaign horde randomclass pausable; do
             check_count "$archive" "$sym" 1

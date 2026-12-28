@@ -382,25 +382,16 @@ fn hub_resume_modes() {
             assert!(matches!(gip_step(&mut g, &f), Phase::Correct));
             assert_eq!(g.corrected, 1);
             if mode != 0 && mode != 3 { continue; }
-            g.phase = Phase::LoadClients;
-            g.answer = 0;
-            g.time = 512.0;
-            g.old_time = 12.125;
-            assert!(matches!(gip_step(&mut g, &f), Phase::StartClients));
-            assert_eq!(g.value, if mode == 3 { 0.0 } else { 499.875 });
-            g.phase = Phase::Execute;
-            g.index = 2;
-            g.limit = 3;
-            if client == 1 {
-                assert!(matches!(gip_step(&mut g, &f), Phase::Inventory));
-            } else {
-                assert!(matches!(gip_step(&mut g, &f), Phase::Page));
-                // Page 0 belongs to another player. The first free one wins.
-                assert!(matches!(gip_step(&mut g, &f), Phase::Page));
-                g.free = 1;
-                assert!(matches!(gip_step(&mut g, &f), Phase::Claim));
-                assert_eq!(g.number, 1);
-            }
+            assert_eq!(reentry_delta(mode, 512.0, 12.125), if mode == 3 { 0.0 } else { 499.875 });
         }
     }
+}
+
+#[test]
+fn dedicated_inventory_prefix() {
+    let pages = [(17, 1), (0, 1), (19, 2)];
+    let page = |i: i32| pages[i as usize];
+    assert_eq!(restore_page(1, 3, page), Some(0));
+    assert_eq!(restore_page(2, 3, page), Some(1));
+    assert_eq!(restore_page(2, 1, page), None);
 }

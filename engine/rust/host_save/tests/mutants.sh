@@ -56,8 +56,8 @@ mutants=(
     'accept oversized block|s/len == BLOCK - 1/len == BLOCK/'
     'skip restored marker|s/\(1\.\.=3\)/\(1..=1\)/'
     'no model correction|s/self.answer as f32 != self.value/self.answer as f32 == self.value/'
-    'restart uses time delta|s/self.mode == 3 \{ 0.0/self.mode == 2 { 0.0/'
-    'claim occupied page|s/self.free != 0 \|\| self.answer == self.index/self.free == 0 || self.answer == self.index/'
+    'restart uses time delta|s/mode == 3 \{ 0.0/mode == 2 { 0.0/'
+    'claim occupied page|s/id == 0 \|\| owner == index/id != 0 || owner == index/'
 )
 "${kill_cmd[@]}" >baseline.log 2>&1 || { cat baseline.log >&2; exit 2; }
 killed=0

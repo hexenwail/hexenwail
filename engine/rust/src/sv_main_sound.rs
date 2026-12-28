@@ -84,16 +84,6 @@ pub(crate) unsafe fn js_protocol19() -> bool {
     crate::server_client_h2::is_js19(sv_protocol)
 }
 
-#[cfg(any(feature = "sv_main_connect", feature = "sv_main_ents"))]
-#[inline]
-pub(crate) unsafe fn write_angle(msg: *mut SizeBufC, angle: f32, js: bool) {
-    if js {
-        crate::msg_io::MSG_WriteFloat(msg, angle);
-    } else {
-        crate::msg_io::MSG_WriteAngle(msg, angle);
-    }
-}
-
 /// `sv.datagram.cursize > MAX_DATAGRAM - room`: the message would not fit.
 #[inline(always)]
 unsafe fn datagram_full(room: c_int) -> bool {

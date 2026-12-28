@@ -76,7 +76,8 @@ use crate::msg_io::{
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::c_cast::cvt_c;
-use crate::sv_main_sound::{js_protocol19, write_angle, SV_MaxDatagram, SV_MaxReliableMessage};
+use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
+use crate::server_client_h2::write_angle;
 
 #[path = "sv_model_index.rs"]
 mod model_index;

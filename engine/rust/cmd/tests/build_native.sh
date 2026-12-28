@@ -12,7 +12,6 @@ rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -O \
     "$engine/rust/src/host_kill.rs" -o "$OUT/kill.o"
 
 {
-	sed -n '/^static void Host_Spawn_f (/,/^}/p' "$engine/hexen2/host_signon.inc"
 	echo '#include "host_restore.inc"'
 	sed -n '/^static void Host_Restart (/,/^}/p' "$engine/hexen2/host_map.inc"
 	echo '#ifdef SERVERONLY'
@@ -46,8 +45,9 @@ build() {
     if [[ -n ${GENERATE:-} ]]; then
         local target=zone,sizebuf,msg_io,host_save,strlcpy,strlcat
         case $arm in
-            h2ded) target+=,h2ded_target ;;
+            h2ded) target+=,h2ded_target,host_spawn_replay ;;
             hwsv) target+=,hwsv_target ;;
+            *) target+=,host_spawn_replay ;;
         esac
         cargo build --release --offline --manifest-path "$engine/rust/Cargo.toml" \
             --target-dir "$OUT/deps" --features "$target"
