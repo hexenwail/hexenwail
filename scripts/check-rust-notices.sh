@@ -168,6 +168,9 @@ derived_map() {
 	engine/rust/src/host_save.rs            engine/hexen2/server/host_cmd.c
 	engine/rust/src/host_save.rs            engine/hexen2/host_async.c
 	engine/rust/src/host_save.rs            engine/hexen2/menu.c
+	engine/rust/src/host_copy.rs            engine/hexen2/host.c
+	engine/rust/src/host_copy.rs            engine/hexen2/server/host.c
+	engine/rust/src/host_copy.rs            engine/rust/host_save/tests/original.h
 	engine/rust/src/cl_entities.rs          engine/hexen2/cl_main.c
 	engine/rust/src/cl_entities.rs          engine/h2shared/gl_model.c
 	engine/rust/src/cl_entities.rs          engine/h2shared/model.c
@@ -258,6 +261,8 @@ derived_map() {
 	engine/rust/src/host_tick.rs         engine/hexen2/host.c
 	engine/rust/src/host_frame.rs        engine/hexen2/host.c
 	engine/rust/src/host_frame.rs        engine/hexen2/server/host.c
+	engine/rust/src/host_rules.rs        engine/hexen2/host.c
+	engine/rust/src/host_rules.rs        engine/hexen2/server/host.c
 	engine/rust/src/host_dedicated.rs    engine/hexen2/server/host.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmove.h

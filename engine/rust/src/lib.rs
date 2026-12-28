@@ -464,6 +464,8 @@ pub mod sv_input_h2;
 mod host_tick;
 #[cfg(all(feature = "engine_storage", feature = "host_tick"))]
 mod host_frame;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_rules;
 #[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]
 mod host_dedicated;
 #[cfg(feature = "sv_multicast_hw")]
@@ -499,6 +501,8 @@ pub mod client_static;
 pub mod cl_demo;
 #[cfg(feature = "host_save")]
 pub mod host_save;
+#[cfg(feature = "host_save")]
+mod host_copy;
 #[cfg(feature = "cl_content")]
 pub mod cl_content;
 #[cfg(feature = "chase")]
@@ -586,7 +590,7 @@ pub mod quakefs;
 
 // Steam, GOG and Epic Quake installs for the Quake modes (#1186), searched
 // when quake_path is unset; its OS half is engine/rust/quakefs_store.c.
-#[cfg(any(feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "engine_storage", feature = "quakefs", feature = "sys_unix", feature = "host_string", feature = "sys_files"))]
+#[cfg(any(feature = "host_save", feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "engine_storage", feature = "quakefs", feature = "sys_unix", feature = "host_string", feature = "sys_files"))]
 pub mod quakestore;
 
 #[cfg(any(feature = "net_win_h2", feature = "net_udp_h2", all(feature = "net_udp_hw", any(unix, windows))))]

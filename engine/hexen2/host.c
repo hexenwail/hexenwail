@@ -79,7 +79,6 @@ byte		*host_basepal;
 byte		*host_colormap;
 long		host_colormapsize;
 
-cvar_t		sys_ticrate = {"sys_ticrate", "0.05", CVAR_NONE};		// dedicated server frame interval only
 /* Server/physics tick rate.  NOT ARCHIVED, and that is the point of it.
  *
  * 72 reproduces r6303's movement and physics exactly: r6303 runs one
@@ -107,7 +106,6 @@ cvar_t		sys_ticrate = {"sys_ticrate", "0.05", CVAR_NONE};		// dedicated server f
  * uhexen2-skjv */
 cvar_t		sv_physfps = {"sv_physfps", "72", CVAR_NONE};		// server/physics tick rate
 cvar_t		cl_fixangle_hold = {"cl_fixangle_hold", "0.06", CVAR_ARCHIVE};	// how long a forced view angle survives render-rate input; 0 = off
-static	cvar_t	sys_adaptive = {"sys_adaptive", "1", CVAR_ARCHIVE};
 /*
 ================
 Host_WriteConfig_f
@@ -117,7 +115,7 @@ debounce in Host_RunFrame or for shutdown.  Useful when you are about to make
 the engine crash on purpose.
 ================
 */
-static void Host_WriteConfig_f (void)
+void Host_WriteConfig_f (void)
 {
 	char	name[MAX_QPATH];
 
@@ -129,42 +127,14 @@ static void Host_WriteConfig_f (void)
 	Con_Printf ("Wrote %s\n", name);
 }
 
-/*
-================
-Host_Mapname_f
-================
-*/
-static void Host_Mapname_f (void)
+const char *Host_ClientMapName (void)
 {
-	if (sv.active)
-	{
-		Con_Printf ("\"mapname\" is \"%s\"\n", sv.name);
-		return;
-	}
-
-	if (cls.state == ca_connected)
-	{
-		Con_Printf ("\"mapname\" is \"%s\"\n", cl.mapname);
-		return;
-	}
-
-	Con_Printf ("no map loaded\n");
+	return cls.state == ca_connected ? cl.mapname : NULL;
 }
+
 cvar_t		host_maxfps = {"host_maxfps", "72", CVAR_ARCHIVE};		// cap client framerate
-static	cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
+cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
 
-cvar_t	fraglimit = {"fraglimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	timelimit = {"timelimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	teamplay = {"teamplay", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-
-cvar_t	samelevel = {"samelevel", "0", CVAR_NONE};
-cvar_t	noexit = {"noexit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-/* The 2021 Quake rerelease's progs read these (Ironwail host.c); nothing in
- * the engine does.  campaign 1 is the rerelease's episode-select mode. */
-cvar_t	campaign = {"campaign", "0", CVAR_NONE};
-cvar_t	horde = {"horde", "0", CVAR_NONE};
-
-cvar_t	developer = {"developer", "0", CVAR_ARCHIVE};
 /* Mapper mode: stop hiding authoring mistakes.  Ironwail's map_checks, name
  * and default (0, CVAR_NONE) verbatim.
  *
@@ -177,7 +147,6 @@ cvar_t	developer = {"developer", "0", CVAR_ARCHIVE};
  *
  * Not archived, and deliberately: it is a mode you turn on for a session, not
  * a setting.  uhexen2-a5nn.34 */
-cvar_t	map_checks = {"map_checks", "0", CVAR_NONE};
 
 /* Autosave.  Ironwail's names and defaults verbatim.  It does not save on a
  * timer -- see Host_CheckAutosave for what the interval actually scales.
@@ -190,16 +159,7 @@ cvar_t	sv_autosave = {"sv_autosave", "1", CVAR_ARCHIVE};
 cvar_t	sv_autosave_interval = {"sv_autosave_interval", "30", CVAR_ARCHIVE};
 cvar_t	sv_autoload = {"sv_autoload", "2", CVAR_ARCHIVE};
 
-cvar_t	skill = {"skill", "1", CVAR_NONE};		// 0 - 3
 cvar_t	startmap = {"startmap", "", CVAR_NONE};	// mods can override in autoexec.cfg
-cvar_t	coop = {"coop", "0", CVAR_NONE};		// 0 or 1
-cvar_t	deathmatch = {"deathmatch", "0", CVAR_NONE};	// 0, 1, or 2
-cvar_t	randomclass = {"randomclass", "0", CVAR_NONE};	// 0, 1, or 2
-
-cvar_t	pausable = {"pausable", "1", CVAR_NONE};
-
-cvar_t	temp1 = {"temp1", "0", CVAR_NONE};
-
 /* Puts the level, skill and kill count in the window title, so
  * a second monitor or a taskbar entry says where you are without the game
  * having to be visible.  Ironwail's name, default and CVAR_ARCHIVE verbatim, so
@@ -208,56 +168,6 @@ cvar_t	temp1 = {"temp1", "0", CVAR_NONE};
  * The bead that queued this called it a "stats readout on the title/demo
  * screens"; it is the OS window title.  uhexen2-a5nn.34 */
 cvar_t	cl_titlestats = {"cl_titlestats", "1", CVAR_ARCHIVE};
-
-
-/*
-===============================================================================
-
-SAVEGAME FILES HANDLING
-
-===============================================================================
-*/
-
-/* NOTE: reachable from the background save worker (SaveThread_f), so it must
- * not touch the console directly and must not Host_Error — host_abort is the
- * main thread's setjmp target. Report through Host_PrintAsync and return the
- * error; main-thread callers escalate it themselves. */
-int Host_CopyFiles (const char *source, const char *pat, const char *dest)
-{
-	const char	*name;
-	char	tempdir[MAX_OSPATH], tempdir2[MAX_OSPATH];
-	int	error;
-	fsfind_t	find;
-
-	name = Sys_FindFirstFile(&find, source, pat);
-	error = 0;
-
-	while (name)
-	{
-		if (q_snprintf(tempdir, sizeof(tempdir),"%s/%s", source, name) >= (int)sizeof(tempdir) ||
-		    q_snprintf(tempdir2, sizeof(tempdir2),"%s/%s", dest, name) >= (int)sizeof(tempdir2))
-		{
-			Host_PrintAsync ("%s: string buffer overflow!\n", __thisfunc__);
-			error = -1;
-			goto error_out;
-		}
-
-		error = FS_CopyFile (tempdir, tempdir2);
-		if (error)
-		{
-			Host_PrintAsync ("Error copying %s to %s\n", tempdir, tempdir2);
-			goto error_out;
-		}
-
-		name = Sys_FindNextFile(&find);
-	}
-
-error_out:
-	Sys_FindClose(&find);
-
-	return error;
-}
-
 
 //============================================================================
 
@@ -270,7 +180,7 @@ are no longer being asked for is exactly the shape of a bug report about
 gl_zfix being broken.
 ================
 */
-static void Map_Checks_f (cvar_t *var)
+void Map_Checks_f (cvar_t *var)
 {
 	static qboolean	showed_message = false;
 
@@ -294,7 +204,7 @@ cfg or a console line typed an hour ago.  One line in the console is the whole
 difference between that and a question with an answer.
 ================
 */
-static void SV_PhysFPS_f (cvar_t *var)
+void SV_PhysFPS_f (cvar_t *var)
 {
 	if (var->value == 72.0f)
 		return;
@@ -390,7 +300,7 @@ void Host_Error (const char *error, ...)
 Host_SaveConfig_f
 ===============
 */
-static void Host_SaveConfig_f (void)
+void Host_SaveConfig_f (void)
 {
 	const char	*p;
 
@@ -411,86 +321,6 @@ static void Host_SaveConfig_f (void)
 	}
 
 	Host_WriteConfiguration (p);
-}
-
-static void Host_Version_f (void)
-{
-	Con_Printf ("Hexenwail %s (Hexen II %4.2f)\n", HW_VERSION, ENGINE_VERSION);
-}
-
-/* cvar callback functions : */
-void Host_Callback_Notify (cvar_t *var)
-{
-	if (sv.active)
-		SV_BroadcastPrintf ("\"%s\" changed to \"%s\"\n", var->name, var->string);
-}
-
-/*
-=======================
-Host_InitLocal
-======================
-*/
-static void Host_InitLocal (void)
-{
-	Cmd_AddCommand ("saveconfig", Host_SaveConfig_f);
-	Cmd_AddCommand ("version", Host_Version_f);
-
-	Host_InitCommands ();
-	LOC_Init ();	/* the 2021 Quake rerelease's text (#1291) */
-
-	Cvar_RegisterVariable (&developer);
-	Cvar_RegisterVariable (&map_checks);
-	Cvar_SetCallback (&map_checks, Map_Checks_f);
-	Cvar_RegisterVariable (&sv_autosave);
-	Cvar_RegisterVariable (&sv_autosave_interval);
-	Cvar_RegisterVariable (&sv_autoload);
-	if (COM_CheckParm ("-developer"))
-	{
-		Cvar_Set ("developer", "1");
-		Cvar_LockVar ("developer");
-	}
-
-	Cvar_RegisterVariable (&sys_nostdout);
-	Cvar_RegisterVariable (&sys_throttle);
-
-	Cvar_RegisterVariable (&sys_ticrate);
-	Cvar_RegisterVariable (&sys_adaptive);
-	Cvar_RegisterVariable (&sv_physfps);
-	Cvar_SetCallback (&sv_physfps, SV_PhysFPS_f);
-	Cvar_RegisterVariable (&cl_fixangle_hold);
-
-	Cvar_RegisterVariable (&host_framerate);
-	Cvar_RegisterVariable (&host_timescale);
-	Cmd_AddCommand ("writeconfig", Host_WriteConfig_f);
-	Cmd_AddCommand ("mapname", Host_Mapname_f);
-	Cvar_RegisterVariable (&host_maxfps);
-	Cvar_RegisterVariable (&host_speeds);
-
-	Cvar_RegisterVariable (&serverprofile);
-
-	Cvar_RegisterVariable (&fraglimit);
-	Cvar_RegisterVariable (&timelimit);
-	Cvar_RegisterVariable (&teamplay);
-	Cvar_SetCallback (&fraglimit, Host_Callback_Notify);
-	Cvar_SetCallback (&timelimit, Host_Callback_Notify);
-	Cvar_SetCallback (&teamplay, Host_Callback_Notify);
-	Cvar_RegisterVariable (&samelevel);
-	Cvar_RegisterVariable (&noexit);
-	Cvar_RegisterVariable (&campaign);
-	Cvar_RegisterVariable (&horde);
-	Cvar_SetCallback (&noexit, Host_Callback_Notify);
-	Cvar_RegisterVariable (&skill);
-	Cvar_RegisterVariable (&cl_titlestats);
-	Cvar_RegisterVariable (&startmap);
-	Cvar_RegisterVariable (&coop);
-	Cvar_RegisterVariable (&deathmatch);
-	Cvar_RegisterVariable (&randomclass);
-
-	Cvar_RegisterVariable (&pausable);
-
-	Cvar_RegisterVariable (&temp1);
-
-	Host_FindMaxClients ();
 }
 
 /*

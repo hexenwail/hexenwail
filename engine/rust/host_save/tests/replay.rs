@@ -99,7 +99,7 @@ fn slot_snapshots() {
 }
 
 fn slot_step(slot: &mut Slot, f: &File) -> Action {
-    unsafe { Host_SaveStep(slot, f.0, null()) }
+    unsafe { Host_SaveStep(slot, f.0) }
 }
 
 #[test]

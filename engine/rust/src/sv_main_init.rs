@@ -78,6 +78,8 @@ use crate::server_client_h2::{is_js19, pr_functions, sv, sv_protocol, sv_protoco
 use crate::sv_settings_h2 as settings;
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
+#[cfg(feature = "engine_storage")]
+use crate::host_rules::Host_Callback_Notify;
 use crate::cvar::CvarC;
 
 use crate::fs_bases::MAKEPATH_USERDIR;
@@ -125,8 +127,7 @@ unsafe fn multiplayer_clients(index: c_int) -> c_int {
 
 /// Client slots are allocated below the level hunk mark and survive map changes.
 #[cfg(feature = "engine_storage")]
-#[no_mangle]
-pub unsafe extern "C" fn Host_FindMaxClients() {
+pub(crate) unsafe fn Host_FindMaxClients() {
     use crate::server_client_h2::{svs, ServerClient, MAX_CLIENTS};
     let dedicated = COM_CheckParm(c"-dedicated".as_ptr());
     #[cfg(feature = "h2ded_target")]
@@ -221,6 +222,7 @@ extern "C" {
     static mut sv_flypitch: CvarC;
     static mut sv_debugmovestep: CvarC;
 
+    #[cfg(not(feature = "engine_storage"))]
     fn Host_Callback_Notify(var: *mut CvarC);
     fn SV_DebugMoveStep_Changed(var: *mut CvarC);
     fn COM_CheckParm(parm: *const c_char) -> c_int;
