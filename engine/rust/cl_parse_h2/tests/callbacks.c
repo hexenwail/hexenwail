@@ -37,6 +37,10 @@
 
 /* Standalone packet replays own the level, entity pools and cvars. */
 extern cvar_t precache;
+void Replay_PlayMapMusic(const char *name, byte track, qboolean loop)
+{
+	BGM_PlayMapMusic(name, track, loop);
+}
 #ifdef GLQUAKE
 #define PARSE_GL 1
 #else
@@ -47,6 +51,9 @@ const struct {
 	const int *shownet, *lerpmove;
 	const qboolean *playback, *seeking;
 	int *signon;
+	const qboolean *recording;
+	const int *forced;
+	const char *const *music_type;
 	const qboolean *active;
 	const int *precache;
 	int gl;
@@ -77,7 +84,7 @@ const struct {
 	size_t stride, offsets[23];
 } H2_ParseFields = {
 	&svs.js_protocol19, &cl_shownet.integer, &r_lerpmove.integer, &cls.demoplayback,
-	&cls.demoseeking, &cls.signon, &sv.active, &precache.integer, PARSE_GL,
+	&cls.demoseeking, &cls.signon, &cls.demorecording, &cls.forcetrack, &bgmtype.string, &sv.active, &precache.integer, PARSE_GL,
 	cl.stats, &cl.viewangles, cl.mvelocity, &cl.punchangle, &cl.punchtime, &cl.time, cl.mtime,
 	&cl.viewheight, &cl.crouch, &cl.idealpitch, &cl.idealroll,
 	&cl.onground, &cl.inwater, &cl.paused, &cl.viewentity, &cl.viewent.drawflags,

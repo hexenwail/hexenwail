@@ -154,7 +154,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
                        HWCL_PredFinishDraw HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrush \
                        HWCL_PredPlayer HWCL_PredSelectSolids h2_mod_find h2_mod_clear \
-                       CL_VisEdictsForRender CL_AllocDlight CL_DecayLights \
+                       CL_VisEdictsForRender CL_AllocDlight CL_DecayLights CL_PlayMapMusic \
                        CL_BuildMove CL_LatchFixAngle CL_RestoreFixAngle \
                        cl cl_efrags cl_entities cl_static_entities cl_lightstyle cl_dlights cl_numvisedicts cl_visedicts \
                        cl_name cl_color cl_playerclass cl_nolerp cl_shownet freelook sensitivity mwheelthreshold r_lerpmove r_dlight_profiles \

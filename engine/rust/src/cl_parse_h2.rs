@@ -126,6 +126,7 @@ pub struct Packet {
 struct Fields {
     js: *const i32, shownet: *const i32, lerpmove: *const i32,
     playback: *const i32, seeking: *const i32, signon: *mut i32,
+    recording: *const i32, forced: *const i32, music_type: *const *const c_char,
     active: *const i32, precache: *const i32, gl: i32,
     stats: *mut [i32; 32], viewangles: *mut Vec3, velocity: *mut [Vec3; 2],
     punch: *mut Vec3, punchtime: *mut f64, time: *const f64, mtime: *mut [f64; 2],
@@ -207,6 +208,9 @@ static F: Fields = unsafe {
         playback: &raw const cls.demoplayback,
         seeking: &raw const cls.demoseeking,
         signon: &raw mut cls.signon,
+        recording: &raw const cls.demorecording,
+        forced: &raw const cls.forcetrack,
+        music_type: (&raw const bgmtype.string).cast(),
         active: &raw const sv.active,
         precache: &raw const precache.integer,
         gl: (!cfg!(feature = "platform_web_soft")) as i32,
@@ -327,9 +331,39 @@ extern "C" {
     static mut loading_stage: i32;
     static H2_ParseRenderer: Renderer;
     fn rand() -> i32;
-    fn H2_ParseInterval(last: *mut f64, window: f32, time: f64) -> f32;
-    fn H2_ParseNumberedMusic() -> i32;
+    #[cfg(feature = "engine_storage")]
+    static mut bgmtype: crate::cvar::CvarC;
+    #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_PlayMapMusic")]
+    fn BGM_PlayMapMusic(name: *const c_char, track: u8, looping: i32);
     fn CL_Muzzle_TakeRemoved(num: i32) -> i32;
+}
+
+// Measure server thinks, including animation-only frames. A duplicate
+// timestamp or a PVS gap anchors the next measurement without widening it.
+fn think_interval(last: &mut f64, mut window: f32, time: f64) -> f32 {
+    let gap = time - *last;
+    if *last > 0.0 && gap > 0.0 && gap <= 0.5 {
+        window = gap as f32;
+    }
+    *last = time;
+    if window > 0.0 { window } else { 0.1 }
+}
+
+unsafe fn forced_track() -> bool {
+    (*F.playback != 0 || *F.recording != 0) && *F.forced != -1
+}
+
+unsafe fn numbered_music() -> bool {
+    if forced_track() { return false; }
+    let kind = CStr::from_ptr(*F.music_type).to_bytes();
+    kind.eq_ignore_ascii_case(b"cd") || kind.eq_ignore_ascii_case(b"mp3")
+}
+
+// Signon and the music-type menu must honor the same demo override.
+#[no_mangle]
+pub unsafe extern "C" fn CL_PlayMapMusic() {
+    let track = if forced_track() { *F.forced } else { *F.track };
+    BGM_PlayMapMusic(F.midi, track as u8, 1);
 }
 
 // Persist across packets, not across unrelated reader invocations. Inventory
@@ -628,7 +662,7 @@ impl Packet {
             if *F.lerpmove == 0 { field!(e, forcelink, i32) = 1; }
             else if self.force == 0 && (frame != self.oldframe || origins[0] != origins[1] || angles[0] != angles[1]) {
                 let window = &mut field!(e, movelerptime, f32);
-                *window = H2_ParseInterval(last, *window, time);
+                *window = think_interval(last, *window, time);
             }
         } else { *flags &= !MOVESTEP; }
         self.entities += 1;
@@ -1151,7 +1185,7 @@ impl Packet {
                 *F.looptrack = byte();
                 // During signon wait for the MIDI name to choose between
                 // the two. Mid-level changes don't interrupt a forced track.
-                if *F.seeking == 0 && !MAP_MUSIC && H2_ParseNumberedMusic() != 0 { return Music; }
+                if *F.seeking == 0 && !MAP_MUSIC && numbered_music() { return Music; }
             }
             MIDI_NAME => {
                 q_strlcpy(F.midi, string(), 128);

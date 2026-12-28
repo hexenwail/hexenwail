@@ -60,7 +60,6 @@ HARNESS = r'''
 #include "sv_main/tests/sv_main_target.h"
 #include "net_defs.h"
 #include "cl_muzzle.h"
-#include "cl_steplerp.h"
 #include <assert.h>
 #include <strings.h>
 
