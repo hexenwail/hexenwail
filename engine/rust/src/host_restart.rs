@@ -30,8 +30,7 @@ extern "C" {
 
 // The fallback when restart restore finds no saved level uses the same
 // previous-map time as changelevel2, not the zero delta of a loaded restart.
-#[no_mangle]
-pub static mut old_svtime: f64 = 0.0;
+pub(crate) static mut old_svtime: f64 = 0.0;
 
 unsafe fn restart(listen: i32) -> VmResult<()> {
     // Spawning clears sv, including both strings.

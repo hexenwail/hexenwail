@@ -12,6 +12,10 @@
 
 use core::ffi::{c_char, c_int, c_void, CStr};
 
+#[cfg(all(not(test), feature = "sv_main_inv"))]
+#[path = "host_gip.rs"]
+pub(crate) mod gip;
+
 const VERSION: i32 = 5;
 const COMMENT: usize = 39;
 const BLOCK: usize = 32768;
@@ -458,8 +462,7 @@ mod stream {
 
     #[cfg(not(test))]
     #[cfg(feature = "sv_main_inv")]
-    #[no_mangle]
-    pub unsafe extern "C" fn Host_SavegameComment(out: *mut [u8; COMMENT + 1]) {
+    pub(super) unsafe fn make_comment(out: *mut [u8; COMMENT + 1]) {
         extern "C" { fn Sys_DateTimeString(buf: *mut c_char) -> *mut c_char; }
         let mut date = [0; 20];
         let level = crate::sv_main_inv::SV_GetLevelname();
@@ -493,7 +496,7 @@ mod stream {
             (cl_playerclass.value, SB_GetSelectedArtifact())
         };
         sd.version = VERSION;
-        Host_SavegameComment((&raw mut sd.comment).cast());
+        make_comment((&raw mut sd.comment).cast());
         sd.spawn = (*svs.clients).spawn_parms;
         sd.skill = current_skill;
         sd.map = sv.name;
@@ -545,15 +548,15 @@ mod stream {
     use crate::host_copy::copy_gips;
     #[cfg(not(test))]
     #[cfg(feature = "sys_files")]
-    use crate::sys_files::Sys_fopen;
+    pub(super) use crate::sys_files::Sys_fopen;
     #[cfg(not(test))]
     extern "C" {
         #[cfg(not(feature = "engine_storage"))]
         fn Host_CopyFiles(src: *const c_char, pattern: *const c_char, dest: *const c_char) -> c_int;
         #[cfg(not(feature = "sys_files"))]
-        fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-        fn ferror(file: *mut c_void) -> c_int;
-        fn fclose(file: *mut c_void) -> c_int;
+        pub(super) fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+        pub(super) fn ferror(file: *mut c_void) -> c_int;
+        pub(super) fn fclose(file: *mut c_void) -> c_int;
     }
 
     #[cfg(not(test))]
@@ -885,10 +888,8 @@ mod stream {
         }
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn Host_GIPStep(gip: *mut Gip, f: *mut c_void, block: *mut c_char,
-                                          name: *const c_char, styles: *const *const c_char) -> Phase {
-        let g = &mut *gip;
+    pub(super) unsafe fn step_gip(g: &mut Gip, f: *mut c_void, block: *mut c_char,
+                                  name: *const c_char, styles: *const *const c_char) -> Phase {
         g.phase = g.next(&mut File { f, block, name, styles });
         g.phase
     }

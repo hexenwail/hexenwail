@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Include in this module to construct the actual private cursor and snapshot
-// fields, not copies of their layouts. Exercise the production ABI entry points.
+// fields, not copies of their layouts. Exercise the production cursor logic.
 include!("../../src/host_save.rs");
 
 use std::ffi::CString;
 use std::ptr::{null, null_mut};
-use stream::{Host_GIPStep, Host_ReadSaveTitle, save_comment, save_info, slot_step_raw};
+use stream::{step_gip, Host_ReadSaveTitle, save_comment, save_info, slot_step_raw};
 
 const HOSTS: [(i32, &str); 2] = [(1, include_str!("listen.txt")), (0, include_str!("h2ded.txt"))];
 
@@ -174,7 +174,7 @@ fn hub_stream_boundaries() {
         gip.time = 512.000029;
         let out = File::new(&[]);
         let mut step = || unsafe {
-            Host_GIPStep(&mut gip, out.0, comment.as_mut_ptr(), c"keep".as_ptr(), styles.as_ptr())
+            step_gip(&mut gip, out.0, comment.as_mut_ptr(), c"keep".as_ptr(), styles.as_ptr())
         };
         assert!(matches!(step(), Phase::Header));
         assert!(matches!(step(), Phase::SaveEffects));
@@ -194,7 +194,7 @@ fn hub_stream_boundaries() {
                 let (number, block) = entry.trim_start().split_once('\n').unwrap();
                 gip.phase = Phase::LoadPages;
                 let mut next = || unsafe {
-                    Host_GIPStep(&mut gip, f.0, buffer.as_mut_ptr().add(1).cast(), null(), null())
+                    step_gip(&mut gip, f.0, buffer.as_mut_ptr().add(1).cast(), null(), null())
                 };
                 if client == 1 { assert!(matches!(next(), Phase::ResetDropped)); }
                 assert!(matches!(next(), Phase::Token));
@@ -221,7 +221,7 @@ fn vm_block_limits() {
             let mut g: Gip = unsafe { std::mem::zeroed() };
             g.phase = Phase::LoadPages;
             let mut buf = [0xa5u8; 32770];
-            let phase = unsafe { Host_GIPStep(&mut g, f.0, buf.as_mut_ptr().add(1).cast(), null(), null()) };
+            let phase = unsafe { step_gip(&mut g, f.0, buf.as_mut_ptr().add(1).cast(), null(), null()) };
             assert_eq!(g.number, 3);
             let size = n + usize::from(suffix.starts_with('}'));
             if size >= 32767 {
@@ -233,7 +233,7 @@ fn vm_block_limits() {
                 assert_eq!(&buf[1..1 + size], &input.as_bytes()[5..5 + size]);
                 assert_eq!(buf[1 + size], 0);
                 g.answer = if size == 0 { 0 } else { -1 };
-                let verdict = unsafe { Host_GIPStep(&mut g, f.0, null_mut(), null(), null()) };
+                let verdict = unsafe { step_gip(&mut g, f.0, null_mut(), null(), null()) };
                 if size == 0 { assert!(matches!(verdict, Phase::Close)); }
                 else { assert!(matches!(verdict, Phase::BadBrace)); }
             }
@@ -315,7 +315,7 @@ fn slot_admission_and_web_commit() {
 fn gip_step(g: &mut Gip, f: &File) -> Phase {
     // Model can advance directly to the next block if no correction is needed.
     let mut block = std::mem::MaybeUninit::<[c_char; 32768]>::uninit();
-    unsafe { Host_GIPStep(g, f.0, block.as_mut_ptr().cast(), null(), null()) }
+    unsafe { step_gip(g, f.0, block.as_mut_ptr().cast(), null(), null()) }
 }
 
 #[test]

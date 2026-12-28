@@ -99,9 +99,6 @@ void Host_ClearMemory (void);
 
 void Host_RemoveGIPFiles (const char *path);
 void Host_DeleteSave (const char *savepath);
-int SaveGamestate (qboolean ClientsOnly);
-void Host_ReenterClients (int mode, double old_time, int listen);
-
 
 extern	int		current_skill;	// skill level for currently loaded level (in case
 					//  the user changes the cvar while the level is

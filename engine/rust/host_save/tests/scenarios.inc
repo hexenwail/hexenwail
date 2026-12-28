@@ -54,6 +54,12 @@ void Host_Error(const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(error, sizeof(error), fmt, ap);
 	va_end(ap);
+#ifdef CHECK_TITLE
+	if (record_callback) {
+		Host_RecordError(error);
+		longjmp(*record_callback, 1);
+	}
+#endif
 	printf("fatal %s\n", error);
 	longjmp(recover, 1);
 }

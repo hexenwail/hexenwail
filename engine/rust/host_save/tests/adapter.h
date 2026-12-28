@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-static double old_svtime = 12.125;
+double old_svtime = 12.125;
 #ifndef SERVERONLY
 void Host_Reconnect_f(void) { puts("reconnect"); }
 #endif
 
 /* Log the actual VM token and the cursor returned to the savegame parser. */
-static const char *save_token(const char *block)
+const char *save_token(const char *block)
 {
 	const char *start = COM_Parse(block);
 	printf("token %td [%s]\n", start ? start-block : (ptrdiff_t)-1, com_token);
