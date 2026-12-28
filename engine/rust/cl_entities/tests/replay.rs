@@ -11,6 +11,8 @@ pub mod brush_types;
 mod texteff;
 #[path = "../../src/cl_stream.rs"]
 mod cl_stream;
+#[path = "../../src/cl_effect.rs"]
+mod cl_effect;
 include!("../../src/cl_entities.rs");
 
 use std::mem::{offset_of, size_of, zeroed};

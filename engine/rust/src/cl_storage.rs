@@ -210,7 +210,7 @@ pub(crate) struct ClientState {
     pub num_entities: i32,
     pub num_statics: i32,
     pub view_model: RenderEntity,
-    effects: [Effect; 256],
+    pub effects: [Effect; 256],
     pub active_effects: [u32; 8],
     pub cd_track: i32,
     pub loop_track: i32,
