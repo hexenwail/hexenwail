@@ -501,6 +501,8 @@ pub mod client_static;
 pub mod cl_demo;
 #[cfg(feature = "host_save")]
 pub mod host_save;
+#[cfg(all(feature = "engine_storage", feature = "host_save"))]
+mod host_copy;
 #[cfg(feature = "cl_content")]
 pub mod cl_content;
 #[cfg(feature = "chase")]

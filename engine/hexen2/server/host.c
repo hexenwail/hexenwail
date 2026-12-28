@@ -41,51 +41,6 @@ double		realtime;			// without any filtering or bounding
 
 client_t	*host_client;			// current client
 
-/*
-===============================================================================
-
-SAVEGAME FILES HANDLING
-
-===============================================================================
-*/
-
-int Host_CopyFiles (const char *source, const char *pat, const char *dest)
-{
-	const char	*name;
-	char	tempdir[MAX_OSPATH], tempdir2[MAX_OSPATH];
-	int	error;
-	fsfind_t	find;
-
-	name = Sys_FindFirstFile(&find, source, pat);
-	error = 0;
-
-	while (name)
-	{
-		if (q_snprintf(tempdir, sizeof(tempdir),"%s/%s", source, name) >= (int)sizeof(tempdir) ||
-		    q_snprintf(tempdir2, sizeof(tempdir2),"%s/%s", dest, name) >= (int)sizeof(tempdir2))
-		{
-			Con_Printf ("%s: string buffer overflow!\n", __thisfunc__);
-			error = -1;
-			goto error_out;
-		}
-
-		error = FS_CopyFile (tempdir, tempdir2);
-		if (error)
-		{
-			Con_Printf ("Error copying %s to %s\n", tempdir, tempdir2);
-			goto error_out;
-		}
-
-		name = Sys_FindNextFile(&find);
-	}
-
-error_out:
-	Sys_FindClose(&find);
-
-	return error;
-}
-
-
 //============================================================================
 
 /*

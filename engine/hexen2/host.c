@@ -169,56 +169,6 @@ cvar_t	startmap = {"startmap", "", CVAR_NONE};	// mods can override in autoexec.
  * screens"; it is the OS window title.  uhexen2-a5nn.34 */
 cvar_t	cl_titlestats = {"cl_titlestats", "1", CVAR_ARCHIVE};
 
-
-/*
-===============================================================================
-
-SAVEGAME FILES HANDLING
-
-===============================================================================
-*/
-
-/* NOTE: reachable from the background save worker (SaveThread_f), so it must
- * not touch the console directly and must not Host_Error — host_abort is the
- * main thread's setjmp target. Report through Host_PrintAsync and return the
- * error; main-thread callers escalate it themselves. */
-int Host_CopyFiles (const char *source, const char *pat, const char *dest)
-{
-	const char	*name;
-	char	tempdir[MAX_OSPATH], tempdir2[MAX_OSPATH];
-	int	error;
-	fsfind_t	find;
-
-	name = Sys_FindFirstFile(&find, source, pat);
-	error = 0;
-
-	while (name)
-	{
-		if (q_snprintf(tempdir, sizeof(tempdir),"%s/%s", source, name) >= (int)sizeof(tempdir) ||
-		    q_snprintf(tempdir2, sizeof(tempdir2),"%s/%s", dest, name) >= (int)sizeof(tempdir2))
-		{
-			Host_PrintAsync ("%s: string buffer overflow!\n", __thisfunc__);
-			error = -1;
-			goto error_out;
-		}
-
-		error = FS_CopyFile (tempdir, tempdir2);
-		if (error)
-		{
-			Host_PrintAsync ("Error copying %s to %s\n", tempdir, tempdir2);
-			goto error_out;
-		}
-
-		name = Sys_FindNextFile(&find);
-	}
-
-error_out:
-	Sys_FindClose(&find);
-
-	return error;
-}
-
-
 //============================================================================
 
 /*
