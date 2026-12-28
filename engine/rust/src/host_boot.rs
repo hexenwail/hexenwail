@@ -147,7 +147,6 @@ mod client {
         fn Sbar_Init();
         fn CDAudio_Shutdown();
         fn BGM_Init() -> i32;
-        fn CL_Init();
         fn IN_Init();
         fn Host_RunStartupScript();
         fn Cbuf_Execute();
@@ -232,7 +231,7 @@ mod client {
             MIDI_Init();
             BGM_Init();
             audio = Sys_DoubleTime();
-            CL_Init();
+            crate::cl_init::init();
             IN_Init();
         }
         crate::quakefs::FS_PrintStartupNotice();

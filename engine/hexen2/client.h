@@ -529,8 +529,6 @@ static inline void R_DlightModelOrigin (const struct entity_s *e, const vec3_t w
 dlight_t *CL_AllocDlight (int key);
 void	CL_DecayLights (void);
 
-void CL_Init (void);
-
 void CL_ClearState (void);
 void CL_SetLightstyleLevels (lightstyle_t *ls);	/* r_flatlightstyles, uhexen2-a5nn.11 */
 

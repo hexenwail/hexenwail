@@ -492,6 +492,8 @@ mod host_client_commands;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
 mod client_print;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
+mod cl_init;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
 mod host_view;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_cheats;

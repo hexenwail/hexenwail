@@ -9,7 +9,7 @@ r_simd (engine/h2shared/gl_draw.c)
   * "1", CVAR_NONE.  Upstream archives it; here it is a bisection tool for the
     SSE2 mipmap path, and a saved 0 would silently persist a debugging state.
 
-cl_sidespeed / cl_backspeed (cl_main.c, engine/rust/src/cl_motion.rs)
+cl_sidespeed / cl_backspeed (cl_init.rs, cl_motion.rs)
   * "225" CVAR_NONE / "200" CVAR_ARCHIVE, Raven's values;
   * CL_BaseMove still never reads either (Hexen II movement is Raven's
     hardcoded 225 / 200; making them live would change how the game plays);
@@ -39,7 +39,7 @@ import ironwail_inventory as ii  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 DRAW = "engine/h2shared/gl_draw.c"
 MOTION = "engine/rust/src/cl_motion.rs"
-MAIN = "engine/hexen2/cl_main.c"
+MAIN = "engine/rust/src/cl_init.rs"
 CVAR = "engine/h2shared/cvar.c"
 USAGE = "USAGE.md"
 SCORECARD = "history/ARE_WE_IRONWAIL_YET.md"
@@ -211,13 +211,13 @@ extern "C" {
                     "-O", "-Cpanic=abort", "-o", obj, "-"], input=rust, text=True, check=True)
     errs = run_c(cc, work, "notice", NOTICE_HARNESS.replace("@@HASVALUE@@", hv)
                  .replace("@@NOTICE@@", NOTICE), obj)
-    init = function(t[MAIN], r"void CL_Init \(void\)")
+    init = re.search(r"^pub\(crate\) unsafe fn init\(\) \{.*?^\}", t[MAIN], re.S | re.M)
     if not init:
         return errs + ["CL_Init not found in %s" % MAIN]
-    code = ii.strip_c_comments(init)
+    code = ii.strip_c_comments(init.group(0))
     for name in ("cl_sidespeed", "cl_backspeed"):
-        reg = code.find("Cvar_RegisterVariable (&%s);" % name)
-        cbk = code.find("Cvar_SetCallback (&%s, CL_FixedSpeedChanged);" % name)
+        reg = code.find("Cvar_RegisterVariable(&raw mut %s);" % name)
+        cbk = code.find("Cvar_SetCallback(&raw mut %s, Some(CL_FixedSpeedChanged));" % name)
         if reg < 0 or cbk < 0:
             errs.append("CL_Init does not register %s with CL_FixedSpeedChanged" % name)
         elif cbk < reg:
@@ -231,8 +231,8 @@ NOTICE_MUTANTS = [
     (MOTION, "Cvar_HasValue(var, (*var).default_string) == 0", "strcmp((*var).string, (*var).default_string) != 0",
      "textual compare: 225.0 counts as changed"),
     (MOTION, NOTICE, "is ignored", "notice text changed"),
-    (MAIN, "\tCvar_SetCallback (&cl_sidespeed, CL_FixedSpeedChanged);\n", "", "cl_sidespeed callback not installed"),
-    (MAIN, "\tCvar_SetCallback (&cl_backspeed, CL_FixedSpeedChanged);\n", "", "cl_backspeed callback not installed"),
+    (MAIN, "    Cvar_SetCallback(&raw mut cl_sidespeed, Some(CL_FixedSpeedChanged));\n", "", "cl_sidespeed callback not installed"),
+    (MAIN, "    Cvar_SetCallback(&raw mut cl_backspeed, Some(CL_FixedSpeedChanged));\n", "", "cl_backspeed callback not installed"),
 ]
 
 
