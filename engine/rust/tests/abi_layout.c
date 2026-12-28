@@ -86,7 +86,7 @@ typedef struct {
  * lets this program link the archive's world_hull objects without a server. */
 #include "world_target.h"
 #include "phys_target.h"
-#include "sv_main_target.h"
+#include "sv_main/tests/sv_main_target.h"
 #include "sv_ents_hw_target.h"
 #include "sv_main_hw_target.h"
 const world_target_facts_t World_TargetFacts;
@@ -129,7 +129,6 @@ cvar_t sv_update_player, sv_update_monsters, sv_update_missiles, sv_update_misc,
 /* Slice D's connect/signon accessors (#469).  Slice C's SV_SendClientMessages
  * calls SV_SendSignonBuffer, so the archive object holding it is pulled in
  * and every accessor it names must resolve; none is ever called. */
-const double SvMain_EngineVersion;
 cvar_t coop, deathmatch;
 int sv_kingofhill;
 unsigned short pr_crc;

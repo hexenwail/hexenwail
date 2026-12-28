@@ -22,7 +22,7 @@ fixture=sv_main_${part}_h2.c
 flags=(-DSERVERONLY -I"$rust/../hexen2" -I"$rust/../h2shared" -I"$rust/../../common"
 	-I"$rust" -Wall -Wno-unused-function -ffunction-sections -fdata-sections)
 cc "${flags[@]}" -O2 -g -c "$rust/world_target.c" -o "$dir/world.o"
-cc "${flags[@]}" -O2 -g -c "$rust/sv_main_target.c" -o "$dir/main.o"
+cc "${flags[@]}" -O2 -g -c "$legacy/sv_main_target.c" -o "$dir/main.o"
 
 # Sourced by gen_fixtures.sh for just the common target objects.
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return; fi

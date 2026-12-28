@@ -6,7 +6,6 @@
  * edict state, wire bytes and both logs; reject any unexpected fatal.
  */
 #include "quakedef.h"
-#include "sv_main_target.h"
 #include "records.h"
 #include <math.h>
 #include <stdarg.h>
@@ -30,8 +29,6 @@ unsigned int	info_mask, info_mask2;
 qboolean	sv_datagram_dropped;
 double		realtime;
 qboolean	isDedicated = true;
-/* sv_main_target.c's slice D accessors name these.  Unused here, but the
- * object is linked whole, so each must resolve. */
 cvar_t		coop = { "coop", "0", CVAR_NONE };
 cvar_t		deathmatch = { "deathmatch", "0", CVAR_NONE };
 int		sv_kingofhill;

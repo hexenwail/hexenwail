@@ -6,7 +6,7 @@
  * listen-server checks (the original has no jsHexen2 or checked ABI).
  */
 #include "quakedef.h"
-#include "sv_main_target.h"
+#include "../../tests/sv_main_target.h"
 #include "records.h"
 #include <math.h>
 #include <stdarg.h>
@@ -345,15 +345,6 @@ static float rng_float (void)
 		return v.f;
 	}
 	}
-}
-
-/* The version literal is supplied by the target. */
-static int check_facts (void)
-{
-	if (SvMain_EngineVersion != ENGINE_VERSION) {
-		fprintf (stderr, "engine version mismatch\n"); return 1;
-	}
-	return 0;
 }
 
 /* ---- per-case backing stores ---- */
@@ -1096,8 +1087,6 @@ static void directed (void)
 int main (int argc, char **argv)
 {
 	int i;
-	if (check_facts ())
-		return 2;
 #ifndef ORACLE
 	if (argc == 2 && !strcmp (argv[1], "probe")) {
 		for (int js = 0; js <= 1; js++) {

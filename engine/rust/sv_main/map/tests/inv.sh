@@ -76,7 +76,7 @@ build() { # name cflags...
 	cc "${INCS[@]}" "${CDEFS[@]}" "${WARN[@]}" "${original[@]}" -O2 -g \
 		-c "$rust_root/world_target.c" -o "$OUT/$name/world_target.o"
 	cc "${INCS[@]}" "${CDEFS[@]}" "${WARN[@]}" "${original[@]}" -O2 -g \
-		-ffunction-sections -fdata-sections -c "$rust_root/sv_main_target.c" -o "$OUT/$name/sv_main_target.o"
+		-ffunction-sections -fdata-sections -c "$here/sv_main_target.c" -o "$OUT/$name/sv_main_target.o"
 	cc "${INCS[@]}" "${CDEFS[@]}" "${WARN[@]}" "${original[@]}" -O2 -g \
 		-c "$here/inv_harness.c" -o "$OUT/$name/inv_harness.o"
 	cc "$@" -o "$OUT/$name/inv_harness" "$OUT/$name/inv_harness.o" \

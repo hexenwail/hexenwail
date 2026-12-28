@@ -3,7 +3,7 @@
  * Extended inventory, worldspawn sky, level name and saves (#469 E1).
  * map/tests/inv.sh builds this against sv_main_inv_h2.c (-DSERVERONLY, as
  * h2ded compiles it), with the real engine/rust/world_target.c and
- * engine/rust/sv_main_target.c compiled in, COM_Parse extracted from
+ * the replay model selector, COM_Parse extracted from
  * engine/h2shared/common.c and q_strlcpy from common/strlcpy.c.  The eight
  * ported functions go in renamed to c_*.
  *
@@ -52,7 +52,6 @@
 
 #include "quakedef.h"
 #include "../map/tests/record.h"
-#include "sv_main_target.h"
 
 #include <errno.h>
 #include <execinfo.h>

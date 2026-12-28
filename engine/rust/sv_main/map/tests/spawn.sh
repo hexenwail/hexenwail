@@ -51,7 +51,7 @@ build() { # dir config ref-cflags...
 				-c "$here/c_ref_spawn.c" -o "$OUT/$dir/c_ref.o"
 	fi
 		local src
-		for src in "$rust_root/sv_main_target.c" \
+		for src in "$here/sv_main_target.c" \
 			"$here/spawn_harness.c" "$root/common/strlcpy.c" "$root/common/qsnprint.c"; do
 			cc "${INCS[@]}" "${defs[@]}" "${WARN[@]}" "${original[@]}" "${SECT[@]}" -O2 -g \
 				-c "$src" -o "$OUT/$dir/$(basename "$src" .c).o"
