@@ -52,9 +52,27 @@
 enum side { PRIMARY, FAST_SIDE };
 static const char *const side_name[] = { "primary", "fast-math C" };
 #ifdef GENERATE
+ORACLE ()
 ORACLE (f_)
 #define ENTRY(fn) (side == FAST_SIDE ? f_##fn : fn)
 #else
+extern const char *effect_file_error (sv_effect_file_result_t result, int writing, char (*buf)[128]);
+static void finish_file (FILE *file, sv_effect_file_result_t result, int writing)
+{
+	char buf[128];
+	const char *message = effect_file_error (result, writing, &buf);
+	if (message) {
+		if (!writing)
+			fclose (file);
+		Host_Error ("%s", message);
+	}
+}
+static void SV_SaveEffects (FILE *file) { finish_file (file, SvEffect_Save (file), 1); }
+static void SV_LoadEffects (FILE *file) { finish_file (file, SvEffect_Load (file), 0); }
+static void SV_LoadLightstyles (FILE *file, char *buf)
+{
+	finish_file (file, SvEffect_LoadLightstyles (file, buf), 0);
+}
 #define ENTRY(fn) fn
 #endif
 

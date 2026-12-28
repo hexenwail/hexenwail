@@ -9,15 +9,6 @@
 #ifndef HX2_HOST_SAVE_H
 #define HX2_HOST_SAVE_H
 
-int Host_TrySaveEffects (FILE *file)
-{
-	HOST_CALLBACK (SV_SaveEffects (file));
-}
-int Host_TryLoadEffects (FILE *file, char *block)
-{
-	HOST_CALLBACK (SV_LoadLightstyles (file, block);
-		       SV_LoadEffects (file));
-}
 int Host_TryWriteGlobals (FILE *file)
 {
 	HOST_CALLBACK (ED_WriteGlobals (file));
