@@ -158,6 +158,11 @@ int Host_TryPacketPrint (const char *text)
 {
 	HOST_CALLBACK (Con_Printf ("%s", text));
 }
+int Host_TryParseAction (void *packet)
+{
+	extern void CL_ParseAction (void *);
+	HOST_CALLBACK (CL_ParseAction (packet));
+}
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on
@@ -178,6 +183,7 @@ HOST_VOID (Host_Reconnect_f, Host_TryReconnect, (void), ())
 HOST_VOID (CL_NextDemo, CL_TryNextDemo, (void), ())
 HOST_VOID (CL_Disconnect, CL_TryDisconnect, (void), ())
 HOST_VOID (CL_ClearState, CL_TryClearState, (void), ())
+HOST_VOID (CL_ParseServerMessage, CL_TryParseServerMessage, (void), ())
 HOST_VOID (CL_SignonReply, CL_TrySignonReply, (void), ())
 HOST_VOID (CL_SetupIntermission, CL_TrySetupIntermission, (int num), (num))
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())

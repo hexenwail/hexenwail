@@ -144,7 +144,7 @@ fn inventory() { isolated("inventory", || replay(1)); }
 #[test]
 fn truncated_item() { isolated("truncated_item", || replay(2)); }
 
-// Direct H2_ParseNext tests: no C dispatch or fixture, only the layout
+// Direct advance tests: no C dispatch or fixture, only the layout
 // exported by the client. Every action is a return to the caller, including
 // those between individual inventory updates and the following signon.
 unsafe fn begin(bytes: &mut [u8]) -> Packet {
@@ -152,7 +152,7 @@ unsafe fn begin(bytes: &mut [u8]) -> Packet {
     net_message.cursize = bytes.len() as i32;
     net_message.maxsize = net_message.cursize;
     let mut p: Packet = std::mem::zeroed();
-    assert!(H2_ParseNext(&mut p) == PacketStart);
+    assert!(advance(&mut p) == PacketStart);
     p
 }
 
@@ -164,10 +164,10 @@ fn packed_channels() {
             let mut wire = [0xa5, 16, lo, hi, 1, 0x5a];
             let original = wire;
             let mut p = begin(&mut wire[1..5]);
-            assert!(H2_ParseNext(&mut p) == StopSound);
+            assert!(advance(&mut p) == StopSound);
             assert_eq!((p.x, p.y), ((word / 8) as i32, (word % 8) as i32));
             assert_eq!((msg_readcount, msg_badread), (3, 0));
-            assert!(H2_ParseNext(&mut p) == End);
+            assert!(advance(&mut p) == End);
             assert_eq!((msg_readcount, msg_badread), (4, 1));
             assert_eq!(wire, original);
         }
@@ -200,7 +200,7 @@ fn inventory_pages() {
                     let cursor = wire.len() - 1;
                     wire.extend([25, 3, 0x5a]);
                     let mut p = begin(&mut wire[1..cursor + 3]);
-                    assert!(H2_ParseNext(&mut p) == InventoryChanged);
+                    assert!(advance(&mut p) == InventoryChanged);
                     assert_eq!((msg_readcount, msg_badread, *F.signon), (cursor as i32, 0, 0));
                     let stored = i32::from(pages.min(8));
                     assert_eq!(*F.next_page, stored);
@@ -213,9 +213,9 @@ fn inventory_pages() {
                         page = (*page).next;
                     }
                     assert!(page.is_null());
-                    assert!(H2_ParseNext(&mut p) == Signon);
+                    assert!(advance(&mut p) == Signon);
                     assert_eq!((*F.signon, msg_readcount), (3, cursor as i32 + 2));
-                    assert!(H2_ParseNext(&mut p) == End);
+                    assert!(advance(&mut p) == End);
                     assert_eq!((wire[0], wire[cursor + 3]), (0xa5, 0x5a));
                 }
             }
