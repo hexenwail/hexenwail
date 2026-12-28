@@ -54,7 +54,7 @@ void SCR_CenterPrint (const char *str)
 	SCR_CenterPrintLogged (str, true);
 }
 
-/* The "centerprint" command (cl_cmd.c): jsHexen2's progs resend the bag list
+/* The "centerprint" command (client_print.rs): jsHexen2's progs resend the bag list
  * every second and send the level-up to the console with "logprint", so
  * con_logcenterprint would fill the console with copies. */
 void SCR_CenterPrintNoLog (const char *str)

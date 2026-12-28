@@ -782,7 +782,6 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/cl_muzzle.c
     ${ENGINE_TOP}/hexen2/cl_parse.c
     ${ENGINE_TOP}/hexen2/cl_tent.c
-    ${ENGINE_TOP}/hexen2/cl_cmd.c
     ${ENGINE_TOP}/hexen2/console.c
     ${ENGINE_TOP}/hexen2/keys.c
     ${ENGINE_TOP}/hexen2/menu.c

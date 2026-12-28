@@ -19,8 +19,6 @@ const NOTARGET: i32 = 128;
 
 extern "C" {
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
-    #[cfg(not(feature = "h2ded_target"))]
-    fn Cmd_ForwardToServer();
     fn atof(value: *const c_char) -> f64;
     fn atoi(value: *const c_char) -> i32;
 }
@@ -31,7 +29,7 @@ pub(crate) unsafe fn player_command() -> bool {
         return true;
     }
     #[cfg(not(feature = "h2ded_target"))]
-    Cmd_ForwardToServer();
+    crate::host_client_commands::forward_to_server();
     false
 }
 

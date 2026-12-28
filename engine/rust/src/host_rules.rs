@@ -71,8 +71,6 @@ extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn SV_BroadcastPrintf(fmt: *const c_char, ...);
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
-    #[cfg(not(feature = "h2ded_target"))]
-    fn Cmd_ForwardToServer();
     fn COM_CheckParm(name: *const c_char) -> i32;
     static mut sys_nostdout: CvarC;
 }
@@ -91,7 +89,7 @@ pub unsafe extern "C" fn Host_Status_f() {
             #[cfg(feature = "h2ded_target")]
             CON_Printf(PRINT_NORMAL, c"Server not active\n".as_ptr());
             #[cfg(not(feature = "h2ded_target"))]
-            Cmd_ForwardToServer();
+            crate::host_client_commands::forward_to_server();
             return;
         }
         CON_Printf

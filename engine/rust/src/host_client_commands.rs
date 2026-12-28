@@ -7,7 +7,7 @@
 
 use crate::cl_demo::stop_playback;
 use crate::client_static::{cls, dedicated, MAX_DEMONAME, MAX_DEMOS};
-use crate::cmd::{Cbuf_InsertText, Cmd_Argc, Cmd_Argv};
+use crate::cmd::{Cbuf_InsertText, Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_AddCommand};
 use crate::cvar::CvarC;
 use crate::server_client_h2::{map::MAX_QPATH, sv, PRINT_DEVEL, PRINT_NORMAL};
 use crate::strlcpy::q_strlcpy;
@@ -23,6 +23,8 @@ extern "C" {
     fn Host_ClientIntermission() -> i32;
     #[cfg(feature = "cl_hw_serverdata")]
     fn HWCL_Active() -> i32;
+    #[cfg(feature = "cl_hw_serverdata")]
+    fn HWCL_ForwardCommand(text: *const c_char) -> i32;
     fn Key_SetDest(dest: i32);
     fn R_ClearParticles();
     fn SCR_BeginLoadingPlaque();
@@ -35,6 +37,45 @@ extern "C" {
     fn q_strncasecmp(left: *const c_char, right: *const c_char, n: usize) -> i32;
     fn q_snprintf(text: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
     fn strpbrk(text: *const c_char, set: *const c_char) -> *mut c_char;
+}
+
+pub(crate) unsafe fn init_forwarding() {
+    Cmd_AddCommand(c"cmd".as_ptr(), Some(cmd));
+}
+
+unsafe extern "C" fn cmd() { forward(false); }
+
+pub(crate) unsafe fn forward_to_server() { forward(true); }
+
+// A typed player command includes its verb. Explicit `cmd` forwards only
+// the untouched argument tail, including quotes and internal spacing.
+unsafe fn forward(include_verb: bool) {
+    let verb = Cmd_Argv(0);
+    let has_args = Cmd_Argc() > 1;
+    let refused = || CON_Printf(PRINT_NORMAL, c"Can't \"%s\", not connected\n".as_ptr(), verb);
+    #[cfg(feature = "cl_hw_serverdata")]
+    if HWCL_Active() != 0 {
+        // HW owns the connection even during the handshake. Never queue a
+        // rejected command on the dormant Hexen II connection.
+        if !include_verb && !has_args { return; }
+        let mut line = [0; crate::client_static::COMMAND_SIZE];
+        if include_verb && has_args && *Cmd_Args() != 0 {
+            q_snprintf(line.as_mut_ptr(), line.len(), c"%s %s".as_ptr(), verb, Cmd_Args());
+        } else {
+            q_strlcpy(line.as_mut_ptr(), if include_verb { verb } else { Cmd_Args() }, line.len());
+        }
+        if HWCL_ForwardCommand(line.as_ptr()) == 0 { refused(); }
+        return;
+    }
+    if cls.state != 2 { return refused(); }
+    if cls.demoplayback != 0 || (!include_verb && !has_args) { return; }
+    let message = &raw mut cls.message;
+    crate::msg_io::MSG_WriteByte(message, 4); // clc_stringcmd
+    if include_verb {
+        crate::sizebuf::SZ_Print(message, verb);
+        if has_args { crate::sizebuf::SZ_Print(message, c" ".as_ptr()); }
+    }
+    if has_args { crate::sizebuf::SZ_Print(message, Cmd_Args()); }
 }
 
 crate::vm_export!(Host_Reconnect_f, Host_TryReconnect, reconnect());
