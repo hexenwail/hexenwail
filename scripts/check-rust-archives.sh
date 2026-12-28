@@ -152,6 +152,7 @@ for target in hexenwail h2ded hwsv; do
             for sym in CL_TryParseServerMessage HWCL_FrameMsec HWCL_PredMoveByte HWCL_PredAngle16 \
                        CL_TryNewTranslation cl_protocol LastServerMessageSize player_models \
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
+                       CL_InstallStream CL_ClearTEnts cl_Streams CL_DrawStreams StreamEntities StreamEntityCount \
                        HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
                        HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
                        HWCL_PredFinishDraw HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrush \

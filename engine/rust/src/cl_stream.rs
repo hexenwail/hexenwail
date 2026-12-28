@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
+// Copyright (C) 2026 Hexenwail contributors.
+// Temporary beam slots from hexen2/cl_tent.c. Demo rewind snapshots the
+// entire fixed array, including expired entries and their entity/tag keys.
+
+use core::{mem::zeroed, ptr};
+
+type Vec3 = [f32; 3];
+type Models = [*mut u8; 4];
+const ATTACHED: i32 = 16;
+const SUNSTAFF1: i32 = 26;
+const SUNSTAFF2: i32 = 27;
+
+#[repr(C)]
+pub struct Stream {
+    kind: i32,
+    entity: i32,
+    tag: i32,
+    flags: i32,
+    skin: i32,
+    models: Models,
+    source: Vec3,
+    dest: Vec3,
+    offset: Vec3,
+    end: f32,
+    last_trail: f32,
+    fixed_dest: i32,
+}
+
+type Pool = [Stream; 32];
+#[no_mangle]
+static mut cl_Streams: Pool = unsafe { zeroed() };
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_ClearTEnts() {
+    ptr::write_bytes(&raw mut cl_Streams, 0, 1);
+}
+
+// The first empty slot ends the dense prefix. Keep looking past expired
+// entries for the original key, even 0/0 on the first unused slot.
+fn reserve(pool: &mut Pool, entity: i32, tag: i32, now: f64) -> Option<&mut Stream> {
+    let mut free = None;
+    for i in 0..pool.len() {
+        let slot = &pool[i];
+        if slot.entity == entity && slot.tag == tag {
+            return Some(&mut pool[i]);
+        }
+        let empty = slot.models[0].is_null();
+        if free.is_none() && (empty || (slot.end as f64) < now) {
+            free = Some(i);
+        }
+        if empty {
+            break;
+        }
+    }
+    free.map(|i| &mut pool[i])
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_ReserveEffectStream(effect: i32, tag: i32, now: f64) -> *mut Stream {
+    // Negative keys don't collide with network entities. Resolve the model
+    // only after a slot exists, outside Rust: Mod_ForName can abort.
+    let entity = -effect - 1;
+    let Some(slot) = reserve(&mut *(&raw mut cl_Streams), entity, tag, now) else {
+        return ptr::null_mut();
+    };
+    ptr::write_bytes(slot, 0, 1);
+    slot.kind = 25; // TE_STREAM_CHAIN
+    slot.entity = entity;
+    slot.tag = tag;
+    slot
+}
+
+// The caller validates the entity before resolving the attachment point.
+// 0: missing required model, -1: full (report once in C), 1: installed.
+#[no_mangle]
+pub unsafe extern "C" fn CL_InstallStream(
+    kind: i32,
+    entity: i32,
+    flags: i32,
+    tag: i32,
+    duration: f32,
+    skin: i32,
+    models: *const Models,
+    source: *const Vec3,
+    dest: *const Vec3,
+    origin: *const Vec3,
+    now: f64,
+    fixed: i32,
+) -> i32 {
+    let models = *models;
+    if models[0].is_null()
+        || (kind == SUNSTAFF1 && models[1].is_null())
+        || (matches!(kind, SUNSTAFF1 | SUNSTAFF2) && (models[2].is_null() || models[3].is_null()))
+    {
+        return 0;
+    }
+    let source = *source;
+    let dest = *dest;
+    let Some(slot) = reserve(&mut *(&raw mut cl_Streams), entity, tag, now) else {
+        return -1;
+    };
+    let offset = if flags & ATTACHED != 0 {
+        core::array::from_fn(|i| source[i] - (*origin)[i])
+    } else if fixed != 0 {
+        [0.0; 3]
+    } else {
+        slot.offset
+    };
+    *slot = Stream {
+        kind,
+        entity,
+        tag,
+        flags,
+        skin,
+        models,
+        source,
+        dest,
+        offset,
+        end: (now + duration as f64) as f32,
+        last_trail: 0.0,
+        fixed_dest: fixed,
+    };
+    1
+}
+
+// A displacement, not an entity key, identifies an orientation. This cache
+// survives keyframe restores and changes made to the source by particle trails.
+#[derive(Clone, Copy, Default)]
+struct Orientation {
+    delta: [u32; 3],
+    pitch: f32,
+    yaw: f32,
+}
+
+fn fast_sqrt(d: f32) -> f32 {
+    let bits = d.to_bits().wrapping_sub(1 << 23);
+    f32::from_bits((bits >> 1) + (1 << 29))
+}
+
+fn squared(v: Vec3) -> f32 {
+    v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+}
+
+fn direction(v: &mut Vec3) -> f32 {
+    let d = squared(*v);
+    let inv = f32::from_bits(0x5f3759df - (d.to_bits() >> 1));
+    // The native fast-math build squares the estimate before the correction.
+    // Reassociating this changes segment positions along long beams.
+    let scale = inv * (1.5 - (d * 0.5) * (inv * inv));
+    for a in v {
+        *a *= scale;
+    }
+    fast_sqrt(d)
+}
+
+impl Orientation {
+    fn angles(&mut self, v: Vec3) -> Vec3 {
+        if v[0] == 0.0 && v[1] == 0.0 {
+            return [if v[2] > 0.0 { 90.0 } else { 270.0 }, 0.0, 0.0];
+        }
+        let delta = v.map(f32::to_bits);
+        if self.delta != delta {
+            fn degrees(y: f32, x: f32) -> f32 {
+                extern "C" {
+                    fn atan2(y: f64, x: f64) -> f64;
+                }
+                let a = unsafe { atan2(y as f64, x as f64) } * 180.0 / core::f64::consts::PI;
+                let i = a as i32;
+                (if i < 0 { i + 360 } else { i }) as f32
+            }
+            self.delta = delta;
+            self.yaw = degrees(v[1], v[0]);
+            self.pitch = degrees(v[2], fast_sqrt(v[0] * v[0] + v[1] * v[1]));
+        }
+        [self.pitch, self.yaw, 0.0]
+    }
+}
+
+const SMALL: i32 = 24;
+const LIGHTNING: i32 = 28;
+
+impl Stream {
+    fn visible(&self, now: f64) -> bool {
+        let end = self.end as f64;
+        end >= now || (matches!(self.kind, LIGHTNING | SMALL) && end + 0.25 >= now)
+    }
+}
+
+#[cfg(feature = "engine_storage")]
+mod draw {
+    use super::*;
+    use crate::cl_storage::{cl, cl_entities, cl_numvisedicts, cl_visedicts, RenderEntity};
+
+    const ABSOLUTE: i32 = 7;
+    const TRANSLUCENT: i32 = 128;
+    const ICE: i32 = 30;
+    const CHAIN: i32 = 25;
+    const COLOR: i32 = 29;
+    const GAZE: i32 = 31;
+    const FAMINE: i32 = 32;
+
+    extern "C" {
+        fn rand() -> i32;
+        fn sqrt(v: f64) -> f64;
+        fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
+        fn R_SunStaffTrail(source: *mut Vec3, dest: *mut Vec3);
+    }
+
+    #[no_mangle]
+    static mut StreamEntities: [RenderEntity; 128] = unsafe { zeroed() };
+    #[no_mangle]
+    static mut StreamEntityCount: i32 = 0;
+    static mut ORIENTATION: [Orientation; 32] = unsafe { zeroed() };
+
+    // Neither renderer may observe an uninitialized entity. As in the C
+    // renderer, exhaustion stops the whole pass, even between staff layers.
+    unsafe fn emit(
+        colormap: *mut u8,
+        model: *mut u8,
+        origin: Vec3,
+        angles: Vec3,
+    ) -> Option<*mut RenderEntity> {
+        let visible = (&mut *(&raw mut cl_visedicts)).get_mut(cl_numvisedicts as usize)?;
+        let e = (&mut *(&raw mut StreamEntities)).get_mut(StreamEntityCount as usize)?;
+        ptr::write_bytes(e, 0, 1);
+        e.model = model;
+        e.colormap = colormap;
+        e.origin = origin;
+        e.angles = angles;
+        e.drawflags = ABSOLUTE;
+        e.absolute_light = 128;
+        *visible = e;
+        cl_numvisedicts += 1;
+        StreamEntityCount += 1;
+        Some(e)
+    }
+
+    unsafe fn draw(s: &mut Stream, slot: usize, aim: bool, map: *mut u8, now: f64) -> Option<()> {
+        let active = s.end as f64 >= now;
+        if active && s.flags & ATTACHED != 0 {
+            let owner = cl_entities[s.entity as usize].origin;
+            s.source = core::array::from_fn(|i| owner[i] + s.offset[i]);
+        }
+        let mut delta: Vec3 = core::array::from_fn(|i| s.dest[i] - s.source[i]);
+        if aim
+            && active
+            && s.fixed_dest == 0
+            && s.entity == cl.view_entity
+            && matches!(s.kind, LIGHTNING | SMALL)
+        {
+            let mut forward = [0.0; 3];
+            let length = sqrt(squared(delta) as f64) as f32;
+            let length = if length < 1.0 { 600.0 } else { length };
+            AngleVectors(
+                &raw const cl.view_angles,
+                &mut forward,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+            for i in 0..3 {
+                s.dest[i] = s.source[i] + length * forward[i];
+                delta[i] = s.dest[i] - s.source[i];
+            }
+        }
+        let angles = ORIENTATION[slot].angles(delta);
+        let mut pos = s.source;
+        let mut distance = direction(&mut delta);
+        if s.kind == ICE {
+            let offset = ((now * 40.0) as i32 % 30) as f32;
+            for i in 0..3 {
+                pos[i] += delta[i] * offset;
+            }
+        }
+        while distance > 0.0 {
+            let e = &mut *emit(map, s.models[0], pos, angles)?;
+            match s.kind {
+                CHAIN => (),
+                SUNSTAFF1 | SUNSTAFF2 => {
+                    let tick = (now * 10.0) as i32;
+                    e.angles[2] = (tick % 360) as f32;
+                    if s.kind == SUNSTAFF1 {
+                        let layer = &mut *emit(map, s.models[1], pos, angles)?;
+                        layer.angles[2] = ((now * 50.0) as i32 % 360) as f32;
+                        layer.drawflags |= TRANSLUCENT;
+                    } else {
+                        e.frame = tick % 8;
+                    }
+                }
+                LIGHTNING | SMALL if !active => {
+                    e.drawflags |= TRANSLUCENT;
+                    e.absolute_light = (128.0 + (s.end as f64 - now) * 192.0) as i32;
+                }
+                LIGHTNING | SMALL | ICE => {
+                    e.angles[2] = (rand() % 360) as f32;
+                    e.frame = rand() % if s.kind == ICE { 5 } else { 6 };
+                }
+                FAMINE | 5 | 6 | 9 => e.angles[2] = (rand() % 360) as f32,
+                COLOR => e.skin = s.skin,
+                GAZE => e.frame = (now * 40.0) as i32 % 36,
+                _ => {
+                    e.drawflags = 0;
+                    e.absolute_light = 0;
+                }
+            }
+            for i in 0..3 {
+                pos[i] += delta[i] * 30.0;
+            }
+            distance -= 30.0;
+        }
+        if matches!(s.kind, SUNSTAFF1 | SUNSTAFF2) {
+            if s.last_trail as f64 + 0.2 < now {
+                s.last_trail = now as f32;
+                // The particle walk advances the actual source, not a copy.
+                R_SunStaffTrail(&mut s.source, &mut s.dest);
+            }
+            for (index, scale) in [(2, 80), (3, 150)] {
+                let cap = &mut *emit(map, s.models[index], s.dest, [0.0; 3])?;
+                if index == 3 {
+                    cap.drawflags |= TRANSLUCENT;
+                }
+                cap.scale = scale + (rand() & 15);
+            }
+        }
+        Some(())
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_DrawStreams(map: *mut u8, aim: f32) {
+        let now = cl.time;
+        StreamEntityCount = 0;
+        for (i, s) in (&mut *(&raw mut cl_Streams)).iter_mut().enumerate() {
+            if s.models[0].is_null() {
+                break;
+            }
+            if s.visible(now) && draw(s, i, aim != 0.0, map, now).is_none() {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stream_direction_and_fade() {
+        let mut orientation = Orientation::default();
+        let mut v = [0.0, -30.0, 0.0];
+        assert_eq!(orientation.angles(v), [0.0, 270.0, 0.0]);
+        assert_eq!(orientation.angles([0.0, 0.0, 1.0]), [90.0, 0.0, 0.0]);
+        assert_eq!(orientation.angles(v), [0.0, 270.0, 0.0]);
+        assert!(direction(&mut v) > 30.0); // fast approximation emits a second segment
+        assert!(v[1] < -0.99 && v[1] >= -1.0);
+        let mut s: Stream = unsafe { zeroed() };
+        s.end = 1.0;
+        assert!(s.visible(1.0));
+        assert!(!s.visible(1.001));
+        for kind in [LIGHTNING, SMALL] {
+            s.kind = kind;
+            assert!(s.visible(1.25));
+            assert!(!s.visible(1.251));
+        }
+    }
+
+    #[test]
+    fn stream_replacement_and_attachment() {
+        unsafe {
+            CL_ClearTEnts();
+            let model = &raw mut MODEL;
+            static mut MODEL: u8 = 0;
+            let mut models = [model; 4];
+            let start = [10.0, 3.0, 6.0];
+            let target = [1.0, 2.0, 9.0];
+            let install = |ent, kind, now, models: &Models| {
+                CL_InstallStream(
+                    kind, ent, ATTACHED, 0, 1.0, 0, models, &start, &target, &target, now, 1,
+                )
+            };
+            models[1] = ptr::null_mut();
+            assert_eq!(install(1, SUNSTAFF1, 0.0, &models), 0);
+            assert_eq!(install(1, SUNSTAFF2, 0.0, &models), 1);
+            assert_eq!(install(2, SUNSTAFF2, 0.0, &models), 1);
+            // Refresh the second slot even though the first one expired.
+            assert_eq!(install(2, SUNSTAFF2, 2.0, &models), 1);
+            assert_eq!(cl_Streams[1].end as f64, 3.0);
+            assert_eq!({ cl_Streams[1].offset }, [9.0, 1.0, -3.0]);
+            // 0/0 selects the fresh slot before reusing expired slot zero.
+            assert_eq!(install(0, SUNSTAFF2, 2.0, &models), 1);
+            assert_eq!({ cl_Streams[2].models[0] }, model);
+            for ent in 3..33 {
+                assert_eq!(install(ent, SUNSTAFF2, 2.0, &models), 1);
+            }
+            assert_eq!(install(33, SUNSTAFF2, 3.0, &models), -1);
+            assert!(CL_ReserveEffectStream(0, 0, 3.0).is_null());
+            let effect = CL_ReserveEffectStream(0, 0, 3.01);
+            assert_eq!(effect, &raw mut cl_Streams[0]);
+            assert_eq!((*effect).entity, -1);
+            assert_eq!((*effect).flags, 0);
+            assert!((*effect).models[0].is_null());
+            CL_ClearTEnts();
+            assert!(cl_Streams[1].models[0].is_null());
+        }
+    }
+}

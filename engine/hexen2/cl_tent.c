@@ -86,8 +86,11 @@ typedef struct
 
 static void ParseStream(int type);
 static void ParseQuakeBeam(int type);
-static stream_t *NewStream(int ent, int tag);
-static entity_t *NewStreamEntity(void);
+extern stream_t *CL_ReserveEffectStream (int effect, int tag, double now);
+extern int CL_InstallStream (int type, int ent, int flags, int tag, float duration,
+        int skin, qmodel_t *const models[4], const vec3_t source, const vec3_t dest,
+        const vec3_t origin, double now, int fixed);
+extern void CL_DrawStreams (byte *colormap, float aim);
 
 // EXTERNAL DATA DECLARATIONS ----------------------------------------------
 
@@ -95,9 +98,11 @@ static entity_t *NewStreamEntity(void);
 
 // PRIVATE DATA DEFINITIONS ------------------------------------------------
 
-static stream_t cl_Streams[MAX_STREAMS];
-static entity_t StreamEntities[MAX_STREAM_ENTITIES];
-static int StreamEntityCount;
+_Static_assert (sizeof(stream_t) == (sizeof(void *) == 8 ? 104 : 84) &&
+                offsetof(stream_t, source) == (sizeof(void *) == 8 ? 56 : 36), "Rust stream ABI");
+extern stream_t cl_Streams[MAX_STREAMS];
+extern entity_t StreamEntities[MAX_STREAM_ENTITIES];
+extern int StreamEntityCount;
 //static sfx_t *cl_sfx_wizhit;
 //static sfx_t *cl_sfx_knighthit;
 static sfx_t *cl_sfx_tink1;
@@ -189,11 +194,6 @@ const demo_region_t CL_TEnts_Regions[] = {
 	DEMO_REGION(StreamEntities),
 	DEMO_REGION(StreamEntityCount),
 };
-
-void CL_ClearTEnts(void)
-{
-	memset(cl_Streams, 0, sizeof(cl_Streams));
-}
 
 //==========================================================================
 //
@@ -426,7 +426,6 @@ static void ParseStream(int type)
 	int	ent, tag, flags, skin;
 	vec3_t	source, dest;
 	float	duration;
-	stream_t	*stream;
 	qmodel_t	*models[4];
 
 	ent = MSG_ReadShort();
@@ -498,29 +497,9 @@ static void ParseStream(int type)
 	if (models[0] == NULL)
 		Sys_Error("%s: bad type", __thisfunc__);
 
-	if ((stream = NewStream(ent, tag)) == NULL)
-	{
-		Con_Printf("stream list overflow\n");
-		return;
-	}
-	stream->type = type;
-	stream->tag = tag;
-	stream->flags = flags;
-	stream->entity = ent;
-	stream->skin = skin;
-	stream->models[0] = models[0];
-	stream->models[1] = models[1];
-	stream->models[2] = models[2];
-	stream->models[3] = models[3];
-	stream->endTime = cl.time+duration;
-	stream->lastTrailTime = 0;
-	stream->fixed_dest = false;
-	VectorCopy(source, stream->source);
-	VectorCopy(dest, stream->dest);
-	if (flags & STREAM_ATTACHED)
-	{
-		VectorSubtract(source, cl_entities[ent].origin, stream->offset);
-	}
+	if (CL_InstallStream (type, ent, flags, tag, duration, skin, models,
+	                      source, dest, cl_entities[ent].origin, cl.time, false) < 0)
+		Con_Printf ("stream list overflow\n");
 }
 
 /* A stream built by the caller rather than read off the wire: HexenWorld's
@@ -541,43 +520,16 @@ qboolean CL_CreateStream (int type, int ent, int flags, int tag, float duration,
 		int skin, qmodel_t *const models[4],
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
-	stream_t	*stream;
+	int result;
 
 	if (ent < 0 || ent >= MAX_EDICTS)
 		return false;
-	if (!models[0])
-		return false;
-	if (type == TE_STREAM_SUNSTAFF1 && (!models[1] || !models[2] || !models[3]))
-		return false;
-	if (type == TE_STREAM_SUNSTAFF2 && (!models[2] || !models[3]))
-		return false;
-
-	if ((stream = NewStream(ent, tag)) == NULL)
-	{
-		Con_Printf("stream list overflow\n");
-		return false;
-	}
-	memset (stream, 0, sizeof(*stream));
-	stream->type = type;
-	stream->tag = tag;
-	stream->flags = flags;
-	stream->entity = ent;
-	stream->skin = skin;
-	stream->models[0] = models[0];
-	stream->models[1] = models[1];
-	stream->models[2] = models[2];
-	stream->models[3] = models[3];
-	stream->endTime = cl.time + duration;
-	stream->fixed_dest = true;
-	VectorCopy (source, stream->source);
-	VectorCopy (dest, stream->dest);
-	if (flags & STREAM_ATTACHED)
-	{
-		const float	*org = attach_origin ? attach_origin : cl_entities[ent].origin;
-
-		VectorSubtract (source, org, stream->offset);
-	}
-	return true;
+	result = CL_InstallStream (type, ent, flags, tag, duration, skin, models,
+	                           source, dest, attach_origin ? attach_origin : cl_entities[ent].origin,
+	                           cl.time, true);
+	if (result < 0)
+		Con_Printf ("stream list overflow\n");
+	return result > 0;
 }
 
 void CL_CreateEffectStream (int effect, int tag,
@@ -585,316 +537,18 @@ void CL_CreateEffectStream (int effect, int tag,
 {
 	stream_t *stream;
 
-	/* Negative keys cannot collide with network entities and STREAM_ATTACHED
-	 * is deliberately clear: persistent effects supply both endpoints. */
-	if ((stream = NewStream (-effect - 1, tag)) == NULL)
+	stream = CL_ReserveEffectStream (effect, tag, cl.time);
+	if (!stream)
 		return;
-	memset (stream, 0, sizeof(*stream));
-	stream->type = TE_STREAM_CHAIN;
-	stream->tag = tag;
-	stream->entity = -effect - 1;
 	stream->models[0] = Mod_ForName ("models/stchain.mdl", true);
 	stream->endTime = cl.time + 0.1;
 	VectorCopy (source, stream->source);
 	VectorCopy (dest, stream->dest);
 }
 
-//==========================================================================
-//
-// NewStream
-//
-//==========================================================================
-
-static stream_t *NewStream(int ent, int tag)
-{
-	stream_t	*stream;
-	int	i;
-
-	/* Slots fill from the front and expiration leaves the model in place.
-	 * The first unused slot therefore ends both this search and the update
-	 * pass. Check the key first: a fresh slot also matches entity/tag 0/0. */
-	for (i = 0, stream = cl_Streams; i < MAX_STREAMS; i++, stream++)
-	{
-		if (stream->entity == ent && stream->tag == tag)
-			return stream;
-		if (!stream->models[0])
-			break;
-	}
-	// Search for a free stream
-	for (i = 0, stream = cl_Streams; i < MAX_STREAMS; i++, stream++)
-	{
-		if (!stream->models[0] || stream->endTime < cl.time)
-			return stream;
-	}
-	return NULL;
-}
-
-/* A bolt can span many frames. Only the exact displacement determines
- * its angles, so slot reuse, demo rewind and even a trail moving the
- * source need no invalidation. Vertical beams bypass the cache: they
- * need no trig and a zero-initialized entry cannot match any other beam. */
-static void StreamAngles (int slot, const vec3_t dist, float *pitch, float *yaw)
-{
-	static struct
-	{
-		vec3_t	delta;
-		float	pitch, yaw;
-	} cache[MAX_STREAMS];
-
-	if (dist[1] == 0 && dist[0] == 0)
-	{
-		*yaw = 0;
-		*pitch = dist[2] > 0 ? 90 : 270;
-		return;
-	}
-	if (memcmp(dist, cache[slot].delta, sizeof(vec3_t)))
-	{
-		float forward = Q_sqrt(dist[0]*dist[0]+dist[1]*dist[1]);
-		int y = (int)(atan2(dist[1], dist[0])*180/M_PI);
-		int p = (int)(atan2(dist[2], forward)*180/M_PI);
-
-		VectorCopy(dist, cache[slot].delta);
-		cache[slot].yaw = y < 0 ? y + 360 : y;
-		cache[slot].pitch = p < 0 ? p + 360 : p;
-	}
-	*yaw = cache[slot].yaw;
-	*pitch = cache[slot].pitch;
-}
-
-//==========================================================================
-//
-// CL_UpdateTEnts
-//
-//==========================================================================
-
 void CL_UpdateTEnts(void)
 {
-	int	i, j, offset;
-	stream_t	*stream;
-	vec3_t		dist, org;
-	float		d;
-	entity_t	*ent;
-	float		yaw, pitch;
-
-	// Update streams
-	/* devstats, handed over here rather than by exporting StreamEntityCount,
-	 * which is static to this file.  Read immediately BEFORE the reset, so
-	 * it reports what the previous pass finished with -- one frame behind,
-	 * and deliberately: this loop has an early return when the entity list
-	 * fills, so a write at the end of the function would silently skip
-	 * exactly the frames worth looking at.  uhexen2-a5nn.34 */
+	/* Report the previous pass even if it stopped on a full entity list. */
 	dev_stats.streams = StreamEntityCount;
-	StreamEntityCount = 0;
-	for (i = 0, stream = cl_Streams; i < MAX_STREAMS; i++, stream++)
-	{
-		if (!stream->models[0])
-			break;	// End of populated slots (see NewStream)
-		if (stream->endTime < cl.time)
-		{ // Inactive
-			if (stream->type != TE_STREAM_LIGHTNING && stream->type != TE_STREAM_LIGHTNING_SMALL)
-				continue;
-			else if (stream->endTime + 0.25 < cl.time)
-				continue;
-		}
-
-		if (stream->flags & STREAM_ATTACHED && stream->endTime >= cl.time)
-		{ // Attach the start position to owner
-			VectorAdd(cl_entities[stream->entity].origin, stream->offset, stream->source);
-		}
-
-		VectorSubtract(stream->dest, stream->source, dist);
-
-		/* TrueLightning: override beam endpoint with current aim direction
-		 * for the player's own lightning beams. Eliminates the visual lag
-		 * between where you're aiming and where the beam renders. */
-		if (cl_truelightning.value && !stream->fixed_dest &&
-		    stream->entity == cl.viewentity &&
-		    stream->endTime >= cl.time &&
-		    (stream->type == TE_STREAM_LIGHTNING || stream->type == TE_STREAM_LIGHTNING_SMALL))
-		{
-			vec3_t	fwd;
-			float	len = VectorLength(dist);
-			if (len < 1) len = 600;
-
-			AngleVectors (cl.viewangles, fwd, NULL, NULL);
-			VectorMA (stream->source, len, fwd, stream->dest);
-			VectorSubtract(stream->dest, stream->source, dist);
-		}
-		StreamAngles(i, dist, &pitch, &yaw);
-
-		VectorCopy(stream->source, org);
-		d = VectorNormalizeFast(dist);
-
-		if (stream->type == TE_STREAM_ICECHUNKS)
-		{
-			offset = (int)(cl.time*40)%30;
-			for (j = 0; j < 3; j++)
-				org[j] += dist[j]*offset;
-		}
-
-		while (d > 0)
-		{
-			ent = NewStreamEntity();
-			if (!ent)
-				return;
-
-			VectorCopy(org, ent->origin);
-			ent->model = stream->models[0];
-			ent->angles[0] = pitch;
-			ent->angles[1] = yaw;
-
-			switch (stream->type)
-			{
-			case TE_STREAM_CHAIN:
-				ent->angles[2] = 0;
-				ent->drawflags = MLS_ABSLIGHT;
-				ent->abslight = 128;
-				break;
-			case TE_STREAM_SUNSTAFF1:
-				ent->angles[2] = (int)(cl.time*10)%360;
-				ent->drawflags = MLS_ABSLIGHT;
-				ent->abslight = 128;
-				//ent->frame = (int)(cl.time*20)%20;
-
-				ent = NewStreamEntity();
-				if (!ent)
-					return;
-				VectorCopy(org, ent->origin);
-				ent->model = stream->models[1];
-				ent->angles[0] = pitch;
-				ent->angles[1] = yaw;
-				ent->angles[2] = (int)(cl.time*50)%360;
-				ent->drawflags = MLS_ABSLIGHT|DRF_TRANSLUCENT;
-				ent->abslight = 128;
-				break;
-			case TE_STREAM_SUNSTAFF2:
-				ent->angles[2] = (int)(cl.time*10)%360;
-				ent->drawflags = MLS_ABSLIGHT;
-				ent->abslight = 128;
-				ent->frame = (int)(cl.time*10)%8;
-				break;
-			case TE_STREAM_LIGHTNING:
-				if (stream->endTime < cl.time)
-				{//fixme: keep last non-translucent frame and angle
-					ent->drawflags = MLS_ABSLIGHT|DRF_TRANSLUCENT;
-					ent->abslight = 128 + (stream->endTime - cl.time)*192;
-				}
-				else
-				{
-					ent->angles[2] = rand() % 360;
-					ent->drawflags = MLS_ABSLIGHT;
-					ent->abslight = 128;
-					ent->frame = rand() % 6;
-				}
-				break;
-			case TE_STREAM_LIGHTNING_SMALL:
-				if (stream->endTime < cl.time)
-				{
-					ent->drawflags = MLS_ABSLIGHT|DRF_TRANSLUCENT;
-					ent->abslight = 128 + (stream->endTime - cl.time)*192;
-				}
-				else
-				{
-					ent->angles[2] = rand() % 360;
-					ent->frame = rand() % 6;
-					ent->drawflags = MLS_ABSLIGHT;
-					ent->abslight = 128;
-				}
-				break;
-			case TE_STREAM_FAMINE:
-				ent->angles[2] = rand() % 360;
-				ent->drawflags = MLS_ABSLIGHT;
-				ent->abslight = 128;
-				ent->frame = 0;
-				break;
-			case TE_STREAM_COLORBEAM:
-				ent->angles[2] = 0;
-				ent->drawflags = MLS_ABSLIGHT;
-				ent->abslight = 128;
-				ent->skinnum = stream->skin;
-				break;
-			case TE_STREAM_GAZE:
-				ent->angles[2] = 0;
-				ent->drawflags = MLS_ABSLIGHT;
-				ent->abslight = 128;
-				ent->frame = (int)(cl.time*40)%36;
-				break;
-			case TE_STREAM_ICECHUNKS:
-				ent->angles[2] = rand() % 360;
-				ent->drawflags = MLS_ABSLIGHT;
-				ent->abslight = 128;
-				ent->frame = rand() % 5;
-				break;
-			case TE_LIGHTNING1:
-			case TE_LIGHTNING2:
-			case TE_LIGHTNING3:
-				ent->angles[2] = rand() % 360;
-				ent->drawflags = MLS_ABSLIGHT;
-				ent->abslight = 128;
-				break;
-
-			default:
-				ent->angles[2] = 0;
-			}
-
-			for (j = 0; j < 3; j++)
-				org[j] += dist[j]*30;
-
-			d -= 30;
-		}
-
-		if (stream->type == TE_STREAM_SUNSTAFF1 || stream->type == TE_STREAM_SUNSTAFF2)
-		{
-			if (stream->lastTrailTime+0.2 < cl.time)
-			{
-				stream->lastTrailTime = cl.time;
-				R_SunStaffTrail(stream->source, stream->dest);
-			}
-
-			ent = NewStreamEntity();
-			if (ent == NULL)
-				return;
-
-			VectorCopy(stream->dest, ent->origin);
-			ent->model = stream->models[2];
-			ent->drawflags = MLS_ABSLIGHT;
-			ent->abslight = 128;
-			ent->scale = 80 + (rand() & 15);
-			//ent->frame = (int)(cl.time*20)%20;
-
-			ent = NewStreamEntity();
-			if (ent == NULL)
-				return;
-
-			VectorCopy(stream->dest, ent->origin);
-			ent->model = stream->models[3];
-			ent->drawflags = MLS_ABSLIGHT|DRF_TRANSLUCENT;
-			ent->abslight = 128;
-			ent->scale = 150 + (rand() & 15);
-		}
-	}
+	CL_DrawStreams (vid.colormap, cl_truelightning.value);
 }
-
-//==========================================================================
-//
-// NewStreamEntity
-//
-//==========================================================================
-
-static entity_t *NewStreamEntity(void)
-{
-	entity_t	*ent;
-
-	if (cl_numvisedicts == MAX_VISEDICTS)
-		return NULL;
-	if (StreamEntityCount == MAX_STREAM_ENTITIES)
-		return NULL;
-
-	ent = &StreamEntities[StreamEntityCount++];
-	memset(ent, 0, sizeof(*ent));
-	cl_visedicts[cl_numvisedicts++] = ent;
-	ent->colormap = vid.colormap;
-
-	return ent;
-}
-
