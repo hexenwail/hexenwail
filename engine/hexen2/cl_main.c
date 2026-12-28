@@ -61,7 +61,7 @@ cvar_t	cfg_unbindall = {"cfg_unbindall", "1", CVAR_ARCHIVE};
  * stale listener beside it) can produce bytes that satisfy that tiny reply.
  * Keep plain joins provisional until the first real H2 server message. */
 #define CL_AUTO_H2_CONFIRM_TIMEOUT 5.0
-static qboolean cl_auto_h2_pending;
+qboolean cl_auto_h2_pending;
 static double cl_auto_h2_started;
 static char cl_auto_h2_host[MAX_QPATH];
 
@@ -665,8 +665,6 @@ Read all incoming data from the server
 */
 int CL_ReadFromServer (void)
 {
-	int	ret;
-
 #if defined(H2W_INTEGRATED)
 	HWCL_Frame ();
 	if (HWCL_Active ())
@@ -696,43 +694,15 @@ int CL_ReadFromServer (void)
 		return 0;
 #endif
 
-	/* Demo playback runs this clock at cls.demospeed, which is what pause,
-	 * slow motion and fast-forward actually are.  uhexen2-ofl9. */
-	CL_AdvanceTime ();
-
-	do
+	if (CL_DrainMessages () == -1)
 	{
-		ret = CL_GetMessage ();
-		if (ret == -1)
-		{
 #if defined(H2W_INTEGRATED)
-			/* A provisional qsocket that dies before one H2 message is no
-			 * stronger evidence than one that stays silent. */
-			if (CL_AutoProtocolFallback (true))
-				return 0;
+		if (CL_AutoProtocolFallback (true))
+			return 0;
 #endif
-			Host_Error ("%s: lost server connection", __thisfunc__);
-		}
-		if (!ret)
-			break;
-
-		/* Serverinfo clears cl during parsing. Publish the arrival time
-		 * afterwards so the network indicator survives a map change. */
-		const double received = realtime;
-		CL_ParseServerMessage ();
-		cl.last_received_message = received;
-		CL_DemoKeyframe ();	/* demo rewind, GitHub #76 */
+		Host_Error ("%s: lost server connection", __thisfunc__);
+	}
 #if defined(H2W_INTEGRATED)
-		/* Control traffic and svc_nop do not prove the server will speak H2.
-		 * Commit only once the ordinary parser advances H2 signon. */
-		if (cls.signon > 0)
-			cl_auto_h2_pending = false;
-#endif
-	} while (ret && cls.state == ca_connected);
-
-#if defined(H2W_INTEGRATED)
-	/* Drain a signon packet already waiting in the socket before applying the
-	 * deadline. This matters after a long render/filesystem stall. */
 	if (CL_AutoProtocolFallback (false))
 		return 0;
 #endif

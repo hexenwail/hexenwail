@@ -162,6 +162,7 @@ derived_map() {
 	engine/rust/src/cl_entities_hw.rs       engine/rust/cl_entities_hw/tests/original.c
 	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_demo.rs              engine/hexen2/cl_demo.c
+	engine/rust/src/cl_demo.rs              engine/hexen2/cl_main.c
 	engine/rust/src/cl_input.rs             engine/hexen2/cl_input.notice
 	engine/rust/src/cl_input.rs             engine/hexen2/cl_main.c
 	engine/rust/src/cl_buttons.rs           engine/hexen2/cl_input.notice

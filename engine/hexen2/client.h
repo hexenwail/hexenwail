@@ -596,6 +596,7 @@ int CL_GetImpulse (void);
 void CL_StopPlayback (void);
 void CL_AdvanceTime (void);	/* moves cl.time on, at cls.demospeed during playback (uhexen2-ofl9) */
 int CL_GetMessage (void);
+int CL_DrainMessages (void);
 
 void CL_Stop_f (void);
 void CL_Record_f (void);
