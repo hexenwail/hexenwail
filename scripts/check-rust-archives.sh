@@ -157,7 +157,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_BuildMove CL_LatchFixAngle CL_RestoreFixAngle \
                        cl_name cl_color cl_playerclass cl_nolerp cl_shownet freelook sensitivity mwheelthreshold r_lerpmove r_dlight_profiles \
                        CL_InitInput CL_FixedSpeedChanged CL_GetButtonBits CL_GetImpulse CL_BaseMove CL_AdjustAngles CL_ClampPitch CL_MouseAccel CL_MouseLookActive \
-                       CL_InitDiagnostics CL_InitPrintCommands CL_SendCmd CL_QueueSignon Demo_Run CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
+                       CL_InitDiagnostics CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Run CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_ReadPlayer HWCL_ReadPacketEntities HWCL_ReadBaseline \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
@@ -533,7 +533,7 @@ for target in hexenwail h2ded hwsv; do
            -o -name 'net_udp_hw_target.c.o' -o -name 'net_chan_target.c.o' \
            -o -name 'r_lightstyles.c.o' -o -name 'r_dlightmark.c.o' -o -name 'snd_wave.c.o' -o -name 'snd_mp3tag.c.o' -o -name 'snd_mp3.c.o' \
            -o -name 'snd_flac.c.o' -o -name 'snd_umx.c.o' -o -name 'snd_codec.c.o' \
-           -o -name 'snd_mix.c.o' -o -name 'snd_sys.c.o' -o -name 'cl_inlude.c.o' \
+           -o -name 'snd_mix.c.o' -o -name 'snd_sys.c.o' -o -name 'cl_inlude.c.o' -o -name 'cl_main.c.o' \
            -o -name 'snd_dma.c.o' -o -name 'bgmusic.c.o' \
            -o -name 'snd_alsa.c.o' -o -name 'snd_sdl.c.o' -o -name 'snd_opus.c.o' \
            -o -name 'snd_vorbis.c.o' -o -name 'snd_xmp.c.o' -o -name 'snd_mem.c.o' -o -name 'chase.c.o' -o -name 'sv_quakestats.c.o' \

@@ -1,8 +1,31 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 1996-1997  Id Software, Inc.
+ * Copyright (C) 1997-1998  Raven Software Corp.
  * Copyright (C) 2026 Hexenwail contributors.
  * Host half of cl_entities.rs. Entity/model storage belongs to the target;
  * Rust only borrows these fields between synchronous renderer callbacks. */
 #include <stddef.h>
+#include "cl_hw.h"
+#include "cl_muzzle.h"
+#include "quake_effects.h"
+
+extern cvar_t r_dlight_profiles;
+
+client_state_t	cl;
+/* The host clears this opaque, renderer-specific record after a level. */
+byte *const cl_state_bytes = (byte *)&cl;
+const size_t cl_state_size = sizeof(cl);
+#include "cl_input_fields.inc"
+efrag_t		cl_efrags[MAX_EFRAGS];
+entity_t	cl_entities[MAX_EDICTS];
+entity_t	cl_static_entities[MAX_STATIC_ENTITIES];
+lightstyle_t	cl_lightstyle[MAX_LIGHTSTYLES];
+const double *const r_lightstyle_time = &cl.time;	/* client clock for R_AnimateLight */
+dlight_t	cl_dlights[MAX_DLIGHTS];
+
+int		cl_numvisedicts;
+
+entity_t	*cl_visedicts[MAX_VISEDICTS];
 
 typedef struct {
 	size_t stride, model, force, baseline, msgtime, msg_origins, origin, msg_angles, angles;
@@ -170,3 +193,63 @@ void CL_RelinkEntities (void)
 	}
 }
 #undef CL_RENDERER
+
+typedef struct { void *data; size_t size; } cl_reset_region_t;
+const struct {
+	const qboolean *active;
+	cl_reset_region_t client;
+	entity_t *statics;
+	const int *count;
+	size_t stride;
+	sizebuf_t *message;
+	cl_reset_region_t frags, entities, lights, styles;
+	efrag_t **free;
+	byte *frame, *sequence, *reference, *last, *last_sequence, *build;
+} CL_ResetFields = {
+	&sv.active, { &cl, sizeof(cl) }, cl_static_entities, &cl.num_statics, sizeof(entity_t), &cls.message,
+	{ cl_efrags, sizeof(cl_efrags) }, { cl_entities, sizeof(cl_entities) },
+	{ cl_dlights, sizeof(cl_dlights) }, { cl_lightstyle, sizeof(cl_lightstyle) },
+	&cl.free_efrags, &cl.current_frame, &cl.current_sequence, &cl.reference_frame,
+	&cl.last_frame, &cl.last_sequence, &cl.need_build
+};
+
+_Static_assert(key_message == 2 && clc_disconnect == 2, "disconnect constants");
+byte *const cl_shifts = (byte *)cl.cshifts;
+const size_t cl_shift_bytes = sizeof(cl.cshifts);
+int *const cl_intermission = &cl.intermission;
+
+const struct {
+	const cl_entity_layout_t *layout;
+	entity_t *entities;
+	const int *count, *view;
+	const vec3_t *angles, *eye;
+	const double *time;
+	qmodel_t *const *world;
+	size_t frame, name, hulls;
+} CL_Diagnostics = {
+	&cl_entity_layout, cl_entities, &cl.num_entities, &cl.viewentity,
+	&cl.viewangles, &r_refdef.vieworg, &cl.time, &cl.worldmodel,
+	offsetof(entity_t, frame), offsetof(qmodel_t, name), offsetof(qmodel_t, hulls)
+};
+
+_Static_assert(mod_sprite == 1 && mod_alias == 2 && MAX_STATIC_ENTITIES == 2048, "fixture ABI");
+const size_t cl_fixture_model_type = offsetof(qmodel_t, type);
+
+/* cl_inlude.rs publishes all fields before either callback can abort the frame. */
+enum { INTERMISSION_READY, INTERMISSION_LOAD_STRINGS, INTERMISSION_BAD_NUMBER };
+extern int h2_setup_intermission (int, int, double, double, int *, int *, int *,
+				   int *, const char **, int *, int *);
+
+void CL_SetupIntermission (int num)
+{
+	switch (h2_setup_intermission (num, oem.integer, cl.time, realtime,
+		&cl.intermission, &cl.completed_time, &cl.message_index, &cl.intermission_flags,
+		&cl.intermission_pic, &cl.lasting_time, &cl.intermission_next))
+	{
+	case INTERMISSION_LOAD_STRINGS:
+		Host_LoadStrings ();
+		break;
+	case INTERMISSION_BAD_NUMBER:
+		Host_Error ("%s: Bad intermission number %d", __thisfunc__, cl.intermission);
+	}
+}

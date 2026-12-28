@@ -3,6 +3,7 @@
  * Exercise the real client and inspect state at the two host callback boundaries.
  */
 #include "quakedef.h"
+#include "cl_entities.h"
 #include <assert.h>
 #include <setjmp.h>
 

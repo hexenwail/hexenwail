@@ -28,7 +28,7 @@ extern "C" {
     fn Key_SetDest(dest: i32);
     fn R_ClearParticles();
     fn SCR_BeginLoadingPlaque();
-    #[cfg(feature = "cl_hw_serverdata")]
+    fn CL_LoadCSProgs();
     fn SCR_EndLoadingPlaque();
     fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
@@ -41,8 +41,8 @@ extern "C" {
 
 // A signon runs over loopback even in single player. Only remote joins
 // advertise the protocol stages on the loading plaque.
-#[no_mangle]
-pub unsafe extern "C" fn CL_QueueSignon(statics: i32) -> i32 {
+crate::vm_export!(CL_SignonReply, CL_TrySignonReply, signon_reply());
+unsafe fn signon_reply() -> VmResult<()> {
     extern "C" {
         fn va(fmt: *const c_char, ...) -> *mut c_char;
     }
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn CL_QueueSignon(statics: i32) -> i32 {
         }
         2 => {
             // The server appends stage 2 after the last signon buffer.
-            CON_Printf(PRINT_DEVEL, c"Signon received: %d static entities\n".as_ptr(), statics);
+            CON_Printf(PRINT_DEVEL, c"Signon received: %d static entities\n".as_ptr(), crate::cl_parse_h2::static_count());
             command(va(c"name \"%s\"\n".as_ptr(), cl_name.string));
             command(va(c"playerclass %i\n".as_ptr(), cl_playerclass.integer));
             command(va(c"color %i %i\n".as_ptr(), cl_color.integer >> 4, cl_color.integer & 15));
@@ -73,10 +73,13 @@ pub unsafe extern "C" fn CL_QueueSignon(statics: i32) -> i32 {
             SCR_SetLoadingStatus(if local { c"Entering game" } else { c"Signon 3/4: entering game" }.as_ptr());
             crate::zone::Cache_Report();
         }
-        4 => return 1,
+        4 => {
+            invoke(SCR_EndLoadingPlaque)?;
+            invoke(CL_LoadCSProgs)?;
+        }
         _ => (),
     }
-    0
+    Ok(())
 }
 
 

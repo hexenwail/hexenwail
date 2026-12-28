@@ -275,6 +275,8 @@ macro_rules! field {
     ($ent:expr, $name:ident, $ty:ty) => { *($ent).add(F.$name).cast::<$ty>() };
 }
 const MAX_STATICS: i32 = 2048;
+#[cfg(feature = "engine_storage")]
+pub(crate) unsafe fn static_count() -> i32 { *F.num_statics }
 
 #[cfg(feature = "engine_storage")]
 #[path = "cl_fixture.rs"]
