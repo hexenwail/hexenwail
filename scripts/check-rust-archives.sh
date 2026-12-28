@@ -152,9 +152,9 @@ for target in hexenwail h2ded hwsv; do
             for sym in CL_TryParseServerMessage HWCL_FrameMsec HWCL_PredMoveByte HWCL_PredAngle16 \
                        CL_TryNewTranslation cl_protocol LastServerMessageSize player_models \
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
-                       CL_InstallStream CL_ClearTEnts cl_Streams CL_DrawStreams StreamEntities StreamEntityCount \
+                       CL_InstallStream CL_ClearTEnts CL_DrawStreams StreamEntityCount \
                        CL_DecodeTEnt CL_TEntSound cl_tent_sounds cl_truelightning \
-                       CL_ClearEffects EffectEntities cl_effect_used hw_effect_seed \
+                       CL_ClearEffects \
                        CL_BeginEffect CL_EndEffect CL_EffectMissileEntity CL_UpdateEffects \
                        CL_MultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \
                        HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \

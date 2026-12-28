@@ -20,8 +20,6 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
 #include "quake_sound.h"
-#define MAX_STREAMS			32
-#define MAX_STREAM_ENTITIES		128
 #define STREAM_ATTACHED			16
 typedef struct
 {
@@ -45,16 +43,7 @@ extern int CL_InstallStream (int type, int ent, int flags, int tag, float durati
 extern void CL_DrawStreams (byte *colormap, float aim);
 _Static_assert (sizeof(stream_t) == (sizeof(void *) == 8 ? 104 : 84) &&
                 offsetof(stream_t, source) == (sizeof(void *) == 8 ? 56 : 36), "Rust stream ABI");
-extern stream_t cl_Streams[MAX_STREAMS];
-extern entity_t StreamEntities[MAX_STREAM_ENTITIES];
 extern int StreamEntityCount;
-/* Demo rewind (cl_demo.c, GitHub #76): streams are client state a message
- * creates and later frames advance, so a keyframe carries them. */
-const demo_region_t CL_TEnts_Regions[] = {
-	DEMO_REGION(cl_Streams),
-	DEMO_REGION(StreamEntities),
-	DEMO_REGION(StreamEntityCount),
-};
 /* Quake's copy of sound/<name> under its private name, or NULL when no
  * Quake PAK is mounted or neither game has the file (hknight/hit.wav is
  * not in the shareware PAK). */

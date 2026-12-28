@@ -3011,7 +3011,7 @@ def source_checks(s):
             errs.append("cl_effect.rs: the drill trail and bone ball particles must follow the slide")
         if "MZ_HW_Reset ();" not in function_body(mz, "CL_Muzzle_Clear"):
             errs.append("CL_Muzzle_Clear must reset the HexenWorld state")
-        if "_ if cl.effects[idx as usize].kind == 40 =>" not in ef or "CL_Muzzle_NewEffect(idx, &raw mut EffectEntities[slot as usize]);" not in ef:
+        if "_ if cl.effects[idx as usize].kind == 40 =>" not in ef or "CL_Muzzle_NewEffect(idx, &raw mut EFFECT_ENTITIES[slot as usize]);" not in ef:
             errs.append("only single-player bone shards use the local effect hook")
         if "_ if hw != 0 => CL_Muzzle_NewHWEffect(idx)," not in ef:
             errs.append("cl_effect.rs: CL_BeginEffect must hand a started HexenWorld effect to CL_Muzzle_NewHWEffect")

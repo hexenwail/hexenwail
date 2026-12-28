@@ -44,7 +44,9 @@ extern "C" {
     fn Key_IsDown(key: c_int) -> c_int;
     fn NET_GetMessage(socket: *mut c_void) -> c_int;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
+    #[cfg(not(feature = "engine_storage"))]
     static CL_TEnts_Regions: [Region; 3];
+    #[cfg(not(feature = "engine_storage"))]
     static CL_Effects_Regions: [Region; 3];
     static CL_Muzzle_Regions: [Region; 2];
     static V_Regions: [Region; 5];
@@ -451,10 +453,20 @@ unsafe fn get(cur: &mut *const u8, dst: *mut u8, len: usize) {
 // -------------------------------------------------------------------------
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Region {
+pub(crate) struct Region {
     data: *mut u8,
     size: usize,
 }
+
+#[cfg(feature = "engine_storage")]
+pub(crate) const fn region<T>(data: *mut T) -> Region {
+    Region { data: data.cast(), size: core::mem::size_of::<T>() }
+}
+
+// Keep the original snapshot order: streams, persistent entities and RNG,
+// muzzle state, then view state. Replay fixtures supply their own regions.
+#[cfg(feature = "engine_storage")]
+use crate::{cl_stream::REWIND as CL_TEnts_Regions, cl_effect::REWIND as CL_Effects_Regions};
 
 #[repr(C)]
 struct DeltaFrame {
@@ -536,9 +548,6 @@ const Demo_Fields: Fields = unsafe {
     use core::mem::{offset_of, size_of};
     const PREFIX: usize = offset_of!(ClientState, frames);
     const TAIL: usize = PREFIX + size_of::<[Frame; 3]>();
-    const fn region<T>(data: *mut T) -> Region {
-        Region { data: data.cast(), size: size_of::<T>() }
-    }
     const unsafe fn delta(i: usize) -> DeltaFrame {
         DeltaFrame {
             count: &raw mut cl.frames[i].count,

@@ -27,16 +27,17 @@ fn release(used: &mut Slots, index: i32) {
     }
 }
 
+#[cfg(all(feature = "engine_storage", feature = "cl_demo"))]
+pub(crate) use live::REWIND;
+
 #[cfg(feature = "engine_storage")]
 mod live {
     use super::*;
     use crate::cl_storage::{cl, cl_numvisedicts, cl_visedicts, RenderEntity};
     use core::{mem::zeroed, ptr};
 
-    #[no_mangle]
-    static mut EffectEntities: [RenderEntity; 256] = unsafe { zeroed() };
-    #[no_mangle]
-    static mut cl_effect_used: Slots = [0; 8];
+    static mut EFFECT_ENTITIES: [RenderEntity; 256] = unsafe { zeroed() };
+    static mut USED: Slots = [0; 8];
     use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
     use crate::server_client_h2::map::effect_types::{Chunk, Effect, Xbow};
     type Vec3 = [f32; 3];
@@ -47,8 +48,17 @@ mod live {
         sheep: i32,
     }
 
-    #[no_mangle]
-    static mut hw_effect_seed: u32 = 0;
+    static mut HW_EFFECT_SEED: u32 = 0;
+    #[cfg(feature = "cl_demo")]
+    pub(crate) const REWIND: [crate::cl_demo::Region; 3] = {
+        use crate::cl_demo::region;
+        [
+            region(&raw mut EFFECT_ENTITIES),
+            region(&raw mut USED),
+            region(&raw mut HW_EFFECT_SEED),
+        ]
+    };
+
     extern "C" {
         fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
     }
@@ -67,7 +77,7 @@ mod live {
         let mut right = [0.0; 3];
         AngleVectors(&x.angle, &mut x.velocity, &mut right, ptr::null_mut());
         crate::cl_stream::direction(&mut x.velocity);
-        hw_effect_seed = x.seed as u32;
+        HW_EFFECT_SEED = x.seed as u32;
         x.ent = [-1; 5];
         let v = Volley {
             origin,
@@ -86,7 +96,7 @@ mod live {
     // stop *before* consuming the next turned bolt's optional coordinates.
     unsafe fn read_bolt(x: &mut Xbow, v: &Volley, index: i32, map: *mut u8) -> *mut RenderEntity {
         let i = index as usize;
-        let random = |scale| crate::effect_seed::scaled(&mut *(&raw mut hw_effect_seed), scale);
+        let random = |scale| crate::effect_seed::scaled(&mut *(&raw mut HW_EFFECT_SEED), scale);
         x.gone[i] = 1.0 + random(2.0);
         let turned = x.turned & (1 << i) != 0;
         let mut aim = x.velocity;
@@ -126,7 +136,7 @@ mod live {
         if slot < 0 {
             return ptr::null_mut();
         }
-        let entity = &mut EffectEntities[slot as usize];
+        let entity = &mut EFFECT_ENTITIES[slot as usize];
         entity.origin = x.origin[i];
         entity
     }
@@ -185,7 +195,7 @@ mod live {
             return;
         };
         if matches!(e.kind, 68 | 72) {
-            R_ParticleExplosion(&EffectEntities[e.data.missile.entity as usize].origin);
+            R_ParticleExplosion(&EFFECT_ENTITIES[e.data.missile.entity as usize].origin);
         }
         free(idx as usize);
     }
@@ -198,7 +208,7 @@ mod live {
         match e.kind {
             40 | 41 | 67 | 68 | 72 => {
                 let m = &mut e.data.missile;
-                let ent = &mut EffectEntities[m.entity as usize];
+                let ent = &mut EFFECT_ENTITIES[m.entity as usize];
                 CL_Muzzle_HWEffectMoved(idx, ent);
                 // HW snaps to the raw server position, leaving launch origin intact.
                 ent.origin = *origin;
@@ -207,7 +217,7 @@ mod live {
             }
             63 | 64 => {
                 let star = &mut e.data.star;
-                EffectEntities[star.entities[0] as usize].origin = *origin;
+                EFFECT_ENTITIES[star.entities[0] as usize].origin = *origin;
                 star.velocity = *velocity;
             }
             _ => (),
@@ -252,7 +262,7 @@ mod live {
                     return;
                 }
                 let m = &mut e.data.missile;
-                let ent = &mut EffectEntities[m.entity as usize];
+                let ent = &mut EFFECT_ENTITIES[m.entity as usize];
                 CL_Muzzle_HWEffectMoved(idx, ent);
                 m.origin = *origin;
                 redirect(ent, angles, *origin, &mut m.velocity);
@@ -265,7 +275,8 @@ mod live {
                 }
                 let b = bolt as usize;
                 // A late correction can refer to a bolt already released.
-                let Some(ent) = (&mut *(&raw mut EffectEntities)).get_mut(x.ent[b] as usize) else {
+                let Some(ent) = (&mut *(&raw mut EFFECT_ENTITIES)).get_mut(x.ent[b] as usize)
+                else {
                     return;
                 };
                 CL_Muzzle_HWEffectMoved(idx, ent);
@@ -544,7 +555,7 @@ mod live {
             _ if cl.effects[idx as usize].kind == 40 => {
                 // Only a local bone shard starts at the hand; shrapnel starts at impact.
                 let slot = cl.effects[idx as usize].data.missile.entity;
-                CL_Muzzle_NewEffect(idx, &raw mut EffectEntities[slot as usize]);
+                CL_Muzzle_NewEffect(idx, &raw mut EFFECT_ENTITIES[slot as usize]);
             }
             _ => (),
         }
@@ -575,7 +586,7 @@ mod live {
                 if *slot < 0 {
                     return 0;
                 }
-                let ent = &mut EffectEntities[*slot as usize];
+                let ent = &mut EFFECT_ENTITIES[*slot as usize];
                 ent.origin = origin;
                 if valid {
                     clear_impact(kind, &mut ent.origin);
@@ -592,7 +603,7 @@ mod live {
                         return 0;
                     }
                     t.entities[i] = slot;
-                    let ent = &mut EffectEntities[slot as usize];
+                    let ent = &mut EFFECT_ENTITIES[slot as usize];
                     ent.origin = t.origin;
                     if kind == 38 {
                         CL_PuffVelocity(i as i32, &mut t.velocity[i]);
@@ -618,7 +629,7 @@ mod live {
                 if m.entity < 0 {
                     return 0;
                 }
-                let ent = &mut EffectEntities[m.entity as usize];
+                let ent = &mut EFFECT_ENTITIES[m.entity as usize];
                 ent.origin = m.origin;
                 if kind != 40 && kind != 41 {
                     ent.angles = m.angle;
@@ -657,7 +668,7 @@ mod live {
                     }
                 }
                 for (i, &slot) in s.entities[..n].iter().enumerate() {
-                    let ent = &mut EffectEntities[slot as usize];
+                    let ent = &mut EFFECT_ENTITIES[slot as usize];
                     ent.origin = s.origin;
                     if i == 0 {
                         ent.angles = s.angle;
@@ -693,7 +704,7 @@ mod live {
                 if c.entity < 0 {
                     return 0;
                 }
-                let ent = &mut EffectEntities[c.entity as usize];
+                let ent = &mut EFFECT_ENTITIES[c.entity as usize];
                 // The stationary tripmine sends its endpoint as velocity.
                 ent.origin = if kind == 69 { c.velocity } else { c.origin };
                 let name = if kind == 70 {
@@ -818,7 +829,7 @@ mod live {
         let kind = e.kind;
         if matches!(kind, 10 | 12..=14) {
             let f = &mut e.data.flash;
-            let ent = &mut EffectEntities[f.entity as usize];
+            let ent = &mut EFFECT_ENTITIES[f.entity as usize];
             f.time += dt;
             if !ent.model.is_null() {
                 let last = numframes(ent.model) - 1;
@@ -837,7 +848,7 @@ mod live {
             return true;
         }
         let s = &mut e.data.smoke;
-        let ent = &mut EffectEntities[s.entity as usize];
+        let ent = &mut EFFECT_ENTITIES[s.entity as usize];
         if kind == 58 {
             // Lightning shock shrinks per update, not per animation tick.
             if matches!(ent.skin, 0 | 1) {
@@ -1021,7 +1032,7 @@ mod live {
     unsafe fn teleporter(e: &mut Effect, dt: f32) -> bool {
         let t = &mut e.data.teleporter;
         t.time += dt;
-        let first = &mut EffectEntities[t.entities[0] as usize];
+        let first = &mut EFFECT_ENTITIES[t.entities[0] as usize];
         let body = e.kind == 39;
         while t.time as f64 >= FRAME {
             if body {
@@ -1044,7 +1055,7 @@ mod live {
             }
             let scale = dt / t.framelength;
             for i in 0..8 {
-                let ent = &mut EffectEntities[t.entities[i] as usize];
+                let ent = &mut EFFECT_ENTITIES[t.entities[i] as usize];
                 for axis in 0..3 {
                     ent.origin[axis] += scale * t.velocity[i][axis];
                 }
@@ -1074,7 +1085,7 @@ mod live {
 
     unsafe fn missile(e: &mut Effect, dt: f32) {
         let m = &mut e.data.missile;
-        let ent = &mut EffectEntities[m.entity as usize];
+        let ent = &mut EFFECT_ENTITIES[m.entity as usize];
         let mut old = ent.origin;
         advance(&mut ent.origin, dt, m.velocity);
         advance(&mut ent.angles, dt, m.angular);
@@ -1116,7 +1127,7 @@ mod live {
         if !growing && s.scale as f64 <= 0.01 {
             s.scale_dir = 1;
         }
-        let base = &mut EffectEntities[s.entities[0] as usize];
+        let base = &mut EFFECT_ENTITIES[s.entities[0] as usize];
         advance(&mut base.origin, dt, s.velocity);
         advance(&mut base.angles, dt, s.angular);
         let pos = base.origin;
@@ -1125,7 +1136,7 @@ mod live {
             if slot < 0 {
                 continue;
             }
-            let ent = &mut EffectEntities[slot as usize];
+            let ent = &mut EFFECT_ENTITIES[slot as usize];
             ent.origin = pos;
             ent.scale = (s.scale * 100.0) as i32;
             link_entity(ent);
@@ -1138,7 +1149,7 @@ mod live {
             if x.ent[i] < 0 {
                 continue;
             }
-            let ent = &mut EffectEntities[x.ent[i] as usize];
+            let ent = &mut EFFECT_ENTITIES[x.ent[i] as usize];
             if x.active & (1 << i) != 0 {
                 advance(&mut ent.origin, dt, x.vel[i]);
                 if e.kind == 65 {
@@ -1201,7 +1212,7 @@ mod live {
 
     unsafe fn chain(index: usize, e: &mut Effect, dt: f32) {
         let c = &mut e.data.chain;
-        let ent = &mut EffectEntities[c.entity as usize];
+        let ent = &mut EFFECT_ENTITIES[c.entity as usize];
         let mut tag = 1;
         if e.kind == 66 {
             advance(&mut ent.origin, dt, c.velocity);
@@ -1362,7 +1373,7 @@ mod live {
             }
             c.entities[i] = slot;
             c.count += 1;
-            let ent = &mut EffectEntities[slot as usize];
+            let ent = &mut EFFECT_ENTITIES[slot as usize];
             ent.origin = c.origin;
             // VectorScale drew three multipliers before the three jitters.
             c.velocity[i] = c
@@ -1403,7 +1414,7 @@ mod live {
             return false;
         }
         for i in 0..c.count as usize {
-            let ent = &mut EffectEntities[c.entities[i] as usize];
+            let ent = &mut EFFECT_ENTITIES[c.entities[i] as usize];
             let mut old = ent.origin;
             advance(&mut ent.origin, dt, c.velocity[i]);
             let moving = (*Mod_PointInLeaf(&ent.origin, cl.world)).contents == -1;
@@ -1508,14 +1519,14 @@ mod live {
         let Some(&i) = missiles(effect).get(part as usize) else {
             return ptr::null_mut();
         };
-        (&mut *(&raw mut EffectEntities))
+        (&mut *(&raw mut EFFECT_ENTITIES))
             .get_mut(i as usize)
             .map_or(ptr::null_mut(), ptr::from_mut)
     }
 
     unsafe fn free(index: usize) {
         let e = &mut cl.effects[index];
-        let used = &mut *(&raw mut cl_effect_used);
+        let used = &mut *(&raw mut USED);
         // Ownership differs from rendering: a teleporter body has only
         // one entity, for example, while a puff effect has eight.
         match e.kind {
@@ -1572,17 +1583,17 @@ mod live {
     pub unsafe extern "C" fn CL_ClearEffects() {
         ptr::write_bytes(&raw mut cl.effects, 0, 1);
         cl.active_effects = [0; 8];
-        cl_effect_used = [0; 8];
+        USED = [0; 8];
     }
 
     unsafe fn new_entity(colormap: *mut u8) -> i32 {
         if cl_numvisedicts as usize == (&*(&raw const cl_visedicts)).len() {
             return -1;
         }
-        let Some(i) = reserve(&mut *(&raw mut cl_effect_used)) else {
+        let Some(i) = reserve(&mut *(&raw mut USED)) else {
             return -1;
         };
-        let e = &raw mut EffectEntities[i];
+        let e = &raw mut EFFECT_ENTITIES[i];
         ptr::write_bytes(e, 0, 1);
         (*e).colormap = colormap;
         i as i32

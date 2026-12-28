@@ -4,18 +4,6 @@
  * Copyright (C) 1997-1998  Raven Software Corp.
  * Copyright (C) 2026 Hexenwail contributors.
  */
-extern unsigned int hw_effect_seed;
-extern entity_t EffectEntities[256];
-extern unsigned int cl_effect_used[256 / 32];
-
-/* Demo rewind (cl_demo.c, GitHub #76).  cl.Effects and its active bits ride
- * in the cl snapshot; the entities they index and the HW RNG are here. */
-const demo_region_t CL_Effects_Regions[] = {
-	DEMO_REGION(EffectEntities),
-	DEMO_REGION(cl_effect_used),
-	DEMO_REGION(hw_effect_seed),
-};
-
 extern int CL_BeginEffect (int override_type, int hw, int protocol, int js, byte *map);
 
 void CL_PuffVelocity (int i, vec3_t velocity)
