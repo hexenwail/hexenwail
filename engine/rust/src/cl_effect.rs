@@ -633,6 +633,161 @@ mod live {
         true
     }
 
+    extern "C" {
+        static r_origin: Vec3;
+        fn R_RainEffect(top: &Vec3, size: &Vec3, x: i32, y: i32, z: i32, color: i32, count: i32);
+        fn R_SnowEffect(min: &Vec3, max: &Vec3, flags: i32, dir: &Vec3, count: i32);
+        fn R_RunParticleEffect2(
+            pos: &Vec3,
+            min: &Vec3,
+            max: &Vec3,
+            color: i32,
+            kind: i32,
+            count: i32,
+        );
+        fn R_RunQuakeEffect(pos: &Vec3, radius: f32);
+        fn RiderParticle(count: i32, pos: &Vec3);
+        fn GravityWellParticle(count: i32, pos: &Vec3, color: i32);
+    }
+
+    unsafe fn weather(e: &mut Effect, dt: f32) {
+        let r = &mut e.data.rain;
+        r.next += dt;
+        if e.kind == 1 {
+            if r.next >= r.wait {
+                let top = [r.min[0], r.min[1], r.max[2]];
+                let [x, y, z] = r.dir.map(crate::c_cast::cvt_c);
+                R_RainEffect(&top, &r.size, x, y, z, r.color, r.count);
+                r.next = 0.0;
+            }
+        } else if r.next as f64 >= 0.10 {
+            // Distance to the footprint, not the centre: large brushes must
+            // snow everywhere inside, even when the volume is far overhead.
+            let gap = |i: usize| {
+                let eye = r_origin[i];
+                if eye < r.min[i] {
+                    r.min[i] - eye
+                } else if eye > r.max[i] {
+                    eye - r.max[i]
+                } else {
+                    0.0
+                }
+            };
+            let (x, y) = (gap(0), gap(1));
+            if x * x + y * y < 1024.0 * 1024.0 {
+                R_SnowEffect(&r.min, &r.max, r.flags, &r.dir, r.count);
+                r.next = 0.0;
+            }
+        }
+    }
+
+    unsafe fn fountain(e: &Effect) {
+        const FAST_GRAVITY: i32 = 2;
+        let f = &e.data.fountain;
+        let spread = |side: f32, up: f32| -> Vec3 {
+            core::array::from_fn(|i| {
+                (side * f.right[i] * f.movedir[0]
+                    + side * f.forward[i] * f.movedir[1]
+                    + up * f.up[i] * f.movedir[2])
+                    * 15.0
+            })
+        };
+        R_RunParticleEffect2(
+            &f.pos,
+            &spread(-3.0, 2.0),
+            &spread(3.0, 10.0),
+            f.color,
+            FAST_GRAVITY,
+            f.count,
+        );
+    }
+
+    unsafe fn orbit(e: &mut Effect, dt: f32) -> bool {
+        let rider = e.kind == 18;
+        let r = &mut e.data.rider;
+        r.time += if rider { dt } else { dt * 2.0 };
+        // Advance at most one stage per frame, including after a long pause.
+        if r.time >= 1.0 {
+            r.time -= 1.0;
+            if rider {
+                r.stage += 1;
+            }
+        }
+        if !rider && (r.lifetime as f64) < cl.time {
+            return false;
+        }
+        let rad = (r.time as f64 * core::f64::consts::TAU) as f32;
+        #[cfg(feature = "platform_web_soft")]
+        let (sin, cos) = {
+            extern "C" {
+                static sincos_tab: [f32; 4096];
+            }
+            let i = ((rad as f64 / core::f64::consts::TAU * 2048.0) as usize & 2047) * 2;
+            (sincos_tab[i], sincos_tab[i + 1])
+        };
+        #[cfg(not(feature = "platform_web_soft"))]
+        let (sin, cos) = {
+            extern "C" {
+                fn sinf(x: f32) -> f32;
+                fn cosf(x: f32) -> f32;
+            }
+            (sinf(rad), cosf(rad))
+        };
+        let mut pos = r.origin;
+        pos[0] += sin * 30.0;
+        pos[1] += cos * 30.0;
+        if rider {
+            RiderParticle(if r.stage <= 6 { r.stage + 1 } else { 0 }, &pos);
+            if r.stage == 7 {
+                cl.shifts[2] = [255, 255, 255, 256];
+            }
+            r.stage <= 13
+        } else {
+            extern "C" {
+                fn rand() -> i32;
+            }
+            GravityWellParticle(rand() % 8, &pos, r.color);
+            true
+        }
+    }
+
+    unsafe fn teleporter(e: &mut Effect, dt: f32) -> bool {
+        let t = &mut e.data.teleporter;
+        t.time += dt;
+        let first = &mut EffectEntities[t.entities[0] as usize];
+        let body = e.kind == 39;
+        while t.time as f64 >= FRAME {
+            if body {
+                first.scale -= 15;
+            } else {
+                first.frame += 1;
+            }
+            t.time = (t.time as f64 - FRAME) as f32;
+        }
+        if body {
+            first.angles[1] += 45.0;
+            if first.scale <= 10 {
+                return false;
+            }
+            CL_LinkEffectEntity(first);
+        } else {
+            let frame = first.frame;
+            if first.model.is_null() || frame >= crate::sv_model_h2::numframes(first.model) {
+                return false;
+            }
+            let scale = dt / t.framelength;
+            for i in 0..8 {
+                let ent = &mut EffectEntities[t.entities[i] as usize];
+                for axis in 0..3 {
+                    ent.origin[axis] += scale * t.velocity[i][axis];
+                }
+                ent.frame = frame;
+                CL_LinkEffectEntity(ent);
+            }
+        }
+        true
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn CL_RunEffects(dt: f32, glows: i32) {
         extern "C" {
@@ -647,6 +802,29 @@ mod live {
                 pending &= pending - 1;
                 let effect = &mut cl.effects[index];
                 match effect.kind {
+                    1 | 43 => weather(effect, dt),
+                    2 => fountain(effect),
+                    3 => R_RunQuakeEffect(&effect.data.quake.origin, effect.data.quake.radius),
+                    18 | 44 => {
+                        if !orbit(effect, dt) {
+                            free(index);
+                        }
+                    }
+                    38 | 39 => {
+                        if !teleporter(effect, dt) {
+                            free(index);
+                        }
+                    }
+                    40 | 41 => {
+                        let m = &mut effect.data.missile;
+                        m.time += dt;
+                        let ent = &mut EffectEntities[m.entity as usize];
+                        for i in 0..3 {
+                            ent.angles[i] += dt * m.angular[i];
+                            ent.origin[i] += dt * m.velocity[i];
+                        }
+                        CL_LinkEffectEntity(ent);
+                    }
                     4..=17 | 19..=37 | 42 | 45..=54 | 56..=62 | 75 => {
                         if !advance_sprite(effect, dt, glows != 0) {
                             free(index);
