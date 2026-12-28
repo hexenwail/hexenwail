@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 # nix/util/logging.hh: activity and result tags are separate namespaces.
 COPY_PATH, FILE_TRANSFER, BUILD = 100, 101, 105
 BUILD_LOG, PROGRESS, POST_BUILD_LOG = 101, 105, 107
-PROJECT = re.compile(r'/nix/store/[^-]+-(hexenwail|jshexen2-hcc|sdl3-shadercross|drmingw-runtime)-')
+PROJECT = re.compile(r'/nix/store/[^-]+-(hexenwail|jshexen2-hcc|sdl3-shadercross|drmingw-runtime|mesa|vulkan-validation-layers)-')
 
 
 def save(record):
@@ -90,7 +90,7 @@ class Activities:
             if not row:
                 row = dict(kind='local', seconds=0)
                 self.rows.append(row)
-            row.update(drv=drv, path=path)
+            row.update(drv=drv, path=path, target=True)
 
 
 def build(args):

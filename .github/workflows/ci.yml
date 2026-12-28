@@ -29,6 +29,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      run_heavy: ${{ steps.plan.outputs.run_heavy }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: plan
+        run: python3 scripts/ci-plan.py
+      - name: Test job selection and cache reporting
+        run: |
+          python3 scripts/test_ci_plan.py
+          python3 -I scripts/test_nix_reuse_history.py
+
   # Extracted to a reusable workflow so release.yml runs the same gate.
   # This workflow carries `tags-ignore: **`, so before uhexen2-5zei the tag
   # build -- the one that reaches users -- ran no lint at all.
@@ -669,7 +685,7 @@ jobs:
   # no window is claimed (#835). Count its known 3D barrier warning separately;
   # all validation errors and other warnings still fail the job.
   #
-  # mesa and the layers come from the flake's own nixpkgs (--inputs-from .),
+  # Mesa and the layers come from the flake's own nixpkgs,
   # the revision the engine is built against, not the runner's registry.
   gpu-validation:
     name: SDL_GPU validation (lavapipe, synthetic data)
@@ -692,7 +708,8 @@ jobs:
           set -euo pipefail
           python3 scripts/nix-ci.py build .#nixos -o result-nixos
           python3 scripts/nix-ci.py build .#gles -o result-gles
-          nix build --inputs-from . nixpkgs#mesa nixpkgs#vulkan-validation-layers --no-link
+          python3 scripts/nix-ci.py build .#mesa-ci -o result-mesa
+          python3 scripts/nix-ci.py build .#validation-layers -o result-layers
 
       # A crash on startup must fail even if some help text was printed.
       # -k 5 because the engine ignores SIGTERM during shutdown, so a plain
@@ -727,8 +744,8 @@ jobs:
           set -euo pipefail
           engine=$(readlink -e result-nixos)
           SYNTH_BASE=${SYNTH_BASE:-"$RUNNER_TEMP/synth"}
-          mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
-          layers=$(nix build --inputs-from . nixpkgs#vulkan-validation-layers --no-link --print-out-paths | head -1)
+          mesa=$(readlink -e result-mesa)
+          layers=$(readlink -e result-layers)
           # The remaining smoke tests use these same store paths on this runner.
           printf 'engine=%s\nSYNTH_BASE=%s\nmesa=%s\n' "$engine" "$SYNTH_BASE" "$mesa" >> "$GITHUB_ENV"
           env -u LD_LIBRARY_PATH \
@@ -824,6 +841,9 @@ jobs:
           exit "$status"
 
   nix-reuse:
+    permissions:
+      actions: read
+      contents: read
     needs: [build, cross, gpu-validation]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
@@ -833,7 +853,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          sparse-checkout: scripts/nix-ci.py
+          sparse-checkout: |
+            scripts/nix-ci.py
+            scripts/nix-reuse-history.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
@@ -842,6 +864,10 @@ jobs:
           merge-multiple: true
       - name: Compare project derivations across runners
         run: python3 scripts/nix-ci.py report "$RUNNER_TEMP/reuse" >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare reuse across commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/nix-reuse-history.py "$RUNNER_TEMP/reuse" >> "$GITHUB_STEP_SUMMARY"
 
   flatpak:
     runs-on: ubuntu-latest
