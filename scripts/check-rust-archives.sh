@@ -170,6 +170,7 @@ for target in hexenwail h2ded hwsv; do
                 check_count "$file" "$sym" "$wad"
             done
             check_count "$file" Host_SubmitSave 0
+            check_count "$file" FS_SharedConfigPath 0
             check_count "$file" sv_autoload "$wad"
             for sym in Host_InitSave Host_ShutdownSave Host_IsSaving Host_DrainSaveError Host_WaitForSaveThread; do
                 check_count "$file" "$sym" "$wad"

@@ -727,8 +727,7 @@ int QuakeFS_TargetGameArgs (char *choice, size_t size)
 	(void)size;
 	abort();
 }
-/* cmd.rs's Cmd_Exec_f asks quakefs_target.c whether config.cfg is the mission
- * pack's shared one (engine/h2shared/cfgshare.h); never called here. */
+/* The isolated command ABI test never executes a shared config. */
 int FS_SharedConfigPath (const char *name, int for_write, char *buf, size_t size)
 { (void)name; (void)for_write; (void)buf; (void)size; abort(); }
 
