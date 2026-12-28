@@ -6,12 +6,12 @@ from pathlib import Path
 
 
 # Use the actual stripped binaries, not launchers, game data, symbols or DLLs.
-# Keep #1741 for dedicated servers. Clients moved to the #1789 release
-# builds when audio began linking Rust std and Symphonia into the executable
-# (WASM: CI emsdk, not nixpkgs). Keep the same 5% gate for subsequent growth.
+# Servers: #1741. Win64 and CI emsdk: #1789 (Rust std and Symphonia).
+# Linux: #1973 after linker section GC. Retaining the larger pre-GC
+# baseline would let all the discarded code creep back past the 5% gate.
 BASELINES = {
-    'nixos': ('bin/hexenwail', 9900904),
-    'gles': ('bin/hexenwail', 7521464),
+    'nixos': ('bin/hexenwail', 8307600),
+    'gles': ('bin/hexenwail', 5908008),
     'h2ded': ('bin/h2ded', 1462784),
     'hwsv': ('bin/hwsv', 1289424),
     'win64': ('bin/hexenwail.exe', 17007081),
