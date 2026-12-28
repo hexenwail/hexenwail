@@ -154,6 +154,10 @@ int Host_TryRocketTrail (vec3_t start, vec3_t end, int type)
 {
 	HOST_CALLBACK (R_RocketTrail (start, end, type));
 }
+int Host_TryPacketPrint (const char *text)
+{
+	HOST_CALLBACK (Con_Printf ("%s", text));
+}
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on

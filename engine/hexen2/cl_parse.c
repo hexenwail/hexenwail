@@ -36,91 +36,8 @@ void Fog_ParseServerMessage (void);
 /* gl_sky.c */
 void Sky_LoadSkyBox (const char *name);
 
-static const char *svc_strings[] =
-{
-	"svc_bad",
-	"svc_nop",
-	"svc_disconnect",
-	"svc_updatestat",
-	"svc_version",		// [long] server version
-	"svc_setview",		// [short] entity number
-	"svc_sound",		// <see code>
-	"svc_time",		// [float] server time
-	"svc_print",		// [string] null terminated string
-	"svc_stufftext",	// [string] stuffed into client's console buffer
-				// the string should be \n terminated
-	"svc_setangle",		// [vec3] set the view angle to this absolute value
-
-	"svc_serverinfo",	// [long] version
-				// [string] signon string
-				// [string]..[0]model cache [string]...[0]sounds cache
-				// [string]..[0]item cache
-	"svc_lightstyle",	// [byte] [string]
-	"svc_updatename",	// [byte] [string]
-	"svc_updatefrags",	// [byte] [short]
-	"svc_clientdata",	// <shortbits + data>
-	"svc_stopsound",	// <see code>
-	"svc_updatecolors",	// [byte] [byte]
-	"svc_particle",		// [vec3] <variable>
-	"svc_damage",		// [byte] impact [byte] blood [vec3] from
-
-	"svc_spawnstatic",
-	"svc_raineffect",
-	"svc_spawnbaseline",
-
-	"svc_temp_entity",	// <variable>
-	"svc_setpause",
-	"svc_signonnum",
-	"svc_centerprint",
-	"svc_killedmonster",
-	"svc_foundsecret",
-	"svc_spawnstaticsound",
-	"svc_intermission",
-	"svc_finale",		// [string] music [string] text
-	"svc_cdtrack",		// [byte] track [byte] looptrack
-	"svc_sellscreen",
-	"svc_particle2",	// [vec3] <variable>
-	"svc_cutscene",
-	"svc_midi_name",
-	"svc_updateclass",	// [byte] client [byte] class
-	"svc_particle3",
-	"svc_particle4",
-	"svc_set_view_flags",
-	"svc_clear_view_flags",
-	"svc_start_effect",
-	"svc_end_effect",
-	"svc_plaque",
-	"svc_particle_explosion",
-	"svc_set_view_tint",
-	"svc_reference",
-	"svc_clear_edicts",
-	"svc_update_inv",
-	"svc_setangle_interpolate",
-	"svc_update_kingofhill",
-	"svc_toggle_statbar",
-	"svc_sound_update_pos",
-	"svc_mod_name",	// UQE v1.13 by Korax, music file name
-	"svc_skybox",	// UQE v1.13 by Korax, skybox name
-	"svc_fog",
-	"svc_stopsound_large",		// 57, protocol 100 (GitHub #411)
-	"svc_sound_update_pos_large"	// 58
-};
-#define	NUM_SVC_STRINGS	(sizeof(svc_strings) / sizeof(svc_strings[0]))
-
 int		cl_protocol;	/* protocol version used by the server */
 int		LastServerMessageSize;
-
-/* The .dem framing and protocol number are identical. Never guess the
- * dialect from angle bytes: only offer this hint on a parse failure. */
-static const char *CL_Protocol19Hint (void)
-{
-	if (cl_protocol != PROTOCOL_RAVEN_112)
-		return "";
-	if (H2_JSProtocol19 (cl_protocol))
-		return "\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven.";
-	return "\nRaven protocol 19 requires byte angles. "
-	       "For jsHexen2 float angles, restart with -jsprotocol19.";
-}
 
 qmodel_t	*player_models[MAX_PLAYER_CLASS];
 
@@ -153,67 +70,6 @@ void CL_NewTranslation (int slot)
 			     (int)cl.scores[slot].playerclass, colors);
 #endif
 }
-/*
-===============
-CL_DumpMessageContext
-
-Hex and ASCII of the bytes around a parse failure, bounded to a window rather
-than the whole packet (which can be NET_MAXMESSAGE and would scroll the console
-away from the thing worth reading).  The failing offset is marked.
-
-The ASCII column is the point.  A desynchronised parser reads the middle of a
-string payload as command bytes, so the dump of a genuine desync reads as
-plain English text -- which is what tells you the stream slipped rather than
-that the server sent something exotic.
-===============
-*/
-static void CL_DumpMessageContext (int badpos)
-{
-	const unsigned char	*packet = (const unsigned char *) net_message.data;
-	int	start, end, pos, i;
-
-	start = (badpos - 32) & ~15;
-	if (start < 0)
-		start = 0;
-	end = badpos + 32;
-	if (end > net_message.cursize)
-		end = net_message.cursize;
-
-	Con_Printf ("  packet is %d bytes; showing %d..%d\n",
-		    net_message.cursize, start, end - 1);
-
-	for (pos = start; pos < end; pos += 16)
-	{
-		Con_Printf ("  %5i ", pos);
-		for (i = 0; i < 16; i++)
-		{
-			if (pos + i >= end)
-				Con_Printf ("   ");
-			else if (pos + i == badpos)
-				Con_Printf (">%02x", packet[pos + i]);
-			else
-				Con_Printf (" %02x", packet[pos + i]);
-		}
-		Con_Printf ("  ");
-		for (i = 0; i < 16; i++)
-		{
-			if (pos + i >= end)
-				break;
-			if (packet[pos + i] >= 32 && packet[pos + i] < 127)
-				Con_Printf ("%c", packet[pos + i]);
-			else
-				Con_Printf (".");
-		}
-		Con_Printf ("\n");
-	}
-}
-
-#define SHOWNET(S)						\
-do {								\
-	if (cl_shownet.integer == 2)				\
-		Con_Printf ("%3i:%s\n", msg_readcount-1, (S));	\
-} while (0)
-
 /* Only layout facts and infallible field accessors below this point may
  * run under Rust. No console, arena, renderer or network entry on that
  * stack: the parser returns to CL_ParseServerMessage for every such call. */
@@ -284,6 +140,18 @@ typedef struct {
 	double clock;
 } parse_packet_t;
 extern parse_action_t H2_ParseNext (parse_packet_t *packet);
+extern const char *H2_ServiceName (int cmd);
+extern const char *H2_ProtocolHint (void);
+extern int H2_PacketDiagnostic (const parse_packet_t *packet);
+
+static void CL_PacketDiagnostic (const parse_packet_t *packet)
+{
+#ifdef PR_EXEC_LIVE
+	Host_Propagate (H2_PacketDiagnostic (packet));
+#else
+	H2_PacketDiagnostic (packet);
+#endif
+}
 
 void CL_ParseServerMessage (void)
 {
@@ -299,31 +167,17 @@ void CL_ParseServerMessage (void)
 		case HP_Done: /* internal continuation */
 			return;
 		case HP_PacketStart:
-			if (cl_shownet.integer == 1)
-				Con_Printf ("Time: %2.2f Pck: %i ", p.clock, net_message.cursize);
-			else if (cl_shownet.integer == 2)
-				Con_Printf ("------------------\n");
-			break;
 		case HP_Show:
-			if (p.cmd & 128) SHOWNET("fast update");
-			else if (p.cmd < (int)NUM_SVC_STRINGS) SHOWNET(svc_strings[p.cmd]);
+			if (cl_shownet.integer) CL_PacketDiagnostic (&p);
 			break;
 		case HP_End:
-			if (cl_shownet.integer == 1) Con_Printf ("Ent: %i (%i bytes)", p.entities, p.bytes);
-			SHOWNET("END OF MESSAGE");
+			if (cl_shownet.integer) CL_PacketDiagnostic (&p);
 			return;
 		case HP_BadRead:
-			Host_Error ("%s: Bad server message%s", __thisfunc__, CL_Protocol19Hint ());
+			Host_Error ("%s: Bad server message%s", __thisfunc__, H2_ProtocolHint ());
 		case HP_Unknown:
-			Con_Printf ("Illegible server message: %d (0x%02x) at offset %d\n", p.cmd, p.cmd, p.pos);
-			if (p.prev >= 0)
-				Con_Printf ("  previous message: %s (%d) at offset %d, %d bytes\n",
-					p.prev < (int)NUM_SVC_STRINGS ? svc_strings[p.prev] : "<unnamed>",
-					p.prev, p.prev_pos, p.pos - p.prev_pos);
-			else if (p.prev == -2)
-				Con_Printf ("  previous message: entity fast update at offset %d\n", p.prev_pos);
-			CL_DumpMessageContext (p.pos);
-			Host_Error ("%s: Illegible server message %d%s", __thisfunc__, p.cmd, CL_Protocol19Hint ());
+			CL_PacketDiagnostic (&p);
+			Host_Error ("%s: Illegible server message %d%s", __thisfunc__, p.cmd, H2_ProtocolHint ());
 		case HP_Disconnect: Host_EndGame ("Server disconnected\n"); break;
 		case HP_Protocol:
 			Con_Diagf (MAP, "Server protocol: %i%s\n", cl_protocol,
@@ -352,7 +206,7 @@ void CL_ParseServerMessage (void)
 		case HP_Stuff: Cbuf_AddText (p.s); break;
 		case HP_Latch: CL_LatchFixAngle (); break;
 		case HP_ScoreStart: Sbar_Changed (); break;
-		case HP_BadSlot: Host_Error ("%s: %s > MAX_CLIENTS", __thisfunc__, svc_strings[p.cmd]);
+		case HP_BadSlot: Host_Error ("%s: %s > MAX_CLIENTS", __thisfunc__, H2_ServiceName (p.cmd));
 		case HP_Translate: CL_NewTranslation (p.x); break;
 		case HP_Music: CL_PlayMapMusic (); break;
 		case HP_Intermission: CL_SetupIntermission (p.x); vid.recalc_refdef = true; break;
@@ -386,11 +240,11 @@ void CL_ParseServerMessage (void)
 		case HP_Static: R_AddEfrags (&cl_static_entities[p.x]); break;
 		case HP_FullStatics: Con_Printf ("Too many static entities\n"); break;
 		case HP_DemoBarrier: CL_DemoKeys_Clear (); break;
-		case HP_BadBaseline: Host_Error ("CL_ParseBaseline: bad modelindex %i%s", p.y, CL_Protocol19Hint ());
-		case HP_BadEntity: Host_Error ("CL_EntityNum: %i is an invalid number%s", p.num, CL_Protocol19Hint ());
-		case HP_BadModel: Host_Error ("CL_ParseUpdate: bad modnum%s", CL_Protocol19Hint ());
-		case HP_Truncated: Host_Error ("Truncated entity update%s", CL_Protocol19Hint ());
-		case HP_Unsupported: Host_Error ("Unsupported entity update bit 20 on protocol %i%s", cl_protocol, CL_Protocol19Hint ());
+		case HP_BadBaseline: Host_Error ("CL_ParseBaseline: bad modelindex %i%s", p.y, H2_ProtocolHint ());
+		case HP_BadEntity: Host_Error ("CL_EntityNum: %i is an invalid number%s", p.num, H2_ProtocolHint ());
+		case HP_BadModel: Host_Error ("CL_ParseUpdate: bad modnum%s", H2_ProtocolHint ());
+		case HP_Truncated: Host_Error ("Truncated entity update%s", H2_ProtocolHint ());
+		case HP_Unsupported: Host_Error ("Unsupported entity update bit 20 on protocol %i%s", cl_protocol, H2_ProtocolHint ());
 		case HP_Skin:
 #ifdef GLQUAKE
 			R_TranslatePlayerSkin (p.num - 1);

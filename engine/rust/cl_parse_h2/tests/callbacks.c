@@ -145,6 +145,11 @@ static void event(const char *name, const char *fmt, ...)
 	(void) name; (void) fmt;
 #endif
 }
+int Host_TryPacketPrint(const char *text)
+{
+	Con_Printf("%s", text);
+	return 0;
+}
 #define EV(...) event(__func__, __VA_ARGS__)
 #define RECORD(name) void name(void) { EV("%d:%d", cls.signon, current_loading_size); }
 
