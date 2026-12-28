@@ -131,6 +131,9 @@ for target in hexenwail h2ded hwsv; do
             if [[ $target == h2ded ]]; then
                 check_count "$archive" Host_Init 1
                 check_count "$archive" Host_Shutdown 1
+                check_count "$archive" Host_DedicatedError 1
+                check_count "$archive" Host_PrintTargets 1
+                check_count "$archive" Host_PrintText 1
             fi
             for sym in VM_PrintRecord VM_BroadcastPrint VM_WriteText VM_WriteLightStyle VM_WriteAmbient; do
                 check_count "$file" "$sym" 1

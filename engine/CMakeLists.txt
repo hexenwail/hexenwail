@@ -1612,14 +1612,13 @@ else()
     # of that list that cannot compile without a client.
     set(SERVER_SOURCES ${COMMON_SOURCES})
     list(REMOVE_ITEM SERVER_SOURCES
-        ${ENGINE_TOP}/hexen2/host.c        # superseded by hexen2/server/host.c
+        ${ENGINE_TOP}/hexen2/host.c
         ${ENGINE_TOP}/hexen2/host_cmd.c    # superseded by hexen2/server/host_cmd.c
     )
     # (wad.c used to be removed here too -- gfx.wad lumps are renderer-only
     # data.  It is no longer an engine source at all: the wad port lives in the
     # Rust archive, and h2ded simply never calls it.)
     list(APPEND SERVER_SOURCES
-        ${ENGINE_TOP}/hexen2/server/host.c
         ${ENGINE_TOP}/hexen2/server/host_cmd.c
         ${COMMONDIR}/sv_model.c            # BSP-only replacement for gl_model.c
     )

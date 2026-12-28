@@ -91,7 +91,7 @@ pub(crate) mod imp {
     extern "C" {
         fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 
-        /// engine/hexen2/host.h, hexen2/server/host.c and
+        /// engine/hexen2/host.h, host_frame.rs and
         /// hexenworld/server/sv_main.c: one definition per target.
         static mut realtime: f64;
     }

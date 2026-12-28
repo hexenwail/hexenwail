@@ -468,6 +468,8 @@ mod host_frame;
 mod host_rules;
 #[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]
 mod host_dedicated;
+#[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]
+mod host_fatal;
 #[cfg(feature = "sv_multicast_hw")]
 pub mod sv_multicast_hw;
 #[cfg(feature = "sv_send_hw")]
