@@ -775,7 +775,6 @@ set(SOFT_RENDERER_SOURCES
 
 # Client sources from hexen2
 set(CLIENT_SOURCES
-    ${ENGINE_TOP}/hexen2/cl_effect.c
     ${ENGINE_TOP}/hexen2/cl_muzzle.c
     ${ENGINE_TOP}/hexen2/console.c
     ${ENGINE_TOP}/hexen2/keys.c
