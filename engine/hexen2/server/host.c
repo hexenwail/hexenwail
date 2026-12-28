@@ -41,15 +41,6 @@ double		realtime;			// without any filtering or bounding
 
 client_t	*host_client;			// current client
 
-cvar_t		sys_ticrate = {"sys_ticrate", "0.05", CVAR_NONE};
-cvar_t	developer = {"developer", "0", CVAR_ARCHIVE};
-/* Same cvar as the client's, and it has to exist here too: sv_phys.c consults
- * it and is in both builds.  No callback -- the three renderer workarounds it
- * overrides there do not exist in a dedicated server, so there is nothing to
- * warn about.  uhexen2-a5nn.34 */
-cvar_t	map_checks = {"map_checks", "0", CVAR_NONE};
-
-
 /*
 ===============================================================================
 
@@ -125,65 +116,6 @@ void Host_Error (const char *error, ...)
 }
 
 #include "host_lifecycle.inc"
-
-static void Host_Version_f (void)
-{
-	Con_Printf ("Hexenwail %s (Hexen II %4.2f)\n", HW_VERSION, ENGINE_VERSION);
-}
-
-/*
-================
-Host_Mapname_f
-
-The dedicated server's counterpart of the one in hexen2/host.c, which this file
-supersedes.  It can only consult the server, there being no client state to
-fall back to.
-
-No writeconfig here to match: Host_WriteConfiguration is defined only in
-hexen2/host.c, which h2ded excludes, so the dedicated server has no config
-writer to call.  Giving it one is a separate job.
-================
-*/
-static void Host_Mapname_f (void)
-{
-	if (sv.active)
-		Con_Printf ("\"mapname\" is \"%s\"\n", sv.name);
-	else
-		Con_Printf ("no map loaded\n");
-}
-
-/*
-=======================
-Host_InitLocal
-======================
-*/
-void Host_InitLocal (void)
-{
-	Cmd_AddCommand ("version", Host_Version_f);
-	/* What a server operator wants when they attach to a running h2ded and
-	 * need to know what it is serving. */
-	Cmd_AddCommand ("mapname", Host_Mapname_f);
-
-	Host_InitCommands ();
-	LOC_Init ();	/* the 2021 Quake rerelease's text (#1291) */
-
-	Cvar_RegisterVariable (&developer);
-	Cvar_RegisterVariable (&map_checks);
-	if (COM_CheckParm("-developer"))
-	{
-		Cvar_Set ("developer", "1");
-		Cvar_LockVar ("developer");
-	}
-
-	Cvar_RegisterVariable (&sys_nostdout);
-
-	Cvar_RegisterVariable (&sys_ticrate);
-
-	Cvar_RegisterVariable (&host_framerate);
-	Cvar_RegisterVariable (&host_timescale);
-
-	Host_InitRules ();
-}
 
 /*
 ================

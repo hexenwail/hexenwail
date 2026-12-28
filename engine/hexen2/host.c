@@ -79,7 +79,6 @@ byte		*host_basepal;
 byte		*host_colormap;
 long		host_colormapsize;
 
-cvar_t		sys_ticrate = {"sys_ticrate", "0.05", CVAR_NONE};		// dedicated server frame interval only
 /* Server/physics tick rate.  NOT ARCHIVED, and that is the point of it.
  *
  * 72 reproduces r6303's movement and physics exactly: r6303 runs one
@@ -107,7 +106,6 @@ cvar_t		sys_ticrate = {"sys_ticrate", "0.05", CVAR_NONE};		// dedicated server f
  * uhexen2-skjv */
 cvar_t		sv_physfps = {"sv_physfps", "72", CVAR_NONE};		// server/physics tick rate
 cvar_t		cl_fixangle_hold = {"cl_fixangle_hold", "0.06", CVAR_ARCHIVE};	// how long a forced view angle survives render-rate input; 0 = off
-static	cvar_t	sys_adaptive = {"sys_adaptive", "1", CVAR_ARCHIVE};
 /*
 ================
 Host_WriteConfig_f
@@ -117,7 +115,7 @@ debounce in Host_RunFrame or for shutdown.  Useful when you are about to make
 the engine crash on purpose.
 ================
 */
-static void Host_WriteConfig_f (void)
+void Host_WriteConfig_f (void)
 {
 	char	name[MAX_QPATH];
 
@@ -129,31 +127,14 @@ static void Host_WriteConfig_f (void)
 	Con_Printf ("Wrote %s\n", name);
 }
 
-/*
-================
-Host_Mapname_f
-================
-*/
-static void Host_Mapname_f (void)
+const char *Host_ClientMapName (void)
 {
-	if (sv.active)
-	{
-		Con_Printf ("\"mapname\" is \"%s\"\n", sv.name);
-		return;
-	}
-
-	if (cls.state == ca_connected)
-	{
-		Con_Printf ("\"mapname\" is \"%s\"\n", cl.mapname);
-		return;
-	}
-
-	Con_Printf ("no map loaded\n");
+	return cls.state == ca_connected ? cl.mapname : NULL;
 }
-cvar_t		host_maxfps = {"host_maxfps", "72", CVAR_ARCHIVE};		// cap client framerate
-static	cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
 
-cvar_t	developer = {"developer", "0", CVAR_ARCHIVE};
+cvar_t		host_maxfps = {"host_maxfps", "72", CVAR_ARCHIVE};		// cap client framerate
+cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
+
 /* Mapper mode: stop hiding authoring mistakes.  Ironwail's map_checks, name
  * and default (0, CVAR_NONE) verbatim.
  *
@@ -166,7 +147,6 @@ cvar_t	developer = {"developer", "0", CVAR_ARCHIVE};
  *
  * Not archived, and deliberately: it is a mode you turn on for a session, not
  * a setting.  uhexen2-a5nn.34 */
-cvar_t	map_checks = {"map_checks", "0", CVAR_NONE};
 
 /* Autosave.  Ironwail's names and defaults verbatim.  It does not save on a
  * timer -- see Host_CheckAutosave for what the interval actually scales.
@@ -250,7 +230,7 @@ are no longer being asked for is exactly the shape of a bug report about
 gl_zfix being broken.
 ================
 */
-static void Map_Checks_f (cvar_t *var)
+void Map_Checks_f (cvar_t *var)
 {
 	static qboolean	showed_message = false;
 
@@ -274,7 +254,7 @@ cfg or a console line typed an hour ago.  One line in the console is the whole
 difference between that and a question with an answer.
 ================
 */
-static void SV_PhysFPS_f (cvar_t *var)
+void SV_PhysFPS_f (cvar_t *var)
 {
 	if (var->value == 72.0f)
 		return;
@@ -370,7 +350,7 @@ void Host_Error (const char *error, ...)
 Host_SaveConfig_f
 ===============
 */
-static void Host_SaveConfig_f (void)
+void Host_SaveConfig_f (void)
 {
 	const char	*p;
 
@@ -391,55 +371,6 @@ static void Host_SaveConfig_f (void)
 	}
 
 	Host_WriteConfiguration (p);
-}
-
-static void Host_Version_f (void)
-{
-	Con_Printf ("Hexenwail %s (Hexen II %4.2f)\n", HW_VERSION, ENGINE_VERSION);
-}
-
-/*
-=======================
-Host_InitLocal
-======================
-*/
-static void Host_InitLocal (void)
-{
-	Cmd_AddCommand ("saveconfig", Host_SaveConfig_f);
-	Cmd_AddCommand ("version", Host_Version_f);
-
-	Host_InitCommands ();
-	LOC_Init ();	/* the 2021 Quake rerelease's text (#1291) */
-
-	Cvar_RegisterVariable (&developer);
-	Cvar_RegisterVariable (&map_checks);
-	Cvar_SetCallback (&map_checks, Map_Checks_f);
-	Cvar_RegisterVariable (&sv_autosave);
-	Cvar_RegisterVariable (&sv_autosave_interval);
-	Cvar_RegisterVariable (&sv_autoload);
-	if (COM_CheckParm ("-developer"))
-	{
-		Cvar_Set ("developer", "1");
-		Cvar_LockVar ("developer");
-	}
-
-	Cvar_RegisterVariable (&sys_nostdout);
-	Cvar_RegisterVariable (&sys_throttle);
-
-	Cvar_RegisterVariable (&sys_ticrate);
-	Cvar_RegisterVariable (&sys_adaptive);
-	Cvar_RegisterVariable (&sv_physfps);
-	Cvar_SetCallback (&sv_physfps, SV_PhysFPS_f);
-	Cvar_RegisterVariable (&cl_fixangle_hold);
-
-	Cvar_RegisterVariable (&host_framerate);
-	Cvar_RegisterVariable (&host_timescale);
-	Cmd_AddCommand ("writeconfig", Host_WriteConfig_f);
-	Cmd_AddCommand ("mapname", Host_Mapname_f);
-	Cvar_RegisterVariable (&host_maxfps);
-	Cvar_RegisterVariable (&host_speeds);
-
-	Host_InitRules ();
 }
 
 /*
