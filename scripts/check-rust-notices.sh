@@ -165,7 +165,7 @@ derived_map() {
 	engine/rust/src/cl_predict_hw.rs        engine/rust/cl_predict_hw/tests/original.inc
 	engine/rust/src/host_save.rs            engine/rust/host_save/tests/original.h
 	engine/rust/src/host_reentry.rs        engine/rust/host_save/tests/original.h
-	engine/rust/src/host_save.rs            engine/hexen2/host_cmd.c
+	engine/rust/src/host_save.rs            engine/hexen2/host_cmd.notice
 	engine/rust/src/host_save.rs            engine/hexen2/server/host_cmd.notice
 	engine/rust/src/host_save.rs            engine/hexen2/host_async.notice
 	engine/rust/src/host_async.rs           engine/hexen2/host_async.notice
@@ -267,25 +267,25 @@ derived_map() {
 	engine/rust/src/sv_main_connect.rs    engine/hexen2/server/host.notice
 	engine/rust/src/host_rules.rs        engine/hexen2/host.c
 	engine/rust/src/host_rules.rs        engine/hexen2/server/host.notice
-	engine/rust/src/host_rules.rs        engine/hexen2/host_cmd.c
+	engine/rust/src/host_rules.rs        engine/hexen2/host_cmd.notice
 	engine/rust/src/host_rules.rs        engine/hexen2/server/host_cmd.notice
-	engine/rust/src/host_commands.rs     engine/hexen2/host_cmd.c
-	engine/rust/src/host_view.rs         engine/hexen2/host_cmd.c
-	engine/rust/src/host_create.rs       engine/hexen2/host_cmd.c
-	engine/rust/src/host_client_commands.rs engine/hexen2/host_cmd.c
+	engine/rust/src/host_commands.rs     engine/hexen2/host_cmd.notice
+	engine/rust/src/host_view.rs         engine/hexen2/host_cmd.notice
+	engine/rust/src/host_create.rs       engine/hexen2/host_cmd.notice
+	engine/rust/src/host_client_commands.rs engine/hexen2/host_cmd.notice
 	engine/rust/src/host_client_commands.rs engine/hexen2/cl_main.c
 	engine/rust/src/host_commands.rs     engine/hexen2/server/host_cmd.notice
 	engine/rust/src/host_cheats.rs       engine/hexen2/host_admin.notice
 	engine/rust/src/host_rules.rs        engine/hexen2/host_admin.notice
 	engine/rust/src/host_chat.rs         engine/hexen2/host_admin.notice
 	engine/rust/src/host_kill.rs         engine/hexen2/host_admin.notice
-	engine/rust/src/host_map.rs          engine/hexen2/host_cmd.c
+	engine/rust/src/host_map.rs          engine/hexen2/host_cmd.notice
 	engine/rust/src/host_map.rs          engine/hexen2/server/host_cmd.notice
-	engine/rust/src/host_restart.rs      engine/hexen2/host_cmd.c
+	engine/rust/src/host_restart.rs      engine/hexen2/host_cmd.notice
 	engine/rust/src/host_restart.rs      engine/hexen2/server/host_cmd.notice
 	engine/rust/src/host_class.rs        engine/hexen2/host_identity.notice
 	engine/rust/src/host_identity.rs     engine/hexen2/host_identity.notice
-	engine/rust/src/host_chat.rs         engine/hexen2/host_cmd.c
+	engine/rust/src/host_chat.rs         engine/hexen2/host_cmd.notice
 	engine/rust/src/host_chat.rs         engine/hexen2/server/host_cmd.notice
 	engine/rust/src/sv_main_connect.rs   engine/hexen2/host_signon.notice
 	engine/rust/src/host_spawn.rs        engine/hexen2/host_signon.notice

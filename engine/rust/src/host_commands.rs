@@ -31,8 +31,15 @@ extern "C" {
 }
 
 #[cfg(not(feature = "h2ded_target"))]
+use crate::cvar::{CvarC, CVAR_ARCHIVE};
+
+// Classic (2) and Simple (1) differ only in Quake's menu prompt.
+#[cfg(not(feature = "h2ded_target"))]
+#[no_mangle]
+pub static mut cl_confirmquit: CvarC = CvarC::new(c"cl_confirmquit", c"2", CVAR_ARCHIVE);
+
+#[cfg(not(feature = "h2ded_target"))]
 extern "C" {
-    static mut cl_confirmquit: crate::cvar::CvarC;
     fn CL_Disconnect();
     fn Host_Quit_f();
     fn Host_Reconnect_f();

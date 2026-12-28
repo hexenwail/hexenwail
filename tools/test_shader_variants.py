@@ -510,7 +510,7 @@ class Analysis:
                 Macro(p.stem.upper(), None, [Tok("str", body, "engine/shaders/glonly/" + p.name, 1)],
                       "engine/shaders/glonly/" + p.name, 1)]
         # A file whose unknown #if arms are both kept can come out with
-        # unbalanced braces (host_cmd.c does).  Its functions are skipped;
+        # unbalanced braces.  Its functions are skipped;
         # that is safe because a "#define" literal, a stage symbol or a
         # glShaderSource call in it would then go unconsumed, which fails.
         self.unparsed = []
