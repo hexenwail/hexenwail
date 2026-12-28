@@ -74,6 +74,10 @@
 #   GPU_VALIDATION_SWAPCHAIN
 #                     1: claim the offscreen window like a normal -gpu run.
 #                     Requires VK_EXT_headless_surface (e.g. lavapipe).
+#   GPU_VALIDATION_JOBS
+#                     1 (default): serial.  2 or 4: run that many distinct
+#                     --synth configs at once on software (Bash 5.1+).
+#                     Start synth-session first; report in completion order.
 #   VK_LAYER_PATH     default: nixpkgs vulkan-validation-layers
 #   FRAMES            frames per level (default 40, at host_framerate 1/72)
 #   UTILS_BIN         --synth only: the directory holding qbsp, vis, light
@@ -123,6 +127,14 @@ HW=${GPU_VALIDATION_HARDWARE:-0}
 case $HW in
   0|1) ;;
   *) echo "gpu-validation-check: GPU_VALIDATION_HARDWARE='$HW' is not 0 or 1" >&2; exit 2;;
+esac
+JOBS=${GPU_VALIDATION_JOBS:-1}
+case $JOBS in
+  1) ;;
+  2|4) if [ "$SYNTH" != 1 ] || [ "$HW" != 0 ]; then
+         echo "gpu-validation-check: parallel jobs require --synth on software" >&2; exit 2
+       fi;;
+  *) echo "gpu-validation-check: GPU_VALIDATION_JOBS='$JOBS' is not 1, 2 or 4" >&2; exit 2;;
 esac
 if [ -z "${VK_ICD_FILENAMES:-}" ] && [ "$HW" = 1 ]; then
   VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/nvidia_icd.json
@@ -221,6 +233,24 @@ else
            courtyard-fsaa0-bloom village1-fsaa4-bloom long-session)
 fi
 
+if [ "$JOBS" -gt 1 ]; then
+  if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 501 )); then
+    echo "gpu-validation-check: parallel jobs require Bash 5.1 or newer" >&2; exit 2
+  fi
+  # Each name owns one log and userdir. Check the whole queue before launch.
+  declare -A seen=()
+  queue=()
+  for c in "${CONFIGS[@]}"; do
+    if ! config "$c" || [ "$TESTDATA" != 1 ]; then
+      echo "gpu-validation-check: expected a synthetic config, got $c" >&2; exit 2
+    fi
+    [ -z "${seen[$c]:-}" ] || { echo "gpu-validation-check: duplicate config $c" >&2; exit 2; }
+    seen[$c]=1
+    if [ "$c" = synth-session ]; then queue=("$c" "${queue[@]}"); else queue+=("$c"); fi
+  done
+  CONFIGS=("${queue[@]}")
+fi
+
 waits() { local i; for ((i = 0; i < FRAMES; i++)); do echo wait; done; }
 
 # warnings <log>: "<counted> <allowed>" for the log's warning lines
@@ -257,6 +287,38 @@ unhealthy() {
 }
 row() { printf "%-22s %6s %7s %7s %5s  %s\n" "$@" | tee -a "$OUT/summary.txt"; }
 
+# Only the parent checks logs and updates the summary and totals.
+finish_config() {
+  local c=$1 rc=$2 ve vw va result h
+  [ "${KEEP:-0}" = 1 ] || rm -rf "$OUT/u-$c"
+  ve=$(grep -c "Validation Error" "$OUT/$c.log")
+  read -r vw va < <(warnings "$OUT/$c.log")
+  totw=$((totw + vw))
+  result=ok
+  if [ "$ve" != 0 ]; then result="FAIL: $(top_ids "$OUT/$c.log" Error)"
+  elif [ "$vw" -gt "$MAXW" ]; then result="FAIL: $vw warnings > $MAXW: $(top_ids "$OUT/$c.log" Warning)"
+  elif [ "$rc" != 0 ] || ! grep -q "^VALIDATION-CHECK-DONE" "$OUT/$c.log"; then result="FAIL: did not reach quit"
+  elif [ $TESTDATA = 1 ] && h=$(unhealthy "$OUT/$c.log"); then result="FAIL: $h"
+  fi
+  [ "$result" = ok ] || fail=1
+  ran=$((ran + 1))
+  row "$c" "$ve" "$vw" "$va" "$rc" "$result"
+  [ "$result" = ok ] || grep -m1 -A2 -E "Validation (Error|Warning)" "$OUT/$c.log" | cut -c1-400 >&2
+}
+
+if [ "$JOBS" -gt 1 ]; then
+  declare -A running=()
+  # Forward cancellation to the outstanding timeout processes.
+  trap 'if ((${#running[@]})); then kill "${!running[@]}" 2>/dev/null; wait; fi' EXIT
+fi
+reap() {
+  local pid rc
+  wait -n -p pid "${!running[@]}"
+  rc=$?
+  finish_config "${running[$pid]}" "$rc"
+  unset 'running[$pid]'
+}
+
 fail=0 ran=0 totw=0
 : > "$OUT/summary.txt"
 row config valerr valwarn allowed rc result
@@ -287,26 +349,22 @@ for c in "${CONFIGS[@]}"; do
   } > "$U/$GAME/valcheck.cfg"
   GA=(); [ "$GAME" != data1 ] && GA=(-game "$GAME")
   [ $TESTDATA = 1 ] && GA+=(-testdata)
-  SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy timeout -k 5 600 "$E" \
-    -gpu "$PRESENT" +gpu_allow_software 1 +gpu_debug 1 \
-    -basedir "$BASEDIR" -userdir "$U" "${GA[@]}" -nosound "${ARGS[@]}" \
-    +map "${MAPS[0]}" +exec valcheck.cfg > "$OUT/$c.log" 2>&1
-  rc=$?
-  [ "${KEEP:-0}" = 1 ] || rm -rf "$U"
-  ve=$(grep -c "Validation Error" "$OUT/$c.log")
-  read -r vw va < <(warnings "$OUT/$c.log")
-  totw=$((totw + vw))
-  result=ok
-  if [ "$ve" != 0 ]; then result="FAIL: $(top_ids "$OUT/$c.log" Error)"
-  elif [ "$vw" -gt "$MAXW" ]; then result="FAIL: $vw warnings > $MAXW: $(top_ids "$OUT/$c.log" Warning)"
-  elif [ "$rc" != 0 ] || ! grep -q "^VALIDATION-CHECK-DONE" "$OUT/$c.log"; then result="FAIL: did not reach quit"
-  elif [ $TESTDATA = 1 ] && h=$(unhealthy "$OUT/$c.log"); then result="FAIL: $h"
+  cmd=(env SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy timeout -k 5 600 "$E"
+    -gpu "$PRESENT" +gpu_allow_software 1 +gpu_debug 1
+    -basedir "$BASEDIR" -userdir "$U" "${GA[@]}" -nosound "${ARGS[@]}"
+    +map "${MAPS[0]}" +exec valcheck.cfg)
+  if [ "$JOBS" = 1 ]; then
+    "${cmd[@]}" > "$OUT/$c.log" 2>&1
+    finish_config "$c" "$?"
+  else
+    "${cmd[@]}" > "$OUT/$c.log" 2>&1 &
+    running[$!]=$c
+    if [ "${#running[@]}" -eq "$JOBS" ]; then reap; fi
   fi
-  [ "$result" = ok ] || fail=1
-  ran=$((ran + 1))
-  row "$c" "$ve" "$vw" "$va" "$rc" "$result"
-  [ "$result" = ok ] || grep -m1 -A2 -E "Validation (Error|Warning)" "$OUT/$c.log" | cut -c1-400 >&2
 done
+if [ "$JOBS" -gt 1 ]; then
+  while [ "${#running[@]}" -gt 0 ]; do reap; done
+fi
 [ $ran -gt 0 ] || { echo "gpu-validation-check: no config had its data under $BASEDIR" >&2; fail=1; }
 W="$totw counted warnings, max $MAXW a config"
 if [ "${KEEP:-0}" = 1 ] || [ $fail = 1 ]; then echo "gpu-validation-check: $ran ran, $W, logs in $OUT"

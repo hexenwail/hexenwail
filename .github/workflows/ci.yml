@@ -763,6 +763,7 @@ jobs:
           # The remaining smoke tests use these same store paths on this runner.
           printf 'engine=%s\nSYNTH_BASE=%s\nmesa=%s\n' "$engine" "$SYNTH_BASE" "$mesa" >> "$GITHUB_ENV"
           env -u LD_LIBRARY_PATH \
+            GPU_VALIDATION_JOBS=4 LP_NUM_THREADS=1 \
             SYNTH_BASEDIR="$SYNTH_BASE" \
             VK_ICD_FILENAMES="$mesa/share/vulkan/icd.d/lvp_icd.x86_64.json" \
             VK_LAYER_PATH="$layers/share/vulkan/explicit_layer.d" \

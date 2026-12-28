@@ -48,15 +48,14 @@ runs:
       shell: bash
       run: ./scripts/webgl-smoke-test.sh
 
-    # Caching emsdk also caches its ports directory, which is where the built
-    # SDL3 port lands -- that is the expensive half.
+    # The SDK includes both the installed SDL3 sysroot and its port metadata.
     # Restore-only on PRs. Only Pages on a default-branch push saves below.
     - name: Restore emsdk
       id: cache-emsdk
       uses: actions/cache/restore@v4
       with:
         path: emsdk
-        key: emsdk-${{ runner.os }}-${{ inputs.emsdk-version }}
+        key: emsdk-${{ runner.os }}-${{ inputs.emsdk-version }}-v2
 
     - name: Install emsdk
       id: install-emsdk
@@ -114,6 +113,19 @@ runs:
           echo 'SDL3 port: miss'
           embuilder build sdl3
         fi
+
+    # Exercise the trimmed SDK on cold PRs too. Neither renderer uses --closure
+    # or the SDK's own tests. Keep the extracted SDL3 tree and .emscripten_url:
+    # fetch_project checks that marker before looking up the installed library.
+    - name: Trim emsdk for reuse
+      if: steps.cache-emsdk.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: emsdk
+      run: |
+        set -euo pipefail
+        em=upstream/emscripten
+        rm -rf downloads "$em/test" "$em/cache/build" "$em"/cache/ports/sdl3.*zip \
+          "$em"/node_modules/google-closure-compiler* "$em/node_modules/.bin/google-closure-compiler"
 
     - name: Build WebAssembly client (webgl2 renderer, shipping default)
       id: webgl2
