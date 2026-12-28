@@ -294,7 +294,29 @@
               mainProgram = "hexenwail";
             };
           };
-          linuxBuildAttrs = linuxBuildAttrsFor pkgs pkgs.sdl3;
+          # SDL's native dialog helper needs GTK's libgstplay, not the
+          # broadcast, speech and MIDI plugins in the same GStreamer output.
+          # Relocate only this chain of pinned binaries; leave SDL's audio,
+          # input, graphics and Wayland backends and absolute Zenity path intact.
+          nativeSDL = let
+            inherit (pkgs) gtk4 libadwaita zenity sdl3;
+            plugins = pkgs.gst_all_1.gst-plugins-bad;
+            play = pkgs.runCommand plugins.name {
+              disallowedReferences = [ plugins ];
+            } ''
+              mkdir -p "$out/lib"
+              cp -a ${plugins}/lib/libgstplay-1.0.so* "$out/lib/"
+            '';
+            replace = drv: replacements: pkgs.replaceDirectDependencies {
+              inherit drv replacements;
+            };
+            edge = oldDependency: newDependency: { inherit oldDependency newDependency; };
+            gtk = replace gtk4 [ (edge plugins play) ];
+            adwaita = replace libadwaita [ (edge gtk4 gtk) ];
+            dialogs = replace zenity [ (edge gtk4 gtk) (edge libadwaita adwaita) ];
+            runtime = replace sdl3.lib [ (edge zenity dialogs) ];
+          in replace sdl3.dev [ (edge sdl3.lib runtime) ];
+          linuxBuildAttrs = linuxBuildAttrsFor pkgs nativeSDL;
           serverAttrs = removeAttrs linuxBuildAttrs [ "buildInputs" "HEXENWAIL_AUDIO_CONFIG" ];
 
           linuxClient = pkgs: attrs: mkEngine pkgs "client" (attrs // {
