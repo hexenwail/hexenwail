@@ -4852,7 +4852,7 @@ COMPUTE_BINDS = (
      "R_BindVertexArray(world_vao);GL_BindBuffer(GL_ELEMENT_ARRAY_BUFFER,cull_dst_ibo);",
      "R_VertexAttrib4f(ATTR_COLOR,"),
     ("engine/h2shared/gl_worldcull.c", "R_DrawWorldCulled",
-     "GL_BindBuffer(GL_DRAW_INDIRECT_BUFFER,cull_indirect_buf);", "for(i=0;i<cull_num_buckets;i++)"),
+     "GL_BindBuffer(GL_DRAW_INDIRECT_BUFFER,cull_indirect_buf);", "for(i=0;i<cull_drawn_buckets;i++)"),
 )
 # The gates each pass keeps under -gpu: (file, function, regex, what it must
 # precede, why).  Each sub-phase of P5 lifted its blanket gate, and what is

@@ -1835,10 +1835,8 @@ static void GL_DrawAliasFrameMD3 (entity_t *e, aliashdr_t *paliashdr,
 		}
 
 #define EMIT_VERT(idx) do { \
-	GL_ImmTexCoord2f(tmp_tc[idx][0], tmp_tc[idx][1]); \
 	if (do_chrome || do_env) GL_ImmLMCoord2f(tmp_chrome[idx][0], tmp_chrome[idx][1]); \
-	GL_ImmColor4f(tmp_color[idx][0], tmp_color[idx][1], tmp_color[idx][2], tmp_color[idx][3]); \
-	GL_ImmVertex3f(tmp_pos[idx][0], tmp_pos[idx][1], tmp_pos[idx][2]); \
+	GL_ImmColoredVertex (tmp_pos[idx], tmp_tc[idx], tmp_color[idx]); \
 } while(0)
 		if (is_fan)
 		{
@@ -2049,10 +2047,8 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum, 
 			for (vi = 2; vi < count; vi++)
 			{
 #define EMIT_VERT(idx) do { \
-	GL_ImmTexCoord2f(tmp_tc[idx][0], tmp_tc[idx][1]); \
 	if (do_chrome || do_env) GL_ImmLMCoord2f(tmp_chrome[idx][0], tmp_chrome[idx][1]); \
-	GL_ImmColor4f(tmp_color[idx][0], tmp_color[idx][1], tmp_color[idx][2], tmp_color[idx][3]); \
-	GL_ImmVertex3f(tmp_pos[idx][0], tmp_pos[idx][1], tmp_pos[idx][2]); \
+	GL_ImmColoredVertex (tmp_pos[idx], tmp_tc[idx], tmp_color[idx]); \
 } while(0)
 				EMIT_VERT(0);
 				EMIT_VERT(vi - 1);

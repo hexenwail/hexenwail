@@ -126,6 +126,12 @@ fn beyond(b: &Bounds, eye: Vec3, clip_sq: f32) -> bool {
     dot(d, d) > clip_sq
 }
 
+#[inline]
+fn in_range(bounds: &Bounds, eye: Vec3, clip_sq: f32) -> bool {
+    let farthest = array::from_fn(|i| (eye[i] - bounds[i]).max(bounds[i + 3] - eye[i]));
+    dot(farthest, farthest) <= clip_sq
+}
+
 #[repr(C)]
 pub struct Cache {
     visframe: i32,
@@ -147,8 +153,7 @@ pub unsafe extern "C" fn RenderVis_Mask(
     if same && clip_sq == cache.clip_sq && *eye == cache.origin {
         return;
     }
-    let farthest = array::from_fn(|i| (eye[i] - root[i]).max(root[i + 3] - eye[i]));
-    let whole = dot(farthest, farthest) <= clip_sq;
+    let whole = in_range(root, *eye, clip_sq);
     // Keep the verifier's view current even when the entire map stays in range.
     cache.origin = *eye;
     cache.clip_sq = clip_sq;
@@ -401,12 +406,20 @@ trait Backend {
 }
 
 unsafe fn walk<B: Backend>(
-    w: &World, renderer: &B, mut node: *mut Node, mut flags: i32, draw: bool, clip_sq: f32,
+    w: &World, renderer: &B, mut node: *mut Node, mut flags: i32, draw: bool, mut range: Option<f32>,
 ) -> Status {
     loop {
         if (*node).contents == SOLID || (*node).visframe != w.visframe { return Ok(()); }
         flags = renderer.clip(&(*node).bounds, flags);
-        if flags == FULLY_CLIPPED || beyond(&(*node).bounds, *w.eye, clip_sq) { return Ok(()); }
+        if flags == FULLY_CLIPPED { return Ok(()); }
+        if let Some(limit) = range {
+            // Like a cleared frustum plane, a sphere containing the entire
+            // node needs no more bounds or eye loads in either child.
+            if beyond(&(*node).bounds, *w.eye, limit) { return Ok(()); }
+            if (*node).contents >= 0 && in_range(&(*node).bounds, *w.eye, limit) {
+                range = None;
+            }
+        }
         if (*node).contents < 0 {
             w.leaf(node.cast(), draw)?;
             renderer.advance(node.cast());
@@ -418,7 +431,7 @@ unsafe fn walk<B: Backend>(
             _ => dot(*w.modelorg, p.normal),
         } - p.dist;
         let side = (!(d >= 0.0)) as usize;
-        walk(w, renderer, (*node).children[side], flags, draw, clip_sq)?;
+        walk(w, renderer, (*node).children[side], flags, draw, range)?;
         if (*node).surfaces[1] != 0 {
             if draw { renderer.faces(w, node, d, flags)?; }
             renderer.advance(ptr::null_mut());
@@ -493,7 +506,7 @@ pub unsafe extern "C" fn RenderVis_WalkGL(
     w: &World, root: *mut Node, planes: &[Plane; 4], gl: &Gl, bad: *mut i32,
 ) -> i32 {
     // Hiding the world suppresses the draw, never the walk or its chains.
-    report(walk(w, &Hardware { gl, planes }, root, 15, true, w.farclip * w.farclip), bad)
+    report(walk(w, &Hardware { gl, planes }, root, 15, true, Some(w.farclip * w.farclip)), bad)
 }
 
 struct Software {
@@ -537,5 +550,5 @@ pub unsafe extern "C" fn RenderVis_WalkSoft(
     draw: i32, clients: i32, key: *mut i32, render: unsafe extern "C" fn(*mut u8, i32), bad: *mut i32,
 ) -> i32 {
     let soft = Software { planes, indexes, key, render };
-    report(walk(w, &soft, root, 15, draw != 0 || clients > 1, w.farclip * w.farclip), bad)
+    report(walk(w, &soft, root, 15, draw != 0 || clients > 1, Some(w.farclip * w.farclip)), bad)
 }

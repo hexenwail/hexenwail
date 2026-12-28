@@ -159,7 +159,9 @@ static GLuint	cull_mark_prog;		/* cull_mark compute shader */
 static int	cull_num_surfs;		/* total world surfaces */
 static int	cull_num_marksurfs;	/* total marksurface entries */
 static int	cull_num_buckets;	/* texture buckets (= numtextures) */
-static int	cull_drawn_buckets;	/* those with a texture: R_DrawWorldCulled's draws */
+#define CULL_SKIP_FLAGS 0xB34	/* cull_mark_comp.glsl */
+static int	*cull_draw_ids;		/* original command slots with drawable marks */
+static int	cull_drawn_buckets;
 static unsigned int *vis_bits;		/* indexed by BSP leaf, including bit zero */
 static size_t	vis_bytes;
 static vis_cache_t wc_vis;
@@ -473,6 +475,13 @@ void R_BuildWorldCull (void)
 	for (i = 1; i <= m->numleafs; i++)
 		ms_count += m->leafs[i].nummarksurfaces;
 
+	cull_draw_ids = (int *) calloc(cull_num_buckets, sizeof(*cull_draw_ids));
+	if (!cull_draw_ids)
+	{
+		Con_Printf("GPU world culling: malloc failed for draw slots\n");
+		R_FreeWorldCull();
+		return;
+	}
 	gpu_marks = (gpu_marksurf_t *) malloc(ms_count * sizeof(gpu_marksurf_t));
 	if (!gpu_marks)
 	{
@@ -489,6 +498,12 @@ void R_BuildWorldCull (void)
 			int surf_idx = (int)(leaf->firstmarksurface[j] - m->surfaces);
 			const gpu_surface_t *s = &gpu_surfs[surf_idx];
 			const texture_t *t = m->surfaces[surf_idx].texinfo->texture;
+
+			/* Only a marksurface accepted by cull_mark_comp can ever
+			 * fill a command. Keep animated and streamed draws here;
+			 * eligibility for skipping CPU chains is stricter. */
+			if (!(s->flags & CULL_SKIP_FLAGS) && s->numindices > 0 && s->tex_bucket < cull_num_buckets)
+				cull_draw_ids[s->tex_bucket] = 1;
 
 			/* Match cull_mark_comp's exclusions, including the mirror
 			 * and missing samples tagged above. Only the chain pass
@@ -541,7 +556,8 @@ void R_BuildWorldCull (void)
 		offset = 0;
 		cull_drawn_buckets = 0;
 		for (i = 0; i < cull_num_buckets; i++)
-			cull_drawn_buckets += (m->textures && m->textures[i]) ? 1 : 0;
+			if (cull_draw_ids[i] && m->textures && m->textures[i])
+				cull_draw_ids[cull_drawn_buckets++] = i;
 		for (i = 0; i < cull_num_buckets; i++)
 		{
 			cmds[i].count = 0;		/* filled by compute each frame */
@@ -670,6 +686,7 @@ void R_FreeWorldCull (void)
 	if (cull_clear_prog) { R_DeleteProgram(cull_clear_prog); cull_clear_prog = 0; }
 	if (cull_mark_prog) { R_DeleteProgram(cull_mark_prog); cull_mark_prog = 0; }
 	free(cull_opaque); cull_opaque = NULL;
+	free(cull_draw_ids); cull_draw_ids = NULL;
 	free(cull_cpu_surfs); cull_cpu_surfs = NULL;
 	free(cull_cpu_marks); cull_cpu_marks = NULL;
 	free(cull_bucket_first); cull_bucket_first = NULL;
@@ -1535,9 +1552,10 @@ const byte *R_DrawWorldCulled (void)
 	/* Draw each texture bucket via indirect commands */
 	GL_BindBuffer(GL_DRAW_INDIRECT_BUFFER, cull_indirect_buf);
 
-	for (i = 0; i < cull_num_buckets; i++)
+	for (i = 0; i < cull_drawn_buckets; i++)
 	{
-		texture_t *t = (cl.worldmodel->textures) ? cl.worldmodel->textures[i] : NULL;
+		const int slot = cull_draw_ids[i];
+		texture_t *t = cl.worldmodel->textures[slot];
 		if (!t)
 			continue;
 		/* There is a command even for an empty bucket. Only resolve a
@@ -1557,7 +1575,7 @@ const byte *R_DrawWorldCulled (void)
 
 		/* Issue indirect draw for this bucket */
 		R_DrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT,
-				       (void *)((size_t)i * sizeof(gpu_indirect_cmd_t)));
+				       (void *)((size_t)slot * sizeof(gpu_indirect_cmd_t)));
 	}
 
 	GL_BindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
@@ -1800,7 +1818,7 @@ static const gpu_surface_t *WC_CpuAccepts (const gpu_marksurf_t *ms, const byte 
 	if (ms->surf_idx < 0 || ms->surf_idx >= cull_num_surfs)
 		return NULL;
 	s = &cull_cpu_surfs[ms->surf_idx];
-	if ((s->flags & 0xB34) || s->numindices <= 0)
+	if ((s->flags & CULL_SKIP_FLAGS) || s->numindices <= 0)
 		return NULL;
 	for (k = 0; k < 4; k++)
 	{
