@@ -711,7 +711,6 @@ void V_RestoreState (const byte **cur);
 /* Demo rewind: module-private storage, in snapshot order. */
 typedef struct { void *data; size_t size; } demo_region_t;
 #define DEMO_REGION(field) { &(field), sizeof(field) }
-extern const demo_region_t CL_TEnts_Regions[3], CL_Effects_Regions[3];
 extern const demo_region_t CL_Muzzle_Regions[2], V_Regions[5];
 #endif
 void CL_DemoKeyframe (void);
