@@ -272,6 +272,8 @@ derived_map() {
 	engine/rust/src/host_rules.rs        engine/hexen2/host_admin.notice
 	engine/rust/src/host_chat.rs         engine/hexen2/host_admin.notice
 	engine/rust/src/host_kill.rs         engine/hexen2/host_admin.notice
+	engine/rust/src/host_class.rs        engine/hexen2/host_identity.notice
+	engine/rust/src/host_identity.rs     engine/hexen2/host_identity.notice
 	engine/rust/src/host_chat.rs         engine/hexen2/host_cmd.c
 	engine/rust/src/host_chat.rs         engine/hexen2/server/host_cmd.c
 	engine/rust/src/sv_main_connect.rs   engine/hexen2/host_signon.inc

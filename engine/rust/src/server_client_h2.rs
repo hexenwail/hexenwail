@@ -130,7 +130,7 @@ pub struct ServerGlobals {
     pub randomclass: *mut f32,
     pub coop: *mut f32,
     teamplay: *mut f32,
-    cl_playerclass: *mut f32,
+    pub cl_playerclass: *mut f32,
     pub serverflags: *mut f32,
     total_secrets: *mut f32,
     total_monsters: *mut f32,
