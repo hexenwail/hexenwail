@@ -53,7 +53,7 @@ fn comment(level: &[u8], date: &[u8]) -> [u8; COMMENT + 1] {
 // The two worker paths (native, web) differ only in reporting errors.
 #[repr(i32)]
 #[derive(Clone, Copy, PartialEq)]
-pub enum Kind { Save, Named, Load, Delete, Erase, Commit }
+pub enum Kind { Save, Named, Load, Delete, Commit }
 
 #[repr(i32)]
 #[derive(Clone, Copy)]
@@ -64,7 +64,7 @@ pub enum Action {
     OpenWrite, CannotWrite, Write, SaveFailed, Disconnect, ClearHub, GameKeys,
     Loading, OpenRead, BadVersion, Truncated, SetSkill, Reset, SetClients, SetMode,
     Masks, Artifact, Close, ClearAgain, CopyIn, CopyFailed, LoadLevel, Console,
-    SpawnParms, RestoreClass, Pause, Connect, RemoveSlot, RemoveInfo, RemoveDir,
+    SpawnParms, RestoreClass, Pause, Connect, RemoveSlot,
     Overflow, Missing, Done, Failed,
 }
 
@@ -141,14 +141,13 @@ impl Slot {
         Action::SetSkill
     }
 
-    fn next(&mut self, file: &mut stream::File, name: Option<&[u8]>, userdir: &[u8]) -> Action {
+    fn next(&mut self, file: &mut stream::File, name: Option<&[u8]>) -> Action {
         use Action::*;
         let client = self.client != 0;
         let worker = self.kind == Kind::Commit;
         let load = self.kind == Kind::Load;
         match self.action {
             Begin => match self.kind {
-                Kind::Erase => if name.is_some_and(|n| n.starts_with(userdir)) { RemoveSlot } else { Failed },
                 Kind::Commit => CleanSlot,
                 Kind::Named => self.validate(name),
                 _ if self.answer == 0 => Failed,
@@ -182,7 +181,7 @@ impl Slot {
             Snapshot => Write,
             Submit => Remember,
             Remember if load && self.answer != 0 => Connect,
-            Remember | Connect | RemoveDir => Done,
+            Remember | Connect => Done,
             CopyOut if self.answer != 0 => if worker { self.worker_error(1) } else { SaveFailed },
             CopyOut | Loading => InfoPath,
             InfoPath if self.answer != 0 => if worker { self.worker_error(2) } else { Overflow },
@@ -222,8 +221,7 @@ impl Slot {
             SpawnParms => RestoreClass,
             RestoreClass => Pause,
             Pause => if client { Remember } else { Done },
-            RemoveSlot => RemoveInfo,
-            RemoveInfo => RemoveDir,
+            RemoveSlot => Done,
             _ => Failed,
         }
     }
@@ -474,13 +472,12 @@ mod stream {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, f: *mut c_void, userdir: *const c_char) -> Action {
+    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, f: *mut c_void) -> Action {
         let s = &mut *slot;
         let name = if matches!(s.action, Action::Begin | Action::GetName) && !s.name.is_null() {
             Some(CStr::from_ptr(s.name).to_bytes())
         } else { None };
-        let dir = if userdir.is_null() { &[] } else { CStr::from_ptr(userdir).to_bytes() };
-        s.action = s.next(&mut File::new(f), name, dir);
+        s.action = s.next(&mut File::new(f), name);
         s.action
     }
 
