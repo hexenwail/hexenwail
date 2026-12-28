@@ -38,11 +38,10 @@ mod live {
     #[no_mangle]
     static mut cl_effect_used: Slots = [0; 8];
     use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
-    use crate::server_client_h2::map::effect_types::{Effect, Xbow};
+    use crate::server_client_h2::map::effect_types::{Chunk, Effect, Xbow};
     type Vec3 = [f32; 3];
 
-    #[repr(C)]
-    pub struct Volley {
+    struct Volley {
         origin: Vec3,
         right: Vec3,
         sheep: i32,
@@ -54,12 +53,7 @@ mod live {
         fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_ReadVolley(
-        x: &mut Xbow,
-        v: *mut Volley,
-        sheep: i32,
-    ) -> *const core::ffi::c_char {
+    unsafe fn read_volley(x: &mut Xbow, sheep: i32) -> (Volley, &'static core::ffi::CStr) {
         let origin = [coord(), coord(), coord()];
         x.angle = [angle(), angle(), 0.0];
         if sheep == 0 {
@@ -75,28 +69,22 @@ mod live {
         crate::cl_stream::direction(&mut x.velocity);
         hw_effect_seed = x.seed as u32;
         x.ent = [-1; 5];
-        v.write(Volley {
+        let v = Volley {
             origin,
             right,
             sheep,
-        });
-        match (sheep, x.bolts) {
+        };
+        let name = match (sheep, x.bolts) {
             (0, 5) => c"models/flaming.mdl",
             (0, _) => c"models/arrow.mdl",
             _ => c"models/polymrph.spr",
-        }
-        .as_ptr()
+        };
+        (v, name)
     }
 
     // Read one bolt at a time. A full pool or a failed model load must
     // stop *before* consuming the next turned bolt's optional coordinates.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_ReadBolt(
-        x: &mut Xbow,
-        v: &Volley,
-        index: i32,
-        map: *mut u8,
-    ) -> *mut RenderEntity {
+    unsafe fn read_bolt(x: &mut Xbow, v: &Volley, index: i32, map: *mut u8) -> *mut RenderEntity {
         let i = index as usize;
         let random = |scale| crate::effect_seed::scaled(&mut *(&raw mut hw_effect_seed), scale);
         x.gone[i] = 1.0 + random(2.0);
@@ -133,7 +121,7 @@ mod live {
                 x.vel[i][axis] += side;
             }
         }
-        let slot = CL_NewEffectEntity(map);
+        let slot = new_entity(map);
         x.ent[i] = slot;
         if slot < 0 {
             return ptr::null_mut();
@@ -172,23 +160,18 @@ mod live {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_VectorToAngles(v: &Vec3, out: &mut Vec3) {
-        *out = orientation(*v);
-    }
-
-    #[no_mangle]
     pub unsafe extern "C" fn CL_NewRavenPower(
         idx: i32,
         origin: &Vec3,
         velocity: &Vec3,
         map: *mut u8,
     ) -> *mut RenderEntity {
-        CL_StartEffect(idx, 72);
+        start_effect(idx, 72);
         let m = &mut cl.effects[idx as usize].data.missile;
         m.origin = *origin;
         m.velocity = *velocity;
         m.angle = orientation(*velocity);
-        m.entity = CL_NewEffectEntity(map);
+        m.entity = new_entity(map);
         if m.entity < 0 {
             free(idx as usize);
             return ptr::null_mut();
@@ -323,7 +306,7 @@ mod live {
         } else {
             wire
         };
-        CL_StartEffect(index, kind);
+        start_effect(index, kind);
         let d = &mut cl.effects[index as usize].data;
         let point = || [coord(), coord(), coord()];
         let vector = || [float(), float(), float()];
@@ -439,17 +422,175 @@ mod live {
         index
     }
 
+    // Return -1 for an unknown type, 0 for pool exhaustion and 1 for a
+    // live effect. The host owns error reporting and muzzle attribution.
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_InitEffect(index: i32, hw: i32, skin: f32, map: *mut u8) -> i32 {
+        extern "C" {
+            fn rand() -> i32;
+            fn CL_PuffVelocity(i: i32, velocity: &mut Vec3);
+            fn CL_EffectDecal(kind: i32, origin: &Vec3);
+            fn CL_ClearImpactSprite(kind: i32, origin: &mut Vec3);
+        }
+        let e = &mut cl.effects[index as usize];
+        let kind = e.kind;
+        let valid = crate::msg_io::msg_badread == 0;
+        match kind {
+            1..=3 | 18 | 43 | 44 | 74 => (),
+            4..=17 | 19..=37 | 42 | 45..=54 | 56..=62 | 75 => {
+                let (slot, origin) = if matches!(kind, 10 | 12..=14) {
+                    (&mut e.data.flash.entity, e.data.flash.origin)
+                } else {
+                    (&mut e.data.smoke.entity, e.data.smoke.origin)
+                };
+                if valid {
+                    CL_EffectDecal(kind, &origin);
+                }
+                *slot = new_entity(map);
+                if *slot < 0 {
+                    return 0;
+                }
+                let ent = &mut EffectEntities[*slot as usize];
+                ent.origin = origin;
+                if valid {
+                    CL_ClearImpactSprite(kind, &mut ent.origin);
+                }
+                ent.model = Mod_ForName(sprite_model(e, ent), 1);
+            }
+            38 | 39 => {
+                let t = &mut e.data.teleporter;
+                let count = if kind == 38 { 8 } else { 1 };
+                t.entities[..count].fill(-1);
+                for i in 0..count {
+                    let slot = new_entity(map);
+                    if slot < 0 {
+                        return 0;
+                    }
+                    t.entities[i] = slot;
+                    let ent = &mut EffectEntities[slot as usize];
+                    ent.origin = t.origin;
+                    if kind == 38 {
+                        CL_PuffVelocity(i as i32, &mut t.velocity[i]);
+                        ent.model = Mod_ForName(c"models/telesmk2.spr".as_ptr(), 1);
+                        ent.drawflags = 128;
+                    } else {
+                        ent.model = Mod_ForName(c"models/teleport.mdl".as_ptr(), 1);
+                        ent.drawflags = 8 | 128;
+                        ent.scale = 100;
+                        ent.skin = crate::c_cast::cvt_c(skin);
+                    }
+                }
+            }
+            40 | 41 | 67 | 68 | 72 | 73 => {
+                let m = &mut e.data.missile;
+                if kind == 40 && hw != 0 {
+                    m.angle = orientation(m.velocity);
+                    m.angular[0] = (rand() % 1554 - 777) as f32;
+                } else if matches!(kind, 68 | 72) {
+                    m.angle = orientation(m.velocity);
+                }
+                m.entity = new_entity(map);
+                if m.entity < 0 {
+                    return 0;
+                }
+                let ent = &mut EffectEntities[m.entity as usize];
+                ent.origin = m.origin;
+                if kind != 40 && kind != 41 {
+                    ent.angles = m.angle;
+                }
+                let name = match kind {
+                    40 => c"models/boneshot.mdl",
+                    41 => c"models/boneshrd.mdl",
+                    67 => c"models/bonelump.mdl",
+                    68 => {
+                        m.angular[2] = 1000.0;
+                        c"models/vindsht1.mdl"
+                    }
+                    72 => c"models/ravproj.mdl",
+                    _ => c"models/scrbstp1.mdl",
+                };
+                ent.model = Mod_ForName(name.as_ptr(), 1);
+            }
+            55 => {
+                let c = &mut e.data.chunk;
+                if valid && c.material == 4 && c.count != 0 {
+                    CL_EffectDecal(kind, &c.origin);
+                }
+                return start_chunks(c, map);
+            }
+            63 | 64 => {
+                let s = &mut e.data.star;
+                s.angle = orientation(s.velocity);
+                s.angular[2] = (300 + rand() % 300) as f32;
+                s.entities = [-1; 3];
+                let n = if kind == 63 { 3 } else { 2 };
+                for slot in &mut s.entities[..n] {
+                    *slot = new_entity(map);
+                    if *slot < 0 {
+                        return 0;
+                    }
+                }
+                for (i, &slot) in s.entities[..n].iter().enumerate() {
+                    let ent = &mut EffectEntities[slot as usize];
+                    ent.origin = s.origin;
+                    if i == 0 {
+                        ent.angles = s.angle;
+                        ent.model = Mod_ForName(c"models/ball.mdl".as_ptr(), 1);
+                    } else {
+                        let name = if kind == 63 {
+                            c"models/star.mdl"
+                        } else {
+                            c"models/glowball.mdl"
+                        };
+                        ent.model = Mod_ForName(name.as_ptr(), 1);
+                        ent.drawflags = 7;
+                        ent.absolute_light = 127;
+                    }
+                }
+                s.scale = 0.3;
+                s.scale_dir = 1;
+            }
+            65 | 71 => {
+                let x = &mut e.data.xbow;
+                let (v, name) = read_volley(x, (kind == 65) as i32);
+                for i in 0..x.bolts {
+                    let Some(ent) = read_bolt(x, &v, i, map).as_mut() else {
+                        return 0;
+                    };
+                    ent.angles = orientation(x.vel[i as usize]);
+                    ent.model = Mod_ForName(name.as_ptr(), 1);
+                }
+            }
+            66 | 69 | 70 => {
+                let c = &mut e.data.chain;
+                c.entity = new_entity(map);
+                if c.entity < 0 {
+                    return 0;
+                }
+                let ent = &mut EffectEntities[c.entity as usize];
+                // The stationary tripmine sends its endpoint as velocity.
+                ent.origin = if kind == 69 { c.velocity } else { c.origin };
+                let name = if kind == 70 {
+                    c"models/scrbpbdy.mdl"
+                } else {
+                    c"models/twspike.mdl"
+                };
+                ent.model = Mod_ForName(name.as_ptr(), 1);
+            }
+            _ => return -1,
+        }
+        1
+    }
+
     // Selection happens after successful allocation: an exhausted pool must
     // not consume the random draw for an on-fire sprite.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_EffectSpriteModel(
-        index: i32,
+    unsafe fn sprite_model(
+        effect: &mut Effect,
         ent: &mut RenderEntity,
     ) -> *const core::ffi::c_char {
         const TRANSLUCENT: i32 = 128;
         const ABS_LIGHT: i32 = 7;
         const TORCH: i32 = 3;
-        let effect = &mut cl.effects[index as usize];
         let kind = effect.kind;
         match kind {
             4 | 10..=14 | 20..=23 | 26 | 27 | 60 => ent.drawflags = TRANSLUCENT,
@@ -566,7 +707,7 @@ mod live {
             if f.reverse != 0 && ent.frame <= 0 {
                 return false;
             }
-            CL_LinkEffectEntity(ent);
+            link_entity(ent);
             return true;
         }
         let s = &mut e.data.smoke;
@@ -629,7 +770,7 @@ mod live {
                 return true;
             }
         }
-        CL_LinkEffectEntity(ent);
+        link_entity(ent);
         true
     }
 
@@ -769,7 +910,7 @@ mod live {
             if first.scale <= 10 {
                 return false;
             }
-            CL_LinkEffectEntity(first);
+            link_entity(first);
         } else {
             let frame = first.frame;
             if first.model.is_null() || frame >= crate::sv_model_h2::numframes(first.model) {
@@ -782,7 +923,7 @@ mod live {
                     ent.origin[axis] += scale * t.velocity[i][axis];
                 }
                 ent.frame = frame;
-                CL_LinkEffectEntity(ent);
+                link_entity(ent);
             }
         }
         true
@@ -822,7 +963,7 @@ mod live {
             }
             _ => (),
         }
-        CL_LinkEffectEntity(ent);
+        link_entity(ent);
     }
 
     unsafe fn star(e: &mut Effect, dt: f32) {
@@ -839,7 +980,7 @@ mod live {
         advance(&mut base.origin, dt, s.velocity);
         advance(&mut base.angles, dt, s.angular);
         let pos = base.origin;
-        CL_LinkEffectEntity(base);
+        link_entity(base);
         for &slot in &s.entities[1..] {
             if slot < 0 {
                 continue;
@@ -847,7 +988,7 @@ mod live {
             let ent = &mut EffectEntities[slot as usize];
             ent.origin = pos;
             ent.scale = (s.scale * 100.0) as i32;
-            CL_LinkEffectEntity(ent);
+            link_entity(ent);
         }
     }
 
@@ -886,7 +1027,7 @@ mod live {
                     }
                 }
             }
-            CL_LinkEffectEntity(ent);
+            link_entity(ent);
         }
     }
 
@@ -960,7 +1101,7 @@ mod live {
                 }
             }
         }
-        CL_LinkEffectEntity(ent);
+        link_entity(ent);
         CL_CreateEffectStream(index as i32, tag, &c.origin, &ent.origin);
     }
 
@@ -1064,12 +1205,10 @@ mod live {
         }
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_StartChunks(index: i32, map: *mut u8) -> i32 {
+    unsafe fn start_chunks(c: &mut Chunk, map: *mut u8) -> i32 {
         extern "C" {
             fn rand() -> i32;
         }
-        let c = &mut cl.effects[index as usize].data.chunk;
         c.time = 12.0;
         c.scale = 30.0 + 2.5 * c.count as f32;
         let requested = c.count.min(16);
@@ -1077,7 +1216,7 @@ mod live {
         // entity zero through the untouched tail of the array.
         c.count = 0;
         for i in 0..requested as usize {
-            let slot = CL_NewEffectEntity(map);
+            let slot = new_entity(map);
             if slot < 0 {
                 return 0;
             }
@@ -1137,7 +1276,7 @@ mod live {
             if c.time < dt * 3.0 {
                 ent.scale = (ent.scale as f64 * 0.7) as i32;
             }
-            CL_LinkEffectEntity(ent);
+            link_entity(ent);
             c.velocity[i][2] -= dt * 500.0;
             let trail = match c.material {
                 4 if moving => 17,       // flesh: bloodshot
@@ -1268,8 +1407,7 @@ mod live {
         free(index as usize);
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_StartEffect(index: i32, kind: i32) {
+    unsafe fn start_effect(index: i32, kind: i32) {
         let index = index as usize;
         if cl.effects[index].kind != 0 {
             free(index);
@@ -1293,8 +1431,7 @@ mod live {
         cl_effect_used = [0; 8];
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_NewEffectEntity(colormap: *mut u8) -> i32 {
+    unsafe fn new_entity(colormap: *mut u8) -> i32 {
         if cl_numvisedicts as usize == (&*(&raw const cl_visedicts)).len() {
             return -1;
         }
@@ -1307,13 +1444,7 @@ mod live {
         i as i32
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_FreeEffectEntity(index: i32) {
-        release(&mut *(&raw mut cl_effect_used), index);
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_LinkEffectEntity(entity: *mut RenderEntity) {
+    unsafe fn link_entity(entity: *mut RenderEntity) {
         if let Some(slot) = (&mut *(&raw mut cl_visedicts)).get_mut(cl_numvisedicts as usize) {
             *slot = entity;
             cl_numvisedicts += 1;
