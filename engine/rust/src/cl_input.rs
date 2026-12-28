@@ -26,6 +26,7 @@ extern "C" {
 }
 
 extern "C" {
+    #[cfg(not(feature = "engine_storage"))]
     static CL_MoveFields: Fields;
     static cl_protocol: i32;
     fn NET_SendUnreliableMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
@@ -40,8 +41,25 @@ extern "C" {
     fn Host_TryHWMove(cmd: *const UserCommand, buttons: i32, edges: i32, impulse: i32) -> i32;
 }
 
-// The renderer owns the surrounding client_state_t. All fields here are
-// permanent slots, including the socket slot (not the socket itself).
+// Keep the socket slot, not the socket: a reconnect replaces its value.
+#[cfg(feature = "engine_storage")]
+const CL_MoveFields: Fields = unsafe {
+    use crate::{cl_storage::cl, client_static::cls};
+    Fields {
+        messages: &raw mut cl.move_messages,
+        playback: &raw const cls.demoplayback,
+        socket: (&raw const cls.netcon).cast(),
+        reference: &raw const cl.reference_frame,
+        sequence: &raw const cl.current_sequence,
+        timestamp: (&raw const cl.msg_time).cast(),
+        angles: &raw const cl.view_angles,
+        command: &raw mut cl.cmd,
+        reliable: &raw mut cls.message,
+        state: &raw const cls.state,
+        signon: &raw const cls.signon,
+    }
+};
+
 #[repr(C)]
 struct Fields {
     messages: *mut i32,

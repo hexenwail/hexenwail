@@ -8,7 +8,7 @@
 #include "../../../hexen2/quakedef.h"
 #include "../../../h2shared/menu_pointer.h"
 #ifdef REAL_CLIENT
-#include "../../../hexen2/cl_input_fields.inc"
+#include "cl_input_fields.inc"
 extern cvar_t m_fullangles, m_accel, m_accelscale;
 double realtime;
 extern kbutton_t in_forward, in_lookup, in_lookdown;

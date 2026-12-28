@@ -82,7 +82,27 @@ struct Motion {
     forced_at: *mut f64,
 }
 
+#[cfg(feature = "engine_storage")]
+const CL_Motion: Motion = unsafe {
+    use crate::cl_storage::cl;
+    Motion {
+        angles: &raw mut cl.view_angles,
+        roll: &raw mut cl.ideal_roll,
+        movetype: &raw const cl.vars.movetype,
+        haste: &raw const cl.vars.hasted,
+        camera: &raw const cl.vars.cameramode,
+        intermission: &raw const cl.intermission,
+        light: &raw const cl.light_level,
+        signon: &raw const crate::client_static::cls.signon,
+        pending: &raw mut cl.pending,
+        analog: &raw const cl.analog,
+        forced: &raw mut cl.forced_angles,
+        forced_at: &raw mut cl.forced_time,
+    }
+};
+
 extern "C" {
+    #[cfg(not(feature = "engine_storage"))]
     static CL_Motion: Motion;
     static mut host_frametime: f64;
     static mut realtime: f64;

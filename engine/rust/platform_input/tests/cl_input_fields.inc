@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Renderer-specific client slots for Rust movement and its ABI fixtures.
+ * C-owned movement fields for isolated SDL and protocol replays.
  * Copyright (C) 1996-1997  Id Software, Inc.
  * Copyright (C) 1997-1998  Raven Software Corp.
  * Copyright (C) 2026 Hexenwail contributors.

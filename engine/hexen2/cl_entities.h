@@ -16,7 +16,10 @@ _Static_assert(offsetof(client_state_t, frames) == sizeof(entity_t) +
                (sizeof(void *) == 8 ? 117956 : _Alignof(double) == 8 ? 105608 : 105600) &&
                sizeof(client_frames2_t) == 655364 && sizeof(struct EffectT) == 340 &&
                MAX_CLIENT_STATES == 8192, "client level storage ABI");
-#include "cl_input_fields.inc"
+_Static_assert(key_game == 0 && K_MWHEELUP == 203 && K_MWHEELDOWN == 204, "button inputs");
+_Static_assert(SIGNONS == 4 && MOVETYPE_FLY == 5, "keyboard movement");
+_Static_assert(clc_frame == 6 && clc_move == 3, "movement packet opcodes");
+_Static_assert(ca_connected == 2 && sizeof(cactive_t) == sizeof(int), "connection state");
 _Static_assert(MAX_EDICTS == 32000 && MAX_EFRAGS == 32768 && MAX_VISEDICTS == 16384,
                "cl_storage pool capacities");
 #ifdef GLQUAKE

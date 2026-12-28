@@ -32,8 +32,12 @@ extern "C" {
     static mut freelook: CvarC;
     static mut lookspring: CvarC;
     static mut cl_mwheelpitch: CvarC;
+    #[cfg(not(feature = "engine_storage"))]
     pub(crate) static cl_wheel_pitch: *mut f32;
 }
+
+#[cfg(feature = "engine_storage")]
+pub(crate) const cl_wheel_pitch: *mut f32 = unsafe { &raw mut crate::cl_storage::cl.wheel_pitch };
 
 const DOWN: i32 = 1;
 const PRESS: i32 = 2;
