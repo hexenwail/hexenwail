@@ -30,8 +30,10 @@ const struct {
 	const byte *reference, *sequence;
 	const double *timestamp;
 	const vec3_t *angles;
+	usercmd_t *command;
+	sizebuf_t *reliable;
 } CL_MoveFields = {
 	&cl.movemessages, &cls.demoplayback, &cls.netcon,
-	&cl.reference_frame, &cl.current_sequence, cl.mtime, &cl.viewangles
+	&cl.reference_frame, &cl.current_sequence, cl.mtime, &cl.viewangles, &cl.cmd, &cls.message
 };
-extern int CL_TransmitMove (const usercmd_t *cmd, int buttons, int impulse);
+extern int CL_FlushReliable (void);

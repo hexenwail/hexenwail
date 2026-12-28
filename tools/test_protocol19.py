@@ -136,6 +136,15 @@ static int samples, impulses, disconnects, lost;
 int CL_GetButtonBits(int *edges) { assert(!edges); samples++; return 3; }
 int CL_GetImpulse(void) { impulses++; return 17; }
 void CL_Disconnect(void) { assert(lost); disconnects++; }
+static usercmd_t sample;
+void CL_BuildMove(usercmd_t *cmd) { *cmd = sample; }
+static int writable, reliable;
+qboolean NET_CanSendMessage(struct qsocket_s *sock) { return writable; }
+int NET_SendMessage(struct qsocket_s *sock, sizebuf_t *data) {
+    assert(writable && data == &cls.message && data->cursize == 1 && data->data[0] == 37);
+    reliable++;
+    return lost ? -1 : 1;
+}
 int NET_SendUnreliableMessage(struct qsocket_s *sock, sizebuf_t *data) {
     if (lost) return -1;
     assert(fwrite(data->data, 1, data->cursize, stdout) == (size_t)data->cursize);
@@ -288,21 +297,40 @@ int main(int argc, char **argv) {
         cl.viewangles[0] = js ? 45.25 : 45;
         cl.viewangles[1] = js ? 90.5 : 90;
         cl.viewangles[2] = js ? -45.75 : -45;
-        usercmd_t cmd = { .forwardmove = 320, .sidemove = -48, .upmove = 9, .lightlevel = 201 };
+        cls.state = ca_connected;
+        cls.signon = SIGNONS;
+        sample = (usercmd_t){ .forwardmove = 320, .sidemove = -48, .upmove = 9, .lightlevel = 201 };
         cls.demoplayback = true;
-        CL_SendMove(&cmd);
+        CL_SendCmd();
         assert(cl.movemessages == 0 && cl.cmd.sidemove == -48);
         cls.demoplayback = false;
-        CL_SendMove(&cmd);
-        CL_SendMove(&cmd);
-        CL_SendMove(&cmd);
+        CL_SendCmd();
+        CL_SendCmd();
+        CL_SendCmd();
         assert(samples == 4 && impulses == 4 && cl.movemessages == 3);
     } else if (!strcmp(argv[1], "lost")) {
-        usercmd_t cmd = {0};
+        cls.state = ca_connected;
+        cls.signon = SIGNONS;
         cl.movemessages = 2;
         lost = 1;
-        CL_SendMove(&cmd);
+        CL_SendCmd();
         assert(disconnects == 1);
+    } else if (!strncmp(argv[1], "reliable", 8)) {
+        byte message[16];
+        SZ_Init(&cls.message, message, sizeof(message));
+        MSG_WriteByte(&cls.message, 37);
+        cls.state = ca_connected;
+        CL_SendCmd();
+        assert(!samples && !reliable && cls.message.cursize == 1);
+        writable = 1;
+        lost = !strcmp(argv[1], "reliable-lost");
+        CL_SendCmd();
+        assert(!lost && reliable == 1 && !cls.message.cursize);
+        CL_SendCmd();
+        MSG_WriteByte(&cls.message, 37);
+        cls.demoplayback = true;
+        CL_SendCmd();
+        assert(!samples && reliable == 1 && !cls.message.cursize);
     } else if (!strcmp(argv[1], "move")) {
         svs.clients = &peer;
         svs.maxclients = 1;
@@ -356,7 +384,7 @@ def build(tmp):
     parsers = '\n'.join([
         cut(dem, 'static int CL_ReadDemoMessage (void)\n{', 'static int CL_GetDemoMessage'),
         '#include "cl_input_fields.inc"',
-        cut(inp, 'void CL_SendMove (const usercmd_t *cmd)', 'void CL_SendCmd'),
+        cut(inp, 'void CL_SendCmd (void)', 'static void CL_Sensitivity_save_f'),
     ])
     c = tmp / 'wire.c'
     c.write_text(HARNESS.replace('@PARSERS@', parsers))
@@ -424,6 +452,9 @@ def main():
                 sent = subprocess.check_output([exe, 'send', str(p), str(opt)])
                 assert sent == move(bool(opt and p == 19)), (p, opt, sent)
         assert subprocess.check_output([exe, 'lost', '19', '0']) == b'CL_SendMove: lost server connection\n'
+        subprocess.run([exe, 'reliable', '19', '0'], check=True, capture_output=True)
+        failure = subprocess.run([exe, 'reliable-lost', '19', '0'], capture_output=True)
+        assert failure.returncode == 19 and failure.stderr == b'CL_SendCmd: lost server connection', failure
         check('js19', 'move', move(True), b'commands=0 frame=2 sequence=3', js=True)
         check('js19chain', 'move', move(True) + b'\x04ping\0\x06\x07\x08',
               b'commands=1 frame=7 sequence=8', js=True)

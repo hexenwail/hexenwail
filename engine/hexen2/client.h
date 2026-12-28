@@ -590,7 +590,7 @@ void CL_BaseMove (usercmd_t *cmd);
 void CL_BuildMove (usercmd_t *cmd);
 int CL_GetButtonBits (int *edges);
 int CL_GetImpulse (void);
-void CL_SendMove (const usercmd_t *cmd);
+int CL_SendMove (const usercmd_t *cmd);
 
 //
 // cl_demo.c
