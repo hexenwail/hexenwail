@@ -137,7 +137,7 @@ struct Values {
     skin: u8, effects: u8, scale: u8, drawflags: u8, abslight: u8, alpha: u8,
 }
 #[repr(C)]
-struct Base { flags: u8, values: Values }
+pub(crate) struct Base { flags: u8, values: Values }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct State { flags: u8, index: i16, values: Values }
@@ -274,7 +274,7 @@ const FINISH: i32 = 16;
 macro_rules! field {
     ($ent:expr, $name:ident, $ty:ty) => { *($ent).add(F.$name).cast::<$ty>() };
 }
-const MAX_STATICS: i32 = 2048;
+pub(crate) const MAX_STATICS: i32 = 2048;
 #[cfg(feature = "engine_storage")]
 pub(crate) unsafe fn static_count() -> i32 { *F.num_statics }
 

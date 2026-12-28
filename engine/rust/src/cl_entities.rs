@@ -8,7 +8,7 @@
 // engine call: cache operations can relocate data, and a load or renderer
 // callback can exit the frame entirely. The C drivers execute each returned
 // action synchronously. Only libc math/random and the pure profile PRNG
-// run inside a step. All cursor and pool storage is supplied by the host.
+// run inside a step. The engine owns the pools; replays supply their own.
 
 use crate::brush_types::Style;
 use core::{ffi::{c_char, CStr}, ptr};
@@ -469,8 +469,9 @@ pub struct Light {
     key: i32, dark: i32, color: [f32; 4],
 }
 
+#[cfg(feature = "engine_storage")]
 pub(crate) unsafe fn active_lights(now: f64) -> i32 {
-    extern "C" { static mut cl_dlights: [Light; 128]; }
+    use crate::cl_storage::cl_dlights;
     (&*(&raw const cl_dlights)).iter().filter(|dl| f64::from(dl.die) >= now && dl.radius != 0.0).count() as i32
 }
 

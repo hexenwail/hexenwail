@@ -2,8 +2,7 @@
  * Copyright (C) 1996-1997  Id Software, Inc.
  * Copyright (C) 1997-1998  Raven Software Corp.
  * Copyright (C) 2026 Hexenwail contributors.
- * Host half of cl_entities.rs. Entity/model storage belongs to the target;
- * Rust only borrows these fields between synchronous renderer callbacks. */
+ * Target layout and renderer callbacks for Rust-owned entity pools. */
 #include <stddef.h>
 #include "cl_hw.h"
 #include "cl_muzzle.h"
@@ -16,16 +15,16 @@ client_state_t	cl;
 byte *const cl_state_bytes = (byte *)&cl;
 const size_t cl_state_size = sizeof(cl);
 #include "cl_input_fields.inc"
-efrag_t		cl_efrags[MAX_EFRAGS];
-entity_t	cl_entities[MAX_EDICTS];
-entity_t	cl_static_entities[MAX_STATIC_ENTITIES];
-lightstyle_t	cl_lightstyle[MAX_LIGHTSTYLES];
+_Static_assert(MAX_EDICTS == 32000 && MAX_EFRAGS == 32768 && MAX_VISEDICTS == 16384,
+               "cl_storage pool capacities");
+#ifdef GLQUAKE
+_Static_assert(sizeof(entity_t) == (sizeof(void *) == 8 ? 400 : _Alignof(double) == 8 ? 376 : 364),
+               "cl_storage GL entity stride");
+#else
+_Static_assert(sizeof(entity_t) == (sizeof(void *) == 8 ? 360 : _Alignof(double) == 8 ? 336 : 324),
+               "cl_storage software entity stride");
+#endif
 const double *const r_lightstyle_time = &cl.time;	/* client clock for R_AnimateLight */
-dlight_t	cl_dlights[MAX_DLIGHTS];
-
-int		cl_numvisedicts;
-
-entity_t	*cl_visedicts[MAX_VISEDICTS];
 
 typedef struct {
 	size_t stride, model, force, baseline, msgtime, msg_origins, origin, msg_angles, angles;
