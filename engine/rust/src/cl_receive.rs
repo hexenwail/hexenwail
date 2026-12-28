@@ -11,7 +11,6 @@ use crate::cl_init::cl_shownet;
 
 extern "C" {
     fn R_UpdateParticles();
-    fn CL_RelinkEntities();
     fn CL_UpdateEffects();
     fn CL_Muzzle_ApplyEffects();
     fn CL_UpdateTEnts();
@@ -60,7 +59,7 @@ pub(crate) unsafe fn frame() -> DemoResult<()> {
 }
 
 unsafe fn present(world: bool) -> VmResult<()> {
-    invoke(CL_RelinkEntities)?;
+    status(crate::cl_entities::relink_frame())?;
     #[cfg(feature = "cl_hw_serverdata")]
     if world { invoke(HWCL_LinkPackedProjectiles)?; }
     invoke(CL_UpdateEffects)?;

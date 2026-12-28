@@ -650,8 +650,8 @@ mod presentation {
         origin: Vec3, model: *const u8, glow: Glow,
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_TryRelinkEntities() -> i32 {
+    #[cfg_attr(not(feature = "engine_storage"), export_name = "CL_TryRelinkEntities")]
+    pub(crate) unsafe extern "C" fn relink_frame() -> i32 {
         extern "C" {
             fn R_GetPimpSelfOnly(keys: *mut *const i32) -> i32;
             fn R_GetPimpOverride(key: i32) -> *const Override;
@@ -678,6 +678,10 @@ mod presentation {
         0
     }
 }
+
+#[cfg(feature = "engine_storage")]
+pub(crate) use presentation::relink_frame;
+
 fn distance(a: Vec3, b: Vec3) -> f64 {
     let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     unsafe { sqrt(f64::from(x*x + y*y + z*z)) }

@@ -130,6 +130,7 @@ mod cl_init {
     extern "C" { pub static cl_shownet: Cvar; }
 }
 mod host_stats { extern "C" { pub fn sample(); } }
+mod cl_entities { extern "C" { pub fn relink_frame() -> i32; } }
 extern "C" { fn HWCL_Active() -> i32; }
 #[path = "@FRAME@"] mod client_frame;
 #[no_mangle]
@@ -213,7 +214,8 @@ void CL_ParseServerMessage(void)
         cls.signon=1;
     }
 }
-void CL_RelinkEntities(void) { if (world) assert(stage==3); stage=4; }
+static int cancel_trail;
+int relink_frame(void) { if (world) assert(stage==3); stage=4; return cancel_trail; }
 void CL_UpdateEffects(void) { assert(stage==(world ? 5 : 4)); stage=6; }
 void CL_Muzzle_ApplyEffects(void) { assert(stage==6); stage=7; }
 void CL_UpdateTEnts(void) { assert(stage==7); stage=8; }
@@ -284,6 +286,10 @@ int main(void) {
     reads[0]=1; reads[1]=-1; parse_signon=1; cl_auto_h2_pending=true;
     if (!setjmp(abort_join)) { CL_ReadFromServer(); assert(0); }
     assert(!hw_calls && !cl_auto_h2_pending);
+    reset(); world=1; cancel_trail=1;
+    if (!setjmp(abort_join)) { CL_ReadFromServer(); assert(0); }
+    assert(stage==4); /* no projectiles, effects or stats after a failed trail */
+    cancel_trail=0;
     reset(); world=1; CL_ReadFromServer();
     assert(!readpos && stage==10); world=0;
     reset(); cls.state=ca_connected; CL_ReadFromServer();
