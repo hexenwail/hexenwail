@@ -22,15 +22,7 @@ if [[ $lane == original ]]; then
         /^qboolean CSQC_DrawHud (/,/^}/p' \
         engine/rust/pr_client/tests/original.c > "$work/csqc.inc"
 else
-    sed -n '/^static pr_vmstate_t.*csqc_state;/,/^extern int VM_CSQCArgs (/p
-        /^void CSQC_ReleaseImage (/,/^}/p
-        /^static qboolean CSQC_Invoke (/,/^}/p
-        /^void CSQC_SwitchToCSQC (/,/^}/p
-        /^void CSQC_SwitchToServer (/,/^}/p
-        /^void CL_ShutdownCSProgs (/,/^}/p
-        /^void CL_AbortCSProgs (/,/^}/p
-        /^qboolean CSQC_DrawHud (/,/^}/p' \
-        engine/hexen2/cl_csqc.c > "$work/csqc.inc"
+    ln -s "$PWD/engine/hexen2/cl_csqc_boundary.inc" "$work/csqc.inc"
     rustc --edition=2021 --crate-type=lib --emit=obj -C panic=abort -O -D warnings \
         "$src/protocol.rs" -o "$work/protocol.o"
 fi
@@ -107,7 +99,7 @@ for target in listen h2ded hwsv; do
             /^const char \*PR_GetString (/,/^}/p; /^int PR_SetEngineString (/,/^}/p' \
             engine/h2shared/pr_edict.c > "$work/strings.inc"
         sed -n '/^static void PF_csqc_ftos (/,/^}/p; /^static void PF_csqc_print (/,/^}/p
-            /^static void PF_Fixme (/,/^}/p' engine/h2shared/pr_csqc.c > "$work/builtins.inc"
+            /^static void PF_Fixme (/,/^}/p' engine/rust/pr_client/tests/builtins_original.c > "$work/builtins.inc"
         cargo build --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
             --target-dir "$work/shutdown" --features sv_main_init,net_loop_h2,pr_client
         cc "${cflags[@]}" "$src/recovery.c" common/qsnprint.c "$work/recovery.o" \

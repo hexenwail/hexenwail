@@ -151,6 +151,7 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" LauncherEnv_Reapply "$wad"
             for sym in CL_TryParseServerMessage HWCL_FrameMsec HWCL_PredMoveByte HWCL_PredAngle16 \
                        CL_TryNewTranslation cl_protocol LastServerMessageSize player_models \
+                       VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
                        HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
                        HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
                        HWCL_PredFinishDraw HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrush \
@@ -535,7 +536,7 @@ for target in hexenwail h2ded hwsv; do
            -o -name 'net_udp_hw_target.c.o' -o -name 'net_chan_target.c.o' \
            -o -name 'r_lightstyles.c.o' -o -name 'r_dlightmark.c.o' -o -name 'snd_wave.c.o' -o -name 'snd_mp3tag.c.o' -o -name 'snd_mp3.c.o' \
            -o -name 'snd_flac.c.o' -o -name 'snd_umx.c.o' -o -name 'snd_codec.c.o' \
-           -o -name 'cl_parse.c.o' -o -name 'cl_demo_target.c.o' \
+           -o -name 'cl_csqc.c.o' -o -name 'cl_parse.c.o' -o -name 'cl_demo_target.c.o' \
            -o -name 'snd_mix.c.o' -o -name 'snd_sys.c.o' -o -name 'cl_inlude.c.o' -o -name 'cl_main.c.o' \
            -o -name 'snd_dma.c.o' -o -name 'bgmusic.c.o' \
            -o -name 'snd_alsa.c.o' -o -name 'snd_sdl.c.o' -o -name 'snd_opus.c.o' \

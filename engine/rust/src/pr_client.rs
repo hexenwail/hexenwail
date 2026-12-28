@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Derived from engine/rust/pr_client/tests/original.c and engine/h2shared/pr_csqc.c.
+// Derived from engine/rust/pr_client/tests/original.c and engine/rust/pr_client/tests/builtins_original.c.
 // Copyright (C) 2025  Hexenwail contributors
 // Copyright (C) 2026 Hexenwail contributors.
 
@@ -18,8 +18,7 @@ extern "C" {
 
 // Do not form a Program reference until the whole container is admitted.
 // A malformed optional download is a diagnostic, never a host abort.
-#[no_mangle]
-pub unsafe extern "C" fn VM_CSQCHeader(
+unsafe fn check_header(
     raw: *mut u8, len: core::ffi::c_long, reserved: i32, edict: i32, vars: i32,
     size: &mut i32, reason: &mut [c_char; 192],
 ) -> *const c_char {
@@ -58,17 +57,111 @@ const HUD: usize = 2;
 const SCORES: usize = 3;
 const ABORT: usize = 4;
 const NAMES: [&CStr; 4] = [c"CSQC_Init", c"CSQC_Shutdown", c"CSQC_DrawHud", c"CSQC_DrawScores"];
+// pr_vmstate_t for the H2 listen host. The globals map is opaque here:
+// Native builtins must remain C entry points: a renderer or string lookup
+// can abort directly to the interpreter. Install those function addresses
+// at compile time, with every unassigned slot bound to the error sink.
+type Builtin = unsafe extern "C" fn();
+#[no_mangle]
+static csqc_builtins: [Builtin; 400] = {
+    extern "C" { fn CSQC_Builtin_0(); }
+    let mut table = [CSQC_Builtin_0 as Builtin; 400];
+    macro_rules! bind {
+        ($($id:literal),+) => { $( {
+            extern "C" {
+                #[link_name = concat!("CSQC_Builtin_", stringify!($id))]
+                fn entry();
+            }
+            table[$id] = entry;
+        } )+ };
+    }
+    bind!(1, 26, 27, 45, 46, 99, 114, 115, 116, 316, 317, 318, 320, 321,
+          322, 323, 324, 325, 326, 327, 328, 330, 331, 332, 348);
+    table
+};
+
+// preserve all 53 pointers on a server switch and clear them for the HUD.
+#[repr(C)]
+struct VmState {
+    program: *mut Program,
+    functions: *mut Function,
+    statements: *mut crate::pr_exec::Statement,
+    globals: *mut i32,
+    server: [*mut u8; 53],
+    edict_size: i32,
+    v6: i32,
+    crc: u16,
+    strings: *mut u8,
+    string_size: i32,
+    known: *mut *const c_char,
+    capacity: i32,
+    count: i32,
+    field_defs: *mut crate::pr_image::Definition,
+    global_defs: *mut crate::pr_image::Definition,
+    builtins: *const u8,
+    builtin_count: i32,
+    function: *mut Function,
+    statement: i32,
+    argc: i32,
+    trace: i32,
+}
+
+const _: () = {
+    let wide = mem::size_of::<usize>() == 8;
+    assert!(mem::size_of::<VmState>() == if wide { 560 } else { 292 });
+    assert!(mem::offset_of!(VmState, known) == if wide { 488 } else { 248 });
+    assert!(mem::offset_of!(VmState, function) == if wide { 536 } else { 276 });
+};
+
+#[no_mangle]
+static mut csqc_state: VmState = unsafe { mem::zeroed() };
+#[no_mangle]
+static mut sv_saved: VmState = unsafe { mem::zeroed() };
+#[no_mangle]
+static mut in_csqc: i32 = 0;
+
+extern "C" {
+    fn PR_SaveVMState(state: *mut VmState);
+    fn PR_RestoreVMState(state: *const VmState);
+    static mut sv_globals: [*mut u8; 53];
+    static mut pr_xfunction: *mut Function;
+    static mut pr_xstatement: i32;
+    static mut pr_argc: i32;
+    static mut pr_trace: i32;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CSQC_SwitchToCSQC() {
+    if in_csqc != 0 { return; }
+    PR_SaveVMState(&raw mut sv_saved);
+    PR_RestoreVMState(&raw const csqc_state);
+    sv_globals = [ptr::null_mut(); 53];
+    pr_xfunction = ptr::null_mut();
+    pr_xstatement = 0;
+    pr_argc = 0;
+    pr_trace = 0;
+    in_csqc = 1;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CSQC_SwitchToServer() {
+    if in_csqc == 0 { return; }
+    // QC can grow its string table even on a call that later aborts.
+    PR_SaveVMState(&raw mut csqc_state);
+    PR_RestoreVMState(&raw const sv_saved);
+    in_csqc = 0;
+}
+
 
 #[no_mangle]
 static mut csqc_active: i32 = 0;
 #[no_mangle]
 static mut csqc_entries: [i32; 4] = [0; 4];
 
-// The hunk allocation between Header and Bind stays outside Rust. Its
-// zeroed tail belongs to globals, not the next lump in the file image.
-#[no_mangle]
-pub unsafe extern "C" fn VM_CSQCBind(
-    image: *mut Program, globals: *mut i32, slack: i32, reason: &mut [c_char; 192],
+// The globals tail belongs to the padded copy, not the next file lump.
+unsafe fn bind_image(
+    image: *mut Program, globals: *mut i32, slack: i32, edict_size: i32, crc: u16,
+    reason: &mut [c_char; 192],
 ) -> *const c_char {
     use crate::pr_image::{Definition, VM_DecodeTables};
     use crate::pr_exec::Statement;
@@ -110,9 +203,67 @@ pub unsafe extern "C" fn VM_CSQCBind(
         }
     }
     if entries[HUD] == 0 { return c"csprogs.dat has no CSQC_DrawHud, ignoring".as_ptr(); }
+    // Publish the snapshot only after all tables and the mandatory HUD pass.
+    csqc_state = VmState {
+        program: image, functions, strings, string_size: p.strings,
+        globals, edict_size, crc,
+        global_defs: base.add(p.globaldef_offset as usize).cast(),
+        field_defs: base.add(p.fielddef_offset as usize).cast(),
+        statements: base.add(p.statement_offset as usize).cast(),
+        builtins: csqc_builtins.as_ptr().cast(), builtin_count: csqc_builtins.len() as i32,
+        ..mem::zeroed()
+    };
     csqc_entries = entries;
     csqc_active = 1;
     ptr::null()
+}
+
+// The optional file is probed silently. Only a host callback failure is
+// propagated; a rejected image must leave the built-in HUD available.
+#[no_mangle]
+pub unsafe extern "C" fn VM_TryLoadCSQC(
+    disabled: f32, reserved: i32, edict: i32, vars: i32, slack: i32,
+) -> i32 {
+    extern "C" {
+        static mut fs_filesize: core::ffi::c_long;
+        fn Host_TryCSQCFile(name: *const c_char, data: *mut *mut u8, found: *mut i32) -> i32;
+        fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
+        fn Host_TryPacketPrint(text: *const c_char) -> i32;
+        fn Host_TryPacketDebug(text: *const c_char) -> i32;
+        fn CRC_Block(data: *mut u8, len: i32) -> u16;
+    }
+    if disabled != 0.0 {
+        return Host_TryPacketDebug(c"CSQC disabled by cl_nocsqc\n".as_ptr());
+    }
+    let mut raw = ptr::null_mut();
+    let mut found = 0;
+    let status = Host_TryCSQCFile(c"csprogs.dat".as_ptr(), &mut raw, &mut found);
+    if status != 0 || found == 0 { return status; }
+    if raw.is_null() {
+        return Host_TryPacketDebug(c"CSQC: failed to load csprogs.dat\n".as_ptr());
+    }
+    let mut reason = [0; 192];
+    let mut stride = 0;
+    let len = fs_filesize;
+    let mut bad = check_header(raw, len, reserved, edict, vars, &mut stride, &mut reason);
+    let image = raw.cast::<Program>();
+    if bad.is_null() {
+        let crc = CRC_Block(raw, len as i32);
+        // Allocation zeroes the same tail the bytecode validator permits.
+        let bytes = ((*image).globals + slack) * 4;
+        let mut globals = ptr::null_mut();
+        let status = Host_TryPacketAlloc(bytes, c"csqcglob".as_ptr(), &mut globals);
+        if status != 0 { return status; }
+        bad = bind_image(image, globals.cast(), slack, stride, crc, &mut reason);
+    }
+    let mut text = [0; 208];
+    if bad.is_null() {
+        q_snprintf(text.as_mut_ptr(), text.len(), c"CSQC: loaded csprogs.dat (%d functions)\n".as_ptr(),
+            (*image).functions);
+    } else {
+        q_snprintf(text.as_mut_ptr(), text.len(), c"CSQC: %s\n".as_ptr(), bad);
+    }
+    Host_TryPacketPrint(text.as_ptr())
 }
 
 // Resolve before switching images. No Rust frame is present while the host
@@ -130,8 +281,6 @@ pub unsafe extern "C" fn VM_CSQCEnter(event: i32, name: &mut *const c_char) -> i
 }
 
 extern "C" {
-    fn CSQC_SwitchToCSQC();
-    fn CSQC_SwitchToServer();
     fn CSQC_ReleaseImage();
     fn PR_AbortExecution();
 }
@@ -139,15 +288,17 @@ extern "C" {
 // An interrupted call never returns here. The host sends a fresh ABORT
 // instead, which must restore the live string table before releasing it.
 #[no_mangle]
-pub unsafe extern "C" fn VM_CSQCFinish(event: i32, function: i32, in_client: i32) {
+pub unsafe extern "C" fn VM_CSQCFinish(event: i32, function: i32) {
     let event = event as usize;
     let abort = event == ABORT;
+    let in_client = in_csqc;
     if function != 0 || (abort && in_client != 0) {
         CSQC_SwitchToServer();
     }
     if abort { PR_AbortExecution(); }
     if csqc_active != 0 && (event == SHUTDOWN || (abort && in_client != 0)) {
         CSQC_ReleaseImage();
+        csqc_state = mem::zeroed();
         csqc_entries = [0; 4];
         csqc_active = 0;
     }
@@ -175,7 +326,7 @@ pub extern "C" fn VM_CSQCArgs(
     }
 }
 
-// Corresponds to the private host-action ABI in pr_csqc.c. The two string
+// Corresponds to the private host-action ABI in cl_builtin_boundary.inc. The two string
 // slots and picture dimensions are supplied only when explicitly requested.
 #[repr(C)]
 pub struct Command {
