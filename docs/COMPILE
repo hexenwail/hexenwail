@@ -27,15 +27,14 @@ Prerequisites:
     resolves engine/rust/audio/Cargo.lock through Cargo. To build offline,
     first run cargo fetch --locked --manifest-path engine/rust/audio/Cargo.toml
     from the repo root. Nix and Flatpak supply the locked sources themselves.
-  - SDL3 development libraries
-  - OpenGL 4.3 capable driver
+  - SDL3 development libraries (client only)
+  - OpenGL 4.3 capable driver (desktop GL client)
   - glslangValidator (package: glslang), on the BUILD machine, for the
     desktop GL client: its SDL_GPU backend (-gpu, USE_SDL_GPU, on by
     default) has its Vulkan SPIR-V compiled at build time and linked in.
     Configure with -DUSE_SDL_GPU=OFF to build without the backend and
-    without glslang.  The GLES tier, the web builds and the dedicated
-    servers never need it (pass -DUSE_SDL_GPU=OFF with BUILD_DEDICATED /
-    BUILD_HEXENWORLD if glslang is absent: the client is still configured).
+    without glslang. The GLES tier, web builds and dedicated servers
+    never need it.
 
 Optional libraries for music playback:
   - libogg, opus, and opusfile for Opus
@@ -48,6 +47,10 @@ Build steps:
     make
 
 The binary will be named hexenwail (Linux) or hexenwail.exe (Windows).
+
+For a server-only build, configure with -DBUILD_CLIENT=OFF and either
+-DBUILD_DEDICATED=ON (h2ded) or -DBUILD_HEXENWORLD=ON (hwsv), or both.
+This skips the client dependencies, including SDL3 and the shader tools.
 
 Renamed binary
 ===============

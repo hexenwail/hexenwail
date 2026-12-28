@@ -2,12 +2,6 @@ name: Set up Nix
 
 description: Install the pinned Nix action and configure the project Cachix cache.
 
-inputs:
-  cachix-auth-token:
-    description: Optional Cachix auth token.
-    required: false
-    default: ''
-
 runs:
   using: composite
   steps:
@@ -15,9 +9,46 @@ runs:
       with:
         extra_nix_config: |
           accept-flake-config = true
+          fallback = true
 
     - uses: cachix/cachix-action@v17
+      id: cachix
       continue-on-error: true
       with:
         name: hexenwail
-        authToken: ${{ inputs.cachix-auth-token }}
+        # The upstream post step runs after job summaries and may fail there.
+        # Flush explicitly in report-nix, with credentials only on that step.
+        skipPush: true
+
+    - name: Collect newly built paths on trusted runs
+      id: collect
+      if: >-
+        steps.cachix.outcome == 'success' &&
+        (github.event_name == 'schedule' ||
+         (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref_type == 'tag')))
+      continue-on-error: true
+      shell: bash
+      run: |
+        # As in the Cachix daemon, record Nix's OUT_PATHS, including build-only
+        # dependencies. Never scan the store or enumerate the flake.
+        hook="$RUNNER_TEMP/cachix-collect"
+        : > "$RUNNER_TEMP/cachix-built"
+        cat > "$hook" <<EOF
+        #!/bin/sh
+        printf '%s\n' "\$OUT_PATHS" >> "$RUNNER_TEMP/cachix-built" || echo 'Cachix: failed to queue outputs' >&2
+        EOF
+        chmod +x "$hook"
+        {
+          echo 'COLLECT_CACHIX=true'
+          echo 'NIX_CONFIG<<END_NIX_CONFIG'
+          echo "${NIX_CONFIG:-}"
+          echo "post-build-hook = $hook"
+          echo 'END_NIX_CONFIG'
+        } >> "$GITHUB_ENV"
+
+    - name: Surface cache setup failures
+      if: steps.cachix.outcome == 'failure' || steps.collect.outcome == 'failure'
+      shell: bash
+      run: |
+        echo '::warning::Cachix setup failed; continuing without uploads.'
+        echo '**Cachix setup failed.** Uploads disabled; see Set up Nix.' >> "$GITHUB_STEP_SUMMARY"

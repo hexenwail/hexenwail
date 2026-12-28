@@ -74,7 +74,7 @@ Settled:
    - `glslangValidator` becomes a build input only where `USE_SDL_GPU` is on.
    - Windows builds also embed DXIL for Direct3D 12; the macOS client embeds MSL for Metal. Both use `shadercross` at build time.
    - Lookup order: `-gpushaders <dir>` (the developer override, no relink), then the embedded table. P1c's implicit `<exe>/spirv`, `<basedir>/spirv` and build-tree search is gone: ahead of the table a stale directory could replace the blobs the binary was built with, and behind it nothing could reach them.
-   - `.#h2ded`, `.#hwsv` and `.#h2ded-win64` configure with `-DUSE_SDL_GPU=OFF`, so their configure needs no `glslang`.
+   - `.#h2ded`, `.#hwsv` and `.#h2ded-win64` configure with `-DBUILD_CLIENT=OFF`, so they need neither `glslang` nor the client SDKs.
 
 7. **Pipeline pre-warm, decided 2026-11-29:** a list of the pipelines made on demand, kept per game in the user directory (`<userdir>/<game>/gpu_pipelines.txt`) and made at program creation on the next run. There is no fixed list in the source, since what a session meets depends on its maps, settings and mods. There is no driver pipeline cache either: SDL 3.4 exposes none. A new build starts its list again. See the pre-warm row in the table.
 

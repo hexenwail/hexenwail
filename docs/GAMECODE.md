@@ -111,20 +111,17 @@ rebuild rather than trusted.
 
 ### Source filtering
 
-`packages.gamecode` uses `gamecodeSrc`, a filter separate from the engine's
-`filteredSrc`, scoped to `gamecode/hc`. This is deliberate and load-bearing:
-adding `gamecode` to `filteredSrc`'s allowlist would make every `.hc` edit
-rebuild the engine, `h2ded`, both mingw cross builds, the WASM build and the
-toolchain, and invalidate every cached build of them for every user — while a
-`.hc` file cannot affect one byte of any of those. Verified against a pristine
-`bb570666a` worktree: the `.drv` paths of `nixos`, `h2ded`, `win64`,
-`h2ded-win64`, `utils` and `utils-win64` are unchanged by this commit.
+`nix build .#gamecode` takes the HexenC sources, the shipped string tables
+and the files needed to check the compiled images. Editing a `.hc` file
+rebuilds gamecode and bundles that ship it, not the engine, dedicated servers
+or standalone tools. Conversely, bumping the engine version alone leaves
+the compiled gamecode and tools reusable.
 
 ### CI
 
 `ci.yml` runs `nix build .#gamecode`, so a `.hc` change that breaks the
 compiler, adds a warning or changes an image without updating its pin fails
-the build. `ci.yml` and `release.yml` build named packages one at a time and
+the build. `ci.yml` and `release.yml` build explicitly named packages and
 never sweep all of `packages` — a new output is invisible to CI until it is
 named explicitly. Keep it that way.
 

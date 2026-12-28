@@ -99,39 +99,13 @@
           ];
         };
 
-        # Engine targets configure from engine/. Keep the standalone tools
-        # and CI scripts out of their source hash (#1962).
-        filteredSrc =
-          let
-            root = toString ./.;
-            keep = [
-              "engine"
-              "common"
-              "oslibs"
-              "libs"
-            ];
-          in pkgs.lib.cleanSourceWith {
-            src = ./.;
-            filter = path: type:
-              let
-                rel = pkgs.lib.removePrefix (root + "/") (toString path);
-                top = builtins.head (pkgs.lib.splitString "/" rel);
-              in
-                builtins.elem top keep
-                # Docs travelling inside a kept tree are still just docs.
-                && !(type == "regular" && pkgs.lib.hasSuffix ".md" rel);
-          };
+        engineSrc = import ./nix/engine-sources.nix { inherit (pkgs) lib; root = ./.; };
+        mkEngine = import ./nix/engine-archive.nix;
 
         # The HexenC sources, and only those: input to `packages.gamecode`.
         #
-        # A second filter rather than a "gamecode" entry in filteredSrc's
-        # allowlist, and the asymmetry is the whole point.  hcc reads .hc
-        # files; no CMake build does.  Sharing one source would make every
-        # gamecode edit rebuild the engine, h2ded, both mingw cross builds,
-        # the WASM build and the toolchain, and invalidate their cache
-        # entries for every user -- while a .hc file cannot affect a single
-        # byte of any of them.  Keeping the filters separate leaves the
-        # engine's input hash untouched by anything under gamecode/.
+        # Keep HexenC outside the engine and utility inputs. Bundles compose
+        # the compiled images with the engine after both have been built.
         #
         # Scoped to gamecode/hc, not gamecode/: the siblings are res/, devel/,
         # mapfixes/ and hc-unused/, none of which hcc reads.
@@ -150,9 +124,7 @@
                 # The field-set gate and its golden tables (uhexen2-uhub).
                 # Widening this filter means a checker edit rebuilds the
                 # gamecode, which is correct -- the check is part of what
-                # producing a progs.dat means -- and still leaves the engine's
-                # filteredSrc hash untouched, which is the point of keeping the
-                # two filters apart.
+                # producing a progs.dat means.
                 || rel == "gamecode/fieldsets"
                 || pkgs.lib.hasPrefix "gamecode/fieldsets/" rel
                 # The two HexenWorld string tables the client needs (#214),
@@ -164,9 +136,7 @@
                 || rel == "gamecode/res/siege/strings.txt"
                 # The changelog, because the ident-stamp gate below checks the
                 # marker date against its newest fork entry.  A prose edit to
-                # it now rebuilds the gamecode, which is the price of having
-                # the changelog be load-bearing; the engine's filteredSrc is
-                # still untouched, which is the property that matters.
+                # it now rebuilds the gamecode, but not the engine.
                 || rel == "gamecode/README"
                 || rel == "tools"
                 || rel == "tools/qcdis.py"
@@ -273,7 +243,7 @@
             pname = "hexenwail";
             inherit version;
 
-            src = filteredSrc;
+            src = engineSrc.linux;
             HEXENWAIL_AUDIO_CONFIG = audioConfig;
 
             nativeBuildInputs = with pkgs; [
@@ -325,12 +295,13 @@
             };
           };
           linuxBuildAttrs = linuxBuildAttrsFor pkgs pkgs.sdl3;
+          serverAttrs = removeAttrs linuxBuildAttrs [ "buildInputs" "HEXENWAIL_AUDIO_CONFIG" ];
 
-          linuxClient = pkgs: attrs: pkgs.stdenv.mkDerivation (attrs // {
+          linuxClient = pkgs: attrs: mkEngine pkgs "client" (attrs // {
             # USE_SDL_GPU (on by default) compiles the SDL_GPU backend's
             # SPIR-V at build time and links it in (#340 decision 6).  Here
             # and in .#win64 only, not in linuxBuildAttrs: gles cannot build
-            # the backend, and h2ded/hwsv configure with USE_SDL_GPU=OFF.
+            # the backend, and h2ded/hwsv configure without a client.
             nativeBuildInputs = attrs.nativeBuildInputs ++ [ pkgs.glslang ];
 
             # `nix flake check` (and every `nix build .#nixos`) runs this:
@@ -513,7 +484,8 @@
           # gate it on every push.  Without an output it could only be built
           # by hand, so ES-tier breakage surfaced in the browser first
           # (GitHub #150 d).  Engine only, like .#nixos.
-          gles = pkgs.stdenv.mkDerivation (linuxBuildAttrs // {
+          gles = mkEngine pkgs "client" (linuxBuildAttrs // {
+            src = engineSrc.gles;
             pname = "hexenwail-gles";
             cmakeFlags = linuxBuildAttrs.cmakeFlags ++ [ "-DUSE_GLES=ON" ];
             installPhase = ''
@@ -527,19 +499,11 @@
           # A separate output rather than a flag on `nixos` so CI can build it
           # on every push: nothing else compiles the SERVERONLY half of the
           # shared sources, so without a gate it silently rots.
-          h2ded = pkgs.stdenv.mkDerivation (linuxBuildAttrs // {
+          h2ded = mkEngine pkgs "h2ded" (serverAttrs // {
+            src = engineSrc.h2ded;
             pname = "hexenwail-h2ded";
 
-            # The client's buildInputs are still needed even though h2ded links
-            # none of them: engine/CMakeLists.txt looks up SDL3, OpenGL and ALSA
-            # as REQUIRED for any Unix configure, not just the client target.
-            # USE_SDL_GPU=OFF: the client target, which this build never
-            # builds, would otherwise make configure require glslang (#340
-            # decision 6).  The server sources never see the define.
-            cmakeFlags = linuxBuildAttrs.cmakeFlags ++ [ "-DBUILD_DEDICATED=ON" "-DUSE_SDL_GPU=OFF" ];
-
-            # Build only the server; the default target would also rebuild the
-            # whole client, which .#nixos already covers.
+            cmakeFlags = [ "-DBUILD_DEDICATED=ON" "-DBUILD_CLIENT=OFF" ];
             buildFlags = [ "h2ded" ];
 
             installPhase = ''
@@ -569,17 +533,11 @@
           # only build anywhere that compiles engine/hexenworld/{server,shared}
           # or the -DH2W flavour of the shared sources.  Ungated it rots, which
           # is what it had been doing.  GitHub #35.
-          hwsv = pkgs.stdenv.mkDerivation (linuxBuildAttrs // {
+          hwsv = mkEngine pkgs "hwsv" (serverAttrs // {
+            src = engineSrc.hwsv;
             pname = "hexenwail-hwsv";
 
-            # BUILD_HEXENWORLD is not h2ded's story with a different name.  It
-            # gates whether add_executable(hwsv) is reached at all, so the flag
-            # has to be set at *configure* time; buildFlags alone would ask for
-            # a target that the generated build system does not contain.  Both
-            # are needed -- the flag to create the target, buildFlags to build
-            # that one and not the client.
-            # USE_SDL_GPU=OFF: see .#h2ded.
-            cmakeFlags = linuxBuildAttrs.cmakeFlags ++ [ "-DBUILD_HEXENWORLD=ON" "-DUSE_SDL_GPU=OFF" ];
+            cmakeFlags = [ "-DBUILD_HEXENWORLD=ON" "-DBUILD_CLIENT=OFF" ];
             buildFlags = [ "hwsv" ];
 
             installPhase = ''
@@ -614,8 +572,8 @@
           # The shared Cargo build installs all 19 binaries in $out/bin;
           # postInstall adds the pinned release compiler as a 20th.
           utils = pkgs.stdenv.mkDerivation {
-            pname = "hexenwail-utils";
-            inherit version;
+            # Standalone tools and progs do not embed the engine version.
+            name = "hexenwail-utils";
 
             src = utilsSrc;
 
@@ -781,8 +739,7 @@
           # stop.  They are seconds each and need only jshexen2-hcc and
           # hcc-hw.
           gamecode = pkgs.stdenvNoCC.mkDerivation {
-            pname = "hexenwail-gamecode";
-            inherit version;
+            name = "hexenwail-gamecode";
 
             src = gamecodeSrc;
 
@@ -1413,7 +1370,7 @@
           # back as a report naming source files and line numbers.  A separate
           # symbol build was built first and dropped for exactly that reason.
           # uhexen2-hger.
-          win64 = pkgsCross64.stdenv.mkDerivation {
+          win64 = mkEngine pkgsCross64 "client" {
             # Explicit `name` rather than pname+version, to fix the build-log
             # prefix.  nixpkgs always appends the host triple on cross builds
             # (make-derivation.nix, `hostSuffix`) — there is no opt-out — but
@@ -1428,7 +1385,7 @@
             # The store path is longer either way; the prefix is what we want.
             name = "hexenwail-win64-${version}";
 
-            src = filteredSrc;
+            src = engineSrc.win64;
             HEXENWAIL_AUDIO_CONFIG = audioConfig;
 
             # glslang is the build machine's (pkgs, not pkgsCross64): the
@@ -1597,11 +1554,11 @@
           # Dedicated server, cross-compiled for Windows.  Its own output
           # because the mingw toolchain is already here for .#win64, and the
           # WIN32 half of the h2ded target has nothing else to prove it builds.
-          h2ded-win64 = pkgsCross64.stdenv.mkDerivation {
+          h2ded-win64 = mkEngine pkgsCross64 "h2ded" {
             # Explicit `name` — see .#win64 above.
             name = "hexenwail-h2ded-win64-${version}";
 
-            src = filteredSrc;
+            src = engineSrc.h2dedWin64;
 
             nativeBuildInputs = (with pkgs; [
               cmake
@@ -1609,19 +1566,13 @@
             ]) ++ rustCrossWin64.nativeBuildInputs;
             inherit (rustCrossWin64) depsBuildBuild;
 
-            # No buildInputs at all: the Windows server links only ws2_32,
-            # winmm, the mingw runtime and the Rust engine archive, and the
-            # Windows configure takes SDL3 from oslibs rather than from a
-            # package.
-
             preConfigure = ''
               cd engine
             '';
 
-            # USE_SDL_GPU=OFF: see .#h2ded.
             cmakeFlags = [
               "-DBUILD_DEDICATED=ON"
-              "-DUSE_SDL_GPU=OFF"
+              "-DBUILD_CLIENT=OFF"
             ];
 
             # Only the server target; the client .exe is .#win64's job.
@@ -1647,7 +1598,7 @@
           # Rust's MinGW std links the static pthread archive.
           utils-win64 = pkgsCross64.stdenv.mkDerivation {
             # Explicit `name` — see .#win64 above.
-            name = "hexenwail-utils-win64-${version}";
+            name = "hexenwail-utils-win64";
 
             src = utilsSrc;
 
@@ -1690,11 +1641,11 @@
               url = "https://github.com/libsdl-org/SDL/archive/${sdl3PortTag}.zip";
               sha512 = "a17fe538993a3956e0b85fda21e7b431244e803a5facb35bb7a2bfd9ee23f1aac65838ed3225f526b81410cae7c23da7c40693c2e791385281f0764239116bce";
             };
-          in pkgs.stdenv.mkDerivation {
+          in mkEngine pkgs "client" {
             pname = "hexenwail-wasm";
             inherit version;
 
-            src = filteredSrc;
+            src = engineSrc.wasm;
             HEXENWAIL_AUDIO_CONFIG = audioConfig;
 
             nativeBuildInputs = with pkgs; [
@@ -1746,6 +1697,7 @@
                 -DUSE_ALSA=OFF \
                 -DUSE_SDL3_STATIC=ON \
                 -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=TRUE \
+                $cmakeFlags \
                 ../engine
             '';
 
@@ -1914,7 +1866,7 @@
             # checkout -- i.e. by developers, not by the people who actually
             # hit the error.  It is a downloader, not game content: nothing
             # Raven owns is in this bundle.  uhexen2-49ep.
-            install -Dm755 ${self}/scripts/get_demo.sh $out/release/linux-x86_64/get_demo.sh
+            install -Dm755 ${./scripts/get_demo.sh} $out/release/linux-x86_64/get_demo.sh
 
             # Compiled gamecode.  uhexen2-8qp3.
             #
@@ -2156,10 +2108,13 @@ EOF
 
             # License files
             mkdir -p $out/release/licenses
-            cp ${self}/COPYING $out/release/licenses/COPYING.GPL2 2>/dev/null || \
+            ${if builtins.pathExists ./COPYING then ''
+              cp ${./COPYING} $out/release/licenses/COPYING.GPL2
+            '' else ''
               echo "GNU General Public License v2.0 or later — see https://www.gnu.org/licenses/gpl-2.0.html" > $out/release/licenses/COPYING.GPL2
-            cp ${self}/oslibs/windows/SDL3/LICENSE.txt $out/release/licenses/LICENSE.SDL3
-            cp ${self}/oslibs/windows/codecs/COPYING.ogg-vorbis $out/release/licenses/COPYING.ogg-vorbis
+            ''}
+            cp ${./oslibs/windows/SDL3/LICENSE.txt} $out/release/licenses/LICENSE.SDL3
+            cp ${./oslibs/windows/codecs/COPYING.ogg-vorbis} $out/release/licenses/COPYING.ogg-vorbis
             # Dr. MinGW ships in both Windows bundles, so its terms travel too.
             cp ${drmingw}/licenses/* $out/release/licenses/
 
@@ -2316,7 +2271,7 @@ EOF
             nativeBuildInputs = [ pkgs.mesa-demos pkgs.vulkan-tools pkgs.cargo pkgs.rustc ];
           } ''
             cargo build --offline --release --features launcher_env --target-dir target \
-              --manifest-path ${filteredSrc}/engine/rust/Cargo.toml
+              --manifest-path ${self.packages.${system}.h2ded.rustArchive.src}/engine/rust/Cargo.toml
             cp ${./engine/h2shared/sys_launcherenv.h} sys_launcherenv.h
             $CC -std=gnu99 -Wall -Wextra -Werror -I. \
               -o launcherenv_test ${./engine/tests/launcherenv_test.c} target/release/libengine_rs.a

@@ -1,0 +1,50 @@
+name: Report Nix builds
+description: Flush trusted builds and report cache use without making the cache a gate.
+
+inputs:
+  cachix-auth-token:
+    description: Supplied only by trusted producers.
+    required: false
+    default: ''
+  aggregate:
+    description: Save measurements for a workflow-wide report instead of printing them here.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Report read-only cache
+      if: inputs.cachix-auth-token == ''
+      shell: bash
+      run: echo 'Cachix is read-only (no upload credential supplied).' >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Push locally built paths to Cachix
+      id: push
+      if: inputs.cachix-auth-token != '' && env.COLLECT_CACHIX == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        CACHIX_AUTH_TOKEN: ${{ inputs.cachix-auth-token }}
+      run: |
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/nix-ci.py" push
+
+    - name: Surface upload failures
+      if: steps.push.outcome == 'failure'
+      shell: bash
+      run: |
+        echo '::warning::Cachix upload or its measurement failed; see the push step.'
+        echo '**Cachix upload not confirmed.** See the push step for diagnostics.' >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Summarize Nix reuse
+      if: inputs.aggregate != 'true'
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/../../../scripts/nix-ci.py" report "$RUNNER_TEMP" >> "$GITHUB_STEP_SUMMARY"
+
+    - uses: actions/upload-artifact@v4
+      if: inputs.aggregate == 'true'
+      with:
+        name: nix-reuse-${{ github.run_attempt }}-${{ github.job }}
+        path: ${{ runner.temp }}/nix-${{ github.job }}.jsonl
+        retention-days: 14
+        if-no-files-found: warn

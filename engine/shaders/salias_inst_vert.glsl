@@ -178,7 +178,6 @@ void DrawMasked(InstanceData inst, vec3 a, vec3 b, int old, int n) {
     v_fogdist = length(v_eyepos);
     v_dlightscale = ((inst.ShadedotRow & ALIAS_INST_DLIGHT_BIT) != 0) ? u_alias_dlight : 0.0;
     gl_Position = mvp * vec4(pos, 1.0);
-    VK_FLIP_Y()
 }
 
 void main() {
@@ -209,6 +208,7 @@ void main() {
         prev_ni = p1 >> 24;
         if (u_inst_base < 0) {
             DrawMasked(inst, v1, v0, int(prev_ni), int(ni));
+            VK_FLIP_Y()
             return;
         }
         local_pos = mix(v1, v0, inst.Blend);

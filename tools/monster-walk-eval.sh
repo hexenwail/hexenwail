@@ -64,11 +64,6 @@
 # Exit status is 0 whether or not the builds agree -- "they differ" is a result,
 # not a failure.  1 means the eval itself could not run.  Read report.txt.
 #
-# Lives in tools/ rather than scripts/ on purpose: scripts/ is inside the
-# flake's filteredSrc allowlist, so editing a file there invalidates every
-# cached build, while tools/ is deliberately outside it.  This is a driver like
-# serve.sh and headless-drive.sh, not something a build runs.
-#
 # Environment: SETTLE (seconds after map load, default 5), OBSERVE (seconds of
 # logging, default 15), BUDGET (sv_debugmovestep line budget, default 8000),
 # CALLS (1 = also log every SV_CheckBottom call, see above; default 0).

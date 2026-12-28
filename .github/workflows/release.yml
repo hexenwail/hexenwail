@@ -114,11 +114,9 @@ jobs:
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-nix
-        with:
-          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
 
       - name: Build release binaries
-        run: nix build .#release --print-build-logs
+        run: python3 scripts/nix-ci.py build .#release
 
       # Layout, asserts and the bugs behind each live in the script, which
       # tester-build.yml calls too, so the two cannot drift apart again.  The
@@ -152,12 +150,12 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
         run: |
-          nix build .#appimage -o result-appimage --print-build-logs
+          python3 scripts/nix-ci.py build .#appimage -o result-appimage
           cp result-appimage/*.AppImage "pkg/hexenwail-$VERSION-x86_64.AppImage"
 
       - name: Boot packaged Linux downloads on Debian 13
         run: |
-          utils=$(nix build .#utils --no-link --print-out-paths)
+          utils=$(python3 scripts/nix-ci.py build .#utils --no-link --print-out-paths)
           tools/linux-package-smoke.sh "$utils/bin" pkg/*-linux-x86_64.zip pkg/*.AppImage
 
       - name: Upload AppImage artifact
@@ -166,6 +164,12 @@ jobs:
           name: appimage
           path: pkg/hexenwail-${{ github.ref_name }}-x86_64.AppImage
           if-no-files-found: error
+
+      - uses: ./.github/actions/report-nix
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          cachix-auth-token: ${{ github.event_name == 'push' && github.ref_type == 'tag' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
   # Keep the roadmap credentials away from package builds and the write job.
   notes:

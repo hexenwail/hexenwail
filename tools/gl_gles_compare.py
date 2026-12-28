@@ -56,8 +56,9 @@ The comparison decodes the engine's PNGs with the standard library (8-bit
 RGB or RGBA, every filter type), so it needs no ImageMagick or Pillow.
 Both screenshots and a per-view report stay in <outdir>.
 
-Environment: UTILS_BIN (default: nix build .#utils), MESA (default: nix
-build --inputs-from . nixpkgs#mesa).  LD_LIBRARY_PATH is dropped for the
+Environment: SYNTH_BASE (reuse an existing synthetic install), otherwise
+UTILS_BIN (default: nix build .#utils); MESA (default: nix build --inputs-from
+. nixpkgs#mesa). LD_LIBRARY_PATH is dropped for the
 engine runs.  Exit 1 when a view is under MIN_PSNR or a run fails.
 """
 import math
@@ -511,17 +512,20 @@ def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__.split('\n\n')[1])
     gl, gles, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
-    utils = Path(os.environ['UTILS_BIN']) if os.environ.get('UTILS_BIN') else nix_out(['.#utils']) / 'bin'
     mesa = Path(os.environ['MESA']) if os.environ.get('MESA') else \
         nix_out(['--inputs-from', '.', 'nixpkgs#mesa'])
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    base = out / 'synth-base'
-    r = subprocess.run([sys.executable, str(ROOT / 'tools/mk-synth-testgame.py'), str(base),
-                        '--utils', str(utils)], capture_output=True, text=True)
-    if r.returncode:
-        (out / 'synth-build.log').write_text(r.stdout + r.stderr)
-        sys.exit('gl_gles_compare: mk-synth-testgame.py failed; see %s' % (out / 'synth-build.log'))
+    if os.environ.get('SYNTH_BASE'):
+        base = Path(os.environ['SYNTH_BASE']).resolve()
+    else:
+        base = out / 'synth-base'
+        utils = Path(os.environ['UTILS_BIN']) if os.environ.get('UTILS_BIN') else nix_out(['.#utils']) / 'bin'
+        r = subprocess.run([sys.executable, str(ROOT / 'tools/mk-synth-testgame.py'), str(base),
+                            '--utils', str(utils)], capture_output=True, text=True)
+        if r.returncode:
+            (out / 'synth-build.log').write_text(r.stdout + r.stderr)
+            sys.exit('gl_gles_compare: mk-synth-testgame.py failed; see %s' % (out / 'synth-build.log'))
 
     failed = False
     for view in VIEWS:

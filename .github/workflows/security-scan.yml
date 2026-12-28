@@ -50,8 +50,6 @@ jobs:
         run: python3 tools/test_vulnix_report.py
 
       - uses: ./.github/actions/setup-nix
-        with:
-          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
 
       # vulnix downloads the NVD JSON feeds (hundreds of MB) on a cold cache.
       #
@@ -72,7 +70,13 @@ jobs:
             vulnix-nvd-
 
       - name: Build runtime closure
-        run: nix build .#nixos --print-build-logs
+        run: python3 scripts/nix-ci.py build .#nixos
+
+      - uses: ./.github/actions/report-nix
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          cachix-auth-token: ${{ github.event_name == 'schedule' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
       - name: Scan closure against NVD
         id: scan
