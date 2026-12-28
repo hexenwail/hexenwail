@@ -135,7 +135,6 @@ typedef struct {
 	char         userdir[256];   /* MAX_OSPATH, FS_GetUserdir() snapshot */
 } savedata_t;
 
-void Host_WriteInfoDat (FILE *f, const savedata_t *sd);
 int Host_ReadSaveTitle (FILE *file, char *title, char *scratch);
 
 /* APC queue */

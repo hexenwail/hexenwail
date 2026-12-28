@@ -34,11 +34,6 @@ static void Host_SavegameComment (char *text)
 	Host_SaveComment (text, level, date);
 }
 
-void Host_WriteInfoDat (FILE *file, const savedata_t *data)
-{
-	Host_SaveInfo (file, data, SAVE_CLIENT);
-}
-
 static void Host_GIPPath (gip_t *g, char *path, const char *level)
 {
 	if (g->mode == 1)
@@ -221,7 +216,7 @@ static int LoadGamestate (const char *level, const char *startspot, int mode)
 	}
 }
 
-enum save_kind { SLOT_SAVE, SLOT_NAMED, SLOT_LOAD, SLOT_DELETE, SLOT_COMMIT };
+enum save_kind { SLOT_SAVE, SLOT_NAMED, SLOT_LOAD, SLOT_DELETE };
 enum save_action {
 	S_BEGIN, S_COMMAND, S_USAGE, S_INACTIVE, S_INTERMISSION, S_GET_NAME, S_INVALID, S_HEALTH, S_DEAD,
 	S_SAVING, S_WAIT, S_SAVE_LEVEL, S_DIRECTORY, S_LONG_PATH, S_MKDIR, S_MKDIR_FAILED, S_CLEAN_SLOT,
@@ -240,38 +235,6 @@ typedef struct {
 	const char *name, *cvar;
 } slot_t;
 int Host_SaveStep (slot_t *s, FILE *file);
-
-#ifndef SERVERONLY
-/* Worker-safe. No console or mutable game state, even on failure. */
-int Host_CommitSave (const savedata_t *sd)
-{
-	slot_t s = { .kind = SLOT_COMMIT, .client = 1 };
-	char path[MAX_OSPATH];
-	FILE *file = NULL;
-	for (;;)
-	{
-		switch (Host_SaveStep (&s, file))
-		{
-		case S_CLEAN_SLOT: Host_RemoveGIPFiles (sd->savedest); break;
-		case S_COPY_OUT: s.answer = Host_CopyFiles (sd->userdir, "*.gip", sd->savedest); break;
-		case S_INFO_PATH:
-			s.answer = q_snprintf (path, sizeof(path), "%s/info.dat", sd->savedest) >= (int)sizeof(path);
-			break;
-		case S_OPEN_WRITE:
-			file = Sys_fopen (path, "w");
-			s.answer = file != NULL;
-			break;
-		case S_WRITE:
-			Host_WriteInfoDat (file, sd);
-			s.answer = ferror(file);
-			fclose (file);
-			file = NULL;
-			break;
-		default: return s.number;
-		}
-	}
-}
-#endif
 
 static void Host_SnapshotSave (savedata_t *sd)
 {
@@ -387,7 +350,7 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			break;
 		case S_CANNOT_WRITE: Con_Printf ("%s: Unable to open %s for writing!\n", caller, path); break;
 		case S_WRITE:
-			Host_WriteInfoDat (file, &sd);
+			Host_SaveInfo (file, &sd, SAVE_CLIENT);
 			s.answer = ferror(file);
 			fclose (file);
 			file = NULL;

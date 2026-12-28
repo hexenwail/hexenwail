@@ -166,6 +166,7 @@ for target in hexenwail h2ded hwsv; do
                        HW_ModelLoad HW_ModelReload HW_MD5Bounds HW_LoadSprite; do
                 check_count "$file" "$sym" "$wad"
             done
+            check_count "$file" Host_CommitSave "$wad"
             for sym in Host_SaveStep Host_GIPStep Host_SaveInfo Host_SaveComment Host_ReadSaveTitle; do
                 check_count "$file" "$sym" "$h2"
             done
