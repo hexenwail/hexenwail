@@ -168,7 +168,7 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" Host_PlanTicks "$h2"
             check_count "$file" Host_PhysInterval "$h2"
         fi
-        for sym in Host_NextTick Host_FilterTime; do
+        for sym in Host_Frame serverprofile host_framerate host_timescale Host_NextTick Host_FilterTime; do
             check_count "$file" "$sym" "$h2"
         done
         check_count "$file" net_landrivers "$h2"

@@ -42,13 +42,6 @@ double		realtime;			// without any filtering or bounding
 client_t	*host_client;			// current client
 
 cvar_t		sys_ticrate = {"sys_ticrate", "0.05", CVAR_NONE};
-static	cvar_t	host_framerate = {"host_framerate", "0", CVAR_NONE};	// set for slow motion
-/* See the note in hexen2/host.c: a multiplier rather than an absolute step,
- * and 0 means off. */
-static	cvar_t	host_timescale = {"host_timescale", "0", CVAR_NONE};
-
-static	cvar_t	serverprofile = {"serverprofile", "0", CVAR_NONE};
-
 cvar_t	fraglimit = {"fraglimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
 cvar_t	timelimit = {"timelimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
 cvar_t	teamplay = {"teamplay", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
@@ -338,71 +331,6 @@ void Host_ClientCommands (const char *fmt, ...)
 
 	MSG_WriteByte (&host_client->message, svc_stufftext);
 	MSG_WriteString (&host_client->message, string);
-}
-
-#include "host_serverframe.h"
-
-/*
-==================
-Host_Frame
-
-Runs all active servers
-==================
-*/
-static void _Host_Frame (float time)
-{
-// keep the random time dependent
-	rand ();
-
-// decide the simulation time
-	Host_FilterTime (&realtime, NULL, &host_frametime, time,
-			 host_framerate.value, host_timescale.value, 0, 0, 0);
-
-// process console commands
-	Cbuf_Execute ();
-
-	NET_Poll();
-
-// check for commands typed to the host
-	Host_GetConsoleCommands ();
-
-	Host_DriveTicks ();
-}
-
-void Host_Frame (float time)
-{
-	double	time1, time2;
-	static double	timetotal;
-	static int	timecount;
-	int		i, c, m;
-
-	if (!serverprofile.integer)
-	{
-		_Host_Frame (time);
-		return;
-	}
-
-	time1 = Sys_DoubleTime ();
-	_Host_Frame (time);
-	time2 = Sys_DoubleTime ();
-
-	timetotal += time2 - time1;
-	timecount++;
-
-	if (timecount < 1000)
-		return;
-
-	m = timetotal*1000/timecount;
-	timecount = 0;
-	timetotal = 0;
-	c = 0;
-	for (i = 0; i < svs.maxclients; i++)
-	{
-		if (svs.clients[i].active)
-			c++;
-	}
-
-	Con_Printf ("serverprofile: %2i clients %2i msec\n", c, m);
 }
 
 //============================================================================
