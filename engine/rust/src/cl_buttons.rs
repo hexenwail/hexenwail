@@ -172,8 +172,7 @@ unsafe fn wheel(direction: f32) {
 
 unsafe extern "C" fn impulse() { in_impulse = atoi(Cmd_Argv(1)); }
 
-#[no_mangle]
-pub unsafe extern "C" fn CL_InitButtons() {
+pub(crate) unsafe fn init() {
     macro_rules! bind {
         ($name:literal, $button:ident $(, down $down:block)? $(, up $up:block)?) => {{
             unsafe extern "C" fn press() {

@@ -352,10 +352,11 @@ def cut(text, start, end):
 
 def build(tmp):
     dem = (H2 / 'cl_demo.c').read_text()
-    inp = (H2 / 'cl_input.c').read_text()
+    inp = (H2 / 'cl_main.c').read_text()
     parsers = '\n'.join([
         cut(dem, 'static int CL_ReadDemoMessage (void)\n{', 'static int CL_GetDemoMessage'),
-        cut(inp, '_Static_assert(clc_frame', 'void CL_InitInput'),
+        '#include "cl_input_fields.inc"',
+        cut(inp, 'void CL_SendMove (const usercmd_t *cmd)', 'void CL_SendCmd'),
     ])
     c = tmp / 'wire.c'
     c.write_text(HARNESS.replace('@PARSERS@', parsers))

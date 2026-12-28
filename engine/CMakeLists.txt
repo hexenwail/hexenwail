@@ -777,7 +777,6 @@ set(SOFT_RENDERER_SOURCES
 set(CLIENT_SOURCES
     ${ENGINE_TOP}/rust/cl_demo_target.c
     ${ENGINE_TOP}/hexen2/cl_effect.c
-    ${ENGINE_TOP}/hexen2/cl_input.c
     ${ENGINE_TOP}/hexen2/cl_main.c
     ${ENGINE_TOP}/hexen2/cl_muzzle.c
     ${ENGINE_TOP}/hexen2/cl_parse.c

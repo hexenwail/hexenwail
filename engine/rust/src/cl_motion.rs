@@ -7,8 +7,63 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 use crate::cl_buttons::*;
-use crate::cvar::CvarC;
+use crate::cvar::{CvarC, CVAR_ARCHIVE};
+use core::ffi::c_char;
 use crate::server_client_h2::UserCommand;
+
+#[no_mangle]
+pub static mut cl_upspeed: CvarC = CvarC::new(c"cl_upspeed", c"200", 0);
+#[no_mangle]
+pub static mut cl_forwardspeed: CvarC = CvarC::new(c"cl_forwardspeed", c"200", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut cl_backspeed: CvarC = CvarC::new(c"cl_backspeed", c"200", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut cl_sidespeed: CvarC = CvarC::new(c"cl_sidespeed", c"225", 0);
+#[no_mangle]
+pub static mut cl_movespeedkey: CvarC = CvarC::new(c"cl_movespeedkey", c"2.0", 0);
+#[no_mangle]
+pub static mut cl_alwaysrun: CvarC = CvarC::new(c"cl_alwaysrun", c"0", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut cl_maxpitch: CvarC = CvarC::new(c"cl_maxpitch", c"80", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut cl_minpitch: CvarC = CvarC::new(c"cl_minpitch", c"-70", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut m_fullangles: CvarC = CvarC::new(c"m_fullangles", c"0", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut m_accel: CvarC = CvarC::new(c"m_accel", c"0", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut m_accelscale: CvarC = CvarC::new(c"m_accelscale", c"1", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut cl_yawspeed: CvarC = CvarC::new(c"cl_yawspeed", c"140", 0);
+#[no_mangle]
+pub static mut cl_pitchspeed: CvarC = CvarC::new(c"cl_pitchspeed", c"150", 0);
+#[no_mangle]
+pub static mut cl_anglespeedkey: CvarC = CvarC::new(c"cl_anglespeedkey", c"1.5", 0);
+#[no_mangle]
+pub static mut cl_mwheelpitch: CvarC = CvarC::new(c"cl_mwheelpitch", c"5", CVAR_ARCHIVE);
+
+#[cfg(feature = "cvar")]
+use crate::cvar::{Cvar_HasValue, Cvar_RegisterVariable};
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_HasValue(var: *const CvarC, value: *const c_char) -> i32;
+    fn Cvar_RegisterVariable(var: *mut CvarC);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_InitInput() {
+    Cvar_RegisterVariable(&raw mut m_fullangles);
+    Cvar_RegisterVariable(&raw mut m_accel);
+    Cvar_RegisterVariable(&raw mut m_accelscale);
+    crate::cl_buttons::init();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_FixedSpeedChanged(var: *mut CvarC) {
+    if Cvar_HasValue(var, (*var).default_string) == 0 {
+        CON_Printf(0, c"%s has no effect in Hexen II; movement speeds are fixed\n".as_ptr(), (*var).name);
+    }
+}
 
 #[repr(C)]
 struct Motion {
@@ -25,17 +80,7 @@ struct Motion {
 extern "C" {
     static CL_Motion: Motion;
     static mut host_frametime: f64;
-    static mut cl_upspeed: CvarC;
-    static mut cl_movespeedkey: CvarC;
-    static mut cl_alwaysrun: CvarC;
-    static mut cl_maxpitch: CvarC;
-    static mut cl_minpitch: CvarC;
-    static mut m_fullangles: CvarC;
-    static mut m_accel: CvarC;
-    static mut m_accelscale: CvarC;
-    static mut cl_yawspeed: CvarC;
-    static mut cl_pitchspeed: CvarC;
-    static mut cl_anglespeedkey: CvarC;
+    fn CON_Printf(flags: u32, format: *const c_char, ...);
     fn anglemod(angle: f32) -> f32;
     fn sqrt(value: f64) -> f64;
     fn V_StopPitchDrift();
