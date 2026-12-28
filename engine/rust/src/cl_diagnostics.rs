@@ -4,7 +4,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // Client console diagnostics from hexen2/cl_main.c.
 
-use super::{Entities, Entity, Light, Vec3};
+use super::{Entities, Entity, Vec3};
+use crate::cl_storage::cl_dlights;
 use crate::c_cast::cvt_c;
 use crate::client_static::cls;
 use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
@@ -29,7 +30,6 @@ struct Diagnostics {
 
 extern "C" {
     static CL_Diagnostics: Diagnostics;
-    static mut cl_dlights: [Light; 128];
     static mut sensitivity: CvarC;
     fn CON_Printf(flags: u32, format: *const c_char, ...);
     fn q_strcasecmp(left: *const c_char, right: *const c_char) -> i32;

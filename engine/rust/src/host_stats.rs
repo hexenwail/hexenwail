@@ -42,7 +42,7 @@ struct ClientStats {
 pub unsafe extern "C" fn CL_UpdateDevStats() {
     if devstats.integer == 0 { return; }
     let f = &CL_Stats;
-    dev_stats[2] = cl_numvisedicts;
+    dev_stats[2] = crate::cl_storage::cl_numvisedicts;
     dev_stats[3] = *f.efrags;
     dev_stats[4] = (*f.active_effects).iter().map(|word| word.count_ones() as i32).sum();
     dev_stats[6] = crate::cl_entities::active_lights(*f.time);
@@ -53,7 +53,6 @@ pub unsafe extern "C" fn CL_UpdateDevStats() {
 
 extern "C" {
     static CL_Stats: ClientStats;
-    static mut cl_numvisedicts: i32;
     fn EDICT_NUM(index: i32) -> *mut u8;
     fn VID_SetWindowTitle(title: *const c_char);
     fn q_snprintf(dst: *mut c_char, len: usize, fmt: *const c_char, ...) -> i32;

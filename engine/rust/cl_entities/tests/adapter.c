@@ -5,7 +5,16 @@
 #include "quakedef.h"
 #include "cl_entities.h"
 #include "texteff.h"
-/* Standalone relink omits the demo module and its persistent state. */
+/* Standalone relink links neither engine storage nor the demo module. */
 client_static_t cls;
+efrag_t		cl_efrags[MAX_EFRAGS];
+entity_t	cl_entities[MAX_EDICTS];
+entity_t	cl_static_entities[MAX_STATIC_ENTITIES];
+lightstyle_t	cl_lightstyle[MAX_LIGHTSTYLES];
+dlight_t	cl_dlights[MAX_DLIGHTS];
+
+int		cl_numvisedicts;
+
+entity_t	*cl_visedicts[MAX_VISEDICTS];
 cvar_t cl_nolerp, r_lerpmove, r_dlight_profiles;
 #include "schedule.h"
