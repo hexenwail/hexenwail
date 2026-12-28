@@ -170,6 +170,8 @@ for target in hexenwail h2ded hwsv; do
                 check_count "$file" "$sym" "$wad"
             done
             check_count "$file" Host_SubmitSave 0
+            check_count "$file" Host_AutoLoad "$wad"
+            check_count "$file" sv_autoload "$wad"
             for sym in Host_InitSave Host_ShutdownSave Host_IsSaving Host_DrainSaveError Host_WaitForSaveThread; do
                 check_count "$file" "$sym" "$wad"
             done
@@ -373,7 +375,7 @@ for target in hexenwail h2ded hwsv; do
     if [[ $h2 == 1 ]]; then
         for sym in host_parms host_initialized host_client realtime host_frametime Host_PrintClient Host_PrintAll Host_StuffClient \
                    Host_God_f Host_Notarget_f Host_Noclip_f Host_Fly_f Host_Give_f Host_Pause_f \
-                   Host_Say_f Host_Say_Team_f Host_Tell_f Host_Kick_f Host_Kill_f Host_PreSpawn_f Host_Spawn_f Host_Begin_f \
+                   Host_Say_f Host_Say_Team_f Host_Tell_f Host_Kick_f Host_Kill_f Host_Map_f Host_PreSpawn_f Host_Spawn_f Host_Begin_f \
                    Host_Name_f Host_Class_f Host_Color_f \
                    Host_Status_f Host_Ping_f Host_DeleteSave Host_RemoveGIPFiles Host_InitLocal sys_ticrate map_checks developer campaign horde randomclass pausable; do
             check_count "$archive" "$sym" 1

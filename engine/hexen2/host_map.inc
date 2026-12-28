@@ -1,17 +1,6 @@
 /* Server transitions shared by the two H2 host_cmd.c files. Keep the
  * command entry points' diagnostics, including the caller in Host_Error. */
 
-static void Host_BeginMap (void)
-{
-	info_mask = 0;
-	info_mask2 = (!coop.integer && deathmatch.integer) ? 0x80000000 : 0;
-	svs.serverflags = 0;		// haven't completed an episode yet
-
-	/* Only map starts a new campaign. Level changes, restarts and save
-	 * loads must stay on the gamecode the campaign began with (#737). */
-	PR_LatchGamecode ();
-}
-
 static void Host_Changelevel (const char *caller, qboolean hub)
 {
 	char	level[MAX_QPATH];
