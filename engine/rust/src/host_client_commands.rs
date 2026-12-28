@@ -90,7 +90,7 @@ pub(crate) unsafe extern "C" fn Host_Connect_f() {
 
 crate::vm_export!(CL_NextDemo, CL_TryNextDemo, next_demo());
 
-unsafe fn next_demo() -> VmResult<()> {
+pub(crate) unsafe fn next_demo() -> VmResult<()> {
     CON_Printf(
         PRINT_DEVEL,
         c"CL_NextDemo: demonum=%d\n".as_ptr(),

@@ -17,7 +17,7 @@ Nothing here needs game data.
     - unbalanced ends;
     - Invalidate.
     After every sequence the depth must be back to 0.
-  - host.c: Host_Error and Host_EndGame reset the batches before their
+  - host.c and host_recovery.rs: Host_Error and Host_EndGame reset the batches before their
     longjmp, and Host_Error ends the plaque before the reset.
   - gl_model.c and model.c: every load goes through Mod_LoadModelBatched,
     which brackets Mod_LoadModel.
@@ -39,6 +39,7 @@ FILES = {
     "variadic": ROOT / "engine/rust/quakefs_variadic.c",
     "plaque": ROOT / "engine/h2shared/scr_loading.inc",
     "host": ROOT / "engine/hexen2/host.c",
+    "recovery": ROOT / "engine/rust/src/host_recovery.rs",
     "glmodel": ROOT / "engine/h2shared/gl_model.c",
     "model": ROOT / "engine/h2shared/model.c",
     "registry": ROOT / "engine/h2shared/cl_model_registry.h",
@@ -180,11 +181,13 @@ def run_static(t):
     host = t["host"]
     eg = body(host, "void Host_EndGame (const char *message, ...)")
     he = body(host, "void Host_Error (const char *error, ...)")
-    if not eg or not order(eg, "FS_LookupBatchReset ();", "longjmp (host_abort"):
-        errs.append("host.c: Host_EndGame does not reset the batches before its longjmp")
-    if not he or not order(he, "SCR_EndLoadingPlaque ();", "FS_LookupBatchReset ();",
-                           "longjmp (host_abort"):
-        errs.append("host.c: Host_Error does not end the plaque, then reset, then longjmp")
+    error, end = t["recovery"].split("fn Host_RecoverEndGame(", 1)
+    if not eg or not order(eg, "Host_RecoverEndGame (string)", "longjmp (host_abort") or not order(
+            end, "invoke(CL_Disconnect)", "FS_LookupBatchReset();"):
+        errs.append("Host_EndGame does not reset the batches before its longjmp")
+    if not he or not order(he, "Host_RecoverError (string,", "longjmp (host_abort") or not order(
+            error, "invoke(SCR_EndLoadingPlaque)", "FS_LookupBatchReset();", "invoke(CL_Disconnect)"):
+        errs.append("Host_Error does not end the plaque, then reset, then longjmp")
     for k in ("glmodel", "model"):
         m = body(t[k], "static qmodel_t *Mod_LoadModelBatched (qmodel_t *mod, qboolean crash)")
         if not m or not order(m, "FS_LookupBatchBegin ();", "Mod_LoadModel (mod, crash);",
@@ -228,8 +231,7 @@ MUTANTS = [
     ("plaque", "\tif (scr_loadbatch && scr_loadbatch_resets == FS_LookupBatchResets ())\n\t\tFS_LookupBatchEnd ();",
      "\tif (scr_loadbatch)\n\t\tFS_LookupBatchEnd ();"),
     ("plaque", "\tscr_loadbatch = false;\n}", "}"),
-    ("host", "\tFS_LookupBatchReset ();\t\t/* the longjmp skips any batch's end */\n\tlongjmp (host_abort, 1);\n}\n\n/*",
-     "\tlongjmp (host_abort, 1);\n}\n\n/*"),
+    ("recovery", "    FS_LookupBatchReset();\n    0\n}", "    0\n}"),
     ("glmodel", "\tFS_LookupBatchEnd ();\n\treturn loaded;", "\treturn loaded;"),
     ("model", "\tFS_LookupBatchBegin ();\n\tloaded", "\tloaded"),
     ("glmodel", "\treturn Mod_LoadModelBatched (mod, crash);", "\treturn Mod_LoadModel (mod, crash);"),

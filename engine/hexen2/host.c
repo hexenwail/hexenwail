@@ -73,20 +73,8 @@ void Host_EndGame (const char *message, ...)
 #ifdef PR_EXEC_LIVE
 	Host_DeferAbort (HOST_END_GAME, string);
 #endif
-	Con_DPrintf ("%s: %s\n", __thisfunc__, string);
-
-	if (sv.active)
-		Host_ShutdownServer (false);
-
-	if (cls.state == ca_dedicated)
-		Sys_Error ("%s: %s", __thisfunc__, string);	// dedicated servers exit
-
-	if (cls.demonum != -1 && !cls.timedemo)
-		CL_NextDemo ();
-	else
-		CL_Disconnect ();
-
-	FS_LookupBatchReset ();		/* the longjmp skips any batch's end */
+	extern int Host_RecoverEndGame (const char *text);
+	Host_Propagate (Host_RecoverEndGame (string));
 	longjmp (host_abort, 1);
 }
 
@@ -115,22 +103,9 @@ void Host_Error (const char *error, ...)
 #endif
 	inerror = true;
 
-	/* Host_ShutdownServer can reenter QC through ClientDisconnect. */
-	CL_AbortCSProgs ();
-	SCR_EndLoadingPlaque ();		// reenable screen updates
-	FS_LookupBatchReset ();		/* the longjmp skips any batch's end */
-
-	Con_Printf ("%s: %s\n", __thisfunc__, string);
-
-	if (sv.active)
-		Host_ShutdownServer (false);
-
-	if (cls.state == ca_dedicated)
-		Sys_Error ("%s: %s", __thisfunc__, string);	// dedicated servers exit
-
-	CL_Disconnect ();
-	cls.demonum = -1;
-
+	extern int Host_RecoverError (const char *, const qboolean *, const cactive_t *, int *);
+	if (Host_RecoverError (string, &sv.active, &cls.state, &cls.demonum))
+		Sys_Error ("%s: recursive error!", __thisfunc__);
 	inerror = false;
 
 	longjmp (host_abort, 1);
