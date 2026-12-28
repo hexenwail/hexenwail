@@ -788,11 +788,218 @@ mod live {
         true
     }
 
+    extern "C" {
+        fn CL_EffectTrail(kind: i32, ent: *mut RenderEntity, start: *mut Vec3);
+        fn CL_SheepParticles(origin: *const Vec3);
+        fn CL_CreateEffectStream(index: i32, tag: i32, start: *const Vec3, end: *const Vec3);
+        fn Mod_ForName(name: *const core::ffi::c_char, crash: i32) -> *mut u8;
+        fn Mod_PointInLeaf(point: *const Vec3, world: *mut u8) -> *const crate::brush_types::Leaf;
+        fn R_RocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32);
+        fn R_RunParticleEffect4(pos: *const Vec3, radius: f32, color: i32, kind: i32, count: i32);
+    }
+
+    fn advance(pos: &mut Vec3, dt: f32, velocity: Vec3) {
+        for i in 0..3 {
+            pos[i] += dt * velocity[i];
+        }
+    }
+
+    unsafe fn missile(e: &mut Effect, dt: f32) {
+        let m = &mut e.data.missile;
+        let ent = &mut EffectEntities[m.entity as usize];
+        let mut old = ent.origin;
+        advance(&mut ent.origin, dt, m.velocity);
+        advance(&mut ent.angles, dt, m.angular);
+        match e.kind {
+            40 | 41 => m.time += dt,
+            67 | 73 => CL_EffectTrail(e.kind, ent, &mut old),
+            72 => {
+                m.time += dt;
+                while m.time as f64 >= FRAME {
+                    ent.frame = (ent.frame + 1) & 7;
+                    m.time = (m.time as f64 - FRAME) as f32;
+                }
+            }
+            _ => (),
+        }
+        CL_LinkEffectEntity(ent);
+    }
+
+    unsafe fn star(e: &mut Effect, dt: f32) {
+        let s = &mut e.data.star;
+        let growing = s.scale_dir != 0;
+        s.scale = (s.scale as f64 + if growing { 0.05 } else { -0.05 }) as f32;
+        if growing && s.scale >= 1.0 {
+            s.scale_dir = 0;
+        }
+        if !growing && s.scale as f64 <= 0.01 {
+            s.scale_dir = 1;
+        }
+        let base = &mut EffectEntities[s.entities[0] as usize];
+        advance(&mut base.origin, dt, s.velocity);
+        advance(&mut base.angles, dt, s.angular);
+        let pos = base.origin;
+        CL_LinkEffectEntity(base);
+        for &slot in &s.entities[1..] {
+            if slot < 0 {
+                continue;
+            }
+            let ent = &mut EffectEntities[slot as usize];
+            ent.origin = pos;
+            ent.scale = (s.scale * 100.0) as i32;
+            CL_LinkEffectEntity(ent);
+        }
+    }
+
+    unsafe fn bolts(e: &mut Effect, dt: f32) {
+        let x = &mut e.data.xbow;
+        for i in 0..x.bolts.max(0) as usize {
+            if x.ent[i] < 0 {
+                continue;
+            }
+            let ent = &mut EffectEntities[x.ent[i] as usize];
+            if x.active & (1 << i) != 0 {
+                advance(&mut ent.origin, dt, x.vel[i]);
+                if e.kind == 65 {
+                    CL_SheepParticles(&ent.origin);
+                }
+            } else {
+                // Only five-bolt crossbows keep a stuck bolt and then explode it.
+                if e.kind != 71 || x.bolts != 5 || x.state[i] >= 2 {
+                    continue;
+                }
+                if x.state[i] == 0 && x.gone[i] as f64 <= cl.time {
+                    x.state[i] = 1;
+                    ent.model = Mod_ForName(c"models/xbowexpl.spr".as_ptr(), 1);
+                    ent.frame = 0;
+                    x.gone[i] = (cl.time + FRAME * 2.0) as f32;
+                }
+                if x.state[i] == 1 {
+                    while x.gone[i] as f64 <= cl.time {
+                        ent.frame += 1;
+                        x.gone[i] = (x.gone[i] as f64 + FRAME * 0.75) as f32;
+                    }
+                    if ent.model.is_null() || ent.frame >= crate::sv_model_h2::numframes(ent.model)
+                    {
+                        x.state[i] = 2;
+                        continue;
+                    }
+                }
+            }
+            CL_LinkEffectEntity(ent);
+        }
+    }
+
+    unsafe fn owner_origin(owner: i32) -> Option<Vec3> {
+        if owner <= 0 || owner >= cl.num_entities {
+            return None;
+        }
+        let ent = &crate::cl_storage::cl_entities[owner as usize];
+        (ent.baseline.flags & 1 != 0).then_some(ent.origin)
+    }
+
+    unsafe fn bubbles(e: &mut Effect, dt: f32) -> bool {
+        extern "C" {
+            fn rand() -> i32;
+        }
+        let b = &mut e.data.bubble;
+        b.time += dt;
+        if b.time as f64 > 0.1 {
+            b.time = 0.0;
+            b.count -= 1;
+            if let Some(mut pos) = owner_origin(b.owner) {
+                advance(&mut pos, 1.0, b.offset);
+                if (*Mod_PointInLeaf(&pos, cl.world)).contents != -3 {
+                    return false;
+                }
+                R_RunParticleEffect4(&pos, 2.0, 406 + rand() % 8, 3, 1);
+            }
+        }
+        b.count > 0
+    }
+
+    unsafe fn chain(index: usize, e: &mut Effect, dt: f32) {
+        let c = &mut e.data.chain;
+        let ent = &mut EffectEntities[c.entity as usize];
+        let mut tag = 1;
+        if e.kind == 66 {
+            advance(&mut ent.origin, dt, c.velocity);
+        }
+        if e.kind == 70 {
+            tag = c.tag;
+            let returning = c.state == 2;
+            let target = if returning {
+                Some(c.origin)
+            } else {
+                owner_origin(c.owner).map(|mut p| {
+                    p[2] += c.height;
+                    p
+                })
+            };
+            if let Some(pos) = target {
+                let step = if returning { 350.0 } else { 500.0 } * dt;
+                let mut dir = core::array::from_fn(|i| pos[i] - ent.origin[i]);
+                if c.state == 1 || crate::cl_stream::direction(&mut dir) <= step {
+                    if returning {
+                        // Reuse the chain's slot. Save its index before switching union arms.
+                        let slot = c.entity;
+                        e.kind = 14;
+                        e.data.flash.entity = slot;
+                        e.data.flash.origin = ent.origin;
+                        e.data.flash.reverse = 0;
+                        e.data.flash.time = 0.0;
+                        ent.model = Mod_ForName(c"models/redspt.spr".as_ptr(), 1);
+                        ent.frame = 0;
+                        ent.drawflags = 128;
+                        return;
+                    }
+                    c.state = 1;
+                    ent.origin = pos;
+                } else {
+                    advance(&mut ent.origin, step, dir);
+                }
+            }
+        }
+        CL_LinkEffectEntity(ent);
+        CL_CreateEffectStream(index as i32, tag, &c.origin, &ent.origin);
+    }
+
+    unsafe fn chunks(e: &mut Effect, dt: f32) -> bool {
+        let c = &mut e.data.chunk;
+        c.time -= dt;
+        if c.time < 0.0 {
+            return false;
+        }
+        for i in 0..c.count as usize {
+            let ent = &mut EffectEntities[c.entities[i] as usize];
+            let mut old = ent.origin;
+            advance(&mut ent.origin, dt, c.velocity[i]);
+            let moving = (*Mod_PointInLeaf(&ent.origin, cl.world)).contents == -1;
+            if moving {
+                advance(&mut ent.angles, dt, c.angular[i % 3]);
+            } else {
+                ent.origin = old;
+                c.velocity[i] = [0.0; 3];
+            }
+            if c.time < dt * 3.0 {
+                ent.scale = (ent.scale as f64 * 0.7) as i32;
+            }
+            CL_LinkEffectEntity(ent);
+            c.velocity[i][2] -= dt * 500.0;
+            let trail = match c.material {
+                4 if moving => 17,       // flesh: bloodshot
+                18 if moving => 8,       // ice
+                21 | 23 if moving => 16, // acid or green flesh
+                22 => 1,                 // meteors smoke even on contact
+                _ => continue,
+            };
+            R_RocketTrail(&mut old, &mut ent.origin, trail);
+        }
+        true
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn CL_RunEffects(dt: f32, glows: i32) {
-        extern "C" {
-            fn CL_UpdateWorldEffect(idx: i32, dt: f32);
-        }
         // Snapshot one word at a time. Updates can release slots, and both
         // RNG consumption and visible-list insertion follow ascending slots.
         for word in 0..8 {
@@ -815,22 +1022,26 @@ mod live {
                             free(index);
                         }
                     }
-                    40 | 41 => {
-                        let m = &mut effect.data.missile;
-                        m.time += dt;
-                        let ent = &mut EffectEntities[m.entity as usize];
-                        for i in 0..3 {
-                            ent.angles[i] += dt * m.angular[i];
-                            ent.origin[i] += dt * m.velocity[i];
+                    40 | 41 | 67 | 68 | 72 | 73 => missile(effect, dt),
+                    55 => {
+                        if !chunks(effect, dt) {
+                            free(index);
                         }
-                        CL_LinkEffectEntity(ent);
+                    }
+                    63 | 64 => star(effect, dt),
+                    65 | 71 => bolts(effect, dt),
+                    66 | 69 | 70 => chain(index, effect, dt),
+                    74 => {
+                        if !bubbles(effect, dt) {
+                            free(index);
+                        }
                     }
                     4..=17 | 19..=37 | 42 | 45..=54 | 56..=62 | 75 => {
                         if !advance_sprite(effect, dt, glows != 0) {
                             free(index);
                         }
                     }
-                    _ => CL_UpdateWorldEffect(index as i32, dt),
+                    _ => (),
                 }
             }
         }
