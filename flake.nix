@@ -409,6 +409,27 @@
           nixos = linuxClient pkgs linuxBuildAttrs;
           nixos-bundled = bundleClient self.packages.${system}.nixos;
 
+          # CI uses EGL/llvmpipe and Vulkan/lavapipe only. Keep the pinned
+          # binaries (and driver settings), not a second Mesa compilation.
+          validation-layers = pkgs.vulkan-validation-layers;
+          mesa-ci = let inherit (pkgs) mesa; in pkgs.runCommand mesa.name {
+            disallowedRequisites = [ mesa ];
+          } ''
+            mkdir -p "$out/lib/dri" "$out/share/vulkan/icd.d"
+            cd ${mesa}
+            cp -a lib/libEGL_mesa.so* lib/libgallium-*.so lib/libvulkan_lvp.so "$out/lib/"
+            cp -a lib/dri/{libdril_dri,swrast_dri}.so "$out/lib/dri/"
+            cp -a share/{glvnd,drirc.d} "$out/share/"
+            cp share/vulkan/icd.d/lvp_icd.*.json "$out/share/vulkan/icd.d/"
+            # Relocate absolute self-references (ELF paths and manifests).
+            # Identical names keep offsets intact: change only the hash.
+            src=${mesa}
+            test "''${#src}" = "''${#out}"
+            chmod -R u+w "$out"
+            LC_ALL=C find "$out" -type f -exec sed -i \
+              "s|''${src%-mesa-*}-mesa-|''${out%-mesa-*}-mesa-|g" {} +
+          '';
+
           # Keep libav* out of the default client and release packages.
           ffmpeg-music = bundleClient (linuxClient pkgs (linuxBuildAttrs // {
             nativeBuildInputs = linuxBuildAttrs.nativeBuildInputs ++ [ pkgs.rust-bindgen pkgs.rustPlatform.bindgenHook ];
