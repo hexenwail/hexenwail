@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Check stripped release binaries against their reviewed per-target baselines."""
+"""Check an engine executable against its release size baseline."""
 import argparse
 from pathlib import Path
 
 
 # Use the actual stripped binaries, not launchers, game data, symbols or DLLs.
-# Servers: #1741. Win64 and CI emsdk: #1789 (Rust std and Symphonia).
+# Servers: #1741. Win64: #1789 (Rust std and Symphonia).
 # Linux: #1973 after linker section GC. Retaining the larger pre-GC
 # baseline would let all the discarded code creep back past the 5% gate.
 BASELINES = {
@@ -16,7 +16,8 @@ BASELINES = {
     'hwsv': ('bin/hwsv', 1289424),
     'win64': ('bin/hexenwail.exe', 17007081),
     'h2ded-win64': ('bin/h2ded.exe', 1430085),
-    'wasm': ('hexenwail.wasm', 3862419),
+    # Pages PWA measured this after the Phase 11 CSQC driver stack (#1975).
+    'wasm': ('hexenwail.wasm', 3893711),
 }
 
 
