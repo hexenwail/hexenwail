@@ -359,8 +359,12 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Init 1
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
-    check_count "$archive" Host_FindMaxClients "$h2"
-    check_count "$binary" Host_FindMaxClients "$h2"
+    if [[ $h2 == 1 ]]; then
+        for sym in Host_InitRules campaign horde randomclass pausable; do
+            check_count "$archive" "$sym" 1
+            check_count "$binary" "$sym" 1
+        done
+    fi
     check_count "$archive" Host_GetConsoleCommands "$h2"
     check_count "$binary" Host_GetConsoleCommands "$h2"
     # slice G1: HexenWorld's sv_ents.c fat PVS and packed updates are hwsv's

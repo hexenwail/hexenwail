@@ -153,17 +153,6 @@ static void Host_Mapname_f (void)
 cvar_t		host_maxfps = {"host_maxfps", "72", CVAR_ARCHIVE};		// cap client framerate
 static	cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
 
-cvar_t	fraglimit = {"fraglimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	timelimit = {"timelimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	teamplay = {"teamplay", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-
-cvar_t	samelevel = {"samelevel", "0", CVAR_NONE};
-cvar_t	noexit = {"noexit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-/* The 2021 Quake rerelease's progs read these (Ironwail host.c); nothing in
- * the engine does.  campaign 1 is the rerelease's episode-select mode. */
-cvar_t	campaign = {"campaign", "0", CVAR_NONE};
-cvar_t	horde = {"horde", "0", CVAR_NONE};
-
 cvar_t	developer = {"developer", "0", CVAR_ARCHIVE};
 /* Mapper mode: stop hiding authoring mistakes.  Ironwail's map_checks, name
  * and default (0, CVAR_NONE) verbatim.
@@ -190,16 +179,7 @@ cvar_t	sv_autosave = {"sv_autosave", "1", CVAR_ARCHIVE};
 cvar_t	sv_autosave_interval = {"sv_autosave_interval", "30", CVAR_ARCHIVE};
 cvar_t	sv_autoload = {"sv_autoload", "2", CVAR_ARCHIVE};
 
-cvar_t	skill = {"skill", "1", CVAR_NONE};		// 0 - 3
 cvar_t	startmap = {"startmap", "", CVAR_NONE};	// mods can override in autoexec.cfg
-cvar_t	coop = {"coop", "0", CVAR_NONE};		// 0 or 1
-cvar_t	deathmatch = {"deathmatch", "0", CVAR_NONE};	// 0, 1, or 2
-cvar_t	randomclass = {"randomclass", "0", CVAR_NONE};	// 0, 1, or 2
-
-cvar_t	pausable = {"pausable", "1", CVAR_NONE};
-
-cvar_t	temp1 = {"temp1", "0", CVAR_NONE};
-
 /* Puts the level, skill and kill count in the window title, so
  * a second monitor or a taskbar entry says where you are without the game
  * having to be visible.  Ironwail's name, default and CVAR_ARCHIVE verbatim, so
@@ -418,13 +398,6 @@ static void Host_Version_f (void)
 	Con_Printf ("Hexenwail %s (Hexen II %4.2f)\n", HW_VERSION, ENGINE_VERSION);
 }
 
-/* cvar callback functions : */
-void Host_Callback_Notify (cvar_t *var)
-{
-	if (sv.active)
-		SV_BroadcastPrintf ("\"%s\" changed to \"%s\"\n", var->name, var->string);
-}
-
 /*
 =======================
 Host_InitLocal
@@ -466,31 +439,7 @@ static void Host_InitLocal (void)
 	Cvar_RegisterVariable (&host_maxfps);
 	Cvar_RegisterVariable (&host_speeds);
 
-	Cvar_RegisterVariable (&serverprofile);
-
-	Cvar_RegisterVariable (&fraglimit);
-	Cvar_RegisterVariable (&timelimit);
-	Cvar_RegisterVariable (&teamplay);
-	Cvar_SetCallback (&fraglimit, Host_Callback_Notify);
-	Cvar_SetCallback (&timelimit, Host_Callback_Notify);
-	Cvar_SetCallback (&teamplay, Host_Callback_Notify);
-	Cvar_RegisterVariable (&samelevel);
-	Cvar_RegisterVariable (&noexit);
-	Cvar_RegisterVariable (&campaign);
-	Cvar_RegisterVariable (&horde);
-	Cvar_SetCallback (&noexit, Host_Callback_Notify);
-	Cvar_RegisterVariable (&skill);
-	Cvar_RegisterVariable (&cl_titlestats);
-	Cvar_RegisterVariable (&startmap);
-	Cvar_RegisterVariable (&coop);
-	Cvar_RegisterVariable (&deathmatch);
-	Cvar_RegisterVariable (&randomclass);
-
-	Cvar_RegisterVariable (&pausable);
-
-	Cvar_RegisterVariable (&temp1);
-
-	Host_FindMaxClients ();
+	Host_InitRules ();
 }
 
 /*
