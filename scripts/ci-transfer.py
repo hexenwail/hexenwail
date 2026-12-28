@@ -101,12 +101,15 @@ def parse(lines, labels):
                     phase.result = 'miss + built'
                     if module == 'hexenwail':
                         phase.result += f'; {audio}'
+                        # Subsequent verification builds are not the package.
+                        break
                 module = None
             elif module == 'hexenwail':
-                if re.match(r'\s*Compiling (symphonia|riff) ', text):
-                    audio = 'audio deps rebuilt'
-                elif re.match(r'\s*Compiling engine-audio ', text) and audio != 'audio deps rebuilt':
-                    audio = 'no symphonia/riff rebuild'
+                if match := re.match(r'\s*Compiling ([\w-]+) v\d', text):
+                    if match[1] not in ('engine-rs', 'engine-audio'):
+                        audio = 'audio deps rebuilt'
+                    elif match[1] == 'engine-audio' and audio != 'audio deps rebuilt':
+                        audio = 'registry crates reused'
     return phases
 
 

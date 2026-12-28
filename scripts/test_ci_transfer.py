@@ -56,12 +56,13 @@ class Transfers(unittest.TestCase):
                       'Building module rust-deps in /tmp', '   Compiling symphonia v0.5.5',
                       'Committing stage build-rust-deps to cache',
                       'Building module hexenwail in /tmp', '   Compiling engine-audio v0.1.0',
-                      'Committing stage build-hexenwail to cache', 'Cache Size: ~98 MB (102760448 B)')
+                      'Committing stage build-hexenwail to cache', 'Cache Size: ~98 MB (102760448 B)',
+                      'Cache hit for rust-deps, skipping build')
         self.assertIn('|discarded|992,125,450|1.000|3.578|', text)
         self.assertIn('|hit|101,233,141|1.000|3.000|', text)
         self.assertIn('|FluidSynth|hit|—|—|—|', text)
         self.assertIn('|Rust dependencies|miss + built|—|—|2.000|', text)
-        self.assertIn('|Engine module|miss + built; no symphonia/riff rebuild|', text)
+        self.assertIn('|Engine module|miss + built; registry crates reused|', text)
         self.assertNotIn('102,760,448', text)
 
     def test_cargo_rebuild_despite_module_hit(self):

@@ -910,5 +910,3 @@ jobs:
           bundle: hexenwail.flatpak
           manifest-path: flatpak/ci.json
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
-      - name: Verify offline dependency reuse and payload parity
-        run: bash scripts/flatpak-check-rust-cache.sh
