@@ -21,29 +21,6 @@
  */
 #include "quake_sound.h"
 #define STREAM_ATTACHED			16
-typedef struct
-{
-	int	type;
-	int	entity;
-	int	tag;
-	int	flags;
-	int	skin;
-	struct qmodel_s *models[4];
-	vec3_t	source;
-	vec3_t	dest;
-	vec3_t	offset;
-	float	endTime;
-	float	lastTrailTime;
-	qboolean fixed_dest;	/* CL_CreateStream: never re-aimed by cl_truelightning */
-} stream_t;
-extern stream_t *CL_ReserveEffectStream (int effect, int tag, double now);
-extern int CL_InstallStream (int type, int ent, int flags, int tag, float duration,
-        int skin, qmodel_t *const models[4], const vec3_t source, const vec3_t dest,
-        const vec3_t origin, double now, int fixed);
-extern void CL_DrawStreams (byte *colormap, float aim);
-_Static_assert (sizeof(stream_t) == (sizeof(void *) == 8 ? 104 : 84) &&
-                offsetof(stream_t, source) == (sizeof(void *) == 8 ? 56 : 36), "Rust stream ABI");
-extern int StreamEntityCount;
 /* Quake's copy of sound/<name> under its private name, or NULL when no
  * Quake PAK is mounted or neither game has the file (hknight/hit.wav is
  * not in the shareware PAK). */
@@ -59,7 +36,6 @@ static sfx_t *CL_PrecacheQuakeTEntSound (const char *name)
 	q_snprintf (quake, sizeof(quake), "%s%s", QUAKE_SOUND_PREFIX, name);
 	return S_PrecacheSound (quake);
 }
-extern cvar_t cl_truelightning;
 extern sfx_t *cl_tent_sounds[12];
 extern const char *CL_TEntSample (size_t index);
 extern sfx_t *CL_TEntSound (int kind, int quake);
@@ -82,6 +58,7 @@ struct tent_effect {
 	int color, count;
 };
 extern int CL_DecodeTEnt (int wire, struct tent_effect *effect);
+extern int CL_TryWireStream (const struct tent_effect *effect);
 enum tent_action {
 	TENT_SKIP, TENT_IMPACT, TENT_BLAST, TENT_BLOB, TENT_BEAM,
 	TENT_STREAM, TENT_LAVA, TENT_TELEPORT, TENT_PULSE, TENT_UNKNOWN
@@ -139,20 +116,7 @@ void CL_ParseTEntType(int type)
 		                 0, 0.2, 0, models, e.pos, e.dest, NULL);
 		return;
 	case TENT_STREAM:
-		/* Consume both endpoints before rejecting a signed entity number. */
-		if (e.entity < 0 || e.entity >= MAX_EDICTS)
-		{
-			Con_DPrintf ("ParseStream: entity %d out of range\n", e.entity);
-			return;
-		}
-		for (int i = 0; i < 4; i++)
-			if (e.models[i])
-				models[i] = Mod_ForName (e.models[i], true);
-		if (!models[0])
-			Sys_Error ("ParseStream: bad type");
-		if (CL_InstallStream (e.kind, e.entity, e.flags, e.flags & 15, e.duration, e.skin, models,
-		                      e.pos, e.dest, cl_entities[e.entity].origin, cl.time, false) < 0)
-			Con_Printf ("stream list overflow\n");
+		Host_Propagate (CL_TryWireStream (&e));
 		return;
 	case TENT_LAVA:
 		R_LavaSplash (e.pos);
@@ -190,55 +154,4 @@ void CL_ParseTEntType(int type)
 	sound = CL_TEntSound (e.kind, e.quake);
 	if (sound)
 		S_StartSound (-1, 0, sound, e.pos, 1, 1);
-}
-
-/* A stream built by the caller rather than read off the wire: HexenWorld's
- * temp entities (cl_hw_tent_fx.inc) make ice storms, hammer and chain
- * lightning, sunstaff beams and cube beams this way, as the original HW
- * client's CreateStream did.  The caller supplies the models, so a missing
- * one costs this stream and never reaches Sys_Error; a model slot the
- * renderer below will draw must be filled, or the stream is refused.
- * fixed_dest is set because these endpoints are the effect's own geometry:
- * cl_truelightning re-aiming a lightning-hammer bolt at the crosshair would
- * be wrong.  attach_origin, for STREAM_ATTACHED, is where the caller has
- * just resolved ent to be: cl_entities[ent] is not updated until
- * CL_RelinkEntities, so for an entity new in this very packet it still
- * holds zero or a stale position, and the offset taken from it would throw
- * the beam's start across the map.  NULL falls back to cl_entities, as
- * the network reader does.  Returns false when nothing was created. */
-qboolean CL_CreateStream (int type, int ent, int flags, int tag, float duration,
-		int skin, qmodel_t *const models[4],
-		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
-{
-	int result;
-
-	if (ent < 0 || ent >= MAX_EDICTS)
-		return false;
-	result = CL_InstallStream (type, ent, flags, tag, duration, skin, models,
-	                           source, dest, attach_origin ? attach_origin : cl_entities[ent].origin,
-	                           cl.time, true);
-	if (result < 0)
-		Con_Printf ("stream list overflow\n");
-	return result > 0;
-}
-
-void CL_CreateEffectStream (int effect, int tag,
-		const vec3_t source, const vec3_t dest)
-{
-	stream_t *stream;
-
-	stream = CL_ReserveEffectStream (effect, tag, cl.time);
-	if (!stream)
-		return;
-	stream->models[0] = Mod_ForName ("models/stchain.mdl", true);
-	stream->endTime = cl.time + 0.1;
-	VectorCopy (source, stream->source);
-	VectorCopy (dest, stream->dest);
-}
-
-void CL_UpdateTEnts(void)
-{
-	/* Report the previous pass even if it stopped on a full entity list. */
-	dev_stats.streams = StreamEntityCount;
-	CL_DrawStreams (vid.colormap, cl_truelightning.value);
 }

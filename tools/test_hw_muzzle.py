@@ -3014,7 +3014,7 @@ def source_checks(s):
         if "_ if cl.effects[idx as usize].kind == 40 =>" not in ef or "CL_Muzzle_NewEffect(idx, &raw mut EFFECT_ENTITIES[slot as usize]);" not in ef:
             errs.append("only single-player bone shards use the local effect hook")
         if "_ if hw != 0 => CL_Muzzle_NewHWEffect(idx)," not in ef:
-            errs.append("cl_effect.rs: CL_BeginEffect must hand a started HexenWorld effect to CL_Muzzle_NewHWEffect")
+            errs.append("cl_effect.rs: begin_effect must hand a started HexenWorld effect to CL_Muzzle_NewHWEffect")
         if ef.count("CL_Muzzle_HWEffectMoved(idx, ent);") != 3:
             errs.append("cl_effect.rs: turns, drill and bolt updates must each drop a slide the server moves")
         hwb = cm[cm.index("if HWCL_Active() != 0 {"):cm.index("return Ok(present(true)?);")]

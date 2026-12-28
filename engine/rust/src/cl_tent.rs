@@ -76,7 +76,7 @@ pub unsafe extern "C" fn CL_TEntSound(kind: i32, quake: i32) -> Sound {
 #[repr(C)]
 #[derive(Default)]
 pub struct Effect {
-    models: [Text; 4],
+    pub(crate) models: [Text; 4],
     script: Text,
     pub pos: [f32; 3],
     pub dest: [f32; 3],

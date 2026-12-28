@@ -446,6 +446,9 @@ static mut CENTER: [c_char; 1024] = [0; 1024];
 pub(crate) unsafe fn renderer_colormap() -> *mut u8 { *H2_ParseRenderer.colors }
 
 unsafe fn js() -> bool { cl_protocol == RAVEN_112 && *F.js != 0 }
+#[cfg(feature = "engine_storage")]
+pub(crate) unsafe fn effect_protocol() -> (i32, i32) { (cl_protocol, js() as i32) }
+
 const SERVICES: [&CStr; 59] = [
     c"svc_bad", c"svc_nop", c"svc_disconnect", c"svc_updatestat",
     c"svc_version", c"svc_setview", c"svc_sound", c"svc_time",

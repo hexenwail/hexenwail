@@ -14,8 +14,7 @@ const ATTACHED: i32 = 16;
 const SUNSTAFF1: i32 = 26;
 const SUNSTAFF2: i32 = 27;
 
-#[repr(C)]
-pub struct Stream {
+struct Stream {
     kind: i32,
     entity: i32,
     tag: i32,
@@ -58,10 +57,9 @@ fn reserve(pool: &mut Pool, entity: i32, tag: i32, now: f64) -> Option<&mut Stre
     free.map(|i| &mut pool[i])
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn CL_ReserveEffectStream(effect: i32, tag: i32, now: f64) -> *mut Stream {
+unsafe fn reserve_effect(effect: i32, tag: i32, now: f64) -> *mut Stream {
     // Negative keys don't collide with network entities. Resolve the model
-    // only after a slot exists, outside Rust: Mod_ForName can abort.
+    // only after a slot exists.
     let entity = -effect - 1;
     let Some(slot) = reserve(&mut *(&raw mut STREAMS), entity, tag, now) else {
         return ptr::null_mut();
@@ -73,10 +71,27 @@ pub unsafe extern "C" fn CL_ReserveEffectStream(effect: i32, tag: i32, now: f64)
     slot
 }
 
-// The caller validates the entity before resolving the attachment point.
-// 0: missing required model, -1: full (report once in C), 1: installed.
-#[no_mangle]
-pub unsafe extern "C" fn CL_InstallStream(
+#[cfg(feature = "engine_storage")]
+pub(crate) unsafe fn effect_stream(
+    effect: i32,
+    tag: i32,
+    now: f64,
+    source: Vec3,
+    dest: Vec3,
+) -> crate::vm_callback::VmResult<()> {
+    let slot = reserve_effect(effect, tag, now);
+    if !slot.is_null() {
+        let model = crate::cl_effect::required_model(c"models/stchain.mdl".as_ptr())?;
+        (*slot).models[0] = model;
+        (*slot).end = (now + 0.1) as f32;
+        (*slot).source = source;
+        (*slot).dest = dest;
+    }
+    Ok(())
+}
+
+// 0: missing required model, -1: full, 1: installed.
+unsafe fn install_stream(
     kind: i32,
     entity: i32,
     flags: i32,
@@ -197,6 +212,88 @@ mod draw {
     use super::*;
     use crate::cl_storage::{cl, cl_entities, cl_numvisedicts, cl_visedicts, RenderEntity};
 
+    fn valid(entity: i32) -> bool {
+        (entity as usize) < crate::server_client_h2::map::MAX_EDICTS as usize
+    }
+
+    extern "C" {
+        fn CON_Printf(flags: u32, fmt: *const core::ffi::c_char, ...);
+    }
+
+    unsafe fn installed(result: i32) -> i32 {
+        if result < 0 {
+            CON_Printf(0, c"stream list overflow\n".as_ptr());
+        }
+        (result > 0) as i32
+    }
+
+    // Caller-built beams keep their own endpoint even with truelightning.
+    // A freshly decoded owner may not have been relinked this packet yet.
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_CreateStream(
+        kind: i32,
+        entity: i32,
+        flags: i32,
+        tag: i32,
+        duration: f32,
+        skin: i32,
+        models: *const Models,
+        source: *const Vec3,
+        dest: *const Vec3,
+        attach: *const Vec3,
+    ) -> i32 {
+        if !valid(entity) {
+            return 0;
+        }
+        let origin = if attach.is_null() {
+            &raw const cl_entities[entity as usize].origin
+        } else {
+            attach
+        };
+        installed(install_stream(
+            kind, entity, flags, tag, duration, skin, models, source, dest, origin, cl.time, 1,
+        ))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_TryWireStream(e: &crate::cl_tent::Effect) -> i32 {
+        extern "C" {
+            fn Sys_Error(fmt: *const core::ffi::c_char, ...) -> !;
+        }
+        // Both endpoints have already been consumed, even on rejection.
+        if !valid(e.entity) {
+            CON_Printf(2, c"ParseStream: entity %d out of range\n".as_ptr(), e.entity);
+            return 0;
+        }
+        let mut models = [ptr::null_mut(); 4];
+        for (slot, name) in models.iter_mut().zip(e.models) {
+            if !name.is_null() {
+                let Ok(model) = crate::cl_effect::required_model(name) else {
+                    return 1;
+                };
+                *slot = model;
+            }
+        }
+        if models[0].is_null() {
+            Sys_Error(c"ParseStream: bad type".as_ptr());
+        }
+        installed(install_stream(
+            e.kind,
+            e.entity,
+            e.flags,
+            e.flags & 15,
+            e.duration,
+            e.skin,
+            &models,
+            &e.pos,
+            &e.dest,
+            &raw const cl_entities[e.entity as usize].origin,
+            cl.time,
+            0,
+        ));
+        0
+    }
+
     const ABSOLUTE: i32 = 7;
     const TRANSLUCENT: i32 = 128;
     const ICE: i32 = 30;
@@ -213,8 +310,7 @@ mod draw {
     }
 
     static mut STREAM_ENTITIES: [RenderEntity; 128] = unsafe { zeroed() };
-    #[no_mangle]
-    static mut StreamEntityCount: i32 = 0;
+    static mut STREAM_ENTITY_COUNT: i32 = 0;
     static mut ORIENTATION: [Orientation; 32] = unsafe { zeroed() };
     #[cfg(feature = "cl_demo")]
     pub(crate) const REWIND: [crate::cl_demo::Region; 3] = {
@@ -222,7 +318,7 @@ mod draw {
         [
             region(&raw mut STREAMS),
             region(&raw mut STREAM_ENTITIES),
-            region(&raw mut StreamEntityCount),
+            region(&raw mut STREAM_ENTITY_COUNT),
         ]
     };
 
@@ -235,7 +331,7 @@ mod draw {
         angles: Vec3,
     ) -> Option<*mut RenderEntity> {
         let visible = (&mut *(&raw mut cl_visedicts)).get_mut(cl_numvisedicts as usize)?;
-        let e = (&mut *(&raw mut STREAM_ENTITIES)).get_mut(StreamEntityCount as usize)?;
+        let e = (&mut *(&raw mut STREAM_ENTITIES)).get_mut(STREAM_ENTITY_COUNT as usize)?;
         ptr::write_bytes(e, 0, 1);
         e.model = model;
         e.colormap = colormap;
@@ -245,7 +341,7 @@ mod draw {
         e.absolute_light = 128;
         *visible = e;
         cl_numvisedicts += 1;
-        StreamEntityCount += 1;
+        STREAM_ENTITY_COUNT += 1;
         Some(e)
     }
 
@@ -339,9 +435,13 @@ mod draw {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_DrawStreams(map: *mut u8, aim: f32) {
+    pub unsafe extern "C" fn CL_UpdateTEnts() {
+        // Report the previous pass, even if the entity list filled up.
+        crate::host_stats::dev_stats[5] = STREAM_ENTITY_COUNT;
+        let map = crate::cl_parse_h2::renderer_colormap();
+        let aim = crate::cl_init::cl_truelightning.value;
         let now = cl.time;
-        StreamEntityCount = 0;
+        STREAM_ENTITY_COUNT = 0;
         for (i, s) in (&mut *(&raw mut STREAMS)).iter_mut().enumerate() {
             if s.models[0].is_null() {
                 break;
@@ -386,7 +486,7 @@ mod tests {
             let start = [10.0, 3.0, 6.0];
             let target = [1.0, 2.0, 9.0];
             let install = |ent, kind, now, models: &Models| {
-                CL_InstallStream(
+                install_stream(
                     kind, ent, ATTACHED, 0, 1.0, 0, models, &start, &target, &target, now, 1,
                 )
             };
@@ -405,8 +505,8 @@ mod tests {
                 assert_eq!(install(ent, SUNSTAFF2, 2.0, &models), 1);
             }
             assert_eq!(install(33, SUNSTAFF2, 3.0, &models), -1);
-            assert!(CL_ReserveEffectStream(0, 0, 3.0).is_null());
-            let effect = CL_ReserveEffectStream(0, 0, 3.01);
+            assert!(reserve_effect(0, 0, 3.0).is_null());
+            let effect = reserve_effect(0, 0, 3.01);
             assert_eq!(effect, &raw mut STREAMS[0]);
             assert_eq!((*effect).entity, -1);
             assert_eq!((*effect).flags, 0);

@@ -31,9 +31,13 @@ fn release(used: &mut Slots, index: i32) {
 pub(crate) use live::REWIND;
 
 #[cfg(feature = "engine_storage")]
+pub(crate) use live::required_model;
+
+#[cfg(feature = "engine_storage")]
 mod live {
     use super::*;
     use crate::cl_storage::{cl, cl_numvisedicts, cl_visedicts, RenderEntity};
+    use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
 
     static mut EFFECT_ENTITIES: [RenderEntity; 256] = unsafe { zeroed() };
@@ -174,19 +178,24 @@ mod live {
         fn CL_Muzzle_NewHWEffect(idx: i32);
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_MultiHWEffect(origin: &Vec3, velocity: &Vec3, slots: &[i32; 3]) {
+    crate::vm_export!(
+        CL_MultiHWEffect,
+        CL_TryMultiHWEffect,
+        multi_effect(origin: &Vec3, velocity: &Vec3, slots: &[i32; 3])
+    );
+    unsafe fn multi_effect(origin: &Vec3, velocity: &Vec3, slots: &[i32; 3]) -> VmResult<()> {
         let map = crate::cl_parse_h2::renderer_colormap();
         for &idx in slots {
             start_effect(idx, 72);
             let m = &mut cl.effects[idx as usize].data.missile;
             m.origin = *origin;
             m.velocity = *velocity;
-            if init_effect(idx, 1, 0.0, map) == 0 {
+            if !init_effect(idx, 1, 0.0, map)? {
                 free(idx as usize);
             }
         }
         R_ParticleExplosion(origin);
+        Ok(())
     }
 
     #[no_mangle]
@@ -534,23 +543,44 @@ mod live {
         }
     }
 
-    // Invalid types are reported by the C host after this frame returns.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_BeginEffect(
-        override_type: i32,
-        hw: i32,
-        protocol: i32,
-        js: i32,
-        map: *mut u8,
-    ) -> i32 {
+    // Model loading can abort the host. Keep the recovery point in C and
+    // stop packet or frame work before issuing another draw or wire read.
+    pub(crate) unsafe fn required_model(name: *const core::ffi::c_char) -> VmResult<*mut u8> {
+        extern "C" {
+            fn Host_TryRequiredModel(name: *const core::ffi::c_char, out: *mut *mut u8) -> i32;
+        }
+        let mut model = ptr::null_mut();
+        crate::vm_callback::status(Host_TryRequiredModel(name, &mut model))?;
+        Ok(model)
+    }
+
+    crate::vm_export!(CL_ParseEffect, CL_TryParseEffect, parse_effect());
+    crate::vm_export!(
+        CL_ParseHWEffect,
+        CL_TryParseHWEffect,
+        parse_hw_effect(kind: i32)
+    );
+
+    unsafe fn parse_effect() -> VmResult<()> {
+        begin_effect(-1, 0)
+    }
+    unsafe fn parse_hw_effect(kind: i32) -> VmResult<()> {
+        begin_effect(kind, 1)
+    }
+
+    unsafe fn begin_effect(override_type: i32, hw: i32) -> VmResult<()> {
+        let (protocol, js) = crate::cl_parse_h2::effect_protocol();
+        let map = crate::cl_parse_h2::renderer_colormap();
         let mut skin = 0.0;
         let idx = read_effect(override_type, hw, protocol, js, &mut skin);
         if idx < 0 {
-            return 0;
+            return Ok(());
         }
-        match init_effect(idx, hw, skin, map) {
-            -1 => return -1,
-            0 => free(idx as usize),
+        if !(1..=75).contains(&cl.effects[idx as usize].kind) {
+            return crate::vm_callback::host_error(c"CL_ParseEffectInternal: bad type".as_ptr());
+        }
+        match init_effect(idx, hw, skin, map)? {
+            false => free(idx as usize),
             _ if hw != 0 => CL_Muzzle_NewHWEffect(idx),
             _ if cl.effects[idx as usize].kind == 40 => {
                 // Only a local bone shard starts at the hand; shrapnel starts at impact.
@@ -559,13 +589,12 @@ mod live {
             }
             _ => (),
         }
-        0
+        Ok(())
     }
 
-    unsafe fn init_effect(index: i32, hw: i32, skin: f32, map: *mut u8) -> i32 {
+    unsafe fn init_effect(index: i32, hw: i32, skin: f32, map: *mut u8) -> VmResult<bool> {
         extern "C" {
             fn rand() -> i32;
-            fn CL_PuffVelocity(i: i32, velocity: &mut Vec3);
         }
         let e = &mut cl.effects[index as usize];
         let kind = e.kind;
@@ -584,14 +613,14 @@ mod live {
                 }
                 *slot = new_entity(map);
                 if *slot < 0 {
-                    return 0;
+                    return Ok(false);
                 }
                 let ent = &mut EFFECT_ENTITIES[*slot as usize];
                 ent.origin = origin;
                 if valid {
                     clear_impact(kind, &mut ent.origin);
                 }
-                ent.model = Mod_ForName(sprite_model(e, ent), 1);
+                ent.model = required_model(sprite_model(e, ent))?;
             }
             38 | 39 => {
                 let t = &mut e.data.teleporter;
@@ -600,17 +629,18 @@ mod live {
                 for i in 0..count {
                     let slot = new_entity(map);
                     if slot < 0 {
-                        return 0;
+                        return Ok(false);
                     }
                     t.entities[i] = slot;
                     let ent = &mut EFFECT_ENTITIES[slot as usize];
                     ent.origin = t.origin;
                     if kind == 38 {
-                        CL_PuffVelocity(i as i32, &mut t.velocity[i]);
-                        ent.model = Mod_ForName(c"models/telesmk2.spr".as_ptr(), 1);
+                        let (sin, cos) = sin_cos(i as f32 * 0.125, true);
+                        t.velocity[i] = [10.0 * cos, 10.0 * sin, 0.0];
+                        ent.model = required_model(c"models/telesmk2.spr".as_ptr())?;
                         ent.drawflags = 128;
                     } else {
-                        ent.model = Mod_ForName(c"models/teleport.mdl".as_ptr(), 1);
+                        ent.model = required_model(c"models/teleport.mdl".as_ptr())?;
                         ent.drawflags = 8 | 128;
                         ent.scale = 100;
                         ent.skin = crate::c_cast::cvt_c(skin);
@@ -627,7 +657,7 @@ mod live {
                 }
                 m.entity = new_entity(map);
                 if m.entity < 0 {
-                    return 0;
+                    return Ok(false);
                 }
                 let ent = &mut EFFECT_ENTITIES[m.entity as usize];
                 ent.origin = m.origin;
@@ -645,7 +675,7 @@ mod live {
                     72 => c"models/ravproj.mdl",
                     _ => c"models/scrbstp1.mdl",
                 };
-                ent.model = Mod_ForName(name.as_ptr(), 1);
+                ent.model = required_model(name.as_ptr())?;
             }
             55 => {
                 let c = &mut e.data.chunk;
@@ -664,7 +694,7 @@ mod live {
                 for slot in &mut s.entities[..n] {
                     *slot = new_entity(map);
                     if *slot < 0 {
-                        return 0;
+                        return Ok(false);
                     }
                 }
                 for (i, &slot) in s.entities[..n].iter().enumerate() {
@@ -672,14 +702,14 @@ mod live {
                     ent.origin = s.origin;
                     if i == 0 {
                         ent.angles = s.angle;
-                        ent.model = Mod_ForName(c"models/ball.mdl".as_ptr(), 1);
+                        ent.model = required_model(c"models/ball.mdl".as_ptr())?;
                     } else {
                         let name = if kind == 63 {
                             c"models/star.mdl"
                         } else {
                             c"models/glowball.mdl"
                         };
-                        ent.model = Mod_ForName(name.as_ptr(), 1);
+                        ent.model = required_model(name.as_ptr())?;
                         ent.drawflags = 7;
                         ent.absolute_light = 127;
                     }
@@ -692,17 +722,17 @@ mod live {
                 let (v, name) = read_volley(x, (kind == 65) as i32);
                 for i in 0..x.bolts {
                     let Some(ent) = read_bolt(x, &v, i, map).as_mut() else {
-                        return 0;
+                        return Ok(false);
                     };
                     ent.angles = orientation(x.vel[i as usize]);
-                    ent.model = Mod_ForName(name.as_ptr(), 1);
+                    ent.model = required_model(name.as_ptr())?;
                 }
             }
             66 | 69 | 70 => {
                 let c = &mut e.data.chain;
                 c.entity = new_entity(map);
                 if c.entity < 0 {
-                    return 0;
+                    return Ok(false);
                 }
                 let ent = &mut EFFECT_ENTITIES[c.entity as usize];
                 // The stationary tripmine sends its endpoint as velocity.
@@ -712,11 +742,11 @@ mod live {
                 } else {
                     c"models/twspike.mdl"
                 };
-                ent.model = Mod_ForName(name.as_ptr(), 1);
+                ent.model = required_model(name.as_ptr())?;
             }
-            _ => return -1,
+            _ => unreachable!(),
         }
-        1
+        Ok(true)
     }
 
     // Selection happens after successful allocation: an exhausted pool must
@@ -980,6 +1010,34 @@ mod live {
         );
     }
 
+    // The software renderer samples its 2048-entry table, while GL
+    // evaluates the rounded single-precision angle directly.
+    unsafe fn sin_cos(turns: f32, puff: bool) -> (f32, f32) {
+        let rad = (turns as f64 * core::f64::consts::TAU) as f32;
+        #[cfg(feature = "platform_web_soft")]
+        {
+            extern "C" {
+                static sincos_tab: [f32; 4096];
+            }
+            let phase = if puff {
+                turns as f64
+            } else {
+                rad as f64 / core::f64::consts::TAU
+            };
+            let i = ((phase * 2048.0) as usize & 2047) * 2;
+            (sincos_tab[i], sincos_tab[i + 1])
+        }
+        #[cfg(not(feature = "platform_web_soft"))]
+        {
+            extern "C" {
+                fn sinf(x: f32) -> f32;
+                fn cosf(x: f32) -> f32;
+            }
+            let _ = puff;
+            (sinf(rad), cosf(rad))
+        }
+    }
+
     unsafe fn orbit(e: &mut Effect, dt: f32) -> bool {
         let rider = e.kind == 18;
         let r = &mut e.data.rider;
@@ -994,23 +1052,7 @@ mod live {
         if !rider && (r.lifetime as f64) < cl.time {
             return false;
         }
-        let rad = (r.time as f64 * core::f64::consts::TAU) as f32;
-        #[cfg(feature = "platform_web_soft")]
-        let (sin, cos) = {
-            extern "C" {
-                static sincos_tab: [f32; 4096];
-            }
-            let i = ((rad as f64 / core::f64::consts::TAU * 2048.0) as usize & 2047) * 2;
-            (sincos_tab[i], sincos_tab[i + 1])
-        };
-        #[cfg(not(feature = "platform_web_soft"))]
-        let (sin, cos) = {
-            extern "C" {
-                fn sinf(x: f32) -> f32;
-                fn cosf(x: f32) -> f32;
-            }
-            (sinf(rad), cosf(rad))
-        };
+        let (sin, cos) = sin_cos(r.time, false);
         let mut pos = r.origin;
         pos[0] += sin * 30.0;
         pos[1] += cos * 30.0;
@@ -1069,9 +1111,6 @@ mod live {
     extern "C" {
         fn CL_Muzzle_EffectTrail(ent: *const RenderEntity, start: *mut Vec3, end: *mut Vec3)
             -> i32;
-        fn CL_SheepParticles(origin: *const Vec3);
-        fn CL_CreateEffectStream(index: i32, tag: i32, start: *const Vec3, end: *const Vec3);
-        fn Mod_ForName(name: *const core::ffi::c_char, crash: i32) -> *mut u8;
         fn Mod_PointInLeaf(point: *const Vec3, world: *mut u8) -> *const crate::brush_types::Leaf;
         fn R_RocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32);
         fn R_RunParticleEffect4(pos: *const Vec3, radius: f32, color: i32, kind: i32, count: i32);
@@ -1143,7 +1182,7 @@ mod live {
         }
     }
 
-    unsafe fn bolts(e: &mut Effect, dt: f32) {
+    unsafe fn bolts(e: &mut Effect, dt: f32) -> VmResult<()> {
         let x = &mut e.data.xbow;
         for i in 0..x.bolts.max(0) as usize {
             if x.ent[i] < 0 {
@@ -1153,7 +1192,19 @@ mod live {
             if x.active & (1 << i) != 0 {
                 advance(&mut ent.origin, dt, x.vel[i]);
                 if e.kind == 65 {
-                    CL_SheepParticles(&ent.origin);
+                    extern "C" {
+                        fn rand() -> i32;
+                    }
+                    // The original used two rand() arguments. Shipped Clang
+                    // targets evaluated color first and GCC evaluated count first.
+                    let (first, second) = (rand(), rand());
+                    let (color, count) =
+                        if cfg!(any(target_arch = "wasm32", target_vendor = "apple")) {
+                            (first, second)
+                        } else {
+                            (second, first)
+                        };
+                    R_RunParticleEffect4(&ent.origin, 7.0, 144 + color % 15, 6, 1 + count % 5);
                 }
             } else {
                 // Only five-bolt crossbows keep a stuck bolt and then explode it.
@@ -1162,7 +1213,7 @@ mod live {
                 }
                 if x.state[i] == 0 && x.gone[i] as f64 <= cl.time {
                     x.state[i] = 1;
-                    ent.model = Mod_ForName(c"models/xbowexpl.spr".as_ptr(), 1);
+                    ent.model = required_model(c"models/xbowexpl.spr".as_ptr())?;
                     ent.frame = 0;
                     x.gone[i] = (cl.time + FRAME * 2.0) as f32;
                 }
@@ -1180,6 +1231,7 @@ mod live {
             }
             link_entity(ent);
         }
+        Ok(())
     }
 
     unsafe fn owner_origin(owner: i32) -> Option<Vec3> {
@@ -1210,7 +1262,7 @@ mod live {
         b.count > 0
     }
 
-    unsafe fn chain(index: usize, e: &mut Effect, dt: f32) {
+    unsafe fn chain(index: usize, e: &mut Effect, dt: f32) -> VmResult<()> {
         let c = &mut e.data.chain;
         let ent = &mut EFFECT_ENTITIES[c.entity as usize];
         let mut tag = 1;
@@ -1240,10 +1292,10 @@ mod live {
                         e.data.flash.origin = ent.origin;
                         e.data.flash.reverse = 0;
                         e.data.flash.time = 0.0;
-                        ent.model = Mod_ForName(c"models/redspt.spr".as_ptr(), 1);
+                        ent.model = required_model(c"models/redspt.spr".as_ptr())?;
                         ent.frame = 0;
                         ent.drawflags = 128;
-                        return;
+                        return Ok(());
                     }
                     c.state = 1;
                     ent.origin = pos;
@@ -1253,7 +1305,7 @@ mod live {
             }
         }
         link_entity(ent);
-        CL_CreateEffectStream(index as i32, tag, &c.origin, &ent.origin);
+        crate::cl_stream::effect_stream(index as i32, tag, cl.time, c.origin, ent.origin)
     }
 
     fn debris_model(material: u8, roll: f64) -> &'static core::ffi::CStr {
@@ -1356,7 +1408,7 @@ mod live {
         }
     }
 
-    unsafe fn start_chunks(c: &mut Chunk, map: *mut u8) -> i32 {
+    unsafe fn start_chunks(c: &mut Chunk, map: *mut u8) -> VmResult<bool> {
         extern "C" {
             fn rand() -> i32;
         }
@@ -1369,7 +1421,7 @@ mod live {
         for i in 0..requested as usize {
             let slot = new_entity(map);
             if slot < 0 {
-                return 0;
+                return Ok(false);
             }
             c.entities[i] = slot;
             c.count += 1;
@@ -1385,7 +1437,7 @@ mod live {
             ent.angles = core::array::from_fn(|_| (rand() % 360) as f32);
             ent.scale = (c.scale + (rand() % 40) as f32) as i32;
             let roll = ((rand() % 100) as f64 * 0.01) as f32;
-            ent.model = Mod_ForName(debris_model(c.material, roll as f64).as_ptr(), 1);
+            ent.model = required_model(debris_model(c.material, roll as f64).as_ptr())?;
             match c.material {
                 9 | 24 => ent.skin = 1,
                 16 | 19 => {
@@ -1404,7 +1456,7 @@ mod live {
         for spin in &mut c.angular {
             *spin = core::array::from_fn(|_| (rand() % 850 - 425) as f32);
         }
-        1
+        Ok(true)
     }
 
     unsafe fn chunks(e: &mut Effect, dt: f32) -> bool {
@@ -1441,15 +1493,15 @@ mod live {
         true
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_UpdateEffects() {
+    crate::vm_export!(CL_UpdateEffects, CL_TryUpdateEffects, update_effects());
+    unsafe fn update_effects() -> VmResult<()> {
         extern "C" {
             static mut gl_missile_glows: crate::cvar::CvarC;
             static host_frametime: f64;
         }
         let dt = host_frametime as f32;
         if crate::client_static::cls.state == 1 || dt <= 0.0 {
-            return;
+            return Ok(());
         }
         let glows = gl_missile_glows.integer;
         // Snapshot one word at a time. Updates can release slots, and both
@@ -1481,8 +1533,8 @@ mod live {
                         }
                     }
                     63 | 64 => star(effect, dt),
-                    65 | 71 => bolts(effect, dt),
-                    66 | 69 | 70 => chain(index, effect, dt),
+                    65 | 71 => bolts(effect, dt)?,
+                    66 | 69 | 70 => chain(index, effect, dt)?,
                     74 => {
                         if !bubbles(effect, dt) {
                             free(index);
@@ -1497,6 +1549,7 @@ mod live {
                 }
             }
         }
+        Ok(())
     }
 
     unsafe fn missiles(effect: &Effect) -> &[i32] {
