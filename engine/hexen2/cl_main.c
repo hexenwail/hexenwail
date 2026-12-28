@@ -346,67 +346,14 @@ void CL_EstablishConnection (const char *host)
 								// the "Connection accepted" msg..
 }
 
-/*
-=====================
-CL_SignonReply
-
-An svc_signonnum has been received, perform a client side setup
-=====================
-*/
+/* Finalization may abort the host frame; keep it outside the Rust call. */
+extern int CL_QueueSignon (int statics);
 void CL_SignonReply (void)
 {
-	char	str[8192];
-	/* Single player signs on over loopback too, and a demo has no server.
-	 * The plaque names these stages for a remote join; locally it gets
-	 * neutral words, not "Signon n/4". */
-	qboolean	local = cls.demoplayback || NET_IsLocalConnection (cls.netcon);
-
-	Con_DPrintf ("%s: %i\n", __thisfunc__, cls.signon);
-
-	switch (cls.signon)
+	if (CL_QueueSignon (cl.num_statics))
 	{
-	case 1:
-		MSG_WriteByte (&cls.message, clc_stringcmd);
-		/* Older servers ignore prespawn arguments. No wire format change. */
-		MSG_WriteString (&cls.message, "prespawn printcmds");
-		SCR_SetLoadingStatus (local ? "Spawning" : "Signon 1/4: receiving entities");
-		break;
-
-	case 2:
-		/* Everything the signon list carried has arrived by now: the
-		 * server appends svc_signonnum 2 after the last buffer.  Pair
-		 * this with the server's "Signon: %d bytes in %d/%d buffers"
-		 * line -- together they say whether a client actually received
-		 * what was built for it, which is the one question a signon
-		 * report cannot otherwise answer.  uhexen2-z5wt. */
-		Con_DPrintf ("Signon received: %d static entities\n", cl.num_statics);
-
-		MSG_WriteByte (&cls.message, clc_stringcmd);
-		MSG_WriteString (&cls.message, va("name \"%s\"\n", cl_name.string));
-
-		MSG_WriteByte (&cls.message, clc_stringcmd);
-		MSG_WriteString (&cls.message, va("playerclass %i\n", cl_playerclass.integer));
-
-		MSG_WriteByte (&cls.message, clc_stringcmd);
-		MSG_WriteString (&cls.message, va("color %i %i\n", cl_color.integer >> 4, cl_color.integer & 15));
-
-		MSG_WriteByte (&cls.message, clc_stringcmd);
-		q_snprintf (str, sizeof(str), "spawn %s", cls.spawnparms);
-		MSG_WriteString (&cls.message, str);
-		SCR_SetLoadingStatus (local ? "Spawning" : "Signon 2/4: spawning");
-		break;
-
-	case 3:
-		MSG_WriteByte (&cls.message, clc_stringcmd);
-		MSG_WriteString (&cls.message, "begin");
-		SCR_SetLoadingStatus (local ? "Entering game" : "Signon 3/4: entering game");
-		Cache_Report ();		// print remaining memory
-		break;
-
-	case 4:
 		SCR_EndLoadingPlaque ();	// allow normal screen updates
 		CL_LoadCSProgs ();
-		break;
 	}
 }
 

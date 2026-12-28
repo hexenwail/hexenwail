@@ -39,6 +39,50 @@ extern "C" {
     fn strpbrk(text: *const c_char, set: *const c_char) -> *mut c_char;
 }
 
+// A signon runs over loopback even in single player. Only remote joins
+// advertise the protocol stages on the loading plaque.
+#[no_mangle]
+pub unsafe extern "C" fn CL_QueueSignon(statics: i32) -> i32 {
+    extern "C" {
+        static mut cl_name: CvarC;
+        static mut cl_color: CvarC;
+        static mut cl_playerclass: CvarC;
+        fn va(fmt: *const c_char, ...) -> *mut c_char;
+    }
+    let local = cls.demoplayback != 0 || crate::net_dispatch_h2::NET_IsLocalConnection(cls.netcon.cast()) != 0;
+    let command = |text| {
+        let message = &raw mut cls.message;
+        crate::msg_io::MSG_WriteByte(message, 4); // clc_stringcmd
+        crate::msg_io::MSG_WriteString(message, text);
+    };
+    CON_Printf(PRINT_DEVEL, c"CL_SignonReply: %i\n".as_ptr(), cls.signon);
+    match cls.signon {
+        1 => {
+            command(c"prespawn printcmds".as_ptr());
+            SCR_SetLoadingStatus(if local { c"Spawning" } else { c"Signon 1/4: receiving entities" }.as_ptr());
+        }
+        2 => {
+            // The server appends stage 2 after the last signon buffer.
+            CON_Printf(PRINT_DEVEL, c"Signon received: %d static entities\n".as_ptr(), statics);
+            command(va(c"name \"%s\"\n".as_ptr(), cl_name.string));
+            command(va(c"playerclass %i\n".as_ptr(), cl_playerclass.integer));
+            command(va(c"color %i %i\n".as_ptr(), cl_color.integer >> 4, cl_color.integer & 15));
+            command(c"spawn ".as_ptr());
+            crate::sizebuf::SZ_Print(&raw mut cls.message, (&raw const cls.spawnparms).cast());
+            SCR_SetLoadingStatus(if local { c"Spawning" } else { c"Signon 2/4: spawning" }.as_ptr());
+        }
+        3 => {
+            command(c"begin".as_ptr());
+            SCR_SetLoadingStatus(if local { c"Entering game" } else { c"Signon 3/4: entering game" }.as_ptr());
+            crate::zone::Cache_Report();
+        }
+        4 => return 1,
+        _ => (),
+    }
+    0
+}
+
+
 pub(crate) unsafe fn init_forwarding() {
     Cmd_AddCommand(c"cmd".as_ptr(), Some(cmd));
 }
