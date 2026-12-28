@@ -170,6 +170,9 @@ modules:
   - name: hexenwail
     buildsystem: cmake-ninja
     subdir: engine
+    # Keep parallel Cargo target trees outside engine/rust, where Cargo
+    # scans for build-script inputs. post-install runs in engine/_flatpak_build.
+    builddir: true
     build-options:
       # The rust-stable extension mounts here (see sdk-extensions above).
       # The checked-in Flatpak sources mirror engine/rust/audio/Cargo.lock.
@@ -207,11 +210,11 @@ modules:
             exit 1
           }
         done
-      - install -Dm755 ../flatpak/hexenwail.sh /app/bin/hexenwail.sh
+      - install -Dm755 ../../flatpak/hexenwail.sh /app/bin/hexenwail.sh
       # Demo fetch helper, offered by hexenwail.sh when no game data is
       # present.  A downloader, not game content -- nothing Raven owns is in
       # this bundle, and none of it could be (uhexen2-3vmk).  uhexen2-49ep.
-      - install -Dm755 ../scripts/get_demo.sh /app/bin/get_demo.sh
-      - install -Dm644 ../flatpak/io.github.hexenwail.hexenwail.desktop /app/share/applications/io.github.hexenwail.hexenwail.desktop
-      - install -Dm644 ../flatpak/io.github.hexenwail.hexenwail.metainfo.xml /app/share/metainfo/io.github.hexenwail.hexenwail.metainfo.xml
-      - install -Dm644 ../engine/resource/hexenwail-256.png /app/share/icons/hicolor/256x256/apps/io.github.hexenwail.hexenwail.png
+      - install -Dm755 ../../scripts/get_demo.sh /app/bin/get_demo.sh
+      - install -Dm644 ../../flatpak/io.github.hexenwail.hexenwail.desktop /app/share/applications/io.github.hexenwail.hexenwail.desktop
+      - install -Dm644 ../../flatpak/io.github.hexenwail.hexenwail.metainfo.xml /app/share/metainfo/io.github.hexenwail.hexenwail.metainfo.xml
+      - install -Dm644 ../../engine/resource/hexenwail-256.png /app/share/icons/hicolor/256x256/apps/io.github.hexenwail.hexenwail.png
