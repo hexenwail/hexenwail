@@ -11,12 +11,6 @@ mkdir -p "$OUT"
 rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -O \
     "$engine/rust/src/host_kill.rs" -o "$OUT/kill.o"
 
-{
-	echo '#ifndef SERVERONLY'
-	sed -n '/^static int strdiff (/,/^}/p; /^void Host_Create_f (/,/^}/p' "$engine/hexen2/host_cmd.c"
-	echo '#endif'
-} > "$OUT/vm_host_commands.inc"
-
 build() {
     local arm=$1 host=$2
     shift 2

@@ -92,6 +92,10 @@ int Host_TryConnect (const char *name)
 {
 	HOST_CALLBACK (CL_EstablishConnection (name));
 }
+int Host_TryAllocEdict (edict_t **out)
+{
+	HOST_CALLBACK (*out = ED_Alloc ());
+}
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on

@@ -18,7 +18,7 @@ fn main() {
     fs::write(out.join("callbacks.rs"), modules).unwrap();
     for file in ["../src/lib.rs", "tests/build_native.sh", "tests/native.c", "tests/vm_commands.inc",
                  "../vm_disposition.h", "../pr_boundary/tests/disposition.c",
-                 "../../../scripts/build-vm-disposition.sh", "../../hexen2/host_cmd.c",
+                 "../../../scripts/build-vm-disposition.sh", "../src/host_create.rs",
                  "../src/host_kill.rs",
                  "../../hexen2/host.c", "../../hexen2/host_lifecycle.inc", "../src/host_fatal.rs",
                  "../../hexenworld/server/sv_main.c", "../../h2shared/common.c", "../../../common/qsnprint.c"] {
