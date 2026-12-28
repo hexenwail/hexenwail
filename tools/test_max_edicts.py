@@ -29,8 +29,8 @@ if not m:
 
 rs = read("engine/rust/src/sv_main_sound.rs")
 fits = re.search(r"unsafe fn sound_entity_fits\(ent: c_int, large: &mut bool\) -> bool \{(.*?)\n\}", rs, re.S)
-if not fits or "*large = ent >= sf().snd_max_packed_entity;" not in fits.group(1) \
-        or "!*large || protocol() >= sf().protocol_hexenwail_1" not in fits.group(1):
+if not fits or "*large = ent >= SND_MAX_PACKED_ENTITY;" not in fits.group(1) \
+        or "!*large || sv_protocol >= PROTOCOL_HEXENWAIL_1" not in fits.group(1):
     errors.append("sv_main_sound.rs: sound_entity_fits must allow large entities on protocol 100 only")
 for fn in ("SvMain_TryStartSound", "SV_StopSound", "SV_UpdateSoundPos"):
     body = re.search(r'pub unsafe extern "C" fn %s\(.*?\n\}' % fn, rs, re.S)

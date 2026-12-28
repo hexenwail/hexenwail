@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Check an installed Nix engine output against the #1741 release baseline."""
+"""Check stripped release binaries against their reviewed per-target baselines."""
 import argparse
 from pathlib import Path
 
 
 # Use the actual stripped binaries, not launchers, game data, symbols or DLLs.
-# Leave 5% headroom for the remaining platform ports; review growth beyond
-# that against #61 before rebasing any individual target.
+# Keep #1741 for dedicated servers. Clients moved to the #1789 release
+# builds when audio began linking Rust std and Symphonia into the executable
+# (WASM: CI emsdk, not nixpkgs). Keep the same 5% gate for subsequent growth.
 BASELINES = {
-    'nixos': ('bin/hexenwail', 6920832),
-    'gles': ('bin/hexenwail', 4546416),
+    'nixos': ('bin/hexenwail', 9900904),
+    'gles': ('bin/hexenwail', 7521464),
     'h2ded': ('bin/h2ded', 1462784),
     'hwsv': ('bin/hwsv', 1289424),
-    'win64': ('bin/hexenwail.exe', 15486604),
+    'win64': ('bin/hexenwail.exe', 17007081),
     'h2ded-win64': ('bin/h2ded.exe', 1430085),
-    'wasm': ('hexenwail.wasm', 3409595),
+    'wasm': ('hexenwail.wasm', 3862419),
 }
 
 

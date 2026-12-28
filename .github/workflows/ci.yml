@@ -101,13 +101,12 @@ jobs:
       - name: Test compute reflection on real SPIR-V
         run: nix develop -c python3 tools/test_rg_compute_reflect.py
 
-      # Measure and publish before a size regression can hide other builds.
-      # GLES exercises the desktop GL ES tier (#150); neither server covers
-      # the other's H2W configuration.
-      - name: Build Linux, GLES and both dedicated servers
+      # The renderer runner builds and checks both clients. Do not race it
+      # for the same cold archives on a second runner.
+      - name: Build both dedicated servers
         id: native
         run: |
-          for target in nixos gles h2ded hwsv; do
+          for target in h2ded hwsv; do
             echo "::group::Build .#$target"
             python3 scripts/nix-ci.py build ".#$target" -o "result-$target"
             echo "::endgroup::"
@@ -119,19 +118,6 @@ jobs:
         with:
           aggregate: 'true'
           cachix-auth-token: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.CACHIX_AUTH_TOKEN || '' }}
-
-      # A crash on startup must fail even if some help text was printed.
-      # -k 5 because the engine ignores SIGTERM during shutdown, so a plain
-      # `timeout` can wait forever on a wedged process -- which, with no
-      # timeout-minutes on the job, is a six-hour run.
-      #
-      # -help exits before SDL and video initialization.
-      - name: Smoke test
-        run: |
-          set -euo pipefail
-          SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy \
-            timeout -k 5 10 nix run .#nixos -- -help > smoke.log 2>&1
-          head -20 smoke.log
 
       # Compiling hwsv does not prove it can reach main().  This runs it with
       # no game data and asserts it dies at the FS_Init gate with a diagnostic
@@ -395,11 +381,11 @@ jobs:
             \$(pkg-config --cflags sdl3) -lm"
           TMPDIR="${RUNNER_TEMP:-/tmp}" ./imgcheck4k
 
-      - name: Check native engine size budgets
+      - name: Check dedicated server size budgets
         if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         run: |
           status=0
-          for target in nixos gles h2ded hwsv; do
+          for target in h2ded hwsv; do
             python3 tools/check_engine_size.py "$target" "result-$target" || status=1
           done
           exit "$status"
@@ -435,6 +421,19 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-nix
 
+      # Share data, not an executable or a private Nix store, with the GPU job.
+      - name: Build native tools and synthetic maps
+        run: |
+          python3 scripts/nix-ci.py build .#utils -o result-utils
+          echo "utils=$(readlink -e result-utils)" >> "$GITHUB_ENV"
+          python3 tools/mk-synth-testgame.py "$RUNNER_TEMP/synth" --utils result-utils/bin
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: synth-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/synth
+          retention-days: 1
+
       # Keep the cross-compiled, tools and gamecode targets in one grouped
       # step.  The loop preserves the explicit target list while avoiding a
       # separate workflow step for every small derivation.
@@ -446,12 +445,12 @@ jobs:
           # ship; linux-fhs fails its own build if the bundle NEEDs a library
           # it neither carries nor may assume from the host (GitHub #424), so
           # building them here is that gate, ahead of a release tag.
-          for target in win64 h2ded-win64 utils utils-win64 gamecode linux-fhs appimage \
+          for target in win64 h2ded-win64 utils-win64 gamecode linux-fhs appimage \
                         jshexen2-hcc gamecode-jshexen2 release; do
             echo "::group::Build .#$target"
             python3 scripts/nix-ci.py build ".#$target" -o "result-$target"
             case "$target" in
-              win64|utils|gamecode|appimage)
+              win64|gamecode|appimage)
                 output=$(readlink -e "result-$target")
                 echo "$target=$output" >> "$GITHUB_ENV" ;;
             esac
@@ -687,23 +686,53 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-nix
 
-      - name: Build the engine, the map tools, lavapipe and the validation layers
+      - name: Build both Linux clients, lavapipe and validation layers
+        id: clients
         run: |
           set -euo pipefail
-          python3 scripts/nix-ci.py build .#nixos .#utils --no-link
+          python3 scripts/nix-ci.py build .#nixos -o result-nixos
+          python3 scripts/nix-ci.py build .#gles -o result-gles
           nix build --inputs-from . nixpkgs#mesa nixpkgs#vulkan-validation-layers --no-link
+
+      # A crash on startup must fail even if some help text was printed.
+      # -k 5 because the engine ignores SIGTERM during shutdown, so a plain
+      # `timeout` can wait forever on a wedged process -- which, with no
+      # timeout-minutes on the job, is a six-hour run.
+      #
+      # -help exits before SDL and video initialization.
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy \
+            timeout -k 5 10 nix run .#nixos -- -help > smoke.log 2>&1
+          head -20 smoke.log
+
+      # Don't serialize GPU tests behind packaging. A slow, failed or skipped
+      # cross job (including a partial rerun) must not take out this gate.
+      - uses: actions/download-artifact@v4
+        id: fixture
+        continue-on-error: true
+        with:
+          name: synth-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/synth
+      - name: Generate synthetic install locally if unavailable
+        if: steps.fixture.outcome != 'success'
+        run: |
+          utils=$(python3 scripts/nix-ci.py build .#utils --no-link --print-out-paths)
+          python3 tools/mk-synth-testgame.py "$RUNNER_TEMP/local-synth" --utils "$utils/bin"
+          echo "SYNTH_BASE=$RUNNER_TEMP/local-synth" >> "$GITHUB_ENV"
 
       - name: Validation gate on synthetic content
         run: |
           set -euo pipefail
-          engine=$(python3 scripts/nix-ci.py build .#nixos --no-link --print-out-paths)
-          utils=$(python3 scripts/nix-ci.py build .#utils --no-link --print-out-paths)
+          engine=$(readlink -e result-nixos)
+          SYNTH_BASE=${SYNTH_BASE:-"$RUNNER_TEMP/synth"}
           mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
           layers=$(nix build --inputs-from . nixpkgs#vulkan-validation-layers --no-link --print-out-paths | head -1)
           # The remaining smoke tests use these same store paths on this runner.
-          printf 'engine=%s\nutils=%s\nmesa=%s\n' "$engine" "$utils" "$mesa" >> "$GITHUB_ENV"
+          printf 'engine=%s\nSYNTH_BASE=%s\nmesa=%s\n' "$engine" "$SYNTH_BASE" "$mesa" >> "$GITHUB_ENV"
           env -u LD_LIBRARY_PATH \
-            UTILS_BIN="$utils/bin" \
+            SYNTH_BASEDIR="$SYNTH_BASE" \
             VK_ICD_FILENAMES="$mesa/share/vulkan/icd.d/lvp_icd.x86_64.json" \
             VK_LAYER_PATH="$layers/share/vulkan/explicit_layer.d" \
             GPU_VALIDATION_SWAPCHAIN=1 \
@@ -719,7 +748,7 @@ jobs:
         id: gl-smoke
         run: |
           set -euo pipefail
-          UTILS_BIN="$utils/bin" MESA="$mesa" \
+          MESA="$mesa" \
             ./tools/gl-synth-smoke.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gl-synth-smoke"
 
       # The GLES build draws what the desktop GL build draws: the same views
@@ -729,8 +758,8 @@ jobs:
       - name: GL and GLES render alike on synthetic content
         run: |
           set -euo pipefail
-          gles=$(python3 scripts/nix-ci.py build .#gles --no-link --print-out-paths)
-          UTILS_BIN="$utils/bin" MESA="$mesa" \
+          gles=$(readlink -e result-gles)
+          MESA="$mesa" \
             python3 tools/gl_gles_compare.py "$engine/bin/hexenwail" "$gles/bin/hexenwail" "$RUNNER_TEMP/gl-gles"
 
       # Build only the reference binary from its own pinned flake. Run both
@@ -745,7 +774,7 @@ jobs:
           reference=$(python3 scripts/nix-ci.py build "git+file://$PWD?rev=$ref&shallow=1#nixos" --no-link --print-out-paths)
           MESA="$mesa" python3 tools/renderer_compare.py \
             "$ref" "$reference/bin/hexenwail" "$GITHUB_SHA" "$engine/bin/hexenwail" \
-            "$RUNNER_TEMP/gl-synth-smoke/synth-base" "$RUNNER_TEMP/renderer-comparison"
+            "$SYNTH_BASE" "$RUNNER_TEMP/renderer-comparison"
 
       - name: Save per-commit renderer comparison
         if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
@@ -783,6 +812,16 @@ jobs:
         continue-on-error: true
         with:
           aggregate: 'true'
+          cachix-auth-token: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.CACHIX_AUTH_TOKEN || '' }}
+
+      - name: Check Linux client size budgets
+        if: ${{ !cancelled() && steps.clients.outcome == 'success' }}
+        run: |
+          status=0
+          for target in nixos gles; do
+            python3 tools/check_engine_size.py "$target" "result-$target" || status=1
+          done
+          exit "$status"
 
   nix-reuse:
     needs: [build, cross, gpu-validation]
