@@ -1954,6 +1954,7 @@ static void RGF_Replay (SDL_GPURenderPass **passp, SDL_GPUColorTargetInfo *ct, U
 {
 	SDL_GPURenderPass	*pass = *passp;
 	SDL_GPUGraphicsPipeline	*pipe = NULL;
+	const rgdraw_t		*prev = NULL;
 	Uint32			pushed[2][RG_MAX_STAGE_UBOS];
 	qboolean		have_vp = false, have_sc = false;
 	SDL_GPUViewport		vp;
@@ -2010,6 +2011,11 @@ static void RGF_Replay (SDL_GPURenderPass **passp, SDL_GPUColorTargetInfo *ct, U
 		{
 			SDL_BindGPUGraphicsPipeline (pass, d->pipe);
 			pipe = d->pipe;
+			/* A pipeline fixes the vertex layout and each stage's
+			 * storage slot counts. Compare only within a run of it;
+			 * a new pass (including a descriptor split) starts with
+			 * pipe NULL, so its first draw always binds everything. */
+			prev = NULL;
 		}
 		if (!have_vp || memcmp (&vp, &d->vp, sizeof(vp)))
 		{
@@ -2046,20 +2052,38 @@ static void RGF_Replay (SDL_GPURenderPass **passp, SDL_GPUColorTargetInfo *ct, U
 			SDL_BindGPUFragmentSamplers (pass, (Uint32) first, d->fs + first, (Uint32) n);
 		if (d->nvrot)
 			SDL_BindGPUVertexStorageTextures (pass, 0, d->vrot, d->nvrot);
-		if (d->nfrot)
-			SDL_BindGPUFragmentStorageTextures (pass, 0, d->frot, d->nfrot);
 		if (d->nvssbo)
 			SDL_BindGPUVertexStorageBuffers (pass, 0, d->vssbo, d->nvssbo);
-		if (d->nfssbo)
-			SDL_BindGPUFragmentStorageBuffers (pass, 0, d->fssbo, d->nfssbo);
-
-		for (k = 0; k < d->nvb; k++)
+		/* The world's light grid and light buffer usually stay put
+		 * together while the diffuse texture changes every draw. */
+		if (!prev || (d->nfrot && memcmp (d->frot, prev->frot, d->nfrot * sizeof(*d->frot))) ||
+		    (d->nfssbo && memcmp (d->fssbo, prev->fssbo, d->nfssbo * sizeof(*d->fssbo))))
 		{
-			vb[k].buffer = d->vb[k] ? d->vb[k] : rgf_vbuf;
-			vb[k].offset = d->vb_ofs[k];
+			if (d->nfrot)
+				SDL_BindGPUFragmentStorageTextures (pass, 0, d->frot, d->nfrot);
+			if (d->nfssbo)
+				SDL_BindGPUFragmentStorageBuffers (pass, 0, d->fssbo, d->nfssbo);
 		}
-		if (d->nvb)
-			SDL_BindGPUVertexBuffers (pass, 0, vb, d->nvb);
+
+		/* No buffer cycles inside a pass. A NULL slot always denotes
+		 * this segment's stream, at the recorded byte offset. */
+		first = 0;
+		if (prev)
+		{
+			while (first < d->nvb && d->vb[first] == prev->vb[first] &&
+			       d->vb_ofs[first] == prev->vb_ofs[first])
+				first++;
+		}
+		if (!prev || first < d->nvb)
+		{
+			for (k = first; k < d->nvb; k++)
+			{
+				vb[k].buffer = d->vb[k] ? d->vb[k] : rgf_vbuf;
+				vb[k].offset = d->vb_ofs[k];
+			}
+			if (d->nvb)
+				SDL_BindGPUVertexBuffers (pass, (Uint32) first, vb + first, d->nvb - first);
+		}
 		if (d->indexed != RGD_ARRAYS)
 		{
 			SDL_GPUBufferBinding	ib;
@@ -2067,7 +2091,9 @@ static void RGF_Replay (SDL_GPURenderPass **passp, SDL_GPUColorTargetInfo *ct, U
 			ib.buffer = (d->indexed == RGD_QUADS) ? rgf_quadbuf :
 				    (d->indexed == RGD_BUFFER || d->indexed == RGD_INDIRECT) ? d->ib : rgf_ibuf;
 			ib.offset = (d->indexed == RGD_STREAM) ? d->ib_ofs : 0;
-			SDL_BindGPUIndexBuffer (pass, &ib, d->ib_size);
+			if (!prev || d->indexed != prev->indexed || d->ib != prev->ib ||
+			    d->ib_ofs != prev->ib_ofs || d->ib_size != prev->ib_size)
+				SDL_BindGPUIndexBuffer (pass, &ib, d->ib_size);
 			if (d->indexed == RGD_INDIRECT)
 				SDL_DrawGPUIndexedPrimitivesIndirect (pass, d->indirect, d->indirect_ofs, 1);
 			else
@@ -2090,6 +2116,7 @@ static void RGF_Replay (SDL_GPURenderPass **passp, SDL_GPUColorTargetInfo *ct, U
 		}
 		else
 			SDL_DrawGPUPrimitives (pass, d->count, d->instances, d->first_vertex, 0);
+		prev = d;
 	}
 	*passp = pass;
 }
@@ -2243,6 +2270,9 @@ void RG_Frame_BindTarget (GLuint fbo)
 	rgf_tgt = t;
 	rgf_tgt_ok = ok;
 	rgf_tgt_dirty = false;
+	/* A dropped draw can populate the sampler memo without committing
+	 * anything that would end the segment above. */
+	rgf_tgt_serial++;
 }
 
 void RG_Frame_ReleaseTarget (const SDL_GPUTexture *tex)

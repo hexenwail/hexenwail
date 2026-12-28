@@ -42,12 +42,13 @@ typedef struct {
 	size_t texinfo, texture, surface_chain, texture_chain;
 	texture_t **textures;
 	int mirror, mirror_index;
-	int (*rebuild)(msurface_t *);
+	int (*rebuild)(msurface_t *);	/* NULL for shader-lit layers */
+	const byte *covered;	/* one byte per surface, NULL for the complete CPU walk */
 } vis_gl_t;
-#define VIS_GL(world, rebuild) { \
+#define VIS_GL(world, rebuild, covered) { \
 	offsetof(msurface_t, texinfo), offsetof(mtexinfo_t, texture), \
 	offsetof(msurface_t, texturechain), offsetof(texture_t, texturechain), \
-	(world)->textures, mirror, mirrortexturenum, rebuild }
+	(world)->textures, mirror, mirrortexturenum, rebuild, covered }
 int RenderVis_WalkGL (const vis_world_t *, mnode_t *, const mplane_t *, const vis_gl_t *, int *);
 
 typedef struct {

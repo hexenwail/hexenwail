@@ -2049,8 +2049,6 @@ dynamic_batch:
 	}
 }
 
-/* Set true when GPU compute cull handles solid surfaces this frame */
-static qboolean gpu_cull_active;
 cvar_t r_gpucull = {"r_gpucull", "1", CVAR_ARCHIVE};	/* GPU compute world surface culling */
 
 /* World VBO state (non-static — accessed by gl_worldcull.c) */
@@ -2135,6 +2133,9 @@ void R_DrawBrushModelSpecialOnly (entity_t *e)
 	GL_PopMatrix ();
 }
 
+int	rprof_chains_n_lmrebuilt;
+double	rprof_cpu_chains_lmbuild;
+
 /* Rebuild a single surface's lightmap atlas tile if its lightstyles
  * changed or a dlight touched it.  Exposed for the brush-instance
  * collector in gl_rmain.c which walks surfaces directly without going
@@ -2143,13 +2144,13 @@ static int R_TryLightmapRebuild (msurface_t *surf)
 {
 	int maps;
 	qboolean style_changed = false;
-	if (!surf || !surf->polys)
+	if (lm_gpu_styles || !surf || !surf->polys)
 		return 1;
 	/* Tiled (sky/turb) surfaces have no lightmap and carry placeholder
 	 * extents — skip the rebuild + dirty-rect entirely.  See R_BuildLightMap. */
 	if (surf->flags & SURF_DRAWTILED)
 		return 1;
-	for (maps = 0; !lm_gpu_styles && maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++)
+	for (maps = 0; maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++)
 	{
 		if (d_lightstylevalue[surf->styles[maps]] != surf->cached_light[maps])
 		{
@@ -2160,6 +2161,7 @@ static int R_TryLightmapRebuild (msurface_t *surf)
 	if (!(style_changed || surf->dlightframe == r_framecount || surf->cached_dlight))
 		return 1;
 	{
+		double start = r_speeds.integer >= 2 ? Sys_DoubleTime () : 0;
 		byte *base = lightmaps +
 		    surf->lightmaptexturenum * lightmap_bytes * BLOCK_WIDTH * BLOCK_HEIGHT;
 		base += surf->light_t * BLOCK_WIDTH * lightmap_bytes
@@ -2170,6 +2172,9 @@ static int R_TryLightmapRebuild (msurface_t *surf)
 		LM_ExpandDirtyRect (surf->lightmaptexturenum,
 		    surf->light_s, surf->light_t,
 		    SURF_LMWIDTH (surf), SURF_LMHEIGHT (surf));
+		rprof_chains_n_lmrebuilt++;
+		if (r_speeds.integer >= 2)
+			rprof_cpu_chains_lmbuild += Sys_DoubleTime () - start;
 	}
 	return 1;
 }
@@ -2219,11 +2224,9 @@ double	rprof_cpu_chains_skyproc;
 double	rprof_cpu_chains_loop;
 double	rprof_cpu_chains_deferred;
 int	rprof_chains_n_surfwalk;
-int	rprof_chains_n_lmrebuilt;
 /* rprof_lm_pages_uploaded belongs to this set but is defined up with the
  * lightmap page state instead: R_UpdateLightmaps writes it and sits above
  * here in the file. */
-double	rprof_cpu_chains_lmbuild;
 double	rprof_cpu_chains_surfwalk;
 double	rprof_cpu_chains_gpufinish;
 int	rprof_chains_n_fast;
@@ -2711,8 +2714,6 @@ static void DrawTextureChains (entity_t *e)
 		rprof_cpu_chains_loop = 0;
 		rprof_cpu_chains_deferred = 0;
 		rprof_chains_n_surfwalk = 0;
-		rprof_chains_n_lmrebuilt = 0;
-		rprof_cpu_chains_lmbuild = 0;
 		rprof_cpu_chains_surfwalk = 0;
 		rprof_cpu_chains_gpufinish = 0;
 	}
@@ -2851,13 +2852,8 @@ static void DrawTextureChains (entity_t *e)
 	 * branch reuses the bound state. Mirror / translucent / non-skybox
 	 * sky chains invalidate it via world_state_set=false and the fast
 	 * path then re-binds via DrawTextureChains_BindWorldState. */
-	/* Hoisted world VBO bind feeds the fast-path glDrawElements runs.
-	 * Always run even when gpu_cull_active: GPU cull's compute filter
-	 * skips a number of surface classes (DRAWTILED, DRAWBLACK, FENCE,
-	 * UNDERWATER, etc.) and any surface not referenced by a marksurf
-	 * in the BSP — those still need the chain pass to draw them.
-	 * Depth test eliminates overdraw at negligible cost.  See
-	 * commit f1e0fb378 for the original fix. */
+	/* Special surfaces and any opaque faces the indirect pass could
+	 * not cover still need the chain pass. */
 	if (e == &r_worldentity && lm_atlas_enabled && lm_atlas_texture && world_vao)
 	{
 		DrawTextureChains_BindWorldState();
@@ -2947,33 +2943,13 @@ static void DrawTextureChains (entity_t *e)
 				/* Static VBO path: world state was hoisted before the loop;
 				 * if a sibling branch invalidated it, rebind now. Per-chain
 				 * we only update the diffuse texture and emit merged
-				 * glDrawElements runs.
-				 *
-				 * Previously this branch was guarded by
-				 *   !(r_dynamic.integer && cl_dlights[0].radius > 0)
-				 * so any active dlight forced the entire world onto the
-				 * 10x slower per-vertex ImmBegin fallback. The guard was
-				 * load-bearing because the fast path didn't call
-				 * R_BuildLightMap, so dlight contributions never made it
-                                 * into the atlas. Now that the loop below rebuilds the
-                                 * atlas pixels for any dirty surface, the guard is
-                                 * gone and dlight-heavy boss fights stay batched. */
+				 * glDrawElements runs. The visibility walk already
+				 * rebuilt dirty tiles before the atlas upload. */
 				#define MAX_BATCH_SURFS 4096
 				static msurface_t *batch_surfs[MAX_BATCH_SURFS];
 				/* FlushBatch's run arrays hold a whole batch (#340 P6h) */
 				COMPILE_TIME_ASSERT (dtc_flush_fits, MAX_BATCH_SURFS <= DTC_FLUSH_MAX);
 				int batch_count = 0;
-
-				/* Always draw via this fast path even when
-				 * gpu_cull_active.  GPU cull's compute filter skips
-				 * several surface classes (DRAWTILED, DRAWBLACK,
-				 * FENCE, UNDERWATER, ...) and any surface not in a
-				 * BSP marksurf list — those still need the chain
-				 * pass.  The earlier skip_solid optimization saved
-				 * ~0.1ms but reintroduced the regression that commit
-				 * f1e0fb378 had already fixed.  Depth test
-				 * eliminates the overdraw at negligible GPU cost. */
-
 
 				if (!world_state_set)
 				{
@@ -3030,57 +3006,6 @@ static void DrawTextureChains (entity_t *e)
 							batch_count = 0;
 						}
 						batch_surfs[batch_count++] = s;
-					}
-
-					/* Apply dlights to blocklightscolor for this surface */
-					if (r_dynamic.integer && s->dlightframe == r_framecount)
-						R_AddDynamicLights(s);
-
-					/* Track lightmap polys for dynamic updates */
-					if (s->polys)
-					{
-						int maps;
-						qboolean style_changed = false;
-						s->polys->chain = lightmap_polys[s->lightmaptexturenum];
-						lightmap_polys[s->lightmaptexturenum] = s->polys;
-						for (maps = 0; !lm_gpu_styles && maps < MAXLIGHTMAPS && s->styles[maps] != 255; maps++)
-						{
-							if (d_lightstylevalue[s->styles[maps]] != s->cached_light[maps])
-							{
-								style_changed = true;
-								break;
-							}
-						}
-						/* If lightstyles or dlights touched this surface,
-						 * rebuild the CPU-side atlas pixels via the same
-						 * path the slow ImmBegin fallback uses, then mark
-						 * the rect dirty for upload. Without R_BuildLightMap
-						 * the atlas would be uploaded with stale pixels and
-						 * dlights would either flicker or paint surfaces
-						 * with corrupt UVs. */
-						if (style_changed ||
-						    s->dlightframe == r_framecount ||
-						    s->cached_dlight)
-						{
-							double _t0lm = (r_speeds.integer >= 2 && e == &r_worldentity) ? Sys_DoubleTime() : 0;
-							byte *base = lightmaps +
-								s->lightmaptexturenum *
-								lightmap_bytes *
-								BLOCK_WIDTH * BLOCK_HEIGHT;
-							base += s->light_t * BLOCK_WIDTH * lightmap_bytes
-								+ s->light_s * lightmap_bytes;
-							R_BuildLightMap (s, base, BLOCK_WIDTH * lightmap_bytes);
-							LM_ExpandDirtyRect(s->lightmaptexturenum,
-									   s->light_s, s->light_t,
-									   SURF_LMWIDTH (s),
-									   SURF_LMHEIGHT (s));
-							if (e == &r_worldentity)
-							{
-								rprof_chains_n_lmrebuilt++;
-								if (r_speeds.integer >= 2)
-									rprof_cpu_chains_lmbuild += Sys_DoubleTime() - _t0lm;
-							}
-						}
 					}
 				}
 				if (r_speeds.integer >= 2 && e == &r_worldentity)
@@ -3556,10 +3481,10 @@ WORLD MODEL
 =============================================================
 */
 
-static void R_WalkWorld (void)
+static void R_WalkWorld (const byte *covered)
 {
 	const vis_world_t world = VIS_WORLD (cl.worldmodel, r_farclip.value);
-	const vis_gl_t gl = VIS_GL (cl.worldmodel, R_TryLightmapRebuild);
+	const vis_gl_t gl = VIS_GL (cl.worldmodel, lm_gpu_styles ? NULL : R_TryLightmapRebuild, covered);
 	int bad;
 	switch (RenderVis_WalkGL (&world, cl.worldmodel->nodes, frustum, &gl, &bad))
 	{
@@ -3933,18 +3858,6 @@ void R_DrawWorld (void)
 	GL_ImmColor4f (1.0f,1.0f,1.0f,1.0f);
 	memset (lightmap_polys, 0, sizeof(lightmap_polys));
 
-	// Reset sky bounds for skybox rendering
-	if (skybox_name[0])
-	{
-		extern float skymins[2][6], skymaxs[2][6];
-		int i;
-		for (i = 0; i < 6; i++)
-		{
-			skymins[0][i] = skymins[1][i] = 9999;
-			skymaxs[0][i] = skymaxs[1][i] = -9999;
-		}
-	}
-
 #ifdef QUAKE2
 	R_ClearSkyBox ();
 #endif
@@ -3960,11 +3873,27 @@ void R_DrawWorld (void)
 		}
 	}
 
-	/* Always run CPU BSP walk — needed for sky polys, water surfaces,
-	 * lightmap updates, and entity efrags regardless of GPU culling */
-	DW_BEGIN();
-	R_WalkWorld ();
-	DW_END(rprof_cpu_bsp);
+	/* CPU lighting must rebuild even expired lights before upload.
+	 * Layered lightmaps instead use clustered lights and shader styles;
+	 * switching modes rebuilds the atlas in R_LightStyles_FrameSetup.
+	 * With no pending texture uploads we can walk *after* submission
+	 * and omit only the opaque faces the GPU actually handles. */
+#ifndef USE_GLES
+	const int pass = RenderVis_WorldPass (R_WorldCullAvailable (), r_gpucull.integer,
+		lm_atlas_enabled, lm_atlas_texture, r_drawworld.integer, mirror, r_waterpass,
+		mirrortexturenum, r_mirroralpha.value, gl_cull.integer);
+	const qboolean late_walk = pass == VIS_DISPATCH && lm_gpu_styles && !r_texture_streaming.integer;
+#else
+	const qboolean late_walk = false;
+#endif
+	rprof_chains_n_lmrebuilt = 0;
+	rprof_cpu_chains_lmbuild = 0;
+	if (!late_walk)
+	{
+		DW_BEGIN();
+		R_WalkWorld (NULL);
+		DW_END(rprof_cpu_bsp);
+	}
 
 	/* Upload any dirty lightmap rects BEFORE drawing — the GPU cull path
 	 * and VBO batch path both read the atlas texture directly. */
@@ -3978,23 +3907,25 @@ void R_DrawWorld (void)
 
 	DW_BEGIN();
 #ifndef USE_GLES
-	const int pass = RenderVis_WorldPass (R_WorldCullAvailable (), r_gpucull.integer,
-		lm_atlas_enabled, lm_atlas_texture, r_drawworld.integer, mirror, r_waterpass,
-		mirrortexturenum, r_mirroralpha.value, gl_cull.integer);
-	gpu_cull_active = pass == VIS_DISPATCH;
-	if (gpu_cull_active)
+	const byte *covered = NULL;
+	if (pass == VIS_DISPATCH)
 	{
-		/* GPU compute culling draws solid world surfaces.
-		 * DrawTextureChains handles sky, water, fence + lightmap updates. */
+		/* No coverage on a dropped dispatch or a temporal Hi-Z pass. */
 		R_DispatchWorldCull();
-		R_DrawWorldCulled();
+		covered = R_DrawWorldCulled ();
 	}
 	else if (pass == VIS_FORGET)
 		R_HiZ_ForgetView ();
-#else
-	gpu_cull_active = false;
 #endif
 	DW_END(rprof_cpu_gpucull);
+#ifndef USE_GLES
+	if (late_walk)
+	{
+		DW_BEGIN();
+		R_WalkWorld (covered);
+		DW_END(rprof_cpu_bsp);
+	}
+#endif
 
 	/* r_drawworld gates the DRAW, not the walk.  R_WalkWorld above
 	 * is what stores efrags, and efrags are what decide which entities are
@@ -4019,7 +3950,6 @@ void R_DrawWorld (void)
 		Con_Tracef ("First world draw completed\n");
 		first_world_draw = false;
 	}
-	gpu_cull_active = false;
 #undef DW_BEGIN
 #undef DW_END
 

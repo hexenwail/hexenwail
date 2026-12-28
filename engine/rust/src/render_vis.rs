@@ -211,16 +211,24 @@ pub unsafe extern "C" fn RenderVis_BuildFrustum(
 }
 
 #[inline]
-fn culled(planes: &[Plane; 4], mins: &Vec3, maxs: &Vec3) -> bool {
-    planes.iter().any(|p| {
-        let corner = array::from_fn(|j| if p.signbits & (1 << j) != 0 { mins[j] } else { maxs[j] });
-        dot(p.normal, corner) < p.dist // contact is visible on GL
-    })
+fn gl_clip<const SUBTREE: bool>(planes: &[Plane; 4], mins: &Vec3, maxs: &Vec3, mut mask: i32) -> i32 {
+    for (i, p) in planes.iter().enumerate() {
+        if mask & (1 << i) == 0 { continue; }
+        let corner = |bits: u8| {
+            let v = array::from_fn(|j| if bits & (1 << j) != 0 { mins[j] } else { maxs[j] });
+            dot(p.normal, v)
+        };
+        // GL keeps contact. If even the near corner is inside, neither
+        // child needs this plane. Entity boxes only test the far corner.
+        if corner(p.signbits) < p.dist { return FULLY_CLIPPED; }
+        if SUBTREE && corner(!p.signbits) >= p.dist { mask &= !(1 << i); }
+    }
+    mask
 }
 
 #[no_mangle]
 pub extern "C" fn RenderVis_CullBox(planes: &[Plane; 4], mins: &Vec3, maxs: &Vec3) -> i32 {
-    culled(planes, mins, maxs) as i32
+    (gl_clip::<false>(planes, mins, maxs, 15) == FULLY_CLIPPED) as i32
 }
 
 #[repr(C)]
@@ -428,7 +436,8 @@ pub struct Gl {
     textures: *const *mut u8,
     mirror: i32,
     mirror_index: i32,
-    rebuild: unsafe extern "C" fn(*mut u8) -> i32,
+    rebuild: Option<unsafe extern "C" fn(*mut u8) -> i32>,
+    covered: *const u8,
 }
 
 struct Hardware<'a> {
@@ -438,10 +447,11 @@ struct Hardware<'a> {
 
 impl Backend for Hardware<'_> {
     #[inline]
-    unsafe fn clip(&self, bounds: &Bounds, _: i32) -> i32 {
+    unsafe fn clip(&self, bounds: &Bounds, flags: i32) -> i32 {
+        if flags == 0 { return 0; }
         let mins = &*bounds.as_ptr().cast();
         let maxs = &*bounds.as_ptr().add(3).cast();
-        if culled(self.planes, mins, maxs) { FULLY_CLIPPED } else { 0 }
+        gl_clip::<true>(self.planes, mins, maxs, flags)
     }
 
     #[inline]
@@ -452,6 +462,9 @@ impl Backend for Hardware<'_> {
         let gl = self.gl;
         let [first, count] = (*node).surfaces;
         for i in first..first + count {
+            // Only the indirect pass may supply coverage. Leaf stamps and
+            // efrags are still needed by other passes, including reflections.
+            if !gl.covered.is_null() && *gl.covered.add(i as usize) != 0 { continue; }
             let s = w.surfaces.add(i as usize * w.stride);
             if *s.cast::<i32>() != w.frame { continue; }
             let flags = *s.add(w.flags).cast::<i32>();
@@ -460,7 +473,9 @@ impl Backend for Hardware<'_> {
                 continue;
             }
             // Rebuild before atlas upload, even for excluded mirror faces.
-            if (gl.rebuild)(s) == 0 { return Err(Error::Lightmap); }
+            if let Some(rebuild) = gl.rebuild {
+                if rebuild(s) == 0 { return Err(Error::Lightmap); }
+            }
             let info = *s.add(gl.texinfo).cast::<*const u8>();
             let texture = *info.add(gl.texture).cast::<*mut u8>();
             if gl.mirror == 0 || texture != *gl.textures.add(gl.mirror_index as usize) {
@@ -478,7 +493,7 @@ pub unsafe extern "C" fn RenderVis_WalkGL(
     w: &World, root: *mut Node, planes: &[Plane; 4], gl: &Gl, bad: *mut i32,
 ) -> i32 {
     // Hiding the world suppresses the draw, never the walk or its chains.
-    report(walk(w, &Hardware { gl, planes }, root, 0, true, w.farclip * w.farclip), bad)
+    report(walk(w, &Hardware { gl, planes }, root, 15, true, w.farclip * w.farclip), bad)
 }
 
 struct Software {

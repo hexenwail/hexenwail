@@ -408,7 +408,8 @@ unsafe fn walks(s: &mut Sweep, tree: &mut Tree, view: &mut View, gl: bool,
             let backend = Gl {
                 texinfo: offset_of!(Face, info), texture: 0, surface_chain: offset_of!(Face, next),
                 texture_chain: 0, textures: slots.as_ptr(), mirror: mirror as i32,
-                mirror_index: if mirror { (t % 4) as i32 } else { -1 }, rebuild,
+                mirror_index: if mirror { (t % 4) as i32 } else { -1 },
+                rebuild: Some(rebuild), covered: ptr::null(),
             };
             RenderVis_WalkGL(&world, root, &view.planes, &backend, &mut bad)
         } else {
@@ -496,6 +497,61 @@ fn replay(gl: bool, fixture: &'static str, count: usize) {
 #[test]
 fn gl_and_gles_visibility() {
     replay(true, include_str!("fixtures/gl.txt"), 170);
+}
+
+#[test]
+fn gl_contact_and_sibling_planes() {
+    let mut planes: [Plane; 4] = unsafe { zeroed() };
+    planes[0].normal = [-1., 0., 0.];
+    planes[0].signbits = 1;
+    planes[1].normal = [0., 1., 0.];
+    let clip = |lo, hi, mask| gl_clip::<true>(&planes, &lo, &hi, mask);
+    let parent = clip([-3., -2., 0.], [0., 2., 0.], 15);
+    assert_eq!(parent, 2);
+    assert_eq!(clip([-2., 0., 0.], [-1., 2., 0.], parent), 0);
+    assert_eq!(clip([-2., -2., 0.], [-1., 0., 0.], parent), 2);
+    assert_eq!(clip([-2., -2., 0.], [-1., -1., 0.], parent), FULLY_CLIPPED);
+}
+
+#[test]
+fn indirect_coverage_keeps_uncovered_chain_order() {
+    unsafe {
+        let mut head: *mut Face = ptr::null_mut();
+        let texture = (&raw mut head).cast::<u8>();
+        let mut faces: [Face; 3] = zeroed();
+        for face in &mut faces {
+            face.stamp = 1;
+            face.info = &texture;
+        }
+        let mut w: World = zeroed();
+        let first = faces.as_mut_ptr();
+        w.surfaces = first.cast();
+        w.stride = size_of::<Face>();
+        w.flags = offset_of!(Face, flags);
+        w.frame = 1;
+        let mut node: Node = zeroed();
+        node.surfaces = [0, 3];
+        let covered = [0u8, 1, 0];
+        let mut gl = Gl {
+            texinfo: offset_of!(Face, info), texture: 0, surface_chain: offset_of!(Face, next),
+            texture_chain: 0, textures: ptr::null(), mirror: 0, mirror_index: -1,
+            rebuild: None, covered: covered.as_ptr(),
+        };
+        let planes = zeroed();
+        for fallback in [false, true] {
+            head = ptr::null_mut();
+            if fallback { gl.covered = ptr::null(); }
+            let hw = Hardware { gl: &gl, planes: &planes };
+            assert!(hw.faces(&w, &node, 1., 0).is_ok());
+            assert_eq!(head, first.add(2));
+            if fallback {
+                assert_eq!((*head).next, first.add(1));
+                head = (*head).next;
+            }
+            assert_eq!((*head).next, first);
+            assert!((*first).next.is_null());
+        }
+    }
 }
 
 #[test]

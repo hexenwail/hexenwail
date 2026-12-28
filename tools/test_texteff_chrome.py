@@ -513,7 +513,7 @@ need(body_of(rsurf, r"void GL_BindMaterialDefaults\s*\("),
      "R_TextEff_BindWorldClass (TEXEFF_SURF_NONE);", "GL_BindMaterialDefaults")
 if len(re.findall(r"R_BindTextureSlot\s*\(0, tt->gl_texturenum\);\s*GL_BindMaterialMaps\s*\(tt\);", rsurf)) < 2:
     errors.append("gl_rsurf.c: the immediate batch path binds each chain's shine (both binds)")
-wc = body_of(strip(read("engine/h2shared/gl_worldcull.c")), r"void\s+R_DrawWorldCulled\s*\(")
+wc = body_of(strip(read("engine/h2shared/gl_worldcull.c")), r"const byte\s*\*R_DrawWorldCulled\s*\(")
 wcl = re.search(r"for \(i = 0; i < cull_num_buckets; i\+\+\)\s*\{(.*?)R_DrawElementsIndirect", wc or "", re.S)
 need(wcl.group(1) if wcl else None, "GL_BindMaterialMaps (t);", "R_DrawWorldCulled's bucket loop")
 need(body_of(rmain, r"static void R_DispatchBrushInstancedPass\s*\("),

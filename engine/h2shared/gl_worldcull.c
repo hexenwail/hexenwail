@@ -164,7 +164,7 @@ static unsigned int *vis_bits;		/* indexed by BSP leaf, including bit zero */
 static size_t	vis_bytes;
 static vis_cache_t wc_vis;
 
-static int	*cull_bucket_map;	/* surface index -> texture bucket */
+static byte	*cull_opaque;	/* marksurface-backed, static opaque faces by surface index */
 /* What the passes were given, kept for worldcull_verify (#340 P5c): the
  * surface and marksurface arrays as uploaded, each bucket's first index, and
  * the last dispatch's view leaf, frustum and Hi-Z switch. */
@@ -376,8 +376,8 @@ void R_BuildWorldCull (void)
 
 	/* Build per-surface GPU data */
 	gpu_surfs = (gpu_surface_t *) malloc(cull_num_surfs * sizeof(gpu_surface_t));
-	cull_bucket_map = (int *) malloc(cull_num_surfs * sizeof(int));
-	if (!gpu_surfs || !cull_bucket_map)
+	cull_opaque = (byte *) calloc(cull_num_surfs, sizeof(*cull_opaque));
+	if (!gpu_surfs || !cull_opaque)
 	{
 		Con_Printf("GPU world culling: malloc failed for surface data\n");
 		free(gpu_surfs); gpu_surfs = NULL;
@@ -447,8 +447,6 @@ void R_BuildWorldCull (void)
 		if (mirrortexturenum >= 0 && mirrortexturenum < m->numtextures &&
 		    surf->texinfo->texture == m->textures[mirrortexturenum])
 			gpu_surfs[i].flags |= SURF_DRAWTILED;
-
-		cull_bucket_map[i] = gpu_surfs[i].tex_bucket;
 	}
 
 	/* Upload surface SSBO */
@@ -489,6 +487,19 @@ void R_BuildWorldCull (void)
 		for (j = 0; j < leaf->nummarksurfaces; j++)
 		{
 			int surf_idx = (int)(leaf->firstmarksurface[j] - m->surfaces);
+			const gpu_surface_t *s = &gpu_surfs[surf_idx];
+			const texture_t *t = m->surfaces[surf_idx].texinfo->texture;
+
+			/* Match cull_mark_comp's exclusions, including the mirror
+			 * and missing samples tagged above. Only the chain pass
+			 * resolves animated and streamed materials. Bucket zero
+			 * can also mean the texture lookup failed. */
+			if (!(s->flags & (SURF_DRAWSKY | SURF_DRAWTURB | SURF_DRAWTILED |
+					  SURF_DRAWBLACK | SURF_UNDERWATER | SURF_DRAWFENCE | SURF_TRANSLUCENT)) &&
+			    s->numindices > 0 && t && !t->anim_total && !t->alternate_anims &&
+			    !t->pending_bsp && m->textures && s->tex_bucket < cull_num_buckets &&
+			    m->textures[s->tex_bucket] == t)
+				cull_opaque[surf_idx] = 1;
 			gpu_marks[ms_count].leaf_idx = i;
 			gpu_marks[ms_count].surf_idx = surf_idx;
 			ms_count++;
@@ -519,7 +530,7 @@ void R_BuildWorldCull (void)
 				continue;
 			if (surf->vbo_numtris <= 0)
 				continue;
-			int bucket = cull_bucket_map[i];
+			int bucket = gpu_surfs[i].tex_bucket;
 			if (bucket >= 0 && bucket < cull_num_buckets)
 				bucket_max[bucket] += surf->vbo_numtris * 3;
 		}
@@ -658,7 +669,7 @@ void R_FreeWorldCull (void)
 	R_PipelineForgetProgram ();	/* GL reuses program names */
 	if (cull_clear_prog) { R_DeleteProgram(cull_clear_prog); cull_clear_prog = 0; }
 	if (cull_mark_prog) { R_DeleteProgram(cull_mark_prog); cull_mark_prog = 0; }
-	if (cull_bucket_map) { free(cull_bucket_map); cull_bucket_map = NULL; }
+	free(cull_opaque); cull_opaque = NULL;
 	free(cull_cpu_surfs); cull_cpu_surfs = NULL;
 	free(cull_cpu_marks); cull_cpu_marks = NULL;
 	free(cull_bucket_first); cull_bucket_first = NULL;
@@ -1452,7 +1463,16 @@ static qboolean WC_CullRan (void)
 	return true;
 }
 
-void R_DrawWorldCulled (void)
+static unsigned long WC_DroppedDraws (void)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		return RG_DrawsDropped ();
+#endif
+	return 0;
+}
+
+const byte *R_DrawWorldCulled (void)
 {
 	int		i;
 	float		mvp[16], mv[16];
@@ -1460,25 +1480,26 @@ void R_DrawWorldCulled (void)
 	extern float	r_fog_density;
 	extern float	r_fog_color[3];
 	extern GLuint	lm_atlas_texture;
+	const unsigned long dropped = WC_DroppedDraws ();
 
 	if (!cull_initialized || !cull_dst_ibo || cull_total_indices <= 0)
-		return;
+		return NULL;
 
 	/* This path has no lightmap of its own — it binds the atlas below as the
 	 * world shader's lightmap sampler, and world_vao's UVs are only in atlas
 	 * space when the atlas is on.  Drawing without it renders the whole
 	 * opaque world unlit, since an unbound sampler2D reads black.  The
-	 * caller already declines to set gpu_cull_active in that case; this is
+	 * caller already declines to dispatch in that case; this is
 	 * the invariant stated where it is actually relied upon.  uhexen2-qt7s. */
 	if (!lm_atlas_texture)
-		return;
+		return NULL;
 	if (!WC_CullRan ())
 	{
 		/* No MVP kept for this frame: the one kept is an older frame's,
 		 * and paired with the pyramid this frame's depth builds it would
 		 * cull against the wrong view (#340 P5d). */
 		R_HiZ_ForgetView ();
-		return;
+		return NULL;
 	}
 
 	/* Bind world VAO but replace its IBO with the compute-written dest IBO */
@@ -1521,7 +1542,7 @@ void R_DrawWorldCulled (void)
 			continue;
 		/* There is a command even for an empty bucket. Only resolve a
 		 * pending image for a chain the CPU visibility walk actually
-		 * found. DrawTextureChains still draws the complete world. */
+		 * found. Streamed textures retain their CPU chains. */
 		if (t->pending_bsp)
 		{
 			if (!t->texturechain)
@@ -1563,6 +1584,10 @@ void R_DrawWorldCulled (void)
 		hiz_prev_depthrange[1] = (float)zfar;
 	}
 	hiz_prev_mvp_valid = true;
+
+	/* A dropped submission or a previous-view occlusion decision cannot
+	 * guarantee coverage of this view. Keep the complete CPU fallback. */
+	return wc_last_hiz || WC_DroppedDraws () != dropped ? NULL : cull_opaque;
 }
 
 

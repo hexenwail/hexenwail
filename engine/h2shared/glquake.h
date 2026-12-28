@@ -740,7 +740,7 @@ void R_FreeSkyStencilVBO (void);
 void R_BuildWorldCull (void);
 void R_FreeWorldCull (void);
 void R_DispatchWorldCull (void);
-void R_DrawWorldCulled (void);
+const byte *R_DrawWorldCulled (void);
 qboolean R_WorldCullAvailable (void);
 void R_WorldCull_Init (void);	/* worldcull_verify (#340 P5c) */
 void R_BuildHiZ (void);

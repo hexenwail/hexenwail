@@ -65,7 +65,7 @@ static int Submit (void)
 	int bad = 0;
 	const vis_world_t w = VIS_WORLD (&world, r_farclip.value);
 #ifdef GLQUAKE
-	const vis_gl_t gl = VIS_GL (&world, Rebuild);
+	const vis_gl_t gl = VIS_GL (&world, Rebuild, NULL);
 	int code = RenderVis_WalkGL (&w, world.nodes, frustum, &gl, &bad);
 #else
 	int code = RenderVis_WalkSoft (&w, world.nodes, view_clipplanes, pfrustum_indexes,

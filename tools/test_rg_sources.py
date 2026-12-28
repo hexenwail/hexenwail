@@ -5647,7 +5647,7 @@ def check_world_cull(root):
     b = body_named(root, rel, "R_DrawWorldCulled")
     if b is not None:
         sb = squash(b)
-        g, f = sb.find("if(!WC_CullRan()){R_HiZ_ForgetView();return;}"), sb.find("R_BindVertexArray(world_vao);")
+        g, f = sb.find("if(!WC_CullRan()){R_HiZ_ForgetView();returnNULL;}"), sb.find("R_BindVertexArray(world_vao);")
         if g < 0 or f < 0 or g > f:
             fail("%s: R_DrawWorldCulled must ask WC_CullRan () before its first bind, and forget the kept "
                  "view when it says no -- a dropped dispatch leaves the indirect buffer as an older frame "

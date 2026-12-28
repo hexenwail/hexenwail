@@ -792,11 +792,12 @@ void RG_TexImage (GLenum target, GLuint tex, GLint level, GLint internalformat,
 		RGT_FlushIfRead (t);
 		RG_Frame_ReleaseTarget (t->tex);
 	}
+	/* RG_TexStorage2D defines level zero here, then sets the chain
+	 * length. Its max_lod can change even when the allocation fits. */
+	if (level == 0 || level + 1 > t->levels)
+		t->sampler = NULL;
 	if (level + 1 > t->levels)
-	{
 		t->levels = level + 1;
-		t->sampler = NULL;	/* max_lod follows the defined levels */
-	}
 	if (depthfmt && pixels)
 	{
 		RG_NoteUnhandled ("depth texture upload");
@@ -982,8 +983,6 @@ static SDL_GPUSampler *RGT_Sampler (rgtex_t *t)
 	SDL_GPUSamplerCreateInfo	info;
 	qboolean			mip = true;
 
-	if (t->sampler)
-		return t->sampler;
 	SDL_zero (info);
 	switch (t->min_filter)
 	{
@@ -1270,7 +1269,12 @@ qboolean RG_Res_ForDraw (GLuint unit, rg_textype_t type, rg_sampclass_t sclass, 
 			RG_NoteUnhandled ("texture of a format its sampler cannot read (placeholder bound)");
 		else
 		{
-			RGT_Realize (t);
+			/* One changed unit misses the whole stage memo. Don't
+			 * walk the mip chain again for each already complete
+			 * texture; a definition beyond the allocation still needs
+			 * RGT_Realize's full-chain clamp and possible re-creation. */
+			if (!t->tex || t->tex_levels < t->levels)
+				RGT_Realize (t);
 			if (t->tex && !(t->tex_usage & SDL_GPU_TEXTUREUSAGE_SAMPLER))
 				RG_NoteUnhandled ("texture made without SAMPLER usage sampled (placeholder bound)");
 			else if (RG_Frame_TargetHolds (t->tex) && !RG_Frame_ComputeBinding ())
@@ -1282,7 +1286,7 @@ qboolean RG_Res_ForDraw (GLuint unit, rg_textype_t type, rg_sampclass_t sclass, 
 				t->read_segment = RG_Frame_Segment ();
 				t->read_ever = true;
 				out->texture = t->tex;
-				out->sampler = RGT_Sampler (t);
+				out->sampler = t->sampler ? t->sampler : RGT_Sampler (t);
 				if (out->sampler)
 					return true;
 			}
