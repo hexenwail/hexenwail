@@ -166,7 +166,7 @@ struct Fields {
     view_flags: *mut i32, tint: *mut u8, track: *mut i32, looptrack: *mut i32,
     midi: *mut c_char, mod_name: *mut c_char, level: *mut c_char,
     maxclients: *mut i32, gametype: *mut i32, num_entities: *mut i32, num_statics: *mut i32,
-    models: *mut Model, world: *mut Model, scores: *const *mut Score,
+    models: *mut Model, world: *mut Model, samples: *mut *mut u8, scores: *const *mut Score,
     items: *mut *mut Item, num_items: *mut i32,
     pages: *mut Page, next_page: *mut i32, puzzles: *mut [c_char; 10],
     objectives: *mut u32, objectives2: *mut u32, camera: *mut i32,
@@ -273,6 +273,7 @@ static F: Fields = unsafe {
         num_statics: &raw mut cl.num_statics,
         models: (&raw mut cl.models).cast(),
         world: &raw mut cl.world,
+        samples: (&raw mut cl.sounds).cast(),
         scores: &raw const cl.scores,
         items: (&raw mut cl.extra_items).cast(),
         num_items: &raw mut cl.extra_count,
@@ -1183,7 +1184,11 @@ impl Packet {
                 self.model_list()
             }
             TouchModel => self.model_list(),
-            WorldName => { self.sounds = 1; self.sound_list() }
+            WorldName => {
+                ptr::write_bytes(F.samples, 0, SOUNDS as usize);
+                self.sounds = 1;
+                self.sound_list()
+            }
             TouchSound => self.sound_list(),
             Report => {
                 if *F.precache != 0 {
@@ -1488,6 +1493,17 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
     extern "C" {
         fn Host_TryParseAction(packet: *mut Packet) -> i32;
         fn Sys_DoubleTime() -> f64;
+        fn Host_TryParticle(org: *mut f32, dir: *mut f32, color: i32, count: i32) -> i32;
+        fn Host_TryParticle2(org: *mut f32, min: *mut f32, max: *mut f32, color: i32, effect: i32, count: i32) -> i32;
+        fn Host_TryParticle3(org: *mut f32, bounds: *mut f32, color: i32, effect: i32, count: i32) -> i32;
+        fn Host_TryParticle4(org: *mut f32, radius: f32, color: i32, effect: i32, count: i32) -> i32;
+        fn Host_TryExplosion(org: *mut f32, color: i32, radius: i32, count: i32) -> i32;
+        fn Host_TryRain(org: *mut f32, size: *mut f32, x: i32, y: i32, z: i32, color: i32, count: i32) -> i32;
+        fn Host_TrySound(ent: i32, channel: i32, sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
+        fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
+        fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
+        fn Host_TryUpdateSound(ent: i32, channel: i32, org: *mut f32) -> i32;
+        fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
         fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
         fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
         fn Host_TryAddEfrags(entity: *mut u8) -> i32;
@@ -1560,6 +1576,30 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             BadSlot | BadFinale | BadSell | BadSoundEntity | BadUpdateEntity | BadBaseline |
             BadEntity | BadModel | Truncated | Unsupported | BadRemoval | MissingModel |
             InvalidMessage | ReliableMessage | NotNop => return packet_error(&packet),
+            Particle => checked!(Host_TryParticle(
+                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.x, packet.y)),
+            Particle2 => checked!(Host_TryParticle2(
+                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.b.as_mut_ptr(), packet.x, packet.z, packet.y)),
+            Particle3 => checked!(Host_TryParticle3(
+                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.x, packet.z, packet.y)),
+            Particle4 => checked!(Host_TryParticle4(
+                packet.origin.as_mut_ptr(), packet.a[0], packet.x, packet.z, packet.y)),
+            Explosion => checked!(Host_TryExplosion(
+                packet.origin.as_mut_ptr(), packet.x, packet.y, packet.z)),
+            Rain => checked!(Host_TryRain(
+                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.x, packet.y, 0, packet.z, packet.w)),
+            Sound => checked!(Host_TrySound(
+                packet.x, packet.y, *F.samples.add(packet.z as usize), packet.origin.as_mut_ptr(), packet.a[0], packet.a[1])),
+            StaticSound => checked!(Host_TryStaticSound(
+                *F.samples.add(packet.z as usize), packet.origin.as_mut_ptr(), packet.x as f32, packet.y as f32)),
+            StopSound => checked!(Host_TryStopSound(
+                packet.x, packet.y)),
+            UpdateSound => checked!(Host_TryUpdateSound(
+                packet.x, packet.y, packet.origin.as_mut_ptr())),
+            LoadSound => {
+                checked!(Host_TryParseAction(&mut packet));
+                checked!(Host_TryPrecacheSound(packet.s, F.samples.add(packet.index as usize)));
+            }
             Center => checked!(Host_TryText(SCR_CenterPrint, packet.s)),
             Stuff => checked!(Host_TryText(Cbuf_AddText, packet.s)),
             Finale => checked!(Host_TryText(SbarQ_Finale, packet.s)),

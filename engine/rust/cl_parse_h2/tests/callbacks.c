@@ -68,6 +68,7 @@ const struct {
 	char *midi, *mod_name, *level;
 	int *maxclients, *gametype, *num_entities, *num_statics;
 	qmodel_t **models, **world;
+	sfx_t **samples;
 	scoreboard_t **scores;
 	ex_item_t **items;
 	int *num_items;
@@ -90,7 +91,7 @@ const struct {
 	&cl.onground, &cl.inwater, &cl.paused, &cl.viewentity, &cl.viewent.drawflags,
 	&cl.viewent.colorshade, &cl.cdtrack, &cl.looptrack, cl.midi_name, cl.mod_name, cl.levelname,
 	&cl.maxclients, &cl.gametype, &cl.num_entities, &cl.num_statics,
-	cl.model_precache, &cl.worldmodel, &cl.scores, &cl.ex_items, &cl.num_ex_items,
+	cl.model_precache, &cl.worldmodel, cl.sound_precache, &cl.scores, &cl.ex_items, &cl.num_ex_items,
 	cl.ex_inventory, &cl.next_page_id, cl.puzzle_pieces, &cl.info_mask, &cl.info_mask2,
 	&cl.v.cameramode, {
 		&cl.v.health, &cl.v.level, &cl.v.intelligence, &cl.v.wisdom,
@@ -195,6 +196,9 @@ int Host_TryIndex(void (*callback)(int), int index) { REPLAY_CALL(callback(index
 int Host_TryAddEfrags(entity_t *e) { REPLAY_CALL(R_AddEfrags(e)); }
 int Host_TryLoadModel(const char *s, qmodel_t **out) { REPLAY_CALL(*out = Mod_ForName(s, false)); }
 int Host_TryFindModel(const char *s, qmodel_t **out) { REPLAY_CALL(*out = Mod_FindName(s)); }
+#define HOST_CALLBACK REPLAY_CALL
+#include "cl_effect_boundary.inc"
+#undef HOST_CALLBACK
 #undef REPLAY_CALL
 void Replay_S_TouchSound(const char *s) { S_TouchSound(s); }
 int Host_PacketError(int kind, const char *message)

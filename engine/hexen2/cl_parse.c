@@ -158,18 +158,8 @@ void CL_ParseAction (void *opaque)
 	case HP_Intermission: CL_SetupIntermission (p->x); vid.recalc_refdef = true; break;
 	case HP_ModName: Con_DPrintf ("Server gamedir: %s\n", cl.mod_name); break;
 	case HP_Plaque: SCR_SetPlaqueMessage (p->x >= 0 ? Host_GetString (p->x) : ""); break;
-	case HP_Sound: S_StartSound (p->x, p->y, cl.sound_precache[p->z], p->origin, p->a[0], p->a[1]); break;
 	case HP_BadSoundIndex: Con_DPrintf ("CL_ParseStartSoundPacket: sound_num %i out of range\n", p->z); break;
-	case HP_StaticSound: S_StaticSound (cl.sound_precache[p->z], p->origin, p->x, p->y); break;
 	case HP_BadStaticSound: Con_DPrintf ("CL_ParseStaticSound: sound_num %i out of range\n", p->z); break;
-	case HP_UpdateSound: S_UpdateSoundPos (p->x, p->y, p->origin); break;
-	case HP_StopSound: S_StopSound (p->x, p->y); break;
-	case HP_Particle: R_RunParticleEffect (p->origin, p->a, p->x, p->y); break;
-	case HP_Particle2: R_RunParticleEffect2 (p->origin, p->a, p->b, p->x, (ptype_t)p->z, p->y); break;
-	case HP_Particle3: R_RunParticleEffect3 (p->origin, p->a, p->x, (ptype_t)p->z, p->y); break;
-	case HP_Particle4: R_RunParticleEffect4 (p->origin, p->a[0], p->x, (ptype_t)p->z, p->y); break;
-	case HP_Explosion: R_ColoredParticleExplosion (p->origin, p->x, p->y, p->z); break;
-	case HP_Rain: R_RainEffect (p->origin, p->a, p->x, p->y, 0, p->z, p->w); break;
 	case HP_Skin:
 #ifdef GLQUAKE
 		R_TranslatePlayerSkin (p->num - 1);
@@ -183,7 +173,6 @@ void CL_ParseAction (void *opaque)
 	case HP_Scores: cl.scores = Hunk_AllocName (cl.maxclients*sizeof(*cl.scores), "scores"); break;
 	case HP_WorldName:
 		Con_Diagf (MAP, "World model: %s\n", p->s);
-		memset (cl.sound_precache, 0, sizeof(cl.sound_precache));
 		break;
 	case HP_Report:
 		Con_Diagf (MAP, "Precache: %d/%d models, %d/%d sounds\n",
@@ -210,7 +199,6 @@ void CL_ParseAction (void *opaque)
 	case HP_LoadSound:
 		SCR_SetLoadingStatus ("Precaching sounds %d/%d", p->index, p->sounds - 1);
 		SCR_LoadingTick ();
-		cl.sound_precache[p->index] = S_PrecacheSound (p->s);
 		break;
 	case HP_BuildWorld:
 		SCR_SetLoadingStatus ("Building world");

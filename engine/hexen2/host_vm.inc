@@ -182,6 +182,7 @@ int Host_TryParseAction (void *packet)
 	extern void CL_ParseAction (void *);
 	HOST_CALLBACK (CL_ParseAction (packet));
 }
+#include "cl_effect_boundary.inc"
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on
