@@ -2498,26 +2498,25 @@ def check_points(root):
                  "gl_PointSize for -gpu's square particles (#340 P3b)" % prog)
 
     # The fixtures' gate, noclip's.
-    cm = "engine/hexen2/cl_main.c"
-    g = body_named(root, cm, "CL_TestFixtureAllowed")
-    if g is not None:
-        cond = re.search(r"\bif\s*\((.*?)\)\s*\{", g, re.S)
-        terms = {re.sub(r"\s+", "", t) for t in cond.group(1).split("||")} if cond else set()
-        want = {"cls.state!=ca_connected", "!cl.worldmodel", "!sv.active", "*sv_globals.deathmatch",
-                "*sv_globals.coop", "skill.integer>2"}
-        if terms != want or not re.search(r"return\s+false\s*;\s*\}\s*return\s+true\s*;\s*\}?$", g.strip()):
-            fail("%s: CL_TestFixtureAllowed must refuse unless this process serves the map, with no "
-                 "deathmatch or coop and skill 2 or under -- noclip's conditions plus a local server "
-                 "(`%s`) -- and allow nothing else: testparticles and testentity are cheats (#340 P3b)"
-                 % (cm, " || ".join(sorted(want))))
+    cm = "engine/rust/src/cl_fixture.rs"
+    fixture = strip_c_comments((root / cm).read_text())
+    g = re.search(r'fn CL_TestFixtureAllowed\(\) -> i32 \{\s*if (.*?)\{[^{}]*return 0;\s*\}\s*1\s*\}', fixture, re.S)
+    terms = {re.sub(r"\s+", "", t) for t in g.group(1).split("||")} if g else set()
+    want = {"cls.state!=2", "(*F.world).is_null()", "sv.active==0", "*sv_globals.deathmatch!=0.0",
+            "*sv_globals.coop!=0.0", "skill.integer>2"}
+    if terms != want:
+        fail("%s: fixture gate must require a connected local single-player game, skill <= 2" % cm)
     for rel, name, first in ((rp, "R_TestParticles_f", r"\bAllocParticle\s*\(|\bAngleVectors\s*\("),
-                             (cm, "CL_TestEntity_f",
-                              r"\bcl_static_entities\b|\bMod_ForName\s*\(|\bcl\.num_statics\b|"
-                              r"\bFS_OpenFileHandle\s*\(")):
-        b = body_named(root, rel, name)
-        if b is None:
-            continue
-        gate = re.search(r"\bif\s*\(\s*!\s*CL_TestFixtureAllowed\s*\(\s*\)\s*\)\s*return\s*;", b)
+                             (cm, "test_entity", r"F\.(?:statics|num_statics)\b|\bHost_TryLoadModel\(|\bFS_OpenFileHandle\(")):
+        if rel == cm:
+            body = re.search(r"fn test_entity\(\) (\{.*?^\})", fixture, re.S | re.M)
+            b = body.group(1) if body else ""
+            gate = re.search(r"if CL_TestFixtureAllowed\(\) == 0 \{ return; \}", b)
+        else:
+            b = body_named(root, rel, name)
+            if b is None:
+                continue
+            gate = re.search(r"\bif\s*\(\s*!\s*CL_TestFixtureAllowed\s*\(\s*\)\s*\)\s*return\s*;", b)
         f = re.search(first, b)
         head = b[:gate.start()] if gate else ""
         # at the body's own level, and not inside a conditional it opened (#if 0)
@@ -2527,7 +2526,7 @@ def check_points(root):
            head.count("{") - head.count("}") != 1 or opened != 0:
             fail("%s: %s must return on `!CL_TestFixtureAllowed ()` at the body's own level before it "
                  "touches anything -- the gate is what makes it a cheat (#340 P3b)" % (rel, name))
-    for rel, cmd, name in ((rp, "testparticles", "R_TestParticles_f"), ("engine/rust/src/cl_init.rs", "testentity", "CL_TestEntity_f")):
+    for rel, cmd, name in ((rp, "testparticles", "R_TestParticles_f"), ("engine/rust/src/cl_init.rs", "testentity", "test_entity")):
         code = strip_c_comments((root / rel).read_text(errors="replace"))
         registration = (r'\bCmd_AddCommand\s*\(\s*c"%s"\.as_ptr\(\),\s*Some\(%s\)\s*\)' if rel.endswith(".rs")
                         else r'\bCmd_AddCommand\s*\(\s*"%s"\s*,\s*%s\s*\)')

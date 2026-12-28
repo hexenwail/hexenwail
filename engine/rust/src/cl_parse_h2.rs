@@ -274,6 +274,12 @@ const FINISH: i32 = 16;
 macro_rules! field {
     ($ent:expr, $name:ident, $ty:ty) => { *($ent).add(F.$name).cast::<$ty>() };
 }
+const MAX_STATICS: i32 = 2048;
+
+#[cfg(feature = "engine_storage")]
+#[path = "cl_fixture.rs"]
+pub(crate) mod fixture;
+
 unsafe fn entity(n: i32) -> *mut u8 { F.entities.add(n as usize * F.stride) }
 unsafe fn ensure(n: i32) -> *mut u8 {
     if *F.num_entities <= n {
@@ -314,7 +320,7 @@ impl Packet {
             ensure(self.num)
         } else {
             self.x = *F.num_statics;
-            if self.x >= 2048 {
+            if self.x >= MAX_STATICS {
                 // Drain a complete record on overflow, including the model
                 // check, without taking an out-of-range entity pointer.
                 if self.resume != FullStatics { return FullStatics; }

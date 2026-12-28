@@ -80,6 +80,7 @@ int Host_TryUpdateEffects (sizebuf_t *msg)
 {
 	HOST_CALLBACK (SV_UpdateEffects (msg));
 }
+int Host_TryAddEfrags (entity_t *entity) { HOST_CALLBACK (R_AddEfrags (entity)); }
 int Host_TryNetConnect (const char *name, struct qsocket_s **socket)
 {
 	HOST_CALLBACK (*socket = NET_Connect (name));
