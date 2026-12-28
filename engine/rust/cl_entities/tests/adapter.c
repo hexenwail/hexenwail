@@ -5,6 +5,7 @@
 #include "quakedef.h"
 #include "cl_entities.h"
 #include "texteff.h"
+#include "reset.inc"
 /* Standalone relink links neither engine storage nor the demo module. */
 client_state_t cl;
 client_static_t cls;
