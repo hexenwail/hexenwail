@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Data-free regression tests for the production join and HW search-path code.
 
-Extract the actual C functions, stub their engine dependencies, and compile/run
-with the host C compiler. No renderer, proprietary paks, or running server needed.
+Link the production Rust drain loop and C join functions against a scripted
+transport. No renderer, proprietary paks, or running server needed.
 Runtime gameplay coverage remains in the multiplayer smoke tests.
 """
 import os
@@ -103,18 +103,46 @@ int main(void) {
 }
 '''
 
+DRAIN = r'''
+#![allow(non_snake_case, non_upper_case_globals)]
+use core::ffi::c_int;
+type DemoResult<T> = Result<T, ()>;
+const CONNECTED: i32 = 2;
+#[repr(C)] struct Client { state: i32, playback: i32, demonum: i32, signon: i32, message: i32, socket: *mut u8 }
+#[repr(C)] struct Fields { last_received: *mut f32 }
+extern "C" {
+    static mut cls: Client;
+    static mut realtime: f64;
+    static Demo_Fields: Fields;
+    fn CL_AdvanceTime();
+    fn CL_GetMessage() -> i32;
+    fn CL_ParseServerMessage();
+    fn CL_DemoKeyframe();
+}
+unsafe fn advance_time() -> DemoResult<()> { CL_AdvanceTime(); Ok(()) }
+unsafe fn receive(force: bool) -> DemoResult<i32> {
+    if force { Err(()) } else { Ok(CL_GetMessage()) }
+}
+unsafe fn invoke(parse: unsafe extern "C" fn()) -> DemoResult<()> { parse(); Ok(()) }
+#[no_mangle]
+unsafe extern "C" fn CL_DrainMessages() -> i32 { drain().unwrap_or(-2) }
+'''
+
+
 JOIN_STUBS = r'''
-enum { ca_disconnected, ca_connected, ca_dedicated, clc_nop };
-static struct { int state,demoplayback,demonum,signon,message; void *netcon; } cls;
-static struct { double last_received_message; } cl;
+enum { ca_dedicated, ca_disconnected, ca_connected, clc_nop };
+struct { int state,demoplayback,demonum,signon,message; void *netcon; } cls;
+static struct { float last_received_message; } cl;
+const struct { float *last_received; } Demo_Fields = { &cl.last_received_message };
+extern int CL_DrainMessages(void);
 static struct { int integer; } cl_shownet;
 static qboolean net_connect_no_response, m_return_onerror;
 static int net_calls, hw_calls, net_result, hw_result=1, disconnects;
 static char last_net[128], last_hw[128];
-static double realtime;
+double realtime;
 static int reads[4], readpos, parse_signon;
 #define CL_AUTO_H2_CONFIRM_TIMEOUT 5.0
-static qboolean cl_auto_h2_pending;
+qboolean cl_auto_h2_pending;
 static double cl_auto_h2_started;
 static char cl_auto_h2_host[MAX_QPATH];
 static jmp_buf abort_join;
@@ -133,9 +161,9 @@ static void HWCL_LinkPackedProjectiles(void) {}
 static int HWCL_IncomingAcknowledged(void) { return 0; }
 static void CL_Muzzle_HWAck(int ack) { (void)ack; }	/* cl_muzzle_hw, #574 */
 static void HWCL_UpdateTempEntities(void) {}
-static void CL_AdvanceTime(void) {}
-static int CL_GetMessage(void) { assert(readpos < 4); return reads[readpos++]; }
-static void CL_ParseServerMessage(void)
+void CL_AdvanceTime(void) {}
+int CL_GetMessage(void) { assert(readpos < 4); return reads[readpos++]; }
+void CL_ParseServerMessage(void)
 {
     if (parse_signon) {
         memset(&cl, 0, sizeof(cl)); /* serverinfo clears map state */
@@ -148,7 +176,7 @@ static void CL_UpdateEffects(void) {}
 static void CL_Muzzle_ApplyEffects(void) {}
 static void CL_UpdateTEnts(void) {}
 static void CL_UpdateDevStats(void) {}
-static void CL_DemoKeyframe(void) {}	/* demo rewind keyframes, #76 */
+void CL_DemoKeyframe(void) {}	/* demo rewind keyframes, #76 */
 static void Host_Error(const char *fmt,...) { (void)fmt; longjmp(abort_join,1); }
 static void Con_Printf(const char *fmt,...) { (void)fmt; }
 #define Con_DPrintf Con_Printf
@@ -157,6 +185,7 @@ static qboolean NET_IsLocalConnection(void *s) { (void)s; return false; }
 static void MSG_WriteByte(int *m,int b) { *m=b; }
 static void reset(void) {
     memset(&cls,0,sizeof(cls)); memset(&cl,0,sizeof(cl));
+    cls.state = ca_disconnected;
     memset(reads,0,sizeof(reads)); readpos=parse_signon=0;
     net_calls=hw_calls=disconnects=0; realtime=100; cl_shownet.integer=0;
     net_result=0; hw_result=1; net_connect_no_response=0; m_return_onerror=1;
@@ -210,6 +239,13 @@ int main(void) {
     reset(); cls.netcon=&cls; cls.state=ca_connected; cl_auto_h2_pending=true;
     cl_auto_h2_started=realtime; q_strlcpy(cl_auto_h2_host,"dropped",sizeof(cl_auto_h2_host));
     reads[0]=-1; CL_ReadFromServer(); assert(hw_calls==1); /* early socket loss */
+    reset(); cls.demoplayback=1; cls.state=ca_connected;
+    reads[0]=2; reads[1]=1; reads[2]=0; CL_ReadFromServer();
+    assert(readpos==3 && cl.last_received_message==100 && !hw_calls);
+    reset(); cls.netcon=&cls; cls.state=ca_connected;
+    reads[0]=1; reads[1]=-1; parse_signon=1; cl_auto_h2_pending=true;
+    if (!setjmp(abort_join)) { CL_ReadFromServer(); assert(0); }
+    assert(!hw_calls && !cl_auto_h2_pending);
     puts("PASS: automatic selection, overrides, rejection handling, and provisional H2 lifecycle");
 }
 '''
@@ -230,12 +266,17 @@ def main():
         ) + JOIN_TESTS,
     }
     with tempfile.TemporaryDirectory(prefix="multiplayer-join-") as tmp:
+        obj = Path(tmp) / "drain.o"
+        source = DRAIN + function("engine/rust/src/cl_demo.rs", "unsafe fn drain()")
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", "-O",
+                        "--cfg", 'feature="cl_entities_hw"', "-Cpanic=abort", "-o", obj, "-"],
+                       input=source, text=True, check=True)
         for name, source in cases.items():
             cfile = Path(tmp) / (name + ".c")
             binary = Path(tmp) / name
             cfile.write_text(source)
             subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-Wall", "-Wextra",
-                            str(cfile), "-o", str(binary)], check=True)
+                            str(cfile), *([str(obj)] if name == "join" else []), "-o", str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
 
 

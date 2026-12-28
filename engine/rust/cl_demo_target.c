@@ -16,7 +16,7 @@ _Static_assert(key_game == 0 && K_LEFTARROW == 130 && K_RIGHTARROW == 131 &&
 
 _Static_assert(CMD_LINE_SIZE == 1024 && src_command == 1, "demo commands");
 
-enum { D_RECORD, D_PLAY, D_TIMED, D_STOP_PLAYBACK, D_SEEK, D_ADVANCE, D_POLL };
+enum { D_RECORD, D_PLAY, D_TIMED, D_STOP_PLAYBACK, D_SEEK, D_ADVANCE, D_POLL, D_DRAIN };
 
 typedef struct {
 	int status, result;
@@ -41,12 +41,14 @@ const struct {
 	entity_t *entities;
 	int *num_entities;
 	size_t entity_size;
+	float *last_received;
 } Demo_Fields = {
 	&cl.time, &cl.oldtime, cl.mtime, &cl.viewangles, &cl.mviewangles,
 	{ &cl, offsetof(client_state_t, frames) }, { (byte *)&cl + DEMO_TAIL, sizeof(cl) - DEMO_TAIL },
 	{ cl_lightstyle, sizeof(cl_lightstyle) }, { cl_dlights, sizeof(cl_dlights) },
 	{ DEMO_FRAME(0), DEMO_FRAME(1), DEMO_FRAME(2) }, sizeof(entity_state2_t),
-	&cl.scores, &cl.maxclients, sizeof(scoreboard_t), cl_entities, &cl.num_entities, sizeof(entity_t)
+	&cl.scores, &cl.maxclients, sizeof(scoreboard_t), cl_entities, &cl.num_entities, sizeof(entity_t),
+	&cl.last_received_message
 };
 #undef DEMO_FRAME
 #undef DEMO_TAIL
@@ -70,6 +72,7 @@ static int DemoRun(int entry)
 }
 
 int CL_GetMessage(void) { return DemoRun(D_POLL); }
+int CL_DrainMessages(void) { return DemoRun(D_DRAIN); }
 void CL_AdvanceTime(void) { DemoRun(D_ADVANCE); }
 void CL_StopPlayback(void) { DemoRun(D_STOP_PLAYBACK); }
 void CL_Record_f(void) { DemoRun(D_RECORD); }

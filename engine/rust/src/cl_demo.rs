@@ -195,6 +195,30 @@ unsafe fn receive(force: bool) -> DemoResult<c_int> {
     Ok(1)
 }
 
+// Drain before testing the provisional connection deadline. A signon may
+// already be waiting after a slow map load; a keepalive is not a signon.
+unsafe fn drain() -> DemoResult<c_int> {
+    advance_time()?;
+    loop {
+        match receive(false)? {
+            result @ (-1 | 0) => return Ok(result),
+            _ => (),
+        }
+        // Serverinfo may clear cl. Publish the arrival time after parsing,
+        // not the later time at which the renderer finished loading.
+        let received = realtime;
+        invoke(CL_ParseServerMessage)?;
+        *Demo_Fields.last_received = received as f32;
+        CL_DemoKeyframe();
+        #[cfg(feature = "cl_entities_hw")]
+        if cls.signon > 0 {
+            extern "C" { static mut cl_auto_h2_pending: c_int; }
+            cl_auto_h2_pending = 0;
+        }
+        if cls.state != CONNECTED { return Ok(0); }
+    }
+}
+
 unsafe fn write_header(out: *mut u8, len: c_int, angles: *const [f32; 3]) {
     let words = out.cast::<[u8; 4]>();
     words.write(len.to_le_bytes());
@@ -501,6 +525,7 @@ struct Fields {
     entities: *mut u8,
     num_entities: *const c_int,
     entity_size: usize,
+    last_received: *mut f32,
 }
 
 extern "C" {
@@ -540,7 +565,7 @@ type DemoResult<T> = Result<T, Failure>;
 // disconnect that stops another demo, run with their own stack-local state.
 #[repr(i32)]
 pub enum Entry {
-    Record, Play, Timed, StopPlayback, Seek, Advance, Poll,
+    Record, Play, Timed, StopPlayback, Seek, Advance, Poll, Drain,
 }
 
 #[repr(C)]
@@ -585,6 +610,7 @@ unsafe fn run(entry: Entry) -> DemoResult<c_int> {
         }
         Advance => advance_time()?,
         Poll => return receive(false),
+        Drain => return drain(),
     }
     Ok(0)
 }
