@@ -44,11 +44,14 @@ jobs:
       - name: Stage the Win64 binaries with synthetic data only
         run: |
           set -euo pipefail
-          client=$(nix build .#win64 --no-link --print-out-paths)
-          server=$(nix build .#h2ded-win64 --no-link --print-out-paths)
-          utils=$(nix build .#utils --no-link --print-out-paths)
+          client=$(python3 scripts/nix-ci.py build .#win64 --no-link --print-out-paths)
+          server=$(python3 scripts/nix-ci.py build .#h2ded-win64 --no-link --print-out-paths)
+          utils=$(python3 scripts/nix-ci.py build .#utils --no-link --print-out-paths)
           python3 tools/mk-synth-testgame.py smoke --utils "$utils/bin"
           cp -L "$client/bin/"*.dll "$client/bin/hexenwail.exe" "$server/bin/h2ded.exe" tools/test_windows_paths.py smoke/
+      - uses: ./.github/actions/report-nix
+        if: ${{ !cancelled() }}
+        continue-on-error: true
       - uses: actions/upload-artifact@v4
         with:
           name: windows-paths

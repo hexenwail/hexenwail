@@ -67,7 +67,7 @@ Checked, from the sources (stock python3, extended.yml):
   flake.nix
     * .#nixos and .#win64 (host pkgs, not pkgsCross64) carry glslang in
       nativeBuildInputs; linuxBuildAttrs, gles, h2ded, hwsv, h2ded-win64 and
-      wasm do not, and the three server builds configure -DUSE_SDL_GPU=OFF.
+      wasm do not, and the three server builds configure without the client.
   engine/h2shared/rg_shader.c
     * blobs come from -gpushaders <dir> first, then the embedded table, and
       no implicit directory (SDL_GetBasePath, FS_GetBasedir, RG_SPIRV_DIR)
@@ -1327,8 +1327,7 @@ def nix_attr_block(text, name):
 
 
 def check_flake_glslang(root):
-    """glslang is a native input of the SDL_GPU client builds only; the server
-    builds turn the client-only option off so their configure never needs it."""
+    """Only SDL_GPU clients need glslang. Dedicated builds skip the client."""
     text = (root / "flake.nix").read_text()
     # The package bindings; the devShells and apps reuse some of the names.
     pk = text.find("packages = let")
@@ -1345,7 +1344,8 @@ def check_flake_glslang(root):
         elif re.search(r"pkgsCross64\.glslang|with\s+pkgsCross64\s*;[^]]*\bglslang\b", nbi):
             fail("flake.nix: .#%s takes glslang from pkgsCross64; the compiler runs on the "
                  "build machine (pkgs.glslang)" % name)
-    for name in ("linuxBuildAttrs", "gles", "h2ded", "hwsv", "h2ded-win64", "wasm"):
+    for name in ("linuxBuildAttrsFor", "linuxBuildAttrs", "serverAttrs", "gles",
+                 "h2ded", "hwsv", "h2ded-win64", "wasm"):
         b = nix_attr_block(text, name)
         if b is None:
             fail("flake.nix: no %s" % name)
@@ -1354,9 +1354,9 @@ def check_flake_glslang(root):
                  "(#340 decision 6)" % name)
     for name in ("h2ded", "hwsv", "h2ded-win64"):
         b = nix_attr_block(text, name)
-        if b is not None and "-DUSE_SDL_GPU=OFF" not in nocomment(nix_attr_block(b, "cmakeFlags")):
-            fail("flake.nix: .#%s does not configure with -DUSE_SDL_GPU=OFF, so its configure "
-                 "needs glslang for a client it never builds" % name)
+        if b is not None and "-DBUILD_CLIENT=OFF" not in nocomment(nix_attr_block(b, "cmakeFlags")):
+            fail("flake.nix: .#%s configures the client, which needs glslang and "
+                 "client sources absent from a dedicated build" % name)
 
 
 def check_blob_source(root):
@@ -3697,8 +3697,8 @@ def check_p7b(root):
              "embedded (#340 P7b)")
 
     flake = code_of("flake.nix", c=False)
-    w = re.search(r"\n\s*win64 = pkgsCross64\.stdenv\.mkDerivation \{(.*?)\n\s*buildInputs", flake, re.S)
-    if not w or "self.packages.${system}.sdl3-shadercross" not in re.sub(r"#[^\n]*", "", w.group(1)):
+    w = nix_attr_block(nix_attr_block(flake, "win64") or "", "nativeBuildInputs")
+    if not w or "self.packages.${system}.sdl3-shadercross" not in re.sub(r"#[^\n]*", "", w):
         fail("flake.nix: .#win64's nativeBuildInputs must carry sdl3-shadercross: the .exe embeds "
              "DXIL (#340 P7b)")
     n = nix_attr_block(flake, "linuxClient")

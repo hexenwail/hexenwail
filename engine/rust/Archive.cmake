@@ -83,14 +83,29 @@ file(GLOB RUST_ENGINE_RS_SOURCES CONFIGURE_DEPENDS
 # Cargo's fingerprint/lock). Native and cross builds still use the C target's
 # triple. No --all-features: target-only symbols must stay out of other bins.
 function(engine_rs_archive variant)
+    string(JOIN "," _rust_features ${ARGN})
+    set(_rust_features ${_rust_features} PARENT_SCOPE)
+    set(_config "${CMAKE_SYSTEM_NAME}|${CMAKE_SYSTEM_PROCESSOR}|${CMAKE_SIZEOF_VOID_P}|${RUST_ENGINE_TARGET}|${_rust_features}")
+    if(RUST_ARCHIVE_DIR)
+        set(_rust_lib ${RUST_ARCHIVE_DIR}/${variant}/${_rust_lib_name})
+        file(READ "${_rust_lib}.config" _built_config)
+        if(NOT _built_config STREQUAL _config)
+            message(FATAL_ERROR "Incompatible Rust archive ${_rust_lib}: expected ${_config}, got ${_built_config}")
+        endif()
+        add_custom_target(engine_rs_${variant} DEPENDS ${_rust_lib})
+        set(_rust_lib ${_rust_lib} PARENT_SCOPE)
+        return()
+    endif()
     set(_rust_target_dir ${CMAKE_BINARY_DIR}/rust/target-${variant})
     set(_rust_lib ${CMAKE_BINARY_DIR}/rust/${variant}/${_rust_lib_name})
+    if(RUST_ARCHIVE_ONLY)
+        file(WRITE "${_rust_lib}.config" "${_config}")
+    endif()
     if(RUST_ENGINE_TARGET)
         set(_rust_out_dir ${_rust_target_dir}/${RUST_ENGINE_TARGET}/release)
     else()
         set(_rust_out_dir ${_rust_target_dir}/release)
     endif()
-    string(JOIN "," _rust_features ${ARGN})
     set(_cargo_config --offline)
     set(_manifest ${RUST_ENGINE_RS_DIR}/Cargo.toml)
     set(_archive_name ${_rust_lib_name})
@@ -103,6 +118,7 @@ function(engine_rs_archive variant)
         # The audio crate is the final staticlib. Cargo forwards engine-rs/*
         # to its path dependency and supplies std exactly once.
         set(_manifest ${RUST_ENGINE_RS_DIR}/audio/Cargo.toml)
+        set(_audio_deps ${_manifest} ${RUST_ENGINE_RS_DIR}/audio/Cargo.lock)
         string(REPLACE engine_rs engine_audio _archive_name ${_rust_lib_name})
         set(_features)
         foreach(_feature IN LISTS ARGN)
@@ -135,6 +151,12 @@ function(engine_rs_archive variant)
         endif()
         set(_rust_version_header ${UHEXEN2_TOP}/engine/hexen2/quakedef.h)
     endif()
+    if("draw_charset" IN_LIST ARGN)
+        set(_charset_header ${UHEXEN2_TOP}/engine/h2shared/conchars_yellow.h)
+    endif()
+    if("platform_web_soft" IN_LIST ARGN)
+        set(_sincos_header ${UHEXEN2_TOP}/engine/h2shared/sincos.h)
+    endif()
     add_custom_command(
         OUTPUT ${_rust_lib}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/rust/${variant}
@@ -152,18 +174,16 @@ function(engine_rs_archive variant)
                 ${_rust_out_dir}/${_archive_name} ${_rust_lib}
         DEPENDS ${RUST_ENGINE_RS_DIR}/Cargo.toml
                 ${RUST_ENGINE_RS_DIR}/Cargo.lock
-                ${RUST_ENGINE_RS_DIR}/audio/Cargo.toml
-                ${RUST_ENGINE_RS_DIR}/audio/Cargo.lock
+                ${_audio_deps}
                 ${RUST_ENGINE_RS_DIR}/build.rs
                 ${_av_dep}
                 ${RUST_ENGINE_RS_SOURCES}
                 ${_rust_version_header}
                 ${UHEXEN2_TOP}/engine/hexenworld/shared/hufffreq.h
-                ${UHEXEN2_TOP}/engine/h2shared/conchars_yellow.h
-                ${UHEXEN2_TOP}/engine/h2shared/sincos.h
+                ${_charset_header}
+                ${_sincos_header}
         COMMENT "Building Rust engine archive (${variant}: ${_rust_features})"
         VERBATIM)
     add_custom_target(engine_rs_${variant} DEPENDS ${_rust_lib})
     set(_rust_lib ${_rust_lib} PARENT_SCOPE)
-    set(_rust_features ${_rust_features} PARENT_SCOPE)
 endfunction()

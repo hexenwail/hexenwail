@@ -94,8 +94,6 @@ jobs:
           persist-credentials: false
 
       - uses: ./.ci/.github/actions/setup-nix
-        with:
-          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
 
       # Named packages, individually -- never a sweep over `packages`.
       # packages.demodata is lib.licenses.unfree with hydraPlatforms = [], and
@@ -104,7 +102,15 @@ jobs:
       # a sweep here would build and push it without complaint.  .#release
       # pulls only linux-fhs, nixos and win64.
       - name: Build release bundle
-        run: nix build .#release --print-build-logs
+        run: python3 .ci/scripts/nix-ci.py build .#release
+
+      # The root checkout may be arbitrary code. Never supply credentials to
+      # a dispatch or tester branch, even when dispatched from master.
+      - uses: ./.ci/.github/actions/report-nix
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          cachix-auth-token: ${{ github.event_name == 'schedule' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
       # Same fix as ci.yml: this could not fail, because without pipefail the
       # pipeline reported head's status and `|| true` swallowed the rest.  It

@@ -51,9 +51,14 @@ option(USE_CODEC_TIMIDITY "Enable the vendored libTiMidity MIDI fallback codec" 
 # networking, by contrast, is part of Hexenwail itself; there is deliberately
 # no separate hwcl executable.  Emscripten is excluded below because this UDP
 # transport cannot run in a browser.
-option(BUILD_DEDICATED "Also build the h2ded dedicated server" OFF)
-option(BUILD_HEXENWORLD "Also build the hwsv HexenWorld dedicated server" OFF)
+option(BUILD_CLIENT "Build the Hexenwail client" ON)
+option(BUILD_DEDICATED "Build the h2ded dedicated server" OFF)
+option(BUILD_HEXENWORLD "Build the hwsv HexenWorld dedicated server" OFF)
 option(USE_HEXENWORLD_CLIENT "Include HexenWorld networking in Hexenwail" ON)
+
+if(NOT BUILD_CLIENT AND NOT BUILD_DEDICATED AND NOT BUILD_HEXENWORLD)
+    message(FATAL_ERROR "Enable BUILD_CLIENT, BUILD_DEDICATED or BUILD_HEXENWORLD")
+endif()
 
 # The GL ES 3.0 render tier.  Emscripten/WebGL2 is one *instance* of it, not
 # the definition of it: everything the ES path does differently -- statically
@@ -265,6 +270,40 @@ include_directories(
     ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
+# Windows-specific includes
+if(WIN32)
+    include_directories(${OSLIBS}/windows/misc/include)
+endif()
+if(UNIX AND NOT EMSCRIPTEN)
+    find_library(M_LIBRARY m)
+endif()
+
+# Monster movement diagnostics; the world and physics state lives in Rust.
+set(SERVER_PHYSICS_SOURCES
+    ${COMMONDIR}/sv_move.c
+)
+
+# Server and common sources
+set(COMMON_SOURCES
+    # From hexen2
+    ${ENGINE_TOP}/hexen2/host.c
+    # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
+    # Command and allocator policy is compiled into each Rust target.
+    ${SERVER_PHYSICS_SOURCES}
+    ${COMMONDIR}/pr_cmds.c
+    ${COMMONDIR}/pr_edict.c
+    ${COMMONDIR}/pr_exec.c
+    ${COMMONDIR}/miniz.c
+    ${COMMONDIR}/common.c
+    # From common directory
+    ${UHEXEN2_SHARED}/qsnprint.c
+    # hashindex, mathlib, sizebuf, link_ops, msg_io, wad, strlcpy, strlcat and
+    # crc come from the Rust engine archive; see "Rust engine archive" below.
+)
+
+# Server-only builds need neither the client source tree nor its SDKs.
+if(BUILD_CLIENT)
+
 #============================================================================
 # GLSL -> C string literals
 #============================================================================
@@ -296,10 +335,6 @@ add_custom_target(shaders_gen DEPENDS ${SHADERS_GEN_H})
 # The SPIR-V and DXIL/MSL targets (shaders_spirv, shaders_cross) are defined
 # below, once USE_SDL_GPU is settled: under it the client embeds the SPIR-V.
 
-# Windows-specific includes
-if(WIN32)
-    include_directories(${OSLIBS}/windows/misc/include)
-endif()
 
 #============================================================================
 # Find Dependencies
@@ -597,7 +632,6 @@ if(NOT EMSCRIPTEN)
             find_package(OpenGL REQUIRED)
         endif()
 
-        find_library(M_LIBRARY m)
         # DL_LIBRARY is deliberately left unset: Darwin has no libdl, dlopen
         # lives in libSystem and every target links that already.  The link
         # step guards on if(DL_LIBRARY), so unset is the correct value rather
@@ -628,8 +662,7 @@ if(NOT EMSCRIPTEN)
 
         # Vorbis, FLAC, MP3 and WAV are linked into the Rust client archive.
 
-        # m and dl
-        find_library(M_LIBRARY m)
+        # dl
         find_library(DL_LIBRARY dl)
     endif()
 endif()
@@ -791,28 +824,6 @@ set(CLIENT_SOURCES
     ${COMMONDIR}/image.c
 )
 
-# Monster movement diagnostics; the world and physics state lives in Rust.
-set(SERVER_PHYSICS_SOURCES
-    ${COMMONDIR}/sv_move.c
-)
-
-# Server and common sources
-set(COMMON_SOURCES
-    # From hexen2
-    ${ENGINE_TOP}/hexen2/host.c
-    # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
-    # Command and allocator policy is compiled into each Rust target.
-    ${SERVER_PHYSICS_SOURCES}
-    ${COMMONDIR}/pr_cmds.c
-    ${COMMONDIR}/pr_edict.c
-    ${COMMONDIR}/pr_exec.c
-    ${COMMONDIR}/miniz.c
-    ${COMMONDIR}/common.c
-    # From common directory
-    ${UHEXEN2_SHARED}/qsnprint.c
-    # hashindex, mathlib, sizebuf, link_ops, msg_io, wad, strlcpy, strlcat and
-    # crc come from the Rust engine archive; see "Rust engine archive" below.
-)
 
 #============================================================================
 # Sound Sources
@@ -957,6 +968,7 @@ if(USE_SOUND AND USE_CODEC_TIMIDITY AND MIDI_CODEC_FALLBACK)
 else()
     set(TIMIDITY_CODEC_ENABLED OFF)
 endif()
+endif() # BUILD_CLIENT
 
 #============================================================================
 # Create Executable
@@ -1134,6 +1146,21 @@ endforeach()
 
 include(${UHEXEN2_TOP}/engine/rust/Archive.cmake)
 
+# Packagers can build one archive from the same platform and codec probes,
+# without configuring any executable or needing its C sources. Check the
+# resolved features again at the point of use: SDK discovery can change them.
+set(RUST_ARCHIVE_ONLY "" CACHE STRING "Build only the client, h2ded or hwsv Rust archive")
+set(RUST_ARCHIVE_DIR "" CACHE PATH "Use prebuilt engine archives from this directory")
+if(RUST_ARCHIVE_ONLY)
+    if(NOT RUST_ARCHIVE_ONLY MATCHES "^(client|h2ded|hwsv)$")
+        message(FATAL_ERROR "Unknown Rust archive: ${RUST_ARCHIVE_ONLY}")
+    endif()
+    string(TOUPPER "${RUST_ARCHIVE_ONLY}" _variant)
+    engine_rs_archive(${RUST_ARCHIVE_ONLY} ${RUST_ENGINE_${_variant}_FEATURES})
+    install(FILES ${_rust_lib} ${_rust_lib}.config DESTINATION rust/${RUST_ARCHIVE_ONLY})
+    return()
+endif()
+
 function(engine_rs_attach tgt variant)
     engine_rs_archive(${variant} ${ARGN})
     target_compile_definitions(${tgt} PRIVATE PR_EXEC_LIVE)
@@ -1186,6 +1213,7 @@ function(engine_rs_attach tgt variant)
     endif()
 endfunction()
 
+if(BUILD_CLIENT)
 # Combine all sources
 if(EMSCRIPTEN AND WEB_RENDERER STREQUAL "software")
     set(RENDERER_SOURCES ${SOFT_RENDERER_SOURCES})
@@ -1238,8 +1266,8 @@ if(EMSCRIPTEN)
     # (GitHub #155).  Generated at configure time, and configure re-runs when
     # index.html changes.
     #
-    # web/ is outside the flake's filteredSrc on purpose -- a launcher edit
-    # must not rebuild every native package -- so `nix build .#wasm` has no
+    # The Nix WASM package builds the engine without the PWA launcher.
+    # `nix build .#wasm` therefore has no
     # index.html and links with emcc's default shell.  That output was never
     # a working launcher (no app.js), so nothing is lost there.
     set(HEXENWAIL_WEB_INDEX ${CMAKE_CURRENT_SOURCE_DIR}/../web/index.html)
@@ -1585,6 +1613,7 @@ install(TARGETS ${EXECUTABLE_NAME}
 if(WIN32)
     install(FILES "${SDL_LIB_DIR}/SDL3.dll" DESTINATION bin)
 endif()
+endif() # BUILD_CLIENT
 
 #============================================================================
 # Dedicated Server (h2ded)
@@ -1731,6 +1760,8 @@ message(STATUS "")
 message(STATUS "=== hexenwail Configuration ===")
 message(STATUS "Target OS: ${TARGET_OS}")
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
+message(STATUS "Client: ${BUILD_CLIENT}")
+if(BUILD_CLIENT)
 message(STATUS "Sound support: ${USE_SOUND}")
 message(STATUS "ALSA: ${USE_ALSA}")
 message(STATUS "Vorbis codec: ${USE_CODEC_VORBIS}")
@@ -1742,6 +1773,8 @@ message(STATUS "Tracker (libxmp): ${USE_CODEC_XMP}")
 message(STATUS "UMX container:    ${USE_CODEC_UMX}")
 message(STATUS "Opus codec:       ${USE_CODEC_OPUS}")
 message(STATUS "FFmpeg music:     ${USE_CODEC_FFMPEG}")
+endif()
 message(STATUS "Dedicated server: ${BUILD_DEDICATED}")
+message(STATUS "HexenWorld server: ${BUILD_HEXENWORLD}")
 message(STATUS "=============================")
 message(STATUS "")

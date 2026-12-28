@@ -418,8 +418,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-nix
-        with:
-          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
 
       - name: Build the shared Rust rendering policy for native fixtures
         run: |
@@ -784,15 +782,15 @@ jobs:
 
       - name: Build regression fixtures and tools
         run: |
-          gamecode=$(nix build .#gamecode --no-link --print-out-paths)
-          utils=$(nix build .#utils --no-link --print-out-paths)
+          gamecode=$(python3 scripts/nix-ci.py build .#gamecode --no-link --print-out-paths)
+          utils=$(python3 scripts/nix-ci.py build .#utils --no-link --print-out-paths)
           printf 'gamecode=%s\nutils=%s\n' "$gamecode" "$utils" >> "$GITHUB_ENV"
 
       - name: Decode and loop FFmpeg music on synthetic content
         run: |
           set -euo pipefail
-          engine=$(nix build .#ffmpeg-music --no-link --print-out-paths)
-          stock=$(nix build .#default --no-link --print-out-paths)
+          engine=$(python3 scripts/nix-ci.py build .#ffmpeg-music --no-link --print-out-paths)
+          stock=$(python3 scripts/nix-ci.py build .#default --no-link --print-out-paths)
           for client in "$engine" "$stock"; do
             test -s "$client/share/hexenwail/variants/jshexen2/portals/progs.dat"
           done
@@ -864,7 +862,7 @@ jobs:
       - name: HexenWorld game code stays frozen
         run: |
           set -euo pipefail
-          hcc_hw=$(nix build .#hcc-hw --no-link --print-out-paths)
+          hcc_hw=$(python3 scripts/nix-ci.py build .#hcc-hw --no-link --print-out-paths)
           python3 tools/test_hw_freeze.py "$hcc_hw/bin/hcc-hw"
 
       - name: jsh2colour colours candles and lanterns
@@ -910,7 +908,7 @@ jobs:
       - name: Gamepad hotplug on synthetic content
         run: |
           set -euo pipefail
-          engine=$(nix build .#nixos --no-link --print-out-paths)
+          engine=$(python3 scripts/nix-ci.py build .#nixos --no-link --print-out-paths)
           mesa=$(nix build --inputs-from . nixpkgs#mesa --no-link --print-out-paths | head -1)
           UTILS_BIN="$utils/bin" MESA="$mesa" \
             ./tools/gamepad-hotplug-check.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gamepad-hotplug"
@@ -923,6 +921,12 @@ jobs:
             ${{ runner.temp }}/gamepad-hotplug/engine.stdout
             ${{ runner.temp }}/gamepad-hotplug/userdir/**/qconsole.log
           if-no-files-found: ignore
+
+      - uses: ./.github/actions/report-nix
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          cachix-auth-token: ${{ github.event_name == 'schedule' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
   # Every shard independently computes the same plan. Only the core shard
   # builds the engine and checks symbols; all run their own comparisons.
@@ -939,8 +943,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-nix
-        with:
-          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
 
       - name: Rust ports (differential harnesses, symbols, ABI)
         run: |
@@ -951,3 +953,9 @@ jobs:
           shell=rust-harness
           if [ "$core" = "${{ matrix.shard }}" ]; then shell=default; fi
           nix develop ".#$shell" -c bash ./scripts/check-rust.sh --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - uses: ./.github/actions/report-nix
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          cachix-auth-token: ${{ github.event_name == 'schedule' && secrets.CACHIX_AUTH_TOKEN || '' }}
