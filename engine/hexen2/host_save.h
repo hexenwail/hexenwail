@@ -268,14 +268,8 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			break;
 #endif
 		case S_SAVE_LEVEL: s.answer = SaveGamestate(false); break;
-		case S_DIRECTORY: FS_MakePath_BUF (FS_USERDIR, &s.answer, dir, sizeof(dir), s.name); break;
 		case S_LONG_PATH: Con_Printf ("%s: save directory name too long\n", caller); break;
-		case S_MKDIR: s.answer = Sys_mkdir(dir, false); break;
 		case S_MKDIR_FAILED: Con_Printf ("Unable to create save directory\n"); break;
-		case S_UNLINK_CLIENTS:
-			FS_MakePath_BUF (FS_USERDIR, NULL, path, sizeof(path), "clients.gip");
-			Sys_unlink (path);
-			break;
 		case S_ANNOUNCE: Con_Printf ("Saving game to %s...\n", dir); break;
 		case S_SNAPSHOT:
 #ifdef SERVERONLY
@@ -286,8 +280,6 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			break;
 #ifndef SERVERONLY
 		case S_SUBMIT:
-			FS_MakePath_BUF (FS_USERDIR, NULL, sd.savedest, sizeof(sd.savedest), s.name);
-			q_strlcpy (sd.userdir, FS_GetUserdir(), sizeof(sd.userdir));
 			Host_SubmitSave (&sd);
 			break;
 		case S_REMEMBER:

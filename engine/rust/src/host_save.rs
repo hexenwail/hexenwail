@@ -514,7 +514,7 @@ mod stream {
     use crate::quakestore::{join, Path, PATH_MAX};
     #[cfg(not(test))]
     #[cfg(feature = "engine_storage")]
-    use crate::host_copy::Host_CopyFiles;
+    use crate::host_copy::copy_gips;
     #[cfg(not(test))]
     #[cfg(feature = "sys_files")]
     use crate::sys_files::Sys_fopen;
@@ -526,6 +526,12 @@ mod stream {
         fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
         fn ferror(file: *mut c_void) -> c_int;
         fn fclose(file: *mut c_void) -> c_int;
+    }
+
+    #[cfg(not(test))]
+    #[cfg(not(feature = "engine_storage"))]
+    unsafe fn copy_gips(source: *const c_char, dest: *const c_char) -> c_int {
+        Host_CopyFiles(source, c"*.gip".as_ptr(), dest)
     }
 
     #[cfg(not(test))]
@@ -555,7 +561,7 @@ mod stream {
             slot.action = slot.next(&mut File::new(file), None);
             slot.answer = match slot.action {
                 Action::CleanSlot => { Host_RemoveGIPFiles(dest); 0 }
-                Action::CopyOut => Host_CopyFiles(sd.userdir.as_ptr(), c"*.gip".as_ptr(), dest),
+                Action::CopyOut => copy_gips(sd.userdir.as_ptr(), dest),
                 Action::InfoPath => (!join(&mut path, &[CStr::from_ptr(dest).to_bytes(), b"/info.dat"])) as i32,
                 Action::OpenWrite => {
                     file = Sys_fopen(path.as_ptr(), c"w".as_ptr());
@@ -590,7 +596,20 @@ mod stream {
         use crate::cmd::Cmd_Argv;
         #[cfg(feature = "cvar")]
         use crate::cvar::{Cvar_Set, Cvar_SetValue};
+        use crate::fs_bases::MAKEPATH_USERDIR;
+        #[cfg(feature = "quakefs")]
+        use crate::quakefs::FS_MakePath_BUF;
+        #[cfg(feature = "sys_unix")]
+        use crate::sys_unix::{Sys_mkdir, Sys_unlink};
+        #[cfg(feature = "sys_win")]
+        use crate::sys_win::Sys_unlink;
         extern "C" {
+            #[cfg(not(feature = "quakefs"))]
+            fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, size: usize, name: *const c_char) -> *mut c_char;
+            #[cfg(not(feature = "sys_unix"))]
+            fn Sys_mkdir(path: *const c_char, crash: c_int) -> c_int;
+            #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
+            fn Sys_unlink(path: *const c_char) -> c_int;
             #[cfg(not(feature = "cmd"))]
             fn Cmd_Argv(index: c_int) -> *const c_char;
             #[cfg(not(feature = "cvar"))]
@@ -602,10 +621,32 @@ mod stream {
             let action = slot_step_raw(slot, *stream);
             let s = &mut *slot;
             match action {
+                Action::Directory => {
+                    FS_MakePath_BUF(MAKEPATH_USERDIR, &mut s.answer, dir.cast(), PATH_MAX, s.name);
+                    if s.answer == 0 && s.client != 0 && matches!(s.kind, Kind::Save | Kind::Named) {
+                        // A worker must never purge a truncated slot name. Capture both
+                        // paths before creating the directory or submitting the job.
+                        let sd = &mut *data;
+                        let dest = CStr::from_ptr(dir.cast()).to_bytes_with_nul();
+                        let user = CStr::from_ptr(FS_GetUserdir()).to_bytes_with_nul();
+                        if dest.len() > sd.destination.len() || user.len() > sd.userdir.len() {
+                            s.answer = 1;
+                        } else {
+                            ptr::copy_nonoverlapping(dest.as_ptr().cast(), sd.destination.as_mut_ptr(), dest.len());
+                            ptr::copy_nonoverlapping(user.as_ptr().cast(), sd.userdir.as_mut_ptr(), user.len());
+                        }
+                    }
+                }
+                Action::Mkdir => s.answer = Sys_mkdir(dir.cast(), 0),
+                Action::UnlinkClients => {
+                    let mut error = 0;
+                    FS_MakePath_BUF(MAKEPATH_USERDIR, &mut error, path.cast(), PATH_MAX, c"clients.gip".as_ptr());
+                    if error == 0 { Sys_unlink(path.cast()); }
+                }
                 Action::RemoveSlot => Host_DeleteSave(dir.cast()),
                 Action::CleanSlot => Host_RemoveGIPFiles(dir.cast()),
-                Action::CopyIn => s.answer = Host_CopyFiles(dir.cast(), c"*.gip".as_ptr(), FS_GetUserdir()),
-                Action::CopyOut => s.answer = Host_CopyFiles(FS_GetUserdir(), c"*.gip".as_ptr(), dir.cast()),
+                Action::CopyIn => s.answer = copy_gips(dir.cast(), FS_GetUserdir()),
+                Action::CopyOut => s.answer = copy_gips(FS_GetUserdir(), dir.cast()),
                 Action::InfoPath => {
                     s.answer = (!join(&mut *path, &[CStr::from_ptr(dir.cast()).to_bytes(), b"/info.dat"])) as i32;
                 }

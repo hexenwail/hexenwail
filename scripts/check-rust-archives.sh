@@ -360,8 +360,9 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Init 1
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
+    check_count "$archive" Host_CopyFiles 0
     if [[ $h2 == 1 ]]; then
-        for sym in Host_DeleteSave Host_RemoveGIPFiles Host_CopyFiles Host_InitLocal sys_ticrate map_checks developer campaign horde randomclass pausable; do
+        for sym in Host_DeleteSave Host_RemoveGIPFiles Host_InitLocal sys_ticrate map_checks developer campaign horde randomclass pausable; do
             check_count "$archive" "$sym" 1
             check_count "$binary" "$sym" 1
         done

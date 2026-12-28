@@ -579,7 +579,7 @@ extern "C" {
     fn abort() -> !;
 }
 
-#[cfg(any(feature = "cmd", feature = "quakefs", feature = "sv_main_init"))]
+#[cfg(any(feature = "host_save", feature = "cmd", feature = "quakefs", feature = "sv_main_init"))]
 pub mod fs_bases;
 
 #[cfg(feature = "quakefs")]

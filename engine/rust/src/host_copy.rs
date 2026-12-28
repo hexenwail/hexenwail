@@ -139,17 +139,12 @@ unsafe fn report(fmt: &CStr, from: *const c_char, to: *const c_char) {
 }
 
 #[cfg(feature = "engine_storage")]
-#[no_mangle]
-pub unsafe extern "C" fn Host_CopyFiles(
-    source: *const c_char,
-    pattern: *const c_char,
-    dest: *const c_char,
-) -> c_int {
+pub(crate) unsafe fn copy_gips(source: *const c_char, dest: *const c_char) -> c_int {
     let prefix = CStr::from_ptr(source).to_bytes();
     let dest = CStr::from_ptr(dest).to_bytes();
     let mut from = [0; PATH_MAX];
     let mut to = [0; PATH_MAX];
-    visit(source, pattern, |name| {
+    visit(source, c"*.gip".as_ptr(), |name| {
         if !join(&mut from, &[prefix, b"/", name]) || !join(&mut to, &[dest, b"/", name]) {
             report(
                 c"Host_CopyFiles: string buffer overflow!\n",

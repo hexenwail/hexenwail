@@ -100,7 +100,6 @@ void Host_ClearMemory (void);
 
 void Host_RemoveGIPFiles (const char *path);
 void Host_DeleteSave (const char *savepath);
-int Host_CopyFiles(const char *source, const char *pat, const char *dest);
 int SaveGamestate (qboolean ClientsOnly);
 
 
@@ -131,8 +130,8 @@ typedef struct {
 	unsigned int info_mask;
 	unsigned int info_mask2;
 	int          inv_artifact;   /* selected artifact id, -1 if none; uhexen2-1knr */
-	char         savedest[256];  /* MAX_OSPATH, destination save slot dir */
-	char         userdir[256];   /* MAX_OSPATH, FS_GetUserdir() snapshot */
+	char         savedest[256];  /* checked before submission, never truncated */
+	char         userdir[256];
 } savedata_t;
 
 int Host_ReadSaveTitle (FILE *file, char *title, char *scratch);
