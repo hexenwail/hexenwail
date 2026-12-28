@@ -426,26 +426,27 @@ const SERVICES: [&CStr; 59] = [
     c"svc_fog", c"svc_stopsound_large", c"svc_sound_update_pos_large",
 ];
 
-#[no_mangle]
-pub extern "C" fn H2_ServiceName(cmd: i32) -> *const c_char {
+fn service_name(cmd: i32) -> *const c_char {
     SERVICES.get(cmd as usize).copied().unwrap_or(c"<unnamed>").as_ptr()
 }
 
 // Both dialects use the same framing. Offer a hint only after a failure;
 // never guess from the angle bytes.
-#[no_mangle]
-pub unsafe extern "C" fn H2_ProtocolHint() -> *const c_char {
+unsafe fn protocol_hint() -> *const c_char {
     if cl_protocol != RAVEN_112 { c"" }
     else if js() { c"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
     else { c"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
     .as_ptr()
 }
 
+extern "C" {
+    fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
+}
+
 // Console output can refresh the screen during signon. Keep that exit
 // inside the checked host callback and preserve each print boundary.
 unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
     extern "C" {
-        fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
         fn Host_TryPacketPrint(text: *const c_char) -> i32;
     }
     macro_rules! emit {
@@ -472,7 +473,7 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
             emit!(c"Illegible server message: %d (0x%02x) at offset %d\n", p.cmd, p.cmd, p.pos);
             if p.prev >= 0 {
                 emit!(c"  previous message: %s (%d) at offset %d, %d bytes\n",
-                    H2_ServiceName(p.prev), p.prev, p.prev_pos, p.pos - p.prev_pos);
+                    service_name(p.prev), p.prev, p.prev_pos, p.pos - p.prev_pos);
             } else if p.prev == -2 {
                 emit!(c"  previous message: entity fast update at offset %d\n", p.prev_pos);
             }
@@ -1413,6 +1414,57 @@ unsafe fn advance(p: &mut Packet) -> Action {
     p.resume
 }
 
+// Return a disposition to the checked boundary; no nonlocal exits run
+// across this frame, including on a malformed keepalive during precache.
+#[repr(i32)]
+enum Disposition { Drop = 1, Fatal, EndGame }
+
+#[cold]
+unsafe fn packet_error(p: &Packet) -> i32 {
+    extern "C" {
+        fn Host_PacketError(kind: Disposition, message: *const c_char) -> i32;
+    }
+    let mut text = core::mem::MaybeUninit::<[c_char; 1024]>::uninit();
+    macro_rules! drop_packet {
+        ($message:expr) => { Host_PacketError(Disposition::Drop, $message.as_ptr()) };
+        ($format:expr, $($arg:expr),+) => {{
+            let out = text.as_mut_ptr().cast();
+            q_snprintf(out, 1024, $format.as_ptr(), $($arg),+);
+            Host_PacketError(Disposition::Drop, out)
+        }};
+    }
+    match p.resume {
+        BadRead => drop_packet!(c"CL_ParseServerMessage: Bad server message%s", protocol_hint()),
+        Unknown => drop_packet!(c"CL_ParseServerMessage: Illegible server message %d%s", p.cmd, protocol_hint()),
+        Disconnect => Host_PacketError(Disposition::EndGame, c"Server disconnected\n".as_ptr()),
+        BadVersion => drop_packet!(c"CL_ParseServerMessage: Server is protocol %i instead of %i, %i, %i or %i",
+            cl_protocol, RAVEN_112, 20i32, UH2, HEXENWAIL),
+        BadSignon => drop_packet!(c"Received signon %i when at %i", p.x, *F.signon),
+        BadStat => {
+            let out = text.as_mut_ptr().cast();
+            q_snprintf(out, 1024, c"svc_updatestat: %i is invalid".as_ptr(), p.x);
+            Host_PacketError(Disposition::Fatal, out)
+        }
+        BadStyle => Host_PacketError(Disposition::Fatal, c"svc_lightstyle > MAX_LIGHTSTYLES".as_ptr()),
+        BadSlot => drop_packet!(c"CL_ParseServerMessage: %s > MAX_CLIENTS", service_name(p.cmd)),
+        BadFinale => drop_packet!(c"CL_ParseServerMessage: svc_finale from Hexen II gamecode"),
+        BadSell => drop_packet!(c"CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode"),
+        BadSoundEntity => drop_packet!(c"CL_ParseStartSoundPacket: ent = %i", p.x),
+        BadUpdateEntity => drop_packet!(c"svc_sound_update_pos: ent = %i", p.x),
+        BadBaseline => drop_packet!(c"CL_ParseBaseline: bad modelindex %i%s", p.y, protocol_hint()),
+        BadEntity => drop_packet!(c"CL_EntityNum: %i is an invalid number%s", p.num, protocol_hint()),
+        BadModel => drop_packet!(c"CL_ParseUpdate: bad modnum%s", protocol_hint()),
+        Truncated => drop_packet!(c"Truncated entity update%s", protocol_hint()),
+        Unsupported => drop_packet!(c"Unsupported entity update bit 20 on protocol %i%s", cl_protocol, protocol_hint()),
+        BadRemoval => drop_packet!(c"CL_ParseServerMessage: Entity %d exceeds MAX_EDICTS (%d)", p.num, EDICTS),
+        MissingModel => drop_packet!(c"Model %s not found", p.s),
+        InvalidMessage => drop_packet!(c"CL_KeepaliveMessage: CL_GetMessage failed"),
+        ReliableMessage => drop_packet!(c"CL_KeepaliveMessage: received a message"),
+        NotNop => drop_packet!(c"CL_KeepaliveMessage: datagram wasn't a nop"),
+        _ => unreachable!(),
+    }
+}
+
 // Loading a model or sound can poll the same network buffer for keepalives.
 // Save only the occupied bytes, and do not retain a borrow over the poll.
 #[no_mangle]
@@ -1432,6 +1484,10 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         match action {
             End | Done => return 0,
             PacketStart | Show => continue,
+            BadRead | Unknown | Disconnect | BadVersion | BadSignon | BadStat | BadStyle |
+            BadSlot | BadFinale | BadSell | BadSoundEntity | BadUpdateEntity | BadBaseline |
+            BadEntity | BadModel | Truncated | Unsupported | BadRemoval | MissingModel |
+            InvalidMessage | ReliableMessage | NotNop => return packet_error(&packet),
             SaveMessage => {
                 saved.write((&raw const net_message).read());
                 ptr::copy_nonoverlapping(net_message.data, (&raw mut SAVED_DATA).cast(), net_message.cursize as usize);

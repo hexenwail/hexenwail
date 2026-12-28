@@ -186,6 +186,13 @@ int Host_TryParseAction(void *packet)
 	default: abort();
 	}
 }
+int Host_PacketError(int kind, const char *message)
+{
+	if (setjmp(action_abort)) return kind;
+	if (kind == 2) Sys_Error("%s", message);
+	if (kind == 3) Host_EndGame("%s", message);
+	Host_Error("%s", message);
+}
 void CL_ParseServerMessage(void)
 {
 	int failure_code = CL_TryParseServerMessage();
