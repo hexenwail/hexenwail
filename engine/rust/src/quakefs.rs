@@ -1026,12 +1026,7 @@ extern "C" {
     pub fn FS_CaseKnownAbsent(basedir: *const c_char, relpath: *const c_char) -> c_int;
 }
 
-extern "C" {
-    /// quakefs_variadic.c: restart an open lookup batch after a write or a
-    /// searchpath change, so the batch does not answer from a listing, or a
-    /// directory-exists answer, that the change made stale (#1225).
-    pub fn FS_LookupBatchInvalidate();
-}
+use crate::lookup_batch::FS_LookupBatchInvalidate;
 
 //============================================================================
 // the file syscall layer
