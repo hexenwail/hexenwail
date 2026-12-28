@@ -26,13 +26,7 @@
 #include "q_ctype.h"
 #include "host_lifecycle.inc"
 
-static	double	old_svtime;
-	/* sv.time of prev. level when changing levels, saved by changelevel2().
-	 * used for adjusting time globalvars of progs by RestoreClients() when
-	 * travelling levels back and forth (see clients.hc::ClientReEnter().  */
-
-static int LoadGamestate (const char *level, const char *startspot, int ClientsMode);
-static void RestoreClients (int ClientsMode);
+extern double old_svtime;
 
 /*
 ==================
@@ -44,44 +38,6 @@ void Host_Quit_f (void)
 {
 	Host_ShutdownServer(false);
 	Sys_Quit ();
-}
-
-/*
-===============================================================================
-
-SERVER TRANSITIONS
-
-===============================================================================
-*/
-
-static qboolean Host_CanChangelevel (void)
-{
-	if (!sv.active)
-	{
-		Con_Printf ("Server not active\n");
-		return false;
-	}
-	return true;
-}
-
-#include "host_map.inc"
-
-/*
-==================
-Host_Restart_f
-
-Restarts the current server for a dead player
-==================
-*/
-static void Host_Restart_f (void)
-{
-	if (cmd_source != src_command)
-		return;
-
-	if (!Host_CanChangelevel ())
-		return;
-
-	Host_Restart (__thisfunc__);
 }
 
 /*

@@ -17,3 +17,5 @@ pub mod quakestore;
 pub mod host_spawn;
 #[path = "../../src/host_reentry.rs"]
 pub mod host_reentry;
+#[path = "../../src/host_restart.rs"]
+pub mod host_restart;

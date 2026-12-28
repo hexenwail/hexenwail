@@ -51,14 +51,64 @@ unsafe fn inventory(index: i32, listen: bool) {
     }
 }
 
+pub(crate) unsafe fn load_level(
+    name: *const c_char,
+    spot: *const c_char,
+    mode: i32,
+) -> VmResult<bool> {
+    #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+    {
+        extern "C" {
+            fn Host_TryLoadGamestate(
+                name: *const c_char,
+                spot: *const c_char,
+                mode: i32,
+                result: *mut i32,
+            ) -> i32;
+        }
+        let mut result = 0;
+        crate::vm_callback::status(Host_TryLoadGamestate(name, spot, mode, &mut result))?;
+        Ok(result == 0)
+    }
+    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+    {
+        extern "C" {
+            fn LoadGamestate(name: *const c_char, spot: *const c_char, mode: i32) -> i32;
+        }
+        Ok(LoadGamestate(name, spot, mode) == 0)
+    }
+}
+
+pub(crate) unsafe fn save_level(clients: i32) -> VmResult<bool> {
+    #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+    {
+        extern "C" {
+            fn Host_TrySaveGamestate(clients: i32, result: *mut i32) -> i32;
+        }
+        let mut result = 0;
+        crate::vm_callback::status(Host_TrySaveGamestate(clients, &mut result))?;
+        Ok(result == 0)
+    }
+    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+    {
+        extern "C" {
+            fn SaveGamestate(clients: i32) -> i32;
+        }
+        Ok(SaveGamestate(clients) == 0)
+    }
+}
+
 crate::vm_export!(
     Host_ReenterClients,
     Host_TryReenterClients,
     reenter(mode: i32, old_time: f64, listen: i32)
 );
 
-unsafe fn reenter(mode: i32, old_time: f64, listen: i32) -> VmResult<()> {
+pub(crate) unsafe fn reenter(mode: i32, old_time: f64, listen: i32) -> VmResult<()> {
     const OFS_PARM0: usize = 4;
+    if !load_level(core::ptr::null(), core::ptr::null(), 1)? {
+        return Ok(());
+    }
     let delta = reentry_delta(mode, sv.time, old_time);
     host_client = svs.clients;
     let mut index = 0;
@@ -80,5 +130,6 @@ unsafe fn reenter(mode: i32, old_time: f64, listen: i32) -> VmResult<()> {
         host_client = host_client.add(1);
         index += 1;
     }
+    save_level(1)?;
     Ok(())
 }

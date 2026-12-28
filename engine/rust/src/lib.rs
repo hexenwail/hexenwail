@@ -480,6 +480,8 @@ mod host_identity;
 mod host_map;
 #[cfg(any(feature = "host_spawn_replay", all(feature = "engine_storage", feature = "sv_main_init")))]
 mod host_spawn;
+#[cfg(any(feature = "host_spawn_replay", all(feature = "engine_storage", feature = "sv_main_init")))]
+mod host_restart;
 #[cfg(any(feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv")))]
 mod host_reentry;
 #[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]

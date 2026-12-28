@@ -10,7 +10,11 @@
 #ifndef HX2_HOST_SAVE_H
 #define HX2_HOST_SAVE_H
 
-#include "host_restore.inc"
+#ifdef SERVERONLY
+#define SAVE_CLIENT 0
+#else
+#define SAVE_CLIENT 1
+#endif
 
 enum gip_phase {
 	G_SAVE, G_LOAD, G_PATH, G_SHOW_PATH, G_OPEN_READ, G_OPEN_WRITE, G_CANNOT_WRITE,
@@ -105,7 +109,7 @@ int SaveGamestate (qboolean clients_only)
 	}
 }
 
-static int LoadGamestate (const char *level, const char *startspot, int mode)
+int LoadGamestate (const char *level, const char *startspot, int mode)
 {
 	gip_t g = { .phase = G_LOAD, .mode = mode, .client = SAVE_CLIENT, .answer = sv.active };
 	char path[MAX_OSPATH], block[32768];
@@ -209,7 +213,7 @@ static int LoadGamestate (const char *level, const char *startspot, int mode)
 			if (mode == 0) sv.paused = true;
 			break;
 		case G_SERVER_FLAGS: *sv_globals.serverflags = svs.serverflags; break;
-		case G_REENTER: RestoreClients (mode); break;
+		case G_REENTER: Host_ReenterClients (mode, old_svtime, SAVE_CLIENT); break;
 		case G_CORRECTED: Con_DPrintf("*** Auto-corrected model indexes!\n"); break;
 		case G_DONE: return 0;
 		default: return -1;

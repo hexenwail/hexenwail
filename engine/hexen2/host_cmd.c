@@ -27,13 +27,7 @@
 #include "cl_hw.h"
 #include "game_rules.h"
 
-static	double	old_svtime;
-	/* sv.time of prev. level when changing levels, saved by changelevel2().
-	 * used for adjusting time globalvars of progs by RestoreClients() when
-	 * travelling levels back and forth (see clients.hc::ClientReEnter().  */
-
-static int LoadGamestate (const char *level, const char *startspot, int ClientsMode);
-static void RestoreClients (int ClientsMode);
+extern double old_svtime;
 
 /*
 ==================
@@ -152,40 +146,6 @@ SERVER TRANSITIONS
 
 ===============================================================================
 */
-
-static qboolean Host_CanChangelevel (void)
-{
-	if (!sv.active || cls.demoplayback)
-	{
-		Con_Printf ("Only the server may changelevel\n");
-		return false;
-	}
-	return true;
-}
-
-#include "host_map.inc"
-
-
-/*
-==================
-Host_Restart_f
-
-Restarts the current server for a dead player
-==================
-*/
-static void Host_Restart_f (void)
-{
-	if (cls.demoplayback || !sv.active)
-		return;
-
-	if (cmd_source != src_command)
-		return;
-
-	if (Host_AutoLoad ())
-		return;
-
-	Host_Restart (__thisfunc__);
-}
 
 /*
 ==================
