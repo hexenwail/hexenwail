@@ -3538,17 +3538,64 @@ extern "C" {
     fn QuakeFS_TargetClientReset();
     fn QuakeFS_TargetClientClearState();
     fn QuakeFS_TargetClientReinit();
-    fn QuakeFS_TargetGameUnusable() -> *const c_char;
-    /// Whether this build has a console of its own, which exists only after
-    /// FS_Init: the client.  The servers' console is the terminal.
-    fn QuakeFS_TargetHasConsole() -> c_int;
-    /// Where Quake's data belongs instead of `game`/`-game`: the client's
-    /// Mods > Quake, or a server's -quakemaps.
-    fn QuakeFS_TargetQuakeDataHint() -> *const c_char;
     fn QuakeFS_TargetVidLock();
     fn QuakeFS_TargetStartupScript() -> *const c_char;
     fn QuakeFS_TargetGameArgs(choice: *mut c_char, size: usize) -> c_int;
     fn QuakeFS_TargetShowList(num: c_int, list: *const *const c_char);
+}
+
+// Draw, Sbar and SCR fetch these by name. Fail before reinitializing the
+// client: a missing lump would otherwise be a fatal W_GetLumpinfo error.
+fn wad_unusable(wad: &[u8]) -> Option<&'static CStr> {
+    if wad.len() < 12 || !wad.starts_with(b"WAD2") {
+        return Some(c"its gfx.wad is not a WAD2 file");
+    }
+    let count = i32::from_le_bytes(wad[4..8].try_into().unwrap());
+    let offset = i32::from_le_bytes(wad[8..12].try_into().unwrap());
+    if count < 0 || offset < 0 || offset as usize > wad.len()
+        || count as usize > (wad.len() - offset as usize) / 32
+    {
+        return Some(c"its gfx.wad is truncated");
+    }
+    let table = &wad[offset as usize..][..count as usize * 32];
+    let names = table.chunks_exact(32).map(|entry| {
+        let name = &entry[16..];
+        &name[..name.iter().position(|&b| b == 0).unwrap_or(16)]
+    });
+    macro_rules! require {
+        ($($name:literal),*) => {
+            for (want, reason) in [$(($name, concat!("its gfx.wad has no ", $name, "\0"))),*] {
+                if !names.clone().any(|name| name.eq_ignore_ascii_case(want.as_bytes())) {
+                    return Some(CStr::from_bytes_with_nul(reason.as_bytes()).unwrap());
+                }
+            }
+        };
+    }
+    require!("tinyfont", "num_0", "num_1", "num_2", "num_3", "num_4", "num_5",
+        "num_6", "num_7", "num_8", "num_9", "num_minus", "num_colon", "num_slash",
+        "ram", "net", "turtle");
+    None
+}
+
+unsafe fn game_unusable() -> *const c_char {
+    if crate::zone::dedicated() {
+        return core::ptr::null();
+    }
+    let wad = FS_LoadMallocFile(c"gfx.wad".as_ptr(), core::ptr::null_mut());
+    if wad.is_null() {
+        return c"it has no gfx.wad".as_ptr();
+    }
+    let why = wad_unusable(core::slice::from_raw_parts(wad, fs_filesize as usize));
+    free(wad.cast());
+    why.map_or(core::ptr::null(), CStr::as_ptr)
+}
+
+unsafe fn quake_data_hint() -> *const c_char {
+    if crate::zone::dedicated() {
+        c"start the server with -quakemaps <that folder>/pak0.pak instead".as_ptr()
+    } else {
+        c"point quake_path at it and pick a mode from Mods > Quake".as_ptr()
+    }
 }
 
 /// `BSPVERSION`, `BSP2VERSION`, `HEADER_LUMPS` and `LUMP_ENTITIES` from
@@ -4470,7 +4517,7 @@ unsafe extern "C" fn Host_Game_f() {
                     PRINT_NORMAL,
                     c"\"%s\" holds Quake's data, not a Hexen II mod: %s\n".as_ptr(),
                     dir,
-                    QuakeFS_TargetQuakeDataHint(),
+                    quake_data_hint(),
                 );
                 return;
             }
@@ -4538,7 +4585,7 @@ unsafe extern "C" fn Host_Game_f() {
     // name would be a Sys_Error in Draw_ReInit -- falls back to data1, with
     // a message, before anything loads from it (#1238).
     if ndirs > 0 {
-        let why = QuakeFS_TargetGameUnusable();
+        let why = game_unusable();
         if !why.is_null() {
             CON_Printf(
                 PRINT_NORMAL,
@@ -5614,7 +5661,7 @@ unsafe fn fs_report_packs() {
 #[no_mangle]
 pub unsafe extern "C" fn FS_Init() {
     let mut check_portals: c_int = 0;
-    let client = QuakeFS_TargetHasConsole() != 0;
+    let client = crate::CLIENT;
     let info = if client { PRINT_SYS } else { PRINT_NORMAL };
 
     Cvar_RegisterVariable(&raw mut oem);
@@ -5956,7 +6003,7 @@ pub unsafe extern "C" fn FS_Init() {
     if !crate::zone::dedicated() {
         fs_report_packs();
     }
-    if QuakeFS_TargetHasConsole() == 0 {
+    if !crate::CLIENT {
         FS_PrintStartupNotice();
     }
 }
@@ -5979,7 +6026,7 @@ unsafe fn fs_startup_game(dir: *const c_char) {
             512,
             c"\"%s\" holds Quake's data, not a Hexen II mod: %s\n".as_ptr(),
             dir,
-            QuakeFS_TargetQuakeDataHint(),
+            quake_data_hint(),
         );
         return;
     }
@@ -5995,7 +6042,7 @@ unsafe fn fs_startup_game(dir: *const c_char) {
     if q_strcasecmp((&raw const fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr()) == 0 {
         return; // nothing was mounted: the base game, or a reserved name
     }
-    let why = QuakeFS_TargetGameUnusable();
+    let why = game_unusable();
     if why.is_null() {
         return;
     }

@@ -171,6 +171,9 @@ for target in hexenwail h2ded hwsv; do
             done
             check_count "$file" Host_SubmitSave 0
             check_count "$file" FS_SharedConfigPath 0
+            for sym in QuakeFS_TargetGameUnusable QuakeFS_TargetHasConsole QuakeFS_TargetQuakeDataHint; do
+                check_count "$file" "$sym" 0
+            done
             check_count "$file" sv_autoload "$wad"
             for sym in Host_InitSave Host_ShutdownSave Host_IsSaving Host_DrainSaveError Host_WaitForSaveThread; do
                 check_count "$file" "$sym" "$wad"
