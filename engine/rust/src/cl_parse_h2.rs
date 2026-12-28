@@ -96,8 +96,7 @@ pub struct Packet {
     s: *const c_char, clock: f64,
 }
 
-// Renderer entity_t has different sizes on different targets. All offsets
-// and the stride come from the client object file, not a server build.
+// Standalone protocol replays provide this same layout from their C pools.
 #[repr(C)]
 struct Fields {
     js: *const i32, shownet: *const i32, lerpmove: *const i32,
@@ -164,7 +163,129 @@ extern "C" {
     fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
 }
 
+// The immutable table holds only addresses. Dereferencing the live slots
+// still requires exclusive access on the engine thread.
+#[cfg(feature = "engine_storage")]
+unsafe impl Sync for Fields {}
+
+#[cfg(feature = "engine_storage")]
+static F: Fields = unsafe {
+    use core::mem::{offset_of, size_of};
+    use crate::{cl_storage::{cl, cl_entities, cl_static_entities, RenderEntity},
+        cl_init::{cl_shownet, r_lerpmove}, client_static::cls, server_client_h2::{sv, svs}};
+    extern "C" { static mut precache: crate::cvar::CvarC; }
+    Fields {
+        js: &raw const svs.js_protocol19,
+        shownet: &raw const cl_shownet.integer,
+        lerpmove: &raw const r_lerpmove.integer,
+        playback: &raw const cls.demoplayback,
+        seeking: &raw const cls.demoseeking,
+        signon: &raw mut cls.signon,
+        active: &raw const sv.active,
+        precache: &raw const precache.integer,
+        gl: (!cfg!(feature = "platform_web_soft")) as i32,
+        stats: &raw mut cl.stats,
+        viewangles: &raw mut cl.view_angles,
+        velocity: &raw mut cl.msg_velocity,
+        punch: &raw mut cl.punch,
+        punchtime: &raw mut cl.punch_time,
+        time: &raw const cl.time,
+        mtime: &raw mut cl.msg_time,
+        viewheight: &raw mut cl.view_height,
+        crouch: &raw mut cl.crouch,
+        pitch: &raw mut cl.ideal_pitch,
+        roll: &raw mut cl.ideal_roll,
+        ground: &raw mut cl.on_ground,
+        water: &raw mut cl.in_water,
+        paused: &raw mut cl.paused,
+        viewentity: &raw mut cl.view_entity,
+        view_flags: &raw mut cl.view_model.drawflags,
+        tint: &raw mut cl.view_model.color_shade,
+        track: &raw mut cl.cd_track,
+        looptrack: &raw mut cl.loop_track,
+        midi: (&raw mut cl.midi).cast(),
+        mod_name: (&raw mut cl.mod_name).cast(),
+        level: (&raw mut cl.level_name).cast(),
+        maxclients: &raw mut cl.max_clients,
+        gametype: &raw mut cl.game_type,
+        num_entities: &raw mut cl.num_entities,
+        num_statics: &raw mut cl.num_statics,
+        models: (&raw mut cl.models).cast(),
+        world: &raw mut cl.world,
+        items: (&raw mut cl.extra_items).cast(),
+        num_items: &raw mut cl.extra_count,
+        pages: (&raw mut cl.inventory).cast(),
+        next_page: &raw mut cl.next_page,
+        puzzles: (&raw mut cl.puzzles).cast(),
+        objectives: &raw mut cl.objectives[0],
+        objectives2: &raw mut cl.objectives[1],
+        camera: &raw mut cl.vars.cameramode,
+        // SC1/SC2 bit order. Slot 28 is the integer camera field above.
+        vars: [
+            &raw mut cl.vars.health, &raw mut cl.vars.level,
+            &raw mut cl.vars.intelligence, &raw mut cl.vars.wisdom,
+            &raw mut cl.vars.strength, &raw mut cl.vars.dexterity,
+            &raw mut cl.vars.weapon, &raw mut cl.vars.bluemana,
+            &raw mut cl.vars.greenmana, &raw mut cl.vars.experience,
+            &raw mut cl.vars.cnt_torch, &raw mut cl.vars.cnt_h_boost,
+            &raw mut cl.vars.cnt_sh_boost, &raw mut cl.vars.cnt_mana_boost,
+            &raw mut cl.vars.cnt_teleport, &raw mut cl.vars.cnt_tome,
+            &raw mut cl.vars.cnt_summon, &raw mut cl.vars.cnt_invisibility,
+            &raw mut cl.vars.cnt_glyph, &raw mut cl.vars.cnt_haste,
+            &raw mut cl.vars.cnt_blast, &raw mut cl.vars.cnt_polymorph,
+            &raw mut cl.vars.cnt_flight, &raw mut cl.vars.cnt_cubeofforce,
+            &raw mut cl.vars.cnt_invincibility, &raw mut cl.vars.artifact_active,
+            &raw mut cl.vars.artifact_low, &raw mut cl.vars.movetype,
+            ptr::null_mut(), &raw mut cl.vars.hasted,
+            &raw mut cl.vars.inventory, &raw mut cl.vars.rings_active,
+            &raw mut cl.vars.rings_low, &raw mut cl.vars.armor_amulet,
+            &raw mut cl.vars.armor_bracer, &raw mut cl.vars.armor_breastplate,
+            &raw mut cl.vars.armor_helmet, &raw mut cl.vars.ring_flight,
+            &raw mut cl.vars.ring_water, &raw mut cl.vars.ring_turning,
+            &raw mut cl.vars.ring_regeneration, &raw mut cl.vars.haste_time,
+            &raw mut cl.vars.tome_time, &raw mut cl.vars.max_health,
+            &raw mut cl.vars.max_mana, &raw mut cl.vars.flags,
+        ],
+        current_frame: &raw mut cl.current_frame,
+        last_frame: &raw mut cl.last_frame,
+        reference: &raw mut cl.reference_frame,
+        sequence: &raw mut cl.current_sequence,
+        last_sequence: &raw mut cl.last_sequence,
+        build: &raw mut cl.need_build,
+        frames: (&raw mut cl.frames).cast(),
+        removals: (&raw mut cl.removals).cast(),
+        num_remove: &raw mut cl.num_removals,
+        entities: (&raw mut cl_entities).cast(),
+        statics: (&raw mut cl_static_entities).cast(),
+        stride: size_of::<RenderEntity>(),
+        baseline: offset_of!(RenderEntity, baseline),
+        forcelink: offset_of!(RenderEntity, force_link),
+        msgtime: offset_of!(RenderEntity, msgtime),
+        msg_origins: offset_of!(RenderEntity, msg_origins),
+        msg_angles: offset_of!(RenderEntity, msg_angles),
+        origin: offset_of!(RenderEntity, origin),
+        angles: offset_of!(RenderEntity, angles),
+        model: offset_of!(RenderEntity, model),
+        frame: offset_of!(RenderEntity, frame),
+        syncbase: offset_of!(RenderEntity, syncbase),
+        colormap: offset_of!(RenderEntity, colormap),
+        sourcecolormap: offset_of!(RenderEntity, source_colormap),
+        colorshade: offset_of!(RenderEntity, color_shade),
+        effects: offset_of!(RenderEntity, effects),
+        skinnum: offset_of!(RenderEntity, skin),
+        scale: offset_of!(RenderEntity, scale),
+        drawflags: offset_of!(RenderEntity, drawflags),
+        abslight: offset_of!(RenderEntity, absolute_light),
+        alpha: offset_of!(RenderEntity, alpha),
+        movelerptime: offset_of!(RenderEntity, move_duration),
+        movethinktime: offset_of!(RenderEntity, think_time),
+        lerpflags: offset_of!(RenderEntity, lerp_flags),
+        lerpfinish: offset_of!(RenderEntity, lerp_finish),
+    }
+};
+
 extern "C" {
+    #[cfg(not(feature = "engine_storage"))]
     #[link_name = "H2_ParseFields"] static F: Fields;
     static mut net_message: SizeBufC;
     static mut cl_protocol: i32;
