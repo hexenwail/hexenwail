@@ -414,48 +414,6 @@ void CL_SignonReply (void)
 }
 
 /*
-=====================
-CL_NextDemo
-
-Called to play the next demo in the demo loop
-=====================
-*/
-void CL_NextDemo (void)
-{
-	char	str[sizeof("wait\nwait\nwait\nplaydemo \"\"\n") + MAX_DEMONAME - 1];
-
-	Con_DPrintf("CL_NextDemo: demonum=%d\n", cls.demonum);
-
-	if (cls.demonum == -1)
-	{
-		Con_DPrintf("CL_NextDemo: demonum == -1, not playing demos\n");
-		return;		// don't play demos
-	}
-
-	if (cls.demonum == MAX_DEMOS || !cls.demos[cls.demonum][0])
-	{
-		Con_DPrintf("CL_NextDemo: Reached end of demo list, wrapping to start\n");
-		cls.demonum = 0;
-		if (!cls.demos[cls.demonum][0])
-		{
-			Con_Printf ("No demos listed with startdemos\n");
-			cls.demonum = -1;
-			CL_Disconnect();
-			return;
-		}
-	}
-
-	Con_DPrintf("CL_NextDemo: Playing demo #%d: '%s'\n", cls.demonum, cls.demos[cls.demonum]);
-
-	SCR_BeginLoadingPlaque ();
-
-	/* brief delay so the menu renders before the demo starts loading */
-	q_snprintf (str, sizeof(str), "wait\nwait\nwait\nplaydemo \"%s\"\n", cls.demos[cls.demonum]);
-	Cbuf_InsertText (str);
-	cls.demonum++;
-}
-
-/*
 ==============
 CL_Dlightinfo_f -- dump active dynamic lights with their source entity.
 Diagnostic for sticky weapon dlights (uhexen2-43f8 follow-up).

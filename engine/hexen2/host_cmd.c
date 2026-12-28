@@ -26,9 +26,6 @@
 #include "q_ctype.h"
 #ifdef SERVERONLY
 #include "host_lifecycle.inc"
-#else
-#include "cl_hw.h"
-#include "game_rules.h"
 #endif
 
 extern double old_svtime;
@@ -65,83 +62,6 @@ Host_Quit_f
  * dedicated server's own Host_Quit_f has
  * always treated it as one. */
 cvar_t	cl_confirmquit = {"cl_confirmquit", "2", CVAR_ARCHIVE};
-
-/*
-===============================================================================
-
-SERVER TRANSITIONS
-
-===============================================================================
-*/
-
-/*
-==================
-Host_Reconnect_f
-
-This command causes the client to wait for the signon messages again.
-This is sent just before a server changes levels
-==================
-*/
-void Host_Reconnect_f (void)
-{
-	R_ClearParticles ();	//jfm: for restarts which didn't use to clear parts.
-
-	if (oem.integer && cl.intermission == 9)	// Matrox m3D bundle version's ending
-	{
-		CL_Disconnect();
-		return;
-	}
-
-	if (cls.demoplayback)	// cross-map demo playback fix from Baker
-		return;
-
-	SCR_BeginLoadingPlaque ();
-	cls.signon = 0;		// need new connection messages
-}
-
-/*
-=====================
-Host_Connect_f
-
-User command to connect to server
-=====================
-*/
-void Host_Connect_f (void)
-{
-	char	name[MAX_QPATH];
-
-	cls.demonum = -1;		// stop demo loop in case this fails
-	Key_SetDest (key_game);		// remove console or menu
-	if (cls.demoplayback)
-	{
-		CL_StopPlayback ();
-		CL_Disconnect ();
-	}
-	q_strlcpy (name, Cmd_Argv(1), sizeof(name));
-	/* Up before the handshake, so the connect and its retries are on the
-	 * plaque's status line too, not just the signon after it.  A failed
-	 * connect drops it again through Host_Error.  Disconnect first: leaving
-	 * a HexenWorld server ends the plaque (HWCL_Disconnect).  GitHub #571. */
-	if (cls.state == ca_connected)
-		CL_Disconnect ();
-	SCR_BeginLoadingPlaque ();
-	/* A local game connects over loopback, instantly: keep "Loading map"
-	 * from Host_Map_f rather than show a network stage in single player. */
-	if (q_strcasecmp (name, "local"))
-		SCR_SetLoadingStatus ("Connecting to %s...", name);
-	CL_EstablishConnection (name);
-#if defined(H2W_INTEGRATED)
-	/* A rejected hw:// address has already reported itself; leaving the
-	 * plaque up would only freeze the screen until "load timeout". */
-	if (!q_strncasecmp (name, "hw://", 5) && !HWCL_Active ())
-	{
-		SCR_EndLoadingPlaque ();
-		return;
-	}
-#endif
-	Host_Reconnect_f ();
-}
-
 #endif
 
 #include "host_save.h"
@@ -429,104 +349,5 @@ void Host_Viewprev_f (void)
 	e->v.frame = ClampViewframe (m, e->v.frame - 1);
 
 	PrintFrameName (m, e->v.frame);
-}
-
-/*
-===============================================================================
-
-DEMO LOOP CONTROL
-
-===============================================================================
-*/
-
-
-/*
-==================
-Host_Startdemos_f
-==================
-*/
-void Host_Startdemos_f (void)
-{
-	int		i, c;
-
-	if (cls.state == ca_dedicated)
-		return;
-
-	c = Cmd_Argc() - 1;
-	if (c > MAX_DEMOS)
-	{
-		Con_Printf ("Max %i demos in demoloop\n", MAX_DEMOS);
-		c = MAX_DEMOS;
-	}
-	Con_Printf ("%i demo(s) in loop\n", c);
-
-	for (i = 1; i < c + 1; i++)
-	{
-		const char *name = Cmd_Argv(i);
-		if (strpbrk (name, "\"\r\n") ||
-		    q_strlcpy (cls.demos[i-1], name, sizeof(cls.demos[0])) >= sizeof(cls.demos[0]))
-		{
-			Con_Printf ("Invalid or overlong demo name\n");
-			cls.demos[0][0] = '\0';
-			cls.demonum = -1;
-			return;
-		}
-	}
-	if (c < MAX_DEMOS)
-		cls.demos[c][0] = '\0';
-
-	if (!sv.active && cls.demonum != -1 && !cls.demoplayback)
-	{
-		cls.demonum = 0;
-		/* Ironwail's order: the menu (unless cl_startmenu 0, GitHub #273),
-		 * then the demos (unless cl_startdemos 0).  Inserted rather than
-		 * appended so it runs ahead of whatever else the startup script
-		 * queued behind this command.  uhexen2-a5nn.34 */
-		if (cl_startmenu.integer)
-			Cbuf_InsertText ("menu_main\n");
-		if (!cl_startdemos.integer)
-		{
-			cls.demonum = -1;
-			return;
-		}
-		CL_NextDemo ();
-	}
-	else
-		cls.demonum = -1;
-}
-
-
-/*
-==================
-Host_Demos_f
-
-Return to looping demos
-==================
-*/
-void Host_Demos_f (void)
-{
-	if (cls.state == ca_dedicated)
-		return;
-	if (cls.demonum == -1)
-		cls.demonum = 1;
-	CL_Disconnect_f ();
-	CL_NextDemo ();
-}
-
-/*
-==================
-Host_Stopdemo_f
-
-Return to looping demos
-==================
-*/
-void Host_Stopdemo_f (void)
-{
-	if (cls.state == ca_dedicated)
-		return;
-	if (!cls.demoplayback)
-		return;
-	CL_StopPlayback ();
-	CL_Disconnect ();
 }
 #endif
