@@ -158,27 +158,36 @@ mod live {
         ]
     }
 
+    extern "C" {
+        fn R_ParticleExplosion(origin: *const Vec3);
+        fn CL_Muzzle_NewEffect(idx: i32, ent: *mut RenderEntity);
+        fn CL_Muzzle_NewHWEffect(idx: i32);
+    }
+
     #[no_mangle]
-    pub unsafe extern "C" fn CL_NewRavenPower(
-        idx: i32,
-        origin: &Vec3,
-        velocity: &Vec3,
-        map: *mut u8,
-    ) -> *mut RenderEntity {
-        start_effect(idx, 72);
-        let m = &mut cl.effects[idx as usize].data.missile;
-        m.origin = *origin;
-        m.velocity = *velocity;
-        m.angle = orientation(*velocity);
-        m.entity = new_entity(map);
-        if m.entity < 0 {
-            free(idx as usize);
-            return ptr::null_mut();
+    pub unsafe extern "C" fn CL_MultiHWEffect(origin: &Vec3, velocity: &Vec3, slots: &[i32; 3]) {
+        let map = crate::cl_parse_h2::renderer_colormap();
+        for &idx in slots {
+            start_effect(idx, 72);
+            let m = &mut cl.effects[idx as usize].data.missile;
+            m.origin = *origin;
+            m.velocity = *velocity;
+            if init_effect(idx, 1, 0.0, map) == 0 {
+                free(idx as usize);
+            }
         }
-        let ent = &mut EffectEntities[m.entity as usize];
-        ent.origin = *origin;
-        ent.angles = m.angle;
-        ent
+        R_ParticleExplosion(origin);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_EndHWEffect(idx: i32) {
+        let Some(e) = (&*(&raw const cl.effects)).get(idx as usize) else {
+            return;
+        };
+        if matches!(e.kind, 68 | 72) {
+            R_ParticleExplosion(&EffectEntities[e.data.missile.entity as usize].origin);
+        }
+        free(idx as usize);
     }
 
     #[no_mangle]
@@ -286,13 +295,12 @@ mod live {
 
     // Read the fixed payload before renderer/model work. Volley messages are
     // interleaved with allocation, so their decoder remains per bolt.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_ReadEffect(
+    unsafe fn read_effect(
         override_type: i32,
         hw: i32,
         protocol: i32,
         js: i32,
-        skin: *mut f32,
+        skin: &mut f32,
     ) -> i32 {
         use crate::msg_io::{MSG_ReadFloat as float, MSG_ReadShort as short};
         let index = byte();
@@ -515,10 +523,35 @@ mod live {
         }
     }
 
-    // Return -1 for an unknown type, 0 for pool exhaustion and 1 for a
-    // live effect. The host owns error reporting and muzzle attribution.
+    // Invalid types are reported by the C host after this frame returns.
     #[no_mangle]
-    pub unsafe extern "C" fn CL_InitEffect(index: i32, hw: i32, skin: f32, map: *mut u8) -> i32 {
+    pub unsafe extern "C" fn CL_BeginEffect(
+        override_type: i32,
+        hw: i32,
+        protocol: i32,
+        js: i32,
+        map: *mut u8,
+    ) -> i32 {
+        let mut skin = 0.0;
+        let idx = read_effect(override_type, hw, protocol, js, &mut skin);
+        if idx < 0 {
+            return 0;
+        }
+        match init_effect(idx, hw, skin, map) {
+            -1 => return -1,
+            0 => free(idx as usize),
+            _ if hw != 0 => CL_Muzzle_NewHWEffect(idx),
+            _ if cl.effects[idx as usize].kind == 40 => {
+                // Only a local bone shard starts at the hand; shrapnel starts at impact.
+                let slot = cl.effects[idx as usize].data.missile.entity;
+                CL_Muzzle_NewEffect(idx, &raw mut EffectEntities[slot as usize]);
+            }
+            _ => (),
+        }
+        0
+    }
+
+    unsafe fn init_effect(index: i32, hw: i32, skin: f32, map: *mut u8) -> i32 {
         extern "C" {
             fn rand() -> i32;
             fn CL_PuffVelocity(i: i32, velocity: &mut Vec3);
@@ -1023,7 +1056,8 @@ mod live {
     }
 
     extern "C" {
-        fn CL_EffectTrail(kind: i32, ent: *mut RenderEntity, start: *mut Vec3);
+        fn CL_Muzzle_EffectTrail(ent: *const RenderEntity, start: *mut Vec3, end: *mut Vec3)
+            -> i32;
         fn CL_SheepParticles(origin: *const Vec3);
         fn CL_CreateEffectStream(index: i32, tag: i32, start: *const Vec3, end: *const Vec3);
         fn Mod_ForName(name: *const core::ffi::c_char, crash: i32) -> *mut u8;
@@ -1046,7 +1080,20 @@ mod live {
         advance(&mut ent.angles, dt, m.angular);
         match e.kind {
             40 | 41 => m.time += dt,
-            67 | 73 => CL_EffectTrail(e.kind, ent, &mut old),
+            67 | 73 => {
+                extern "C" {
+                    fn rand() -> i32;
+                }
+                // The trail follows the muzzle slide, not the raw server path.
+                let mut end = ent.origin;
+                if CL_Muzzle_EffectTrail(ent, &mut old, &mut end) >= 0 {
+                    if e.kind == 73 {
+                        R_RocketTrail(&mut old, &mut end, 12);
+                    } else {
+                        R_RunParticleEffect4(&end, 10.0, 368 + rand() % 16, 3, 3);
+                    }
+                }
+            }
             72 => {
                 m.time += dt;
                 while m.time as f64 >= FRAME {
@@ -1384,7 +1431,16 @@ mod live {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_RunEffects(dt: f32, glows: i32) {
+    pub unsafe extern "C" fn CL_UpdateEffects() {
+        extern "C" {
+            static mut gl_missile_glows: crate::cvar::CvarC;
+            static host_frametime: f64;
+        }
+        let dt = host_frametime as f32;
+        if crate::client_static::cls.state == 1 || dt <= 0.0 {
+            return;
+        }
+        let glows = gl_missile_glows.integer;
         // Snapshot one word at a time. Updates can release slots, and both
         // RNG consumption and visible-list insertion follow ascending slots.
         for word in 0..8 {
@@ -1493,11 +1549,6 @@ mod live {
         }
         ptr::write_bytes(e, 0, 1);
         cl.active_effects[index / 32] &= !(1 << (index % 32));
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_FreeEffect(index: i32) {
-        free(index as usize);
     }
 
     unsafe fn start_effect(index: i32, kind: i32) {
