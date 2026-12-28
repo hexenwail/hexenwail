@@ -140,7 +140,7 @@ scarab ball with its wings riding its slide, numbered first, dropped
 together, wings alone or another ball's never; a model no gun fires and a
 player's slot never.
 
-It pins the wiring in cl_muzzle.c, cl_persistent_boundary.inc, cl_receive.rs and cl_hw.c:
+It pins the wiring in cl_muzzle.c, cl_effect.rs, cl_receive.rs and cl_hw.c:
 the cvar's default and registration, every HexenWorld entry point returning
 at once with the cvar 0, the HexenWorld clear in CL_Muzzle_BeginFrame, the
 latch being taken, the hooks at the four effect paths and the round trip;
@@ -170,8 +170,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     "math": "engine/hexen2/cl_muzzle_math.h",
     "muzzle": "engine/hexen2/cl_muzzle.c",
-    "effect": "engine/hexen2/cl_persistent_boundary.inc",
-    "effect_rs": "engine/rust/src/cl_effect.rs",
+    "effect": "engine/rust/src/cl_effect.rs",
     "clmain": "engine/rust/src/cl_receive.rs",
     "hostvm": "engine/hexen2/host_vm.inc",
     "clhw": "engine/hexen2/cl_hw.c",
@@ -3008,15 +3007,15 @@ def source_checks(s):
         bfr = function_body(mz, "CL_Muzzle_BeginFrame")
         if "\t\tMZ_PutBackEffects ();\n\t\tCL_Muzzle_Clear ();" not in bfr:
             errs.append("CL_Muzzle_BeginFrame must put the drawn effects back before clearing")
-        if ef.count("CL_Muzzle_EffectTrail (ent, org, org2) >= 0") != 1:
-            errs.append("cl_persistent_boundary.inc: the drill trail and bone ball particles must follow the slide")
+        if ef.count("CL_Muzzle_EffectTrail(ent, &mut old, &mut end) >= 0") != 1:
+            errs.append("cl_effect.rs: the drill trail and bone ball particles must follow the slide")
         if "MZ_HW_Reset ();" not in function_body(mz, "CL_Muzzle_Clear"):
             errs.append("CL_Muzzle_Clear must reset the HexenWorld state")
-        if "\telse if (cl.Effects[idx].type == CE_BONESHARD)\n\t\tCL_Muzzle_NewEffect (idx, &EffectEntities[cl.Effects[idx].ef.Missile.entity_index]);" not in ef:
+        if "_ if cl.effects[idx as usize].kind == 40 =>" not in ef or "CL_Muzzle_NewEffect(idx, &raw mut EffectEntities[slot as usize]);" not in ef:
             errs.append("only single-player bone shards use the local effect hook")
-        if "\tif (!result)\n\t\tCL_FreeEffect (idx);\n\telse if (hexenworld)\n\t\tCL_Muzzle_NewHWEffect (idx);" not in ef:
-            errs.append("cl_persistent_boundary.inc: CL_ParseEffectInternal must hand a started HexenWorld effect to CL_Muzzle_NewHWEffect")
-        if s["effect_rs"].count("CL_Muzzle_HWEffectMoved(idx, ent);") != 3:
+        if "_ if hw != 0 => CL_Muzzle_NewHWEffect(idx)," not in ef:
+            errs.append("cl_effect.rs: CL_BeginEffect must hand a started HexenWorld effect to CL_Muzzle_NewHWEffect")
+        if ef.count("CL_Muzzle_HWEffectMoved(idx, ent);") != 3:
             errs.append("cl_effect.rs: turns, drill and bolt updates must each drop a slide the server moves")
         hwb = cm[cm.index("if HWCL_Active() != 0 {"):cm.index("return Ok(present(true)?);")]
         if "CL_Muzzle_HWAck(HWCL_IncomingAcknowledged());" not in hwb:
@@ -3233,10 +3232,10 @@ MUTANTS = [
     ("MZ_Local true in HexenWorld", "muzzle",
      " && !MZ_HW ();\n", ";\n", 1),
     ("the single-player bone shard hook runs on shrapnel", "effect",
-     "else if (cl.Effects[idx].type == CE_BONESHARD)",
-     "else if (cl.Effects[idx].type == CE_BONESHRAPNEL)", 1),
+     "_ if cl.effects[idx as usize].kind == 40 =>",
+     "_ if cl.effects[idx as usize].kind == 41 =>", 1),
     ("no HexenWorld effect hook", "effect",
-     "\telse if (hexenworld)\n\t\tCL_Muzzle_NewHWEffect (idx);", "", 1),
+     "_ if hw != 0 => CL_Muzzle_NewHWEffect(idx),", "", 1),
     ("no slide in the HexenWorld frame", "clmain",
      "    invoke(CL_Muzzle_ApplyEffects)?;\n", "", 1),
     ("no ack fed in", "clmain",
