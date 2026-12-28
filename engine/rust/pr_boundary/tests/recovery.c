@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * #1672: C only. Interrupt server QC with real HUD/shutdown entry points,
+ * #1672: Interrupt server QC with real HUD/shutdown entry points,
  * then exercise Host_Error -> Host_ShutdownServer -> SV_DropClient -> QC.
  * The loader, network and display are not needed for these loaded images. */
 #include <setjmp.h>

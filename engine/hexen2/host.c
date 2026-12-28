@@ -718,8 +718,6 @@ void SV_DropClient (qboolean crash)
 	}
 }
 
-#include "host_shutdown.inc"
-
 /*
 ==================
 Host_ShutdownServer
