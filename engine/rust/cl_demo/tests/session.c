@@ -235,7 +235,7 @@ STATIC_STATE(V, 3)
 static byte gap[4][9];
 #define GAP(i, off, len) { &gap[i][off], len }
 const demo_region_t CL_TEnts_Regions[] = { DEMO_REGION(extra[0]), GAP(0,0,3), GAP(0,3,3) };
-const demo_region_t CL_Effects_Regions[] = { DEMO_REGION(extra[1]), GAP(1,0,2), GAP(1,2,2), GAP(1,4,3) };
+const demo_region_t CL_Effects_Regions[] = { DEMO_REGION(extra[1]), GAP(1,0,2), GAP(1,2,5) };
 const demo_region_t CL_Muzzle_Regions[] = { DEMO_REGION(extra[2]), GAP(2,0,8) };
 const demo_region_t V_Regions[] = { DEMO_REGION(extra[3]), GAP(3,0,2), GAP(3,2,2), GAP(3,4,2), GAP(3,6,3) };
 void CL_Muzzle_AfterRestore(void)

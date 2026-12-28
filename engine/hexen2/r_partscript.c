@@ -30,7 +30,7 @@
  *   R_RainEffect            te_rain_<colour>, then te_rain
  *   R_SnowEffect            te_snow
  *   TE_GUNSHOT / TE_SPIKE / ...  te_gunshot, te_spike, te_superspike,
- *                           te_wizspike, te_knightspike (cl_tent.c)
+ *                           te_wizspike, te_knightspike (cl_tent.rs)
  *   HexenWorld's tents      te_gunshot, te_blood, te_lightningblood
  *
  * The generic fallbacks (pe_default, peN_<type>, te_rain, ...) are tinted
