@@ -22,35 +22,6 @@
 
 /*
 ==================
-Host_PreSpawn_f
-==================
-*/
-static void Host_PreSpawn_f (void)
-{
-	if (cmd_source == src_command)
-	{
-		Con_Printf ("prespawn is not valid from the console\n");
-		return;
-	}
-
-	if (host_client->spawned)
-	{
-		Con_Printf ("prespawn not valid -- already spawned\n");
-		return;
-	}
-
-	host_client->printcmds = !strcmp (Cmd_Argv(1), "printcmds");
-
-	/* Start the signon list.  SV_SendSignonBuffer writes this one and
-	 * SV_SendClientMessages walks out the rest, one reliable message each,
-	 * appending svc_signonnum after the last -- so the client's state only
-	 * advances once it has the whole thing.  uhexen2-z5wt. */
-	host_client->signon_buffer = 0;
-	SV_SendSignonBuffer (host_client);
-}
-
-/*
-==================
 Host_Spawn_f
 ==================
 */
@@ -180,21 +151,4 @@ static void Host_Spawn_f (void)
 	MSG_WriteByte (&host_client->message, svc_signonnum);
 	MSG_WriteByte (&host_client->message, 3);
 	host_client->sendsignon = true;
-}
-
-/*
-==================
-Host_Begin_f
-==================
-*/
-static void Host_Begin_f (void)
-{
-	if (cmd_source == src_command)
-	{
-		Con_Printf ("begin is not valid from the console\n");
-		return;
-	}
-
-	PR_RestoreTorchSound ();
-	host_client->spawned = true;
 }

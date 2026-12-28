@@ -763,6 +763,42 @@ unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
     true
 }
 
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_PreSpawn_f() {
+    use crate::cmd::{Cmd_Argv, SRC_COMMAND};
+    use crate::server_client_h2::host_client;
+    if cmd_source == SRC_COMMAND {
+        CON_Printf(PRINT_NORMAL, c"prespawn is not valid from the console\n".as_ptr());
+        return;
+    }
+    if (*host_client).spawned != 0 {
+        CON_Printf(PRINT_NORMAL, c"prespawn not valid -- already spawned\n".as_ptr());
+        return;
+    }
+    (*host_client).printcmds = (strcmp(Cmd_Argv(1), c"printcmds".as_ptr()) == 0) as i32;
+    (*host_client).signon_buffer = 0;
+    SV_SendSignonBuffer(host_client);
+}
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_Begin_f() {
+    use crate::server_client_h2::host_client;
+    extern "C" {
+        fn PR_RestoreTorchSound();
+    }
+    if cmd_source == crate::cmd::SRC_COMMAND {
+        CON_Printf(PRINT_NORMAL, c"begin is not valid from the console\n".as_ptr());
+        return;
+    }
+    // Sound restoration may abort through the VM. Return to the C command
+    // boundary before propagating the error and never publish a partial spawn.
+    if crate::vm_callback::invoke(PR_RestoreTorchSound).is_ok() {
+        (*host_client).spawned = 1;
+    }
+}
+
 /// SV_SendSignonBuffer: hand a client the next signon buffer it is owed,
 /// or the signon-stage marker once the last one has gone.
 /// #[no_mangle]: called from SV_SendClientMessages (slice C) and
