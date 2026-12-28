@@ -76,19 +76,6 @@ void Host_Quit_f (void)
 }
 
 
-#include "host_status.inc"
-
-static void Host_Status_f (void)
-{
-	if (cmd_source == src_command && !sv.active)
-	{
-		Cmd_ForwardToServer ();
-		return;
-	}
-	Host_PrintStatus (cmd_source == src_command ? CON_Printf : SV_ClientPrintf, 4);
-}
-
-
 /* Player commands typed locally must go through the client connection,
  * even when this process is hosting the game. */
 static qboolean Host_PlayerCommand (void)
@@ -183,24 +170,6 @@ static void Host_SetPos_f (void)
 	}
 
 	SV_LinkEdict (sv_player, true);
-}
-
-
-/*
-==================
-Host_Ping_f
-
-==================
-*/
-static void Host_Ping_f (void)
-{
-	if (cmd_source == src_command)
-	{
-		Cmd_ForwardToServer ();
-		return;
-	}
-
-	Host_PrintPings ();
 }
 
 /*

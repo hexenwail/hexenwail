@@ -129,7 +129,7 @@ const GAME_DEATHMATCH: c_int = 1;
 const ENTALPHA_DEFAULT: c_int = 0;
 
 use crate::sv_model_h2::{GlModel, Kind, MODEL_KIND};
-const ENGINE_VERSION: f64 = include!(concat!(env!("OUT_DIR"), "/engine_version.rs"));
+pub(crate) const ENGINE_VERSION: f64 = include!(concat!(env!("OUT_DIR"), "/engine_version.rs"));
 
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
