@@ -172,6 +172,8 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" Host_SubmitSave 0
             check_count "$file" FS_SharedConfigPath 0
             for sym in QuakeFS_TargetIsH2W QuakeFS_TargetIsH2WIntegrated QuakeFS_TargetHasClientCommands \
+                       QuakeFS_TargetGameArgs QuakeFS_TargetVidLock QuakeFS_TargetShowList QuakeFS_TargetStartupScript \
+                       QuakeFS_TargetBeginDisc QuakeFS_TargetEndDisc \
                        QuakeFS_TargetOldProtocolRequest QuakeFS_TargetGameUnusable QuakeFS_TargetHasConsole QuakeFS_TargetQuakeDataHint; do
                 check_count "$file" "$sym" 0
             done
