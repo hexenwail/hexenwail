@@ -785,7 +785,6 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/sbar.c
     ${ENGINE_TOP}/hexen2/sbar_quake.c
     ${ENGINE_TOP}/hexen2/view.c
-    ${ENGINE_TOP}/hexen2/cl_csqc.c
     ${COMMONDIR}/pr_csqc.c
     # Both renderers use the PNG and JPEG screenshot writers.
     ${COMMONDIR}/image.c

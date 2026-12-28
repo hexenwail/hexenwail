@@ -292,7 +292,7 @@ void PR_ExecuteProgram (func_t fnum, const char *funcname)
 	 * names one.  EnterFunction would copy parameters to its parm_start and
 	 * run from statement first_statement - 1, which for a builtin is a
 	 * negative index before the statements lump.  Refuse it instead.  The
-	 * CSQC loader never offers one (cl_csqc.c), and PR_ValidateBytecode can
+	 * CSQC loader never offers one (pr_client.rs), and PR_ValidateBytecode can
 	 * leave a builtin's parm_start unchecked because nothing reaches it.
 	 * GitHub #120. */
 	if (f->first_statement < 0)

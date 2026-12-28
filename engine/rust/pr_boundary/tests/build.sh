@@ -22,13 +22,7 @@ if [[ $lane == original ]]; then
         /^qboolean CSQC_DrawHud (/,/^}/p' \
         engine/rust/pr_client/tests/original.c > "$work/csqc.inc"
 else
-    sed -n '/^extern pr_vmstate_t csqc_state,/,/^extern int VM_CSQCArgs (/p
-        /^void CSQC_ReleaseImage (/,/^}/p
-        /^static qboolean CSQC_Invoke (/,/^}/p
-        /^void CL_ShutdownCSProgs (/,/^}/p
-        /^void CL_AbortCSProgs (/,/^}/p
-        /^qboolean CSQC_DrawHud (/,/^}/p' \
-        engine/hexen2/cl_csqc.c > "$work/csqc.inc"
+    ln -s "$PWD/engine/hexen2/cl_csqc_boundary.inc" "$work/csqc.inc"
     rustc --edition=2021 --crate-type=lib --emit=obj -C panic=abort -O -D warnings \
         "$src/protocol.rs" -o "$work/protocol.o"
 fi

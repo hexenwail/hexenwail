@@ -87,10 +87,10 @@ for m in re.finditer(r"\bpr_knownstrings\s*=\s*([^;]+);", edict):
     if rhs not in ("NULL", "state->knownstrings") and "realloc (" not in rhs:
         errors.append(f"pr_edict.c: pr_knownstrings assigned from something other than realloc: {rhs}")
 
-csqc = strip((ROOT / "engine/hexen2/cl_csqc.c").read_text())
+csqc = strip((ROOT / "engine/hexen2/cl_csqc_boundary.inc").read_text())
 release = function_body(csqc, "CSQC_ReleaseImage") or ""
 if "free ((void *)csqc_state.knownstrings);" not in release:
-    errors.append("cl_csqc.c: CSQC_ReleaseImage must release the CSQC table with free")
+    errors.append("cl_csqc_boundary.inc: CSQC_ReleaseImage must release the CSQC table with free")
 
 for rel in ("engine/h2shared/zone.h", "engine/h2shared/zone.c", "engine/rust/src/zone.rs",
             "engine/rust/zone/tests/native.c", "engine/rust/zone/tests/gen_fixtures.sh",

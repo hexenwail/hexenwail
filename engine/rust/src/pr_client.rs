@@ -18,8 +18,7 @@ extern "C" {
 
 // Do not form a Program reference until the whole container is admitted.
 // A malformed optional download is a diagnostic, never a host abort.
-#[no_mangle]
-pub unsafe extern "C" fn VM_CSQCHeader(
+unsafe fn check_header(
     raw: *mut u8, len: core::ffi::c_long, reserved: i32, edict: i32, vars: i32,
     size: &mut i32, reason: &mut [c_char; 192],
 ) -> *const c_char {
@@ -137,10 +136,8 @@ static mut csqc_active: i32 = 0;
 #[no_mangle]
 static mut csqc_entries: [i32; 4] = [0; 4];
 
-// The hunk allocation between Header and Bind stays outside Rust. Its
-// zeroed tail belongs to globals, not the next lump in the file image.
-#[no_mangle]
-pub unsafe extern "C" fn VM_CSQCBind(
+// The globals tail belongs to the padded copy, not the next file lump.
+unsafe fn bind_image(
     image: *mut Program, globals: *mut i32, slack: i32, edict_size: i32, crc: u16,
     reason: &mut [c_char; 192],
 ) -> *const c_char {
@@ -199,6 +196,54 @@ pub unsafe extern "C" fn VM_CSQCBind(
     csqc_entries = entries;
     csqc_active = 1;
     ptr::null()
+}
+
+// The optional file is probed silently. Only a host callback failure is
+// propagated; a rejected image must leave the built-in HUD available.
+#[no_mangle]
+pub unsafe extern "C" fn VM_TryLoadCSQC(
+    disabled: f32, reserved: i32, edict: i32, vars: i32, slack: i32,
+) -> i32 {
+    extern "C" {
+        static mut fs_filesize: core::ffi::c_long;
+        fn Host_TryCSQCFile(name: *const c_char, data: *mut *mut u8, found: *mut i32) -> i32;
+        fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
+        fn Host_TryPacketPrint(text: *const c_char) -> i32;
+        fn Host_TryPacketDebug(text: *const c_char) -> i32;
+        fn CRC_Block(data: *mut u8, len: i32) -> u16;
+    }
+    if disabled != 0.0 {
+        return Host_TryPacketDebug(c"CSQC disabled by cl_nocsqc\n".as_ptr());
+    }
+    let mut raw = ptr::null_mut();
+    let mut found = 0;
+    let status = Host_TryCSQCFile(c"csprogs.dat".as_ptr(), &mut raw, &mut found);
+    if status != 0 || found == 0 { return status; }
+    if raw.is_null() {
+        return Host_TryPacketDebug(c"CSQC: failed to load csprogs.dat\n".as_ptr());
+    }
+    let mut reason = [0; 192];
+    let mut stride = 0;
+    let len = fs_filesize;
+    let mut bad = check_header(raw, len, reserved, edict, vars, &mut stride, &mut reason);
+    let image = raw.cast::<Program>();
+    if bad.is_null() {
+        let crc = CRC_Block(raw, len as i32);
+        // Allocation zeroes the same tail the bytecode validator permits.
+        let bytes = ((*image).globals + slack) * 4;
+        let mut globals = ptr::null_mut();
+        let status = Host_TryPacketAlloc(bytes, c"csqcglob".as_ptr(), &mut globals);
+        if status != 0 { return status; }
+        bad = bind_image(image, globals.cast(), slack, stride, crc, &mut reason);
+    }
+    let mut text = [0; 208];
+    if bad.is_null() {
+        q_snprintf(text.as_mut_ptr(), text.len(), c"CSQC: loaded csprogs.dat (%d functions)\n".as_ptr(),
+            (*image).functions);
+    } else {
+        q_snprintf(text.as_mut_ptr(), text.len(), c"CSQC: %s\n".as_ptr(), bad);
+    }
+    Host_TryPacketPrint(text.as_ptr())
 }
 
 // Resolve before switching images. No Rust frame is present while the host

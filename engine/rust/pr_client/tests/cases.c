@@ -4,7 +4,21 @@
 #include <assert.h>
 #include <setjmp.h>
 #ifdef PR_EXEC_LIVE
-#include "cl_csqc.c"
+#include "quakedef.h"
+#include "cl_csqc.h"
+cvar_t cl_nocsqc = {"cl_nocsqc", "0", CVAR_ARCHIVE};
+#define HOST_CALLBACK(call) do { call; return 0; } while (0)
+#define Host_Propagate(status) do { if (status) abort(); } while (0)
+#include "cl_csqc_boundary.inc"
+#undef Host_Propagate
+#undef HOST_CALLBACK
+int Host_TryPacketPrint(const char *s) { Con_Printf("%s", s); return 0; }
+int Host_TryPacketDebug(const char *s) { Con_DPrintf("%s", s); return 0; }
+int Host_TryPacketAlloc(int bytes, const char *name, void **out)
+{
+    *out = Hunk_AllocName(bytes, name);
+    return 0;
+}
 #else
 #include "original.c"
 #endif
