@@ -14,6 +14,8 @@ use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback, CVAR_ARCHIVE};
 use crate::host_stats::devstats;
 
 #[no_mangle]
+pub static mut cl_nocsqc: CvarC = CvarC::new(c"cl_nocsqc", c"0", CVAR_ARCHIVE);
+#[no_mangle]
 pub static mut cl_name: CvarC = CvarC::new(c"_cl_name", c"player", CVAR_ARCHIVE);
 #[no_mangle]
 pub static mut cl_color: CvarC = CvarC::new(c"_cl_color", c"0", CVAR_ARCHIVE);
@@ -63,7 +65,6 @@ pub(crate) unsafe fn init() {
         fn CL_InitTEnts();
         fn CL_InitEffects();
         fn CL_Muzzle_Init();
-        fn CSQC_RegisterCvars();
         fn CSQC_InitBuiltins();
         #[cfg(feature = "cl_hw_serverdata")]
         fn HWCL_Init();
@@ -74,7 +75,7 @@ pub(crate) unsafe fn init() {
     CL_InitTEnts();
     CL_InitEffects();
     CL_Muzzle_Init();
-    CSQC_RegisterCvars();
+    Cvar_RegisterVariable(&raw mut cl_nocsqc);
     CSQC_InitBuiltins();
     #[cfg(feature = "cl_hw_serverdata")]
     HWCL_Init();
