@@ -5,7 +5,7 @@ include!("../../src/host_save.rs");
 
 use std::ffi::CString;
 use std::ptr::{null, null_mut};
-use stream::{Host_GIPStep, Host_ReadSaveTitle, save_comment, Host_SaveInfo, slot_step_raw};
+use stream::{Host_GIPStep, Host_ReadSaveTitle, save_comment, save_info, slot_step_raw};
 
 const HOSTS: [(i32, &str); 2] = [(1, include_str!("listen.txt")), (0, include_str!("h2ded.txt"))];
 
@@ -85,7 +85,7 @@ fn slot_snapshots() {
             userdir: field(c"data"),
         };
         let f = File::new(&[]);
-        unsafe { Host_SaveInfo(f.0, &sd, client) };
+        unsafe { save_info(f.0, &sd, client) };
         f.expect_written(info.as_bytes());
         let title_file = File::new(info.as_bytes());
         let mut title = [0xa5; 42];

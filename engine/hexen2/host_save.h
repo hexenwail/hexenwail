@@ -25,7 +25,6 @@ COMPILE_TIME_ASSERT(save_format, SAVEGAME_VERSION == 5 && SAVEGAME_COMMENT_LENGT
 
 void Host_SavegameComment (char *out);
 void Host_SnapshotSave (savedata_t *sd, int client, float playerclass, int artifact);
-void Host_SaveInfo (FILE *file, const savedata_t *data, int client);
 
 static void Host_GIPPath (gip_t *g, char *path, const char *level)
 {
@@ -227,21 +226,21 @@ typedef struct {
 	char map[MAX_QPATH];
 	const char *name, *cvar;
 } slot_t;
-int Host_SaveStep (slot_t *s, FILE *file);
+int Host_SaveStep (slot_t *s, FILE **file, char *dir, char *path, savedata_t *data);
 
 static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 {
 	slot_t s = { .kind = kind, .client = SAVE_CLIENT, .quiet = quiet, .name = name,
 		     .answer = cmd_source == src_command, .limit = svs.maxclients };
 	const char *caller = kind == SLOT_LOAD ? "Host_Loadgame_f" : SAVE_CLIENT ? "Host_SaveGameToName" : "Host_Savegame_f";
-	char dir[MAX_OSPATH], path[MAX_OSPATH];
+	char dir[MAX_OSPATH], path[MAX_OSPATH] = {0};
 	savedata_t sd = {0};
 	FILE *file = NULL;
 	edict_t *ent;
 
 	for (;;)
 	{
-		switch (Host_SaveStep (&s, file))
+		switch (Host_SaveStep (&s, &file, dir, path, &sd))
 		{
 		case S_COMMAND:
 			s.answer = Cmd_Argc();
@@ -270,11 +269,9 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 #endif
 		case S_SAVE_LEVEL: s.answer = SaveGamestate(false); break;
 		case S_DIRECTORY: FS_MakePath_BUF (FS_USERDIR, &s.answer, dir, sizeof(dir), s.name); break;
-		case S_REMOVE_SLOT: Host_DeleteSave (dir); return true;
 		case S_LONG_PATH: Con_Printf ("%s: save directory name too long\n", caller); break;
 		case S_MKDIR: s.answer = Sys_mkdir(dir, false); break;
 		case S_MKDIR_FAILED: Con_Printf ("Unable to create save directory\n"); break;
-		case S_CLEAN_SLOT: Host_RemoveGIPFiles (dir); break;
 		case S_UNLINK_CLIENTS:
 			FS_MakePath_BUF (FS_USERDIR, NULL, path, sizeof(path), "clients.gip");
 			Sys_unlink (path);
@@ -310,39 +307,16 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			Host_Reconnect_f ();
 			break;
 #else
-		case S_COPY_OUT: s.answer = Host_CopyFiles (FS_GetUserdir(), "*.gip", dir); break;
-		case S_OPEN_WRITE:
-			file = Sys_fopen (path, "w");
-			s.answer = file != NULL;
-			break;
 		case S_CANNOT_WRITE: Con_Printf ("%s: Unable to open %s for writing!\n", caller, path); break;
-		case S_WRITE:
-			Host_SaveInfo (file, &sd, SAVE_CLIENT);
-			s.answer = ferror(file);
-			if (fclose (file) != 0) s.answer = 1;
-			file = NULL;
-			break;
 		case S_SAVE_FAILED: Host_Error ("%s: The game could not be saved properly!", caller);
 #endif
 		case S_LOADING: Con_Printf ("Loading game from %s...\n", dir); break;
-		case S_INFO_PATH:
-			if (kind == SLOT_LOAD)
-				s.answer = q_snprintf (path, sizeof(path), "%s/info.dat", dir) >= (int)sizeof(path);
-			else
-				FS_MakePath_VABUF (FS_USERDIR, &s.answer, path, sizeof(path), "%s/info.dat", s.name);
-			break;
 		case S_OVERFLOW: Host_Error ("%s: %d: string buffer overflow!", caller, __LINE__);
-		case S_OPEN_READ:
-			file = Sys_fopen (path, "r");
-			s.answer = file != NULL;
-			break;
 		case S_MISSING: Host_Error ("%s: ERROR: couldn't open savefile", caller);
 		case S_BAD_VERSION: Host_BadSaveVersion (file, s.version);
 		case S_TRUNCATED:
 			fclose (file);
 			Host_Error ("%s: ERROR: truncated savefile", caller);
-		case S_CLOSE: fclose (file); file = NULL; break;
-		case S_COPY_IN: s.answer = Host_CopyFiles (dir, "*.gip", FS_GetUserdir()); break;
 		case S_COPY_FAILED: Host_Error ("%s: The game could not be loaded properly!", caller);
 		case S_LOAD_LEVEL: s.answer = LoadGamestate (s.map, NULL, 2); break;
 		case S_RESTORE_CLASS:
