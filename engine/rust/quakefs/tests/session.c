@@ -996,7 +996,7 @@ static void scenario_fatal_gamedir(void)
  * case-path: the loose-file case fallback, FS_ResolveCasePath
  *
  * The C arm runs quakefs.c's own walk, which opens and reads every directory
- * on every lookup; the Rust arm runs quakefs_variadic.c's, which keeps each
+ * on every lookup; the Rust arm runs case_cache.rs's, which keeps each
  * directory's listing and re-stats it on use.  So this case is the cache held
  * to the uncached original byte for byte, through the API the engine uses
  * (FS_OpenFile_Silent across the searchpaths, FS_FileInGamedir), and its

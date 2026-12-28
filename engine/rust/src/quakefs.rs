@@ -34,8 +34,8 @@
 //    owns nothing but the va_list plumbing and asks this module for the buffer
 //    and the base half; while va(), the rotating-buffer formatter, is called
 //    from here directly, because calling it is an ordinary FFI call.  The same
-//    file also keeps FS_ResolveCasePath, for a different reason: it reads
-//    `struct dirent`, whose layout is the platform's and not the C standard's.
+//    file exposes POSIX directory metadata to case_cache.rs without
+//    duplicating platform struct layouts in Rust.
 
 use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
 use core::ffi::CStr;
@@ -1011,20 +1011,8 @@ pub unsafe extern "C" fn QuakeFS_MakePathPrefix(
 }
 
 #[cfg(not(windows))]
-extern "C" {
-    /// engine/rust/quakefs_variadic.c, which owns it because reading
-    /// `struct dirent` is an ABI concern rather than a porting one.
-    pub fn FS_ResolveCasePath(
-        basedir: *const c_char,
-        relpath: *const c_char,
-        resolved: *mut c_char,
-    ) -> c_int;
-    /// Drops FS_ResolveCasePath's directory-listing cache (same file).
-    pub fn QuakeFS_CaseCacheFlush();
-    /// Inside a lookup batch, whether the kept listings prove no entry of
-    /// any case is at `relpath` under `basedir` (same file, #1225).
-    pub fn FS_CaseKnownAbsent(basedir: *const c_char, relpath: *const c_char) -> c_int;
-}
+#[path = "case_cache.rs"]
+mod case_cache;
 
 use crate::lookup_batch::FS_LookupBatchInvalidate;
 
@@ -1177,7 +1165,7 @@ unsafe fn fs_open_file_internal(
             // A load's misses are answered from the batch's listings, with no
             // stat per searchpath (#1225).
             #[cfg(not(windows))]
-            if FS_CaseKnownAbsent((*search).filename.as_ptr(), filename) != 0 {
+            if case_cache::known_absent((*search).filename.as_ptr(), filename) {
                 search = (*search).next;
                 continue;
             }
@@ -1194,11 +1182,11 @@ unsafe fn fs_open_file_internal(
             {
                 if fs_filesize < 0 {
                     // case-insensitive fallback for loose files
-                    if FS_ResolveCasePath(
+                    if case_cache::resolve(
                         (*search).filename.as_ptr(),
                         filename,
                         ospath.as_mut_ptr(),
-                    ) != 0
+                    )
                     {
                         fs_filesize = Sys_filesize(ospath.as_ptr());
                     }
@@ -1462,7 +1450,7 @@ pub unsafe extern "C" fn FS_DirectoryExists(dirname: *const c_char) -> c_int {
         } else {
             let base = (*search).filename.as_ptr();
             #[cfg(not(windows))]
-            if FS_CaseKnownAbsent(base, dirname) != 0 {
+            if case_cache::known_absent(base, dirname) {
                 search = (*search).next;
                 continue;
             }
@@ -1478,7 +1466,7 @@ pub unsafe extern "C" fn FS_DirectoryExists(dirname: *const c_char) -> c_int {
                     return 1;
                 }
                 #[cfg(not(windows))]
-                if FS_ResolveCasePath(base, dirname, path.as_mut_ptr()) != 0
+                if case_cache::resolve(base, dirname, path.as_mut_ptr())
                     && Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY
                 {
                     return 1;
@@ -1566,7 +1554,7 @@ unsafe fn fs_quake_music_open(
         let mut size = Sys_filesize(ospath.as_ptr());
         #[cfg(not(windows))]
         {
-            if size < 0 && FS_ResolveCasePath(dir, rel.as_ptr(), ospath.as_mut_ptr()) != 0 {
+            if size < 0 && case_cache::resolve(dir, rel.as_ptr(), ospath.as_mut_ptr()) {
                 size = Sys_filesize(ospath.as_ptr());
             }
         }
@@ -1653,7 +1641,7 @@ pub unsafe extern "C" fn FS_UserdirHasFile(
     }
     #[cfg(not(windows))]
     {
-        if FS_ResolveCasePath(userpath.as_ptr(), filename, ospath.as_mut_ptr()) != 0 {
+        if case_cache::resolve(userpath.as_ptr(), filename, ospath.as_mut_ptr()) {
             return if Sys_FileType(ospath.as_ptr()) & FS_ENT_FILE != 0 {
                 1
             } else {
@@ -2153,7 +2141,7 @@ pub unsafe extern "C" fn FS_Gamedir(dir: *const c_char) {
     // The listings stay correct on their own (each use re-stats); this only
     // frees the old game's directories, which are no longer searched.
     #[cfg(not(windows))]
-    QuakeFS_CaseCacheFlush();
+    case_cache::flush();
 
     // check for reserved gamedirs
     if q_strcasecmp(dir, c"hw".as_ptr()) == 0 {

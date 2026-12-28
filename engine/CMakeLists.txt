@@ -1153,7 +1153,7 @@ function(engine_rs_attach tgt variant)
 
     # Remaining target facts and variadic entry points.
     target_sources(${tgt} PRIVATE
-        # C variadic path formatters and FS_ResolveCasePath (struct dirent).
+        # C variadic path formatters and POSIX directory metadata.
         ${RUST_ENGINE_RS_DIR}/quakefs_variadic.c
         # The layouts hull selection reads -- edict_t, entvars_t, qmodel_t,
         # server_t -- are each target's own; this fills world_hull.rs's
