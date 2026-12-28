@@ -24,9 +24,6 @@
 
 #include "quakedef.h"
 
-extern double old_svtime;
-#include "host_save.h"
-
 #ifdef SERVERONLY
 #include "host_lifecycle.inc"
 #else

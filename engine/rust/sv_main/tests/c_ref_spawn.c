@@ -25,6 +25,7 @@ extern	cvar_t		max_edicts;
 extern	float		scr_centertime_off;
 void SV_SendServerinfo (client_t *client);
 void SV_SendReconnect (void);
+int SaveGamestate (qboolean clients_only);
 static void SV_CreateBaseline (void)
 {
 	if (SvMain_TryCreateBaseline ()) abort ();

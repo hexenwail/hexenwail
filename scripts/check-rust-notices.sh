@@ -164,6 +164,7 @@ derived_map() {
 	engine/rust/src/client_static.rs        engine/hexen2/client.h
 	engine/rust/src/cl_predict_hw.rs        engine/rust/cl_predict_hw/tests/original.inc
 	engine/rust/src/host_save.rs            engine/rust/host_save/tests/original.h
+	engine/rust/src/host_gip.rs             engine/rust/host_save/tests/original.h
 	engine/rust/src/host_reentry.rs        engine/rust/host_save/tests/original.h
 	engine/rust/src/host_save.rs            engine/hexen2/host_cmd.notice
 	engine/rust/src/host_save.rs            engine/hexen2/server/host_cmd.notice

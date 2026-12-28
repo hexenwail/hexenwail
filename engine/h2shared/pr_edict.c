@@ -878,7 +878,7 @@ reasons.
 
 NOT because of a savegame CRC check -- there is no such check, and an earlier
 version of this comment (and ebd68cc11's commit message) claimed there was.
-Host_Loadgame_f() (hexen2/host_save.h) validates SAVEGAME_VERSION and nothing
+Host_Loadgame_f() (rust/src/host_save.rs) validates SAVEGAME_VERSION and nothing
 else.  progs->crc is consulted only by the CLASS_DEMON availability gate and by
 PR_LoadProgs()'s globals-layout switch; pr_crc is saved and restored only by
 PR_SaveVMState/PR_RestoreVMState, which exist for CSQC VM switching.  The

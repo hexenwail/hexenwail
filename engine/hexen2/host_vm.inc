@@ -75,15 +75,7 @@ int Host_TryLoadModel (const char *name, qmodel_t **model)
 {
 	HOST_CALLBACK (*model = Mod_ForName (name, false));
 }
-int Host_TrySaveGamestate (int clients, int *result)
-{
-	HOST_CALLBACK (*result = SaveGamestate (clients));
-}
-int Host_TryLoadGamestate (const char *name, const char *spot, int mode, int *result)
-{
-	extern int LoadGamestate (const char *, const char *, int);
-	HOST_CALLBACK (*result = LoadGamestate (name, spot, mode));
-}
+#include "host_save.h"
 int Host_TryUpdateEffects (sizebuf_t *msg)
 {
 	HOST_CALLBACK (SV_UpdateEffects (msg));
@@ -132,8 +124,6 @@ HOST_VOID (Host_Reconnect_f, Host_TryReconnect, (void), ())
 HOST_VOID (CL_NextDemo, CL_TryNextDemo, (void), ())
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())
 HOST_VOID (Host_ShutdownServer, Host_TryShutdownServer, (qboolean crash), (crash))
-HOST_VOID (Host_ReenterClients, Host_TryReenterClients,
-	(int mode, double old_time, int listen), (mode, old_time, listen))
 HOST_VOID (SV_DropClient, SV_TryDropClient, (qboolean crash), (crash))
 HOST_VOID (SV_SendClientMessages, SV_TrySendClientMessages, (void), ())
 HOST_VOID (Cmd_ExecuteString, Cmd_TryExecuteString, (const char *s, cmd_source_t src), (s, src))

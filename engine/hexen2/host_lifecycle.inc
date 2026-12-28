@@ -2,6 +2,8 @@
 COMPILE_TIME_ASSERT(h2_pvs_capacity, MAX_MAP_LEAFS == 65535);
 
 COMPILE_TIME_ASSERT(inventory_slots, MAX_INVENTORY_EX == 32 && MAX_QPATH == 64);
+COMPILE_TIME_ASSERT(save_format, SAVEGAME_VERSION == 5 && SAVEGAME_COMMENT_LENGTH == 39 &&
+		   NUM_SPAWN_PARMS == 16 && MAX_LIGHTSTYLES == 256 && FL_ARCHIVE_OVERRIDE == (1 << 20));
 
 COMPILE_TIME_ASSERT(quake_stats_slots, MAX_CLIENTS == 16);
 /* qboolean is an enum; the Rust reads and writes these members as int */

@@ -10,6 +10,7 @@
 #pragma GCC diagnostic pop
 #undef SV_ParseWorldspawnSky
 #include "adapter.h"
+int SaveGamestate(qboolean);
 static int LoadGamestate(const char *, const char *, int);
 static void RestoreClients(int);
 int Host_CopyFiles(const char *source, const char *pattern, const char *dest);
