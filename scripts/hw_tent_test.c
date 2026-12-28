@@ -96,7 +96,7 @@ static void HWCL_ReadCoords (vec3_t c)
 		c[i] = MSG_ReadCoord ();
 }
 
-/* CL_ParseTEntType consumes the Hexen II layouts (cl_tent.c). */
+/* CL_ParseTEntType consumes the Hexen II layouts (cl_tent.rs). */
 static int last_h2type = -1, h2_calls;
 static void CL_ParseTEntType (int type)
 {

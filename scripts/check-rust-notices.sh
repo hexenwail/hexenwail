@@ -171,7 +171,9 @@ derived_map() {
 	engine/rust/src/client_static.rs        engine/hexen2/client.h
 	engine/rust/src/cl_storage.rs           engine/hexen2/render.h
 	engine/rust/src/cl_storage.rs           engine/hexen2/client.h
-	engine/rust/src/cl_stream.rs            engine/hexen2/cl_tent.c
+	engine/rust/src/cl_stream.rs            engine/hexen2/cl_tent.notice
+	engine/rust/src/cl_tent.rs              engine/hexen2/cl_tent.notice
+	engine/rust/src/cl_init.rs              engine/hexen2/cl_tent.notice
 	engine/rust/src/cl_stream.rs            engine/h2shared/mathlib.h
 	engine/rust/src/cl_predict_hw.rs        engine/rust/cl_predict_hw/tests/original.inc
 	engine/rust/src/host_save.rs            engine/rust/host_save/tests/original.h

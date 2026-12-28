@@ -689,7 +689,6 @@ void CL_RestoreFixAngle (double hold);
 //
 // cl_tent
 //
-void CL_InitTEnts (void);
 void CL_PrecacheTEntSounds (void);
 void CL_ClearTEnts (void);
 

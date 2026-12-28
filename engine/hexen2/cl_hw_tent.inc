@@ -64,7 +64,7 @@ enum
 };
 
 /* The Hexen II client's number for its own TE_STREAM_LIGHTNING_SMALL
- * (cl_tent.c). */
+ * (cl_tent.rs). */
 #define HWTE_H2_STREAM_LIGHTNING_SMALL	24
 
 /* Fixed payload sizes in bytes after the type byte, for every type whose

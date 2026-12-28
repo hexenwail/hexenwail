@@ -541,6 +541,8 @@ pub mod cl_hw_serverdata;
 pub mod cl_entities_hw;
 #[cfg(feature = "cl_parse_h2")]
 pub mod cl_parse_h2;
+#[cfg(feature = "cl_parse_h2")]
+pub mod cl_tent;
 #[cfg(feature = "cl_predict_hw")]
 pub mod cl_predict_hw;
 #[cfg(feature = "cl_entities")]

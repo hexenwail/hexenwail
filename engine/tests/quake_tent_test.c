@@ -7,100 +7,21 @@
  * Quake's code wrote as QUAKE_TENT_BASE + type (quake_tent.h) and the client
  * plays Quake's copy ("quake:" name) for those.  This pins:
  *
- * 1. the mapping: exactly the sounding types (spike, superspike, explosion,
- *    tarbaby, scrag and death knight spikes) move, they move above every id
- *    Hexen II's client already parses, and the client maps them back;
- * 2. the client: it unmaps first, picks Quake's copy only for Quake's
- *    temp entities, precaches Quake's copies only with a Quake PAK mounted,
- *    and parses the tarbaby's coordinates (an unknown type used to leave
- *    them unread).
+ * The mapping. The Rust temporary_effects replay exercises the actual client
+ * decoder, source-specific samples, fallback, truncation and stream cursor.
  *
  * scripts/check-rust-pr-network.sh checks actual server bytes, including
  * buffer changes and the Quake mode guard.
  *
- * Usage: ./quake_tent_test [engine source dir]
+ * Usage: ./quake_tent_test
  */
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include "quake_tent.h"
 
 static int failures;
 
 #define CHECK(cond, what) do { if (!(cond)) { printf ("FAIL: %s\n", what); failures++; } } while (0)
-
-static const char *EngineSourceDir (int argc, char **argv)
-{
-	static char	dir[1024];
-	const char	*self = __FILE__;
-	const char	*tail = strstr (self, "tests/");
-	size_t		len;
-
-	if (argc > 1)
-		return argv[1];
-	if (!tail || tail == self)
-		return ".";
-	len = (size_t)(tail - self) - 1;
-	if (len >= sizeof(dir))
-		return ".";
-	memcpy (dir, self, len);
-	dir[len] = '\0';
-	return dir;
-}
-
-static char *ReadSource (const char *dir, const char *relative)
-{
-	char	path[2048];
-	FILE	*f;
-	long	size;
-	char	*buf;
-
-	snprintf (path, sizeof(path), "%s/%s", dir, relative);
-	f = fopen (path, "rb");
-	if (!f)
-	{
-		printf ("FAIL: cannot open %s\n", path);
-		failures++;
-		return NULL;
-	}
-	fseek (f, 0, SEEK_END);
-	size = ftell (f);
-	fseek (f, 0, SEEK_SET);
-	buf = (char *) malloc (size + 1);
-	if (!buf || fread (buf, 1, size, f) != (size_t) size)
-	{
-		printf ("FAIL: cannot read %s\n", path);
-		failures++;
-		fclose (f);
-		free (buf);
-		return NULL;
-	}
-	buf[size] = 0;
-	fclose (f);
-	return buf;
-}
-
-static char *Function (const char *src, const char *signature)
-{
-	const char	*start, *end;
-	char		*out;
-
-	if (!src || !(start = strstr (src, signature)))
-		return NULL;
-	end = strstr (start, "\n}\n");
-	if (!end)
-		return NULL;
-	out = (char *) malloc (end - start + 3);
-	memcpy (out, start, end - start + 2);
-	out[end - start + 2] = 0;
-	return out;
-}
-
-static int Has (const char *text, const char *needle)
-{
-	return text && strstr (text, needle) != NULL;
-}
 
 static void TestMapping (void)
 {
@@ -132,42 +53,9 @@ static void TestMapping (void)
 	       QTE_WIZSPIKE == 7 && QTE_KNIGHTSPIKE == 8, "Quake's ids (Ironwail Quake/protocol.h)");
 }
 
-static void TestClient (const char *dir)
+int main (void)
 {
-	char	*tent = ReadSource (dir, "hexen2/cl_tent.c");
-	char	*f;
-
-	f = Function (tent, "void CL_ParseTEntType(int type)");
-	CHECK (Has (f, "type = QuakeTEnt_FromWire (type, &quake);\n\tswitch (type)"), "the client unmaps before parsing");
-	CHECK (Has (f, "S_StartSound (-1, 0, TEntSfx(tink1), pos, 1, 1);") &&
-	       Has (f, "S_StartSound (-1, 0, TEntSfx(ric1), pos, 1, 1);") &&
-	       Has (f, "S_StartSound (-1, 0, TEntSfx(ric2), pos, 1, 1);") &&
-	       Has (f, "S_StartSound (-1, 0, TEntSfx(ric3), pos, 1, 1);") &&
-	       Has (f, "S_StartSound (-1, 0, TEntSfx(r_exp3), pos, 1, 1);") &&
-	       !Has (f, "cl_sfx_tink1, pos") && !Has (f, "cl_sfx_r_exp3, pos"),
-	       "every temp-entity sound goes through the source's choice");
-	CHECK (Has (f, "if (quake && type == TE_WIZSPIKE && cl_qsfx.wizhit)") &&
-	       Has (f, "if (quake && type == TE_KNIGHTSPIKE && cl_qsfx.knighthit)"),
-	       "Quake's scrag and death knight hits sound, Hexen II's stay silent");
-	CHECK (Has (f, "case TE_TAREXPLOSION:") && Has (f, "R_BlobExplosion (pos);"),
-	       "the tarbaby is parsed, coordinates and all");
-	free (f);
-	CHECK (Has (tent, "#define TEntSfx(name)\t(quake && cl_qsfx.name ? cl_qsfx.name : cl_sfx_##name)"),
-	       "Quake's copy only for Quake's temp entities, Hexen II's when Quake's is missing");
-	f = Function (tent, "static sfx_t *CL_PrecacheQuakeTEntSound (const char *name)");
-	CHECK (Has (f, "if (FS_QuakeMode () == FS_QUAKE_NONE)\n\t\treturn NULL;") &&
-	       Has (f, "\"%s%s\", QUAKE_SOUND_PREFIX, name"),
-	       "Quake's copies are precached under the private name, only with a Quake PAK");
-	free (f);
-	free (tent);
-}
-
-int main (int argc, char **argv)
-{
-	const char *dir = EngineSourceDir (argc, argv);
-
 	TestMapping ();
-	TestClient (dir);
 	if (failures)
 	{
 		printf ("%d failure(s)\n", failures);
