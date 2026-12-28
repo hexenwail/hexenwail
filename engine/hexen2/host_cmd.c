@@ -76,18 +76,6 @@ void Host_Quit_f (void)
 }
 
 
-/* Player commands typed locally must go through the client connection,
- * even when this process is hosting the game. */
-static qboolean Host_PlayerCommand (void)
-{
-	if (cmd_source != src_command)
-		return true;
-	Cmd_ForwardToServer ();
-	return false;
-}
-
-#include "host_admin.inc"
-
 /*
 ==================
 Host_SetPos_f

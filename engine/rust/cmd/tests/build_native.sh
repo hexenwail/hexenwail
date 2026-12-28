@@ -8,10 +8,11 @@ engine=$(cd "$here/../../.." && pwd)
 root=$(cd "$engine/.." && pwd)
 OUT=$1
 mkdir -p "$OUT"
+rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -O \
+    "$engine/rust/src/host_kill.rs" -o "$OUT/kill.o"
 
 {
 	sed -n '/^static void Host_Spawn_f (/,/^}/p' "$engine/hexen2/host_signon.inc"
-	sed -n '/^static void Host_Kill_f (/,/^}/p' "$engine/hexen2/host_admin.inc"
 	echo '#include "host_restore.inc"'
 	sed -n '/^static void Host_Restart (/,/^}/p' "$engine/hexen2/host_map.inc"
 	echo '#ifdef SERVERONLY'
@@ -50,11 +51,11 @@ build() {
         esac
         cargo build --release --offline --manifest-path "$engine/rust/Cargo.toml" \
             --target-dir "$OUT/deps" --features "$target"
-        cc "${flags[@]}" -Wl,--gc-sections "$here/gen_fixtures.c" "$OUT"/{native,common}.o \
+        cc "${flags[@]}" -Wl,--gc-sections "$here/gen_fixtures.c" "$OUT"/{native,common,kill}.o \
             "$OUT/deps/release/libengine_rs.a" -lm -o "$OUT/generate"
         timeout 60 "$OUT/generate" >"$OUT/$arm.txt"
     else
-        ar rcs "$OUT/lib$arm.a" "$OUT"/{native,common}.o
+        ar rcs "$OUT/lib$arm.a" "$OUT"/{native,common,kill}.o
     fi
 }
 build client listen -DGLQUAKE

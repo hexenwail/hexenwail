@@ -79,7 +79,14 @@ void SV_SpawnQuakeStats(client_t *cl) { event('Q'); }
 void SV_UpdateEffects(sizebuf_t *msg) { event('E'); }
 void SV_WriteClientdataToMessage(client_t *cl, edict_t *e, sizebuf_t *msg) { event('W'); }
 void SV_ClientPrintf(unsigned flags, const char *fmt, ...) { event('!'); }
-static qboolean Host_PlayerCommand(void) { return cmd_source == src_client; }
+int PR_TryExecuteProgram(int fn, const char *name) { return try_program(fn, name); }
+extern void Host_ClientKill(float, float, double, int, float *, int *, int);
+void Host_Kill_f(void)
+{
+	check(cmd_source == src_client, "kill must run from a client");
+	Host_ClientKill(sv_player->v.health, sv_player->v.deadflag, sv.time,
+	                EDICT_TO_PROG(sv_player), sv_globals.time, sv_globals.self, *sv_globals.ClientKill);
+}
 static int LoadGamestate(const char *level, const char *spot, int mode)
 {
 	/* No saved level: Host_Restart respawns, then restores both clients. */

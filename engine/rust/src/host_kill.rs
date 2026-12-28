@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2001 contributors of the Anvil of Thyrion project
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
+// Copyright (C) 2026 Hexenwail contributors.
+
+use core::ffi::c_char;
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_Kill_f() {
+    use crate::player_h2::sv_player;
+    use crate::server_client_h2::{sv, sv_globals};
+    if !crate::host_cheats::player_command() {
+        return;
+    }
+    client_kill(
+        (*sv_player).v.health,
+        (*sv_player).v.deadflag,
+        sv.time,
+        (sv_player as usize).wrapping_sub(sv.map.edicts as usize) as i32,
+        sv_globals.time,
+        sv_globals.self_entity,
+        *sv_globals.client_kill,
+    );
+}
+
+// The command replay supplies these fields from its own host layout. Neither
+// host holds a reference into the VM across a re-entrant ClientKill call.
+#[cfg_attr(not(feature = "engine_storage"), export_name = "Host_ClientKill")]
+pub unsafe extern "C" fn client_kill(
+    health: f32,
+    deadflag: f32,
+    time: f64,
+    entity: i32,
+    vm_time: *mut f32,
+    vm_self: *mut i32,
+    function: i32,
+) {
+    extern "C" {
+        fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
+    }
+    if health <= 0.0 && deadflag != 0.0 {
+        SV_ClientPrintf(0, c"Can't suicide -- already dead!\n".as_ptr());
+        return;
+    }
+    *vm_time = time as f32;
+    *vm_self = entity;
+    // Cmd_TryInvoke observes any recorded failure on return; do not unwind
+    // through the Rust dispatcher or perform more work after the VM call.
+    #[cfg(feature = "engine_storage")]
+    let _ = crate::vm_callback::execute(function, c"ClientKill".as_ptr());
+    #[cfg(not(feature = "engine_storage"))]
+    {
+        extern "C" {
+            fn PR_TryExecuteProgram(function: i32, name: *const c_char) -> i32;
+        }
+        PR_TryExecuteProgram(function, c"ClientKill".as_ptr());
+    }
+}

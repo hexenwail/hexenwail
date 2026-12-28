@@ -46,14 +46,6 @@ void Host_Quit_f (void)
 	Sys_Quit ();
 }
 
-/* The dedicated console has no local player to forward commands for. */
-static qboolean Host_PlayerCommand (void)
-{
-	return cmd_source != src_command;
-}
-
-#include "host_admin.inc"
-
 /*
 ===============================================================================
 
