@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Hexen II keyboard and mouse movement from hexen2/cl_input.c.
+// Tick sampling and server-forced view angles from hexen2/cl_main.c.
 // Quake is a trademark of Id Software, Inc., (c) 1996 Id Software, Inc.
 // All rights reserved.
 // Copyright (C) 1996-1997  Id Software, Inc.
@@ -75,11 +76,16 @@ struct Motion {
     intermission: *const i32,
     light: *const i32,
     signon: *const i32,
+    pending: *mut UserCommand,
+    analog: *const UserCommand,
+    forced: *mut [f32; 3],
+    forced_at: *mut f64,
 }
 
 extern "C" {
     static CL_Motion: Motion;
     static mut host_frametime: f64;
+    static mut realtime: f64;
     fn CON_Printf(flags: u32, format: *const c_char, ...);
     fn anglemod(angle: f32) -> f32;
     fn sqrt(value: f64) -> f64;
@@ -193,4 +199,37 @@ pub unsafe extern "C" fn CL_BaseMove(cmd: *mut UserCommand) {
     if running() && haste <= 1.0 { scale(cmd, cl_movespeedkey.value); }
     if haste != 0.0 { scale(cmd, haste); }
     cmd.lightlevel = *f.light as u8;
+}
+
+// Mouse motion is a delta consumed once. Stick deflection is a rate that
+// persists across every physics tick until the next render sample.
+#[no_mangle]
+pub unsafe extern "C" fn CL_BuildMove(cmd: *mut UserCommand) {
+    let f = &CL_Motion;
+    if *f.signon != 4 { return; }
+    CL_BaseMove(cmd);
+    for source in [&*f.pending, &*f.analog] {
+        (*cmd).forward += source.forward;
+        (*cmd).side += source.side;
+        (*cmd).up += source.up;
+    }
+    f.pending.write_bytes(0, 1);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_LatchFixAngle() {
+    let f = &CL_Motion;
+    *f.forced = *f.angles;
+    *f.forced_at = realtime;
+}
+
+// QC forces the view once per think (50 ms), not once per render or
+// physics tick. Restore only angles: movement still accumulates while held.
+#[no_mangle]
+pub unsafe extern "C" fn CL_RestoreFixAngle(hold: f64) {
+    let f = &CL_Motion;
+    let at = *f.forced_at;
+    if hold > 0.0 && at > 0.0 && realtime - at < hold {
+        *f.angles = *f.forced;
+    }
 }

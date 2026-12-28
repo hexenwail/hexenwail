@@ -587,6 +587,7 @@ void CL_AdjustAngles (void);
 void CL_ClampPitch (void);
 float CL_MouseAccel (int mx, int my);
 void CL_BaseMove (usercmd_t *cmd);
+void CL_BuildMove (usercmd_t *cmd);
 int CL_GetButtonBits (int *edges);
 int CL_GetImpulse (void);
 void CL_SendMove (const usercmd_t *cmd);
@@ -687,7 +688,7 @@ void CL_CreateEffectStream (int effect, int tag,
 extern	cvar_t	v_gunkick;
 extern	vec3_t	v_punchangles[2];
 void CL_LatchFixAngle (void);
-qboolean CL_FixAngleHeld (double hold);
+void CL_RestoreFixAngle (double hold);
 
 //
 // cl_tent
