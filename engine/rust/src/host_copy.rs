@@ -16,7 +16,10 @@ use crate::sys_win as platform;
 #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
 mod platform {
     use super::c_char;
+    #[cfg(feature = "quakefs")]
     pub use crate::quakefs::FSFindC as Find;
+    #[cfg(not(feature = "quakefs"))]
+    pub(crate) use crate::quakestore::FindC as Find;
     extern "C" {
         pub fn Sys_FindFirstFile(
             ctx: *mut Find,
@@ -25,9 +28,57 @@ mod platform {
         ) -> *const c_char;
         pub fn Sys_FindNextFile(ctx: *mut Find) -> *const c_char;
         pub fn Sys_FindClose(ctx: *mut Find);
+        pub fn Sys_unlink(path: *const c_char) -> i32;
     }
 }
 
+// The enumerator owns the current name. Finish each operation before asking
+// for the next one, and release the handle even on the first copy error.
+unsafe fn visit(
+    dir: *const c_char,
+    pattern: *const c_char,
+    mut apply: impl FnMut(&[u8]) -> c_int,
+) -> c_int {
+    let mut search = MaybeUninit::<platform::Find>::uninit();
+    let ctx = search.as_mut_ptr();
+    let mut file = platform::Sys_FindFirstFile(ctx, dir, pattern);
+    let mut result = 0;
+    while !file.is_null() {
+        result = apply(CStr::from_ptr(file).to_bytes());
+        if result != 0 {
+            break;
+        }
+        file = platform::Sys_FindNextFile(ctx);
+    }
+    platform::Sys_FindClose(ctx);
+    result
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Host_RemoveGIPFiles(path: *const c_char) {
+    #[cfg(feature = "quakefs")]
+    use crate::quakefs::FS_GetUserdir;
+    #[cfg(not(feature = "quakefs"))]
+    extern "C" {
+        fn FS_GetUserdir() -> *const c_char;
+    }
+    let dir = if path.is_null() {
+        FS_GetUserdir()
+    } else {
+        path
+    };
+    let prefix = CStr::from_ptr(dir).to_bytes();
+    let mut full = [0; PATH_MAX];
+    visit(dir, c"*.gip".as_ptr(), |name| {
+        // Never unlink a truncated name: it could identify another file.
+        if join(&mut full, &[prefix, b"/", name]) {
+            platform::Sys_unlink(full.as_ptr());
+        }
+        0
+    });
+}
+
+#[cfg(feature = "engine_storage")]
 // A background save must not enter the console or jump to the main thread's
 // Host_Error. Only h2ded always copies synchronously.
 unsafe fn report(fmt: &CStr, from: *const c_char, to: *const c_char) {
@@ -52,38 +103,30 @@ unsafe fn report(fmt: &CStr, from: *const c_char, to: *const c_char) {
     }
 }
 
+#[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub unsafe extern "C" fn Host_CopyFiles(
     source: *const c_char,
     pattern: *const c_char,
     dest: *const c_char,
 ) -> c_int {
-    let mut search = MaybeUninit::<platform::Find>::uninit();
-    let ctx = search.as_mut_ptr();
-    let mut file = platform::Sys_FindFirstFile(ctx, source, pattern);
-    let source = CStr::from_ptr(source).to_bytes();
+    let prefix = CStr::from_ptr(source).to_bytes();
     let dest = CStr::from_ptr(dest).to_bytes();
     let mut from = [0; PATH_MAX];
     let mut to = [0; PATH_MAX];
-    let mut result = 0;
-    while !file.is_null() {
-        let name = CStr::from_ptr(file).to_bytes();
-        if !join(&mut from, &[source, b"/", name]) || !join(&mut to, &[dest, b"/", name]) {
+    visit(source, pattern, |name| {
+        if !join(&mut from, &[prefix, b"/", name]) || !join(&mut to, &[dest, b"/", name]) {
             report(
                 c"Host_CopyFiles: string buffer overflow!\n",
                 from.as_ptr(),
                 to.as_ptr(),
             );
-            result = -1;
-            break;
+            return -1;
         }
-        result = crate::quakefs::FS_CopyFile(from.as_ptr(), to.as_ptr());
+        let result = crate::quakefs::FS_CopyFile(from.as_ptr(), to.as_ptr());
         if result != 0 {
             report(c"Error copying %s to %s\n", from.as_ptr(), to.as_ptr());
-            break;
         }
-        file = platform::Sys_FindNextFile(ctx);
-    }
-    platform::Sys_FindClose(ctx);
-    result
+        result
+    })
 }

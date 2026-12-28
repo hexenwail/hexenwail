@@ -221,7 +221,7 @@ static int LoadGamestate (const char *level, const char *startspot, int mode)
 	}
 }
 
-enum save_kind { SLOT_SAVE, SLOT_NAMED, SLOT_LOAD, SLOT_DELETE, SLOT_ERASE, SLOT_COMMIT, SLOT_PURGE };
+enum save_kind { SLOT_SAVE, SLOT_NAMED, SLOT_LOAD, SLOT_DELETE, SLOT_ERASE, SLOT_COMMIT };
 enum save_action {
 	S_BEGIN, S_COMMAND, S_USAGE, S_INACTIVE, S_INTERMISSION, S_GET_NAME, S_INVALID, S_HEALTH, S_DEAD,
 	S_SAVING, S_WAIT, S_SAVE_LEVEL, S_DIRECTORY, S_LONG_PATH, S_MKDIR, S_MKDIR_FAILED, S_CLEAN_SLOT,
@@ -230,7 +230,7 @@ enum save_action {
 	S_LOADING, S_OPEN_READ, S_BAD_VERSION, S_TRUNCATED, S_SET_SKILL, S_RESET, S_SET_CLIENTS, S_SET_MODE,
 	S_MASKS, S_ARTIFACT, S_CLOSE, S_CLEAR_AGAIN, S_COPY_IN, S_COPY_FAILED, S_LOAD_LEVEL, S_CONSOLE,
 	S_SPAWN_PARMS, S_RESTORE_CLASS, S_PAUSE, S_CONNECT, S_REMOVE_SLOT, S_REMOVE_INFO, S_REMOVE_DIR,
-	S_FIRST, S_UNLINK, S_END_SEARCH, S_OVERFLOW, S_MISSING, S_DONE, S_FAILED
+	S_OVERFLOW, S_MISSING, S_DONE, S_FAILED
 };
 typedef struct {
 	int action, kind, client, quiet, answer, index, limit, version, number;
@@ -240,34 +240,6 @@ typedef struct {
 	const char *name, *cvar;
 } slot_t;
 int Host_SaveStep (slot_t *s, FILE *file, const char *userdir);
-
-void Host_RemoveGIPFiles (const char *path)
-{
-	slot_t s = { .kind = SLOT_PURGE };
-	char dir[MAX_OSPATH];
-	fsfind_t find;
-	const char *name = NULL;
-	size_t len;
-
-	q_strlcpy (dir, path ? path : FS_GetUserdir(), sizeof(dir));
-	len = strlen(dir);
-	for (;;)
-	{
-		switch (Host_SaveStep (&s, NULL, NULL))
-		{
-		case S_FIRST: name = Sys_FindFirstFile (&find, dir, "*.gip"); break;
-		case S_UNLINK:
-			q_snprintf (dir + len, sizeof(dir) - len, "/%s", name);
-			Sys_unlink (dir);
-			dir[len] = '\0';
-			name = Sys_FindNextFile (&find);
-			break;
-		case S_END_SEARCH: Sys_FindClose (&find); return;
-		default: return;
-		}
-		s.answer = name != NULL;
-	}
-}
 
 void Host_DeleteSave (const char *dir)
 {
