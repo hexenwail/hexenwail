@@ -239,7 +239,7 @@ def add(src, path, text):
 
 
 MUTANTS = [
-    ("bare fopen in host_save.h", lambda s: sub(s, "engine/hexen2/host_save.h", "Sys_fopen (", "fopen (")),
+    ("save files bypass Sys_fopen", lambda s: sub(s, "engine/rust/src/host_save.rs", "fn Sys_fopen(", "fn fopen(")),
     ("bare fopen in image.c", lambda s: sub(s, "engine/h2shared/image.c", "Sys_fopen(", "fopen(")),
     ("Unix file copies bypass Sys_fopen",
      lambda s: sub(s, "engine/rust/src/sys_unix.rs", "    fn Sys_fopen(", "    fn fopen(")),

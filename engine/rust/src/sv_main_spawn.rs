@@ -22,12 +22,12 @@
 // Hexen II only: hwsv's SV_SpawnServer is in sv_spawn_hw.rs. Both use
 // sv_spawn_edicts.rs. The archive features select the loading UI and model layout.
 //
-// EVERYTHING ELSE IS THE ENGINE'S C, CALLED AS THE C CALLS IT
+// ENGINE SERVICES AND THE ISOLATED SPAWN HARNESS
 //
 //   Host_ClearMemory, PR_LoadProgs, PR_HasField, Host_LoadStrings,
 //   Hunk_AllocName, SZ_Init, EDICT_NUM, ED_ClearEdict, Mod_ForName,
 //   SV_ParseWorldspawnSky, SV_ClearWorld, ED_LoadFromFile, SV_Physics,
-//   SaveGamestate, Cvar_Set, Cvar_SetValue, PR_SetEngineString, va,
+//   Cvar_Set, Cvar_SetValue, PR_SetEngineString, va,
 //   q_strlcpy, q_snprintf, q_strncasecmp, COM_SkipPath, FS_FileExists,
 //   SV_GetLevelname, SV_ClientInventoryPage, CON_Printf; and slice D's
 //   SV_SendReconnect, SV_CreateBaseline, SV_SendServerinfo. The isolated
@@ -213,8 +213,8 @@ extern "C" {
     static mut randomclass: CvarC;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
-    fn Host_TryLoadWorld(name: *const c_char, model: *mut *mut u8) -> c_int;
-    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+    fn Host_TryLoadModel(name: *const c_char, model: *mut *mut u8) -> c_int;
+    #[cfg(not(feature = "engine_storage"))]
     fn SaveGamestate(clients_only: c_int) -> c_int;
     #[cfg(not(feature = "sv_main_connect"))]
     fn SV_SendReconnect();
@@ -707,7 +707,7 @@ pub unsafe extern "C" fn Host_MarkLevelMemory() {
 crate::vm_export!(Host_ClearMemory, Host_TryClearMemory, clear_memory());
 
 #[cfg(feature = "engine_storage")]
-unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
+pub(crate) unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
     use crate::vm_callback::invoke;
     extern "C" { fn Mod_ClearAll(); }
     CON_Printf(PRINT_DEVEL, c"Clearing memory\n".as_ptr());
@@ -772,9 +772,9 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     sv_physics_walk = 0;
 
     if svs.changelevel_issued != 0 {
-        #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+        #[cfg(feature = "engine_storage")]
         crate::host_reentry::save_level(1)?;
-        #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+        #[cfg(not(feature = "engine_storage"))]
         SaveGamestate(1);
     }
 
@@ -953,7 +953,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
 
     let model = (&raw mut sv.map.worldmodel).cast::<*mut u8>();
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
-    crate::vm_callback::status(Host_TryLoadWorld((&raw mut sv.map.modelname).cast::<c_char>(), model))?;
+    crate::vm_callback::status(Host_TryLoadModel((&raw mut sv.map.modelname).cast::<c_char>(), model))?;
     #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
     { *model = Mod_ForName((&raw mut sv.map.modelname).cast::<c_char>(), 0); }
     if worldmodel().is_null() {

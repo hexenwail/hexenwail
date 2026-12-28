@@ -47,21 +47,12 @@ extern	quakeparms_t	*host_parms;
 extern	qboolean	isDedicated;
 
 extern	cvar_t		sys_ticrate;
-extern	cvar_t		sv_physfps;
-extern	cvar_t		cl_fixangle_hold;
 extern	cvar_t		sys_throttle;
 extern	cvar_t		host_maxfps;
 extern	cvar_t		sys_nostdout;
 extern	cvar_t		developer;
-extern	cvar_t		map_checks;	/* mapper mode; see host.c.  uhexen2-a5nn.34 */
+extern	cvar_t		map_checks;	/* mapper mode; see host_render.rs.  uhexen2-a5nn.34 */
 extern	cvar_t		cl_confirmquit;		/* read by the menu's Quit entry; see Host_Quit_f */
-extern	cvar_t		sv_autosave;		/* see Host_CheckAutosave.  uhexen2-a5nn.31 */
-extern	cvar_t		sv_autosave_interval;
-
-qboolean Host_SaveGameToName (const char *name, qboolean quiet);
-	/* The save command's body, addressed by name.  Blocks on a save already in
-	 * flight, so a caller that must not stall checks Host_IsSaving() first. */
-
 extern	cvar_t		pausable;
 
 extern	qboolean	host_initialized;	// true if into command execution
@@ -99,9 +90,6 @@ void Host_ClearMemory (void);
 
 void Host_RemoveGIPFiles (const char *path);
 void Host_DeleteSave (const char *savepath);
-int SaveGamestate (qboolean ClientsOnly);
-void Host_ReenterClients (int mode, double old_time, int listen);
-
 
 extern	int		current_skill;	// skill level for currently loaded level (in case
 					//  the user changes the cvar while the level is

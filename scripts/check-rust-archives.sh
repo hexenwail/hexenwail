@@ -128,9 +128,9 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" HWCL_ReadServerHeader "$wad"
         check_count "$file" HWCL_ReadServerPlayer "$wad"
         if [ "$file" = "$archive" ]; then
+            check_count "$archive" Host_Init "$h2"
+            check_count "$archive" Host_Shutdown "$h2"
             if [[ $target == h2ded ]]; then
-                check_count "$archive" Host_Init 1
-                check_count "$archive" Host_Shutdown 1
                 check_count "$archive" Host_DedicatedError 1
                 check_count "$archive" Host_PrintTargets 1
                 check_count "$archive" Host_PrintText 1
@@ -170,17 +170,33 @@ for target in hexenwail h2ded hwsv; do
                 check_count "$file" "$sym" "$wad"
             done
             check_count "$file" Host_SubmitSave 0
+            check_count "$file" FS_SharedConfigPath 0
+            check_count "$file" QuakeFS_StoreRoot 0
+            for sym in QuakeFS_TargetClientReset QuakeFS_TargetClientClearState QuakeFS_TargetClientReinit \
+                       QuakeFS_TargetSetHwServerinfo QuakeFS_TargetHostError \
+                       QuakeFS_TargetIsH2W QuakeFS_TargetIsH2WIntegrated QuakeFS_TargetHasClientCommands \
+                       QuakeFS_TargetGameArgs QuakeFS_TargetVidLock QuakeFS_TargetShowList QuakeFS_TargetStartupScript \
+                       QuakeFS_TargetBeginDisc QuakeFS_TargetEndDisc \
+                       QuakeFS_TargetOldProtocolRequest QuakeFS_TargetGameUnusable QuakeFS_TargetHasConsole QuakeFS_TargetQuakeDataHint; do
+                check_count "$file" "$sym" 0
+            done
             check_count "$file" sv_autoload "$wad"
             for sym in Host_InitSave Host_ShutdownSave Host_IsSaving Host_DrainSaveError Host_WaitForSaveThread; do
                 check_count "$file" "$sym" "$wad"
             done
-            for sym in Host_SaveStep Host_GIPStep Host_SavegameComment Host_SnapshotSave Host_ReadSaveTitle; do
-                check_count "$file" "$sym" "$h2"
+            check_count "$file" Host_SnapshotSave 0
+            check_count "$file" Host_SaveStep 0
+            for sym in Host_GIPStep Host_SavegameComment Host_ReenterClients Host_TryReenterClients SaveGamestate LoadGamestate; do
+                check_count "$file" "$sym" 0
             done
+            check_count "$file" Host_ReadSaveTitle "$h2"
             check_count "$file" Host_PlanTicks "$h2"
             check_count "$file" Host_PhysInterval "$h2"
         fi
-        for sym in Host_Frame serverprofile host_framerate host_timescale Host_NextTick Host_FilterTime; do
+        check_count "$file" Host_NextTick 0
+        check_count "$file" Host_DriveTicks 0
+        check_count "$file" Host_TryRenderFrame "$wad"
+        for sym in Host_Frame serverprofile host_framerate host_timescale Host_FilterTime; do
             check_count "$file" "$sym" "$h2"
         done
         check_count "$file" net_landrivers "$h2"
@@ -194,10 +210,9 @@ for target in hexenwail h2ded hwsv; do
                 check_count "$file" "$sym" 1
             done
         fi
-        for sym in SV_SetIdealPitch SV_ClientThink SV_RunClients; do
-            if [ "$variant" = client ] && [ "$file" = "$archive" ] && [ "$sym" = SV_RunClients ]; then
-                sym=SV_TryRunClients
-            fi
+        check_count "$file" SV_RunClients 0
+        check_count "$file" SV_TryRunClients 0
+        for sym in SV_SetIdealPitch SV_ClientThink; do
             check_count "$file" "$sym" "$h2"
         done
         check_count "$file" NET_Init "$h2"
@@ -254,21 +269,37 @@ for target in hexenwail h2ded hwsv; do
     done
     check_count "$binary" SV_StartSound 1
     check_count "$binary" Host_ClearMemory "$h2"
-    check_count "$binary" Host_ReenterClients "$h2"
     check_count "$binary" Host_ShutdownServer "$h2"
     check_count "$binary" Host_Quit_f "$h2"
     check_count "$archive" Host_MarkLevelMemory "$h2"
     if [ "$variant" = client ]; then
         check_count "$archive" SV_TryStartSound 1
         check_count "$archive" Host_TryClearMemory 1
-        check_count "$archive" Host_TryReenterClients 1
         check_count "$archive" Host_TryShutdownServer 1
         check_count "$archive" Host_TryQuit 1
+        check_count "$archive" Host_UpdateStats 1
+        check_count "$archive" Host_RecoverError 1
+        check_count "$archive" Host_RecoverEndGame 1
+        check_count "$archive" Host_WriteConfiguration 1
+        check_count "$archive" Host_TrySaveGameToName 0
+        for sym in Host_TrySavegame Host_TryLoadgame Host_TryDeleteSave; do
+            check_count "$archive" "$sym" 1
+        done
+        check_count "$archive" Host_TryReconnect 1
+        check_count "$archive" CL_TryNextDemo 1
+        check_count "$archive" cl_confirmquit 1
+        check_count "$archive" Host_Viewmodel_f 1
+        check_count "$archive" Host_Viewframe_f 1
+        check_count "$archive" Host_Viewnext_f 1
+        check_count "$archive" Host_Viewprev_f 1
+        check_count "$archive" Host_Create_f 1
         check_count "$archive" SV_TryReserveSignonSpace 1
     else
         check_count "$archive" SV_StartSound 1
+        for sym in Host_Savegame_f Host_Loadgame_f Host_DeleteSave_f; do
+            check_count "$archive" "$sym" "$h2"
+        done
         check_count "$archive" Host_ClearMemory "$h2"
-        check_count "$archive" Host_ReenterClients "$h2"
         check_count "$archive" Host_ShutdownServer "$h2"
         check_count "$archive" Host_Quit_f "$h2"
         check_count "$archive" SV_ReserveSignonSpace "$h2"
@@ -330,7 +361,7 @@ for target in hexenwail h2ded hwsv; do
     done
     for sym in SV_SaveEffects SV_LoadEffects; do
         check_count "$archive" "$sym" 0
-        check_count "$binary" "$sym" 1
+        check_count "$binary" "$sym" "$hwspawn"
     done
     for sym in SvEffect_Parse SvEffect_Save SvEffect_Load; do
         check_count "$archive" "$sym" 1
@@ -462,7 +493,7 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SvMainHw_InitFacts "$hwents"
     # #1152: Hexen II's effect update and light styles are H2-only.
     check_count "$archive" SV_LoadLightstyles 0
-    check_count "$binary" SV_LoadLightstyles "$h2"
+    check_count "$binary" SV_LoadLightstyles 0
     for sym in SvEffect_Update SvEffect_LoadLightstyles SvEffectH2_RustFactsSize; do
         check_count "$archive" "$sym" "$h2"
         check_count "$binary" "$sym" "$h2"

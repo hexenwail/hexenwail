@@ -86,14 +86,14 @@ struct Effect {
 }
 
 #[repr(C)]
-struct Autosave {
-    secret_boost: f32,
-    prev_health: f32,
-    prev_secrets: f32,
-    time: f64,
-    hurt_time: f64,
-    shoot_time: f64,
-    cheat: f64,
+pub(crate) struct Autosave {
+    pub(crate) secret_boost: f32,
+    pub(crate) prev_health: f32,
+    pub(crate) prev_secrets: f32,
+    pub(crate) time: f64,
+    pub(crate) hurt_time: f64,
+    pub(crate) shoot_time: f64,
+    pub(crate) cheat: f64,
 }
 
 #[repr(C)]
@@ -152,6 +152,6 @@ pub struct Map {
     pub next_page_id: i32,
     pub ex_inventory_pages: *mut super::InventoryPage,
     pub num_ex_items: i32,
-    autosave: Autosave,
+    pub(crate) autosave: Autosave,
     pub mapchecks: MapChecks,
 }

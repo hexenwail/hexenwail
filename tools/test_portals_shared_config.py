@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portal of Praevus shares the base game's config.cfg (engine/h2shared/cfgshare.h).
+"""Portal of Praevus shares the base game's config.cfg (engine/rust/src/cfgshare.rs).
 
 The bug: switching from the base game to the mission pack (the Mods menu, or
 `game portals`) ran unbindall and exec'd <userdir>/portals/config.cfg, a stale

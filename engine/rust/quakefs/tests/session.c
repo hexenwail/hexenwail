@@ -239,10 +239,7 @@ int sv_protocol;
 #ifndef isDedicated
 qboolean isDedicated;
 #endif
-/* The client state the client-arm hooks reset (cls.demofile, cls.demos).
- * client_static_t does not exist in a SERVERONLY build, and neither does the
- * client-only half of the API -- quakefs.h guards it, so the harness does too. */
-#ifndef SERVERONLY
+#if defined(GENERATE) && !defined(SERVERONLY)
 client_static_t cls;
 #endif
 /* The rest of the system surface quakefs.c reaches. */
@@ -289,8 +286,7 @@ int Sys_ListDirectories(const char *path, char dirs[][64], int maxdirs)
 	return n;
 }
 
-/* The client-arm hook targets.  Only the client arm's shim bodies call these,
- * which is exactly what the arms exist to check. */
+/* Record client lifecycle and console calls in order. */
 void Draw_ReInit(void) { rec_int(0xD201); }
 void TexMgr_NewGame(void) { rec_int(0x7C01); }
 void VID_Lock(void) { rec_int(0x7A01); }
@@ -352,10 +348,14 @@ void SV_Error(const char *fmt, ...)
 	va_end(ap);
 }
 
-/* hwsv's server state, which the port's hwsv arm writes through the shim
- * (svs.info).  The C original and the shim both reach it in this arm. */
+/* Expose only the native buffer and its actual capacity to the replay. */
 #include "server.h"
 server_static_t svs;
+char *fixture_serverinfo(size_t *size)
+{
+	*size = sizeof(svs.info);
+	return svs.info;
+}
 #endif
 
 /*----------------------------------------------------------------------------

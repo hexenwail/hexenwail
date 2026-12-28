@@ -54,6 +54,12 @@ void Host_Error(const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(error, sizeof(error), fmt, ap);
 	va_end(ap);
+#ifdef CHECK_TITLE
+	if (record_callback) {
+		Host_RecordError(error);
+		longjmp(*record_callback, 1);
+	}
+#endif
 	printf("fatal %s\n", error);
 	longjmp(recover, 1);
 }
@@ -205,7 +211,9 @@ void PR_ExecuteProgram(func_t fn, const char *name)
 }
 #ifndef SERVERONLY
 client_state_t cl;
+#ifndef CHECK_TITLE
 client_static_t cls;
+#endif
 cvar_t cl_playerclass;
 void ED_ResetDroppedFields(void) { puts("reset dropped"); }
 int ED_DroppedFields(void) { return dropped; }

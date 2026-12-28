@@ -32,6 +32,7 @@ extern "C" {
     fn Sys_filesize(path: *const c_char) -> core::ffi::c_long;
     #[cfg(not(feature = "sys_files"))]
     fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut core::ffi::c_void;
+    #[cfg(not(feature = "engine_storage"))]
     fn FS_SharedConfigPath(name: *const c_char, write: c_int, path: *mut c_char, size: usize) -> c_int;
     fn COM_CheckParm(param: *const c_char) -> c_int;
     static host_parms: *mut QuakeParmsC;
@@ -54,7 +55,11 @@ pub unsafe extern "C" fn CFG_CloseConfig() {
 pub unsafe extern "C" fn CFG_OpenConfig(name: *const c_char) -> c_int {
     CFG_CloseConfig();
     let mut path = [0; PATH_MAX];
-    if FS_SharedConfigPath(name, 0, path.as_mut_ptr(), path.len()) != 0 {
+    #[cfg(feature = "engine_storage")]
+    let shared = crate::cfgshare::shared_config_path(name, false, &mut path);
+    #[cfg(not(feature = "engine_storage"))]
+    let shared = FS_SharedConfigPath(name, 0, path.as_mut_ptr(), path.len()) != 0;
+    if shared {
         // Match exec's mission-pack redirect to data1's loose config.cfg.
         let length = Sys_filesize(path.as_ptr());
         if length < 0 {

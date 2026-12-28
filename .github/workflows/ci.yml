@@ -311,13 +311,12 @@ jobs:
           fi
 
       # The mission pack reads and writes data1's config.cfg, so binds made in
-      # either game hold in both: cfgshare.h includes no engine header.
+      # either game hold in both.
       - name: Unit test shared mission-pack config.cfg rules
         run: |
           set -euo pipefail
-          nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -o cfgshare_test \
-            engine/tests/cfgshare_test.c
+          nix develop --command rustc --edition=2021 --test -D warnings \
+            engine/rust/src/cfgshare.rs -o cfgshare_test
           ./cfgshare_test
 
       # -quakeplayer (#1174): which T_Damage runs, the entry-point swap,

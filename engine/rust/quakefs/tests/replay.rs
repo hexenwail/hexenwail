@@ -25,6 +25,19 @@ macro_rules! vm_export {
 
 const CLIENT: bool = cfg!(feature = "client");
 const HWSV: bool = cfg!(feature = "h2w");
+const H2W_INTEGRATED: bool = CLIENT;
+
+#[path = "../../src/client_static.rs"] mod client_static;
+#[cfg(feature = "sv_main_hw")]
+mod sv_main_hw {
+    use core::ffi::c_char;
+    pub unsafe fn serverinfo() -> (*mut c_char, usize) {
+        extern "C" { fn fixture_serverinfo(size: *mut usize) -> *mut c_char; }
+        let mut size = 0;
+        let info = fixture_serverinfo(&mut size);
+        (info, size)
+    }
+}
 const MUSIC: bool = CLIENT;
 
 #[path = "../../src/byteorder.rs"] mod byteorder;

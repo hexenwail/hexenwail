@@ -79,7 +79,54 @@ static int Phys_TryPhysics (void) { SV_Physics (); return failure == 'P' && !fai
 #ifdef HOST_TICK_ORACLE
 #include "original.c"
 #else
-#include "host_serverframe.h"
+#include "host_tick.h"
+extern int Host_TestDriveTicks (host_tick_plan_t, int, int, double *, float *,
+				const int *, const int *, const int *, int (*)(int));
+static int RecordTick (int op)
+{
+	switch (op)
+	{
+	case 'C': SV_ClearDatagram (); break;
+	case 'A': SV_CheckForNewClients (); break;
+#ifdef VM_CALLBACKS
+	case 'R': return SV_TryRunClients ();
+	case 'P': return Phys_TryPhysics ();
+#else
+	case 'R': SV_RunClients (); break;
+	case 'P': SV_Physics (); break;
+#endif
+	case 'U': SV_UpdateQuakeStats (); break;
+	case 'S': SV_SendClientMessagesQuake (); break;
+#ifndef SERVERONLY
+	case 'D': CL_SendCmd (); break;
+	case 'K': return Key_GetDest () == key_game;
+	case 'G': SV_QuakeTeleportGates (); break;
+	case 'F': SV_QuakeFixturesFrame (); break;
+	case 'T': SV_EntTrace (); break;
+	case 'B': Host_CheckAutosave (); break;
+#endif
+	default: abort ();
+	}
+	return 0;
+}
+#ifdef SERVERONLY
+static int Host_DriveTicks (void)
+{
+	host_tick_plan_t plan = {0};
+	int dedicated = 1;
+#else
+static int Host_DriveTicks (host_tick_plan_t plan)
+{
+	int dedicated = 0;
+#endif
+#ifdef FPS_20
+	int split = 1;
+#else
+	int split = 0;
+#endif
+	return Host_TestDriveTicks (plan, dedicated, split, &host_frametime, sv_globals.frametime,
+				    &sv.active, &sv.paused, &svs.maxclients, RecordTick);
+}
 #endif
 #ifdef HOST_TICK_TRACES
 #include "clocks.inc"

@@ -451,7 +451,6 @@ int SV_PursueGoal (edict_t *ent, edict_t *enemy, float dist, int visible,
 void SV_ClearPursuit (edict_t *ent);
 
 void SV_CheckForNewClients (void);
-void SV_RunClients (void);
 void SV_SaveSpawnparms (void);
 void SV_SpawnServer (const char *server, const char *startspot);
 /* sv_main_inv.rs (E1); called by SV_SpawnServer (sv_main_spawn.rs, E2) -- #469 slice E */
@@ -461,9 +460,6 @@ const char *SV_GetLevelname (void);
 
 void SV_ParseEffect (sizebuf_t *sb);
 void SV_UpdateEffects (sizebuf_t *sb);
-void SV_SaveEffects (FILE *FH);
-void SV_LoadLightstyles (FILE *f, char str[32768]);
-void SV_LoadEffects (FILE *FH);
 
 /* Inventory save/load functions */
 void INV_WritePage(FILE *f, struct ex_inventory_page_s *page, int clientId);

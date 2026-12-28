@@ -98,7 +98,7 @@ pub mod mathlib;
 // in a harness build that leaves the sizebuf functions to the C original.  The
 // layout lives in one place; which half of sizebuf.rs is compiled is decided
 // there.
-#[cfg(any(feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "sv_user_h2", feature = "sizebuf", feature = "msg_io", feature = "cmd", feature = "net_udp_hw", feature = "net_chan", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
+#[cfg(any(feature = "quakefs", feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "net_main_h2", feature = "sv_user_h2", feature = "sizebuf", feature = "msg_io", feature = "cmd", feature = "net_udp_hw", feature = "net_chan", feature = "net_loop_h2", feature = "net_bsd_h2", feature = "net_dgrm_h2"))]
 pub mod sizebuf;
 
 // cvar is the Phase 6 engine-state port, and info_str reads
@@ -116,6 +116,8 @@ pub mod cvar;
 const HWSV: bool = cfg!(any(feature = "hwsv_target", feature = "sys_unix_hw"));
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 const CLIENT: bool = !HWSV && !cfg!(feature = "h2ded_target");
+#[cfg(feature = "quakefs")]
+const H2W_INTEGRATED: bool = cfg!(feature = "cl_hw_serverdata");
 #[cfg(feature = "cmd")]
 const MUSIC: bool = CLIENT && cfg!(feature = "snd_mix");
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
@@ -249,6 +251,7 @@ pub mod vm_callback {
     /// through Rust; the outer C driver will perform the non-local exit.
     #[cfg(any(
         feature = "sv_main_spawn",
+        all(feature = "host_save", feature = "sv_main_inv"),
         feature = "sv_main_connect",
         all(feature = "vm_callbacks", any(feature = "sv_main_sound", feature = "sv_multicast_hw")),
     ))]
@@ -462,12 +465,31 @@ mod sv_buttons;
 pub mod sv_input_h2;
 #[cfg(feature = "host_tick")]
 mod host_tick;
+#[cfg(all(feature = "host_tick", not(feature = "engine_storage")))]
+#[path = "../host_tick/src/trace.rs"]
+mod tick_trace;
+#[cfg(all(feature = "engine_storage", feature = "host_tick", not(feature = "h2ded_target")))]
+mod host_render;
+#[cfg(all(feature = "engine_storage", feature = "host_tick", not(feature = "h2ded_target")))]
+mod host_recovery;
 #[cfg(all(feature = "engine_storage", feature = "host_tick"))]
 mod host_frame;
+#[cfg(all(feature = "engine_storage", feature = "host_tick"))]
+mod host_boot;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_rules;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
+mod host_stats;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
+mod host_config;
+#[cfg(all(feature = "engine_storage", feature = "host_save", feature = "sv_main_inv", not(feature = "h2ded_target")))]
+mod host_autosave;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_commands;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
+mod host_client_commands;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
+mod host_view;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_cheats;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
@@ -484,6 +506,8 @@ mod host_map;
 mod host_spawn;
 #[cfg(any(feature = "host_spawn_replay", all(feature = "engine_storage", feature = "sv_main_init")))]
 mod host_restart;
+#[cfg(all(not(feature = "h2ded_target"), any(feature = "host_spawn_replay", all(feature = "engine_storage", feature = "sv_main_init"))))]
+mod host_create;
 #[cfg(any(feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv")))]
 mod host_reentry;
 #[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]
@@ -516,7 +540,7 @@ pub mod cl_parse_h2;
 pub mod cl_predict_hw;
 #[cfg(feature = "cl_entities")]
 pub mod cl_entities;
-#[cfg(any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target"))))]
+#[cfg(any(all(feature = "quakefs", not(feature = "engine_storage")), all(feature = "host_save", feature = "sv_main_inv", not(feature = "h2ded_target")), feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target"))))]
 pub mod client_static;
 
 #[cfg(feature = "cl_demo")]
@@ -608,12 +632,14 @@ pub mod fs_bases;
 
 #[cfg(feature = "quakefs")]
 pub mod quakefs;
-#[cfg(all(any(feature = "playback_client", any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target")))), not(feature = "quakefs")))]
+#[cfg(all(feature = "quakefs", feature = "engine_storage"))]
+mod cfgshare;
+#[cfg(all(any(feature = "playback_client", any(all(feature = "host_save", feature = "sv_main_inv", not(feature = "h2ded_target")), feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target")))), not(feature = "quakefs")))]
 #[path = "fs_handle.rs"]
 pub mod quakefs;
 
 // Steam, GOG and Epic Quake installs for the Quake modes (#1186), searched
-// when quake_path is unset; its OS half is engine/rust/quakefs_store.c.
+// when quake_path is unset.
 #[cfg(any(feature = "host_save", feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "engine_storage", feature = "quakefs", feature = "sys_unix", feature = "host_string", feature = "sys_files"))]
 pub mod quakestore;
 

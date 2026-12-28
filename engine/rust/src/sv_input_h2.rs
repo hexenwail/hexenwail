@@ -225,7 +225,7 @@ unsafe fn read_client_message() -> VmResult<bool> {
     }
 }
 
-unsafe fn run_clients() -> VmResult<()> {
+pub(crate) unsafe fn run_clients() -> VmResult<()> {
     host_client = svs.clients;
     let mut i = 0;
     while i < svs.maxclients {
@@ -251,6 +251,7 @@ unsafe fn run_clients() -> VmResult<()> {
     Ok(())
 }
 
+#[cfg(not(feature = "engine_storage"))]
 crate::vm_export!(SV_RunClients, SV_TryRunClients, run_clients());
 
 #[no_mangle]

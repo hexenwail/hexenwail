@@ -46,6 +46,9 @@ for target in listen h2ded hwsv; do
     case $target in
         listen) host=engine/hexen2/host.c
             flags=(-DGLQUAKE -Iengine/hexen2)
+            rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -O \
+                engine/rust/src/host_recovery.rs -o "$work/recovery.o"
+            adapters+=("$work/recovery.o")
             cases+=(image image-error) ;;
         h2ded) host=engine/hexen2/host_lifecycle.inc
             rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -O \
@@ -96,7 +99,7 @@ for target in listen h2ded hwsv; do
             /^static void PF_Fixme (/,/^}/p' engine/h2shared/pr_csqc.c > "$work/builtins.inc"
         cargo build --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
             --target-dir "$work/shutdown" --features sv_main_init,net_loop_h2
-        cc "${cflags[@]}" "$src/recovery.c" common/qsnprint.c \
+        cc "${cflags[@]}" "$src/recovery.c" common/qsnprint.c "$work/recovery.o" \
             "$work/shutdown/release/libengine_rs.a" -lm -o "$work/recovery"
         "$work/recovery"
     fi

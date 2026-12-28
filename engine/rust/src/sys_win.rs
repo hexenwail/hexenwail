@@ -157,7 +157,7 @@ unsafe fn widen(path: Str, out: *mut u16) -> bool {
             && MultiByteToWideChar(CP_ACP, 0, path, -1, out, MAX_PATH as i32) != 0)
 }
 
-unsafe fn utf8(path: *const u16, out: Buf, cap: usize) -> i32 {
+pub(crate) unsafe fn utf8(path: *const u16, out: Buf, cap: usize) -> i32 {
     WideCharToMultiByte(CP_UTF8, 0, path, -1, out, cap as i32, null(), null_mut())
 }
 

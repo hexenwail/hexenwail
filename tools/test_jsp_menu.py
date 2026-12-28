@@ -85,7 +85,7 @@ MENU = ROOT / "engine/hexen2/menu.c"
 MENU_H = ROOT / "engine/hexen2/menu.h"
 PR = ROOT / "engine/h2shared/pr_edict.c"
 PROGS_H = ROOT / "engine/h2shared/progs.h"
-HOST = ROOT / "engine/hexen2/host.c"
+HOST = ROOT / "engine/rust/src/host_config.rs"
 PORTALS = ROOT / "gamecode/hc/portals"
 LABEL_COLS = 15		# "Field of View :": x=76 to the value column at x=220 leaves 18
 PRESET_X = 132		# where M_Jsp_Draw prints the preset's name
@@ -1379,9 +1379,9 @@ def source_checks(s):
             errs.append("PR_LoadProgs does not scan for jsp_* markers")
         if "Cmd_AddCommand (PR_JSP_REGISTER_CMD, PR_RegisterJspSwitch_f);" not in function_body(pr, "PR_Init"):
             errs.append("PR_Init does not add register_jsp_switch")
-        w = function_body(s["host"], "Host_WriteConfiguration")
-        a, b, c = (w.find("PR_WriteJspSwitches (f);"), w.find("Cvar_WriteVariables (f);"),
-                   w.find("PR_WriteJspSwitchesDone ();"))
+        w = block(s["host"], "fn Host_WriteConfiguration(", "\n}")
+        a, b, c = (w.find("PR_WriteJspSwitches(f);"), w.find("Cvar_WriteVariables(f);"),
+                   w.find("PR_WriteJspSwitchesDone();"))
         if a < 0 or b < 0 or c < 0 or not a < b < c:
             errs.append("Host_WriteConfiguration does not wrap Cvar_WriteVariables in "
                         "PR_WriteJspSwitches / PR_WriteJspSwitchesDone")
@@ -1492,10 +1492,10 @@ MUTANTS = [
     ("saved settings never applied", "pr",
      "\t\tCvar_SetQuick (var, value);", "\t\t(void)value;"),
     ("the pool written after the cvars", "host",
-     "\t\tPR_WriteJspSwitches (f);\t/* hides the pool from the next call */\n\t\tCvar_WriteVariables (f);\n",
-     "\t\tCvar_WriteVariables (f);\n\t\tPR_WriteJspSwitches (f);\n"),
+     "        PR_WriteJspSwitches(f);\n        Cvar_WriteVariables(f);\n",
+     "        Cvar_WriteVariables(f);\n        PR_WriteJspSwitches(f);\n"),
     ("the pool never archived again in the engine", "host",
-     "\t\tPR_WriteJspSwitchesDone ();\n", ""),
+     "        PR_WriteJspSwitchesDone();\n", ""),
     # #754: the menu
     ("the menu lists only the built-ins", "menu",
      "mods = generation ? PR_JspSwitchCount () : 0;", "mods = 0;"),

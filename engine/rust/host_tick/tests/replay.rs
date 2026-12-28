@@ -54,7 +54,7 @@ impl Host {
         let mut result = 0;
         for _ in 0..1024 {
             let action = unsafe {
-                Host_NextTick(
+                resume(
                     &mut s,
                     &mut self.frame,
                     self.active.into(),

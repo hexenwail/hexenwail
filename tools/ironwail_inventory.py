@@ -43,6 +43,10 @@ C_CMD = re.compile(r"\bCmd_AddCommand\w*\s*\(\s*\"([^\"]+)\"")
 RUST_CMD = re.compile(r"\bCmd_AddCommand\w*\s*\(\s*c\"([^\"]+)\"")
 RUST_CVAR = re.compile(
     r"static\s+mut\s+(\w+)\s*:\s*CvarC\s*=\s*CvarC\s*\{(.*?)\};", re.S)
+RUST_CVAR_NEW = re.compile(
+    r'((?:#\[[^\]\n]+\]\s*)*)(?:pub\s+)?'
+    r'static\s+mut\s+(\w+)\s*:\s*CvarC\s*=\s*CvarC::new\(\s*'
+    r'c"([^"\\]*)"\s*,\s*c"((?:[^"\\]|\\.)*)"\s*,\s*([^,)]+),?\s*\)\s*;')
 ALIAS = re.compile(r"\bCvar_RegisterAlias\s*\(\s*&\s*(\w+)\s*,\s*&\s*(\w+)")
 DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+(\"[^\"\n]*\"|-?[\d.]+)[ \t]*(?:/[/*].*)?$",
                     re.M)
@@ -180,6 +184,12 @@ def parse_rust_cvars(text, path):
         found.append((m.group(1), name.group(1),
                       default.group(1) if default else "",
                       bool(flags and "ARCHIVE" in flags.group(1)), path))
+    for attrs, var, name, default, flags in RUST_CVAR_NEW.findall(text):
+        server = re.search(r'#\[cfg\(\s*feature\s*=\s*"(?:h2ded|hwsv)_target"\s*\)\]', attrs)
+        archived = bool(re.search(r"\bCVAR_ARCHIVE\b", flags))
+        if flags.strip().isdigit():
+            archived = bool(int(flags) & 1)
+        found.append((var, name, default, archived, path + (" [SERVERONLY]" if server else "")))
     return found
 
 
@@ -225,6 +235,8 @@ def our_files(root):
     for path in names:
         if not path.endswith((".c", ".h", ".inc", ".rs")) or OURS_EXCLUDE.search(path):
             continue
+        if not os.path.isfile(os.path.join(root, path)):
+            continue  # tracked deletion in the working tree
         with open(os.path.join(root, path), encoding="utf-8",
                   errors="replace") as f:
             yield path, f.read()

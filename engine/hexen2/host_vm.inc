@@ -71,22 +71,82 @@ int ED_TryLoadFromFile (const char *data)
 {
 	HOST_CALLBACK (ED_LoadFromFile (data));
 }
-int Host_TryLoadWorld (const char *name, qmodel_t **model)
+int Host_TryLoadModel (const char *name, qmodel_t **model)
 {
 	HOST_CALLBACK (*model = Mod_ForName (name, false));
 }
-int Host_TrySaveGamestate (int clients, int *result)
-{
-	HOST_CALLBACK (*result = SaveGamestate (clients));
-}
-int Host_TryLoadGamestate (const char *name, const char *spot, int mode, int *result)
-{
-	extern int LoadGamestate (const char *, const char *, int);
-	HOST_CALLBACK (*result = LoadGamestate (name, spot, mode));
-}
+#include "host_save.h"
 int Host_TryUpdateEffects (sizebuf_t *msg)
 {
 	HOST_CALLBACK (SV_UpdateEffects (msg));
+}
+int Host_TryConnect (const char *name)
+{
+	HOST_CALLBACK (CL_EstablishConnection (name));
+}
+int Host_TryAllocEdict (edict_t **out)
+{
+	HOST_CALLBACK (*out = ED_Alloc ());
+}
+qmodel_t **Host_ModelSlots (void)
+{
+	return cl.model_precache;
+}
+int Host_AliasFrames (qmodel_t *model)
+{
+	return model->type == mod_alias ? model->numframes : 0;
+}
+int Host_TryFrameName (qmodel_t *model, int frame, const char **name)
+{
+	aliashdr_t *hdr;
+	HOST_CALLBACK (hdr = (aliashdr_t *)Mod_Extradata (model);
+		       *name = hdr ? hdr->frames[frame].name : NULL);
+}
+int Host_TrySendCmd (void) { HOST_CALLBACK (CL_SendCmd ()); }
+int Host_TryAccept (void) { HOST_CALLBACK (SV_CheckForNewClients ()); }
+int Host_TryGates (void) { HOST_CALLBACK (SV_QuakeTeleportGates ()); }
+int Host_TryFixtures (void) { HOST_CALLBACK (SV_QuakeFixturesFrame ()); }
+int Host_TryTrace (void) { HOST_CALLBACK (SV_EntTrace ()); }
+int Host_TrySendQuake (void) { HOST_CALLBACK (SV_SendClientMessagesQuake ()); }
+int Host_TryEvents (void)
+{
+	HOST_CALLBACK (Sys_SendKeyEvents (); IN_Commands ());
+}
+int Host_TryInput (double hold)
+{
+	/* Stick state outlives a tick, but not a frame in which the menu
+	 * prevents sampling. Movement deltas still accumulate under fixangle. */
+	cl.analogmove.forwardmove = cl.analogmove.sidemove = cl.analogmove.upmove = 0;
+	if (cls.signon != SIGNONS || Key_GetDest () != key_game)
+		return 0;
+	HOST_CALLBACK (CL_AdjustAngles ();
+		       IN_Move (&cl.pendingcmd);
+		       if (CL_FixAngleHeld (hold)) {
+			       VectorCopy (cl.fixangle_angles, cl.viewangles);
+		       });
+}
+static void Host_Receive (void)
+{
+	R_UpdateParticles ();
+	if (cls.state == ca_connected
+#ifdef H2W_INTEGRATED
+	    || HWCL_Active ()
+#endif
+	   )
+		CL_ReadFromServer ();
+}
+int Host_TryReceive (void) { HOST_CALLBACK (Host_Receive ()); }
+int Host_TryScreen (void) { HOST_CALLBACK (SCR_UpdateScreen ()); }
+int Host_TryAudio (void)
+{
+	HOST_CALLBACK (BGM_Update ();
+		       if (cls.signon == SIGNONS) {
+			       S_Update (r_origin, vpn, vright, vup);
+			       CL_DecayLights ();
+		       } else {
+			       S_Update (vec3_origin, vec3_origin, vec3_origin, vec3_origin);
+		       }
+		       CDAudio_Update ());
 }
 #undef HOST_CALLBACK
 
@@ -101,10 +161,13 @@ int Host_TryUpdateEffects (sizebuf_t *msg)
 
 HOST_VOID (Cbuf_Execute, Cbuf_TryExecute, (void), ())
 HOST_VOID (Host_Quit_f, Host_TryQuit, (void), ())
+HOST_VOID (Host_Savegame_f, Host_TrySavegame, (void), ())
+HOST_VOID (Host_Loadgame_f, Host_TryLoadgame, (void), ())
+HOST_VOID (Host_DeleteSave_f, Host_TryDeleteSave, (void), ())
+HOST_VOID (Host_Reconnect_f, Host_TryReconnect, (void), ())
+HOST_VOID (CL_NextDemo, CL_TryNextDemo, (void), ())
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())
 HOST_VOID (Host_ShutdownServer, Host_TryShutdownServer, (qboolean crash), (crash))
-HOST_VOID (Host_ReenterClients, Host_TryReenterClients,
-	(int mode, double old_time, int listen), (mode, old_time, listen))
 HOST_VOID (SV_DropClient, SV_TryDropClient, (qboolean crash), (crash))
 HOST_VOID (SV_SendClientMessages, SV_TrySendClientMessages, (void), ())
 HOST_VOID (Cmd_ExecuteString, Cmd_TryExecuteString, (const char *s, cmd_source_t src), (s, src))
@@ -114,7 +177,6 @@ HOST_VOID (SV_StartSound, SV_TryStartSound,
 	(edict_t *ent, int channel, const char *sample, int volume, float attenuation),
 	(ent, channel, sample, volume, attenuation))
 HOST_VOID (SV_SpawnServer, SV_TrySpawnServer, (const char *s, const char *spot), (s, spot))
-HOST_VOID (SV_RunClients, SV_TryRunClients, (void), ())
 HOST_VOID (SV_LinkEdict, World_TryLinkEdict, (edict_t *e, qboolean touch), (e, touch))
 HOST_VOID (SV_MoveToGoal, Move_TryMoveToGoal, (void), ())
 HOST_RESULT (qboolean, SV_movestep, Move_TryStep,
