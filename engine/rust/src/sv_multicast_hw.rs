@@ -196,7 +196,7 @@ unsafe fn precached(sample: *const c_char) -> Option<c_int> {
     None
 }
 
-#[no_mangle]
+#[cfg_attr(not(feature = "engine_storage"), no_mangle)]
 pub unsafe extern "C" fn SvMulticastHw_TryStartSound(
     entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32,
 ) -> SoundResult {

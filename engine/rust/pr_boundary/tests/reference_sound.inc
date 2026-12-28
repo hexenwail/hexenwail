@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Direct host errors, not QC run errors. Keep the original arguments
  * in C until the encoder returns. */
-#include "sv_sound_target.h"
+#include "../../sv_main/tests/sv_sound_target.h"
 
 static void SvSound_Finish (sv_sound_result_t status, int channel, int volume, float attenuation)
 {
@@ -18,7 +18,7 @@ static void SvSound_Finish (sv_sound_result_t status, int channel, int volume, f
 	}
 }
 
-void SV_StartSound (edict_t *entity, int channel, const char *sample, int volume, float attenuation)
+static void reference_sound (edict_t *entity, int channel, const char *sample, int volume, float attenuation)
 {
 #ifdef H2W
 	sv_sound_result_t status = SvMulticastHw_TryStartSound (entity, channel, sample, volume, attenuation);

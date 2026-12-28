@@ -19,8 +19,7 @@
 // SV_GetLevelname resolves the world's message/netname.  The C originals
 // moved verbatim into engine/rust/sv_main/tests/sv_main_inv_h2.c.
 //
-// Hexen II only, like the other sv_main_* slices.  The layouts, the constants
-// and globals come through engine/rust/sv_main_target.c. HexenWorld shares
+// Hexen II only, like the other sv_main_* slices. HexenWorld shares
 // the level title resolver but has its own spawn parms in sv_spawn_hw.rs.
 //
 // THE STDIO FUNCTIONS CALL THE C LIBRARY

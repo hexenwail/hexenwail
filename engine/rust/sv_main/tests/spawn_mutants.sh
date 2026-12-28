@@ -85,7 +85,7 @@ mutants=(
 	'skill floor stores 1|s~\Q*current_skill = 0;\E~*current_skill = 1;~'
 	'skill ceiling 5|s~\Qif *current_skill > 4 {\E~if *current_skill > 5 {~'
 	'skill set unclamped|s~\QCvar_SetValue(c"skill".as_ptr(), *current_skill as c_float);\E~Cvar_SetValue(c"skill".as_ptr(), skill.integer as c_float);~'
-	'Host_ClearMemory dropped|s~\Q    crate::vm_callback::invoke(Host_ClearMemory)?;\E~~'
+	'Host_ClearMemory dropped|s~\Q    clear_memory()?;\E~~'
 	'startspot copied when NULL|s~\Qif !startspot.is_null() {\E~if true {~'
 	'startspot never copied|s~\Qif !startspot.is_null() {\E~if false {~'
 	'map_checks or developer -> and|s~\Qmap_checks.integer != 0 || developer.integer != 0\E~map_checks.integer != 0 && developer.integer != 0~'

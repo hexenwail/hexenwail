@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * #1672: C only. Interrupt server QC with real HUD/shutdown entry points,
+ * #1672: Interrupt server QC with real HUD/shutdown entry points,
  * then exercise Host_Error -> Host_ShutdownServer -> SV_DropClient -> QC.
  * The loader, network and display are not needed for these loaded images. */
 #include <setjmp.h>
@@ -32,14 +32,16 @@ static void release_slots(void *p)
 #undef free
 
 viddef_t vid;
-client_static_t cls;
 server_static_t svs;
 client_t *host_client;
 qboolean isDedicated;
 int net_activeconnections;
 static jmp_buf host_abort;
 #include "host.inc"
-#include "shutdown.inc"
+
+/* The loaded-image oracle names its interpreter C_PR_ExecuteProgram. */
+void run_disconnect(func_t fn, const char *name) __asm__("PR_ExecuteProgram");
+void run_disconnect(func_t fn, const char *name) { PR_ExecuteProgram(fn, name); }
 
 static struct image client_image;
 static const char *server_slots[] = { "server" };
@@ -96,11 +98,16 @@ void SCR_EndLoadingPlaque(void)
 {
 	CHECK(stage == FAILING && !pr_xstatement && !pr_argc);
 	check_server();
+	qm_fixture_calls = true; /* The server still owns the map hooks at this point. */
 	stage = TEARDOWN;
 }
 void FS_LookupBatchReset(void) { CHECK(stage == TEARDOWN); }
-void Host_WaitForSaveThread(void) { CHECK(stage == TEARDOWN); check_server(); }
-void CL_Disconnect(void) { CHECK(!sv.active); cls.state = ca_disconnected; }
+void Host_WaitForSaveThread(void) { CHECK(stage == TEARDOWN && sv.active && qm_fixture_calls); check_server(); }
+void CL_Disconnect(void)
+{
+	CHECK(!sv.active && !qm_fixture_calls);
+	cls.state = ca_disconnected;
+}
 void Sys_Error(const char *fmt, ...) { (void)fmt; abort(); }
 
 /* One spawned client with no queued messages and no connected socket. */
@@ -207,6 +214,7 @@ int main(void)
 			abort();
 		}
 		CHECK(stage == DROPPED && cls.demonum == -1 && !net_activeconnections);
+		Host_ShutdownServer(false); /* No second save wait, disconnect or drop. */
 		CHECK(pr_globals[OFS_RETURN] == 11 && pr_functions[2].profile == 2);
 		CHECK(strstr(diagnostic, "Host_Error: "));
 		check_server();

@@ -32,7 +32,7 @@ crate=$work/engine/rust
 mkdir -p "$crate"
 cp -r "$root"/{Cargo.toml,build.rs,src} "$crate/"
 ln -s "$root"/{mathlib,hashindex} "$crate/"
-ln -s "$root"/../hexenworld "$work/engine/"
+ln -s "$root"/../{hexenworld,hexen2} "$work/engine/"
 export MAP_MUTATION=1 CARGO_INCREMENTAL=1
 src="$crate/src/sv_main_init.rs"
 orig="$work/sv_main_init.rs.orig"
@@ -74,7 +74,7 @@ mutants=(
 	'KILL|two registrations swapped|s/Cvar_RegisterVariable\(&raw mut settings::sv_update_player\);\n    Cvar_RegisterVariable\(&raw mut settings::sv_update_monsters\);/Cvar_RegisterVariable(&raw mut settings::sv_update_monsters);\n    Cvar_RegisterVariable(&raw mut settings::sv_update_player);/'
 	'KILL|maxspeed gets the movestep callback|s/Cvar_SetCallback\(&raw mut sv_maxspeed, Some\(Host_Callback_Notify\)\)/Cvar_SetCallback(&raw mut sv_maxspeed, Some(SV_DebugMoveStep_Changed))/'
 	'KILL|max_edicts callback set early|s/    Cvar_RegisterVariable\(&raw mut settings::sv_maxdatagram\);\n    Cvar_SetCallback\(&raw mut settings::max_edicts, Some\(max_edicts_f\)\);\n/    Cvar_SetCallback(&raw mut settings::max_edicts, Some(max_edicts_f));\n    Cvar_RegisterVariable(&raw mut settings::sv_maxdatagram);\n/'
-	'KILL|version stamped one high|s/f.hw_version_num as f32/(f.hw_version_num + 1) as f32/'
+	'KILL|version stamped one high|s/HW_VERSION_NUM as f32/(HW_VERSION_NUM + 1) as f32/'
 	'KILL|version stamped on another name|s/c"hexenwail".as_ptr\(\)/c"hexenwail_version".as_ptr()/'
 	'KILL|SV_UserInit skipped|s/\n    SV_UserInit\(\);\n/\n/'
 	'KILL|the verbs swapped|s/Some\(sv_edicts_f\)\);\n    Cmd_AddCommand\(c"sv_protocol".as_ptr\(\), Some\(sv_protocol_f\)\)/Some(sv_protocol_f));\n    Cmd_AddCommand(c"sv_protocol".as_ptr(), Some(sv_edicts_f))/'
@@ -90,7 +90,7 @@ mutants=(
 	'KILL|Sys_Error reports 0|s/as_ptr\(\),\n            \*protocol,\n            PROTOCOL_RAVEN_111/as_ptr(),\n            0,\n            PROTOCOL_RAVEN_111/'
 	'KILL|startup line printed normal|s/PRINT_TERMONLY,\n            c"Server using/PRINT_NORMAL,\n            c"Server using/'
 	# SV_Edicts
-	'KILL|file in another base|s/FS_MakePath\(f.fs_userdir,/FS_MakePath(f.fs_userdir + 1,/'
+	'KILL|file in another base|s/FS_MakePath\(MAKEPATH_USERDIR,/FS_MakePath(MAKEPATH_USERDIR + 1,/'
 	'KILL|file opened for append|s/c"w".as_ptr\(\)\);/c"a".as_ptr());/'
 	'KILL|open failure worded differently|s/c"Could not open %s/c"Could not open: %s/'
 	'KILL|edict count one low|s/c"Number of Edicts: %d\\n".as_ptr\(\), sv\.map\.num_edicts/c"Number of Edicts: %d\\n".as_ptr(), sv.map.num_edicts - 1/'

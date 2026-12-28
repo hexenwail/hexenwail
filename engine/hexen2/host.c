@@ -67,12 +67,11 @@ double		host_tick_remainder;
 double		realtime;			// without any filtering or bounding
 static double	oldrealtime;			// last frame run
 
-// config.cfg flush debounce, see the end of _Host_Frame.  uhexen2-ghv0
+// config.cfg flush debounce, see the end of Host_RunFrame.  uhexen2-ghv0
 #define CONFIG_FLUSH_DELAY	2.0		// seconds
 static double	config_flush_time;
 int		host_framecount;
 
-int		host_hunklevel;
 
 client_t	*host_client;			// current client
 
@@ -109,20 +108,12 @@ cvar_t		sys_ticrate = {"sys_ticrate", "0.05", CVAR_NONE};		// dedicated server f
 cvar_t		sv_physfps = {"sv_physfps", "72", CVAR_NONE};		// server/physics tick rate
 cvar_t		cl_fixangle_hold = {"cl_fixangle_hold", "0.06", CVAR_ARCHIVE};	// how long a forced view angle survives render-rate input; 0 = off
 static	cvar_t	sys_adaptive = {"sys_adaptive", "1", CVAR_ARCHIVE};
-static	cvar_t	host_framerate = {"host_framerate", "0", CVAR_NONE};	// set for slow motion
-/* Slow motion / fast forward as a MULTIPLIER, which is the intuitive knob
- * host_framerate is not: 0.25 is quarter speed at whatever the real framerate
- * happens to be, where host_framerate pins the step to an absolute value and so
- * couples speed to frame rate.  0 means OFF, not "time stops" -- matching
- * upstream, and the reason it is not simply multiplied unconditionally. */
-static	cvar_t	host_timescale = {"host_timescale", "0", CVAR_NONE};
-
 /*
 ================
 Host_WriteConfig_f
 
 writeconfig [name] -- flush the config now rather than waiting for the
-debounce in _Host_Frame or for shutdown.  Useful when you are about to make
+debounce in Host_RunFrame or for shutdown.  Useful when you are about to make
 the engine crash on purpose.
 ================
 */
@@ -161,8 +152,6 @@ static void Host_Mapname_f (void)
 }
 cvar_t		host_maxfps = {"host_maxfps", "72", CVAR_ARCHIVE};		// cap client framerate
 static	cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
-
-static	cvar_t	serverprofile = {"serverprofile", "0", CVAR_NONE};
 
 cvar_t	fraglimit = {"fraglimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
 cvar_t	timelimit = {"timelimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
@@ -577,7 +566,7 @@ void Host_WriteConfiguration (const char *fname)
 		}
 
 		// Whatever prompted this write, the file now matches memory, so
-		// the periodic flush in _Host_Frame has nothing left to do.
+		// the periodic flush in Host_RunFrame has nothing left to do.
 		// uhexen2-ghv0
 		Cvar_ConfigWritten ();
 	}
@@ -652,129 +641,7 @@ void Host_ClientCommands (const char *fmt, ...)
 	MSG_WriteString (&host_client->message, string);
 }
 
-/*
-=====================
-SV_DropClient
-
-Called when the player is getting totally kicked off the host
-if (crash = true), don't bother sending signofs
-=====================
-*/
-void SV_DropClient (qboolean crash)
-{
-	int		saveSelf;
-	int		i;
-	client_t *client;
-
-	if (!crash)
-	{
-		// send any final messages (don't check for errors)
-		if (NET_CanSendMessage (host_client->netconnection))
-		{
-			MSG_WriteByte (&host_client->message, svc_disconnect);
-			NET_SendMessage (host_client->netconnection, &host_client->message);
-		}
-
-		if (host_client->edict && host_client->spawned)
-		{
-		// call the prog function for removing a client
-		// this will set the body to a dead frame, among other things
-			saveSelf = *sv_globals.self;
-			*sv_globals.self = EDICT_TO_PROG(host_client->edict);
-			PR_ExecuteProgram (*sv_globals.ClientDisconnect, "ClientDisconnect");
-			*sv_globals.self = saveSelf;
-		}
-
-		if (svs.maxclients > 1 || isDedicated)
-			Sys_Printf ("%s disconnected\n", host_client->name);
-	}
-
-// break the net connection
-	NET_Close (host_client->netconnection);
-	host_client->netconnection = NULL;
-
-// free the client (the body stays around)
-	host_client->active = false;
-	host_client->name[0] = 0;
-	host_client->old_frags = -999999;
-	memset(&host_client->old_v,0,sizeof(host_client->old_v));
-	ED_ClearEdict(host_client->edict);
-	host_client->send_all_v = true;
-	net_activeconnections--;
-
-// send notification to all clients
-	for (i = 0, client = svs.clients; i < svs.maxclients; i++, client++)
-	{
-		if (!client->active)
-			continue;
-		MSG_WriteByte (&client->message, svc_updatename);
-		MSG_WriteByte (&client->message, host_client - svs.clients);
-		MSG_WriteString (&client->message, "");
-		MSG_WriteByte (&client->message, svc_updatefrags);
-		MSG_WriteByte (&client->message, host_client - svs.clients);
-		MSG_WriteShort (&client->message, 0);
-		MSG_WriteByte (&client->message, svc_updatecolors);
-		MSG_WriteByte (&client->message, host_client - svs.clients);
-		MSG_WriteByte (&client->message, 0);
-	}
-}
-
-#include "host_shutdown.inc"
-
-/*
-==================
-Host_ShutdownServer
-
-This only happens at the end of a game, not between levels
-==================
-*/
-void Host_ShutdownServer(qboolean crash)
-{
-	if (!sv.active)
-		return;
-
-	Host_WaitForSaveThread();
-
-	sv.active = false;
-	/* the Quake map hooks are this server's: a CSQC or a later server
-	 * must not see them (#1282) */
-	qm_fixture_calls = false;
-
-// stop all client sounds immediately
-	if (cls.state == ca_connected)
-		CL_Disconnect ();
-
-	Host_ShutdownClients (crash);
-}
-
-
 //============================================================================
-
-
-
-/*
-===================
-Host_GetConsoleCommands
-
-Add them exactly as if they had been typed at the console
-===================
-*/
-static void Host_GetConsoleCommands (void)
-{
-	const char	*cmd;
-
-	if (!isDedicated)
-		return;	// no stdin necessary in graphical mode
-
-	while (1)
-	{
-		cmd = Sys_ConsoleInput ();
-		if (!cmd)
-			break;
-		Cbuf_AddText (cmd);
-	}
-}
-
 
 /*
 ==================
@@ -1053,7 +920,7 @@ static void Host_UpdateWindowTitle (void)
 	VID_SetWindowTitle (title[0] ? title : NULL);
 }
 
-static void _Host_Frame (float time)
+void Host_RunFrame (float time)
 {
 	static double		time1 = 0;
 	static double		time2 = 0;
@@ -1214,42 +1081,6 @@ static void _Host_Frame (float time)
 	host_framecount++;
 }
 
-void Host_Frame (float time)
-{
-	double	time1, time2;
-	static double	timetotal;
-	static int	timecount;
-	int		i, c, m;
-
-	if (!serverprofile.integer)
-	{
-		_Host_Frame (time);
-		return;
-	}
-
-	time1 = Sys_DoubleTime ();
-	_Host_Frame (time);
-	time2 = Sys_DoubleTime ();
-
-	timetotal += time2 - time1;
-	timecount++;
-
-	if (timecount < 1000)
-		return;
-
-	m = timetotal*1000/timecount;
-	timecount = 0;
-	timetotal = 0;
-	c = 0;
-	for (i = 0; i < svs.maxclients; i++)
-	{
-		if (svs.clients[i].active)
-			c++;
-	}
-
-	Con_Printf ("serverprofile: %2i clients %2i msec\n", c, m);
-}
-
 //============================================================================
 /* Wall-clock bounds for gl_screen.c.  host_initialized is set *before*
  * the startup script, which can itself trigger several screen updates. */
@@ -1358,15 +1189,14 @@ void Host_Init (void)
 	CFG_CloseConfig();
 
 #ifdef GLQUAKE
-/* analogous to host_hunklevel, this will mark OpenGL texture
+/* Like the level hunk mark, this marks the OpenGL texture
  * beyond which everything will need to be purged on new map */
 	gl_texlevel = numgltextures;
 	/* Above the watermark, like every late texture (gl_texteff.h).  #808 */
 	R_TextEff_Apply ();
 #endif
 
-	Hunk_AllocName (0, "-HOST_HUNKLEVEL-");
-	host_hunklevel = Hunk_LowMark ();
+	Host_MarkLevelMemory ();
 
 	host_initialized = true;
 	CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "\n");

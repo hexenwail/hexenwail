@@ -247,7 +247,11 @@ pub mod vm_callback {
 
     /// Only the listen host can recover. Record its diagnostic before returning
     /// through Rust; the outer C driver will perform the non-local exit.
-    #[cfg(any(feature = "sv_main_spawn", feature = "sv_main_connect"))]
+    #[cfg(any(
+        feature = "sv_main_spawn",
+        feature = "sv_main_connect",
+        all(feature = "vm_callbacks", any(feature = "sv_main_sound", feature = "sv_multicast_hw")),
+    ))]
     pub unsafe fn host_error(message: *const c_char) -> VmResult<()> {
         #[cfg(feature = "vm_callbacks")]
         {
@@ -418,6 +422,9 @@ pub mod sv_main_spawn;
 // Slice F of #469: Hexen II's SV_Init, its console verbs and SV_Edicts.
 #[cfg(feature = "sv_main_init")]
 pub mod sv_main_init;
+// The combined ABI probe also links HexenWorld's incompatible SV_DropClient.
+#[cfg(all(feature = "sv_main_init", not(feature = "sv_main_hw")))]
+mod host_shutdown;
 // Slice G1 of #469: HexenWorld's sv_ents.c fat PVS and packed missile and
 // raven updates; slice G2, its packet entities; slice G3, its inventory
 // update; slice G4, its player and entity frame, the last of it (hwsv only).
@@ -455,6 +462,10 @@ mod sv_buttons;
 pub mod sv_input_h2;
 #[cfg(feature = "host_tick")]
 mod host_tick;
+#[cfg(all(feature = "engine_storage", feature = "host_tick"))]
+mod host_frame;
+#[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]
+mod host_dedicated;
 #[cfg(feature = "sv_multicast_hw")]
 pub mod sv_multicast_hw;
 #[cfg(feature = "sv_send_hw")]
@@ -563,6 +574,9 @@ include!(concat!(env!("OUT_DIR"), "/sincos.rs"));
 extern "C" {
     fn abort() -> !;
 }
+
+#[cfg(any(feature = "cmd", feature = "quakefs", feature = "sv_main_init"))]
+pub mod fs_bases;
 
 #[cfg(feature = "quakefs")]
 pub mod quakefs;

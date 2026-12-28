@@ -30,8 +30,7 @@
 //   * The sound position is origin + 0.5*(mins+maxs): mins+maxs in float,
 //     the rest in double, rounded to float for MSG_WriteCoord, as C's usual
 //     arithmetic conversions do it.
-//   * Validation returns the first failing argument. sv_main_target.c
-//     delivers the direct host error after this helper has returned.
+//   * Validation returns the first failing argument to the shared event driver.
 use crate::server_client_h2::{
     map::MAX_SOUNDS, sv, sv_protocol, PROTOCOL_HEXENWAIL_1, PROTOCOL_RAVEN_111, PROTOCOL_UH2_114,
 };
@@ -253,7 +252,7 @@ pub unsafe extern "C" fn SV_MaxReliableMessage() -> c_int {
 
 /// SV_StartSound: eight sound channels per entity; channel 0 auto-allocates
 /// and the others override.  An attenuation of 0 plays everywhere.
-#[no_mangle]
+#[cfg_attr(not(feature = "engine_storage"), no_mangle)]
 pub unsafe extern "C" fn SvMain_TryStartSound(
     entity: *mut u8,
     channel: c_int,

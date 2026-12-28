@@ -41,7 +41,7 @@ FILES = {
     "abi": H2S / "pr_quake_abi.h",
     "cl": ROOT / "engine/rust/cl_entities/tests/cl_main.c",  # check-rust-cl-entities.sh oracle
     "host": ROOT / "engine/hexen2/host.c",
-    "svhost": ROOT / "engine/hexen2/server/host.c",
+    "svhost": ROOT / "engine/rust/src/host_frame.rs",
     "frame": ROOT / "engine/hexen2/host_serverframe.h",
 }
 
@@ -296,11 +296,10 @@ def source_checks(src):
         if want not in body or "dl->radius = (200 + (rand() & 31)) * gl_flashintensity.value;" not in body \
                 or "dl->die = cl.time + 0.001;" not in body:
             errs.append("the %s light is not Ironwail's" % bit.lower())
-    for which in ("host", "svhost"):
-        if "SV_SendClientMessages ();" in src[which]:
-            errs.append("%s still sends without the Quake effects mask" % which)
-        if '"host_serverframe.h"' not in src[which]:
-            errs.append("%s does not use the shared H2 frame" % which)
+    if "SV_SendClientMessages ();" in src["host"] or '"host_serverframe.h"' not in src["host"]:
+        errs.append("listen host bypasses the Quake frame")
+    if "Action::Send => SV_SendClientMessagesQuake()," not in src["svhost"] or "SV_SendClientMessages()" in src["svhost"]:
+        errs.append("dedicated server bypasses the Quake effects mask")
     if "SV_SendClientMessages ();" in src["frame"] or "SV_SendClientMessagesQuake ();" not in src["frame"]:
         errs.append("the shared frame does not apply the Quake effects mask")
     if "pr_quake_qex_effects = false;" not in function(src["edict"], "void PR_LoadProgs (void)"):
@@ -366,7 +365,8 @@ MUTANTS = [
      "dl->color[0] = 1.0;\n\t\t\tdl->color[1] = 0.25;\n\t\t\tdl->color[2] = 0.25;", 1),
     ("client lights every entity", "cl", "qexlights = QuakeEffects_ClientLights (FS_QuakeMode (), i, cl.maxclients) ?",
      "qexlights = 1 ?", 1),
-    ("both servers send unmasked", "frame", "\tSV_SendClientMessagesQuake ();\n", "\tSV_SendClientMessages ();\n", 1),
+    ("listen server sends unmasked", "frame", "\tSV_SendClientMessagesQuake ();\n", "\tSV_SendClientMessages ();\n", 1),
+    ("dedicated server sends unmasked", "svhost", "=> SV_SendClientMessagesQuake(),", "=> SV_SendClientMessages(),", 1),
 ]
 
 

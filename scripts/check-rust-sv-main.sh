@@ -167,7 +167,7 @@ hwconnless_private=(SVC_Ping SVC_Status SVC_Log Rcon_Validate SVC_RemoteCommand)
 # the C spellings alone never catch.
 hwconnless_private_rs=(svc_ping svc_status svc_log rcon_validate svc_remote_command)
 # Slice H4a: HexenWorld's alone, static in its sv_main.c before and exported
-# now for SV_Frame.  SV_DropClient is checked apart: Hexen II's host.c has a
+# now for SV_Frame.  SV_DropClient is checked apart: Hexen II has a
 # function of that name too, so every binary defines one.  The four cvars
 # are data, checked apart.
 hwdrop_symbols=(SV_CheckTimeouts SV_GetConsoleCommands SV_CheckVars)
@@ -408,7 +408,7 @@ for bin in hexenwail h2ded hwsv; do
 		fi
 	done
 	# slice H4a: the four cvars likewise; SV_DropClient once in every binary
-	# (hwsv's the Rust, the others Hexen II's host.c)
+	# (the listen host propagates checked failure through its C entry point)
 	for sym in "${hwdrop_cvars[@]}"; do
 		n=$(grep -cE " [BbDd] $sym\$" <<<"$syms" || true)
 		if [ "$n" -ne "$want" ]; then
@@ -431,9 +431,8 @@ done
 # The binary names overlap. Check that hwsv owns its encoders in Rust
 # alongside multicast, never via the Hexen II sound implementation.
 syms=$(nm -g --defined-only "$engine_build/rust/hwsv/libengine_rs.a")
-for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect SvMulticastHw_TryStartSound \
-		SvMain_TryStartSound "${sound_symbols[@]}"; do
-	case "$sym" in SV_Max*|SV_StartSound|SvMain_TryStartSound) want=0 ;; *) want=1 ;; esac
+for sym in SV_Multicast SV_MulticastSpecific SV_StartRainEffect "${sound_symbols[@]}"; do
+	case "$sym" in SV_Max*) want=0 ;; *) want=1 ;; esac
 	n=$(grep -cE " T $sym\$" <<<"$syms" || true)
 	[ "$n" -eq "$want" ] || { echo "FAIL: hwsv archive: $sym has $n definitions, expected $want" >&2; exit 1; }
 done

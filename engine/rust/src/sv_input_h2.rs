@@ -42,14 +42,13 @@ extern "C" {
 crate::vm_import!(feature = "cmd", cmd::execute_string,
     Cmd_ExecuteString, Cmd_TryExecuteString, (text: *const c_char, src: c_int));
 
+crate::vm_import!(all(feature = "sv_main_init", not(feature = "sv_main_hw")),
+    host_shutdown::drop_client, SV_DropClient, SV_TryDropClient, (crash: c_int));
+
 extern "C" {
     static mut net_message: SizeBufC;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn SV_ClientPrintf(flags: c_uint, fmt: *const c_char, ...);
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_DropClient(crash: c_int);
-    #[cfg(feature = "vm_callbacks")]
-    fn SV_TryDropClient(crash: c_int) -> c_int;
     fn COM_CheckParm(parm: *const c_char) -> c_int;
     #[cfg(not(feature = "h2ded_target"))]
     static mut isDedicated: c_int;
@@ -229,7 +228,7 @@ unsafe fn run_clients() -> VmResult<()> {
         if (*host_client).active != 0 {
             sv_player = (*host_client).edict;
             if !read_client_message()? {
-                crate::vm_call!(SV_DropClient, SV_TryDropClient, 0)?;
+                drop_client(0)?;
             } else if (*host_client).spawned == 0 {
                 (&raw mut (*host_client).cmd).write_bytes(0, 1);
             } else if sv.paused == 0 {

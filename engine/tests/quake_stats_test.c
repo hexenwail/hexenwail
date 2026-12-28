@@ -4,7 +4,6 @@
  */
 #include "quakedef.h"
 #include "quake_stats.h"
-#include "../rust/sv_main_target.h"
 
 #include <math.h>
 #include <stdint.h>
