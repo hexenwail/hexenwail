@@ -170,10 +170,32 @@ void CON_Printf(unsigned flags, const char *fmt, ...)
 #endif
 
 jmp_buf parse_abort;
+#ifdef FROZEN_PARSER
+#define action_abort parse_abort
+#else
+static jmp_buf action_abort;
+extern void CL_ParseAction(void *);
+extern int CL_TryParseServerMessage(void);
+int Host_TryParseAction(void *packet)
+{
+	switch (setjmp(action_abort)) {
+	case 0: CL_ParseAction(packet); return 0;
+	case 1: return 1;
+	case 2: return 2;
+	case 3: return 3;
+	default: abort();
+	}
+}
+void CL_ParseServerMessage(void)
+{
+	int failure_code = CL_TryParseServerMessage();
+	if (failure_code) longjmp(parse_abort, failure_code);
+}
+#endif
 char failure[512];
 #define ABORT(name, code) void name(const char *fmt, ...) { \
 	va_list ap; va_start(ap, fmt); vsnprintf(failure, sizeof(failure), fmt, ap); va_end(ap); \
-	EV("%s", failure); longjmp(parse_abort, code); }
+	EV("%s", failure); longjmp(action_abort, code); }
 #if !defined(TEST_WIRE) && !defined(TEST_BASELINE)
 ABORT(Host_Error, 1)
 #endif

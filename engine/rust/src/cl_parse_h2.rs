@@ -5,12 +5,10 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// One Packet on the caller's stack. Each action is also the resume point:
-// the host executes it *after* H2_ParseNext returns, possibly aborting the
-// packet by longjmp. Neither client state nor the cursor is staged across
-// those calls. In particular demo playback, signon, cvars and precaches can
-// change in the callbacks. Only field accessors and infallible operations
-// (including the shared MSG readers) are called directly.
+// One Packet per server message. Each action is also the resume point.
+// Fallible calls use checked C callbacks so a host abort never jumps over
+// Rust. Read live state again after each callback: signon, playback, cvars
+// and precaches can all change while an action runs.
 
 use core::ffi::{c_char, CStr};
 use core::ptr;
@@ -506,10 +504,6 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
     Ok(())
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn H2_PacketDiagnostic(p: &Packet) -> i32 {
-    diagnostic(p).is_err() as i32
-}
 
 unsafe fn angle() -> f32 { wire_angle(js()) }
 unsafe fn wire_angle(js19: bool) -> f32 {
@@ -1414,12 +1408,44 @@ impl Packet {
     }
 }
 
-/// # Safety
-/// The C caller supplies a zeroed packet on first entry and resumes it
-/// only after completing the requested action. Single-threaded like MSG_*.
-#[no_mangle]
-pub unsafe extern "C" fn H2_ParseNext(packet: *mut Packet) -> Action {
-    let p = &mut *packet;
+unsafe fn advance(p: &mut Packet) -> Action {
     p.resume = p.next();
     p.resume
+}
+
+// Loading a model or sound can poll the same network buffer for keepalives.
+// Save only the occupied bytes, and do not retain a borrow over the poll.
+#[no_mangle]
+pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
+    extern "C" {
+        fn Host_TryParseAction(packet: *mut Packet) -> i32;
+        fn Sys_DoubleTime() -> f64;
+    }
+    static mut SAVED_DATA: [u8; 32768] = [0; 32768];
+    let mut saved = core::mem::MaybeUninit::<SizeBufC>::uninit();
+    let mut packet: Packet = core::mem::zeroed();
+    loop {
+        let action = advance(&mut packet);
+        if action == Unknown || (matches!(action, PacketStart | Show | End) && *F.shownet != 0) {
+            if diagnostic(&packet).is_err() { return 1; }
+        }
+        match action {
+            End | Done => return 0,
+            PacketStart | Show => continue,
+            SaveMessage => {
+                saved.write((&raw const net_message).read());
+                ptr::copy_nonoverlapping(net_message.data, (&raw mut SAVED_DATA).cast(), net_message.cursize as usize);
+            }
+            RestoreMessage => {
+                // Only the zero-result poll after SaveMessage reaches here.
+                net_message = saved.assume_init_read();
+                ptr::copy_nonoverlapping((&raw const SAVED_DATA).cast(), net_message.data, net_message.cursize as usize);
+                packet.clock = Sys_DoubleTime();
+            }
+            _ => {
+                let status = Host_TryParseAction(&mut packet);
+                if status != 0 { return status; }
+            }
+        }
+    }
 }
