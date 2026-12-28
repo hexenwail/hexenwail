@@ -24,8 +24,6 @@ extern cvar_t host_framerate, host_timescale;
 #ifndef SERVERONLY
 void Host_RunFrame (float time);
 const char *Host_ClientMapName (void);
-void Map_Checks_f (cvar_t *var);
-void SV_PhysFPS_f (cvar_t *var);
 #endif
 
 void Host_InitLocal (void);

@@ -40,7 +40,7 @@ FILES = {
     "edict": H2S / "pr_edict.c",
     "abi": H2S / "pr_quake_abi.h",
     "cl": ROOT / "engine/rust/cl_entities/tests/cl_main.c",  # check-rust-cl-entities.sh oracle
-    "host": ROOT / "engine/hexen2/host.c",
+    "host": ROOT / "engine/rust/src/host_render.rs",
     "svhost": ROOT / "engine/rust/src/host_frame.rs",
     "frame": ROOT / "engine/hexen2/host_vm.inc",
 }
@@ -296,7 +296,7 @@ def source_checks(src):
         if want not in body or "dl->radius = (200 + (rand() & 31)) * gl_flashintensity.value;" not in body \
                 or "dl->die = cl.time + 0.001;" not in body:
             errs.append("the %s light is not Ironwail's" % bit.lower())
-    if "SV_SendClientMessages ();" in src["host"] or "Host_DriveTicks (plan," not in src["host"]:
+    if "SV_SendClientMessages()" in src["host"] or "drive(Schedule::listen(" not in src["host"]:
         errs.append("listen host bypasses the Quake frame")
     if "Action::Send => SV_SendClientMessagesQuake()," not in src["svhost"] or "SV_SendClientMessages()" in src["svhost"]:
         errs.append("dedicated server bypasses the Quake effects mask")

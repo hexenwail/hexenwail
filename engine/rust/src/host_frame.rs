@@ -58,13 +58,7 @@ unsafe fn Host_RunFrame(delta: f32) {
     drive(Schedule::dedicated());
 }
 
-#[cfg(not(feature = "h2ded_target"))]
-#[no_mangle]
-pub unsafe extern "C" fn Host_DriveTicks(plan: crate::host_tick::Plan, split: i32) -> i32 {
-    drive(crate::host_tick::Schedule::listen(plan, host_frametime, split))
-}
-
-unsafe fn drive(schedule: crate::host_tick::Schedule) -> i32 {
+pub(crate) unsafe fn drive(schedule: crate::host_tick::Schedule) -> i32 {
     use crate::host_tick::Action;
     use crate::server_client_h2::{sv, sv_globals};
     #[cfg(feature = "h2ded_target")]

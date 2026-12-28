@@ -184,7 +184,8 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" Host_PhysInterval "$h2"
         fi
         check_count "$file" Host_NextTick 0
-        check_count "$file" Host_DriveTicks "$wad"
+        check_count "$file" Host_DriveTicks 0
+        check_count "$file" Host_TryRenderFrame "$wad"
         for sym in Host_Frame serverprofile host_framerate host_timescale Host_FilterTime; do
             check_count "$file" "$sym" "$h2"
         done
