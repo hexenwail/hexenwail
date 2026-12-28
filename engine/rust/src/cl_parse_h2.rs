@@ -410,6 +410,107 @@ static mut SOUND_NAMES: [Path; SOUNDS as usize] = [[0; 64]; SOUNDS as usize];
 static mut CENTER: [c_char; 1024] = [0; 1024];
 
 unsafe fn js() -> bool { cl_protocol == RAVEN_112 && *F.js != 0 }
+const SERVICES: [&CStr; 59] = [
+    c"svc_bad", c"svc_nop", c"svc_disconnect", c"svc_updatestat",
+    c"svc_version", c"svc_setview", c"svc_sound", c"svc_time",
+    c"svc_print", c"svc_stufftext", c"svc_setangle", c"svc_serverinfo",
+    c"svc_lightstyle", c"svc_updatename", c"svc_updatefrags", c"svc_clientdata",
+    c"svc_stopsound", c"svc_updatecolors", c"svc_particle", c"svc_damage",
+    c"svc_spawnstatic", c"svc_raineffect", c"svc_spawnbaseline", c"svc_temp_entity",
+    c"svc_setpause", c"svc_signonnum", c"svc_centerprint", c"svc_killedmonster",
+    c"svc_foundsecret", c"svc_spawnstaticsound", c"svc_intermission", c"svc_finale",
+    c"svc_cdtrack", c"svc_sellscreen", c"svc_particle2", c"svc_cutscene",
+    c"svc_midi_name", c"svc_updateclass", c"svc_particle3", c"svc_particle4",
+    c"svc_set_view_flags", c"svc_clear_view_flags", c"svc_start_effect", c"svc_end_effect",
+    c"svc_plaque", c"svc_particle_explosion", c"svc_set_view_tint", c"svc_reference",
+    c"svc_clear_edicts", c"svc_update_inv", c"svc_setangle_interpolate", c"svc_update_kingofhill",
+    c"svc_toggle_statbar", c"svc_sound_update_pos", c"svc_mod_name", c"svc_skybox",
+    c"svc_fog", c"svc_stopsound_large", c"svc_sound_update_pos_large",
+];
+
+#[no_mangle]
+pub extern "C" fn H2_ServiceName(cmd: i32) -> *const c_char {
+    SERVICES.get(cmd as usize).copied().unwrap_or(c"<unnamed>").as_ptr()
+}
+
+// Both dialects use the same framing. Offer a hint only after a failure;
+// never guess from the angle bytes.
+#[no_mangle]
+pub unsafe extern "C" fn H2_ProtocolHint() -> *const c_char {
+    if cl_protocol != RAVEN_112 { c"" }
+    else if js() { c"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
+    else { c"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
+    .as_ptr()
+}
+
+// Console output can refresh the screen during signon. Keep that exit
+// inside the checked host callback and preserve each print boundary.
+unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
+    extern "C" {
+        fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
+        fn Host_TryPacketPrint(text: *const c_char) -> i32;
+    }
+    macro_rules! emit {
+        ($text:expr) => { if Host_TryPacketPrint($text.as_ptr()) != 0 { return Err(()); } };
+        ($format:expr, $($arg:expr),+) => {{
+            let mut text = core::mem::MaybeUninit::<[c_char; 128]>::uninit();
+            let out = text.as_mut_ptr().cast();
+            q_snprintf(out, 128, $format.as_ptr(), $($arg),+);
+            if Host_TryPacketPrint(out) != 0 { return Err(()); }
+        }};
+    }
+    match (p.resume, *F.shownet) {
+        (PacketStart, 1) => emit!(c"Time: %2.2f Pck: %i ", p.clock, net_message.cursize),
+        (PacketStart, 2) => emit!(c"------------------\n"),
+        (Show, 2) => {
+            let label = if p.cmd & 128 != 0 { c"fast update" }
+                else if let Some(name) = SERVICES.get(p.cmd as usize) { *name }
+                else { return Ok(()); };
+            emit!(c"%3i:%s\n", msg_readcount - 1, label.as_ptr());
+        }
+        (End, 1) => emit!(c"Ent: %i (%i bytes)", p.entities, p.bytes),
+        (End, 2) => emit!(c"%3i:END OF MESSAGE\n", msg_readcount - 1),
+        (Unknown, _) => {
+            emit!(c"Illegible server message: %d (0x%02x) at offset %d\n", p.cmd, p.cmd, p.pos);
+            if p.prev >= 0 {
+                emit!(c"  previous message: %s (%d) at offset %d, %d bytes\n",
+                    H2_ServiceName(p.prev), p.prev, p.prev_pos, p.pos - p.prev_pos);
+            } else if p.prev == -2 {
+                emit!(c"  previous message: entity fast update at offset %d\n", p.prev_pos);
+            }
+            // A slipped cursor often lands in a string. Keep the ASCII column
+            // beside the marked byte, even at the first or last packet row.
+            let start = ((p.pos - 32) & !15).max(0);
+            let end = (p.pos + 32).min(net_message.cursize);
+            let data = net_message.data;
+            emit!(c"  packet is %d bytes; showing %d..%d\n", net_message.cursize, start, end - 1);
+            for pos in (start..end).step_by(16) {
+                emit!(c"  %5i ", pos);
+                for i in pos..pos + 16 {
+                    if i >= end { emit!(c"   "); }
+                    else {
+                        let fmt = if i == p.pos { c">%02x" } else { c" %02x" };
+                        emit!(fmt, u32::from(*data.add(i as usize)));
+                    }
+                }
+                emit!(c"  ");
+                for i in pos..(pos + 16).min(end) {
+                    let ch = *data.add(i as usize);
+                    emit!(c"%c", i32::from(if (32..127).contains(&ch) { ch } else { b'.' }));
+                }
+                emit!(c"\n");
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn H2_PacketDiagnostic(p: &Packet) -> i32 {
+    diagnostic(p).is_err() as i32
+}
+
 unsafe fn angle() -> f32 { wire_angle(js()) }
 unsafe fn wire_angle(js19: bool) -> f32 {
     if !js19 { return MSG_ReadAngle(); }
