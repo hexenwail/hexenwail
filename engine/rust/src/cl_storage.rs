@@ -10,7 +10,8 @@ use crate::cl_entities::{Efrag, Light};
 use crate::cl_parse_h2::{Base, Frame, Page, Score, MAX_STATICS};
 use crate::edict_h2::EntVars;
 use crate::server_client_h2::{UserCommand, INVENTORY_PAGES};
-use crate::server_client_h2::map::{Effect, MAX_CLIENT_STATES, MAX_EDICTS, MAX_MODELS, MAX_SOUNDS};
+use crate::server_client_h2::map::effect_types::Effect;
+use crate::server_client_h2::map::{MAX_CLIENT_STATES, MAX_EDICTS, MAX_MODELS, MAX_SOUNDS};
 use core::ffi::c_char;
 use core::mem::{align_of, size_of, zeroed};
 

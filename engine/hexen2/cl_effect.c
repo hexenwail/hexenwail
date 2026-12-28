@@ -70,22 +70,7 @@ const demo_region_t CL_Effects_Regions[] = {
 extern void CL_StartEffect (int idx, int type);
 extern void CL_FreeEffect (int idx);
 
-/* Offsets into the native EffectT union, paired with cl_effect.rs. */
-const struct cl_effect_fields {
-	size_t smoke, flash, teleporter, missile, chain, star, outer, inner, bow, count, chunks;
-} cl_effect_fields = {
-	offsetof(struct EffectT, ef.Smoke.entity_index),
-	offsetof(struct EffectT, ef.Flash.entity_index),
-	offsetof(struct EffectT, ef.Teleporter.entity_index),
-	offsetof(struct EffectT, ef.Missile.entity_index),
-	offsetof(struct EffectT, ef.Chain.ent1),
-	offsetof(struct EffectT, ef.Star.entity_index),
-	offsetof(struct EffectT, ef.Star.ent1),
-	offsetof(struct EffectT, ef.Star.ent2),
-	offsetof(struct EffectT, ef.Xbow),
-	offsetof(struct EffectT, ef.Chunk.numChunks),
-	offsetof(struct EffectT, ef.Chunk.entity_index),
-};
+extern int CL_ReadEffect (int override_type, int hw, int protocol, int js, float *skin);
 
 //==========================================================================
 //
@@ -232,82 +217,30 @@ static void CL_SpriteDecal (int type, const vec3_t origin)
 
 static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 {
-	int		i, idx, wire_type;
+	int		i, idx;
 	qboolean	ImmediateFree;
 	entity_t	*ent;
 	int		dir;
 	float		sinval, cosval;
 	float		skinnum;
 	float		final;
-	vec3_t		forward, right, up;
 
 	ImmediateFree = false;
 
-	idx = MSG_ReadByte();
-	wire_type = MSG_ReadByte();
-	/* -1 is MSG_ReadByte's truncated-packet sentinel, not a slot. */
-	if (idx < 0 || idx >= MAX_EFFECTS)
+	idx = CL_ReadEffect (override_type, hexenworld, cl_protocol,
+	                     H2_JSProtocol19 (cl_protocol), &skinnum);
+	if (idx < 0)
 		return;
-	CL_StartEffect (idx, override_type >= 0 ? override_type : wire_type);
 
 	switch (cl.Effects[idx].type)
 	{
 	case CE_RAIN:
-		cl.Effects[idx].ef.Rain.min_org[0] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.min_org[1] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.min_org[2] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.max_org[0] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.max_org[1] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.max_org[2] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.e_size[0] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.e_size[1] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.e_size[2] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.dir[0] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.dir[1] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.dir[2] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.color = MSG_ReadShort();
-		cl.Effects[idx].ef.Rain.count = MSG_ReadShort();
-		cl.Effects[idx].ef.Rain.wait = MSG_ReadFloat();
-		break;
-
 	case CE_SNOW:
-		cl.Effects[idx].ef.Rain.min_org[0] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.min_org[1] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.min_org[2] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.max_org[0] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.max_org[1] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.max_org[2] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.flags = MSG_ReadByte();
-		cl.Effects[idx].ef.Rain.dir[0] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.dir[1] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.dir[2] = MSG_ReadCoord();
-		cl.Effects[idx].ef.Rain.count = MSG_ReadByte();
-		//cl.Effects[idx].ef.Rain.veer = MSG_ReadShort();
-		break;
-
 	case CE_FOUNTAIN:
-		cl.Effects[idx].ef.Fountain.pos[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Fountain.pos[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Fountain.pos[2] = MSG_ReadCoord ();
-		for (i = 0; i < 3; i++)
-			cl.Effects[idx].ef.Fountain.angle[i] = hexenworld
-				? MSG_ReadAngle () : H2_ReadAngle (cl_protocol);
-		cl.Effects[idx].ef.Fountain.movedir[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Fountain.movedir[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Fountain.movedir[2] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Fountain.color = MSG_ReadShort ();
-		cl.Effects[idx].ef.Fountain.cnt = MSG_ReadByte ();
-		AngleVectors (cl.Effects[idx].ef.Fountain.angle,
-				cl.Effects[idx].ef.Fountain.vforward,
-				cl.Effects[idx].ef.Fountain.vright,
-				cl.Effects[idx].ef.Fountain.vup);
-		break;
-
 	case CE_QUAKE:
-		cl.Effects[idx].ef.Quake.origin[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Quake.origin[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Quake.origin[2] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Quake.radius = MSG_ReadFloat ();
+	case CE_RIDER_DEATH:
+	case CE_GRAVITYWELL:
+	case CE_HW_DEATHBUBBLES:
 		break;
 
 	case CE_WHITE_SMOKE:
@@ -324,19 +257,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 	case CE_FLAMEWALL:
 	case CE_FLAMEWALL2:
 	case CE_ONFIRE:
-		cl.Effects[idx].ef.Smoke.origin[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Smoke.origin[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Smoke.origin[2] = MSG_ReadCoord ();
-
-		cl.Effects[idx].ef.Smoke.velocity[0] = MSG_ReadFloat ();
-		cl.Effects[idx].ef.Smoke.velocity[1] = MSG_ReadFloat ();
-		cl.Effects[idx].ef.Smoke.velocity[2] = MSG_ReadFloat ();
-
-		cl.Effects[idx].ef.Smoke.framelength = MSG_ReadFloat ();
-		/* smoke frame is a mission pack thing only. */
-		if (!hexenworld && cl_protocol > PROTOCOL_RAVEN_111)
-			cl.Effects[idx].ef.Smoke.frame = MSG_ReadFloat ();
-
 		if ((cl.Effects[idx].ef.Smoke.entity_index = CL_NewEffectEntity (vid.colormap)) != -1)
 		{
 			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
@@ -441,9 +361,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 	case CE_FIREWALL_SMALL:
 	case CE_FIREWALL_MEDIUM:
 	case CE_FIREWALL_LARGE:
-		cl.Effects[idx].ef.Smoke.origin[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Smoke.origin[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Smoke.origin[2] = MSG_ReadCoord ();
 #ifdef GLQUAKE
 		if (!msg_badread)
 			CL_SpriteDecal (cl.Effects[idx].type, cl.Effects[idx].ef.Smoke.origin);
@@ -544,10 +461,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 	case CE_BLUE_FLASH:
 	case CE_SM_BLUE_FLASH:
 	case CE_RED_FLASH:
-		cl.Effects[idx].ef.Flash.origin[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Flash.origin[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Flash.origin[2] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Flash.reverse = 0;
 		if ((cl.Effects[idx].ef.Flash.entity_index = CL_NewEffectEntity (vid.colormap)) != -1)
 		{
 			ent = &EffectEntities[cl.Effects[idx].ef.Flash.entity_index];
@@ -570,26 +483,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		}
 		break;
 
-	case CE_RIDER_DEATH:
-		cl.Effects[idx].ef.RD.origin[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.RD.origin[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.RD.origin[2] = MSG_ReadCoord ();
-		break;
-
-	case CE_GRAVITYWELL:
-		cl.Effects[idx].ef.RD.origin[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.RD.origin[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.RD.origin[2] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.RD.color = MSG_ReadShort ();
-		cl.Effects[idx].ef.RD.lifetime = MSG_ReadFloat ();
-		break;
-
 	case CE_TELEPORTERPUFFS:
-		cl.Effects[idx].ef.Teleporter.origin[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Teleporter.origin[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Teleporter.origin[2] = MSG_ReadCoord ();
-
-		cl.Effects[idx].ef.Teleporter.framelength = .05;
 		dir = 0;
 		for (i = 0 ; i < 8 ; ++i)
 		{
@@ -625,18 +519,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		break;
 
 	case CE_TELEPORTERBODY:
-		cl.Effects[idx].ef.Teleporter.origin[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Teleporter.origin[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Teleporter.origin[2] = MSG_ReadCoord ();
-
-		cl.Effects[idx].ef.Teleporter.velocity[0][0] = MSG_ReadFloat ();
-		cl.Effects[idx].ef.Teleporter.velocity[0][1] = MSG_ReadFloat ();
-		cl.Effects[idx].ef.Teleporter.velocity[0][2] = MSG_ReadFloat ();
-
-		skinnum = MSG_ReadFloat ();
-
-		cl.Effects[idx].ef.Teleporter.framelength = .05;
-		dir = 0;
 		if ((cl.Effects[idx].ef.Teleporter.entity_index[0] = CL_NewEffectEntity (vid.colormap)) != -1)
 		{
 			ent = &EffectEntities[cl.Effects[idx].ef.Teleporter.entity_index[0]];
@@ -655,31 +537,12 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 
 	case CE_BONESHARD:
 	case CE_BONESHRAPNEL:
-		cl.Effects[idx].ef.Missile.origin[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Missile.origin[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Missile.origin[2] = MSG_ReadCoord ();
-
-		cl.Effects[idx].ef.Missile.velocity[0] = MSG_ReadFloat ();
-		cl.Effects[idx].ef.Missile.velocity[1] = MSG_ReadFloat ();
-		cl.Effects[idx].ef.Missile.velocity[2] = MSG_ReadFloat ();
-
 		if (hexenworld && cl.Effects[idx].type == CE_BONESHARD)
 		{
 			CL_VectorToAngles (cl.Effects[idx].ef.Missile.velocity,
 					cl.Effects[idx].ef.Missile.angle);
 			cl.Effects[idx].ef.Missile.avelocity[0] = (rand() % 1554) - 777;
 		}
-		else
-		{
-			cl.Effects[idx].ef.Missile.angle[0] = MSG_ReadFloat ();
-			cl.Effects[idx].ef.Missile.angle[1] = MSG_ReadFloat ();
-			cl.Effects[idx].ef.Missile.angle[2] = MSG_ReadFloat ();
-
-			cl.Effects[idx].ef.Missile.avelocity[0] = MSG_ReadFloat ();
-			cl.Effects[idx].ef.Missile.avelocity[1] = MSG_ReadFloat ();
-			cl.Effects[idx].ef.Missile.avelocity[2] = MSG_ReadFloat ();
-		}
-
 		if ((cl.Effects[idx].ef.Missile.entity_index = CL_NewEffectEntity (vid.colormap)) != -1)
 		{
 			ent = &EffectEntities[cl.Effects[idx].ef.Missile.entity_index];
@@ -704,11 +567,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		break;
 
 	case CE_HW_RIPPLE:
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Smoke.origin[i] = MSG_ReadCoord ();
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Smoke.velocity[i] = MSG_ReadFloat ();
-		cl.Effects[idx].ef.Smoke.framelength = MSG_ReadFloat ();
 		cl.Effects[idx].ef.Smoke.entity_index = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Smoke.entity_index == -1)
 			ImmediateFree = true;
@@ -724,14 +582,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		break;
 
 	case CE_HW_BONEBALL:
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Missile.origin[i] = MSG_ReadCoord ();
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Missile.velocity[i] = MSG_ReadFloat ();
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Missile.angle[i] = MSG_ReadFloat ();
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Missile.avelocity[i] = MSG_ReadFloat ();
 		cl.Effects[idx].ef.Missile.entity_index = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Missile.entity_index == -1)
 			ImmediateFree = true;
@@ -746,10 +596,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 
 	case CE_HW_RAVENSTAFF:
 	case CE_HW_RAVENPOWER:
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Missile.origin[i] = MSG_ReadCoord ();
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Missile.velocity[i] = MSG_ReadFloat ();
 		CL_VectorToAngles (cl.Effects[idx].ef.Missile.velocity,
 				cl.Effects[idx].ef.Missile.angle);
 		cl.Effects[idx].ef.Missile.entity_index = CL_NewEffectEntity (vid.colormap);
@@ -771,14 +617,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		break;
 
 	case CE_HW_DRILLA:
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Missile.origin[i] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Missile.angle[0] = MSG_ReadAngle ();
-		cl.Effects[idx].ef.Missile.angle[1] = MSG_ReadAngle ();
-		cl.Effects[idx].ef.Missile.speed = MSG_ReadShort ();
-		AngleVectors (cl.Effects[idx].ef.Missile.angle, forward, right, up);
-		VectorScale (forward, cl.Effects[idx].ef.Missile.speed,
-				cl.Effects[idx].ef.Missile.velocity);
 		cl.Effects[idx].ef.Missile.entity_index = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Missile.entity_index == -1)
 			ImmediateFree = true;
@@ -793,10 +631,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 
 	case CE_HW_TRIPMINE:
 	case CE_HW_TRIPMINESTILL:
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Chain.origin[i] = MSG_ReadCoord ();
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Chain.velocity[i] = MSG_ReadFloat ();
 		cl.Effects[idx].ef.Chain.ent1 = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Chain.ent1 == -1)
 			ImmediateFree = true;
@@ -813,13 +647,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		break;
 
 	case CE_HW_SCARABCHAIN:
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Chain.origin[i] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Chain.owner = MSG_ReadShort ();
-		cl.Effects[idx].ef.Chain.tag = MSG_ReadByte ();
-		cl.Effects[idx].ef.Chain.material = cl.Effects[idx].ef.Chain.owner >> 12;
-		cl.Effects[idx].ef.Chain.owner &= 0xfff;
-		cl.Effects[idx].ef.Chain.height = 16;
 		cl.Effects[idx].ef.Chain.ent1 = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Chain.ent1 == -1)
 			ImmediateFree = true;
@@ -851,19 +678,8 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		break;
 	}
 
-	case CE_HW_DEATHBUBBLES:
-		cl.Effects[idx].ef.Bubble.owner = MSG_ReadShort ();
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Bubble.offset[i] = MSG_ReadByte ();
-		cl.Effects[idx].ef.Bubble.count = MSG_ReadByte ();
-		break;
-
 	case CE_HW_MISSILESTAR:
 	case CE_HW_EIDOLONSTAR:
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Star.origin[i] = MSG_ReadCoord ();
-		for (i = 0; i < 3; ++i)
-			cl.Effects[idx].ef.Star.velocity[i] = MSG_ReadFloat ();
 		CL_VectorToAngles (cl.Effects[idx].ef.Star.velocity,
 				cl.Effects[idx].ef.Star.angle);
 		cl.Effects[idx].ef.Star.avelocity[2] = 300 + rand() % 300;
@@ -902,17 +718,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		break;
 
 	case CE_CHUNK:
-		cl.Effects[idx].ef.Chunk.origin[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Chunk.origin[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Chunk.origin[2] = MSG_ReadCoord ();
-
-		cl.Effects[idx].ef.Chunk.type = MSG_ReadByte ();
-
-		cl.Effects[idx].ef.Chunk.srcVel[0] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Chunk.srcVel[1] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Chunk.srcVel[2] = MSG_ReadCoord ();
-
-		cl.Effects[idx].ef.Chunk.numChunks = MSG_ReadByte ();
 #ifdef GLQUAKE
 		if (!msg_badread && cl.Effects[idx].ef.Chunk.type == THINGTYPE_FLESH &&
 				cl.Effects[idx].ef.Chunk.numChunks)

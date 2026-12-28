@@ -554,7 +554,7 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
 
 
 unsafe fn angle() -> f32 { wire_angle(js()) }
-unsafe fn wire_angle(js19: bool) -> f32 {
+pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
     if !js19 { return MSG_ReadAngle(); }
     let value = float();
     if !value.is_finite() {
