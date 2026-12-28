@@ -61,6 +61,7 @@ const struct {
 	char *midi, *mod_name, *level;
 	int *maxclients, *gametype, *num_entities, *num_statics;
 	qmodel_t **models, **world;
+	scoreboard_t **scores;
 	ex_item_t **items;
 	int *num_items;
 	ex_inventory_page_t *pages;
@@ -82,7 +83,7 @@ const struct {
 	&cl.onground, &cl.inwater, &cl.paused, &cl.viewentity, &cl.viewent.drawflags,
 	&cl.viewent.colorshade, &cl.cdtrack, &cl.looptrack, cl.midi_name, cl.mod_name, cl.levelname,
 	&cl.maxclients, &cl.gametype, &cl.num_entities, &cl.num_statics,
-	cl.model_precache, &cl.worldmodel, &cl.ex_items, &cl.num_ex_items,
+	cl.model_precache, &cl.worldmodel, &cl.scores, &cl.ex_items, &cl.num_ex_items,
 	cl.ex_inventory, &cl.next_page_id, cl.puzzle_pieces, &cl.info_mask, &cl.info_mask2,
 	&cl.v.cameramode, {
 		&cl.v.health, &cl.v.level, &cl.v.intelligence, &cl.v.wisdom,

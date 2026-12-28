@@ -83,6 +83,31 @@ type Model = *mut u8;
 type Path = [c_char; 64];
 
 #[repr(C)]
+pub(crate) struct Score {
+    name: [c_char; 32],
+    enter_time: f32,
+    frags: i32,
+    colors: i32,
+    translations: [u8; 64 * 256],
+    player_class: f32,
+}
+
+#[repr(C)]
+struct Renderer {
+    colors: *const *mut u8,
+    global: *mut u8,
+    name: usize, path: usize, sync: usize, flags: usize, glow: usize,
+    rand_max: i32,
+}
+
+unsafe fn sync_base(model: Model) -> f32 {
+    if *model.add(H2_ParseRenderer.sync).cast::<i32>() == 1 {
+        // Preserve the C reciprocal and single draw only for random-sync models.
+        (f64::from(rand()) * (1.0 / f64::from(H2_ParseRenderer.rand_max))) as f32
+    } else { 0.0 }
+}
+
+#[repr(C)]
 pub struct Packet {
     resume: Action,
     cmd: i32, pos: i32, prev: i32, prev_pos: i32,
@@ -109,7 +134,8 @@ struct Fields {
     view_flags: *mut i32, tint: *mut u8, track: *mut i32, looptrack: *mut i32,
     midi: *mut c_char, mod_name: *mut c_char, level: *mut c_char,
     maxclients: *mut i32, gametype: *mut i32, num_entities: *mut i32, num_statics: *mut i32,
-    models: *mut Model, world: *mut Model, items: *mut *mut Item, num_items: *mut i32,
+    models: *mut Model, world: *mut Model, scores: *const *mut Score,
+    items: *mut *mut Item, num_items: *mut i32,
     pages: *mut Page, next_page: *mut i32, puzzles: *mut [c_char; 10],
     objectives: *mut u32, objectives2: *mut u32, camera: *mut i32,
     vars: [*mut f32; 46],
@@ -212,6 +238,7 @@ static F: Fields = unsafe {
         num_statics: &raw mut cl.num_statics,
         models: (&raw mut cl.models).cast(),
         world: &raw mut cl.world,
+        scores: &raw const cl.scores,
         items: (&raw mut cl.extra_items).cast(),
         num_items: &raw mut cl.extra_count,
         pages: (&raw mut cl.inventory).cast(),
@@ -298,12 +325,8 @@ extern "C" {
     static mut current_loading_size: i32;
     static mut total_loading_size: i32;
     static mut loading_stage: i32;
-    fn H2_ParseColors(slot: i32) -> *mut u8;
-    fn H2_ParseSetScore(slot: i32, field: i32, value: i32, name: *const c_char);
-    fn H2_ParseModelName(index: i32) -> *const c_char;
-    fn H2_ParseGlow(index: i32, flags: i32, rgba: *const f32);
-    fn H2_ParseQuakeModel(model: Model) -> i32;
-    fn H2_ParseSync(model: Model) -> f32;
+    static H2_ParseRenderer: Renderer;
+    fn rand() -> i32;
     fn H2_ParseInterval(last: *mut f64, window: f32, time: f64) -> f32;
     fn H2_ParseNumberedMusic() -> i32;
     fn CL_Muzzle_TakeRemoved(num: i32) -> i32;
@@ -404,7 +427,7 @@ pub(crate) mod fixture;
 unsafe fn entity(n: i32) -> *mut u8 { F.entities.add(n as usize * F.stride) }
 unsafe fn ensure(n: i32) -> *mut u8 {
     if *F.num_entities <= n {
-        let colors = H2_ParseColors(0);
+        let colors = *H2_ParseRenderer.colors;
         for slot in *F.num_entities..=n {
             field!(entity(slot), colormap, *mut u8) = colors;
         }
@@ -462,7 +485,7 @@ impl Packet {
         let b = field!(e, baseline, Base).values;
         field!(e, model, Model) = *F.models.add(b.model as usize);
         field!(e, frame, i32) = b.frame as i32;
-        field!(e, colormap, *mut u8) = H2_ParseColors(0);
+        field!(e, colormap, *mut u8) = *H2_ParseRenderer.colors;
         field!(e, skinnum, i32) = b.skin as i32;
         field!(e, scale, i32) = b.scale as i32;
         field!(e, effects, i32) = b.effects as i32;
@@ -534,7 +557,7 @@ impl Packet {
         if field!(e, model, Model) != model {
             field!(e, model, Model) = model;
             if model.is_null() { self.force = 1; }
-            else { field!(e, syncbase, f32) = H2_ParseSync(model); }
+            else { field!(e, syncbase, f32) = sync_base(model); }
             if F.gl != 0 && n > 0 && n <= *F.maxclients { return Skin; }
             field!(e, lerpflags, i32) |= RESETANIM;
         }
@@ -561,13 +584,18 @@ impl Packet {
         let frame = read!(64, frame);
         field!(e, frame, i32) = frame;
         let mut shade = read!(1 << 19, colormap);
-        let slot = if !model.is_null() && H2_ParseQuakeModel(model) != 0 {
+        let slot = if !model.is_null() && *model.add(H2_ParseRenderer.path).cast::<u32>() == 0 {
             shade = 0; 0
         } else if n <= *F.maxclients { n } else { 0 };
-        let colors = H2_ParseColors(slot);
+        let colors = if slot == 0 {
+            *H2_ParseRenderer.colors
+        } else {
+            let score = (*F.scores).add((slot - 1) as usize);
+            (&raw mut (*score).translations).cast()
+        };
         field!(e, sourcecolormap, *mut u8) = colors;
         field!(e, colorshade, u8) = shade as u8;
-        field!(e, colormap, *mut u8) = if shade == 0 { colors } else { H2_ParseColors(-1) };
+        field!(e, colormap, *mut u8) = if shade == 0 { colors } else { H2_ParseRenderer.global };
         field!(e, skinnum, i32) = read!(1 << 16, skin);
         field!(e, drawflags, i32) = read!(1 << 16, drawflags);
         field!(e, effects, i32) = read!(1 << 17, effects);
@@ -908,10 +936,12 @@ impl Packet {
                 // The software client never read the GL extension fields.
                 if F.gl != 0 {
                     for i in 2..self.models {
-                        if name == CStr::from_ptr(H2_ParseModelName(i)) {
+                        let model = *F.models.add(i as usize);
+                        if name == CStr::from_ptr(model.add(H2_ParseRenderer.name).cast()) {
                             let flags = short();
                             let rgba = [float(), float(), float(), float()];
-                            H2_ParseGlow(i, flags, rgba.as_ptr());
+                            *model.add(H2_ParseRenderer.flags).cast::<i32>() = flags;
+                            *model.add(H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba;
                         }
                     }
                 }
@@ -1035,12 +1065,14 @@ impl Packet {
     unsafe fn score(&mut self) -> Action {
         self.x = byte();
         if !(0..*F.maxclients).contains(&self.x) { return BadSlot; }
+        let score = &mut *(*F.scores).add(self.x as usize);
         match self.cmd {
-            svc::UPDATE_NAME => H2_ParseSetScore(self.x, 0, 0, string()),
-            svc::UPDATE_FRAGS => H2_ParseSetScore(self.x, 1, short(), ptr::null()),
+            svc::UPDATE_NAME => { q_strlcpy(score.name.as_mut_ptr(), string(), score.name.len()); }
+            svc::UPDATE_FRAGS => score.frags = short(),
             _ => {
-                let field = if self.cmd == svc::UPDATE_CLASS { 2 } else { 3 };
-                H2_ParseSetScore(self.x, field, byte(), ptr::null());
+                let value = byte();
+                if self.cmd == svc::UPDATE_CLASS { score.player_class = value as f32; }
+                else { score.colors = value; }
                 return Translate;
             }
         }

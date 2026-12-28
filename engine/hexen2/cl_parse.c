@@ -322,39 +322,20 @@ _Static_assert(MAX_EDICTS == 32000 && MAX_STATIC_ENTITIES == 2048 && MAX_MODELS 
 	       sizeof(cl.midi_name) == 128 && sizeof(cl.mod_name) == 128 &&
 	       sizeof(cl.puzzle_pieces[0]) == 10, "H2 parser limits");
 
-byte *H2_ParseColors (int slot)
-{
-	if (slot < 0) return globalcolormap;
-	return slot ? cl.scores[slot - 1].translations : vid.colormap;
-}
+_Static_assert(MAX_SCOREBOARDNAME == 32 && VID_GRADES == 64 && sizeof(scoreboard_t) == 16432,
+               "H2 scoreboard ABI");
+_Static_assert(COLOR_R == 0 && COLOR_G == 1 && COLOR_B == 2 && COLOR_A == 3 &&
+               ST_RAND == 1 && sizeof(synctype_t) == 4, "H2 model fields");
+const struct {
+	byte *const *colors;
+	byte *global;
+	size_t name, path, sync, flags, glow;
+	int rand_max;
+} H2_ParseRenderer = {
+	&vid.colormap, globalcolormap, offsetof(qmodel_t, name), offsetof(qmodel_t, path_id),
+	offsetof(qmodel_t, synctype), offsetof(qmodel_t, ex_flags), offsetof(qmodel_t, glow_settings), RAND_MAX
+};
 
-void H2_ParseSetScore (int slot, int field, int value, const char *name)
-{
-	scoreboard_t *score = &cl.scores[slot];
-	switch (field)
-	{
-	case 0: q_strlcpy (score->name, name, sizeof(score->name)); break;
-	case 1: score->frags = value; break;
-	case 2: score->playerclass = (float)value; break;
-	case 3: score->colors = value; break;
-	}
-}
-
-const char *H2_ParseModelName (int index) { return cl.model_precache[index]->name; }
-int H2_ParseQuakeModel (const qmodel_t *model) { return !model->path_id; }
-float H2_ParseSync (const qmodel_t *model)
-{
-	return model->synctype == ST_RAND ? rand() * (1.0 / RAND_MAX) : 0;
-}
-void H2_ParseGlow (int index, int flags, const float *rgba)
-{
-	qmodel_t *model = cl.model_precache[index];
-	model->ex_flags = flags;
-	model->glow_settings[COLOR_R] = rgba[0];
-	model->glow_settings[COLOR_G] = rgba[1];
-	model->glow_settings[COLOR_B] = rgba[2];
-	model->glow_settings[COLOR_A] = rgba[3];
-}
 float H2_ParseInterval (double *last, float window, double time)
 {
 	return CL_StepThinkInterval (last, window, time);
