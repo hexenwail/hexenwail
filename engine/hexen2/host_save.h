@@ -37,9 +37,6 @@ COMPILE_TIME_ASSERT(save_format, SAVEGAME_VERSION == 5 && SAVEGAME_COMMENT_LENGT
 		   NUM_SPAWN_PARMS == 16 && MAX_QPATH == 64 && MAX_LIGHTSTYLES == 256);
 
 void Host_SavegameComment (char *out);
-#ifndef SERVERONLY
-void Host_Reconnect_f (void);
-#endif
 
 static void Host_GIPPath (gip_t *g, char *path, const char *level)
 {
@@ -222,85 +219,5 @@ int LoadGamestate (const char *level, const char *startspot, int mode)
 		}
 	}
 }
-
-enum save_kind { SLOT_SAVE, SLOT_NAMED, SLOT_LOAD, SLOT_DELETE };
-enum save_action {
-	S_BEGIN, S_COMMAND, S_USAGE, S_INACTIVE, S_INTERMISSION, S_GET_NAME, S_INVALID, S_HEALTH, S_DEAD,
-	S_SAVING, S_WAIT, S_SAVE_LEVEL, S_DIRECTORY, S_LONG_PATH, S_MKDIR, S_MKDIR_FAILED, S_CLEAN_SLOT,
-	S_UNLINK_CLIENTS, S_ANNOUNCE, S_SNAPSHOT, S_SUBMIT, S_REMEMBER, S_COPY_OUT, S_INFO_PATH,
-	S_OPEN_WRITE, S_CANNOT_WRITE, S_WRITE, S_SAVE_FAILED, S_DISCONNECT, S_CLEAR_HUB, S_GAME_KEYS,
-	S_LOADING, S_OPEN_READ, S_BAD_VERSION, S_TRUNCATED, S_SET_SKILL, S_RESET, S_SET_CLIENTS, S_SET_MODE,
-	S_MASKS, S_ARTIFACT, S_CLOSE, S_CLEAR_AGAIN, S_COPY_IN, S_COPY_FAILED, S_LOAD_LEVEL, S_CONSOLE,
-	S_SPAWN_PARMS, S_RESTORE_CLASS, S_PAUSE, S_CONNECT, S_REMOVE_SLOT,
-	S_OVERFLOW, S_MISSING, S_DONE, S_FAILED
-};
-typedef struct {
-	int action, kind, client, quiet, answer, index, limit, version, number;
-	float value;
-	unsigned int masks[2];
-	char map[MAX_QPATH];
-	const char *name, *cvar;
-} slot_t;
-int Host_SaveStep (slot_t *s, FILE **file, char *dir, char *path, savedata_t *data);
-
-static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
-{
-	slot_t s = { .kind = kind, .client = SAVE_CLIENT, .quiet = quiet, .name = name,
-		     .answer = cmd_source == src_command };
-#ifndef SERVERONLY
-	s.number = cl.intermission;
-#endif
-	const char *caller = kind == SLOT_LOAD ? "Host_Loadgame_f" : SAVE_CLIENT ? "Host_SaveGameToName" : "Host_Savegame_f";
-	char dir[MAX_OSPATH], path[MAX_OSPATH] = {0};
-	savedata_t sd = {0};
-	FILE *file = NULL;
-
-	for (;;)
-	{
-		switch (Host_SaveStep (&s, &file, dir, path, &sd))
-		{
-		case S_SAVE_LEVEL: s.answer = SaveGamestate(false); break;
-#ifndef SERVERONLY
-		case S_REMEMBER:
-			q_strlcpy (sv.lastsave, kind == SLOT_LOAD ? Cmd_Argv(1) : s.name, sizeof(sv.lastsave));
-			s.answer = cls.state != ca_dedicated;
-			break;
-		case S_DISCONNECT:
-			cls.demonum = -1;
-			CL_Disconnect ();
-#ifndef __EMSCRIPTEN__
-			Host_WaitForSaveThread ();
-#endif
-			break;
-		case S_CONNECT:
-			CL_EstablishConnection ("local");
-			Host_Reconnect_f ();
-			break;
-#else
-		case S_SAVE_FAILED: Host_Error ("%s: The game could not be saved properly!", caller);
-#endif
-		case S_OVERFLOW: Host_Error ("%s: %d: string buffer overflow!", caller, __LINE__);
-		case S_MISSING: Host_Error ("%s: ERROR: couldn't open savefile", caller);
-		case S_BAD_VERSION: Host_BadSaveVersion (file, s.version);
-		case S_TRUNCATED:
-			fclose (file);
-			Host_Error ("%s: ERROR: truncated savefile", caller);
-		case S_COPY_FAILED: Host_Error ("%s: The game could not be loaded properly!", caller);
-		case S_LOAD_LEVEL: s.answer = LoadGamestate (s.map, NULL, 2); break;
-		case S_DONE: return true;
-		default: return false;
-		}
-	}
-}
-
-#ifndef SERVERONLY
-qboolean Host_SaveGameToName (const char *name, qboolean quiet)
-{
-	return Host_RunSlot (SLOT_NAMED, name, quiet);
-}
-#endif
-void Host_Savegame_f (void) { Host_RunSlot (SLOT_SAVE, NULL, false); }
-void Host_Loadgame_f (void) { Host_RunSlot (SLOT_LOAD, NULL, false); }
-void Host_DeleteSave_f (void) { Host_RunSlot (SLOT_DELETE, NULL, false); }
 
 #endif /* HX2_HOST_SAVE_H */

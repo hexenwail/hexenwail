@@ -7,7 +7,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // Each command, nested hub restore and worker commit has its own stack cursor.
-// The C host handles frame-aborting callbacks outside the Rust cursor.
+// The listen host catches frame aborts beneath checked Rust operations.
 // The worker borrows only its immutable snapshot, never live server state.
 
 use core::ffi::{c_char, c_int, c_void, CStr};
@@ -610,17 +610,38 @@ mod stream {
         s.action
     }
 
-    // Run server-owned transitions here. Return to the host for operations
-    // that can abort a frame, including map loads and client reconnection.
-    #[cfg(not(test))]
-    #[cfg(feature = "sv_main_inv")]
-    #[no_mangle]
-    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, stream: *mut *mut c_void,
-        dir: *mut Path, path: *mut Path, data: *mut Snapshot) -> Action {
+    #[cfg(all(not(test), feature = "sv_main_inv"))]
+    mod commands {
+        use super::*;
+        use crate::vm_callback::VmResult;
+
+        crate::vm_export!(Host_Savegame_f, Host_TrySavegame, save());
+        crate::vm_export!(Host_Loadgame_f, Host_TryLoadgame, load());
+        crate::vm_export!(Host_DeleteSave_f, Host_TryDeleteSave, delete());
+        #[cfg(not(feature = "h2ded_target"))]
+        crate::vm_export!(Host_SaveGameToName, Host_TrySaveGameToName,
+            named(name: *const c_char, quiet: c_int) -> c_int);
+
+        unsafe fn save() -> VmResult<()> { run_slot(Kind::Save, ptr::null(), 0).map(drop) }
+        unsafe fn load() -> VmResult<()> { run_slot(Kind::Load, ptr::null(), 0).map(drop) }
+        unsafe fn delete() -> VmResult<()> { run_slot(Kind::Delete, ptr::null(), 0).map(drop) }
+        #[cfg(not(feature = "h2ded_target"))]
+        unsafe fn named(name: *const c_char, quiet: c_int) -> VmResult<c_int> {
+            run_slot(Kind::Named, name, quiet)
+        }
+    }
+
+    // The slot cursor and all scratch storage stay on this stack, including
+    // across nested GIP operations. Checked callbacks unwind before Host_Error.
+    #[cfg(all(not(test), feature = "sv_main_inv"))]
+    unsafe fn run_slot(kind: Kind, name: *const c_char, quiet: c_int) -> crate::vm_callback::VmResult<c_int> {
+        use crate::host_reentry::{load_level, save_level};
+        #[cfg(not(feature = "h2ded_target"))]
+        use crate::client_static::{cls, dedicated};
         use crate::server_client_h2::{current_skill, sv, sv_globals, svs, PRINT_NORMAL};
         use crate::sv_settings_h2::{info_mask, info_mask2};
         #[cfg(feature = "cmd")]
-        use crate::cmd::{Cmd_Argc, Cmd_Argv};
+        use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
         #[cfg(feature = "cvar")]
         use crate::cvar::{Cvar_Set, Cvar_SetValue};
         use crate::fs_bases::MAKEPATH_USERDIR;
@@ -637,12 +658,25 @@ mod stream {
             fn Host_IsSaving() -> c_int;
             fn Host_WaitForSaveThread();
         }
+        #[cfg(all(feature = "strlcpy", not(feature = "h2ded_target")))]
+        use crate::strlcpy::q_strlcpy;
         #[cfg(not(feature = "h2ded_target"))]
         extern "C" {
+            fn Host_ClientIntermission() -> c_int;
+            fn CL_Disconnect();
+            #[cfg(not(feature = "engine_storage"))]
+            fn CL_EstablishConnection(name: *const c_char);
+            #[cfg(not(feature = "engine_storage"))]
+            fn Host_Reconnect_f();
+            #[cfg(not(feature = "strlcpy"))]
+            fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
             fn Key_SetDest(dest: c_int);
             fn SB_SetSelectedArtifact(id: c_int);
         }
         extern "C" {
+            #[cfg(not(feature = "cmd"))]
+            static mut cmd_source: c_int;
+            fn q_snprintf(buf: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
             fn EDICT_NUM(index: c_int) -> *mut u8;
             fn CON_Printf(flags: u32, fmt: *const c_char, ...);
             #[cfg(not(feature = "cmd"))]
@@ -660,12 +694,28 @@ mod stream {
             #[cfg(not(feature = "cvar"))]
             fn Cvar_SetValue(name: *const c_char, value: f32);
         }
-        if matches!((*slot).action, Action::Begin) {
-            (*slot).limit = svs.maxclients;
-        }
+        #[cfg(not(feature = "cmd"))]
+        const SRC_COMMAND: i32 = 1;
+        let mut s: Slot = core::mem::zeroed();
+        s.kind = kind;
+        s.name = name;
+        s.quiet = quiet;
+        s.client = i32::from(!cfg!(feature = "h2ded_target"));
+        s.answer = i32::from(cmd_source == SRC_COMMAND);
+        s.limit = svs.maxclients;
+        #[cfg(not(feature = "h2ded_target"))]
+        { s.number = Host_ClientIntermission(); }
+        let caller = match kind {
+            Kind::Load => c"Host_Loadgame_f",
+            _ if s.client != 0 => c"Host_SaveGameToName",
+            _ => c"Host_Savegame_f",
+        };
+        let mut dir: Path = [0; PATH_MAX];
+        let mut path: Path = [0; PATH_MAX];
+        let mut data: Snapshot = core::mem::zeroed();
+        let mut stream = ptr::null_mut();
         loop {
-            let action = slot_step_raw(slot, *stream);
-            let s = &mut *slot;
+            let action = slot_step_raw(&mut s, stream);
             match action {
                 Action::Command => {
                     s.answer = Cmd_Argc();
@@ -692,7 +742,7 @@ mod stream {
                 Action::Console => Key_SetDest(1),
                 #[cfg(not(feature = "h2ded_target"))]
                 Action::Artifact => SB_SetSelectedArtifact(s.number),
-                Action::Snapshot => snapshot(data),
+                Action::Snapshot => snapshot(&mut data),
                 #[cfg(not(any(feature = "h2ded_target", target_arch = "wasm32")))]
                 Action::Saving => s.answer = Host_IsSaving(),
                 #[cfg(not(any(feature = "h2ded_target", target_arch = "wasm32")))]
@@ -701,24 +751,19 @@ mod stream {
                     Host_WaitForSaveThread();
                 }
                 Action::LongPath => {
-                    let caller = match s.kind {
-                        Kind::Load => c"Host_Loadgame_f",
-                        _ if s.client != 0 => c"Host_SaveGameToName",
-                        _ => c"Host_Savegame_f",
-                    };
                     CON_Printf(PRINT_NORMAL, c"%s: save directory name too long\n".as_ptr(), caller.as_ptr());
                 }
                 Action::MkdirFailed => CON_Printf(PRINT_NORMAL, c"Unable to create save directory\n".as_ptr()),
-                Action::Announce => CON_Printf(PRINT_NORMAL, c"Saving game to %s...\n".as_ptr(), dir.cast::<c_char>()),
-                Action::Loading => CON_Printf(PRINT_NORMAL, c"Loading game from %s...\n".as_ptr(), dir.cast::<c_char>()),
-                Action::CannotWrite => CON_Printf(PRINT_NORMAL, c"Host_Savegame_f: Unable to open %s for writing!\n".as_ptr(), path.cast::<c_char>()),
+                Action::Announce => CON_Printf(PRINT_NORMAL, c"Saving game to %s...\n".as_ptr(), dir.as_ptr()),
+                Action::Loading => CON_Printf(PRINT_NORMAL, c"Loading game from %s...\n".as_ptr(), dir.as_ptr()),
+                Action::CannotWrite => CON_Printf(PRINT_NORMAL, c"Host_Savegame_f: Unable to open %s for writing!\n".as_ptr(), path.as_ptr()),
                 Action::Directory => {
-                    FS_MakePath_BUF(MAKEPATH_USERDIR, &mut s.answer, dir.cast(), PATH_MAX, s.name);
+                    FS_MakePath_BUF(MAKEPATH_USERDIR, &mut s.answer, dir.as_mut_ptr(), PATH_MAX, s.name);
                     if s.answer == 0 && s.client != 0 && matches!(s.kind, Kind::Save | Kind::Named) {
                         // A worker must never purge a truncated slot name. Capture both
                         // paths before creating the directory or submitting the job.
-                        let sd = &mut *data;
-                        let dest = CStr::from_ptr(dir.cast()).to_bytes_with_nul();
+                        let sd = &mut data;
+                        let dest = CStr::from_ptr(dir.as_ptr()).to_bytes_with_nul();
                         let user = CStr::from_ptr(FS_GetUserdir()).to_bytes_with_nul();
                         if dest.len() > sd.destination.len() || user.len() > sd.userdir.len() {
                             s.answer = 1;
@@ -728,28 +773,28 @@ mod stream {
                         }
                     }
                 }
-                Action::Mkdir => s.answer = Sys_mkdir(dir.cast(), 0),
+                Action::Mkdir => s.answer = Sys_mkdir(dir.as_ptr(), 0),
                 Action::UnlinkClients => {
                     let mut error = 0;
-                    FS_MakePath_BUF(MAKEPATH_USERDIR, &mut error, path.cast(), PATH_MAX, c"clients.gip".as_ptr());
-                    if error == 0 { Sys_unlink(path.cast()); }
+                    FS_MakePath_BUF(MAKEPATH_USERDIR, &mut error, path.as_mut_ptr(), PATH_MAX, c"clients.gip".as_ptr());
+                    if error == 0 { Sys_unlink(path.as_ptr()); }
                 }
                 #[cfg(not(feature = "h2ded_target"))]
-                Action::Submit => submit_save(data),
-                Action::RemoveSlot => Host_DeleteSave(dir.cast()),
-                Action::CleanSlot => Host_RemoveGIPFiles(dir.cast()),
-                Action::CopyIn => s.answer = copy_gips(dir.cast(), FS_GetUserdir()),
-                Action::CopyOut => s.answer = copy_gips(FS_GetUserdir(), dir.cast()),
+                Action::Submit => submit_save(&data),
+                Action::RemoveSlot => Host_DeleteSave(dir.as_ptr()),
+                Action::CleanSlot => Host_RemoveGIPFiles(dir.as_ptr()),
+                Action::CopyIn => s.answer = copy_gips(dir.as_ptr(), FS_GetUserdir()),
+                Action::CopyOut => s.answer = copy_gips(FS_GetUserdir(), dir.as_ptr()),
                 Action::InfoPath => {
-                    s.answer = (!join(&mut *path, &[CStr::from_ptr(dir.cast()).to_bytes(), b"/info.dat"])) as i32;
+                    s.answer = (!join(&mut path, &[CStr::from_ptr(dir.as_ptr()).to_bytes(), b"/info.dat"])) as i32;
                 }
                 Action::OpenRead | Action::OpenWrite => {
                     let mode = if matches!(action, Action::OpenRead) { c"r" } else { c"w" };
-                    *stream = Sys_fopen(path.cast(), mode.as_ptr());
-                    s.answer = (!(*stream).is_null()) as i32;
+                    stream = Sys_fopen(path.as_ptr(), mode.as_ptr());
+                    s.answer = (!stream.is_null()) as i32;
                 }
-                Action::Write => s.answer = finish_info(&mut *stream, data, s.client),
-                Action::Close => { fclose(*stream); *stream = ptr::null_mut(); }
+                Action::Write => s.answer = finish_info(&mut stream, &data, s.client),
+                Action::Close => { fclose(stream); stream = ptr::null_mut(); }
                 Action::GetName => {
                     s.name = Cmd_Argv(1);
                     s.limit = svs.maxclients;
@@ -787,7 +832,55 @@ mod stream {
                     sv.loadgame = 1;
                     sv.paused = 1;
                 }
-                _ => return action,
+                Action::SaveLevel => s.answer = i32::from(!save_level(0)?),
+                Action::LoadLevel => s.answer = i32::from(!load_level(s.map.as_ptr(), ptr::null(), 2)?),
+                #[cfg(not(feature = "h2ded_target"))]
+                Action::Remember => {
+                    let slot = if kind == Kind::Load { Cmd_Argv(1) } else { s.name };
+                    q_strlcpy((&raw mut sv.map.lastsave).cast(), slot, PATH_MAX);
+                    s.answer = i32::from(!dedicated());
+                }
+                #[cfg(not(feature = "h2ded_target"))]
+                Action::Disconnect => {
+                    cls.demonum = -1;
+                    crate::vm_callback::invoke(CL_Disconnect)?;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Host_WaitForSaveThread();
+                }
+                #[cfg(not(feature = "h2ded_target"))]
+                Action::Connect => {
+                    #[cfg(feature = "engine_storage")]
+                    crate::host_client_commands::connect_local()?;
+                    #[cfg(not(feature = "engine_storage"))]
+                    {
+                        CL_EstablishConnection(c"local".as_ptr());
+                        Host_Reconnect_f();
+                    }
+                }
+                Action::Done => return Ok(1),
+                Action::Failed => return Ok(0),
+                Action::SaveFailed | Action::Overflow | Action::Missing | Action::BadVersion
+                | Action::Truncated | Action::CopyFailed => {
+                    let mut message = [0; 128];
+                    if matches!(action, Action::BadVersion | Action::Truncated) { fclose(stream); }
+                    let fmt = match action {
+                        Action::SaveFailed => c"%s: The game could not be saved properly!",
+                        Action::Overflow => c"%s: %d: string buffer overflow!",
+                        Action::Missing => c"%s: ERROR: couldn't open savefile",
+                        Action::BadVersion => c"Savegame is version %i, not %i",
+                        Action::Truncated => c"%s: ERROR: truncated savefile",
+                        Action::CopyFailed => c"%s: The game could not be loaded properly!",
+                        _ => unreachable!(),
+                    };
+                    if matches!(action, Action::BadVersion) {
+                        q_snprintf(message.as_mut_ptr(), message.len(), fmt.as_ptr(), s.version, VERSION);
+                    } else {
+                        q_snprintf(message.as_mut_ptr(), message.len(), fmt.as_ptr(), caller.as_ptr(), line!() as i32);
+                    }
+                    crate::vm_callback::host_error(message.as_ptr())?;
+                    unreachable!();
+                }
+                _ => unreachable!(),
             }
         }
     }

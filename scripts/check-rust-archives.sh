@@ -175,7 +175,8 @@ for target in hexenwail h2ded hwsv; do
                 check_count "$file" "$sym" "$wad"
             done
             check_count "$file" Host_SnapshotSave 0
-            for sym in Host_SaveStep Host_GIPStep Host_SavegameComment Host_ReadSaveTitle; do
+            check_count "$file" Host_SaveStep 0
+            for sym in Host_GIPStep Host_SavegameComment Host_ReadSaveTitle; do
                 check_count "$file" "$sym" "$h2"
             done
             check_count "$file" Host_PlanTicks "$h2"
@@ -265,6 +266,9 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" Host_TryReenterClients 1
         check_count "$archive" Host_TryShutdownServer 1
         check_count "$archive" Host_TryQuit 1
+        for sym in Host_TrySavegame Host_TryLoadgame Host_TryDeleteSave Host_TrySaveGameToName; do
+            check_count "$archive" "$sym" 1
+        done
         check_count "$archive" Host_TryReconnect 1
         check_count "$archive" CL_TryNextDemo 1
         check_count "$archive" cl_confirmquit 1
@@ -276,6 +280,9 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" SV_TryReserveSignonSpace 1
     else
         check_count "$archive" SV_StartSound 1
+        for sym in Host_Savegame_f Host_Loadgame_f Host_DeleteSave_f; do
+            check_count "$archive" "$sym" "$h2"
+        done
         check_count "$archive" Host_ClearMemory "$h2"
         check_count "$archive" Host_ReenterClients "$h2"
         check_count "$archive" Host_ShutdownServer "$h2"

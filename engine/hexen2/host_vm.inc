@@ -123,6 +123,11 @@ int Host_TryFrameName (qmodel_t *model, int frame, const char **name)
 
 HOST_VOID (Cbuf_Execute, Cbuf_TryExecute, (void), ())
 HOST_VOID (Host_Quit_f, Host_TryQuit, (void), ())
+HOST_VOID (Host_Savegame_f, Host_TrySavegame, (void), ())
+HOST_VOID (Host_Loadgame_f, Host_TryLoadgame, (void), ())
+HOST_VOID (Host_DeleteSave_f, Host_TryDeleteSave, (void), ())
+HOST_RESULT (qboolean, Host_SaveGameToName, Host_TrySaveGameToName,
+	(const char *name, qboolean quiet), (const char *, qboolean, qboolean *), (name, quiet, &result))
 HOST_VOID (Host_Reconnect_f, Host_TryReconnect, (void), ())
 HOST_VOID (CL_NextDemo, CL_TryNextDemo, (void), ())
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())

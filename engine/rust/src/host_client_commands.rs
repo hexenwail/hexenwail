@@ -39,6 +39,11 @@ extern "C" {
 
 crate::vm_export!(Host_Reconnect_f, Host_TryReconnect, reconnect());
 
+pub(crate) unsafe fn connect_local() -> VmResult<()> {
+    status(Host_TryConnect(c"local".as_ptr()))?;
+    reconnect()
+}
+
 unsafe fn reconnect() -> VmResult<()> {
     R_ClearParticles();
     if crate::quakefs::oem.integer != 0 && Host_ClientIntermission() == 9 {

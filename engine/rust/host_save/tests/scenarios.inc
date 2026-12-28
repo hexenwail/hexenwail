@@ -205,7 +205,9 @@ void PR_ExecuteProgram(func_t fn, const char *name)
 }
 #ifndef SERVERONLY
 client_state_t cl;
+#ifndef CHECK_TITLE
 client_static_t cls;
+#endif
 cvar_t cl_playerclass;
 void ED_ResetDroppedFields(void) { puts("reset dropped"); }
 int ED_DroppedFields(void) { return dropped; }
