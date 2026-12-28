@@ -109,6 +109,16 @@ pub(crate) static mut cl_numvisedicts: i32 = 0;
 #[no_mangle]
 pub(crate) static mut cl_visedicts: [*mut RenderEntity; 16384] = [core::ptr::null_mut(); 16384];
 
+#[repr(C)]
+pub(crate) struct Score {
+    name: [c_char; 32],
+    enter_time: f32,
+    frags: i32,
+    colors: i32,
+    translations: [u8; 64 * 256],
+    player_class: f32,
+}
+
 // client_state_t is reset on signon; client_static_t survives it. Keep the
 // reference frames embedded so the parser and demo snapshots share storage.
 #[repr(C)]
@@ -127,8 +137,8 @@ pub(crate) struct ClientState {
     pub shifts: [[i32; 4]; 5],
     previous_shifts: [[i32; 4]; 5],
     puzzles: [[c_char; 10]; 8],
-    demo_angles: [Vec3; 2],
-    view_angles: Vec3,
+    pub demo_angles: [Vec3; 2],
+    pub view_angles: Vec3,
     forced_angles: Vec3,
     forced_time: f64,
     msg_velocity: [Vec3; 2],
@@ -155,15 +165,15 @@ pub(crate) struct ClientState {
     lasting_time: i32,
     intermission_next: i32,
     quake_finale: i32,
-    msg_time: [f64; 2],
+    pub msg_time: [f64; 2],
     pub time: f64,
-    old_time: f64,
+    pub old_time: f64,
     lerp_fraction: f64,
     pending: UserCommand,
     analog: UserCommand,
     zoom: f32,
     zoom_direction: f32,
-    last_received: f32,
+    pub last_received: f32,
     models: [*mut u8; MAX_MODELS],
     sounds: [*mut u8; MAX_SOUNDS],
     inventory: [Page; INVENTORY_PAGES as usize],
@@ -175,11 +185,11 @@ pub(crate) struct ClientState {
     map_name: [c_char; 40],
     level_name: [c_char; 40],
     view_entity: i32,
-    max_clients: i32,
+    pub max_clients: i32,
     game_type: i32,
     world: *mut u8,
     free_efrags: *mut Efrag,
-    num_entities: i32,
+    pub num_entities: i32,
     pub num_statics: i32,
     view_model: RenderEntity,
     effects: [Effect; 256],
@@ -194,9 +204,9 @@ pub(crate) struct ClientState {
     current_sequence: u8,
     last_sequence: u8,
     need_build: u8,
-    scores: *mut u8,
+    pub scores: *mut Score,
     light_level: i32,
-    frames: [Frame; 3],
+    pub frames: [Frame; 3],
     removals: [i16; MAX_CLIENT_STATES],
     num_removals: i16,
     objectives: [u32; 2],

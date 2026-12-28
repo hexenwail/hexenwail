@@ -1,14 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Hexen II demo target layout and host abort boundary.
+ * Demo and render-frame exits for the listen host.
  * Copyright (C) 1996-1997  Id Software, Inc.
  * Copyright (C) 1997-1998  Raven Software Corp.
  * Copyright (C) 2026 Hexenwail contributors.
  *
  * Only C can propagate a recorded host failure after Rust returns.
  */
-#include "quakedef.h"
-#include <stddef.h>
-
 _Static_assert(MAX_MSGLEN == 32768 && SIGNONS == 4 && ca_connected == 2 && ca_disconnected == 1 && svc_nop == 1,
                "demo state constants");
 _Static_assert(key_game == 0 && K_LEFTARROW == 130 && K_RIGHTARROW == 131 &&
@@ -19,35 +16,6 @@ _Static_assert(CMD_LINE_SIZE == 1024 && src_command == 1, "demo commands");
 extern demo_outcome_t Demo_Poll(void);
 extern demo_outcome_t Demo_Seek(void);
 extern int Demo_StopPlayback(void);
-
-typedef struct { int *count; entity_state2_t *states; } demo_frame_t;
-#define DEMO_FRAME(i) { &cl.frames[i].count, cl.frames[i].states }
-#define DEMO_TAIL (offsetof(client_state_t, frames) + sizeof(cl.frames))
-const struct {
-	double *time, *oldtime;
-	const double *mtime;
-	const vec3_t *angles;
-	vec3_t (*views)[2];
-	demo_region_t prefix, tail, styles, lights;
-	demo_frame_t frames[3];
-	size_t state_size;
-	scoreboard_t **scores;
-	int *maxclients;
-	size_t score_size;
-	entity_t *entities;
-	int *num_entities;
-	size_t entity_size;
-	float *last_received;
-} Demo_Fields = {
-	&cl.time, &cl.oldtime, cl.mtime, &cl.viewangles, &cl.mviewangles,
-	{ &cl, offsetof(client_state_t, frames) }, { (byte *)&cl + DEMO_TAIL, sizeof(cl) - DEMO_TAIL },
-	{ cl_lightstyle, sizeof(cl_lightstyle) }, { cl_dlights, sizeof(cl_dlights) },
-	{ DEMO_FRAME(0), DEMO_FRAME(1), DEMO_FRAME(2) }, sizeof(entity_state2_t),
-	&cl.scores, &cl.maxclients, sizeof(scoreboard_t), cl_entities, &cl.num_entities, sizeof(entity_t),
-	&cl.last_received_message
-};
-#undef DEMO_FRAME
-#undef DEMO_TAIL
 
 /* The caller can unwind a host frame or terminate only after Rust returns. */
 int Demo_Finish(demo_outcome_t out)
