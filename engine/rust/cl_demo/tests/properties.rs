@@ -51,7 +51,7 @@ fn wire_bits_and_short_angles() {
         let len = (seed & 0xffff) as i32;
         let mut buf = [0xa5; 32];
         let start = i % 8 + 1;
-        unsafe { Demo_WriteHeader(buf.as_mut_ptr().add(start), len, &angles) };
+        unsafe { write_header(buf.as_mut_ptr().add(start), len, &angles) };
         assert_eq!(angles.map(f32::to_bits), bits);
         let mut expected = [0xa5; 32];
         for (word, value) in [len as u32, bits[0], bits[1], bits[2]].into_iter().enumerate() {

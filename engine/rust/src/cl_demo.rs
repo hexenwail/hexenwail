@@ -5,12 +5,13 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // A demo wraps packets, not service commands: all H2 dialects go to the
-// ordinary parser, including during a silent seek. C still handles I/O,
-// the renderer-dependent map snapshot, allocation and escaping calls. Each
+// ordinary parser, including during a silent seek. C supplies the renderer-
+// dependent snapshot layout and dispatches escaping calls. Each
 // operation has its own stack-local continuation. In particular, disconnect,
 // map and message parsing can re-enter the demo API or leave by longjmp;
 // never borrow a client field, command token or key across those calls.
 
+use crate::quakefs::{FS_fclose, FS_fgetc, FS_fread, FS_ftell};
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 use core::mem::MaybeUninit;
@@ -30,6 +31,13 @@ extern "C" {
     static mut snd_mute_starts: c_int;
     static mut host_framecount: c_int;
     static mut realtime: f64;
+    fn fwrite(data: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
+    fn fflush(file: *mut c_void) -> c_int;
+    fn fclose(file: *mut c_void) -> c_int;
+    fn fprintf(file: *mut c_void, fmt: *const c_char, ...) -> c_int;
+    fn Sys_Error(fmt: *const c_char, ...) -> !;
+    static Demo_MTime: *const f64;
+    fn DemoSnapshot(save: *mut Buffer, cursor: *mut *const u8);
 }
 
 #[no_mangle]
@@ -171,7 +179,7 @@ impl Message {
 #[no_mangle]
 pub unsafe extern "C" fn Demo_Message(
     m: *mut Message, clock: *mut Clock, net: *mut SizeBufC, views: *mut [[f32; 3]; 2],
-    recording: c_int, limit: c_int,
+    limit: c_int,
 ) -> Packet {
     let m = &mut *m;
     let net = &mut *net;
@@ -180,23 +188,52 @@ pub unsafe extern "C" fn Demo_Message(
     } else {
         0
     };
-    if matches!(m.action, Packet::Body) && m.result == 1 {
-        MESSAGES = MESSAGES.wrapping_add(1);
+    let clock = &mut *clock;
+    let file = &raw mut cls.demofh;
+    loop {
+        m.action = m.next(clock, net, &mut *views, first, cls.demorecording != 0, limit);
+        match m.action {
+            Packet::Length => {
+                cls.td_lastframe = clock.last_frame;
+                cls.td_starttime = clock.start_time;
+                m.result = FS_fread((&raw mut net.cursize).cast(), 4, 1, file) as c_int;
+            }
+            Packet::Angle => {
+                FS_fread((&raw mut m.word).cast(), 4, 1, file);
+            }
+            Packet::Body => {
+                m.result = FS_fread(net.data.cast(), net.cursize as usize, 1, file) as c_int;
+                if m.result == 1 { MESSAGES = MESSAGES.wrapping_add(1); }
+            }
+            Packet::Eof => {
+                m.count = MESSAGES;
+                return m.action;
+            }
+            _ => return m.action,
+        }
     }
-    m.action = m.next(&mut *clock, net, &mut *views, first, recording != 0, limit);
-    if matches!(m.action, Packet::Eof) {
-        m.count = MESSAGES;
-    }
-    m.action
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn Demo_WriteHeader(out: *mut u8, len: c_int, angles: *const [f32; 3]) {
+unsafe fn write_header(out: *mut u8, len: c_int, angles: *const [f32; 3]) {
     let words = out.cast::<[u8; 4]>();
     words.write(len.to_le_bytes());
     for (i, angle) in (*angles).iter().enumerate() {
         words.add(i + 1).write(angle.to_le_bytes());
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Demo_Write(net: *const SizeBufC, angles: *const [f32; 3]) {
+    let mut header = MaybeUninit::<[u8; 16]>::uninit();
+    write_header(header.as_mut_ptr().cast(), (*net).cursize, angles);
+    fwrite(header.as_ptr().cast(), 16, 1, cls.demofile);
+    fwrite((*net).data.cast(), (*net).cursize as usize, 1, cls.demofile);
+    fflush(cls.demofile);
+}
+
+unsafe fn close_playback() {
+    FS_fclose(&raw mut cls.demofh);
+    cls.demofh = core::mem::zeroed();
 }
 
 // -------------------------------------------------------------------------
@@ -214,18 +251,29 @@ pub struct Buffer {
 }
 
 extern "C" {
-    // Non-throwing allocator boundary; failure is reported after returning to C.
-    fn Demo_Reserve(buf: *mut Buffer, need: usize) -> c_int;
+    fn realloc(data: *mut c_void, size: usize) -> *mut c_void;
     fn free(data: *mut c_void);
 }
 
 impl Buffer {
     const EMPTY: Self = Self { data: ptr::null_mut(), size: 0, cap: 0 };
 
+    // All three buffers (snapshot, compressed key, decode scratch) grow
+    // geometrically. On failure the original allocation is still owned.
+    fn reserve(&mut self, need: usize) -> Result<(), usize> {
+        if need <= self.cap { return Ok(()); }
+        let cap = need.max(65536).checked_next_power_of_two().ok_or(need)?;
+        let data = unsafe { realloc(self.data.cast(), cap) };
+        if data.is_null() { return Err(cap); }
+        self.data = data.cast();
+        self.cap = cap;
+        Ok(())
+    }
+
     fn append(&mut self, zeros: usize, literal: &[u8]) -> bool {
-        let end = self.size + 8 + literal.len();
+        let end = self.size.saturating_add(8).saturating_add(literal.len());
         unsafe {
-            if end > self.cap && Demo_Reserve(self, end) == 0 {
+            if self.reserve(end).is_err() {
                 return false;
             }
             let out = self.data.add(self.size);
@@ -341,7 +389,7 @@ impl History {
         cmd.offset = key.offset;
         cmd.raw_size = key.raw_size;
         let decoded = unsafe {
-            if self.scratch.cap < key.raw_size && Demo_Reserve(&mut self.scratch, key.raw_size) == 0 {
+            if self.scratch.reserve(key.raw_size).is_err() {
                 return Action::NoMemory;
             }
             cmd.raw = self.scratch.data;
@@ -364,29 +412,39 @@ pub unsafe extern "C" fn CL_DemoKeys_Clear() {
     (*(&raw mut HISTORY)).clear();
 }
 
-/// Null input asks whether to serialize at all (before touching cl.frames).
 #[no_mangle]
-pub unsafe extern "C" fn Demo_Keyframe(
-    clock: *const Clock, seeking: c_int, raw: *const Buffer, offset: c_long,
-) -> c_int {
+pub unsafe extern "C" fn CL_DemoKeyframe() {
     let h = &mut *(&raw mut HISTORY);
-    let c = &*clock;
-    if raw.is_null() {
-        if c.playback == 0 || c.timedemo != 0 || c.signon != SIGNONS || (c.speed <= 0.0 && seeking == 0)
-            || (h.count != 0 && c.mtime < h.keys[h.count - 1].time + h.interval)
-        {
-            return 0;
-        }
-        return 1;
+    let mtime = *Demo_MTime;
+    if cls.demoplayback == 0 || cls.timedemo != 0 || cls.signon != SIGNONS
+        || (cls.demospeed <= 0.0 && cls.demoseeking == 0)
+        || (h.count != 0 && mtime < h.keys[h.count - 1].time + h.interval)
+    {
+        return;
     }
-    let raw = &*raw;
+    // Capture and restore never overlap. Reuse the decoder allocation
+    // instead of allocating and freeing an entire world image per key.
+    h.scratch.size = 0;
+    DemoSnapshot(&raw mut h.scratch, ptr::null_mut());
+    let raw_size = h.scratch.size;
     let mut packed = Buffer::EMPTY;
-    if !packed.encode(slice::from_raw_parts(raw.data, raw.size)) {
+    if !packed.encode(slice::from_raw_parts(h.scratch.data, raw_size)) {
         free(packed.data.cast());
-        return 0;
+        Sys_Error(c"DemoKey_Encode: out of memory".as_ptr());
     }
-    h.push(Key { time: c.mtime, offset, packed, raw_size: raw.size });
-    1
+    h.push(Key { time: mtime, offset: FS_ftell(&raw mut cls.demofh), packed, raw_size });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn DemoState_Put(buf: *mut Buffer, src: *const u8, len: usize) {
+    if len == 0 { return; }
+    let buf = &mut *buf;
+    let end = buf.size.saturating_add(len);
+    if let Err(cap) = buf.reserve(end) {
+        Sys_Error(c"DemoState_Put: out of memory (%lu bytes)".as_ptr(), cap as core::ffi::c_ulong);
+    }
+    ptr::copy_nonoverlapping(src, buf.data.add(buf.size), len);
+    buf.size = end;
 }
 
 #[no_mangle]
@@ -417,10 +475,10 @@ struct State {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Action {
     Stop, Record, Play, Timed, StopPlayback, Seek, Rewind,
-    StopRecording, DisconnectPacket, CloseRecording, RecordArgs, RecordPath,
-    Map, Create, WriteTrack, PlayArgs, Disconnect, Open, ReadTrack, BadTrack,
+    StopRecording, DisconnectPacket, RecordArgs, RecordPath,
+    Map, Create, PlayArgs, Disconnect, Open, BadTrack,
     Label, LongPath, StartHook, Game, StartedTimed, Stopping, Menu, LeaveGame,
-    Close, EndHook, Finish, Report, SeekArgs, ShowTime, Restore, Read, Parse,
+    EndHook, Finish, Report, SeekArgs, ShowTime, Restore, Read, Parse,
     Capture, Particles, Print, NoMemory, Corrupt, ShortDecode, Done,
 }
 
@@ -434,8 +492,6 @@ pub struct Command {
     timed: c_int,
     backward: c_int,
     portals: c_int,
-    sign: c_int,
-    digits: c_int,
     frames: c_int,
     elapsed: f32,
     fps: f32,
@@ -482,31 +538,30 @@ impl Command {
         self.replay(s)
     }
 
-    fn read_track(&mut self, s: &mut State) -> Action {
-        // fscanf("%i\n") consumes whitespace from the packet length. Only
-        // accept the legacy optional minus, decimal digits and a single LF.
-        match self.result {
-            45 if self.sign == 0 => self.sign = -1,
-            48..=57 => {
-                if self.sign == 0 { self.sign = 1; }
-                s.track = s.track.wrapping_mul(10).wrapping_add(self.result - 48);
-                self.digits = 1;
-            }
-            ch => {
-                if self.sign < 0 { s.track = s.track.wrapping_neg(); }
-                if self.digits == 0 || ch != 10 {
-                    s.number = -1;
-                    return Action::BadTrack;
-                }
-                s.clock.playback = 1;
-                s.connection = CONNECTED;
-                s.paused = 0;
-                s.clock.speed = 1.0;
-                if s.base == 0.0 { s.base = 1.0; }
-                return Action::Label;
-            }
+    unsafe fn read_track(s: &mut State) -> Action {
+        // Do not consume whitespace from the following packet length.
+        let file = &raw mut cls.demofh;
+        let mut ch = FS_fgetc(file);
+        let negative = ch == 45;
+        if negative { ch = FS_fgetc(file); }
+        let digits = (48..=57).contains(&ch);
+        s.track = 0;
+        while (48..=57).contains(&ch) {
+            s.track = s.track.wrapping_mul(10).wrapping_add(ch - 48);
+            ch = FS_fgetc(file);
         }
-        Action::ReadTrack
+        if negative { s.track = s.track.wrapping_neg(); }
+        if !digits || ch != 10 {
+            s.number = -1;
+            close_playback();
+            return Action::BadTrack;
+        }
+        s.clock.playback = 1;
+        s.connection = CONNECTED;
+        s.paused = 0;
+        s.clock.speed = 1.0;
+        if s.base == 0.0 { s.base = 1.0; }
+        Action::Label
     }
 
     fn next(&mut self, s: &mut State, history: &mut History) -> Action {
@@ -518,8 +573,11 @@ impl Command {
                 s.intro = 0;
                 DisconnectPacket
             }
-            DisconnectPacket => CloseRecording,
-            CloseRecording => {
+            DisconnectPacket => {
+                unsafe {
+                    fclose(cls.demofile);
+                    cls.demofile = ptr::null_mut();
+                }
                 s.recording = 0;
                 self.print(c"Completed demo\n")
             }
@@ -545,9 +603,7 @@ impl Command {
             Create if self.result == 0 => Done,
             Create => {
                 s.track = self.track;
-                WriteTrack
-            }
-            WriteTrack => {
+                unsafe { fprintf(cls.demofile, c"%i\n".as_ptr(), s.track); }
                 s.recording = 1;
                 Done
             }
@@ -578,11 +634,7 @@ impl Command {
                 s.number = -1;
                 Done
             }
-            Open => {
-                s.track = 0;
-                ReadTrack
-            }
-            ReadTrack => self.read_track(s),
+            Open => unsafe { Self::read_track(s) },
             Label => unsafe {
                 let label = CStr::from_ptr(self.arg).to_bytes();
                 if label.len() >= self.label_size {
@@ -614,9 +666,7 @@ impl Command {
             Stopping => LeaveGame,
             Menu | LeaveGame => {
                 s.intro = 0;
-                Close
-            }
-            Close => {
+                unsafe { close_playback(); }
                 s.clock.playback = 0;
                 s.connection = DISCONNECTED;
                 s.clock.signon = 0;
