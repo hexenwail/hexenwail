@@ -117,13 +117,13 @@ fn relink_frames() {
                 };
                 let mut actor: Actor = unsafe { zeroed() };
                 let base = bodies.as_mut_ptr().cast();
-                assert_eq!(unsafe { h2_cl_relink(&frame, &mut actor, base, 2) }, 2);
+                assert_eq!(unsafe { next_actor(&frame, &mut actor, base, 2) }, 2);
                 assert_eq!(actor.old, old);
                 let e = &bodies[1];
                 assert_eq!(e.origin, [next() as f32, next() as f32, next() as f32]);
                 assert_eq!(e.angle, [next() as f32, next() as f32, 0.]);
                 assert_eq!(e.flags, next() as i32);
-                assert_eq!(unsafe { h2_cl_relink(&frame, &mut actor, base, 2) }, 0);
+                assert_eq!(unsafe { next_actor(&frame, &mut actor, base, 2) }, 0);
             } else if frames >= 72 {
                 // Changes made by the four trail callbacks before publication.
                 let alpha = i32::from(matches!(frames, 73 | 75));

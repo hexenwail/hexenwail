@@ -6,9 +6,8 @@
 // Hexen II cl_main.c, gl_model.c and model.c. The client and its listen
 // server share stable C model addresses. Never retain a reference over an
 // engine call: cache operations can relocate data, and a load or renderer
-// callback can exit the frame entirely. The C drivers execute each returned
-// action synchronously. Only libc math/random and the pure profile PRNG
-// run inside a step. The engine owns the pools; replays supply their own.
+// callback can exit the frame entirely. Yield to the C caller for loads and
+// abortable particle trails. The engine owns the pools; replays supply their own.
 
 use crate::brush_types::Style;
 use core::{ffi::{c_char, CStr}, ptr};
@@ -464,8 +463,7 @@ impl Entity<'_> {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_relink(
+unsafe fn next_actor(
     frame: &Frame, actor: &mut Actor, entities: *mut u8, count: i32,
 ) -> i32 {
     // Start after the world; skip sparse slots without crossing the ABI.
@@ -659,8 +657,7 @@ const TORCH: i32 = 1;
 const CAST: i32 = 128;
 const NO_LIGHT: i32 = 256;
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_visuals(
+unsafe fn visuals(
     frame: &Frame, actor: &mut Actor, base: *mut u8, applied: i32, quake: i32,
 ) -> i32 {
     let mut ent = frame.layout.slot(base, 0);
@@ -748,8 +745,7 @@ unsafe fn entity_lights(
 // Most actors need no renderer call between lighting and publication. Only
 // suspend for a real trail; its callback can consume random numbers, mutate
 // the entity, or abort the frame. No borrow crosses that callback.
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_submit(
+unsafe fn submit(
     frame: &Frame, actor: &mut Actor, base: *mut u8, pimp: i32, gs: &Glow, flags: i32,
 ) -> i32 {
     let mut ent = frame.layout.slot(base, 0);
@@ -790,11 +786,52 @@ unsafe fn trail_light(frame: &Frame, actor: &Actor, org: &Vec3) {
     }
 }
 
+// A nonzero cursor on entry is the entity whose trail just finished. The
+// renderer can change its position, visibility or even remove its model.
+#[cfg(feature = "cl_entities")]
 #[no_mangle]
-pub unsafe extern "C" fn h2_cl_publish(frame: &Frame, actor: &Actor, base: *mut u8) {
-    let mut ent = frame.layout.slot(base, 0);
-    trail_light(frame, actor, ent.origin());
-    publish(frame, actor.index, ent);
+pub unsafe extern "C" fn h2_cl_relink(
+    frame: &Frame, actor: &mut Actor, entities: *mut u8, count: *const i32, clients: *const i32,
+) -> i32 {
+    extern "C" {
+        fn R_RemoveEfrags(ent: *mut u8);
+        fn CL_Muzzle_Apply(ent: *mut u8, old: *mut Vec3) -> i32;
+        fn CL_QuakeLights(index: i32, clients: i32) -> i32;
+        fn R_DarkFieldParticles(ent: *mut u8);
+        fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const Glow) -> i32;
+        fn CL_AliasFlash(index: i32);
+        fn AngleVectors(angles: *const Vec3, forward: *mut Vec3, right: *mut Vec3, up: *mut Vec3);
+        fn R_GetEntityModelFlags(ent: *mut u8) -> i32;
+    }
+    if actor.index != 0 {
+        let mut ent = frame.layout.slot(entities, actor.index as usize);
+        trail_light(frame, actor, ent.origin());
+        publish(frame, actor.index, ent);
+    }
+    loop {
+        let action = next_actor(frame, actor, entities, *count);
+        if action == 0 { return -1; }
+        let mut ent = frame.layout.slot(entities, actor.index as usize);
+        if action == 1 {
+            R_RemoveEfrags(ent.base);
+            continue;
+        }
+        let applied = CL_Muzzle_Apply(ent.base, &raw mut actor.old);
+        let quake = applied != 0 && CL_QuakeLights(actor.index, *clients) != 0;
+        if visuals(frame, actor, ent.base, applied, quake as i32) == 0 { continue; }
+        if actor.darkfield != 0 { R_DarkFieldParticles(ent.base); }
+        let mut glow = ptr::null();
+        let pimp = R_GetPimpFlags(ent.base, &mut glow);
+        if actor.alias_flash != 0 && frame.renderer == 0 { CL_AliasFlash(actor.index); }
+        if actor.muzzle != 0 {
+            let mut right = [0.0; 3];
+            let mut up = [0.0; 3];
+            AngleVectors(ent.angle(), &raw mut actor.forward, &mut right, &mut up);
+        }
+        let flags = R_GetEntityModelFlags(ent.base);
+        let trail = submit(frame, actor, ent.base, pimp, &*glow, flags);
+        if trail >= 0 { return trail; }
+    }
 }
 
 unsafe fn publish(frame: &Frame, index: i32, mut ent: Entity<'_>) {
