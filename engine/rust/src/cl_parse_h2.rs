@@ -469,6 +469,21 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
         }
         (End, 1) => emit!(c"Ent: %i (%i bytes)", p.entities, p.bytes),
         (End, 2) => emit!(c"%3i:END OF MESSAGE\n", msg_readcount - 1),
+        (Print, _) => {
+            // Do not pass unbounded server text through the formatting buffer.
+            if Host_TryPacketPrint(p.s) != 0 { return Err(()); }
+        }
+        (FullStatics, _) => emit!(c"Too many static entities\n"),
+        (WrongProtocol, _) => emit!(c"Server returned version %i, not %i, %i, %i or %i\n",
+            cl_protocol, RAVEN_112, 20i32, UH2, HEXENWAIL),
+        (BadClients, _) => emit!(c"Bad maxclients (%d) from server\n", *F.maxclients),
+        (Title, _) => {
+            emit!(c"\n");
+            emit!(c"%c%s\n", 2i32, F.level);
+        }
+        (TooMany, _) => emit!(c"Server sent too many %s\n", p.s),
+        (NoWorld, _) => emit!(c"ERROR: World model name is empty! Cannot load map.\n"),
+        (SkipDemo, _) => emit!(c"Warning: Demo has corrupt model list, skipping to next demo\n"),
         (Unknown, _) => {
             emit!(c"Illegible server message: %d (0x%02x) at offset %d\n", p.cmd, p.cmd, p.pos);
             if p.prev >= 0 {
@@ -1162,6 +1177,7 @@ impl Packet {
             }
             Scores => { level_name(); Title }
             Title => {
+                ptr::write_bytes(F.models, 0, MODELS as usize);
                 self.models = 1;
                 MODEL_NAMES[1][0] = 0;
                 self.model_list()
@@ -1478,12 +1494,17 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
     let mut packet: Packet = core::mem::zeroed();
     loop {
         let action = advance(&mut packet);
-        if action == Unknown || (matches!(action, PacketStart | Show | End) && *F.shownet != 0) {
-            if diagnostic(&packet).is_err() { return 1; }
-        }
+        let print = match action {
+            PacketStart | Show | End => *F.shownet != 0,
+            Print | FullStatics | WrongProtocol | BadClients | Title | TooMany | NoWorld |
+            Unknown | SkipDemo => true,
+            _ => false,
+        };
+        if print && diagnostic(&packet).is_err() { return 1; }
         match action {
             End | Done => return 0,
-            PacketStart | Show => continue,
+            PacketStart | Show | Print | FullStatics | WrongProtocol | BadClients |
+            Title | TooMany | NoWorld => continue,
             BadRead | Unknown | Disconnect | BadVersion | BadSignon | BadStat | BadStyle |
             BadSlot | BadFinale | BadSell | BadSoundEntity | BadUpdateEntity | BadBaseline |
             BadEntity | BadModel | Truncated | Unsupported | BadRemoval | MissingModel |
