@@ -58,7 +58,7 @@ DEMO REWIND (GitHub #76)
 Ironwail rewinds by seeking back one message and re-reading it, with an undo
 log for what re-reading cannot restore.  That cannot work here: Hexen II's
 entity updates are deltas against a reference frame the client rebuilds on
-every svc_reference (cl.frames, cl_parse.c), so re-reading an old message
+every svc_reference (cl.frames, cl_parse_h2.rs), so re-reading an old message
 applies its deltas to the wrong base and corrupts every entity it touches.
 
 So rewind is keyframes and silent replay.  About once a second of demo time,

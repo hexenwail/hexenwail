@@ -3,7 +3,11 @@
  * renderer and one implementation of the loader, VM and builtin table. */
 #include <assert.h>
 #include <setjmp.h>
+#ifdef PR_EXEC_LIVE
 #include "cl_csqc.c"
+#else
+#include "original.c"
+#endif
 #include "pr_csqc.c"
 
 static struct image {
@@ -311,6 +315,9 @@ static void matrix(void)
 		memcpy(&bits, &version, sizeof(bits));
 		printf("matrix %d %08x\n", mask, bits);
 		fixture();
+		/* Legacy hcc may read three words starting at the last global. */
+		image.code[0].op = OP_RETURN;
+		image.code[0].a = image.header.numglobals - 1;
 		for (int i = 1; i <= 4; ++i)
 			if (!(mask & (1 << (i - 1)))) image.functions[i].s_name = 0;
 		image.functions[5].s_name = image.functions[3].s_name;

@@ -638,7 +638,7 @@ const char *CL_GetInfoString (int idx);
 void CL_SetupIntermission (int n);
 
 //
-// cl_parse.c
+// cl_parse_h2.rs
 //
 void CL_ParseServerMessage (void);
 void CL_PlayMapMusic (void);
