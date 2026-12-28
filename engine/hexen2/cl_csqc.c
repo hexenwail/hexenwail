@@ -18,7 +18,6 @@
 
 #include "quakedef.h"
 #include "cl_csqc.h"
-#include "pr_image.h"
 
 cvar_t		cl_nocsqc = {"cl_nocsqc", "0", CVAR_ARCHIVE};
 
@@ -30,8 +29,8 @@ static qboolean		in_csqc;
 /* CSQC entry point function indices */
 enum csqc_event { CSQC_INIT, CSQC_SHUTDOWN, CSQC_HUD, CSQC_SCORES, CSQC_ABORT };
 
-extern int VM_CSQCHeader (const dprograms_t *, int reserved, int edict, int vars, int *size);
-extern int VM_CSQCBind (const dprograms_t *, const dfunction_t *, const char *);
+extern const char *VM_CSQCHeader (byte *, long, int, int, int, int *, char (*)[192]);
+extern const char *VM_CSQCBind (dprograms_t *, float *, int, char (*)[192]);
 extern func_t VM_CSQCEnter (int event, const char **name);
 extern void VM_CSQCFinish (int event, func_t function, int in_client);
 extern int VM_CSQCArgs (int event, float *p, int width, int height, int engine, float version);
@@ -117,6 +116,7 @@ void CL_LoadCSProgs (void)
 	dprograms_t	*p;
 	int		edict_size = 0;
 	const char	*bad;
+	char		reason[192];
 
 	CL_ShutdownCSProgs ();
 
@@ -140,51 +140,18 @@ void CL_LoadCSProgs (void)
 		return;
 	}
 
-	/* Before the header byteswap below, which is itself a write through `buf'
-	 * and needs the whole header to be present, and before any lump pointer is
-	 * computed from an offset nothing has vetted.  csprogs.dat is the one progs
-	 * image that arrives with downloaded mod or server content rather than the
-	 * game install, so a deliberately malformed one is a real scenario, not just
-	 * a truncated download.  Declining it must stay a message and a return: a
-	 * Host_Error here would turn a hostile file into a denial of service. */
-	bad = PR_CheckProgsExtents ((const dprograms_t *)buf, fs_filesize);
+	bad = VM_CSQCHeader (buf, fs_filesize, RESERVED_OFS, sizeof(edict_t), sizeof(entvars_t),
+			     &edict_size, &reason);
 	if (bad)
 	{
-		Con_Printf ("CSQC: ignoring csprogs.dat: %s\n", bad);
+		Con_Printf ("CSQC: %s\n", bad);
 		return;
 	}
-
 	p = (dprograms_t *)buf;
-
-	/* byte swap header */
-	VM_DecodeHeader (p);
-
-	/* Interop hazard, do not "fix" by relaxing this (uhexen2-xkvg):
-	 * uHexen2's v7 progs format and fteqcc's v7 share a version number but
-	 * are NOT the same layout.  A csprogs.dat built by fteqcc -- which is
-	 * what any FTE-derived HexenWorld gamecode such as ftehw.pk3 would ship
-	 * -- passes this version check and is then misparsed, because only the
-	 * header number matches and the def/statement layout does not.  Spoike
-	 * (FTE) raised exactly this collision.  Loading FTE-built csprogs needs
-	 * a real discriminator beyond p->version, which we do not have. */
-	switch (VM_CSQCHeader (p, RESERVED_OFS, sizeof(edict_t), sizeof(entvars_t), &edict_size))
-	{
-	case 1:
-		Con_Printf ("CSQC: csprogs.dat has unsupported version %d\n", p->version);
-		return;
-	case 2:
-		Con_Printf ("CSQC: csprogs.dat has bad entityfields (%d)\n", p->entityfields);
-		return;
-	case 3:
-		Con_Printf ("CSQC: csprogs.dat declares %d globals, the reserved block needs %d\n",
-			    p->numglobals, RESERVED_OFS);
-		return;
-	}
 
 	/* set up the CSQC VM state */
 	memset (&csqc_state, 0, sizeof(csqc_state));
 	csqc_state.progs = p;
-	csqc_state.is_v6 = (p->version == PROG_VERSION_V6);
 	csqc_state.crc = CRC_Block (buf, fs_filesize);
 
 	csqc_state.functions = (dfunction_t *)((byte *)p + p->ofs_functions);
@@ -198,59 +165,22 @@ void CL_LoadCSProgs (void)
 	 * allocated here, PR_ValidateBytecode can accept those images instead of
 	 * refusing them.  Hunk_AllocName zeroes.  GitHub #120. */
 	csqc_state.globals = (float *)Hunk_AllocName ((p->numglobals + PR_GLOBALS_TAIL_SLACK) * 4, "csqcglob");
-	memcpy (csqc_state.globals, (byte *)p + p->ofs_globals, p->numglobals * 4);
-
-	csqc_state.edict_size = edict_size;
-
-	if (csqc_state.is_v6)
+	bad = VM_CSQCBind (p, csqc_state.globals, PR_GLOBALS_TAIL_SLACK, &reason);
+	if (bad)
 	{
-		/* V6 progs need conversion — use the existing converter via
-		 * a temporary switch to the CSQC state.  For simplicity, we
-		 * only support V7 csprogs.dat for now. */
-		Con_Printf ("CSQC: csprogs.dat is v6 format (unsupported, use v7)\n");
+		Con_Printf ("CSQC: %s\n", bad);
 		memset (&csqc_state, 0, sizeof(csqc_state));
 		return;
 	}
+	csqc_state.edict_size = edict_size;
 
 	csqc_state.globaldefs = (ddef_t *)((byte *)p + p->ofs_globaldefs);
 	csqc_state.fielddefs = (ddef_t *)((byte *)p + p->ofs_fielddefs);
 	csqc_state.statements = (dstatement_t *)((byte *)p + p->ofs_statements);
 
-	/* byte swap lumps */
-	VM_DecodeTables (p, csqc_state.globals);
-
-	/* The bytecode itself, now that its tables are in host byte order.  This is
-	 * the path that makes uhexen2-1p3o and uhexen2-im9e reachable rather than
-	 * theoretical: csprogs.dat is the one progs image that arrives with
-	 * downloaded mod or server content, and once it exports CSQC_DrawHud its
-	 * statements run every frame.  A hostile one gets declined with a message,
-	 * for the same reason the extents check does -- Host_Error() here would let
-	 * a bad file deny the player their client. */
-	bad = PR_ValidateDefs (csqc_state.globaldefs, p->numglobaldefs,
-			       csqc_state.fielddefs, p->numfielddefs,
-			       p->numglobals, p->entityfields);
-	if (!bad)
-		bad = PR_ValidateBytecode (csqc_state.statements, p->numstatements,
-					   csqc_state.functions, p->numfunctions,
-					   p->numglobals, false, PR_GLOBALS_TAIL_SLACK, NULL);
-	if (bad)
-	{
-		Con_Printf ("CSQC: ignoring csprogs.dat: %s\n", bad);
-		memset (&csqc_state, 0, sizeof(csqc_state));
-		return;
-	}
-
 	/* install CSQC builtins */
 	csqc_state.builtins = csqc_builtins;
 	csqc_state.numbuiltins = csqc_numbuiltins;
-
-	/* find CSQC entry points by scanning function names */
-	if (!VM_CSQCBind (p, csqc_state.functions, csqc_state.strings))
-	{
-		Con_Printf ("CSQC: csprogs.dat has no CSQC_DrawHud, ignoring\n");
-		memset (&csqc_state, 0, sizeof(csqc_state));
-		return;
-	}
 
 	Con_Printf ("CSQC: loaded csprogs.dat (%d functions)\n", p->numfunctions);
 
