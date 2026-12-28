@@ -36,8 +36,9 @@
 
 // PRIVATE FUNCTION PROTOTYPES ---------------------------------------------
 
-static int NewEffectEntity (void);
-static void FreeEffectEntity (int idx);
+extern int CL_NewEffectEntity (byte *colormap);
+extern void CL_FreeEffectEntity (int idx);
+extern void CL_LinkEffectEntity (entity_t *ent);
 static void CL_ParseEffectInternal (int override_type, qboolean hexenworld);
 
 static unsigned int hw_effect_seed;
@@ -54,39 +55,16 @@ static float CL_HWEffectRandom (void)
 
 // PRIVATE DATA DEFINITIONS ------------------------------------------------
 
-static entity_t	EffectEntities[MAX_EFFECT_ENTITIES];
-static qboolean	EntityUsed[MAX_EFFECT_ENTITIES];
-static int	EffectEntityCount;
-
-// CODE --------------------------------------------------------------------
-
-
-//==========================================================================
-//
-// CL_InitTEnts
-//
-//==========================================================================
+extern entity_t EffectEntities[MAX_EFFECT_ENTITIES];
+extern unsigned int cl_effect_used[MAX_EFFECT_ENTITIES / 32];
 
 /* Demo rewind (cl_demo.c, GitHub #76).  cl.Effects and its active bits ride
  * in the cl snapshot; the entities they index and the HW RNG are here. */
 const demo_region_t CL_Effects_Regions[] = {
 	DEMO_REGION(EffectEntities),
-	DEMO_REGION(EntityUsed),
-	DEMO_REGION(EffectEntityCount),
+	DEMO_REGION(cl_effect_used),
 	DEMO_REGION(hw_effect_seed),
 };
-
-void CL_InitEffects (void)
-{
-}
-
-void CL_ClearEffects (void)
-{
-	memset(cl.Effects, 0, sizeof(cl.Effects));
-	memset(cl.active_effects, 0, sizeof(cl.active_effects));
-	memset(EntityUsed, 0, sizeof(EntityUsed));
-	EffectEntityCount = 0;
-}
 
 static void CL_FreeEffect (int idx)
 {
@@ -120,7 +98,7 @@ static void CL_FreeEffect (int idx)
 	case CE_FLAMEWALL:
 	case CE_FLAMEWALL2:
 	case CE_ONFIRE:
-		FreeEffectEntity(cl.Effects[idx].ef.Smoke.entity_index);
+		CL_FreeEffectEntity (cl.Effects[idx].ef.Smoke.entity_index);
 		break;
 
 	/* Just go through animation and then remove */
@@ -157,7 +135,7 @@ static void CL_FreeEffect (int idx)
 	case CE_FIREWALL_SMALL:
 	case CE_FIREWALL_MEDIUM:
 	case CE_FIREWALL_LARGE:
-		FreeEffectEntity(cl.Effects[idx].ef.Smoke.entity_index);
+		CL_FreeEffectEntity (cl.Effects[idx].ef.Smoke.entity_index);
 		break;
 
 	/* Go forward then backward through animation then remove */
@@ -165,7 +143,7 @@ static void CL_FreeEffect (int idx)
 	case CE_BLUE_FLASH:
 	case CE_SM_BLUE_FLASH:
 	case CE_RED_FLASH:
-		FreeEffectEntity(cl.Effects[idx].ef.Flash.entity_index);
+		CL_FreeEffectEntity (cl.Effects[idx].ef.Flash.entity_index);
 		break;
 
 	case CE_RIDER_DEATH:
@@ -176,11 +154,11 @@ static void CL_FreeEffect (int idx)
 
 	case CE_TELEPORTERPUFFS:
 		for (i = 0 ; i < 8 ; ++i)
-			FreeEffectEntity(cl.Effects[idx].ef.Teleporter.entity_index[i]);
+			CL_FreeEffectEntity (cl.Effects[idx].ef.Teleporter.entity_index[i]);
 		break;
 
 	case CE_TELEPORTERBODY:
-		FreeEffectEntity(cl.Effects[idx].ef.Teleporter.entity_index[0]);
+		CL_FreeEffectEntity (cl.Effects[idx].ef.Teleporter.entity_index[0]);
 		break;
 
 	case CE_BONESHARD:
@@ -189,30 +167,30 @@ static void CL_FreeEffect (int idx)
 	case CE_HW_RAVENSTAFF:
 	case CE_HW_RAVENPOWER:
 	case CE_HW_DRILLA:
-		FreeEffectEntity(cl.Effects[idx].ef.Missile.entity_index);
+		CL_FreeEffectEntity (cl.Effects[idx].ef.Missile.entity_index);
 		break;
 
 	case CE_HW_RIPPLE:
-		FreeEffectEntity(cl.Effects[idx].ef.Smoke.entity_index);
+		CL_FreeEffectEntity (cl.Effects[idx].ef.Smoke.entity_index);
 		break;
 
 	case CE_HW_TRIPMINE:
 	case CE_HW_TRIPMINESTILL:
 	case CE_HW_SCARABCHAIN:
-		FreeEffectEntity(cl.Effects[idx].ef.Chain.ent1);
+		CL_FreeEffectEntity (cl.Effects[idx].ef.Chain.ent1);
 		break;
 
 	case CE_HW_XBOWSHOOT:
 	case CE_HW_SHEEPINATOR:
 		for (i = 0; i < cl.Effects[idx].ef.Xbow.bolts; ++i)
-			FreeEffectEntity(cl.Effects[idx].ef.Xbow.ent[i]);
+			CL_FreeEffectEntity (cl.Effects[idx].ef.Xbow.ent[i]);
 		break;
 
 	case CE_HW_MISSILESTAR:
 	case CE_HW_EIDOLONSTAR:
-		FreeEffectEntity(cl.Effects[idx].ef.Star.entity_index);
-		FreeEffectEntity(cl.Effects[idx].ef.Star.ent1);
-		FreeEffectEntity(cl.Effects[idx].ef.Star.ent2);
+		CL_FreeEffectEntity (cl.Effects[idx].ef.Star.entity_index);
+		CL_FreeEffectEntity (cl.Effects[idx].ef.Star.ent1);
+		CL_FreeEffectEntity (cl.Effects[idx].ef.Star.ent2);
 		break;
 
 	case CE_HW_DEATHBUBBLES:
@@ -220,7 +198,7 @@ static void CL_FreeEffect (int idx)
 
 	case CE_CHUNK:
 		for (i = 0 ; i < cl.Effects[idx].ef.Chunk.numChunks ; i++)
-			FreeEffectEntity(cl.Effects[idx].ef.Chunk.entity_index[i]);
+			CL_FreeEffectEntity (cl.Effects[idx].ef.Chunk.entity_index[i]);
 		break;
 	}
 
@@ -487,7 +465,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		if (!hexenworld && cl_protocol > PROTOCOL_RAVEN_111)
 			cl.Effects[idx].ef.Smoke.frame = MSG_ReadFloat ();
 
-		if ((cl.Effects[idx].ef.Smoke.entity_index = NewEffectEntity()) != -1)
+		if ((cl.Effects[idx].ef.Smoke.entity_index = CL_NewEffectEntity (vid.colormap)) != -1)
 		{
 			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
 			VectorCopy(cl.Effects[idx].ef.Smoke.origin, ent->origin);
@@ -598,7 +576,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		if (!msg_badread)
 			CL_SpriteDecal (cl.Effects[idx].type, cl.Effects[idx].ef.Smoke.origin);
 #endif
-		if ((cl.Effects[idx].ef.Smoke.entity_index = NewEffectEntity()) != -1)
+		if ((cl.Effects[idx].ef.Smoke.entity_index = CL_NewEffectEntity (vid.colormap)) != -1)
 		{
 			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
 			VectorCopy(cl.Effects[idx].ef.Smoke.origin, ent->origin);
@@ -698,7 +676,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		cl.Effects[idx].ef.Flash.origin[1] = MSG_ReadCoord ();
 		cl.Effects[idx].ef.Flash.origin[2] = MSG_ReadCoord ();
 		cl.Effects[idx].ef.Flash.reverse = 0;
-		if ((cl.Effects[idx].ef.Flash.entity_index = NewEffectEntity()) != -1)
+		if ((cl.Effects[idx].ef.Flash.entity_index = CL_NewEffectEntity (vid.colormap)) != -1)
 		{
 			ent = &EffectEntities[cl.Effects[idx].ef.Flash.entity_index];
 			VectorCopy(cl.Effects[idx].ef.Flash.origin, ent->origin);
@@ -743,7 +721,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		dir = 0;
 		for (i = 0 ; i < 8 ; ++i)
 		{
-			if ((cl.Effects[idx].ef.Teleporter.entity_index[i] = NewEffectEntity()) != -1)
+			if ((cl.Effects[idx].ef.Teleporter.entity_index[i] = CL_NewEffectEntity (vid.colormap)) != -1)
 			{
 				ent = &EffectEntities[cl.Effects[idx].ef.Teleporter.entity_index[i]];
 				VectorCopy(cl.Effects[idx].ef.Teleporter.origin, ent->origin);
@@ -768,7 +746,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 			for (i = 0 ; i < 8 ; ++i) {
 				if (cl.Effects[idx].ef.Teleporter.entity_index[i] == -1)
 					break;
-				FreeEffectEntity(cl.Effects[idx].ef.Teleporter.entity_index[i]);
+				CL_FreeEffectEntity (cl.Effects[idx].ef.Teleporter.entity_index[i]);
 			}
 			break;
 		}
@@ -787,7 +765,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 
 		cl.Effects[idx].ef.Teleporter.framelength = .05;
 		dir = 0;
-		if ((cl.Effects[idx].ef.Teleporter.entity_index[0] = NewEffectEntity()) != -1)
+		if ((cl.Effects[idx].ef.Teleporter.entity_index[0] = CL_NewEffectEntity (vid.colormap)) != -1)
 		{
 			ent = &EffectEntities[cl.Effects[idx].ef.Teleporter.entity_index[0]];
 			VectorCopy(cl.Effects[idx].ef.Teleporter.origin, ent->origin);
@@ -830,7 +808,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 			cl.Effects[idx].ef.Missile.avelocity[2] = MSG_ReadFloat ();
 		}
 
-		if ((cl.Effects[idx].ef.Missile.entity_index = NewEffectEntity()) != -1)
+		if ((cl.Effects[idx].ef.Missile.entity_index = CL_NewEffectEntity (vid.colormap)) != -1)
 		{
 			ent = &EffectEntities[cl.Effects[idx].ef.Missile.entity_index];
 			VectorCopy(cl.Effects[idx].ef.Missile.origin, ent->origin);
@@ -859,7 +837,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		for (i = 0; i < 3; ++i)
 			cl.Effects[idx].ef.Smoke.velocity[i] = MSG_ReadFloat ();
 		cl.Effects[idx].ef.Smoke.framelength = MSG_ReadFloat ();
-		cl.Effects[idx].ef.Smoke.entity_index = NewEffectEntity ();
+		cl.Effects[idx].ef.Smoke.entity_index = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Smoke.entity_index == -1)
 			ImmediateFree = true;
 		else
@@ -882,7 +860,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 			cl.Effects[idx].ef.Missile.angle[i] = MSG_ReadFloat ();
 		for (i = 0; i < 3; ++i)
 			cl.Effects[idx].ef.Missile.avelocity[i] = MSG_ReadFloat ();
-		cl.Effects[idx].ef.Missile.entity_index = NewEffectEntity ();
+		cl.Effects[idx].ef.Missile.entity_index = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Missile.entity_index == -1)
 			ImmediateFree = true;
 		else
@@ -902,7 +880,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 			cl.Effects[idx].ef.Missile.velocity[i] = MSG_ReadFloat ();
 		CL_VectorToAngles (cl.Effects[idx].ef.Missile.velocity,
 				cl.Effects[idx].ef.Missile.angle);
-		cl.Effects[idx].ef.Missile.entity_index = NewEffectEntity ();
+		cl.Effects[idx].ef.Missile.entity_index = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Missile.entity_index == -1)
 			ImmediateFree = true;
 		else
@@ -929,7 +907,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		AngleVectors (cl.Effects[idx].ef.Missile.angle, forward, right, up);
 		VectorScale (forward, cl.Effects[idx].ef.Missile.speed,
 				cl.Effects[idx].ef.Missile.velocity);
-		cl.Effects[idx].ef.Missile.entity_index = NewEffectEntity ();
+		cl.Effects[idx].ef.Missile.entity_index = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Missile.entity_index == -1)
 			ImmediateFree = true;
 		else
@@ -947,7 +925,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 			cl.Effects[idx].ef.Chain.origin[i] = MSG_ReadCoord ();
 		for (i = 0; i < 3; ++i)
 			cl.Effects[idx].ef.Chain.velocity[i] = MSG_ReadFloat ();
-		cl.Effects[idx].ef.Chain.ent1 = NewEffectEntity ();
+		cl.Effects[idx].ef.Chain.ent1 = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Chain.ent1 == -1)
 			ImmediateFree = true;
 		else
@@ -970,7 +948,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		cl.Effects[idx].ef.Chain.material = cl.Effects[idx].ef.Chain.owner >> 12;
 		cl.Effects[idx].ef.Chain.owner &= 0xfff;
 		cl.Effects[idx].ef.Chain.height = 16;
-		cl.Effects[idx].ef.Chain.ent1 = NewEffectEntity ();
+		cl.Effects[idx].ef.Chain.ent1 = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Chain.ent1 == -1)
 			ImmediateFree = true;
 		else
@@ -1041,7 +1019,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 				VectorAdd (cl.Effects[idx].ef.Xbow.vel[i], side,
 						cl.Effects[idx].ef.Xbow.vel[i]);
 			}
-			cl.Effects[idx].ef.Xbow.ent[i] = NewEffectEntity ();
+			cl.Effects[idx].ef.Xbow.ent[i] = CL_NewEffectEntity (vid.colormap);
 			if (cl.Effects[idx].ef.Xbow.ent[i] == -1)
 			{
 				ImmediateFree = true;
@@ -1074,10 +1052,10 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		CL_VectorToAngles (cl.Effects[idx].ef.Star.velocity,
 				cl.Effects[idx].ef.Star.angle);
 		cl.Effects[idx].ef.Star.avelocity[2] = 300 + rand() % 300;
-		cl.Effects[idx].ef.Star.entity_index = NewEffectEntity ();
-		cl.Effects[idx].ef.Star.ent1 = NewEffectEntity ();
+		cl.Effects[idx].ef.Star.entity_index = CL_NewEffectEntity (vid.colormap);
+		cl.Effects[idx].ef.Star.ent1 = CL_NewEffectEntity (vid.colormap);
 		cl.Effects[idx].ef.Star.ent2 = cl.Effects[idx].type == CE_HW_MISSILESTAR ?
-			NewEffectEntity () : -1;
+			CL_NewEffectEntity (vid.colormap) : -1;
 		if (cl.Effects[idx].ef.Star.entity_index == -1 ||
 				cl.Effects[idx].ef.Star.ent1 == -1 ||
 				(cl.Effects[idx].type == CE_HW_MISSILESTAR &&
@@ -1136,7 +1114,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 
 		for (i = 0 ; i < cl.Effects[idx].ef.Chunk.numChunks ; i++)
 		{
-			if ((cl.Effects[idx].ef.Chunk.entity_index[i] = NewEffectEntity()) != -1)
+			if ((cl.Effects[idx].ef.Chunk.entity_index[i] = CL_NewEffectEntity (vid.colormap)) != -1)
 			{
 				ent = &EffectEntities[cl.Effects[idx].ef.Chunk.entity_index[i]];
 				VectorCopy(cl.Effects[idx].ef.Chunk.origin, ent->origin);
@@ -1420,7 +1398,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 			for (i = 0 ; i < cl.Effects[idx].ef.Chunk.numChunks ; i++) {
 				if (cl.Effects[idx].ef.Chunk.entity_index[i] == -1)
 					break;
-				FreeEffectEntity(cl.Effects[idx].ef.Chunk.entity_index[i]);
+				CL_FreeEffectEntity (cl.Effects[idx].ef.Chunk.entity_index[i]);
 			}
 			break;
 		}
@@ -1624,7 +1602,7 @@ void CL_MultiHWEffect (const vec3_t origin, const vec3_t velocity,
 		VectorCopy (origin, cl.Effects[idx].ef.Missile.origin);
 		VectorCopy (velocity, cl.Effects[idx].ef.Missile.velocity);
 		CL_VectorToAngles (velocity, cl.Effects[idx].ef.Missile.angle);
-		cl.Effects[idx].ef.Missile.entity_index = NewEffectEntity ();
+		cl.Effects[idx].ef.Missile.entity_index = CL_NewEffectEntity (vid.colormap);
 		if (cl.Effects[idx].ef.Missile.entity_index == -1)
 		{
 			CL_FreeEffect (idx);
@@ -1636,14 +1614,6 @@ void CL_MultiHWEffect (const vec3_t origin, const vec3_t velocity,
 		ent->model = Mod_ForName ("models/ravproj.mdl", true);
 	}
 	R_ParticleExplosion ((vec3_t) {origin[0], origin[1], origin[2]});
-}
-
-static void CL_LinkEntity (entity_t *ent)
-{
-	if (cl_numvisedicts < MAX_VISEDICTS)
-	{
-		cl_visedicts[cl_numvisedicts++] = ent;
-	}
 }
 
 /* Index of the lowest set bit in a nonempty word. */
@@ -1841,7 +1811,7 @@ void CL_UpdateEffects (void)
 				/* suppress muzzle flash sprite when glows are off */
 				if (cl.Effects[idx].type == CE_ACID_MUZZFL && !gl_missile_glows.integer)
 					break;
-				CL_LinkEntity(ent);
+				CL_LinkEffectEntity (ent);
 			}
 
 			break;
@@ -1904,7 +1874,7 @@ void CL_UpdateEffects (void)
 			}
 			else
 			{
-				CL_LinkEntity(ent);
+				CL_LinkEffectEntity (ent);
 			}
 			break;
 
@@ -1921,7 +1891,7 @@ void CL_UpdateEffects (void)
 			}
 			else
 			{
-				CL_LinkEntity(ent);
+				CL_LinkEffectEntity (ent);
 			}
 			break;
 
@@ -1960,7 +1930,7 @@ void CL_UpdateEffects (void)
 			}
 			else
 			{
-				CL_LinkEntity(ent);
+				CL_LinkEffectEntity (ent);
 			}
 			break;
 
@@ -2050,7 +2020,7 @@ void CL_UpdateEffects (void)
 				ent->origin[2] += (frametime/smoketime) * cl.Effects[idx].ef.Teleporter.velocity[i][2];
 				ent->frame = cur_frame;
 
-				CL_LinkEntity(ent);
+				CL_LinkEffectEntity (ent);
 			}
 			break;
 
@@ -2074,7 +2044,7 @@ void CL_UpdateEffects (void)
 			}
 			else
 			{
-				CL_LinkEntity(ent);
+				CL_LinkEffectEntity (ent);
 			}
 			break;
 
@@ -2095,7 +2065,7 @@ void CL_UpdateEffects (void)
 			ent->origin[1] += frametime * cl.Effects[idx].ef.Missile.velocity[1];
 			ent->origin[2] += frametime * cl.Effects[idx].ef.Missile.velocity[2];
 
-			CL_LinkEntity(ent);
+			CL_LinkEffectEntity (ent);
 			break;
 
 		case CE_HW_RIPPLE:
@@ -2112,7 +2082,7 @@ void CL_UpdateEffects (void)
 			if (ent->frame >= 10)
 				CL_FreeEffect (idx);
 			else
-				CL_LinkEntity (ent);
+				CL_LinkEffectEntity (ent);
 			break;
 
 		case CE_HW_DRILLA:
@@ -2149,7 +2119,7 @@ void CL_UpdateEffects (void)
 					cl.Effects[idx].ef.Missile.time_amount -= HX_FRAME_TIME;
 				}
 			}
-			CL_LinkEntity (ent);
+			CL_LinkEffectEntity (ent);
 			break;
 
 		case CE_HW_XBOWSHOOT:
@@ -2166,7 +2136,7 @@ void CL_UpdateEffects (void)
 					if (cl.Effects[idx].type == CE_HW_SHEEPINATOR)
 						R_RunParticleEffect4 (ent->origin, 7, 144 + rand() % 15,
 								pt_explode2, 1 + rand() % 5);
-					CL_LinkEntity (ent);
+					CL_LinkEffectEntity (ent);
 				}
 				else if (cl.Effects[idx].type == CE_HW_XBOWSHOOT &&
 						cl.Effects[idx].ef.Xbow.bolts == 5 &&
@@ -2193,7 +2163,7 @@ void CL_UpdateEffects (void)
 							cl.Effects[idx].ef.Xbow.state[i] = 2;
 					}
 					if (cl.Effects[idx].ef.Xbow.state[i] < 2)
-						CL_LinkEntity (ent);
+						CL_LinkEffectEntity (ent);
 				}
 			}
 			break;
@@ -2230,7 +2200,7 @@ void CL_UpdateEffects (void)
 			if (cl.Effects[idx].type == CE_HW_TRIPMINE)
 				VectorMA (ent->origin, frametime,
 						cl.Effects[idx].ef.Chain.velocity, ent->origin);
-			CL_LinkEntity (ent);
+			CL_LinkEffectEntity (ent);
 			CL_CreateEffectStream (idx, 1, cl.Effects[idx].ef.Chain.origin,
 					ent->origin);
 			break;
@@ -2276,7 +2246,7 @@ void CL_UpdateEffects (void)
 				}
 				VectorMA (ent->origin, 350 * frametime, org2, ent->origin);
 			}
-			CL_LinkEntity (ent);
+			CL_LinkEffectEntity (ent);
 			CL_CreateEffectStream (idx, cl.Effects[idx].ef.Chain.tag,
 					cl.Effects[idx].ef.Chain.origin, ent->origin);
 			break;
@@ -2300,19 +2270,19 @@ void CL_UpdateEffects (void)
 					ent->origin);
 			VectorMA (ent->angles, frametime, cl.Effects[idx].ef.Star.avelocity,
 					ent->angles);
-			CL_LinkEntity (ent);
+			CL_LinkEffectEntity (ent);
 			ent = &EffectEntities[cl.Effects[idx].ef.Star.ent1];
 			VectorCopy (EffectEntities[cl.Effects[idx].ef.Star.entity_index].origin,
 					ent->origin);
 			ent->scale = cl.Effects[idx].ef.Star.scale * 100;
-			CL_LinkEntity (ent);
+			CL_LinkEffectEntity (ent);
 			if (cl.Effects[idx].ef.Star.ent2 != -1)
 			{
 				ent = &EffectEntities[cl.Effects[idx].ef.Star.ent2];
 				VectorCopy (EffectEntities[cl.Effects[idx].ef.Star.entity_index].origin,
 						ent->origin);
 				ent->scale = cl.Effects[idx].ef.Star.scale * 100;
-				CL_LinkEntity (ent);
+				CL_LinkEffectEntity (ent);
 			}
 			break;
 
@@ -2361,7 +2331,7 @@ void CL_UpdateEffects (void)
 						ent->scale *= .7;
 					}
 
-					CL_LinkEntity(ent);
+					CL_LinkEffectEntity (ent);
 
 					cl.Effects[idx].ef.Chunk.velocity[i][2] -= frametime * 500; /* apply gravity */
 
@@ -2430,44 +2400,3 @@ void CL_UpdateEffects (void)
 		}
 	}
 }
-
-//==========================================================================
-//
-// NewEffectEntity
-//
-//==========================================================================
-
-static int NewEffectEntity (void)
-{
-	entity_t	*ent;
-	int		counter;
-
-	if (cl_numvisedicts == MAX_VISEDICTS)
-		return -1;
-
-	if (EffectEntityCount == MAX_EFFECT_ENTITIES)
-		return -1;
-
-	for (counter = 0 ; counter < MAX_EFFECT_ENTITIES ; counter++)
-	{
-		if (!EntityUsed[counter])
-			break;
-	}
-
-	EntityUsed[counter] = true;
-	EffectEntityCount++;
-	ent = &EffectEntities[counter];
-	memset(ent, 0, sizeof(*ent));
-	ent->colormap = vid.colormap;
-
-	return counter;
-}
-
-static void FreeEffectEntity (int idx)
-{
-	if (idx < 0 || idx >= MAX_EFFECT_ENTITIES || !EntityUsed[idx])
-		return;
-	EntityUsed[idx] = false;
-	EffectEntityCount--;
-}
-

@@ -14,6 +14,8 @@ use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback, CVAR_ARCHIVE};
 use crate::host_stats::devstats;
 
 #[no_mangle]
+pub static mut cl_truelightning: CvarC = CvarC::new(c"cl_truelightning", c"1", CVAR_ARCHIVE);
+#[no_mangle]
 pub static mut cl_nocsqc: CvarC = CvarC::new(c"cl_nocsqc", c"0", CVAR_ARCHIVE);
 #[no_mangle]
 pub static mut cl_name: CvarC = CvarC::new(c"_cl_name", c"player", CVAR_ARCHIVE);
@@ -62,8 +64,7 @@ pub static mut m_side: CvarC = CvarC::new(c"m_side", c"0.8", CVAR_ARCHIVE);
 
 pub(crate) unsafe fn init() {
     extern "C" {
-        fn CL_InitTEnts();
-        fn CL_InitEffects();
+        fn CL_PrecacheTEntSounds();
         fn CL_Muzzle_Init();
         #[cfg(feature = "cl_hw_serverdata")]
         fn HWCL_Init();
@@ -71,8 +72,8 @@ pub(crate) unsafe fn init() {
     }
     crate::sizebuf::SZ_Init(&raw mut cls.message, core::ptr::null_mut(), 1024);
     CL_InitInput();
-    CL_InitTEnts();
-    CL_InitEffects();
+    Cvar_RegisterVariable(&raw mut cl_truelightning);
+    CL_PrecacheTEntSounds();
     CL_Muzzle_Init();
     Cvar_RegisterVariable(&raw mut cl_nocsqc);
     #[cfg(feature = "cl_hw_serverdata")]
