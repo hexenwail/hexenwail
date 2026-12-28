@@ -90,7 +90,12 @@ directory, including the loose gamecode and startup files, not just the paks.
 
 ## What CI will check
 
-Every pull request against `master` runs [CI](.github/workflows/ci.yml):
+Every pull request against `master` runs [CI](.github/workflows/ci.yml).
+PRs changing only [reviewed prose files](scripts/ci-plan.py) keep lint,
+compatibility, Windows SDL and planning checks but skip native, cross,
+GPU, Flatpak and PWA jobs. Mixed changes, unknown paths and missing diff
+information keep the full checks. This exception never applies to master
+or release builds. Full CI covers:
 
 - Linux GL and GLES, both dedicated servers, Windows, the map tools,
   gamecode, Linux bundles, Flatpak and the WebAssembly client. The web job
