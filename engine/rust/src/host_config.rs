@@ -16,7 +16,6 @@ use crate::sys_files::Sys_fopen;
 use core::ffi::{c_char, c_void, CStr};
 
 extern "C" {
-    fn FS_SharedConfigPath(name: *const c_char, write: i32, buf: *mut c_char, len: usize) -> i32;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Key_WriteBindings(file: *mut c_void);
     fn PR_WriteJspSwitches(file: *mut c_void);
@@ -73,7 +72,7 @@ pub unsafe extern "C" fn Host_WriteConfiguration(name: *const c_char) {
     let mut temp = [0; PATH_MAX];
     let mut error = 0;
     // Portal of Praevus shares the base game's config.cfg, not named configs.
-    if FS_SharedConfigPath(name, 1, path.as_mut_ptr(), path.len()) == 0 {
+    if !crate::cfgshare::shared_config_path(name, true, &mut path) {
         crate::quakefs::FS_MakePath_BUF(3, &mut error, path.as_mut_ptr(), path.len(), name);
     }
     let len = CStr::from_ptr(path.as_ptr()).to_bytes().len();

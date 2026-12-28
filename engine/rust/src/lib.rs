@@ -630,6 +630,8 @@ pub mod fs_bases;
 
 #[cfg(feature = "quakefs")]
 pub mod quakefs;
+#[cfg(all(feature = "quakefs", feature = "engine_storage"))]
+mod cfgshare;
 #[cfg(all(any(feature = "playback_client", any(all(feature = "host_save", feature = "sv_main_inv", not(feature = "h2ded_target")), feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target")))), not(feature = "quakefs")))]
 #[path = "fs_handle.rs"]
 pub mod quakefs;

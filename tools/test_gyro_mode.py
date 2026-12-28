@@ -104,7 +104,6 @@ int main (void)
 HARNESS_MIG = r"""
 #define REAL_CONFIG
 #include "input_fixture.h"
-#include "cfgshare.h"
 
 /* Supply the searchpath entry; the Rust filesystem reads, rewinds and
  * releases it exactly as it would a deflated .pk3 member. */

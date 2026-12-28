@@ -86,9 +86,8 @@ byte *FS_LoadHunkFile(const char *path, unsigned int *path_id)
 	return NULL;
 }
 
-// engine/rust/quakefs_target.c's FS_SharedConfigPath: in the mission pack
-// config.cfg is data1's file, read by OS path instead of through the
-// searchpath (engine/h2shared/cfgshare.h).  The test redirects config.cfg
+// The mission pack reads data1/config.cfg through the shared-config policy.
+// The test redirects config.cfg
 // to fs_shared_ospath while that is set, and serves fs_shared_text for it.
 static const char *fs_shared_ospath;
 static const char *fs_shared_text;
