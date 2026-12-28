@@ -472,6 +472,10 @@ mod host_cheats;
 mod host_chat;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_kill;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_class;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_identity;
 #[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]
 mod host_dedicated;
 #[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]

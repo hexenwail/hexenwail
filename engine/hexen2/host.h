@@ -94,6 +94,9 @@ void Host_PreSpawn_f (void);
 void Host_Begin_f (void);
 void Host_Kick_f (void);
 void Host_Kill_f (void);
+void Host_Name_f (void);
+void Host_Class_f (void);
+void Host_Color_f (void);
 void Host_Shutdown(void);
 void Host_WriteConfiguration (const char *fname);
 /* Host_Error and Host_EndGame doesn't return either due to Sys_Error() or longjmp() */
