@@ -17,7 +17,6 @@ extern "C" {
     static mut host_initialized: c_int;
     fn COM_Init();
     fn Host_RemoveGIPFiles(path: *const c_char);
-    fn Host_InitLocal();
     fn PR_Init();
     fn Mod_Init();
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
@@ -33,7 +32,7 @@ pub unsafe extern "C" fn Host_Init() {
     crate::sv_main_init::SV_Init();
     crate::quakefs::FS_Init();
     Host_RemoveGIPFiles(core::ptr::null());
-    Host_InitLocal();
+    crate::host_rules::Host_InitLocal();
     PR_Init();
     Mod_Init();
     crate::net_lifecycle_h2::NET_Init();

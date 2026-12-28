@@ -360,7 +360,7 @@ for target in hexenwail h2ded hwsv; do
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
     if [[ $h2 == 1 ]]; then
-        for sym in Host_InitRules campaign horde randomclass pausable; do
+        for sym in Host_InitLocal sys_ticrate map_checks developer campaign horde randomclass pausable; do
             check_count "$archive" "$sym" 1
             check_count "$binary" "$sym" 1
         done

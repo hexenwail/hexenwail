@@ -57,7 +57,7 @@ PR_CMDS = H2S / "pr_cmds.c"
 ABI = H2S / "pr_quake_abi.h"
 PROGS_H = H2S / "progs.h"
 HOST = ROOT / "engine/hexen2/host.c"
-SV_HOST = ROOT / "engine/hexen2/server/host.c"
+SV_HOST = ROOT / "engine/rust/src/host_dedicated.rs"
 RULES = ROOT / "engine/rust/src/host_rules.rs"
 
 STUBS = r"""
@@ -330,9 +330,8 @@ def source_checks(src):
     if not re.search(r"#ifndef H2W\s*qboolean PR_InQuakeCode \(void\);\s*void PR_BindQuakeBuiltins \(void\);",
                      src["progs"]):
         errs.append("PR_BindQuakeBuiltins is not declared for Hexen II alone")
-    for which in ("host", "svhost"):
-        if "Host_InitRules ();" not in src[which]:
-            errs.append("%s: missing server rules" % which)
+    if "Host_InitLocal ();" not in src["host"] or "crate::host_rules::Host_InitLocal();" not in src["svhost"]:
+        errs.append("missing shared rule registration")
     for name in ("campaign", "horde"):
         if f'{name}: CvarC = CvarC::new(c"{name}", c"0", 0);' not in src["rules"]:
             errs.append(f"{name} is not Ironwail's (0, not archived)")
@@ -406,8 +405,8 @@ MUTANTS = [
      "PR_GetString (f->s_name)", 1),
     ("PR_BuiltinNumber misses the last slot", "pr", "for (i = 1; i < pr_numbuiltins; i++)",
      "for (i = 1; i < pr_numbuiltins - 1; i++)", 1),
-    ("missing rules on h2ded", "svhost", "Host_InitRules ();", "", 1),
-    ("missing rules on the client", "host", "Host_InitRules ();", "", 1),
+    ("missing rules on h2ded", "svhost", "crate::host_rules::Host_InitLocal();", "", 1),
+    ("missing rules on the client", "host", "Host_InitLocal ();", "", 1),
     ("horde missing", "rules", "Cvar_RegisterVariable(&raw mut horde);", "", 1),
     ("campaign archived", "rules", 'CvarC::new(c"campaign", c"0", 0);',
      'CvarC::new(c"campaign", c"0", CVAR_ARCHIVE);', 1),
