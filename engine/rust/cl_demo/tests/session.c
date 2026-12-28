@@ -37,6 +37,29 @@ static int extra[4];
 static jmp_buf escape, fatal_escape;
 static int escape_parse;
 
+#ifdef CARGO_REPLAY
+/* Catch parser exits below Rust, then resume the outer C escape only once
+ * Demo_Run has returned. Nested disconnects restore the enclosing guard. */
+static jmp_buf *callback;
+int Cmd_TryInvoke(xcommand_t fn)
+{
+	jmp_buf env, *parent = callback;
+	callback = &env;
+	if (setjmp(env)) {
+		callback = parent;
+		return 1;
+	}
+	fn();
+	callback = parent;
+	return 0;
+}
+void Host_Propagate(int failed)
+{
+	assert(failed && escape_parse);
+	longjmp(callback ? *callback : escape, 1);
+}
+#endif
+
 void Sys_Error(const char *fmt, ...)
 {
 	va_list ap;
@@ -203,7 +226,14 @@ void CL_ParseServerMessage(void)
 	assert(cls.demoseeking && snd_mute_starts == 3);
 	parses++;
 	fprintf(trace, "parse %ld %a %a\n", cls.demofh.pos, cl.time, cl.mtime[0]);
-	if (escape_parse) longjmp(escape, 1);
+	if (escape_parse) {
+#ifdef CARGO_REPLAY
+		assert(callback);
+		longjmp(*callback, 1);
+#else
+		longjmp(escape, 1);
+#endif
+	}
 	MSG_BeginReading();
 	assert(MSG_ReadByte() == svc_time);
 	world((int)MSG_ReadFloat());

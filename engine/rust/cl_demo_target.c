@@ -1,52 +1,36 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Hexen II demo target layouts and escaping callback dispatch.
+ * Hexen II demo target layout and host abort boundary.
  * Copyright (C) 1996-1997  Id Software, Inc.
  * Copyright (C) 1997-1998  Raven Software Corp.
  * Copyright (C) 2026 Hexenwail contributors.
  *
- * Packet errors, parsing and command callbacks may abort a host frame;
- * dispatch them only after the Rust continuation returns.
+ * Only C can propagate a recorded host failure after Rust returns.
  */
 #include "quakedef.h"
 #include "cl_muzzle.h"
 #include <stddef.h>
 
-_Static_assert(SIGNONS == 4 && ca_connected == 2 && ca_disconnected == 1 && svc_nop == 1,
+_Static_assert(MAX_MSGLEN == 32768 && SIGNONS == 4 && ca_connected == 2 && ca_disconnected == 1 && svc_nop == 1,
                "demo state constants");
 _Static_assert(key_game == 0 && K_LEFTARROW == 130 && K_RIGHTARROW == 131 &&
                K_CTRL == 133 && K_SHIFT == 134 && svc_disconnect == 2, "demo inputs");
 
+_Static_assert(CMD_LINE_SIZE == 1024 && src_command == 1, "demo commands");
+
+enum { D_STOP, D_RECORD, D_PLAY, D_TIMED, D_STOP_PLAYBACK, D_SEEK, D_ADVANCE, D_POLL };
+
 typedef struct {
-	int action, local, result, argc, track, timed, backward, portals;
-	int frames;
-	float elapsed, fps;
-	double target;
-	long offset;
-	const byte *raw;
-	size_t raw_size, used;
-	const char *arg, *text;
-	char *name;
-	size_t capacity;
-	char *label;
-	size_t label_size;
-	char *stem;
-	size_t stem_size;
-} demo_command_t;
+	int status, result;
+	size_t used, expected;
+} demo_outcome_t;
+extern demo_outcome_t Demo_Run(int entry);
 
-enum {
-	D_STOP, D_RECORD, D_PLAY, D_TIMED, D_STOP_PLAYBACK, D_SEEK, D_REWIND,
-	D_STOP_RECORDING, D_RECORD_ARGS, D_RECORD_PATH,
-	D_MAP, D_CREATE, D_PLAY_ARGS, D_DISCONNECT, D_OPEN, D_BAD_TRACK,
-	D_LABEL, D_LONG_PATH, D_START_HOOK, D_GAME, D_STARTED_TIMED, D_STOPPING, D_MENU, D_LEAVE_GAME,
-	D_END_HOOK, D_FINISH, D_REPORT, D_SEEK_ARGS, D_SHOW_TIME, D_RESTORE, D_READ, D_PARSE,
-	D_CAPTURE, D_PARTICLES, D_PRINT, D_NO_MEMORY, D_CORRUPT, D_SHORT_DECODE, D_DONE
-};
-
-extern int Demo_Command(demo_command_t *, double *, double *, double);
-extern int Demo_Advance(double *, double *, double *);
-extern int Demo_Receive(int, double, vec3_t *, int);
-const float *const Demo_ViewAngles = cl.viewangles;
-const double *const Demo_MTime = cl.mtime;
+const struct {
+	double *time, *oldtime;
+	const double *mtime;
+	const vec3_t *angles;
+	vec3_t (*views)[2];
+} Demo_Fields = { &cl.time, &cl.oldtime, cl.mtime, &cl.viewangles, &cl.mviewangles };
 
 /* The state image is private to this target and this level, never on disk.
  * A single field list keeps capture and restore in lockstep. Counts precede
@@ -82,171 +66,30 @@ void DemoSnapshot(demostate_t *save, const byte **cur)
 	}
 }
 
-static int DemoReceive(int read)
+/* The caller can unwind a host frame or terminate only after Rust returns. */
+static int DemoRun(int entry)
 {
-	int result = Demo_Receive(read, cl.time, cl.mviewangles, MAX_MSGLEN);
-	if (result == -3)
-		Sys_Error("Demo message > MAX_MSGLEN");
-	if (result != -2)
-		return result;
-	CL_StopPlayback();
-	return 0;
-}
-
-int CL_GetMessage(void) { return DemoReceive(0); }
-
-static void DemoRun(int action, double target)
-{
-	char name[MAX_OSPATH], command[CMD_LINE_SIZE + 1];
-	demo_command_t cmd = {0};
-	cmd.action = action;
-	cmd.local = cmd_source == src_command;
-	cmd.target = target;
-	cmd.name = name;
-	cmd.capacity = sizeof(name);
-	cmd.label = cls.demofilename;
-	cmd.label_size = sizeof(cls.demofilename);
-	cmd.stem = cls.demopath;
-	cmd.stem_size = sizeof(cls.demopath);
-	for (;;) {
-		cmd.portals = !!(gameflags & GAME_PORTALS);
-		switch (Demo_Command(&cmd, &cl.time, &cl.oldtime, cl.mtime[0])) {
-		case D_STOP_RECORDING:
-			CL_Stop_f();
-			break;
-		case D_RECORD_ARGS:
-		case D_PLAY_ARGS:
-			cmd.argc = Cmd_Argc();
-			cmd.arg = Cmd_Argv(1);
-			if (cmd.timed && cmd.argc == 2)
-				Con_DPrintf("CL_TimeDemo_f: Starting timedemo '%s'\n", cmd.arg);
-			break;
-		case D_RECORD_PATH:
-			if (cmd.argc == 4) {
-				cmd.track = atoi(Cmd_Argv(3));
-				Con_Printf("Forcing CD track to %i\n", cls.forcetrack);
-			}
-			FS_MakePath_BUF(FS_USERDIR, NULL, name, sizeof(name), cmd.arg);
-			break;
-		case D_MAP:
-			Cmd_ExecuteString(va("map %s", Cmd_Argv(2)), src_command);
-			break;
-		case D_CREATE:
-			COM_AddExtension(name, ".dem", sizeof(name));
-			Con_Printf("recording to %s.\n", name);
-			cls.demofile = Sys_fopen(name, "wb");
-			cmd.result = cls.demofile != NULL;
-			if (!cmd.result)
-				Con_Printf("ERROR: couldn't create %s\n", name);
-			break;
-		case D_DISCONNECT:
-			CL_Disconnect();
-			break;
-		case D_OPEN:
-			COM_AddExtension(name, ".dem", sizeof(name));
-			Con_DPrintf("CL_PlayDemo_f: Opening demo '%s' (intro=%d)\n", name, intro_playing);
-			Con_Printf("Playing demo from %s.\n", name);
-			cmd.result = FS_OpenFileHandle(name, &cls.demofh, NULL) >= 0;
-			if (cmd.result)
-				Con_DPrintf("CL_PlayDemo_f: Demo file opened successfully\n");
-			else
-				Con_Printf("ERROR: couldn't open %s\n", name);
-			break;
-		case D_BAD_TRACK:
-			Con_Printf("ERROR: demo \"%s\" is invalid\n", name);
-			break;
-		case D_LABEL:
-			Con_DPrintf("CL_PlayDemo_f: CD track = %d\n", cls.forcetrack);
-			Con_DPrintf("CL_PlayDemo_f: Demo playback started, state=%d\n", cls.state);
-			COM_StripExtension(name, name, sizeof(name));
-			cmd.arg = COM_SkipPath(name);
-			break;
-		case D_LONG_PATH:
-			Con_Printf("Demo path too long for start/end configs\n");
-			break;
-		case D_START_HOOK:
-		case D_END_HOOK:
-			q_snprintf(command, sizeof(command), "exec \"%s%s.cfg\"\n", cls.demopath,
-			           cmd.action == D_START_HOOK ? "start" : "end");
-			Cbuf_InsertText(command);
-			break;
-		case D_GAME:
-		case D_LEAVE_GAME:
-			Key_SetDest(key_game);
-			break;
-		case D_STARTED_TIMED:
-			Con_DPrintf("CL_TimeDemo_f: Timedemo initialized (startframe=%d)\n", cls.td_startframe);
-			break;
-		case D_STOPPING:
-			Con_DPrintf("CL_StopPlayback: Stopping demo playback (timedemo=%d)\n", cls.timedemo);
-			break;
-		case D_MENU:
-			M_ToggleMenu_f();
-			break;
-		case D_FINISH:
-			Con_DPrintf("CL_FinishTimeDemo: Finishing timedemo\n");
-			break;
-		case D_REPORT:
-			Con_Printf("%i frames %5.1f seconds %5.1f fps\n", cmd.frames, cmd.elapsed, cmd.fps);
-			break;
-		case D_SEEK_ARGS:
-			cmd.argc = Cmd_Argc();
-			if (cmd.argc == 2)
-				cmd.target = atof(Cmd_Argv(1));
-			break;
-		case D_SHOW_TIME:
-			Con_Printf("demo time %.3f\n", cl.time);
-			break;
-		case D_RESTORE: {
-			const byte *cur = cmd.raw;
-			DemoSnapshot(NULL, &cur);
-			if ((size_t)(cur - cmd.raw) != cmd.raw_size)
-				Sys_Error("CL_DemoKey_Restore: keyframe read %lu of %lu bytes",
-				          (unsigned long)(cur - cmd.raw), (unsigned long)cmd.raw_size);
-			FS_fseek(&cls.demofh, cmd.offset, SEEK_SET);
-			break;
-		}
-		case D_READ:
-			cmd.result = DemoReceive(1);
-			break;
-		case D_PARSE:
-			CL_ParseServerMessage();
-			break;
-		case D_CAPTURE:
-			CL_DemoKeyframe();
-			break;
-		case D_PARTICLES:
-			R_ClearParticles();
-			break;
-		case D_PRINT:
-			Con_Printf("%s", cmd.text);
-			break;
-		case D_NO_MEMORY:
-			Sys_Error("DemoKey_Decode: out of memory");
-		case D_CORRUPT:
-			Sys_Error("DemoKey_Decode: corrupt keyframe");
-		case D_SHORT_DECODE:
-			Sys_Error("DemoKey_Decode: keyframe decoded to %lu of %lu bytes",
-			          (unsigned long)cmd.used, (unsigned long)cmd.raw_size);
-		case D_DONE:
-			return;
-		default:
-			Sys_Error("Invalid demo command action");
-		}
+	demo_outcome_t out = Demo_Run(entry);
+	switch (out.status) {
+	case 0: return out.result;
+	case 1: Host_Propagate(1); return 0;
+	case 2: Sys_Error("Demo message > MAX_MSGLEN");
+	case 3: Sys_Error("DemoKey_Decode: out of memory");
+	case 4: Sys_Error("DemoKey_Decode: corrupt keyframe");
+	case 5: Sys_Error("DemoKey_Decode: keyframe decoded to %lu of %lu bytes",
+	                  (unsigned long)out.used, (unsigned long)out.expected);
+	case 6: Sys_Error("CL_DemoKey_Restore: keyframe read %lu of %lu bytes",
+	                  (unsigned long)out.used, (unsigned long)out.expected);
+	default: Sys_Error("Invalid demo outcome");
 	}
 }
 
-void CL_AdvanceTime(void)
-{
-	double target;
-	if (Demo_Advance(&cl.time, &cl.oldtime, &target))
-		DemoRun(D_REWIND, target);
-}
-
-void CL_StopPlayback(void) { DemoRun(D_STOP_PLAYBACK, 0); }
-void CL_Stop_f(void) { DemoRun(D_STOP, 0); }
-void CL_Record_f(void) { DemoRun(D_RECORD, 0); }
-void CL_PlayDemo_f(void) { DemoRun(D_PLAY, 0); }
-void CL_TimeDemo_f(void) { DemoRun(D_TIMED, 0); }
-static void CL_DemoSeek_f(void) { DemoRun(D_SEEK, 0); }
+int CL_GetMessage(void) { return DemoRun(D_POLL); }
+void CL_AdvanceTime(void) { DemoRun(D_ADVANCE); }
+void CL_StopPlayback(void) { DemoRun(D_STOP_PLAYBACK); }
+void CL_Stop_f(void) { DemoRun(D_STOP); }
+void CL_Record_f(void) { DemoRun(D_RECORD); }
+void CL_PlayDemo_f(void) { DemoRun(D_PLAY); }
+void CL_TimeDemo_f(void) { DemoRun(D_TIMED); }
+static void CL_DemoSeek_f(void) { DemoRun(D_SEEK); }
 void CL_InitDemo(void) { Cmd_AddCommand("demoseek", CL_DemoSeek_f); }

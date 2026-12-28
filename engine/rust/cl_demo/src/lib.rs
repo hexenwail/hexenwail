@@ -19,7 +19,21 @@ pub mod fs_bases;
 #[path = "../../src/lookup_batch.rs"]
 mod lookup_batch;
 #[path = "../../src/quakefs.rs"]
-pub mod quakefs;
+pub mod streams;
+// Rust-to-Rust calls are not intercepted by ld --wrap. Select the same
+// fixture at the open/path boundary; reads, seeks and closes stay real.
+mod quakefs {
+    pub(crate) use super::streams::{FSHandleC, FSFindC, gameflags, GAME_PORTALS, FS_fread, FS_fclose,
+                            FS_fseek, FS_ftell, FS_fgetc};
+    use std::ffi::{c_char, c_long};
+    extern "C" {
+        #[link_name = "__wrap_FS_OpenFileHandle"]
+        pub fn FS_OpenFileHandle(name: *const c_char, handle: *mut FSHandleC, id: *mut u32) -> c_long;
+        #[link_name = "__wrap_FS_MakePath_BUF"]
+        pub fn FS_MakePath_BUF(base: i32, error: *mut i32, dst: *mut c_char, cap: usize,
+                               name: *const c_char) -> *mut c_char;
+    }
+}
 #[path = "../../src/quakestore.rs"]
 pub mod quakestore;
 const CLIENT: bool = true;
@@ -32,17 +46,36 @@ pub mod cvar;
 #[path = "../../hashindex/src/ffi.rs"]
 pub mod hashindex;
 
-// As in the archive without pr_exec_live, filesystem callbacks are direct.
-mod vm_callback {
-    pub type VmResult<T> = Result<T, core::convert::Infallible>;
-    pub unsafe fn invoke(callback: unsafe extern "C" fn()) -> VmResult<()> {
-        callback();
+// Map and disconnect can replace command tokens and client state. Route
+// the engine's command API to the same event source as the C oracle.
+mod cmd {
+    use super::vm_callback::VmResult;
+    use std::ffi::{c_char, c_int};
+    pub const SRC_COMMAND: c_int = 1;
+    extern "C" {
+        pub static mut cmd_source: c_int;
+        pub fn Cmd_Argc() -> c_int;
+        pub fn Cmd_Argv(n: c_int) -> *const c_char;
+        pub fn Cbuf_InsertText(text: *const c_char);
+        fn Cmd_ExecuteString(text: *const c_char, source: c_int);
+    }
+    pub unsafe fn execute_string(text: *const c_char, source: c_int) -> VmResult<()> {
+        Cmd_ExecuteString(text, source);
         Ok(())
     }
 }
 
+mod vm_callback {
+    pub struct Cancelled;
+    pub type VmResult<T> = Result<T, Cancelled>;
+    pub unsafe fn invoke(callback: unsafe extern "C" fn()) -> VmResult<()> {
+        extern "C" { fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32; }
+        if Cmd_TryInvoke(callback) == 0 { Ok(()) } else { Err(Cancelled) }
+    }
+}
+
 #[cfg(test)]
-#[link(name = "demo_gl", kind = "static")]
+#[link(name = "demo_gl", kind = "static", modifiers = "+whole-archive")]
 extern "C" {}
 #[cfg(test)]
 #[path = "../tests/replay.rs"]

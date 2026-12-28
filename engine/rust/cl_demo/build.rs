@@ -10,7 +10,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CC");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-arg=-Wl,--wrap=FS_OpenFileHandle,--wrap=FS_MakePath_BUF");
     for (name, flags) in [("demo_gl", ["-DGLQUAKE", "-DH2W_INTEGRATED"]),
                           ("demo_web", ["-DWEBSOFT", "-DWEBQUAKE"])] {
         let mut ar = Command::new("ar");
