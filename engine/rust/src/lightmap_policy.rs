@@ -50,13 +50,7 @@ fn animate(styles: &[Style; 256], values: &mut [i32; 256], time: f64, flat: i32,
     values[count..].fill(256);
     let mut clocks = [None; 3];
     for (style, value) in styles[..count].iter().zip(values) {
-        let map = &style.map[..style.len as usize];
-        let (rate, frames) = match map {
-            [prefix, rest @ ..] if (b'1'..=b'3').contains(&(*prefix as u8)) => {
-                ((*prefix as u8 - b'1') as usize, rest)
-            }
-            _ => (0, map),
-        };
+        let (rate, frames) = style.frames();
         *value = match frames {
             [] => 256, // empty or prefix only, even in flat modes
             _ if flat == 1 => level(style.average),
@@ -80,7 +74,7 @@ fn animate(styles: &[Style; 256], values: &mut [i32; 256], time: f64, flat: i32,
 
 #[no_mangle]
 pub unsafe extern "C" fn R_AnimateLight() {
-    // CL_SetLightstyleLevels and the network readers use the same bounded map.
+    // Network updates bound each style to the map buffer.
     #[cfg(feature = "engine_storage")]
     let time = cl.time;
     #[cfg(not(feature = "engine_storage"))]

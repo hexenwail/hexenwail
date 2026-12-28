@@ -130,65 +130,11 @@ extern	qboolean menu_disabled_mouse;
 
 //=============================================================================
 
-/*
-===============
-CL_SetLightstyleLevels
-
-Precompute the constant levels r_flatlightstyles holds a style at: the mean of
-its frames and the brightest of them.  Ironwail computes these where the style
-arrives, and so does this, because they change only when the style does.
-
-The first character needs care that upstream's does not.  This engine gives a
-style an explicit animation rate by prefixing '1', '2' or '3' (10/20/30 Hz, see
-R_AnimateLight); that character is a rate selector, not a light level, and
-averaging it in would drag the level towards ('1' - 'a') -- a large negative
-number -- for every style that uses one.
-===============
-*/
-void CL_SetLightstyleLevels (lightstyle_t *ls)
-{
-	const char	*map = ls->map;
-	int		len = ls->length;
-	int		total = 0, i;
-	char		peak;
-
-	if (CL_LightstyleHasRate (ls))
-	{
-		map++;
-		len--;
-	}
-
-	if (len <= 0)
-	{	/* No frames. R_AnimateLight uses 256 directly, even in flat modes. */
-		ls->average = ls->peak = 'a' + (256 / 22);
-		return;
-	}
-
-	peak = map[0];
-	for (i = 0; i < len; i++)
-	{
-		total += map[i];
-		if (map[i] > peak)
-			peak = map[i];
-	}
-
-	ls->average = (char)(total / len);
-	ls->peak = peak;
-}
-
-/*
-=====================
-CL_NewTranslation
-=====================
-*/
+#ifndef GLQUAKE
+extern void H2_TranslatePalette (byte *, const byte *, const byte *, const int *, int, int);
+#endif
 void CL_NewTranslation (int slot)
 {
-#ifndef GLQUAKE
-	int	i, j;
-	int	top, bottom;
-	byte	*dest, *source, *sourceA, *sourceB, *colorA, *colorB;
-#endif
-
 	if (slot < 0 || slot >= cl.maxclients)
 		Sys_Error ("%s: slot > cl.maxclients", __thisfunc__);
 	if (!cl.scores[slot].playerclass)
@@ -199,36 +145,12 @@ void CL_NewTranslation (int slot)
 	return;
 #else
 
-	dest = cl.scores[slot].translations;
-	source = vid.colormap;
-	memcpy (dest, vid.colormap, sizeof(cl.scores[slot].translations));
-	top = (cl.scores[slot].colors & 0xf0) >> 4;
-	bottom = (cl.scores[slot].colors & 15);
-
+	int colors = cl.scores[slot].colors;
+	int top = (colors >> 4) & 15, bottom = colors & 15;
 	if (top > 11 || bottom > 11)
-		Con_Printf("Invalid Player Color: %d,%d\n", top, bottom);
-	if (top > 10)
-		top = 0;
-	if (bottom > 10)
-		bottom = 0;
-	top -= 1;
-	bottom -= 1;
-
-//	Con_Printf("Class is %d for slot %d\n",(int)cl.scores[slot].playerclass,slot);
-	for (i = 0; i < VID_GRADES; i++, dest += 256, source += 256)
-	{
-		colorA = playerTranslation + 256 + color_offsets[(int)cl.scores[slot].playerclass-1];
-		colorB = colorA + 256;
-		sourceA = colorB + 256 + (top * 256);
-		sourceB = colorB + 256 + (bottom * 256);
-		for (j = 0; j < 256; j++, colorA++, colorB++, sourceA++, sourceB++)
-		{
-			if (top >= 0 && (*colorA != 255))
-				dest[j] = source[*sourceA];
-			if (bottom >= 0 && (*colorB != 255))
-				dest[j] = source[*sourceB];
-		}
-	}
+		Con_Printf ("Invalid Player Color: %d,%d\n", top, bottom);
+	H2_TranslatePalette (cl.scores[slot].translations, vid.colormap, playerTranslation, color_offsets,
+			     (int)cl.scores[slot].playerclass, colors);
 #endif
 }
 /*
@@ -415,11 +337,7 @@ void CL_ParseServerMessage (void)
 		case HP_BadStat: Sys_Error ("svc_updatestat: %i is invalid", p.x);
 		case HP_Stat: SbarQ_StatChanged (p.x, p.y, cl.stats[p.x]); break;
 		case HP_BadStyle: Sys_Error ("svc_lightstyle > MAX_LIGHTSTYLES");
-		case HP_Style:
-			q_strlcpy (cl_lightstyle[p.x].map, p.s, MAX_STYLESTRING);
-			cl_lightstyle[p.x].length = strlen(cl_lightstyle[p.x].map);
-			CL_SetLightstyleLevels (&cl_lightstyle[p.x]);
-			break;
+		case HP_Style: CL_SetLightstyle (&cl_lightstyle[p.x], p.s); break;
 		case HP_Pause:
 			if (cl.paused) { CDAudio_Pause (); BGM_Pause (); VID_HandlePause (true); }
 			else { CDAudio_Resume (); BGM_Resume (); VID_HandlePause (false); }

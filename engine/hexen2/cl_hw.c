@@ -1598,13 +1598,7 @@ static void HWCL_ParseServerMessage (void)
 				int style = MSG_ReadByte ();
 				const char *map = MSG_ReadString ();
 				if (style >= 0 && style < MAX_LIGHTSTYLES)
-				{
-					q_strlcpy (cl_lightstyle[style].map, map,
-							sizeof(cl_lightstyle[style].map));
-					cl_lightstyle[style].length = strlen (
-						cl_lightstyle[style].map);
-					CL_SetLightstyleLevels (&cl_lightstyle[style]);
-				}
+					CL_SetLightstyle (&cl_lightstyle[style], map);
 			}
 			break;
 		case HW_SVC_SOUND:

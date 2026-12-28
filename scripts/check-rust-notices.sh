@@ -214,6 +214,7 @@ derived_map() {
 	engine/rust/src/render_vis.rs           engine/h2shared/r_efrag.c
 	engine/rust/src/brush_types.rs          engine/h2shared/gl_model.c
 	engine/rust/src/brush_types.rs          engine/h2shared/model.c
+	engine/rust/src/brush_types.rs          engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/render_state.rs         engine/h2shared/gl_pipeline.c
 	engine/rust/src/render_state.rs         engine/h2shared/gl_pipeline.h
 	engine/rust/src/render_state.rs         engine/h2shared/soft_web.h
