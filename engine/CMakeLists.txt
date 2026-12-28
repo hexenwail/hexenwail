@@ -805,7 +805,6 @@ set(SERVER_PHYSICS_SOURCES
 set(COMMON_SOURCES
     # From hexen2
     ${ENGINE_TOP}/hexen2/host.c
-    ${ENGINE_TOP}/hexen2/host_cmd.c
     # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
     # Command and allocator policy is compiled into each Rust target.
     ${SERVER_PHYSICS_SOURCES}
@@ -1611,13 +1610,7 @@ if(EMSCRIPTEN OR (NOT UNIX AND NOT WIN32))
     # The web target has no use for a server at all.
     message(WARNING "BUILD_DEDICATED is only wired up for Unix and Windows hosts - skipping h2ded")
 else()
-    # Shares COMMON_SOURCES with the client; the removals below are the parts
-    # of that list that cannot compile without a client.
     set(SERVER_SOURCES ${COMMON_SOURCES})
-    list(REMOVE_ITEM SERVER_SOURCES ${ENGINE_TOP}/hexen2/host.c)
-    # (wad.c used to be removed here too -- gfx.wad lumps are renderer-only
-    # data.  It is no longer an engine source at all: the wad port lives in the
-    # Rust archive, and h2ded simply never calls it.)
     list(APPEND SERVER_SOURCES
         ${COMMONDIR}/sv_model.c            # BSP-only replacement for gl_model.c
     )

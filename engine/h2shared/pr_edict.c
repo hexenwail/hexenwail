@@ -878,7 +878,7 @@ reasons.
 
 NOT because of a savegame CRC check -- there is no such check, and an earlier
 version of this comment (and ebd68cc11's commit message) claimed there was.
-Host_Loadgame_f() (hexen2/host_cmd.c) validates SAVEGAME_VERSION and nothing
+Host_Loadgame_f() (hexen2/host_save.h) validates SAVEGAME_VERSION and nothing
 else.  progs->crc is consulted only by the CLASS_DEMON availability gate and by
 PR_LoadProgs()'s globals-layout switch; pr_crc is saved and restored only by
 PR_SaveVMState/PR_RestoreVMState, which exist for CSQC VM switching.  The
@@ -1201,8 +1201,7 @@ table (a localised release, say) would be misfiled the same way, which is the
 known cost of not being able to enumerate them.
 ===============
 */
-/* Defined further down this file and not in any header; host_cmd.c reaches it
- * through a local prototype the same way. */
+/* Defined further down this file; also used by the Rust create command. */
 dfunction_t *ED_FindFunctioni (const char *fn_name);
 
 /*

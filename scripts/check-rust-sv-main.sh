@@ -118,7 +118,7 @@ ents_symbols=(SV_PrepareClientEntities SV_CleanupEnts)
 connect_symbols=(SV_ProtocolName SV_SendServerinfo SV_CheckForNewClients SV_ModelIndex
 	SV_ReserveSignonSpace SV_SendSignonBuffer SvMain_TryCreateBaseline SV_SendReconnect)
 # E1 / slice E: the inventory and savegame helpers, all exported (the still-C
-# host_cmd.c, pr_cmds.c and cl_parse.c call them, and so does sv_main_spawn.rs)
+# host_save.h, pr_cmds.c and cl_parse.c call them, and so does sv_main_spawn.rs)
 inv_symbols=(SV_ParseWorldspawnSky SV_ClientInventoryPage INV_UpdateExItem SV_GetLevelname
 	SV_SaveSpawnparms INV_WritePage SV_TryLoadInventory INV_SavePages)
 

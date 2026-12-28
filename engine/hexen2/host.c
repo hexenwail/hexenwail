@@ -23,6 +23,13 @@
  */
 
 #include "quakedef.h"
+
+extern double old_svtime;
+#include "host_save.h"
+
+#ifdef SERVERONLY
+#include "host_lifecycle.inc"
+#else
 #include "localization.h"
 #include "cfgfile.h"
 #include "cfgshare.h"
@@ -1082,4 +1089,4 @@ void Host_Shutdown(void)
 
 	LOG_Close ();
 }
-
+#endif /* !SERVERONLY */
