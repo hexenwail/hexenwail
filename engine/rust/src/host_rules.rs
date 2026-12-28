@@ -43,9 +43,6 @@ pub static mut pausable: CvarC = CvarC::new(c"pausable", c"1", 0);
 pub static mut temp1: CvarC = CvarC::new(c"temp1", c"0", 0);
 
 pub(crate) unsafe extern "C" fn Host_Callback_Notify(var: *mut CvarC) {
-    extern "C" {
-        fn SV_BroadcastPrintf(fmt: *const c_char, ...);
-    }
     if sv.active != 0 {
         SV_BroadcastPrintf(
             c"\"%s\" changed to \"%s\"\n".as_ptr(),
@@ -64,6 +61,7 @@ pub static mut map_checks: CvarC = CvarC::new(c"map_checks", c"0", 0);
 
 extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
+    fn SV_BroadcastPrintf(fmt: *const c_char, ...);
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
     #[cfg(not(feature = "h2ded_target"))]
     fn Cmd_ForwardToServer();
@@ -150,9 +148,7 @@ pub unsafe extern "C" fn Host_Status_f() {
 
 #[no_mangle]
 pub unsafe extern "C" fn Host_Ping_f() {
-    if cmd_source == SRC_COMMAND {
-        #[cfg(not(feature = "h2ded_target"))]
-        Cmd_ForwardToServer();
+    if !crate::host_cheats::player_command() {
         return;
     }
     SV_ClientPrintf(0, c"Client ping times:\n".as_ptr());
@@ -169,6 +165,37 @@ pub unsafe extern "C" fn Host_Ping_f() {
             );
         }
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Host_Pause_f() {
+    use crate::msg_io::MSG_WriteByte;
+    use crate::player_h2::sv_player;
+    extern "C" {
+        fn PR_GetString(num: i32) -> *const c_char;
+    }
+    const SVC_SETPAUSE: i32 = 24;
+    if !crate::host_cheats::player_command() {
+        return;
+    }
+    if pausable.integer == 0 {
+        SV_ClientPrintf(0, c"Pause not allowed.\n".as_ptr());
+        return;
+    }
+    sv.paused ^= 1;
+    let action = if sv.paused != 0 {
+        c"paused"
+    } else {
+        c"unpaused"
+    };
+    SV_BroadcastPrintf(
+        c"%s %s the game\n".as_ptr(),
+        PR_GetString((*sv_player).v.netname),
+        action.as_ptr(),
+    );
+    let message = &raw mut sv.map.reliable_datagram;
+    MSG_WriteByte(message, SVC_SETPAUSE);
+    MSG_WriteByte(message, sv.paused);
 }
 
 unsafe extern "C" fn version() {
