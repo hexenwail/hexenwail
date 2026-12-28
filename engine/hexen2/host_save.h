@@ -231,7 +231,10 @@ int Host_SaveStep (slot_t *s, FILE **file, char *dir, char *path, savedata_t *da
 static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 {
 	slot_t s = { .kind = kind, .client = SAVE_CLIENT, .quiet = quiet, .name = name,
-		     .answer = cmd_source == src_command, .limit = svs.maxclients };
+		     .answer = cmd_source == src_command };
+#ifndef SERVERONLY
+	s.number = cl.intermission;
+#endif
 	const char *caller = kind == SLOT_LOAD ? "Host_Loadgame_f" : SAVE_CLIENT ? "Host_SaveGameToName" : "Host_Savegame_f";
 	char dir[MAX_OSPATH], path[MAX_OSPATH] = {0};
 	savedata_t sd = {0};
@@ -242,35 +245,13 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 	{
 		switch (Host_SaveStep (&s, &file, dir, path, &sd))
 		{
-		case S_COMMAND:
-			s.answer = Cmd_Argc();
-			s.limit = sv.active;
-#ifndef SERVERONLY
-			s.number = cl.intermission;
-#endif
-			break;
-		case S_USAGE:
-			if (kind == SLOT_LOAD) Con_Printf ("load <savename> : load a game\n");
-			else if (kind == SLOT_DELETE) Con_Printf ("deletesave <savename> : delete a saved game\n");
-			else Con_Printf ("save <savename> : save a game\n");
-			break;
-		case S_INACTIVE:
-			Con_Printf (SAVE_CLIENT ? "Not playing a local game.\n" : "Server not active\n");
-			break;
-		case S_INTERMISSION: Con_Printf ("Can't save in intermission.\n"); break;
-		case S_INVALID: Con_Printf ("Invalid save name.\n"); break;
-		case S_DEAD: Con_Printf ("Can't savegame with a dead player\n"); break;
 #ifndef SERVERONLY
 		case S_SAVING: s.answer = Host_IsSaving(); break;
 		case S_WAIT:
-			Con_Printf ("Save: waiting for previous save to finish...\n");
 			Host_WaitForSaveThread ();
 			break;
 #endif
 		case S_SAVE_LEVEL: s.answer = SaveGamestate(false); break;
-		case S_LONG_PATH: Con_Printf ("%s: save directory name too long\n", caller); break;
-		case S_MKDIR_FAILED: Con_Printf ("Unable to create save directory\n"); break;
-		case S_ANNOUNCE: Con_Printf ("Saving game to %s...\n", dir); break;
 		case S_SNAPSHOT:
 #ifdef SERVERONLY
 			Host_SnapshotSave (&sd, SAVE_CLIENT, 1.0f, 0);
@@ -299,10 +280,8 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			Host_Reconnect_f ();
 			break;
 #else
-		case S_CANNOT_WRITE: Con_Printf ("%s: Unable to open %s for writing!\n", caller, path); break;
 		case S_SAVE_FAILED: Host_Error ("%s: The game could not be saved properly!", caller);
 #endif
-		case S_LOADING: Con_Printf ("Loading game from %s...\n", dir); break;
 		case S_OVERFLOW: Host_Error ("%s: %d: string buffer overflow!", caller, __LINE__);
 		case S_MISSING: Host_Error ("%s: ERROR: couldn't open savefile", caller);
 		case S_BAD_VERSION: Host_BadSaveVersion (file, s.version);
