@@ -14,4 +14,4 @@ h2ded_target = []
 hwsv_target = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cmd", "cvar", "net_udp_hw", "platform_web", "quakefs", "strlcpy", "sv_main_hw", "sys_unix_server", "sys_unix_hw"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cmd", "cvar", "engine_storage", "sys_unix", "net_udp_hw", "platform_web", "quakefs", "strlcpy", "sv_main_hw", "sys_unix_server", "sys_unix_hw"))'] }

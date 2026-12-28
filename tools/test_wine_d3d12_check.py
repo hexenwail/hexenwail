@@ -13,7 +13,7 @@ Vulkan, which CI cannot do.  What CI can do is hold the pieces still:
     run exiting 0 or its box unanswered or anything running after it, a
     missing shot, a run not run;
   * its PNG reader, on every filter type, against the pixels written;
-  * the engine strings and numbers it matches: sys_win.c's MessageBox title
+  * the engine strings and numbers it matches: the Windows MessageBox title
     (ENGINE_NAME " Error", what wine-drive.sh answers), RGF_FAIL_FRAMES 30
     (the fault steps' 29 and 30), rg_frame.c's recovery print, rg_device.c's
     failure print and Sys_Error text, and the #634 guard itself;
@@ -242,13 +242,13 @@ def test_png():
 
 
 def test_engine_contract():
-    sysw = (ROOT / "engine/hexen2/sys_win.c").read_text()
+    sysw = (ROOT / "engine/rust/sys_win_target.c").read_text()
     qdef = (ROOT / "engine/hexen2/quakedef.h").read_text()
     frame = (ROOT / "engine/h2shared/rg_frame.c").read_text()
     dev = (ROOT / "engine/h2shared/rg_device.c").read_text()
     res = (ROOT / "engine/h2shared/rg_resource.c").read_text()
-    check(re.search(r'MessageBox\s*\(NULL, text, ENGINE_NAME " Error"', sysw),
-          "sys_win.c's Sys_Error box is not titled ENGINE_NAME \" Error\" (wine-drive.sh answers that)")
+    check('HW_WinErrorTitle = ENGINE_NAME " Error"' in sysw,
+          'Sys_Error box is not titled ENGINE_NAME " Error" (wine-drive.sh answers that)')
     check(re.search(r'#define\s+ENGINE_NAME\s+"Hexenwail"', qdef), "ENGINE_NAME is not \"Hexenwail\"")
     m = re.search(r"#define\s+RGF_FAIL_FRAMES\s+(\d+)", frame)
     check(m and m.group(1) == "30", "RGF_FAIL_FRAMES is not 30 (sweep-d3d12-fault*.steps inject 29 and 30)")

@@ -15,6 +15,7 @@ fn main() {
         "tests/build.sh",
         "tests/process.c",
         "../sys_unix_target.c",
+        "../sys_target.h",
         "../sys_unix_dir.c",
         "../../../common",
         "../../h2shared",

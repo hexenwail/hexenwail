@@ -886,7 +886,7 @@ elseif(WIN32)
 
     # System
     list(APPEND PLATFORM_SOURCES
-        ${ENGINE_TOP}/hexen2/sys_win.c
+        ${ENGINE_TOP}/rust/sys_win_target.c
         ${COMMONDIR}/sys_sdl.c
     )
 
@@ -1611,7 +1611,7 @@ else()
 
     # Both server targets use the SDL-free system adapters.
     if(WIN32)
-        list(APPEND SERVER_SOURCES ${ENGINE_TOP}/hexen2/server/sys_win.c)
+        list(APPEND SERVER_SOURCES ${ENGINE_TOP}/rust/sys_win_target.c)
     else()
         list(APPEND SERVER_SOURCES ${ENGINE_TOP}/rust/sys_unix_target.c)
     endif()
@@ -1700,7 +1700,7 @@ else()
         ${RUST_ENGINE_RS_DIR}/sv_ucmd_hw_target.c
     )
     if(WIN32)
-        list(APPEND HWSV_SOURCES ${HW_TOP}/server/sys_win.c)
+        list(APPEND HWSV_SOURCES ${ENGINE_TOP}/rust/sys_win_target.c)
     else()
         list(APPEND HWSV_SOURCES ${ENGINE_TOP}/rust/sys_unix_target.c)
     endif()

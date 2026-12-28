@@ -1,5 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <unistd.h>
+#ifndef CLIENT
+#define SERVERONLY
+#endif
+#ifdef HWSV
+#define H2W
+#endif
 #include "process.h"
 
 _Noreturn void run_process(const char *name)

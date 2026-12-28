@@ -10,11 +10,7 @@ export CARGO_TARGET_DIR="$work/target"
 crate="$work/engine/rust"
 mkdir -p "$crate/src" "$crate/sys_win/tests"
 cp src/{sys_win,sys_start}.rs "$work/"
-cp sys_win_target.h "$crate/"
-for dir in hexen2 hexen2/server hexenworld/server; do
-    mkdir -p "$work/engine/$dir"
-    cp "../$dir/sys_win.c" "$work/engine/$dir/"
-done
+cp sys_win_target.c sys_target.h "$crate/"
 
 replay() {
     local target binary tests=()
@@ -82,13 +78,13 @@ sys_win|transfer action|if rename {|if !rename {
 sys_win|maximum file size|(*data).low > i32::MAX|(*data).low >= i32::MAX
 sys_win|directory count| !HWSV {| false {
 sys_win|directory truncation|(n as usize - 1).min(63)|(n as usize - 1).min(62)
-sys_win|echo when silent|dedicated != 0 && silent == 0|dedicated != 0
+sys_win|echo when silent|dedicated() && sys_start::sys_nostdout.integer == 0|dedicated()
 sys_win|console wrap|(LENGTH + 1) & 255|(LENGTH + 1) & 127
 sys_win|world line separator|LINE[LENGTH] = b'\n'|LINE[LENGTH] = b' '
 sys_win|short read diagnostic|Couldn't read console input|Short console read
 sys_win|fatal wait|Sys_DoubleTime() - begin < 60.0|Sys_DoubleTime() - begin <= 60.0
-sys_win|GUI dialog|dedicated == 0) {|dedicated == 1) {
-sys_win|quit console|if CLIENT && dedicated != 0|if !CLIENT && dedicated != 0
+sys_win|GUI dialog|if !dedicated() {|if dedicated() {
+sys_win|quit console|if CLIENT && dedicated()|if !CLIENT && dedicated()
 sys_win|world devlog index|devlog = COM_CheckParm(c"-devlog".as_ptr());|devlog = 1;
 sys_win|clock wrap|u32::MAX - START + now|u32::MAX - START + now + 1
 sys_win|date month|(0, st.month)|(0, st.day)

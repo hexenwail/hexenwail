@@ -42,7 +42,7 @@ extern "C" {
     fn fclose(stream: Handle) -> c_int;
     fn fread(buf: Handle, size: usize, count: usize, stream: Handle) -> usize;
     fn fwrite(buf: *const c_void, size: usize, count: usize, stream: Handle) -> usize;
-    #[cfg(any(not(feature = "sys_unix_server"), feature = "sys_unix_hw"))]
+    #[cfg(not(feature = "sys_unix_server"))]
     fn fflush(stream: Handle) -> c_int;
 
     static HW_UnixExist: c_int;
@@ -59,9 +59,6 @@ extern "C" {
     fn HW_UnixReady() -> c_int;
     fn HW_UnixStdout() -> Handle;
     fn HW_UnixStderr() -> Handle;
-    static HW_UnixPlatform: Str;
-    static HW_UnixVersion: Str;
-    static HW_UnixEngine: f64;
     pub(crate) static HW_UnixHome: Option<unsafe extern "C" fn() -> Str>;
     static HW_UnixDemo: c_int;
 
@@ -78,11 +75,7 @@ extern "C" {
 
 #[cfg(not(feature = "sys_unix_hw"))]
 extern "C" {
-    static HW_UnixOptions: c_int;
-    static mut con_debuglog: c_uint;
     fn LOG_Init(parms: *mut QuakeParmsC);
-    fn LOG_Print(text: Str);
-    fn Host_Shutdown();
 }
 
 #[cfg(not(feature = "sys_unix_server"))]
@@ -101,9 +94,6 @@ use crate::sv_main_hw::{SV_Frame, SV_Init};
 
 #[cfg(feature = "sys_unix_hw")]
 extern "C" {
-    static HW_UnixRelease: Str;
-    static mut sv_logfile: Handle;
-    fn fprintf(stream: Handle, fmt: Str, ...) -> c_int;
     fn isatty(fd: c_int) -> c_int;
     #[cfg(not(feature = "quakefs"))]
     fn FS_GetGamedir() -> Str;
@@ -299,47 +289,22 @@ pub unsafe extern "C" fn HW_UnixWriteable(addr: c_ulong, len: c_ulong, page: c_u
     }
 }
 
-// Neither fatal errors nor quits use the host's recoverable abort protocol.
-// hwsv has its own log and does not run the Hexen II shutdown sequence.
-#[no_mangle]
-pub unsafe extern "C" fn HW_UnixFatal(text: Str) -> ! {
-    (*host_parms).errstate = (*host_parms).errstate.wrapping_add(1);
-    let prefix = c"\nFATAL ERROR: ".as_ptr();
-    let suffix = c"\n\n".as_ptr();
-    #[cfg(feature = "sys_unix_hw")]
-    if !sv_logfile.is_null() {
-        fprintf(sv_logfile, c"\nFATAL ERROR: %s\n\n".as_ptr(), text);
-        fflush(sv_logfile);
-    }
-    #[cfg(not(feature = "sys_unix_hw"))]
-    {
-        if con_debuglog != 0 {
-            LOG_Print(prefix);
-            LOG_Print(text);
-            LOG_Print(suffix);
-        }
-        Host_Shutdown();
-    }
+pub(crate) unsafe fn fatal(text: Str) {
     #[cfg(not(feature = "sys_unix_server"))]
     if let Some(notify) = HW_UnixWebFatal {
         notify(text);
     }
     let err = HW_UnixStderr();
-    fputs(prefix, err);
+    fputs(c"\nFATAL ERROR: ".as_ptr(), err);
     fputs(text, err);
-    fputs(suffix, err);
-    exit(1)
+    fputs(c"\n\n".as_ptr(), err);
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn Sys_Quit() -> ! {
-    #[cfg(not(feature = "sys_unix_hw"))]
-    Host_Shutdown();
+pub(crate) unsafe fn quit() {
     #[cfg(not(feature = "sys_unix_server"))]
     if let Some(notify) = HW_UnixWebQuit {
         notify();
     }
-    exit(0)
 }
 
 #[no_mangle]
@@ -577,68 +542,6 @@ unsafe fn userdir(home: unsafe extern "C" fn() -> Str) -> Str {
     dst
 }
 
-unsafe fn version() {
-    #[cfg(feature = "sys_unix_hw")]
-    {
-        CON_Printf(TERM, c"HexenWorld server %4.2f (%s)\n".as_ptr(), HW_UnixEngine, HW_UnixPlatform);
-        CON_Printf(TERM, c"Hammer of Thyrion, release %s (%s)\n".as_ptr(), HW_UnixVersion, HW_UnixRelease);
-    }
-    #[cfg(not(feature = "sys_unix_hw"))]
-    {
-        let (flags, engine) = if cfg!(feature = "sys_unix_server") {
-            (TERM, c"Hexen II dedicated server %4.2f\n")
-        } else {
-            // Con_Infof(SYS): CON_REPORT_FLAGS(SYS) from printsys.h.
-            (4 | 8 | (1 << 8), c"Based on Hexen II %4.2f and Hammer of Thyrion 1.5.10\n")
-        };
-        CON_Printf(flags, c"Hexenwail %s (%s)\n".as_ptr(), HW_UnixVersion, HW_UnixPlatform);
-        CON_Printf(flags, engine.as_ptr(), HW_UnixEngine);
-    }
-}
-
-#[cfg(not(feature = "sys_unix_hw"))]
-unsafe fn help(name: Str) {
-    let options = HW_UnixOptions;
-    CON_Printf(TERM, c"Usage: %s [options]\n".as_ptr(), name);
-    Sys_PrintTerm(c"     [-v | --version]        Display version information\n".as_ptr());
-    if !cfg!(feature = "sys_unix_server") {
-        Sys_PrintTerm(c"     [-developer]            Show startup diagnostics\n".as_ptr());
-        Sys_PrintTerm(c"     [-trace]                Show detailed diagnostics\n".as_ptr());
-        Sys_PrintTerm(c"     [-devlog]               Write a full diagnostic log\n".as_ptr());
-    }
-    if options & 1 != 0 {
-        Sys_PrintTerm(c"     [-noportals]            Disable the mission pack support\n".as_ptr());
-    } else if options & 2 != 0 {
-        Sys_PrintTerm(c"     [-portals | -h2mp ]     Run the Portal of Praevus mission pack\n".as_ptr());
-    }
-    if !cfg!(feature = "sys_unix_server") {
-        Sys_PrintTerm(c"     [-w | -window ]         Run the game windowed\n".as_ptr());
-        Sys_PrintTerm(c"     [-f | -fullscreen]      Run the game fullscreen\n".as_ptr());
-        Sys_PrintTerm(c"     [-width X [-height Y]]  Select screen size\n".as_ptr());
-        if options & 4 != 0 {
-            Sys_PrintTerm(c"     [-bpp]                  Depth for GL fullscreen mode\n".as_ptr());
-            Sys_PrintTerm(c"     [-vsync]                Enable sync with monitor refresh\n".as_ptr());
-            Sys_PrintTerm(c"     [-g | -gllibrary]       Select 3D rendering library\n".as_ptr());
-            Sys_PrintTerm(c"     [-fsaa N]               Enable N sample antialiasing\n".as_ptr());
-        }
-        if options & 8 != 0 {
-            Sys_PrintTerm(c"     [-s | -nosound]         Run the game without sound\n".as_ptr());
-            Sys_PrintTerm(c"     [-sndchannels N]        Speakers: 2 (default), 4, 6 (5.1), 8 (7.1)\n".as_ptr());
-        }
-        if options & 16 != 0 {
-            Sys_PrintTerm(c"     [-sndsdl]               Use SDL sound\n".as_ptr());
-        }
-        Sys_PrintTerm(c"     [-nomouse]              Disable mouse usage\n".as_ptr());
-        Sys_PrintTerm(c"     [-listen N]             Enable multiplayer with max N players\n".as_ptr());
-    }
-    Sys_PrintTerm(c"     [-heapsize KB]          Heapsize (memory to allocate, in KB)\n".as_ptr());
-    Sys_PrintTerm(c"     [-vanillaprogs]         Ignore the bundled gamecode, use the game's own\n".as_ptr());
-    if HW_UnixHome.is_some() {
-        Sys_PrintTerm(c"     [-userdir DIR]          Write configs and savegames to DIR\n".as_ptr());
-    }
-    Sys_PrintTerm(c"\n".as_ptr());
-}
-
 // Storage outlives main: SDL shutdown runs via atexit and web frames run
 // after the browser has regained control. Never borrow it across callbacks.
 static mut PARMS: MaybeUninit<QuakeParmsC> = MaybeUninit::uninit();
@@ -647,14 +550,11 @@ static mut CWD: Path = [0; PATH_MAX];
 #[cfg_attr(target_family = "wasm", export_name = "HW_UnixMain")]
 #[cfg_attr(not(target_family = "wasm"), export_name = "main")]
 pub unsafe extern "C" fn unix_main(argc: c_int, argv: *mut Buf) -> c_int {
-    version();
+    sys_start::version();
     match sys_start::action(argc, argv) {
         Action::Version => exit(0),
         Action::Help => {
-            #[cfg(feature = "sys_unix_hw")]
-            Sys_PrintTerm(c"See the documentation for details\n".as_ptr());
-            #[cfg(not(feature = "sys_unix_hw"))]
-            help(*argv);
+            sys_start::help(argv, HW_UnixHome.is_some());
             exit(0);
         }
         Action::Run => {}
