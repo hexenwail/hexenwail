@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
-// Only the shipping C dispatcher and client host, never original.c.
+// The production Rust dispatcher links only the replay host, never original.c.
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
@@ -12,15 +12,13 @@ fn main() {
     for (test, target) in [("gl", "-DGLQUAKE"), ("web", "-DWEBSOFT")] {
         let mut ar = Command::new("ar");
         ar.arg("crs").arg(out.join(format!("libparse_{test}.a")));
-        for src in ["tests/packets.c", "tests/callbacks.c", "../../hexen2/cl_parse.c"] {
+        for src in ["tests/packets.c", "tests/callbacks.c"] {
             let stem = std::path::Path::new(src).file_stem().unwrap().to_str().unwrap();
             let obj = out.join(format!("{test}-{stem}.o"));
             let mut command = Command::new(&cc);
             command.args(["-std=gnu11", "-O2", "-Wall", "-Werror", "-I../../../common",
                           "-I../../h2shared", "-I../../hexen2", "-I..", "-DTRACE_PARSER", target]);
-            if src.starts_with("tests/") {
-                command.arg("-Wextra");
-            }
+            command.arg("-Wextra");
             let status = command.args(["-MMD", "-c", src, "-o"]).arg(&obj).status().unwrap();
             assert!(status.success(), "compiling {src} for {target}");
             let deps = std::fs::read_to_string(obj.with_extension("d")).unwrap();

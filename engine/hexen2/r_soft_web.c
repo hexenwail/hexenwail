@@ -1,7 +1,7 @@
 /*
  * r_soft_web.c -- renderer glue for the web software-renderer build.
  *
- * hexenwail's shared client code (cl_main.c, cl_effect.c, cl_parse.c,
+ * hexenwail's shared client code (cl_main.c, cl_effect.c, cl_parse_h2.rs,
  * menu.c, pr_csqc.c) is written against a handful of renderer-policy
  * symbols that the GL renderer publishes, mostly from gl_rmain.c and
  * gl_postprocess.c. Some of those knobs -- dynamic-light policy in
@@ -268,7 +268,7 @@ int R_GetPimpFlags (entity_t *e, float **gsettings_out)
 ================
 Fog_ParseServerMessage
 
-svc_fog is a renderer-owned message: cl_parse.c dispatches it
+svc_fog is a renderer-owned message: cl_parse_h2.rs dispatches it
 unconditionally and each renderer supplies the handler (the GL build
 does so from gl_fog.c). The software rasteriser has no fog, but the
 payload -- [byte] density, [byte] red, [byte] green, [byte] blue,
