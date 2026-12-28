@@ -53,7 +53,7 @@ fn comment(level: &[u8], date: &[u8]) -> [u8; COMMENT + 1] {
 // The two worker paths (native, web) differ only in reporting errors.
 #[repr(i32)]
 #[derive(Clone, Copy, PartialEq)]
-pub enum Kind { Save, Named, Load, Delete, Erase, Commit, Purge }
+pub enum Kind { Save, Named, Load, Delete, Erase, Commit }
 
 #[repr(i32)]
 #[derive(Clone, Copy)]
@@ -65,7 +65,7 @@ pub enum Action {
     Loading, OpenRead, BadVersion, Truncated, SetSkill, Reset, SetClients, SetMode,
     Masks, Artifact, Close, ClearAgain, CopyIn, CopyFailed, LoadLevel, Console,
     SpawnParms, RestoreClass, Pause, Connect, RemoveSlot, RemoveInfo, RemoveDir,
-    First, Unlink, EndSearch, Overflow, Missing, Done, Failed,
+    Overflow, Missing, Done, Failed,
 }
 
 #[repr(C)]
@@ -148,7 +148,6 @@ impl Slot {
         let load = self.kind == Kind::Load;
         match self.action {
             Begin => match self.kind {
-                Kind::Purge => First,
                 Kind::Erase => if name.is_some_and(|n| n.starts_with(userdir)) { RemoveSlot } else { Failed },
                 Kind::Commit => CleanSlot,
                 Kind::Named => self.validate(name),
@@ -183,7 +182,7 @@ impl Slot {
             Snapshot => Write,
             Submit => Remember,
             Remember if load && self.answer != 0 => Connect,
-            Remember | Connect | RemoveDir | EndSearch => Done,
+            Remember | Connect | RemoveDir => Done,
             CopyOut if self.answer != 0 => if worker { self.worker_error(1) } else { SaveFailed },
             CopyOut | Loading => InfoPath,
             InfoPath if self.answer != 0 => if worker { self.worker_error(2) } else { Overflow },
@@ -225,7 +224,6 @@ impl Slot {
             Pause => if client { Remember } else { Done },
             RemoveSlot => RemoveInfo,
             RemoveInfo => RemoveDir,
-            First | Unlink => if self.answer != 0 { Unlink } else { EndSearch },
             _ => Failed,
         }
     }
