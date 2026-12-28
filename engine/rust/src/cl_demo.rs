@@ -562,26 +562,12 @@ impl From<crate::vm_callback::Cancelled> for Failure {
 
 pub(crate) type DemoResult<T> = Result<T, Failure>;
 
-// Only these operations cross the ABI. All nested commands, including a
-// disconnect that stops another demo, run with their own stack-local state.
-#[repr(i32)]
-pub enum Entry {
-    Record, Play, Timed, StopPlayback, Seek, Poll,
-    #[cfg(not(feature = "engine_storage"))]
-    Advance,
-}
-
 #[repr(C)]
 pub struct Outcome {
     status: c_int,
     result: c_int,
     used: usize,
     expected: usize,
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn Demo_Run(entry: Entry) -> Outcome {
-    outcome(run(entry))
 }
 
 pub(crate) fn outcome(result: DemoResult<c_int>) -> Outcome {
@@ -597,29 +583,42 @@ pub(crate) fn outcome(result: DemoResult<c_int>) -> Outcome {
     Outcome { status, result, used, expected }
 }
 
-unsafe fn run(entry: Entry) -> DemoResult<c_int> {
-    use Entry::*;
-    match entry {
-        Record | Play | Timed if cmd_source != SRC_COMMAND => (),
-        Record => record()?,
-        Play => play(false)?,
-        Timed => play(true)?,
-        StopPlayback => stop_playback()?,
-        Seek => {
-            if cls.demoplayback == 0 || cls.signon != SIGNONS || cls.timedemo != 0 {
-                CON_Printf(0, c"demoseek: not playing a demo\n".as_ptr());
-            } else if Cmd_Argc() != 2 {
-                CON_Printf(0, c"demo time %.3f\n".as_ptr(), *Demo_Fields.time);
-            } else {
-                let target = atof(Cmd_Argv(1));
-                seek(target, target < *Demo_Fields.time)?;
-            }
-        }
-        #[cfg(not(feature = "engine_storage"))]
-        Advance => advance_time()?,
-        Poll => return receive(false),
+// The command runner observes cancellation after the callback returns.
+// Only seek and packet reads can also report fatal demo format errors.
+#[no_mangle]
+pub unsafe extern "C" fn CL_Record_f() {
+    if cmd_source == SRC_COMMAND { let _ = record(); }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_PlayDemo_f() {
+    if cmd_source == SRC_COMMAND { let _ = play(false); }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_TimeDemo_f() {
+    if cmd_source == SRC_COMMAND { let _ = play(true); }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Demo_StopPlayback() -> c_int {
+    stop_playback().is_err() as c_int
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Demo_Poll() -> Outcome { outcome(receive(false)) }
+
+#[no_mangle]
+pub unsafe extern "C" fn Demo_Seek() -> Outcome {
+    if cls.demoplayback == 0 || cls.signon != SIGNONS || cls.timedemo != 0 {
+        CON_Printf(0, c"demoseek: not playing a demo\n".as_ptr());
+    } else if Cmd_Argc() != 2 {
+        CON_Printf(0, c"demo time %.3f\n".as_ptr(), *Demo_Fields.time);
+    } else {
+        let target = atof(Cmd_Argv(1));
+        return outcome(seek(target, target < *Demo_Fields.time).map(|()| 0));
     }
-    Ok(0)
+    outcome(Ok(0))
 }
 
 #[no_mangle]
@@ -642,7 +641,7 @@ unsafe fn stop() {
     CON_Printf(0, c"Completed demo\n".as_ptr());
 }
 
-unsafe fn record() -> DemoResult<()> {
+unsafe fn record() -> crate::vm_callback::VmResult<()> {
     if cls.demorecording != 0 { stop(); }
     let argc = Cmd_Argc();
     if !(2..=4).contains(&argc) {
@@ -738,7 +737,7 @@ unsafe fn label_demo(path: *mut c_char) {
     }
 }
 
-unsafe fn play(timed: bool) -> DemoResult<()> {
+unsafe fn play(timed: bool) -> crate::vm_callback::VmResult<()> {
     if Cmd_Argc() != 2 {
         let usage = if timed { c"timedemo <demoname> : gets demo speeds\n" }
                     else { c"playdemo <demoname> : plays a demo\n" };

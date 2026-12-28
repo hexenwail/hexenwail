@@ -4,6 +4,11 @@
 // private continuations without exporting test hooks from the engine.
 include!("../../src/cl_demo.rs");
 
+#[no_mangle]
+pub unsafe extern "C" fn replay_advance() -> Outcome {
+    outcome(advance_time().map(|()| 0))
+}
+
 // Model an older reader missing a field: the stream is valid but the
 // decoded image contains one byte more than the live layout consumes.
 #[no_mangle]

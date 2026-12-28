@@ -16,8 +16,9 @@ _Static_assert(key_game == 0 && K_LEFTARROW == 130 && K_RIGHTARROW == 131 &&
 
 _Static_assert(CMD_LINE_SIZE == 1024 && src_command == 1, "demo commands");
 
-enum { D_RECORD, D_PLAY, D_TIMED, D_STOP_PLAYBACK, D_SEEK, D_POLL, D_ADVANCE };
-extern demo_outcome_t Demo_Run(int entry);
+extern demo_outcome_t Demo_Poll(void);
+extern demo_outcome_t Demo_Seek(void);
+extern int Demo_StopPlayback(void);
 
 typedef struct { int *count; entity_state2_t *states; } demo_frame_t;
 #define DEMO_FRAME(i) { &cl.frames[i].count, cl.frames[i].states }
@@ -65,14 +66,6 @@ int Demo_Finish(demo_outcome_t out)
 	}
 }
 
-static int DemoRun(int entry) { return Demo_Finish(Demo_Run(entry)); }
-#ifdef CARGO_REPLAY
-void CL_AdvanceTime(void) { DemoRun(D_ADVANCE); }
-#endif
-int CL_GetMessage(void) { return DemoRun(D_POLL); }
-void CL_StopPlayback(void) { DemoRun(D_STOP_PLAYBACK); }
-void CL_Record_f(void) { DemoRun(D_RECORD); }
-void CL_PlayDemo_f(void) { DemoRun(D_PLAY); }
-void CL_TimeDemo_f(void) { DemoRun(D_TIMED); }
-static void CL_DemoSeek_f(void) { DemoRun(D_SEEK); }
-void CL_InitDemo(void) { Cmd_AddCommand("demoseek", CL_DemoSeek_f); }
+int CL_GetMessage(void) { return Demo_Finish(Demo_Poll()); }
+void CL_StopPlayback(void) { if (Demo_StopPlayback()) Host_Propagate(1); }
+void CL_DemoSeek_f(void) { Demo_Finish(Demo_Seek()); }
