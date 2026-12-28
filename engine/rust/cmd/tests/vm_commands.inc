@@ -129,7 +129,7 @@ static int SV_TrySpawnServer(const char *name, const char *spot)
 static qboolean Host_CanChangelevel(void) { return sv.active; }
 #else
 client_static_t cls;
-static qboolean Host_AutoLoad(void) { return false; }
+qboolean Host_AutoLoad(void) { return false; }
 #endif
 #define Host_Error(...) abort()
 int SaveGamestate(qboolean clients_only)

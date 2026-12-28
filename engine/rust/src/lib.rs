@@ -476,6 +476,8 @@ mod host_kill;
 mod host_class;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_identity;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_map;
 #[cfg(any(feature = "host_spawn_replay", all(feature = "engine_storage", feature = "sv_main_init")))]
 mod host_spawn;
 #[cfg(any(feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv")))]

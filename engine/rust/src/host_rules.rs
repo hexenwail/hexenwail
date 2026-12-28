@@ -35,6 +35,9 @@ pub static mut skill: CvarC = CvarC::new(c"skill", c"1", 0);
 pub static mut coop: CvarC = CvarC::new(c"coop", c"0", 0);
 #[no_mangle]
 pub static mut deathmatch: CvarC = CvarC::new(c"deathmatch", c"0", 0);
+#[cfg(not(feature = "h2ded_target"))]
+#[no_mangle]
+pub static mut sv_autoload: CvarC = CvarC::new(c"sv_autoload", c"2", 1);
 #[no_mangle]
 pub static mut randomclass: CvarC = CvarC::new(c"randomclass", c"0", 0);
 #[no_mangle]
@@ -247,7 +250,6 @@ pub unsafe extern "C" fn Host_InitLocal() {
         fn SV_PhysFPS_f(var: *mut CvarC);
         static mut sv_autosave: CvarC;
         static mut sv_autosave_interval: CvarC;
-        static mut sv_autoload: CvarC;
         static mut sys_throttle: CvarC;
         static mut sv_physfps: CvarC;
         static mut cl_fixangle_hold: CvarC;

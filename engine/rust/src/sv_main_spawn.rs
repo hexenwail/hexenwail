@@ -754,7 +754,7 @@ unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
 
 crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const c_char, startspot: *const c_char));
 /// SV_SpawnServer: the start of every level.
-unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
+pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
     let f = facts();
     let normal = PRINT_NORMAL;
     let devel = PRINT_DEVEL;

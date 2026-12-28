@@ -149,7 +149,7 @@ crate::vm_export!(
 // End of a game, not a level transition. The client may re-enter shutdown
 // from CL_Disconnect, so mark the server inactive before detaching it.
 #[cfg(any(feature = "net_loop_h2", feature = "h2ded_target"))]
-unsafe fn shutdown_server(crash: c_int) -> crate::vm_callback::VmResult<()> {
+pub(crate) unsafe fn shutdown_server(crash: c_int) -> crate::vm_callback::VmResult<()> {
     use crate::server_client_h2::sv;
     if sv.active == 0 {
         return Ok(());

@@ -66,32 +66,6 @@ static qboolean Host_CanChangelevel (void)
 
 #include "host_map.inc"
 
-/* map <levelname> starts a new server, kicking off active clients. */
-static void Host_Map_f (void)
-{
-	char	name[MAX_QPATH];
-
-	if (Cmd_Argc() < 2)	//no map name given
-	{
-		Con_Printf ("map <levelname>: start a new server\n");
-		if (sv.active)
-		{
-			Con_Printf ("Current level: %s [ %s ]\n",
-					SV_GetLevelname(), sv.name);
-		}
-		return;
-	}
-
-	if (cmd_source != src_command)
-		return;
-
-	Host_ShutdownServer(false);
-
-	q_strlcpy (name, Cmd_Argv(1), sizeof(name));
-	Host_BeginMap ();
-	SV_SpawnServer (name, NULL);
-}
-
 /*
 ==================
 Host_Restart_f

@@ -123,6 +123,16 @@ const char *Host_ClientMapName (void)
 	return cls.state == ca_connected ? cl.mapname : NULL;
 }
 
+const char *Host_ClientLevelName (void)
+{
+	return cl.levelname;
+}
+
+int Host_ClientIntermission (void)
+{
+	return cl.intermission;
+}
+
 cvar_t		host_maxfps = {"host_maxfps", "72", CVAR_ARCHIVE};		// cap client framerate
 cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
 
@@ -145,10 +155,9 @@ cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
  *
  * sv_autoload is upstream's third: what dying does with the last save made or
  * loaded on this map -- 0 ignores it, 1 asks, 2 (default) loads it, 3 loads
- * it even on a restart while alive.  Host_AutoLoad, host_cmd.c.  GitHub #410. */
+ * it even on a restart while alive.  Host_AutoLoad, host_map.rs.  GitHub #410. */
 cvar_t	sv_autosave = {"sv_autosave", "1", CVAR_ARCHIVE};
 cvar_t	sv_autosave_interval = {"sv_autosave_interval", "30", CVAR_ARCHIVE};
-cvar_t	sv_autoload = {"sv_autoload", "2", CVAR_ARCHIVE};
 
 cvar_t	startmap = {"startmap", "", CVAR_NONE};	// mods can override in autoexec.cfg
 /* Puts the level, skill and kill count in the window title, so
