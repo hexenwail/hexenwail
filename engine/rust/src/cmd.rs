@@ -255,9 +255,7 @@ extern "C" {
     // The token parser and its static buffer (common.c).
     fn COM_Parse(data: *const c_char) -> *const c_char;
     static mut com_token: [c_char; 1024];
-    /// engine/rust/quakefs_target.c: the mission pack's config.cfg is data1's
-    /// (engine/h2shared/cfgshare.h).  Nonzero with `buf` set to the OS path to
-    /// read when `name` is redirected; a constant 0 in h2ded and hwsv.
+    #[cfg(not(all(feature = "quakefs", feature = "engine_storage")))]
     fn FS_SharedConfigPath(name: *const c_char, for_write: c_int, buf: *mut c_char, size: usize) -> c_int;
 
     /// `host_parms` from engine/hexen2/host.h.  com_argc/com_argv are macros
@@ -656,10 +654,12 @@ unsafe extern "C" fn Cmd_Exec_f() {
 
     // FIXME: is this safe freeing the hunk here???
     let mark = Hunk_LowMark();
-    // config.cfg in the mission pack is data1's, not the searchpath's first
-    // hit: see engine/h2shared/cfgshare.h.
     let mut cfgpath = [0 as c_char; CFG_OSPATH];
-    let f = if FS_SharedConfigPath(Cmd_Argv(1), 0, cfgpath.as_mut_ptr(), cfgpath.len()) != 0 {
+    #[cfg(all(feature = "quakefs", feature = "engine_storage"))]
+    let shared = crate::cfgshare::shared_config_path(Cmd_Argv(1), false, &mut cfgpath);
+    #[cfg(not(all(feature = "quakefs", feature = "engine_storage")))]
+    let shared = FS_SharedConfigPath(Cmd_Argv(1), 0, cfgpath.as_mut_ptr(), cfgpath.len()) != 0;
+    let f = if shared {
         FS_LoadHunkFileFromOSPath(cfgpath.as_ptr())
     } else {
         FS_LoadHunkFile(Cmd_Argv(1), core::ptr::null_mut())

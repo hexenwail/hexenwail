@@ -805,7 +805,6 @@ set(SERVER_PHYSICS_SOURCES
 set(COMMON_SOURCES
     # From hexen2
     ${ENGINE_TOP}/hexen2/host.c
-    ${ENGINE_TOP}/hexen2/host_cmd.c
     # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
     # Command and allocator policy is compiled into each Rust target.
     ${SERVER_PHYSICS_SOURCES}
@@ -1154,14 +1153,8 @@ function(engine_rs_attach tgt variant)
 
     # Remaining target facts and variadic entry points.
     target_sources(${tgt} PRIVATE
-        ${RUST_ENGINE_RS_DIR}/quakefs_target.c
-        # The two C-variadic entry points, FS_ResolveCasePath (struct dirent),
-        # and QuakeFS_TargetHostError, whose C name differs per build: H2W has
-        # no Host_Error symbol at all.  See the file's header.
+        # C variadic path formatters and FS_ResolveCasePath (struct dirent).
         ${RUST_ENGINE_RS_DIR}/quakefs_variadic.c
-        # The home folder, registry keys and ProgramData the Steam, GOG and
-        # Epic Quake lookup starts from (quakestore.rs, #1186).
-        ${RUST_ENGINE_RS_DIR}/quakefs_store.c
         # The layouts hull selection reads -- edict_t, entvars_t, qmodel_t,
         # server_t -- are each target's own; this fills world_hull.rs's
         # table of offsets from them.  See world_target.h.
@@ -1611,13 +1604,7 @@ if(EMSCRIPTEN OR (NOT UNIX AND NOT WIN32))
     # The web target has no use for a server at all.
     message(WARNING "BUILD_DEDICATED is only wired up for Unix and Windows hosts - skipping h2ded")
 else()
-    # Shares COMMON_SOURCES with the client; the removals below are the parts
-    # of that list that cannot compile without a client.
     set(SERVER_SOURCES ${COMMON_SOURCES})
-    list(REMOVE_ITEM SERVER_SOURCES ${ENGINE_TOP}/hexen2/host.c)
-    # (wad.c used to be removed here too -- gfx.wad lumps are renderer-only
-    # data.  It is no longer an engine source at all: the wad port lives in the
-    # Rust archive, and h2ded simply never calls it.)
     list(APPEND SERVER_SOURCES
         ${COMMONDIR}/sv_model.c            # BSP-only replacement for gl_model.c
     )

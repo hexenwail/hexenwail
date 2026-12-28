@@ -196,12 +196,12 @@ for f, sig in SITES.items():
         if not purge or purge.start() > apply[0].start():
             errors.append(f"{f}: R_TextEff_Apply must follow the purge in D_FlushCaches")
 
-host = strip(read("engine/hexen2/host.c"))
+host = body_of(strip(read("engine/rust/src/host_boot.rs")), r"unsafe fn start_client\([^)]*\)")
 lvl = re.search(r"gl_texlevel\s*=\s*numgltextures\s*;", host)
 app = re.search(APPLY, host)
 script = re.search(r"Cmd_StartupScript\s*\(", host)
 if not (lvl and app and script and lvl.end() <= app.start() < script.start()):
-    errors.append("host.c: R_TextEff_Apply must run once gl_texlevel is counted and before the startup script")
+    errors.append("host_boot.rs: R_TextEff_Apply must run once gl_texlevel is counted and before the startup script")
 
 for f in ("engine/h2shared/gl_draw.c",):
     di = body_of(strip(read(f)), r"void\s+Draw_Init\s*\(\s*void\s*\)")

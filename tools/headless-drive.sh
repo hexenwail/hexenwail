@@ -339,7 +339,7 @@ ingame() {
   typ "create item_armor_helmet"
   typ "path"
   key grave; sleep 2
-  # the helmet spawns 80 units along the view vector (host_cmd.c Host_Create_f),
+  # the helmet spawns 80 units along the view vector (host_create.rs Host_Create_f),
   # so sweep forward and back over that spot to trigger armor_touch
   for pass in 1 2 3; do
     xdotool keydown w; sleep 0.5; xdotool keyup w; sleep 1.2

@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2001 contributors of the Anvil of Thyrion project
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
+// Copyright (C) 2026 Hexenwail contributors.
+
+use crate::client_static::{cls, dedicated, MAX_DEMONAME, MAX_DEMOS};
+use crate::cmd::{Cbuf_InsertText, Cmd_Argc, Cmd_Argv};
+use crate::cvar::CvarC;
+use crate::server_client_h2::{map::MAX_QPATH, sv, PRINT_DEVEL, PRINT_NORMAL};
+use crate::strlcpy::q_strlcpy;
+use crate::vm_callback::{invoke, status, VmResult};
+use core::ffi::c_char;
+
+extern "C" {
+    static cl_startmenu: CvarC;
+    static cl_startdemos: CvarC;
+    fn CL_Disconnect();
+    fn CL_Disconnect_f();
+    fn CL_StopPlayback();
+    fn Host_TryConnect(name: *const c_char) -> i32;
+    fn Host_ClientIntermission() -> i32;
+    #[cfg(feature = "cl_hw_serverdata")]
+    fn HWCL_Active() -> i32;
+    fn Key_SetDest(dest: i32);
+    fn R_ClearParticles();
+    fn SCR_BeginLoadingPlaque();
+    #[cfg(feature = "cl_hw_serverdata")]
+    fn SCR_EndLoadingPlaque();
+    fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
+    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
+    fn q_strcasecmp(left: *const c_char, right: *const c_char) -> i32;
+    #[cfg(feature = "cl_hw_serverdata")]
+    fn q_strncasecmp(left: *const c_char, right: *const c_char, n: usize) -> i32;
+    fn q_snprintf(text: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
+    fn strpbrk(text: *const c_char, set: *const c_char) -> *mut c_char;
+}
+
+crate::vm_export!(Host_Reconnect_f, Host_TryReconnect, reconnect());
+
+pub(crate) unsafe fn connect_local() -> VmResult<()> {
+    status(Host_TryConnect(c"local".as_ptr()))?;
+    reconnect()
+}
+
+unsafe fn reconnect() -> VmResult<()> {
+    R_ClearParticles();
+    if crate::quakefs::oem.integer != 0 && Host_ClientIntermission() == 9 {
+        // Matrox m3D bundle ending.
+        return invoke(CL_Disconnect);
+    }
+    // Do not drop signon during cross-map demo playback.
+    if cls.demoplayback == 0 {
+        invoke(SCR_BeginLoadingPlaque)?;
+        cls.signon = 0;
+    }
+    Ok(())
+}
+
+unsafe fn connect() -> VmResult<()> {
+    cls.demonum = -1;
+    Key_SetDest(0);
+    if cls.demoplayback != 0 {
+        invoke(CL_StopPlayback)?;
+        invoke(CL_Disconnect)?;
+    }
+    let mut name = [0; MAX_QPATH];
+    q_strlcpy(name.as_mut_ptr(), Cmd_Argv(1), name.len());
+    // Departing from HexenWorld removes the plaque. Disconnect before
+    // raising it for the new handshake, including retries (#571).
+    if cls.state == 2 {
+        invoke(CL_Disconnect)?;
+    }
+    invoke(SCR_BeginLoadingPlaque)?;
+    if q_strcasecmp(name.as_ptr(), c"local".as_ptr()) != 0 {
+        SCR_SetLoadingStatus(c"Connecting to %s...".as_ptr(), name.as_ptr());
+    }
+    status(Host_TryConnect(name.as_ptr()))?;
+    #[cfg(feature = "cl_hw_serverdata")]
+    if q_strncasecmp(name.as_ptr(), c"hw://".as_ptr(), 5) == 0 && HWCL_Active() == 0 {
+        return invoke(SCR_EndLoadingPlaque);
+    }
+    reconnect()
+}
+
+pub(crate) unsafe extern "C" fn Host_Connect_f() {
+    let _ = connect();
+}
+
+crate::vm_export!(CL_NextDemo, CL_TryNextDemo, next_demo());
+
+pub(crate) unsafe fn next_demo() -> VmResult<()> {
+    CON_Printf(
+        PRINT_DEVEL,
+        c"CL_NextDemo: demonum=%d\n".as_ptr(),
+        cls.demonum,
+    );
+    if cls.demonum == -1 {
+        CON_Printf(
+            PRINT_DEVEL,
+            c"CL_NextDemo: demonum == -1, not playing demos\n".as_ptr(),
+        );
+        return Ok(());
+    }
+    if cls.demonum == MAX_DEMOS as i32 || cls.demos[cls.demonum as usize][0] == 0 {
+        CON_Printf(
+            PRINT_DEVEL,
+            c"CL_NextDemo: Reached end of demo list, wrapping to start\n".as_ptr(),
+        );
+        cls.demonum = 0;
+        if cls.demos[0][0] == 0 {
+            CON_Printf(PRINT_NORMAL, c"No demos listed with startdemos\n".as_ptr());
+            cls.demonum = -1;
+            return invoke(CL_Disconnect);
+        }
+    }
+    CON_Printf(
+        PRINT_DEVEL,
+        c"CL_NextDemo: Playing demo #%d: '%s'\n".as_ptr(),
+        cls.demonum,
+        cls.demos[cls.demonum as usize].as_ptr(),
+    );
+    invoke(SCR_BeginLoadingPlaque)?;
+    // Give the menu time to draw before loading the demo.
+    let mut line = [0; MAX_DEMONAME + b"wait\nwait\nwait\nplaydemo \"\"\n".len()];
+    q_snprintf(
+        line.as_mut_ptr(),
+        line.len(),
+        c"wait\nwait\nwait\nplaydemo \"%s\"\n".as_ptr(),
+        cls.demos[cls.demonum as usize].as_ptr(),
+    );
+    Cbuf_InsertText(line.as_ptr());
+    cls.demonum += 1;
+    Ok(())
+}
+
+pub(crate) unsafe extern "C" fn Host_Startdemos_f() {
+    if dedicated() {
+        return;
+    }
+    let mut count = Cmd_Argc() - 1;
+    if count > MAX_DEMOS as i32 {
+        count = MAX_DEMOS as i32;
+        CON_Printf(PRINT_NORMAL, c"Max %i demos in demoloop\n".as_ptr(), count);
+    }
+    CON_Printf(PRINT_NORMAL, c"%i demo(s) in loop\n".as_ptr(), count);
+    for i in 0..count {
+        let name = Cmd_Argv(i + 1);
+        if !strpbrk(name, c"\"\r\n".as_ptr()).is_null()
+            || q_strlcpy(cls.demos[i as usize].as_mut_ptr(), name, MAX_DEMONAME) >= MAX_DEMONAME
+        {
+            CON_Printf(PRINT_NORMAL, c"Invalid or overlong demo name\n".as_ptr());
+            cls.demos[0][0] = 0;
+            cls.demonum = -1;
+            return;
+        }
+    }
+    if count < MAX_DEMOS as i32 {
+        cls.demos[count as usize][0] = 0;
+    }
+    if sv.active != 0 || cls.demonum == -1 || cls.demoplayback != 0 {
+        cls.demonum = -1;
+        return;
+    }
+    cls.demonum = 0;
+    if cl_startmenu.integer != 0 {
+        Cbuf_InsertText(c"menu_main\n".as_ptr());
+    }
+    if cl_startdemos.integer == 0 {
+        cls.demonum = -1;
+        return;
+    }
+    let _ = next_demo();
+}
+
+pub(crate) unsafe extern "C" fn Host_Demos_f() {
+    if dedicated() {
+        return;
+    }
+    if cls.demonum == -1 {
+        cls.demonum = 1;
+    }
+    if invoke(CL_Disconnect_f).is_ok() {
+        let _ = next_demo();
+    }
+}
+
+pub(crate) unsafe extern "C" fn Host_Stopdemo_f() {
+    if !dedicated() && cls.demoplayback != 0 && invoke(CL_StopPlayback).is_ok() {
+        let _ = invoke(CL_Disconnect);
+    }
+}

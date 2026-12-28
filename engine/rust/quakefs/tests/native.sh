@@ -13,7 +13,7 @@ case "$1" in
     *) exit 2 ;;
 esac
 rust=$root/engine/rust
-sources=("$rust"/quakefs/tests/{session,compat}.c "$rust"/quakefs_target.c
+sources=("$rust"/quakefs/tests/{session,compat}.c
          "$root/common/qsnprint.c" "$root/engine/h2shared/miniz.c")
 wrap=('-Wl,--wrap=opendir,--wrap=time,--wrap=stat,--wrap=readdir,--wrap=Cmd_StartupScript')
 if [[ $# == 3 ]]; then
@@ -25,7 +25,7 @@ if [[ $# == 3 ]]; then
         "$rust/quakefs/tests/gen_fixtures.c" "$root/engine/h2shared/quakefs.c" \
         "${sources[@]}" batch.o "$3" -lm
 else
-    sources+=("$rust"/quakefs_{variadic,store}.c)
+    sources+=("$rust"/quakefs_variadic.c)
     cc "${flags[@]}" -MMD -c "${sources[@]}"
     for src in "${sources[@]}"; do
         base=${src##*/}

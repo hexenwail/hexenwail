@@ -33,8 +33,7 @@ sets, which are never remapped; switches to an old, a marked and no
 config.cfg; and the marker always ends at 1 so the next write carries it.
 Source checks pin the order the migration relies on: IN_Init peeks between
 CFG_OpenConfig and CFG_CloseConfig, the startup scripts exec config.cfg
-before autoexec.cfg, and a gamedir switch (the Rust FS_Gamedir through
-QuakeFS_TargetClientReinit, and the C original) calls IN_GyroNewGame
+before autoexec.cfg, and a gamedir switch calls IN_GyroNewGame
 before queueing the startup script.
 
 Needs python3, cargo and a C compiler.
@@ -50,9 +49,9 @@ import sys
 import tempfile
 
 from input_harness import compile_input
-FILES = ["engine/hexen2/host.c", "engine/h2shared/cmd.c",
+FILES = ["engine/rust/src/host_boot.rs", "engine/h2shared/cmd.c",
          "gamecode/res/h2/hexen.rc", "gamecode/res/portals/hexen.rc",
-         "engine/rust/src/quakefs.rs", "engine/rust/quakefs_target.c",
+         "engine/rust/src/quakefs.rs",
          "engine/h2shared/quakefs.c"]
 
 HARNESS = r'''
@@ -104,7 +103,6 @@ int main (void)
 HARNESS_MIG = r"""
 #define REAL_CONFIG
 #include "input_fixture.h"
-#include "cfgshare.h"
 
 /* Supply the searchpath entry; the Rust filesystem reads, rewinds and
  * releases it exactly as it would a deflated .pk3 member. */
@@ -214,7 +212,7 @@ int main (int argc, char **argv)
 {
 	int i = atoi (argv[1]);
 	(void)argc;
-	/* IN_Init, while host.c holds config.cfg open */
+	/* IN_Init, while host_boot.rs holds config.cfg open */
 	config_text = sc[i].config;
 	shared_text = sc[i].shared;
 	CFG_OpenConfig ("config.cfg");
@@ -271,33 +269,30 @@ MIG_WANT = [
 
 
 def check_order(texts, errors):
-    host = texts["engine/hexen2/host.c"]
+    host = texts["engine/rust/src/host_boot.rs"]
     try:
-        order = [host.index('CFG_OpenConfig ("config.cfg");'), host.index("IN_Init();"),
-                 host.index("CFG_CloseConfig();"), host.index("Cbuf_InsertText (Cmd_StartupScript ());")]
+        order = [host.index('CFG_OpenConfig(c"config.cfg".as_ptr());'), host.index("IN_Init();"),
+                 host.index("CFG_CloseConfig();"), host.index("Cbuf_InsertText(Cmd_StartupScript());")]
     except ValueError:
         order = []
     if not order or order != sorted(order):
-        errors.append("host.c must open config.cfg, IN_Init, close it, then run the startup script")
+        errors.append("host_boot.rs must open config.cfg, IN_Init, close it, then run the startup script")
     for rc in ("gamecode/res/h2/hexen.rc", "gamecode/res/portals/hexen.rc", "engine/h2shared/cmd.c"):
         t = texts[rc]
         a, b = t.find("exec config.cfg"), t.find("exec autoexec.cfg")
         if a < 0 or b < a:
             errors.append(f"{rc} must exec config.cfg before autoexec.cfg")
     # a gamedir switch peeks the new config.cfg before queueing the script:
-    # the Rust FS_Gamedir calls the client-reinit hook first, and the hook
-    # (and the C original it mirrors) ends with IN_GyroNewGame
     rs = texts["engine/rust/src/quakefs.rs"]
-    a = rs.find("QuakeFS_TargetClientReinit", rs.index('unsafe extern "C" fn Host_Game_f()'))
-    b = rs.find("    Cbuf_AddText(QuakeFS_TargetStartupScript());\n")
+    a = rs.find("reload_client()", rs.index('unsafe extern "C" fn Host_Game_f()'))
+    b = rs.find("    Cbuf_AddText(Cmd_StartupScript());\n")
     if a < 0 or b < a:
         errors.append("quakefs.rs FS_Gamedir must reinit the client before queueing the startup script")
-    shim = texts["engine/rust/quakefs_target.c"]
-    m = re.search(r"void QuakeFS_TargetClientReinit \(void\)\n\{.*?\n\}\n", shim, re.S)
-    if not m or "\t\tIN_GyroNewGame ();\n" not in m.group(0):
-        errors.append("QuakeFS_TargetClientReinit must call IN_GyroNewGame for a client")
+    m = re.search(r"unsafe fn reload_client\(\).*?\n\}\n", rs, re.S)
+    if not m or "invoke(IN_GyroNewGame)?;" not in m.group(0):
+        errors.append("reload_client must call IN_GyroNewGame for a client")
     if "\t\t\tIN_GyroNewGame ();\n" not in texts["engine/h2shared/quakefs.c"]:
-        errors.append("quakefs.c's Host_Game_f must call IN_GyroNewGame, as the shim does")
+        errors.append("quakefs.c's Host_Game_f must call IN_GyroNewGame")
 
 
 def run_migration(root, workdir, errors):

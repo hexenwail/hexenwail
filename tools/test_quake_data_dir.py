@@ -10,8 +10,8 @@ lump the client fetches by name.  This pins, without game data:
     PAK directories: Quake's pak0 (E1M1 and the palette) is Quake data, in
     any letter case; Hexen II's (the palette, no E1M1) is not, nor is a name
     that only starts like one, nor a ragged tail;
-  - QuakeFS_WadUnusable (quakefs_target.c), compiled and run under
-    AddressSanitizer against WAD2 files: Hexen II's lumps pass, Quake's
+  - wad_unusable (quakefs.rs), compiled with rustc and run against WAD2
+    files: Hexen II's lumps pass, Quake's
     gfx.wad fails on tinyfont, a missing sbar or screen lump is named, a
     file that is not WAD2 or whose lump table runs past its end fails
     without reading past it;
@@ -19,7 +19,7 @@ lump the client fetches by name.  This pins, without game data:
     Host_Game_f refuses it before anything is torn down, and after mounting
     any other game asks the client whether it can run it and goes back to
     data1 when it cannot, before Draw_ReInit; the dedicated targets answer
-    "usable"; the hook is in the ABI stubs and the symbol gate;
+    "usable";
   - the same at launch (#1242): FS_Init hands -game/-mod to
     fs_startup_game, which refuses Quake's data under both roots and, after
     mounting any other game, falls back to the base game FS_Init built when
@@ -41,12 +41,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     "rs": ROOT / "engine/rust/src/quakefs.rs",
-    "shim": ROOT / "engine/rust/quakefs_target.c",
     "menu": ROOT / "engine/hexen2/menu.c",
     "h": ROOT / "engine/h2shared/quakefs.h",
-    "abi": ROOT / "engine/rust/tests/abi_layout.c",
-    "gate": ROOT / "scripts/check-rust-quakefs.sh",
-    "host": ROOT / "engine/hexen2/host.c",
+    "host": ROOT / "engine/rust/src/host_boot.rs",
 }
 
 
@@ -116,7 +113,7 @@ def run_pak(rs, td):
 
 
 # ---------------------------------------------------------------------------
-# QuakeFS_WadUnusable, run
+# Run the production WAD preflight on bounded slices.
 
 H2_LUMPS = ["conchars", "tinyfont", "num_0", "num_1", "num_2", "num_3", "num_4", "num_5",
             "num_6", "num_7", "num_8", "num_9", "num_minus", "num_colon", "num_slash",
@@ -150,55 +147,19 @@ WAD_CASES = [
     ("a lump count that overflows", wad(H2_LUMPS, numlumps=0x7fffffff), "its gfx.wad is truncated"),
 ]
 
-WAD_PRELUDE = r"""
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-typedef unsigned char byte;
-typedef int qboolean;
-#define true 1
-#define false 0
-#define q_snprintf snprintf
-"""
-
-
-def c_bytes(b):
-    return "{" + ", ".join(str(x) for x in b) + "}" if b else "{0}"
-
-
-def run_wad(cc, shim, td):
-    src = WAD_PRELUDE
-    src += block(shim, "static const char *const quakefs_wad_lumps[]") + ";\n"
-    src += block(shim, "static qboolean QuakeFS_LumpIs (") + "\n"
-    src += block(shim, "static const char *QuakeFS_WadUnusable (") + "\n"
-    src += "int main (void)\n{\n\tint bad = 0;\n"
-    for i, (what, data, want) in enumerate(WAD_CASES):
-        # each case gets an allocation of exactly its own length, so ASan
-        # sees any read past it
-        src += "\t{\n\t\tstatic const byte d[] = %s;\n" % c_bytes(data)
-        src += "\t\tsize_t n = %d;\n\t\tbyte *w = malloc (n ? n : 1);\n" % len(data)
-        src += "\t\tconst char *got;\n\t\tmemcpy (w, d, n);\n"
-        src += "\t\tgot = QuakeFS_WadUnusable (w, n);\n"
-        if want is None:
-            src += '\t\tif (got) { printf ("%s: %%s\\n", got); bad++; }\n' % what
-        else:
-            src += ('\t\tif (!got || strcmp (got, "%s")) { printf ("%s: got %%s\\n", got ? got : "NULL"); bad++; }\n'
-                    % (want, what))
-        src += "\t\tfree (w);\n\t}\n"
-    src += "\treturn bad;\n}\n"
-    path = Path(td) / "wad.c"
+def run_wad(rs, td):
+    src = "use core::ffi::CStr;\n" + block(rs, "fn wad_unusable(") + "\nfn main() {\n"
+    for what, data, want in WAD_CASES:
+        expected = "None" if want is None else f"Some({json.dumps(want)})"
+        src += (f"assert_eq!(wad_unusable(&{list(data)}).map(|s| s.to_str().unwrap()), "
+                f"{expected}, {json.dumps(what)});\n")
+    path = Path(td) / "wad.rs"
     exe = Path(td) / "wad"
-    path.write_text(src)
-    flags = ["-std=c99", "-O1", "-Wall", "-Wextra", "-Werror"]
-    san = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
-    r = subprocess.run([cc] + flags + san + [str(path), "-o", str(exe)], capture_output=True, text=True)
-    if r.returncode:   # no sanitizer runtime here: still run, unguarded
-        r = subprocess.run([cc] + flags + [str(path), "-o", str(exe)], capture_output=True, text=True)
-        if r.returncode:
-            return "cc failed:\n" + r.stdout + r.stderr
+    path.write_text(src + "}\n")
+    subprocess.run([os.environ.get("RUSTC", "rustc"), "--edition=2021", str(path), "-o", str(exe)], check=True)
     r = subprocess.run([str(exe)], capture_output=True, text=True)
     if r.returncode:
-        return "QuakeFS_WadUnusable: " + (r.stdout + r.stderr).strip()[-2000:]
+        return "wad_unusable: " + r.stderr.strip()
     return None
 
 
@@ -210,10 +171,10 @@ def source_checks(s):
     game = block(s["rs"], "unsafe extern \"C\" fn Host_Game_f()")
     try:
         refuse = game.index("FS_IsQuakeData(fs_basedir_ptr(), dir) != 0")
-        reset = game.index("QuakeFS_TargetClientReset")
+        reset = game.index("reset_client()")
         mount = game.index("fs_add_game_directory(dir, base_fs);")
-        ask = game.index("let why = QuakeFS_TargetGameUnusable();")
-        reinit = game.index("QuakeFS_TargetClientReinit")
+        ask = game.index("let why = game_unusable();")
+        reinit = game.index("reload_client()")
     except ValueError as e:
         return ["Host_Game_f: " + str(e)]
     if not refuse < reset:
@@ -266,23 +227,15 @@ def source_checks(s):
         if "continue;" not in skip[:skip.index("}")]:
             errs.append("the Mods scan notes Quake's data and lists it anyway")
 
-    unusable = block(s["shim"], "const char *QuakeFS_TargetGameUnusable (void)\n{")
+    unusable = block(s["rs"], "unsafe fn game_unusable(")
     for need, why in (
-        ('FS_LoadMallocFile ("gfx.wad", NULL)', "reads some other file"),
-        ("QuakeFS_WadUnusable (wad, (size_t)fs_filesize)", "does not check the wad"),
-        ("free (wad);", "leaks the wad"),
-        ("if (isDedicated)\n\t\treturn NULL;", "checks a dedicated server, which draws nothing"),
+        ('FS_LoadMallocFile(c"gfx.wad".as_ptr()', "reads some other file"),
+        ("wad_unusable(core::slice::from_raw_parts(wad, fs_filesize as usize))", "does not check the wad"),
+        ("free(wad.cast());", "leaks the wad"),
+        ("if crate::zone::dedicated() {\n        return core::ptr::null();", "checks a dedicated server"),
     ):
         if need not in unusable:
-            errs.append("QuakeFS_TargetGameUnusable " + why)
-    if "const char *QuakeFS_TargetGameUnusable (void) { return NULL; }" not in s["shim"]:
-        errs.append("the dedicated targets have no QuakeFS_TargetGameUnusable")
-    if "fn QuakeFS_TargetGameUnusable() -> *const c_char;" not in s["rs"]:
-        errs.append("quakefs.rs does not declare the hook")
-    if "const char *QuakeFS_TargetGameUnusable (void) { abort(); }" not in s["abi"]:
-        errs.append("abi_layout.c has no stub for the hook")
-    if " QuakeFS_TargetGameUnusable " not in s["gate"]:
-        errs.append("check-rust-quakefs.sh does not look for the hook in every binary")
+            errs.append("game_unusable " + why)
     if "int FS_IsQuakeData (const char *root, const char *dir);" not in s["h"]:
         errs.append("quakefs.h does not declare FS_IsQuakeData")
     errs += startup_checks(s)
@@ -296,20 +249,20 @@ def startup_checks(s):
         init = block(s["rs"], "pub unsafe extern \"C\" fn FS_Init()")
         start = block(s["rs"], "unsafe fn fs_startup_game(dir: *const c_char)")
         show = block(s["rs"], "pub unsafe extern \"C\" fn FS_PrintStartupNotice()")
-        hinit = block(s["host"], "void Host_Init (void)")
+        hinit = block(s["host"], "unsafe fn start_client(")
     except ValueError as e:
         return ["startup: " + str(e)]
     if "fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));" not in init:
         errs.append("FS_Init does not check -game")
     if "FS_Gamedir(*(*host_parms).argv" in init:
         errs.append("FS_Init mounts -game unchecked")
-    if not re.search(r"if QuakeFS_TargetHasConsole\(\) == 0 \{\s*FS_PrintStartupNotice\(\);\s*\}\s*\}$", init):
+    if not re.search(r"if !crate::CLIENT \{\s*FS_PrintStartupNotice\(\);\s*\}\s*\}$", init):
         errs.append("the servers never print the startup notice")
 
     try:
         refuse = start.index("if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0")
         mount = start.index("FS_Gamedir(dir);")
-        ask = start.index("let why = QuakeFS_TargetGameUnusable();")
+        ask = start.index("let why = game_unusable();")
     except ValueError as e:
         return errs + ["fs_startup_game: " + str(e)]
     if "|| FS_IsQuakeData((*host_parms).userdir, dir) != 0" not in start[refuse:mount]:
@@ -336,48 +289,28 @@ def startup_checks(s):
     if "*notice = 0;" not in show or "CON_Printf(PRINT_NORMAL" not in show:
         errs.append("the startup notice is not printed once")
 
-    con = hinit.find("\t\tCon_Init ();")
-    call = hinit.find("\tFS_PrintStartupNotice ();")
+    con = hinit.find("Con_Init();")
+    call = hinit.find("crate::quakefs::FS_PrintStartupNotice();")
     if con < 0 or call < con:
         errs.append("the client prints the startup notice before its console exists")
-    if "int QuakeFS_TargetHasConsole (void) { return 0; }" not in s["shim"]:
-        errs.append("the servers claim a console of their own")
-    if not re.search(r"int QuakeFS_TargetHasConsole \(void\)\n\{\n\treturn 1;\n\}", s["shim"]):
-        errs.append("the client prints the startup notice from FS_Init")
-    if "fn QuakeFS_TargetHasConsole() -> c_int;" not in s["rs"]:
-        errs.append("quakefs.rs does not declare QuakeFS_TargetHasConsole")
-    if "int QuakeFS_TargetHasConsole (void) { abort(); }" not in s["abi"]:
-        errs.append("abi_layout.c has no stub for QuakeFS_TargetHasConsole")
-    if " QuakeFS_TargetHasConsole " not in s["gate"]:
-        errs.append("check-rust-quakefs.sh does not look for QuakeFS_TargetHasConsole")
-    hint = re.findall(r'holds Quake\'s data, not a Hexen II mod: %s\\n"\.as_ptr\(\),\s*dir,\s*QuakeFS_TargetQuakeDataHint\(\),', s["rs"])
+    hint = re.findall(r'holds Quake\'s data, not a Hexen II mod: %s\\n"\.as_ptr\(\),\s*dir,\s*quake_data_hint\(\),', s["rs"])
     if len(hint) != 2:
         errs.append("a Quake-data refusal does not say where Quake goes on this target")
-    server = re.search(r'#define\tQUAKEFS_SERVER_QUAKE_HINT\t"([^"]*)"', s["shim"])
-    if not server or "-quakemaps" not in server.group(1):
-        errs.append("the server hint does not point at -quakemaps")
-    if not re.search(r"const char \*QuakeFS_TargetQuakeDataHint \(void\)\n\{\n\treturn QUAKEFS_SERVER_QUAKE_HINT;\n\}", s["shim"]):
-        errs.append("the servers are not given the -quakemaps hint")
-    client = re.search(r"const char \*QuakeFS_TargetQuakeDataHint \(void\)\n\{\n\textern qboolean isDedicated;\n\n"
-                       r'\tif \(isDedicated\)\n\t\treturn QUAKEFS_SERVER_QUAKE_HINT;\n\treturn "([^"]*)";', s["shim"])
-    if not client or "Mods > Quake" not in client.group(1) or "quake_path" not in client.group(1):
+    hint_body = block(s["rs"], "unsafe fn quake_data_hint(")
+    if not re.search(r'if crate::zone::dedicated\(\) \{\s*c"[^"\n]*-quakemaps', hint_body):
+        errs.append("a server does not receive the -quakemaps hint")
+    if not re.search(r'else \{\s*c"[^"\n]*quake_path.*Mods > Quake', hint_body):
         errs.append("the client is not pointed at quake_path and Mods > Quake")
-    if "fn QuakeFS_TargetQuakeDataHint() -> *const c_char;" not in s["rs"]:
-        errs.append("quakefs.rs does not declare QuakeFS_TargetQuakeDataHint")
-    if "const char *QuakeFS_TargetQuakeDataHint (void) { abort(); }" not in s["abi"]:
-        errs.append("abi_layout.c has no stub for QuakeFS_TargetQuakeDataHint")
-    if " QuakeFS_TargetQuakeDataHint " not in s["gate"]:
-        errs.append("check-rust-quakefs.sh does not look for QuakeFS_TargetQuakeDataHint")
     if "void FS_PrintStartupNotice (void);" not in s["h"]:
         errs.append("quakefs.h does not declare FS_PrintStartupNotice")
     return errs
 
 
-def check(cc, srcs, td):
+def check(srcs, td):
     errs = source_checks(srcs)
     if errs:
         return "\n".join(errs)
-    return run_pak(srcs["rs"], td) or run_wad(cc, srcs["shim"], td)
+    return run_pak(srcs["rs"], td) or run_wad(srcs["rs"], td)
 
 
 MUTANTS = [
@@ -410,23 +343,18 @@ MUTANTS = [
     ("no fallback", "rs", "        if !why.is_null() {", "        if false && !why.is_null() {", 1),
     ("the Mods scan lists Quake data", "menu",
      "\t\tif (FS_IsQuakeData(root, alldirs[i]))\n", "\t\tif (0 && FS_IsQuakeData(root, alldirs[i]))\n", 1),
-    ("tinyfont is not required", "shim", '\t"tinyfont",\t\t\t\t/* Draw_Init */\n', "", 1),
-    ("the sbar lumps are not required", "shim",
-     '\t"num_minus", "num_colon", "num_slash",\t/* Sbar_Init */\n', "", 1),
-    ("lump names compare by case", "shim",
-     "\t\tif (c >= 'A' && c <= 'Z')\n\t\t\tc += 'a' - 'A';\n", "", 1),
-    ("a longer lump name matches", "shim",
-     "\t\tif (c != (byte)want[k])\n\t\t\treturn false;\n\t\tif (!c)",
-     "\t\tif (!want[k])\n\t\t\treturn true;\n\t\tif (c != (byte)want[k])\n\t\t\treturn false;\n\t\tif (!c)", 1),
-    ("the header is not checked", "shim", 'memcmp (wad, "WAD2", 4) != 0', "0", 1),
-    ("the table bound is off", "shim",
-     "(size_t)numlumps > (len - (size_t)infotableofs) / 32", "(size_t)numlumps > (len - (size_t)infotableofs) / 16", 1),
-    ("the table start is not bounded", "shim", "(size_t)infotableofs > len ||", "", 1),
-    ("a dedicated server is checked", "shim",
-     "\tif (isDedicated)\n\t\treturn NULL;\n\twad", "\twad", 1),
-    ("the dedicated stub refuses", "shim",
-     "const char *QuakeFS_TargetGameUnusable (void) { return NULL; }",
-     'const char *QuakeFS_TargetGameUnusable (void) { return "x"; }', 1),
+    ("tinyfont is not required", "rs", 'require!("tinyfont", ', 'require!(', 1),
+    ("the sbar lumps are not required", "rs", '"num_minus", "num_colon", "num_slash",', '', 1),
+    ("lump names compare by case", "rs", 'name.eq_ignore_ascii_case(want.as_bytes())', 'name == want.as_bytes()', 1),
+    ("a longer lump name matches", "rs", 'name.eq_ignore_ascii_case(want.as_bytes())',
+     'name.to_ascii_lowercase().starts_with(want.as_bytes())', 1),
+    ("the header is not checked", "rs", '!wad.starts_with(b"WAD2")', 'false', 1),
+    ("the table bound is off", "rs", '(wad.len() - offset as usize) / 32', '(wad.len() - offset as usize) / 16', 1),
+    ("the table start is not bounded", "rs", ' || offset as usize > wad.len()', '', 1),
+    ("a dedicated server is checked", "rs", 'if crate::zone::dedicated() {\n        return core::ptr::null();\n    }\n    let wad',
+     'let wad', 1),
+    ("the dedicated arm refuses", "rs", 'return core::ptr::null();\n    }\n    let wad = FS_LoadMallocFile',
+     'return c"x".as_ptr();\n    }\n    let wad = FS_LoadMallocFile', 1),
     # at launch (#1242)
     ("-game is mounted unchecked", "rs",
      "            fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));",
@@ -437,18 +365,18 @@ MUTANTS = [
     ("a userdir Quake copy starts as a mod", "rs",
      "        || FS_IsQuakeData((*host_parms).userdir, dir) != 0\n    {", "    {", 1),
     ("Quake's data is refused and mounted anyway", "rs",
-     "            QuakeFS_TargetQuakeDataHint(),\n        );\n        return;\n    }\n\n    let mut nopath",
-     "            QuakeFS_TargetQuakeDataHint(),\n        );\n    }\n\n    let mut nopath", 1),
+     "            quake_data_hint(),\n        );\n        return;\n    }\n\n    let mut nopath",
+     "            quake_data_hint(),\n        );\n    }\n\n    let mut nopath", 1),
     # the hint (#1244): the client's menu, a server's command line
-    ("a server is pointed at a menu it does not have", "shim",
-     "\treturn QUAKEFS_SERVER_QUAKE_HINT;\n}", '\treturn "point quake_path at it and pick a mode from Mods > Quake";\n}', 1),
-    ("a dedicated client is pointed at the menu", "shim",
-     "\tif (isDedicated)\n\t\treturn QUAKEFS_SERVER_QUAKE_HINT;\n\treturn \"point", "\treturn \"point", 1),
+    ("a server is pointed at a menu it does not have", "rs",
+     'start the server with -quakemaps <that folder>/pak0.pak instead', 'use Mods > Quake', 1),
+    ("a dedicated client is pointed at the menu", "rs",
+     'if crate::zone::dedicated() {\n        c"start the server', 'if !crate::CLIENT {\n        c"start the server', 1),
     ("the runtime refusal says nothing of where Quake goes", "rs",
-     "                    dir,\n                    QuakeFS_TargetQuakeDataHint(),\n",
+     "                    dir,\n                    quake_data_hint(),\n",
      '                    dir,\n                    c"".as_ptr(),\n', 1),
     ("the launch refusal says nothing of where Quake goes", "rs",
-     "            dir,\n            QuakeFS_TargetQuakeDataHint(),\n",
+     "            dir,\n            quake_data_hint(),\n",
      '            dir,\n            c"".as_ptr(),\n', 1),
     ("no fallback at launch", "rs", "    if why.is_null() {\n        return;\n    }",
      "    if true {\n        return;\n    }", 1),
@@ -457,12 +385,12 @@ MUTANTS = [
     ("the launch fallback keeps the game's name", "rs",
      "    q_strlcpy((&raw mut fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr(), MAX_QPATH);\n", "", 1),
     ("the servers never print the notice", "rs",
-     "    if QuakeFS_TargetHasConsole() == 0 {\n        FS_PrintStartupNotice();\n    }\n", "", 1),
-    ("the client never prints the notice", "host", "\tFS_PrintStartupNotice ();", "", 1),
-    ("the servers wait for a console", "shim",
-     "int QuakeFS_TargetHasConsole (void) { return 0; }", "int QuakeFS_TargetHasConsole (void) { return 1; }", 1),
-    ("the client prints before its console", "shim",
-     "int QuakeFS_TargetHasConsole (void)\n{\n\treturn 1;", "int QuakeFS_TargetHasConsole (void)\n{\n\treturn 0;", 1),
+     "    if !crate::CLIENT {\n        FS_PrintStartupNotice();\n    }\n", "", 1),
+    ("the client never prints the notice", "host", "crate::quakefs::FS_PrintStartupNotice();", "", 1),
+    ("the servers wait for a console", "rs", "if !crate::CLIENT {\n        FS_PrintStartupNotice();",
+     "if false {\n        FS_PrintStartupNotice();", 1),
+    ("the client prints before its console", "rs", "if !crate::CLIENT {\n        FS_PrintStartupNotice();",
+     "if true {\n        FS_PrintStartupNotice();", 1),
 ]
 
 
@@ -476,15 +404,14 @@ def apply(srcs, which, old, new, count):
 
 
 def main():
-    cc = os.environ.get("CC", "cc")
     srcs = {k: p.read_text() for k, p in FILES.items()}
     with tempfile.TemporaryDirectory() as td:
-        err = check(cc, srcs, td)
+        err = check(srcs, td)
         if err:
             sys.exit("FAIL:\n" + err)
         missed = []
         for name, which, old, new, count in MUTANTS:
-            if not check(cc, apply(srcs, which, old, new, count), td):
+            if not check(apply(srcs, which, old, new, count), td):
                 missed.append(name)
         if missed:
             sys.exit("FAIL: mutants not caught: " + "; ".join(missed))

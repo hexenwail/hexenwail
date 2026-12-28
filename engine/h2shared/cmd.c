@@ -19,7 +19,7 @@
  */
 
 #include "quakedef.h"
-#include "cfgshare.h"
+int FS_SharedConfigPath (const char *name, int for_write, char *buf, size_t size);
 
 #define	MAX_ALIAS_NAME	32
 #define	MAX_ARGS	80
@@ -483,7 +483,7 @@ static void Cmd_Exec_f (void)
 	// FIXME: is this safe freeing the hunk here???
 	mark = Hunk_LowMark ();
 	/* config.cfg in the mission pack is data1's, not the searchpath's first
-	 * hit: see cfgshare.h. */
+	 * hit: see cfgshare.rs. */
 	if (FS_SharedConfigPath (Cmd_Argv(1), false, cfgpath, sizeof(cfgpath)))
 		f = (char *)FS_LoadHunkFileFromOSPath (cfgpath);
 	else

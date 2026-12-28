@@ -97,7 +97,7 @@ chase = ["cmd", "cvar", "world_trace"]
 cdaudio = ["cmd", "cvar", "zone", "sys_files"]
 sv_quakestats = ["pr_exec", "sv_main_datagram"]
 cl_demo = ["msg_io", "sizebuf"]
-host_save = ["msg_io", "sizebuf"]
+host_save = ["sv_effect_h2"]
 # The command fixture generator supplies its own server and VM callbacks.
 host_spawn_replay = ["host_save", "sv_main_sound", "vm_callbacks"]
 cl_content = ["msg_io", "sizebuf", "bspx"]

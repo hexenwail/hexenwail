@@ -20,7 +20,9 @@
 #include INPUT_IMPL
 
 client_state_t cl;
+#ifndef REAL_CONFIG
 client_static_t cls;
+#endif
 viddef_t vid;
 double host_frametime;
 int safemode;

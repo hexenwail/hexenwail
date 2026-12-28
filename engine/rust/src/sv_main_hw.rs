@@ -1316,6 +1316,12 @@ unsafe fn f() -> &'static SvMainHwFacts {
     &*(&raw const SvMainHw_TargetFacts)
 }
 
+#[cfg(feature = "quakefs")]
+pub(crate) unsafe fn serverinfo() -> (*mut c_char, usize) {
+    let h = f();
+    (SvMainHw_Svs().add(h.svs_info).cast(), h.max_serverinfo_string as usize)
+}
+
 #[inline(always)]
 unsafe fn int_at(p: *const u8, ofs: usize) -> c_int {
     *p.add(ofs).cast::<c_int>()

@@ -154,19 +154,12 @@ dfunction_t *pr_functions = functions;
 vec3_t r_origin, vpn;
 char key_lines[32][MAXCMDLINE];
 int key_linepos, edit_line;
-edict_t *ED_Alloc(void) { event('A'); return entities + 3; }
+int Host_TryAllocEdict(edict_t **out) { event('A'); *out = entities + 3; return 0; }
 dfunction_t *ED_FindFunctioni(const char *s) { return !strcmp(s, "monster") ? functions + 5 : NULL; }
-const char *PR_GetString(int n) { return "monster"; }
+static char long_names[2][300];
+const char *PR_GetString(int n) { return n ? long_names[n-1] : "monster"; }
+extern void Host_Create_f(void);
 #endif
-
-#define PR_ExecuteProgram(func, name) do { \
-	if (try_program(func, name)) { \
-		ignore_precache = false; \
-		return; \
-	} \
-} while (0)
-#include "vm_host_commands.inc"
-#undef PR_ExecuteProgram
 
 #endif
 
@@ -280,6 +273,19 @@ void run_vm_failures(void)
 	cancel_command("kill", src_client, "ClientKill", "4");
 #ifndef SERVERONLY
 	cancel_command("create monster", src_command, "monster", "A5");
+	/* A shared prefix longer than the edit buffer must not touch history. */
+	inject = diagnostic = NULL;
+	program.numfunctions = 2;
+	for (int i = 0; i < 2; ++i) {
+		functions[i].s_name = i + 1;
+		memset(long_names[i], 'x', 298);
+		long_names[i][298] = 'a' + i;
+	}
+	strcpy(key_lines[1], "history");
+	check(!Cmd_TryExecuteString("create X", src_command), "create completion failed");
+	check(key_linepos == MAXCMDLINE - 1 && !strncmp(key_lines[0], ">create ", 8)
+	      && strspn(key_lines[0] + 8, "x") == MAXCMDLINE - 9 && !strcmp(key_lines[1], "history"),
+	      "create completion crossed the edit line");
 #endif
 	svs.maxclients = 2;
 	cancel_command("restart restore", src_command, "ClientReEnter", "RML3");

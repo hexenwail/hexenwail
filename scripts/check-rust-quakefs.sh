@@ -237,7 +237,7 @@ done < <(grep -oE '^(const char|char|void|int|long|qboolean|size_t|byte|unsigned
 # The variadic and dirent entry points come from the C shim
 # (engine/rust/quakefs_variadic.c), which is compiled per target, so they are
 # checked in the binaries below and not in the archive.
-shim_binary_symbols=(FS_MakePath_VA FS_MakePath_VABUF FS_ResolveCasePath QuakeFS_CaseCacheFlush QuakeFS_TargetHostError QuakeFS_StoreRoot)
+shim_binary_symbols=(FS_MakePath_VA FS_MakePath_VABUF FS_ResolveCasePath QuakeFS_CaseCacheFlush)
 globals=(fs_gamedir_nopath gameflags fs_filesize file_from_pak oem registered)
 for sym in "${symbols[@]}"; do
 	n=$(nm "$archive" 2>/dev/null | grep -cE " T ${sym}\$" || true)
@@ -258,7 +258,6 @@ echo "  libengine_rs.a: ${#symbols[@]}/${#symbols[@]} FS functions and ${#global
 echo
 echo "== 6. exactly one quakefs definition, and the shim symbols, in every target =="
 targets=(hexenwail h2ded hwsv)
-predicates=(QuakeFS_TargetIsH2W QuakeFS_TargetIsH2WIntegrated QuakeFS_TargetHasClientCommands QuakeFS_TargetGameArgs QuakeFS_TargetClientReset QuakeFS_TargetClientClearState QuakeFS_TargetClientReinit QuakeFS_TargetGameUnusable QuakeFS_TargetHasConsole QuakeFS_TargetQuakeDataHint QuakeFS_TargetVidLock QuakeFS_TargetShowList QuakeFS_TargetSetHwServerinfo QuakeFS_TargetHostError)
 for bin in "${targets[@]}"; do
 	path="$engine_build/bin/$bin"
 	[ -x "$path" ] || { echo "FAIL: $path was not built" >&2; exit 1; }
@@ -276,14 +275,14 @@ for bin in "${targets[@]}"; do
 			exit 1
 		fi
 	done
-	for sym in "${predicates[@]}" "${shim_binary_symbols[@]}"; do
+	for sym in "${shim_binary_symbols[@]}"; do
 		n=$(nm "$path" | grep -cE " [Tt] ${sym}\$" || true)
 		if [ "$n" -ne 1 ]; then
 			echo "FAIL: $bin: $sym has $n definitions, expected exactly 1" >&2
 			exit 1
 		fi
 	done
-	echo "  $bin: ${#symbols[@]}/${#symbols[@]} FS functions, ${#globals[@]}/${#globals[@]} globals, ${#predicates[@]}/${#predicates[@]} shim predicates and ${#shim_binary_symbols[@]}/${#shim_binary_symbols[@]} variadic/dirent entries exactly once"
+	echo "  $bin: ${#symbols[@]}/${#symbols[@]} FS functions, ${#globals[@]}/${#globals[@]} globals, ${#shim_binary_symbols[@]}/${#shim_binary_symbols[@]} variadic/dirent entries exactly once"
 done
 stray=$(find "$engine_build" -name 'quakefs.c.o' | wc -l)
 [ "$stray" -eq 0 ] || {

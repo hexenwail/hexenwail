@@ -16,6 +16,13 @@ use crate::host_rules::{Host_Pause_f, Host_Ping_f, Host_Status_f};
 use crate::host_spawn::Host_Spawn_f;
 use crate::sv_main_connect::{Host_Begin_f, Host_PreSpawn_f};
 
+#[cfg(not(feature = "h2ded_target"))]
+use crate::host_client_commands::{
+    Host_Connect_f, Host_Demos_f, Host_Startdemos_f, Host_Stopdemo_f,
+};
+#[cfg(not(feature = "h2ded_target"))]
+use crate::host_view::{Host_Viewframe_f, Host_Viewmodel_f, Host_Viewnext_f, Host_Viewprev_f};
+
 extern "C" {
     fn Host_Loadgame_f();
     fn Host_Savegame_f();
@@ -24,20 +31,18 @@ extern "C" {
 }
 
 #[cfg(not(feature = "h2ded_target"))]
+use crate::cvar::{CvarC, CVAR_ARCHIVE};
+
+// Classic (2) and Simple (1) differ only in Quake's menu prompt.
+#[cfg(not(feature = "h2ded_target"))]
+#[no_mangle]
+pub static mut cl_confirmquit: CvarC = CvarC::new(c"cl_confirmquit", c"2", CVAR_ARCHIVE);
+
+#[cfg(not(feature = "h2ded_target"))]
 extern "C" {
-    static mut cl_confirmquit: crate::cvar::CvarC;
     fn CL_Disconnect();
     fn Host_Quit_f();
-    fn Host_Connect_f();
     fn Host_Reconnect_f();
-    fn Host_Startdemos_f();
-    fn Host_Demos_f();
-    fn Host_Stopdemo_f();
-    fn Host_Viewmodel_f();
-    fn Host_Viewframe_f();
-    fn Host_Viewnext_f();
-    fn Host_Viewprev_f();
-    fn Host_Create_f();
 }
 
 crate::vm_export!(Host_Quit_f, Host_TryQuit, quit());
@@ -145,5 +150,5 @@ pub(crate) unsafe fn Host_InitCommands() {
     #[cfg(not(feature = "h2ded_target"))]
     Cmd_AddCommand(c"viewprev".as_ptr(), Some(Host_Viewprev_f));
     #[cfg(not(feature = "h2ded_target"))]
-    Cmd_AddCommand(c"create".as_ptr(), Some(Host_Create_f));
+    Cmd_AddCommand(c"create".as_ptr(), Some(crate::host_create::Host_Create_f));
 }

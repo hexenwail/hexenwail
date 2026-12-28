@@ -35,11 +35,9 @@ extern "C" {
 
 #[cfg(feature = "h2ded_target")]
 unsafe fn Host_RunFrame(delta: f32) {
-    use crate::host_tick::{Action, Host_FilterTime, Host_NextTick, Schedule};
-    use crate::server_client_h2::{sv, sv_globals};
+    use crate::host_tick::{Host_FilterTime, Schedule};
     extern "C" {
         fn rand() -> c_int;
-        fn SV_SendClientMessagesQuake();
     }
     rand();
     Host_FilterTime(
@@ -57,28 +55,57 @@ unsafe fn Host_RunFrame(delta: f32) {
     crate::net_main_h2::NET_Poll();
     crate::sv_main_init::Host_GetConsoleCommands();
 
-    // A dedicated host exits on VM failure; it has no recoverable callback.
-    let mut schedule = Schedule::dedicated();
-    loop {
-        match Host_NextTick(
-            &mut schedule,
-            &raw mut host_frametime,
-            sv.active,
-            sv.paused,
-            svs.maxclients,
-            0,
-        ) {
-            Action::FrameTime => *sv_globals.frametime = host_frametime as f32,
+    drive(Schedule::dedicated());
+}
+
+pub(crate) unsafe fn drive(schedule: crate::host_tick::Schedule) -> i32 {
+    use crate::host_tick::Action;
+    use crate::server_client_h2::{sv, sv_globals};
+    #[cfg(feature = "h2ded_target")]
+    extern "C" { fn SV_SendClientMessagesQuake(); }
+    #[cfg(not(feature = "h2ded_target"))]
+    extern "C" {
+        fn Host_TrySendCmd() -> i32;
+        fn Host_TryAccept() -> i32;
+        fn Host_TryGates() -> i32;
+        fn Host_TryFixtures() -> i32;
+        fn Host_TryTrace() -> i32;
+        fn Host_TrySendQuake() -> i32;
+        fn Key_GetDest() -> i32;
+    }
+    schedule.drive(&raw mut host_frametime, || (sv.active, sv.paused, svs.maxclients), |op| {
+        match op {
+            Action::FrameTime | Action::SubstepTime => *sv_globals.frametime = host_frametime as f32,
             Action::Clear => crate::sv_main_datagram::SV_ClearDatagram(),
-            Action::Accept => crate::sv_main_connect::SV_CheckForNewClients(),
-            Action::Clients => crate::sv_input_h2::SV_RunClients(),
-            Action::Physics => crate::sv_phys_move::SV_Physics(),
             Action::Stats => crate::sv_quakestats::SV_UpdateQuakeStats(),
+            Action::Clients => crate::sv_input_h2::run_clients().map_err(|_| ())?,
+            Action::Physics => crate::sv_phys_move::physics_frame().map_err(|_| ())?,
+            #[cfg(feature = "h2ded_target")]
+            Action::Accept => crate::sv_main_connect::SV_CheckForNewClients(),
+            #[cfg(feature = "h2ded_target")]
             Action::Send => SV_SendClientMessagesQuake(),
-            Action::Done => return,
+            #[cfg(not(feature = "h2ded_target"))]
+            Action::KeyDest => return Ok(Key_GetDest() == 0),
+            #[cfg(not(feature = "h2ded_target"))]
+            Action::Autosave => crate::host_autosave::check().map_err(|_| ())?,
+            #[cfg(not(feature = "h2ded_target"))]
+            other => {
+                let failed = match other {
+                    Action::LocalCommand | Action::RemoteCommand => Host_TrySendCmd(),
+                    Action::Accept => Host_TryAccept(),
+                    Action::Gates => Host_TryGates(),
+                    Action::Fixtures => Host_TryFixtures(),
+                    Action::Trace => Host_TryTrace(),
+                    Action::Send => Host_TrySendQuake(),
+                    _ => unreachable!(),
+                };
+                if failed != 0 { return Err(()); }
+            }
+            #[cfg(feature = "h2ded_target")]
             _ => unreachable!(),
         }
-    }
+        Ok(false)
+    })
 }
 
 #[no_mangle]
