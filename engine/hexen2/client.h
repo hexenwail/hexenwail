@@ -588,11 +588,6 @@ int CL_GetImpulse (void);
 // cl_demo.rs
 //
 void CL_StopPlayback (void);
-typedef struct {
-	int status, result;
-	size_t used, expected;
-} demo_outcome_t;
-int Demo_Finish (demo_outcome_t out);
 int CL_GetMessage (void);
 
 void CL_Stop_f (void);

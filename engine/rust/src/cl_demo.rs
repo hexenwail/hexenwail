@@ -614,23 +614,32 @@ pub(crate) type DemoResult<T> = Result<T, Failure>;
 
 #[repr(C)]
 pub struct Outcome {
-    status: c_int,
     result: c_int,
-    used: usize,
-    expected: usize,
+    cancelled: c_int,
+    fatal: *const c_char,
 }
 
-pub(crate) fn outcome(result: DemoResult<c_int>) -> Outcome {
-    let (status, result, used, expected) = match result {
-        Ok(result) => (0, result, 0, 0),
-        Err(Failure::Cancelled) => (1, 0, 0, 0),
-        Err(Failure::BadLength) => (2, 0, 0, 0),
-        Err(Failure::NoMemory) => (3, 0, 0, 0),
-        Err(Failure::Corrupt) => (4, 0, 0, 0),
-        Err(Failure::ShortDecode(n, expected)) => (5, 0, n, expected),
-        Err(Failure::Layout(n, expected)) => (6, 0, n, expected),
-    };
-    Outcome { status, result, used, expected }
+// C consumes this result immediately, before another va() call can reuse
+// the diagnostic. Neither fatal nor recoverable exits cross a Rust frame.
+pub(crate) unsafe fn outcome(result: DemoResult<c_int>) -> Outcome {
+    use core::ffi::c_ulong;
+    let mut out = Outcome { result: 0, cancelled: 0, fatal: core::ptr::null() };
+    match result {
+        Ok(value) => out.result = value,
+        Err(Failure::Cancelled) => out.cancelled = 1,
+        Err(Failure::BadLength) => out.fatal = c"Demo message > MAX_MSGLEN".as_ptr(),
+        Err(Failure::NoMemory) => out.fatal = c"DemoKey_Decode: out of memory".as_ptr(),
+        Err(Failure::Corrupt) => out.fatal = c"DemoKey_Decode: corrupt keyframe".as_ptr(),
+        Err(Failure::ShortDecode(n, expected)) => {
+            out.fatal = va(c"DemoKey_Decode: keyframe decoded to %lu of %lu bytes".as_ptr(),
+                           n as c_ulong, expected as c_ulong);
+        }
+        Err(Failure::Layout(n, expected)) => {
+            out.fatal = va(c"CL_DemoKey_Restore: keyframe read %lu of %lu bytes".as_ptr(),
+                           n as c_ulong, expected as c_ulong);
+        }
+    }
+    out
 }
 
 // The command runner observes cancellation after the callback returns.
