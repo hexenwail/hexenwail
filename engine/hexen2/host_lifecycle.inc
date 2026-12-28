@@ -21,6 +21,8 @@ const size_t SvMain_ServerLayout[5] =
 extern cvar_t serverprofile, host_framerate, host_timescale;
 #ifndef SERVERONLY
 void Host_RunFrame (float time);
+#else
+void Host_InitLocal (void);
 #endif
 
 void Host_FindMaxClients (void);

@@ -184,7 +184,7 @@ static void Host_Mapname_f (void)
 Host_InitLocal
 ======================
 */
-static void Host_InitLocal (void)
+void Host_InitLocal (void)
 {
 	Cmd_AddCommand ("version", Host_Version_f);
 	/* What a server operator wants when they attach to a running h2ded and
@@ -332,68 +332,3 @@ void Host_ClientCommands (const char *fmt, ...)
 	MSG_WriteByte (&host_client->message, svc_stufftext);
 	MSG_WriteString (&host_client->message, string);
 }
-
-//============================================================================
-
-/*
-====================
-Host_Init
-====================
-*/
-void Host_Init (void)
-{
-
-	Memory_Init (host_parms->membase, host_parms->memsize);
-	Cbuf_Init ();
-	Cmd_Init ();
-	COM_Init ();
-	SV_Init ();
-	FS_Init ();
-	Host_RemoveGIPFiles(NULL);
-	Host_InitLocal ();
-	PR_Init ();
-	Mod_Init ();
-	NET_Init ();
-
-	Con_DPrintf ("Heap: %.0f MiB\n", host_parms->memsize / (1024 * 1024.0));
-
-	Host_MarkLevelMemory ();
-
-	host_initialized = true;
-	Con_Printf("\n===== Hexen II dedicated server initialized ======\n\n");
-
-	Cvar_UnlockAll ();			/* unlock the early-set cvars after init */
-
-	Cbuf_InsertText ("exec server.cfg\n");
-	Cbuf_Execute ();
-
-	Cmd_StuffCmds_f ();				/* process command line arguments */
-	Cbuf_Execute ();
-
-	if (!sv.active)		/* no map specified on the command line: spawn demo1.map */
-		Cmd_ExecuteString ("map demo1", src_command);
-}
-
-/*
-===============
-Host_Shutdown
-
-FIXME: this is a callback from Sys_Quit and Sys_Error.  It would be better
-to run quit through here before the final handoff to the sys code.
-===============
-*/
-void Host_Shutdown(void)
-{
-	static qboolean isdown = false;
-
-	if (isdown)
-	{
-		printf ("recursive shutdown\n");
-		return;
-	}
-	isdown = true;
-
-	NET_Shutdown ();
-	LOG_Close ();
-}
-
