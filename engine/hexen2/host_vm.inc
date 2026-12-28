@@ -182,6 +182,14 @@ int Host_TryParseAction (void *packet)
 	extern void CL_ParseAction (void *);
 	HOST_CALLBACK (CL_ParseAction (packet));
 }
+int Host_TryPacketAlloc (int bytes, const char *name, void **out)
+{
+	HOST_CALLBACK (*out = Hunk_AllocName (bytes, name));
+}
+int Host_TryLoadingStatus (const char *text)
+{
+	HOST_CALLBACK (SCR_SetLoadingStatus ("%s", text));
+}
 #include "cl_effect_boundary.inc"
 #undef HOST_CALLBACK
 

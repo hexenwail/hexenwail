@@ -65,7 +65,7 @@ const struct {
 	int *viewentity, *drawflags;
 	byte *tint;
 	int *track, *looptrack;
-	char *midi, *mod_name, *level;
+	char *midi, *mod_name, *level, *map_name;
 	int *maxclients, *gametype, *num_entities, *num_statics;
 	qmodel_t **models, **world;
 	sfx_t **samples;
@@ -89,7 +89,7 @@ const struct {
 	cl.stats, &cl.viewangles, cl.mvelocity, &cl.punchangle, &cl.punchtime, &cl.time, cl.mtime,
 	&cl.viewheight, &cl.crouch, &cl.idealpitch, &cl.idealroll,
 	&cl.onground, &cl.inwater, &cl.paused, &cl.viewentity, &cl.viewent.drawflags,
-	&cl.viewent.colorshade, &cl.cdtrack, &cl.looptrack, cl.midi_name, cl.mod_name, cl.levelname,
+	&cl.viewent.colorshade, &cl.cdtrack, &cl.looptrack, cl.midi_name, cl.mod_name, cl.levelname, cl.mapname,
 	&cl.maxclients, &cl.gametype, &cl.num_entities, &cl.num_statics,
 	cl.model_precache, &cl.worldmodel, cl.sound_precache, &cl.scores, &cl.ex_items, &cl.num_ex_items,
 	cl.ex_inventory, &cl.next_page_id, cl.puzzle_pieces, &cl.info_mask, &cl.info_mask2,
@@ -198,6 +198,15 @@ int Host_TryLoadModel(const char *s, qmodel_t **out) { REPLAY_CALL(*out = Mod_Fo
 int Host_TryFindModel(const char *s, qmodel_t **out) { REPLAY_CALL(*out = Mod_FindName(s)); }
 #define HOST_CALLBACK REPLAY_CALL
 #include "cl_effect_boundary.inc"
+int Host_TryPacketAlloc (int bytes, const char *name, void **out)
+{
+	HOST_CALLBACK (*out = Hunk_AllocName (bytes, name));
+}
+int Host_TryLoadingStatus (const char *text)
+{
+	HOST_CALLBACK (SCR_SetLoadingStatus ("%s", text));
+}
+void Replay_HunkCheck(void) { Hunk_Check(); }
 #undef HOST_CALLBACK
 #undef REPLAY_CALL
 void Replay_S_TouchSound(const char *s) { S_TouchSound(s); }
