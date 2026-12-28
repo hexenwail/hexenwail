@@ -133,7 +133,6 @@ mod live {
 
     extern "C" {
         fn CL_Muzzle_HWEffectMoved(idx: i32, ent: *mut RenderEntity);
-        fn CL_HWEffectImpact(kind: i32, command: i32, origin: *const Vec3);
     }
 
     // Unlike stream segments, projectile orientation keeps fractional degrees.
@@ -240,7 +239,7 @@ mod live {
             }
             73 => {
                 if command == 0 {
-                    CL_HWEffectImpact(kind, extra, origin);
+                    projectile_impact(kind, extra, origin);
                     return;
                 }
                 let m = &mut e.data.missile;
@@ -273,7 +272,7 @@ mod live {
                     let mut forward = x.vel[b];
                     crate::cl_stream::direction(&mut forward);
                     ent.origin = core::array::from_fn(|i| x.origin[b][i] + value * forward[i]);
-                    CL_HWEffectImpact(kind, command, &ent.origin);
+                    projectile_impact(kind, command, &ent.origin);
                 } else {
                     if command & 128 != 0 {
                         x.origin[b] = *origin;
@@ -422,6 +421,100 @@ mod live {
         index
     }
 
+    #[cfg(not(feature = "platform_web_soft"))]
+    mod decals {
+        use super::Vec3;
+        const IMPACT: i32 = 0;
+        pub(super) const BLOOD: i32 = 1;
+        const SCORCH: i32 = 2;
+        extern "C" {
+            pub(super) fn R_AddDecal(origin: &Vec3, kind: i32);
+        }
+
+        pub(super) unsafe fn sprite(kind: i32, mut origin: Vec3) {
+            let decal = match kind {
+                28 | 29 | 47 => IMPACT,
+                // BecomeExplosion lifts the floor sprite above the actual blast.
+                17 => {
+                    origin[2] -= 64.0;
+                    SCORCH
+                }
+                7 | 8 | 15 | 16 | 19 | 31..=34 | 36 | 51 | 53 | 54 | 56 | 61 => SCORCH,
+                _ => return,
+            };
+            R_AddDecal(&origin, decal);
+        }
+
+        pub(super) unsafe fn projectile(kind: i32, command: i32, origin: &Vec3) {
+            // HW GetImpactType packs material above the crossbow hit bit.
+            // The drill sends the material alone, not a THINGTYPE value.
+            const RED_FLESH: i32 = 4;
+            match kind {
+                73 if command == RED_FLESH => R_AddDecal(origin, BLOOD),
+                71 if command & 14 == RED_FLESH => R_AddDecal(origin, BLOOD),
+                71 if command & 128 == 0 => R_AddDecal(origin, IMPACT),
+                _ => (),
+            }
+        }
+    }
+
+    unsafe fn projectile_impact(kind: i32, command: i32, origin: &Vec3) {
+        extern "C" {
+            fn rand() -> i32;
+        }
+        #[cfg(not(feature = "platform_web_soft"))]
+        decals::projectile(kind, command, origin);
+        #[cfg(feature = "platform_web_soft")]
+        let _ = command;
+        let radius = if kind == 73 { 24.0 } else { 20.0 };
+        let color = if kind == 65 { 144 + rand() % 16 } else { 308 };
+        R_RunParticleEffect4(origin, radius, color, 2, 20);
+    }
+
+    unsafe fn clear_impact(kind: i32, origin: &mut Vec3) {
+        use crate::world_trace::{
+            SV_HullPointContents, SV_RecursiveHullCheck, Trace, CONTENTS_SOLID,
+        };
+        if !matches!(kind, 15 | 16 | 19 | 29 | 32 | 33) || cl.world.is_null() {
+            return;
+        }
+        let hull = crate::sv_model_h2::first_hull(cl.world);
+        // The wire carries a point, not a plane. Probe both sides of the
+        // rounded contact to find the wall normal, independent of the camera.
+        for axis in 0..3 {
+            let (mut a, mut b) = (*origin, *origin);
+            a[axis] -= 0.5;
+            b[axis] += 0.5;
+            if SV_HullPointContents(hull, 0, a.as_mut_ptr()) == CONTENTS_SOLID {
+                core::mem::swap(&mut a, &mut b);
+            } else if SV_HullPointContents(hull, 0, b.as_mut_ptr()) != CONTENTS_SOLID {
+                continue;
+            }
+            let mut hit = Trace::sweep(b, ptr::null_mut());
+            SV_RecursiveHullCheck(hull, 0, 0.0, 1.0, a.as_mut_ptr(), b.as_mut_ptr(), &mut hit);
+            if hit.startsolid != 0 || hit.fraction == 1.0 {
+                continue;
+            }
+            // Push half a blast radius out, stopping before any second wall.
+            let mut end = hit.endpos;
+            advance(&mut end, 12.0, hit.plane.normal);
+            let mut moved = Trace::sweep(end, ptr::null_mut());
+            SV_RecursiveHullCheck(
+                hull,
+                0,
+                0.0,
+                1.0,
+                hit.endpos.as_mut_ptr(),
+                end.as_mut_ptr(),
+                &mut moved,
+            );
+            if moved.startsolid == 0 && moved.allsolid == 0 {
+                *origin = moved.endpos;
+            }
+            break;
+        }
+    }
+
     // Return -1 for an unknown type, 0 for pool exhaustion and 1 for a
     // live effect. The host owns error reporting and muzzle attribution.
     #[no_mangle]
@@ -429,8 +522,6 @@ mod live {
         extern "C" {
             fn rand() -> i32;
             fn CL_PuffVelocity(i: i32, velocity: &mut Vec3);
-            fn CL_EffectDecal(kind: i32, origin: &Vec3);
-            fn CL_ClearImpactSprite(kind: i32, origin: &mut Vec3);
         }
         let e = &mut cl.effects[index as usize];
         let kind = e.kind;
@@ -443,8 +534,9 @@ mod live {
                 } else {
                     (&mut e.data.smoke.entity, e.data.smoke.origin)
                 };
+                #[cfg(not(feature = "platform_web_soft"))]
                 if valid {
-                    CL_EffectDecal(kind, &origin);
+                    decals::sprite(kind, origin);
                 }
                 *slot = new_entity(map);
                 if *slot < 0 {
@@ -453,7 +545,7 @@ mod live {
                 let ent = &mut EffectEntities[*slot as usize];
                 ent.origin = origin;
                 if valid {
-                    CL_ClearImpactSprite(kind, &mut ent.origin);
+                    clear_impact(kind, &mut ent.origin);
                 }
                 ent.model = Mod_ForName(sprite_model(e, ent), 1);
             }
@@ -513,8 +605,9 @@ mod live {
             }
             55 => {
                 let c = &mut e.data.chunk;
+                #[cfg(not(feature = "platform_web_soft"))]
                 if valid && c.material == 4 && c.count != 0 {
-                    CL_EffectDecal(kind, &c.origin);
+                    decals::R_AddDecal(&c.origin, decals::BLOOD);
                 }
                 return start_chunks(c, map);
             }
