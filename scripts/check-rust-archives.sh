@@ -167,7 +167,7 @@ for target in hexenwail h2ded hwsv; do
                 check_count "$file" "$sym" "$wad"
             done
             check_count "$file" Host_CommitSave "$wad"
-            for sym in Host_SaveStep Host_GIPStep Host_SaveInfo Host_SaveComment Host_ReadSaveTitle; do
+            for sym in Host_SaveStep Host_GIPStep Host_SaveInfo Host_SavegameComment Host_SnapshotSave Host_ReadSaveTitle; do
                 check_count "$file" "$sym" "$h2"
             done
             check_count "$file" Host_PlanTicks "$h2"
