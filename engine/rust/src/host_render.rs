@@ -37,7 +37,6 @@ extern "C" {
     fn Host_TryReceive() -> i32;
     fn Host_TryScreen() -> i32;
     fn Host_TryAudio() -> i32;
-    fn Host_ClientStats();
 }
 
 pub(crate) unsafe extern "C" fn map_checks_changed(var: *mut CvarC) {
@@ -123,7 +122,7 @@ unsafe fn render(delta: f32, split: i32) -> VmResult<()> {
         crate::host_config::Host_WriteConfiguration(c"config.cfg".as_ptr());
         FLUSHED = realtime;
     }
-    Host_ClientStats();
+    crate::host_stats::update();
     if host_speeds.integer != 0 {
         let millis = |seconds: f64| crate::c_cast::cvt_c_f64(seconds * 1000.0);
         let server = millis(SERVER - END);

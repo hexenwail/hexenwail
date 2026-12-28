@@ -23,6 +23,7 @@
  */
 
 #include "quakedef.h"
+#include <stddef.h>
 
 #ifdef SERVERONLY
 #include "host_lifecycle.inc"
@@ -116,12 +117,20 @@ void Host_Error (const char *error, ...)
 //============================================================================
 
 COMPILE_TIME_ASSERT(title_names, sizeof(cl.levelname) == 40 && sizeof(cl.mapname) == 40);
-void Host_UpdateStats (const char *map, const char *level, int kills, int total, int *edicts);
-void Host_ClientStats (void)
-{
-	Host_UpdateStats (cl.mapname, cl.levelname, cl.stats[STAT_MONSTERS],
-			  cl.stats[STAT_TOTALMONSTERS], &dev_stats.edicts);
-}
+_Static_assert(sizeof(devstats_t) == 7 * sizeof(int) && MAX_EFFECTS == 256 &&
+	       offsetof(devstats_t, packetsize) == 0 && offsetof(devstats_t, edicts) == sizeof(int) &&
+	       offsetof(devstats_t, visedicts) == 2 * sizeof(int) && offsetof(devstats_t, efrags) == 3 * sizeof(int) &&
+	       offsetof(devstats_t, effects) == 4 * sizeof(int) && offsetof(devstats_t, streams) == 5 * sizeof(int) &&
+	       offsetof(devstats_t, dlights) == 6 * sizeof(int), "client statistics ABI");
+const struct {
+	const char *map, *level;
+	const int *kills, *total, *efrags;
+	const unsigned int *active_effects;
+	const double *time;
+} CL_Stats = {
+	cl.mapname, cl.levelname, &cl.stats[STAT_MONSTERS], &cl.stats[STAT_TOTALMONSTERS],
+	&cl.num_efrags, cl.active_effects, &cl.time
+};
 
 int Host_TryRenderFrame (float time, int split);
 void Host_RunFrame (float time)

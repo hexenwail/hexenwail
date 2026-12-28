@@ -272,6 +272,7 @@ derived_map() {
 	engine/rust/src/host_frame.rs        engine/hexen2/host.c
 	engine/rust/src/host_render.rs       engine/hexen2/host.c
 	engine/rust/src/host_stats.rs        engine/hexen2/host.c
+	engine/rust/src/host_stats.rs        engine/hexen2/cl_main.c
 	engine/rust/src/host_config.rs       engine/hexen2/host.c
 	engine/rust/src/host_autosave.rs     engine/hexen2/host.c
 	engine/rust/src/host_frame.rs        engine/hexen2/server/host.notice

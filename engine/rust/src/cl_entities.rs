@@ -396,6 +396,11 @@ pub struct Light {
     key: i32, dark: i32, color: [f32; 4],
 }
 
+pub(crate) unsafe fn active_lights(now: f64) -> i32 {
+    extern "C" { static mut cl_dlights: [Light; 128]; }
+    (&*(&raw const cl_dlights)).iter().filter(|dl| f64::from(dl.die) >= now && dl.radius != 0.0).count() as i32
+}
+
 #[repr(C)]
 pub struct Profile { color: Vec3, radius: i32, jitter: u32, torch: i32 }
 #[repr(C)]
