@@ -16,6 +16,8 @@ use core::ffi::c_char;
 
 #[path = "cl_connect.rs"]
 mod connection;
+#[path = "cl_receive.rs"]
+pub(crate) mod receive;
 
 extern "C" {
     fn Host_ClientIntermission() -> i32;

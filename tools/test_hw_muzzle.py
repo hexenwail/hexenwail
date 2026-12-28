@@ -171,7 +171,7 @@ FILES = {
     "math": "engine/hexen2/cl_muzzle_math.h",
     "muzzle": "engine/hexen2/cl_muzzle.c",
     "effect": "engine/hexen2/cl_effect.c",
-    "clmain": "engine/hexen2/cl_main.c",
+    "clmain": "engine/rust/src/cl_receive.rs",
     "hostvm": "engine/hexen2/host_vm.inc",
     "clhw": "engine/hexen2/cl_hw.c",
     "tentfx": "engine/hexen2/cl_hw_tent_fx.inc",
@@ -3017,11 +3017,10 @@ def source_checks(s):
             errs.append("cl_effect.c: CL_ParseEffectInternal must hand a started HexenWorld effect to CL_Muzzle_NewHWEffect")
         if ef.count("CL_Muzzle_HWEffectMoved (idx, ent);") != 3:
             errs.append("cl_effect.c: CL_TurnHWEffect, the drill's and the bolt's update must each drop a slide the server moves")
-        rd = function_body(cm, "CL_ReadFromServer")
-        hwb = rd[rd.index("if (HWCL_Active ())"):rd.index("return 0;")]
-        if "CL_Muzzle_HWAck (HWCL_IncomingAcknowledged ());" not in hwb:
+        hwb = cm[cm.index("if HWCL_Active() != 0 {"):cm.index("return present(true);")]
+        if "CL_Muzzle_HWAck(HWCL_IncomingAcknowledged());" not in hwb:
             errs.append("CL_ReadFromServer must report the HexenWorld ack to cl_muzzle")
-        if not re.search(r"CL_UpdateEffects \(\);\n\t\tCL_Muzzle_ApplyEffects \(\);", hwb):
+        if not re.search(r"invoke\(CL_UpdateEffects\)\?;\s+invoke\(CL_Muzzle_ApplyEffects\)\?;", cm):
             errs.append("CL_ReadFromServer's HexenWorld branch must run CL_Muzzle_ApplyEffects after CL_UpdateEffects")
         send = function_body(s["hostvm"], "Host_TryHWMove")
         if not re.search(r"CL_Muzzle_HWSent \(HWCL_OutgoingSequence \(\)\);\s+HWCL_SendCmd \(", send):
@@ -3238,9 +3237,9 @@ MUTANTS = [
     ("no HexenWorld effect hook", "effect",
      "\telse if (hexenworld)\n\t\tCL_Muzzle_NewHWEffect (idx);", "", 1),
     ("no slide in the HexenWorld frame", "clmain",
-     "\t\tCL_Muzzle_ApplyEffects ();\t/* idle unless cl_muzzle_hw slid one */\n", "", 1),
+     "    invoke(CL_Muzzle_ApplyEffects)?;\n", "", 1),
     ("no ack fed in", "clmain",
-     "\t\tCL_Muzzle_HWAck (HWCL_IncomingAcknowledged ());\n", "", 1),
+     "            CL_Muzzle_HWAck(HWCL_IncomingAcknowledged());\n", "", 1),
     # slice 2: the temp-entity flyers, cl_muzzle_math.h
     ("the axe blade pairs with the vorpal sword", "math",
      '\tcase MZ_TE_AXE:\n\t\treturn "models/axe.mdl";\n', '\tcase MZ_TE_AXE:\n\t\treturn "models/vorpal.mdl";\n', 1),

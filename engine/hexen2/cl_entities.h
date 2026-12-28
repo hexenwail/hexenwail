@@ -102,7 +102,7 @@ void CL_DecayLights (void)
 	h2_cl_decay (cl_dlights, cl.time, host_frametime);
 }
 
-static void CL_RelinkEntities (void)
+void CL_RelinkEntities (void)
 {
 	const int *list;
 	int n, k, action;
