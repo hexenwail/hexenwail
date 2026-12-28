@@ -129,6 +129,7 @@ client_state_t	cl;
 /* The host clears this opaque, renderer-specific record after a level. */
 byte *const cl_state_bytes = (byte *)&cl;
 const size_t cl_state_size = sizeof(cl);
+#include "cl_input_fields.inc"
 // FIXME: put these on hunk?
 efrag_t		cl_efrags[MAX_EFRAGS];
 entity_t	cl_entities[MAX_EDICTS];
@@ -794,6 +795,19 @@ qboolean CL_FixAngleHeld (double hold)
 		return false;
 
 	return (realtime - cl.fixangle_time) < hold;
+}
+
+void CL_SendMove (const usercmd_t *cmd)
+{
+	int bits;
+
+	cl.cmd = *cmd;
+	bits = CL_GetButtonBits (NULL);
+	if (CL_TransmitMove (cmd, bits, CL_GetImpulse ()) == -1)
+	{
+		Con_Printf ("%s: lost server connection\n", __thisfunc__);
+		CL_Disconnect ();
+	}
 }
 
 /*

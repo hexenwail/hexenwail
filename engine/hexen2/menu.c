@@ -7668,7 +7668,7 @@ static qboolean M_BindCommandIsUsable (const char *cmd)
 
 	/* NO DEPRECATED-NAME LIST, though upstream has one.  Its entries are
 	 * `+klook` and `+mlook`, deprecated because IRONWAIL REMOVED THEM; this
-	 * engine still registers both (cl_input.c) and menu.c issues `+mlook`
+	 * engine still registers both (cl_buttons.rs) and menu.c issues `+mlook`
 	 * itself, so copying that list would drop two rows that work.  The
 	 * existence test below is the whole filter, and it gets those right by
 	 * construction -- which is the argument for testing what the engine has

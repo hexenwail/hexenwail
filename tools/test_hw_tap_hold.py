@@ -64,7 +64,6 @@ from hw_prediction_fixture import prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
-CLIN = ROOT / "engine/hexen2/cl_input.c"
 BUTTONS = ROOT / "engine/rust/src/cl_buttons.rs"
 CLMAIN = ROOT / "engine/hexen2/cl_main.c"
 INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
@@ -90,6 +89,8 @@ RUST_BUTTONS = r'''
 mod cvar {
     #[repr(C)] pub struct CvarC { pub integer: i32, pub value: f32 }
 }
+#[no_mangle]
+unsafe extern "C" fn CL_InitButtons() { init(); }
 #[no_mangle]
 unsafe extern "C" fn CL_KeyState(button: *mut Button) -> f32 { key_state(button) }
 #[no_mangle]
@@ -527,7 +528,7 @@ def source_checks(s):
             errs.append("CL_SendCmd must sample the buttons and their edges exactly once")
         if "HWCL_SendCmd (&cmd, buttons, edges, impulse);" not in send:
             errs.append("CL_SendCmd must hand the edges to HWCL_SendCmd")
-        move = function_body(s["clin"], "CL_SendMove")
+        move = function_body(s["clmain"], "CL_SendMove")
         if move.count("CL_GetButtonBits (") != 1 or "bits = CL_GetButtonBits (NULL);" not in move:
             errs.append("CL_SendMove (Hexen II) must sample the buttons once, without edges")
     except ValueError as e:
@@ -607,7 +608,7 @@ MUTANTS = [
      "\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;", "\thwcl_model_count = 1;", 1),
     ("CL_SendCmd drops the edges", "clmain",
      "\t\tHWCL_SendCmd (&cmd, buttons, edges, impulse);", "\t\tHWCL_SendCmd (&cmd, buttons, 0, impulse);", 1),
-    ("CL_SendMove asks for edges it never uses", "clin",
+    ("CL_SendMove asks for edges it never uses", "clmain",
      "\tbits = CL_GetButtonBits (NULL);\n", "\tbits = CL_GetButtonBits (&i);\n", 1),
 ]
 
@@ -632,7 +633,7 @@ def main():
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
-    srcs = {"clhw": CLHW.read_text(), "clin": CLIN.read_text(), "clmain": CLMAIN.read_text()}
+    srcs = {"clhw": CLHW.read_text(), "clmain": CLMAIN.read_text()}
     srcs["buttons"] = BUTTONS.read_text()
     inc = INC.read_text()
     with tempfile.TemporaryDirectory() as td:
