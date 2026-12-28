@@ -23,11 +23,11 @@ Host_EndGame. There are 150 packets per layout (89/58/2/1), with 1,832
 callbacks on GLQUAKE and 1,814 on WEBSOFT. The first 17 packets are also run
 separately by `scripts/check-rust-cl-parse-h2.sh inventory`.
 
-`cargo test --release --offline` links the production Rust modules and the
-real `engine/hexen2/cl_parse.c` dispatcher to the test host. The unterminated
+`cargo test --release --offline` links the production Rust parser and dispatcher
+with the test host and checked callback boundaries. The unterminated
 item after the inventory prefix is Rust-only: C would loop on id -1. The
 host requires a bad-message error at the end of the packet. Each run has an
-eight-second execution limit. Independent Rust tests drive `H2_ParseNext`
+eight-second execution limit. Independent Rust tests drive `advance`
 directly for every packed 16-bit sound channel and each of 32 slots over
 1–24 inventory pages, including count-only updates and the next signon.
 

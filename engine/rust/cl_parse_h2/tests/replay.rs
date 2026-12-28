@@ -87,7 +87,7 @@ fn palette() {
     masks[512..514].fill(73);
     masks[2817..2819].fill(91);
     for (class, colors) in [(2, 0x1a), (2, 0xbf), (2, 0), (6, 0x1a)] {
-        unsafe { H2_TranslatePalette(dest.as_mut_ptr(), source.as_ptr(), data.as_ptr(), &offsets, class, colors); }
+        unsafe { translate_palette(dest.as_mut_ptr(), source.as_ptr(), data.as_ptr(), &offsets, class, colors); }
         for (d, s) in dest.chunks_exact(256).zip(source.chunks_exact(256)) {
             if class == 2 && colors == 0x1a {
                 assert_eq!(&d[..3], &[s[73], s[91], s[91]]);

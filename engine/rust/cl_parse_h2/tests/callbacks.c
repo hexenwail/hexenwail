@@ -25,7 +25,6 @@
 #define BGM_Pause Record_MusicPause
 #define BGM_Resume Record_MusicResume
 #endif
-#include "cl_parse.c"
 #endif
 #include "quakedef.h"
 #include "game_rules.h"

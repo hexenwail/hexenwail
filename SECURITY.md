@@ -45,7 +45,7 @@ looking at:
 | PAK archives and WAD lumps | `engine/h2shared/common.c`, `wad.c` |
 | Demo playback (`.dem`) | `engine/hexen2/cl_demo.c` |
 | Save game loading | `engine/hexen2/host_cmd.c` |
-| Network protocol, client and server | `engine/hexen2/net_*.c`, `sv_main.c`, `cl_parse.c` |
+| Network protocol, client and server | `engine/hexen2/net_*.c`, `engine/rust/src/sv_main*.rs`, `engine/rust/src/cl_parse_h2.rs` |
 | Dedicated server (`h2ded`) | `engine/hexen2/server/` |
 
 The realistic threats are a malicious mod, map pack or demo file distributed to
