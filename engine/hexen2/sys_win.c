@@ -23,10 +23,6 @@
 #include "sys_sdl.h"
 #include "debuglog.h"
 /* Win32 target facts and engine callbacks for rust/src/sys_win.rs. */
-cvar_t		sys_throttle = {"sys_throttle", "0.02", CVAR_ARCHIVE};
-
-qboolean		isDedicated;
-
 static void Win_ErrorDialog (const char *text)
 {
 	MessageBox(NULL, text, ENGINE_NAME " Error", MB_OK | MB_SETFOREGROUND | MB_ICONSTOP);

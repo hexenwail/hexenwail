@@ -21,8 +21,6 @@
 #include "quakedef.h"
 #include "debuglog.h"
 
-qboolean		isDedicated = true;	/* compatibility */
-
 void HW_WinPrintVersion (void)
 {
 	Sys_Printf ("Hexenwail %s (%s)\n", HW_VERSION, PLATFORM_STRING);

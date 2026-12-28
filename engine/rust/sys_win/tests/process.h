@@ -85,6 +85,9 @@ typedef struct { const char *name, *string; unsigned flags; float value; int int
 typedef struct { const char *basedir, *userdir; int argc; char **argv; void *membase; int memsize, errstate; } quakeparms_t;
 quakeparms_t *host_parms;
 cvar_t sys_ticrate = {.value = 0.0035f};
+extern cvar_t sys_nostdout;
+extern int devlog;
+extern qboolean isDedicated;
 static int con_debuglog = 1;
 static FILE *sv_logfile;
 #define com_argc host_parms->argc

@@ -28,8 +28,6 @@ const char *HW_WinFatal (const char *text, int dedicated, void (*dialog)(const c
 void HW_WinQuit (int dedicated);
 int HW_WinPattern (wchar_t *dst, const wchar_t *path, const char *pattern);
 
-cvar_t sys_nostdout = {"sys_nostdout", "0", CVAR_NONE};
-
 /* Do not jump or shut the host down across a Rust frame. */
 static void Win_Check (const char *error)
 {
