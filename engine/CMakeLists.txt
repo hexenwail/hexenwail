@@ -1151,10 +1151,10 @@ function(engine_rs_attach tgt variant)
     file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/rust/link-libraries-${tgt}.txt
         CONTENT "$<TARGET_PROPERTY:${tgt},LINK_LIBRARIES>\n")
 
-    # Remaining target facts and variadic entry points.
+    if(NOT WIN32)
+        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sys_unix_dir.c)
+    endif()
     target_sources(${tgt} PRIVATE
-        # C variadic path formatters and POSIX directory metadata.
-        ${RUST_ENGINE_RS_DIR}/quakefs_variadic.c
         # The layouts hull selection reads -- edict_t, entvars_t, qmodel_t,
         # server_t -- are each target's own; this fills world_hull.rs's
         # table of offsets from them.  See world_target.h.

@@ -17,11 +17,11 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 type Stamp = [i64; 6]; // device, inode, mtime sec/ns, ctime sec/ns
 extern "C" {
-    fn QuakeFS_Clock() -> i64;
-    fn QuakeFS_DirStat(path: *const c_char, stamp: *mut i64) -> c_int;
-    fn QuakeFS_OpenDir(path: *const c_char) -> *mut c_void;
-    fn QuakeFS_ReadName(dir: *mut c_void, error: *mut c_int) -> *const c_char;
-    fn QuakeFS_CloseDir(dir: *mut c_void);
+    fn HW_UnixClockSeconds() -> i64;
+    fn HW_UnixDirStat(path: *const c_char, stamp: *mut i64) -> c_int;
+    fn HW_UnixOpenDir(path: *const c_char) -> *mut c_void;
+    fn HW_UnixReadDir(dir: *mut c_void, error: *mut c_int) -> *const c_char;
+    fn HW_UnixCloseDir(dir: *mut c_void);
     fn calloc(n: usize, size: usize) -> *mut c_void;
     fn realloc(p: *mut c_void, size: usize) -> *mut c_void;
 }
@@ -29,7 +29,7 @@ extern "C" {
 struct Directory(*mut c_void);
 impl Drop for Directory {
     fn drop(&mut self) {
-        unsafe { QuakeFS_CloseDir(self.0) }
+        unsafe { HW_UnixCloseDir(self.0) }
     }
 }
 
@@ -151,7 +151,7 @@ unsafe fn spelling(d: &Listing, index: u32) -> &[u8] {
 // Build the hash in a second pass over the packed names. This needs no
 // temporary array of offsets, and no pointers survive a realloc.
 unsafe fn read(d: &mut Listing, path: &CStr) -> Option<bool> {
-    let dir = QuakeFS_OpenDir(path.as_ptr());
+    let dir = HW_UnixOpenDir(path.as_ptr());
     if dir.is_null() {
         return None;
     }
@@ -159,7 +159,7 @@ unsafe fn read(d: &mut Listing, path: &CStr) -> Option<bool> {
     let (mut cap, mut used, mut n) = (0usize, 0usize, 0usize);
     let mut error = 0;
     loop {
-        let name = QuakeFS_ReadName(dir.0, &mut error);
+        let name = HW_UnixReadDir(dir.0, &mut error);
         if name.is_null() {
             break;
         }
@@ -222,7 +222,7 @@ enum Lookup {
 unsafe fn lookup(path: &CStr, proof: bool) -> Lookup {
     let gen = FS_LookupBatchGeneration();
     let bucket = hash(path.to_bytes(), false) % BUCKETS;
-    let now = QuakeFS_Clock();
+    let now = HW_UnixClockSeconds();
     if now < CLOCK {
         flush();
     }
@@ -241,7 +241,7 @@ unsafe fn lookup(path: &CStr, proof: bool) -> Lookup {
         }
     }
     let mut stamp = [0; 6];
-    let status = QuakeFS_DirStat(path.as_ptr(), stamp.as_mut_ptr());
+    let status = HW_UnixDirStat(path.as_ptr(), stamp.as_mut_ptr());
     if !old.is_null() {
         if status == 1 && (*old).kind == Kind::Settled && (*old).stamp == stamp {
             (*old).generation = gen;
@@ -293,14 +293,14 @@ unsafe fn append(buf: &mut Path, len: &mut usize, name: &[u8]) {
 }
 
 unsafe fn scan(buf: &mut Path, len: &mut usize, component: &[u8]) -> bool {
-    let dir = QuakeFS_OpenDir(buf.as_ptr());
+    let dir = HW_UnixOpenDir(buf.as_ptr());
     if dir.is_null() {
         return false;
     }
     let dir = Directory(dir);
     let mut error = 0;
     loop {
-        let p = QuakeFS_ReadName(dir.0, &mut error);
+        let p = HW_UnixReadDir(dir.0, &mut error);
         if p.is_null() {
             return false;
         }

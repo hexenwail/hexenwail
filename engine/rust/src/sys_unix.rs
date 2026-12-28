@@ -49,7 +49,7 @@ extern "C" {
     fn HW_UnixStat(path: Str, size: *mut i64, modified: *mut i64) -> c_int;
     fn HW_UnixUtime(path: Str, modified: i64);
     fn HW_UnixOpenDir(path: Str) -> Handle;
-    fn HW_UnixReadDir(dir: Handle) -> Str;
+    fn HW_UnixReadDir(dir: Handle, error: *mut c_int) -> Str;
     fn HW_UnixCloseDir(dir: Handle);
     fn HW_UnixMatch(pattern: Str, name: Str) -> c_int;
     fn HW_UnixReady() -> c_int;
@@ -236,7 +236,7 @@ pub unsafe extern "C" fn Sys_FindNextFile(ctx: *mut Find) -> Str {
     }
     let mut full = MaybeUninit::<Path>::uninit();
     loop {
-        let name = HW_UnixReadDir((*state).dir);
+        let name = HW_UnixReadDir((*state).dir, null_mut());
         if name.is_null() {
             return null();
         }
@@ -273,7 +273,7 @@ pub unsafe extern "C" fn Sys_ListDirectories(path: Str, dirs: *mut [c_char; 64],
     }
     let mut count = 0;
     loop {
-        let name = HW_UnixReadDir(dir);
+        let name = HW_UnixReadDir(dir, null_mut());
         if name.is_null() || count >= max {
             break;
         }

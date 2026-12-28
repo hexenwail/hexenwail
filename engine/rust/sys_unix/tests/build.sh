@@ -14,6 +14,7 @@ else
     flags+=('-DDRIVER="../../sys_unix_target.c"')
 fi
 sources=("$tests/process.c" common/qsnprint.c)
+if [[ $mode == replay ]]; then sources+=("$engine/sys_unix_dir.c"); fi
 archive() {
     cargo build --quiet --offline --release --no-default-features \
         --manifest-path "$engine/Cargo.toml" --target-dir "$out/rust" --features "$@"
