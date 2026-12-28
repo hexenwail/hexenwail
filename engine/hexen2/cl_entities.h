@@ -234,22 +234,3 @@ const struct {
 
 _Static_assert(mod_sprite == 1 && mod_alias == 2 && MAX_STATIC_ENTITIES == 2048, "fixture ABI");
 const size_t cl_fixture_model_type = offsetof(qmodel_t, type);
-
-/* cl_inlude.rs publishes all fields before either callback can abort the frame. */
-enum { INTERMISSION_READY, INTERMISSION_LOAD_STRINGS, INTERMISSION_BAD_NUMBER };
-extern int h2_setup_intermission (int, int, double, double, int *, int *, int *,
-				   int *, const char **, int *, int *);
-
-void CL_SetupIntermission (int num)
-{
-	switch (h2_setup_intermission (num, oem.integer, cl.time, realtime,
-		&cl.intermission, &cl.completed_time, &cl.message_index, &cl.intermission_flags,
-		&cl.intermission_pic, &cl.lasting_time, &cl.intermission_next))
-	{
-	case INTERMISSION_LOAD_STRINGS:
-		Host_LoadStrings ();
-		break;
-	case INTERMISSION_BAD_NUMBER:
-		Host_Error ("%s: Bad intermission number %d", __thisfunc__, cl.intermission);
-	}
-}
