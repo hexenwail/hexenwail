@@ -21,7 +21,6 @@ mod connection;
 pub(crate) mod receive;
 
 extern "C" {
-    fn Host_ClientIntermission() -> i32;
     #[cfg(feature = "cl_hw_serverdata")]
     fn HWCL_Active() -> i32;
     #[cfg(feature = "cl_hw_serverdata")]
@@ -188,7 +187,7 @@ pub(crate) unsafe fn connect_local() -> VmResult<()> {
 
 unsafe fn reconnect() -> VmResult<()> {
     R_ClearParticles();
-    if crate::quakefs::oem.integer != 0 && Host_ClientIntermission() == 9 {
+    if crate::quakefs::oem.integer != 0 && cl.intermission == 9 {
         // Matrox m3D bundle ending.
         return disconnect();
     }

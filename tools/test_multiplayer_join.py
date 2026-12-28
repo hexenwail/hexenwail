@@ -129,7 +129,7 @@ mod cl_init {
     #[repr(C)] pub struct Cvar { pub integer: i32 }
     extern "C" { pub static cl_shownet: Cvar; }
 }
-mod host_stats { extern "C" { pub fn CL_UpdateDevStats(); } }
+mod host_stats { extern "C" { pub fn sample(); } }
 extern "C" { fn HWCL_Active() -> i32; }
 #[path = "@FRAME@"] mod client_frame;
 #[no_mangle]
@@ -217,7 +217,7 @@ void CL_RelinkEntities(void) { if (world) assert(stage==3); stage=4; }
 void CL_UpdateEffects(void) { assert(stage==(world ? 5 : 4)); stage=6; }
 void CL_Muzzle_ApplyEffects(void) { assert(stage==6); stage=7; }
 void CL_UpdateTEnts(void) { assert(stage==7); stage=8; }
-void CL_UpdateDevStats(void) { assert(stage==(world ? 9 : 8)); stage=10; }
+void sample(void) { assert(stage==(world ? 9 : 8)); stage=10; }
 void CL_DemoKeyframe(void) {}	/* demo rewind keyframes, #76 */
 static void Host_Propagate(int failed) { if (failed) longjmp(abort_join,1); }
 static void CL_ReadFromServer(void) { Host_Propagate(frame()); }

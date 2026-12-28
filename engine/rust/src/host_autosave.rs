@@ -16,7 +16,6 @@ use core::ffi::c_char;
 
 extern "C" {
     fn sqrt(value: f64) -> f64;
-    fn Host_ClientIntermission() -> i32;
     fn Sys_mkdir(path: *const c_char, crash: i32) -> i32;
     fn q_snprintf(dst: *mut c_char, len: usize, fmt: *const c_char, ...) -> i32;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
@@ -31,7 +30,7 @@ unsafe fn score() -> Option<f32> {
         || interval <= 0.0
         || svs.maxclients != 1
         || sv.paused != 0
-        || Host_ClientIntermission() != 0
+        || crate::cl_storage::cl.intermission != 0
     {
         return None;
     }

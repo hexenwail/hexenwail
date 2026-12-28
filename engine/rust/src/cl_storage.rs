@@ -125,7 +125,7 @@ pub(crate) struct Score {
 pub(crate) struct ClientState {
     pub move_messages: i32,
     pub cmd: UserCommand,
-    stats: [i32; 32],
+    pub stats: [i32; 32],
     inventory_count: i32,
     inventory_start: i32,
     inventory_selected: i32,
@@ -180,10 +180,10 @@ pub(crate) struct ClientState {
     extra_items: *mut u8,
     extra_count: i32,
     next_page: i32,
-    num_efrags: i32,
+    pub num_efrags: i32,
     pub wheel_pitch: f32,
-    map_name: [c_char; 40],
-    level_name: [c_char; 40],
+    pub map_name: [c_char; 40],
+    pub level_name: [c_char; 40],
     view_entity: i32,
     pub max_clients: i32,
     game_type: i32,
@@ -193,7 +193,7 @@ pub(crate) struct ClientState {
     pub num_statics: i32,
     view_model: RenderEntity,
     effects: [Effect; 256],
-    active_effects: [u32; 8],
+    pub active_effects: [u32; 8],
     cd_track: i32,
     loop_track: i32,
     midi: [c_char; 128],
@@ -226,3 +226,11 @@ const _: () = {
 
 #[no_mangle]
 pub(crate) static mut cl: ClientState = unsafe { zeroed() };
+
+pub(crate) unsafe fn connected_map() -> *const c_char {
+    if crate::client_static::cls.state == 2 {
+        (&raw const cl.map_name).cast()
+    } else {
+        core::ptr::null()
+    }
+}

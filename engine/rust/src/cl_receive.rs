@@ -8,7 +8,6 @@
 use super::*;
 use crate::cl_demo::{advance_time, drain, DemoResult};
 use crate::cl_init::cl_shownet;
-use crate::host_stats::CL_UpdateDevStats;
 
 extern "C" {
     fn R_UpdateParticles();
@@ -69,6 +68,6 @@ unsafe fn present(world: bool) -> VmResult<()> {
     invoke(CL_UpdateTEnts)?;
     #[cfg(feature = "cl_hw_serverdata")]
     if world { invoke(HWCL_UpdateTempEntities)?; }
-    CL_UpdateDevStats();
+    crate::host_stats::sample();
     Ok(())
 }
