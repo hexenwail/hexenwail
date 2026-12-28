@@ -34,7 +34,7 @@ gl_finish (engine/hexen2/gl_rmain.c, gl_rmisc.c, engine/h2shared/rg_frame.c)
     under gl_finish ahead of R_RenderScene, and RG_Finish instead under
     USE_SDL_GPU when R_GPU ().
 
-fly (engine/hexen2/host_admin.inc and both host_cmd.c files)
+fly (engine/rust/src/host_cheats.rs and both host_cmd.c files)
   * Host_Fly_f with each host's command routing, lifted and run: toggles MOVETYPE_FLY /
     MOVETYPE_WALK, `fly 1` / `fly 0` set it (any non-zero atof is on), more
     arguments print usage and change nothing, deathmatch, coop and skill 3
@@ -44,7 +44,7 @@ fly (engine/hexen2/host_admin.inc and both host_cmd.c files)
     (engine/rust/src/sv_input_h2.rs) lets a client's fly through.
 
 Each check runs on mutants that must fail (`--no-mutants` skips them).  Stock
-python3 and a C compiler.  GitHub #1274.
+python3, rustc and a C compiler.  GitHub #1274.
 """
 from pathlib import Path
 import os
@@ -65,7 +65,7 @@ RGFRAME = "engine/h2shared/rg_frame.c"
 RGDEV = "engine/h2shared/rg_device.h"
 HOST = "engine/hexen2/host_cmd.c"
 HOSTDED = "engine/hexen2/server/host_cmd.c"
-ADMIN = "engine/hexen2/host_admin.inc"
+ADMIN = "engine/rust/src/host_cheats.rs"
 SVINPUT = "engine/rust/src/sv_input_h2.rs"
 SCORECARD = "history/ARE_WE_IRONWAIL_YET.md"
 FILES = (VIEW, DRAW, VIDSDL, RSURF, RMAIN, RMISC, RGFRAME, RGDEV, HOST, HOSTDED, ADMIN, SVINPUT, SCORECARD)
@@ -86,12 +86,12 @@ def function(src, sig):
     return m.group(0) if m else None
 
 
-def run_c(cc, work, name, code):
+def run_c(cc, work, name, code, objects=()):
     c = Path(work) / (name + ".c")
     exe = Path(work) / name
     c.write_text(code)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Werror", "-Wno-unused-function",
-                        "-o", str(exe), str(c), "-lm"], capture_output=True, text=True)
+                        "-o", str(exe), str(c), *objects, "-lm"], capture_output=True, text=True)
     if r.returncode:
         return ["%s harness does not compile: %s" % (name, (r.stderr.strip().splitlines() or ["?"])[0])]
     r = subprocess.run([str(exe)], capture_output=True, text=True)
@@ -378,33 +378,56 @@ FINISH_MUTANTS = [
 
 # ---------------------------------------------------------------- fly
 
+# Link the production callbacks against the same small player/command fixture
+# as the C checks. Keep its field layout independent of the full engine ABI.
+FLY_TYPES = r'''
+mod cmd {
+    pub const SRC_COMMAND: i32 = 1;
+    extern "C" {
+        pub static mut cmd_source: i32;
+        pub fn Cmd_Argc() -> i32;
+        pub fn Cmd_Argv(i: i32) -> *const core::ffi::c_char;
+    }
+}
+mod host_rules {
+    #[repr(C)] pub struct Skill { pub integer: i32 }
+    extern "C" { pub static mut skill: Skill; }
+}
+mod server_client_h2 {
+    #[repr(C)] pub struct Globals { pub deathmatch: *mut f32, pub coop: *mut f32 }
+    extern "C" { pub static mut sv_globals: Globals; }
+}
+mod player_h2 {
+    #[repr(C)] pub struct Vars { pub movetype: f32, pub flags: f32, pub items: f32, pub health: f32 }
+    #[repr(C)] pub struct Player { pub v: Vars }
+    extern "C" { pub static mut sv_player: *mut Player; }
+}
+'''
+
 FLY_HARNESS = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
-typedef int qboolean;
-#define true 1
-#define false 0
 #define MOVETYPE_NONE 0
 #define MOVETYPE_WALK 3
 #define MOVETYPE_FLY 5
 #define MOVETYPE_NOCLIP 8
 enum { src_client, src_command };
-static int cmd_source;
+int cmd_source;
 static float dm, coop;
-static struct { float *deathmatch, *coop; } sv_globals = { &dm, &coop };
-static struct { int integer; } skill;
-static struct { struct { float movetype; } v; } player, *sv_player = &player;
+struct { float *deathmatch, *coop; } sv_globals = { &dm, &coop };
+struct { int integer; } skill;
+struct { struct { float movetype, flags, items, health; } v; } player, *sv_player = &player;
 static int argc_; static const char *argv_[4];
-static int Cmd_Argc (void) { return argc_; }
-static const char *Cmd_Argv (int i) { return i < argc_ ? argv_[i] : ""; }
+int Cmd_Argc (void) { return argc_; }
+const char *Cmd_Argv (int i) { return i < argc_ ? argv_[i] : ""; }
 static int forwarded;
-static void Cmd_ForwardToServer (void) { forwarded++; }
+void Cmd_ForwardToServer (void) { forwarded++; }
 static char printed[256];
-static void SV_ClientPrintf (unsigned int u, const char *fmt, ...)
+void SV_ClientPrintf (unsigned int u, const char *fmt, ...)
 { va_list a; (void)u; va_start (a, fmt); vsnprintf (printed, sizeof printed, fmt, a); va_end (a); }
-@@FLY@@
+void Host_Fly_f(void);
 ''' + CHECK_MACRO + r'''
 static float run (int src, float mt, int n, const char *a1, const char *a2)
 {
@@ -455,15 +478,14 @@ def check_fly(t, cc, work):
     errs = []
     for rel, define in ((HOST, "#define CLIENT\n"), (HOSTDED, "")):
         src = t[rel]
-        player = function(src, r"static qboolean Host_PlayerCommand \(void\)")
-        gate = function(t[ADMIN], r"static qboolean Host_CheatAllowed \(qboolean allow_coop\)")
-        fly = function(t[ADMIN], r"static void Host_Fly_f \(void\)")
-        if not (player and gate and fly):
-            errs.append("%s: missing fly handler or command policy" % rel)
-            continue
+        name = "fly_" + ("client" if define else "ded")
+        obj = str(Path(work) / (name + ".o"))
+        cfg = [] if define else ["--cfg", 'feature="h2ded_target"']
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
+                        "-O", "-Cpanic=abort", *cfg, "-o", obj, "-"],
+                       input=FLY_TYPES + t[ADMIN], text=True, check=True)
         errs += ["%s: %s" % (rel, e) for e in
-                 run_c(cc, work, "fly_" + ("client" if define else "ded"),
-                       define + FLY_HARNESS.replace("@@FLY@@", player + gate + fly))]
+                 run_c(cc, work, name, define + FLY_HARNESS, [obj])]
         init = function(src, r"void Host_InitCommands \(void\)") or ""
         if 'Cmd_AddCommand ("fly", Host_Fly_f);' not in init:
             errs.append("%s: Host_InitCommands does not register fly" % rel)
@@ -473,15 +495,14 @@ def check_fly(t, cc, work):
 
 
 FLY_MUTANTS = [
-    (ADMIN, "(allow_coop || !*sv_globals.coop)", "true", "coop allowed"),
+    (ADMIN, "(allow_coop || *sv_globals.coop == 0.0)", "true", "coop allowed"),
     (ADMIN, "skill.integer <= 2", "skill.integer <= 3", "skill 3 allowed"),
-    (ADMIN, "\tsv_player->v.movetype = on ? MOVETYPE_FLY : MOVETYPE_WALK;",
-     "\tsv_player->v.movetype = on ? MOVETYPE_FLY : MOVETYPE_NOCLIP;", "off goes to noclip"),
-    (ADMIN, "\t\ton = (atof (Cmd_Argv(1)) != 0);", "\t\ton = (atoi (Cmd_Argv(1)) != 0);", "fly 0.5 read as off"),
-    (ADMIN, "\t\ton = (sv_player->v.movetype != MOVETYPE_FLY);", "\t\ton = true;", "no toggle"),
+    (ADMIN, "if on { FLY } else { WALK }", "if on { FLY } else { NOCLIP }", "off goes to noclip"),
+    (ADMIN, "atof(Cmd_Argv(1)) != 0.0", "atoi(Cmd_Argv(1)) != 0", "fly 0.5 read as off"),
+    (ADMIN, "1 => (*sv_player).v.movetype != FLY,", "1 => true,", "no toggle"),
     (HOST, '\tCmd_AddCommand ("fly", Host_Fly_f);\n', "", "client never registers fly"),
     (HOSTDED, '\tCmd_AddCommand ("fly", Host_Fly_f);\n', "", "dedicated never registers fly"),
-    (HOST, "\tCmd_ForwardToServer ();\n\treturn false;\n}", "\treturn false;\n}", "typed fly not forwarded"),
+    (ADMIN, "    Cmd_ForwardToServer();", "    {}", "typed fly not forwarded"),
 ]
 
 ITEMS = (

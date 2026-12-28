@@ -466,6 +466,8 @@ mod host_tick;
 mod host_frame;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_rules;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_cheats;
 #[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]
 mod host_dedicated;
 #[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]

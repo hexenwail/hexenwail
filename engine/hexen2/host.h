@@ -81,6 +81,12 @@ void Host_Init (void);
 void Host_InitCommands (void);
 void Host_Status_f (void);
 void Host_Ping_f (void);
+void Host_God_f (void);
+void Host_Notarget_f (void);
+void Host_Noclip_f (void);
+void Host_Fly_f (void);
+void Host_Give_f (void);
+void Host_Pause_f (void);
 void Host_Shutdown(void);
 void Host_WriteConfiguration (const char *fname);
 /* Host_Error and Host_EndGame doesn't return either due to Sys_Error() or longjmp() */

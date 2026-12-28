@@ -268,6 +268,8 @@ derived_map() {
 	engine/rust/src/host_rules.rs        engine/hexen2/server/host.notice
 	engine/rust/src/host_rules.rs        engine/hexen2/host_cmd.c
 	engine/rust/src/host_rules.rs        engine/hexen2/server/host_cmd.c
+	engine/rust/src/host_cheats.rs       engine/hexen2/host_admin.inc
+	engine/rust/src/host_rules.rs        engine/hexen2/host_admin.inc
 	engine/rust/src/host_dedicated.rs    engine/hexen2/server/host.notice
 	engine/rust/src/host_fatal.rs        engine/hexen2/server/host.notice
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
