@@ -5,4 +5,5 @@
 #include "../../../hexen2/cl_main.c"
 /* Standalone relink omits the demo module and its persistent state. */
 client_static_t cls;
+cvar_t cl_nolerp, r_lerpmove, r_dlight_profiles;
 #include "schedule.h"

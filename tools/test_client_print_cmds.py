@@ -62,7 +62,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     "clcmd": ROOT / "engine/rust/src/client_print.rs",
-    "clmain": ROOT / "engine/hexen2/cl_main.c",
+    "clmain": ROOT / "engine/rust/src/cl_init.rs",
     "cmd": ROOT / "engine/h2shared/cmd.c",
     "common": ROOT / "engine/h2shared/common.c",
     "glscreen": ROOT / "engine/h2shared/gl_screen.c",
@@ -333,8 +333,8 @@ extern "C" { fn SCR_CenterPrint(text: *const core::ffi::c_char); }
 def source_checks(s):
     errs = []
     try:
-        init = function_body(s["clmain"], "CL_Init")
-        if "\tCL_InitPrintCommands ();\n" not in init:
+        init = s["clmain"].split("pub(crate) unsafe fn init() {", 1)[-1].split("\n}", 1)[0]
+        if "crate::client_print::CL_InitPrintCommands();" not in init:
             errs.append("CL_Init must call CL_InitPrintCommands")
         for args in re.findall(r"(?m)^\s*CON_Printf\([^,]+,\s*(.*?)\);", s["clcmd"]):
             if not args.startswith('c"'):
@@ -444,7 +444,7 @@ MUTANTS = [
     ("a bare command shows an empty message", "clcmd",
      'argc < 2', 'argc < 1', 1),
     ("CL_Init does not register them", "clmain",
-     "\tCL_InitPrintCommands ();\n", "", 1),
+     "crate::client_print::CL_InitPrintCommands();", "", 1),
     ("registered on dedicated builds", "lib",
      'not(feature = "h2ded_target")))]\nmod client_print;', 'feature = "h2ded_target"))]\nmod client_print;', 1),
     ("logprint not registered", "clcmd",

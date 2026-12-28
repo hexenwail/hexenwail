@@ -29,33 +29,6 @@
 #include "texteff.h"	/* TextEff_BloodReset (#808) */
 #include "quake_effects.h"
 
-// we need to declare some mouse variables here, because the menu system
-// references them even when on a unix system.
-
-// these two are not intended to be set directly
-cvar_t	cl_name = {"_cl_name", "player", CVAR_ARCHIVE};
-cvar_t	cl_color = {"_cl_color", "0", CVAR_ARCHIVE};
-cvar_t	cl_playerclass = {"_cl_playerclass", "1", CVAR_ARCHIVE};
-
-cvar_t	cl_shownet = {"cl_shownet", "0", CVAR_NONE};	// can be 0, 1, or 2
-cvar_t	cl_nolerp = {"cl_nolerp", "0", CVAR_NONE};
-/* Render-time movement lerp for step-movers (MOVETYPE_STEP monsters,
- * doors, plats — flagged with U_NOLERP in the network protocol).  These
- * entities think every 0.1s, which is several server ticks (sv_physfps
- * defaults to 72), so the default per-tick msg_origins lerp leaves them
- * idle for most of them — visible as "move-pause-move-pause" stutter,
- * especially at 144 Hz.
- * When enabled, those entities skip the cl_main msg_origins path and
- * instead blend each new position over one think interval at render
- * time -- Ironwail-style, except that Ironwail's server sends the interval
- * and here the client measures it between thinks (cl_steplerp.h, #1196). */
-cvar_t	r_lerpmove = {"r_lerpmove", "1", CVAR_ARCHIVE};
-static cvar_t r_dlight_profiles = {"r_dlight_profiles", "0", CVAR_ARCHIVE};
-
-cvar_t	cl_showunbound = {"cl_showunbound", "0", CVAR_ARCHIVE};
-
-cvar_t	cfg_unbindall = {"cfg_unbindall", "1", CVAR_ARCHIVE};
-
 #if defined(H2W_INTEGRATED)
 extern int CL_TryFallback (int force);
 static qboolean CL_AutoProtocolFallback (qboolean force)
@@ -67,48 +40,7 @@ static qboolean CL_AutoProtocolFallback (qboolean force)
 }
 #endif
 
-/* Continuous mouse look on every client. A saved freelook 0 still wins. */
-cvar_t	freelook = {"freelook", "1", CVAR_ARCHIVE};
-/* Whether the startup demo loop runs at all: 0 goes straight to the main menu
- * instead.  QuakeSpasm's customization, carried by Ironwail, and the name a
- * config from either of them uses.
- *
- * Narrower here than it is upstream, and worth saying so.  Retail Hexen II
- * ships the `startdemos` line in data1/hexen.rc COMMENTED OUT -- in the
- * mission pack's copy too -- so this engine does not autoplay demos by default
- * and never has (see cmd.c, which reproduces that file for the browser build
- * and keeps the line out for the same reason).  What this gates is the case
- * where the loop IS enabled: a player who uncommented it, or a mod shipping
- * its own hexen.rc that starts one.  There, turning it off used to mean
- * editing a .rc file.
- *
- * Costs nothing when the loop is off, and an imported config that says
- * `cl_startdemos 0` stops being an "Unknown command".  uhexen2-a5nn.34 */
-cvar_t	cl_startdemos = {"cl_startdemos", "1", CVAR_ARCHIVE};
-/* Ironwail's cl_startmenu (08d57813, after our parity baseline): 0 starts at
- * the console (or straight into the demo loop) instead of the main menu.
- * Hexen II's hexen.rc opens the menu itself -- `menu_main` after
- * autoexec.cfg, which Quake's quake.rc does not have -- so this gates that
- * call too (M_Menu_Main_Cmd_f), as well as upstream's in Host_Startdemos_f.
- * The default, 1, is how this engine already started.  GitHub #273. */
-cvar_t	cl_startmenu = {"cl_startmenu", "1", CVAR_ARCHIVE};
-cvar_t	lookspring = {"lookspring", "0", CVAR_ARCHIVE};
-cvar_t	lookstrafe = {"lookstrafe", "0", CVAR_ARCHIVE};
-cvar_t	sensitivity = {"sensitivity", "3", CVAR_ARCHIVE};
-/* Wheel travel, in WHEEL_DELTA units, that has to accumulate before one
- * K_MWHEELUP / K_MWHEELDOWN pair is emitted.  Read by IN_MouseWheel in
- * in_sdl.c -- which it was NOT until uhexen2-a5nn.38: it had been declared
- * and archived here for years with no reader at all, so setting it did
- * nothing while reading it back told you it had worked.  120 is one detent,
- * so the default reproduces a plain wheel exactly; the setting is for the
- * precision wheels and trackpads that send fractions of one. */
-cvar_t	mwheelthreshold = {"mwheelthreshold", "120", CVAR_ARCHIVE};
-
-cvar_t	m_pitch = {"m_pitch", "0.022", CVAR_ARCHIVE};
-cvar_t	m_yaw = {"m_yaw", "0.022", CVAR_ARCHIVE};
-cvar_t	m_forward = {"m_forward", "1", CVAR_ARCHIVE};
-cvar_t	m_side = {"m_side", "0.8", CVAR_ARCHIVE};
-
+extern cvar_t r_dlight_profiles;
 
 client_state_t	cl;
 /* The host clears this opaque, renderer-specific record after a level. */
@@ -196,7 +128,6 @@ const struct {
 	&cl.viewangles, &r_refdef.vieworg, &cl.time, &cl.worldmodel,
 	offsetof(entity_t, frame), offsetof(qmodel_t, name), offsetof(qmodel_t, hulls)
 };
-extern void CL_InitDiagnostics (void);
 
 extern void CL_UpdateDevStats (void);
 
@@ -297,7 +228,7 @@ which lasts until the next map.  The particle sweep's sprites are these: an orie
 wall is decided by the sprite's polygon offset alone.
 =================
 */
-static void CL_TestEntity_f (void)
+void CL_TestEntity_f (void)
 {
 	entity_t	*ent;
 	qmodel_t	*mod;
@@ -363,75 +294,3 @@ static void CL_TestEntity_f (void)
 	ent->baseline.drawflags = ent->drawflags;
 	R_AddEfrags (ent);
 }
-
-/*
-=================
-CL_Init
-=================
-*/
-void CL_Init (void)
-{
-	SZ_Init (&cls.message, NULL, 1024);
-
-	CL_InitInput ();
-	CL_InitTEnts ();
-	CL_InitEffects();
-	CL_Muzzle_Init ();
-	CSQC_RegisterCvars ();
-	CSQC_InitBuiltins ();
-#if defined(H2W_INTEGRATED)
-	HWCL_Init ();
-#endif
-
-//
-// register our commands
-//
-	Cvar_RegisterVariable (&cl_name);
-	Cvar_RegisterVariable (&cl_color);
-	Cvar_RegisterVariable (&cl_playerclass);
-	Cvar_RegisterVariable (&cl_language);
-	Cvar_RegisterVariable (&cl_upspeed);
-	Cvar_RegisterVariable (&cl_forwardspeed);
-	Cvar_RegisterVariable (&cl_backspeed);
-	Cvar_RegisterVariable (&cl_sidespeed);
-	Cvar_SetCallback (&cl_backspeed, CL_FixedSpeedChanged);
-	Cvar_SetCallback (&cl_sidespeed, CL_FixedSpeedChanged);
-	Cvar_RegisterVariable (&cl_movespeedkey);
-	Cvar_RegisterVariable (&cl_alwaysrun);
-	Cvar_RegisterVariable (&cl_maxpitch);
-	Cvar_RegisterVariable (&cl_minpitch);
-	Cvar_RegisterVariable (&cl_yawspeed);
-	Cvar_RegisterVariable (&cl_pitchspeed);
-	Cvar_RegisterVariable (&cl_mwheelpitch);
-	Cvar_RegisterVariable (&devstats);
-	Cvar_RegisterVariable (&cl_anglespeedkey);
-	Cvar_RegisterVariable (&cl_shownet);
-	Cvar_RegisterVariable (&cl_nolerp);
-	Cvar_RegisterVariable (&r_lerpmove);
-	Cvar_RegisterVariable (&r_dlight_profiles);
-	Cvar_RegisterVariable (&freelook);
-	Cvar_RegisterVariable (&cl_startdemos);
-	Cvar_RegisterVariable (&cl_startmenu);
-	Cvar_RegisterVariable (&lookspring);
-	Cvar_RegisterVariable (&lookstrafe);
-	Cvar_RegisterVariable (&sensitivity);
-	Cvar_RegisterVariable (&mwheelthreshold);
-
-	Cvar_RegisterVariable (&m_pitch);
-	Cvar_RegisterVariable (&m_yaw);
-	Cvar_RegisterVariable (&m_forward);
-	Cvar_RegisterVariable (&m_side);
-
-	Cvar_RegisterVariable (&cfg_unbindall);
-	Cvar_RegisterVariable (&cl_showunbound);
-
-	CL_InitDiagnostics ();
-	Cmd_AddCommand ("record", CL_Record_f);
-	Cmd_AddCommand ("stop", CL_Stop_f);
-	Cmd_AddCommand ("playdemo", CL_PlayDemo_f);
-	CL_InitDemo ();	/* demoseek, GitHub #76 */
-	Cmd_AddCommand ("timedemo", CL_TimeDemo_f);
-	Cmd_AddCommand ("testentity", CL_TestEntity_f);
-	CL_InitPrintCommands ();
-}
-

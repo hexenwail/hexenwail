@@ -8,7 +8,7 @@
 use crate::cl_demo::stop_playback;
 use crate::client_static::{cls, dedicated, MAX_DEMONAME, MAX_DEMOS};
 use crate::cmd::{Cbuf_InsertText, Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_AddCommand};
-use crate::cvar::CvarC;
+use crate::cl_init::{cl_startmenu, cl_startdemos, cl_name, cl_color, cl_playerclass};
 use crate::server_client_h2::{map::MAX_QPATH, sv, PRINT_DEVEL, PRINT_NORMAL};
 use crate::strlcpy::q_strlcpy;
 use crate::vm_callback::{invoke, status, VmResult};
@@ -18,8 +18,6 @@ use core::ffi::c_char;
 mod connection;
 
 extern "C" {
-    static cl_startmenu: CvarC;
-    static cl_startdemos: CvarC;
     fn Host_ClientIntermission() -> i32;
     #[cfg(feature = "cl_hw_serverdata")]
     fn HWCL_Active() -> i32;
@@ -44,9 +42,6 @@ extern "C" {
 #[no_mangle]
 pub unsafe extern "C" fn CL_QueueSignon(statics: i32) -> i32 {
     extern "C" {
-        static mut cl_name: CvarC;
-        static mut cl_color: CvarC;
-        static mut cl_playerclass: CvarC;
         fn va(fmt: *const c_char, ...) -> *mut c_char;
     }
     let local = cls.demoplayback != 0 || crate::net_dispatch_h2::NET_IsLocalConnection(cls.netcon.cast()) != 0;

@@ -2527,9 +2527,11 @@ def check_points(root):
            head.count("{") - head.count("}") != 1 or opened != 0:
             fail("%s: %s must return on `!CL_TestFixtureAllowed ()` at the body's own level before it "
                  "touches anything -- the gate is what makes it a cheat (#340 P3b)" % (rel, name))
-    for rel, cmd, name in ((rp, "testparticles", "R_TestParticles_f"), (cm, "testentity", "CL_TestEntity_f")):
+    for rel, cmd, name in ((rp, "testparticles", "R_TestParticles_f"), ("engine/rust/src/cl_init.rs", "testentity", "CL_TestEntity_f")):
         code = strip_c_comments((root / rel).read_text(errors="replace"))
-        if not re.search(r'\bCmd_AddCommand\s*\(\s*"%s"\s*,\s*%s\s*\)' % (cmd, name), code):
+        registration = (r'\bCmd_AddCommand\s*\(\s*c"%s"\.as_ptr\(\),\s*Some\(%s\)\s*\)' if rel.endswith(".rs")
+                        else r'\bCmd_AddCommand\s*\(\s*"%s"\s*,\s*%s\s*\)')
+        if not re.search(registration % (cmd, name), code):
             fail('%s: Cmd_AddCommand ("%s", %s) -- tools/sweep-particles-gpu.steps runs it (#340 P3b)'
                  % (rel, cmd, name))
 
