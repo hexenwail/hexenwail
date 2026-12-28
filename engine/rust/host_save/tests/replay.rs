@@ -5,7 +5,7 @@ include!("../../src/host_save.rs");
 
 use std::ffi::CString;
 use std::ptr::{null, null_mut};
-use stream::{Host_GIPStep, Host_ReadSaveTitle, Host_SaveComment, Host_SaveInfo, Host_SaveStep};
+use stream::{Host_GIPStep, Host_ReadSaveTitle, save_comment, Host_SaveInfo, slot_step_raw};
 
 const HOSTS: [(i32, &str); 2] = [(1, include_str!("listen.txt")), (0, include_str!("h2ded.txt"))];
 
@@ -68,7 +68,7 @@ fn slot_snapshots() {
         let info = saved(host, "data/slot/info.dat");
         let mut comment = [0; 40];
         unsafe {
-            Host_SaveComment(&mut comment, c"North Gate of the Vale".as_ptr(), c"2026-05-03 14:09:17".as_ptr());
+            save_comment(&mut comment, c"North Gate of the Vale".as_ptr(), c"2026-05-03 14:09:17".as_ptr());
         }
         let sd = Snapshot {
             version: 5,
@@ -99,7 +99,7 @@ fn slot_snapshots() {
 }
 
 fn slot_step(slot: &mut Slot, f: &File) -> Action {
-    unsafe { Host_SaveStep(slot, f.0) }
+    unsafe { slot_step_raw(slot, f.0) }
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn menu_title_and_comment_widths() {
         let level = CString::new(text.as_bytes()).unwrap();
         let mut comment = [0xa5; 42];
         unsafe {
-            Host_SaveComment(comment.as_mut_ptr().add(1).cast(), level.as_ptr(), c"2026-05-03 14:09:17".as_ptr());
+            save_comment(comment.as_mut_ptr().add(1).cast(), level.as_ptr(), c"2026-05-03 14:09:17".as_ptr());
         }
         let expected = format!("{text:20.20} 2026-05-03 14:09  \0").replace(' ', "_");
         assert_eq!(&comment[1..41], expected.as_bytes());
