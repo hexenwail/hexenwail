@@ -199,7 +199,7 @@ unsafe extern "C" fn ban() {
     let print: unsafe extern "C" fn(u32, *const c_char, ...) = if cmd_source == 1 {
         if sv.active == 0 {
             #[cfg(not(feature = "h2ded_target"))]
-            Cmd_ForwardToServer();
+            forward_to_server();
             #[cfg(feature = "h2ded_target")]
             CON_Printf(0, c"Server not active\n".as_ptr());
             return;
@@ -234,9 +234,12 @@ unsafe extern "C" fn ban() {
 use crate::net_loop_h2::HostCache;
 #[cfg(not(feature = "h2ded_target"))]
 use core::ffi::c_void;
-#[cfg(not(feature = "h2ded_target"))]
+#[cfg(all(not(feature = "h2ded_target"), feature = "engine_storage", feature = "sv_main_init"))]
+use crate::host_client_commands::forward_to_server;
+#[cfg(all(not(feature = "h2ded_target"), not(all(feature = "engine_storage", feature = "sv_main_init"))))]
 extern "C" {
-    fn Cmd_ForwardToServer();
+    #[link_name = "Cmd_ForwardToServer"]
+    fn forward_to_server();
 }
 
 #[no_mangle]

@@ -1514,7 +1514,7 @@
               # Install the Windows executable
               install -Dm755 bin/hexenwail.exe $out/bin/hexenwail.exe
 
-              # Dr. MinGW's post-mortem handler.  engine/hexen2/sys_win.c
+              # Dr. MinGW's post-mortem handler.  engine/rust/src/sys_win.rs
               # LoadLibraryA()s exchndl.dll as the first thing WinMain does,
               # so shipping these four DLLs is the entire crash-reporting
               # setup -- a crash drops a symbolized hexenwail.RPT next to the

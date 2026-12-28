@@ -646,6 +646,7 @@ char *FS_MakePath (int base, int *error, const char *path)
 	return buf;
 }
 
+#ifdef GENERATE
 char *FS_MakePath_VABUF (int base, int *error, char *buf, size_t siz, const char *format, ...)
 {
 	char tail[256];
@@ -653,6 +654,12 @@ char *FS_MakePath_VABUF (int base, int *error, char *buf, size_t siz, const char
 	va_start (args, format);
 	vsnprintf (tail, sizeof tail, format, args);
 	va_end (args);
+	return FS_MakePath_BUF (base, error, buf, siz, tail);
+}
+#endif
+
+char *FS_MakePath_BUF (int base, int *error, char *buf, size_t siz, const char *tail)
+{
 	q_snprintf (buf, siz, "%s/%s", fx.makepath_long ? long_name : "/home/u/.hexen2/hw", tail);
 	/* the length and the tail: a thousand long paths would fill the log */
 	logf_ ("FS_MakePath_VABUF %d %p %zu %zu %s\n", base, (void *) error, siz, strlen (buf),

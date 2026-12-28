@@ -37,7 +37,7 @@ pub unsafe extern "C" fn Host_Init() {
     #[cfg(not(feature = "h2ded_target"))]
     let files = Sys_DoubleTime();
     #[cfg(not(feature = "h2ded_target"))]
-    CL_Cmd_Init();
+    crate::host_client_commands::init_forwarding();
     crate::host_copy::Host_RemoveGIPFiles(core::ptr::null());
     #[cfg(not(feature = "h2ded_target"))]
     let config = crate::cfgfile::CFG_OpenConfig(c"config.cfg".as_ptr());
@@ -129,7 +129,6 @@ mod client {
 
     extern "C" {
         pub(super) fn Sys_DoubleTime() -> f64;
-        pub(super) fn CL_Cmd_Init();
         pub(super) static mut scr_disabled_for_loading: i32;
         #[cfg(feature = "cl_hw_serverdata")]
         pub(super) fn HWCL_Shutdown();
@@ -148,7 +147,6 @@ mod client {
         fn Sbar_Init();
         fn CDAudio_Shutdown();
         fn BGM_Init() -> i32;
-        fn CL_Init();
         fn IN_Init();
         fn Host_RunStartupScript();
         fn Cbuf_Execute();
@@ -233,7 +231,7 @@ mod client {
             MIDI_Init();
             BGM_Init();
             audio = Sys_DoubleTime();
-            CL_Init();
+            crate::cl_init::init();
             IN_Init();
         }
         crate::quakefs::FS_PrintStartupNotice();

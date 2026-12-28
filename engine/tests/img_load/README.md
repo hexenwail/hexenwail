@@ -64,8 +64,9 @@ by `tools/check-ext-fonts-purge.sh` across map changes, `vid_restart` and a
 From the repository root, as CI does:
 
 ```bash
+nix develop --command rustc --edition=2021 -O --crate-type=lib --emit=obj engine/rust/src/lookup_batch.rs -o lookup_batch.o
 nix develop --command sh -c "cc -Wall -Wextra -o imgcheck \
-  engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
+  engine/tests/img_load/imgcheck.c lookup_batch.o engine/h2shared/img_load.c \
   engine/h2shared/img_dds.c \
   common/strlcpy.c common/strlcat.c common/qsnprint.c \
   -Iengine/hexen2 -Iengine/h2shared -Icommon \

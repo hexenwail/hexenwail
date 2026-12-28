@@ -258,13 +258,14 @@ extern "C" {
     fn NET_BaseAdrToString(a: *const u8) -> *const c_char;
 }
 #[cfg(feature = "quakefs")]
-use crate::quakefs::{FS_FileExists, FS_Gamedir, FS_GetGamedir, FS_MakePath};
+use crate::quakefs::{FS_FileExists, FS_Gamedir, FS_GetGamedir, FS_MakePath, FS_MakePath_BUF};
 #[cfg(not(feature = "quakefs"))]
 extern "C" {
     fn FS_FileExists(filename: *const c_char, path_id: *mut c_uint) -> c_int;
     fn FS_Gamedir(dir: *const c_char);
     fn FS_GetGamedir() -> *const c_char;
     fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
+    fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, siz: usize, path: *const c_char) -> *mut c_char;
 }
 #[cfg(feature = "strlcat")]
 use crate::strlcat::q_strlcat;
@@ -309,7 +310,6 @@ extern "C" {
     fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
     fn COM_CheckParm(parm: *const c_char) -> c_int;
     fn Sys_Quit() -> !;
-    fn FS_MakePath_VABUF(base: c_int, error: *mut c_int, buf: *mut c_char, siz: usize, format: *const c_char, ...) -> *mut c_char;
     fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     fn fclose(stream: *mut c_void) -> c_int;
     fn fflush(stream: *mut c_void) -> c_int;
@@ -438,9 +438,10 @@ unsafe extern "C" fn fraglogfile_f() {
 
     // find an unused name
     let mut i: c_int = 0;
+    let mut tail = [0; 16];
     while i < 1000 {
-        FS_MakePath_VABUF(f.fs_userdir, ptr::null_mut(), name.as_mut_ptr(), f.max_ospath as usize,
-                          c"frag_%i.log".as_ptr(), i);
+        q_snprintf(tail.as_mut_ptr(), tail.len(), c"frag_%i.log".as_ptr(), i);
+        FS_MakePath_BUF(f.fs_userdir, ptr::null_mut(), name.as_mut_ptr(), f.max_ospath as usize, tail.as_ptr());
         *f.fraglogfile = Sys_fopen(name.as_ptr(), c"r".as_ptr());
         if (*f.fraglogfile).is_null() {
             // can't read it, so create this one

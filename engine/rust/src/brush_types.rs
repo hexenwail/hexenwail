@@ -14,6 +14,45 @@ pub struct Style {
     pub peak: c_char,
 }
 
+impl Style {
+    pub fn frames(&self) -> (usize, &[c_char]) {
+        match &self.map[..self.len as usize] {
+            [prefix, rest @ ..] if (b'1'..=b'3').contains(&(*prefix as u8)) => {
+                ((*prefix as u8 - b'1') as usize, rest)
+            }
+            map => (0, map),
+        }
+    }
+}
+
+// H2 and HW transmit a rate selector before the frames. Exclude it from
+// the flat light levels just as the animation clock does.
+#[no_mangle]
+pub unsafe extern "C" fn CL_SetLightstyle(style: &mut Style, map: *const c_char) {
+    let mut len = 0;
+    while len < style.map.len() - 1 && *map.add(len) != 0 {
+        style.map[len] = *map.add(len);
+        len += 1;
+    }
+    style.map[len] = 0;
+    style.len = len as i32;
+    let (_, frames) = style.frames();
+    let (average, peak) = if let Some(&first) = frames.first() {
+        let mut total = 0;
+        let mut peak = first;
+        for &frame in frames {
+            total += i32::from(frame);
+            peak = peak.max(frame);
+        }
+        ((total / frames.len() as i32) as c_char, peak)
+    } else {
+        let normal = (b'a' + 11) as c_char;
+        (normal, normal)
+    };
+    style.average = average;
+    style.peak = peak;
+}
+
 #[repr(C)]
 pub struct Plane {
     pub normal: [f32; 3],

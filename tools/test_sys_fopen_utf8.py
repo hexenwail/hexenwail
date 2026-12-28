@@ -42,10 +42,8 @@ HELPER = "engine/rust/src/sys_files.rs"
 SYS_H = "engine/h2shared/sys.h"
 CMAKE = "engine/CMakeLists.txt"
 SYS_WIN = (
-    "engine/hexen2/sys_win.c",
-    "engine/hexen2/server/sys_win.c",
-    "engine/hexenworld/server/sys_win.c",
-    "engine/rust/sys_win_target.h",
+    "engine/rust/src/sys_win.rs",
+    "engine/rust/sys_win_target.c",
 )
 DEBUGLOG = "engine/rust/src/debuglog.rs"
 MENU = "engine/hexen2/menu.c"
@@ -191,7 +189,7 @@ def check(src):
 
     # 4. the W calls that make the paths UTF-8 in the first place
     for path in SYS_WIN:
-        t = strip_c(src.get(path, ""))
+        t = (strip_rs if path.endswith(".rs") else strip_c)(src.get(path, ""))
         for m in ANSI_FILE_APIS.finditer(t):
             f.append("%s: ANSI %s( takes a UTF-8 path, use the W form" % (path, m.group(1)))
         if re.search(r"\bWIN32_FIND_DATA\b", t):
@@ -270,7 +268,7 @@ MUTANTS = [
      lambda s: sub(s, CMAKE, "set(RUST_ENGINE_HWSV_FEATURES ${RUST_ENGINE_COMMON_FEATURES}",
                    "set(RUST_ENGINE_HWSV_FEATURES")),
     ("hwsv Sys_FileType is ANSI",
-     lambda s: add(s, SYS_WIN[2], s[SYS_WIN[2]] + "\nint attrs(void) { return GetFileAttributes(path); }\n")),
+     lambda s: add(s, SYS_WIN[0], s[SYS_WIN[0]] + "\nfn attrs() { GetFileAttributes(path); }\n")),
     ("h2ded find record is ANSI",
      lambda s: add(s, SYS_WIN[1], s[SYS_WIN[1]] + "\nWIN32_FIND_DATA data;\n")),
     ("exe dir is ANSI",

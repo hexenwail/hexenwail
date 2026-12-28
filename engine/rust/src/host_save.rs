@@ -667,7 +667,9 @@ mod stream {
         use crate::strlcpy::q_strlcpy;
         #[cfg(not(feature = "h2ded_target"))]
         extern "C" {
+            #[cfg(not(feature = "engine_storage"))]
             fn Host_ClientIntermission() -> c_int;
+            #[cfg(not(feature = "engine_storage"))]
             fn CL_Disconnect();
             #[cfg(not(feature = "engine_storage"))]
             fn CL_EstablishConnection(name: *const c_char);
@@ -708,7 +710,9 @@ mod stream {
         s.client = i32::from(!cfg!(feature = "h2ded_target"));
         s.answer = i32::from(cmd_source == SRC_COMMAND);
         s.limit = svs.maxclients;
-        #[cfg(not(feature = "h2ded_target"))]
+        #[cfg(all(not(feature = "h2ded_target"), feature = "engine_storage"))]
+        { s.number = crate::cl_storage::cl.intermission; }
+        #[cfg(not(any(feature = "h2ded_target", feature = "engine_storage")))]
         { s.number = Host_ClientIntermission(); }
         let caller = match kind {
             Kind::Load => c"Host_Loadgame_f",
@@ -848,6 +852,9 @@ mod stream {
                 #[cfg(not(feature = "h2ded_target"))]
                 Action::Disconnect => {
                     cls.demonum = -1;
+                    #[cfg(feature = "engine_storage")]
+                    crate::host_client_commands::disconnect()?;
+                    #[cfg(not(feature = "engine_storage"))]
                     crate::vm_callback::invoke(CL_Disconnect)?;
                     #[cfg(not(target_arch = "wasm32"))]
                     Host_WaitForSaveThread();

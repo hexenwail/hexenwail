@@ -2021,7 +2021,7 @@ static void M_ScanSaveSlots (const char *prefix)
 	{
 		q_strlcpy (m_filenames[i], "--- UNUSED SLOT ---", SAVEGAME_COMMENT_LENGTH+1);
 		loadable[i] = false;
-		FS_MakePath_VABUF (FS_USERDIR, NULL, name, sizeof(name), "%s%i/info.dat", prefix, i);
+		FS_MakePath_BUF (FS_USERDIR, NULL, name, sizeof(name), va("%s%i/info.dat", prefix, i));
 		f = Sys_fopen (name, "r");
 		if (!f)
 			continue;
@@ -2287,13 +2287,13 @@ static void M_ConfirmAction (confirm_action_t action)
 		break;
 
 	case CONFIRM_DELETE_S:
-		FS_MakePath_VABUF (FS_USERDIR, NULL, savefile, sizeof(savefile), "s%i", m_confirm_cursor);
+		FS_MakePath_BUF (FS_USERDIR, NULL, savefile, sizeof(savefile), va("s%i", m_confirm_cursor));
 		Host_DeleteSave (savefile);
 		M_ScanSaves ();
 		break;
 
 	case CONFIRM_DELETE_MS:
-		FS_MakePath_VABUF (FS_USERDIR, NULL, savefile, sizeof(savefile), "ms%i", m_confirm_cursor);
+		FS_MakePath_BUF (FS_USERDIR, NULL, savefile, sizeof(savefile), va("ms%i", m_confirm_cursor));
 		Host_DeleteSave (savefile);
 		M_ScanMSaves ();
 		break;
@@ -7668,7 +7668,7 @@ static qboolean M_BindCommandIsUsable (const char *cmd)
 
 	/* NO DEPRECATED-NAME LIST, though upstream has one.  Its entries are
 	 * `+klook` and `+mlook`, deprecated because IRONWAIL REMOVED THEM; this
-	 * engine still registers both (cl_input.c) and menu.c issues `+mlook`
+	 * engine still registers both (cl_buttons.rs) and menu.c issues `+mlook`
 	 * itself, so copying that list would drop two rows that work.  The
 	 * existence test below is the whole filter, and it gets those right by
 	 * construction -- which is the argument for testing what the engine has

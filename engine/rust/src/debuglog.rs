@@ -30,8 +30,7 @@ extern "C" {
     fn COM_CheckParm(arg: *const c_char) -> c_int;
     fn Sys_DateTimeString(buf: *mut c_char) -> *mut c_char;
     fn Sys_PrintTerm(text: *const c_char);
-    #[cfg(not(windows))]
-    static HW_UnixPlatform: *const c_char;
+    static HW_SysPlatform: *const c_char;
     #[cfg(not(windows))]
     fn write(fd: c_int, data: *const u8, count: usize) -> isize;
     #[cfg(windows)]
@@ -123,10 +122,7 @@ pub unsafe extern "C" fn LOG_Init(parms: *mut QuakeParmsC) {
                      b" - LOG LEVEL: ", level, b"\n"]));
     command_line(buf, parms);
 
-    #[cfg(windows)]
-    let platform: &[u8] = if cfg!(target_pointer_width = "64") { b"Win64" } else { b"Windows" };
-    #[cfg(not(windows))]
-    let platform = CStr::from_ptr(HW_UnixPlatform).to_bytes();
+    let platform = CStr::from_ptr(HW_SysPlatform).to_bytes();
     emit(join(buf, &[concat!("Hexenwail ", env!("HW_VERSION"), " (").as_bytes(), platform, b")\n"]));
     emit(concat!("Based on Hexen II ", env!("ENGINE_VERSION"), " and Hammer of Thyrion 1.5.10\n").as_bytes());
     emit(b"=======================================\n");

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Windows system services for hexen2/sys_win.c, hexen2/server/sys_win.c
-// and hexenworld/server/sys_win.c.
+// Windows system services for the client and both dedicated servers.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026  uHexen2 contributors
@@ -13,6 +12,10 @@
 // Host parameters, argv and the hunk are process-lifetime storage; C borrows
 // them. No Rust reference spans a host call. The CRT owns exit and atexit.
 
+#[cfg(feature = "hwsv_target")]
+use crate::sys_start::devlog;
+#[cfg(not(feature = "hwsv_target"))]
+use crate::sys_start::isDedicated;
 use crate::sys_start::{self, Action};
 use crate::zone::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
@@ -36,7 +39,7 @@ const HWSV: bool = cfg!(feature = "hwsv_target");
 const CLIENT: bool = !HWSV && !cfg!(feature = "h2ded_target");
 
 // WIN32_FIND_DATAW, INPUT_RECORD (only the KEY_EVENT view is used) and
-// SYSTEMTIME. sys_win_target.h checks the SDK layouts on the target.
+// SYSTEMTIME. sys_win_target.c checks the SDK layouts on the target.
 #[repr(C)]
 struct FindData {
     attrs: u32,
@@ -82,6 +85,8 @@ use crate::platform_web::Sys_DoubleTime;
 
 extern "system" {
     fn GetCommandLineW() -> *const u16;
+    #[cfg(not(any(feature = "h2ded_target", feature = "hwsv_target")))]
+    fn MessageBoxA(owner: Handle, text: Str, title: Str, flags: u32) -> c_int;
     fn CommandLineToArgvW(line: *const u16, count: *mut c_int) -> *mut *const u16;
     fn LocalFree(block: Handle) -> Handle;
     fn GetLastError() -> u32;
@@ -125,12 +130,9 @@ extern "C" {
     fn COM_CheckParm(arg: Str) -> c_int;
     fn HW_WinPattern(dst: *mut u16, path: *const u16, pattern: Str) -> c_int;
     static mut host_parms: *mut QuakeParmsC;
-    static mut isDedicated: c_int;
-    static mut devlog: c_int;
-    static mut sys_ticrate: crate::cvar::CvarC;
-    fn HW_WinPrintVersion();
-    fn HW_WinHelp() -> *const Str;
-    fn Sys_PrintTerm(text: Str);
+    #[cfg(not(any(feature = "h2ded_target", feature = "hwsv_target")))]
+    static HW_WinErrorTitle: Str;
+    #[cfg(not(feature = "hwsv_target"))]
     fn LOG_Init(p: *mut QuakeParmsC);
     fn CON_Printf(flags: u32, fmt: Str, ...);
     fn COM_ValidateByteorder();
@@ -228,7 +230,7 @@ pub unsafe extern "C" fn Sys_GetUTF8Argv(argv: *mut Buf, max: c_int) -> c_int {
 type Wide = MaybeUninit<[u16; MAX_PATH]>;
 
 #[no_mangle]
-pub unsafe extern "C" fn HW_WinMkdir(path: Str, crash: c_int, error: *mut Str) -> c_int {
+pub unsafe extern "C" fn Sys_mkdir(path: Str, crash: c_int) -> c_int {
     let mut buffer = Wide::uninit();
     let wide = buffer.as_mut_ptr().cast();
     let message = if !widen(path, wide) {
@@ -239,7 +241,7 @@ pub unsafe extern "C" fn HW_WinMkdir(path: Str, crash: c_int, error: *mut Str) -
         c"Unable to create directory "
     };
     if crash != 0 {
-        *error = message.as_ptr();
+        Sys_Error(c"%s%s".as_ptr(), message.as_ptr(), path);
     }
     -1
 }
@@ -432,9 +434,21 @@ unsafe fn write(bytes: &[u8]) {
     WriteFile(OUTPUT, bytes.as_ptr(), bytes.len() as u32, &mut written, null_mut());
 }
 
+unsafe fn dedicated() -> bool {
+    #[cfg(feature = "hwsv_target")]
+    { true }
+    #[cfg(not(feature = "hwsv_target"))]
+    { isDedicated != 0 }
+}
+
+// WriteFile is unbuffered, unlike the Unix stdio terminal.
+#[cfg(not(any(feature = "h2ded_target", feature = "hwsv_target")))]
 #[no_mangle]
-pub unsafe extern "C" fn HW_WinPrintTerm(msg: Str, dedicated: c_int, silent: c_int) {
-    if dedicated != 0 && silent == 0 {
+pub extern "C" fn Sys_FlushTerm() {}
+
+#[no_mangle]
+pub unsafe extern "C" fn Sys_PrintTerm(msg: Str) {
+    if dedicated() && sys_start::sys_nostdout.integer == 0 {
         write(CStr::from_ptr(msg).to_bytes());
     }
 }
@@ -492,23 +506,20 @@ unsafe fn console(enter: bool) -> Result<Str, &'static CStr> {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn HW_WinConsoleInput(error: *mut Str) -> Str {
+pub unsafe extern "C" fn Sys_ConsoleInput() -> Str {
     match console(false) {
         Ok(line) => line,
-        Err(message) => {
-            *error = message.as_ptr();
-            null()
-        }
+        Err(message) => Sys_Error(c"%s".as_ptr(), message.as_ptr()),
     }
 }
 
-// The GUI callback is the client's MessageBox call. Return input errors
-// to the variadic Sys_Error adapter, never through a Rust stack frame.
-#[no_mangle]
-pub unsafe extern "C" fn HW_WinFatal(text: Str, dedicated: c_int, dialog: Option<unsafe extern "C" fn(Str)>) -> Str {
-    if let Some(show) = dialog.filter(|_| dedicated == 0) {
-        show(text);
-        return null();
+pub(crate) unsafe fn fatal(text: Str) {
+    #[cfg(not(any(feature = "h2ded_target", feature = "hwsv_target")))]
+    if !dedicated() {
+        const MB_SETFOREGROUND: u32 = 0x10000;
+        const MB_ICONSTOP: u32 = 0x10;
+        MessageBoxA(null_mut(), text, HW_WinErrorTitle, MB_SETFOREGROUND | MB_ICONSTOP);
+        return;
     }
     write(b"\nFATAL ERROR: ");
     write(CStr::from_ptr(text).to_bytes());
@@ -518,18 +529,16 @@ pub unsafe extern "C" fn HW_WinFatal(text: Str, dedicated: c_int, dialog: Option
         let begin = Sys_DoubleTime();
         loop {
             match console(true) {
-                Err(message) => return message.as_ptr(),
+                Err(message) => Sys_Error(c"%s".as_ptr(), message.as_ptr()),
                 Ok(line) if line.is_null() && Sys_DoubleTime() - begin < 60.0 => {}
                 _ => break,
             }
         }
     }
-    null()
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn HW_WinQuit(dedicated: c_int) {
-    if CLIENT && dedicated != 0 {
+pub(crate) unsafe fn quit() {
+    if CLIENT && dedicated() {
         FreeConsole();
     }
 }
@@ -690,10 +699,6 @@ unsafe extern "C" fn win_sleep(millis: core::ffi::c_ulong) {
     Sleep(millis as u32);
 }
 
-unsafe extern "C" fn ticrate() -> f32 {
-    sys_ticrate.value
-}
-
 // Console servers print before publishing host_parms. A client needs its
 // working directory, full module name and a valid console before printing.
 unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int {
@@ -704,23 +709,12 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
         let n = Sys_GetUTF8Argv(args, MAX_ARGS as c_int);
         ((*p).argc, (*p).argv) = if n > 0 { (n, args) } else { (argc, argv) };
         handles();
-        HW_WinPrintVersion();
+        sys_start::version();
         match sys_start::action((*p).argc, (*p).argv) {
             Action::Run => {}
             Action::Version => return 0,
             Action::Help => {
-                if HWSV {
-                    Sys_PrintTerm(c"See the documentation for details\n".as_ptr());
-                } else {
-                    CON_Printf(TERM, c"Usage: %s [options]\n".as_ptr(), *(*p).argv);
-                    let mut item = HW_WinHelp();
-                    while !(*item).is_null() {
-                        Sys_PrintTerm(*item);
-                        Sys_PrintTerm(c"\n".as_ptr());
-                        item = item.add(1);
-                    }
-                    Sys_PrintTerm(c"\n".as_ptr());
-                }
+                sys_start::help((*p).argv, false);
                 return 0;
             }
         }
@@ -743,15 +737,17 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
             if INPUT == INVALID || OUTPUT == INVALID || INPUT.is_null() || OUTPUT.is_null() {
                 Sys_Error(c"Couldn't retrieve server console handles".as_ptr());
             }
-            isDedicated = 1;
+            #[cfg(not(feature = "hwsv_target"))]
+            { isDedicated = 1; }
         }
-        HW_WinPrintVersion();
+        sys_start::version();
     }
-    if HWSV {
+    #[cfg(feature = "hwsv_target")]
+    {
         devlog = COM_CheckParm(c"-devlog".as_ptr());
-    } else {
-        LOG_Init(p);
     }
+    #[cfg(not(feature = "hwsv_target"))]
+    LOG_Init(p);
     if !CLIENT {
         CON_Printf(TERM, c"basedir is: %s\n".as_ptr(), (*p).basedir);
         CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), (*p).userdir);
@@ -776,7 +772,7 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
         sys_start::hwsv_loop(win_time, NET_CheckReadTimeout, SV_Frame)
     } else {
         Host_Init();
-        sys_start::h2ded_loop(win_time, win_sleep, ticrate, Host_Frame)
+        sys_start::h2ded_loop(win_time, win_sleep, Host_Frame)
     }
 }
 

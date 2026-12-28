@@ -17,7 +17,7 @@ fn transport_clock() {
                     time: 8.0, mtime: 8.0, realtime: 123.456, speed: 0.5, start_time: 0.0,
                     frame: 101, last_frame: 99, start_frame: 100, signon, playback, timedemo: timed,
                 };
-                let seek = unsafe { Demo_Advance(&mut clock, delta, base, paused, dir, slow) };
+                let seek = advance(&mut clock, delta, base, paused, dir, slow);
                 let speed = match (playback, dir, paused) {
                     (0, _, _) => 1.0,
                     (_, 0, 1) => 0.0,
@@ -51,7 +51,7 @@ fn wire_bits_and_short_angles() {
         let len = (seed & 0xffff) as i32;
         let mut buf = [0xa5; 32];
         let start = i % 8 + 1;
-        unsafe { Demo_WriteHeader(buf.as_mut_ptr().add(start), len, &angles) };
+        unsafe { write_header(buf.as_mut_ptr().add(start), len, &angles) };
         assert_eq!(angles.map(f32::to_bits), bits);
         let mut expected = [0xa5; 32];
         for (word, value) in [len as u32, bits[0], bits[1], bits[2]].into_iter().enumerate() {
@@ -65,26 +65,18 @@ fn wire_bits_and_short_angles() {
         for cut in 0..=12 {
             let mut views = [[1.25, 3.5, -7.75], [0.0; 3]];
             let old = views[0];
-            let mut clock: Clock = unsafe { std::mem::zeroed() };
-            let mut net: SizeBufC = unsafe { std::mem::zeroed() };
-            net.cursize = len.to_le();
-            let mut msg = Message { action: Packet::Length, result: 1, word: 0, angle: 0, count: 0 };
-            msg.action = msg.next(&mut clock, &mut net, &mut views, 0, false, 65535);
+            let mut file: quakefs::FSHandleC = unsafe { std::mem::zeroed() };
+            file.length = cut;
+            file.data = buf[start + 4..].as_mut_ptr();
+            unsafe { read_angles(&mut file, &mut views); }
+            assert_eq!(file.pos, cut);
             let mut prior = old[0].to_le_bytes();
             for j in 0..3 {
-                assert!(matches!(msg.action, Packet::Angle));
                 let n = (cut as usize).saturating_sub(j * 4).min(4);
-                let pos = start + 4 + j * 4;
-                let mut word = msg.word.to_ne_bytes();
-                word[..n].copy_from_slice(&buf[pos..pos+n]);
-                msg.word = u32::from_ne_bytes(word);
-                msg.action = msg.next(&mut clock, &mut net, &mut views, 0, false, 65535);
                 prior[..n].copy_from_slice(&bits[j].to_le_bytes()[..n]);
                 assert_eq!(views[0][j].to_le_bytes(), prior);
             }
-            assert!(matches!(msg.action, Packet::Body));
             assert_eq!(views[1], old);
-            assert_eq!(net.cursize, len);
         }
     }
 }
@@ -112,17 +104,15 @@ fn sparse_rewind_index() {
     }
     let stride = 8;
     for half in -10..=2060 {
-        let mut cmd: Command = unsafe { std::mem::zeroed() };
-        cmd.target = f64::from(half) / 2.0;
+        let target = f64::from(half) / 2.0;
         let expected = 1 + ((half / 2).clamp(1, 1025) - 1) as usize / stride * stride;
-        assert!(matches!(history.rewind(&mut cmd), Action::Restore));
-        assert_eq!(cmd.target, (f64::from(half) / 2.0).max(1.0));
-        assert_eq!(cmd.offset as usize, expected * 31);
-        assert_eq!(unsafe { slice::from_raw_parts(cmd.raw, cmd.raw_size) }, &image(expected)[..24 + expected % 47]);
+        let key = history.rewind(target).unwrap().unwrap();
+        assert_eq!(key.target, target.max(1.0));
+        assert_eq!(key.offset as usize, expected * 31);
+        assert_eq!(key.raw, &image(expected)[..24 + expected % 47]);
     }
     history.clear();
-    let mut cmd = unsafe { std::mem::zeroed() };
-    assert!(matches!(history.rewind(&mut cmd), Action::Done));
+    assert!(history.rewind(0.0).unwrap().is_none());
     assert_eq!(history.interval, 1.0);
     unsafe { free(history.scratch.data.cast()) };
 }

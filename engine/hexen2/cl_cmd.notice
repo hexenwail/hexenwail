@@ -1,6 +1,7 @@
-/* sys_win.c -- Windows system interface code
+/*
+ * cl_cmd.c -- client command forwarding to server
+ *
  * Copyright (C) 1996-1997  Id Software, Inc.
- * Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,18 +18,3 @@
  * with this program; if not, write to the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
-
-#include "quakedef.h"
-
-int		devlog;	/* log the Con_DPrintf and Sys_DPrintf content when !developer.integer */
-
-void HW_WinPrintVersion (void)
-{
-	Sys_Printf ("HexenWorld server %4.2f (%s)\n", ENGINE_VERSION, PLATFORM_STRING);
-	Sys_Printf ("Hammer of Thyrion, release %s (%s)\n", HOT_VERSION_STR, HOT_VERSION_REL_DATE);
-}
-
-#define WIN_WORLD_SERVER
-#define WIN_DEDICATED true
-#define WIN_DIALOG NULL
-#include "../../rust/sys_win_target.h"

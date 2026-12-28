@@ -22,4 +22,4 @@ strlcpy = []
 strlcat = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cvar", "cmd", "zone", "crc", "sys_win", "sys_unix", "h2ded_target", "hwsv_target"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cvar", "cmd", "zone", "crc", "sys_win", "sys_unix", "h2ded_target", "hwsv_target", "engine_storage", "net_loop_h2", "platform_web_soft", "sv_main_hw", "sv_main_init", "sys_unix_server"))'] }

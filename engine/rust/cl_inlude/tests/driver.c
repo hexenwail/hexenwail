@@ -6,10 +6,31 @@
 #include <assert.h>
 #include <setjmp.h>
 
+client_state_t cl;
 cvar_t oem;
 double realtime;
 static int loads;
 static jmp_buf abort_frame;
+static char message[128];
+const struct {
+	const int *oem;
+	const double *time, *realtime;
+	int *intermission, *completed, *index, *flags;
+	const char **picture;
+	int *lasting, *next;
+} Intermission_Fields = {
+	&oem.integer, &cl.time, &realtime, &cl.intermission, &cl.completed_time,
+	&cl.message_index, &cl.intermission_flags, &cl.intermission_pic,
+	&cl.lasting_time, &cl.intermission_next
+};
+extern int CL_TrySetupIntermission(int num);
+void CL_SetupIntermission(int num)
+{
+	if (CL_TrySetupIntermission(num)) {
+		assert(*message);
+		longjmp(abort_frame, 1);
+	}
+}
 
 static void screen(int number, int start, int message, int flags, const char *pic, int next)
 {
@@ -26,16 +47,19 @@ void Host_LoadStrings(void)
 	loads++;
 }
 
-void Host_Error(const char *format, ...)
+char *va(const char *format, ...)
 {
-	char message[128];
 	va_list args;
 	va_start(args, format);
 	vsnprintf(message, sizeof(message), format, args);
 	va_end(args);
-	assert(!strcmp(message, "CL_SetupIntermission: Bad intermission number 255"));
+	return message;
+}
+
+void Host_RecordError(const char *text)
+{
+	assert(!strcmp(text, "CL_SetupIntermission: Bad intermission number 255"));
 	screen(255, -4, Q_MAXINT, 0, NULL, 0);
-	longjmp(abort_frame, 1);
 }
 
 int main(void)

@@ -218,6 +218,42 @@ static void joystick_inputs (void)
 	CL_BaseMove (&keyboard);
 	assert(keyboard.forwardmove == 200 && cl.analogmove.forwardmove == 100);
 	assert(cl.viewangles[YAW] == 0);
+	cl.pendingcmd.forwardmove = 4;
+	cl.pendingcmd.sidemove = -3;
+	cl.pendingcmd.upmove = 7;
+	cl.analogmove.upmove = -2;
+	CL_BuildMove (&keyboard);
+	assert(keyboard.forwardmove == 304 && keyboard.sidemove == -3 && keyboard.upmove == 5);
+	CL_BuildMove (&keyboard);
+	assert(keyboard.forwardmove == 300 && keyboard.sidemove == 0 && keyboard.upmove == -2);
+	cl.analogmove.upmove = 0;
+	realtime = 1;
+	cl.viewangles[YAW] = 35;
+	CL_LatchFixAngle ();
+	cl.viewangles[YAW] = 11;
+	CL_RestoreFixAngle (0);
+	assert(cl.viewangles[YAW] == 11);
+	realtime += 0.0625;
+	CL_RestoreFixAngle (0.125);
+	assert(cl.viewangles[YAW] == 35);
+	cl.viewangles[YAW] = 0;
+	realtime += 0.0625;
+	CL_RestoreFixAngle (0.125);
+	assert(cl.viewangles[YAW] == 0);
+	cl.v.hasted = 1.5f;
+	cl_movespeedkey.value = 2;
+	in_speed.state = 1;
+	CL_BaseMove (&keyboard);
+	assert(keyboard.forwardmove == 300); /* haste replaces run */
+	cl.v.hasted = 0.5f;
+	CL_BaseMove (&keyboard);
+	assert(keyboard.forwardmove == 200); /* slow stacks with run */
+	cl.v.hasted = 0;
+	in_speed.state = 0;
+	cl.v.cameramode = 1;
+	CL_BaseMove (&keyboard);
+	assert(!keyboard.forwardmove && !keyboard.sidemove && !keyboard.upmove);
+	cl.v.cameramode = 0;
 	in_strafe.state = freelook.integer = 1;
 	raw_samples[0] = 16384;
 	move ();
@@ -279,7 +315,7 @@ int main (int argc, char **argv)
 """
         with tempfile.TemporaryDirectory() as td:
             try:
-                exe = compile_input(td, harness)
+                exe = compile_input(td, harness, motion=True)
             except subprocess.CalledProcessError as e:
                 errors.append(f"SCR_ZoomFovScale harness did not compile: {e}")
             else:

@@ -5,12 +5,15 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // A demo wraps packets, not service commands: all H2 dialects go to the
-// ordinary parser, including during a silent seek. C still handles I/O,
-// the renderer-dependent map snapshot, allocation and escaping calls. Each
-// operation has its own stack-local continuation. In particular, disconnect,
-// map and message parsing can re-enter the demo API or leave by longjmp;
+// ordinary parser, including during a silent seek. Disconnect, map and message parsing may
+// re-enter the demo API or abort the host. Run them under checked calls;
 // never borrow a client field, command token or key across those calls.
 
+use crate::cmd::{cmd_source, execute_string, Cbuf_InsertText, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
+use crate::fs_bases::MAKEPATH_USERDIR;
+use crate::quakefs::{FS_fclose, FS_fgetc, FS_fread, FS_fseek, FS_ftell, FS_MakePath_BUF, FS_OpenFileHandle, GAME_PORTALS};
+use crate::quakestore::{Path, PATH_MAX};
+use crate::vm_callback::invoke;
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 use core::mem::MaybeUninit;
@@ -21,7 +24,7 @@ const CONNECTED: c_int = 2;
 const DISCONNECTED: c_int = 1;
 const SVC_NOP: u8 = 1;
 
-use crate::client_static::cls;
+use crate::client_static::{cls, COMMAND_SIZE, DEMO_LABEL_SIZE, DEMO_STEM_SIZE};
 
 #[no_mangle]
 pub static mut intro_playing: c_int = 0;
@@ -30,10 +33,25 @@ extern "C" {
     static mut snd_mute_starts: c_int;
     static mut host_framecount: c_int;
     static mut realtime: f64;
+    fn fwrite(data: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
+    fn fflush(file: *mut c_void) -> c_int;
+    fn fclose(file: *mut c_void) -> c_int;
+    fn fprintf(file: *mut c_void, fmt: *const c_char, ...) -> c_int;
+    fn Sys_Error(fmt: *const c_char, ...) -> !;
+    static mut net_message: SizeBufC;
+    static mut host_frametime: f64;
+    fn Key_GetDest() -> c_int;
+    fn Key_IsDown(key: c_int) -> c_int;
+    fn NET_GetMessage(socket: *mut c_void) -> c_int;
+    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
+    static CL_TEnts_Regions: [Region; 3];
+    static CL_Effects_Regions: [Region; 4];
+    static CL_Muzzle_Regions: [Region; 2];
+    static V_Regions: [Region; 5];
+    fn CL_Muzzle_AfterRestore();
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn Demo_Clock(time: f64, mtime: f64) -> Clock {
+unsafe fn clock(time: f64, mtime: f64) -> Clock {
     Clock {
         time, mtime, realtime, speed: cls.demospeed, start_time: cls.td_starttime,
         frame: host_framecount, last_frame: cls.td_lastframe, start_frame: cls.td_startframe,
@@ -45,8 +63,7 @@ pub unsafe extern "C" fn Demo_Clock(time: f64, mtime: f64) -> Clock {
 // -------------------------------------------------------------------------
 // Clocks and packet transport. No parser or protocol-specific state here.
 
-#[repr(C)]
-pub struct Clock {
+struct Clock {
     time: f64,
     mtime: f64,
     realtime: f64,
@@ -83,16 +100,14 @@ impl Clock {
 
 /// Always return the target time, but don't advance past the backstop on a
 /// rewind: the seek continuation will publish the actual time after restore.
-#[no_mangle]
-pub unsafe extern "C" fn Demo_Advance(
-    clock: *mut Clock,
+fn advance(
+    c: &mut Clock,
     delta: f64,
     base: f32,
     paused: c_int,
     direction: c_int,
     slow: c_int,
 ) -> c_int {
-    let c = &mut *clock;
     if c.playback == 0 {
         c.time += delta;
         return 0;
@@ -112,91 +127,117 @@ pub unsafe extern "C" fn Demo_Advance(
     (c.speed < 0.0 && c.signon == SIGNONS && c.timedemo == 0) as c_int
 }
 
-#[repr(i32)]
-#[derive(Clone, Copy)]
-pub enum Packet {
-    Poll, Read, Net, KeepAlive, Length, Angle, Body, Write, End, Eof, TooBig, Done,
+// Keep the rewind target separate: the client time is committed by the
+// seek continuation after it restores a keyframe.
+pub(crate) unsafe fn advance_time() -> DemoResult<()> {
+    let mut clock = clock(*Demo_Fields.time, *Demo_Fields.mtime);
+    *Demo_Fields.oldtime = *Demo_Fields.time;
+    let (direction, slow) = if cls.demoplayback != 0 && Key_GetDest() == 0 {
+        (Key_IsDown(131) - Key_IsDown(130), (Key_IsDown(134) != 0 || Key_IsDown(133) != 0) as c_int)
+    } else {
+        (0, 0)
+    };
+    let rewind = advance(&mut clock, host_frametime, cls.basedemospeed, cls.demopaused, direction, slow);
+    cls.demospeed = clock.speed;
+    if rewind != 0 { return seek(clock.time, true); }
+    *Demo_Fields.time = clock.time;
+    Ok(())
 }
 
-#[repr(C)]
-pub struct Message {
-    action: Packet,
-    result: c_int,
-    word: u32,
-    angle: c_int,
-    count: c_int,
+// A short item only overwrites bytes actually read. Seed the first word
+// from the old view and carry the previous word through subsequent reads.
+unsafe fn read_angles(file: *mut crate::quakefs::FSHandleC, views: &mut [[f32; 3]; 2]) {
+    views[1] = views[0];
+    let mut word = views[0][0].to_bits().to_le();
+    for angle in &mut views[0] {
+        FS_fread((&raw mut word).cast(), 4, 1, file);
+        *angle = f32::from_bits(u32::from_le(word));
+    }
 }
 
 // The diagnostic count spans playbacks, as in CL_ReadDemoMessage.
 static mut MESSAGES: c_int = 0;
 
-impl Message {
-    fn next(&mut self, clock: &mut Clock, net: &mut SizeBufC, views: &mut [[f32; 3]; 2],
-            first: u8, recording: bool, limit: c_int) -> Packet {
-        use Packet::*;
-        match self.action {
-            Poll if clock.playback == 0 => Net,
-            Poll if !clock.due() => Done,
-            Poll | Read => Length,
-            Net if self.result != 1 && self.result != 2 => Done,
-            Net if net.cursize == 1 && first == SVC_NOP => KeepAlive,
-            KeepAlive => Net,
-            Net if recording => Write,
-            Net | Write => Done,
-            Length if self.result != 1 => Eof,
-            Length => {
-                views[1] = views[0];
-                // C used one word for all three angle reads. Keep the prior
-                // bytes on short reads; seed the otherwise indeterminate first
-                // word from the old view rather than reading uninitialized data.
-                self.word = views[0][0].to_bits().to_le();
-                Angle
+unsafe fn receive(force: bool) -> DemoResult<c_int> {
+    if !force && cls.demoplayback == 0 {
+        loop {
+            let result = NET_GetMessage(cls.netcon);
+            if result != 1 && result != 2 { return Ok(result); }
+            if net_message.cursize == 1 && *net_message.data == SVC_NOP {
+                CON_Printf(0, c"<-- server to client keepalive\n".as_ptr());
+                continue;
             }
-            Angle => {
-                views[0][self.angle as usize] = f32::from_bits(u32::from_le(self.word));
-                self.angle += 1;
-                if self.angle != 3 {
-                    return Angle;
-                }
-                net.cursize = c_int::from_le(net.cursize);
-                // Don't convert a negative signed length to a huge size_t.
-                if !(0..=limit).contains(&net.cursize) { TooBig } else { Body }
-            }
-            Body if self.result != 1 => End,
-            Body | End | Eof | TooBig | Done => Done,
+            if cls.demorecording != 0 { write_packet(); }
+            return Ok(result);
         }
     }
+    let mut clock = clock(*Demo_Fields.time, *Demo_Fields.mtime);
+    if !force && !clock.due() { return Ok(0); }
+    cls.td_lastframe = clock.last_frame;
+    cls.td_starttime = clock.start_time;
+    let file = &raw mut cls.demofh;
+    if FS_fread((&raw mut net_message.cursize).cast(), 4, 1, file) != 1 {
+        CON_Printf(2, c"CL_GetDemoMessage: EOF reached after %d messages\n".as_ptr(), MESSAGES);
+        stop_playback()?;
+        return Ok(0);
+    }
+    read_angles(file, &mut *Demo_Fields.views);
+    net_message.cursize = c_int::from_le(net_message.cursize);
+    let limit = 32768; // MAX_MSGLEN, checked by the target layout
+    let length = net_message.cursize;
+    if !(0..=limit).contains(&length) { return Err(Failure::BadLength); }
+    if FS_fread(net_message.data.cast(), length as usize, 1, file) != 1 {
+        stop_playback()?;
+        return Ok(0);
+    }
+    MESSAGES = MESSAGES.wrapping_add(1);
+    Ok(1)
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn Demo_Message(
-    m: *mut Message, clock: *mut Clock, net: *mut SizeBufC, views: *mut [[f32; 3]; 2],
-    recording: c_int, limit: c_int,
-) -> Packet {
-    let m = &mut *m;
-    let net = &mut *net;
-    let first = if matches!(m.action, Packet::Net) && matches!(m.result, 1 | 2) && net.cursize == 1 {
-        *net.data
-    } else {
-        0
-    };
-    if matches!(m.action, Packet::Body) && m.result == 1 {
-        MESSAGES = MESSAGES.wrapping_add(1);
+// Drain before testing the provisional connection deadline. A signon may
+// already be waiting after a slow map load; a keepalive is not a signon.
+pub(crate) unsafe fn drain() -> DemoResult<c_int> {
+    advance_time()?;
+    loop {
+        match receive(false)? {
+            result @ (-1 | 0) => return Ok(result),
+            _ => (),
+        }
+        // Serverinfo may clear cl. Publish the arrival time after parsing,
+        // not the later time at which the renderer finished loading.
+        let received = realtime;
+        invoke(CL_ParseServerMessage)?;
+        *Demo_Fields.last_received = received as f32;
+        CL_DemoKeyframe();
+        #[cfg(feature = "cl_entities_hw")]
+        if cls.signon > 0 {
+            extern "C" { static mut cl_auto_h2_pending: c_int; }
+            cl_auto_h2_pending = 0;
+        }
+        if cls.state != CONNECTED { return Ok(0); }
     }
-    m.action = m.next(&mut *clock, net, &mut *views, first, recording != 0, limit);
-    if matches!(m.action, Packet::Eof) {
-        m.count = MESSAGES;
-    }
-    m.action
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn Demo_WriteHeader(out: *mut u8, len: c_int, angles: *const [f32; 3]) {
+unsafe fn write_header(out: *mut u8, len: c_int, angles: *const [f32; 3]) {
     let words = out.cast::<[u8; 4]>();
     words.write(len.to_le_bytes());
     for (i, angle) in (*angles).iter().enumerate() {
         words.add(i + 1).write(angle.to_le_bytes());
     }
+}
+
+unsafe fn write_packet() {
+    let net = &raw const net_message;
+    let mut header = MaybeUninit::<[u8; 16]>::uninit();
+    write_header(header.as_mut_ptr().cast(), (*net).cursize, Demo_Fields.angles);
+    fwrite(header.as_ptr().cast(), 16, 1, cls.demofile);
+    fwrite((*net).data.cast(), (*net).cursize as usize, 1, cls.demofile);
+    fflush(cls.demofile);
+}
+
+unsafe fn close_playback() {
+    FS_fclose(&raw mut cls.demofh);
+    cls.demofh = core::mem::zeroed();
 }
 
 // -------------------------------------------------------------------------
@@ -206,26 +247,36 @@ pub unsafe extern "C" fn Demo_WriteHeader(out: *mut u8, len: c_int, angles: *con
 // Keys and the reusable decode workspace are private to the main thread.
 
 #[derive(Clone, Copy)]
-#[repr(C)]
-pub struct Buffer {
+struct Buffer {
     data: *mut u8,
     size: usize,
     cap: usize,
 }
 
 extern "C" {
-    // Non-throwing allocator boundary; failure is reported after returning to C.
-    fn Demo_Reserve(buf: *mut Buffer, need: usize) -> c_int;
+    fn realloc(data: *mut c_void, size: usize) -> *mut c_void;
     fn free(data: *mut c_void);
 }
 
 impl Buffer {
     const EMPTY: Self = Self { data: ptr::null_mut(), size: 0, cap: 0 };
 
+    // All three buffers (snapshot, compressed key, decode scratch) grow
+    // geometrically. On failure the original allocation is still owned.
+    fn reserve(&mut self, need: usize) -> Result<(), usize> {
+        if need <= self.cap { return Ok(()); }
+        let cap = need.max(65536).checked_next_power_of_two().ok_or(need)?;
+        let data = unsafe { realloc(self.data.cast(), cap) };
+        if data.is_null() { return Err(cap); }
+        self.data = data.cast();
+        self.cap = cap;
+        Ok(())
+    }
+
     fn append(&mut self, zeros: usize, literal: &[u8]) -> bool {
-        let end = self.size + 8 + literal.len();
+        let end = self.size.saturating_add(8).saturating_add(literal.len());
         unsafe {
-            if end > self.cap && Demo_Reserve(self, end) == 0 {
+            if self.reserve(end).is_err() {
                 return false;
             }
             let out = self.data.add(self.size);
@@ -330,33 +381,28 @@ impl History {
         self.count += 1;
     }
 
-    fn rewind(&mut self, cmd: &mut Command) -> Action {
+    fn rewind(&mut self, mut target: f64) -> DemoResult<Option<Restore<'_>>> {
         let keys = &self.keys[..self.count];
-        let Some(first) = keys.first() else { return Action::Done };
-        let key = keys.iter().rev().find(|k| k.time <= cmd.target).unwrap_or(first);
-        if cmd.target < first.time {
-            cmd.target = first.time;
-        }
-        cmd.backward = 1;
-        cmd.offset = key.offset;
-        cmd.raw_size = key.raw_size;
-        let decoded = unsafe {
-            if self.scratch.cap < key.raw_size && Demo_Reserve(&mut self.scratch, key.raw_size) == 0 {
-                return Action::NoMemory;
-            }
-            cmd.raw = self.scratch.data;
-            decode(slice::from_raw_parts(key.packed.data, key.packed.size),
-                   slice::from_raw_parts_mut(self.scratch.data.cast(), key.raw_size))
-        };
-        match decoded {
-            None => Action::Corrupt,
-            Some(n) if n != key.raw_size => {
-                cmd.used = n;
-                Action::ShortDecode
-            }
-            Some(_) => Action::Restore,
+        let Some(first) = keys.first() else { return Ok(None) };
+        let key = keys.iter().rev().find(|k| k.time <= target).unwrap_or(first);
+        if target < first.time { target = first.time; }
+        self.scratch.reserve(key.raw_size).map_err(|_| Failure::NoMemory)?;
+        unsafe {
+            let packed = slice::from_raw_parts(key.packed.data, key.packed.size);
+            let raw = slice::from_raw_parts_mut(self.scratch.data.cast(), key.raw_size);
+            let used = decode(packed, raw).ok_or(Failure::Corrupt)?;
+            if used != key.raw_size { return Err(Failure::ShortDecode(used, key.raw_size)); }
+            // Only publish the initialized prefix, borrowed until restoration.
+            let raw = slice::from_raw_parts(self.scratch.data, used);
+            Ok(Some(Restore { target, offset: key.offset, raw }))
         }
     }
+}
+
+struct Restore<'a> {
+    target: f64,
+    offset: c_long,
+    raw: &'a [u8],
 }
 
 #[no_mangle]
@@ -364,299 +410,346 @@ pub unsafe extern "C" fn CL_DemoKeys_Clear() {
     (*(&raw mut HISTORY)).clear();
 }
 
-/// Null input asks whether to serialize at all (before touching cl.frames).
 #[no_mangle]
-pub unsafe extern "C" fn Demo_Keyframe(
-    clock: *const Clock, seeking: c_int, raw: *const Buffer, offset: c_long,
-) -> c_int {
+pub unsafe extern "C" fn CL_DemoKeyframe() {
     let h = &mut *(&raw mut HISTORY);
-    let c = &*clock;
-    if raw.is_null() {
-        if c.playback == 0 || c.timedemo != 0 || c.signon != SIGNONS || (c.speed <= 0.0 && seeking == 0)
-            || (h.count != 0 && c.mtime < h.keys[h.count - 1].time + h.interval)
-        {
-            return 0;
-        }
-        return 1;
+    let mtime = *Demo_Fields.mtime;
+    if cls.demoplayback == 0 || cls.timedemo != 0 || cls.signon != SIGNONS
+        || (cls.demospeed <= 0.0 && cls.demoseeking == 0)
+        || (h.count != 0 && mtime < h.keys[h.count - 1].time + h.interval)
+    {
+        return;
     }
-    let raw = &*raw;
+    // Capture and restore never overlap. Reuse the decoder allocation
+    // instead of allocating and freeing an entire world image per key.
+    h.scratch.size = 0;
+    Snapshot::Save(&mut h.scratch).visit();
+    let raw_size = h.scratch.size;
     let mut packed = Buffer::EMPTY;
-    if !packed.encode(slice::from_raw_parts(raw.data, raw.size)) {
+    if !packed.encode(slice::from_raw_parts(h.scratch.data, raw_size)) {
         free(packed.data.cast());
-        return 0;
+        Sys_Error(c"DemoKey_Encode: out of memory".as_ptr());
     }
-    h.push(Key { time: c.mtime, offset, packed, raw_size: raw.size });
-    1
+    h.push(Key { time: mtime, offset: FS_ftell(&raw mut cls.demofh), packed, raw_size });
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn DemoState_Get(cur: *mut *const u8, dst: *mut u8, len: usize) {
+unsafe fn put(buf: &mut Buffer, src: *const u8, len: usize) {
+    if len == 0 { return; }
+    let end = buf.size.saturating_add(len);
+    if let Err(cap) = buf.reserve(end) {
+        Sys_Error(c"DemoState_Put: out of memory (%lu bytes)".as_ptr(), cap as core::ffi::c_ulong);
+    }
+    ptr::copy_nonoverlapping(src, buf.data.add(buf.size), len);
+    buf.size = end;
+}
+
+unsafe fn get(cur: &mut *const u8, dst: *mut u8, len: usize) {
     ptr::copy_nonoverlapping(*cur, dst, len);
     *cur = (*cur).add(len);
 }
 
 // -------------------------------------------------------------------------
-// Commands and silent replay. State is gathered anew on each resume, so map,
-// disconnect, intro menu callbacks and parsing can replace it underneath us.
-
-struct State {
-    clock: Clock,
-    oldtime: f64,
-    base: f32,
-    paused: c_int,
-    recording: c_int,
-    seeking: c_int,
-    mute: c_int,
-    connection: c_int,
-    intro: c_int,
-    track: c_int,
-    number: c_int,
-}
-
-#[repr(i32)]
-#[derive(Clone, Copy, PartialEq)]
-pub enum Action {
-    Stop, Record, Play, Timed, StopPlayback, Seek, Rewind,
-    StopRecording, DisconnectPacket, CloseRecording, RecordArgs, RecordPath,
-    Map, Create, WriteTrack, PlayArgs, Disconnect, Open, ReadTrack, BadTrack,
-    Label, LongPath, StartHook, Game, StartedTimed, Stopping, Menu, LeaveGame,
-    Close, EndHook, Finish, Report, SeekArgs, ShowTime, Restore, Read, Parse,
-    Capture, Particles, Print, NoMemory, Corrupt, ShortDecode, Done,
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Region {
+    data: *mut u8,
+    size: usize,
 }
 
 #[repr(C)]
-pub struct Command {
-    action: Action,
-    local: c_int,
-    result: c_int,
-    argc: c_int,
-    track: c_int,
-    timed: c_int,
-    backward: c_int,
-    portals: c_int,
-    sign: c_int,
-    digits: c_int,
-    frames: c_int,
-    elapsed: f32,
-    fps: f32,
-    target: f64,
-    offset: c_long,
-    raw: *const u8,
-    raw_size: usize,
-    used: usize,
-    arg: *const c_char,
-    text: *const c_char,
-    name: *mut u8,
-    capacity: usize,
-    label: *mut u8,
-    label_size: usize,
-    stem: *mut u8,
-    stem_size: usize,
+struct DeltaFrame {
+    count: *mut c_int,
+    states: *mut u8,
 }
 
-impl Command {
-    fn print(&mut self, s: &'static CStr) -> Action {
-        self.text = s.as_ptr();
-        Action::Print
-    }
+enum Snapshot<'a> {
+    Save(&'a mut Buffer),
+    Restore(&'a mut *const u8),
+}
 
-    fn replay(&self, s: &mut State) -> Action {
-        if s.clock.time > s.clock.mtime && s.clock.playback != 0 && s.connection == CONNECTED {
-            return Action::Read;
-        }
-        s.mute -= 1;
-        s.seeking = 0;
-        if self.backward != 0 || s.clock.playback != 0 {
-            s.clock.time = self.target;
-            s.oldtime = self.target;
-            Action::Particles
-        } else {
-            Action::Done
+impl Snapshot<'_> {
+    unsafe fn transfer(&mut self, region: Region) {
+        match self {
+            Self::Save(buf) => put(buf, region.data, region.size),
+            Self::Restore(cursor) => get(cursor, region.data, region.size),
         }
     }
 
-    fn begin_replay(&self, s: &mut State) -> Action {
-        s.seeking = 1;
-        s.mute += 1;
-        s.clock.time = self.target;
-        self.replay(s)
-    }
-
-    fn read_track(&mut self, s: &mut State) -> Action {
-        // fscanf("%i\n") consumes whitespace from the packet length. Only
-        // accept the legacy optional minus, decimal digits and a single LF.
-        match self.result {
-            45 if self.sign == 0 => self.sign = -1,
-            48..=57 => {
-                if self.sign == 0 { self.sign = 1; }
-                s.track = s.track.wrapping_mul(10).wrapping_add(self.result - 48);
-                self.digits = 1;
-            }
-            ch => {
-                if self.sign < 0 { s.track = s.track.wrapping_neg(); }
-                if self.digits == 0 || ch != 10 {
-                    s.number = -1;
-                    return Action::BadTrack;
-                }
-                s.clock.playback = 1;
-                s.connection = CONNECTED;
-                s.paused = 0;
-                s.clock.speed = 1.0;
-                if s.base == 0.0 { s.base = 1.0; }
-                return Action::Label;
+    // Never store the unused tails of the three delta bases. On restore
+    // each count and the scoreboard pointer must be read from the restored
+    // client, not from the level state being replaced.
+    unsafe fn visit(mut self) {
+        let f = &Demo_Fields;
+        self.transfer(f.prefix);
+        for frame in &f.frames {
+            self.transfer(Region { data: frame.count.cast(), size: core::mem::size_of::<c_int>() });
+            self.transfer(Region { data: frame.states, size: *frame.count as usize * f.state_size });
+        }
+        self.transfer(f.tail);
+        if !(*f.scores).is_null() && *f.maxclients > 0 {
+            self.transfer(Region { data: *f.scores, size: *f.maxclients as usize * f.score_size });
+        }
+        self.transfer(Region { data: f.entities, size: *f.num_entities as usize * f.entity_size });
+        self.transfer(f.styles);
+        self.transfer(f.lights);
+        for regions in [&CL_TEnts_Regions[..], &CL_Effects_Regions, &CL_Muzzle_Regions, &V_Regions] {
+            for &region in regions {
+                self.transfer(region);
             }
         }
-        Action::ReadTrack
-    }
-
-    fn next(&mut self, s: &mut State, history: &mut History) -> Action {
-        use Action::*;
-        match self.action {
-            Stop | Record | Play | Timed if self.local == 0 => Done,
-            Stop if s.recording == 0 => self.print(c"Not recording a demo.\n"),
-            Stop => {
-                s.intro = 0;
-                DisconnectPacket
-            }
-            DisconnectPacket => CloseRecording,
-            CloseRecording => {
-                s.recording = 0;
-                self.print(c"Completed demo\n")
-            }
-            Record if s.recording != 0 => StopRecording,
-            Record | StopRecording => RecordArgs,
-            RecordArgs => {
-                if !(2..=4).contains(&self.argc) {
-                    return self.print(c"record <demoname> [<map> [cd track]]\n");
-                }
-                let name = unsafe { CStr::from_ptr(self.arg).to_bytes() };
-                if name.starts_with(b".") || name.windows(2).any(|pair| pair == b"..") {
-                    return self.print(c"Invalid demo name.\n");
-                }
-                if self.argc == 2 && s.connection == CONNECTED {
-                    return self.print(c"Can not record - already connected to server\nClient demo recording must be started before connecting\n");
-                }
-                if self.argc != 4 { self.track = -1; }
-                RecordPath
-            }
-            RecordPath if self.argc > 2 => Map,
-            Map if s.connection != CONNECTED => Done,
-            Map | RecordPath => Create,
-            Create if self.result == 0 => Done,
-            Create => {
-                s.track = self.track;
-                WriteTrack
-            }
-            WriteTrack => {
-                s.recording = 1;
-                Done
-            }
-            Timed | Play => {
-                self.timed = (self.action == Timed) as c_int;
-                PlayArgs
-            }
-            PlayArgs => {
-                if self.argc != 2 {
-                    return self.print(if self.timed != 0 { c"timedemo <demoname> : gets demo speeds\n" }
-                                      else { c"playdemo <demoname> : plays a demo\n" });
-                }
-                let name = unsafe { CStr::from_ptr(self.arg).to_bytes() };
-                let extension = if name.ends_with(b".dem") { 0 } else { 4 };
-                if name.iter().any(|b| matches!(*b, b'"' | b'\r' | b'\n')) || name.len() + extension >= self.capacity {
-                    // A failed validation has not disconnected an existing demo.
-                    return self.print(c"Invalid or overlong demo name\n");
-                }
-                unsafe { copy_name(self.name, name) };
-                Disconnect
-            }
-            Disconnect => {
-                let name = unsafe { CStr::from_ptr(self.name.cast()).to_bytes() };
-                s.intro = (self.portals != 0 && name.eq_ignore_ascii_case(b"t9")) as c_int;
-                Open
-            }
-            Open if self.result == 0 => {
-                s.number = -1;
-                Done
-            }
-            Open => {
-                s.track = 0;
-                ReadTrack
-            }
-            ReadTrack => self.read_track(s),
-            Label => unsafe {
-                let label = CStr::from_ptr(self.arg).to_bytes();
-                if label.len() >= self.label_size {
-                    let n = self.label_size - 4;
-                    ptr::copy_nonoverlapping(label.as_ptr(), self.label, n);
-                    copy_name(self.label.add(n), b"...");
-                } else {
-                    copy_name(self.label, label);
-                }
-                let path = CStr::from_ptr(self.name.cast()).to_bytes();
-                if path.len() >= self.stem_size {
-                    *self.stem = 0;
-                    LongPath
-                } else {
-                    copy_name(self.stem, path);
-                    if path.is_empty() { Game } else { StartHook }
-                }
-            },
-            LongPath | StartHook => Game,
-            Game | Print if self.argc == 2 && self.timed != 0 && s.clock.playback != 0 => {
-                s.clock.timedemo = 1;
-                s.clock.start_frame = s.clock.frame;
-                s.clock.last_frame = -1;
-                StartedTimed
-            }
-            StopPlayback if s.clock.playback == 0 => Done,
-            StopPlayback => Stopping,
-            Stopping if s.intro != 0 => Menu,
-            Stopping => LeaveGame,
-            Menu | LeaveGame => {
-                s.intro = 0;
-                Close
-            }
-            Close => {
-                s.clock.playback = 0;
-                s.connection = DISCONNECTED;
-                s.clock.signon = 0;
-                s.paused = 0;
-                s.clock.speed = 1.0;
-                history.clear();
-                if unsafe { *self.stem } != 0 { return EndHook; }
-                self.finish(s)
-            }
-            EndHook => self.finish(s),
-            Finish => {
-                s.clock.timedemo = 0;
-                self.frames = s.clock.frame.wrapping_sub(s.clock.start_frame).wrapping_sub(1);
-                self.elapsed = (s.clock.realtime - f64::from(s.clock.start_time)) as f32;
-                if self.elapsed == 0.0 { self.elapsed = 1.0; }
-                self.fps = self.frames as f32 / self.elapsed;
-                Report
-            }
-            Seek if s.clock.playback == 0 || s.clock.signon != SIGNONS || s.clock.timedemo != 0 =>
-                self.print(c"demoseek: not playing a demo\n"),
-            Seek => SeekArgs,
-            SeekArgs if self.argc != 2 => ShowTime,
-            SeekArgs if self.target < s.clock.time => history.rewind(self),
-            Rewind => history.rewind(self),
-            SeekArgs | Restore => self.begin_replay(s),
-            Read if self.result != 0 => Parse,
-            Parse if self.backward == 0 => Capture,
-            Read | Parse | Capture => self.replay(s),
-            BadTrack | Game | StartedTimed | Report | ShowTime | Particles | Print |
-            NoMemory | Corrupt | ShortDecode | Done => Done,
+        if matches!(self, Self::Restore(_)) {
+            CL_Muzzle_AfterRestore();
         }
     }
+}
 
-    fn finish(&self, s: &State) -> Action {
-        unsafe {
-            *self.stem = 0;
-            *self.label = 0;
-        }
-        if s.clock.timedemo != 0 { Action::Finish } else { Action::Done }
+// Only client_state_t depends on the renderer. Pointers refer to fields of
+// the permanent cl object, not to allocations replaced by a map change.
+#[repr(C)]
+struct Fields {
+    time: *mut f64,
+    oldtime: *mut f64,
+    mtime: *const f64,
+    angles: *const [f32; 3],
+    views: *mut [[f32; 3]; 2],
+    prefix: Region,
+    tail: Region,
+    styles: Region,
+    lights: Region,
+    frames: [DeltaFrame; 3],
+    state_size: usize,
+    scores: *const *mut u8,
+    maxclients: *const c_int,
+    score_size: usize,
+    entities: *mut u8,
+    num_entities: *const c_int,
+    entity_size: usize,
+    last_received: *mut f32,
+}
+
+// Derive the live snapshot from the same storage used by the parser and
+// renderer. The isolated replay instead supplies the target C layout.
+#[cfg(feature = "engine_storage")]
+const Demo_Fields: Fields = unsafe {
+    use crate::cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, ClientState, RenderEntity};
+    use crate::cl_parse_h2::{Frame, Score, State};
+    use core::mem::{offset_of, size_of};
+    const PREFIX: usize = offset_of!(ClientState, frames);
+    const TAIL: usize = PREFIX + size_of::<[Frame; 3]>();
+    const fn region<T>(data: *mut T) -> Region {
+        Region { data: data.cast(), size: size_of::<T>() }
     }
+    const unsafe fn delta(i: usize) -> DeltaFrame {
+        DeltaFrame {
+            count: &raw mut cl.frames[i].count,
+            states: (&raw mut cl.frames[i].states).cast(),
+        }
+    }
+    let base = (&raw mut cl).cast::<u8>();
+    Fields {
+        time: &raw mut cl.time,
+        oldtime: &raw mut cl.old_time,
+        mtime: (&raw const cl.msg_time).cast(),
+        angles: &raw const cl.view_angles,
+        views: &raw mut cl.demo_angles,
+        prefix: Region { data: base, size: PREFIX },
+        tail: Region { data: base.add(TAIL), size: size_of::<ClientState>() - TAIL },
+        styles: region(&raw mut cl_lightstyle),
+        lights: region(&raw mut cl_dlights),
+        frames: [delta(0), delta(1), delta(2)],
+        state_size: size_of::<State>(),
+        scores: (&raw const cl.scores).cast(),
+        maxclients: &raw const cl.max_clients,
+        score_size: size_of::<Score>(),
+        entities: (&raw mut cl_entities).cast(),
+        num_entities: &raw const cl.num_entities,
+        entity_size: size_of::<RenderEntity>(),
+        last_received: &raw mut cl.last_received,
+    }
+};
+
+extern "C" {
+    #[cfg(not(feature = "engine_storage"))]
+    static Demo_Fields: Fields;
+    #[cfg(not(feature = "engine_storage"))]
+    fn CL_Disconnect();
+    fn M_ToggleMenu_f();
+    fn CL_ParseServerMessage();
+    fn Key_SetDest(dest: c_int);
+    fn R_ClearParticles();
+    fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+    fn COM_AddExtension(path: *mut c_char, ext: *const c_char, cap: usize);
+    fn COM_StripExtension(path: *const c_char, dst: *mut c_char, cap: usize);
+    fn COM_SkipPath(path: *const c_char) -> *const c_char;
+    fn va(fmt: *const c_char, ...) -> *mut c_char;
+    fn q_snprintf(out: *mut c_char, cap: usize, fmt: *const c_char, ...) -> c_int;
+    fn atoi(value: *const c_char) -> c_int;
+    fn atof(value: *const c_char) -> f64;
+}
+
+#[derive(Debug)]
+pub(crate) enum Failure {
+    Cancelled,
+    BadLength,
+    NoMemory,
+    Corrupt,
+    ShortDecode(usize, usize),
+    Layout(usize, usize),
+}
+
+impl From<crate::vm_callback::Cancelled> for Failure {
+    fn from(_: crate::vm_callback::Cancelled) -> Self { Self::Cancelled }
+}
+
+pub(crate) type DemoResult<T> = Result<T, Failure>;
+
+#[repr(C)]
+pub struct Outcome {
+    status: c_int,
+    result: c_int,
+    used: usize,
+    expected: usize,
+}
+
+pub(crate) fn outcome(result: DemoResult<c_int>) -> Outcome {
+    let (status, result, used, expected) = match result {
+        Ok(result) => (0, result, 0, 0),
+        Err(Failure::Cancelled) => (1, 0, 0, 0),
+        Err(Failure::BadLength) => (2, 0, 0, 0),
+        Err(Failure::NoMemory) => (3, 0, 0, 0),
+        Err(Failure::Corrupt) => (4, 0, 0, 0),
+        Err(Failure::ShortDecode(n, expected)) => (5, 0, n, expected),
+        Err(Failure::Layout(n, expected)) => (6, 0, n, expected),
+    };
+    Outcome { status, result, used, expected }
+}
+
+// The command runner observes cancellation after the callback returns.
+// Only seek and packet reads can also report fatal demo format errors.
+#[no_mangle]
+pub unsafe extern "C" fn CL_Record_f() {
+    if cmd_source == SRC_COMMAND { let _ = record(); }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_PlayDemo_f() {
+    if cmd_source == SRC_COMMAND { let _ = play(false); }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_TimeDemo_f() {
+    if cmd_source == SRC_COMMAND { let _ = play(true); }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Demo_StopPlayback() -> c_int {
+    stop_playback().is_err() as c_int
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Demo_Poll() -> Outcome { outcome(receive(false)) }
+
+#[no_mangle]
+pub unsafe extern "C" fn Demo_Seek() -> Outcome {
+    if cls.demoplayback == 0 || cls.signon != SIGNONS || cls.timedemo != 0 {
+        CON_Printf(0, c"demoseek: not playing a demo\n".as_ptr());
+    } else if Cmd_Argc() != 2 {
+        CON_Printf(0, c"demo time %.3f\n".as_ptr(), *Demo_Fields.time);
+    } else {
+        let target = atof(Cmd_Argv(1));
+        return outcome(seek(target, target < *Demo_Fields.time).map(|()| 0));
+    }
+    outcome(Ok(0))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Stop_f() {
+    if cmd_source == SRC_COMMAND { stop(); }
+}
+
+unsafe fn stop() {
+    if cls.demorecording == 0 {
+        CON_Printf(0, c"Not recording a demo.\n".as_ptr());
+        return;
+    }
+    intro_playing = 0;
+    crate::sizebuf::SZ_Clear(&raw mut net_message);
+    crate::msg_io::MSG_WriteByte(&raw mut net_message, 2); // svc_disconnect
+    write_packet();
+    fclose(cls.demofile);
+    cls.demofile = ptr::null_mut();
+    cls.demorecording = 0;
+    CON_Printf(0, c"Completed demo\n".as_ptr());
+}
+
+unsafe fn record() -> crate::vm_callback::VmResult<()> {
+    if cls.demorecording != 0 { stop(); }
+    let argc = Cmd_Argc();
+    if !(2..=4).contains(&argc) {
+        CON_Printf(0, c"record <demoname> [<map> [cd track]]\n".as_ptr());
+        return Ok(());
+    }
+    let arg = Cmd_Argv(1);
+    let name = CStr::from_ptr(arg).to_bytes();
+    if name.starts_with(b".") || name.windows(2).any(|pair| pair == b"..") {
+        CON_Printf(0, c"Invalid demo name.\n".as_ptr());
+        return Ok(());
+    }
+    if argc == 2 && cls.state == CONNECTED {
+        CON_Printf(0, c"Can not record - already connected to server\nClient demo recording must be started before connecting\n".as_ptr());
+        return Ok(());
+    }
+    let track = if argc == 4 {
+        let track = atoi(Cmd_Argv(3));
+        // Raven printed the previous setting, not the requested track.
+        CON_Printf(0, c"Forcing CD track to %i\n".as_ptr(), cls.forcetrack);
+        track
+    } else { -1 };
+    // map replaces the command tokens. Finish resolving the path first.
+    let mut path = MaybeUninit::<Path>::uninit();
+    let dst = path.as_mut_ptr().cast();
+    FS_MakePath_BUF(MAKEPATH_USERDIR, ptr::null_mut(), dst, PATH_MAX, arg);
+    if argc > 2 {
+        execute_string(va(c"map %s".as_ptr(), Cmd_Argv(2)), SRC_COMMAND)?;
+        if cls.state != CONNECTED { return Ok(()); }
+    }
+    COM_AddExtension(dst, c".dem".as_ptr(), PATH_MAX);
+    CON_Printf(0, c"recording to %s.\n".as_ptr(), dst);
+    cls.demofile = Sys_fopen(dst, c"wb".as_ptr());
+    if cls.demofile.is_null() {
+        CON_Printf(0, c"ERROR: couldn't create %s\n".as_ptr(), dst);
+    } else {
+        cls.forcetrack = track;
+        fprintf(cls.demofile, c"%i\n".as_ptr(), track);
+        cls.demorecording = 1;
+    }
+    Ok(())
+}
+
+// fscanf("%i\n") would consume whitespace from the packet length. The
+// header permits an optional minus, decimal digits and exactly one LF.
+unsafe fn read_track() -> bool {
+    let file = &raw mut cls.demofh;
+    let mut ch = FS_fgetc(file);
+    let negative = ch == 45;
+    if negative { ch = FS_fgetc(file); }
+    let digits = (48..=57).contains(&ch);
+    let mut track = 0i32;
+    while (48..=57).contains(&ch) {
+        track = track.wrapping_mul(10).wrapping_add(ch - 48);
+        ch = FS_fgetc(file);
+    }
+    cls.forcetrack = if negative { track.wrapping_neg() } else { track };
+    digits && ch == 10
+}
+
+unsafe fn hook(suffix: &CStr) {
+    let stem = (&raw const cls.demopath).cast::<c_char>();
+    if *stem == 0 { return; }
+    let mut command = MaybeUninit::<[c_char; COMMAND_SIZE + 1]>::uninit();
+    let out = command.as_mut_ptr().cast();
+    q_snprintf(out, COMMAND_SIZE + 1, c"exec \"%s%s.cfg\"\n".as_ptr(), stem, suffix.as_ptr());
+    Cbuf_InsertText(out);
 }
 
 unsafe fn copy_name(dst: *mut u8, src: &[u8]) {
@@ -664,35 +757,139 @@ unsafe fn copy_name(dst: *mut u8, src: &[u8]) {
     *dst.add(src.len()) = 0;
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn Demo_Command(
-    cmd: *mut Command, time: *mut f64, oldtime: *mut f64, mtime: f64,
-) -> Action {
-    let mut s = State {
-        clock: Demo_Clock(*time, mtime), oldtime: *oldtime,
-        base: cls.basedemospeed, paused: cls.demopaused,
-        recording: cls.demorecording, seeking: cls.demoseeking,
-        mute: snd_mute_starts, connection: cls.state, intro: intro_playing,
-        track: cls.forcetrack, number: cls.demonum,
-    };
-    let cmd = &mut *cmd;
-    cmd.action = cmd.next(&mut s, &mut *(&raw mut HISTORY));
-    *time = s.clock.time;
-    *oldtime = s.oldtime;
-    cls.demospeed = s.clock.speed;
-    cls.basedemospeed = s.base;
-    cls.demopaused = s.paused;
-    cls.td_lastframe = s.clock.last_frame;
-    cls.td_startframe = s.clock.start_frame;
-    cls.signon = s.clock.signon;
-    cls.demoplayback = s.clock.playback;
-    cls.timedemo = s.clock.timedemo;
-    cls.demorecording = s.recording;
-    cls.demoseeking = s.seeking;
-    snd_mute_starts = s.mute;
-    cls.state = s.connection;
-    intro_playing = s.intro;
-    cls.forcetrack = s.track;
-    cls.demonum = s.number;
-    cmd.action
+unsafe fn label_demo(path: *mut c_char) {
+    COM_StripExtension(path, path, PATH_MAX);
+    let label = CStr::from_ptr(COM_SkipPath(path)).to_bytes();
+    let dst = (&raw mut cls.demofilename).cast::<u8>();
+    if label.len() >= DEMO_LABEL_SIZE {
+        ptr::copy_nonoverlapping(label.as_ptr(), dst, DEMO_LABEL_SIZE - 4);
+        copy_name(dst.add(DEMO_LABEL_SIZE - 4), b"...");
+    } else {
+        copy_name(dst, label);
+    }
+    let stem = CStr::from_ptr(path).to_bytes();
+    let dst = (&raw mut cls.demopath).cast::<u8>();
+    if stem.len() >= DEMO_STEM_SIZE {
+        *dst = 0;
+        CON_Printf(0, c"Demo path too long for start/end configs\n".as_ptr());
+    } else {
+        copy_name(dst, stem);
+        hook(c"start");
+    }
+}
+
+unsafe fn play(timed: bool) -> crate::vm_callback::VmResult<()> {
+    if Cmd_Argc() != 2 {
+        let usage = if timed { c"timedemo <demoname> : gets demo speeds\n" }
+                    else { c"playdemo <demoname> : plays a demo\n" };
+        CON_Printf(0, usage.as_ptr());
+        return Ok(());
+    }
+    let arg = Cmd_Argv(1);
+    if timed { CON_Printf(2, c"CL_TimeDemo_f: Starting timedemo '%s'\n".as_ptr(), arg); }
+    let name = CStr::from_ptr(arg).to_bytes();
+    let extension = if name.ends_with(b".dem") { 0 } else { 4 };
+    if name.iter().any(|b| matches!(*b, b'"' | b'\r' | b'\n')) || name.len() + extension >= PATH_MAX {
+        // Invalid names leave an existing playback running. A timedemo can
+        // therefore still time that playback, as in the original client.
+        CON_Printf(0, c"Invalid or overlong demo name\n".as_ptr());
+    } else {
+        let mut path = MaybeUninit::<Path>::uninit();
+        let dst = path.as_mut_ptr().cast::<c_char>();
+        copy_name(dst.cast(), name);
+        #[cfg(feature = "engine_storage")]
+        crate::host_client_commands::disconnect()?;
+        #[cfg(not(feature = "engine_storage"))]
+        invoke(CL_Disconnect)?;
+        let name = CStr::from_ptr(dst).to_bytes();
+        intro_playing = (crate::quakefs::gameflags & GAME_PORTALS != 0 && name.eq_ignore_ascii_case(b"t9")) as c_int;
+        COM_AddExtension(dst, c".dem".as_ptr(), PATH_MAX);
+        CON_Printf(2, c"CL_PlayDemo_f: Opening demo '%s' (intro=%d)\n".as_ptr(), dst, intro_playing);
+        CON_Printf(0, c"Playing demo from %s.\n".as_ptr(), dst);
+        if FS_OpenFileHandle(dst, &raw mut cls.demofh, ptr::null_mut()) < 0 {
+            CON_Printf(0, c"ERROR: couldn't open %s\n".as_ptr(), dst);
+            cls.demonum = -1;
+            return Ok(());
+        }
+        CON_Printf(2, c"CL_PlayDemo_f: Demo file opened successfully\n".as_ptr());
+        if !read_track() {
+            cls.demonum = -1;
+            close_playback();
+            CON_Printf(0, c"ERROR: demo \"%s\" is invalid\n".as_ptr(), dst);
+            return Ok(());
+        }
+        cls.demoplayback = 1;
+        cls.state = CONNECTED;
+        cls.demopaused = 0;
+        cls.demospeed = 1.0;
+        if cls.basedemospeed == 0.0 { cls.basedemospeed = 1.0; }
+        CON_Printf(2, c"CL_PlayDemo_f: CD track = %d\n".as_ptr(), cls.forcetrack);
+        CON_Printf(2, c"CL_PlayDemo_f: Demo playback started, state=%d\n".as_ptr(), cls.state);
+        label_demo(dst);
+        Key_SetDest(0);
+    }
+    if timed && cls.demoplayback != 0 {
+        cls.timedemo = 1;
+        cls.td_startframe = host_framecount;
+        cls.td_lastframe = -1;
+        CON_Printf(2, c"CL_TimeDemo_f: Timedemo initialized (startframe=%d)\n".as_ptr(), cls.td_startframe);
+    }
+    Ok(())
+}
+
+pub(crate) unsafe fn stop_playback() -> crate::vm_callback::VmResult<()> {
+    if cls.demoplayback == 0 { return Ok(()); }
+    CON_Printf(2, c"CL_StopPlayback: Stopping demo playback (timedemo=%d)\n".as_ptr(), cls.timedemo);
+    if intro_playing != 0 { invoke(M_ToggleMenu_f)?; } else { Key_SetDest(0); }
+    intro_playing = 0;
+    close_playback();
+    cls.demoplayback = 0;
+    cls.state = DISCONNECTED;
+    cls.signon = 0;
+    cls.demopaused = 0;
+    cls.demospeed = 1.0;
+    CL_DemoKeys_Clear();
+    hook(c"end");
+    cls.demopath[0] = 0;
+    cls.demofilename[0] = 0;
+    if cls.timedemo != 0 {
+        CON_Printf(2, c"CL_FinishTimeDemo: Finishing timedemo\n".as_ptr());
+        cls.timedemo = 0;
+        let frames = host_framecount.wrapping_sub(cls.td_startframe).wrapping_sub(1);
+        let mut elapsed = (realtime - f64::from(cls.td_starttime)) as f32;
+        if elapsed == 0.0 { elapsed = 1.0; }
+        let fps = frames as f32 / elapsed;
+        CON_Printf(0, c"%i frames %5.1f seconds %5.1f fps\n".as_ptr(), frames, elapsed as f64, fps as f64);
+    }
+    Ok(())
+}
+
+unsafe fn seek(mut target: f64, backward: bool) -> DemoResult<()> {
+    if backward {
+        let Some(key) = (*(&raw mut HISTORY)).rewind(target)? else { return Ok(()) };
+        target = key.target;
+        let mut cursor = key.raw.as_ptr();
+        Snapshot::Restore(&mut cursor).visit();
+        let used = cursor.offset_from(key.raw.as_ptr()) as usize;
+        if used != key.raw.len() { return Err(Failure::Layout(used, key.raw.len())); }
+        FS_fseek(&raw mut cls.demofh, key.offset, 0);
+    }
+    cls.demoseeking = 1;
+    snd_mute_starts += 1;
+    *Demo_Fields.time = target;
+    while *Demo_Fields.time > *Demo_Fields.mtime && cls.demoplayback != 0 && cls.state == CONNECTED {
+        if receive(true)? == 0 { break; }
+        // A parse can replace the level, stop playback or abort the host.
+        // Never retain a reference into HISTORY across this callback.
+        invoke(CL_ParseServerMessage)?;
+        if !backward { CL_DemoKeyframe(); }
+    }
+    snd_mute_starts -= 1;
+    cls.demoseeking = 0;
+    if backward || cls.demoplayback != 0 {
+        *Demo_Fields.time = target;
+        *Demo_Fields.oldtime = target;
+        R_ClearParticles();
+    }
+    Ok(())
 }

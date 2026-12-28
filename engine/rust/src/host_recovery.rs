@@ -11,6 +11,7 @@ extern "C" {
     fn CL_AbortCSProgs();
     fn SCR_EndLoadingPlaque();
     fn FS_LookupBatchReset();
+    #[cfg(not(feature = "engine_storage"))]
     fn CL_Disconnect();
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
@@ -18,6 +19,10 @@ extern "C" {
 
 #[cfg(feature = "engine_storage")]
 use crate::vm_callback::invoke;
+#[cfg(feature = "engine_storage")]
+use crate::host_client_commands::disconnect;
+#[cfg(not(feature = "engine_storage"))]
+unsafe fn disconnect() -> Result<(), core::convert::Infallible> { invoke(CL_Disconnect) }
 
 // The terminal disposition recorder links this file on its own. Its services
 // observe shutdown and VM state but do not unwind through the caller.
@@ -57,7 +62,7 @@ pub unsafe extern "C" fn Host_RecoverError(
     if *state == 0 {
         Sys_Error(c"Host_Error: %s".as_ptr(), message);
     }
-    if invoke(CL_Disconnect).is_err() {
+    if disconnect().is_err() {
         return 1;
     }
     *demonum = -1;
@@ -82,7 +87,7 @@ pub unsafe extern "C" fn Host_RecoverEndGame(message: *const c_char) -> i32 {
     let result = if cls.demonum != -1 && cls.timedemo == 0 {
         crate::host_client_commands::next_demo()
     } else {
-        invoke(CL_Disconnect)
+        disconnect()
     };
     if result.is_err() {
         return 1;

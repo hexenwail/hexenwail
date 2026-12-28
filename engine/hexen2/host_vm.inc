@@ -32,7 +32,7 @@ static void Host_DeferAbort (enum host_failure kind, const char *message)
 	longjmp (*host_callback, 1);
 }
 
-static void Host_Propagate (int failed)
+void Host_Propagate (int failed)
 {
 	enum host_failure kind;
 	if (!failed)
@@ -80,10 +80,17 @@ int Host_TryUpdateEffects (sizebuf_t *msg)
 {
 	HOST_CALLBACK (SV_UpdateEffects (msg));
 }
-int Host_TryConnect (const char *name)
+int Host_TryAddEfrags (entity_t *entity) { HOST_CALLBACK (R_AddEfrags (entity)); }
+int Host_TryNetConnect (const char *name, struct qsocket_s **socket)
 {
-	HOST_CALLBACK (CL_EstablishConnection (name));
+	HOST_CALLBACK (*socket = NET_Connect (name));
 }
+#ifdef H2W_INTEGRATED
+int Host_TryHWConnect (const char *name, int *connected)
+{
+	HOST_CALLBACK (*connected = HWCL_Connect (name));
+}
+#endif
 int Host_TryAllocEdict (edict_t **out)
 {
 	HOST_CALLBACK (*out = ED_Alloc ());
@@ -102,7 +109,15 @@ int Host_TryFrameName (qmodel_t *model, int frame, const char **name)
 	HOST_CALLBACK (hdr = (aliashdr_t *)Mod_Extradata (model);
 		       *name = hdr ? hdr->frames[frame].name : NULL);
 }
-int Host_TrySendCmd (void) { HOST_CALLBACK (CL_SendCmd ()); }
+#ifdef H2W_INTEGRATED
+#include "cl_muzzle.h"
+int Host_TryHWMove (const usercmd_t *cmd, int buttons, int edges, int impulse)
+{
+	HOST_CALLBACK (HWCL_PredictUsercmd (cmd, buttons, impulse);
+		       CL_Muzzle_HWSent (HWCL_OutgoingSequence ());
+		       HWCL_SendCmd (cmd, buttons, edges, impulse));
+}
+#endif
 int Host_TryAccept (void) { HOST_CALLBACK (SV_CheckForNewClients ()); }
 int Host_TryGates (void) { HOST_CALLBACK (SV_QuakeTeleportGates ()); }
 int Host_TryFixtures (void) { HOST_CALLBACK (SV_QuakeFixturesFrame ()); }
@@ -121,21 +136,8 @@ int Host_TryInput (double hold)
 		return 0;
 	HOST_CALLBACK (CL_AdjustAngles ();
 		       IN_Move (&cl.pendingcmd);
-		       if (CL_FixAngleHeld (hold)) {
-			       VectorCopy (cl.fixangle_angles, cl.viewangles);
-		       });
+		       CL_RestoreFixAngle (hold));
 }
-static void Host_Receive (void)
-{
-	R_UpdateParticles ();
-	if (cls.state == ca_connected
-#ifdef H2W_INTEGRATED
-	    || HWCL_Active ()
-#endif
-	   )
-		CL_ReadFromServer ();
-}
-int Host_TryReceive (void) { HOST_CALLBACK (Host_Receive ()); }
 int Host_TryScreen (void) { HOST_CALLBACK (SCR_UpdateScreen ()); }
 int Host_TryAudio (void)
 {
@@ -147,6 +149,14 @@ int Host_TryAudio (void)
 			       S_Update (vec3_origin, vec3_origin, vec3_origin, vec3_origin);
 		       }
 		       CDAudio_Update ());
+}
+int Host_TryRocketTrail (vec3_t start, vec3_t end, int type)
+{
+	HOST_CALLBACK (R_RocketTrail (start, end, type));
+}
+int Host_TryPacketPrint (const char *text)
+{
+	HOST_CALLBACK (Con_Printf ("%s", text));
 }
 #undef HOST_CALLBACK
 
@@ -166,6 +176,10 @@ HOST_VOID (Host_Loadgame_f, Host_TryLoadgame, (void), ())
 HOST_VOID (Host_DeleteSave_f, Host_TryDeleteSave, (void), ())
 HOST_VOID (Host_Reconnect_f, Host_TryReconnect, (void), ())
 HOST_VOID (CL_NextDemo, CL_TryNextDemo, (void), ())
+HOST_VOID (CL_Disconnect, CL_TryDisconnect, (void), ())
+HOST_VOID (CL_ClearState, CL_TryClearState, (void), ())
+HOST_VOID (CL_SignonReply, CL_TrySignonReply, (void), ())
+HOST_VOID (CL_SetupIntermission, CL_TrySetupIntermission, (int num), (num))
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())
 HOST_VOID (Host_ShutdownServer, Host_TryShutdownServer, (qboolean crash), (crash))
 HOST_VOID (SV_DropClient, SV_TryDropClient, (qboolean crash), (crash))

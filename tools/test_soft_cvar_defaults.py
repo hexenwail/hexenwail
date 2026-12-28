@@ -59,8 +59,7 @@ NOT_WEB = {
         "in_svgalib.c", "no_dxe.c")
 } | {
     "hexen2/" + f for f in (
-        "cl_hw.c", "net_bsd.c", "net_loop.c", "net_udp.c", "net_win.c", "net_wins.c",
-        "sys_win.c")
+        "cl_hw.c", "net_bsd.c", "net_loop.c", "net_udp.c", "net_win.c", "net_wins.c")
 }
 ADAPTERS = {"r_soft_web.c", "draw_soft_web.c", "web_canvas_gl2.c", "vid_soft_web.c"}
 

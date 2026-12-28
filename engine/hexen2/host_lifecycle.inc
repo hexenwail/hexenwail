@@ -23,7 +23,6 @@ const size_t SvMain_ServerLayout[5] =
 extern cvar_t host_framerate, host_timescale;
 #ifndef SERVERONLY
 void Host_RunFrame (float time);
-const char *Host_ClientMapName (void);
 #endif
 
 void Host_InitLocal (void);

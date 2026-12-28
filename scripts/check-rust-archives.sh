@@ -26,7 +26,7 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_inlude,cl_parse_h2,cl_entities,cl_demo,cl_content,chase,cdaudio,render_frame,render_vis,lightmap_policy,render_state,platform_input,platform_web,platform_window,reflection,platform_loader,platform_vulkan,snd_mix,playback_client,platform_audio,audio_runtime,mixer,mp3,flac,vorbis,opus,umx,xmp,fluidsynth,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save,sv_quakestats;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_inlude,cl_parse_h2,cl_entities,cl_demo,cl_input,cl_content,chase,cdaudio,render_frame,render_vis,lightmap_policy,render_state,platform_input,platform_web,platform_window,reflection,platform_loader,platform_vulkan,snd_mix,playback_client,platform_audio,audio_runtime,mixer,mp3,flac,vorbis,opus,umx,xmp,fluidsynth,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save,sv_quakestats;
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,sys_unix_server,net_bsd_h2,net_udp_h2,h2ded_target,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save,sv_quakestats;
             wad=0; info=0; hw=0 ;;
@@ -80,7 +80,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" W_LoadWadFile "$wad"
         check_count "$file" Info_ValueForKey "$info"
         check_count "$file" HWNET_Init "$hw"
-        if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
+        if [ "$target" = hwsv ]; then h2=0; hwspawn=1; else h2=1; hwspawn=0; fi
         check_count "$file" net_message 1
         check_count "$file" hw_net_message "$wad"
         for sym in net_from net_local_adr net_loopback_adr net_drop; do
@@ -91,7 +91,7 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" "$sym" "$h2"
         done
         for sym in R_AnimateLight R_DlightMark_Shared R_DlightMark_NewMap R_DlightSurfaceOrigin \
-                   r_lerplightstyles r_flatlightstyles h2_setup_intermission vorbis_codec wav_codec mp3_codec flac_codec S_CodecInit S_CodecShutdown S_CodecReadStream MIDI_Init MIDI_Cleanup S_LoadSound Chase_Init Chase_Update chase_active \
+                   r_lerplightstyles r_flatlightstyles CL_TrySetupIntermission vorbis_codec wav_codec mp3_codec flac_codec S_CodecInit S_CodecShutdown S_CodecReadStream MIDI_Init MIDI_Cleanup S_LoadSound Chase_Init Chase_Update chase_active \
                    CDAudio_Init CDAudio_Play CDAudio_Stop CDAudio_Pause CDAudio_Resume CDAudio_Shutdown CDAudio_Update \
                    S_Init S_Startup S_Update S_StartSound S_PrecacheSound S_StopAllSounds S_RawSamples \
                    BGM_PlayMapMusic BGM_Init BGM_Shutdown BGM_Update BGM_PlayCDtrack BGM_Stop; do
@@ -141,7 +141,7 @@ for target in hexenwail h2ded hwsv; do
             for sym in WINS_Init WINS_Read winsock_initialized WinMain Sys_GetUTF8Argv WebCanvas_Present; do
                 check_count "$file" "$sym" 0
             done
-            for sym in main HW_UnixFatal Sys_Quit Sys_ConsoleInput Sys_PrintTerm Sys_mkdir Sys_rmdir \
+            for sym in main HW_SysFatal Sys_Quit Sys_ConsoleInput Sys_PrintTerm Sys_mkdir Sys_rmdir \
                        Sys_rename Sys_unlink Sys_FileType Sys_filesize Sys_CopyFile Sys_FindFirstFile \
                        Sys_FindNextFile Sys_FindClose Sys_ListDirectories Sys_DoubleTime; do
                 check_count "$file" "$sym" 1
@@ -153,8 +153,13 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
                        HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
                        HWCL_PredFinishDraw HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrush \
-                       HWCL_PredPlayer HWCL_PredSelectSolids h2_cl_relink h2_mod_find h2_mod_clear \
-                       Demo_Command Demo_Message Demo_Advance Demo_Keyframe Demo_WriteHeader CL_DemoKeys_Clear DemoState_Get \
+                       HWCL_PredPlayer HWCL_PredSelectSolids h2_mod_find h2_mod_clear \
+                       CL_VisEdictsForRender CL_AllocDlight CL_DecayLights CL_SetLightstyle CL_PlayMapMusic \
+                       CL_BuildMove CL_LatchFixAngle CL_RestoreFixAngle \
+                       cl cl_efrags cl_entities cl_static_entities cl_lightstyle cl_dlights cl_numvisedicts cl_visedicts \
+                       cl_name cl_color cl_playerclass cl_nolerp cl_shownet freelook sensitivity mwheelthreshold r_lerpmove r_dlight_profiles \
+                       CL_InitInput CL_FixedSpeedChanged CL_GetButtonBits CL_GetImpulse CL_BaseMove CL_AdjustAngles CL_ClampPitch CL_MouseAccel CL_MouseLookActive \
+                       CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_ReadPlayer HWCL_ReadPacketEntities HWCL_ReadBaseline \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
@@ -170,9 +175,17 @@ for target in hexenwail h2ded hwsv; do
                 check_count "$file" "$sym" "$wad"
             done
             check_count "$file" Host_SubmitSave 0
+            check_count "$file" sys_nostdout 1
+            check_count "$file" sys_throttle "$wad"
+            check_count "$file" isDedicated "$h2"
+            check_count "$file" devlog "$hwspawn"
+            check_count "$file" HW_UnixSilent 0
+            check_count "$file" HW_UnixTicrate 0
             check_count "$file" FS_SharedConfigPath 0
             check_count "$file" QuakeFS_StoreRoot 0
-            for sym in QuakeFS_TargetClientReset QuakeFS_TargetClientClearState QuakeFS_TargetClientReinit \
+            for sym in FS_MakePath_VA FS_MakePath_VABUF QuakeFS_GetBuffer QuakeFS_BufferLen QuakeFS_MakePathPrefix \
+                       FS_ResolveCasePath FS_CaseKnownAbsent QuakeFS_CaseCacheFlush \
+                       QuakeFS_TargetClientReset QuakeFS_TargetClientClearState QuakeFS_TargetClientReinit \
                        QuakeFS_TargetSetHwServerinfo QuakeFS_TargetHostError \
                        QuakeFS_TargetIsH2W QuakeFS_TargetIsH2WIntegrated QuakeFS_TargetHasClientCommands \
                        QuakeFS_TargetGameArgs QuakeFS_TargetVidLock QuakeFS_TargetShowList QuakeFS_TargetStartupScript \
@@ -277,7 +290,6 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" Host_TryClearMemory 1
         check_count "$archive" Host_TryShutdownServer 1
         check_count "$archive" Host_TryQuit 1
-        check_count "$archive" Host_UpdateStats 1
         check_count "$archive" Host_RecoverError 1
         check_count "$archive" Host_RecoverEndGame 1
         check_count "$archive" Host_WriteConfiguration 1
@@ -287,6 +299,9 @@ for target in hexenwail h2ded hwsv; do
         done
         check_count "$archive" Host_TryReconnect 1
         check_count "$archive" CL_TryNextDemo 1
+        check_count "$archive" CL_TryDisconnect 1
+        check_count "$archive" CL_TryClearState 1
+        check_count "$archive" CL_TestFixtureAllowed 1
         check_count "$archive" cl_confirmquit 1
         check_count "$archive" Host_Viewmodel_f 1
         check_count "$archive" Host_Viewframe_f 1
@@ -343,7 +358,6 @@ for target in hexenwail h2ded hwsv; do
     # #1136: HexenWorld's sv_init.c.  SV_FlushSignon is hwsv's archive's
     # alone (Hexen II's signon is slice D's SV_ReserveSignonSpace); the
     # harness doors are in no other archive.
-    if [ "$target" = hwsv ]; then hwspawn=1; else hwspawn=0; fi
     for sym in SV_FlushSignon SvSpawnHw_CalcPHS SvSpawnHw_CreateBaseline; do
         check_count "$archive" "$sym" "$hwspawn"
         check_count "$binary" "$sym" "$hwspawn"
@@ -520,7 +534,8 @@ for target in hexenwail h2ded hwsv; do
            -o -name 'net_udp_hw_target.c.o' -o -name 'net_chan_target.c.o' \
            -o -name 'r_lightstyles.c.o' -o -name 'r_dlightmark.c.o' -o -name 'snd_wave.c.o' -o -name 'snd_mp3tag.c.o' -o -name 'snd_mp3.c.o' \
            -o -name 'snd_flac.c.o' -o -name 'snd_umx.c.o' -o -name 'snd_codec.c.o' \
-           -o -name 'snd_mix.c.o' -o -name 'snd_sys.c.o' -o -name 'cl_inlude.c.o' \
+           -o -name 'cl_demo_target.c.o' \
+           -o -name 'snd_mix.c.o' -o -name 'snd_sys.c.o' -o -name 'cl_inlude.c.o' -o -name 'cl_main.c.o' \
            -o -name 'snd_dma.c.o' -o -name 'bgmusic.c.o' \
            -o -name 'snd_alsa.c.o' -o -name 'snd_sdl.c.o' -o -name 'snd_opus.c.o' \
            -o -name 'snd_vorbis.c.o' -o -name 'snd_xmp.c.o' -o -name 'snd_mem.c.o' -o -name 'chase.c.o' -o -name 'sv_quakestats.c.o' \

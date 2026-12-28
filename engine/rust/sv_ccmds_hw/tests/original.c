@@ -22,6 +22,7 @@
 
 #include "quakedef.h"
 #include "filenames.h"
+extern char *FS_MakePath_VABUF (int, int *, char *, size_t, const char *, ...);
 
 /* The C original of engine/rust/src/sv_ccmds_hw.rs (#1171), frozen from
  * hexenworld/server/sv_ccmds.c at #1170.  Every line after the three

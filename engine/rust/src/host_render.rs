@@ -10,7 +10,8 @@ use crate::cvar::{CvarC, CVAR_ARCHIVE};
 use crate::host_frame::{drive, host_framerate, host_frametime, host_timescale, realtime};
 use crate::host_tick::{Host_FilterTime, Host_PhysInterval, Host_PlanTicks, Schedule};
 use crate::server_client_h2::{PRINT_NORMAL, PRINT_SAFE};
-use crate::vm_callback::{status, VmResult};
+use crate::cl_demo::{outcome, DemoResult, Outcome};
+use crate::vm_callback::status;
 use core::ffi::c_char;
 
 #[no_mangle]
@@ -34,10 +35,8 @@ extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Host_TryEvents() -> i32;
     fn Host_TryInput(hold: f64) -> i32;
-    fn Host_TryReceive() -> i32;
     fn Host_TryScreen() -> i32;
     fn Host_TryAudio() -> i32;
-    fn Host_ClientStats();
 }
 
 pub(crate) unsafe extern "C" fn map_checks_changed(var: *mut CvarC) {
@@ -61,11 +60,11 @@ pub(crate) unsafe extern "C" fn tick_changed(var: *mut CvarC) {
 // The C frame holds the recovery target. Abort only after dropping the Rust
 // frame so the diagnostic can safely disconnect a client and reenter QC.
 #[no_mangle]
-pub unsafe extern "C" fn Host_TryRenderFrame(delta: f32, split: i32) -> i32 {
-    render(delta, split).is_err() as i32
+pub unsafe extern "C" fn Host_TryRenderFrame(delta: f32, split: i32) -> Outcome {
+    outcome(render(delta, split).map(|()| 0))
 }
 
-unsafe fn render(delta: f32, split: i32) -> VmResult<()> {
+unsafe fn render(delta: f32, split: i32) -> DemoResult<()> {
     static mut LAST: f64 = 0.0;
     static mut ACCUM: f64 = 0.0;
     static mut FLUSHED: f64 = 0.0;
@@ -109,7 +108,7 @@ unsafe fn render(delta: f32, split: i32) -> VmResult<()> {
         &raw mut host_tick_remainder,
     );
     status(drive(Schedule::listen(plan, host_frametime, split)))?;
-    status(Host_TryReceive())?;
+    crate::host_client_commands::receive::frame()?;
     if host_speeds.integer != 0 {
         SERVER = Sys_DoubleTime();
     }
@@ -123,7 +122,7 @@ unsafe fn render(delta: f32, split: i32) -> VmResult<()> {
         crate::host_config::Host_WriteConfiguration(c"config.cfg".as_ptr());
         FLUSHED = realtime;
     }
-    Host_ClientStats();
+    crate::host_stats::update();
     if host_speeds.integer != 0 {
         let millis = |seconds: f64| crate::c_cast::cvt_c_f64(seconds * 1000.0);
         let server = millis(SERVER - END);

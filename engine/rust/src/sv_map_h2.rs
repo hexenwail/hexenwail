@@ -71,7 +71,7 @@ pub static mut sv_max_edicts: i32 = MAX_EDICTS;
 // Chunk is the largest arm of EffectT. Other arms use the same 4-byte
 // alignment; sv_effect_h2 accesses their fields by the target offsets.
 #[repr(C)]
-struct Effect {
+pub(crate) struct Effect {
     kind: i32,
     expire_time: f32,
     entity_index: [i32; 16],

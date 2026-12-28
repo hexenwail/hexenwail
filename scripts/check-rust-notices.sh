@@ -162,7 +162,15 @@ derived_map() {
 	engine/rust/src/cl_entities_hw.rs       engine/rust/cl_entities_hw/tests/original.c
 	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_demo.rs              engine/hexen2/cl_demo.c
+	engine/rust/src/cl_demo.rs              engine/rust/cl_entities/tests/cl_main.c
+	engine/rust/src/cl_input.rs             engine/hexen2/cl_input.notice
+	engine/rust/src/cl_input.rs             engine/rust/cl_entities/tests/cl_main.c
+	engine/rust/src/cl_buttons.rs           engine/hexen2/cl_input.notice
+	engine/rust/src/cl_motion.rs            engine/hexen2/cl_input.notice
+	engine/rust/src/cl_motion.rs            engine/rust/cl_entities/tests/cl_main.c
 	engine/rust/src/client_static.rs        engine/hexen2/client.h
+	engine/rust/src/cl_storage.rs           engine/hexen2/render.h
+	engine/rust/src/cl_storage.rs           engine/hexen2/client.h
 	engine/rust/src/cl_predict_hw.rs        engine/rust/cl_predict_hw/tests/original.inc
 	engine/rust/src/host_save.rs            engine/rust/host_save/tests/original.h
 	engine/rust/src/host_gip.rs             engine/rust/host_save/tests/original.h
@@ -175,7 +183,10 @@ derived_map() {
 	engine/rust/src/host_copy.rs            engine/hexen2/host.c
 	engine/rust/src/host_copy.rs            engine/hexen2/server/host.notice
 	engine/rust/src/host_copy.rs            engine/rust/host_save/tests/original.h
-	engine/rust/src/cl_entities.rs          engine/hexen2/cl_main.c
+	engine/rust/src/cl_entities.rs          engine/rust/cl_entities/tests/cl_main.c
+	engine/rust/src/cl_diagnostics.rs       engine/rust/cl_entities/tests/cl_main.c
+	engine/rust/src/cl_fixture.rs           engine/rust/cl_entities/tests/cl_main.c
+	engine/rust/src/cl_init.rs              engine/rust/cl_entities/tests/cl_main.c
 	engine/rust/src/cl_entities.rs          engine/h2shared/gl_model.c
 	engine/rust/src/cl_entities.rs          engine/h2shared/model.c
 	engine/rust/src/cl_content.rs           engine/h2shared/gl_model.c
@@ -203,6 +214,7 @@ derived_map() {
 	engine/rust/src/render_vis.rs           engine/h2shared/r_efrag.c
 	engine/rust/src/brush_types.rs          engine/h2shared/gl_model.c
 	engine/rust/src/brush_types.rs          engine/h2shared/model.c
+	engine/rust/src/brush_types.rs          engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/render_state.rs         engine/h2shared/gl_pipeline.c
 	engine/rust/src/render_state.rs         engine/h2shared/gl_pipeline.h
 	engine/rust/src/render_state.rs         engine/h2shared/soft_web.h
@@ -237,12 +249,12 @@ derived_map() {
 	engine/rust/src/platform_window.rs      engine/h2shared/gl_vidsdl.c
 	engine/rust/src/net_win_h2.rs           engine/hexen2/net_wins.c
 	engine/rust/src/net_bsd_h2.rs           engine/hexen2/net_win.c
-	engine/rust/src/sys_win.rs              engine/hexen2/sys_win.c
-	engine/rust/src/sys_win.rs              engine/hexen2/server/sys_win.c
-	engine/rust/src/sys_win.rs              engine/hexenworld/server/sys_win.c
-	engine/rust/src/sys_start.rs            engine/hexen2/sys_win.c
-	engine/rust/src/sys_start.rs            engine/hexen2/server/sys_win.c
-	engine/rust/src/sys_start.rs            engine/hexenworld/server/sys_win.c
+	engine/rust/src/sys_win.rs             engine/rust/sys_win/tests/original_client.c
+	engine/rust/src/sys_win.rs             engine/rust/sys_win/tests/original_h2ded.c
+	engine/rust/src/sys_win.rs             engine/rust/sys_win/tests/original_hwsv.c
+	engine/rust/src/sys_start.rs           engine/rust/sys_win/tests/original_client.c
+	engine/rust/src/sys_start.rs           engine/rust/sys_win/tests/original_h2ded.c
+	engine/rust/src/sys_start.rs           engine/rust/sys_win/tests/original_hwsv.c
 	engine/rust/src/sys_unix.rs             engine/rust/sys_unix/tests/userdir.h
 	engine/rust/src/launcher_env.rs         tools/platform_web/reference/sys_launcherenv.h
 	engine/rust/src/sys_unix.rs             engine/rust/sys_unix/tests/original_client.c
@@ -266,6 +278,7 @@ derived_map() {
 	engine/rust/src/host_frame.rs        engine/hexen2/host.c
 	engine/rust/src/host_render.rs       engine/hexen2/host.c
 	engine/rust/src/host_stats.rs        engine/hexen2/host.c
+	engine/rust/src/host_stats.rs        engine/rust/cl_entities/tests/cl_main.c
 	engine/rust/src/host_config.rs       engine/hexen2/host.c
 	engine/rust/src/host_autosave.rs     engine/hexen2/host.c
 	engine/rust/src/host_frame.rs        engine/hexen2/server/host.notice
@@ -279,7 +292,11 @@ derived_map() {
 	engine/rust/src/host_view.rs         engine/hexen2/host_cmd.notice
 	engine/rust/src/host_create.rs       engine/hexen2/host_cmd.notice
 	engine/rust/src/host_client_commands.rs engine/hexen2/host_cmd.notice
-	engine/rust/src/host_client_commands.rs engine/hexen2/cl_main.c
+	engine/rust/src/host_client_commands.rs engine/rust/cl_entities/tests/cl_main.c
+	engine/rust/src/cl_receive.rs           engine/rust/cl_entities/tests/cl_main.c
+	engine/rust/src/cl_connect.rs           engine/rust/cl_entities/tests/cl_main.c
+	engine/rust/src/host_client_commands.rs engine/hexen2/cl_cmd.notice
+	engine/rust/src/client_print.rs       engine/hexen2/cl_cmd.notice
 	engine/rust/src/host_commands.rs     engine/hexen2/server/host_cmd.notice
 	engine/rust/src/host_cheats.rs       engine/hexen2/host_admin.notice
 	engine/rust/src/host_rules.rs        engine/hexen2/host_admin.notice
@@ -330,8 +347,10 @@ derived_map() {
 	engine/rust/src/pr_exec/random.rs     engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec/random.rs     common/pr_comp.h
 	engine/rust/src/quakefs.rs             engine/h2shared/quakefs.c
+	engine/rust/src/case_cache.rs         engine/h2shared/quakefs.c
 	engine/rust/src/fs_handle.rs           engine/h2shared/quakefs.c
 	engine/rust/src/fs_bases.rs            engine/h2shared/quakefs.h
+	engine/rust/src/lookup_batch.rs       engine/h2shared/quakefs.h
 	engine/rust/src/quakestore.rs          engine/rust/quakestore/tests/original_steam.c
 	engine/rust/src/sizebuf.rs            engine/h2shared/sizebuf.c
 	engine/rust/src/sv_move.rs            engine/h2shared/sv_move.c

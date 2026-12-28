@@ -31,7 +31,6 @@ extern "C" {
     static cl_name: CvarC;
     static cl_color: CvarC;
     static cl_playerclass: CvarC;
-    fn Cmd_ForwardToServer();
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -51,7 +50,7 @@ unsafe fn set_number(key: &CStr, value: i32) {
 #[cfg(not(feature = "h2ded_target"))]
 unsafe fn forward() {
     if crate::client_static::cls.state == 2 {
-        Cmd_ForwardToServer();
+        crate::host_client_commands::forward_to_server();
     }
 }
 

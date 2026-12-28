@@ -18,8 +18,8 @@ from CL_GetButtonBits, at the sample, so a held-over bit does not fire it
 again.  Hexen II's own path (CL_SendMove) passes NULL and has no rate gate:
 it sends every sample.
 
-This compiles the real KeyDown, KeyUp and CL_GetButtonBits out of
-cl_input.c and the real HWCL_SendCmd out of cl_hw.c (with the real
+This links the registered Rust button callbacks and CL_GetButtonBits from
+cl_buttons.rs with the real HWCL_SendCmd out of cl_hw.c (with the real
 cl_hw_predict.inc for the command ring), against a stub netchan that records
 the current usercmd's buttons for every packet, and checks:
 
@@ -41,7 +41,7 @@ the current usercmd's buttons for every packet, and checks:
 
 and pins the wiring (source checks): the declaration, the reset with the
 ring in HWCL_Disconnect, HWCL_Changing and HWCL_ParseServerData, CL_SendCmd
-sampling once and passing the edges, and CL_SendMove passing NULL.
+sampling once and passing the edges. test_protocol19 checks the H2 sample.
 
 Every run also applies a list of mutations in memory and requires each to
 be caught by a check (a mutant that no longer compiles counts as missed),
@@ -64,8 +64,8 @@ from hw_prediction_fixture import prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
-CLIN = ROOT / "engine/hexen2/cl_input.c"
-CLMAIN = ROOT / "engine/hexen2/cl_main.c"
+BUTTONS = ROOT / "engine/rust/src/cl_buttons.rs"
+CLMAIN = ROOT / "engine/rust/src/cl_input.rs"
 INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
 
 PRELUDE = r'''
@@ -85,17 +85,62 @@ typedef vec_t vec3_t[3];
 #define VectorLength(a)		sqrt ((a)[0] * (a)[0] + (a)[1] * (a)[1] + (a)[2] * (a)[2])
 '''
 
+RUST_BUTTONS = r'''
+mod cvar {
+    #[repr(C)] pub struct CvarC { pub integer: i32, pub value: f32 }
+}
+#[no_mangle]
+unsafe extern "C" fn CL_InitButtons() { init(); }
+#[no_mangle]
+unsafe extern "C" fn CL_KeyState(button: *mut Button) -> f32 { key_state(button) }
+#[no_mangle]
+unsafe extern "C" fn test_button(bit: i32) -> *mut Button {
+    match bit { 1 => &raw mut ATTACK, 2 => &raw mut JUMP, _ => &raw mut CROUCH }
+}
+'''
+
 # What KeyDown/KeyUp/CL_GetButtonBits and HWCL_SendCmd reach outside
 # themselves, stubbed.  The netchan records the current command's buttons
 # for each packet that leaves.
 STUBS = r'''
 typedef struct { int down[2]; int state; } kbutton_t;
-static kbutton_t in_attack, in_jump, in_crouch;
+extern kbutton_t *test_button(int bit);
+#define in_attack (*test_button(1))
+#define in_jump (*test_button(2))
+#define in_crouch (*test_button(4))
+extern kbutton_t in_forward;
+extern int info_up;
+extern int CL_GetButtonBits(int *edges), CL_GetImpulse(void), CL_MouseLookActive(void);
+extern float CL_KeyState(kbutton_t *button);
+extern void CL_InitButtons(void);
 static char argv1[16];
-static const char *Cmd_Argv (int i) { (void)i; return argv1; }
-static void Con_Printf (const char *fmt, ...) { (void)fmt; }
-static int muzzle;
-static void CL_Muzzle_Attack (void) { muzzle++; }
+const char *Cmd_Argv(int i) { (void)i; return argv1; }
+int Cmd_Argc(void) { return *argv1 ? 2 : 1; }
+static int muzzle, warnings, drift, dest;
+void CON_Printf(unsigned flags, const char *fmt, ...) { (void)flags; (void)fmt; warnings++; }
+void CL_Muzzle_Attack(void) { muzzle++; }
+int Key_GetDest(void) { return dest; }
+void V_StartPitchDrift(void) { drift++; }
+typedef struct { int integer; float value; } test_cvar;
+test_cvar freelook, lookspring = {1, 1}, cl_mwheelpitch = {5, 5};
+static float pitch;
+float *const cl_wheel_pitch = &pitch;
+void Cvar_SetQuick(test_cvar *v, const char *s) { v->integer = atoi(s); }
+static const char *names[39];
+static void (*bindings[39])(void);
+static int registered;
+void Cmd_AddCommand(const char *name, void (*fn)(void)) {
+    if (registered >= 39) abort();
+    names[registered] = name;
+    bindings[registered++] = fn;
+}
+static void command(const char *name, int key) {
+    if (key) snprintf(argv1, sizeof(argv1), "%d", key);
+    else argv1[0] = 0;
+    for (int i = 0; i < registered; i++)
+        if (!strcmp(name, names[i])) { bindings[i](); return; }
+    abort();
+}
 
 typedef struct { vec3_t viewangles; float forwardmove, sidemove, upmove; byte lightlevel; } usercmd_t;
 typedef struct { byte *data; int maxsize; int cursize; } sizebuf_t;
@@ -179,8 +224,12 @@ static int ref_bits (kbutton_t *a, kbutton_t *j, kbutton_t *c, int *muz)
 	return bits;
 }
 
-static void press (kbutton_t *b, int key) { snprintf (argv1, sizeof(argv1), "%d", key); KeyDown (b); }
-static void release (kbutton_t *b, int key) { snprintf (argv1, sizeof(argv1), "%d", key); KeyUp (b); }
+static void press (kbutton_t *b, int key) {
+    command(b == &in_attack ? "+attack" : b == &in_jump ? "+jump" : "+crouch", key);
+}
+static void release (kbutton_t *b, int key) {
+    command(b == &in_attack ? "-attack" : b == &in_jump ? "-jump" : "-crouch", key);
+}
 
 static void reset (void)
 {
@@ -268,6 +317,38 @@ int main (void)
 	int seq = -1;
 	int i, m;
 	unsigned rng = 12345;
+
+	CL_InitButtons();
+	command("+forward", 30); command("+forward", 30); command("+forward", 31);
+	command("+forward", 32); command("-forward", 30); command("-forward", 32);
+	CHECK(warnings == 1 && CL_KeyState(&in_forward) == 0.5f && CL_KeyState(&in_forward) == 1,
+	      "repeat and third binding must not dislodge the second holder");
+	command("-forward", 31); command("+forward", 30);
+	CHECK(CL_KeyState(&in_forward) == 0.75f, "release and repress");
+	command("-forward", 0);
+	CHECK(CL_KeyState(&in_forward) == 0, "bare release clears all holders");
+	command("+forward", 30); command("-forward", 30);
+	CHECK(CL_KeyState(&in_forward) == 0.25f && CL_KeyState(&in_forward) == 0, "tap");
+	command("impulse", 17);
+	CHECK(CL_GetImpulse() == 17 && CL_GetImpulse() == 0, "one-shot impulse");
+	command("+mlook", 0); command("+mlook", 37); command("-mlook", 37);
+	CHECK(freelook.integer && CL_MouseLookActive() && !drift, "bare mlook migrates to freelook");
+	command("-mlook", 0);
+	CHECK(!freelook.integer && !CL_MouseLookActive() && drift == 1, "mlook release starts drift");
+	command("-lookup", 30); command("-lookup", 203);
+	CHECK(pitch == -5, "only wheel releases bank pitch");
+	for (i = 0; i < 24; i++) command("-lookdown", 204);
+	CHECK(pitch == 90, "wheel pitch saturates");
+	dest = 1;
+	command("-lookup", 203); command("+crouch", 38); command("+infoplaque", 39);
+	CHECK(pitch == 90 && !info_up && !CL_GetButtonBits(NULL), "menu input is ignored");
+	dest = 0;
+	command("+crouch", 38); command("+infoplaque", 39);
+	CHECK(info_up && CL_GetButtonBits(NULL) == 4, "game accepts crouch and plaque");
+	dest = 1;
+	command("-crouch", 38); command("-infoplaque", 39);
+	CHECK(!info_up && !CL_GetButtonBits(NULL), "menu still releases held actions");
+	dest = 0;
 
 	/* A, B: taps inside a choked window. */
 	tap_in_choke (&in_attack, 1, "attack");
@@ -442,14 +523,11 @@ def source_checks(s):
             body = function_body(s["clhw"], fn)
             if not re.search(r"HWCL_PredReset \(&hwcl_pred\);\n(?:\t.*\n)*?\thwcl_held_buttons = 0;\n", body):
                 errs.append("%s must drop the held presses with the ring" % fn)
-        send = function_body(s["clmain"], "CL_SendCmd")
-        if send.count("CL_GetButtonBits (") != 1 or "buttons = CL_GetButtonBits (&edges);" not in send:
+        send = s["clmain"].partition('fn CL_SendCmd()')[2]
+        if send.count("CL_GetButtonBits(") != 1 or "let buttons = CL_GetButtonBits(&mut edges);" not in send:
             errs.append("CL_SendCmd must sample the buttons and their edges exactly once")
-        if "HWCL_SendCmd (&cmd, buttons, edges, impulse);" not in send:
+        if "Host_TryHWMove(cmd, buttons, edges, impulse)" not in send:
             errs.append("CL_SendCmd must hand the edges to HWCL_SendCmd")
-        move = function_body(s["clin"], "CL_SendMove")
-        if move.count("CL_GetButtonBits (") != 1 or "bits = CL_GetButtonBits (NULL);" not in move:
-            errs.append("CL_SendMove (Hexen II) must sample the buttons once, without edges")
     except ValueError as e:
         errs.append(str(e))
     return errs
@@ -459,16 +537,20 @@ def run_fixture(cc, s, inc, td):
     """Returns None on pass, else the failure text."""
     try:
         src = (PRELUDE + usercmd_typedef(s["clhw"]) + inc + STUBS
-               + function_body(s["clin"], "KeyDown") + function_body(s["clin"], "KeyUp")
-               + function_body(s["clin"], "CL_GetButtonBits")
                + function_body(s["clhw"], "HWCL_SendCmd") + HARNESS)
     except ValueError as e:
         return str(e)
     c = Path(td) / "t.c"
     exe = Path(td) / "t"
     c.write_text(src)
+    obj = Path(td) / "buttons.o"
+    r = subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", "-O",
+                        "-Cpanic=abort", "-o", obj, "-"], input=RUST_BUTTONS + s["buttons"],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return "does not build against the harness:\n" + r.stderr[-3000:]
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-Wno-unused-variable", "-o", str(exe), str(c), *prediction_lib(td), "-lm"],
+                        "-Wno-unused-variable", "-o", str(exe), str(c), obj, *prediction_lib(td), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -497,12 +579,12 @@ MUTANTS = [
      SENT, "\tcurrent.buttons = buttons;\n", 1),
     ("the level is held, not just the press", "clhw",
      HOLD, "\thwcl_held_buttons |= buttons | edges;\n", 1),
-    ("edges carry the level", "clin",
-     "\tif (in_attack.state & 2)\n\t\te |= 1;\n", "\tif (in_attack.state & 3)\n\t\te |= 1;\n", 1),
-    ("jump presses are not reported", "clin",
-     "\tif (in_jump.state & 2)\n\t\te |= 2;\n", "", 1),
-    ("the press bit is left set until sent (fires the muzzle again)", "clin",
-     "\tin_attack.state &= ~2;\n", "", 1),
+    ("edges carry the level", "buttons",
+     "ATTACK.state & PRESS != 0", "ATTACK.state & (DOWN | PRESS) != 0", 1),
+    ("jump presses are not reported", "buttons",
+     "if JUMP.state & PRESS != 0 { pressed |= 2; }", "", 1),
+    ("the press bit is left set until sent (fires the muzzle again)", "buttons",
+     "ATTACK.state &= !PRESS;", "", 1),
     ("the muzzle fires for a held-over bit", "clhw",
      SENT, SENT + "\tif (hwcl_held_buttons & 1)\n\t\tCL_Muzzle_Attack ();\n", 1),
     ("the choke drops the held presses", "clhw",
@@ -522,9 +604,7 @@ MUTANTS = [
     ("HWCL_ParseServerData keeps the held presses", "clhw",
      "\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;", "\thwcl_model_count = 1;", 1),
     ("CL_SendCmd drops the edges", "clmain",
-     "\t\tHWCL_SendCmd (&cmd, buttons, edges, impulse);", "\t\tHWCL_SendCmd (&cmd, buttons, 0, impulse);", 1),
-    ("CL_SendMove asks for edges it never uses", "clin",
-     "\tbits = CL_GetButtonBits (NULL);\n", "\tbits = CL_GetButtonBits (&i);\n", 1),
+     "Host_TryHWMove(cmd, buttons, edges, impulse)", "Host_TryHWMove(cmd, buttons, 0, impulse)", 1),
 ]
 
 CONTROLS = [
@@ -548,7 +628,8 @@ def main():
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
-    srcs = {"clhw": CLHW.read_text(), "clin": CLIN.read_text(), "clmain": CLMAIN.read_text()}
+    srcs = {"clhw": CLHW.read_text(), "clmain": CLMAIN.read_text()}
+    srcs["buttons"] = BUTTONS.read_text()
     inc = INC.read_text()
     with tempfile.TemporaryDirectory() as td:
         err = check(cc, srcs, inc, td)

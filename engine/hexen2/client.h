@@ -117,7 +117,7 @@ typedef struct
 {
 	int		length;
 	char		map[MAX_STYLESTRING];
-	/* Precomputed by CL_SetLightstyleLevels for r_flatlightstyles, which holds a
+	/* Precomputed by CL_SetLightstyle for r_flatlightstyles, which holds a
 	 * style at a constant level instead of animating it.  Both are the raw
 	 * 'a'..'z' map characters, not the *22 light values, and both are
 	 * computed once when the style arrives rather than per frame.
@@ -529,18 +529,12 @@ static inline void R_DlightModelOrigin (const struct entity_s *e, const vec3_t w
 dlight_t *CL_AllocDlight (int key);
 void	CL_DecayLights (void);
 
-void CL_Init (void);
-
 void CL_ClearState (void);
-void CL_SetLightstyleLevels (lightstyle_t *ls);	/* r_flatlightstyles, uhexen2-a5nn.11 */
+void CL_SetLightstyle (lightstyle_t *ls, const char *map);
 
-void CL_EstablishConnection (const char *host);
 void CL_SignonReply (void);
 
-int  CL_ReadFromServer (void);
-
 void CL_Disconnect (void);
-void CL_Disconnect_f (void);
 void CL_NextDemo (void);
 
 /* Raised from the legacy 256 to match Ironwail.  At 256, dense maps
@@ -554,10 +548,8 @@ extern	entity_t	*cl_visedicts[MAX_VISEDICTS];
 void CL_VisEdictsForRender (void);
 
 //
-// cl_cmd
+// client_print.rs
 //
-void Cmd_ForwardToServer (void);
-void CL_Cmd_Init (void);
 void CL_InitPrintCommands (void);
 
 //
@@ -584,20 +576,23 @@ extern	int		in_impulse;
 extern	qboolean	info_up;
 
 void CL_InitInput (void);
-void CL_SendCmd (void);
 void CL_AdjustAngles (void);
 void CL_ClampPitch (void);
 float CL_MouseAccel (int mx, int my);
 void CL_BaseMove (usercmd_t *cmd);
+void CL_BuildMove (usercmd_t *cmd);
 int CL_GetButtonBits (int *edges);
 int CL_GetImpulse (void);
-void CL_SendMove (const usercmd_t *cmd);
 
 //
 // cl_demo.c
 //
 void CL_StopPlayback (void);
-void CL_AdvanceTime (void);	/* moves cl.time on, at cls.demospeed during playback (uhexen2-ofl9) */
+typedef struct {
+	int status, result;
+	size_t used, expected;
+} demo_outcome_t;
+int Demo_Finish (demo_outcome_t out);
 int CL_GetMessage (void);
 
 void CL_Stop_f (void);
@@ -689,7 +684,7 @@ void CL_CreateEffectStream (int effect, int tag,
 extern	cvar_t	v_gunkick;
 extern	vec3_t	v_punchangles[2];
 void CL_LatchFixAngle (void);
-qboolean CL_FixAngleHeld (double hold);
+void CL_RestoreFixAngle (double hold);
 
 //
 // cl_tent
@@ -698,6 +693,7 @@ void CL_InitTEnts (void);
 void CL_PrecacheTEntSounds (void);
 void CL_ClearTEnts (void);
 
+#ifdef DEMO_ORACLE
 /* Demo rewind keyframes (cl_demo.c, GitHub #76): a growing byte buffer, and
  * the savers for client state that lives in other files' statics. */
 typedef struct
@@ -713,9 +709,15 @@ void CL_Effects_SaveState (demostate_t *s);
 void CL_Effects_RestoreState (const byte **cur);
 void V_SaveState (demostate_t *s);
 void V_RestoreState (const byte **cur);
+#else
+/* Demo rewind: module-private storage, in snapshot order. */
+typedef struct { void *data; size_t size; } demo_region_t;
+#define DEMO_REGION(field) { &(field), sizeof(field) }
+extern const demo_region_t CL_TEnts_Regions[3], CL_Effects_Regions[4];
+extern const demo_region_t CL_Muzzle_Regions[2], V_Regions[5];
+#endif
 void CL_DemoKeyframe (void);
 void CL_DemoKeys_Clear (void);
-void CL_InitDemo (void);
 qboolean CL_TestFixtureAllowed (void);	/* testparticles, testentity: #340 P3b */
 void CL_ParseTEnt (void);
 void CL_ParseTEntType (int type);	/* CL_ParseTEnt after its type byte */

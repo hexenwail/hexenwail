@@ -83,6 +83,64 @@ type Model = *mut u8;
 type Path = [c_char; 64];
 
 #[repr(C)]
+pub(crate) struct Score {
+    name: [c_char; 32],
+    enter_time: f32,
+    frags: i32,
+    colors: i32,
+    translations: [u8; 64 * 256],
+    player_class: f32,
+}
+
+#[repr(C)]
+struct Renderer {
+    colors: *const *mut u8,
+    global: *mut u8,
+    name: usize, path: usize, sync: usize, flags: usize, glow: usize,
+    rand_max: i32,
+}
+
+unsafe fn sync_base(model: Model) -> f32 {
+    if *model.add(H2_ParseRenderer.sync).cast::<i32>() == 1 {
+        // Preserve the C reciprocal and single draw only for random-sync models.
+        (f64::from(rand()) * (1.0 / f64::from(H2_ParseRenderer.rand_max))) as f32
+    } else { 0.0 }
+}
+
+// The class table has two masks followed by ten selectable color rows.
+// Bottom wins where both masks select the same pixel. Invalid selectors
+// and unavailable classes leave the original colormap intact.
+#[no_mangle]
+pub unsafe extern "C" fn H2_TranslatePalette(
+    dest: *mut u8, source: *const u8, data: *const u8, offsets: &[i32; 5],
+    class: i32, colors: i32,
+) {
+    let top = (colors >> 4) & 15;
+    let bottom = colors & 15;
+    let top_on = (1..=10).contains(&top);
+    let bottom_on = (1..=10).contains(&bottom);
+    if !(1..=5).contains(&class) || !(top_on || bottom_on) {
+        ptr::copy_nonoverlapping(source, dest, 64 * 256);
+        return;
+    }
+    let masks = data.add(256 + offsets[class as usize - 1] as usize);
+    let mut indices = [0u8; 256];
+    for (i, index) in indices.iter_mut().enumerate() {
+        *index = if bottom_on && *masks.add(256 + i) != 255 {
+            *masks.add((bottom as usize + 1) * 256 + i)
+        } else if top_on && *masks.add(i) != 255 {
+            *masks.add((top as usize + 1) * 256 + i)
+        } else { i as u8 };
+    }
+    for grade in 0..64 {
+        let row = source.add(grade * 256);
+        for (i, &index) in indices.iter().enumerate() {
+            *dest.add(grade * 256 + i) = *row.add(index as usize);
+        }
+    }
+}
+
+#[repr(C)]
 pub struct Packet {
     resume: Action,
     cmd: i32, pos: i32, prev: i32, prev_pos: i32,
@@ -96,12 +154,12 @@ pub struct Packet {
     s: *const c_char, clock: f64,
 }
 
-// Renderer entity_t has different sizes on different targets. All offsets
-// and the stride come from the client object file, not a server build.
+// Standalone protocol replays provide this same layout from their C pools.
 #[repr(C)]
 struct Fields {
     js: *const i32, shownet: *const i32, lerpmove: *const i32,
     playback: *const i32, seeking: *const i32, signon: *mut i32,
+    recording: *const i32, forced: *const i32, music_type: *const *const c_char,
     active: *const i32, precache: *const i32, gl: i32,
     stats: *mut [i32; 32], viewangles: *mut Vec3, velocity: *mut [Vec3; 2],
     punch: *mut Vec3, punchtime: *mut f64, time: *const f64, mtime: *mut [f64; 2],
@@ -110,7 +168,8 @@ struct Fields {
     view_flags: *mut i32, tint: *mut u8, track: *mut i32, looptrack: *mut i32,
     midi: *mut c_char, mod_name: *mut c_char, level: *mut c_char,
     maxclients: *mut i32, gametype: *mut i32, num_entities: *mut i32, num_statics: *mut i32,
-    models: *mut Model, world: *mut Model, items: *mut *mut Item, num_items: *mut i32,
+    models: *mut Model, world: *mut Model, scores: *const *mut Score,
+    items: *mut *mut Item, num_items: *mut i32,
     pages: *mut Page, next_page: *mut i32, puzzles: *mut [c_char; 10],
     objectives: *mut u32, objectives2: *mut u32, camera: *mut i32,
     vars: [*mut f32; 46],
@@ -137,16 +196,16 @@ struct Values {
     skin: u8, effects: u8, scale: u8, drawflags: u8, abslight: u8, alpha: u8,
 }
 #[repr(C)]
-struct Base { flags: u8, values: Values }
+pub(crate) struct Base { pub flags: u8, values: Values }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct State { flags: u8, index: i16, values: Values }
+pub(crate) struct State { flags: u8, index: i16, values: Values }
 #[repr(C)]
-struct Frame { states: [State; STATES], count: i32 }
+pub(crate) struct Frame { pub states: [State; STATES], pub count: i32 }
 #[repr(C)]
 struct Item { id: i32, icon: Path }
 #[repr(C)]
-struct Page {
+pub(crate) struct Page {
     id: i32, client: i32, changed: i32, new: i32,
     item: [i32; 32], count: [i32; 32], order: [i32; 32], time: [f32; 32], next: *mut Page,
 }
@@ -164,7 +223,133 @@ extern "C" {
     fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
 }
 
+// The immutable table holds only addresses. Dereferencing the live slots
+// still requires exclusive access on the engine thread.
+#[cfg(feature = "engine_storage")]
+unsafe impl Sync for Fields {}
+
+#[cfg(feature = "engine_storage")]
+static F: Fields = unsafe {
+    use core::mem::{offset_of, size_of};
+    use crate::{cl_storage::{cl, cl_entities, cl_static_entities, RenderEntity},
+        cl_init::{cl_shownet, r_lerpmove}, client_static::cls, server_client_h2::{sv, svs}};
+    extern "C" { static mut precache: crate::cvar::CvarC; }
+    Fields {
+        js: &raw const svs.js_protocol19,
+        shownet: &raw const cl_shownet.integer,
+        lerpmove: &raw const r_lerpmove.integer,
+        playback: &raw const cls.demoplayback,
+        seeking: &raw const cls.demoseeking,
+        signon: &raw mut cls.signon,
+        recording: &raw const cls.demorecording,
+        forced: &raw const cls.forcetrack,
+        music_type: (&raw const bgmtype.string).cast(),
+        active: &raw const sv.active,
+        precache: &raw const precache.integer,
+        gl: (!cfg!(feature = "platform_web_soft")) as i32,
+        stats: &raw mut cl.stats,
+        viewangles: &raw mut cl.view_angles,
+        velocity: &raw mut cl.msg_velocity,
+        punch: &raw mut cl.punch,
+        punchtime: &raw mut cl.punch_time,
+        time: &raw const cl.time,
+        mtime: &raw mut cl.msg_time,
+        viewheight: &raw mut cl.view_height,
+        crouch: &raw mut cl.crouch,
+        pitch: &raw mut cl.ideal_pitch,
+        roll: &raw mut cl.ideal_roll,
+        ground: &raw mut cl.on_ground,
+        water: &raw mut cl.in_water,
+        paused: &raw mut cl.paused,
+        viewentity: &raw mut cl.view_entity,
+        view_flags: &raw mut cl.view_model.drawflags,
+        tint: &raw mut cl.view_model.color_shade,
+        track: &raw mut cl.cd_track,
+        looptrack: &raw mut cl.loop_track,
+        midi: (&raw mut cl.midi).cast(),
+        mod_name: (&raw mut cl.mod_name).cast(),
+        level: (&raw mut cl.level_name).cast(),
+        maxclients: &raw mut cl.max_clients,
+        gametype: &raw mut cl.game_type,
+        num_entities: &raw mut cl.num_entities,
+        num_statics: &raw mut cl.num_statics,
+        models: (&raw mut cl.models).cast(),
+        world: &raw mut cl.world,
+        scores: &raw const cl.scores,
+        items: (&raw mut cl.extra_items).cast(),
+        num_items: &raw mut cl.extra_count,
+        pages: (&raw mut cl.inventory).cast(),
+        next_page: &raw mut cl.next_page,
+        puzzles: (&raw mut cl.puzzles).cast(),
+        objectives: &raw mut cl.objectives[0],
+        objectives2: &raw mut cl.objectives[1],
+        camera: &raw mut cl.vars.cameramode,
+        // SC1/SC2 bit order. Slot 28 is the integer camera field above.
+        vars: [
+            &raw mut cl.vars.health, &raw mut cl.vars.level,
+            &raw mut cl.vars.intelligence, &raw mut cl.vars.wisdom,
+            &raw mut cl.vars.strength, &raw mut cl.vars.dexterity,
+            &raw mut cl.vars.weapon, &raw mut cl.vars.bluemana,
+            &raw mut cl.vars.greenmana, &raw mut cl.vars.experience,
+            &raw mut cl.vars.cnt_torch, &raw mut cl.vars.cnt_h_boost,
+            &raw mut cl.vars.cnt_sh_boost, &raw mut cl.vars.cnt_mana_boost,
+            &raw mut cl.vars.cnt_teleport, &raw mut cl.vars.cnt_tome,
+            &raw mut cl.vars.cnt_summon, &raw mut cl.vars.cnt_invisibility,
+            &raw mut cl.vars.cnt_glyph, &raw mut cl.vars.cnt_haste,
+            &raw mut cl.vars.cnt_blast, &raw mut cl.vars.cnt_polymorph,
+            &raw mut cl.vars.cnt_flight, &raw mut cl.vars.cnt_cubeofforce,
+            &raw mut cl.vars.cnt_invincibility, &raw mut cl.vars.artifact_active,
+            &raw mut cl.vars.artifact_low, &raw mut cl.vars.movetype,
+            ptr::null_mut(), &raw mut cl.vars.hasted,
+            &raw mut cl.vars.inventory, &raw mut cl.vars.rings_active,
+            &raw mut cl.vars.rings_low, &raw mut cl.vars.armor_amulet,
+            &raw mut cl.vars.armor_bracer, &raw mut cl.vars.armor_breastplate,
+            &raw mut cl.vars.armor_helmet, &raw mut cl.vars.ring_flight,
+            &raw mut cl.vars.ring_water, &raw mut cl.vars.ring_turning,
+            &raw mut cl.vars.ring_regeneration, &raw mut cl.vars.haste_time,
+            &raw mut cl.vars.tome_time, &raw mut cl.vars.max_health,
+            &raw mut cl.vars.max_mana, &raw mut cl.vars.flags,
+        ],
+        current_frame: &raw mut cl.current_frame,
+        last_frame: &raw mut cl.last_frame,
+        reference: &raw mut cl.reference_frame,
+        sequence: &raw mut cl.current_sequence,
+        last_sequence: &raw mut cl.last_sequence,
+        build: &raw mut cl.need_build,
+        frames: (&raw mut cl.frames).cast(),
+        removals: (&raw mut cl.removals).cast(),
+        num_remove: &raw mut cl.num_removals,
+        entities: (&raw mut cl_entities).cast(),
+        statics: (&raw mut cl_static_entities).cast(),
+        stride: size_of::<RenderEntity>(),
+        baseline: offset_of!(RenderEntity, baseline),
+        forcelink: offset_of!(RenderEntity, force_link),
+        msgtime: offset_of!(RenderEntity, msgtime),
+        msg_origins: offset_of!(RenderEntity, msg_origins),
+        msg_angles: offset_of!(RenderEntity, msg_angles),
+        origin: offset_of!(RenderEntity, origin),
+        angles: offset_of!(RenderEntity, angles),
+        model: offset_of!(RenderEntity, model),
+        frame: offset_of!(RenderEntity, frame),
+        syncbase: offset_of!(RenderEntity, syncbase),
+        colormap: offset_of!(RenderEntity, colormap),
+        sourcecolormap: offset_of!(RenderEntity, source_colormap),
+        colorshade: offset_of!(RenderEntity, color_shade),
+        effects: offset_of!(RenderEntity, effects),
+        skinnum: offset_of!(RenderEntity, skin),
+        scale: offset_of!(RenderEntity, scale),
+        drawflags: offset_of!(RenderEntity, drawflags),
+        abslight: offset_of!(RenderEntity, absolute_light),
+        alpha: offset_of!(RenderEntity, alpha),
+        movelerptime: offset_of!(RenderEntity, move_duration),
+        movethinktime: offset_of!(RenderEntity, think_time),
+        lerpflags: offset_of!(RenderEntity, lerp_flags),
+        lerpfinish: offset_of!(RenderEntity, lerp_finish),
+    }
+};
+
 extern "C" {
+    #[cfg(not(feature = "engine_storage"))]
     #[link_name = "H2_ParseFields"] static F: Fields;
     static mut net_message: SizeBufC;
     static mut cl_protocol: i32;
@@ -177,15 +362,41 @@ extern "C" {
     static mut current_loading_size: i32;
     static mut total_loading_size: i32;
     static mut loading_stage: i32;
-    fn H2_ParseColors(slot: i32) -> *mut u8;
-    fn H2_ParseSetScore(slot: i32, field: i32, value: i32, name: *const c_char);
-    fn H2_ParseModelName(index: i32) -> *const c_char;
-    fn H2_ParseGlow(index: i32, flags: i32, rgba: *const f32);
-    fn H2_ParseQuakeModel(model: Model) -> i32;
-    fn H2_ParseSync(model: Model) -> f32;
-    fn H2_ParseInterval(last: *mut f64, window: f32, time: f64) -> f32;
-    fn H2_ParseNumberedMusic() -> i32;
+    static H2_ParseRenderer: Renderer;
+    fn rand() -> i32;
+    #[cfg(feature = "engine_storage")]
+    static mut bgmtype: crate::cvar::CvarC;
+    #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_PlayMapMusic")]
+    fn BGM_PlayMapMusic(name: *const c_char, track: u8, looping: i32);
     fn CL_Muzzle_TakeRemoved(num: i32) -> i32;
+}
+
+// Measure server thinks, including animation-only frames. A duplicate
+// timestamp or a PVS gap anchors the next measurement without widening it.
+fn think_interval(last: &mut f64, mut window: f32, time: f64) -> f32 {
+    let gap = time - *last;
+    if *last > 0.0 && gap > 0.0 && gap <= 0.5 {
+        window = gap as f32;
+    }
+    *last = time;
+    if window > 0.0 { window } else { 0.1 }
+}
+
+unsafe fn forced_track() -> bool {
+    (*F.playback != 0 || *F.recording != 0) && *F.forced != -1
+}
+
+unsafe fn numbered_music() -> bool {
+    if forced_track() { return false; }
+    let kind = CStr::from_ptr(*F.music_type).to_bytes();
+    kind.eq_ignore_ascii_case(b"cd") || kind.eq_ignore_ascii_case(b"mp3")
+}
+
+// Signon and the music-type menu must honor the same demo override.
+#[no_mangle]
+pub unsafe extern "C" fn CL_PlayMapMusic() {
+    let track = if forced_track() { *F.forced } else { *F.track };
+    BGM_PlayMapMusic(F.midi, track as u8, 1);
 }
 
 // Persist across packets, not across unrelated reader invocations. Inventory
@@ -199,6 +410,107 @@ static mut SOUND_NAMES: [Path; SOUNDS as usize] = [[0; 64]; SOUNDS as usize];
 static mut CENTER: [c_char; 1024] = [0; 1024];
 
 unsafe fn js() -> bool { cl_protocol == RAVEN_112 && *F.js != 0 }
+const SERVICES: [&CStr; 59] = [
+    c"svc_bad", c"svc_nop", c"svc_disconnect", c"svc_updatestat",
+    c"svc_version", c"svc_setview", c"svc_sound", c"svc_time",
+    c"svc_print", c"svc_stufftext", c"svc_setangle", c"svc_serverinfo",
+    c"svc_lightstyle", c"svc_updatename", c"svc_updatefrags", c"svc_clientdata",
+    c"svc_stopsound", c"svc_updatecolors", c"svc_particle", c"svc_damage",
+    c"svc_spawnstatic", c"svc_raineffect", c"svc_spawnbaseline", c"svc_temp_entity",
+    c"svc_setpause", c"svc_signonnum", c"svc_centerprint", c"svc_killedmonster",
+    c"svc_foundsecret", c"svc_spawnstaticsound", c"svc_intermission", c"svc_finale",
+    c"svc_cdtrack", c"svc_sellscreen", c"svc_particle2", c"svc_cutscene",
+    c"svc_midi_name", c"svc_updateclass", c"svc_particle3", c"svc_particle4",
+    c"svc_set_view_flags", c"svc_clear_view_flags", c"svc_start_effect", c"svc_end_effect",
+    c"svc_plaque", c"svc_particle_explosion", c"svc_set_view_tint", c"svc_reference",
+    c"svc_clear_edicts", c"svc_update_inv", c"svc_setangle_interpolate", c"svc_update_kingofhill",
+    c"svc_toggle_statbar", c"svc_sound_update_pos", c"svc_mod_name", c"svc_skybox",
+    c"svc_fog", c"svc_stopsound_large", c"svc_sound_update_pos_large",
+];
+
+#[no_mangle]
+pub extern "C" fn H2_ServiceName(cmd: i32) -> *const c_char {
+    SERVICES.get(cmd as usize).copied().unwrap_or(c"<unnamed>").as_ptr()
+}
+
+// Both dialects use the same framing. Offer a hint only after a failure;
+// never guess from the angle bytes.
+#[no_mangle]
+pub unsafe extern "C" fn H2_ProtocolHint() -> *const c_char {
+    if cl_protocol != RAVEN_112 { c"" }
+    else if js() { c"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
+    else { c"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
+    .as_ptr()
+}
+
+// Console output can refresh the screen during signon. Keep that exit
+// inside the checked host callback and preserve each print boundary.
+unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
+    extern "C" {
+        fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
+        fn Host_TryPacketPrint(text: *const c_char) -> i32;
+    }
+    macro_rules! emit {
+        ($text:expr) => { if Host_TryPacketPrint($text.as_ptr()) != 0 { return Err(()); } };
+        ($format:expr, $($arg:expr),+) => {{
+            let mut text = core::mem::MaybeUninit::<[c_char; 128]>::uninit();
+            let out = text.as_mut_ptr().cast();
+            q_snprintf(out, 128, $format.as_ptr(), $($arg),+);
+            if Host_TryPacketPrint(out) != 0 { return Err(()); }
+        }};
+    }
+    match (p.resume, *F.shownet) {
+        (PacketStart, 1) => emit!(c"Time: %2.2f Pck: %i ", p.clock, net_message.cursize),
+        (PacketStart, 2) => emit!(c"------------------\n"),
+        (Show, 2) => {
+            let label = if p.cmd & 128 != 0 { c"fast update" }
+                else if let Some(name) = SERVICES.get(p.cmd as usize) { *name }
+                else { return Ok(()); };
+            emit!(c"%3i:%s\n", msg_readcount - 1, label.as_ptr());
+        }
+        (End, 1) => emit!(c"Ent: %i (%i bytes)", p.entities, p.bytes),
+        (End, 2) => emit!(c"%3i:END OF MESSAGE\n", msg_readcount - 1),
+        (Unknown, _) => {
+            emit!(c"Illegible server message: %d (0x%02x) at offset %d\n", p.cmd, p.cmd, p.pos);
+            if p.prev >= 0 {
+                emit!(c"  previous message: %s (%d) at offset %d, %d bytes\n",
+                    H2_ServiceName(p.prev), p.prev, p.prev_pos, p.pos - p.prev_pos);
+            } else if p.prev == -2 {
+                emit!(c"  previous message: entity fast update at offset %d\n", p.prev_pos);
+            }
+            // A slipped cursor often lands in a string. Keep the ASCII column
+            // beside the marked byte, even at the first or last packet row.
+            let start = ((p.pos - 32) & !15).max(0);
+            let end = (p.pos + 32).min(net_message.cursize);
+            let data = net_message.data;
+            emit!(c"  packet is %d bytes; showing %d..%d\n", net_message.cursize, start, end - 1);
+            for pos in (start..end).step_by(16) {
+                emit!(c"  %5i ", pos);
+                for i in pos..pos + 16 {
+                    if i >= end { emit!(c"   "); }
+                    else {
+                        let fmt = if i == p.pos { c">%02x" } else { c" %02x" };
+                        emit!(fmt, u32::from(*data.add(i as usize)));
+                    }
+                }
+                emit!(c"  ");
+                for i in pos..(pos + 16).min(end) {
+                    let ch = *data.add(i as usize);
+                    emit!(c"%c", i32::from(if (32..127).contains(&ch) { ch } else { b'.' }));
+                }
+                emit!(c"\n");
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn H2_PacketDiagnostic(p: &Packet) -> i32 {
+    diagnostic(p).is_err() as i32
+}
+
 unsafe fn angle() -> f32 { wire_angle(js()) }
 unsafe fn wire_angle(js19: bool) -> f32 {
     if !js19 { return MSG_ReadAngle(); }
@@ -274,10 +586,16 @@ const FINISH: i32 = 16;
 macro_rules! field {
     ($ent:expr, $name:ident, $ty:ty) => { *($ent).add(F.$name).cast::<$ty>() };
 }
+pub(crate) const MAX_STATICS: i32 = 2048;
+
+#[cfg(feature = "engine_storage")]
+#[path = "cl_fixture.rs"]
+pub(crate) mod fixture;
+
 unsafe fn entity(n: i32) -> *mut u8 { F.entities.add(n as usize * F.stride) }
 unsafe fn ensure(n: i32) -> *mut u8 {
     if *F.num_entities <= n {
-        let colors = H2_ParseColors(0);
+        let colors = *H2_ParseRenderer.colors;
         for slot in *F.num_entities..=n {
             field!(entity(slot), colormap, *mut u8) = colors;
         }
@@ -314,7 +632,7 @@ impl Packet {
             ensure(self.num)
         } else {
             self.x = *F.num_statics;
-            if self.x >= 2048 {
+            if self.x >= MAX_STATICS {
                 // Drain a complete record on overflow, including the model
                 // check, without taking an out-of-range entity pointer.
                 if self.resume != FullStatics { return FullStatics; }
@@ -335,7 +653,7 @@ impl Packet {
         let b = field!(e, baseline, Base).values;
         field!(e, model, Model) = *F.models.add(b.model as usize);
         field!(e, frame, i32) = b.frame as i32;
-        field!(e, colormap, *mut u8) = H2_ParseColors(0);
+        field!(e, colormap, *mut u8) = *H2_ParseRenderer.colors;
         field!(e, skinnum, i32) = b.skin as i32;
         field!(e, scale, i32) = b.scale as i32;
         field!(e, effects, i32) = b.effects as i32;
@@ -407,7 +725,7 @@ impl Packet {
         if field!(e, model, Model) != model {
             field!(e, model, Model) = model;
             if model.is_null() { self.force = 1; }
-            else { field!(e, syncbase, f32) = H2_ParseSync(model); }
+            else { field!(e, syncbase, f32) = sync_base(model); }
             if F.gl != 0 && n > 0 && n <= *F.maxclients { return Skin; }
             field!(e, lerpflags, i32) |= RESETANIM;
         }
@@ -434,13 +752,18 @@ impl Packet {
         let frame = read!(64, frame);
         field!(e, frame, i32) = frame;
         let mut shade = read!(1 << 19, colormap);
-        let slot = if !model.is_null() && H2_ParseQuakeModel(model) != 0 {
+        let slot = if !model.is_null() && *model.add(H2_ParseRenderer.path).cast::<u32>() == 0 {
             shade = 0; 0
         } else if n <= *F.maxclients { n } else { 0 };
-        let colors = H2_ParseColors(slot);
+        let colors = if slot == 0 {
+            *H2_ParseRenderer.colors
+        } else {
+            let score = (*F.scores).add((slot - 1) as usize);
+            (&raw mut (*score).translations).cast()
+        };
         field!(e, sourcecolormap, *mut u8) = colors;
         field!(e, colorshade, u8) = shade as u8;
-        field!(e, colormap, *mut u8) = if shade == 0 { colors } else { H2_ParseColors(-1) };
+        field!(e, colormap, *mut u8) = if shade == 0 { colors } else { H2_ParseRenderer.global };
         field!(e, skinnum, i32) = read!(1 << 16, skin);
         field!(e, drawflags, i32) = read!(1 << 16, drawflags);
         field!(e, effects, i32) = read!(1 << 17, effects);
@@ -473,7 +796,7 @@ impl Packet {
             if *F.lerpmove == 0 { field!(e, forcelink, i32) = 1; }
             else if self.force == 0 && (frame != self.oldframe || origins[0] != origins[1] || angles[0] != angles[1]) {
                 let window = &mut field!(e, movelerptime, f32);
-                *window = H2_ParseInterval(last, *window, time);
+                *window = think_interval(last, *window, time);
             }
         } else { *flags &= !MOVESTEP; }
         self.entities += 1;
@@ -781,10 +1104,12 @@ impl Packet {
                 // The software client never read the GL extension fields.
                 if F.gl != 0 {
                     for i in 2..self.models {
-                        if name == CStr::from_ptr(H2_ParseModelName(i)) {
+                        let model = *F.models.add(i as usize);
+                        if name == CStr::from_ptr(model.add(H2_ParseRenderer.name).cast()) {
                             let flags = short();
                             let rgba = [float(), float(), float(), float()];
-                            H2_ParseGlow(i, flags, rgba.as_ptr());
+                            *model.add(H2_ParseRenderer.flags).cast::<i32>() = flags;
+                            *model.add(H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba;
                         }
                     }
                 }
@@ -908,12 +1233,14 @@ impl Packet {
     unsafe fn score(&mut self) -> Action {
         self.x = byte();
         if !(0..*F.maxclients).contains(&self.x) { return BadSlot; }
+        let score = &mut *(*F.scores).add(self.x as usize);
         match self.cmd {
-            svc::UPDATE_NAME => H2_ParseSetScore(self.x, 0, 0, string()),
-            svc::UPDATE_FRAGS => H2_ParseSetScore(self.x, 1, short(), ptr::null()),
+            svc::UPDATE_NAME => { q_strlcpy(score.name.as_mut_ptr(), string(), score.name.len()); }
+            svc::UPDATE_FRAGS => score.frags = short(),
             _ => {
-                let field = if self.cmd == svc::UPDATE_CLASS { 2 } else { 3 };
-                H2_ParseSetScore(self.x, field, byte(), ptr::null());
+                let value = byte();
+                if self.cmd == svc::UPDATE_CLASS { score.player_class = value as f32; }
+                else { score.colors = value; }
                 return Translate;
             }
         }
@@ -992,7 +1319,7 @@ impl Packet {
                 *F.looptrack = byte();
                 // During signon wait for the MIDI name to choose between
                 // the two. Mid-level changes don't interrupt a forced track.
-                if *F.seeking == 0 && !MAP_MUSIC && H2_ParseNumberedMusic() != 0 { return Music; }
+                if *F.seeking == 0 && !MAP_MUSIC && numbered_music() { return Music; }
             }
             MIDI_NAME => {
                 q_strlcpy(F.midi, string(), 128);
