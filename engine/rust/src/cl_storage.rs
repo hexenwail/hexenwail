@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2026 Hexenwail contributors.
+// Renderer storage from hexen2/render.h and client.h. Addresses stay stable
+// across level changes; the reset path clears the pools in place.
+
+use crate::brush_types::Style;
+use crate::cl_entities::{Efrag, Light};
+use crate::cl_parse_h2::{Base, Frame, Page, Score, MAX_STATICS};
+use crate::edict_h2::EntVars;
+use crate::server_client_h2::{UserCommand, INVENTORY_PAGES};
+use crate::server_client_h2::map::{Effect, MAX_CLIENT_STATES, MAX_EDICTS, MAX_MODELS, MAX_SOUNDS};
+use core::ffi::c_char;
+use core::mem::{align_of, size_of, zeroed};
+
+type Vec3 = [f32; 3];
+
+#[cfg(not(feature = "platform_web_soft"))]
+#[repr(C)]
+struct LightCache {
+    surface: i32,
+    position: Vec3,
+    spot: Vec3,
+    texel: [i32; 2],
+}
+
+#[repr(C)]
+pub(crate) struct RenderEntity {
+    pub force_link: i32,
+    update_type: i32,
+    pub baseline: Base,
+    pub msgtime: f64,
+    pub msg_origins: [Vec3; 2],
+    pub origin: Vec3,
+    pub msg_angles: [Vec3; 2],
+    pub angles: Vec3,
+    pub model: *mut u8,
+    efrag: *mut Efrag,
+    pub frame: i32,
+    pub syncbase: f32,
+    pub colormap: *mut u8,
+    pub source_colormap: *mut u8,
+    pub color_shade: u8,
+    pub effects: i32,
+    pub skin: i32,
+    pub scale: i32,
+    pub drawflags: i32,
+    pub absolute_light: i32,
+    pub alpha: u8,
+    visframe: i32,
+    dlightframe: i32,
+    dlightbits: [u32; 4],
+    trivial_accept: i32,
+    topnode: *mut u8,
+    previous_origin: Vec3,
+    current_origin: Vec3,
+    previous_angles: Vec3,
+    current_angles: Vec3,
+    move_start: f64,
+    pub move_duration: f32,
+    pub think_time: f64,
+    pub lerp_flags: i32,
+    pub lerp_finish: f64,
+    previous_pose: i32,
+    current_pose: i32,
+    lerp_start: f32,
+    lerp_duration: f32,
+    #[cfg(not(feature = "platform_web_soft"))]
+    light_cache: LightCache,
+    light_model: *mut u8,
+    light_frame: u32,
+    #[cfg(not(feature = "platform_web_soft"))]
+    light_history: Vec3,
+    #[cfg(feature = "platform_web_soft")]
+    light_history: [f32; 2],
+}
+
+// The renderer only forwards this opaque address. Derive every slot from
+// the same record used by the pools, including the software renderer stride.
+pub(crate) static cl_entity_layout: crate::cl_entities::Entities = {
+    use core::mem::offset_of;
+    crate::cl_entities::Entities {
+        stride: size_of::<RenderEntity>(),
+        model: offset_of!(RenderEntity, model),
+        force: offset_of!(RenderEntity, force_link),
+        baseline: offset_of!(RenderEntity, baseline.flags),
+        msgtime: offset_of!(RenderEntity, msgtime),
+        origins: offset_of!(RenderEntity, msg_origins),
+        origin: offset_of!(RenderEntity, origin),
+        angles: offset_of!(RenderEntity, msg_angles),
+        angle: offset_of!(RenderEntity, angles),
+        previous: offset_of!(RenderEntity, previous_origin),
+        current: offset_of!(RenderEntity, current_origin),
+        previous_angle: offset_of!(RenderEntity, previous_angles),
+        current_angle: offset_of!(RenderEntity, current_angles),
+        start: offset_of!(RenderEntity, move_start),
+        window: offset_of!(RenderEntity, move_duration),
+        flags: offset_of!(RenderEntity, lerp_flags),
+        finish: offset_of!(RenderEntity, lerp_finish),
+        effects: offset_of!(RenderEntity, effects),
+        alpha: offset_of!(RenderEntity, alpha),
+        draw: offset_of!(RenderEntity, drawflags),
+    }
+};
+
+// Paired with the target compiler's assertions in cl_entities.h. The light
+// cache is GL-only; 32-bit x86 and wasm align double differently.
+const _: () = {
+    let soft = cfg!(feature = "platform_web_soft");
+    let stride = match (size_of::<usize>(), align_of::<f64>(), soft) {
+        (8, _, false) => 400,
+        (8, _, true) => 360,
+        (4, 8, false) => 376,
+        (4, 8, true) => 336,
+        (4, 4, false) => 364,
+        (4, 4, true) => 324,
+        _ => panic!("unsupported renderer ABI"),
+    };
+    assert!(size_of::<RenderEntity>() == stride);
+    assert!(size_of::<Efrag>() == 4 * size_of::<usize>());
+    assert!(size_of::<Light>() == 52 && size_of::<Style>() == 72);
+};
+
+#[no_mangle]
+pub(crate) static mut cl_efrags: [Efrag; 32768] = unsafe { zeroed() };
+#[no_mangle]
+pub(crate) static mut cl_entities: [RenderEntity; MAX_EDICTS as usize] = unsafe { zeroed() };
+#[no_mangle]
+pub(crate) static mut cl_static_entities: [RenderEntity; MAX_STATICS as usize] = unsafe { zeroed() };
+#[no_mangle]
+pub(crate) static mut cl_lightstyle: [Style; 256] = unsafe { zeroed() };
+#[no_mangle]
+pub(crate) static mut cl_dlights: [Light; 128] = unsafe { zeroed() };
+#[no_mangle]
+pub(crate) static mut cl_numvisedicts: i32 = 0;
+#[no_mangle]
+pub(crate) static mut cl_visedicts: [*mut RenderEntity; 16384] = [core::ptr::null_mut(); 16384];
+
+// client_state_t is reset on signon; client_static_t survives it. Keep the
+// reference frames embedded so the parser and demo snapshots share storage.
+#[repr(C)]
+pub(crate) struct ClientState {
+    pub move_messages: i32,
+    pub cmd: UserCommand,
+    pub stats: [i32; 32],
+    inventory_count: i32,
+    inventory_start: i32,
+    inventory_selected: i32,
+    inventory_order: [i32; 15],
+    items: i32,
+    pickup_time: [f32; 32],
+    face_anim_time: f32,
+    pub vars: EntVars,
+    pub shifts: [[i32; 4]; 5],
+    previous_shifts: [[i32; 4]; 5],
+    pub puzzles: [[c_char; 10]; 8],
+    pub demo_angles: [Vec3; 2],
+    pub view_angles: Vec3,
+    pub forced_angles: Vec3,
+    pub forced_time: f64,
+    pub msg_velocity: [Vec3; 2],
+    pub velocity: Vec3,
+    pub punch: Vec3,
+    pub punch_time: f64,
+    pub ideal_roll: f32,
+    roll_velocity: f32,
+    pub ideal_pitch: f32,
+    pitch_velocity: f32,
+    no_drift: i32,
+    drift_move: f32,
+    last_stop: f64,
+    pub view_height: f32,
+    pub crouch: f32,
+    pub paused: i32,
+    pub on_ground: i32,
+    pub in_water: i32,
+    pub intermission: i32,
+    pub completed_time: i32,
+    pub message_index: i32,
+    pub intermission_flags: i32,
+    pub intermission_pic: *const c_char,
+    pub lasting_time: i32,
+    pub intermission_next: i32,
+    quake_finale: i32,
+    pub msg_time: [f64; 2],
+    pub time: f64,
+    pub old_time: f64,
+    lerp_fraction: f64,
+    pub pending: UserCommand,
+    pub analog: UserCommand,
+    zoom: f32,
+    zoom_direction: f32,
+    pub last_received: f32,
+    pub models: [*mut u8; MAX_MODELS],
+    sounds: [*mut u8; MAX_SOUNDS],
+    pub inventory: [Page; INVENTORY_PAGES as usize],
+    pub extra_items: *mut u8,
+    pub extra_count: i32,
+    pub next_page: i32,
+    pub num_efrags: i32,
+    pub wheel_pitch: f32,
+    pub map_name: [c_char; 40],
+    pub level_name: [c_char; 40],
+    pub view_entity: i32,
+    pub max_clients: i32,
+    pub game_type: i32,
+    pub world: *mut u8,
+    pub free_efrags: *mut Efrag,
+    pub num_entities: i32,
+    pub num_statics: i32,
+    pub view_model: RenderEntity,
+    effects: [Effect; 256],
+    pub active_effects: [u32; 8],
+    pub cd_track: i32,
+    pub loop_track: i32,
+    pub midi: [c_char; 128],
+    pub mod_name: [c_char; 128],
+    pub current_frame: u8,
+    pub last_frame: u8,
+    pub reference_frame: u8,
+    pub current_sequence: u8,
+    pub last_sequence: u8,
+    pub need_build: u8,
+    pub scores: *mut Score,
+    pub light_level: i32,
+    pub frames: [Frame; 3],
+    pub removals: [i16; MAX_CLIENT_STATES],
+    pub num_removals: i16,
+    pub objectives: [u32; 2],
+}
+
+const _: () = {
+    let prefix = match (size_of::<usize>(), align_of::<f64>()) {
+        (8, _) => 117956,
+        (4, 8) => 105608,
+        (4, 4) => 105600,
+        _ => panic!("unsupported client ABI"),
+    };
+    assert!(core::mem::offset_of!(ClientState, frames) == prefix + size_of::<RenderEntity>());
+    assert!(size_of::<Frame>() == 655364);
+    assert!(size_of::<Effect>() == 340);
+};
+
+#[no_mangle]
+pub(crate) static mut cl: ClientState = unsafe { zeroed() };
+
+pub(crate) unsafe fn connected_map() -> *const c_char {
+    if crate::client_static::cls.state == 2 {
+        (&raw const cl.map_name).cast()
+    } else {
+        core::ptr::null()
+    }
+}

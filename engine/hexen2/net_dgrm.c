@@ -24,6 +24,10 @@
 #include "arch_def.h"
 #include "net_sys.h"
 #include "quakedef.h"
+
+#ifndef SERVERONLY
+void Cmd_ForwardToServer (void); /* control replay callback */
+#endif
 #include "net_defs.h"
 #include "net_dgrm.h"
 #include "../rust/net_dgrm_h2_target.h"

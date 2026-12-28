@@ -6,9 +6,9 @@
 # with `connect hw://`, then types commands into the client console with real
 # key events (tools/headless-drive.sh) and checks the server acted on them:
 #
-#   say TOKEN          Host_Say -> Cmd_ForwardToServer
-#   cmd say TOKEN2     Cmd_ForwardToServer_f (the "cmd" command)
-#   kill               Host_Kill_f -> Cmd_ForwardToServer, seen as the -2
+#   say TOKEN          Host_Say -> forward_to_server
+#   cmd say TOKEN2     explicit forwarding without the "cmd" verb
+#   kill               Host_Kill_f -> forward_to_server, seen as the -2
 #                      frags ClientKill charges, read from the server's status
 #   hwflood x50        ~9500 bytes of say in one frame, past the netchan's
 #                      7500: the client must disconnect and say why, not go
@@ -112,7 +112,7 @@ FLOOD="flood$(printf 'x%.0s' $(seq 1 175))"
 rm -f "$FIFO"; mkfifo "$FIFO"
 SRV_CMD=$(printf 'exec %q -basedir %q -userdir %q -game hw -port %q +deathmatch 1 +map %q' \
 	"$SERVER" "$BASEDIR" "$WORK/srvuser" "$PORT" "$MAP")
-SHELL=$(command -v bash) script -qefc "$SRV_CMD" "$SLOG" < "$FIFO" >/dev/null 2>&1 &
+TERM=xterm SHELL=$(command -v bash) script -qefc "$SRV_CMD" "$SLOG" < "$FIFO" >/dev/null 2>&1 &
 SRV_PID=$!
 exec 3> "$FIFO"
 sleep 3
@@ -142,7 +142,7 @@ DRIVE_PID=$!
 
 # headless-drive copies qconsole.log out only when the run ends; this is the
 # file the sandboxed engine is writing right now.
-LIVE="$SHOTS/work/home/.local/share/hexen2/qconsole.log"
+LIVE="$SHOTS/work/userdir/qconsole.log"
 wait_live() {
 	local n=0
 	until grep -qF -- "$1" "$LIVE" 2>/dev/null; do
@@ -165,8 +165,8 @@ frags_now() {
 }
 
 FRAGS_BEFORE=""; FRAGS_AFTER=""
-if wait_live "HexenWorld signon complete"; then
-	sleep 2
+# Signon can finish before the server has admitted the player.
+if wait_live "joined the game"; then
 	# Positive control: the session and both logs are live.
 	printf 'say %s\n' "$T_SRV" >&3
 	FRAGS_BEFORE=$(frags_now "fragsa$TOK")

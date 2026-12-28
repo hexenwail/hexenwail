@@ -380,6 +380,9 @@ FINISH_MUTANTS = [
 # Link the production callbacks against the same small player/command fixture
 # as the C checks. Keep its field layout independent of the full engine ABI.
 FLY_TYPES = r'''
+mod host_client_commands {
+    extern "C" { #[link_name = "Cmd_ForwardToServer"] pub fn forward_to_server(); }
+}
 mod cmd {
     pub const SRC_COMMAND: i32 = 1;
     extern "C" {
@@ -498,7 +501,7 @@ FLY_MUTANTS = [
     (ADMIN, "atof(Cmd_Argv(1)) != 0.0", "atoi(Cmd_Argv(1)) != 0", "fly 0.5 read as off"),
     (ADMIN, "1 => (*sv_player).v.movetype != FLY,", "1 => true,", "no toggle"),
     (HOST, 'Cmd_AddCommand(c"fly".as_ptr(), Some(Host_Fly_f));', "", "hosts never register fly"),
-    (ADMIN, "    Cmd_ForwardToServer();", "    {}", "typed fly not forwarded"),
+    (ADMIN, "    crate::host_client_commands::forward_to_server();", "    {}", "typed fly not forwarded"),
 ]
 
 ITEMS = (

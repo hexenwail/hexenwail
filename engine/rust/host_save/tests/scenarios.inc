@@ -78,15 +78,6 @@ char *FS_MakePath_BUF(int base, int *err, char *s, size_t size, const char *path
 	if (err) *err = overflow;
 	return s;
 }
-char *FS_MakePath_VABUF(int base, int *err, char *s, size_t size, const char *fmt, ...)
-{
-	char buf[1024];
-	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(buf, sizeof(buf), fmt, ap);
-	va_end(ap);
-	return FS_MakePath_BUF(base, err, s, size, buf);
-}
 int Sys_mkdir(const char *path, qboolean crash)
 {
 	printf("mkdir %s\n", path);

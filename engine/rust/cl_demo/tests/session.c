@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
  * In-process engine surface for the two target layouts. The generator links
- * cl_demo.c; Cargo links cl_demo_target.c and the production Rust modules.
+ * cl_demo.c; Cargo links the production Rust modules and host boundary.
  * The same callbacks exercise real FILE/pack and inflated quakefs handles. */
 #include "quakedef.h"
 #include "cl_muzzle.h"
@@ -9,7 +9,42 @@
 #include <setjmp.h>
 #include <stdint.h>
 #include <time.h>
-#ifndef CARGO_REPLAY
+#ifdef CARGO_REPLAY
+#include "cl_demo_boundary.inc"
+#include <stddef.h>
+typedef struct { int *count; entity_state2_t *states; } demo_frame_t;
+#define DEMO_FRAME(i) { &cl.frames[i].count, cl.frames[i].states }
+#define DEMO_TAIL (offsetof(client_state_t, frames) + sizeof(cl.frames))
+const struct {
+	double *time, *oldtime;
+	const double *mtime;
+	const vec3_t *angles;
+	vec3_t (*views)[2];
+	demo_region_t prefix, tail, styles, lights;
+	demo_frame_t frames[3];
+	size_t state_size;
+	scoreboard_t **scores;
+	int *maxclients;
+	size_t score_size;
+	entity_t *entities;
+	int *num_entities;
+	size_t entity_size;
+	float *last_received;
+} Demo_Fields = {
+	&cl.time, &cl.oldtime, cl.mtime, &cl.viewangles, &cl.mviewangles,
+	{ &cl, offsetof(client_state_t, frames) }, { (byte *)&cl + DEMO_TAIL, sizeof(cl) - DEMO_TAIL },
+	{ cl_lightstyle, sizeof(cl_lightstyle) }, { cl_dlights, sizeof(cl_dlights) },
+	{ DEMO_FRAME(0), DEMO_FRAME(1), DEMO_FRAME(2) }, sizeof(entity_state2_t),
+	&cl.scores, &cl.maxclients, sizeof(scoreboard_t), cl_entities, &cl.num_entities, sizeof(entity_t),
+	&cl.last_received_message
+};
+#undef DEMO_FRAME
+#undef DEMO_TAIL
+extern demo_outcome_t replay_advance(void);
+static void CL_AdvanceTime(void) { Demo_Finish(replay_advance()); }
+#else
+void CL_AdvanceTime(void);
+void CL_InitDemo(void);
 client_static_t cls;
 #endif
 client_state_t cl;
@@ -36,6 +71,29 @@ static int keys, received, result, parses, clears, saves, restores, expected_err
 static int extra[4];
 static jmp_buf escape, fatal_escape;
 static int escape_parse;
+
+#ifdef CARGO_REPLAY
+/* Catch parser exits below Rust, then resume the outer C escape only once
+ * the checked operation returns. Nested disconnects restore the enclosing guard. */
+static jmp_buf *callback;
+int Cmd_TryInvoke(xcommand_t fn)
+{
+	jmp_buf env, *parent = callback;
+	callback = &env;
+	if (setjmp(env)) {
+		callback = parent;
+		return 1;
+	}
+	fn();
+	callback = parent;
+	return 0;
+}
+void Host_Propagate(int failed)
+{
+	assert(failed && escape_parse);
+	longjmp(callback ? *callback : escape, 1);
+}
+#endif
 
 void Sys_Error(const char *fmt, ...)
 {
@@ -148,6 +206,7 @@ int NET_GetMessage(struct qsocket_s *socket)
 
 /* Distinct values and sizes detect omission, reordering and wrong offsets in
  * the target snapshot, including a gap right at the zero-run threshold. */
+#ifdef DEMO_ORACLE
 static void save(demostate_t *s, int i)
 {
 	byte gap[9] = {0};
@@ -172,6 +231,22 @@ STATIC_STATE(CL_TEnts, 0)
 STATIC_STATE(CL_Effects, 1)
 STATIC_STATE(CL_Muzzle, 2)
 STATIC_STATE(V, 3)
+#else
+static byte gap[4][9];
+#define GAP(i, off, len) { &gap[i][off], len }
+const demo_region_t CL_TEnts_Regions[] = { DEMO_REGION(extra[0]), GAP(0,0,3), GAP(0,3,3) };
+const demo_region_t CL_Effects_Regions[] = { DEMO_REGION(extra[1]), GAP(1,0,2), GAP(1,2,2), GAP(1,4,3) };
+const demo_region_t CL_Muzzle_Regions[] = { DEMO_REGION(extra[2]), GAP(2,0,8) };
+const demo_region_t V_Regions[] = { DEMO_REGION(extra[3]), GAP(3,0,2), GAP(3,2,2), GAP(3,4,2), GAP(3,6,3) };
+void CL_Muzzle_AfterRestore(void)
+{
+	restores++;
+	for (int i = 0; i < 4; i++)
+		for (int j = 0; j < 6 + i; j++) assert(!gap[i][j]);
+}
+void captured(void) { saves++; }
+extern void extend_keyframe(void);
+#endif
 
 static void world(int n)
 {
@@ -203,7 +278,14 @@ void CL_ParseServerMessage(void)
 	assert(cls.demoseeking && snd_mute_starts == 3);
 	parses++;
 	fprintf(trace, "parse %ld %a %a\n", cls.demofh.pos, cl.time, cl.mtime[0]);
-	if (escape_parse) longjmp(escape, 1);
+	if (escape_parse) {
+#ifdef CARGO_REPLAY
+		assert(callback);
+		longjmp(*callback, 1);
+#else
+		longjmp(escape, 1);
+#endif
+	}
 	MSG_BeginReading();
 	assert(MSG_ReadByte() == svc_time);
 	world((int)MSG_ReadFloat());
@@ -486,6 +568,9 @@ static void fatal(int negative, int layout)
 			world(1); cl.time = 2;
 			CL_DemoKeyframe();
 			expected_error = 2;
+#ifdef CARGO_REPLAY
+			extend_keyframe();
+#endif
 			args[1] = "1";
 			seek();
 		} else {
@@ -506,7 +591,11 @@ char *DemoTest_Run(int file, const char *scenario, const byte *data, size_t n, s
 	char *log;
 	trace = open_memstream(&log, size);
 	assert(trace);
+#ifdef CARGO_REPLAY
+	seek = CL_DemoSeek_f;
+#else
 	if (!seek) CL_InitDemo();
+#endif
 	file_backed = file;
 	if (!strcmp(scenario, "commands")) commands();
 	else if (!strcmp(scenario, "record")) recording();

@@ -9,10 +9,7 @@ int d_lightstylevalue[256];
 
 static void SetStyle (int index, const char *map)
 {
-	lightstyle_t *ls = &cl_lightstyle[index];
-	strcpy (ls->map, map);
-	ls->length = strlen (map);
-	CL_SetLightstyleLevels (ls);
+	CL_SetLightstyle (&cl_lightstyle[index], map);
 }
 
 static void Sample (double time, int lerp, int flat)

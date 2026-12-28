@@ -572,11 +572,9 @@ try. `-vanillaprogs` restores exactly the meaning of "vanilla" that
 records us having lost — a bug report can say "reproduced with `-vanillaprogs`"
 and mean something precise.
 
-**Where it goes.** Update `USAGE.md`, client and dedicated help in
-`engine/rust/src/sys_unix.rs`, and the Windows dedicated `help_strings[]` in
-`engine/hexen2/server/sys_win.c`. The Windows client uses the GUI entry
-point `WinMain` and has no `help_strings`
-and no `PrintHelp` — nothing to add there.
+**Where it goes.** Update `USAGE.md` and the shared command-line help in
+`engine/rust/src/sys_start.rs`. The Windows client uses the GUI entry point
+`WinMain` and has no command-line help.
 
 ### `sv_gamecode` — the cvar that happened anyway
 

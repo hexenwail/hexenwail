@@ -775,14 +775,10 @@ set(SOFT_RENDERER_SOURCES
 
 # Client sources from hexen2
 set(CLIENT_SOURCES
-    ${ENGINE_TOP}/rust/cl_demo_target.c
     ${ENGINE_TOP}/hexen2/cl_effect.c
-    ${ENGINE_TOP}/hexen2/cl_input.c
-    ${ENGINE_TOP}/hexen2/cl_main.c
     ${ENGINE_TOP}/hexen2/cl_muzzle.c
     ${ENGINE_TOP}/hexen2/cl_parse.c
     ${ENGINE_TOP}/hexen2/cl_tent.c
-    ${ENGINE_TOP}/hexen2/cl_cmd.c
     ${ENGINE_TOP}/hexen2/console.c
     ${ENGINE_TOP}/hexen2/keys.c
     ${ENGINE_TOP}/hexen2/menu.c
@@ -886,7 +882,7 @@ elseif(WIN32)
 
     # System
     list(APPEND PLATFORM_SOURCES
-        ${ENGINE_TOP}/hexen2/sys_win.c
+        ${ENGINE_TOP}/rust/sys_win_target.c
         ${COMMONDIR}/sys_sdl.c
     )
 
@@ -985,7 +981,7 @@ endif()
 # Only the listen host can recover with longjmp. Both standalone servers
 # terminate on VM failure; neither needs the client's return bridge.
 set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2 cl_string texteff game_rules draw_charset cl_inlude)
-list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content chase cdaudio)
+list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_input cl_content chase cdaudio)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis lightmap_policy render_state platform_input platform_web)
 if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
     list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window reflection)
@@ -1151,10 +1147,10 @@ function(engine_rs_attach tgt variant)
     file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/rust/link-libraries-${tgt}.txt
         CONTENT "$<TARGET_PROPERTY:${tgt},LINK_LIBRARIES>\n")
 
-    # Remaining target facts and variadic entry points.
+    if(NOT WIN32)
+        target_sources(${tgt} PRIVATE ${RUST_ENGINE_RS_DIR}/sys_unix_dir.c)
+    endif()
     target_sources(${tgt} PRIVATE
-        # C variadic path formatters and FS_ResolveCasePath (struct dirent).
-        ${RUST_ENGINE_RS_DIR}/quakefs_variadic.c
         # The layouts hull selection reads -- edict_t, entvars_t, qmodel_t,
         # server_t -- are each target's own; this fills world_hull.rs's
         # table of offsets from them.  See world_target.h.
@@ -1611,7 +1607,7 @@ else()
 
     # Both server targets use the SDL-free system adapters.
     if(WIN32)
-        list(APPEND SERVER_SOURCES ${ENGINE_TOP}/hexen2/server/sys_win.c)
+        list(APPEND SERVER_SOURCES ${ENGINE_TOP}/rust/sys_win_target.c)
     else()
         list(APPEND SERVER_SOURCES ${ENGINE_TOP}/rust/sys_unix_target.c)
     endif()
@@ -1700,7 +1696,7 @@ else()
         ${RUST_ENGINE_RS_DIR}/sv_ucmd_hw_target.c
     )
     if(WIN32)
-        list(APPEND HWSV_SOURCES ${HW_TOP}/server/sys_win.c)
+        list(APPEND HWSV_SOURCES ${ENGINE_TOP}/rust/sys_win_target.c)
     else()
         list(APPEND HWSV_SOURCES ${ENGINE_TOP}/rust/sys_unix_target.c)
     endif()

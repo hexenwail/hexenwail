@@ -11,7 +11,6 @@
 #include "sys_sdl.h"
 #include "snd_sys.h"
 #endif
-#include <dirent.h>
 #include <errno.h>
 #include <fnmatch.h>
 #include <sys/stat.h>
@@ -20,53 +19,12 @@
 #include <unistd.h>
 #include <utime.h>
 
-cvar_t sys_nostdout = {"sys_nostdout", "0", CVAR_NONE};
-#if defined(H2W)
-int devlog;
-#elif defined(SERVERONLY)
-qboolean isDedicated = true;
-float HW_UnixTicrate (void) { return sys_ticrate.value; }
-#else
-qboolean isDedicated;
-cvar_t sys_throttle = {"sys_throttle", "0.02", CVAR_ARCHIVE};
-#endif
-
-/* Build-time facts that cannot be inferred from the Rust target. */
-const char *const HW_UnixPlatform = PLATFORM_STRING;
-const double HW_UnixEngine = ENGINE_VERSION;
+#include "sys_target.h"
 const int HW_UnixDemo =
 #ifdef DEMOBUILD
 	1;
 #else
 	0;
-#endif
-#ifdef H2W
-const char *const HW_UnixVersion = HOT_VERSION_STR;
-const char *const HW_UnixRelease = HOT_VERSION_REL_DATE;
-#else
-const char *const HW_UnixVersion = HW_VERSION;
-const int HW_UnixOptions = 0
-#ifndef DEMOBUILD
-#ifdef H2MP
-	| 1
-#else
-	| 2
-#endif
-#endif
-#ifndef SERVERONLY
-#ifdef GLQUAKE
-	| 4
-#endif
-#ifndef _NO_SOUND
-#if SOUND_NUMDRIVERS
-	| 8
-#endif
-#if HAVE_SDL_SOUND
-	| 16
-#endif
-#endif
-#endif
-	;
 #endif
 
 #if DO_USERDIRS
@@ -106,13 +64,6 @@ void HW_UnixUtime (const char *path, int64_t modified)
 	utime(path, &stamp);
 }
 
-DIR *HW_UnixOpenDir (const char *path) { return opendir(path); }
-const char *HW_UnixReadDir (DIR *dir)
-{
-	struct dirent *entry = readdir(dir);
-	return entry ? entry->d_name : NULL;
-}
-void HW_UnixCloseDir (DIR *dir) { closedir(dir); }
 int HW_UnixMatch (const char *pattern, const char *name) { return fnmatch(pattern, name, FNM_PATHNAME); }
 
 int HW_UnixReady (void)
@@ -126,7 +77,6 @@ int HW_UnixReady (void)
 
 FILE *HW_UnixStdout (void) { return stdout; }
 FILE *HW_UnixStderr (void) { return stderr; }
-int HW_UnixSilent (void) { return sys_nostdout.integer; }
 
 #ifdef SERVERONLY
 void HW_UnixTime (int64_t *sec, int *usec)
@@ -198,17 +148,6 @@ void (*const HW_UnixWebFatal)(const char *) = Unix_WebFatal;
 void (*const HW_UnixWebQuit)(void) = NULL;
 void (*const HW_UnixWebFatal)(const char *) = NULL;
 #endif
-
-FUNC_NORETURN void HW_UnixFatal (const char *text);
-void Sys_Error (const char *error, ...)
-{
-	va_list ap;
-	char text[MAX_PRINTMSG];
-	va_start(ap, error);
-	q_vsnprintf(text, sizeof(text), error, ap);
-	va_end(ap);
-	HW_UnixFatal(text);
-}
 
 #ifdef __wasm__
 int HW_UnixMain (int argc, char **argv);

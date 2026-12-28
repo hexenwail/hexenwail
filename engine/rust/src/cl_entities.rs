@@ -6,12 +6,15 @@
 // Hexen II cl_main.c, gl_model.c and model.c. The client and its listen
 // server share stable C model addresses. Never retain a reference over an
 // engine call: cache operations can relocate data, and a load or renderer
-// callback can exit the frame entirely. The C drivers execute each returned
-// action synchronously. Only libc math/random and the pure profile PRNG
-// run inside a step. All cursor and pool storage is supplied by the host.
+// callback can exit the frame entirely. Yield to the C caller for loads and
+// abortable particle trails. The engine owns the pools; replays supply their own.
 
 use crate::brush_types::Style;
 use core::{ffi::{c_char, CStr}, ptr};
+
+#[cfg(feature = "engine_storage")]
+#[path = "cl_diagnostics.rs"]
+pub(crate) mod diagnostics;
 
 type Vec3 = [f32; 3];
 type Glow = [f32; 10];
@@ -23,7 +26,7 @@ type Glow = [f32; 10];
 macro_rules! fields {
     ($layout:ident, $slot:ident, $($name:ident: $ty:ty),+ $(,)?) => {
         #[repr(C)]
-        pub struct $layout { stride: usize, $($name: usize),+ }
+        pub struct $layout { pub(crate) stride: usize, $(pub(crate) $name: usize),+ }
         struct $slot<'a> { base: *mut u8, layout: &'a $layout }
         impl $layout {
             // SAFETY: base points to the table described by this layout;
@@ -184,28 +187,126 @@ pub unsafe extern "C" fn h2_mod_defaults(layout: &Models, base: *mut u8, save: i
 
 // Retire statics before the host loses the previous level's count. Clear
 // the other pools separately, after the view, demo and message reset hooks.
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_clear(client: *mut u8, size: usize, statics: *mut u8, count: i32, stride: usize) {
+unsafe fn h2_cl_clear(client: *mut u8, size: usize, statics: *mut u8, count: i32, stride: usize) {
     statics.write_bytes(0, count as usize * stride);
     client.write_bytes(0, size);
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_clear_pools(
-    frags: *mut u8, nf: usize, entities: *mut u8, ne: usize,
-    lights: *mut u8, nl: usize, styles: *mut u8, ns: usize,
-) {
-    frags.write_bytes(0, nf);
-    entities.write_bytes(0, ne);
-    lights.write_bytes(0, nl);
-    styles.write_bytes(0, ns);
+#[cfg(feature = "cl_entities")]
+mod reset {
+    use super::*;
+    use crate::vm_callback::{invoke, VmResult};
+
+    #[repr(C)]
+    struct Region { data: *mut u8, size: usize }
+
+    #[repr(C)]
+    struct Reset {
+        active: *const i32,
+        client: Region,
+        statics: *mut u8,
+        count: *const i32,
+        stride: usize,
+        message: *mut crate::sizebuf::SizeBufC,
+        frags: Region,
+        entities: Region,
+        lights: Region,
+        styles: Region,
+        free: *mut *mut Efrag,
+        frame: *mut u8,
+        sequence: *mut u8,
+        reference: *mut u8,
+        last: *mut u8,
+        last_sequence: *mut u8,
+        build: *mut u8,
+    }
+
+    #[cfg(feature = "engine_storage")]
+    const CL_ResetFields: Reset = unsafe {
+        use crate::{cl_storage::*, client_static::cls, server_client_h2::sv};
+        use core::mem::size_of;
+        const fn region<T>(data: *mut T) -> Region {
+            Region { data: data.cast(), size: size_of::<T>() }
+        }
+        Reset {
+            active: &raw const sv.active,
+            client: region(&raw mut cl),
+            statics: (&raw mut cl_static_entities).cast(),
+            count: &raw const cl.num_statics,
+            stride: size_of::<RenderEntity>(),
+            message: &raw mut cls.message,
+            frags: region(&raw mut cl_efrags),
+            entities: region(&raw mut cl_entities),
+            lights: region(&raw mut cl_dlights),
+            styles: region(&raw mut cl_lightstyle),
+            free: &raw mut cl.free_efrags,
+            frame: &raw mut cl.current_frame,
+            sequence: &raw mut cl.current_sequence,
+            reference: &raw mut cl.reference_frame,
+            last: &raw mut cl.last_frame,
+            last_sequence: &raw mut cl.last_sequence,
+            build: &raw mut cl.need_build,
+        }
+    };
+
+    extern "C" {
+        #[cfg(not(feature = "engine_storage"))]
+        static CL_ResetFields: Reset;
+        static mut v_bloodscreen: crate::texteff::Blood;
+        fn CL_ShutdownCSProgs();
+        fn V_ResetPunchAngle();
+        fn CL_ClearTEnts();
+        fn CL_ClearEffects();
+        fn CL_Muzzle_Clear();
+        fn SCR_SetPlaqueMessage(message: *const c_char);
+        fn SB_InvReset();
+        #[cfg(not(feature = "engine_storage"))]
+        fn Host_ClearMemory();
+        #[cfg(not(feature = "cl_demo"))]
+        fn CL_DemoKeys_Clear();
+    }
+
+    crate::vm_export!(CL_ClearState, CL_TryClearState, clear_state());
+    unsafe fn clear_state() -> VmResult<()> {
+        invoke(CL_ShutdownCSProgs)?;
+        let f = &CL_ResetFields;
+        // Host_ClearMemory also zeroes cl on remote joins. Preserve the old
+        // length so an aborted or smaller load cannot inherit static models.
+        let count = *f.count;
+        if *f.active == 0 {
+            #[cfg(feature = "engine_storage")]
+            crate::sv_main_spawn::clear_memory()?;
+            #[cfg(not(feature = "engine_storage"))]
+            Host_ClearMemory();
+        }
+        h2_cl_clear(f.client.data, f.client.size, f.statics, count, f.stride);
+        V_ResetPunchAngle();
+        // Blood timers and demo keyframes belong to the old level clock.
+        crate::texteff::TextEff_BloodReset(&raw mut v_bloodscreen);
+        #[cfg(feature = "cl_demo")]
+        crate::cl_demo::CL_DemoKeys_Clear();
+        #[cfg(not(feature = "cl_demo"))]
+        CL_DemoKeys_Clear();
+        crate::sizebuf::SZ_Clear(f.message);
+        for region in [&f.frags, &f.entities, &f.lights, &f.styles] {
+            region.data.write_bytes(0, region.size);
+        }
+        CL_ClearTEnts();
+        CL_ClearEffects();
+        CL_Muzzle_Clear();
+        *f.free = h2_cl_link_pool(f.frags.data.cast(), (f.frags.size / core::mem::size_of::<Efrag>()) as i32,
+            &mut *f.frame, &mut *f.sequence, &mut *f.reference, &mut *f.last, &mut *f.last_sequence, &mut *f.build);
+        SCR_SetPlaqueMessage(c"".as_ptr());
+        SB_InvReset();
+        Ok(())
+    }
 }
+
 
 #[repr(C)]
 pub struct Efrag { links: [*mut u8; 3], next: *mut Efrag }
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_link_pool(
+unsafe fn h2_cl_link_pool(
     pool: *mut Efrag, count: i32, frame: &mut u8, seq: &mut u8, reference: &mut u8,
     last: &mut u8, last_seq: &mut u8, build: &mut u8,
 ) -> *mut Efrag {
@@ -231,8 +332,7 @@ pub struct State {
 
 // The world walk appends statics. Re-rendering without a new client frame
 // (timerefresh, envmap) must start with just the dynamic list again.
-#[no_mangle]
-pub extern "C" fn h2_cl_present(state: &mut State, count: &mut i32) {
+fn present(state: &mut State, count: &mut i32) {
     if state.presented != state.relinks {
         state.presented = state.relinks;
         state.count = *count;
@@ -241,8 +341,7 @@ pub extern "C" fn h2_cl_present(state: &mut State, count: &mut i32) {
     }
 }
 
-#[no_mangle]
-pub extern "C" fn h2_cl_lerp(time: &mut f64, msg: &mut [f64; 2], disabled: i32, timedemo: i32) -> f32 {
+fn lerp(time: &mut f64, msg: &mut [f64; 2], disabled: i32, timedemo: i32) -> f32 {
     let mut tick = (msg[0] - msg[1]) as f32;
     if tick == 0.0 || disabled != 0 || timedemo != 0 {
         *time = msg[0];
@@ -269,8 +368,7 @@ fn blend(old: Vec3, new: Vec3, fraction: f32, angles: bool) -> Vec3 {
     })
 }
 
-#[no_mangle]
-pub extern "C" fn h2_cl_begin(
+fn begin(
     state: &mut State, count: &mut i32, frac: f32, speeds: &[Vec3; 2], velocity: &mut Vec3,
     views: &[Vec3; 2], angles: &mut Vec3, demo: i32, intro: i32,
 ) {
@@ -289,7 +387,7 @@ pub struct Frame<'a> {
     visible: *mut *mut u8, count: *mut i32, capacity: i32,
 }
 
-#[repr(C)]
+#[derive(Default)]
 pub struct Actor {
     index: i32, effects: i32, quake: i32, darkfield: i32, alias_flash: i32,
     muzzle: i32, trail_light: i32, old: Vec3, forward: Vec3,
@@ -362,8 +460,7 @@ impl Entity<'_> {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_relink(
+unsafe fn next_actor(
     frame: &Frame, actor: &mut Actor, entities: *mut u8, count: i32,
 ) -> i32 {
     // Start after the world; skip sparse slots without crossing the ABI.
@@ -396,6 +493,12 @@ pub struct Light {
     key: i32, dark: i32, color: [f32; 4],
 }
 
+#[cfg(feature = "engine_storage")]
+pub(crate) unsafe fn active_lights(now: f64) -> i32 {
+    use crate::cl_storage::cl_dlights;
+    (&*(&raw const cl_dlights)).iter().filter(|dl| f64::from(dl.die) >= now && dl.radius != 0.0).count() as i32
+}
+
 #[repr(C)]
 pub struct Profile { color: Vec3, radius: i32, jitter: u32, torch: i32 }
 #[repr(C)]
@@ -416,8 +519,8 @@ struct Lights<'a> {
 }
 
 impl Pool {
-    // SAFETY: the C driver owns all four arrays and exclusively lends the
-    // state and dlights until this action returns. Eye and styles are inputs.
+    // The single-threaded client lends the state and lights until this
+    // operation returns. No renderer callback may run with a live borrow.
     unsafe fn borrow(&self) -> Lights<'_> {
         Lights {
             state: &mut *self.state, lights: &mut *self.lights,
@@ -425,6 +528,166 @@ impl Pool {
         }
     }
 }
+
+
+#[cfg(feature = "cl_entities")]
+mod presentation {
+    use super::*;
+    #[cfg(feature = "engine_storage")]
+    use crate::{cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, cl_numvisedicts}, host_frame::host_frametime};
+
+    // Interpolation and light hints survive level changes, unlike the pools.
+    static mut STATE: State = State { presented: -1, ..unsafe { core::mem::zeroed() } };
+    #[cfg(feature = "engine_storage")]
+    use crate::{cl_storage::{cl_entity_layout, cl_visedicts}, client_static::cls,
+        cl_init::{cl_nolerp, r_lerpmove, r_dlight_profiles}, chase::chase_active, cl_demo::intro_playing};
+    use crate::cvar::CvarC;
+
+    #[repr(C)]
+    struct RenderLayout { kind: usize, flags: usize, profile: usize, extra: usize, renderer: i32 }
+
+    #[repr(C)]
+    struct Inputs {
+        time: *mut f64, times: *mut [f64; 2],
+        speeds: *const [Vec3; 2], velocity: *mut Vec3, views: *const [Vec3; 2], angles: *mut Vec3,
+        demo: *const i32, timedemo: *const i32, view: *const i32, count: *const i32,
+        clients: *const i32,
+    }
+    #[cfg(feature = "engine_storage")]
+    const INPUTS: Inputs = unsafe {
+        Inputs {
+            time: &raw mut cl.time, times: &raw mut cl.msg_time,
+            speeds: &raw const cl.msg_velocity, velocity: &raw mut cl.velocity,
+            views: &raw const cl.demo_angles, angles: &raw mut cl.view_angles,
+            demo: &raw const cls.demoplayback, timedemo: &raw const cls.timedemo,
+            view: &raw const cl.view_entity, count: &raw const cl.num_entities,
+            clients: &raw const cl.max_clients,
+        }
+    };
+
+    extern "C" {
+        static r_origin: Vec3;
+        static CL_RenderLayout: RenderLayout;
+        static mut gl_flashintensity: CvarC;
+        static mut r_dynamic: CvarC;
+        static mut gl_extra_dynamic_lights: CvarC;
+        static mut gl_torch_dlight: CvarC;
+        static mut gl_missile_glows: CvarC;
+        static mut gl_coloredlight: CvarC;
+        #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
+        fn HWCL_Active() -> i32;
+        #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
+        fn HWCL_LerpPoint() -> f32;
+        fn CL_Muzzle_BeginFrame();
+    }
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        static cl_entity_layout: Entities;
+        static mut cl_numvisedicts: i32;
+        static mut cl_dlights: [Light; 128];
+        static cl_lightstyle: [Style; 256];
+        static mut cl_entities: u8;
+        #[link_name = "CL_ReplayFrame"]
+        static INPUTS: Inputs;
+        static mut cl_visedicts: [*mut u8; 16384];
+        static mut cl_nolerp: CvarC;
+        static mut intro_playing: i32;
+        static mut r_lerpmove: CvarC;
+        static mut chase_active: CvarC;
+        static mut r_dlight_profiles: CvarC;
+        static host_frametime: f64;
+    }
+
+    unsafe fn light_pool() -> Pool {
+        Pool {
+            state: &raw mut STATE,
+            lights: &raw mut cl_dlights,
+            styles: &raw const cl_lightstyle,
+            eye: &raw const r_origin,
+            time: *INPUTS.time,
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_AllocDlight(key: i32) -> *mut Light {
+        alloc_light(&light_pool(), key, &cl_entity_layout, (&raw mut cl_entities).cast(), *INPUTS.count)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_DecayLights() {
+        decay(&mut *(&raw mut cl_dlights), *INPUTS.time, host_frametime as f32);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_VisEdictsForRender() {
+        present(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts));
+    }
+
+    unsafe fn interpolation(f: &Inputs) -> f32 {
+        // Replays exercise both clocks. The web client links only H2.
+        #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
+        if HWCL_Active() != 0 {
+            return HWCL_LerpPoint();
+        }
+        lerp(&mut *f.time, &mut *f.times, cl_nolerp.integer, *f.timedemo)
+    }
+
+    unsafe fn frame() -> Frame<'static> {
+        let f = &INPUTS;
+        let fraction = interpolation(f);
+        CL_Muzzle_BeginFrame();
+        begin(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts), fraction,
+            &*f.speeds, &mut *f.velocity, &*f.views, &mut *f.angles, *f.demo, intro_playing);
+        let model = &CL_RenderLayout;
+        Frame {
+            pool: light_pool(), latest: (*f.times)[0], fraction, intensity: gl_flashintensity.value,
+            view: *f.view, step: r_lerpmove.integer, chase: chase_active.integer,
+            profiles: r_dlight_profiles.integer, dynamic: r_dynamic.integer,
+            extra: gl_extra_dynamic_lights.integer, torch: gl_torch_dlight.integer,
+            missile: gl_missile_glows.integer, colored: gl_coloredlight.integer,
+            renderer: model.renderer, layout: &cl_entity_layout,
+            model_type: model.kind, model_flags: model.flags, model_profile: model.profile,
+            visible: (&raw mut cl_visedicts).cast(), count: &raw mut cl_numvisedicts, capacity: 16384,
+        }
+    }
+
+    #[repr(C)]
+    struct Override {
+        active: i32, extra: i32, trail_flags: i32, trail_override: i32, orb: i32, light: i32,
+        origin: Vec3, model: *const u8, glow: Glow,
+    }
+
+    #[cfg_attr(not(feature = "engine_storage"), export_name = "CL_TryRelinkEntities")]
+    pub(crate) unsafe extern "C" fn relink_frame() -> i32 {
+        extern "C" {
+            fn R_GetPimpSelfOnly(keys: *mut *const i32) -> i32;
+            fn R_GetPimpOverride(key: i32) -> *const Override;
+        }
+        let frame = frame();
+        let entities = (&raw mut cl_entities).cast();
+        let mut actor = Actor::default();
+        if !relink(&frame, &mut actor, entities, INPUTS.count, INPUTS.clients) { return 1; }
+
+        // Self-only controllers are never sent as visible entities. A slot
+        // ever seen in the PVS must go dark when it leaves it.
+        let mut keys = ptr::null();
+        for i in 0..R_GetPimpSelfOnly(&mut keys) {
+            let key = *keys.add(i as usize);
+            let Some(p) = R_GetPimpOverride(key).as_ref() else { continue; };
+            if p.light == 0 || p.extra & NO_LIGHT != 0 { continue; }
+            if !p.model.is_null() && *p.model.add(CL_RenderLayout.extra).cast::<i32>() & NO_LIGHT != 0 {
+                continue;
+            }
+            if *frame.layout.slot(entities, key as usize).msgtime() == 0.0 {
+                frame.pool.borrow().cast(key, p.origin, &p.glow);
+            }
+        }
+        0
+    }
+}
+
+#[cfg(feature = "engine_storage")]
+pub(crate) use presentation::relink_frame;
 
 fn distance(a: Vec3, b: Vec3) -> f64 {
     let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -518,16 +781,14 @@ impl Lights<'_> {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_alloc(
+unsafe fn alloc_light(
     pool: &Pool, key: i32, layout: &Entities, base: *mut u8, count: i32,
 ) -> *mut Light {
     let org = (key > 0 && key < count).then(|| *layout.slot(base, key as usize).origin());
     pool.borrow().alloc(key, org)
 }
 
-#[no_mangle]
-pub extern "C" fn h2_cl_decay(lights: &mut [Light; 128], now: f64, frame: f32) {
+fn decay(lights: &mut [Light; 128], now: f64, frame: f32) {
     for dl in lights {
         if f64::from(dl.die) < now || dl.decay == 0.0 || dl.radius == 0.0 { continue; }
         if dl.radius > 0.0 {
@@ -551,8 +812,7 @@ const TORCH: i32 = 1;
 const CAST: i32 = 128;
 const NO_LIGHT: i32 = 256;
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_visuals(
+unsafe fn visuals(
     frame: &Frame, actor: &mut Actor, base: *mut u8, applied: i32, quake: i32,
 ) -> i32 {
     let mut ent = frame.layout.slot(base, 0);
@@ -640,8 +900,7 @@ unsafe fn entity_lights(
 // Most actors need no renderer call between lighting and publication. Only
 // suspend for a real trail; its callback can consume random numbers, mutate
 // the entity, or abort the frame. No borrow crosses that callback.
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_submit(
+unsafe fn submit(
     frame: &Frame, actor: &mut Actor, base: *mut u8, pimp: i32, gs: &Glow, flags: i32,
 ) -> i32 {
     let mut ent = frame.layout.slot(base, 0);
@@ -682,11 +941,52 @@ unsafe fn trail_light(frame: &Frame, actor: &Actor, org: &Vec3) {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_publish(frame: &Frame, actor: &Actor, base: *mut u8) {
-    let mut ent = frame.layout.slot(base, 0);
-    trail_light(frame, actor, ent.origin());
-    publish(frame, actor.index, ent);
+#[cfg(feature = "cl_entities")]
+unsafe fn relink(
+    frame: &Frame, actor: &mut Actor, entities: *mut u8, count: *const i32, clients: *const i32,
+) -> bool {
+    extern "C" {
+        fn R_RemoveEfrags(ent: *mut u8);
+        fn CL_Muzzle_Apply(ent: *mut u8, old: *mut Vec3) -> i32;
+        fn CL_QuakeLights(index: i32, clients: i32) -> i32;
+        fn R_DarkFieldParticles(ent: *mut u8);
+        fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const Glow) -> i32;
+        fn CL_AliasFlash(index: i32);
+        fn AngleVectors(angles: *const Vec3, forward: *mut Vec3, right: *mut Vec3, up: *mut Vec3);
+        fn R_GetEntityModelFlags(ent: *mut u8) -> i32;
+        fn Host_TryRocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32) -> i32;
+    }
+    loop {
+        let action = next_actor(frame, actor, entities, *count);
+        if action == 0 { return true; }
+        let mut ent = frame.layout.slot(entities, actor.index as usize);
+        if action == 1 {
+            R_RemoveEfrags(ent.base);
+            continue;
+        }
+        let applied = CL_Muzzle_Apply(ent.base, &raw mut actor.old);
+        let quake = applied != 0 && CL_QuakeLights(actor.index, *clients) != 0;
+        if visuals(frame, actor, ent.base, applied, quake as i32) == 0 { continue; }
+        if actor.darkfield != 0 { R_DarkFieldParticles(ent.base); }
+        let mut glow = ptr::null();
+        let pimp = R_GetPimpFlags(ent.base, &mut glow);
+        if actor.alias_flash != 0 && frame.renderer == 0 { CL_AliasFlash(actor.index); }
+        if actor.muzzle != 0 {
+            let mut right = [0.0; 3];
+            let mut up = [0.0; 3];
+            AngleVectors(ent.angle(), &raw mut actor.forward, &mut right, &mut up);
+        }
+        let flags = R_GetEntityModelFlags(ent.base);
+        let trail = submit(frame, actor, ent.base, pimp, &*glow, flags);
+        if trail >= 0 {
+            // The renderer may abort, move the endpoint or remove the model.
+            // Do not publish a partial actor or retain borrows over the call.
+            let end = ent.base.add(frame.layout.origin).cast();
+            if Host_TryRocketTrail(&raw mut actor.old, end, trail) != 0 { return false; }
+            trail_light(frame, actor, ent.origin());
+            publish(frame, actor.index, ent);
+        }
+    }
 }
 
 unsafe fn publish(frame: &Frame, index: i32, mut ent: Entity<'_>) {
@@ -712,14 +1012,4 @@ pub extern "C" fn h2_cl_visible(renderer: i32, kind: i32, alpha: i32, draw: &mut
         if renderer == 2 && alpha != 0 && alpha < 255 { *draw |= 128; }
     }
     1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_self_light(
-    pool: &Pool, key: i32, msgtime: f64, active: i32, extra: i32, model: i32, org: &Vec3, gs: &Glow,
-) {
-    // A slot ever seen in the PVS must go dark when it leaves it.
-    if active != 0 && msgtime == 0.0 && (extra | model) & NO_LIGHT == 0 {
-        pool.borrow().cast(key, *org, gs);
-    }
 }

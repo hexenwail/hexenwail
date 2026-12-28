@@ -75,6 +75,9 @@ double host_frametime;
 qboolean intro_playing;
 static int mode, hw;
 static jmp_buf abort_frame;
+#ifndef TRAIL_ABORT
+#define TRAIL_ABORT abort_frame
+#endif
 static int trail_action;
 static qmodel_t models[40];
 #define ACTORS(p,n) SLOTS("actors", p, n, entity_t, model, models)
@@ -115,7 +118,7 @@ void R_RocketTrail(vec3_t start, vec3_t end, int type)
 		assert(end == e->origin);
 		SNAP(cl_numvisedicts); SNAP(e->forcelink); SNAP(cl_dlights);
 		end[2] += 9;
-		if (trail_action == 1) longjmp(abort_frame, 1);
+		if (trail_action == 1) longjmp(TRAIL_ABORT, 1);
 		if (trail_action == 2) e->effects |= EF_NODRAW;
 		if (trail_action == 3) e->alpha = ENTALPHA_ZERO;
 		if (trail_action == 5) { e->model = NULL; e->alpha = ENTALPHA_ZERO; }

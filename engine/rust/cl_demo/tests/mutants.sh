@@ -32,7 +32,6 @@ if [[ ${1:-} == -- ]]; then
 else
     for dir in hexen2 h2shared; do ln -s "$PWD/../$dir" "$work/engine/$dir"; done
     ln -s "$PWD/../../common" "$work/common"
-    cp cl_demo_target.c "$work/engine/rust/"
     mkdir "$work/engine/rust/cl_demo"
     cp -R cl_demo/{Cargo.toml,build.rs,src,tests} "$work/engine/rust/cl_demo/"
     kill_cmd=(replay)
@@ -58,8 +57,8 @@ clock equality@self.time <= self.mtime@self.time < self.mtime
 timedemo duplicate@self.frame == self.last_frame@self.frame != self.last_frame
 slow motion@c.speed *= 0.25@c.speed *= 0.5
 left arrow@-5.0 * scale@5.0 * scale
-keepalive@first == SVC_NOP@first != SVC_NOP
-record unreliable@self.result != 1 && self.result != 2@self.result != 1
+keepalive@*net_message.data == SVC_NOP@*net_message.data != SVC_NOP
+record unreliable@result != 1 && result != 2@result != 1
 view history@views[1] = views[0];@views[1] = [0.0; 3];
 zero length@0..=limit@1..=limit
 negative length@0..=limit@-1..=limit
@@ -67,17 +66,17 @@ maximum length@0..=limit@0..limit
 header byte order@words.write(len.to_le_bytes())@words.write(len.to_be_bytes())
 angle encoding@angle.to_le_bytes()@angle.to_be_bytes()
 EOF counter@MESSAGES.wrapping_add(1)@MESSAGES.wrapping_add(2)
-track sign@if self.sign < 0@if self.sign > 0
-path capacity@name.len() + extension >= self.capacity@name.len() + extension > self.capacity
+track sign@if negative { track.wrapping_neg()@if !negative { track.wrapping_neg()
+path capacity@name.len() + extension >= PATH_MAX@name.len() + extension > PATH_MAX
 intro selection@name.eq_ignore_ascii_case(b"t9")@name == b"t9"
 record traversal@pair == b".."@pair == b"//"
-interval equality@c.mtime < h.keys@c.mtime <= h.keys
+interval equality@mtime < h.keys@mtime <= h.keys
 thinning interval@self.interval *= 2.0@self.interval *= 1.0
-key offset@cmd.offset = key.offset;@cmd.offset = key.offset + 1;
-exact seek@k.time <= cmd.target@k.time < cmd.target
-backstop@cmd.target = first.time;@cmd.target = 0.0;
-seek mute@s.mute += 1;@s.mute += 2;
-seek particles@            Action::Particles@            Action::Done
+key offset@offset: key.offset,@offset: key.offset + 1,
+exact seek@k.time <= target@k.time < target
+backstop@target = first.time;@target = 0.0;
+seek mute@snd_mute_starts += 1;@snd_mute_starts += 2;
+seek particles@        R_ClearParticles();@
 decoded byte count@Some(size - raw.len())@Some(size - raw.len() + 1)
 MUTANTS
 (( survived == 0 )) || { echo "FAIL: $survived of $count survived"; exit 1; }

@@ -591,7 +591,7 @@ jobs:
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
             -fno-sanitize-recover=all -o lightstyles_test engine/tests/lightstyles_test.c \
-            engine/hexen2/cl_parse.c "$RENDER_LIB" -lm
+            "$RENDER_LIB" -lm
           ./lightstyles_test
 
       - name: Restore map visibility after switching off r_novis in place

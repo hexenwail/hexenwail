@@ -35,6 +35,92 @@
 #include <setjmp.h>
 #include <strings.h>
 
+/* Standalone packet replays own the level, entity pools and cvars. */
+extern cvar_t precache;
+void Replay_PlayMapMusic(const char *name, byte track, qboolean loop)
+{
+	BGM_PlayMapMusic(name, track, loop);
+}
+#ifdef GLQUAKE
+#define PARSE_GL 1
+#else
+#define PARSE_GL 0
+#endif
+const struct {
+	const qboolean *js;
+	const int *shownet, *lerpmove;
+	const qboolean *playback, *seeking;
+	int *signon;
+	const qboolean *recording;
+	const int *forced;
+	const char *const *music_type;
+	const qboolean *active;
+	const int *precache;
+	int gl;
+	int *stats;
+	vec3_t *viewangles, *velocity, *punch;
+	double *punchtime, *time, *mtime;
+	float *viewheight, *crouch, *pitch, *roll;
+	qboolean *ground, *water, *paused;
+	int *viewentity, *drawflags;
+	byte *tint;
+	int *track, *looptrack;
+	char *midi, *mod_name, *level;
+	int *maxclients, *gametype, *num_entities, *num_statics;
+	qmodel_t **models, **world;
+	scoreboard_t **scores;
+	ex_item_t **items;
+	int *num_items;
+	ex_inventory_page_t *pages;
+	int *next_page;
+	char (*puzzles)[10];
+	unsigned *objectives, *objectives2;
+	int *camera;
+	float *vars[46];
+	byte *current_frame, *last_frame, *reference, *sequence, *last_sequence, *build;
+	client_frames2_t *frames;
+	short *removals, *num_remove;
+	entity_t *entities, *statics;
+	size_t stride, offsets[23];
+} H2_ParseFields = {
+	&svs.js_protocol19, &cl_shownet.integer, &r_lerpmove.integer, &cls.demoplayback,
+	&cls.demoseeking, &cls.signon, &cls.demorecording, &cls.forcetrack, &bgmtype.string, &sv.active, &precache.integer, PARSE_GL,
+	cl.stats, &cl.viewangles, cl.mvelocity, &cl.punchangle, &cl.punchtime, &cl.time, cl.mtime,
+	&cl.viewheight, &cl.crouch, &cl.idealpitch, &cl.idealroll,
+	&cl.onground, &cl.inwater, &cl.paused, &cl.viewentity, &cl.viewent.drawflags,
+	&cl.viewent.colorshade, &cl.cdtrack, &cl.looptrack, cl.midi_name, cl.mod_name, cl.levelname,
+	&cl.maxclients, &cl.gametype, &cl.num_entities, &cl.num_statics,
+	cl.model_precache, &cl.worldmodel, &cl.scores, &cl.ex_items, &cl.num_ex_items,
+	cl.ex_inventory, &cl.next_page_id, cl.puzzle_pieces, &cl.info_mask, &cl.info_mask2,
+	&cl.v.cameramode, {
+		&cl.v.health, &cl.v.level, &cl.v.intelligence, &cl.v.wisdom,
+		&cl.v.strength, &cl.v.dexterity, &cl.v.weapon, &cl.v.bluemana,
+		&cl.v.greenmana, &cl.v.experience, &cl.v.cnt_torch, &cl.v.cnt_h_boost,
+		&cl.v.cnt_sh_boost, &cl.v.cnt_mana_boost, &cl.v.cnt_teleport, &cl.v.cnt_tome,
+		&cl.v.cnt_summon, &cl.v.cnt_invisibility, &cl.v.cnt_glyph, &cl.v.cnt_haste,
+		&cl.v.cnt_blast, &cl.v.cnt_polymorph, &cl.v.cnt_flight, &cl.v.cnt_cubeofforce,
+		&cl.v.cnt_invincibility, &cl.v.artifact_active, &cl.v.artifact_low, &cl.v.movetype,
+		NULL, &cl.v.hasted, &cl.v.inventory, &cl.v.rings_active,
+		&cl.v.rings_low, &cl.v.armor_amulet, &cl.v.armor_bracer, &cl.v.armor_breastplate,
+		&cl.v.armor_helmet, &cl.v.ring_flight, &cl.v.ring_water, &cl.v.ring_turning,
+		&cl.v.ring_regeneration, &cl.v.haste_time, &cl.v.tome_time, &cl.v.max_health,
+		&cl.v.max_mana, &cl.v.flags,
+	},
+	&cl.current_frame, &cl.last_frame, &cl.reference_frame,
+	&cl.current_sequence, &cl.last_sequence, &cl.need_build,
+	cl.frames, cl.RemoveList, &cl.NumToRemove,
+	cl_entities, cl_static_entities, sizeof(entity_t), {
+	offsetof(entity_t, baseline), offsetof(entity_t, forcelink), offsetof(entity_t, msgtime),
+	offsetof(entity_t, msg_origins), offsetof(entity_t, msg_angles), offsetof(entity_t, origin),
+	offsetof(entity_t, angles), offsetof(entity_t, model), offsetof(entity_t, frame),
+	offsetof(entity_t, syncbase), offsetof(entity_t, colormap), offsetof(entity_t, sourcecolormap),
+	offsetof(entity_t, colorshade), offsetof(entity_t, effects), offsetof(entity_t, skinnum),
+	offsetof(entity_t, scale), offsetof(entity_t, drawflags), offsetof(entity_t, abslight),
+	offsetof(entity_t, alpha), offsetof(entity_t, movelerptime), offsetof(entity_t, movethinktime),
+	offsetof(entity_t, lerpflags), offsetof(entity_t, lerpfinish),
+	}
+};
+
 #ifdef TRACE_PARSER
 unsigned long long trace_hash;
 unsigned trace_events;
@@ -58,6 +144,11 @@ static void event(const char *name, const char *fmt, ...)
 #else
 	(void) name; (void) fmt;
 #endif
+}
+int Host_TryPacketPrint(const char *text)
+{
+	Con_Printf("%s", text);
+	return 0;
 }
 #define EV(...) event(__func__, __VA_ARGS__)
 #define RECORD(name) void name(void) { EV("%d:%d", cls.signon, current_loading_size); }
@@ -219,7 +310,9 @@ void SCR_SetLoadingStatus(const char *fmt, ...)
 void Con_ResetReport(con_report_t category) { EV("%d", category); }
 int CL_GetMessage(void) { int result = poll_result; poll_result = 0; EV("%d", result); return result; }
 double Sys_DoubleTime(void) { EV("%a", realtime); return realtime; }
+#ifndef TEST_WIRE
 int NET_SendMessage(struct qsocket_s *s, sizebuf_t *b) { EV("%d %d %d", !!s, b->cursize, b->data[0]); return 1; }
+#endif
 void Cbuf_AddText(const char *s) { EV("%s", s); }
 void SCR_CenterPrint(const char *s) { EV("%s", s); }
 void CL_SetupIntermission(int n) { EV("%d", n); }

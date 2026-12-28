@@ -76,7 +76,11 @@ void CL_Muzzle_ViewReady (void);
 qboolean CL_Muzzle_InGunSpace (const entity_t *ent);
 
 /* Demo rewind (cl_demo.c, GitHub #76). */
+#ifdef DEMO_ORACLE
 void CL_Muzzle_SaveState (demostate_t *s);
 void CL_Muzzle_RestoreState (const byte **cur);
+#else
+void CL_Muzzle_AfterRestore (void);
+#endif
 
 #endif	/* H2_CL_MUZZLE_H */

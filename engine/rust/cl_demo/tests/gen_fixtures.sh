@@ -24,7 +24,7 @@ mapfile -t names < "$work/names"
 for layout in gl web; do
     defs=(-DGLQUAKE -DH2W_INTEGRATED)
     if [[ $layout == web ]]; then defs=(-DWEBSOFT -DWEBQUAKE); fi
-    flags=(-std=gnu11 -O2 -D_GNU_SOURCE "${defs[@]}" -ffunction-sections -fdata-sections
+    flags=(-std=gnu11 -O2 -D_GNU_SOURCE -DDEMO_ORACLE "${defs[@]}" -ffunction-sections -fdata-sections
            -Iengine/hexen2 -Iengine/h2shared -Icommon)
     "${CC:-cc}" "${flags[@]}" -c engine/h2shared/quakefs.c -o "$work/fs.o"
     "${CC:-cc}" "${flags[@]}" -Wall -Wextra -Werror "$work/fs.o" \

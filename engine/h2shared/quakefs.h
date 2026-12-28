@@ -202,9 +202,6 @@ qboolean FS_DirectoryExists (const char *dirname);
 	 * relative path without a trailing slash. Scans archive names, so ask
 	 * once per map, not once per asset. Does not change the last lookup. */
 
-/* These live in engine/rust/quakefs_variadic.c, not in the C original,
- * so they are declared extern: the quakefs differential harness renames every
- * plain declaration in this header to the C original's c_* name. */
 extern void FS_LookupBatchBegin (void);
 extern void FS_LookupBatchEnd (void);
 	/* Bracket a synchronous stretch of loading (a model, a texture search,
@@ -347,11 +344,8 @@ void  FS_LoadCacheFile (const char *path, struct cache_user_s *cu,
 
 char *FS_MakePath (int base, int *error, const char *path);
 	/* strcat to an FS path basename. returns a static buffer.  */
-char *FS_MakePath_VA (int base, int *error, const char *format, ...) FUNC_PRINTF(3,4);
-				/* like FS_MakePath(), but does varargs.  */
 char *FS_MakePath_BUF (int base, int *error, char *buf, size_t siz, const char *path);
-char *FS_MakePath_VABUF (int base, int *error, char *buf, size_t siz, const char *format, ...) FUNC_PRINTF(5,6);
-		/* like the two above, but with a user-provided buffer.  */
+	/* Like FS_MakePath, with a caller-provided buffer. */
 
 /* The following FS_*() stdio replacements are necessary if one is
  * to perform non-sequential reads on files reopened on pak files

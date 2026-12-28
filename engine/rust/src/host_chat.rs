@@ -146,15 +146,13 @@ pub unsafe extern "C" fn Host_Kick_f() {
     extern "C" {
         fn COM_Parse(data: *const c_char) -> *const c_char;
         fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
-        #[cfg(not(feature = "h2ded_target"))]
-        fn Cmd_ForwardToServer();
     }
     let who = if cmd_source == SRC_COMMAND {
         if sv.active == 0 {
             #[cfg(feature = "h2ded_target")]
             CON_Printf(PRINT_NORMAL, c"Server not active\n".as_ptr());
             #[cfg(not(feature = "h2ded_target"))]
-            Cmd_ForwardToServer();
+            crate::host_client_commands::forward_to_server();
             return;
         }
         if dedicated() {

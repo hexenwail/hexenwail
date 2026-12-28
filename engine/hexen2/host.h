@@ -75,6 +75,7 @@ void Host_WriteConfiguration (const char *fname);
 FUNC_NORETURN void Host_Error (const char *error, ...) FUNC_PRINTF(1,2);
 #ifndef SERVERONLY
 void Host_RecordError (const char *message);
+void Host_Propagate (int failed);
 #endif
 FUNC_NORETURN void Host_EndGame (const char *message, ...) FUNC_PRINTF(1,2);
 #ifdef __WATCOMC__

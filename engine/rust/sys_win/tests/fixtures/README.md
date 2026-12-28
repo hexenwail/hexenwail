@@ -4,8 +4,8 @@
 `original_h2ded.c` or `original_hwsv.c` with `original_cmdline.c` and the
 shared Win32/host events in `process.h`. Add `--check` to audit the files.
 `scripts/check-rust-sys-win.sh` audits and runs the offline release Cargo
-replay for the client, h2ded and hwsv. Each links its real `sys_win.c` adapter
-and `sys_win_target.h` layout checks, not an original implementation.
+replay for the client, h2ded and hwsv. Each links the shipping SDK layout
+checks and variadic adapter in `sys_win_target.c`, not an original implementation.
 
 Each line is `scenario exit-status trace`. The complete trace escapes backslash
 as `\\`, newline as `\n`, and other non-printable or non-ASCII bytes as

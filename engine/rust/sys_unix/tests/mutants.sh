@@ -10,7 +10,7 @@ ulimit -c 0
 mkdir "$work/rust"
 cd "$work/rust"
 ln -s "$here/../../../hexenworld" ../hexenworld
-cp -R "$here/../../"{src,Cargo.toml,build.rs} .
+cp -R "$here/../../"{src,Cargo.toml,build.rs,sys_unix_dir.c} .
 export CARGO_TARGET_DIR=$work/target SYS_UNIX_ENGINE=$PWD
 
 replay() {
@@ -74,11 +74,16 @@ mutants=(
 survived=0
 for mutation in "${mutants[@]}"; do
     IFS=@ read -r name from to <<< "$mutation"
+    case $name in
+        fatal-state|fatal-log|quit-shutdown|hw-log|help-gl) file=sys_start.rs ;;
+        *) file=sys_unix.rs ;;
+    esac
     FROM="$from" TO="$to" perl -0pe '
         die "expected one match\n" unless s/\Q$ENV{FROM}\E/$ENV{TO}/g == 1;
-    ' "$here/../../src/sys_unix.rs" > src/sys_unix.rs
+    ' "$here/../../src/$file" > "src/$file"
     status=0
     "${check[@]}" > "$work/check.log" 2>&1 || status=$?
+    cp "$here/../../src/$file" "src/$file"
     case $status in
         0) echo "SURVIVED $name"; survived=$((survived + 1)) ;;
         1) echo "killed $name" ;;

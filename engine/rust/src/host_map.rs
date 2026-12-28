@@ -26,13 +26,9 @@ extern "C" {
 
 #[cfg(not(feature = "h2ded_target"))]
 extern "C" {
-    fn CL_Disconnect();
     fn Key_SetDest(dest: i32);
     fn SCR_BeginLoadingPlaque();
     fn SCR_SetLoadingStatus(format: *const c_char, ...);
-    fn Host_ClientMapName() -> *const c_char;
-    fn Host_ClientLevelName() -> *const c_char;
-    fn Host_ClientIntermission() -> i32;
     static cl_playerclass: crate::cvar::CvarC;
     static mut loading_stage: i32;
 }
@@ -44,12 +40,12 @@ unsafe fn current_level() {
     );
     #[cfg(not(feature = "h2ded_target"))]
     if !crate::client_static::dedicated() {
-        let map = Host_ClientMapName();
+        let map = crate::cl_storage::connected_map();
         if !map.is_null() {
             CON_Printf(
                 PRINT_NORMAL,
                 c"Current level: %s [ %s ]\n".as_ptr(),
-                Host_ClientLevelName(),
+                (&raw const crate::cl_storage::cl.level_name).cast::<c_char>(),
                 map,
             );
         }
@@ -83,7 +79,7 @@ unsafe fn start() -> VmResult<()> {
     #[cfg(not(feature = "h2ded_target"))]
     {
         cls.demonum = -1;
-        invoke(CL_Disconnect)?;
+        crate::host_client_commands::disconnect()?;
         #[cfg(not(target_arch = "wasm32"))]
         crate::host_async::Host_WaitForSaveThread();
     }
@@ -155,7 +151,7 @@ pub(crate) unsafe fn autoload() -> bool {
     if sv_autoload.value == 0.0
         || *slot == 0
         || svs.maxclients != 1
-        || Host_ClientIntermission() != 0
+        || crate::cl_storage::cl.intermission != 0
     {
         return false;
     }

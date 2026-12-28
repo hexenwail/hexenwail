@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Lookup batches open and close in balance, across errors too (#1225).
 
-A lookup batch (engine/rust/quakefs_variadic.c) lets a map load trust each
+A lookup batch (engine/rust/src/lookup_batch.rs) lets a map load trust each
 directory listing once it has been checked.  A batch left open would make
 the rest of the session trust stale listings, so this test checks that
 every opener has a matching closer, and that the error paths close them.
 Nothing here needs game data.
 
-  - The batch API itself is lifted from quakefs_variadic.c and compiled with
+  - The Rust batch API is linked with
     the plaque's SCR_LoadBatchBegin/End, lifted from scr_loading.inc, then
     driven through what the engine does:
     - a plaque around model loads;
@@ -36,7 +36,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
-    "variadic": ROOT / "engine/rust/quakefs_variadic.c",
+    "batch": ROOT / "engine/rust/src/lookup_batch.rs",
+    "header": ROOT / "engine/h2shared/quakefs.h",
     "plaque": ROOT / "engine/h2shared/scr_loading.inc",
     "host": ROOT / "engine/hexen2/host.c",
     "recovery": ROOT / "engine/rust/src/host_recovery.rs",
@@ -54,7 +55,7 @@ DRIVER = r"""
 typedef int qboolean;
 #define true 1
 #define false 0
-@VARIADIC@
+@BATCH@
 @PLAQUE@
 static int fails;
 #define CHECK(c, m) do { if (!(c)) { printf("FAIL: %s\n", m); fails++; } } while (0)
@@ -72,7 +73,6 @@ int main (void)
 	FS_LookupBatchEnd ();
 	SCR_LoadBatchBegin ();	/* a second plaque begin: no second batch */
 	SCR_LoadBatchEnd ();
-	CHECK (fs_batch_depth == 0, "plaque: begin twice left a batch open");
 	CHECK (FS_LookupBatchGeneration () == 0, "plaque: generation outside a batch");
 
 	/* Host_Error mid-model: SCR_EndLoadingPlaque, then the reset */
@@ -80,13 +80,13 @@ int main (void)
 	FS_LookupBatchBegin ();
 	SCR_LoadBatchEnd ();
 	FS_LookupBatchReset ();
-	CHECK (fs_batch_depth == 0, "Host_Error: a batch survived");
+	CHECK (FS_LookupBatchGeneration () == 0, "Host_Error: a batch survived");
 
 	/* Host_EndGame mid-model: the reset, with the plaque still up */
 	SCR_LoadBatchBegin ();
 	FS_LookupBatchBegin ();
 	FS_LookupBatchReset ();
-	CHECK (fs_batch_depth == 0, "Host_EndGame: a batch survived");
+	CHECK (FS_LookupBatchGeneration () == 0, "Host_EndGame: a batch survived");
 	/* a model loaded before the next plaque must not be taken for it */
 	FS_LookupBatchBegin ();
 	SCR_LoadBatchBegin ();
@@ -94,13 +94,14 @@ int main (void)
 	CHECK (FS_LookupBatchGeneration () != 0, "next plaque: no batch of its own");
 	model ();
 	SCR_LoadBatchEnd ();
-	CHECK (fs_batch_depth == 0, "next plaque: unbalanced after Host_EndGame");
+	CHECK (FS_LookupBatchGeneration () == 0, "next plaque: unbalanced after Host_EndGame");
 	SCR_LoadBatchEnd ();	/* a second end does nothing */
 	FS_LookupBatchEnd ();
-	CHECK (fs_batch_depth == 0, "extra ends: depth went below zero");
+	CHECK (FS_LookupBatchGeneration () == 0, "extra ends: depth went below zero");
 	SCR_LoadBatchBegin ();
-	CHECK (fs_batch_depth == 1, "after extra ends: plaque batch not exactly one");
+	CHECK (FS_LookupBatchGeneration () != 0, "after extra ends: plaque did not reopen");
 	SCR_LoadBatchEnd ();
+	CHECK (FS_LookupBatchGeneration () == 0, "after extra ends: plaque left a batch open");
 
 	/* a plaque end after a reset must not close a batch opened since */
 	SCR_LoadBatchBegin ();
@@ -109,7 +110,7 @@ int main (void)
 	SCR_LoadBatchEnd ();
 	CHECK (FS_LookupBatchGeneration () != 0, "stale plaque end closed a later batch");
 	FS_LookupBatchEnd ();
-	CHECK (fs_batch_depth == 0, "stale plaque end: unbalanced");
+	CHECK (FS_LookupBatchGeneration () == 0, "stale plaque end: unbalanced");
 
 	/* Invalidate: a new generation inside, nothing outside */
 	SCR_LoadBatchBegin ();
@@ -119,7 +120,7 @@ int main (void)
 	       "Invalidate: same generation");
 	SCR_LoadBatchEnd ();
 	FS_LookupBatchInvalidate ();
-	CHECK (FS_LookupBatchGeneration () == 0 && fs_batch_depth == 0,
+	CHECK (FS_LookupBatchGeneration () == 0,
 	       "Invalidate: opened a batch");
 	return fails != 0;
 }
@@ -136,27 +137,27 @@ def body(src, head):
 
 
 def lift_runtime(t):
-    v = t["variadic"]
-    a = v.find("static int\t\tfs_batch_depth;")
-    b = v.find("#ifndef PLATFORM_WINDOWS", a)
     p = t["plaque"]
     c = p.find("static qboolean\t\tscr_loadbatch;")
     d = body(p, "static void SCR_LoadBatchEnd (void)")
-    if a < 0 or b < 0 or c < 0 or not d:
-        return None, None
+    if c < 0 or not d:
+        raise ValueError("missing SCR_LoadBatch functions")
     e = p.find(d) + len(d)
-    return v[a:b], p[c:e]
+    return p[c:e]
 
 
 def run_runtime(t, work):
-    v, p = lift_runtime(t)
-    if v is None:
-        return ["runtime: could not lift the batch API or SCR_LoadBatch*"]
-    src = DRIVER.replace("@VARIADIC@", v).replace("@PLAQUE@", p)
+    decls = "\n".join(line for line in t["header"].splitlines() if line.startswith("extern ") and "FS_LookupBatch" in line)
+    src = DRIVER.replace("@BATCH@", decls).replace("@PLAQUE@", lift_runtime(t))
+    rust = Path(work) / "lookup_batch.rs"
+    obj = rust.with_suffix(".o")
+    rust.write_text(t["batch"])
+    subprocess.run(["rustc", "--edition=2021", "-O", "--crate-type=lib", "--emit=obj",
+                    str(rust), "-o", str(obj)], check=True)
     c = Path(work) / "batch.c"
     exe = Path(work) / "batch"
     c.write_text(src)
-    r = subprocess.run(["cc", "-std=gnu99", "-w", "-o", str(exe), str(c)],
+    r = subprocess.run(["cc", "-std=gnu99", "-Werror", "-o", str(exe), str(c), str(obj)],
                        capture_output=True, text=True)
     if r.returncode:
         return ["runtime: compile failed: " + r.stderr.strip()[:400]]
@@ -183,10 +184,10 @@ def run_static(t):
     he = body(host, "void Host_Error (const char *error, ...)")
     error, end = t["recovery"].split("fn Host_RecoverEndGame(", 1)
     if not eg or not order(eg, "Host_RecoverEndGame (string)", "longjmp (host_abort") or not order(
-            end, "invoke(CL_Disconnect)", "FS_LookupBatchReset();"):
+            end, "disconnect()", "FS_LookupBatchReset();"):
         errs.append("Host_EndGame does not reset the batches before its longjmp")
     if not he or not order(he, "Host_RecoverError (string,", "longjmp (host_abort") or not order(
-            error, "invoke(SCR_EndLoadingPlaque)", "FS_LookupBatchReset();", "invoke(CL_Disconnect)"):
+            error, "invoke(SCR_EndLoadingPlaque)", "FS_LookupBatchReset();", "disconnect()"):
         errs.append("Host_Error does not end the plaque, then reset, then longjmp")
     for k in ("glmodel", "model"):
         m = body(t[k], "static qmodel_t *Mod_LoadModelBatched (qmodel_t *mod, qboolean crash)")
@@ -220,12 +221,12 @@ def run_static(t):
 
 
 def check(t, work):
-    return run_static(t) + run_runtime(t, work)
+    return run_static(t) or run_runtime(t, work)
 
 
 MUTANTS = [
-    ("variadic", "\tif (fs_batch_depth > 0)\n\t\tfs_batch_depth--;", "\tfs_batch_depth--;"),
-    ("variadic", "\tfs_batch_depth = 0;\n\tfs_batch_resets++;", "\tfs_batch_resets++;"),
+    ("batch", "DEPTH = DEPTH.saturating_sub(1);", "DEPTH = DEPTH.wrapping_sub(1);"),
+    ("batch", "    DEPTH = 0;\n    RESETS", "    RESETS"),
     ("plaque", "\tif (scr_loadbatch && scr_loadbatch_resets == FS_LookupBatchResets ())\n\t\treturn;",
      "\tif (scr_loadbatch)\n\t\treturn;"),
     ("plaque", "\tif (scr_loadbatch && scr_loadbatch_resets == FS_LookupBatchResets ())\n\t\tFS_LookupBatchEnd ();",

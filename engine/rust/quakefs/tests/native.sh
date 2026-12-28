@@ -17,15 +17,12 @@ sources=("$rust"/quakefs/tests/{session,compat}.c
          "$root/common/qsnprint.c" "$root/engine/h2shared/miniz.c")
 wrap=('-Wl,--wrap=opendir,--wrap=time,--wrap=stat,--wrap=readdir,--wrap=Cmd_StartupScript')
 if [[ $# == 3 ]]; then
-    # The original defines the path formatters itself. Take only the batch
-    # bookkeeping from the shim; discard its unused path and cache functions.
-    cc "${flags[@]}" -DFS_MakePath_VA=unused_va -DFS_MakePath_VABUF=unused_vabuf \
-        -c "$rust/quakefs_variadic.c" -o batch.o
+    rustc --edition=2021 -O --crate-type=lib --emit=obj "$rust/src/lookup_batch.rs" -o batch.o
     cc "${flags[@]}" -DGENERATE -Wl,--gc-sections "${wrap[@]}" -o generate \
         "$rust/quakefs/tests/gen_fixtures.c" "$root/engine/h2shared/quakefs.c" \
         "${sources[@]}" batch.o "$3" -lm
 else
-    sources+=("$rust"/quakefs_variadic.c)
+    sources+=("$rust"/sys_unix_dir.c)
     cc "${flags[@]}" -MMD -c "${sources[@]}"
     for src in "${sources[@]}"; do
         base=${src##*/}

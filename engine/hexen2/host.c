@@ -23,6 +23,7 @@
  */
 
 #include "quakedef.h"
+#include <stddef.h>
 
 #ifdef SERVERONLY
 #include "host_lifecycle.inc"
@@ -30,6 +31,8 @@
 #include "bgmusic.h"
 #include "cl_hw.h"
 #include "cl_csqc.h"
+#include "cl_entities.h"
+#include "cl_demo_boundary.inc"
 
 #include "cdaudio.h"
 #include <setjmp.h>
@@ -38,22 +41,6 @@ static jmp_buf	host_abort;
 #ifdef PR_EXEC_LIVE
 #include "host_vm.inc"
 #endif
-
-
-const char *Host_ClientMapName (void)
-{
-	return cls.state == ca_connected ? cl.mapname : NULL;
-}
-
-const char *Host_ClientLevelName (void)
-{
-	return cl.levelname;
-}
-
-int Host_ClientIntermission (void)
-{
-	return cl.intermission;
-}
 
 /*
 ================
@@ -116,14 +103,14 @@ void Host_Error (const char *error, ...)
 //============================================================================
 
 COMPILE_TIME_ASSERT(title_names, sizeof(cl.levelname) == 40 && sizeof(cl.mapname) == 40);
-void Host_UpdateStats (const char *map, const char *level, int kills, int total, int *edicts);
-void Host_ClientStats (void)
-{
-	Host_UpdateStats (cl.mapname, cl.levelname, cl.stats[STAT_MONSTERS],
-			  cl.stats[STAT_TOTALMONSTERS], &dev_stats.edicts);
-}
+_Static_assert(sizeof(devstats_t) == 7 * sizeof(int) && MAX_EFFECTS == 256 &&
+	       offsetof(devstats_t, packetsize) == 0 && offsetof(devstats_t, edicts) == sizeof(int) &&
+	       offsetof(devstats_t, visedicts) == 2 * sizeof(int) && offsetof(devstats_t, efrags) == 3 * sizeof(int) &&
+	       offsetof(devstats_t, effects) == 4 * sizeof(int) && offsetof(devstats_t, streams) == 5 * sizeof(int) &&
+	       offsetof(devstats_t, dlights) == 6 * sizeof(int), "client statistics ABI");
+_Static_assert(STAT_MONSTERS == 14 && STAT_TOTALMONSTERS == 12, "title stat indices");
 
-int Host_TryRenderFrame (float time, int split);
+demo_outcome_t Host_TryRenderFrame (float time, int split);
 void Host_RunFrame (float time)
 {
 #ifdef FPS_20
@@ -132,7 +119,7 @@ void Host_RunFrame (float time)
 	const int split = 0;
 #endif
 	if (!setjmp(host_abort))
-		Host_Propagate (Host_TryRenderFrame (time, split));
+		Demo_Finish (Host_TryRenderFrame (time, split));
 }
 
 COMPILE_TIME_ASSERT(host_colormap_grades, VID_GRADES == 64);

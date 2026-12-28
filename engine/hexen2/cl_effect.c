@@ -69,21 +69,12 @@ static int	EffectEntityCount;
 
 /* Demo rewind (cl_demo.c, GitHub #76).  cl.Effects and its active bits ride
  * in the cl snapshot; the entities they index and the HW RNG are here. */
-void CL_Effects_SaveState (demostate_t *s)
-{
-	DemoState_Put (s, EffectEntities, sizeof(EffectEntities));
-	DemoState_Put (s, EntityUsed, sizeof(EntityUsed));
-	DemoState_Put (s, &EffectEntityCount, sizeof(EffectEntityCount));
-	DemoState_Put (s, &hw_effect_seed, sizeof(hw_effect_seed));
-}
-
-void CL_Effects_RestoreState (const byte **cur)
-{
-	DemoState_Get (cur, EffectEntities, sizeof(EffectEntities));
-	DemoState_Get (cur, EntityUsed, sizeof(EntityUsed));
-	DemoState_Get (cur, &EffectEntityCount, sizeof(EffectEntityCount));
-	DemoState_Get (cur, &hw_effect_seed, sizeof(hw_effect_seed));
-}
+const demo_region_t CL_Effects_Regions[] = {
+	DEMO_REGION(EffectEntities),
+	DEMO_REGION(EntityUsed),
+	DEMO_REGION(EffectEntityCount),
+	DEMO_REGION(hw_effect_seed),
+};
 
 void CL_InitEffects (void)
 {

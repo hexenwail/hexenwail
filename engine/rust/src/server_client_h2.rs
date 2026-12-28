@@ -229,7 +229,7 @@ pub unsafe fn is_js19(protocol: i32) -> bool {
     protocol == PROTOCOL_RAVEN_112 && svs.js_protocol19 != 0
 }
 
-#[cfg(feature = "sv_main_sound")]
+#[cfg(any(feature = "sv_main_sound", feature = "cl_input"))]
 #[inline]
 pub(crate) unsafe fn write_angle(msg: *mut SizeBufC, angle: f32, js: bool) {
     if js {
