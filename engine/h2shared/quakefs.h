@@ -61,8 +61,6 @@ void FS_GameNames (char out[FS_GAMENAMES_LEN]);
  * supplied, loose[0] and loose[1] say whether a loose progs.dat would
  * shadow an archive member in data1 and data1 + portals respectively. */
 qboolean FS_ProbeCampaigns (qboolean loose[2]);
-/* Parse a campaign's optional gamecode choice before the game reset. */
-extern int QuakeFS_TargetGameArgs (char *choice, size_t size);
 #endif
 
 unsigned int FS_GetPortalsPathID (void);

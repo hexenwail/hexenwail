@@ -3451,6 +3451,26 @@ void FS_GameNames (char out[FS_GAMENAMES_LEN])
 	}
 }
 
+/* Only the two campaign rows carry a choice. Copy it out of Cmd_Argv
+ * before teardown, never as arbitrary command text: Cbuf_Clear discards
+ * the old game's commands, and the new config must run before this one. */
+static int FS_GameArgs (char *choice, size_t size)
+{
+	const char *id;
+	choice[0] = '\0';
+	if (Cmd_Argc () != 4 || strcmp (Cmd_Argv (2), "-gamecode") ||
+	    (q_strcasecmp (Cmd_Argv (1), "data1") && q_strcasecmp (Cmd_Argv (1), "portals")))
+		return Cmd_Argc ();
+	id = Cmd_Argv (3);
+	if (id[0] < '0' || id[0] > '0' + GAMECODE_JSHEXEN2 || id[1])
+	{
+		Con_Printf ("Invalid campaign gamecode\n");
+		return 0;
+	}
+	q_snprintf (choice, size, "sv_gamecode %c\n", id[0]);
+	return 2;
+}
+
 /*
 ================
 Host_Game_f
@@ -3475,7 +3495,7 @@ static void Host_Game_f (void)
 	qboolean	legacy_portals = false;
 	cvar_t		*var;
 	char		choice[32];
-	int		argc = QuakeFS_TargetGameArgs (choice, sizeof(choice));
+	int		argc = FS_GameArgs (choice, sizeof(choice));
 
 	FS_GameNames (current);
 	if (!argc)

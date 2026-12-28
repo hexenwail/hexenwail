@@ -288,7 +288,7 @@ def check_order(texts, errors):
     # (and the C original it mirrors) ends with IN_GyroNewGame
     rs = texts["engine/rust/src/quakefs.rs"]
     a = rs.find("QuakeFS_TargetClientReinit", rs.index('unsafe extern "C" fn Host_Game_f()'))
-    b = rs.find("    Cbuf_AddText(QuakeFS_TargetStartupScript());\n")
+    b = rs.find("    Cbuf_AddText(Cmd_StartupScript());\n")
     if a < 0 or b < a:
         errors.append("quakefs.rs FS_Gamedir must reinit the client before queueing the startup script")
     shim = texts["engine/rust/quakefs_target.c"]

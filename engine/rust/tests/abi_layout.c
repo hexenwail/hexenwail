@@ -691,8 +691,8 @@ cvar_t developer;
 void QuakeFS_TargetClientReset (void) { abort(); }
 void QuakeFS_TargetClientClearState (void) { abort(); }
 void QuakeFS_TargetClientReinit (void) { abort(); }
-void QuakeFS_TargetVidLock (void) { abort(); }
-void QuakeFS_TargetShowList (int num, const char **list)
+void VID_Lock (void) { abort(); }
+void Con_ShowList (int num, const char **list)
 {
 	(void)num; (void)list; abort();
 }
@@ -710,15 +710,6 @@ double Sys_DoubleTime (void) { abort(); }
 int Sys_ListDirectories (const char *path, char dirs[][64], int maxdirs)
 {
 	(void)path; (void)dirs; (void)maxdirs; abort();
-}
-void QuakeFS_TargetBeginDisc (const char *name) { (void)name; abort(); }
-void QuakeFS_TargetEndDisc (void) { abort(); }
-const char *QuakeFS_TargetStartupScript (void) { abort(); }
-int QuakeFS_TargetGameArgs (char *choice, size_t size)
-{
-	(void)choice;
-	(void)size;
-	abort();
 }
 /* The isolated command ABI test never executes a shared config. */
 int FS_SharedConfigPath (const char *name, int for_write, char *buf, size_t size)

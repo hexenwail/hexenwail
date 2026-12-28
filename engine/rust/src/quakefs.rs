@@ -2449,8 +2449,6 @@ pub unsafe extern "C" fn FS_CreatePath(path: *mut c_char) -> c_int {
 use crate::zone::{Cache_Alloc, Hunk_AllocName, Hunk_TempAlloc};
 
 extern "C" {
-    fn QuakeFS_TargetBeginDisc();
-    fn QuakeFS_TargetEndDisc();
     /// engine/h2shared/common.h:101 -- the basename used as a hunk tag.
     fn COM_FileBase(input: *const c_char, out: *mut c_char, outsize: usize);
 }
@@ -2523,10 +2521,8 @@ unsafe fn fs_read_into_buffer(
 ) -> *mut u8 {
     let buf = fs_alloc_load_buffer(path, usehunk, len);
 
-    QuakeFS_TargetBeginDisc();
     let nread = fread(buf.cast::<c_void>(), 1, len as usize, h);
     fclose(h);
-    QuakeFS_TargetEndDisc();
 
     // A short read means the promised length and the bytes that arrived
     // disagree.  Every caller sizes its parsing from fs_filesize rather than
@@ -2564,7 +2560,6 @@ unsafe fn fs_read_zip_into_buffer(
 ) -> *mut u8 {
     let buf = fs_alloc_load_buffer(path, usehunk, len);
 
-    QuakeFS_TargetBeginDisc();
     if fs_zip_read_entry(FS_LASTZIP, FS_LASTZIPENTRY, buf.cast::<c_void>()) == 0 {
         // Matches FS_ReadIntoBuffer's short-read contract rather than
         // erroring: callers size their parsing from fs_filesize, so the buffer
@@ -2578,7 +2573,6 @@ unsafe fn fs_read_zip_into_buffer(
             (*FS_LASTZIP).filename.as_ptr(),
         );
     }
-    QuakeFS_TargetEndDisc();
 
     buf
 }
@@ -3492,7 +3486,7 @@ pub unsafe extern "C" fn FS_filelength(fh: *mut FSHandleC) -> c_long {
 // the mod commands
 //============================================================================
 #[cfg(feature = "cmd")]
-use crate::cmd::{Cbuf_AddText, Cbuf_Clear, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
+use crate::cmd::{Cbuf_AddText, Cbuf_Clear, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, Cmd_StartupScript};
 #[cfg(not(feature = "cmd"))]
 extern "C" {
     fn Cbuf_AddText(text: *const c_char);
@@ -3500,6 +3494,7 @@ extern "C" {
     fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
     fn Cmd_Argc() -> c_int;
     fn Cmd_Argv(arg: c_int) -> *const c_char;
+    fn Cmd_StartupScript() -> *const c_char;
 }
 #[cfg(feature = "cvar")]
 use crate::cvar::{Cvar_FindVar, Cvar_RegisterVariable, Cvar_SetQuick, Cvar_SetROM, Cvar_VariableString};
@@ -3523,10 +3518,8 @@ extern "C" {
     fn QuakeFS_TargetClientReset();
     fn QuakeFS_TargetClientClearState();
     fn QuakeFS_TargetClientReinit();
-    fn QuakeFS_TargetVidLock();
-    fn QuakeFS_TargetStartupScript() -> *const c_char;
-    fn QuakeFS_TargetGameArgs(choice: *mut c_char, size: usize) -> c_int;
-    fn QuakeFS_TargetShowList(num: c_int, list: *const *const c_char);
+    fn VID_Lock();
+    fn Con_ShowList(num: c_int, list: *const *const c_char);
 }
 
 // Draw, Sbar and SCR fetch these by name. Fail before reinitializing the
@@ -3898,7 +3891,9 @@ unsafe fn show_name_list(empty_msg: *const c_char, found_fmt: *const c_char) {
             com_str_compare_thunk,
         );
     }
-    QuakeFS_TargetShowList(LISTNAME_COUNT, (&raw const LISTNAMES).cast::<*const c_char>());
+    if crate::CLIENT {
+        Con_ShowList(LISTNAME_COUNT, (&raw const LISTNAMES).cast::<*const c_char>());
+    }
     CON_Printf(PRINT_NORMAL, c"\n".as_ptr());
 
     FS_FreeNameList();
@@ -4295,10 +4290,28 @@ unsafe extern "C" fn Host_Game_f() {
     let mut current = [0 as c_char; FS_GAMENAMES_LEN];
     let mut ndirs = 0usize;
     let mut legacy_portals = false;
-    let mut choice = [0 as c_char; 32];
-    let argc = QuakeFS_TargetGameArgs(choice.as_mut_ptr(), choice.len());
-    if argc == 0 {
+    if !crate::CLIENT {
         return;
+    }
+    let mut argc = Cmd_Argc();
+    // Keep only a validated campaign choice across teardown, never arbitrary
+    // command text or a borrowed pointer into the old command buffer.
+    let mut choice = None;
+    if argc == 4 && CStr::from_ptr(Cmd_Argv(2)).to_bytes() == b"-gamecode" {
+        let dir = CStr::from_ptr(Cmd_Argv(1)).to_bytes();
+        if dir.eq_ignore_ascii_case(b"data1") || dir.eq_ignore_ascii_case(b"portals") {
+            choice = Some(match CStr::from_ptr(Cmd_Argv(3)).to_bytes() {
+                b"0" => c"sv_gamecode 0\n",
+                b"1" => c"sv_gamecode 1\n",
+                b"2" => c"sv_gamecode 2\n",
+                b"3" => c"sv_gamecode 3\n",
+                _ => {
+                    CON_Printf(PRINT_NORMAL, c"Invalid campaign gamecode\n".as_ptr());
+                    return;
+                }
+            });
+            argc = 2;
+        }
     }
 
     fs_game_names(&mut current);
@@ -4401,7 +4414,7 @@ unsafe extern "C" fn Host_Game_f() {
             c"\"game\" is already \"%s\"\n".as_ptr(),
             current.as_ptr(),
         );
-        if choice[0] != 0 {
+        if let Some(choice) = choice {
             Cbuf_AddText(choice.as_ptr());
         }
         return;
@@ -4583,7 +4596,7 @@ unsafe extern "C" fn Host_Game_f() {
             gameflags &= !GAME_PORTALS;
             fs_quake_restore_startup();
             fs_gamedir_data1();
-            choice[0] = 0;
+            choice = None;
         }
     }
 
@@ -4599,11 +4612,11 @@ unsafe extern "C" fn Host_Game_f() {
     if crate::vm_callback::invoke(QuakeFS_TargetClientReinit).is_err() {
         return;
     }
-    QuakeFS_TargetVidLock();
+    VID_Lock();
     Cbuf_AddText(c"unbindall\nunaliasall\n".as_ptr());
-    Cbuf_AddText(QuakeFS_TargetStartupScript());
+    Cbuf_AddText(Cmd_StartupScript());
     Cbuf_AddText(c"vid_unlock\n".as_ptr());
-    if choice[0] != 0 {
+    if let Some(choice) = choice {
         Cbuf_AddText(choice.as_ptr());
     }
     fs_game_names(&mut names);
