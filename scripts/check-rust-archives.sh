@@ -80,7 +80,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" W_LoadWadFile "$wad"
         check_count "$file" Info_ValueForKey "$info"
         check_count "$file" HWNET_Init "$hw"
-        if [ "$target" = hwsv ]; then h2=0; else h2=1; fi
+        if [ "$target" = hwsv ]; then h2=0; hwspawn=1; else h2=1; hwspawn=0; fi
         check_count "$file" net_message 1
         check_count "$file" hw_net_message "$wad"
         for sym in net_from net_local_adr net_loopback_adr net_drop; do
@@ -170,6 +170,12 @@ for target in hexenwail h2ded hwsv; do
                 check_count "$file" "$sym" "$wad"
             done
             check_count "$file" Host_SubmitSave 0
+            check_count "$file" sys_nostdout 1
+            check_count "$file" sys_throttle "$wad"
+            check_count "$file" isDedicated "$h2"
+            check_count "$file" devlog "$hwspawn"
+            check_count "$file" HW_UnixSilent 0
+            check_count "$file" HW_UnixTicrate 0
             check_count "$file" FS_SharedConfigPath 0
             check_count "$file" QuakeFS_StoreRoot 0
             for sym in FS_MakePath_VA FS_MakePath_VABUF QuakeFS_GetBuffer QuakeFS_BufferLen QuakeFS_MakePathPrefix \
@@ -345,7 +351,6 @@ for target in hexenwail h2ded hwsv; do
     # #1136: HexenWorld's sv_init.c.  SV_FlushSignon is hwsv's archive's
     # alone (Hexen II's signon is slice D's SV_ReserveSignonSpace); the
     # harness doors are in no other archive.
-    if [ "$target" = hwsv ]; then hwspawn=1; else hwspawn=0; fi
     for sym in SV_FlushSignon SvSpawnHw_CalcPHS SvSpawnHw_CreateBaseline; do
         check_count "$archive" "$sym" "$hwspawn"
         check_count "$binary" "$sym" "$hwspawn"

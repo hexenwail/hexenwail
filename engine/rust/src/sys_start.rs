@@ -6,8 +6,25 @@
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+use crate::cvar::CvarC;
 use crate::zone::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_void, CStr};
+
+#[no_mangle]
+pub static mut sys_nostdout: CvarC = CvarC::new(c"sys_nostdout", c"0", 0);
+
+#[cfg(not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target")))]
+#[no_mangle]
+pub static mut sys_throttle: CvarC =
+    CvarC::new(c"sys_throttle", c"0.02", crate::cvar::CVAR_ARCHIVE);
+
+#[cfg(any(feature = "sys_unix_hw", feature = "hwsv_target"))]
+#[no_mangle]
+pub static mut devlog: c_int = 0;
+
+#[cfg(not(any(feature = "sys_unix_hw", feature = "hwsv_target")))]
+#[no_mangle]
+pub static mut isDedicated: c_int = cfg!(any(feature = "sys_unix_server", feature = "h2ded_target")) as c_int;
 
 extern "C" {
     fn COM_CheckParm(name: *const c_char) -> c_int;
@@ -55,14 +72,14 @@ pub(crate) unsafe fn allocate(p: *mut QuakeParmsC) -> Result<(), &'static CStr> 
 pub(crate) unsafe fn h2ded_loop(
     now: unsafe extern "C" fn() -> f64,
     sleep: unsafe extern "C" fn(core::ffi::c_ulong),
-    ticrate: unsafe extern "C" fn() -> f32,
     frame: unsafe extern "C" fn(f32),
 ) -> ! {
+    extern "C" { static sys_ticrate: CvarC; }
     let mut old = now();
     loop {
         let time = now();
         let dt = time - old;
-        if dt < ticrate() as f64 {
+        if dt < sys_ticrate.value as f64 {
             sleep(1);
             continue;
         }

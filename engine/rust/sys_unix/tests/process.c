@@ -66,6 +66,9 @@ static void emscripten_cancel_main_loop (void) { puts("cancel web frames"); }
 #define gettimeofday fixture_clock
 #define time fixture_time
 #include DRIVER
+#ifdef H2W
+extern int devlog;
+#endif
 #undef time
 #undef gettimeofday
 #undef getpwuid

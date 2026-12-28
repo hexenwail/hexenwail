@@ -20,8 +20,6 @@
 
 #include "quakedef.h"
 
-int		devlog;	/* log the Con_DPrintf and Sys_DPrintf content when !developer.integer */
-
 void HW_WinPrintVersion (void)
 {
 	Sys_Printf ("HexenWorld server %4.2f (%s)\n", ENGINE_VERSION, PLATFORM_STRING);

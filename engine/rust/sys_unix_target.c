@@ -19,17 +19,6 @@
 #include <unistd.h>
 #include <utime.h>
 
-cvar_t sys_nostdout = {"sys_nostdout", "0", CVAR_NONE};
-#if defined(H2W)
-int devlog;
-#elif defined(SERVERONLY)
-qboolean isDedicated = true;
-float HW_UnixTicrate (void) { return sys_ticrate.value; }
-#else
-qboolean isDedicated;
-cvar_t sys_throttle = {"sys_throttle", "0.02", CVAR_ARCHIVE};
-#endif
-
 /* Build-time facts that cannot be inferred from the Rust target. */
 const char *const HW_UnixPlatform = PLATFORM_STRING;
 const double HW_UnixEngine = ENGINE_VERSION;
@@ -118,7 +107,6 @@ int HW_UnixReady (void)
 
 FILE *HW_UnixStdout (void) { return stdout; }
 FILE *HW_UnixStderr (void) { return stderr; }
-int HW_UnixSilent (void) { return sys_nostdout.integer; }
 
 #ifdef SERVERONLY
 void HW_UnixTime (int64_t *sec, int *usec)

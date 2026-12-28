@@ -8,6 +8,10 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 use crate::quakestore::{Path, PATH_MAX};
+#[cfg(feature = "sys_unix_hw")]
+use crate::sys_start::devlog;
+#[cfg(not(feature = "sys_unix_server"))]
+use crate::sys_start::isDedicated;
 use crate::sys_start::{self, Action};
 use crate::zone::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_long, c_uint, c_void, CStr};
@@ -55,7 +59,6 @@ extern "C" {
     fn HW_UnixReady() -> c_int;
     fn HW_UnixStdout() -> Handle;
     fn HW_UnixStderr() -> Handle;
-    fn HW_UnixSilent() -> c_int;
     static HW_UnixPlatform: Str;
     static HW_UnixVersion: Str;
     static HW_UnixEngine: f64;
@@ -84,7 +87,6 @@ extern "C" {
 
 #[cfg(not(feature = "sys_unix_server"))]
 extern "C" {
-    static mut isDedicated: c_int;
     static HW_UnixWebFatal: Option<unsafe extern "C" fn(Str)>;
     static HW_UnixWebQuit: Option<unsafe extern "C" fn()>;
     fn Sys_CheckSDL();
@@ -100,7 +102,6 @@ use crate::sv_main_hw::{SV_Frame, SV_Init};
 #[cfg(feature = "sys_unix_hw")]
 extern "C" {
     static HW_UnixRelease: Str;
-    static mut devlog: c_int;
     static mut sv_logfile: Handle;
     fn fprintf(stream: Handle, fmt: Str, ...) -> c_int;
     fn isatty(fd: c_int) -> c_int;
@@ -343,7 +344,7 @@ pub unsafe extern "C" fn Sys_Quit() -> ! {
 
 #[no_mangle]
 pub unsafe extern "C" fn Sys_PrintTerm(text: Str) {
-    if HW_UnixSilent() == 0 {
+    if sys_start::sys_nostdout.integer == 0 {
         fputs(text, HW_UnixStdout());
     }
 }
@@ -351,7 +352,7 @@ pub unsafe extern "C" fn Sys_PrintTerm(text: Str) {
 #[cfg(not(feature = "sys_unix_server"))]
 #[no_mangle]
 pub unsafe extern "C" fn Sys_FlushTerm() {
-    if HW_UnixSilent() == 0 {
+    if sys_start::sys_nostdout.integer == 0 {
         fflush(HW_UnixStdout());
     }
 }
@@ -473,10 +474,9 @@ mod server {
         extern "C" {
             fn Host_Init();
             fn Host_Frame(dt: f32);
-            fn HW_UnixTicrate() -> f32;
         }
         Host_Init();
-        sys_start::h2ded_loop(Sys_DoubleTime, Sys_Sleep, HW_UnixTicrate, Host_Frame)
+        sys_start::h2ded_loop(Sys_DoubleTime, Sys_Sleep, Host_Frame)
     }
 
     #[cfg(feature = "sys_unix_hw")]

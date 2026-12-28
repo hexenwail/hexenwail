@@ -13,6 +13,10 @@
 // Host parameters, argv and the hunk are process-lifetime storage; C borrows
 // them. No Rust reference spans a host call. The CRT owns exit and atexit.
 
+#[cfg(feature = "hwsv_target")]
+use crate::sys_start::devlog;
+#[cfg(not(feature = "hwsv_target"))]
+use crate::sys_start::isDedicated;
 use crate::sys_start::{self, Action};
 use crate::zone::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
@@ -125,9 +129,6 @@ extern "C" {
     fn COM_CheckParm(arg: Str) -> c_int;
     fn HW_WinPattern(dst: *mut u16, path: *const u16, pattern: Str) -> c_int;
     static mut host_parms: *mut QuakeParmsC;
-    static mut isDedicated: c_int;
-    static mut devlog: c_int;
-    static mut sys_ticrate: crate::cvar::CvarC;
     fn HW_WinPrintVersion();
     fn HW_WinHelp() -> *const Str;
     fn Sys_PrintTerm(text: Str);
@@ -690,10 +691,6 @@ unsafe extern "C" fn win_sleep(millis: core::ffi::c_ulong) {
     Sleep(millis as u32);
 }
 
-unsafe extern "C" fn ticrate() -> f32 {
-    sys_ticrate.value
-}
-
 // Console servers print before publishing host_parms. A client needs its
 // working directory, full module name and a valid console before printing.
 unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int {
@@ -733,7 +730,8 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
     if !basedir(cwd, if CLIENT { 1024 } else { MAX_PATH }) {
         Sys_Error(c"Couldn't determine current directory".as_ptr());
     }
-    if CLIENT {
+    #[cfg(not(any(feature = "hwsv_target", feature = "h2ded_target")))]
+    {
         client_args(&mut *p, line, module);
         if COM_CheckParm(c"-dedicated".as_ptr()) != 0 {
             if AllocConsole() == 0 {
@@ -747,11 +745,12 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
         }
         HW_WinPrintVersion();
     }
-    if HWSV {
+    #[cfg(feature = "hwsv_target")]
+    {
         devlog = COM_CheckParm(c"-devlog".as_ptr());
-    } else {
-        LOG_Init(p);
     }
+    #[cfg(not(feature = "hwsv_target"))]
+    LOG_Init(p);
     if !CLIENT {
         CON_Printf(TERM, c"basedir is: %s\n".as_ptr(), (*p).basedir);
         CON_Printf(TERM, c"userdir is: %s\n".as_ptr(), (*p).userdir);
@@ -776,7 +775,7 @@ unsafe fn start(argc: c_int, argv: *mut Buf, line: Buf, module: Handle) -> c_int
         sys_start::hwsv_loop(win_time, NET_CheckReadTimeout, SV_Frame)
     } else {
         Host_Init();
-        sys_start::h2ded_loop(win_time, win_sleep, ticrate, Host_Frame)
+        sys_start::h2ded_loop(win_time, win_sleep, Host_Frame)
     }
 }
 
