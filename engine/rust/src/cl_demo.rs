@@ -540,7 +540,7 @@ type DemoResult<T> = Result<T, Failure>;
 // disconnect that stops another demo, run with their own stack-local state.
 #[repr(i32)]
 pub enum Entry {
-    Stop, Record, Play, Timed, StopPlayback, Seek, Advance, Poll,
+    Record, Play, Timed, StopPlayback, Seek, Advance, Poll,
 }
 
 #[repr(C)]
@@ -568,8 +568,7 @@ pub unsafe extern "C" fn Demo_Run(entry: Entry) -> Outcome {
 unsafe fn run(entry: Entry) -> DemoResult<c_int> {
     use Entry::*;
     match entry {
-        Stop | Record | Play | Timed if cmd_source != SRC_COMMAND => (),
-        Stop => stop(),
+        Record | Play | Timed if cmd_source != SRC_COMMAND => (),
         Record => record()?,
         Play => play(false)?,
         Timed => play(true)?,
@@ -588,6 +587,11 @@ unsafe fn run(entry: Entry) -> DemoResult<c_int> {
         Poll => return receive(false),
     }
     Ok(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Stop_f() {
+    if cmd_source == SRC_COMMAND { stop(); }
 }
 
 unsafe fn stop() {
@@ -757,7 +761,7 @@ unsafe fn play(timed: bool) -> DemoResult<()> {
     Ok(())
 }
 
-unsafe fn stop_playback() -> DemoResult<()> {
+pub(crate) unsafe fn stop_playback() -> crate::vm_callback::VmResult<()> {
     if cls.demoplayback == 0 { return Ok(()); }
     CON_Printf(2, c"CL_StopPlayback: Stopping demo playback (timedemo=%d)\n".as_ptr(), cls.timedemo);
     if intro_playing != 0 { invoke(M_ToggleMenu_f)?; } else { Key_SetDest(0); }

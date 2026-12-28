@@ -5,6 +5,7 @@
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+use crate::cl_demo::stop_playback;
 use crate::client_static::{cls, dedicated, MAX_DEMONAME, MAX_DEMOS};
 use crate::cmd::{Cbuf_InsertText, Cmd_Argc, Cmd_Argv};
 use crate::cvar::CvarC;
@@ -18,7 +19,6 @@ extern "C" {
     static cl_startdemos: CvarC;
     fn CL_Disconnect();
     fn CL_Disconnect_f();
-    fn CL_StopPlayback();
     fn Host_TryConnect(name: *const c_char) -> i32;
     fn Host_ClientIntermission() -> i32;
     #[cfg(feature = "cl_hw_serverdata")]
@@ -62,7 +62,7 @@ unsafe fn connect() -> VmResult<()> {
     cls.demonum = -1;
     Key_SetDest(0);
     if cls.demoplayback != 0 {
-        invoke(CL_StopPlayback)?;
+        stop_playback()?;
         invoke(CL_Disconnect)?;
     }
     let mut name = [0; MAX_QPATH];
@@ -187,7 +187,7 @@ pub(crate) unsafe extern "C" fn Host_Demos_f() {
 }
 
 pub(crate) unsafe extern "C" fn Host_Stopdemo_f() {
-    if !dedicated() && cls.demoplayback != 0 && invoke(CL_StopPlayback).is_ok() {
+    if !dedicated() && cls.demoplayback != 0 && stop_playback().is_ok() {
         let _ = invoke(CL_Disconnect);
     }
 }
