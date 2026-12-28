@@ -124,6 +124,23 @@ These do not block PRs or releases. Run the relevant tests locally when
 changing a feature; the workflow lists each command. For new tests, check
 observable behaviour, not the spelling or placement of source code.
 
+### Reading Nix cache results
+
+The `nix-reuse` summary separates Cachix downloads, other substitutes,
+runner-local results and builds. A hit can still download a large runtime
+closure. Compare bytes and command time by target; concurrent commands do
+not add up to workflow elapsed time. Validation tools and the first-parent
+renderer are separate from the current Linux client.
+
+Run `python3 -I scripts/nix-reuse-history.py` with an authenticated `gh`
+to compare recent CI runs. Pull requests and reruns are not the baseline.
+Warnings require five consecutive master revisions with complete first
+attempts. Both latest runs must regress against the preceding three's
+median: Cachix share down at least 20 percentage points, downloads up at
+least 25% **and** 25 MiB, or duplicate builds up at least 10 seconds.
+These are advisory; inspect the linked jobs and changed inputs before
+attributing misses to a cache problem.
+
 ## Code style
 
 There is no `.clang-format` or `.editorconfig`, and that is deliberate — this tree
