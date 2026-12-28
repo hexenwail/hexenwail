@@ -4,11 +4,31 @@
 #include <assert.h>
 #include <setjmp.h>
 #ifdef PR_EXEC_LIVE
-#include "cl_csqc.c"
+#include "quakedef.h"
+#include "cl_csqc.h"
+cvar_t cl_nocsqc = {"cl_nocsqc", "0", CVAR_ARCHIVE};
+#define HOST_CALLBACK(call) do { call; return 0; } while (0)
+#define Host_Propagate(status) do { if (status) abort(); } while (0)
+#include "cl_csqc_boundary.inc"
+#undef Host_Propagate
+#undef HOST_CALLBACK
+int Host_TryPacketPrint(const char *s) { Con_Printf("%s", s); return 0; }
+int Host_TryPacketDebug(const char *s) { Con_DPrintf("%s", s); return 0; }
+int Host_TryPacketAlloc(int bytes, const char *name, void **out)
+{
+    *out = Hunk_AllocName(bytes, name);
+    return 0;
+}
+#include "cl_builtin_boundary.inc"
+extern const builtin_t csqc_builtins[400];
+enum { csqc_numbuiltins = 400 };
 #else
+#include "quakedef.h"
+extern const builtin_t *csqc_builtins;
+extern const int csqc_numbuiltins;
 #include "original.c"
+#include "builtins_original.c"
 #endif
-#include "pr_csqc.c"
 
 static struct image {
 	dprograms_t header;
@@ -339,7 +359,9 @@ static void matrix(void)
 
 int main(int argc, char **argv)
 {
+#ifndef PR_EXEC_LIVE
 	CSQC_InitBuiltins();
+#endif
 	vid.width = 1280; vid.height = 720;
 	pr_vmstate_t state = {.progs = &server, .globals = server_globals, .crc = 123,
 		.functions = &outer, .statements = &server_code, .is_v6 = true, .edict_size = 456,

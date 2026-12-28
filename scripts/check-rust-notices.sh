@@ -336,7 +336,7 @@ derived_map() {
 	engine/rust/src/pr_movement.rs        engine/h2shared/pr_cmds.c
 	engine/rust/src/pr_network.rs         engine/h2shared/pr_cmds.c
 	engine/rust/src/pr_effects.rs         engine/h2shared/pr_cmds.c
-	engine/rust/src/pr_client.rs          engine/h2shared/pr_csqc.c
+	engine/rust/src/pr_client.rs          engine/rust/pr_client/tests/builtins_original.c
 	engine/rust/src/pr_client.rs          engine/rust/pr_client/tests/original.c
 	engine/rust/src/pr_exec/arrays.rs     engine/h2shared/pr_exec.c
 	engine/rust/src/pr_exec/arrays.rs     common/pr_comp.h

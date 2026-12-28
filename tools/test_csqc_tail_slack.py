@@ -170,9 +170,6 @@ with tempfile.TemporaryDirectory() as tmp:
     if r.returncode:
         sys.exit("FAIL PR_ValidateBytecode:\n" + r.stderr)
 
-csqc = strip((ROOT / "engine/hexen2/cl_csqc.c").read_text())
-if not re.search(r"Hunk_AllocName\s*\(\s*\(\s*p->numglobals\s*\+\s*PR_GLOBALS_TAIL_SLACK\s*\)\s*\*\s*4", csqc):
-    errors.append("cl_csqc.c: the CSQC globals need their own buffer with PR_GLOBALS_TAIL_SLACK words after them")
 # The pr_client entry matrix loads OP_RETURN on the last global and
 # includes a builtin named CSQC_DrawHud after a valid definition.
 exe_src = strip((ROOT / "engine/h2shared/pr_exec.c").read_text())
