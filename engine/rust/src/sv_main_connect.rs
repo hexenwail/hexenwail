@@ -92,9 +92,14 @@ unsafe fn send_text(client: *mut ServerClient, opcode: c_int, text: *const c_cha
 }
 
 #[cfg(feature = "engine_storage")]
+pub(crate) unsafe fn print_client(client: *mut ServerClient, text: *const c_char) {
+    send_text(client, SVC_PRINT, text);
+}
+
+#[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub unsafe extern "C" fn Host_PrintClient(text: *const c_char) {
-    send_text(crate::server_client_h2::host_client, SVC_PRINT, text);
+    print_client(crate::server_client_h2::host_client, text);
 }
 
 #[cfg(feature = "engine_storage")]
@@ -109,7 +114,7 @@ pub unsafe extern "C" fn Host_PrintAll(text: *const c_char) {
     for i in 0..svs.maxclients {
         let client = svs.clients.add(i as usize);
         if (*client).active != 0 && (*client).spawned != 0 {
-            send_text(client, SVC_PRINT, text);
+            print_client(client, text);
         }
     }
 }
