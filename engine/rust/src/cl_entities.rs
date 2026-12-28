@@ -341,8 +341,7 @@ fn present(state: &mut State, count: &mut i32) {
     }
 }
 
-#[no_mangle]
-pub extern "C" fn h2_cl_lerp(time: &mut f64, msg: &mut [f64; 2], disabled: i32, timedemo: i32) -> f32 {
+fn lerp(time: &mut f64, msg: &mut [f64; 2], disabled: i32, timedemo: i32) -> f32 {
     let mut tick = (msg[0] - msg[1]) as f32;
     if tick == 0.0 || disabled != 0 || timedemo != 0 {
         *time = msg[0];
@@ -540,11 +539,42 @@ mod presentation {
     // Interpolation and light hints survive level changes, unlike the pools.
     static mut STATE: State = State { presented: -1, ..unsafe { core::mem::zeroed() } };
     #[cfg(feature = "engine_storage")]
-    use crate::cl_storage::cl_entity_layout;
+    use crate::{cl_storage::{cl_entity_layout, cl_visedicts}, client_static::cls,
+        cl_init::{cl_nolerp, r_lerpmove, r_dlight_profiles}, chase::chase_active, cl_demo::intro_playing};
+    use crate::cvar::CvarC;
 
+    #[repr(C)]
+    struct RenderLayout { kind: usize, flags: usize, profile: usize, renderer: i32 }
+
+    #[repr(C)]
+    struct Inputs {
+        time: *mut f64, times: *mut [f64; 2],
+        speeds: *const [Vec3; 2], velocity: *mut Vec3, views: *const [Vec3; 2], angles: *mut Vec3,
+        demo: *const i32, timedemo: *const i32, view: *const i32, count: *const i32,
+    }
+    #[cfg(feature = "engine_storage")]
+    const INPUTS: Inputs = unsafe {
+        Inputs {
+            time: &raw mut cl.time, times: &raw mut cl.msg_time,
+            speeds: &raw const cl.msg_velocity, velocity: &raw mut cl.velocity,
+            views: &raw const cl.demo_angles, angles: &raw mut cl.view_angles,
+            demo: &raw const cls.demoplayback, timedemo: &raw const cls.timedemo,
+            view: &raw const cl.view_entity, count: &raw const cl.num_entities,
+        }
+    };
 
     extern "C" {
         static r_origin: Vec3;
+        static CL_RenderLayout: RenderLayout;
+        static mut gl_flashintensity: CvarC;
+        static mut r_dynamic: CvarC;
+        static mut gl_extra_dynamic_lights: CvarC;
+        static mut gl_torch_dlight: CvarC;
+        static mut gl_missile_glows: CvarC;
+        static mut gl_coloredlight: CvarC;
+        fn HWCL_Active() -> i32;
+        fn HWCL_LerpPoint() -> f32;
+        fn CL_Muzzle_BeginFrame();
     }
     #[cfg(not(feature = "engine_storage"))]
     extern "C" {
@@ -553,41 +583,35 @@ mod presentation {
         static mut cl_dlights: [Light; 128];
         static cl_lightstyle: [Style; 256];
         static mut cl_entities: u8;
-        static cl_replay_time: *const f64;
-        static cl_replay_count: *const i32;
+        #[link_name = "CL_ReplayFrame"]
+        static INPUTS: Inputs;
+        static mut cl_visedicts: [*mut u8; 16384];
+        static mut cl_nolerp: CvarC;
+        static mut intro_playing: i32;
+        static mut r_lerpmove: CvarC;
+        static mut chase_active: CvarC;
+        static mut r_dlight_profiles: CvarC;
         static host_frametime: f64;
     }
 
-    unsafe fn time() -> f64 {
-        #[cfg(feature = "engine_storage")]
-        { cl.time }
-        #[cfg(not(feature = "engine_storage"))]
-        { *cl_replay_time }
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_LightPool() -> Pool {
+    unsafe fn light_pool() -> Pool {
         Pool {
             state: &raw mut STATE,
             lights: &raw mut cl_dlights,
             styles: &raw const cl_lightstyle,
             eye: &raw const r_origin,
-            time: time(),
+            time: *INPUTS.time,
         }
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn CL_AllocDlight(key: i32) -> *mut Light {
-        #[cfg(feature = "engine_storage")]
-        let count = cl.num_entities;
-        #[cfg(not(feature = "engine_storage"))]
-        let count = *cl_replay_count;
-        alloc_light(&CL_LightPool(), key, &cl_entity_layout, (&raw mut cl_entities).cast(), count)
+        alloc_light(&light_pool(), key, &cl_entity_layout, (&raw mut cl_entities).cast(), *INPUTS.count)
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn CL_DecayLights() {
-        decay(&mut *(&raw mut cl_dlights), time(), host_frametime as f32);
+        decay(&mut *(&raw mut cl_dlights), *INPUTS.time, host_frametime as f32);
     }
 
     #[no_mangle]
@@ -596,12 +620,27 @@ mod presentation {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn h2_cl_begin(
-        frac: f32, speeds: &[Vec3; 2], velocity: &mut Vec3, views: &[Vec3; 2],
-        angles: &mut Vec3, demo: i32, intro: i32,
-    ) {
-        begin(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts), frac,
-            speeds, velocity, views, angles, demo, intro);
+    pub unsafe extern "C" fn h2_cl_begin() -> Frame<'static> {
+        let f = &INPUTS;
+        let fraction = if HWCL_Active() != 0 {
+            HWCL_LerpPoint()
+        } else {
+            lerp(&mut *f.time, &mut *f.times, cl_nolerp.integer, *f.timedemo)
+        };
+        CL_Muzzle_BeginFrame();
+        begin(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts), fraction,
+            &*f.speeds, &mut *f.velocity, &*f.views, &mut *f.angles, *f.demo, intro_playing);
+        let model = &CL_RenderLayout;
+        Frame {
+            pool: light_pool(), latest: (*f.times)[0], fraction, intensity: gl_flashintensity.value,
+            view: *f.view, step: r_lerpmove.integer, chase: chase_active.integer,
+            profiles: r_dlight_profiles.integer, dynamic: r_dynamic.integer,
+            extra: gl_extra_dynamic_lights.integer, torch: gl_torch_dlight.integer,
+            missile: gl_missile_glows.integer, colored: gl_coloredlight.integer,
+            renderer: model.renderer, layout: &cl_entity_layout,
+            model_type: model.kind, model_flags: model.flags, model_profile: model.profile,
+            visible: (&raw mut cl_visedicts).cast(), count: &raw mut cl_numvisedicts, capacity: 16384,
+        }
     }
 }
 fn distance(a: Vec3, b: Vec3) -> f64 {

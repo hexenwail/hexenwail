@@ -31,7 +31,6 @@ _Static_assert(sizeof(entity_t) == (sizeof(void *) == 8 ? 360 : _Alignof(double)
 #endif
 
 typedef struct cl_entity_layout cl_entity_layout_t;
-extern const cl_entity_layout_t cl_entity_layout;
 
 _Static_assert(sizeof(qboolean) == 4 && sizeof(efrag_t) == 4 * sizeof(void *) &&
 	       offsetof(efrag_t, entnext) == 3 * sizeof(void *) && sizeof(dlight_t) == 52 &&
@@ -73,8 +72,13 @@ typedef struct {
 	vec3_t oldorg, forward;
 } cl_actor_t;
 
-extern float h2_cl_lerp (double *, double *, int, int);
-extern void h2_cl_begin (float, vec3_t *, float *, vec3_t *, float *, int, int);
+extern cl_relink_frame_t h2_cl_begin (void);
+const struct {
+	size_t type, flags, profile;
+	int renderer;
+} CL_RenderLayout = {
+	offsetof(qmodel_t, type), offsetof(qmodel_t, flags), offsetof(qmodel_t, light_profile), CL_RENDERER
+};
 extern int h2_cl_relink (const cl_relink_frame_t *, cl_actor_t *, entity_t *, const int *, const int *);
 
 void CL_AliasFlash (int index)
@@ -91,31 +95,13 @@ int CL_QuakeLights (int index, int clients)
 	return QuakeEffects_ClientLights (FS_QuakeMode (), index, clients);
 }
 extern void h2_cl_self_light (const cl_light_pool_t *, int, double, int, int, int, const float *, const float *);
-extern cl_light_pool_t CL_LightPool (void);
 
 void CL_RelinkEntities (void)
 {
 	const int *list;
 	int n, k, trail;
-	float frac;
 	cl_actor_t actor = {0};
-#if defined(H2W_INTEGRATED)
-	if (HWCL_Active ())
-		frac = HWCL_LerpPoint ();
-	else
-#endif
-	frac = h2_cl_lerp (&cl.time, cl.mtime, cl_nolerp.integer, cls.timedemo);
-	CL_Muzzle_BeginFrame ();
-	h2_cl_begin (frac, cl.mvelocity, cl.velocity,
-		     cl.mviewangles, cl.viewangles, cls.demoplayback, intro_playing);
-	cl_relink_frame_t frame = {
-		CL_LightPool (), cl.mtime[0], frac, gl_flashintensity.value, cl.viewentity,
-		r_lerpmove.integer, chase_active.integer, r_dlight_profiles.integer, r_dynamic.integer,
-		gl_extra_dynamic_lights.integer, gl_torch_dlight.integer, gl_missile_glows.integer,
-		gl_coloredlight.integer, CL_RENDERER, &cl_entity_layout,
-		offsetof(qmodel_t, type), offsetof(qmodel_t, flags), offsetof(qmodel_t, light_profile),
-		cl_visedicts, &cl_numvisedicts, MAX_VISEDICTS
-	};
+	cl_relink_frame_t frame = h2_cl_begin ();
 	/* Trails can abort this frame. Resume only after the renderer returns. */
 	while ((trail = h2_cl_relink (&frame, &actor, cl_entities, &cl.num_entities, &cl.maxclients)) >= 0)
 		R_RocketTrail (actor.oldorg, cl_entities[actor.index].origin, trail);

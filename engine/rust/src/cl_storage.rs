@@ -78,7 +78,6 @@ pub(crate) struct RenderEntity {
 
 // The renderer only forwards this opaque address. Derive every slot from
 // the same record used by the pools, including the software renderer stride.
-#[no_mangle]
 pub(crate) static cl_entity_layout: crate::cl_entities::Entities = {
     use core::mem::offset_of;
     crate::cl_entities::Entities {
@@ -170,8 +169,8 @@ pub(crate) struct ClientState {
     pub view_angles: Vec3,
     pub forced_angles: Vec3,
     pub forced_time: f64,
-    msg_velocity: [Vec3; 2],
-    velocity: Vec3,
+    pub msg_velocity: [Vec3; 2],
+    pub velocity: Vec3,
     punch: Vec3,
     punch_time: f64,
     pub ideal_roll: f32,
