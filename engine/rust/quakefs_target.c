@@ -1,30 +1,6 @@
 /*
- * quakefs_target.c -- the per-target facts and behaviour hooks the Rust
- * quakefs port needs.
- *
- * The mechanism is the per-target C shim decided on #233 (option (a)) and
- * already carried by zone_target.c and cmd_target.c.  One static library is
- * linked into hexenwail, h2ded and hwsv alike, but quakefs.c's client half
- * calls symbols that exist in no dedicated binary at all -- Host_ClearMemory,
- * CL_Disconnect, Draw_ReInit, TexMgr_NewGame, BGM_Stop, M_BuildBindList,
- * VID_Lock, Cmd_StartupScript, Con_ShowList and the client_state_t `cls` -- so
- * a Rust translation that named them directly would be one archive with
- * undefined references in h2ded and hwsv.  Every one of those sites is a
- * small localised statement, so each gets a hook here: this file is compiled
- * per target with that target's own defines and may name target-only symbols
- * freely, and the Rust module calls the hook instead.
- *
- * Which sites, exactly (history/rust_phase6_quakefs_ownership.md has the full
- * matrix): Host_Game_f's client-only tail (quakefs.c:3146-3170 and :3239-3266),
- * the four console listers that print through Con_ShowList (:2696, :2973,
- * :3018) and the two predicates the Rust needs to know which target it is
- * compiled into.  Cache_Flush and Cache_Alloc are deliberately NOT hooked:
- * they are the zone port's Rust symbols now and are defined in every binary,
- * and on an empty cache a flush is a no-op, so the dedicated targets'
- * "compiled out" arms stay inert rather than needing a shim.
- *
- * A migration tool like the C originals the harnesses keep; it goes away in
- * Phase 11 of #61 or when #233 is settled permanently.
+ * quakefs_target.c -- remaining client lifecycle and serverinfo callbacks
+ * used by the filesystem and its standalone replay.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
@@ -47,103 +23,10 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
-/* The same includes quakefs.c takes, minus the platform ones: the hooks below
- * name symbols quakedef.h does not pull in on its own (BGM_Stop lives in
- * bgmusic.h), and the predicates are written against the same world the file
- * they stand in for is compiled in. */
 #include "quakedef.h"
 #include "pakfile.h"
 #include "bgmusic.h"
 #include "filenames.h"
-
-/*============================================================================
- * predicates
- *==========================================================================*/
-
-/* Whether this target is the H2W build -- hwsv, and only hwsv in this tree:
- * hexenwail is GLQUAKE + H2W_INTEGRATED and never H2W. */
-#if defined(H2W)
-
-int QuakeFS_TargetIsH2W (void)
-{
-	return 1;
-}
-
-#else
-
-int QuakeFS_TargetIsH2W (void)
-{
-	return 0;
-}
-
-#endif	/* H2W */
-
-/* Whether this target compiles the client-only command surface -- the four
- * listers and their registrations, which are !SERVERONLY in quakefs.c.  A
- * command that exists in one target and not another is observable through
- * Cmd_Exists, so the Rust registers them only where this says so. */
-#if defined(SERVERONLY)
-
-int QuakeFS_TargetHasClientCommands (void)
-{
-	return 0;
-}
-
-#else
-
-int QuakeFS_TargetHasClientCommands (void)
-{
-	return 1;
-}
-
-#endif	/* SERVERONLY */
-
-/* Whether this target is the H2W-integrated *client* -- H2W_INTEGRATED and
- * neither H2W nor SERVERONLY, which in this tree means native hexenwail alone.
- * The wasm client does not define it either: CLIENT_DEFINITIONS only gains
- * H2W_INTEGRATED under USE_HEXENWORLD_CLIENT with the Emscripten build
- * excluded, so the web client takes quakefs.c's plain-Hexen II branch in
- * FS_Gamedir and in the FS_Init rollback.  Distinct from
- * QuakeFS_TargetHasClientCommands, which is every non-SERVERONLY target
- * including the web client. */
-#if defined(H2W_INTEGRATED)
-
-int QuakeFS_TargetIsH2WIntegrated (void)
-{
-	return 1;
-}
-
-#else
-
-int QuakeFS_TargetIsH2WIntegrated (void)
-{
-	return 0;
-}
-
-#endif	/* H2W_INTEGRATED */
-
-/* Whether the operator asked for the pre-1.11 wire protocol, which the
- * mission pack cannot speak.  The C guards this on `!defined(H2W)` because
- * `sv_protocol` is defined in engine/hexen2/sv_main.c, which no HexenWorld
- * target compiles -- so the same guard belongs here: on hwsv the question
- * cannot be asked, and the answer is 0.  Referencing the global directly from
- * Rust would be an undefined symbol in hwsv, which is exactly the trap this
- * shim exists to avoid. */
-#if defined(H2W)
-
-int QuakeFS_TargetOldProtocolRequest (void)
-{
-	return 0;
-}
-
-#else
-
-int QuakeFS_TargetOldProtocolRequest (void)
-{
-	return (sv_protocol == PROTOCOL_RAVEN_111);
-}
-
-#endif	/* H2W */
 
 /* The hwsv-only serverinfo write: `Info_SetValueForStarKey (svs.info,
  * "*gamedir", dir, ...)`, which names the `svs` global that exists in no other

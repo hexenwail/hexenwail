@@ -25,6 +25,7 @@ macro_rules! vm_export {
 
 const CLIENT: bool = cfg!(feature = "client");
 const HWSV: bool = cfg!(feature = "h2w");
+const H2W_INTEGRATED: bool = CLIENT;
 const MUSIC: bool = CLIENT;
 
 #[path = "../../src/byteorder.rs"] mod byteorder;

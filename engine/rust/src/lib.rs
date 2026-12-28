@@ -116,6 +116,8 @@ pub mod cvar;
 const HWSV: bool = cfg!(any(feature = "hwsv_target", feature = "sys_unix_hw"));
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 const CLIENT: bool = !HWSV && !cfg!(feature = "h2ded_target");
+#[cfg(feature = "quakefs")]
+const H2W_INTEGRATED: bool = cfg!(feature = "cl_hw_serverdata");
 #[cfg(feature = "cmd")]
 const MUSIC: bool = CLIENT && cfg!(feature = "snd_mix");
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
