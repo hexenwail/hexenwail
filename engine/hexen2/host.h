@@ -152,9 +152,8 @@ int Host_ReadSaveTitle (FILE *file, char *title, char *scratch);
 void Host_DrainSaveError(void);
 void Host_InitSave(void);
 void Host_ShutdownSave(void);
-#endif
 void Host_WaitForSaveThread(void);
 qboolean Host_IsSaving(void);
-void Host_SubmitSave(const savedata_t *data);
+#endif
 
 #endif	/* HX2_HOST_H */

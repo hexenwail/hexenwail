@@ -226,7 +226,9 @@ static void Host_Map_f (void)
 	cls.demonum = -1;		// stop demo loop in case this fails
 
 	CL_Disconnect ();
+#ifndef __EMSCRIPTEN__
 	Host_WaitForSaveThread();
+#endif
 	Host_ShutdownServer(false);
 
 	Key_SetDest (key_game);		// remove console or menu
@@ -307,7 +309,9 @@ static qboolean Host_AutoLoad (void)
 	if (!sv_autoload.value || !sv.lastsave[0] || svs.maxclients != 1 || cl.intermission)
 		return false;
 
+#ifndef __EMSCRIPTEN__
 	Host_WaitForSaveThread ();	/* a save made a moment ago is still being written */
+#endif
 	FS_MakePath_BUF (FS_USERDIR, &error_state, info, sizeof(info),
 			 va("%s/info.dat", sv.lastsave));
 	if (error_state || Sys_FileType (info) != FS_ENT_FILE)

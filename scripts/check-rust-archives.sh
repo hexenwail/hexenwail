@@ -169,7 +169,8 @@ for target in hexenwail h2ded hwsv; do
                        HW_ModelLoad HW_ModelReload HW_MD5Bounds HW_LoadSprite; do
                 check_count "$file" "$sym" "$wad"
             done
-            for sym in Host_InitSave Host_ShutdownSave Host_IsSaving Host_SubmitSave Host_DrainSaveError Host_WaitForSaveThread; do
+            check_count "$file" Host_SubmitSave 0
+            for sym in Host_InitSave Host_ShutdownSave Host_IsSaving Host_DrainSaveError Host_WaitForSaveThread; do
                 check_count "$file" "$sym" "$wad"
             done
             for sym in Host_SaveStep Host_GIPStep Host_SavegameComment Host_SnapshotSave Host_ReadSaveTitle; do
