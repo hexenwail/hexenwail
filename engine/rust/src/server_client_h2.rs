@@ -173,7 +173,12 @@ pub struct ServerGlobals {
     class_change_weapon: *mut i32,
 }
 
+#[cfg(all(feature = "engine_storage", feature = "host_tick"))]
+#[no_mangle]
+pub static mut host_client: *mut ServerClient = core::ptr::null_mut();
+
 extern "C" {
+    #[cfg(not(all(feature = "engine_storage", feature = "host_tick")))]
     pub static mut host_client: *mut ServerClient;
     pub static mut pr_edict_size: i32;
     pub static mut sv_globals: ServerGlobals;

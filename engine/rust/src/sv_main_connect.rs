@@ -8,6 +8,8 @@
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2001 contributors of the Anvil of Thyrion project
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // A client connects in three stages.  SV_CheckForNewClients accepts the
@@ -81,6 +83,36 @@ mod model_index;
 
 #[path = "sv_baseline.rs"]
 mod baseline;
+
+#[cfg(feature = "engine_storage")]
+unsafe fn send_text(client: *mut ServerClient, opcode: c_int, text: *const c_char) {
+    let message = &raw mut (*client).message;
+    MSG_WriteByte(message, opcode);
+    MSG_WriteString(message, text);
+}
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_PrintClient(text: *const c_char) {
+    send_text(crate::server_client_h2::host_client, SVC_PRINT, text);
+}
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_StuffClient(text: *const c_char) {
+    send_text(crate::server_client_h2::host_client, SVC_STUFFTEXT, text);
+}
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_PrintAll(text: *const c_char) {
+    for i in 0..svs.maxclients {
+        let client = svs.clients.add(i as usize);
+        if (*client).active != 0 && (*client).spawned != 0 {
+            send_text(client, SVC_PRINT, text);
+        }
+    }
+}
 
 const SVC_SETVIEW: c_int = 5;
 const SVC_PRINT: c_int = 8;
