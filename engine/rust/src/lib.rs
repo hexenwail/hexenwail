@@ -249,6 +249,7 @@ pub mod vm_callback {
     /// through Rust; the outer C driver will perform the non-local exit.
     #[cfg(any(
         feature = "sv_main_spawn",
+        all(feature = "host_save", feature = "sv_main_inv"),
         feature = "sv_main_connect",
         all(feature = "vm_callbacks", any(feature = "sv_main_sound", feature = "sv_multicast_hw")),
     ))]
@@ -522,7 +523,7 @@ pub mod cl_parse_h2;
 pub mod cl_predict_hw;
 #[cfg(feature = "cl_entities")]
 pub mod cl_entities;
-#[cfg(any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target"))))]
+#[cfg(any(all(feature = "host_save", feature = "sv_main_inv", not(feature = "h2ded_target")), feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target"))))]
 pub mod client_static;
 
 #[cfg(feature = "cl_demo")]
@@ -614,7 +615,7 @@ pub mod fs_bases;
 
 #[cfg(feature = "quakefs")]
 pub mod quakefs;
-#[cfg(all(any(feature = "playback_client", any(feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target")))), not(feature = "quakefs")))]
+#[cfg(all(any(feature = "playback_client", any(all(feature = "host_save", feature = "sv_main_inv", not(feature = "h2ded_target")), feature = "cl_demo", feature = "net_loop_h2", all(feature = "net_dgrm_h2", not(feature = "h2ded_target")))), not(feature = "quakefs")))]
 #[path = "fs_handle.rs"]
 pub mod quakefs;
 

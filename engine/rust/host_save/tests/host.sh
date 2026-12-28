@@ -22,7 +22,7 @@ else
 fi
 for target in listen h2ded; do
     def=-DGLQUAKE
-    features=host_save,sv_main_inv,sv_effect_h2
+    features=host_save,sv_main_inv,sv_effect_h2,vm_callbacks
     if [[ $target == h2ded ]]; then
         def=-DSERVERONLY
         features+=,h2ded_target
