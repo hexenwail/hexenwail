@@ -7,6 +7,8 @@
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2001 contributors of the Anvil of Thyrion project
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // SV_Init registers the server's cvars and its two verbs, fills localmodels
@@ -79,6 +81,52 @@ use core::ffi::{c_char, c_int, c_uint, c_void};
 use crate::cvar::CvarC;
 
 use crate::fs_bases::MAKEPATH_USERDIR;
+
+// -dedicated and -listen take an optional count. A missing count, another
+// switch or a value below two all select the eight-player default.
+#[cfg(feature = "engine_storage")]
+unsafe fn multiplayer_clients(index: c_int) -> c_int {
+    if index != 0 && index < (*host_parms).argc - 1 {
+        let count = atoi(*(*host_parms).argv.add(index as usize + 1));
+        if count >= 2 {
+            return count;
+        }
+    }
+    8
+}
+
+/// Client slots are allocated below the level hunk mark and survive map changes.
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_FindMaxClients() {
+    use crate::server_client_h2::{svs, ServerClient, MAX_CLIENTS};
+    let dedicated = COM_CheckParm(c"-dedicated".as_ptr());
+    #[cfg(feature = "h2ded_target")]
+    let count = multiplayer_clients(dedicated);
+    #[cfg(not(feature = "h2ded_target"))]
+    let count = {
+        crate::client_static::cls.state = if dedicated != 0 { 0 } else { 1 }; // dedicated / disconnected
+        let listen = COM_CheckParm(c"-listen".as_ptr());
+        match (dedicated, listen) {
+            (0, 0) => 1,
+            (index, 0) | (0, index) => multiplayer_clients(index),
+            _ => Sys_Error(c"Only one of -dedicated or -listen can be specified".as_ptr()),
+        }
+    };
+    svs.maxclients = count.min(MAX_CLIENTS as c_int);
+    svs.maxclientslimit = svs.maxclients.max(4);
+    let bytes = svs.maxclientslimit as usize * core::mem::size_of::<ServerClient>();
+    svs.clients = crate::zone::Hunk_AllocName(bytes as c_int, c"clients".as_ptr()).cast();
+
+    #[cfg(feature = "h2ded_target")]
+    crate::cvar::Cvar_Set(c"deathmatch".as_ptr(), c"1".as_ptr());
+    #[cfg(not(feature = "h2ded_target"))]
+    crate::cvar::Cvar_SetQuick(
+        &raw mut settings::deathmatch,
+        if svs.maxclients > 1 { c"1" } else { c"0" }.as_ptr(),
+    );
+}
+
 const HW_VERSION_NUM: c_int = include!(concat!(env!("OUT_DIR"), "/version_num.rs"));
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_inv.rs

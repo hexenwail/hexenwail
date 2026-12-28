@@ -342,6 +342,8 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Init 1
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
+    check_count "$archive" Host_FindMaxClients "$h2"
+    check_count "$binary" Host_FindMaxClients "$h2"
     # slice G1: HexenWorld's sv_ents.c fat PVS and packed updates are hwsv's
     # archive's alone; Hexen II's fat PVS is private to sv_main_ents.rs.
     if [ "$target" = hwsv ]; then hwents=1; else hwents=0; fi

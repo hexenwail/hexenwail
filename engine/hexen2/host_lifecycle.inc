@@ -18,48 +18,7 @@ const size_t SvMain_ServerLayout[5] =
 	offsetof(server_t, datagram), offsetof(server_t, signon)
 };
 
-/* Client slots survive map changes on both Hexen II hosts. */
-static int Host_MultiplayerClients (int parm)
-{
-	int count = 0;
-
-	if (parm && parm < com_argc - 1)
-		count = atoi (com_argv[parm + 1]);
-	return count < 2 ? 8 : count;
-}
-
-static void Host_FindMaxClients (void)
-{
-	int dedicated = COM_CheckParm ("-dedicated");
-#ifdef SERVERONLY
-	svs.maxclients = Host_MultiplayerClients (dedicated);
-#else
-	int listen_parm;
-
-	cls.state = dedicated ? ca_dedicated : ca_disconnected;
-	svs.maxclients = dedicated ? Host_MultiplayerClients (dedicated) : 1;
-	listen_parm = COM_CheckParm ("-listen");
-	if (listen_parm)
-	{
-		if (dedicated)
-			Sys_Error ("Only one of -dedicated or -listen can be specified");
-		svs.maxclients = Host_MultiplayerClients (listen_parm);
-	}
-#endif
-
-	if (svs.maxclients > MAX_CLIENTS)
-		svs.maxclients = MAX_CLIENTS;
-	svs.maxclientslimit = svs.maxclients;
-	if (svs.maxclientslimit < 4)
-		svs.maxclientslimit = 4;
-	svs.clients = (client_t *) Hunk_AllocName (svs.maxclientslimit*sizeof(client_t), "clients");
-
-#ifdef SERVERONLY
-	Cvar_Set ("deathmatch", "1");
-#else
-	Cvar_SetQuick (&deathmatch, svs.maxclients > 1 ? "1" : "0");
-#endif
-}
+void Host_FindMaxClients (void);
 
 /* Release level resources before rewinding the hunk to the startup mark. */
 void Host_ClearMemory (void)
