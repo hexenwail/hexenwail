@@ -58,6 +58,79 @@ const HUD: usize = 2;
 const SCORES: usize = 3;
 const ABORT: usize = 4;
 const NAMES: [&CStr; 4] = [c"CSQC_Init", c"CSQC_Shutdown", c"CSQC_DrawHud", c"CSQC_DrawScores"];
+// pr_vmstate_t for the H2 listen host. The globals map is opaque here:
+// preserve all 53 pointers on a server switch and clear them for the HUD.
+#[repr(C)]
+struct VmState {
+    program: *mut Program,
+    functions: *mut Function,
+    statements: *mut crate::pr_exec::Statement,
+    globals: *mut i32,
+    server: [*mut u8; 53],
+    edict_size: i32,
+    v6: i32,
+    crc: u16,
+    strings: *mut u8,
+    string_size: i32,
+    known: *mut *const c_char,
+    capacity: i32,
+    count: i32,
+    field_defs: *mut crate::pr_image::Definition,
+    global_defs: *mut crate::pr_image::Definition,
+    builtins: *const u8,
+    builtin_count: i32,
+    function: *mut Function,
+    statement: i32,
+    argc: i32,
+    trace: i32,
+}
+
+const _: () = {
+    let wide = mem::size_of::<usize>() == 8;
+    assert!(mem::size_of::<VmState>() == if wide { 560 } else { 292 });
+    assert!(mem::offset_of!(VmState, known) == if wide { 488 } else { 248 });
+    assert!(mem::offset_of!(VmState, function) == if wide { 536 } else { 276 });
+};
+
+#[no_mangle]
+static mut csqc_state: VmState = unsafe { mem::zeroed() };
+#[no_mangle]
+static mut sv_saved: VmState = unsafe { mem::zeroed() };
+#[no_mangle]
+static mut in_csqc: i32 = 0;
+
+extern "C" {
+    fn PR_SaveVMState(state: *mut VmState);
+    fn PR_RestoreVMState(state: *const VmState);
+    static mut sv_globals: [*mut u8; 53];
+    static mut pr_xfunction: *mut Function;
+    static mut pr_xstatement: i32;
+    static mut pr_argc: i32;
+    static mut pr_trace: i32;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CSQC_SwitchToCSQC() {
+    if in_csqc != 0 { return; }
+    PR_SaveVMState(&raw mut sv_saved);
+    PR_RestoreVMState(&raw const csqc_state);
+    sv_globals = [ptr::null_mut(); 53];
+    pr_xfunction = ptr::null_mut();
+    pr_xstatement = 0;
+    pr_argc = 0;
+    pr_trace = 0;
+    in_csqc = 1;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CSQC_SwitchToServer() {
+    if in_csqc == 0 { return; }
+    // QC can grow its string table even on a call that later aborts.
+    PR_SaveVMState(&raw mut csqc_state);
+    PR_RestoreVMState(&raw const sv_saved);
+    in_csqc = 0;
+}
+
 
 #[no_mangle]
 static mut csqc_active: i32 = 0;
@@ -68,11 +141,14 @@ static mut csqc_entries: [i32; 4] = [0; 4];
 // zeroed tail belongs to globals, not the next lump in the file image.
 #[no_mangle]
 pub unsafe extern "C" fn VM_CSQCBind(
-    image: *mut Program, globals: *mut i32, slack: i32, reason: &mut [c_char; 192],
+    image: *mut Program, globals: *mut i32, slack: i32, edict_size: i32, crc: u16,
+    reason: &mut [c_char; 192],
 ) -> *const c_char {
     use crate::pr_image::{Definition, VM_DecodeTables};
     use crate::pr_exec::Statement;
     extern "C" {
+        static csqc_builtins: *const u8;
+        static csqc_numbuiltins: i32;
         fn PR_ValidateDefs(global: *const Definition, ng: i32, field: *const Definition,
             nf: i32, globals: i32, fields: i32) -> *const c_char;
         fn PR_ValidateBytecode(code: *const Statement, count: i32, functions: *const Function,
@@ -110,6 +186,16 @@ pub unsafe extern "C" fn VM_CSQCBind(
         }
     }
     if entries[HUD] == 0 { return c"csprogs.dat has no CSQC_DrawHud, ignoring".as_ptr(); }
+    // Publish the snapshot only after all tables and the mandatory HUD pass.
+    csqc_state = VmState {
+        program: image, functions, strings, string_size: p.strings,
+        globals, edict_size, crc,
+        global_defs: base.add(p.globaldef_offset as usize).cast(),
+        field_defs: base.add(p.fielddef_offset as usize).cast(),
+        statements: base.add(p.statement_offset as usize).cast(),
+        builtins: csqc_builtins, builtin_count: csqc_numbuiltins,
+        ..mem::zeroed()
+    };
     csqc_entries = entries;
     csqc_active = 1;
     ptr::null()
@@ -130,8 +216,6 @@ pub unsafe extern "C" fn VM_CSQCEnter(event: i32, name: &mut *const c_char) -> i
 }
 
 extern "C" {
-    fn CSQC_SwitchToCSQC();
-    fn CSQC_SwitchToServer();
     fn CSQC_ReleaseImage();
     fn PR_AbortExecution();
 }
@@ -139,15 +223,17 @@ extern "C" {
 // An interrupted call never returns here. The host sends a fresh ABORT
 // instead, which must restore the live string table before releasing it.
 #[no_mangle]
-pub unsafe extern "C" fn VM_CSQCFinish(event: i32, function: i32, in_client: i32) {
+pub unsafe extern "C" fn VM_CSQCFinish(event: i32, function: i32) {
     let event = event as usize;
     let abort = event == ABORT;
+    let in_client = in_csqc;
     if function != 0 || (abort && in_client != 0) {
         CSQC_SwitchToServer();
     }
     if abort { PR_AbortExecution(); }
     if csqc_active != 0 && (event == SHUTDOWN || (abort && in_client != 0)) {
         CSQC_ReleaseImage();
+        csqc_state = mem::zeroed();
         csqc_entries = [0; 4];
         csqc_active = 0;
     }
