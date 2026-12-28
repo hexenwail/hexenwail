@@ -28,6 +28,9 @@ dirty flags as 3.4.12 has them, and checks:
     textures and buffers, uniforms, viewport, scissor and stencil reference
     in the new command buffer, and the reopened pass loads (never clears)
     what the pass before it drew;
+  * adjacent indexed draws share a run only with identical state. A split
+    before that run rebinds everything; both indirect and direct fallback
+    emit all its commands exactly once, in order;
   * Vulkan has no cap (no split), and gpu_descbudget N > 0 caps every driver
     at N, splitting often;
   * a reservation outside a pass (a dispatch, a blit) splits when it does not
@@ -67,6 +70,7 @@ typedef uint8_t Uint8; typedef uint32_t Uint32; typedef uint64_t Uint64; typedef
 #define RG_MAX_VBUFS 4
 #define RPROG_STAGE_VERTEX 0
 #define RPROG_STAGE_FRAGMENT 1
+#define Sys_Error(...) abort()
 
 /* ---- a fake SDL_GPU with SDL 3.4.12's D3D12 descriptor heaps ---- */
 #define SAMPLER_HEAP 2048
@@ -268,10 +272,27 @@ static void bind_resources (SDL_GPURenderPass *p)
 		c->dirty_smp[s] = c->dirty_rot[s] = c->dirty_ssbo[s] = 0;
 	}
 }
+static int group_test;
+static SDL_GPUBuffer indirect;
 static void SDL_DrawGPUIndexedPrimitivesIndirect (SDL_GPURenderPass *p, SDL_GPUBuffer *b, Uint32 o, Uint32 n)
-{ (void) b; (void) o; (void) n; bind_resources (p); }
+{
+	bind_resources (p);
+	CHECK (group_test && b == &indirect && o == 20 && n == 2, "one indirect draw includes both runs");
+	draw_check (p, 1);
+}
 static void SDL_DrawGPUIndexedPrimitives (SDL_GPURenderPass *p, Uint32 count, Uint32 inst, Uint32 fi, int vo, Uint32 fst)
-{ (void) inst; (void) fi; (void) vo; (void) fst; bind_resources (p); draw_check (p, count); }
+{
+	bind_resources (p);
+	if (group_test)
+	{
+		CHECK (inst == 1 && !vo && !fst, "unchanged instance and vertex ranges");
+		CHECK ((nissued == 0 && fi == 0 && count == 3) || (nissued == 1 && fi == 6 && count == 9) ||
+		       (nissued == 2 && fi == 24 && count == 12), "ordered direct fallback includes the first run once");
+		draw_check (p, !!nissued);
+	}
+	else
+		draw_check (p, count);
+}
 static void SDL_DrawGPUPrimitives (SDL_GPURenderPass *p, Uint32 count, Uint32 inst, Uint32 fv, Uint32 fst)
 { (void) inst; (void) fv; (void) fst; bind_resources (p); draw_check (p, count); }
 
@@ -302,6 +323,8 @@ static void draw_check (SDL_GPURenderPass *p, Uint32 count)
 		CHECK (!memcmp (&c->smp[0][k], &d->vs[k], sizeof(d->vs[k])), "a draw reads its vertex samplers");
 	for (k = 0; k < d->nfs; k++)
 		CHECK (!memcmp (&c->smp[1][k], &d->fs[k], sizeof(d->fs[k])), "a draw reads its fragment samplers");
+	for (k = 0; k < d->nvssbo; k++)
+		CHECK (c->ssbo[0][k] == d->vssbo[k], "a draw reads its vertex storage buffers");
 	for (k = 0; k < d->nfrot; k++)
 		CHECK (c->rot[1][k] == d->frot[k], "a draw reads its storage textures");
 	for (k = 0; k < d->nfssbo; k++)
@@ -338,6 +361,8 @@ static void build (int n)
 	{
 		rgdraw_t *d = &rgf_draws[i];
 		SDL_GPUGraphicsPipeline *g = &pipes[(rnd () % 7) % NPIPES];
+		SDL_GPUTextureSamplerBinding *vs = g->nvs ? RGF_Bindings (g->nvs * sizeof(*vs)) : NULL;
+		SDL_GPUTextureSamplerBinding *fs = RGF_Bindings (g->nfs * sizeof(*fs));
 
 		d->pipe = g;
 		d->nvs = g->nvs;
@@ -347,14 +372,24 @@ static void build (int n)
 		d->nfssbo = (Uint8) g->nfssbo;
 		for (k = 0; k < d->nvs; k++)
 		{
-			d->vs[k].texture = &tex[rnd () % 512];
-			d->vs[k].sampler = &smp[rnd () % 4];
+			vs[k].texture = &tex[rnd () % 512];
+			vs[k].sampler = &smp[rnd () % 4];
 		}
 		for (k = 0; k < d->nfs; k++)
 		{
-			d->fs[k].texture = &tex[(rnd () % 4) ? rnd () % 512 : 0];
-			d->fs[k].sampler = &smp[rnd () % 4];
+			fs[k].texture = &tex[(rnd () % 4) ? rnd () % 512 : 0];
+			fs[k].sampler = &smp[rnd () % 4];
 		}
+		d->vs = vs;
+		d->fs = fs;
+		if (i && rgf_draws[i - 1].pipe == g && i % 2)
+			d->fs = rgf_draws[i - 1].fs;
+		if (d->nfrot)
+			d->frot = RGF_Bindings (d->nfrot * sizeof(*d->frot));
+		if (d->nvssbo)
+			d->vssbo = RGF_Bindings (d->nvssbo * sizeof(*d->vssbo));
+		if (d->nfssbo)
+			d->fssbo = RGF_Bindings (d->nfssbo * sizeof(*d->fssbo));
 		for (k = 0; k < d->nfrot; k++)
 			d->frot[k] = &grid;
 		for (k = 0; k < d->nvssbo; k++)
@@ -371,7 +406,7 @@ static void build (int n)
 		d->vp.w = (float) (1 + rnd () % 2);
 		d->scissor.w = 1 + (int) (rnd () % 2);
 		d->stencil_ref = (Uint8) (rnd () % 2);
-		d->indexed = (i % 3) ? RGD_ARRAYS : RGD_QUADS;
+		d->indexed = (i % 3) ? RGD_ARRAYS : RGD_STATIC;
 		d->count = (Uint32) i;
 		d->instances = 1;
 	}
@@ -418,10 +453,75 @@ static int in_order (void)
 	return 1;
 }
 
+static void indexed_group (void)
+{
+	rgdraw_t draws[2] = {{0}}, *a = &draws[1], b;
+	SDL_GPUTextureSamplerBinding fs[3] = {{tex, smp}, {tex + 1, smp}, {tex + 2, smp}};
+	SDL_GPUTextureSamplerBinding changed = {tex, smp + 1};
+	SDL_GPUTexture *storage[] = {&grid}, *other[] = {tex + 3};
+	SDL_GPUBuffer *buffers[] = {bufs}, *different[] = {bufs + 1};
+
+	a->pipe = pipes;
+	a->indexed = RGD_BUFFER;
+	a->ib = bufs + 2;
+	a->nvb = a->nfrot = a->nfssbo = a->npush = a->instances = 1;
+	a->vb[0] = bufs + 3;
+	a->nfs = 3;
+	a->fs = fs;
+	a->frot = storage;
+	a->fssbo = buffers;
+	a->push[0].len = 32;
+	a->count = 9;
+	a->first_index = 6;
+	b = *a;
+	b.first_index = 24;
+	b.count = 12;
+	CHECK (RGF_SameIndexedState (a, &b), "different ranges with the same state can join");
+#define SEPARATE(field, value) do { b = *a; b.field = value; \
+	CHECK (!RGF_SameIndexedState (a, &b), "run must stop on " #field); } while (0)
+	SEPARATE (pipe, pipes + 1);
+	SEPARATE (instances, 2);
+	SEPARATE (ib, bufs + 4);
+	SEPARATE (ib_size, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+	SEPARATE (vb[0], bufs + 5);
+	SEPARATE (vb_ofs[0], 48);
+	SEPARATE (vp.min_depth, 0.25f);
+	SEPARATE (scissor.x, 4);
+	SEPARATE (stencil_ref, 1);
+	SEPARATE (push[0].ofs, 64);
+	SEPARATE (frot, other);
+	SEPARATE (fssbo, different);
+	SDL_GPUTextureSamplerBinding rebound[3] = {fs[0], fs[1], changed};
+	SEPARATE (fs, rebound);
+#undef SEPARATE
+	rgf_draws = draws;
+	rgf_numdraws = 2;
+	draws[0] = *a;
+	draws[0].count = 3;
+	draws[0].first_index = 0;
+	draws[0].fs = rebound;
+	rgf_numruns = 1;
+	CHECK (RGF_AppendRun (a, 24, 12), "two commands fit");
+	group_test = 1;
+	rgf_runbuf = &indirect;
+	for (int use_indirect = 0; use_indirect <= 1; use_indirect++)
+	{
+		reset ("vulkan", 3);
+		rgf_runs_indirect = use_indirect;
+		replay ();
+		CHECK (rgf_frame_splits == 1 && nissued == 3 - use_indirect,
+		       "exact draw count across the split before the run");
+	}
+	group_test = rgf_runs_indirect = 0;
+	rgf_draws = NULL;
+	rgf_numdraws = rgf_numruns = 0;
+}
+
 int main (void)
 {
 	int		n = 6150;
 
+	indexed_group ();
 	build (n);
 
 	/* the bug: no budget, D3D12's heaps */
@@ -589,8 +689,13 @@ def main():
             block(frame, r"^typedef struct \{\n\tUint8\tstage;", r"^\} rgpush_t;", "rgpush_t"),
             block(frame, r"^enum \{\n\tRGD_ARRAYS,", r"^\};", "the RGD_ enum"),
             block(frame, r"^typedef struct \{\n\tSDL_GPUGraphicsPipeline\t\t\*pipe;", r"^\} rgdraw_t;", "rgdraw_t"),
+            block(frame, r"^#define RGF_BINDING_BYTES", r"^static size_t\s+rgf_page_used;", "binding pages"),
+            function(frame, r"^static void \*RGF_Bindings \(", "RGF_Bindings"),
             "#define RGF_RUN_CMD_BYTES 20u\ntypedef struct { Uint32 first, count; } rgrun_t;\n"
-            "static rgrun_t rgf_runs[4];\nstatic rgdraw_t *rgf_draws;\nstatic int rgf_numdraws;\n",
+            "#define RGF_MAX_RUNS 4\nstatic rgrun_t rgf_runs[RGF_MAX_RUNS];\nstatic rgdraw_t *rgf_draws;\n"
+            "static int rgf_numdraws, rgf_numruns, rgf_frame_runs;\n",
+            function(frame, r"^static qboolean RGF_AppendRun \(", "RGF_AppendRun"),
+            function(frame, r"^static qboolean RGF_SameIndexedState \(", "RGF_SameIndexedState"),
             block(frame, r"^static Uint32\t+rgf_desc_used\[2\]", r"^static unsigned long\t+rgf_splits;",
                   "the descriptor budget's state"),
             block(device, r"^#define RG_D3D12_SAMPLER_HEAP", r"^#define RG_D3D12_VIEW_HEAP.*$", "the D3D12 heap sizes"),

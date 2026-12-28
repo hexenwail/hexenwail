@@ -1627,15 +1627,14 @@ def check_stencil(root):
                                        r"\s*255\s*\)\s*;", b):
         fail("%s: RGF_CommitDraw must record the shadow's reference, `d->stencil_ref = (Uint8) CLAMP (0, "
              "ps->stencil_ref, 255);` -- GL clamps it to the buffer's 8 bits (#340 P2c)" % rf)
-    # RGF_DrawIndexed (RG_DrawIndexed's work since #340 P6h) hands back the
-    # committed draw, its element buffer's size and index width after it.
-    for fn, tail in (("RG_DrawImm", r""),
-                     ("RGF_DrawIndexed", r"\*ib_count\s*=\s*\(Uint32\)\s*in\.ib_count\s*;\s*"
-                                         r"\*index_size\s*=\s*isize\s*;\s*return\s+d\s*;\s*")):
+    # Even a draw that joins an indexed group needs its own state and read stamps.
+    for fn in ("RG_DrawImm", "RGF_DrawIndexed"):
         b = body_named(root, rf, fn)
-        if b is not None and not re.search(r"\bRGF_CommitDraw\s*\(\s*d\s*,\s*ps\s*\)\s*;\s*" + tail + r"$", b):
-            fail("%s: %s must end in RGF_CommitDraw (d, ps), which records its viewport, depth range "
-                 "and stencil reference (#340 P2c, P2d)" % (rf, fn))
+        if b is not None:
+            commit = re.search(r"\bRGF_CommitDraw\s*\(\s*d\s*,\s*ps\s*\)\s*;", b)
+            if not commit or 0 <= b.find("RGF_SameIndexedState") < commit.end():
+                fail("%s: %s must commit the draw's viewport, depth range and stencil reference "
+                     "before grouping it (#340 P2c, P2d)" % (rf, fn))
     b = body_named(root, rf, "RGF_Replay")
     if b is not None and not re.search(r"if\s*\(\s*d->stencil_ref\s*!=\s*ref\s*\)\s*\{\s*ref\s*=\s*d->stencil_ref\s*;"
                                        r"\s*SDL_SetGPUStencilReference\s*\(\s*pass\s*,\s*\(Uint8\)\s*ref\s*\)\s*;", b):
@@ -1775,7 +1774,7 @@ BUFFER_PINS = (
     ("rg_frame.c", "RGF_Replay", r"\bSDL_BindGPUIndexBuffer\s*\(\s*pass\s*,\s*&ib\s*,\s*d->ib_size\s*\)\s*;\s*"
      r"if\s*\(\s*d->indexed\s*==\s*RGD_INDIRECT\s*\)\s*"
      r"SDL_DrawGPUIndexedPrimitivesIndirect\s*\(\s*pass\s*,\s*d->indirect\s*,\s*d->indirect_ofs\s*,\s*1\s*\)\s*;\s*"
-     r"else\s*\{?\s*SDL_DrawGPUIndexedPrimitives\s*\(\s*pass\s*,\s*d->count\s*,\s*d->instances\s*,\s*d->first_index\s*,",
+     r"else\s+if\s*\(\s*!d->nruns\s*\)\s*SDL_DrawGPUIndexedPrimitives\s*\(\s*pass\s*,\s*d->count\s*,\s*d->instances\s*,\s*d->first_index\s*,",
      "the replay binds the recorded index size and draws from the recorded first index, or (#340 P5c) "
      "the one command at the recorded offset of the recorded indirect buffer"),
     ("rg_pipeline.c", "RG_MakeKey", r"\bk->layout\s*=\s*layout\s*;",
@@ -2742,7 +2741,8 @@ def and_terms(expr):
 # pre-port driver in scripts/check-rust-render-frame.sh (GL/GLES and -gpu).
 MIRROR_FUNCS = (("engine/hexen2/gl_rmain.c", "R_DrawMirrorTexture"),
                 ("engine/hexen2/gl_rmain.c", "R_SetupGL"), ("engine/hexen2/gl_rsurf.c", "R_MirrorChain"),
-                ("engine/hexen2/gl_rsurf.c", "R_RenderBrushPoly"))
+                ("engine/hexen2/gl_rsurf.c", "R_RenderBrushPoly"),
+                ("engine/hexen2/gl_rsurf.c", "R_RenderBrushPolys"))
 
 
 def check_mirror(root):
@@ -2768,6 +2768,10 @@ def check_mirror(root):
 
     rs = "engine/hexen2/gl_rsurf.c"
     b = body_named(root, rs, "R_RenderBrushPoly")
+    if b is not None and not re.fullmatch(
+            r"\s*\{?\s*R_RenderBrushPolys\s*\(\s*e\s*,\s*&fa\s*,\s*1\s*,\s*override\s*\)\s*;\s*\}?\s*", b):
+        fail("%s: R_RenderBrushPoly must forward the mirror's one face and override (#340 P3d)" % rs)
+    b = body_named(root, rs, "R_RenderBrushPolys")
     if b is not None:
         # The colour, under `if (!override)`, bare or braced.
         col = r"GL_ImmColor4f\s*\(\s*intensity\s*,\s*intensity\s*,\s*intensity\s*,\s*alpha_val\s*\)\s*;"
@@ -2785,7 +2789,7 @@ def check_mirror(root):
                 i += 1
             rest = rest[:m.start()] + rest[i + 1:]
         if len(guarded) != 1 or "EmitBothSkyLayers" not in rest or re.search(r"\bGL_ImmColor4f\s*\(", rest):
-            fail("%s: R_RenderBrushPoly's colour (`GL_ImmColor4f (intensity, intensity, intensity, "
+            fail("%s: R_RenderBrushPolys' colour (`GL_ImmColor4f (intensity, intensity, intensity, "
                  "alpha_val)`) must be set under `if (!override)` once, ahead of the sky, with no other colour "
                  "after it outside the turb branch -- override is R_Mirror keeping r_mirroralpha (#340 P3d)" % rs)
     # The compute filter leaves the mirror's surfaces to the chain pass, and
@@ -2814,15 +2818,16 @@ def check_mirror(root):
         if "rust" in p.parts:
             continue
         code = strip_c_comments(p.read_text(errors="replace"))
-        for m in re.finditer(r"\bR_RenderBrushPoly\s*\(([^;]*)\)\s*;", code):
-            last = m.group(1).rsplit(",", 1)[-1].strip()
-            # A prototype names the parameter; false, FALSE and 0 all leave the colour to it.
-            if last not in ("false", "FALSE", "0") and not re.search(r"\bqboolean\b", m.group(1)) and \
-               not (p.name == "gl_rmain.c" and any(n == "R_DrawMirrorTexture" and b0 <= m.start() < e0
-                                                    for n, b0, e0 in functions(code))):
-                fail("%s:%d: R_RenderBrushPoly (%s) passes override outside R_DrawMirrorTexture -- override "
-                     "keeps the caller's colour (#340 P3d)"
-                     % (p.relative_to(root), code.count("\n", 0, m.start()) + 1, m.group(1).strip()))
+        for m in re.finditer(r"\b(R_RenderBrushPolys?)\s*\(([^;{}]*)\)\s*;", code):
+            name, args = m.groups()
+            last = args.rsplit(",", 1)[-1].strip()
+            if last in ("false", "FALSE", "0") or re.search(r"\bqboolean\b", last):
+                continue
+            caller = "R_RenderBrushPoly" if name == "R_RenderBrushPolys" else "R_DrawMirrorTexture"
+            path = rs if caller == "R_RenderBrushPoly" else "engine/hexen2/gl_rmain.c"
+            if p != root / path or not any(n == caller and b0 <= m.start() < e0 for n, b0, e0 in functions(code)):
+                fail("%s:%d: %s (%s) passes override outside %s -- override keeps the mirror's colour (#340 P3d)"
+                     % (p.relative_to(root), code.count("\n", 0, m.start()) + 1, name, args.strip(), caller))
 
     # The mirror is where the player's own model is first seen: its skin is a
     # texture made at init and filled after a map has grown the name table.
@@ -4008,24 +4013,17 @@ def check_p6h(root):
     md = body(rf, "RG_MultiDrawIndexed")
     for piece, why in (
             ("if(counts[i]<=0)continue;", "an empty run draws nothing, as GL's"),
-            ("if(d&&seg==rgf_segment&&at==rgf_numdraws-1&&rgf_numruns<RGF_MAX_RUNS&&(uintptr_t)offsets[i]%isz==0)",
-             "a run joins only the segment's last draw, made by this call, while the list has room and the "
-             "offset is a whole index"),
             ("if((Uint64)first+(Uint64)counts[i]>ibn){RG_NoteUnhandled(\"indexeddrawpasttheendofitselement"
-             "buffer(dropped)\");rgf_dropped++;continue;}", "each run is checked against the element buffer"),
-            ("if(!d->nruns)d->run0=(Uint32)rgf_numruns;", "the draw's runs start where the list is"),
-            ("nd=RGF_DrawIndexed(mode,counts[i],type,offsets[i],1,&ibn2,&isz2);if(nd){d=nd;ibn=ibn2;isz=isz2;"
-             "seg=rgf_segment;at=rgf_numdraws-1;}",
-             "otherwise the run is recorded whole and, if it records a draw, becomes the one later runs join")):
+             "buffer(dropped)\");rgf_dropped++;continue;}", "each run is checked against the element buffer")):
         if piece not in md:
             fail("%s: RG_MultiDrawIndexed: %s (#340 P6h)" % (rf, why))
     rp = body(rf, "RGF_Replay")
     if ("for(k=0;k<(int)d->nruns;k++)SDL_DrawGPUIndexedPrimitives(pass,rgf_runs[d->run0+k].count,d->instances,"
             "rgf_runs[d->run0+k].first,0,0);") not in rp:
-        fail("%s: RGF_Replay must draw a multi-draw's runs after its own, with its state (#340 P6h)" % rf)
+        fail("%s: RGF_Replay must issue every command directly when indirect upload fails (#340 P6h)" % rf)
     # Round 3: a draw's runs are one indirect draw of nruns commands, which
     # the copy pass writes from rgf_runs; the loop is the fallback only.
-    if ("if(d->nruns&&rgf_runs_indirect){SDL_DrawGPUIndexedPrimitivesIndirect(pass,rgf_runbuf,"
+    if ("elseif(rgf_runs_indirect){SDL_DrawGPUIndexedPrimitivesIndirect(pass,rgf_runbuf,"
             "d->run0*RGF_RUN_CMD_BYTES,d->nruns);") not in rp:
         fail("%s: RGF_Replay must draw a multi-draw's runs as one indirect draw when they were uploaded "
              "(#340 P6h round 3)" % rf)

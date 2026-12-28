@@ -907,13 +907,10 @@ void R_BuildHiZ (void)
 	hiz_prev_mvp_valid = false;
 }
 
-/* A view frame drawn without the cull (r_gpucull 0, gl_cull 0 on a mirror
- * map, ...) still gets its pyramid built, but keeps no MVP or depth range:
- * the ones kept are an older frame's, and the next culled frame would pair
- * them with this frame's pyramid -- an r_mirroralpha change in between is a
- * half-range pyramid against a [0, 1] range.  Drop them; that frame runs
- * without Hi-Z.  Not called for the reflected pass, which follows the view
- * in the same frame and must leave the view's kept. */
+/* A skipped view (r_gpucull 0, gl_cull 0 on a mirror map, ...) has
+ * no matching MVP or depth range. Skip its pyramid and let the next
+ * culled view seed a fresh one. A reflection follows the main view in
+ * the same frame and must leave the main view's state intact. */
 void R_HiZ_ForgetView (void)
 {
 	hiz_prev_mvp_valid = false;
@@ -1059,7 +1056,7 @@ void R_BuildHiZForNextFrame (void)
 #endif
 
 	hiz_pyramid_valid = false;
-	if (!cl.worldmodel || !R_HiZ_Available())
+	if (!hiz_prev_mvp_valid || !cl.worldmodel || !R_HiZ_Available())
 		return;
 
 	scene_depth_tex = GL_PostProcess_GetSceneDepthTex();

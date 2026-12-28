@@ -37,7 +37,7 @@ enum { SDL_GPU_PRIMITIVETYPE_TRIANGLELIST, SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP,
 enum { SDL_GPU_BUFFERUSAGE_VERTEX = 1, SDL_GPU_BUFFERUSAGE_INDEX = 2,
        SDL_GPU_BUFFERUSAGE_INDIRECT = 4, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD = 8 };
 #define SDL_zero(x) memset (&(x), 0, sizeof(x))
-#define RG_QUAD_INDICES 12
+#define GL_IMM_MAX_VERTS 8192
 #define RG_SSBO_STANDIN_BYTES 16
 #define RG_MAX_VATTRS 2
 #define RGF_RUN_CMD_BYTES 20u
@@ -124,7 +124,7 @@ typedef struct { int compute; } rgprog_t;
 typedef struct { int nconst; float consts[RG_MAX_VATTRS][4]; } rgvinput_t;
 typedef struct {
     SDL_GPUBuffer *vb[1];
-    Uint32 nvb, vb_ofs[1], indexed, ib_ofs, ib_size, count;
+    Uint32 nvb, vb_ofs[1], indexed, ib_ofs, ib_size, count, first_index;
 } rgdraw_t;
 static rgdraw_t draws[8];
 static int ndraws;
@@ -166,16 +166,16 @@ static void mixed (bool cpu, int fail)
     assert (live_maps == (cpu ? 0 : fail ? 1 : 2));
     assert (RGF_CopyPass () && !live_maps);
     assert (rgf_vbuf->usage == SDL_GPU_BUFFERUSAGE_VERTEX && rgf_vbuf->copied == 96);
-    assert (rgf_ibuf->usage == SDL_GPU_BUFFERUSAGE_INDEX && rgf_ibuf->copied == 48);
-    assert (draws[0].indexed == RGD_STREAM && draws[0].count == 6 && !draws[0].ib_ofs);
-    assert (draws[1].count == 4 && draws[1].ib_ofs == 16 && draws[2].ib_ofs == 32);
-    assert (!memcmp (rgf_ibuf->data, fan, sizeof(fan)));
+    assert (rgf_ibuf->usage == SDL_GPU_BUFFERUSAGE_INDEX && rgf_ibuf->copied == 16);
+    assert (draws[0].indexed == RGD_STATIC && draws[0].count == 6 && draws[0].first_index == RG_QUAD_INDICES);
+    assert (draws[1].indexed == RGD_STREAM && draws[1].count == 4 && draws[1].ib_ofs == 0);
+    assert (!memcmp (rgf_quadbuf->data + 2 * draws[0].first_index, fan, sizeof(fan)));
     assert (!memcmp (rgf_ibuf->data + draws[1].ib_ofs, loop, sizeof(loop)));
-    assert (!memcmp (rgf_ibuf->data + draws[2].ib_ofs, fan, 6));
+    assert (draws[2].indexed == RGD_STATIC && draws[2].first_index == RG_QUAD_INDICES && draws[2].count == 3);
     assert (c == 16 && !memcmp (rgf_vbuf->data + c + 16, input.consts, 16));
     assert (draws[1].vb_ofs[0] == 48 && draws[2].vb_ofs[0] == 64);
     assert (!memcmp (rgf_vbuf->data + draws[3].vb_ofs[0], verts, sizeof(verts)));
-    assert (draws[3].indexed == RGD_QUADS && !memcmp (rgf_quadbuf->data, fan, sizeof(fan)));
+    assert (draws[3].indexed == RGD_STATIC && !draws[3].first_index && !memcmp (rgf_quadbuf->data, fan, sizeof(fan)));
     assert (rgf_runs_indirect && !memcmp (rgf_runbuf->data, (Uint32[]){12,1,7,0,0}, 20));
     assert (!memcmp (rgf_ssbo->data, (Uint8[16]){0}, 16));
     if (!setjmp (err)) { RGF_StreamAlloc (&rgf_indices, 2); abort (); }
@@ -186,24 +186,36 @@ static void growth (bool fail)
     static Uint8 big[8192 * 64];
     int i;
     reset ();
-    RG_DrawImm (GL_TRIANGLE_FAN, verts, 4, 4);
+    RG_DrawImm (GL_LINE_LOOP, verts, 4, 4);
     /* First large draw grows only the index mapping. Fail that map once;
      * the next draw must grow the fallback arena without losing its prefix. */
     fail_map = fail;
     for (i = 1; i <= 3; ++i)
     {
         memset (big, i, sizeof(big));
-        RG_DrawImm (GL_POLYGON, big, 8192, 64);
+        RG_DrawImm (GL_LINE_LOOP, big, 8192, 64);
         assert (live_maps == (fail ? 1 : 2));
     }
     assert (RGF_CopyPass () && uploads == 2);
-    assert (!memcmp (rgf_ibuf->data, fan, sizeof(fan)) && !memcmp (rgf_vbuf->data, verts, 16));
+    assert (!memcmp (rgf_ibuf->data, (Uint16[]){0,1,2,3,0}, 10) && !memcmp (rgf_vbuf->data, verts, 16));
     for (i = 1; i <= 3; ++i)
     {
         const Uint16 *ix = (const Uint16 *)(rgf_ibuf->data + draws[i].ib_ofs);
-        assert (ix[draws[i].count - 1] == 8191 && ix[draws[i].count - 2] == 8190);
+        assert (ix[draws[i].count - 1] == 0 && ix[draws[i].count - 2] == 8191);
         assert (rgf_vbuf->data[draws[i].vb_ofs[0] + sizeof(big) - 1] == i);
     }
+}
+
+static void largest_fan (void)
+{
+    static Uint32 v[GL_IMM_MAX_VERTS];
+    reset ();
+    RG_DrawImm (GL_TRIANGLE_FAN, v, GL_IMM_MAX_VERTS, sizeof(*v));
+    assert (RGF_CopyPass () && uploads == 1);
+    assert (draws[0].indexed == RGD_STATIC && draws[0].count == RG_FAN_INDICES);
+    const Uint16 *ix = (const Uint16 *)rgf_quadbuf->data + draws[0].first_index;
+    for (int i = 0; i < RG_FAN_INDICES / 3; ++i)
+        assert (!ix[i*3] && ix[i*3+1] == i+1 && ix[i*3+2] == i+2);
 }
 
 int main (void)
@@ -216,6 +228,7 @@ int main (void)
     mixed (false, 2);
     growth (true);
     growth (false);
+    largest_fan ();
     reset ();
     RG_DrawImm (GL_POLYGON, verts, 2, 4);
     RG_DrawImm (GL_LINE_LOOP, verts, 1, 4);
@@ -250,6 +263,7 @@ def main():
     parts = [
         PRELUDE,
         re.search(r"^#define RG_STREAM_ALIGN\s+\d+", frame, re.M).group(),
+        block(frame, r"^#define RG_QUAD_INDICES", r"^#define RG_FAN_INDICES.*$", "static indices"),
         block(frame, r"^enum \{\n\tRGD_ARRAYS,", r"^\};", "draw kinds"),
         block(frame, r"^enum \{ RGS_NONE,", r"^static qboolean\s+rgf_stream_force_cpu;", "streams"),
         block(frame, r"^static SDL_GPUBuffer\s+\*rgf_vbuf;", r"^static SDL_GPUTransferBuffer\s+\*rgf_uploads.*;", "buffers"),

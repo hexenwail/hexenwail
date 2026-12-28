@@ -45,9 +45,9 @@
  *
  * Two kinds of draw.  GL_ImmEnd's batches (the 2D, alias models, sprites,
  * everything drawn immediate): SDL_GPU has no quads and no fans, so quads
- * use a static index buffer (0,1,2, 0,2,3 per quad, as GL_VBO_Init's) and
- * polygons/fans and line loops get indices in the stream.  And since P2d,
- * indexed draws from a VAO (R_DrawElements): the world, brush models and the
+ * use a static index buffer (0,1,2, 0,2,3 per quad, as GL_VBO_Init's),
+ * polygons/fans a prefix of its fan table, and line loops streamed indices.
+ * The other draws are indexed from a VAO (R_DrawElements): the world, brush models and the
  * sky pre-pass, from their static buffers (rg_buffer.c), so only the
  * constant-attribute record lands in the stream.  Their pipeline is keyed on
  * the VAO's interned vertex layout (rg_pipeline.c).  Since P5c an indexed
@@ -176,57 +176,53 @@ typedef struct {
 enum {
 	RGD_ARRAYS,		/* none */
 	RGD_STREAM,		/* 16-bit, in the index stream at ib_ofs */
-	RGD_QUADS,		/* 16-bit, the static quad buffer */
+	RGD_STATIC,		/* 16-bit, the static quad and fan buffer */
 	RGD_BUFFER,		/* the VAO's element buffer, ib_size wide (#340 P2d) */
 	RGD_INDIRECT		/* the VAO's element buffer, the count and first index
 				 * the command at `indirect_ofs` of `indirect` holds (P5c) */
 };
 
-/* A recorded draw.  The scalars come first and are all a new record zeroes
- * (RGF_BeginDraw, up to RGD_ZERO_END); the arrays after them are read only
- * below their counts, which RG_CheckStage keeps dense, so they are never
- * cleared -- clearing the whole ~1.2 KB record was a measurable share of
- * every draw on a brush-heavy map (#340 per-draw cost). */
+/* A recorded draw. Only the scalars need clearing: everything below
+ * RGD_ZERO_END is read only below its count. Bindings point into the
+ * segment's pages, so a draw pays for the slots it uses, not two stages'
+ * worth of maximum-size tables. */
 typedef struct {
 	SDL_GPUGraphicsPipeline		*pipe;
-	Uint8				nvb;		/* vertex buffer slots */
-	Uint32				ib_ofs;		/* RGD_STREAM: index stream */
-	Uint8				indexed;	/* RGD_* */
+	SDL_GPUBuffer			*indirect;	/* RGD_INDIRECT: the command's buffer */
 	SDL_GPUBuffer			*ib;		/* RGD_BUFFER */
 	SDL_GPUIndexElementSize		ib_size;
 	Uint32				first_index;	/* RGD_BUFFER */
 	Uint32				first_vertex;	/* RGD_ARRAYS: RG_DrawArrays's first */
-	SDL_GPUBuffer			*indirect;	/* RGD_INDIRECT: the command's buffer */
-	Uint32				indirect_ofs;	/* and its byte offset in it */
+	Uint32				ib_ofs;		/* RGD_STREAM: index stream */
+	Uint32				indirect_ofs;	/* byte offset in indirect */
 	Uint32				instances;
 	Uint32				count;		/* vertices, or indices */
-	int				nvs, nfs;
+	Uint8				indexed, nvb;	/* RGD_*, vertex buffer slots */
+	Uint8				nvs, nfs;
 	/* read-only storage textures (#340 P7c: the light grid, an integer
 	 * texture SDL_GPU will not sample) */
 	Uint8				nvrot, nfrot;
 	Uint8				nvssbo, nfssbo;	/* storage-buffer slots */
-	int				npush;
+	Uint8				npush;
+	Uint8				stencil_ref;
 	SDL_GPUViewport			vp;
 	SDL_Rect			scissor;
-	Uint8				stencil_ref;
-	/* RG_MultiDrawIndexed (#340 P6h): RGD_BUFFER runs after this draw's
-	 * own, rgf_runs[run0 .. run0 + nruns), each drawn with this draw's
-	 * state, nothing rebound */
+	/* A group of ordered RGD_BUFFER draws with identical state, including
+	 * this draw's own command. A solitary draw needs no run list. */
 	Uint32				run0, nruns;
+	const SDL_GPUTextureSamplerBinding *vs, *fs;
+	SDL_GPUTexture			**vrot, **frot;
+	SDL_GPUBuffer			**vssbo, **fssbo;
 	/* -- RGD_ZERO_END: nothing below is cleared -- */
 	/* Vertex buffer slots in layout order; a NULL buffer is the stream
 	 * arena, vb_ofs into it. */
 	SDL_GPUBuffer			*vb[RG_MAX_VBUFS];
 	Uint32				vb_ofs[RG_MAX_VBUFS];
-	SDL_GPUTextureSamplerBinding	vs[RG_MAX_STAGE_SAMPLERS], fs[RG_MAX_STAGE_SAMPLERS];
-	SDL_GPUTexture			*vrot[RG_MAX_STAGE_SAMPLERS], *frot[RG_MAX_STAGE_SAMPLERS];
-	SDL_GPUBuffer			*vssbo[RG_MAX_STAGE_SSBOS], *fssbo[RG_MAX_STAGE_SSBOS];
 	rgpush_t			push[2 * RG_MAX_STAGE_UBOS];
 } rgdraw_t;
 #define RGD_ZERO_END	offsetof (rgdraw_t, vb)
 
-/* RG_MultiDrawIndexed's runs after each draw's first: a segment's, reset
- * with it (RGF_ResetSegment; #340 P6h). */
+/* Indexed runs in the open segment, reset with it (RGF_ResetSegment). */
 typedef struct { Uint32 first, count; } rgrun_t;
 #define RGF_MAX_RUNS	32768
 static rgrun_t		rgf_runs[RGF_MAX_RUNS];
@@ -295,7 +291,7 @@ static Uint32			rgf_vbuf_size;
  * read-after-write hazard (#340 P5a-2). */
 static SDL_GPUBuffer		*rgf_ibuf;
 static Uint32			rgf_ibuf_size;
-static SDL_GPUBuffer		*rgf_quadbuf;	/* static quad indices */
+static SDL_GPUBuffer		*rgf_quadbuf;	/* static quad and fan indices */
 static qboolean			rgf_quad_uploaded;
 /* RG_SSBO_STANDIN_BYTES of zeros, for a storage slot with nothing bound */
 static SDL_GPUBuffer		*rgf_ssbo;
@@ -335,6 +331,7 @@ static Uint8			rgf_clear_stencil;
 static float			rgf_pass_clear_depth = 0.0f;
 
 #define RG_QUAD_INDICES	((GL_IMM_MAX_VERTS / 4) * 6)
+#define RG_FAN_INDICES	((GL_IMM_MAX_VERTS - 2) * 3)
 
 /* Last frame's counts, for renderer_status */
 static int			rgf_last_draws, rgf_last_segments, rgf_frame_draws, rgf_frame_segments;
@@ -944,6 +941,39 @@ static qboolean RGF_StandinExpected (const rgstage_t *st, const rgssbo_t *sb)
 	}
 }
 
+/* Immutable binding arrays live through replay, including any descriptor
+ * splits. Grow by pages rather than moving the pointers already recorded.
+ * All entries are pointers or pairs of pointers, at most one stage per
+ * allocation. Rewind the pages with the segment; release with the device. */
+#define RGF_BINDING_BYTES	65536
+typedef struct rgf_page_s {
+	struct rgf_page_s	*next;
+} rgf_page_t;
+static rgf_page_t	*rgf_pages;
+static rgf_page_t	**rgf_page = &rgf_pages;
+static size_t		rgf_page_used;
+
+static void *RGF_Bindings (size_t bytes)
+{
+	void	*slots;
+
+	if (rgf_page_used + bytes > RGF_BINDING_BYTES)
+	{
+		rgf_page = &(*rgf_page)->next;
+		rgf_page_used = 0;
+	}
+	if (!*rgf_page)
+	{
+		*rgf_page = (rgf_page_t *) malloc (sizeof(rgf_page_t) + RGF_BINDING_BYTES);
+		if (!*rgf_page)
+			Sys_Error ("SDL_GPU: out of memory recording bindings");
+		(*rgf_page)->next = NULL;
+	}
+	slots = (Uint8 *)(*rgf_page + 1) + rgf_page_used;
+	rgf_page_used += bytes;
+	return slots;
+}
+
 /* Each graphics stage consumes its own dirty units: resolving a vertex
  * sampler must not hide a change from the fragment stage. Other binding
  * changes, a different stage, a new segment (texture read stamps) or a
@@ -952,6 +982,7 @@ typedef struct {
 	const rgstage_t			*st;
 	unsigned int			gen, segment, tgt;
 	SDL_GPUTextureSamplerBinding	b[RG_MAX_STAGE_SAMPLERS];
+	const SDL_GPUTextureSamplerBinding *snapshot;
 } rgf_smemo_t;
 static rgf_smemo_t	rgf_smemo[RPROG_MAX_STAGES];
 static unsigned long	rgf_smemo_hits, rgf_smemo_misses;
@@ -960,7 +991,6 @@ static unsigned long	rgf_smemo_hits, rgf_smemo_misses;
 static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 {
 	const rgstage_t	*st = &prog->stage[stage];
-	SDL_GPUTextureSamplerBinding *out = (stage == RPROG_STAGE_VERTEX) ? d->vs : d->fs;
 	int		i;
 
 	if (st->num_samplers)
@@ -974,6 +1004,8 @@ static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 			rgf_smemo_hits++;
 		else
 		{
+			SDL_GPUTextureSamplerBinding *out;
+			size_t		bytes = (size_t) st->num_samplers * sizeof(*out);
 			unsigned long	notes = rg_unhandled_calls;
 
 			/* Patch in place, but never reuse a partial or noted result. */
@@ -997,6 +1029,11 @@ static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 						     s->shadow, &m->b[s->binding]))
 					return false;
 			}
+			/* A hit can share this complete snapshot. A later patch
+			 * changes only the memo, never a submitted draw's slots. */
+			out = (SDL_GPUTextureSamplerBinding *) RGF_Bindings (bytes);
+			memcpy (out, m->b, bytes);
+			m->snapshot = out;
 			if (rg_unhandled_calls == notes)
 			{
 				m->st = st;
@@ -1005,9 +1042,10 @@ static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 				m->tgt = rgf_tgt_serial;
 			}
 		}
-		/* Reflection guarantees dense slots. Each draw owns its complete
-		 * snapshot, including for replay after a descriptor split. */
-		memcpy (out, m->b, (size_t) st->num_samplers * sizeof(*out));
+		if (stage == RPROG_STAGE_VERTEX)
+			d->vs = m->snapshot;
+		else
+			d->fs = m->snapshot;
 	}
 	if (stage == RPROG_STAGE_VERTEX)
 		d->nvs = st->num_samplers;
@@ -1018,8 +1056,14 @@ static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 	 * samplers (RG_CheckStage made `binding` the slot): the texture on the
 	 * unit R_ProgramSamplerUnit named, as a sampler's, or the zero integer
 	 * placeholder -- the light grid with no cluster built reads "no light". */
+	if (st->num_rotex)
 	{
-		SDL_GPUTexture	**rot = (stage == RPROG_STAGE_VERTEX) ? d->vrot : d->frot;
+		SDL_GPUTexture	**rot = (SDL_GPUTexture **) RGF_Bindings (st->num_rotex * sizeof(*rot));
+
+		if (stage == RPROG_STAGE_VERTEX)
+			d->vrot = rot;
+		else
+			d->frot = rot;
 
 		for (i = 0; i < st->num_rotex; i++)
 		{
@@ -1040,8 +1084,14 @@ static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 
 	/* Each storage slot gets the buffer at its block's GL binding point,
 	 * as the GL program would read it; none bound, the zeroed stand-in. */
+	if (st->num_ssbos)
 	{
-		SDL_GPUBuffer	**slots = (stage == RPROG_STAGE_VERTEX) ? d->vssbo : d->fssbo;
+		SDL_GPUBuffer	**slots = (SDL_GPUBuffer **) RGF_Bindings (st->num_ssbos * sizeof(*slots));
+
+		if (stage == RPROG_STAGE_VERTEX)
+			d->vssbo = slots;
+		else
+			d->fssbo = slots;
 
 		for (i = 0; i < st->num_ssbos; i++)
 		{
@@ -1207,13 +1257,13 @@ void RG_DrawImm (GLenum mode, const void *verts, int count, int stride)
 	case GL_QUADS:
 		count -= count % 4;
 		prim = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-		indexed = RGD_QUADS;
+		indexed = RGD_STATIC;
 		nidx = (Uint32)(count / 4) * 6;
 		break;
 	case GL_POLYGON:
 	case GL_TRIANGLE_FAN:
 		prim = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-		indexed = RGD_STREAM;
+		indexed = RGD_STATIC;
 		nidx = (count >= 3) ? (Uint32)(count - 2) * 3 : 0;
 		break;
 	case GL_TRIANGLES:
@@ -1256,27 +1306,17 @@ void RG_DrawImm (GLenum mode, const void *verts, int count, int stride)
 	d->indexed = indexed;
 	d->ib_size = SDL_GPU_INDEXELEMENTSIZE_16BIT;
 	d->count = (indexed != RGD_ARRAYS) ? nidx : (Uint32)count;
+	if (mode == GL_POLYGON || mode == GL_TRIANGLE_FAN)
+		d->first_index = RG_QUAD_INDICES;
 	if (indexed == RGD_STREAM)
 	{
 		Uint16	*ix;
 
 		d->ib_ofs = RGF_StreamAlloc (&rgf_indices, nidx * sizeof(Uint16));
 		ix = (Uint16 *)(rgf_indices.data + d->ib_ofs);
-		if (mode == GL_LINE_LOOP)
-		{
-			for (i = 0; i < count; i++)
-				ix[i] = (Uint16) i;
-			ix[count] = 0;
-		}
-		else
-		{
-			for (i = 1; i + 1 < count; i++, ix += 3)
-			{
-				ix[0] = 0;
-				ix[1] = (Uint16) i;
-				ix[2] = (Uint16)(i + 1);
-			}
-		}
+		for (i = 0; i < count; i++)
+			ix[i] = (Uint16) i;
+		ix[count] = 0;
 	}
 	RGF_CommitDraw (d, ps);
 }
@@ -1307,6 +1347,57 @@ static Uint32 RGF_ConstRecord (const rgvinput_t *in, Uint32 instances)
 		memcpy (rgf_const_vals, in->consts, rec);
 	}
 	return ofs;
+}
+
+/* Reserve the first command only when it gets a neighbour. Keep count
+ * and first index for each run even if the indirect buffer cannot be made. */
+static qboolean RGF_AppendRun (rgdraw_t *d, Uint32 first, Uint32 count)
+{
+	if (rgf_numruns > RGF_MAX_RUNS - (d->nruns ? 1 : 2))
+		return false;
+	if (!d->nruns)
+	{
+		d->run0 = (Uint32) rgf_numruns;
+		rgf_runs[rgf_numruns].first = d->first_index;
+		rgf_runs[rgf_numruns++].count = d->count;
+		d->nruns++;
+	}
+	rgf_runs[rgf_numruns].first = first;
+	rgf_runs[rgf_numruns++].count = count;
+	d->nruns++;
+	rgf_frame_runs++;
+	return true;
+}
+
+/* Only adjacent single-instance draws in this segment. The pipeline fixes
+ * layout and stage slot counts. Compare the actual immutable bindings, not
+ * GL names: a redefinition can change a handle without changing its name.
+ * Uniform offsets identify snapshots for this segment alone. */
+static qboolean RGF_SameIndexedState (const rgdraw_t *a, const rgdraw_t *b)
+{
+	int	i;
+
+	if (a->indexed != RGD_BUFFER || a->instances != 1 || b->instances != 1 ||
+	    a->pipe != b->pipe || a->ib != b->ib || a->ib_size != b->ib_size ||
+	    a->stencil_ref != b->stencil_ref || a->npush != b->npush ||
+	    (a->fs != b->fs && memcmp (a->fs, b->fs, a->nfs * sizeof(*a->fs))) ||
+	    (a->vs != b->vs && memcmp (a->vs, b->vs, a->nvs * sizeof(*a->vs))) ||
+	    memcmp (&a->vp, &b->vp, sizeof(a->vp)) || memcmp (&a->scissor, &b->scissor, sizeof(a->scissor)) ||
+	    memcmp (a->vb, b->vb, a->nvb * sizeof(*a->vb)) ||
+	    memcmp (a->vb_ofs, b->vb_ofs, a->nvb * sizeof(*a->vb_ofs)) ||
+	    (a->nfrot && memcmp (a->frot, b->frot, a->nfrot * sizeof(*a->frot))) ||
+	    (a->nvrot && memcmp (a->vrot, b->vrot, a->nvrot * sizeof(*a->vrot))) ||
+	    (a->nfssbo && memcmp (a->fssbo, b->fssbo, a->nfssbo * sizeof(*a->fssbo))) ||
+	    (a->nvssbo && memcmp (a->vssbo, b->vssbo, a->nvssbo * sizeof(*a->vssbo))))
+		return false;
+	for (i = 0; i < a->npush; i++)
+	{
+		const rgpush_t	*p = &a->push[i], *q = &b->push[i];
+
+		if (p->stage != q->stage || p->slot != q->slot || p->ofs != q->ofs || p->len != q->len)
+			return false;
+	}
+	return true;
 }
 
 /* RG_DrawIndexed's work: the committed draw, or NULL.  Its element buffer's
@@ -1400,6 +1491,13 @@ static rgdraw_t *RGF_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const
 	RGF_CommitDraw (d, ps);
 	*ib_count = (Uint32) in.ib_count;
 	*index_size = isize;
+	/* Commit first: even a joined draw must stamp all its buffer reads. */
+	if (rgf_numdraws > 1 && RGF_SameIndexedState (d - 1, d) &&
+	    RGF_AppendRun (d - 1, first, d->count))
+	{
+		rgf_numdraws--;
+		return d - 1;
+	}
 	return d;
 }
 
@@ -1421,7 +1519,7 @@ void RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indice
 void RG_MultiDrawIndexed (GLenum mode, const GLsizei *counts, GLenum type,
 			  const void *const *offsets, GLsizei drawcount)
 {
-	rgdraw_t	*d = NULL, *nd;
+	rgdraw_t	*nd;
 	Uint32		ibn = 0, isz = 0, ibn2, isz2, first;
 	unsigned int	seg = 0;
 	int		at = -1;
@@ -1431,7 +1529,7 @@ void RG_MultiDrawIndexed (GLenum mode, const GLsizei *counts, GLenum type,
 	{
 		if (counts[i] <= 0)
 			continue;
-		if (d && seg == rgf_segment && at == rgf_numdraws - 1 && rgf_numruns < RGF_MAX_RUNS &&
+		if (at >= 0 && seg == rgf_segment && at == rgf_numdraws - 1 &&
 		    (uintptr_t) offsets[i] % isz == 0)
 		{
 			first = (Uint32)((uintptr_t) offsets[i] / isz);
@@ -1441,14 +1539,9 @@ void RG_MultiDrawIndexed (GLenum mode, const GLsizei *counts, GLenum type,
 				rgf_dropped++;
 				continue;
 			}
-			if (!d->nruns)
-				d->run0 = (Uint32) rgf_numruns;
-			rgf_runs[rgf_numruns].first = first;
-			rgf_runs[rgf_numruns].count = (Uint32) counts[i];
-			rgf_numruns++;
-			d->nruns++;
-			rgf_frame_runs++;
-			continue;
+			/* A failed whole draw can still have grown rgf_draws. */
+			if (RGF_AppendRun (&rgf_draws[at], first, (Uint32) counts[i]))
+				continue;
 		}
 		/* A run recorded whole becomes the draw later runs join; one that
 		 * records nothing leaves the last draw standing, which seg and at
@@ -1456,7 +1549,6 @@ void RG_MultiDrawIndexed (GLenum mode, const GLsizei *counts, GLenum type,
 		nd = RGF_DrawIndexed (mode, counts[i], type, offsets[i], 1, &ibn2, &isz2);
 		if (nd)
 		{
-			d = nd;
 			ibn = ibn2;
 			isz = isz2;
 			seg = rgf_segment;
@@ -1720,7 +1812,8 @@ static qboolean RGF_CopyPass (void)
 	Uint32			vstage = vsrc ? 0 : svb;
 	Uint32			istage = isrc ? 0 : sib;
 	Uint32			stream;
-	Uint32			quad = rgf_quad_uploaded ? 0 : RG_QUAD_INDICES * sizeof(Uint16);
+	Uint32			quad = rgf_quad_uploaded ? 0 :
+					       RGF_StreamAligned ((RG_QUAD_INDICES + RG_FAN_INDICES) * sizeof(Uint16));
 	Uint32			ssbo = (rgf_ssbo_uploaded || !rgf_ssbo) ? 0 : RG_SSBO_STANDIN_BYTES;
 	Uint32			tex = RG_Res_PendingBytes ();
 	Uint32			bufs = RG_Buf_PendingBytes ();
@@ -1777,6 +1870,13 @@ static qboolean RGF_CopyPass (void)
 			ix[4] = (Uint16)(i * 4 + 2);
 			ix[5] = (Uint16)(i * 4 + 3);
 		}
+		/* Every possible fan is a prefix of the largest one. */
+		for (i = 1; i <= RG_FAN_INDICES / 3; i++, ix += 3)
+		{
+			ix[0] = 0;
+			ix[1] = (Uint16) i;
+			ix[2] = (Uint16)(i + 1);
+		}
 	}
 	if (ssbo)
 		memset (map + stream + quad, 0, ssbo);
@@ -1786,9 +1886,8 @@ static qboolean RGF_CopyPass (void)
 		RG_Buf_StageUploads (map + stream + quad + ssbo + tex, stream + quad + ssbo + tex);
 	if (runs)
 	{
-		/* count, instances, first index, vertex offset, first instance:
-		 * SDL_GPUIndexedIndirectDrawCommand.  RG_MultiDrawIndexed records
-		 * one instance (glMultiDrawElements draws one). */
+		/* SDL_GPUIndexedIndirectDrawCommand: only single-instance
+		 * draws with no base vertex or first instance join a run. */
 		Uint32	*cmd = (Uint32 *)(map + stream + quad + ssbo + tex + bufs);
 		int	i;
 
@@ -1890,14 +1989,8 @@ static int RGF_SamplerSpan (const SDL_GPUTextureSamplerBinding *want, int n,
 	return lo < 0 ? 0 : hi - lo + 1;
 }
 
-/* Replay prefetch.  The replay walks records ~1.2 KB apart, more than the
- * hardware prefetcher follows, and each draw's sampler bind makes SDL load
- * the texture object it names: on courtyard (RTX 3060 box) the cache misses
- * on those two were most of RGF_Replay's and VULKAN_BindFragmentSamplers'
- * time, a few percent of the frame.  The lines the replay reads of the draw
- * RGF_PF_AHEAD on are fetched now; the textures of the draw half as far on,
- * whose lines were fetched then, are fetched now too (the handle's own
- * first line only: SDL's layout behind it is not ours to know). */
+/* Fetch the record first, then the texture handles it names. Never
+ * assume anything about SDL's layout behind the handle. */
 #if defined(__GNUC__) || defined(__clang__)
 #define RGF_PREFETCH(p)		__builtin_prefetch ((p), 0, 3)
 #else
@@ -1914,14 +2007,6 @@ static void RGF_PrefetchDraw (const rgdraw_t *d)
 	RGF_PREFETCH (p + offsetof (rgdraw_t, run0));
 	RGF_PREFETCH (p + offsetof (rgdraw_t, vb));
 	RGF_PREFETCH (p + offsetof (rgdraw_t, vb_ofs));
-	RGF_PREFETCH (p + offsetof (rgdraw_t, vs));
-	RGF_PREFETCH (p + offsetof (rgdraw_t, fs));
-	RGF_PREFETCH (p + offsetof (rgdraw_t, fs) + 64);
-	RGF_PREFETCH (p + offsetof (rgdraw_t, fs) + 128);
-	RGF_PREFETCH (p + offsetof (rgdraw_t, vrot));
-	RGF_PREFETCH (p + offsetof (rgdraw_t, frot));
-	RGF_PREFETCH (p + offsetof (rgdraw_t, vssbo));
-	RGF_PREFETCH (p + offsetof (rgdraw_t, fssbo));
 	RGF_PREFETCH (p + offsetof (rgdraw_t, push));
 	RGF_PREFETCH (p + offsetof (rgdraw_t, push) + 64);
 }
@@ -1983,8 +2068,8 @@ static void RGF_Replay (SDL_GPURenderPass **passp, SDL_GPUColorTargetInfo *ct, U
 			RGF_PrefetchDraw (&rgf_draws[i + RGF_PF_AHEAD]);
 		if (i + RGF_PF_AHEAD / 2 < rgf_numdraws)
 			RGF_PrefetchTextures (&rgf_draws[i + RGF_PF_AHEAD / 2]);
-		vn = RGF_SamplerSpan (d->vs, d->nvs, bound_vs, &vfirst);
-		n = RGF_SamplerSpan (d->fs, d->nfs, bound_fs, &first);
+		vn = prev && prev->vs == d->vs ? 0 : RGF_SamplerSpan (d->vs, d->nvs, bound_vs, &vfirst);
+		n = prev && prev->fs == d->fs ? 0 : RGF_SamplerSpan (d->fs, d->nfs, bound_fs, &first);
 		RGF_DrawDescriptors (d, d->pipe != pipe || vn > 0, d->pipe != pipe || n > 0, &nsamp, &nview);
 		if (!RGF_DescFits (nsamp, nview))
 		{
@@ -2093,7 +2178,7 @@ static void RGF_Replay (SDL_GPURenderPass **passp, SDL_GPUColorTargetInfo *ct, U
 		{
 			SDL_GPUBufferBinding	ib;
 
-			ib.buffer = (d->indexed == RGD_QUADS) ? rgf_quadbuf :
+			ib.buffer = (d->indexed == RGD_STATIC) ? rgf_quadbuf :
 				    (d->indexed == RGD_BUFFER || d->indexed == RGD_INDIRECT) ? d->ib : rgf_ibuf;
 			ib.offset = (d->indexed == RGD_STREAM) ? d->ib_ofs : 0;
 			if (!prev || d->indexed != prev->indexed || d->ib != prev->ib ||
@@ -2101,23 +2186,19 @@ static void RGF_Replay (SDL_GPURenderPass **passp, SDL_GPUColorTargetInfo *ct, U
 				SDL_BindGPUIndexBuffer (pass, &ib, d->ib_size);
 			if (d->indexed == RGD_INDIRECT)
 				SDL_DrawGPUIndexedPrimitivesIndirect (pass, d->indirect, d->indirect_ofs, 1);
-			else
-			{
+			else if (!d->nruns)
 				SDL_DrawGPUIndexedPrimitives (pass, d->count, d->instances, d->first_index, 0, 0);
-				/* a multi-draw's runs: its state, nothing rebound (P6h),
-				 * and one indirect draw of them all (round 3) */
-				if (d->nruns && rgf_runs_indirect)
-				{
-					SDL_DrawGPUIndexedPrimitivesIndirect (pass, rgf_runbuf,
-									      d->run0 * RGF_RUN_CMD_BYTES, d->nruns);
-					rgf_run_calls++;
-					rgf_run_draws += d->nruns;
-				}
-				else
-					for (k = 0; k < (int) d->nruns; k++)
-						SDL_DrawGPUIndexedPrimitives (pass, rgf_runs[d->run0 + k].count, d->instances,
-									      rgf_runs[d->run0 + k].first, 0, 0);
+			else if (rgf_runs_indirect)
+			{
+				SDL_DrawGPUIndexedPrimitivesIndirect (pass, rgf_runbuf,
+								      d->run0 * RGF_RUN_CMD_BYTES, d->nruns);
+				rgf_run_calls++;
+				rgf_run_draws += d->nruns;
 			}
+			else
+				for (k = 0; k < (int) d->nruns; k++)
+					SDL_DrawGPUIndexedPrimitives (pass, rgf_runs[d->run0 + k].count, d->instances,
+								      rgf_runs[d->run0 + k].first, 0, 0);
 		}
 		else
 			SDL_DrawGPUPrimitives (pass, d->count, d->instances, d->first_vertex, 0);
@@ -2133,6 +2214,8 @@ static void RGF_ResetSegment (void)
 {
 	rgf_numdraws = 0;
 	rgf_numruns = 0;
+	rgf_page = &rgf_pages;
+	rgf_page_used = 0;
 	RGF_ResetStreams ();
 	rgf_ulen = 0;
 	rgf_segment++;
@@ -3282,6 +3365,18 @@ void RG_Frame_Shutdown (void)
 	rgf_tw = rgf_th = 0;
 	free (rgf_draws); rgf_draws = NULL;
 	free (rgf_uarena); rgf_uarena = NULL;
+	while (rgf_pages)
+	{
+		rgf_page_t	*next = rgf_pages->next;
+
+		free (rgf_pages);
+		rgf_pages = next;
+	}
+	rgf_page = &rgf_pages;
+	rgf_page_used = 0;
+	memset (rgf_smemo, 0, sizeof(rgf_smemo));
+	rgf_const_n = 0;
+	rgf_numruns = 0;
 	rgf_numdraws = rgf_maxdraws = 0;
 	rgf_ulen = rgf_umax = 0;
 }

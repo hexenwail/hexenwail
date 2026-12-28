@@ -55,6 +55,8 @@ PRELUDE = r'''
 #define SURF_DRAWTURB 0x10
 #define SURF_TRANSLUCENT 0x80
 #define SURF_DRAWSKY 4
+#define SURF_UNDERWATER 0x200
+#define SURF_DRAWFENCE 0x800
 #define SURF_DRAWTILED 0x20
 #define SURF_DRAWBACKGROUND 0x40
 #define SURF_DRAWBLACK 0x100
@@ -84,10 +86,12 @@ typedef struct { int drawflags; uint8_t alpha; model_t *model; } entity_t;
 typedef struct { qboolean indexed; } mspriteframe_t;
 typedef struct { texture_t *texture; } mtexinfo_t;
 typedef struct { vec3_t normal; float dist; byte type; } mplane_t;
-typedef struct glpoly_s { struct glpoly_s *next; int numverts; vec3_t verts[3]; } glpoly_t;
+#define VERTEXSIZE 7
+typedef struct glpoly_s { struct glpoly_s *next; int numverts; float verts[5][VERTEXSIZE]; } glpoly_t;
 struct msurface_s {
     int flags; mtexinfo_t *texinfo; msurface_t *texturechain;
     mplane_t *plane; glpoly_t *polys; int liquid_visframe;
+    int lightmaptexturenum;
 };
 
 /* Two pools under one room. Use the real point lookup and PVS decoder,
@@ -177,9 +181,76 @@ static void EmitWaterPolys(msurface_t *s, const msurface_t *end)
     drawn = alpha;
     emitted++;
 }
+
+/* A small stream to exercise both exact fit and fan overflow. Record the
+ * actual coordinates, including the two sets of UVs on the lit path. */
+#define GL_IMM_MAX_VERTS 12
+typedef int GLenum, glprogram_t;
+enum {GL_POLYGON, GL_TRIANGLES, GL_QUADS};
+static glprogram_t gl_shader_world, gl_shader_world_oit, gl_shader_alias, gl_shader_alias_oit;
+static const glprogram_t *program;
+static int lm_atlas_texture, mode, nverts, span;
+static float xy[GL_IMM_MAX_VERTS], st[GL_IMM_MAX_VERTS], lm[GL_IMM_MAX_VERTS];
+#define GL_ImmBegin() (nverts = 0)
+#define GL_ImmTexCoord2f(s,t) (st[nverts] = (s))
+#define GL_ImmLMCoord2f(s,t) (lm[nverts] = (t))
+#define GL_ImmVertex3f(x,y,z) (xy[nverts++] = (x))
+#define R_SpanCell(liquid) 8
+#define R_SetSpanCell(prog,v) (span = (v))
+static void GL_ImmEnd(GLenum primitive, const glprogram_t *prog)
+{
+    assert(span == ((prog == &gl_shader_alias || prog == &gl_shader_alias_oit) ? 8 : 0));
+    program = prog;
+    mode = primitive;
+}
 '''
 
 TEST = r'''
+static void check_brush_runs(void)
+{
+    texture_t a = {.name="a"}, b = {.name="b"};
+    mtexinfo_t ta = {&a}, tb = {&b};
+    glpoly_t p = {.numverts=3}, q = {.numverts=5};
+    msurface_t one = {.texinfo=&ta, .polys=&p}, two = {.texinfo=&ta, .polys=&q};
+    msurface_t *faces[] = {&one, &two, &one};
+    const int fan[] = {0,1,2, 5,6,7, 5,7,8, 5,8,9};
+    for (int i = 0; i < 10; i++) {
+        float *v = (i < 5 ? &p : &q)->verts[i % 5];
+        v[0] = i; v[3] = 10+i; v[6] = 20+i;
+    }
+    assert(R_BrushRunLength(faces, 3) == 2);
+    DrawGLPoly(faces, 2, true);
+    assert(program == &gl_shader_world && mode == GL_TRIANGLES && nverts == 12);
+    for (int i = 0; i < nverts; i++)
+        assert(xy[i] == fan[i] && st[i] == 10+fan[i] && lm[i] == 20+fan[i]);
+    p.numverts = q.numverts = 4;
+    two.texinfo = &tb;
+    assert(R_BrushRunLength(faces, 3) == 1);
+    two.texinfo = &ta;
+    two.flags = SURF_DRAWFENCE;
+    assert(R_BrushRunLength(faces, 3) == 1);
+    one.flags = SURF_DRAWFENCE;
+    two.lightmaptexturenum = 1;
+    assert(R_BrushRunLength(faces, 3) == 1);
+    lm_atlas_texture = 5;
+    assert(R_BrushRunLength(faces, 3) == 2);
+    oit = 1;
+    DrawGLPoly(faces, 2, false);
+    assert(mode == GL_QUADS && program == &gl_shader_alias_oit && nverts == 8 && span == 0);
+    for (int i = 0; i < nverts; i++) assert(xy[i] == i + i/4);
+    oit = lm_atlas_texture = 0;
+    two.lightmaptexturenum = 0;
+    two.flags |= SURF_UNDERWATER;
+    assert(R_BrushRunLength(faces, 3) == 1);
+    assert(R_BrushRunLength(faces+1, 2) == 1);
+    two.flags = SURF_DRAWTURB | SURF_DRAWFENCE;
+    assert(R_BrushRunLength(faces, 3) == 1);
+    two.flags = SURF_DRAWSKY | SURF_DRAWFENCE;
+    assert(R_BrushRunLength(faces, 3) == 1);
+    DrawGLPoly(faces, 1, false);
+    assert(mode == GL_POLYGON && program == &gl_shader_alias && nverts == 4 && span == 0);
+}
+
 /* Exercise the exact per-face draw plan, including the default opacity
  * that gl_rsurf used to select before calling the shared classifier. */
 static void check_portal(float wateralpha)
@@ -284,9 +355,9 @@ static void check_refraction(void)
     mtexinfo_t info = {&pool}, ginfo = {&gold};
     mplane_t level = {{0,0,1},0,2};
     glpoly_t poly = {NULL, 3, {{1,0,0},{3,0,0},{1,2,0}}};
-    msurface_t near = {SURF_DRAWTURB, &info, NULL, &level, &poly, 0};
-    msurface_t far = {SURF_DRAWTURB, &info, &near, &level, &poly, 0};
-    msurface_t gpool = {SURF_DRAWTURB, &ginfo, NULL, &level, &poly, 0};
+    msurface_t near = {SURF_DRAWTURB, &info, NULL, &level, &poly, 0, 0};
+    msurface_t far = {SURF_DRAWTURB, &info, &near, &level, &poly, 0, 0};
+    msurface_t gpool = {SURF_DRAWTURB, &ginfo, NULL, &level, &poly, 0, 0};
     qmodel_t world = {NULL, "pools", 0, NULL, 2, tex, 0, 0, {{0}}};
     mleaf_t here = {.contents=CONTENTS_EMPTY};
 
@@ -425,8 +496,8 @@ static void check_pools(void)
     mtexinfo_t info = {tex};
     glpoly_t right = {NULL, 3, {{1,0,0},{3,0,0},{1,2,0}}};
     glpoly_t left = {NULL, 3, {{-1,0,0},{-3,0,0},{-1,2,0}}};
-    msurface_t hidden = {SURF_DRAWTURB, &info, NULL, &level, &left, 0};
-    msurface_t seen = {SURF_DRAWTURB, &info, &hidden, &level, &right, 0};
+    msurface_t hidden = {SURF_DRAWTURB, &info, NULL, &level, &left, 0, 0};
+    msurface_t seen = {SURF_DRAWTURB, &info, &hidden, &level, &right, 0, 0};
     mnode_t nodes[2] = {{0}, root};
     qmodel_t world = {nodes, "pools", 3, leaves, 1, &tex, 0, 2, {{1}}};
     /* Start at the inline root, taking the back child on both splits. */
@@ -552,6 +623,7 @@ static void check_vis_rows(void)
 
 int main(void)
 {
+    check_brush_runs();
     check_vis_rows();
     entity_t portal = {DRF_TRANSLUCENT, ENTALPHA_DEFAULT, NULL};
     brush_render_state_t state;
@@ -768,7 +840,8 @@ def main():
         ("mleaf_t *Mod_PointInLeaf", "byte *Mod_LeafPVS")
     ) + '\n#include "r_markleaves.inc"\n' + liquid + "".join(
         function("engine/hexen2/gl_rsurf.c", sig) for sig in
-        ("static float R_ForcedLiquidAlpha", "static qboolean R_LiquidVisible",
+        ("static inline void R_BrushVertex", "static void DrawGLPoly (", "static int R_BrushRunLength",
+         "static float R_ForcedLiquidAlpha", "static qboolean R_LiquidVisible",
          "static void R_OpaqueWaterState", "static void R_DrawBlockedLiquids",
          "float R_LiquidDrawAlpha", "static void R_DrawRefractingLiquids", "void R_DrawWaterSurfaces")
     ) + function(

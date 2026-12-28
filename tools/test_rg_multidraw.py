@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """RG_MultiDrawIndexed records a multi-draw as one draw and its runs (#340 P6h).
 
-glMultiDrawElements draws every run with one state, so under -gpu the first
-non-empty run is recorded whole (RGF_DrawIndexed) and each after it joins that
-draw's run list in rg_frame.c, which RGF_Replay issues with nothing rebound.
+glMultiDrawElements draws every run with one state. The second non-empty
+run starts a group including the first command; later runs append in order.
 A run may join only while its draw is still the segment's last and the list
-has room; otherwise it is recorded whole.  Each run is checked against the
+has room; otherwise it is recorded whole. Each run is checked against the
 element buffer as RG_DrawIndexed checks its one.
 
 The function is lifted from rg_frame.c and run against a fake RGF_DrawIndexed
@@ -31,6 +30,7 @@ FRAME = ROOT / "engine/h2shared/rg_frame.c"
 PRELUDE = r'''
 #include <stdio.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <string.h>
 typedef int qboolean;
 typedef uint32_t Uint32;
@@ -54,6 +54,7 @@ static void RG_NoteUnhandled (const char *what) { (void) what; notes++; }
 
 /* the fake: records whole draws; ib of 1000 indices; can drop or end a segment */
 static rgdraw_t draws[64];
+static rgdraw_t *rgf_draws = draws;
 static int drop_next, end_segment_at, whole;
 static rgdraw_t *RGF_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indices,
 				  GLsizei instances, Uint32 *ib_count, Uint32 *index_size)
@@ -109,9 +110,10 @@ int main (void)
 		RG_MultiDrawIndexed (GL_TRIANGLES, c, GL_UNSIGNED_INT, o, 3);
 		CHECK (whole == 1 && rgf_numdraws == 1, "three runs: one draw recorded");
 		CHECK (draws[0].first_index == 0 && draws[0].count == 6, "the draw is the first run");
-		CHECK (draws[0].nruns == 2 && draws[0].run0 == 0, "the other two join it");
-		CHECK (rgf_runs[0].first == 30 && rgf_runs[0].count == 9 && rgf_runs[1].first == 90 &&
-		       rgf_runs[1].count == 3, "in order, first index and count each");
+		CHECK (draws[0].nruns == 3 && draws[0].run0 == 0, "one group includes the first draw");
+		CHECK (rgf_runs[0].first == 0 && rgf_runs[0].count == 6 && rgf_runs[1].first == 30 &&
+		       rgf_runs[1].count == 9 && rgf_runs[2].first == 90 && rgf_runs[2].count == 3,
+		       "in order, first index and count each");
 		CHECK (rgf_frame_runs == 2, "counted");
 	}
 	{
@@ -119,7 +121,7 @@ int main (void)
 		const void *o[4] = { OFS (0), OFS (12), OFS (24), OFS (36) };
 		reset ();
 		RG_MultiDrawIndexed (GL_TRIANGLES, c, GL_UNSIGNED_INT, o, 4);
-		CHECK (whole == 1 && draws[0].first_index == 12 && draws[0].nruns == 1 && rgf_runs[0].first == 36,
+		CHECK (whole == 1 && draws[0].first_index == 12 && draws[0].nruns == 2 && rgf_runs[1].first == 36,
 		       "empty runs draw nothing, and the first non-empty one is the draw");
 	}
 	{
@@ -128,7 +130,7 @@ int main (void)
 		reset ();
 		RG_MultiDrawIndexed (GL_TRIANGLES, c, GL_UNSIGNED_INT, o, 3);
 		CHECK (notes == 1 && rgf_dropped == 1, "a run past the element buffer is noted and dropped");
-		CHECK (draws[0].nruns == 1 && rgf_runs[0].first == 100, "and the rest still join");
+		CHECK (draws[0].nruns == 2 && rgf_runs[1].first == 100, "and the rest still join");
 	}
 	{
 		GLsizei c[3] = { 6, 6, 6 };
@@ -136,7 +138,7 @@ int main (void)
 		reset ();
 		drop_next = 1;
 		RG_MultiDrawIndexed (GL_TRIANGLES, c, GL_UNSIGNED_INT, o, 3);
-		CHECK (whole == 2 && rgf_numdraws == 1 && draws[0].first_index == 10 && draws[0].nruns == 1,
+		CHECK (whole == 2 && rgf_numdraws == 1 && draws[0].first_index == 10 && draws[0].nruns == 2,
 		       "a dropped first draw: the next run is recorded whole, the third joins it");
 	}
 	{
@@ -156,7 +158,7 @@ int main (void)
 		reset ();
 		RG_MultiDrawIndexed (GL_TRIANGLES, c, GL_UNSIGNED_INT, o, 3);
 		CHECK (whole == 2 && notes == 1, "a misaligned run is recorded whole, where RG_DrawIndexed notes it");
-		CHECK (rgf_numdraws == 1 && draws[0].nruns == 1 && rgf_runs[0].first == 20,
+		CHECK (rgf_numdraws == 1 && draws[0].nruns == 2 && rgf_runs[1].first == 20,
 		       "and, recording nothing, leaves the first draw for the runs after it");
 	}
 	{
@@ -172,7 +174,12 @@ int main (void)
 		RG_MultiDrawIndexed (GL_TRIANGLES, c, GL_UNSIGNED_INT, o, 10);
 		CHECK (draws[0].nruns == RGF_MAX_RUNS && rgf_numruns == RGF_MAX_RUNS,
 		       "the list fills: the first draw takes as many runs as it holds");
-		CHECK (whole == 1 + (10 - 1 - RGF_MAX_RUNS), "then each run is recorded whole");
+		CHECK (whole == 1 + (10 - RGF_MAX_RUNS), "then each run is recorded whole");
+		reset ();
+		RG_MultiDrawIndexed (GL_TRIANGLES, c, GL_UNSIGNED_INT, o, 5);
+		RG_MultiDrawIndexed (GL_TRIANGLES, c + 5, GL_UNSIGNED_INT, o + 5, 2);
+		CHECK (whole == 3 && rgf_numruns == 5 && !draws[1].nruns && draws[2].first_index == 60,
+		       "one remaining slot cannot start a two-command group");
 	}
 	{
 		GLsizei c[4] = { 6, 6, 6, 6 };
@@ -183,7 +190,7 @@ int main (void)
 		RG_MultiDrawIndexed (GL_TRIANGLES, c, GL_UNSIGNED_INT, o, 1);
 		end_segment_at = 2;	/* the second call's first record */
 		RG_MultiDrawIndexed (GL_TRIANGLES, c + 1, GL_UNSIGNED_INT, o + 1, 3);
-		CHECK (rgf_numdraws == 1 && draws[0].first_index == 10 && draws[0].nruns == 2 && draws[0].run0 == 0,
+		CHECK (rgf_numdraws == 1 && draws[0].first_index == 10 && draws[0].nruns == 3 && draws[0].run0 == 0,
 		       "a segment ended while recording: the new draw takes the runs after it, from the list's start");
 	}
 	if (failures)
@@ -211,7 +218,9 @@ def main():
     if not cc:
         sys.exit("FAIL: no C compiler")
     try:
-        fn = function(FRAME.read_text(), r"^void RG_MultiDrawIndexed \(", "RG_MultiDrawIndexed")
+        frame = FRAME.read_text()
+        fn = function(frame, r"^static qboolean RGF_AppendRun \(", "RGF_AppendRun") + "\n"
+        fn += function(frame, r"^void RG_MultiDrawIndexed \(", "RG_MultiDrawIndexed")
     except AssertionError as e:
         sys.exit("FAIL: cannot lift RG_MultiDrawIndexed: %s" % e)
     with tempfile.TemporaryDirectory() as td:

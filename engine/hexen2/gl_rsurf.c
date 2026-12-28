@@ -1030,49 +1030,57 @@ static void DrawGLWaterPolyMTexLM (glpoly_t *p)
 	GL_ImmEnd (GL_TRIANGLE_FAN, OIT_InPass() ? &gl_shader_world_oit : &gl_shader_world);
 }
 
-/*
-================
-DrawGLPoly
-================
-*/
-static void DrawGLPoly (glpoly_t *p)
+static inline void R_BrushVertex (const float *v, qboolean lightmapped)
 {
-	int	i;
-	float	*v;
+	GL_ImmTexCoord2f (v[3], v[4]);
+	if (lightmapped)
+		GL_ImmLMCoord2f (v[5], v[6]);
+	GL_ImmVertex3f (v[0], v[1], v[2]);
+}
 
-	GL_ImmBegin ();
-	/* color inherited from caller (R_RenderBrushPoly sets intensity/alpha) */
-	v = p->verts[0];
-	for (i = 0; i < p->numverts; i++, v+= VERTEXSIZE)
+/* Keep a lone fan as-is. Both backends' static quad indices are the same
+ * 012,023 fan; only mixed or larger polygons need explicit triangles. */
+static void DrawGLPoly (msurface_t *const *faces, int count, qboolean lightmapped)
+{
+	GLenum mode = GL_POLYGON;
+	int i, j;
+
+	if (count > 1)
 	{
-		GL_ImmTexCoord2f (v[3], v[4]);
-		GL_ImmVertex3f (v[0], v[1], v[2]);
+		for (i = 0; i < count && faces[i]->polys->numverts == 4; i++)
+			;
+		mode = i == count ? GL_QUADS : GL_TRIANGLES;
 	}
-	/* A translucent or ABSLIGHT brush face: D_DrawSpans8 in 1997 (#176). */
+	GL_ImmBegin ();
+	for (i = 0; i < count; i++)
+	{
+		const glpoly_t *p = faces[i]->polys;
+		const float *v = p->verts[0];
+		if (mode == GL_TRIANGLES)
+		{
+			for (j = 2, v += VERTEXSIZE; j < p->numverts; j++, v += VERTEXSIZE)
+			{
+				R_BrushVertex (p->verts[0], lightmapped);
+				R_BrushVertex (v, lightmapped);
+				R_BrushVertex (v + VERTEXSIZE, lightmapped);
+			}
+		}
+		else
+		{
+			for (j = 0; j < p->numverts; j++, v += VERTEXSIZE)
+				R_BrushVertex (v, lightmapped);
+		}
+	}
+	if (lightmapped)
+		GL_ImmEnd (mode, OIT_InPass() ? &gl_shader_world_oit : &gl_shader_world);
+	else
+		/* A translucent or ABSLIGHT brush face: D_DrawSpans8 in 1997 (#176). */
 	{
 		const glprogram_t *prog = OIT_InPass() ? &gl_shader_alias_oit : &gl_shader_alias;
 		R_SetSpanCell (prog, R_SpanCell (false));
-		GL_ImmEnd (GL_POLYGON, prog);
+		GL_ImmEnd (mode, prog);
 		R_SetSpanCell (prog, 0.0f);
 	}
-}
-
-static void DrawGLPolyMTex (glpoly_t *p)
-{
-	int	i;
-	float	*v;
-
-	GL_ImmBegin ();
-	/* color inherited from caller (R_RenderBrushPoly sets intensity/alpha) */
-	v = p->verts[0];
-	for (i = 0; i < p->numverts; i++, v+= VERTEXSIZE)
-	{
-		GL_ImmTexCoord2f (v[3], v[4]);
-		GL_ImmLMCoord2f (v[5], v[6]);
-
-		GL_ImmVertex3f (v[0], v[1], v[2]);
-	}
-	GL_ImmEnd (GL_POLYGON, OIT_InPass() ? &gl_shader_world_oit : &gl_shader_world);
 }
 
 
@@ -1236,11 +1244,43 @@ brush_render_state_t R_BrushEntityRenderState (const entity_t *e,
 	return h2_rs_brush (&input);
 }
 
-void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
+static void R_BrushPolyLightmap (msurface_t *fa)
 {
+	byte	*base;
+	int	maps;
+
+	// add the poly to the proper lightmap chain
+	fa->polys->chain = lightmap_polys[fa->lightmaptexturenum];
+	lightmap_polys[fa->lightmaptexturenum] = fa->polys;
+
+	// check for lightmap modification
+	for (maps = 0; !lm_gpu_styles && maps < MAXLIGHTMAPS && fa->styles[maps] != 255; maps++)
+	{
+		if (d_lightstylevalue[fa->styles[maps]] != fa->cached_light[maps])
+			goto dynamic;
+	}
+
+	if (fa->dlightframe == r_framecount	// dynamic this frame
+		|| fa->cached_dlight)		// dynamic previously
+	{
+dynamic:
+		/* Always rebuild: r_dynamic only gates new dlight addition
+		 * (inside R_BuildLightMap via dlightframe check), not cleanup.
+		 * Skipping the rebuild leaves stale bright squares when r_dynamic
+		 * is toggled off after a light was applied. */
+		LM_ExpandDirtyRect(fa->lightmaptexturenum, fa->light_s, fa->light_t,
+				   SURF_LMWIDTH (fa), SURF_LMHEIGHT (fa));
+		base = lightmaps + fa->lightmaptexturenum*lightmap_bytes*BLOCK_WIDTH*BLOCK_HEIGHT;
+		base += fa->light_t * BLOCK_WIDTH * lightmap_bytes + fa->light_s * lightmap_bytes;
+		R_BuildLightMap (fa, base, BLOCK_WIDTH*lightmap_bytes);
+	}
+}
+
+static void R_RenderBrushPolys (entity_t *e, msurface_t *const *faces, int count, qboolean override)
+{
+	msurface_t	*fa = faces[0];
 	texture_t	*t;
-	byte		*base;
-	int		maps;
+	int		i;
 	float		intensity, alpha_val;
 	qboolean	entity_translucent;
 	brush_render_state_t render_state;
@@ -1255,7 +1295,7 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 
 	/* Counted after the visibility test: a zero-alpha surface is never
 	 * drawn, so counting it first inflates r_speeds. */
-	c_brush_polys++;
+	c_brush_polys += count;
 
 	intensity = 1.0f;
 	alpha_val = render_state.alpha;
@@ -1452,7 +1492,7 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 		if (fa->flags & SURF_UNDERWATER)
 			DrawGLWaterPoly (fa->polys);
 		else
-			DrawGLPoly (fa->polys);
+			DrawGLPoly (faces, count, false);
 		if (!entity_translucent)
 			R_TextEff_EndUnlitBrush ();
 	}
@@ -1464,34 +1504,11 @@ void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
 		if (fa->flags & SURF_UNDERWATER)
 			DrawGLWaterPolyMTexLM (fa->polys);
 		else
-			DrawGLPolyMTex (fa->polys);
+			DrawGLPoly (faces, count, true);
 	}
 
-	// add the poly to the proper lightmap chain
-	fa->polys->chain = lightmap_polys[fa->lightmaptexturenum];
-	lightmap_polys[fa->lightmaptexturenum] = fa->polys;
-
-	// check for lightmap modification
-	for (maps = 0; !lm_gpu_styles && maps < MAXLIGHTMAPS && fa->styles[maps] != 255; maps++)
-	{
-		if (d_lightstylevalue[fa->styles[maps]] != fa->cached_light[maps])
-			goto dynamic;
-	}
-
-	if (fa->dlightframe == r_framecount	// dynamic this frame
-		|| fa->cached_dlight)		// dynamic previously
-	{
-dynamic:
-		/* Always rebuild: r_dynamic only gates new dlight addition
-		 * (inside R_BuildLightMap via dlightframe check), not cleanup.
-		 * Skipping the rebuild leaves stale bright squares when r_dynamic
-		 * is toggled off after a light was applied. */
-		LM_ExpandDirtyRect(fa->lightmaptexturenum, fa->light_s, fa->light_t,
-				   SURF_LMWIDTH (fa), SURF_LMHEIGHT (fa));
-		base = lightmaps + fa->lightmaptexturenum*lightmap_bytes*BLOCK_WIDTH*BLOCK_HEIGHT;
-		base += fa->light_t * BLOCK_WIDTH * lightmap_bytes + fa->light_s * lightmap_bytes;
-		R_BuildLightMap (fa, base, BLOCK_WIDTH*lightmap_bytes);
-	}
+	for (i = 0; i < count; i++)
+		R_BrushPolyLightmap (faces[i]);
 
 	if (plan.restore)
 	{
@@ -1507,11 +1524,14 @@ dynamic:
 	}
 }
 
+void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)
+{
+	R_RenderBrushPolys (e, &fa, 1, override);
+}
+
 void R_RenderBrushPolyMTex (entity_t *e, msurface_t *fa, qboolean override)
 {
 	texture_t	*t;
-	byte		*base;
-	int		maps;
 	float		intensity, alpha_val;
 
 	/* Translucent entities are routed through R_RenderBrushPoly (the non-MTex
@@ -1603,7 +1623,7 @@ void R_RenderBrushPolyMTex (entity_t *e, msurface_t *fa, qboolean override)
 			if (fa->flags & SURF_UNDERWATER)
 				DrawGLWaterPoly (fa->polys);
 			else
-				DrawGLPoly (fa->polys);
+				DrawGLPoly (&fa, 1, false);
 			R_TextEff_EndUnlitBrush ();
 		}
 		else
@@ -1614,30 +1634,10 @@ void R_RenderBrushPolyMTex (entity_t *e, msurface_t *fa, qboolean override)
 			if (fa->flags & SURF_UNDERWATER)
 				DrawGLWaterPolyMTexLM (fa->polys);
 			else
-				DrawGLPolyMTex (fa->polys);
+				DrawGLPoly (&fa, 1, true);
 		}
 
-		// add the poly to the proper lightmap chain
-		fa->polys->chain = lightmap_polys[fa->lightmaptexturenum];
-		lightmap_polys[fa->lightmaptexturenum] = fa->polys;
-
-		// check for lightmap modification
-		for (maps = 0; !lm_gpu_styles && maps < MAXLIGHTMAPS && fa->styles[maps] != 255; maps++)
-		{
-			if (d_lightstylevalue[fa->styles[maps]] != fa->cached_light[maps])
-				goto dynamic1;
-		}
-
-		if (fa->dlightframe == r_framecount	// dynamic this frame
-		    || fa->cached_dlight)		// dynamic previously
-		{
-dynamic1:
-			LM_ExpandDirtyRect(fa->lightmaptexturenum, fa->light_s, fa->light_t,
-					   SURF_LMWIDTH (fa), SURF_LMHEIGHT (fa));
-			base = lightmaps + fa->lightmaptexturenum*lightmap_bytes*BLOCK_WIDTH*BLOCK_HEIGHT;
-			base += fa->light_t * BLOCK_WIDTH * lightmap_bytes + fa->light_s * lightmap_bytes;
-			R_BuildLightMap (fa, base, BLOCK_WIDTH*lightmap_bytes);
-		}
+		R_BrushPolyLightmap (fa);
 	}
 
 	if (fa->flags & SURF_DRAWFENCE)
@@ -3132,6 +3132,66 @@ static void DrawTextureChains (entity_t *e)
 		R_SetStencilTest (false);
 }
 
+/* Only consecutive visible faces of one entity and pass. This fixes the
+ * transform, alpha, MLS intensity, OIT and depth/blend policy. Compare the
+ * source texture before animation: it selects detail as well as the same
+ * animated material, and resolving ahead could upload a pending texture.
+ * Cutouts have their own draw plan; sky, liquids and warped walls stay
+ * singletons. Budget for expanded fans even if the run ends up all quads. */
+static int R_BrushRunLength (msurface_t *const *faces, int count)
+{
+	const msurface_t *first = faces[0];
+	int i, remaining = GL_IMM_MAX_VERTS / 3;
+
+	for (i = 0; i < count; i++)
+	{
+		const msurface_t *s = faces[i];
+		if ((s->flags & (SURF_DRAWSKY | SURF_DRAWTURB | SURF_UNDERWATER)) ||
+		    ((s->flags ^ first->flags) & SURF_DRAWFENCE) ||
+		    s->texinfo->texture != first->texinfo->texture ||
+		    (!lm_atlas_texture && s->lightmaptexturenum != first->lightmaptexturenum) ||
+		    s->polys->numverts < 3 || s->polys->numverts > remaining + 2)
+			break;
+		remaining -= s->polys->numverts - 2;
+	}
+	return i ? i : 1;
+}
+
+/* A nonzero stamp selects just the VBO pass's already-culled exceptions. */
+static void R_DrawBrushFaces (entity_t *e, int special_pass)
+{
+	qmodel_t *m = e->model;
+	msurface_t *s = &m->surfaces[m->firstmodelsurface];
+	int left = m->nummodelsurfaces;
+
+	while (left > 0)
+	{
+		msurface_t *faces[64];
+		int count = 0, i, n;
+		for (; left && count < (int)(sizeof(faces) / sizeof(faces[0])); left--, s++)
+		{
+			if (special_pass)
+			{
+				if (s->visframe != special_pass)
+					continue;
+			}
+			else
+			{
+				const mplane_t *plane = s->plane;
+				float dot = DotProduct (modelorg, plane->normal) - plane->dist;
+				if (!((s->flags & SURF_PLANEBACK) ? dot < -BACKFACE_EPSILON : dot > BACKFACE_EPSILON))
+					continue;
+			}
+			faces[count++] = s;
+		}
+		for (i = 0; i < count; i += n)
+		{
+			n = R_BrushRunLength (faces + i, count - i);
+			R_RenderBrushPolys (e, faces + i, n, false);
+		}
+	}
+}
+
 /*
 =================
 R_DrawBrushModel
@@ -3141,7 +3201,6 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 {
 	int		i, k;
 	vec3_t		mins, maxs;
-	msurface_t	*psurf;
 	float		dot;
 	mplane_t	*pplane;
 	qmodel_t	*clmodel;
@@ -3183,8 +3242,6 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 	/* Backface culling and light marking use the same model space. */
 	R_DlightModelOrigin (e, r_refdef.vieworg, modelorg);
 
-	psurf = &clmodel->surfaces[clmodel->firstmodelsurface];
-
 // calculate dynamic lighting for bmodel if it's not an
 // instanced model
 	/* R_LightCluster_ShadesWorld: the froxel grid lights brush entities too
@@ -3219,7 +3276,7 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 	 * special surfaces by texture, emit one glDrawElements per group
 	 * via the shared world VBO/IBO.  Special surfaces (sky / turb /
 	 * fence / underwater / translucent) fall through to the legacy
-	 * per-surface R_RenderBrushPoly path which handles them. */
+	 * immediate path which handles them. */
 	if (world_vao && lm_atlas_enabled && lm_atlas_texture && world_ibo &&
 	    h2_rs_batch_brush (&render_state, e->drawflags, e->model->flags, Translucent))
 	{
@@ -3446,39 +3503,12 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 
 		/* Legacy path for any special surfaces marked above */
 		if (n_special > 0)
-		{
-			psurf = &clmodel->surfaces[clmodel->firstmodelsurface];
-			for (i = 0; i < clmodel->nummodelsurfaces; i++, psurf++)
-			{
-				if (psurf->visframe != special_pass)
-					continue;
-				R_RenderBrushPoly (e, psurf, false);
-			}
-		}
+			R_DrawBrushFaces (e, special_pass);
 		#undef MAX_BMODEL_BATCH
 	}
 	else
-	{
-		//
-		// draw texture (legacy per-surface path for translucent / abslight / etc.)
-		//
-		for (i = 0; i < clmodel->nummodelsurfaces; i++, psurf++)
-		{
-		// find which side of the node we are on
-			pplane = psurf->plane;
+		R_DrawBrushFaces (e, 0);
 
-			dot = DotProduct (modelorg, pplane->normal) - pplane->dist;
-
-		// draw the polygon
-			if (((psurf->flags & SURF_PLANEBACK) && (dot < -BACKFACE_EPSILON)) ||
-				(!(psurf->flags & SURF_PLANEBACK) && (dot > BACKFACE_EPSILON)))
-			{
-				R_RenderBrushPoly (e, psurf, false);
-			}
-		}
-	}
-
-	/* Lightmaps applied via multitexture in R_RenderBrushPoly */
 	GL_PopMatrix();
 }
 

@@ -42,6 +42,8 @@ TEXBIND = FRAME.with_name("gl_texbind.h")
 PRELUDE = r'''
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
+#define Sys_Error(...) abort()
 #include <string.h>
 typedef int qboolean;
 #define true 1
@@ -185,6 +187,14 @@ static void incremental (void)
 	       RGF_RecordStage (&b, &prog, RPROG_STAGE_FRAGMENT) && b.fs[1].texture == &tex[130] &&
 	       b.fs[2].texture == &tex[130] && b.fs[0].texture == &tex[101] && lookups == c + 3,
 	       "one rebind refreshes both stages and every alias, not the unchanged slot");
+	/* Force growth, retaining both snapshots for the split below. */
+	for (int i = 0; i < 2000; i++)
+	{
+		RG_BindTexture (high, GL_TEXTURE_2D, 32 + (i & 1));
+		CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT), "record through page growth");
+	}
+	RG_BindTexture (high, GL_TEXTURE_2D, 31);
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT), "restore changed unit");
 	CHECK (a.fs[2].texture == &tex[100 + high] && a.vs[0].texture == &tex[100 + high],
 	       "previously recorded draws retain the old handles");
 
@@ -403,6 +413,7 @@ def main():
                     for name in ("RGT_Target", "RG_BindTexture", "RG_Res_ForDraw", "RGT_FlushIfRead")]
         bindings += [function(frame, r"^static \w+ %s \(" % name, name)
                      for name in ("RGF_SamplerSpan", "RGF_DescFits", "RGF_DrawDescriptors")]
+        bindings.append(frame[frame.index("#define RGF_BINDING_BYTES"):frame.index("/* Each graphics stage consumes")])
         record = function(frame, r"^static qboolean RGF_RecordStage \(", "RGF_RecordStage")
         # the sampler memo and its counters
         memo = "\n".join([

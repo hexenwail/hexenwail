@@ -5,7 +5,7 @@
 #include "brush_render_state.h"
 
 /*
- * Poly-count ordering regression (see R_RenderBmodelFace / R_RenderBrushPoly).
+ * Poly-count ordering regression (see R_RenderBmodelFace / R_RenderBrushPolys).
  *
  * The counters are plain globals inside renderer translation units that cannot
  * be linked here without dragging in SDL and the GL backend, so the invariant
@@ -199,8 +199,8 @@ int main (void)
 		 "void R_RenderBmodelFace (bedge_t *pedges, msurface_t *psurf)",
 		 "r_polycount++"},
 		{"hexen2/gl_rsurf.c",
-		 "void R_RenderBrushPoly (entity_t *e, msurface_t *fa, qboolean override)",
-		 "c_brush_polys++"}
+		 "static void R_RenderBrushPolys (",
+		 "c_brush_polys += count"}
 	};
 	unsigned int i;
 
