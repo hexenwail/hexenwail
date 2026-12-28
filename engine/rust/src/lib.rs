@@ -468,6 +468,8 @@ mod host_frame;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_rules;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
+mod host_stats;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
 mod host_config;
 #[cfg(all(feature = "engine_storage", feature = "host_save", feature = "sv_main_inv", not(feature = "h2ded_target")))]
 mod host_autosave;

@@ -313,10 +313,9 @@ pub unsafe extern "C" fn Host_InitLocal() {
     #[cfg(not(feature = "h2ded_target"))]
     {
         extern "C" {
-            static mut cl_titlestats: CvarC;
             static mut startmap: CvarC;
         }
-        Cvar_RegisterVariable(&raw mut cl_titlestats);
+        Cvar_RegisterVariable(&raw mut crate::host_stats::cl_titlestats);
         Cvar_RegisterVariable(&raw mut startmap);
     }
     Cvar_RegisterVariable(&raw mut coop);

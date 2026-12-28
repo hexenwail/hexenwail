@@ -132,14 +132,6 @@ cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
  * a setting.  uhexen2-a5nn.34 */
 
 cvar_t	startmap = {"startmap", "", CVAR_NONE};	// mods can override in autoexec.cfg
-/* Puts the level, skill and kill count in the window title, so
- * a second monitor or a taskbar entry says where you are without the game
- * having to be visible.  Ironwail's name, default and CVAR_ARCHIVE verbatim, so
- * a config written by either engine means the same thing in both.
- *
- * The bead that queued this called it a "stats readout on the title/demo
- * screens"; it is the OS window title.  uhexen2-a5nn.34 */
-cvar_t	cl_titlestats = {"cl_titlestats", "1", CVAR_ARCHIVE};
 
 //============================================================================
 
@@ -278,122 +270,8 @@ void Host_Error (const char *error, ...)
 #undef VM_CALLBACKS
 #endif
 
-/*
-==================
-Host_Frame
-
-Runs all active servers
-==================
-*/
-/*
-==================
-Host_PlainText
-
-Copies a game string into a buffer an OS window title can carry.  Two things
-have to go: the high bit, which in this lineage's charset selects the second
-(gold) glyph row rather than a different character, and anything below space,
-which a title bar has no way to draw.  Everything else passes through, so a
-level name reaches the taskbar as the words the map author wrote.
-==================
-*/
-static void Host_PlainText (char *dst, size_t dstsize, const char *src)
-{
-	size_t	n = 0;
-
-	if (!dstsize)
-		return;
-	while (*src && n + 1 < dstsize)
-	{
-		int c = *(const unsigned char *)src++ & 0x7f;
-		dst[n++] = (c < ' ') ? ' ' : (char)c;
-	}
-	dst[n] = '\0';
-}
-
-/*
-==================
-Host_UpdateDevEdicts
-
-The one devstats counter that belongs to the server: how many edicts are alive
-rather than merely allocated.  Walked once a frame and only while the overlay
-is on, because sv.num_edicts is a ceiling that max_edicts raised to 16384 and
-this is a linear scan of it.
-
-Left at its last value when no local server is running, which is the honest
-answer for a client connected to a remote one: this process does not know.
-==================
-*/
-static void Host_UpdateDevEdicts (void)
-{
-	int	i, active;
-
-	if (!devstats.integer || !sv.active)
-		return;
-
-	for (i = active = 0; i < sv.num_edicts; i++)
-		if (!EDICT_NUM(i)->free)
-			active++;
-
-	dev_stats.edicts = active;
-}
-
-/*
-==================
-Host_UpdateWindowTitle
-
-Ironwail's cl_titlestats.  Rebuilt at most eight times a second and written
-only when the text actually changes: SDL_SetWindowTitle is a round trip to the
-window manager on X11.  Hexen II doesn't count secrets like Quake does,
-so only the kill count is shown.
-
-`skill` is the local cvar, so on a remote server it is what this client last
-asked for rather than what that server is running.  Upstream has the same hole
-and it is not worth a protocol field.
-==================
-*/
-static void Host_UpdateWindowTitle (void)
-{
-	static float	timeleft = 0.0f;
-	static char	last[1024];
-	char		title[1024];
-
-	timeleft -= (float)host_frametime;
-	if (timeleft > 0.0f)
-		return;
-	timeleft = 0.125f;
-
-	if (!cl_titlestats.integer || cls.state != ca_connected ||
-	    cls.signon != SIGNONS || !cl.mapname[0])
-	{
-		title[0] = '\0';
-	}
-	else
-	{
-		char	levelname[sizeof(cl.levelname)];
-
-		Host_PlainText (levelname, sizeof(levelname), cl.levelname);
-		if (levelname[0])
-			q_snprintf (title, sizeof(title),
-				    "%s (%s)  |  skill %d  |  %d/%d kills  -  ",
-				    levelname, cl.mapname, skill.integer,
-				    cl.stats[STAT_MONSTERS], cl.stats[STAT_TOTALMONSTERS]);
-		else
-			q_snprintf (title, sizeof(title),
-				    "%s  |  skill %d  |  %d/%d kills  -  ",
-				    cl.mapname, skill.integer,
-				    cl.stats[STAT_MONSTERS], cl.stats[STAT_TOTALMONSTERS]);
-	}
-
-	if (!strcmp (title, last))
-		return;
-	q_strlcpy (last, title, sizeof(last));
-
-	/* The build's own name is the tail, and the empty string means "nothing
-	 * but that name" -- which is the video layer's business, not ours, since
-	 * HexenWorld and Hexen II do not share it. */
-	VID_SetWindowTitle (title[0] ? title : NULL);
-}
-
+COMPILE_TIME_ASSERT(title_names, sizeof(cl.levelname) == 40 && sizeof(cl.mapname) == 40);
+void Host_UpdateStats (const char *map, const char *level, int kills, int total, int *edicts);
 void Host_RunFrame (float time)
 {
 	static double		time1 = 0;
@@ -541,8 +419,8 @@ void Host_RunFrame (float time)
 		config_flush_time = realtime;
 	}
 
-	Host_UpdateWindowTitle ();
-	Host_UpdateDevEdicts ();
+	Host_UpdateStats (cl.mapname, cl.levelname, cl.stats[STAT_MONSTERS],
+			  cl.stats[STAT_TOTALMONSTERS], &dev_stats.edicts);
 
 	if (host_speeds.integer)
 	{
