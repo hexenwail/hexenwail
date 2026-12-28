@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Check an installed Nix engine output against the #1741 release baseline."""
+"""Check an engine executable against its release size baseline."""
 import argparse
 from pathlib import Path
 
@@ -15,7 +15,8 @@ BASELINES = {
     'hwsv': ('bin/hwsv', 1289424),
     'win64': ('bin/hexenwail.exe', 15486604),
     'h2ded-win64': ('bin/h2ded.exe', 1430085),
-    'wasm': ('hexenwail.wasm', 3409595),
+    # Pages PWA measured this after the Phase 11 CSQC driver stack (#1975).
+    'wasm': ('hexenwail.wasm', 3893711),
 }
 
 
