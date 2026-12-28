@@ -1,7 +1,7 @@
 # Client VM records
 
 `gl.txt` and `soft.txt` come from the C implementations in
-`engine/hexen2/cl_csqc.c`, `engine/h2shared/pr_csqc.c` and
+`engine/rust/pr_client/tests/original.c`, `engine/h2shared/pr_csqc.c` and
 `engine/h2shared/pr_edict.c`, with `common/crc.c` and `common/qsnprint.c`.
 From the repository root, run
 `nix develop .#rust-harness -c engine/rust/pr_client/tests/gen_fixtures.sh --check`;

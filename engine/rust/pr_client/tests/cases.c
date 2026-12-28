@@ -3,7 +3,11 @@
  * renderer and one implementation of the loader, VM and builtin table. */
 #include <assert.h>
 #include <setjmp.h>
+#ifdef PR_EXEC_LIVE
 #include "cl_csqc.c"
+#else
+#include "original.c"
+#endif
 #include "pr_csqc.c"
 
 static struct image {

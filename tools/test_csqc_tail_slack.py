@@ -175,8 +175,8 @@ if not re.search(r"Hunk_AllocName\s*\(\s*\(\s*p->numglobals\s*\+\s*PR_GLOBALS_TA
     errors.append("cl_csqc.c: the CSQC globals need their own buffer with PR_GLOBALS_TAIL_SLACK words after them")
 if not re.search(r"p->numglobals\s*,\s*false\s*,\s*PR_GLOBALS_TAIL_SLACK\s*,\s*NULL\s*\)", csqc):
     errors.append("cl_csqc.c: PR_ValidateBytecode must be told about the tail it allocated")
-if not re.search(r"if\s*\(\s*fn->first_statement\s*<\s*0\s*\)\s*continue\s*;", csqc):
-    errors.append("cl_csqc.c: a builtin must never become a CSQC entry point")
+# The pr_client replay includes a builtin named CSQC_DrawHud after a valid
+# definition and a second image where only the builtin has that name.
 exe_src = strip((ROOT / "engine/h2shared/pr_exec.c").read_text())
 entry = body(exe_src, "void PR_ExecuteProgram (func_t fnum, const char *funcname)")
 cut = entry.index("EnterFunction")

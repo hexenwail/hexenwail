@@ -50,6 +50,7 @@ enum { slot = 60, callee = 40 };
 #ifndef SERVERONLY
 #include "cl_csqc.h"
 static struct image client_image;
+viddef_t vid;
 #include "csqc.inc"
 #endif
 
