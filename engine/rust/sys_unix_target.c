@@ -11,7 +11,6 @@
 #include "sys_sdl.h"
 #include "snd_sys.h"
 #endif
-#include <dirent.h>
 #include <errno.h>
 #include <fnmatch.h>
 #include <sys/stat.h>
@@ -106,13 +105,6 @@ void HW_UnixUtime (const char *path, int64_t modified)
 	utime(path, &stamp);
 }
 
-DIR *HW_UnixOpenDir (const char *path) { return opendir(path); }
-const char *HW_UnixReadDir (DIR *dir)
-{
-	struct dirent *entry = readdir(dir);
-	return entry ? entry->d_name : NULL;
-}
-void HW_UnixCloseDir (DIR *dir) { closedir(dir); }
 int HW_UnixMatch (const char *pattern, const char *name) { return fnmatch(pattern, name, FNM_PATHNAME); }
 
 int HW_UnixReady (void)

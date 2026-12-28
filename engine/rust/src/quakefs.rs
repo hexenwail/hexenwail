@@ -26,16 +26,6 @@
 // fs_base_nomp_searchpaths rather than fs_base_searchpaths (uhexen2-5vb6), and
 // the DEVELOPER-only diagnostics keep their text.
 
-//
-// 4. One asymmetry decides what crosses the boundary and what does not.
-//    Rust can *call* a C-variadic function on stable but cannot *define* one.
-//    So FS_MakePath_VA and FS_MakePath_VABUF -- variadic exports used by
-//    thirteen C call sites -- stay C in engine/rust/quakefs_variadic.c, which
-//    owns nothing but the va_list plumbing and asks this module for the buffer
-//    and the base half; while va(), the rotating-buffer formatter, is called
-//    from here directly, because calling it is an ordinary FFI call.  The same
-//    file exposes POSIX directory metadata to case_cache.rs without
-//    duplicating platform struct layouts in Rust.
 
 use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
 use core::ffi::CStr;
@@ -976,38 +966,6 @@ extern "C" {
 #[inline]
 unsafe fn fs_basedir_ptr() -> *const c_char {
     FS_BASEDIR
-}
-
-/*----------------------------------------------------------------------------
- * the three helpers engine/rust/quakefs_variadic.c calls
- *
- * That file is C because a C-variadic signature cannot be *defined* in stable
- * Rust; it is not a second implementation of anything, and these are the only
- * names it needs -- the buffer it formats into, its length, and the base half
- * of do_MakePath.  The logic stays here.
- *--------------------------------------------------------------------------*/
-
-/// The next of the four rotating buffers, for `FS_MakePath_VA`'s caller.
-#[no_mangle]
-pub unsafe extern "C" fn QuakeFS_GetBuffer() -> *mut c_char {
-    get_fs_buffer()
-}
-
-/// `FS_BUFFERLEN` -- what that buffer can hold.
-#[no_mangle]
-pub extern "C" fn QuakeFS_BufferLen() -> usize {
-    FS_BUFFERLEN
-}
-
-/// `init_MakePath` -- the base directory and its separator, which the shim
-/// needs before it can format the rest of the path onto the end.
-#[no_mangle]
-pub unsafe extern "C" fn QuakeFS_MakePathPrefix(
-    base: c_int,
-    buf: *mut c_char,
-    siz: usize,
-) -> c_int {
-    init_MakePath(base, buf, siz)
 }
 
 #[cfg(not(windows))]
@@ -6112,23 +6070,6 @@ pub unsafe extern "C" fn FS_PrintStartupNotice() {
         *notice = 0;
     }
 }
-
-//============================================================================
-// what cannot come across, and where it goes instead
-//============================================================================
-// `FS_MakePath_VA` (quakefs.h:239) and `FS_MakePath_VABUF` (:242) are the
-// file's only two C-variadic exports. Rust cannot *define* a
-// C-variadic function on stable -- `c_variadic` is unstable, and defining one
-// contradicts the crate's no-nightly, no-dependency rule -- so those two entry
-// points stay in C, in engine/rust/quakefs_variadic.c, which
-// formats with `q_vsnprintf` and calls the non-variadic core this module owns
-// (`FS_MakePath` / `FS_MakePath_BUF`).  The same applies to the internal
-// `FSERR_MakePath_VABUF`, whose two callers can format through `q_snprintf`
-// themselves instead, so only the exported pair needs the shim.
-//
-// Nothing else in the file is variadic, so this is a bounded exception rather
-// than a second implementation: the path *logic* -- which base directory, the
-// separator, the truncation diagnostic -- is still this module's.
 
 //============================================================================
 // the loader group

@@ -172,7 +172,8 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" Host_SubmitSave 0
             check_count "$file" FS_SharedConfigPath 0
             check_count "$file" QuakeFS_StoreRoot 0
-            for sym in FS_ResolveCasePath FS_CaseKnownAbsent QuakeFS_CaseCacheFlush \
+            for sym in FS_MakePath_VA FS_MakePath_VABUF QuakeFS_GetBuffer QuakeFS_BufferLen QuakeFS_MakePathPrefix \
+                       FS_ResolveCasePath FS_CaseKnownAbsent QuakeFS_CaseCacheFlush \
                        QuakeFS_TargetClientReset QuakeFS_TargetClientClearState QuakeFS_TargetClientReinit \
                        QuakeFS_TargetSetHwServerinfo QuakeFS_TargetHostError \
                        QuakeFS_TargetIsH2W QuakeFS_TargetIsH2WIntegrated QuakeFS_TargetHasClientCommands \

@@ -40,14 +40,6 @@ extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn q_snprintf(dst: *mut c_char, len: usize, fmt: *const c_char, ...) -> i32;
     fn fflush(file: *mut c_void) -> i32;
-    fn FS_MakePath_VABUF(
-        base: i32,
-        error: *mut i32,
-        buf: *mut c_char,
-        size: usize,
-        fmt: *const c_char,
-        ...
-    ) -> *mut c_char;
     #[cfg(not(feature = "quakefs"))]
     fn FS_MakePath_BUF(
         base: i32,
@@ -117,23 +109,17 @@ impl Drop for Stream {
 }
 
 unsafe fn path_for(g: &mut Gip, path: &mut Path, level: *const c_char) {
-    if g.mode == 1 {
-        FS_MakePath_BUF(
-            MAKEPATH_USERDIR,
-            &mut g.answer,
-            path.as_mut_ptr(),
-            PATH_MAX,
-            c"clients.gip".as_ptr(),
-        );
-    } else {
-        FS_MakePath_VABUF(
-            MAKEPATH_USERDIR,
-            &mut g.answer,
-            path.as_mut_ptr(),
-            PATH_MAX,
-            c"%s.gip".as_ptr(),
-            level,
-        );
+    let clients = g.mode == 1;
+    let name = if clients { c"clients.gip".as_ptr() } else { level };
+    FS_MakePath_BUF(MAKEPATH_USERDIR, &mut g.answer, path.as_mut_ptr(), PATH_MAX, name);
+    if !clients && g.answer == 0 {
+        let len = CStr::from_ptr(path.as_ptr()).count_bytes();
+        let suffix = c".gip".to_bytes_with_nul();
+        if suffix.len() > PATH_MAX - len {
+            g.answer = 1;
+        } else {
+            ptr::copy_nonoverlapping(suffix.as_ptr().cast(), path.as_mut_ptr().add(len), suffix.len());
+        }
     }
 }
 
