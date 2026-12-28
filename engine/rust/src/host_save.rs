@@ -493,8 +493,7 @@ mod stream {
         1
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn Host_SaveInfo(f: *mut c_void, data: *const Snapshot, client: i32) {
+    pub(super) unsafe fn save_info(f: *mut c_void, data: *const Snapshot, client: i32) {
         let file = File::new(f);
         let sd = &*data;
         file.integer(sd.version);
@@ -509,26 +508,41 @@ mod stream {
         if client != 0 { file.integer(sd.artifact); }
     }
 
+    #[cfg(not(test))]
+    use crate::host_copy::{FS_GetUserdir, Host_DeleteSave, Host_RemoveGIPFiles};
+    #[cfg(not(test))]
+    use crate::quakestore::{join, Path, PATH_MAX};
+    #[cfg(not(test))]
+    #[cfg(feature = "engine_storage")]
+    use crate::host_copy::Host_CopyFiles;
+    #[cfg(not(test))]
+    #[cfg(feature = "sys_files")]
+    use crate::sys_files::Sys_fopen;
+    #[cfg(not(test))]
+    extern "C" {
+        #[cfg(not(feature = "engine_storage"))]
+        fn Host_CopyFiles(src: *const c_char, pattern: *const c_char, dest: *const c_char) -> c_int;
+        #[cfg(not(feature = "sys_files"))]
+        fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+        fn ferror(file: *mut c_void) -> c_int;
+        fn fclose(file: *mut c_void) -> c_int;
+    }
+
+    #[cfg(not(test))]
+    unsafe fn finish_info(file: &mut *mut c_void, data: *const Snapshot, client: i32) -> i32 {
+        let f = core::mem::replace(file, ptr::null_mut());
+        save_info(f, data, client);
+        let error = ferror(f);
+        let closed = fclose(f);
+        (error != 0 || closed != 0) as i32
+    }
+
     // The worker borrows the submitted snapshot, never the active server.
     // The standalone host replay supplies its own filesystem and copy events.
     #[cfg(not(test))]
     #[cfg(not(feature = "h2ded_target"))]
     #[no_mangle]
     pub unsafe extern "C" fn Host_CommitSave(data: *const Snapshot) -> c_int {
-        use crate::host_copy::Host_RemoveGIPFiles;
-        use crate::quakestore::{join, PATH_MAX};
-        #[cfg(feature = "engine_storage")]
-        use crate::host_copy::Host_CopyFiles;
-        #[cfg(feature = "sys_files")]
-        use crate::sys_files::Sys_fopen;
-        extern "C" {
-            #[cfg(not(feature = "engine_storage"))]
-            fn Host_CopyFiles(src: *const c_char, pattern: *const c_char, dest: *const c_char) -> c_int;
-            #[cfg(not(feature = "sys_files"))]
-            fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-            fn ferror(file: *mut c_void) -> c_int;
-            fn fclose(file: *mut c_void) -> c_int;
-        }
         let sd = &*data;
         let dest = sd.destination.as_ptr();
         let mut path = [0; PATH_MAX];
@@ -547,13 +561,7 @@ mod stream {
                     file = Sys_fopen(path.as_ptr(), c"w".as_ptr());
                     (!file.is_null()) as i32
                 }
-                Action::Write => {
-                    Host_SaveInfo(file, data, 1);
-                    let error = ferror(file);
-                    let closed = fclose(file);
-                    file = ptr::null_mut();
-                    (error != 0 || closed != 0) as i32
-                }
+                Action::Write => finish_info(&mut file, data, 1),
                 Action::Done | Action::Failed => return slot.number,
                 _ => unreachable!(),
             };
@@ -574,7 +582,8 @@ mod stream {
     #[cfg(not(test))]
     #[cfg(feature = "sv_main_inv")]
     #[no_mangle]
-    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, f: *mut c_void) -> Action {
+    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, stream: *mut *mut c_void,
+        dir: *mut Path, path: *mut Path, data: *mut Snapshot) -> Action {
         use crate::server_client_h2::{current_skill, sv, svs};
         use crate::sv_settings_h2::{info_mask, info_mask2};
         #[cfg(feature = "cmd")]
@@ -590,9 +599,23 @@ mod stream {
             fn Cvar_SetValue(name: *const c_char, value: f32);
         }
         loop {
-            let action = slot_step_raw(slot, f);
+            let action = slot_step_raw(slot, *stream);
             let s = &mut *slot;
             match action {
+                Action::RemoveSlot => Host_DeleteSave(dir.cast()),
+                Action::CleanSlot => Host_RemoveGIPFiles(dir.cast()),
+                Action::CopyIn => s.answer = Host_CopyFiles(dir.cast(), c"*.gip".as_ptr(), FS_GetUserdir()),
+                Action::CopyOut => s.answer = Host_CopyFiles(FS_GetUserdir(), c"*.gip".as_ptr(), dir.cast()),
+                Action::InfoPath => {
+                    s.answer = (!join(&mut *path, &[CStr::from_ptr(dir.cast()).to_bytes(), b"/info.dat"])) as i32;
+                }
+                Action::OpenRead | Action::OpenWrite => {
+                    let mode = if matches!(action, Action::OpenRead) { c"r" } else { c"w" };
+                    *stream = Sys_fopen(path.cast(), mode.as_ptr());
+                    s.answer = (!(*stream).is_null()) as i32;
+                }
+                Action::Write => s.answer = finish_info(&mut *stream, data, s.client),
+                Action::Close => { fclose(*stream); *stream = ptr::null_mut(); }
                 Action::GetName => {
                     s.name = Cmd_Argv(1);
                     s.limit = svs.maxclients;

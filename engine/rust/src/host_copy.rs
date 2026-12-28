@@ -56,10 +56,10 @@ unsafe fn visit(
 }
 
 #[cfg(feature = "quakefs")]
-use crate::quakefs::FS_GetUserdir;
+pub(crate) use crate::quakefs::FS_GetUserdir;
 #[cfg(not(feature = "quakefs"))]
 extern "C" {
-    fn FS_GetUserdir() -> *const c_char;
+    pub(crate) fn FS_GetUserdir() -> *const c_char;
 }
 
 #[no_mangle]
@@ -70,7 +70,12 @@ pub unsafe extern "C" fn Host_DeleteSave(dir: *const c_char) {
     // A byte prefix alone also accepts the root itself and sibling names.
     let Some(slot) = path
         .strip_prefix(root)
-        .and_then(|tail| tail.strip_prefix(b"/"))
+        .and_then(|tail| match tail.split_first()? {
+            (b'/', rest) => Some(rest),
+            #[cfg(windows)]
+            (b'\\', rest) => Some(rest),
+            _ => None,
+        })
     else {
         return;
     };
