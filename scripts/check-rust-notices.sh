@@ -288,6 +288,7 @@ derived_map() {
 	engine/rust/src/host_create.rs       engine/hexen2/host_cmd.notice
 	engine/rust/src/host_client_commands.rs engine/hexen2/host_cmd.notice
 	engine/rust/src/host_client_commands.rs engine/hexen2/cl_main.c
+	engine/rust/src/cl_connect.rs           engine/hexen2/cl_main.c
 	engine/rust/src/host_client_commands.rs engine/hexen2/cl_cmd.notice
 	engine/rust/src/client_print.rs       engine/hexen2/cl_cmd.notice
 	engine/rust/src/host_commands.rs     engine/hexen2/server/host_cmd.notice
