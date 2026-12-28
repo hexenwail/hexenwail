@@ -25,7 +25,7 @@ if [[ $# == 3 ]]; then
         "$rust/quakefs/tests/gen_fixtures.c" "$root/engine/h2shared/quakefs.c" \
         "${sources[@]}" batch.o "$3" -lm
 else
-    sources+=("$rust"/quakefs_{variadic,store}.c)
+    sources+=("$rust"/quakefs_variadic.c)
     cc "${flags[@]}" -MMD -c "${sources[@]}"
     for src in "${sources[@]}"; do
         base=${src##*/}

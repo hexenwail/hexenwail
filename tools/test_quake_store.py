@@ -30,7 +30,7 @@ arguments, so nothing here reads the real home folder or any store:
   - the VDF parser is differential: Ironwail's own VDB_Parse, compiled from
     the verbatim engine/rust/quakestore/tests/original_steam.c, and the Rust
     one must report the same pairs for a corpus and 400 random inputs;
-  - quakefs.rs, menu.c, quakefs.h and quakefs_store.c agree with the module
+  - quakefs.rs, menu.c and quakefs.h agree with the module
     (quake_path beats every store, the menu names the store, the C and Rust
     constants match, the store ids match Ironwail's steam.h).
 
@@ -52,8 +52,6 @@ STORE = ROOT / "engine/rust/src/quakestore.rs"
 QUAKEFS = ROOT / "engine/rust/src/quakefs.rs"
 MENU = ROOT / "engine/hexen2/menu.c"
 QUAKEFS_H = ROOT / "engine/h2shared/quakefs.h"
-STORE_C = ROOT / "engine/rust/quakefs_store.c"
-CMAKE = ROOT / "engine/CMakeLists.txt"
 ORIG_C = ROOT / "engine/rust/quakestore/tests/original_steam.c"
 ORIG_H = ROOT / "engine/rust/quakestore/tests/original_steam.h"
 
@@ -143,12 +141,6 @@ pub unsafe extern "C" fn Sys_FindClose(ctx: *mut Find) {
     (*ctx).priv_ = std::ptr::null_mut();
 }
 
-#[no_mangle]
-pub extern "C" fn QuakeFS_StoreRoot(_w: c_int, out: *mut c_char, _n: usize) -> c_int {
-    unsafe { *out = 0; }
-    0
-}
-
 fn esc(b: &[u8]) -> String {
     b.iter().map(|&c| if (0x21..0x7f).contains(&c) && c != b'\\' && c != b'|' {
         (c as char).to_string() } else { format!("\\x{:02x}", c) }).collect()
@@ -161,6 +153,10 @@ fn root(arg: &str, out: &mut quakestore::Path) {
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     match a[1].as_str() {
+        "home" => {
+            let roots = unsafe { quakestore::os_roots() };
+            println!("{}", String::from_utf8_lossy(quakestore::path_bytes(&roots.home)));
+        }
         "vdb" => {
             let mut buf = std::fs::read(&a[2]).unwrap();
             buf.push(0);
@@ -685,7 +681,7 @@ def vdb_differential(c_exe, rust_exe, td):
 
 def source_checks(srcs):
     errs = []
-    rs, store, menu, h, sc, cmake = (srcs[k] for k in ("quakefs", "store", "menu", "h", "store_c", "cmake"))
+    rs, store, menu, h = (srcs[k] for k in ("quakefs", "store", "menu", "h"))
 
     # quake_path, when set, beats every store; unset, it searches them.
     locate_fn = function(rs, "unsafe fn fs_quake_locate(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) -> bool")
@@ -718,10 +714,6 @@ def source_checks(srcs):
         c = dict(re.findall(r"#define\s+FS_QUAKE_%s_(\w+)\s+(\d+)" % kind, h))
         if not r or r != c:
             errs.append("FS_QUAKE_%s_* %s != quakestore %s_* %s" % (kind, c, kind, r))
-    rust_roots = dict(re.findall(r"const ROOT_(\w+): c_int = (\d+);", store))
-    c_roots = dict(re.findall(r"#define\s+QUAKE_STORE_(\w+)\s+(\d+)", sc))
-    if not rust_roots or rust_roots != c_roots:
-        errs.append("QUAKE_STORE_* %s != quakestore ROOT_* %s" % (c_roots, rust_roots))
     if "int FS_QuakeFoundFrom (void);" not in h:
         errs.append("quakefs.h does not declare FS_QuakeFoundFrom")
 
@@ -731,15 +723,10 @@ def source_checks(srcs):
     for name in ("QUAKE_STEAM_APPID", "QUAKE_EGS_NAMESPACE", "QUAKE_EGS_ITEM_ID", "QUAKE_EGS_APP_NAME"):
         if 'const %s: &[u8] = b"%s";' % (name, ids.get(name)) not in store:
             errs.append("%s is not steam.h's %s" % (name, ids.get(name)))
-    for key in ('L"Software\\\\Valve\\\\Steam", L"SteamPath"',
-                'GOG.com\\\\Games\\\\1435828198", L"path"', 'GOG.com\\\\Games\\\\1739637082", L"path"',
-                "CSIDL_COMMON_APPDATA"):
-        if key not in sc:
-            errs.append("quakefs_store.c lost %s" % key)
-    if not re.search(r"#if defined\(__EMSCRIPTEN__\)\s*\(void\) which;\s*return 0;", sc):
-        errs.append("the browser build looks for stores")
-    if "${RUST_ENGINE_RS_DIR}/quakefs_store.c" not in cmake:
-        errs.append("quakefs_store.c is not compiled into the engine")
+    for key in (r"Software\\Valve\\Steam", "SteamPath", r"GOG.com\\Games\\1435828198",
+                r"GOG.com\\Games\\1739637082", "CSIDL_COMMON_APPDATA"):
+        if key not in store:
+            errs.append("Windows store lookup lost %s" % key)
 
     # The menu says which install it found.
     found = function(menu, "static const char *M_QuakeFoundText (void)")
@@ -771,6 +758,11 @@ def check(srcs, c_exe, td, tag):
     fixtures = Path(td) / ("fx_" + tag)
     fixtures.mkdir()
     errs = scenario_checks(exe, fixtures)
+    if os.name == "posix":
+        home = str(fixtures / "Steam home é")
+        got = subprocess.check_output([exe, "home"], env=dict(os.environ, HOME=home), text=True)
+        if got.rstrip("\n") != home:
+            errs.append("Steam did not use HOME")
     errs += vdb_differential(c_exe, exe, fixtures)
     return "\n".join(errs) or None
 
@@ -865,7 +857,7 @@ def apply(srcs, which, old, new, count):
 
 def main():
     srcs = {"store": STORE.read_text(), "quakefs": QUAKEFS.read_text(), "menu": MENU.read_text(),
-            "h": QUAKEFS_H.read_text(), "store_c": STORE_C.read_text(), "cmake": CMAKE.read_text()}
+            "h": QUAKEFS_H.read_text()}
     no_mutants = "--no-mutants" in sys.argv
     with tempfile.TemporaryDirectory() as td:
         c_exe = build_c(td)

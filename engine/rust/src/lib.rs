@@ -639,7 +639,7 @@ mod cfgshare;
 pub mod quakefs;
 
 // Steam, GOG and Epic Quake installs for the Quake modes (#1186), searched
-// when quake_path is unset; its OS half is engine/rust/quakefs_store.c.
+// when quake_path is unset.
 #[cfg(any(feature = "host_save", feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "engine_storage", feature = "quakefs", feature = "sys_unix", feature = "host_string", feature = "sys_files"))]
 pub mod quakestore;
 

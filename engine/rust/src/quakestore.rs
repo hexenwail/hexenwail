@@ -19,7 +19,8 @@
 //                         Steam_IsValidPath, Steam_FindGame,
 //                         Steam_ResolvePath and EGS_FindGame
 //   Quake/steam.h         QUAKE_STEAM_APPID and the QUAKE_EGS_* ids
-//   Quake/sys_sdl_unix.c  Sys_GetSteamDir's four Steam folders
+//   Quake/sys_sdl_unix.c  Sys_GetSteamDir and Unix home lookup
+//   Quake/sys_sdl_win.c   Sys_GetRegistryString, Steam, GOG and Epic roots
 //   Quake/common.c        COM_InitBaseDir's store order: Steam, then GOG,
 //                         then Epic, within the original and the rerelease;
 //                         its choice when both are found (-prefremaster,
@@ -29,8 +30,6 @@
 // steam.c and steam.h are kept verbatim as original_steam.c and
 // original_steam.h in engine/rust/quakestore/tests/; tools/test_quake_store.py
 // runs that VDF parser against this one and reads the ids from that header.
-// The OS half -- the home folder, the registry, ProgramData -- is C, in
-// engine/rust/quakefs_store.c.
 //
 // Where this differs from Ironwail, and why:
 //
@@ -123,13 +122,6 @@ pub const FOUND_RERELEASE: u32 = 2;
 /// folder, Steam's original and rerelease, GOG's two, Epic's one.
 pub const MAX_CANDIDATES: usize = 8;
 
-/// `QUAKE_STORE_*` in engine/rust/quakefs_store.c.
-const ROOT_HOME: c_int = 0;
-const ROOT_STEAM: c_int = 1;
-const ROOT_GOG: c_int = 2;
-const ROOT_GOG_ENHANCED: c_int = 3;
-const ROOT_PROGRAMDATA: c_int = 4;
-
 /// `FS_ENT_*` from quakefs.h.
 const FS_ENT_FILE: c_int = 1 << 0;
 const FS_ENT_DIRECTORY: c_int = 1 << 1;
@@ -167,9 +159,6 @@ extern "C" {
     fn ftell(f: *mut c_void) -> c_long;
     fn malloc(size: usize) -> *mut c_void;
     fn free(ptr: *mut c_void);
-
-    /// engine/rust/quakefs_store.c: a folder the OS knows a store by.
-    fn QuakeFS_StoreRoot(which: c_int, out: *mut c_char, outsize: usize) -> c_int;
 }
 
 #[cfg(feature = "quakefs")]
@@ -965,22 +954,101 @@ impl Roots {
     }
 }
 
-/// The roots this machine has, from quakefs_store.c.
+/// Steam resolves ~ against HOME first, even when the password entry differs.
+/// The web client has no installed stores.
 pub unsafe fn os_roots() -> Roots {
-    let mut roots = Roots::empty();
-    for (which, root) in [
-        (ROOT_HOME, &mut roots.home),
-        (ROOT_STEAM, &mut roots.steam),
-        (ROOT_GOG, &mut roots.gog),
-        (ROOT_GOG_ENHANCED, &mut roots.gog_enhanced),
-        (ROOT_PROGRAMDATA, &mut roots.programdata),
-    ] {
-        if QuakeFS_StoreRoot(which, root.as_mut_ptr(), PATH_MAX) == 0 {
-            root[0] = 0;
+    #[cfg(target_family = "wasm")]
+    return Roots::empty();
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let mut roots = Roots::empty();
+        #[cfg(unix)]
+        {
+            extern "C" { fn getenv(name: *const c_char) -> *const c_char; }
+            let home = getenv(c"HOME".as_ptr());
+            if !home.is_null() && *home != 0 {
+                join(&mut roots.home, &[cstr_bytes(home)]);
+            } else {
+                #[cfg(feature = "sys_unix")]
+                if let Some(lookup) = crate::sys_unix::HW_UnixHome {
+                    let home = lookup();
+                    if !home.is_null() {
+                        join(&mut roots.home, &[cstr_bytes(home)]);
+                    }
+                }
+            }
         }
-        root[PATH_MAX - 1] = 0;
+        #[cfg(all(windows, feature = "sys_win"))]
+        windows_roots(&mut roots);
+        roots
     }
-    roots
+}
+
+#[cfg(all(windows, feature = "sys_win"))]
+unsafe fn windows_roots(roots: &mut Roots) {
+    use core::ptr::null_mut;
+    type Key = *mut c_void;
+    const HKCU: Key = 0x80000001u32 as i32 as isize as Key;
+    const HKLM: Key = 0x80000002u32 as i32 as isize as Key;
+    const KEY_READ: u32 = 0x20019;
+    const REG_SZ: u32 = 1;
+    const CSIDL_COMMON_APPDATA: i32 = 0x23;
+    extern "system" {
+        fn RegOpenKeyExW(root: Key, dir: *const u16, options: u32, access: u32, key: *mut Key) -> i32;
+        fn RegQueryValueExW(key: Key, name: *const u16, reserved: *mut u32, kind: *mut u32,
+                            data: *mut u8, bytes: *mut u32) -> i32;
+        fn RegCloseKey(key: Key) -> i32;
+        fn SHGetFolderPathW(window: Key, folder: i32, token: Key, flags: u32, out: *mut u16) -> i32;
+    }
+
+    // The registry keys are ASCII literals; their values can be any UTF-16.
+    const fn wide<const N: usize>(s: &[u8; N]) -> [u16; N] {
+        let mut out = [0; N];
+        let mut i = 0;
+        while i < N {
+            out[i] = s[i] as u16;
+            i += 1;
+        }
+        out
+    }
+    unsafe fn convert(path: &[u16], out: &mut Path) {
+        if crate::sys_win::utf8(path.as_ptr(), out.as_mut_ptr(), out.len()) == 0 {
+            out[0] = 0;
+        }
+    }
+    unsafe fn registry(root: Key, dir: &[u16], value: &[u16], out: &mut Path) {
+        let mut key = null_mut();
+        if RegOpenKeyExW(root, dir.as_ptr(), 0, KEY_READ, &mut key) != 0 {
+            return;
+        }
+        // REG_SZ does not guarantee a terminator. Reserve a separate word
+        // for it and reject oversized values rather than using a prefix.
+        let mut path = [0u16; PATH_MAX + 1];
+        let mut size = (PATH_MAX * 2) as u32;
+        let mut kind = 0;
+        let rc = RegQueryValueExW(key, value.as_ptr(), null_mut(), &mut kind, path.as_mut_ptr().cast(), &mut size);
+        RegCloseKey(key);
+        if rc == 0 && kind == REG_SZ {
+            path[size as usize / 2] = 0;
+            convert(&path, out);
+        }
+    }
+    registry(HKCU, &wide(b"Software\\Valve\\Steam\0"), &wide(b"SteamPath\0"), &mut roots.steam);
+    for (key, out) in [
+        (wide(b"SOFTWARE\\Wow6432Node\\GOG.com\\Games\\1435828198\0"), &mut roots.gog),
+        (wide(b"SOFTWARE\\Wow6432Node\\GOG.com\\Games\\1739637082\0"), &mut roots.gog_enhanced),
+    ] {
+        registry(HKLM, &key, &wide(b"path\0"), out);
+        let mut end = path_bytes(out).len();
+        while end > 0 && matches!(out[end - 1] as u8, b'/' | b'\\') {
+            end -= 1;
+            out[end] = 0;
+        }
+    }
+    let mut path = [0u16; PATH_MAX];
+    if SHGetFolderPathW(null_mut(), CSIDL_COMMON_APPDATA, null_mut(), 0, path.as_mut_ptr()) == 0 {
+        convert(&path, &mut roots.programdata);
+    }
 }
 
 /// One folder an unset quake_path looks in, and what it is.
