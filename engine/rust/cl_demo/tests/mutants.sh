@@ -58,8 +58,8 @@ clock equality@self.time <= self.mtime@self.time < self.mtime
 timedemo duplicate@self.frame == self.last_frame@self.frame != self.last_frame
 slow motion@c.speed *= 0.25@c.speed *= 0.5
 left arrow@-5.0 * scale@5.0 * scale
-keepalive@first == SVC_NOP@first != SVC_NOP
-record unreliable@self.result != 1 && self.result != 2@self.result != 1
+keepalive@*net_message.data == SVC_NOP@*net_message.data != SVC_NOP
+record unreliable@result != 1 && result != 2@result != 1
 view history@views[1] = views[0];@views[1] = [0.0; 3];
 zero length@0..=limit@1..=limit
 negative length@0..=limit@-1..=limit

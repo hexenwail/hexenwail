@@ -13,25 +13,8 @@
 
 _Static_assert(SIGNONS == 4 && ca_connected == 2 && ca_disconnected == 1 && svc_nop == 1,
                "demo state constants");
-
-typedef struct {
-	double time, mtime, realtime;
-	float speed, start_time;
-	int frame, last_frame, start_frame, signon, playback, timedemo;
-} demo_clock_t;
-
-extern demo_clock_t Demo_Clock(double, double);
-
-typedef struct {
-	int action, result;
-	unsigned int word;
-	int angle, count;
-} demo_message_t;
-
-enum {
-	PK_POLL, PK_READ, PK_NET, PK_KEEPALIVE, PK_LENGTH, PK_ANGLE, PK_BODY,
-	PK_WRITE, PK_END, PK_EOF, PK_TOO_BIG, PK_DONE
-};
+_Static_assert(key_game == 0 && K_LEFTARROW == 130 && K_RIGHTARROW == 131 &&
+               K_CTRL == 133 && K_SHIFT == 134 && svc_disconnect == 2, "demo inputs");
 
 typedef struct {
 	int action, local, result, argc, track, timed, backward, portals;
@@ -52,7 +35,7 @@ typedef struct {
 
 enum {
 	D_STOP, D_RECORD, D_PLAY, D_TIMED, D_STOP_PLAYBACK, D_SEEK, D_REWIND,
-	D_STOP_RECORDING, D_DISCONNECT_PACKET, D_RECORD_ARGS, D_RECORD_PATH,
+	D_STOP_RECORDING, D_RECORD_ARGS, D_RECORD_PATH,
 	D_MAP, D_CREATE, D_PLAY_ARGS, D_DISCONNECT, D_OPEN, D_BAD_TRACK,
 	D_LABEL, D_LONG_PATH, D_START_HOOK, D_GAME, D_STARTED_TIMED, D_STOPPING, D_MENU, D_LEAVE_GAME,
 	D_END_HOOK, D_FINISH, D_REPORT, D_SEEK_ARGS, D_SHOW_TIME, D_RESTORE, D_READ, D_PARSE,
@@ -60,9 +43,9 @@ enum {
 };
 
 extern int Demo_Command(demo_command_t *, double *, double *, double);
-extern int Demo_Advance(demo_clock_t *, double, float, int, int, int);
-extern int Demo_Message(demo_message_t *, demo_clock_t *, sizebuf_t *, vec3_t *, int);
-extern void Demo_Write(const sizebuf_t *, const float *);
+extern int Demo_Advance(double *, double *, double *);
+extern int Demo_Receive(int, double, vec3_t *, int);
+const float *const Demo_ViewAngles = cl.viewangles;
 const double *const Demo_MTime = cl.mtime;
 
 /* The state image is private to this target and this level, never on disk.
@@ -99,39 +82,18 @@ void DemoSnapshot(demostate_t *save, const byte **cur)
 	}
 }
 
-static int DemoReceive(int action)
+static int DemoReceive(int read)
 {
-	demo_message_t m = {0};
-	demo_clock_t clock = Demo_Clock(cl.time, cl.mtime[0]);
-	m.action = action;
-	for (;;) {
-		switch (Demo_Message(&m, &clock, &net_message, cl.mviewangles, MAX_MSGLEN)) {
-		case PK_NET:
-			m.result = NET_GetMessage(cls.netcon);
-			break;
-		case PK_KEEPALIVE:
-			Con_Printf("<-- server to client keepalive\n");
-			break;
-		case PK_WRITE:
-			Demo_Write(&net_message, cl.viewangles);
-			break;
-		case PK_EOF:
-			Con_DPrintf("CL_GetDemoMessage: EOF reached after %d messages\n", m.count);
-			/* fall through */
-		case PK_END:
-			CL_StopPlayback();
-			return 0;
-		case PK_TOO_BIG:
-			Sys_Error("Demo message > MAX_MSGLEN");
-		case PK_DONE:
-			return m.result;
-		default:
-			Sys_Error("Invalid demo packet action");
-		}
-	}
+	int result = Demo_Receive(read, cl.time, cl.mviewangles, MAX_MSGLEN);
+	if (result == -3)
+		Sys_Error("Demo message > MAX_MSGLEN");
+	if (result != -2)
+		return result;
+	CL_StopPlayback();
+	return 0;
 }
 
-int CL_GetMessage(void) { return DemoReceive(PK_POLL); }
+int CL_GetMessage(void) { return DemoReceive(0); }
 
 static void DemoRun(int action, double target)
 {
@@ -151,11 +113,6 @@ static void DemoRun(int action, double target)
 		switch (Demo_Command(&cmd, &cl.time, &cl.oldtime, cl.mtime[0])) {
 		case D_STOP_RECORDING:
 			CL_Stop_f();
-			break;
-		case D_DISCONNECT_PACKET:
-			SZ_Clear(&net_message);
-			MSG_WriteByte(&net_message, svc_disconnect);
-			Demo_Write(&net_message, cl.viewangles);
 			break;
 		case D_RECORD_ARGS:
 		case D_PLAY_ARGS:
@@ -250,7 +207,7 @@ static void DemoRun(int action, double target)
 			break;
 		}
 		case D_READ:
-			cmd.result = DemoReceive(PK_READ);
+			cmd.result = DemoReceive(1);
 			break;
 		case D_PARSE:
 			CL_ParseServerMessage();
@@ -281,19 +238,9 @@ static void DemoRun(int action, double target)
 
 void CL_AdvanceTime(void)
 {
-	demo_clock_t clock = Demo_Clock(cl.time, cl.mtime[0]);
-	int direction = 0, slow = 0, rewind;
-	cl.oldtime = cl.time;
-	if (cls.demoplayback && Key_GetDest() == key_game) {
-		direction = Key_IsDown(K_RIGHTARROW) - Key_IsDown(K_LEFTARROW);
-		slow = Key_IsDown(K_SHIFT) || Key_IsDown(K_CTRL);
-	}
-	rewind = Demo_Advance(&clock, host_frametime, cls.basedemospeed, cls.demopaused, direction, slow);
-	cls.demospeed = clock.speed;
-	if (rewind)
-		DemoRun(D_REWIND, clock.time);
-	else
-		cl.time = clock.time;
+	double target;
+	if (Demo_Advance(&cl.time, &cl.oldtime, &target))
+		DemoRun(D_REWIND, target);
 }
 
 void CL_StopPlayback(void) { DemoRun(D_STOP_PLAYBACK, 0); }

@@ -37,11 +37,17 @@ extern "C" {
     fn fprintf(file: *mut c_void, fmt: *const c_char, ...) -> c_int;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     static Demo_MTime: *const f64;
+    static Demo_ViewAngles: *const [f32; 3];
+    static mut net_message: SizeBufC;
+    static mut host_frametime: f64;
+    fn Key_GetDest() -> c_int;
+    fn Key_IsDown(key: c_int) -> c_int;
+    fn NET_GetMessage(socket: *mut c_void) -> c_int;
+    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn DemoSnapshot(save: *mut Buffer, cursor: *mut *const u8);
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn Demo_Clock(time: f64, mtime: f64) -> Clock {
+unsafe fn clock(time: f64, mtime: f64) -> Clock {
     Clock {
         time, mtime, realtime, speed: cls.demospeed, start_time: cls.td_starttime,
         frame: host_framecount, last_frame: cls.td_lastframe, start_frame: cls.td_startframe,
@@ -53,8 +59,7 @@ pub unsafe extern "C" fn Demo_Clock(time: f64, mtime: f64) -> Clock {
 // -------------------------------------------------------------------------
 // Clocks and packet transport. No parser or protocol-specific state here.
 
-#[repr(C)]
-pub struct Clock {
+struct Clock {
     time: f64,
     mtime: f64,
     realtime: f64,
@@ -91,16 +96,14 @@ impl Clock {
 
 /// Always return the target time, but don't advance past the backstop on a
 /// rewind: the seek continuation will publish the actual time after restore.
-#[no_mangle]
-pub unsafe extern "C" fn Demo_Advance(
-    clock: *mut Clock,
+fn advance(
+    c: &mut Clock,
     delta: f64,
     base: f32,
     paused: c_int,
     direction: c_int,
     slow: c_int,
 ) -> c_int {
-    let c = &mut *clock;
     if c.playback == 0 {
         c.time += delta;
         return 0;
@@ -120,98 +123,73 @@ pub unsafe extern "C" fn Demo_Advance(
     (c.speed < 0.0 && c.signon == SIGNONS && c.timedemo == 0) as c_int
 }
 
-#[repr(i32)]
-#[derive(Clone, Copy)]
-pub enum Packet {
-    Poll, Read, Net, KeepAlive, Length, Angle, Body, Write, End, Eof, TooBig, Done,
+// Keep the rewind target separate: the client time is committed by the
+// seek continuation after it restores a keyframe.
+#[no_mangle]
+pub unsafe extern "C" fn Demo_Advance(time: *mut f64, oldtime: *mut f64, target: *mut f64) -> c_int {
+    let mut clock = clock(*time, *Demo_MTime);
+    *oldtime = *time;
+    let (direction, slow) = if cls.demoplayback != 0 && Key_GetDest() == 0 {
+        (Key_IsDown(131) - Key_IsDown(130), (Key_IsDown(134) != 0 || Key_IsDown(133) != 0) as c_int)
+    } else {
+        (0, 0)
+    };
+    let rewind = advance(&mut clock, host_frametime, cls.basedemospeed, cls.demopaused, direction, slow);
+    cls.demospeed = clock.speed;
+    if rewind != 0 { *target = clock.time; } else { *time = clock.time; }
+    rewind
 }
 
-#[repr(C)]
-pub struct Message {
-    action: Packet,
-    result: c_int,
-    word: u32,
-    angle: c_int,
-    count: c_int,
+// A short item only overwrites bytes actually read. Seed the first word
+// from the old view and carry the previous word through subsequent reads.
+unsafe fn read_angles(file: *mut crate::quakefs::FSHandleC, views: &mut [[f32; 3]; 2]) {
+    views[1] = views[0];
+    let mut word = views[0][0].to_bits().to_le();
+    for angle in &mut views[0] {
+        FS_fread((&raw mut word).cast(), 4, 1, file);
+        *angle = f32::from_bits(u32::from_le(word));
+    }
 }
 
 // The diagnostic count spans playbacks, as in CL_ReadDemoMessage.
 static mut MESSAGES: c_int = 0;
 
-impl Message {
-    fn next(&mut self, clock: &mut Clock, net: &mut SizeBufC, views: &mut [[f32; 3]; 2],
-            first: u8, recording: bool, limit: c_int) -> Packet {
-        use Packet::*;
-        match self.action {
-            Poll if clock.playback == 0 => Net,
-            Poll if !clock.due() => Done,
-            Poll | Read => Length,
-            Net if self.result != 1 && self.result != 2 => Done,
-            Net if net.cursize == 1 && first == SVC_NOP => KeepAlive,
-            KeepAlive => Net,
-            Net if recording => Write,
-            Net | Write => Done,
-            Length if self.result != 1 => Eof,
-            Length => {
-                views[1] = views[0];
-                // C used one word for all three angle reads. Keep the prior
-                // bytes on short reads; seed the otherwise indeterminate first
-                // word from the old view rather than reading uninitialized data.
-                self.word = views[0][0].to_bits().to_le();
-                Angle
-            }
-            Angle => {
-                views[0][self.angle as usize] = f32::from_bits(u32::from_le(self.word));
-                self.angle += 1;
-                if self.angle != 3 {
-                    return Angle;
-                }
-                net.cursize = c_int::from_le(net.cursize);
-                // Don't convert a negative signed length to a huge size_t.
-                if !(0..=limit).contains(&net.cursize) { TooBig } else { Body }
-            }
-            Body if self.result != 1 => End,
-            Body | End | Eof | TooBig | Done => Done,
-        }
-    }
-}
+// NET_GetMessage returns -1 through 2. The two lower values hand control
+// back to C before stopping playback or raising a packet error.
+const STOP_PLAYBACK: c_int = -2;
+const BAD_LENGTH: c_int = -3;
 
 #[no_mangle]
-pub unsafe extern "C" fn Demo_Message(
-    m: *mut Message, clock: *mut Clock, net: *mut SizeBufC, views: *mut [[f32; 3]; 2],
-    limit: c_int,
-) -> Packet {
-    let m = &mut *m;
-    let net = &mut *net;
-    let first = if matches!(m.action, Packet::Net) && matches!(m.result, 1 | 2) && net.cursize == 1 {
-        *net.data
-    } else {
-        0
-    };
-    let clock = &mut *clock;
-    let file = &raw mut cls.demofh;
-    loop {
-        m.action = m.next(clock, net, &mut *views, first, cls.demorecording != 0, limit);
-        match m.action {
-            Packet::Length => {
-                cls.td_lastframe = clock.last_frame;
-                cls.td_starttime = clock.start_time;
-                m.result = FS_fread((&raw mut net.cursize).cast(), 4, 1, file) as c_int;
+pub unsafe extern "C" fn Demo_Receive(read: c_int, time: f64, views: *mut [[f32; 3]; 2], limit: c_int) -> c_int {
+    if read == 0 && cls.demoplayback == 0 {
+        loop {
+            let result = NET_GetMessage(cls.netcon);
+            if result != 1 && result != 2 { return result; }
+            if net_message.cursize == 1 && *net_message.data == SVC_NOP {
+                CON_Printf(0, c"<-- server to client keepalive\n".as_ptr());
+                continue;
             }
-            Packet::Angle => {
-                FS_fread((&raw mut m.word).cast(), 4, 1, file);
-            }
-            Packet::Body => {
-                m.result = FS_fread(net.data.cast(), net.cursize as usize, 1, file) as c_int;
-                if m.result == 1 { MESSAGES = MESSAGES.wrapping_add(1); }
-            }
-            Packet::Eof => {
-                m.count = MESSAGES;
-                return m.action;
-            }
-            _ => return m.action,
+            if cls.demorecording != 0 { write_packet(); }
+            return result;
         }
     }
+    let mut clock = clock(time, *Demo_MTime);
+    if read == 0 && !clock.due() { return 0; }
+    cls.td_lastframe = clock.last_frame;
+    cls.td_starttime = clock.start_time;
+    let file = &raw mut cls.demofh;
+    if FS_fread((&raw mut net_message.cursize).cast(), 4, 1, file) != 1 {
+        CON_Printf(2, c"CL_GetDemoMessage: EOF reached after %d messages\n".as_ptr(), MESSAGES);
+        return STOP_PLAYBACK;
+    }
+    read_angles(file, &mut *views);
+    net_message.cursize = c_int::from_le(net_message.cursize);
+    if !(0..=limit).contains(&net_message.cursize) { return BAD_LENGTH; }
+    if FS_fread(net_message.data.cast(), net_message.cursize as usize, 1, file) != 1 {
+        return STOP_PLAYBACK;
+    }
+    MESSAGES = MESSAGES.wrapping_add(1);
+    1
 }
 
 unsafe fn write_header(out: *mut u8, len: c_int, angles: *const [f32; 3]) {
@@ -222,10 +200,10 @@ unsafe fn write_header(out: *mut u8, len: c_int, angles: *const [f32; 3]) {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn Demo_Write(net: *const SizeBufC, angles: *const [f32; 3]) {
+unsafe fn write_packet() {
+    let net = &raw const net_message;
     let mut header = MaybeUninit::<[u8; 16]>::uninit();
-    write_header(header.as_mut_ptr().cast(), (*net).cursize, angles);
+    write_header(header.as_mut_ptr().cast(), (*net).cursize, Demo_ViewAngles);
     fwrite(header.as_ptr().cast(), 16, 1, cls.demofile);
     fwrite((*net).data.cast(), (*net).cursize as usize, 1, cls.demofile);
     fflush(cls.demofile);
@@ -475,7 +453,7 @@ struct State {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Action {
     Stop, Record, Play, Timed, StopPlayback, Seek, Rewind,
-    StopRecording, DisconnectPacket, RecordArgs, RecordPath,
+    StopRecording, RecordArgs, RecordPath,
     Map, Create, PlayArgs, Disconnect, Open, BadTrack,
     Label, LongPath, StartHook, Game, StartedTimed, Stopping, Menu, LeaveGame,
     EndHook, Finish, Report, SeekArgs, ShowTime, Restore, Read, Parse,
@@ -571,10 +549,10 @@ impl Command {
             Stop if s.recording == 0 => self.print(c"Not recording a demo.\n"),
             Stop => {
                 s.intro = 0;
-                DisconnectPacket
-            }
-            DisconnectPacket => {
                 unsafe {
+                    crate::sizebuf::SZ_Clear(&raw mut net_message);
+                    crate::msg_io::MSG_WriteByte(&raw mut net_message, 2); // svc_disconnect
+                    write_packet();
                     fclose(cls.demofile);
                     cls.demofile = ptr::null_mut();
                 }
@@ -719,7 +697,7 @@ pub unsafe extern "C" fn Demo_Command(
     cmd: *mut Command, time: *mut f64, oldtime: *mut f64, mtime: f64,
 ) -> Action {
     let mut s = State {
-        clock: Demo_Clock(*time, mtime), oldtime: *oldtime,
+        clock: clock(*time, mtime), oldtime: *oldtime,
         base: cls.basedemospeed, paused: cls.demopaused,
         recording: cls.demorecording, seeking: cls.demoseeking,
         mute: snd_mute_starts, connection: cls.state, intro: intro_playing,
