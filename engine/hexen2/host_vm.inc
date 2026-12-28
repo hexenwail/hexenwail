@@ -75,6 +75,10 @@ int Host_TryLoadModel (const char *name, qmodel_t **model)
 {
 	HOST_CALLBACK (*model = Mod_ForName (name, false));
 }
+int Host_TryRequiredModel (const char *name, qmodel_t **model)
+{
+	HOST_CALLBACK (*model = Mod_ForName (name, true));
+}
 int Host_TryText (void (*callback)(const char *), const char *text)
 {
 	HOST_CALLBACK (callback (text));
@@ -182,7 +186,6 @@ int Host_PacketError (int kind, const char *message)
 #include "cl_csqc_boundary.inc"
 #include "cl_builtin_boundary.inc"
 #include "cl_tent_boundary.inc"
-#include "cl_persistent_boundary.inc"
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on
@@ -204,6 +207,11 @@ HOST_VOID (CL_NextDemo, CL_TryNextDemo, (void), ())
 HOST_VOID (CL_Disconnect, CL_TryDisconnect, (void), ())
 HOST_VOID (CL_ClearState, CL_TryClearState, (void), ())
 HOST_VOID (CL_ParseServerMessage, CL_TryParseServerMessage, (void), ())
+HOST_VOID (CL_ParseEffect, CL_TryParseEffect, (void), ())
+HOST_VOID (CL_ParseHWEffect, CL_TryParseHWEffect, (int type), (type))
+HOST_VOID (CL_MultiHWEffect, CL_TryMultiHWEffect,
+	(const vec3_t origin, const vec3_t velocity, const int slots[3]), (origin, velocity, slots))
+HOST_VOID (CL_UpdateEffects, CL_TryUpdateEffects, (void), ())
 HOST_VOID (CL_NewTranslation, CL_TryNewTranslation, (int slot), (slot))
 HOST_VOID (CL_SignonReply, CL_TrySignonReply, (void), ())
 HOST_VOID (CL_SetupIntermission, CL_TrySetupIntermission, (int num), (num))
