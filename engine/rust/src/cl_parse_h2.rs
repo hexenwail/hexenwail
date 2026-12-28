@@ -1488,6 +1488,38 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
     extern "C" {
         fn Host_TryParseAction(packet: *mut Packet) -> i32;
         fn Sys_DoubleTime() -> f64;
+        fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
+        fn CL_SignonReply();
+        fn CL_LatchFixAngle();
+        fn Sbar_Changed();
+        fn SbarQ_Intermission();
+        fn V_ParseDamage();
+        fn CL_ParseTEnt();
+        fn CL_ParseEffect();
+        fn CL_EndEffect();
+        fn Fog_ParseServerMessage();
+        fn CL_DemoKeys_Clear();
+        fn D_ShowLoadingSize();
+        fn SB_InvChanged();
+        fn CL_StopPlayback();
+        fn CL_NextDemo();
+        fn SCR_BeginLoadingPlaque();
+        fn CL_ClearState();
+        fn CL_PrecacheTEntSounds();
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_ClearPrecache")]
+        fn S_ClearPrecache();
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_BeginPrecaching")]
+        fn S_BeginPrecaching();
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_EndPrecaching")]
+        fn S_EndPrecaching();
+    }
+    // The host catches non-local exits below Rust. Never run a later step
+    // (especially CL_ClearState or CL_NextDemo) after a cancelled callback.
+    macro_rules! invoke {
+        ($callback:ident) => {{
+            let status = Cmd_TryInvoke($callback);
+            if status != 0 { return status; }
+        }};
     }
     static mut SAVED_DATA: [u8; 32768] = [0; 32768];
     let mut saved = core::mem::MaybeUninit::<SizeBufC>::uninit();
@@ -1509,6 +1541,34 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             BadSlot | BadFinale | BadSell | BadSoundEntity | BadUpdateEntity | BadBaseline |
             BadEntity | BadModel | Truncated | Unsupported | BadRemoval | MissingModel |
             InvalidMessage | ReliableMessage | NotNop => return packet_error(&packet),
+            Signon => invoke!(CL_SignonReply),
+            Latch => invoke!(CL_LatchFixAngle),
+            ScoreStart => invoke!(Sbar_Changed),
+            Music => invoke!(CL_PlayMapMusic),
+            QuakeIntermission => invoke!(SbarQ_Intermission),
+            Damage => invoke!(V_ParseDamage),
+            Temp => invoke!(CL_ParseTEnt),
+            StartEffect => invoke!(CL_ParseEffect),
+            EndEffect => invoke!(CL_EndEffect),
+            Fog => invoke!(Fog_ParseServerMessage),
+            DemoBarrier => invoke!(CL_DemoKeys_Clear),
+            Progress => invoke!(D_ShowLoadingSize),
+            InventoryChanged => {
+                if packet.x != 0 { invoke!(Sbar_Changed); }
+                if packet.y != 0 { invoke!(SB_InvChanged); }
+            }
+            SkipDemo => {
+                invoke!(CL_StopPlayback);
+                invoke!(CL_NextDemo);
+            }
+            BeginSounds => {
+                invoke!(S_ClearPrecache);
+                invoke!(S_BeginPrecaching);
+            }
+            EndSounds => {
+                invoke!(S_EndPrecaching);
+                invoke!(CL_PrecacheTEntSounds);
+            }
             SaveMessage => {
                 saved.write((&raw const net_message).read());
                 ptr::copy_nonoverlapping(net_message.data, (&raw mut SAVED_DATA).cast(), net_message.cursize as usize);
@@ -1522,6 +1582,10 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             _ => {
                 let status = Host_TryParseAction(&mut packet);
                 if status != 0 { return status; }
+                if action == BeginInfo {
+                    if *F.playback != 0 { invoke!(SCR_BeginLoadingPlaque); }
+                    invoke!(CL_ClearState);
+                }
             }
         }
     }

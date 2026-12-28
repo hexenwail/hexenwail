@@ -173,6 +173,9 @@ jmp_buf parse_abort;
 #ifdef FROZEN_PARSER
 #define action_abort parse_abort
 #else
+void Replay_S_ClearPrecache(void) { S_ClearPrecache(); }
+void Replay_S_BeginPrecaching(void) { S_BeginPrecaching(); }
+void Replay_S_EndPrecaching(void) { S_EndPrecaching(); }
 static jmp_buf action_abort;
 extern void CL_ParseAction(void *);
 extern int CL_TryParseServerMessage(void);
@@ -180,6 +183,16 @@ int Host_TryParseAction(void *packet)
 {
 	switch (setjmp(action_abort)) {
 	case 0: CL_ParseAction(packet); return 0;
+	case 1: return 1;
+	case 2: return 2;
+	case 3: return 3;
+	default: abort();
+	}
+}
+int Cmd_TryInvoke(xcommand_t callback)
+{
+	switch (setjmp(action_abort)) {
+	case 0: callback(); return 0;
 	case 1: return 1;
 	case 2: return 2;
 	case 3: return 3;

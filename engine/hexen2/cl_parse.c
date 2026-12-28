@@ -30,9 +30,6 @@
 #include "gl_postprocess.h"
 #endif
 
-/* svc_fog handler, supplied by the active renderer: gl_fog.c on GL,
- * r_soft_web.c in the web software build. */
-void Fog_ParseServerMessage (void);
 /* gl_sky.c */
 void Sky_LoadSkyBox (const char *name);
 
@@ -151,7 +148,6 @@ void CL_ParseAction (void *opaque)
 		Con_Diagf (MAP, "Server protocol: %i%s\n", cl_protocol,
 			H2_JSProtocol19 (cl_protocol) ? " (jsHexen2)" : "");
 		break;
-	case HP_Signon: CL_SignonReply (); break;
 	case HP_Stat: SbarQ_StatChanged (p->x, p->y, cl.stats[p->x]); break;
 	case HP_Style: CL_SetLightstyle (&cl_lightstyle[p->x], p->s); break;
 	case HP_Pause:
@@ -165,19 +161,10 @@ void CL_ParseAction (void *opaque)
 		break;
 	case HP_Center: SCR_CenterPrint (p->s); break;
 	case HP_Stuff: Cbuf_AddText (p->s); break;
-	case HP_Latch: CL_LatchFixAngle (); break;
-	case HP_ScoreStart: Sbar_Changed (); break;
 	case HP_Translate: CL_NewTranslation (p->x); break;
-	case HP_Music: CL_PlayMapMusic (); break;
 	case HP_Intermission: CL_SetupIntermission (p->x); vid.recalc_refdef = true; break;
-	case HP_QuakeIntermission: SbarQ_Intermission (); break;
 	case HP_Finale: SbarQ_Finale (p->s); break;
 	case HP_MapsFinale: SbarQ_FinaleQuakeMaps (p->s); break;
-	case HP_Damage: V_ParseDamage (); break;
-	case HP_Temp: CL_ParseTEnt (); break;
-	case HP_StartEffect: CL_ParseEffect (); break;
-	case HP_EndEffect: CL_EndEffect (); break;
-	case HP_Fog: Fog_ParseServerMessage (); break;
 	case HP_Sky: Sky_LoadSkyBox (p->s); break;
 	case HP_ModName: Con_DPrintf ("Server gamedir: %s\n", cl.mod_name); break;
 	case HP_Plaque: SCR_SetPlaqueMessage (p->x >= 0 ? Host_GetString (p->x) : ""); break;
@@ -194,7 +181,6 @@ void CL_ParseAction (void *opaque)
 	case HP_Explosion: R_ColoredParticleExplosion (p->origin, p->x, p->y, p->z); break;
 	case HP_Rain: R_RainEffect (p->origin, p->a, p->x, p->y, 0, p->z, p->w); break;
 	case HP_Static: R_AddEfrags (&cl_static_entities[p->x]); break;
-	case HP_DemoBarrier: CL_DemoKeys_Clear (); break;
 	case HP_Skin:
 #ifdef GLQUAKE
 		R_TranslatePlayerSkin (p->num - 1);
@@ -203,15 +189,9 @@ void CL_ParseAction (void *opaque)
 	case HP_NewEntity: CL_Muzzle_NewEntity (p->num); break;
 	case HP_Removed: CL_Muzzle_Removed (p->num); break;
 	case HP_InventoryCount: INV_UpdateExItem (cl.ex_inventory, p->x, p->y, false); break;
-	case HP_InventoryChanged:
-		if (p->x) Sbar_Changed ();
-		if (p->y) SB_InvChanged ();
-		break;
 	case HP_BeginInfo:
 		if (!sv.active) Con_ResetReport (CON_REPORT_MAP);
 		Con_Tracef ("Server info: %d bytes, offset %d\n", net_message.cursize, msg_readcount);
-		if (cls.demoplayback) SCR_BeginLoadingPlaque ();
-		CL_ClearState ();
 		break;
 	case HP_Scores: cl.scores = Hunk_AllocName (cl.maxclients*sizeof(*cl.scores), "scores"); break;
 	case HP_TouchModel: Mod_TouchModel (p->s); break;
@@ -225,10 +205,6 @@ void CL_ParseAction (void *opaque)
 			p->models - 1, MAX_MODELS - 1, p->sounds - 1, p->x - 1);
 		break;
 	case HP_FileBase: COM_FileBase (p->s, cl.mapname, sizeof(cl.mapname)); break;
-	case HP_SkipDemo:
-		CL_StopPlayback ();
-		CL_NextDemo ();
-		break;
 	case HP_LoadWorld:
 		SCR_SetLoadingStatus ("Loading map %s", cl.mapname);
 		SCR_LoadingTick ();
@@ -249,14 +225,11 @@ void CL_ParseAction (void *opaque)
 		for (i = 0; i < cl.num_ex_items; i++)
 			q_strlcpy (cl.ex_items[i].icon, va("gfx/arti%02d.lmp", i), MAX_QPATH);
 		break;
-	case HP_BeginSounds: S_ClearPrecache (); S_BeginPrecaching (); break;
 	case HP_LoadSound:
 		SCR_SetLoadingStatus ("Precaching sounds %d/%d", p->index, p->sounds - 1);
 		SCR_LoadingTick ();
 		cl.sound_precache[p->index] = S_PrecacheSound (p->s);
 		break;
-	case HP_Progress: D_ShowLoadingSize (); break;
-	case HP_EndSounds: S_EndPrecaching (); CL_PrecacheTEntSounds (); break;
 	case HP_BuildWorld:
 		SCR_SetLoadingStatus ("Building world");
 		SCR_LoadingTick ();
