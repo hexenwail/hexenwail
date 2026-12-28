@@ -12,6 +12,8 @@
 
 use core::ffi::{c_char, c_int, c_void, CStr};
 
+#[cfg(all(not(test), feature = "engine_storage", feature = "sv_main_inv", not(feature = "h2ded_target")))]
+pub(crate) use stream::commands::named;
 #[cfg(all(not(test), feature = "sv_main_inv"))]
 #[path = "host_gip.rs"]
 pub(crate) mod gip;
@@ -614,14 +616,14 @@ mod stream {
     }
 
     #[cfg(all(not(test), feature = "sv_main_inv"))]
-    mod commands {
+    pub(crate) mod commands {
         use super::*;
         use crate::vm_callback::VmResult;
 
         crate::vm_export!(Host_Savegame_f, Host_TrySavegame, save());
         crate::vm_export!(Host_Loadgame_f, Host_TryLoadgame, load());
         crate::vm_export!(Host_DeleteSave_f, Host_TryDeleteSave, delete());
-        #[cfg(not(feature = "h2ded_target"))]
+        #[cfg(not(any(feature = "engine_storage", feature = "h2ded_target")))]
         crate::vm_export!(Host_SaveGameToName, Host_TrySaveGameToName,
             named(name: *const c_char, quiet: c_int) -> c_int);
 
@@ -629,7 +631,7 @@ mod stream {
         unsafe fn load() -> VmResult<()> { run_slot(Kind::Load, ptr::null(), 0).map(drop) }
         unsafe fn delete() -> VmResult<()> { run_slot(Kind::Delete, ptr::null(), 0).map(drop) }
         #[cfg(not(feature = "h2ded_target"))]
-        unsafe fn named(name: *const c_char, quiet: c_int) -> VmResult<c_int> {
+        pub(crate) unsafe fn named(name: *const c_char, quiet: c_int) -> VmResult<c_int> {
             run_slot(Kind::Named, name, quiet)
         }
     }
