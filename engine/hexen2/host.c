@@ -72,7 +72,6 @@ static double	oldrealtime;			// last frame run
 static double	config_flush_time;
 int		host_framecount;
 
-int		host_hunklevel;
 
 client_t	*host_client;			// current client
 
@@ -1358,15 +1357,14 @@ void Host_Init (void)
 	CFG_CloseConfig();
 
 #ifdef GLQUAKE
-/* analogous to host_hunklevel, this will mark OpenGL texture
+/* Like the level hunk mark, this marks the OpenGL texture
  * beyond which everything will need to be purged on new map */
 	gl_texlevel = numgltextures;
 	/* Above the watermark, like every late texture (gl_texteff.h).  #808 */
 	R_TextEff_Apply ();
 #endif
 
-	Hunk_AllocName (0, "-HOST_HUNKLEVEL-");
-	host_hunklevel = Hunk_LowMark ();
+	Host_MarkLevelMemory ();
 
 	host_initialized = true;
 	CON_Printf (_PRINT_SAFE | _PRINT_NONOTIFY, "\n");

@@ -95,6 +95,7 @@ int Host_TrySaveClients (void)
 	 type name args { type result; Host_Propagate (checked pass); return result; }
 
 HOST_VOID (Cbuf_Execute, Cbuf_TryExecute, (void), ())
+HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())
 HOST_VOID (Cmd_ExecuteString, Cmd_TryExecuteString, (const char *s, cmd_source_t src), (s, src))
 HOST_VOID (SV_SendReconnect, SV_TrySendReconnect, (void), ())
 HOST_VOID (SV_ReserveSignonSpace, SV_TryReserveSignonSpace, (int length), (length))
