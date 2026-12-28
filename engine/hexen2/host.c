@@ -32,6 +32,7 @@
 #include "cl_hw.h"
 #include "cl_csqc.h"
 #include "cl_entities.h"
+#include "cl_demo_boundary.inc"
 
 #include "cdaudio.h"
 #include <setjmp.h>

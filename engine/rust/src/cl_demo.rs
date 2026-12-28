@@ -5,8 +5,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // A demo wraps packets, not service commands: all H2 dialects go to the
-// ordinary parser, including during a silent seek. C supplies the renderer-
-// dependent snapshot layout. Disconnect, map and message parsing may
+// ordinary parser, including during a silent seek. Disconnect, map and message parsing may
 // re-enter the demo API or abort the host. Run them under checked calls;
 // never borrow a client field, command token or key across those calls.
 
@@ -528,7 +527,49 @@ struct Fields {
     last_received: *mut f32,
 }
 
+// Derive the live snapshot from the same storage used by the parser and
+// renderer. The isolated replay instead supplies the target C layout.
+#[cfg(feature = "engine_storage")]
+const Demo_Fields: Fields = unsafe {
+    use crate::cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, ClientState, RenderEntity, Score};
+    use crate::cl_parse_h2::{Frame, State};
+    use core::mem::{offset_of, size_of};
+    const PREFIX: usize = offset_of!(ClientState, frames);
+    const TAIL: usize = PREFIX + size_of::<[Frame; 3]>();
+    const fn region<T>(data: *mut T) -> Region {
+        Region { data: data.cast(), size: size_of::<T>() }
+    }
+    const unsafe fn delta(i: usize) -> DeltaFrame {
+        DeltaFrame {
+            count: &raw mut cl.frames[i].count,
+            states: (&raw mut cl.frames[i].states).cast(),
+        }
+    }
+    let base = (&raw mut cl).cast::<u8>();
+    Fields {
+        time: &raw mut cl.time,
+        oldtime: &raw mut cl.old_time,
+        mtime: (&raw const cl.msg_time).cast(),
+        angles: &raw const cl.view_angles,
+        views: &raw mut cl.demo_angles,
+        prefix: Region { data: base, size: PREFIX },
+        tail: Region { data: base.add(TAIL), size: size_of::<ClientState>() - TAIL },
+        styles: region(&raw mut cl_lightstyle),
+        lights: region(&raw mut cl_dlights),
+        frames: [delta(0), delta(1), delta(2)],
+        state_size: size_of::<State>(),
+        scores: (&raw const cl.scores).cast(),
+        maxclients: &raw const cl.max_clients,
+        score_size: size_of::<Score>(),
+        entities: (&raw mut cl_entities).cast(),
+        num_entities: &raw const cl.num_entities,
+        entity_size: size_of::<RenderEntity>(),
+        last_received: &raw mut cl.last_received,
+    }
+};
+
 extern "C" {
+    #[cfg(not(feature = "engine_storage"))]
     static Demo_Fields: Fields;
     #[cfg(not(feature = "engine_storage"))]
     fn CL_Disconnect();

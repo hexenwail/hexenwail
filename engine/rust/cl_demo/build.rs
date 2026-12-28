@@ -14,7 +14,7 @@ fn main() {
                           ("demo_web", ["-DWEBSOFT", "-DWEBQUAKE"])] {
         let mut ar = Command::new("ar");
         ar.arg("crs").arg(out.join(format!("lib{name}.a")));
-        for src in ["tests/session.c", "../cl_demo_target.c", "../../h2shared/common.c", "../../../common/qsnprint.c"] {
+        for src in ["tests/session.c", "../../h2shared/common.c", "../../../common/qsnprint.c"] {
             let obj = out.join(PathBuf::from(src).file_stem().unwrap()).with_extension("o");
             let status = Command::new(&cc)
                 .args(["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE", "-DCARGO_REPLAY",

@@ -32,7 +32,6 @@ if [[ ${1:-} == -- ]]; then
 else
     for dir in hexen2 h2shared; do ln -s "$PWD/../$dir" "$work/engine/$dir"; done
     ln -s "$PWD/../../common" "$work/common"
-    cp cl_demo_target.c "$work/engine/rust/"
     mkdir "$work/engine/rust/cl_demo"
     cp -R cl_demo/{Cargo.toml,build.rs,src,tests} "$work/engine/rust/cl_demo/"
     kill_cmd=(replay)

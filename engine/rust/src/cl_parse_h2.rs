@@ -140,9 +140,9 @@ struct Values {
 pub(crate) struct Base { flags: u8, values: Values }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct State { flags: u8, index: i16, values: Values }
+pub(crate) struct State { flags: u8, index: i16, values: Values }
 #[repr(C)]
-pub(crate) struct Frame { states: [State; STATES], count: i32 }
+pub(crate) struct Frame { pub states: [State; STATES], pub count: i32 }
 #[repr(C)]
 struct Item { id: i32, icon: Path }
 #[repr(C)]

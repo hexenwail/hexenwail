@@ -10,6 +10,7 @@
 
 extern cvar_t r_dlight_profiles;
 
+_Static_assert(sizeof(scoreboard_t) == 16432, "demo scoreboard ABI");
 /* Pair with cl_storage.rs: the embedded view model varies by renderer. */
 _Static_assert(offsetof(client_state_t, frames) == sizeof(entity_t) +
                (sizeof(void *) == 8 ? 117956 : _Alignof(double) == 8 ? 105608 : 105600) &&

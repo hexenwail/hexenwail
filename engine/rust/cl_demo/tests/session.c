@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
  * In-process engine surface for the two target layouts. The generator links
- * cl_demo.c; Cargo links cl_demo_target.c and the production Rust modules.
+ * cl_demo.c; Cargo links the production Rust modules and host boundary.
  * The same callbacks exercise real FILE/pack and inflated quakefs handles. */
 #include "quakedef.h"
 #include "cl_muzzle.h"
@@ -10,9 +10,38 @@
 #include <stdint.h>
 #include <time.h>
 #ifdef CARGO_REPLAY
+#include "cl_demo_boundary.inc"
+#include <stddef.h>
+typedef struct { int *count; entity_state2_t *states; } demo_frame_t;
+#define DEMO_FRAME(i) { &cl.frames[i].count, cl.frames[i].states }
+#define DEMO_TAIL (offsetof(client_state_t, frames) + sizeof(cl.frames))
+const struct {
+	double *time, *oldtime;
+	const double *mtime;
+	const vec3_t *angles;
+	vec3_t (*views)[2];
+	demo_region_t prefix, tail, styles, lights;
+	demo_frame_t frames[3];
+	size_t state_size;
+	scoreboard_t **scores;
+	int *maxclients;
+	size_t score_size;
+	entity_t *entities;
+	int *num_entities;
+	size_t entity_size;
+	float *last_received;
+} Demo_Fields = {
+	&cl.time, &cl.oldtime, cl.mtime, &cl.viewangles, &cl.mviewangles,
+	{ &cl, offsetof(client_state_t, frames) }, { (byte *)&cl + DEMO_TAIL, sizeof(cl) - DEMO_TAIL },
+	{ cl_lightstyle, sizeof(cl_lightstyle) }, { cl_dlights, sizeof(cl_dlights) },
+	{ DEMO_FRAME(0), DEMO_FRAME(1), DEMO_FRAME(2) }, sizeof(entity_state2_t),
+	&cl.scores, &cl.maxclients, sizeof(scoreboard_t), cl_entities, &cl.num_entities, sizeof(entity_t),
+	&cl.last_received_message
+};
+#undef DEMO_FRAME
+#undef DEMO_TAIL
 extern demo_outcome_t replay_advance(void);
 static void CL_AdvanceTime(void) { Demo_Finish(replay_advance()); }
-extern void CL_DemoSeek_f(void);
 #else
 void CL_AdvanceTime(void);
 void CL_InitDemo(void);
