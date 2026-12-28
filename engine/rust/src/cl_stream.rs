@@ -31,12 +31,11 @@ pub struct Stream {
 }
 
 type Pool = [Stream; 32];
-#[no_mangle]
-static mut cl_Streams: Pool = unsafe { zeroed() };
+static mut STREAMS: Pool = unsafe { zeroed() };
 
 #[no_mangle]
 pub unsafe extern "C" fn CL_ClearTEnts() {
-    ptr::write_bytes(&raw mut cl_Streams, 0, 1);
+    ptr::write_bytes(&raw mut STREAMS, 0, 1);
 }
 
 // The first empty slot ends the dense prefix. Keep looking past expired
@@ -64,7 +63,7 @@ pub unsafe extern "C" fn CL_ReserveEffectStream(effect: i32, tag: i32, now: f64)
     // Negative keys don't collide with network entities. Resolve the model
     // only after a slot exists, outside Rust: Mod_ForName can abort.
     let entity = -effect - 1;
-    let Some(slot) = reserve(&mut *(&raw mut cl_Streams), entity, tag, now) else {
+    let Some(slot) = reserve(&mut *(&raw mut STREAMS), entity, tag, now) else {
         return ptr::null_mut();
     };
     ptr::write_bytes(slot, 0, 1);
@@ -100,7 +99,7 @@ pub unsafe extern "C" fn CL_InstallStream(
     }
     let source = *source;
     let dest = *dest;
-    let Some(slot) = reserve(&mut *(&raw mut cl_Streams), entity, tag, now) else {
+    let Some(slot) = reserve(&mut *(&raw mut STREAMS), entity, tag, now) else {
         return -1;
     };
     let offset = if flags & ATTACHED != 0 {
@@ -190,6 +189,9 @@ impl Stream {
     }
 }
 
+#[cfg(all(feature = "engine_storage", feature = "cl_demo"))]
+pub(crate) use draw::REWIND;
+
 #[cfg(feature = "engine_storage")]
 mod draw {
     use super::*;
@@ -210,11 +212,19 @@ mod draw {
         fn R_SunStaffTrail(source: *mut Vec3, dest: *mut Vec3);
     }
 
-    #[no_mangle]
-    static mut StreamEntities: [RenderEntity; 128] = unsafe { zeroed() };
+    static mut STREAM_ENTITIES: [RenderEntity; 128] = unsafe { zeroed() };
     #[no_mangle]
     static mut StreamEntityCount: i32 = 0;
     static mut ORIENTATION: [Orientation; 32] = unsafe { zeroed() };
+    #[cfg(feature = "cl_demo")]
+    pub(crate) const REWIND: [crate::cl_demo::Region; 3] = {
+        use crate::cl_demo::region;
+        [
+            region(&raw mut STREAMS),
+            region(&raw mut STREAM_ENTITIES),
+            region(&raw mut StreamEntityCount),
+        ]
+    };
 
     // Neither renderer may observe an uninitialized entity. As in the C
     // renderer, exhaustion stops the whole pass, even between staff layers.
@@ -225,7 +235,7 @@ mod draw {
         angles: Vec3,
     ) -> Option<*mut RenderEntity> {
         let visible = (&mut *(&raw mut cl_visedicts)).get_mut(cl_numvisedicts as usize)?;
-        let e = (&mut *(&raw mut StreamEntities)).get_mut(StreamEntityCount as usize)?;
+        let e = (&mut *(&raw mut STREAM_ENTITIES)).get_mut(StreamEntityCount as usize)?;
         ptr::write_bytes(e, 0, 1);
         e.model = model;
         e.colormap = colormap;
@@ -332,7 +342,7 @@ mod draw {
     pub unsafe extern "C" fn CL_DrawStreams(map: *mut u8, aim: f32) {
         let now = cl.time;
         StreamEntityCount = 0;
-        for (i, s) in (&mut *(&raw mut cl_Streams)).iter_mut().enumerate() {
+        for (i, s) in (&mut *(&raw mut STREAMS)).iter_mut().enumerate() {
             if s.models[0].is_null() {
                 break;
             }
@@ -386,23 +396,23 @@ mod tests {
             assert_eq!(install(2, SUNSTAFF2, 0.0, &models), 1);
             // Refresh the second slot even though the first one expired.
             assert_eq!(install(2, SUNSTAFF2, 2.0, &models), 1);
-            assert_eq!(cl_Streams[1].end as f64, 3.0);
-            assert_eq!({ cl_Streams[1].offset }, [9.0, 1.0, -3.0]);
+            assert_eq!(STREAMS[1].end as f64, 3.0);
+            assert_eq!({ STREAMS[1].offset }, [9.0, 1.0, -3.0]);
             // 0/0 selects the fresh slot before reusing expired slot zero.
             assert_eq!(install(0, SUNSTAFF2, 2.0, &models), 1);
-            assert_eq!({ cl_Streams[2].models[0] }, model);
+            assert_eq!({ STREAMS[2].models[0] }, model);
             for ent in 3..33 {
                 assert_eq!(install(ent, SUNSTAFF2, 2.0, &models), 1);
             }
             assert_eq!(install(33, SUNSTAFF2, 3.0, &models), -1);
             assert!(CL_ReserveEffectStream(0, 0, 3.0).is_null());
             let effect = CL_ReserveEffectStream(0, 0, 3.01);
-            assert_eq!(effect, &raw mut cl_Streams[0]);
+            assert_eq!(effect, &raw mut STREAMS[0]);
             assert_eq!((*effect).entity, -1);
             assert_eq!((*effect).flags, 0);
             assert!((*effect).models[0].is_null());
             CL_ClearTEnts();
-            assert!(cl_Streams[1].models[0].is_null());
+            assert!(STREAMS[1].models[0].is_null());
         }
     }
 }
