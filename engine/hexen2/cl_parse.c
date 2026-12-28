@@ -158,7 +158,6 @@ void CL_ParseAction (void *opaque)
 		if (cl.paused) { CDAudio_Pause (); BGM_Pause (); VID_HandlePause (true); }
 		else { CDAudio_Resume (); BGM_Resume (); VID_HandlePause (false); }
 		break;
-	case HP_Print: Con_Printf ("%s", p->s); break;
 	case HP_Banner:
 		if (sv.active && svs.maxclients == 1 && !cls.demoplayback && NET_IsLocalConnection (cls.netcon))
 			Con_Diagf (MAP, "Server: Hexen II %.2f (gamecode CRC %u)\n", ENGINE_VERSION, pr_crc);
@@ -195,7 +194,6 @@ void CL_ParseAction (void *opaque)
 	case HP_Explosion: R_ColoredParticleExplosion (p->origin, p->x, p->y, p->z); break;
 	case HP_Rain: R_RainEffect (p->origin, p->a, p->x, p->y, 0, p->z, p->w); break;
 	case HP_Static: R_AddEfrags (&cl_static_entities[p->x]); break;
-	case HP_FullStatics: Con_Printf ("Too many static entities\n"); break;
 	case HP_DemoBarrier: CL_DemoKeys_Clear (); break;
 	case HP_Skin:
 #ifdef GLQUAKE
@@ -215,32 +213,19 @@ void CL_ParseAction (void *opaque)
 		if (cls.demoplayback) SCR_BeginLoadingPlaque ();
 		CL_ClearState ();
 		break;
-	case HP_WrongProtocol:
-		Con_Printf ("Server returned version %i, not %i, %i, %i or %i\n", cl_protocol,
-			PROTOCOL_RAVEN_112, PROTOCOL_UQE_113, PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1);
-		break;
-	case HP_BadClients: Con_Printf ("Bad maxclients (%d) from server\n", cl.maxclients); break;
 	case HP_Scores: cl.scores = Hunk_AllocName (cl.maxclients*sizeof(*cl.scores), "scores"); break;
-	case HP_Title:
-		Con_Printf ("\n");
-		Con_Printf ("%c%s\n", 2, cl.levelname);
-		memset (cl.model_precache, 0, sizeof(cl.model_precache));
-		break;
 	case HP_TouchModel: Mod_TouchModel (p->s); break;
 	case HP_WorldName:
 		Con_Diagf (MAP, "World model: %s\n", p->s);
 		memset (cl.sound_precache, 0, sizeof(cl.sound_precache));
 		break;
 	case HP_TouchSound: S_TouchSound (p->s); break;
-	case HP_TooMany: Con_Printf ("Server sent too many %s\n", p->s); break;
 	case HP_Report:
 		Con_Diagf (MAP, "Precache: %d/%d models, %d/%d sounds\n",
 			p->models - 1, MAX_MODELS - 1, p->sounds - 1, p->x - 1);
 		break;
 	case HP_FileBase: COM_FileBase (p->s, cl.mapname, sizeof(cl.mapname)); break;
-	case HP_NoWorld: Con_Printf ("ERROR: World model name is empty! Cannot load map.\n"); break;
 	case HP_SkipDemo:
-		Con_Printf ("Warning: Demo has corrupt model list, skipping to next demo\n");
 		CL_StopPlayback ();
 		CL_NextDemo ();
 		break;
