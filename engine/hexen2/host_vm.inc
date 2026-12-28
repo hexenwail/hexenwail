@@ -208,6 +208,7 @@ HOST_VOID (CL_Disconnect, CL_TryDisconnect, (void), ())
 HOST_VOID (CL_ClearState, CL_TryClearState, (void), ())
 HOST_VOID (CL_ParseServerMessage, CL_TryParseServerMessage, (void), ())
 HOST_VOID (CL_ParseEffect, CL_TryParseEffect, (void), ())
+HOST_VOID (CL_PrecacheTEntSounds, CL_TryPrecacheTEntSounds, (void), ())
 HOST_VOID (CL_ParseHWEffect, CL_TryParseHWEffect, (int type), (type))
 HOST_VOID (CL_MultiHWEffect, CL_TryMultiHWEffect,
 	(const vec3_t origin, const vec3_t velocity, const int slots[3]), (origin, velocity, slots))

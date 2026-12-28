@@ -20,6 +20,7 @@ const TAR: i32 = 4;
 const WIZ: i32 = 7;
 const KNIGHT: i32 = 8;
 
+#[cfg(feature = "engine_storage")]
 // Private Quake copies are cached first. The last two have no Hexen II
 // fallback. Rebuild all slots after every clear of the engine sound table.
 const NAMES: [&core::ffi::CStr; 7] = [
@@ -31,12 +32,38 @@ const NAMES: [&core::ffi::CStr; 7] = [
     c"wizard/hit.wav",
     c"hknight/hit.wav",
 ];
-#[no_mangle]
-pub static mut cl_tent_sounds: [Sound; 12] = [ptr::null_mut(); 12];
+static mut SOUNDS: [Sound; 12] = [ptr::null_mut(); 12];
 
-#[no_mangle]
-pub extern "C" fn CL_TEntSample(i: usize) -> Text {
-    NAMES[i % 7].as_ptr()
+#[cfg(feature = "engine_storage")]
+crate::vm_export!(CL_PrecacheTEntSounds, CL_TryPrecacheTEntSounds, precache());
+
+#[cfg(feature = "engine_storage")]
+unsafe fn precache() -> crate::vm_callback::VmResult<()> {
+    use crate::quakefs::{FS_FileExists, FS_QuakeMode};
+    extern "C" {
+        fn Host_TryPrecacheSound(name: Text, out: *mut Sound) -> i32;
+    }
+    let mounted = FS_QuakeMode() != 0;
+    for (i, name) in NAMES.iter().enumerate() {
+        SOUNDS[i] = ptr::null_mut();
+        if !mounted {
+            continue;
+        }
+        // Probe the real path, then cache under its private mixer key.
+        // Both prefixes are six bytes; the suffix includes its terminator.
+        let mut path = [0u8; 64];
+        let suffix = name.to_bytes_with_nul();
+        path[..6].copy_from_slice(b"sound/");
+        path[6..6 + suffix.len()].copy_from_slice(suffix);
+        if FS_FileExists(path.as_ptr().cast(), ptr::null_mut()) != 0 {
+            path[..6].copy_from_slice(b"quake:");
+            crate::vm_callback::status(Host_TryPrecacheSound(path.as_ptr().cast(), &raw mut SOUNDS[i]))?;
+        }
+    }
+    for (i, name) in NAMES[..5].iter().enumerate() {
+        crate::vm_callback::status(Host_TryPrecacheSound(name.as_ptr(), &raw mut SOUNDS[i + 7]))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn sound(
@@ -70,7 +97,7 @@ pub unsafe extern "C" fn CL_TEntSound(kind: i32, quake: i32) -> Sound {
     extern "C" {
         fn rand() -> i32;
     }
-    sound(&*(&raw const cl_tent_sounds), kind, quake != 0, || rand())
+    sound(&*(&raw const SOUNDS), kind, quake != 0, || rand())
 }
 
 #[repr(C)]
