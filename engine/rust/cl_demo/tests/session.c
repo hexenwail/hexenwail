@@ -9,6 +9,7 @@
 #include <setjmp.h>
 #include <stdint.h>
 #include <time.h>
+void CL_AdvanceTime(void);
 #ifndef CARGO_REPLAY
 client_static_t cls;
 #endif

@@ -16,12 +16,7 @@ _Static_assert(key_game == 0 && K_LEFTARROW == 130 && K_RIGHTARROW == 131 &&
 
 _Static_assert(CMD_LINE_SIZE == 1024 && src_command == 1, "demo commands");
 
-enum { D_RECORD, D_PLAY, D_TIMED, D_STOP_PLAYBACK, D_SEEK, D_ADVANCE, D_POLL, D_DRAIN };
-
-typedef struct {
-	int status, result;
-	size_t used, expected;
-} demo_outcome_t;
+enum { D_RECORD, D_PLAY, D_TIMED, D_STOP_PLAYBACK, D_SEEK, D_POLL, D_ADVANCE };
 extern demo_outcome_t Demo_Run(int entry);
 
 typedef struct { int *count; entity_state2_t *states; } demo_frame_t;
@@ -54,9 +49,8 @@ const struct {
 #undef DEMO_TAIL
 
 /* The caller can unwind a host frame or terminate only after Rust returns. */
-static int DemoRun(int entry)
+int Demo_Finish(demo_outcome_t out)
 {
-	demo_outcome_t out = Demo_Run(entry);
 	switch (out.status) {
 	case 0: return out.result;
 	case 1: Host_Propagate(1); return 0;
@@ -71,9 +65,11 @@ static int DemoRun(int entry)
 	}
 }
 
-int CL_GetMessage(void) { return DemoRun(D_POLL); }
-int CL_DrainMessages(void) { return DemoRun(D_DRAIN); }
+static int DemoRun(int entry) { return Demo_Finish(Demo_Run(entry)); }
+#ifdef CARGO_REPLAY
 void CL_AdvanceTime(void) { DemoRun(D_ADVANCE); }
+#endif
+int CL_GetMessage(void) { return DemoRun(D_POLL); }
 void CL_StopPlayback(void) { DemoRun(D_STOP_PLAYBACK); }
 void CL_Record_f(void) { DemoRun(D_RECORD); }
 void CL_PlayDemo_f(void) { DemoRun(D_PLAY); }

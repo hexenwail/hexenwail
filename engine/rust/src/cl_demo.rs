@@ -130,7 +130,7 @@ fn advance(
 
 // Keep the rewind target separate: the client time is committed by the
 // seek continuation after it restores a keyframe.
-unsafe fn advance_time() -> DemoResult<()> {
+pub(crate) unsafe fn advance_time() -> DemoResult<()> {
     let mut clock = clock(*Demo_Fields.time, *Demo_Fields.mtime);
     *Demo_Fields.oldtime = *Demo_Fields.time;
     let (direction, slow) = if cls.demoplayback != 0 && Key_GetDest() == 0 {
@@ -197,7 +197,7 @@ unsafe fn receive(force: bool) -> DemoResult<c_int> {
 
 // Drain before testing the provisional connection deadline. A signon may
 // already be waiting after a slow map load; a keepalive is not a signon.
-unsafe fn drain() -> DemoResult<c_int> {
+pub(crate) unsafe fn drain() -> DemoResult<c_int> {
     advance_time()?;
     loop {
         match receive(false)? {
@@ -547,7 +547,7 @@ extern "C" {
 }
 
 #[derive(Debug)]
-enum Failure {
+pub(crate) enum Failure {
     Cancelled,
     BadLength,
     NoMemory,
@@ -560,13 +560,15 @@ impl From<crate::vm_callback::Cancelled> for Failure {
     fn from(_: crate::vm_callback::Cancelled) -> Self { Self::Cancelled }
 }
 
-type DemoResult<T> = Result<T, Failure>;
+pub(crate) type DemoResult<T> = Result<T, Failure>;
 
 // Only these operations cross the ABI. All nested commands, including a
 // disconnect that stops another demo, run with their own stack-local state.
 #[repr(i32)]
 pub enum Entry {
-    Record, Play, Timed, StopPlayback, Seek, Advance, Poll, Drain,
+    Record, Play, Timed, StopPlayback, Seek, Poll,
+    #[cfg(not(feature = "engine_storage"))]
+    Advance,
 }
 
 #[repr(C)]
@@ -579,7 +581,11 @@ pub struct Outcome {
 
 #[no_mangle]
 pub unsafe extern "C" fn Demo_Run(entry: Entry) -> Outcome {
-    let (status, result, used, expected) = match run(entry) {
+    outcome(run(entry))
+}
+
+pub(crate) fn outcome(result: DemoResult<c_int>) -> Outcome {
+    let (status, result, used, expected) = match result {
         Ok(result) => (0, result, 0, 0),
         Err(Failure::Cancelled) => (1, 0, 0, 0),
         Err(Failure::BadLength) => (2, 0, 0, 0),
@@ -609,9 +615,9 @@ unsafe fn run(entry: Entry) -> DemoResult<c_int> {
                 seek(target, target < *Demo_Fields.time)?;
             }
         }
+        #[cfg(not(feature = "engine_storage"))]
         Advance => advance_time()?,
         Poll => return receive(false),
-        Drain => return drain(),
     }
     Ok(0)
 }
