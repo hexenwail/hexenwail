@@ -19,19 +19,3 @@
  * with this program; if not, write to the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
-
-static void Host_Kill_f (void)
-{
-	if (!Host_PlayerCommand())
-		return;
-
-	if (sv_player->v.health <= 0 && sv_player->v.deadflag != DEAD_NO)
-	{
-		SV_ClientPrintf (0, "Can't suicide -- already dead!\n");
-		return;
-	}
-
-	*sv_globals.time = sv.time;
-	*sv_globals.self = EDICT_TO_PROG(sv_player);
-	PR_ExecuteProgram (*sv_globals.ClientKill, "ClientKill");
-}
