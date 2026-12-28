@@ -414,10 +414,58 @@ def report(samples):
         print()
 
 
+def warm_report(samples):
+    """First ten complete warm runs, in chronological order, not the fastest ten."""
+    times = []
+    for s in samples:
+        r = s.run
+        if not s.master or not s.first or r['head_branch'] != 'master':
+            reason = 'not a master first attempt'
+        elif r['status'] != 'completed' or r['conclusion'] != 'success':
+            reason = r['conclusion'] or r['status']
+        elif s.problems or s.missing() or not s.modern:
+            reason = 'incomplete telemetry'
+        elif any(cmd.result == 'B' for key, cmd in s.commands.items() if key not in TOOLS):
+            reason = 'project build'
+        else:
+            seconds = (datetime.fromisoformat(r['updated_at']) -
+                       datetime.fromisoformat(r['created_at'])).total_seconds()
+            times.append(seconds)
+            reason = f'{seconds:g}s'
+        print(f'- {s.label}: {reason}')
+        if len(times) == 10:
+            p90 = sorted(times)[8]
+            print(f'\nMedian {median(times):g}s; nearest-rank p90 {p90:g}s; '
+                  f'{"PASS" if p90 < 180 else "MISS"} (target <180s).')
+            return
+    print(f'\n{len(times)}/10 warm runs; insufficient data.')
+
+
+def warm_window(first, last):
+    runs = []
+    page = 1
+    while True:
+        batch = get('actions/workflows/ci.yml/runs?branch=master&event=push'
+                    f'&per_page=100&page={page}')['workflow_runs']
+        runs.extend(r for r in batch if first <= r['id'] <= last)
+        if not batch or batch[-1]['id'] <= first:
+            break
+        page += 1
+    for run in reversed(runs):
+        if run['run_attempt'] > 1:
+            run = get(f"actions/runs/{run['id']}/attempts/1")
+        yield collect(run) if run['conclusion'] == 'success' else Sample(run)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', nargs='?', type=Path)
+    parser.add_argument('--warm-window', nargs=2, type=int, metavar=('FIRST_RUN_ID', 'LAST_RUN_ID'),
+                        help='audit ten warm master first attempts in an inclusive CI run range')
     args = parser.parse_args()
+    if args.warm_window:
+        warm_report(warm_window(*args.warm_window))
+        raise SystemExit
     try:
         with ThreadPoolExecutor(max_workers=4) as workers:
             report(list(workers.map(lambda pair: collect(*pair), recent(args.directory))))

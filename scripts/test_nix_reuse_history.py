@@ -32,6 +32,29 @@ def record(name, *rows, job='cross', status=0):
                            rows=rows, seconds=1, download=1024)).encode() + b'\n'
 
 
+class WarmWindow(unittest.TestCase):
+    def test_only_complete_warm_first_attempts_and_strict_p90(self):
+        runs = [sample(i) for i in range(15)]
+        for s, seconds in zip(runs, [1]*5 + [100]*5 + [120]*3 + [180, 400]):
+            s.run.update(head_branch='master', status='completed', conclusion='success',
+                         created_at='2026-01-01T00:00:00Z',
+                         updated_at=f'2026-01-01T00:{seconds//60:02}:{seconds%60:02}Z')
+            s.modern = True
+            s.commands = {key: history.Command(0, 1, [], 'C', key)
+                          for key in [*history.TARGETS, *history.TOOLS]}
+        runs[0].run['run_attempt'] = 2
+        runs[1].run['conclusion'] = 'cancelled'
+        runs[2].commands.clear()
+        runs[3].commands['cross/utils'].result = 'B'
+        runs[4].run['conclusion'] = 'failure'
+        with redirect_stdout(StringIO()) as out:
+            history.warm_report(runs[:-1])
+        self.assertIn('9/10 warm runs; insufficient data', out.getvalue())
+        with redirect_stdout(StringIO()) as out:
+            history.warm_report(runs)
+        self.assertIn('Median 110s; nearest-rank p90 180s; MISS', out.getvalue())
+
+
 class Artifacts(unittest.TestCase):
     def test_legacy_target_not_dependency_and_explicit_marker(self):
         s = sample()

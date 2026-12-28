@@ -152,6 +152,12 @@ least 25% **and** 25 MiB, or duplicate builds up at least 10 seconds.
 These are advisory; inspect the linked jobs and changed inputs before
 attributing misses to a cache problem.
 
+For elapsed time, pass `--warm-window FIRST_RUN_ID LAST_RUN_ID` to the same
+script. Choose an inclusive range with unchanged gates. It lists exclusions
+and takes the first ten successful master first attempts with complete Nix
+telemetry and no project target builds. The ninth shortest workflow must
+finish in under 180 seconds. This measures Nix warmth, not Flatpak hits.
+
 ## Code style
 
 There is no `.clang-format` or `.editorconfig`, and that is deliberate — this tree
