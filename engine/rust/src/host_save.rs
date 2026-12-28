@@ -230,14 +230,13 @@ impl Slot {
 #[repr(i32)]
 #[derive(Clone, Copy)]
 pub enum Phase {
-    Save, Load, Restore, Path, ShowPath, OpenRead, OpenWrite, CannotWrite,
+    Save, Load, Path, ShowPath, OpenRead, OpenWrite, CannotWrite,
     SaveFailed, Missing, BadVersion, Truncated, Overflow, Inactive, Header,
     SaveEffects, SavePages, WriteGlobals, BeginEdicts, Inspect, WriteEdict,
     Advance, Finish, Spawn, SpawnFailed, LoadEffects, LoadPages, ResetDropped,
     Token, BlockOverflow, BadBrace, Globals, ParseEdict, Restored, Extend,
     Link, Model, Correct, Close, Dropped, Warn, Clock, ServerFlags, Reenter,
-    Corrected, LoadClients, StartClients, Client, Execute, Inventory, Page,
-    Claim, NextClient, SaveClients, Done, Failed,
+    Corrected, Done, Failed,
 }
 
 #[repr(C)]
@@ -257,7 +256,6 @@ pub struct Gip {
     value: f32,
     skill: f32,
     time: f64,
-    old_time: f64,
     map: [c_char; 64],
 }
 
@@ -315,7 +313,7 @@ impl Gip {
             Inspect => { file.integer(self.index); WriteEdict }
             WriteEdict => self.advance(clients),
             Finish if self.answer != 0 => SaveFailed,
-            Finish | Corrected | SaveClients => Done,
+            Finish | Corrected => Done,
             OpenRead if self.answer == 0 => if self.mode == 2 { Missing } else { Failed },
             OpenRead => self.read_header(file),
             Spawn if self.answer == 0 => SpawnFailed,
@@ -340,22 +338,21 @@ impl Gip {
             Clock if self.mode == 0 || self.mode == 3 => ServerFlags,
             ServerFlags => Reenter,
             Clock | Reenter => self.finish(),
-            Restore => LoadClients,
-            LoadClients if self.answer != 0 => Failed,
-            LoadClients => {
-                self.value = if self.mode == 3 { 0.0 } else { (self.time - self.old_time) as f32 };
-                StartClients
-            }
-            StartClients | NextClient => if self.index < self.limit { Client } else { SaveClients },
-            Client if self.answer != 0 => Execute,
-            Execute if self.client != 0 => Inventory,
-            Execute if self.limit > 0 => { self.number = 0; Page }
-            Page if self.free != 0 || self.answer == self.index => Claim,
-            Page if self.number + 1 < self.limit => { self.number += 1; Page }
-            Client | Execute | Inventory | Claim | Page => { self.index += 1; NextClient }
             _ => Failed,
         }
     }
+}
+
+// Restart restores playtime from this very map, so no hub travel elapsed.
+pub(crate) fn reentry_delta(mode: i32, time: f64, old_time: f64) -> f32 {
+    if mode == 3 { 0.0 } else { (time - old_time) as f32 }
+}
+
+pub(crate) fn restore_page(index: i32, limit: i32, read: impl Fn(i32) -> (i32, i32)) -> Option<i32> {
+    (0..limit).find(|&slot| {
+        let (id, owner) = read(slot);
+        id == 0 || owner == index
+    })
 }
 
 // Opaque libc streams share scan whitespace, float rounding, EOF and pushback

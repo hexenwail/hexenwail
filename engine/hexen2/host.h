@@ -94,6 +94,7 @@ void Host_PreSpawn_f (void);
 void Host_Begin_f (void);
 void Host_Kick_f (void);
 void Host_Kill_f (void);
+void Host_Spawn_f (void);
 void Host_Name_f (void);
 void Host_Class_f (void);
 void Host_Color_f (void);
@@ -119,6 +120,7 @@ void Host_ClearMemory (void);
 void Host_RemoveGIPFiles (const char *path);
 void Host_DeleteSave (const char *savepath);
 int SaveGamestate (qboolean ClientsOnly);
+void Host_ReenterClients (int mode, double old_time, int listen);
 
 
 extern	int		current_skill;	// skill level for currently loaded level (in case

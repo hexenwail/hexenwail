@@ -79,7 +79,24 @@ void SV_SpawnQuakeStats(client_t *cl) { event('Q'); }
 void SV_UpdateEffects(sizebuf_t *msg) { event('E'); }
 void SV_WriteClientdataToMessage(client_t *cl, edict_t *e, sizebuf_t *msg) { event('W'); }
 void SV_ClientPrintf(unsigned flags, const char *fmt, ...) { event('!'); }
-int PR_TryExecuteProgram(int fn, const char *name) { return try_program(fn, name); }
+#ifdef SERVERONLY
+static ex_inventory_page_t pages[2];
+/* Observe the actual assignment before the next callback, not just an
+ * attempted page lookup. Keep the same inventory event in the trace. */
+static void check_page(int index)
+{
+	check(peers[index].ex_inventory == pages + index && pages[index].id == index + 1,
+	      "bad restored inventory for client %d", index);
+	event('I');
+}
+#endif
+int PR_TryExecuteProgram(int fn, const char *name)
+{
+#ifdef SERVERONLY
+	if (fn == reenter_fn && host_client == peers + 1) check_page(0);
+#endif
+	return try_program(fn, name);
+}
 extern void Host_ClientKill(float, float, double, int, float *, int *, int);
 void Host_Kill_f(void)
 {
@@ -118,14 +135,22 @@ static qboolean Host_AutoLoad(void) { return false; }
 int SaveGamestate(qboolean clients_only)
 {
 	check(clients_only, "expected clients-only save");
+#ifdef SERVERONLY
+	check_page(1);
+#endif
 	event('S');
 	return 0;
 }
+ex_inventory_page_t *SV_ClientInventoryPage(int n)
+{
 #ifdef SERVERONLY
-static ex_inventory_page_t pages[2];
-static void Host_RestoreInventoryPage(client_t *client, int n) { event('I'); }
+	abort(); /* dedicated restore uses the bounded page prefix */
 #else
-ex_inventory_page_t *SV_ClientInventoryPage(int n) { event('I'); return NULL; }
+	event('I');
+	return NULL;
+#endif
+}
+#ifndef SERVERONLY
 static dfunction_t functions[6];
 dfunction_t *pr_functions = functions;
 vec3_t r_origin, vpn;

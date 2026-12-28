@@ -79,6 +79,10 @@ int Host_TrySaveClients (void)
 {
 	HOST_CALLBACK (SaveGamestate (true));
 }
+int Host_TryUpdateEffects (sizebuf_t *msg)
+{
+	HOST_CALLBACK (SV_UpdateEffects (msg));
+}
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on
@@ -93,6 +97,8 @@ int Host_TrySaveClients (void)
 HOST_VOID (Cbuf_Execute, Cbuf_TryExecute, (void), ())
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())
 HOST_VOID (Host_ShutdownServer, Host_TryShutdownServer, (qboolean crash), (crash))
+HOST_VOID (Host_ReenterClients, Host_TryReenterClients,
+	(int mode, double old_time, int listen), (mode, old_time, listen))
 HOST_VOID (SV_DropClient, SV_TryDropClient, (qboolean crash), (crash))
 HOST_VOID (SV_SendClientMessages, SV_TrySendClientMessages, (void), ())
 HOST_VOID (Cmd_ExecuteString, Cmd_TryExecuteString, (const char *s, cmd_source_t src), (s, src))

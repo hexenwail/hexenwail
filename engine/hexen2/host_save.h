@@ -10,15 +10,24 @@
 #ifndef HX2_HOST_SAVE_H
 #define HX2_HOST_SAVE_H
 
-#ifdef SERVERONLY
-static void Host_RestoreInventoryPage (client_t *client, int n)
-{
-	client->ex_inventory = &sv.ex_inventory_pages[n];
-	if (!client->ex_inventory->id)
-		client->ex_inventory->id = ++sv.next_page_id;
-}
-#endif
 #include "host_restore.inc"
+
+enum gip_phase {
+	G_SAVE, G_LOAD, G_PATH, G_SHOW_PATH, G_OPEN_READ, G_OPEN_WRITE, G_CANNOT_WRITE,
+	G_SAVE_FAILED, G_MISSING, G_BAD_VERSION, G_TRUNCATED, G_OVERFLOW, G_INACTIVE, G_HEADER,
+	G_SAVE_EFFECTS, G_SAVE_PAGES, G_WRITE_GLOBALS, G_BEGIN_EDICTS, G_INSPECT, G_WRITE_EDICT,
+	G_ADVANCE, G_FINISH, G_SPAWN, G_SPAWN_FAILED, G_LOAD_EFFECTS, G_LOAD_PAGES, G_RESET_DROPPED,
+	G_TOKEN, G_BLOCK_OVERFLOW, G_BAD_BRACE, G_GLOBALS, G_PARSE_EDICT, G_RESTORED, G_EXTEND,
+	G_LINK, G_MODEL, G_CORRECT, G_CLOSE, G_DROPPED, G_WARN, G_CLOCK, G_SERVER_FLAGS, G_REENTER,
+	G_CORRECTED, G_DONE, G_FAILED
+};
+typedef struct {
+	int phase, mode, client, writing, answer, version, index, limit, number, free, model, corrected;
+	float value, skill;
+	double time;
+	char map[MAX_QPATH];
+} gip_t;
+int Host_GIPStep (gip_t *g, FILE *file, char *block, const char *name, const char *const *styles);
 
 COMPILE_TIME_ASSERT(save_format, SAVEGAME_VERSION == 5 && SAVEGAME_COMMENT_LENGTH == 39 &&
 		   NUM_SPAWN_PARMS == 16 && MAX_QPATH == 64 && MAX_LIGHTSTYLES == 256);

@@ -132,13 +132,13 @@ pub struct ServerGlobals {
     teamplay: *mut f32,
     pub cl_playerclass: *mut f32,
     pub serverflags: *mut f32,
-    total_secrets: *mut f32,
-    total_monsters: *mut f32,
-    found_secrets: *mut f32,
-    killed_monsters: *mut f32,
+    pub total_secrets: *mut f32,
+    pub total_monsters: *mut f32,
+    pub found_secrets: *mut f32,
+    pub killed_monsters: *mut f32,
     chunk_count: *mut f32,
     done_precache: *mut f32,
-    parm: *mut f32,
+    pub parm: *mut f32,
     forward: *mut [f32; 3],
     up: *mut [f32; 3],
     right: *mut [f32; 3],
@@ -166,9 +166,9 @@ pub struct ServerGlobals {
     player_prethink: *mut i32,
     player_postthink: *mut i32,
     pub client_kill: *mut i32,
-    client_connect: *mut i32,
-    put_client_in_server: *mut i32,
-    client_reenter: *mut i32,
+    pub client_connect: *mut i32,
+    pub put_client_in_server: *mut i32,
+    pub client_reenter: *mut i32,
     pub client_disconnect: *mut i32,
     class_change_weapon: *mut i32,
 }
@@ -227,4 +227,14 @@ extern "C" {
 
 pub unsafe fn is_js19(protocol: i32) -> bool {
     protocol == PROTOCOL_RAVEN_112 && svs.js_protocol19 != 0
+}
+
+#[cfg(feature = "sv_main_sound")]
+#[inline]
+pub(crate) unsafe fn write_angle(msg: *mut SizeBufC, angle: f32, js: bool) {
+    if js {
+        crate::msg_io::MSG_WriteFloat(msg, angle);
+    } else {
+        crate::msg_io::MSG_WriteAngle(msg, angle);
+    }
 }
