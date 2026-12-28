@@ -10,18 +10,9 @@
 // PAK and ZIP loaders, the FS_* file layer, the name-listing commands and the
 // gamedir switch.  Three properties of the C original shape the port.
 //
-// 1. The client half calls symbols no dedicated binary has.  Host_ClearMemory,
-//    CL_Disconnect, Draw_ReInit, TexMgr_NewGame, BGM_Stop, M_BuildBindList,
-//    VID_Lock, Cmd_StartupScript, Con_ShowList and the client_state_t `cls` are
-//    compiled into hexenwail and the web client and into nothing else, so a
-//    direct reference here would be an undefined symbol in h2ded and hwsv --
-//    one archive, one object, every extern must resolve everywhere (issue
-//    #233).  Every such site is a small contiguous statement group and goes
-//    through engine/rust/quakefs_target.c instead, which is C compiled per
-//    target and may name them freely.  See the hook list at the bottom of that
-//    file.  Cache_Flush/Cache_Alloc are deliberately NOT hooked: they are the
-//    zone port's symbols now, defined in every binary, and flushing an empty
-//    cache is a no-op, so the dedicated targets' compiled-out arms stay inert.
+// 1. Per-target archives distinguish client commands, integrated networking
+//    and the HexenWorld server at compile time. Client lifecycle callbacks
+//    and the hwsv serverinfo update still live in quakefs_target.c.
 //
 // 2. Six globals are exported and read by C outside this file:
 //    fs_gamedir_nopath, gameflags, fs_filesize, file_from_pak, oem and
@@ -1992,10 +1983,6 @@ unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
 use crate::zone::Cache_Flush;
 
 extern "C" {
-    /// quakefs_target.c -- the per-target predicates and hooks this module uses
-    /// instead of naming a symbol some binary does not have.
-    fn QuakeFS_TargetIsH2W() -> c_int;
-    fn QuakeFS_TargetIsH2WIntegrated() -> c_int;
     fn QuakeFS_TargetSetHwServerinfo(dir: *const c_char);
 
     /// engine/hexen2/host.h -- `qboolean host_initialized`.
@@ -2174,10 +2161,10 @@ pub unsafe extern "C" fn FS_Gamedir(dir: *const c_char) {
 
     // check for reserved gamedirs
     if q_strcasecmp(dir, c"hw".as_ptr()) == 0 {
-        if QuakeFS_TargetIsH2W() != 0 {
+        if crate::HWSV {
             // the hw server went back to pure hw: adjust our variables
             set_hw_dir();
-        } else if QuakeFS_TargetIsH2WIntegrated() != 0 {
+        } else if crate::H2W_INTEGRATED {
             // The HexenWorld client lives inside a plain Hexenwail launch whose
             // base searchpaths were built for data1; the server-directed
             // gamedir has to be mounted now or every model, sound and map it
@@ -2195,7 +2182,7 @@ pub unsafe extern "C" fn FS_Gamedir(dir: *const c_char) {
 
     if q_strcasecmp(dir, c"portals".as_ptr()) == 0 {
         // hw must stay above portals in the hierarchy; hypothetical for h2
-        if QuakeFS_TargetIsH2W() != 0 {
+        if crate::HWSV {
             set_hw_dir();
         }
         return;
@@ -2203,7 +2190,7 @@ pub unsafe extern "C" fn FS_Gamedir(dir: *const c_char) {
 
     if q_strcasecmp(dir, c"data1".as_ptr()) == 0 {
         // hypothetical: no hw mod is supposed to do this
-        if QuakeFS_TargetIsH2W() != 0 {
+        if crate::HWSV {
             set_hw_dir();
         }
         return;
@@ -3533,8 +3520,6 @@ extern "C" {
     fn rand() -> c_int;
     fn Sys_DoubleTime() -> f64;
     /// The other hooks this group needs.
-    fn QuakeFS_TargetHasClientCommands() -> c_int;
-    fn QuakeFS_TargetOldProtocolRequest() -> c_int;
     fn QuakeFS_TargetClientReset();
     fn QuakeFS_TargetClientClearState();
     fn QuakeFS_TargetClientReinit();
@@ -4424,7 +4409,7 @@ unsafe extern "C" fn Host_Game_f() {
 
     // FS_Init's -game gate, at runtime too: only the full game runs modified
     // content.  hwsv is exempt, as it is from the startup check.  #171.
-    if QuakeFS_TargetIsH2W() == 0
+    if !crate::HWSV
         && ndirs > 0
         && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) == 0
     {
@@ -5649,15 +5634,22 @@ unsafe fn fs_report_packs() {
 }
 
 /// `FS_Init` -- the whole search path, in the C's order, because that order is
+unsafe fn old_protocol_requested() -> bool {
+    // hwsv has no Hexen II protocol selector. Standalone filesystem
+    // replays supply the same global as the original C session.
+    #[cfg(feature = "sv_main_init")]
+    use crate::server_client_h2::{sv_protocol, PROTOCOL_RAVEN_111};
+    #[cfg(not(feature = "sv_main_init"))]
+    const PROTOCOL_RAVEN_111: c_int = 18;
+    #[cfg(not(feature = "sv_main_init"))]
+    extern "C" { static sv_protocol: c_int; }
+    !crate::HWSV && sv_protocol == PROTOCOL_RAVEN_111
+}
+
 /// what gives the paths their meaning: data1 and its paks, then the checks
 /// that decide whether this is a real installation at all, then the mission
 /// pack, then hw for HexenWorld, and only then any -game/-mod override.
 ///
-/// The H2MP branch of the mission-pack selection is dead in this tree
-/// (h2config.h undefines it), so only the H2W and plain forms are ported; the
-/// C's `#if !defined(H2W)` guards on `sv_protocol` and on the modified-games
-/// refusal are the shim's QuakeFS_TargetOldProtocolRequest and
-/// QuakeFS_TargetIsH2W, since `sv_protocol` does not exist in hwsv.
 #[no_mangle]
 pub unsafe extern "C" fn FS_Init() {
     let mut check_portals: c_int = 0;
@@ -5670,7 +5662,7 @@ pub unsafe extern "C" fn FS_Init() {
     Cmd_AddCommand(c"path".as_ptr(), Some(fs_path_f));
     // The five client-only ones, behind the predicate: a command that exists
     // in one target and not another is observable through Cmd_Exists.
-    if QuakeFS_TargetHasClientCommands() != 0 {
+    if client {
         Cmd_AddCommand(c"maplist".as_ptr(), Some(FS_Maplist_f));
         Cmd_AddCommand(c"randmap".as_ptr(), Some(FS_RandMap_f));
         Cmd_AddCommand(c"skies".as_ptr(), Some(FS_Skies_f));
@@ -5816,7 +5808,7 @@ pub unsafe extern "C" fn FS_Init() {
             Sys_Error(c"Choose one of -quakeplayer, -quakecross or -quakeprogs".as_ptr());
         }
     }
-    if maps != 0 && QuakeFS_TargetIsH2W() == 0 {
+    if maps != 0 && !crate::HWSV {
         if maps >= (*host_parms).argc - 1 {
             Sys_Error(c"-quakemaps requires a Quake PAK path".as_ptr());
         }
@@ -5851,11 +5843,8 @@ pub unsafe extern "C" fn FS_Init() {
         fs_quake_install(&set, mode, path);
     }
 
-    // C: `#if !(defined(H2W) && defined(SERVERONLY))`, i.e. everywhere but
-    // hwsv.  This used to read a QuakeFS_TargetIsServerOnly() that was h2ded:
-    // the inverse, so h2ded ran modified content on demo data and hwsv
-    // refused what C hwsv accepted.  QuakeFS_TargetIsH2W is hwsv alone.
-    if QuakeFS_TargetIsH2W() == 0
+    // Only hwsv permits modified content on demo data.
+    if !crate::HWSV
         && (gameflags & GAME_MODIFIED) != 0
         && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) == 0
     {
@@ -5870,7 +5859,7 @@ pub unsafe extern "C" fn FS_Init() {
     FS_BASE_NOMP_SEARCHPATHS = FS_SEARCHPATHS;
 
     // step 2: portals directory (mission pack)
-    if QuakeFS_TargetIsH2W() != 0 {
+    if crate::HWSV {
         // hwsv: portals only for a registered install, and -noportals wins
         if COM_CheckParm(c"-noportals".as_ptr()) == 0
             && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0
@@ -5906,7 +5895,7 @@ pub unsafe extern "C" fn FS_Init() {
     }
     // The old-protocol refusal is a non-H2W guard in the C, and the shim
     // answers it: hwsv has no sv_protocol to ask about.
-    if QuakeFS_TargetOldProtocolRequest() != 0 && check_portals != 0 {
+    if check_portals != 0 && old_protocol_requested() {
         Sys_Error(c"Old protocol request not compatible with the Mission Pack".as_ptr());
     }
 
@@ -5953,7 +5942,7 @@ pub unsafe extern "C" fn FS_Init() {
     }
 
     // step 3: hw directory (hexenworld)
-    if QuakeFS_TargetIsH2W() != 0 {
+    if crate::HWSV {
         fs_add_game_directory(c"hw".as_ptr(), 1);
         if (gameflags & GAME_HEXENWORLD) == 0 {
             Sys_Error(c"You must have the HexenWorld data installed".as_ptr());
@@ -5978,7 +5967,7 @@ pub unsafe extern "C" fn FS_Init() {
     // stages its maps and progs there.  -game/-mod still win, and the menu's
     // registered-only gate applies here too.
     if i == 0
-        && QuakeFS_TargetIsH2W() == 0
+        && !crate::HWSV
         && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER
         && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0
     {

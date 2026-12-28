@@ -688,9 +688,6 @@ size_t qerr_strlcpy (const char *caller, int linenum, char *dst,
 int Sys_FileType (const char *path) { (void)path; abort(); }
 void SV_Error (const char *error, ...) { (void)error; abort(); }
 cvar_t developer;
-int QuakeFS_TargetIsH2W (void) { abort(); }
-int QuakeFS_TargetIsH2WIntegrated (void) { abort(); }
-int QuakeFS_TargetHasClientCommands (void) { abort(); }
 void QuakeFS_TargetClientReset (void) { abort(); }
 void QuakeFS_TargetClientClearState (void) { abort(); }
 void QuakeFS_TargetClientReinit (void) { abort(); }
@@ -716,7 +713,6 @@ int Sys_ListDirectories (const char *path, char dirs[][64], int maxdirs)
 }
 void QuakeFS_TargetBeginDisc (const char *name) { (void)name; abort(); }
 void QuakeFS_TargetEndDisc (void) { abort(); }
-int QuakeFS_TargetOldProtocolRequest (void) { abort(); }
 const char *QuakeFS_TargetStartupScript (void) { abort(); }
 int QuakeFS_TargetGameArgs (char *choice, size_t size)
 {

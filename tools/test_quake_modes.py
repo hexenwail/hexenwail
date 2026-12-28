@@ -144,7 +144,7 @@ def source_checks(src):
         errs.append("quakefs.rs reads a -quake* switch outside FS_Init")
     # -quakeplayer plays in quake-player/, as the menu row does, unless
     # -game/-mod name a gamedir; only the registered game switches (#1232).
-    if not re.search(r"if i == 0\s*&& QuakeFS_TargetIsH2W\(\) == 0\s*"
+    if not re.search(r"if i == 0\s*&& !crate::HWSV\s*"
                      r"&& FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER\s*"
                      r"&& \(gameflags & \(GAME_REGISTERED \| GAME_REGISTERED_OLD\)\) != 0\s*\{\s*"
                      r"FS_Gamedir\(fs_quake_game_for_mode\(FS_QUAKE_PLAYER\)\.as_ptr\(\)\);", init):
@@ -517,8 +517,8 @@ MUTANTS = [
     ("-quakeplayer stays in data1 (#1232)", "rs",
      "FS_Gamedir(fs_quake_game_for_mode(FS_QUAKE_PLAYER).as_ptr());", ";", 1),
     ("-quakeplayer overrides -game (#1232)", "rs",
-     "    if i == 0\n        && QuakeFS_TargetIsH2W() == 0\n        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER",
-     "    if QuakeFS_TargetIsH2W() == 0\n        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER", 1),
+     "    if i == 0\n        && !crate::HWSV\n        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER",
+     "    if !crate::HWSV\n        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER", 1),
     ("-quakeplayer skips the registered gate (#1232)", "rs",
      "        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER\n        && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0\n",
      "        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER\n", 1),
