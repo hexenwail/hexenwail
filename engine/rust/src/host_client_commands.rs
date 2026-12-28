@@ -9,6 +9,7 @@ use crate::cl_demo::stop_playback;
 use crate::client_static::{cls, dedicated, MAX_DEMONAME, MAX_DEMOS};
 use crate::cmd::{Cbuf_InsertText, Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_AddCommand};
 use crate::cl_init::{cl_startmenu, cl_startdemos, cl_name, cl_color, cl_playerclass};
+use crate::cl_storage::cl;
 use crate::server_client_h2::{map::MAX_QPATH, sv, PRINT_DEVEL, PRINT_NORMAL};
 use crate::strlcpy::q_strlcpy;
 use crate::vm_callback::{invoke, status, VmResult};
@@ -60,7 +61,7 @@ unsafe fn signon_reply() -> VmResult<()> {
         }
         2 => {
             // The server appends stage 2 after the last signon buffer.
-            CON_Printf(PRINT_DEVEL, c"Signon received: %d static entities\n".as_ptr(), crate::cl_parse_h2::static_count());
+            CON_Printf(PRINT_DEVEL, c"Signon received: %d static entities\n".as_ptr(), cl.num_statics);
             command(va(c"name \"%s\"\n".as_ptr(), cl_name.string));
             command(va(c"playerclass %i\n".as_ptr(), cl_playerclass.integer));
             command(va(c"color %i %i\n".as_ptr(), cl_color.integer >> 4, cl_color.integer & 15));
@@ -89,9 +90,6 @@ crate::vm_export!(CL_Disconnect, CL_TryDisconnect, disconnect());
 // server can itself request client teardown while dropping players.
 pub(crate) unsafe fn disconnect() -> VmResult<()> {
     extern "C" {
-        static cl_shifts: *mut u8;
-        static cl_shift_bytes: usize;
-        static cl_intermission: *mut i32;
         static mut loading_stage: i32;
         fn Key_GetDest() -> i32;
         fn Key_EndChat();
@@ -106,7 +104,7 @@ pub(crate) unsafe fn disconnect() -> VmResult<()> {
         invoke(HWCL_Disconnect)?;
     }
     if Key_GetDest() == 2 { Key_EndChat(); }
-    cl_shifts.write_bytes(0, cl_shift_bytes);
+    cl.shifts = [[0; 4]; 5];
     R_ClearParticles();
     S_StopAllSounds(1);
     BGM_Stop();
@@ -130,7 +128,7 @@ pub(crate) unsafe fn disconnect() -> VmResult<()> {
     cls.demoplayback = 0;
     cls.timedemo = 0;
     cls.signon = 0;
-    *cl_intermission = 0;
+    cl.intermission = 0;
     Ok(())
 }
 

@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <setjmp.h>
 
+client_state_t cl;
 cvar_t oem;
 double realtime;
 static int loads;

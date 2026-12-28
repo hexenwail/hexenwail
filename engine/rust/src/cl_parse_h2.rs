@@ -142,11 +142,11 @@ pub(crate) struct Base { flags: u8, values: Values }
 #[derive(Clone, Copy, Default)]
 struct State { flags: u8, index: i16, values: Values }
 #[repr(C)]
-struct Frame { states: [State; STATES], count: i32 }
+pub(crate) struct Frame { states: [State; STATES], count: i32 }
 #[repr(C)]
 struct Item { id: i32, icon: Path }
 #[repr(C)]
-struct Page {
+pub(crate) struct Page {
     id: i32, client: i32, changed: i32, new: i32,
     item: [i32; 32], count: [i32; 32], order: [i32; 32], time: [f32; 32], next: *mut Page,
 }
@@ -275,8 +275,6 @@ macro_rules! field {
     ($ent:expr, $name:ident, $ty:ty) => { *($ent).add(F.$name).cast::<$ty>() };
 }
 pub(crate) const MAX_STATICS: i32 = 2048;
-#[cfg(feature = "engine_storage")]
-pub(crate) unsafe fn static_count() -> i32 { *F.num_statics }
 
 #[cfg(feature = "engine_storage")]
 #[path = "cl_fixture.rs"]

@@ -16,8 +16,13 @@ pub static mut r_lerplightstyles: CvarC = CvarC::new(c"r_lerplightstyles", c"1",
 #[no_mangle]
 pub static mut r_flatlightstyles: CvarC = CvarC::new(c"r_flatlightstyles", c"0", 0);
 
+#[cfg(feature = "engine_storage")]
+use crate::cl_storage::{cl, cl_lightstyle};
+
 extern "C" {
+    #[cfg(not(feature = "engine_storage"))]
     static r_lightstyle_time: *const f64;
+    #[cfg(not(feature = "engine_storage"))]
     static mut cl_lightstyle: [Style; 256];
     static mut d_lightstylevalue: [i32; 256];
     static r_dlightmark_layout: Layout;
@@ -76,8 +81,12 @@ fn animate(styles: &[Style; 256], values: &mut [i32; 256], time: f64, flat: i32,
 #[no_mangle]
 pub unsafe extern "C" fn R_AnimateLight() {
     // CL_SetLightstyleLevels and the network readers use the same bounded map.
+    #[cfg(feature = "engine_storage")]
+    let time = cl.time;
+    #[cfg(not(feature = "engine_storage"))]
+    let time = *r_lightstyle_time;
     animate(&*ptr::addr_of!(cl_lightstyle), &mut *ptr::addr_of_mut!(d_lightstylevalue),
-            *r_lightstyle_time, r_flatlightstyles.integer, r_lerplightstyles.integer != 0);
+            time, r_flatlightstyles.integer, r_lerplightstyles.integer != 0);
 }
 
 type Vec3 = [f32; 3];

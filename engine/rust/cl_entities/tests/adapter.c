@@ -6,6 +6,7 @@
 #include "cl_entities.h"
 #include "texteff.h"
 /* Standalone relink links neither engine storage nor the demo module. */
+client_state_t cl;
 client_static_t cls;
 efrag_t		cl_efrags[MAX_EFRAGS];
 entity_t	cl_entities[MAX_EDICTS];

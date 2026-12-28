@@ -734,11 +734,7 @@ pub(crate) unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
     core::ptr::write_bytes(&raw mut sv, 0, 1);
     #[cfg(not(feature = "h2ded_target"))]
     {
-        extern "C" {
-            static cl_state_bytes: *mut u8;
-            static cl_state_size: usize;
-        }
-        core::ptr::write_bytes(cl_state_bytes, 0, cl_state_size);
+        core::ptr::write_bytes(&raw mut crate::cl_storage::cl, 0, 1);
     }
     Ok(())
 }

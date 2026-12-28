@@ -7,8 +7,11 @@
 
 use crate::brush_types::Style;
 use crate::cl_entities::{Efrag, Light};
-use crate::cl_parse_h2::{Base, MAX_STATICS};
-use crate::server_client_h2::map::MAX_EDICTS;
+use crate::cl_parse_h2::{Base, Frame, Page, MAX_STATICS};
+use crate::edict_h2::EntVars;
+use crate::server_client_h2::{UserCommand, INVENTORY_PAGES};
+use crate::server_client_h2::map::{Effect, MAX_CLIENT_STATES, MAX_EDICTS, MAX_MODELS, MAX_SOUNDS};
+use core::ffi::c_char;
 use core::mem::{align_of, size_of, zeroed};
 
 type Vec3 = [f32; 3];
@@ -105,3 +108,111 @@ pub(crate) static mut cl_dlights: [Light; 128] = unsafe { zeroed() };
 pub(crate) static mut cl_numvisedicts: i32 = 0;
 #[no_mangle]
 pub(crate) static mut cl_visedicts: [*mut RenderEntity; 16384] = [core::ptr::null_mut(); 16384];
+
+// client_state_t is reset on signon; client_static_t survives it. Keep the
+// reference frames embedded so the parser and demo snapshots share storage.
+#[repr(C)]
+pub(crate) struct ClientState {
+    move_messages: i32,
+    cmd: UserCommand,
+    stats: [i32; 32],
+    inventory_count: i32,
+    inventory_start: i32,
+    inventory_selected: i32,
+    inventory_order: [i32; 15],
+    items: i32,
+    pickup_time: [f32; 32],
+    face_anim_time: f32,
+    vars: EntVars,
+    pub shifts: [[i32; 4]; 5],
+    previous_shifts: [[i32; 4]; 5],
+    puzzles: [[c_char; 10]; 8],
+    demo_angles: [Vec3; 2],
+    view_angles: Vec3,
+    forced_angles: Vec3,
+    forced_time: f64,
+    msg_velocity: [Vec3; 2],
+    velocity: Vec3,
+    punch: Vec3,
+    punch_time: f64,
+    ideal_roll: f32,
+    roll_velocity: f32,
+    ideal_pitch: f32,
+    pitch_velocity: f32,
+    no_drift: i32,
+    drift_move: f32,
+    last_stop: f64,
+    view_height: f32,
+    crouch: f32,
+    paused: i32,
+    on_ground: i32,
+    in_water: i32,
+    pub intermission: i32,
+    completed_time: i32,
+    message_index: i32,
+    intermission_flags: i32,
+    intermission_pic: *const c_char,
+    lasting_time: i32,
+    intermission_next: i32,
+    quake_finale: i32,
+    msg_time: [f64; 2],
+    pub time: f64,
+    old_time: f64,
+    lerp_fraction: f64,
+    pending: UserCommand,
+    analog: UserCommand,
+    zoom: f32,
+    zoom_direction: f32,
+    last_received: f32,
+    models: [*mut u8; MAX_MODELS],
+    sounds: [*mut u8; MAX_SOUNDS],
+    inventory: [Page; INVENTORY_PAGES as usize],
+    extra_items: *mut u8,
+    extra_count: i32,
+    next_page: i32,
+    num_efrags: i32,
+    wheel_pitch: f32,
+    map_name: [c_char; 40],
+    level_name: [c_char; 40],
+    view_entity: i32,
+    max_clients: i32,
+    game_type: i32,
+    world: *mut u8,
+    free_efrags: *mut Efrag,
+    num_entities: i32,
+    pub num_statics: i32,
+    view_model: RenderEntity,
+    effects: [Effect; 256],
+    active_effects: [u32; 8],
+    cd_track: i32,
+    loop_track: i32,
+    midi: [c_char; 128],
+    mod_name: [c_char; 128],
+    current_frame: u8,
+    last_frame: u8,
+    reference_frame: u8,
+    current_sequence: u8,
+    last_sequence: u8,
+    need_build: u8,
+    scores: *mut u8,
+    light_level: i32,
+    frames: [Frame; 3],
+    removals: [i16; MAX_CLIENT_STATES],
+    num_removals: i16,
+    objectives: [u32; 2],
+}
+
+const _: () = {
+    let prefix = match (size_of::<usize>(), align_of::<f64>()) {
+        (8, _) => 117956,
+        (4, 8) => 105608,
+        (4, 4) => 105600,
+        _ => panic!("unsupported client ABI"),
+    };
+    assert!(core::mem::offset_of!(ClientState, frames) == prefix + size_of::<RenderEntity>());
+    assert!(size_of::<Frame>() == 655364);
+    assert!(size_of::<Effect>() == 340);
+};
+
+#[no_mangle]
+pub(crate) static mut cl: ClientState = unsafe { zeroed() };

@@ -10,10 +10,11 @@
 
 extern cvar_t r_dlight_profiles;
 
-client_state_t	cl;
-/* The host clears this opaque, renderer-specific record after a level. */
-byte *const cl_state_bytes = (byte *)&cl;
-const size_t cl_state_size = sizeof(cl);
+/* Pair with cl_storage.rs: the embedded view model varies by renderer. */
+_Static_assert(offsetof(client_state_t, frames) == sizeof(entity_t) +
+               (sizeof(void *) == 8 ? 117956 : _Alignof(double) == 8 ? 105608 : 105600) &&
+               sizeof(client_frames2_t) == 655364 && sizeof(struct EffectT) == 340 &&
+               MAX_CLIENT_STATES == 8192, "client level storage ABI");
 #include "cl_input_fields.inc"
 _Static_assert(MAX_EDICTS == 32000 && MAX_EFRAGS == 32768 && MAX_VISEDICTS == 16384,
                "cl_storage pool capacities");
@@ -24,7 +25,6 @@ _Static_assert(sizeof(entity_t) == (sizeof(void *) == 8 ? 400 : _Alignof(double)
 _Static_assert(sizeof(entity_t) == (sizeof(void *) == 8 ? 360 : _Alignof(double) == 8 ? 336 : 324),
                "cl_storage software entity stride");
 #endif
-const double *const r_lightstyle_time = &cl.time;	/* client clock for R_AnimateLight */
 
 typedef struct {
 	size_t stride, model, force, baseline, msgtime, msg_origins, origin, msg_angles, angles;
@@ -213,9 +213,6 @@ const struct {
 };
 
 _Static_assert(key_message == 2 && clc_disconnect == 2, "disconnect constants");
-byte *const cl_shifts = (byte *)cl.cshifts;
-const size_t cl_shift_bytes = sizeof(cl.cshifts);
-int *const cl_intermission = &cl.intermission;
 
 const struct {
 	const cl_entity_layout_t *layout;
