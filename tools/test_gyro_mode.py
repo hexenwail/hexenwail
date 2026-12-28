@@ -50,7 +50,7 @@ import sys
 import tempfile
 
 from input_harness import compile_input
-FILES = ["engine/hexen2/host.c", "engine/h2shared/cmd.c",
+FILES = ["engine/rust/src/host_boot.rs", "engine/h2shared/cmd.c",
          "gamecode/res/h2/hexen.rc", "gamecode/res/portals/hexen.rc",
          "engine/rust/src/quakefs.rs", "engine/rust/quakefs_target.c",
          "engine/h2shared/quakefs.c"]
@@ -214,7 +214,7 @@ int main (int argc, char **argv)
 {
 	int i = atoi (argv[1]);
 	(void)argc;
-	/* IN_Init, while host.c holds config.cfg open */
+	/* IN_Init, while host_boot.rs holds config.cfg open */
 	config_text = sc[i].config;
 	shared_text = sc[i].shared;
 	CFG_OpenConfig ("config.cfg");
@@ -271,14 +271,14 @@ MIG_WANT = [
 
 
 def check_order(texts, errors):
-    host = texts["engine/hexen2/host.c"]
+    host = texts["engine/rust/src/host_boot.rs"]
     try:
-        order = [host.index('CFG_OpenConfig ("config.cfg");'), host.index("IN_Init();"),
-                 host.index("CFG_CloseConfig();"), host.index("Cbuf_InsertText (Cmd_StartupScript ());")]
+        order = [host.index('CFG_OpenConfig(c"config.cfg".as_ptr());'), host.index("IN_Init();"),
+                 host.index("CFG_CloseConfig();"), host.index("Cbuf_InsertText(Cmd_StartupScript());")]
     except ValueError:
         order = []
     if not order or order != sorted(order):
-        errors.append("host.c must open config.cfg, IN_Init, close it, then run the startup script")
+        errors.append("host_boot.rs must open config.cfg, IN_Init, close it, then run the startup script")
     for rc in ("gamecode/res/h2/hexen.rc", "gamecode/res/portals/hexen.rc", "engine/h2shared/cmd.c"):
         t = texts[rc]
         a, b = t.find("exec config.cfg"), t.find("exec autoexec.cfg")

@@ -46,7 +46,7 @@ FILES = {
     "h": ROOT / "engine/h2shared/quakefs.h",
     "abi": ROOT / "engine/rust/tests/abi_layout.c",
     "gate": ROOT / "scripts/check-rust-quakefs.sh",
-    "host": ROOT / "engine/hexen2/host.c",
+    "host": ROOT / "engine/rust/src/host_boot.rs",
 }
 
 
@@ -296,7 +296,7 @@ def startup_checks(s):
         init = block(s["rs"], "pub unsafe extern \"C\" fn FS_Init()")
         start = block(s["rs"], "unsafe fn fs_startup_game(dir: *const c_char)")
         show = block(s["rs"], "pub unsafe extern \"C\" fn FS_PrintStartupNotice()")
-        hinit = block(s["host"], "void Host_Init (void)")
+        hinit = block(s["host"], "unsafe fn start_client(")
     except ValueError as e:
         return ["startup: " + str(e)]
     if "fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));" not in init:
@@ -336,8 +336,8 @@ def startup_checks(s):
     if "*notice = 0;" not in show or "CON_Printf(PRINT_NORMAL" not in show:
         errs.append("the startup notice is not printed once")
 
-    con = hinit.find("\t\tCon_Init ();")
-    call = hinit.find("\tFS_PrintStartupNotice ();")
+    con = hinit.find("Con_Init();")
+    call = hinit.find("crate::quakefs::FS_PrintStartupNotice();")
     if con < 0 or call < con:
         errs.append("the client prints the startup notice before its console exists")
     if "int QuakeFS_TargetHasConsole (void) { return 0; }" not in s["shim"]:
@@ -458,7 +458,7 @@ MUTANTS = [
      "    q_strlcpy((&raw mut fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr(), MAX_QPATH);\n", "", 1),
     ("the servers never print the notice", "rs",
      "    if QuakeFS_TargetHasConsole() == 0 {\n        FS_PrintStartupNotice();\n    }\n", "", 1),
-    ("the client never prints the notice", "host", "\tFS_PrintStartupNotice ();", "", 1),
+    ("the client never prints the notice", "host", "crate::quakefs::FS_PrintStartupNotice();", "", 1),
     ("the servers wait for a console", "shim",
      "int QuakeFS_TargetHasConsole (void) { return 0; }", "int QuakeFS_TargetHasConsole (void) { return 1; }", 1),
     ("the client prints before its console", "shim",
