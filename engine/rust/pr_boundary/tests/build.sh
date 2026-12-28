@@ -42,7 +42,7 @@ for target in listen h2ded hwsv; do
     cases=(resume entry inner callback effect-ok effect-bad effect-full sound-bad goal-ok goal-error)
     family=h2
     features=sv_main_sound,sv_effect_h2
-    adapters=(engine/rust/{world,sv_main,sv_effect_h2}_target.c)
+    adapters=(engine/rust/{world,sv_effect_h2}_target.c)
     case $target in
         listen) host=engine/hexen2/host.c
             flags=(-DGLQUAKE -Iengine/hexen2)
@@ -85,16 +85,16 @@ for target in listen h2ded hwsv; do
     "$work/entities"
 
     if [[ $target == listen ]]; then
-        sed -n '/^void Host_ShutdownServer *(/,/^}/p; /^void SV_DropClient *(/,/^}/p
-            /^#include "host_shutdown.inc"/p' \
-            "$host" > "$work/shutdown.inc"
         sed -n '/^#define[[:space:]]*PR_STRING_ALLOCSLOTS/,/^}/p
             /^const char \*VM_TryString (/,/^}/p
             /^const char \*PR_GetString (/,/^}/p; /^int PR_SetEngineString (/,/^}/p' \
             engine/h2shared/pr_edict.c > "$work/strings.inc"
         sed -n '/^static void PF_csqc_ftos (/,/^}/p; /^static void PF_csqc_print (/,/^}/p
             /^static void PF_Fixme (/,/^}/p' engine/h2shared/pr_csqc.c > "$work/builtins.inc"
-        cc "${cflags[@]}" "$src/recovery.c" common/qsnprint.c -lm -o "$work/recovery"
+        cargo build --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
+            --target-dir "$work/shutdown" --features sv_main_init,net_loop_h2
+        cc "${cflags[@]}" "$src/recovery.c" common/qsnprint.c \
+            "$work/shutdown/release/libengine_rs.a" -lm -o "$work/recovery"
         "$work/recovery"
     fi
 done

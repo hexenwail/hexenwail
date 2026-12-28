@@ -7,8 +7,7 @@ server_static_t svs;
 cvar_t sv_ce_scale, sv_ce_max_size;
 int sv_protocol;
 static struct action pending;
-static int sound_channel, sound_volume;
-static float sound_attenuation;
+static char sound_error[128];
 static char model_error[128];
 static byte payload[256];
 static qmodel_t world;
@@ -65,23 +64,22 @@ void SV_EntTraceStartSound(edict_t *e, int c, const char *s, int v, float a)
 }
 #endif
 
+extern int SV_TryStartSound(edict_t *, int, const char *, int, float);
+void Host_RecordError(const char *message)
+{
+	CHECK(!pending.tag);
+	snprintf(sound_error, sizeof(sound_error), "%s", message);
+	pending.tag = SOUND_ERROR;
+}
+
 static void start_sound(edict_t *ent, int channel, const char *sample, int volume, float attenuation)
 {
 	if (!protocol) {
 		reference_sound(ent, channel, sample, volume, attenuation);
 		return;
 	}
-#ifdef H2W
-	sv_sound_result_t status = SvMulticastHw_TryStartSound(ent, channel, sample, volume, attenuation);
-#else
-	sv_sound_result_t status = SvMain_TryStartSound(ent, channel, sample, volume, attenuation);
-#endif
-	if (status != SV_SOUND_OK) {
-		sound_channel = channel;
-		sound_volume = volume;
-		sound_attenuation = attenuation;
-		pending = (struct action){ SOUND_ERROR, status };
-	}
+	int failed = SV_TryStartSound(ent, channel, sample, volume, attenuation);
+	CHECK(!!failed == (pending.tag == SOUND_ERROR));
 }
 static void parse_effect(sizebuf_t *sb)
 {

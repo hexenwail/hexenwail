@@ -86,7 +86,7 @@ typedef struct {
  * lets this program link the archive's world_hull objects without a server. */
 #include "world_target.h"
 #include "phys_target.h"
-#include "sv_main_target.h"
+#include "sv_main/tests/sv_main_target.h"
 #include "sv_ents_hw_target.h"
 #include "sv_main_hw_target.h"
 const world_target_facts_t World_TargetFacts;
@@ -121,12 +121,6 @@ float Phys_MaxTic (void) { return 0; }
  * Host_Error macro, if a header ever brings one, from rewriting the stub */
 int sv_protocol, sv_protocol_userset;
 void (Host_Error) (const char *error, ...) { (void) error; abort (); }
-/* Physics calls the sv_main_target.c sound adapter. */
-void SV_StartSound (struct edict_s *entity, int channel, const char *sample, int volume, float attenuation)
-{
-	(void) entity; (void) channel; (void) sample; (void) volume; (void) attenuation;
-	abort ();
-}
 const int SvMain_ModelKind;
 /* Link-only storage: this HW layout probe never runs the H2 frame. */
 double sv[16], svs[4];
@@ -135,7 +129,6 @@ cvar_t sv_update_player, sv_update_monsters, sv_update_missiles, sv_update_misc,
 /* Slice D's connect/signon accessors (#469).  Slice C's SV_SendClientMessages
  * calls SV_SendSignonBuffer, so the archive object holding it is pulled in
  * and every accessor it names must resolve; none is ever called. */
-const double SvMain_EngineVersion;
 cvar_t coop, deathmatch;
 int sv_kingofhill;
 unsigned short pr_crc;
@@ -173,9 +166,7 @@ double host_frametime;
 char localmodels[2048][8];
 cvar_t hostname, skill, map_checks, max_temp_edicts, randomclass;
 cvar_t max_edicts;
-/* Slice F: sv_main_init.rs's facts, accessors and engine calls; none is
- * ever called. */
-const sv_main_init_facts_t SvMainInit_TargetFacts;
+/* Slice F: engine calls; none is ever called. */
 cvar_t sv_maxvelocity, sv_gravity, sv_friction, sv_edgefriction;
 cvar_t sv_stopspeed, sv_maxspeed, sv_accelerate, sv_altnoclip;
 cvar_t sv_idealpitchscale, sv_idealrollscale, sv_aim, sv_nostep;
@@ -465,12 +456,6 @@ RUST_ACCESSOR(PhysTargetFacts_offsetof_max_clients)
 /* Spawn loading pointers. */
 RUST_ACCESSOR(SvMainSpawnFacts_sizeof)
 RUST_ACCESSOR(SvMainSpawnFacts_offsetof_flush_textures)
-/* slice F: sv_main_init.rs's facts table, ints, then size_ts, then the
- * cvar pointers */
-RUST_ACCESSOR(SvMainInitFacts_sizeof)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_fs_userdir)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_server_size)
-RUST_ACCESSOR(SvMainInitFacts_offsetof_server_signon)
 /* slice G1: sv_ents_hw.rs's facts table, size_ts then ints */
 RUST_ACCESSOR(SvEntsHwFacts_sizeof)
 RUST_ACCESSOR(SvEntsHwFacts_offsetof_v_scale)
@@ -891,11 +876,6 @@ int main (void)
 
 	SIZE(sv_main_spawn_facts_t, SvMainSpawnFacts);
 	OFF(sv_main_spawn_facts_t, flush_textures, SvMainSpawnFacts, flush_textures);
-	/* slice F */
-	SIZE(sv_main_init_facts_t, SvMainInitFacts);
-	OFF(sv_main_init_facts_t, fs_userdir, SvMainInitFacts, fs_userdir);
-	OFF(sv_main_init_facts_t, server_size, SvMainInitFacts, server_size);
-	OFF(sv_main_init_facts_t, server_signon, SvMainInitFacts, server_signon);
 	/* slice G1 */
 	SIZE(sv_ents_hw_facts_t, SvEntsHwFacts);
 	OFF(sv_ents_hw_facts_t, v_scale, SvEntsHwFacts, v_scale);

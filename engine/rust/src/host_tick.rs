@@ -137,6 +137,18 @@ pub struct Schedule {
 }
 
 impl Schedule {
+    pub fn dedicated() -> Self {
+        Self {
+            plan: Plan { ticks: 0, step: 0.0 },
+            render: 0.0,
+            saved: 0.0,
+            remaining: 0.0,
+            dedicated: 1,
+            split: 0,
+            action: Action::Begin,
+        }
+    }
+
     fn substep(&mut self, frame: &mut f64) -> Action {
         if self.split != 0 {
             let left = f64::from(self.remaining);

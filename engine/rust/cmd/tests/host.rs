@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
 // Compile the production modules without the staticlib's panic handler.
+#[path = "../../src/fs_bases.rs"]
+pub mod fs_bases;
 #[path = "../../src/cmd.rs"]
 pub mod cmd;
 #[path = "../../src/cvar.rs"]

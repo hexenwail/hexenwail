@@ -28,7 +28,10 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
-    if env::var_os("CARGO_FEATURE_DEBUGLOG").is_some() {
+    if env::var_os("CARGO_FEATURE_DEBUGLOG").is_some()
+        || env::var_os("CARGO_FEATURE_SV_MAIN_INIT").is_some()
+        || env::var_os("CARGO_FEATURE_SV_MAIN_CONNECT").is_some()
+    {
         engine_versions(&Path::new(&manifest_dir).join("../hexen2/quakedef.h"));
     }
     // engine/rust is the manifest dir for the engine archive; the test-only
@@ -71,6 +74,19 @@ fn engine_versions(header: &Path) {
     let engine: f64 = define("ENGINE_VERSION").parse().expect("numeric ENGINE_VERSION");
     println!("cargo:rustc-env=HW_VERSION={version}");
     println!("cargo:rustc-env=ENGINE_VERSION={engine:4.2}");
+    if env::var_os("CARGO_FEATURE_SV_MAIN_CONNECT").is_some() {
+        let dir = env::var_os("OUT_DIR").expect("OUT_DIR");
+        fs::write(Path::new(&dir).join("engine_version.rs"), format!("{engine:?}"))
+            .expect("write ENGINE_VERSION");
+    }
+    if env::var_os("CARGO_FEATURE_SV_MAIN_INIT").is_some() {
+        let mut number = 0u32;
+        for key in ["HW_VERSION_MAJOR", "HW_VERSION_MINOR", "HW_VERSION_PATCH", "HW_VERSION_REV"] {
+            number = number * 100 + define(key).parse::<u32>().expect(key);
+        }
+        let dir = env::var_os("OUT_DIR").expect("OUT_DIR");
+        fs::write(Path::new(&dir).join("version_num.rs"), number.to_string()).expect("write HW_VERSION_NUM");
+    }
 }
 
 // Inky's artwork and the stock glyph hashes have one checked-in data

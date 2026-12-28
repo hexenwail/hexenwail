@@ -1,10 +1,4 @@
-/* sv_main_target.h -- the facts engine/rust/src/sv_main_*.rs read from
- * Hexen II headers, plus the error boundaries for server messages.
- *
- * Hexen II only: HexenWorld's server has its own sv_main.c, and no
- * sv_protocol.  CMake compiles this into the targets that link the
- * sv_main_sound feature, hexenwail and h2ded.
- *
+/* Replay-only model and loading layouts.
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
  */
@@ -14,10 +8,7 @@
 
 #include <stddef.h>
 
-#include "sv_sound_target.h"
-
 extern const int SvMain_ModelKind;
-extern const double SvMain_EngineVersion;
 
 /* NULL on success; consume the diagnostic before the next va() call. */
 const char *SvMain_TryCreateBaseline (void);
@@ -41,17 +32,5 @@ typedef struct sv_main_spawn_facts_s
 } sv_main_spawn_facts_t;
 
 extern const sv_main_spawn_facts_t	SvMainSpawn_TargetFacts;
-
-/* sv_main_init.rs (#469 slice F): SV_Init, SV_Protocol_f, Max_Edicts_f,
- * SV_Edicts and Sv_Edicts_f. */
-typedef struct sv_main_init_facts_s
-{
-	int	client_build;
-	/* quakedef.h's HW_VERSION_NUM; quakefs.h's FS_USERDIR */
-	int	hw_version_num, fs_userdir;
-	size_t server_size, server_static_size, client_size, server_datagram, server_signon;
-} sv_main_init_facts_t;
-
-extern const sv_main_init_facts_t	SvMainInit_TargetFacts;
 
 #endif	/* SV_MAIN_TARGET_H */

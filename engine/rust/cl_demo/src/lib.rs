@@ -14,6 +14,8 @@ pub mod msg_io;
 pub mod strlcpy;
 #[path = "../../src/strlcat.rs"]
 pub mod strlcat;
+#[path = "../../src/fs_bases.rs"]
+pub mod fs_bases;
 #[path = "../../src/quakefs.rs"]
 pub mod quakefs;
 #[path = "../../src/quakestore.rs"]

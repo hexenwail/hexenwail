@@ -126,18 +126,7 @@ const LOADFILE_CACHE: c_int = 3;
 const LOADFILE_STACK: c_int = 4;
 const LOADFILE_MALLOC: c_int = 5;
 
-/// The MakePath bases from common/filenames.h, as `FS_MakePath` takes them.
-/// The numbers are positional in that enum and must match it.  Prefixed here
-/// because the plain names are this file's own state (`fs_gamedir` and
-/// friends) rather than the bases a path can be made against.
-/// The values are quakefs.h:232-235, which orders them FS_BASEDIR,
-/// FS_USERBASE, FS_GAMEDIR, FS_USERDIR -- not the "basedir, gamedir,
-/// userdir, userbase" order the names suggest.  init_MakePath's switch is the
-/// authority and this follows it, not the mnemonic.
-const MAKEPATH_BASEDIR: c_int = 0;
-const MAKEPATH_USERBASE: c_int = 1;
-const MAKEPATH_GAMEDIR: c_int = 2;
-const MAKEPATH_USERDIR: c_int = 3;
+use crate::fs_bases::{MAKEPATH_BASEDIR, MAKEPATH_GAMEDIR, MAKEPATH_USERBASE, MAKEPATH_USERDIR};
 
 /// `MAX_FILES_IN_PACK` and `MAX_OSPATH` bounds the pack loader enforces.
 const MAX_PAK_SIZE: c_long = 0x7FFFFFFF;

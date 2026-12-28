@@ -128,6 +128,10 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" HWCL_ReadServerHeader "$wad"
         check_count "$file" HWCL_ReadServerPlayer "$wad"
         if [ "$file" = "$archive" ]; then
+            if [[ $target == h2ded ]]; then
+                check_count "$archive" Host_Init 1
+                check_count "$archive" Host_Shutdown 1
+            fi
             for sym in VM_PrintRecord VM_BroadcastPrint VM_WriteText VM_WriteLightStyle VM_WriteAmbient; do
                 check_count "$file" "$sym" 1
             done
@@ -168,7 +172,7 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" Host_PlanTicks "$h2"
             check_count "$file" Host_PhysInterval "$h2"
         fi
-        for sym in Host_NextTick Host_FilterTime; do
+        for sym in Host_Frame serverprofile host_framerate host_timescale Host_NextTick Host_FilterTime; do
             check_count "$file" "$sym" "$h2"
         done
         check_count "$file" net_landrivers "$h2"
@@ -238,17 +242,21 @@ for target in hexenwail h2ded hwsv; do
                    SV_StopSound SV_UpdateSoundPos; do
             check_count "$file" "$sym" 1
         done
-        check_count "$file" SvMulticastHw_TryStartSound "$((1 - h2))"
-        for sym in SvMain_TryStartSound SvMain_TryCreateBaseline; do
-            check_count "$file" "$sym" "$h2"
-        done
+        check_count "$file" SvMain_TryCreateBaseline "$h2"
     done
-    # Both hosts deliver direct sound errors from C after Rust returns.
-    check_count "$archive" SV_StartSound 0
     check_count "$binary" SV_StartSound 1
+    check_count "$binary" Host_ClearMemory "$h2"
+    check_count "$binary" Host_ShutdownServer "$h2"
+    check_count "$archive" Host_MarkLevelMemory "$h2"
     if [ "$variant" = client ]; then
+        check_count "$archive" SV_TryStartSound 1
+        check_count "$archive" Host_TryClearMemory 1
+        check_count "$archive" Host_TryShutdownServer 1
         check_count "$archive" SV_TryReserveSignonSpace 1
     else
+        check_count "$archive" SV_StartSound 1
+        check_count "$archive" Host_ClearMemory "$h2"
+        check_count "$archive" Host_ShutdownServer "$h2"
         check_count "$archive" SV_ReserveSignonSpace "$h2"
     fi
     check_count "$binary" SV_ReserveSignonSpace "$h2"
@@ -269,10 +277,16 @@ for target in hexenwail h2ded hwsv; do
     # other names.
     check_count "$archive" SV_InitOperatorCommands "$hwucmd"
     check_count "$binary" SV_InitOperatorCommands "$hwucmd"
-    for sym in SV_SendClientMessages SV_WriteClientdataToMessage; do
-        check_count "$archive" "$sym" 1
-        check_count "$binary" "$sym" 1
-    done
+    check_count "$archive" SV_WriteClientdataToMessage 1
+    check_count "$binary" SV_WriteClientdataToMessage 1
+    check_count "$binary" SV_SendClientMessages 1
+    if [ "$variant" = client ]; then
+        check_count "$archive" SV_TrySendClientMessages 1
+        check_count "$archive" SV_TryDropClient 1
+    else
+        check_count "$archive" SV_SendClientMessages 1
+        check_count "$archive" SV_DropClient 1
+    fi
     # the connect/signon port (#469 slice D): the archive carries these in the
     # Hexen II targets only.  hwsv's has none of them except SV_ModelIndex,
     # which is HexenWorld's own, sv_spawn_hw.rs's since #1136; every target
@@ -345,6 +359,10 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Init 1
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
+    check_count "$archive" Host_FindMaxClients "$h2"
+    check_count "$binary" Host_FindMaxClients "$h2"
+    check_count "$archive" Host_GetConsoleCommands "$h2"
+    check_count "$binary" Host_GetConsoleCommands "$h2"
     # slice G1: HexenWorld's sv_ents.c fat PVS and packed updates are hwsv's
     # archive's alone; Hexen II's fat PVS is private to sv_main_ents.rs.
     if [ "$target" = hwsv ]; then hwents=1; else hwents=0; fi
@@ -391,15 +409,12 @@ for target in hexenwail h2ded hwsv; do
         check_count "$binary" "$sym" "$hwents"
     done
     # Slice H4a likewise: the frame helpers, static in hwsv's sv_main.c
-    # before, and the four cvars.  SV_DropClient is the hwsv archive's alone,
-    # but every binary has one: Hexen II's host.c defines its own (another
-    # function, SV_DropClient (qboolean crash)).
+    # before, and the four cvars.
     for sym in SV_CheckTimeouts SV_GetConsoleCommands SV_CheckVars \
         timeout zombietime password spectator_password; do
         check_count "$archive" "$sym" "$hwents"
         check_count "$binary" "$sym" "$hwents"
     done
-    check_count "$archive" SV_DropClient "$hwents"
     check_count "$binary" SV_DropClient 1
     # Slice H4c likewise: the server frame, which hwsv's own C defined
     # before; its packet reader, static there, is private to the Rust.

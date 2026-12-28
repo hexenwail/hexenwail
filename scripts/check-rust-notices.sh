@@ -256,6 +256,9 @@ derived_map() {
 	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa.c
 	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa_funcs.h
 	engine/rust/src/host_tick.rs         engine/hexen2/host.c
+	engine/rust/src/host_frame.rs        engine/hexen2/host.c
+	engine/rust/src/host_frame.rs        engine/hexen2/server/host.c
+	engine/rust/src/host_dedicated.rs    engine/hexen2/server/host.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmove.h
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c
@@ -287,6 +290,7 @@ derived_map() {
 	engine/rust/src/pr_exec/random.rs     common/pr_comp.h
 	engine/rust/src/quakefs.rs             engine/h2shared/quakefs.c
 	engine/rust/src/fs_handle.rs           engine/h2shared/quakefs.c
+	engine/rust/src/fs_bases.rs            engine/h2shared/quakefs.h
 	engine/rust/src/quakestore.rs          engine/rust/quakestore/tests/original_steam.c
 	engine/rust/src/sizebuf.rs            engine/h2shared/sizebuf.c
 	engine/rust/src/sv_move.rs            engine/h2shared/sv_move.c
@@ -321,11 +325,17 @@ derived_map() {
 	engine/rust/src/sv_levelname.rs       engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_levelname.rs       engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_main_spawn.rs      engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_main_spawn.rs      engine/hexen2/host.c
+	engine/rust/src/sv_main_spawn.rs      engine/hexen2/server/host.c
+	engine/rust/src/host_shutdown.rs      engine/hexen2/host.c
+	engine/rust/src/host_shutdown.rs      engine/hexen2/server/host.c
 	engine/rust/src/sv_spawn_edicts.rs    engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_spawn_edicts.rs    engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_spawn_precache.rs  engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_spawn_precache.rs  engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_main_init.rs       engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_main_init.rs       engine/hexen2/host.c
+	engine/rust/src/sv_main_init.rs       engine/hexen2/server/host.c
 	engine/rust/src/sv_settings_h2.rs     engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_map_h2.rs            engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_map_h2.rs            engine/hexen2/server.h

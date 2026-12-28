@@ -19,9 +19,7 @@ FUNC_NORETURN void oracle_error(const char *, ...);
 #define main oracle_main
 #include "../../pr_exec/tests/oracle.c"
 #undef main
-#define SV_StartSound reference_sound
-#include "sv_sound_target.inc"
-#undef SV_StartSound
+#include "reference_sound.inc"
 #ifdef H2W
 /* Keep the name in __func__ without colliding with the live Rust export. */
 extern int SV_ModelIndex(const char *) __asm__("C_SV_ModelIndex");
@@ -255,7 +253,7 @@ int main(int argc, char **argv)
 		case RUN_ERROR: PR_RunError("NULL function");
 		case CALLBACK_ERROR: oracle_error("callback %d", a.value);
 		case EFFECT_ERROR: SvEffect_Finish(a.value); abort();
-		case SOUND_ERROR: SvSound_Finish(a.value, sound_channel, sound_volume, sound_attenuation); abort();
+		case SOUND_ERROR: oracle_error("%s", sound_error);
 		case MODEL_ERROR: oracle_error("%s", model_error);
 		default: abort();
 		}

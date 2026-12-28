@@ -115,14 +115,14 @@ extern "C" {
     pub static mut sv: Server;
     pub static mut svs: ServerStatic;
 }
-// progdefs.h: live VM pointers through the cross-level server flags.
+// progdefs.h: live Hexen II VM pointers.
 #[repr(C)]
 pub struct ServerGlobals {
-    self_entity: *mut i32,
+    pub self_entity: *mut i32,
     other: *mut i32,
     world: *mut i32,
     time: *mut f32,
-    frametime: *mut f32,
+    pub frametime: *mut f32,
     force_retouch: *mut f32,
     pub mapname: *mut i32,
     pub startspot: *mut i32,
@@ -132,6 +132,45 @@ pub struct ServerGlobals {
     teamplay: *mut f32,
     cl_playerclass: *mut f32,
     pub serverflags: *mut f32,
+    total_secrets: *mut f32,
+    total_monsters: *mut f32,
+    found_secrets: *mut f32,
+    killed_monsters: *mut f32,
+    chunk_count: *mut f32,
+    done_precache: *mut f32,
+    parm: *mut f32,
+    forward: *mut [f32; 3],
+    up: *mut [f32; 3],
+    right: *mut [f32; 3],
+    trace_allsolid: *mut f32,
+    trace_startsolid: *mut f32,
+    trace_fraction: *mut f32,
+    trace_endpos: *mut [f32; 3],
+    trace_plane_normal: *mut [f32; 3],
+    trace_plane_dist: *mut f32,
+    trace_ent: *mut i32,
+    trace_inopen: *mut f32,
+    trace_inwater: *mut f32,
+    msg_entity: *mut i32,
+    cycle_wrapped: *mut f32,
+    crouch_count: *mut f32,
+    modelindex_assassin: *mut f32,
+    modelindex_crusader: *mut f32,
+    modelindex_paladin: *mut f32,
+    modelindex_necromancer: *mut f32,
+    modelindex_sheep: *mut f32,
+    num_players: *mut f32,
+    exp_mult: *mut f32,
+    main: *mut i32,
+    start_frame: *mut i32,
+    player_prethink: *mut i32,
+    player_postthink: *mut i32,
+    client_kill: *mut i32,
+    client_connect: *mut i32,
+    put_client_in_server: *mut i32,
+    client_reenter: *mut i32,
+    pub client_disconnect: *mut i32,
+    class_change_weapon: *mut i32,
 }
 
 extern "C" {

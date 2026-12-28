@@ -9,7 +9,6 @@
  */
 #include "quakedef.h"
 #include "server.h"
-#include "sv_main_target.h"
 
 /* sv_maxdatagram lives in sv_main.c; the harness provides the definition. */
 extern cvar_t sv_maxdatagram;

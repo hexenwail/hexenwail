@@ -7,6 +7,8 @@
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2001 contributors of the Anvil of Thyrion project
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // SV_Init registers the server's cvars and its two verbs, fills localmodels
@@ -20,7 +22,7 @@
 // Hexen II only, like the other sv_main_* slices.  HexenWorld's server has its
 // own SV_Init (hexenworld/server/sv_main.c's, sv_main_hw.rs's since #469
 // slice I2) and none of the rest. Register each live console node directly;
-// the target facts supply only constants and layout checks.
+// only the live host supplies the server layout for the startup check.
 //
 // Max_Edicts_f, SV_Protocol_f and Sv_Edicts_f were static in the C and are
 // private here: the engine reaches them only through the pointers SV_Init
@@ -78,41 +80,82 @@ use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::cvar::CvarC;
 
-/// sv_main_target.h's `sv_main_init_facts_t`.
-#[repr(C)]
-pub struct SvMainInitFacts {
-    pub client_build: c_int,
-    pub hw_version_num: c_int,
-    pub fs_userdir: c_int,
-    pub server_size: usize,
-    pub server_static_size: usize,
-    pub client_size: usize,
-    pub server_datagram: usize,
-    pub server_signon: usize,
+use crate::fs_bases::MAKEPATH_USERDIR;
+
+/// Drain terminal input before the next tick. Both Hexen II platform
+/// readers strip line endings, including in a graphical binary run with
+/// -dedicated. Restore them so a burst of commands cannot become one.
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_GetConsoleCommands() {
+    use crate::cmd::Cbuf_AddText;
+    #[cfg(feature = "sys_unix")]
+    use crate::sys_unix::Sys_ConsoleInput;
+    #[cfg(not(feature = "sys_unix"))]
+    extern "C" { fn Sys_ConsoleInput() -> *const c_char; }
+    #[cfg(not(feature = "h2ded_target"))]
+    {
+        extern "C" { static mut isDedicated: c_int; }
+        if isDedicated == 0 {
+            return;
+        }
+    }
+    loop {
+        let line = Sys_ConsoleInput();
+        if line.is_null() {
+            return;
+        }
+        Cbuf_AddText(line);
+        Cbuf_AddText(c"\n".as_ptr());
+    }
 }
 
-// Layout accessors, for engine/rust/tests/abi_layout.c and the harness.
-macro_rules! accessor {
-    ($name:ident, $e:expr) => {
-        #[no_mangle]
-        pub extern "C" fn $name() -> usize {
-            $e
+// -dedicated and -listen take an optional count. A missing count, another
+// switch or a value below two all select the eight-player default.
+#[cfg(feature = "engine_storage")]
+unsafe fn multiplayer_clients(index: c_int) -> c_int {
+    if index != 0 && index < (*host_parms).argc - 1 {
+        let count = atoi(*(*host_parms).argv.add(index as usize + 1));
+        if count >= 2 {
+            return count;
+        }
+    }
+    8
+}
+
+/// Client slots are allocated below the level hunk mark and survive map changes.
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_FindMaxClients() {
+    use crate::server_client_h2::{svs, ServerClient, MAX_CLIENTS};
+    let dedicated = COM_CheckParm(c"-dedicated".as_ptr());
+    #[cfg(feature = "h2ded_target")]
+    let count = multiplayer_clients(dedicated);
+    #[cfg(not(feature = "h2ded_target"))]
+    let count = {
+        crate::client_static::cls.state = if dedicated != 0 { 0 } else { 1 }; // dedicated / disconnected
+        let listen = COM_CheckParm(c"-listen".as_ptr());
+        match (dedicated, listen) {
+            (0, 0) => 1,
+            (index, 0) | (0, index) => multiplayer_clients(index),
+            _ => Sys_Error(c"Only one of -dedicated or -listen can be specified".as_ptr()),
         }
     };
+    svs.maxclients = count.min(MAX_CLIENTS as c_int);
+    svs.maxclientslimit = svs.maxclients.max(4);
+    let bytes = svs.maxclientslimit as usize * core::mem::size_of::<ServerClient>();
+    svs.clients = crate::zone::Hunk_AllocName(bytes as c_int, c"clients".as_ptr()).cast();
+
+    #[cfg(feature = "h2ded_target")]
+    crate::cvar::Cvar_Set(c"deathmatch".as_ptr(), c"1".as_ptr());
+    #[cfg(not(feature = "h2ded_target"))]
+    crate::cvar::Cvar_SetQuick(
+        &raw mut settings::deathmatch,
+        if svs.maxclients > 1 { c"1" } else { c"0" }.as_ptr(),
+    );
 }
-accessor!(SvMainInitFacts_sizeof, core::mem::size_of::<SvMainInitFacts>());
-accessor!(
-    SvMainInitFacts_offsetof_fs_userdir,
-    core::mem::offset_of!(SvMainInitFacts, fs_userdir)
-);
-accessor!(
-    SvMainInitFacts_offsetof_server_size,
-    core::mem::offset_of!(SvMainInitFacts, server_size)
-);
-accessor!(
-    SvMainInitFacts_offsetof_server_signon,
-    core::mem::offset_of!(SvMainInitFacts, server_signon)
-);
+
+const HW_VERSION_NUM: c_int = include!(concat!(env!("OUT_DIR"), "/version_num.rs"));
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_inv.rs
 /// spell it so the crate's declarations of the same functions agree.
@@ -157,7 +200,6 @@ extern "C" {
 }
 
 extern "C" {
-    static SvMainInit_TargetFacts: SvMainInitFacts;
     static mut host_parms: *mut crate::net_loop_h2::QuakeParmsC;
     static mut sv_maxvelocity: CvarC;
     static mut sv_gravity: CvarC;
@@ -192,11 +234,6 @@ extern "C" {
     fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
     fn fclose(stream: *mut c_void) -> c_int;
 
-}
-
-#[inline(always)]
-unsafe fn facts() -> &'static SvMainInitFacts {
-    &*(&raw const SvMainInit_TargetFacts)
 }
 
 /// `Max_Edicts_f`: the max_edicts callback.  sv.edicts is sized at map load,
@@ -286,17 +323,17 @@ fn write_localmodel(dst: &mut map::LocalModel, mut n: usize) {
 /// and settle the protocol from -protocol or the default.
 #[no_mangle]
 pub unsafe extern "C" fn SV_Init() {
-    let f = facts();
     #[cfg(feature = "engine_storage")]
     {
         use crate::server_client_h2::{Server, ServerClient, ServerStatic};
         use core::mem::{offset_of, size_of};
-        if f.server_size != size_of::<Server>()
-            || f.server_static_size != size_of::<ServerStatic>()
-            || f.client_size != size_of::<ServerClient>()
-            || f.server_datagram != offset_of!(Server, map.datagram)
-            || f.server_signon != offset_of!(Server, map.signon)
-        {
+        extern "C" {
+            static SvMain_ServerLayout: [usize; 5];
+        }
+        if SvMain_ServerLayout != [
+            size_of::<Server>(), size_of::<ServerStatic>(), size_of::<ServerClient>(),
+            offset_of!(Server, map.datagram), offset_of!(Server, map.signon),
+        ] {
             Sys_Error(c"Hexen II server storage layout mismatch".as_ptr());
         }
     }
@@ -327,7 +364,7 @@ pub unsafe extern "C" fn SV_Init() {
     Cvar_RegisterVariable(&raw mut pr_checkextension);
     Cvar_RegisterVariable(&raw mut settings::hexenwail_version);
     // CVAR_ROM: Cvar_SetValueROM is the only way to stamp the real value.
-    Cvar_SetValueROM(c"hexenwail".as_ptr(), f.hw_version_num as f32);
+    Cvar_SetValueROM(c"hexenwail".as_ptr(), HW_VERSION_NUM as f32);
     Cvar_RegisterVariable(&raw mut sv_flypitch);
     Cvar_RegisterVariable(&raw mut sv_debugmovestep);
     Cvar_SetCallback(&raw mut sv_debugmovestep, Some(SV_DebugMoveStep_Changed));
@@ -372,7 +409,9 @@ pub unsafe extern "C" fn SV_Init() {
             PROTOCOL_HEXENWAIL_1,
         );
     }
-    if f.client_build != 0 {
+    // The standalone replay exercises h2ded; -dedicated on a graphical
+    // build still has the client's console.
+    if cfg!(all(feature = "engine_storage", not(feature = "h2ded_target"))) {
         CON_Printf(
             PRINT_DIAG_SYS,
             c"Server protocol: %i (%s)\n".as_ptr(),
@@ -400,9 +439,7 @@ unsafe fn function_name(func: c_int) -> c_int {
 /// of its think, touch and use functions.
 #[no_mangle]
 pub unsafe extern "C" fn SV_Edicts(name: *const c_char) {
-    let f = facts();
-
-    let fh = Sys_fopen(FS_MakePath(f.fs_userdir, core::ptr::null_mut(), name), c"w".as_ptr());
+    let fh = Sys_fopen(FS_MakePath(MAKEPATH_USERDIR, core::ptr::null_mut(), name), c"w".as_ptr());
     if fh.is_null() {
         CON_Printf(PRINT_NORMAL, c"Could not open %s\n".as_ptr(), name);
         return;

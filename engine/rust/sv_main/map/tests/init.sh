@@ -59,12 +59,9 @@ build() { # name cflags...
 	cc "${INCS[@]}" "${CDEFS[@]}" "${WARN[@]}" "${original[@]}" -O2 -g -DCOM_CheckParm=real_COM_CheckParm \
 		-c "$checkparm" -o "$OUT/$name/com_checkparm.o"
 	cc "${INCS[@]}" "${CDEFS[@]}" "${WARN[@]}" "${original[@]}" -O2 -g \
-		-ffunction-sections -fdata-sections -c "$rust_root/sv_main_target.c" -o "$OUT/$name/sv_main_target.o"
-	cc "${INCS[@]}" "${CDEFS[@]}" "${WARN[@]}" "${original[@]}" -O2 -g \
 		-c "$here/init_harness.c" -o "$OUT/$name/init_harness.o"
 	cc "$@" -o "$OUT/$name/init_harness" "$OUT/$name/init_harness.o" \
 		"${ref[@]}" "$OUT/$name/com_checkparm.o" \
-		"$OUT/$name/sv_main_target.o" \
 		"${libs[@]}" -lm -Wl,--gc-sections
 }
 

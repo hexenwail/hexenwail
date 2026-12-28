@@ -22,8 +22,7 @@
 // hands those buffers to each client one per reliable message.  The C
 // originals moved verbatim into engine/rust/sv_main/tests/sv_main_connect_h2.c.
 //
-// Hexen II only. Target constants come from sv_main_target.c; protocol numbers and
-// limits through sv_main_sound.rs's SV_MaxDatagram/SV_MaxReliableMessage.
+// Hexen II only. Protocol limits come from sv_main_sound.rs.
 //
 // C SEMANTICS KEPT
 //
@@ -97,7 +96,8 @@ const GAME_COOP: c_int = 0;
 const GAME_DEATHMATCH: c_int = 1;
 const ENTALPHA_DEFAULT: c_int = 0;
 
-use crate::sv_model_h2::{GlModel, Kind, SvMain_ModelKind};
+use crate::sv_model_h2::{GlModel, Kind, MODEL_KIND};
+const ENGINE_VERSION: f64 = include!(concat!(env!("OUT_DIR"), "/engine_version.rs"));
 
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
@@ -133,7 +133,6 @@ extern "C" {
 }
 
 extern "C" {
-    static SvMain_EngineVersion: c_double;
     fn va(format: *const c_char, ...) -> *mut c_char;
     static mut pr_crc: c_ushort;
     static mut net_activeconnections: c_int;
@@ -399,7 +398,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
     message[n] = 2;
     n += 1;
     n += write_str(&mut message[n..], b"\nVERSION ");
-    n += fmt_4_2f(&mut message[n..], SvMain_EngineVersion);
+    n += fmt_4_2f(&mut message[n..], ENGINE_VERSION);
     n += write_str(&mut message[n..], b" SERVER (");
     n += fmt_int(&mut message[n..], pr_crc as c_int);
     n += write_str(&mut message[n..], b" CRC)");
@@ -485,7 +484,7 @@ pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
             if s.is_null() {
                 break;
             }
-            if matches!(SvMain_ModelKind, Kind::Gl) {
+            if matches!(MODEL_KIND, Kind::Gl) {
                 let model = (*models.add(i as usize)).cast::<GlModel>();
                 if !model.is_null() && GlModel::flags(model) != 0 {
                     MSG_WriteString(msg, s);

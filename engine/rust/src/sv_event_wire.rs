@@ -8,7 +8,7 @@
 // The host owns admission, opcodes and delivery. Keep the individual writes
 // in wire order: overflow can reset a sizebuf partway through a vector.
 
-use core::ffi::c_int;
+use core::ffi::{c_char, c_int};
 
 use crate::c_cast::cvt_c;
 use crate::msg_io::{MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
@@ -37,6 +37,49 @@ pub(crate) fn validate_sound(
         return Err(SoundResult::BadChannel);
     }
     Ok(())
+}
+
+#[cfg(feature = "sv_main_sound")]
+use crate::sv_main_sound::SvMain_TryStartSound as encode_sound;
+#[cfg(feature = "sv_multicast_hw")]
+use crate::sv_multicast_hw::SvMulticastHw_TryStartSound as encode_sound;
+
+crate::vm_export!(SV_StartSound, SV_TryStartSound, start_sound(
+    entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32,
+));
+
+pub(crate) unsafe fn start_sound(
+    entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32,
+) -> crate::vm_callback::VmResult<()> {
+    // Preserve printf's float promotion. Dedicated servers terminate; only
+    // the listen host needs to retain the diagnostic until Rust returns.
+    macro_rules! fail {
+        ($format:expr, $value:expr) => {{
+            #[cfg(feature = "vm_callbacks")]
+            {
+                extern "C" {
+                    fn q_snprintf(dst: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
+                }
+                let mut text = [0 as c_char; 128];
+                q_snprintf(text.as_mut_ptr(), text.len(), $format.as_ptr(), $value);
+                crate::vm_callback::host_error(text.as_ptr())
+            }
+            #[cfg(not(feature = "vm_callbacks"))]
+            {
+                extern "C" {
+                    #[cfg_attr(feature = "sv_multicast_hw", link_name = "SV_Error")]
+                    fn Host_Error(format: *const c_char, ...) -> !;
+                }
+                Host_Error($format.as_ptr(), $value)
+            }
+        }};
+    }
+    match encode_sound(entity, channel, sample, volume, attenuation) {
+        SoundResult::Ok => Ok(()),
+        SoundResult::BadVolume => fail!(c"SV_StartSound: volume = %i", volume),
+        SoundResult::BadAttenuation => fail!(c"SV_StartSound: attenuation = %f", attenuation as f64),
+        SoundResult::BadChannel => fail!(c"SV_StartSound: channel = %i", channel),
+    }
 }
 
 pub(crate) unsafe fn coords(msg: *mut SizeBufC, v: *const f32) {

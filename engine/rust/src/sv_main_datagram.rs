@@ -50,8 +50,7 @@
 //   * `1 << i` for the inventory bit `i` is computed in u32: for i = 31
 //     the C's signed shift is undefined, and x86 gives 0x80000000, which
 //     the u32 shift reproduces exactly.
-//   * SV_DropClient returns in the C (host.c); the port calls the engine's,
-//     as the C does.
+//   * A failed ClientDisconnect callback cancels the remainder of the pass.
 //
 // DEPARTURES FROM THE C
 //
@@ -179,10 +178,12 @@ extern "C" {
     fn SV_SetIdealPitch();
 }
 
+crate::vm_import!(all(feature = "sv_main_init", not(feature = "sv_main_hw")),
+    host_shutdown::drop_client, SV_DropClient, SV_TryDropClient, (crash: c_int));
+
 extern "C" {
     static mut realtime: f64;
 
-    fn SV_DropClient(crash: c_int);
     fn PR_GetString(num: c_int) -> *const c_char;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
@@ -693,7 +694,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
 /// Built into a stack buffer but sized to `wire` -- what the connection can
 /// actually carry. Datagram_SendUnreliableMessage rejects payloads larger
 /// than MAX_DATAGRAM; the entity section sheds worst-priority-first to fit.
-unsafe fn send_client_datagram(client: *mut ServerClient) -> c_int {
+unsafe fn send_client_datagram(client: *mut ServerClient) -> crate::vm_callback::VmResult<bool> {
     let mut buf = [0u8; NET_MAXMESSAGE];
     // SZ_Init memsets the header itself.
     let mut msg: SizeBufC = core::mem::zeroed();
@@ -773,10 +774,10 @@ unsafe fn send_client_datagram(client: *mut ServerClient) -> c_int {
 
     // send the datagram
     if NET_SendUnreliableMessage(netconn, &mut msg) == -1 {
-        SV_DropClient(1); // if the message couldn't send, kick off
-        return 0;
+        drop_client(1)?; // if the message couldn't send, kick off
+        return Ok(false);
     }
-    1
+    Ok(true)
 }
 
 /// SV_UpdateToReliableMessages: frag changes and the server's reliable
@@ -828,7 +829,7 @@ unsafe fn update_to_reliable_messages() {
 
 /// SV_SendNop: a nop keepalive that neither trashes nor sends the
 /// accumulated client message buffer.
-unsafe fn send_nop(client: *mut ServerClient) {
+unsafe fn send_nop(client: *mut ServerClient) -> crate::vm_callback::VmResult<()> {
     let mut buf = [0u8; 4];
     let mut msg: SizeBufC = core::mem::zeroed();
 
@@ -837,18 +838,19 @@ unsafe fn send_nop(client: *mut ServerClient) {
     MSG_WriteChar(&mut msg, SVC_NOP);
 
     if NET_SendUnreliableMessage((*client).netconnection.cast(), &mut msg) == -1 {
-        SV_DropClient(1); // if the message couldn't send, kick off
+        drop_client(1)?; // if the message couldn't send, kick off
     }
     (*client).last_message = realtime;
+    Ok(())
 }
 
+crate::vm_export!(SV_SendClientMessages, SV_TrySendClientMessages, send_client_messages());
 /// SV_SendClientMessages: the per-frame server-to-client pass.  Frags and
 /// the reliable datagram first, then each active client: a full datagram
 /// for the spawned, a signon buffer or a nop keepalive for the rest, then
 /// the reliable stream -- dropped outright when it overflows or outgrows
 /// the protocol -- and finally the muzzle-flash clear.
-#[no_mangle]
-pub unsafe extern "C" fn SV_SendClientMessages() {
+unsafe fn send_client_messages() -> crate::vm_callback::VmResult<()> {
 
     // update frags, names, etc
     update_to_reliable_messages();
@@ -865,7 +867,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
             // the C spells it with `continue`.
             let mut send_reliable = true;
             if (*hc).spawned != 0 {
-                if send_client_datagram(hc) == 0 {
+                if !send_client_datagram(hc)? {
                     send_reliable = false;
                 }
             } else {
@@ -886,7 +888,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                 }
                 if (*hc).sendsignon == 0 {
                     if realtime - (*hc).last_message > 5.0 {
-                        send_nop(hc);
+                        send_nop(hc)?;
                     }
                     // don't send out non-signon messages
                     send_reliable = false;
@@ -899,7 +901,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                 // on a very fucked up connection that backs up a lot, then
                 // changes level
                 if (*hmsg).overflowed != 0 {
-                    SV_DropClient(1);
+                    drop_client(1)?;
                     (*hmsg).overflowed = 0;
                 } else if (*hmsg).cursize != 0 || (*hc).dropasap != 0 {
                     let netconn = (*hc).netconnection.cast();
@@ -908,7 +910,7 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                     // the client is simply skipped.
                     if NET_CanSendMessage(netconn) != 0 {
                         if (*hc).dropasap != 0 {
-                            SV_DropClient(0); // went to another level
+                            drop_client(0)?; // went to another level
                         } else if NET_IsLocalConnection(netconn) == 0
                             && (*hmsg).cursize > SV_MaxReliableMessage()
                         {
@@ -929,10 +931,10 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
                                 sv_protocol,
                                 (&raw const (*hc).name).cast::<c_char>(),
                             );
-                            SV_DropClient(1);
+                            drop_client(1)?;
                         } else {
                             if NET_SendMessage(netconn, hmsg) == -1 {
-                                SV_DropClient(1); // if the message couldn't send, kick off
+                                drop_client(1)?; // if the message couldn't send, kick off
                             }
                             SZ_Clear(hmsg);
                             (*hc).last_message = realtime;
@@ -950,4 +952,5 @@ pub unsafe extern "C" fn SV_SendClientMessages() {
 
     // clear muzzle flashes
     SV_CleanupEnts();
+    Ok(())
 }
