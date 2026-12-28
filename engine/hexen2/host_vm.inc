@@ -32,7 +32,7 @@ static void Host_DeferAbort (enum host_failure kind, const char *message)
 	longjmp (*host_callback, 1);
 }
 
-static void Host_Propagate (int failed)
+void Host_Propagate (int failed)
 {
 	enum host_failure kind;
 	if (!failed)

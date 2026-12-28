@@ -154,7 +154,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
                        HWCL_PredFinishDraw HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrush \
                        HWCL_PredPlayer HWCL_PredSelectSolids h2_cl_relink h2_mod_find h2_mod_clear \
-                       Demo_Command Demo_Receive Demo_Advance CL_DemoKeyframe DemoState_Put CL_DemoKeys_Clear DemoState_Get \
+                       Demo_Run CL_DemoKeyframe DemoState_Put CL_DemoKeys_Clear DemoState_Get \
                        HWCL_ReadPlayer HWCL_ReadPacketEntities HWCL_ReadBaseline \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \

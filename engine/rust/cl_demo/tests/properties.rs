@@ -104,17 +104,15 @@ fn sparse_rewind_index() {
     }
     let stride = 8;
     for half in -10..=2060 {
-        let mut cmd: Command = unsafe { std::mem::zeroed() };
-        cmd.target = f64::from(half) / 2.0;
+        let target = f64::from(half) / 2.0;
         let expected = 1 + ((half / 2).clamp(1, 1025) - 1) as usize / stride * stride;
-        assert!(matches!(history.rewind(&mut cmd), Action::Restore));
-        assert_eq!(cmd.target, (f64::from(half) / 2.0).max(1.0));
-        assert_eq!(cmd.offset as usize, expected * 31);
-        assert_eq!(unsafe { slice::from_raw_parts(cmd.raw, cmd.raw_size) }, &image(expected)[..24 + expected % 47]);
+        let key = history.rewind(target).unwrap().unwrap();
+        assert_eq!(key.target, target.max(1.0));
+        assert_eq!(key.offset as usize, expected * 31);
+        assert_eq!(key.raw, &image(expected)[..24 + expected % 47]);
     }
     history.clear();
-    let mut cmd = unsafe { std::mem::zeroed() };
-    assert!(matches!(history.rewind(&mut cmd), Action::Done));
+    assert!(history.rewind(0.0).unwrap().is_none());
     assert_eq!(history.interval, 1.0);
     unsafe { free(history.scratch.data.cast()) };
 }

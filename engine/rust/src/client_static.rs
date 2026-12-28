@@ -8,7 +8,9 @@ use core::ffi::{c_char, c_int, c_void};
 
 // Persistent client state (client_static_t in hexen2/client.h). Unlike cl,
 // this survives a signon and has the same fields on both renderer paths.
-const COMMAND_SIZE: usize = 1024;
+pub(crate) const COMMAND_SIZE: usize = 1024;
+pub(crate) const DEMO_STEM_SIZE: usize = COMMAND_SIZE - b"exec \"start.cfg\"".len();
+pub(crate) const DEMO_LABEL_SIZE: usize = 29;
 pub(crate) const MAX_DEMOS: usize = 8;
 pub(crate) const MAX_DEMONAME: usize = COMMAND_SIZE - b"playdemo \"\"".len();
 #[repr(C)]
@@ -24,8 +26,8 @@ pub struct ClientStatic {
     pub forcetrack: c_int,
     pub demofile: *mut c_void,
     pub demofh: crate::quakefs::FSHandleC,
-    pub demopath: [c_char; COMMAND_SIZE - b"exec \"start.cfg\"".len()],
-    pub demofilename: [c_char; 29],
+    pub demopath: [c_char; DEMO_STEM_SIZE],
+    pub demofilename: [c_char; DEMO_LABEL_SIZE],
     pub demoactivity: f64,
     pub demospeed: f32,
     pub basedemospeed: f32,
