@@ -17,7 +17,7 @@ fn transport_clock() {
                     time: 8.0, mtime: 8.0, realtime: 123.456, speed: 0.5, start_time: 0.0,
                     frame: 101, last_frame: 99, start_frame: 100, signon, playback, timedemo: timed,
                 };
-                let seek = unsafe { Demo_Advance(&mut clock, delta, base, paused, dir, slow) };
+                let seek = advance(&mut clock, delta, base, paused, dir, slow);
                 let speed = match (playback, dir, paused) {
                     (0, _, _) => 1.0,
                     (_, 0, 1) => 0.0,
@@ -65,26 +65,18 @@ fn wire_bits_and_short_angles() {
         for cut in 0..=12 {
             let mut views = [[1.25, 3.5, -7.75], [0.0; 3]];
             let old = views[0];
-            let mut clock: Clock = unsafe { std::mem::zeroed() };
-            let mut net: SizeBufC = unsafe { std::mem::zeroed() };
-            net.cursize = len.to_le();
-            let mut msg = Message { action: Packet::Length, result: 1, word: 0, angle: 0, count: 0 };
-            msg.action = msg.next(&mut clock, &mut net, &mut views, 0, false, 65535);
+            let mut file: quakefs::FSHandleC = unsafe { std::mem::zeroed() };
+            file.length = cut;
+            file.data = buf[start + 4..].as_mut_ptr();
+            unsafe { read_angles(&mut file, &mut views); }
+            assert_eq!(file.pos, cut);
             let mut prior = old[0].to_le_bytes();
             for j in 0..3 {
-                assert!(matches!(msg.action, Packet::Angle));
                 let n = (cut as usize).saturating_sub(j * 4).min(4);
-                let pos = start + 4 + j * 4;
-                let mut word = msg.word.to_ne_bytes();
-                word[..n].copy_from_slice(&buf[pos..pos+n]);
-                msg.word = u32::from_ne_bytes(word);
-                msg.action = msg.next(&mut clock, &mut net, &mut views, 0, false, 65535);
                 prior[..n].copy_from_slice(&bits[j].to_le_bytes()[..n]);
                 assert_eq!(views[0][j].to_le_bytes(), prior);
             }
-            assert!(matches!(msg.action, Packet::Body));
             assert_eq!(views[1], old);
-            assert_eq!(net.cursize, len);
         }
     }
 }
