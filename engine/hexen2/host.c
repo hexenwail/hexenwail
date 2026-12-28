@@ -31,6 +31,7 @@
 #include "bgmusic.h"
 #include "cl_hw.h"
 #include "cl_csqc.h"
+#include "cl_entities.h"
 
 #include "cdaudio.h"
 #include <setjmp.h>

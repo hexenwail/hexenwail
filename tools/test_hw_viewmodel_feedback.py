@@ -41,7 +41,7 @@ def main():
     assert hw.count("HWCL_ResetPresentation ();") == 2
     assert "V_ResetPunchAngle ();" not in function(
         "engine/hexen2/cl_hw.c", "static void HWCL_ResetPresentation")
-    main_source = (ROOT / "engine/hexen2/cl_main.c").read_text()
+    main_source = (ROOT / "engine/hexen2/cl_entities.h").read_text()
     start = main_source.index("typedef struct { void *data; size_t size; } cl_reset_region_t;")
     clear_state = main_source[start:main_source.index("\n};", start) + 3]
     assert "V_DecayPunchAngle ();" in hw

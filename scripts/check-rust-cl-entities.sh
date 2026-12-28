@@ -21,7 +21,7 @@ cargo build --release --offline --quiet --manifest-path engine/rust/Cargo.toml \
 build_adapters "$work"
 for renderer in gl gles software; do
     target "$renderer"
-    cc "${flags[@]}" "${defs[@]}" engine/hexen2/cl_main.c engine/rust/cl_inlude/tests/driver.c \
+    cc "${flags[@]}" "${defs[@]}" engine/rust/cl_inlude/tests/driver.c \
         "$work/release/libengine_rs.a" -Wl,--gc-sections -lm -o "$work/intermission-$renderer"
     "$work/intermission-$renderer"
     cc "$work/$renderer.o" "$work/release/libengine_rs.a" \
