@@ -9,8 +9,13 @@
 #include <setjmp.h>
 #include <stdint.h>
 #include <time.h>
+#ifdef CARGO_REPLAY
+extern demo_outcome_t replay_advance(void);
+static void CL_AdvanceTime(void) { Demo_Finish(replay_advance()); }
+extern void CL_DemoSeek_f(void);
+#else
 void CL_AdvanceTime(void);
-#ifndef CARGO_REPLAY
+void CL_InitDemo(void);
 client_static_t cls;
 #endif
 client_state_t cl;
@@ -40,7 +45,7 @@ static int escape_parse;
 
 #ifdef CARGO_REPLAY
 /* Catch parser exits below Rust, then resume the outer C escape only once
- * Demo_Run has returned. Nested disconnects restore the enclosing guard. */
+ * the checked operation returns. Nested disconnects restore the enclosing guard. */
 static jmp_buf *callback;
 int Cmd_TryInvoke(xcommand_t fn)
 {
@@ -557,7 +562,11 @@ char *DemoTest_Run(int file, const char *scenario, const byte *data, size_t n, s
 	char *log;
 	trace = open_memstream(&log, size);
 	assert(trace);
+#ifdef CARGO_REPLAY
+	seek = CL_DemoSeek_f;
+#else
 	if (!seek) CL_InitDemo();
+#endif
 	file_backed = file;
 	if (!strcmp(scenario, "commands")) commands();
 	else if (!strcmp(scenario, "record")) recording();

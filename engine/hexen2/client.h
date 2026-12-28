@@ -718,7 +718,6 @@ extern const demo_region_t CL_Muzzle_Regions[2], V_Regions[5];
 #endif
 void CL_DemoKeyframe (void);
 void CL_DemoKeys_Clear (void);
-void CL_InitDemo (void);
 qboolean CL_TestFixtureAllowed (void);	/* testparticles, testentity: #340 P3b */
 void CL_ParseTEnt (void);
 void CL_ParseTEntType (int type);	/* CL_ParseTEnt after its type byte */
