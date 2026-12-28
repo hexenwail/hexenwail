@@ -3072,22 +3072,19 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 				((glt->flags & TEX_HOLEY) && (glt->flags & TEX_RGBA));
 		int needs_bleed = is_cutout ||
 				((glt->flags & TEX_ALPHA) && (glt->flags & TEX_RGBA));
+		int first_row = -1;
 
 	if (needs_bleed)
 	{
-		int i, s, x, y, w, h;
+		int i, s = glt->width * glt->height;
 		byte *rgba;
 		unsigned int *cleaned_data;
-		unsigned short *bleed_dist;
 
 		if (!mark)
 			mark = Hunk_LowMark();
 		cleaned_data = (unsigned int *) Hunk_AllocName(glt->width * glt->height * sizeof(unsigned int), "texbuf_fence");
 		memcpy(cleaned_data, data, glt->width * glt->height * sizeof(unsigned int));
 
-		w = glt->width;
-		h = glt->height;
-		s = w * h;
 		rgba = (byte *)cleaned_data;
 
 		// Step 1: Binarize alpha at threshold 128 (cutout textures only)
@@ -3099,6 +3096,25 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 				rgba[offset + 3] = (rgba[offset + 3] >= 128) ? 255 : 0;
 			}
 		}
+
+		data = cleaned_data;
+		/* Only zero-alpha texels receive colour. Check after binarizing
+		 * cutouts. Skip the distance buffer entirely for images without
+		 * holes, and both sweeps can skip rows before the first hole. */
+		for (i = 0; i < s; i++)
+		{
+			if (rgba[i * 4 + 3] != 0)
+				continue;
+			first_row = i / glt->width;
+			break;
+		}
+	}
+
+	if (first_row >= 0)
+	{
+		int i, x, y, w = glt->width, h = glt->height, s = w * h;
+		byte *rgba = (byte *)data;
+		unsigned short *bleed_dist;
 
 		/* Step 2: flood RGB from the opaque texels into *every* transparent
 		 * texel, nearest donor first.  Filtering that samples across a
@@ -3138,7 +3154,7 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 			}						\
 		} while (0)
 
-		for (y = 0; y < h; y++)
+		for (y = first_row; y < h; y++)
 		{
 			for (x = 0; x < w; x++)
 			{
@@ -3152,7 +3168,7 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 			}
 		}
 
-		for (y = h - 1; y >= 0; y--)
+		for (y = h - 1; y >= first_row; y--)
 		{
 			for (x = w - 1; x >= 0; x--)
 			{
@@ -3167,8 +3183,6 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 		}
 
 #undef BLEED_FROM
-
-		data = cleaned_data;
 	}
 	}
 
