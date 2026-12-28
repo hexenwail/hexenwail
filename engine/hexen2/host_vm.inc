@@ -88,6 +88,10 @@ int Host_TryUpdateEffects (sizebuf_t *msg)
 {
 	HOST_CALLBACK (SV_UpdateEffects (msg));
 }
+int Host_TryConnect (const char *name)
+{
+	HOST_CALLBACK (CL_EstablishConnection (name));
+}
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on
@@ -101,6 +105,8 @@ int Host_TryUpdateEffects (sizebuf_t *msg)
 
 HOST_VOID (Cbuf_Execute, Cbuf_TryExecute, (void), ())
 HOST_VOID (Host_Quit_f, Host_TryQuit, (void), ())
+HOST_VOID (Host_Reconnect_f, Host_TryReconnect, (void), ())
+HOST_VOID (CL_NextDemo, CL_TryNextDemo, (void), ())
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())
 HOST_VOID (Host_ShutdownServer, Host_TryShutdownServer, (qboolean crash), (crash))
 HOST_VOID (Host_ReenterClients, Host_TryReenterClients,

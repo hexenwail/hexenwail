@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 static double old_svtime = 12.125;
 #ifndef SERVERONLY
-static void Host_Reconnect_f(void) { puts("reconnect"); }
+void Host_Reconnect_f(void) { puts("reconnect"); }
 #endif
 
 /* Log the actual VM token and the cursor returned to the savegame parser. */

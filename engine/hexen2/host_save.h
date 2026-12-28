@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Hexen II save callbacks for both host_cmd.c files. The slot and GIP
+ * Hexen II save callbacks for both hosts. The slot and GIP
  * continuations in rust/src/host_save.rs never span an engine call.
  * Copyright (C) 1996-1997  Id Software, Inc.
  * Copyright (C) 1997-1998  Raven Software Corp.
@@ -38,6 +38,9 @@ COMPILE_TIME_ASSERT(save_format, SAVEGAME_VERSION == 5 && SAVEGAME_COMMENT_LENGT
 
 void Host_SavegameComment (char *out);
 void Host_SnapshotSave (savedata_t *sd, int client, float playerclass, int artifact);
+#ifndef SERVERONLY
+void Host_Reconnect_f (void);
+#endif
 
 static void Host_GIPPath (gip_t *g, char *path, const char *level)
 {

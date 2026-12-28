@@ -16,6 +16,11 @@ use crate::host_rules::{Host_Pause_f, Host_Ping_f, Host_Status_f};
 use crate::host_spawn::Host_Spawn_f;
 use crate::sv_main_connect::{Host_Begin_f, Host_PreSpawn_f};
 
+#[cfg(not(feature = "h2ded_target"))]
+use crate::host_client_commands::{
+    Host_Connect_f, Host_Demos_f, Host_Startdemos_f, Host_Stopdemo_f,
+};
+
 extern "C" {
     fn Host_Loadgame_f();
     fn Host_Savegame_f();
@@ -28,11 +33,7 @@ extern "C" {
     static mut cl_confirmquit: crate::cvar::CvarC;
     fn CL_Disconnect();
     fn Host_Quit_f();
-    fn Host_Connect_f();
     fn Host_Reconnect_f();
-    fn Host_Startdemos_f();
-    fn Host_Demos_f();
-    fn Host_Stopdemo_f();
     fn Host_Viewmodel_f();
     fn Host_Viewframe_f();
     fn Host_Viewnext_f();
