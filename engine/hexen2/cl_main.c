@@ -410,200 +410,20 @@ void CL_SignonReply (void)
 	}
 }
 
-/*
-==============
-CL_Dlightinfo_f -- dump active dynamic lights with their source entity.
-Diagnostic for sticky weapon dlights (uhexen2-43f8 follow-up).
-==============
-*/
-static void CL_Dlightinfo_f (void)
-{
-	dlight_t	*dl;
-	entity_t	*ent;
-	int	i, active = 0;
-
-	if (cls.state != ca_connected)
-		return;
-
-	Con_Printf ("--- r_dlightinfo: cl.time=%.2f ---\n", cl.time);
-	dl = cl_dlights;
-	for (i = 0; i < MAX_DLIGHTS; i++, dl++)
-	{
-		if (dl->die < cl.time || dl->radius == 0)
-			continue;
-		active++;
-		Con_Printf ("[%2d] key=%-4d r=%5.1f ttl=%6.3f col=(%.2f,%.2f,%.2f) org=(%.0f,%.0f,%.0f)",
-			i, dl->key, dl->radius, dl->die - (float)cl.time,
-			dl->color[0], dl->color[1], dl->color[2],
-			dl->origin[0], dl->origin[1], dl->origin[2]);
-		if (dl->key > 0 && dl->key < cl.num_entities)
-		{
-			ent = &cl_entities[dl->key];
-			if (ent->model)
-				Con_Printf (" ent=%s ef=%08x be=%02x",
-					ent->model->name, ent->effects,
-					ent->baseline.flags);
-			else
-				Con_Printf (" ent=<no model>");
-		}
-		Con_Printf ("\n");
-	}
-	Con_Printf ("--- %d active dlights ---\n", active);
-}
-
-/*
-==============
-CL_PrintEntities_f
-==============
-*/
-static void CL_PrintEntities_f (void)
-{
-	entity_t	*ent;
-	int	i;
-
-	if (cls.state != ca_connected)
-		return;
-
-	for (i = 0, ent = cl_entities; i < cl.num_entities; i++, ent++)
-	{
-		Con_Printf ("%3i:",i);
-		if (!ent->model)
-		{
-			Con_Printf ("EMPTY\n");
-			continue;
-		}
-		Con_Printf ("%s:%2i  (%5.1f,%5.1f,%5.1f) [%5.1f %5.1f %5.1f]\n",
-				ent->model->name, ent->frame,
-				ent->origin[0], ent->origin[1],
-				ent->origin[2], ent->angles[0],
-				ent->angles[1], ent->angles[2]);
-	}
-}
-
-/*
-=============
-CL_Viewpos_f -- display client's position and angles
-		from FitzQuake
-=============
-*/
-void CL_Viewpos_f (void)
-{
-	if (cls.state != ca_connected)
-		return;
-#if 0
-	//camera position
-	Con_Printf ("Viewpos: (%i %i %i) %i %i %i\n",
-		(int)r_refdef.vieworg[0],
-		(int)r_refdef.vieworg[1],
-		(int)r_refdef.vieworg[2],
-		(int)r_refdef.viewangles[PITCH],
-		(int)r_refdef.viewangles[YAW],
-		(int)r_refdef.viewangles[ROLL]);
-#else
-	//player position
-	Con_Printf ("Viewpos: (%i %i %i) %i %i %i\n",
-		(int)cl_entities[cl.viewentity].origin[0],
-		(int)cl_entities[cl.viewentity].origin[1],
-		(int)cl_entities[cl.viewentity].origin[2],
-		(int)cl.viewangles[PITCH],
-		(int)cl.viewangles[YAW],
-		(int)cl.viewangles[ROLL]);
-#endif
-}
-
-/*
-=============
-CL_Tracepos_f -- FitzQuake's tracepos, by way of Ironwail
-
-viewpos answers "where am I"; tracepos answers "what am I looking at" -- it
-traces the view forward against the world hull and prints where it stopped.
-That is the coordinate to ask a field tester for when the report is "there is
-a hole in the wall over here" and all you have otherwise is a screenshot.
-
-World hull only (hull 0 of cl.worldmodel), so brush models, monsters and items
-are not hit.  That is upstream's behaviour and the useful one: the question is
-almost always about level geometry.
-
-Unlike the chase camera, tracepos must distinguish a miss from a hit at
-the world origin. SV_RecursiveHullCheck returns early on a miss without ever
-writing endpos or fraction. Initialise the trace as SV_ClipMoveToEntity
-does and read the miss off fraction.
-=============
-*/
-static void CL_Tracepos_f (void)
-{
-	vec3_t	forward, end;
-	trace_t	trace;
-
-	if (cls.state != ca_connected || !cl.worldmodel)
-	{
-		Con_Printf ("Tracepos: not connected\n");
-		return;
-	}
-
-	AngleVectors (cl.viewangles, forward, NULL, NULL);
-	VectorMA (r_refdef.vieworg, 8192, forward, end);
-
-	memset (&trace, 0, sizeof(trace));
-	trace.fraction = 1;
-	trace.allsolid = true;
-	VectorCopy (end, trace.endpos);
-
-	SV_RecursiveHullCheck (cl.worldmodel->hulls, 0, 0, 1,
-			       r_refdef.vieworg, end, &trace);
-
-	if (trace.fraction == 1)
-		Con_Printf ("Tracepos: trace didn't hit anything\n");
-	else
-		Con_Printf ("Tracepos: (%i %i %i)\n",
-			    (int)trace.endpos[0],
-			    (int)trace.endpos[1],
-			    (int)trace.endpos[2]);
-}
-
-
-/*
-===============
-SetPal
-
-Debugging tool, just flashes the screen
-===============
-*/
-static void SetPal (int i)
-{
-#if 0
-	static int old;
-	byte	pal[768];
-	int		c;
-
-	if (i == old)
-		return;
-	old = i;
-
-	if (i == 0)
-		VID_SetPalette (host_basepal);
-	else if (i == 1)
-	{
-		for (c = 0; c < 768; c += 3)
-		{
-			pal[c] = 0;
-			pal[c+1] = 255;
-			pal[c+2] = 0;
-		}
-		VID_SetPalette (pal);
-	}
-	else
-	{
-		for (c = 0; c < 768; c += 3)
-		{
-			pal[c] = 0;
-			pal[c+1] = 0;
-			pal[c+2] = 255;
-		}
-		VID_SetPalette (pal);
-	}
-#endif
-}
+const struct {
+	const cl_entity_layout_t *layout;
+	entity_t *entities;
+	const int *count, *view;
+	const vec3_t *angles, *eye;
+	const double *time;
+	qmodel_t *const *world;
+	size_t frame, name, hulls;
+} CL_Diagnostics = {
+	&cl_entity_layout, cl_entities, &cl.num_entities, &cl.viewentity,
+	&cl.viewangles, &r_refdef.vieworg, &cl.time, &cl.worldmodel,
+	offsetof(entity_t, frame), offsetof(qmodel_t, name), offsetof(qmodel_t, hulls)
+};
+extern void CL_InitDiagnostics (void);
 
 extern void CL_UpdateDevStats (void);
 
@@ -669,23 +489,6 @@ int CL_ReadFromServer (void)
 
 // bring the links up to date
 	return 0;
-}
-
-static void CL_Sensitivity_save_f (void)
-{
-	static float save_sensitivity = 3;
-	if (Cmd_Argc() != 2)
-	{
-		Con_Printf ("sensitivity_save <save/restore>\n");
-	}
-	else if (q_strcasecmp(Cmd_Argv(1),"save") == 0)
-	{
-		save_sensitivity = sensitivity.value;
-	}
-	else if (q_strcasecmp(Cmd_Argv(1),"restore") == 0)
-	{
-		Cvar_SetValueQuick (&sensitivity, save_sensitivity);
-	}
 }
 
 /*
@@ -849,19 +652,13 @@ void CL_Init (void)
 	Cvar_RegisterVariable (&cfg_unbindall);
 	Cvar_RegisterVariable (&cl_showunbound);
 
-	Cmd_AddCommand ("entities", CL_PrintEntities_f);
-	Cmd_AddCommand ("r_dlightinfo", CL_Dlightinfo_f);
+	CL_InitDiagnostics ();
 	Cmd_AddCommand ("disconnect", CL_Disconnect_f);
 	Cmd_AddCommand ("record", CL_Record_f);
 	Cmd_AddCommand ("stop", CL_Stop_f);
 	Cmd_AddCommand ("playdemo", CL_PlayDemo_f);
 	CL_InitDemo ();	/* demoseek, GitHub #76 */
 	Cmd_AddCommand ("timedemo", CL_TimeDemo_f);
-	Cmd_AddCommand ("sensitivity_save", CL_Sensitivity_save_f);
-
-	Cmd_AddCommand ("viewpos", CL_Viewpos_f);
-	Cmd_AddCommand ("r_pos", CL_Viewpos_f);
-	Cmd_AddCommand ("tracepos", CL_Tracepos_f);
 	Cmd_AddCommand ("testentity", CL_TestEntity_f);
 	CL_InitPrintCommands ();
 }
