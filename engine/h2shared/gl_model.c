@@ -467,7 +467,10 @@ void Mod_UploadPendingTexture (texture_t *tx)
 {
 	const char *name = tx->pending_bsp;
 	tx->pending_bsp = NULL;
+	/* As at map load, share directory validation with the sidecars. */
+	FS_LookupBatchBegin ();
 	Mod_UploadBrushTexture (tx, name);
+	FS_LookupBatchEnd ();
 }
 
 #include "cl_texture.inc"
@@ -1456,6 +1459,7 @@ static void Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 	{
 		mod->skin_soft_alpha = mod->skin_replaced = false;
 		mod->envmap_skin = false;
+		hdr->skin_wateralpha = (mod->flags & EF_TRANSPARENT) ? GL_WaterAlphaByte () : 0;
 		q_strlcpy (base, mod->name, sizeof(base));
 		dot = strrchr (base, '.');
 		if (dot)
@@ -1535,7 +1539,9 @@ static aliashdr_t *Mod_UpdateAliasSkins (qmodel_t *mod, const aliashdr_t *hdr,
 	work.numskins = hdr->numskins;
 	work.skinwidth = hdr->skinwidth;
 	work.skinheight = hdr->skinheight;
+	FS_LookupBatchBegin ();
 	Mod_LoadAllSkins (mod, &work, skins, false);
+	FS_LookupBatchEnd ();
 	if (mod->pending_skins)
 	{
 		live = (aliashdr_t *)Mod_Extradata (mod);
@@ -1546,6 +1552,7 @@ static aliashdr_t *Mod_UpdateAliasSkins (qmodel_t *mod, const aliashdr_t *hdr,
 	if (live)
 	{
 		int n = work.numskins;
+		live->skin_wateralpha = work.skin_wateralpha;
 		memcpy (live->gl_texturenum, work.gl_texturenum, n * sizeof(work.gl_texturenum[0]));
 		memcpy (live->gl_fb_texturenum, work.gl_fb_texturenum, n * sizeof(work.gl_fb_texturenum[0]));
 		memcpy (live->gl_norm_texturenum, work.gl_norm_texturenum, n * sizeof(work.gl_norm_texturenum[0]));
@@ -1649,7 +1656,7 @@ Mod_WaterAlphaChanged -- r_model_alpha and r_wateralpha callback
 GL_Upload8 and Mod_RestoreIndexAlpha bake model opacity into odd palette
 indices. Only follow water changes while the model override is off.
 
-Re-upload the skins of every EF_TRANSPARENT alias model that is loaded now.
+Re-upload only loaded EF_TRANSPARENT alias models baked with a different byte.
 The texture cache keys an indexed TEX_TRANSPARENT skin on the baked byte too
 (gltexture_t.wateralpha), and a rebuilt replacement's rgba changes with it, so
 both kinds miss the cache and go up again; everything else hits it and stays.
@@ -1686,7 +1693,6 @@ void Mod_WaterAlphaChanged (cvar_t *var)
 /* Called once a frame from R_RenderView. */
 void Mod_WaterAlphaFrame (void)
 {
-	static int	applied = -1;	/* byte the loaded skins were baked with */
 	int		i, now, count = 0;
 	qmodel_t	*mod;
 
@@ -1694,15 +1700,11 @@ void Mod_WaterAlphaFrame (void)
 		return;
 	wateralpha_changed = -1;
 
-	/* A burst that ended where it started, or a set that leaves the clamped
-	 * byte where it was, has nothing to re-upload. */
 	now = GL_WaterAlphaByte ();
-	if (now == applied)
-		return;
-	applied = now;
-
 	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++)
 	{
+		aliashdr_t *hdr;
+
 		if (mod->type != mod_alias || !mod->name[0])
 			continue;
 		if (!(mod->flags & EF_TRANSPARENT))
@@ -1712,7 +1714,13 @@ void Mod_WaterAlphaFrame (void)
 		/* An MD5/MD3 substitute owns no engine skins (see
 		 * Mod_ReuploadAliasSkins), and an evicted model bakes the
 		 * current value when it next loads. */
-		if (mod->cache_is_hunk || !Cache_Check (&mod->cache))
+		if (mod->cache_is_hunk || mod->pending_skins)
+			continue;
+		/* A skin loaded while the slider settled may already have the
+		 * new byte (notably after map load), or an intermediate byte
+		 * even when the slider returned to its original position. */
+		hdr = (aliashdr_t *)Cache_Check (&mod->cache);
+		if (!hdr || hdr->skin_wateralpha == now)
 			continue;
 		Mod_ReuploadAliasSkins (mod);
 		count++;

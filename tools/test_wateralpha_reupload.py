@@ -222,8 +222,10 @@ CALLBACK = model[_start:model.index(function(model, "void Mod_WaterAlphaFrame (v
 PART3 = PRELUDE + r'''
 typedef enum { mod_brush, mod_sprite, mod_alias } modtype_t;
 typedef struct { void *data; } cache_user_t;
+typedef struct { byte skin_wateralpha; } aliashdr_t;
 typedef struct qmodel_s { char name[MAX_QPATH]; modtype_t type; int flags;
 			  int needload; qboolean cache_is_hunk; cache_user_t cache;
+			  aliashdr_t hdr; byte *pending_skins;
 			  int reuploads; } qmodel_t;
 #define MAX_MOD_KNOWN 16
 static qmodel_t mod_known[MAX_MOD_KNOWN];
@@ -231,7 +233,12 @@ static int mod_numknown;
 qboolean host_initialized;
 double realtime = 100.0;
 static void *Cache_Check (cache_user_t *c) { return c->data; }
-static void Mod_ReuploadAliasSkins (qmodel_t *m) { m->reuploads++; }
+byte GL_WaterAlphaByte (void);
+static void Mod_ReuploadAliasSkins (qmodel_t *m)
+{
+	m->hdr.skin_wateralpha = GL_WaterAlphaByte ();
+	m->reuploads++;
+}
 /* A function, not ((void)0): a macro that drops its arguments leaves the
  * callback's count set and never read, which GCC 16 fails under -Werror. */
 #undef Con_DPrintf
@@ -243,11 +250,10 @@ static void Con_DPrintf (const char *f, ...) { (void)f; }
 static qmodel_t *add (const char *n, modtype_t t, int flags, int needload,
 		      qboolean hunk, int cached)
 {
-	static int live;
 	qmodel_t *m = &mod_known[mod_numknown++];
 	snprintf (m->name, sizeof m->name, "%s", n);
 	m->type = t; m->flags = flags; m->needload = needload;
-	m->cache_is_hunk = hunk; m->cache.data = cached ? &live : NULL;
+	m->cache_is_hunk = hunk; m->cache.data = cached ? &m->hdr : NULL;
 	return m;
 }
 
@@ -275,8 +281,11 @@ int main (void)
 	assert (hit->reuploads == 0);
 
 	host_initialized = true;
+	qmodel_t *fresh = add ("models/fresh.mdl", mod_alias, EF_TRANSPARENT, NL_PRESENT, false, 1);
+	fresh->hdr.skin_wateralpha = GL_WaterAlphaByte ();
 	set (0.5f);
 	assert (hit->reuploads == 1);
+	assert (fresh->reuploads == 0);	/* loaded at the new opacity */
 	/* An MD5/MD3 substitute: the .mdl skins would clobber its material. */
 	assert (hunk->reuploads == 0);
 	assert (opq->reuploads == 0 && spr->reuploads == 0);
@@ -310,11 +319,14 @@ int main (void)
 	Mod_WaterAlphaFrame ();
 	assert (hit->reuploads == 3);		/* and only once */
 
-	/* A drag that ends where it began uploads nothing. */
+	/* A drag that ends where it began only affects skins loaded mid-drag. */
 	r_wateralpha.value = 0.5f; Mod_WaterAlphaChanged (&r_wateralpha);
+	fresh->hdr.skin_wateralpha = GL_WaterAlphaByte ();	/* first drawn mid-drag */
+	int before = fresh->reuploads;
 	r_wateralpha.value = 0.95f - 0.05f * 11; Mod_WaterAlphaChanged (&r_wateralpha);
 	realtime += 1.0; Mod_WaterAlphaFrame ();
 	assert (hit->reuploads == 3);
+	assert (fresh->reuploads == before + 1 && fresh->hdr.skin_wateralpha == GL_WaterAlphaByte ());
 
 	r_model_alpha.value = 1;
 	Mod_WaterAlphaChanged (&r_model_alpha);

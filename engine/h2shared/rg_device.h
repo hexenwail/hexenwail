@@ -162,8 +162,10 @@ void	RG_ClearBuffer (GLenum buffer, GLint drawbuffer, const GLfloat *value);
 
 /* gl_vbo.c GL_ImmEnd / GL_ImmDraw (rg_frame.c): one immediate-mode batch in
  * the immvert_t layout, drawn with the bound program and the current draw
- * state.  `mode` is the GL primitive, quads and polygons included. */
-void	RG_DrawImm (GLenum mode, const void *verts, int count, int stride);
+ * state.  `mode` is the GL primitive, quads and polygons included. Triangle
+ * lists can supply 16-bit indices relative to this batch. */
+void	RG_DrawImm (GLenum mode, const void *verts, int count, int stride,
+		    const unsigned short *indices, int index_count);
 
 /* gl_buffer.c's buffer and vertex-array seams (rg_buffer.c, #340 P2d), with
  * GL's signatures and GL's binding rules: GL_ARRAY_BUFFER is context state

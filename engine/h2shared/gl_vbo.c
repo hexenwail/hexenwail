@@ -47,6 +47,11 @@ typedef struct {
 
 static immvert_t	imm_buffer[GL_IMM_MAX_VERTS];
 static int		imm_count;
+/* One fan covering the entire batch is the upper bound; each additional
+ * fan in the same vertex budget costs two fewer triangles. */
+_Static_assert(GL_IMM_MAX_VERTS <= 65535, "16-bit indices must not reach the WebGL restart index");
+static unsigned short	imm_indices[3 * (GL_IMM_MAX_VERTS - 2)];
+static int		imm_index_count;
 static float	imm_alpha_threshold = -1.0f;	/* -1 = use shader default */
 /* uhexen2-khsa r13: tracks whether the current immediate-mode batch should
  * force fragColor.a = 1.0 (opaque) or preserve color.a (translucent).  Set
@@ -104,6 +109,7 @@ static float	imm_cur_color[4] = { 1, 1, 1, 1 };
 static GLuint	imm_vao;
 #ifdef USE_GLES
 static GLuint	imm_vbo;
+static GLuint	imm_fan_ibo;
 #endif
 
 /* Index buffer for quad-to-triangle conversion */
@@ -206,6 +212,7 @@ void GL_VBO_Shutdown (void)
 	 * no GL call is made. */
 	if (imm_quad_ibo) { glDeleteBuffers_fp(1, &imm_quad_ibo); imm_quad_ibo = 0; }
 #ifdef USE_GLES
+	if (imm_fan_ibo)  { glDeleteBuffers_fp(1, &imm_fan_ibo); imm_fan_ibo = 0; }
 	if (imm_vbo)      { glDeleteBuffers_fp(1, &imm_vbo); imm_vbo = 0; }
 #endif
 	if (imm_vao)      { glDeleteVertexArrays_fp(1, &imm_vao); imm_vao = 0; }
@@ -223,6 +230,20 @@ int GL_ImmCount (void)
 void GL_ImmBegin (void)
 {
 	imm_count = 0;
+	imm_index_count = 0;
+}
+
+void GL_ImmFan (int numverts)
+{
+	int i;
+	if (numverts < 3 || numverts > GL_IMM_MAX_VERTS - imm_count)
+		Sys_Error ("GL_ImmFan: invalid fan size %d at vertex %d", numverts, imm_count);
+	for (i = 2; i < numverts; i++)
+	{
+		imm_indices[imm_index_count++] = imm_count;
+		imm_indices[imm_index_count++] = imm_count + i - 1;
+		imm_indices[imm_index_count++] = imm_count + i;
+	}
 }
 
 void GL_ImmTexCoord2f (float s, float t)
@@ -793,14 +814,31 @@ void GL_ImmEnd (GLenum mode, const glprogram_t *shader)
 	 * draw used. */
 	if (R_GPU ())
 	{
-		RG_DrawImm (mode, imm_buffer, imm_count, (int)IMM_STRIDE);
+		RG_DrawImm (mode, imm_buffer, imm_count, (int)IMM_STRIDE, imm_indices, imm_index_count);
 		RG_BindVertexArray (0);
 		RG_BindBuffer (GL_ARRAY_BUFFER, 0);
 	}
 	else
 #endif
 	{
-		if (mode == GL_QUADS)
+		if (imm_index_count)
+		{
+			size_t bytes = imm_index_count * sizeof(imm_indices[0]);
+			GLintptr offset = 0;
+#ifdef USE_GLES
+			if (!imm_fan_ibo)
+				glGenBuffers_fp(1, &imm_fan_ibo);
+			glBindBuffer_fp(GL_ELEMENT_ARRAY_BUFFER, imm_fan_ibo);
+			glBufferData_fp(GL_ELEMENT_ARRAY_BUFFER, bytes, imm_indices, GL_STREAM_DRAW);
+#else
+			GLuint buf;
+			GL_Upload (GL_ELEMENT_ARRAY_BUFFER, imm_indices, bytes, &buf, &offset);
+			glBindBuffer_fp(GL_ELEMENT_ARRAY_BUFFER, buf);
+#endif
+			glDrawElements_fp(GL_TRIANGLES, imm_index_count, GL_UNSIGNED_SHORT, (const void *)offset);
+			glBindBuffer_fp(GL_ELEMENT_ARRAY_BUFFER, 0);
+		}
+		else if (mode == GL_QUADS)
 		{
 			int num_quads = imm_count / 4;
 			glBindBuffer_fp(GL_ELEMENT_ARRAY_BUFFER, imm_quad_ibo);
@@ -822,7 +860,7 @@ void GL_ImmEnd (GLenum mode, const glprogram_t *shader)
 	}
 	R_UseProgram (0);
 
-	imm_count = 0;
+	GL_ImmBegin ();
 }
 
 /* GL_ImmDraw: upload and draw without touching the shader program.
@@ -837,7 +875,7 @@ void GL_ImmDraw (GLenum mode)
 #ifdef USE_SDL_GPU
 	if (R_GPU ())		/* as in GL_ImmEnd */
 	{
-		RG_DrawImm (mode, imm_buffer, imm_count, (int)IMM_STRIDE);
+		RG_DrawImm (mode, imm_buffer, imm_count, (int)IMM_STRIDE, NULL, 0);
 		RG_BindVertexArray (0);
 		RG_BindBuffer (GL_ARRAY_BUFFER, 0);
 	}

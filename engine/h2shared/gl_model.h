@@ -503,7 +503,8 @@ typedef struct {
 	int		triangledata;	// offset to unsigned short[numtris*3] triangle indices (PV_IQM; 0 if not skeletal)
 
 	char		mesh_skin[MAX_QPATH];	// MD3/MD5 shader basename for texture reload
-	qboolean	mesh_skin_pending;
+	byte		mesh_skin_pending;
+	byte		skin_wateralpha;	// opacity baked into EF_TRANSPARENT MDL skins
 	GLuint		gl_texturenum[MAX_SKINS][4];
 	GLuint		gl_fb_texturenum[MAX_SKINS][4];	// fullbright mask textures
 	/* Material-map sidecars, 0 when the pack ships none (uhexen2-4kcb).

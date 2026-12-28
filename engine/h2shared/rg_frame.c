@@ -46,7 +46,8 @@
  * Two kinds of draw.  GL_ImmEnd's batches (the 2D, alias models, sprites,
  * everything drawn immediate): SDL_GPU has no quads and no fans, so quads
  * use a static index buffer (0,1,2, 0,2,3 per quad, as GL_VBO_Init's),
- * polygons/fans a prefix of its fan table, and line loops streamed indices.
+ * polygons/fans a prefix of its fan table, and line loops and multi-fan
+ * batches streamed indices.
  * The other draws are indexed from a VAO (R_DrawElements): the world, brush models and the
  * sky pre-pass, from their static buffers (rg_buffer.c), so only the
  * constant-attribute record lands in the stream.  Their pipeline is keyed on
@@ -1232,7 +1233,8 @@ static void RGF_CommitDraw (rgdraw_t *d, const rpipestate_t *ps)
 	rgf_pending_ssbo = rgf_pending_standin = 0;
 }
 
-void RG_DrawImm (GLenum mode, const void *verts, int count, int stride)
+void RG_DrawImm (GLenum mode, const void *verts, int count, int stride,
+		 const unsigned short *indices, int index_count)
 {
 	const rpipestate_t	*ps = R_PipelineState ();
 	const rgprog_t		*prog = RG_Program (ps->program);
@@ -1267,7 +1269,13 @@ void RG_DrawImm (GLenum mode, const void *verts, int count, int stride)
 		nidx = (count >= 3) ? (Uint32)(count - 2) * 3 : 0;
 		break;
 	case GL_TRIANGLES:
-		count -= count % 3;
+		if (index_count)
+		{
+			indexed = RGD_STREAM;
+			nidx = (Uint32)index_count;
+		}
+		else
+			count -= count % 3;
 		prim = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
 		break;
 	case GL_TRIANGLE_STRIP:
@@ -1314,9 +1322,14 @@ void RG_DrawImm (GLenum mode, const void *verts, int count, int stride)
 
 		d->ib_ofs = RGF_StreamAlloc (&rgf_indices, nidx * sizeof(Uint16));
 		ix = (Uint16 *)(rgf_indices.data + d->ib_ofs);
-		for (i = 0; i < count; i++)
-			ix[i] = (Uint16) i;
-		ix[count] = 0;
+		if (mode == GL_LINE_LOOP)
+		{
+			for (i = 0; i < count; i++)
+				ix[i] = (Uint16) i;
+			ix[count] = 0;
+		}
+		else
+			memcpy (ix, indices, nidx * sizeof(*ix));
 	}
 	RGF_CommitDraw (d, ps);
 }

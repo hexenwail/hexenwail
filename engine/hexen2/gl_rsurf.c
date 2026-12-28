@@ -1038,38 +1038,31 @@ static inline void R_BrushVertex (const float *v, qboolean lightmapped)
 	GL_ImmVertex3f (v[0], v[1], v[2]);
 }
 
-/* Keep a lone fan as-is. Both backends' static quad indices are the same
- * 012,023 fan; only mixed or larger polygons need explicit triangles. */
+/* Keep lone fans, all-triangle lists and the static 012,023 quad path.
+ * Only mixed or larger polygons need streamed indices. */
 static void DrawGLPoly (msurface_t *const *faces, int count, qboolean lightmapped)
 {
 	GLenum mode = GL_POLYGON;
+	qboolean indexed = false;
 	int i, j;
 
 	if (count > 1)
 	{
-		for (i = 0; i < count && faces[i]->polys->numverts == 4; i++)
+		int size = faces[0]->polys->numverts;
+		for (i = 1; i < count && faces[i]->polys->numverts == size; i++)
 			;
-		mode = i == count ? GL_QUADS : GL_TRIANGLES;
+		mode = i == count && size == 4 ? GL_QUADS : GL_TRIANGLES;
+		indexed = i != count || size > 4;
 	}
 	GL_ImmBegin ();
 	for (i = 0; i < count; i++)
 	{
 		const glpoly_t *p = faces[i]->polys;
 		const float *v = p->verts[0];
-		if (mode == GL_TRIANGLES)
-		{
-			for (j = 2, v += VERTEXSIZE; j < p->numverts; j++, v += VERTEXSIZE)
-			{
-				R_BrushVertex (p->verts[0], lightmapped);
-				R_BrushVertex (v, lightmapped);
-				R_BrushVertex (v + VERTEXSIZE, lightmapped);
-			}
-		}
-		else
-		{
-			for (j = 0; j < p->numverts; j++, v += VERTEXSIZE)
-				R_BrushVertex (v, lightmapped);
-		}
+		if (indexed)
+			GL_ImmFan (p->numverts);
+		for (j = 0; j < p->numverts; j++, v += VERTEXSIZE)
+			R_BrushVertex (v, lightmapped);
 	}
 	if (lightmapped)
 		GL_ImmEnd (mode, OIT_InPass() ? &gl_shader_world_oit : &gl_shader_world);
@@ -3137,11 +3130,11 @@ static void DrawTextureChains (entity_t *e)
  * source texture before animation: it selects detail as well as the same
  * animated material, and resolving ahead could upload a pending texture.
  * Cutouts have their own draw plan; sky, liquids and warped walls stay
- * singletons. Budget for expanded fans even if the run ends up all quads. */
+ * singletons. Every fan now consumes exactly its original vertex count. */
 static int R_BrushRunLength (msurface_t *const *faces, int count)
 {
 	const msurface_t *first = faces[0];
-	int i, remaining = GL_IMM_MAX_VERTS / 3;
+	int i, remaining = GL_IMM_MAX_VERTS;
 
 	for (i = 0; i < count; i++)
 	{
@@ -3150,9 +3143,9 @@ static int R_BrushRunLength (msurface_t *const *faces, int count)
 		    ((s->flags ^ first->flags) & SURF_DRAWFENCE) ||
 		    s->texinfo->texture != first->texinfo->texture ||
 		    (!lm_atlas_texture && s->lightmaptexturenum != first->lightmaptexturenum) ||
-		    s->polys->numverts < 3 || s->polys->numverts > remaining + 2)
+		    s->polys->numverts < 3 || s->polys->numverts > remaining)
 			break;
-		remaining -= s->polys->numverts - 2;
+		remaining -= s->polys->numverts;
 	}
 	return i ? i : 1;
 }

@@ -5777,9 +5777,36 @@ void R_GlowInfo_f (void)
 	Con_Printf ("--- end r_glowinfo ---\n");
 }
 
+/* Only adjacent orbs with identical translations can share a draw. Keep
+ * both translations in order: adding them to the vertices or combining
+ * them before GL_Translatef changes rounding at the edges of the flare. */
+#define GLOW_FAN_VERTS 18
+typedef struct
+{
+	int	count;
+	vec3_t	offset[2];	/* flame, then bob (either can be absent) */
+} glowbatch_t;
+
+static void R_FlushGlows (const glowbatch_t *batch)
+{
+	int i;
+
+	if (!GL_ImmCount ())
+		return;
+	if (batch->count)
+	{
+		GL_PushMatrix ();
+		for (i = 0; i < batch->count; i++)
+			GL_Translatef (batch->offset[i][0], batch->offset[i][1], batch->offset[i][2]);
+	}
+	GL_ImmEnd (GL_TRIANGLES, &gl_shader_flat);
+	if (batch->count)
+		GL_PopMatrix ();
+}
+
 /* entnum keys the pimp override, and is passed rather than taken from
  * e - cl_entities because a self-only orb has no client entity (#518). */
-static void R_DrawGlow (entity_t *e, int entnum)
+static void R_DrawGlow (entity_t *e, int entnum, glowbatch_t *batch)
 {
 	qmodel_t	*clmodel;
 	pimp_override_t	*pimp;
@@ -5813,8 +5840,6 @@ static void R_DrawGlow (entity_t *e, int entnum)
 	    (gl_missile_glows.integer && (glow_flags & XF_MISSILE_GLOW)) ||
 	    (gl_other_glows.integer && (glow_flags & (XF_GLOW | EF_GLOW))) )
 	{
-		// NOTE: It would be better if we batched these up.
-		//	 All those state changes are not nice. KH
 		vec3_t	lightorigin;		// Origin of torch.
 		vec3_t	glow_vect;		// Vector to torch.
 		float	radius;			// Radius of torch flare.
@@ -5843,22 +5868,29 @@ static void R_DrawGlow (entity_t *e, int entnum)
 
 		if (distance > radius)
 		{
+			glowbatch_t next = {0};
 			float visibility = Fog_GlowVisibility (distance, vp2);
 			R_RecordGlow (e, entnum, radius, gsettings);
 			VectorNormalizeFast(vp2);
-			GL_PushMatrix();
 
 			// Translate the glow to coincide with the flame. KH
 			if (glow_flags & XF_TORCH_GLOW)
 			{
+				float *offset = next.offset[next.count++];
 				if (glow_flags & XF_TORCH_GLOW_EGYPT)	// egypt torch fix
-					GL_Translatef (cos(e->angles[1]/180*M_PI)*8.0f + gsettings[ORB_OFFSET_X], sin(e->angles[1]/180*M_PI)*8.0f + gsettings[ORB_OFFSET_Y], 16.0f + gsettings[ORB_OFFSET_Z]);
-				else	GL_Translatef (gsettings[ORB_OFFSET_X], gsettings[ORB_OFFSET_Y], 8.0f + gsettings[ORB_OFFSET_Z]);
+					VectorSet (offset, cos(e->angles[1]/180*M_PI)*8.0f + gsettings[ORB_OFFSET_X],
+						sin(e->angles[1]/180*M_PI)*8.0f + gsettings[ORB_OFFSET_Y], 16.0f + gsettings[ORB_OFFSET_Z]);
+				else
+					VectorSet (offset, gsettings[ORB_OFFSET_X], gsettings[ORB_OFFSET_Y], 8.0f + gsettings[ORB_OFFSET_Z]);
 			}
 
 			// 'floating' movement
 			if (clmodel->flags & EF_ROTATE || glow_flags & EF_FLOAT)
-				GL_Translatef (gsettings[ORB_OFFSET_X], gsettings[ORB_OFFSET_Y], sin(e->origin[0] + e->origin[1] + (cl.time*3))*5.5 + gsettings[ORB_OFFSET_Z]);
+			{
+				float *offset = next.offset[next.count++];
+				VectorSet (offset, gsettings[ORB_OFFSET_X], gsettings[ORB_OFFSET_Y],
+					sin(e->origin[0] + e->origin[1] + (cl.time*3))*5.5 + gsettings[ORB_OFFSET_Z]);
+			}
 
 			// Diminish torch flare inversely with distance.
 			intensity = (1024.0f - distance) / 1024.0f;
@@ -5914,7 +5946,15 @@ static void R_DrawGlow (entity_t *e, int entnum)
 
 			intensity *= visibility;
 
-			GL_ImmBegin ();
+			if (GL_ImmCount () + GLOW_FAN_VERTS > GL_IMM_MAX_VERTS ||
+			    batch->count != next.count ||
+			    (next.count && memcmp (batch->offset, next.offset, sizeof(next.offset))))
+			{
+				R_FlushGlows (batch);
+				GL_ImmBegin ();
+				*batch = next;
+			}
+			GL_ImmFan (GLOW_FAN_VERTS);
 
 			GL_ImmColor4f (gsettings[COLOR_R]*intensity,
 					gsettings[COLOR_G]*intensity,
@@ -5931,19 +5971,19 @@ static void R_DrawGlow (entity_t *e, int entnum)
 			/* The rim angles are shared by every glow. Keep the same
 			 * float angle and double coefficients as the direct path. */
 			{
-				static double rim[17][2];
+				static double rim[GLOW_FAN_VERTS - 1][2];
 				static qboolean ready;
 				if (!ready)
 				{
-					for (i = 0; i < 17; i++)
+					for (i = 0; i < GLOW_FAN_VERTS - 1; i++)
 					{
-						float a = i / 16.0f * M_PI * 2;
+						float a = i / (float)(GLOW_FAN_VERTS - 2) * M_PI * 2;
 						rim[i][0] = cos(a);
 						rim[i][1] = sin(a);
 					}
 					ready = true;
 				}
-				for (i = 16; i >= 0; i--)
+				for (i = GLOW_FAN_VERTS - 2; i >= 0; i--)
 				{
 					for (j = 0; j < 3; j++)
 						glow_vect[j] = lightorigin[j] + vright[j]*rim[i][0]*radius + vup[j]*rim[i][1]*radius;
@@ -5951,10 +5991,6 @@ static void R_DrawGlow (entity_t *e, int entnum)
 					GL_ImmVertex3f (glow_vect[0], glow_vect[1], glow_vect[2]);
 				}
 			}
-
-			GL_ImmEnd (GL_TRIANGLE_FAN, &gl_shader_flat);
-			// Restore previous matrix
-			GL_PopMatrix();
 		}
 	}
 }
@@ -5965,6 +6001,7 @@ static void R_DrawAllGlows (void)
 	const int	*self;
 	int		i, n;
 	entity_t	*e;
+	glowbatch_t	batch = {0};
 
 	r_numglowinfo = 0;
 
@@ -5977,6 +6014,7 @@ static void R_DrawAllGlows (void)
 	R_SetDepthMask (false);
 	R_SetBlend (true);
 	R_SetBlendFunc (GL_ONE, GL_ONE);
+	GL_ImmBegin ();
 
 	n = R_GetPimpSelfOnly (&self);
 	if (n)
@@ -5991,7 +6029,7 @@ static void R_DrawAllGlows (void)
 
 			if (n && entnum >= 0 && entnum < MAX_EDICTS)
 				drawn[entnum >> 3] |= 1 << (entnum & 7);
-			R_DrawGlow (e, entnum);
+			R_DrawGlow (e, entnum, &batch);
 		}
 	}
 
@@ -6015,9 +6053,10 @@ static void R_DrawAllGlows (void)
 		orb.model = pimp->model;
 		orb.effects = EF_NODRAW;
 		VectorCopy (pimp->origin, orb.origin);
-		R_DrawGlow (&orb, entnum);
+		R_DrawGlow (&orb, entnum, &batch);
 	}
 
+	R_FlushGlows (&batch);
 	R_SetBlend (false);
 	R_SetBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	R_SetDepthMask (true);

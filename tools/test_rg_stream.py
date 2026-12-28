@@ -154,19 +154,25 @@ static void reset (void)
 static void mixed (bool cpu, int fail)
 {
     Uint32 c;
+    const Uint32 batch[] = { 11,22,33, 44,55,66,77,88 };
+    const Uint16 ix[] = { 0,1,2, 3,4,5, 3,5,6, 3,6,7 };
     reset ();
     rgf_stream_force_cpu = cpu;
     fail_map = fail;
     tex = 16; bufs = 32; rgf_numruns = 1;
-    RG_DrawImm (GL_POLYGON, verts, 4, 4);
+    RG_DrawImm (GL_POLYGON, verts, 4, 4, NULL, 0);
     c = RGF_ConstRecord (&input, 2);
-    RG_DrawImm (GL_LINE_LOOP, verts, 3, 4);
-    RG_DrawImm (GL_TRIANGLE_FAN, verts, 3, 4);
-    RG_DrawImm (GL_QUADS, verts, 4, 4);
+    RG_DrawImm (GL_LINE_LOOP, verts, 3, 4, NULL, 0);
+    RG_DrawImm (GL_TRIANGLE_FAN, verts, 3, 4, NULL, 0);
+    RG_DrawImm (GL_QUADS, verts, 4, 4, NULL, 0);
+    RG_DrawImm (GL_TRIANGLES, batch, 8, 4, ix, 12);
     assert (live_maps == (cpu ? 0 : fail ? 1 : 2));
     assert (RGF_CopyPass () && !live_maps);
-    assert (rgf_vbuf->usage == SDL_GPU_BUFFERUSAGE_VERTEX && rgf_vbuf->copied == 96);
-    assert (rgf_ibuf->usage == SDL_GPU_BUFFERUSAGE_INDEX && rgf_ibuf->copied == 16);
+    assert (rgf_vbuf->usage == SDL_GPU_BUFFERUSAGE_VERTEX && rgf_vbuf->copied == 128);
+    assert (rgf_ibuf->usage == SDL_GPU_BUFFERUSAGE_INDEX && rgf_ibuf->copied == 48);
+    assert (draws[4].indexed == RGD_STREAM && draws[4].count == 12);
+    assert (!memcmp (rgf_vbuf->data + draws[4].vb_ofs[0], batch, sizeof(batch)));
+    assert (!memcmp (rgf_ibuf->data + draws[4].ib_ofs, ix, sizeof(ix)));
     assert (draws[0].indexed == RGD_STATIC && draws[0].count == 6 && draws[0].first_index == RG_QUAD_INDICES);
     assert (draws[1].indexed == RGD_STREAM && draws[1].count == 4 && draws[1].ib_ofs == 0);
     assert (!memcmp (rgf_quadbuf->data + 2 * draws[0].first_index, fan, sizeof(fan)));
@@ -186,14 +192,14 @@ static void growth (bool fail)
     static Uint8 big[8192 * 64];
     int i;
     reset ();
-    RG_DrawImm (GL_LINE_LOOP, verts, 4, 4);
+    RG_DrawImm (GL_LINE_LOOP, verts, 4, 4, NULL, 0);
     /* First large draw grows only the index mapping. Fail that map once;
      * the next draw must grow the fallback arena without losing its prefix. */
     fail_map = fail;
     for (i = 1; i <= 3; ++i)
     {
         memset (big, i, sizeof(big));
-        RG_DrawImm (GL_LINE_LOOP, big, 8192, 64);
+        RG_DrawImm (GL_LINE_LOOP, big, 8192, 64, NULL, 0);
         assert (live_maps == (fail ? 1 : 2));
     }
     assert (RGF_CopyPass () && uploads == 2);
@@ -210,7 +216,7 @@ static void largest_fan (void)
 {
     static Uint32 v[GL_IMM_MAX_VERTS];
     reset ();
-    RG_DrawImm (GL_TRIANGLE_FAN, v, GL_IMM_MAX_VERTS, sizeof(*v));
+    RG_DrawImm (GL_TRIANGLE_FAN, v, GL_IMM_MAX_VERTS, sizeof(*v), NULL, 0);
     assert (RGF_CopyPass () && uploads == 1);
     assert (draws[0].indexed == RGD_STATIC && draws[0].count == RG_FAN_INDICES);
     const Uint16 *ix = (const Uint16 *)rgf_quadbuf->data + draws[0].first_index;
@@ -230,20 +236,20 @@ int main (void)
     growth (false);
     largest_fan ();
     reset ();
-    RG_DrawImm (GL_POLYGON, verts, 2, 4);
-    RG_DrawImm (GL_LINE_LOOP, verts, 1, 4);
+    RG_DrawImm (GL_POLYGON, verts, 2, 4, NULL, 0);
+    RG_DrawImm (GL_LINE_LOOP, verts, 1, 4, NULL, 0);
     assert (!ndraws && RGF_CopyPass () && !uploads);
-    RG_DrawImm (GL_TRIANGLES, verts, 3, 4);
+    RG_DrawImm (GL_TRIANGLES, verts, 3, 4, NULL, 0);
     assert (live_maps == 1 && RGF_CopyPass () && uploads == 1 && rgf_vbuf->copied == 16);
     reset ();
     if (!setjmp (err)) { RGF_ConstRecord (&input, 1u << 28); abort (); }
-    RG_DrawImm (GL_POLYGON, verts, 4, 4);
+    RG_DrawImm (GL_POLYGON, verts, 4, 4, NULL, 0);
     tex = 0xfffffff0u; bufs = 32;
     assert (!RGF_CopyPass () && !live_maps && !uploads);
     reset ();
-    RG_DrawImm (GL_LINE_LOOP, verts, 3, 4);
+    RG_DrawImm (GL_LINE_LOOP, verts, 3, 4, NULL, 0);
     reset (); /* abandon a live mapping */
-    RG_DrawImm (GL_LINE_LOOP, verts, 3, 4);
+    RG_DrawImm (GL_LINE_LOOP, verts, 3, 4, NULL, 0);
     RGF_FreeStream (&rgf_vertices);
     RGF_FreeStream (&rgf_indices);
     assert (!live_maps);

@@ -50,6 +50,9 @@ void	R_MultiDrawElements (GLenum mode, const GLsizei *counts, GLenum type,
 			     const void *const *offsets, GLsizei drawcount);
 #endif
 void	GL_ImmBegin (void);
+/* For a batch of triangle fans, call before each fan's vertices, then
+ * GL_ImmEnd (GL_TRIANGLES, ...). The batch must fit GL_IMM_MAX_VERTS. */
+void	GL_ImmFan (int numverts);
 void	GL_ImmVertex3f (float x, float y, float z);
 void	GL_ImmColoredVertex (const float xyz[3], const float st[2], const float rgba[4]);
 void	GL_ImmWaterVertex (float x, float y, float z, float s, float t);

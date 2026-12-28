@@ -15,6 +15,8 @@ sweeps it over position, time and depth, checking:
     than in 1-D stripes (212e3c588).
   * A depth of zero, below zero or NaN is a flat surface, so a sign flip at
     the call site cannot turn the wave upward.
+  * Repeated passes, colliding tile coordinates and changes in phase or
+    depth produce the same displacement as uncached double-precision sines.
 
 Then checks every assignment to nz in EmitWaterPolys is `nz = v[2];` or
 `nz += R_WaterRipple (...);` and nothing else, so no extra term, inline
@@ -37,7 +39,9 @@ WARP = "engine/h2shared/gl_warp.c"
 PRELUDE = r'''
 #include <assert.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 '''
 
 TEST = r'''
@@ -70,6 +74,23 @@ int main(void)
         assert(fabsf(lo + amt) < 0.01f * amt);
     }
 
+    /* Revisit each tile as a second pass, then change its depth without
+     * advancing the clock. Walk more distinct grid lines than fit in cache
+     * and include adjacent phases that round to the same float sine input. */
+    {
+        static const float phase[] = {0.0f, 0.75f, 0.75000006f, 0.0f};
+        for (unsigned p = 0; p < sizeof(phase)/sizeof(phase[0]); ++p)
+        for (int pass = 0; pass < 3; ++pass)
+        for (int i = -256; i <= 256; ++i)
+        {
+            float x = i * 16.0f, y = (i % 17) * 64.0f;
+            float depth = pass == 2 ? 40.0f : 1.0f;
+            float expected = -depth * 0.5f * (1.0f + sin(x * 0.05 + phase[p]) *
+                                                      sin(y * 0.05 + phase[p]));
+            assert(R_WaterRipple (x, y, phase[p], depth) == expected);
+        }
+    }
+
     /* 2-D, not stripes: at a fixed time the surface varies along x with y
      * held and along y with x held. */
     {
@@ -99,6 +120,7 @@ int main(void)
 
 
 def main():
+    sine = function(WARP, "static double R_RippleSin")
     ripple = function(WARP, "static float R_WaterRipple")
     emit = function(WARP, "void EmitWaterPolys")
 
@@ -124,7 +146,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="water-ripple-") as tmp:
         cfile = Path(tmp) / "ripple.c"
         binary = Path(tmp) / "ripple"
-        cfile.write_text(PRELUDE + ripple + "\n" + TEST)
+        cfile.write_text(PRELUDE + sine + "\n" + ripple + "\n" + TEST)
         subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-Wall", "-Wextra",
                         "-Werror", str(cfile), "-o", str(binary), "-lm"], check=True)
         subprocess.run([str(binary)], check=True)

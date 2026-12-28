@@ -88,6 +88,9 @@ static unsigned int mod_mapdirs;
 static unsigned int IMG_SetTextureMap (const char *world)
 { return !strcmp (world, "maps/demo1.bsp"); }
 static char log_[1024];
+static int batch_depth;
+static void FS_LookupBatchBegin (void) { batch_depth++; }
+static void FS_LookupBatchEnd (void) { batch_depth--; }
 static void Mod_UploadBrushTexture (texture_t *tx, const char *modelname)
 {
 	strcat (log_, modelname); strcat (log_, ":"); strcat (log_, tx->name); strcat (log_, " ");
@@ -147,7 +150,7 @@ int main (void)
 		return 9;
 	Mod_UploadPendingTexture (&b0);
 	if (strcmp (log_, "maps/demo1.bsp:sky1 models/crate.bsp:crate ") ||
-	    b0.pending_bsp || !b0.gl_texturenum || !b0.gl_orm || !Mod_MaterialMapsPresent ())
+	    b0.pending_bsp || !b0.gl_texturenum || !b0.gl_orm || !Mod_MaterialMapsPresent () || batch_depth)
 		return 4;
 	Mod_ReloadTextures ();
 	if (R_TextureSettingsPending () || w0.pending_bsp || !w0.gl_texturenum)

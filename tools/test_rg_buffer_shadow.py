@@ -20,7 +20,8 @@ the RG_* entry points the gl_buffer.c seams call and checks, case by case:
   * uploads: glBufferData and glBufferSubData land in the SDL_GPU buffer
     once the copy pass runs, a respecify with cycling on, a sub-update
     without; a size change makes a new buffer and retires the old one
-    until the frame ends;
+    until the frame ends; pending snapshots survive cancellation of a
+    different upload, a missed copy pass and a mix of small and large writes;
   * the hazard: an upload into a buffer a draw recorded in the open segment
     reads ends the segment first (and one into a buffer nothing read, or a
     draw that was dropped, does not);
@@ -325,7 +326,7 @@ static void uploads_and_hazard (void)
 {
 	GLuint vao, vb, ib;
 	rgvinput_t in;
-	Uint8 a[64], b[64];
+	Uint8 a[64], b[128] = { 0 };
 	unsigned short ix[3] = { 0, 1, 2 };
 	int f0, i;
 
@@ -372,6 +373,58 @@ static void uploads_and_hazard (void)
 	RG_DeleteVertexArrays (1, &vao);
 	RG_DeleteBuffers (1, &vb);
 	RG_DeleteBuffers (1, &ib);
+	EndFrame ();
+}
+
+static void pending_snapshots (void)
+{
+	static Uint8 large[1024 * 1024];
+	Uint8 bytes[17], patch[3] = { 4, 5, 6 };
+	GLuint names[3];
+	SDL_GPUBuffer *first, *second;
+
+	RG_GenBuffers (3, names);
+	memset (bytes, 7, sizeof(bytes));
+	RG_BindBuffer (GL_ARRAY_BUFFER, names[0]);
+	RG_BufferData (GL_ARRAY_BUFFER, sizeof(bytes), bytes, 0);
+	first = made[nmade - 1];
+	RG_BindBuffer (GL_ARRAY_BUFFER, names[1]);
+	RG_BufferData (GL_ARRAY_BUFFER, sizeof(patch), patch, 0);
+	RG_DeleteBuffers (1, &names[1]);
+	/* A failed acquire ends the frame without issuing the queued copies. */
+	RG_Buf_EndFrame ();
+	memset (bytes, 9, sizeof(bytes));
+	RG_BindBuffer (GL_ARRAY_BUFFER, names[2]);
+	memset (large, 1, sizeof(large));
+	RG_BufferData (GL_ARRAY_BUFFER, sizeof(large), large, 0);
+	second = made[nmade - 1];
+	RG_BufferSubData (GL_ARRAY_BUFFER, 1, sizeof(bytes), bytes);
+	RG_BufferSubData (GL_ARRAY_BUFFER, 2, sizeof(patch), patch);
+	memset (large, 0, sizeof(large));
+	memset (bytes, 0, sizeof(bytes));
+	CHECK (RG_Buf_PendingBytes () == sizeof(large) + 32 + 32 + 16,
+	       "each pending snapshot needs aligned staging; the deleted one needs none");
+	RG_Frame_Flush ();
+	memset (bytes, 7, sizeof(bytes));
+	CHECK (!memcmp (first->data, bytes, sizeof(bytes)), "unissued bytes survive a dropped frame and a delete");
+	memset (large, 1, sizeof(large));
+	memset (large + 1, 9, sizeof(bytes));
+	memcpy (large + 2, patch, sizeof(patch));
+	CHECK (!memcmp (second->data, large, sizeof(large)), "a large upload and overlapping patches land in order");
+
+	/* Tear down with unissued uploads, then start a fresh device. */
+	RG_BufferData (GL_ARRAY_BUFFER, sizeof(large), large, 0);
+	RG_BufferSubData (GL_ARRAY_BUFFER, 1, sizeof(bytes), bytes);
+	RG_Buf_Shutdown ();
+	RG_Buf_Init ();
+	CHECK (!RG_Buf_PendingBytes () && first->released && second->released,
+	       "shutdown discards unissued uploads and releases the old buffers");
+	RG_GenBuffers (1, names);
+	RG_BindBuffer (GL_ARRAY_BUFFER, names[0]);
+	RG_BufferData (GL_ARRAY_BUFFER, sizeof(bytes), bytes, 0);
+	EndFrame ();
+	CHECK (!memcmp (made[nmade - 1]->data, bytes, sizeof(bytes)), "only fresh data lands after a device restart");
+	RG_DeleteBuffers (1, names);
 	EndFrame ();
 }
 
@@ -857,6 +910,7 @@ int main (void)
 	bufferless ();
 	compute_usage ();
 	indirect_draw ();
+	pending_snapshots ();
 	RG_Buf_Shutdown ();
 	if (failures)
 		return 1;

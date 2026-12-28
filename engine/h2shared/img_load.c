@@ -250,15 +250,14 @@ Returns allocated buffer, caller must free.
 byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha)
 {
 	fshandle_t	fh;
-	byte	*data;
-	byte	*rgba = NULL;
+	enum { MAX_RAW_DIM = 4096 };
+	byte	row[MAX_RAW_DIM * 4], *rgba;
 	int		x, y;
 	int		id_len, cmap_type, image_type;
 	int		img_w, img_h;
 	int		bpp, descriptor;
-	int		pixel_size;
+	int		row_bytes;
 	int		flip_vert;
-	size_t	pixel_bytes;
 	long	size;
 
 	size = FS_OpenFileHandle_Silent (filename, &fh, NULL);
@@ -307,69 +306,72 @@ byte *IMG_LoadTGA (const char *filename, int *width, int *height, int *has_alpha
 		return IMG_LoadSTB (filename, width, height, has_alpha);
 	}
 
-	/* The 4096 cap belongs to this raw decoder and its two full-image
-	 * allocations.  It must not run before the routing above: stb_image has
+	/* The 4096 cap belongs to the raw decoder's scratch row and output
+	 * allocation.  It must not run before the routing above: stb_image has
 	 * its own dimension cap (IMG_MAX_DECODE_DIM), and applying 4096 first
 	 * made large RLE/grey/16-bit/colour-mapped TGAs silently fall back to
 	 * embedded art even where stb could decode them. */
-	if (img_w > 4096 || img_h > 4096)
+	if (img_w > MAX_RAW_DIM || img_h > MAX_RAW_DIM)
 	{
 		FS_fclose(&fh);
 		return NULL;
 	}
 
-	pixel_size = bpp / 8;
+	row_bytes = img_w * (bpp / 8);
 	flip_vert = !(descriptor & 0x20);	// bit 5 = top-to-bottom
 
-	pixel_bytes = (size_t)img_w * (size_t)img_h * (size_t)pixel_size;
-	data = (byte *) malloc (pixel_bytes);
-	if (!data)
+	/* Decode directly into the final row order. Even a bottom-up BGRA
+	 * image needs only one scanline of staging, not a second full image. */
+	if (size < 18 + id_len + row_bytes * img_h)
 	{
 		FS_fclose(&fh);
 		return NULL;
 	}
-
-	// Skip image ID and colormap if present
-	if (id_len > 0)
-		FS_fseek(&fh, id_len, SEEK_CUR);
-
-	/* A truncated file must fail here.  Converting whatever malloc left in
-	 * the unread tail would upload uninitialized heap as texture pixels. */
-	if (FS_fread(data, 1, pixel_bytes, &fh) != pixel_bytes)
-	{
-		free (data);
-		FS_fclose(&fh);
-		return NULL;
-	}
-	FS_fclose(&fh);
-
-	// Convert to RGBA
 	rgba = (byte *) malloc (img_w * img_h * 4);
 	if (!rgba)
 	{
-		free (data);
+		FS_fclose(&fh);
 		return NULL;
 	}
 
-	*has_alpha = (bpp == 32);
+	// Skip the image ID (the raw path has no colormap)
+	if (id_len > 0)
+		FS_fseek(&fh, id_len, SEEK_CUR);
 
 	for (y = 0; y < img_h; y++)
 	{
-		int	src_y = flip_vert ? (img_h - 1 - y) : y;
+		int	dst_y = flip_vert ? img_h - 1 - y : y;
+		byte	*dst = rgba + dst_y * img_w * 4;
 
-		for (x = 0; x < img_w; x++)
+		if (FS_fread (row, 1, row_bytes, &fh) != (size_t)row_bytes)
 		{
-			int	src_offset = (src_y * img_w + x) * pixel_size;
-			int	dst_offset = (y * img_w + x) * 4;
-
-			rgba[dst_offset + 0] = data[src_offset + 2];	// BGR -> RGB
-			rgba[dst_offset + 1] = data[src_offset + 1];
-			rgba[dst_offset + 2] = data[src_offset + 0];
-			rgba[dst_offset + 3] = (bpp == 32) ? data[src_offset + 3] : 255;
+			free (rgba);
+			FS_fclose(&fh);
+			return NULL;
+		}
+		if (bpp == 32)
+		{
+			for (x = 0; x < img_w; x++)
+			{
+				dst[4*x+0] = row[4*x+2];
+				dst[4*x+1] = row[4*x+1];
+				dst[4*x+2] = row[4*x+0];
+				dst[4*x+3] = row[4*x+3];
+			}
+		}
+		else
+		{
+			for (x = 0; x < img_w; x++)
+			{
+				dst[4*x+0] = row[3*x+2];
+				dst[4*x+1] = row[3*x+1];
+				dst[4*x+2] = row[3*x+0];
+				dst[4*x+3] = 255;
+			}
 		}
 	}
-
-	free (data);
+	FS_fclose(&fh);
+	*has_alpha = (bpp == 32);
 	return rgba;
 }
 

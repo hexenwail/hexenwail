@@ -97,8 +97,12 @@ static int ndraw;
 static int draw_ent[16];
 static float draw_org[16][3];
 static qmodel_t *draw_model[16];
-static void R_DrawGlow (entity_t *e, int entnum)
+typedef struct { int count; } glowbatch_t;
+static void GL_ImmBegin (void) {}
+static void R_FlushGlows (const glowbatch_t *batch) { (void)batch; }
+static void R_DrawGlow (entity_t *e, int entnum, glowbatch_t *batch)
 {
+	(void)batch;
 	if (ndraw < 16) {
 		draw_ent[ndraw] = entnum;
 		VectorCopy (e->origin, draw_org[ndraw]);
@@ -242,7 +246,7 @@ def compile_and_run(program, work, name):
     exe = Path(work) / name
     c.write_text(program)
     r = subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-Wall",
-                        "-Wno-unused-function", "-o", str(exe), str(c)],
+                        "-Wno-unused-function", "-o", str(exe), str(c), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         fail("the lifted code no longer compiles against the stubs:\n"
@@ -339,8 +343,8 @@ typedef float vec3_t[3];
 #define XF_TORCH_GLOW (1 << 0)
 #define XF_GLOW (1 << 1)
 #define XF_MISSILE_GLOW (1 << 2)
-typedef struct qmodel_s { int ex_flags; float glow_settings[10]; } qmodel_t;
-typedef struct { qmodel_t *model; vec3_t origin; int effects; } entity_t;
+typedef struct qmodel_s { int ex_flags; float glow_settings[10]; int flags; char name[24]; } qmodel_t;
+typedef struct { qmodel_t *model; vec3_t origin; int effects; vec3_t angles; } entity_t;
 typedef struct { qboolean active; int ex_flags; float glow_settings[10]; } pimp_override_t;
 static pimp_override_t pimp_overrides[MAX_EDICTS];
 static entity_t cl_entities[MAX_EDICTS];
@@ -380,14 +384,15 @@ def check_glow_select(src, work, errors):
     self-only orb is a stack entity_t, so e - cl_entities is garbage there and
     would select no override: every 4+16 orb would vanish."""
     text = src.read_text()
-    fn = function(text, "static void R_DrawGlow (entity_t *e, int entnum)", "R_DrawGlow")
+    signature = "static void R_DrawGlow (entity_t *e, int entnum, glowbatch_t *batch)"
+    fn = function(text, signature, "R_DrawGlow")
     if re.search(r"\be\s*-\s*cl_entities\b", fn):
         errors.append("R_DrawGlow computes e - cl_entities; it must use the "
                       "entnum it is passed (a self-only orb has no client entity)")
-    head = between(fn, "static void R_DrawGlow (entity_t *e, int entnum)",
+    head = between(fn, signature,
                    "// Torches & Flames", "R_DrawGlow's flag selection")
     head = head.replace(
-        "static void R_DrawGlow (entity_t *e, int entnum)",
+        signature,
         "static void select_glow (entity_t *e, int entnum, float **gs_out, int *flags_out)")
     program = (SELECT_PRELUDE + head
                + "\t*gs_out = gsettings;\n\t*flags_out = glow_flags;\n}\n"
@@ -404,6 +409,121 @@ def check_glow_select(src, work, errors):
                           % (k, got.get(k), w))
 
 
+BATCH_PRELUDE = r"""
+#include <assert.h>
+#include <math.h>
+#include <stdlib.h>
+#include <strings.h>
+#define GL_IMM_MAX_VERTS 36  /* room for exactly two complete fans */
+#define GL_TRIANGLES 4
+#define Sys_Error(...) abort()
+#define EF_ROTATE 8
+#define EF_FLOAT 32
+#define XF_TORCH_GLOW_EGYPT 16
+#define MAX_LIGHTSTYLES 2
+#define VectorSet(v,x,y,z) do { (v)[0]=(x); (v)[1]=(y); (v)[2]=(z); } while (0)
+#define VectorCopy(a,b) memcpy(b, a, sizeof(vec3_t))
+#define VectorSubtract(a,b,c) VectorSet(c,a[0]-b[0],a[1]-b[1],a[2]-b[2])
+/* All sources are on the positive X axis. */
+#define VectorLengthFast(v) ((v)[0])
+#define VectorNormalizeFast(v) ((v)[0] = 1)
+#define q_strncasecmp strncasecmp
+#define R_RecordGlow(e,n,r,g) ((void)0)
+static float Fog_GlowVisibility(float d, const vec3_t v) { assert(d == v[0]); return .5f; }
+static vec3_t r_origin, vright = {0,1,0}, vup = {0,0,1};
+static struct { double time; } cl = {.1};
+static struct { int length, average, peak; char map[3]; } cl_lightstyle[MAX_LIGHTSTYLES]
+    = {{2, 'd', 'e', "ab"}};
+static struct { int integer; } gl_glows = {1}, gl_other_glows = {1}, gl_missile_glows = {1}, r_flatlightstyles;
+static struct { float value; } gl_glow_intensity = {.25f};
+static int gl_shader_flat, imm_count, imm_index_count;
+static unsigned short imm_indices[3*(GL_IMM_MAX_VERTS-2)];
+static int depth, moves, draws, fans;
+static float offset[2][3], rgba[4], vertex[GL_IMM_MAX_VERTS][7];
+static void GL_PushMatrix(void) { assert(!depth); depth = 1; }
+static void GL_Translatef(float x,float y,float z) {
+    assert(depth && moves < 2);
+    VectorSet(offset[moves],x,y,z);
+    ++moves;
+}
+static void GL_PopMatrix(void) { assert(depth); depth = moves = 0; }
+static void GL_ImmColor4f(float r,float g,float b,float a) { VectorSet(rgba,r,g,b); rgba[3]=a; }
+static void GL_ImmVertex3f(float x,float y,float z) {
+    assert(imm_count < GL_IMM_MAX_VERTS);
+    VectorSet(vertex[imm_count],x,y,z);
+    memcpy(vertex[imm_count]+3,rgba,sizeof(rgba));
+    ++imm_count;
+}
+static void GL_ImmEnd(int mode, int *shader) {
+    static const int sizes[] = {2, 1, 2, 1, 1};
+    static const int translations[] = {0, 0, 1, 2, 0};
+    static const int style[] = {1, 1, 3, 4, 4, 4, 4};
+    assert(mode == GL_TRIANGLES && shader == &gl_shader_flat);
+    assert(draws < 5 && moves == translations[draws]);
+    assert(imm_count == 18*sizes[draws] && imm_index_count == 48*sizes[draws]);
+    if (moves)
+        assert(offset[0][0] == 9 && offset[0][1] == 2 && offset[0][2] == 19);
+    if (moves == 2)
+        assert(offset[1][0] == 1 && offset[1][1] == 2 &&
+               offset[1][2] == (float)(sin(768 + cl.time*3)*5.5 + 3));
+    for (int i=0; i<imm_count; i+=18, ++fans) {
+        float x = (fans+1)*128, *v = vertex[i];
+        float intensity = (x/1024) * (style[fans]*22/255.f) * .5f;
+        if (fans < 3 || fans == 6) intensity *= .25f;
+        assert(v[0] == x-24 && v[1] == 0 && v[2] == 0);
+        assert(v[3] == intensity && v[4] == intensity*.5f && v[5] == 0 && v[6] == .75f);
+        for (int k=0; k<=16; ++k) {
+            float a = (16-k)/16.f*M_PI*2;
+            v = vertex[i+k+1];
+            assert(v[0] == x && v[1] == (float)(cos(a)*24) && v[2] == (float)(sin(a)*24));
+            assert(v[3] == 0 && v[4] == 0 && v[5] == 0 && v[6] == 1);
+            if (k < 16) {
+                unsigned short *idx = imm_indices + i/18*48 + k*3;
+                assert(idx[0] == i && idx[1] == i+k+1 && idx[2] == i+k+2);
+            }
+        }
+    }
+    draws++;
+    imm_count = imm_index_count = 0;
+}
+"""
+
+BATCH_DRIVER = r"""
+int main(void) {
+    glowbatch_t batch = {0};
+    qmodel_t model = {0};
+    entity_t e = {&model};
+    GL_ImmBegin();
+    for (int i=0; i<7; ++i) {
+        pimp_override_t *p = &pimp_overrides[i];
+        *p = (pimp_override_t){true, EF_GLOW, {1,.5,0,.75,1,2,3,24,0}};
+        if (i>=3 && i<=5) p->ex_flags |= XF_TORCH_GLOW | XF_TORCH_GLOW_EGYPT;
+        if (i==5) p->ex_flags |= EF_FLOAT;
+        e.origin[0] = (i+1)*128;
+        r_flatlightstyles.integer = i<2 ? 0 : i==2 ? 1 : 2;
+        R_DrawGlow(&e, i, &batch);
+    }
+    R_FlushGlows(&batch);
+    assert(fans == 7 && draws == 5 && !depth);
+    return 0;
+}
+"""
+
+
+def check_glow_batches(src, work):
+    text = src.read_text()
+    shared = ROOT / "engine/h2shared"
+    slots = between((shared / "gl_model.h").read_text(), "#define\tGLOW_SETTINGS_COUNT",
+                    "// Per-entity PimpModel", "glow settings")
+    imm = between((shared / "gl_vbo.c").read_text(), "int GL_ImmCount (void)",
+                  "void GL_ImmTexCoord2f", "immediate fans")
+    glows = between(text, "#define GLOW_FAN_VERTS", "static void R_DrawAllGlows",
+                    "batched glows")
+    compile_and_run(SELECT_PRELUDE + slots + BATCH_PRELUDE + imm + glows + BATCH_DRIVER,
+                    work, "glow_batches")
+    print("ordered fans, capacity splits, translations, fog and lightstyles: ok")
+
+
 def main():
     src = Path(sys.argv[1]) if len(sys.argv) > 1 else GL_RMAIN
     errors = []
@@ -411,6 +531,7 @@ def main():
         check_spawnflags(work, errors)
         check_glow_pass(src, work, errors)
         check_glow_select(src, work, errors)
+        check_glow_batches(src, work)
     for e in errors:
         print("FAIL: " + e)
     if errors:

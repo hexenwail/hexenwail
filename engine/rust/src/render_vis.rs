@@ -405,38 +405,59 @@ trait Backend {
     unsafe fn faces(&self, w: &World, node: *const Node, d: f32, flags: i32) -> Status;
 }
 
+// Descend near first and save only the state needed for the faces and
+// far child. Recurse once per full block rather than per splitter, so deep
+// maps neither need a heap allocation nor lose subtrees at a depth limit.
+const PLANES: i32 = 15;
+const RANGE: i32 = 32;
+
 unsafe fn walk<B: Backend>(
-    w: &World, renderer: &B, mut node: *mut Node, mut flags: i32, draw: bool, mut range: Option<f32>,
+    w: &World, renderer: &B, mut node: *mut Node, mut mask: i32, draw: bool,
 ) -> Status {
+    let mut pending = [(ptr::null_mut::<Node>(), 0.0, 0); 64];
+    let mut depth = 0;
+    let clip_sq = w.farclip * w.farclip;
     loop {
-        if (*node).contents == SOLID || (*node).visframe != w.visframe { return Ok(()); }
-        flags = renderer.clip(&(*node).bounds, flags);
-        if flags == FULLY_CLIPPED { return Ok(()); }
-        if let Some(limit) = range {
-            // Like a cleared frustum plane, a sphere containing the entire
-            // node needs no more bounds or eye loads in either child.
-            if beyond(&(*node).bounds, *w.eye, limit) { return Ok(()); }
-            if (*node).contents >= 0 && in_range(&(*node).bounds, *w.eye, limit) {
-                range = None;
+        while (*node).contents != SOLID && (*node).visframe == w.visframe {
+            let flags = renderer.clip(&(*node).bounds, mask & PLANES);
+            if flags == FULLY_CLIPPED { break; }
+            let mut range = mask & RANGE;
+            if range != 0 {
+                if beyond(&(*node).bounds, *w.eye, clip_sq) { break; }
+                if (*node).contents >= 0 && in_range(&(*node).bounds, *w.eye, clip_sq) {
+                    range = 0; // The entire subtree lies within the far sphere.
+                }
+            }
+            if (*node).contents < 0 {
+                w.leaf(node.cast(), draw)?;
+                renderer.advance(node.cast());
+                break;
+            }
+            #[cfg(target_feature = "sse2")]
+            sse2::prefetch(w, node, draw);
+            let p = &*(*node).plane;
+            let d = match p.kind {
+                0..=2 => (*w.modelorg)[p.kind as usize],
+                _ => dot(*w.modelorg, p.normal),
+            } - p.dist;
+            mask = flags | range;
+            pending[depth] = (node, d, mask);
+            depth += 1;
+            node = (*node).children[(!(d >= 0.0)) as usize];
+            if depth == pending.len() {
+                walk(w, renderer, node, mask, draw)?;
+                break;
             }
         }
-        if (*node).contents < 0 {
-            w.leaf(node.cast(), draw)?;
-            renderer.advance(node.cast());
-            return Ok(());
-        }
-        let p = &*(*node).plane;
-        let d = match p.kind {
-            0..=2 => (*w.modelorg)[p.kind as usize],
-            _ => dot(*w.modelorg, p.normal),
-        } - p.dist;
-        let side = (!(d >= 0.0)) as usize;
-        walk(w, renderer, (*node).children[side], flags, draw, range)?;
-        if (*node).surfaces[1] != 0 {
-            if draw { renderer.faces(w, node, d, flags)?; }
+        if depth == 0 { return Ok(()); }
+        depth -= 1;
+        let (parent, d, saved) = pending[depth];
+        mask = saved;
+        if (*parent).surfaces[1] != 0 {
+            if draw { renderer.faces(w, parent, d, mask & PLANES)?; }
             renderer.advance(ptr::null_mut());
         }
-        node = (*node).children[side ^ 1];
+        node = (*parent).children[(d >= 0.0) as usize];
     }
 }
 
@@ -453,18 +474,97 @@ pub struct Gl {
     covered: *const u8,
 }
 
+#[cfg(target_feature = "sse2")]
+mod sse2 {
+    use super::{array, Bounds, Node, Plane, World, FULLY_CLIPPED};
+    #[cfg(target_arch = "x86")]
+    use core::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use core::arch::x86_64::*;
+
+    #[inline]
+    pub(super) unsafe fn prefetch(w: &World, node: *const Node, draw: bool) {
+        // Both child headers are next in the walk, regardless of plane side.
+        for child in (*node).children {
+            _mm_prefetch(child.cast(), _MM_HINT_T0);
+        }
+        let [first, count] = (*node).surfaces;
+        if draw && count != 0 {
+            _mm_prefetch(w.surfaces.add(first as usize * w.stride).cast(), _MM_HINT_T0);
+        }
+    }
+
+    // One plane per lane. Use signbits, not an inferred centre/radius,
+    // so even exact contacts match the scalar corner tests in gl_clip.
+    pub(super) struct Planes {
+        normal: [__m128; 3],
+        swap: [__m128; 3],
+        dist: __m128,
+    }
+
+    impl Planes {
+        pub(super) unsafe fn new(p: &[Plane; 4]) -> Self {
+            Self {
+                normal: array::from_fn(|i| _mm_setr_ps(
+                    p[0].normal[i], p[1].normal[i], p[2].normal[i], p[3].normal[i],
+                )),
+                swap: array::from_fn(|i| {
+                    let sign = |j: usize| -(((p[j].signbits >> i) & 1) as i32);
+                    _mm_castsi128_ps(_mm_setr_epi32(sign(0), sign(1), sign(2), sign(3)))
+                }),
+                dist: _mm_setr_ps(p[0].dist, p[1].dist, p[2].dist, p[3].dist),
+            }
+        }
+
+        #[inline]
+        pub(super) unsafe fn clip(&self, b: &Bounds, mask: i32) -> i32 {
+            let corners = |i: usize| {
+                let lo = _mm_mul_ps(self.normal[i], _mm_set1_ps(b[i]));
+                let hi = _mm_mul_ps(self.normal[i], _mm_set1_ps(b[i + 3]));
+                let swap = _mm_and_ps(self.swap[i], _mm_xor_ps(lo, hi));
+                (_mm_xor_ps(hi, swap), _mm_xor_ps(lo, swap))
+            };
+            let (x, u) = corners(0);
+            let (y, v) = corners(1);
+            let (z, w) = corners(2);
+            let far = _mm_add_ps(_mm_add_ps(x, y), z);
+            if _mm_movemask_ps(_mm_cmplt_ps(far, self.dist)) & mask != 0 {
+                return FULLY_CLIPPED;
+            }
+            let near = _mm_add_ps(_mm_add_ps(u, v), w);
+            mask & !_mm_movemask_ps(_mm_cmpge_ps(near, self.dist))
+        }
+    }
+}
+
 struct Hardware<'a> {
     gl: &'a Gl,
+    #[cfg(target_feature = "sse2")]
+    planes: sse2::Planes,
+    #[cfg(not(target_feature = "sse2"))]
     planes: &'a [Plane; 4],
+}
+
+impl<'a> Hardware<'a> {
+    unsafe fn new(gl: &'a Gl, planes: &'a [Plane; 4]) -> Self {
+        #[cfg(target_feature = "sse2")]
+        let planes = sse2::Planes::new(planes);
+        Self { gl, planes }
+    }
 }
 
 impl Backend for Hardware<'_> {
     #[inline]
     unsafe fn clip(&self, bounds: &Bounds, flags: i32) -> i32 {
         if flags == 0 { return 0; }
-        let mins = &*bounds.as_ptr().cast();
-        let maxs = &*bounds.as_ptr().add(3).cast();
-        gl_clip::<true>(self.planes, mins, maxs, flags)
+        #[cfg(target_feature = "sse2")]
+        { self.planes.clip(bounds, flags) }
+        #[cfg(not(target_feature = "sse2"))]
+        {
+            let mins = &*bounds.as_ptr().cast();
+            let maxs = &*bounds.as_ptr().add(3).cast();
+            gl_clip::<true>(self.planes, mins, maxs, flags)
+        }
     }
 
     #[inline]
@@ -506,7 +606,7 @@ pub unsafe extern "C" fn RenderVis_WalkGL(
     w: &World, root: *mut Node, planes: &[Plane; 4], gl: &Gl, bad: *mut i32,
 ) -> i32 {
     // Hiding the world suppresses the draw, never the walk or its chains.
-    report(walk(w, &Hardware { gl, planes }, root, 15, true, Some(w.farclip * w.farclip)), bad)
+    report(walk(w, &Hardware::new(gl, planes), root, PLANES | RANGE, true), bad)
 }
 
 struct Software {
@@ -550,5 +650,5 @@ pub unsafe extern "C" fn RenderVis_WalkSoft(
     draw: i32, clients: i32, key: *mut i32, render: unsafe extern "C" fn(*mut u8, i32), bad: *mut i32,
 ) -> i32 {
     let soft = Software { planes, indexes, key, render };
-    report(walk(w, &soft, root, 15, draw != 0 || clients > 1, Some(w.farclip * w.farclip)), bad)
+    report(walk(w, &soft, root, PLANES | RANGE, draw != 0 || clients > 1), bad)
 }

@@ -112,6 +112,7 @@ typedef struct rgbupload_s {
 	Uint32		offset, size;
 	Uint32		staged;		/* offset in the transfer buffer, once staged */
 	qboolean	cycle;		/* a whole-buffer respecify */
+	qboolean	pooled;
 	Uint8		data[1];
 } rgbupload_t;
 
@@ -182,7 +183,13 @@ static float		rgb_current[RG_MAX_VATTRS][4];
 static SDL_GPUBuffer	**rgb_retired;
 static int		rgb_numretired, rgb_maxretired;
 
-static Uint32		rgb_pending_bytes;
+/* Only CPU snapshots live here. Once issued, the cycled transfer buffer
+ * owns the bytes until the GPU is done. Never grow or move this storage
+ * under live lists; large map loads spill to individual allocations. */
+#define RGB_POOL_BYTES	(16u * 1024u)
+static Uint8		*rgb_pool;
+static Uint32		rgb_pool_used;
+static Uint32		rgb_pending_bytes, rgb_staging_bytes;
 static unsigned long	rgb_created, rgb_uploads, rgb_upload_bytes;
 static unsigned long	rgb_streamed, rgb_streamed_bytes;
 
@@ -285,6 +292,11 @@ static void RGB_Retire (SDL_GPUBuffer *buf)
 	rgb_retired[rgb_numretired++] = buf;
 }
 
+static Uint32 RGB_StagedSize (Uint32 size)
+{
+	return (size + 15) & ~15u;
+}
+
 static void RGB_DropUploads (rgbuf_t *b)
 {
 	rgbupload_t	*u, *next;
@@ -293,8 +305,14 @@ static void RGB_DropUploads (rgbuf_t *b)
 	{
 		next = u->next;
 		rgb_pending_bytes -= u->size;
-		free (u);
+		rgb_staging_bytes -= RGB_StagedSize (u->size);
+		if (!u->pooled)
+			free (u);
 	}
+	/* A delete or respecify can drop just one list. Conversely a failed
+	 * copy pass can leave uploads pending across an end of frame. */
+	if (!rgb_pending_bytes)
+		rgb_pool_used = 0;
 	b->uploads = NULL;
 	b->uploads_tail = &b->uploads;
 }
@@ -310,10 +328,28 @@ static void RGB_FlushIfRead (const rgbuf_t *b)
 
 static void RGB_Queue (rgbuf_t *b, Uint32 offset, Uint32 size, const void *data, qboolean cycle)
 {
-	rgbupload_t	*u = (rgbupload_t *) malloc (sizeof(rgbupload_t) + size);
+	rgbupload_t	*u;
+	Uint32		span = (sizeof(*u) + size + 7u) & ~7u;
+	qboolean	pooled = span <= RGB_POOL_BYTES - rgb_pool_used;
 
-	if (!u)
-		Sys_Error ("SDL_GPU: out of memory queueing a %u-byte buffer upload", (unsigned int)size);
+	if (pooled)
+	{
+		if (!rgb_pool)
+		{
+			rgb_pool = (Uint8 *) malloc (RGB_POOL_BYTES);
+			if (!rgb_pool)
+				Sys_Error ("SDL_GPU: out of memory for buffer uploads");
+		}
+		u = (rgbupload_t *) (rgb_pool + rgb_pool_used);
+		rgb_pool_used += span;
+	}
+	else
+	{
+		u = (rgbupload_t *) malloc (sizeof(*u) + size);
+		if (!u)
+			Sys_Error ("SDL_GPU: out of memory queueing a %u-byte buffer upload", (unsigned int)size);
+	}
+	u->pooled = pooled;
 	memcpy (u->data, data, size);
 	u->next = NULL;
 	u->offset = offset;
@@ -327,6 +363,7 @@ static void RGB_Queue (rgbuf_t *b, Uint32 offset, Uint32 size, const void *data,
 	*b->uploads_tail = u;
 	b->uploads_tail = &u->next;
 	rgb_pending_bytes += size;
+	rgb_staging_bytes += RGB_StagedSize (size);
 	rgb_uploads++;
 	rgb_upload_bytes += size;
 	/* A level load is not held in client memory until the next frame. */
@@ -1140,21 +1177,7 @@ void RG_Buf_FeedInputs (rgvinput_t *in, Uint32 mask, Uint32 int_mask, Uint32 sin
 
 Uint32 RG_Buf_PendingBytes (void)
 {
-	Uint32	n = 0;
-	int	i;
-
-	if (!rgb_pending_bytes)
-		return 0;
-	for (i = 1; i <= rgb_bufnames.used; i++)
-	{
-		rgbupload_t	*u;
-
-		if (!RGB_BUFS[i].alive)
-			continue;
-		for (u = RGB_BUFS[i].uploads; u; u = u->next)
-			n += (u->size + 15) & ~15u;
-	}
-	return n;
+	return rgb_staging_bytes;
 }
 
 void RG_Buf_StageUploads (Uint8 *dst, Uint32 base)
@@ -1174,7 +1197,7 @@ void RG_Buf_StageUploads (Uint8 *dst, Uint32 base)
 		{
 			memcpy (dst + off, u->data, u->size);
 			u->staged = base + off;
-			off += (u->size + 15) & ~15u;
+			off += RGB_StagedSize (u->size);
 		}
 	}
 }
@@ -1269,7 +1292,8 @@ void RG_Buf_Shutdown (void)
 	RGB_FreeTable (&rgb_vaonames);
 	free (rgb_retired); rgb_retired = NULL;
 	rgb_numretired = rgb_maxretired = 0;
-	rgb_pending_bytes = 0;
+	free (rgb_pool); rgb_pool = NULL;
+	rgb_pool_used = rgb_pending_bytes = rgb_staging_bytes = 0;
 	free (rgb_stream); rgb_stream = NULL;
 	rgb_nstream = rgb_maxstream = rgb_stream_used = rgb_stream_last = 0;
 }

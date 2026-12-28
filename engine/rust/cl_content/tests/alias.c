@@ -53,6 +53,7 @@ static int defer_upload, uploaded, filled;
 static byte player[4];
 static struct { char name[MAX_QPATH]; byte texels[4]; int mode; } uploads[8];
 #define q_strlcpy(d,s,n) snprintf(d,n,"%s",s)
+byte GL_WaterAlphaByte (void) { return 0; }
 static int Mod_StreamAliasSkins (void) { return defer_upload; }
 static int Mod_UsesQuakePalette (qmodel_t *m) { return m->synctype == ST_RAND; }
 static byte *Mod_PlayerSkin (const char *name, int size) { assert(size == 4); return player; }

@@ -191,7 +191,9 @@ static glprogram_t gl_shader_world, gl_shader_world_oit, gl_shader_alias, gl_sha
 static const glprogram_t *program;
 static int lm_atlas_texture, mode, nverts, span;
 static float xy[GL_IMM_MAX_VERTS], st[GL_IMM_MAX_VERTS], lm[GL_IMM_MAX_VERTS];
-#define GL_ImmBegin() (nverts = 0)
+#define imm_count nverts
+static int imm_index_count;
+static unsigned short imm_indices[3 * (GL_IMM_MAX_VERTS - 2)];
 #define GL_ImmTexCoord2f(s,t) (st[nverts] = (s))
 #define GL_ImmLMCoord2f(s,t) (lm[nverts] = (t))
 #define GL_ImmVertex3f(x,y,z) (xy[nverts++] = (x))
@@ -218,11 +220,18 @@ static void check_brush_runs(void)
         float *v = (i < 5 ? &p : &q)->verts[i % 5];
         v[0] = i; v[3] = 10+i; v[6] = 20+i;
     }
-    assert(R_BrushRunLength(faces, 3) == 2);
+    assert(R_BrushRunLength(faces, 3) == 3);
     DrawGLPoly(faces, 2, true);
-    assert(program == &gl_shader_world && mode == GL_TRIANGLES && nverts == 12);
-    for (int i = 0; i < nverts; i++)
-        assert(xy[i] == fan[i] && st[i] == 10+fan[i] && lm[i] == 20+fan[i]);
+    assert(program == &gl_shader_world && mode == GL_TRIANGLES && nverts == 8 && imm_index_count == 12);
+    for (int i = 0; i < imm_index_count; i++) {
+        int j = imm_indices[i];
+        assert(j < nverts && xy[j] == fan[i] && st[j] == 10+fan[i] && lm[j] == 20+fan[i]);
+    }
+    p.numverts = 4;
+    assert(R_BrushRunLength(faces, 3) == 2);
+    p.numverts = q.numverts = 3;
+    DrawGLPoly(faces, 2, false);
+    assert(mode == GL_TRIANGLES && nverts == 6 && !imm_index_count);
     p.numverts = q.numverts = 4;
     two.texinfo = &tb;
     assert(R_BrushRunLength(faces, 3) == 1);
@@ -233,10 +242,11 @@ static void check_brush_runs(void)
     two.lightmaptexturenum = 1;
     assert(R_BrushRunLength(faces, 3) == 1);
     lm_atlas_texture = 5;
-    assert(R_BrushRunLength(faces, 3) == 2);
+    assert(R_BrushRunLength(faces, 3) == 3);
     oit = 1;
     DrawGLPoly(faces, 2, false);
     assert(mode == GL_QUADS && program == &gl_shader_alias_oit && nverts == 8 && span == 0);
+    assert(!imm_index_count);
     for (int i = 0; i < nverts; i++) assert(xy[i] == i + i/4);
     oit = lm_atlas_texture = 0;
     two.lightmaptexturenum = 0;
@@ -835,7 +845,9 @@ def main():
     # naive brace counter, this isn't confused by the '{' texture-name literal.
     soft_adapter = soft[start:soft.index("\n}", start) + 2]
 
-    source = PRELUDE + function("engine/hexen2/gl_rmain.c", "static float R_SpriteAlpha") + "".join(
+    source = PRELUDE + function("engine/h2shared/gl_vbo.c", "void GL_ImmBegin (") + \
+        function("engine/h2shared/gl_vbo.c", "void GL_ImmFan (") + \
+        function("engine/hexen2/gl_rmain.c", "static float R_SpriteAlpha") + "".join(
         function("engine/h2shared/gl_model.c", sig) for sig in
         ("mleaf_t *Mod_PointInLeaf", "byte *Mod_LeafPVS")
     ) + '\n#include "r_markleaves.inc"\n' + liquid + "".join(

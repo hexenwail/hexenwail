@@ -45,6 +45,26 @@ const fn build_table() -> [u16; 256] {
     table
 }
 
+// A large replacement skin used to serialize millions of byte steps on
+// first draw. Slice by 16 instead: SLICES[n][b] is the contribution of b
+// followed by n zero bytes. Only the first two lookups depend on the
+// previous CRC. Keep the byte table and tail for short or uneven blocks.
+const CHUNK: usize = 16;
+static SLICES: [[u16; 256]; CHUNK] = {
+    let mut slices = [TABLE; CHUNK];
+    let mut n = 1;
+    while n < CHUNK {
+        let mut i = 0;
+        while i < 256 {
+            let crc = slices[n - 1][i];
+            slices[n][i] = (crc << 8) ^ TABLE[(crc >> 8) as usize];
+            i += 1;
+        }
+        n += 1;
+    }
+    slices
+};
+
 // Spot-check the generated table against crc.c's literal entries.
 const _: () = {
     assert!(TABLE[0x00] == 0x0000);
@@ -86,6 +106,17 @@ pub unsafe extern "C" fn CRC_ProcessBlock(
     mut count: c_int,
 ) {
     let mut crc = *crcvalue;
+    while count >= CHUNK as c_int {
+        // Byte alignment only; do not read beyond the last whole chunk.
+        let block = &*start.cast::<[u8; CHUNK]>();
+        crc = SLICES[CHUNK - 1][(block[0] ^ (crc >> 8) as u8) as usize]
+            ^ SLICES[CHUNK - 2][(block[1] ^ crc as u8) as usize];
+        for i in 2..CHUNK {
+            crc ^= SLICES[CHUNK - 1 - i][block[i] as usize];
+        }
+        start = start.add(CHUNK);
+        count -= CHUNK as c_int;
+    }
     while count != 0 {
         count = count.wrapping_sub(1);
         crc = step(crc, *start);

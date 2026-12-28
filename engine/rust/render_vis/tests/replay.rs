@@ -505,7 +505,14 @@ fn gl_contact_and_sibling_planes() {
     planes[0].normal = [-1., 0., 0.];
     planes[0].signbits = 1;
     planes[1].normal = [0., 1., 0.];
-    let clip = |lo, hi, mask| gl_clip::<true>(&planes, &lo, &hi, mask);
+    let gl: Gl = unsafe { zeroed() };
+    let hw = unsafe { Hardware::new(&gl, &planes) };
+    let clip = |lo: Vec3, hi: Vec3, mask| {
+        let bounds = [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]];
+        let expected = gl_clip::<true>(&planes, &lo, &hi, mask);
+        assert_eq!(unsafe { hw.clip(&bounds, mask) }, expected);
+        expected
+    };
     let parent = clip([-3., -2., 0.], [0., 2., 0.], 15);
     assert_eq!(parent, 2);
     assert_eq!(clip([-2., 0., 0.], [-1., 2., 0.], parent), 0);
@@ -541,7 +548,7 @@ fn indirect_coverage_keeps_uncovered_chain_order() {
         for fallback in [false, true] {
             head = ptr::null_mut();
             if fallback { gl.covered = ptr::null(); }
-            let hw = Hardware { gl: &gl, planes: &planes };
+            let hw = Hardware::new(&gl, &planes);
             assert!(hw.faces(&w, &node, 1., 0).is_ok());
             assert_eq!(head, first.add(2));
             if fallback {
@@ -557,4 +564,60 @@ fn indirect_coverage_keeps_uncovered_chain_order() {
 #[test]
 fn websoft_visibility() {
     replay(false, include_str!("fixtures/websoft.txt"), 105);
+}
+
+#[test]
+fn deep_walk_restores_sibling_clips_and_keys() {
+    // A hidden world must still order every visible leaf. Descend through
+    // alternating sides, then unwind past both frustum and range rejects.
+    unsafe {
+        let mut nodes: [Node; N] = zeroed();
+        let mut leaves: [Leaf; N + 1] = zeroed();
+        let mut planes: [Plane; N] = zeroed();
+        let root = nodes.as_mut_ptr();
+        for leaf in &mut leaves {
+            leaf.contents = -1;
+            leaf.key = -1;
+        }
+        let far = leaves.as_mut_ptr();
+        for i in 0..N {
+            let node = root.add(i);
+            let side = i & 1;
+            planes[i].dist = side as f32;
+            (*node).plane = &mut planes[i];
+            (*node).bounds = [-3., -3., -3., 3., 3., 3.];
+            (*node).surfaces = [0, 1];
+            (*node).children[side] = if i + 1 < N { node.add(1) } else { far.add(N).cast() };
+            (*node).children[side ^ 1] = far.add(i).cast();
+            let x = match i % 3 { 0 => -0.75, 1 => 2., _ => 0. };
+            (*far.add(i)).bounds = [x, 0., 0., x, 0., 0.];
+        }
+        let eye = [0.; 3];
+        let mut world: World = zeroed();
+        world.eye = &eye;
+        world.modelorg = &eye;
+        world.farclip = 1.;
+        let mut clips: [ClipPlane; 4] = zeroed();
+        for p in &mut clips { p.dist = -0.5; }
+        clips[0].normal = [1., 0., 0.];
+        let mut indexes = [ptr::null_mut(); 4];
+        let mut storage = [0; 24];
+        RenderVis_FrustumIndexes(clips.as_ptr(), storage.as_mut_ptr(), indexes.as_mut_ptr());
+        let mut key = 0;
+        let mut bad = 0;
+        assert_eq!(RenderVis_WalkSoft(&world, root, clips.as_ptr(), indexes.as_ptr().cast(),
+            0, 1, &mut key, render, &mut bad), 0);
+        assert_eq!(leaves[N].key, 0);
+        let mut expected = 1;
+        for i in (0..N).rev() {
+            expected += 1; // nonempty splitter
+            if i % 3 == 2 {
+                assert_eq!(leaves[i].key, expected);
+                expected += 1;
+            } else {
+                assert_eq!(leaves[i].key, -1);
+            }
+        }
+        assert_eq!(key, expected);
+    }
 }

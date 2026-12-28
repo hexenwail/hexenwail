@@ -321,6 +321,30 @@ float R_WaterWarpAmount (void)
 	return v;
 }
 
+/* Adjacent tiles, fan triangles and both moment OIT passes revisit the same
+ * grid lines. Cache only the two separable sines, on demand for unpinned
+ * vertices. The exact double argument is the whole key (zero-init is sin(0));
+ * hash collisions only evict. Depth, UV warp, material and view-dependent
+ * reflection are applied afresh, never carried across draws or map loads. */
+static double R_RippleSin (int axis, float coord, float wtime)
+{
+	static struct ripple_sample {
+		double angle, value;
+	} samples[2][256];
+	struct ripple_sample *sample;
+	uint32_t bits;
+	double angle = coord * 0.05 + wtime;
+
+	memcpy (&bits, &coord, sizeof(bits));
+	sample = &samples[axis][(bits * 2654435769u) >> 24];
+	if (sample->angle != angle)
+	{
+		sample->angle = angle;
+		sample->value = sin (angle);
+	}
+	return sample->value;
+}
+
 /*
 =============
 R_WaterRipple
@@ -350,7 +374,7 @@ static float R_WaterRipple (float x, float y, float wtime, float depth)
 {
 	if (!(depth > 0))
 		return 0;
-	return -depth * 0.5f * (1.0f + sin(x*0.05 + wtime) * sin(y*0.05 + wtime));
+	return -depth * 0.5f * (1.0f + R_RippleSin (0, x, wtime) * R_RippleSin (1, y, wtime));
 }
 
 /*
