@@ -534,7 +534,6 @@ void CL_Init (void);
 void CL_ClearState (void);
 void CL_SetLightstyleLevels (lightstyle_t *ls);	/* r_flatlightstyles, uhexen2-a5nn.11 */
 
-void CL_EstablishConnection (const char *host);
 void CL_SignonReply (void);
 
 int  CL_ReadFromServer (void);

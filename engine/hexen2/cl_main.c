@@ -57,28 +57,14 @@ cvar_t	cl_showunbound = {"cl_showunbound", "0", CVAR_ARCHIVE};
 cvar_t	cfg_unbindall = {"cfg_unbindall", "1", CVAR_ARCHIVE};
 
 #if defined(H2W_INTEGRATED)
-/* A control-packet accept is not enough to identify H2: an HW endpoint (or a
- * stale listener beside it) can produce bytes that satisfy that tiny reply.
- * Keep plain joins provisional until the first real H2 server message. */
-#define CL_AUTO_H2_CONFIRM_TIMEOUT 5.0
-qboolean cl_auto_h2_pending;
-static double cl_auto_h2_started;
-static char cl_auto_h2_host[MAX_QPATH];
-
+extern qboolean cl_auto_h2_pending;
+extern int CL_TryFallback (int force);
 static qboolean CL_AutoProtocolFallback (qboolean force)
 {
-	char host[MAX_QPATH];
-
-	if (!cl_auto_h2_pending ||
-	    (!force && realtime - cl_auto_h2_started < CL_AUTO_H2_CONFIRM_TIMEOUT))
-		return false;
-	q_strlcpy (host, cl_auto_h2_host, sizeof(host));
-	cl_auto_h2_pending = false;
-	Con_Printf ("Hexen II accepted but sent no signon data; trying HexenWorld...\n");
-	CL_Disconnect ();
-	if (!HWCL_Connect (host))
-		Host_Error ("Invalid multiplayer server address");
-	return true;
+	int result = CL_TryFallback (force);
+	if (result < 0)
+		Host_Propagate (1);
+	return result > 0;
 }
 #endif
 
@@ -267,83 +253,6 @@ void CL_Disconnect_f (void)
 	CL_Disconnect ();
 	if (sv.active)
 		Host_ShutdownServer (false);
-}
-
-/*
-=====================
-CL_EstablishConnection
-
-Host should be either "local" or a net address to be passed on
-=====================
-*/
-void CL_EstablishConnection (const char *host)
-{
-#if defined(H2W_INTEGRATED)
-	qboolean auto_protocol = true;
-	qboolean return_onerror;
-#endif
-	if (cls.state == ca_dedicated)
-		return;
-
-	if (cls.demoplayback)
-		return;
-
-	CL_Disconnect ();
-
-#if defined(H2W_INTEGRATED)
-	/* Explicit schemes bypass detection. Plain addresses try the bounded H2
-	 * handshake first, then HW only if H2 did not answer (not if rejected). */
-	if (!q_strncasecmp(host, "hw://", 5))
-	{
-		if (!HWCL_Connect (host + 5))
-			Host_Error ("Invalid HexenWorld server address");
-		return;
-	}
-	if (!q_strncasecmp(host, "h2://", 5))
-	{
-		host += 5;
-		auto_protocol = false;
-	}
-	if (!*host || !q_strcasecmp(host, "local"))
-		auto_protocol = false;
-	/* A failed H2 probe must not return to the menu while HW is joining. */
-	return_onerror = m_return_onerror;
-	if (auto_protocol)
-		m_return_onerror = false;
-#endif
-
-	cls.netcon = NET_Connect (host);
-#if defined(H2W_INTEGRATED)
-	if (!cls.netcon && auto_protocol && net_connect_no_response)
-	{
-		Con_Printf ("No Hexen II response; trying HexenWorld...\n");
-		if (!HWCL_Connect (host))
-			Host_Error ("Invalid multiplayer server address");
-		return;
-	}
-	if (!cls.netcon)
-		m_return_onerror = return_onerror;
-#endif
-	if (!cls.netcon)
-		Host_Error ("%s: connect failed", __thisfunc__);
-	Con_DPrintf ("%s: connected to %s\n", __thisfunc__, host);
-
-#if defined(H2W_INTEGRATED)
-	if (auto_protocol)
-	{
-		q_strlcpy (cl_auto_h2_host, host, sizeof(cl_auto_h2_host));
-		cl_auto_h2_started = realtime;
-		cl_auto_h2_pending = true;
-	}
-#endif
-	cls.demonum = -1;			// not in the demo loop now
-	cls.state = ca_connected;
-	cls.signon = 0;				// need all the signon messages before playing
-	if (!NET_IsLocalConnection (cls.netcon))
-		SCR_SetLoadingStatus ("Waiting for server info");
-
-	MSG_WriteByte (&cls.message, clc_nop);	// fixes connection getting stuck after displaying
-								// the "Connection accepted" msg..
 }
 
 /* Finalization may abort the host frame; keep it outside the Rust call. */

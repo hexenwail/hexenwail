@@ -80,10 +80,16 @@ int Host_TryUpdateEffects (sizebuf_t *msg)
 {
 	HOST_CALLBACK (SV_UpdateEffects (msg));
 }
-int Host_TryConnect (const char *name)
+int Host_TryNetConnect (const char *name, struct qsocket_s **socket)
 {
-	HOST_CALLBACK (CL_EstablishConnection (name));
+	HOST_CALLBACK (*socket = NET_Connect (name));
 }
+#ifdef H2W_INTEGRATED
+int Host_TryHWConnect (const char *name, int *connected)
+{
+	HOST_CALLBACK (*connected = HWCL_Connect (name));
+}
+#endif
 int Host_TryAllocEdict (edict_t **out)
 {
 	HOST_CALLBACK (*out = ED_Alloc ());

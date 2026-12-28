@@ -108,7 +108,7 @@ DRAIN = r'''
 use core::ffi::c_int;
 type DemoResult<T> = Result<T, ()>;
 const CONNECTED: i32 = 2;
-#[repr(C)] struct Client { state: i32, playback: i32, demonum: i32, signon: i32, message: i32, socket: *mut u8 }
+#[repr(C)] struct Client { state: i32, demoplayback: i32, demonum: i32, signon: i32, message: i32, netcon: *mut core::ffi::c_void }
 #[repr(C)] struct Fields { last_received: *mut f32 }
 extern "C" {
     static mut cls: Client;
@@ -126,33 +126,60 @@ unsafe fn receive(force: bool) -> DemoResult<i32> {
 unsafe fn invoke(parse: unsafe extern "C" fn()) -> DemoResult<()> { parse(); Ok(()) }
 #[no_mangle]
 unsafe extern "C" fn CL_DrainMessages() -> i32 { drain().unwrap_or(-2) }
+use core::ffi::c_char;
+const MAX_QPATH: usize = 64;
+const PRINT_NORMAL: u32 = 0;
+const PRINT_DEVEL: u32 = 2;
+type VmResult<T> = Result<T, ()>;
+unsafe fn dedicated() -> bool { cls.state == 0 }
+fn status(code: i32) -> VmResult<()> { if code == 0 { Ok(()) } else { Err(()) } }
+mod vm_callback {
+    pub fn host_error(_: *const core::ffi::c_char) -> Result<(), ()> { Err(()) }
+}
+mod net_dispatch_h2 {
+    extern "C" { pub fn NET_IsLocalConnection(s: *mut core::ffi::c_void) -> i32; }
+}
+mod msg_io {
+    extern "C" { pub fn MSG_WriteByte(msg: *mut i32, value: i32); }
+}
+extern "C" {
+    fn CL_Disconnect();
+    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
+    fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
+    #[link_name = "strcasecmp"] fn q_strcasecmp(a: *const c_char, b: *const c_char) -> i32;
+    #[link_name = "strncasecmp"] fn q_strncasecmp(a: *const c_char, b: *const c_char, n: usize) -> i32;
+    #[link_name = "copy_name"] fn q_strlcpy(dst: *mut c_char, src: *const c_char, n: usize);
+}
+#[path = "@CONNECT@"] mod connection;
+#[no_mangle]
+unsafe extern "C" fn join(name: *const c_char) -> i32 { connection::establish(name).is_err() as i32 }
 '''
 
 
 JOIN_STUBS = r'''
-enum { ca_dedicated, ca_disconnected, ca_connected, clc_nop };
+enum { ca_dedicated, ca_disconnected, ca_connected };
 struct { int state,demoplayback,demonum,signon,message; void *netcon; } cls;
 static struct { float last_received_message; } cl;
 const struct { float *last_received; } Demo_Fields = { &cl.last_received_message };
 extern int CL_DrainMessages(void);
 static struct { int integer; } cl_shownet;
-static qboolean net_connect_no_response, m_return_onerror;
+qboolean net_connect_no_response, m_return_onerror;
 static int net_calls, hw_calls, net_result, hw_result=1, disconnects;
 static char last_net[128], last_hw[128];
 double realtime;
 static int reads[4], readpos, parse_signon;
-#define CL_AUTO_H2_CONFIRM_TIMEOUT 5.0
-qboolean cl_auto_h2_pending;
-static double cl_auto_h2_started;
-static char cl_auto_h2_host[MAX_QPATH];
+extern qboolean cl_auto_h2_pending;
+extern int CL_TryFallback(int force), join(const char *name);
+void copy_name(char *d, const char *s, size_t n) { q_strlcpy(d,s,n); }
 static jmp_buf abort_join;
-static void CL_Disconnect(void) { disconnects++; cl_auto_h2_pending=false; }
-static void *NET_Connect(const char *h) {
+void CL_Disconnect(void) { disconnects++; cl_auto_h2_pending=false; }
+int Host_TryNetConnect(const char *h, void **socket) {
     net_calls++; q_strlcpy(last_net,h,sizeof(last_net));
-    return net_result ? &cls : NULL;
+    *socket = net_result ? &cls : NULL;
+    return 0;
 }
-static qboolean HWCL_Connect(const char *h) {
-    hw_calls++; q_strlcpy(last_hw,h,sizeof(last_hw)); return hw_result;
+int Host_TryHWConnect(const char *h, int *connected) {
+    hw_calls++; q_strlcpy(last_hw,h,sizeof(last_hw)); *connected=hw_result; return 0;
 }
 static void HWCL_Frame(void) {}
 static qboolean HWCL_Active(void) { return false; }
@@ -178,18 +205,21 @@ static void CL_UpdateTEnts(void) {}
 static void CL_UpdateDevStats(void) {}
 void CL_DemoKeyframe(void) {}	/* demo rewind keyframes, #76 */
 static void Host_Error(const char *fmt,...) { (void)fmt; longjmp(abort_join,1); }
+static void Host_Propagate(int failed) { if (failed) longjmp(abort_join,1); }
+static void CL_EstablishConnection(const char *host) { Host_Propagate(join(host)); }
+void CON_Printf(unsigned flags, const char *fmt,...) { (void)flags; (void)fmt; }
 static void Con_Printf(const char *fmt,...) { (void)fmt; }
 #define Con_DPrintf Con_Printf
-static void SCR_SetLoadingStatus(const char *fmt,...) { (void)fmt; }	/* #571 */
-static qboolean NET_IsLocalConnection(void *s) { (void)s; return false; }
-static void MSG_WriteByte(int *m,int b) { *m=b; }
+void SCR_SetLoadingStatus(const char *fmt,...) { (void)fmt; }	/* #571 */
+qboolean NET_IsLocalConnection(void *s) { (void)s; return false; }
+void MSG_WriteByte(int *m,int b) { *m=b; }
 static void reset(void) {
     memset(&cls,0,sizeof(cls)); memset(&cl,0,sizeof(cl));
     cls.state = ca_disconnected;
     memset(reads,0,sizeof(reads)); readpos=parse_signon=0;
     net_calls=hw_calls=disconnects=0; realtime=100; cl_shownet.integer=0;
     net_result=0; hw_result=1; net_connect_no_response=0; m_return_onerror=1;
-    cl_auto_h2_pending=false; cl_auto_h2_started=0; cl_auto_h2_host[0]=0;
+    cl_auto_h2_pending=false;
 }
 '''
 
@@ -197,13 +227,11 @@ JOIN_TESTS = r'''
 int main(void) {
     reset(); net_result=1; CL_EstablishConnection("host:26900");
     assert(net_calls==1 && hw_calls==0 && cls.state==ca_connected);
-    assert(cl_auto_h2_pending && cl_auto_h2_started==realtime);
-    assert(!strcmp(cl_auto_h2_host,"host:26900"));
+    assert(cl_auto_h2_pending && cls.message==1 && cls.demonum==-1 && cls.signon==0);
     realtime += 4.9; assert(!CL_AutoProtocolFallback(false));
     realtime += .2; assert(CL_AutoProtocolFallback(false));
     assert(disconnects==2 && hw_calls==1 && !strcmp(last_hw,"host:26900"));
-    reset(); cl_auto_h2_pending=true; cl_auto_h2_started=realtime;
-    q_strlcpy(cl_auto_h2_host,"dropped",sizeof(cl_auto_h2_host));
+    reset(); net_result=1; CL_EstablishConnection("dropped");
     assert(CL_AutoProtocolFallback(true)); /* provisional qsocket died early */
     assert(hw_calls==1 && !strcmp(last_hw,"dropped"));
     reset(); net_connect_no_response=1; CL_EstablishConnection("host:26950");
@@ -227,17 +255,14 @@ int main(void) {
     if (!setjmp(abort_join)) { CL_EstablishConnection("hw://bad"); assert(0); }
     assert(net_calls==0);
 
-    reset(); cls.netcon=&cls; cls.state=ca_connected; cl_auto_h2_pending=true;
-    cl_auto_h2_started=90; q_strlcpy(cl_auto_h2_host,"queued",sizeof(cl_auto_h2_host));
+    reset(); net_result=1; CL_EstablishConnection("queued"); realtime+=10;
     reads[0]=1; reads[1]=0; parse_signon=1; CL_ReadFromServer();
     assert(cls.signon==1 && !cl_auto_h2_pending && hw_calls==0 && readpos==2);
-    assert(cl.last_received_message == 100); /* arrival, not load completion */
-    reset(); cls.netcon=&cls; cls.state=ca_connected; cl_auto_h2_pending=true;
-    cl_auto_h2_started=90; q_strlcpy(cl_auto_h2_host,"nop",sizeof(cl_auto_h2_host));
+    assert(cl.last_received_message == 110); /* arrival, not load completion */
+    reset(); net_result=1; CL_EstablishConnection("nop"); realtime+=10;
     reads[0]=1; reads[1]=0; CL_ReadFromServer();
     assert(hw_calls==1 && !strcmp(last_hw,"nop")); /* svc_nop cannot confirm H2 */
-    reset(); cls.netcon=&cls; cls.state=ca_connected; cl_auto_h2_pending=true;
-    cl_auto_h2_started=realtime; q_strlcpy(cl_auto_h2_host,"dropped",sizeof(cl_auto_h2_host));
+    reset(); net_result=1; CL_EstablishConnection("dropped");
     reads[0]=-1; CL_ReadFromServer(); assert(hw_calls==1); /* early socket loss */
     reset(); cls.demoplayback=1; cls.state=ca_connected;
     reads[0]=2; reads[1]=1; reads[2]=0; CL_ReadFromServer();
@@ -260,16 +285,15 @@ def main():
         "join": PRELUDE + JOIN_STUBS + function(
             "engine/hexen2/cl_main.c", "static qboolean CL_AutoProtocolFallback (qboolean force)"
         ) + function(
-            "engine/hexen2/cl_main.c", "void CL_EstablishConnection (const char *host)"
-        ) + function(
             "engine/hexen2/cl_main.c", "int CL_ReadFromServer (void)"
         ) + JOIN_TESTS,
     }
     with tempfile.TemporaryDirectory(prefix="multiplayer-join-") as tmp:
         obj = Path(tmp) / "drain.o"
-        source = DRAIN + function("engine/rust/src/cl_demo.rs", "unsafe fn drain()")
+        source = DRAIN.replace("@CONNECT@", str(ROOT / "engine/rust/src/cl_connect.rs"))
+        source += function("engine/rust/src/cl_demo.rs", "unsafe fn drain()")
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", "-O",
-                        "--cfg", 'feature="cl_entities_hw"', "-Cpanic=abort", "-o", obj, "-"],
+                        "--cfg", 'feature="cl_entities_hw"', "--cfg", 'feature="cl_hw_serverdata"', "-Cpanic=abort", "-o", obj, "-"],
                        input=source, text=True, check=True)
         for name, source in cases.items():
             cfile = Path(tmp) / (name + ".c")

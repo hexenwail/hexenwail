@@ -14,12 +14,14 @@ use crate::strlcpy::q_strlcpy;
 use crate::vm_callback::{invoke, status, VmResult};
 use core::ffi::c_char;
 
+#[path = "cl_connect.rs"]
+mod connection;
+
 extern "C" {
     static cl_startmenu: CvarC;
     static cl_startdemos: CvarC;
     fn CL_Disconnect();
     fn CL_Disconnect_f();
-    fn Host_TryConnect(name: *const c_char) -> i32;
     fn Host_ClientIntermission() -> i32;
     #[cfg(feature = "cl_hw_serverdata")]
     fn HWCL_Active() -> i32;
@@ -125,7 +127,7 @@ unsafe fn forward(include_verb: bool) {
 crate::vm_export!(Host_Reconnect_f, Host_TryReconnect, reconnect());
 
 pub(crate) unsafe fn connect_local() -> VmResult<()> {
-    status(Host_TryConnect(c"local".as_ptr()))?;
+    connection::establish(c"local".as_ptr())?;
     reconnect()
 }
 
@@ -161,7 +163,7 @@ unsafe fn connect() -> VmResult<()> {
     if q_strcasecmp(name.as_ptr(), c"local".as_ptr()) != 0 {
         SCR_SetLoadingStatus(c"Connecting to %s...".as_ptr(), name.as_ptr());
     }
-    status(Host_TryConnect(name.as_ptr()))?;
+    connection::establish(name.as_ptr())?;
     #[cfg(feature = "cl_hw_serverdata")]
     if q_strncasecmp(name.as_ptr(), c"hw://".as_ptr(), 5) == 0 && HWCL_Active() == 0 {
         return invoke(SCR_EndLoadingPlaque);
