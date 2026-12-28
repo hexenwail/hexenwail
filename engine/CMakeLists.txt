@@ -806,7 +806,6 @@ set(COMMON_SOURCES
     # From hexen2
     ${ENGINE_TOP}/hexen2/host.c
     ${ENGINE_TOP}/hexen2/host_cmd.c
-    ${ENGINE_TOP}/hexen2/host_async.c
     # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
     # Command and allocator policy is compiled into each Rust target.
     ${SERVER_PHYSICS_SOURCES}
@@ -1615,7 +1614,6 @@ else()
     list(REMOVE_ITEM SERVER_SOURCES
         ${ENGINE_TOP}/hexen2/host.c        # superseded by hexen2/server/host.c
         ${ENGINE_TOP}/hexen2/host_cmd.c    # superseded by hexen2/server/host_cmd.c
-        ${ENGINE_TOP}/hexen2/host_async.c  # background-save worker needs SDL threads
     )
     # (wad.c used to be removed here too -- gfx.wad lumps are renderer-only
     # data.  It is no longer an engine source at all: the wad port lives in the

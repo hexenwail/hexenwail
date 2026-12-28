@@ -106,7 +106,7 @@ and "the client can *replace* h2ded".
 A second, subtler duplication: the client-dedicated path and `h2ded`
 are **two parallel server implementations**. The client uses
 `hexen2/host.c` with `ca_dedicated` branches; `h2ded` drops `host.c` /
-`host_cmd.c` / `host_async.c` and substitutes `hexen2/server/host.c` +
+`host_cmd.c` and substitutes `hexen2/server/host.c` +
 `host_cmd.c` + `server/sys_{unix,win}.c`
 (`engine/CMakeLists.txt:1396–1422`). Any unification must pick one host
 implementation and delete the other — a behavioural decision (e.g. the

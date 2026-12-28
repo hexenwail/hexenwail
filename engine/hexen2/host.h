@@ -136,27 +136,14 @@ typedef struct {
 
 int Host_ReadSaveTitle (FILE *file, char *title, char *scratch);
 
-/* APC queue */
-void AsyncQueue_Init(void);
-void AsyncQueue_Destroy(void);
-void AsyncQueue_Drain(void);
-void Host_InvokeOnMainThread(void (*func)(void *param), void *param);
-qboolean Host_TryInvokeOnMainThread(void (*func)(void *param), void *param);
-qboolean Host_OnMainThread(void);
-
-/* Con_Printf substitute that is safe to call from any thread: prints
- * directly on the main thread, otherwise defers to the next AsyncQueue_Drain. */
-void Host_PrintAsync (const char *fmt, ...) FUNC_PRINTF(1,2);
-
 /* Background save */
+#ifndef __EMSCRIPTEN__
+void Host_DrainSaveError(void);
 void Host_InitSave(void);
 void Host_ShutdownSave(void);
+#endif
 void Host_WaitForSaveThread(void);
 qboolean Host_IsSaving(void);
 void Host_SubmitSave(const savedata_t *data);
-/* Shared with rust/src/host_save.rs. Native workers report any failure on
- * the main thread. The web command historically ignores long paths. */
-enum { SAVE_COMMITTED, SAVE_COPY_ERROR, SAVE_PATH_ERROR, SAVE_OPEN_ERROR, SAVE_WRITE_ERROR };
-int Host_CommitSave (const savedata_t *data);
 
 #endif	/* HX2_HOST_H */

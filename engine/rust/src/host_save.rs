@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Hexen II save slots and hub GIPs (both host_cmd.c targets and host_async.c).
+// Hexen II save slots, worker commits and hub GIPs.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2001 contributors of the Anvil of Thyrion project
@@ -7,9 +7,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // Each command, nested hub restore and worker commit has its own stack cursor.
-// Only libc stream operations run inside a step: the C driver owns files,
-// paths, engine layouts and callbacks (which can re-enter or longjmp). The
-// worker borrows just its immutable savedata_t; no engine state is shared.
+// The C host handles frame-aborting callbacks outside the Rust cursor.
+// The worker borrows only its immutable snapshot, never live server state.
 
 use core::ffi::{c_char, c_int, c_void, CStr};
 
@@ -361,6 +360,36 @@ impl Gip {
 
 // Opaque libc streams share scan whitespace, float rounding, EOF and pushback
 // with the effect, inventory and VM codecs. No FILE or engine pointer escapes.
+#[cfg(not(test))]
+#[cfg(all(feature = "engine_storage", not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
+pub(crate) use stream::commit_save;
+
+// The browser has no worker. Execute the same commit synchronously, including
+// in the standalone host replay which exercises the browser warning policy.
+#[cfg(not(test))]
+#[cfg(all(not(feature = "h2ded_target"), any(target_arch = "wasm32", not(feature = "engine_storage"))))]
+#[no_mangle]
+pub unsafe extern "C" fn Host_SubmitSave(data: *const Snapshot) {
+    extern "C" { fn CON_Printf(flags: u32, fmt: *const c_char, ...); }
+    let warning = match stream::commit_save(data) {
+        1 => c"Warning: save copy failed.\n",
+        3 => c"Warning: could not write info.dat.\n",
+        4 => c"Warning: save write error.\n",
+        _ => return,
+    };
+    CON_Printf(0, warning.as_ptr());
+}
+
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn Host_IsSaving() -> c_int { 0 }
+
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn Host_WaitForSaveThread() {
+    // Host_SubmitSave finishes before it returns on this target.
+}
+
 mod stream {
     use super::*;
     use core::{ptr, slice};
@@ -547,8 +576,7 @@ mod stream {
     // The standalone host replay supplies its own filesystem and copy events.
     #[cfg(not(test))]
     #[cfg(not(feature = "h2ded_target"))]
-    #[no_mangle]
-    pub unsafe extern "C" fn Host_CommitSave(data: *const Snapshot) -> c_int {
+    pub(crate) unsafe fn commit_save(data: *const Snapshot) -> c_int {
         let sd = &*data;
         let dest = sd.destination.as_ptr();
         let mut path = [0; PATH_MAX];
