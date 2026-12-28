@@ -21,28 +21,10 @@
  */
 #include "quake_sound.h"
 #define STREAM_ATTACHED			16
-typedef struct
-{
-	int	type;
-	int	entity;
-	int	tag;
-	int	flags;
-	int	skin;
-	struct qmodel_s *models[4];
-	vec3_t	source;
-	vec3_t	dest;
-	vec3_t	offset;
-	float	endTime;
-	float	lastTrailTime;
-	qboolean fixed_dest;	/* CL_CreateStream: never re-aimed by cl_truelightning */
-} stream_t;
-extern stream_t *CL_ReserveEffectStream (int effect, int tag, double now);
 extern int CL_InstallStream (int type, int ent, int flags, int tag, float duration,
         int skin, qmodel_t *const models[4], const vec3_t source, const vec3_t dest,
         const vec3_t origin, double now, int fixed);
 extern void CL_DrawStreams (byte *colormap, float aim);
-_Static_assert (sizeof(stream_t) == (sizeof(void *) == 8 ? 104 : 84) &&
-                offsetof(stream_t, source) == (sizeof(void *) == 8 ? 56 : 36), "Rust stream ABI");
 extern int StreamEntityCount;
 /* Quake's copy of sound/<name> under its private name, or NULL when no
  * Quake PAK is mounted or neither game has the file (hknight/hit.wav is
@@ -220,20 +202,6 @@ qboolean CL_CreateStream (int type, int ent, int flags, int tag, float duration,
 	if (result < 0)
 		Con_Printf ("stream list overflow\n");
 	return result > 0;
-}
-
-void CL_CreateEffectStream (int effect, int tag,
-		const vec3_t source, const vec3_t dest)
-{
-	stream_t *stream;
-
-	stream = CL_ReserveEffectStream (effect, tag, cl.time);
-	if (!stream)
-		return;
-	stream->models[0] = Mod_ForName ("models/stchain.mdl", true);
-	stream->endTime = cl.time + 0.1;
-	VectorCopy (source, stream->source);
-	VectorCopy (dest, stream->dest);
 }
 
 void CL_UpdateTEnts(void)
