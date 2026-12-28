@@ -83,48 +83,30 @@
           strs = builtins.filter builtins.isString parts;
         in builtins.elemAt strs 1;
 
-        # Source filter: what the CMake builds actually read, and nothing else.
-        #
-        # An allowlist rather than a denylist, because the failure modes are
-        # not symmetric: forgetting to deny something silently costs cache
-        # hits forever, while forgetting to allow something fails the build
-        # immediately and loudly.  Note this runs *after* git has already
-        # dropped .gitignored paths (result, capture.rdc, the demo tarball,
-        # build artefacts), so it only has to reason about tracked files.
-        #
-        # Why each entry is here -- check before removing one:
-        #   CMakeLists.txt  the root list; `utils` configures against it
-        #                   (BUILD_UTILS=ON), the engine packages `cd engine`
-        #   engine          the client, h2ded and the WASM build
-        #   utils           qbsp/light/vis/hcc et al
-        #   hw_utils        the HexenWorld master server and rcon clients
-        #   common          shared sources, pulled in by all three lists above
-        #   scripts         utils/CMakeLists.txt reads it (mk_header.c)
-        #   libs            vendored libTiMidity, compiled into the engine as
-        #                   the tier-2 MIDI fallback codec when
-        #                   USE_CODEC_TIMIDITY is on (always, for WASM and for
-        #                   any build without FluidSynth) -- uhexen2-unvi
-        #   oslibs          Windows compatibility headers and the upstream
-        #                   SDL3 SDK linked and shipped by .#win64
-        #
-        # Deliberately absent, and the reason it is safe: flake.nix,
-        # flake.lock and shell-wasm.nix (a source copy of the recipe is not a
-        # build input -- keeping them meant every flake edit rebuilt every
-        # package from scratch), assets, patches, tools, LICENSE and
-        # the legacy top-level Makefile (not read by any CMake build).  The
-        # release package reaches scripts/, oslibs/ and COPYING through
-        # ${self}, which is the unfiltered flake source, so trimming here
-        # cannot starve it.
+        # Standalone tools configure from the root, not engine/. Both native
+        # and MinGW use the same Cargo crate and embed the same two data files.
+        utilsSrc = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./CMakeLists.txt
+            ./engine/rust/Archive.cmake
+            ./utils/CMakeLists.txt
+            ./utils/rust/Cargo.toml
+            ./utils/rust/Cargo.lock
+            ./utils/rust/src
+            ./utils/texutils/palette/palette.lmp
+            ./utils/jsh2color/data_unix/default.def
+          ];
+        };
+
+        # Engine targets configure from engine/. Keep the standalone tools
+        # and CI scripts out of their source hash (#1962).
         filteredSrc =
           let
             root = toString ./.;
             keep = [
-              "CMakeLists.txt"
               "engine"
-              "utils"
-              "hw_utils"
               "common"
-              "scripts"
               "oslibs"
               "libs"
             ];
@@ -635,7 +617,7 @@
             pname = "hexenwail-utils";
             inherit version;
 
-            src = filteredSrc;
+            src = utilsSrc;
 
             nativeBuildInputs = [ pkgs.cmake pkgs.cargo pkgs.rustc ];
 
@@ -1667,7 +1649,7 @@
             # Explicit `name` — see .#win64 above.
             name = "hexenwail-utils-win64-${version}";
 
-            src = filteredSrc;
+            src = utilsSrc;
 
             nativeBuildInputs = [ pkgs.cmake ] ++ rustCrossWin64.nativeBuildInputs;
             inherit (rustCrossWin64) depsBuildBuild;
