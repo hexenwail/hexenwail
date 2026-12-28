@@ -10,6 +10,9 @@
 #pragma GCC diagnostic pop
 #undef SV_ParseWorldspawnSky
 #include "adapter.h"
+void SV_SaveEffects(FILE *file);
+void SV_LoadLightstyles(FILE *file, char block[32768]);
+void SV_LoadEffects(FILE *file);
 int SaveGamestate(qboolean);
 static int LoadGamestate(const char *, const char *, int);
 static void RestoreClients(int);

@@ -461,9 +461,6 @@ const char *SV_GetLevelname (void);
 
 void SV_ParseEffect (sizebuf_t *sb);
 void SV_UpdateEffects (sizebuf_t *sb);
-void SV_SaveEffects (FILE *FH);
-void SV_LoadLightstyles (FILE *f, char str[32768]);
-void SV_LoadEffects (FILE *FH);
 
 /* Inventory save/load functions */
 void INV_WritePage(FILE *f, struct ex_inventory_page_s *page, int clientId);

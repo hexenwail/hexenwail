@@ -18,6 +18,7 @@ use crate::fs_bases::MAKEPATH_USERDIR;
 use crate::host_reentry::reenter;
 use crate::quakestore::{Path, PATH_MAX};
 use crate::server_client_h2::{host_client, sv, sv_globals, svs, PRINT_DEVEL, PRINT_NORMAL};
+use crate::sv_effect_h2::{SvEffect_Load, SvEffect_LoadLightstyles, SvEffect_Save};
 use crate::sv_main_inv::{INV_SavePages, SV_TryLoadInventory};
 use crate::vm_callback::{host_error, VmResult};
 use core::ffi::{c_char, c_void, CStr};
@@ -85,8 +86,6 @@ extern "C" {
 
 #[cfg(feature = "vm_callbacks")]
 extern "C" {
-    fn Host_TrySaveEffects(file: *mut c_void) -> i32;
-    fn Host_TryLoadEffects(file: *mut c_void, block: *mut c_char) -> i32;
     fn Host_TryWriteGlobals(file: *mut c_void) -> i32;
     fn Host_TryWriteEdict(file: *mut c_void, ent: *mut Edict) -> i32;
     fn Host_TryGetString(handle: i32, out: *mut *const c_char) -> i32;
@@ -95,9 +94,6 @@ extern "C" {
 }
 #[cfg(not(feature = "vm_callbacks"))]
 extern "C" {
-    fn SV_SaveEffects(file: *mut c_void);
-    fn SV_LoadLightstyles(file: *mut c_void, block: *mut c_char);
-    fn SV_LoadEffects(file: *mut c_void);
     fn ED_WriteGlobals(file: *mut c_void);
     fn ED_Write(file: *mut c_void, ent: *mut Edict);
     fn ED_ParseGlobals(start: *const c_char);
@@ -199,7 +195,10 @@ pub(crate) unsafe fn save_level(clients: i32) -> VmResult<bool> {
                 g.skill = skill.value;
                 g.time = sv.time;
             }
-            Phase::SaveEffects => crate::vm_call!(SV_SaveEffects, Host_TrySaveEffects, stream.0)?,
+            Phase::SaveEffects => {
+                let result = SvEffect_Save(stream.0);
+                check_effects(&mut stream, result, true)?;
+            }
             Phase::SavePages => INV_SavePages(stream.0),
             Phase::WriteGlobals => {
                 crate::vm_call!(ED_WriteGlobals, Host_TryWriteGlobals, stream.0)?
@@ -226,22 +225,18 @@ pub(crate) unsafe fn save_level(clients: i32) -> VmResult<bool> {
     }
 }
 
-unsafe fn read_effects(file: &mut Stream, block: *mut c_char) -> VmResult<()> {
-    #[cfg(feature = "vm_callbacks")]
-    {
-        // The legacy effect codecs close the FILE themselves on a malformed
-        // record, before they raise the host diagnostic.
-        if Host_TryLoadEffects(file.0, block) != 0 {
-            file.0 = ptr::null_mut();
-            return Err(crate::vm_callback::Cancelled);
-        }
+unsafe fn check_effects(
+    file: &mut Stream,
+    result: crate::sv_effect_h2::FileResult,
+    writing: bool,
+) -> VmResult<()> {
+    let mut text = [0; 128];
+    let message = crate::sv_effect_h2::effect_file_error(result, writing as i32, &mut text);
+    if message.is_null() {
+        return Ok(());
     }
-    #[cfg(not(feature = "vm_callbacks"))]
-    {
-        SV_LoadLightstyles(file.0, block);
-        SV_LoadEffects(file.0);
-    }
-    Ok(())
+    file.close();
+    host_error(message)
 }
 
 unsafe fn parse_edict(start: *const c_char, number: i32) -> VmResult<*mut Edict> {
@@ -333,7 +328,12 @@ pub(crate) unsafe fn load_level(
                 #[cfg(not(feature = "h2ded_target"))]
                 crate::vm_callback::invoke(SCR_EndLoadingPlaque)?;
             }
-            Phase::LoadEffects => read_effects(&mut stream, block)?,
+            Phase::LoadEffects => {
+                let styles = SvEffect_LoadLightstyles(stream.0, block);
+                check_effects(&mut stream, styles, false)?;
+                let effects = SvEffect_Load(stream.0);
+                check_effects(&mut stream, effects, false)?;
+            }
             Phase::LoadPages => {
                 let error = SV_TryLoadInventory(stream.0);
                 if !error.is_null() {
