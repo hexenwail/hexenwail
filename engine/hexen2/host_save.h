@@ -322,8 +322,8 @@ qboolean Host_SaveGameToName (const char *name, qboolean quiet)
 	return Host_RunSlot (SLOT_NAMED, name, quiet);
 }
 #endif
-static void Host_Savegame_f (void) { Host_RunSlot (SLOT_SAVE, NULL, false); }
-static void Host_Loadgame_f (void) { Host_RunSlot (SLOT_LOAD, NULL, false); }
-static void Host_DeleteSave_f (void) { Host_RunSlot (SLOT_DELETE, NULL, false); }
+void Host_Savegame_f (void) { Host_RunSlot (SLOT_SAVE, NULL, false); }
+void Host_Loadgame_f (void) { Host_RunSlot (SLOT_LOAD, NULL, false); }
+void Host_DeleteSave_f (void) { Host_RunSlot (SLOT_DELETE, NULL, false); }
 
 #endif /* HX2_HOST_SAVE_H */

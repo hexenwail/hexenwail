@@ -35,7 +35,7 @@ pub(crate) unsafe fn player_command() -> bool {
     false
 }
 
-unsafe fn allowed(allow_coop: bool) -> bool {
+pub(crate) unsafe fn allowed(allow_coop: bool) -> bool {
     player_command()
         && *sv_globals.deathmatch == 0.0
         && (allow_coop || *sv_globals.coop == 0.0)

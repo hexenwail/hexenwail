@@ -100,6 +100,7 @@ int Host_TryUpdateEffects (sizebuf_t *msg)
 	 type name args { type result; Host_Propagate (checked pass); return result; }
 
 HOST_VOID (Cbuf_Execute, Cbuf_TryExecute, (void), ())
+HOST_VOID (Host_Quit_f, Host_TryQuit, (void), ())
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())
 HOST_VOID (Host_ShutdownServer, Host_TryShutdownServer, (qboolean crash), (crash))
 HOST_VOID (Host_ReenterClients, Host_TryReenterClients,

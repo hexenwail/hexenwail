@@ -35,7 +35,7 @@ HOST_CMD = ROOT / "engine" / "hexen2" / "host_cmd.c"
 
 SIGS = [
     "static edict_t *FindViewthing (void)\n{",
-    "static void Host_Viewmodel_f (void)\n{",
+    "void Host_Viewmodel_f (void)\n{",
 ]
 
 PRELUDE = r'''

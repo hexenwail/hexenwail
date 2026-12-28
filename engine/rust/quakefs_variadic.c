@@ -6,9 +6,8 @@
  * Two reasons, both of them about the boundary rather than the logic, which
  * stays in engine/rust/src/quakefs.rs:
  *
- * 1. FS_MakePath_VA and FS_MakePath_VABUF are C-variadic (quakefs.h:239,242,
- *    thirteen call sites in host.c, host_cmd.c, menu.c, server/host_cmd.c and
- *    sv_ccmds.c).  Rust cannot *define* a C-variadic function on stable --
+ * 1. FS_MakePath_VA and FS_MakePath_VABUF are C-variadic. Rust cannot
+ *    define a C-variadic function on stable --
  *    `c_variadic` is unstable -- so the variadic signature has to be C.  It
  *    formats with q_vsnprintf into the buffer the Rust module hands it and
  *    then applies the same overflow rule the non-variadic do_MakePath does,

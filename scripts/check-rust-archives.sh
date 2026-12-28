@@ -256,18 +256,21 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" Host_ClearMemory "$h2"
     check_count "$binary" Host_ReenterClients "$h2"
     check_count "$binary" Host_ShutdownServer "$h2"
+    check_count "$binary" Host_Quit_f "$h2"
     check_count "$archive" Host_MarkLevelMemory "$h2"
     if [ "$variant" = client ]; then
         check_count "$archive" SV_TryStartSound 1
         check_count "$archive" Host_TryClearMemory 1
         check_count "$archive" Host_TryReenterClients 1
         check_count "$archive" Host_TryShutdownServer 1
+        check_count "$archive" Host_TryQuit 1
         check_count "$archive" SV_TryReserveSignonSpace 1
     else
         check_count "$archive" SV_StartSound 1
         check_count "$archive" Host_ClearMemory "$h2"
         check_count "$archive" Host_ReenterClients "$h2"
         check_count "$archive" Host_ShutdownServer "$h2"
+        check_count "$archive" Host_Quit_f "$h2"
         check_count "$archive" SV_ReserveSignonSpace "$h2"
     fi
     check_count "$binary" SV_ReserveSignonSpace "$h2"
@@ -284,8 +287,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" "$hwucmd"
         check_count "$binary" "$sym" "$hwucmd"
     done
-    # #1171: so are its operator commands; Hexen II's are host_cmd.c's, under
-    # other names.
+    # #1171: HexenWorld alone registers its operator commands here.
     check_count "$archive" SV_InitOperatorCommands "$hwucmd"
     check_count "$binary" SV_InitOperatorCommands "$hwucmd"
     check_count "$archive" SV_WriteClientdataToMessage 1

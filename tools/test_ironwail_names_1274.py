@@ -34,7 +34,7 @@ gl_finish (engine/hexen2/gl_rmain.c, gl_rmisc.c, engine/h2shared/rg_frame.c)
     under gl_finish ahead of R_RenderScene, and RG_Finish instead under
     USE_SDL_GPU when R_GPU ().
 
-fly (engine/rust/src/host_cheats.rs and both host_cmd.c files)
+fly (engine/rust/src/host_cheats.rs and host_commands.rs)
   * Host_Fly_f with each host's command routing, lifted and run: toggles MOVETYPE_FLY /
     MOVETYPE_WALK, `fly 1` / `fly 0` set it (any non-zero atof is on), more
     arguments print usage and change nothing, deathmatch, coop and skill 3
@@ -63,12 +63,11 @@ RMAIN = "engine/hexen2/gl_rmain.c"
 RMISC = "engine/hexen2/gl_rmisc.c"
 RGFRAME = "engine/h2shared/rg_frame.c"
 RGDEV = "engine/h2shared/rg_device.h"
-HOST = "engine/hexen2/host_cmd.c"
-HOSTDED = "engine/hexen2/server/host_cmd.c"
+HOST = "engine/rust/src/host_commands.rs"
 ADMIN = "engine/rust/src/host_cheats.rs"
 SVINPUT = "engine/rust/src/sv_input_h2.rs"
 SCORECARD = "history/ARE_WE_IRONWAIL_YET.md"
-FILES = (VIEW, DRAW, VIDSDL, RSURF, RMAIN, RMISC, RGFRAME, RGDEV, HOST, HOSTDED, ADMIN, SVINPUT, SCORECARD)
+FILES = (VIEW, DRAW, VIDSDL, RSURF, RMAIN, RMISC, RGFRAME, RGDEV, HOST, ADMIN, SVINPUT, SCORECARD)
 
 
 def compiler():
@@ -476,19 +475,17 @@ int main (void)
 
 def check_fly(t, cc, work):
     errs = []
-    for rel, define in ((HOST, "#define CLIENT\n"), (HOSTDED, "")):
-        src = t[rel]
+    for define in ("#define CLIENT\n", ""):
         name = "fly_" + ("client" if define else "ded")
         obj = str(Path(work) / (name + ".o"))
         cfg = [] if define else ["--cfg", 'feature="h2ded_target"']
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
                         "-O", "-Cpanic=abort", *cfg, "-o", obj, "-"],
                        input=FLY_TYPES + t[ADMIN], text=True, check=True)
-        errs += ["%s: %s" % (rel, e) for e in
+        errs += ["%s: %s" % (name, e) for e in
                  run_c(cc, work, name, define + FLY_HARNESS, [obj])]
-        init = function(src, r"void Host_InitCommands \(void\)") or ""
-        if 'Cmd_AddCommand ("fly", Host_Fly_f);' not in init:
-            errs.append("%s: Host_InitCommands does not register fly" % rel)
+    if 'Cmd_AddCommand(c"fly".as_ptr(), Some(Host_Fly_f));' not in t[HOST]:
+        errs.append("shared host registry does not register fly")
     if 'b"fly"' not in t[SVINPUT]:
         errs.append("sv_input_h2.rs: the server's client-command allowlist drops fly")
     return errs
@@ -500,8 +497,7 @@ FLY_MUTANTS = [
     (ADMIN, "if on { FLY } else { WALK }", "if on { FLY } else { NOCLIP }", "off goes to noclip"),
     (ADMIN, "atof(Cmd_Argv(1)) != 0.0", "atoi(Cmd_Argv(1)) != 0", "fly 0.5 read as off"),
     (ADMIN, "1 => (*sv_player).v.movetype != FLY,", "1 => true,", "no toggle"),
-    (HOST, '\tCmd_AddCommand ("fly", Host_Fly_f);\n', "", "client never registers fly"),
-    (HOSTDED, '\tCmd_AddCommand ("fly", Host_Fly_f);\n', "", "dedicated never registers fly"),
+    (HOST, 'Cmd_AddCommand(c"fly".as_ptr(), Some(Host_Fly_f));', "", "hosts never register fly"),
     (ADMIN, "    Cmd_ForwardToServer();", "    {}", "typed fly not forwarded"),
 ]
 

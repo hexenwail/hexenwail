@@ -467,6 +467,8 @@ mod host_frame;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_rules;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_commands;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_cheats;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_chat;

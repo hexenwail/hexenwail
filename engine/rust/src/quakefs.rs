@@ -6029,8 +6029,7 @@ pub unsafe extern "C" fn FS_PrintStartupNotice() {
 // what cannot come across, and where it goes instead
 //============================================================================
 // `FS_MakePath_VA` (quakefs.h:239) and `FS_MakePath_VABUF` (:242) are the
-// file's only two C-variadic exports, with thirteen call sites in host.c,
-// host_cmd.c, menu.c, server/host_cmd.c and sv_ccmds.c.  Rust cannot *define* a
+// file's only two C-variadic exports. Rust cannot *define* a
 // C-variadic function on stable -- `c_variadic` is unstable, and defining one
 // contradicts the crate's no-nightly, no-dependency rule -- so those two entry
 // points stay in C, in a small shim beside engine/rust/quakefs_target.c that
