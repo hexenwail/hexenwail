@@ -37,7 +37,128 @@ mod live {
     static mut EffectEntities: [RenderEntity; 256] = unsafe { zeroed() };
     #[no_mangle]
     static mut cl_effect_used: Slots = [0; 8];
+    use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
     use crate::server_client_h2::map::Effect;
+    type Vec3 = [f32; 3];
+
+    #[repr(C)]
+    pub struct Xbow {
+        origin: [Vec3; 5],
+        velocity: Vec3,
+        angle: Vec3,
+        vel: [Vec3; 5],
+        ent: [i32; 5],
+        state: [i32; 5],
+        gone: [f32; 5],
+        time: f32,
+        active: i32,
+        turned: i32,
+        bolts: i32,
+        seed: i32,
+    }
+    const _: () = assert!(core::mem::size_of::<Xbow>() == 224);
+
+    #[repr(C)]
+    pub struct Volley {
+        origin: Vec3,
+        right: Vec3,
+        sheep: i32,
+    }
+
+    #[no_mangle]
+    static mut hw_effect_seed: u32 = 0;
+    extern "C" {
+        fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_ReadVolley(
+        x: &mut Xbow,
+        v: *mut Volley,
+        sheep: i32,
+    ) -> *const core::ffi::c_char {
+        let origin = [coord(), coord(), coord()];
+        x.angle = [angle(), angle(), 0.0];
+        if sheep == 0 {
+            x.bolts = byte().min(5);
+            x.seed = byte();
+        } else {
+            x.bolts = 5;
+        }
+        x.turned = byte() & 31;
+        x.active = byte() & 31;
+        let mut right = [0.0; 3];
+        AngleVectors(&x.angle, &mut x.velocity, &mut right, ptr::null_mut());
+        crate::cl_stream::direction(&mut x.velocity);
+        hw_effect_seed = x.seed as u32;
+        x.ent = [-1; 5];
+        v.write(Volley {
+            origin,
+            right,
+            sheep,
+        });
+        match (sheep, x.bolts) {
+            (0, 5) => c"models/flaming.mdl",
+            (0, _) => c"models/arrow.mdl",
+            _ => c"models/polymrph.spr",
+        }
+        .as_ptr()
+    }
+
+    // Read one bolt at a time. A full pool or a failed model load must
+    // stop *before* consuming the next turned bolt's optional coordinates.
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_ReadBolt(
+        x: &mut Xbow,
+        v: &Volley,
+        index: i32,
+        map: *mut u8,
+    ) -> *mut RenderEntity {
+        let i = index as usize;
+        let random = |scale| crate::effect_seed::scaled(&mut *(&raw mut hw_effect_seed), scale);
+        x.gone[i] = 1.0 + random(2.0);
+        let turned = x.turned & (1 << i) != 0;
+        let mut aim = x.velocity;
+        if turned {
+            x.origin[i] = [coord(), coord(), coord()];
+            let angles = [angle(), angle(), 0.0];
+            AngleVectors(&angles, &mut aim, ptr::null_mut(), ptr::null_mut());
+        } else {
+            x.origin[i] = v.origin;
+        }
+        // VectorScale evaluated its multiplier once per axis. A single
+        // speed draw would change both the trajectory and all later bolts.
+        x.vel[i] = aim.map(|axis| {
+            axis * if v.sheep != 0 {
+                700.0
+            } else {
+                800.0 + random(500.0)
+            }
+        });
+        if !turned {
+            let spread = if v.sheep != 0 {
+                index * 75 - 150
+            } else {
+                index * 100 - (x.bolts - 1) * 50
+            };
+            for axis in 0..3 {
+                let mut side = v.right[axis] * spread as f32;
+                if v.sheep == 0 {
+                    side = (side as f64 * 0.333) as f32;
+                    x.origin[i][axis] = (v.origin[axis] as f64 + 0.05 * side as f64) as f32;
+                }
+                x.vel[i][axis] += side;
+            }
+        }
+        let slot = CL_NewEffectEntity(map);
+        x.ent[i] = slot;
+        if slot < 0 {
+            return ptr::null_mut();
+        }
+        let entity = &mut EffectEntities[slot as usize];
+        entity.origin = x.origin[i];
+        entity
+    }
 
     #[repr(C)]
     struct Fields {
@@ -49,7 +170,6 @@ mod live {
         star: usize,
         outer: usize,
         inner: usize,
-        bolts: usize,
         bow: usize,
         count: usize,
         chunks: usize,
@@ -70,8 +190,8 @@ mod live {
             40 | 41 | 67 | 68 | 72 | 73 => core::slice::from_ref(member(effect, f.missile)),
             65 | 71 => {
                 // MSG_ReadByte returns -1 for a truncated bolt count.
-                let bolts = *member::<i32>(effect, f.bolts);
-                &member::<[i32; 5]>(effect, f.bow)[..bolts.max(0) as usize]
+                let x: &Xbow = member(effect, f.bow);
+                &x.ent[..x.bolts.max(0) as usize]
             }
             _ => &[],
         }
