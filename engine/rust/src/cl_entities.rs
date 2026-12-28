@@ -222,7 +222,36 @@ mod reset {
         build: *mut u8,
     }
 
+    #[cfg(feature = "engine_storage")]
+    const CL_ResetFields: Reset = unsafe {
+        use crate::{cl_storage::*, client_static::cls, server_client_h2::sv};
+        use core::mem::size_of;
+        const fn region<T>(data: *mut T) -> Region {
+            Region { data: data.cast(), size: size_of::<T>() }
+        }
+        Reset {
+            active: &raw const sv.active,
+            client: region(&raw mut cl),
+            statics: (&raw mut cl_static_entities).cast(),
+            count: &raw const cl.num_statics,
+            stride: size_of::<RenderEntity>(),
+            message: &raw mut cls.message,
+            frags: region(&raw mut cl_efrags),
+            entities: region(&raw mut cl_entities),
+            lights: region(&raw mut cl_dlights),
+            styles: region(&raw mut cl_lightstyle),
+            free: &raw mut cl.free_efrags,
+            frame: &raw mut cl.current_frame,
+            sequence: &raw mut cl.current_sequence,
+            reference: &raw mut cl.reference_frame,
+            last: &raw mut cl.last_frame,
+            last_sequence: &raw mut cl.last_sequence,
+            build: &raw mut cl.need_build,
+        }
+    };
+
     extern "C" {
+        #[cfg(not(feature = "engine_storage"))]
         static CL_ResetFields: Reset;
         static mut v_bloodscreen: crate::texteff::Blood;
         fn CL_ShutdownCSProgs();
