@@ -66,154 +66,26 @@ const demo_region_t CL_Effects_Regions[] = {
 	DEMO_REGION(hw_effect_seed),
 };
 
-static void CL_FreeEffect (int idx)
-{
-	int		i;
+extern void CL_StartEffect (int idx, int type);
+extern void CL_FreeEffect (int idx);
 
-	switch (cl.Effects[idx].type)
-	{
-	case CE_RAIN:
-		break;
-
-	case CE_SNOW:
-		break;
-
-	case CE_FOUNTAIN:
-		break;
-
-	case CE_QUAKE:
-		break;
-
-	case CE_WHITE_SMOKE:
-	case CE_GREEN_SMOKE:
-	case CE_GREY_SMOKE:
-	case CE_RED_SMOKE:
-	case CE_SLOW_WHITE_SMOKE:
-	case CE_TELESMK1:
-	case CE_TELESMK2:
-	case CE_GHOST:
-	case CE_REDCLOUD:
-	case CE_ACID_MUZZFL:
-	case CE_FLAMESTREAM:
-	case CE_FLAMEWALL:
-	case CE_FLAMEWALL2:
-	case CE_ONFIRE:
-		CL_FreeEffectEntity (cl.Effects[idx].ef.Smoke.entity_index);
-		break;
-
-	/* Just go through animation and then remove */
-	case CE_SM_WHITE_FLASH:
-	case CE_YELLOWRED_FLASH:
-	case CE_BLUESPARK:
-	case CE_YELLOWSPARK:
-	case CE_SM_CIRCLE_EXP:
-	case CE_BG_CIRCLE_EXP:
-	case CE_SM_EXPLOSION:
-	case CE_LG_EXPLOSION:
-	case CE_FLOOR_EXPLOSION:
-	case CE_FLOOR_EXPLOSION3:
-	case CE_BLUE_EXPLOSION:
-	case CE_REDSPARK:
-	case CE_GREENSPARK:
-	case CE_ICEHIT:
-	case CE_MEDUSA_HIT:
-	case CE_MEZZO_REFLECT:
-	case CE_FLOOR_EXPLOSION2:
-	case CE_XBOW_EXPLOSION:
-	case CE_NEW_EXPLOSION:
-	case CE_MAGIC_MISSILE_EXPLOSION:
-	case CE_BONE_EXPLOSION:
-	case CE_BLDRN_EXPL:
-	case CE_BRN_BOUNCE:
-	case CE_LSHOCK:
-	case CE_ACID_HIT:
-	case CE_ACID_SPLAT:
-	case CE_ACID_EXPL:
-	case CE_LBALL_EXPL:
-	case CE_FBOOM:
-	case CE_BOMB:
-	case CE_FIREWALL_SMALL:
-	case CE_FIREWALL_MEDIUM:
-	case CE_FIREWALL_LARGE:
-		CL_FreeEffectEntity (cl.Effects[idx].ef.Smoke.entity_index);
-		break;
-
-	/* Go forward then backward through animation then remove */
-	case CE_WHITE_FLASH:
-	case CE_BLUE_FLASH:
-	case CE_SM_BLUE_FLASH:
-	case CE_RED_FLASH:
-		CL_FreeEffectEntity (cl.Effects[idx].ef.Flash.entity_index);
-		break;
-
-	case CE_RIDER_DEATH:
-		break;
-
-	case CE_GRAVITYWELL:
-		break;
-
-	case CE_TELEPORTERPUFFS:
-		for (i = 0 ; i < 8 ; ++i)
-			CL_FreeEffectEntity (cl.Effects[idx].ef.Teleporter.entity_index[i]);
-		break;
-
-	case CE_TELEPORTERBODY:
-		CL_FreeEffectEntity (cl.Effects[idx].ef.Teleporter.entity_index[0]);
-		break;
-
-	case CE_BONESHARD:
-	case CE_BONESHRAPNEL:
-	case CE_HW_BONEBALL:
-	case CE_HW_RAVENSTAFF:
-	case CE_HW_RAVENPOWER:
-	case CE_HW_DRILLA:
-		CL_FreeEffectEntity (cl.Effects[idx].ef.Missile.entity_index);
-		break;
-
-	case CE_HW_RIPPLE:
-		CL_FreeEffectEntity (cl.Effects[idx].ef.Smoke.entity_index);
-		break;
-
-	case CE_HW_TRIPMINE:
-	case CE_HW_TRIPMINESTILL:
-	case CE_HW_SCARABCHAIN:
-		CL_FreeEffectEntity (cl.Effects[idx].ef.Chain.ent1);
-		break;
-
-	case CE_HW_XBOWSHOOT:
-	case CE_HW_SHEEPINATOR:
-		for (i = 0; i < cl.Effects[idx].ef.Xbow.bolts; ++i)
-			CL_FreeEffectEntity (cl.Effects[idx].ef.Xbow.ent[i]);
-		break;
-
-	case CE_HW_MISSILESTAR:
-	case CE_HW_EIDOLONSTAR:
-		CL_FreeEffectEntity (cl.Effects[idx].ef.Star.entity_index);
-		CL_FreeEffectEntity (cl.Effects[idx].ef.Star.ent1);
-		CL_FreeEffectEntity (cl.Effects[idx].ef.Star.ent2);
-		break;
-
-	case CE_HW_DEATHBUBBLES:
-		break;
-
-	case CE_CHUNK:
-		for (i = 0 ; i < cl.Effects[idx].ef.Chunk.numChunks ; i++)
-			CL_FreeEffectEntity (cl.Effects[idx].ef.Chunk.entity_index[i]);
-		break;
-	}
-
-	memset(&cl.Effects[idx], 0, sizeof(struct EffectT));
-	cl.active_effects[idx >> 5] &= ~(1u << (idx & 31));
-}
-
-static void CL_StartEffect (int idx, int type)
-{
-	/* Clear and free both leave the whole slot zeroed. */
-	if (cl.Effects[idx].type)
-		CL_FreeEffect (idx);
-	cl.Effects[idx].type = type;
-	cl.active_effects[idx >> 5] |= 1u << (idx & 31);
-}
+/* Offsets into the native EffectT union, paired with cl_effect.rs. */
+const struct cl_effect_fields {
+	size_t smoke, flash, teleporter, missile, chain, star, outer, inner, bolts, bow, count, chunks;
+} cl_effect_fields = {
+	offsetof(struct EffectT, ef.Smoke.entity_index),
+	offsetof(struct EffectT, ef.Flash.entity_index),
+	offsetof(struct EffectT, ef.Teleporter.entity_index),
+	offsetof(struct EffectT, ef.Missile.entity_index),
+	offsetof(struct EffectT, ef.Chain.ent1),
+	offsetof(struct EffectT, ef.Star.entity_index),
+	offsetof(struct EffectT, ef.Star.ent1),
+	offsetof(struct EffectT, ef.Star.ent2),
+	offsetof(struct EffectT, ef.Xbow.bolts),
+	offsetof(struct EffectT, ef.Xbow.ent),
+	offsetof(struct EffectT, ef.Chunk.numChunks),
+	offsetof(struct EffectT, ef.Chunk.entity_index),
+};
 
 //==========================================================================
 //
@@ -1420,43 +1292,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		CL_FreeEffect (idx);
 	else if (hexenworld)
 		CL_Muzzle_NewHWEffect (idx);	/* cl_muzzle_hw, #574 */
-}
-
-entity_t *CL_EffectMissileEntity (int idx, int part)
-{
-	int	e = -1;
-
-	if (idx < 0 || idx >= MAX_EFFECTS)
-		return NULL;
-	switch (cl.Effects[idx].type)
-	{
-	case CE_BONESHARD:
-	case CE_BONESHRAPNEL:
-	case CE_HW_BONEBALL:
-	case CE_HW_RAVENSTAFF:
-	case CE_HW_RAVENPOWER:
-	case CE_HW_DRILLA:
-		if (part == 0)
-			e = cl.Effects[idx].ef.Missile.entity_index;
-		break;
-	case CE_HW_XBOWSHOOT:
-	case CE_HW_SHEEPINATOR:
-		if (part >= 0 && part < 5 && part < cl.Effects[idx].ef.Xbow.bolts)
-			e = cl.Effects[idx].ef.Xbow.ent[part];
-		break;
-	}
-	return (e >= 0 && e < MAX_EFFECT_ENTITIES) ? &EffectEntities[e] : NULL;
-}
-
-void CL_EndEffect (void)
-{
-	int		idx;
-
-	idx = MSG_ReadByte();
-
-	if (idx < 0 || idx >= MAX_EFFECTS)
-		return;
-	CL_FreeEffect(idx);
 }
 
 void CL_EndHWEffect (int idx)

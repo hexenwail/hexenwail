@@ -72,7 +72,7 @@ pub static mut sv_max_edicts: i32 = MAX_EDICTS;
 // alignment; sv_effect_h2 accesses their fields by the target offsets.
 #[repr(C)]
 pub(crate) struct Effect {
-    kind: i32,
+    pub(crate) kind: i32,
     expire_time: f32,
     entity_index: [i32; 16],
     velocity: [[f32; 3]; 16],
