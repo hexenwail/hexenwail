@@ -65,7 +65,6 @@ pub(crate) unsafe fn drive(schedule: crate::host_tick::Schedule) -> i32 {
     extern "C" { fn SV_SendClientMessagesQuake(); }
     #[cfg(not(feature = "h2ded_target"))]
     extern "C" {
-        fn Host_TrySendCmd() -> i32;
         fn Host_TryAccept() -> i32;
         fn Host_TryGates() -> i32;
         fn Host_TryFixtures() -> i32;
@@ -91,7 +90,7 @@ pub(crate) unsafe fn drive(schedule: crate::host_tick::Schedule) -> i32 {
             #[cfg(not(feature = "h2ded_target"))]
             other => {
                 let failed = match other {
-                    Action::LocalCommand | Action::RemoteCommand => Host_TrySendCmd(),
+                    Action::LocalCommand | Action::RemoteCommand => crate::cl_input::CL_SendCmd(),
                     Action::Accept => Host_TryAccept(),
                     Action::Gates => Host_TryGates(),
                     Action::Fixtures => Host_TryFixtures(),

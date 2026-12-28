@@ -750,58 +750,6 @@ int CL_ReadFromServer (void)
 	return 0;
 }
 
-/*
-=================
-CL_SendCmd
-=================
-*/
-void CL_SendCmd (void)
-{
-#if defined(H2W_INTEGRATED)
-	usercmd_t	cmd;
-	int		buttons, edges, impulse;
-	if (HWCL_Active ())
-	{
-		if (cls.signon != SIGNONS)
-			return;
-
-		CL_BuildMove (&cmd);
-		/* Sampled once: both of these clear the input state they read. */
-		buttons = CL_GetButtonBits (&edges);
-		impulse = CL_GetImpulse ();
-		HWCL_PredictUsercmd (&cmd, buttons, impulse);
-		/* cl_muzzle_hw's round trip; a choked tick's stamp is
-		 * overwritten by the send that really spends the sequence */
-		CL_Muzzle_HWSent (HWCL_OutgoingSequence ());
-		HWCL_SendCmd (&cmd, buttons, edges, impulse);
-		return;
-	}
-#endif
-
-	if (cls.state != ca_connected)
-		return;
-
-	if (cls.signon == SIGNONS)
-	{
-		usercmd_t move;
-		CL_BuildMove (&move);
-		if (CL_SendMove (&move) == -1)
-		{
-			Con_Printf ("CL_SendMove: lost server connection\n");
-			CL_Disconnect ();
-		}
-	}
-
-	switch (CL_FlushReliable ())
-	{
-	case 0:
-		Con_DPrintf ("%s: can't send\n", __thisfunc__);
-		break;
-	case -1:
-		Host_Error ("%s: lost server connection", __thisfunc__);
-	}
-}
-
 static void CL_Sensitivity_save_f (void)
 {
 	static float save_sensitivity = 3;

@@ -102,7 +102,15 @@ int Host_TryFrameName (qmodel_t *model, int frame, const char **name)
 	HOST_CALLBACK (hdr = (aliashdr_t *)Mod_Extradata (model);
 		       *name = hdr ? hdr->frames[frame].name : NULL);
 }
-int Host_TrySendCmd (void) { HOST_CALLBACK (CL_SendCmd ()); }
+#ifdef H2W_INTEGRATED
+#include "cl_muzzle.h"
+int Host_TryHWMove (const usercmd_t *cmd, int buttons, int edges, int impulse)
+{
+	HOST_CALLBACK (HWCL_PredictUsercmd (cmd, buttons, impulse);
+		       CL_Muzzle_HWSent (HWCL_OutgoingSequence ());
+		       HWCL_SendCmd (cmd, buttons, edges, impulse));
+}
+#endif
 int Host_TryAccept (void) { HOST_CALLBACK (SV_CheckForNewClients ()); }
 int Host_TryGates (void) { HOST_CALLBACK (SV_QuakeTeleportGates ()); }
 int Host_TryFixtures (void) { HOST_CALLBACK (SV_QuakeFixturesFrame ()); }

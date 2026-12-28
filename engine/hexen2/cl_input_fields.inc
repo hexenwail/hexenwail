@@ -23,6 +23,7 @@ const struct {
 };
 
 _Static_assert(clc_frame == 6 && clc_move == 3, "movement packet opcodes");
+_Static_assert(ca_connected == 2 && sizeof(cactive_t) == sizeof(int), "connection state");
 const struct {
 	int *messages;
 	const qboolean *playback;
@@ -32,8 +33,10 @@ const struct {
 	const vec3_t *angles;
 	usercmd_t *command;
 	sizebuf_t *reliable;
+	const cactive_t *state;
+	const int *signon;
 } CL_MoveFields = {
 	&cl.movemessages, &cls.demoplayback, &cls.netcon,
-	&cl.reference_frame, &cl.current_sequence, cl.mtime, &cl.viewangles, &cl.cmd, &cls.message
+	&cl.reference_frame, &cl.current_sequence, cl.mtime, &cl.viewangles, &cl.cmd, &cls.message,
+	&cls.state, &cls.signon
 };
-extern int CL_FlushReliable (void);

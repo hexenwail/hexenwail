@@ -54,7 +54,7 @@ from hw_prediction_fixture import prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
-CLMAIN = ROOT / "engine/hexen2/cl_main.c"
+CLMAIN = ROOT / "engine/rust/src/cl_input.rs"
 INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
 
 PRELUDE = r'''
@@ -333,10 +333,10 @@ def source_checks(clhw, clmain):
             body = function_body(clhw, fn)
             if not re.search(r"HWCL_PredReset \(&hwcl_pred\);\n\thwcl_held_impulse = 0;\n", body):
                 errs.append("%s must drop the held impulse with the ring" % fn)
-        send = function_body(clmain, "CL_SendCmd")
-        if send.count("CL_GetImpulse ()") != 1 or "impulse = CL_GetImpulse ();" not in send:
+        send = clmain.partition('fn CL_SendCmd()')[2]
+        if send.count("CL_GetImpulse()") != 1 or "let impulse = CL_GetImpulse();" not in send:
             errs.append("CL_SendCmd must sample the impulse exactly once")
-        if "HWCL_SendCmd (&cmd, buttons, edges, impulse);" not in send:
+        if "Host_TryHWMove(cmd, buttons, edges, impulse)" not in send:
             errs.append("CL_SendCmd must hand the sampled impulse to HWCL_SendCmd")
     except ValueError as e:
         errs.append(str(e))
@@ -406,7 +406,7 @@ MUTANTS = [
      "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;",
      "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;", 1),
     ("CL_SendCmd samples the impulse twice", "clmain",
-     "\t\tHWCL_SendCmd (&cmd, buttons, edges, impulse);", "\t\tHWCL_SendCmd (&cmd, buttons, edges, CL_GetImpulse ());", 1),
+     "Host_TryHWMove(cmd, buttons, edges, impulse)", "Host_TryHWMove(cmd, buttons, edges, CL_GetImpulse())", 1),
 ]
 
 CONTROLS = [

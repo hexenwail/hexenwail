@@ -65,7 +65,7 @@ from hw_prediction_fixture import prediction_lib
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
 BUTTONS = ROOT / "engine/rust/src/cl_buttons.rs"
-CLMAIN = ROOT / "engine/hexen2/cl_main.c"
+CLMAIN = ROOT / "engine/rust/src/cl_input.rs"
 INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
 
 PRELUDE = r'''
@@ -523,10 +523,10 @@ def source_checks(s):
             body = function_body(s["clhw"], fn)
             if not re.search(r"HWCL_PredReset \(&hwcl_pred\);\n(?:\t.*\n)*?\thwcl_held_buttons = 0;\n", body):
                 errs.append("%s must drop the held presses with the ring" % fn)
-        send = function_body(s["clmain"], "CL_SendCmd")
-        if send.count("CL_GetButtonBits (") != 1 or "buttons = CL_GetButtonBits (&edges);" not in send:
+        send = s["clmain"].partition('fn CL_SendCmd()')[2]
+        if send.count("CL_GetButtonBits(") != 1 or "let buttons = CL_GetButtonBits(&mut edges);" not in send:
             errs.append("CL_SendCmd must sample the buttons and their edges exactly once")
-        if "HWCL_SendCmd (&cmd, buttons, edges, impulse);" not in send:
+        if "Host_TryHWMove(cmd, buttons, edges, impulse)" not in send:
             errs.append("CL_SendCmd must hand the edges to HWCL_SendCmd")
     except ValueError as e:
         errs.append(str(e))
@@ -604,7 +604,7 @@ MUTANTS = [
     ("HWCL_ParseServerData keeps the held presses", "clhw",
      "\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;", "\thwcl_model_count = 1;", 1),
     ("CL_SendCmd drops the edges", "clmain",
-     "\t\tHWCL_SendCmd (&cmd, buttons, edges, impulse);", "\t\tHWCL_SendCmd (&cmd, buttons, 0, impulse);", 1),
+     "Host_TryHWMove(cmd, buttons, edges, impulse)", "Host_TryHWMove(cmd, buttons, 0, impulse)", 1),
 ]
 
 CONTROLS = [
