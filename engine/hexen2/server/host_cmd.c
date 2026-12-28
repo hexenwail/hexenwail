@@ -24,6 +24,7 @@
 
 #include "quakedef.h"
 #include "q_ctype.h"
+#include "host_lifecycle.inc"
 
 static	double	old_svtime;
 	/* sv.time of prev. level when changing levels, saved by changelevel2().

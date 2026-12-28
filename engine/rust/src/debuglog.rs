@@ -10,7 +10,7 @@ use crate::zone::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_uint, CStr};
 
 const LOG_NORMAL: c_uint = 1;
-const LOG_DEVEL: c_uint = 2;
+pub(crate) const LOG_DEVEL: c_uint = 2;
 const MAX_PRINTMSG: usize = 4096;
 
 // O_WRONLY | O_CREAT | O_TRUNC. Do not force binary mode: the Windows CRT
