@@ -86,21 +86,6 @@ static qboolean Host_PlayerCommand (void)
 	return false;
 }
 
-static qboolean Host_DedicatedConsole (void)
-{
-	return cls.state == ca_dedicated;
-}
-
-static const char *Host_KickOperator (void)
-{
-	if (!sv.active)
-	{
-		Cmd_ForwardToServer ();
-		return NULL;
-	}
-	return Host_DedicatedConsole() ? "Console" : cl_name.string;
-}
-
 #include "host_admin.inc"
 
 /*
