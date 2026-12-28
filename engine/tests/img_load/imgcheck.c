@@ -87,39 +87,6 @@ qboolean FS_DirectoryExists (const char *dirname)
 	return Lookup (dirname, full, 1) != 0;
 }
 
-/* quakefs_variadic.c's lookup batches: the same nesting and generations. */
-static int		batch_depth;
-static unsigned int	batch_gen;
-
-void FS_LookupBatchBegin (void)
-{
-	if (batch_depth++ == 0 && ++batch_gen == 0)
-		batch_gen = 1;
-}
-
-void FS_LookupBatchEnd (void)
-{
-	if (batch_depth > 0)
-		batch_depth--;
-}
-
-void FS_LookupBatchReset (void)
-{
-	batch_depth = 0;
-}
-
-unsigned int FS_LookupBatchGeneration (void)
-{
-	return batch_depth ? batch_gen : 0;
-}
-
-/* What FS_Gamedir and the other searchpath changes call. */
-void FS_LookupBatchInvalidate (void)
-{
-	if (batch_depth && ++batch_gen == 0)
-		batch_gen = 1;
-}
-
 long FS_OpenFileHandle_Silent (const char *filename, fshandle_t *fh, unsigned int *path_id)
 {
 	char	full[1024];

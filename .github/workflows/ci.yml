@@ -393,8 +393,9 @@ jobs:
       - name: Unit test replacement image search
         run: |
           set -euo pipefail
+          nix develop --command rustc --edition=2021 -O --crate-type=lib --emit=obj engine/rust/src/lookup_batch.rs -o lookup_batch.o
           nix develop --command sh -c "cc -Wall -Wextra -o imgcheck \
-            engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
+            engine/tests/img_load/imgcheck.c lookup_batch.o engine/h2shared/img_load.c \
             engine/h2shared/img_dds.c \
             common/strlcpy.c common/strlcat.c common/qsnprint.c \
             -Iengine/hexen2 -Iengine/h2shared -Icommon \
@@ -403,7 +404,7 @@ jobs:
           TMPDIR="${RUNNER_TEMP:-/tmp}" ./imgcheck
           # The browser build caps decodes at 4096 (img_load.h); same test.
           nix develop --command sh -c "cc -Wall -Wextra -DIMG_MAX_DECODE_DIM=4096 \
-            -o imgcheck4k engine/tests/img_load/imgcheck.c engine/h2shared/img_load.c \
+            -o imgcheck4k engine/tests/img_load/imgcheck.c lookup_batch.o engine/h2shared/img_load.c \
             engine/h2shared/img_dds.c \
             common/strlcpy.c common/strlcat.c common/qsnprint.c \
             -Iengine/hexen2 -Iengine/h2shared -Icommon \

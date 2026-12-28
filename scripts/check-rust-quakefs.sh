@@ -228,7 +228,7 @@ echo
 echo "== 5. the archive exports the whole ABI exactly once =="
 archive="$engine_build/rust/client/libengine_rs.a"
 [ -f "$archive" ] || { echo "FAIL: $archive was not built" >&2; exit 1; }
-symbols=()
+symbols=(FS_LookupBatchBegin FS_LookupBatchEnd FS_LookupBatchGeneration FS_LookupBatchInvalidate FS_LookupBatchReset FS_LookupBatchResets)
 while read -r sym; do
 	[ -n "$sym" ] && symbols+=("$sym")
 done < <(grep -oE '^(const char|char|void|int|long|qboolean|size_t|byte|unsigned int|fshandle_t|FILE) +\**([A-Za-z_][A-Za-z0-9_]*) *\(' \

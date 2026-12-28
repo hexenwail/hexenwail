@@ -202,9 +202,6 @@ qboolean FS_DirectoryExists (const char *dirname);
 	 * relative path without a trailing slash. Scans archive names, so ask
 	 * once per map, not once per asset. Does not change the last lookup. */
 
-/* These live in engine/rust/quakefs_variadic.c, not in the C original,
- * so they are declared extern: the quakefs differential harness renames every
- * plain declaration in this header to the C original's c_* name. */
 extern void FS_LookupBatchBegin (void);
 extern void FS_LookupBatchEnd (void);
 	/* Bracket a synchronous stretch of loading (a model, a texture search,
