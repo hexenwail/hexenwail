@@ -128,9 +128,9 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" HWCL_ReadServerHeader "$wad"
         check_count "$file" HWCL_ReadServerPlayer "$wad"
         if [ "$file" = "$archive" ]; then
+            check_count "$archive" Host_Init "$h2"
+            check_count "$archive" Host_Shutdown "$h2"
             if [[ $target == h2ded ]]; then
-                check_count "$archive" Host_Init 1
-                check_count "$archive" Host_Shutdown 1
                 check_count "$archive" Host_DedicatedError 1
                 check_count "$archive" Host_PrintTargets 1
                 check_count "$archive" Host_PrintText 1
