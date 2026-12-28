@@ -90,6 +90,8 @@ void Host_Pause_f (void);
 void Host_Say_f (void);
 void Host_Say_Team_f (void);
 void Host_Tell_f (void);
+void Host_PreSpawn_f (void);
+void Host_Begin_f (void);
 void Host_Shutdown(void);
 void Host_WriteConfiguration (const char *fname);
 /* Host_Error and Host_EndGame doesn't return either due to Sys_Error() or longjmp() */
