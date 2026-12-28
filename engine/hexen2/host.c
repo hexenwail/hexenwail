@@ -133,7 +133,7 @@ const struct {
 	&cl.num_efrags, cl.active_effects, &cl.time
 };
 
-int Host_TryRenderFrame (float time, int split);
+demo_outcome_t Host_TryRenderFrame (float time, int split);
 void Host_RunFrame (float time)
 {
 #ifdef FPS_20
@@ -142,7 +142,7 @@ void Host_RunFrame (float time)
 	const int split = 0;
 #endif
 	if (!setjmp(host_abort))
-		Host_Propagate (Host_TryRenderFrame (time, split));
+		Demo_Finish (Host_TryRenderFrame (time, split));
 }
 
 COMPILE_TIME_ASSERT(host_colormap_grades, VID_GRADES == 64);

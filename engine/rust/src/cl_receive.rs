@@ -6,12 +6,12 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 use super::*;
+use crate::cl_demo::{advance_time, drain, DemoResult};
 use crate::cl_init::cl_shownet;
 use crate::host_stats::CL_UpdateDevStats;
 
 extern "C" {
     fn R_UpdateParticles();
-    fn Host_TryDrain(result: *mut i32) -> i32;
     fn CL_RelinkEntities();
     fn CL_UpdateEffects();
     fn CL_Muzzle_ApplyEffects();
@@ -23,13 +23,12 @@ extern "C" {
     fn HWCL_Frame();
     fn HWCL_IncomingAcknowledged() -> i32;
     fn CL_Muzzle_HWAck(ack: i32);
-    fn CL_AdvanceTime();
     fn HWCL_ApplyState();
     fn HWCL_LinkPackedProjectiles();
     fn HWCL_UpdateTempEntities();
 }
 
-pub(crate) unsafe fn frame() -> VmResult<()> {
+pub(crate) unsafe fn frame() -> DemoResult<()> {
     invoke(R_UpdateParticles)?;
     if cls.state != 2 {
         #[cfg(feature = "cl_hw_serverdata")]
@@ -44,22 +43,21 @@ pub(crate) unsafe fn frame() -> VmResult<()> {
         // through an H2 qsocket, even if the old connection is still set.
         if HWCL_Active() != 0 {
             CL_Muzzle_HWAck(HWCL_IncomingAcknowledged());
-            invoke(CL_AdvanceTime)?;
+            advance_time()?;
             invoke(HWCL_ApplyState)?;
-            return present(true);
+            return Ok(present(true)?);
         }
         // A demo has no qsocket, but still needs the complete parse loop.
         if cls.netcon.is_null() && cls.demoplayback == 0 { return Ok(()); }
     }
-    let mut result = 0;
-    status(Host_TryDrain(&mut result))?;
+    let result = drain()?;
     #[cfg(feature = "cl_hw_serverdata")]
     if connection::fallback(result == -1)? { return Ok(()); }
     if result == -1 {
-        return crate::vm_callback::host_error(c"CL_ReadFromServer: lost server connection".as_ptr());
+        crate::vm_callback::host_error(c"CL_ReadFromServer: lost server connection".as_ptr())?;
     }
     if cl_shownet.integer != 0 { CON_Printf(PRINT_NORMAL, c"\n".as_ptr()); }
-    present(false)
+    Ok(present(false)?)
 }
 
 unsafe fn present(world: bool) -> VmResult<()> {

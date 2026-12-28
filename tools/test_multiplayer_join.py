@@ -124,10 +124,7 @@ unsafe fn receive(force: bool) -> DemoResult<i32> {
     if force { Err(()) } else { Ok(CL_GetMessage()) }
 }
 unsafe fn invoke(parse: unsafe extern "C" fn()) -> DemoResult<()> { parse(); Ok(()) }
-#[no_mangle]
-unsafe extern "C" fn Host_TryDrain(result: *mut i32) -> i32 {
-    match drain() { Ok(n) => { *result = n; 0 }, Err(()) => 1 }
-}
+mod cl_demo { pub(super) use super::{advance_time, drain, DemoResult}; }
 mod cl_init {
     #[repr(C)] pub struct Cvar { pub integer: i32 }
     extern "C" { pub static cl_shownet: Cvar; }

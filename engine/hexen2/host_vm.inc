@@ -138,8 +138,6 @@ int Host_TryInput (double hold)
 		       IN_Move (&cl.pendingcmd);
 		       CL_RestoreFixAngle (hold));
 }
-/* DemoRun may propagate a parser cancellation after the Rust drain returns. */
-int Host_TryDrain (int *result) { HOST_CALLBACK (*result = CL_DrainMessages ()); }
 int Host_TryScreen (void) { HOST_CALLBACK (SCR_UpdateScreen ()); }
 int Host_TryAudio (void)
 {

@@ -588,9 +588,12 @@ int CL_GetImpulse (void);
 // cl_demo.c
 //
 void CL_StopPlayback (void);
-void CL_AdvanceTime (void);	/* moves cl.time on, at cls.demospeed during playback (uhexen2-ofl9) */
+typedef struct {
+	int status, result;
+	size_t used, expected;
+} demo_outcome_t;
+int Demo_Finish (demo_outcome_t out);
 int CL_GetMessage (void);
-int CL_DrainMessages (void);
 
 void CL_Stop_f (void);
 void CL_Record_f (void);
