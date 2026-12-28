@@ -192,6 +192,7 @@ static void setup(void)
 		.functions = client_image.functions, .statements = client_image.code,
 		.globals = client_image.words, .strings = strings, .stringssize = sizeof(strings),
 		.builtins = builtins, .numbuiltins = 27 };
+	extern func_t csqc_entries[4];
 	csqc_active = true;
 	csqc_entries[CSQC_HUD] = failure == BAD_ENTRY ? 7 : 1; /* injected after loader validation */
 	csqc_entries[CSQC_SHUTDOWN] = 1;

@@ -15,7 +15,7 @@ Checked at source level:
     new slots up to the requested capacity (Z_Realloc zero-filled; PR_AllocString and
     PR_SetEngineString scan for NULL slots, so stale heap bytes there would be
     handed out as live strings);
-  - both releases -- PR_LoadProgs' and CSQC_Invoke' for the CSQC table
+  - both releases -- PR_LoadProgs' and CSQC_ReleaseImage' for the CSQC table
     it swaps in through PR_RestoreVMState -- are free;
   - Z_Realloc stays removed from the C zone and its Rust port, so nothing can
     pick the free-then-allocate realloc back up.
@@ -88,9 +88,9 @@ for m in re.finditer(r"\bpr_knownstrings\s*=\s*([^;]+);", edict):
         errors.append(f"pr_edict.c: pr_knownstrings assigned from something other than realloc: {rhs}")
 
 csqc = strip((ROOT / "engine/hexen2/cl_csqc.c").read_text())
-release = function_body(csqc, "CSQC_Invoke") or ""
+release = function_body(csqc, "CSQC_ReleaseImage") or ""
 if "free ((void *)csqc_state.knownstrings);" not in release:
-    errors.append("cl_csqc.c: CSQC_Invoke must release the CSQC table with free")
+    errors.append("cl_csqc.c: CSQC_ReleaseImage must release the CSQC table with free")
 
 for rel in ("engine/h2shared/zone.h", "engine/h2shared/zone.c", "engine/rust/src/zone.rs",
             "engine/rust/zone/tests/native.c", "engine/rust/zone/tests/gen_fixtures.sh",
