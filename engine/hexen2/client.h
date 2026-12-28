@@ -678,8 +678,6 @@ void CL_UpdateEffects (void);
 /* The entity effect idx draws its missile part with, or NULL: the crossbow's
  * bolt part, any other missile effect's one missile at part 0 (cl_muzzle). */
 entity_t *CL_EffectMissileEntity (int idx, int part);
-void CL_CreateEffectStream (int effect, int tag,
-		const vec3_t source, const vec3_t dest);
 extern	cvar_t	v_gunkick;
 extern	vec3_t	v_punchangles[2];
 void CL_LatchFixAngle (void);

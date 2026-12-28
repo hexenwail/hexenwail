@@ -14,8 +14,7 @@ const ATTACHED: i32 = 16;
 const SUNSTAFF1: i32 = 26;
 const SUNSTAFF2: i32 = 27;
 
-#[repr(C)]
-pub struct Stream {
+struct Stream {
     kind: i32,
     entity: i32,
     tag: i32,
@@ -58,10 +57,9 @@ fn reserve(pool: &mut Pool, entity: i32, tag: i32, now: f64) -> Option<&mut Stre
     free.map(|i| &mut pool[i])
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn CL_ReserveEffectStream(effect: i32, tag: i32, now: f64) -> *mut Stream {
+unsafe fn reserve_effect(effect: i32, tag: i32, now: f64) -> *mut Stream {
     // Negative keys don't collide with network entities. Resolve the model
-    // only after a slot exists, outside Rust: Mod_ForName can abort.
+    // only after a slot exists.
     let entity = -effect - 1;
     let Some(slot) = reserve(&mut *(&raw mut STREAMS), entity, tag, now) else {
         return ptr::null_mut();
@@ -71,6 +69,25 @@ pub unsafe extern "C" fn CL_ReserveEffectStream(effect: i32, tag: i32, now: f64)
     slot.entity = entity;
     slot.tag = tag;
     slot
+}
+
+#[cfg(feature = "engine_storage")]
+pub(crate) unsafe fn effect_stream(
+    effect: i32,
+    tag: i32,
+    now: f64,
+    source: Vec3,
+    dest: Vec3,
+) -> crate::vm_callback::VmResult<()> {
+    let slot = reserve_effect(effect, tag, now);
+    if !slot.is_null() {
+        let model = crate::cl_effect::required_model(c"models/stchain.mdl".as_ptr())?;
+        (*slot).models[0] = model;
+        (*slot).end = (now + 0.1) as f32;
+        (*slot).source = source;
+        (*slot).dest = dest;
+    }
+    Ok(())
 }
 
 // The caller validates the entity before resolving the attachment point.
@@ -405,8 +422,8 @@ mod tests {
                 assert_eq!(install(ent, SUNSTAFF2, 2.0, &models), 1);
             }
             assert_eq!(install(33, SUNSTAFF2, 3.0, &models), -1);
-            assert!(CL_ReserveEffectStream(0, 0, 3.0).is_null());
-            let effect = CL_ReserveEffectStream(0, 0, 3.01);
+            assert!(reserve_effect(0, 0, 3.0).is_null());
+            let effect = reserve_effect(0, 0, 3.01);
             assert_eq!(effect, &raw mut STREAMS[0]);
             assert_eq!((*effect).entity, -1);
             assert_eq!((*effect).flags, 0);
