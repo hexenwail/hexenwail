@@ -121,9 +121,7 @@ int Host_TryInput (double hold)
 		return 0;
 	HOST_CALLBACK (CL_AdjustAngles ();
 		       IN_Move (&cl.pendingcmd);
-		       if (CL_FixAngleHeld (hold)) {
-			       VectorCopy (cl.fixangle_angles, cl.viewangles);
-		       });
+		       CL_RestoreFixAngle (hold));
 }
 static void Host_Receive (void)
 {

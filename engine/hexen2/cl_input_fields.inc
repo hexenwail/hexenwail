@@ -12,9 +12,14 @@ const struct {
 	float *roll;
 	const float *movetype, *haste;
 	const int *camera, *intermission, *light, *signon;
+	usercmd_t *pending;
+	const usercmd_t *analog;
+	vec3_t *forced;
+	double *forced_at;
 } CL_Motion = {
 	&cl.viewangles, &cl.idealroll, &cl.v.movetype, &cl.v.hasted,
-	&cl.v.cameramode, &cl.intermission, &cl.light_level, &cls.signon
+	&cl.v.cameramode, &cl.intermission, &cl.light_level, &cls.signon,
+	&cl.pendingcmd, &cl.analogmove, &cl.fixangle_angles, &cl.fixangle_time
 };
 
 _Static_assert(clc_frame == 6 && clc_move == 3, "movement packet opcodes");
