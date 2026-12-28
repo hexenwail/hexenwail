@@ -113,6 +113,13 @@ macro_rules! field {
     };
 }
 
+pub unsafe fn numframes(model: *mut u8) -> i32 {
+    match MODEL_KIND {
+        Kind::Dedicated => (*model.cast::<Dedicated>()).meta[1],
+        Kind::Software => (*model.cast::<Software>()).meta[0],
+        Kind::Gl => (*model.cast::<GlBrush>()).meta.common[0],
+    }
+}
 pub unsafe fn entities(model: *mut u8) -> *mut c_char {
     field!(model, entities)
 }
