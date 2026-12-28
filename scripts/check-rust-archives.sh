@@ -26,7 +26,7 @@ check_count() { # file symbol expected-count
 
 for target in hexenwail h2ded hwsv; do
     case "$target" in
-        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_inlude,cl_parse_h2,cl_entities,cl_demo,cl_content,chase,cdaudio,render_frame,render_vis,lightmap_policy,render_state,platform_input,platform_web,platform_window,reflection,platform_loader,platform_vulkan,snd_mix,playback_client,platform_audio,audio_runtime,mixer,mp3,flac,vorbis,opus,umx,xmp,fluidsynth,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save,sv_quakestats;
+        hexenwail) variant=client; features=$common,wad,net_loop_h2,cl_string,texteff,game_rules,draw_charset,cl_inlude,cl_parse_h2,cl_entities,cl_demo,cl_input,cl_content,chase,cdaudio,render_frame,render_vis,lightmap_policy,render_state,platform_input,platform_web,platform_window,reflection,platform_loader,platform_vulkan,snd_mix,playback_client,platform_audio,audio_runtime,mixer,mp3,flac,vorbis,opus,umx,xmp,fluidsynth,platform_alsa,sys_unix,net_bsd_h2,net_udp_h2,huffman,net_udp_hw,net_chan,cl_hw_serverdata,cl_entities_hw,cl_predict_hw,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save,sv_quakestats;
             wad=1; info=0; hw=1 ;;
         h2ded) variant=h2ded; features=$common,sys_unix_server,net_bsd_h2,net_udp_h2,h2ded_target,debuglog,cfgfile,localization,sv_main_sound,sv_main_ents,sv_main_datagram,sv_main_connect,sv_main_inv,sv_main_spawn,sv_main_init,net_lifecycle_h2,sv_user_h2,sv_input_h2,host_tick,sv_effect_h2,host_save,sv_quakestats;
             wad=0; info=0; hw=0 ;;
@@ -154,7 +154,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
                        HWCL_PredFinishDraw HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrush \
                        HWCL_PredPlayer HWCL_PredSelectSolids h2_cl_relink h2_mod_find h2_mod_clear \
-                       CL_InitPrintCommands Demo_Run CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
+                       CL_InitPrintCommands CL_TransmitMove Demo_Run CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_ReadPlayer HWCL_ReadPacketEntities HWCL_ReadBaseline \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
