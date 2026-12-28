@@ -188,28 +188,97 @@ pub unsafe extern "C" fn h2_mod_defaults(layout: &Models, base: *mut u8, save: i
 
 // Retire statics before the host loses the previous level's count. Clear
 // the other pools separately, after the view, demo and message reset hooks.
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_clear(client: *mut u8, size: usize, statics: *mut u8, count: i32, stride: usize) {
+unsafe fn h2_cl_clear(client: *mut u8, size: usize, statics: *mut u8, count: i32, stride: usize) {
     statics.write_bytes(0, count as usize * stride);
     client.write_bytes(0, size);
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_clear_pools(
-    frags: *mut u8, nf: usize, entities: *mut u8, ne: usize,
-    lights: *mut u8, nl: usize, styles: *mut u8, ns: usize,
-) {
-    frags.write_bytes(0, nf);
-    entities.write_bytes(0, ne);
-    lights.write_bytes(0, nl);
-    styles.write_bytes(0, ns);
+#[cfg(feature = "cl_entities")]
+mod reset {
+    use super::*;
+    use crate::vm_callback::{invoke, VmResult};
+
+    #[repr(C)]
+    struct Region { data: *mut u8, size: usize }
+
+    #[repr(C)]
+    struct Reset {
+        active: *const i32,
+        client: Region,
+        statics: *mut u8,
+        count: *const i32,
+        stride: usize,
+        message: *mut crate::sizebuf::SizeBufC,
+        frags: Region,
+        entities: Region,
+        lights: Region,
+        styles: Region,
+        free: *mut *mut Efrag,
+        frame: *mut u8,
+        sequence: *mut u8,
+        reference: *mut u8,
+        last: *mut u8,
+        last_sequence: *mut u8,
+        build: *mut u8,
+    }
+
+    extern "C" {
+        static CL_ResetFields: Reset;
+        static mut v_bloodscreen: crate::texteff::Blood;
+        fn CL_ShutdownCSProgs();
+        fn V_ResetPunchAngle();
+        fn CL_ClearTEnts();
+        fn CL_ClearEffects();
+        fn CL_Muzzle_Clear();
+        fn SCR_SetPlaqueMessage(message: *const c_char);
+        fn SB_InvReset();
+        #[cfg(not(feature = "engine_storage"))]
+        fn Host_ClearMemory();
+        #[cfg(not(feature = "cl_demo"))]
+        fn CL_DemoKeys_Clear();
+    }
+
+    crate::vm_export!(CL_ClearState, CL_TryClearState, clear_state());
+    unsafe fn clear_state() -> VmResult<()> {
+        invoke(CL_ShutdownCSProgs)?;
+        let f = &CL_ResetFields;
+        // Host_ClearMemory also zeroes cl on remote joins. Preserve the old
+        // length so an aborted or smaller load cannot inherit static models.
+        let count = *f.count;
+        if *f.active == 0 {
+            #[cfg(feature = "engine_storage")]
+            crate::sv_main_spawn::clear_memory()?;
+            #[cfg(not(feature = "engine_storage"))]
+            Host_ClearMemory();
+        }
+        h2_cl_clear(f.client.data, f.client.size, f.statics, count, f.stride);
+        V_ResetPunchAngle();
+        // Blood timers and demo keyframes belong to the old level clock.
+        crate::texteff::TextEff_BloodReset(&raw mut v_bloodscreen);
+        #[cfg(feature = "cl_demo")]
+        crate::cl_demo::CL_DemoKeys_Clear();
+        #[cfg(not(feature = "cl_demo"))]
+        CL_DemoKeys_Clear();
+        crate::sizebuf::SZ_Clear(f.message);
+        for region in [&f.frags, &f.entities, &f.lights, &f.styles] {
+            region.data.write_bytes(0, region.size);
+        }
+        CL_ClearTEnts();
+        CL_ClearEffects();
+        CL_Muzzle_Clear();
+        *f.free = h2_cl_link_pool(f.frags.data.cast(), (f.frags.size / core::mem::size_of::<Efrag>()) as i32,
+            &mut *f.frame, &mut *f.sequence, &mut *f.reference, &mut *f.last, &mut *f.last_sequence, &mut *f.build);
+        SCR_SetPlaqueMessage(c"".as_ptr());
+        SB_InvReset();
+        Ok(())
+    }
 }
+
 
 #[repr(C)]
 pub struct Efrag { links: [*mut u8; 3], next: *mut Efrag }
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_link_pool(
+unsafe fn h2_cl_link_pool(
     pool: *mut Efrag, count: i32, frame: &mut u8, seq: &mut u8, reference: &mut u8,
     last: &mut u8, last_seq: &mut u8, build: &mut u8,
 ) -> *mut Efrag {
