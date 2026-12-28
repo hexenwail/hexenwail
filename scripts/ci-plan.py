@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Report proposed CI job selection from a depth-2 checkout of the PR merge."""
+"""Select CI jobs from a depth-2 checkout of the PR merge."""
 import os
 import re
 import subprocess
@@ -58,8 +58,8 @@ def plan():
 
 def main():
     run_heavy, reason = plan()
-    action = 'Keep normal event conditions for' if run_heavy else 'Would skip'
-    summary = (f'### CI job selection (report only)\n\n{reason}\n\n'
+    action = 'Keep normal event conditions for' if run_heavy else 'Skip'
+    summary = (f'### CI job selection\n\n{reason}\n\n'
                f'{action} {HEAVY}.\n\n'
                'Unchanged: `lint`, `compatibility`, `windows-sdl`.')
     print(summary)
