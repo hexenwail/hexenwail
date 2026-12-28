@@ -107,6 +107,39 @@ unsafe fn sync_base(model: Model) -> f32 {
     } else { 0.0 }
 }
 
+// The class table has two masks followed by ten selectable color rows.
+// Bottom wins where both masks select the same pixel. Invalid selectors
+// and unavailable classes leave the original colormap intact.
+#[no_mangle]
+pub unsafe extern "C" fn H2_TranslatePalette(
+    dest: *mut u8, source: *const u8, data: *const u8, offsets: &[i32; 5],
+    class: i32, colors: i32,
+) {
+    let top = (colors >> 4) & 15;
+    let bottom = colors & 15;
+    let top_on = (1..=10).contains(&top);
+    let bottom_on = (1..=10).contains(&bottom);
+    if !(1..=5).contains(&class) || !(top_on || bottom_on) {
+        ptr::copy_nonoverlapping(source, dest, 64 * 256);
+        return;
+    }
+    let masks = data.add(256 + offsets[class as usize - 1] as usize);
+    let mut indices = [0u8; 256];
+    for (i, index) in indices.iter_mut().enumerate() {
+        *index = if bottom_on && *masks.add(256 + i) != 255 {
+            *masks.add((bottom as usize + 1) * 256 + i)
+        } else if top_on && *masks.add(i) != 255 {
+            *masks.add((top as usize + 1) * 256 + i)
+        } else { i as u8 };
+    }
+    for grade in 0..64 {
+        let row = source.add(grade * 256);
+        for (i, &index) in indices.iter().enumerate() {
+            *dest.add(grade * 256 + i) = *row.add(index as usize);
+        }
+    }
+}
+
 #[repr(C)]
 pub struct Packet {
     resume: Action,

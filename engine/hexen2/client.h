@@ -117,7 +117,7 @@ typedef struct
 {
 	int		length;
 	char		map[MAX_STYLESTRING];
-	/* Precomputed by CL_SetLightstyleLevels for r_flatlightstyles, which holds a
+	/* Precomputed by CL_SetLightstyle for r_flatlightstyles, which holds a
 	 * style at a constant level instead of animating it.  Both are the raw
 	 * 'a'..'z' map characters, not the *22 light values, and both are
 	 * computed once when the style arrives rather than per frame.
@@ -530,7 +530,7 @@ dlight_t *CL_AllocDlight (int key);
 void	CL_DecayLights (void);
 
 void CL_ClearState (void);
-void CL_SetLightstyleLevels (lightstyle_t *ls);	/* r_flatlightstyles, uhexen2-a5nn.11 */
+void CL_SetLightstyle (lightstyle_t *ls, const char *map);
 
 void CL_SignonReply (void);
 

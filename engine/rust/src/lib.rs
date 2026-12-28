@@ -574,7 +574,7 @@ pub mod cdaudio;
 pub mod sv_quakestats;
 #[cfg(feature = "sv_redirect_hw")]
 pub mod sv_redirect_hw;
-#[cfg(any(feature = "lightmap_policy", feature = "cl_entities", feature = "cl_content", feature = "render_vis"))]
+#[cfg(any(feature = "lightmap_policy", feature = "cl_parse_h2", feature = "cl_entities", feature = "cl_content", feature = "render_vis"))]
 pub mod brush_types;
 #[cfg(any(feature = "snd_mix", feature = "snd_playback"))]
 pub mod snd_types;

@@ -3,6 +3,8 @@
 // Keep properties in the parser's module: inspect the actual continuations
 // without making any more of the shipping API public.
 include!("../../src/cl_parse_h2.rs");
+#[path = "../../src/brush_types.rs"]
+pub mod brush_types;
 #[path = "../../src/msg_io.rs"]
 pub mod msg_io;
 #[path = "../../src/sizebuf.rs"]
@@ -71,6 +73,28 @@ fn replay(mode: i32) {
     }
     assert!(actual.next().is_none());
     unsafe { free(data.cast()); }
+}
+
+#[test]
+fn palette() {
+    let source: [u8; 64 * 256] = std::array::from_fn(|i| (i % 256 + i / 256) as u8);
+    let mut dest = [0u8; 64 * 256];
+    let mut data = [255u8; 14 * 256];
+    let offsets = [0, 256, 0, 0, 0];
+    let masks = &mut data[512..];
+    masks[0..2].fill(0);
+    masks[257..259].fill(0);
+    masks[512..514].fill(73);
+    masks[2817..2819].fill(91);
+    for (class, colors) in [(2, 0x1a), (2, 0xbf), (2, 0), (6, 0x1a)] {
+        unsafe { H2_TranslatePalette(dest.as_mut_ptr(), source.as_ptr(), data.as_ptr(), &offsets, class, colors); }
+        for (d, s) in dest.chunks_exact(256).zip(source.chunks_exact(256)) {
+            if class == 2 && colors == 0x1a {
+                assert_eq!(&d[..3], &[s[73], s[91], s[91]]);
+                assert_eq!(&d[3..], &s[3..]);
+            } else { assert_eq!(d, s); }
+        }
+    }
 }
 
 #[test]
