@@ -15,8 +15,7 @@ level-up message (jsp_levelup) by stuffing console lines into the client:
     "logprint Class is now level N: ..." line for the console.
 
 Without the commands the client printed Unknown command "centerprint".
-cl_cmd.c now has both.  This compiles the real CL_PrintCmdText,
-CL_CenterPrint_f and CL_LogPrint_f out of cl_cmd.c, the real
+This links the production Rust client print callbacks against the real
 Cmd_TokenizeString / Cmd_Argc / Cmd_Argv / Cmd_Args out of cmd.c with the
 real COM_Parse out of common.c, and both gl_screen.c and screen.c's
 FindTextBreaks, shared centerprint implementation and cvar registrations
@@ -40,8 +39,7 @@ against a recording CON_Printf, and checks:
   * bare "centerprint" / "logprint" print usage and show nothing;
 
 and pins the wiring (source checks): CL_Init registers both through
-CL_InitPrintCommands (not CL_Cmd_Init, which runs on a dedicated server
-too); cl_cmd.c is a client-only source in engine/CMakeLists.txt; screen.h
+CL_InitPrintCommands; the client-only Rust module excludes dedicated builds; screen.h
 declares SCR_CenterPrintNoLog; and the H2 clc_stringcmd list lets no
 remote client run them on the host.
 
@@ -49,7 +47,7 @@ Every run also applies a list of mutations in memory and requires each to
 be caught (a mutant that no longer compiles counts as missed), plus a
 control that must still pass, so a check that has gone blind fails here.
 
-Stock python3 and a C compiler; compatibility.yml.
+Stock python3, rustc and a C compiler; compatibility.yml.
 
   python3 tools/test_client_print_cmds.py
 """
@@ -63,7 +61,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
-    "clcmd": ROOT / "engine/hexen2/cl_cmd.c",
+    "clcmd": ROOT / "engine/rust/src/client_print.rs",
     "clmain": ROOT / "engine/hexen2/cl_main.c",
     "cmd": ROOT / "engine/h2shared/cmd.c",
     "common": ROOT / "engine/h2shared/common.c",
@@ -72,7 +70,7 @@ FILES = {
     "center": ROOT / "engine/h2shared/scr_centerprint.inc",
     "screenh": ROOT / "engine/h2shared/screen.h",
     "svuser": ROOT / "engine/rust/src/sv_input_h2.rs",
-    "cmake": ROOT / "engine/CMakeLists.txt",
+    "lib": ROOT / "engine/rust/src/lib.rs",
 }
 
 PRELUDE = r'''
@@ -104,8 +102,8 @@ static char *Z_Strdup (const char *s) { return strdup (s); }
 /* every CON_Printf: its flags and the text it would print */
 static char conlog[8192];
 static int conflags[64], ncon;
-static void CON_Printf (unsigned int flags, const char *fmt, ...) FUNC_PRINTF(2,3);
-static void CON_Printf (unsigned int flags, const char *fmt, ...)
+void CON_Printf (unsigned int flags, const char *fmt, ...) FUNC_PRINTF(2,3);
+void CON_Printf (unsigned int flags, const char *fmt, ...)
 {
 	va_list ap;
 	size_t n = strlen (conlog);
@@ -142,7 +140,7 @@ typedef void (*xcommand_t) (void);
 static char registered[4][32];
 static xcommand_t regfn[4];
 static int nreg;
-static void Cmd_AddCommand (const char *name, xcommand_t fn)
+void Cmd_AddCommand (const char *name, xcommand_t fn)
 {
 	if (nreg < 4)
 	{
@@ -318,11 +316,18 @@ def function_body(src, name):
     return src[m.start():end + 3]
 
 
-def define_line(src, name):
-    m = re.search(r"^#define\s+%s\b.*$" % re.escape(name), src, re.M)
-    if not m:
-        raise ValueError("#define %s not found" % name)
-    return m.group(0) + "\n"
+RUST = r'''
+mod cmd {
+    use core::ffi::c_char;
+    extern "C" {
+        pub fn Cmd_Argc() -> i32;
+        pub fn Cmd_Argv(i: i32) -> *const c_char;
+        pub fn Cmd_Args() -> *const c_char;
+        pub fn Cmd_AddCommand(name: *const c_char, callback: Option<unsafe extern "C" fn()>);
+    }
+}
+extern "C" { fn SCR_CenterPrint(text: *const core::ffi::c_char); }
+'''
 
 
 def source_checks(s):
@@ -331,33 +336,15 @@ def source_checks(s):
         init = function_body(s["clmain"], "CL_Init")
         if "\tCL_InitPrintCommands ();\n" not in init:
             errs.append("CL_Init must call CL_InitPrintCommands")
-        if "CL_InitPrintCommands" in function_body(s["clcmd"], "CL_Cmd_Init") or \
-                re.search(r'"(?:centerprint|logprint)"', function_body(s["clcmd"], "CL_Cmd_Init")):
-            errs.append("CL_Cmd_Init runs on a dedicated server too: the print commands belong in CL_Init")
-        if s["clcmd"].count('Cmd_AddCommand ("centerprint"') != 1 or s["clcmd"].count('Cmd_AddCommand ("logprint"') != 1:
-            errs.append("cl_cmd.c must register centerprint and logprint once each")
-        log = function_body(s["clcmd"], "CL_LogPrint_f")
-        cp = function_body(s["clcmd"], "CL_CenterPrint_f") + function_body(s["clcmd"], "CL_PrintCmdText")
-        for body in (log, cp):
-            for m in re.finditer(r"\b(?:CON_Printf|Con_Printf|Con_DPrintf|Con_SafePrintf)\s*\(([^;]*)\);", body):
-                args = m.group(1)
-                if m.group(0).startswith("CON_Printf"):
-                    args = args.split(",", 1)[1] if "," in args else ""
-                if not args.strip().startswith('"'):
-                    errs.append("a print in the commands takes a non-literal format: %s" % m.group(0))
-        if "SCR_CenterPrintNoLog (buf)" not in cp:
-            errs.append("CL_CenterPrint_f must show through SCR_CenterPrintNoLog")
+        for args in re.findall(r"(?m)^\s*CON_Printf\([^,]+,\s*(.*?)\);", s["clcmd"]):
+            if not args.startswith('c"'):
+                errs.append("a print in the commands takes a non-literal format: %s" % args)
     except ValueError as e:
         errs.append(str(e))
     if "void SCR_CenterPrintNoLog (const char *str);" not in s["screenh"]:
         errs.append("screen.h must declare SCR_CenterPrintNoLog")
-    # client-only source: in CLIENT_SOURCES and nowhere else
-    cm = s["cmake"]
-    m = re.search(r"^set\(CLIENT_SOURCES\n(.*?)^\)", cm, re.S | re.M)
-    if not m or "${ENGINE_TOP}/hexen2/cl_cmd.c" not in m.group(1):
-        errs.append("cl_cmd.c must be in CLIENT_SOURCES")
-    elif cm.count("hexen2/cl_cmd.c") != 1:
-        errs.append("cl_cmd.c must be listed only in CLIENT_SOURCES (h2ded and hwsv must not get it)")
+    if not re.search(r'#\[cfg\(.*not\(feature = "h2ded_target"\).*\]\nmod client_print;', s["lib"]):
+        errs.append("client print commands must be excluded from dedicated builds")
     # A remote client's clc_stringcmd runs on the host only if it starts with
     # one of these names (q_strncasecmp prefixes).
     table = re.search(r'const CLIENT_COMMANDS:.*?=\s*&\[(.*?)\];', s["svuser"], re.S)
@@ -386,11 +373,7 @@ def run_fixture(cc, s, td, renderer, define):
                + function_body(screen, "FindTextBreaks")
                + s["center"]
                + "static void register_centerprint (void) {\n" + "\n".join(registrations) + "\n}\n"
-               + define_line(s["clcmd"], "CL_PRINTCMD_MAX")
-               + function_body(s["clcmd"], "CL_PrintCmdText")
-               + function_body(s["clcmd"], "CL_CenterPrint_f")
-               + function_body(s["clcmd"], "CL_LogPrint_f")
-               + function_body(s["clcmd"], "CL_InitPrintCommands")
+               + "void CL_InitPrintCommands(void);\n"
                + HARNESS)
     except ValueError as e:
         return str(e)
@@ -400,7 +383,7 @@ def run_fixture(cc, s, td, renderer, define):
     r = subprocess.run([cc, "-std=c99", "-D_POSIX_C_SOURCE=200809L", define, "-Wall", "-Wextra", "-Werror",
                         "-Wno-missing-field-initializers",
                         "-Wno-unused-function", "-Wno-unused-variable", "-Wno-format-truncation",
-                        "-o", str(exe), str(c)],
+                        "-o", str(exe), str(c), str(Path(td) / "libprint.a")],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -414,6 +397,11 @@ def check(cc, s, td):
     errs = source_checks(s)
     if errs:
         return "\n".join(errs)
+    build = subprocess.run(["rustc", "--edition=2021", "--crate-type=staticlib",
+                            "-O", "-Cpanic=abort", "-o", str(Path(td) / "libprint.a"), "-"],
+                           input=RUST + s["clcmd"], capture_output=True, text=True)
+    if build.returncode:
+        return "does not build against the harness:\n" + build.stderr[-3000:]
     for renderer, define in (("glscreen", "-DGLQUAKE"), ("screen", "-DWEBSOFT")):
         err = run_fixture(cc, s, td, renderer, define)
         if err:
@@ -424,15 +412,15 @@ def check(cc, s, td):
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
     ("tokenised: the text is Cmd_Argv (1)", "clcmd",
-     "\targs = Cmd_Args ();\n", "\targs = Cmd_Argv (1);\n", 1),
+     'let mut args = Cmd_Args();', 'let mut args = Cmd_Argv(1);', 1),
     ("no unquoting", "clcmd",
-     "\tif (Cmd_Argc () == 2 && args[0] == '\"')\n\t\targs = Cmd_Argv (1);\n", "", 1),
+     'if argc == 2 && *args == b\'"\' as c_char { args = Cmd_Argv(1); }', '', 1),
     ("unquoted whatever the token count", "clcmd",
-     "\tif (Cmd_Argc () == 2 && args[0] == '\"')", "\tif (args[0] == '\"')", 1),
+     'argc == 2 && *args', '*args', 1),
     ("the bound is not scr_centerstring's", "clcmd",
-     "#define CL_PRINTCMD_MAX\t\t1024", "#define CL_PRINTCMD_MAX\t\t4096", 1),
+     'LIMIT: usize = 1024', 'LIMIT: usize = 4096', 1),
     ("centerprint echoes to the console", "clcmd",
-     "\t\tSCR_CenterPrintNoLog (buf);\n", "\t\tSCR_CenterPrint (buf);\n", 1),
+     'SCR_CenterPrintNoLog(buf.as_ptr())', 'SCR_CenterPrint(buf.as_ptr())', 1),
     ("SCR_CenterPrintNoLog logs", "center",
      "\tSCR_CenterPrintLogged (str, false);\n", "\tSCR_CenterPrintLogged (str, true);\n", 1),
     ("SCR_CenterPrint stops logging", "center",
@@ -444,24 +432,23 @@ MUTANTS = [
     ("service echo keeps trailing blank lines", "center",
      "while (n > 0 && buf[n - 1] == '\\n')", "if (n > 0 && buf[n - 1] == '\\n')", 1),
     ("logprint keeps the codes", "clcmd",
-     "\t\tif (s[0] == '\\\\' && s[1] >= '1' && s[1] <= '4')\n", "\t\tif (0)\n", 1),
+     'if log && ch', 'if false && ch', 1),
     ("logprint drops \\5 too", "clcmd",
-     "s[1] >= '1' && s[1] <= '4')", "s[1] >= '1' && s[1] <= '5')", 1),
+     "b'1'..=b'4'", "b'1'..=b'5'", 1),
     ("logprint lights the notify lines", "clcmd",
-     "\t\tCON_Printf (_PRINT_NONOTIFY, \"%s\\n\", buf);\n", "\t\tCON_Printf (_PRINT_NORMAL, \"%s\\n\", buf);\n", 1),
+     'CON_Printf(NONOTIFY,', 'CON_Printf(0,', 1),
     ("logprint uses the text as the format", "clcmd",
-     "\t\tCON_Printf (_PRINT_NONOTIFY, \"%s\\n\", buf);\n", "\t\tCON_Printf (_PRINT_NONOTIFY, buf);\n", 1),
+     'CON_Printf(NONOTIFY, c"%s\\n".as_ptr(), buf.as_ptr())', 'CON_Printf(NONOTIFY, buf.as_ptr())', 1),
     ("logprint prints an empty line", "clcmd",
-     "\tif (buf[0])\n\t\tCON_Printf", "\tCON_Printf", 1),
+     'else if dst != 0', 'else', 1),
     ("a bare command shows an empty message", "clcmd",
-     "\tif (Cmd_Argc () < 2)\n", "\tif (Cmd_Argc () < 1)\n", 1),
+     'argc < 2', 'argc < 1', 1),
     ("CL_Init does not register them", "clmain",
      "\tCL_InitPrintCommands ();\n", "", 1),
-    ("registered from CL_Cmd_Init (dedicated too)", "clcmd",
-     "\tCmd_AddCommand (\"cmd\", Cmd_ForwardToServer_f);\n",
-     "\tCmd_AddCommand (\"cmd\", Cmd_ForwardToServer_f);\n\tCL_InitPrintCommands ();\n", 1),
+    ("registered on dedicated builds", "lib",
+     'not(feature = "h2ded_target")))]\nmod client_print;', 'feature = "h2ded_target"))]\nmod client_print;', 1),
     ("logprint not registered", "clcmd",
-     "\tCmd_AddCommand (\"logprint\", CL_LogPrint_f);\n", "", 1),
+     'Cmd_AddCommand(c"logprint".as_ptr(), Some(logprint));', '', 1),
     ("software omits the shared centerprint path", "screen",
      '#include "scr_centerprint.inc"\n', "", 1),
     ("software leaves service logging unregistered", "screen",
@@ -473,9 +460,7 @@ MUTANTS = [
 ]
 
 CONTROLS = [
-    ("a comment in CL_LogPrint_f", "clcmd",
-     "\tif (!CL_PrintCmdText (buf, sizeof(buf)))\n\t\treturn;\n",
-     "\t/* control */\n\tif (!CL_PrintCmdText (buf, sizeof(buf)))\n\t\treturn;\n", 1),
+    ("a comment in logprint", "clcmd", "print(true);", "/* control */ print(true);", 1),
 ]
 
 
