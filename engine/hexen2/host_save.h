@@ -23,16 +23,9 @@ static void Host_RestoreInventoryPage (client_t *client, int n)
 COMPILE_TIME_ASSERT(save_format, SAVEGAME_VERSION == 5 && SAVEGAME_COMMENT_LENGTH == 39 &&
 		   NUM_SPAWN_PARMS == 16 && MAX_QPATH == 64 && MAX_LIGHTSTYLES == 256);
 
-void Host_SaveComment (char *out, const char *level, const char *date);
+void Host_SavegameComment (char *out);
+void Host_SnapshotSave (savedata_t *sd, int client, float playerclass, int artifact);
 void Host_SaveInfo (FILE *file, const savedata_t *data, int client);
-
-static void Host_SavegameComment (char *text)
-{
-	char date[20];
-	const char *level = SV_GetLevelname ();
-	Sys_DateTimeString (date);
-	Host_SaveComment (text, level, date);
-}
 
 static void Host_GIPPath (gip_t *g, char *path, const char *level)
 {
@@ -236,30 +229,6 @@ typedef struct {
 } slot_t;
 int Host_SaveStep (slot_t *s, FILE *file);
 
-static void Host_SnapshotSave (savedata_t *sd)
-{
-	sd->version = SAVEGAME_VERSION;
-	Host_SavegameComment (sd->comment);
-	memcpy (sd->spawn_parms, svs.clients->spawn_parms, sizeof(sd->spawn_parms));
-	sd->current_skill = current_skill;
-	q_strlcpy (sd->mapname, sv.name, sizeof(sd->mapname));
-	sd->maxclients = svs.maxclients;
-	sd->deathmatch_val = deathmatch.value;
-	sd->coop_val = coop.value;
-	sd->teamplay_val = teamplay.value;
-	sd->randomclass_val = randomclass.value;
-	sd->info_mask = info_mask;
-	sd->info_mask2 = info_mask2;
-#ifdef SERVERONLY
-	sd->sv_time = sv.time;
-	sd->playerclass_val = 1.0f;
-#else
-	sd->sv_time = (float)sv.time;
-	sd->playerclass_val = cl_playerclass.value;
-	sd->inv_artifact = SB_GetSelectedArtifact ();
-#endif
-}
-
 static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 {
 	slot_t s = { .kind = kind, .client = SAVE_CLIENT, .quiet = quiet, .name = name,
@@ -319,7 +288,13 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			Sys_unlink (path);
 			break;
 		case S_ANNOUNCE: Con_Printf ("Saving game to %s...\n", dir); break;
-		case S_SNAPSHOT: Host_SnapshotSave (&sd); break;
+		case S_SNAPSHOT:
+#ifdef SERVERONLY
+			Host_SnapshotSave (&sd, SAVE_CLIENT, 1.0f, 0);
+#else
+			Host_SnapshotSave (&sd, SAVE_CLIENT, cl_playerclass.value, SB_GetSelectedArtifact ());
+#endif
+			break;
 #ifndef SERVERONLY
 		case S_SUBMIT:
 			FS_MakePath_BUF (FS_USERDIR, NULL, sd.savedest, sizeof(sd.savedest), s.name);
@@ -352,7 +327,7 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 		case S_WRITE:
 			Host_SaveInfo (file, &sd, SAVE_CLIENT);
 			s.answer = ferror(file);
-			fclose (file);
+			if (fclose (file) != 0) s.answer = 1;
 			file = NULL;
 			break;
 		case S_SAVE_FAILED: Host_Error ("%s: The game could not be saved properly!", caller);

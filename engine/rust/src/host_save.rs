@@ -437,8 +437,46 @@ mod stream {
         }
     }
 
+    #[cfg(not(test))]
+    #[cfg(feature = "sv_main_inv")]
     #[no_mangle]
-    pub unsafe extern "C" fn Host_SaveComment(out: *mut [u8; COMMENT + 1], level: *const c_char, date: *const c_char) {
+    pub unsafe extern "C" fn Host_SavegameComment(out: *mut [u8; COMMENT + 1]) {
+        extern "C" { fn Sys_DateTimeString(buf: *mut c_char) -> *mut c_char; }
+        let mut date = [0; 20];
+        let level = crate::sv_main_inv::SV_GetLevelname();
+        Sys_DateTimeString(date.as_mut_ptr());
+        Host_SaveComment(out, level, date.as_ptr());
+    }
+
+    // Capture on the simulation thread. The worker must never follow pointers
+    // back into a live server, even when a map change immediately follows.
+    #[cfg(not(test))]
+    #[cfg(feature = "sv_main_inv")]
+    #[no_mangle]
+    pub unsafe extern "C" fn Host_SnapshotSave(data: *mut Snapshot, client: c_int, class: f32, artifact: c_int) {
+        use crate::server_client_h2::{current_skill, sv, svs};
+        use crate::sv_settings_h2::{coop, deathmatch, info_mask, info_mask2};
+        #[cfg(feature = "engine_storage")]
+        use crate::host_rules::{randomclass, teamplay};
+        #[cfg(not(feature = "engine_storage"))]
+        extern "C" {
+            static mut randomclass: crate::cvar::CvarC;
+            static mut teamplay: crate::cvar::CvarC;
+        }
+        let sd = &mut *data;
+        sd.version = VERSION;
+        Host_SavegameComment((&raw mut sd.comment).cast());
+        sd.spawn = (*svs.clients).spawn_parms;
+        sd.skill = current_skill;
+        sd.map = sv.name;
+        sd.time = if client != 0 { f64::from(sv.time as f32) } else { sv.time };
+        sd.clients = svs.maxclients;
+        sd.modes = [deathmatch.value, coop.value, teamplay.value, randomclass.value, class];
+        sd.masks = [info_mask, info_mask2];
+        sd.artifact = artifact;
+    }
+
+    pub(super) unsafe fn Host_SaveComment(out: *mut [u8; COMMENT + 1], level: *const c_char, date: *const c_char) {
         out.write(comment(CStr::from_ptr(level).to_bytes(), CStr::from_ptr(date).to_bytes()));
     }
 
@@ -475,7 +513,8 @@ mod stream {
     pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, f: *mut c_void) -> Action {
     // The worker borrows the submitted snapshot, never the active server.
     // The standalone host replay supplies its own filesystem and copy events.
-    #[cfg(all(not(test), not(feature = "h2ded_target")))]
+    #[cfg(not(test))]
+    #[cfg(not(feature = "h2ded_target"))]
     #[no_mangle]
     pub unsafe extern "C" fn Host_CommitSave(data: *const Snapshot) -> c_int {
         use crate::host_copy::Host_RemoveGIPFiles;
