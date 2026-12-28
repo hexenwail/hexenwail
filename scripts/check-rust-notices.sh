@@ -256,6 +256,8 @@ derived_map() {
 	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa.c
 	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa_funcs.h
 	engine/rust/src/host_tick.rs         engine/hexen2/host.c
+	engine/rust/src/host_frame.rs        engine/hexen2/host.c
+	engine/rust/src/host_frame.rs        engine/hexen2/server/host.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmove.h
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c

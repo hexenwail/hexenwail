@@ -122,7 +122,7 @@ pub struct ServerGlobals {
     other: *mut i32,
     world: *mut i32,
     time: *mut f32,
-    frametime: *mut f32,
+    pub frametime: *mut f32,
     force_retouch: *mut f32,
     pub mapname: *mut i32,
     pub startspot: *mut i32,

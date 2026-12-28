@@ -462,6 +462,8 @@ mod sv_buttons;
 pub mod sv_input_h2;
 #[cfg(feature = "host_tick")]
 mod host_tick;
+#[cfg(all(feature = "engine_storage", feature = "host_tick"))]
+mod host_frame;
 #[cfg(feature = "sv_multicast_hw")]
 pub mod sv_multicast_hw;
 #[cfg(feature = "sv_send_hw")]
