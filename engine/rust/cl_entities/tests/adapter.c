@@ -35,6 +35,13 @@ int		cl_numvisedicts;
 
 entity_t	*cl_visedicts[MAX_VISEDICTS];
 cvar_t cl_nolerp, r_lerpmove, r_dlight_profiles;
-const double *const cl_replay_time = &cl.time;
-const int *const cl_replay_count = &cl.num_entities;
+const struct {
+	double *time, *times;
+	vec3_t *speeds, *velocity, *views, *angles;
+	const qboolean *demo, *timedemo;
+	const int *view, *count;
+} CL_ReplayFrame = {
+	&cl.time, cl.mtime, cl.mvelocity, &cl.velocity, cl.mviewangles, &cl.viewangles,
+	&cls.demoplayback, &cls.timedemo, &cl.viewentity, &cl.num_entities
+};
 #include "schedule.h"

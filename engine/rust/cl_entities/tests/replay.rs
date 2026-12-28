@@ -91,7 +91,7 @@ fn relink_frames() {
             let timedemo = next() as i32;
             let hw = next() != 0.;
             let intro = next() as i32;
-            let fraction = if hw { 0.375 } else { h2_cl_lerp(&mut time, &mut msg, disabled, timedemo) };
+            let fraction = if hw { 0.375 } else { lerp(&mut time, &mut msg, disabled, timedemo) };
             assert_eq!([time, msg[1]], [next(), next()]);
             begin(&mut state, &mut count, fraction, &speeds, &mut velocity, &views, &mut angles, 1, intro);
             assert_eq!(count, 0);
