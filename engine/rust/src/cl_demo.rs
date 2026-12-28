@@ -531,8 +531,8 @@ struct Fields {
 // renderer. The isolated replay instead supplies the target C layout.
 #[cfg(feature = "engine_storage")]
 const Demo_Fields: Fields = unsafe {
-    use crate::cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, ClientState, RenderEntity, Score};
-    use crate::cl_parse_h2::{Frame, State};
+    use crate::cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, ClientState, RenderEntity};
+    use crate::cl_parse_h2::{Frame, Score, State};
     use core::mem::{offset_of, size_of};
     const PREFIX: usize = offset_of!(ClientState, frames);
     const TAIL: usize = PREFIX + size_of::<[Frame; 3]>();

@@ -4,7 +4,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // Deterministic sprite and alias fixtures for the renderer sweeps (#340).
 
-use super::{Base, F, H2_ParseColors, Model, Vec3};
+use super::{Base, F, H2_ParseRenderer, Model, Vec3};
 use crate::client_static::cls;
 use crate::cmd::{Cmd_Argc, Cmd_Argv};
 use crate::host_rules::skill;
@@ -68,7 +68,7 @@ pub(crate) unsafe extern "C" fn test_entity() {
     *F.num_statics += 1;
     e.write_bytes(0, F.stride);
     field!(e, model, Model) = model;
-    field!(e, colormap, *mut u8) = H2_ParseColors(0);
+    field!(e, colormap, *mut u8) = *H2_ParseRenderer.colors;
     let xyz = |first| core::array::from_fn(|i| atof(Cmd_Argv(first + i as i32)) as f32);
     let origin = xyz(2);
     let angles = if argc >= 8 { xyz(5) } else { [0.0; 3] };

@@ -7,7 +7,7 @@
 
 use crate::brush_types::Style;
 use crate::cl_entities::{Efrag, Light};
-use crate::cl_parse_h2::{Base, Frame, Page, MAX_STATICS};
+use crate::cl_parse_h2::{Base, Frame, Page, Score, MAX_STATICS};
 use crate::edict_h2::EntVars;
 use crate::server_client_h2::{UserCommand, INVENTORY_PAGES};
 use crate::server_client_h2::map::{Effect, MAX_CLIENT_STATES, MAX_EDICTS, MAX_MODELS, MAX_SOUNDS};
@@ -136,16 +136,6 @@ pub(crate) static mut cl_dlights: [Light; 128] = unsafe { zeroed() };
 pub(crate) static mut cl_numvisedicts: i32 = 0;
 #[no_mangle]
 pub(crate) static mut cl_visedicts: [*mut RenderEntity; 16384] = [core::ptr::null_mut(); 16384];
-
-#[repr(C)]
-pub(crate) struct Score {
-    name: [c_char; 32],
-    enter_time: f32,
-    frags: i32,
-    colors: i32,
-    translations: [u8; 64 * 256],
-    player_class: f32,
-}
 
 // client_state_t is reset on signon; client_static_t survives it. Keep the
 // reference frames embedded so the parser and demo snapshots share storage.
