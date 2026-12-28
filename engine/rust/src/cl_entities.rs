@@ -13,6 +13,10 @@
 use crate::brush_types::Style;
 use core::{ffi::{c_char, CStr}, ptr};
 
+#[cfg(feature = "engine_storage")]
+#[path = "cl_diagnostics.rs"]
+mod diagnostics;
+
 type Vec3 = [f32; 3];
 type Glow = [f32; 10];
 
