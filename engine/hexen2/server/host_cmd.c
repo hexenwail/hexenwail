@@ -46,20 +46,6 @@ void Host_Quit_f (void)
 	Sys_Quit ();
 }
 
-
-#include "host_status.inc"
-
-static void Host_Status_f (void)
-{
-	if (cmd_source == src_command && !sv.active)
-	{
-		Con_Printf ("Server not active\n");
-		return;
-	}
-	Host_PrintStatus (cmd_source == src_command ? CON_Printf : SV_ClientPrintf, 2);
-}
-
-
 /* The dedicated console has no local player to forward commands for. */
 static qboolean Host_PlayerCommand (void)
 {
@@ -82,20 +68,6 @@ static const char *Host_KickOperator (void)
 }
 
 #include "host_admin.inc"
-
-
-/*
-==================
-Host_Ping_f
-
-==================
-*/
-static void Host_Ping_f (void)
-{
-	if (cmd_source == src_command)
-		return;
-	Host_PrintPings ();
-}
 
 /*
 ===============================================================================
