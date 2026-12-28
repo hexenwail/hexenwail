@@ -192,9 +192,10 @@ static void setup(void)
 		.functions = client_image.functions, .statements = client_image.code,
 		.globals = client_image.words, .strings = strings, .stringssize = sizeof(strings),
 		.builtins = builtins, .numbuiltins = 27 };
+	extern func_t csqc_entries[4];
 	csqc_active = true;
-	csqc_fn_drawhud = failure == BAD_ENTRY ? 7 : 1; /* injected after loader validation */
-	csqc_fn_shutdown = 1;
+	csqc_entries[CSQC_HUD] = failure == BAD_ENTRY ? 7 : 1; /* injected after loader validation */
+	csqc_entries[CSQC_SHUTDOWN] = 1;
 	client_image.words[OFS_PARM0] = vid.width = 33;
 	client_image.code[10] = (dstatement_t){ .op = OP_CALL1, .a = callee + 1, .b = OFS_PARM0 };
 	client_image.code[11] = (dstatement_t){ .op = failure == BAD_SHUTDOWN ? OP_CALL1 : OP_CALL0,

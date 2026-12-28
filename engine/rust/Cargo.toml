@@ -40,6 +40,8 @@ link_ops = []
 # The differential oracle also builds the core without the native driver.
 pr_exec = []
 pr_exec_live = ["pr_exec", "msg_io", "sizebuf"]
+# Exercise the client lifecycle with the independent C interpreter in recovery tests.
+pr_client = ["pr_exec"]
 pr_exec_coverage = ["pr_exec"]
 msg_io = []
 info_str = []

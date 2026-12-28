@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Derived from engine/hexen2/cl_csqc.c and engine/h2shared/pr_csqc.c.
+// Derived from engine/rust/pr_client/tests/original.c and engine/h2shared/pr_csqc.c.
 // Copyright (C) 2025  Hexenwail contributors
 // Copyright (C) 2026 Hexenwail contributors.
 
@@ -16,25 +16,40 @@ extern "C" {
     fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
 }
 
-// Keep rejection order and messages separate from general lump validation.
-// A v6 image reaches the old unsupported-v6 diagnostic after globals setup.
+// Do not form a Program reference until the whole container is admitted.
+// A malformed optional download is a diagnostic, never a host abort.
 #[no_mangle]
 pub unsafe extern "C" fn VM_CSQCHeader(
-    p: &Program, reserved: i32, edict: i32, vars: i32, size: &mut i32,
-) -> i32 {
+    raw: *mut u8, len: core::ffi::c_long, reserved: i32, edict: i32, vars: i32,
+    size: &mut i32, reason: &mut [c_char; 192],
+) -> *const c_char {
+    extern "C" { fn PR_CheckProgsExtents(raw: *const u8, len: core::ffi::c_long) -> *const c_char; }
+    let bad = PR_CheckProgsExtents(raw, len);
+    if !bad.is_null() { return ignored(reason, bad); }
+    crate::pr_image::VM_DecodeHeader(raw.cast());
+    let p = &*raw.cast::<Program>();
+    let out = reason.as_mut_ptr();
+    // V6 reaches its unsupported-format diagnostic only after globals setup.
+    // FTE v7 shares our version number, not our table layout.
     if !matches!(p.version, 6 | 7) {
-        return 1;
+        q_snprintf(out, reason.len(), c"csprogs.dat has unsupported version %d".as_ptr(), p.version);
+    } else if p.entity_fields < 0 || p.entity_fields > (i32::MAX - edict) / 4 {
+        q_snprintf(out, reason.len(), c"csprogs.dat has bad entityfields (%d)".as_ptr(), p.entity_fields);
+    } else if p.globals < reserved {
+        q_snprintf(out, reason.len(), c"csprogs.dat declares %d globals, the reserved block needs %d".as_ptr(),
+            p.globals, reserved);
+    } else {
+        let bytes = p.entity_fields * 4 + edict - vars;
+        let mask = mem::size_of::<usize>() as i32 - 1;
+        *size = (bytes + mask) & !mask;
+        return ptr::null();
     }
-    if p.entity_fields < 0 || p.entity_fields > (i32::MAX - edict) / 4 {
-        return 2;
-    }
-    if p.globals < reserved {
-        return 3;
-    }
-    let bytes = p.entity_fields * 4 + edict - vars;
-    let mask = mem::size_of::<usize>() as i32 - 1;
-    *size = (bytes + mask) & !mask;
-    0
+    out
+}
+
+unsafe fn ignored(reason: &mut [c_char; 192], bad: *const c_char) -> *const c_char {
+    q_snprintf(reason.as_mut_ptr(), reason.len(), c"ignoring csprogs.dat: %s".as_ptr(), bad);
+    reason.as_ptr()
 }
 
 const INIT: usize = 0;
@@ -45,13 +60,41 @@ const ABORT: usize = 4;
 const NAMES: [&CStr; 4] = [c"CSQC_Init", c"CSQC_Shutdown", c"CSQC_DrawHud", c"CSQC_DrawScores"];
 
 #[no_mangle]
+static mut csqc_active: i32 = 0;
+#[no_mangle]
+static mut csqc_entries: [i32; 4] = [0; 4];
+
+// The hunk allocation between Header and Bind stays outside Rust. Its
+// zeroed tail belongs to globals, not the next lump in the file image.
+#[no_mangle]
 pub unsafe extern "C" fn VM_CSQCBind(
-    p: &Program, functions: *const Function, strings: *const u8, entries: &mut [i32; 4],
-) -> i32 {
+    image: *mut Program, globals: *mut i32, slack: i32, reason: &mut [c_char; 192],
+) -> *const c_char {
+    use crate::pr_image::{Definition, VM_DecodeTables};
+    use crate::pr_exec::Statement;
+    extern "C" {
+        fn PR_ValidateDefs(global: *const Definition, ng: i32, field: *const Definition,
+            nf: i32, globals: i32, fields: i32) -> *const c_char;
+        fn PR_ValidateBytecode(code: *const Statement, count: i32, functions: *const Function,
+            n: i32, globals: i32, v6: i32, slack: i32, copy: *mut i32) -> *const c_char;
+    }
+    let base = image.cast::<u8>();
+    let p = image.read();
+    ptr::copy_nonoverlapping(base.add(p.global_offset as usize).cast(), globals, p.globals as usize);
+    if p.version == 6 { return c"csprogs.dat is v6 format (unsupported, use v7)".as_ptr(); }
+    VM_DecodeTables(image, globals);
+    let functions = base.add(p.function_offset as usize).cast::<Function>();
+    let strings = base.add(p.string_offset as usize);
+    let bad = PR_ValidateDefs(base.add(p.globaldef_offset as usize).cast(), p.globaldefs,
+        base.add(p.fielddef_offset as usize).cast(), p.fielddefs, p.globals, p.entity_fields);
+    if !bad.is_null() { return ignored(reason, bad); }
+    let bad = PR_ValidateBytecode(base.add(p.statement_offset as usize).cast(), p.statements,
+        functions, p.functions, p.globals, 0, slack, ptr::null_mut());
+    if !bad.is_null() { return ignored(reason, bad); }
     // Both tables have passed the extent checks. Match only complete names
     // within the pool, skipping function zero, builtins and bad string offsets.
     let pool = slice::from_raw_parts(strings, p.strings as usize);
-    *entries = [0; 4];
+    let mut entries = [0; 4];
     for i in 1..p.functions {
         let f = functions.add(i as usize).read_unaligned();
         if f.first < 0 {
@@ -66,30 +109,48 @@ pub unsafe extern "C" fn VM_CSQCBind(
             }
         }
     }
-    (entries[HUD] != 0) as i32
+    if entries[HUD] == 0 { return c"csprogs.dat has no CSQC_DrawHud, ignoring".as_ptr(); }
+    csqc_entries = entries;
+    csqc_active = 1;
+    ptr::null()
 }
 
-#[repr(C)]
-pub struct Call {
-    name: *const c_char,
-    function: i32,
-    release: i32,
-    restore: i32,
-}
-
-// ABORT always resets the execution stacks, even for a server-only error.
-// An interrupted HUD/shutdown must restore its *live* strings and release
-// the image without trying to execute any more of that image's code.
+// Resolve before switching images. No Rust frame is present while the host
+// allocates an engine string or calls QC: either operation may abort.
 #[no_mangle]
-pub extern "C" fn VM_CSQCEvent(
-    event: i32, active: i32, in_client: i32, entries: &[i32; 4], call: &mut Call,
-) {
+pub unsafe extern "C" fn VM_CSQCEnter(event: i32, name: &mut *const c_char) -> i32 {
+    let event = event as usize;
+    if csqc_active == 0 || event == ABORT { return 0; }
+    let function = csqc_entries[event];
+    if function != 0 {
+        *name = NAMES[event].as_ptr();
+        CSQC_SwitchToCSQC();
+    }
+    function
+}
+
+extern "C" {
+    fn CSQC_SwitchToCSQC();
+    fn CSQC_SwitchToServer();
+    fn CSQC_ReleaseImage();
+    fn PR_AbortExecution();
+}
+
+// An interrupted call never returns here. The host sends a fresh ABORT
+// instead, which must restore the live string table before releasing it.
+#[no_mangle]
+pub unsafe extern "C" fn VM_CSQCFinish(event: i32, function: i32, in_client: i32) {
     let event = event as usize;
     let abort = event == ABORT;
-    call.function = if active != 0 && !abort { entries[event] } else { 0 };
-    call.name = if abort { ptr::null() } else { NAMES[event].as_ptr() };
-    call.restore = (call.function != 0 || (abort && in_client != 0)) as i32;
-    call.release = (active != 0 && (event == SHUTDOWN || (abort && in_client != 0))) as i32;
+    if function != 0 || (abort && in_client != 0) {
+        CSQC_SwitchToServer();
+    }
+    if abort { PR_AbortExecution(); }
+    if csqc_active != 0 && (event == SHUTDOWN || (abort && in_client != 0)) {
+        CSQC_ReleaseImage();
+        csqc_entries = [0; 4];
+        csqc_active = 0;
+    }
 }
 
 #[no_mangle]

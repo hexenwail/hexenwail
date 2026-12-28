@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Hexen II server messages (engine/hexen2/cl_parse.c).
+// Hexen II server messages (original: cl_parse_h2/tests/original.c).
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
@@ -53,9 +53,9 @@ mod svc { pub const NOP: i32 = 1; pub const DISCONNECT: i32 = 2;
     pub const STOP_LARGE: i32 = 57; pub const UPDATE_LARGE: i32 = 58;
 }
 
-#[repr(i32)]
+#[repr(u8)]
 #[derive(Clone, Copy, PartialEq)]
-pub enum Action {
+enum Action {
     Done, PacketStart, Show, End, BadRead, Unknown,
     Disconnect, Protocol, BadVersion, Signon, BadSignon, BadStat,
     Stat, BadStyle, Style, Pause, Print, Banner,
@@ -96,6 +96,8 @@ struct Renderer {
     global: *mut u8,
     name: usize, path: usize, sync: usize, flags: usize, glow: usize,
     rand_max: i32,
+    translation: *const *mut u8,
+    offsets: *const [i32; 5],
 }
 
 unsafe fn sync_base(model: Model) -> f32 {
@@ -105,11 +107,35 @@ unsafe fn sync_base(model: Model) -> f32 {
     } else { 0.0 }
 }
 
+// Both H2 score updates and the HexenWorld presentation path use this.
+#[no_mangle]
+pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
+    if !(0..*F.maxclients).contains(&slot) {
+        return Host_PacketError(Disposition::Fatal, c"CL_NewTranslation: slot > cl.maxclients".as_ptr());
+    }
+    let score = (*F.scores).add(slot as usize);
+    if (*score).player_class == 0.0 { return 0; }
+    if F.gl != 0 { return Host_TryPlayerSkin(slot); }
+
+    let colors = (*score).colors;
+    let top = (colors >> 4) & 15;
+    let bottom = colors & 15;
+    if top > 11 || bottom > 11 {
+        let mut text = [0; 48];
+        q_snprintf(text.as_mut_ptr(), text.len(), c"Invalid Player Color: %d,%d\n".as_ptr(), top, bottom);
+        let status = Host_TryPacketPrint(text.as_ptr());
+        if status != 0 { return status; }
+    }
+    let score = (*F.scores).add(slot as usize);
+    translate_palette((&raw mut (*score).translations).cast(), *H2_ParseRenderer.colors,
+        *H2_ParseRenderer.translation, &*H2_ParseRenderer.offsets, (*score).player_class as i32, colors);
+    0
+}
+
 // The class table has two masks followed by ten selectable color rows.
 // Bottom wins where both masks select the same pixel. Invalid selectors
 // and unavailable classes leave the original colormap intact.
-#[no_mangle]
-pub unsafe extern "C" fn H2_TranslatePalette(
+unsafe fn translate_palette(
     dest: *mut u8, source: *const u8, data: *const u8, offsets: &[i32; 5],
     class: i32, colors: i32,
 ) {
@@ -138,8 +164,7 @@ pub unsafe extern "C" fn H2_TranslatePalette(
     }
 }
 
-#[repr(C)]
-pub struct Packet {
+struct Packet {
     resume: Action,
     cmd: i32, pos: i32, prev: i32, prev_pos: i32,
     entities: i32, bytes: i32,
@@ -348,12 +373,20 @@ static F: Fields = unsafe {
     }
 };
 
+#[no_mangle]
+static mut cl_protocol: i32 = 0;
+#[no_mangle]
+static mut LastServerMessageSize: i32 = 0;
+#[no_mangle]
+static mut player_models: [Model; 5] = [ptr::null_mut(); 5];
+
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     #[link_name = "H2_ParseFields"] static F: Fields;
     static mut net_message: SizeBufC;
-    static mut cl_protocol: i32;
-    static mut LastServerMessageSize: i32;
+    fn Host_PacketError(kind: Disposition, message: *const c_char) -> i32;
+    fn Host_TryPlayerSkin(slot: i32) -> i32;
+    fn Host_TryPacketPrint(text: *const c_char) -> i32;
     static mut sv_kingofhill: i32;
     static mut v_punchangles: [Vec3; 2];
     static mut intro_playing: i32;
@@ -448,9 +481,6 @@ extern "C" {
 // Console output can refresh the screen during signon. Keep that exit
 // inside the checked host callback and preserve each print boundary.
 unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
-    extern "C" {
-        fn Host_TryPacketPrint(text: *const c_char) -> i32;
-    }
     macro_rules! emit {
         ($text:expr) => { if Host_TryPacketPrint($text.as_ptr()) != 0 { return Err(()); } };
         ($format:expr, $($arg:expr),+) => {{
@@ -1447,9 +1477,6 @@ enum Disposition { Drop = 1, Fatal, EndGame }
 
 #[cold]
 unsafe fn packet_error(p: &Packet) -> i32 {
-    extern "C" {
-        fn Host_PacketError(kind: Disposition, message: *const c_char) -> i32;
-    }
     let mut text = core::mem::MaybeUninit::<[c_char; 1024]>::uninit();
     macro_rules! drop_packet {
         ($message:expr) => { Host_PacketError(Disposition::Drop, $message.as_ptr()) };
@@ -1496,7 +1523,29 @@ unsafe fn packet_error(p: &Packet) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
     extern "C" {
-        fn Host_TryParseAction(packet: *mut Packet) -> i32;
+        fn Host_TryPacketMap(text: *const c_char) -> i32;
+        fn Host_TryPacketDebug(text: *const c_char) -> i32;
+        fn Host_TryPacketTrace(text: *const c_char) -> i32;
+        fn Host_TryResetMapReport() -> i32;
+        fn Host_TryServerBanner(text: *const c_char, local: i32) -> i32;
+        fn Host_TryStatChanged(stat: i32, old: i32, new: i32) -> i32;
+        fn Host_TryInventoryCount(id: i32, count: i32) -> i32;
+        fn Host_TryPlaque(index: i32) -> i32;
+        fn CL_PacketStyle(index: i32, map: *const c_char);
+        fn CL_RecalcView();
+        fn CL_PacketPause(paused: i32);
+        fn CDAudio_Pause();
+        fn CDAudio_Resume();
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_MusicPause")]
+        fn BGM_Pause();
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_MusicResume")]
+        fn BGM_Resume();
+        fn CL_SetupIntermission(index: i32);
+        fn GL_PostProcess_ResetWaterwarpPreview();
+        fn Game_ClassAvailable(class: i32) -> i32;
+        fn CL_ClassModel(index: i32) -> *const c_char;
+        fn Host_TryPollMessage(result: *mut i32) -> i32;
+        fn Host_TrySendNop() -> i32;
         fn Sys_DoubleTime() -> f64;
         fn Host_TryParticle(org: *mut f32, dir: *mut f32, color: i32, count: i32) -> i32;
         fn Host_TryParticle2(org: *mut f32, min: *mut f32, max: *mut f32, color: i32, effect: i32, count: i32) -> i32;
@@ -1522,7 +1571,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Mod_TouchModel(text: *const c_char);
         #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_TouchSound")]
         fn S_TouchSound(text: *const c_char);
-        fn CL_NewTranslation(index: i32);
         fn CL_Muzzle_NewEntity(index: i32);
         fn CL_Muzzle_Removed(index: i32);
         fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
@@ -1574,12 +1622,18 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
     macro_rules! invoke {
         ($callback:ident) => { checked!(Cmd_TryInvoke($callback)) };
     }
+    // The longest field is the 127-byte mod name, plus its label.
+    macro_rules! report {
+        ($sink:ident, $format:expr, $($arg:expr),+) => {{
+            let mut text = core::mem::MaybeUninit::<[c_char; 160]>::uninit();
+            let out = text.as_mut_ptr().cast();
+            q_snprintf(out, 160, $format.as_ptr(), $($arg),+);
+            checked!($sink(out));
+        }};
+    }
     macro_rules! loading {
         ($format:expr, $($arg:expr),+) => {{
-            let mut text = core::mem::MaybeUninit::<[c_char; 64]>::uninit();
-            let out = text.as_mut_ptr().cast();
-            q_snprintf(out, 64, $format.as_ptr(), $($arg),+);
-            checked!(Host_TryLoadingStatus(out));
+            report!(Host_TryLoadingStatus, $format, $($arg),+);
             invoke!(SCR_LoadingTick);
         }};
     }
@@ -1658,7 +1712,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             Sky => checked!(Host_TryText(Sky_LoadSkyBox, packet.s)),
             TouchModel => checked!(Host_TryText(Mod_TouchModel, packet.s)),
             TouchSound => checked!(Host_TryText(S_TouchSound, packet.s)),
-            Translate => checked!(Host_TryIndex(CL_NewTranslation, packet.x)),
+            Translate => checked!(CL_TryNewTranslation(packet.x)),
             NewEntity => checked!(Host_TryIndex(CL_Muzzle_NewEntity, packet.num)),
             Removed => checked!(Host_TryIndex(CL_Muzzle_Removed, packet.num)),
             Static => checked!(Host_TryAddEfrags(F.statics.add(packet.x as usize * F.stride))),
@@ -1706,12 +1760,59 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 ptr::copy_nonoverlapping((&raw const SAVED_DATA).cast(), net_message.data, net_message.cursize as usize);
                 packet.clock = Sys_DoubleTime();
             }
-            _ => {
-                checked!(Host_TryParseAction(&mut packet));
-                if action == BeginInfo {
-                    if *F.playback != 0 { invoke!(SCR_BeginLoadingPlaque); }
-                    invoke!(CL_ClearState);
+            Protocol => {
+                let suffix = if js() { c" (jsHexen2)" } else { c"" };
+                report!(Host_TryPacketMap, c"Server protocol: %i%s\n", cl_protocol, suffix.as_ptr());
+            }
+            Stat => checked!(Host_TryStatChanged(packet.x, packet.y, (*F.stats)[packet.x as usize])),
+            Style => CL_PacketStyle(packet.x, packet.s),
+            Pause => {
+                let paused = *F.paused != 0;
+                if paused {
+                    invoke!(CDAudio_Pause);
+                    invoke!(BGM_Pause);
+                } else {
+                    invoke!(CDAudio_Resume);
+                    invoke!(BGM_Resume);
                 }
+                checked!(Host_TryIndex(CL_PacketPause, paused as i32));
+            }
+            Banner => checked!(Host_TryServerBanner(packet.s, (*F.active != 0 && *F.playback == 0) as i32)),
+            Intermission => {
+                checked!(Host_TryIndex(CL_SetupIntermission, packet.x));
+                CL_RecalcView();
+            }
+            ModName => report!(Host_TryPacketDebug, c"Server gamedir: %s\n", F.mod_name),
+            Plaque => checked!(Host_TryPlaque(packet.x)),
+            BadSoundIndex => report!(Host_TryPacketDebug, c"CL_ParseStartSoundPacket: sound_num %i out of range\n", packet.z),
+            BadStaticSound => report!(Host_TryPacketDebug, c"CL_ParseStaticSound: sound_num %i out of range\n", packet.z),
+            Skin => checked!(Host_TryPlayerSkin(packet.num - 1)),
+            InventoryCount => checked!(Host_TryInventoryCount(packet.x, packet.y)),
+            BeginInfo => {
+                if *F.active == 0 { checked!(Host_TryResetMapReport()); }
+                report!(Host_TryPacketTrace, c"Server info: %d bytes, offset %d\n", net_message.cursize, msg_readcount);
+                if *F.playback != 0 { invoke!(SCR_BeginLoadingPlaque); }
+                invoke!(CL_ClearState);
+            }
+            WorldName => report!(Host_TryPacketMap, c"World model: %s\n", packet.s),
+            Report => report!(Host_TryPacketMap, c"Precache: %d/%d models, %d/%d sounds\n",
+                packet.models - 1, MODELS - 1, packet.sounds - 1, packet.x - 1),
+            PlayerModels => {
+                for i in 0..5 {
+                    let slot = &raw mut player_models[i];
+                    if Game_ClassAvailable(i as i32 + 1) != 0 {
+                        checked!(Host_TryFindModel(CL_ClassModel(i as i32), slot));
+                    } else { *slot = ptr::null_mut(); }
+                }
+            }
+            FinishInfo => {
+                CL_RecalcView();
+                invoke!(GL_PostProcess_ResetWaterwarpPreview);
+            }
+            PollMessage => checked!(Host_TryPollMessage(&mut packet.x)),
+            SendNop => {
+                checked!(Host_TryPacketTrace(c"Sending keepalive to server\n".as_ptr()));
+                checked!(Host_TrySendNop());
             }
         }
     }

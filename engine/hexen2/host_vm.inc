@@ -177,19 +177,7 @@ int Host_PacketError (int kind, const char *message)
 	Host_RecordFailure (kind == 3 ? HOST_END_GAME : HOST_ERROR, message);
 	return 1;
 }
-int Host_TryParseAction (void *packet)
-{
-	extern void CL_ParseAction (void *);
-	HOST_CALLBACK (CL_ParseAction (packet));
-}
-int Host_TryPacketAlloc (int bytes, const char *name, void **out)
-{
-	HOST_CALLBACK (*out = Hunk_AllocName (bytes, name));
-}
-int Host_TryLoadingStatus (const char *text)
-{
-	HOST_CALLBACK (SCR_SetLoadingStatus ("%s", text));
-}
+#include "cl_packet_boundary.inc"
 #include "cl_effect_boundary.inc"
 #undef HOST_CALLBACK
 
@@ -212,6 +200,7 @@ HOST_VOID (CL_NextDemo, CL_TryNextDemo, (void), ())
 HOST_VOID (CL_Disconnect, CL_TryDisconnect, (void), ())
 HOST_VOID (CL_ClearState, CL_TryClearState, (void), ())
 HOST_VOID (CL_ParseServerMessage, CL_TryParseServerMessage, (void), ())
+HOST_VOID (CL_NewTranslation, CL_TryNewTranslation, (int slot), (slot))
 HOST_VOID (CL_SignonReply, CL_TrySignonReply, (void), ())
 HOST_VOID (CL_SetupIntermission, CL_TrySetupIntermission, (int num), (num))
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())

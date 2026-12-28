@@ -25,7 +25,6 @@
 #define BGM_Pause Record_MusicPause
 #define BGM_Resume Record_MusicResume
 #endif
-#include "cl_parse.c"
 #endif
 #include "quakedef.h"
 #include "game_rules.h"
@@ -178,7 +177,6 @@ void Replay_S_ClearPrecache(void) { S_ClearPrecache(); }
 void Replay_S_BeginPrecaching(void) { S_BeginPrecaching(); }
 void Replay_S_EndPrecaching(void) { S_EndPrecaching(); }
 static jmp_buf action_abort;
-extern void CL_ParseAction(void *);
 extern int CL_TryParseServerMessage(void);
 #define REPLAY_CALL(call) do { \
     switch (setjmp(action_abort)) { \
@@ -189,7 +187,6 @@ extern int CL_TryParseServerMessage(void);
     default: abort(); \
     } \
 } while (0)
-int Host_TryParseAction(void *packet) { REPLAY_CALL(CL_ParseAction(packet)); }
 int Cmd_TryInvoke(xcommand_t callback) { REPLAY_CALL(callback()); }
 int Host_TryText(void (*callback)(const char *), const char *text) { REPLAY_CALL(callback(text)); }
 int Host_TryIndex(void (*callback)(int), int index) { REPLAY_CALL(callback(index)); }
@@ -198,14 +195,9 @@ int Host_TryLoadModel(const char *s, qmodel_t **out) { REPLAY_CALL(*out = Mod_Fo
 int Host_TryFindModel(const char *s, qmodel_t **out) { REPLAY_CALL(*out = Mod_FindName(s)); }
 #define HOST_CALLBACK REPLAY_CALL
 #include "cl_effect_boundary.inc"
-int Host_TryPacketAlloc (int bytes, const char *name, void **out)
-{
-	HOST_CALLBACK (*out = Hunk_AllocName (bytes, name));
-}
-int Host_TryLoadingStatus (const char *text)
-{
-	HOST_CALLBACK (SCR_SetLoadingStatus ("%s", text));
-}
+#include "cl_packet_boundary.inc"
+void Replay_MusicPause(void) { BGM_Pause(); }
+void Replay_MusicResume(void) { BGM_Resume(); }
 void Replay_HunkCheck(void) { Hunk_Check(); }
 #undef HOST_CALLBACK
 #undef REPLAY_CALL
