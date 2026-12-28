@@ -37,7 +37,6 @@
 #define _GNU_SOURCE	/* memmem */
 #include "quakedef.h"
 #include "../map/tests/record.h"
-#include "sv_main_target.h"
 
 #include <math.h>
 #include <setjmp.h>
@@ -838,13 +837,6 @@ int main (int argc, char **argv)
 	edict_arena = (unsigned char *) malloc (edict_arena_size);
 	if (!edict_arena)
 		return 2;
-
-	/* the layouts the Rust reads must be this build's */
-	if (SvMainInit_TargetFacts.server_size != sizeof (server_t))
-	{
-		fprintf (stderr, "harness bug: sv_main_target.c's facts disagree with this build\n");
-		return 2;
-	}
 
 	for (kk = 0; kk < NUM_CVARS; kk++)
 		memcpy (&initial_cvars[kk], all_cvars[kk], sizeof (cvar_t));

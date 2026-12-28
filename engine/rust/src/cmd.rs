@@ -92,8 +92,7 @@ const PRINT_NORMAL: u32 = 0;
 const PRINT_TERMONLY: u32 = 1;
 const PRINT_SAFE_NONOTIFY: u32 = 4 | 8;
 
-/// `FS_USERDIR` from quakefs.h, for Cmd_WriteCommands_f.
-const FS_USERDIR: c_int = 3;
+use crate::fs_bases::MAKEPATH_USERDIR;
 
 /// `Z_MAINZONE` from zone.h -- the zone the C puts alias nodes, alias values,
 /// tokens and the command buffer's temporary copy in.
@@ -1334,7 +1333,7 @@ unsafe extern "C" fn Cmd_ListAlias_f() {
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cmd_WriteCommands_f() {
     let fh = fopen(
-        FS_MakePath(FS_USERDIR, core::ptr::null_mut(), c"commands.txt".as_ptr()),
+        FS_MakePath(MAKEPATH_USERDIR, core::ptr::null_mut(), c"commands.txt".as_ptr()),
         c"w".as_ptr(),
     );
     if fh.is_null() {

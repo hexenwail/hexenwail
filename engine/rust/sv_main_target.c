@@ -64,10 +64,8 @@ const sv_main_spawn_facts_t SvMainSpawn_TargetFacts =
 #endif
 };
 
-const sv_main_init_facts_t SvMainInit_TargetFacts =
+const size_t SvMain_ServerLayout[5] =
 {
-	SV_MAIN_SPAWN_CLIENT,
-	HW_VERSION_NUM, FS_USERDIR,
 	sizeof(server_t), sizeof(server_static_t), sizeof(client_t),
 	offsetof(server_t, datagram), offsetof(server_t, signon)
 };
