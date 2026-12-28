@@ -138,8 +138,6 @@ typedef struct {
 	const char *s;
 	double clock;
 } parse_packet_t;
-extern const char *H2_ServiceName (int cmd);
-extern const char *H2_ProtocolHint (void);
 
 /* Fallible engine callbacks run below Host_TryParseAction's recovery point. */
 void CL_ParseAction (void *opaque)
@@ -149,23 +147,12 @@ void CL_ParseAction (void *opaque)
 
 	switch (p->resume)
 	{
-	case HP_BadRead:
-		Host_Error ("%s: Bad server message%s", "CL_ParseServerMessage", H2_ProtocolHint ());
-	case HP_Unknown:
-		Host_Error ("%s: Illegible server message %d%s", "CL_ParseServerMessage", p->cmd, H2_ProtocolHint ());
-	case HP_Disconnect: Host_EndGame ("Server disconnected\n"); break;
 	case HP_Protocol:
 		Con_Diagf (MAP, "Server protocol: %i%s\n", cl_protocol,
 			H2_JSProtocol19 (cl_protocol) ? " (jsHexen2)" : "");
 		break;
-	case HP_BadVersion:
-		Host_Error ("%s: Server is protocol %i instead of %i, %i, %i or %i", "CL_ParseServerMessage",
-			cl_protocol, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113, PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1);
 	case HP_Signon: CL_SignonReply (); break;
-	case HP_BadSignon: Host_Error ("Received signon %i when at %i", p->x, cls.signon);
-	case HP_BadStat: Sys_Error ("svc_updatestat: %i is invalid", p->x);
 	case HP_Stat: SbarQ_StatChanged (p->x, p->y, cl.stats[p->x]); break;
-	case HP_BadStyle: Sys_Error ("svc_lightstyle > MAX_LIGHTSTYLES");
 	case HP_Style: CL_SetLightstyle (&cl_lightstyle[p->x], p->s); break;
 	case HP_Pause:
 		if (cl.paused) { CDAudio_Pause (); BGM_Pause (); VID_HandlePause (true); }
@@ -181,15 +168,12 @@ void CL_ParseAction (void *opaque)
 	case HP_Stuff: Cbuf_AddText (p->s); break;
 	case HP_Latch: CL_LatchFixAngle (); break;
 	case HP_ScoreStart: Sbar_Changed (); break;
-	case HP_BadSlot: Host_Error ("%s: %s > MAX_CLIENTS", "CL_ParseServerMessage", H2_ServiceName (p->cmd));
 	case HP_Translate: CL_NewTranslation (p->x); break;
 	case HP_Music: CL_PlayMapMusic (); break;
 	case HP_Intermission: CL_SetupIntermission (p->x); vid.recalc_refdef = true; break;
 	case HP_QuakeIntermission: SbarQ_Intermission (); break;
 	case HP_Finale: SbarQ_Finale (p->s); break;
 	case HP_MapsFinale: SbarQ_FinaleQuakeMaps (p->s); break;
-	case HP_BadFinale: Host_Error ("CL_ParseServerMessage: svc_finale from Hexen II gamecode");
-	case HP_BadSell: Host_Error ("CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode");
 	case HP_Damage: V_ParseDamage (); break;
 	case HP_Temp: CL_ParseTEnt (); break;
 	case HP_StartEffect: CL_ParseEffect (); break;
@@ -199,12 +183,10 @@ void CL_ParseAction (void *opaque)
 	case HP_ModName: Con_DPrintf ("Server gamedir: %s\n", cl.mod_name); break;
 	case HP_Plaque: SCR_SetPlaqueMessage (p->x >= 0 ? Host_GetString (p->x) : ""); break;
 	case HP_Sound: S_StartSound (p->x, p->y, cl.sound_precache[p->z], p->origin, p->a[0], p->a[1]); break;
-	case HP_BadSoundEntity: Host_Error ("CL_ParseStartSoundPacket: ent = %i", p->x);
 	case HP_BadSoundIndex: Con_DPrintf ("CL_ParseStartSoundPacket: sound_num %i out of range\n", p->z); break;
 	case HP_StaticSound: S_StaticSound (cl.sound_precache[p->z], p->origin, p->x, p->y); break;
 	case HP_BadStaticSound: Con_DPrintf ("CL_ParseStaticSound: sound_num %i out of range\n", p->z); break;
 	case HP_UpdateSound: S_UpdateSoundPos (p->x, p->y, p->origin); break;
-	case HP_BadUpdateEntity: Host_Error ("svc_sound_update_pos: ent = %i", p->x);
 	case HP_StopSound: S_StopSound (p->x, p->y); break;
 	case HP_Particle: R_RunParticleEffect (p->origin, p->a, p->x, p->y); break;
 	case HP_Particle2: R_RunParticleEffect2 (p->origin, p->a, p->b, p->x, (ptype_t)p->z, p->y); break;
@@ -215,11 +197,6 @@ void CL_ParseAction (void *opaque)
 	case HP_Static: R_AddEfrags (&cl_static_entities[p->x]); break;
 	case HP_FullStatics: Con_Printf ("Too many static entities\n"); break;
 	case HP_DemoBarrier: CL_DemoKeys_Clear (); break;
-	case HP_BadBaseline: Host_Error ("CL_ParseBaseline: bad modelindex %i%s", p->y, H2_ProtocolHint ());
-	case HP_BadEntity: Host_Error ("CL_EntityNum: %i is an invalid number%s", p->num, H2_ProtocolHint ());
-	case HP_BadModel: Host_Error ("CL_ParseUpdate: bad modnum%s", H2_ProtocolHint ());
-	case HP_Truncated: Host_Error ("Truncated entity update%s", H2_ProtocolHint ());
-	case HP_Unsupported: Host_Error ("Unsupported entity update bit 20 on protocol %i%s", cl_protocol, H2_ProtocolHint ());
 	case HP_Skin:
 #ifdef GLQUAKE
 		R_TranslatePlayerSkin (p->num - 1);
@@ -227,7 +204,6 @@ void CL_ParseAction (void *opaque)
 		break;
 	case HP_NewEntity: CL_Muzzle_NewEntity (p->num); break;
 	case HP_Removed: CL_Muzzle_Removed (p->num); break;
-	case HP_BadRemoval: Host_Error ("%s: Entity %d exceeds MAX_EDICTS (%d)", "CL_ParseServerMessage", p->num, MAX_EDICTS);
 	case HP_InventoryCount: INV_UpdateExItem (cl.ex_inventory, p->x, p->y, false); break;
 	case HP_InventoryChanged:
 		if (p->x) Sbar_Changed ();
@@ -279,7 +255,6 @@ void CL_ParseAction (void *opaque)
 		break;
 	case HP_LoadModel: cl.model_precache[p->index] = Mod_ForName (p->s, false); break;
 	case HP_FindModel: cl.model_precache[p->index] = Mod_FindName (p->s); break;
-	case HP_MissingModel: Host_Error ("Model %s not found", p->s);
 	case HP_PlayerModels:
 		for (i = 0; i < MAX_PLAYER_CLASS; i++)
 			player_models[i] = Game_ClassAvailable (i + 1) ? Mod_FindName (game_classes[i].model) : NULL;
@@ -313,9 +288,6 @@ void CL_ParseAction (void *opaque)
 		GL_PostProcess_ResetWaterwarpPreview ();
 		break;
 	case HP_PollMessage: p->x = CL_GetMessage (); break;
-	case HP_InvalidMessage: Host_Error ("CL_KeepaliveMessage: CL_GetMessage failed");
-	case HP_ReliableMessage: Host_Error ("CL_KeepaliveMessage: received a message");
-	case HP_NotNop: Host_Error ("CL_KeepaliveMessage: datagram wasn't a nop");
 	case HP_SendNop:
 		Con_Tracef ("Sending keepalive to server\n");
 		MSG_WriteByte (&cls.message, clc_nop);

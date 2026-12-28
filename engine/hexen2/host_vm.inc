@@ -158,6 +158,13 @@ int Host_TryPacketPrint (const char *text)
 {
 	HOST_CALLBACK (Con_Printf ("%s", text));
 }
+int Host_PacketError (int kind, const char *message)
+{
+	/* Disposition in cl_parse_h2.rs. Only fatal protocol errors exit here. */
+	if (kind == 2) Sys_Error ("%s", message);
+	Host_RecordFailure (kind == 3 ? HOST_END_GAME : HOST_ERROR, message);
+	return 1;
+}
 int Host_TryParseAction (void *packet)
 {
 	extern void CL_ParseAction (void *);
