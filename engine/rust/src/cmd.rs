@@ -84,7 +84,7 @@ const LINE_LEN: usize = 1024;
 
 /// `cmd_source_t` from cmd.h: a two-value enum, so an int across the ABI.
 const SRC_CLIENT: c_int = 0;
-const SRC_COMMAND: c_int = 1;
+pub(crate) const SRC_COMMAND: c_int = 1;
 
 /// `_PRINT_NORMAL` / `_PRINT_TERMONLY` from printsys.h -- the first argument
 /// the C's Con_Printf and Sys_Printf macros pass to CON_Printf.
