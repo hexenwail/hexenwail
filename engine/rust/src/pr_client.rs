@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Derived from engine/rust/pr_client/tests/original.c and engine/h2shared/pr_csqc.c.
+// Derived from engine/rust/pr_client/tests/original.c and engine/rust/pr_client/tests/builtins_original.c.
 // Copyright (C) 2025  Hexenwail contributors
 // Copyright (C) 2026 Hexenwail contributors.
 
@@ -58,6 +58,28 @@ const SCORES: usize = 3;
 const ABORT: usize = 4;
 const NAMES: [&CStr; 4] = [c"CSQC_Init", c"CSQC_Shutdown", c"CSQC_DrawHud", c"CSQC_DrawScores"];
 // pr_vmstate_t for the H2 listen host. The globals map is opaque here:
+// Native builtins must remain C entry points: a renderer or string lookup
+// can abort directly to the interpreter. Install those function addresses
+// at compile time, with every unassigned slot bound to the error sink.
+type Builtin = unsafe extern "C" fn();
+#[no_mangle]
+static csqc_builtins: [Builtin; 400] = {
+    extern "C" { fn CSQC_Builtin_0(); }
+    let mut table = [CSQC_Builtin_0 as Builtin; 400];
+    macro_rules! bind {
+        ($($id:literal),+) => { $( {
+            extern "C" {
+                #[link_name = concat!("CSQC_Builtin_", stringify!($id))]
+                fn entry();
+            }
+            table[$id] = entry;
+        } )+ };
+    }
+    bind!(1, 26, 27, 45, 46, 99, 114, 115, 116, 316, 317, 318, 320, 321,
+          322, 323, 324, 325, 326, 327, 328, 330, 331, 332, 348);
+    table
+};
+
 // preserve all 53 pointers on a server switch and clear them for the HUD.
 #[repr(C)]
 struct VmState {
@@ -144,8 +166,6 @@ unsafe fn bind_image(
     use crate::pr_image::{Definition, VM_DecodeTables};
     use crate::pr_exec::Statement;
     extern "C" {
-        static csqc_builtins: *const u8;
-        static csqc_numbuiltins: i32;
         fn PR_ValidateDefs(global: *const Definition, ng: i32, field: *const Definition,
             nf: i32, globals: i32, fields: i32) -> *const c_char;
         fn PR_ValidateBytecode(code: *const Statement, count: i32, functions: *const Function,
@@ -190,7 +210,7 @@ unsafe fn bind_image(
         global_defs: base.add(p.globaldef_offset as usize).cast(),
         field_defs: base.add(p.fielddef_offset as usize).cast(),
         statements: base.add(p.statement_offset as usize).cast(),
-        builtins: csqc_builtins, builtin_count: csqc_numbuiltins,
+        builtins: csqc_builtins.as_ptr().cast(), builtin_count: csqc_builtins.len() as i32,
         ..mem::zeroed()
     };
     csqc_entries = entries;
@@ -306,7 +326,7 @@ pub extern "C" fn VM_CSQCArgs(
     }
 }
 
-// Corresponds to the private host-action ABI in pr_csqc.c. The two string
+// Corresponds to the private host-action ABI in cl_builtin_boundary.inc. The two string
 // slots and picture dimensions are supplied only when explicitly requested.
 #[repr(C)]
 pub struct Command {

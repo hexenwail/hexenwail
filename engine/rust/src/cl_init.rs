@@ -65,7 +65,6 @@ pub(crate) unsafe fn init() {
         fn CL_InitTEnts();
         fn CL_InitEffects();
         fn CL_Muzzle_Init();
-        fn CSQC_InitBuiltins();
         #[cfg(feature = "cl_hw_serverdata")]
         fn HWCL_Init();
         fn CL_DemoSeek_f();
@@ -76,7 +75,6 @@ pub(crate) unsafe fn init() {
     CL_InitEffects();
     CL_Muzzle_Init();
     Cvar_RegisterVariable(&raw mut cl_nocsqc);
-    CSQC_InitBuiltins();
     #[cfg(feature = "cl_hw_serverdata")]
     HWCL_Init();
 

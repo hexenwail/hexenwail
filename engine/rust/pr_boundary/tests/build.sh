@@ -99,7 +99,7 @@ for target in listen h2ded hwsv; do
             /^const char \*PR_GetString (/,/^}/p; /^int PR_SetEngineString (/,/^}/p' \
             engine/h2shared/pr_edict.c > "$work/strings.inc"
         sed -n '/^static void PF_csqc_ftos (/,/^}/p; /^static void PF_csqc_print (/,/^}/p
-            /^static void PF_Fixme (/,/^}/p' engine/h2shared/pr_csqc.c > "$work/builtins.inc"
+            /^static void PF_Fixme (/,/^}/p' engine/rust/pr_client/tests/builtins_original.c > "$work/builtins.inc"
         cargo build --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
             --target-dir "$work/shutdown" --features sv_main_init,net_loop_h2,pr_client
         cc "${cflags[@]}" "$src/recovery.c" common/qsnprint.c "$work/recovery.o" \
