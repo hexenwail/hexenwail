@@ -219,17 +219,10 @@ const struct {
 _Static_assert(key_message == 2 && clc_disconnect == 2, "disconnect constants");
 
 const struct {
-	const cl_entity_layout_t *layout;
-	entity_t *entities;
-	const int *count, *view;
-	const vec3_t *angles, *eye;
-	const double *time;
-	qmodel_t *const *world;
-	size_t frame, name, hulls;
+	const vec3_t *eye;
+	size_t name, hulls;
 } CL_Diagnostics = {
-	&cl_entity_layout, cl_entities, &cl.num_entities, &cl.viewentity,
-	&cl.viewangles, &r_refdef.vieworg, &cl.time, &cl.worldmodel,
-	offsetof(entity_t, frame), offsetof(qmodel_t, name), offsetof(qmodel_t, hulls)
+	&r_refdef.vieworg, offsetof(qmodel_t, name), offsetof(qmodel_t, hulls)
 };
 
 _Static_assert(mod_sprite == 1 && mod_alias == 2 && MAX_STATIC_ENTITIES == 2048, "fixture ABI");
