@@ -37,6 +37,120 @@ mod live {
     static mut EffectEntities: [RenderEntity; 256] = unsafe { zeroed() };
     #[no_mangle]
     static mut cl_effect_used: Slots = [0; 8];
+    use crate::server_client_h2::map::Effect;
+
+    #[repr(C)]
+    struct Fields {
+        smoke: usize,
+        flash: usize,
+        teleporter: usize,
+        missile: usize,
+        chain: usize,
+        star: usize,
+        outer: usize,
+        inner: usize,
+        bolts: usize,
+        bow: usize,
+        count: usize,
+        chunks: usize,
+    }
+    extern "C" {
+        static cl_effect_fields: Fields;
+    }
+
+    // The client and server use the same EffectT storage. Only read the
+    // fields belonging to the active union arm, by native compiler offsets.
+    unsafe fn member<T>(effect: &Effect, offset: usize) -> &T {
+        &*ptr::from_ref(effect).cast::<u8>().add(offset).cast::<T>()
+    }
+
+    unsafe fn missiles(effect: &Effect) -> &[i32] {
+        let f = &cl_effect_fields;
+        match effect.kind {
+            40 | 41 | 67 | 68 | 72 | 73 => core::slice::from_ref(member(effect, f.missile)),
+            65 | 71 => {
+                // MSG_ReadByte returns -1 for a truncated bolt count.
+                let bolts = *member::<i32>(effect, f.bolts);
+                &member::<[i32; 5]>(effect, f.bow)[..bolts.max(0) as usize]
+            }
+            _ => &[],
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_EffectMissileEntity(index: i32, part: i32) -> *mut RenderEntity {
+        let Some(effect) = (&*(&raw const cl.effects)).get(index as usize) else {
+            return ptr::null_mut();
+        };
+        let Some(&i) = missiles(effect).get(part as usize) else {
+            return ptr::null_mut();
+        };
+        (&mut *(&raw mut EffectEntities))
+            .get_mut(i as usize)
+            .map_or(ptr::null_mut(), ptr::from_mut)
+    }
+
+    unsafe fn free(index: usize) {
+        let e = &mut cl.effects[index];
+        let f = &cl_effect_fields;
+        let used = &mut *(&raw mut cl_effect_used);
+        // Ownership differs from rendering: a teleporter body has only
+        // one entity, for example, while a puff effect has eight.
+        match e.kind {
+            4..=9 | 11 | 15..=17 | 19..=37 | 42 | 45..=54 | 56..=62 | 75 => {
+                release(used, *member(e, f.smoke))
+            }
+            10 | 12..=14 => release(used, *member(e, f.flash)),
+            38 | 39 => {
+                let count = if e.kind == 38 { 8 } else { 1 };
+                for &i in &member::<[i32; 16]>(e, f.teleporter)[..count] {
+                    release(used, i);
+                }
+            }
+            55 => {
+                let count = *member::<u8>(e, f.count) as usize;
+                for &i in &member::<[i32; 16]>(e, f.chunks)[..count] {
+                    release(used, i);
+                }
+            }
+            63 | 64 => {
+                for offset in [f.star, f.outer, f.inner] {
+                    release(used, *member(e, offset));
+                }
+            }
+            66 | 69 | 70 => release(used, *member(e, f.chain)),
+            _ => {
+                for &i in missiles(e) {
+                    release(used, i);
+                }
+            }
+        }
+        ptr::write_bytes(e, 0, 1);
+        cl.active_effects[index / 32] &= !(1 << (index % 32));
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_FreeEffect(index: i32) {
+        free(index as usize);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_StartEffect(index: i32, kind: i32) {
+        let index = index as usize;
+        if cl.effects[index].kind != 0 {
+            free(index);
+        }
+        cl.effects[index].kind = kind;
+        cl.active_effects[index / 32] |= 1 << (index % 32);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_EndEffect() {
+        let index = crate::msg_io::MSG_ReadByte();
+        if index >= 0 {
+            free(index as usize);
+        }
+    }
 
     #[no_mangle]
     pub unsafe extern "C" fn CL_ClearEffects() {
