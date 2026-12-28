@@ -158,7 +158,7 @@ pub mod pr_movement;
 pub mod pr_network;
 #[cfg(feature = "pr_exec_live")]
 pub mod pr_effects;
-#[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+#[cfg(any(feature = "pr_client", all(feature = "pr_exec_live", feature = "vm_callbacks")))]
 pub mod pr_client;
 
 #[cfg(feature = "msg_io")]

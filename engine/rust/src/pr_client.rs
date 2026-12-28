@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Derived from engine/hexen2/cl_csqc.c and engine/h2shared/pr_csqc.c.
+// Derived from engine/rust/pr_client/tests/original.c and engine/h2shared/pr_csqc.c.
 // Copyright (C) 2025  Hexenwail contributors
 // Copyright (C) 2026 Hexenwail contributors.
 

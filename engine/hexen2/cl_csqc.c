@@ -18,9 +18,7 @@
 
 #include "quakedef.h"
 #include "cl_csqc.h"
-#ifdef PR_EXEC_LIVE
 #include "pr_image.h"
-#endif
 
 qboolean	csqc_active;
 cvar_t		cl_nocsqc = {"cl_nocsqc", "0", CVAR_ARCHIVE};
@@ -31,7 +29,6 @@ static pr_vmstate_t	sv_saved;
 static qboolean		in_csqc;
 
 /* CSQC entry point function indices */
-#ifdef PR_EXEC_LIVE
 enum csqc_event { CSQC_INIT, CSQC_SHUTDOWN, CSQC_HUD, CSQC_SCORES, CSQC_ABORT };
 static func_t csqc_entries[4];
 struct csqc_call {
@@ -44,12 +41,6 @@ extern int VM_CSQCHeader (const dprograms_t *, int reserved, int edict, int vars
 extern int VM_CSQCBind (const dprograms_t *, const dfunction_t *, const char *, func_t *);
 extern void VM_CSQCEvent (int event, int active, int in_client, const func_t *, struct csqc_call *);
 extern int VM_CSQCArgs (int event, float *p, int width, int height, int engine, float version);
-#else
-static func_t		csqc_fn_init;
-static func_t		csqc_fn_shutdown;
-static func_t		csqc_fn_drawhud;
-static func_t		csqc_fn_drawscores;
-#endif
 
 
 /*
@@ -94,7 +85,6 @@ static void CSQC_SwitchToServer (void)
 	in_csqc = false;
 }
 
-#ifdef PR_EXEC_LIVE
 /* The host owns the physical image switch, string storage and nonlocal
  * exits. No Rust frame or borrowed image survives PR_ExecuteProgram. */
 static qboolean CSQC_Invoke (enum csqc_event event)
@@ -123,7 +113,6 @@ static qboolean CSQC_Invoke (enum csqc_event event)
 	}
 	return call.function != 0;
 }
-#endif
 
 
 /*
@@ -137,12 +126,7 @@ void CL_LoadCSProgs (void)
 {
 	byte		*buf;
 	dprograms_t	*p;
-#ifdef PR_EXEC_LIVE
 	int		edict_size = 0;
-#else
-	dfunction_t	*fn;
-	int		i;
-#endif
 	const char	*bad;
 
 	CL_ShutdownCSProgs ();
@@ -184,12 +168,7 @@ void CL_LoadCSProgs (void)
 	p = (dprograms_t *)buf;
 
 	/* byte swap header */
-#ifdef PR_EXEC_LIVE
 	VM_DecodeHeader (p);
-#else
-	for (i = 0; i < (int)sizeof(*p) / 4; i++)
-		((int *)p)[i] = LittleLong (((int *)p)[i]);
-#endif
 
 	/* Interop hazard, do not "fix" by relaxing this (uhexen2-xkvg):
 	 * uHexen2's v7 progs format and fteqcc's v7 share a version number but
@@ -199,7 +178,6 @@ void CL_LoadCSProgs (void)
 	 * header number matches and the def/statement layout does not.  Spoike
 	 * (FTE) raised exactly this collision.  Loading FTE-built csprogs needs
 	 * a real discriminator beyond p->version, which we do not have. */
-#ifdef PR_EXEC_LIVE
 	switch (VM_CSQCHeader (p, RESERVED_OFS, sizeof(edict_t), sizeof(entvars_t), &edict_size))
 	{
 	case 1:
@@ -213,37 +191,6 @@ void CL_LoadCSProgs (void)
 			    p->numglobals, RESERVED_OFS);
 		return;
 	}
-#else
-	if (p->version != PROG_VERSION_V6 && p->version != PROG_VERSION_V7)
-	{
-		Con_Printf ("CSQC: csprogs.dat has unsupported version %d\n", p->version);
-		return;
-	}
-
-	/* entityfields is not bounded by any lump, so PR_CheckProgsExtents() cannot
-	 * speak for it; unchecked it makes edict_size below negative or overflows
-	 * it.  Same hole on the server path, tracked as uhexen2-6z5o. */
-	if (p->entityfields < 0 || p->entityfields > (INT_MAX - (int)sizeof(edict_t)) / 4)
-	{
-		Con_Printf ("CSQC: csprogs.dat has bad entityfields (%d)\n", p->entityfields);
-		return;
-	}
-
-	/* The fixed parm/return block (OFS_RETURN..OFS_PARM7, RESERVED_OFS
-	 * words) is written unconditionally -- by the entry-point calls below
-	 * before CSQC_DrawHud ever runs, and by OP_CALL/OP_RETURN inside it --
-	 * so an image declaring fewer globals than that block is an
-	 * out-of-bounds write into the hunk on the first frame, tail slack
-	 * notwithstanding.  The server path gets the same floor from its
-	 * fixed-globals table measurement; CSQC has no such table, so state
-	 * it directly.  Every hcc image carries the reserved block. */
-	if (p->numglobals < RESERVED_OFS)
-	{
-		Con_Printf ("CSQC: csprogs.dat declares %d globals, the reserved block needs %d\n",
-			    p->numglobals, RESERVED_OFS);
-		return;
-	}
-#endif
 
 	/* set up the CSQC VM state */
 	memset (&csqc_state, 0, sizeof(csqc_state));
@@ -264,13 +211,7 @@ void CL_LoadCSProgs (void)
 	csqc_state.globals = (float *)Hunk_AllocName ((p->numglobals + PR_GLOBALS_TAIL_SLACK) * 4, "csqcglob");
 	memcpy (csqc_state.globals, (byte *)p + p->ofs_globals, p->numglobals * 4);
 
-#ifdef PR_EXEC_LIVE
 	csqc_state.edict_size = edict_size;
-#else
-	csqc_state.edict_size = p->entityfields * 4 + sizeof(edict_t) - sizeof(entvars_t);
-	csqc_state.edict_size += sizeof(void *) - 1;
-	csqc_state.edict_size &= ~(sizeof(void *) - 1);
-#endif
 
 	if (csqc_state.is_v6)
 	{
@@ -287,40 +228,7 @@ void CL_LoadCSProgs (void)
 	csqc_state.statements = (dstatement_t *)((byte *)p + p->ofs_statements);
 
 	/* byte swap lumps */
-#ifdef PR_EXEC_LIVE
 	VM_DecodeTables (p, csqc_state.globals);
-#else
-	for (i = 0; i < p->numfunctions; i++)
-	{
-		csqc_state.functions[i].first_statement = LittleLong (csqc_state.functions[i].first_statement);
-		csqc_state.functions[i].parm_start = LittleLong (csqc_state.functions[i].parm_start);
-		csqc_state.functions[i].s_name = LittleLong (csqc_state.functions[i].s_name);
-		csqc_state.functions[i].s_file = LittleLong (csqc_state.functions[i].s_file);
-		csqc_state.functions[i].numparms = LittleLong (csqc_state.functions[i].numparms);
-		csqc_state.functions[i].locals = LittleLong (csqc_state.functions[i].locals);
-	}
-	for (i = 0; i < p->numstatements; i++)
-	{
-		csqc_state.statements[i].op = LittleShort (csqc_state.statements[i].op);
-		csqc_state.statements[i].a = LittleLong (csqc_state.statements[i].a);
-		csqc_state.statements[i].b = LittleLong (csqc_state.statements[i].b);
-		csqc_state.statements[i].c = LittleLong (csqc_state.statements[i].c);
-	}
-	for (i = 0; i < p->numglobaldefs; i++)
-	{
-		csqc_state.globaldefs[i].type = LittleShort (csqc_state.globaldefs[i].type);
-		csqc_state.globaldefs[i].ofs = LittleLong (csqc_state.globaldefs[i].ofs);
-		csqc_state.globaldefs[i].s_name = LittleLong (csqc_state.globaldefs[i].s_name);
-	}
-	for (i = 0; i < p->numfielddefs; i++)
-	{
-		csqc_state.fielddefs[i].type = LittleShort (csqc_state.fielddefs[i].type);
-		csqc_state.fielddefs[i].ofs = LittleLong (csqc_state.fielddefs[i].ofs);
-		csqc_state.fielddefs[i].s_name = LittleLong (csqc_state.fielddefs[i].s_name);
-	}
-	for (i = 0; i < p->numglobals; i++)
-		((int *)csqc_state.globals)[i] = LittleLong (((int *)csqc_state.globals)[i]);
-#endif
 
 	/* The bytecode itself, now that its tables are in host byte order.  This is
 	 * the path that makes uhexen2-1p3o and uhexen2-im9e reachable rather than
@@ -348,44 +256,7 @@ void CL_LoadCSProgs (void)
 	csqc_state.numbuiltins = csqc_numbuiltins;
 
 	/* find CSQC entry points by scanning function names */
-#ifdef PR_EXEC_LIVE
 	if (!VM_CSQCBind (p, csqc_state.functions, csqc_state.strings, csqc_entries))
-#else
-	csqc_fn_init = csqc_fn_shutdown = csqc_fn_drawhud = csqc_fn_drawscores = 0;
-
-	for (i = 1; i < p->numfunctions; i++)
-	{
-		fn = &csqc_state.functions[i];
-		/* s_name is an offset into the string pool that nothing has vetted:
-		 * PR_CheckProgsExtents() speaks for where the pool is and for its
-		 * terminator, not for the offsets pointing into it.  Out of range
-		 * means the strcmp() below would start reading from outside the pool
-		 * altogether, so skip the function rather than name it.  None of the
-		 * four entry points is then found and the "no CSQC_DrawHud" path
-		 * below declines the file, which is the right answer for a csprogs.dat
-		 * whose function table does not describe its own strings.
-		 * uhexen2-uglw. */
-		if (fn->s_name < 0 || fn->s_name >= csqc_state.stringssize)
-			continue;
-		/* An entry point has to be QuakeC.  PR_ExecuteProgram now refuses a
-		 * builtin with Host_Error, which a hostile file must not be able to
-		 * provoke every frame, so a builtin under one of these names is not
-		 * an entry point at all.  GitHub #120. */
-		if (fn->first_statement < 0)
-			continue;
-		const char *name = csqc_state.strings + fn->s_name;
-		if (!strcmp(name, "CSQC_Init"))
-			csqc_fn_init = (func_t)i;
-		else if (!strcmp(name, "CSQC_Shutdown"))
-			csqc_fn_shutdown = (func_t)i;
-		else if (!strcmp(name, "CSQC_DrawHud"))
-			csqc_fn_drawhud = (func_t)i;
-		else if (!strcmp(name, "CSQC_DrawScores"))
-			csqc_fn_drawscores = (func_t)i;
-	}
-
-	if (!csqc_fn_drawhud)
-#endif
 	{
 		Con_Printf ("CSQC: csprogs.dat has no CSQC_DrawHud, ignoring\n");
 		memset (&csqc_state, 0, sizeof(csqc_state));
@@ -396,20 +267,7 @@ void CL_LoadCSProgs (void)
 	Con_Printf ("CSQC: loaded csprogs.dat (%d functions)\n", p->numfunctions);
 
 	/* call CSQC_Init if present */
-#ifdef PR_EXEC_LIVE
 	CSQC_Invoke (CSQC_INIT);
-#else
-	if (csqc_fn_init)
-	{
-		CSQC_SwitchToCSQC ();
-		G_FLOAT(OFS_PARM0) = 0;	/* apilevel */
-		G_INT(OFS_PARM1) = PR_SetEngineString (ENGINE_NAME);
-		G_FLOAT(OFS_PARM2) = ENGINE_VERSION;
-		pr_argc = 3;
-		PR_ExecuteProgram (csqc_fn_init, "CSQC_Init");
-		CSQC_SwitchToServer ();
-	}
-#endif
 }
 
 
@@ -420,27 +278,7 @@ CL_ShutdownCSProgs
 */
 void CL_ShutdownCSProgs (void)
 {
-#ifdef PR_EXEC_LIVE
 	CSQC_Invoke (CSQC_SHUTDOWN);
-#else
-	if (!csqc_active)
-		return;
-
-	if (csqc_fn_shutdown)
-	{
-		CSQC_SwitchToCSQC ();
-		pr_argc = 0;
-		PR_ExecuteProgram (csqc_fn_shutdown, "CSQC_Shutdown");
-		CSQC_SwitchToServer ();
-	}
-
-	/* PR_AllocStringSlots grows it with realloc (GitHub #488) */
-	free ((void *)csqc_state.knownstrings);
-
-	memset (&csqc_state, 0, sizeof(csqc_state));
-	csqc_fn_init = csqc_fn_shutdown = csqc_fn_drawhud = csqc_fn_drawscores = 0;
-	csqc_active = false;
-#endif
 }
 
 /* Host_Error will not return through the normal switch. Recover the current
@@ -448,20 +286,7 @@ void CL_ShutdownCSProgs (void)
  * QC shutdown on the failed image -- it may itself have been the caller. */
 void CL_AbortCSProgs (void)
 {
-#ifdef PR_EXEC_LIVE
 	CSQC_Invoke (CSQC_ABORT);
-#else
-	qboolean failed_hud = in_csqc;
-	if (failed_hud)
-		CSQC_SwitchToServer ();
-	/* A server builtin can abort directly, without PR_RunError dropping
-	 * pr_depth. ClientDisconnect needs both stacks clean in either case. */
-	PR_AbortExecution ();
-	if (!failed_hud)
-		return;
-	csqc_fn_shutdown = 0;
-	CL_ShutdownCSProgs ();
-#endif
 }
 
 
@@ -486,26 +311,7 @@ Returns true if CSQC handled the HUD.
 */
 qboolean CSQC_DrawHud (void)
 {
-#ifdef PR_EXEC_LIVE
 	return CSQC_Invoke (CSQC_HUD);
-#else
-	if (!csqc_active || !csqc_fn_drawhud)
-		return false;
-
-	CSQC_SwitchToCSQC ();
-
-	/* CSQC_DrawHud(vector virtsize, float showscores) */
-	G_FLOAT(OFS_PARM0) = vid.width;
-	G_FLOAT(OFS_PARM0 + 1) = vid.height;
-	G_FLOAT(OFS_PARM0 + 2) = 0;
-	G_FLOAT(OFS_PARM1) = 0;	/* showscores */
-	pr_argc = 2;
-
-	PR_ExecuteProgram (csqc_fn_drawhud, "CSQC_DrawHud");
-
-	CSQC_SwitchToServer ();
-	return true;
-#endif
 }
 
 
@@ -519,23 +325,6 @@ Returns true if CSQC handled the scores overlay.
 */
 qboolean CSQC_DrawScores (void)
 {
-#ifdef PR_EXEC_LIVE
 	return CSQC_Invoke (CSQC_SCORES);
-#else
-	if (!csqc_active || !csqc_fn_drawscores)
-		return false;
-
-	CSQC_SwitchToCSQC ();
-
-	G_FLOAT(OFS_PARM0) = vid.width;
-	G_FLOAT(OFS_PARM0 + 1) = vid.height;
-	G_FLOAT(OFS_PARM0 + 2) = 0;
-	G_FLOAT(OFS_PARM1) = 1;	/* showscores */
-	pr_argc = 2;
-
-	PR_ExecuteProgram (csqc_fn_drawscores, "CSQC_DrawScores");
-
-	CSQC_SwitchToServer ();
-	return true;
-#endif
 }
+
