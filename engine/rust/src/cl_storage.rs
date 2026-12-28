@@ -193,7 +193,7 @@ pub(crate) struct ClientState {
     zoom_direction: f32,
     pub last_received: f32,
     pub models: [*mut u8; MAX_MODELS],
-    sounds: [*mut u8; MAX_SOUNDS],
+    pub(crate) sounds: [*mut u8; MAX_SOUNDS],
     pub inventory: [Page; INVENTORY_PAGES as usize],
     pub extra_items: *mut u8,
     pub extra_count: i32,
