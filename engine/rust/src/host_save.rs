@@ -590,10 +590,10 @@ mod stream {
     #[no_mangle]
     pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, stream: *mut *mut c_void,
         dir: *mut Path, path: *mut Path, data: *mut Snapshot) -> Action {
-        use crate::server_client_h2::{current_skill, sv, svs};
+        use crate::server_client_h2::{current_skill, sv, svs, PRINT_NORMAL};
         use crate::sv_settings_h2::{info_mask, info_mask2};
         #[cfg(feature = "cmd")]
-        use crate::cmd::Cmd_Argv;
+        use crate::cmd::{Cmd_Argc, Cmd_Argv};
         #[cfg(feature = "cvar")]
         use crate::cvar::{Cvar_Set, Cvar_SetValue};
         use crate::fs_bases::MAKEPATH_USERDIR;
@@ -604,6 +604,9 @@ mod stream {
         #[cfg(feature = "sys_win")]
         use crate::sys_win::Sys_unlink;
         extern "C" {
+            fn CON_Printf(flags: u32, fmt: *const c_char, ...);
+            #[cfg(not(feature = "cmd"))]
+            fn Cmd_Argc() -> c_int;
             #[cfg(not(feature = "quakefs"))]
             fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, size: usize, name: *const c_char) -> *mut c_char;
             #[cfg(not(feature = "sys_unix"))]
@@ -617,10 +620,48 @@ mod stream {
             #[cfg(not(feature = "cvar"))]
             fn Cvar_SetValue(name: *const c_char, value: f32);
         }
+        if matches!((*slot).action, Action::Begin) {
+            (*slot).limit = svs.maxclients;
+        }
         loop {
             let action = slot_step_raw(slot, *stream);
             let s = &mut *slot;
             match action {
+                Action::Command => {
+                    s.answer = Cmd_Argc();
+                    s.limit = sv.active;
+                }
+                Action::Usage => {
+                    let usage = match s.kind {
+                        Kind::Load => c"load <savename> : load a game\n",
+                        Kind::Delete => c"deletesave <savename> : delete a saved game\n",
+                        _ => c"save <savename> : save a game\n",
+                    };
+                    CON_Printf(PRINT_NORMAL, usage.as_ptr());
+                }
+                Action::Inactive => {
+                    let text = if s.client != 0 { c"Not playing a local game.\n" } else { c"Server not active\n" };
+                    CON_Printf(PRINT_NORMAL, text.as_ptr());
+                }
+                Action::Intermission => CON_Printf(PRINT_NORMAL, c"Can't save in intermission.\n".as_ptr()),
+                Action::Invalid => CON_Printf(PRINT_NORMAL, c"Invalid save name.\n".as_ptr()),
+                Action::Dead => CON_Printf(PRINT_NORMAL, c"Can't savegame with a dead player\n".as_ptr()),
+                Action::Wait => {
+                    CON_Printf(PRINT_NORMAL, c"Save: waiting for previous save to finish...\n".as_ptr());
+                    return action;
+                }
+                Action::LongPath => {
+                    let caller = match s.kind {
+                        Kind::Load => c"Host_Loadgame_f",
+                        _ if s.client != 0 => c"Host_SaveGameToName",
+                        _ => c"Host_Savegame_f",
+                    };
+                    CON_Printf(PRINT_NORMAL, c"%s: save directory name too long\n".as_ptr(), caller.as_ptr());
+                }
+                Action::MkdirFailed => CON_Printf(PRINT_NORMAL, c"Unable to create save directory\n".as_ptr()),
+                Action::Announce => CON_Printf(PRINT_NORMAL, c"Saving game to %s...\n".as_ptr(), dir.cast::<c_char>()),
+                Action::Loading => CON_Printf(PRINT_NORMAL, c"Loading game from %s...\n".as_ptr(), dir.cast::<c_char>()),
+                Action::CannotWrite => CON_Printf(PRINT_NORMAL, c"Host_Savegame_f: Unable to open %s for writing!\n".as_ptr(), path.cast::<c_char>()),
                 Action::Directory => {
                     FS_MakePath_BUF(MAKEPATH_USERDIR, &mut s.answer, dir.cast(), PATH_MAX, s.name);
                     if s.answer == 0 && s.client != 0 && matches!(s.kind, Kind::Save | Kind::Named) {
