@@ -503,6 +503,8 @@ pub mod cl_demo;
 pub mod host_save;
 #[cfg(feature = "host_save")]
 mod host_copy;
+#[cfg(all(feature = "host_save", feature = "engine_storage", not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
+mod host_async;
 #[cfg(feature = "cl_content")]
 pub mod cl_content;
 #[cfg(feature = "chase")]

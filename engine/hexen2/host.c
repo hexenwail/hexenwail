@@ -783,7 +783,9 @@ void Host_RunFrame (float time)
 	Cbuf_Execute ();
 
 	NET_Poll();
-	AsyncQueue_Drain();
+#ifndef __EMSCRIPTEN__
+	Host_DrainSaveError();
+#endif
 
 // check for commands typed to the host
 	Host_GetConsoleCommands ();
@@ -951,8 +953,9 @@ void Host_Init (void)
 	PR_Init ();
 	Mod_Init ();
 	NET_Init ();
-	AsyncQueue_Init();
+#ifndef __EMSCRIPTEN__
 	Host_InitSave();
+#endif
 
 	Con_Diagf (SYS, "Heap: %.0f MiB\n", host_parms->memsize / (1024 * 1024.0));
 
@@ -1115,8 +1118,9 @@ void Host_Shutdown(void)
 	}
 	isdown = true;
 
-	Host_WaitForSaveThread();
+#ifndef __EMSCRIPTEN__
 	Host_ShutdownSave();
+#endif
 
 // keep Con_Printf from trying to update the screen
 	scr_disabled_for_loading = true;
@@ -1140,10 +1144,6 @@ void Host_Shutdown(void)
 		VID_Shutdown();
 	}
 
-// after the subsystems, not before: the audio backends own threads that post
-// APCs (the Windows MIDI callback does, uhexen2-99v0), and tearing the queue
-// down first left them writing into a zeroed queue whose mutex is gone.
-	AsyncQueue_Destroy();
 	for (category = CON_REPORT_SYS; category < CON_REPORT_COUNT; ++category)
 		Con_ResetReport ((con_report_t)category);
 

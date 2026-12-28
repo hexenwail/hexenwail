@@ -273,7 +273,7 @@ void FS_LookupBatchInvalidate (void)
  * never different.
  *
  * Single-threaded, like the rest of the file layer: the engine's one other
- * thread, host_async.c's save worker, copies with fopen and Sys_FindFirst and
+ * thread, the save worker, copies with fopen and Sys_FindFirst and
  * never resolves a path. */
 #define CASEDIR_BUCKETS		256
 /* Absent directories are kept too inside a batch, one entry each. */

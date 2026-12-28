@@ -117,7 +117,7 @@ pub unsafe extern "C" fn Host_RemoveGIPFiles(path: *const c_char) {
 // A background save must not enter the console or jump to the main thread's
 // Host_Error. Only h2ded always copies synchronously.
 unsafe fn report(fmt: &CStr, from: *const c_char, to: *const c_char) {
-    #[cfg(feature = "h2ded_target")]
+    #[cfg(any(feature = "h2ded_target", target_arch = "wasm32"))]
     {
         extern "C" {
             fn CON_Printf(flags: u32, fmt: *const c_char, ...);
@@ -129,13 +129,8 @@ unsafe fn report(fmt: &CStr, from: *const c_char, to: *const c_char) {
             to,
         );
     }
-    #[cfg(not(feature = "h2ded_target"))]
-    {
-        extern "C" {
-            fn Host_PrintAsync(fmt: *const c_char, ...);
-        }
-        Host_PrintAsync(fmt.as_ptr(), from, to);
-    }
+    #[cfg(not(any(feature = "h2ded_target", target_arch = "wasm32")))]
+    crate::host_async::report(fmt, from, to);
 }
 
 #[cfg(feature = "engine_storage")]
