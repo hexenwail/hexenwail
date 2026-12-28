@@ -29,7 +29,6 @@
 #else
 #include "localization.h"
 #include "cfgfile.h"
-#include "cfgshare.h"
 #include "debuglog.h"
 #include "bgmusic.h"
 #include "cl_hw.h"
@@ -54,7 +53,6 @@ extern int VID_MenuGetVSync (void);
  * they end.
  */
 
-void Host_WriteConfiguration (const char *fname);
 
 qboolean	host_startup_script;	/* see host.h */
 
@@ -101,26 +99,6 @@ long		host_colormapsize;
  * uhexen2-skjv */
 cvar_t		sv_physfps = {"sv_physfps", "72", CVAR_NONE};		// server/physics tick rate
 cvar_t		cl_fixangle_hold = {"cl_fixangle_hold", "0.06", CVAR_ARCHIVE};	// how long a forced view angle survives render-rate input; 0 = off
-/*
-================
-Host_WriteConfig_f
-
-writeconfig [name] -- flush the config now rather than waiting for the
-debounce in Host_RunFrame or for shutdown.  Useful when you are about to make
-the engine crash on purpose.
-================
-*/
-void Host_WriteConfig_f (void)
-{
-	char	name[MAX_QPATH];
-
-	q_strlcpy (name, (Cmd_Argc() >= 2) ? Cmd_Argv(1) : "config.cfg", sizeof(name));
-	if (!strstr(name, "."))
-		q_strlcat (name, ".cfg", sizeof(name));
-
-	Host_WriteConfiguration (name);
-	Con_Printf ("Wrote %s\n", name);
-}
 
 const char *Host_ClientMapName (void)
 {
@@ -288,113 +266,6 @@ void Host_Error (const char *error, ...)
 }
 
 #include "host_lifecycle.inc"
-
-/*
-===============
-Host_SaveConfig_f
-===============
-*/
-void Host_SaveConfig_f (void)
-{
-	const char	*p;
-
-	if (cmd_source != src_command)
-		return;
-
-	if (Cmd_Argc() != 2)
-	{
-		Con_Printf ("saveConfig <savename> : save a config file\n");
-		return;
-	}
-
-	p = Cmd_Argv(1);
-	if (*p == '.' || strstr(p, ".."))
-	{
-		Con_Printf ("Invalid config name.\n");
-		return;
-	}
-
-	Host_WriteConfiguration (p);
-}
-
-/*
-===============
-Host_WriteConfiguration
-
-Writes key bindings and archived cvars to config.cfg
-===============
-*/
-void Host_WriteConfiguration (const char *fname)
-{
-	FILE	*f;
-	char	path[MAX_OSPATH], temppath[MAX_OSPATH];
-	int	err = 0, patherr = 0;
-
-// dedicated servers initialize the host but don't parse and set the
-// config.cfg cvars
-	if (host_initialized && !isDedicated && !host_parms->errstate)
-	{
-		/* The mission pack writes data1's config.cfg, not its own, so
-		 * binds made in either game hold in both (cfgshare.h). */
-		if (FS_SharedConfigPath (fname, true, path, sizeof(path)))
-		{
-			if (q_snprintf (temppath, sizeof(temppath), "%s.tmp", path) >= (int)sizeof(temppath))
-				err = 1;
-		}
-		else
-		{
-			FS_MakePath_BUF (FS_USERDIR, &patherr, path, sizeof(path), fname);
-			FS_MakePath_VABUF (FS_USERDIR, &err, temppath, sizeof(temppath), "%s.tmp", fname);
-		}
-		if (patherr || err)
-		{
-			Con_Printf ("Couldn't write %s: path too long.\n", fname);
-			return;
-		}
-
-	// Write to a temporary and rename it into place.  Since uhexen2-ghv0
-	// this file is rewritten during play rather than only at shutdown, so
-	// fopen("w") on the real thing would leave a window where an unclean
-	// exit finds a truncated config -- the exact loss this was meant to
-	// prevent.  Sys_rename replaces the target in one step on both POSIX
-	// and Windows, so config.cfg is never absent, only old or new.
-		f = Sys_fopen (temppath, "w");
-		if (!f)
-		{
-			Con_Printf ("Couldn't write %s.\n",fname);
-			return;
-		}
-
-		Key_WriteBindings (f);
-		PR_WriteJspSwitches (f);	/* hides the pool from the next call */
-		Cvar_WriteVariables (f);
-		PR_WriteJspSwitchesDone ();
-		/* No "+mlook" line any more.  Mouselook is the archived `freelook`
-		 * cvar now, which Cvar_WriteVariables has just emitted; appending
-		 * the command as well would set a state the Options row cannot
-		 * clear on the next run, which is precisely the trap that kept
-		 * freelook from being addable at all.  An older config that still
-		 * carries the line migrates itself: the bare form now sets the
-		 * cvar (cl_input.c, IN_MLookDown) and the line is not rewritten.
-		 * uhexen2-a5nn.25 */
-
-		err = ferror (f);
-		if (fclose (f) != 0)
-			err = 1;
-
-		if (err || Sys_rename (temppath, path) != 0)
-		{
-			Con_Printf ("Couldn't write %s.\n", fname);
-			Sys_unlink (temppath);
-			return;
-		}
-
-		// Whatever prompted this write, the file now matches memory, so
-		// the periodic flush in Host_RunFrame has nothing left to do.
-		// uhexen2-ghv0
-		Cvar_ConfigWritten ();
-	}
-}
 
 //============================================================================
 

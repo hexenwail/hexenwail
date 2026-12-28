@@ -248,8 +248,6 @@ pub unsafe extern "C" fn Host_InitLocal() {
     use crate::host_frame::{host_framerate, host_timescale, serverprofile};
     #[cfg(not(feature = "h2ded_target"))]
     extern "C" {
-        fn Host_SaveConfig_f();
-        fn Host_WriteConfig_f();
         fn Map_Checks_f(var: *mut CvarC);
         fn SV_PhysFPS_f(var: *mut CvarC);
         static mut sys_throttle: CvarC;
@@ -259,7 +257,7 @@ pub unsafe extern "C" fn Host_InitLocal() {
         static mut host_speeds: CvarC;
     }
     #[cfg(not(feature = "h2ded_target"))]
-    Cmd_AddCommand(c"saveconfig".as_ptr(), Some(Host_SaveConfig_f));
+    Cmd_AddCommand(c"saveconfig".as_ptr(), Some(crate::host_config::save_config));
     Cmd_AddCommand(c"version".as_ptr(), Some(version));
     #[cfg(feature = "h2ded_target")]
     Cmd_AddCommand(c"mapname".as_ptr(), Some(mapname));
@@ -294,7 +292,7 @@ pub unsafe extern "C" fn Host_InitLocal() {
     Cvar_RegisterVariable(&raw mut host_timescale);
     #[cfg(not(feature = "h2ded_target"))]
     {
-        Cmd_AddCommand(c"writeconfig".as_ptr(), Some(Host_WriteConfig_f));
+        Cmd_AddCommand(c"writeconfig".as_ptr(), Some(crate::host_config::write_config));
         Cmd_AddCommand(c"mapname".as_ptr(), Some(mapname));
         Cvar_RegisterVariable(&raw mut host_maxfps);
         Cvar_RegisterVariable(&raw mut host_speeds);
