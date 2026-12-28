@@ -171,10 +171,10 @@ def source_checks(s):
     game = block(s["rs"], "unsafe extern \"C\" fn Host_Game_f()")
     try:
         refuse = game.index("FS_IsQuakeData(fs_basedir_ptr(), dir) != 0")
-        reset = game.index("QuakeFS_TargetClientReset")
+        reset = game.index("reset_client()")
         mount = game.index("fs_add_game_directory(dir, base_fs);")
         ask = game.index("let why = game_unusable();")
-        reinit = game.index("QuakeFS_TargetClientReinit")
+        reinit = game.index("reload_client()")
     except ValueError as e:
         return ["Host_Game_f: " + str(e)]
     if not refuse < reset:

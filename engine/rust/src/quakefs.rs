@@ -11,8 +11,7 @@
 // gamedir switch.  Three properties of the C original shape the port.
 //
 // 1. Per-target archives distinguish client commands, integrated networking
-//    and the HexenWorld server at compile time. Client lifecycle callbacks
-//    and the hwsv serverinfo update still live in quakefs_target.c.
+//    and the HexenWorld server at compile time.
 //
 // 2. Six globals are exported and read by C outside this file:
 //    fs_gamedir_nopath, gameflags, fs_filesize, file_from_pak, oem and
@@ -37,8 +36,6 @@
 //    from here directly, because calling it is an ordinary FFI call.  The same
 //    file also keeps FS_ResolveCasePath, for a different reason: it reads
 //    `struct dirent`, whose layout is the platform's and not the C standard's.
-//    That file is per *build*, not per target, which is why it is not
-//    quakefs_target.c.
 
 use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
 use core::ffi::CStr;
@@ -1983,8 +1980,6 @@ unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
 use crate::zone::Cache_Flush;
 
 extern "C" {
-    fn QuakeFS_TargetSetHwServerinfo(dir: *const c_char);
-
     /// engine/hexen2/host.h -- `qboolean host_initialized`.
     static host_initialized: c_int;
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
@@ -1992,9 +1987,14 @@ extern "C" {
 
 /// `_PRINT_NORMAL` -- what the C's `Con_Printf (fmt, ...)` macro passes.
 const PRINT_NORMAL: c_uint = 0;
+#[cfg(feature = "sv_main_hw")]
+unsafe fn set_hw_serverinfo(dir: *const c_char) {
+    let (info, size) = crate::sv_main_hw::serverinfo();
+    crate::info_str::Info_SetValueForStarKey(info, c"*gamedir".as_ptr(), dir, size);
+}
 
-/// `set_hw_dir` (`quakefs.c:1142-1153`, H2W only) -- the H2W server's way of
-/// pointing the gamedir variables at "hw".  The `#ifdef SERVERONLY`
+
+/// pointing the gamedir variables at "hw".
 /// serverinfo write inside it is the hwsv-only hook.
 unsafe fn set_hw_dir() {
     qerr_strlcpy(
@@ -2020,7 +2020,8 @@ unsafe fn set_hw_dir() {
         MAX_OSPATH,
         c"hw".as_ptr(),
     );
-    QuakeFS_TargetSetHwServerinfo(c"hw".as_ptr());
+    #[cfg(feature = "sv_main_hw")]
+    set_hw_serverinfo(c"hw".as_ptr());
 }
 
 /// `FS_HWGamedir` (H2W_INTEGRATED only in the C).  A wire string must be one
@@ -2198,8 +2199,8 @@ pub unsafe extern "C" fn FS_Gamedir(dir: *const c_char) {
 
     // a new gamedir: let's set it here
     fs_add_game_directory(dir, 0);
-    // change the *gamedir serverinfo properly (hwsv only; a no-op elsewhere)
-    QuakeFS_TargetSetHwServerinfo(dir);
+    #[cfg(feature = "sv_main_hw")]
+    set_hw_serverinfo(dir);
 }
 
 //============================================================================
@@ -2213,11 +2214,8 @@ extern "C" {
 }
 
 extern "C" {
-    /// The fatal diagnostic, whose C name differs per build: H2W has no
-    /// Host_Error symbol at all (hexenworld/server/host.h:62 makes it a macro
-    /// for SV_Error).  quakefs_variadic.c picks the name, so this module never
-    /// references either one directly.
-    fn QuakeFS_TargetHostError(fmt: *const c_char, ...) -> !;
+    fn Host_Error(fmt: *const c_char, ...) -> !;
+    fn SV_Error(fmt: *const c_char, ...) -> !;
     fn fwrite(ptr: *const c_void, size: usize, n: usize, f: *mut LibcFile) -> usize;
 }
 
@@ -2347,11 +2345,11 @@ pub unsafe extern "C" fn FS_WriteFile(
         filename,
     );
     if err != 0 {
-        QuakeFS_TargetHostError(
-            c"%s: %d: string buffer overflow!".as_ptr(),
-            c"FS_WriteFile".as_ptr(),
-            1359,
-        );
+        let reason = c"FS_WriteFile: 1359: string buffer overflow!".as_ptr();
+        if crate::HWSV {
+            SV_Error(reason);
+        }
+        Host_Error(reason);
     }
 
     let f = fs_fopen(name.as_ptr(), c"wb".as_ptr());
@@ -3514,10 +3512,6 @@ extern "C" {
     fn atoi(s: *const c_char) -> c_int;
     fn rand() -> c_int;
     fn Sys_DoubleTime() -> f64;
-    /// The other hooks this group needs.
-    fn QuakeFS_TargetClientReset();
-    fn QuakeFS_TargetClientClearState();
-    fn QuakeFS_TargetClientReinit();
     fn VID_Lock();
     fn Con_ShowList(num: c_int, list: *const *const c_char);
 }
@@ -4273,6 +4267,68 @@ unsafe extern "C" fn fs_game_names(out: &mut [c_char; FS_GAMENAMES_LEN]) {
     }
 }
 
+// Keep each fallible C callback below its own recovery point. A cancelled
+// disconnect or shutdown must not proceed to clearing or remounting.
+#[cfg(any(feature = "net_loop_h2", not(feature = "engine_storage")))]
+unsafe fn reset_client() -> crate::vm_callback::VmResult<()> {
+    use crate::client_static::cls;
+    use crate::vm_callback::invoke;
+    extern "C" {
+        fn CL_Disconnect();
+    }
+    #[cfg(feature = "engine_storage")]
+    {
+        crate::host_config::Host_WriteConfiguration(c"config.cfg".as_ptr());
+        invoke(CL_Disconnect)?;
+        crate::host_shutdown::shutdown_server(1)?;
+        crate::sv_main_spawn::clear_memory()?;
+    }
+    #[cfg(not(feature = "engine_storage"))]
+    {
+        extern "C" {
+            fn Host_WriteConfiguration(name: *const c_char);
+            fn Host_ShutdownServer(crash: c_int);
+            fn Host_ClearMemory();
+        }
+        Host_WriteConfiguration(c"config.cfg".as_ptr());
+        invoke(CL_Disconnect)?;
+        Host_ShutdownServer(1);
+        invoke(Host_ClearMemory)?;
+    }
+    if !cls.demofile.is_null() {
+        fclose(cls.demofile.cast());
+        cls.demofile = core::ptr::null_mut();
+    }
+    (&raw mut cls.demos).write_bytes(0, 1);
+    cls.demonum = 0;
+    cls.demorecording = 0;
+    cls.demoplayback = 0;
+    cls.timedemo = 0;
+    cls.signon = 0;
+    Ok(())
+}
+
+unsafe fn reload_client() -> crate::vm_callback::VmResult<()> {
+    use crate::vm_callback::invoke;
+    extern "C" {
+        #[cfg(not(feature = "platform_web_soft"))]
+        fn TexMgr_NewGame();
+        fn Draw_ReInit();
+        fn BGM_Stop();
+        fn M_BuildBindList();
+        fn IN_GyroNewGame();
+    }
+    if !crate::zone::dedicated() {
+        #[cfg(not(feature = "platform_web_soft"))]
+        invoke(TexMgr_NewGame)?;
+        invoke(Draw_ReInit)?;
+        invoke(BGM_Stop)?;
+        invoke(M_BuildBindList)?;
+        invoke(IN_GyroNewGame)?;
+    }
+    Ok(())
+}
+
 /// `Host_Game_f` -- "game" prints what is mounted; "game <dir> [<dir>...]"
 /// switches to it.  Ironwail's COM_Game_f/COM_SwitchGame, adapted to Hexen
 /// II: a "-name" argument is a mission pack and is mounted first, so "game
@@ -4526,10 +4582,10 @@ unsafe extern "C" fn Host_Game_f() {
 
     // save config to the old mod's directory, stop everything, flush the
     // memory, and drop the stale client state
-    if crate::vm_callback::invoke(QuakeFS_TargetClientReset).is_err() {
+    #[cfg(any(feature = "net_loop_h2", not(feature = "engine_storage")))]
+    if reset_client().is_err() {
         return;
     }
-    QuakeFS_TargetClientClearState();
 
     // discard any pending commands from the old mod
     Cbuf_Clear();
@@ -4609,7 +4665,7 @@ unsafe extern "C" fn Host_Game_f() {
 
     // Reload the client's view of the new mod and hold the video mode across
     // the config exec that follows
-    if crate::vm_callback::invoke(QuakeFS_TargetClientReinit).is_err() {
+    if reload_client().is_err() {
         return;
     }
     VID_Lock();
@@ -5646,7 +5702,6 @@ unsafe fn fs_report_packs() {
     );
 }
 
-/// `FS_Init` -- the whole search path, in the C's order, because that order is
 unsafe fn old_protocol_requested() -> bool {
     // hwsv has no Hexen II protocol selector. Standalone filesystem
     // replays supply the same global as the original C session.
@@ -5659,6 +5714,7 @@ unsafe fn old_protocol_requested() -> bool {
     !crate::HWSV && sv_protocol == PROTOCOL_RAVEN_111
 }
 
+/// `FS_Init` -- the whole search path, in the C's order, because that order is
 /// what gives the paths their meaning: data1 and its paks, then the checks
 /// that decide whether this is a real installation at all, then the mission
 /// pack, then hw for HexenWorld, and only then any -game/-mod override.
@@ -6081,7 +6137,7 @@ pub unsafe extern "C" fn FS_PrintStartupNotice() {
 // file's only two C-variadic exports. Rust cannot *define* a
 // C-variadic function on stable -- `c_variadic` is unstable, and defining one
 // contradicts the crate's no-nightly, no-dependency rule -- so those two entry
-// points stay in C, in a small shim beside engine/rust/quakefs_target.c that
+// points stay in C, in engine/rust/quakefs_variadic.c, which
 // formats with `q_vsnprintf` and calls the non-variadic core this module owns
 // (`FS_MakePath` / `FS_MakePath_BUF`).  The same applies to the internal
 // `FSERR_MakePath_VABUF`, whose two callers can format through `q_snprintf`

@@ -1153,10 +1153,7 @@ function(engine_rs_attach tgt variant)
 
     # Remaining target facts and variadic entry points.
     target_sources(${tgt} PRIVATE
-        ${RUST_ENGINE_RS_DIR}/quakefs_target.c
-        # The two C-variadic entry points, FS_ResolveCasePath (struct dirent),
-        # and QuakeFS_TargetHostError, whose C name differs per build: H2W has
-        # no Host_Error symbol at all.  See the file's header.
+        # C variadic path formatters and FS_ResolveCasePath (struct dirent).
         ${RUST_ENGINE_RS_DIR}/quakefs_variadic.c
         # The home folder, registry keys and ProgramData the Steam, GOG and
         # Epic Quake lookup starts from (quakestore.rs, #1186).
