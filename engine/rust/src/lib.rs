@@ -463,6 +463,9 @@ mod sv_buttons;
 pub mod sv_input_h2;
 #[cfg(feature = "host_tick")]
 mod host_tick;
+#[cfg(all(feature = "host_tick", not(feature = "engine_storage")))]
+#[path = "../host_tick/src/trace.rs"]
+mod tick_trace;
 #[cfg(all(feature = "engine_storage", feature = "host_tick"))]
 mod host_frame;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]

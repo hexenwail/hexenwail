@@ -447,6 +447,7 @@ original_files() {
 	engine/rust/src/host_string/tables.rs
 	engine/rust/src/sv_pursuit.rs
 	engine/rust/crc/src/lib.rs
+	engine/rust/host_tick/src/trace.rs
 	engine/rust/strlcpy/src/lib.rs
 	engine/rust/strlcat/src/lib.rs
 	engine/rust/huffman/src/lib.rs

@@ -261,14 +261,7 @@ void Host_Error (const char *error, ...)
 
 //============================================================================
 
-#ifdef PR_EXEC_LIVE
-/* Let the substep driver restore its outer clock before host recovery. */
-#define VM_CALLBACKS
-#endif
-#include "host_serverframe.h"
-#ifdef PR_EXEC_LIVE
-#undef VM_CALLBACKS
-#endif
+int Host_DriveTicks (host_tick_plan_t plan, int split);
 
 COMPILE_TIME_ASSERT(title_names, sizeof(cl.levelname) == 40 && sizeof(cl.mapname) == 40);
 void Host_UpdateStats (const char *map, const char *level, int kills, int total, int *edicts);
@@ -369,10 +362,10 @@ void Host_RunFrame (float time)
 
 	plan = Host_PlanTicks (&phys_accum, host_frametime, phys_interval,
 			       host_framerate.value > 0, &host_tick_remainder);
-#ifdef PR_EXEC_LIVE
-	Host_Propagate (Host_DriveTicks (plan));
+#ifdef FPS_20
+	Host_Propagate (Host_DriveTicks (plan, 1));
 #else
-	Host_DriveTicks (plan);
+	Host_Propagate (Host_DriveTicks (plan, 0));
 #endif
 
 // update particles at render rate for smooth animation

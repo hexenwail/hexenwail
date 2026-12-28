@@ -12,10 +12,8 @@
 // Do not replace repeated subtraction in either loop with a quotient: the
 // residue decides which side of a tick boundary the next frame lands on.
 //
-// The engine can longjmp on a disconnect or Host_Error. Yield each operation
-// to C instead of keeping a Rust frame on the stack across any engine call.
-// C also supplies the live server fields after every operation: commands can
-// pause, unpause or disconnect in the very step in which they are processed.
+// Rust owns the tick loop. Read live fields after every operation; checked
+// callbacks return before C propagates a host error or disconnect.
 
 use core::ffi::c_int;
 
@@ -101,8 +99,6 @@ pub unsafe extern "C" fn Host_PlanTicks(
     Plan { ticks, step: interval }
 }
 
-// Shared only with hexen2/host_serverframe.h. No engine struct crosses the ABI.
-#[repr(i32)]
 #[derive(Clone, Copy)]
 pub enum Action {
     Begin,
@@ -125,7 +121,6 @@ pub enum Action {
     Cancelled,
 }
 
-#[repr(C)]
 pub struct Schedule {
     plan: Plan,
     render: f64,
@@ -211,12 +206,34 @@ impl Schedule {
             Done | Cancelled => self.action,
         }
     }
+    pub fn listen(plan: Plan, render: f64, split: c_int) -> Self {
+        Self { plan, render, split, dedicated: 0, ..Self::dedicated() }
+    }
+
+    // Commands can pause or disconnect within a tick. Never borrow live clock
+    // or server fields across a callback, even on the dedicated path.
+    pub unsafe fn drive(mut self, frame: *mut f64, mut state: impl FnMut() -> (i32, i32, i32),
+                        mut run: impl FnMut(Action) -> Result<bool, ()>) -> i32 {
+        let mut result = false;
+        loop {
+            let (active, paused, clients) = state();
+            match resume(&mut self, frame, active, paused, clients, result.into()) {
+                Action::Done => return 0,
+                Action::Cancelled => return 1,
+                op => match run(op) {
+                    Ok(value) => result = value,
+                    // Client and physics failures first restore the substep clock.
+                    Err(()) if matches!(op, Action::Clients | Action::Physics) => result = true,
+                    Err(()) => return 1,
+                },
+            }
+        }
+    }
+
 }
 
-/// Resume after one C operation. Only Clients/Physics (cancelled) and
-/// KeyDest (in game) return a result. Begin is internal between listen ticks.
-#[no_mangle]
-pub unsafe extern "C" fn Host_NextTick(
+/// Begin is internal between listen ticks.
+unsafe fn resume(
     schedule: *mut Schedule,
     frame: *mut f64,
     active: c_int,
