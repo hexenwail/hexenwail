@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Hexen II save slots and hub GIPs (both host_cmd.c targets and host_async.c).
+// Hexen II save slots, worker commits and hub GIPs.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2001 contributors of the Anvil of Thyrion project
@@ -7,9 +7,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // Each command, nested hub restore and worker commit has its own stack cursor.
-// Only libc stream operations run inside a step: the C driver owns files,
-// paths, engine layouts and callbacks (which can re-enter or longjmp). The
-// worker borrows just its immutable savedata_t; no engine state is shared.
+// The C host handles frame-aborting callbacks outside the Rust cursor.
+// The worker borrows only its immutable snapshot, never live server state.
 
 use core::ffi::{c_char, c_int, c_void, CStr};
 
@@ -99,7 +98,7 @@ impl Slot {
 
     fn check_health(&self) -> Action {
         if self.index < self.limit { Action::Health }
-        else if self.client != 0 { Action::Saving }
+        else if self.client != 0 && !cfg!(target_arch = "wasm32") { Action::Saving }
         else { Action::SaveLevel }
     }
 
@@ -231,14 +230,13 @@ impl Slot {
 #[repr(i32)]
 #[derive(Clone, Copy)]
 pub enum Phase {
-    Save, Load, Restore, Path, ShowPath, OpenRead, OpenWrite, CannotWrite,
+    Save, Load, Path, ShowPath, OpenRead, OpenWrite, CannotWrite,
     SaveFailed, Missing, BadVersion, Truncated, Overflow, Inactive, Header,
     SaveEffects, SavePages, WriteGlobals, BeginEdicts, Inspect, WriteEdict,
     Advance, Finish, Spawn, SpawnFailed, LoadEffects, LoadPages, ResetDropped,
     Token, BlockOverflow, BadBrace, Globals, ParseEdict, Restored, Extend,
     Link, Model, Correct, Close, Dropped, Warn, Clock, ServerFlags, Reenter,
-    Corrected, LoadClients, StartClients, Client, Execute, Inventory, Page,
-    Claim, NextClient, SaveClients, Done, Failed,
+    Corrected, Done, Failed,
 }
 
 #[repr(C)]
@@ -258,7 +256,6 @@ pub struct Gip {
     value: f32,
     skill: f32,
     time: f64,
-    old_time: f64,
     map: [c_char; 64],
 }
 
@@ -316,7 +313,7 @@ impl Gip {
             Inspect => { file.integer(self.index); WriteEdict }
             WriteEdict => self.advance(clients),
             Finish if self.answer != 0 => SaveFailed,
-            Finish | Corrected | SaveClients => Done,
+            Finish | Corrected => Done,
             OpenRead if self.answer == 0 => if self.mode == 2 { Missing } else { Failed },
             OpenRead => self.read_header(file),
             Spawn if self.answer == 0 => SpawnFailed,
@@ -341,26 +338,48 @@ impl Gip {
             Clock if self.mode == 0 || self.mode == 3 => ServerFlags,
             ServerFlags => Reenter,
             Clock | Reenter => self.finish(),
-            Restore => LoadClients,
-            LoadClients if self.answer != 0 => Failed,
-            LoadClients => {
-                self.value = if self.mode == 3 { 0.0 } else { (self.time - self.old_time) as f32 };
-                StartClients
-            }
-            StartClients | NextClient => if self.index < self.limit { Client } else { SaveClients },
-            Client if self.answer != 0 => Execute,
-            Execute if self.client != 0 => Inventory,
-            Execute if self.limit > 0 => { self.number = 0; Page }
-            Page if self.free != 0 || self.answer == self.index => Claim,
-            Page if self.number + 1 < self.limit => { self.number += 1; Page }
-            Client | Execute | Inventory | Claim | Page => { self.index += 1; NextClient }
             _ => Failed,
         }
     }
 }
 
+// Restart restores playtime from this very map, so no hub travel elapsed.
+pub(crate) fn reentry_delta(mode: i32, time: f64, old_time: f64) -> f32 {
+    if mode == 3 { 0.0 } else { (time - old_time) as f32 }
+}
+
+pub(crate) fn restore_page(index: i32, limit: i32, read: impl Fn(i32) -> (i32, i32)) -> Option<i32> {
+    (0..limit).find(|&slot| {
+        let (id, owner) = read(slot);
+        id == 0 || owner == index
+    })
+}
+
 // Opaque libc streams share scan whitespace, float rounding, EOF and pushback
 // with the effect, inventory and VM codecs. No FILE or engine pointer escapes.
+#[cfg(not(test))]
+#[cfg(all(feature = "engine_storage", not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
+pub(crate) use stream::commit_save;
+
+// The browser has no worker. Execute the same commit synchronously, including
+// in the standalone host replay which exercises the browser warning policy.
+#[cfg(not(test))]
+#[cfg(all(not(feature = "h2ded_target"), any(target_arch = "wasm32", not(feature = "engine_storage"))))]
+unsafe fn submit_save(data: *const Snapshot) {
+    extern "C" { fn CON_Printf(flags: u32, fmt: *const c_char, ...); }
+    let warning = match stream::commit_save(data) {
+        1 => c"Warning: save copy failed.\n",
+        3 => c"Warning: could not write info.dat.\n",
+        4 => c"Warning: save write error.\n",
+        _ => return,
+    };
+    CON_Printf(0, warning.as_ptr());
+}
+
+#[cfg(not(test))]
+#[cfg(all(feature = "engine_storage", not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
+use crate::host_async::submit_save;
+
 mod stream {
     use super::*;
     use core::{ptr, slice};
@@ -437,8 +456,46 @@ mod stream {
         }
     }
 
+    #[cfg(not(test))]
+    #[cfg(feature = "sv_main_inv")]
     #[no_mangle]
-    pub unsafe extern "C" fn Host_SaveComment(out: *mut [u8; COMMENT + 1], level: *const c_char, date: *const c_char) {
+    pub unsafe extern "C" fn Host_SavegameComment(out: *mut [u8; COMMENT + 1]) {
+        extern "C" { fn Sys_DateTimeString(buf: *mut c_char) -> *mut c_char; }
+        let mut date = [0; 20];
+        let level = crate::sv_main_inv::SV_GetLevelname();
+        Sys_DateTimeString(date.as_mut_ptr());
+        save_comment(out, level, date.as_ptr());
+    }
+
+    // Capture on the simulation thread. The worker must never follow pointers
+    // back into a live server, even when a map change immediately follows.
+    #[cfg(not(test))]
+    #[cfg(feature = "sv_main_inv")]
+    #[no_mangle]
+    pub unsafe extern "C" fn Host_SnapshotSave(data: *mut Snapshot, client: c_int, class: f32, artifact: c_int) {
+        use crate::server_client_h2::{current_skill, sv, svs};
+        use crate::sv_settings_h2::{coop, deathmatch, info_mask, info_mask2};
+        #[cfg(feature = "engine_storage")]
+        use crate::host_rules::{randomclass, teamplay};
+        #[cfg(not(feature = "engine_storage"))]
+        extern "C" {
+            static mut randomclass: crate::cvar::CvarC;
+            static mut teamplay: crate::cvar::CvarC;
+        }
+        let sd = &mut *data;
+        sd.version = VERSION;
+        Host_SavegameComment((&raw mut sd.comment).cast());
+        sd.spawn = (*svs.clients).spawn_parms;
+        sd.skill = current_skill;
+        sd.map = sv.name;
+        sd.time = if client != 0 { f64::from(sv.time as f32) } else { sv.time };
+        sd.clients = svs.maxclients;
+        sd.modes = [deathmatch.value, coop.value, teamplay.value, randomclass.value, class];
+        sd.masks = [info_mask, info_mask2];
+        sd.artifact = artifact;
+    }
+
+    pub(super) unsafe fn save_comment(out: *mut [u8; COMMENT + 1], level: *const c_char, date: *const c_char) {
         out.write(comment(CStr::from_ptr(level).to_bytes(), CStr::from_ptr(date).to_bytes()));
     }
 
@@ -455,8 +512,7 @@ mod stream {
         1
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn Host_SaveInfo(f: *mut c_void, data: *const Snapshot, client: i32) {
+    pub(super) unsafe fn save_info(f: *mut c_void, data: *const Snapshot, client: i32) {
         let file = File::new(f);
         let sd = &*data;
         file.integer(sd.version);
@@ -471,27 +527,46 @@ mod stream {
         if client != 0 { file.integer(sd.artifact); }
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, f: *mut c_void) -> Action {
+    #[cfg(not(test))]
+    use crate::host_copy::{FS_GetUserdir, Host_DeleteSave, Host_RemoveGIPFiles};
+    #[cfg(not(test))]
+    use crate::quakestore::{join, Path, PATH_MAX};
+    #[cfg(not(test))]
+    #[cfg(feature = "engine_storage")]
+    use crate::host_copy::copy_gips;
+    #[cfg(not(test))]
+    #[cfg(feature = "sys_files")]
+    use crate::sys_files::Sys_fopen;
+    #[cfg(not(test))]
+    extern "C" {
+        #[cfg(not(feature = "engine_storage"))]
+        fn Host_CopyFiles(src: *const c_char, pattern: *const c_char, dest: *const c_char) -> c_int;
+        #[cfg(not(feature = "sys_files"))]
+        fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+        fn ferror(file: *mut c_void) -> c_int;
+        fn fclose(file: *mut c_void) -> c_int;
+    }
+
+    #[cfg(not(test))]
+    #[cfg(not(feature = "engine_storage"))]
+    unsafe fn copy_gips(source: *const c_char, dest: *const c_char) -> c_int {
+        Host_CopyFiles(source, c"*.gip".as_ptr(), dest)
+    }
+
+    #[cfg(not(test))]
+    unsafe fn finish_info(file: &mut *mut c_void, data: *const Snapshot, client: i32) -> i32 {
+        let f = core::mem::replace(file, ptr::null_mut());
+        save_info(f, data, client);
+        let error = ferror(f);
+        let closed = fclose(f);
+        (error != 0 || closed != 0) as i32
+    }
+
     // The worker borrows the submitted snapshot, never the active server.
     // The standalone host replay supplies its own filesystem and copy events.
-    #[cfg(all(not(test), not(feature = "h2ded_target")))]
-    #[no_mangle]
-    pub unsafe extern "C" fn Host_CommitSave(data: *const Snapshot) -> c_int {
-        use crate::host_copy::Host_RemoveGIPFiles;
-        use crate::quakestore::{join, PATH_MAX};
-        #[cfg(feature = "engine_storage")]
-        use crate::host_copy::Host_CopyFiles;
-        #[cfg(feature = "sys_files")]
-        use crate::sys_files::Sys_fopen;
-        extern "C" {
-            #[cfg(not(feature = "engine_storage"))]
-            fn Host_CopyFiles(src: *const c_char, pattern: *const c_char, dest: *const c_char) -> c_int;
-            #[cfg(not(feature = "sys_files"))]
-            fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-            fn ferror(file: *mut c_void) -> c_int;
-            fn fclose(file: *mut c_void) -> c_int;
-        }
+    #[cfg(not(test))]
+    #[cfg(not(feature = "h2ded_target"))]
+    pub(crate) unsafe fn commit_save(data: *const Snapshot) -> c_int {
         let sd = &*data;
         let dest = sd.destination.as_ptr();
         let mut path = [0; PATH_MAX];
@@ -504,31 +579,178 @@ mod stream {
             slot.action = slot.next(&mut File::new(file), None);
             slot.answer = match slot.action {
                 Action::CleanSlot => { Host_RemoveGIPFiles(dest); 0 }
-                Action::CopyOut => Host_CopyFiles(sd.userdir.as_ptr(), c"*.gip".as_ptr(), dest),
+                Action::CopyOut => copy_gips(sd.userdir.as_ptr(), dest),
                 Action::InfoPath => (!join(&mut path, &[CStr::from_ptr(dest).to_bytes(), b"/info.dat"])) as i32,
                 Action::OpenWrite => {
                     file = Sys_fopen(path.as_ptr(), c"w".as_ptr());
                     (!file.is_null()) as i32
                 }
-                Action::Write => {
-                    Host_SaveInfo(file, data, 1);
-                    let error = ferror(file);
-                    let closed = fclose(file);
-                    file = ptr::null_mut();
-                    (error != 0 || closed != 0) as i32
-                }
+                Action::Write => finish_info(&mut file, data, 1),
                 Action::Done | Action::Failed => return slot.number,
                 _ => unreachable!(),
             };
         }
     }
 
+    pub(super) unsafe fn slot_step_raw(slot: *mut Slot, f: *mut c_void) -> Action {
         let s = &mut *slot;
         let name = if matches!(s.action, Action::Begin | Action::GetName) && !s.name.is_null() {
             Some(CStr::from_ptr(s.name).to_bytes())
         } else { None };
         s.action = s.next(&mut File::new(f), name);
         s.action
+    }
+
+    // Run server-owned transitions here. Return to the host for operations
+    // that can abort a frame, including map loads and client reconnection.
+    #[cfg(not(test))]
+    #[cfg(feature = "sv_main_inv")]
+    #[no_mangle]
+    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, stream: *mut *mut c_void,
+        dir: *mut Path, path: *mut Path, data: *mut Snapshot) -> Action {
+        use crate::server_client_h2::{current_skill, sv, svs, PRINT_NORMAL};
+        use crate::sv_settings_h2::{info_mask, info_mask2};
+        #[cfg(feature = "cmd")]
+        use crate::cmd::{Cmd_Argc, Cmd_Argv};
+        #[cfg(feature = "cvar")]
+        use crate::cvar::{Cvar_Set, Cvar_SetValue};
+        use crate::fs_bases::MAKEPATH_USERDIR;
+        #[cfg(feature = "quakefs")]
+        use crate::quakefs::FS_MakePath_BUF;
+        #[cfg(feature = "sys_unix")]
+        use crate::sys_unix::{Sys_mkdir, Sys_unlink};
+        #[cfg(feature = "sys_win")]
+        use crate::sys_win::Sys_unlink;
+        extern "C" {
+            fn CON_Printf(flags: u32, fmt: *const c_char, ...);
+            #[cfg(not(feature = "cmd"))]
+            fn Cmd_Argc() -> c_int;
+            #[cfg(not(feature = "quakefs"))]
+            fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, size: usize, name: *const c_char) -> *mut c_char;
+            #[cfg(not(feature = "sys_unix"))]
+            fn Sys_mkdir(path: *const c_char, crash: c_int) -> c_int;
+            #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
+            fn Sys_unlink(path: *const c_char) -> c_int;
+            #[cfg(not(feature = "cmd"))]
+            fn Cmd_Argv(index: c_int) -> *const c_char;
+            #[cfg(not(feature = "cvar"))]
+            fn Cvar_Set(name: *const c_char, value: *const c_char);
+            #[cfg(not(feature = "cvar"))]
+            fn Cvar_SetValue(name: *const c_char, value: f32);
+        }
+        if matches!((*slot).action, Action::Begin) {
+            (*slot).limit = svs.maxclients;
+        }
+        loop {
+            let action = slot_step_raw(slot, *stream);
+            let s = &mut *slot;
+            match action {
+                Action::Command => {
+                    s.answer = Cmd_Argc();
+                    s.limit = sv.active;
+                }
+                Action::Usage => {
+                    let usage = match s.kind {
+                        Kind::Load => c"load <savename> : load a game\n",
+                        Kind::Delete => c"deletesave <savename> : delete a saved game\n",
+                        _ => c"save <savename> : save a game\n",
+                    };
+                    CON_Printf(PRINT_NORMAL, usage.as_ptr());
+                }
+                Action::Inactive => {
+                    let text = if s.client != 0 { c"Not playing a local game.\n" } else { c"Server not active\n" };
+                    CON_Printf(PRINT_NORMAL, text.as_ptr());
+                }
+                Action::Intermission => CON_Printf(PRINT_NORMAL, c"Can't save in intermission.\n".as_ptr()),
+                Action::Invalid => CON_Printf(PRINT_NORMAL, c"Invalid save name.\n".as_ptr()),
+                Action::Dead => CON_Printf(PRINT_NORMAL, c"Can't savegame with a dead player\n".as_ptr()),
+                Action::Wait => {
+                    CON_Printf(PRINT_NORMAL, c"Save: waiting for previous save to finish...\n".as_ptr());
+                    return action;
+                }
+                Action::LongPath => {
+                    let caller = match s.kind {
+                        Kind::Load => c"Host_Loadgame_f",
+                        _ if s.client != 0 => c"Host_SaveGameToName",
+                        _ => c"Host_Savegame_f",
+                    };
+                    CON_Printf(PRINT_NORMAL, c"%s: save directory name too long\n".as_ptr(), caller.as_ptr());
+                }
+                Action::MkdirFailed => CON_Printf(PRINT_NORMAL, c"Unable to create save directory\n".as_ptr()),
+                Action::Announce => CON_Printf(PRINT_NORMAL, c"Saving game to %s...\n".as_ptr(), dir.cast::<c_char>()),
+                Action::Loading => CON_Printf(PRINT_NORMAL, c"Loading game from %s...\n".as_ptr(), dir.cast::<c_char>()),
+                Action::CannotWrite => CON_Printf(PRINT_NORMAL, c"Host_Savegame_f: Unable to open %s for writing!\n".as_ptr(), path.cast::<c_char>()),
+                Action::Directory => {
+                    FS_MakePath_BUF(MAKEPATH_USERDIR, &mut s.answer, dir.cast(), PATH_MAX, s.name);
+                    if s.answer == 0 && s.client != 0 && matches!(s.kind, Kind::Save | Kind::Named) {
+                        // A worker must never purge a truncated slot name. Capture both
+                        // paths before creating the directory or submitting the job.
+                        let sd = &mut *data;
+                        let dest = CStr::from_ptr(dir.cast()).to_bytes_with_nul();
+                        let user = CStr::from_ptr(FS_GetUserdir()).to_bytes_with_nul();
+                        if dest.len() > sd.destination.len() || user.len() > sd.userdir.len() {
+                            s.answer = 1;
+                        } else {
+                            ptr::copy_nonoverlapping(dest.as_ptr().cast(), sd.destination.as_mut_ptr(), dest.len());
+                            ptr::copy_nonoverlapping(user.as_ptr().cast(), sd.userdir.as_mut_ptr(), user.len());
+                        }
+                    }
+                }
+                Action::Mkdir => s.answer = Sys_mkdir(dir.cast(), 0),
+                Action::UnlinkClients => {
+                    let mut error = 0;
+                    FS_MakePath_BUF(MAKEPATH_USERDIR, &mut error, path.cast(), PATH_MAX, c"clients.gip".as_ptr());
+                    if error == 0 { Sys_unlink(path.cast()); }
+                }
+                #[cfg(not(feature = "h2ded_target"))]
+                Action::Submit => submit_save(data),
+                Action::RemoveSlot => Host_DeleteSave(dir.cast()),
+                Action::CleanSlot => Host_RemoveGIPFiles(dir.cast()),
+                Action::CopyIn => s.answer = copy_gips(dir.cast(), FS_GetUserdir()),
+                Action::CopyOut => s.answer = copy_gips(FS_GetUserdir(), dir.cast()),
+                Action::InfoPath => {
+                    s.answer = (!join(&mut *path, &[CStr::from_ptr(dir.cast()).to_bytes(), b"/info.dat"])) as i32;
+                }
+                Action::OpenRead | Action::OpenWrite => {
+                    let mode = if matches!(action, Action::OpenRead) { c"r" } else { c"w" };
+                    *stream = Sys_fopen(path.cast(), mode.as_ptr());
+                    s.answer = (!(*stream).is_null()) as i32;
+                }
+                Action::Write => s.answer = finish_info(&mut *stream, data, s.client),
+                Action::Close => { fclose(*stream); *stream = ptr::null_mut(); }
+                Action::GetName => {
+                    s.name = Cmd_Argv(1);
+                    s.limit = svs.maxclients;
+                }
+                Action::Health => {
+                    let player = svs.clients.add(s.index as usize);
+                    s.answer = (*player).active;
+                    if s.answer != 0 { s.value = (*(*player).edict).v.health; }
+                }
+                Action::SetSkill => {
+                    current_skill = s.number;
+                    Cvar_SetValue(c"skill".as_ptr(), current_skill as f32);
+                }
+                Action::Reset => {
+                    Cvar_Set(s.cvar, c"0".as_ptr());
+                    s.limit = svs.maxclientslimit;
+                    s.masks = [info_mask, info_mask2];
+                }
+                Action::SetClients => svs.maxclients = s.number,
+                Action::SetMode => {
+                    Cvar_SetValue(s.cvar, s.value);
+                    s.masks = [info_mask, info_mask2];
+                }
+                Action::Masks => [info_mask, info_mask2] = s.masks,
+                Action::ClearHub | Action::ClearAgain => crate::host_copy::Host_RemoveGIPFiles(ptr::null()),
+                Action::SpawnParms => crate::sv_main_inv::SV_SaveSpawnparms(),
+                Action::Pause => {
+                    sv.loadgame = 1;
+                    sv.paused = 1;
+                }
+                _ => return action,
+            }
+        }
     }
 
     #[no_mangle]

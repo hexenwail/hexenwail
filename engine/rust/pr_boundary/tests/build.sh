@@ -47,7 +47,10 @@ for target in listen h2ded hwsv; do
         listen) host=engine/hexen2/host.c
             flags=(-DGLQUAKE -Iengine/hexen2)
             cases+=(image image-error) ;;
-        h2ded) host=engine/hexen2/server/host.c
+        h2ded) host=engine/hexen2/host_lifecycle.inc
+            rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -O \
+                engine/rust/src/host_fatal.rs -o "$work/fatal.o"
+            adapters+=("$work/fatal.o")
             flags=(-DSERVERONLY -Iengine/hexen2/server -Iengine/hexen2) ;;
         hwsv) host=engine/hexenworld/server/sv_main.c
             family=hw

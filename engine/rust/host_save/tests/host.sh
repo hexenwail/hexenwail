@@ -19,7 +19,6 @@ if [[ ${2-} == original ]]; then
 else
     cargo build --offline --quiet --release --manifest-path engine/rust/Cargo.toml \
         --target-dir "$work/rust" --features host_save,sv_main_inv,sv_effect_h2
-    sed -n '/^void Host_SubmitSave(const savedata_t \*sd)/,/^}/p' engine/hexen2/host_async.c > "$work/web_submit.inc"
     sources=("$src/adapter.c" engine/rust/sv_main/tests/sv_main_target.c engine/rust/sv_effect_h2_target.c
              "$work/rust/release/libengine_rs.a")
 fi

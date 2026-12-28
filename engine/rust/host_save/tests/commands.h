@@ -89,6 +89,7 @@ finish:
 		Host_Error ("%s: The game could not be saved properly!", __thisfunc__);
 }
 #else
+static void Host_SubmitSave(const savedata_t *sd);
 /*
 ===============
 Host_SaveGameToName
@@ -172,7 +173,7 @@ static void Host_Savegame_f (void)
 
 	Host_SaveGameToName (Cmd_Argv(1), false);
 }
-void Host_SubmitSave(const savedata_t *sd) {
+static void Host_SubmitSave(const savedata_t *sd) {
 	/* Synchronous fallback: do what the worker thread would have done */
 	char path[MAX_OSPATH];
 	FILE *f;

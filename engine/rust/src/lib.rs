@@ -107,7 +107,7 @@ pub mod sizebuf;
 // layout is unconditional in cvar.rs and the functions are behind
 // `feature = "cvar"`.  sv_main_init registers cvars by pointer, so it needs
 // the type the same way.
-#[cfg(any(feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_connect", feature = "sv_user_h2", feature = "net_loop_h2", feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "lightmap_policy", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
+#[cfg(any(feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv"), feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_connect", feature = "sv_user_h2", feature = "net_loop_h2", feature = "playback_client", feature = "snd_mix", feature = "engine_storage", feature = "cl_string", feature = "lightmap_policy", feature = "sys_win", feature = "platform_input", feature = "cvar", feature = "info_str", feature = "cmd", feature = "quakefs", feature = "net_chan", feature = "sv_main_init", feature = "sv_input_h2", feature = "sv_user_hw", feature = "net_dgrm_control"))]
 pub mod cvar;
 
 // Dedicated binaries have no client zone or UI commands. A graphical
@@ -133,7 +133,7 @@ pub mod crc;
 #[cfg(feature = "link_ops")]
 pub mod link_ops;
 
-#[cfg(any(feature = "pr_exec", feature = "sv_main_init", feature = "sv_main_spawn"))]
+#[cfg(any(feature = "host_spawn_replay", feature = "pr_exec", feature = "sv_main_init", feature = "sv_main_spawn"))]
 pub mod pr_records;
 
 #[cfg(feature = "pr_exec")]
@@ -387,7 +387,7 @@ mod sv_artifacts;
 ))]
 mod sv_appearance;
 
-#[cfg(any(feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_init", feature = "sv_main_connect"))]
+#[cfg(any(all(feature = "host_save", feature = "sv_main_inv"), feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_init", feature = "sv_main_connect"))]
 pub mod sv_settings_h2;
 
 #[cfg(any(feature = "sv_main_spawn", feature = "sv_main_ents", feature = "sv_main_inv", feature = "sv_main_connect"))]
@@ -466,8 +466,30 @@ mod host_tick;
 mod host_frame;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_rules;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_commands;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_cheats;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_chat;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_kill;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_class;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_identity;
+#[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
+mod host_map;
+#[cfg(any(feature = "host_spawn_replay", all(feature = "engine_storage", feature = "sv_main_init")))]
+mod host_spawn;
+#[cfg(any(feature = "host_spawn_replay", all(feature = "engine_storage", feature = "sv_main_init")))]
+mod host_restart;
+#[cfg(any(feature = "host_spawn_replay", all(feature = "host_save", feature = "sv_main_inv")))]
+mod host_reentry;
 #[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]
 mod host_dedicated;
+#[cfg(all(feature = "engine_storage", feature = "h2ded_target", feature = "host_tick"))]
+mod host_fatal;
 #[cfg(feature = "sv_multicast_hw")]
 pub mod sv_multicast_hw;
 #[cfg(feature = "sv_send_hw")]
@@ -503,6 +525,8 @@ pub mod cl_demo;
 pub mod host_save;
 #[cfg(feature = "host_save")]
 mod host_copy;
+#[cfg(all(feature = "host_save", feature = "engine_storage", not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
+mod host_async;
 #[cfg(feature = "cl_content")]
 pub mod cl_content;
 #[cfg(feature = "chase")]
@@ -579,7 +603,7 @@ extern "C" {
     fn abort() -> !;
 }
 
-#[cfg(any(feature = "cmd", feature = "quakefs", feature = "sv_main_init"))]
+#[cfg(any(feature = "host_save", feature = "cmd", feature = "quakefs", feature = "sv_main_init"))]
 pub mod fs_bases;
 
 #[cfg(feature = "quakefs")]

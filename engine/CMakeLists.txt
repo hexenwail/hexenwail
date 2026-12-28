@@ -806,7 +806,6 @@ set(COMMON_SOURCES
     # From hexen2
     ${ENGINE_TOP}/hexen2/host.c
     ${ENGINE_TOP}/hexen2/host_cmd.c
-    ${ENGINE_TOP}/hexen2/host_async.c
     # sv_effect.c is engine/rust/src/sv_effect_h2.rs (#1152)
     # Command and allocator policy is compiled into each Rust target.
     ${SERVER_PHYSICS_SOURCES}
@@ -1471,9 +1470,12 @@ if(BUILD_TESTING)
     target_compile_definitions(vid_restart_context_test PRIVATE
         VID_RESTART_TEST_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME vid_restart_context COMMAND vid_restart_context_test)
-    add_executable(host_class_test tests/host_class_test.c)
-    target_compile_definitions(host_class_test PRIVATE SERVERONLY)
-    add_test(NAME host_class COMMAND host_class_test)
+    set(HOST_CLASS_TEST ${CMAKE_CURRENT_BINARY_DIR}/host_class_tests${CMAKE_EXECUTABLE_SUFFIX})
+    add_custom_command(OUTPUT ${HOST_CLASS_TEST}
+        COMMAND rustc --edition=2021 --test ${RUST_ENGINE_RS_DIR}/src/host_class.rs -o ${HOST_CLASS_TEST}
+        DEPENDS ${RUST_ENGINE_RS_DIR}/src/host_class.rs VERBATIM)
+    add_custom_target(host_class_test ALL DEPENDS ${HOST_CLASS_TEST})
+    add_test(NAME host_class COMMAND ${HOST_CLASS_TEST})
     # SV_CheckBottom's corner box (issue #278).  Source-text shape again:
     # SV_CheckBottom reaches sv.models[], SV_Move and Con_Printf, so it cannot
     # link here, and the bug was an extra assignment rather than wrong
@@ -1612,17 +1614,11 @@ else()
     # Shares COMMON_SOURCES with the client; the removals below are the parts
     # of that list that cannot compile without a client.
     set(SERVER_SOURCES ${COMMON_SOURCES})
-    list(REMOVE_ITEM SERVER_SOURCES
-        ${ENGINE_TOP}/hexen2/host.c        # superseded by hexen2/server/host.c
-        ${ENGINE_TOP}/hexen2/host_cmd.c    # superseded by hexen2/server/host_cmd.c
-        ${ENGINE_TOP}/hexen2/host_async.c  # background-save worker needs SDL threads
-    )
+    list(REMOVE_ITEM SERVER_SOURCES ${ENGINE_TOP}/hexen2/host.c)
     # (wad.c used to be removed here too -- gfx.wad lumps are renderer-only
     # data.  It is no longer an engine source at all: the wad port lives in the
     # Rust archive, and h2ded simply never calls it.)
     list(APPEND SERVER_SOURCES
-        ${ENGINE_TOP}/hexen2/server/host.c
-        ${ENGINE_TOP}/hexen2/server/host_cmd.c
         ${COMMONDIR}/sv_model.c            # BSP-only replacement for gl_model.c
     )
 

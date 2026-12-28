@@ -74,7 +74,8 @@ use crate::sizebuf::{SZ_Clear, SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_main_ents::{SV_CleanupEnts, SV_PrepareClientEntities};
 use crate::server_client_h2::{PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
 use crate::net_loop_h2::{MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
-use crate::sv_main_sound::{js_protocol19, write_angle, SV_MaxDatagram, SV_MaxReliableMessage};
+use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
+use crate::server_client_h2::write_angle;
 use crate::c_cast::cvt_c;
 
 const SVC_DAMAGE: c_int = 19;

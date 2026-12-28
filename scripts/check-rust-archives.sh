@@ -131,6 +131,9 @@ for target in hexenwail h2ded hwsv; do
             if [[ $target == h2ded ]]; then
                 check_count "$archive" Host_Init 1
                 check_count "$archive" Host_Shutdown 1
+                check_count "$archive" Host_DedicatedError 1
+                check_count "$archive" Host_PrintTargets 1
+                check_count "$archive" Host_PrintText 1
             fi
             for sym in VM_PrintRecord VM_BroadcastPrint VM_WriteText VM_WriteLightStyle VM_WriteAmbient; do
                 check_count "$file" "$sym" 1
@@ -166,8 +169,12 @@ for target in hexenwail h2ded hwsv; do
                        HW_ModelLoad HW_ModelReload HW_MD5Bounds HW_LoadSprite; do
                 check_count "$file" "$sym" "$wad"
             done
-            check_count "$file" Host_CommitSave "$wad"
-            for sym in Host_SaveStep Host_GIPStep Host_SaveInfo Host_SaveComment Host_ReadSaveTitle; do
+            check_count "$file" Host_SubmitSave 0
+            check_count "$file" sv_autoload "$wad"
+            for sym in Host_InitSave Host_ShutdownSave Host_IsSaving Host_DrainSaveError Host_WaitForSaveThread; do
+                check_count "$file" "$sym" "$wad"
+            done
+            for sym in Host_SaveStep Host_GIPStep Host_SavegameComment Host_SnapshotSave Host_ReadSaveTitle; do
                 check_count "$file" "$sym" "$h2"
             done
             check_count "$file" Host_PlanTicks "$h2"
@@ -247,17 +254,23 @@ for target in hexenwail h2ded hwsv; do
     done
     check_count "$binary" SV_StartSound 1
     check_count "$binary" Host_ClearMemory "$h2"
+    check_count "$binary" Host_ReenterClients "$h2"
     check_count "$binary" Host_ShutdownServer "$h2"
+    check_count "$binary" Host_Quit_f "$h2"
     check_count "$archive" Host_MarkLevelMemory "$h2"
     if [ "$variant" = client ]; then
         check_count "$archive" SV_TryStartSound 1
         check_count "$archive" Host_TryClearMemory 1
+        check_count "$archive" Host_TryReenterClients 1
         check_count "$archive" Host_TryShutdownServer 1
+        check_count "$archive" Host_TryQuit 1
         check_count "$archive" SV_TryReserveSignonSpace 1
     else
         check_count "$archive" SV_StartSound 1
         check_count "$archive" Host_ClearMemory "$h2"
+        check_count "$archive" Host_ReenterClients "$h2"
         check_count "$archive" Host_ShutdownServer "$h2"
+        check_count "$archive" Host_Quit_f "$h2"
         check_count "$archive" SV_ReserveSignonSpace "$h2"
     fi
     check_count "$binary" SV_ReserveSignonSpace "$h2"
@@ -274,8 +287,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" "$sym" "$hwucmd"
         check_count "$binary" "$sym" "$hwucmd"
     done
-    # #1171: so are its operator commands; Hexen II's are host_cmd.c's, under
-    # other names.
+    # #1171: HexenWorld alone registers its operator commands here.
     check_count "$archive" SV_InitOperatorCommands "$hwucmd"
     check_count "$binary" SV_InitOperatorCommands "$hwucmd"
     check_count "$archive" SV_WriteClientdataToMessage 1
@@ -360,8 +372,14 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Init 1
     check_count "$archive" SV_Edicts "$h2"
     check_count "$binary" SV_Edicts "$h2"
+    check_count "$archive" Host_CopyFiles 0
     if [[ $h2 == 1 ]]; then
-        for sym in Host_DeleteSave Host_RemoveGIPFiles Host_CopyFiles Host_InitLocal sys_ticrate map_checks developer campaign horde randomclass pausable; do
+        for sym in host_parms host_initialized host_client realtime host_frametime Host_PrintClient Host_PrintAll Host_StuffClient \
+                   Host_God_f Host_Notarget_f Host_Noclip_f Host_Fly_f Host_Give_f Host_Pause_f \
+                   Host_Say_f Host_Say_Team_f Host_Tell_f Host_Kick_f Host_Kill_f Host_Map_f Host_PreSpawn_f Host_Spawn_f Host_Begin_f \
+                   Host_Restart_f Host_Changelevel_f Host_Changelevel2_f \
+                   Host_Name_f Host_Class_f Host_Color_f \
+                   Host_Status_f Host_Ping_f Host_DeleteSave Host_RemoveGIPFiles Host_InitLocal sys_ticrate map_checks developer campaign horde randomclass pausable; do
             check_count "$archive" "$sym" 1
             check_count "$binary" "$sym" 1
         done

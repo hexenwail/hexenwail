@@ -17,7 +17,7 @@ const ASSASSIN: c_int = 4;
 
 #[repr(C)]
 pub struct Class {
-    name: *const c_char,
+    pub(crate) name: *const c_char,
     title: *const c_char,
     model: *const c_char,
     difficulty: [*const c_char; 4],

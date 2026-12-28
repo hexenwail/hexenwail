@@ -10,3 +10,4 @@ const HOST: &str = concat!(env!("OUT_DIR"), "/host-h2ded/h2ded.so");
 const RECORDS: &str = include_str!("fixtures/h2ded.txt");
 include!(concat!(env!("OUT_DIR"), "/callbacks.rs"));
 include!("replay.rs");
+include!("signon.rs");

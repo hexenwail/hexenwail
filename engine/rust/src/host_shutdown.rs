@@ -149,7 +149,7 @@ crate::vm_export!(
 // End of a game, not a level transition. The client may re-enter shutdown
 // from CL_Disconnect, so mark the server inactive before detaching it.
 #[cfg(any(feature = "net_loop_h2", feature = "h2ded_target"))]
-unsafe fn shutdown_server(crash: c_int) -> crate::vm_callback::VmResult<()> {
+pub(crate) unsafe fn shutdown_server(crash: c_int) -> crate::vm_callback::VmResult<()> {
     use crate::server_client_h2::sv;
     if sv.active == 0 {
         return Ok(());
@@ -157,10 +157,12 @@ unsafe fn shutdown_server(crash: c_int) -> crate::vm_callback::VmResult<()> {
     #[cfg(not(feature = "h2ded_target"))]
     {
         extern "C" {
+            #[cfg(not(target_arch = "wasm32"))]
             fn Host_WaitForSaveThread();
             fn CL_Disconnect();
             static mut qm_fixture_calls: c_int;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         Host_WaitForSaveThread();
         sv.active = 0;
         // The old server's Quake map hooks must not reach CSQC or a later server.

@@ -31,3 +31,68 @@ void SV_PhysFPS_f (cvar_t *var);
 void Host_InitLocal (void);
 void Host_GetConsoleCommands (void);
 void Host_MarkLevelMemory (void);
+
+#ifdef SERVERONLY
+void Host_Error (const char *error, ...)
+{
+	FUNC_NORETURN void Host_DedicatedError (const char *text);
+	va_list args;
+	char text[1024];
+	va_start (args, error);
+	q_vsnprintf (text, sizeof(text), error, args);
+	va_end (args);
+	Host_DedicatedError (text);
+}
+
+unsigned int Host_PrintTargets (unsigned int flags);
+void Host_PrintText (unsigned int targets, const char *text);
+
+void CON_Printf (unsigned int flags, const char *fmt, ...)
+{
+	unsigned int targets = Host_PrintTargets (flags);
+	va_list args;
+	char text[MAX_PRINTMSG];
+	if (!targets)
+		return;
+	va_start (args, fmt);
+	q_vsnprintf (text, sizeof(text), fmt, args);
+	va_end (args);
+	Host_PrintText (targets, text);
+}
+#endif
+
+/* Keep only C varargs formatting at the boundary. */
+void Host_PrintClient (const char *text);
+void Host_PrintAll (const char *text);
+void Host_StuffClient (const char *text);
+
+static void Host_FormatText (void (*send)(const char *), const char *fmt, va_list args)
+{
+	char text[1024];
+	q_vsnprintf (text, sizeof(text), fmt, args);
+	send (text);
+}
+
+void SV_ClientPrintf (unsigned int unused, const char *fmt, ...)
+{
+	va_list args;
+	va_start (args, fmt);
+	Host_FormatText (Host_PrintClient, fmt, args);
+	va_end (args);
+}
+
+void SV_BroadcastPrintf (const char *fmt, ...)
+{
+	va_list args;
+	va_start (args, fmt);
+	Host_FormatText (Host_PrintAll, fmt, args);
+	va_end (args);
+}
+
+void Host_ClientCommands (const char *fmt, ...)
+{
+	va_list args;
+	va_start (args, fmt);
+	Host_FormatText (Host_StuffClient, fmt, args);
+	va_end (args);
+}

@@ -56,10 +56,10 @@ unsafe fn visit(
 }
 
 #[cfg(feature = "quakefs")]
-use crate::quakefs::FS_GetUserdir;
+pub(crate) use crate::quakefs::FS_GetUserdir;
 #[cfg(not(feature = "quakefs"))]
 extern "C" {
-    fn FS_GetUserdir() -> *const c_char;
+    pub(crate) fn FS_GetUserdir() -> *const c_char;
 }
 
 #[no_mangle]
@@ -70,7 +70,12 @@ pub unsafe extern "C" fn Host_DeleteSave(dir: *const c_char) {
     // A byte prefix alone also accepts the root itself and sibling names.
     let Some(slot) = path
         .strip_prefix(root)
-        .and_then(|tail| tail.strip_prefix(b"/"))
+        .and_then(|tail| match tail.split_first()? {
+            (b'/', rest) => Some(rest),
+            #[cfg(windows)]
+            (b'\\', rest) => Some(rest),
+            _ => None,
+        })
     else {
         return;
     };
@@ -112,7 +117,7 @@ pub unsafe extern "C" fn Host_RemoveGIPFiles(path: *const c_char) {
 // A background save must not enter the console or jump to the main thread's
 // Host_Error. Only h2ded always copies synchronously.
 unsafe fn report(fmt: &CStr, from: *const c_char, to: *const c_char) {
-    #[cfg(feature = "h2ded_target")]
+    #[cfg(any(feature = "h2ded_target", target_arch = "wasm32"))]
     {
         extern "C" {
             fn CON_Printf(flags: u32, fmt: *const c_char, ...);
@@ -124,27 +129,17 @@ unsafe fn report(fmt: &CStr, from: *const c_char, to: *const c_char) {
             to,
         );
     }
-    #[cfg(not(feature = "h2ded_target"))]
-    {
-        extern "C" {
-            fn Host_PrintAsync(fmt: *const c_char, ...);
-        }
-        Host_PrintAsync(fmt.as_ptr(), from, to);
-    }
+    #[cfg(not(any(feature = "h2ded_target", target_arch = "wasm32")))]
+    crate::host_async::report(fmt, from, to);
 }
 
 #[cfg(feature = "engine_storage")]
-#[no_mangle]
-pub unsafe extern "C" fn Host_CopyFiles(
-    source: *const c_char,
-    pattern: *const c_char,
-    dest: *const c_char,
-) -> c_int {
+pub(crate) unsafe fn copy_gips(source: *const c_char, dest: *const c_char) -> c_int {
     let prefix = CStr::from_ptr(source).to_bytes();
     let dest = CStr::from_ptr(dest).to_bytes();
     let mut from = [0; PATH_MAX];
     let mut to = [0; PATH_MAX];
-    visit(source, pattern, |name| {
+    visit(source, c"*.gip".as_ptr(), |name| {
         if !join(&mut from, &[prefix, b"/", name]) || !join(&mut to, &[dest, b"/", name]) {
             report(
                 c"Host_CopyFiles: string buffer overflow!\n",

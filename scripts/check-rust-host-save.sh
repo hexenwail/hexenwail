@@ -30,7 +30,7 @@ done
 cargo test --release --offline --manifest-path "$port/Cargo.toml" \
     --target-dir "$work/replay" | tee "$work/results"
 for test in slot_snapshots legacy_slot_prefixes hub_stream_boundaries vm_block_limits \
-            menu_title_and_comment_widths slot_admission_and_web_commit hub_client_selection hub_resume_modes; do
+            menu_title_and_comment_widths slot_admission_and_web_commit hub_client_selection hub_resume_modes dedicated_inventory_prefix; do
     grep -Fxq "test $test ... ok" "$work/results"
 done
 

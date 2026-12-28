@@ -5,8 +5,10 @@
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+use crate::cmd::{cmd_source, SRC_COMMAND};
+use crate::host_commands::Host_InitCommands;
 use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback};
-use crate::server_client_h2::sv;
+use crate::server_client_h2::{sv, svs, PRINT_NORMAL};
 use core::ffi::c_char;
 
 const CVAR_NOTIFY: u32 = 1 << 1;
@@ -34,6 +36,9 @@ pub static mut skill: CvarC = CvarC::new(c"skill", c"1", 0);
 pub static mut coop: CvarC = CvarC::new(c"coop", c"0", 0);
 #[no_mangle]
 pub static mut deathmatch: CvarC = CvarC::new(c"deathmatch", c"0", 0);
+#[cfg(not(feature = "h2ded_target"))]
+#[no_mangle]
+pub static mut sv_autoload: CvarC = CvarC::new(c"sv_autoload", c"2", 1);
 #[no_mangle]
 pub static mut randomclass: CvarC = CvarC::new(c"randomclass", c"0", 0);
 #[no_mangle]
@@ -42,9 +47,6 @@ pub static mut pausable: CvarC = CvarC::new(c"pausable", c"1", 0);
 pub static mut temp1: CvarC = CvarC::new(c"temp1", c"0", 0);
 
 pub(crate) unsafe extern "C" fn Host_Callback_Notify(var: *mut CvarC) {
-    extern "C" {
-        fn SV_BroadcastPrintf(fmt: *const c_char, ...);
-    }
     if sv.active != 0 {
         SV_BroadcastPrintf(
             c"\"%s\" changed to \"%s\"\n".as_ptr(),
@@ -63,9 +65,140 @@ pub static mut map_checks: CvarC = CvarC::new(c"map_checks", c"0", 0);
 
 extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-    fn Host_InitCommands();
+    fn SV_BroadcastPrintf(fmt: *const c_char, ...);
+    fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
+    #[cfg(not(feature = "h2ded_target"))]
+    fn Cmd_ForwardToServer();
     fn COM_CheckParm(name: *const c_char) -> i32;
     static mut sys_nostdout: CvarC;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Host_Status_f() {
+    use crate::net_main_h2::{NET_QSocketGetAddressString, NET_QSocketGetTime};
+    extern "C" {
+        static mut net_activeconnections: i32;
+        static mut net_time: f64;
+        static mut tcpipAvailable: i32;
+        static mut my_tcpip_address: [c_char; 64];
+    }
+    let print: unsafe extern "C" fn(u32, *const c_char, ...) = if cmd_source == SRC_COMMAND {
+        if sv.active == 0 {
+            #[cfg(feature = "h2ded_target")]
+            CON_Printf(PRINT_NORMAL, c"Server not active\n".as_ptr());
+            #[cfg(not(feature = "h2ded_target"))]
+            Cmd_ForwardToServer();
+            return;
+        }
+        CON_Printf
+    } else {
+        SV_ClientPrintf
+    };
+    let precision = if cfg!(feature = "h2ded_target") { 2 } else { 4 };
+    print(
+        PRINT_NORMAL,
+        c"host:    %s\n".as_ptr(),
+        crate::cvar::Cvar_VariableString(c"hostname".as_ptr()),
+    );
+    print(
+        PRINT_NORMAL,
+        c"version: %4.*f\n".as_ptr(),
+        precision,
+        crate::sv_main_connect::ENGINE_VERSION,
+    );
+    if tcpipAvailable != 0 {
+        print(
+            PRINT_NORMAL,
+            c"tcp/ip:  %s\n".as_ptr(),
+            (&raw const my_tcpip_address).cast::<c_char>(),
+        );
+    }
+    print(
+        PRINT_NORMAL,
+        c"map:     %s\n".as_ptr(),
+        (&raw const sv.name).cast::<c_char>(),
+    );
+    print(
+        PRINT_NORMAL,
+        c"players: %i active (%i max)\n\n".as_ptr(),
+        net_activeconnections,
+        svs.maxclients,
+    );
+    for i in 0..svs.maxclients {
+        let client = svs.clients.add(i as usize);
+        if (*client).active == 0 {
+            continue;
+        }
+        let socket = (*client).netconnection;
+        let seconds = (net_time - NET_QSocketGetTime(socket)) as i32;
+        print(
+            PRINT_NORMAL,
+            c"#%-2u %-16.16s  %3i  %2i:%02i:%02i\n".as_ptr(),
+            i as u32 + 1,
+            (*client).name.as_ptr(),
+            (*(*client).edict).v.frags as i32,
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60,
+        );
+        print(
+            PRINT_NORMAL,
+            c"   %s\n".as_ptr(),
+            NET_QSocketGetAddressString(socket),
+        );
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Host_Ping_f() {
+    if !crate::host_cheats::player_command() {
+        return;
+    }
+    SV_ClientPrintf(0, c"Client ping times:\n".as_ptr());
+    for i in 0..svs.maxclients {
+        let client = svs.clients.add(i as usize);
+        if (*client).active != 0 {
+            let samples = &(*client).ping_times;
+            let mean = samples.iter().sum::<f32>() / samples.len() as f32;
+            SV_ClientPrintf(
+                0,
+                c"%4i %s\n".as_ptr(),
+                (mean * 1000.0) as i32,
+                (*client).name.as_ptr(),
+            );
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Host_Pause_f() {
+    use crate::msg_io::MSG_WriteByte;
+    use crate::player_h2::sv_player;
+    extern "C" {
+        fn PR_GetString(num: i32) -> *const c_char;
+    }
+    const SVC_SETPAUSE: i32 = 24;
+    if !crate::host_cheats::player_command() {
+        return;
+    }
+    if pausable.integer == 0 {
+        SV_ClientPrintf(0, c"Pause not allowed.\n".as_ptr());
+        return;
+    }
+    sv.paused ^= 1;
+    let action = if sv.paused != 0 {
+        c"paused"
+    } else {
+        c"unpaused"
+    };
+    SV_BroadcastPrintf(
+        c"%s %s the game\n".as_ptr(),
+        PR_GetString((*sv_player).v.netname),
+        action.as_ptr(),
+    );
+    let message = &raw mut sv.map.reliable_datagram;
+    MSG_WriteByte(message, SVC_SETPAUSE);
+    MSG_WriteByte(message, sv.paused);
 }
 
 unsafe extern "C" fn version() {
@@ -84,7 +217,6 @@ unsafe extern "C" fn version() {
 }
 
 unsafe extern "C" fn mapname() {
-    use crate::server_client_h2::PRINT_NORMAL;
     let name = if sv.active != 0 {
         (&raw const sv.name).cast::<c_char>()
     } else {
@@ -118,7 +250,6 @@ pub unsafe extern "C" fn Host_InitLocal() {
         fn SV_PhysFPS_f(var: *mut CvarC);
         static mut sv_autosave: CvarC;
         static mut sv_autosave_interval: CvarC;
-        static mut sv_autoload: CvarC;
         static mut sys_throttle: CvarC;
         static mut sv_physfps: CvarC;
         static mut cl_fixangle_hold: CvarC;

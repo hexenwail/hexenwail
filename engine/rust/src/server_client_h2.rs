@@ -121,7 +121,7 @@ pub struct ServerGlobals {
     pub self_entity: *mut i32,
     other: *mut i32,
     world: *mut i32,
-    time: *mut f32,
+    pub time: *mut f32,
     pub frametime: *mut f32,
     force_retouch: *mut f32,
     pub mapname: *mut i32,
@@ -130,15 +130,15 @@ pub struct ServerGlobals {
     pub randomclass: *mut f32,
     pub coop: *mut f32,
     teamplay: *mut f32,
-    cl_playerclass: *mut f32,
+    pub cl_playerclass: *mut f32,
     pub serverflags: *mut f32,
-    total_secrets: *mut f32,
-    total_monsters: *mut f32,
-    found_secrets: *mut f32,
-    killed_monsters: *mut f32,
+    pub total_secrets: *mut f32,
+    pub total_monsters: *mut f32,
+    pub found_secrets: *mut f32,
+    pub killed_monsters: *mut f32,
     chunk_count: *mut f32,
     done_precache: *mut f32,
-    parm: *mut f32,
+    pub parm: *mut f32,
     forward: *mut [f32; 3],
     up: *mut [f32; 3],
     right: *mut [f32; 3],
@@ -165,15 +165,20 @@ pub struct ServerGlobals {
     start_frame: *mut i32,
     player_prethink: *mut i32,
     player_postthink: *mut i32,
-    client_kill: *mut i32,
-    client_connect: *mut i32,
-    put_client_in_server: *mut i32,
-    client_reenter: *mut i32,
+    pub client_kill: *mut i32,
+    pub client_connect: *mut i32,
+    pub put_client_in_server: *mut i32,
+    pub client_reenter: *mut i32,
     pub client_disconnect: *mut i32,
     class_change_weapon: *mut i32,
 }
 
+#[cfg(all(feature = "engine_storage", feature = "host_tick"))]
+#[no_mangle]
+pub static mut host_client: *mut ServerClient = core::ptr::null_mut();
+
 extern "C" {
+    #[cfg(not(all(feature = "engine_storage", feature = "host_tick")))]
     pub static mut host_client: *mut ServerClient;
     pub static mut pr_edict_size: i32;
     pub static mut sv_globals: ServerGlobals;
@@ -222,4 +227,14 @@ extern "C" {
 
 pub unsafe fn is_js19(protocol: i32) -> bool {
     protocol == PROTOCOL_RAVEN_112 && svs.js_protocol19 != 0
+}
+
+#[cfg(feature = "sv_main_sound")]
+#[inline]
+pub(crate) unsafe fn write_angle(msg: *mut SizeBufC, angle: f32, js: bool) {
+    if js {
+        crate::msg_io::MSG_WriteFloat(msg, angle);
+    } else {
+        crate::msg_io::MSG_WriteAngle(msg, angle);
+    }
 }
