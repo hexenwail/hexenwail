@@ -4,6 +4,15 @@
 // private continuations without exporting test hooks from the engine.
 include!("../../src/cl_demo.rs");
 
+// Model an older reader missing a field: the stream is valid but the
+// decoded image contains one byte more than the live layout consumes.
+#[no_mangle]
+pub unsafe extern "C" fn extend_keyframe() {
+    let key = &mut HISTORY.keys[0];
+    assert!(key.packed.append(1, &[]));
+    key.raw_size += 1;
+}
+
 #[path = "../../src/client_static.rs"]
 pub mod client_static;
 #[path = "../../src/sizebuf.rs"]
@@ -24,8 +33,16 @@ pub mod streams;
 // fixture at the open/path boundary; reads, seeks and closes stay real.
 mod quakefs {
     pub(crate) use super::streams::{FSHandleC, FSFindC, gameflags, GAME_PORTALS, FS_fread, FS_fclose,
-                            FS_fseek, FS_ftell, FS_fgetc};
+                            FS_fseek, FS_fgetc};
     use std::ffi::{c_char, c_long};
+    // A committed key records its resume offset exactly once, including
+    // when the index thins. Count it without instrumenting production.
+    #[allow(non_snake_case)]
+    pub unsafe fn FS_ftell(file: *mut FSHandleC) -> c_long {
+        extern "C" { fn captured(); }
+        captured();
+        super::streams::FS_ftell(file)
+    }
     extern "C" {
         #[link_name = "__wrap_FS_OpenFileHandle"]
         pub fn FS_OpenFileHandle(name: *const c_char, handle: *mut FSHandleC, id: *mut u32) -> c_long;
