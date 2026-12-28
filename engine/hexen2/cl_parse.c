@@ -308,12 +308,6 @@ do {								\
 /* Only layout facts and infallible field accessors below this point may
  * run under Rust. No console, arena, renderer or network entry on that
  * stack: the parser returns to CL_ParseServerMessage for every such call. */
-#ifdef GLQUAKE
-#define PARSE_GL 1
-#else
-#define PARSE_GL 0
-#endif
-
 _Static_assert(sizeof(entity_state2_t) == 40 && offsetof(entity_state2_t, origin) == 4 &&
 	       offsetof(entity_state3_t, origin) == 4 && sizeof(entity_state3_t) == 40 &&
 	       offsetof(entity_state2_t, alpha) == 37 && offsetof(entity_state3_t, alpha) == 37 &&
@@ -327,77 +321,6 @@ _Static_assert(MAX_EDICTS == 32000 && MAX_STATIC_ENTITIES == 2048 && MAX_MODELS 
 	       MAX_INVENTORY_EX == 32 && sizeof(cl.levelname) == 40 &&
 	       sizeof(cl.midi_name) == 128 && sizeof(cl.mod_name) == 128 &&
 	       sizeof(cl.puzzle_pieces[0]) == 10, "H2 parser limits");
-
-const struct {
-	const qboolean *js;
-	const int *shownet, *lerpmove;
-	const qboolean *playback, *seeking;
-	int *signon;
-	const qboolean *active;
-	const int *precache;
-	int gl;
-	int *stats;
-	vec3_t *viewangles, *velocity, *punch;
-	double *punchtime, *time, *mtime;
-	float *viewheight, *crouch, *pitch, *roll;
-	qboolean *ground, *water, *paused;
-	int *viewentity, *drawflags;
-	byte *tint;
-	int *track, *looptrack;
-	char *midi, *mod_name, *level;
-	int *maxclients, *gametype, *num_entities, *num_statics;
-	qmodel_t **models, **world;
-	ex_item_t **items;
-	int *num_items;
-	ex_inventory_page_t *pages;
-	int *next_page;
-	char (*puzzles)[10];
-	unsigned *objectives, *objectives2;
-	int *camera;
-	float *vars[46];
-	byte *current_frame, *last_frame, *reference, *sequence, *last_sequence, *build;
-	client_frames2_t *frames;
-	short *removals, *num_remove;
-	entity_t *entities, *statics;
-	size_t stride, offsets[23];
-} H2_ParseFields = {
-	&svs.js_protocol19, &cl_shownet.integer, &r_lerpmove.integer, &cls.demoplayback,
-	&cls.demoseeking, &cls.signon, &sv.active, &precache.integer, PARSE_GL,
-	cl.stats, &cl.viewangles, cl.mvelocity, &cl.punchangle, &cl.punchtime, &cl.time, cl.mtime,
-	&cl.viewheight, &cl.crouch, &cl.idealpitch, &cl.idealroll,
-	&cl.onground, &cl.inwater, &cl.paused, &cl.viewentity, &cl.viewent.drawflags,
-	&cl.viewent.colorshade, &cl.cdtrack, &cl.looptrack, cl.midi_name, cl.mod_name, cl.levelname,
-	&cl.maxclients, &cl.gametype, &cl.num_entities, &cl.num_statics,
-	cl.model_precache, &cl.worldmodel, &cl.ex_items, &cl.num_ex_items,
-	cl.ex_inventory, &cl.next_page_id, cl.puzzle_pieces, &cl.info_mask, &cl.info_mask2,
-	&cl.v.cameramode, {
-		&cl.v.health, &cl.v.level, &cl.v.intelligence, &cl.v.wisdom,
-		&cl.v.strength, &cl.v.dexterity, &cl.v.weapon, &cl.v.bluemana,
-		&cl.v.greenmana, &cl.v.experience, &cl.v.cnt_torch, &cl.v.cnt_h_boost,
-		&cl.v.cnt_sh_boost, &cl.v.cnt_mana_boost, &cl.v.cnt_teleport, &cl.v.cnt_tome,
-		&cl.v.cnt_summon, &cl.v.cnt_invisibility, &cl.v.cnt_glyph, &cl.v.cnt_haste,
-		&cl.v.cnt_blast, &cl.v.cnt_polymorph, &cl.v.cnt_flight, &cl.v.cnt_cubeofforce,
-		&cl.v.cnt_invincibility, &cl.v.artifact_active, &cl.v.artifact_low, &cl.v.movetype,
-		NULL, &cl.v.hasted, &cl.v.inventory, &cl.v.rings_active,
-		&cl.v.rings_low, &cl.v.armor_amulet, &cl.v.armor_bracer, &cl.v.armor_breastplate,
-		&cl.v.armor_helmet, &cl.v.ring_flight, &cl.v.ring_water, &cl.v.ring_turning,
-		&cl.v.ring_regeneration, &cl.v.haste_time, &cl.v.tome_time, &cl.v.max_health,
-		&cl.v.max_mana, &cl.v.flags,
-	},
-	&cl.current_frame, &cl.last_frame, &cl.reference_frame,
-	&cl.current_sequence, &cl.last_sequence, &cl.need_build,
-	cl.frames, cl.RemoveList, &cl.NumToRemove,
-	cl_entities, cl_static_entities, sizeof(entity_t), {
-	offsetof(entity_t, baseline), offsetof(entity_t, forcelink), offsetof(entity_t, msgtime),
-	offsetof(entity_t, msg_origins), offsetof(entity_t, msg_angles), offsetof(entity_t, origin),
-	offsetof(entity_t, angles), offsetof(entity_t, model), offsetof(entity_t, frame),
-	offsetof(entity_t, syncbase), offsetof(entity_t, colormap), offsetof(entity_t, sourcecolormap),
-	offsetof(entity_t, colorshade), offsetof(entity_t, effects), offsetof(entity_t, skinnum),
-	offsetof(entity_t, scale), offsetof(entity_t, drawflags), offsetof(entity_t, abslight),
-	offsetof(entity_t, alpha), offsetof(entity_t, movelerptime), offsetof(entity_t, movethinktime),
-	offsetof(entity_t, lerpflags), offsetof(entity_t, lerpfinish),
-	}
-};
 
 byte *H2_ParseColors (int slot)
 {

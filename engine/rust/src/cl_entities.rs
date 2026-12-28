@@ -574,7 +574,9 @@ mod presentation {
         static mut gl_torch_dlight: CvarC;
         static mut gl_missile_glows: CvarC;
         static mut gl_coloredlight: CvarC;
+        #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
         fn HWCL_Active() -> i32;
+        #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
         fn HWCL_LerpPoint() -> f32;
         fn CL_Muzzle_BeginFrame();
     }
@@ -621,13 +623,18 @@ mod presentation {
         present(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts));
     }
 
+    unsafe fn interpolation(f: &Inputs) -> f32 {
+        // Replays exercise both clocks. The web client links only H2.
+        #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
+        if HWCL_Active() != 0 {
+            return HWCL_LerpPoint();
+        }
+        lerp(&mut *f.time, &mut *f.times, cl_nolerp.integer, *f.timedemo)
+    }
+
     unsafe fn frame() -> Frame<'static> {
         let f = &INPUTS;
-        let fraction = if HWCL_Active() != 0 {
-            HWCL_LerpPoint()
-        } else {
-            lerp(&mut *f.time, &mut *f.times, cl_nolerp.integer, *f.timedemo)
-        };
+        let fraction = interpolation(f);
         CL_Muzzle_BeginFrame();
         begin(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts), fraction,
             &*f.speeds, &mut *f.velocity, &*f.views, &mut *f.angles, *f.demo, intro_playing);
