@@ -387,7 +387,7 @@ pub struct Frame<'a> {
     visible: *mut *mut u8, count: *mut i32, capacity: i32,
 }
 
-#[repr(C)]
+#[derive(Default)]
 pub struct Actor {
     index: i32, effects: i32, quake: i32, darkfield: i32, alias_flash: i32,
     muzzle: i32, trail_light: i32, old: Vec3, forward: Vec3,
@@ -544,13 +544,14 @@ mod presentation {
     use crate::cvar::CvarC;
 
     #[repr(C)]
-    struct RenderLayout { kind: usize, flags: usize, profile: usize, renderer: i32 }
+    struct RenderLayout { kind: usize, flags: usize, profile: usize, extra: usize, renderer: i32 }
 
     #[repr(C)]
     struct Inputs {
         time: *mut f64, times: *mut [f64; 2],
         speeds: *const [Vec3; 2], velocity: *mut Vec3, views: *const [Vec3; 2], angles: *mut Vec3,
         demo: *const i32, timedemo: *const i32, view: *const i32, count: *const i32,
+        clients: *const i32,
     }
     #[cfg(feature = "engine_storage")]
     const INPUTS: Inputs = unsafe {
@@ -560,6 +561,7 @@ mod presentation {
             views: &raw const cl.demo_angles, angles: &raw mut cl.view_angles,
             demo: &raw const cls.demoplayback, timedemo: &raw const cls.timedemo,
             view: &raw const cl.view_entity, count: &raw const cl.num_entities,
+            clients: &raw const cl.max_clients,
         }
     };
 
@@ -619,8 +621,7 @@ mod presentation {
         present(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts));
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn h2_cl_begin() -> Frame<'static> {
+    unsafe fn frame() -> Frame<'static> {
         let f = &INPUTS;
         let fraction = if HWCL_Active() != 0 {
             HWCL_LerpPoint()
@@ -641,6 +642,40 @@ mod presentation {
             model_type: model.kind, model_flags: model.flags, model_profile: model.profile,
             visible: (&raw mut cl_visedicts).cast(), count: &raw mut cl_numvisedicts, capacity: 16384,
         }
+    }
+
+    #[repr(C)]
+    struct Override {
+        active: i32, extra: i32, trail_flags: i32, trail_override: i32, orb: i32, light: i32,
+        origin: Vec3, model: *const u8, glow: Glow,
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_TryRelinkEntities() -> i32 {
+        extern "C" {
+            fn R_GetPimpSelfOnly(keys: *mut *const i32) -> i32;
+            fn R_GetPimpOverride(key: i32) -> *const Override;
+        }
+        let frame = frame();
+        let entities = (&raw mut cl_entities).cast();
+        let mut actor = Actor::default();
+        if !relink(&frame, &mut actor, entities, INPUTS.count, INPUTS.clients) { return 1; }
+
+        // Self-only controllers are never sent as visible entities. A slot
+        // ever seen in the PVS must go dark when it leaves it.
+        let mut keys = ptr::null();
+        for i in 0..R_GetPimpSelfOnly(&mut keys) {
+            let key = *keys.add(i as usize);
+            let Some(p) = R_GetPimpOverride(key).as_ref() else { continue; };
+            if p.light == 0 || p.extra & NO_LIGHT != 0 { continue; }
+            if !p.model.is_null() && *p.model.add(CL_RenderLayout.extra).cast::<i32>() & NO_LIGHT != 0 {
+                continue;
+            }
+            if *frame.layout.slot(entities, key as usize).msgtime() == 0.0 {
+                frame.pool.borrow().cast(key, p.origin, &p.glow);
+            }
+        }
+        0
     }
 }
 fn distance(a: Vec3, b: Vec3) -> f64 {
@@ -895,13 +930,10 @@ unsafe fn trail_light(frame: &Frame, actor: &Actor, org: &Vec3) {
     }
 }
 
-// A nonzero cursor on entry is the entity whose trail just finished. The
-// renderer can change its position, visibility or even remove its model.
 #[cfg(feature = "cl_entities")]
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_relink(
+unsafe fn relink(
     frame: &Frame, actor: &mut Actor, entities: *mut u8, count: *const i32, clients: *const i32,
-) -> i32 {
+) -> bool {
     extern "C" {
         fn R_RemoveEfrags(ent: *mut u8);
         fn CL_Muzzle_Apply(ent: *mut u8, old: *mut Vec3) -> i32;
@@ -911,15 +943,11 @@ pub unsafe extern "C" fn h2_cl_relink(
         fn CL_AliasFlash(index: i32);
         fn AngleVectors(angles: *const Vec3, forward: *mut Vec3, right: *mut Vec3, up: *mut Vec3);
         fn R_GetEntityModelFlags(ent: *mut u8) -> i32;
-    }
-    if actor.index != 0 {
-        let mut ent = frame.layout.slot(entities, actor.index as usize);
-        trail_light(frame, actor, ent.origin());
-        publish(frame, actor.index, ent);
+        fn Host_TryRocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32) -> i32;
     }
     loop {
         let action = next_actor(frame, actor, entities, *count);
-        if action == 0 { return -1; }
+        if action == 0 { return true; }
         let mut ent = frame.layout.slot(entities, actor.index as usize);
         if action == 1 {
             R_RemoveEfrags(ent.base);
@@ -939,7 +967,14 @@ pub unsafe extern "C" fn h2_cl_relink(
         }
         let flags = R_GetEntityModelFlags(ent.base);
         let trail = submit(frame, actor, ent.base, pimp, &*glow, flags);
-        if trail >= 0 { return trail; }
+        if trail >= 0 {
+            // The renderer may abort, move the endpoint or remove the model.
+            // Do not publish a partial actor or retain borrows over the call.
+            let end = ent.base.add(frame.layout.origin).cast();
+            if Host_TryRocketTrail(&raw mut actor.old, end, trail) != 0 { return false; }
+            trail_light(frame, actor, ent.origin());
+            publish(frame, actor.index, ent);
+        }
     }
 }
 
@@ -966,14 +1001,4 @@ pub extern "C" fn h2_cl_visible(renderer: i32, kind: i32, alpha: i32, draw: &mut
         if renderer == 2 && alpha != 0 && alpha < 255 { *draw |= 128; }
     }
     1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_self_light(
-    pool: &Pool, key: i32, msgtime: f64, active: i32, extra: i32, model: i32, org: &Vec3, gs: &Glow,
-) {
-    // A slot ever seen in the PVS must go dark when it leaves it.
-    if active != 0 && msgtime == 0.0 && (extra | model) & NO_LIGHT == 0 {
-        pool.borrow().cast(key, *org, gs);
-    }
 }

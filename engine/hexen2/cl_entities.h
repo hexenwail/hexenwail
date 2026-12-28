@@ -30,8 +30,6 @@ _Static_assert(sizeof(entity_t) == (sizeof(void *) == 8 ? 360 : _Alignof(double)
                "cl_storage software entity stride");
 #endif
 
-typedef struct cl_entity_layout cl_entity_layout_t;
-
 _Static_assert(sizeof(qboolean) == 4 && sizeof(efrag_t) == 4 * sizeof(void *) &&
 	       offsetof(efrag_t, entnext) == 3 * sizeof(void *) && sizeof(dlight_t) == 52 &&
 	       sizeof(lightstyle_t) == 72 && sizeof(model_light_t) == 24 &&
@@ -47,39 +45,16 @@ _Static_assert(sizeof(qboolean) == 4 && sizeof(efrag_t) == 4 * sizeof(void *) &&
 #define CL_RENDERER 2
 #endif
 
-
-typedef struct {
-	void *state;
-	dlight_t *lights;
-	const lightstyle_t *styles;
-	const float *eye;
-	double time;
-} cl_light_pool_t;
-
-typedef struct {
-	cl_light_pool_t pool;
-	double latest;
-	float fraction, flash_intensity;
-	int view, step, chase, profiles, dynamic, extra, torch, missile, colored, renderer;
-	const cl_entity_layout_t *layout;
-	size_t model_type, model_flags, model_profile;
-	entity_t **visible;
-	int *count, capacity;
-} cl_relink_frame_t;
-
-typedef struct {
-	int index, effects, quake, darkfield, alias_flash, muzzle, trail_light;
-	vec3_t oldorg, forward;
-} cl_actor_t;
-
-extern cl_relink_frame_t h2_cl_begin (void);
 const struct {
-	size_t type, flags, profile;
+	size_t type, flags, profile, extra;
 	int renderer;
 } CL_RenderLayout = {
-	offsetof(qmodel_t, type), offsetof(qmodel_t, flags), offsetof(qmodel_t, light_profile), CL_RENDERER
+	offsetof(qmodel_t, type), offsetof(qmodel_t, flags), offsetof(qmodel_t, light_profile),
+	offsetof(qmodel_t, ex_flags), CL_RENDERER
 };
-extern int h2_cl_relink (const cl_relink_frame_t *, cl_actor_t *, entity_t *, const int *, const int *);
+_Static_assert(offsetof(pimp_override_t, origin) == 24 &&
+               offsetof(pimp_override_t, glow_settings) == (sizeof(void *) == 8 ? 48 : 40),
+               "self-light override layout");
 
 void CL_AliasFlash (int index)
 {
@@ -93,28 +68,6 @@ void CL_AliasFlash (int index)
 int CL_QuakeLights (int index, int clients)
 {
 	return QuakeEffects_ClientLights (FS_QuakeMode (), index, clients);
-}
-extern void h2_cl_self_light (const cl_light_pool_t *, int, double, int, int, int, const float *, const float *);
-
-void CL_RelinkEntities (void)
-{
-	const int *list;
-	int n, k, trail;
-	cl_actor_t actor = {0};
-	cl_relink_frame_t frame = h2_cl_begin ();
-	/* Trails can abort this frame. Resume only after the renderer returns. */
-	while ((trail = h2_cl_relink (&frame, &actor, cl_entities, &cl.num_entities, &cl.maxclients)) >= 0)
-		R_RocketTrail (actor.oldorg, cl_entities[actor.index].origin, trail);
-	n = R_GetPimpSelfOnly (&list);
-	for (k = 0; k < n; k++)
-	{
-		int key = list[k];
-		pimp_override_t *pimp = R_GetPimpOverride (key);
-		if (pimp)
-			h2_cl_self_light (&frame.pool, key, cl_entities[key].msgtime, pimp->self_light,
-					  pimp->ex_flags, pimp->model ? pimp->model->ex_flags : 0,
-					  pimp->origin, pimp->glow_settings);
-	}
 }
 #undef CL_RENDERER
 

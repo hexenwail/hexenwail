@@ -13,7 +13,7 @@ struct cl_entity_layout {
 	size_t effects, alpha, drawflags;
 };
 #define CL_OFFSET(field) offsetof(entity_t, field)
-const cl_entity_layout_t cl_entity_layout = {
+const struct cl_entity_layout cl_entity_layout = {
 	sizeof(entity_t), CL_OFFSET(model), CL_OFFSET(forcelink), CL_OFFSET(baseline.flags),
 	CL_OFFSET(msgtime), CL_OFFSET(msg_origins), CL_OFFSET(origin), CL_OFFSET(msg_angles),
 	CL_OFFSET(angles), CL_OFFSET(previousorigin), CL_OFFSET(currentorigin),
@@ -39,9 +39,26 @@ const struct {
 	double *time, *times;
 	vec3_t *speeds, *velocity, *views, *angles;
 	const qboolean *demo, *timedemo;
-	const int *view, *count;
+	const int *view, *count, *clients;
 } CL_ReplayFrame = {
 	&cl.time, cl.mtime, cl.mvelocity, &cl.velocity, cl.mviewangles, &cl.viewangles,
-	&cls.demoplayback, &cls.timedemo, &cl.viewentity, &cl.num_entities
+	&cls.demoplayback, &cls.timedemo, &cl.viewentity, &cl.num_entities, &cl.maxclients
 };
+#include <setjmp.h>
+static jmp_buf trail_abort;
+#define TRAIL_ABORT trail_abort
+void CL_RelinkEntities(void);
 #include "schedule.h"
+
+int Host_TryRocketTrail(vec3_t start, vec3_t end, int type)
+{
+	if (setjmp(trail_abort)) return 1;
+	R_RocketTrail(start, end, type);
+	return 0;
+}
+
+extern int CL_TryRelinkEntities(void);
+void CL_RelinkEntities(void)
+{
+	if (CL_TryRelinkEntities()) longjmp(abort_frame, 1);
+}
