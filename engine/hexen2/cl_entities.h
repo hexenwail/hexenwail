@@ -37,7 +37,7 @@ typedef struct {
 	size_t effects, alpha, drawflags;
 } cl_entity_layout_t;
 #define CL_OFFSET(field) offsetof(entity_t, field)
-static const cl_entity_layout_t cl_entity_layout = {
+const cl_entity_layout_t cl_entity_layout = {
 	sizeof(entity_t), CL_OFFSET(model), CL_OFFSET(forcelink), CL_OFFSET(baseline.flags),
 	CL_OFFSET(msgtime), CL_OFFSET(msg_origins), CL_OFFSET(origin), CL_OFFSET(msg_angles),
 	CL_OFFSET(angles), CL_OFFSET(previousorigin), CL_OFFSET(currentorigin),
@@ -62,16 +62,9 @@ _Static_assert(sizeof(qboolean) == 4 && sizeof(efrag_t) == 4 * sizeof(void *) &&
 #define CL_RENDERER 2
 #endif
 
-typedef struct {
-	unsigned short hints[4 * MAX_DLIGHTS];
-	unsigned int seed;
-	int relinks, presented, count;
-	dlight_t discard;
-} cl_relink_state_t;
-static cl_relink_state_t cl_relink_state = { .presented = -1 };
 
 typedef struct {
-	cl_relink_state_t *state;
+	void *state;
 	dlight_t *lights;
 	const lightstyle_t *styles;
 	const float *eye;
@@ -94,9 +87,8 @@ typedef struct {
 	vec3_t oldorg, forward;
 } cl_actor_t;
 
-extern void h2_cl_present (cl_relink_state_t *, int *);
 extern float h2_cl_lerp (double *, double *, int, int);
-extern void h2_cl_begin (cl_relink_state_t *, int *, float, vec3_t *, float *, vec3_t *, float *, int, int);
+extern void h2_cl_begin (float, vec3_t *, float *, vec3_t *, float *, int, int);
 extern int h2_cl_relink (const cl_relink_frame_t *, cl_actor_t *, entity_t *, const int *, const int *);
 
 void CL_AliasFlash (int index)
@@ -113,30 +105,7 @@ int CL_QuakeLights (int index, int clients)
 	return QuakeEffects_ClientLights (FS_QuakeMode (), index, clients);
 }
 extern void h2_cl_self_light (const cl_light_pool_t *, int, double, int, int, int, const float *, const float *);
-extern dlight_t *h2_cl_alloc (const cl_light_pool_t *, int, const cl_entity_layout_t *, entity_t *, int);
-extern void h2_cl_decay (dlight_t *, double, float);
-
-static cl_light_pool_t CL_LightPool (void)
-{
-	cl_light_pool_t pool = { &cl_relink_state, cl_dlights, cl_lightstyle, r_origin, cl.time };
-	return pool;
-}
-
-void CL_VisEdictsForRender (void)
-{
-	h2_cl_present (&cl_relink_state, &cl_numvisedicts);
-}
-
-dlight_t *CL_AllocDlight (int key)
-{
-	cl_light_pool_t pool = CL_LightPool ();
-	return h2_cl_alloc (&pool, key, &cl_entity_layout, cl_entities, cl.num_entities);
-}
-
-void CL_DecayLights (void)
-{
-	h2_cl_decay (cl_dlights, cl.time, host_frametime);
-}
+extern cl_light_pool_t CL_LightPool (void);
 
 void CL_RelinkEntities (void)
 {
@@ -151,7 +120,7 @@ void CL_RelinkEntities (void)
 #endif
 	frac = h2_cl_lerp (&cl.time, cl.mtime, cl_nolerp.integer, cls.timedemo);
 	CL_Muzzle_BeginFrame ();
-	h2_cl_begin (&cl_relink_state, &cl_numvisedicts, frac, cl.mvelocity, cl.velocity,
+	h2_cl_begin (frac, cl.mvelocity, cl.velocity,
 		     cl.mviewangles, cl.viewangles, cls.demoplayback, intro_playing);
 	cl_relink_frame_t frame = {
 		CL_LightPool (), cl.mtime[0], frac, gl_flashintensity.value, cl.viewentity,

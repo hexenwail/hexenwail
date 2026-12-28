@@ -93,7 +93,7 @@ fn relink_frames() {
             let intro = next() as i32;
             let fraction = if hw { 0.375 } else { h2_cl_lerp(&mut time, &mut msg, disabled, timedemo) };
             assert_eq!([time, msg[1]], [next(), next()]);
-            h2_cl_begin(&mut state, &mut count, fraction, &speeds, &mut velocity, &views, &mut angles, 1, intro);
+            begin(&mut state, &mut count, fraction, &speeds, &mut velocity, &views, &mut angles, 1, intro);
             assert_eq!(count, 0);
             assert_eq!(velocity, [next() as f32, 0., 0.]);
             assert_eq!(angles, [0., next() as f32, next() as f32]);
@@ -132,14 +132,14 @@ fn relink_frames() {
             }
             assert!(nums.next().is_none());
             count = visible;
-            h2_cl_present(&mut state, &mut count);
+            present(&mut state, &mut count);
             for _ in 0..6 {
                 count += 9;
-                h2_cl_present(&mut state, &mut count);
+                present(&mut state, &mut count);
                 assert_eq!(count, visible);
             }
             count = 1;
-            h2_cl_present(&mut state, &mut count);
+            present(&mut state, &mut count);
             assert_eq!(count, visible.min(1));
         }
         assert_eq!(frames, 75);
@@ -166,7 +166,7 @@ fn light_pool() {
             light.origin[1] = fields.next().unwrap().parse().unwrap();
             light.origin[2] = fields.next().unwrap().parse().unwrap();
         }
-        h2_cl_decay(&mut lights, 2., 0.3);
+        decay(&mut lights, 2., 0.3);
         for (i, light) in lights.iter().enumerate() { assert_eq!(light.radius, radii[i % 2]); }
         let styles: [Style; 256] = unsafe { zeroed() };
         let mut bodies: [Body; 36] = unsafe { zeroed() };
@@ -181,7 +181,7 @@ fn light_pool() {
             if calls == 2 { for light in &mut lights { light.origin[0] = 30.; } }
             if calls == 6 { lights[2].die = 0.; }
             let pool = Pool { state: &mut state, lights: &mut lights, styles: &styles, eye: &[0.; 3], time: 2. };
-            let chosen = unsafe { h2_cl_alloc(&pool, key, &Body::LAYOUT, bodies.as_mut_ptr().cast(), 36) };
+            let chosen = unsafe { alloc_light(&pool, key, &Body::LAYOUT, bodies.as_mut_ptr().cast(), 36) };
             let result = if slot < 0 { &mut state.discard } else { &mut lights[slot as usize] };
             assert!(ptr::eq(chosen, result));
             assert_eq!(result.key, key);
