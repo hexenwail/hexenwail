@@ -75,6 +75,18 @@ int Host_TryLoadModel (const char *name, qmodel_t **model)
 {
 	HOST_CALLBACK (*model = Mod_ForName (name, false));
 }
+int Host_TryText (void (*callback)(const char *), const char *text)
+{
+	HOST_CALLBACK (callback (text));
+}
+int Host_TryIndex (void (*callback)(int), int index)
+{
+	HOST_CALLBACK (callback (index));
+}
+int Host_TryFindModel (const char *name, qmodel_t **out)
+{
+	HOST_CALLBACK (*out = Mod_FindName (name));
+}
 #include "host_save.h"
 int Host_TryUpdateEffects (sizebuf_t *msg)
 {
@@ -158,6 +170,27 @@ int Host_TryPacketPrint (const char *text)
 {
 	HOST_CALLBACK (Con_Printf ("%s", text));
 }
+int Host_PacketError (int kind, const char *message)
+{
+	/* Disposition in cl_parse_h2.rs. Only fatal protocol errors exit here. */
+	if (kind == 2) Sys_Error ("%s", message);
+	Host_RecordFailure (kind == 3 ? HOST_END_GAME : HOST_ERROR, message);
+	return 1;
+}
+int Host_TryParseAction (void *packet)
+{
+	extern void CL_ParseAction (void *);
+	HOST_CALLBACK (CL_ParseAction (packet));
+}
+int Host_TryPacketAlloc (int bytes, const char *name, void **out)
+{
+	HOST_CALLBACK (*out = Hunk_AllocName (bytes, name));
+}
+int Host_TryLoadingStatus (const char *text)
+{
+	HOST_CALLBACK (SCR_SetLoadingStatus ("%s", text));
+}
+#include "cl_effect_boundary.inc"
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on
@@ -178,6 +211,7 @@ HOST_VOID (Host_Reconnect_f, Host_TryReconnect, (void), ())
 HOST_VOID (CL_NextDemo, CL_TryNextDemo, (void), ())
 HOST_VOID (CL_Disconnect, CL_TryDisconnect, (void), ())
 HOST_VOID (CL_ClearState, CL_TryClearState, (void), ())
+HOST_VOID (CL_ParseServerMessage, CL_TryParseServerMessage, (void), ())
 HOST_VOID (CL_SignonReply, CL_TrySignonReply, (void), ())
 HOST_VOID (CL_SetupIntermission, CL_TrySetupIntermission, (int num), (num))
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())
