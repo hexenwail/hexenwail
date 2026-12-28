@@ -280,6 +280,122 @@ mod live {
         index
     }
 
+    // HX_FRAME_TIME is a C double literal, unlike the per-message smoke
+    // interval. Round back to float on each subtraction, not once per tick.
+    const FRAME: f64 = 0.05;
+
+    unsafe fn advance_sprite(e: &mut Effect, dt: f32, glows: bool) -> bool {
+        use crate::sv_model_h2::numframes;
+        let kind = e.kind;
+        if matches!(kind, 10 | 12..=14) {
+            let f = &mut e.data.flash;
+            let ent = &mut EffectEntities[f.entity as usize];
+            f.time += dt;
+            if !ent.model.is_null() {
+                let last = numframes(ent.model) - 1;
+                while f.time as f64 >= FRAME {
+                    if ent.frame >= last {
+                        f.reverse = 1;
+                    }
+                    ent.frame += if f.reverse == 0 { 1 } else { -1 };
+                    f.time = (f.time as f64 - FRAME) as f32;
+                }
+            }
+            if f.reverse != 0 && ent.frame <= 0 {
+                return false;
+            }
+            CL_LinkEffectEntity(ent);
+            return true;
+        }
+        let s = &mut e.data.smoke;
+        let ent = &mut EffectEntities[s.entity as usize];
+        if kind == 58 {
+            // Lightning shock shrinks per update, not per animation tick.
+            if matches!(ent.skin, 0 | 1) {
+                ent.skin ^= 1;
+            }
+            ent.scale -= 10;
+            if ent.scale <= 10 {
+                return false;
+            }
+        } else {
+            s.time += dt;
+            let ripple = kind == 75;
+            let limit = if ripple {
+                10
+            } else if ent.model.is_null() {
+                0
+            } else {
+                numframes(ent.model)
+            };
+            if matches!(
+                kind,
+                4 | 20..=23 | 26 | 27 | 35 | 37 | 42 | 46 | 59 | 60 | 62 | 75
+            ) {
+                let step = if s.framelength == 0.0 {
+                    FRAME as f32
+                } else {
+                    s.framelength
+                };
+                if step < 0.0 || (s.time >= step && s.time - step == s.time) {
+                    return false;
+                }
+                if !ripple {
+                    let scale = dt / step;
+                    for (x, v) in ent.origin.iter_mut().zip(s.velocity) {
+                        *x += scale * v;
+                    }
+                }
+                while s.time >= step {
+                    ent.frame = ent.frame.wrapping_add(1);
+                    if ripple {
+                        ent.angles[1] += 1.0;
+                    }
+                    s.time -= step;
+                }
+            } else {
+                let step = if kind == 8 { FRAME * 2.0 } else { FRAME };
+                while s.time as f64 >= step {
+                    ent.frame += 1;
+                    s.time = (s.time as f64 - step) as f32;
+                }
+            }
+            if ent.model.is_null() && !ripple || ent.frame >= limit {
+                return false;
+            }
+            if kind == 46 && !glows {
+                return true;
+            }
+        }
+        CL_LinkEffectEntity(ent);
+        true
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_RunEffects(dt: f32, glows: i32) {
+        extern "C" {
+            fn CL_UpdateWorldEffect(idx: i32, dt: f32);
+        }
+        // Snapshot one word at a time. Updates can release slots, and both
+        // RNG consumption and visible-list insertion follow ascending slots.
+        for word in 0..8 {
+            let mut pending = cl.active_effects[word];
+            while pending != 0 {
+                let index = word * 32 + pending.trailing_zeros() as usize;
+                pending &= pending - 1;
+                let effect = &mut cl.effects[index];
+                match effect.kind {
+                    4..=17 | 19..=37 | 42 | 45..=54 | 56..=62 | 75 => {
+                        if !advance_sprite(effect, dt, glows != 0) {
+                            free(index);
+                        }
+                    }
+                    _ => CL_UpdateWorldEffect(index as i32, dt),
+                }
+            }
+        }
+    }
+
     unsafe fn missiles(effect: &Effect) -> &[i32] {
         match effect.kind {
             40 | 41 | 67 | 68 | 72 | 73 => core::slice::from_ref(&effect.data.missile.entity),

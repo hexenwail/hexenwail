@@ -1199,51 +1199,24 @@ void CL_MultiHWEffect (const vec3_t origin, const vec3_t velocity,
 	R_ParticleExplosion ((vec3_t) {origin[0], origin[1], origin[2]});
 }
 
-/* Index of the lowest set bit in a nonempty word. */
-static int CL_FirstEffectBit (unsigned int bits)
-{
-#if defined(__GNUC__) || defined(__clang__)
-	return __builtin_ctz (bits);
-#else
-	int bit = 0;
-	while (!(bits & 1u))
-	{
-		bits >>= 1;
-		++bit;
-	}
-	return bit;
-#endif
-}
+extern void CL_RunEffects (float dt, int glows);
 
 void CL_UpdateEffects (void)
 {
-	int		i;
-	int		base, idx, cur_frame;
-	unsigned int	pending;
-	vec3_t		mymin, mymax;
-	float		frametime;
-//	edict_t		test;
-//	trace_t		trace;
+	float frametime = host_frametime;
+	if (cls.state != ca_disconnected && frametime > 0)
+		CL_RunEffects (frametime, gl_missile_glows.integer);
+}
+
+void CL_UpdateWorldEffect (int idx, float frametime)
+{
+	int i, cur_frame;
+	vec3_t mymin, mymax;
 	vec3_t		org, org2, alldir;
 	int		x_dir, y_dir, z_dir;
 	entity_t	*ent;
 	mleaf_t		*leaf;
 	float		snow_dx, snow_dy, snow_distsq, smoketime;
-
-	if (cls.state == ca_disconnected)
-		return;
-
-	frametime = host_frametime;
-	if (frametime <= 0)
-		return;
-//	Con_Printf("Here at %f\n",cl.time);
-
-	/* Preserve slot order for RNG and visible entities. An effect may
-	 * free itself during the update, so walk a local copy of each word. */
-	for (base = 0; base < MAX_EFFECTS; base += 32)
-	for (pending = cl.active_effects[base >> 5]; pending; pending &= pending - 1)
-	{
-		idx = base + CL_FirstEffectBit (pending);
 
 		switch (cl.Effects[idx].type)
 		{
@@ -1352,169 +1325,6 @@ void CL_UpdateEffects (void)
 		case CE_QUAKE:
 			R_RunQuakeEffect (cl.Effects[idx].ef.Quake.origin,
 						cl.Effects[idx].ef.Quake.radius);
-			break;
-
-		case CE_WHITE_SMOKE:
-		case CE_GREEN_SMOKE:
-		case CE_GREY_SMOKE:
-		case CE_RED_SMOKE:
-		case CE_SLOW_WHITE_SMOKE:
-		case CE_TELESMK1:
-		case CE_TELESMK2:
-		case CE_GHOST:
-		case CE_REDCLOUD:
-		case CE_FLAMESTREAM:
-		case CE_ACID_MUZZFL:
-		case CE_FLAMEWALL:
-		case CE_FLAMEWALL2:
-		case CE_ONFIRE:
-			cl.Effects[idx].ef.Smoke.time_amount += frametime;
-			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
-
-			smoketime = cl.Effects[idx].ef.Smoke.framelength;
-			if (!smoketime)
-				smoketime = HX_FRAME_TIME;
-
-			ent->origin[0] += (frametime/smoketime) * cl.Effects[idx].ef.Smoke.velocity[0];
-			ent->origin[1] += (frametime/smoketime) * cl.Effects[idx].ef.Smoke.velocity[1];
-			ent->origin[2] += (frametime/smoketime) * cl.Effects[idx].ef.Smoke.velocity[2];
-
-			while (cl.Effects[idx].ef.Smoke.time_amount >= smoketime)
-			{
-				ent->frame++;
-				cl.Effects[idx].ef.Smoke.time_amount -= smoketime;
-			}
-
-			if (!ent->model || ent->frame >= ent->model->numframes)
-			{
-				CL_FreeEffect(idx);
-			}
-			else
-			{
-				/* suppress muzzle flash sprite when glows are off */
-				if (cl.Effects[idx].type == CE_ACID_MUZZFL && !gl_missile_glows.integer)
-					break;
-				CL_LinkEffectEntity (ent);
-			}
-
-			break;
-
-		/* Just go through animation and then remove */
-		case CE_SM_WHITE_FLASH:
-		case CE_YELLOWRED_FLASH:
-		case CE_BLUESPARK:
-		case CE_YELLOWSPARK:
-		case CE_SM_CIRCLE_EXP:
-		case CE_BG_CIRCLE_EXP:
-		case CE_SM_EXPLOSION:
-		case CE_LG_EXPLOSION:
-		case CE_FLOOR_EXPLOSION:
-		case CE_FLOOR_EXPLOSION3:
-		case CE_BLUE_EXPLOSION:
-		case CE_REDSPARK:
-		case CE_GREENSPARK:
-		case CE_ICEHIT:
-		case CE_MEDUSA_HIT:
-		case CE_MEZZO_REFLECT:
-		case CE_FLOOR_EXPLOSION2:
-		case CE_XBOW_EXPLOSION:
-		case CE_NEW_EXPLOSION:
-		case CE_MAGIC_MISSILE_EXPLOSION:
-		case CE_BONE_EXPLOSION:
-		case CE_BLDRN_EXPL:
-		case CE_BRN_BOUNCE:
-		case CE_ACID_HIT:
-		case CE_ACID_SPLAT:
-		case CE_ACID_EXPL:
-		case CE_LBALL_EXPL:
-		case CE_FBOOM:
-		case CE_BOMB:
-		case CE_FIREWALL_SMALL:
-		case CE_FIREWALL_MEDIUM:
-		case CE_FIREWALL_LARGE:
-			cl.Effects[idx].ef.Smoke.time_amount += frametime;
-			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
-
-			if (cl.Effects[idx].type != CE_BG_CIRCLE_EXP)
-			{
-				while (cl.Effects[idx].ef.Smoke.time_amount >= HX_FRAME_TIME)
-				{
-					ent->frame++;
-					cl.Effects[idx].ef.Smoke.time_amount -= HX_FRAME_TIME;
-				}
-			}
-			else
-			{
-				while (cl.Effects[idx].ef.Smoke.time_amount >= HX_FRAME_TIME * 2)
-				{
-					ent->frame++;
-					cl.Effects[idx].ef.Smoke.time_amount -= HX_FRAME_TIME * 2;
-				}
-			}
-			if (!ent->model || ent->frame >= ent->model->numframes)
-			{
-				CL_FreeEffect(idx);
-			}
-			else
-			{
-				CL_LinkEffectEntity (ent);
-			}
-			break;
-
-		case CE_LSHOCK:
-			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
-			if (ent->skinnum == 0)
-				ent->skinnum = 1;
-			else if (ent->skinnum == 1)
-				ent->skinnum = 0;
-			ent->scale -= 10;
-			if (ent->scale <= 10)
-			{
-				CL_FreeEffect(idx);
-			}
-			else
-			{
-				CL_LinkEffectEntity (ent);
-			}
-			break;
-
-		/* Go forward then backward through animation then remove */
-		case CE_WHITE_FLASH:
-		case CE_BLUE_FLASH:
-		case CE_SM_BLUE_FLASH:
-		case CE_RED_FLASH:
-			cl.Effects[idx].ef.Flash.time_amount += frametime;
-			ent = &EffectEntities[cl.Effects[idx].ef.Flash.entity_index];
-
-			while (ent->model && cl.Effects[idx].ef.Flash.time_amount >= HX_FRAME_TIME)
-			{
-				if (!cl.Effects[idx].ef.Flash.reverse)
-				{
-					if (ent->frame >= ent->model->numframes-1)
-					{
-					/* Ran through forward animation */
-						cl.Effects[idx].ef.Flash.reverse = 1;
-						ent->frame--;
-					}
-					else
-						ent->frame++;
-				}
-				else
-				{
-					ent->frame--;
-				}
-
-				cl.Effects[idx].ef.Flash.time_amount -= HX_FRAME_TIME;
-			}
-
-			if ((ent->frame <= 0) && (cl.Effects[idx].ef.Flash.reverse))
-			{
-				CL_FreeEffect(idx);
-			}
-			else
-			{
-				CL_LinkEffectEntity (ent);
-			}
 			break;
 
 		case CE_RIDER_DEATH: {
@@ -1649,23 +1459,6 @@ void CL_UpdateEffects (void)
 			ent->origin[2] += frametime * cl.Effects[idx].ef.Missile.velocity[2];
 
 			CL_LinkEffectEntity (ent);
-			break;
-
-		case CE_HW_RIPPLE:
-			cl.Effects[idx].ef.Smoke.time_amount += frametime;
-			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
-			while (cl.Effects[idx].ef.Smoke.time_amount >=
-					cl.Effects[idx].ef.Smoke.framelength)
-			{
-				ent->frame++;
-				ent->angles[1] += 1;
-				cl.Effects[idx].ef.Smoke.time_amount -=
-					cl.Effects[idx].ef.Smoke.framelength;
-			}
-			if (ent->frame >= 10)
-				CL_FreeEffect (idx);
-			else
-				CL_LinkEffectEntity (ent);
 			break;
 
 		case CE_HW_DRILLA:
@@ -1981,5 +1774,4 @@ void CL_UpdateEffects (void)
 			}
 			break;
 		}
-	}
 }
