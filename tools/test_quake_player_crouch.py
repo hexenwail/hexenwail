@@ -16,7 +16,7 @@ game data:
   - the 28-unit box is one SV_HullForEntity clips with hull 3, and hull 3 is
     sv_model.c's 32x32x28 crouch box;
   - the button reaches the edict: sv_input_h2.rs sets FL2_CROUCHED from the
-    move's bit 4, which cl_input.c sends for +crouch, and server.h's
+    move's bit 4, which cl_buttons.rs sends for +crouch, and server.h's
     FL2_CROUCHED is qplayer_route.h's;
   - pr_qplayer.h runs the crouch on the PlayerPreThink route only, keeps
     the feet (mins) where they are, stands him up only where SV_Move finds
@@ -44,7 +44,7 @@ FILES = [
     "engine/rust/src/sv_input_h2.rs",
     "engine/rust/src/sv_buttons.rs",
     "engine/hexen2/server.h",
-    "engine/hexen2/cl_input.c",
+    "engine/rust/src/cl_buttons.rs",
     "engine/tests/qplayer_route_test.c",
 ]
 
@@ -92,9 +92,9 @@ def static_checks(tree):
             or "self.0 & 4 != 0 || force_crouch" not in buttons
             or "if crouch { old | mask } else { old & !mask }" not in buttons):
         errs.append("the H2 input path no longer sets FL2_CROUCHED from the move's bit 4")
-    cin = rd("engine/hexen2/cl_input.c")
-    if not re.search(r"if \(in_crouch\.state & 1\)\s*bits \|= 4;", cin):
-        errs.append("cl_input.c no longer sends +crouch as bit 4")
+    cin = rd("engine/rust/src/cl_buttons.rs")
+    if "if CROUCH.state & DOWN != 0 { bits |= 4; }" not in cin:
+        errs.append("cl_buttons.rs no longer sends +crouch as bit 4")
 
     qp = rd("engine/h2shared/pr_qplayer.h")
     entry = body(qp, "func_t PR_QuakePlayerEntry (func_t fnum)", "entry") or ""
