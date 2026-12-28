@@ -221,7 +221,7 @@ static int LoadGamestate (const char *level, const char *startspot, int mode)
 	}
 }
 
-enum save_kind { SLOT_SAVE, SLOT_NAMED, SLOT_LOAD, SLOT_DELETE, SLOT_ERASE, SLOT_COMMIT };
+enum save_kind { SLOT_SAVE, SLOT_NAMED, SLOT_LOAD, SLOT_DELETE, SLOT_COMMIT };
 enum save_action {
 	S_BEGIN, S_COMMAND, S_USAGE, S_INACTIVE, S_INTERMISSION, S_GET_NAME, S_INVALID, S_HEALTH, S_DEAD,
 	S_SAVING, S_WAIT, S_SAVE_LEVEL, S_DIRECTORY, S_LONG_PATH, S_MKDIR, S_MKDIR_FAILED, S_CLEAN_SLOT,
@@ -229,7 +229,7 @@ enum save_action {
 	S_OPEN_WRITE, S_CANNOT_WRITE, S_WRITE, S_SAVE_FAILED, S_DISCONNECT, S_CLEAR_HUB, S_GAME_KEYS,
 	S_LOADING, S_OPEN_READ, S_BAD_VERSION, S_TRUNCATED, S_SET_SKILL, S_RESET, S_SET_CLIENTS, S_SET_MODE,
 	S_MASKS, S_ARTIFACT, S_CLOSE, S_CLEAR_AGAIN, S_COPY_IN, S_COPY_FAILED, S_LOAD_LEVEL, S_CONSOLE,
-	S_SPAWN_PARMS, S_RESTORE_CLASS, S_PAUSE, S_CONNECT, S_REMOVE_SLOT, S_REMOVE_INFO, S_REMOVE_DIR,
+	S_SPAWN_PARMS, S_RESTORE_CLASS, S_PAUSE, S_CONNECT, S_REMOVE_SLOT,
 	S_OVERFLOW, S_MISSING, S_DONE, S_FAILED
 };
 typedef struct {
@@ -239,27 +239,7 @@ typedef struct {
 	char map[MAX_QPATH];
 	const char *name, *cvar;
 } slot_t;
-int Host_SaveStep (slot_t *s, FILE *file, const char *userdir);
-
-void Host_DeleteSave (const char *dir)
-{
-	slot_t s = { .kind = SLOT_ERASE, .name = dir };
-	const char *userdir = FS_GetUserdir();
-	char path[MAX_OSPATH];
-	for (;;)
-	{
-		switch (Host_SaveStep (&s, NULL, userdir))
-		{
-		case S_REMOVE_SLOT: Host_RemoveGIPFiles (dir); break;
-		case S_REMOVE_INFO:
-			q_snprintf (path, sizeof(path), "%s/info.dat", dir);
-			Sys_unlink (path);
-			break;
-		case S_REMOVE_DIR: Sys_rmdir (dir); return;
-		default: return;
-		}
-	}
-}
+int Host_SaveStep (slot_t *s, FILE *file);
 
 #ifndef SERVERONLY
 /* Worker-safe. No console or mutable game state, even on failure. */
@@ -270,7 +250,7 @@ int Host_CommitSave (const savedata_t *sd)
 	FILE *file = NULL;
 	for (;;)
 	{
-		switch (Host_SaveStep (&s, file, NULL))
+		switch (Host_SaveStep (&s, file))
 		{
 		case S_CLEAN_SLOT: Host_RemoveGIPFiles (sd->savedest); break;
 		case S_COPY_OUT: s.answer = Host_CopyFiles (sd->userdir, "*.gip", sd->savedest); break;
@@ -329,7 +309,7 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 
 	for (;;)
 	{
-		switch (Host_SaveStep (&s, file, NULL))
+		switch (Host_SaveStep (&s, file))
 		{
 		case S_COMMAND:
 			s.answer = Cmd_Argc();

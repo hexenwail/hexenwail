@@ -29,6 +29,7 @@ mod platform {
         pub fn Sys_FindNextFile(ctx: *mut Find) -> *const c_char;
         pub fn Sys_FindClose(ctx: *mut Find);
         pub fn Sys_unlink(path: *const c_char) -> i32;
+        pub fn Sys_rmdir(path: *const c_char) -> i32;
     }
 }
 
@@ -54,14 +55,43 @@ unsafe fn visit(
     result
 }
 
+#[cfg(feature = "quakefs")]
+use crate::quakefs::FS_GetUserdir;
+#[cfg(not(feature = "quakefs"))]
+extern "C" {
+    fn FS_GetUserdir() -> *const c_char;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Host_DeleteSave(dir: *const c_char) {
+    let path = CStr::from_ptr(dir).to_bytes();
+    let root = CStr::from_ptr(FS_GetUserdir()).to_bytes();
+    // Both the menu and the console pass a path below the current game.
+    // A byte prefix alone also accepts the root itself and sibling names.
+    let Some(slot) = path
+        .strip_prefix(root)
+        .and_then(|tail| tail.strip_prefix(b"/"))
+    else {
+        return;
+    };
+    if root.is_empty()
+        || slot
+            .split(|&b| b == b'/' || b == b'\\')
+            .any(|part| part.is_empty() || part == b"." || part == b"..")
+    {
+        return;
+    }
+    let mut info = [0; PATH_MAX];
+    if !join(&mut info, &[path, b"/info.dat"]) {
+        return;
+    }
+    Host_RemoveGIPFiles(dir);
+    platform::Sys_unlink(info.as_ptr());
+    platform::Sys_rmdir(dir);
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Host_RemoveGIPFiles(path: *const c_char) {
-    #[cfg(feature = "quakefs")]
-    use crate::quakefs::FS_GetUserdir;
-    #[cfg(not(feature = "quakefs"))]
-    extern "C" {
-        fn FS_GetUserdir() -> *const c_char;
-    }
     let dir = if path.is_null() {
         FS_GetUserdir()
     } else {
