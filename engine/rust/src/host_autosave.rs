@@ -22,8 +22,6 @@ extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
 
-crate::vm_export!(Host_CheckAutosave, Host_TryCheckAutosave, check());
-
 // Ironwail scores a safe moment rather than saving on a timer. Record damage,
 // attacks and pickups even on frames that won't qualify for a save.
 unsafe fn score() -> Option<f32> {
@@ -106,7 +104,7 @@ unsafe fn score() -> Option<f32> {
     Some(score)
 }
 
-unsafe fn check() -> VmResult<()> {
+pub(crate) unsafe fn check() -> VmResult<()> {
     let Some(score) = score() else {
         return Ok(());
     };

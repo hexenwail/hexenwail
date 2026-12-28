@@ -9,6 +9,8 @@
 #include <time.h>
 #include <inttypes.h>
 
+void SV_RunClients(void);
+
 #ifdef ORIGINAL_STORAGE
 #include "../../sv_user_h2/tests/storage.h"
 #else

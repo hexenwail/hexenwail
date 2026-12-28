@@ -102,6 +102,12 @@ int Host_TryFrameName (qmodel_t *model, int frame, const char **name)
 	HOST_CALLBACK (hdr = (aliashdr_t *)Mod_Extradata (model);
 		       *name = hdr ? hdr->frames[frame].name : NULL);
 }
+int Host_TrySendCmd (void) { HOST_CALLBACK (CL_SendCmd ()); }
+int Host_TryAccept (void) { HOST_CALLBACK (SV_CheckForNewClients ()); }
+int Host_TryGates (void) { HOST_CALLBACK (SV_QuakeTeleportGates ()); }
+int Host_TryFixtures (void) { HOST_CALLBACK (SV_QuakeFixturesFrame ()); }
+int Host_TryTrace (void) { HOST_CALLBACK (SV_EntTrace ()); }
+int Host_TrySendQuake (void) { HOST_CALLBACK (SV_SendClientMessagesQuake ()); }
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on
@@ -118,7 +124,6 @@ HOST_VOID (Host_Quit_f, Host_TryQuit, (void), ())
 HOST_VOID (Host_Savegame_f, Host_TrySavegame, (void), ())
 HOST_VOID (Host_Loadgame_f, Host_TryLoadgame, (void), ())
 HOST_VOID (Host_DeleteSave_f, Host_TryDeleteSave, (void), ())
-HOST_VOID (Host_CheckAutosave, Host_TryCheckAutosave, (void), ())
 HOST_VOID (Host_Reconnect_f, Host_TryReconnect, (void), ())
 HOST_VOID (CL_NextDemo, CL_TryNextDemo, (void), ())
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())
@@ -132,7 +137,6 @@ HOST_VOID (SV_StartSound, SV_TryStartSound,
 	(edict_t *ent, int channel, const char *sample, int volume, float attenuation),
 	(ent, channel, sample, volume, attenuation))
 HOST_VOID (SV_SpawnServer, SV_TrySpawnServer, (const char *s, const char *spot), (s, spot))
-HOST_VOID (SV_RunClients, SV_TryRunClients, (void), ())
 HOST_VOID (SV_LinkEdict, World_TryLinkEdict, (edict_t *e, qboolean touch), (e, touch))
 HOST_VOID (SV_MoveToGoal, Move_TryMoveToGoal, (void), ())
 HOST_RESULT (qboolean, SV_movestep, Move_TryStep,

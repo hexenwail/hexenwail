@@ -64,6 +64,8 @@ HARNESS = r'''
 #include <assert.h>
 #include <strings.h>
 
+void SV_RunClients(void);
+
 static byte packet[MAX_MSGLEN];
 sizebuf_t net_message = { .data = packet, .maxsize = MAX_MSGLEN };
 client_state_t cl;

@@ -183,7 +183,9 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" Host_PlanTicks "$h2"
             check_count "$file" Host_PhysInterval "$h2"
         fi
-        for sym in Host_Frame serverprofile host_framerate host_timescale Host_NextTick Host_FilterTime; do
+        check_count "$file" Host_NextTick 0
+        check_count "$file" Host_DriveTicks "$wad"
+        for sym in Host_Frame serverprofile host_framerate host_timescale Host_FilterTime; do
             check_count "$file" "$sym" "$h2"
         done
         check_count "$file" net_landrivers "$h2"
@@ -197,10 +199,9 @@ for target in hexenwail h2ded hwsv; do
                 check_count "$file" "$sym" 1
             done
         fi
-        for sym in SV_SetIdealPitch SV_ClientThink SV_RunClients; do
-            if [ "$variant" = client ] && [ "$file" = "$archive" ] && [ "$sym" = SV_RunClients ]; then
-                sym=SV_TryRunClients
-            fi
+        check_count "$file" SV_RunClients 0
+        check_count "$file" SV_TryRunClients 0
+        for sym in SV_SetIdealPitch SV_ClientThink; do
             check_count "$file" "$sym" "$h2"
         done
         check_count "$file" NET_Init "$h2"
@@ -268,7 +269,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" Host_UpdateStats 1
         check_count "$archive" Host_WriteConfiguration 1
         check_count "$archive" Host_TrySaveGameToName 0
-        for sym in Host_TrySavegame Host_TryLoadgame Host_TryDeleteSave Host_TryCheckAutosave; do
+        for sym in Host_TrySavegame Host_TryLoadgame Host_TryDeleteSave; do
             check_count "$archive" "$sym" 1
         done
         check_count "$archive" Host_TryReconnect 1
