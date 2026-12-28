@@ -20,8 +20,6 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
-/* Included by both host_cmd.c files. Each host owns console routing,
- * operator identity and command registration. */
 static void Host_Kill_f (void)
 {
 	if (!Host_PlayerCommand())
@@ -36,70 +34,4 @@ static void Host_Kill_f (void)
 	*sv_globals.time = sv.time;
 	*sv_globals.self = EDICT_TO_PROG(sv_player);
 	PR_ExecuteProgram (*sv_globals.ClientKill, "ClientKill");
-}
-
-static client_t *Host_KickTarget (qboolean byNumber)
-{
-	int	i;
-
-	if (byNumber)
-	{
-		i = atof(Cmd_Argv(2)) - 1;
-		if (i < 0 || i >= svs.maxclients || !svs.clients[i].active)
-			return NULL;
-		return &svs.clients[i];
-	}
-
-	for (i = 0; i < svs.maxclients; i++)
-	{
-		if (svs.clients[i].active && !q_strcasecmp(svs.clients[i].name, Cmd_Argv(1)))
-			return &svs.clients[i];
-	}
-	return NULL;
-}
-
-static void Host_Kick_f (void)
-{
-	const char	*who, *message;
-	client_t	*save, *target;
-	qboolean	byNumber;
-
-	if (cmd_source == src_command)
-	{
-		who = Host_KickOperator();
-		if (!who)
-			return;
-	}
-	else
-	{
-		if (*sv_globals.deathmatch)
-			return;
-		who = host_client->name;
-	}
-
-	byNumber = Cmd_Argc() > 2 && !strcmp(Cmd_Argv(1), "#");
-	target = Host_KickTarget (byNumber);
-	if (!target || target == host_client)
-		return;
-
-	save = host_client;
-	host_client = target;
-	if (Cmd_Argc() > 2)
-	{
-		message = COM_Parse(Cmd_Args());
-		if (byNumber)
-		{
-			message++;			// skip the space after #
-			while (*message == ' ')
-				message++;
-			message += strlen(Cmd_Argv(2));	// skip the number
-		}
-		while (*message == ' ')
-			message++;
-		SV_ClientPrintf (0, "Kicked by %s: %s\n", who, message);
-	}
-	else
-		SV_ClientPrintf (0, "Kicked by %s\n", who);
-	SV_DropClient (false);
-	host_client = save;
 }

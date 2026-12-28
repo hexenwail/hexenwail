@@ -52,21 +52,6 @@ static qboolean Host_PlayerCommand (void)
 	return cmd_source != src_command;
 }
 
-static qboolean Host_DedicatedConsole (void)
-{
-	return true;
-}
-
-static const char *Host_KickOperator (void)
-{
-	if (!sv.active)
-	{
-		Con_Printf ("Server not active\n");
-		return NULL;
-	}
-	return "Console";
-}
-
 #include "host_admin.inc"
 
 /*

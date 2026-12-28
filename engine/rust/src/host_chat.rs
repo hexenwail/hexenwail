@@ -115,3 +115,80 @@ pub unsafe extern "C" fn Host_Tell_f() {
         }
     }
 }
+
+unsafe fn kick_target(by_number: bool) -> *mut crate::server_client_h2::ServerClient {
+    extern "C" {
+        fn atof(value: *const c_char) -> f64;
+    }
+    if by_number {
+        let slot = (atof(Cmd_Argv(2)) - 1.0) as i32;
+        if (0..svs.maxclients).contains(&slot) {
+            let client = svs.clients.add(slot as usize);
+            if (*client).active != 0 {
+                return client;
+            }
+        }
+    } else {
+        let name = Cmd_Argv(1);
+        for i in 0..svs.maxclients {
+            let client = svs.clients.add(i as usize);
+            if (*client).active != 0 && q_strcasecmp((*client).name.as_ptr(), name) == 0 {
+                return client;
+            }
+        }
+    }
+    core::ptr::null_mut()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Host_Kick_f() {
+    use crate::server_client_h2::{sv, sv_globals, PRINT_NORMAL};
+    extern "C" {
+        fn COM_Parse(data: *const c_char) -> *const c_char;
+        fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
+        #[cfg(not(feature = "h2ded_target"))]
+        fn Cmd_ForwardToServer();
+    }
+    let who = if cmd_source == SRC_COMMAND {
+        if sv.active == 0 {
+            #[cfg(feature = "h2ded_target")]
+            CON_Printf(PRINT_NORMAL, c"Server not active\n".as_ptr());
+            #[cfg(not(feature = "h2ded_target"))]
+            Cmd_ForwardToServer();
+            return;
+        }
+        if dedicated() {
+            c"Console".as_ptr()
+        } else {
+            crate::cvar::Cvar_VariableString(c"_cl_name".as_ptr())
+        }
+    } else {
+        if *sv_globals.deathmatch != 0.0 {
+            return;
+        }
+        (*host_client).name.as_ptr()
+    };
+    let by_number = Cmd_Argc() > 2 && CStr::from_ptr(Cmd_Argv(1)) == c"#";
+    let target = kick_target(by_number);
+    if target.is_null() || target == host_client {
+        return;
+    }
+    let saved = host_client;
+    host_client = target;
+    if Cmd_Argc() > 2 {
+        let mut reason = COM_Parse(Cmd_Args());
+        if by_number {
+            reason = COM_Parse(reason);
+        }
+        while *reason == b' ' as c_char {
+            reason = reason.add(1);
+        }
+        SV_ClientPrintf(PRINT_NORMAL, c"Kicked by %s: %s\n".as_ptr(), who, reason);
+    } else {
+        SV_ClientPrintf(PRINT_NORMAL, c"Kicked by %s\n".as_ptr(), who);
+    }
+    // Cmd_TryInvoke checks any ClientDisconnect failure after this callback
+    // returns. Restore the command's original peer even on that path.
+    let _ = crate::host_shutdown::drop_client(0);
+    host_client = saved;
+}
