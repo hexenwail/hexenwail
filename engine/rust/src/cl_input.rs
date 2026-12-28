@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Hexen II movement input from hexen2/cl_input.c.
+// Reliable command queue from hexen2/cl_main.c.
 // Quake is a trademark of Id Software, Inc., (c) 1996 Id Software, Inc.
 // All rights reserved.
 // Copyright (C) 1996-1997  Id Software, Inc.
@@ -11,10 +12,20 @@ use crate::server_client_h2::{is_js19, write_angle, UserCommand};
 use crate::sizebuf::{SizeBufC, SZ_Init};
 use core::mem::MaybeUninit;
 
+#[cfg(feature = "platform_input")]
+use crate::cl_buttons::{CL_GetButtonBits, CL_GetImpulse};
+#[cfg(not(feature = "platform_input"))]
+extern "C" {
+    fn CL_GetButtonBits(edges: *mut i32) -> i32;
+    fn CL_GetImpulse() -> i32;
+}
+
 extern "C" {
     static CL_MoveFields: Fields;
     static cl_protocol: i32;
     fn NET_SendUnreliableMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
+    fn NET_CanSendMessage(socket: *mut u8) -> i32;
+    fn NET_SendMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
 }
 
 // The renderer owns the surrounding client_state_t. All fields here are
@@ -28,15 +39,18 @@ struct Fields {
     sequence: *const u8,
     timestamp: *const f64,
     angles: *const [f32; 3],
+    command: *mut UserCommand,
+    reliable: *mut SizeBufC,
 }
 
 // A demo and the first two samples of a new level consume the input, but
 // must not send it. Defer packet construction until we know it will go out.
 #[no_mangle]
-pub unsafe extern "C" fn CL_TransmitMove(
-    cmd: *const UserCommand, buttons: i32, impulse: i32,
-) -> i32 {
+pub unsafe extern "C" fn CL_SendMove(cmd: *const UserCommand) -> i32 {
     let f = &CL_MoveFields;
+    core::ptr::copy(cmd, f.command, 1);
+    let buttons = CL_GetButtonBits(core::ptr::null_mut());
+    let impulse = CL_GetImpulse();
     if *f.playback != 0 { return 0; }
     *f.messages = (*f.messages).wrapping_add(1);
     if *f.messages <= 2 { return 0; }
@@ -62,4 +76,19 @@ pub unsafe extern "C" fn CL_TransmitMove(
     MSG_WriteByte(msg, impulse);
     MSG_WriteByte(msg, (*cmd).lightlevel.into());
     NET_SendUnreliableMessage(*f.socket, msg)
+}
+
+// Keep a blocked queue intact. Report failures to the C caller so the host
+// can abort without unwinding through this frame.
+#[no_mangle]
+pub unsafe extern "C" fn CL_FlushReliable() -> i32 {
+    let f = &CL_MoveFields;
+    let msg = f.reliable;
+    if *f.playback == 0 {
+        if (*msg).cursize == 0 { return 1; }
+        if NET_CanSendMessage(*f.socket) == 0 { return 0; }
+        if NET_SendMessage(*f.socket, msg) == -1 { return -1; }
+    }
+    crate::sizebuf::SZ_Clear(msg);
+    1
 }

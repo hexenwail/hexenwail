@@ -219,7 +219,9 @@ void SCR_SetLoadingStatus(const char *fmt, ...)
 void Con_ResetReport(con_report_t category) { EV("%d", category); }
 int CL_GetMessage(void) { int result = poll_result; poll_result = 0; EV("%d", result); return result; }
 double Sys_DoubleTime(void) { EV("%a", realtime); return realtime; }
+#ifndef TEST_WIRE
 int NET_SendMessage(struct qsocket_s *s, sizebuf_t *b) { EV("%d %d %d", !!s, b->cursize, b->data[0]); return 1; }
+#endif
 void Cbuf_AddText(const char *s) { EV("%s", s); }
 void SCR_CenterPrint(const char *s) { EV("%s", s); }
 void CL_SetupIntermission(int n) { EV("%d", n); }

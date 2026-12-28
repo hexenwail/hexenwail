@@ -156,7 +156,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_PredPlayer HWCL_PredSelectSolids h2_cl_relink h2_mod_find h2_mod_clear \
                        CL_BuildMove CL_LatchFixAngle CL_RestoreFixAngle \
                        CL_InitInput CL_FixedSpeedChanged CL_GetButtonBits CL_GetImpulse CL_BaseMove CL_AdjustAngles CL_ClampPitch CL_MouseAccel CL_MouseLookActive \
-                       CL_InitPrintCommands CL_TransmitMove Demo_Run CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
+                       CL_InitPrintCommands CL_SendMove CL_FlushReliable Demo_Run CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_ReadPlayer HWCL_ReadPacketEntities HWCL_ReadBaseline \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \

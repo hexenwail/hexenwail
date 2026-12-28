@@ -41,7 +41,7 @@ the current usercmd's buttons for every packet, and checks:
 
 and pins the wiring (source checks): the declaration, the reset with the
 ring in HWCL_Disconnect, HWCL_Changing and HWCL_ParseServerData, CL_SendCmd
-sampling once and passing the edges, and CL_SendMove passing NULL.
+sampling once and passing the edges. test_protocol19 checks the H2 sample.
 
 Every run also applies a list of mutations in memory and requires each to
 be caught by a check (a mutant that no longer compiles counts as missed),
@@ -528,9 +528,6 @@ def source_checks(s):
             errs.append("CL_SendCmd must sample the buttons and their edges exactly once")
         if "HWCL_SendCmd (&cmd, buttons, edges, impulse);" not in send:
             errs.append("CL_SendCmd must hand the edges to HWCL_SendCmd")
-        move = function_body(s["clmain"], "CL_SendMove")
-        if move.count("CL_GetButtonBits (") != 1 or "bits = CL_GetButtonBits (NULL);" not in move:
-            errs.append("CL_SendMove (Hexen II) must sample the buttons once, without edges")
     except ValueError as e:
         errs.append(str(e))
     return errs
@@ -608,8 +605,6 @@ MUTANTS = [
      "\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;", "\thwcl_model_count = 1;", 1),
     ("CL_SendCmd drops the edges", "clmain",
      "\t\tHWCL_SendCmd (&cmd, buttons, edges, impulse);", "\t\tHWCL_SendCmd (&cmd, buttons, 0, impulse);", 1),
-    ("CL_SendMove asks for edges it never uses", "clmain",
-     "\tbits = CL_GetButtonBits (NULL);\n", "\tbits = CL_GetButtonBits (&i);\n", 1),
 ]
 
 CONTROLS = [

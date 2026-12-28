@@ -750,20 +750,6 @@ int CL_ReadFromServer (void)
 	return 0;
 }
 
-
-void CL_SendMove (const usercmd_t *cmd)
-{
-	int bits;
-
-	cl.cmd = *cmd;
-	bits = CL_GetButtonBits (NULL);
-	if (CL_TransmitMove (cmd, bits, CL_GetImpulse ()) == -1)
-	{
-		Con_Printf ("%s: lost server connection\n", __thisfunc__);
-		CL_Disconnect ();
-	}
-}
-
 /*
 =================
 CL_SendCmd
@@ -771,12 +757,9 @@ CL_SendCmd
 */
 void CL_SendCmd (void)
 {
+#if defined(H2W_INTEGRATED)
 	usercmd_t	cmd;
-#if defined(H2W_INTEGRATED)
 	int		buttons, edges, impulse;
-#endif
-
-#if defined(H2W_INTEGRATED)
 	if (HWCL_Active ())
 	{
 		if (cls.signon != SIGNONS)
@@ -800,30 +783,23 @@ void CL_SendCmd (void)
 
 	if (cls.signon == SIGNONS)
 	{
-		CL_BuildMove (&cmd);
-		CL_SendMove (&cmd);
+		usercmd_t move;
+		CL_BuildMove (&move);
+		if (CL_SendMove (&move) == -1)
+		{
+			Con_Printf ("CL_SendMove: lost server connection\n");
+			CL_Disconnect ();
+		}
 	}
 
-	if (cls.demoplayback)
+	switch (CL_FlushReliable ())
 	{
-		SZ_Clear (&cls.message);
-		return;
-	}
-
-// send the reliable message
-	if (!cls.message.cursize)
-		return;		// no message at all
-
-	if (!NET_CanSendMessage (cls.netcon))
-	{
+	case 0:
 		Con_DPrintf ("%s: can't send\n", __thisfunc__);
-		return;
-	}
-
-	if (NET_SendMessage (cls.netcon, &cls.message) == -1)
+		break;
+	case -1:
 		Host_Error ("%s: lost server connection", __thisfunc__);
-
-	SZ_Clear (&cls.message);
+	}
 }
 
 static void CL_Sensitivity_save_f (void)
