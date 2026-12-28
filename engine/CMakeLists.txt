@@ -1155,9 +1155,6 @@ function(engine_rs_attach tgt variant)
     target_sources(${tgt} PRIVATE
         # C variadic path formatters and FS_ResolveCasePath (struct dirent).
         ${RUST_ENGINE_RS_DIR}/quakefs_variadic.c
-        # The home folder, registry keys and ProgramData the Steam, GOG and
-        # Epic Quake lookup starts from (quakestore.rs, #1186).
-        ${RUST_ENGINE_RS_DIR}/quakefs_store.c
         # The layouts hull selection reads -- edict_t, entvars_t, qmodel_t,
         # server_t -- are each target's own; this fills world_hull.rs's
         # table of offsets from them.  See world_target.h.

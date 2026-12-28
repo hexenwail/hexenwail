@@ -59,7 +59,7 @@ extern "C" {
     static HW_UnixPlatform: Str;
     static HW_UnixVersion: Str;
     static HW_UnixEngine: f64;
-    static HW_UnixHome: Option<unsafe extern "C" fn() -> Str>;
+    pub(crate) static HW_UnixHome: Option<unsafe extern "C" fn() -> Str>;
     static HW_UnixDemo: c_int;
 
     static mut host_parms: *mut QuakeParmsC;
