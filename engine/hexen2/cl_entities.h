@@ -30,22 +30,8 @@ _Static_assert(sizeof(entity_t) == (sizeof(void *) == 8 ? 360 : _Alignof(double)
                "cl_storage software entity stride");
 #endif
 
-typedef struct {
-	size_t stride, model, force, baseline, msgtime, msg_origins, origin, msg_angles, angles;
-	size_t previousorigin, currentorigin, previousangles, currentangles;
-	size_t start, window, lerpflags, finish;
-	size_t effects, alpha, drawflags;
-} cl_entity_layout_t;
-#define CL_OFFSET(field) offsetof(entity_t, field)
-const cl_entity_layout_t cl_entity_layout = {
-	sizeof(entity_t), CL_OFFSET(model), CL_OFFSET(forcelink), CL_OFFSET(baseline.flags),
-	CL_OFFSET(msgtime), CL_OFFSET(msg_origins), CL_OFFSET(origin), CL_OFFSET(msg_angles),
-	CL_OFFSET(angles), CL_OFFSET(previousorigin), CL_OFFSET(currentorigin),
-	CL_OFFSET(previousangles), CL_OFFSET(currentangles), CL_OFFSET(movelerpstart),
-	CL_OFFSET(movelerptime), CL_OFFSET(lerpflags), CL_OFFSET(lerpfinish),
-	CL_OFFSET(effects), CL_OFFSET(alpha), CL_OFFSET(drawflags)
-};
-#undef CL_OFFSET
+typedef struct cl_entity_layout cl_entity_layout_t;
+extern const cl_entity_layout_t cl_entity_layout;
 
 _Static_assert(sizeof(qboolean) == 4 && sizeof(efrag_t) == 4 * sizeof(void *) &&
 	       offsetof(efrag_t, entnext) == 3 * sizeof(void *) && sizeof(dlight_t) == 52 &&
