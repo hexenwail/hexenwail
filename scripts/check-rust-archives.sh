@@ -174,7 +174,8 @@ for target in hexenwail h2ded hwsv; do
             for sym in Host_InitSave Host_ShutdownSave Host_IsSaving Host_DrainSaveError Host_WaitForSaveThread; do
                 check_count "$file" "$sym" "$wad"
             done
-            for sym in Host_SaveStep Host_GIPStep Host_SavegameComment Host_SnapshotSave Host_ReadSaveTitle; do
+            check_count "$file" Host_SnapshotSave 0
+            for sym in Host_SaveStep Host_GIPStep Host_SavegameComment Host_ReadSaveTitle; do
                 check_count "$file" "$sym" "$h2"
             done
             check_count "$file" Host_PlanTicks "$h2"

@@ -471,8 +471,7 @@ mod stream {
     // back into a live server, even when a map change immediately follows.
     #[cfg(not(test))]
     #[cfg(feature = "sv_main_inv")]
-    #[no_mangle]
-    pub unsafe extern "C" fn Host_SnapshotSave(data: *mut Snapshot, client: c_int, class: f32, artifact: c_int) {
+    unsafe fn snapshot(data: *mut Snapshot) {
         use crate::server_client_h2::{current_skill, sv, svs};
         use crate::sv_settings_h2::{coop, deathmatch, info_mask, info_mask2};
         #[cfg(feature = "engine_storage")]
@@ -483,12 +482,22 @@ mod stream {
             static mut teamplay: crate::cvar::CvarC;
         }
         let sd = &mut *data;
+        #[cfg(feature = "h2ded_target")]
+        let (class, artifact) = (1.0, 0);
+        #[cfg(not(feature = "h2ded_target"))]
+        let (class, artifact) = {
+            extern "C" {
+                static cl_playerclass: crate::cvar::CvarC;
+                fn SB_GetSelectedArtifact() -> c_int;
+            }
+            (cl_playerclass.value, SB_GetSelectedArtifact())
+        };
         sd.version = VERSION;
         Host_SavegameComment((&raw mut sd.comment).cast());
         sd.spawn = (*svs.clients).spawn_parms;
         sd.skill = current_skill;
         sd.map = sv.name;
-        sd.time = if client != 0 { f64::from(sv.time as f32) } else { sv.time };
+        sd.time = if cfg!(feature = "h2ded_target") { sv.time } else { f64::from(sv.time as f32) };
         sd.clients = svs.maxclients;
         sd.modes = [deathmatch.value, coop.value, teamplay.value, randomclass.value, class];
         sd.masks = [info_mask, info_mask2];
@@ -608,7 +617,7 @@ mod stream {
     #[no_mangle]
     pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, stream: *mut *mut c_void,
         dir: *mut Path, path: *mut Path, data: *mut Snapshot) -> Action {
-        use crate::server_client_h2::{current_skill, sv, svs, PRINT_NORMAL};
+        use crate::server_client_h2::{current_skill, sv, sv_globals, svs, PRINT_NORMAL};
         use crate::sv_settings_h2::{info_mask, info_mask2};
         #[cfg(feature = "cmd")]
         use crate::cmd::{Cmd_Argc, Cmd_Argv};
@@ -621,7 +630,20 @@ mod stream {
         use crate::sys_unix::{Sys_mkdir, Sys_unlink};
         #[cfg(feature = "sys_win")]
         use crate::sys_win::Sys_unlink;
+        #[cfg(all(feature = "engine_storage", not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
+        use crate::host_async::{Host_IsSaving, Host_WaitForSaveThread};
+        #[cfg(all(not(feature = "engine_storage"), not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
         extern "C" {
+            fn Host_IsSaving() -> c_int;
+            fn Host_WaitForSaveThread();
+        }
+        #[cfg(not(feature = "h2ded_target"))]
+        extern "C" {
+            fn Key_SetDest(dest: c_int);
+            fn SB_SetSelectedArtifact(id: c_int);
+        }
+        extern "C" {
+            fn EDICT_NUM(index: c_int) -> *mut u8;
             fn CON_Printf(flags: u32, fmt: *const c_char, ...);
             #[cfg(not(feature = "cmd"))]
             fn Cmd_Argc() -> c_int;
@@ -664,9 +686,19 @@ mod stream {
                 Action::Intermission => CON_Printf(PRINT_NORMAL, c"Can't save in intermission.\n".as_ptr()),
                 Action::Invalid => CON_Printf(PRINT_NORMAL, c"Invalid save name.\n".as_ptr()),
                 Action::Dead => CON_Printf(PRINT_NORMAL, c"Can't savegame with a dead player\n".as_ptr()),
+                #[cfg(not(feature = "h2ded_target"))]
+                Action::GameKeys => Key_SetDest(0),
+                #[cfg(not(feature = "h2ded_target"))]
+                Action::Console => Key_SetDest(1),
+                #[cfg(not(feature = "h2ded_target"))]
+                Action::Artifact => SB_SetSelectedArtifact(s.number),
+                Action::Snapshot => snapshot(data),
+                #[cfg(not(any(feature = "h2ded_target", target_arch = "wasm32")))]
+                Action::Saving => s.answer = Host_IsSaving(),
+                #[cfg(not(any(feature = "h2ded_target", target_arch = "wasm32")))]
                 Action::Wait => {
                     CON_Printf(PRINT_NORMAL, c"Save: waiting for previous save to finish...\n".as_ptr());
-                    return action;
+                    Host_WaitForSaveThread();
                 }
                 Action::LongPath => {
                     let caller = match s.kind {
@@ -744,6 +776,13 @@ mod stream {
                 Action::Masks => [info_mask, info_mask2] = s.masks,
                 Action::ClearHub | Action::ClearAgain => crate::host_copy::Host_RemoveGIPFiles(ptr::null()),
                 Action::SpawnParms => crate::sv_main_inv::SV_SaveSpawnparms(),
+                Action::RestoreClass => {
+                    let class = (*EDICT_NUM(1).cast::<crate::edict_h2::Edict>()).v.playerclass;
+                    #[cfg(not(feature = "h2ded_target"))]
+                    Cvar_SetValue(c"_cl_playerclass".as_ptr(), class);
+                    if !sv_globals.cl_playerclass.is_null() { *sv_globals.cl_playerclass = class; }
+                    (*svs.clients).playerclass = class;
+                }
                 Action::Pause => {
                     sv.loadgame = 1;
                     sv.paused = 1;
