@@ -24,17 +24,10 @@
 #include "game_rules.h"
 #include "bgmusic.h"
 #include "cdaudio.h"
-#include "cl_muzzle.h"
 #include "quake_stats.h"
 #if defined(GLQUAKE)
 #include "gl_postprocess.h"
 #endif
-
-/* svc_fog handler, supplied by the active renderer: gl_fog.c on GL,
- * r_soft_web.c in the web software build. */
-void Fog_ParseServerMessage (void);
-/* gl_sky.c */
-void Sky_LoadSkyBox (const char *name);
 
 int		cl_protocol;	/* protocol version used by the server */
 int		LastServerMessageSize;
@@ -70,9 +63,8 @@ void CL_NewTranslation (int slot)
 			     (int)cl.scores[slot].playerclass, colors);
 #endif
 }
-/* Only layout facts and infallible field accessors below this point may
- * run under Rust. No console, arena, renderer or network entry on that
- * stack: the parser returns to CL_ParseServerMessage for every such call. */
+
+_Static_assert(NET_MAXMESSAGE == 32768, "parser keepalive storage");
 _Static_assert(sizeof(entity_state2_t) == 40 && offsetof(entity_state2_t, origin) == 4 &&
 	       offsetof(entity_state3_t, origin) == 4 && sizeof(entity_state3_t) == 40 &&
 	       offsetof(entity_state2_t, alpha) == 37 && offsetof(entity_state3_t, alpha) == 37 &&
@@ -122,7 +114,7 @@ typedef enum {
 	HP_Scores, HP_Title, HP_TouchModel, HP_WorldName, HP_TouchSound,
 	HP_TooMany, HP_Report, HP_FileBase, HP_NoWorld, HP_SkipDemo,
 	HP_LoadWorld, HP_ModelStatus, HP_LoadModel, HP_FindModel, HP_MissingModel,
-	HP_PlayerModels, HP_AllocateItems, HP_ItemIcons, HP_BeginSounds, HP_LoadSound,
+	HP_PlayerModels, HP_AllocateItems, HP_BeginSounds, HP_LoadSound,
 	HP_Progress, HP_EndSounds, HP_BuildWorld, HP_FinishInfo, HP_SaveMessage,
 	HP_PollMessage, HP_InvalidMessage, HP_ReliableMessage, HP_NotNop, HP_RestoreMessage,
 	HP_SendNop,
@@ -139,223 +131,66 @@ typedef struct {
 	const char *s;
 	double clock;
 } parse_packet_t;
-extern parse_action_t H2_ParseNext (parse_packet_t *packet);
-extern const char *H2_ServiceName (int cmd);
-extern const char *H2_ProtocolHint (void);
-extern int H2_PacketDiagnostic (const parse_packet_t *packet);
 
-static void CL_PacketDiagnostic (const parse_packet_t *packet)
+/* Fallible engine callbacks run below Host_TryParseAction's recovery point. */
+void CL_ParseAction (void *opaque)
 {
-#ifdef PR_EXEC_LIVE
-	Host_Propagate (H2_PacketDiagnostic (packet));
-#else
-	H2_PacketDiagnostic (packet);
-#endif
-}
-
-void CL_ParseServerMessage (void)
-{
-	parse_packet_t p = {0};
-	static byte saved_data[NET_MAXMESSAGE];
-	sizebuf_t saved = {0};
+	parse_packet_t *p = opaque;
 	int i;
 
-	for (;;)
+	switch (p->resume)
 	{
-		switch (H2_ParseNext (&p))
-		{
-		case HP_Done: /* internal continuation */
-			return;
-		case HP_PacketStart:
-		case HP_Show:
-			if (cl_shownet.integer) CL_PacketDiagnostic (&p);
-			break;
-		case HP_End:
-			if (cl_shownet.integer) CL_PacketDiagnostic (&p);
-			return;
-		case HP_BadRead:
-			Host_Error ("%s: Bad server message%s", __thisfunc__, H2_ProtocolHint ());
-		case HP_Unknown:
-			CL_PacketDiagnostic (&p);
-			Host_Error ("%s: Illegible server message %d%s", __thisfunc__, p.cmd, H2_ProtocolHint ());
-		case HP_Disconnect: Host_EndGame ("Server disconnected\n"); break;
-		case HP_Protocol:
-			Con_Diagf (MAP, "Server protocol: %i%s\n", cl_protocol,
-				H2_JSProtocol19 (cl_protocol) ? " (jsHexen2)" : "");
-			break;
-		case HP_BadVersion:
-			Host_Error ("%s: Server is protocol %i instead of %i, %i, %i or %i", __thisfunc__,
-				cl_protocol, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113, PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1);
-		case HP_Signon: CL_SignonReply (); break;
-		case HP_BadSignon: Host_Error ("Received signon %i when at %i", p.x, cls.signon);
-		case HP_BadStat: Sys_Error ("svc_updatestat: %i is invalid", p.x);
-		case HP_Stat: SbarQ_StatChanged (p.x, p.y, cl.stats[p.x]); break;
-		case HP_BadStyle: Sys_Error ("svc_lightstyle > MAX_LIGHTSTYLES");
-		case HP_Style: CL_SetLightstyle (&cl_lightstyle[p.x], p.s); break;
-		case HP_Pause:
-			if (cl.paused) { CDAudio_Pause (); BGM_Pause (); VID_HandlePause (true); }
-			else { CDAudio_Resume (); BGM_Resume (); VID_HandlePause (false); }
-			break;
-		case HP_Print: Con_Printf ("%s", p.s); break;
-		case HP_Banner:
-			if (sv.active && svs.maxclients == 1 && !cls.demoplayback && NET_IsLocalConnection (cls.netcon))
-				Con_Diagf (MAP, "Server: Hexen II %.2f (gamecode CRC %u)\n", ENGINE_VERSION, pr_crc);
-			else Con_Printf ("%s\n", p.s);
-			break;
-		case HP_Center: SCR_CenterPrint (p.s); break;
-		case HP_Stuff: Cbuf_AddText (p.s); break;
-		case HP_Latch: CL_LatchFixAngle (); break;
-		case HP_ScoreStart: Sbar_Changed (); break;
-		case HP_BadSlot: Host_Error ("%s: %s > MAX_CLIENTS", __thisfunc__, H2_ServiceName (p.cmd));
-		case HP_Translate: CL_NewTranslation (p.x); break;
-		case HP_Music: CL_PlayMapMusic (); break;
-		case HP_Intermission: CL_SetupIntermission (p.x); vid.recalc_refdef = true; break;
-		case HP_QuakeIntermission: SbarQ_Intermission (); break;
-		case HP_Finale: SbarQ_Finale (p.s); break;
-		case HP_MapsFinale: SbarQ_FinaleQuakeMaps (p.s); break;
-		case HP_BadFinale: Host_Error ("CL_ParseServerMessage: svc_finale from Hexen II gamecode");
-		case HP_BadSell: Host_Error ("CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode");
-		case HP_Damage: V_ParseDamage (); break;
-		case HP_Temp: CL_ParseTEnt (); break;
-		case HP_StartEffect: CL_ParseEffect (); break;
-		case HP_EndEffect: CL_EndEffect (); break;
-		case HP_Fog: Fog_ParseServerMessage (); break;
-		case HP_Sky: Sky_LoadSkyBox (p.s); break;
-		case HP_ModName: Con_DPrintf ("Server gamedir: %s\n", cl.mod_name); break;
-		case HP_Plaque: SCR_SetPlaqueMessage (p.x >= 0 ? Host_GetString (p.x) : ""); break;
-		case HP_Sound: S_StartSound (p.x, p.y, cl.sound_precache[p.z], p.origin, p.a[0], p.a[1]); break;
-		case HP_BadSoundEntity: Host_Error ("CL_ParseStartSoundPacket: ent = %i", p.x);
-		case HP_BadSoundIndex: Con_DPrintf ("CL_ParseStartSoundPacket: sound_num %i out of range\n", p.z); break;
-		case HP_StaticSound: S_StaticSound (cl.sound_precache[p.z], p.origin, p.x, p.y); break;
-		case HP_BadStaticSound: Con_DPrintf ("CL_ParseStaticSound: sound_num %i out of range\n", p.z); break;
-		case HP_UpdateSound: S_UpdateSoundPos (p.x, p.y, p.origin); break;
-		case HP_BadUpdateEntity: Host_Error ("svc_sound_update_pos: ent = %i", p.x);
-		case HP_StopSound: S_StopSound (p.x, p.y); break;
-		case HP_Particle: R_RunParticleEffect (p.origin, p.a, p.x, p.y); break;
-		case HP_Particle2: R_RunParticleEffect2 (p.origin, p.a, p.b, p.x, (ptype_t)p.z, p.y); break;
-		case HP_Particle3: R_RunParticleEffect3 (p.origin, p.a, p.x, (ptype_t)p.z, p.y); break;
-		case HP_Particle4: R_RunParticleEffect4 (p.origin, p.a[0], p.x, (ptype_t)p.z, p.y); break;
-		case HP_Explosion: R_ColoredParticleExplosion (p.origin, p.x, p.y, p.z); break;
-		case HP_Rain: R_RainEffect (p.origin, p.a, p.x, p.y, 0, p.z, p.w); break;
-		case HP_Static: R_AddEfrags (&cl_static_entities[p.x]); break;
-		case HP_FullStatics: Con_Printf ("Too many static entities\n"); break;
-		case HP_DemoBarrier: CL_DemoKeys_Clear (); break;
-		case HP_BadBaseline: Host_Error ("CL_ParseBaseline: bad modelindex %i%s", p.y, H2_ProtocolHint ());
-		case HP_BadEntity: Host_Error ("CL_EntityNum: %i is an invalid number%s", p.num, H2_ProtocolHint ());
-		case HP_BadModel: Host_Error ("CL_ParseUpdate: bad modnum%s", H2_ProtocolHint ());
-		case HP_Truncated: Host_Error ("Truncated entity update%s", H2_ProtocolHint ());
-		case HP_Unsupported: Host_Error ("Unsupported entity update bit 20 on protocol %i%s", cl_protocol, H2_ProtocolHint ());
-		case HP_Skin:
+	case HP_Protocol:
+		Con_Diagf (MAP, "Server protocol: %i%s\n", cl_protocol,
+			H2_JSProtocol19 (cl_protocol) ? " (jsHexen2)" : "");
+		break;
+	case HP_Stat: SbarQ_StatChanged (p->x, p->y, cl.stats[p->x]); break;
+	case HP_Style: CL_SetLightstyle (&cl_lightstyle[p->x], p->s); break;
+	case HP_Pause:
+		if (cl.paused) { CDAudio_Pause (); BGM_Pause (); VID_HandlePause (true); }
+		else { CDAudio_Resume (); BGM_Resume (); VID_HandlePause (false); }
+		break;
+	case HP_Banner:
+		if (sv.active && svs.maxclients == 1 && !cls.demoplayback && NET_IsLocalConnection (cls.netcon))
+			Con_Diagf (MAP, "Server: Hexen II %.2f (gamecode CRC %u)\n", ENGINE_VERSION, pr_crc);
+		else Con_Printf ("%s\n", p->s);
+		break;
+	case HP_Intermission: CL_SetupIntermission (p->x); vid.recalc_refdef = true; break;
+	case HP_ModName: Con_DPrintf ("Server gamedir: %s\n", cl.mod_name); break;
+	case HP_Plaque: SCR_SetPlaqueMessage (p->x >= 0 ? Host_GetString (p->x) : ""); break;
+	case HP_BadSoundIndex: Con_DPrintf ("CL_ParseStartSoundPacket: sound_num %i out of range\n", p->z); break;
+	case HP_BadStaticSound: Con_DPrintf ("CL_ParseStaticSound: sound_num %i out of range\n", p->z); break;
+	case HP_Skin:
 #ifdef GLQUAKE
-			R_TranslatePlayerSkin (p.num - 1);
+		R_TranslatePlayerSkin (p->num - 1);
 #endif
-			break;
-		case HP_NewEntity: CL_Muzzle_NewEntity (p.num); break;
-		case HP_Removed: CL_Muzzle_Removed (p.num); break;
-		case HP_BadRemoval: Host_Error ("%s: Entity %d exceeds MAX_EDICTS (%d)", __thisfunc__, p.num, MAX_EDICTS);
-		case HP_InventoryCount: INV_UpdateExItem (cl.ex_inventory, p.x, p.y, false); break;
-		case HP_InventoryChanged:
-			if (p.x) Sbar_Changed ();
-			if (p.y) SB_InvChanged ();
-			break;
-		case HP_BeginInfo:
-			if (!sv.active) Con_ResetReport (CON_REPORT_MAP);
-			Con_Tracef ("Server info: %d bytes, offset %d\n", net_message.cursize, msg_readcount);
-			if (cls.demoplayback) SCR_BeginLoadingPlaque ();
-			CL_ClearState ();
-			break;
-		case HP_WrongProtocol:
-			Con_Printf ("Server returned version %i, not %i, %i, %i or %i\n", cl_protocol,
-				PROTOCOL_RAVEN_112, PROTOCOL_UQE_113, PROTOCOL_UH2_114, PROTOCOL_HEXENWAIL_1);
-			break;
-		case HP_BadClients: Con_Printf ("Bad maxclients (%d) from server\n", cl.maxclients); break;
-		case HP_Scores: cl.scores = Hunk_AllocName (cl.maxclients*sizeof(*cl.scores), "scores"); break;
-		case HP_Title:
-			Con_Printf ("\n");
-			Con_Printf ("%c%s\n", 2, cl.levelname);
-			memset (cl.model_precache, 0, sizeof(cl.model_precache));
-			break;
-		case HP_TouchModel: Mod_TouchModel (p.s); break;
-		case HP_WorldName:
-			Con_Diagf (MAP, "World model: %s\n", p.s);
-			memset (cl.sound_precache, 0, sizeof(cl.sound_precache));
-			break;
-		case HP_TouchSound: S_TouchSound (p.s); break;
-		case HP_TooMany: Con_Printf ("Server sent too many %s\n", p.s); break;
-		case HP_Report:
-			Con_Diagf (MAP, "Precache: %d/%d models, %d/%d sounds\n",
-				p.models - 1, MAX_MODELS - 1, p.sounds - 1, p.x - 1);
-			break;
-		case HP_FileBase: COM_FileBase (p.s, cl.mapname, sizeof(cl.mapname)); break;
-		case HP_NoWorld: Con_Printf ("ERROR: World model name is empty! Cannot load map.\n"); break;
-		case HP_SkipDemo:
-			Con_Printf ("Warning: Demo has corrupt model list, skipping to next demo\n");
-			CL_StopPlayback ();
-			CL_NextDemo ();
-			break;
-		case HP_LoadWorld:
-			SCR_SetLoadingStatus ("Loading map %s", cl.mapname);
-			SCR_LoadingTick ();
-			cl.model_precache[1] = Mod_ForName (p.s, false);
-			break;
-		case HP_ModelStatus:
-			SCR_SetLoadingStatus ("Precaching models %d/%d", p.index, p.models - 1);
-			SCR_LoadingTick ();
-			break;
-		case HP_LoadModel: cl.model_precache[p.index] = Mod_ForName (p.s, false); break;
-		case HP_FindModel: cl.model_precache[p.index] = Mod_FindName (p.s); break;
-		case HP_MissingModel: Host_Error ("Model %s not found", p.s);
-		case HP_PlayerModels:
-			for (i = 0; i < MAX_PLAYER_CLASS; i++)
-				player_models[i] = Game_ClassAvailable (i + 1) ? Mod_FindName (game_classes[i].model) : NULL;
-			break;
-		case HP_AllocateItems: cl.ex_items = Hunk_AllocName (MAX_ITEMS_EX * sizeof(ex_item_t), "ex_items_cl"); break;
-		case HP_ItemIcons:
-			for (i = 0; i < cl.num_ex_items; i++)
-				q_strlcpy (cl.ex_items[i].icon, va("gfx/arti%02d.lmp", i), MAX_QPATH);
-			break;
-		case HP_BeginSounds: S_ClearPrecache (); S_BeginPrecaching (); break;
-		case HP_LoadSound:
-			SCR_SetLoadingStatus ("Precaching sounds %d/%d", p.index, p.sounds - 1);
-			SCR_LoadingTick ();
-			cl.sound_precache[p.index] = S_PrecacheSound (p.s);
-			break;
-		case HP_Progress: D_ShowLoadingSize (); break;
-		case HP_EndSounds: S_EndPrecaching (); CL_PrecacheTEntSounds (); break;
-		case HP_BuildWorld:
-			SCR_SetLoadingStatus ("Building world");
-			SCR_LoadingTick ();
-			R_NewMap ();
-			if (!sv.active) Host_LoadStrings ();
-			CL_LoadPuzzleStrings ();
-			if (Game_HasPortals ()) CL_LoadInfoStrings ();
-			Hunk_Check ();
-			menu_disabled_mouse = false;
-			IN_ActivateMouse ();
-			break;
-		case HP_FinishInfo:
-			vid.recalc_refdef = true;
-			GL_PostProcess_ResetWaterwarpPreview ();
-			break;
-		case HP_SaveMessage:
-			saved = net_message;
-			memcpy (saved_data, saved.data, saved.cursize);
-			break;
-		case HP_PollMessage: p.x = CL_GetMessage (); break;
-		case HP_InvalidMessage: Host_Error ("CL_KeepaliveMessage: CL_GetMessage failed");
-		case HP_ReliableMessage: Host_Error ("CL_KeepaliveMessage: received a message");
-		case HP_NotNop: Host_Error ("CL_KeepaliveMessage: datagram wasn't a nop");
-		case HP_RestoreMessage:
-			net_message = saved;
-			memcpy (saved.data, saved_data, saved.cursize);
-			p.clock = Sys_DoubleTime ();
-			break;
-		case HP_SendNop:
-			Con_Tracef ("Sending keepalive to server\n");
-			MSG_WriteByte (&cls.message, clc_nop);
-			NET_SendMessage (cls.netcon, &cls.message);
-			SZ_Clear (&cls.message);
-			break;
-		}
+		break;
+	case HP_InventoryCount: INV_UpdateExItem (cl.ex_inventory, p->x, p->y, false); break;
+	case HP_BeginInfo:
+		if (!sv.active) Con_ResetReport (CON_REPORT_MAP);
+		Con_Tracef ("Server info: %d bytes, offset %d\n", net_message.cursize, msg_readcount);
+		break;
+	case HP_WorldName:
+		Con_Diagf (MAP, "World model: %s\n", p->s);
+		break;
+	case HP_Report:
+		Con_Diagf (MAP, "Precache: %d/%d models, %d/%d sounds\n",
+			p->models - 1, MAX_MODELS - 1, p->sounds - 1, p->x - 1);
+		break;
+	case HP_PlayerModels:
+		for (i = 0; i < MAX_PLAYER_CLASS; i++)
+			player_models[i] = Game_ClassAvailable (i + 1) ? Mod_FindName (game_classes[i].model) : NULL;
+		break;
+	case HP_FinishInfo:
+		vid.recalc_refdef = true;
+		GL_PostProcess_ResetWaterwarpPreview ();
+		break;
+	case HP_PollMessage: p->x = CL_GetMessage (); break;
+	case HP_SendNop:
+		Con_Tracef ("Sending keepalive to server\n");
+		MSG_WriteByte (&cls.message, clc_nop);
+		NET_SendMessage (cls.netcon, &cls.message);
+		SZ_Clear (&cls.message);
+		break;
 	}
 }

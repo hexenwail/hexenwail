@@ -65,9 +65,10 @@ const struct {
 	int *viewentity, *drawflags;
 	byte *tint;
 	int *track, *looptrack;
-	char *midi, *mod_name, *level;
+	char *midi, *mod_name, *level, *map_name;
 	int *maxclients, *gametype, *num_entities, *num_statics;
 	qmodel_t **models, **world;
+	sfx_t **samples;
 	scoreboard_t **scores;
 	ex_item_t **items;
 	int *num_items;
@@ -88,9 +89,9 @@ const struct {
 	cl.stats, &cl.viewangles, cl.mvelocity, &cl.punchangle, &cl.punchtime, &cl.time, cl.mtime,
 	&cl.viewheight, &cl.crouch, &cl.idealpitch, &cl.idealroll,
 	&cl.onground, &cl.inwater, &cl.paused, &cl.viewentity, &cl.viewent.drawflags,
-	&cl.viewent.colorshade, &cl.cdtrack, &cl.looptrack, cl.midi_name, cl.mod_name, cl.levelname,
+	&cl.viewent.colorshade, &cl.cdtrack, &cl.looptrack, cl.midi_name, cl.mod_name, cl.levelname, cl.mapname,
 	&cl.maxclients, &cl.gametype, &cl.num_entities, &cl.num_statics,
-	cl.model_precache, &cl.worldmodel, &cl.scores, &cl.ex_items, &cl.num_ex_items,
+	cl.model_precache, &cl.worldmodel, cl.sound_precache, &cl.scores, &cl.ex_items, &cl.num_ex_items,
 	cl.ex_inventory, &cl.next_page_id, cl.puzzle_pieces, &cl.info_mask, &cl.info_mask2,
 	&cl.v.cameramode, {
 		&cl.v.health, &cl.v.level, &cl.v.intelligence, &cl.v.wisdom,
@@ -170,10 +171,62 @@ void CON_Printf(unsigned flags, const char *fmt, ...)
 #endif
 
 jmp_buf parse_abort;
+#ifdef FROZEN_PARSER
+#define action_abort parse_abort
+#else
+void Replay_S_ClearPrecache(void) { S_ClearPrecache(); }
+void Replay_S_BeginPrecaching(void) { S_BeginPrecaching(); }
+void Replay_S_EndPrecaching(void) { S_EndPrecaching(); }
+static jmp_buf action_abort;
+extern void CL_ParseAction(void *);
+extern int CL_TryParseServerMessage(void);
+#define REPLAY_CALL(call) do { \
+    switch (setjmp(action_abort)) { \
+    case 0: call; return 0; \
+    case 1: return 1; \
+    case 2: return 2; \
+    case 3: return 3; \
+    default: abort(); \
+    } \
+} while (0)
+int Host_TryParseAction(void *packet) { REPLAY_CALL(CL_ParseAction(packet)); }
+int Cmd_TryInvoke(xcommand_t callback) { REPLAY_CALL(callback()); }
+int Host_TryText(void (*callback)(const char *), const char *text) { REPLAY_CALL(callback(text)); }
+int Host_TryIndex(void (*callback)(int), int index) { REPLAY_CALL(callback(index)); }
+int Host_TryAddEfrags(entity_t *e) { REPLAY_CALL(R_AddEfrags(e)); }
+int Host_TryLoadModel(const char *s, qmodel_t **out) { REPLAY_CALL(*out = Mod_ForName(s, false)); }
+int Host_TryFindModel(const char *s, qmodel_t **out) { REPLAY_CALL(*out = Mod_FindName(s)); }
+#define HOST_CALLBACK REPLAY_CALL
+#include "cl_effect_boundary.inc"
+int Host_TryPacketAlloc (int bytes, const char *name, void **out)
+{
+	HOST_CALLBACK (*out = Hunk_AllocName (bytes, name));
+}
+int Host_TryLoadingStatus (const char *text)
+{
+	HOST_CALLBACK (SCR_SetLoadingStatus ("%s", text));
+}
+void Replay_HunkCheck(void) { Hunk_Check(); }
+#undef HOST_CALLBACK
+#undef REPLAY_CALL
+void Replay_S_TouchSound(const char *s) { S_TouchSound(s); }
+int Host_PacketError(int kind, const char *message)
+{
+	if (setjmp(action_abort)) return kind;
+	if (kind == 2) Sys_Error("%s", message);
+	if (kind == 3) Host_EndGame("%s", message);
+	Host_Error("%s", message);
+}
+void CL_ParseServerMessage(void)
+{
+	int failure_code = CL_TryParseServerMessage();
+	if (failure_code) longjmp(parse_abort, failure_code);
+}
+#endif
 char failure[512];
 #define ABORT(name, code) void name(const char *fmt, ...) { \
 	va_list ap; va_start(ap, fmt); vsnprintf(failure, sizeof(failure), fmt, ap); va_end(ap); \
-	EV("%s", failure); longjmp(parse_abort, code); }
+	EV("%s", failure); longjmp(action_abort, code); }
 #if !defined(TEST_WIRE) && !defined(TEST_BASELINE)
 ABORT(Host_Error, 1)
 #endif

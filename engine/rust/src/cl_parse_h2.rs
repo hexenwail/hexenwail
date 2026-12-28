@@ -5,12 +5,10 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// One Packet on the caller's stack. Each action is also the resume point:
-// the host executes it *after* H2_ParseNext returns, possibly aborting the
-// packet by longjmp. Neither client state nor the cursor is staged across
-// those calls. In particular demo playback, signon, cvars and precaches can
-// change in the callbacks. Only field accessors and infallible operations
-// (including the shared MSG readers) are called directly.
+// One Packet per server message. Each action is also the resume point.
+// Fallible calls use checked C callbacks so a host abort never jumps over
+// Rust. Read live state again after each callback: signon, playback, cvars
+// and precaches can all change while an action runs.
 
 use core::ffi::{c_char, CStr};
 use core::ptr;
@@ -72,7 +70,7 @@ pub enum Action {
     InventoryChanged, BeginInfo, WrongProtocol, BadClients, Scores, Title,
     TouchModel, WorldName, TouchSound, TooMany, Report, FileBase,
     NoWorld, SkipDemo, LoadWorld, ModelStatus, LoadModel, FindModel,
-    MissingModel, PlayerModels, AllocateItems, ItemIcons, BeginSounds, LoadSound,
+    MissingModel, PlayerModels, AllocateItems, BeginSounds, LoadSound,
     Progress, EndSounds, BuildWorld, FinishInfo, SaveMessage, PollMessage,
     InvalidMessage, ReliableMessage, NotNop, RestoreMessage, SendNop,
 }
@@ -166,9 +164,9 @@ struct Fields {
     viewheight: *mut f32, crouch: *mut f32, pitch: *mut f32, roll: *mut f32,
     ground: *mut i32, water: *mut i32, paused: *mut i32, viewentity: *mut i32,
     view_flags: *mut i32, tint: *mut u8, track: *mut i32, looptrack: *mut i32,
-    midi: *mut c_char, mod_name: *mut c_char, level: *mut c_char,
+    midi: *mut c_char, mod_name: *mut c_char, level: *mut c_char, map_name: *mut c_char,
     maxclients: *mut i32, gametype: *mut i32, num_entities: *mut i32, num_statics: *mut i32,
-    models: *mut Model, world: *mut Model, scores: *const *mut Score,
+    models: *mut Model, world: *mut Model, samples: *mut *mut u8, scores: *mut *mut Score,
     items: *mut *mut Item, num_items: *mut i32,
     pages: *mut Page, next_page: *mut i32, puzzles: *mut [c_char; 10],
     objectives: *mut u32, objectives2: *mut u32, camera: *mut i32,
@@ -269,13 +267,15 @@ static F: Fields = unsafe {
         midi: (&raw mut cl.midi).cast(),
         mod_name: (&raw mut cl.mod_name).cast(),
         level: (&raw mut cl.level_name).cast(),
+        map_name: (&raw mut cl.map_name).cast(),
         maxclients: &raw mut cl.max_clients,
         gametype: &raw mut cl.game_type,
         num_entities: &raw mut cl.num_entities,
         num_statics: &raw mut cl.num_statics,
         models: (&raw mut cl.models).cast(),
         world: &raw mut cl.world,
-        scores: &raw const cl.scores,
+        samples: (&raw mut cl.sounds).cast(),
+        scores: &raw mut cl.scores,
         items: (&raw mut cl.extra_items).cast(),
         num_items: &raw mut cl.extra_count,
         pages: (&raw mut cl.inventory).cast(),
@@ -428,26 +428,27 @@ const SERVICES: [&CStr; 59] = [
     c"svc_fog", c"svc_stopsound_large", c"svc_sound_update_pos_large",
 ];
 
-#[no_mangle]
-pub extern "C" fn H2_ServiceName(cmd: i32) -> *const c_char {
+fn service_name(cmd: i32) -> *const c_char {
     SERVICES.get(cmd as usize).copied().unwrap_or(c"<unnamed>").as_ptr()
 }
 
 // Both dialects use the same framing. Offer a hint only after a failure;
 // never guess from the angle bytes.
-#[no_mangle]
-pub unsafe extern "C" fn H2_ProtocolHint() -> *const c_char {
+unsafe fn protocol_hint() -> *const c_char {
     if cl_protocol != RAVEN_112 { c"" }
     else if js() { c"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
     else { c"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
     .as_ptr()
 }
 
+extern "C" {
+    fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
+}
+
 // Console output can refresh the screen during signon. Keep that exit
 // inside the checked host callback and preserve each print boundary.
 unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
     extern "C" {
-        fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
         fn Host_TryPacketPrint(text: *const c_char) -> i32;
     }
     macro_rules! emit {
@@ -470,11 +471,26 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
         }
         (End, 1) => emit!(c"Ent: %i (%i bytes)", p.entities, p.bytes),
         (End, 2) => emit!(c"%3i:END OF MESSAGE\n", msg_readcount - 1),
+        (Print, _) => {
+            // Do not pass unbounded server text through the formatting buffer.
+            if Host_TryPacketPrint(p.s) != 0 { return Err(()); }
+        }
+        (FullStatics, _) => emit!(c"Too many static entities\n"),
+        (WrongProtocol, _) => emit!(c"Server returned version %i, not %i, %i, %i or %i\n",
+            cl_protocol, RAVEN_112, 20i32, UH2, HEXENWAIL),
+        (BadClients, _) => emit!(c"Bad maxclients (%d) from server\n", *F.maxclients),
+        (Title, _) => {
+            emit!(c"\n");
+            emit!(c"%c%s\n", 2i32, F.level);
+        }
+        (TooMany, _) => emit!(c"Server sent too many %s\n", p.s),
+        (NoWorld, _) => emit!(c"ERROR: World model name is empty! Cannot load map.\n"),
+        (SkipDemo, _) => emit!(c"Warning: Demo has corrupt model list, skipping to next demo\n"),
         (Unknown, _) => {
             emit!(c"Illegible server message: %d (0x%02x) at offset %d\n", p.cmd, p.cmd, p.pos);
             if p.prev >= 0 {
                 emit!(c"  previous message: %s (%d) at offset %d, %d bytes\n",
-                    H2_ServiceName(p.prev), p.prev, p.prev_pos, p.pos - p.prev_pos);
+                    service_name(p.prev), p.prev, p.prev_pos, p.pos - p.prev_pos);
             } else if p.prev == -2 {
                 emit!(c"  previous message: entity fast update at offset %d\n", p.prev_pos);
             }
@@ -506,10 +522,6 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
     Ok(())
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn H2_PacketDiagnostic(p: &Packet) -> i32 {
-    diagnostic(p).is_err() as i32
-}
 
 unsafe fn angle() -> f32 { wire_angle(js()) }
 unsafe fn wire_angle(js19: bool) -> f32 {
@@ -1167,12 +1179,17 @@ impl Packet {
             }
             Scores => { level_name(); Title }
             Title => {
+                ptr::write_bytes(F.models, 0, MODELS as usize);
                 self.models = 1;
                 MODEL_NAMES[1][0] = 0;
                 self.model_list()
             }
             TouchModel => self.model_list(),
-            WorldName => { self.sounds = 1; self.sound_list() }
+            WorldName => {
+                ptr::write_bytes(F.samples, 0, SOUNDS as usize);
+                self.sounds = 1;
+                self.sound_list()
+            }
             TouchSound => self.sound_list(),
             Report => {
                 if *F.precache != 0 {
@@ -1213,10 +1230,14 @@ impl Packet {
             PlayerModels if (*F.items).is_null() => AllocateItems,
             AllocateItems => {
                 *F.num_items = 15;
-                for i in 0..15 { (*(*F.items).add(i)).id = i as i32 + 1; }
-                ItemIcons
+                for i in 0..15 {
+                    let item = &mut *(*F.items).add(i);
+                    item.id = i as i32 + 1;
+                    q_snprintf(item.icon.as_mut_ptr(), item.icon.len(), c"gfx/arti%02d.lmp".as_ptr(), i as i32);
+                }
+                self.extensions()
             }
-            ItemIcons | PlayerModels => self.extensions(),
+            PlayerModels => self.extensions(),
             EndSounds => {
                 total_loading_size = 0;
                 loading_stage = 0;
@@ -1414,12 +1435,284 @@ impl Packet {
     }
 }
 
-/// # Safety
-/// The C caller supplies a zeroed packet on first entry and resumes it
-/// only after completing the requested action. Single-threaded like MSG_*.
-#[no_mangle]
-pub unsafe extern "C" fn H2_ParseNext(packet: *mut Packet) -> Action {
-    let p = &mut *packet;
+unsafe fn advance(p: &mut Packet) -> Action {
     p.resume = p.next();
     p.resume
+}
+
+// Return a disposition to the checked boundary; no nonlocal exits run
+// across this frame, including on a malformed keepalive during precache.
+#[repr(i32)]
+enum Disposition { Drop = 1, Fatal, EndGame }
+
+#[cold]
+unsafe fn packet_error(p: &Packet) -> i32 {
+    extern "C" {
+        fn Host_PacketError(kind: Disposition, message: *const c_char) -> i32;
+    }
+    let mut text = core::mem::MaybeUninit::<[c_char; 1024]>::uninit();
+    macro_rules! drop_packet {
+        ($message:expr) => { Host_PacketError(Disposition::Drop, $message.as_ptr()) };
+        ($format:expr, $($arg:expr),+) => {{
+            let out = text.as_mut_ptr().cast();
+            q_snprintf(out, 1024, $format.as_ptr(), $($arg),+);
+            Host_PacketError(Disposition::Drop, out)
+        }};
+    }
+    match p.resume {
+        BadRead => drop_packet!(c"CL_ParseServerMessage: Bad server message%s", protocol_hint()),
+        Unknown => drop_packet!(c"CL_ParseServerMessage: Illegible server message %d%s", p.cmd, protocol_hint()),
+        Disconnect => Host_PacketError(Disposition::EndGame, c"Server disconnected\n".as_ptr()),
+        BadVersion => drop_packet!(c"CL_ParseServerMessage: Server is protocol %i instead of %i, %i, %i or %i",
+            cl_protocol, RAVEN_112, 20i32, UH2, HEXENWAIL),
+        BadSignon => drop_packet!(c"Received signon %i when at %i", p.x, *F.signon),
+        BadStat => {
+            let out = text.as_mut_ptr().cast();
+            q_snprintf(out, 1024, c"svc_updatestat: %i is invalid".as_ptr(), p.x);
+            Host_PacketError(Disposition::Fatal, out)
+        }
+        BadStyle => Host_PacketError(Disposition::Fatal, c"svc_lightstyle > MAX_LIGHTSTYLES".as_ptr()),
+        BadSlot => drop_packet!(c"CL_ParseServerMessage: %s > MAX_CLIENTS", service_name(p.cmd)),
+        BadFinale => drop_packet!(c"CL_ParseServerMessage: svc_finale from Hexen II gamecode"),
+        BadSell => drop_packet!(c"CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode"),
+        BadSoundEntity => drop_packet!(c"CL_ParseStartSoundPacket: ent = %i", p.x),
+        BadUpdateEntity => drop_packet!(c"svc_sound_update_pos: ent = %i", p.x),
+        BadBaseline => drop_packet!(c"CL_ParseBaseline: bad modelindex %i%s", p.y, protocol_hint()),
+        BadEntity => drop_packet!(c"CL_EntityNum: %i is an invalid number%s", p.num, protocol_hint()),
+        BadModel => drop_packet!(c"CL_ParseUpdate: bad modnum%s", protocol_hint()),
+        Truncated => drop_packet!(c"Truncated entity update%s", protocol_hint()),
+        Unsupported => drop_packet!(c"Unsupported entity update bit 20 on protocol %i%s", cl_protocol, protocol_hint()),
+        BadRemoval => drop_packet!(c"CL_ParseServerMessage: Entity %d exceeds MAX_EDICTS (%d)", p.num, EDICTS),
+        MissingModel => drop_packet!(c"Model %s not found", p.s),
+        InvalidMessage => drop_packet!(c"CL_KeepaliveMessage: CL_GetMessage failed"),
+        ReliableMessage => drop_packet!(c"CL_KeepaliveMessage: received a message"),
+        NotNop => drop_packet!(c"CL_KeepaliveMessage: datagram wasn't a nop"),
+        _ => unreachable!(),
+    }
+}
+
+// Loading a model or sound can poll the same network buffer for keepalives.
+// Save only the occupied bytes, and do not retain a borrow over the poll.
+#[no_mangle]
+pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
+    extern "C" {
+        fn Host_TryParseAction(packet: *mut Packet) -> i32;
+        fn Sys_DoubleTime() -> f64;
+        fn Host_TryParticle(org: *mut f32, dir: *mut f32, color: i32, count: i32) -> i32;
+        fn Host_TryParticle2(org: *mut f32, min: *mut f32, max: *mut f32, color: i32, effect: i32, count: i32) -> i32;
+        fn Host_TryParticle3(org: *mut f32, bounds: *mut f32, color: i32, effect: i32, count: i32) -> i32;
+        fn Host_TryParticle4(org: *mut f32, radius: f32, color: i32, effect: i32, count: i32) -> i32;
+        fn Host_TryExplosion(org: *mut f32, color: i32, radius: i32, count: i32) -> i32;
+        fn Host_TryRain(org: *mut f32, size: *mut f32, x: i32, y: i32, z: i32, color: i32, count: i32) -> i32;
+        fn Host_TrySound(ent: i32, channel: i32, sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
+        fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
+        fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
+        fn Host_TryUpdateSound(ent: i32, channel: i32, org: *mut f32) -> i32;
+        fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
+        fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
+        fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
+        fn Host_TryAddEfrags(entity: *mut u8) -> i32;
+        fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
+        fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
+        fn SCR_CenterPrint(text: *const c_char);
+        fn Cbuf_AddText(text: *const c_char);
+        fn SbarQ_Finale(text: *const c_char);
+        fn SbarQ_FinaleQuakeMaps(text: *const c_char);
+        fn Sky_LoadSkyBox(text: *const c_char);
+        fn Mod_TouchModel(text: *const c_char);
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_TouchSound")]
+        fn S_TouchSound(text: *const c_char);
+        fn CL_NewTranslation(index: i32);
+        fn CL_Muzzle_NewEntity(index: i32);
+        fn CL_Muzzle_Removed(index: i32);
+        fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
+        fn Host_TryLoadingStatus(text: *const c_char) -> i32;
+        fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
+        fn SCR_LoadingTick();
+        fn R_NewMap();
+        fn Host_LoadStrings();
+        fn CL_LoadPuzzleStrings();
+        fn CL_LoadInfoStrings();
+        fn Game_HasPortals() -> i32;
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_HunkCheck")]
+        fn Hunk_Check();
+        static mut menu_disabled_mouse: i32;
+        fn IN_ActivateMouse();
+        fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
+        fn CL_SignonReply();
+        fn CL_LatchFixAngle();
+        fn Sbar_Changed();
+        fn SbarQ_Intermission();
+        fn V_ParseDamage();
+        fn CL_ParseTEnt();
+        fn CL_ParseEffect();
+        fn CL_EndEffect();
+        fn Fog_ParseServerMessage();
+        fn CL_DemoKeys_Clear();
+        fn D_ShowLoadingSize();
+        fn SB_InvChanged();
+        fn CL_StopPlayback();
+        fn CL_NextDemo();
+        fn SCR_BeginLoadingPlaque();
+        fn CL_ClearState();
+        fn CL_PrecacheTEntSounds();
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_ClearPrecache")]
+        fn S_ClearPrecache();
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_BeginPrecaching")]
+        fn S_BeginPrecaching();
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_EndPrecaching")]
+        fn S_EndPrecaching();
+    }
+    // The host catches non-local exits below Rust. Never run a later step
+    // (especially CL_ClearState or CL_NextDemo) after a cancelled callback.
+    macro_rules! checked {
+        ($call:expr) => {{
+            let status = $call;
+            if status != 0 { return status; }
+        }};
+    }
+    macro_rules! invoke {
+        ($callback:ident) => { checked!(Cmd_TryInvoke($callback)) };
+    }
+    macro_rules! loading {
+        ($format:expr, $($arg:expr),+) => {{
+            let mut text = core::mem::MaybeUninit::<[c_char; 64]>::uninit();
+            let out = text.as_mut_ptr().cast();
+            q_snprintf(out, 64, $format.as_ptr(), $($arg),+);
+            checked!(Host_TryLoadingStatus(out));
+            invoke!(SCR_LoadingTick);
+        }};
+    }
+    static mut SAVED_DATA: [u8; 32768] = [0; 32768];
+    let mut saved = core::mem::MaybeUninit::<SizeBufC>::uninit();
+    let mut packet: Packet = core::mem::zeroed();
+    loop {
+        let action = advance(&mut packet);
+        let print = match action {
+            PacketStart | Show | End => *F.shownet != 0,
+            Print | FullStatics | WrongProtocol | BadClients | Title | TooMany | NoWorld |
+            Unknown | SkipDemo => true,
+            _ => false,
+        };
+        if print && diagnostic(&packet).is_err() { return 1; }
+        match action {
+            End | Done => return 0,
+            PacketStart | Show | Print | FullStatics | WrongProtocol | BadClients |
+            Title | TooMany | NoWorld => continue,
+            BadRead | Unknown | Disconnect | BadVersion | BadSignon | BadStat | BadStyle |
+            BadSlot | BadFinale | BadSell | BadSoundEntity | BadUpdateEntity | BadBaseline |
+            BadEntity | BadModel | Truncated | Unsupported | BadRemoval | MissingModel |
+            InvalidMessage | ReliableMessage | NotNop => return packet_error(&packet),
+            Particle => checked!(Host_TryParticle(
+                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.x, packet.y)),
+            Particle2 => checked!(Host_TryParticle2(
+                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.b.as_mut_ptr(), packet.x, packet.z, packet.y)),
+            Particle3 => checked!(Host_TryParticle3(
+                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.x, packet.z, packet.y)),
+            Particle4 => checked!(Host_TryParticle4(
+                packet.origin.as_mut_ptr(), packet.a[0], packet.x, packet.z, packet.y)),
+            Explosion => checked!(Host_TryExplosion(
+                packet.origin.as_mut_ptr(), packet.x, packet.y, packet.z)),
+            Rain => checked!(Host_TryRain(
+                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.x, packet.y, 0, packet.z, packet.w)),
+            Sound => checked!(Host_TrySound(
+                packet.x, packet.y, *F.samples.add(packet.z as usize), packet.origin.as_mut_ptr(), packet.a[0], packet.a[1])),
+            StaticSound => checked!(Host_TryStaticSound(
+                *F.samples.add(packet.z as usize), packet.origin.as_mut_ptr(), packet.x as f32, packet.y as f32)),
+            StopSound => checked!(Host_TryStopSound(
+                packet.x, packet.y)),
+            UpdateSound => checked!(Host_TryUpdateSound(
+                packet.x, packet.y, packet.origin.as_mut_ptr())),
+            Scores | AllocateItems => {
+                let (bytes, name) = if action == Scores {
+                    (*F.maxclients as usize * core::mem::size_of::<Score>(), c"scores")
+                } else {
+                    (core::mem::size_of::<[Item; 256]>(), c"ex_items_cl")
+                };
+                let mut allocation = ptr::null_mut();
+                checked!(Host_TryPacketAlloc(bytes as i32, name.as_ptr(), &mut allocation));
+                if action == Scores { *F.scores = allocation.cast(); }
+                else { *F.items = allocation.cast(); }
+            }
+            FileBase => COM_FileBase(packet.s, F.map_name, 40),
+            ModelStatus => loading!(c"Precaching models %d/%d", packet.index, packet.models - 1),
+            BuildWorld => {
+                checked!(Host_TryLoadingStatus(c"Building world".as_ptr()));
+                invoke!(SCR_LoadingTick);
+                invoke!(R_NewMap);
+                if *F.active == 0 { invoke!(Host_LoadStrings); }
+                invoke!(CL_LoadPuzzleStrings);
+                if Game_HasPortals() != 0 { invoke!(CL_LoadInfoStrings); }
+                invoke!(Hunk_Check);
+                menu_disabled_mouse = 0;
+                invoke!(IN_ActivateMouse);
+            }
+            LoadSound => {
+                loading!(c"Precaching sounds %d/%d", packet.index, packet.sounds - 1);
+                checked!(Host_TryPrecacheSound(packet.s, F.samples.add(packet.index as usize)));
+            }
+            Center => checked!(Host_TryText(SCR_CenterPrint, packet.s)),
+            Stuff => checked!(Host_TryText(Cbuf_AddText, packet.s)),
+            Finale => checked!(Host_TryText(SbarQ_Finale, packet.s)),
+            MapsFinale => checked!(Host_TryText(SbarQ_FinaleQuakeMaps, packet.s)),
+            Sky => checked!(Host_TryText(Sky_LoadSkyBox, packet.s)),
+            TouchModel => checked!(Host_TryText(Mod_TouchModel, packet.s)),
+            TouchSound => checked!(Host_TryText(S_TouchSound, packet.s)),
+            Translate => checked!(Host_TryIndex(CL_NewTranslation, packet.x)),
+            NewEntity => checked!(Host_TryIndex(CL_Muzzle_NewEntity, packet.num)),
+            Removed => checked!(Host_TryIndex(CL_Muzzle_Removed, packet.num)),
+            Static => checked!(Host_TryAddEfrags(F.statics.add(packet.x as usize * F.stride))),
+            LoadWorld => {
+                loading!(c"Loading map %s", F.map_name);
+                checked!(Host_TryLoadModel(packet.s, F.models.add(1)));
+            }
+            LoadModel => checked!(Host_TryLoadModel(packet.s, F.models.add(packet.index as usize))),
+            FindModel => checked!(Host_TryFindModel(packet.s, F.models.add(packet.index as usize))),
+            Signon => invoke!(CL_SignonReply),
+            Latch => invoke!(CL_LatchFixAngle),
+            ScoreStart => invoke!(Sbar_Changed),
+            Music => invoke!(CL_PlayMapMusic),
+            QuakeIntermission => invoke!(SbarQ_Intermission),
+            Damage => invoke!(V_ParseDamage),
+            Temp => invoke!(CL_ParseTEnt),
+            StartEffect => invoke!(CL_ParseEffect),
+            EndEffect => invoke!(CL_EndEffect),
+            Fog => invoke!(Fog_ParseServerMessage),
+            DemoBarrier => invoke!(CL_DemoKeys_Clear),
+            Progress => invoke!(D_ShowLoadingSize),
+            InventoryChanged => {
+                if packet.x != 0 { invoke!(Sbar_Changed); }
+                if packet.y != 0 { invoke!(SB_InvChanged); }
+            }
+            SkipDemo => {
+                invoke!(CL_StopPlayback);
+                invoke!(CL_NextDemo);
+            }
+            BeginSounds => {
+                invoke!(S_ClearPrecache);
+                invoke!(S_BeginPrecaching);
+            }
+            EndSounds => {
+                invoke!(S_EndPrecaching);
+                invoke!(CL_PrecacheTEntSounds);
+            }
+            SaveMessage => {
+                saved.write((&raw const net_message).read());
+                ptr::copy_nonoverlapping(net_message.data, (&raw mut SAVED_DATA).cast(), net_message.cursize as usize);
+            }
+            RestoreMessage => {
+                // Only the zero-result poll after SaveMessage reaches here.
+                net_message = saved.assume_init_read();
+                ptr::copy_nonoverlapping((&raw const SAVED_DATA).cast(), net_message.data, net_message.cursize as usize);
+                packet.clock = Sys_DoubleTime();
+            }
+            _ => {
+                checked!(Host_TryParseAction(&mut packet));
+                if action == BeginInfo {
+                    if *F.playback != 0 { invoke!(SCR_BeginLoadingPlaque); }
+                    invoke!(CL_ClearState);
+                }
+            }
+        }
+    }
 }

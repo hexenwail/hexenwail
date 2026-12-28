@@ -13,7 +13,7 @@ case $#:$* in
 esac
 for target in WEBSOFT GLQUAKE; do
     "${CC:-cc}" -std=gnu11 -O2 -Wall -Werror -Icommon -Iengine/h2shared -Iengine/hexen2 \
-        -Iengine/rust -DTRACE_PARSER -D"$target" "$src"/{gen_fixtures,packets,callbacks,original}.c \
+        -Iengine/rust -DTRACE_PARSER -DFROZEN_PARSER -D"$target" "$src"/{gen_fixtures,packets,callbacks,original}.c \
         engine/h2shared/{msg_io,sizebuf}.c common/strlcpy.c -lm -o "$work/gen"
     timeout 8 "$work/gen" "${@:2}" >"$work/$target.txt"
     if [[ ${2:-} == inventory ]]; then
