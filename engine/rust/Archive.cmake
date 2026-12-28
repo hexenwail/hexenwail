@@ -142,6 +142,22 @@ function(engine_rs_archive variant)
             unset(_cargo_config)
         endif()
     endif()
+    set(_cargo_env ${CMAKE_COMMAND} -E env ${_rust_export_env} CARGO_TARGET_DIR=${_rust_target_dir})
+    set(_cargo_args --release --locked ${_cargo_config} --manifest-path ${_manifest} ${_rust_target_args})
+    set(_cargo_build ${CARGO_EXECUTABLE} build ${_cargo_args} --no-default-features --features ${_cargo_features})
+    if(RUST_ARCHIVE_ONLY AND RUST_DEPS_ONLY)
+        # Nix's manifest-only source has neither generated headers nor the
+        # engine build script. Keep only third-party Cargo artifacts.
+        set(_packages --package engine-rs)
+        if("audio_runtime" IN_LIST ARGN)
+            list(APPEND _packages --package engine-audio)
+        endif()
+        add_custom_target(engine_rs_${variant}
+            COMMAND ${_cargo_env} ${_cargo_build}
+            COMMAND ${_cargo_env} ${CARGO_EXECUTABLE} clean ${_cargo_args} ${_packages}
+            VERBATIM)
+        return()
+    endif()
     if("debuglog" IN_LIST ARGN)
         # Match the HW_GIT_VERSION selected for the engine, including the
         # no-Git case where quakedef.h supplies HW_BASE_VERSION instead.
@@ -160,16 +176,7 @@ function(engine_rs_archive variant)
     add_custom_command(
         OUTPUT ${_rust_lib}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/rust/${variant}
-        COMMAND ${CMAKE_COMMAND} -E env
-                ${_rust_export_env}
-                ${_soundfont_env}
-                ${_av_env}
-                ${_rust_version_env}
-                CARGO_TARGET_DIR=${_rust_target_dir}
-                ${CARGO_EXECUTABLE} build --release --locked ${_cargo_config}
-                --manifest-path ${_manifest}
-                ${_rust_target_args}
-                --no-default-features --features ${_cargo_features}
+        COMMAND ${_cargo_env} ${_soundfont_env} ${_av_env} ${_rust_version_env} ${_cargo_build}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 ${_rust_out_dir}/${_archive_name} ${_rust_lib}
         DEPENDS ${RUST_ENGINE_RS_DIR}/Cargo.toml
