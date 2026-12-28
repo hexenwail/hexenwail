@@ -1488,6 +1488,22 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
     extern "C" {
         fn Host_TryParseAction(packet: *mut Packet) -> i32;
         fn Sys_DoubleTime() -> f64;
+        fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
+        fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
+        fn Host_TryAddEfrags(entity: *mut u8) -> i32;
+        fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
+        fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
+        fn SCR_CenterPrint(text: *const c_char);
+        fn Cbuf_AddText(text: *const c_char);
+        fn SbarQ_Finale(text: *const c_char);
+        fn SbarQ_FinaleQuakeMaps(text: *const c_char);
+        fn Sky_LoadSkyBox(text: *const c_char);
+        fn Mod_TouchModel(text: *const c_char);
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_TouchSound")]
+        fn S_TouchSound(text: *const c_char);
+        fn CL_NewTranslation(index: i32);
+        fn CL_Muzzle_NewEntity(index: i32);
+        fn CL_Muzzle_Removed(index: i32);
         fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
         fn CL_SignonReply();
         fn CL_LatchFixAngle();
@@ -1515,11 +1531,14 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
     }
     // The host catches non-local exits below Rust. Never run a later step
     // (especially CL_ClearState or CL_NextDemo) after a cancelled callback.
-    macro_rules! invoke {
-        ($callback:ident) => {{
-            let status = Cmd_TryInvoke($callback);
+    macro_rules! checked {
+        ($call:expr) => {{
+            let status = $call;
             if status != 0 { return status; }
         }};
+    }
+    macro_rules! invoke {
+        ($callback:ident) => { checked!(Cmd_TryInvoke($callback)) };
     }
     static mut SAVED_DATA: [u8; 32768] = [0; 32768];
     let mut saved = core::mem::MaybeUninit::<SizeBufC>::uninit();
@@ -1541,6 +1560,23 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             BadSlot | BadFinale | BadSell | BadSoundEntity | BadUpdateEntity | BadBaseline |
             BadEntity | BadModel | Truncated | Unsupported | BadRemoval | MissingModel |
             InvalidMessage | ReliableMessage | NotNop => return packet_error(&packet),
+            Center => checked!(Host_TryText(SCR_CenterPrint, packet.s)),
+            Stuff => checked!(Host_TryText(Cbuf_AddText, packet.s)),
+            Finale => checked!(Host_TryText(SbarQ_Finale, packet.s)),
+            MapsFinale => checked!(Host_TryText(SbarQ_FinaleQuakeMaps, packet.s)),
+            Sky => checked!(Host_TryText(Sky_LoadSkyBox, packet.s)),
+            TouchModel => checked!(Host_TryText(Mod_TouchModel, packet.s)),
+            TouchSound => checked!(Host_TryText(S_TouchSound, packet.s)),
+            Translate => checked!(Host_TryIndex(CL_NewTranslation, packet.x)),
+            NewEntity => checked!(Host_TryIndex(CL_Muzzle_NewEntity, packet.num)),
+            Removed => checked!(Host_TryIndex(CL_Muzzle_Removed, packet.num)),
+            Static => checked!(Host_TryAddEfrags(F.statics.add(packet.x as usize * F.stride))),
+            LoadWorld => {
+                checked!(Host_TryParseAction(&mut packet));
+                checked!(Host_TryLoadModel(packet.s, F.models.add(1)));
+            }
+            LoadModel => checked!(Host_TryLoadModel(packet.s, F.models.add(packet.index as usize))),
+            FindModel => checked!(Host_TryFindModel(packet.s, F.models.add(packet.index as usize))),
             Signon => invoke!(CL_SignonReply),
             Latch => invoke!(CL_LatchFixAngle),
             ScoreStart => invoke!(Sbar_Changed),
@@ -1580,8 +1616,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 packet.clock = Sys_DoubleTime();
             }
             _ => {
-                let status = Host_TryParseAction(&mut packet);
-                if status != 0 { return status; }
+                checked!(Host_TryParseAction(&mut packet));
                 if action == BeginInfo {
                     if *F.playback != 0 { invoke!(SCR_BeginLoadingPlaque); }
                     invoke!(CL_ClearState);

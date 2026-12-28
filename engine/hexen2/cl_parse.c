@@ -24,14 +24,10 @@
 #include "game_rules.h"
 #include "bgmusic.h"
 #include "cdaudio.h"
-#include "cl_muzzle.h"
 #include "quake_stats.h"
 #if defined(GLQUAKE)
 #include "gl_postprocess.h"
 #endif
-
-/* gl_sky.c */
-void Sky_LoadSkyBox (const char *name);
 
 int		cl_protocol;	/* protocol version used by the server */
 int		LastServerMessageSize;
@@ -159,13 +155,7 @@ void CL_ParseAction (void *opaque)
 			Con_Diagf (MAP, "Server: Hexen II %.2f (gamecode CRC %u)\n", ENGINE_VERSION, pr_crc);
 		else Con_Printf ("%s\n", p->s);
 		break;
-	case HP_Center: SCR_CenterPrint (p->s); break;
-	case HP_Stuff: Cbuf_AddText (p->s); break;
-	case HP_Translate: CL_NewTranslation (p->x); break;
 	case HP_Intermission: CL_SetupIntermission (p->x); vid.recalc_refdef = true; break;
-	case HP_Finale: SbarQ_Finale (p->s); break;
-	case HP_MapsFinale: SbarQ_FinaleQuakeMaps (p->s); break;
-	case HP_Sky: Sky_LoadSkyBox (p->s); break;
 	case HP_ModName: Con_DPrintf ("Server gamedir: %s\n", cl.mod_name); break;
 	case HP_Plaque: SCR_SetPlaqueMessage (p->x >= 0 ? Host_GetString (p->x) : ""); break;
 	case HP_Sound: S_StartSound (p->x, p->y, cl.sound_precache[p->z], p->origin, p->a[0], p->a[1]); break;
@@ -180,26 +170,21 @@ void CL_ParseAction (void *opaque)
 	case HP_Particle4: R_RunParticleEffect4 (p->origin, p->a[0], p->x, (ptype_t)p->z, p->y); break;
 	case HP_Explosion: R_ColoredParticleExplosion (p->origin, p->x, p->y, p->z); break;
 	case HP_Rain: R_RainEffect (p->origin, p->a, p->x, p->y, 0, p->z, p->w); break;
-	case HP_Static: R_AddEfrags (&cl_static_entities[p->x]); break;
 	case HP_Skin:
 #ifdef GLQUAKE
 		R_TranslatePlayerSkin (p->num - 1);
 #endif
 		break;
-	case HP_NewEntity: CL_Muzzle_NewEntity (p->num); break;
-	case HP_Removed: CL_Muzzle_Removed (p->num); break;
 	case HP_InventoryCount: INV_UpdateExItem (cl.ex_inventory, p->x, p->y, false); break;
 	case HP_BeginInfo:
 		if (!sv.active) Con_ResetReport (CON_REPORT_MAP);
 		Con_Tracef ("Server info: %d bytes, offset %d\n", net_message.cursize, msg_readcount);
 		break;
 	case HP_Scores: cl.scores = Hunk_AllocName (cl.maxclients*sizeof(*cl.scores), "scores"); break;
-	case HP_TouchModel: Mod_TouchModel (p->s); break;
 	case HP_WorldName:
 		Con_Diagf (MAP, "World model: %s\n", p->s);
 		memset (cl.sound_precache, 0, sizeof(cl.sound_precache));
 		break;
-	case HP_TouchSound: S_TouchSound (p->s); break;
 	case HP_Report:
 		Con_Diagf (MAP, "Precache: %d/%d models, %d/%d sounds\n",
 			p->models - 1, MAX_MODELS - 1, p->sounds - 1, p->x - 1);
@@ -208,14 +193,11 @@ void CL_ParseAction (void *opaque)
 	case HP_LoadWorld:
 		SCR_SetLoadingStatus ("Loading map %s", cl.mapname);
 		SCR_LoadingTick ();
-		cl.model_precache[1] = Mod_ForName (p->s, false);
 		break;
 	case HP_ModelStatus:
 		SCR_SetLoadingStatus ("Precaching models %d/%d", p->index, p->models - 1);
 		SCR_LoadingTick ();
 		break;
-	case HP_LoadModel: cl.model_precache[p->index] = Mod_ForName (p->s, false); break;
-	case HP_FindModel: cl.model_precache[p->index] = Mod_FindName (p->s); break;
 	case HP_PlayerModels:
 		for (i = 0; i < MAX_PLAYER_CLASS; i++)
 			player_models[i] = Game_ClassAvailable (i + 1) ? Mod_FindName (game_classes[i].model) : NULL;

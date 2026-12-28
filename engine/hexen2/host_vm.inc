@@ -75,6 +75,18 @@ int Host_TryLoadModel (const char *name, qmodel_t **model)
 {
 	HOST_CALLBACK (*model = Mod_ForName (name, false));
 }
+int Host_TryText (void (*callback)(const char *), const char *text)
+{
+	HOST_CALLBACK (callback (text));
+}
+int Host_TryIndex (void (*callback)(int), int index)
+{
+	HOST_CALLBACK (callback (index));
+}
+int Host_TryFindModel (const char *name, qmodel_t **out)
+{
+	HOST_CALLBACK (*out = Mod_FindName (name));
+}
 #include "host_save.h"
 int Host_TryUpdateEffects (sizebuf_t *msg)
 {
