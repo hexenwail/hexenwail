@@ -233,11 +233,11 @@ while read -r sym; do
 	[ -n "$sym" ] && symbols+=("$sym")
 done < <(grep -oE '^(const char|char|void|int|long|qboolean|size_t|byte|unsigned int|fshandle_t|FILE) +\**([A-Za-z_][A-Za-z0-9_]*) *\(' \
 	"$root/engine/h2shared/quakefs.h" | grep -oE '[A-Za-z_][A-Za-z0-9_]* *\($' | tr -d ' (' | sort -u \
-	| grep -vE '^(FS_MakePath_VA|FS_MakePath_VABUF|FS_ResolveCasePath)$')
+	| grep -vE '^(FS_MakePath_VA|FS_MakePath_VABUF)$')
 # The variadic and dirent entry points come from the C shim
 # (engine/rust/quakefs_variadic.c), which is compiled per target, so they are
 # checked in the binaries below and not in the archive.
-shim_binary_symbols=(FS_MakePath_VA FS_MakePath_VABUF FS_ResolveCasePath QuakeFS_CaseCacheFlush)
+shim_binary_symbols=(FS_MakePath_VA FS_MakePath_VABUF QuakeFS_OpenDir QuakeFS_CloseDir QuakeFS_ReadName QuakeFS_Clock QuakeFS_DirStat)
 globals=(fs_gamedir_nopath gameflags fs_filesize file_from_pak oem registered)
 for sym in "${symbols[@]}"; do
 	n=$(nm "$archive" 2>/dev/null | grep -cE " T ${sym}\$" || true)
