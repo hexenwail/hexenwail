@@ -777,7 +777,6 @@ set(SOFT_RENDERER_SOURCES
 set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/cl_effect.c
     ${ENGINE_TOP}/hexen2/cl_muzzle.c
-    ${ENGINE_TOP}/hexen2/cl_tent.c
     ${ENGINE_TOP}/hexen2/console.c
     ${ENGINE_TOP}/hexen2/keys.c
     ${ENGINE_TOP}/hexen2/menu.c

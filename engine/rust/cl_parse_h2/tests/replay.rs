@@ -3,6 +3,8 @@
 // Keep properties in the parser's module: inspect the actual continuations
 // without making any more of the shipping API public.
 include!("../../src/cl_parse_h2.rs");
+#[path = "../../src/cl_tent.rs"]
+mod cl_tent;
 #[path = "../../src/brush_types.rs"]
 pub mod brush_types;
 #[path = "../../src/msg_io.rs"]
@@ -143,6 +145,59 @@ fn packets() { isolated("packets", || replay(0)); }
 fn inventory() { isolated("inventory", || replay(1)); }
 #[test]
 fn truncated_item() { isolated("truncated_item", || replay(2)); }
+
+#[test]
+fn temporary_effects() {
+    use cl_tent::{sound, Action::*, Effect, CL_DecodeTEnt};
+    isolated("temporary_effects", || unsafe {
+        let mut e = Effect::default();
+        let mut data = [8, 0, 240, 255, 4, 0, 0x5a];
+        for id in 0..=255 {
+            begin(&mut data);
+            MSG_BeginReading();
+            let action = CL_DecodeTEnt(id, &mut e);
+            let quake = matches!(id, 128 | 129 | 131 | 132 | 135 | 136);
+            assert_eq!(e.quake != 0, quake);
+            if quake || matches!(id, 0..=4 | 7 | 8 | 10 | 11) {
+                assert_eq!(e.pos, [1.0, -2.0, 0.5]);
+                assert_eq!(byte(), 0x5a);
+                if id == 132 { assert_eq!(action, Blob); }
+            } else if id >= 128 {
+                assert_eq!(action, Unknown);
+                assert_eq!(byte(), 8);
+            }
+        }
+        begin(&mut data[..5]);
+        MSG_BeginReading();
+        assert_eq!(CL_DecodeTEnt(132, &mut e), Skip);
+        assert_eq!((msg_badread, msg_readcount), (1, 4));
+        for id in 24..=32 {
+            let mut wire = [0; 18];
+            wire[..5].copy_from_slice(&[255, 255, 19, 5, 70]);
+            wire[16 + usize::from(id == 29)] = 0x5a;
+            begin(&mut wire);
+            MSG_BeginReading();
+            assert_eq!(CL_DecodeTEnt(id, &mut e), Stream);
+            assert_eq!((e.entity, e.flags, e.duration), (-1, 19, 0.25));
+            assert_eq!(e.skin, if id == 29 { 70 } else { 0 });
+            assert_eq!(byte(), 0x5a);
+        }
+        let mut ids = [0u8; 12];
+        let bank: [*mut u8; 12] = core::array::from_fn(|i| ids.as_mut_ptr().add(i));
+        for (kind, index) in [(0,0), (1,0), (3,4), (4,4), (7,5), (8,6)] {
+            let h2 = if index < 5 { bank[index+7] } else { ptr::null_mut() };
+            assert_eq!(sound(&bank, kind, false, || 1), h2);
+            assert_eq!(sound(&bank, kind, true, || 1), bank[index]);
+            let mut missing = bank;
+            missing[index] = ptr::null_mut();
+            assert_eq!(sound(&missing, kind, true, || 1), h2);
+        }
+        for (roll, index) in [(0,3), (1,1), (2,2), (3,3)] {
+            let mut random = [5, roll].into_iter();
+            assert_eq!(sound(&bank, 0, true, || random.next().unwrap()), bank[index]);
+        }
+    });
+}
 
 // Direct advance tests: no C dispatch or fixture, only the layout
 // exported by the client. Every action is a return to the caller, including

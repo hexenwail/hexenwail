@@ -24,14 +24,14 @@
  *    reads hwcl_server_state -- the same latest-packet record -- and the
  *    predicted origin for the local player.
  *
- *  - Its own stream list.  Streams are drawn by Hexen II's cl_tent.c, which
+ *  - Its own stream list.  Streams are drawn by Hexen II's cl_stream.rs, which
  *    already renders every HW stream that arrives as a wire TE_STREAM_*;
  *    the effects that built streams directly (ice storm, hammer and chain
  *    lightning, sunstaff, cube beam) do so through CL_CreateStream.
  *
  *  - CL_NewTempEntity, which handed out entities in a visedict array of
  *    structs.  Hexen II's cl_visedicts is an array of pointers, so each
- *    explosion slot owns one entity_t here, the way cl_tent.c's streams
+ *    explosion slot owns one entity_t here, the way cl_stream.rs's streams
  *    and cl_effect.c's effects own theirs.
  *
  * Every model is looked up with Mod_ForName (..., false) on first use per
@@ -53,7 +53,7 @@
 #define HWEX_COLLIDE		2
 #define HWEX_STILL_FRAME	4
 
-/* cl_tent.c's STREAM_ATTACHED, and the stream numbers, which the two games
+/* cl_stream.rs's STREAM_ATTACHED, and the stream numbers, which the two games
  * share.  HWTE_STREAM_CHAIN / _FAMINE are in the TE_* enum already. */
 #define HWCL_STREAM_ATTACHED	16
 
@@ -231,7 +231,7 @@ enum
 };
 
 /* The original's CL_InitTEnts list, less the ones no temp entity plays
- * (tink1 is Hexen II's, and cl_tent.c already has it; hammersound and
+ * (tink1 is Hexen II's, and cl_tent.rs already has it; hammersound and
  * buzzbee belong to the entity-effect updaters).  Its swordExplode and
  * axeExplode were both weapons/explode.wav and are HWS_EXPLODE here. */
 static const char *const hwcl_tent_sound_names[HWS_COUNT] =
@@ -256,7 +256,7 @@ static const char *const hwcl_tent_sound_names[HWS_COUNT] =
 static sfx_t	*hwcl_tent_sfx[HWS_COUNT];
 
 /* From HWCL_LoadSounds, after S_ClearPrecache: these are handles into the
- * sound table that call just emptied, exactly like cl_tent.c's own. */
+ * sound table that call just emptied, exactly like cl_tent.rs's own. */
 static void HWCL_PrecacheTEntSounds (void)
 {
 	int	i;
@@ -1983,7 +1983,7 @@ static void HWCL_TEntEffect (int type)
 		{
 			HWCL_TEntSound (HWS_SUNSTAFF, org);
 			/* Drawn by Hexen II's SUNSTAFF2 stream renderer
-			 * (cl_tent.c CL_UpdateTEnts): a straight run of models[0]
+			 * (cl_stream.rs CL_UpdateTEnts): a straight run of models[0]
 			 * with [2] and [3] at the end.  That LOOKS DIFFERENT from
 			 * HexenWorld, whose renderer twisted two strands of [0]
 			 * and [1] around the beam in a spiral that shrank over its
