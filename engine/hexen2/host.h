@@ -78,7 +78,6 @@ extern	double		realtime;		// not bounded in any way, changed at
 						// start of every frame, never reset
 
 void Host_Init (void);
-void Host_InitCommands (void);
 void Host_Shutdown(void);
 void Host_WriteConfiguration (const char *fname);
 /* Host_Error and Host_EndGame doesn't return either due to Sys_Error() or longjmp() */
@@ -100,8 +99,8 @@ void Host_ClearMemory (void);
 
 void Host_RemoveGIPFiles (const char *path);
 void Host_DeleteSave (const char *savepath);
-int Host_CopyFiles(const char *source, const char *pat, const char *dest);
 int SaveGamestate (qboolean ClientsOnly);
+void Host_ReenterClients (int mode, double old_time, int listen);
 
 
 extern	int		current_skill;	// skill level for currently loaded level (in case
@@ -131,33 +130,19 @@ typedef struct {
 	unsigned int info_mask;
 	unsigned int info_mask2;
 	int          inv_artifact;   /* selected artifact id, -1 if none; uhexen2-1knr */
-	char         savedest[256];  /* MAX_OSPATH, destination save slot dir */
-	char         userdir[256];   /* MAX_OSPATH, FS_GetUserdir() snapshot */
+	char         savedest[256];  /* checked before submission, never truncated */
+	char         userdir[256];
 } savedata_t;
 
 int Host_ReadSaveTitle (FILE *file, char *title, char *scratch);
 
-/* APC queue */
-void AsyncQueue_Init(void);
-void AsyncQueue_Destroy(void);
-void AsyncQueue_Drain(void);
-void Host_InvokeOnMainThread(void (*func)(void *param), void *param);
-qboolean Host_TryInvokeOnMainThread(void (*func)(void *param), void *param);
-qboolean Host_OnMainThread(void);
-
-/* Con_Printf substitute that is safe to call from any thread: prints
- * directly on the main thread, otherwise defers to the next AsyncQueue_Drain. */
-void Host_PrintAsync (const char *fmt, ...) FUNC_PRINTF(1,2);
-
 /* Background save */
+#ifndef __EMSCRIPTEN__
+void Host_DrainSaveError(void);
 void Host_InitSave(void);
 void Host_ShutdownSave(void);
 void Host_WaitForSaveThread(void);
 qboolean Host_IsSaving(void);
-void Host_SubmitSave(const savedata_t *data);
-/* Shared with rust/src/host_save.rs. Native workers report any failure on
- * the main thread. The web command historically ignores long paths. */
-enum { SAVE_COMMITTED, SAVE_COPY_ERROR, SAVE_PATH_ERROR, SAVE_OPEN_ERROR, SAVE_WRITE_ERROR };
-int Host_CommitSave (const savedata_t *data);
+#endif
 
 #endif	/* HX2_HOST_H */

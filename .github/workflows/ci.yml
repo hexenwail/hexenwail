@@ -334,9 +334,7 @@ jobs:
       - name: Unit test H2 playerclass requests
         run: |
           set -euo pipefail
-          nix develop --command cc -std=gnu11 -Wall -Wextra -Werror -DSERVERONLY \
-            -Iengine/hexen2 -Iengine/h2shared -Icommon -Iengine/rust \
-            -o host_class_test engine/tests/host_class_test.c
+          nix develop --command rustc --edition=2021 --test engine/rust/src/host_class.rs -o host_class_test
           ./host_class_test
 
       - name: Unit test SV_CheckBottom corner box

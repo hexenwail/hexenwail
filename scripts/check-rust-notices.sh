@@ -164,12 +164,14 @@ derived_map() {
 	engine/rust/src/client_static.rs        engine/hexen2/client.h
 	engine/rust/src/cl_predict_hw.rs        engine/rust/cl_predict_hw/tests/original.inc
 	engine/rust/src/host_save.rs            engine/rust/host_save/tests/original.h
+	engine/rust/src/host_reentry.rs        engine/rust/host_save/tests/original.h
 	engine/rust/src/host_save.rs            engine/hexen2/host_cmd.c
-	engine/rust/src/host_save.rs            engine/hexen2/server/host_cmd.c
-	engine/rust/src/host_save.rs            engine/hexen2/host_async.c
+	engine/rust/src/host_save.rs            engine/hexen2/server/host_cmd.notice
+	engine/rust/src/host_save.rs            engine/hexen2/host_async.notice
+	engine/rust/src/host_async.rs           engine/hexen2/host_async.notice
 	engine/rust/src/host_save.rs            engine/hexen2/menu.c
 	engine/rust/src/host_copy.rs            engine/hexen2/host.c
-	engine/rust/src/host_copy.rs            engine/hexen2/server/host.c
+	engine/rust/src/host_copy.rs            engine/hexen2/server/host.notice
 	engine/rust/src/host_copy.rs            engine/rust/host_save/tests/original.h
 	engine/rust/src/cl_entities.rs          engine/hexen2/cl_main.c
 	engine/rust/src/cl_entities.rs          engine/h2shared/gl_model.c
@@ -260,10 +262,31 @@ derived_map() {
 	engine/rust/src/platform_audio/alsa.rs  engine/rust/platform_audio/tests/alsa_funcs.h
 	engine/rust/src/host_tick.rs         engine/hexen2/host.c
 	engine/rust/src/host_frame.rs        engine/hexen2/host.c
-	engine/rust/src/host_frame.rs        engine/hexen2/server/host.c
+	engine/rust/src/host_frame.rs        engine/hexen2/server/host.notice
+	engine/rust/src/sv_main_connect.rs    engine/hexen2/host.c
+	engine/rust/src/sv_main_connect.rs    engine/hexen2/server/host.notice
 	engine/rust/src/host_rules.rs        engine/hexen2/host.c
-	engine/rust/src/host_rules.rs        engine/hexen2/server/host.c
-	engine/rust/src/host_dedicated.rs    engine/hexen2/server/host.c
+	engine/rust/src/host_rules.rs        engine/hexen2/server/host.notice
+	engine/rust/src/host_rules.rs        engine/hexen2/host_cmd.c
+	engine/rust/src/host_rules.rs        engine/hexen2/server/host_cmd.notice
+	engine/rust/src/host_commands.rs     engine/hexen2/host_cmd.c
+	engine/rust/src/host_commands.rs     engine/hexen2/server/host_cmd.notice
+	engine/rust/src/host_cheats.rs       engine/hexen2/host_admin.notice
+	engine/rust/src/host_rules.rs        engine/hexen2/host_admin.notice
+	engine/rust/src/host_chat.rs         engine/hexen2/host_admin.notice
+	engine/rust/src/host_kill.rs         engine/hexen2/host_admin.notice
+	engine/rust/src/host_map.rs          engine/hexen2/host_cmd.c
+	engine/rust/src/host_map.rs          engine/hexen2/server/host_cmd.notice
+	engine/rust/src/host_restart.rs      engine/hexen2/host_cmd.c
+	engine/rust/src/host_restart.rs      engine/hexen2/server/host_cmd.notice
+	engine/rust/src/host_class.rs        engine/hexen2/host_identity.notice
+	engine/rust/src/host_identity.rs     engine/hexen2/host_identity.notice
+	engine/rust/src/host_chat.rs         engine/hexen2/host_cmd.c
+	engine/rust/src/host_chat.rs         engine/hexen2/server/host_cmd.notice
+	engine/rust/src/sv_main_connect.rs   engine/hexen2/host_signon.notice
+	engine/rust/src/host_spawn.rs        engine/hexen2/host_signon.notice
+	engine/rust/src/host_dedicated.rs    engine/hexen2/server/host.notice
+	engine/rust/src/host_fatal.rs        engine/hexen2/server/host.notice
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmovetst.c
 	engine/rust/src/pmovetst.rs          engine/hexenworld/shared/pmove.h
 	engine/rust/src/pr_exec.rs            engine/h2shared/pr_exec.c
@@ -331,16 +354,16 @@ derived_map() {
 	engine/rust/src/sv_levelname.rs       engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_main_spawn.rs      engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_main_spawn.rs      engine/hexen2/host.c
-	engine/rust/src/sv_main_spawn.rs      engine/hexen2/server/host.c
+	engine/rust/src/sv_main_spawn.rs      engine/hexen2/server/host.notice
 	engine/rust/src/host_shutdown.rs      engine/hexen2/host.c
-	engine/rust/src/host_shutdown.rs      engine/hexen2/server/host.c
+	engine/rust/src/host_shutdown.rs      engine/hexen2/server/host.notice
 	engine/rust/src/sv_spawn_edicts.rs    engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_spawn_edicts.rs    engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_spawn_precache.rs  engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_spawn_precache.rs  engine/rust/sv_spawn_hw/tests/original.c
 	engine/rust/src/sv_main_init.rs       engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_main_init.rs       engine/hexen2/host.c
-	engine/rust/src/sv_main_init.rs       engine/hexen2/server/host.c
+	engine/rust/src/sv_main_init.rs       engine/hexen2/server/host.notice
 	engine/rust/src/sv_settings_h2.rs     engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_map_h2.rs            engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_map_h2.rs            engine/hexen2/server.h

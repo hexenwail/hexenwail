@@ -57,7 +57,7 @@ issue #335, not in the BACKLOG file.
 | Binary | What it is | Built by | Default? |
 |---|---|---|---|
 | `hexenwail` | Hexen II client, GL 4.3 (or GLES 3.0 with `-DUSE_GLES=ON`); HexenWorld *client* networking compiled in (`USE_HEXENWORLD_CLIENT=ON`, `H2W_INTEGRATED`) | `engine/CMakeLists.txt:1150–1230`, one `add_executable(${EXECUTABLE_NAME} …)` per platform branch (Emscripten / WIN32 / Unix) | Yes — flake `default = nixos-bundled` (`flake.nix:425`); `mainProgram = "hexenwail"` (`flake.nix:282`) |
-| `h2ded` | Hexen II dedicated server: no renderer, video, sound, input. `SERVERONLY` define; own `hexen2/server/host.c`, `host_cmd.c`, `sys_{unix,win}.c`; links only libm/libc on Unix | `engine/CMakeLists.txt:1383–1438`, gated on `BUILD_DEDICATED` (default OFF) | No — opt-in flake outputs `.#h2ded`, `.#h2ded-bundled`, `.#h2ded-win64` |
+| `h2ded` | Hexen II dedicated server: no renderer, video, sound, input. `SERVERONLY` define; own `hexen2/server/host_cmd.c` and Rust dedicated host; links only libm/libc on Unix | `engine/CMakeLists.txt:1383–1438`, gated on `BUILD_DEDICATED` (default OFF) | No — opt-in flake outputs `.#h2ded`, `.#h2ded-bundled`, `.#h2ded-win64` |
 | `hwsv` | HexenWorld dedicated server: Raven's QuakeWorld-derived fork — own protocol, own gamecode (`hwprogs.dat`), client prediction, master server. "A SEPARATE engine that happens to share h2shared with Hexen II — not a mode of the Hexen II server" (`engine/CMakeLists.txt:1443–1452`). Own source list with `-DH2W -DSERVERONLY`; `hexenworld/shared` shadows `h2shared` on the include path | `engine/CMakeLists.txt:1443–1526`, gated on `BUILD_HEXENWORLD` (default OFF) | No — opt-in `.#hwsv`, `.#hwsv-bundled` |
 | `hexenwail` (WASM) | Same client as `hexenwail.html`/`.wasm`; renderer chosen at configure time by `WEB_RENDERER` (`webgl2` default, `software` opt-in) | Emscripten branch, `engine/CMakeLists.txt:1150–1221`; flake `.#wasm` (`flake.nix:1224`) | — |
 | `hexenwail-gles` | Desktop client on the ES 3.0 tier (`-DUSE_GLES=ON`) | flake `.#gles` (`flake.nix:432`) | No |
@@ -106,8 +106,8 @@ and "the client can *replace* h2ded".
 A second, subtler duplication: the client-dedicated path and `h2ded`
 are **two parallel server implementations**. The client uses
 `hexen2/host.c` with `ca_dedicated` branches; `h2ded` drops `host.c` /
-`host_cmd.c` / `host_async.c` and substitutes `hexen2/server/host.c` +
-`host_cmd.c` + `server/sys_{unix,win}.c`
+`host_cmd.c` and uses `hexen2/server/host_cmd.c` alongside the Rust
+dedicated host
 (`engine/CMakeLists.txt:1396–1422`). Any unification must pick one host
 implementation and delete the other — a behavioural decision (e.g. the
 two disagree on heap sizing: dedicated takes the client's size per #79,
@@ -208,7 +208,7 @@ See §0.1. No editor exists; nothing to unify.
 
 | # | Leg | Concrete shape | Size if attempted | Feasibility |
 |---|---|---|---|---|
-| 1 | `h2ded` → `hexenwail -dedicated` | Client gains a true headless dedicated mode, then `h2ded` target + `server/host.c` + `server/sys_*.c` deleted; flake `.#h2ded*` outputs removed or turned into aliases | M (headless fix) + M (deletion + packaging + migration) | Headless fix: go. Deletion: needs maintainer ruling |
+| 1 | `h2ded` → `hexenwail -dedicated` | Client gains a true headless dedicated mode, then `h2ded` target + `server/sys_*.c` deleted; flake `.#h2ded*` outputs removed or turned into aliases | M (headless fix) + M (deletion + packaging + migration) | Headless fix: go. Deletion: needs maintainer ruling |
 | 2 | Software + GL in one desktop binary | Both renderer source sets in one binary; `r_renderer` selects at startup (quit + relaunch); `GLQUAKE`/`WEBQUAKE`/`WEBSOFT` defines de-compile-timed; desktop video backend for the software rasterizer written | L | No-go: gated on #340 landing a second backend and a renderer refactor; cannot be verified here (no GPU) |
 | 3 | `hwsv` → HexenWorld server mode | HexenWorld server sources compiled into the client behind a mode flag; resolve the `H2W` header shadowing so two `quakedef.h` worlds coexist in one process | L | No-go: separate engine by design; cuts across in-flight `uhexen2-6g8q` port work; needs maintainer ruling on the whole HexenWorld direction |
 | 4 | `h2ed` editor → unified binary | — | — | Not applicable: no editor exists (§0.1) |

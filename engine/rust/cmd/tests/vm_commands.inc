@@ -58,7 +58,6 @@ static float globals[64];
 static int self_id;
 static func_t connect_fn = 1, put_fn = 2, reenter_fn = 3, kill_fn = 4;
 static dprograms_t program;
-static double old_svtime;
 server_static_t svs;
 server_t sv;
 client_t *host_client;
@@ -79,8 +78,32 @@ void SV_SpawnQuakeStats(client_t *cl) { event('Q'); }
 void SV_UpdateEffects(sizebuf_t *msg) { event('E'); }
 void SV_WriteClientdataToMessage(client_t *cl, edict_t *e, sizebuf_t *msg) { event('W'); }
 void SV_ClientPrintf(unsigned flags, const char *fmt, ...) { event('!'); }
-static qboolean Host_PlayerCommand(void) { return cmd_source == src_client; }
-static int LoadGamestate(const char *level, const char *spot, int mode)
+#ifdef SERVERONLY
+static ex_inventory_page_t pages[2];
+/* Observe the actual assignment before the next callback, not just an
+ * attempted page lookup. Keep the same inventory event in the trace. */
+static void check_page(int index)
+{
+	check(peers[index].ex_inventory == pages + index && pages[index].id == index + 1,
+	      "bad restored inventory for client %d", index);
+	event('I');
+}
+#endif
+int PR_TryExecuteProgram(int fn, const char *name)
+{
+#ifdef SERVERONLY
+	if (fn == reenter_fn && host_client == peers + 1) check_page(0);
+#endif
+	return try_program(fn, name);
+}
+extern void Host_ClientKill(float, float, double, int, float *, int *, int);
+void Host_Kill_f(void)
+{
+	check(cmd_source == src_client, "kill must run from a client");
+	Host_ClientKill(sv_player->v.health, sv_player->v.deadflag, sv.time,
+	                EDICT_TO_PROG(sv_player), sv_globals.time, sv_globals.self, *sv_globals.ClientKill);
+}
+int LoadGamestate(const char *level, const char *spot, int mode)
 {
 	/* No saved level: Host_Restart respawns, then restores both clients. */
 	if (mode == 3) {
@@ -92,7 +115,7 @@ static int LoadGamestate(const char *level, const char *spot, int mode)
 	return 0;
 }
 void SV_SpawnServer(const char *name, const char *spot) { event('M'); }
-static int SV_TrySpawnServer(const char *name, const char *spot)
+int SV_TrySpawnServer(const char *name, const char *spot)
 {
 	SV_SpawnServer(name, spot);
 	if (inject && !strcmp(inject, "worldspawn")) {
@@ -102,23 +125,30 @@ static int SV_TrySpawnServer(const char *name, const char *spot)
 	return 0;
 }
 #ifdef SERVERONLY
-static qboolean Host_CanChangelevel(void) { return sv.active; }
+const int host_listen = 0;
 #else
-client_static_t cls;
-static qboolean Host_AutoLoad(void) { return false; }
+const int host_listen = 1;
 #endif
-#define Host_Error(...) abort()
+void Host_RecordError(const char *message) { diagnostic = message; }
 int SaveGamestate(qboolean clients_only)
 {
 	check(clients_only, "expected clients-only save");
+#ifdef SERVERONLY
+	check_page(1);
+#endif
 	event('S');
 	return 0;
 }
+ex_inventory_page_t *SV_ClientInventoryPage(int n)
+{
 #ifdef SERVERONLY
-static ex_inventory_page_t pages[2];
-static void Host_RestoreInventoryPage(client_t *client, int n) { event('I'); }
+	abort(); /* dedicated restore uses the bounded page prefix */
 #else
-ex_inventory_page_t *SV_ClientInventoryPage(int n) { event('I'); return NULL; }
+	event('I');
+	return NULL;
+#endif
+}
+#ifndef SERVERONLY
 static dfunction_t functions[6];
 dfunction_t *pr_functions = functions;
 vec3_t r_origin, vpn;
@@ -127,7 +157,6 @@ int key_linepos, edit_line;
 edict_t *ED_Alloc(void) { event('A'); return entities + 3; }
 dfunction_t *ED_FindFunctioni(const char *s) { return !strcmp(s, "monster") ? functions + 5 : NULL; }
 const char *PR_GetString(int n) { return "monster"; }
-#define q_snprintf snprintf
 #endif
 
 #define PR_ExecuteProgram(func, name) do { \
@@ -138,9 +167,7 @@ const char *PR_GetString(int n) { return "monster"; }
 } while (0)
 #include "vm_host_commands.inc"
 #undef PR_ExecuteProgram
-#undef q_snprintf
 
-#undef Host_Error
 #endif
 
 static void vm_setup(void)
@@ -176,6 +203,7 @@ static void vm_setup(void)
 	host_client = peers;
 	sv_player = peers->edict;
 	SZ_Init(&peers->message, wire, sizeof(wire));
+	extern void Host_Spawn_f(void), Host_Restart_f(void);
 	Cmd_AddCommand("kill", Host_Kill_f);
 	Cmd_AddCommand("spawn", Host_Spawn_f);
 	Cmd_AddCommand("restart", Host_Restart_f);

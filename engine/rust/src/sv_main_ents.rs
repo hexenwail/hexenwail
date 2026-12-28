@@ -73,7 +73,8 @@ use crate::server_client_h2::{sv, sv_protocol, svs, ServerClient};
 use core::ffi::{c_char, c_int, c_long, c_uint};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
-use crate::sv_main_sound::{js_protocol19, write_angle};
+use crate::sv_main_sound::js_protocol19;
+use crate::server_client_h2::write_angle;
 use crate::sizebuf::SizeBufC;
 use crate::c_cast::{cvt_c, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};

@@ -11,28 +11,33 @@
 #define HX2_HOST_SAVE_H
 
 #ifdef SERVERONLY
-static void Host_RestoreInventoryPage (client_t *client, int n)
-{
-	client->ex_inventory = &sv.ex_inventory_pages[n];
-	if (!client->ex_inventory->id)
-		client->ex_inventory->id = ++sv.next_page_id;
-}
+#define SAVE_CLIENT 0
+#else
+#define SAVE_CLIENT 1
 #endif
-#include "host_restore.inc"
+
+enum gip_phase {
+	G_SAVE, G_LOAD, G_PATH, G_SHOW_PATH, G_OPEN_READ, G_OPEN_WRITE, G_CANNOT_WRITE,
+	G_SAVE_FAILED, G_MISSING, G_BAD_VERSION, G_TRUNCATED, G_OVERFLOW, G_INACTIVE, G_HEADER,
+	G_SAVE_EFFECTS, G_SAVE_PAGES, G_WRITE_GLOBALS, G_BEGIN_EDICTS, G_INSPECT, G_WRITE_EDICT,
+	G_ADVANCE, G_FINISH, G_SPAWN, G_SPAWN_FAILED, G_LOAD_EFFECTS, G_LOAD_PAGES, G_RESET_DROPPED,
+	G_TOKEN, G_BLOCK_OVERFLOW, G_BAD_BRACE, G_GLOBALS, G_PARSE_EDICT, G_RESTORED, G_EXTEND,
+	G_LINK, G_MODEL, G_CORRECT, G_CLOSE, G_DROPPED, G_WARN, G_CLOCK, G_SERVER_FLAGS, G_REENTER,
+	G_CORRECTED, G_DONE, G_FAILED
+};
+typedef struct {
+	int phase, mode, client, writing, answer, version, index, limit, number, free, model, corrected;
+	float value, skill;
+	double time;
+	char map[MAX_QPATH];
+} gip_t;
+int Host_GIPStep (gip_t *g, FILE *file, char *block, const char *name, const char *const *styles);
 
 COMPILE_TIME_ASSERT(save_format, SAVEGAME_VERSION == 5 && SAVEGAME_COMMENT_LENGTH == 39 &&
 		   NUM_SPAWN_PARMS == 16 && MAX_QPATH == 64 && MAX_LIGHTSTYLES == 256);
 
-void Host_SaveComment (char *out, const char *level, const char *date);
-void Host_SaveInfo (FILE *file, const savedata_t *data, int client);
-
-static void Host_SavegameComment (char *text)
-{
-	char date[20];
-	const char *level = SV_GetLevelname ();
-	Sys_DateTimeString (date);
-	Host_SaveComment (text, level, date);
-}
+void Host_SavegameComment (char *out);
+void Host_SnapshotSave (savedata_t *sd, int client, float playerclass, int artifact);
 
 static void Host_GIPPath (gip_t *g, char *path, const char *level)
 {
@@ -104,7 +109,7 @@ int SaveGamestate (qboolean clients_only)
 	}
 }
 
-static int LoadGamestate (const char *level, const char *startspot, int mode)
+int LoadGamestate (const char *level, const char *startspot, int mode)
 {
 	gip_t g = { .phase = G_LOAD, .mode = mode, .client = SAVE_CLIENT, .answer = sv.active };
 	char path[MAX_OSPATH], block[32768];
@@ -208,7 +213,7 @@ static int LoadGamestate (const char *level, const char *startspot, int mode)
 			if (mode == 0) sv.paused = true;
 			break;
 		case G_SERVER_FLAGS: *sv_globals.serverflags = svs.serverflags; break;
-		case G_REENTER: RestoreClients (mode); break;
+		case G_REENTER: Host_ReenterClients (mode, old_svtime, SAVE_CLIENT); break;
 		case G_CORRECTED: Con_DPrintf("*** Auto-corrected model indexes!\n"); break;
 		case G_DONE: return 0;
 		default: return -1;
@@ -234,98 +239,40 @@ typedef struct {
 	char map[MAX_QPATH];
 	const char *name, *cvar;
 } slot_t;
-int Host_SaveStep (slot_t *s, FILE *file);
-
-static void Host_SnapshotSave (savedata_t *sd)
-{
-	sd->version = SAVEGAME_VERSION;
-	Host_SavegameComment (sd->comment);
-	memcpy (sd->spawn_parms, svs.clients->spawn_parms, sizeof(sd->spawn_parms));
-	sd->current_skill = current_skill;
-	q_strlcpy (sd->mapname, sv.name, sizeof(sd->mapname));
-	sd->maxclients = svs.maxclients;
-	sd->deathmatch_val = deathmatch.value;
-	sd->coop_val = coop.value;
-	sd->teamplay_val = teamplay.value;
-	sd->randomclass_val = randomclass.value;
-	sd->info_mask = info_mask;
-	sd->info_mask2 = info_mask2;
-#ifdef SERVERONLY
-	sd->sv_time = sv.time;
-	sd->playerclass_val = 1.0f;
-#else
-	sd->sv_time = (float)sv.time;
-	sd->playerclass_val = cl_playerclass.value;
-	sd->inv_artifact = SB_GetSelectedArtifact ();
-#endif
-}
+int Host_SaveStep (slot_t *s, FILE **file, char *dir, char *path, savedata_t *data);
 
 static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 {
 	slot_t s = { .kind = kind, .client = SAVE_CLIENT, .quiet = quiet, .name = name,
-		     .answer = cmd_source == src_command, .limit = svs.maxclients };
+		     .answer = cmd_source == src_command };
+#ifndef SERVERONLY
+	s.number = cl.intermission;
+#endif
 	const char *caller = kind == SLOT_LOAD ? "Host_Loadgame_f" : SAVE_CLIENT ? "Host_SaveGameToName" : "Host_Savegame_f";
-	char dir[MAX_OSPATH], path[MAX_OSPATH];
+	char dir[MAX_OSPATH], path[MAX_OSPATH] = {0};
 	savedata_t sd = {0};
 	FILE *file = NULL;
 	edict_t *ent;
 
 	for (;;)
 	{
-		switch (Host_SaveStep (&s, file))
+		switch (Host_SaveStep (&s, &file, dir, path, &sd))
 		{
-		case S_COMMAND:
-			s.answer = Cmd_Argc();
-			s.limit = sv.active;
-#ifndef SERVERONLY
-			s.number = cl.intermission;
-#endif
-			break;
-		case S_USAGE:
-			if (kind == SLOT_LOAD) Con_Printf ("load <savename> : load a game\n");
-			else if (kind == SLOT_DELETE) Con_Printf ("deletesave <savename> : delete a saved game\n");
-			else Con_Printf ("save <savename> : save a game\n");
-			break;
-		case S_INACTIVE:
-			Con_Printf (SAVE_CLIENT ? "Not playing a local game.\n" : "Server not active\n");
-			break;
-		case S_INTERMISSION: Con_Printf ("Can't save in intermission.\n"); break;
-		case S_GET_NAME:
-			s.name = Cmd_Argv(1);
-			s.limit = svs.maxclients;
-			break;
-		case S_INVALID: Con_Printf ("Invalid save name.\n"); break;
-		case S_HEALTH:
-			s.answer = svs.clients[s.index].active;
-			if (s.answer) s.value = svs.clients[s.index].edict->v.health;
-			break;
-		case S_DEAD: Con_Printf ("Can't savegame with a dead player\n"); break;
-#ifndef SERVERONLY
+#if !defined(SERVERONLY) && !defined(__EMSCRIPTEN__)
 		case S_SAVING: s.answer = Host_IsSaving(); break;
 		case S_WAIT:
-			Con_Printf ("Save: waiting for previous save to finish...\n");
 			Host_WaitForSaveThread ();
 			break;
 #endif
 		case S_SAVE_LEVEL: s.answer = SaveGamestate(false); break;
-		case S_DIRECTORY: FS_MakePath_BUF (FS_USERDIR, &s.answer, dir, sizeof(dir), s.name); break;
-		case S_REMOVE_SLOT: Host_DeleteSave (dir); return true;
-		case S_LONG_PATH: Con_Printf ("%s: save directory name too long\n", caller); break;
-		case S_MKDIR: s.answer = Sys_mkdir(dir, false); break;
-		case S_MKDIR_FAILED: Con_Printf ("Unable to create save directory\n"); break;
-		case S_CLEAN_SLOT: Host_RemoveGIPFiles (dir); break;
-		case S_UNLINK_CLIENTS:
-			FS_MakePath_BUF (FS_USERDIR, NULL, path, sizeof(path), "clients.gip");
-			Sys_unlink (path);
+		case S_SNAPSHOT:
+#ifdef SERVERONLY
+			Host_SnapshotSave (&sd, SAVE_CLIENT, 1.0f, 0);
+#else
+			Host_SnapshotSave (&sd, SAVE_CLIENT, cl_playerclass.value, SB_GetSelectedArtifact ());
+#endif
 			break;
-		case S_ANNOUNCE: Con_Printf ("Saving game to %s...\n", dir); break;
-		case S_SNAPSHOT: Host_SnapshotSave (&sd); break;
 #ifndef SERVERONLY
-		case S_SUBMIT:
-			FS_MakePath_BUF (FS_USERDIR, NULL, sd.savedest, sizeof(sd.savedest), s.name);
-			q_strlcpy (sd.userdir, FS_GetUserdir(), sizeof(sd.userdir));
-			Host_SubmitSave (&sd);
-			break;
 		case S_REMEMBER:
 			q_strlcpy (sv.lastsave, kind == SLOT_LOAD ? Cmd_Argv(1) : s.name, sizeof(sv.lastsave));
 			s.answer = cls.state != ca_dedicated;
@@ -333,7 +280,9 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 		case S_DISCONNECT:
 			cls.demonum = -1;
 			CL_Disconnect ();
+#ifndef __EMSCRIPTEN__
 			Host_WaitForSaveThread ();
+#endif
 			break;
 		case S_GAME_KEYS: Key_SetDest (key_game); break;
 		case S_ARTIFACT: SB_SetSelectedArtifact (s.number); break;
@@ -343,61 +292,16 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			Host_Reconnect_f ();
 			break;
 #else
-		case S_COPY_OUT: s.answer = Host_CopyFiles (FS_GetUserdir(), "*.gip", dir); break;
-		case S_OPEN_WRITE:
-			file = Sys_fopen (path, "w");
-			s.answer = file != NULL;
-			break;
-		case S_CANNOT_WRITE: Con_Printf ("%s: Unable to open %s for writing!\n", caller, path); break;
-		case S_WRITE:
-			Host_SaveInfo (file, &sd, SAVE_CLIENT);
-			s.answer = ferror(file);
-			fclose (file);
-			file = NULL;
-			break;
 		case S_SAVE_FAILED: Host_Error ("%s: The game could not be saved properly!", caller);
 #endif
-		case S_CLEAR_HUB: Host_RemoveGIPFiles(NULL); break;
-		case S_LOADING: Con_Printf ("Loading game from %s...\n", dir); break;
-		case S_INFO_PATH:
-			if (kind == SLOT_LOAD)
-				s.answer = q_snprintf (path, sizeof(path), "%s/info.dat", dir) >= (int)sizeof(path);
-			else
-				FS_MakePath_VABUF (FS_USERDIR, &s.answer, path, sizeof(path), "%s/info.dat", s.name);
-			break;
 		case S_OVERFLOW: Host_Error ("%s: %d: string buffer overflow!", caller, __LINE__);
-		case S_OPEN_READ:
-			file = Sys_fopen (path, "r");
-			s.answer = file != NULL;
-			break;
 		case S_MISSING: Host_Error ("%s: ERROR: couldn't open savefile", caller);
 		case S_BAD_VERSION: Host_BadSaveVersion (file, s.version);
 		case S_TRUNCATED:
 			fclose (file);
 			Host_Error ("%s: ERROR: truncated savefile", caller);
-		case S_SET_SKILL:
-			current_skill = s.number;
-			Cvar_SetValue ("skill", current_skill);
-			break;
-		case S_RESET:
-			Cvar_Set (s.cvar, "0");
-			s.limit = svs.maxclientslimit;
-			s.masks[0] = info_mask;
-			s.masks[1] = info_mask2;
-			break;
-		case S_SET_CLIENTS: svs.maxclients = s.number; break;
-		case S_SET_MODE:
-			Cvar_SetValue (s.cvar, s.value);
-			s.masks[0] = info_mask;
-			s.masks[1] = info_mask2;
-			break;
-		case S_MASKS: info_mask = s.masks[0]; info_mask2 = s.masks[1]; break;
-		case S_CLOSE: fclose (file); file = NULL; break;
-		case S_CLEAR_AGAIN: Host_RemoveGIPFiles(FS_GetUserdir()); break;
-		case S_COPY_IN: s.answer = Host_CopyFiles (dir, "*.gip", FS_GetUserdir()); break;
 		case S_COPY_FAILED: Host_Error ("%s: The game could not be loaded properly!", caller);
 		case S_LOAD_LEVEL: s.answer = LoadGamestate (s.map, NULL, 2); break;
-		case S_SPAWN_PARMS: SV_SaveSpawnparms (); break;
 		case S_RESTORE_CLASS:
 			ent = EDICT_NUM(1);
 #ifndef SERVERONLY
@@ -406,7 +310,6 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			if (sv_globals.cl_playerclass) *sv_globals.cl_playerclass = ent->v.playerclass;
 			svs.clients->playerclass = ent->v.playerclass;
 			break;
-		case S_PAUSE: sv.paused = sv.loadgame = true; break;
 		case S_DONE: return true;
 		default: return false;
 		}
@@ -419,8 +322,8 @@ qboolean Host_SaveGameToName (const char *name, qboolean quiet)
 	return Host_RunSlot (SLOT_NAMED, name, quiet);
 }
 #endif
-static void Host_Savegame_f (void) { Host_RunSlot (SLOT_SAVE, NULL, false); }
-static void Host_Loadgame_f (void) { Host_RunSlot (SLOT_LOAD, NULL, false); }
-static void Host_DeleteSave_f (void) { Host_RunSlot (SLOT_DELETE, NULL, false); }
+void Host_Savegame_f (void) { Host_RunSlot (SLOT_SAVE, NULL, false); }
+void Host_Loadgame_f (void) { Host_RunSlot (SLOT_LOAD, NULL, false); }
+void Host_DeleteSave_f (void) { Host_RunSlot (SLOT_DELETE, NULL, false); }
 
 #endif /* HX2_HOST_SAVE_H */

@@ -5,7 +5,7 @@ include!("../../src/host_save.rs");
 
 use std::ffi::CString;
 use std::ptr::{null, null_mut};
-use stream::{Host_GIPStep, Host_ReadSaveTitle, Host_SaveComment, Host_SaveInfo, Host_SaveStep};
+use stream::{Host_GIPStep, Host_ReadSaveTitle, save_comment, save_info, slot_step_raw};
 
 const HOSTS: [(i32, &str); 2] = [(1, include_str!("listen.txt")), (0, include_str!("h2ded.txt"))];
 
@@ -68,7 +68,7 @@ fn slot_snapshots() {
         let info = saved(host, "data/slot/info.dat");
         let mut comment = [0; 40];
         unsafe {
-            Host_SaveComment(&mut comment, c"North Gate of the Vale".as_ptr(), c"2026-05-03 14:09:17".as_ptr());
+            save_comment(&mut comment, c"North Gate of the Vale".as_ptr(), c"2026-05-03 14:09:17".as_ptr());
         }
         let sd = Snapshot {
             version: 5,
@@ -85,7 +85,7 @@ fn slot_snapshots() {
             userdir: field(c"data"),
         };
         let f = File::new(&[]);
-        unsafe { Host_SaveInfo(f.0, &sd, client) };
+        unsafe { save_info(f.0, &sd, client) };
         f.expect_written(info.as_bytes());
         let title_file = File::new(info.as_bytes());
         let mut title = [0xa5; 42];
@@ -99,7 +99,7 @@ fn slot_snapshots() {
 }
 
 fn slot_step(slot: &mut Slot, f: &File) -> Action {
-    unsafe { Host_SaveStep(slot, f.0) }
+    unsafe { slot_step_raw(slot, f.0) }
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn menu_title_and_comment_widths() {
         let level = CString::new(text.as_bytes()).unwrap();
         let mut comment = [0xa5; 42];
         unsafe {
-            Host_SaveComment(comment.as_mut_ptr().add(1).cast(), level.as_ptr(), c"2026-05-03 14:09:17".as_ptr());
+            save_comment(comment.as_mut_ptr().add(1).cast(), level.as_ptr(), c"2026-05-03 14:09:17".as_ptr());
         }
         let expected = format!("{text:20.20} 2026-05-03 14:09  \0").replace(' ', "_");
         assert_eq!(&comment[1..41], expected.as_bytes());
@@ -382,25 +382,16 @@ fn hub_resume_modes() {
             assert!(matches!(gip_step(&mut g, &f), Phase::Correct));
             assert_eq!(g.corrected, 1);
             if mode != 0 && mode != 3 { continue; }
-            g.phase = Phase::LoadClients;
-            g.answer = 0;
-            g.time = 512.0;
-            g.old_time = 12.125;
-            assert!(matches!(gip_step(&mut g, &f), Phase::StartClients));
-            assert_eq!(g.value, if mode == 3 { 0.0 } else { 499.875 });
-            g.phase = Phase::Execute;
-            g.index = 2;
-            g.limit = 3;
-            if client == 1 {
-                assert!(matches!(gip_step(&mut g, &f), Phase::Inventory));
-            } else {
-                assert!(matches!(gip_step(&mut g, &f), Phase::Page));
-                // Page 0 belongs to another player. The first free one wins.
-                assert!(matches!(gip_step(&mut g, &f), Phase::Page));
-                g.free = 1;
-                assert!(matches!(gip_step(&mut g, &f), Phase::Claim));
-                assert_eq!(g.number, 1);
-            }
+            assert_eq!(reentry_delta(mode, 512.0, 12.125), if mode == 3 { 0.0 } else { 499.875 });
         }
     }
+}
+
+#[test]
+fn dedicated_inventory_prefix() {
+    let pages = [(17, 1), (0, 1), (19, 2)];
+    let page = |i: i32| pages[i as usize];
+    assert_eq!(restore_page(1, 3, page), Some(0));
+    assert_eq!(restore_page(2, 3, page), Some(1));
+    assert_eq!(restore_page(2, 1, page), None);
 }

@@ -52,9 +52,6 @@ extern int VID_MenuGetVSync (void);
 
 void Host_WriteConfiguration (const char *fname);
 
-quakeparms_t	*host_parms;
-
-qboolean	host_initialized;		// true if into command execution
 qboolean	host_startup_script;	/* see host.h */
 
 static jmp_buf	host_abort;
@@ -62,19 +59,13 @@ static jmp_buf	host_abort;
 #include "host_vm.inc"
 #endif
 
-double		host_frametime;
 double		host_tick_remainder;
-double		realtime;			// without any filtering or bounding
 static double	oldrealtime;			// last frame run
 
 // config.cfg flush debounce, see the end of Host_RunFrame.  uhexen2-ghv0
 #define CONFIG_FLUSH_DELAY	2.0		// seconds
 static double	config_flush_time;
 int		host_framecount;
-
-
-client_t	*host_client;			// current client
-
 byte		*host_basepal;
 byte		*host_colormap;
 long		host_colormapsize;
@@ -132,6 +123,16 @@ const char *Host_ClientMapName (void)
 	return cls.state == ca_connected ? cl.mapname : NULL;
 }
 
+const char *Host_ClientLevelName (void)
+{
+	return cl.levelname;
+}
+
+int Host_ClientIntermission (void)
+{
+	return cl.intermission;
+}
+
 cvar_t		host_maxfps = {"host_maxfps", "72", CVAR_ARCHIVE};		// cap client framerate
 cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
 
@@ -154,10 +155,9 @@ cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
  *
  * sv_autoload is upstream's third: what dying does with the last save made or
  * loaded on this map -- 0 ignores it, 1 asks, 2 (default) loads it, 3 loads
- * it even on a restart while alive.  Host_AutoLoad, host_cmd.c.  GitHub #410. */
+ * it even on a restart while alive.  Host_AutoLoad, host_map.rs.  GitHub #410. */
 cvar_t	sv_autosave = {"sv_autosave", "1", CVAR_ARCHIVE};
 cvar_t	sv_autosave_interval = {"sv_autosave_interval", "30", CVAR_ARCHIVE};
-cvar_t	sv_autoload = {"sv_autoload", "2", CVAR_ARCHIVE};
 
 cvar_t	startmap = {"startmap", "", CVAR_NONE};	// mods can override in autoexec.cfg
 /* Puts the level, skill and kill count in the window title, so
@@ -402,75 +402,6 @@ void Host_WriteConfiguration (const char *fname)
 	}
 }
 
-
-/*
-=================
-SV_ClientPrintf
-
-Sends text across to be displayed 
-FIXME: make this just a stuffed echo?
-=================
-*/
-void SV_ClientPrintf (unsigned int unused, const char *fmt, ...)
-{
-	va_list		argptr;
-	char		string[1024];
-
-	va_start (argptr,fmt);
-	q_vsnprintf (string, sizeof (string), fmt, argptr);
-	va_end (argptr);
-
-	MSG_WriteByte (&host_client->message, svc_print);
-	MSG_WriteString (&host_client->message, string);
-}
-
-/*
-=================
-SV_BroadcastPrintf
-
-Sends text to all active clients
-=================
-*/
-void SV_BroadcastPrintf (const char *fmt, ...)
-{
-	va_list		argptr;
-	char		string[1024];
-	int			i;
-
-	va_start (argptr,fmt);
-	q_vsnprintf (string, sizeof (string), fmt, argptr);
-	va_end (argptr);
-
-	for (i = 0; i < svs.maxclients; i++)
-	{
-		if (svs.clients[i].active && svs.clients[i].spawned)
-		{
-			MSG_WriteByte (&svs.clients[i].message, svc_print);
-			MSG_WriteString (&svs.clients[i].message, string);
-		}
-	}
-}
-
-/*
-=================
-Host_ClientCommands
-
-Send text over to the client to be executed
-=================
-*/
-void Host_ClientCommands (const char *fmt, ...)
-{
-	va_list		argptr;
-	char		string[1024];
-
-	va_start (argptr,fmt);
-	q_vsnprintf (string, sizeof (string), fmt, argptr);
-	va_end (argptr);
-
-	MSG_WriteByte (&host_client->message, svc_stufftext);
-	MSG_WriteString (&host_client->message, string);
-}
-
 //============================================================================
 
 /*
@@ -578,9 +509,11 @@ static void Host_CheckAutosave (void)
 	if (elapsed < 3.0)
 		return;
 
+#ifndef __EMSCRIPTEN__
 	/* A save already running: skip this turn rather than block the frame. */
 	if (Host_IsSaving())
 		return;
+#endif
 
 	/* Base value is the fraction of the autosave interval already passed */
 	score = (float)elapsed / sv_autosave_interval.value;
@@ -783,7 +716,9 @@ void Host_RunFrame (float time)
 	Cbuf_Execute ();
 
 	NET_Poll();
-	AsyncQueue_Drain();
+#ifndef __EMSCRIPTEN__
+	Host_DrainSaveError();
+#endif
 
 // check for commands typed to the host
 	Host_GetConsoleCommands ();
@@ -951,8 +886,9 @@ void Host_Init (void)
 	PR_Init ();
 	Mod_Init ();
 	NET_Init ();
-	AsyncQueue_Init();
+#ifndef __EMSCRIPTEN__
 	Host_InitSave();
+#endif
 
 	Con_Diagf (SYS, "Heap: %.0f MiB\n", host_parms->memsize / (1024 * 1024.0));
 
@@ -1115,8 +1051,9 @@ void Host_Shutdown(void)
 	}
 	isdown = true;
 
-	Host_WaitForSaveThread();
+#ifndef __EMSCRIPTEN__
 	Host_ShutdownSave();
+#endif
 
 // keep Con_Printf from trying to update the screen
 	scr_disabled_for_loading = true;
@@ -1140,10 +1077,6 @@ void Host_Shutdown(void)
 		VID_Shutdown();
 	}
 
-// after the subsystems, not before: the audio backends own threads that post
-// APCs (the Windows MIDI callback does, uhexen2-99v0), and tearing the queue
-// down first left them writing into a zeroed queue whose mutex is gone.
-	AsyncQueue_Destroy();
 	for (category = CON_REPORT_SYS; category < CON_REPORT_COUNT; ++category)
 		Con_ResetReport ((con_report_t)category);
 

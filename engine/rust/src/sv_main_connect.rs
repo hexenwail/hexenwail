@@ -8,6 +8,8 @@
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2001 contributors of the Anvil of Thyrion project
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // A client connects in three stages.  SV_CheckForNewClients accepts the
@@ -74,13 +76,49 @@ use crate::msg_io::{
 use crate::sizebuf::{SZ_Init, SZ_Write, SizeBufC};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::c_cast::cvt_c;
-use crate::sv_main_sound::{js_protocol19, write_angle, SV_MaxDatagram, SV_MaxReliableMessage};
+use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
+use crate::server_client_h2::write_angle;
 
 #[path = "sv_model_index.rs"]
 mod model_index;
 
 #[path = "sv_baseline.rs"]
 mod baseline;
+
+#[cfg(feature = "engine_storage")]
+unsafe fn send_text(client: *mut ServerClient, opcode: c_int, text: *const c_char) {
+    let message = &raw mut (*client).message;
+    MSG_WriteByte(message, opcode);
+    MSG_WriteString(message, text);
+}
+
+#[cfg(feature = "engine_storage")]
+pub(crate) unsafe fn print_client(client: *mut ServerClient, text: *const c_char) {
+    send_text(client, SVC_PRINT, text);
+}
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_PrintClient(text: *const c_char) {
+    print_client(crate::server_client_h2::host_client, text);
+}
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_StuffClient(text: *const c_char) {
+    send_text(crate::server_client_h2::host_client, SVC_STUFFTEXT, text);
+}
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_PrintAll(text: *const c_char) {
+    for i in 0..svs.maxclients {
+        let client = svs.clients.add(i as usize);
+        if (*client).active != 0 && (*client).spawned != 0 {
+            print_client(client, text);
+        }
+    }
+}
 
 const SVC_SETVIEW: c_int = 5;
 const SVC_PRINT: c_int = 8;
@@ -97,7 +135,7 @@ const GAME_DEATHMATCH: c_int = 1;
 const ENTALPHA_DEFAULT: c_int = 0;
 
 use crate::sv_model_h2::{GlModel, Kind, MODEL_KIND};
-const ENGINE_VERSION: f64 = include!(concat!(env!("OUT_DIR"), "/engine_version.rs"));
+pub(crate) const ENGINE_VERSION: f64 = include!(concat!(env!("OUT_DIR"), "/engine_version.rs"));
 
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
@@ -724,6 +762,42 @@ unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
     );
     (*signon).name = c"sv.signon".as_ptr();
     true
+}
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_PreSpawn_f() {
+    use crate::cmd::{Cmd_Argv, SRC_COMMAND};
+    use crate::server_client_h2::host_client;
+    if cmd_source == SRC_COMMAND {
+        CON_Printf(PRINT_NORMAL, c"prespawn is not valid from the console\n".as_ptr());
+        return;
+    }
+    if (*host_client).spawned != 0 {
+        CON_Printf(PRINT_NORMAL, c"prespawn not valid -- already spawned\n".as_ptr());
+        return;
+    }
+    (*host_client).printcmds = (strcmp(Cmd_Argv(1), c"printcmds".as_ptr()) == 0) as i32;
+    (*host_client).signon_buffer = 0;
+    SV_SendSignonBuffer(host_client);
+}
+
+#[cfg(feature = "engine_storage")]
+#[no_mangle]
+pub unsafe extern "C" fn Host_Begin_f() {
+    use crate::server_client_h2::host_client;
+    extern "C" {
+        fn PR_RestoreTorchSound();
+    }
+    if cmd_source == crate::cmd::SRC_COMMAND {
+        CON_Printf(PRINT_NORMAL, c"begin is not valid from the console\n".as_ptr());
+        return;
+    }
+    // Sound restoration may abort through the VM. Return to the C command
+    // boundary before propagating the error and never publish a partial spawn.
+    if crate::vm_callback::invoke(PR_RestoreTorchSound).is_ok() {
+        (*host_client).spawned = 1;
+    }
 }
 
 /// SV_SendSignonBuffer: hand a client the next signon buffer it is owed,
