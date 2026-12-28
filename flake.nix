@@ -1256,6 +1256,12 @@
             # cannot start the game at all.  Upstream's default dlopens them,
             # so a missing backend only disables that backend.  GitHub #424.
             sdl3Portable = portable.sdl3.overrideAttrs (old: {
+              # A downloaded bundle has no Nix store. Restore SDL's PATH
+              # lookup for optional dialogs instead of pinning a GTK stack.
+              postPatch = old.postPatch + ''
+                substituteInPlace src/dialog/unix/SDL_zenity{messagebox,dialog}.c \
+                  --replace-fail '"${portable.lib.getExe portable.zenity}"' '"zenity"'
+              '';
               cmakeFlags = map (f: if f == "-DSDL_DEPS_SHARED:BOOL=FALSE"
                                    then "-DSDL_DEPS_SHARED:BOOL=TRUE" else f)
                                old.cmakeFlags;
@@ -1289,6 +1295,7 @@
             ];
           in pkgs.runCommand "hexenwail-linux-fhs-${client.version}" {
             nativeBuildInputs = [ pkgs.patchelf pkgs.binutils ];
+            disallowedReferences = [ portable.zenity ];
           } ''
             mkdir -p $out/bin $out/lib
 
