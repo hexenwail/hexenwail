@@ -39,6 +39,10 @@ pub static mut deathmatch: CvarC = CvarC::new(c"deathmatch", c"0", 0);
 #[cfg(not(feature = "h2ded_target"))]
 #[no_mangle]
 pub static mut sv_autoload: CvarC = CvarC::new(c"sv_autoload", c"2", 1);
+#[cfg(not(feature = "h2ded_target"))]
+pub(crate) static mut sv_autosave: CvarC = CvarC::new(c"sv_autosave", c"1", crate::cvar::CVAR_ARCHIVE);
+#[cfg(not(feature = "h2ded_target"))]
+pub(crate) static mut sv_autosave_interval: CvarC = CvarC::new(c"sv_autosave_interval", c"30", crate::cvar::CVAR_ARCHIVE);
 #[no_mangle]
 pub static mut randomclass: CvarC = CvarC::new(c"randomclass", c"0", 0);
 #[no_mangle]
@@ -248,8 +252,6 @@ pub unsafe extern "C" fn Host_InitLocal() {
         fn Host_WriteConfig_f();
         fn Map_Checks_f(var: *mut CvarC);
         fn SV_PhysFPS_f(var: *mut CvarC);
-        static mut sv_autosave: CvarC;
-        static mut sv_autosave_interval: CvarC;
         static mut sys_throttle: CvarC;
         static mut sv_physfps: CvarC;
         static mut cl_fixangle_hold: CvarC;

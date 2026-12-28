@@ -265,7 +265,8 @@ for target in hexenwail h2ded hwsv; do
         check_count "$archive" Host_TryClearMemory 1
         check_count "$archive" Host_TryShutdownServer 1
         check_count "$archive" Host_TryQuit 1
-        for sym in Host_TrySavegame Host_TryLoadgame Host_TryDeleteSave Host_TrySaveGameToName; do
+        check_count "$archive" Host_TrySaveGameToName 0
+        for sym in Host_TrySavegame Host_TryLoadgame Host_TryDeleteSave Host_TryCheckAutosave; do
             check_count "$archive" "$sym" 1
         done
         check_count "$archive" Host_TryReconnect 1
