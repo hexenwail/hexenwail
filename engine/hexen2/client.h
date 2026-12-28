@@ -539,7 +539,6 @@ void CL_SignonReply (void);
 int  CL_ReadFromServer (void);
 
 void CL_Disconnect (void);
-void CL_Disconnect_f (void);
 void CL_NextDemo (void);
 
 /* Raised from the legacy 256 to match Ironwail.  At 256, dense maps

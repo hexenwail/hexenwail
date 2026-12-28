@@ -530,6 +530,7 @@ struct Fields {
 
 extern "C" {
     static Demo_Fields: Fields;
+    #[cfg(not(feature = "engine_storage"))]
     fn CL_Disconnect();
     fn M_ToggleMenu_f();
     fn CL_ParseServerMessage();
@@ -750,6 +751,9 @@ unsafe fn play(timed: bool) -> DemoResult<()> {
         let mut path = MaybeUninit::<Path>::uninit();
         let dst = path.as_mut_ptr().cast::<c_char>();
         copy_name(dst.cast(), name);
+        #[cfg(feature = "engine_storage")]
+        crate::host_client_commands::disconnect()?;
+        #[cfg(not(feature = "engine_storage"))]
         invoke(CL_Disconnect)?;
         let name = CStr::from_ptr(dst).to_bytes();
         intro_playing = (crate::quakefs::gameflags & GAME_PORTALS != 0 && name.eq_ignore_ascii_case(b"t9")) as c_int;

@@ -159,6 +159,7 @@ pub(crate) unsafe fn shutdown_server(crash: c_int) -> crate::vm_callback::VmResu
         extern "C" {
             #[cfg(not(target_arch = "wasm32"))]
             fn Host_WaitForSaveThread();
+            #[cfg(not(feature = "engine_storage"))]
             fn CL_Disconnect();
             static mut qm_fixture_calls: c_int;
         }
@@ -169,6 +170,9 @@ pub(crate) unsafe fn shutdown_server(crash: c_int) -> crate::vm_callback::VmResu
         qm_fixture_calls = 0;
         if crate::client_static::cls.state == 2 {
             // ca_connected
+            #[cfg(feature = "engine_storage")]
+            crate::host_client_commands::disconnect()?;
+            #[cfg(not(feature = "engine_storage"))]
             crate::vm_callback::invoke(CL_Disconnect)?;
         }
     }

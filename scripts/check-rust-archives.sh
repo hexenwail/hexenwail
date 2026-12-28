@@ -297,6 +297,7 @@ for target in hexenwail h2ded hwsv; do
         done
         check_count "$archive" Host_TryReconnect 1
         check_count "$archive" CL_TryNextDemo 1
+        check_count "$archive" CL_TryDisconnect 1
         check_count "$archive" cl_confirmquit 1
         check_count "$archive" Host_Viewmodel_f 1
         check_count "$archive" Host_Viewframe_f 1

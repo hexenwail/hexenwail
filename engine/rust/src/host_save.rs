@@ -668,6 +668,7 @@ mod stream {
         #[cfg(not(feature = "h2ded_target"))]
         extern "C" {
             fn Host_ClientIntermission() -> c_int;
+            #[cfg(not(feature = "engine_storage"))]
             fn CL_Disconnect();
             #[cfg(not(feature = "engine_storage"))]
             fn CL_EstablishConnection(name: *const c_char);
@@ -848,6 +849,9 @@ mod stream {
                 #[cfg(not(feature = "h2ded_target"))]
                 Action::Disconnect => {
                     cls.demonum = -1;
+                    #[cfg(feature = "engine_storage")]
+                    crate::host_client_commands::disconnect()?;
+                    #[cfg(not(feature = "engine_storage"))]
                     crate::vm_callback::invoke(CL_Disconnect)?;
                     #[cfg(not(target_arch = "wasm32"))]
                     Host_WaitForSaveThread();

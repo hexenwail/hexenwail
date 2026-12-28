@@ -20,8 +20,6 @@ mod connection;
 extern "C" {
     static cl_startmenu: CvarC;
     static cl_startdemos: CvarC;
-    fn CL_Disconnect();
-    fn CL_Disconnect_f();
     fn Host_ClientIntermission() -> i32;
     #[cfg(feature = "cl_hw_serverdata")]
     fn HWCL_Active() -> i32;
@@ -85,8 +83,67 @@ pub unsafe extern "C" fn CL_QueueSignon(statics: i32) -> i32 {
 }
 
 
+crate::vm_export!(CL_Disconnect, CL_TryDisconnect, disconnect());
+
+// Also reached from error recovery. Detach before shutdown: a listen
+// server can itself request client teardown while dropping players.
+pub(crate) unsafe fn disconnect() -> VmResult<()> {
+    extern "C" {
+        static cl_shifts: *mut u8;
+        static cl_shift_bytes: usize;
+        static cl_intermission: *mut i32;
+        static mut loading_stage: i32;
+        fn Key_GetDest() -> i32;
+        fn Key_EndChat();
+        fn S_StopAllSounds(clear: i32);
+        fn BGM_Stop();
+        fn CDAudio_Stop();
+    }
+    #[cfg(feature = "cl_hw_serverdata")]
+    {
+        extern "C" { fn HWCL_Disconnect(); }
+        connection::cl_auto_h2_pending = 0;
+        invoke(HWCL_Disconnect)?;
+    }
+    if Key_GetDest() == 2 { Key_EndChat(); }
+    cl_shifts.write_bytes(0, cl_shift_bytes);
+    R_ClearParticles();
+    S_StopAllSounds(1);
+    BGM_Stop();
+    CDAudio_Stop();
+    loading_stage = 0;
+    if cls.demoplayback != 0 {
+        stop_playback()?;
+    } else if cls.state == 2 {
+        if cls.demorecording != 0 { crate::cl_demo::CL_Stop_f(); }
+        CON_Printf(PRINT_DEVEL, c"Sending clc_disconnect\n".as_ptr());
+        let msg = &raw mut cls.message;
+        crate::sizebuf::SZ_Clear(msg);
+        crate::msg_io::MSG_WriteByte(msg, 2); // clc_disconnect
+        crate::net_dispatch_h2::NET_SendUnreliableMessage(cls.netcon.cast(), msg);
+        crate::sizebuf::SZ_Clear(msg);
+        crate::net_dispatch_h2::NET_Close(cls.netcon.cast());
+        cls.state = 1;
+        crate::host_shutdown::shutdown_server(0)?;
+        crate::host_copy::Host_RemoveGIPFiles(core::ptr::null());
+    }
+    cls.demoplayback = 0;
+    cls.timedemo = 0;
+    cls.signon = 0;
+    *cl_intermission = 0;
+    Ok(())
+}
+
+unsafe fn leave_game() -> VmResult<()> {
+    disconnect()?;
+    crate::host_shutdown::shutdown_server(0)
+}
+
+unsafe extern "C" fn disconnect_command() { let _ = leave_game(); }
+
 pub(crate) unsafe fn init_forwarding() {
     Cmd_AddCommand(c"cmd".as_ptr(), Some(cmd));
+    Cmd_AddCommand(c"disconnect".as_ptr(), Some(disconnect_command));
 }
 
 unsafe extern "C" fn cmd() { forward(false); }
@@ -135,7 +192,7 @@ unsafe fn reconnect() -> VmResult<()> {
     R_ClearParticles();
     if crate::quakefs::oem.integer != 0 && Host_ClientIntermission() == 9 {
         // Matrox m3D bundle ending.
-        return invoke(CL_Disconnect);
+        return disconnect();
     }
     // Do not drop signon during cross-map demo playback.
     if cls.demoplayback == 0 {
@@ -150,14 +207,14 @@ unsafe fn connect() -> VmResult<()> {
     Key_SetDest(0);
     if cls.demoplayback != 0 {
         stop_playback()?;
-        invoke(CL_Disconnect)?;
+        disconnect()?;
     }
     let mut name = [0; MAX_QPATH];
     q_strlcpy(name.as_mut_ptr(), Cmd_Argv(1), name.len());
     // Departing from HexenWorld removes the plaque. Disconnect before
     // raising it for the new handshake, including retries (#571).
     if cls.state == 2 {
-        invoke(CL_Disconnect)?;
+        disconnect()?;
     }
     invoke(SCR_BeginLoadingPlaque)?;
     if q_strcasecmp(name.as_ptr(), c"local".as_ptr()) != 0 {
@@ -199,7 +256,7 @@ pub(crate) unsafe fn next_demo() -> VmResult<()> {
         if cls.demos[0][0] == 0 {
             CON_Printf(PRINT_NORMAL, c"No demos listed with startdemos\n".as_ptr());
             cls.demonum = -1;
-            return invoke(CL_Disconnect);
+            return disconnect();
         }
     }
     CON_Printf(
@@ -268,13 +325,13 @@ pub(crate) unsafe extern "C" fn Host_Demos_f() {
     if cls.demonum == -1 {
         cls.demonum = 1;
     }
-    if invoke(CL_Disconnect_f).is_ok() {
+    if leave_game().is_ok() {
         let _ = next_demo();
     }
 }
 
 pub(crate) unsafe extern "C" fn Host_Stopdemo_f() {
     if !dedicated() && cls.demoplayback != 0 && stop_playback().is_ok() {
-        let _ = invoke(CL_Disconnect);
+        let _ = disconnect();
     }
 }

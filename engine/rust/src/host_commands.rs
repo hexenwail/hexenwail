@@ -40,7 +40,6 @@ pub static mut cl_confirmquit: CvarC = CvarC::new(c"cl_confirmquit", c"2", CVAR_
 
 #[cfg(not(feature = "h2ded_target"))]
 extern "C" {
-    fn CL_Disconnect();
     fn Host_Quit_f();
     fn Host_Reconnect_f();
 }
@@ -50,7 +49,7 @@ crate::vm_export!(Host_Quit_f, Host_TryQuit, quit());
 // Confirmation belongs to the menu. Scripted quits must never open a prompt.
 unsafe fn quit() -> crate::vm_callback::VmResult<()> {
     #[cfg(not(feature = "h2ded_target"))]
-    crate::vm_callback::invoke(CL_Disconnect)?;
+    crate::host_client_commands::disconnect()?;
     crate::host_shutdown::shutdown_server(0)?;
     Sys_Quit()
 }

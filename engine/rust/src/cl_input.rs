@@ -31,6 +31,7 @@ extern "C" {
     fn NET_SendUnreliableMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
     fn NET_CanSendMessage(socket: *mut u8) -> i32;
     fn NET_SendMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
+    #[cfg(not(feature = "engine_storage"))]
     fn CL_Disconnect();
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     #[cfg(feature = "cl_entities_hw")]
@@ -125,6 +126,9 @@ pub unsafe extern "C" fn CL_SendCmd() -> i32 {
         CL_BuildMove(cmd);
         if send_move(cmd) == -1 {
             CON_Printf(PRINT_NORMAL, c"CL_SendMove: lost server connection\n".as_ptr());
+            #[cfg(feature = "engine_storage")]
+            if crate::host_client_commands::disconnect().is_err() { return 1; }
+            #[cfg(not(feature = "engine_storage"))]
             if crate::vm_callback::invoke(CL_Disconnect).is_err() { return 1; }
         }
     }

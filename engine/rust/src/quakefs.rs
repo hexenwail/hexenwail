@@ -4213,14 +4213,16 @@ unsafe extern "C" fn fs_game_names(out: &mut [c_char; FS_GAMENAMES_LEN]) {
 #[cfg(any(feature = "net_loop_h2", not(feature = "engine_storage")))]
 unsafe fn reset_client() -> crate::vm_callback::VmResult<()> {
     use crate::client_static::cls;
+    #[cfg(not(feature = "engine_storage"))]
     use crate::vm_callback::invoke;
+    #[cfg(not(feature = "engine_storage"))]
     extern "C" {
         fn CL_Disconnect();
     }
     #[cfg(feature = "engine_storage")]
     {
         crate::host_config::Host_WriteConfiguration(c"config.cfg".as_ptr());
-        invoke(CL_Disconnect)?;
+        crate::host_client_commands::disconnect()?;
         crate::host_shutdown::shutdown_server(1)?;
         crate::sv_main_spawn::clear_memory()?;
     }
