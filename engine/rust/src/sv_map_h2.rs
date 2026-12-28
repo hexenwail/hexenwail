@@ -68,22 +68,9 @@ pub static mut current_skill: i32 = 0;
 #[no_mangle]
 pub static mut sv_max_edicts: i32 = MAX_EDICTS;
 
-// Chunk is the largest arm of EffectT. Other arms use the same 4-byte
-// alignment; sv_effect_h2 accesses their fields by the target offsets.
-#[repr(C)]
-pub(crate) struct Effect {
-    kind: i32,
-    expire_time: f32,
-    entity_index: [i32; 16],
-    velocity: [[f32; 3]; 16],
-    angular_velocity: [[f32; 3]; 3],
-    origin: [f32; 3],
-    material: u8,
-    source_velocity: [f32; 3],
-    num_chunks: u8,
-    time_amount: f32,
-    average_scale: f32,
-}
+#[path = "effect_types.rs"]
+pub(crate) mod effect_types;
+use effect_types::Effect;
 
 #[repr(C)]
 pub(crate) struct Autosave {

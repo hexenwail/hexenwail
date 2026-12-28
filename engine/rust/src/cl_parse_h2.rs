@@ -442,6 +442,9 @@ static mut MODEL_NAMES: [Path; MODELS as usize] = [[0; 64]; MODELS as usize];
 static mut SOUND_NAMES: [Path; SOUNDS as usize] = [[0; 64]; SOUNDS as usize];
 static mut CENTER: [c_char; 1024] = [0; 1024];
 
+#[cfg(feature = "engine_storage")]
+pub(crate) unsafe fn renderer_colormap() -> *mut u8 { *H2_ParseRenderer.colors }
+
 unsafe fn js() -> bool { cl_protocol == RAVEN_112 && *F.js != 0 }
 const SERVICES: [&CStr; 59] = [
     c"svc_bad", c"svc_nop", c"svc_disconnect", c"svc_updatestat",
@@ -554,7 +557,7 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
 
 
 unsafe fn angle() -> f32 { wire_angle(js()) }
-unsafe fn wire_angle(js19: bool) -> f32 {
+pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
     if !js19 { return MSG_ReadAngle(); }
     let value = float();
     if !value.is_finite() {

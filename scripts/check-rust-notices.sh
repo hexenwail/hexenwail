@@ -171,7 +171,10 @@ derived_map() {
 	engine/rust/src/client_static.rs        engine/hexen2/client.h
 	engine/rust/src/cl_storage.rs           engine/hexen2/render.h
 	engine/rust/src/cl_storage.rs           engine/hexen2/client.h
-	engine/rust/src/cl_effect.rs            engine/hexen2/cl_effect.c
+	engine/rust/src/cl_effect.rs            engine/hexen2/cl_effect.notice
+	engine/rust/src/cl_effect.rs            engine/hexen2/effects.h
+	engine/rust/src/effect_seed.rs          engine/hexen2/cl_effect.notice
+	engine/rust/src/effect_seed.rs          engine/rust/sv_effect_hw/tests/original.c
 	engine/rust/src/cl_stream.rs            engine/hexen2/cl_tent.notice
 	engine/rust/src/cl_tent.rs              engine/hexen2/cl_tent.notice
 	engine/rust/src/cl_init.rs              engine/hexen2/cl_tent.notice
@@ -404,7 +407,7 @@ derived_map() {
 	engine/rust/src/sv_settings_h2.rs     engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_map_h2.rs            engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_map_h2.rs            engine/hexen2/server.h
-	engine/rust/src/sv_map_h2.rs            engine/hexen2/effects.h
+	engine/rust/src/effect_types.rs         engine/hexen2/effects.h
 	engine/rust/src/sv_model_h2.rs          engine/h2shared/model.h
 	engine/rust/src/sv_model_h2.rs          engine/h2shared/sv_model.h
 	engine/rust/src/sv_model_h2.rs          engine/h2shared/gl_model.h

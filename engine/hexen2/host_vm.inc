@@ -182,6 +182,7 @@ int Host_PacketError (int kind, const char *message)
 #include "cl_csqc_boundary.inc"
 #include "cl_builtin_boundary.inc"
 #include "cl_tent_boundary.inc"
+#include "cl_persistent_boundary.inc"
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on
