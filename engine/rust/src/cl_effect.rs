@@ -280,6 +280,109 @@ mod live {
         index
     }
 
+    // Selection happens after successful allocation: an exhausted pool must
+    // not consume the random draw for an on-fire sprite.
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_EffectSpriteModel(
+        index: i32,
+        ent: &mut RenderEntity,
+    ) -> *const core::ffi::c_char {
+        const TRANSLUCENT: i32 = 128;
+        const ABS_LIGHT: i32 = 7;
+        const TORCH: i32 = 3;
+        let effect = &mut cl.effects[index as usize];
+        let kind = effect.kind;
+        match kind {
+            4 | 10..=14 | 20..=23 | 26 | 27 | 60 => ent.drawflags = TRANSLUCENT,
+            35 | 46 => {
+                ent.drawflags = TRANSLUCENT | ABS_LIGHT;
+                ent.absolute_light = if kind == 35 { 127 } else { 51 };
+            }
+            42 | 62 => {
+                ent.drawflags = TRANSLUCENT | if kind == 42 { ABS_LIGHT } else { 0 };
+                ent.absolute_light = 255;
+                ent.frame = crate::c_cast::cvt_c(effect.data.smoke.frame);
+            }
+            53 => {
+                ent.drawflags = ABS_LIGHT;
+                ent.absolute_light = 255;
+            }
+            58 => {
+                ent.drawflags = TORCH;
+                ent.angles[2] = 90.0;
+                ent.scale = 255;
+            }
+            75 => {
+                ent.drawflags = TRANSLUCENT;
+                ent.angles[0] = 90.0;
+                effect.data.smoke.framelength = 0.05;
+            }
+            _ => (),
+        }
+        let model = match kind {
+            4 | 23 => c"models/whtsmk1.spr",
+            5 => c"models/bspark.spr",
+            6 | 57 => c"models/spark.spr",
+            7 => c"models/fcircle.spr",
+            8 => c"models/xplod29.spr",
+            9 => c"models/sm_white.spr",
+            10 => c"models/gryspt.spr",
+            11 => c"models/yr_flsh.spr",
+            12 => c"models/bluflash.spr",
+            13 => c"models/sm_blue.spr",
+            14 => c"models/redspt.spr",
+            15 => c"models/sm_expld.spr",
+            16 => c"models/bg_expld.spr",
+            17 => c"models/fl_expld.spr",
+            19 => c"models/xpspblue.spr",
+            20 => c"models/grnsmk1.spr",
+            21 => c"models/grysmk1.spr",
+            22 => c"models/redsmk1.spr",
+            24 => c"models/rspark.spr",
+            25 => c"models/gspark.spr",
+            26 => c"models/telesmk1.spr",
+            27 => c"models/telesmk2.spr",
+            28 => c"models/icehit.spr",
+            29 => c"models/medhit.spr",
+            30 => c"models/mezzoref.spr",
+            31 => c"models/flrexpl2.spr",
+            32 => c"models/xbowexpl.spr",
+            33 => c"models/gen_expl.spr",
+            34 => c"models/mm_expld.spr",
+            35 => c"models/ghost.spr",
+            36 => c"models/bonexpld.spr",
+            37 => c"models/rcloud.spr",
+            42 => c"models/flamestr.spr",
+            45 => c"models/xplsn_1.spr",
+            46 => c"models/muzzle1.spr",
+            47 => c"models/axplsn_2.spr",
+            48 | 59 => c"models/firewal1.spr",
+            49 => c"models/firewal5.spr",
+            50 => c"models/firewal4.spr",
+            51 => c"models/Bluexp3.spr",
+            52 => c"models/axplsn_1.spr",
+            53 => c"models/axplsn_5.spr",
+            54 => c"models/fboom.spr",
+            56 => c"models/pow.spr",
+            58 => c"models/vorpshok.mdl",
+            60 => c"models/firewal2.spr",
+            61 => c"models/biggy.spr",
+            75 => c"models/ripple.spr",
+            62 => {
+                extern "C" {
+                    fn rand() -> i32;
+                }
+                match rand() & 3 {
+                    0 => c"models/firewal1.spr",
+                    1 => c"models/firewal2.spr",
+                    _ => c"models/firewal3.spr",
+                }
+            }
+            _ => unreachable!(),
+        };
+        model.as_ptr()
+    }
+
     // HX_FRAME_TIME is a C double literal, unlike the per-message smoke
     // interval. Round back to float on each subtraction, not once per tick.
     const FRAME: f64 = 0.05;

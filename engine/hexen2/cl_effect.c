@@ -39,6 +39,7 @@
 extern int CL_NewEffectEntity (byte *colormap);
 extern void CL_FreeEffectEntity (int idx);
 extern void CL_LinkEffectEntity (entity_t *ent);
+extern const char *CL_EffectSpriteModel (int idx, entity_t *ent);
 static void CL_ParseEffectInternal (int override_type, qboolean hexenworld);
 
 extern unsigned int hw_effect_seed;
@@ -257,77 +258,11 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 	case CE_FLAMEWALL:
 	case CE_FLAMEWALL2:
 	case CE_ONFIRE:
-		if ((cl.Effects[idx].ef.Smoke.entity_index = CL_NewEffectEntity (vid.colormap)) != -1)
-		{
-			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
-			VectorCopy(cl.Effects[idx].ef.Smoke.origin, ent->origin);
-
-			if ((cl.Effects[idx].type == CE_WHITE_SMOKE) ||
-					(cl.Effects[idx].type == CE_SLOW_WHITE_SMOKE))
-				ent->model = Mod_ForName("models/whtsmk1.spr", true);
-			else if (cl.Effects[idx].type == CE_GREEN_SMOKE)
-				ent->model = Mod_ForName("models/grnsmk1.spr", true);
-			else if (cl.Effects[idx].type == CE_GREY_SMOKE)
-				ent->model = Mod_ForName("models/grysmk1.spr", true);
-			else if (cl.Effects[idx].type == CE_RED_SMOKE)
-				ent->model = Mod_ForName("models/redsmk1.spr", true);
-			else if (cl.Effects[idx].type == CE_TELESMK1)
-				ent->model = Mod_ForName("models/telesmk1.spr", true);
-			else if (cl.Effects[idx].type == CE_TELESMK2)
-				ent->model = Mod_ForName("models/telesmk2.spr", true);
-			else if (cl.Effects[idx].type == CE_REDCLOUD)
-				ent->model = Mod_ForName("models/rcloud.spr", true);
-			else if (cl.Effects[idx].type == CE_FLAMESTREAM)
-				ent->model = Mod_ForName("models/flamestr.spr", true);
-			else if (cl.Effects[idx].type == CE_ACID_MUZZFL)
-			{
-				ent->model = Mod_ForName("models/muzzle1.spr", true);
-				ent->drawflags = DRF_TRANSLUCENT | MLS_ABSLIGHT;
-				ent->abslight = 51;
-			}
-			else if (cl.Effects[idx].type == CE_FLAMEWALL)
-				ent->model = Mod_ForName("models/firewal1.spr", true);
-			else if (cl.Effects[idx].type == CE_FLAMEWALL2)
-				ent->model = Mod_ForName("models/firewal2.spr", true);
-			else if (cl.Effects[idx].type == CE_ONFIRE)
-			{
-				float	rdm = rand() & 3;
-
-				if (rdm < 1)
-					ent->model = Mod_ForName("models/firewal1.spr", true);
-				else if (rdm < 2)
-					ent->model = Mod_ForName("models/firewal2.spr", true);
-				else
-					ent->model = Mod_ForName("models/firewal3.spr", true);
-
-				ent->drawflags = DRF_TRANSLUCENT;
-				ent->abslight = 255;
-				ent->frame = cl.Effects[idx].ef.Smoke.frame;
-			}
-
-			if (cl.Effects[idx].type != CE_REDCLOUD &&
-					cl.Effects[idx].type != CE_ACID_MUZZFL &&
-					cl.Effects[idx].type != CE_FLAMEWALL)
-				ent->drawflags = DRF_TRANSLUCENT;
-
-			if (cl.Effects[idx].type == CE_FLAMESTREAM)
-			{
-				ent->drawflags = DRF_TRANSLUCENT | MLS_ABSLIGHT;
-				ent->abslight = 255;
-				ent->frame = cl.Effects[idx].ef.Smoke.frame;
-			}
-
-			if (cl.Effects[idx].type == CE_GHOST)
-			{
-				ent->model = Mod_ForName("models/ghost.spr", true);
-				ent->drawflags = DRF_TRANSLUCENT | MLS_ABSLIGHT;
-				ent->abslight = 127;
-			}
-		}
-		else
-			ImmediateFree = true;
-		break;
-
+	case CE_HW_RIPPLE:
+	case CE_WHITE_FLASH:
+	case CE_BLUE_FLASH:
+	case CE_SM_BLUE_FLASH:
+	case CE_RED_FLASH:
 	case CE_SM_WHITE_FLASH:
 	case CE_YELLOWRED_FLASH:
 	case CE_BLUESPARK:
@@ -361,127 +296,29 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 	case CE_FIREWALL_SMALL:
 	case CE_FIREWALL_MEDIUM:
 	case CE_FIREWALL_LARGE:
+	{
+		struct EffectT *effect = &cl.Effects[idx];
+		int flash = effect->type == CE_WHITE_FLASH || effect->type == CE_BLUE_FLASH ||
+		            effect->type == CE_SM_BLUE_FLASH || effect->type == CE_RED_FLASH;
+		int *slot = flash ? &effect->ef.Flash.entity_index : &effect->ef.Smoke.entity_index;
+		vec_t *origin = flash ? effect->ef.Flash.origin : effect->ef.Smoke.origin;
 #ifdef GLQUAKE
 		if (!msg_badread)
-			CL_SpriteDecal (cl.Effects[idx].type, cl.Effects[idx].ef.Smoke.origin);
+			CL_SpriteDecal (effect->type, origin);
 #endif
-		if ((cl.Effects[idx].ef.Smoke.entity_index = CL_NewEffectEntity (vid.colormap)) != -1)
-		{
-			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
-			VectorCopy(cl.Effects[idx].ef.Smoke.origin, ent->origin);
-			if (!msg_badread)
-				CL_ClearImpactSprite (cl.Effects[idx].type, ent->origin);
-
-			if (cl.Effects[idx].type == CE_BLUESPARK)
-				ent->model = Mod_ForName("models/bspark.spr", true);
-			else if (cl.Effects[idx].type == CE_YELLOWSPARK)
-				ent->model = Mod_ForName("models/spark.spr", true);
-			else if (cl.Effects[idx].type == CE_SM_CIRCLE_EXP)
-				ent->model = Mod_ForName("models/fcircle.spr", true);
-			else if (cl.Effects[idx].type == CE_BG_CIRCLE_EXP)
-				ent->model = Mod_ForName("models/xplod29.spr", true);
-			else if (cl.Effects[idx].type == CE_SM_WHITE_FLASH)
-				ent->model = Mod_ForName("models/sm_white.spr", true);
-			else if (cl.Effects[idx].type == CE_YELLOWRED_FLASH)
-			{
-				ent->model = Mod_ForName("models/yr_flsh.spr", true);
-				ent->drawflags = DRF_TRANSLUCENT;
-			}
-			else if (cl.Effects[idx].type == CE_SM_EXPLOSION)
-				ent->model = Mod_ForName("models/sm_expld.spr", true);
-			else if (cl.Effects[idx].type == CE_LG_EXPLOSION)
-				ent->model = Mod_ForName("models/bg_expld.spr", true);
-			else if (cl.Effects[idx].type == CE_FLOOR_EXPLOSION)
-				ent->model = Mod_ForName("models/fl_expld.spr", true);
-			else if (cl.Effects[idx].type == CE_FLOOR_EXPLOSION3)
-				ent->model = Mod_ForName("models/biggy.spr", true);
-			else if (cl.Effects[idx].type == CE_BLUE_EXPLOSION)
-				ent->model = Mod_ForName("models/xpspblue.spr", true);
-			else if (cl.Effects[idx].type == CE_REDSPARK)
-				ent->model = Mod_ForName("models/rspark.spr", true);
-			else if (cl.Effects[idx].type == CE_GREENSPARK)
-				ent->model = Mod_ForName("models/gspark.spr", true);
-			else if (cl.Effects[idx].type == CE_ICEHIT)
-				ent->model = Mod_ForName("models/icehit.spr", true);
-			else if (cl.Effects[idx].type == CE_MEDUSA_HIT)
-				ent->model = Mod_ForName("models/medhit.spr", true);
-			else if (cl.Effects[idx].type == CE_MEZZO_REFLECT)
-				ent->model = Mod_ForName("models/mezzoref.spr", true);
-			else if (cl.Effects[idx].type == CE_FLOOR_EXPLOSION2)
-				ent->model = Mod_ForName("models/flrexpl2.spr", true);
-			else if (cl.Effects[idx].type == CE_XBOW_EXPLOSION)
-				ent->model = Mod_ForName("models/xbowexpl.spr", true);
-			else if (cl.Effects[idx].type == CE_NEW_EXPLOSION)
-				ent->model = Mod_ForName("models/gen_expl.spr", true);
-			else if (cl.Effects[idx].type == CE_MAGIC_MISSILE_EXPLOSION)
-				ent->model = Mod_ForName("models/mm_expld.spr", true);
-			else if (cl.Effects[idx].type == CE_BONE_EXPLOSION)
-				ent->model = Mod_ForName("models/bonexpld.spr", true);
-			else if (cl.Effects[idx].type == CE_BLDRN_EXPL)
-				ent->model = Mod_ForName("models/xplsn_1.spr", true);
-			else if (cl.Effects[idx].type == CE_ACID_HIT)
-				ent->model = Mod_ForName("models/axplsn_2.spr", true);
-			else if (cl.Effects[idx].type == CE_ACID_SPLAT)
-				ent->model = Mod_ForName("models/axplsn_1.spr", true);
-			else if (cl.Effects[idx].type == CE_ACID_EXPL)
-			{
-				ent->model = Mod_ForName("models/axplsn_5.spr", true);
-				ent->drawflags = MLS_ABSLIGHT;
-				ent->abslight = 255;
-			}
-			else if (cl.Effects[idx].type == CE_FBOOM)
-				ent->model = Mod_ForName("models/fboom.spr", true);
-			else if (cl.Effects[idx].type == CE_BOMB)
-				ent->model = Mod_ForName("models/pow.spr", true);
-			else if (cl.Effects[idx].type == CE_LBALL_EXPL)
-				ent->model = Mod_ForName("models/Bluexp3.spr", true);
-			else if (cl.Effects[idx].type == CE_FIREWALL_SMALL)
-				ent->model = Mod_ForName("models/firewal1.spr", true);
-			else if (cl.Effects[idx].type == CE_FIREWALL_MEDIUM)
-				ent->model = Mod_ForName("models/firewal5.spr", true);
-			else if (cl.Effects[idx].type == CE_FIREWALL_LARGE)
-				ent->model = Mod_ForName("models/firewal4.spr", true);
-			else if (cl.Effects[idx].type == CE_BRN_BOUNCE)
-				ent->model = Mod_ForName("models/spark.spr", true);
-			else if (cl.Effects[idx].type == CE_LSHOCK)
-			{
-				ent->model = Mod_ForName("models/vorpshok.mdl", true);
-				ent->drawflags = MLS_TORCH;
-				ent->angles[2] = 90;
-				ent->scale = 255;
-			}
-		}
-		else
+		*slot = CL_NewEffectEntity (vid.colormap);
+		if (*slot == -1)
 		{
 			ImmediateFree = true;
+			break;
 		}
+		ent = &EffectEntities[*slot];
+		VectorCopy (origin, ent->origin);
+		if (!msg_badread)
+			CL_ClearImpactSprite (effect->type, ent->origin);
+		ent->model = Mod_ForName (CL_EffectSpriteModel (idx, ent), true);
 		break;
-
-	case CE_WHITE_FLASH:
-	case CE_BLUE_FLASH:
-	case CE_SM_BLUE_FLASH:
-	case CE_RED_FLASH:
-		if ((cl.Effects[idx].ef.Flash.entity_index = CL_NewEffectEntity (vid.colormap)) != -1)
-		{
-			ent = &EffectEntities[cl.Effects[idx].ef.Flash.entity_index];
-			VectorCopy(cl.Effects[idx].ef.Flash.origin, ent->origin);
-
-			if (cl.Effects[idx].type == CE_WHITE_FLASH)
-				ent->model = Mod_ForName("models/gryspt.spr", true);
-			else if (cl.Effects[idx].type == CE_BLUE_FLASH)
-				ent->model = Mod_ForName("models/bluflash.spr", true);
-			else if (cl.Effects[idx].type == CE_SM_BLUE_FLASH)
-				ent->model = Mod_ForName("models/sm_blue.spr", true);
-			else if (cl.Effects[idx].type == CE_RED_FLASH)
-				ent->model = Mod_ForName("models/redspt.spr", true);
-
-			ent->drawflags = DRF_TRANSLUCENT;
-		}
-		else
-		{
-			ImmediateFree = true;
-		}
-		break;
+	}
 
 	case CE_TELEPORTERPUFFS:
 		dir = 0;
@@ -564,21 +401,6 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 		}
 		else
 			ImmediateFree = true;
-		break;
-
-	case CE_HW_RIPPLE:
-		cl.Effects[idx].ef.Smoke.entity_index = CL_NewEffectEntity (vid.colormap);
-		if (cl.Effects[idx].ef.Smoke.entity_index == -1)
-			ImmediateFree = true;
-		else
-		{
-			ent = &EffectEntities[cl.Effects[idx].ef.Smoke.entity_index];
-			VectorCopy (cl.Effects[idx].ef.Smoke.origin, ent->origin);
-			ent->model = Mod_ForName ("models/ripple.spr", true);
-			ent->drawflags = DRF_TRANSLUCENT;
-			ent->angles[0] = 90;
-			cl.Effects[idx].ef.Smoke.framelength = 0.05;
-		}
 		break;
 
 	case CE_HW_BONEBALL:
