@@ -207,6 +207,8 @@ int	RG_MaxStorageBindings (void);
  * GL; `type` the index width. */
 void	RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indices,
 			GLsizei instances);
+/* An ordered subset of the VAO's index data, copied into the segment. */
+void	RG_DrawStreamIndexed (GLsizei count, const unsigned int *indices);
 /* gl_vbo.c R_MultiDrawElements (#340 P6h): `drawcount` index runs with one
  * state, recorded as one draw and the runs after its first; the replay
  * issues each run with nothing rebound. */

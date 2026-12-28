@@ -1030,6 +1030,8 @@ static void DrawGLWaterPolyMTexLM (glpoly_t *p)
 	GL_ImmEnd (GL_TRIANGLE_FAN, OIT_InPass() ? &gl_shader_world_oit : &gl_shader_world);
 }
 
+static qboolean R_DrawBrushIndexed (msurface_t *const *faces, int count, const glprogram_t *prog);
+
 static inline void R_BrushVertex (const float *v, qboolean lightmapped)
 {
 	GL_ImmTexCoord2f (v[3], v[4]);
@@ -1045,6 +1047,18 @@ static void DrawGLPoly (msurface_t *const *faces, int count, qboolean lightmappe
 	GLenum mode = GL_POLYGON;
 	qboolean indexed = false;
 	int i, j;
+	const glprogram_t *prog;
+
+	if (lightmapped)
+		prog = OIT_InPass() ? &gl_shader_world_oit : &gl_shader_world;
+	else
+	{
+		/* A translucent or ABSLIGHT brush face: D_DrawSpans8 in 1997 (#176). */
+		prog = OIT_InPass() ? &gl_shader_alias_oit : &gl_shader_alias;
+		R_SetSpanCell (prog, R_SpanCell (false));
+	}
+	if (R_DrawBrushIndexed (faces, count, prog))
+		goto done;
 
 	if (count > 1)
 	{
@@ -1064,16 +1078,10 @@ static void DrawGLPoly (msurface_t *const *faces, int count, qboolean lightmappe
 		for (j = 0; j < p->numverts; j++, v += VERTEXSIZE)
 			R_BrushVertex (v, lightmapped);
 	}
-	if (lightmapped)
-		GL_ImmEnd (mode, OIT_InPass() ? &gl_shader_world_oit : &gl_shader_world);
-	else
-		/* A translucent or ABSLIGHT brush face: D_DrawSpans8 in 1997 (#176). */
-	{
-		const glprogram_t *prog = OIT_InPass() ? &gl_shader_alias_oit : &gl_shader_alias;
-		R_SetSpanCell (prog, R_SpanCell (false));
-		GL_ImmEnd (mode, prog);
+	GL_ImmEnd (mode, prog);
+done:
+	if (!lightmapped)
 		R_SetSpanCell (prog, 0.0f);
-	}
 }
 
 
@@ -2066,6 +2074,45 @@ int	world_num_indices;
  * (poly->numverts, co-linear points stripped when gl_keeptjunctions 0) can
  * disagree, which would misalign surf->vbo_firstindex offsets.  (uhexen2-vh5w) */
 unsigned int	*world_index_data;
+
+/* R_BrushRunLength already groups compatible faces in draw order. Use
+ * their static indices directly if adjacent, otherwise gather the exact
+ * same triangles in a single streamed draw, never one draw per gap. */
+static qboolean R_DrawBrushIndexed (msurface_t *const *faces, int count, const glprogram_t *prog)
+{
+	static unsigned int gathered[3 * (GL_IMM_MAX_VERTS - 2)];
+	const int first = faces[0]->vbo_firstindex;
+	int i, n = 0;
+	qboolean contiguous = true;
+
+	if (!world_vao || !world_ibo)
+		return false;
+	for (i = 0; i < count; i++)
+	{
+		const msurface_t *s = faces[i];
+		/* A stripped T-junction changes the fan; keep the whole batch
+		 * immediate then, as for missing geometry and oversized singles. */
+		if (!(s->polys->flags & POLY_VBO_IDENTICAL) ||
+		    s->polys->numverts > GL_IMM_MAX_VERTS)
+			return false;
+		if (s->vbo_firstindex != first + n)
+			contiguous = false;
+		n += s->vbo_numtris * 3;
+	}
+	if (!contiguous)
+	{
+		unsigned int *out = gathered;
+		for (i = 0; i < count; i++)
+		{
+			const msurface_t *s = faces[i];
+			int size = s->vbo_numtris * 3;
+			memcpy (out, world_index_data + s->vbo_firstindex, size * sizeof(*out));
+			out += size;
+		}
+	}
+	GL_ImmDrawBrush (prog, world_vao, world_ibo, first, n, contiguous ? NULL : gathered);
+	return true;
+}
 
 /* Sky stencil VBO — defined later, but referenced from DrawTextureChains. */
 extern GLuint	sky_stencil_vbo;
@@ -3517,7 +3564,10 @@ WORLD MODEL
 static void R_WalkWorld (const byte *covered)
 {
 	const vis_world_t world = VIS_WORLD (cl.worldmodel, r_farclip.value);
-	const vis_gl_t gl = VIS_GL (cl.worldmodel, lm_gpu_styles ? NULL : R_TryLightmapRebuild, covered);
+	/* Water reflection/refraction retains the main view's stamp. Keep
+	 * every mark for secondary views and the diagnostic wireframe. */
+	const vis_gl_t gl = VIS_GL (cl.worldmodel, lm_gpu_styles ? NULL : R_TryLightmapRebuild, covered,
+		r_showtris.value || r_water_planar.value || (mirrortexturenum >= 0 && r_mirroralpha.value != 1));
 	int bad;
 	switch (RenderVis_WalkGL (&world, cl.worldmodel->nodes, frustum, &gl, &bad))
 	{
@@ -3676,6 +3726,18 @@ void R_BuildWorldVBO (void)
 				LM_SurfaceLightmapUV (surf, vec, &verts[v_pos].lm[0], &verts[v_pos].lm[1]);
 				v_pos++;
 			}
+			/* The immediate and VBO bakers can differ even on an
+			 * unstripped fan (e.g. UV rounding). Establish exact
+			 * equality once, including on each video restart. */
+			if (surf->polys)
+			{
+				glpoly_t *p = surf->polys;
+				p->flags &= ~POLY_VBO_IDENTICAL;
+				if (p->numverts == lnumverts &&
+				    !memcmp (p->verts, verts + surf->vbo_firstvert, lnumverts * sizeof(*verts)))
+					p->flags |= POLY_VBO_IDENTICAL;
+			}
+
 
 			/* Emit triangle fan indices */
 			for (j = 2; j < lnumverts; j++)

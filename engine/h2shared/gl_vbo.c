@@ -773,6 +773,51 @@ static void GL_ImmBindVerts (void)
 }
 
 
+/* The brush's positions and both UVs are already in the world VBO. Supply
+ * the batch colour once, using the same matrices, lighting and OIT state as
+ * GL_ImmEnd. Restore white for the next member of R_BeginBrushBatch. */
+void GL_ImmDrawBrush (const glprogram_t *shader, GLuint vao, GLuint ibo,
+		      int first, int count, const unsigned int *indices)
+{
+	float mvp[16];
+
+	R_BindVertexArray (vao);
+	R_VertexAttrib4f (ATTR_COLOR, imm_cur_color[0], imm_cur_color[1], imm_cur_color[2], imm_cur_color[3]);
+	R_UseProgram (shader->program);
+	GL_GetMVP (mvp);
+	GL_ImmPushBlocks (shader, mvp);
+	OIT_ApplyPassBlend ();
+
+	if (!indices)
+		R_DrawElements (GL_TRIANGLES, count, GL_UNSIGNED_INT, (const void *)((size_t)first * sizeof(*indices)));
+#ifdef USE_SDL_GPU
+	else if (R_GPU ())
+		RG_DrawStreamIndexed (count, indices);
+#endif
+	else
+	{
+		size_t bytes = count * sizeof(*indices);
+		GLintptr offset = 0;
+#ifdef USE_GLES
+		if (!imm_fan_ibo)
+			R_GenBuffers (1, &imm_fan_ibo);
+		GL_BindBuffer (GL_ELEMENT_ARRAY_BUFFER, imm_fan_ibo);
+		R_BufferData (GL_ELEMENT_ARRAY_BUFFER, bytes, indices, GL_STREAM_DRAW);
+#else
+		GLuint buf;
+		GL_Upload (GL_ELEMENT_ARRAY_BUFFER, indices, bytes, &buf, &offset);
+		GL_BindBuffer (GL_ELEMENT_ARRAY_BUFFER, buf);
+#endif
+		R_DrawElements (GL_TRIANGLES, count, GL_UNSIGNED_INT, (const void *)offset);
+		GL_BindBuffer (GL_ELEMENT_ARRAY_BUFFER, ibo);
+	}
+	R_VertexAttrib4f (ATTR_COLOR, 1, 1, 1, 1);
+	R_BindVertexArray (0);
+	GL_BindBuffer (GL_ARRAY_BUFFER, 0);
+	R_UseProgram (0);
+	GL_ImmBegin ();
+}
+
 void GL_ImmEnd (GLenum mode, const glprogram_t *shader)
 {
 	float mvp[16];

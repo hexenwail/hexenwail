@@ -52,6 +52,9 @@
 #ifndef GL_UNSIGNED_INT_24_8
 #define GL_UNSIGNED_INT_24_8 0x84FA
 #endif
+#ifndef GL_SAMPLES
+#define GL_SAMPLES 0x80A9
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Data structures matching GLSL std430 layout                         */
@@ -152,6 +155,7 @@ static GLuint	hiz_resolve_fbo;
 static GLuint	hiz_resolve_depth_tex;
 static int	hiz_resolve_w;
 static int	hiz_resolve_h;
+static GLint	hiz_default_samples = -1;
 
 static GLuint	cull_clear_prog;	/* clear_indirect compute shader */
 static GLuint	cull_mark_prog;		/* cull_mark compute shader */
@@ -244,7 +248,7 @@ typedef struct {
 	float	prevmvp[16];	/* previous-frame MVP for Hi-Z reprojection */
 	float	hizsize[4];	/* xy Hi-Z pyramid size, zw unused */
 	GLint	reduce[4];	/* x src_w, y src_h, z dst_w, w dst_h */
-	GLint	reduce2[4];	/* x src_lod, y reverse_z, zw unused */
+	GLint	reduce2[4];	/* x src_lod, y reverse_z, z output levels */
 	float	depthrange[4];	/* x near, y far: glDepthRange of the pyramid's frame, zw unused */
 } cull_params_t;		/* 240 bytes */
 
@@ -493,6 +497,9 @@ void R_BuildWorldCull (void)
 	for (i = 1; i <= m->numleafs; i++)
 	{
 		leaf = &m->leafs[i];
+		/* The software walk uses key for ordering; hardware needs only
+		 * this map-static property, never a second list of marks. */
+		leaf->key = 1;
 		for (j = 0; j < leaf->nummarksurfaces; j++)
 		{
 			int surf_idx = (int)(leaf->firstmarksurface[j] - m->surfaces);
@@ -515,6 +522,8 @@ void R_BuildWorldCull (void)
 			    !t->pending_bsp && m->textures && s->tex_bucket < cull_num_buckets &&
 			    m->textures[s->tex_bucket] == t)
 				cull_opaque[surf_idx] = 1;
+			else
+				leaf->key = 0;
 			gpu_marks[ms_count].leaf_idx = i;
 			gpu_marks[ms_count].surf_idx = surf_idx;
 			ms_count++;
@@ -940,10 +949,30 @@ void R_FreeHiZ (void)
  * runs as the device goes).  GL never makes it. */
 void R_HiZ_Shutdown (void)
 {
+	hiz_default_samples = -1;
 #ifdef USE_SDL_GPU
 	hiz_copy_draw_prog = 0;
 	if (hiz_copy_vao) { R_DeleteVertexArrays (1, &hiz_copy_vao); hiz_copy_vao = 0; }
 #endif
+}
+
+/* A depth blit from MSAA to one sample need not return the farthest
+ * sample. Query the actual default framebuffer, not the requested FSAA
+ * (which can apply only to the post chain). Its pixel format lasts for
+ * this GL context. SDL_GPU's R_BlitFramebuffer rejects MSAA itself. */
+static qboolean WC_DefaultDepthSampleable (void)
+{
+#ifdef USE_SDL_GPU
+	if (R_GPU ())
+		return true;
+#endif
+	if (hiz_default_samples < 0)
+	{
+		R_BindFramebuffer (GL_DRAW_FRAMEBUFFER, 0);
+		glGetIntegerv_fp (GL_SAMPLES, &hiz_default_samples);
+		Con_Diagf (GL, "Hi-Z: default framebuffer GL_SAMPLES = %d\n", hiz_default_samples);
+	}
+	return hiz_default_samples == 0;
 }
 
 /* uhexen2-9912: standalone depth resolve.  When the postprocess pipeline
@@ -958,7 +987,7 @@ static GLuint R_HiZ_ResolveStandaloneDepth (int scene_w, int scene_h)
 	GLenum	fmt = GL_DEPTH_COMPONENT24, attach = GL_DEPTH_ATTACHMENT;
 	qboolean	ok;
 
-	if (scene_w <= 0 || scene_h <= 0)
+	if (scene_w <= 0 || scene_h <= 0 || !WC_DefaultDepthSampleable ())
 		return 0;
 #ifdef USE_SDL_GPU
 	/* Framebuffer 0 is a render target there, in the scene's own depth
@@ -1028,10 +1057,8 @@ static GLuint R_HiZ_ResolveStandaloneDepth (int scene_w, int scene_h)
 	hiz_resolve_h = scene_h;
 
 blit:
-	/* Resolve default framebuffer depth -> private depth texture.  Default
-	 * fb is the source (id 0), our private fbo is the destination.  Blit
-	 * is a no-op for non-MSAA → non-MSAA except that it copies the data;
-	 * GL_NEAREST is the only valid filter for depth blits. */
+	/* Copy the single-sampled default framebuffer into the private depth
+	 * texture. GL_NEAREST is the only valid filter for depth blits. */
 	R_BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 	R_BindFramebuffer(GL_DRAW_FRAMEBUFFER, hiz_resolve_fbo);
 	/* Always made on GL.  A copy the backend declines leaves an older
@@ -1128,11 +1155,13 @@ void R_BuildHiZForNextFrame (void)
 		R_MemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
 	}
 
-	/* Reduce mip N -> mip N+1 */
+	/* Reduce mip N -> mip N+1. On GL, one group can finish all small
+	 * levels in shared memory. SDL_GPU still binds one scratch mip at
+	 * a time: it cannot sample and write the same texture in a pass. */
 	R_UseProgram (hiz_reduce_prog);
 	R_BindTextureSlot (0, hiz_pyramid_tex);
 	{
-		/* Per-mip CullParams upload (the HizParams pattern above):
+		/* Per-dispatch CullParams upload (the HizParams pattern above):
 		 * zero-filled so the members this program never reads are
 		 * zero, never stale ring data.  The cull's own mirror: each
 		 * of its dispatches refills it whole before it flushes. */
@@ -1141,9 +1170,16 @@ void R_BuildHiZForNextFrame (void)
 		{
 			int dst_w = src_w > 1 ? src_w >> 1 : 1;
 			int dst_h = src_h > 1 ? src_h >> 1 : 1;
+			/* hiz_reduce_comp: 1024 texels per shared bank and eight
+			 * output images (the GL 4.3 minimum). */
+			int levels = !WC_GPU () && dst_w * dst_h <= 1024 && hiz_mip_count - mip <= 8 ?
+					hiz_mip_count - mip : 1;
 
 			R_BindImageTexture (0, hiz_pyramid_tex, mip, GL_FALSE, 0,
 					    GL_WRITE_ONLY, GL_R32F);
+			for (int i = 1; i < levels; i++)
+				R_BindImageTexture (i, hiz_pyramid_tex, mip + i, GL_FALSE, 0,
+						    GL_WRITE_ONLY, GL_R32F);
 			memset(&cull_params, 0, sizeof(cull_params));
 			cull_params.reduce[0] = src_w;
 			cull_params.reduce[1] = src_h;
@@ -1151,6 +1187,7 @@ void R_BuildHiZForNextFrame (void)
 			cull_params.reduce[3] = dst_h;
 			cull_params.reduce2[0] = mip - 1;
 			cull_params.reduce2[1] = gl_clipcontrol_able ? 1 : 0;
+			cull_params.reduce2[2] = levels;
 #ifdef USE_SDL_GPU
 			if (R_GPU ())
 				RG_UniformBlockFlushed ("CullParams");
@@ -1164,8 +1201,11 @@ void R_BuildHiZForNextFrame (void)
 				GL_BindBufferRange(GL_UNIFORM_BUFFER, CULL_PARAMS_UBO_BINDING,
 						   ubo, ofs, sizeof(cull_params));
 			}
-			R_DispatchCompute((dst_w + 7) / 8, (dst_h + 7) / 8, 1);
+			R_DispatchCompute(levels > 1 ? 1 : (dst_w + 7) / 8,
+					  levels > 1 ? 1 : (dst_h + 7) / 8, 1);
 			R_MemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+			if (levels > 1)
+				break;
 			src_w = dst_w;
 			src_h = dst_h;
 		}
@@ -1591,6 +1631,7 @@ const byte *R_DrawWorldCulled (void)
 	 * The pyramid will be built at end-of-3D (after every depth write
 	 * has landed), and the cull dispatch one frame from now consults
 	 * this matrix when reprojecting AABBs onto the pyramid. */
+	hiz_pyramid_valid = false;	/* only a new build can match this MVP */
 	memcpy(hiz_prev_mvp, mvp, sizeof(hiz_prev_mvp));
 	{
 		double	znear, zfar;
@@ -1761,25 +1802,27 @@ static int WC_PyramidOff (const wc_pyramid_t *p, int mip)
 	const float	*src = p->lv[mip - 1], *dst = p->lv[mip];
 	int		sw = p->w[mip - 1], sh = p->h[mip - 1], x, y, off = 0;
 
-#define WC_RED(a, b)	(wc_last_rz ? q_min ((a), (b)) : q_max ((a), (b)))
-#define WC_SRC(px, py)	src[q_min ((py), sh - 1) * sw + q_min ((px), sw - 1)]
+	/* Cover the full normalized footprint independently of the shader.
+	 * An odd axis spans three texels (one at size 1); two odd axes
+	 * require all nine, including the shared diagonal corner. */
+	const int span_x = q_min (sw, 2 + (sw & 1));
+	const int span_y = q_min (sh, 2 + (sh & 1));
 	for (y = 0; y < p->h[mip]; y++)
 	{
 		for (x = 0; x < p->w[mip]; x++)
 		{
-			int	sx = x * 2, sy = y * 2;
-			float	r = WC_RED (WC_RED (WC_SRC (sx, sy), WC_SRC (sx + 1, sy)),
-					    WC_RED (WC_SRC (sx, sy + 1), WC_SRC (sx + 1, sy + 1)));
+			int	i, j, base = 2 * (y * sw + x);
+			float	r = src[base];
 
-			if ((sw & 1) && sx + 2 < sw)
-				r = WC_RED (r, WC_RED (WC_SRC (sx + 2, sy), WC_SRC (sx + 2, sy + 1)));
-			if ((sh & 1) && sy + 2 < sh)
-				r = WC_RED (r, WC_RED (WC_SRC (sx, sy + 2), WC_SRC (sx + 1, sy + 2)));
+			for (j = 0; j < span_y; j++)
+				for (i = 0; i < span_x; i++)
+				{
+					float	v = src[base + j * sw + i];
+					r = wc_last_rz ? q_min (r, v) : q_max (r, v);
+				}
 			off += (r != dst[y * p->w[mip] + x]);
 		}
 	}
-#undef WC_SRC
-#undef WC_RED
 	return off;
 }
 

@@ -27,7 +27,7 @@ UBO(0) uniform CullParams {
     mat4 u_cprevmvp;	/* previous-frame MVP for Hi-Z reprojection */
     vec4 u_chizsize;	/* xy Hi-Z pyramid size */
     ivec4 u_creduce;	/* x src_w, y src_h, z dst_w, w dst_h */
-    ivec4 u_creduce2;	/* x src_lod, y reverse_z */
+    ivec4 u_creduce2;	/* x src_lod, y reverse_z, z output levels */
     vec4 u_cdepthrange;	/* x near, y far: glDepthRange of the pyramid's frame */
 };
 

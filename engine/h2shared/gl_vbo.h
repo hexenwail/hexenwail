@@ -72,6 +72,10 @@ void	GL_ImmColor3ubv (const unsigned char *c);
 
 struct glprogram_s;
 void	GL_ImmEnd (GLenum mode, const struct glprogram_s *shader);
+/* Draw a world VAO with the current immediate colour and shader state.
+ * NULL indices: use the VAO's own element buffer at first. */
+void	GL_ImmDrawBrush (const struct glprogram_s *shader, GLuint vao, GLuint ibo,
+			 int first, int count, const unsigned int *indices);
 void	GL_ImmDraw (GLenum mode);	/* draw without changing shader (caller manages program) */
 
 /* Set alpha threshold for subsequent draws (0 = no discard, 0.666 = standard) */

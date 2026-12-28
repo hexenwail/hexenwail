@@ -252,6 +252,19 @@ static void incremental (void)
 	CHECK (RGF_RecordStage (&d, &other, RPROG_STAGE_FRAGMENT) && d.nfs == 1 && d.fs[0].texture == &tex[100] &&
 	       RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && d.nfs == 3 && d.fs[0].texture == &tex[0],
 	       "a pipeline change resolves the new stage even with no rebind");
+
+	/* The same dirty unit can name different slots after a remap. */
+	RG_BindTexture (high, GL_TEXTURE_2D, 31);
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) &&
+	       d.fs[1].texture == &tex[130] && d.fs[2].texture == &tex[130], "both old aliases");
+	fs->samplers[0].unit = 1;
+	fs->samplers[1].unit = (Uint8) high;
+	RG_BIND_CHANGED ();
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) &&
+	       d.fs[0].texture == &tex[130] && d.fs[2].texture == &tex[0], "remap without a rebind");
+	RG_BindTexture (high, GL_TEXTURE_2D, 32);
+	CHECK (RGF_RecordStage (&d, &prog, RPROG_STAGE_FRAGMENT) && d.fs[0].texture == &tex[131] &&
+	       d.fs[1].texture == &tex[131] && d.fs[2].texture == &tex[0], "rebind follows the new aliases");
 }
 
 int main (void)

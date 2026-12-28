@@ -87,11 +87,13 @@ typedef struct { qboolean indexed; } mspriteframe_t;
 typedef struct { texture_t *texture; } mtexinfo_t;
 typedef struct { vec3_t normal; float dist; byte type; } mplane_t;
 #define VERTEXSIZE 7
-typedef struct glpoly_s { struct glpoly_s *next; int numverts; float verts[5][VERTEXSIZE]; } glpoly_t;
+#define POLY_VBO_IDENTICAL 0x10000
+typedef struct glpoly_s { struct glpoly_s *next; int numverts, flags; float verts[5][VERTEXSIZE]; } glpoly_t;
 struct msurface_s {
     int flags; mtexinfo_t *texinfo; msurface_t *texturechain;
     mplane_t *plane; glpoly_t *polys; int liquid_visframe;
     int lightmaptexturenum;
+    int vbo_firstindex, vbo_numtris;
 };
 
 /* Two pools under one room. Use the real point lookup and PVS decoder,
@@ -199,6 +201,19 @@ static unsigned short imm_indices[3 * (GL_IMM_MAX_VERTS - 2)];
 #define GL_ImmVertex3f(x,y,z) (xy[nverts++] = (x))
 #define R_SpanCell(liquid) 8
 #define R_SetSpanCell(prog,v) (span = (v))
+static int world_vao, world_ibo, brush_draws, brush_count;
+static unsigned int world_index_data[] = {0,1,2, 3,4,5, 6,7,8, 6,8,9, 6,9,10};
+static const unsigned int *brush_indices;
+static void GL_ImmDrawBrush(const glprogram_t *prog, int vao, int ibo, int first, int count,
+                            const unsigned int *indices)
+{
+    assert(vao && ibo);
+    assert(span == ((prog == &gl_shader_alias || prog == &gl_shader_alias_oit) ? 8 : 0));
+    program = prog;
+    brush_indices = indices ? indices : world_index_data + first;
+    brush_count = count;
+    brush_draws++;
+}
 static void GL_ImmEnd(GLenum primitive, const glprogram_t *prog)
 {
     assert(span == ((prog == &gl_shader_alias || prog == &gl_shader_alias_oit) ? 8 : 0));
@@ -227,6 +242,31 @@ static void check_brush_runs(void)
         int j = imm_indices[i];
         assert(j < nverts && xy[j] == fan[i] && st[j] == 10+fan[i] && lm[j] == 20+fan[i]);
     }
+    world_vao = world_ibo = 1;
+    p.flags = q.flags = POLY_VBO_IDENTICAL;
+    one.vbo_numtris = 1;
+    two.vbo_firstindex = 6;
+    two.vbo_numtris = 3;
+    DrawGLPoly(faces, 2, true);
+    assert(brush_draws == 1 && brush_count == 12 && program == &gl_shader_world);
+    for (int i = 0; i < brush_count; ++i)
+        assert(brush_indices[i] == (unsigned)(fan[i] + (i >= 3)));
+    oit = 1;
+    one.vbo_firstindex = 3;
+    DrawGLPoly(faces, 2, false);
+    assert(brush_draws == 2 && brush_count == 12 && program == &gl_shader_alias_oit && !span);
+    assert(brush_indices == world_index_data + 3);
+    q.flags = 0;
+    DrawGLPoly(faces, 2, true);
+    assert(brush_draws == 2 && nverts == 8 && imm_index_count == 12);
+    /* A co-linear vertex stripped from just one face must not bring
+     * the extra triangle back or split the draw. */
+    q.numverts = 4;
+    DrawGLPoly(faces, 2, true);
+    assert(brush_draws == 2 && nverts == 7 && imm_index_count == 9 && program == &gl_shader_world_oit);
+    oit = world_vao = world_ibo = 0;
+    q.flags = POLY_VBO_IDENTICAL;
+    q.numverts = 5;
     p.numverts = 4;
     assert(R_BrushRunLength(faces, 3) == 2);
     p.numverts = q.numverts = 3;
@@ -364,10 +404,10 @@ static void check_refraction(void)
     texture_t *tex[2] = {&pool, &gold};
     mtexinfo_t info = {&pool}, ginfo = {&gold};
     mplane_t level = {{0,0,1},0,2};
-    glpoly_t poly = {NULL, 3, {{1,0,0},{3,0,0},{1,2,0}}};
-    msurface_t near = {SURF_DRAWTURB, &info, NULL, &level, &poly, 0, 0};
-    msurface_t far = {SURF_DRAWTURB, &info, &near, &level, &poly, 0, 0};
-    msurface_t gpool = {SURF_DRAWTURB, &ginfo, NULL, &level, &poly, 0, 0};
+    glpoly_t poly = {.numverts=3, .verts={{1,0,0},{3,0,0},{1,2,0}}};
+    msurface_t near = {.flags=SURF_DRAWTURB, .texinfo=&info, .plane=&level, .polys=&poly};
+    msurface_t far = {.flags=SURF_DRAWTURB, .texinfo=&info, .texturechain=&near, .plane=&level, .polys=&poly};
+    msurface_t gpool = {.flags=SURF_DRAWTURB, .texinfo=&ginfo, .plane=&level, .polys=&poly};
     qmodel_t world = {NULL, "pools", 0, NULL, 2, tex, 0, 0, {{0}}};
     mleaf_t here = {.contents=CONTENTS_EMPTY};
 
@@ -504,10 +544,10 @@ static void check_pools(void)
     texture_t pool = {.name="*pool", .content_class=CONTENTS_WATER, .pending_bsp="pools"};
     texture_t *tex = &pool;
     mtexinfo_t info = {tex};
-    glpoly_t right = {NULL, 3, {{1,0,0},{3,0,0},{1,2,0}}};
-    glpoly_t left = {NULL, 3, {{-1,0,0},{-3,0,0},{-1,2,0}}};
-    msurface_t hidden = {SURF_DRAWTURB, &info, NULL, &level, &left, 0, 0};
-    msurface_t seen = {SURF_DRAWTURB, &info, &hidden, &level, &right, 0, 0};
+    glpoly_t right = {.numverts=3, .verts={{1,0,0},{3,0,0},{1,2,0}}};
+    glpoly_t left = {.numverts=3, .verts={{-1,0,0},{-3,0,0},{-1,2,0}}};
+    msurface_t hidden = {.flags=SURF_DRAWTURB, .texinfo=&info, .plane=&level, .polys=&left};
+    msurface_t seen = {.flags=SURF_DRAWTURB, .texinfo=&info, .texturechain=&hidden, .plane=&level, .polys=&right};
     mnode_t nodes[2] = {{0}, root};
     qmodel_t world = {nodes, "pools", 3, leaves, 1, &tex, 0, 2, {{1}}};
     /* Start at the inline root, taking the back child on both splits. */
@@ -852,7 +892,8 @@ def main():
         ("mleaf_t *Mod_PointInLeaf", "byte *Mod_LeafPVS")
     ) + '\n#include "r_markleaves.inc"\n' + liquid + "".join(
         function("engine/hexen2/gl_rsurf.c", sig) for sig in
-        ("static inline void R_BrushVertex", "static void DrawGLPoly (", "static int R_BrushRunLength",
+        ("static inline void R_BrushVertex", "static qboolean R_DrawBrushIndexed (msurface_t *const *faces, int count, const glprogram_t *prog)\n{",
+         "static void DrawGLPoly (", "static int R_BrushRunLength",
          "static float R_ForcedLiquidAlpha", "static qboolean R_LiquidVisible",
          "static void R_OpaqueWaterState", "static void R_DrawBlockedLiquids",
          "float R_LiquidDrawAlpha", "static void R_DrawRefractingLiquids", "void R_DrawWaterSurfaces")

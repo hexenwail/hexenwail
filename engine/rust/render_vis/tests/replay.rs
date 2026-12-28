@@ -409,7 +409,7 @@ unsafe fn walks(s: &mut Sweep, tree: &mut Tree, view: &mut View, gl: bool,
                 texinfo: offset_of!(Face, info), texture: 0, surface_chain: offset_of!(Face, next),
                 texture_chain: 0, textures: slots.as_ptr(), mirror: mirror as i32,
                 mirror_index: if mirror { (t % 4) as i32 } else { -1 },
-                rebuild: Some(rebuild), covered: ptr::null(),
+                rebuild: Some(rebuild), covered: ptr::null(), keep_stamps: 0,
             };
             RenderVis_WalkGL(&world, root, &view.planes, &backend, &mut bad)
         } else {
@@ -500,6 +500,36 @@ fn gl_and_gles_visibility() {
 }
 
 #[test]
+fn moving_in_one_pvs_can_restore_and_remove_distant_leaves() {
+    unsafe {
+        let mut leaves: [Leaf; 4] = zeroed();
+        for (leaf, x) in leaves[1..].iter_mut().zip([0., 10., 12.]) {
+            leaf.visframe = 1;
+            leaf.bounds = [x, 0., 0., x, 0., 0.];
+        }
+        leaves[3].contents = SKY;
+        let mut cache: Cache = zeroed();
+        let mut mask = 0;
+        let root = [-1000., -1000., -1000., 1000., 1000., 1000.];
+        let mut last = ptr::null();
+        let mut view = |x, far, sky| {
+            RenderVis_Mask(&mut cache, leaves.as_ptr(), 3, &root, &[x, 0., 0.],
+                far, 1, 0, sky, last, &mut mask);
+            last = &leaves[1];
+            mask
+        };
+        assert_eq!(view(0., 5., 0), 2);
+        assert_eq!(view(1., 5., 0), 2);
+        assert_eq!(view(1., 9., 0), 6); // exact contact
+        assert_eq!(view(2., 10., 0), 6);
+        assert_eq!(view(2., 10., 1), 14);
+        assert_eq!(view(3., 10., 1), 14);
+        assert_eq!(view(1., 10., 1), 6);
+        assert_eq!(view(0., 9., 1), 2);
+    }
+}
+
+#[test]
 fn gl_contact_and_sibling_planes() {
     let mut planes: [Plane; 4] = unsafe { zeroed() };
     planes[0].normal = [-1., 0., 0.];
@@ -542,7 +572,7 @@ fn indirect_coverage_keeps_uncovered_chain_order() {
         let mut gl = Gl {
             texinfo: offset_of!(Face, info), texture: 0, surface_chain: offset_of!(Face, next),
             texture_chain: 0, textures: ptr::null(), mirror: 0, mirror_index: -1,
-            rebuild: None, covered: covered.as_ptr(),
+            rebuild: None, covered: covered.as_ptr(), keep_stamps: 0,
         };
         let planes = zeroed();
         for fallback in [false, true] {
@@ -557,6 +587,49 @@ fn indirect_coverage_keeps_uncovered_chain_order() {
             }
             assert_eq!((*head).next, first);
             assert!((*first).next.is_null());
+        }
+    }
+}
+
+#[test]
+fn opaque_leaf_keeps_entities_and_restores_marks_for_other_passes() {
+    unsafe {
+        let mut face: Face = zeroed();
+        let mut mark = (&raw mut face).cast();
+        let mut entity = Entity { model: &2, stamp: 0 };
+        let mut fragment: Efrag = zeroed();
+        fragment.entity = (&raw mut entity).cast();
+        let mut leaf: Leaf = zeroed();
+        leaf.contents = -1;
+        leaf.marks = &raw mut mark;
+        leaf.count = 1;
+        leaf.efrags = (&raw mut fragment).cast();
+        let mut visible = ptr::null_mut();
+        let mut count = 0;
+        let mut w: World = zeroed();
+        w.eye = &[0.; 3];
+        w.visible = &raw mut visible;
+        w.count = &raw mut count;
+        w.capacity = 1;
+        w.stamp = offset_of!(Entity, stamp);
+        let mut gl: Gl = zeroed();
+        let planes = zeroed();
+        let mut bad = 0;
+        // Successful indirect draw, showtris/reflection, failed dispatch,
+        // then a mixed leaf that still needs the CPU walk.
+        for (key, covered, keep, stamped) in [
+            (1, true, 0, false), (1, true, 1, true), (1, false, 0, true), (0, true, 0, true),
+        ] {
+            w.frame += 1;
+            count = 0;
+            leaf.key = key;
+            gl.covered = if covered { &1 } else { ptr::null() };
+            gl.keep_stamps = keep;
+            assert_eq!(RenderVis_WalkGL(&w, (&raw mut leaf).cast(), &planes, &gl, &mut bad), 0);
+            assert_eq!(face.stamp == w.frame, stamped);
+            assert_eq!(count, 1);
+            assert_eq!(visible, fragment.entity);
+            assert_eq!(entity.stamp, w.frame);
         }
     }
 }

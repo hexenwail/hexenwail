@@ -44,17 +44,19 @@ typedef struct {
 	int mirror, mirror_index;
 	int (*rebuild)(msurface_t *);	/* NULL for shader-lit layers */
 	const byte *covered;	/* one byte per surface, NULL for the complete CPU walk */
+	int keep_stamps;	/* showtris or a later pass can read the main view's marks */
 } vis_gl_t;
-#define VIS_GL(world, rebuild, covered) { \
+#define VIS_GL(world, rebuild, covered, keep_stamps) { \
 	offsetof(msurface_t, texinfo), offsetof(mtexinfo_t, texture), \
 	offsetof(msurface_t, texturechain), offsetof(texture_t, texturechain), \
-	(world)->textures, mirror, mirrortexturenum, rebuild, covered }
+	(world)->textures, mirror, mirrortexturenum, rebuild, covered, keep_stamps }
 int RenderVis_WalkGL (const vis_world_t *, mnode_t *, const mplane_t *, const vis_gl_t *, int *);
 
 typedef struct {
 	int visframe, novis, oldsky, whole_world;
 	vec3_t origin;
 	float clip_sq;
+	float pvs_bounds[6];
 } vis_cache_t;
 void RenderVis_Mask (vis_cache_t *, const mleaf_t *, int, const float *, const vec3_t,
 		     float, int, int, int, const mleaf_t *, unsigned int *);

@@ -160,6 +160,7 @@ static void Mod_FreePendingSkins (qmodel_t *mod)
 	free (mod->pending_skins);
 	mod->pending_skins = NULL;
 	mod->pending_skin_bytes = 0;
+	mod->partial_skins = 0;
 }
 
 #include "cl_model_registry.h"
@@ -564,7 +565,12 @@ void Mod_ReloadTextures (void)
 
 	// Reload alias models and sprites
 	for (j = 0; j < mod_numknown; j++)
+	{
+		/* Streaming keeps pending records across a restart, but none
+		 * of their already uploaded variants can keep the old names. */
+		mod_known[j].partial_skins = 0;
 		Mod_ReloadModel (&mod_known[j]);
+	}
 
 	// Reload player skins
 	if (cls.state == ca_active)
@@ -1442,7 +1448,7 @@ static void Mod_UploadAliasSkin (qmodel_t *mod, aliashdr_t *hdr, int i, int slot
 }
 
 static void Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
-			      alias_reader_t *reader, qboolean defer)
+			      alias_reader_t *reader, qboolean defer, int only)
 {
 	int		i, j, count, size;
 	/* Deferred uploads can run long after loadmodel has changed. */
@@ -1455,10 +1461,15 @@ static void Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 	size = hdr->skinwidth * hdr->skinheight;
 	if (!mod->pending_skins)
 		player = Mod_PlayerSkin (mod->name, size);
-	if (!defer)
+	if (defer)
+		mod->partial_skins = 0;	/* new header, including after eviction */
+	else
 	{
-		mod->skin_soft_alpha = mod->skin_replaced = false;
-		mod->envmap_skin = false;
+		if (!mod->partial_skins)
+		{
+			mod->skin_soft_alpha = mod->skin_replaced = false;
+			mod->envmap_skin = false;
+		}
 		hdr->skin_wateralpha = (mod->flags & EF_TRANSPARENT) ? GL_WaterAlphaByte () : 0;
 		q_strlcpy (base, mod->name, sizeof(base));
 		dot = strrchr (base, '.');
@@ -1479,6 +1490,10 @@ static void Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 		qboolean group;
 
 		Mod_AliasCheck (mod, CL_AliasSkin (reader, size, &skin));
+		/* On demand the records have already been validated and filled.
+		 * Keep every animation frame and sidecar of the selected row. */
+		if (only >= 0 && i != only)
+			continue;
 		group = skin.type != ALIAS_SKIN_SINGLE;
 		count = skin.count;
 		pixels = skin.pixels;
@@ -1513,6 +1528,8 @@ static void Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
 				hdr->gl_reflect_texturenum[i][j] = hdr->gl_reflect_texturenum[i][j - count];
 			}
 		}
+		if (only >= 0)
+			break;
 	}
 
 	if (defer && !mod->pending_skins)
@@ -1532,7 +1549,7 @@ static void Mod_LoadAllSkins (qmodel_t *mod, aliashdr_t *hdr,
  * the texture slots off-cache and reacquire the header before writing them
  * back. Only a draw needs the geometry back immediately after eviction. */
 static aliashdr_t *Mod_UpdateAliasSkins (qmodel_t *mod, const aliashdr_t *hdr,
-					 alias_reader_t *skins)
+					 alias_reader_t *skins, int only)
 {
 	aliashdr_t	work, *live;
 
@@ -1540,32 +1557,36 @@ static aliashdr_t *Mod_UpdateAliasSkins (qmodel_t *mod, const aliashdr_t *hdr,
 	work.skinwidth = hdr->skinwidth;
 	work.skinheight = hdr->skinheight;
 	FS_LookupBatchBegin ();
-	Mod_LoadAllSkins (mod, &work, skins, false);
+	Mod_LoadAllSkins (mod, &work, skins, false, only);
 	FS_LookupBatchEnd ();
 	if (mod->pending_skins)
 	{
 		live = (aliashdr_t *)Mod_Extradata (mod);
-		Mod_FreePendingSkins (mod);
+		if (only >= 0)
+			mod->partial_skins |= 1u << only;
+		if (only < 0 || mod->partial_skins == (~0u >> (32 - work.numskins)))
+			Mod_FreePendingSkins (mod);
 	}
 	else
 		live = (aliashdr_t *)Cache_Check (&mod->cache);
 	if (live)
 	{
-		int n = work.numskins;
+		int i = only < 0 ? 0 : only;
+		int n = only < 0 ? work.numskins : 1;
 		live->skin_wateralpha = work.skin_wateralpha;
-		memcpy (live->gl_texturenum, work.gl_texturenum, n * sizeof(work.gl_texturenum[0]));
-		memcpy (live->gl_fb_texturenum, work.gl_fb_texturenum, n * sizeof(work.gl_fb_texturenum[0]));
-		memcpy (live->gl_norm_texturenum, work.gl_norm_texturenum, n * sizeof(work.gl_norm_texturenum[0]));
-		memcpy (live->gl_gloss_texturenum, work.gl_gloss_texturenum, n * sizeof(work.gl_gloss_texturenum[0]));
-		memcpy (live->gl_orm, work.gl_orm, n * sizeof(work.gl_orm[0]));
-		memcpy (live->gl_reflect_texturenum, work.gl_reflect_texturenum, n * sizeof(work.gl_reflect_texturenum[0]));
+		memcpy (&live->gl_texturenum[i], &work.gl_texturenum[i], n * sizeof(work.gl_texturenum[0]));
+		memcpy (&live->gl_fb_texturenum[i], &work.gl_fb_texturenum[i], n * sizeof(work.gl_fb_texturenum[0]));
+		memcpy (&live->gl_norm_texturenum[i], &work.gl_norm_texturenum[i], n * sizeof(work.gl_norm_texturenum[0]));
+		memcpy (&live->gl_gloss_texturenum[i], &work.gl_gloss_texturenum[i], n * sizeof(work.gl_gloss_texturenum[0]));
+		memcpy (&live->gl_orm[i], &work.gl_orm[i], n * sizeof(work.gl_orm[0]));
+		memcpy (&live->gl_reflect_texturenum[i], &work.gl_reflect_texturenum[i], n * sizeof(work.gl_reflect_texturenum[0]));
 	}
 	return live;
 }
 
 /* Geometry-only users (translation, attachments, debug overlays) must not
- * demand textures. Both actual draw paths call this after culling. */
-aliashdr_t *Mod_AliasForDraw (qmodel_t *mod)
+ * demand textures. Actual draw paths call this after culling. */
+aliashdr_t *Mod_AliasForDraw (qmodel_t *mod, int skin)
 {
 	aliashdr_t *hdr = (aliashdr_t *)Mod_Extradata (mod);
 
@@ -1578,7 +1599,19 @@ aliashdr_t *Mod_AliasForDraw (qmodel_t *mod)
 	else if (mod->pending_skins)
 	{
 		alias_reader_t skins = { .data = mod->pending_skins, .left = mod->pending_skin_bytes };
-		hdr = Mod_UpdateAliasSkins (mod, hdr, &skins);
+		_Static_assert (MAX_SKINS <= 32 && ~0u == 0xffffffffu, "partial skin mask");
+		/* Alpha classification and water opacity are model-wide. Resolve
+		 * these models together, just as on the eager path. */
+		if (mod->flags & (EF_TRANSPARENT | EF_HOLEY | EF_SPECIAL_TRANS))
+			skin = -1;
+		else
+		{
+			if (skin < 0 || skin >= hdr->numskins)
+				skin = 0;
+			if (mod->partial_skins & (1u << skin))
+				return hdr;
+		}
+		hdr = Mod_UpdateAliasSkins (mod, hdr, &skins, skin);
 	}
 	return hdr;
 }
@@ -1605,8 +1638,14 @@ void Mod_ReuploadAliasSkins (qmodel_t *mod)
 	 * the material it picked with a 0x0 upload. Its external skin does
 	 * not bake the MDL flags. Pending skins will use the current flags
 	 * and water alpha on demand. */
-	if (mod->cache_is_hunk || mod->pending_skins)
+	if (mod->cache_is_hunk)
 		return;
+	if (mod->pending_skins)
+	{
+		/* A flag change also invalidates any already uploaded rows. */
+		mod->partial_skins = 0;
+		return;
+	}
 
 	saved_pheader = pheader;
 	saved_loadmodel = loadmodel;
@@ -1641,7 +1680,7 @@ void Mod_ReuploadAliasSkins (qmodel_t *mod)
 
 	Con_DPrintf ("Mod_ReuploadAliasSkins: %s, %d skin(s), flags 0x%x\n",
 		     mod->name, live->numskins, mod->flags);
-	Mod_UpdateAliasSkins (mod, live, &skins);
+	Mod_UpdateAliasSkins (mod, live, &skins, -1);
 
 restore:
 	free (buf);
@@ -2095,7 +2134,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, long filesize)
 	VectorCopy (model.scale_origin, pheader->scale_origin);
 	VectorCopy (model.eyeposition, pheader->eyeposition);
 
-	Mod_LoadAllSkins (mod, pheader, &reader, mod->pending_skins || Mod_StreamAliasSkins ());
+	Mod_LoadAllSkins (mod, pheader, &reader, mod->pending_skins || Mod_StreamAliasSkins (), -1);
 	Mod_AliasCheck (mod, CL_AliasMesh (&reader, &model, stverts, triangles));
 	for (i = 0; i < model.numframes; ++i)
 	{

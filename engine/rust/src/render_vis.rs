@@ -140,6 +140,7 @@ pub struct Cache {
     whole_world: i32,
     origin: Vec3,
     clip_sq: f32,
+    pvs_bounds: Bounds,
 }
 
 #[no_mangle]
@@ -154,26 +155,48 @@ pub unsafe extern "C" fn RenderVis_Mask(
         return;
     }
     let whole = in_range(root, *eye, clip_sq);
-    // Keep the verifier's view current even when the entire map stays in range.
+    // On a large map the visible leaves alone can still fit. Both views
+    // must contain the full set: a previously clipped mask can lack bits
+    // even when the new eye is close enough to see every leaf.
+    let reuse = same
+        && (cache.whole_world != 0 || in_range(&cache.pvs_bounds, cache.origin, cache.clip_sq))
+        && (whole || in_range(&cache.pvs_bounds, *eye, clip_sq));
     cache.origin = *eye;
     cache.clip_sq = clip_sq;
-    if same && whole && cache.whole_world != 0 {
+    cache.whole_world = whole as i32;
+    if reuse {
         return;
     }
+    // Defer the union until movement forces a second scan of the same
+    // PVS. Cuts, stationary views and small worlds never pay to build it.
+    if !same {
+        cache.pvs_bounds = [f32::INFINITY, f32::INFINITY, f32::INFINITY,
+                            f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    }
+    let collect = same && cache.pvs_bounds[0] > cache.pvs_bounds[3];
     // Unlike the compressed PVS, the compute shader indexes by leaf number.
     ptr::write_bytes(mask, 0, count as usize / 32 + 1);
     for i in 1..=count as usize {
         let leaf = &*leaves.add(i);
-        if leaf.visframe == visframe && (oldsky != 0 || leaf.contents != SKY)
-            && (whole || !beyond(&leaf.bounds, *eye, clip_sq))
-        {
+        if leaf.visframe != visframe || (oldsky == 0 && leaf.contents == SKY) {
+            continue;
+        }
+        if collect {
+            // Include out-of-range leaves and both endpoints of each axis.
+            for corner in leaf.bounds.chunks_exact(3) {
+                for axis in 0..3 {
+                    cache.pvs_bounds[axis] = cache.pvs_bounds[axis].min(corner[axis]);
+                    cache.pvs_bounds[axis + 3] = cache.pvs_bounds[axis + 3].max(corner[axis]);
+                }
+            }
+        }
+        if whole || !beyond(&leaf.bounds, *eye, clip_sq) {
             *mask.add(i >> 5) |= 1 << (i & 31);
         }
     }
     cache.visframe = visframe;
     cache.oldsky = oldsky;
     cache.novis = (novis != 0) as i32;
-    cache.whole_world = whole as i32;
 }
 
 #[no_mangle]
@@ -400,6 +423,7 @@ impl World {
 // Monomorphize the two walks: there is no renderer switch, FFI recursion,
 // queue or per-node allocation. Only visible faces reach the native backend.
 trait Backend {
+    fn skip_opaque_marks(&self) -> bool { false }
     unsafe fn clip(&self, bounds: &Bounds, flags: i32) -> i32;
     unsafe fn advance(&self, leaf: *mut Leaf);
     unsafe fn faces(&self, w: &World, node: *const Node, d: f32, flags: i32) -> Status;
@@ -417,6 +441,7 @@ unsafe fn walk<B: Backend>(
     let mut pending = [(ptr::null_mut::<Node>(), 0.0, 0); 64];
     let mut depth = 0;
     let clip_sq = w.farclip * w.farclip;
+    let skip_opaque = renderer.skip_opaque_marks();
     loop {
         while (*node).contents != SOLID && (*node).visframe == w.visframe {
             let flags = renderer.clip(&(*node).bounds, mask & PLANES);
@@ -429,12 +454,15 @@ unsafe fn walk<B: Backend>(
                 }
             }
             if (*node).contents < 0 {
-                w.leaf(node.cast(), draw)?;
+                // GL's leaf key is set only when every mark is covered.
+                // Entity collection still runs, including on sky leaves.
+                let mark = draw && !(skip_opaque && (*node.cast::<Leaf>()).key != 0);
+                w.leaf(node.cast(), mark)?;
                 renderer.advance(node.cast());
                 break;
             }
             #[cfg(target_feature = "sse2")]
-            sse2::prefetch(w, node, draw);
+            sse2::prefetch(w, node, draw && !skip_opaque);
             let p = &*(*node).plane;
             let d = match p.kind {
                 0..=2 => (*w.modelorg)[p.kind as usize],
@@ -472,6 +500,7 @@ pub struct Gl {
     mirror_index: i32,
     rebuild: Option<unsafe extern "C" fn(*mut u8) -> i32>,
     covered: *const u8,
+    keep_stamps: i32,
 }
 
 #[cfg(target_feature = "sse2")]
@@ -555,6 +584,11 @@ impl<'a> Hardware<'a> {
 
 impl Backend for Hardware<'_> {
     #[inline]
+    fn skip_opaque_marks(&self) -> bool {
+        !self.gl.covered.is_null() && self.gl.keep_stamps == 0
+    }
+
+    #[inline]
     unsafe fn clip(&self, bounds: &Bounds, flags: i32) -> i32 {
         if flags == 0 { return 0; }
         #[cfg(target_feature = "sse2")]
@@ -575,8 +609,7 @@ impl Backend for Hardware<'_> {
         let gl = self.gl;
         let [first, count] = (*node).surfaces;
         for i in first..first + count {
-            // Only the indirect pass may supply coverage. Leaf stamps and
-            // efrags are still needed by other passes, including reflections.
+            // Only a successful indirect pass may supply coverage.
             if !gl.covered.is_null() && *gl.covered.add(i as usize) != 0 { continue; }
             let s = w.surfaces.add(i as usize * w.stride);
             if *s.cast::<i32>() != w.frame { continue; }

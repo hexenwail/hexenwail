@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FRAME = ROOT / "engine/h2shared/rg_frame.c"
 
 PRELUDE = r'''
+#include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -57,12 +58,14 @@ static rgdraw_t draws[64];
 static rgdraw_t *rgf_draws = draws;
 static int drop_next, end_segment_at, whole;
 static rgdraw_t *RGF_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indices,
-				  GLsizei instances, Uint32 *ib_count, Uint32 *index_size)
+				  GLsizei instances, Uint32 *ib_count, Uint32 *index_size,
+				  const unsigned int *stream)
 {
 	Uint32	isz = (type == GL_UNSIGNED_INT) ? 4 : 2;
 	rgdraw_t *d;
 
 	(void) mode; (void) instances;
+	assert(!stream);
 	whole++;
 	if (end_segment_at && whole == end_segment_at)
 	{

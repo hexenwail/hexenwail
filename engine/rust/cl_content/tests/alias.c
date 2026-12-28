@@ -94,7 +94,43 @@ static void Mod_ComputeFlipbookRatio (qmodel_t *m, aliashdr_t *h)
 #ifdef ORIGINAL
 #include "alias_original_gl.inc"
 #else
+static qmodel_t *loadmodel;
+static int move_header;
+long fs_filesize;
+static int batch;
+void FS_LookupBatchBegin (void) { assert(!batch); batch = 1; }
+void FS_LookupBatchEnd (void) { assert(batch); batch = 0; }
+void *Cache_Check (cache_user_t *cache) { return cache->data; }
+byte *FS_LoadMallocFile (const char *path, unsigned int *id) { abort(); }
+void Mod_EnsureMeshSkin (aliashdr_t *h, const char *name) { abort(); }
+#undef Con_Printf
+#undef Con_DPrintf
+#define Con_Printf(...) abort()
+#define Con_DPrintf(...) abort()
+void *Mod_Extradata (qmodel_t *m)
+{
+	/* Simulate the cache moving during upload, before slots are published. */
+	if (move_header && uploaded)
+	{
+		memcpy(hunk, cached, cached_size);
+		memset(cached, 0xa5, cached_size);
+		m->cache.data = hunk;
+		move_header = 0;
+	}
+	return m->cache.data;
+}
 #include "alias_gl.inc"
+static qboolean spr_reload_only;
+void Cache_Free (cache_user_t *cache) { abort(); }
+void Mod_LoadMeshSkin (aliashdr_t *h, const char *name, const char *shader) { abort(); }
+static qmodel_t *Mod_LoadModelBatched (qmodel_t *m, qboolean crash) { abort(); }
+#include "cl_reload.h"
+static void restart (void)
+{
+	qmodel_t *mod_known = &model;
+	int j, mod_numknown = 1;
+#include "alias_restart.inc"
+}
 #endif
 #else
 int r_pixbytes;
@@ -189,9 +225,8 @@ static void trace (int version, int mode)
 #ifdef ORIGINAL
 		Mod_LoadAllSkins(&model, h, (daliasskintype_t *)model.pending_skins, false);
 #else
-		alias_reader_t r = { .data = model.pending_skins, .left = model.pending_skin_bytes };
-		Mod_LoadAllSkins(&model, h, &r, false);
-		assert(!r.left);
+		assert(Mod_AliasForDraw(&model, 1) == h);
+		assert(!model.pending_skins);
 #endif
 		free(model.pending_skins);
 	}
@@ -229,6 +264,67 @@ int main (void)
 	{
 		int raven = versions[i] == 50;
 		build(versions[i]);
+#if defined(GLQUAKE) && !defined(ORIGINAL)
+		defer_upload = 1;
+		assert(load(length));
+		model.flags &= ~EF_HOLEY;
+		move_header = 1;
+		aliashdr_t *h = Mod_AliasForDraw(&model, 1);
+		assert((void *)h == hunk && uploaded == 2 && filled == 3);
+		assert(model.pending_skins && !h->gl_texturenum[0][0]);
+		assert(!strcmp(uploads[0].name, "models/sample.mdl_1_0"));
+		for (int j = 0; j < 4; ++j)
+		{
+			int texture = 1 + (j & 1);
+			assert(h->gl_texturenum[1][j] == texture);
+			assert(h->gl_fb_texturenum[1][j] == texture + 10);
+			assert(h->gl_norm_texturenum[1][j] == texture + 20);
+			assert(h->gl_gloss_texturenum[1][j] == texture + 30);
+			assert(h->gl_orm[1][j] == (texture & 1));
+			assert(h->gl_reflect_texturenum[1][j] == texture + 40);
+		}
+		assert(Mod_AliasForDraw(&model, 1) == h && uploaded == 2);
+		assert(Mod_AliasForDraw(&model, -1) == h && uploaded == 3);
+		assert(!model.pending_skins && h->gl_texturenum[0][3] == 3);
+		assert(h->gl_texturenum[1][3] == 2 && filled == 3);
+
+		assert(load(length));
+		model.flags &= ~EF_HOLEY;
+		h = Mod_AliasForDraw(&model, 99);
+		assert(uploaded == 1 && h->gl_texturenum[0][0] == 1);
+		/* A streaming restart keeps the prepared indices but invalidates
+		 * all old texture names, even on a second draw of the same row. */
+		restart();
+		assert(Mod_AliasForDraw(&model, 0) == h && uploaded == 2);
+		assert(h->gl_texturenum[0][0] == 2 && h->gl_reflect_texturenum[0][3] == 42);
+		model.flags |= EF_HOLEY;
+		Mod_ReuploadAliasSkins(&model);
+		assert(Mod_AliasForDraw(&model, 0) == h && uploaded == 5);
+		assert(!model.pending_skins && h->gl_texturenum[0][0] == 3);
+		assert(h->gl_texturenum[1][3] == 5 && (uploads[2].mode & TEX_HOLEY));
+		assert(!batch && filled == 3);
+
+		/* The last legal skin must be addressable without shifting a
+		 * 32-bit mask by 32, or releasing the lower rows early. */
+		unsigned int many[2 * MAX_SKINS];
+		for (int s = 0; s < MAX_SKINS; ++s)
+		{
+			many[2*s] = 0;
+			many[2*s+1] = LittleLong(s);
+		}
+		alias_reader_t records = { .data = (byte *)many, .left = sizeof(many) };
+		h->numskins = MAX_SKINS;
+		model.flags &= ~EF_HOLEY;
+		Mod_LoadAllSkins(&model, h, &records, true, -1);
+		assert(!records.left);
+		for (int s = MAX_SKINS - 1; s >= 0; --s)
+		{
+			uploaded = 0;
+			assert(Mod_AliasForDraw(&model, s) == h);
+			assert(uploaded == 1 && uploads[0].texels[0] == s + 1);
+			assert(!!model.pending_skins == (s != 0));
+		}
+#endif
 #ifdef GLQUAKE
 		defer_upload = 1; trace(versions[i], defer_upload);
 		defer_upload = 0; trace(versions[i], defer_upload);

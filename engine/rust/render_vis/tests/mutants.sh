@@ -38,7 +38,7 @@ mutants=(
     'ancestor marks|node = (*node).parent;~node = ptr::null_mut();'
     'shader bit bias|1 << (i & 31)~1 << ((i - 1) & 31)'
     'mask cache eye|cache.origin = *eye;~cache.origin = [0.0; 3];'
-    'mask sky|oldsky != 0 || leaf.contents != SKY~leaf.contents != SKY'
+    'mask sky|oldsky == 0 && leaf.contents == SKY~leaf.contents == SKY'
     'mirror world pass|mirror_index >= 0~mirror_index > 0'
     'ninety degree planes|if x == 90.0~if x == 91.0'
     'contact cull|corner) < p.dist~corner) <= p.dist'

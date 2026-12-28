@@ -176,7 +176,7 @@ typedef struct {
 /* Where a draw's indices come from. */
 enum {
 	RGD_ARRAYS,		/* none */
-	RGD_STREAM,		/* 16-bit, in the index stream at ib_ofs */
+	RGD_STREAM,		/* ib_size wide, in the index stream at ib_ofs */
 	RGD_STATIC,		/* 16-bit, the static quad and fan buffer */
 	RGD_BUFFER,		/* the VAO's element buffer, ib_size wide (#340 P2d) */
 	RGD_INDIRECT		/* the VAO's element buffer, the count and first index
@@ -984,6 +984,11 @@ typedef struct {
 	unsigned int			gen, segment, tgt;
 	SDL_GPUTextureSamplerBinding	b[RG_MAX_STAGE_SAMPLERS];
 	const SDL_GPUTextureSamplerBinding *snapshot;
+	/* Consecutive draws often change the same units (diffuse alone
+	 * for the world). Cache the matching sampler indices, not handles. */
+	Uint32				mask;
+	int				count;
+	Uint8				match[RG_MAX_STAGE_SAMPLERS];
 } rgf_smemo_t;
 static rgf_smemo_t	rgf_smemo[RPROG_MAX_STAGES];
 static unsigned long	rgf_smemo_hits, rgf_smemo_misses;
@@ -998,10 +1003,31 @@ static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 	{
 		rgf_smemo_t	*m = &rgf_smemo[stage];
 		Uint32		dirty = rg_unit_dirty[stage];
+		int		n = 0;
+		const Uint8	*match = NULL;
 
 		if (m->st != st || m->gen != rg_bind_gen || m->segment != rgf_segment || m->tgt != rgf_tgt_serial)
-			dirty = ~(Uint32) 0;
-		if (!dirty)
+		{
+			m->mask = 0;
+			n = st->num_samplers;
+		}
+		else if (dirty)
+		{
+			/* A valid memo has no unmapped units. Keep every alias
+			 * and retain the original resolution order. */
+			if (m->mask != dirty)
+			{
+				m->mask = dirty;
+				m->count = 0;
+				for (i = 0; i < st->num_samplers; i++)
+					if (dirty & (1u << st->samplers[i].unit))
+						m->match[m->count++] = (Uint8) i;
+			}
+			match = m->match;
+			n = m->count;
+		}
+		rg_unit_dirty[stage] = 0;
+		if (!n)
 			rgf_smemo_hits++;
 		else
 		{
@@ -1011,11 +1037,10 @@ static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 
 			/* Patch in place, but never reuse a partial or noted result. */
 			m->st = NULL;
-			rg_unit_dirty[stage] = 0;
 			rgf_smemo_misses++;
-			for (i = 0; i < st->num_samplers; i++)
+			for (i = 0; i < n; i++)
 			{
-				const rgsampler_t *s = &st->samplers[i];
+				const rgsampler_t *s = &st->samplers[match ? match[i] : i];
 
 				if (s->ms)
 				{
@@ -1024,8 +1049,6 @@ static qboolean RGF_RecordStage (rgdraw_t *d, const rgprog_t *prog, int stage)
 				}
 				if (s->unit == RG_UNIT_NONE)
 					RG_NoteUnhandled ("sampler with no GL unit mapping (bound to a placeholder)");
-				else if (!(dirty & (1u << s->unit)))
-					continue;
 				if (!RG_Res_ForDraw (s->unit, (rg_textype_t) s->type, (rg_sampclass_t) s->sclass,
 						     s->shadow, &m->b[s->binding]))
 					return false;
@@ -1416,7 +1439,8 @@ static qboolean RGF_SameIndexedState (const rgdraw_t *a, const rgdraw_t *b)
 /* RG_DrawIndexed's work: the committed draw, or NULL.  Its element buffer's
  * size in indices and the index width come back for RG_MultiDrawIndexed. */
 static rgdraw_t *RGF_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indices,
-				  GLsizei instances, Uint32 *ib_count, Uint32 *index_size)
+				  GLsizei instances, Uint32 *ib_count, Uint32 *index_size,
+				  const unsigned int *stream)
 {
 	const rpipestate_t	*ps = R_PipelineState ();
 	const rgprog_t		*prog = RG_Program (ps->program);
@@ -1501,11 +1525,20 @@ static rgdraw_t *RGF_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const
 	d->first_index = first;
 	d->count = (Uint32) count;
 	d->instances = (Uint32) instances;
+	if (stream)
+	{
+		/* Only after BeginDraw: a segment split resets the streams.
+		 * The VAO and its static IBO remain intact for later passes. */
+		d->indexed = RGD_STREAM;
+		d->ib = NULL;
+		d->ib_ofs = RGF_StreamAlloc (&rgf_indices, (Uint64)count * sizeof(*stream));
+		memcpy (rgf_indices.data + d->ib_ofs, stream, count * sizeof(*stream));
+	}
 	RGF_CommitDraw (d, ps);
 	*ib_count = (Uint32) in.ib_count;
 	*index_size = isize;
 	/* Commit first: even a joined draw must stamp all its buffer reads. */
-	if (rgf_numdraws > 1 && RGF_SameIndexedState (d - 1, d) &&
+	if (!stream && rgf_numdraws > 1 && RGF_SameIndexedState (d - 1, d) &&
 	    RGF_AppendRun (d - 1, first, d->count))
 	{
 		rgf_numdraws--;
@@ -1518,7 +1551,14 @@ void RG_DrawIndexed (GLenum mode, GLsizei count, GLenum type, const void *indice
 {
 	Uint32	ibn, isz;
 
-	RGF_DrawIndexed (mode, count, type, indices, instances, &ibn, &isz);
+	RGF_DrawIndexed (mode, count, type, indices, instances, &ibn, &isz, NULL);
+}
+
+void RG_DrawStreamIndexed (GLsizei count, const unsigned int *indices)
+{
+	Uint32	ibn, isz;
+
+	RGF_DrawIndexed (GL_TRIANGLES, count, GL_UNSIGNED_INT, NULL, 1, &ibn, &isz, indices);
 }
 
 /* glMultiDrawElements: every run draws with one state, so the first non-empty
@@ -1559,7 +1599,7 @@ void RG_MultiDrawIndexed (GLenum mode, const GLsizei *counts, GLenum type,
 		/* A run recorded whole becomes the draw later runs join; one that
 		 * records nothing leaves the last draw standing, which seg and at
 		 * still vouch for (a segment that ended inside fails them). */
-		nd = RGF_DrawIndexed (mode, counts[i], type, offsets[i], 1, &ibn2, &isz2);
+		nd = RGF_DrawIndexed (mode, counts[i], type, offsets[i], 1, &ibn2, &isz2, NULL);
 		if (nd)
 		{
 			ibn = ibn2;

@@ -346,7 +346,7 @@ if not {"R_SetMVP", "R_SetModelView", "R_SetFog", "R_SetAliasDlight"} <= BLOCK_W
 # (#340 P2d), R_DrawElementsIndirect the GPU cull's (P5a-1), R_MultiDrawElements
 # the multi-draw's, which the world's FlushBatch draws through since #340 P6h:
 # a call to one is a draw here, as the glDraw*_fp it wraps was.
-DRAW = r"\bglDraw\w*_fp\b|\bR_DrawElements(?:Instanced|Indirect)?\b|\bR_MultiDrawElements\b|^\s*EMIT_BATCH\("
+DRAW = r"\bglDraw\w*_fp\b|\bR_DrawElements(?:Instanced|Indirect)?\b|\bR_MultiDrawElements\b|\bRG_DrawStreamIndexed\b|^\s*EMIT_BATCH\("
 WORLD_PROG = r"\bgl_shader_world(?:_opaque|_oit)?\b"
 
 # function -> (file, mvp expr, mv expr, where the pair comes from, allowed enclosing heads)
@@ -540,19 +540,22 @@ for stmt, allowed in ((r"R_SetMVP \(mvp\);", [r"if \(shader->ub_vert >= 0\)"]),
         errors.append(f"GL_ImmPushBlocks runs `{stmt}` after its flush")
 if not re.search(r"\bR_FlushUniforms \(\);\s*\}$", pc):
     errors.append("GL_ImmPushBlocks must end with its flush")
-ie = Fn("engine/h2shared/gl_vbo.c", "GL_ImmEnd")
-ic = ie.code
-g = re.search(r"\bGL_GetMVP\(mvp\);", ic)
-p = re.search(r"\bif \(shader->ub_vert >= 0 \|\| shader->ub_frag >= 0\)\s*GL_ImmPushBlocks\(shader, mvp\);", ic)
-dr = [m.start() for m in re.finditer(DRAW, ic, re.M)]
-if not g or not p or not dr or not (g.start() < p.start() < min(dr)):
-    errors.append("GL_ImmEnd must fill mvp, then push the blocks for any program that has one, then draw")
-else:
-    check_unconditional(ie, "GL_ImmEnd's GL_GetMVP", g.start(), [])
-    check_unconditional(ie, "GL_ImmEnd's block push", p.start(), [])
-    for w in sorted(BLOCK_WRITERS - {"GL_ImmPushBlocks"}):
-        if re.search(rf"\b{w}\b", ic[p.end():max(dr)]):
-            errors.append(f"GL_ImmEnd calls {w} between its block push and its draw")
+IMM_PATHS = ["GL_ImmEnd", "GL_ImmDrawBrush"]
+for name in IMM_PATHS:
+    ie = Fn("engine/h2shared/gl_vbo.c", name)
+    ic = ie.code
+    g = re.search(r"\bGL_GetMVP\s*\(mvp\);", ic)
+    guard = r"if \(shader->ub_vert >= 0 \|\| shader->ub_frag >= 0\)\s*" if name == "GL_ImmEnd" else ""
+    p = re.search(rf"\b{guard}GL_ImmPushBlocks\s*\(shader, mvp\);", ic)
+    dr = [m.start() for m in re.finditer(DRAW, ic, re.M)]
+    if not g or not p or not dr or not (g.start() < p.start() < min(dr)):
+        errors.append(f"{name} must fill mvp, then push the blocks for any program that has one, then draw")
+    else:
+        check_unconditional(ie, f"{name}'s GL_GetMVP", g.start(), [])
+        check_unconditional(ie, f"{name}'s block push", p.start(), [])
+        for w in sorted(BLOCK_WRITERS - {"GL_ImmPushBlocks"}):
+            if re.search(rf"\b{w}\b", ic[p.end():max(dr)]):
+                errors.append(f"{name} calls {w} between its block push and its draw")
 
 # Completeness: every function that names a world program and draws is a
 # pinned path, so a new one cannot draw with whatever VertParams last held.
@@ -573,7 +576,7 @@ for f in C_FILES:
 # expanded), so a world program handed through a parameter, a local, a
 # pointer or a return value, or left bound for a callee, still counts:
 #   * a function that draws while a world program may be bound must be a
-#     pinned path (PATHS, or GL_ImmEnd, which writes the block itself);
+#     pinned path (PATHS, or IMM_PATHS, which write the block themselves);
 #   * a block writer reached through any chain of engine calls between a
 #     path's flush and its draw counts as a writer;
 #   * DrawTextureChains reaches FlushBatch only with world_state_set true,
@@ -612,7 +615,7 @@ CKEYS = {"if", "while", "for", "switch", "return", "sizeof", "do", "else", "case
          "struct", "union", "enum", "static", "extern", "register", "inline", "__inline", "__inline__"}
 BINDS = {"R_UseProgram", "glUseProgram_fp"}
 BINDS_RE = r"\b(?:R_UseProgram|glUseProgram_fp)\b"
-GLDRAW = r"\b(?:glDraw(?!Buffers?_)\w*_fp|glMultiDraw\w*_fp|R_DrawElements(?:Instanced|Indirect)?|R_MultiDrawElements)\b"
+GLDRAW = r"\b(?:glDraw(?!Buffers?_)\w*_fp|glMultiDraw\w*_fp|R_DrawElements(?:Instanced|Indirect)?|R_MultiDrawElements|RG_DrawStreamIndexed)\b"
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 PROTO = re.compile(r"\s*(?:(?:extern|static|const|struct|unsigned|signed)\s+)*\w+(?:\s+|\s*\*+\s*)\**\s*\w+\s*\([^=]*\)\s*")
 EMPTY = frozenset()
@@ -1104,7 +1107,7 @@ for f in [c for d in SRC_DIRS for c in sorted(d.glob("*.c"))] + [ROOT / "engine/
                 last = i + 1
         elif depth == 0:
             last = i + 1
-for need in list(PATHS) + ["GL_ImmEnd", "DrawTextureChains", "DrawTextureChains_BindWorldState", "SCR_UpdateScreen"]:
+for need in list(PATHS) + IMM_PATHS + ["DrawTextureChains", "DrawTextureChains_BindWorldState", "SCR_UpdateScreen"]:
     if need not in INDEX:
         errors.append(f"the flow pass did not index {need}")
 
@@ -1447,7 +1450,7 @@ for fn in ALL:
                 fn.sinks[(name, " ".join(x.split()))] = a
 
 # ------------------------------------------------------------ the bound program
-PINNED = set(PATHS) | {"GL_ImmEnd"}
+PINNED = set(PATHS) | set(IMM_PATHS)
 SUM = {id(fn): (EMPTY, False) for fn in ALL}
 
 
@@ -1601,11 +1604,11 @@ def writer_between(fn_name, text):
     return None
 
 
-for name in list(PATHS) + ["GL_ImmEnd"]:
+for name in list(PATHS) + IMM_PATHS:
     for fn in INDEX.get(name, []):
         b = fn.body
         fl = [m.end() for m in re.finditer(r"\bR_FlushUniforms\s*\(\s*\)", b)]
-        if name == "GL_ImmEnd":
+        if name in IMM_PATHS:
             fl = [m.end() for m in re.finditer(r"\bGL_ImmPushBlocks\s*\([^;]*\)", b)]
         draws = [m.start() for m in re.finditer(GLDRAW, b)]
         # Macros are expanded here: DrawDeferred's VertParams flush, and one
@@ -1937,12 +1940,12 @@ class MemDom:
 
 
 START = frozenset({(frozenset(), frozenset())})
-for name in list(PATHS) + ["GL_ImmEnd"]:
+for name in list(PATHS) + IMM_PATHS:
     for fn in INDEX.get(name, []):
         if not fn.ast:
             errors.append(f"{fn.where()}: the member pass cannot parse this path ({fn.err})")
             continue
-        dom = MemDom(fn, WORLD_UB if name == "GL_ImmEnd" else None)
+        dom = MemDom(fn, WORLD_UB if name in IMM_PATHS else None)
         try:
             Interp(dom).run(fn.ast, START)
         except Unsupported as e:
@@ -1953,7 +1956,7 @@ for name in list(PATHS) + ["GL_ImmEnd"]:
 
 if errors:
     sys.exit("FAIL:\n  " + "\n  ".join(errors))
-print(f"PASS sworld_vert reads VertParams; mirror, file, inputs, varyings, builds and {len(PATHS) + 1} "
+print(f"PASS sworld_vert reads VertParams; mirror, file, inputs, varyings, builds and {len(PINNED)} "
       f"draw paths agree, and the flow pass over {len(ALL)} functions ({len(REL)} that bind or draw) "
       "finds no other (#450 W1); every path writes and flushes all "
       f"{len(READ)} world-read block slots before each draw (#450 W2)")

@@ -3088,7 +3088,7 @@ static void R_DrawAliasModel (entity_t *e)
 	//
 	// locate the proper data
 	//
-	paliashdr = Mod_AliasForDraw (clmodel);
+	paliashdr = Mod_AliasForDraw (clmodel, e->skinnum);
 
 	c_alias_polys += paliashdr->numtris;
 
@@ -4125,9 +4125,6 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	 * takes R_DrawAliasModel instead.  Never true with r_chrome 0. */
 	if (r_texeff_live && R_TextEff_ChromeWanted (clmodel))
 		return false;
-	/* Cubemap chrome (#31) streams the normal the same way. */
-	if (r_skychrome.value > 0.0f && R_EnvMap_Wanted (clmodel, R_GetPimpFlags (e, NULL)))
-		return false;
 
 	/* The instanced draw picks one program, affine or not, for every batch.
 	 * A model R_AliasWarp exempts while the warp is on goes to the legacy
@@ -4149,7 +4146,11 @@ static qboolean R_CollectAliasInstance (entity_t *e)
 	 * have one and the threshold was too aggressive on dense maps.
 	 * uhexen2-l0ac. */
 
-	paliashdr = Mod_AliasForDraw (clmodel);
+	paliashdr = Mod_AliasForDraw (clmodel, e->skinnum);
+	/* Cubemap chrome (#31) needs normals too. The first draw of a
+	 * streamed variant can discover its reflection mask. */
+	if (r_skychrome.value > 0.0f && R_EnvMap_Wanted (clmodel, R_GetPimpFlags (e, NULL)))
+		return false;
 	gm = GL_GetAliasGPUMesh(paliashdr);
 	/* GL_MakeAliasGPUMesh builds one pose buffer per mesh, ssbo_pose for
 	 * PV_QUAKE1 and ssbo_pose_md3 for PV_MD3, so admit a mesh on its own
@@ -5468,7 +5469,7 @@ static int R_DrawMaskedRun (const sortedent_t *list, int remaining)
 		 * reflection map. Classify only after resolving the live skin. */
 		if (!count)
 		{
-			hdr = Mod_AliasForDraw (model);
+			hdr = Mod_AliasForDraw (model, skin);
 			if ((r_shadows.integer && !(model->flags & MOD_NOSHADOW)) ||
 			    (r_texeff_live && R_TextEff_ChromeWanted (model)))
 				break;

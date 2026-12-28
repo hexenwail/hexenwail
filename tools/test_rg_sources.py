@@ -4008,9 +4008,12 @@ def check_p6h(root):
         fail("%s: RGF_ResolveTarget must bump the target serial the memo keys on (#340 P6h)" % rf)
 
     # Round 2: a multi-draw is one recorded draw and a run list.
-    rg = body(rf, "RG_DrawIndexed")
-    if rg != "{Uint32ibn,isz;RGF_DrawIndexed(mode,count,type,indices,instances,&ibn,&isz);":
-        fail("%s: RG_DrawIndexed must be RGF_DrawIndexed and nothing else (#340 P6h)" % rf)
+    # A streamed index offset is relative to this segment, not the
+    # previous draw's VAO. It must not become a run of that draw.
+    idx = body(rf, "RGF_DrawIndexed")
+    if ("if(!stream&&rgf_numdraws>1&&RGF_SameIndexedState" not in idx or
+            "RGF_DrawIndexed(mode,count,type,indices,instances,&ibn,&isz,NULL);" not in body(rf, "RG_DrawIndexed")):
+        fail("%s: only element-buffer draws can join a static index run" % rf)
     md = body(rf, "RG_MultiDrawIndexed")
     for piece, why in (
             ("if(counts[i]<=0)continue;", "an empty run draws nothing, as GL's"),
@@ -4797,7 +4800,8 @@ COMPUTE_DISPATCHES = {
          "GL_TEXTURE_FETCH_BARRIER_BIT|GL_SHADER_IMAGE_ACCESS_BARRIER_BIT")],
     "engine/h2shared/gl_worldcull.c": [		# hiz_copy, hiz_reduce, cull_clear, cull_mark
         ("(scene_w+7)/8,(scene_h+7)/8,1", "GL_TEXTURE_FETCH_BARRIER_BIT|GL_SHADER_IMAGE_ACCESS_BARRIER_BIT"),
-        ("(dst_w+7)/8,(dst_h+7)/8,1", "GL_TEXTURE_FETCH_BARRIER_BIT|GL_SHADER_IMAGE_ACCESS_BARRIER_BIT"),
+        ("levels>1?1:(dst_w+7)/8,levels>1?1:(dst_h+7)/8,1",
+         "GL_TEXTURE_FETCH_BARRIER_BIT|GL_SHADER_IMAGE_ACCESS_BARRIER_BIT"),
         ("(cull_num_buckets+63)/64,1,1", "GL_SHADER_STORAGE_BARRIER_BIT"),
         ("(cull_num_marksurfs+63)/64,1,1",
          "GL_COMMAND_BARRIER_BIT|GL_ELEMENT_ARRAY_BARRIER_BIT|GL_SHADER_STORAGE_BARRIER_BIT")],
@@ -5679,7 +5683,7 @@ HIZ_BUILD_ORDER = (
     "cull_params.reduce2[1]=gl_clipcontrol_able?1:0;",
     'if(R_GPU())RG_UniformBlockFlushed("CullParams");else',
     "GL_Upload(GL_UNIFORM_BUFFER,&cull_params,sizeof(cull_params),&ubo,&ofs);",
-    "R_DispatchCompute((dst_w+7)/8,(dst_h+7)/8,1);",
+    "R_DispatchCompute(levels>1?1:(dst_w+7)/8,levels>1?1:(dst_h+7)/8,1);",
     "if(R_GPU()&&(RG_ComputeDropped()!=dropped||RG_DrawsDropped()!=drawsdropped))return;",
     "hiz_pyramid_valid=true;",
 )

@@ -119,13 +119,14 @@ typedef struct
 } mtexinfo_t;
 
 #define	VERTEXSIZE	7
+#define POLY_VBO_IDENTICAL	0x10000	/* position and both UVs match the world VBO */
 
 typedef struct glpoly_s
 {
 	struct	glpoly_s	*next;
 	struct	glpoly_s	*chain;
 	int		numverts;
-	int		flags;		// for SURF_UNDERWATER
+	int		flags;		// surface flags plus POLY_VBO_IDENTICAL
 	vec3_t	mins, maxs;	// world-space bbox, computed once at load
 	float	verts[4][VERTEXSIZE];	// variable sized (xyz s1t1 s2t2)
 } glpoly_t;
@@ -231,7 +232,7 @@ typedef struct mleaf_s
 
 	msurface_t	**firstmarksurface;
 	int		nummarksurfaces;
-	int		key;			// BSP sequence number for leaf's contents
+	int		key;			// GL: every mark is eligible for opaque GPU coverage
 	byte		ambient_sound_level[NUM_AMBIENTS];
 } mleaf_t;
 
@@ -959,6 +960,7 @@ typedef struct qmodel_s
 	 * Mod_ForNamePlaceholder and honoured by Mod_LoadModel so that a cache
 	 * eviction regenerates the mesh instead of retrying the missing file. */
 	qboolean	is_placeholder;
+	unsigned int	partial_skins;	/* complete rows in the live header while pending */
 	const struct model_light_s *light_profile;
 
 	cache_user_t	cache;		// only access through Mod_Extradata
@@ -988,7 +990,7 @@ qmodel_t *Mod_ForNamePlaceholder (const char *name);
 qmodel_t *Mod_FindName (const char *name);
 qmodel_t *Mod_FindExisting (const char *name);	/* never allocates, #801 */
 void	*Mod_Extradata (qmodel_t *mod);	// handles caching
-aliashdr_t *Mod_AliasForDraw (qmodel_t *mod);
+aliashdr_t *Mod_AliasForDraw (qmodel_t *mod, int skin);
 void	Mod_EnsureSpriteFrame (const char *modelname, mspriteframe_t *frame);
 void	Mod_TouchModel (const char *name);
 void	Mod_ReloadTextures (void);

@@ -17,7 +17,10 @@ if [[ -z $lib ]]; then
 else
     loader=("$lib")
     alias_loader=("$lib")
-    sed -n '/^static void Mod_LoadAllSkins (/,/^}/p; /^static void Mod_LoadAliasModel (.*)$/,/^}/p' engine/h2shared/gl_model.c > "$out/alias_gl.inc"
+    sed -n '/^static void Mod_FreePendingSkins (/,/^}/p; /^static void Mod_LoadAllSkins (/,/^}/p;
+        /^static aliashdr_t \*Mod_UpdateAliasSkins (/,/^}/p; /^aliashdr_t \*Mod_AliasForDraw (/,/^}/p;
+        /^void Mod_ReuploadAliasSkins (/,/^}/p; /^static void Mod_LoadAliasModel (.*)$/,/^}/p' engine/h2shared/gl_model.c > "$out/alias_gl.inc"
+    sed -n '/\/\/ Reload alias models and sprites/,/\/\/ Reload player skins/p' engine/h2shared/gl_model.c > "$out/alias_restart.inc"
     sed -n '/^static int Mod_AliasIntervals (/,/^\/\/===/p' engine/h2shared/model.c > "$out/alias_soft.inc"
 fi
 # Both alias readers use the real renderer's warp measurement.
