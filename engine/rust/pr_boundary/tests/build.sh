@@ -85,8 +85,6 @@ for target in listen h2ded hwsv; do
     "$work/entities"
 
     if [[ $target == listen ]]; then
-        sed -n '/^void Host_ShutdownServer *(/,/^}/p' \
-            "$host" > "$work/shutdown.inc"
         sed -n '/^#define[[:space:]]*PR_STRING_ALLOCSLOTS/,/^}/p
             /^const char \*VM_TryString (/,/^}/p
             /^const char \*PR_GetString (/,/^}/p; /^int PR_SetEngineString (/,/^}/p' \
@@ -94,7 +92,7 @@ for target in listen h2ded hwsv; do
         sed -n '/^static void PF_csqc_ftos (/,/^}/p; /^static void PF_csqc_print (/,/^}/p
             /^static void PF_Fixme (/,/^}/p' engine/h2shared/pr_csqc.c > "$work/builtins.inc"
         cargo build --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
-            --target-dir "$work/shutdown" --features sv_main_init
+            --target-dir "$work/shutdown" --features sv_main_init,net_loop_h2
         cc "${cflags[@]}" "$src/recovery.c" common/qsnprint.c \
             "$work/shutdown/release/libengine_rs.a" -lm -o "$work/recovery"
         "$work/recovery"

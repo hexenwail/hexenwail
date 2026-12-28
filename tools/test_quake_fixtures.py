@@ -98,7 +98,6 @@ ROOT = Path(__file__).resolve().parents[1]
 EDICT = "engine/h2shared/pr_edict.c"
 QUAKEFS = "engine/rust/src/quakefs.rs"
 EXEC = "engine/h2shared/pr_exec.c"
-HOST = "engine/hexen2/host.c"
 FRAME = "engine/hexen2/host_serverframe.h"
 SPAWN = "engine/h2shared/quakemap_spawn.h"
 BOSSES = "engine/h2shared/quake_bosses.h"
@@ -413,7 +412,7 @@ def lightning_checks(src, check):
 
 def boss_checks(src, check):
     """Quake's own Chthon and Shub-Niggurath in the Quake maps mode (#1275)."""
-    ed, ex, spawn, host = src[EDICT], src[EXEC], src[SPAWN], src[HOST]
+    ed, ex, spawn = src[EDICT], src[EXEC], src[SPAWN]
     check('"monster_boss"' not in spawn.split("qm_monsters[]")[-1] and
           '"monster_oldone"' not in spawn.split("qm_monsters[]")[-1],
           "a boss still has a Hexen II stand-in row")
@@ -445,10 +444,7 @@ def boss_checks(src, check):
           "\ts = *sv_globals.self;\n\to = *sv_globals.other;\n" in tc and tc.count("*sv_globals.") == 2 and
           "progs == enttrace_progs" in func_body(ed, "SV_EntTraceActive"),
           "the trace's OP_CALL hook reads sv_globals before it knows the call is the server's (#1282)")
-    m = re.search(r"^void Host_ShutdownServer ?\(qboolean crash\)\n\{\n(.*?)^\}", host, re.S | re.M)
-    shut = m.group(1) if m else ""
-    check("\tsv.active = false;\n" in shut and "\tqm_fixture_calls = false;\n" in shut,
-          "qm_fixture_calls outlives the server that set it (#1282)")
+    # The live shutdown ordering is exercised by pr_boundary/tests/recovery.c.
     answer = func_body(ed, "ED_QuakeFixtureAnswer")
     check("if (!entry || self->v.touch != qm_fixture_fn)\n\t\t\treturn false;" in answer,
           "a lava ball's touch is answered from the bytecode, or without its touch")
@@ -656,7 +652,7 @@ MUTANTS = [
     (QUAKEFS, '    b"progs/lavaball.mdl",\n', ""),
     (QUAKEFS, "|| (quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_MODELS.contains(&path))", "|| FS_QUAKE_MAPS_MODELS.contains(&path)"),
     (BOSSES, "\tQB_SHOCKB,", "\tQB_SHOCKB_,"),
-    # CSQC's calls, and a stale qm_fixture_calls (#1282)
+    # CSQC calls (#1282)
     (EDICT, "\tif (!sv_globals.self || sv.state != ss_active)\n\t\treturn false;\n\ts = *sv_globals.self;",
      "\tif (sv.state != ss_active)\n\t\treturn false;\n\ts = *sv_globals.self;"),
     (EDICT, "\tif (!sv_globals.self || sv.state != ss_active)\n\t\treturn false;\n\ts = *sv_globals.self;",
@@ -665,14 +661,13 @@ MUTANTS = [
     (EDICT, "\tif (!SV_EntTraceActive () || !sv_globals.self || !sv_globals.other)\n\t\treturn;\n\ts = *sv_globals.self;\n\to = *sv_globals.other;\n\tif (fnum",
      "\ts = *sv_globals.self;\n\to = *sv_globals.other;\n\tif (!SV_EntTraceActive () || !sv_globals.self || !sv_globals.other)\n\t\treturn;\n\tif (fnum"),
     (EDICT, "sv_enttrace_on && enttrace_fp && sv.active && progs == enttrace_progs;", "sv_enttrace_on && enttrace_fp && sv.active;"),
-    (HOST, "\tqm_fixture_calls = false;\n", ""),
     ("gamecode/hc/portals/damage.hc", "void(entity inflictor, entity attacker, float damage, entity ignore) T_RadiusDamage =",
      "void(entity inflictor, float damage, entity attacker, entity ignore) T_RadiusDamage ="),
 ]
 
 
 def main():
-    paths = [EDICT, EXEC, QUAKEFS, HOST, FRAME, SPAWN, BOSSES] + \
+    paths = [EDICT, EXEC, QUAKEFS, FRAME, SPAWN, BOSSES] + \
         ["%s/%s" % (d, f) for d in GAMECODE
          for f in ("doors.hc", "plats.hc", "triggers.hc", "client.hc", "subs.hc", "damage.hc", "constant.hc")]
     src = {p: (ROOT / p).read_text(errors="replace") for p in paths}

@@ -139,14 +139,42 @@ unsafe fn visit(
     Ok(())
 }
 
+#[cfg(any(feature = "net_loop_h2", feature = "h2ded_target"))]
 crate::vm_export!(
-    Host_ShutdownClients,
-    Host_TryShutdownClients,
-    shutdown_clients(crash: c_int)
+    Host_ShutdownServer,
+    Host_TryShutdownServer,
+    shutdown_server(crash: c_int)
 );
 
-// Both hosts have deactivated the server and detached any local client.
-unsafe fn shutdown_clients(crash: c_int) -> crate::vm_callback::VmResult<()> {
+// End of a game, not a level transition. The client may re-enter shutdown
+// from CL_Disconnect, so mark the server inactive before detaching it.
+#[cfg(any(feature = "net_loop_h2", feature = "h2ded_target"))]
+unsafe fn shutdown_server(crash: c_int) -> crate::vm_callback::VmResult<()> {
+    use crate::server_client_h2::sv;
+    if sv.active == 0 {
+        return Ok(());
+    }
+    #[cfg(not(feature = "h2ded_target"))]
+    {
+        extern "C" {
+            fn Host_WaitForSaveThread();
+            fn CL_Disconnect();
+            static mut qm_fixture_calls: c_int;
+        }
+        Host_WaitForSaveThread();
+        sv.active = 0;
+        // The old server's Quake map hooks must not reach CSQC or a later server.
+        qm_fixture_calls = 0;
+        if crate::client_static::cls.state == 2 {
+            // ca_connected
+            crate::vm_callback::invoke(CL_Disconnect)?;
+        }
+    }
+    #[cfg(feature = "h2ded_target")]
+    {
+        sv.active = 0;
+    }
+
     let start = Sys_DoubleTime();
     loop {
         let mut pending = false;
