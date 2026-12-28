@@ -26,7 +26,7 @@ type Glow = [f32; 10];
 macro_rules! fields {
     ($layout:ident, $slot:ident, $($name:ident: $ty:ty),+ $(,)?) => {
         #[repr(C)]
-        pub struct $layout { stride: usize, $($name: usize),+ }
+        pub struct $layout { pub(crate) stride: usize, $(pub(crate) $name: usize),+ }
         struct $slot<'a> { base: *mut u8, layout: &'a $layout }
         impl $layout {
             // SAFETY: base points to the table described by this layout;
@@ -539,13 +539,16 @@ mod presentation {
 
     // Interpolation and light hints survive level changes, unlike the pools.
     static mut STATE: State = State { presented: -1, ..unsafe { core::mem::zeroed() } };
+    #[cfg(feature = "engine_storage")]
+    use crate::cl_storage::cl_entity_layout;
+
 
     extern "C" {
         static r_origin: Vec3;
-        static cl_entity_layout: Entities;
     }
     #[cfg(not(feature = "engine_storage"))]
     extern "C" {
+        static cl_entity_layout: Entities;
         static mut cl_numvisedicts: i32;
         static mut cl_dlights: [Light; 128];
         static cl_lightstyle: [Style; 256];

@@ -76,6 +76,35 @@ pub(crate) struct RenderEntity {
     light_history: [f32; 2],
 }
 
+// The renderer only forwards this opaque address. Derive every slot from
+// the same record used by the pools, including the software renderer stride.
+#[no_mangle]
+pub(crate) static cl_entity_layout: crate::cl_entities::Entities = {
+    use core::mem::offset_of;
+    crate::cl_entities::Entities {
+        stride: size_of::<RenderEntity>(),
+        model: offset_of!(RenderEntity, model),
+        force: offset_of!(RenderEntity, force_link),
+        baseline: offset_of!(RenderEntity, baseline.flags),
+        msgtime: offset_of!(RenderEntity, msgtime),
+        origins: offset_of!(RenderEntity, msg_origins),
+        origin: offset_of!(RenderEntity, origin),
+        angles: offset_of!(RenderEntity, msg_angles),
+        angle: offset_of!(RenderEntity, angles),
+        previous: offset_of!(RenderEntity, previous_origin),
+        current: offset_of!(RenderEntity, current_origin),
+        previous_angle: offset_of!(RenderEntity, previous_angles),
+        current_angle: offset_of!(RenderEntity, current_angles),
+        start: offset_of!(RenderEntity, move_start),
+        window: offset_of!(RenderEntity, move_duration),
+        flags: offset_of!(RenderEntity, lerp_flags),
+        finish: offset_of!(RenderEntity, lerp_finish),
+        effects: offset_of!(RenderEntity, effects),
+        alpha: offset_of!(RenderEntity, alpha),
+        draw: offset_of!(RenderEntity, drawflags),
+    }
+};
+
 // Paired with the target compiler's assertions in cl_entities.h. The light
 // cache is GL-only; 32-bit x86 and wasm align double differently.
 const _: () = {
