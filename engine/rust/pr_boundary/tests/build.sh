@@ -22,11 +22,11 @@ if [[ $lane == original ]]; then
         /^qboolean CSQC_DrawHud (/,/^}/p' \
         engine/rust/pr_client/tests/original.c > "$work/csqc.inc"
 else
-    sed -n '/^qboolean[[:space:]]*csqc_active;/p
-        /^static pr_vmstate_t.*csqc_state;/,/^extern int VM_CSQCArgs (/p
+    sed -n '/^static pr_vmstate_t.*csqc_state;/,/^extern int VM_CSQCArgs (/p
+        /^void CSQC_ReleaseImage (/,/^}/p
         /^static qboolean CSQC_Invoke (/,/^}/p
-        /^static void CSQC_SwitchToCSQC (/,/^}/p
-        /^static void CSQC_SwitchToServer (/,/^}/p
+        /^void CSQC_SwitchToCSQC (/,/^}/p
+        /^void CSQC_SwitchToServer (/,/^}/p
         /^void CL_ShutdownCSProgs (/,/^}/p
         /^void CL_AbortCSProgs (/,/^}/p
         /^qboolean CSQC_DrawHud (/,/^}/p' \

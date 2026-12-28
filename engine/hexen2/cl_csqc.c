@@ -20,7 +20,6 @@
 #include "cl_csqc.h"
 #include "pr_image.h"
 
-qboolean	csqc_active;
 cvar_t		cl_nocsqc = {"cl_nocsqc", "0", CVAR_ARCHIVE};
 
 /* CSQC progs state — loaded separately from the server VM */
@@ -30,16 +29,11 @@ static qboolean		in_csqc;
 
 /* CSQC entry point function indices */
 enum csqc_event { CSQC_INIT, CSQC_SHUTDOWN, CSQC_HUD, CSQC_SCORES, CSQC_ABORT };
-static func_t csqc_entries[4];
-struct csqc_call {
-	const char *name;
-	func_t function;
-	int release, restore;
-};
 
 extern int VM_CSQCHeader (const dprograms_t *, int reserved, int edict, int vars, int *size);
-extern int VM_CSQCBind (const dprograms_t *, const dfunction_t *, const char *, func_t *);
-extern void VM_CSQCEvent (int event, int active, int in_client, const func_t *, struct csqc_call *);
+extern int VM_CSQCBind (const dprograms_t *, const dfunction_t *, const char *);
+extern func_t VM_CSQCEnter (int event, const char **name);
+extern void VM_CSQCFinish (int event, func_t function, int in_client);
 extern int VM_CSQCArgs (int event, float *p, int width, int height, int engine, float version);
 
 
@@ -48,7 +42,7 @@ extern int VM_CSQCArgs (int event, float *p, int width, int height, int engine, 
 CSQC_SwitchToCSQC / CSQC_SwitchToServer
 ==================
 */
-static void CSQC_SwitchToCSQC (void)
+void CSQC_SwitchToCSQC (void)
 {
 	if (in_csqc)
 		return;
@@ -71,7 +65,7 @@ static void CSQC_SwitchToCSQC (void)
 	in_csqc = true;
 }
 
-static void CSQC_SwitchToServer (void)
+void CSQC_SwitchToServer (void)
 {
 	if (!in_csqc)
 		return;
@@ -85,33 +79,28 @@ static void CSQC_SwitchToServer (void)
 	in_csqc = false;
 }
 
+void CSQC_ReleaseImage (void)
+{
+	free ((void *)csqc_state.knownstrings);
+	memset (&csqc_state, 0, sizeof(csqc_state));
+}
+
 /* The host owns the physical image switch, string storage and nonlocal
  * exits. No Rust frame or borrowed image survives PR_ExecuteProgram. */
 static qboolean CSQC_Invoke (enum csqc_event event)
 {
-	struct csqc_call call = {0};
-	VM_CSQCEvent (event, csqc_active, in_csqc, csqc_entries, &call);
-	if (call.function)
+	const char *name = NULL;
+	func_t function = VM_CSQCEnter (event, &name);
+	if (function)
 	{
 		int engine;
-		CSQC_SwitchToCSQC ();
 		engine = event == CSQC_INIT ? PR_SetEngineString (ENGINE_NAME) : 0;
 		pr_argc = VM_CSQCArgs (event, &G_FLOAT(OFS_PARM0), vid.width, vid.height,
 				       engine, ENGINE_VERSION);
-		PR_ExecuteProgram (call.function, call.name);
+		PR_ExecuteProgram (function, name);
 	}
-	if (call.restore)
-		CSQC_SwitchToServer ();
-	if (event == CSQC_ABORT)
-		PR_AbortExecution ();
-	if (call.release)
-	{
-		free ((void *)csqc_state.knownstrings);
-		memset (&csqc_state, 0, sizeof(csqc_state));
-		memset (csqc_entries, 0, sizeof(csqc_entries));
-		csqc_active = false;
-	}
-	return call.function != 0;
+	VM_CSQCFinish (event, function, in_csqc);
+	return function != 0;
 }
 
 
@@ -256,14 +245,13 @@ void CL_LoadCSProgs (void)
 	csqc_state.numbuiltins = csqc_numbuiltins;
 
 	/* find CSQC entry points by scanning function names */
-	if (!VM_CSQCBind (p, csqc_state.functions, csqc_state.strings, csqc_entries))
+	if (!VM_CSQCBind (p, csqc_state.functions, csqc_state.strings))
 	{
 		Con_Printf ("CSQC: csprogs.dat has no CSQC_DrawHud, ignoring\n");
 		memset (&csqc_state, 0, sizeof(csqc_state));
 		return;
 	}
 
-	csqc_active = true;
 	Con_Printf ("CSQC: loaded csprogs.dat (%d functions)\n", p->numfunctions);
 
 	/* call CSQC_Init if present */

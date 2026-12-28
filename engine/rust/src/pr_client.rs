@@ -45,13 +45,18 @@ const ABORT: usize = 4;
 const NAMES: [&CStr; 4] = [c"CSQC_Init", c"CSQC_Shutdown", c"CSQC_DrawHud", c"CSQC_DrawScores"];
 
 #[no_mangle]
+static mut csqc_active: i32 = 0;
+#[no_mangle]
+static mut csqc_entries: [i32; 4] = [0; 4];
+
+#[no_mangle]
 pub unsafe extern "C" fn VM_CSQCBind(
-    p: &Program, functions: *const Function, strings: *const u8, entries: &mut [i32; 4],
+    p: &Program, functions: *const Function, strings: *const u8,
 ) -> i32 {
     // Both tables have passed the extent checks. Match only complete names
     // within the pool, skipping function zero, builtins and bad string offsets.
     let pool = slice::from_raw_parts(strings, p.strings as usize);
-    *entries = [0; 4];
+    let mut entries = [0; 4];
     for i in 1..p.functions {
         let f = functions.add(i as usize).read_unaligned();
         if f.first < 0 {
@@ -66,30 +71,48 @@ pub unsafe extern "C" fn VM_CSQCBind(
             }
         }
     }
-    (entries[HUD] != 0) as i32
+    if entries[HUD] == 0 { return 0; }
+    csqc_entries = entries;
+    csqc_active = 1;
+    1
 }
 
-#[repr(C)]
-pub struct Call {
-    name: *const c_char,
-    function: i32,
-    release: i32,
-    restore: i32,
-}
-
-// ABORT always resets the execution stacks, even for a server-only error.
-// An interrupted HUD/shutdown must restore its *live* strings and release
-// the image without trying to execute any more of that image's code.
+// Resolve before switching images. No Rust frame is present while the host
+// allocates an engine string or calls QC: either operation may abort.
 #[no_mangle]
-pub extern "C" fn VM_CSQCEvent(
-    event: i32, active: i32, in_client: i32, entries: &[i32; 4], call: &mut Call,
-) {
+pub unsafe extern "C" fn VM_CSQCEnter(event: i32, name: &mut *const c_char) -> i32 {
+    let event = event as usize;
+    if csqc_active == 0 || event == ABORT { return 0; }
+    let function = csqc_entries[event];
+    if function != 0 {
+        *name = NAMES[event].as_ptr();
+        CSQC_SwitchToCSQC();
+    }
+    function
+}
+
+extern "C" {
+    fn CSQC_SwitchToCSQC();
+    fn CSQC_SwitchToServer();
+    fn CSQC_ReleaseImage();
+    fn PR_AbortExecution();
+}
+
+// An interrupted call never returns here. The host sends a fresh ABORT
+// instead, which must restore the live string table before releasing it.
+#[no_mangle]
+pub unsafe extern "C" fn VM_CSQCFinish(event: i32, function: i32, in_client: i32) {
     let event = event as usize;
     let abort = event == ABORT;
-    call.function = if active != 0 && !abort { entries[event] } else { 0 };
-    call.name = if abort { ptr::null() } else { NAMES[event].as_ptr() };
-    call.restore = (call.function != 0 || (abort && in_client != 0)) as i32;
-    call.release = (active != 0 && (event == SHUTDOWN || (abort && in_client != 0))) as i32;
+    if function != 0 || (abort && in_client != 0) {
+        CSQC_SwitchToServer();
+    }
+    if abort { PR_AbortExecution(); }
+    if csqc_active != 0 && (event == SHUTDOWN || (abort && in_client != 0)) {
+        CSQC_ReleaseImage();
+        csqc_entries = [0; 4];
+        csqc_active = 0;
+    }
 }
 
 #[no_mangle]
