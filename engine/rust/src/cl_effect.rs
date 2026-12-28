@@ -143,6 +143,165 @@ mod live {
         entity
     }
 
+    extern "C" {
+        fn CL_Muzzle_HWEffectMoved(idx: i32, ent: *mut RenderEntity);
+        fn CL_HWEffectImpact(kind: i32, command: i32, origin: *const Vec3);
+    }
+
+    // Unlike stream segments, projectile orientation keeps fractional degrees.
+    fn orientation([x, y, z]: Vec3) -> Vec3 {
+        if x == 0.0 && y == 0.0 {
+            return [if z > 0.0 { 90.0 } else { 270.0 }, 0.0, 0.0];
+        }
+        fn degrees(y: f32, x: f32) -> f32 {
+            extern "C" {
+                fn atan2(y: f64, x: f64) -> f64;
+            }
+            let a = (unsafe { atan2(y as f64, x as f64) } * 180.0 / core::f64::consts::PI) as f32;
+            if a < 0.0 {
+                a + 360.0
+            } else {
+                a
+            }
+        }
+        [
+            degrees(z, crate::cl_stream::fast_sqrt(x * x + y * y)),
+            degrees(y, x),
+            0.0,
+        ]
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_VectorToAngles(v: &Vec3, out: &mut Vec3) {
+        *out = orientation(*v);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_NewRavenPower(
+        idx: i32,
+        origin: &Vec3,
+        velocity: &Vec3,
+        map: *mut u8,
+    ) -> *mut RenderEntity {
+        CL_StartEffect(idx, 72);
+        let m = &mut cl.effects[idx as usize].data.missile;
+        m.origin = *origin;
+        m.velocity = *velocity;
+        m.angle = orientation(*velocity);
+        m.entity = CL_NewEffectEntity(map);
+        if m.entity < 0 {
+            free(idx as usize);
+            return ptr::null_mut();
+        }
+        let ent = &mut EffectEntities[m.entity as usize];
+        ent.origin = *origin;
+        ent.angles = m.angle;
+        ent
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_TurnHWEffect(idx: i32, origin: &Vec3, velocity: &Vec3) {
+        let Some(e) = (&mut *(&raw mut cl.effects)).get_mut(idx as usize) else {
+            return;
+        };
+        match e.kind {
+            40 | 41 | 67 | 68 | 72 => {
+                let m = &mut e.data.missile;
+                let ent = &mut EffectEntities[m.entity as usize];
+                CL_Muzzle_HWEffectMoved(idx, ent);
+                // HW snaps to the raw server position, leaving launch origin intact.
+                ent.origin = *origin;
+                m.velocity = *velocity;
+                m.angle = orientation(*velocity);
+            }
+            63 | 64 => {
+                let star = &mut e.data.star;
+                EffectEntities[star.entities[0] as usize].origin = *origin;
+                star.velocity = *velocity;
+            }
+            _ => (),
+        }
+    }
+
+    unsafe fn redirect(ent: &mut RenderEntity, angles: &Vec3, origin: Vec3, vel: &mut Vec3) {
+        let speed = crate::cl_stream::fast_sqrt(crate::cl_stream::squared(*vel));
+        ent.angles = *angles;
+        let mut forward = [0.0; 3];
+        AngleVectors(angles, &mut forward, ptr::null_mut(), ptr::null_mut());
+        *vel = forward.map(|v| v * speed);
+        ent.origin = origin;
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_UpdateHWEffect(
+        idx: i32,
+        kind: i32,
+        command: i32,
+        value: f32,
+        angles: &Vec3,
+        origin: &Vec3,
+        extra: i32,
+    ) {
+        let Some(e) = (&mut *(&raw mut cl.effects)).get_mut(idx as usize) else {
+            return;
+        };
+        if kind != e.kind {
+            return;
+        }
+        match kind {
+            70 => {
+                let chain = &mut e.data.chain;
+                chain.material = extra >> 12;
+                chain.owner = extra & 0xfff;
+                chain.state = if chain.owner == 0 { 2 } else { 1 };
+            }
+            73 => {
+                if command == 0 {
+                    CL_HWEffectImpact(kind, extra, origin);
+                    return;
+                }
+                let m = &mut e.data.missile;
+                let ent = &mut EffectEntities[m.entity as usize];
+                CL_Muzzle_HWEffectMoved(idx, ent);
+                m.origin = *origin;
+                redirect(ent, angles, *origin, &mut m.velocity);
+            }
+            65 | 71 => {
+                let x = &mut e.data.xbow;
+                let bolt = (command >> 4) & 7;
+                if bolt >= 5 || bolt >= x.bolts {
+                    return;
+                }
+                let b = bolt as usize;
+                // A late correction can refer to a bolt already released.
+                let Some(ent) = (&mut *(&raw mut EffectEntities)).get_mut(x.ent[b] as usize) else {
+                    return;
+                };
+                CL_Muzzle_HWEffectMoved(idx, ent);
+                if command & 1 != 0 {
+                    x.active &= !(1 << b);
+                    if x.bolts == 5 {
+                        x.gone[b] = if command & 128 != 0 {
+                            cl.time as f32
+                        } else {
+                            (x.gone[b] as f64 + cl.time) as f32
+                        };
+                    }
+                    let mut forward = x.vel[b];
+                    crate::cl_stream::direction(&mut forward);
+                    ent.origin = core::array::from_fn(|i| x.origin[b][i] + value * forward[i]);
+                    CL_HWEffectImpact(kind, command, &ent.origin);
+                } else {
+                    if command & 128 != 0 {
+                        x.origin[b] = *origin;
+                    }
+                    redirect(ent, angles, x.origin[b], &mut x.vel[b]);
+                }
+            }
+            _ => (),
+        }
+    }
+
     // Read the fixed payload before renderer/model work. Volley messages are
     // interleaved with allocation, so their decoder remains per bolt.
     #[no_mangle]

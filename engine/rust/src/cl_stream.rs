@@ -136,12 +136,12 @@ struct Orientation {
     yaw: f32,
 }
 
-fn fast_sqrt(d: f32) -> f32 {
+pub(crate) fn fast_sqrt(d: f32) -> f32 {
     let bits = d.to_bits().wrapping_sub(1 << 23);
     f32::from_bits((bits >> 1) + (1 << 29))
 }
 
-fn squared(v: Vec3) -> f32 {
+pub(crate) fn squared(v: Vec3) -> f32 {
     v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
 }
 

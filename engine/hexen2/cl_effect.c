@@ -68,7 +68,7 @@ const demo_region_t CL_Effects_Regions[] = {
 	DEMO_REGION(hw_effect_seed),
 };
 
-extern void CL_StartEffect (int idx, int type);
+extern entity_t *CL_NewRavenPower (int idx, const vec3_t origin, const vec3_t velocity, byte *map);
 extern void CL_FreeEffect (int idx);
 
 extern int CL_ReadEffect (int override_type, int hw, int protocol, int js, float *skin);
@@ -91,27 +91,7 @@ void CL_ParseHWEffect (int type)
 	CL_ParseEffectInternal (type, true);
 }
 
-static void CL_VectorToAngles (const vec3_t vec, vec3_t angles)
-{
-	float forward;
-
-	if (vec[0] == 0 && vec[1] == 0)
-	{
-		angles[1] = 0;
-		angles[0] = vec[2] > 0 ? 90 : 270;
-	}
-	else
-	{
-		angles[1] = atan2 (vec[1], vec[0]) * 180 / M_PI;
-		if (angles[1] < 0)
-			angles[1] += 360;
-		forward = Q_sqrt (vec[0] * vec[0] + vec[1] * vec[1]);
-		angles[0] = atan2 (vec[2], forward) * 180 / M_PI;
-		if (angles[0] < 0)
-			angles[0] += 360;
-	}
-	angles[2] = 0;
-}
+extern void CL_VectorToAngles (const vec3_t vec, vec3_t angles);
 
 /* Point missiles send their contact position, not the plane. A view-facing
  * blast centred there is half buried at oblique angles. Probe across the
@@ -879,144 +859,47 @@ void CL_EndHWEffect (int idx)
 	CL_FreeEffect (idx);
 }
 
-void CL_TurnHWEffect (int idx, const vec3_t origin, const vec3_t velocity)
-{
-	entity_t *ent;
-
-	if (idx < 0 || idx >= MAX_EFFECTS)
-		return;
-	switch (cl.Effects[idx].type)
-	{
-	case CE_BONESHARD:
-	case CE_BONESHRAPNEL:
-	case CE_HW_BONEBALL:
-	case CE_HW_RAVENSTAFF:
-	case CE_HW_RAVENPOWER:
-		ent = &EffectEntities[cl.Effects[idx].ef.Missile.entity_index];
-		CL_Muzzle_HWEffectMoved (idx, ent);
-		/* Compatibility: HW historically snaps to the raw server position. */
-		VectorCopy (origin, ent->origin);
-		VectorCopy (velocity, cl.Effects[idx].ef.Missile.velocity);
-		CL_VectorToAngles (velocity, cl.Effects[idx].ef.Missile.angle);
-		break;
-	case CE_HW_MISSILESTAR:
-	case CE_HW_EIDOLONSTAR:
-		ent = &EffectEntities[cl.Effects[idx].ef.Star.entity_index];
-		VectorCopy (origin, ent->origin);
-		VectorCopy (velocity, cl.Effects[idx].ef.Star.velocity);
-		break;
-	}
-}
-
 /* GetImpactType in hw/explode.hc uses a separate three-bit material
  * code, not THINGTYPE_*; bit zero is the crossbow hit flag. */
 #define XBOW_IMPACT_REDFLESH	4
 
-void CL_UpdateHWEffect (int idx, int type, int command,
-		float value, const vec3_t angles, const vec3_t origin, int extra)
+void CL_HWEffectImpact (int type, int command, const vec3_t origin)
 {
-	entity_t *ent;
-	vec3_t forward, right, up;
-	float speed;
-	int bolt;
-
-	if (idx < 0 || idx >= MAX_EFFECTS || cl.Effects[idx].type != type)
-		return;
-	if (type == CE_HW_SCARABCHAIN)
-	{
-		cl.Effects[idx].ef.Chain.material = extra >> 12;
-		cl.Effects[idx].ef.Chain.owner = extra & 0xfff;
-		cl.Effects[idx].ef.Chain.state = cl.Effects[idx].ef.Chain.owner ? 1 : 2;
-		return;
-	}
 	if (type == CE_HW_DRILLA)
 	{
-		if (!command)
-		{
 #ifdef GLQUAKE
-			if (extra == XBOW_IMPACT_REDFLESH)
-				R_AddDecal (origin, DECAL_BLOOD);
+		if (command == XBOW_IMPACT_REDFLESH)
+			R_AddDecal (origin, DECAL_BLOOD);
 #endif
-			R_RunParticleEffect4 (origin, 24, 256 + 3 * 16 + 4,
-					pt_fastgrav, 20);
-			return;
-		}
-		ent = &EffectEntities[cl.Effects[idx].ef.Missile.entity_index];
-		CL_Muzzle_HWEffectMoved (idx, ent);
-		VectorCopy (angles, ent->angles);
-		VectorCopy (origin, cl.Effects[idx].ef.Missile.origin);
-		AngleVectors (angles, forward, right, up);
-		speed = VectorLengthFast (cl.Effects[idx].ef.Missile.velocity);
-		VectorScale (forward, speed, cl.Effects[idx].ef.Missile.velocity);
-		VectorCopy (origin, ent->origin);
+		R_RunParticleEffect4 (origin, 24, 256 + 3 * 16 + 4,
+				pt_fastgrav, 20);
 		return;
 	}
-
-	bolt = (command >> 4) & 7;
-	if (bolt >= 5 || bolt >= cl.Effects[idx].ef.Xbow.bolts)
-		return;
-	ent = &EffectEntities[cl.Effects[idx].ef.Xbow.ent[bolt]];
-	CL_Muzzle_HWEffectMoved (idx, ent);
-	if (command & 1)
+#ifdef GLQUAKE
+	if (type == CE_HW_XBOWSHOOT)
 	{
-		cl.Effects[idx].ef.Xbow.activebolts &= ~(1 << bolt);
-		if (cl.Effects[idx].ef.Xbow.bolts == 5)
-		{
-			if (command & 128)
-				cl.Effects[idx].ef.Xbow.gonetime[bolt] = cl.time;
-			else
-				cl.Effects[idx].ef.Xbow.gonetime[bolt] += cl.time;
-		}
-		VectorCopy (cl.Effects[idx].ef.Xbow.vel[bolt], forward);
-		VectorNormalizeFast (forward);
-		VectorMA (cl.Effects[idx].ef.Xbow.origin[bolt], value, forward,
-				ent->origin);
-#ifdef GLQUAKE
-		if (type == CE_HW_XBOWSHOOT)
-		{
-			if ((command & 14) == XBOW_IMPACT_REDFLESH)
-				R_AddDecal (ent->origin, DECAL_BLOOD);
-			else if (!(command & 128))	/* not a damageable target */
-				R_AddDecal (ent->origin, DECAL_IMPACT);
-		}
-#endif
-		R_RunParticleEffect4 (ent->origin, 20,
-				type == CE_HW_SHEEPINATOR ? 144 + rand() % 16 :
-				256 + 3 * 16 + 4, pt_fastgrav, 20);
-		return;
+		if ((command & 14) == XBOW_IMPACT_REDFLESH)
+			R_AddDecal (origin, DECAL_BLOOD);
+		else if (!(command & 128))	/* not a damageable target */
+			R_AddDecal (origin, DECAL_IMPACT);
 	}
-	VectorCopy (angles, ent->angles);
-	if (command & 128)
-		VectorCopy (origin, cl.Effects[idx].ef.Xbow.origin[bolt]);
-	AngleVectors (angles, forward, right, up);
-	speed = VectorLengthFast (cl.Effects[idx].ef.Xbow.vel[bolt]);
-	VectorScale (forward, speed, cl.Effects[idx].ef.Xbow.vel[bolt]);
-	VectorCopy (cl.Effects[idx].ef.Xbow.origin[bolt], ent->origin);
+#endif
+	R_RunParticleEffect4 (origin, 20,
+			type == CE_HW_SHEEPINATOR ? 144 + rand() % 16 :
+			256 + 3 * 16 + 4, pt_fastgrav, 20);
 }
 
 void CL_MultiHWEffect (const vec3_t origin, const vec3_t velocity,
 		const int slots[3])
 {
 	entity_t *ent;
-	int i, idx;
+	int i;
 
 	for (i = 0; i < 3; ++i)
 	{
-		idx = slots[i];
-		CL_StartEffect (idx, CE_HW_RAVENPOWER);
-		VectorCopy (origin, cl.Effects[idx].ef.Missile.origin);
-		VectorCopy (velocity, cl.Effects[idx].ef.Missile.velocity);
-		CL_VectorToAngles (velocity, cl.Effects[idx].ef.Missile.angle);
-		cl.Effects[idx].ef.Missile.entity_index = CL_NewEffectEntity (vid.colormap);
-		if (cl.Effects[idx].ef.Missile.entity_index == -1)
-		{
-			CL_FreeEffect (idx);
-			continue;
-		}
-		ent = &EffectEntities[cl.Effects[idx].ef.Missile.entity_index];
-		VectorCopy (origin, ent->origin);
-		VectorCopy (cl.Effects[idx].ef.Missile.angle, ent->angles);
-		ent->model = Mod_ForName ("models/ravproj.mdl", true);
+		ent = CL_NewRavenPower (slots[i], origin, velocity, vid.colormap);
+		if (ent)
+			ent->model = Mod_ForName ("models/ravproj.mdl", true);
 	}
 	R_ParticleExplosion ((vec3_t) {origin[0], origin[1], origin[2]});
 }
