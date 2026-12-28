@@ -406,7 +406,7 @@ def build(tmp):
     dem = (H2 / 'cl_demo.c').read_text()
     parsers = '\n'.join([
         cut(dem, 'static int CL_ReadDemoMessage (void)\n{', 'static int CL_GetDemoMessage'),
-        '#include "cl_input_fields.inc"',
+        '#include "platform_input/tests/cl_input_fields.inc"',
     ])
     c = tmp / 'wire.c'
     c.write_text(HARNESS.replace('@PARSERS@', parsers))
