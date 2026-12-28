@@ -44,7 +44,7 @@ pub unsafe extern "C" fn CL_TryFallback(force: i32) -> i32 {
     let name = HOST;
     cl_auto_h2_pending = 0;
     CON_Printf(PRINT_NORMAL, c"Hexen II accepted but sent no signon data; trying HexenWorld...\n".as_ptr());
-    if invoke(CL_Disconnect).is_err()
+    if disconnect().is_err()
         || world(name.as_ptr(), c"Invalid multiplayer server address".as_ptr()).is_err()
     { return -1; }
     1
@@ -52,7 +52,7 @@ pub unsafe extern "C" fn CL_TryFallback(force: i32) -> i32 {
 
 pub(super) unsafe fn establish(host: *const c_char) -> VmResult<()> {
     if dedicated() || cls.demoplayback != 0 { return Ok(()); }
-    invoke(CL_Disconnect)?;
+    disconnect()?;
     #[cfg(feature = "cl_hw_serverdata")]
     let (host, auto, previous) = {
         if q_strncasecmp(host, c"hw://".as_ptr(), 5) == 0 {

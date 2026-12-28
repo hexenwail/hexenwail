@@ -184,10 +184,10 @@ def run_static(t):
     he = body(host, "void Host_Error (const char *error, ...)")
     error, end = t["recovery"].split("fn Host_RecoverEndGame(", 1)
     if not eg or not order(eg, "Host_RecoverEndGame (string)", "longjmp (host_abort") or not order(
-            end, "invoke(CL_Disconnect)", "FS_LookupBatchReset();"):
+            end, "disconnect()", "FS_LookupBatchReset();"):
         errs.append("Host_EndGame does not reset the batches before its longjmp")
     if not he or not order(he, "Host_RecoverError (string,", "longjmp (host_abort") or not order(
-            error, "invoke(SCR_EndLoadingPlaque)", "FS_LookupBatchReset();", "invoke(CL_Disconnect)"):
+            error, "invoke(SCR_EndLoadingPlaque)", "FS_LookupBatchReset();", "disconnect()"):
         errs.append("Host_Error does not end the plaque, then reset, then longjmp")
     for k in ("glmodel", "model"):
         m = body(t[k], "static qmodel_t *Mod_LoadModelBatched (qmodel_t *mod, qboolean crash)")

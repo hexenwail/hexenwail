@@ -57,7 +57,6 @@ cvar_t	cl_showunbound = {"cl_showunbound", "0", CVAR_ARCHIVE};
 cvar_t	cfg_unbindall = {"cfg_unbindall", "1", CVAR_ARCHIVE};
 
 #if defined(H2W_INTEGRATED)
-extern qboolean cl_auto_h2_pending;
 extern int CL_TryFallback (int force);
 static qboolean CL_AutoProtocolFallback (qboolean force)
 {
@@ -186,74 +185,10 @@ void CL_ClearState (void)
 	SB_InvReset();
 }
 
-/*
-=====================
-CL_Disconnect
-
-Sends a disconnect message to the server
-This is also called on Host_Error, so it shouldn't cause any errors
-=====================
-*/
-void CL_Disconnect (void)
-{
-#if defined(H2W_INTEGRATED)
-	cl_auto_h2_pending = false;
-	HWCL_Disconnect ();
-#endif
-// don't get stuck in chat mode
-	if (Key_GetDest() == key_message)
-		Key_EndChat ();
-
-// reset any active palette shift
-	memset (cl.cshifts, 0, sizeof(cl.cshifts));
-
-//jfm: need to clear parts because some now check world
-	R_ClearParticles ();
-
-// stop sounds (especially looping!)
-	S_StopAllSounds (true);
-	BGM_Stop();
-	CDAudio_Stop();
-	loading_stage = 0;
-
-// bring the console down and fade the colors back to normal
-//	SCR_BringDownConsole ();
-
-// if running a local server, shut it down
-	if (cls.demoplayback)
-	{
-		CL_StopPlayback ();
-	}
-	else if (cls.state == ca_connected)
-	{
-		if (cls.demorecording)
-			CL_Stop_f ();
-
-		Con_DPrintf ("Sending clc_disconnect\n");
-		SZ_Clear (&cls.message);
-		MSG_WriteByte (&cls.message, clc_disconnect);
-		NET_SendUnreliableMessage (cls.netcon, &cls.message);
-		SZ_Clear (&cls.message);
-		NET_Close (cls.netcon);
-
-		cls.state = ca_disconnected;
-		if (sv.active)
-			Host_ShutdownServer(false);
-
-		Host_RemoveGIPFiles(NULL);
-	}
-
-	cls.demoplayback = cls.timedemo = false;
-	cls.signon = 0;
-	cl.intermission = 0;
-}
-
-void CL_Disconnect_f (void)
-{
-	CL_Disconnect ();
-	if (sv.active)
-		Host_ShutdownServer (false);
-}
+_Static_assert(key_message == 2 && clc_disconnect == 2, "disconnect constants");
+byte *const cl_shifts = (byte *)cl.cshifts;
+const size_t cl_shift_bytes = sizeof(cl.cshifts);
+int *const cl_intermission = &cl.intermission;
 
 /* Finalization may abort the host frame; keep it outside the Rust call. */
 extern int CL_QueueSignon (int statics);
@@ -509,7 +444,6 @@ void CL_Init (void)
 	Cvar_RegisterVariable (&cl_showunbound);
 
 	CL_InitDiagnostics ();
-	Cmd_AddCommand ("disconnect", CL_Disconnect_f);
 	Cmd_AddCommand ("record", CL_Record_f);
 	Cmd_AddCommand ("stop", CL_Stop_f);
 	Cmd_AddCommand ("playdemo", CL_PlayDemo_f);

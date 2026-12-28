@@ -150,6 +150,7 @@ extern "C" {
     #[link_name = "strncasecmp"] fn q_strncasecmp(a: *const c_char, b: *const c_char, n: usize) -> i32;
     #[link_name = "copy_name"] fn q_strlcpy(dst: *mut c_char, src: *const c_char, n: usize);
 }
+unsafe fn disconnect() -> VmResult<()> { invoke(CL_Disconnect) }
 #[path = "@CONNECT@"] mod connection;
 #[no_mangle]
 unsafe extern "C" fn join(name: *const c_char) -> i32 { connection::establish(name).is_err() as i32 }

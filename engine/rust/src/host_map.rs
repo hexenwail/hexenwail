@@ -26,7 +26,6 @@ extern "C" {
 
 #[cfg(not(feature = "h2ded_target"))]
 extern "C" {
-    fn CL_Disconnect();
     fn Key_SetDest(dest: i32);
     fn SCR_BeginLoadingPlaque();
     fn SCR_SetLoadingStatus(format: *const c_char, ...);
@@ -83,7 +82,7 @@ unsafe fn start() -> VmResult<()> {
     #[cfg(not(feature = "h2ded_target"))]
     {
         cls.demonum = -1;
-        invoke(CL_Disconnect)?;
+        crate::host_client_commands::disconnect()?;
         #[cfg(not(target_arch = "wasm32"))]
         crate::host_async::Host_WaitForSaveThread();
     }
