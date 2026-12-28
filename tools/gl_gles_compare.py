@@ -68,6 +68,7 @@ import struct
 import subprocess
 import sys
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,27 +127,36 @@ def png_pixels(path):
         pos += 12 + n
     raw = zlib.decompress(idat)
     stride = w * bpp
-    rows, prev, i = [], bytearray(stride), 0
+    zeros = bytes(stride)
+    rows, prev, i = [], zeros, 0
     for _ in range(h):
         f = raw[i]
-        line = bytearray(raw[i + 1:i + 1 + stride])
+        line = raw[i + 1:i + 1 + stride]
         i += 1 + stride
-        for x in range(stride):
-            a = line[x - bpp] if x >= bpp else 0
-            b = prev[x]
-            c = prev[x - bpp] if x >= bpp else 0
-            if f == 1:
-                line[x] = (line[x] + a) & 255
-            elif f == 2:
-                line[x] = (line[x] + b) & 255
-            elif f == 3:
-                line[x] = (line[x] + ((a + b) >> 1)) & 255
-            elif f == 4:
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        rows.append(bytes(line))
-        prev = line
+        # Up and None need no per-byte lookback. In flat regions an
+        # all-zero Up scanline repeats the previous row verbatim.
+        if f == 2:
+            line = prev if line == zeros else bytes((a + b) & 255 for a, b in zip(line, prev))
+        elif f == 1:
+            line = bytearray(line)
+            for x in range(bpp, stride):
+                line[x] = (line[x] + line[x - bpp]) & 255
+        elif f in (3, 4):
+            line = bytearray(line)
+            for x in range(stride):
+                a = line[x - bpp] if x >= bpp else 0
+                b = prev[x]
+                if f == 3:
+                    line[x] = (line[x] + ((a + b) >> 1)) & 255
+                else:
+                    c = prev[x - bpp] if x >= bpp else 0
+                    p = a + b - c
+                    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                    line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        elif f != 0:
+            raise ValueError('%s: invalid PNG filter %d' % (path, f))
+        prev = bytes(line)
+        rows.append(prev)
     return w, h, bpp, rows
 
 
@@ -155,17 +165,20 @@ def psnr(a, b, diff_path=None):
     wb, hb, bpb, rb = png_pixels(b)
     if (wa, ha) != (wb, hb):
         raise ValueError('sizes differ: %dx%d against %dx%d' % (wa, ha, wb, hb))
-    se, n, differ = 0, 0, 0
+    se, differ = 0, 0
     # Optional 8-bit heatmap: one unfiltered scanline per row, with a
     # zero filter byte before its pixels. Amplify small differences.
     diff = bytearray((wa + 1) * ha) if diff_path else None
     for y, (la, lb) in enumerate(zip(ra, rb)):
+        if la == lb:
+            continue
         for x in range(wa):
-            pa, pb = la[x * bpa:x * bpa + 3], lb[x * bpb:x * bpb + 3]
-            d = [pa[k] - pb[k] for k in range(3)]
-            se += d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
-            n += 3
-            peak = max(abs(v) for v in d)
+            i, j = x * bpa, x * bpb
+            dr = la[i] - lb[j]
+            dg = la[i + 1] - lb[j + 1]
+            db = la[i + 2] - lb[j + 2]
+            se += dr * dr + dg * dg + db * db
+            peak = max(abs(dr), abs(dg), abs(db))
             differ += peak > OFF_BY
             if diff is not None:
                 diff[y * (wa + 1) + 1 + x] = min(255, peak * 8)
@@ -176,7 +189,7 @@ def psnr(a, b, diff_path=None):
         header = struct.pack('>IIBBBBB', wa, ha, 8, 0, 0, 0, 0)
         diff_path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header)
                               + chunk(b'IDAT', zlib.compress(diff)) + chunk(b'IEND', b''))
-    mse = se / n
+    mse = se / (3 * wa * ha)
     return (float('inf') if mse == 0 else 10 * math.log10(255 * 255 / mse)), differ
 
 
@@ -352,7 +365,8 @@ def check_streaming(text, first, rebuilt):
     return None
 
 
-def render(engine, base, out, view, mesa, *, engine_args=(), after_capture=(), profile=None):
+def render(engine, base, out, view, mesa, *, engine_args=(), after_capture=(), profile=None,
+           lp_threads=None):
     """Return the selected screenshot and console text, or None and a failure message."""
     name, mapname, pos = view
     u = out / name / 'userdir'
@@ -460,6 +474,8 @@ def render(engine, base, out, view, mesa, *, engine_args=(), after_capture=(), p
     if mesa is not None:
         env.update(LIBGL_ALWAYS_SOFTWARE='1',
                    __EGL_VENDOR_LIBRARY_FILENAMES=str(mesa / 'share/glvnd/egl_vendor.d/50_mesa.json'))
+        if lp_threads is not None:
+            env.setdefault('LP_NUM_THREADS', str(lp_threads))
     env.pop('LD_LIBRARY_PATH', None)
     with open(out / name / 'engine.stdout', 'w') as log:
         args = [str(engine), '-testdata', '-basedir', str(base), '-userdir', str(u),
@@ -527,20 +543,27 @@ def main():
             (out / 'synth-build.log').write_text(r.stdout + r.stderr)
             sys.exit('gl_gles_compare: mk-synth-testgame.py failed; see %s' % (out / 'synth-build.log'))
 
+    # Each capture has its own userdir and only reads the shared install.
+    # Queue both backends together, limiting llvmpipe to one worker each
+    # by default. Keep renderer_compare's timed runs out of this pool.
     failed = False
-    for view in VIEWS:
-        a, ra = render(gl, base, out / 'gl', view, mesa)
-        b, rb = render(gles, base, out / 'gles', view, mesa)
-        if a is None or b is None:
-            print('FAIL %-14s %s' % (view[0], ra if a is None else rb))
-            failed = True
-            continue
-        p, off = psnr(a, b)
-        ok = p >= MIN_PSNR and off <= MAX_OFF_PIXELS
-        failed |= not ok
-        print('%s %-14s PSNR %5.1f dB (min %.0f), %d pixels off by more than %d (max %d)'
-              % ('PASS' if ok else 'FAIL', view[0], p, MIN_PSNR, off, OFF_BY, MAX_OFF_PIXELS))
-        print('     gl:   %s  %s\n     gles: %s  %s' % (gl_version(ra), a, gl_version(rb), b))
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        pairs = [(pool.submit(render, gl, base, out / 'gl', view, mesa, lp_threads=1),
+                  pool.submit(render, gles, base, out / 'gles', view, mesa, lp_threads=1))
+                 for view in VIEWS]
+        for view, (desktop, es) in zip(VIEWS, pairs):
+            a, ra = desktop.result()
+            b, rb = es.result()
+            if a is None or b is None:
+                print('FAIL %-14s %s' % (view[0], ra if a is None else rb))
+                failed = True
+                continue
+            p, off = psnr(a, b)
+            ok = p >= MIN_PSNR and off <= MAX_OFF_PIXELS
+            failed |= not ok
+            print('%s %-14s PSNR %5.1f dB (min %.0f), %d pixels off by more than %d (max %d)'
+                  % ('PASS' if ok else 'FAIL', view[0], p, MIN_PSNR, off, OFF_BY, MAX_OFF_PIXELS))
+            print('     gl:   %s  %s\n     gles: %s  %s' % (gl_version(ra), a, gl_version(rb), b))
     return 1 if failed else 0
 
 

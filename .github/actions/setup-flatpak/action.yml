@@ -97,14 +97,11 @@ runs:
         restore-keys: |
           ${{ steps.key.outputs.prefix }}-
 
-    - name: Install flatpak-builder and the Flathub runtime
-      id: install
+    - name: Install flatpak-builder
+      id: apt
       shell: bash
       env:
-        REFS: ${{ inputs.refs }}
         EXTRA_PACKAGES: ${{ inputs.extra-packages }}
-        STAGE: ${{ steps.key.outputs.stage }}
-        RESTORED: ${{ steps.restore.outputs.cache-matched-key }}
       run: |
         set -euo pipefail
         sudo apt-get update
@@ -128,6 +125,15 @@ runs:
           flatpak flatpak-builder bubblewrap ostree \
           appstream-compose desktop-file-utils elfutils $EXTRA_PACKAGES
 
+    - name: Install or update the Flathub runtime and SDK
+      id: install
+      shell: bash
+      env:
+        REFS: ${{ inputs.refs }}
+        STAGE: ${{ steps.key.outputs.stage }}
+        RESTORED: ${{ steps.restore.outputs.cache-matched-key }}
+      run: |
+        set -euo pipefail
         # bad_entry=true tells the stage step to replace the restored entry.
         # Keys are immutable, and a fresh install of the same commits
         # computes the same key, so without this a broken entry would be
@@ -200,6 +206,7 @@ runs:
           fi
         fi
         echo "bad_entry=$bad_entry" >> "$GITHUB_OUTPUT"
+        if [ "$bad_entry" = true ]; then echo 'Runtime cache discarded'; fi
         sudo du -sh /var/lib/flatpak
 
     # Best effort, like the save: every failure path here exits 0 with a

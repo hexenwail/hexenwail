@@ -35,6 +35,7 @@ cleanup:
   - /share/man
   - '*.a'
   - '*.la'
+  - /rust-deps
 
 modules:
   # SDL3 is bundled in org.freedesktop.Platform 25.08 — no module needed
@@ -167,6 +168,71 @@ modules:
         url: https://deb.debian.org/debian/pool/main/t/timgm6mb-soundfont/timgm6mb-soundfont_1.3.orig.tar.gz
         sha256: af8f3a00e416dfb262bcaa904a1c84df04a51b72bbc1313aed012bc754bdf99b
 
+  # Flatpak always rebuilds a dir source. Keep that in the next module:
+  # these files are the complete inputs to CMake's locked dependency build.
+  - name: rust-deps
+    buildsystem: cmake-ninja
+    subdir: engine
+    builddir: true
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_NET_OFFLINE: "true"
+        HEXENWAIL_AUDIO_CONFIG: /app/rust-deps/.cargo/config.toml
+        RUSTC_WRAPPER: /run/build/rust-deps/rustc-remap
+      config-opts: &engine-options
+        - -DCMAKE_BUILD_TYPE=Release
+        - -DUSE_CODEC_VORBIS=ON
+        - -DUSE_CODEC_OPUS=ON
+        - -DUSE_CODEC_XMP=ON
+        - -DUSE_ALSA=OFF
+        - -DSOUNDFONT_PATH=/app/share/soundfonts/default.sf2
+    config-opts:
+      - -DRUST_ARCHIVE_ONLY=client
+      - -DRUST_DEPS_ONLY=ON
+    make-args: [engine_rs_client]
+    no-make-install: true
+    sources:
+      - type: file
+        path: ../engine/CMakeLists.txt
+        dest: engine
+      - type: file
+        path: ../engine/rust/Archive.cmake
+        dest: engine/rust
+      - type: file
+        path: ../engine/rust/Cargo.toml
+        dest: engine/rust
+      - type: file
+        path: ../engine/rust/Cargo.lock
+        dest: engine/rust
+      - type: file
+        path: ../engine/rust/audio/Cargo.toml
+        dest: engine/rust/audio
+      - type: file
+        path: ../engine/rust/audio/Cargo.lock
+        dest: engine/rust/audio
+      - audio-sources.json
+      # Keep panic paths identical to an ordinary in-tree vendor build.
+      # RUSTFLAGS would also change Cargo's crate hashes and symbol names.
+      - type: script
+        dest-filename: rustc-remap
+        commands:
+          - exec "$@" --remap-path-prefix=/app/rust-deps=/run/build/hexenwail/engine
+      # Cargo needs both local packages to resolve the graph. RUST_DEPS_ONLY
+      # cleans them before we save the target directory.
+      - type: shell
+        commands:
+          # Cargo fingerprints the absolute vendor path. Both modules
+          # must see the crates in the same place, not their own /run/build.
+          - mkdir /app/rust-deps
+          - mv engine/vendor engine/.cargo /app/rust-deps/
+          - mkdir -p engine/rust/src engine/rust/audio/src
+          - touch engine/rust/src/lib.rs engine/rust/audio/src/lib.rs
+    post-install:
+      # OSTree normalizes timestamps. Archive Cargo's fingerprints and
+      # outputs together, without shipping the build tree in the bundle.
+      - tar -cf /app/rust-deps/target.tar rust/target-client
+
   - name: hexenwail
     buildsystem: cmake-ninja
     subdir: engine
@@ -174,22 +240,16 @@ modules:
     # scans for build-script inputs. post-install runs in engine/_flatpak_build.
     builddir: true
     build-options:
-      # The rust-stable extension mounts here (see sdk-extensions above).
-      # The checked-in Flatpak sources mirror engine/rust/audio/Cargo.lock.
       append-path: /usr/lib/sdk/rust-stable/bin
       env:
         CARGO_NET_OFFLINE: "true"
+        HEXENWAIL_AUDIO_CONFIG: /app/rust-deps/.cargo/config.toml
+      config-opts: *engine-options
     config-opts:
-      - -DCMAKE_BUILD_TYPE=Release
-      - -DUSE_CODEC_VORBIS=ON
-      - -DUSE_CODEC_OPUS=ON
-      - -DUSE_CODEC_XMP=ON
-      - -DUSE_ALSA=OFF
-      - -DSOUNDFONT_PATH=/app/share/soundfonts/default.sf2
+      - -C../../flatpak/restore-rust-deps.cmake
     sources:
       - type: dir
         path: ..
-      - audio-sources.json
     post-install:
       # CMake disables missing native codecs, so assert their direct SONAMEs.
       # Vorbis music is built in. FluidSynth still links libvorbisfile for
