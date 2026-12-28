@@ -150,6 +150,10 @@ int Host_TryAudio (void)
 		       }
 		       CDAudio_Update ());
 }
+int Host_TryRocketTrail (vec3_t start, vec3_t end, int type)
+{
+	HOST_CALLBACK (R_RocketTrail (start, end, type));
+}
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on
@@ -170,6 +174,7 @@ HOST_VOID (Host_Reconnect_f, Host_TryReconnect, (void), ())
 HOST_VOID (CL_NextDemo, CL_TryNextDemo, (void), ())
 HOST_VOID (CL_Disconnect, CL_TryDisconnect, (void), ())
 HOST_VOID (CL_ClearState, CL_TryClearState, (void), ())
+HOST_VOID (CL_RelinkEntities, CL_TryRelinkEntities, (void), ())
 HOST_VOID (CL_SignonReply, CL_TrySignonReply, (void), ())
 HOST_VOID (CL_SetupIntermission, CL_TrySetupIntermission, (int num), (num))
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())
