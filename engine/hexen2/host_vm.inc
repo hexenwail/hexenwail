@@ -108,6 +108,46 @@ int Host_TryGates (void) { HOST_CALLBACK (SV_QuakeTeleportGates ()); }
 int Host_TryFixtures (void) { HOST_CALLBACK (SV_QuakeFixturesFrame ()); }
 int Host_TryTrace (void) { HOST_CALLBACK (SV_EntTrace ()); }
 int Host_TrySendQuake (void) { HOST_CALLBACK (SV_SendClientMessagesQuake ()); }
+int Host_TryEvents (void)
+{
+	HOST_CALLBACK (Sys_SendKeyEvents (); IN_Commands ());
+}
+int Host_TryInput (double hold)
+{
+	/* Stick state outlives a tick, but not a frame in which the menu
+	 * prevents sampling. Movement deltas still accumulate under fixangle. */
+	cl.analogmove.forwardmove = cl.analogmove.sidemove = cl.analogmove.upmove = 0;
+	if (cls.signon != SIGNONS || Key_GetDest () != key_game)
+		return 0;
+	HOST_CALLBACK (CL_AdjustAngles ();
+		       IN_Move (&cl.pendingcmd);
+		       if (CL_FixAngleHeld (hold)) {
+			       VectorCopy (cl.fixangle_angles, cl.viewangles);
+		       });
+}
+static void Host_Receive (void)
+{
+	R_UpdateParticles ();
+	if (cls.state == ca_connected
+#ifdef H2W_INTEGRATED
+	    || HWCL_Active ()
+#endif
+	   )
+		CL_ReadFromServer ();
+}
+int Host_TryReceive (void) { HOST_CALLBACK (Host_Receive ()); }
+int Host_TryScreen (void) { HOST_CALLBACK (SCR_UpdateScreen ()); }
+int Host_TryAudio (void)
+{
+	HOST_CALLBACK (BGM_Update ();
+		       if (cls.signon == SIGNONS) {
+			       S_Update (r_origin, vpn, vright, vup);
+			       CL_DecayLights ();
+		       } else {
+			       S_Update (vec3_origin, vec3_origin, vec3_origin, vec3_origin);
+		       }
+		       CDAudio_Update ());
+}
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on

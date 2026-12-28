@@ -47,13 +47,11 @@ extern	quakeparms_t	*host_parms;
 extern	qboolean	isDedicated;
 
 extern	cvar_t		sys_ticrate;
-extern	cvar_t		sv_physfps;
-extern	cvar_t		cl_fixangle_hold;
 extern	cvar_t		sys_throttle;
 extern	cvar_t		host_maxfps;
 extern	cvar_t		sys_nostdout;
 extern	cvar_t		developer;
-extern	cvar_t		map_checks;	/* mapper mode; see host.c.  uhexen2-a5nn.34 */
+extern	cvar_t		map_checks;	/* mapper mode; see host_render.rs.  uhexen2-a5nn.34 */
 extern	cvar_t		cl_confirmquit;		/* read by the menu's Quit entry; see Host_Quit_f */
 extern	cvar_t		pausable;
 

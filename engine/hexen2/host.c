@@ -34,9 +34,7 @@
 #include "cl_hw.h"
 #include "cl_csqc.h"
 
-extern int VID_MenuGetVSync (void);
 #include "cdaudio.h"
-#include "host_tick.h"
 #ifdef GLQUAKE
 #include "gl_texteff.h"	/* R_TextEff_Apply (#808) */
 #endif
@@ -61,44 +59,10 @@ static jmp_buf	host_abort;
 #include "host_vm.inc"
 #endif
 
-double		host_tick_remainder;
-static double	oldrealtime;			// last frame run
-
-// config.cfg flush debounce, see the end of Host_RunFrame.  uhexen2-ghv0
-#define CONFIG_FLUSH_DELAY	2.0		// seconds
-static double	config_flush_time;
-int		host_framecount;
 byte		*host_basepal;
 byte		*host_colormap;
 long		host_colormapsize;
 
-/* Server/physics tick rate.  NOT ARCHIVED, and that is the point of it.
- *
- * 72 reproduces r6303's movement and physics exactly: r6303 runs one
- * Host_ServerFrame per render frame at the real frametime, capped by
- * host_maxfps, whose default is also 72 (its sys_adaptive arm only substeps
- * once a frame exceeds 0.05s, which 72 fps never does).  Every movement cvar
- * we ship matches r6303's default and flags, and sv_user.c is its file
- * verbatim, so at the defaults the feel is upstream's by construction.
- *
- * It is a knob game feel depends on, though, because parts of the movement
- * code count TICKS rather than seconds -- SV_AirAccelerate gains at most
- * `addspeed` per tick, a figure that does not scale with frametime, so air
- * acceleration is directly proportional to the rate.  A value that survives
- * into config.cfg therefore changes how the game plays, silently, forever,
- * and nobody reads a config.cfg to find out why running feels wrong.  It got
- * there the easy way once already: a headless session set it, the debounced
- * config flush (uhexen2-ghv0) wrote it out, and every launch after that was a
- * 250 Hz world nobody asked for.
- *
- * So it is session-scoped, like map_checks and sv_protocol and for the same
- * reason: a mode you put the engine in for a reason you currently have, not a
- * preference. Both escape hatches in docs/MODDING_TICKRATE.md still work --
- * a mod's own .cfg and cvar_set() both set it for as long as that mod is
- * loaded -- they just cannot leak into the player's config any more.
- * uhexen2-skjv */
-cvar_t		sv_physfps = {"sv_physfps", "72", CVAR_NONE};		// server/physics tick rate
-cvar_t		cl_fixangle_hold = {"cl_fixangle_hold", "0.06", CVAR_ARCHIVE};	// how long a forced view angle survives render-rate input; 0 = off
 
 const char *Host_ClientMapName (void)
 {
@@ -113,67 +77,6 @@ const char *Host_ClientLevelName (void)
 int Host_ClientIntermission (void)
 {
 	return cl.intermission;
-}
-
-cvar_t		host_maxfps = {"host_maxfps", "72", CVAR_ARCHIVE};		// cap client framerate
-cvar_t	host_speeds = {"host_speeds", "0", CVAR_NONE};		// set for running times
-
-/* Mapper mode: stop hiding authoring mistakes.  Ironwail's map_checks, name
- * and default (0, CVAR_NONE) verbatim.
- *
- * The interesting half is not extra warnings, it is the three renderer
- * workarounds it switches OFF.  gl_zfix, order-independent transparency and
- * alpha sorting all exist to make a map with coplanar faces or badly ordered
- * translucent surfaces look acceptable anyway -- which is the opposite of what
- * the person authoring that map needs to see.  With this on, the mapper gets
- * the raw picture their brushwork actually produces.
- *
- * Not archived, and deliberately: it is a mode you turn on for a session, not
- * a setting.  uhexen2-a5nn.34 */
-
-cvar_t	startmap = {"startmap", "", CVAR_NONE};	// mods can override in autoexec.cfg
-
-//============================================================================
-
-/*
-================
-Map_Checks_f -- called when map_checks changes
-
-Says once what the mode costs.  Three cvars silently reading back a value they
-are no longer being asked for is exactly the shape of a bug report about
-gl_zfix being broken.
-================
-*/
-void Map_Checks_f (cvar_t *var)
-{
-	static qboolean	showed_message = false;
-
-	if (!var->integer || showed_message)
-		return;
-	showed_message = true;
-	Con_SafePrintf ("Note: %s overrides gl_zfix, r_oit and r_alphasort\n", var->name);
-}
-
-/*
-================
-SV_PhysFPS_f -- called when sv_physfps changes
-
-Says that a non-default tick is a gameplay change, because nothing else does.
-
-Air acceleration is proportional to the tick count -- SV_AirAccelerate gains at
-most `addspeed` per tick and that figure does not scale with frametime -- so
-moving this cvar moves how the game plays.  The report it produces is "running
-feels wrong", which points at nothing, and the value can arrive from a mod's
-cfg or a console line typed an hour ago.  One line in the console is the whole
-difference between that and a question with an answer.
-================
-*/
-void SV_PhysFPS_f (cvar_t *var)
-{
-	if (var->value == 72.0f)
-		return;
-	Con_SafePrintf ("Note: sv_physfps %s is not the stock tick; "
-			"movement and physics feel differs from 72\n", var->string);
 }
 
 /*
@@ -261,171 +164,24 @@ void Host_Error (const char *error, ...)
 
 //============================================================================
 
-int Host_DriveTicks (host_tick_plan_t plan, int split);
-
 COMPILE_TIME_ASSERT(title_names, sizeof(cl.levelname) == 40 && sizeof(cl.mapname) == 40);
 void Host_UpdateStats (const char *map, const char *level, int kills, int total, int *edicts);
-void Host_RunFrame (float time)
+void Host_ClientStats (void)
 {
-	static double		time1 = 0;
-	static double		time2 = 0;
-	static double		time3 = 0;
-	int			pass1, pass2, pass3;
-	static double		phys_accum = 0;
-	double			phys_interval;
-	double			fixangle_hold;
-	host_tick_plan_t	plan;
-
-	if (setjmp(host_abort))
-		return;			// something bad happened, or the server disconnected
-
-// keep the random time dependent
-	rand ();
-
-// decide the simulation time
-	if (!Host_FilterTime (&realtime, &oldrealtime, &host_frametime, time,
-			      host_framerate.value, host_timescale.value,
-			      host_maxfps.value, cls.timedemo, VID_MenuGetVSync ()))
-		return;			// don't run too fast, or packets will flood out
-
-// get new key events
-	Sys_SendKeyEvents ();
-
-// allow mice or other external controllers to add commands
-	IN_Commands ();
-
-// process console commands
-	Cbuf_Execute ();
-
-	NET_Poll();
-#ifndef __EMSCRIPTEN__
-	Host_DrainSaveError();
-#endif
-
-// check for commands typed to the host
-	Host_GetConsoleCommands ();
-
-// Fixed-timestep accumulator for the server/physics tick.
-//
-// This is deliberately NOT sys_ticrate.  sys_ticrate is the dedicated-server
-// frame interval -- sys_sdl.c only reads it under isDedicated -- and its 0.05
-// default meant the listen server thought at 20 Hz.  That is a third of the
-// rate the game was written for and it is visible in play: SV_RunThink runs at
-// most one think per server frame, so every chain scheduled shorter than the
-// interval (the common "nextthink = time" mod idiom, monster attack frames)
-// got capped at 20 Hz; and SV_AirAccelerate clamps wishspd to 30 and gains at
-// most addspeed per tick, a figure that does not scale with frametime, so
-// strafe-jump acceleration is directly proportional to the tick count.
-//
-// Upstream uHexen2 ran Host_ServerFrame once per render frame at the real
-// frametime, i.e. up to host_maxfps.  Raven's own FPS_20 arm above substeps
-// the world "while (temp_host_frametime > 1.0/72.0)".  72 Hz is the historical
-// rate; it also keeps SV_SendClientMessages at the vanilla packet rate, which
-// a faster tick would not.  uhexen2-skjv
-	phys_interval = Host_PhysInterval (sv_physfps.value);
-
-// Sample input every render frame for smooth view angles; movement deltas
-// accumulate into cl.pendingcmd and merge at the physics tick.
-//
-// A view the server is forcing with .fixangle has to survive that sampling.
-// svc_setangle only arrives when the server sends, and the QC that asks for
-// it thinks at its own cadence, so between two forces there are render frames
-// with no setangle to overwrite what the mouse just did -- and the camera a
-// mod meant to pin drifts instead.  Re-apply the latched angle rather than
-// suppressing the input, so pendingcmd still gets its movement deltas: it is
-// the view that is pinned, not the player.  uhexen2-g8lb
-// Cleared HERE rather than inside IN_Move, and the guard below is the reason.
-//
-// cl.analogmove holds the sticks' latest deflection and survives being consumed
-// by a tick, because a deflection is a level rather than a delta (client.h says
-// why).  But "survives a tick" must not become "survives not being sampled":
-// IN_Move only runs while key_dest is key_game, so clearing inside it would
-// cover exactly the frames that do not matter and miss the ones that do -- open
-// the menu with the stick held and the last sample would stand for as long as
-// the menu was up, walking the player around behind it.  Zeroing before the
-// guard makes "not sampling" mean "no analog contribution", which is what the
-// memset in CL_SendCmd used to give us for free.
-	cl.analogmove.forwardmove = cl.analogmove.sidemove = cl.analogmove.upmove = 0;
-
-	if (cls.signon == SIGNONS && Key_GetDest() == key_game)
-	{
-		CL_AdjustAngles ();
-		IN_Move (&cl.pendingcmd);
-
-		fixangle_hold = cl_fixangle_hold.value;
-		if (fixangle_hold > 0 && fixangle_hold < 2.0 * phys_interval)
-			fixangle_hold = 2.0 * phys_interval;	/* never shorter than the tick it spans */
-
-		if (CL_FixAngleHeld (fixangle_hold))
-			VectorCopy (cl.fixangle_angles, cl.viewangles);
-	}
-
-	plan = Host_PlanTicks (&phys_accum, host_frametime, phys_interval,
-			       host_framerate.value > 0, &host_tick_remainder);
-#ifdef FPS_20
-	Host_Propagate (Host_DriveTicks (plan, 1));
-#else
-	Host_Propagate (Host_DriveTicks (plan, 0));
-#endif
-
-// update particles at render rate for smooth animation
-	R_UpdateParticles ();
-
-// read from server and interpolate entities every render frame
-	if (cls.state == ca_connected
-#if defined(H2W_INTEGRATED)
-	    || HWCL_Active ()
-#endif
-	   )
-		CL_ReadFromServer ();
-
-// update video
-	if (host_speeds.integer)
-		time1 = Sys_DoubleTime ();
-
-	SCR_UpdateScreen ();
-
-	if (host_speeds.integer)
-		time2 = Sys_DoubleTime ();
-
-// update audio
-	BGM_Update();	// adds music raw samples and/or advances midi driver
-	if (cls.signon == SIGNONS)
-	{
-		S_Update (r_origin, vpn, vright, vup);
-		CL_DecayLights ();
-	}
-	else
-		S_Update (vec3_origin, vec3_origin, vec3_origin, vec3_origin);
-
-	CDAudio_Update();
-
-// Flush config.cfg while we are still running.  It used to be written only by
-// Host_Shutdown, the saveConfig command and a gamedir change, so an alt-F4 or
-// a crash threw away every setting touched that session -- which is how most
-// people leave a game.  Debounced rather than written on each change: dragging
-// a menu slider fires a set per frame, and this is a whole-file rewrite.
-// uhexen2-ghv0
-	if (Cvar_ConfigDirty () && realtime - config_flush_time >= CONFIG_FLUSH_DELAY)
-	{
-		Host_WriteConfiguration ("config.cfg");
-		config_flush_time = realtime;
-	}
-
 	Host_UpdateStats (cl.mapname, cl.levelname, cl.stats[STAT_MONSTERS],
 			  cl.stats[STAT_TOTALMONSTERS], &dev_stats.edicts);
+}
 
-	if (host_speeds.integer)
-	{
-		pass1 = (time1 - time3)*1000;
-		time3 = Sys_DoubleTime ();
-		pass2 = (time2 - time1)*1000;
-		pass3 = (time3 - time2)*1000;
-		Con_Printf ("%3i tot %3i server %3i gfx %3i snd\n",
-					pass1+pass2+pass3, pass1, pass2, pass3);
-	}
-
-	host_framecount++;
+int Host_TryRenderFrame (float time, int split);
+void Host_RunFrame (float time)
+{
+#ifdef FPS_20
+	const int split = 1;
+#else
+	const int split = 0;
+#endif
+	if (!setjmp(host_abort))
+		Host_Propagate (Host_TryRenderFrame (time, split));
 }
 
 //============================================================================

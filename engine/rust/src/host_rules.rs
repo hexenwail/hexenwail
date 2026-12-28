@@ -247,14 +247,10 @@ pub unsafe extern "C" fn Host_InitLocal() {
     use crate::cmd::Cmd_AddCommand;
     use crate::host_frame::{host_framerate, host_timescale, serverprofile};
     #[cfg(not(feature = "h2ded_target"))]
+    use crate::host_render::{cl_fixangle_hold, host_maxfps, host_speeds, map_checks_changed, startmap, sv_physfps, tick_changed};
+    #[cfg(not(feature = "h2ded_target"))]
     extern "C" {
-        fn Map_Checks_f(var: *mut CvarC);
-        fn SV_PhysFPS_f(var: *mut CvarC);
         static mut sys_throttle: CvarC;
-        static mut sv_physfps: CvarC;
-        static mut cl_fixangle_hold: CvarC;
-        static mut host_maxfps: CvarC;
-        static mut host_speeds: CvarC;
     }
     #[cfg(not(feature = "h2ded_target"))]
     Cmd_AddCommand(c"saveconfig".as_ptr(), Some(crate::host_config::save_config));
@@ -267,7 +263,7 @@ pub unsafe extern "C" fn Host_InitLocal() {
     Cvar_RegisterVariable(&raw mut map_checks);
     #[cfg(not(feature = "h2ded_target"))]
     {
-        Cvar_SetCallback(&raw mut map_checks, Some(Map_Checks_f));
+        Cvar_SetCallback(&raw mut map_checks, Some(map_checks_changed));
         Cvar_RegisterVariable(&raw mut sv_autosave);
         Cvar_RegisterVariable(&raw mut sv_autosave_interval);
         Cvar_RegisterVariable(&raw mut sv_autoload);
@@ -285,7 +281,7 @@ pub unsafe extern "C" fn Host_InitLocal() {
         static mut ADAPTIVE: CvarC = CvarC::new(c"sys_adaptive", c"1", crate::cvar::CVAR_ARCHIVE);
         Cvar_RegisterVariable(&raw mut ADAPTIVE);
         Cvar_RegisterVariable(&raw mut sv_physfps);
-        Cvar_SetCallback(&raw mut sv_physfps, Some(SV_PhysFPS_f));
+        Cvar_SetCallback(&raw mut sv_physfps, Some(tick_changed));
         Cvar_RegisterVariable(&raw mut cl_fixangle_hold);
     }
     Cvar_RegisterVariable(&raw mut host_framerate);
@@ -312,9 +308,6 @@ pub unsafe extern "C" fn Host_InitLocal() {
     Cvar_RegisterVariable(&raw mut skill);
     #[cfg(not(feature = "h2ded_target"))]
     {
-        extern "C" {
-            static mut startmap: CvarC;
-        }
         Cvar_RegisterVariable(&raw mut crate::host_stats::cl_titlestats);
         Cvar_RegisterVariable(&raw mut startmap);
     }
