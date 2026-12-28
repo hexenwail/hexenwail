@@ -124,13 +124,8 @@ runs:
       run: |
         set -euo pipefail
         em=upstream/emscripten
-        echo 'Installed bytes before trimming (not archive transfer size):'
-        du -b --max-depth=1 .
-        du -b --max-depth=1 "$em/cache"
         rm -rf downloads "$em/test" "$em/cache/build" "$em"/cache/ports/sdl3.*zip \
           "$em"/node_modules/google-closure-compiler* "$em/node_modules/.bin/google-closure-compiler"
-        echo 'Retained bytes:'
-        du -sb .
 
     - name: Build WebAssembly client (webgl2 renderer, shipping default)
       id: webgl2

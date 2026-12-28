@@ -762,19 +762,15 @@ jobs:
           layers=$(readlink -e result-layers)
           # The remaining smoke tests use these same store paths on this runner.
           printf 'engine=%s\nSYNTH_BASE=%s\nmesa=%s\n' "$engine" "$SYNTH_BASE" "$mesa" >> "$GITHUB_ENV"
-          for n in 1 2 4; do
-          time GPU_VALIDATION_JOBS=$n LP_NUM_THREADS=$((4/n)) \
           env -u LD_LIBRARY_PATH \
+            GPU_VALIDATION_JOBS=4 LP_NUM_THREADS=1 \
             SYNTH_BASEDIR="$SYNTH_BASE" \
             VK_ICD_FILENAMES="$mesa/share/vulkan/icd.d/lvp_icd.x86_64.json" \
             VK_LAYER_PATH="$layers/share/vulkan/explicit_layer.d" \
             GPU_VALIDATION_SWAPCHAIN=1 \
             GPU_VALIDATION_WARN_ALLOW='WARNING-VkImageSubresourceRange-layerCount-compatibility' \
-            OUT="$RUNNER_TEMP/gpu-validation-$n" \
+            OUT="$RUNNER_TEMP/gpu-validation" \
             ./tools/gpu-validation-check.sh "$engine/bin/hexenwail" --synth
-          sort "$RUNNER_TEMP/gpu-validation-$n/summary.txt" > "$RUNNER_TEMP/$n.rows"
-          diff "$RUNNER_TEMP/1.rows" "$RUNNER_TEMP/$n.rows"
-          done
 
       # The default GL renderer on the same synthetic install, through Mesa's
       # llvmpipe offscreen: two map loads, every shader program linked, a
@@ -915,28 +911,3 @@ jobs:
           bundle: hexenwail.flatpak
           manifest-path: flatpak/ci.json
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
-
-  runtime-probe:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: ./.github/actions/setup-flatpak
-      - name: Compare repo-only and fresh deployments on disposable runner
-        run: |
-          set -euo pipefail
-          refs=(org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.rust-stable//25.08)
-          commits() { for ref in "${refs[@]}"; do flatpak --system info --show-commit "$ref"; done; }
-          commits > "$RUNNER_TEMP/full"
-          cd /var/lib
-          time sudo tar -I 'zstd -1 -T0' -cf "$RUNNER_TEMP/repo.tar.zst" flatpak/repo
-          stat -c %s "$RUNNER_TEMP/repo.tar.zst"
-          for variant in repo fresh; do
-            sudo mv flatpak "previous-$variant"
-            if [[ $variant == repo ]]; then
-              time sudo tar --zstd -xf "$RUNNER_TEMP/repo.tar.zst"
-            fi
-            time "$GITHUB_WORKSPACE/scripts/flathub-remote-add.sh" sudo flatpak --system
-            time sudo flatpak install -y --noninteractive --or-update --no-related flathub "${refs[@]}"
-            commits > "$RUNNER_TEMP/$variant"
-            diff "$RUNNER_TEMP/full" "$RUNNER_TEMP/$variant"
-          done

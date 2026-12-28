@@ -306,8 +306,8 @@ finish_config() {
   [ "$result" = ok ] || grep -m1 -A2 -E "Validation (Error|Warning)" "$OUT/$c.log" | cut -c1-400 >&2
 }
 
-declare -A running=()
 if [ "$JOBS" -gt 1 ]; then
+  declare -A running=()
   # Forward cancellation to the outstanding timeout processes.
   trap 'if ((${#running[@]})); then kill "${!running[@]}" 2>/dev/null; wait; fi' EXIT
 fi
@@ -362,7 +362,9 @@ for c in "${CONFIGS[@]}"; do
     if [ "${#running[@]}" -eq "$JOBS" ]; then reap; fi
   fi
 done
-while [ "${#running[@]}" -gt 0 ]; do reap; done
+if [ "$JOBS" -gt 1 ]; then
+  while [ "${#running[@]}" -gt 0 ]; do reap; done
+fi
 [ $ran -gt 0 ] || { echo "gpu-validation-check: no config had its data under $BASEDIR" >&2; fail=1; }
 W="$totw counted warnings, max $MAXW a config"
 if [ "${KEEP:-0}" = 1 ] || [ $fail = 1 ]; then echo "gpu-validation-check: $ran ran, $W, logs in $OUT"
