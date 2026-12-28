@@ -114,7 +114,7 @@ typedef enum {
 	HP_Scores, HP_Title, HP_TouchModel, HP_WorldName, HP_TouchSound,
 	HP_TooMany, HP_Report, HP_FileBase, HP_NoWorld, HP_SkipDemo,
 	HP_LoadWorld, HP_ModelStatus, HP_LoadModel, HP_FindModel, HP_MissingModel,
-	HP_PlayerModels, HP_AllocateItems, HP_ItemIcons, HP_BeginSounds, HP_LoadSound,
+	HP_PlayerModels, HP_AllocateItems, HP_BeginSounds, HP_LoadSound,
 	HP_Progress, HP_EndSounds, HP_BuildWorld, HP_FinishInfo, HP_SaveMessage,
 	HP_PollMessage, HP_InvalidMessage, HP_ReliableMessage, HP_NotNop, HP_RestoreMessage,
 	HP_SendNop,
@@ -170,7 +170,6 @@ void CL_ParseAction (void *opaque)
 		if (!sv.active) Con_ResetReport (CON_REPORT_MAP);
 		Con_Tracef ("Server info: %d bytes, offset %d\n", net_message.cursize, msg_readcount);
 		break;
-	case HP_Scores: cl.scores = Hunk_AllocName (cl.maxclients*sizeof(*cl.scores), "scores"); break;
 	case HP_WorldName:
 		Con_Diagf (MAP, "World model: %s\n", p->s);
 		break;
@@ -178,38 +177,9 @@ void CL_ParseAction (void *opaque)
 		Con_Diagf (MAP, "Precache: %d/%d models, %d/%d sounds\n",
 			p->models - 1, MAX_MODELS - 1, p->sounds - 1, p->x - 1);
 		break;
-	case HP_FileBase: COM_FileBase (p->s, cl.mapname, sizeof(cl.mapname)); break;
-	case HP_LoadWorld:
-		SCR_SetLoadingStatus ("Loading map %s", cl.mapname);
-		SCR_LoadingTick ();
-		break;
-	case HP_ModelStatus:
-		SCR_SetLoadingStatus ("Precaching models %d/%d", p->index, p->models - 1);
-		SCR_LoadingTick ();
-		break;
 	case HP_PlayerModels:
 		for (i = 0; i < MAX_PLAYER_CLASS; i++)
 			player_models[i] = Game_ClassAvailable (i + 1) ? Mod_FindName (game_classes[i].model) : NULL;
-		break;
-	case HP_AllocateItems: cl.ex_items = Hunk_AllocName (MAX_ITEMS_EX * sizeof(ex_item_t), "ex_items_cl"); break;
-	case HP_ItemIcons:
-		for (i = 0; i < cl.num_ex_items; i++)
-			q_strlcpy (cl.ex_items[i].icon, va("gfx/arti%02d.lmp", i), MAX_QPATH);
-		break;
-	case HP_LoadSound:
-		SCR_SetLoadingStatus ("Precaching sounds %d/%d", p->index, p->sounds - 1);
-		SCR_LoadingTick ();
-		break;
-	case HP_BuildWorld:
-		SCR_SetLoadingStatus ("Building world");
-		SCR_LoadingTick ();
-		R_NewMap ();
-		if (!sv.active) Host_LoadStrings ();
-		CL_LoadPuzzleStrings ();
-		if (Game_HasPortals ()) CL_LoadInfoStrings ();
-		Hunk_Check ();
-		menu_disabled_mouse = false;
-		IN_ActivateMouse ();
 		break;
 	case HP_FinishInfo:
 		vid.recalc_refdef = true;

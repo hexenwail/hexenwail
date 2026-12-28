@@ -70,7 +70,7 @@ pub enum Action {
     InventoryChanged, BeginInfo, WrongProtocol, BadClients, Scores, Title,
     TouchModel, WorldName, TouchSound, TooMany, Report, FileBase,
     NoWorld, SkipDemo, LoadWorld, ModelStatus, LoadModel, FindModel,
-    MissingModel, PlayerModels, AllocateItems, ItemIcons, BeginSounds, LoadSound,
+    MissingModel, PlayerModels, AllocateItems, BeginSounds, LoadSound,
     Progress, EndSounds, BuildWorld, FinishInfo, SaveMessage, PollMessage,
     InvalidMessage, ReliableMessage, NotNop, RestoreMessage, SendNop,
 }
@@ -164,9 +164,9 @@ struct Fields {
     viewheight: *mut f32, crouch: *mut f32, pitch: *mut f32, roll: *mut f32,
     ground: *mut i32, water: *mut i32, paused: *mut i32, viewentity: *mut i32,
     view_flags: *mut i32, tint: *mut u8, track: *mut i32, looptrack: *mut i32,
-    midi: *mut c_char, mod_name: *mut c_char, level: *mut c_char,
+    midi: *mut c_char, mod_name: *mut c_char, level: *mut c_char, map_name: *mut c_char,
     maxclients: *mut i32, gametype: *mut i32, num_entities: *mut i32, num_statics: *mut i32,
-    models: *mut Model, world: *mut Model, samples: *mut *mut u8, scores: *const *mut Score,
+    models: *mut Model, world: *mut Model, samples: *mut *mut u8, scores: *mut *mut Score,
     items: *mut *mut Item, num_items: *mut i32,
     pages: *mut Page, next_page: *mut i32, puzzles: *mut [c_char; 10],
     objectives: *mut u32, objectives2: *mut u32, camera: *mut i32,
@@ -267,6 +267,7 @@ static F: Fields = unsafe {
         midi: (&raw mut cl.midi).cast(),
         mod_name: (&raw mut cl.mod_name).cast(),
         level: (&raw mut cl.level_name).cast(),
+        map_name: (&raw mut cl.map_name).cast(),
         maxclients: &raw mut cl.max_clients,
         gametype: &raw mut cl.game_type,
         num_entities: &raw mut cl.num_entities,
@@ -274,7 +275,7 @@ static F: Fields = unsafe {
         models: (&raw mut cl.models).cast(),
         world: &raw mut cl.world,
         samples: (&raw mut cl.sounds).cast(),
-        scores: &raw const cl.scores,
+        scores: &raw mut cl.scores,
         items: (&raw mut cl.extra_items).cast(),
         num_items: &raw mut cl.extra_count,
         pages: (&raw mut cl.inventory).cast(),
@@ -1229,10 +1230,14 @@ impl Packet {
             PlayerModels if (*F.items).is_null() => AllocateItems,
             AllocateItems => {
                 *F.num_items = 15;
-                for i in 0..15 { (*(*F.items).add(i)).id = i as i32 + 1; }
-                ItemIcons
+                for i in 0..15 {
+                    let item = &mut *(*F.items).add(i);
+                    item.id = i as i32 + 1;
+                    q_snprintf(item.icon.as_mut_ptr(), item.icon.len(), c"gfx/arti%02d.lmp".as_ptr(), i as i32);
+                }
+                self.extensions()
             }
-            ItemIcons | PlayerModels => self.extensions(),
+            PlayerModels => self.extensions(),
             EndSounds => {
                 total_loading_size = 0;
                 loading_stage = 0;
@@ -1520,6 +1525,19 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn CL_NewTranslation(index: i32);
         fn CL_Muzzle_NewEntity(index: i32);
         fn CL_Muzzle_Removed(index: i32);
+        fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
+        fn Host_TryLoadingStatus(text: *const c_char) -> i32;
+        fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
+        fn SCR_LoadingTick();
+        fn R_NewMap();
+        fn Host_LoadStrings();
+        fn CL_LoadPuzzleStrings();
+        fn CL_LoadInfoStrings();
+        fn Game_HasPortals() -> i32;
+        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_HunkCheck")]
+        fn Hunk_Check();
+        static mut menu_disabled_mouse: i32;
+        fn IN_ActivateMouse();
         fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
         fn CL_SignonReply();
         fn CL_LatchFixAngle();
@@ -1555,6 +1573,15 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
     }
     macro_rules! invoke {
         ($callback:ident) => { checked!(Cmd_TryInvoke($callback)) };
+    }
+    macro_rules! loading {
+        ($format:expr, $($arg:expr),+) => {{
+            let mut text = core::mem::MaybeUninit::<[c_char; 64]>::uninit();
+            let out = text.as_mut_ptr().cast();
+            q_snprintf(out, 64, $format.as_ptr(), $($arg),+);
+            checked!(Host_TryLoadingStatus(out));
+            invoke!(SCR_LoadingTick);
+        }};
     }
     static mut SAVED_DATA: [u8; 32768] = [0; 32768];
     let mut saved = core::mem::MaybeUninit::<SizeBufC>::uninit();
@@ -1596,8 +1623,32 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 packet.x, packet.y)),
             UpdateSound => checked!(Host_TryUpdateSound(
                 packet.x, packet.y, packet.origin.as_mut_ptr())),
+            Scores | AllocateItems => {
+                let (bytes, name) = if action == Scores {
+                    (*F.maxclients as usize * core::mem::size_of::<Score>(), c"scores")
+                } else {
+                    (core::mem::size_of::<[Item; 256]>(), c"ex_items_cl")
+                };
+                let mut allocation = ptr::null_mut();
+                checked!(Host_TryPacketAlloc(bytes as i32, name.as_ptr(), &mut allocation));
+                if action == Scores { *F.scores = allocation.cast(); }
+                else { *F.items = allocation.cast(); }
+            }
+            FileBase => COM_FileBase(packet.s, F.map_name, 40),
+            ModelStatus => loading!(c"Precaching models %d/%d", packet.index, packet.models - 1),
+            BuildWorld => {
+                checked!(Host_TryLoadingStatus(c"Building world".as_ptr()));
+                invoke!(SCR_LoadingTick);
+                invoke!(R_NewMap);
+                if *F.active == 0 { invoke!(Host_LoadStrings); }
+                invoke!(CL_LoadPuzzleStrings);
+                if Game_HasPortals() != 0 { invoke!(CL_LoadInfoStrings); }
+                invoke!(Hunk_Check);
+                menu_disabled_mouse = 0;
+                invoke!(IN_ActivateMouse);
+            }
             LoadSound => {
-                checked!(Host_TryParseAction(&mut packet));
+                loading!(c"Precaching sounds %d/%d", packet.index, packet.sounds - 1);
                 checked!(Host_TryPrecacheSound(packet.s, F.samples.add(packet.index as usize)));
             }
             Center => checked!(Host_TryText(SCR_CenterPrint, packet.s)),
@@ -1612,7 +1663,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             Removed => checked!(Host_TryIndex(CL_Muzzle_Removed, packet.num)),
             Static => checked!(Host_TryAddEfrags(F.statics.add(packet.x as usize * F.stride))),
             LoadWorld => {
-                checked!(Host_TryParseAction(&mut packet));
+                loading!(c"Loading map %s", F.map_name);
                 checked!(Host_TryLoadModel(packet.s, F.models.add(1)));
             }
             LoadModel => checked!(Host_TryLoadModel(packet.s, F.models.add(packet.index as usize))),
