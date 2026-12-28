@@ -74,6 +74,46 @@ fn replay(mode: i32) {
 }
 
 #[test]
+fn step_interval() {
+    const TICK: f64 = 1.0 / 72.0;
+    let mut last = 0.0;
+    assert_eq!(think_interval(&mut last, 0.0, 5.0), 0.1);
+    assert_eq!(last, 5.0);
+    // Army walk includes a stationary animation frame. The next move must
+    // blend over one think, not the time since the last position change.
+    let walk = [1, 1, 1, 1, 2, 3, 4, 4, 2, 2, 2, 1, 0, 1, 1, 1, 3, 3, 3, 3, 2, 1, 1, 1];
+    for ticks in [8, 4] {
+        let interval = ticks as f64 * TICK;
+        let mut window = 0.1;
+        last = 0.0;
+        let mut last_move = 0.0;
+        let mut widened = false;
+        for (i, &distance) in walk.iter().cycle().take(3 * walk.len()).enumerate() {
+            let time = 10.0 + i as f64 * interval;
+            window = think_interval(&mut last, window, time);
+            if distance == 0 { continue; }
+            if i != 0 {
+                assert_eq!(window, interval as f32);
+                widened |= time - last_move > 1.5 * interval;
+            }
+            last_move = time;
+        }
+        assert!(widened);
+    }
+    last = 1.0;
+    assert_eq!(think_interval(&mut last, 0.1111, 3.0), 0.1111);
+    assert_eq!(last, 3.0);
+    assert_eq!(think_interval(&mut last, 0.1111, 3.0), 0.1111);
+    assert_eq!(think_interval(&mut last, 0.1111, 3.0 + TICK), TICK as f32);
+    last = 4.0;
+    let pain = think_interval(&mut last, 0.1, 4.0 + 3.0 * TICK);
+    assert_eq!(think_interval(&mut last, pain, 4.0 + 11.0 * TICK), (8.0 * TICK) as f32);
+    last = 6.0;
+    assert_eq!(think_interval(&mut last, 0.1, 6.5), 0.5);
+    assert_eq!(think_interval(&mut last, 0.1, 7.01), 0.1);
+}
+
+#[test]
 fn packets() { isolated("packets", || replay(0)); }
 #[test]
 fn inventory() { isolated("inventory", || replay(1)); }

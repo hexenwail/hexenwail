@@ -25,7 +25,6 @@
 #include "bgmusic.h"
 #include "cdaudio.h"
 #include "cl_muzzle.h"
-#include "cl_steplerp.h"
 #include "quake_stats.h"
 #if defined(GLQUAKE)
 #include "gl_postprocess.h"
@@ -177,18 +176,6 @@ void CL_SetLightstyleLevels (lightstyle_t *ls)
 	ls->peak = peak;
 }
 
-static qboolean CL_ForcedMusicTrack (void)
-{
-	return (cls.demoplayback || cls.demorecording) && cls.forcetrack != -1;
-}
-
-/* Use the same demo override on signon and after a Music Type change. */
-void CL_PlayMapMusic (void)
-{
-	int track = CL_ForcedMusicTrack () ? cls.forcetrack : cl.cdtrack;
-	BGM_PlayMapMusic (cl.midi_name, (byte)track, true);
-}
-
 /*
 =====================
 CL_NewTranslation
@@ -336,15 +323,6 @@ const struct {
 	offsetof(qmodel_t, synctype), offsetof(qmodel_t, ex_flags), offsetof(qmodel_t, glow_settings), RAND_MAX
 };
 
-float H2_ParseInterval (double *last, float window, double time)
-{
-	return CL_StepThinkInterval (last, window, time);
-}
-int H2_ParseNumberedMusic (void)
-{
-	return !CL_ForcedMusicTrack () && (!q_strcasecmp (bgmtype.string, "cd") ||
-					 !q_strcasecmp (bgmtype.string, "mp3"));
-}
 
 /* Match Action and Packet in cl_parse_h2.rs. The arrays for precache names
  * and the map/demo flags live in Rust and outlast a single invocation. */

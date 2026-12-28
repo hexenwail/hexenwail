@@ -284,14 +284,6 @@ jobs:
       - name: Unit test host tick planning and H2 server frames
         run: nix develop .#rust-harness --command bash scripts/check-rust-host-tick.sh
 
-      - name: Unit test the step-monster move lerp window (#1196)
-        run: |
-          set -euo pipefail
-          nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/hexen2 -o step_lerp_test \
-            engine/tests/step_lerp_test.c -lm
-          ./step_lerp_test
-
       # Sprite groups and software grouped poses/skins share one selector
       # that wraps in double; the legacy float/int selector must still fail.
       - name: Unit test group animation cycling
