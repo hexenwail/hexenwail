@@ -468,6 +468,8 @@ mod host_tick;
 mod tick_trace;
 #[cfg(all(feature = "engine_storage", feature = "host_tick", not(feature = "h2ded_target")))]
 mod host_render;
+#[cfg(all(feature = "engine_storage", feature = "host_tick", not(feature = "h2ded_target")))]
+mod host_recovery;
 #[cfg(all(feature = "engine_storage", feature = "host_tick"))]
 mod host_frame;
 #[cfg(all(feature = "engine_storage", feature = "host_tick"))]

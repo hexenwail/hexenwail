@@ -11,7 +11,10 @@ if [[ $2 == both ]]; then targets=(listen h2ded); fi
 for target in "${targets[@]}"; do
     objects=()
     case $target in
-        listen|client) host=engine/hexen2/host.c; flags=(-Iengine/hexen2) ;;
+        listen|client) host=engine/hexen2/host.c; flags=(-Iengine/hexen2)
+            objects+=("$out/recovery.o")
+            rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -C relocation-model=pic \
+                -O engine/rust/src/host_recovery.rs -o "$out/recovery.o" ;;
         h2ded) host=engine/hexen2/host_lifecycle.inc; flags=(-DSERVERONLY -Iengine/hexen2/server -Iengine/hexen2)
             objects+=("$out/fatal.o")
             rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -C relocation-model=pic \
