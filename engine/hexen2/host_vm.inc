@@ -137,17 +137,8 @@ int Host_TryInput (double hold)
 		       IN_Move (&cl.pendingcmd);
 		       CL_RestoreFixAngle (hold));
 }
-static void Host_Receive (void)
-{
-	R_UpdateParticles ();
-	if (cls.state == ca_connected
-#ifdef H2W_INTEGRATED
-	    || HWCL_Active ()
-#endif
-	   )
-		CL_ReadFromServer ();
-}
-int Host_TryReceive (void) { HOST_CALLBACK (Host_Receive ()); }
+/* DemoRun may propagate a parser cancellation after the Rust drain returns. */
+int Host_TryDrain (int *result) { HOST_CALLBACK (*result = CL_DrainMessages ()); }
 int Host_TryScreen (void) { HOST_CALLBACK (SCR_UpdateScreen ()); }
 int Host_TryAudio (void)
 {

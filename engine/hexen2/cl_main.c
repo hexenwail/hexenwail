@@ -29,17 +29,6 @@
 #include "texteff.h"	/* TextEff_BloodReset (#808) */
 #include "quake_effects.h"
 
-#if defined(H2W_INTEGRATED)
-extern int CL_TryFallback (int force);
-static qboolean CL_AutoProtocolFallback (qboolean force)
-{
-	int result = CL_TryFallback (force);
-	if (result < 0)
-		Host_Propagate (1);
-	return result > 0;
-}
-#endif
-
 extern cvar_t r_dlight_profiles;
 
 client_state_t	cl;
@@ -128,72 +117,6 @@ const struct {
 	&cl.viewangles, &r_refdef.vieworg, &cl.time, &cl.worldmodel,
 	offsetof(entity_t, frame), offsetof(qmodel_t, name), offsetof(qmodel_t, hulls)
 };
-
-extern void CL_UpdateDevStats (void);
-
-/*
-===============
-CL_ReadFromServer
-
-Read all incoming data from the server
-===============
-*/
-int CL_ReadFromServer (void)
-{
-#if defined(H2W_INTEGRATED)
-	HWCL_Frame ();
-	if (HWCL_Active ())
-	{
-		CL_Muzzle_HWAck (HWCL_IncomingAcknowledged ());
-		/* HexenWorld owns its socket and netchan; do not ask the Hexen II
-		 * qsocket layer to read a null cls.netcon.  Its retained snapshots
-		 * feed the maintained renderer through the same relink path as H2. */
-		CL_AdvanceTime ();
-		HWCL_ApplyState ();
-		CL_RelinkEntities ();
-		HWCL_LinkPackedProjectiles ();
-		CL_UpdateEffects ();
-		CL_Muzzle_ApplyEffects ();	/* idle unless cl_muzzle_hw slid one */
-		CL_UpdateTEnts ();
-		HWCL_UpdateTempEntities ();
-		CL_UpdateDevStats ();
-		return 0;
-	}
-	/* Only a live network game needs a qsocket.  Demo playback has none --
-	 * CL_GetMessage reads cls.demofh -- so gating on cls.netcon alone froze
-	 * every demo at the loading plaque until "load timeout".  That is the
-	 * whole menu for mods that drive their front end from startdemos (Storm
-	 * of the Thyrion, Shadows of Chaos), so it read as "mod loading broken".
-	 * GitHub #209. */
-	if (!cls.netcon && !cls.demoplayback)
-		return 0;
-#endif
-
-	if (CL_DrainMessages () == -1)
-	{
-#if defined(H2W_INTEGRATED)
-		if (CL_AutoProtocolFallback (true))
-			return 0;
-#endif
-		Host_Error ("%s: lost server connection", __thisfunc__);
-	}
-#if defined(H2W_INTEGRATED)
-	if (CL_AutoProtocolFallback (false))
-		return 0;
-#endif
-	if (cl_shownet.integer)
-		Con_Printf ("\n");
-
-	CL_RelinkEntities ();
-	CL_UpdateEffects ();
-	CL_Muzzle_ApplyEffects ();
-	CL_UpdateTEnts ();
-
-	CL_UpdateDevStats ();
-
-// bring the links up to date
-	return 0;
-}
 
 /*
 =================

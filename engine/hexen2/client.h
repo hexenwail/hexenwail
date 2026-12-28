@@ -534,8 +534,6 @@ void CL_SetLightstyleLevels (lightstyle_t *ls);	/* r_flatlightstyles, uhexen2-a5
 
 void CL_SignonReply (void);
 
-int  CL_ReadFromServer (void);
-
 void CL_Disconnect (void);
 void CL_NextDemo (void);
 

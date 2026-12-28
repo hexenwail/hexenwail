@@ -34,7 +34,6 @@ extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Host_TryEvents() -> i32;
     fn Host_TryInput(hold: f64) -> i32;
-    fn Host_TryReceive() -> i32;
     fn Host_TryScreen() -> i32;
     fn Host_TryAudio() -> i32;
 }
@@ -108,7 +107,7 @@ unsafe fn render(delta: f32, split: i32) -> VmResult<()> {
         &raw mut host_tick_remainder,
     );
     status(drive(Schedule::listen(plan, host_frametime, split)))?;
-    status(Host_TryReceive())?;
+    crate::host_client_commands::receive::frame()?;
     if host_speeds.integer != 0 {
         SERVER = Sys_DoubleTime();
     }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Data-free regression tests for the production join and HW search-path code.
 
-Link the production Rust drain loop and C join functions against a scripted
+Link the production Rust frame, drain and join code against a scripted
 transport. No renderer, proprietary paks, or running server needed.
 Runtime gameplay coverage remains in the multiplayer smoke tests.
 """
@@ -125,7 +125,22 @@ unsafe fn receive(force: bool) -> DemoResult<i32> {
 }
 unsafe fn invoke(parse: unsafe extern "C" fn()) -> DemoResult<()> { parse(); Ok(()) }
 #[no_mangle]
-unsafe extern "C" fn CL_DrainMessages() -> i32 { drain().unwrap_or(-2) }
+unsafe extern "C" fn Host_TryDrain(result: *mut i32) -> i32 {
+    match drain() { Ok(n) => { *result = n; 0 }, Err(()) => 1 }
+}
+mod cl_init {
+    #[repr(C)] pub struct Cvar { pub integer: i32 }
+    extern "C" { pub static cl_shownet: Cvar; }
+}
+mod host_stats { extern "C" { pub fn CL_UpdateDevStats(); } }
+extern "C" { fn HWCL_Active() -> i32; }
+#[path = "@FRAME@"] mod client_frame;
+#[no_mangle]
+unsafe extern "C" fn frame() -> i32 { client_frame::frame().is_err() as i32 }
+#[no_mangle]
+unsafe extern "C" fn CL_AutoProtocolFallback(force: i32) -> i32 {
+    connection::fallback(force != 0).map(i32::from).unwrap_or(-1)
+}
 use core::ffi::c_char;
 const MAX_QPATH: usize = 64;
 const PRINT_NORMAL: u32 = 0;
@@ -162,15 +177,15 @@ enum { ca_dedicated, ca_disconnected, ca_connected };
 struct { int state,demoplayback,demonum,signon,message; void *netcon; } cls;
 static struct { float last_received_message; } cl;
 const struct { float *last_received; } Demo_Fields = { &cl.last_received_message };
-extern int CL_DrainMessages(void);
-static struct { int integer; } cl_shownet;
+extern int frame(void);
+struct { int integer; } cl_shownet;
 qboolean net_connect_no_response, m_return_onerror;
 static int net_calls, hw_calls, net_result, hw_result=1, disconnects;
 static char last_net[128], last_hw[128];
 double realtime;
 static int reads[4], readpos, parse_signon;
 extern qboolean cl_auto_h2_pending;
-extern int CL_TryFallback(int force), join(const char *name);
+extern int CL_AutoProtocolFallback(int force), join(const char *name);
 void copy_name(char *d, const char *s, size_t n) { q_strlcpy(d,s,n); }
 static jmp_buf abort_join;
 void CL_Disconnect(void) { disconnects++; cl_auto_h2_pending=false; }
@@ -182,13 +197,15 @@ int Host_TryNetConnect(const char *h, void **socket) {
 int Host_TryHWConnect(const char *h, int *connected) {
     hw_calls++; q_strlcpy(last_hw,h,sizeof(last_hw)); *connected=hw_result; return 0;
 }
-static void HWCL_Frame(void) {}
-static qboolean HWCL_Active(void) { return false; }
-static void HWCL_ApplyState(void) {}
-static void HWCL_LinkPackedProjectiles(void) {}
-static int HWCL_IncomingAcknowledged(void) { return 0; }
-static void CL_Muzzle_HWAck(int ack) { (void)ack; }	/* cl_muzzle_hw, #574 */
-static void HWCL_UpdateTempEntities(void) {}
+static int world, stage;
+void R_UpdateParticles(void) { stage = 0; }
+void HWCL_Frame(void) { stage = 1; }
+qboolean HWCL_Active(void) { return world; }
+void HWCL_ApplyState(void) { assert(stage==2); stage=3; }
+void HWCL_LinkPackedProjectiles(void) { assert(stage==4); stage=5; }
+int HWCL_IncomingAcknowledged(void) { return 76; }
+void CL_Muzzle_HWAck(int ack) { assert(ack==76 && stage==1); stage=2; }
+void HWCL_UpdateTempEntities(void) { assert(stage==8); stage=9; }
 void CL_AdvanceTime(void) {}
 int CL_GetMessage(void) { assert(readpos < 4); return reads[readpos++]; }
 void CL_ParseServerMessage(void)
@@ -199,18 +216,16 @@ void CL_ParseServerMessage(void)
         cls.signon=1;
     }
 }
-static void CL_RelinkEntities(void) {}
-static void CL_UpdateEffects(void) {}
-static void CL_Muzzle_ApplyEffects(void) {}
-static void CL_UpdateTEnts(void) {}
-static void CL_UpdateDevStats(void) {}
+void CL_RelinkEntities(void) { if (world) assert(stage==3); stage=4; }
+void CL_UpdateEffects(void) { assert(stage==(world ? 5 : 4)); stage=6; }
+void CL_Muzzle_ApplyEffects(void) { assert(stage==6); stage=7; }
+void CL_UpdateTEnts(void) { assert(stage==7); stage=8; }
+void CL_UpdateDevStats(void) { assert(stage==(world ? 9 : 8)); stage=10; }
 void CL_DemoKeyframe(void) {}	/* demo rewind keyframes, #76 */
-static void Host_Error(const char *fmt,...) { (void)fmt; longjmp(abort_join,1); }
 static void Host_Propagate(int failed) { if (failed) longjmp(abort_join,1); }
+static void CL_ReadFromServer(void) { Host_Propagate(frame()); }
 static void CL_EstablishConnection(const char *host) { Host_Propagate(join(host)); }
 void CON_Printf(unsigned flags, const char *fmt,...) { (void)flags; (void)fmt; }
-static void Con_Printf(const char *fmt,...) { (void)fmt; }
-#define Con_DPrintf Con_Printf
 void SCR_SetLoadingStatus(const char *fmt,...) { (void)fmt; }	/* #571 */
 qboolean NET_IsLocalConnection(void *s) { (void)s; return false; }
 void MSG_WriteByte(int *m,int b) { *m=b; }
@@ -272,6 +287,10 @@ int main(void) {
     reads[0]=1; reads[1]=-1; parse_signon=1; cl_auto_h2_pending=true;
     if (!setjmp(abort_join)) { CL_ReadFromServer(); assert(0); }
     assert(!hw_calls && !cl_auto_h2_pending);
+    reset(); world=1; CL_ReadFromServer();
+    assert(!readpos && stage==10); world=0;
+    reset(); cls.state=ca_connected; CL_ReadFromServer();
+    assert(!readpos && stage==1);
     puts("PASS: automatic selection, overrides, rejection handling, and provisional H2 lifecycle");
 }
 '''
@@ -283,15 +302,12 @@ def main():
     end = fs.index("\n#endif", start)
     cases = {
         "paths": PRELUDE + FS_STUBS + fs[start:end] + FS_TESTS,
-        "join": PRELUDE + JOIN_STUBS + function(
-            "engine/hexen2/cl_main.c", "static qboolean CL_AutoProtocolFallback (qboolean force)"
-        ) + function(
-            "engine/hexen2/cl_main.c", "int CL_ReadFromServer (void)"
-        ) + JOIN_TESTS,
+        "join": PRELUDE + JOIN_STUBS + JOIN_TESTS,
     }
     with tempfile.TemporaryDirectory(prefix="multiplayer-join-") as tmp:
         obj = Path(tmp) / "drain.o"
         source = DRAIN.replace("@CONNECT@", str(ROOT / "engine/rust/src/cl_connect.rs"))
+        source = source.replace("@FRAME@", str(ROOT / "engine/rust/src/cl_receive.rs"))
         source += function("engine/rust/src/cl_demo.rs", "unsafe fn drain()")
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", "-O",
                         "--cfg", 'feature="cl_entities_hw"', "--cfg", 'feature="cl_hw_serverdata"', "-Cpanic=abort", "-o", obj, "-"],
