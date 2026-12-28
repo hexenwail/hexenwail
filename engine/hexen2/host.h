@@ -80,9 +80,9 @@ extern	double		realtime;		// not bounded in any way, changed at
 void Host_Init (void);
 void Host_InitCommands (void);
 void Host_Map_f (void);
-#ifndef SERVERONLY
-qboolean Host_AutoLoad (void);
-#endif
+void Host_Restart_f (void);
+void Host_Changelevel_f (void);
+void Host_Changelevel2_f (void);
 void Host_Status_f (void);
 void Host_Ping_f (void);
 void Host_God_f (void);

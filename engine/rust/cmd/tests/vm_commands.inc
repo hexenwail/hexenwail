@@ -58,7 +58,6 @@ static float globals[64];
 static int self_id;
 static func_t connect_fn = 1, put_fn = 2, reenter_fn = 3, kill_fn = 4;
 static dprograms_t program;
-static double old_svtime;
 server_static_t svs;
 server_t sv;
 client_t *host_client;
@@ -104,7 +103,7 @@ void Host_Kill_f(void)
 	Host_ClientKill(sv_player->v.health, sv_player->v.deadflag, sv.time,
 	                EDICT_TO_PROG(sv_player), sv_globals.time, sv_globals.self, *sv_globals.ClientKill);
 }
-static int LoadGamestate(const char *level, const char *spot, int mode)
+int LoadGamestate(const char *level, const char *spot, int mode)
 {
 	/* No saved level: Host_Restart respawns, then restores both clients. */
 	if (mode == 3) {
@@ -116,7 +115,7 @@ static int LoadGamestate(const char *level, const char *spot, int mode)
 	return 0;
 }
 void SV_SpawnServer(const char *name, const char *spot) { event('M'); }
-static int SV_TrySpawnServer(const char *name, const char *spot)
+int SV_TrySpawnServer(const char *name, const char *spot)
 {
 	SV_SpawnServer(name, spot);
 	if (inject && !strcmp(inject, "worldspawn")) {
@@ -126,12 +125,11 @@ static int SV_TrySpawnServer(const char *name, const char *spot)
 	return 0;
 }
 #ifdef SERVERONLY
-static qboolean Host_CanChangelevel(void) { return sv.active; }
+const int host_listen = 0;
 #else
-client_static_t cls;
-qboolean Host_AutoLoad(void) { return false; }
+const int host_listen = 1;
 #endif
-#define Host_Error(...) abort()
+void Host_RecordError(const char *message) { diagnostic = message; }
 int SaveGamestate(qboolean clients_only)
 {
 	check(clients_only, "expected clients-only save");
@@ -159,7 +157,6 @@ int key_linepos, edit_line;
 edict_t *ED_Alloc(void) { event('A'); return entities + 3; }
 dfunction_t *ED_FindFunctioni(const char *s) { return !strcmp(s, "monster") ? functions + 5 : NULL; }
 const char *PR_GetString(int n) { return "monster"; }
-#define q_snprintf snprintf
 #endif
 
 #define PR_ExecuteProgram(func, name) do { \
@@ -170,9 +167,7 @@ const char *PR_GetString(int n) { return "monster"; }
 } while (0)
 #include "vm_host_commands.inc"
 #undef PR_ExecuteProgram
-#undef q_snprintf
 
-#undef Host_Error
 #endif
 
 static void vm_setup(void)

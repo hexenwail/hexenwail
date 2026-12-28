@@ -213,8 +213,6 @@ extern "C" {
     static mut randomclass: CvarC;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
-    fn Host_TrySaveClients() -> c_int;
-    #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
     fn Host_TryLoadWorld(name: *const c_char, model: *mut *mut u8) -> c_int;
     #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
     fn SaveGamestate(clients_only: c_int) -> c_int;
@@ -775,7 +773,7 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
 
     if svs.changelevel_issued != 0 {
         #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
-        crate::vm_callback::status(Host_TrySaveClients())?;
+        crate::host_reentry::save_level(1)?;
         #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
         SaveGamestate(1);
     }

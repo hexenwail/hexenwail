@@ -75,9 +75,14 @@ int Host_TryLoadWorld (const char *name, qmodel_t **model)
 {
 	HOST_CALLBACK (*model = Mod_ForName (name, false));
 }
-int Host_TrySaveClients (void)
+int Host_TrySaveGamestate (int clients, int *result)
 {
-	HOST_CALLBACK (SaveGamestate (true));
+	HOST_CALLBACK (*result = SaveGamestate (clients));
+}
+int Host_TryLoadGamestate (const char *name, const char *spot, int mode, int *result)
+{
+	extern int LoadGamestate (const char *, const char *, int);
+	HOST_CALLBACK (*result = LoadGamestate (name, spot, mode));
 }
 int Host_TryUpdateEffects (sizebuf_t *msg)
 {

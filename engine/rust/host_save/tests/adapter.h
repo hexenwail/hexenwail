@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 static double old_svtime = 12.125;
-static int LoadGamestate(const char *, const char *, int);
-static void RestoreClients(int);
 #ifndef SERVERONLY
 static void Host_Reconnect_f(void) { puts("reconnect"); }
 #endif
