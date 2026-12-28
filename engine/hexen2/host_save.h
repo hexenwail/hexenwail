@@ -259,15 +259,7 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			Con_Printf (SAVE_CLIENT ? "Not playing a local game.\n" : "Server not active\n");
 			break;
 		case S_INTERMISSION: Con_Printf ("Can't save in intermission.\n"); break;
-		case S_GET_NAME:
-			s.name = Cmd_Argv(1);
-			s.limit = svs.maxclients;
-			break;
 		case S_INVALID: Con_Printf ("Invalid save name.\n"); break;
-		case S_HEALTH:
-			s.answer = svs.clients[s.index].active;
-			if (s.answer) s.value = svs.clients[s.index].edict->v.health;
-			break;
 		case S_DEAD: Con_Printf ("Can't savegame with a dead player\n"); break;
 #ifndef SERVERONLY
 		case S_SAVING: s.answer = Host_IsSaving(); break;
@@ -332,7 +324,6 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			break;
 		case S_SAVE_FAILED: Host_Error ("%s: The game could not be saved properly!", caller);
 #endif
-		case S_CLEAR_HUB: Host_RemoveGIPFiles(NULL); break;
 		case S_LOADING: Con_Printf ("Loading game from %s...\n", dir); break;
 		case S_INFO_PATH:
 			if (kind == SLOT_LOAD)
@@ -350,29 +341,10 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 		case S_TRUNCATED:
 			fclose (file);
 			Host_Error ("%s: ERROR: truncated savefile", caller);
-		case S_SET_SKILL:
-			current_skill = s.number;
-			Cvar_SetValue ("skill", current_skill);
-			break;
-		case S_RESET:
-			Cvar_Set (s.cvar, "0");
-			s.limit = svs.maxclientslimit;
-			s.masks[0] = info_mask;
-			s.masks[1] = info_mask2;
-			break;
-		case S_SET_CLIENTS: svs.maxclients = s.number; break;
-		case S_SET_MODE:
-			Cvar_SetValue (s.cvar, s.value);
-			s.masks[0] = info_mask;
-			s.masks[1] = info_mask2;
-			break;
-		case S_MASKS: info_mask = s.masks[0]; info_mask2 = s.masks[1]; break;
 		case S_CLOSE: fclose (file); file = NULL; break;
-		case S_CLEAR_AGAIN: Host_RemoveGIPFiles(FS_GetUserdir()); break;
 		case S_COPY_IN: s.answer = Host_CopyFiles (dir, "*.gip", FS_GetUserdir()); break;
 		case S_COPY_FAILED: Host_Error ("%s: The game could not be loaded properly!", caller);
 		case S_LOAD_LEVEL: s.answer = LoadGamestate (s.map, NULL, 2); break;
-		case S_SPAWN_PARMS: SV_SaveSpawnparms (); break;
 		case S_RESTORE_CLASS:
 			ent = EDICT_NUM(1);
 #ifndef SERVERONLY
@@ -381,7 +353,6 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 			if (sv_globals.cl_playerclass) *sv_globals.cl_playerclass = ent->v.playerclass;
 			svs.clients->playerclass = ent->v.playerclass;
 			break;
-		case S_PAUSE: sv.paused = sv.loadgame = true; break;
 		case S_DONE: return true;
 		default: return false;
 		}

@@ -445,7 +445,7 @@ mod stream {
         let mut date = [0; 20];
         let level = crate::sv_main_inv::SV_GetLevelname();
         Sys_DateTimeString(date.as_mut_ptr());
-        Host_SaveComment(out, level, date.as_ptr());
+        save_comment(out, level, date.as_ptr());
     }
 
     // Capture on the simulation thread. The worker must never follow pointers
@@ -476,7 +476,7 @@ mod stream {
         sd.artifact = artifact;
     }
 
-    pub(super) unsafe fn Host_SaveComment(out: *mut [u8; COMMENT + 1], level: *const c_char, date: *const c_char) {
+    pub(super) unsafe fn save_comment(out: *mut [u8; COMMENT + 1], level: *const c_char, date: *const c_char) {
         out.write(comment(CStr::from_ptr(level).to_bytes(), CStr::from_ptr(date).to_bytes()));
     }
 
@@ -509,8 +509,6 @@ mod stream {
         if client != 0 { file.integer(sd.artifact); }
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, f: *mut c_void) -> Action {
     // The worker borrows the submitted snapshot, never the active server.
     // The standalone host replay supplies its own filesystem and copy events.
     #[cfg(not(test))]
@@ -562,12 +560,72 @@ mod stream {
         }
     }
 
+    pub(super) unsafe fn slot_step_raw(slot: *mut Slot, f: *mut c_void) -> Action {
         let s = &mut *slot;
         let name = if matches!(s.action, Action::Begin | Action::GetName) && !s.name.is_null() {
             Some(CStr::from_ptr(s.name).to_bytes())
         } else { None };
         s.action = s.next(&mut File::new(f), name);
         s.action
+    }
+
+    // Run server-owned transitions here. Return to the host for operations
+    // that can abort a frame, including map loads and client reconnection.
+    #[cfg(not(test))]
+    #[cfg(feature = "sv_main_inv")]
+    #[no_mangle]
+    pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, f: *mut c_void) -> Action {
+        use crate::server_client_h2::{current_skill, sv, svs};
+        use crate::sv_settings_h2::{info_mask, info_mask2};
+        #[cfg(feature = "cmd")]
+        use crate::cmd::Cmd_Argv;
+        #[cfg(feature = "cvar")]
+        use crate::cvar::{Cvar_Set, Cvar_SetValue};
+        extern "C" {
+            #[cfg(not(feature = "cmd"))]
+            fn Cmd_Argv(index: c_int) -> *const c_char;
+            #[cfg(not(feature = "cvar"))]
+            fn Cvar_Set(name: *const c_char, value: *const c_char);
+            #[cfg(not(feature = "cvar"))]
+            fn Cvar_SetValue(name: *const c_char, value: f32);
+        }
+        loop {
+            let action = slot_step_raw(slot, f);
+            let s = &mut *slot;
+            match action {
+                Action::GetName => {
+                    s.name = Cmd_Argv(1);
+                    s.limit = svs.maxclients;
+                }
+                Action::Health => {
+                    let player = svs.clients.add(s.index as usize);
+                    s.answer = (*player).active;
+                    if s.answer != 0 { s.value = (*(*player).edict).v.health; }
+                }
+                Action::SetSkill => {
+                    current_skill = s.number;
+                    Cvar_SetValue(c"skill".as_ptr(), current_skill as f32);
+                }
+                Action::Reset => {
+                    Cvar_Set(s.cvar, c"0".as_ptr());
+                    s.limit = svs.maxclientslimit;
+                    s.masks = [info_mask, info_mask2];
+                }
+                Action::SetClients => svs.maxclients = s.number,
+                Action::SetMode => {
+                    Cvar_SetValue(s.cvar, s.value);
+                    s.masks = [info_mask, info_mask2];
+                }
+                Action::Masks => [info_mask, info_mask2] = s.masks,
+                Action::ClearHub | Action::ClearAgain => crate::host_copy::Host_RemoveGIPFiles(ptr::null()),
+                Action::SpawnParms => crate::sv_main_inv::SV_SaveSpawnparms(),
+                Action::Pause => {
+                    sv.loadgame = 1;
+                    sv.paused = 1;
+                }
+                _ => return action,
+            }
+        }
     }
 
     #[no_mangle]
