@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Hexen II demo target layouts, allocation, I/O and callback dispatch.
+ * Hexen II demo target layouts and escaping callback dispatch.
  * Copyright (C) 1996-1997  Id Software, Inc.
  * Copyright (C) 1997-1998  Raven Software Corp.
  * Copyright (C) 2026 Hexenwail contributors.
  *
- * Private ABI with src/cl_demo.rs. No Rust activation survives a call to
- * another engine subsystem: parsing and commands can abort a host frame.
+ * Packet errors, parsing and command callbacks may abort a host frame;
+ * dispatch them only after the Rust continuation returns.
  */
 #include "quakedef.h"
 #include "cl_muzzle.h"
@@ -35,7 +35,7 @@ enum {
 
 typedef struct {
 	int action, local, result, argc, track, timed, backward, portals;
-	int sign, digits, frames;
+	int frames;
 	float elapsed, fps;
 	double target;
 	long offset;
@@ -52,52 +52,23 @@ typedef struct {
 
 enum {
 	D_STOP, D_RECORD, D_PLAY, D_TIMED, D_STOP_PLAYBACK, D_SEEK, D_REWIND,
-	D_STOP_RECORDING, D_DISCONNECT_PACKET, D_CLOSE_RECORDING, D_RECORD_ARGS, D_RECORD_PATH,
-	D_MAP, D_CREATE, D_WRITE_TRACK, D_PLAY_ARGS, D_DISCONNECT, D_OPEN, D_READ_TRACK, D_BAD_TRACK,
+	D_STOP_RECORDING, D_DISCONNECT_PACKET, D_RECORD_ARGS, D_RECORD_PATH,
+	D_MAP, D_CREATE, D_PLAY_ARGS, D_DISCONNECT, D_OPEN, D_BAD_TRACK,
 	D_LABEL, D_LONG_PATH, D_START_HOOK, D_GAME, D_STARTED_TIMED, D_STOPPING, D_MENU, D_LEAVE_GAME,
-	D_CLOSE, D_END_HOOK, D_FINISH, D_REPORT, D_SEEK_ARGS, D_SHOW_TIME, D_RESTORE, D_READ, D_PARSE,
+	D_END_HOOK, D_FINISH, D_REPORT, D_SEEK_ARGS, D_SHOW_TIME, D_RESTORE, D_READ, D_PARSE,
 	D_CAPTURE, D_PARTICLES, D_PRINT, D_NO_MEMORY, D_CORRUPT, D_SHORT_DECODE, D_DONE
 };
 
 extern int Demo_Command(demo_command_t *, double *, double *, double);
 extern int Demo_Advance(demo_clock_t *, double, float, int, int, int);
-extern int Demo_Message(demo_message_t *, demo_clock_t *, sizebuf_t *, vec3_t *, int, int);
-extern void Demo_WriteHeader(byte *, int, const float *);
-extern int Demo_Keyframe(const demo_clock_t *, int, const demostate_t *, long);
-
-/* The C heap owns all snapshots. Rust requests room for compressed runs or
- * the reusable decoder scratch and reports OOM through the dispatcher. */
-static size_t DemoCapacity(const demostate_t *s, size_t need)
-{
-	size_t cap = s->cap ? s->cap : 65536;
-	while (cap < need)
-		cap *= 2;
-	return cap;
-}
-
-int Demo_Reserve(demostate_t *s, size_t need)
-{
-	size_t cap = DemoCapacity(s, need);
-	byte *p = (byte *)realloc(s->data, cap);
-	if (!p)
-		return 0;
-	s->data = p;
-	s->cap = cap;
-	return 1;
-}
-
-void DemoState_Put(demostate_t *s, const void *p, size_t n)
-{
-	if (s->size + n > s->cap && !Demo_Reserve(s, s->size + n))
-		Sys_Error("%s: out of memory (%lu bytes)", __thisfunc__, (unsigned long)DemoCapacity(s, s->size + n));
-	memcpy(s->data + s->size, p, n);
-	s->size += n;
-}
+extern int Demo_Message(demo_message_t *, demo_clock_t *, sizebuf_t *, vec3_t *, int);
+extern void Demo_Write(const sizebuf_t *, const float *);
+const double *const Demo_MTime = cl.mtime;
 
 /* The state image is private to this target and this level, never on disk.
  * A single field list keeps capture and restore in lockstep. Counts precede
  * the live ranges they size, including each of the three delta bases. */
-static void DemoSnapshot(demostate_t *save, const byte **cur)
+void DemoSnapshot(demostate_t *save, const byte **cur)
 {
 	const size_t before = offsetof(client_state_t, frames);
 	const size_t after = before + sizeof(cl.frames);
@@ -128,55 +99,21 @@ static void DemoSnapshot(demostate_t *save, const byte **cur)
 	}
 }
 
-void CL_DemoKeyframe(void)
-{
-	demo_clock_t clock = Demo_Clock(cl.time, cl.mtime[0]);
-	demostate_t raw = {0};
-	int ok;
-	if (!Demo_Keyframe(&clock, cls.demoseeking, NULL, 0))
-		return;
-	DemoSnapshot(&raw, NULL);
-	ok = Demo_Keyframe(&clock, cls.demoseeking, &raw, FS_ftell(&cls.demofh));
-	free(raw.data);
-	if (!ok)
-		Sys_Error("DemoKey_Encode: out of memory");
-}
-
-static void DemoWrite(void)
-{
-	byte header[16];
-	Demo_WriteHeader(header, net_message.cursize, cl.viewangles);
-	fwrite(header, sizeof(header), 1, cls.demofile);
-	fwrite(net_message.data, net_message.cursize, 1, cls.demofile);
-	fflush(cls.demofile);
-}
-
 static int DemoReceive(int action)
 {
 	demo_message_t m = {0};
 	demo_clock_t clock = Demo_Clock(cl.time, cl.mtime[0]);
 	m.action = action;
 	for (;;) {
-		switch (Demo_Message(&m, &clock, &net_message, cl.mviewangles, cls.demorecording, MAX_MSGLEN)) {
+		switch (Demo_Message(&m, &clock, &net_message, cl.mviewangles, MAX_MSGLEN)) {
 		case PK_NET:
 			m.result = NET_GetMessage(cls.netcon);
 			break;
 		case PK_KEEPALIVE:
 			Con_Printf("<-- server to client keepalive\n");
 			break;
-		case PK_LENGTH:
-			cls.td_lastframe = clock.last_frame;
-			cls.td_starttime = clock.start_time;
-			m.result = FS_fread(&net_message.cursize, 4, 1, &cls.demofh);
-			break;
-		case PK_ANGLE:
-			FS_fread(&m.word, 4, 1, &cls.demofh);
-			break;
-		case PK_BODY:
-			m.result = FS_fread(net_message.data, net_message.cursize, 1, &cls.demofh);
-			break;
 		case PK_WRITE:
-			DemoWrite();
+			Demo_Write(&net_message, cl.viewangles);
 			break;
 		case PK_EOF:
 			Con_DPrintf("CL_GetDemoMessage: EOF reached after %d messages\n", m.count);
@@ -195,12 +132,6 @@ static int DemoReceive(int action)
 }
 
 int CL_GetMessage(void) { return DemoReceive(PK_POLL); }
-
-static void DemoClose(void)
-{
-	FS_fclose(&cls.demofh);
-	memset(&cls.demofh, 0, sizeof(cls.demofh));
-}
 
 static void DemoRun(int action, double target)
 {
@@ -224,11 +155,7 @@ static void DemoRun(int action, double target)
 		case D_DISCONNECT_PACKET:
 			SZ_Clear(&net_message);
 			MSG_WriteByte(&net_message, svc_disconnect);
-			DemoWrite();
-			break;
-		case D_CLOSE_RECORDING:
-			fclose(cls.demofile);
-			cls.demofile = NULL;
+			Demo_Write(&net_message, cl.viewangles);
 			break;
 		case D_RECORD_ARGS:
 		case D_PLAY_ARGS:
@@ -255,9 +182,6 @@ static void DemoRun(int action, double target)
 			if (!cmd.result)
 				Con_Printf("ERROR: couldn't create %s\n", name);
 			break;
-		case D_WRITE_TRACK:
-			fprintf(cls.demofile, "%i\n", cls.forcetrack);
-			break;
 		case D_DISCONNECT:
 			CL_Disconnect();
 			break;
@@ -271,11 +195,7 @@ static void DemoRun(int action, double target)
 			else
 				Con_Printf("ERROR: couldn't open %s\n", name);
 			break;
-		case D_READ_TRACK:
-			cmd.result = FS_fgetc(&cls.demofh);
-			break;
 		case D_BAD_TRACK:
-			DemoClose();
 			Con_Printf("ERROR: demo \"%s\" is invalid\n", name);
 			break;
 		case D_LABEL:
@@ -305,9 +225,6 @@ static void DemoRun(int action, double target)
 			break;
 		case D_MENU:
 			M_ToggleMenu_f();
-			break;
-		case D_CLOSE:
-			DemoClose();
 			break;
 		case D_FINISH:
 			Con_DPrintf("CL_FinishTimeDemo: Finishing timedemo\n");

@@ -67,11 +67,11 @@ maximum length@0..=limit@0..limit
 header byte order@words.write(len.to_le_bytes())@words.write(len.to_be_bytes())
 angle encoding@angle.to_le_bytes()@angle.to_be_bytes()
 EOF counter@MESSAGES.wrapping_add(1)@MESSAGES.wrapping_add(2)
-track sign@if self.sign < 0@if self.sign > 0
+track sign@if negative { s.track@if !negative { s.track
 path capacity@name.len() + extension >= self.capacity@name.len() + extension > self.capacity
 intro selection@name.eq_ignore_ascii_case(b"t9")@name == b"t9"
 record traversal@pair == b".."@pair == b"//"
-interval equality@c.mtime < h.keys@c.mtime <= h.keys
+interval equality@mtime < h.keys@mtime <= h.keys
 thinning interval@self.interval *= 2.0@self.interval *= 1.0
 key offset@cmd.offset = key.offset;@cmd.offset = key.offset + 1;
 exact seek@k.time <= cmd.target@k.time < cmd.target

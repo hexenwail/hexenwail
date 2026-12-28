@@ -16,11 +16,15 @@ pub mod strlcpy;
 pub mod strlcat;
 #[path = "../../src/fs_bases.rs"]
 pub mod fs_bases;
+#[path = "../../src/lookup_batch.rs"]
+mod lookup_batch;
 #[path = "../../src/quakefs.rs"]
 pub mod quakefs;
 #[path = "../../src/quakestore.rs"]
 pub mod quakestore;
 const CLIENT: bool = true;
+const HWSV: bool = false;
+const H2W_INTEGRATED: bool = true;
 #[path = "../../src/zone.rs"]
 pub mod zone;
 #[path = "../../src/cvar.rs"]
@@ -30,7 +34,8 @@ pub mod hashindex;
 
 // As in the archive without pr_exec_live, filesystem callbacks are direct.
 mod vm_callback {
-    pub unsafe fn invoke(callback: unsafe extern "C" fn()) -> Result<(), core::convert::Infallible> {
+    pub type VmResult<T> = Result<T, core::convert::Infallible>;
+    pub unsafe fn invoke(callback: unsafe extern "C" fn()) -> VmResult<()> {
         callback();
         Ok(())
     }
