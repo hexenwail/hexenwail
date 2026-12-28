@@ -120,6 +120,13 @@ pub unsafe fn numframes(model: *mut u8) -> i32 {
         Kind::Gl => (*model.cast::<GlBrush>()).meta.common[0],
     }
 }
+pub(crate) unsafe fn first_hull(model: *mut u8) -> *mut Hull {
+    match MODEL_KIND {
+        Kind::Dedicated => (&raw mut (*model.cast::<Dedicated>()).hulls).cast(),
+        Kind::Software => (&raw mut (*model.cast::<Software>()).hulls).cast(),
+        Kind::Gl => (&raw mut (*model.cast::<GlBrush>()).hulls).cast(),
+    }
+}
 pub unsafe fn entities(model: *mut u8) -> *mut c_char {
     field!(model, entities)
 }
