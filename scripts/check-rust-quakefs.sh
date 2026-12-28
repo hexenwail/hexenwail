@@ -258,7 +258,7 @@ echo "  libengine_rs.a: ${#symbols[@]}/${#symbols[@]} FS functions and ${#global
 echo
 echo "== 6. exactly one quakefs definition, and the shim symbols, in every target =="
 targets=(hexenwail h2ded hwsv)
-predicates=(QuakeFS_TargetIsH2W QuakeFS_TargetIsH2WIntegrated QuakeFS_TargetHasClientCommands QuakeFS_TargetGameArgs QuakeFS_TargetClientReset QuakeFS_TargetClientClearState QuakeFS_TargetClientReinit QuakeFS_TargetGameUnusable QuakeFS_TargetHasConsole QuakeFS_TargetQuakeDataHint QuakeFS_TargetVidLock QuakeFS_TargetShowList QuakeFS_TargetSetHwServerinfo QuakeFS_TargetHostError)
+predicates=(QuakeFS_TargetIsH2W QuakeFS_TargetIsH2WIntegrated QuakeFS_TargetHasClientCommands QuakeFS_TargetGameArgs QuakeFS_TargetClientReset QuakeFS_TargetClientClearState QuakeFS_TargetClientReinit QuakeFS_TargetVidLock QuakeFS_TargetShowList QuakeFS_TargetSetHwServerinfo QuakeFS_TargetHostError)
 for bin in "${targets[@]}"; do
 	path="$engine_build/bin/$bin"
 	[ -x "$path" ] || { echo "FAIL: $path was not built" >&2; exit 1; }

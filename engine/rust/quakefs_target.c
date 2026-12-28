@@ -167,9 +167,6 @@ void QuakeFS_TargetSetHwServerinfo (const char *dir) { (void)dir; }
  * the dedicated builds, where the C has no such code at all, get a no-op.
  *==========================================================================*/
 
-/* Quake's data on a server, whose Quake PAK comes from the command line */
-#define	QUAKEFS_SERVER_QUAKE_HINT	"start the server with -quakemaps <that folder>/pak0.pak instead"
-
 #if defined(SERVERONLY)
 
 void QuakeFS_TargetClientReset (void) { }
@@ -185,16 +182,6 @@ int QuakeFS_TargetGameArgs (char *choice, size_t size)
 void QuakeFS_TargetShowList (int num, const char **list) { (void)num; (void)list; }
 void QuakeFS_TargetBeginDisc (void) { }
 void QuakeFS_TargetEndDisc (void) { }
-const char *QuakeFS_TargetGameUnusable (void) { return NULL; }
-/* the servers' console is the terminal, there from the start */
-int QuakeFS_TargetHasConsole (void) { return 0; }
-/* a server has no quake_path or Mods menu: its Quake PAK comes from the
- * command line (#1244) */
-const char *QuakeFS_TargetQuakeDataHint (void)
-{
-	return QUAKEFS_SERVER_QUAKE_HINT;
-}
-
 #else	/* !SERVERONLY */
 
 /* quakefs.c:3146-3154 -- save the config into the outgoing mod's directory,
@@ -302,106 +289,6 @@ void QuakeFS_TargetBeginDisc (void)
 void QuakeFS_TargetEndDisc (void)
 {
 	Draw_EndDisc ();
-}
-
-/* The gfx.wad lumps the client fetches by name.  W_GetLumpinfo is a
- * Sys_Error for any one that is missing, so a game whose gfx.wad lacks one
- * cannot be switched to.  Quake's own gfx.wad has every one but tinyfont,
- * which is how a Quake id1 copied in as a mod used to be fatal (#1238). */
-static const char *const quakefs_wad_lumps[] =
-{
-	"tinyfont",				/* Draw_Init */
-	"num_0", "num_1", "num_2", "num_3", "num_4",
-	"num_5", "num_6", "num_7", "num_8", "num_9",
-	"num_minus", "num_colon", "num_slash",	/* Sbar_Init */
-	"ram", "net", "turtle"			/* SCR_Init */
-};
-
-/* A 16-byte lump name, as W_CleanupName folds it, against `want`. */
-static qboolean QuakeFS_LumpIs (const byte *name, const char *want)
-{
-	int	k, c;
-
-	for (k = 0; k < 16; k++)
-	{
-		c = name[k];
-		if (c >= 'A' && c <= 'Z')
-			c += 'a' - 'A';
-		if (c != (byte)want[k])
-			return false;
-		if (!c)
-			return true;
-	}
-	return true;
-}
-
-/* What W_LoadWadFile and W_GetLumpinfo would die of, for a gfx.wad of `len`
- * bytes: a reason, or NULL when every lump above is there.  Never reads past
- * `len`.  Lump names compare as W_CleanupName leaves them, case-folded. */
-static const char *QuakeFS_WadUnusable (const byte *wad, size_t len)
-{
-	static char	reason[64];
-	int		numlumps, infotableofs, i, j;
-
-	if (!wad || len < 12 || memcmp (wad, "WAD2", 4) != 0)
-		return "its gfx.wad is not a WAD2 file";
-	numlumps = wad[4] | (wad[5] << 8) | (wad[6] << 16) | ((unsigned int)wad[7] << 24);
-	infotableofs = wad[8] | (wad[9] << 8) | (wad[10] << 16) | ((unsigned int)wad[11] << 24);
-	if (numlumps < 0 || infotableofs < 0 || (size_t)infotableofs > len ||
-	    (size_t)numlumps > (len - (size_t)infotableofs) / 32)
-		return "its gfx.wad is truncated";
-
-	for (i = 0; i < (int)(sizeof(quakefs_wad_lumps) / sizeof(quakefs_wad_lumps[0])); i++)
-	{
-		const char	*want = quakefs_wad_lumps[i];
-
-		for (j = 0; j < numlumps; j++)
-		{
-			if (QuakeFS_LumpIs (wad + infotableofs + j * 32 + 16, want))
-				break;
-		}
-		if (j == numlumps)
-		{
-			q_snprintf (reason, sizeof(reason), "its gfx.wad has no %s", want);
-			return reason;
-		}
-	}
-	return NULL;
-}
-
-/* Host_Game_f asks this with the new game mounted and the old one already
- * torn down: a reason the client cannot run it, or NULL. */
-const char *QuakeFS_TargetGameUnusable (void)
-{
-	extern qboolean isDedicated;
-	const char	*why;
-	byte		*wad;
-
-	if (isDedicated)
-		return NULL;
-	wad = FS_LoadMallocFile ("gfx.wad", NULL);
-	if (!wad)
-		return "it has no gfx.wad";
-	why = QuakeFS_WadUnusable (wad, (size_t)fs_filesize);
-	free (wad);
-	return why;
-}
-
-/* FS_Init runs before Con_Init: the client prints FS_Init's startup notice
- * itself, once its console is up (host.c, FS_PrintStartupNotice). */
-int QuakeFS_TargetHasConsole (void)
-{
-	return 1;
-}
-
-/* the client's own way in, unless it runs as a dedicated server (#1244) */
-const char *QuakeFS_TargetQuakeDataHint (void)
-{
-	extern qboolean isDedicated;
-
-	if (isDedicated)
-		return QUAKEFS_SERVER_QUAKE_HINT;
-	return "point quake_path at it and pick a mode from Mods > Quake";
 }
 
 #endif	/* !SERVERONLY */
