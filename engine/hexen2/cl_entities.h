@@ -69,9 +69,6 @@ typedef struct {
 } cl_actor_t;
 
 enum { CL_LINK_END, CL_LINK_REMOVE, CL_LINK_MUZZLE };
-extern void h2_cl_clear (void *, size_t, void *, int, size_t);
-extern void h2_cl_clear_pools (void *, size_t, void *, size_t, void *, size_t, void *, size_t);
-extern efrag_t *h2_cl_link_pool (efrag_t *, int, byte *, byte *, byte *, byte *, byte *, byte *);
 extern void h2_cl_present (cl_relink_state_t *, int *);
 extern float h2_cl_lerp (double *, double *, int, int);
 extern void h2_cl_begin (cl_relink_state_t *, int *, float, vec3_t *, float *, vec3_t *, float *, int, int);

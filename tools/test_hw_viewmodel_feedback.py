@@ -41,7 +41,9 @@ def main():
     assert hw.count("HWCL_ResetPresentation ();") == 2
     assert "V_ResetPunchAngle ();" not in function(
         "engine/hexen2/cl_hw.c", "static void HWCL_ResetPresentation")
-    clear_state = function("engine/hexen2/cl_main.c", "void CL_ClearState (void)")
+    main_source = (ROOT / "engine/hexen2/cl_main.c").read_text()
+    start = main_source.index("typedef struct { void *data; size_t size; } cl_reset_region_t;")
+    clear_state = main_source[start:main_source.index("\n};", start) + 3]
     assert "V_DecayPunchAngle ();" in hw
     assert "HWCL_ViewModelVisible" in view
 
@@ -64,12 +66,10 @@ typedef float vec3_t[3];
 typedef struct { qmodel_t *model; int frame, effects, scale, drawflags, abslight, lerpflags; } entity_t;
 typedef struct efrag_s { void *other[3]; struct efrag_s *entnext; } efrag_t;
 typedef unsigned char byte;
-extern void h2_cl_clear(void *, size_t, void *, int, size_t);
-extern void h2_cl_clear_pools(void *, size_t, void *, size_t, void *, size_t, void *, size_t);
-extern efrag_t *h2_cl_link_pool(efrag_t *, int, byte *, byte *, byte *, byte *, byte *, byte *);
+extern void CL_ClearState(void);
 typedef struct { int value; } dlight_t;
 typedef struct { int value; } lightstyle_t;
-typedef struct { int cleared; } sizebuf_t;
+typedef struct { int allowoverflow, overflowed; byte *data; int maxsize, cursize; const char *name; } sizebuf_t;
 typedef struct {
     qmodel_t *model_precache[MAX_MODELS];
     entity_t viewent;
@@ -92,17 +92,15 @@ static lightstyle_t cl_lightstyle[8];
 static int hwcl_view_drawflags;
 static float host_frametime;
 static vec3_t v_punchangles[2];
-static void CL_ShutdownCSProgs(void) {}
-static void Host_ClearMemory(void) {}
-static void SZ_Clear(sizebuf_t *message) { message->cleared++; }
-static void CL_ClearTEnts(void) {}
-static void CL_ClearEffects(void) {}
-static void CL_Muzzle_Clear(void) {}
-static void CL_DemoKeys_Clear(void) {}	/* demo rewind keyframes, #76 */
-static struct { double start; } v_bloodscreen;	/* the TextEff blood screen, #808 */
-static void TextEff_BloodReset(void *b) { (void)b; }
-static void SCR_SetPlaqueMessage(const char *message) { (void)message; }
-static void SB_InvReset(void) {}
+void CL_ShutdownCSProgs(void) {}
+void Host_ClearMemory(void) { memset(&cl, 0, sizeof(cl)); }
+void CL_ClearTEnts(void) {}
+void CL_ClearEffects(void) {}
+void CL_Muzzle_Clear(void) {}
+void CL_DemoKeys_Clear(void) {}	/* demo rewind keyframes, #76 */
+struct { double start; float strength; double remaining; int pick; } v_bloodscreen;
+void SCR_SetPlaqueMessage(const char *message) { (void)message; }
+void SB_InvReset(void) {}
 #define VectorCopy(a,b) memcpy((b), (a), sizeof(vec3_t))
 #define VectorClear(a) memset((a), 0, sizeof(vec3_t))
 '''
@@ -160,7 +158,11 @@ int main(void) {
         cl_static_entities[i].model = &old;
         cl_static_entities[i].lerpflags = LERP_RESETANIM;
     }
+    cls.message.cursize = 10;
+    v_bloodscreen.start = 20;
     CL_ClearState();
+    assert(!cls.message.cursize && v_bloodscreen.start == -1);
+    assert(cl.free_efrags == cl_efrags && !cl_efrags[MAX_EFRAGS-1].entnext);
     assert(cl.punchangle[PITCH] == 0 &&
            v_punchangles[0][PITCH] == 0 &&
            v_punchangles[1][PITCH] == 0 && cl.punchtime == 0);
