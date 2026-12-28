@@ -53,8 +53,7 @@ class PlanTest(unittest.TestCase):
             subprocess.check_output([sys.executable, PLANNER], cwd=checkout or self.root, env=env)
             self.assertEqual(output.read_text(), f'run_heavy={expected}\n')
             report = summary.read_text()
-            self.assertIn('report only', report)
-            self.assertEqual('Would skip' in report, expected == 'false')
+            self.assertEqual('Skip `build`' in report, expected == 'false')
 
     def test_shallow_merge_ignores_base_only_code(self):
         sha = self.merge('engine.c', 'README.md', 'docs/INDEX.md')

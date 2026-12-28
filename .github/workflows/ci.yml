@@ -39,7 +39,13 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - id: plan
-        run: python3 scripts/ci-plan.py
+        # Never let a change to the planner approve its own skips.
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] && ! git diff --quiet HEAD^1 HEAD -- scripts/ci-plan.py; then
+            echo 'run_heavy=true' >> "$GITHUB_OUTPUT"
+          else
+            python3 -I scripts/ci-plan.py
+          fi
       - name: Test job selection and cache reporting
         run: |
           python3 scripts/test_ci_plan.py
@@ -68,11 +74,11 @@ jobs:
   # and validation, wasm boot smoke included, so running it here too spent
   # ~95s per merge on a duplicate.  pages.yml is the master-push gate: a
   # break that reaches master turns that workflow red instead of this one.
-  # As a required status check this job is unaffected -- required checks are
-  # evaluated on pull requests, where it always runs.
+  # Keep the workflow itself unconditional so skipped jobs report a check.
   pwa:
     name: PWA / WebAssembly
-    if: github.event_name == 'pull_request'
+    needs: plan
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.plan.result != 'success' || needs.plan.outputs.run_heavy != 'false') }}
     runs-on: ubuntu-latest
     # Cold, this is an emsdk install plus a full engine compile; warm it is
     # the compile alone.  A "something is stuck" bound, not a target.
@@ -96,6 +102,8 @@ jobs:
         run: ./scripts/wasm-validate-artifact.sh dist
 
   build:
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.run_heavy != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -427,6 +435,8 @@ jobs:
           ./sdl-smoke.exe
 
   cross:
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.run_heavy != 'false') }}
     name: Windows, tools and gamecode
     runs-on: ubuntu-latest
     # A "something is stuck" bound, not a target.
@@ -688,6 +698,8 @@ jobs:
   # Mesa and the layers come from the flake's own nixpkgs,
   # the revision the engine is built against, not the runner's registry.
   gpu-validation:
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.run_heavy != 'false') }}
     name: SDL_GPU validation (lavapipe, synthetic data)
     runs-on: ubuntu-latest
     # Usually starts before build/cross can upload. Waiting for both whole
@@ -845,7 +857,7 @@ jobs:
       actions: read
       contents: read
     needs: [build, cross, gpu-validation]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (needs.build.result != 'skipped' || needs.cross.result != 'skipped' || needs.gpu-validation.result != 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true
@@ -870,6 +882,8 @@ jobs:
         run: python3 -I scripts/nix-reuse-history.py "$RUNNER_TEMP/reuse" >> "$GITHUB_STEP_SUMMARY"
 
   flatpak:
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.run_heavy != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
