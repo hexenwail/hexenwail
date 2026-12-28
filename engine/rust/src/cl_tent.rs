@@ -32,6 +32,7 @@ const NAMES: [&core::ffi::CStr; 7] = [
     c"wizard/hit.wav",
     c"hknight/hit.wav",
 ];
+#[cfg(feature = "engine_storage")]
 static mut SOUNDS: [Sound; 12] = [ptr::null_mut(); 12];
 
 #[cfg(feature = "engine_storage")]
@@ -57,7 +58,10 @@ unsafe fn precache() -> crate::vm_callback::VmResult<()> {
         path[6..6 + suffix.len()].copy_from_slice(suffix);
         if FS_FileExists(path.as_ptr().cast(), ptr::null_mut()) != 0 {
             path[..6].copy_from_slice(b"quake:");
-            crate::vm_callback::status(Host_TryPrecacheSound(path.as_ptr().cast(), &raw mut SOUNDS[i]))?;
+            crate::vm_callback::status(Host_TryPrecacheSound(
+                path.as_ptr().cast(),
+                &raw mut SOUNDS[i],
+            ))?;
         }
     }
     for (i, name) in NAMES[..5].iter().enumerate() {
@@ -91,16 +95,115 @@ pub(crate) fn sound(
     }
 }
 
-// Draw effects first: they consume the same random sequence as ricochets.
-#[no_mangle]
-pub unsafe extern "C" fn CL_TEntSound(kind: i32, quake: i32) -> Sound {
+#[cfg(feature = "engine_storage")]
+mod live {
+    use super::*;
+    use crate::{
+        cl_storage::{cl, cl_entities},
+        vm_callback::{status, VmResult},
+    };
+    type Vec3 = [f32; 3];
     extern "C" {
+        fn CON_Printf(flags: u32, fmt: Text, ...);
+        fn R_RunParticleEffect(org: *mut Vec3, dir: *mut Vec3, color: i32, count: i32);
+        fn R_PartScript_Effect(
+            name: Text,
+            pos: *const Vec3,
+            dir: *const Vec3,
+            count: f32,
+            color: i32,
+        ) -> i32;
+        static r_partscript_live: i32;
+        fn R_BlobExplosion(org: *mut Vec3);
+        fn R_ParticleExplosion(org: *const Vec3);
+        fn R_LavaSplash(org: *mut Vec3);
+        fn R_TeleportSplash(org: *mut Vec3);
+        fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const [f32; 10]) -> i32;
+        fn Host_TrySound(
+            ent: i32,
+            channel: i32,
+            sound: Sound,
+            org: *mut f32,
+            volume: f32,
+            attenuation: f32,
+        ) -> i32;
+        #[cfg(not(feature = "platform_web_soft"))]
+        fn R_AddDecal(origin: &Vec3, kind: i32);
         fn rand() -> i32;
     }
-    sound(&*(&raw const SOUNDS), kind, quake != 0, || rand())
+    crate::vm_export!(CL_ParseTEnt, CL_TryParseTEnt, parse());
+    crate::vm_export!(CL_ParseTEntType, CL_TryParseTEntType, dispatch(wire: i32));
+    unsafe fn parse() -> VmResult<()> {
+        dispatch(byte())
+    }
+
+    unsafe fn dispatch(wire: i32) -> VmResult<()> {
+        use Action::*;
+        let mut e = Effect::default();
+        match decode(wire, &mut e) {
+            Skip => return Ok(()),
+            Impact => {
+                #[cfg(not(feature = "platform_web_soft"))]
+                R_AddDecal(&e.pos, 0);
+                if r_partscript_live == 0
+                    || R_PartScript_Effect(e.script, &e.pos, ptr::null(), 1.0, -1) == 0
+                {
+                    R_RunParticleEffect(&mut e.pos, &raw mut crate::vec3_origin, e.color, e.count);
+                }
+            }
+            Blob => R_BlobExplosion(&mut e.pos),
+            Blast => {
+                #[cfg(not(feature = "platform_web_soft"))]
+                R_AddDecal(&e.pos, 2);
+                R_ParticleExplosion(&e.pos);
+                crate::cl_entities::temporary_light(e.pos, 350.0, Some([0.8, 0.2, 0.2, 0.7]));
+            }
+            Beam => {
+                crate::cl_stream::beam(&e);
+                return Ok(());
+            }
+            Stream => return crate::cl_stream::wire_stream(&e),
+            Lava => {
+                R_LavaSplash(&mut e.pos);
+                return Ok(());
+            }
+            Teleport => {
+                R_TeleportSplash(&mut e.pos);
+                return Ok(());
+            }
+            Pulse => {
+                let Some(ent) = (&mut *(&raw mut cl_entities)).get_mut(e.entity as usize) else {
+                    return Ok(());
+                };
+                let origin = ent.origin;
+                let color = if ent.model.is_null() {
+                    None
+                } else {
+                    let mut glow = ptr::null();
+                    R_GetPimpFlags(ptr::from_mut(ent).cast(), &mut glow);
+                    Some(core::array::from_fn(|i| (*glow)[i]))
+                };
+                crate::cl_entities::temporary_light(origin, 250.0, color);
+                return Ok(());
+            }
+            Unknown => {
+                CON_Printf(
+                    2,
+                    c"CL_ParseTEntType: Unknown effect type %d, skipping\n".as_ptr(),
+                    wire,
+                );
+                return Ok(());
+            }
+        }
+        // Particles and ricochets share the random sequence, in this order.
+        let sample = sound(&*(&raw const SOUNDS), e.kind, e.quake != 0, || rand());
+        if !sample.is_null() {
+            status(Host_TrySound(-1, 0, sample, e.pos.as_mut_ptr(), 1.0, 1.0))?;
+        }
+        Ok(())
+    }
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub struct Effect {
     pub(crate) models: [Text; 4],
@@ -117,7 +220,6 @@ pub struct Effect {
     count: i32,
 }
 
-#[repr(i32)]
 #[derive(PartialEq, Debug)]
 pub enum Action {
     Skip,
@@ -136,11 +238,9 @@ unsafe fn point() -> [f32; 3] {
     [coord(), coord(), coord()]
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn CL_DecodeTEnt(wire: i32, out: *mut Effect) -> Action {
+pub(crate) unsafe fn decode(wire: i32, e: &mut Effect) -> Action {
     use Action::*;
-    out.write(Effect::default());
-    let e = &mut *out;
+    *e = Effect::default();
     // Only Quake's sounding types have alternate ids (quake_tent.h).
     let quake = matches!(wire, 128 | 129 | 131 | 132 | 135 | 136);
     e.kind = if quake { wire - 128 } else { wire };
