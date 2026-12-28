@@ -98,6 +98,9 @@ HOST_VOID (Cbuf_Execute, Cbuf_TryExecute, (void), ())
 HOST_VOID (Cmd_ExecuteString, Cmd_TryExecuteString, (const char *s, cmd_source_t src), (s, src))
 HOST_VOID (SV_SendReconnect, SV_TrySendReconnect, (void), ())
 HOST_VOID (SV_ReserveSignonSpace, SV_TryReserveSignonSpace, (int length), (length))
+HOST_VOID (SV_StartSound, SV_TryStartSound,
+	(edict_t *ent, int channel, const char *sample, int volume, float attenuation),
+	(ent, channel, sample, volume, attenuation))
 HOST_VOID (SV_SpawnServer, SV_TrySpawnServer, (const char *s, const char *spot), (s, spot))
 HOST_VOID (SV_RunClients, SV_TryRunClients, (void), ())
 HOST_VOID (SV_LinkEdict, World_TryLinkEdict, (edict_t *e, qboolean touch), (e, touch))
