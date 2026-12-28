@@ -473,6 +473,56 @@ mod stream {
 
     #[no_mangle]
     pub unsafe extern "C" fn Host_SaveStep(slot: *mut Slot, f: *mut c_void) -> Action {
+    // The worker borrows the submitted snapshot, never the active server.
+    // The standalone host replay supplies its own filesystem and copy events.
+    #[cfg(all(not(test), not(feature = "h2ded_target")))]
+    #[no_mangle]
+    pub unsafe extern "C" fn Host_CommitSave(data: *const Snapshot) -> c_int {
+        use crate::host_copy::Host_RemoveGIPFiles;
+        use crate::quakestore::{join, PATH_MAX};
+        #[cfg(feature = "engine_storage")]
+        use crate::host_copy::Host_CopyFiles;
+        #[cfg(feature = "sys_files")]
+        use crate::sys_files::Sys_fopen;
+        extern "C" {
+            #[cfg(not(feature = "engine_storage"))]
+            fn Host_CopyFiles(src: *const c_char, pattern: *const c_char, dest: *const c_char) -> c_int;
+            #[cfg(not(feature = "sys_files"))]
+            fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+            fn ferror(file: *mut c_void) -> c_int;
+            fn fclose(file: *mut c_void) -> c_int;
+        }
+        let sd = &*data;
+        let dest = sd.destination.as_ptr();
+        let mut path = [0; PATH_MAX];
+        let mut file = ptr::null_mut();
+        // Zero selects Begin and clears the status, as in the host cursor.
+        let mut slot: Slot = core::mem::zeroed();
+        slot.kind = Kind::Commit;
+        slot.client = 1;
+        loop {
+            slot.action = slot.next(&mut File::new(file), None);
+            slot.answer = match slot.action {
+                Action::CleanSlot => { Host_RemoveGIPFiles(dest); 0 }
+                Action::CopyOut => Host_CopyFiles(sd.userdir.as_ptr(), c"*.gip".as_ptr(), dest),
+                Action::InfoPath => (!join(&mut path, &[CStr::from_ptr(dest).to_bytes(), b"/info.dat"])) as i32,
+                Action::OpenWrite => {
+                    file = Sys_fopen(path.as_ptr(), c"w".as_ptr());
+                    (!file.is_null()) as i32
+                }
+                Action::Write => {
+                    Host_SaveInfo(file, data, 1);
+                    let error = ferror(file);
+                    let closed = fclose(file);
+                    file = ptr::null_mut();
+                    (error != 0 || closed != 0) as i32
+                }
+                Action::Done | Action::Failed => return slot.number,
+                _ => unreachable!(),
+            };
+        }
+    }
+
         let s = &mut *slot;
         let name = if matches!(s.action, Action::Begin | Action::GetName) && !s.name.is_null() {
             Some(CStr::from_ptr(s.name).to_bytes())
