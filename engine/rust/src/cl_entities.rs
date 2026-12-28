@@ -332,8 +332,7 @@ pub struct State {
 
 // The world walk appends statics. Re-rendering without a new client frame
 // (timerefresh, envmap) must start with just the dynamic list again.
-#[no_mangle]
-pub extern "C" fn h2_cl_present(state: &mut State, count: &mut i32) {
+fn present(state: &mut State, count: &mut i32) {
     if state.presented != state.relinks {
         state.presented = state.relinks;
         state.count = *count;
@@ -370,8 +369,7 @@ fn blend(old: Vec3, new: Vec3, fraction: f32, angles: bool) -> Vec3 {
     })
 }
 
-#[no_mangle]
-pub extern "C" fn h2_cl_begin(
+fn begin(
     state: &mut State, count: &mut i32, frac: f32, speeds: &[Vec3; 2], velocity: &mut Vec3,
     views: &[Vec3; 2], angles: &mut Vec3, demo: i32, intro: i32,
 ) {
@@ -522,8 +520,8 @@ struct Lights<'a> {
 }
 
 impl Pool {
-    // SAFETY: the C driver owns all four arrays and exclusively lends the
-    // state and dlights until this action returns. Eye and styles are inputs.
+    // The single-threaded client lends the state and lights until this
+    // operation returns. No renderer callback may run with a live borrow.
     unsafe fn borrow(&self) -> Lights<'_> {
         Lights {
             state: &mut *self.state, lights: &mut *self.lights,
@@ -532,6 +530,77 @@ impl Pool {
     }
 }
 
+
+#[cfg(feature = "cl_entities")]
+mod presentation {
+    use super::*;
+    #[cfg(feature = "engine_storage")]
+    use crate::{cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, cl_numvisedicts}, host_frame::host_frametime};
+
+    // Interpolation and light hints survive level changes, unlike the pools.
+    static mut STATE: State = State { presented: -1, ..unsafe { core::mem::zeroed() } };
+
+    extern "C" {
+        static r_origin: Vec3;
+        static cl_entity_layout: Entities;
+    }
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        static mut cl_numvisedicts: i32;
+        static mut cl_dlights: [Light; 128];
+        static cl_lightstyle: [Style; 256];
+        static mut cl_entities: u8;
+        static cl_replay_time: *const f64;
+        static cl_replay_count: *const i32;
+        static host_frametime: f64;
+    }
+
+    unsafe fn time() -> f64 {
+        #[cfg(feature = "engine_storage")]
+        { cl.time }
+        #[cfg(not(feature = "engine_storage"))]
+        { *cl_replay_time }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_LightPool() -> Pool {
+        Pool {
+            state: &raw mut STATE,
+            lights: &raw mut cl_dlights,
+            styles: &raw const cl_lightstyle,
+            eye: &raw const r_origin,
+            time: time(),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_AllocDlight(key: i32) -> *mut Light {
+        #[cfg(feature = "engine_storage")]
+        let count = cl.num_entities;
+        #[cfg(not(feature = "engine_storage"))]
+        let count = *cl_replay_count;
+        alloc_light(&CL_LightPool(), key, &cl_entity_layout, (&raw mut cl_entities).cast(), count)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_DecayLights() {
+        decay(&mut *(&raw mut cl_dlights), time(), host_frametime as f32);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_VisEdictsForRender() {
+        present(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts));
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn h2_cl_begin(
+        frac: f32, speeds: &[Vec3; 2], velocity: &mut Vec3, views: &[Vec3; 2],
+        angles: &mut Vec3, demo: i32, intro: i32,
+    ) {
+        begin(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts), frac,
+            speeds, velocity, views, angles, demo, intro);
+    }
+}
 fn distance(a: Vec3, b: Vec3) -> f64 {
     let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     unsafe { sqrt(f64::from(x*x + y*y + z*z)) }
@@ -624,16 +693,14 @@ impl Lights<'_> {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn h2_cl_alloc(
+unsafe fn alloc_light(
     pool: &Pool, key: i32, layout: &Entities, base: *mut u8, count: i32,
 ) -> *mut Light {
     let org = (key > 0 && key < count).then(|| *layout.slot(base, key as usize).origin());
     pool.borrow().alloc(key, org)
 }
 
-#[no_mangle]
-pub extern "C" fn h2_cl_decay(lights: &mut [Light; 128], now: f64, frame: f32) {
+fn decay(lights: &mut [Light; 128], now: f64, frame: f32) {
     for dl in lights {
         if f64::from(dl.die) < now || dl.decay == 0.0 || dl.radius == 0.0 { continue; }
         if dl.radius > 0.0 {

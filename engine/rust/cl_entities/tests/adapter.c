@@ -19,4 +19,6 @@ int		cl_numvisedicts;
 
 entity_t	*cl_visedicts[MAX_VISEDICTS];
 cvar_t cl_nolerp, r_lerpmove, r_dlight_profiles;
+const double *const cl_replay_time = &cl.time;
+const int *const cl_replay_count = &cl.num_entities;
 #include "schedule.h"
