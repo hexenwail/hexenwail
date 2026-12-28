@@ -145,7 +145,7 @@ fn squared(v: Vec3) -> f32 {
     v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
 }
 
-fn direction(v: &mut Vec3) -> f32 {
+pub(crate) fn direction(v: &mut Vec3) -> f32 {
     let d = squared(*v);
     let inv = f32::from_bits(0x5f3759df - (d.to_bits() >> 1));
     // The native fast-math build squares the estimate before the correction.

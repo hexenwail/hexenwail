@@ -41,13 +41,14 @@ extern void CL_FreeEffectEntity (int idx);
 extern void CL_LinkEffectEntity (entity_t *ent);
 static void CL_ParseEffectInternal (int override_type, qboolean hexenworld);
 
-static unsigned int hw_effect_seed;
-
-static float CL_HWEffectRandom (void)
-{
-	hw_effect_seed = (hw_effect_seed * 877 + 573) % 9968;
-	return (float)hw_effect_seed / 9968;
-}
+extern unsigned int hw_effect_seed;
+struct volley { vec3_t origin, right; int sheep; };
+_Static_assert (sizeof(((struct EffectT *)0)->ef.Xbow) == 224 &&
+                offsetof(struct EffectT, ef.Xbow.ent) - offsetof(struct EffectT, ef.Xbow) == 144 &&
+                offsetof(struct EffectT, ef.Xbow.bolts) - offsetof(struct EffectT, ef.Xbow) == 216,
+                "Rust crossbow layout");
+extern const char *CL_ReadVolley (void *xbow, struct volley *v, int sheep);
+extern entity_t *CL_ReadBolt (void *xbow, const struct volley *v, int part, byte *map);
 
 // EXTERNAL DATA DECLARATIONS ----------------------------------------------
 
@@ -71,7 +72,7 @@ extern void CL_FreeEffect (int idx);
 
 /* Offsets into the native EffectT union, paired with cl_effect.rs. */
 const struct cl_effect_fields {
-	size_t smoke, flash, teleporter, missile, chain, star, outer, inner, bolts, bow, count, chunks;
+	size_t smoke, flash, teleporter, missile, chain, star, outer, inner, bow, count, chunks;
 } cl_effect_fields = {
 	offsetof(struct EffectT, ef.Smoke.entity_index),
 	offsetof(struct EffectT, ef.Flash.entity_index),
@@ -81,8 +82,7 @@ const struct cl_effect_fields {
 	offsetof(struct EffectT, ef.Star.entity_index),
 	offsetof(struct EffectT, ef.Star.ent1),
 	offsetof(struct EffectT, ef.Star.ent2),
-	offsetof(struct EffectT, ef.Xbow.bolts),
-	offsetof(struct EffectT, ef.Xbow.ent),
+	offsetof(struct EffectT, ef.Xbow),
 	offsetof(struct EffectT, ef.Chunk.numChunks),
 	offsetof(struct EffectT, ef.Chunk.entity_index),
 };
@@ -239,7 +239,7 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 	float		sinval, cosval;
 	float		skinnum;
 	float		final;
-	vec3_t		origin, forward, forward2, right, up, bolt_angles, side;
+	vec3_t		forward, right, up;
 
 	ImmediateFree = false;
 
@@ -833,80 +833,23 @@ static void CL_ParseEffectInternal (int override_type, qboolean hexenworld)
 
 	case CE_HW_XBOWSHOOT:
 	case CE_HW_SHEEPINATOR:
-		for (i = 0; i < 3; ++i)
-			origin[i] = MSG_ReadCoord ();
-		cl.Effects[idx].ef.Xbow.angle[0] = MSG_ReadAngle ();
-		cl.Effects[idx].ef.Xbow.angle[1] = MSG_ReadAngle ();
-		if (cl.Effects[idx].type == CE_HW_XBOWSHOOT)
-		{
-			cl.Effects[idx].ef.Xbow.bolts = MSG_ReadByte ();
-			cl.Effects[idx].ef.Xbow.randseed = MSG_ReadByte ();
-		}
-		else
-			cl.Effects[idx].ef.Xbow.bolts = 5;
-		cl.Effects[idx].ef.Xbow.turnedbolts = MSG_ReadByte () & 31;
-		cl.Effects[idx].ef.Xbow.activebolts = MSG_ReadByte () & 31;
-		if (cl.Effects[idx].ef.Xbow.bolts > 5)
-			cl.Effects[idx].ef.Xbow.bolts = 5;
-		AngleVectors (cl.Effects[idx].ef.Xbow.angle, forward, right, up);
-		VectorNormalizeFast (forward);
-		hw_effect_seed = cl.Effects[idx].ef.Xbow.randseed;
-		VectorCopy (forward, cl.Effects[idx].ef.Xbow.velocity);
-		for (i = 0; i < 5; ++i)
-			cl.Effects[idx].ef.Xbow.ent[i] = -1;
+	{
+		struct volley v;
+		const char *model = CL_ReadVolley (&cl.Effects[idx].ef.Xbow, &v,
+		                                    cl.Effects[idx].type == CE_HW_SHEEPINATOR);
 		for (i = 0; i < cl.Effects[idx].ef.Xbow.bolts; ++i)
 		{
-			cl.Effects[idx].ef.Xbow.gonetime[i] = 1 + CL_HWEffectRandom () * 2;
-			if (cl.Effects[idx].ef.Xbow.turnedbolts & (1 << i))
-			{
-				cl.Effects[idx].ef.Xbow.origin[i][0] = MSG_ReadCoord ();
-				cl.Effects[idx].ef.Xbow.origin[i][1] = MSG_ReadCoord ();
-				cl.Effects[idx].ef.Xbow.origin[i][2] = MSG_ReadCoord ();
-				bolt_angles[0] = MSG_ReadAngle ();
-				bolt_angles[1] = MSG_ReadAngle ();
-				bolt_angles[2] = 0;
-				AngleVectors (bolt_angles, forward2, NULL, NULL);
-				VectorScale (forward2,
-						cl.Effects[idx].type == CE_HW_SHEEPINATOR ? 700 :
-						800 + CL_HWEffectRandom () * 500,
-						cl.Effects[idx].ef.Xbow.vel[i]);
-			}
-			else
-			{
-				VectorCopy (origin, cl.Effects[idx].ef.Xbow.origin[i]);
-				VectorScale (forward,
-						cl.Effects[idx].type == CE_HW_SHEEPINATOR ? 700 :
-						800 + CL_HWEffectRandom () * 500,
-						cl.Effects[idx].ef.Xbow.vel[i]);
-				VectorScale (right,
-						i * (cl.Effects[idx].type == CE_HW_SHEEPINATOR ? 75 : 100) -
-						(cl.Effects[idx].type == CE_HW_SHEEPINATOR ? 150 :
-						 (cl.Effects[idx].ef.Xbow.bolts - 1) * 50), side);
-				if (cl.Effects[idx].type == CE_HW_XBOWSHOOT)
-				{
-					VectorScale (side, 0.333, side);
-					VectorMA (origin, 0.05, side,
-							cl.Effects[idx].ef.Xbow.origin[i]);
-				}
-				VectorAdd (cl.Effects[idx].ef.Xbow.vel[i], side,
-						cl.Effects[idx].ef.Xbow.vel[i]);
-			}
-			cl.Effects[idx].ef.Xbow.ent[i] = CL_NewEffectEntity (vid.colormap);
-			if (cl.Effects[idx].ef.Xbow.ent[i] == -1)
+			ent = CL_ReadBolt (&cl.Effects[idx].ef.Xbow, &v, i, vid.colormap);
+			if (!ent)
 			{
 				ImmediateFree = true;
 				break;
 			}
-			ent = &EffectEntities[cl.Effects[idx].ef.Xbow.ent[i]];
-			VectorCopy (cl.Effects[idx].ef.Xbow.origin[i], ent->origin);
 			CL_VectorToAngles (cl.Effects[idx].ef.Xbow.vel[i], ent->angles);
-			ent->model = Mod_ForName (
-				cl.Effects[idx].type == CE_HW_SHEEPINATOR ?
-				"models/polymrph.spr" :
-				(cl.Effects[idx].ef.Xbow.bolts == 5 ?
-				 "models/flaming.mdl" : "models/arrow.mdl"), true);
+			ent->model = Mod_ForName (model, true);
 		}
 		break;
+	}
 
 	case CE_HW_DEATHBUBBLES:
 		cl.Effects[idx].ef.Bubble.owner = MSG_ReadShort ();

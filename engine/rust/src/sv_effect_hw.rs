@@ -69,12 +69,8 @@
 //     from the IEEE C, and it is deliberate.  The engine's -ffast-math build
 //     multiplies by the float reciprocal of 9968 instead, which rounds 15 of
 //     the 9968 values the seed can hold one ulp differently (1135 is the
-//     first).  The client's copy of this generator, CL_HWEffectRandom in
-//     cl_effect.c, is compiled -ffast-math too, and the generator exists so
-//     the two sides draw the same numbers (crossbow bolts, the randseed in
-//     svc_start_effect).  So the port multiplies, as the shipped server and
-//     client do; the IEEE quotient would put the server one ulp off the
-//     client for those 15.  The harness checks every one of the 9968 values
+//     first). The client and server now share the recurrence and product
+//     in effect_seed.rs, with separate state. The harness checks all 9968 values
 //     bit for bit on all three sides: the IEEE C against the quotient, the
 //     -ffast-math C and the Rust against the product.
 //
@@ -693,10 +689,7 @@ pub unsafe extern "C" fn SV_setseed(seed: c_int) {
 
 #[no_mangle]
 pub unsafe extern "C" fn SV_seedrand() -> c_float {
-    RANDOMSEED = RANDOMSEED.wrapping_mul(877).wrapping_add(573) % 9968;
-    // The shipped -ffast-math quotient, which the client's CL_HWEffectRandom
-    // also computes (see THE FLOATS).
-    RANDOMSEED as c_float * (1.0 / 9968.0)
+    crate::effect_seed::scaled(&mut *(&raw mut RANDOMSEED), 1.0)
 }
 
 #[no_mangle]

@@ -48,8 +48,8 @@ mutants=(
 	'KILL|three-bolt volley all active|s/if bolts == 3 \{ 7 \} else \{ 31 \}/if bolts == 3 { 31 } else { 31 }/'
 	'KILL|multieffect keeps the id count|s/    MULTI_EFFECT_ID_COUNT = 0;\n//'
 	'KILL|multieffect velocity as floats|s/    coords\(sb, velocity\);/    wire::floats(sb, velocity);/'
-	'KILL|seed modulus 9967|s/wrapping_add\(573\) % 9968/wrapping_add(573) % 9967/'
-	'KILL|seedrand divides (the IEEE quotient)|s/RANDOMSEED as c_float \* \(1\.0 \/ 9968\.0\)/RANDOMSEED as c_float \/ 9968.0/'
+	'SEED|seed modulus 9967|s/wrapping_add\(573\) % 9968/wrapping_add(573) % 9967/'
+	'SEED|seedrand divides (the IEEE quotient)|s/\*seed as f32 \* \(scale \/ 9968\.0\)/\*seed as f32 * scale \/ 9968.0/'
 	'SAVE|quake radius without its newline|s/visit\(Saved::FloatLine\(f\.quake_radius\)\);/visit(Saved::Float(f.quake_radius));/'
 	'SAVE|load ignores a bad effect header|s/let mut err = \(header != 2\) as c_int;/let mut err = 0;/'
 	'SAVE|load refuses 256 effects|s/total < 0 \|\| total > f\.max_effects/total < 0 || total >= f.max_effects/'
@@ -94,6 +94,7 @@ for i in "${!mutants[@]}"; do
 	IFS='|' read -r kind name subst <<<"${mutants[$i]}"
 	case $kind in
 		INIT|SAVE|WIRE) file=src/sv_effect_${kind,,}.rs ;;
+		SEED) file=src/effect_seed.rs ;;
 		ADAPTER) file=sv_effect_hw_target.c ;;
 		*) file=src/sv_effect_hw.rs ;;
 	esac
