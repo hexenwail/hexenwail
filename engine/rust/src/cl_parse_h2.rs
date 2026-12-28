@@ -137,7 +137,7 @@ struct Values {
     skin: u8, effects: u8, scale: u8, drawflags: u8, abslight: u8, alpha: u8,
 }
 #[repr(C)]
-pub(crate) struct Base { flags: u8, values: Values }
+pub(crate) struct Base { pub flags: u8, values: Values }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct State { flags: u8, index: i16, values: Values }

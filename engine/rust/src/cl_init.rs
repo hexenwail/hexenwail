@@ -118,7 +118,7 @@ pub(crate) unsafe fn init() {
     Cvar_RegisterVariable(&raw mut cfg_unbindall);
     Cvar_RegisterVariable(&raw mut cl_showunbound);
 
-    crate::cl_entities::diagnostics::CL_InitDiagnostics();
+    crate::cl_entities::diagnostics::init();
     Cmd_AddCommand(c"record".as_ptr(), Some(crate::cl_demo::CL_Record_f));
     Cmd_AddCommand(c"stop".as_ptr(), Some(crate::cl_demo::CL_Stop_f));
     Cmd_AddCommand(c"playdemo".as_ptr(), Some(crate::cl_demo::CL_PlayDemo_f));
