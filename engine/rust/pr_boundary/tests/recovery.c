@@ -41,6 +41,10 @@ static jmp_buf host_abort;
 #include "host.inc"
 #include "shutdown.inc"
 
+/* The loaded-image oracle names its interpreter C_PR_ExecuteProgram. */
+void run_disconnect(func_t fn, const char *name) __asm__("PR_ExecuteProgram");
+void run_disconnect(func_t fn, const char *name) { PR_ExecuteProgram(fn, name); }
+
 static struct image client_image;
 static const char *server_slots[] = { "server" };
 static func_t disconnect_fn = 2;

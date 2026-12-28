@@ -273,10 +273,16 @@ for target in hexenwail h2ded hwsv; do
     # other names.
     check_count "$archive" SV_InitOperatorCommands "$hwucmd"
     check_count "$binary" SV_InitOperatorCommands "$hwucmd"
-    for sym in SV_SendClientMessages SV_WriteClientdataToMessage; do
-        check_count "$archive" "$sym" 1
-        check_count "$binary" "$sym" 1
-    done
+    check_count "$archive" SV_WriteClientdataToMessage 1
+    check_count "$binary" SV_WriteClientdataToMessage 1
+    check_count "$binary" SV_SendClientMessages 1
+    if [ "$variant" = client ]; then
+        check_count "$archive" SV_TrySendClientMessages 1
+        check_count "$archive" SV_TryDropClient 1
+    else
+        check_count "$archive" SV_SendClientMessages 1
+        check_count "$archive" SV_DropClient 1
+    fi
     # the connect/signon port (#469 slice D): the archive carries these in the
     # Hexen II targets only.  hwsv's has none of them except SV_ModelIndex,
     # which is HexenWorld's own, sv_spawn_hw.rs's since #1136; every target
@@ -397,15 +403,12 @@ for target in hexenwail h2ded hwsv; do
         check_count "$binary" "$sym" "$hwents"
     done
     # Slice H4a likewise: the frame helpers, static in hwsv's sv_main.c
-    # before, and the four cvars.  SV_DropClient is the hwsv archive's alone,
-    # but every binary has one: Hexen II's host.c defines its own (another
-    # function, SV_DropClient (qboolean crash)).
+    # before, and the four cvars.
     for sym in SV_CheckTimeouts SV_GetConsoleCommands SV_CheckVars \
         timeout zombietime password spectator_password; do
         check_count "$archive" "$sym" "$hwents"
         check_count "$binary" "$sym" "$hwents"
     done
-    check_count "$archive" SV_DropClient "$hwents"
     check_count "$binary" SV_DropClient 1
     # Slice H4c likewise: the server frame, which hwsv's own C defined
     # before; its packet reader, static there, is private to the Rust.
