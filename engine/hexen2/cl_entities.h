@@ -94,14 +94,24 @@ typedef struct {
 	vec3_t oldorg, forward;
 } cl_actor_t;
 
-enum { CL_LINK_END, CL_LINK_REMOVE, CL_LINK_MUZZLE };
 extern void h2_cl_present (cl_relink_state_t *, int *);
 extern float h2_cl_lerp (double *, double *, int, int);
 extern void h2_cl_begin (cl_relink_state_t *, int *, float, vec3_t *, float *, vec3_t *, float *, int, int);
-extern int h2_cl_relink (const cl_relink_frame_t *, cl_actor_t *, entity_t *, int);
-extern int h2_cl_visuals (const cl_relink_frame_t *, cl_actor_t *, entity_t *, int, int);
-extern int h2_cl_submit (const cl_relink_frame_t *, cl_actor_t *, entity_t *, int, const float *, int);
-extern void h2_cl_publish (const cl_relink_frame_t *, const cl_actor_t *, entity_t *);
+extern int h2_cl_relink (const cl_relink_frame_t *, cl_actor_t *, entity_t *, const int *, const int *);
+
+void CL_AliasFlash (int index)
+{
+#ifdef GLQUAKE
+	R_AliasMuzzleFlash (index, false);
+#else
+	(void)index;
+#endif
+}
+
+int CL_QuakeLights (int index, int clients)
+{
+	return QuakeEffects_ClientLights (FS_QuakeMode (), index, clients);
+}
 extern void h2_cl_self_light (const cl_light_pool_t *, int, double, int, int, int, const float *, const float *);
 extern dlight_t *h2_cl_alloc (const cl_light_pool_t *, int, const cl_entity_layout_t *, entity_t *, int);
 extern void h2_cl_decay (dlight_t *, double, float);
@@ -131,7 +141,7 @@ void CL_DecayLights (void)
 void CL_RelinkEntities (void)
 {
 	const int *list;
-	int n, k, action;
+	int n, k, trail;
 	float frac;
 	cl_actor_t actor = {0};
 #if defined(H2W_INTEGRATED)
@@ -151,39 +161,9 @@ void CL_RelinkEntities (void)
 		offsetof(qmodel_t, type), offsetof(qmodel_t, flags), offsetof(qmodel_t, light_profile),
 		cl_visedicts, &cl_numvisedicts, MAX_VISEDICTS
 	};
-	while ((action = h2_cl_relink (&frame, &actor, cl_entities, cl.num_entities)))
-	{
-		entity_t *ent = &cl_entities[actor.index];
-		int applied, pflags, trail;
-		float *glow;
-		if (action == CL_LINK_REMOVE)
-		{
-			R_RemoveEfrags (ent);
-			continue;
-		}
-		applied = CL_Muzzle_Apply (ent, actor.oldorg);
-		if (!h2_cl_visuals (&frame, &actor, ent, applied,
-				    applied && QuakeEffects_ClientLights (FS_QuakeMode (), actor.index, cl.maxclients)))
-			continue;
-		if (actor.darkfield)
-			R_DarkFieldParticles (ent);
-		pflags = R_GetPimpFlags (ent, &glow);
-#ifdef GLQUAKE
-		if (actor.alias_flash)
-			R_AliasMuzzleFlash (actor.index, false);
-#endif
-		if (actor.muzzle)
-		{
-			vec3_t right, up;
-			AngleVectors (ent->angles, actor.forward, right, up);
-		}
-		trail = h2_cl_submit (&frame, &actor, ent, pflags, glow, R_GetEntityModelFlags (ent));
-		if (trail >= 0)
-		{
-			R_RocketTrail (actor.oldorg, ent->origin, trail);
-			h2_cl_publish (&frame, &actor, ent);
-		}
-	}
+	/* Trails can abort this frame. Resume only after the renderer returns. */
+	while ((trail = h2_cl_relink (&frame, &actor, cl_entities, &cl.num_entities, &cl.maxclients)) >= 0)
+		R_RocketTrail (actor.oldorg, cl_entities[actor.index].origin, trail);
 	n = R_GetPimpSelfOnly (&list);
 	for (k = 0; k < n; k++)
 	{
