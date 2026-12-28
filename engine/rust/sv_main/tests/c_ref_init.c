@@ -25,6 +25,7 @@ extern	cvar_t	sv_update_missiles, sv_update_misc, sv_netsort, hexenwail_version;
 extern	cvar_t	max_edicts, sv_maxdatagram, sv_cheats, sv_ce_scale, sv_ce_max_size;
 extern	char	localmodels[MAX_MODELS][8];
 extern	qboolean	sv_protocol_userset;
+void Host_Callback_Notify (cvar_t *var);
 
 #define static
 #include SV_FIXTURE

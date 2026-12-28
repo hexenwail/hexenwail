@@ -18,13 +18,13 @@ const size_t SvMain_ServerLayout[5] =
 	offsetof(server_t, datagram), offsetof(server_t, signon)
 };
 
-extern cvar_t serverprofile, host_framerate, host_timescale;
+extern cvar_t host_framerate, host_timescale;
 #ifndef SERVERONLY
 void Host_RunFrame (float time);
 #else
 void Host_InitLocal (void);
 #endif
 
-void Host_FindMaxClients (void);
+void Host_InitRules (void);
 void Host_GetConsoleCommands (void);
 void Host_MarkLevelMemory (void);

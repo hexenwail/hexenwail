@@ -42,32 +42,12 @@ double		realtime;			// without any filtering or bounding
 client_t	*host_client;			// current client
 
 cvar_t		sys_ticrate = {"sys_ticrate", "0.05", CVAR_NONE};
-cvar_t	fraglimit = {"fraglimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	timelimit = {"timelimit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-cvar_t	teamplay = {"teamplay", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-
-cvar_t	samelevel = {"samelevel", "0", CVAR_NONE};
-cvar_t	noexit = {"noexit", "0", CVAR_NOTIFY|CVAR_SERVERINFO};
-/* The 2021 Quake rerelease's progs read these (Ironwail host.c); nothing in
- * the engine does.  campaign 1 is the rerelease's episode-select mode. */
-cvar_t	campaign = {"campaign", "0", CVAR_NONE};
-cvar_t	horde = {"horde", "0", CVAR_NONE};
-
 cvar_t	developer = {"developer", "0", CVAR_ARCHIVE};
 /* Same cvar as the client's, and it has to exist here too: sv_phys.c consults
  * it and is in both builds.  No callback -- the three renderer workarounds it
  * overrides there do not exist in a dedicated server, so there is nothing to
  * warn about.  uhexen2-a5nn.34 */
 cvar_t	map_checks = {"map_checks", "0", CVAR_NONE};
-
-cvar_t	skill = {"skill", "1", CVAR_NONE};		// 0 - 3
-cvar_t	coop = {"coop", "0", CVAR_NONE};		// 0 or 1
-cvar_t	deathmatch = {"deathmatch", "0", CVAR_NONE};	// 0, 1, or 2
-cvar_t	randomclass = {"randomclass", "0", CVAR_NONE};	// 0, 1, or 2
-
-cvar_t	pausable = {"pausable", "1", CVAR_NONE};
-
-cvar_t	temp1 = {"temp1", "0", CVAR_NONE};
 
 
 /*
@@ -151,13 +131,6 @@ static void Host_Version_f (void)
 	Con_Printf ("Hexenwail %s (Hexen II %4.2f)\n", HW_VERSION, ENGINE_VERSION);
 }
 
-/* cvar callback functions : */
-void Host_Callback_Notify (cvar_t *var)
-{
-	if (sv.active)
-		SV_BroadcastPrintf ("\"%s\" changed to \"%s\"\n", var->name, var->string);
-}
-
 /*
 ================
 Host_Mapname_f
@@ -209,29 +182,7 @@ void Host_InitLocal (void)
 	Cvar_RegisterVariable (&host_framerate);
 	Cvar_RegisterVariable (&host_timescale);
 
-	Cvar_RegisterVariable (&serverprofile);
-
-	Cvar_RegisterVariable (&fraglimit);
-	Cvar_RegisterVariable (&timelimit);
-	Cvar_RegisterVariable (&teamplay);
-	Cvar_SetCallback (&fraglimit, Host_Callback_Notify);
-	Cvar_SetCallback (&timelimit, Host_Callback_Notify);
-	Cvar_SetCallback (&teamplay, Host_Callback_Notify);
-	Cvar_RegisterVariable (&samelevel);
-	Cvar_RegisterVariable (&noexit);
-	Cvar_RegisterVariable (&campaign);
-	Cvar_RegisterVariable (&horde);
-	Cvar_SetCallback (&noexit, Host_Callback_Notify);
-	Cvar_RegisterVariable (&skill);
-	Cvar_RegisterVariable (&coop);
-	Cvar_RegisterVariable (&deathmatch);
-	Cvar_RegisterVariable (&randomclass);
-
-	Cvar_RegisterVariable (&pausable);
-
-	Cvar_RegisterVariable (&temp1);
-
-	Host_FindMaxClients ();
+	Host_InitRules ();
 }
 
 /*
