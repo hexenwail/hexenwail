@@ -21,24 +21,12 @@
  */
 
 #include "quakedef.h"
-#include "game_rules.h"
-#include "bgmusic.h"
-#include "cdaudio.h"
-#include "quake_stats.h"
-#if defined(GLQUAKE)
-#include "gl_postprocess.h"
-#endif
 
 int		cl_protocol;	/* protocol version used by the server */
 int		LastServerMessageSize;
 
 qmodel_t	*player_models[MAX_PLAYER_CLASS];
 
-extern	cvar_t	precache;
-extern	qboolean menu_disabled_mouse;
-
-
-//=============================================================================
 
 #ifndef GLQUAKE
 extern void H2_TranslatePalette (byte *, const byte *, const byte *, const int *, int, int);
@@ -75,7 +63,7 @@ _Static_assert(MAX_EDICTS == 32000 && MAX_STATIC_ENTITIES == 2048 && MAX_MODELS 
 	       MAX_SOUNDS == 1024 && MAX_CLIENT_STATES == 8192 && MAX_FRAMES == 5 &&
 	       MAX_LIGHTSTYLES == 256 && MAX_CLIENTS == 16 && MAX_CL_STATS == 32 &&
 	       MAX_QPATH == 64 && MAX_ITEMS_EX == 256 && MAX_INVENTORY_EX_PAGES == 8 &&
-	       MAX_INVENTORY_EX == 32 && sizeof(cl.levelname) == 40 &&
+	       MAX_PLAYER_CLASS == 5 && MAX_INVENTORY_EX == 32 && sizeof(cl.levelname) == 40 &&
 	       sizeof(cl.midi_name) == 128 && sizeof(cl.mod_name) == 128 &&
 	       sizeof(cl.puzzle_pieces[0]) == 10, "H2 parser limits");
 
@@ -92,105 +80,3 @@ const struct {
 	&vid.colormap, globalcolormap, offsetof(qmodel_t, name), offsetof(qmodel_t, path_id),
 	offsetof(qmodel_t, synctype), offsetof(qmodel_t, ex_flags), offsetof(qmodel_t, glow_settings), RAND_MAX
 };
-
-
-/* Match Action and Packet in cl_parse_h2.rs. The arrays for precache names
- * and the map/demo flags live in Rust and outlast a single invocation. */
-typedef enum {
-	HP_Done, HP_PacketStart, HP_Show, HP_End, HP_BadRead,
-	HP_Unknown, HP_Disconnect, HP_Protocol, HP_BadVersion, HP_Signon,
-	HP_BadSignon, HP_BadStat, HP_Stat, HP_BadStyle, HP_Style,
-	HP_Pause, HP_Print, HP_Banner, HP_Center, HP_Stuff,
-	HP_Latch, HP_ScoreStart, HP_BadSlot, HP_Translate, HP_Music,
-	HP_Intermission, HP_QuakeIntermission, HP_Finale, HP_MapsFinale, HP_BadFinale,
-	HP_BadSell, HP_Damage, HP_Temp, HP_StartEffect, HP_EndEffect,
-	HP_Fog, HP_Sky, HP_ModName, HP_Plaque, HP_Sound,
-	HP_BadSoundEntity, HP_BadSoundIndex, HP_StaticSound, HP_BadStaticSound, HP_UpdateSound,
-	HP_BadUpdateEntity, HP_StopSound, HP_Particle, HP_Particle2, HP_Particle3,
-	HP_Particle4, HP_Explosion, HP_Rain, HP_Static, HP_FullStatics,
-	HP_DemoBarrier, HP_BadBaseline, HP_BadEntity, HP_BadModel, HP_Truncated,
-	HP_Unsupported, HP_Skin, HP_NewEntity, HP_Removed, HP_BadRemoval,
-	HP_InventoryCount, HP_InventoryChanged, HP_BeginInfo, HP_WrongProtocol, HP_BadClients,
-	HP_Scores, HP_Title, HP_TouchModel, HP_WorldName, HP_TouchSound,
-	HP_TooMany, HP_Report, HP_FileBase, HP_NoWorld, HP_SkipDemo,
-	HP_LoadWorld, HP_ModelStatus, HP_LoadModel, HP_FindModel, HP_MissingModel,
-	HP_PlayerModels, HP_AllocateItems, HP_BeginSounds, HP_LoadSound,
-	HP_Progress, HP_EndSounds, HP_BuildWorld, HP_FinishInfo, HP_SaveMessage,
-	HP_PollMessage, HP_InvalidMessage, HP_ReliableMessage, HP_NotNop, HP_RestoreMessage,
-	HP_SendNop,
-} parse_action_t;
-typedef struct {
-	int resume, cmd, pos, prev, prev_pos, entities, bytes;
-	int bits, num, oldframe, force, removed;
-	qmodel_t *oldmodel;
-	entity_state2_t *state;
-	float values[9];
-	int sc1, sc2, sc3, bit, models, sounds, index, loading_sounds;
-	int x, y, z, w;
-	vec3_t origin, a, b;
-	const char *s;
-	double clock;
-} parse_packet_t;
-
-/* Fallible engine callbacks run below Host_TryParseAction's recovery point. */
-void CL_ParseAction (void *opaque)
-{
-	parse_packet_t *p = opaque;
-	int i;
-
-	switch (p->resume)
-	{
-	case HP_Protocol:
-		Con_Diagf (MAP, "Server protocol: %i%s\n", cl_protocol,
-			H2_JSProtocol19 (cl_protocol) ? " (jsHexen2)" : "");
-		break;
-	case HP_Stat: SbarQ_StatChanged (p->x, p->y, cl.stats[p->x]); break;
-	case HP_Style: CL_SetLightstyle (&cl_lightstyle[p->x], p->s); break;
-	case HP_Pause:
-		if (cl.paused) { CDAudio_Pause (); BGM_Pause (); VID_HandlePause (true); }
-		else { CDAudio_Resume (); BGM_Resume (); VID_HandlePause (false); }
-		break;
-	case HP_Banner:
-		if (sv.active && svs.maxclients == 1 && !cls.demoplayback && NET_IsLocalConnection (cls.netcon))
-			Con_Diagf (MAP, "Server: Hexen II %.2f (gamecode CRC %u)\n", ENGINE_VERSION, pr_crc);
-		else Con_Printf ("%s\n", p->s);
-		break;
-	case HP_Intermission: CL_SetupIntermission (p->x); vid.recalc_refdef = true; break;
-	case HP_ModName: Con_DPrintf ("Server gamedir: %s\n", cl.mod_name); break;
-	case HP_Plaque: SCR_SetPlaqueMessage (p->x >= 0 ? Host_GetString (p->x) : ""); break;
-	case HP_BadSoundIndex: Con_DPrintf ("CL_ParseStartSoundPacket: sound_num %i out of range\n", p->z); break;
-	case HP_BadStaticSound: Con_DPrintf ("CL_ParseStaticSound: sound_num %i out of range\n", p->z); break;
-	case HP_Skin:
-#ifdef GLQUAKE
-		R_TranslatePlayerSkin (p->num - 1);
-#endif
-		break;
-	case HP_InventoryCount: INV_UpdateExItem (cl.ex_inventory, p->x, p->y, false); break;
-	case HP_BeginInfo:
-		if (!sv.active) Con_ResetReport (CON_REPORT_MAP);
-		Con_Tracef ("Server info: %d bytes, offset %d\n", net_message.cursize, msg_readcount);
-		break;
-	case HP_WorldName:
-		Con_Diagf (MAP, "World model: %s\n", p->s);
-		break;
-	case HP_Report:
-		Con_Diagf (MAP, "Precache: %d/%d models, %d/%d sounds\n",
-			p->models - 1, MAX_MODELS - 1, p->sounds - 1, p->x - 1);
-		break;
-	case HP_PlayerModels:
-		for (i = 0; i < MAX_PLAYER_CLASS; i++)
-			player_models[i] = Game_ClassAvailable (i + 1) ? Mod_FindName (game_classes[i].model) : NULL;
-		break;
-	case HP_FinishInfo:
-		vid.recalc_refdef = true;
-		GL_PostProcess_ResetWaterwarpPreview ();
-		break;
-	case HP_PollMessage: p->x = CL_GetMessage (); break;
-	case HP_SendNop:
-		Con_Tracef ("Sending keepalive to server\n");
-		MSG_WriteByte (&cls.message, clc_nop);
-		NET_SendMessage (cls.netcon, &cls.message);
-		SZ_Clear (&cls.message);
-		break;
-	}
-}
