@@ -87,18 +87,11 @@ typedef vec_t vec3_t[3];
 '''
 
 RUST_BUTTONS = r'''
-mod cmd {
-    use core::ffi::c_char;
-    extern "C" {
-        pub fn Cmd_Argv(index: i32) -> *const c_char;
-        pub fn Cmd_Argc() -> i32;
-        pub fn Cmd_AddCommand(name: *const c_char, callback: Option<unsafe extern "C" fn()>);
-    }
-}
 mod cvar {
     #[repr(C)] pub struct CvarC { pub integer: i32, pub value: f32 }
-    extern "C" { pub fn Cvar_SetQuick(var: *mut CvarC, value: *const core::ffi::c_char); }
 }
+#[no_mangle]
+unsafe extern "C" fn CL_KeyState(button: *mut Button) -> f32 { key_state(button) }
 #[no_mangle]
 unsafe extern "C" fn test_button(bit: i32) -> *mut Button {
     match bit { 1 => &raw mut ATTACK, 2 => &raw mut JUMP, _ => &raw mut CROUCH }

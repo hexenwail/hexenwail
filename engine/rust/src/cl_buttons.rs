@@ -6,8 +6,21 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+use crate::cvar::CvarC;
+#[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
-use crate::cvar::{CvarC, Cvar_SetQuick};
+#[cfg(feature = "cvar")]
+use crate::cvar::Cvar_SetQuick;
+#[cfg(not(feature = "cmd"))]
+extern "C" {
+    fn Cmd_Argv(index: i32) -> *const c_char;
+    fn Cmd_Argc() -> i32;
+    fn Cmd_AddCommand(name: *const c_char, callback: Option<unsafe extern "C" fn()>);
+}
+#[cfg(not(feature = "cvar"))]
+extern "C" {
+    fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
+}
 use core::ffi::c_char;
 
 extern "C" {
@@ -19,7 +32,7 @@ extern "C" {
     static mut freelook: CvarC;
     static mut lookspring: CvarC;
     static mut cl_mwheelpitch: CvarC;
-    static cl_wheel_pitch: *mut f32;
+    pub(crate) static cl_wheel_pitch: *mut f32;
 }
 
 const DOWN: i32 = 1;
@@ -29,7 +42,7 @@ const RELEASE: i32 = 4;
 #[repr(C)]
 pub struct Button {
     keys: [i32; 2],
-    state: i32,
+    pub(crate) state: i32,
 }
 
 impl Button {
@@ -91,8 +104,7 @@ pub static mut info_up: i32 = 0;
 #[no_mangle]
 pub static mut in_impulse: i32 = 0;
 
-#[no_mangle]
-pub unsafe extern "C" fn CL_KeyState(button: *mut Button) -> f32 {
+pub(crate) unsafe fn key_state(button: *mut Button) -> f32 {
     let state = (*button).state;
     (*button).state &= DOWN;
     match state & (DOWN | PRESS | RELEASE) {

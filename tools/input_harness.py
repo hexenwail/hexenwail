@@ -5,15 +5,20 @@ import os
 import subprocess
 
 
-def compile_input(work, source, name='input', root=Path(__file__).resolve().parents[1], *, config=False):
+def compile_input(work, source, name='input', root=Path(__file__).resolve().parents[1], *, config=False, motion=False):
     work = Path(work)
     target = work / 'rust'
     # Keep the searchpath lookup in a separate object for ld --wrap. With
     # thin LTO, rustc can inline it into CFG_OpenConfig before the link.
     profile = ['--config', 'profile.release.lto="off"'] if config else []
+    features = ['platform_input']
+    if config:
+        features.append('cfgfile')
+    if motion:
+        features.append('cl_input')
     subprocess.run(['cargo', 'build', '--quiet', '--release', '--offline', *profile,
                     '--manifest-path', 'engine/rust/Cargo.toml', '--target-dir', target,
-                    '--features', 'platform_input,cfgfile' if config else 'platform_input'],
+                    '--features', ','.join(features)],
                    cwd=root, check=True)
     em = work / 'emscripten'
     em.mkdir(exist_ok=True)
