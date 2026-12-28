@@ -78,30 +78,6 @@ extern	double		realtime;		// not bounded in any way, changed at
 						// start of every frame, never reset
 
 void Host_Init (void);
-void Host_InitCommands (void);
-void Host_Map_f (void);
-void Host_Restart_f (void);
-void Host_Changelevel_f (void);
-void Host_Changelevel2_f (void);
-void Host_Status_f (void);
-void Host_Ping_f (void);
-void Host_God_f (void);
-void Host_Notarget_f (void);
-void Host_Noclip_f (void);
-void Host_Fly_f (void);
-void Host_Give_f (void);
-void Host_Pause_f (void);
-void Host_Say_f (void);
-void Host_Say_Team_f (void);
-void Host_Tell_f (void);
-void Host_PreSpawn_f (void);
-void Host_Begin_f (void);
-void Host_Kick_f (void);
-void Host_Kill_f (void);
-void Host_Spawn_f (void);
-void Host_Name_f (void);
-void Host_Class_f (void);
-void Host_Color_f (void);
 void Host_Shutdown(void);
 void Host_WriteConfiguration (const char *fname);
 /* Host_Error and Host_EndGame doesn't return either due to Sys_Error() or longjmp() */

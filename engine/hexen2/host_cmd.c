@@ -24,11 +24,16 @@
 
 #include "quakedef.h"
 #include "q_ctype.h"
+#ifdef SERVERONLY
+#include "host_lifecycle.inc"
+#else
 #include "cl_hw.h"
 #include "game_rules.h"
+#endif
 
 extern double old_svtime;
 
+#ifndef SERVERONLY
 /*
 ==================
 Host_Quit_f
@@ -57,87 +62,9 @@ Host_Quit_f
  *
  * The accident worth guarding -- Escape, Quit, oops -- is reached through the
  * menu, and the menu still asks.  A `quit` command is an instruction, and the
- * dedicated server's own Host_Quit_f (engine/hexen2/server/host_cmd.c) has
+ * dedicated server's own Host_Quit_f has
  * always treated it as one. */
 cvar_t	cl_confirmquit = {"cl_confirmquit", "2", CVAR_ARCHIVE};
-
-void Host_Quit_f (void)
-{
-	CL_Disconnect ();
-	Host_ShutdownServer(false);
-
-	Sys_Quit ();
-}
-
-
-/*
-==================
-Host_SetPos_f
-
-Teleport the player, so a specific spot in a map can be reached without
-playing to it.  Ironwail and QuakeSpasm both have this; it is here because
-uhexen2-nnwb needs a player standing in a named trigger volume before the
-mover it arms will run, and "ask the reporter to walk there" is not a repro
-anyone can re-run.
-
-One deliberate difference from Ironwail's: this does NOT force MOVETYPE_NOCLIP.
-Noclip physics link the player with touch_triggers off, so a player parked
-inside a trigger_activate by a noclipping setpos would never fire it -- which
-is the entire reason this command exists here.  The link below passes true, so
-whatever is at the destination fires on arrival.  Type `noclip` first if you
-want to land inside geometry.
-
-Cheat-gated exactly like noclip: single player, skill <= 2.
-==================
-*/
-static void Host_SetPos_f (void)
-{
-	int	i;
-
-	if (cmd_source == src_command)
-	{
-		Cmd_ForwardToServer ();
-		return;
-	}
-
-	if (*sv_globals.deathmatch || *sv_globals.coop || skill.integer > 2)
-		return;
-
-	if (Cmd_Argc() != 4 && Cmd_Argc() != 7)
-	{
-		SV_ClientPrintf (0, "usage:\n");
-		SV_ClientPrintf (0, "   setpos <x> <y> <z>\n");
-		SV_ClientPrintf (0, "   setpos <x> <y> <z> <pitch> <yaw> <roll>\n");
-		SV_ClientPrintf (0, "current position is %i %i %i %i %i %i\n",
-				 (int)sv_player->v.origin[0],
-				 (int)sv_player->v.origin[1],
-				 (int)sv_player->v.origin[2],
-				 (int)sv_player->v.v_angle[0],
-				 (int)sv_player->v.v_angle[1],
-				 (int)sv_player->v.v_angle[2]);
-		return;
-	}
-
-	/* whatever momentum they had belongs to where they were, not to here */
-	VectorClear (sv_player->v.velocity);
-
-	for (i = 0; i < 3; i++)
-		sv_player->v.origin[i] = atof (Cmd_Argv(1 + i));
-
-	if (Cmd_Argc() == 7)
-	{
-		for (i = 0; i < 3; i++)
-		{
-			sv_player->v.angles[i] = atof (Cmd_Argv(4 + i));
-			sv_player->v.v_angle[i] = sv_player->v.angles[i];
-		}
-		/* sv_main.c honours this and sends svc_setangle, so the client's
-		 * view follows instead of snapping back on the next usercmd. */
-		sv_player->v.fixangle = 1;
-	}
-
-	SV_LinkEdict (sv_player, true);
-}
 
 /*
 ===============================================================================
@@ -155,7 +82,7 @@ This command causes the client to wait for the signon messages again.
 This is sent just before a server changes levels
 ==================
 */
-static void Host_Reconnect_f (void)
+void Host_Reconnect_f (void)
 {
 	R_ClearParticles ();	//jfm: for restarts which didn't use to clear parts.
 
@@ -179,7 +106,7 @@ Host_Connect_f
 User command to connect to server
 =====================
 */
-static void Host_Connect_f (void)
+void Host_Connect_f (void)
 {
 	char	name[MAX_QPATH];
 
@@ -215,23 +142,11 @@ static void Host_Connect_f (void)
 	Host_Reconnect_f ();
 }
 
-
-/*
-===============================================================================
-
-LOAD / SAVE GAME
-
-===============================================================================
-*/
+#endif
 
 #include "host_save.h"
 
-//============================================================================
-
-//===========================================================================
-
-
-
+#ifndef SERVERONLY
 dfunction_t *ED_FindFunctioni (const char *fn_name);
 
 static int strdiff (const char *s1, const char *s2)
@@ -250,7 +165,7 @@ static int strdiff (const char *s1, const char *s2)
 	return i;
 }
 
-static void Host_Create_f (void)
+void Host_Create_f (void)
 {
 	const char	*FindName;
 	dfunction_t	*Search, *func;
@@ -402,7 +317,7 @@ static float ClampViewframe (qmodel_t *m, float f)
 Host_Viewmodel_f
 ==================
 */
-static void Host_Viewmodel_f (void)
+void Host_Viewmodel_f (void)
 {
 	edict_t		*e;
 	qmodel_t	*m;
@@ -441,7 +356,7 @@ static void Host_Viewmodel_f (void)
 Host_Viewframe_f
 ==================
 */
-static void Host_Viewframe_f (void)
+void Host_Viewframe_f (void)
 {
 	edict_t		*e;
 	qmodel_t	*m;
@@ -477,7 +392,7 @@ static void PrintFrameName (qmodel_t *m, int frame)
 Host_Viewnext_f
 ==================
 */
-static void Host_Viewnext_f (void)
+void Host_Viewnext_f (void)
 {
 	edict_t		*e;
 	qmodel_t	*m;
@@ -499,7 +414,7 @@ static void Host_Viewnext_f (void)
 Host_Viewprev_f
 ==================
 */
-static void Host_Viewprev_f (void)
+void Host_Viewprev_f (void)
 {
 	edict_t		*e;
 	qmodel_t	*m;
@@ -530,7 +445,7 @@ DEMO LOOP CONTROL
 Host_Startdemos_f
 ==================
 */
-static void Host_Startdemos_f (void)
+void Host_Startdemos_f (void)
 {
 	int		i, c;
 
@@ -588,7 +503,7 @@ Host_Demos_f
 Return to looping demos
 ==================
 */
-static void Host_Demos_f (void)
+void Host_Demos_f (void)
 {
 	if (cls.state == ca_dedicated)
 		return;
@@ -605,7 +520,7 @@ Host_Stopdemo_f
 Return to looping demos
 ==================
 */
-static void Host_Stopdemo_f (void)
+void Host_Stopdemo_f (void)
 {
 	if (cls.state == ca_dedicated)
 		return;
@@ -614,57 +529,4 @@ static void Host_Stopdemo_f (void)
 	CL_StopPlayback ();
 	CL_Disconnect ();
 }
-
-//=============================================================================
-
-/*
-==================
-Host_InitCommands
-==================
-*/
-void Host_InitCommands (void)
-{
-	Cmd_AddCommand ("status", Host_Status_f);
-	Cmd_AddCommand ("quit", Host_Quit_f);
-	Cvar_RegisterVariable (&cl_confirmquit);
-	Cmd_AddCommand ("god", Host_God_f);
-	Cmd_AddCommand ("notarget", Host_Notarget_f);
-	Cmd_AddCommand ("map", Host_Map_f);
-	Cmd_AddCommand ("restart", Host_Restart_f);
-	Cmd_AddCommand ("changelevel", Host_Changelevel_f);
-	Cmd_AddCommand ("changelevel2", Host_Changelevel2_f);
-	Cmd_AddCommand ("connect", Host_Connect_f);
-	Cmd_AddCommand ("reconnect", Host_Reconnect_f);
-	Cmd_AddCommand ("name", Host_Name_f);
-	Cmd_AddCommand ("playerclass", Host_Class_f);
-	Cmd_AddCommand ("noclip", Host_Noclip_f);
-	Cmd_AddCommand ("fly", Host_Fly_f);
-	Cmd_AddCommand ("setpos", Host_SetPos_f);
-	Cmd_AddCommand ("say", Host_Say_f);
-	Cmd_AddCommand ("say_team", Host_Say_Team_f);
-	Cmd_AddCommand ("tell", Host_Tell_f);
-	Cmd_AddCommand ("color", Host_Color_f);
-	Cmd_AddCommand ("kill", Host_Kill_f);
-	Cmd_AddCommand ("pause", Host_Pause_f);
-	Cmd_AddCommand ("spawn", Host_Spawn_f);
-	Cmd_AddCommand ("begin", Host_Begin_f);
-	Cmd_AddCommand ("prespawn", Host_PreSpawn_f);
-	Cmd_AddCommand ("kick", Host_Kick_f);
-	Cmd_AddCommand ("ping", Host_Ping_f);
-	Cmd_AddCommand ("load", Host_Loadgame_f);
-	Cmd_AddCommand ("save", Host_Savegame_f);
-	Cmd_AddCommand ("deletesave", Host_DeleteSave_f);
-	Cmd_AddCommand ("give", Host_Give_f);
-
-	Cmd_AddCommand ("startdemos", Host_Startdemos_f);
-	Cmd_AddCommand ("demos", Host_Demos_f);
-	Cmd_AddCommand ("stopdemo", Host_Stopdemo_f);
-
-	Cmd_AddCommand ("viewmodel", Host_Viewmodel_f);
-	Cmd_AddCommand ("viewframe", Host_Viewframe_f);
-	Cmd_AddCommand ("viewnext", Host_Viewnext_f);
-	Cmd_AddCommand ("viewprev", Host_Viewprev_f);
-
-	Cmd_AddCommand ("create", Host_Create_f);
-}
-
+#endif

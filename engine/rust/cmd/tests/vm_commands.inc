@@ -203,6 +203,7 @@ static void vm_setup(void)
 	host_client = peers;
 	sv_player = peers->edict;
 	SZ_Init(&peers->message, wire, sizeof(wire));
+	extern void Host_Spawn_f(void), Host_Restart_f(void);
 	Cmd_AddCommand("kill", Host_Kill_f);
 	Cmd_AddCommand("spawn", Host_Spawn_f);
 	Cmd_AddCommand("restart", Host_Restart_f);

@@ -13,7 +13,7 @@ rustc --edition=2021 --crate-type lib --emit=obj -C panic=abort -O \
 
 {
 	echo '#ifndef SERVERONLY'
-	sed -n '/^static int strdiff (/,/^}/p; /^static void Host_Create_f (/,/^}/p' "$engine/hexen2/host_cmd.c"
+	sed -n '/^static int strdiff (/,/^}/p; /^void Host_Create_f (/,/^}/p' "$engine/hexen2/host_cmd.c"
 	echo '#endif'
 } > "$OUT/vm_host_commands.inc"
 

@@ -6,6 +6,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 use crate::cmd::{cmd_source, SRC_COMMAND};
+use crate::host_commands::Host_InitCommands;
 use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback};
 use crate::server_client_h2::{sv, svs, PRINT_NORMAL};
 use core::ffi::c_char;
@@ -68,7 +69,6 @@ extern "C" {
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
     #[cfg(not(feature = "h2ded_target"))]
     fn Cmd_ForwardToServer();
-    fn Host_InitCommands();
     fn COM_CheckParm(name: *const c_char) -> i32;
     static mut sys_nostdout: CvarC;
 }

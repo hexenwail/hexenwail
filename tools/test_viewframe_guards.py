@@ -56,7 +56,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HOST_CMD = ROOT / "engine" / "hexen2" / "host_cmd.c"
 
 FIRST = "static edict_t *FindViewthing (void)\n{"
-LAST = "static void Host_Viewprev_f (void)\n{"
+LAST = "void Host_Viewprev_f (void)\n{"
 
 PRELUDE = r'''
 #include <math.h>
