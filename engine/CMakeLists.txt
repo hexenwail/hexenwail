@@ -984,7 +984,7 @@ endif()
 # Only the listen host can recover with longjmp. Both standalone servers
 # terminate on VM failure; neither needs the client's return bridge.
 set(RUST_ENGINE_CLIENT_FEATURES ${RUST_ENGINE_COMMON_FEATURES} vm_callbacks wad net_loop_h2 cl_string texteff game_rules draw_charset cl_inlude)
-list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_content chase cdaudio)
+list(APPEND RUST_ENGINE_CLIENT_FEATURES cl_parse_h2 cl_entities cl_demo cl_input cl_content chase cdaudio)
 list(APPEND RUST_ENGINE_CLIENT_FEATURES render_frame render_vis lightmap_policy render_state platform_input platform_web)
 if(NOT (EMSCRIPTEN AND WEB_RENDERER STREQUAL "software"))
     list(APPEND RUST_ENGINE_CLIENT_FEATURES platform_window reflection)

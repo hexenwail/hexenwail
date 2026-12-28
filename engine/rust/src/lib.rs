@@ -547,6 +547,8 @@ pub mod client_static;
 
 #[cfg(feature = "cl_demo")]
 pub mod cl_demo;
+#[cfg(feature = "cl_input")]
+mod cl_input;
 #[cfg(feature = "host_save")]
 pub mod host_save;
 #[cfg(feature = "host_save")]

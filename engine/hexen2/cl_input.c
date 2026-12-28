@@ -709,55 +709,27 @@ int CL_GetImpulse (void)
 	return impulse;
 }
 
-/*
-==============
-CL_SendMove
-==============
-*/
+_Static_assert(clc_frame == 6 && clc_move == 3, "movement packet opcodes");
+const struct {
+	int *messages;
+	const qboolean *playback;
+	struct qsocket_s *const *socket;
+	const byte *reference, *sequence;
+	const double *timestamp;
+	const vec3_t *angles;
+} CL_MoveFields = {
+	&cl.movemessages, &cls.demoplayback, &cls.netcon,
+	&cl.reference_frame, &cl.current_sequence, cl.mtime, &cl.viewangles
+};
+extern int CL_TransmitMove (const usercmd_t *cmd, int buttons, int impulse);
+
 void CL_SendMove (const usercmd_t *cmd)
 {
-	int	i, bits;
-	sizebuf_t	buf;
-	byte	data[128];
-
-	SZ_Init (&buf, data, sizeof(data));
+	int bits;
 
 	cl.cmd = *cmd;
-
-// send the movement message
-	MSG_WriteByte (&buf, clc_frame);
-	MSG_WriteByte (&buf, cl.reference_frame);
-	MSG_WriteByte (&buf, cl.current_sequence);
-
-	MSG_WriteByte (&buf, clc_move);
-
-	MSG_WriteFloat (&buf, cl.mtime[0]);	// so server can get ping times
-
-	for (i = 0; i < 3; i++)
-		H2_WriteAngle (&buf, cl.viewangles[i], cl_protocol);
-
-	MSG_WriteShort (&buf, cmd->forwardmove);
-	MSG_WriteShort (&buf, cmd->sidemove);
-	MSG_WriteShort (&buf, cmd->upmove);
-
-// send button bits
 	bits = CL_GetButtonBits (NULL);
-	MSG_WriteByte (&buf, bits);
-	MSG_WriteByte (&buf, CL_GetImpulse ());
-
-// light level
-	MSG_WriteByte (&buf, cmd->lightlevel);
-
-// deliver the message
-	if (cls.demoplayback)
-		return;
-
-// always dump the first two message, because it may
-// contain leftover inputs from the last level
-	if (++cl.movemessages <= 2)
-		return;
-
-	if (NET_SendUnreliableMessage (cls.netcon, &buf) == -1)
+	if (CL_TransmitMove (cmd, bits, CL_GetImpulse ()) == -1)
 	{
 		Con_Printf ("%s: lost server connection\n", __thisfunc__);
 		CL_Disconnect ();

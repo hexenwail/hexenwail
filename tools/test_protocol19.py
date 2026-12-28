@@ -132,10 +132,12 @@ void Cmd_ExecuteString(const char *s, cmd_source_t src) {
     commands++;
 }
 void CL_LatchFixAngle(void) {}
-int CL_GetButtonBits(int *edges) { return 3; }
-int CL_GetImpulse(void) { return 17; }
-void CL_Disconnect(void) { abort(); }
+static int samples, impulses, disconnects, lost;
+int CL_GetButtonBits(int *edges) { assert(!edges); samples++; return 3; }
+int CL_GetImpulse(void) { impulses++; return 17; }
+void CL_Disconnect(void) { assert(lost); disconnects++; }
 int NET_SendUnreliableMessage(struct qsocket_s *sock, sizebuf_t *data) {
+    if (lost) return -1;
     assert(fwrite(data->data, 1, data->cursize, stdout) == (size_t)data->cursize);
     return 1;
 }
@@ -281,13 +283,26 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[1], "send")) {
         cl_protocol = protocol;
         cl.mtime[0] = 1.25;
-        cl.reference_frame = cl.movemessages = 2;
+        cl.reference_frame = 2;
         cl.current_sequence = 3;
         cl.viewangles[0] = js ? 45.25 : 45;
         cl.viewangles[1] = js ? 90.5 : 90;
         cl.viewangles[2] = js ? -45.75 : -45;
         usercmd_t cmd = { .forwardmove = 320, .sidemove = -48, .upmove = 9, .lightlevel = 201 };
+        cls.demoplayback = true;
         CL_SendMove(&cmd);
+        assert(cl.movemessages == 0 && cl.cmd.sidemove == -48);
+        cls.demoplayback = false;
+        CL_SendMove(&cmd);
+        CL_SendMove(&cmd);
+        CL_SendMove(&cmd);
+        assert(samples == 4 && impulses == 4 && cl.movemessages == 3);
+    } else if (!strcmp(argv[1], "lost")) {
+        usercmd_t cmd = {0};
+        cl.movemessages = 2;
+        lost = 1;
+        CL_SendMove(&cmd);
+        assert(disconnects == 1);
     } else if (!strcmp(argv[1], "move")) {
         svs.clients = &peer;
         svs.maxclients = 1;
@@ -340,13 +355,13 @@ def build(tmp):
     inp = (H2 / 'cl_input.c').read_text()
     parsers = '\n'.join([
         cut(dem, 'static int CL_ReadDemoMessage (void)\n{', 'static int CL_GetDemoMessage'),
-        cut(inp, 'void CL_SendMove (const usercmd_t *cmd)', 'void CL_InitInput'),
+        cut(inp, '_Static_assert(clc_frame', 'void CL_InitInput'),
     ])
     c = tmp / 'wire.c'
     c.write_text(HARNESS.replace('@PARSERS@', parsers))
     rust = ENGINE / 'rust'
     features = ('cl_entities_hw', 'playback_client', 'strlcpy', 'strlcat',
-                'sv_phys', 'sv_main_datagram', 'sv_main_connect', 'sv_input_h2')
+                'sv_phys', 'sv_main_datagram', 'sv_main_connect', 'cl_input')
     subprocess.run(['cargo', 'build', '--release', '--offline', '--quiet',
                     '--manifest-path', rust / 'Cargo.toml', '--target-dir', tmp,
                     '--features', ','.join(features)], check=True)
@@ -407,6 +422,7 @@ def main():
                 subprocess.run([exe, 'server', str(p), str(opt)], check=True, stdout=subprocess.PIPE)
                 sent = subprocess.check_output([exe, 'send', str(p), str(opt)])
                 assert sent == move(bool(opt and p == 19)), (p, opt, sent)
+        assert subprocess.check_output([exe, 'lost', '19', '0']) == b'CL_SendMove: lost server connection\n'
         check('js19', 'move', move(True), b'commands=0 frame=2 sequence=3', js=True)
         check('js19chain', 'move', move(True) + b'\x04ping\0\x06\x07\x08',
               b'commands=1 frame=7 sequence=8', js=True)
