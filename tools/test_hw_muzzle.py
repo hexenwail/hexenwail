@@ -171,6 +171,7 @@ FILES = {
     "math": "engine/hexen2/cl_muzzle_math.h",
     "muzzle": "engine/hexen2/cl_muzzle.c",
     "effect": "engine/hexen2/cl_effect.c",
+    "effect_rs": "engine/rust/src/cl_effect.rs",
     "clmain": "engine/rust/src/cl_receive.rs",
     "hostvm": "engine/hexen2/host_vm.inc",
     "clhw": "engine/hexen2/cl_hw.c",
@@ -3015,9 +3016,9 @@ def source_checks(s):
             errs.append("cl_effect.c: the single-player bone shard hook must stay gated on !hexenworld")
         if "\tif (ImmediateFree)\n\t\tCL_FreeEffect (idx);\n\telse if (hexenworld)\n\t\tCL_Muzzle_NewHWEffect (idx);" not in ef:
             errs.append("cl_effect.c: CL_ParseEffectInternal must hand a started HexenWorld effect to CL_Muzzle_NewHWEffect")
-        if ef.count("CL_Muzzle_HWEffectMoved (idx, ent);") != 3:
-            errs.append("cl_effect.c: CL_TurnHWEffect, the drill's and the bolt's update must each drop a slide the server moves")
-        hwb = cm[cm.index("if HWCL_Active() != 0 {"):cm.index("return present(true);")]
+        if s["effect_rs"].count("CL_Muzzle_HWEffectMoved(idx, ent);") != 3:
+            errs.append("cl_effect.rs: turns, drill and bolt updates must each drop a slide the server moves")
+        hwb = cm[cm.index("if HWCL_Active() != 0 {"):cm.index("return Ok(present(true)?);")]
         if "CL_Muzzle_HWAck(HWCL_IncomingAcknowledged());" not in hwb:
             errs.append("CL_ReadFromServer must report the HexenWorld ack to cl_muzzle")
         if not re.search(r"invoke\(CL_UpdateEffects\)\?;\s+invoke\(CL_Muzzle_ApplyEffects\)\?;", cm):
