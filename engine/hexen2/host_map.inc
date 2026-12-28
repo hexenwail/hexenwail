@@ -46,7 +46,7 @@ static void Host_Changelevel (const char *caller, qboolean hub)
 	}
 
 	SV_SaveSpawnparms ();
-#ifndef SERVERONLY
+#if !defined(SERVERONLY) && !defined(__EMSCRIPTEN__)
 	Host_WaitForSaveThread ();
 #endif
 	if (hub)

@@ -500,9 +500,11 @@ static void Host_CheckAutosave (void)
 	if (elapsed < 3.0)
 		return;
 
+#ifndef __EMSCRIPTEN__
 	/* A save already running: skip this turn rather than block the frame. */
 	if (Host_IsSaving())
 		return;
+#endif
 
 	/* Base value is the fraction of the autosave interval already passed */
 	score = (float)elapsed / sv_autosave_interval.value;

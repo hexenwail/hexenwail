@@ -98,7 +98,7 @@ impl Slot {
 
     fn check_health(&self) -> Action {
         if self.index < self.limit { Action::Health }
-        else if self.client != 0 { Action::Saving }
+        else if self.client != 0 && !cfg!(target_arch = "wasm32") { Action::Saving }
         else { Action::SaveLevel }
     }
 
@@ -368,8 +368,7 @@ pub(crate) use stream::commit_save;
 // in the standalone host replay which exercises the browser warning policy.
 #[cfg(not(test))]
 #[cfg(all(not(feature = "h2ded_target"), any(target_arch = "wasm32", not(feature = "engine_storage"))))]
-#[no_mangle]
-pub unsafe extern "C" fn Host_SubmitSave(data: *const Snapshot) {
+unsafe fn submit_save(data: *const Snapshot) {
     extern "C" { fn CON_Printf(flags: u32, fmt: *const c_char, ...); }
     let warning = match stream::commit_save(data) {
         1 => c"Warning: save copy failed.\n",
@@ -380,15 +379,9 @@ pub unsafe extern "C" fn Host_SubmitSave(data: *const Snapshot) {
     CON_Printf(0, warning.as_ptr());
 }
 
-#[cfg(target_arch = "wasm32")]
-#[no_mangle]
-pub extern "C" fn Host_IsSaving() -> c_int { 0 }
-
-#[cfg(target_arch = "wasm32")]
-#[no_mangle]
-pub extern "C" fn Host_WaitForSaveThread() {
-    // Host_SubmitSave finishes before it returns on this target.
-}
+#[cfg(not(test))]
+#[cfg(all(feature = "engine_storage", not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
+use crate::host_async::submit_save;
 
 mod stream {
     use super::*;
@@ -712,6 +705,8 @@ mod stream {
                     FS_MakePath_BUF(MAKEPATH_USERDIR, &mut error, path.cast(), PATH_MAX, c"clients.gip".as_ptr());
                     if error == 0 { Sys_unlink(path.cast()); }
                 }
+                #[cfg(not(feature = "h2ded_target"))]
+                Action::Submit => submit_save(data),
                 Action::RemoveSlot => Host_DeleteSave(dir.cast()),
                 Action::CleanSlot => Host_RemoveGIPFiles(dir.cast()),
                 Action::CopyIn => s.answer = copy_gips(dir.cast(), FS_GetUserdir()),

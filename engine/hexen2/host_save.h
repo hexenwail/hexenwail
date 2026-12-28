@@ -245,7 +245,7 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 	{
 		switch (Host_SaveStep (&s, &file, dir, path, &sd))
 		{
-#ifndef SERVERONLY
+#if !defined(SERVERONLY) && !defined(__EMSCRIPTEN__)
 		case S_SAVING: s.answer = Host_IsSaving(); break;
 		case S_WAIT:
 			Host_WaitForSaveThread ();
@@ -260,9 +260,6 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 #endif
 			break;
 #ifndef SERVERONLY
-		case S_SUBMIT:
-			Host_SubmitSave (&sd);
-			break;
 		case S_REMEMBER:
 			q_strlcpy (sv.lastsave, kind == SLOT_LOAD ? Cmd_Argv(1) : s.name, sizeof(sv.lastsave));
 			s.answer = cls.state != ca_dedicated;
@@ -270,7 +267,9 @@ static qboolean Host_RunSlot (int kind, const char *name, qboolean quiet)
 		case S_DISCONNECT:
 			cls.demonum = -1;
 			CL_Disconnect ();
+#ifndef __EMSCRIPTEN__
 			Host_WaitForSaveThread ();
+#endif
 			break;
 		case S_GAME_KEYS: Key_SetDest (key_game); break;
 		case S_ARTIFACT: SB_SetSelectedArtifact (s.number); break;

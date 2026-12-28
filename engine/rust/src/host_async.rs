@@ -7,7 +7,7 @@
 use crate::host_save::{commit_save, Snapshot};
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::mem::MaybeUninit;
-use core::ptr::{null, null_mut};
+use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 type Handle = *mut c_void;
@@ -125,7 +125,7 @@ pub unsafe extern "C" fn Host_InitSave() {
         )
     };
     #[cfg(not(windows))]
-    let (begin, end) = (null(), null());
+    let (begin, end) = (core::ptr::null(), core::ptr::null());
     THREAD = SDL_CreateThreadRuntime(worker, c"SaveThread".as_ptr(), null_mut(), begin, end);
     if THREAD.is_null() {
         Sys_Error(
@@ -152,8 +152,7 @@ pub unsafe extern "C" fn Host_WaitForSaveThread() {
     Host_DrainSaveError();
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn Host_SubmitSave(data: *const Snapshot) {
+pub(crate) unsafe fn submit_save(data: *const Snapshot) {
     Host_WaitForSaveThread();
     SDL_LockMutex(MUTEX);
     (&raw mut PENDING)
