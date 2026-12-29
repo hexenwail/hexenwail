@@ -494,6 +494,16 @@ pub struct Light {
 }
 
 #[cfg(feature = "engine_storage")]
+pub(crate) unsafe fn temporary_light(origin: Vec3, radius: f32, color: Option<[f32; 4]>) {
+    let light = &mut *presentation::CL_AllocDlight(0);
+    light.origin = origin;
+    light.radius = radius;
+    light.die = (crate::cl_storage::cl.time + 0.5) as f32;
+    light.decay = 300.0;
+    if let Some(color) = color { light.color = color; }
+}
+
+#[cfg(feature = "engine_storage")]
 pub(crate) unsafe fn active_lights(now: f64) -> i32 {
     use crate::cl_storage::cl_dlights;
     (&*(&raw const cl_dlights)).iter().filter(|dl| f64::from(dl.die) >= now && dl.radius != 0.0).count() as i32

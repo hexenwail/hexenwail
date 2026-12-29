@@ -185,7 +185,6 @@ int Host_PacketError (int kind, const char *message)
 #include "cl_effect_boundary.inc"
 #include "cl_csqc_boundary.inc"
 #include "cl_builtin_boundary.inc"
-#include "cl_tent_boundary.inc"
 #undef HOST_CALLBACK
 
 /* Preserve the engine ABI for C callers. Out parameters are valid only on
@@ -208,6 +207,8 @@ HOST_VOID (CL_Disconnect, CL_TryDisconnect, (void), ())
 HOST_VOID (CL_ClearState, CL_TryClearState, (void), ())
 HOST_VOID (CL_ParseServerMessage, CL_TryParseServerMessage, (void), ())
 HOST_VOID (CL_ParseEffect, CL_TryParseEffect, (void), ())
+HOST_VOID (CL_ParseTEnt, CL_TryParseTEnt, (void), ())
+HOST_VOID (CL_ParseTEntType, CL_TryParseTEntType, (int type), (type))
 HOST_VOID (CL_PrecacheTEntSounds, CL_TryPrecacheTEntSounds, (void), ())
 HOST_VOID (CL_ParseHWEffect, CL_TryParseHWEffect, (int type), (type))
 HOST_VOID (CL_MultiHWEffect, CL_TryMultiHWEffect,
