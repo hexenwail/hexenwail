@@ -93,6 +93,24 @@ pub static mut mz_hw_pmtype: i32 = -1;
 #[no_mangle]
 pub static mut mz_hw_pmtime: f64 = -1.0;
 
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_HWSent(sequence: i32) {
+    extern "C" {
+        static V_ViewOrigin: *mut [f32; 3];
+        static V_ViewAngles: *mut [f32; 3];
+    }
+    if crate::cl_init::cl_muzzle_hw.integer == 0 {
+        return;
+    }
+    MZ_HW_Record(
+        (&raw mut mz_hw_ring).cast(),
+        sequence,
+        crate::host_frame::realtime,
+        V_ViewOrigin,
+        V_ViewAngles,
+    );
+}
+
 // Advance even when the packet predates opt-in or its ring slot was reused.
 // The firing camera falls back to earlier packets; RTT needs an exact match.
 #[cfg(feature = "cl_hw_serverdata")]

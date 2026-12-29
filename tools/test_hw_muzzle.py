@@ -1082,7 +1082,19 @@ int main (void)
         extern int mz_hw_lastack;
         extern double mz_hw_rtt;
         float zero[3] = {0};
-        MZ_HW_Record(mz_hw_ring, 1, 1, zero, zero);
+        packet_now = 0.5;
+        CL_Muzzle_HWSent(1);
+        Check(!MZ_HW_Sent(mz_hw_ring, 1), "disabled send records no camera");
+        packet_enabled = 1;
+        CL_Muzzle_HWSent(1);
+        packet_now = 1;
+        packet_origin[0] = 41;
+        packet_angles[2] = -17;
+        CL_Muzzle_HWSent(1);
+        packet_origin[0] = packet_angles[2] = 0;
+        const mz_hwsent_t *camera = MZ_HW_Sent(mz_hw_ring, 1);
+        Check(camera && camera->time == 1 && camera->eye[0] == 41 && camera->angles[2] == -17,
+              "repeated sequence snapshots the latest camera and send time");
         acknowledge(1, 0, 1.125);
         Check(mz_hw_lastack == -1 && mz_hw_rtt == -1, "disabled ack is ignored");
         acknowledge(1, 1, 1.125);
@@ -2966,7 +2978,7 @@ def first_statement(body):
     return ""
 
 
-HW_ENTRIES = ("CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved", "CL_Muzzle_HWSent",
+HW_ENTRIES = ("CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved",
               "CL_Muzzle_EffectTrail", "CL_Muzzle_NewHWTEnt", "CL_Muzzle_HWTEntSlide",
               "CL_Muzzle_HWPool", "CL_Muzzle_HWPoolSlide", "CL_Muzzle_NewHWEntity", "CL_Muzzle_HWEntities")
 
@@ -3006,9 +3018,6 @@ def source_checks(s):
                      "if (c.hexenworld && !c.follower)\n\t\tmz_hw_consumed = mz_attacktime;"):
             if need not in judge:
                 errs.append("MZ_Judge_Shot lacks %r" % need)
-        if "MZ_HW_Record (mz_hw_ring, sequence, realtime, r_refdef.vieworg, r_refdef.viewangles);" \
-                not in function_body(mz, "CL_Muzzle_HWSent"):
-            errs.append("CL_Muzzle_HWSent must record the camera with the sequence")
         for need in ("MZ_HW_FiringEye (mz_hw_ring, mz_hw_lastack)", "eye = s->eye;", "angles = s->angles;",
                      "MZ_ShotFromEye (org, eye, angles, &c.eye_dist, &c.front, d);",
                      "VectorSubtract (r_refdef.vieworg, eye, m->eyeshift);",
@@ -3088,13 +3097,21 @@ def source_checks(s):
     return errs
 
 
+CAMERA = r"""
+static float packet_origin[3], packet_angles[3];
+float *const V_ViewOrigin = packet_origin, *const V_ViewAngles = packet_angles;
+int packet_enabled;
+double packet_now;
+void CL_Muzzle_HWSent(int sequence);
+"""
+
 def run_fixture(cc, s, td):
     inc = Path(td) / "inc"
     inc.mkdir(exist_ok=True)
     (inc / "cl_muzzle_math.h").write_text(s["math"])
     c = Path(td) / "t.c"
     exe = Path(td) / "t"
-    c.write_text(HARNESS)
+    c.write_text(CAMERA + HARNESS)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                         "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
                        capture_output=True, text=True)
@@ -3117,7 +3134,7 @@ def run_runtime(cc, s, td):
     (inc / "cl_muzzle_math.h").write_text(s["math"])
     c = Path(td) / "r.c"
     exe = Path(td) / "r"
-    c.write_text(RUNTIME_PRELUDE + body + RUNTIME_MAIN)
+    c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                         "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
                        capture_output=True, text=True)
@@ -3141,6 +3158,8 @@ def check(cc, s, td):
         size = re.search(r"#define MAX_EDICTS (\d+)", ENT_STUBS)[1]
         layout = "mod server_client_h2 { pub mod map { pub const MAX_EDICTS: i32 = " + size + "; } }\n"
         layout += "mod cl_storage { pub struct Client { pub time: f64 } #[allow(non_upper_case_globals)] pub static mut cl: Client = Client { time: 0.0 }; }\n"
+        layout += 'mod host_frame { extern "C" { #[link_name="packet_now"] pub static realtime: f64; } }\n'
+        layout += 'mod cl_init { #[repr(C)] pub struct Cvar { pub integer:i32 } extern "C" { #[link_name="packet_enabled"] pub static cl_muzzle_hw:Cvar; } }\n'
         layout += '#[no_mangle] pub unsafe extern "C" fn acknowledge(ack:i32, enabled:bool, now:f64) { engine::acknowledge(ack,enabled,now); }\n'
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", '--cfg=feature="cl_hw_serverdata"',
                         "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.o"), "-"],
@@ -3218,8 +3237,10 @@ MUTANTS = [
     ("CL_Muzzle_NewHWEffect runs with the cvar 0", "muzzle",
      "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\ttype = cl.Effects[idx].type;\n",
      "\ttype = cl.Effects[idx].type;\n", 1),
-    ("CL_Muzzle_HWSent records with the cvar 0", "muzzle",
-     "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\tMZ_HW_Record", "\tMZ_HW_Record", 1),
+    ("CL_Muzzle_HWSent records with the cvar 0", "ring",
+     "if crate::cl_init::cl_muzzle_hw.integer == 0 {", "if false {", 1),
+    ("the packet stores the origin instead of angles", "ring",
+     "        V_ViewAngles,", "        V_ViewOrigin,", 1),
     # the audit's runtime mutants, cl_muzzle.c
     ("the cvar-off put-back restores nothing", "muzzle",
      "\t\t    m->drawn_valid && VectorCompare (m->ent->origin, m->drawn))\n\t\t\tVectorCopy (m->real, m->ent->origin);\n\t}\n}",
