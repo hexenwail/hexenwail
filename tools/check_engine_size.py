@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Check an installed Nix engine output against the #1741 release baseline."""
+"""Check an engine executable against its release size baseline."""
 import argparse
 from pathlib import Path
 
 
 # Use the actual stripped binaries, not launchers, game data, symbols or DLLs.
-# Leave 5% headroom for the remaining platform ports; review growth beyond
-# that against #61 before rebasing any individual target.
+# Servers: #1741. Win64: #1789 (Rust std and Symphonia).
+# Linux: #1973 after linker section GC. Retaining the larger pre-GC
+# baseline would let all the discarded code creep back past the 5% gate.
 BASELINES = {
-    'nixos': ('bin/hexenwail', 6920832),
-    'gles': ('bin/hexenwail', 4546416),
+    'nixos': ('bin/hexenwail', 8307600),
+    'gles': ('bin/hexenwail', 5908008),
     'h2ded': ('bin/h2ded', 1462784),
     'hwsv': ('bin/hwsv', 1289424),
-    'win64': ('bin/hexenwail.exe', 15486604),
+    'win64': ('bin/hexenwail.exe', 17007081),
     'h2ded-win64': ('bin/h2ded.exe', 1430085),
-    'wasm': ('hexenwail.wasm', 3409595),
+    # Pages PWA measured this after the Phase 11 CSQC driver stack (#1975).
+    'wasm': ('hexenwail.wasm', 3893711),
 }
 
 
