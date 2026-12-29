@@ -174,6 +174,7 @@ derived_map() {
 	engine/rust/src/cl_view.rs              engine/hexen2/view.c
 	engine/rust/src/cl_view.rs              engine/h2shared/mathlib.h
 	engine/rust/src/cl_punch.rs             engine/hexen2/view.c
+	engine/rust/src/cl_gun.rs               engine/hexen2/view.c
 	engine/rust/src/cl_palette.rs           engine/hexen2/view.c
 	engine/rust/src/cl_effect.rs            engine/hexen2/cl_effect.notice
 	engine/rust/src/cl_effect.rs            engine/hexen2/effects.h
