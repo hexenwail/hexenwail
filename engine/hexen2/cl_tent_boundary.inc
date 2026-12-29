@@ -19,36 +19,8 @@
  * with this program; if not, write to the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
-#include "quake_sound.h"
 #define STREAM_ATTACHED			16
-/* Quake's copy of sound/<name> under its private name, or NULL when no
- * Quake PAK is mounted or neither game has the file (hknight/hit.wav is
- * not in the shareware PAK). */
-static sfx_t *CL_PrecacheQuakeTEntSound (const char *name)
-{
-	char	path[MAX_QPATH], quake[MAX_QPATH];
-
-	if (FS_QuakeMode () == FS_QUAKE_NONE)
-		return NULL;
-	q_snprintf (path, sizeof(path), "sound/%s", name);
-	if (!FS_FileExists (path, NULL))
-		return NULL;
-	q_snprintf (quake, sizeof(quake), "%s%s", QUAKE_SOUND_PREFIX, name);
-	return S_PrecacheSound (quake);
-}
-extern sfx_t *cl_tent_sounds[12];
-extern const char *CL_TEntSample (size_t index);
 extern sfx_t *CL_TEntSound (int kind, int quake);
-
-/* Rebuild on every S_ClearPrecache, including absent private samples. */
-void CL_PrecacheTEntSounds (void)
-{
-	for (size_t i = 0; i < sizeof(cl_tent_sounds) / sizeof(cl_tent_sounds[0]); i++)
-	{
-		const char *name = CL_TEntSample (i);
-		cl_tent_sounds[i] = i < 7 ? CL_PrecacheQuakeTEntSound (name) : S_PrecacheSound (name);
-	}
-}
 
 struct tent_effect {
 	const char *models[4], *script;
