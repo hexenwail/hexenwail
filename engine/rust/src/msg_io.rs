@@ -18,13 +18,9 @@
 //    static library is built once and linked into all three, so it cannot hold
 //    two definitions of one symbol, and this module defines the union instead.
 //
-//    That is safe because the H2W-only functions are purely additive.  Nothing
-//    compiled without H2W calls any of them: the only callers of the two that
-//    touch a usercmd_t are hexenworld/server/sv_user.c and sv_ents_hw.rs (once
-//    sv_ents.c), and MSG_ReadStringLine's only caller is
-//    hexenworld/server/sv_main.c -- all three are hwsv-only.  The HexenWorld client half that *is* linked into
-//    hexenwail (hexen2/cl_hw.c, built with H2W_INTEGRATED) writes and reads its
-//    usercmds by hand, precisely so it does not need the H2W msg_io.
+//    Those functions are additive. The integrated HexenWorld client shares
+//    the wire encoder through HWCL_WriteUsercmd in cl_predict_hw.rs, not
+//    the server's MSG_WriteUsercmd ABI: its raw inputs are full-width ints.
 //
 // 2. MSG_WriteUsercmd / MSG_ReadUsercmd therefore take the *HexenWorld*
 //    usercmd_t, not Hexen II's.  The two structs have the same size (28 bytes)
@@ -201,7 +197,7 @@ const CM_MSEC: c_int = 1 << 7;
 /// paths mask the same way, so those already agreed byte for byte with Rust's
 /// `as` before this.  Only positive overflow changes anything.
 #[inline]
-pub(crate) fn quantize(f: c_float) -> c_int {
+fn quantize(f: c_float) -> c_int {
     if f >= 2147483648.0 {
         c_int::MIN
     } else {
@@ -278,13 +274,15 @@ pub unsafe extern "C" fn MSG_WriteAngle(sb: *mut SizeBufC, f: c_float) {
     }
 }
 
+#[inline]
+pub(crate) fn angle16(angle: c_float) -> c_int {
+    let bias = if angle >= 0.0 { 0.5 } else { -0.5 };
+    quantize(angle * (65536.0 / 360.0) + bias) & 65535
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteAngle16(sb: *mut SizeBufC, f: c_float) {
-    if f >= 0.0 {
-        MSG_WriteShort(sb, quantize(f * (65536.0 / 360.0) + 0.5) & 65535);
-    } else {
-        MSG_WriteShort(sb, quantize(f * (65536.0 / 360.0) - 0.5) & 65535);
-    }
+    MSG_WriteShort(sb, angle16(f));
 }
 
 #[no_mangle]
@@ -293,63 +291,85 @@ pub unsafe extern "C" fn MSG_WriteUsercmd(
     cmd: *const UsercmdC,
     long_msg: c_int,
 ) {
+    // The server doesn't clamp. Dividing a signed short by four truncates
+    // toward zero exactly like C's (int)(move * 0.25f); WriteChar wraps it.
+    write_hw_usercmd(
+        buf,
+        &(*cmd).angles,
+        [(*cmd).forwardmove.into(), (*cmd).sidemove.into(), (*cmd).upmove.into()],
+        [(*cmd).buttons.into(), (*cmd).impulse.into(), (*cmd).msec.into()],
+        (long_msg != 0).then(|| (*cmd).light_level.into()),
+        |value| value / 4,
+    );
+}
+
+// Presence is determined before rounding, clamping or narrowing: even a
+// move of -1 or a client impulse of 256 needs its zero byte on the wire.
+pub(crate) unsafe fn write_hw_usercmd(
+    buf: *mut SizeBufC,
+    angles: &[c_float; 3],
+    [forward, side, up]: [c_int; 3],
+    [buttons, impulse, msec]: [c_int; 3],
+    light: Option<c_int>,
+    move_byte: impl Fn(c_int) -> c_int,
+) {
     let mut bits: c_int = 0;
-    if (*cmd).angles[0] != 0.0 {
+    if angles[0] != 0.0 {
         bits |= CM_ANGLE1;
     }
-    if (*cmd).angles[2] != 0.0 {
+    if angles[2] != 0.0 {
         bits |= CM_ANGLE3;
     }
-    if (*cmd).forwardmove != 0 {
+    if forward != 0 {
         bits |= CM_FORWARD;
     }
-    if (*cmd).sidemove != 0 {
+    if side != 0 {
         bits |= CM_SIDE;
     }
-    if (*cmd).upmove != 0 {
+    if up != 0 {
         bits |= CM_UP;
     }
-    if (*cmd).buttons != 0 {
+    if buttons != 0 {
         bits |= CM_BUTTONS;
     }
-    if (*cmd).impulse != 0 {
+    if impulse != 0 {
         bits |= CM_IMPULSE;
     }
-    if (*cmd).msec != 0 {
+    if msec != 0 {
         bits |= CM_MSEC;
     }
 
     MSG_WriteByte(buf, bits);
-    if long_msg != 0 {
-        MSG_WriteByte(buf, (*cmd).light_level as c_int);
+    if let Some(light) = light {
+        MSG_WriteByte(buf, light);
     }
 
     if bits & CM_ANGLE1 != 0 {
-        MSG_WriteAngle16(buf, (*cmd).angles[0]);
+        MSG_WriteAngle16(buf, angles[0]);
     }
-    MSG_WriteAngle16(buf, (*cmd).angles[1]);
+    MSG_WriteAngle16(buf, angles[1]);
     if bits & CM_ANGLE3 != 0 {
-        MSG_WriteAngle16(buf, (*cmd).angles[2]);
+        MSG_WriteAngle16(buf, angles[2]);
     }
 
     if bits & CM_FORWARD != 0 {
-        MSG_WriteChar(buf, quantize((*cmd).forwardmove as c_float * 0.25));
+        MSG_WriteChar(buf, move_byte(forward));
     }
     if bits & CM_SIDE != 0 {
-        MSG_WriteChar(buf, quantize((*cmd).sidemove as c_float * 0.25));
+        MSG_WriteChar(buf, move_byte(side));
     }
     if bits & CM_UP != 0 {
-        MSG_WriteChar(buf, quantize((*cmd).upmove as c_float * 0.25));
+        MSG_WriteChar(buf, move_byte(up));
     }
 
     if bits & CM_BUTTONS != 0 {
-        MSG_WriteByte(buf, (*cmd).buttons as c_int);
+        MSG_WriteByte(buf, buttons);
     }
     if bits & CM_IMPULSE != 0 {
-        MSG_WriteByte(buf, (*cmd).impulse as c_int);
+        MSG_WriteByte(buf, impulse);
     }
     if bits & CM_MSEC != 0 {
-        MSG_WriteByte(buf, (*cmd).msec as c_int);
+        MSG_WriteByte(buf, msec);
     }
 }
 

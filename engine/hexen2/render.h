@@ -138,6 +138,14 @@ typedef struct entity_s
 #endif
 } entity_t;
 
+/* Alias poses belong to one model. Never blend across a weapon swap. */
+static inline void R_SetViewModel (entity_t *view, struct qmodel_s *model)
+{
+	if (view->model != model)
+		view->lerpflags |= LERP_RESETANIM;
+	view->model = model;
+}
+
 extern	cvar_t	r_lerp_model_light;
 
 /* Blend only consecutive displayed samples. Another pass in this host

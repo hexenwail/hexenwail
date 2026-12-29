@@ -8,8 +8,8 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export CARGO_TARGET_DIR="$work/target"
-mkdir -p "$work/engine/rust/src"
-cp src/cl_predict_hw.rs "$work/original"
+mkdir -p "$work/engine/rust/src" "$work/original"
+cp src/{cl_predict_hw,msg_io}.rs "$work/original/"
 replay() {
     cargo test --offline --release --manifest-path cl_predict_hw/Cargo.toml --no-run || return 2
     local bins=("$CARGO_TARGET_DIR"/release/deps/cl_predict_hw_rs-*)
@@ -42,9 +42,11 @@ cd "$work/engine/rust"
 survived=0
 count=0
 while IFS='|' read -r name before after; do
-    BEFORE=$before AFTER=$after perl -0pe '
-        s/\Q$ENV{BEFORE}\E/$ENV{AFTER}/g == 1 or die "mutant anchor not unique\n";
-    ' "$work/original" >src/cl_predict_hw.rs
+    cp "$work/original/"*.rs src/
+    BEFORE=$before AFTER=$after perl -0pi -e '
+        $matches += s/\Q$ENV{BEFORE}\E/$ENV{AFTER}/g;
+        END { die "mutant anchor not unique\n" unless $matches == 1 }
+    ' src/{cl_predict_hw,msg_io}.rs
     status=0
     "${kill_cmd[@]}" >"$work/log" 2>&1 || status=$?
     case $status in
