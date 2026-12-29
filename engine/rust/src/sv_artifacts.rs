@@ -1,9 +1,37 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// SC1 artifact counts from Hexen II sv_main.c and HexenWorld sv_ents.c.
+// Inventory masks and artifact counts from Hexen II sv_main.c and HexenWorld sv_ents.c.
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
+
+use crate::msg_io::MSG_WriteByte;
+use crate::sizebuf::SizeBufC;
+
+// Each bit announces one nonzero byte, least significant byte first.
+pub(crate) fn presence(mask: i32) -> i32 {
+    let mut bits = 0;
+    for (i, byte) in mask.to_le_bytes().into_iter().enumerate() {
+        if byte != 0 {
+            bits |= 1 << i;
+        }
+    }
+    bits
+}
+
+pub(crate) unsafe fn write_mask_bytes(msg: *mut SizeBufC, mask: i32) {
+    for byte in mask.to_le_bytes() {
+        if byte != 0 {
+            MSG_WriteByte(msg, i32::from(byte));
+        }
+    }
+}
+
+pub(crate) unsafe fn write_masks(msg: *mut SizeBufC, sc1: i32, sc2: i32) {
+    MSG_WriteByte(msg, presence(sc1) | (presence(sc2) << 4));
+    write_mask_bytes(msg, sc1);
+    write_mask_bytes(msg, sc2);
+}
 
 // Wire order, not struct order. Only H2 needs the extended inventory item ID.
 macro_rules! artifact_counts {

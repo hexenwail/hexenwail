@@ -460,62 +460,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     // The C's `goto end': no inventory traffic, but old_v still refreshes.
     if sc1 != 0 || sc2 != 0 || sc3 != 0 || sc4 != 0 {
         MSG_WriteByte(hc_msg, SVC_UPDATE_INV);
-        // The C's `byte test': which sc bytes are non-zero, as a mask.
-        // sc1/sc2 as u32 so the 0xff000000 test is well-defined.
-        let sc1u = sc1 as u32;
-        let sc2u = sc2 as u32;
-        let mut test: c_int = 0;
-        if sc1u & 0x000000ff != 0 {
-            test |= 1;
-        }
-        if sc1u & 0x0000ff00 != 0 {
-            test |= 2;
-        }
-        if sc1u & 0x00ff0000 != 0 {
-            test |= 4;
-        }
-        if sc1u & 0xff000000 != 0 {
-            test |= 8;
-        }
-        if sc2u & 0x000000ff != 0 {
-            test |= 16;
-        }
-        if sc2u & 0x0000ff00 != 0 {
-            test |= 32;
-        }
-        if sc2u & 0x00ff0000 != 0 {
-            test |= 64;
-        }
-        if sc2u & 0xff000000 != 0 {
-            test |= 128;
-        }
-
-        MSG_WriteByte(hc_msg, test);
-
-        if test & 1 != 0 {
-            MSG_WriteByte(hc_msg, sc1 & 0xff);
-        }
-        if test & 2 != 0 {
-            MSG_WriteByte(hc_msg, (sc1 >> 8) & 0xff);
-        }
-        if test & 4 != 0 {
-            MSG_WriteByte(hc_msg, (sc1 >> 16) & 0xff);
-        }
-        if test & 8 != 0 {
-            MSG_WriteByte(hc_msg, (sc1 >> 24) & 0xff);
-        }
-        if test & 16 != 0 {
-            MSG_WriteByte(hc_msg, sc2 & 0xff);
-        }
-        if test & 32 != 0 {
-            MSG_WriteByte(hc_msg, (sc2 >> 8) & 0xff);
-        }
-        if test & 64 != 0 {
-            MSG_WriteByte(hc_msg, (sc2 >> 16) & 0xff);
-        }
-        if test & 128 != 0 {
-            MSG_WriteByte(hc_msg, (sc2 >> 24) & 0xff);
-        }
+        crate::sv_artifacts::write_masks(hc_msg, sc1, sc2);
 
         macro_rules! wbyte {
             ($acc:ident, $bit:ident, $field:ident) => {
@@ -630,19 +575,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
                 sc4 = (*page).new_items;
                 let sc3u = sc3 as u32;
 
-                test = 0;
-                if sc3u & 0x000000ff != 0 {
-                    test |= 1;
-                }
-                if sc3u & 0x0000ff00 != 0 {
-                    test |= 2;
-                }
-                if sc3u & 0x00ff0000 != 0 {
-                    test |= 4;
-                }
-                if sc3u & 0xff000000 != 0 {
-                    test |= 8;
-                }
+                let mut test = crate::sv_artifacts::presence(sc3);
                 if !(*page).next.is_null() {
                     test |= 16;
                 }
@@ -650,18 +583,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
                 MSG_WriteByte(hc_msg, test);
 
                 if test != 0 {
-                    if test & 1 != 0 {
-                        MSG_WriteByte(hc_msg, sc3 & 0xff);
-                    }
-                    if test & 2 != 0 {
-                        MSG_WriteByte(hc_msg, (sc3 >> 8) & 0xff);
-                    }
-                    if test & 4 != 0 {
-                        MSG_WriteByte(hc_msg, (sc3 >> 16) & 0xff);
-                    }
-                    if test & 8 != 0 {
-                        MSG_WriteByte(hc_msg, (sc3 >> 24) & 0xff);
-                    }
+                    crate::sv_artifacts::write_mask_bytes(hc_msg, sc3);
 
                     for i in 0..u32::BITS {
                         if sc3u & (1u32 << i) != 0 {

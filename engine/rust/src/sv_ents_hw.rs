@@ -1175,30 +1175,7 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
 
     if sc1 != 0 || sc2 != 0 {
         MSG_WriteByte(msg, h.msg_update_inv);
-
-        // `byte test': one bit per non-zero byte of sc1, then of sc2
-        let mut test: c_int = 0;
-        for k in 0..4 {
-            if (sc1 as u32 >> (8 * k)) & 0xff != 0 {
-                test |= 1 << k;
-            }
-            if (sc2 as u32 >> (8 * k)) & 0xff != 0 {
-                test |= 16 << k;
-            }
-        }
-
-        MSG_WriteByte(msg, test);
-
-        for k in 0..4 {
-            if test & (1 << k) != 0 {
-                MSG_WriteByte(msg, (sc1 >> (8 * k)) & 0xff);
-            }
-        }
-        for k in 0..4 {
-            if test & (16 << k) != 0 {
-                MSG_WriteByte(msg, (sc2 >> (8 * k)) & 0xff);
-            }
-        }
+        crate::sv_artifacts::write_masks(msg, sc1, sc2);
 
         let fv = |member: usize| *v.add(member).cast::<f32>();
         let iv = |member: usize| *v.add(member).cast::<c_int>();
