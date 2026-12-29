@@ -547,7 +547,8 @@ def main():
     # Queue both backends together, limiting llvmpipe to one worker each
     # by default. Keep renderer_compare's timed runs out of this pool.
     failed = False
-    with ThreadPoolExecutor(max_workers=int(os.environ.get('CAPTURE_WORKERS', min(4, os.cpu_count() or 1)))) as pool:
+    workers = int(os.environ.get('CAPTURE_WORKERS', min(4, os.cpu_count() or 1)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         pairs = [(pool.submit(render, gl, base, out / 'gl', view, mesa, lp_threads=1),
                   pool.submit(render, gles, base, out / 'gles', view, mesa, lp_threads=1))
                  for view in VIEWS]
