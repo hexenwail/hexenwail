@@ -171,7 +171,7 @@ for target in hexenwail h2ded hwsv; do
                        V_PositionView V_FinishWeapon V_IntermissionView V_ParseDamage v_kicktime v_kickroll v_kickpitch \
                        V_GunFovScale V_GunOffset cl_gun_fovscale cl_gun_x cl_gun_y cl_gun_z \
                        V_InitViewCommands cshift_empty V_UpdateShifts V_ContentsShift \
-                       V_GammaTable V_BlendShifts V_ShiftsChanged V_MixPalette \
+                       V_InitGamma V_UpdateGamma V_BlendShifts V_SoftwarePalette gammatable ramps v_blend v_gamma v_contrast r_watercolor \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_ReadPlayer HWCL_ReadPacketEntities HWCL_ReadBaseline \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \

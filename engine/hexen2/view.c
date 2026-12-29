@@ -104,36 +104,10 @@ static	cvar_t	gl_polyblend = {"gl_polyblend", "1", CVAR_NONE};
 static	cvar_t	gl_cshiftpercent = {"gl_cshiftpercent", "100", CVAR_ARCHIVE};
 #endif
 
-/* Scale each source before combining it, as in Ironwail. Raven's extra
- * shift slot, CSHIFT_INTERVENTION, has no per-source control. */
-static	cvar_t	gl_cshiftpercent_contents = {"gl_cshiftpercent_contents", "100", CVAR_ARCHIVE};
-static	cvar_t	gl_cshiftpercent_damage = {"gl_cshiftpercent_damage", "100", CVAR_ARCHIVE};
-static	cvar_t	gl_cshiftpercent_bonus = {"gl_cshiftpercent_bonus", "100", CVAR_ARCHIVE};
-static	cvar_t	gl_cshiftpercent_powerup = {"gl_cshiftpercent_powerup", "100", CVAR_ARCHIVE};
-static cvar_t *const cshiftpercent[NUM_CSHIFTS] =
-{
-	&gl_cshiftpercent_contents,
-	&gl_cshiftpercent_damage,
-	&gl_cshiftpercent_bonus,
-	&gl_cshiftpercent_powerup,
-	NULL
-};
-
-cvar_t		v_gamma = {"gamma", "1", CVAR_ARCHIVE};
-cvar_t		v_contrast = {"contrast", "1", CVAR_ARCHIVE};
-static cvar_t	r_watercolor = {"r_watercolor", "0", CVAR_ARCHIVE};
-/* 0=classic brown, 1=blue, 2=green, 3=clear */
-
-byte		gammatable[256];	// palette is sent through this
-
-extern void V_GammaTable (byte *table, unsigned short (*rows)[3][256], float gamma, float contrast);
-
-static void V_ShiftScales (float scale[NUM_CSHIFTS])
-{
-	for (int i = 0; i < NUM_CSHIFTS; i++)
-		scale[i] = cshiftpercent[i] ? cshiftpercent[i]->value : 100;
-}
-
+extern cvar_t gl_cshiftpercent_contents, gl_cshiftpercent_damage;
+extern cvar_t gl_cshiftpercent_bonus, gl_cshiftpercent_powerup, r_watercolor;
+extern void V_InitGamma (int gl);
+extern int V_UpdateGamma (int gl);
 extern void V_InitViewCommands (void);
 extern void V_ContentsShift (cshift_t *out, int contents, float water);
 extern void V_UpdateShifts (cshift_t shifts[NUM_CSHIFTS], int active, int quake,
@@ -156,14 +130,10 @@ V_CalcBlend
 =============
 */
 #ifdef	GLQUAKE
-float	v_blend[4];	// rgba 0.0 - 1.0
-
 void V_CalcBlend (void)
 {
-	extern void V_BlendShifts (cshift_t *shifts, const float *scale, float *blend);
-	float scale[NUM_CSHIFTS];
-	V_ShiftScales (scale);
-	V_BlendShifts (cl.cshifts, scale, v_blend);
+	extern void V_BlendShifts (cshift_t *shifts);
+	V_BlendShifts (cl.cshifts);
 }
 #endif	/* GLQUAKE */
 
@@ -174,76 +144,33 @@ V_UpdatePalette
 */
 #ifdef	GLQUAKE
 
-unsigned short	ramps[3][256];
-
 void V_UpdatePalette (void)
 {
 	V_UpdateColorShifts ();
 
-	if (v_gamma.flags & CVAR_CHANGED)
+	if (V_UpdateGamma (1))
 	{
-		if (v_gamma.value > 1.0 || v_gamma.value < (1.0 / GAMMA_MAX))
-			Cvar_SetQuick (&v_gamma, "1");
-		v_gamma.flags &= ~CVAR_CHANGED;
 		vid.recalc_refdef = 1;
-		V_GammaTable (gammatable, &ramps, v_gamma.value, 1);
 		VID_ShiftPalette(NULL);
 	}
 }
 
 #else	/* !GLQUAKE */
-
-extern int V_ShiftsChanged (const cshift_t *shifts, cshift_t *previous, double master,
-		int master_changed, unsigned int changed);
-extern void V_MixPalette (const byte *base, byte *dest, const cshift_t *shifts,
-		const float *scale, double master, const byte *gamma);
+extern int V_SoftwarePalette (const cshift_t *shifts, cshift_t *previous,
+		cvar_t *blend, cvar_t *percent, const byte *base, byte *out, int force);
 
 void V_UpdatePalette (void)
 {
-	unsigned int changed = 0;
-	qboolean	is_new;
-	qboolean	master_changed;
-	double		master = gl_cshiftpercent.value;
-	float scale[NUM_CSHIFTS];
-	byte		pal[768];
+	byte pal[768];
+	int gamma;
 
 	V_UpdateColorShifts ();
-
-	if (!gl_polyblend.integer || !(master > 0))
-		master = 0;
-	else if (master > 100)
-		master = 100;
-	master_changed = ((gl_polyblend.flags | gl_cshiftpercent.flags) & CVAR_CHANGED) != 0;
-	gl_polyblend.flags &= ~CVAR_CHANGED;
-	gl_cshiftpercent.flags &= ~CVAR_CHANGED;
-	for (int i = 0; i < NUM_CSHIFTS; i++)
-	{
-		if (cshiftpercent[i] && (cshiftpercent[i]->flags & CVAR_CHANGED))
-		{
-			changed |= 1u << i;
-			cshiftpercent[i]->flags &= ~CVAR_CHANGED;
-		}
-	}
-	is_new = V_ShiftsChanged (cl.cshifts, cl.prev_cshifts, master, master_changed, changed);
-
-	if ((v_gamma.flags | v_contrast.flags) & CVAR_CHANGED)
-	{
-		if (!(v_gamma.value >= 1.0 / GAMMA_MAX && v_gamma.value <= 1.0))
-			Cvar_SetQuick (&v_gamma, "1");
-		if (v_gamma.flags & CVAR_CHANGED)
-			vid.recalc_refdef = 1;		// force a surface cache flush
-		v_gamma.flags &= ~CVAR_CHANGED;
-		v_contrast.flags &= ~CVAR_CHANGED;
-		V_GammaTable (gammatable, NULL, v_gamma.value, v_contrast.value);
-		is_new = true;
-	}
-
-	if (!is_new)
-		return;
-
-	V_ShiftScales (scale);
-	V_MixPalette (host_basepal, pal, cl.prev_cshifts, scale, master, gammatable);
-	VID_ShiftPalette (pal);
+	gamma = V_UpdateGamma (0);
+	if (gamma & 2)
+		vid.recalc_refdef = 1;
+	if (V_SoftwarePalette (cl.cshifts, cl.prev_cshifts, &gl_polyblend,
+			&gl_cshiftpercent, host_basepal, pal, gamma))
+		VID_ShiftPalette (pal);
 }
 #endif	/* !GLQUAKE */
 
@@ -415,9 +342,9 @@ void V_Init (void)
 	Cvar_RegisterVariable (&r_watercolor);
 
 #ifdef GLQUAKE
-	V_GammaTable (gammatable, &ramps, 1, 1);
+	V_InitGamma (1);
 #else
-	V_GammaTable (gammatable, NULL, 1, 1);
+	V_InitGamma (0);
 #endif
 }
 
