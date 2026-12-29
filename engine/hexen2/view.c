@@ -98,8 +98,6 @@ PALETTE FLASHES
 ==============================================================================
 */
 
-cshift_t	cshift_empty = { {130,80,50}, 0 };
-
 #ifndef GLQUAKE
 /* GL owns these in gl_rmain.c and applies them in R_PolyBlend. */
 static	cvar_t	gl_polyblend = {"gl_polyblend", "1", CVAR_NONE};
@@ -136,57 +134,14 @@ static void V_ShiftScales (float scale[NUM_CSHIFTS])
 		scale[i] = cshiftpercent[i] ? cshiftpercent[i]->value : 100;
 }
 
-/*
-==================
-V_cshift_f
-==================
-*/
-static void V_cshift_f (void)
-{
-	cshift_empty.destcolor[0] = atoi(Cmd_Argv(1));
-	cshift_empty.destcolor[1] = atoi(Cmd_Argv(2));
-	cshift_empty.destcolor[2] = atoi(Cmd_Argv(3));
-	cshift_empty.percent = atoi(Cmd_Argv(4));
-}
-
-/*
-==================
-V_BonusFlash_f
-
-When you run over an item, the server sends this command
-==================
-*/
-static void V_BonusFlash_f (void)
-{
-	cl.cshifts[CSHIFT_BONUS].destcolor[0] = 215;
-	cl.cshifts[CSHIFT_BONUS].destcolor[1] = 186;
-	cl.cshifts[CSHIFT_BONUS].destcolor[2] = 69;
-	cl.cshifts[CSHIFT_BONUS].percent = 50;
-}
-
-static void V_DarkFlash_f (void)
-{
-	cl.cshifts[CSHIFT_BONUS].destcolor[0] = 0;
-	cl.cshifts[CSHIFT_BONUS].destcolor[1] = 0;
-	cl.cshifts[CSHIFT_BONUS].destcolor[2] = 0;
-	cl.cshifts[CSHIFT_BONUS].percent = 255;
-}
-
-static void V_WhiteFlash_f (void)
-{
-	cl.cshifts[CSHIFT_BONUS].destcolor[0] = 255;
-	cl.cshifts[CSHIFT_BONUS].destcolor[1] = 255;
-	cl.cshifts[CSHIFT_BONUS].destcolor[2] = 255;
-	cl.cshifts[CSHIFT_BONUS].percent = 255;
-}
-
-extern void V_ContentsShift (cshift_t *out, int contents, float water, const cshift_t *empty);
+extern void V_InitViewCommands (void);
+extern void V_ContentsShift (cshift_t *out, int contents, float water);
 extern void V_UpdateShifts (cshift_t shifts[NUM_CSHIFTS], int active, int quake,
 		int items, float artifacts, double dt);
 
 void V_SetContentsColor (int contents)
 {
-	V_ContentsShift (&cl.cshifts[CSHIFT_CONTENTS], contents, r_watercolor.value, &cshift_empty);
+	V_ContentsShift (&cl.cshifts[CSHIFT_CONTENTS], contents, r_watercolor.value);
 }
 
 static void V_UpdateColorShifts (void)
@@ -402,12 +357,7 @@ V_Init
 */
 void V_Init (void)
 {
-	Cmd_AddCommand ("v_cshift", V_cshift_f);
-	Cmd_AddCommand ("bf", V_BonusFlash_f);
-	Cmd_AddCommand ("df", V_DarkFlash_f);
-	Cmd_AddCommand ("wf", V_WhiteFlash_f);
-
-	Cmd_AddCommand ("centerview", V_StartPitchDrift);
+	V_InitViewCommands ();
 
 #ifndef GLQUAKE
 	Cvar_RegisterVariable (&gl_polyblend);

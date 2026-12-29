@@ -5,6 +5,7 @@
 
 client_static_t cls;
 client_state_t cl;
+extern cshift_t cshift_empty;
 viddef_t vid;
 double host_frametime;
 static byte base[768], displayed[768];
@@ -174,7 +175,7 @@ int main (void)
 	Check (64, 0, 0, 0, 0, 0);
 	Cvar_SetQuick (&gl_cshiftpercent_contents, "100");
 	cl.cshifts[CSHIFT_DAMAGE] = (cshift_t){{255, 0, 0}, 120};
-	V_BonusFlash_f ();
+	cl.cshifts[CSHIFT_BONUS] = (cshift_t){{215, 186, 69}, 50};
 	cl.v.artifact_active = ARTFLAG_FROZEN;
 	cl.cshifts[CSHIFT_INTERVENTION] = (cshift_t){{255, 255, 255}, 48};
 	Check (128, 120, 50, 65, 0, 48);

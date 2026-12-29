@@ -112,18 +112,45 @@ static mut KICK_PITCH: f32 = 0.0;
 static mut STAIR_Z: f32 = 0.0;
 static mut BLOOD_RNG: u32 = 0x2545_f491;
 
+unsafe extern "C" fn color_shift() {
+    extern "C" {
+        fn atoi(value: *const core::ffi::c_char) -> i32;
+    }
+    crate::cl_palette::cshift_empty =
+        core::array::from_fn(|i| atoi(crate::cmd::Cmd_Argv(i as i32 + 1)));
+}
+
+unsafe extern "C" fn bonus_flash() {
+    cl.shifts[crate::cl_palette::BONUS] = [215, 186, 69, 50];
+}
+
+unsafe extern "C" fn dark_flash() {
+    cl.shifts[crate::cl_palette::BONUS] = [0, 0, 0, 255];
+}
+
+unsafe extern "C" fn white_flash() {
+    cl.shifts[crate::cl_palette::BONUS] = [255; 4];
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn V_InitViewCommands() {
+    use crate::cmd::Cmd_AddCommand;
+    Cmd_AddCommand(c"v_cshift".as_ptr(), Some(color_shift));
+    Cmd_AddCommand(c"bf".as_ptr(), Some(bonus_flash));
+    Cmd_AddCommand(c"df".as_ptr(), Some(dark_flash));
+    Cmd_AddCommand(c"wf".as_ptr(), Some(white_flash));
+    Cmd_AddCommand(c"centerview".as_ptr(), Some(V_StartPitchDrift));
+}
+
 #[cfg(feature = "cl_demo")]
 pub(crate) const REWIND: [crate::cl_demo::Region; 6] = {
     use crate::cl_demo::region;
-    extern "C" {
-        static mut cshift_empty: [i32; 4];
-    }
     [
         region(&raw mut KICK_TIME),
         region(&raw mut KICK_ROLL),
         region(&raw mut KICK_PITCH),
         region(&raw mut crate::cl_punch::v_punchangles),
-        region(&raw mut cshift_empty),
+        region(&raw mut crate::cl_palette::cshift_empty),
         region(&raw mut STAIR_Z),
     ]
 };
