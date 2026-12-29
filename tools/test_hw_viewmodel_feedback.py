@@ -69,17 +69,17 @@ typedef struct { int value; } dlight_t;
 typedef struct { int value; } lightstyle_t;
 typedef struct { int allowoverflow, overflowed; byte *data; int maxsize, cursize; const char *name; } sizebuf_t;
 typedef struct {
-    qmodel_t *model_precache[MAX_MODELS];
-    entity_t viewent;
     vec3_t punchangle;
     double punchtime, time;
+    qmodel_t *model_precache[MAX_MODELS];
+    entity_t viewent;
     efrag_t *free_efrags;
     byte current_frame, current_sequence, reference_frame, last_frame, last_sequence, need_build;
     int num_statics;
 } client_state_t;
 typedef struct { int weaponframe, effects, scale, drawflags, abslight; } hwcl_entity_state_t;
 static struct { int stats[32]; } hwcl_server_state;
-static client_state_t cl;
+client_state_t cl;
 static struct { sizebuf_t message; } cls;
 static struct { int active; } sv;
 static efrag_t cl_efrags[MAX_EFRAGS];
@@ -88,8 +88,11 @@ static entity_t cl_static_entities[8];
 static dlight_t cl_dlights[8];
 static lightstyle_t cl_lightstyle[8];
 static int hwcl_view_drawflags;
-static float host_frametime;
-static vec3_t v_punchangles[2];
+double host_frametime;
+extern vec3_t v_punchangles[2];
+void V_SetPunchAngle(float);
+void V_DecayPunchAngle(void);
+void V_ApplyPunchAngle(vec3_t, float);
 void CL_ShutdownCSProgs(void) {}
 void Host_ClearMemory(void) { memset(&cl, 0, sizeof(cl)); }
 void CL_ClearTEnts(void) {}
@@ -139,6 +142,15 @@ int main(void) {
     cl.punchtime = 10;
     V_SetPunchAngle(-4);
     assert(cl.punchangle[PITCH] == -4 && v_punchangles[0][PITCH] == -4);
+    vec3_t angles = {1,2,3};
+    cl.time = 0.05;
+    V_SetPunchAngle(-4);
+    V_ApplyPunchAngle(angles, 0);
+    assert(angles[0] == 1);
+    V_ApplyPunchAngle(angles, 2);
+    assert(angles[0] == -1 && cl.punchtime == 0);
+    V_ApplyPunchAngle(angles, 1);
+    assert(angles[0] == -5 && angles[1] == 2 && angles[2] == 3);
     host_frametime = 0.1f;
     V_DecayPunchAngle();
     assert(cl.punchangle[PITCH] == -3 && v_punchangles[1][PITCH] == -4);
@@ -179,9 +191,6 @@ int main(void) {
 }
 '''
     source = (prelude +
-              function("engine/hexen2/view.c", "void V_ResetPunchAngle") + "\n" +
-              function("engine/hexen2/view.c", "void V_SetPunchAngle") + "\n" +
-              function("engine/hexen2/view.c", "void V_DecayPunchAngle") + "\n" +
               clear_state + "\n" +
               function("engine/hexen2/cl_hw.c",
                        "static int HWCL_ClampModelFrame") + "\n" +
@@ -192,11 +201,25 @@ int main(void) {
         cfile = Path(tmp) / "presentation.c"
         binary = Path(tmp) / "presentation"
         cfile.write_text(source)
+        # Compile the shipping recoil module against the fixture's client prefix.
+        punch = Path(tmp) / "punch.rs"
+        punch.write_text(r'''
+#![no_std]
+mod cl_storage {
+    #[repr(C)]
+    pub struct Client { pub punch: [f32; 3], pub punch_time: f64, pub time: f64 }
+    extern "C" { pub static mut cl: Client; }
+}
+mod host_frame { extern "C" { pub static host_frametime: f64; } }
+''' + f'#[path = "{ROOT}/engine/rust/src/cl_punch.rs"] mod cl_punch;\n')
+        obj = Path(tmp) / "punch.o"
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
+                        "-O", "-Cpanic=abort", str(punch), "-o", str(obj)], check=True)
         subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
                         "--offline", "--release", "--features", "cl_entities", "--target-dir", tmp], check=True)
         subprocess.run([
             os.environ.get("CC", "cc"), "-std=c99", "-Wall", "-Wextra",
-            "-Werror", str(cfile), str(Path(tmp) / "release/libengine_rs.a"),
+            "-Werror", str(cfile), str(obj), str(Path(tmp) / "release/libengine_rs.a"),
             "-Wl,--gc-sections", "-lm", "-o", str(binary)
         ], check=True)
         subprocess.run([str(binary)], check=True)
