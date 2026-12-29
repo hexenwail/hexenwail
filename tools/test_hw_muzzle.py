@@ -642,7 +642,7 @@ static void Tracking (void)
 		a = assigned[0];
 		Pool1 (8.0 + t1, 50, 0, 0, MZ_PM_MAGICMISSILE);
 		sp = (float)sqrt (tracks[a].vel[0] * tracks[a].vel[0] + tracks[a].vel[1] * tracks[a].vel[1]);
-		Check (sp <= MZ_HW_POOL_MAXSPEED + 1, "a sampled speed is never past the fastest flyer's");
+		Check (sp <= 1500.0f + 1, "a sampled speed is never past the fastest flyer's");
 		o[0][0] = 350; o[0][1] = 0; o[0][2] = 0;	/* theirs, head-on */
 		o[1][0] = 100; o[1][1] = 0; o[1][2] = 0;	/* ours */
 		Pool (8.0 + t2, 2, (const float (*)[3]) o, mm);
@@ -3158,7 +3158,7 @@ def run_fixture(cc, s, td):
     exe = Path(td) / "t"
     c.write_text(CAMERA + HARNESS)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.a"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3181,7 +3181,7 @@ def run_runtime(cc, s, td):
     exe = Path(td) / "r"
     c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.a"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3206,8 +3206,8 @@ def check(cc, s, td):
         layout += 'mod host_frame { extern "C" { #[link_name="packet_now"] pub static realtime: f64; } }\n'
         layout += 'mod cl_init { #[repr(C)] pub struct Cvar { pub integer:i32 } extern "C" { #[link_name="packet_enabled"] pub static cl_muzzle_hw:Cvar; } }\n'
         layout += '#[no_mangle] pub unsafe extern "C" fn acknowledge(ack:i32, enabled:bool, now:f64) { engine::acknowledge(ack,enabled,now); }\n'
-        subprocess.run(["rustc", "--cfg=test", "--edition=2021", "--crate-type=lib", "--emit=obj", '--cfg=feature="cl_hw_serverdata"',
-                        "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.o"), "-"],
+        subprocess.run(["rustc", "--cfg=test", "--edition=2021", "--crate-type=staticlib", '--cfg=feature="cl_hw_serverdata"',
+                        "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.a"), "-"],
                        input=layout + "mod engine {\n" + s["ring"] + "\n}",
                        text=True, check=True)
     return run_fixture(cc, s, td) or run_runtime(cc, s, td)
@@ -3418,35 +3418,32 @@ MUTANTS = [
      "\tcase MZ_NAIL_RAVENSHOT:\n", "\tcase MZ_NAIL_RAVEN:\n\tcase MZ_NAIL_RAVENSHOT:\n", 1),
     ("the nails groups swapped", "math",
      "\t\treturn MZ_HW_POOL (16 + (type & 1));\n", "\t\treturn MZ_HW_POOL (17 - (type & 1));\n", 1),
-    ("drop the continuity check: no gate along the path", "math",
-     "\tif (along < -MZ_HW_POOL_SLACK ||\n\t    along > MZ_HW_POOL_MAXSPEED * (float)(dtm + MZ_HW_POOL_TIC) + MZ_HW_POOL_SLACK)\n\t\treturn -1.0f;\n",
-     "", 1),
-    ("drop the continuity check: no gate across the path", "math",
-     "\t\tif (side2 > side * side)\n\t\t\treturn -1.0f;\n", "\t\tif (side2 > side * side && 0)\n\t\t\treturn -1.0f;\n", 1),
-    ("drop the continuity check: a new track takes anything", "math",
-     "\t\treturn dist2 > reach * reach ? -1.0f : (float)sqrt (dist2);\n", "\t\treturn (float)sqrt (dist2) + 0 * reach;\n", 1),
-    ("swap on crossing: the prediction ignores the velocity", "math",
-     "\t\terr[i] = d[i] - t->vel[i] * (float)dtm;\n", "\t\terr[i] = d[i];\n", 1),
-    ("kinds mix in the matching", "math",
-     "\t\t\t\tif (assign[i] >= 0 || kinds[i] != tracks[k].kind)\n", "\t\t\t\tif (assign[i] >= 0 || (kinds[i] != tracks[k].kind && 0))\n", 1),
-    ("skip free: a missing track lives on", "math",
-     "\t\tif (tracks[k].live && ((tracks[k].misses && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n",
-     "\t\tif (tracks[k].live && ((0 && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n", 1),
-    ("a stall retires every track", "math",
-     "\t\tif (tracks[k].live && ((tracks[k].misses && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n",
-     "\t\tif (tracks[k].live && ((1 && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n", 1),
-    ("a found track still counts as missing", "math",
-     "\t\tt->misses = 0;\n", "", 1),
-    ("an ancient track lives on", "math",
-     "\t\t\t\t\t!(now - tracks[k].time <= MZ_HW_POOL_STALE)))\n", "\t\t\t\t\t0))\n", 1),
-    ("the speed never learnt", "math",
-     "\t\t\tt->hasvel = 1;\n", "", 1),
-    ("never ambiguous", "math",
-     "\t\tif (ab + ba <= aa + bb + MZ_HW_POOL_MARGIN)\n", "\t\tif (ab + ba <= aa + bb + MZ_HW_POOL_MARGIN && 0)\n", 1),
-    ("one volley's missiles ambiguous with each other", "math",
-     "\t\tif (a->kind != b->kind || (a->group && a->group == b->group))\n", "\t\tif (a->kind != b->kind)\n", 1),
-    ("a new track reuses an id", "math",
-     "\t\tt->id = ++*nextid;\n", "\t\tt->id = 1 + 0 * ++*nextid;\n", 1),
+    ("drop the continuity check: no gate along the path", "ring",
+     'along < -SLACK || along > MAX_SPEED * ticks + SLACK', 'false', 1),
+    ("drop the continuity check: no gate across the path", "ring",
+     'dist2 - along * along > side * side', 'false', 1),
+    ("drop the continuity check: a new track takes anything", "ring",
+     'dist2 > reach * reach', 'false', 1),
+    ("swap on crossing: the prediction ignores the velocity", "ring",
+     'd[i] - self.vel[i] * dt as f32', 'd[i]', 1),
+    ("kinds mix in the matching", "ring",
+     ' || kinds[i] != t.kind', '', 1),
+    ("skip free: a missing track lives on", "ring",
+     't.misses != 0 &&', 'false &&', 1),
+    ("a stall retires every track", "ring",
+     't.misses != 0 &&', 'true &&', 1),
+    ("a found track still counts as missing", "ring",
+     'self.misses = 0;', '', 1),
+    ("an ancient track lives on", "ring",
+     '!(age <= 1.0)', 'false', 1),
+    ("the speed never learnt", "ring",
+     'self.hasvel = 1;', '', 1),
+    ("never ambiguous", "ring",
+     'ab + ba <= costs[i] + costs[j] + MARGIN', 'false', 1),
+    ("one volley's missiles ambiguous with each other", "ring",
+     ' || (a.group != 0 && a.group == b.group)', '', 1),
+    ("a new track reuses an id", "ring",
+     'id: *next_id,', 'id: 1,', 1),
     ("drop the off-axis test", "math",
      "\t    (c->eye_dist > MZ_HW_POOL_LATERAL || c->front > MZ_HW_POOL_AHEAD))\n",
      "\t    (c->front > MZ_HW_POOL_AHEAD))\n", 1),
@@ -3465,10 +3462,10 @@ MUTANTS = [
      "\t\trest[i] = offset[i] - eyeshift[i];\n\talong", "\t\trest[i] = offset[i] + 0 * eyeshift[i];\n\talong", 1),
     ("a pooled volley joins within a temp entity's range", "ring",
      "if pooled != 0 { 64.0 } else { 16.0 }", "16.0", 1),
-    ("every pooled kind splits", "math",
-     "\treturn kind == MZ_NAIL_RAVENSHOT;\n", "\treturn kind >= MZ_HW_POOL (0);\n", 1),
-    ("the raven shot never splits", "math",
-     "\treturn kind == MZ_NAIL_RAVENSHOT;\n", "\treturn 0 && kind;\n", 1),
+    ("every pooled kind splits", "ring",
+     'kind == RAVEN_SHOT', 'kind >= 512', 1),
+    ("the raven shot never splits", "ring",
+     'kind == RAVEN_SHOT', 'false', 1),
     # slice 3, cl_muzzle.c
     ("CL_Muzzle_HWPool runs with the cvar 0", "muzzle",
      "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\tif (count > MZ_HW_POOL_ENTRIES)\n",
@@ -3519,20 +3516,16 @@ MUTANTS = [
      "CL_Muzzle_PoolClock (realtime)", "realtime", 1),
     ("the pool clock jumps on a ring miss", "ring",
      "now - POOL_OFFSET", "now", 1),
-    ("drop the speed clamp", "math",
-     "\t\t\t\tsample[k] = len2 > cap * cap ? d[k] * cap / (float)sqrt (len2) : d[k];\n",
-     "\t\t\t\tsample[k] = d[k] + 0 * cap * len2;\n", 1),
-    ("the gate trusts the sampled speed", "math",
-     "\t    along > MZ_HW_POOL_MAXSPEED * (float)(dtm + MZ_HW_POOL_TIC) + MZ_HW_POOL_SLACK)\n",
-     "\t    along > speed * (float)(dtm + MZ_HW_POOL_TIC) + MZ_HW_POOL_SLACK)\n", 1),
-    ("drop the unmatched-entry ambiguity", "math",
-     "\t\tif (aj >= 0 && aj <= MZ_HW_TrackCost (a, orgs[i], now) + MZ_HW_POOL_MARGIN)\n",
-     "\t\tif (aj >= 0 && 0)\n", 1),
-    ("a raven shot's split contests its track", "math",
-     "\t\tif (a->kind != kinds[j] || MZ_HW_PoolSplits (a->kind))\n", "\t\tif (a->kind != kinds[j])\n", 1),
-    ("drop the speed smoothing", "math",
-     "\t\t\t\tt->vel[k] = t->hasvel ? t->vel[k] + 0.5f * (sample[k] - t->vel[k]) : sample[k];\n",
-     "\t\t\t\tt->vel[k] = sample[k];\n", 1),
+    ("drop the speed clamp", "ring",
+     'len2 > cap * cap', 'false', 1),
+    ("the gate trusts the sampled speed", "ring",
+     'along > MAX_SPEED * ticks + SLACK', 'along > speed * ticks + SLACK', 1),
+    ("drop the unmatched-entry ambiguity", "ring",
+     'alt <= costs[i] + MARGIN', 'false', 1),
+    ("a raven shot's split contests its track", "ring",
+     ' || MZ_HW_PoolSplits(a.kind) != 0', '', 1),
+    ("drop the speed smoothing", "ring",
+     '*v + 0.5 * (sample - *v)', 'sample', 1),
     ("a split shot takes another kind's slide", "muzzle",
      " ||\n\t\t    l->efftype != self->efftype)\n", ")\n", 1),
     # slice 4: the packet entities, cl_muzzle_math.h
