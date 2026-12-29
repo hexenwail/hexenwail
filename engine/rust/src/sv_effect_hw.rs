@@ -140,10 +140,13 @@ use core::ptr;
 
 #[path = "sv_effect_init.rs"]
 mod init;
+#[path = "sv_effect_kinds.rs"]
+mod kinds;
 #[path = "sv_effect_wire.rs"]
 mod wire;
 
 use self::init::{copy_parm_vec, EffectStatus};
+use self::kinds::*;
 use crate::c_cast::cvt_c;
 use self::wire::{at, coords, vec3, Vec3};
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
@@ -246,48 +249,7 @@ const PRINT_DEVEL: c_uint = 2;
 /// stdio's EOF; glibc, musl and the Windows CRT all define it as -1.
 const EOF: c_int = -1;
 
-// effects.h; sv_effect_hw_target.c asserts each one.
-const CE_RAIN: c_int = 1;
-const CE_FOUNTAIN: c_int = 2;
-const CE_QUAKE: c_int = 3;
-const CE_WHITE_SMOKE: c_int = 4;
-const CE_BLUESPARK: c_int = 5;
-const CE_YELLOWSPARK: c_int = 6;
-const CE_SM_CIRCLE_EXP: c_int = 7;
-const CE_BG_CIRCLE_EXP: c_int = 8;
-const CE_SM_WHITE_FLASH: c_int = 9;
-const CE_WHITE_FLASH: c_int = 10;
-const CE_YELLOWRED_FLASH: c_int = 11;
-const CE_BLUE_FLASH: c_int = 12;
-const CE_SM_BLUE_FLASH: c_int = 13;
-const CE_RED_FLASH: c_int = 14;
-const CE_SM_EXPLOSION: c_int = 15;
-const CE_LG_EXPLOSION: c_int = 16;
-const CE_FLOOR_EXPLOSION: c_int = 17;
-const CE_RIDER_DEATH: c_int = 18;
-const CE_BLUE_EXPLOSION: c_int = 19;
-const CE_GREEN_SMOKE: c_int = 20;
-const CE_GREY_SMOKE: c_int = 21;
-const CE_RED_SMOKE: c_int = 22;
-const CE_SLOW_WHITE_SMOKE: c_int = 23;
-const CE_REDSPARK: c_int = 24;
-const CE_GREENSPARK: c_int = 25;
-const CE_TELESMK1: c_int = 26;
-const CE_TELESMK2: c_int = 27;
-const CE_ICEHIT: c_int = 28;
-const CE_MEDUSA_HIT: c_int = 29;
-const CE_MEZZO_REFLECT: c_int = 30;
-const CE_FLOOR_EXPLOSION2: c_int = 31;
-const CE_XBOW_EXPLOSION: c_int = 32;
-const CE_NEW_EXPLOSION: c_int = 33;
-const CE_MAGIC_MISSILE_EXPLOSION: c_int = 34;
-const CE_GHOST: c_int = 35;
-const CE_BONE_EXPLOSION: c_int = 36;
-const CE_REDCLOUD: c_int = 37;
-const CE_TELEPORTERPUFFS: c_int = 38;
-const CE_TELEPORTERBODY: c_int = 39;
-const CE_BONESHARD: c_int = 40;
-const CE_BONESHRAPNEL: c_int = 41;
+// HexenWorld's own effects and mission pack IDs; sv_effect_hw_target.c asserts each one.
 const CE_HWMISSILESTAR: c_int = 42;
 const CE_HWEIDOLONSTAR: c_int = 43;
 const CE_HWSHEEPINATOR: c_int = 44;
@@ -333,70 +295,22 @@ const OFS_PARM5: usize = 19;
 const OFS_PARM6: usize = 22;
 const OFS_PARM7: usize = 25;
 
-/// The smoke puffs: origin, velocity and frame length on the wire.
-macro_rules! smoke {
+macro_rules! smoke_qc {
     () => {
-        CE_WHITE_SMOKE
-            | CE_GREEN_SMOKE
-            | CE_GREY_SMOKE
-            | CE_RED_SMOKE
-            | CE_SLOW_WHITE_SMOKE
-            | CE_TELESMK1
-            | CE_TELESMK2
-            | CE_GHOST
-            | CE_REDCLOUD
-            | CE_FLAMESTREAM
-            | CE_ACID_MUZZFL
-            | CE_FLAMEWALL
-            | CE_FLAMEWALL2
-            | CE_ONFIRE
-            | CE_RIPPLE
+        common_smoke_qc!() | CE_RIPPLE
     };
 }
 
-/// The sprite explosions: an origin only.
+/// CE_FLOOR_EXPLOSION3 has a test origin but no payload in HW.
 macro_rules! explosion {
     () => {
-        CE_SM_WHITE_FLASH
-            | CE_YELLOWRED_FLASH
-            | CE_BLUESPARK
-            | CE_YELLOWSPARK
-            | CE_SM_CIRCLE_EXP
-            | CE_BG_CIRCLE_EXP
-            | CE_SM_EXPLOSION
-            | CE_SM_EXPLOSION2
-            | CE_LG_EXPLOSION
-            | CE_FLOOR_EXPLOSION
-            | CE_BLUE_EXPLOSION
-            | CE_REDSPARK
-            | CE_GREENSPARK
-            | CE_ICEHIT
-            | CE_MEDUSA_HIT
-            | CE_MEZZO_REFLECT
-            | CE_FLOOR_EXPLOSION2
-            | CE_XBOW_EXPLOSION
-            | CE_NEW_EXPLOSION
-            | CE_MAGIC_MISSILE_EXPLOSION
-            | CE_BONE_EXPLOSION
-            | CE_BLDRN_EXPL
-            | CE_ACID_HIT
-            | CE_ACID_SPLAT
-            | CE_ACID_EXPL
-            | CE_LBALL_EXPL
-            | CE_FIREWALL_SMALL
-            | CE_FIREWALL_MEDIUM
-            | CE_FIREWALL_LARGE
-            | CE_FBOOM
-            | CE_BOMB
-            | CE_BRN_BOUNCE
-            | CE_LSHOCK
+        common_explosion!() | CE_SM_EXPLOSION2
     };
 }
 
-/// The flashes: an origin only, in the Flash member.
 macro_rules! flash {
     () => {
-        CE_WHITE_FLASH | CE_BLUE_FLASH | CE_SM_BLUE_FLASH | CE_HWSPLITFLASH | CE_RED_FLASH
+        common_flash!() | CE_HWSPLITFLASH
     };
 }
 
@@ -609,11 +523,8 @@ pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
         CE_RAIN => init::rain(e),
         CE_FOUNTAIN => init::fountain(e),
         CE_QUAKE => init::quake(e),
-        CE_WHITE_SMOKE | CE_GREEN_SMOKE | CE_GREY_SMOKE | CE_RED_SMOKE | CE_SLOW_WHITE_SMOKE
-        | CE_TELESMK1 | CE_TELESMK2 | CE_GHOST | CE_REDCLOUD | CE_RIPPLE => init::smoke(e),
-        CE_ACID_MUZZFL | CE_FLAMESTREAM | CE_FLAMEWALL | CE_FLAMEWALL2 | CE_ONFIRE => {
-            init::smoke_mp(e)
-        }
+        smoke_qc!() => init::smoke(e),
+        smoke_mp!() => init::smoke_mp(e),
         explosion!() => init::puff(e, f.smoke_origin),
         flash!() => init::puff(e, f.flash_origin),
         CE_RIDER_DEATH => copy_parm_vec(1, e, f.rd_origin),
