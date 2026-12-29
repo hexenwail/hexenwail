@@ -363,7 +363,39 @@ unsafe fn idle(scale: f32) -> [f32; 3] {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn V_IntermissionView(eye: &mut [f32; 3], angles: &mut [f32; 3]) {
+pub unsafe extern "C" fn V_RenderView() {
+    use crate::cvar::Cvar_SetQuick;
+    extern "C" {
+        static con_forcedup: i32;
+        static V_ViewOrigin: *mut [f32; 3];
+        static V_ViewAngles: *mut [f32; 3];
+        fn V_CalcRefdef();
+        fn CL_Muzzle_ViewReady();
+        fn R_PushDlights();
+        fn R_RenderView();
+    }
+    // The loading plaque can leave the console down after disconnect. Never
+    // submit the previous world to the driver in that interval (#204).
+    if con_forcedup != 0 || cls.state != 2 {
+        return;
+    }
+    if cl.max_clients > 1 {
+        for offset in [&raw mut scr_ofsx, &raw mut scr_ofsy, &raw mut scr_ofsz] {
+            Cvar_SetQuick(offset, c"0".as_ptr());
+        }
+    }
+    if cl.intermission != 0 {
+        intermission_view(&mut *V_ViewOrigin, &mut *V_ViewAngles);
+    } else if cl.paused == 0 {
+        V_CalcRefdef();
+        CL_Muzzle_ViewReady();
+    }
+    // Pausing retains the current camera but must still draw the world.
+    R_PushDlights();
+    R_RenderView();
+}
+
+unsafe fn intermission_view(eye: &mut [f32; 3], angles: &mut [f32; 3]) {
     let ent = &crate::cl_storage::cl_entities[cl.view_entity as usize];
     *eye = ent.origin;
     eye[2] += cl.crouch;
