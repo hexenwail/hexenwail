@@ -5,8 +5,8 @@ on:
     branches: [master]
     tags-ignore:
       - '**'
+  # Check each layer of a stack, not just the final PR to master.
   pull_request:
-    branches: [master]
 
 env:
   # Pinned, never "latest".  Must match pages.yml: the PR check is only worth
