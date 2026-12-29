@@ -200,6 +200,7 @@ static void ParticleQuadState (void)
 static void CheckMipChain (int w, int h, qboolean cutout)
 {
 	byte storage[32 * 17 * 4 + 1], reference[32 * 17 * 4];
+	byte reduced[sizeof(reference) / 2];
 	byte *pixels = storage + 1; /* deliberately unaligned */
 	int i, x, y, c;
 
@@ -208,6 +209,10 @@ static void CheckMipChain (int w, int h, qboolean cutout)
 	while (w > 1 || h > 1)
 	{
 		int nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1;
+		int rw = w, rh = h;
+		GL_MipMap (pixels, reduced, &rw, &rh, cutout);
+		assert (rw == nw && rh == nh);
+		assert (!memcmp (pixels, reference, w * h * 4));
 		for (y = 0; y < nh; y++)
 		for (x = 0; x < nw; x++)
 		for (c = 0; c < 4; c++)
@@ -219,9 +224,26 @@ static void CheckMipChain (int w, int h, qboolean cutout)
 			int v = (top + bottom + 1) / 2;
 			reference[(y * nw + x) * 4 + c] = cutout && c == 3 ? (v >= 128 ? 255 : 0) : v;
 		}
-		GL_MipMap (pixels, &w, &h, cutout);
+		GL_MipMap (pixels, pixels, &w, &h, cutout);
 		assert (w == nw && h == nh);
 		assert (!memcmp (pixels, reference, w * h * 4));
+		assert (!memcmp (reduced, reference, w * h * 4));
+	}
+}
+
+static void CheckAlphaRows (void)
+{
+	/* SIMD groups cross row boundaries; RGB zeros and soft alpha aren't holes. */
+	byte image[5 * 3 * 4] = {0};
+	int i;
+	for (i = 0; i < 15; i++)
+		image[i * 4 + 3] = 1;
+	assert (GL_FirstTransparentRow (image, 5, 3) == -1);
+	for (i = 0; i < 15; i++)
+	{
+		image[i * 4 + 3] = 0;
+		assert (GL_FirstTransparentRow (image, 5, 3) == i / 5);
+		image[i * 4 + 3] = 255;
 	}
 }
 
@@ -232,8 +254,10 @@ int main (void)
 	glpic_t gl = {.texnum = 3, .sh = 1, .th = 1};
 	memcpy (pic.pic.data, &gl, sizeof(gl));
 	char_smalltexture = (drawatlas_t){1, 128, 32};
+	CheckAlphaRows ();
 #ifdef __SSE2__
 	r_simd.integer = 1;
+	CheckAlphaRows ();
 #endif
 	CheckMipChain (32, 17, false);
 	CheckMipChain (16, 16, true);

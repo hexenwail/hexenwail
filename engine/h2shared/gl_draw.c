@@ -2843,15 +2843,14 @@ static inline __m128i GL_MipPairs (const byte *in)
 ================
 GL_MipMap_W
 
-Horizontally halve an RGBA8 image in-place — average each pair of
+Horizontally halve an RGBA8 image — average each pair of
 adjacent input pixels into one output pixel.  SSE2 fast-path processes
 4 output pixels (8 input pixels) per iteration.
 ================
 */
-static void GL_MipMap_W (byte *data, int width, int height)
+static void GL_MipMap_W (const byte *in, byte *out, int width, int height)
 {
 	int		total, i;
-	byte		*out = data, *in = data;
 
 	total = (width >> 1) * height;	/* output pixel count */
 
@@ -2879,17 +2878,16 @@ static void GL_MipMap_W (byte *data, int width, int height)
 ================
 GL_MipMap_H
 
-Vertically halve an RGBA8 image in-place — average each pair of
+Vertically halve an RGBA8 image — average each pair of
 adjacent input rows into one output row.  SSE2 fast-path averages
 16 bytes (4 pixels) per iteration of the inner loop.
 ================
 */
-static void GL_MipMap_H (byte *data, int width, int height)
+static void GL_MipMap_H (const byte *in, byte *out, int width, int height)
 {
 	int		row_bytes = width * 4;
 	int		half_h = height >> 1;
 	int		i, j;
-	byte		*out = data, *in = data;
 
 	for (i = 0; i < half_h; i++)
 	{
@@ -2920,12 +2918,12 @@ static void GL_MipMap_H (byte *data, int width, int height)
 ================
 GL_MipMap
 
-Reduce one level in place. Match Ironwail's rounded horizontal average
+Reduce one level, optionally in place. Match Ironwail's rounded horizontal average
 followed by a rounded vertical average, not a single four-pixel average.
 Fence and holey uploads need binary alpha before the next level reads it.
 ================
 */
-static void GL_MipMap (byte *out, int *width, int *height, qboolean binary_alpha)
+static void GL_MipMap (const byte *in, byte *out, int *width, int *height, qboolean binary_alpha)
 {
 #ifdef __SSE2__
 	/* For complete groups, keep both horizontal results in registers
@@ -2933,7 +2931,7 @@ static void GL_MipMap (byte *out, int *width, int *height, qboolean binary_alpha
 	if (r_simd.integer && (*width & 7) == 0 && *height > 1)
 	{
 		const int stride = *width * 4;
-		const byte *row = out;
+		const byte *row = in;
 		int x, y;
 
 		*width >>= 1;
@@ -2960,12 +2958,13 @@ static void GL_MipMap (byte *out, int *width, int *height, qboolean binary_alpha
 #endif
 	if (*width > 1)
 	{
-		GL_MipMap_W (out, *width, *height);
+		GL_MipMap_W (in, out, *width, *height);
+		in = out;
 		*width >>= 1;
 	}
 	if (*height > 1)
 	{
-		GL_MipMap_H (out, *width, *height);
+		GL_MipMap_H (in, out, *width, *height);
 		*height >>= 1;
 	}
 	if (binary_alpha)
@@ -2974,6 +2973,28 @@ static void GL_MipMap (byte *out, int *width, int *height, qboolean binary_alpha
 		for (i = 0; i < pixels; i++)
 			out[i * 4 + 3] = out[i * 4 + 3] >= 128 ? 255 : 0;
 	}
+}
+
+/* Only zero-alpha texels receive colour. Check after binarizing cutouts. */
+static int GL_FirstTransparentRow (const byte *rgba, int width, int height)
+{
+	int i = 0, pixels = width * height;
+
+#ifdef __SSE2__
+	if (r_simd.integer)
+	{
+		for (; i + 4 <= pixels; i += 4)
+		{
+			__m128i v = _mm_loadu_si128 ((const __m128i *)(rgba + i * 4));
+			if (_mm_movemask_epi8 (_mm_cmpeq_epi8 (v, _mm_setzero_si128 ())) & 0x8888)
+				break;
+		}
+	}
+#endif
+	for (; i < pixels; i++)
+		if (rgba[i * 4 + 3] == 0)
+			return i / width;
+	return -1;
 }
 
 /*
@@ -3030,6 +3051,7 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 	unsigned int	*scaled;
 	int		mark = 0;
 	int		scaled_width, scaled_height;
+	qboolean	private_mips = false;
 
 	scaled_width = glt->width >> gl_picmip.integer;
 	scaled_height = glt->height >> gl_picmip.integer;
@@ -3074,16 +3096,21 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 				((glt->flags & TEX_ALPHA) && (glt->flags & TEX_RGBA));
 		int first_row = -1;
 
-	if (needs_bleed)
+	if (needs_bleed && !is_cutout)
+	{
+		first_row = GL_FirstTransparentRow ((const byte *)data, glt->width, glt->height);
+		private_mips = first_row < 0;
+	}
+
+	if (is_cutout || first_row >= 0)
 	{
 		int i, s = glt->width * glt->height;
 		byte *rgba;
 		unsigned int *cleaned_data;
 
-		if (!mark)
-			mark = Hunk_LowMark();
-		cleaned_data = (unsigned int *) Hunk_AllocName(glt->width * glt->height * sizeof(unsigned int), "texbuf_fence");
-		memcpy(cleaned_data, data, glt->width * glt->height * sizeof(unsigned int));
+		mark = Hunk_LowMark();
+		cleaned_data = (unsigned int *) Hunk_AllocName(s * sizeof(unsigned int), "texbuf_fence");
+		memcpy(cleaned_data, data, s * sizeof(unsigned int));
 
 		rgba = (byte *)cleaned_data;
 
@@ -3095,19 +3122,10 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 				int offset = i * 4;
 				rgba[offset + 3] = (rgba[offset + 3] >= 128) ? 255 : 0;
 			}
+			first_row = GL_FirstTransparentRow (rgba, glt->width, glt->height);
 		}
 
 		data = cleaned_data;
-		/* Only zero-alpha texels receive colour. Check after binarizing
-		 * cutouts. Skip the distance buffer entirely for images without
-		 * holes, and both sweeps can skip rows before the first hole. */
-		for (i = 0; i < s; i++)
-		{
-			if (rgba[i * 4 + 3] != 0)
-				continue;
-			first_row = i / glt->width;
-			break;
-		}
 	}
 
 	if (first_row >= 0)
@@ -3207,19 +3225,31 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 			mark = Hunk_LowMark();
 		scaled = (unsigned int *) Hunk_AllocName(scaled_width * scaled_height * sizeof(unsigned int), "texbuf_upload32");
 		GL_ResampleTexture (data, glt->width, glt->height, scaled, scaled_width, scaled_height);
+		private_mips = false;
 	}
 
 	R_TexImage2D (GL_TEXTURE_2D, glt->texnum, 0, samples, scaled_width, scaled_height, GL_RGBA, GL_UNSIGNED_BYTE, scaled);
 
 	if (glt->flags & TEX_MIPMAP)
 	{
+		const byte	*source = (const byte *)scaled;
 		int		miplevel;
+
+		/* An alpha image with no holes still belongs to the caller.
+		 * Only the first reduction needs a separate destination. Allow
+		 * half the pixels for the unfused horizontal or vertical pass. */
+		if (private_mips && (scaled_width > 1 || scaled_height > 1))
+		{
+			mark = Hunk_LowMark();
+			scaled = (unsigned int *) Hunk_AllocName ((scaled_width * scaled_height / 2) * sizeof(*scaled), "texbuf_mip");
+		}
 
 		miplevel = 0;
 		while (scaled_width > 1 || scaled_height > 1)
 		{
-			GL_MipMap ((byte *)scaled, &scaled_width, &scaled_height,
+			GL_MipMap (source, (byte *)scaled, &scaled_width, &scaled_height,
 				   (glt->flags & (TEX_FENCE | TEX_HOLEY)) != 0);
+			source = (const byte *)scaled;
 			miplevel++;
 
 			R_TexImage2D (GL_TEXTURE_2D, glt->texnum, miplevel, samples, scaled_width, scaled_height, GL_RGBA, GL_UNSIGNED_BYTE, scaled);
@@ -3436,7 +3466,7 @@ static void GL_Upload8_EmbeddedMips (byte *data, gltexture_t *glt)
 	/* generate remaining levels below mip3 using box filter */
 	while (cur_w > 1 || cur_h > 1)
 	{
-		GL_MipMap ((byte *)conv, &cur_w, &cur_h, false);
+		GL_MipMap ((const byte *)conv, (byte *)conv, &cur_w, &cur_h, false);
 		R_TexImage2D(GL_TEXTURE_2D, glt->texnum, gl_level, samples, cur_w, cur_h,
 				GL_RGBA, GL_UNSIGNED_BYTE, conv);
 		gl_level++;
