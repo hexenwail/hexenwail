@@ -35,8 +35,6 @@
 #include "cl_hw.h"
 #endif
 
-static	float	v_dmg_time, v_dmg_roll, v_dmg_pitch;
-
 static	cvar_t	scr_ofsx = {"scr_ofsx", "0", CVAR_NONE};
 static	cvar_t	scr_ofsy = {"scr_ofsy", "0", CVAR_NONE};
 static	cvar_t	scr_ofsz = {"scr_ofsz", "0", CVAR_NONE};
@@ -51,9 +49,7 @@ static	cvar_t	cl_gun_x = {"cl_gun_x", "0", CVAR_ARCHIVE};
 static	cvar_t	cl_gun_y = {"cl_gun_y", "0", CVAR_ARCHIVE};
 static	cvar_t	cl_gun_z = {"cl_gun_z", "0", CVAR_ARCHIVE};
 
-static	cvar_t	v_kicktime = {"v_kicktime", "0.5", CVAR_NONE};
-static	cvar_t	v_kickroll = {"v_kickroll", "0.6", CVAR_NONE};
-static	cvar_t	v_kickpitch = {"v_kickpitch", "0.6", CVAR_NONE};
+extern cvar_t v_kicktime, v_kickroll, v_kickpitch;
 
 static	cvar_t	v_iyaw_cycle = {"v_iyaw_cycle", "2", CVAR_NONE};
 static	cvar_t	v_iroll_cycle = {"v_iroll_cycle", "0.5", CVAR_NONE};
@@ -81,7 +77,6 @@ static	cvar_t	alias_bloodscr = {"bloodscr", "0", CVAR_NONE};
 static	cvar_t	alias_bloodscrtime = {"bloodscrtime", "1", CVAR_NONE};
 static	cvar_t	alias_bloodscralpha = {"bloodscralpha", "1", CVAR_NONE};
 texteff_blood_t	v_bloodscreen;
-static unsigned int	v_bloodscreen_rng = 0x2545F491u;	/* TextEff_Rand, not rand (): see texteff.h */
 
 /* v_gunkick -- ported from Ironwail / QuakeSpasm (johnfitz).  uhexen2-g7a9
  *   0  no weapon kick at all
@@ -182,88 +177,6 @@ static void BuildGammaTable (float g)
 	}
 }
 
-
-/*
-===============
-V_ParseDamage
-===============
-*/
-void V_ParseDamage (void)
-{
-	int		armor, blood;
-	vec3_t	from;
-	int		i;
-	vec3_t	forward, right, up;
-	entity_t	*ent;
-	float	side;
-	float	count;
-
-	armor = MSG_ReadByte ();
-	blood = MSG_ReadByte ();
-	for (i = 0; i < 3; i++)
-		from[i] = MSG_ReadCoord ();
-
-	count = blood*0.5 + armor*0.5;
-	if (count < 10)
-		count = 10;
-
-	cl.faceanimtime = cl.time + 0.2;	// put sbar face into pain frame
-
-	/* Roll once per message, independent of damage and of the server RNG.
-	 * As before, record native hits even with the overlay switched off. */
-	TextEff_BloodHit (&v_bloodscreen, r_bloodscreen.integer, cl.time, armor, blood,
-			  r_bloodscreen_time.value, (int) (TextEff_Rand (&v_bloodscreen_rng) >> 1));
-
-	cl.cshifts[CSHIFT_DAMAGE].percent += 3 * count;
-	if (cl.cshifts[CSHIFT_DAMAGE].percent < 0)
-		cl.cshifts[CSHIFT_DAMAGE].percent = 0;
-	else if (cl.cshifts[CSHIFT_DAMAGE].percent > 150)
-		cl.cshifts[CSHIFT_DAMAGE].percent = 150;
-
-	if (armor > blood)
-	{
-		cl.cshifts[CSHIFT_DAMAGE].destcolor[0] = 200;
-		cl.cshifts[CSHIFT_DAMAGE].destcolor[1] = 100;
-		cl.cshifts[CSHIFT_DAMAGE].destcolor[2] = 100;
-	}
-	else if (armor)
-	{
-		cl.cshifts[CSHIFT_DAMAGE].destcolor[0] = 220;
-		cl.cshifts[CSHIFT_DAMAGE].destcolor[1] = 50;
-		cl.cshifts[CSHIFT_DAMAGE].destcolor[2] = 50;
-	}
-	else
-	{
-		cl.cshifts[CSHIFT_DAMAGE].destcolor[0] = 255;
-		cl.cshifts[CSHIFT_DAMAGE].destcolor[1] = 0;
-		cl.cshifts[CSHIFT_DAMAGE].destcolor[2] = 0;
-	}
-
-//
-// calculate view angle kicks
-//
-	ent = &cl_entities[cl.viewentity];
-
-	VectorSubtract (from, ent->origin, from);
-	VectorNormalizeFast (from);
-
-	AngleVectors (ent->angles, forward, right, up);
-
-	side = DotProduct (from, right);
-	v_dmg_roll = count*side*v_kickroll.value;
-
-	side = DotProduct (from, forward);
-	v_dmg_pitch = count*side*v_kickpitch.value;
-
-	v_dmg_time = v_kicktime.value;
-
-	/* Gamepad rumble on damage — scale intensity by damage amount */
-	{
-		float intensity = count / 80.0f;
-		if (intensity > 1.0f) intensity = 1.0f;
-		IN_GPRumble (intensity, intensity * 0.6f, (unsigned int)(100 + count * 2));
-	}
-}
 
 /*
 ==================
@@ -845,35 +758,6 @@ static void V_AddIdle (void)
 
 
 /*
-==============
-V_CalcViewRoll
-
-Roll is induced by movement and damage
-==============
-*/
-static void V_CalcViewRoll (void)
-{
-	float		side;
-
-	side = V_CalcRoll (cl_entities[cl.viewentity].angles, cl.velocity);
-	r_refdef.viewangles[ROLL] += side;
-
-	if (v_dmg_time > 0)
-	{
-		r_refdef.viewangles[ROLL] += v_dmg_time / v_kicktime.value * v_dmg_roll;
-		r_refdef.viewangles[PITCH] += v_dmg_time / v_kicktime.value * v_dmg_pitch;
-		v_dmg_time -= host_frametime;
-	}
-
-	if (cl.v.health <= 0)
-	{
-		r_refdef.viewangles[ROLL] = 80;	// dead view angle
-		return;
-	}
-}
-
-
-/*
 ==================
 V_CalcIntermissionRefdef
 
@@ -963,7 +847,7 @@ static void V_CalcRefdef (void)
 	r_refdef.vieworg[2] += 1.0/32;
 
 	VectorCopy (cl.viewangles, r_refdef.viewangles);
-	V_CalcViewRoll ();
+	V_CalcViewRoll (r_refdef.viewangles);
 	V_AddIdle ();
 
 	// offsets
@@ -1136,16 +1020,6 @@ void V_RenderView (void)
 V_Init
 =============
 */
-/* Demo rewind (cl_demo.rs, GitHub #76): the damage kick and punch a message
- * sets, and the empty-contents shift a stuffed v_cshift sets. */
-const demo_region_t V_Regions[] = {
-	DEMO_REGION(v_dmg_time),
-	DEMO_REGION(v_dmg_roll),
-	DEMO_REGION(v_dmg_pitch),
-	DEMO_REGION(v_punchangles),
-	DEMO_REGION(cshift_empty),
-};
-
 void V_Init (void)
 {
 	unsigned int	i;

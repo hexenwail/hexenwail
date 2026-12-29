@@ -101,9 +101,97 @@ pub unsafe extern "C" fn V_DriftView() {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn V_CalcRoll(angles: &[f32; 3], velocity: &[f32; 3]) -> f32 {
+pub static mut v_kicktime: CvarC = CvarC::new(c"v_kicktime", c"0.5", 0);
+#[no_mangle]
+pub static mut v_kickroll: CvarC = CvarC::new(c"v_kickroll", c"0.6", 0);
+#[no_mangle]
+pub static mut v_kickpitch: CvarC = CvarC::new(c"v_kickpitch", c"0.6", 0);
+
+static mut KICK_TIME: f32 = 0.0;
+static mut KICK_ROLL: f32 = 0.0;
+static mut KICK_PITCH: f32 = 0.0;
+static mut BLOOD_RNG: u32 = 0x2545_f491;
+
+#[cfg(feature = "cl_demo")]
+pub(crate) const REWIND: [crate::cl_demo::Region; 5] = {
+    use crate::cl_demo::region;
+    extern "C" {
+        static mut cshift_empty: [i32; 4];
+    }
+    [
+        region(&raw mut KICK_TIME),
+        region(&raw mut KICK_ROLL),
+        region(&raw mut KICK_PITCH),
+        region(&raw mut crate::cl_punch::v_punchangles),
+        region(&raw mut cshift_empty),
+    ]
+};
+
+#[no_mangle]
+pub unsafe extern "C" fn V_ParseDamage() {
+    use crate::{
+        movement::{basis, dot},
+        msg_io::{MSG_ReadByte, MSG_ReadCoord},
+        texteff::{Blood, TextEff_BloodHit, TextEff_Rand},
+    };
+    extern "C" {
+        static mut v_bloodscreen: Blood;
+        static r_bloodscreen: CvarC;
+        static r_bloodscreen_time: CvarC;
+        fn IN_GPRumble(low: f32, high: f32, duration: u32);
+    }
+    let armor = MSG_ReadByte();
+    let blood = MSG_ReadByte();
+    let mut from: [f32; 3] = core::array::from_fn(|_| MSG_ReadCoord());
+    let count = ((blood + armor) as f32 * 0.5).max(10.0);
+    cl.face_anim_time = (cl.time + 0.2) as f32;
+    // Always draw once, even with the overlay disabled. Never advance game RNG.
+    let pick = TextEff_Rand(&mut *(&raw mut BLOOD_RNG)) >> 1;
+    TextEff_BloodHit(
+        &mut *(&raw mut v_bloodscreen),
+        r_bloodscreen.integer,
+        cl.time,
+        armor,
+        blood,
+        r_bloodscreen_time.value,
+        pick as i32,
+    );
+    let percent = ((cl.shifts[1][3] as f32 + 3.0 * count) as i32).clamp(0, 150);
+    cl.shifts[1] = if armor > blood {
+        [200, 100, 100, percent]
+    } else if armor != 0 {
+        [220, 50, 50, percent]
+    } else {
+        [255, 0, 0, percent]
+    };
+    let ent = &crate::cl_storage::cl_entities[cl.view_entity as usize];
+    for (coord, origin) in from.iter_mut().zip(ent.origin) {
+        *coord -= origin;
+    }
+    crate::cl_stream::direction(&mut from);
+    let (forward, right, _) = basis(ent.angles);
+    KICK_ROLL = count * dot(from, right) * v_kickroll.value;
+    KICK_PITCH = count * dot(from, forward) * v_kickpitch.value;
+    KICK_TIME = v_kicktime.value;
+    let intensity = (count / 80.0).min(1.0);
+    IN_GPRumble(intensity, intensity * 0.6, (100.0 + count * 2.0) as u32);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn V_CalcViewRoll(angles: &mut [f32; 3]) {
     use crate::player_h2::{cl_rollangle, cl_rollspeed};
-    crate::movement::view_roll(*angles, *velocity, cl_rollangle.value, cl_rollspeed.value)
+    let facing = crate::cl_storage::cl_entities[cl.view_entity as usize].angles;
+    angles[2] +=
+        crate::movement::view_roll(facing, cl.velocity, cl_rollangle.value, cl_rollspeed.value);
+    if KICK_TIME > 0.0 {
+        let weight = KICK_TIME / v_kicktime.value;
+        angles[2] += weight * KICK_ROLL;
+        angles[0] += weight * KICK_PITCH;
+        KICK_TIME = (f64::from(KICK_TIME) - host_frametime) as f32;
+    }
+    if cl.vars.health <= 0.0 {
+        angles[2] = 80.0;
+    }
 }
 
 #[no_mangle]
