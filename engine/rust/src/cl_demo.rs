@@ -49,6 +49,7 @@ extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static CL_Effects_Regions: [Region; 3];
     static CL_Muzzle_Regions: [Region; 2];
+    #[cfg(not(feature = "engine_storage"))]
     static V_Regions: [Region; 5];
     fn CL_Muzzle_AfterRestore();
 }
@@ -467,6 +468,8 @@ pub(crate) const fn region<T>(data: *mut T) -> Region {
 // muzzle state, then view state. Replay fixtures supply their own regions.
 #[cfg(feature = "engine_storage")]
 use crate::{cl_stream::REWIND as CL_TEnts_Regions, cl_effect::REWIND as CL_Effects_Regions};
+#[cfg(feature = "engine_storage")]
+use crate::cl_view::REWIND as V_Regions;
 
 #[repr(C)]
 struct DeltaFrame {

@@ -151,7 +151,7 @@ pub(crate) struct ClientState {
     inventory_order: [i32; 15],
     items: i32,
     pickup_time: [f32; 32],
-    face_anim_time: f32,
+    pub face_anim_time: f32,
     pub vars: EntVars,
     pub shifts: [[i32; 4]; 5],
     previous_shifts: [[i32; 4]; 5],
