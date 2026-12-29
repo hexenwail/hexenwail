@@ -240,6 +240,7 @@ use crate::msg_io::{
 use crate::sizebuf::SizeBufC;
 use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
+use crate::sv_artifacts as inventory;
 use crate::world_hull::facts;
 
 /// sv_ents.c's `MAX_MISSILES`: the length of each of the three lists.
@@ -1079,19 +1080,6 @@ pub unsafe extern "C" fn SV_EmitPacketEntities(client: *mut u8, to: *const Packe
 
 // --- the inventory update (slice G3) ------------------------------------------
 
-/// `ent->v.<member> != host_cl->old_v.<member>` for a float member: a float
-/// compare, so -0.0 equals 0.0 and a NaN differs from everything.
-#[inline(always)]
-unsafe fn f_changed(v: *const u8, old: *const u8, member: usize) -> bool {
-    *v.add(member).cast::<f32>() != *old.add(member).cast::<f32>()
-}
-
-/// The same for an int member (cameramode, the string_t puzzle pieces).
-#[inline(always)]
-unsafe fn i_changed(v: *const u8, old: *const u8, member: usize) -> bool {
-    *v.add(member).cast::<c_int>() != *old.add(member).cast::<c_int>()
-}
-
 /// SV_WriteInventory: svc_update_inv with the SC1 and SC2 masks of every
 /// inventory and stat field of `ent->v` that differs from `host_cl->old_v`
 /// (every bit when `host_cl->send_all_v` is set, which it clears), then the
@@ -1105,6 +1093,13 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
     let old = host_cl.add(h.client_old_v);
     let send_all_v = host_cl.add(h.client_send_all_v).cast::<c_int>();
 
+    // Two offsets come from the world facts rather than the HW target.
+    macro_rules! member {
+        (v_movetype) => { w.v_movetype };
+        (v_flags) => { w.v_flags };
+        ($field:ident) => { h.$field };
+    }
+
     let mut sc1: c_int;
     let mut sc2: c_int;
     if *send_all_v != 0 {
@@ -1117,119 +1112,51 @@ pub unsafe extern "C" fn SV_WriteInventory(host_cl: *mut u8, ent: *mut u8, msg: 
         sc2 = 0;
 
         macro_rules! diff {
-            ($sc:ident, $changed:ident, $member:expr, $bit:ident) => {
-                if $changed(v, old, $member) {
-                    $sc |= h.$bit;
-                }
+            ($mask:ident, $bit:ident, $offset:ident, $ty:ty) => {{
+                let offset = member!($offset);
+                inventory::mark(&mut $mask, h.$bit, *v.add(offset).cast::<$ty>(), *old.add(offset).cast::<$ty>());
+            }};
+            ($bit:ident, $mask:ident, $n:literal, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
+                diff!($mask, $bit, $offset, $ty);
+            };
+            ($bit:ident, $field:ident, $id:literal) => {
+                diff!(sc1, $bit, $field, f32);
             };
         }
-        diff!(sc1, f_changed, h.v_health, sc1_health);
-        diff!(sc1, f_changed, h.v_level, sc1_level);
-        diff!(sc1, f_changed, h.v_intelligence, sc1_intelligence);
-        diff!(sc1, f_changed, h.v_wisdom, sc1_wisdom);
-        diff!(sc1, f_changed, h.v_strength, sc1_strength);
-        diff!(sc1, f_changed, h.v_dexterity, sc1_dexterity);
+        inventory::stats!(diff, sc1);
         // the float against the double sv.time, compared in double
         if *v.add(h.v_teleport_time).cast::<f32>() as f64 > World_SvTime() {
             sc1 |= h.sc1_teleport_time;
         }
-
-        diff!(sc1, f_changed, h.v_bluemana, sc1_bluemana);
-        diff!(sc1, f_changed, h.v_greenmana, sc1_greenmana);
-        diff!(sc1, f_changed, h.v_experience, sc1_experience);
-        macro_rules! diff_count {
-            ($bit:ident, $field:ident, $id:literal) => {
-                diff!(sc1, f_changed, h.$field, $bit);
-            };
-        }
-        crate::sv_artifacts::artifact_counts!(diff_count);
-        diff!(sc1, f_changed, h.v_artifact_active, sc1_artifact_active);
-        diff!(sc1, f_changed, h.v_artifact_low, sc1_artifact_low);
-        diff!(sc1, f_changed, w.v_movetype, sc1_movetype);
-        diff!(sc1, i_changed, h.v_cameramode, sc1_cameramode);
-        diff!(sc1, f_changed, h.v_hasted, sc1_hasted);
-        diff!(sc1, f_changed, h.v_inventory, sc1_inventory);
-        diff!(sc1, f_changed, h.v_rings_active, sc1_rings_active);
-
-        diff!(sc2, f_changed, h.v_rings_low, sc2_rings_low);
-        diff!(sc2, f_changed, h.v_armor_amulet, sc2_amulet);
-        diff!(sc2, f_changed, h.v_armor_bracer, sc2_bracer);
-        diff!(sc2, f_changed, h.v_armor_breastplate, sc2_breastplate);
-        diff!(sc2, f_changed, h.v_armor_helmet, sc2_helmet);
-        diff!(sc2, f_changed, h.v_ring_flight, sc2_flight_t);
-        diff!(sc2, f_changed, h.v_ring_water, sc2_water_t);
-        diff!(sc2, f_changed, h.v_ring_turning, sc2_turning_t);
-        diff!(sc2, f_changed, h.v_ring_regeneration, sc2_regen_t);
-        diff!(sc2, i_changed, h.v_puzzle_inv1, sc2_puzzle1);
-        diff!(sc2, i_changed, h.v_puzzle_inv2, sc2_puzzle2);
-        diff!(sc2, i_changed, h.v_puzzle_inv3, sc2_puzzle3);
-        diff!(sc2, i_changed, h.v_puzzle_inv4, sc2_puzzle4);
-        diff!(sc2, i_changed, h.v_puzzle_inv5, sc2_puzzle5);
-        diff!(sc2, i_changed, h.v_puzzle_inv6, sc2_puzzle6);
-        diff!(sc2, i_changed, h.v_puzzle_inv7, sc2_puzzle7);
-        diff!(sc2, i_changed, h.v_puzzle_inv8, sc2_puzzle8);
-        diff!(sc2, f_changed, h.v_max_health, sc2_maxhealth);
-        diff!(sc2, f_changed, h.v_max_mana, sc2_maxmana);
-        diff!(sc2, f_changed, w.v_flags, sc2_flags);
+        inventory::mana_experience!(diff, sc1);
+        inventory::artifact_counts!(diff);
+        inventory::equipment!(diff, sc1, sc2, byte);
+        inventory::puzzles_and_limits!(diff, sc2);
     }
 
     if sc1 != 0 || sc2 != 0 {
         MSG_WriteByte(msg, h.msg_update_inv);
-        crate::sv_artifacts::write_masks(msg, sc1, sc2);
+        inventory::write_masks(msg, sc1, sc2);
 
-        let fv = |member: usize| *v.add(member).cast::<f32>();
-        let iv = |member: usize| *v.add(member).cast::<c_int>();
         macro_rules! put {
-            ($sc:ident, $bit:ident, $write:ident, $value:expr) => {
-                if $sc & h.$bit != 0 {
-                    $write(msg, $value);
+            ($mask:ident, $bit:ident, $offset:ident, $ty:ty, $wire:ident) => {
+                if $mask & h.$bit != 0 {
+                    inventory::write_field!($wire, msg, *v.add(member!($offset)).cast::<$ty>());
                 }
             };
-        }
-        put!(sc1, sc1_health, MSG_WriteShort, cvt_c(fv(h.v_health)));
-        put!(sc1, sc1_level, MSG_WriteByte, cvt_c(fv(h.v_level)));
-        put!(sc1, sc1_intelligence, MSG_WriteByte, cvt_c(fv(h.v_intelligence)));
-        put!(sc1, sc1_wisdom, MSG_WriteByte, cvt_c(fv(h.v_wisdom)));
-        put!(sc1, sc1_strength, MSG_WriteByte, cvt_c(fv(h.v_strength)));
-        put!(sc1, sc1_dexterity, MSG_WriteByte, cvt_c(fv(h.v_dexterity)));
-        // SC1_TELEPORT_TIME carries no field.
-        put!(sc1, sc1_bluemana, MSG_WriteByte, cvt_c(fv(h.v_bluemana)));
-        put!(sc1, sc1_greenmana, MSG_WriteByte, cvt_c(fv(h.v_greenmana)));
-        put!(sc1, sc1_experience, MSG_WriteLong, cvt_c(fv(h.v_experience)));
-        macro_rules! put_count {
+            ($bit:ident, $mask:ident, $n:literal, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
+                put!($mask, $bit, $offset, $ty, $wire);
+            };
             ($bit:ident, $field:ident, $id:literal) => {
-                put!(sc1, $bit, MSG_WriteByte, cvt_c(fv(h.$field)));
+                put!(sc1, $bit, $field, f32, byte);
             };
         }
-        crate::sv_artifacts::artifact_counts!(put_count);
-        put!(sc1, sc1_artifact_active, MSG_WriteByte, cvt_c(fv(h.v_artifact_active)));
-        put!(sc1, sc1_artifact_low, MSG_WriteByte, cvt_c(fv(h.v_artifact_low)));
-        put!(sc1, sc1_movetype, MSG_WriteByte, cvt_c(fv(w.v_movetype)));
-        put!(sc1, sc1_cameramode, MSG_WriteByte, iv(h.v_cameramode));
-        put!(sc1, sc1_hasted, MSG_WriteFloat, fv(h.v_hasted));
-        put!(sc1, sc1_inventory, MSG_WriteByte, cvt_c(fv(h.v_inventory)));
-        put!(sc1, sc1_rings_active, MSG_WriteByte, cvt_c(fv(h.v_rings_active)));
-
-        put!(sc2, sc2_rings_low, MSG_WriteByte, cvt_c(fv(h.v_rings_low)));
-        put!(sc2, sc2_amulet, MSG_WriteByte, cvt_c(fv(h.v_armor_amulet)));
-        put!(sc2, sc2_bracer, MSG_WriteByte, cvt_c(fv(h.v_armor_bracer)));
-        put!(sc2, sc2_breastplate, MSG_WriteByte, cvt_c(fv(h.v_armor_breastplate)));
-        put!(sc2, sc2_helmet, MSG_WriteByte, cvt_c(fv(h.v_armor_helmet)));
-        put!(sc2, sc2_flight_t, MSG_WriteByte, cvt_c(fv(h.v_ring_flight)));
-        put!(sc2, sc2_water_t, MSG_WriteByte, cvt_c(fv(h.v_ring_water)));
-        put!(sc2, sc2_turning_t, MSG_WriteByte, cvt_c(fv(h.v_ring_turning)));
-        put!(sc2, sc2_regen_t, MSG_WriteByte, cvt_c(fv(h.v_ring_regeneration)));
-        put!(sc2, sc2_puzzle1, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv1)));
-        put!(sc2, sc2_puzzle2, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv2)));
-        put!(sc2, sc2_puzzle3, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv3)));
-        put!(sc2, sc2_puzzle4, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv4)));
-        put!(sc2, sc2_puzzle5, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv5)));
-        put!(sc2, sc2_puzzle6, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv6)));
-        put!(sc2, sc2_puzzle7, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv7)));
-        put!(sc2, sc2_puzzle8, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv8)));
-        put!(sc2, sc2_maxhealth, MSG_WriteShort, cvt_c(fv(h.v_max_health)));
-        put!(sc2, sc2_maxmana, MSG_WriteByte, cvt_c(fv(h.v_max_mana)));
-        put!(sc2, sc2_flags, MSG_WriteFloat, fv(w.v_flags));
+        inventory::stats!(put, sc1);
+        // SC1_TELEPORT_TIME and the H2 timer bits carry no payload here.
+        inventory::mana_experience!(put, sc1);
+        inventory::artifact_counts!(put);
+        inventory::equipment!(put, sc1, sc2, byte);
+        inventory::puzzles_and_limits!(put, sc2);
     }
 
     // the C's `end:', reached with or without a message

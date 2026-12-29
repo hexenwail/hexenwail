@@ -11,6 +11,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/driver.sh"
 mutate() {
 	select_slice "$1"; shift
 	local cases=${HARNESS_CASES:-50000} dir private src orig kind n m name sub rest first g4_start rc
+	local visitor bit action
 	local killed=0 equivalent=0 bad=0
 	local -a sel=("$@")
 	if [[ ! $cases =~ ^[1-9][0-9]*$ ]] || ((cases > 200000 || cases % 500)); then
@@ -40,6 +41,13 @@ mutate() {
 		case $kind in
 			PVS|WALK) src=sv_fat_pvs.rs; kind=KILL ;;
 			APPEARANCE) src=sv_appearance.rs; kind=KILL ;;
+			INVENTORY) src=sv_artifacts.rs; kind=KILL ;;
+			DIFF|PUT)
+				# Override just one visit, not both uses of the shared row.
+				src=sv_ents_hw.rs
+				visitor=${kind,,}; bit=${sub%%|*}; action=${sub#*|}
+				sub='s@macro_rules! '"$visitor"' \{@$&\n            ('"$bit"', \$(\$rest:tt)*) => { '"$action"' };@'
+				kind=KILL ;;
 			*) src=sv_ents_hw.rs ;;
 		esac
 		orig=$engine/rust/src/$src

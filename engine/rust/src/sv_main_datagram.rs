@@ -77,6 +77,7 @@ use crate::net_loop_h2::{MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
 use crate::sv_main_sound::{js_protocol19, SV_MaxDatagram, SV_MaxReliableMessage};
 use crate::server_client_h2::write_angle;
 use crate::c_cast::cvt_c;
+use crate::sv_artifacts as inventory;
 
 const SVC_DAMAGE: c_int = 19;
 const SVC_SETANGLE: c_int = 10;
@@ -96,46 +97,9 @@ const SU_WEAPONFRAME: c_int = 1 << 12;
 const SU_ARMOR: c_int = 1 << 13;
 const SU_WEAPON: c_int = 1 << 14;
 
-const SC1_HEALTH: c_int = 1 << 0;
-const SC1_LEVEL: c_int = 1 << 1;
-const SC1_INTELLIGENCE: c_int = 1 << 2;
-const SC1_WISDOM: c_int = 1 << 3;
-const SC1_STRENGTH: c_int = 1 << 4;
-const SC1_DEXTERITY: c_int = 1 << 5;
 const SC1_WEAPON: c_int = 1 << 6;
-const SC1_BLUEMANA: c_int = 1 << 7;
-const SC1_GREENMANA: c_int = 1 << 8;
-const SC1_EXPERIENCE: c_int = 1 << 9;
-const SC1_ARTIFACT_ACTIVE: c_int = 1 << 25;
-const SC1_ARTIFACT_LOW: c_int = 1 << 26;
-const SC1_MOVETYPE: c_int = 1 << 27;
-const SC1_CAMERAMODE: c_int = 1 << 28;
-const SC1_HASTED: c_int = 1 << 29;
-const SC1_INVENTORY: c_int = 1 << 30;
-const SC1_RINGS_ACTIVE: c_int = 1 << 31;
-
-const SC2_RINGS_LOW: c_int = 1 << 0;
-const SC2_AMULET: c_int = 1 << 1;
-const SC2_BRACER: c_int = 1 << 2;
-const SC2_BREASTPLATE: c_int = 1 << 3;
-const SC2_HELMET: c_int = 1 << 4;
-const SC2_FLIGHT_T: c_int = 1 << 5;
-const SC2_WATER_T: c_int = 1 << 6;
-const SC2_TURNING_T: c_int = 1 << 7;
-const SC2_REGEN_T: c_int = 1 << 8;
 const SC2_HASTE_T: c_int = 1 << 9;
 const SC2_TOME_T: c_int = 1 << 10;
-const SC2_PUZZLE1: c_int = 1 << 11;
-const SC2_PUZZLE2: c_int = 1 << 12;
-const SC2_PUZZLE3: c_int = 1 << 13;
-const SC2_PUZZLE4: c_int = 1 << 14;
-const SC2_PUZZLE5: c_int = 1 << 15;
-const SC2_PUZZLE6: c_int = 1 << 16;
-const SC2_PUZZLE7: c_int = 1 << 17;
-const SC2_PUZZLE8: c_int = 1 << 18;
-const SC2_MAXHEALTH: c_int = 1 << 19;
-const SC2_MAXMANA: c_int = 1 << 20;
-const SC2_FLAGS: c_int = 1 << 21;
 const SC2_OBJ: c_int = 1 << 22;
 const SC2_OBJ2: c_int = 1 << 23;
 
@@ -386,64 +350,27 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
             sc4 = 0;
         }
 
-        // One comparison per stat, against host_client's old_v.  The
-        // macro keeps the sixty-odd lines from drifting; cameramode is
-        // the int field among them.
-        macro_rules! sc {
-            ($acc:ident, $field:ident, $bit:expr) => {
-                if (*ent).v.$field != (*hc_old_v).$field {
-                    $acc |= $bit;
-                }
+        macro_rules! diff {
+            ($mask:ident, $field:ident, $bit:expr) => {
+                inventory::mark(&mut $mask, $bit, (*ent).v.$field, (*hc_old_v).$field);
+            };
+            ($hw_bit:ident, $mask:ident, $n:literal, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
+                diff!($mask, $field, 1 << $n);
             };
         }
-        sc!(sc1, health, SC1_HEALTH);
-        sc!(sc1, level, SC1_LEVEL);
-        sc!(sc1, intelligence, SC1_INTELLIGENCE);
-        sc!(sc1, wisdom, SC1_WISDOM);
-        sc!(sc1, strength, SC1_STRENGTH);
-        sc!(sc1, dexterity, SC1_DEXTERITY);
-        sc!(sc1, weapon, SC1_WEAPON);
-        sc!(sc1, bluemana, SC1_BLUEMANA);
-        sc!(sc1, greenmana, SC1_GREENMANA);
-        sc!(sc1, experience, SC1_EXPERIENCE);
         macro_rules! diff_count {
-            ($bit:ident, $field:ident, $id:literal) => {
-                sc!(sc1, $field, artifact_bit($id));
+            ($hw_bit:ident, $field:ident, $id:literal) => {
+                diff!(sc1, $field, artifact_bit($id));
             };
         }
-        crate::sv_artifacts::artifact_counts!(diff_count);
-        sc!(sc1, artifact_active, SC1_ARTIFACT_ACTIVE);
-        sc!(sc1, artifact_low, SC1_ARTIFACT_LOW);
-        sc!(sc1, movetype, SC1_MOVETYPE);
-        if (*ent).v.cameramode != (*hc_old_v).cameramode {
-            sc1 |= SC1_CAMERAMODE;
-        }
-        sc!(sc1, hasted, SC1_HASTED);
-        sc!(sc1, inventory, SC1_INVENTORY);
-        sc!(sc1, rings_active, SC1_RINGS_ACTIVE);
-        sc!(sc2, rings_low, SC2_RINGS_LOW);
-        sc!(sc2, armor_amulet, SC2_AMULET);
-        sc!(sc2, armor_bracer, SC2_BRACER);
-        sc!(sc2, armor_breastplate, SC2_BREASTPLATE);
-        sc!(sc2, armor_helmet, SC2_HELMET);
-        sc!(sc2, ring_flight, SC2_FLIGHT_T);
-        sc!(sc2, ring_water, SC2_WATER_T);
-        sc!(sc2, ring_turning, SC2_TURNING_T);
-        sc!(sc2, ring_regeneration, SC2_REGEN_T);
-        sc!(sc2, haste_time, SC2_HASTE_T);
-        sc!(sc2, tome_time, SC2_TOME_T);
-        // puzzle_inv* are string_t (int): compared as ints, not floats.
-        sc!(sc2, puzzle_inv1, SC2_PUZZLE1);
-        sc!(sc2, puzzle_inv2, SC2_PUZZLE2);
-        sc!(sc2, puzzle_inv3, SC2_PUZZLE3);
-        sc!(sc2, puzzle_inv4, SC2_PUZZLE4);
-        sc!(sc2, puzzle_inv5, SC2_PUZZLE5);
-        sc!(sc2, puzzle_inv6, SC2_PUZZLE6);
-        sc!(sc2, puzzle_inv7, SC2_PUZZLE7);
-        sc!(sc2, puzzle_inv8, SC2_PUZZLE8);
-        sc!(sc2, max_health, SC2_MAXHEALTH);
-        sc!(sc2, max_mana, SC2_MAXMANA);
-        sc!(sc2, flags, SC2_FLAGS);
+        inventory::stats!(diff, sc1);
+        diff!(sc1, weapon, SC1_WEAPON);
+        inventory::mana_experience!(diff, sc1);
+        inventory::artifact_counts!(diff_count);
+        inventory::equipment!(diff, sc1, sc2, float);
+        diff!(sc2, haste_time, SC2_HASTE_T);
+        diff!(sc2, tome_time, SC2_TOME_T);
+        inventory::puzzles_and_limits!(diff, sc2);
 
         // mission pack, objectives.  info_mask is the file-scope global;
         // client->info_mask is the parameter's.
@@ -460,28 +387,17 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     // The C's `goto end': no inventory traffic, but old_v still refreshes.
     if sc1 != 0 || sc2 != 0 || sc3 != 0 || sc4 != 0 {
         MSG_WriteByte(hc_msg, SVC_UPDATE_INV);
-        crate::sv_artifacts::write_masks(hc_msg, sc1, sc2);
+        inventory::write_masks(hc_msg, sc1, sc2);
 
-        macro_rules! wbyte {
-            ($acc:ident, $bit:ident, $field:ident) => {
-                if $acc & $bit != 0 {
-                    MSG_WriteByte(hc_msg, cvt_c((*ent).v.$field));
+        macro_rules! put {
+            ($mask:ident, $bit:expr, $field:ident, $wire:ident) => {
+                if $mask & $bit != 0 {
+                    inventory::write_field!($wire, hc_msg, (*ent).v.$field);
                 }
             };
-        }
-        if sc1 & SC1_HEALTH != 0 {
-            MSG_WriteShort(hc_msg, cvt_c((*ent).v.health));
-        }
-        wbyte!(sc1, SC1_LEVEL, level);
-        wbyte!(sc1, SC1_INTELLIGENCE, intelligence);
-        wbyte!(sc1, SC1_WISDOM, wisdom);
-        wbyte!(sc1, SC1_STRENGTH, strength);
-        wbyte!(sc1, SC1_DEXTERITY, dexterity);
-        wbyte!(sc1, SC1_WEAPON, weapon);
-        wbyte!(sc1, SC1_BLUEMANA, bluemana);
-        wbyte!(sc1, SC1_GREENMANA, greenmana);
-        if sc1 & SC1_EXPERIENCE != 0 {
-            MSG_WriteLong(hc_msg, cvt_c((*ent).v.experience));
+            ($hw_bit:ident, $mask:ident, $n:literal, $field:ident, $offset:ident, $ty:ty, $wire:ident) => {
+                put!($mask, 1 << $n, $field, $wire);
+            };
         }
         // The fifteen artifact counts, each also refreshing the
         // extended-inventory page the client renders from.
@@ -494,64 +410,14 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
                 }
             };
         }
-        crate::sv_artifacts::artifact_counts!(cnt);
-        if sc1 & SC1_ARTIFACT_ACTIVE != 0 {
-            MSG_WriteFloat(hc_msg, (*ent).v.artifact_active);
-        }
-        if sc1 & SC1_ARTIFACT_LOW != 0 {
-            MSG_WriteFloat(hc_msg, (*ent).v.artifact_low);
-        }
-        wbyte!(sc1, SC1_MOVETYPE, movetype);
-        if sc1 & SC1_CAMERAMODE != 0 {
-            MSG_WriteByte(hc_msg, (*ent).v.cameramode);
-        }
-        if sc1 & SC1_HASTED != 0 {
-            MSG_WriteFloat(hc_msg, (*ent).v.hasted);
-        }
-        wbyte!(sc1, SC1_INVENTORY, inventory);
-        if sc1 & SC1_RINGS_ACTIVE != 0 {
-            MSG_WriteFloat(hc_msg, (*ent).v.rings_active);
-        }
-
-        if sc2 & SC2_RINGS_LOW != 0 {
-            MSG_WriteFloat(hc_msg, (*ent).v.rings_low);
-        }
-        wbyte!(sc2, SC2_AMULET, armor_amulet);
-        wbyte!(sc2, SC2_BRACER, armor_bracer);
-        wbyte!(sc2, SC2_BREASTPLATE, armor_breastplate);
-        wbyte!(sc2, SC2_HELMET, armor_helmet);
-        wbyte!(sc2, SC2_FLIGHT_T, ring_flight);
-        wbyte!(sc2, SC2_WATER_T, ring_water);
-        wbyte!(sc2, SC2_TURNING_T, ring_turning);
-        wbyte!(sc2, SC2_REGEN_T, ring_regeneration);
-        if sc2 & SC2_HASTE_T != 0 {
-            MSG_WriteFloat(hc_msg, (*ent).v.haste_time);
-        }
-        if sc2 & SC2_TOME_T != 0 {
-            MSG_WriteFloat(hc_msg, (*ent).v.tome_time);
-        }
-        macro_rules! puzzle {
-            ($bit:ident, $field:ident) => {
-                if sc2 & $bit != 0 {
-                    MSG_WriteString(hc_msg, PR_GetString((*ent).v.$field));
-                }
-            };
-        }
-        puzzle!(SC2_PUZZLE1, puzzle_inv1);
-        puzzle!(SC2_PUZZLE2, puzzle_inv2);
-        puzzle!(SC2_PUZZLE3, puzzle_inv3);
-        puzzle!(SC2_PUZZLE4, puzzle_inv4);
-        puzzle!(SC2_PUZZLE5, puzzle_inv5);
-        puzzle!(SC2_PUZZLE6, puzzle_inv6);
-        puzzle!(SC2_PUZZLE7, puzzle_inv7);
-        puzzle!(SC2_PUZZLE8, puzzle_inv8);
-        if sc2 & SC2_MAXHEALTH != 0 {
-            MSG_WriteShort(hc_msg, cvt_c((*ent).v.max_health));
-        }
-        wbyte!(sc2, SC2_MAXMANA, max_mana);
-        if sc2 & SC2_FLAGS != 0 {
-            MSG_WriteFloat(hc_msg, (*ent).v.flags);
-        }
+        inventory::stats!(put, sc1);
+        put!(sc1, SC1_WEAPON, weapon, byte);
+        inventory::mana_experience!(put, sc1);
+        inventory::artifact_counts!(cnt);
+        inventory::equipment!(put, sc1, sc2, float);
+        put!(sc2, SC2_HASTE_T, haste_time, float);
+        put!(sc2, SC2_TOME_T, tome_time, float);
+        inventory::puzzles_and_limits!(put, sc2);
 
         // mission pack, objectives.  client->info_mask is the parameter's.
         if sv_protocol > PROTOCOL_RAVEN_111 {
@@ -575,7 +441,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
                 sc4 = (*page).new_items;
                 let sc3u = sc3 as u32;
 
-                let mut test = crate::sv_artifacts::presence(sc3);
+                let mut test = inventory::presence(sc3);
                 if !(*page).next.is_null() {
                     test |= 16;
                 }
@@ -583,7 +449,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
                 MSG_WriteByte(hc_msg, test);
 
                 if test != 0 {
-                    crate::sv_artifacts::write_mask_bytes(hc_msg, sc3);
+                    inventory::write_mask_bytes(hc_msg, sc3);
 
                     for i in 0..u32::BITS {
                         if sc3u & (1u32 << i) != 0 {
