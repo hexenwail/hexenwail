@@ -1532,7 +1532,8 @@ elseif(WIN32)
 elseif(UNIX)
     # The audio staticlib includes Rust std and multiple codec backends.
     # Keep only reachable sections of the linked archive members.
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(RUST_SYMBOL_AUDIT "Retain unreferenced linked symbols for Rust ownership checks" OFF)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT RUST_SYMBOL_AUDIT)
         target_link_options(${EXECUTABLE_NAME} PRIVATE "LINKER:--gc-sections")
     endif()
 
