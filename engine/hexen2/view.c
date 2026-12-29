@@ -39,16 +39,9 @@ extern cvar_t scr_ofsx, scr_ofsy, scr_ofsz;
 
 /* Archived as in Ironwail, as is cl_rollangle below: both are Game Options
  * sliders, and an unarchived slider resets on restart (#1268). */
-static	cvar_t	cl_bob = {"cl_bob", "0.02", CVAR_ARCHIVE};
-static	cvar_t	cl_bobcycle = {"cl_bobcycle", "0.6", CVAR_NONE};
-static	cvar_t	cl_bobup = {"cl_bobup", "0.5", CVAR_NONE};
-extern cvar_t cl_gun_fovscale, cl_gun_x, cl_gun_y, cl_gun_z;
-
-extern cvar_t v_kicktime, v_kickroll, v_kickpitch;
-
-extern cvar_t v_iyaw_cycle, v_iroll_cycle, v_ipitch_cycle;
-extern cvar_t v_iyaw_level, v_iroll_level, v_ipitch_level, v_idlescale;
-
+cvar_t	cl_bob = {"cl_bob", "0.02", CVAR_ARCHIVE};
+cvar_t	cl_bobcycle = {"cl_bobcycle", "0.6", CVAR_NONE};
+cvar_t	cl_bobup = {"cl_bobup", "0.5", CVAR_NONE};
 cvar_t	cl_rollspeed = {"cl_rollspeed", "200", CVAR_NONE};
 cvar_t	cl_rollangle = {"cl_rollangle", "2.0", CVAR_ARCHIVE};
 
@@ -85,7 +78,6 @@ cvar_t	r_viewmodel_quake = {"r_viewmodel_quake", "1", CVAR_ARCHIVE};
 
 extern void V_ApplyPunchAngle (vec3_t angles, float mode);
 
-extern cvar_t v_centermove, v_centerspeed, v_centerrollspeed;
 extern void V_PositionView (vec3_t eye, vec3_t angles, float amount, float period, float up);
 extern void V_FinishWeapon (vec3_t eye, int visible, byte *normal, byte *shaded);
 extern void V_IntermissionView (vec3_t eye, vec3_t angles);
@@ -100,15 +92,12 @@ PALETTE FLASHES
 
 #ifndef GLQUAKE
 /* GL owns these in gl_rmain.c and applies them in R_PolyBlend. */
-static	cvar_t	gl_polyblend = {"gl_polyblend", "1", CVAR_NONE};
-static	cvar_t	gl_cshiftpercent = {"gl_cshiftpercent", "100", CVAR_ARCHIVE};
+cvar_t	gl_polyblend = {"gl_polyblend", "1", CVAR_NONE};
+cvar_t	gl_cshiftpercent = {"gl_cshiftpercent", "100", CVAR_ARCHIVE};
 #endif
 
-extern cvar_t gl_cshiftpercent_contents, gl_cshiftpercent_damage;
-extern cvar_t gl_cshiftpercent_bonus, gl_cshiftpercent_powerup, r_watercolor;
-extern void V_InitGamma (int gl);
+extern cvar_t r_watercolor;
 extern int V_UpdateGamma (int gl);
-extern void V_InitViewCommands (void);
 extern void V_ContentsShift (cshift_t *out, int contents, float water);
 extern void V_UpdateShifts (cshift_t shifts[NUM_CSHIFTS], int active, int quake,
 		int items, float artifacts, double dt);
@@ -275,47 +264,8 @@ void V_RenderView (void)
 	R_RenderView ();
 }
 
-//============================================================================
-
-/*
-=============
-V_Init
-=============
-*/
-void V_Init (void)
+void V_InitBloodScreen (void)
 {
-	V_InitViewCommands ();
-
-#ifndef GLQUAKE
-	Cvar_RegisterVariable (&gl_polyblend);
-	Cvar_RegisterVariable (&gl_cshiftpercent);
-#endif
-	Cvar_RegisterVariable (&gl_cshiftpercent_contents);
-	Cvar_RegisterVariable (&gl_cshiftpercent_damage);
-	Cvar_RegisterVariable (&gl_cshiftpercent_bonus);
-	Cvar_RegisterVariable (&gl_cshiftpercent_powerup);
-	Cvar_RegisterVariable (&v_centermove);
-	Cvar_RegisterVariable (&v_centerspeed);
-	Cvar_RegisterVariable (&v_centerrollspeed);
-
-	Cvar_RegisterVariable (&v_iyaw_cycle);
-	Cvar_RegisterVariable (&v_iroll_cycle);
-	Cvar_RegisterVariable (&v_ipitch_cycle);
-	Cvar_RegisterVariable (&v_iyaw_level);
-	Cvar_RegisterVariable (&v_iroll_level);
-	Cvar_RegisterVariable (&v_ipitch_level);
-
-	Cvar_RegisterVariable (&v_idlescale);
-	Cvar_RegisterVariable (&v_gunkick);
-	Cvar_RegisterVariable (&r_viewmodel_quake);
-	Cvar_RegisterVariable (&cl_gun_fovscale);
-	Cvar_RegisterVariable (&cl_gun_x);
-	Cvar_RegisterVariable (&cl_gun_y);
-	Cvar_RegisterVariable (&cl_gun_z);
-	Cvar_RegisterVariable (&crosshair);
-	Cvar_RegisterVariable (&cl_crossx);
-	Cvar_RegisterVariable (&cl_crossy);
-	Cvar_RegisterVariable (&crosshaircolor);
 	Cvar_RegisterVariable (&r_bloodscreen);
 	Cvar_RegisterVariable (&r_bloodscreen_time);
 	Cvar_RegisterVariable (&r_bloodscreen_alpha);
@@ -323,28 +273,5 @@ void V_Init (void)
 	Cvar_RegisterAlias (&alias_bloodscrtime, &r_bloodscreen_time);
 	Cvar_RegisterAlias (&alias_bloodscralpha, &r_bloodscreen_alpha);
 	TextEff_BloodReset (&v_bloodscreen);
-
-	Cvar_RegisterVariable (&scr_ofsx);
-	Cvar_RegisterVariable (&scr_ofsy);
-	Cvar_RegisterVariable (&scr_ofsz);
-	Cvar_RegisterVariable (&cl_rollspeed);
-	Cvar_RegisterVariable (&cl_rollangle);
-	Cvar_RegisterVariable (&cl_bob);
-	Cvar_RegisterVariable (&cl_bobcycle);
-	Cvar_RegisterVariable (&cl_bobup);
-
-	Cvar_RegisterVariable (&v_kicktime);
-	Cvar_RegisterVariable (&v_kickroll);
-	Cvar_RegisterVariable (&v_kickpitch);
-
-	Cvar_RegisterVariable (&v_gamma);
-	Cvar_RegisterVariable (&v_contrast);
-	Cvar_RegisterVariable (&r_watercolor);
-
-#ifdef GLQUAKE
-	V_InitGamma (1);
-#else
-	V_InitGamma (0);
-#endif
 }
 

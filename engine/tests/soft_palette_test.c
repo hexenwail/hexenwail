@@ -6,6 +6,8 @@
 client_static_t cls;
 client_state_t cl;
 extern cshift_t cshift_empty;
+extern cvar_t gl_cshiftpercent_contents, gl_cshiftpercent_damage;
+extern cvar_t gl_cshiftpercent_bonus, gl_cshiftpercent_powerup;
 viddef_t vid;
 double host_frametime;
 static byte base[768], displayed[768];

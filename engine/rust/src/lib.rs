@@ -594,7 +594,7 @@ pub mod snd_types;
 pub mod render_frame;
 #[cfg(any(feature = "render_frame", all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target"))))]
 mod cl_palette;
-#[cfg(feature = "render_frame")]
+#[cfg(any(feature = "render_frame", all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target"))))]
 mod cl_gun;
 #[cfg(feature = "render_vis")]
 pub mod render_vis;

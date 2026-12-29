@@ -133,13 +133,83 @@ unsafe extern "C" fn white_flash() {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn V_InitViewCommands() {
+pub unsafe extern "C" fn V_Init() {
+    use crate::cl_gun::{cl_gun_fovscale, cl_gun_x, cl_gun_y, cl_gun_z};
+    use crate::cl_palette::{
+        gl_cshiftpercent_bonus, gl_cshiftpercent_contents, gl_cshiftpercent_damage,
+        gl_cshiftpercent_powerup, r_watercolor, v_contrast, v_gamma, V_InitGamma,
+    };
+    use crate::cvar::Cvar_RegisterVariable;
+    use crate::player_h2::{cl_rollangle, cl_rollspeed};
+    extern "C" {
+        fn V_InitBloodScreen();
+        static mut v_gunkick: CvarC;
+        static mut r_viewmodel_quake: CvarC;
+        static mut crosshair: CvarC;
+        static mut cl_crossx: CvarC;
+        static mut cl_crossy: CvarC;
+        static mut crosshaircolor: CvarC;
+        static mut cl_bob: CvarC;
+        static mut cl_bobcycle: CvarC;
+        static mut cl_bobup: CvarC;
+    }
     use crate::cmd::Cmd_AddCommand;
     Cmd_AddCommand(c"v_cshift".as_ptr(), Some(color_shift));
     Cmd_AddCommand(c"bf".as_ptr(), Some(bonus_flash));
     Cmd_AddCommand(c"df".as_ptr(), Some(dark_flash));
     Cmd_AddCommand(c"wf".as_ptr(), Some(white_flash));
     Cmd_AddCommand(c"centerview".as_ptr(), Some(V_StartPitchDrift));
+
+    // GL registers these with the renderer. Software blends in the palette.
+    #[cfg(feature = "platform_web_soft")]
+    {
+        extern "C" {
+            static mut gl_polyblend: CvarC;
+            static mut gl_cshiftpercent: CvarC;
+        }
+        Cvar_RegisterVariable(&raw mut gl_polyblend);
+        Cvar_RegisterVariable(&raw mut gl_cshiftpercent);
+    }
+    Cvar_RegisterVariable(&raw mut gl_cshiftpercent_contents);
+    Cvar_RegisterVariable(&raw mut gl_cshiftpercent_damage);
+    Cvar_RegisterVariable(&raw mut gl_cshiftpercent_bonus);
+    Cvar_RegisterVariable(&raw mut gl_cshiftpercent_powerup);
+    Cvar_RegisterVariable(&raw mut v_centermove);
+    Cvar_RegisterVariable(&raw mut v_centerspeed);
+    Cvar_RegisterVariable(&raw mut v_centerrollspeed);
+    Cvar_RegisterVariable(&raw mut v_iyaw_cycle);
+    Cvar_RegisterVariable(&raw mut v_iroll_cycle);
+    Cvar_RegisterVariable(&raw mut v_ipitch_cycle);
+    Cvar_RegisterVariable(&raw mut v_iyaw_level);
+    Cvar_RegisterVariable(&raw mut v_iroll_level);
+    Cvar_RegisterVariable(&raw mut v_ipitch_level);
+    Cvar_RegisterVariable(&raw mut v_idlescale);
+    Cvar_RegisterVariable(&raw mut v_gunkick);
+    Cvar_RegisterVariable(&raw mut r_viewmodel_quake);
+    Cvar_RegisterVariable(&raw mut cl_gun_fovscale);
+    Cvar_RegisterVariable(&raw mut cl_gun_x);
+    Cvar_RegisterVariable(&raw mut cl_gun_y);
+    Cvar_RegisterVariable(&raw mut cl_gun_z);
+    Cvar_RegisterVariable(&raw mut crosshair);
+    Cvar_RegisterVariable(&raw mut cl_crossx);
+    Cvar_RegisterVariable(&raw mut cl_crossy);
+    Cvar_RegisterVariable(&raw mut crosshaircolor);
+    V_InitBloodScreen();
+    Cvar_RegisterVariable(&raw mut scr_ofsx);
+    Cvar_RegisterVariable(&raw mut scr_ofsy);
+    Cvar_RegisterVariable(&raw mut scr_ofsz);
+    Cvar_RegisterVariable(&raw mut cl_rollspeed);
+    Cvar_RegisterVariable(&raw mut cl_rollangle);
+    Cvar_RegisterVariable(&raw mut cl_bob);
+    Cvar_RegisterVariable(&raw mut cl_bobcycle);
+    Cvar_RegisterVariable(&raw mut cl_bobup);
+    Cvar_RegisterVariable(&raw mut v_kicktime);
+    Cvar_RegisterVariable(&raw mut v_kickroll);
+    Cvar_RegisterVariable(&raw mut v_kickpitch);
+    Cvar_RegisterVariable(&raw mut v_gamma);
+    Cvar_RegisterVariable(&raw mut v_contrast);
+    Cvar_RegisterVariable(&raw mut r_watercolor);
+    V_InitGamma(i32::from(!cfg!(feature = "platform_web_soft")));
 }
 
 #[cfg(feature = "cl_demo")]
