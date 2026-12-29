@@ -14,6 +14,21 @@ use crate::{
     host_frame::host_frametime,
     texteff::Blood,
 };
+// Bob and roll are archived Game Options sliders (#1268).
+#[no_mangle]
+pub static mut cl_bob: CvarC = CvarC::new(c"cl_bob", c"0.02", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut cl_bobcycle: CvarC = CvarC::new(c"cl_bobcycle", c"0.6", 0);
+#[no_mangle]
+pub static mut cl_bobup: CvarC = CvarC::new(c"cl_bobup", c"0.5", 0);
+#[no_mangle]
+pub static mut cl_rollspeed: CvarC = CvarC::new(c"cl_rollspeed", c"200", 0);
+#[no_mangle]
+pub static mut cl_rollangle: CvarC = CvarC::new(c"cl_rollangle", c"2.0", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut v_gunkick: CvarC = CvarC::new(c"v_gunkick", c"2", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut r_viewmodel_quake: CvarC = CvarC::new(c"r_viewmodel_quake", c"1", CVAR_ARCHIVE);
 
 // Native full-screen fade and jsHexen2 countdown share time and alpha.
 #[no_mangle]
@@ -168,16 +183,8 @@ pub unsafe extern "C" fn V_Init() {
         gl_cshiftpercent_bonus, gl_cshiftpercent_contents, gl_cshiftpercent_damage,
         gl_cshiftpercent_powerup, r_watercolor, v_contrast, v_gamma, V_InitGamma,
     };
-    use crate::cvar::{Cvar_RegisterAlias, Cvar_RegisterVariable};
-    use crate::player_h2::{cl_rollangle, cl_rollspeed};
-    extern "C" {
-        static mut v_gunkick: CvarC;
-        static mut r_viewmodel_quake: CvarC;
-        static mut cl_bob: CvarC;
-        static mut cl_bobcycle: CvarC;
-        static mut cl_bobup: CvarC;
-    }
     use crate::cmd::Cmd_AddCommand;
+    use crate::cvar::{Cvar_RegisterAlias, Cvar_RegisterVariable};
     Cmd_AddCommand(c"v_cshift".as_ptr(), Some(color_shift));
     Cmd_AddCommand(c"bf".as_ptr(), Some(bonus_flash));
     Cmd_AddCommand(c"df".as_ptr(), Some(dark_flash));
@@ -303,7 +310,6 @@ pub unsafe extern "C" fn V_ParseDamage() {
 }
 
 unsafe fn view_roll(angles: &mut [f32; 3], facing: [f32; 3]) {
-    use crate::player_h2::{cl_rollangle, cl_rollspeed};
     angles[2] +=
         crate::movement::view_roll(facing, cl.velocity, cl_rollangle.value, cl_rollspeed.value);
     if KICK_TIME > 0.0 {
@@ -396,7 +402,6 @@ pub unsafe extern "C" fn V_RenderView() {
         static con_forcedup: i32;
         static V_ViewOrigin: *mut [f32; 3];
         static V_ViewAngles: *mut [f32; 3];
-        fn V_CalcRefdef();
         fn CL_Muzzle_ViewReady();
         fn R_PushDlights();
         fn R_RenderView();
@@ -414,7 +419,7 @@ pub unsafe extern "C" fn V_RenderView() {
     if cl.intermission != 0 {
         intermission_view(&mut *V_ViewOrigin, &mut *V_ViewAngles);
     } else if cl.paused == 0 {
-        V_CalcRefdef();
+        calc_refdef(&mut *V_ViewOrigin, &mut *V_ViewAngles);
         CL_Muzzle_ViewReady();
     }
     // Pausing retains the current camera but must still draw the world.
@@ -431,21 +436,62 @@ unsafe fn intermission_view(eye: &mut [f32; 3], angles: &mut [f32; 3]) {
     cl.view_model.model = core::ptr::null_mut();
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn V_PositionView(
-    eye: &mut [f32; 3],
-    angles: &mut [f32; 3],
-    amount: f32,
-    period: f32,
-    up: f32,
-) {
+// Raven's original weapon height is the default; zero selects Ironwail's
+// fixed height. Fractional nonzero settings also enable the adjustment.
+fn weapon_height(enabled: f32, size: i32) -> f32 {
+    if enabled == 0.0 {
+        return 0.0;
+    }
+    match size {
+        80 => 0.5,
+        90 | 110.. => 1.0,
+        100 => 2.0,
+        _ => 0.0,
+    }
+}
+
+unsafe fn calc_refdef(eye: &mut [f32; 3], angles: &mut [f32; 3]) {
+    extern "C" {
+        static scr_viewsize: CvarC;
+        static V_Colormap: *const *mut u8;
+        #[cfg(feature = "platform_web_soft")]
+        static mut globalcolormap: u8;
+        #[cfg(feature = "cl_entities_hw")]
+        fn HWCL_Active() -> i32;
+        #[cfg(feature = "cl_entities_hw")]
+        fn HWCL_ViewModelVisible() -> i32;
+    }
+    position_view(eye, angles);
+    cl.view_model.origin[2] += weapon_height(r_viewmodel_quake.value, scr_viewsize.integer);
+    // HW communicates death via PF_DEAD, not a zero weapon stat.
+    #[cfg(feature = "cl_entities_hw")]
+    let visible = HWCL_Active() == 0 || HWCL_ViewModelVisible() != 0;
+    #[cfg(not(feature = "cl_entities_hw"))]
+    let visible = true;
+    let normal = *V_Colormap;
+    #[cfg(feature = "platform_web_soft")]
+    let shaded = &raw mut globalcolormap;
+    #[cfg(not(feature = "platform_web_soft"))]
+    let shaded = normal;
+    finish_weapon(eye, visible, normal, shaded);
+    crate::cl_punch::V_ApplyPunchAngle(angles, v_gunkick.value);
+    if crate::chase::chase_active.integer != 0 {
+        angles[0] = crate::chase::Chase_Update(
+            crate::sv_model_h2::first_hull(cl.world),
+            &*(&raw const cl.view_angles),
+            eye,
+        );
+    }
+}
+
+unsafe fn position_view(eye: &mut [f32; 3], angles: &mut [f32; 3]) {
     drift_view();
     let ent = &mut crate::cl_storage::cl_entities[cl.view_entity as usize];
     ent.angles[0] = -cl.view_angles[0];
     ent.angles[1] = cl.view_angles[1];
     let origin = ent.origin;
     let facing = ent.angles;
-    let bob = calc_bob(amount, period, up);
+    let bob = calc_bob(cl_bob.value, cl_bobcycle.value, cl_bobup.value);
     let step = (host_frametime * 150.0) as f32;
     if cl.crouch > cl.view_height {
         cl.crouch = (cl.crouch - step).max(cl.view_height);
@@ -489,17 +535,11 @@ pub unsafe extern "C" fn V_PositionView(
     ];
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn V_FinishWeapon(
-    eye: &mut [f32; 3],
-    visible: i32,
-    normal: *mut u8,
-    shaded: *mut u8,
-) {
+unsafe fn finish_weapon(eye: &mut [f32; 3], visible: bool, normal: *mut u8, shaded: *mut u8) {
     const RESET_ANIM: i32 = 1 << 2;
     const POWER_MODE: i32 = 2;
     let player = &crate::cl_storage::cl_entities[cl.view_entity as usize];
-    let model = if visible != 0 {
+    let model = if visible {
         let models = &*(&raw const cl.models);
         models
             .get(cl.stats[2] as usize)

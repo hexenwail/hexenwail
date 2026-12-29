@@ -168,7 +168,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_InitInput CL_FixedSpeedChanged CL_GetButtonBits CL_GetImpulse CL_BaseMove CL_AdjustAngles CL_ClampPitch CL_MouseAccel CL_MouseLookActive \
                        V_ResetPitchDrift V_StartPitchDrift V_StopPitchDrift  v_centermove v_centerspeed v_centerrollspeed \
                        V_ResetPunchAngle V_SetPunchAngle V_DecayPunchAngle V_ApplyPunchAngle v_punchangles \
-                       V_PositionView V_FinishWeapon V_RenderView V_ParseDamage v_kicktime v_kickroll v_kickpitch \
+                       cl_bob cl_bobcycle cl_bobup v_gunkick r_viewmodel_quake V_RenderView V_ParseDamage v_kicktime v_kickroll v_kickpitch \
                        v_bloodscreen r_bloodscreen r_bloodscreen_alpha r_bloodscreen_time crosshair crosshaircolor cl_crossx cl_crossy \
                        V_GunFovScale V_GunOffset cl_gun_fovscale cl_gun_x cl_gun_y cl_gun_z \
                        V_Init cshift_empty V_UpdateShifts V_ContentsShift \
@@ -223,6 +223,8 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" Host_NextTick 0
         check_count "$file" Host_DriveTicks 0
         check_count "$file" Host_TryRenderFrame "$wad"
+        check_count "$archive" cl_rollspeed "$h2"
+        check_count "$archive" cl_rollangle "$h2"
         for sym in Host_Frame serverprofile host_framerate host_timescale Host_FilterTime; do
             check_count "$file" "$sym" "$h2"
         done
