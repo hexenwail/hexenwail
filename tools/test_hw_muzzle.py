@@ -1673,9 +1673,8 @@ ENT_STUBS = r"""
 #define MAX_EDICTS 64
 #define BE_ON 1
 static entity_t cl_entities[MAX_EDICTS];
-static qmodel_t *mz_life_model[MAX_EDICTS];
-static double mz_life_time[MAX_EDICTS];
-static qboolean mz_removed[MAX_EDICTS];
+extern void CL_Muzzle_Remember (int num, const qmodel_t *model, double now);
+extern void CL_Muzzle_ResetHistory (void);
 static qboolean HWCL_Active (void) { return true; }
 static mzslide_t *MZ_Parent (int num) { (void) num; return NULL; }
 static void R_RemoveEfrags (entity_t *ent) { ent->efrag = NULL; }
@@ -3104,7 +3103,7 @@ def run_runtime(cc, s, td):
     exe = Path(td) / "r"
     c.write_text(RUNTIME_PRELUDE + body + RUNTIME_MAIN)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3525,6 +3524,13 @@ def main():
         sys.exit("FAIL: no C compiler")
     srcs = {k: (ROOT / v).read_text() for k, v in FILES.items()}
     with tempfile.TemporaryDirectory() as td:
+        # Link the same slot history as production, sized for ENT_STUBS.
+        size = re.search(r"#define MAX_EDICTS (\d+)", ENT_STUBS)[1]
+        layout = "mod server_client_h2 { pub mod map { pub const MAX_EDICTS: i32 = " + size + "; } }\n"
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
+                        "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.o"), "-"],
+                       input=layout + (ROOT / "engine/rust/src/cl_muzzle.rs").read_text(),
+                       text=True, check=True)
         err = check(cc, srcs, td)
         if err:
             sys.exit("FAIL: cl_muzzle in HexenWorld (#574):\n" + err)

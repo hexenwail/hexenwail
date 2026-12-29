@@ -1,8 +1,76 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
-// Retail weapon tips from hexen2/cl_muzzle.c (#567).
+// Projectile lifetimes and retail weapon tips from hexen2/cl_muzzle.c (#567).
 
 use core::ffi::{c_char, CStr};
+
+use crate::server_client_h2::map::MAX_EDICTS;
+
+// Per-slot history deliberately survives a demo seek. Only the one-shot
+// svc_clear_edicts flags are discarded when restoring a snapshot.
+#[derive(Clone, Copy)]
+struct Life {
+    model: *const u8,
+    time: f64,
+}
+const EMPTY: Life = Life {
+    model: core::ptr::null(),
+    time: 0.0,
+};
+static mut LIFE: [Life; MAX_EDICTS as usize] = [EMPTY; MAX_EDICTS as usize];
+static mut REMOVED: [u32; (MAX_EDICTS as usize).div_ceil(32)] =
+    [0; (MAX_EDICTS as usize).div_ceil(32)];
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_SameLife(num: i32, model: *const u8, now: f64) -> i32 {
+    let Some(last) = (&*(&raw const LIFE)).get(num as usize) else {
+        return 0;
+    };
+    // ED_Alloc normally holds freed slots for half a second. As before, a
+    // same-model reuse during the first two map seconds can look like a resend.
+    (model == last.model && now >= last.time && now - last.time < 0.5) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_Remember(num: i32, model: *const u8, now: f64) {
+    if let Some(last) = (&mut *(&raw mut LIFE)).get_mut(num as usize) {
+        *last = Life { model, time: now };
+    }
+}
+
+unsafe fn removal(num: i32, set: bool) -> i32 {
+    if num <= 0 || num >= MAX_EDICTS {
+        return 0;
+    }
+    let mask = 1u32 << (num & 31);
+    let word = &mut REMOVED[num as usize / 32];
+    let was_set = *word & mask != 0;
+    if set {
+        *word |= mask;
+    } else {
+        *word &= !mask;
+    }
+    was_set as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_Removed(num: i32) {
+    removal(num, true);
+}
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_TakeRemoved(num: i32) -> i32 {
+    removal(num, false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_ResetRemoved() {
+    (*(&raw mut REMOVED)).fill(0);
+}
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_ResetHistory() {
+    (*(&raw mut LIFE)).fill(EMPTY);
+    CL_Muzzle_ResetRemoved();
+}
 
 // Forward, right, up in the firing frame (+Y in the model is left). The
 // spellbook uses the casting hand, not the book corner (#583). Portals
