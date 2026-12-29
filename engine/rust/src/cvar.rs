@@ -199,8 +199,8 @@ const Z_MAINZONE: c_int = 1 << 0;
     not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target"))
 )))]
 pub(crate) const CVAR_ARCHIVE: c_uint = 1 << 0;
-#[cfg(feature = "cvar")]
-const CVAR_CHANGED: c_uint = 1 << 4;
+#[cfg(any(feature = "cvar", feature = "render_frame", feature = "engine_storage"))]
+pub(crate) const CVAR_CHANGED: c_uint = 1 << 4;
 #[cfg(any(feature = "cvar", feature = "engine_storage"))]
 pub(crate) const CVAR_ROM: c_uint = 1 << 6;
 #[cfg(feature = "cvar")]

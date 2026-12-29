@@ -4,6 +4,85 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // Palette sources shared by the GL and software clients (hexen2/view.c).
 
+use crate::cvar::{CvarC, CVAR_ARCHIVE, CVAR_CHANGED};
+
+#[no_mangle]
+pub static mut gl_cshiftpercent_contents: CvarC =
+    CvarC::new(c"gl_cshiftpercent_contents", c"100", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut gl_cshiftpercent_damage: CvarC =
+    CvarC::new(c"gl_cshiftpercent_damage", c"100", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut gl_cshiftpercent_bonus: CvarC =
+    CvarC::new(c"gl_cshiftpercent_bonus", c"100", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut gl_cshiftpercent_powerup: CvarC =
+    CvarC::new(c"gl_cshiftpercent_powerup", c"100", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut v_gamma: CvarC = CvarC::new(c"gamma", c"1", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut v_contrast: CvarC = CvarC::new(c"contrast", c"1", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut r_watercolor: CvarC = CvarC::new(c"r_watercolor", c"0", CVAR_ARCHIVE);
+
+#[no_mangle]
+pub static mut gammatable: [u8; 256] = [0; 256];
+#[export_name = "ramps"]
+pub static mut RAMPS: [[u16; 256]; 3] = [[0; 256]; 3];
+#[no_mangle]
+pub static mut v_blend: [f32; 4] = [0.0; 4];
+
+fn controls() -> [*mut CvarC; 4] {
+    [
+        &raw mut gl_cshiftpercent_contents,
+        &raw mut gl_cshiftpercent_damage,
+        &raw mut gl_cshiftpercent_bonus,
+        &raw mut gl_cshiftpercent_powerup,
+    ]
+}
+
+unsafe fn scales() -> [f32; 5] {
+    // Raven's intervention slot has no per-source control.
+    let [a, b, c, d] = controls().map(|p| (*p).value);
+    [a, b, c, d, 100.0]
+}
+
+unsafe fn take_changed(var: *mut CvarC) -> bool {
+    let changed = (*var).flags & CVAR_CHANGED != 0;
+    (*var).flags &= !CVAR_CHANGED;
+    changed
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn V_InitGamma(gl: i32) {
+    gamma_table(gl != 0, 1.0, 1.0);
+}
+
+// Bit 0 requests a palette upload, bit 1 a surface cache flush.
+#[no_mangle]
+pub unsafe extern "C" fn V_UpdateGamma(gl: i32) -> i32 {
+    extern "C" {
+        fn Cvar_SetQuick(var: *mut CvarC, value: *const core::ffi::c_char);
+    }
+    let gl = gl != 0;
+    if v_gamma.flags & CVAR_CHANGED == 0 && (gl || v_contrast.flags & CVAR_CHANGED == 0) {
+        return 0;
+    }
+    let g = f64::from(v_gamma.value);
+    if g < 1.0 / 3.0 || g > 1.0 || (!gl && g.is_nan()) {
+        Cvar_SetQuick(&raw mut v_gamma, c"1".as_ptr());
+    }
+    let flush = take_changed(&raw mut v_gamma);
+    let contrast = if gl {
+        1.0
+    } else {
+        take_changed(&raw mut v_contrast);
+        v_contrast.value
+    };
+    gamma_table(gl, v_gamma.value, contrast);
+    1 | ((flush as i32) << 1)
+}
+
 type Shift = [i32; 4];
 pub(crate) const BONUS: usize = 2;
 const POWERUP: usize = 3;
@@ -88,13 +167,13 @@ pub extern "C" fn V_UpdateShifts(
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn V_GammaTable(
-    table: &mut [u8; 256],
-    ramps: *mut [[u16; 256]; 3],
-    gamma: f32,
-    contrast: f32,
-) {
+unsafe fn gamma_table(gl: bool, gamma: f32, contrast: f32) {
+    let table = &mut *(&raw mut gammatable);
+    let ramps = if gl {
+        &raw mut RAMPS
+    } else {
+        core::ptr::null_mut()
+    };
     extern "C" {
         fn pow(base: f64, exponent: f64) -> f64;
     }
@@ -122,7 +201,9 @@ pub unsafe extern "C" fn V_GammaTable(
 }
 
 #[no_mangle]
-pub extern "C" fn V_BlendShifts(shifts: &mut [Shift; 5], scale: &[f32; 5], out: &mut [f32; 4]) {
+pub unsafe extern "C" fn V_BlendShifts(shifts: &mut [Shift; 5]) {
+    let scale = &scales();
+    let out = &mut *(&raw mut v_blend);
     let mut rgb = [0.0f32; 3];
     let mut alpha = 0.0;
     for (s, &strength) in shifts.iter_mut().zip(scale) {
@@ -147,28 +228,26 @@ pub extern "C" fn V_BlendShifts(shifts: &mut [Shift; 5], scale: &[f32; 5], out: 
     out[3] = alpha.clamp(0.0, 1.0);
 }
 
-#[no_mangle]
-pub extern "C" fn V_ShiftsChanged(
+fn shifts_changed(
     shifts: &[Shift; 5],
     previous: &mut [Shift; 5],
     master: f64,
-    master_changed: i32,
+    master_changed: bool,
     changed: u32,
-) -> i32 {
+) -> bool {
     let mut dirty = false;
     for (i, (&[r, g, b, amount], old)) in shifts.iter().zip(previous).enumerate() {
         // v_cshift accepts arbitrary signed channels. Cache the clamped
         // values even when the master control currently hides the shifts.
         let next = [r.clamp(0, 255), g.clamp(0, 255), b.clamp(0, 255), amount];
-        dirty |= master_changed != 0 && (amount != 0 || old[3] != 0);
+        dirty |= master_changed && (amount != 0 || old[3] != 0);
         dirty |= master != 0.0 && (*old != next || (changed & (1 << i) != 0 && amount != 0));
         *old = next;
     }
-    dirty as i32
+    dirty
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn V_MixPalette(
+unsafe fn mix_palette(
     base: &[u8; 768],
     out: *mut u8,
     shifts: &[Shift; 5],
@@ -218,4 +297,40 @@ pub unsafe extern "C" fn V_MixPalette(
         };
         out.add(i).write(gamma[index as usize]);
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn V_SoftwarePalette(
+    shifts: &[Shift; 5],
+    previous: &mut [Shift; 5],
+    blend: &mut CvarC,
+    percent: &mut CvarC,
+    base: *const [u8; 768],
+    out: *mut u8,
+    force: i32,
+) -> i32 {
+    let master = if blend.integer != 0 {
+        f64::from(percent.value).max(0.0).min(100.0)
+    } else {
+        0.0
+    };
+    let master_changed = take_changed(blend) | take_changed(percent);
+    let mut changed = 0;
+    for (i, control) in controls().into_iter().enumerate() {
+        if take_changed(control) {
+            changed |= 1 << i;
+        }
+    }
+    if !shifts_changed(shifts, previous, master, master_changed, changed) && force == 0 {
+        return 0;
+    }
+    mix_palette(
+        &*base,
+        out,
+        previous,
+        &scales(),
+        master,
+        &*(&raw const gammatable),
+    );
+    1
 }
