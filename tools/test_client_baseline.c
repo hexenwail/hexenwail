@@ -676,6 +676,41 @@ static void plaques (void)
 	assert (!h2_packet(svc_plaque, 1) && !strcmp(plaque_message, "") && msg_readcount == 1);
 }
 
+static void hw_inventory (void)
+{
+	/* Bit 6 carries no weapon byte. Bracket shared runs with HW-only
+	 * flags and a puzzle string, leaving the following command unread. */
+	byte buf[64] = {0x7f, 0xc1, 0x04, 0, 0x03, 0x03, 0x09, 0x38};
+	int n = 8;
+	put_short (buf, &n, -13);
+	buf[n++] = 17; /* blue mana */
+	buf[n++] = 3;  /* torch */
+	buf[n++] = 4;  /* invincibility */
+	buf[n++] = 7;  /* artifact active */
+	buf[n++] = 9;  /* rings low */
+	buf[n++] = 11; /* amulet */
+	buf[n++] = 12; /* regeneration */
+	buf[n++] = 'x';
+	buf[n++] = 0;
+	put_short (buf, &n, 320);
+	buf[n++] = 88;
+	put_float (buf, &n, 1024.0f);
+	buf[n] = 1;
+	cl.v.weapon = 42;
+	cl.ex_inventory->item_cnt[0] = 99;
+	packet_begin (buf, n + 1);
+	HWCL_ParseInventoryUpdate ();
+	assert (!msg_badread && msg_readcount == n);
+	assert (cl.v.health == -13 && cl.v.weapon == 42 && cl.v.bluemana == 17);
+	assert (cl.v.cnt_torch == 3 && cl.v.cnt_invincibility == 4);
+	assert (cl.ex_inventory->item_cnt[0] == 99 && cl.v.artifact_active == 7);
+	assert (cl.v.rings_low == 9 && cl.v.armor_amulet == 11 && cl.v.ring_regeneration == 12);
+	assert (cl.v.max_health == 320 && cl.v.max_mana == 88 && cl.v.flags == 1024);
+	packet_begin (buf, n - 1);
+	HWCL_ParseInventoryUpdate ();
+	assert (msg_badread);
+}
+
 int main (void)
 {
 	const int h2[] = {18, 19, 20, 21, 100};
@@ -687,6 +722,7 @@ int main (void)
 	world_fx ();
 	particles ();
 	plaques ();
+	hw_inventory ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];
 		for (int opt = 0; opt <= 1; opt++) {
