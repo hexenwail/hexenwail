@@ -6,9 +6,38 @@
 // View centering, movement roll and bob from hexen2/view.c and h2shared/mathlib.h.
 
 use crate::{
-    cl_init::lookspring, cl_motion::cl_forwardspeed, cl_storage::cl, client_static::cls,
-    cvar::CvarC, host_frame::host_frametime,
+    cl_init::lookspring,
+    cl_motion::cl_forwardspeed,
+    cl_storage::cl,
+    client_static::cls,
+    cvar::{CvarC, CVAR_ARCHIVE},
+    host_frame::host_frametime,
+    texteff::Blood,
 };
+
+// Native full-screen fade and jsHexen2 countdown share time and alpha.
+#[no_mangle]
+pub static mut v_bloodscreen: Blood = Blood::RESET;
+#[no_mangle]
+pub static mut crosshair: CvarC = CvarC::new(c"crosshair", c"0", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut cl_crossx: CvarC = CvarC::new(c"cl_crossx", c"0", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut cl_crossy: CvarC = CvarC::new(c"cl_crossy", c"0", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut crosshaircolor: CvarC = CvarC::new(c"crosshaircolor", c"75", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut r_bloodscreen: CvarC = CvarC::new(c"r_bloodscreen", c"0", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut r_bloodscreen_time: CvarC = CvarC::new(c"r_bloodscreen_time", c"1", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut r_bloodscreen_alpha: CvarC = CvarC::new(c"r_bloodscreen_alpha", c"1", CVAR_ARCHIVE);
+#[allow(non_upper_case_globals)]
+static mut alias_bloodscr: CvarC = CvarC::new(c"bloodscr", c"0", 0);
+#[allow(non_upper_case_globals)]
+static mut alias_bloodscrtime: CvarC = CvarC::new(c"bloodscrtime", c"1", 0);
+#[allow(non_upper_case_globals)]
+static mut alias_bloodscralpha: CvarC = CvarC::new(c"bloodscralpha", c"1", 0);
 
 #[no_mangle]
 pub static mut v_centermove: CvarC = CvarC::new(c"v_centermove", c"0.15", 0);
@@ -139,16 +168,11 @@ pub unsafe extern "C" fn V_Init() {
         gl_cshiftpercent_bonus, gl_cshiftpercent_contents, gl_cshiftpercent_damage,
         gl_cshiftpercent_powerup, r_watercolor, v_contrast, v_gamma, V_InitGamma,
     };
-    use crate::cvar::Cvar_RegisterVariable;
+    use crate::cvar::{Cvar_RegisterAlias, Cvar_RegisterVariable};
     use crate::player_h2::{cl_rollangle, cl_rollspeed};
     extern "C" {
-        fn V_InitBloodScreen();
         static mut v_gunkick: CvarC;
         static mut r_viewmodel_quake: CvarC;
-        static mut crosshair: CvarC;
-        static mut cl_crossx: CvarC;
-        static mut cl_crossy: CvarC;
-        static mut crosshaircolor: CvarC;
         static mut cl_bob: CvarC;
         static mut cl_bobcycle: CvarC;
         static mut cl_bobup: CvarC;
@@ -194,7 +218,13 @@ pub unsafe extern "C" fn V_Init() {
     Cvar_RegisterVariable(&raw mut cl_crossx);
     Cvar_RegisterVariable(&raw mut cl_crossy);
     Cvar_RegisterVariable(&raw mut crosshaircolor);
-    V_InitBloodScreen();
+    Cvar_RegisterVariable(&raw mut r_bloodscreen);
+    Cvar_RegisterVariable(&raw mut r_bloodscreen_time);
+    Cvar_RegisterVariable(&raw mut r_bloodscreen_alpha);
+    Cvar_RegisterAlias(&raw mut alias_bloodscr, &raw mut r_bloodscreen);
+    Cvar_RegisterAlias(&raw mut alias_bloodscrtime, &raw mut r_bloodscreen_time);
+    Cvar_RegisterAlias(&raw mut alias_bloodscralpha, &raw mut r_bloodscreen_alpha);
+    v_bloodscreen = Blood::RESET;
     Cvar_RegisterVariable(&raw mut scr_ofsx);
     Cvar_RegisterVariable(&raw mut scr_ofsy);
     Cvar_RegisterVariable(&raw mut scr_ofsz);
@@ -230,12 +260,9 @@ pub unsafe extern "C" fn V_ParseDamage() {
     use crate::{
         movement::{basis, dot},
         msg_io::{MSG_ReadByte, MSG_ReadCoord},
-        texteff::{Blood, TextEff_BloodHit, TextEff_Rand},
+        texteff::{TextEff_BloodHit, TextEff_Rand},
     };
     extern "C" {
-        static mut v_bloodscreen: Blood;
-        static r_bloodscreen: CvarC;
-        static r_bloodscreen_time: CvarC;
         fn IN_GPRumble(low: f32, high: f32, duration: u32);
     }
     let armor = MSG_ReadByte();

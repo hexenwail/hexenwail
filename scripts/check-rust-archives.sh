@@ -169,6 +169,7 @@ for target in hexenwail h2ded hwsv; do
                        V_ResetPitchDrift V_StartPitchDrift V_StopPitchDrift  v_centermove v_centerspeed v_centerrollspeed \
                        V_ResetPunchAngle V_SetPunchAngle V_DecayPunchAngle V_ApplyPunchAngle v_punchangles \
                        V_PositionView V_FinishWeapon V_RenderView V_ParseDamage v_kicktime v_kickroll v_kickpitch \
+                       v_bloodscreen r_bloodscreen r_bloodscreen_alpha r_bloodscreen_time crosshair crosshaircolor cl_crossx cl_crossy \
                        V_GunFovScale V_GunOffset cl_gun_fovscale cl_gun_x cl_gun_y cl_gun_z \
                        V_Init cshift_empty V_UpdateShifts V_ContentsShift \
                        V_InitGamma V_UpdateGamma V_BlendShifts V_SoftwarePalette gammatable ramps v_blend v_gamma v_contrast r_watercolor \

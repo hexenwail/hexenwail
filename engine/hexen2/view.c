@@ -29,7 +29,6 @@
 #include "quakedef.h"
 #include "quake_stats.h"
 #include "input.h"
-#include "texteff.h"	/* the blood screen state (#808) */
 #if defined(H2W_INTEGRATED)
 #include "cl_hw.h"
 #endif
@@ -41,21 +40,6 @@ cvar_t	cl_bobcycle = {"cl_bobcycle", "0.6", CVAR_NONE};
 cvar_t	cl_bobup = {"cl_bobup", "0.5", CVAR_NONE};
 cvar_t	cl_rollspeed = {"cl_rollspeed", "200", CVAR_NONE};
 cvar_t	cl_rollangle = {"cl_rollangle", "2.0", CVAR_ARCHIVE};
-
-cvar_t	crosshair = {"crosshair", "0", CVAR_ARCHIVE};
-cvar_t	cl_crossx = {"cl_crossx", "0", CVAR_ARCHIVE};
-cvar_t	cl_crossy = {"cl_crossy", "0", CVAR_ARCHIVE};
-cvar_t	crosshaircolor = {"crosshaircolor", "75", CVAR_ARCHIVE}; // 79 seemed too bright
-
-/* TextEff blood screen: off, native full-screen fade, or jsHexen2's
- * view-rectangle countdown.  Both styles share the time/alpha controls. */
-cvar_t	r_bloodscreen = {"r_bloodscreen", "0", CVAR_ARCHIVE};
-cvar_t	r_bloodscreen_time = {"r_bloodscreen_time", "1", CVAR_ARCHIVE};
-cvar_t	r_bloodscreen_alpha = {"r_bloodscreen_alpha", "1", CVAR_ARCHIVE};
-static	cvar_t	alias_bloodscr = {"bloodscr", "0", CVAR_NONE};
-static	cvar_t	alias_bloodscrtime = {"bloodscrtime", "1", CVAR_NONE};
-static	cvar_t	alias_bloodscralpha = {"bloodscralpha", "1", CVAR_NONE};
-texteff_blood_t	v_bloodscreen;
 
 /* v_gunkick -- ported from Ironwail / QuakeSpasm (johnfitz).  uhexen2-g7a9
  *   0  no weapon kick at all
@@ -211,15 +195,3 @@ void V_CalcRefdef (void)
 	if (chase_active.integer)
 		r_refdef.viewangles[PITCH] = Chase_Update (cl.worldmodel->hulls, cl.viewangles, r_refdef.vieworg);
 }
-
-void V_InitBloodScreen (void)
-{
-	Cvar_RegisterVariable (&r_bloodscreen);
-	Cvar_RegisterVariable (&r_bloodscreen_time);
-	Cvar_RegisterVariable (&r_bloodscreen_alpha);
-	Cvar_RegisterAlias (&alias_bloodscr, &r_bloodscreen);
-	Cvar_RegisterAlias (&alias_bloodscrtime, &r_bloodscreen_time);
-	Cvar_RegisterAlias (&alias_bloodscralpha, &r_bloodscreen_alpha);
-	TextEff_BloodReset (&v_bloodscreen);
-}
-
