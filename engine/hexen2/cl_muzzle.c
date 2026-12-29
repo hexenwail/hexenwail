@@ -1056,18 +1056,6 @@ void CL_Muzzle_HWSent (int sequence)
 	MZ_HW_Record (mz_hw_ring, sequence, realtime, r_refdef.vieworg, r_refdef.viewangles);
 }
 
-void CL_Muzzle_HWAck (int ack)
-{
-	const mz_hwsent_t	*s;
-
-	if (!cl_muzzle_hw.integer || ack == mz_hw_lastack)
-		return;
-	mz_hw_lastack = ack;
-	if (!(s = MZ_HW_Sent (mz_hw_ring, ack)))
-		return;		/* sent before the cvar went on, or long overwritten */
-	mz_hw_rtt = MZ_HW_RttSample (mz_hw_rtt, realtime - s->time);
-}
-
 void MZ_HW_Reset (void)
 {
 	CL_Muzzle_ResetClocks ();

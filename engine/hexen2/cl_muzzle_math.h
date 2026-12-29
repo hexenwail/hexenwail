@@ -847,8 +847,6 @@ static inline int MZ_HW_EntKind (const char *model)
 /* Longest round trip the attack window stretches for.  A ping above this is
  * a stall or a spike, and a shot that late reads as an echo, not our press. */
 #define MZ_HW_MAX_RTT		0.5
-/* Weight of a new round-trip sample in the running estimate. */
-#define MZ_HW_RTT_GAIN		0.125
 
 /* The view model that fires this effect, temp entity, pooled flyer or
  * packet entity, or NULL for one no gun fires (HexenWorld's gamecode:
@@ -996,17 +994,6 @@ static inline double MZ_HW_Rtt (double rtt)
 static inline double MZ_HW_Window (double rtt)
 {
 	return MZ_ATTACK_WINDOW + MZ_HW_Rtt (rtt);
-}
-
-/* The running round-trip estimate after one more sample; srtt < 0 is none
- * yet.  A negative sample (a clock step) is ignored. */
-static inline double MZ_HW_RttSample (double srtt, double sample)
-{
-	if (sample < 0)
-		return srtt;
-	if (srtt < 0)
-		return sample;
-	return srtt + MZ_HW_RTT_GAIN * (sample - srtt);
 }
 
 /* Does this effect fire once per attack, so that a second one off the same

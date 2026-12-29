@@ -93,6 +93,29 @@ pub static mut mz_hw_pmtype: i32 = -1;
 #[no_mangle]
 pub static mut mz_hw_pmtime: f64 = -1.0;
 
+// Advance even when the packet predates opt-in or its ring slot was reused.
+// The firing camera falls back to earlier packets; RTT needs an exact match.
+#[cfg(feature = "cl_hw_serverdata")]
+pub(crate) unsafe fn acknowledge(ack: i32, enabled: bool, now: f64) {
+    if !enabled || ack == mz_hw_lastack {
+        return;
+    }
+    mz_hw_lastack = ack;
+    let sent = MZ_HW_Sent((&raw const mz_hw_ring).cast(), ack);
+    if !sent.is_null() {
+        let sample = now - (*sent).time;
+        // A backwards clock step is not a network measurement.
+        if sample < 0.0 {
+            return;
+        }
+        mz_hw_rtt = if mz_hw_rtt < 0.0 {
+            sample
+        } else {
+            mz_hw_rtt + 0.125 * (sample - mz_hw_rtt)
+        };
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn CL_Muzzle_Attack() {
     mz_attacktime = crate::cl_storage::cl.time;
