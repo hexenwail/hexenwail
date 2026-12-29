@@ -128,6 +128,31 @@ static void CheckContrast (void)
 	Cvar_SetQuick (&v_contrast, "1");
 }
 
+static void CheckPowerups (void)
+{
+	static const int flags[] = { IT_QUAD, IT_SUIT, IT_INVISIBILITY, IT_INVULNERABILITY };
+	static const cshift_t expected[] = {
+		{{0, 0, 255}, 30}, {{0, 255, 0}, 20}, {{100, 100, 100}, 100}, {{255, 255, 0}, 30}
+	};
+	cl.stats[STAT_QUAKEHUD] = 1;
+	cl.v.artifact_active = ARTFLAG_FROZEN | ARTFLAG_DIVINE_INTERVENTION;
+	cl.items = IT_QUAD | IT_SUIT | IT_INVISIBILITY | IT_INVULNERABILITY;
+	for (int i = 0; i < 4; i++)
+	{
+		V_UpdateColorShifts ();
+		assert (!memcmp (&cl.cshifts[CSHIFT_POWERUP], &expected[i], sizeof(cshift_t)));
+		assert (!cl.cshifts[CSHIFT_BONUS].percent);
+		cl.items &= ~flags[i];
+	}
+	V_UpdateColorShifts ();
+	assert (!cl.cshifts[CSHIFT_POWERUP].percent);
+	cl.stats[STAT_QUAKEHUD] = 0;
+	V_UpdateColorShifts ();
+	assert (cl.cshifts[CSHIFT_POWERUP].percent == 65 && cl.cshifts[CSHIFT_BONUS].percent == 256);
+	cl.v.artifact_active = 0;
+	memset (cl.cshifts, 0, sizeof(cl.cshifts));
+}
+
 int main (void)
 {
 	int i;
@@ -135,6 +160,7 @@ int main (void)
 		base[i] = i * 91;
 	v_gamma.value = v_contrast.value = 1;
 	cls.state = ca_active;
+	CheckPowerups ();
 	gl_polyblend.integer = 1;
 	gl_cshiftpercent.value = 100;
 	gl_cshiftpercent_contents.value = gl_cshiftpercent_damage.value = 100;

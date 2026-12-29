@@ -19,7 +19,7 @@
  *    splash are Quake's files, ambient_drip is a crossover spawn again,
  *    and HexenWorld is untouched. The Rust effects tests exercise client lookup;
  * 3. the other Quake-gamecode pieces of the same PR: cvar("registered")
- *    answers from Quake's data, the powerup tints, centerprint line breaks.
+ *    answers from Quake's data, centerprint line breaks.
  *
  * Usage: ./quake_sound_test [engine source dir]
  */
@@ -218,31 +218,12 @@ static void TestServer (const char *dir)
 	free (phys);
 }
 
-static void TestClient (const char *dir)
-{
-	char	*view = ReadSource (dir, "hexen2/view.c");
-	char	*f;
-
-	f = Function (view, "static void V_CalcQuakePowerupCshift (void)");
-	CHECK (Has (f, "if (cl.items & IT_QUAD)") && Has (f, "cs->percent = 30;") &&
-	       Has (f, "else if (cl.items & IT_SUIT)") && Has (f, "cs->percent = 20;") &&
-	       Has (f, "else if (cl.items & IT_INVISIBILITY)") && Has (f, "cs->percent = 100;") &&
-	       Has (f, "else if (cl.items & IT_INVULNERABILITY)"),
-	       "Quake's powerup tints, in Ironwail's order");
-	free (f);
-	CHECK (Has (view, "if (cl.stats[STAT_QUAKEHUD])\n\t{\n\t\tV_CalcQuakePowerupCshift ();"),
-	       "the Quake tints are used only for Quake's player code");
-
-	free (view);
-}
-
 int main (int argc, char **argv)
 {
 	const char *dir = EngineSourceDir (argc, argv);
 
 	TestRule ();
 	TestServer (dir);
-	TestClient (dir);
 
 	if (failures)
 	{

@@ -115,9 +115,6 @@ PALETTE FLASHES
 */
 
 cshift_t	cshift_empty = { {130,80,50}, 0 };
-cshift_t	cshift_water = { {130,80,50}, 128 };
-cshift_t	cshift_slime = { {0,25,5}, 150 };
-cshift_t	cshift_lava = { {255,80,0}, 150 };
 
 #ifndef GLQUAKE
 /* GL owns these in gl_rmain.c and applies them in R_PolyBlend. */
@@ -222,149 +219,20 @@ static void V_WhiteFlash_f (void)
 	cl.cshifts[CSHIFT_BONUS].percent = 255;
 }
 
-/*
-=============
-V_SetContentsColor
+extern void V_ContentsShift (cshift_t *out, int contents, float water, const cshift_t *empty);
+extern void V_UpdateShifts (cshift_t shifts[NUM_CSHIFTS], int active, int quake,
+		int items, float artifacts, double dt);
 
-Underwater, lava, etc each has a color shift
-=============
-*/
 void V_SetContentsColor (int contents)
 {
-	switch (contents)
-	{
-	case CONTENTS_EMPTY:
-	case CONTENTS_SOLID:
-		cl.cshifts[CSHIFT_CONTENTS] = cshift_empty;
-		break;
-	case CONTENTS_LAVA:
-		cl.cshifts[CSHIFT_CONTENTS] = cshift_lava;
-		break;
-	case CONTENTS_SLIME:
-		cl.cshifts[CSHIFT_CONTENTS] = cshift_slime;
-		break;
-	default:
-		switch ((int)r_watercolor.value)
-		{
-		case 1: /* blue */
-			cl.cshifts[CSHIFT_CONTENTS].destcolor[0] = 30;
-			cl.cshifts[CSHIFT_CONTENTS].destcolor[1] = 60;
-			cl.cshifts[CSHIFT_CONTENTS].destcolor[2] = 120;
-			cl.cshifts[CSHIFT_CONTENTS].percent = 128;
-			break;
-		case 2: /* green */
-			cl.cshifts[CSHIFT_CONTENTS].destcolor[0] = 20;
-			cl.cshifts[CSHIFT_CONTENTS].destcolor[1] = 100;
-			cl.cshifts[CSHIFT_CONTENTS].destcolor[2] = 50;
-			cl.cshifts[CSHIFT_CONTENTS].percent = 128;
-			break;
-		case 3: /* clear (minimal tint) */
-			cl.cshifts[CSHIFT_CONTENTS].destcolor[0] = 1;
-			cl.cshifts[CSHIFT_CONTENTS].destcolor[1] = 1;
-			cl.cshifts[CSHIFT_CONTENTS].destcolor[2] = 1;
-			cl.cshifts[CSHIFT_CONTENTS].percent = 1;
-			break;
-		default: /* classic brown */
-			cl.cshifts[CSHIFT_CONTENTS] = cshift_water;
-			break;
-		}
-	}
+	V_ContentsShift (&cl.cshifts[CSHIFT_CONTENTS], contents, r_watercolor.value, &cshift_empty);
 }
 
-/*
-=============
-V_CalcPowerupCshift
-=============
-*/
-/* Quake's player code: Quake's four powerup tints from cl.items, as Ironwail
- * Quake/view.c V_CalcPowerupCshift (origin/master d5979e289c78) has them.
- * #997 */
-static void V_CalcQuakePowerupCshift (void)
+static void V_UpdateColorShifts (void)
 {
-	cshift_t	*cs = &cl.cshifts[CSHIFT_POWERUP];
-
-	if (cl.items & IT_QUAD)
-	{
-		cs->destcolor[0] = 0;
-		cs->destcolor[1] = 0;
-		cs->destcolor[2] = 255;
-		cs->percent = 30;
-	}
-	else if (cl.items & IT_SUIT)
-	{
-		cs->destcolor[0] = 0;
-		cs->destcolor[1] = 255;
-		cs->destcolor[2] = 0;
-		cs->percent = 20;
-	}
-	else if (cl.items & IT_INVISIBILITY)
-	{
-		cs->destcolor[0] = 100;
-		cs->destcolor[1] = 100;
-		cs->destcolor[2] = 100;
-		cs->percent = 100;
-	}
-	else if (cl.items & IT_INVULNERABILITY)
-	{
-		cs->destcolor[0] = 255;
-		cs->destcolor[1] = 255;
-		cs->destcolor[2] = 0;
-		cs->percent = 30;
-	}
-	else
-		cs->percent = 0;
+	V_UpdateShifts (cl.cshifts, cls.state == ca_active, cl.stats[STAT_QUAKEHUD],
+			cl.items, cl.v.artifact_active, host_frametime);
 }
-
-static void V_CalcPowerupCshift(void)
-{
-	if (cl.stats[STAT_QUAKEHUD])
-	{
-		V_CalcQuakePowerupCshift ();
-		return;
-	}
-	if ((int)cl.v.artifact_active&ARTFLAG_DIVINE_INTERVENTION)
-	{
-		cl.cshifts[CSHIFT_BONUS].destcolor[0] = 255;
-		cl.cshifts[CSHIFT_BONUS].destcolor[1] = 255;
-		cl.cshifts[CSHIFT_BONUS].destcolor[2] = 255;
-		cl.cshifts[CSHIFT_BONUS].percent = 256;
-	}
-
-	if ((int)cl.v.artifact_active&ARTFLAG_FROZEN)
-	{
-		cl.cshifts[CSHIFT_POWERUP].destcolor[0] = 20;
-		cl.cshifts[CSHIFT_POWERUP].destcolor[1] = 70;
-		cl.cshifts[CSHIFT_POWERUP].destcolor[2] = 255;
-		cl.cshifts[CSHIFT_POWERUP].percent = 65;
-	}
-	else if ((int)cl.v.artifact_active&ARTFLAG_STONED)
-	{
-		cl.cshifts[CSHIFT_POWERUP].destcolor[0] = 205;
-		cl.cshifts[CSHIFT_POWERUP].destcolor[1] = 205;
-		cl.cshifts[CSHIFT_POWERUP].destcolor[2] = 205;
-		//cl.cshifts[CSHIFT_POWERUP].percent = 80;
-		cl.cshifts[CSHIFT_POWERUP].percent = 11000;
-	}
-	else if ((int)cl.v.artifact_active&ART_INVISIBILITY)
-	{
-		cl.cshifts[CSHIFT_POWERUP].destcolor[0] = 100;
-		cl.cshifts[CSHIFT_POWERUP].destcolor[1] = 100;
-		cl.cshifts[CSHIFT_POWERUP].destcolor[2] = 100;
-		cl.cshifts[CSHIFT_POWERUP].percent = 100;
-	}
-	else if ((int)cl.v.artifact_active&ART_INVINCIBILITY)
-	{
-		cl.cshifts[CSHIFT_POWERUP].destcolor[0] = 255;
-		cl.cshifts[CSHIFT_POWERUP].destcolor[1] = 255;
-		cl.cshifts[CSHIFT_POWERUP].destcolor[2] = 0;
-		cl.cshifts[CSHIFT_POWERUP].percent = 30;
-	}
-	else
-	{
-		cl.cshifts[CSHIFT_POWERUP].percent = 0;
-	}
-}
-
 
 /*
 =============
@@ -431,18 +299,7 @@ void V_UpdatePalette (void)
 	int		i;
 	unsigned int	t;
 
-	if (cls.state == ca_active)
-		V_CalcPowerupCshift ();
-
-	// drop the damage value
-	cl.cshifts[CSHIFT_DAMAGE].percent -= host_frametime * 150;
-	if (cl.cshifts[CSHIFT_DAMAGE].percent <= 0)
-		cl.cshifts[CSHIFT_DAMAGE].percent = 0;
-
-	// drop the bonus value
-	cl.cshifts[CSHIFT_BONUS].percent -= host_frametime * 100;
-	if (cl.cshifts[CSHIFT_BONUS].percent <= 0)
-		cl.cshifts[CSHIFT_BONUS].percent = 0;
+	V_UpdateColorShifts ();
 
 	if (v_gamma.flags & CVAR_CHANGED)
 	{
@@ -522,18 +379,7 @@ void V_UpdatePalette (void)
 	const byte	*shifted;
 	byte		pal[768];
 
-	if (cls.state == ca_active)
-		V_CalcPowerupCshift ();
-
-	// drop the damage value
-	cl.cshifts[CSHIFT_DAMAGE].percent -= host_frametime * 150;
-	if (cl.cshifts[CSHIFT_DAMAGE].percent <= 0)
-		cl.cshifts[CSHIFT_DAMAGE].percent = 0;
-
-	// drop the bonus value
-	cl.cshifts[CSHIFT_BONUS].percent -= host_frametime * 100;
-	if (cl.cshifts[CSHIFT_BONUS].percent <= 0)
-		cl.cshifts[CSHIFT_BONUS].percent = 0;
+	V_UpdateColorShifts ();
 
 	if (!gl_polyblend.integer || !(master > 0))
 		master = 0;
