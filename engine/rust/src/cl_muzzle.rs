@@ -16,6 +16,77 @@ const POOL_BASE: i32 = 512;
 const RAVEN_SHOT: i32 = POOL_BASE + 17;
 type Point = [f32; 3];
 
+// CE effects use their wire IDs. Temp entities, packed flyers and packet
+// entities occupy separate ranges even where their low bytes coincide.
+const BONE_SHARD: i32 = 40;
+const CROSSBOW: i32 = 71;
+const ENTITY_BASE: i32 = 768;
+const HAMMER: i32 = ENTITY_BASE + 1;
+const GRENADE: i32 = ENTITY_BASE + 2;
+const SUPER_RAVEN: i32 = ENTITY_BASE + 3;
+const SCARAB: i32 = ENTITY_BASE + 4;
+const WINGS: i32 = ENTITY_BASE + 5;
+const BLIZZARD: i32 = POOL_BASE + 1;
+const MAGIC_MISSILE: i32 = POOL_BASE + 2;
+
+#[no_mangle]
+pub unsafe extern "C" fn MZ_HW_EntKind(model: *const c_char) -> i32 {
+    if model.is_null() {
+        return 0;
+    }
+    match CStr::from_ptr(model).to_bytes() {
+        b"models/hamthrow.mdl" => HAMMER,
+        b"models/assgren.mdl" => GRENADE,
+        b"models/birdmsl2.mdl" => SUPER_RAVEN,
+        b"models/scrbpbdy.mdl" => SCARAB,
+        b"models/scrbpwng.mdl" => WINGS,
+        _ => 0,
+    }
+}
+
+// Secondary ravens split from a missile in flight; scarab wings ride the
+// ball. Neither is a new shot from a weapon.
+fn gun(kind: i32) -> Option<&'static CStr> {
+    Some(match kind {
+        BONE_SHARD | 67 | MAGIC_MISSILE => c"models/spllbook.mdl",
+        CROSSBOW => c"models/crossbow.mdl",
+        73 | SCARAB => c"models/scarabst.mdl",
+        325 => c"models/sucwp1.mdl",
+        326 => c"models/axe.mdl",
+        327 => c"models/purifier.mdl",
+        328 => c"models/vorpal.mdl",
+        329 | BLIZZARD => c"models/icestaff.mdl",
+        330 | 332 => c"models/meteor.mdl",
+        331 => c"models/sucwp4.mdl",
+        335 | 336 => c"models/sucwp2.mdl",
+        RAVEN_SHOT | SUPER_RAVEN => c"models/ravenstf.mdl",
+        HAMMER => c"models/warhamer.mdl",
+        GRENADE => c"models/v_assgr.mdl",
+        _ => return None,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_HW_EffectGun(kind: i32) -> *const c_char {
+    gun(kind).map_or(core::ptr::null(), CStr::as_ptr)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn MZ_HW_GunMatches(kind: i32, model: *const c_char) -> i32 {
+    (!model.is_null() && gun(kind).is_some_and(|name| CStr::from_ptr(model) == name)) as i32
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_HW_VolleyMask(kind: i32, bolts: i32, turned: i32, active: i32) -> i32 {
+    if kind != CROSSBOW {
+        return gun(kind).is_some() as i32;
+    }
+    if bolts != 3 && bolts != 5 {
+        return 0;
+    }
+    ((1 << bolts) - 1) & !turned & active
+}
+
 #[repr(C)]
 #[derive(Default)]
 pub struct Track {
