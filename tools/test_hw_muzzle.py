@@ -1077,16 +1077,31 @@ int main (void)
 
 	/* the round trip estimate */
 	{
-		double	s = -1;
-
-		for (i = 0; i < 60; i++)
-			s = MZ_HW_RttSample (s, 0.15);
-		Check (s > 0.149 && s < 0.151, "settles on a steady round trip");
-		s = MZ_HW_RttSample (-1, 0.08);
-		Check (s == 0.08, "the first sample is the estimate");
-		Check (MZ_HW_RttSample (0.1, -0.5) == 0.1, "a negative sample is ignored");
-		s = MZ_HW_RttSample (0.1, 0.9);
-		Check (s > 0.1 && s < 0.25, "one slow packet moves it a little");
+        extern void acknowledge(int ack, _Bool enabled, double now);
+        extern mz_hwsent_t mz_hw_ring[MZ_HW_RING];
+        extern int mz_hw_lastack;
+        extern double mz_hw_rtt;
+        float zero[3] = {0};
+        MZ_HW_Record(mz_hw_ring, 1, 1, zero, zero);
+        acknowledge(1, 0, 1.125);
+        Check(mz_hw_lastack == -1 && mz_hw_rtt == -1, "disabled ack is ignored");
+        acknowledge(1, 1, 1.125);
+        Check(mz_hw_rtt == 0.125, "the first sample is the estimate");
+        acknowledge(1, 1, 2);
+        Check(mz_hw_rtt == 0.125, "duplicate ack is ignored");
+        acknowledge(1 + MZ_HW_RING, 1, 2);
+        Check(mz_hw_lastack == 1 + MZ_HW_RING && mz_hw_rtt == 0.125, "missing exact packet advances ack only");
+        MZ_HW_Record(mz_hw_ring, 66, 3, zero, zero);
+        acknowledge(66, 1, 2.5);
+        Check(mz_hw_rtt == 0.125, "a negative sample is ignored");
+        MZ_HW_Record(mz_hw_ring, 67, 4, zero, zero);
+        acknowledge(67, 1, 4.625);
+        Check(mz_hw_rtt == 0.1875, "one slow packet moves it by one eighth");
+        for (i = 68; i < 128; i++) {
+            MZ_HW_Record(mz_hw_ring, i, i, zero, zero);
+            acknowledge(i, 1, i + 0.15);
+        }
+        Check(mz_hw_rtt > 0.149 && mz_hw_rtt < 0.151, "settles on a steady round trip");
 		Check (MZ_HW_Rtt (-1) == 0 && MZ_HW_Rtt (9) == MZ_HW_MAX_RTT && MZ_HW_Rtt (0.2) == 0.2,
 		       "MZ_HW_Rtt clamps");
 	}
@@ -2951,7 +2966,7 @@ def first_statement(body):
     return ""
 
 
-HW_ENTRIES = ("CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved", "CL_Muzzle_HWSent", "CL_Muzzle_HWAck",
+HW_ENTRIES = ("CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved", "CL_Muzzle_HWSent",
               "CL_Muzzle_EffectTrail", "CL_Muzzle_NewHWTEnt", "CL_Muzzle_HWTEntSlide",
               "CL_Muzzle_HWPool", "CL_Muzzle_HWPoolSlide", "CL_Muzzle_NewHWEntity", "CL_Muzzle_HWEntities")
 
@@ -2991,9 +3006,6 @@ def source_checks(s):
                      "if (c.hexenworld && !c.follower)\n\t\tmz_hw_consumed = mz_attacktime;"):
             if need not in judge:
                 errs.append("MZ_Judge_Shot lacks %r" % need)
-        if "mz_hw_rtt = MZ_HW_RttSample (mz_hw_rtt, realtime - s->time);" not in function_body(mz, "CL_Muzzle_HWAck") \
-                or "!(s = MZ_HW_Sent (mz_hw_ring, ack))" not in function_body(mz, "CL_Muzzle_HWAck"):
-            errs.append("CL_Muzzle_HWAck must feed the measured round trip to MZ_HW_RttSample")
         if "MZ_HW_Record (mz_hw_ring, sequence, realtime, r_refdef.vieworg, r_refdef.viewangles);" \
                 not in function_body(mz, "CL_Muzzle_HWSent"):
             errs.append("CL_Muzzle_HWSent must record the camera with the sequence")
@@ -3021,7 +3033,7 @@ def source_checks(s):
         if ef.count("CL_Muzzle_HWEffectMoved(idx, ent);") != 3:
             errs.append("cl_effect.rs: turns, drill and bolt updates must each drop a slide the server moves")
         hwb = cm[cm.index("if HWCL_Active() != 0 {"):cm.index("return Ok(present(true)?);")]
-        if "CL_Muzzle_HWAck(HWCL_IncomingAcknowledged());" not in hwb:
+        if "crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);" not in hwb:
             errs.append("CL_ReadFromServer must report the HexenWorld ack to cl_muzzle")
         if not re.search(r"invoke\(CL_UpdateEffects\)\?;\s+invoke\(CL_Muzzle_ApplyEffects\)\?;", cm):
             errs.append("CL_ReadFromServer's HexenWorld branch must run CL_Muzzle_ApplyEffects after CL_UpdateEffects")
@@ -3129,9 +3141,10 @@ def check(cc, s, td):
         size = re.search(r"#define MAX_EDICTS (\d+)", ENT_STUBS)[1]
         layout = "mod server_client_h2 { pub mod map { pub const MAX_EDICTS: i32 = " + size + "; } }\n"
         layout += "mod cl_storage { pub struct Client { pub time: f64 } #[allow(non_upper_case_globals)] pub static mut cl: Client = Client { time: 0.0 }; }\n"
-        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
+        layout += '#[no_mangle] pub unsafe extern "C" fn acknowledge(ack:i32, enabled:bool, now:f64) { engine::acknowledge(ack,enabled,now); }\n'
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", '--cfg=feature="cl_hw_serverdata"',
                         "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.o"), "-"],
-                       input=layout + s["ring"],
+                       input=layout + "mod engine {\n" + s["ring"] + "\n}",
                        text=True, check=True)
     return run_fixture(cc, s, td) or run_runtime(cc, s, td)
 
@@ -3191,10 +3204,12 @@ MUTANTS = [
      "\tdouble\twindow = MZ_HW_Window (c->rtt);\n", 1),
     ("a taken time from before a clock restart blocks", "math",
      "\tif (consumed > now)\n", "\tif (consumed > now + 1e9)\n", 1),
-    ("the round trip ignores new samples", "math",
-     "\treturn srtt + MZ_HW_RTT_GAIN * (sample - srtt);\n", "\treturn srtt;\n", 1),
-    ("negative round trips count", "math",
-     "\tif (sample < 0)\n\t\treturn srtt;\n", "", 1),
+    ("the round trip ignores new samples", "ring",
+     "mz_hw_rtt + 0.125 * (sample - mz_hw_rtt)", "mz_hw_rtt", 1),
+    ("negative round trips count", "ring",
+     "if sample < 0.0 {", "if false {", 1),
+    ("acknowledge while disabled", "ring", "!enabled || ack ==", "ack ==", 1),
+    ("duplicate ack biases RTT", "ring", "!enabled || ack == mz_hw_lastack", "!enabled", 1),
     # wiring
     ("cl_muzzle_hw on by default", "init",
      'c"cl_muzzle_hw", c"0", CVAR_ARCHIVE', 'c"cl_muzzle_hw", c"1", CVAR_ARCHIVE', 1),
@@ -3252,7 +3267,7 @@ MUTANTS = [
     ("no slide in the HexenWorld frame", "clmain",
      "    invoke(CL_Muzzle_ApplyEffects)?;\n", "", 1),
     ("no ack fed in", "clmain",
-     "            CL_Muzzle_HWAck(HWCL_IncomingAcknowledged());\n", "", 1),
+     "            crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);\n", "", 1),
     # slice 2: the temp-entity flyers, cl_muzzle_math.h
     ("the axe blade pairs with the vorpal sword", "math",
      '\tcase MZ_TE_AXE:\n\t\treturn "models/axe.mdl";\n', '\tcase MZ_TE_AXE:\n\t\treturn "models/vorpal.mdl";\n', 1),

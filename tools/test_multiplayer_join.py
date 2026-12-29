@@ -127,8 +127,10 @@ unsafe fn invoke(parse: unsafe extern "C" fn()) -> DemoResult<()> { parse(); Ok(
 mod cl_demo { pub(super) use super::{advance_time, drain, DemoResult}; }
 mod cl_init {
     #[repr(C)] pub struct Cvar { pub integer: i32 }
-    extern "C" { pub static cl_shownet: Cvar; }
+    extern "C" { pub static cl_shownet: Cvar; pub static cl_muzzle_hw: Cvar; }
 }
+mod host_frame { pub(super) use super::realtime; }
+mod cl_muzzle { extern "C" { pub fn acknowledge(ack: i32, enabled: bool, now: f64); } }
 mod host_stats { extern "C" { pub fn sample(); } }
 mod cl_entities { extern "C" { pub fn relink_frame() -> i32; } }
 extern "C" { fn HWCL_Active() -> i32; }
@@ -176,7 +178,7 @@ struct { int state,demoplayback,demonum,signon,message; void *netcon; } cls;
 static struct { float last_received_message; } cl;
 const struct { float *last_received; } Demo_Fields = { &cl.last_received_message };
 extern int frame(void);
-struct { int integer; } cl_shownet;
+struct { int integer; } cl_shownet, cl_muzzle_hw = {1};
 qboolean net_connect_no_response, m_return_onerror;
 static int net_calls, hw_calls, net_result, hw_result=1, disconnects;
 static char last_net[128], last_hw[128];
@@ -202,7 +204,7 @@ qboolean HWCL_Active(void) { return world; }
 void HWCL_ApplyState(void) { assert(stage==2); stage=3; }
 void HWCL_LinkPackedProjectiles(void) { assert(stage==4); stage=5; }
 int HWCL_IncomingAcknowledged(void) { return 76; }
-void CL_Muzzle_HWAck(int ack) { assert(ack==76 && stage==1); stage=2; }
+void acknowledge(int ack, _Bool enabled, double now) { assert(ack==76 && enabled && now==realtime && stage==1); stage=2; }
 void HWCL_UpdateTempEntities(void) { assert(stage==8); stage=9; }
 void CL_AdvanceTime(void) {}
 int CL_GetMessage(void) { assert(readpos < 4); return reads[readpos++]; }

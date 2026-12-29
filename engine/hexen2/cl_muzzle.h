@@ -29,7 +29,6 @@ void CL_Muzzle_NewEffect (int idx, entity_t *ent);
 void CL_Muzzle_NewHWEffect (int idx);
 void CL_Muzzle_HWEffectMoved (int idx, const entity_t *ent);
 void CL_Muzzle_HWSent (int sequence);
-void CL_Muzzle_HWAck (int ack);
 /* HWCL_TEntEffect: a temp-entity flyer of TE type `type` was made in
  * explosion slot `slot` (allocation gen), drawn with ent, at origin, flying
  * at velocity.  HWCL_UpdateTempEntities, once it has moved that explosion to

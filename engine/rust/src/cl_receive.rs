@@ -20,7 +20,6 @@ extern "C" {
 extern "C" {
     fn HWCL_Frame();
     fn HWCL_IncomingAcknowledged() -> i32;
-    fn CL_Muzzle_HWAck(ack: i32);
     fn HWCL_ApplyState();
     fn HWCL_LinkPackedProjectiles();
     fn HWCL_UpdateTempEntities();
@@ -40,7 +39,7 @@ pub(crate) unsafe fn frame() -> DemoResult<()> {
         // The frame may have closed the netchan. Never drain its packets
         // through an H2 qsocket, even if the old connection is still set.
         if HWCL_Active() != 0 {
-            CL_Muzzle_HWAck(HWCL_IncomingAcknowledged());
+            crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);
             advance_time()?;
             invoke(HWCL_ApplyState)?;
             return Ok(present(true)?);
