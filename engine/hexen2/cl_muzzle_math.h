@@ -332,7 +332,7 @@ static inline int MZ_OffsetTooLongShifted (const float offset[3], const float ey
  *
  * Written by `tools/muzzle_fingerprints.py --emit <basedir>` from the retail
  * paks; `--check` holds them to the paks bit for bit, and its no-data mode
- * (lint) to mz_points in cl_muzzle.c, one row per model there.
+ * (lint) to the tips in cl_muzzle.rs, one row per model there.
  */
 typedef struct
 {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cl_muzzle's retail mesh fingerprints (mz_meshes, engine/hexen2/cl_muzzle_math.h).
 
-cl_muzzle.c's muzzle points were read off the RETAIL view models.  A mod that
+cl_muzzle.rs's muzzle points were read off the RETAIL view models.  A mod that
 ships its own mesh under the same name (Storm over Thyrion's spllbook.mdl, a
 different hand in a different place) must not get them, or your shots leave
 from a point beside the gun.  cl_muzzle therefore draws from a muzzle only when
@@ -15,9 +15,9 @@ IDPO ones while the mesh is the same.
   python3 tools/muzzle_fingerprints.py --check ~/hexen2 the table against the paks
   python3 tools/muzzle_fingerprints.py --emit ~/hexen2  print the table's rows
 
-Structure (CI, no game data): every model named in mz_points has a row, every
-row names a model in mz_points.  --check also holds every row to the retail
-pak header it was taken from, bit for bit, and fails on a mz_points model no
+Structure (CI, no game data): each weapon with tips has a fingerprint and
+vice versa. --check also holds every row to the retail pak header it was
+taken from, bit for bit, and fails on a weapon no
 retail pak carries.  Standard library only.
 """
 from pathlib import Path
@@ -26,11 +26,12 @@ import struct
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-MUZZLE_C = ROOT / "engine/hexen2/cl_muzzle.c"
+MUZZLE_RS = ROOT / "engine/rust/src/cl_muzzle.rs"
 MATH_H = ROOT / "engine/hexen2/cl_muzzle_math.h"
 PAKS = ("data1/pak0.pak", "data1/pak1.pak", "portals/pak3.pak")
 
-POINT = re.compile(r'\{"(models/\w+\.mdl)",\s*\{-?[\d.]+,\s*-?[\d.]+,\s*-?[\d.]+\}\}')
+MODEL = re.compile(r'b"models/(\w+)\.mdl"\s*=>')
+POINT = re.compile(r'\[(-?[\d.]+),\s*(-?[\d.]+),\s*(-?[\d.]+)\],\s*//\s*(portals\s+)?(\w+\.hc)\s+(\w+)')
 FLOAT = r"(-?[\d.]+(?:e-?\d+)?)f"
 MESH = re.compile(r'\{"(models/\w+\.mdl)",\s*(\d+),\s*(\d+),\s*'
                   r"\{" + r",\s*".join([FLOAT] * 3) + r"\},\s*"
@@ -50,8 +51,17 @@ def table(text, start, rx):
     return rx.findall(body)
 
 
+def point_rows():
+    model = None
+    for n, line in enumerate(MUZZLE_RS.read_text().splitlines(), 1):
+        if match := MODEL.search(line):
+            model = match[1]
+        if match := POINT.search(line):
+            yield n, model, *match.groups()
+
+
 def point_models():
-    return {m for m in table(MUZZLE_C.read_text(), "mz_points[] =", POINT)}
+    return {f"models/{model}.mdl" for _, model, *_ in point_rows()}
 
 
 def mesh_rows():
@@ -94,7 +104,7 @@ def main(argv):
     fail = []
     models, rows = point_models(), mesh_rows()
     if not models:
-        fail.append("no mz_points rows parsed from %s" % MUZZLE_C)
+        fail.append("no weapon tips parsed from %s" % MUZZLE_RS)
     if not rows:
         fail.append("no mz_meshes rows parsed from %s" % MATH_H)
     named = {r[0] for r in rows}

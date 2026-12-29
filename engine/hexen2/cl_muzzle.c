@@ -18,7 +18,7 @@
  * frame's lerp (CL_Muzzle_BeginFrame), so previousorigin, currentorigin and
  * msg_origins never see the offset.
  *
- * Copyright (C) 2026  Hexenwail contributors
+ * Copyright (C) 2026  Hexenwail contributors.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -64,50 +64,9 @@ COMPILE_TIME_ASSERT (mz_ce_boneball, MZ_CE_HW_BONEBALL == CE_HW_BONEBALL);
 COMPILE_TIME_ASSERT (mz_ce_xbowshoot, MZ_CE_HW_XBOWSHOOT == CE_HW_XBOWSHOOT);
 COMPILE_TIME_ASSERT (mz_ce_drilla, MZ_CE_HW_DRILLA == CE_HW_DRILLA);
 
-/*
- * Muzzle points, keyed by view model: the retail model's tip in its fire
- * frame, in view space (forward, right, up from the model's origin; the .mdl's
- * +y is left, so right = -y).  They are the values the reverted gamecode
- * handed MuzzleFix (git show 64a986f66:gamecode/hc/h2/<file>.hc, which has
- * #583's spellbook casting hand, and 726f30d61:gamecode/hc/portals/<file>.hc
- * for the Demoness), read off the meshes by tools/muzzle_sheet.py.  Portals'
- * pak3 replaces several of the shared models, but their fire-frame tips are
- * unchanged (726f30d61).  A model with several entries fires from several
- * places; the one nearest the new missile is used.  A model with none gets no
- * slide: the melee weapons, the sunstaff's beam.  Nor does a mod's own mesh
- * under one of these names: the points are used only on the mesh they were
- * read off (mz_meshes, cl_muzzle_math.h), so a mod's gun shoots from the eye.
- */
-typedef struct
-{
-	const char	*model;
-	float		tip[3];
-} mzpoint_t;
-
-static const mzpoint_t mz_points[] =
-{
-	{"models/v_assgr.mdl",	{11, 19, -3}},		/* assgren.hc throw5 */
-	{"models/axe.mdl",	{43, -4, -15}},		/* axe.hc 1stAxe15, tomed blade */
-	{"models/spllbook.mdl",	{23, 7, -4}},		/* magicmis.hc mfire5, casting hand */
-	{"models/spllbook.mdl",	{23, 11, -4}},		/* boner.hc fire3, casting hand */
-	{"models/crossbow.mdl",	{34, 0, -11}},		/* crossbow.hc shoot2..shoot4 */
-	{"models/icestaff.mdl",	{27, 0, -9}},		/* icemace.hc fire1a..fire5a */
-	{"models/icestaff.mdl",	{20, 0, -10}},		/* icemace.hc power1 */
-	{"models/meteor.mdl",	{18, 0, -8}},		/* meteor.hc Shoot1 */
-	{"models/purifier.mdl",	{27, 0, -11}},		/* purifier.hc power2 */
-	{"models/purifier.mdl",	{38, 8, -10}},		/* purifier.hc 1Rshot1 */
-	{"models/purifier.mdl",	{38, -8, -10}},		/* purifier.hc 1Lshot1 */
-	{"models/ravenstf.mdl",	{18, 0, -7}},		/* ravenstf.hc fire1, fire3 */
-	{"models/scarabst.mdl",	{33, 0, -12}},		/* setstaff.hc scarab2 */
-	{"models/scarabst.mdl",	{30, 0, -12}},		/* setstaff.hc build15 */
-	{"models/vorpal.mdl",	{14, 10, -1}},		/* vorpal.hc 3rdSwd9 */
-	{"models/warhamer.mdl",	{22, 2, -6}},		/* warhamer.hc Throw7 */
-	{"models/sucwp1.mdl",	{33, -14, -15}},	/* portals bldrain.hc fire7, left hand */
-	{"models/sucwp2.mdl",	{33, -15, -15}},	/* portals acidorb.hc acidon141, left hand */
-	{"models/sucwp3.mdl",	{33, -18, -10}},	/* portals flameorb.hc fireon52, left hand */
-	{"models/sucwp4.mdl",	{25, 0, -10}}		/* portals lightwp.hc fidle1, between the hands */
-};
-#define MZ_NUMPOINTS	(int)(sizeof(mz_points) / sizeof(mz_points[0]))
+/* Model-local points live in Rust; the renderer still verifies the mesh
+ * before applying them so replacements shoot from the eye. */
+extern int CL_Muzzle_Tips (const char *name, const float (**tips)[3]);
 #define MZ_MAXPERMODEL	4
 
 /* A new missile seldom lives in this pool more than cl_muzzle_time; a
@@ -347,7 +306,7 @@ static qboolean MZ_GunPoint (const float *tip, vec3_t out)
 	return true;
 }
 
-/* The gun in view is the retail mesh mz_points was measured on (mz_meshes).
+/* The gun in view is the retail mesh the tips were measured on (mz_meshes).
  * False for a mod's mesh under the same name, and for anything not a .mdl
  * (an r_enhancedmodels substitute). */
 static qboolean MZ_GunIsRetail (void)
@@ -369,38 +328,29 @@ static qboolean MZ_GunIsRetail (void)
 /* The gun in view has muzzle entries by name, but is not the mesh they fit. */
 static qboolean MZ_GunIsForeign (void)
 {
-	int	i;
-
-	if (!cl.viewent.model || MZ_GunIsRetail ())
-		return false;
-	for (i = 0; i < MZ_NUMPOINTS; i++)
-		if (!strcmp (mz_points[i].model, cl.viewent.model->name))
-			return true;
-	return false;
+	return cl.viewent.model && !MZ_GunIsRetail () &&
+		CL_Muzzle_Tips (cl.viewent.model->name, NULL) != 0;
 }
 
 /* The muzzle of the gun in view nearest org, or false for a gun with none. */
 static qboolean MZ_Muzzle (const vec3_t org, vec3_t muzzle, int *which, const float **tip)
 {
 	float		world[MZ_MAXPERMODEL][3], view[MZ_MAXPERMODEL][3];
-	const float	*tips[MZ_MAXPERMODEL];
+	const float (*tips)[3];
 	vec3_t		fwd, right, up, target;
 	int		i, n;
 
 	if (!cl.viewent.model || !MZ_GunIsRetail ())
 		return false;
-	MZ_AngleVectors (r_refdef.viewangles, fwd, right, up);
-	for (i = n = 0; i < MZ_NUMPOINTS && n < MZ_MAXPERMODEL; i++)
-	{
-		if (strcmp (mz_points[i].model, cl.viewent.model->name))
-			continue;
-		tips[n] = mz_points[i].tip;
-		MZ_GunPoint (tips[n], world[n]);
-		MZ_WorldToLocal (r_refdef.vieworg, fwd, right, up, world[n], view[n]);
-		n++;
-	}
-	if (!n)
+	n = CL_Muzzle_Tips (cl.viewent.model->name, &tips);
+	if (!n || n > MZ_MAXPERMODEL)
 		return false;
+	MZ_AngleVectors (r_refdef.viewangles, fwd, right, up);
+	for (i = 0; i < n; i++)
+	{
+		MZ_GunPoint (tips[i], world[i]);
+		MZ_WorldToLocal (r_refdef.vieworg, fwd, right, up, world[i], view[i]);
+	}
 	MZ_WorldToLocal (r_refdef.vieworg, fwd, right, up, org, target);
 	*which = MZ_Nearest ((const float (*)[3]) view, n, target);
 	*tip = tips[*which];
