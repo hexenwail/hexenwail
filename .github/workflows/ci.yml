@@ -786,7 +786,7 @@ jobs:
             wait "$pid" || rc=$?
             return "$rc"
           }
-          for mode in serial1 parallel1 parallel2 serial2; do
+          for mode in parallel1 serial1 serial2 parallel2; do
             echo "Trial $mode"
             if [[ $mode == serial* ]]; then
               time { validate "$mode"; smoke "$mode"; }
@@ -794,7 +794,7 @@ jobs:
               time overlap "$mode"
             fi
             sort "$RUNNER_TEMP/gpu-validation$mode/summary.txt" > "$RUNNER_TEMP/$mode.rows"
-            diff "$RUNNER_TEMP/serial1.rows" "$RUNNER_TEMP/$mode.rows"
+            diff "$RUNNER_TEMP/parallel1.rows" "$RUNNER_TEMP/$mode.rows"
           done
 
       # The GLES build draws what the desktop GL build draws: the same views
@@ -805,7 +805,7 @@ jobs:
         run: |
           set -euo pipefail
           gles=$(readlink -e result-gles)
-          for n in 4 6 6 4; do
+          for n in 6 4 4 6; do
             echo "Workers $n"
             time CAPTURE_WORKERS="$n" MESA="$mesa" \
               python3 tools/gl_gles_compare.py "$engine/bin/hexenwail" "$gles/bin/hexenwail" "$RUNNER_TEMP/gl-gles"
