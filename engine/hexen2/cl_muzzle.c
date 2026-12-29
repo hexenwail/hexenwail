@@ -123,12 +123,10 @@ typedef struct
 static mzslide_t	mz_slides[MZ_MAX_SLIDES];
 static int		mz_count;
 static double		mz_attacktime = -1;
-/* Per slot: the model it was last judged with and when, so one entity is
- * judged once however often the wire resends it (MZ_SAME_LIFE); and whether
- * svc_clear_edicts removed it since its last update. */
-static qmodel_t		*mz_life_model[MAX_EDICTS];
-static double		mz_life_time[MAX_EDICTS];
-static qboolean		mz_removed[MAX_EDICTS];
+extern int CL_Muzzle_SameLife (int num, const qmodel_t *model, double now);
+extern void CL_Muzzle_Remember (int num, const qmodel_t *model, double now);
+extern void CL_Muzzle_ResetHistory (void);
+extern void CL_Muzzle_ResetRemoved (void);
 /* HexenWorld, cl_muzzle_hw: the attack time the last slid shot took
  * (MZ_HW_AttackFresh), and the round trip measured off the netchan, each
  * outgoing sequence's send time against the ack that comes back for it. */
@@ -868,9 +866,7 @@ void CL_Muzzle_NewEntity (int num)
 {
 	entity_t	*ent = &cl_entities[num];
 	mzslide_t	*m, *parent;
-	qboolean	same_life = ent->model == mz_life_model[num] &&
-				    cl.time >= mz_life_time[num] &&
-				    cl.time - mz_life_time[num] < MZ_SAME_LIFE;
+	qboolean	same_life = CL_Muzzle_SameLife (num, ent->model, cl.time);
 
 	if ((m = MZ_Find (ent)) != NULL)
 	{
@@ -892,8 +888,7 @@ void CL_Muzzle_NewEntity (int num)
 			Con_Printf ("cl_muzzle: ent %d resent, judged already (%s)\n", num, ent->model->name);
 		return;
 	}
-	mz_life_model[num] = ent->model;
-	mz_life_time[num] = cl.time;
+	CL_Muzzle_Remember (num, ent->model, cl.time);
 
 	if (!(m = MZ_Alloc (ent, num, -1)))
 	{
@@ -1562,8 +1557,7 @@ void CL_Muzzle_BeginFrame (void)
 			continue;
 		if ((parent = MZ_Parent (k)) != NULL && (m = MZ_Alloc (ent, k, -1)) != NULL)
 		{
-			mz_life_model[k] = ent->model;
-			mz_life_time[k] = cl.time;
+			CL_Muzzle_Remember (k, ent->model, cl.time);
 			MZ_Attach (m, parent, "attached to");
 		}
 	}
@@ -1698,29 +1692,10 @@ void CL_Muzzle_ApplyEffects (void)
 	}
 }
 
-void CL_Muzzle_Removed (int num)
-{
-	if (num > 0 && num < MAX_EDICTS)
-		mz_removed[num] = true;
-}
-
-qboolean CL_Muzzle_TakeRemoved (int num)
-{
-	qboolean	r;
-
-	if (num <= 0 || num >= MAX_EDICTS)
-		return false;
-	r = mz_removed[num];
-	mz_removed[num] = false;
-	return r;
-}
-
 void CL_Muzzle_Clear (void)
 {
 	memset (mz_slides, 0, sizeof(mz_slides));
-	memset (mz_life_model, 0, sizeof(mz_life_model));
-	memset (mz_life_time, 0, sizeof(mz_life_time));
-	memset (mz_removed, 0, sizeof(mz_removed));
+	CL_Muzzle_ResetHistory ();
 	mz_count = 0;
 	mz_attacktime = -1;
 	MZ_HW_Reset ();
@@ -1738,7 +1713,7 @@ void CL_Muzzle_AfterRestore (void)
 {
 	int	i;
 
-	memset (mz_removed, 0, sizeof(mz_removed));
+	CL_Muzzle_ResetRemoved ();
 	for (i = 0; i < MZ_MAX_SLIDES; i++)
 	{
 		if (mz_slides[i].state == MZ_PENDING)
