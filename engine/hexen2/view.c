@@ -103,68 +103,7 @@ extern void V_ApplyPunchAngle (vec3_t angles, float mode);
 
 //=============================================================================
 
-/*
-===============
-V_CalcRoll
-
-Used by view and sv_user
-===============
-*/
-float V_CalcRoll (vec3_t angles, vec3_t velocity)
-{
-	vec3_t	forward, right, up;
-	float	sign;
-	float	side;
-	float	value;
-
-	AngleVectors (angles, forward, right, up);
-	side = DotProduct (velocity, right);
-	sign = side < 0 ? -1 : 1;
-	side = fabs(side);
-
-	value = cl_rollangle.value;
-//	if (cl.inwater)
-//		value *= 6;
-
-	if (side < cl_rollspeed.value)
-		side = side * value / cl_rollspeed.value;
-	else
-		side = value;
-
-	return side*sign;
-}
-
-
-/*
-===============
-V_CalcBob
-
-===============
-*/
-static float V_CalcBob (void)
-{
-	float	bob;
-	float	cycle;
-
-	cycle = cl.time - (int)(cl.time/cl_bobcycle.value)*cl_bobcycle.value;
-	cycle /= cl_bobcycle.value;
-	if (cycle < cl_bobup.value)
-		cycle = M_PI * cycle / cl_bobup.value;
-	else
-		cycle = M_PI + M_PI*(cycle-cl_bobup.value)/(1.0 - cl_bobup.value);
-
-	// bob is proportional to velocity in the xy plane
-	// (don't count Z, or jumping messes it up)
-
-	bob = Q_sqrt(cl.velocity[0]*cl.velocity[0] + cl.velocity[1]*cl.velocity[1]) * cl_bob.value;
-	bob = bob*0.3 + bob*0.7*q_sinrad(cycle);
-	if (bob > 4)
-		bob = 4;
-	else if (bob < -7)
-		bob = -7;
-	return bob;
-}
-
+extern float V_CalcBob (float amount, float period, float up);
 
 //=============================================================================
 
@@ -991,10 +930,7 @@ static void V_CalcRefdef (void)
 	ent->angles[YAW] = cl.viewangles[YAW];
 	ent->angles[PITCH] = -cl.viewangles[PITCH];
 
-	if (cl.v.movetype != MOVETYPE_FLY)
-		bob = V_CalcBob ();
-	else  // no bobbing when you fly
-		bob = 1;
+	bob = V_CalcBob (cl_bob.value, cl_bobcycle.value, cl_bobup.value);
 
 	// refresh position (interpolated by CL_RelinkEntities every frame)
 	VectorCopy (ent->origin, r_refdef.vieworg);

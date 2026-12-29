@@ -522,8 +522,8 @@ static void SV_AirMove (void)
 V_CalcRoll
 ===============
 */
-#if defined(SERVERONLY)
-static float V_CalcRoll (vec3_t Angles, vec3_t Velocity)
+/* The listen client used the identical view.c calculation. */
+float V_CalcRoll (vec3_t Angles, vec3_t Velocity)
 {
 	vec3_t	Fwd, Right, Up;
 	float	sign, side, value;
@@ -542,7 +542,6 @@ static float V_CalcRoll (vec3_t Angles, vec3_t Velocity)
 
 	return side*sign;
 }
-#endif
 
 /*
 ===================

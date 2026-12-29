@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
-// Player view centering from hexen2/view.c.
+// View centering, movement roll and bob from hexen2/view.c and h2shared/mathlib.h.
 
 use crate::{
     cl_init::lookspring, cl_motion::cl_forwardspeed, cl_storage::cl, client_static::cls,
@@ -97,4 +98,45 @@ pub unsafe extern "C" fn V_DriftView() {
             dt,
         );
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn V_CalcRoll(angles: &[f32; 3], velocity: &[f32; 3]) -> f32 {
+    use crate::player_h2::{cl_rollangle, cl_rollspeed};
+    crate::movement::view_roll(*angles, *velocity, cl_rollangle.value, cl_rollspeed.value)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn V_CalcBob(amount: f32, period: f32, up: f32) -> f32 {
+    use core::f64::consts::PI;
+    if cl.vars.movetype == 5.0 {
+        return 1.0;
+    }
+    // Round the completed cycles and remainder to float as in view.c.
+    let whole = (cl.time / f64::from(period)) as i32;
+    let cycle = (cl.time - f64::from(whole as f32 * period)) as f32 / period;
+    let angle = if cycle < up {
+        PI * f64::from(cycle) / f64::from(up)
+    } else {
+        PI + PI * f64::from(cycle - up) / (1.0 - f64::from(up))
+    } as f32;
+    #[cfg(feature = "platform_web_soft")]
+    let wave = {
+        extern "C" {
+            static sincos_tab: [f32; 4096];
+        }
+        let index = (f64::from(angle) * (0.5 / PI) * 2048.0) as i32;
+        sincos_tab[(index as usize & 2047) * 2]
+    };
+    #[cfg(not(feature = "platform_web_soft"))]
+    let wave = {
+        extern "C" {
+            fn sin(x: f64) -> f64;
+        }
+        sin(f64::from(angle)) as f32
+    };
+    // Jump velocity must not amplify the walking cycle.
+    let [x, y, _] = cl.velocity;
+    let bob = f64::from(crate::cl_stream::fast_sqrt(x * x + y * y) * amount);
+    ((bob * 0.3 + bob * 0.7 * f64::from(wave)) as f32).clamp(-7.0, 4.0)
 }

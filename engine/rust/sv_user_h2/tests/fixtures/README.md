@@ -11,8 +11,8 @@ with the shipping mathlib feature **alone**. This is intentional: the old
 oracle shared the production AngleVectors with Rust. The separate C mathlib
 converts degrees in double instead of float; substituting it changes the
 first second of the carried movement trace. The audit never links the Rust
-movement port. Both targets use hexen2/sv_user.c for the real cvars and the
-trace adapter; the client also links view.c for the original V_CalcRoll.
+movement port. Both targets use the frozen V_CalcRoll in original.c;
+the client harness supplies its roll cvars and pitch reset callback.
 
 Cargo runs a native child linked to the production sv_user_h2 release
 archive, not original.c. VARIANT defaults to client; h2ded uses SERVERONLY

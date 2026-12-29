@@ -27,6 +27,15 @@ cvar_t sv_stopspeed, sv_friction;
 double host_frametime;
 #ifndef SERVERONLY
 client_state_t cl;
+cvar_t cl_rollspeed = {"cl_rollspeed", "200", CVAR_NONE};
+cvar_t cl_rollangle = {"cl_rollangle", "2.0", CVAR_ARCHIVE};
+#ifndef ORIGINAL_STORAGE
+void V_ResetPitchDrift (void)
+{
+	cl.nodrift = false;
+	cl.driftmove = 0;
+}
+#endif
 #endif
 
 typedef struct {
