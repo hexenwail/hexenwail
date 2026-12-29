@@ -1252,6 +1252,20 @@ int main (void)
 	Expect (MZ_Judge (&c), MZ_R_WRONGGUN, "TE_FIREWALL");
 	c = Shot (MZ_HW_TENT (68), "models/sucwp3.mdl", 0.15, -1, 0.05);
 	Expect (MZ_Judge (&c), MZ_R_WRONGGUN, "TE_POWERFLAME");
+        {
+            int group, first;
+            float origin[3] = {0}, edge[3] = {0};
+            for (int pooled = 0; pooled <= 1; pooled++) {
+                CL_Muzzle_ResetClocks();
+                Check(!CL_Muzzle_Volley(pooled, 1, 3, origin, &first), "first part leads");
+                edge[0] = pooled ? 64 : 16;
+                Check(CL_Muzzle_Volley(pooled, 1, 3, edge, &group) && group == first,
+                      "inclusive volley radius keeps the group");
+                edge[0] += 1;
+                Check(!CL_Muzzle_Volley(pooled, 1, 3, edge, &group) && group != first,
+                      "followers cannot extend the lead radius");
+            }
+        }
 	Check (!MZ_HW_OncePerAttack (MZ_HW_TENT (65)) && !MZ_HW_OncePerAttack (MZ_CE_BONESHARD),
 	       "no latch for what no gun fires, nor the bone shard spray");
 	/* which parts make one shot */
@@ -1833,8 +1847,7 @@ static void TReset (void)
 	memset (mz_slides, 0, sizeof(mz_slides));
 	mz_count = 0;
 	memset (hwcl_explosions, 0, sizeof(hwcl_explosions));
-	mz_hw_tetype = -1;
-	mz_hw_tetime = -1;
+	CL_Muzzle_ResetClocks ();
 	cl.worldmodel = &world_model;
 	cl_muzzle_hw.integer = 1;
 	judge_accept = 1;
@@ -2176,8 +2189,7 @@ static void PReset (qmodel_t *gun)
 	mz_count = 0;
 	memset (mz_pool, 0, sizeof(mz_pool));
 	mz_pool_n = 0;
-	mz_hw_pmtype = -1;
-	mz_hw_pmtime = -1;
+	CL_Muzzle_ResetClocks ();
 	cl_muzzle_hw.integer = 1;
 	judge_real = 1;
 	other_on = 0;
@@ -3127,6 +3139,10 @@ extern int mz_hw_lastack;
 void CL_Muzzle_FiringEye(const float **eye, const float **angles);
 double CL_Muzzle_PoolClock(double now);
 void CL_Muzzle_ResetClocks(void);
+int CL_Muzzle_Volley(int pooled, int kind, double time, const float *origin, int *group);
+#define MZ_HW_POOL_GROUP 64.0f
+#define MZ_HW_TEntJoins(a,b,c,d,e,f) MZ_HW_JoinsWithin(a,b,c,d,e,f,MZ_HW_GROUP_RANGE)
+#define MZ_HW_PoolJoins(a,b,c,d,e,f) MZ_HW_JoinsWithin(a,b,c,d,e,f,MZ_HW_POOL_GROUP)
 static float packet_origin[3], packet_angles[3];
 float *const V_ViewOrigin = packet_origin, *const V_ViewAngles = packet_angles;
 int packet_enabled;
@@ -3335,18 +3351,17 @@ MUTANTS = [
     ("drop the latch for the temp entities", "math",
      "\t       (efftype > MZ_HW_TENT (0) && MZ_HW_EffectGun (efftype));\n",
      "\t       (0 && MZ_HW_EffectGun (efftype));\n", 1),
-    ("a temp-entity part of another type joins the shot", "math",
-     "\tif (efftype != lasttype || time != lasttime)\n", "\tif ((efftype != lasttype && 0) || time != lasttime)\n", 1),
-    ("a temp-entity part of a later frame joins the shot", "math",
-     "\tif (efftype != lasttype || time != lasttime)\n", "\tif (efftype != lasttype || (time != lasttime && 0))\n", 1),
-    ("a temp-entity part anywhere joins the shot", "math",
-     "\treturn d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= range * range;\n",
-     "\treturn d[0] * 0 + 1 + 0 * range;\n", 1),
+    ("a temp-entity part of another type joins the shot", "ring",
+     "kind != last_kind || time != last_time", "time != last_time", 1),
+    ("a temp-entity part of a later frame joins the shot", "ring",
+     "kind != last_kind || time != last_time", "kind != last_kind", 1),
+    ("a temp-entity part anywhere joins the shot", "ring",
+     "<= range * range", "<= f32::INFINITY", 1),
     # slice 2, cl_muzzle.c
     ("a temp-entity follower takes any shot's lead", "muzzle",
      "(l->tent >= 0 && m->tent >= 0 && l->group == m->group)", "(l->tent >= 0 && m->tent >= 0)", 1),
     ("a temp-entity part never follows", "muzzle",
-     "\tm->follower = follower;\n", "\tm->follower = 0;\n", 1),
+     "\tm->follower = follower;\n", "\tm->follower = follower && 0;\n", 1),
     ("skip the update-drop: a retired flyer's slide lives on", "muzzle",
      "\tif (m->tent >= 0)\n\t\treturn !MZ_TEntLive (m);\n", "", 1),
     ("wrong slot reuse: the slide ignores the allocation", "muzzle",
@@ -3448,8 +3463,8 @@ MUTANTS = [
      "\treturn (side2 > MZ_MAX_OFFSET * MZ_MAX_OFFSET && 0) || along > MZ_MAX_OFFSET ||\n", 1),
     ("a pooled slide ignores the eye shift", "math",
      "\t\trest[i] = offset[i] - eyeshift[i];\n\talong", "\t\trest[i] = offset[i] + 0 * eyeshift[i];\n\talong", 1),
-    ("a pooled volley joins within a temp entity's range", "math",
-     "lastorg, MZ_HW_POOL_GROUP);", "lastorg, MZ_HW_GROUP_RANGE);", 1),
+    ("a pooled volley joins within a temp entity's range", "ring",
+     "if pooled != 0 { 64.0 } else { 16.0 }", "16.0", 1),
     ("every pooled kind splits", "math",
      "\treturn kind == MZ_NAIL_RAVENSHOT;\n", "\treturn kind >= MZ_HW_POOL (0);\n", 1),
     ("the raven shot never splits", "math",
@@ -3469,7 +3484,8 @@ MUTANTS = [
     ("split shots do not inherit", "muzzle",
      "\tif ((parent = MZ_PoolParent (m, t->org)) != NULL)\n", "\tif (0 && (parent = MZ_PoolParent (m, t->org)) != NULL)\n", 1),
     ("a pooled volley never follows", "muzzle",
-     "\tm->follower = MZ_HW_PoolJoins (", "\tm->follower = 0 && MZ_HW_PoolJoins (", 1),
+     "m->follower = CL_Muzzle_Volley (1, t->kind, realtime, t->org, &m->group);",
+     "m->follower = CL_Muzzle_Volley (1, t->kind, realtime, t->org, &m->group) && 0;", 1),
     ("a pooled follower takes any shot's lead", "muzzle",
      "(l->pool >= 0 && m->pool >= 0 && l->group == m->group)", "(l->pool >= 0 && m->pool >= 0)", 1),
     ("a pooled shot judged off the eye, not the view axis", "muzzle",

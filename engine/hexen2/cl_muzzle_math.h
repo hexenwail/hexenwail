@@ -482,10 +482,6 @@ static inline int MZ_HW_PoolSplits (int kind)
  * where it is first seen: whoever stands there fired it, or our own would
  * have hit them (a player's hull is 32 wide and 56 tall). */
 #define MZ_HW_POOL_BODY		32.0f
-/* The parts of one pooled volley: the tomed magic missile's three leave in
- * one server frame, and the last of them alone gets SV_RunNewmis's tick, 50
- * units on. */
-#define MZ_HW_POOL_GROUP	64.0f
 
 /*
  * A pooled entry carries no id and no lifetime, so a slide follows it from
@@ -886,40 +882,8 @@ static inline const char *MZ_HW_EffectGun (int efftype)
 	return 0;
 }
 
-/* Is a new temp-entity part, of type efftype, first at org and parsed at
- * time, part of the shot the last group started (type, time and origin
- * last*)?  Then it follows that shot's lead, as a crossbow bolt does: the
- * axe blade's tail, the ice shard's second model, the blood rain's side
- * drops, the tomed axe's second blade (axe.hc fires both in one frame).
- * Only a shot of the same type, parsed in the same frame and starting
- * beside the first, is one: another player stands at least a body away. */
-static inline int MZ_HW_JoinsWithin (int efftype, double time, const float org[3],
-				     int lasttype, double lasttime, const float lastorg[3],
-				     float range)
-{
-	float	d[3];
-	int	i;
-
-	if (efftype != lasttype || time != lasttime)
-		return 0;
-	for (i = 0; i < 3; i++)
-		d[i] = org[i] - lastorg[i];
-	return d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= range * range;
-}
-
-static inline int MZ_HW_TEntJoins (int efftype, double time, const float org[3],
-				   int lasttype, double lasttime, const float lastorg[3])
-{
-	return MZ_HW_JoinsWithin (efftype, time, org, lasttype, lasttime, lastorg, MZ_HW_GROUP_RANGE);
-}
-
-/* The same for a new pooled entry, first seen in the update at time: the
- * tomed magic missile's volley (MZ_HW_POOL_GROUP). */
-static inline int MZ_HW_PoolJoins (int efftype, double time, const float org[3],
-				   int lasttype, double lasttime, const float lastorg[3])
-{
-	return MZ_HW_JoinsWithin (efftype, time, org, lasttype, lasttime, lastorg, MZ_HW_POOL_GROUP);
-}
+int MZ_HW_JoinsWithin (int kind, double time, const float org[3],
+                       int lastkind, double lasttime, const float lastorg[3], float range);
 
 /* Does a new packet entity of kind `kind`, first seen at org in the message
  * of time `time`, ride the slide of a shot of kind parentkind first seen at

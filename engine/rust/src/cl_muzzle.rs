@@ -84,14 +84,70 @@ pub static mut mz_hw_consumed: f64 = -1.0;
 pub static mut mz_hw_rtt: f64 = -1.0;
 #[cfg_attr(test, no_mangle)]
 pub static mut mz_hw_lastack: i32 = -1;
+#[derive(Clone, Copy)]
+struct Volley {
+    kind: i32,
+    time: f64,
+    origin: [f32; 3],
+}
+const NO_VOLLEY: Volley = Volley {
+    kind: -1,
+    time: -1.0,
+    origin: [0.0; 3],
+};
+static mut VOLLEYS: [Volley; 2] = [NO_VOLLEY; 2];
+static mut GROUP: i32 = 0;
+
 #[no_mangle]
-pub static mut mz_hw_tetype: i32 = -1;
+pub unsafe extern "C" fn MZ_HW_JoinsWithin(
+    kind: i32,
+    time: f64,
+    org: *const [f32; 3],
+    last_kind: i32,
+    last_time: f64,
+    last_org: *const [f32; 3],
+    range: f32,
+) -> i32 {
+    if kind != last_kind || time != last_time {
+        return 0;
+    }
+    let [x, y, z]: [f32; 3] = core::array::from_fn(|i| (*org)[i] - (*last_org)[i]);
+    (x * x + y * y + z * z <= range * range) as i32
+}
+
+// Temp entities and pooled missiles have distinct leaders but share the
+// slide group counter. Measure every part from the first, never the last.
 #[no_mangle]
-pub static mut mz_hw_tetime: f64 = -1.0;
-#[no_mangle]
-pub static mut mz_hw_pmtype: i32 = -1;
-#[no_mangle]
-pub static mut mz_hw_pmtime: f64 = -1.0;
+pub unsafe extern "C" fn CL_Muzzle_Volley(
+    pooled: i32,
+    kind: i32,
+    time: f64,
+    origin: *const [f32; 3],
+    group: *mut i32,
+) -> i32 {
+    let last = &mut VOLLEYS[(pooled != 0) as usize];
+    // The final tomed magic missile can be one physics tick (50 units) ahead.
+    let range = if pooled != 0 { 64.0 } else { 16.0 };
+    let follows = MZ_HW_JoinsWithin(
+        kind,
+        time,
+        origin,
+        last.kind,
+        last.time,
+        &last.origin,
+        range,
+    );
+    if follows == 0 {
+        GROUP = GROUP.wrapping_add(1);
+        *last = Volley {
+            kind,
+            time,
+            origin: *origin,
+        };
+    }
+    *group = GROUP;
+    follows
+}
 
 // Prediction drew the firing camera a round trip ago. Leave both current
 // view pointers untouched if no acknowledged camera survives in the ring.
@@ -173,10 +229,7 @@ pub unsafe extern "C" fn CL_Muzzle_ResetClocks() {
     mz_hw_lastack = -1;
     MZ_HW_RingClear((&raw mut mz_hw_ring).cast());
     POOL_OFFSET = 0.0;
-    mz_hw_tetype = -1;
-    mz_hw_tetime = -1.0;
-    mz_hw_pmtype = -1;
-    mz_hw_pmtime = -1.0;
+    VOLLEYS = [NO_VOLLEY; 2];
 }
 
 // Per-slot history deliberately survives a demo seek. Only the one-shot

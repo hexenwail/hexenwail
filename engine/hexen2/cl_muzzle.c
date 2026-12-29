@@ -84,7 +84,7 @@ typedef struct
 	qboolean	follower;	/* ... not the volley's first */
 	int		tent;		/* HexenWorld temp entity: its explosion slot, or -1 */
 	unsigned int	tentgen;	/* ... and that slot's allocation */
-	int		group;		/* ... and the shot it is part of (MZ_HW_TEntJoins) */
+	int		group;		/* ... and the shot it is part of (CL_Muzzle_Volley) */
 	vec3_t		vel;		/* ... and the velocity it came with */
 	int		pool;		/* HexenWorld pooled flyer: its track, or -1 */
 	int		poolid;		/* ... and that track's id */
@@ -110,8 +110,7 @@ typedef struct
 
 static mzslide_t	mz_slides[MZ_MAX_SLIDES];
 static int		mz_count;
-extern double mz_attacktime, mz_hw_consumed, mz_hw_rtt, mz_hw_tetime, mz_hw_pmtime;
-extern int mz_hw_tetype, mz_hw_pmtype;
+extern double mz_attacktime, mz_hw_consumed, mz_hw_rtt;
 extern void CL_Muzzle_ResetClocks (void);
 extern int CL_Muzzle_SameLife (int num, const qmodel_t *model, double now);
 extern void CL_Muzzle_Remember (int num, const qmodel_t *model, double now);
@@ -119,20 +118,16 @@ extern void CL_Muzzle_ResetHistory (void);
 extern void CL_Muzzle_ResetRemoved (void);
 extern void CL_Muzzle_FiringEye (const float **eye, const float **angles);
 extern double CL_Muzzle_PoolClock (double now);
-/* The temp-entity shot the last part started, for MZ_HW_TEntJoins. */
-static int		mz_hw_tegroup;
-static vec3_t		mz_hw_teorg;
+extern int CL_Muzzle_Volley (int pooled, int kind, double time, const float *origin, int *group);
 /* The pooled flyers (cl_hw_projectiles.inc): one track per missile, followed
  * from one server message's pool to the next (MZ_HW_PoolUpdate); the
  * current pool's entries' tracks; the entity a new one is judged on, before
- * it is first drawn; and the pooled shot the last new entry started, for
- * MZ_HW_PoolJoins. */
+ * it is first drawn. */
 static mz_track_t	mz_pool[MZ_HW_POOL_TRACKS];
 static int		mz_pool_nextid;
 static int		mz_pool_of[MZ_HW_POOL_ENTRIES];
 static int		mz_pool_n;
 static entity_t		mz_pool_ents[MZ_HW_POOL_TRACKS];
-static vec3_t		mz_hw_pmorg;
 
 
 static void MZ_Free (mzslide_t *m)
@@ -967,7 +962,7 @@ void CL_Muzzle_NewHWTEnt (int type, int slot, unsigned int gen, entity_t *ent,
 {
 	mzslide_t	*m;
 	qboolean	follower;
-	int		efftype, i;
+	int		efftype, i, group;
 
 	if (!cl_muzzle_hw.integer)
 		return;
@@ -979,15 +974,7 @@ void CL_Muzzle_NewHWTEnt (int type, int slot, unsigned int gen, entity_t *ent,
 		if (m->state != MZ_FREE && (m->tent == slot || m->ent == ent))
 			MZ_Free (m);
 	}
-	follower = MZ_HW_TEntJoins (efftype, realtime, origin,
-				    mz_hw_tetype, mz_hw_tetime, mz_hw_teorg);
-	if (!follower)
-	{
-		mz_hw_tegroup++;
-		mz_hw_tetype = efftype;
-		mz_hw_tetime = realtime;
-		VectorCopy (origin, mz_hw_teorg);
-	}
+	follower = CL_Muzzle_Volley (0, efftype, realtime, origin, &group);
 	if (!cl_muzzle.integer || cls.demoseeking || !MZ_HW_EffectGun (efftype))
 		return;
 	if (!(m = MZ_Alloc (ent, 0, -1)))
@@ -998,7 +985,7 @@ void CL_Muzzle_NewHWTEnt (int type, int slot, unsigned int gen, entity_t *ent,
 	}
 	m->tent = slot;
 	m->tentgen = gen;
-	m->group = mz_hw_tegroup;
+	m->group = group;
 	m->efftype = efftype;
 	m->follower = follower;
 	/* judged where the server put it, in CL_Muzzle_ApplyEffects */
@@ -1145,15 +1132,7 @@ static void MZ_NewPooled (int k, const mz_hwpooled_t *p)
 		MZ_Attach (m, parent, "inherits the slide of");
 		return;
 	}
-	m->follower = MZ_HW_PoolJoins (t->kind, realtime, t->org, mz_hw_pmtype, mz_hw_pmtime, mz_hw_pmorg);
-	if (!m->follower)
-	{
-		mz_hw_tegroup++;
-		mz_hw_pmtype = t->kind;
-		mz_hw_pmtime = realtime;
-		VectorCopy (t->org, mz_hw_pmorg);
-	}
-	m->group = mz_hw_tegroup;
+	m->follower = CL_Muzzle_Volley (1, t->kind, realtime, t->org, &m->group);
 }
 
 void CL_Muzzle_HWPool (const mz_hwpooled_t *pooled, int count)
