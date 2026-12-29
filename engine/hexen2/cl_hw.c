@@ -7,10 +7,6 @@
 #include "quakedef.h"
 #include "game_rules.h"
 #include "cl_hw_entities.h"
-#include "cl_inventory.h"
-#include "cl_world_fx.h"
-#include "cl_plaque.h"
-#include "cl_static_sound.h"
 #include "cl_hw.h"
 #include "cl_muzzle.h"
 #include "../hexenworld/shared/net.h"
@@ -19,6 +15,15 @@
 #include "hw_particle_mapping.h"
 
 /* Shared Rust payload readers. HW owns type translation and bad-read policy. */
+extern void CL_ReadParticleExplosion (vec3_t origin, int *color, int *radius, int *counter);
+extern void CL_ReadRainEffect (vec3_t origin, vec3_t size, int *x_dir, int *y_dir,
+		int *color, int *count, int js19);
+extern int CL_ReadStaticSound (vec3_t origin, int *volume, int *attenuation, int byte_index);
+extern int CL_ReadPlaqueIndex (void);
+extern void CL_ReadAttributes (int sc1);
+extern void HWCL_ReadManaAndArtifacts (int sc1);
+extern void CL_ReadArmorAndRings (int sc2);
+extern void CL_ReadLimitsAndFlags (int sc2);
 extern int CL_ReadParticleEffect (vec3_t origin, vec3_t direction, int *color);
 extern void CL_ReadParticleEffect2 (vec3_t origin, vec3_t dmin, vec3_t dmax,
 		int *color, int *count, int *effect);
@@ -803,17 +808,22 @@ static void HWCL_ParseStatic (void)
 		R_AddEfrags (ent);
 }
 
+static void CL_ReadPlaque (void)
+{
+	int index = CL_ReadPlaqueIndex ();
+	SCR_SetPlaqueMessage (index >= 0 ? Host_GetString (index) : "");
+}
+
 static void HWCL_ParseStaticSound (void)
 {
-	cl_static_sound_t sound;
+	vec3_t origin;
+	int volume, attenuation;
+	int sound = CL_ReadStaticSound (origin, &volume, &attenuation, true);
 
-	CL_ReadStaticSound (&sound, true);
-	if (!msg_badread && sound.sound_num > 0 && sound.sound_num < MAX_SOUNDS &&
-			cl.sound_precache[sound.sound_num])
+	if (!msg_badread && sound > 0 && sound < MAX_SOUNDS && cl.sound_precache[sound])
 		/* PF_ambientsound encodes both bytes in S_StaticSound's units:
 		 * volume is already 0..255 and attenuation is 64ths. */
-		S_StaticSound (cl.sound_precache[sound.sound_num], sound.origin,
-				sound.volume, sound.attenuation);
+		S_StaticSound (cl.sound_precache[sound], origin, volume, attenuation);
 }
 
 
@@ -908,7 +918,7 @@ static void HWCL_ParseRainEffect (void)
 	vec3_t origin, size;
 	int x_dir, y_dir, color, count;
 
-	CL_ReadRainEffect (origin, size, &x_dir, &y_dir, &color, &count, CL_FX_HW);
+	CL_ReadRainEffect (origin, size, &x_dir, &y_dir, &color, &count, false);
 	if (!msg_badread)
 	{
 		/* HexenWorld's svc_raineffect has no Z direction.  Zero retains the
@@ -1456,7 +1466,7 @@ static void HWCL_ParseInventoryUpdate (void)
 	 * GitHub #652. */
 	if (sc1 & (1u << 6))
 		hwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;
-	CL_ReadManaAndArtifacts (sc1, false);
+	HWCL_ReadManaAndArtifacts (sc1);
 	if (sc1 & (1u << 25)) cl.v.artifact_active = MSG_ReadByte ();
 	if (sc1 & (1u << 26)) cl.v.artifact_low = MSG_ReadByte ();
 	if (sc1 & (1u << 27)) cl.v.movetype = hwcl_local_movetype = MSG_ReadByte ();

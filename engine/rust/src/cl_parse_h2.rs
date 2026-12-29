@@ -572,6 +572,41 @@ pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
 }
 unsafe fn coords() -> Vec3 { [coord(), coord(), coord()] }
 
+#[export_name = "CL_ReadParticleExplosion"]
+unsafe extern "C" fn explosion(origin: *mut Vec3, color: *mut i32, radius: *mut i32, count: *mut i32) {
+    origin.write(coords());
+    color.write(short());
+    radius.write(short());
+    count.write(short());
+}
+
+#[export_name = "CL_ReadRainEffect"]
+unsafe extern "C" fn rain(origin: *mut Vec3, size: *mut Vec3, x: *mut i32, y: *mut i32,
+                         color: *mut i32, count: *mut i32, js19: i32) {
+    origin.write(coords());
+    size.write(coords());
+    x.write(wire_angle(js19 != 0) as i32);
+    y.write(wire_angle(js19 != 0) as i32);
+    color.write(short());
+    count.write(short());
+}
+
+#[export_name = "CL_ReadStaticSound"]
+unsafe extern "C" fn static_sound(origin: *mut Vec3, volume: *mut i32, attenuation: *mut i32,
+                                 byte_index: i32) -> i32 {
+    origin.write(coords());
+    let index = if byte_index != 0 { byte() } else { short() };
+    volume.write(byte());
+    attenuation.write(byte());
+    index
+}
+
+#[export_name = "CL_ReadPlaqueIndex"]
+unsafe extern "C" fn plaque_index() -> i32 {
+    let id = short();
+    if id > 0 && id <= host_string_count { id - 1 } else { -1 }
+}
+
 // Both clients consume the same payload. HW maps the effect after reading it.
 #[export_name = "CL_ReadParticleEffect"]
 unsafe extern "C" fn particle(origin: *mut Vec3, direction: *mut Vec3, color: *mut i32) -> i32 {
@@ -961,6 +996,47 @@ impl Packet {
     }
 }
 
+// Bit 6 is H2's weapon byte but a payload-free teleport flag in HW.
+#[export_name = "CL_ReadAttributes"]
+unsafe extern "C" fn attributes(sc1: i32) {
+    if sc1 & 1 != 0 { *F.vars[0] = short() as f32; }
+    for i in 1..=5 {
+        if sc1 & (1 << i) != 0 { *F.vars[i] = byte() as f32; }
+    }
+}
+
+unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
+    while *bit <= 24 {
+        let i = *bit;
+        *bit += 1;
+        if sc1 & (1 << i) == 0 { continue; }
+        let value = if i == 9 { long() } else { byte() };
+        *F.vars[i as usize] = value as f32;
+        if i >= 10 { return Some((i - 9, value)); }
+    }
+    None
+}
+
+#[export_name = "HWCL_ReadManaAndArtifacts"]
+unsafe extern "C" fn hw_mana_and_artifacts(sc1: i32) {
+    let mut bit = 7;
+    while mana_and_artifacts(sc1, &mut bit).is_some() {}
+}
+
+#[export_name = "CL_ReadArmorAndRings"]
+unsafe extern "C" fn armor_and_rings(sc2: i32) {
+    for i in 1..=8 {
+        if sc2 & (1 << i) != 0 { *F.vars[32 + i] = byte() as f32; }
+    }
+}
+
+#[export_name = "CL_ReadLimitsAndFlags"]
+unsafe extern "C" fn limits_and_flags(sc2: i32) {
+    if sc2 & (1 << 19) != 0 { *F.vars[43] = short() as f32; }
+    if sc2 & (1 << 20) != 0 { *F.vars[44] = byte() as f32; }
+    if sc2 & (1 << 21) != 0 { *F.vars[45] = float(); }
+}
+
 unsafe fn mask(test: i32) -> i32 {
     let mut bits = 0;
     for i in 0..4 {
@@ -974,37 +1050,36 @@ impl Packet {
         // The two runs of QC fields use the wire bit order, not entvars_t
         // order. Each artifact count updates the live page before the next
         // one is read. cameramode alone is an int, not a QC float.
-        while self.bit < 32 {
-            let i = self.bit;
-            self.bit += 1;
+        if self.bit == 0 {
+            attributes(self.sc1);
+            if self.sc1 & (1 << 6) != 0 { *F.vars[6] = byte() as f32; }
+            self.bit = 7;
+        }
+        if let Some((id, count)) = mana_and_artifacts(self.sc1, &mut self.bit) {
+            self.x = id;
+            self.y = count;
+            return InventoryCount;
+        }
+        for i in 25..32 {
             if self.sc1 & (1 << i) == 0 { continue; }
             if i == 28 { *F.camera = byte(); continue; }
-            let value = match i {
-                0 => short() as f32,
-                9 => long() as f32,
+            *F.vars[i] = match i {
                 25 | 26 | 29 | 31 => float(),
                 _ => byte() as f32,
             };
-            *F.vars[i as usize] = value;
-            if (10..=24).contains(&i) {
-                self.x = i - 9;
-                self.y = value as i32;
-                return InventoryCount;
-            }
         }
-        for i in 0..24 {
-            if self.sc2 & (1 << i) == 0 { continue; }
-            match i {
-                0 | 9 | 10 => *F.vars[32 + i] = float(),
-                1..=8 => *F.vars[32 + i] = byte() as f32,
-                11..=18 => { q_strlcpy(F.puzzles.add(i - 11).cast(), string(), 10); }
-                19 => *F.vars[43] = short() as f32,
-                20 => *F.vars[44] = byte() as f32,
-                21 => *F.vars[45] = float(),
-                22 if cl_protocol > RAVEN_111 => *F.objectives = long() as u32,
-                23 if cl_protocol > RAVEN_111 => *F.objectives2 = long() as u32,
-                _ => (),
-            }
+        if self.sc2 & 1 != 0 { *F.vars[32] = float(); }
+        armor_and_rings(self.sc2);
+        for i in 9..=10 {
+            if self.sc2 & (1 << i) != 0 { *F.vars[32 + i] = float(); }
+        }
+        for i in 11..=18 {
+            if self.sc2 & (1 << i) != 0 { q_strlcpy(F.puzzles.add(i - 11).cast(), string(), 10); }
+        }
+        limits_and_flags(self.sc2);
+        if cl_protocol > RAVEN_111 {
+            if self.sc2 & (1 << 22) != 0 { *F.objectives = long() as u32; }
+            if self.sc2 & (1 << 23) != 0 { *F.objectives2 = long() as u32; }
         }
         if EXTENDED {
             let mut page = F.pages;
@@ -1046,10 +1121,7 @@ impl Packet {
 
     unsafe fn sound(&mut self) -> Action {
         if self.cmd == svc::SPAWN_STATIC_SOUND {
-            self.origin = coords();
-            self.z = if cl_protocol == RAVEN_111 { byte() } else { short() };
-            self.x = byte();
-            self.y = byte();
+            self.z = static_sound(&mut self.origin, &mut self.x, &mut self.y, (cl_protocol == RAVEN_111) as i32);
             return if (0..SOUNDS).contains(&self.z) { StaticSound } else { BadStaticSound };
         }
         let starting = self.cmd == svc::SOUND;
@@ -1101,16 +1173,12 @@ impl Packet {
                 Particle4
             }
             svc::EXPLOSION => {
-                self.origin = coords();
-                self.x = short(); self.y = short(); self.z = short();
+                explosion(&mut self.origin, &mut self.x, &mut self.y, &mut self.z);
                 Explosion
             }
             svc::RAIN_EFFECT => {
-                self.origin = coords();
-                self.a = coords();
-                self.x = angle() as i32;
-                self.y = angle() as i32;
-                self.z = short(); self.w = short();
+                rain(&mut self.origin, &mut self.a, &mut self.x, &mut self.y,
+                     &mut self.z, &mut self.w, js() as i32);
                 Rain
             }
             _ => unreachable!(),
@@ -1443,8 +1511,7 @@ impl Packet {
             START_EFFECT => return StartEffect,
             END_EFFECT => return EndEffect,
             PLAQUE => {
-                let id = short();
-                self.x = if id > 0 && id <= host_string_count { id - 1 } else { -1 };
+                self.x = plaque_index();
                 return Plaque;
             }
             REFERENCE => return self.reference(),
