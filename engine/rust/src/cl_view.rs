@@ -109,10 +109,11 @@ pub static mut v_kickpitch: CvarC = CvarC::new(c"v_kickpitch", c"0.6", 0);
 static mut KICK_TIME: f32 = 0.0;
 static mut KICK_ROLL: f32 = 0.0;
 static mut KICK_PITCH: f32 = 0.0;
+static mut STAIR_Z: f32 = 0.0;
 static mut BLOOD_RNG: u32 = 0x2545_f491;
 
 #[cfg(feature = "cl_demo")]
-pub(crate) const REWIND: [crate::cl_demo::Region; 5] = {
+pub(crate) const REWIND: [crate::cl_demo::Region; 6] = {
     use crate::cl_demo::region;
     extern "C" {
         static mut cshift_empty: [i32; 4];
@@ -123,6 +124,7 @@ pub(crate) const REWIND: [crate::cl_demo::Region; 5] = {
         region(&raw mut KICK_PITCH),
         region(&raw mut crate::cl_punch::v_punchangles),
         region(&raw mut cshift_empty),
+        region(&raw mut STAIR_Z),
     ]
 };
 
@@ -329,4 +331,57 @@ pub unsafe extern "C" fn V_PositionView(
         angles[1] - sway[1],
         cl.view_angles[2] - sway[2],
     ];
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn V_FinishWeapon(
+    eye: &mut [f32; 3],
+    visible: i32,
+    normal: *mut u8,
+    shaded: *mut u8,
+) {
+    const RESET_ANIM: i32 = 1 << 2;
+    const POWER_MODE: i32 = 2;
+    let player = &crate::cl_storage::cl_entities[cl.view_entity as usize];
+    let model = if visible != 0 {
+        let models = &*(&raw const cl.models);
+        models
+            .get(cl.stats[2] as usize)
+            .copied()
+            .unwrap_or(core::ptr::null_mut())
+    } else {
+        core::ptr::null_mut()
+    };
+    let view = &mut *(&raw mut cl.view_model);
+    // The previous pose is local to its model. Never interpolate across a swap.
+    if view.model != model {
+        view.lerp_flags |= RESET_ANIM;
+    }
+    view.model = model;
+    view.frame = cl.stats[5];
+    view.colormap = if view.color_shade == 0 {
+        normal
+    } else {
+        shaded
+    };
+    view.drawflags = (view.drawflags & 248)
+        | if player.drawflags & 7 == POWER_MODE {
+            POWER_MODE
+        } else {
+            0
+        };
+
+    // The camera and weapon must climb together. Limit the lag to 12 units
+    // even on a teleport, and snap on descent or when leaving the ground.
+    let z = player.origin[2];
+    if cl.on_ground != 0 && z > STAIR_Z {
+        STAIR_Z = (STAIR_Z + (host_frametime as f32).max(0.0) * 80.0).min(z);
+        if z - STAIR_Z > 12.0 {
+            STAIR_Z = z - 12.0;
+        }
+        eye[2] += STAIR_Z - z;
+        view.origin[2] += STAIR_Z - z;
+    } else {
+        STAIR_Z = z;
+    }
 }

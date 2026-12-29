@@ -168,7 +168,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_InitInput CL_FixedSpeedChanged CL_GetButtonBits CL_GetImpulse CL_BaseMove CL_AdjustAngles CL_ClampPitch CL_MouseAccel CL_MouseLookActive \
                        V_ResetPitchDrift V_StartPitchDrift V_StopPitchDrift  v_centermove v_centerspeed v_centerrollspeed \
                        V_ResetPunchAngle V_SetPunchAngle V_DecayPunchAngle V_ApplyPunchAngle v_punchangles \
-                       V_PositionView V_IntermissionView V_ParseDamage v_kicktime v_kickroll v_kickpitch \
+                       V_PositionView V_FinishWeapon V_IntermissionView V_ParseDamage v_kicktime v_kickroll v_kickpitch \
                        V_UpdateShifts V_ContentsShift \
                        V_GammaTable V_BlendShifts V_ShiftsChanged V_MixPalette \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
