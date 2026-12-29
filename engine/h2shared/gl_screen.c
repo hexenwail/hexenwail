@@ -1772,4 +1772,5 @@ static void SCR_StartupPresent (double begin, double present)
 
 #include "scr_overlays.inc"
 
+#include "view_fields.inc"
 #include "scr_frame.inc"

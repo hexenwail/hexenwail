@@ -194,12 +194,8 @@ pub unsafe extern "C" fn V_Init() {
     // GL registers these with the renderer. Software blends in the palette.
     #[cfg(feature = "platform_web_soft")]
     {
-        extern "C" {
-            static mut gl_polyblend: CvarC;
-            static mut gl_cshiftpercent: CvarC;
-        }
-        Cvar_RegisterVariable(&raw mut gl_polyblend);
-        Cvar_RegisterVariable(&raw mut gl_cshiftpercent);
+        Cvar_RegisterVariable(&raw mut crate::cl_palette::V_SoftBlend);
+        Cvar_RegisterVariable(&raw mut crate::cl_palette::V_SoftPercent);
     }
     Cvar_RegisterVariable(&raw mut gl_cshiftpercent_contents);
     Cvar_RegisterVariable(&raw mut gl_cshiftpercent_damage);

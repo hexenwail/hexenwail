@@ -171,8 +171,8 @@ for target in hexenwail h2ded hwsv; do
                        cl_bob cl_bobcycle cl_bobup v_gunkick r_viewmodel_quake V_RenderView V_ParseDamage v_kicktime v_kickroll v_kickpitch \
                        v_bloodscreen r_bloodscreen r_bloodscreen_alpha r_bloodscreen_time crosshair crosshaircolor cl_crossx cl_crossy \
                        V_GunFovScale V_GunOffset cl_gun_fovscale cl_gun_x cl_gun_y cl_gun_z \
-                       V_Init cshift_empty V_UpdateShifts V_ContentsShift \
-                       V_InitGamma V_UpdateGamma V_BlendShifts V_SoftwarePalette gammatable ramps v_blend v_gamma v_contrast r_watercolor \
+                       V_Init cshift_empty V_UpdateColorShifts V_SetContentsColor V_UpdatePalette V_CalcBlend \
+                       V_InitGamma gammatable ramps v_blend v_gamma v_contrast r_watercolor \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_ReadPlayer HWCL_ReadPacketEntities HWCL_ReadBaseline \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
@@ -550,7 +550,7 @@ for target in hexenwail h2ded hwsv; do
            -o -name 'net_udp_hw_target.c.o' -o -name 'net_chan_target.c.o' \
            -o -name 'r_lightstyles.c.o' -o -name 'r_dlightmark.c.o' -o -name 'snd_wave.c.o' -o -name 'snd_mp3tag.c.o' -o -name 'snd_mp3.c.o' \
            -o -name 'snd_flac.c.o' -o -name 'snd_umx.c.o' -o -name 'snd_codec.c.o' \
-           -o -name 'cl_tent.c.o' -o -name 'pr_csqc.c.o' \
+           -o -name 'view.c.o' -o -name 'cl_tent.c.o' -o -name 'pr_csqc.c.o' \
            -o -name 'cl_csqc.c.o' -o -name 'cl_parse.c.o' -o -name 'cl_demo_target.c.o' \
            -o -name 'snd_mix.c.o' -o -name 'snd_sys.c.o' -o -name 'cl_inlude.c.o' -o -name 'cl_main.c.o' \
            -o -name 'snd_dma.c.o' -o -name 'bgmusic.c.o' \

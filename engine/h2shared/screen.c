@@ -1574,6 +1574,7 @@ static void SCR_DrawDemoBar (void)
 
 #include "scr_overlays.inc"
 
+#include "view_fields.inc"
 #include "scr_frame.inc"
 
 

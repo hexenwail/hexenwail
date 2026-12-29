@@ -59,8 +59,7 @@ pub unsafe extern "C" fn V_InitGamma(gl: i32) {
 }
 
 // Bit 0 requests a palette upload, bit 1 a surface cache flush.
-#[no_mangle]
-pub unsafe extern "C" fn V_UpdateGamma(gl: i32) -> i32 {
+unsafe fn update_gamma(gl: i32) -> i32 {
     extern "C" {
         fn Cvar_SetQuick(var: *mut CvarC, value: *const core::ffi::c_char);
     }
@@ -91,7 +90,9 @@ const POWERUP: usize = 3;
 pub(crate) static mut cshift_empty: Shift = [130, 80, 50, 0];
 
 #[no_mangle]
-pub unsafe extern "C" fn V_ContentsShift(out: &mut Shift, contents: i32, water: f32) {
+pub unsafe extern "C" fn V_SetContentsColor(contents: i32) {
+    let out = &mut (*V_Shifts)[0];
+    let water = r_watercolor.value;
     *out = match contents {
         -1 | -2 => cshift_empty,
         -5 => [255, 80, 0, 150],
@@ -140,8 +141,7 @@ fn powerup(quake: bool, items: i32, artifacts: i32) -> Option<Shift> {
     None
 }
 
-#[no_mangle]
-pub extern "C" fn V_UpdateShifts(
+fn update_shifts(
     shifts: &mut [Shift; 5],
     active: i32,
     quake: i32,
@@ -201,7 +201,8 @@ unsafe fn gamma_table(gl: bool, gamma: f32, contrast: f32) {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn V_BlendShifts(shifts: &mut [Shift; 5]) {
+pub unsafe extern "C" fn V_CalcBlend() {
+    let shifts = &mut *V_Shifts;
     let scale = &scales();
     let out = &mut *(&raw mut v_blend);
     let mut rgb = [0.0f32; 3];
@@ -299,8 +300,7 @@ unsafe fn mix_palette(
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn V_SoftwarePalette(
+unsafe fn software_palette(
     shifts: &[Shift; 5],
     previous: &mut [Shift; 5],
     blend: &mut CvarC,
@@ -333,4 +333,66 @@ pub unsafe extern "C" fn V_SoftwarePalette(
         &*(&raw const gammatable),
     );
     1
+}
+
+// GL registers its master controls in gl_rmain.c. The software renderer
+// owns the same settings here because it scales the final palette itself.
+#[no_mangle]
+pub static mut V_SoftBlend: CvarC = CvarC::new(c"gl_polyblend", c"1", 0);
+#[no_mangle]
+pub static mut V_SoftPercent: CvarC = CvarC::new(c"gl_cshiftpercent", c"100", CVAR_ARCHIVE);
+
+extern "C" {
+    static V_GL: i32;
+    static V_Shifts: *mut [Shift; 5];
+    static V_PreviousShifts: *mut [Shift; 5];
+    static V_RecalcRefdef: *mut i32;
+    static V_QuakeHUD: *const i32;
+    static V_Items: *const i32;
+    static V_Artifacts: *const f32;
+    static V_Connection: *const i32;
+    static host_frametime: f64;
+    static host_basepal: *const [u8; 768];
+    fn VID_ShiftPalette(palette: *const u8);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn V_UpdateColorShifts() {
+    update_shifts(
+        &mut *V_Shifts,
+        (*V_Connection == 2) as i32,
+        *V_QuakeHUD,
+        *V_Items,
+        *V_Artifacts,
+        host_frametime,
+    );
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn V_UpdatePalette() {
+    V_UpdateColorShifts();
+    let gamma = update_gamma(V_GL);
+    if gamma & 2 != 0 {
+        *V_RecalcRefdef = 1;
+    }
+    if V_GL != 0 {
+        if gamma != 0 {
+            VID_ShiftPalette(core::ptr::null());
+        }
+    } else {
+        let mut palette = core::mem::MaybeUninit::<[u8; 768]>::uninit();
+        let out = palette.as_mut_ptr().cast();
+        if software_palette(
+            &*V_Shifts,
+            &mut *V_PreviousShifts,
+            &mut *(&raw mut V_SoftBlend),
+            &mut *(&raw mut V_SoftPercent),
+            host_basepal,
+            out,
+            gamma,
+        ) != 0
+        {
+            VID_ShiftPalette(out);
+        }
+    }
 }
