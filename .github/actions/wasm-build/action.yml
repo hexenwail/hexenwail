@@ -50,9 +50,9 @@ runs:
 
     # Caching emsdk also caches its ports directory, which is where the built
     # SDL3 port lands -- that is the expensive half.
-    - name: Cache emsdk
+    - name: Restore emsdk
       id: cache-emsdk
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: emsdk
         key: emsdk-${{ runner.os }}-${{ inputs.emsdk-version }}
@@ -132,3 +132,11 @@ runs:
     - name: Assemble PWA artifact
       shell: bash
       run: ./scripts/wasm-assemble-artifact.sh "${{ inputs.dist-dir }}"
+
+    - name: Save emsdk and ports
+      if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.cache-emsdk.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        path: emsdk
+        key: ${{ steps.cache-emsdk.outputs.cache-primary-key }}

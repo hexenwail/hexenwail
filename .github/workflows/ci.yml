@@ -5,8 +5,8 @@ on:
     branches: [master]
     tags-ignore:
       - '**'
+  # Check each layer of a stack, not just the final PR to master.
   pull_request:
-    branches: [master]
 
 env:
   # Pinned, never "latest".  Must match pages.yml: the PR check is only worth
@@ -86,7 +86,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-nix
         with:
-          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+          cachix-auth-token: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
       # EmbedSpirv.cmake, run on fixtures: the table the USE_SDL_GPU client
       # links has every gl_progid_refl.h blob, word-exact, and the script
@@ -436,7 +436,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-nix
         with:
-          cachix-auth-token: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+          cachix-auth-token: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
       # Keep the cross-compiled, tools and gamecode targets in one grouped
       # step.  The loop preserves the explicit target list while avoiding a
@@ -793,3 +793,4 @@ jobs:
         with:
           bundle: hexenwail.flatpak
           manifest-path: flatpak/io.github.hexenwail.hexenwail.yml
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
