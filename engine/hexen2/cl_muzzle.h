@@ -6,7 +6,7 @@
 #ifndef H2_CL_MUZZLE_H
 #define H2_CL_MUZZLE_H
 
-void CL_Muzzle_Init (void);
+void MZ_HW_Reset (void);
 void CL_Muzzle_Clear (void);
 
 /* The attack bit went to the server (CL_GetButtonBits). */

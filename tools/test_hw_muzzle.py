@@ -170,6 +170,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     "math": "engine/hexen2/cl_muzzle_math.h",
     "muzzle": "engine/hexen2/cl_muzzle.c",
+    "init": "engine/rust/src/cl_init.rs",
     "effect": "engine/rust/src/cl_effect.rs",
     "clmain": "engine/rust/src/cl_receive.rs",
     "hostvm": "engine/hexen2/host_vm.inc",
@@ -2966,10 +2967,11 @@ def source_checks(s):
     errs = []
     mz, ef, cm, hw = s["muzzle"], s["effect"], s["clmain"], s["clhw"]
     try:
-        if 'cvar_t\tcl_muzzle_hw = {"cl_muzzle_hw", "0", CVAR_ARCHIVE};' not in mz:
-            errs.append('cl_muzzle_hw must be {"cl_muzzle_hw", "0", CVAR_ARCHIVE}: off by default, archived')
-        if "Cvar_RegisterVariable (&cl_muzzle_hw);" not in function_body(mz, "CL_Muzzle_Init"):
-            errs.append("CL_Muzzle_Init must register cl_muzzle_hw")
+        if 'cl_muzzle_hw: CvarC = CvarC::new(c"cl_muzzle_hw", c"0", CVAR_ARCHIVE);' not in s["init"]:
+            errs.append("cl_muzzle_hw must be off by default and archived")
+        init = s["init"].split("unsafe fn init() {", 1)[-1].split("\n}", 1)[0]
+        if "Cvar_RegisterVariable(&raw mut cl_muzzle_hw);" not in init:
+            errs.append("client init must register cl_muzzle_hw")
         for fn in HW_ENTRIES:
             first = first_statement(function_body(mz, fn))
             if not first.startswith("if (!cl_muzzle_hw.integer"):
@@ -3180,10 +3182,10 @@ MUTANTS = [
     ("negative round trips count", "math",
      "\tif (sample < 0)\n\t\treturn srtt;\n", "", 1),
     # wiring
-    ("cl_muzzle_hw on by default", "muzzle",
-     '{"cl_muzzle_hw", "0", CVAR_ARCHIVE}', '{"cl_muzzle_hw", "1", CVAR_ARCHIVE}', 1),
-    ("cl_muzzle_hw not registered", "muzzle",
-     "\tCvar_RegisterVariable (&cl_muzzle_hw);\n", "", 1),
+    ("cl_muzzle_hw on by default", "init",
+     'c"cl_muzzle_hw", c"0", CVAR_ARCHIVE', 'c"cl_muzzle_hw", c"1", CVAR_ARCHIVE', 1),
+    ("cl_muzzle_hw not registered", "init",
+     "    Cvar_RegisterVariable(&raw mut cl_muzzle_hw);\n", "", 1),
     ("CL_Muzzle_NewHWEffect runs with the cvar 0", "muzzle",
      "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\ttype = cl.Effects[idx].type;\n",
      "\ttype = cl.Effects[idx].type;\n", 1),
