@@ -90,8 +90,9 @@ directory, including the loose gamecode and startup files, not just the paks.
 
 ## What CI will check
 
-Every pull request against `master` runs [CI](.github/workflows/ci.yml).
-PRs changing only [reviewed prose files](scripts/ci-plan.py) keep lint,
+Every pull request runs [CI](.github/workflows/ci.yml), including stacked
+PRs targeting another feature branch. Only PRs targeting `master` that
+change exclusively [reviewed prose files](scripts/ci-plan.py) keep lint,
 compatibility, Windows SDL and planning checks but skip native, cross,
 GPU, Flatpak and PWA jobs. Mixed changes, unknown paths and missing diff
 information keep the full checks. This exception never applies to master
