@@ -56,6 +56,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VIEW = "engine/hexen2/view.c"
+RUST_VIEW = "engine/rust/src/cl_view.rs"
 DRAW = "engine/h2shared/gl_draw.c"
 VIDSDL = "engine/h2shared/gl_vidsdl.c"
 RSURF = "engine/hexen2/gl_rsurf.c"
@@ -67,7 +68,7 @@ HOST = "engine/rust/src/host_commands.rs"
 ADMIN = "engine/rust/src/host_cheats.rs"
 SVINPUT = "engine/rust/src/sv_input_h2.rs"
 SCORECARD = "history/ARE_WE_IRONWAIL_YET.md"
-FILES = (VIEW, DRAW, VIDSDL, RSURF, RMAIN, RMISC, RGFRAME, RGDEV, HOST, ADMIN, SVINPUT, SCORECARD)
+FILES = (VIEW, RUST_VIEW, DRAW, VIDSDL, RSURF, RMAIN, RMISC, RGFRAME, RGDEV, HOST, ADMIN, SVINPUT, SCORECARD)
 
 
 def compiler():
@@ -158,8 +159,8 @@ def check_viewmodel(t, cc, work):
         errs.append("V_CalcRefdef moves the view model by viewsize outside the r_viewmodel_quake block")
     if not re.search(r'^cvar_t\s+r_viewmodel_quake = \{"r_viewmodel_quake", "1", CVAR_ARCHIVE\};', view, re.M):
         errs.append('r_viewmodel_quake is not "1", CVAR_ARCHIVE')
-    vinit = function(view, r"void V_Init \(void\)") or ""
-    if "Cvar_RegisterVariable (&r_viewmodel_quake);" not in vinit:
+    vinit = t[RUST_VIEW].partition('pub unsafe extern "C" fn V_Init() {')[2].partition("\n}")[0]
+    if "Cvar_RegisterVariable(&raw mut r_viewmodel_quake);" not in vinit:
         errs.append("V_Init does not register r_viewmodel_quake")
     if not re.search(r"^\| `r_viewmodel_quake` \| 1 \| 0 \| deliberate", t[SCORECARD], re.M):
         errs.append("scorecard: r_viewmodel_quake's default 1 is not recorded as deliberate drift")
@@ -182,7 +183,7 @@ def check_viewmodel_elsewhere():
 VIEW_MUTANTS = [
     (VIEW, '{"r_viewmodel_quake", "1", CVAR_ARCHIVE}', '{"r_viewmodel_quake", "0", CVAR_ARCHIVE}', "default 0"),
     (VIEW, '{"r_viewmodel_quake", "1", CVAR_ARCHIVE}', '{"r_viewmodel_quake", "1", CVAR_NONE}', "not archived"),
-    (VIEW, "\tCvar_RegisterVariable (&r_viewmodel_quake);\n", "", "never registered"),
+    (RUST_VIEW, "    Cvar_RegisterVariable(&raw mut r_viewmodel_quake);\n", "", "never registered"),
     (VIEW, "\tif (r_viewmodel_quake.value)\n\t{\n", "\tif (1)\n\t{\n", "fudge ignores the cvar"),
     (VIEW, "\tif (r_viewmodel_quake.value)\n\t{\n", "\tif (!r_viewmodel_quake.value)\n\t{\n", "gate inverted"),
     (VIEW, "\tif (r_viewmodel_quake.value)\n\t{\n", "\tif (r_viewmodel_quake.integer)\n\t{\n",
