@@ -423,6 +423,10 @@ derived_map() {
 	engine/rust/src/sv_input_h2.rs        engine/rust/sv_input_h2/tests/original.c
 	engine/rust/src/sv_effect_init.rs     engine/rust/sv_effect_h2/tests/original.c
 	engine/rust/src/sv_effect_init.rs     engine/rust/sv_effect_hw/tests/original.c
+	engine/rust/src/sv_effect_kinds.rs    engine/hexen2/effects.h
+	engine/rust/src/sv_effect_kinds.rs    engine/hexenworld/shared/effects.h
+	engine/rust/src/sv_effect_kinds.rs    engine/rust/sv_effect_h2/tests/original.c
+	engine/rust/src/sv_effect_kinds.rs    engine/rust/sv_effect_hw/tests/original.c
 	engine/rust/src/sv_effect_h2.rs       engine/rust/sv_effect_h2/tests/original.c
 	engine/rust/src/sv_effect_wire.rs     engine/rust/sv_effect_h2/tests/original.c
 	engine/rust/src/sv_effect_wire.rs     engine/rust/sv_effect_hw/tests/original.c
