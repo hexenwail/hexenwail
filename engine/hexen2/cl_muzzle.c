@@ -1049,13 +1049,6 @@ qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent,
 	return true;
 }
 
-void CL_Muzzle_HWSent (int sequence)
-{
-	if (!cl_muzzle_hw.integer)
-		return;
-	MZ_HW_Record (mz_hw_ring, sequence, realtime, r_refdef.vieworg, r_refdef.viewangles);
-}
-
 void MZ_HW_Reset (void)
 {
 	CL_Muzzle_ResetClocks ();
