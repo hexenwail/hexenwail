@@ -467,7 +467,9 @@ if __name__ == '__main__':
         warm_report(warm_window(*args.warm_window))
         raise SystemExit
     try:
-        with ThreadPoolExecutor(max_workers=4) as workers:
+        # Each sample fetches its own job list, artifacts and commit in
+        # sequence. Overlap requests across samples, retaining report order.
+        with ThreadPoolExecutor(max_workers=8) as workers:
             report(list(workers.map(lambda pair: collect(*pair), recent(args.directory))))
     except subprocess.SubprocessError:
         print('### Nix reuse history unavailable\n\nCheck gh access to CI runs (actions:read, contents:read).')
