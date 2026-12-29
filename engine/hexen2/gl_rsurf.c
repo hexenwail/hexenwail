@@ -3289,7 +3289,7 @@ void R_DrawBrushModel (entity_t *e, qboolean Translucent)
 	 * double-light them and re-dirty their lightmap pages.  The shader works
 	 * from the fragment's real world position, so it needs none of the
 	 * model-space transform this path does below.  uhexen2-26bm. */
-	if (clmodel->firstmodelsurface != 0 && !gl_flashblend.integer &&
+	if (clmodel->firstmodelsurface != 0 && r_dynamic.integer && !gl_flashblend.integer &&
 	    !R_LightCluster_ShadesWorld ())
 	{
 		for (k = 0; k < MAX_DLIGHTS; k++)
@@ -4420,6 +4420,9 @@ static void GL_CreateSurfaceLightmap (msurface_t *surf)
 	surf->lightmaptexturenum = AllocBlock (smax, tmax, &surf->light_s, &surf->light_t);
 	base = lightmaps + surf->lightmaptexturenum*lightmap_bytes*BLOCK_WIDTH*BLOCK_HEIGHT;
 	base += (surf->light_t * BLOCK_WIDTH + surf->light_s) * lightmap_bytes;
+	/* GL_BuildLightmaps restarts the frame counter even on vid_restart,
+	 * where the surfaces (and otherwise their old marks) survive. */
+	surf->dlightframe = 0;
 	R_BuildLightMap (surf, base, BLOCK_WIDTH*lightmap_bytes);
 }
 
@@ -4838,13 +4841,32 @@ static void LM_BuildDeluxemap (void)
 	Con_Diagf (MAP, "Deluxemap atlas: %s faces with light direction\n", Con_Count (faces));
 }
 
+/* A successful stitch uploads every page, including any outstanding dirty
+ * rects. Only a per-page map or a failed stitch still needs subimages. */
+static void LM_RebuildAtlas (void)
+{
+	int i;
+
+	LM_RebuildSurfaces ();
+	if (LM_StitchAtlas ())
+	{
+		memset (lightmap_modified, 0, sizeof(lightmap_modified));
+		return;
+	}
+	for (i = 0; i < lm_pages_used; i++)
+	{
+		lightmap_modified[i] = true;
+		lightmap_rectmin[i][0] = lightmap_rectmin[i][1] = 0;
+		lightmap_rectmax[i][0] = BLOCK_WIDTH;
+		lightmap_rectmax[i][1] = BLOCK_HEIGHT;
+	}
+}
+
 /* After lightmaps[] and the atlas are built in the current mode: make the
  * layers match it.  If the GPU path cannot get its layers, fall back to the
  * CPU mode for good (until the next map), rebuilding what was just built. */
 static void LM_SettleStyleLayers (void)
 {
-	int	i;
-
 	if (!lm_gpu_styles)
 	{
 		LM_DeleteStyleLayers ();
@@ -4855,15 +4877,7 @@ static void LM_SettleStyleLayers (void)
 
 	LM_DeleteStyleLayers ();
 	lm_gpu_styles = false;
-	LM_RebuildSurfaces ();
-	for (i = 0; i < lm_pages_used; i++)
-	{
-		lightmap_modified[i] = true;
-		lightmap_rectmin[i][0] = lightmap_rectmin[i][1] = 0;
-		lightmap_rectmax[i][0] = BLOCK_WIDTH;
-		lightmap_rectmax[i][1] = BLOCK_HEIGHT;
-	}
-	(void) LM_StitchAtlas ();
+	LM_RebuildAtlas ();
 }
 
 /* Once per frame, before the world draws: rebuild when the wanted mode moved
@@ -5212,42 +5226,10 @@ static void LM_RebuildSurfaces (void)
 
 void R_RebuildAllLightmaps (void)
 {
-	int		i;
-
 	if (!cl.worldmodel)
 		return;
 
-	LM_RebuildSurfaces ();
-
-	/* Only the pages in use — see the matching note in R_UpdateLightmaps.
-	 * Dirtying a page beyond lm_pages_used would upload from past the end
-	 * of the grown lightmaps[] buffer, into a page texture that never got
-	 * storage allocated. */
-	for (i = 0; i < lm_pages_used; i++)
-	{
-		lightmap_modified[i] = true;
-		lightmap_rectmin[i][0] = 0;
-		lightmap_rectmin[i][1] = 0;
-		lightmap_rectmax[i][0] = BLOCK_WIDTH;
-		lightmap_rectmax[i][1] = BLOCK_HEIGHT;
-	}
-
-	/* Re-stitch the atlas from the freshly rebuilt lightmaps[] buffer.
-	 * Nothing else recreates lm_atlas_texture outside of GL_BuildLightmaps,
-	 * so merely zeroing it (the old approach) left the atlas stale and
-	 * every atlas fast-path disabled until the next map load — the world
-	 * then rendered from stale per-page data against the new u_overbright
-	 * uniform, giving the "some surfaces darker, some lighter" toggle bug.
-	 * The lightmap_modified[] marking above still covers the atlas-disabled
-	 * per-page path via R_UpdateLightmaps.
-	 *
-	 * The result is deliberately ignored: unlike GL_BuildLightmaps we cannot
-	 * respond to a failure by turning the atlas off, because every surface's
-	 * UVs were baked into atlas space at map load and nothing re-bakes them
-	 * here.  Switching to per-page binds now would render every surface from
-	 * a corner of its own page.  A stale atlas is the better failure.
-	 * uhexen2-6yzs. */
-	(void) LM_StitchAtlas ();
+	LM_RebuildAtlas ();
 	LM_SettleStyleLayers ();
 }
 

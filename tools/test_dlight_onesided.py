@@ -191,6 +191,7 @@ def angle_vectors():
 PRELUDE = r"""
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 typedef float vec_t;
 typedef vec_t vec3_t[3];
@@ -214,7 +215,7 @@ typedef struct { vec3_t normal; float dist; int type; } mplane_t;
 typedef struct { float vecs[2][4]; } mtexinfo_t;
 typedef struct msurface_s { mplane_t *plane; int flags; mtexinfo_t *texinfo; int texturemins[2], extents[2];
                  int dlightframe; unsigned int dlightbits[4]; const struct entity_s *dlightent;
-                 struct dlightmark_s *dlightmarks; } msurface_t;
+                 struct dlightmark_s *dlightmarks; void *lm; } msurface_t;
 typedef struct mnode_s { int numsurfaces; } mnode_t;
 typedef struct { vec3_t origin; float radius, minlight, die; } dlight_t;
 typedef struct { int integer; } cvar_t;
@@ -270,6 +271,7 @@ MARK = r"""
 static int mark_%(name)s (dlight_t *light, msurface_t *surf, const entity_t *ent)
 {
 	mnode_t real_node = {1}, *node = &real_node;
+	mplane_t *splitplane = &plane;
 	msurface_t *const tested = surf;	/* the loop's surf++ walks past it */
 	float l, maxdist, dist; int i, j, s, t; vec3_t impact; int lnum = 0;
 	(void)l; (void)maxdist; (void)j; (void)s; (void)t; (void)impact;
@@ -355,7 +357,7 @@ def run_c():
     eps = define("engine/hexen2/client.h", "DLIGHT_PLANE_EPSILON")
     consts = ["#define DLIGHT_PLANE_EPSILON %s" % eps]
     for hdr, tag in (("engine/h2shared/gl_model.h", "GL"), ("engine/h2shared/model.h", "SW")):
-        for n in ("SURF_PLANEBACK", "SURF_DRAWTURB"):
+        for n in ("SURF_PLANEBACK", "SURF_DRAWTURB", "SURF_DRAWTILED"):
             consts.append("#define %s_%s %s" % (tag, n, define(hdr, n)))
     sites = {
         "gl_add": prologue(GL_RSURF, "rad = cl_dlights[lnum].radius;"),
@@ -371,7 +373,7 @@ def run_c():
     tagged = {}
     for k, v in sites.items():
         tag = "GL" if k.startswith("gl") else "SW"
-        tagged[k] = re.sub(r"\b(SURF_PLANEBACK|SURF_DRAWTURB)\b", tag + r"_\1", v)
+        tagged[k] = re.sub(r"\b(SURF_PLANEBACK|SURF_DRAWTURB|SURF_DRAWTILED)\b", tag + r"_\1", v)
     prog = [PRELUDE, "\n".join(consts)] + fns
     for name, _, _, var in SITES:
         prog.append(SITE % {"name": name, "var": var, "body": loops[name]})

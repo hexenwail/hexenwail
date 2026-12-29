@@ -729,6 +729,7 @@ def sw_alias_loop():
 HOOK_PRELUDE = r"""
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 typedef float vec_t;
 typedef vec_t vec3_t[3];
@@ -743,15 +744,16 @@ typedef int qboolean;
 #define DLIGHTBITS_CLEAR(b) memset ((b), 0, sizeof(unsigned int) * DLIGHTBITS_WORDS)
 #define SURF_PLANEBACK 2
 #define SURF_DRAWTURB 0x10
+#define SURF_DRAWTILED 0x20
 #define DLIGHT_PLANE_EPSILON 2.0f
 typedef struct entity_s { vec3_t origin; } entity_t;
 typedef struct { vec3_t normal; float dist; int type; } mplane_t;
 typedef struct { float vecs[2][4]; } mtexinfo_t;
 typedef struct { mplane_t *plane; int flags; mtexinfo_t *texinfo; int texturemins[2], extents[2];
                  int dlightframe; unsigned int dlightbits[4]; const entity_t *dlightent;
-                 struct dlightmark_s *dlightmarks; } msurface_t;
+                 struct dlightmark_s *dlightmarks; void *lm; } msurface_t;
 typedef struct mnode_s { int numsurfaces; } mnode_t;
-typedef struct { vec3_t origin; float radius, die; int dark; float color[4]; } dlight_t;
+typedef struct { vec3_t origin; float radius, die; int dark; float color[4], minlight; } dlight_t;
 typedef struct { int integer; } cvar_t;
 static cvar_t r_dlight_occlusion;
 static dlight_t cl_dlights[MAX_DLIGHTS];
@@ -774,6 +776,7 @@ static int mark_%(name)s (dlight_t *light, int lnum, float h, float lateral, con
 {
 	static msurface_t thesurf;
 	mnode_t real_node = {1}, *node = &real_node;
+	mplane_t *splitplane = &plane;
 	msurface_t *surf = &thesurf;
 	float l, maxdist, dist; int i, j, s, t; vec3_t impact;
 	(void)l; (void)j; (void)s; (void)t; (void)impact;
@@ -836,7 +839,10 @@ def run_hooks():
                 ("world_unseen", 1, 0, 24, 0, 0), ("world_seen", 1, 1, 24, 0, 0),
                 ("entity_unseen", 1, 0, 24, 0, 1), ("cvar0_unseen", 0, 0, 24, 0, 0),
                 ("cvar2_unseen", 2, 0, 24, 0, 0), ("behind_seen", 1, 1, -24, 0, 0),
-                ("unreached_unseen", 1, 0, 24, 1000, 0)):
+                ("unreached_unseen", 1, 0, 24, 1000, 0),
+                # The sphere reaches the rect in both cases. After subtracting the
+                # plane distance the closest luxel must be strictly within 176.
+                ("last_luxel", 1, 1, 24, 239, 0), ("cutoff", 1, 1, 24, 240, 0)):
             calls.append(r"""
 	{ static entity_t E; int m, right = 0; vis_calls = 0; vis_lnum = -1; vis_what = 0; stub_vis = %d;
 	  r_dlight_occlusion.integer = %d; cl_dlights[37].radius = 200; cl_dlights[37].die = 20;
@@ -883,6 +889,7 @@ def check_hooks(out):
     # mark: (marked, asked)
     want_mark = {"world_unseen": (0, 1), "world_seen": (1, 1), "entity_unseen": (1, 0),
                  "cvar0_unseen": (1, 0), "cvar2_unseen": (0, 1), "behind_seen": (0, 0)}
+    want_mark["last_luxel"] = (1, 1)
     want_alias = {"seen": (150.0, 1), "unseen": (0.0, 1), "cvar0_unseen": (150.0, 0),
                   "outofrange": (0.0, 0), "dark_seen": (50.0, 1), "dark_unseen": (200.0, 1),
                   "negradius_seen": (-150.0, 1), "negradius_unseen": (0.0, 1),
@@ -898,6 +905,8 @@ def check_hooks(out):
             if name == "unreached_unseen":
                 # GL asks only after its reach test; the software loop has none and asks
                 want = (0, 0) if tier == "gl" else (0, 1)
+            elif name == "cutoff":
+                want = (0, 1) if tier == "gl" else (1, 1)
             else:
                 want = want_mark[name]
             if (marked, asked) != want or (asked and not right):
@@ -913,7 +922,7 @@ def check_hooks(out):
                                                              "sw": "r_main.c R_PrepareAlias"}[site],
                                                             name, amb, asked, right, wa, wk))
     for tier in ("gl", "sw"):
-        for name in list(want_mark) + ["unreached_unseen"]:
+        for name in list(want_mark) + ["unreached_unseen", "cutoff"]:
             if ("mark", tier, name) not in seen:
                 errors.append("mark %s %s: no result" % (tier, name))
     for name in want_alias:

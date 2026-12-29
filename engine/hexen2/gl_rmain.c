@@ -3788,7 +3788,7 @@ void R_CollectBrushInstances (void)
 		 * draw through; see the twin of this loop in gl_rsurf.c's
 		 * R_DrawBrushModel.  uhexen2-26bm.  gl_flashblend draws dlights as
 		 * blobs instead, so it marks nothing here either, as the twin does. */
-		if (clmodel->firstmodelsurface != 0 && !gl_flashblend.integer &&
+		if (clmodel->firstmodelsurface != 0 && r_dynamic.integer && !gl_flashblend.integer &&
 		    !R_LightCluster_ShadesWorld ())
 		{
 			for (k = 0; k < MAX_DLIGHTS; k++)

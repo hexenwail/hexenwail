@@ -268,9 +268,11 @@ loc0:
 // mark the polygons
 	surf = cl.worldmodel->surfaces + node->firstsurface;
 	for (i = 0; i < node->numsurfaces; i++, surf++)
-	{	// eliminates marking of surfaces too far away from light,
-		// thus preventing unnecessary renders and uploads
-		/* ...and behind it (GitHub #97).  dist is to the node's plane,
+	{
+		/* Sky and unlit liquids never sample a lightmap. Lit water does. */
+		if (surf->flags & SURF_DRAWTILED)
+			continue;
+		/* Reject back faces (#97). dist is to the node's plane,
 		 * which is every one of its surfaces' plane; a SURF_PLANEBACK
 		 * surface faces the other way.  The descent below is unchanged:
 		 * only whether THIS surface takes the light is. */
@@ -304,6 +306,19 @@ loc0:
 			if (!ent && r_dlight_occlusion.integer >= 1 &&
 			    !R_DlightVis_Surface (lnum, surf))
 				continue;
+			/* The sphere can intersect a face without reaching a luxel.
+			 * On a standard world lightmap the truncated overhangs s,t
+			 * bound every luxel's distances from below. Apply the same
+			 * falloff and strict cutoff as R_AddDynamicLights. Keep BSPX
+			 * coordinates and shared brush origins on their own paths. */
+			if (!ent && !surf->lm && surf->plane == splitplane)
+			{
+				int ds = abs(s), dt = abs(t);
+				int nearest = ds > dt ? ds + (dt >> 1) : dt + (ds >> 1);
+				float rad = light->radius - fabs(dist);
+				if (nearest >= rad - light->minlight)
+					continue;
+			}
 			if (surf->dlightframe != r_dlightframecount)
 			{	// not dynamic until now
 				DLIGHTBITS_CLEAR (surf->dlightbits);
@@ -341,10 +356,12 @@ void R_PushDlights (void)
 	vec3_t		eye, pn, right, up;
 	mplane_t	cull[4];
 
-	/* Before either return: the CPU alias loops ask r_dlightvis.c too. */
+	/* The CPU alias loops ask r_dlightvis.c too. */
 	R_DlightVis_BeginFrame ();
 
-	if (gl_flashblend.integer)
+	/* Don't stamp fresh surfaces while disabled. Previously lit
+	 * lightmaps still rebuild once via cached_dlight. */
+	if (!r_dynamic.integer || gl_flashblend.integer)
 		return;
 
 	/* The world fragment shaders are taking dynamic light from the froxel

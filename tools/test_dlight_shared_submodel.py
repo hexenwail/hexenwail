@@ -166,6 +166,7 @@ PRELUDE = r"""
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 typedef float vec_t;
 typedef vec_t vec3_t[3];
@@ -190,7 +191,7 @@ typedef struct { vec3_t normal; float dist; int type; } mplane_t;
 typedef struct { float vecs[2][4]; } mtexinfo_t;
 typedef struct msurface_s { mplane_t *plane; int flags; mtexinfo_t *texinfo; int texturemins[2], extents[2];
                  int dlightframe; unsigned int dlightbits[4]; const struct entity_s *dlightent;
-                 struct dlightmark_s *dlightmarks; } msurface_t;
+                 struct dlightmark_s *dlightmarks; void *lm; } msurface_t;
 typedef struct mnode_s { int numsurfaces; } mnode_t;
 typedef struct { vec3_t origin; float radius, minlight, die; } dlight_t;
 typedef struct { int integer; } cvar_t;
@@ -209,6 +210,7 @@ static void mark (msurface_t *surf, const entity_t *ent, int lnum)
 {
 	dlight_t local = cl_dlights[lnum], *light = &local;
 	mnode_t real_node = {1}, *node = &real_node;
+	mplane_t *splitplane = &plane;
 	float l, maxdist, dist; int i, j, s, t; vec3_t impact;
 	(void)l; (void)j; (void)s; (void)t; (void)impact;
 	R_DlightModelOrigin (ent, cl_dlights[lnum].origin, local.origin);
@@ -374,7 +376,7 @@ def reach2(local):
 def program(tier, body):
     consts = ["#define DLIGHT_PLANE_EPSILON %s" % define(CLIENT_H, "DLIGHT_PLANE_EPSILON")]
     hdr = "engine/h2shared/gl_model.h" if tier == "GL" else "engine/h2shared/model.h"
-    for n in ("SURF_PLANEBACK", "SURF_DRAWTURB"):
+    for n in ("SURF_PLANEBACK", "SURF_DRAWTURB", "SURF_DRAWTILED"):
         consts.append("#define %s %s" % (n, define(hdr, n)))
     loop = mark_loop(GL_RLIGHT if tier == "GL" else R_LIGHT)
     pro = prologue(GL_RSURF, "rad = cl_dlights[lnum].radius;") if tier == "GL" \
