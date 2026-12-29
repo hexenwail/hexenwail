@@ -6,8 +6,8 @@ Each is checked on its own, from the code lifted out of the engine and
 compiled against stubs where there is behaviour to run, and from the source
 where the point is where a call sits:
 
-r_viewmodel_quake (engine/hexen2/view.c)
-  * the gun-height fudge block in V_CalcRefdef, lifted and run: under any
+r_viewmodel_quake (engine/rust/src/cl_view.rs)
+  * the weapon_height function, lifted and run: under any
     non-zero value (upstream tests .value) it adds 0.5 / 1 / 2 / 1 at
     viewsize 80 / 90 / 100 / 110 and up, and nothing elsewhere; under 0 it
     adds nothing at any viewsize;
@@ -55,7 +55,6 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VIEW = "engine/hexen2/view.c"
 RUST_VIEW = "engine/rust/src/cl_view.rs"
 DRAW = "engine/h2shared/gl_draw.c"
 VIDSDL = "engine/h2shared/gl_vidsdl.c"
@@ -68,7 +67,7 @@ HOST = "engine/rust/src/host_commands.rs"
 ADMIN = "engine/rust/src/host_cheats.rs"
 SVINPUT = "engine/rust/src/sv_input_h2.rs"
 SCORECARD = "history/ARE_WE_IRONWAIL_YET.md"
-FILES = (VIEW, RUST_VIEW, DRAW, VIDSDL, RSURF, RMAIN, RMISC, RGFRAME, RGDEV, HOST, ADMIN, SVINPUT, SCORECARD)
+FILES = (RUST_VIEW, DRAW, VIDSDL, RSURF, RMAIN, RMISC, RGFRAME, RGDEV, HOST, ADMIN, SVINPUT, SCORECARD)
 
 
 def compiler():
@@ -110,19 +109,8 @@ static int fails;
 
 VIEW_HARNESS = r'''
 #include <stdio.h>
-typedef struct { float value; int integer; } cvar_t;
-static cvar_t r_viewmodel_quake, scr_viewsize;
-static struct { float origin[3]; } view_s, *view = &view_s;
+extern float fudge(float on, int viewsize);
 ''' + CHECK_MACRO + r'''
-static float fudge (float on, int viewsize)
-{
-	r_viewmodel_quake.value = on; r_viewmodel_quake.integer = (int)on;
-	scr_viewsize.value = (float)viewsize; scr_viewsize.integer = viewsize;
-	view->origin[2] = 0;
-@@BLOCK@@
-	return view->origin[2];
-}
-
 int main (void)
 {
 	static const int sizes[] = { 30, 70, 80, 90, 100, 110, 120, 130, 140 };
@@ -143,21 +131,22 @@ int main (void)
 
 
 def check_viewmodel(t, cc, work):
-    view = t[VIEW]
+    view = t[RUST_VIEW]
     errs = []
-    calc = function(view, r"void V_CalcRefdef \(void\)") or function(view, r"static void V_CalcRefdef \(void\)")
-    if not calc:
-        return ["view.c: V_CalcRefdef not found"]
-    m = re.search(r"^\tif \(r_viewmodel_quake\.\w+\)\n\t\{\n.*?^\t\}\n", calc, re.S | re.M)
-    if not m:
-        errs.append("V_CalcRefdef: the gun-height fudge is not gated on r_viewmodel_quake")
-    else:
-        errs += run_c(cc, work, "viewmodel", VIEW_HARNESS.replace("@@BLOCK@@", m.group(0)))
-    # Every viewsize-keyed move of the view model sits inside that block.
-    rest = calc.replace(m.group(0), "") if m else calc
-    if re.search(r"scr_viewsize[^\n]*\n\s*view->origin", rest):
-        errs.append("V_CalcRefdef moves the view model by viewsize outside the r_viewmodel_quake block")
-    if not re.search(r'^cvar_t\s+r_viewmodel_quake = \{"r_viewmodel_quake", "1", CVAR_ARCHIVE\};', view, re.M):
+    height = re.search(r"^fn weapon_height\(.*?^\}", view, re.S | re.M)
+    if not height:
+        return ["cl_view.rs: weapon_height not found"]
+    obj = str(Path(work) / "weapon_height.o")
+    subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
+                    "-O", "-Cpanic=abort", "-o", obj, "-"],
+                   input=height.group() + '\n#[no_mangle] pub extern "C" fn fudge(on:f32, size:i32)->f32 { weapon_height(on,size) }',
+                   text=True, check=True)
+    errs += run_c(cc, work, "viewmodel", VIEW_HARNESS, [obj])
+    if not re.search(r"cl\.view_model\.origin\[2\]\s*\+=\s*weapon_height\(r_viewmodel_quake.value, scr_viewsize.integer\)", view):
+        errs.append("viewmodel height must use the live control and viewsize")
+    if view.count("scr_viewsize.") != 1:
+        errs.append("unexpected extra viewsize adjustment")
+    if 'CvarC::new(c"r_viewmodel_quake", c"1", CVAR_ARCHIVE)' not in view:
         errs.append('r_viewmodel_quake is not "1", CVAR_ARCHIVE')
     vinit = t[RUST_VIEW].partition('pub unsafe extern "C" fn V_Init() {')[2].partition("\n}")[0]
     if "Cvar_RegisterVariable(&raw mut r_viewmodel_quake);" not in vinit:
@@ -172,7 +161,7 @@ def check_viewmodel_elsewhere():
     errs = []
     for path in sorted((ROOT / "engine").rglob("*.c")):
         rel = str(path.relative_to(ROOT))
-        if rel == VIEW or "/tests/" in rel or rel.startswith("engine/rust/"):
+        if "/tests/" in rel or rel.startswith("engine/rust/"):
             continue
         src = path.read_text(errors="replace")
         if re.search(r"scr_viewsize\.\w+\s*==\s*100\)\s*\n\s*\w+->origin\[2\]", src):
@@ -181,15 +170,13 @@ def check_viewmodel_elsewhere():
 
 
 VIEW_MUTANTS = [
-    (VIEW, '{"r_viewmodel_quake", "1", CVAR_ARCHIVE}', '{"r_viewmodel_quake", "0", CVAR_ARCHIVE}', "default 0"),
-    (VIEW, '{"r_viewmodel_quake", "1", CVAR_ARCHIVE}', '{"r_viewmodel_quake", "1", CVAR_NONE}', "not archived"),
+    (RUST_VIEW, 'c"r_viewmodel_quake", c"1", CVAR_ARCHIVE', 'c"r_viewmodel_quake", c"0", CVAR_ARCHIVE', "default 0"),
+    (RUST_VIEW, 'c"r_viewmodel_quake", c"1", CVAR_ARCHIVE', 'c"r_viewmodel_quake", c"1", 0', "not archived"),
     (RUST_VIEW, "    Cvar_RegisterVariable(&raw mut r_viewmodel_quake);\n", "", "never registered"),
-    (VIEW, "\tif (r_viewmodel_quake.value)\n\t{\n", "\tif (1)\n\t{\n", "fudge ignores the cvar"),
-    (VIEW, "\tif (r_viewmodel_quake.value)\n\t{\n", "\tif (!r_viewmodel_quake.value)\n\t{\n", "gate inverted"),
-    (VIEW, "\tif (r_viewmodel_quake.value)\n\t{\n", "\tif (r_viewmodel_quake.integer)\n\t{\n",
-     "fractional value read as 0 (upstream reads .value)"),
-    (VIEW, "\t\telse if (scr_viewsize.integer == 100)\n\t\t\tview->origin[2] += 2;\n",
-     "\t\telse if (scr_viewsize.integer == 100)\n\t\t\tview->origin[2] += 1;\n", "viewsize 100 step changed"),
+    (RUST_VIEW, "if enabled == 0.0", "if false", "fudge ignores the cvar"),
+    (RUST_VIEW, "if enabled == 0.0", "if enabled != 0.0", "gate inverted"),
+    (RUST_VIEW, "if enabled == 0.0", "if enabled as i32 == 0", "fractional value read as 0"),
+    (RUST_VIEW, "100 => 2.0,", "100 => 1.0,", "viewsize 100 step changed"),
     (SCORECARD, "| `r_viewmodel_quake` | 1 | 0 | deliberate", "| `r_viewmodel_quake` | 1 | 0 | open",
      "drift not recorded as deliberate"),
 ]

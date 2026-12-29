@@ -28,39 +28,7 @@
 
 #include "quakedef.h"
 #include "quake_stats.h"
-#include "input.h"
-#if defined(H2W_INTEGRATED)
-#include "cl_hw.h"
-#endif
-
-/* Archived as in Ironwail, as is cl_rollangle below: both are Game Options
- * sliders, and an unarchived slider resets on restart (#1268). */
-cvar_t	cl_bob = {"cl_bob", "0.02", CVAR_ARCHIVE};
-cvar_t	cl_bobcycle = {"cl_bobcycle", "0.6", CVAR_NONE};
-cvar_t	cl_bobup = {"cl_bobup", "0.5", CVAR_NONE};
-cvar_t	cl_rollspeed = {"cl_rollspeed", "200", CVAR_NONE};
-cvar_t	cl_rollangle = {"cl_rollangle", "2.0", CVAR_ARCHIVE};
-
-/* v_gunkick -- ported from Ironwail / QuakeSpasm (johnfitz).  uhexen2-g7a9
- *   0  no weapon kick at all
- *   1  vanilla: add cl.punchangle straight to the view
- *   2  blend between the last two punchangle values over 0.1s
- * The server sends punchangle as whole degrees in a char, so mode 1 steps the
- * view in integer jumps; mode 2 is what smooths that out.  Default 2 to match
- * upstream -- the value people's configs and expectations already carry. */
-cvar_t	v_gunkick = {"v_gunkick", "2", CVAR_ARCHIVE};
-
-/* r_viewmodel_quake -- Ironwail's (MarkV's) switch for the viewsize-keyed
- * gun-height fudge in V_CalcRefdef.  Ironwail removes the fudge by default
- * and keeps this to restore it; here the default is 1, because the fudge is
- * how Raven's Hexen II has always placed the weapon, and 0 is upstream's
- * look on request.  GitHub #1274. */
-cvar_t	r_viewmodel_quake = {"r_viewmodel_quake", "1", CVAR_ARCHIVE};
-
-extern void V_ApplyPunchAngle (vec3_t angles, float mode);
-
-extern void V_PositionView (vec3_t eye, vec3_t angles, float amount, float period, float up);
-extern void V_FinishWeapon (vec3_t eye, int visible, byte *normal, byte *shaded);
+byte **const V_Colormap = &vid.colormap;
 vec3_t *const V_ViewOrigin = &r_refdef.vieworg;
 vec3_t *const V_ViewAngles = &r_refdef.viewangles;
 
@@ -144,54 +112,3 @@ void V_UpdatePalette (void)
 		VID_ShiftPalette (pal);
 }
 #endif	/* !GLQUAKE */
-
-
-/*
-==============================================================================
-
-VIEW RENDERING
-
-==============================================================================
-*/
-
-/*
-==================
-V_CalcRefdef
-
-==================
-*/
-void V_CalcRefdef (void)
-{
-	entity_t *view = &cl.viewent;
-	int visible = 1;
-	byte *shaded = vid.colormap;
-
-	V_PositionView (r_refdef.vieworg, r_refdef.viewangles, cl_bob.value, cl_bobcycle.value, cl_bobup.value);
-
-	if (r_viewmodel_quake.value)
-	{
-		if (scr_viewsize.integer >= 110)
-			view->origin[2] += 1;
-		else if (scr_viewsize.integer == 100)
-			view->origin[2] += 2;
-		else if (scr_viewsize.integer == 90)
-			view->origin[2] += 1;
-		else if (scr_viewsize.integer == 80)
-			view->origin[2] += 0.5;
-	}
-
-#ifdef H2W_INTEGRATED
-	/* HexenWorld reports death through PF_DEAD rather than a zero weapon. */
-	visible = !HWCL_Active () || HWCL_ViewModelVisible ();
-#endif
-#ifndef GLQUAKE
-	shaded = globalcolormap;
-#endif
-	V_FinishWeapon (r_refdef.vieworg, visible, vid.colormap, shaded);
-
-	// set up the refresh position
-	V_ApplyPunchAngle (r_refdef.viewangles, v_gunkick.value);
-
-	if (chase_active.integer)
-		r_refdef.viewangles[PITCH] = Chase_Update (cl.worldmodel->hulls, cl.viewangles, r_refdef.vieworg);
-}

@@ -22,7 +22,7 @@ def function(path, signature):
 
 def main():
     hw = (ROOT / "engine/hexen2/cl_hw.c").read_text()
-    view = (ROOT / "engine/hexen2/view.c").read_text()
+    view = (ROOT / "engine/rust/src/cl_view.rs").read_text()
 
     # Pin every one-byte local-feedback opcode to an action rather than a
     # packet-alignment-only discard, and keep view tint / flags on viewent.
