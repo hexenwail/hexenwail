@@ -90,6 +90,7 @@ extern void V_ApplyPunchAngle (vec3_t angles, float mode);
 
 extern cvar_t v_centermove, v_centerspeed, v_centerrollspeed;
 extern void V_PositionView (vec3_t eye, vec3_t angles, float amount, float period, float up);
+extern void V_FinishWeapon (vec3_t eye, int visible, byte *normal, byte *shaded);
 extern void V_IntermissionView (vec3_t eye, vec3_t angles);
 
 /*
@@ -334,8 +335,9 @@ V_CalcRefdef
 */
 static void V_CalcRefdef (void)
 {
-	entity_t *ent = &cl_entities[cl.viewentity], *view = &cl.viewent;
-	static float oldz = 0;
+	entity_t *view = &cl.viewent;
+	int visible = 1;
+	byte *shaded = vid.colormap;
 
 	V_PositionView (r_refdef.vieworg, r_refdef.viewangles, cl_bob.value, cl_bobcycle.value, cl_bobup.value);
 
@@ -351,65 +353,17 @@ static void V_CalcRefdef (void)
 			view->origin[2] += 0.5;
 	}
 
-	/* Reset alias-lerp state when the viewmodel changes — view->currentpose
-	 * is a pose index in the previous model and would otherwise be reused
-	 * to seed previouspose on the first frame after the swap, producing
-	 * one render frame of cross-model pose blending (uhexen2-43f8). */
-	{
-		struct qmodel_s *newmodel = cl.model_precache[cl.stats[STAT_WEAPON]];
-#if defined(H2W_INTEGRATED)
-		/* HexenWorld communicates death through PF_DEAD rather than a zero
-		 * weapon stat.  Keep its weapon hidden while dead without changing
-		 * the normal Hexen II clientdata path. */
-		if (HWCL_Active () && !HWCL_ViewModelVisible ())
-			newmodel = NULL;
+#ifdef H2W_INTEGRATED
+	/* HexenWorld reports death through PF_DEAD rather than a zero weapon. */
+	visible = !HWCL_Active () || HWCL_ViewModelVisible ();
 #endif
-		if (view->model != newmodel)
-			view->lerpflags |= LERP_RESETANIM;
-		view->model = newmodel;
-	}
-	view->frame = cl.stats[STAT_WEAPONFRAME];
-	if (!view->colorshade)
-	{
-		view->colormap = vid.colormap;
-	}
-	else
-	{
-#ifdef GLQUAKE
-		view->colormap = vid.colormap;
-#else
-		view->colormap = globalcolormap;
+#ifndef GLQUAKE
+	shaded = globalcolormap;
 #endif
-	}
-
-	// Place weapon in powered up mode
-	if ((ent->drawflags & MLS_MASKIN) == MLS_POWERMODE)
-		view->drawflags = (view->drawflags & MLS_MASKOUT) | MLS_POWERMODE;
-	else
-		view->drawflags = (view->drawflags & MLS_MASKOUT) | 0;
+	V_FinishWeapon (r_refdef.vieworg, visible, vid.colormap, shaded);
 
 	// set up the refresh position
 	V_ApplyPunchAngle (r_refdef.viewangles, v_gunkick.value);
-
-	// smooth out stair step ups
-	if (cl.onground && ent->origin[2] - oldz > 0)
-	{
-		float steptime;
-
-		steptime = host_frametime;
-		if (steptime < 0)
-			steptime = 0;
-
-		oldz += steptime * 80;
-		if (oldz > ent->origin[2])
-			oldz = ent->origin[2];
-		if (ent->origin[2] - oldz > 12)
-			oldz = ent->origin[2] - 12;
-		r_refdef.vieworg[2] += oldz - ent->origin[2];
-		view->origin[2] += oldz - ent->origin[2];
-	}
-	else
-		oldz = ent->origin[2];
 
 	if (chase_active.integer)
 		r_refdef.viewangles[PITCH] = Chase_Update (cl.worldmodel->hulls, cl.viewangles, r_refdef.vieworg);
