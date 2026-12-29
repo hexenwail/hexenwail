@@ -6,6 +6,41 @@ use core::ffi::{c_char, CStr};
 
 use crate::server_client_h2::map::MAX_EDICTS;
 
+// Attack is recorded when the command is sent. The HW-only reset invalidates
+// the matching ack and volley clocks without discarding a pending local attack.
+#[no_mangle]
+pub static mut mz_attacktime: f64 = -1.0;
+#[no_mangle]
+pub static mut mz_hw_consumed: f64 = -1.0;
+#[no_mangle]
+pub static mut mz_hw_rtt: f64 = -1.0;
+#[no_mangle]
+pub static mut mz_hw_lastack: i32 = -1;
+#[no_mangle]
+pub static mut mz_hw_tetype: i32 = -1;
+#[no_mangle]
+pub static mut mz_hw_tetime: f64 = -1.0;
+#[no_mangle]
+pub static mut mz_hw_pmtype: i32 = -1;
+#[no_mangle]
+pub static mut mz_hw_pmtime: f64 = -1.0;
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_Attack() {
+    mz_attacktime = crate::cl_storage::cl.time;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_ResetClocks() {
+    mz_hw_consumed = -1.0;
+    mz_hw_rtt = -1.0;
+    mz_hw_lastack = -1;
+    mz_hw_tetype = -1;
+    mz_hw_tetime = -1.0;
+    mz_hw_pmtype = -1;
+    mz_hw_pmtime = -1.0;
+}
+
 // Per-slot history deliberately survives a demo seek. Only the one-shot
 // svc_clear_edicts flags are discarded when restoring a snapshot.
 #[derive(Clone, Copy)]
@@ -70,6 +105,7 @@ pub unsafe extern "C" fn CL_Muzzle_ResetRemoved() {
 pub unsafe extern "C" fn CL_Muzzle_ResetHistory() {
     (*(&raw mut LIFE)).fill(EMPTY);
     CL_Muzzle_ResetRemoved();
+    mz_attacktime = -1.0;
 }
 
 // Forward, right, up in the firing frame (+Y in the model is left). The
