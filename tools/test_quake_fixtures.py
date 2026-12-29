@@ -98,7 +98,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EDICT = "engine/h2shared/pr_edict.c"
 QUAKEFS = "engine/rust/src/quakefs.rs"
 EXEC = "engine/h2shared/pr_exec.c"
-FRAME = "engine/hexen2/host_serverframe.h"
+FRAME = "engine/rust/src/host_frame.rs"
+HOST_VM = "engine/hexen2/host_vm.inc"
 SPAWN = "engine/h2shared/quakemap_spawn.h"
 BOSSES = "engine/h2shared/quake_bosses.h"
 GAMECODE = ("gamecode/hc/h2", "gamecode/hc/portals")
@@ -383,7 +384,8 @@ def lightning_checks(src, check):
           "the bolt does not run at its think time")
     # The ordered server-frame trace checks the call between physics and
     # entity tracing. The engine adapter must dispatch the real fixture hook.
-    check("case TICK_FIXTURES:\n\t\t\tSV_QuakeFixturesFrame ();" in src[FRAME],
+    check("Action::Fixtures => Host_TryFixtures()," in src[FRAME] and
+          "Host_TryFixtures (void) { HOST_CALLBACK (SV_QuakeFixturesFrame ()); }" in src[HOST_VM],
           "the listen host does not dispatch the lightning fixture hook")
     check("qm_fixtures_pending = true;" in load, "a savegame's bolt or boss is not picked up")
 
@@ -607,7 +609,8 @@ MUTANTS = [
     (EDICT, "ED_QuakeLightningHit (self, s1 == QM_STATE_TOP);", "ED_QuakeLightningHit (self, 1);"),
     (EDICT, "\tqm_fixtures_pending = true;\n\tif (qm_fired_count", "\tif (qm_fired_count"),
     (SPAWN, '\t{ "misc_explobox",', '\t{ "event_lightning",\t0, { "trap_lightning" },\t0, 0, QM_KEEP_AT },\n\t{ "misc_explobox",'),
-    (FRAME, "\tSV_QuakeFixturesFrame ();\n", ""),
+    (FRAME, "Action::Fixtures => Host_TryFixtures(),", "Action::Fixtures => 0,"),
+    (HOST_VM, "HOST_CALLBACK (SV_QuakeFixturesFrame ());", "return 0;"),
     (QUAKEFS, '    b"sound/misc/power.wav",\n', ''),
     ("gamecode/hc/h2/client.hc", "void() info_player_start =\n{\n};", "void() info_player_start =\n{\n\tself.health = 1;\n};"),
     # Quake's bosses in the Quake maps mode (#1275)
@@ -667,7 +670,7 @@ MUTANTS = [
 
 
 def main():
-    paths = [EDICT, EXEC, QUAKEFS, FRAME, SPAWN, BOSSES] + \
+    paths = [EDICT, EXEC, QUAKEFS, FRAME, HOST_VM, SPAWN, BOSSES] + \
         ["%s/%s" % (d, f) for d in GAMECODE
          for f in ("doors.hc", "plats.hc", "triggers.hc", "client.hc", "subs.hc", "damage.hc", "constant.hc")]
     src = {p: (ROOT / p).read_text(errors="replace") for p in paths}
