@@ -99,47 +99,7 @@ cvar_t	v_gunkick = {"v_gunkick", "2", CVAR_ARCHIVE};
  * look on request.  GitHub #1274. */
 cvar_t	r_viewmodel_quake = {"r_viewmodel_quake", "1", CVAR_ARCHIVE};
 
-/* Copied from cl.punchangle by CL_ParseClientdata: [0] current, [1] previous. */
-vec3_t	v_punchangles[2];
-
-/* HexenWorld's svc_smallkick / svc_bigkick are one-shot events, unlike the
- * maintained Hexen II clientdata punchangle.  Update the same interpolation
- * history used by clientdata, so v_gunkick retains its documented behavior. */
-void V_ResetPunchAngle (void)
-{
-	/* CL_ClearState clears cl at every connection/map boundary while this
-	 * interpolation history is global.  Rebase both samples to the new state
-	 * before a kick can compare against stale samples from the prior level. */
-	VectorCopy (cl.punchangle, v_punchangles[0]);
-	VectorCopy (cl.punchangle, v_punchangles[1]);
-	cl.punchtime = cl.time;
-}
-
-void V_SetPunchAngle (float pitch)
-{
-	if (v_punchangles[0][PITCH] == pitch &&
-		v_punchangles[0][YAW] == 0 && v_punchangles[0][ROLL] == 0)
-		return;
-	VectorCopy (v_punchangles[0], v_punchangles[1]);
-	VectorClear (cl.punchangle);
-	cl.punchangle[PITCH] = pitch;
-	VectorCopy (cl.punchangle, v_punchangles[0]);
-	cl.punchtime = cl.time;
-}
-
-void V_DecayPunchAngle (void)
-{
-	float pitch = cl.punchangle[PITCH];
-
-	if (pitch < 0)
-	{
-		pitch += 10 * host_frametime;
-		if (pitch > 0)
-			pitch = 0;
-		V_SetPunchAngle (pitch);
-	}
-}
-
+extern void V_ApplyPunchAngle (vec3_t angles, float mode);
 
 //=============================================================================
 
@@ -1157,23 +1117,7 @@ static void V_CalcRefdef (void)
 		view->drawflags = (view->drawflags & MLS_MASKOUT) | 0;
 
 	// set up the refresh position
-	if (v_gunkick.value == 1)		/* vanilla kick */
-		VectorAdd (r_refdef.viewangles, cl.punchangle, r_refdef.viewangles);
-	else if (v_gunkick.value == 2)		/* blended kick */
-	{
-		float	punchblend = (float)((cl.time - cl.punchtime) / 0.1);
-		int	i;
-
-		if (punchblend < 0.0f)
-			punchblend = 0.0f;
-		if (punchblend > 1.0f)
-			punchblend = 1.0f;
-
-		for (i = 0; i < 3; i++)
-			r_refdef.viewangles[i] += v_punchangles[1][i] +
-				(v_punchangles[0][i] - v_punchangles[1][i]) * punchblend;
-	}
-	/* v_gunkick 0 adds nothing.  uhexen2-g7a9 */
+	V_ApplyPunchAngle (r_refdef.viewangles, v_gunkick.value);
 
 	// smooth out stair step ups
 	if (cl.onground && ent->origin[2] - oldz > 0)
