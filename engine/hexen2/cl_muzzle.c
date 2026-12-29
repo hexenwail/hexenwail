@@ -45,19 +45,7 @@
 extern cvar_t	r_drawviewmodel, r_drawentities;
 #endif
 
-/* 0 draws your shots from the eye, as vanilla does; 1 from the weapon. */
-cvar_t	cl_muzzle = {"cl_muzzle", "1", CVAR_ARCHIVE};
-/* Seconds the drawn shot takes to slide from the muzzle onto its real path. */
-cvar_t	cl_muzzle_time = {"cl_muzzle_time", "0.1", CVAR_ARCHIVE};
-/* 1 prints every accept and reject decision, and the real and drawn origin of
- * every sliding shot on every frame.  The in-engine tests read these lines.
- * 2 does the same and, FOR TESTING ONLY, judges a local game as if its server
- * were remote, so the remote-server rules can be exercised without one. */
-cvar_t	cl_muzzle_debug = {"cl_muzzle_debug", "0", CVAR_NONE};
-/* 1 lets cl_muzzle draw your own shots from the weapon in HexenWorld too, for
- * the shots it can attribute there (cl_muzzle_math.h, #574).  0 leaves
- * HexenWorld exactly as without it. */
-cvar_t	cl_muzzle_hw = {"cl_muzzle_hw", "0", CVAR_ARCHIVE};
+extern cvar_t cl_muzzle, cl_muzzle_time, cl_muzzle_debug, cl_muzzle_hw;
 
 COMPILE_TIME_ASSERT (mz_ce_boneshard, MZ_CE_BONESHARD == CE_BONESHARD);
 COMPILE_TIME_ASSERT (mz_ce_boneball, MZ_CE_HW_BONEBALL == CE_HW_BONEBALL);
@@ -1090,7 +1078,7 @@ void CL_Muzzle_HWAck (int ack)
 	mz_hw_rtt = MZ_HW_RttSample (mz_hw_rtt, realtime - s->time);
 }
 
-static void MZ_HW_Reset (void)
+void MZ_HW_Reset (void)
 {
 	mz_hw_consumed = -1;
 	mz_hw_rtt = -1;
@@ -1719,13 +1707,4 @@ void CL_Muzzle_AfterRestore (void)
 		if (mz_slides[i].state == MZ_PENDING)
 			MZ_Free (&mz_slides[i]);
 	}
-}
-
-void CL_Muzzle_Init (void)
-{
-	Cvar_RegisterVariable (&cl_muzzle);
-	Cvar_RegisterVariable (&cl_muzzle_time);
-	Cvar_RegisterVariable (&cl_muzzle_debug);
-	Cvar_RegisterVariable (&cl_muzzle_hw);
-	MZ_HW_Reset ();
 }

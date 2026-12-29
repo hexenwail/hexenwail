@@ -62,10 +62,22 @@ pub static mut m_forward: CvarC = CvarC::new(c"m_forward", c"1", CVAR_ARCHIVE);
 #[no_mangle]
 pub static mut m_side: CvarC = CvarC::new(c"m_side", c"0.8", CVAR_ARCHIVE);
 
+// Draw player shots from the weapon and slide onto the real path in seconds.
+#[no_mangle]
+pub static mut cl_muzzle: CvarC = CvarC::new(c"cl_muzzle", c"1", CVAR_ARCHIVE);
+#[no_mangle]
+pub static mut cl_muzzle_time: CvarC = CvarC::new(c"cl_muzzle_time", c"0.1", CVAR_ARCHIVE);
+// 1 traces verdicts and origins; 2 also exercises remote rules in local games.
+#[no_mangle]
+pub static mut cl_muzzle_debug: CvarC = CvarC::new(c"cl_muzzle_debug", c"0", 0);
+// HexenWorld shot attribution is opt-in (#574).
+#[no_mangle]
+pub static mut cl_muzzle_hw: CvarC = CvarC::new(c"cl_muzzle_hw", c"0", CVAR_ARCHIVE);
+
 pub(crate) unsafe fn init() {
     extern "C" {
         fn CL_PrecacheTEntSounds();
-        fn CL_Muzzle_Init();
+        fn MZ_HW_Reset();
         #[cfg(feature = "cl_hw_serverdata")]
         fn HWCL_Init();
         fn CL_DemoSeek_f();
@@ -74,7 +86,11 @@ pub(crate) unsafe fn init() {
     CL_InitInput();
     Cvar_RegisterVariable(&raw mut cl_truelightning);
     CL_PrecacheTEntSounds();
-    CL_Muzzle_Init();
+    Cvar_RegisterVariable(&raw mut cl_muzzle);
+    Cvar_RegisterVariable(&raw mut cl_muzzle_time);
+    Cvar_RegisterVariable(&raw mut cl_muzzle_debug);
+    Cvar_RegisterVariable(&raw mut cl_muzzle_hw);
+    MZ_HW_Reset();
     Cvar_RegisterVariable(&raw mut cl_nocsqc);
     #[cfg(feature = "cl_hw_serverdata")]
     HWCL_Init();
