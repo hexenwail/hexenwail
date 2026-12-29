@@ -68,13 +68,25 @@ def body_of(text, signature):
 
 
 def cvar_decls(text):
-    """C identifier -> (cvar name, default)."""
-    return {m.group(1): (m.group(2), m.group(3)) for m in
-            re.finditer(r'cvar_t\s+(\w+)\s*=\s*\{\s*"([^"]+)"\s*,\s*"([^"]*)"', text)}
+    """C and Rust identifiers -> (cvar name, default)."""
+    return {m.group(1): (m.group(2), m.group(3)) for pattern in (
+        r'cvar_t\s+(\w+)\s*=\s*\{\s*"([^"]+)"\s*,\s*"([^"]*)"',
+        r'static mut (\w+): CvarC\s*=\s*CvarC::new\(\s*c"([^"]+)"\s*,\s*c"([^"]*)"',
+    ) for m in re.finditer(pattern, text)}
+
+
+def registrations(path):
+    # Normalize Rust raw borrows and optional trailing commas for the same
+    # registration order, callback and alias-count checks as C.
+    text = strip(read(path))
+    if path.endswith(".rs"):
+        text = re.sub(r"&raw mut\s+", "&", text)
+        text = re.sub(r",\s*\)", ")", text)
+    return text
 
 
 GL_TEXTEFF = "engine/h2shared/gl_texteff.c"
-VIEW = "engine/hexen2/view.c"
+VIEW = "engine/rust/src/cl_view.rs"
 
 # ---------------------------------------------------------------- cvar names
 EXPECT = {
@@ -111,7 +123,7 @@ for f in (GL_TEXTEFF, VIEW, "engine/hexen2/gl_rmain.c"):
 
 found = {}
 for f in (GL_TEXTEFF, VIEW):
-    s = strip(read(f))
+    s = registrations(f)
     for m in re.finditer(r"Cvar_RegisterAlias\s*\(\s*&(\w+)\s*,\s*&(\w+)\s*\)", s):
         a, t = m.group(1), m.group(2)
         if a not in decls or t not in decls:
@@ -151,7 +163,7 @@ for name, want in DEFAULTS.items():
 # length: the call is one line, the table entries are many)
 total = 0
 for f in ("engine/h2shared/gl_screen.c", "engine/h2shared/gl_vidsdl.c", GL_TEXTEFF, VIEW):
-    t = strip(read(f))
+    t = registrations(f)
     arrays = {m.group(1): len(re.findall(r'\{\s*"', m.group(2))) for m in
               re.finditer(r"cvar_t\s+(\w+)\s*\[[^\]]*\]\s*=\s*\{(.*?)\n\};", t, re.S)}
     for m in re.finditer(r"Cvar_RegisterAlias\s*\(\s*&(\w+)(\s*\[)?", t):

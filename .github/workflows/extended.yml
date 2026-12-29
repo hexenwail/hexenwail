@@ -491,7 +491,7 @@ jobs:
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -Icommon -o brush_render_state_test \
+            -Iengine/h2shared -Icommon -Wl,--gc-sections -o brush_render_state_test \
             engine/tests/brush_render_state_test.c "$RENDER_LIB" -lm
           ./brush_render_state_test
 
@@ -681,7 +681,7 @@ jobs:
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -o draw_charset_test \
+            -Iengine/h2shared -Wl,--gc-sections -o draw_charset_test \
             engine/tests/draw_charset_test.c "$RENDER_LIB" -lm
           ./draw_charset_test
 
@@ -705,7 +705,7 @@ jobs:
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -o texteff_test \
+            -Iengine/h2shared -Wl,--gc-sections -o texteff_test \
             engine/tests/texteff_test.c "$RENDER_LIB" -lm
           ./texteff_test
 
@@ -715,7 +715,7 @@ jobs:
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -Icommon -o envmap_test \
+            -Iengine/h2shared -Icommon -Wl,--gc-sections -o envmap_test \
             engine/tests/envmap_test.c "$RENDER_LIB" -lm
           ./envmap_test
 
@@ -731,7 +731,7 @@ jobs:
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -o waterreflect_test \
+            -Iengine/h2shared -Wl,--gc-sections -o waterreflect_test \
             engine/tests/waterreflect_test.c "$RENDER_LIB" -lm
           ./waterreflect_test
 
