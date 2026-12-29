@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* cl_particles.h -- particle packet payloads shared by H2 and HW */
+/* Frozen particle payload readers for the H2 C oracle. */
 #ifndef CL_PARTICLES_H
 #define CL_PARTICLES_H
 
