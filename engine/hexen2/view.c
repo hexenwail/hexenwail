@@ -29,13 +29,10 @@
 #include "quakedef.h"
 #include "quake_stats.h"
 #include "input.h"
-#include "cl_muzzle.h"
 #include "texteff.h"	/* the blood screen state (#808) */
 #if defined(H2W_INTEGRATED)
 #include "cl_hw.h"
 #endif
-
-extern cvar_t scr_ofsx, scr_ofsy, scr_ofsz;
 
 /* Archived as in Ironwail, as is cl_rollangle below: both are Game Options
  * sliders, and an unarchived slider resets on restart (#1268). */
@@ -80,7 +77,8 @@ extern void V_ApplyPunchAngle (vec3_t angles, float mode);
 
 extern void V_PositionView (vec3_t eye, vec3_t angles, float amount, float period, float up);
 extern void V_FinishWeapon (vec3_t eye, int visible, byte *normal, byte *shaded);
-extern void V_IntermissionView (vec3_t eye, vec3_t angles);
+vec3_t *const V_ViewOrigin = &r_refdef.vieworg;
+vec3_t *const V_ViewAngles = &r_refdef.viewangles;
 
 /*
 ==============================================================================
@@ -178,7 +176,7 @@ V_CalcRefdef
 
 ==================
 */
-static void V_CalcRefdef (void)
+void V_CalcRefdef (void)
 {
 	entity_t *view = &cl.viewent;
 	int visible = 1;
@@ -212,56 +210,6 @@ static void V_CalcRefdef (void)
 
 	if (chase_active.integer)
 		r_refdef.viewangles[PITCH] = Chase_Update (cl.worldmodel->hulls, cl.viewangles, r_refdef.vieworg);
-}
-
-/*
-==================
-V_RenderView
-
-The player's clipping box goes from (-16 -16 -24) to (16 16 32) from
-the entity origin, so any view position inside that will be valid
-==================
-*/
-void V_RenderView (void)
-{
-	if (con_forcedup)
-		return;
-
-	/* Not connected: there is no world to render, only the one the client
-	 * just left.  con_forcedup does not cover this.  Host_Map_f disconnects
-	 * (shutting the local server down) and then puts the loading plaque up,
-	 * and SCR_SetUpToDrawConsole decides nothing while the plaque is up, so
-	 * con_forcedup keeps its in-game false and this used to draw the old
-	 * map one more time, after the disconnect.  The frame never shows it --
-	 * with signon reset the plaque draws the opaque menu backdrop over the
-	 * whole screen -- but on NVIDIA (offscreen EGL, Tesla P4) that draw left
-	 * the driver faulting inside the very next draw call.  GitHub #204. */
-	if (cls.state != ca_connected)
-		return;
-
-	// don't allow cheats in multiplayer
-	if (cl.maxclients > 1)
-	{
-		Cvar_SetQuick (&scr_ofsx, "0");
-		Cvar_SetQuick (&scr_ofsy, "0");
-		Cvar_SetQuick (&scr_ofsz, "0");
-	}
-	if (cl.intermission)
-	{	// intermission / finale rendering
-		V_IntermissionView (r_refdef.vieworg, r_refdef.viewangles);
-	}
-	else
-	{
-		if (!cl.paused /*&& (cl.maxclients > 1 || Key_GetDest() == key_game)*/)
-		{
-			V_CalcRefdef ();
-			CL_Muzzle_ViewReady ();
-		}
-	}
-
-	R_PushDlights ();
-
-	R_RenderView ();
 }
 
 void V_InitBloodScreen (void)
