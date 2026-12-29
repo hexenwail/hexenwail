@@ -35,9 +35,7 @@
 #include "cl_hw.h"
 #endif
 
-static	cvar_t	scr_ofsx = {"scr_ofsx", "0", CVAR_NONE};
-static	cvar_t	scr_ofsy = {"scr_ofsy", "0", CVAR_NONE};
-static	cvar_t	scr_ofsz = {"scr_ofsz", "0", CVAR_NONE};
+extern cvar_t scr_ofsx, scr_ofsy, scr_ofsz;
 
 /* Archived as in Ironwail, as is cl_rollangle below: both are Game Options
  * sliders, and an unarchived slider resets on restart (#1268). */
@@ -51,14 +49,8 @@ static	cvar_t	cl_gun_z = {"cl_gun_z", "0", CVAR_ARCHIVE};
 
 extern cvar_t v_kicktime, v_kickroll, v_kickpitch;
 
-static	cvar_t	v_iyaw_cycle = {"v_iyaw_cycle", "2", CVAR_NONE};
-static	cvar_t	v_iroll_cycle = {"v_iroll_cycle", "0.5", CVAR_NONE};
-static	cvar_t	v_ipitch_cycle = {"v_ipitch_cycle", "1", CVAR_NONE};
-static	cvar_t	v_iyaw_level = {"v_iyaw_level", "0.3", CVAR_NONE};
-static	cvar_t	v_iroll_level = {"v_iroll_level", "0.1", CVAR_NONE};
-static	cvar_t	v_ipitch_level = {"v_ipitch_level", "0.3", CVAR_NONE};
-
-static	cvar_t	v_idlescale = {"v_idlescale", "0", CVAR_NONE};
+extern cvar_t v_iyaw_cycle, v_iroll_cycle, v_ipitch_cycle;
+extern cvar_t v_iyaw_level, v_iroll_level, v_ipitch_level, v_idlescale;
 
 cvar_t	cl_rollspeed = {"cl_rollspeed", "200", CVAR_NONE};
 cvar_t	cl_rollangle = {"cl_rollangle", "2.0", CVAR_ARCHIVE};
@@ -96,15 +88,9 @@ cvar_t	r_viewmodel_quake = {"r_viewmodel_quake", "1", CVAR_ARCHIVE};
 
 extern void V_ApplyPunchAngle (vec3_t angles, float mode);
 
-//=============================================================================
-
-extern float V_CalcBob (float amount, float period, float up);
-
-//=============================================================================
-
-
 extern cvar_t v_centermove, v_centerspeed, v_centerrollspeed;
-extern void V_DriftView (void);
+extern void V_PositionView (vec3_t eye, vec3_t angles, float amount, float period, float up);
+extern void V_IntermissionView (vec3_t eye, vec3_t angles);
 
 /*
 ==============================================================================
@@ -317,14 +303,6 @@ VIEW RENDERING
 ==============================================================================
 */
 
-static float angledelta (float a)
-{
-	a = anglemod(a);
-	if (a > 180)
-		a -= 360;
-	return a;
-}
-
 /* Both renderers and the drawn muzzle need the same local side/up scale.
  * Use the player's FOV, not the aspect-adjusted projection: at full
  * correction the gun keeps its apparent size as FOV rises above 90. */
@@ -350,243 +328,17 @@ void V_GunOffset (const vec3_t scale, float fovscale, vec3_t offset)
 
 /*
 ==================
-CalcGunAngle
-==================
-*/
-static void CalcGunAngle (void)
-{
-	float	yaw, pitch, move;
-	static float oldyaw = 0;
-	static float oldpitch = 0;
-
-	yaw = r_refdef.viewangles[YAW];
-	pitch = -r_refdef.viewangles[PITCH];
-
-	yaw = angledelta(yaw - r_refdef.viewangles[YAW]) * 0.4;
-	if (yaw > 10)
-		yaw = 10;
-	else if (yaw < -10)
-		yaw = -10;
-	pitch = angledelta(-pitch - r_refdef.viewangles[PITCH]) * 0.4;
-	if (pitch > 10)
-		pitch = 10;
-	else if (pitch < -10)
-		pitch = -10;
-	move = host_frametime * 20;
-	if (yaw > oldyaw)
-	{
-		if (oldyaw + move < yaw)
-			yaw = oldyaw + move;
-	}
-	else
-	{
-		if (oldyaw - move > yaw)
-			yaw = oldyaw - move;
-	}
-
-	if (pitch > oldpitch)
-	{
-		if (oldpitch + move < pitch)
-			pitch = oldpitch + move;
-	}
-	else
-	{
-		if (oldpitch - move > pitch)
-			pitch = oldpitch - move;
-	}
-
-	oldyaw = yaw;
-	oldpitch = pitch;
-
-	cl.viewent.angles[YAW] = r_refdef.viewangles[YAW] + yaw;
-	cl.viewent.angles[PITCH] = - (r_refdef.viewangles[PITCH] + pitch);
-
-	if (v_idlescale.value == 0)
-		return;
-
-	cl.viewent.angles[ROLL] -= v_idlescale.value * q_sinrad(cl.time*v_iroll_cycle.value) * v_iroll_level.value;
-	cl.viewent.angles[PITCH] -= v_idlescale.value * q_sinrad(cl.time*v_ipitch_cycle.value) * v_ipitch_level.value;
-	cl.viewent.angles[YAW] -= v_idlescale.value * q_sinrad(cl.time*v_iyaw_cycle.value) * v_iyaw_level.value;
-}
-
-/*
-==============
-V_BoundOffsets
-==============
-*/
-static void V_BoundOffsets (void)
-{
-	entity_t	*ent;
-
-	ent = &cl_entities[cl.viewentity];
-
-	// absolutely bound refresh reletive to entity clipping hull
-	// so the view can never be inside a solid wall
-
-	if (r_refdef.vieworg[0] < ent->origin[0] - 14)
-		r_refdef.vieworg[0] = ent->origin[0] - 14;
-	else if (r_refdef.vieworg[0] > ent->origin[0] + 14)
-		r_refdef.vieworg[0] = ent->origin[0] + 14;
-
-	if (r_refdef.vieworg[1] < ent->origin[1] - 14)
-		r_refdef.vieworg[1] = ent->origin[1] - 14;
-	else if (r_refdef.vieworg[1] > ent->origin[1] + 14)
-		r_refdef.vieworg[1] = ent->origin[1] + 14;
-
-	if (r_refdef.vieworg[2] < ent->origin[2] - 0)
-		r_refdef.vieworg[2] = ent->origin[2] - 0;
-	else if (r_refdef.vieworg[2] > ent->origin[2] + 86)
-		r_refdef.vieworg[2] = ent->origin[2] + 86;
-}
-
-/*
-==============
-V_AddIdle
-
-Idle swaying
-==============
-*/
-static void V_AddIdle (void)
-{
-	if (v_idlescale.value == 0)
-		return;
-
-	r_refdef.viewangles[ROLL] += v_idlescale.value * q_sinrad(cl.time*v_iroll_cycle.value) * v_iroll_level.value;
-	r_refdef.viewangles[PITCH] += v_idlescale.value * q_sinrad(cl.time*v_ipitch_cycle.value) * v_ipitch_level.value;
-	r_refdef.viewangles[YAW] += v_idlescale.value * q_sinrad(cl.time*v_iyaw_cycle.value) * v_iyaw_level.value;
-}
-
-
-/*
-==================
-V_CalcIntermissionRefdef
-
-==================
-*/
-static void V_CalcIntermissionRefdef (void)
-{
-	entity_t	*ent, *view;
-	float		old;
-
-	// ent is the player model (visible when out of body)
-	ent = &cl_entities[cl.viewentity];
-	// view is the weapon model (only visible from inside body)
-	view = &cl.viewent;
-
-	VectorCopy (ent->origin, r_refdef.vieworg);
-	VectorCopy (ent->angles, r_refdef.viewangles);
-	view->model = NULL;
-	r_refdef.vieworg[2] += cl.crouch;
-
-	// always idle in intermission
-	old = v_idlescale.value;
-	v_idlescale.value = 1;
-	V_AddIdle ();
-	v_idlescale.value = old;
-}
-
-/*
-==================
 V_CalcRefdef
 
 ==================
 */
 static void V_CalcRefdef (void)
 {
-	entity_t	*ent, *view;
-	int			i;
-	vec3_t		forward, right, up;
-	vec3_t		angles;
-	float		bob;
+	entity_t *ent = &cl_entities[cl.viewentity], *view = &cl.viewent;
 	static float oldz = 0;
 
-	V_DriftView ();
+	V_PositionView (r_refdef.vieworg, r_refdef.viewangles, cl_bob.value, cl_bobcycle.value, cl_bobup.value);
 
-	// ent is the player model (visible when out of body)
-	ent = &cl_entities[cl.viewentity];
-	// view is the weapon model (only visible from inside body)
-	view = &cl.viewent;
-
-	// transform the view offset by the model's matrix to get the
-	// offset from model origin for the view
-
-	// the model should face the view dir
-	ent->angles[YAW] = cl.viewangles[YAW];
-	ent->angles[PITCH] = -cl.viewangles[PITCH];
-
-	bob = V_CalcBob (cl_bob.value, cl_bobcycle.value, cl_bobup.value);
-
-	// refresh position (interpolated by CL_RelinkEntities every frame)
-	VectorCopy (ent->origin, r_refdef.vieworg);
-
-	// smooth viewheight transitions (crouch/uncrouch)
-	if (cl.crouch != cl.viewheight)
-	{
-		float step = host_frametime * 150;	// 150 units/sec
-		if (cl.crouch > cl.viewheight)
-		{
-			cl.crouch -= step;
-			if (cl.crouch < cl.viewheight)
-				cl.crouch = cl.viewheight;
-		}
-		else
-		{
-			cl.crouch += step;
-			if (cl.crouch > cl.viewheight)
-				cl.crouch = cl.viewheight;
-		}
-	}
-	r_refdef.vieworg[2] += cl.crouch + bob;
-
-	// never let it sit exactly on a node line, because a water plane can
-	// dissapear when viewed with the eye exactly on it.
-	// the server protocol only specifies to 1/16 pixel, so add 1/32 in
-	// each axis
-	r_refdef.vieworg[0] += 1.0/32;
-	r_refdef.vieworg[1] += 1.0/32;
-	r_refdef.vieworg[2] += 1.0/32;
-
-	VectorCopy (cl.viewangles, r_refdef.viewangles);
-	V_CalcViewRoll (r_refdef.viewangles);
-	V_AddIdle ();
-
-	// offsets
-	angles[PITCH] = -ent->angles[PITCH];	// because entity pitches are
-						//  actually backward
-	angles[YAW] = ent->angles[YAW];
-	angles[ROLL] = ent->angles[ROLL];
-
-	AngleVectors (angles, forward, right, up);
-
-	for (i = 0; i < 3; i++)
-		r_refdef.vieworg[i] += scr_ofsx.value*forward[i]
-					+ scr_ofsy.value*right[i]
-					+ scr_ofsz.value*up[i];
-
-	V_BoundOffsets ();
-
-	// set up gun position
-	VectorCopy (cl.viewangles, view->angles);
-
-	CalcGunAngle ();
-
-	VectorCopy (ent->origin, view->origin);
-	view->origin[2] += cl.crouch;
-
-	for (i = 0; i < 3; i++)
-	{
-		view->origin[i] += forward[i]*bob*0.4;
-//		view->origin[i] += right[i]*bob*0.4;
-//		view->origin[i] += up[i]*bob*0.8;
-	}
-
-	view->origin[2] += bob;
-
-	// fudge position around to keep amount of weapon visible
-	// roughly equal with different FOV
-#if 0
-	if (cl.model_precache[cl.stats[STAT_WEAPON]] && strcmp (cl.model_precache[cl.stats[STAT_WEAPON]]->name,  "progs/v_shot2.mdl"))
-#endif
 	if (r_viewmodel_quake.value)
 	{
 		if (scr_viewsize.integer >= 110)
@@ -697,7 +449,7 @@ void V_RenderView (void)
 	}
 	if (cl.intermission)
 	{	// intermission / finale rendering
-		V_CalcIntermissionRefdef ();
+		V_IntermissionView (r_refdef.vieworg, r_refdef.viewangles);
 	}
 	else
 	{

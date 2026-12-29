@@ -166,9 +166,9 @@ for target in hexenwail h2ded hwsv; do
                        cl cl_efrags cl_entities cl_static_entities cl_lightstyle cl_dlights cl_numvisedicts cl_visedicts \
                        cl_name cl_color cl_playerclass cl_nolerp cl_shownet freelook sensitivity mwheelthreshold r_lerpmove r_dlight_profiles \
                        CL_InitInput CL_FixedSpeedChanged CL_GetButtonBits CL_GetImpulse CL_BaseMove CL_AdjustAngles CL_ClampPitch CL_MouseAccel CL_MouseLookActive \
-                       V_ResetPitchDrift V_StartPitchDrift V_StopPitchDrift V_DriftView v_centermove v_centerspeed v_centerrollspeed \
+                       V_ResetPitchDrift V_StartPitchDrift V_StopPitchDrift  v_centermove v_centerspeed v_centerrollspeed \
                        V_ResetPunchAngle V_SetPunchAngle V_DecayPunchAngle V_ApplyPunchAngle v_punchangles \
-                       V_CalcBob V_CalcViewRoll V_ParseDamage v_kicktime v_kickroll v_kickpitch \
+                       V_PositionView V_IntermissionView V_ParseDamage v_kicktime v_kickroll v_kickpitch \
                        V_UpdateShifts V_ContentsShift \
                        V_GammaTable V_BlendShifts V_ShiftsChanged V_MixPalette \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \

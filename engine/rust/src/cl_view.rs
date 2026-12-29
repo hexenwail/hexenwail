@@ -59,8 +59,7 @@ fn center(angle: &mut f32, velocity: &mut f32, target: f32, speed: f32, dt: f64)
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn V_DriftView() {
+unsafe fn drift_view() {
     const FLY: f32 = 5.0;
     const NOCLIP: f32 = 8.0;
     if cl.vars.cameramode != 0 {
@@ -177,10 +176,8 @@ pub unsafe extern "C" fn V_ParseDamage() {
     IN_GPRumble(intensity, intensity * 0.6, (100.0 + count * 2.0) as u32);
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn V_CalcViewRoll(angles: &mut [f32; 3]) {
+unsafe fn view_roll(angles: &mut [f32; 3], facing: [f32; 3]) {
     use crate::player_h2::{cl_rollangle, cl_rollspeed};
-    let facing = crate::cl_storage::cl_entities[cl.view_entity as usize].angles;
     angles[2] +=
         crate::movement::view_roll(facing, cl.velocity, cl_rollangle.value, cl_rollspeed.value);
     if KICK_TIME > 0.0 {
@@ -194,8 +191,7 @@ pub unsafe extern "C" fn V_CalcViewRoll(angles: &mut [f32; 3]) {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn V_CalcBob(amount: f32, period: f32, up: f32) -> f32 {
+unsafe fn calc_bob(amount: f32, period: f32, up: f32) -> f32 {
     use core::f64::consts::PI;
     if cl.vars.movetype == 5.0 {
         return 1.0;
@@ -208,12 +204,41 @@ pub unsafe extern "C" fn V_CalcBob(amount: f32, period: f32, up: f32) -> f32 {
     } else {
         PI + PI * f64::from(cycle - up) / (1.0 - f64::from(up))
     } as f32;
+    let wave = sine(angle);
+    // Jump velocity must not amplify the walking cycle.
+    let [x, y, _] = cl.velocity;
+    let bob = f64::from(crate::cl_stream::fast_sqrt(x * x + y * y) * amount);
+    ((bob * 0.3 + bob * 0.7 * f64::from(wave)) as f32).clamp(-7.0, 4.0)
+}
+
+#[no_mangle]
+pub static mut scr_ofsx: CvarC = CvarC::new(c"scr_ofsx", c"0", 0);
+#[no_mangle]
+pub static mut scr_ofsy: CvarC = CvarC::new(c"scr_ofsy", c"0", 0);
+#[no_mangle]
+pub static mut scr_ofsz: CvarC = CvarC::new(c"scr_ofsz", c"0", 0);
+#[no_mangle]
+pub static mut v_iyaw_cycle: CvarC = CvarC::new(c"v_iyaw_cycle", c"2", 0);
+#[no_mangle]
+pub static mut v_iroll_cycle: CvarC = CvarC::new(c"v_iroll_cycle", c"0.5", 0);
+#[no_mangle]
+pub static mut v_ipitch_cycle: CvarC = CvarC::new(c"v_ipitch_cycle", c"1", 0);
+#[no_mangle]
+pub static mut v_iyaw_level: CvarC = CvarC::new(c"v_iyaw_level", c"0.3", 0);
+#[no_mangle]
+pub static mut v_iroll_level: CvarC = CvarC::new(c"v_iroll_level", c"0.1", 0);
+#[no_mangle]
+pub static mut v_ipitch_level: CvarC = CvarC::new(c"v_ipitch_level", c"0.3", 0);
+#[no_mangle]
+pub static mut v_idlescale: CvarC = CvarC::new(c"v_idlescale", c"0", 0);
+
+unsafe fn sine(angle: f32) -> f32 {
     #[cfg(feature = "platform_web_soft")]
     let wave = {
         extern "C" {
             static sincos_tab: [f32; 4096];
         }
-        let index = (f64::from(angle) * (0.5 / PI) * 2048.0) as i32;
+        let index = (f64::from(angle) * (0.5 / core::f64::consts::PI) * 2048.0) as i32;
         sincos_tab[(index as usize & 2047) * 2]
     };
     #[cfg(not(feature = "platform_web_soft"))]
@@ -223,8 +248,85 @@ pub unsafe extern "C" fn V_CalcBob(amount: f32, period: f32, up: f32) -> f32 {
         }
         sin(f64::from(angle)) as f32
     };
-    // Jump velocity must not amplify the walking cycle.
-    let [x, y, _] = cl.velocity;
-    let bob = f64::from(crate::cl_stream::fast_sqrt(x * x + y * y) * amount);
-    ((bob * 0.3 + bob * 0.7 * f64::from(wave)) as f32).clamp(-7.0, 4.0)
+    wave
+}
+
+unsafe fn idle(scale: f32) -> [f32; 3] {
+    if scale == 0.0 {
+        return [0.0; 3];
+    }
+    let sway = |cycle: f32, level: f32| scale * sine((cl.time * f64::from(cycle)) as f32) * level;
+    [
+        sway(v_ipitch_cycle.value, v_ipitch_level.value),
+        sway(v_iyaw_cycle.value, v_iyaw_level.value),
+        sway(v_iroll_cycle.value, v_iroll_level.value),
+    ]
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn V_IntermissionView(eye: &mut [f32; 3], angles: &mut [f32; 3]) {
+    let ent = &crate::cl_storage::cl_entities[cl.view_entity as usize];
+    *eye = ent.origin;
+    eye[2] += cl.crouch;
+    let sway = idle(1.0);
+    *angles = core::array::from_fn(|i| ent.angles[i] + sway[i]);
+    cl.view_model.model = core::ptr::null_mut();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn V_PositionView(
+    eye: &mut [f32; 3],
+    angles: &mut [f32; 3],
+    amount: f32,
+    period: f32,
+    up: f32,
+) {
+    drift_view();
+    let ent = &mut crate::cl_storage::cl_entities[cl.view_entity as usize];
+    ent.angles[0] = -cl.view_angles[0];
+    ent.angles[1] = cl.view_angles[1];
+    let origin = ent.origin;
+    let facing = ent.angles;
+    let bob = calc_bob(amount, period, up);
+    let step = (host_frametime * 150.0) as f32;
+    if cl.crouch > cl.view_height {
+        cl.crouch = (cl.crouch - step).max(cl.view_height);
+    } else if cl.crouch < cl.view_height {
+        cl.crouch = (cl.crouch + step).min(cl.view_height);
+    }
+    *eye = origin;
+    eye[2] += cl.crouch + bob;
+    *angles = cl.view_angles;
+    view_roll(angles, facing);
+    let sway = idle(v_idlescale.value);
+    let (forward, right, vertical) = crate::movement::basis([-facing[0], facing[1], facing[2]]);
+    let mut gun = origin;
+    gun[2] += cl.crouch;
+    for i in 0..3 {
+        angles[i] += sway[i];
+        // Bias off BSP planes before bounding the eye to the clipping hull.
+        eye[i] += 1.0 / 32.0;
+        eye[i] +=
+            scr_ofsx.value * forward[i] + scr_ofsy.value * right[i] + scr_ofsz.value * vertical[i];
+        let (min, max) = if i == 2 {
+            (origin[i], origin[i] + 86.0)
+        } else {
+            (origin[i] - 14.0, origin[i] + 14.0)
+        };
+        if eye[i] < min {
+            eye[i] = min;
+        } else if eye[i] > max {
+            eye[i] = max;
+        }
+        gun[i] = (f64::from(gun[i]) + f64::from(forward[i] * bob) * 0.4) as f32;
+    }
+    gun[2] += bob;
+    cl.view_model.origin = gun;
+    // Alias pitch is reversed; weapon roll starts at the input roll, not
+    // the camera's movement or damage roll. Reuse the same idle sample.
+    cl.view_model.angles = [
+        -angles[0] - sway[0],
+        angles[1] - sway[1],
+        cl.view_angles[2] - sway[2],
+    ];
 }

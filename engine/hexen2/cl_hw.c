@@ -1437,7 +1437,7 @@ static void HWCL_ParseInventoryUpdate (void)
 	if (groups & 128) sc2 |= (unsigned int)MSG_ReadByte () << 24;
 
 	/* These fields drive both the HUD and view code. Discarding health leaves
-	 * the live player at zero HP and V_CalcViewRoll tilts the camera 80 degrees. */
+	 * the live player at zero HP and the view code tilts the camera 80 degrees. */
 	CL_ReadAttributes (sc1);
 	/* Bit 6 is SC1_TELEPORT_TIME, with no payload.  hwsv queues it on the
 	 * reliable stream every frame the player's .teleport_time is ahead, and
