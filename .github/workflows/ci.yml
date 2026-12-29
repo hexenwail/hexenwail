@@ -753,7 +753,8 @@ jobs:
           python3 tools/mk-synth-testgame.py "$RUNNER_TEMP/local-synth" --utils "$utils/bin"
           echo "SYNTH_BASE=$RUNNER_TEMP/local-synth" >> "$GITHUB_ENV"
 
-      - name: Validation gate on synthetic content
+      - name: Compare isolated and overlapping validation
+        id: gl-smoke
         run: |
           set -euo pipefail
           engine=$(readlink -e result-nixos)
@@ -762,6 +763,8 @@ jobs:
           layers=$(readlink -e result-layers)
           # The remaining smoke tests use these same store paths on this runner.
           printf 'engine=%s\nSYNTH_BASE=%s\nmesa=%s\n' "$engine" "$SYNTH_BASE" "$mesa" >> "$GITHUB_ENV"
+          export SYNTH_BASE
+          validate() {
           env -u LD_LIBRARY_PATH \
             GPU_VALIDATION_JOBS=4 LP_NUM_THREADS=1 \
             SYNTH_BASEDIR="$SYNTH_BASE" \
@@ -769,19 +772,30 @@ jobs:
             VK_LAYER_PATH="$layers/share/vulkan/explicit_layer.d" \
             GPU_VALIDATION_SWAPCHAIN=1 \
             GPU_VALIDATION_WARN_ALLOW='WARNING-VkImageSubresourceRange-layerCount-compatibility' \
-            OUT="$RUNNER_TEMP/gpu-validation" \
+            OUT="$RUNNER_TEMP/gpu-validation$1" \
             ./tools/gpu-validation-check.sh "$engine/bin/hexenwail" --synth
-
-      # The default GL renderer on the same synthetic install, through Mesa's
-      # llvmpipe offscreen: two map loads, every shader program linked, a
-      # clean quit, no Host_Error (GitHub #156's map-load rung, which the
-      # Raven-data ban had blocked).  About five seconds.
-      - name: GL renderer map-load smoke on synthetic content
-        id: gl-smoke
-        run: |
-          set -euo pipefail
-          MESA="$mesa" \
-            ./tools/gl-synth-smoke.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gl-synth-smoke"
+          }
+          smoke() {
+            MESA="$mesa" ./tools/gl-synth-smoke.sh "$engine/bin/hexenwail" "$RUNNER_TEMP/gl-synth-smoke$1"
+          }
+          overlap() {
+            smoke "$1" &
+            pid=$!
+            rc=0
+            validate "$1" || rc=$?
+            wait "$pid" || rc=$?
+            return "$rc"
+          }
+          for mode in serial1 parallel1 parallel2 serial2; do
+            echo "Trial $mode"
+            if [[ $mode == serial* ]]; then
+              time { validate "$mode"; smoke "$mode"; }
+            else
+              time overlap "$mode"
+            fi
+            sort "$RUNNER_TEMP/gpu-validation$mode/summary.txt" > "$RUNNER_TEMP/$mode.rows"
+            diff "$RUNNER_TEMP/serial1.rows" "$RUNNER_TEMP/$mode.rows"
+          done
 
       # The GLES build draws what the desktop GL build draws: the same views
       # of the synthetic maps, both on llvmpipe (GL 4.6 and GL ES 3.2), at
@@ -791,8 +805,11 @@ jobs:
         run: |
           set -euo pipefail
           gles=$(readlink -e result-gles)
-          MESA="$mesa" \
-            python3 tools/gl_gles_compare.py "$engine/bin/hexenwail" "$gles/bin/hexenwail" "$RUNNER_TEMP/gl-gles"
+          for n in 4 6 6 4; do
+            echo "Workers $n"
+            time CAPTURE_WORKERS="$n" MESA="$mesa" \
+              python3 tools/gl_gles_compare.py "$engine/bin/hexenwail" "$gles/bin/hexenwail" "$RUNNER_TEMP/gl-gles"
+          done
 
       # Build only the reference binary from its own pinned flake. Run both
       # with this checkout's fixture, camera script and llvmpipe, including
