@@ -1676,6 +1676,7 @@ ENT_STUBS = r"""
 static entity_t cl_entities[MAX_EDICTS];
 extern void CL_Muzzle_Remember (int num, const qmodel_t *model, double now);
 extern void CL_Muzzle_ResetHistory (void);
+extern void CL_Muzzle_ResetClocks (void);
 static qboolean HWCL_Active (void) { return true; }
 static mzslide_t *MZ_Parent (int num) { (void) num; return NULL; }
 static void R_RemoveEfrags (entity_t *ent) { ent->efrag = NULL; }
@@ -2901,7 +2902,7 @@ def runtime_source(mz, fx, hw, mzh, proj, clock):
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"
-    out += "".join(re.findall(r"^static\s+(?:int|double|vec3_t|mz_hwsent_t)\s+mz_(?:hw_\w+|attacktime)\b.*\n",
+    out += "".join(re.findall(r"^(?:static|extern)\s+(?:int|double|vec3_t|mz_hwsent_t)\s+mz_hw_\w+\b.*\n|^extern double mz_attacktime,.*\n",
                               mz, re.M))
     out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
@@ -3529,6 +3530,7 @@ def main():
         # Link the same slot history as production, sized for ENT_STUBS.
         size = re.search(r"#define MAX_EDICTS (\d+)", ENT_STUBS)[1]
         layout = "mod server_client_h2 { pub mod map { pub const MAX_EDICTS: i32 = " + size + "; } }\n"
+        layout += "mod cl_storage { pub struct Client { pub time: f64 } #[allow(non_upper_case_globals)] pub static mut cl: Client = Client { time: 0.0 }; }\n"
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
                         "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.o"), "-"],
                        input=layout + (ROOT / "engine/rust/src/cl_muzzle.rs").read_text(),

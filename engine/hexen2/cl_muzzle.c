@@ -110,7 +110,9 @@ typedef struct
 
 static mzslide_t	mz_slides[MZ_MAX_SLIDES];
 static int		mz_count;
-static double		mz_attacktime = -1;
+extern double mz_attacktime, mz_hw_consumed, mz_hw_rtt, mz_hw_tetime, mz_hw_pmtime;
+extern int mz_hw_lastack, mz_hw_tetype, mz_hw_pmtype;
+extern void CL_Muzzle_ResetClocks (void);
 extern int CL_Muzzle_SameLife (int num, const qmodel_t *model, double now);
 extern void CL_Muzzle_Remember (int num, const qmodel_t *model, double now);
 extern void CL_Muzzle_ResetHistory (void);
@@ -118,14 +120,9 @@ extern void CL_Muzzle_ResetRemoved (void);
 /* HexenWorld, cl_muzzle_hw: the attack time the last slid shot took
  * (MZ_HW_AttackFresh), and the round trip measured off the netchan, each
  * outgoing sequence's send time against the ack that comes back for it. */
-static double		mz_hw_consumed = -1;
-static double		mz_hw_rtt = -1;
 static mz_hwsent_t	mz_hw_ring[MZ_HW_RING];	/* and the camera, MZ_HW_FiringEye */
-static int		mz_hw_lastack = -1;
 /* The temp-entity shot the last part started, for MZ_HW_TEntJoins. */
 static int		mz_hw_tegroup;
-static int		mz_hw_tetype = -1;
-static double		mz_hw_tetime = -1;
 static vec3_t		mz_hw_teorg;
 /* The pooled flyers (cl_hw_projectiles.inc): one track per missile, followed
  * from one server message's pool to the next (MZ_HW_PoolUpdate); the
@@ -138,8 +135,6 @@ static int		mz_pool_of[MZ_HW_POOL_ENTRIES];
 static int		mz_pool_n;
 static double		mz_pool_offset;	/* MZ_HW_PoolClock's */
 static entity_t		mz_pool_ents[MZ_HW_POOL_TRACKS];
-static int		mz_hw_pmtype = -1;
-static double		mz_hw_pmtime = -1;
 static vec3_t		mz_hw_pmorg;
 
 
@@ -845,11 +840,6 @@ static qboolean MZ_Slide (mzslide_t *m, float *trailstart)
 }
 
 
-void CL_Muzzle_Attack (void)
-{
-	mz_attacktime = cl.time;
-}
-
 void CL_Muzzle_NewEntity (int num)
 {
 	entity_t	*ent = &cl_entities[num];
@@ -1080,13 +1070,7 @@ void CL_Muzzle_HWAck (int ack)
 
 void MZ_HW_Reset (void)
 {
-	mz_hw_consumed = -1;
-	mz_hw_rtt = -1;
-	mz_hw_lastack = -1;
-	mz_hw_tetype = -1;
-	mz_hw_tetime = -1;
-	mz_hw_pmtype = -1;
-	mz_hw_pmtime = -1;
+	CL_Muzzle_ResetClocks ();
 	memset (mz_pool, 0, sizeof(mz_pool));
 	mz_pool_n = 0;
 	mz_pool_offset = 0;
@@ -1685,7 +1669,6 @@ void CL_Muzzle_Clear (void)
 	memset (mz_slides, 0, sizeof(mz_slides));
 	CL_Muzzle_ResetHistory ();
 	mz_count = 0;
-	mz_attacktime = -1;
 	MZ_HW_Reset ();
 }
 
