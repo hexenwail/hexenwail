@@ -169,6 +169,7 @@ for target in hexenwail h2ded hwsv; do
                        V_ResetPitchDrift V_StartPitchDrift V_StopPitchDrift V_DriftView v_centermove v_centerspeed v_centerrollspeed \
                        V_ResetPunchAngle V_SetPunchAngle V_DecayPunchAngle V_ApplyPunchAngle v_punchangles \
                        V_CalcBob V_CalcViewRoll V_ParseDamage v_kicktime v_kickroll v_kickpitch \
+                       V_UpdateShifts V_ContentsShift \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_ReadPlayer HWCL_ReadPacketEntities HWCL_ReadBaseline \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
