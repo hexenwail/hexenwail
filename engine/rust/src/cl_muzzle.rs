@@ -12,7 +12,8 @@ const TRACKS: usize = 64;
 const MAX_SPEED: f32 = 1500.0;
 const SLACK: f32 = 16.0;
 const MARGIN: f32 = 8.0;
-const RAVEN_SHOT: i32 = 512 + 17;
+const POOL_BASE: i32 = 512;
+const RAVEN_SHOT: i32 = POOL_BASE + 17;
 type Point = [f32; 3];
 
 #[repr(C)]
@@ -41,6 +42,41 @@ fn root(x: f32) -> f32 {
         fn sqrt(x: f64) -> f64;
     }
     unsafe { sqrt(x as f64) as f32 }
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_HW_PoolKind(nails: i32, packed: i32) -> i32 {
+    if nails != 0 {
+        POOL_BASE + 16 + (packed & 1)
+    } else {
+        POOL_BASE + (packed & 15)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_HW_OffAxis(eye_distance: f32, front: f32) -> f32 {
+    let side2 = eye_distance * eye_distance - front * front;
+    if side2 > 0.0 {
+        root(side2)
+    } else {
+        0.0
+    }
+}
+
+// The server has already advanced the missile. Only backward travel along
+// the view gets that extra allowance; remove camera motion on every axis.
+#[no_mangle]
+pub unsafe extern "C" fn MZ_HW_PoolOffsetTooLong(
+    offset: *const Point,
+    eye_shift: *const Point,
+    forward: *const Point,
+) -> i32 {
+    const MAX_OFFSET: f32 = 40.0;
+    const AHEAD: f32 = 208.0;
+    let rest = core::array::from_fn(|i| (*offset)[i] - (*eye_shift)[i]);
+    let along = dot(rest, *forward);
+    let side2 = dot(rest, rest) - along * along;
+    (side2 > MAX_OFFSET * MAX_OFFSET || along > MAX_OFFSET || along < -(AHEAD + MAX_OFFSET)) as i32
 }
 
 #[no_mangle]

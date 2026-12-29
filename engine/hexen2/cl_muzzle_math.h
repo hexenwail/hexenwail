@@ -452,12 +452,7 @@ static inline int MZ_RetailMesh (const char *model, int numtris, int numframes,
 #define MZ_NAIL_RAVEN		MZ_HW_POOL (16)
 #define MZ_NAIL_RAVENSHOT	MZ_HW_POOL (17)
 
-static inline int MZ_HW_PoolKind (int nails, int type)
-{
-	if (nails)
-		return MZ_HW_POOL (16 + (type & 1));
-	return MZ_HW_POOL (type & 15);
-}
+int MZ_HW_PoolKind (int nails, int type);
 
 /* Does a pooled shot of this kind split in flight?  Only the raven staff's:
  * 0.05 s out it becomes three, and each of those two more 0.2 to 0.3 s on,
@@ -505,34 +500,8 @@ void MZ_HW_PoolUpdate (mz_track_t *tracks, int ntracks, int *nextid,
 				     const float (*orgs)[3], const int *kinds, int count,
 				     double now, int *assign);
 
-/* How far off the view axis a pooled shot lies, eye_dist from the eye and
- * front along the view: the distance from the eye of the point it would
- * have left from, had it flown straight out along the view. */
-static inline float MZ_HW_OffAxis (float eye_dist, float front)
-{
-	float	side2 = eye_dist * eye_dist - front * front;
-
-	return side2 > 0 ? (float)sqrt (side2) : 0.0f;
-}
-
-/* A pooled shot's slide is mostly along the view: from the muzzle up to
- * MZ_HW_POOL_AHEAD back to where the server has flown it, which only makes
- * it leave the gun faster for cl_muzzle_time.  Only its sideways part, and
- * anything ahead of the shot, is held to MZ_MAX_OFFSET, after the camera's
- * move since it was fired (eyeshift). */
-static inline int MZ_HW_PoolOffsetTooLong (const float offset[3], const float eyeshift[3],
-					   const float fwd[3])
-{
-	float	rest[3], along, side2;
-	int	i;
-
-	for (i = 0; i < 3; i++)
-		rest[i] = offset[i] - eyeshift[i];
-	along = rest[0] * fwd[0] + rest[1] * fwd[1] + rest[2] * fwd[2];
-	side2 = rest[0] * rest[0] + rest[1] * rest[1] + rest[2] * rest[2] - along * along;
-	return side2 > MZ_MAX_OFFSET * MZ_MAX_OFFSET || along > MZ_MAX_OFFSET ||
-	       along < -(MZ_HW_POOL_AHEAD + MZ_MAX_OFFSET);
-}
+float MZ_HW_OffAxis (float eye_dist, float front);
+int MZ_HW_PoolOffsetTooLong (const float offset[3], const float eyeshift[3], const float fwd[3]);
 
 /*
  * The packet entities: shots hwsv sends as ordinary entities, each with a

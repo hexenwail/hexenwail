@@ -1404,6 +1404,10 @@ int main (void)
 			const float	back[3] = {-180, -10, -12}, side[3] = {-150, 45, 0}, ahead[3] = {50, 0, 0};
 			const float	toofar[3] = {-(MZ_HW_POOL_AHEAD + MZ_MAX_OFFSET + 5), 0, 0};
 			const float	strafed[3] = {-100, 45, 0};
+			const float	limit[3] = {-(MZ_HW_POOL_AHEAD + MZ_MAX_OFFSET), MZ_MAX_OFFSET, 0};
+			const float	front_limit[3] = {MZ_MAX_OFFSET, 0, 0};
+			Check (!MZ_HW_PoolOffsetTooLong (limit, none, fwd), "inclusive backward and side limits");
+			Check (!MZ_HW_PoolOffsetTooLong (front_limit, none, fwd), "inclusive forward limit");
 
 			Check (!MZ_HW_PoolOffsetTooLong (back, none, fwd), "180 back along the view: taken");
 			Check (MZ_HW_PoolOffsetTooLong (side, none, fwd), "45 across: too long");
@@ -3410,14 +3414,14 @@ MUTANTS = [
     ("the hand-over passes the wrong allocation", "tentfx",
      "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot],", "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot] + 1,", 1),
     # slice 3: the pooled flyers, cl_muzzle_math.h
-    ("flip the type guess: type 1 the magic missile", "math",
-     "\treturn MZ_HW_POOL (type & 15);\n", "\treturn MZ_HW_POOL (type == 1 ? 2 : type == 2 ? 1 : type & 15);\n", 1),
+    ("flip the type guess: type 1 the magic missile", "ring",
+     'POOL_BASE + (packed & 15)', 'POOL_BASE + match packed { 1 => 2, 2 => 1, _ => packed & 15 }', 1),
     ("the blizzard ball pairs with the spellbook", "math",
      '\tcase MZ_PM_BLIZZARD:\n\t\treturn "models/icestaff.mdl";\n', '\tcase MZ_PM_BLIZZARD:\n\t\treturn "models/spllbook.mdl";\n', 1),
     ("the ravens pair with the raven staff", "math",
      "\tcase MZ_NAIL_RAVENSHOT:\n", "\tcase MZ_NAIL_RAVEN:\n\tcase MZ_NAIL_RAVENSHOT:\n", 1),
-    ("the nails groups swapped", "math",
-     "\t\treturn MZ_HW_POOL (16 + (type & 1));\n", "\t\treturn MZ_HW_POOL (17 - (type & 1));\n", 1),
+    ("the nails groups swapped", "ring",
+     '16 + (packed & 1)', '17 - (packed & 1)', 1),
     ("drop the continuity check: no gate along the path", "ring",
      'along < -SLACK || along > MAX_SPEED * ticks + SLACK', 'false', 1),
     ("drop the continuity check: no gate across the path", "ring",
@@ -3455,11 +3459,10 @@ MUTANTS = [
      "\tif (0 && c->hexenworld && c->pooled && c->other_dist >= 0 && c->other_dist < MZ_HW_POOL_BODY)\n", 1),
     ("the pooled rules reach every HexenWorld shot", "math",
      "\tif (c->hexenworld && c->pooled &&\n", "\tif (c->hexenworld &&\n", 1),
-    ("a pooled slide sideways is not held", "math",
-     "\treturn side2 > MZ_MAX_OFFSET * MZ_MAX_OFFSET || along > MZ_MAX_OFFSET ||\n",
-     "\treturn (side2 > MZ_MAX_OFFSET * MZ_MAX_OFFSET && 0) || along > MZ_MAX_OFFSET ||\n", 1),
-    ("a pooled slide ignores the eye shift", "math",
-     "\t\trest[i] = offset[i] - eyeshift[i];\n\talong", "\t\trest[i] = offset[i] + 0 * eyeshift[i];\n\talong", 1),
+    ("a pooled slide sideways is not held", "ring",
+     'side2 > MAX_OFFSET * MAX_OFFSET', 'false', 1),
+    ("a pooled slide ignores the eye shift", "ring",
+     '(*offset)[i] - (*eye_shift)[i]', '(*offset)[i]', 1),
     ("a pooled volley joins within a temp entity's range", "ring",
      "if pooled != 0 { 64.0 } else { 16.0 }", "16.0", 1),
     ("every pooled kind splits", "ring",
