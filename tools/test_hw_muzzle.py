@@ -170,6 +170,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     "math": "engine/hexen2/cl_muzzle_math.h",
     "muzzle": "engine/hexen2/cl_muzzle.c",
+    "ring": "engine/rust/src/cl_muzzle.rs",
     "init": "engine/rust/src/cl_init.rs",
     "effect": "engine/rust/src/cl_effect.rs",
     "clmain": "engine/rust/src/cl_receive.rs",
@@ -3083,7 +3084,7 @@ def run_fixture(cc, s, td):
     exe = Path(td) / "t"
     c.write_text(HARNESS)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3120,6 +3121,18 @@ def check(cc, s, td):
     errs = source_checks(s)
     if errs:
         return "\n".join(errs)
+    # Only the Rust mutants change this object. Rebuild after them too.
+    source = Path(td) / "muzzle.rs"
+    if not source.exists() or source.read_text() != s["ring"]:
+        source.write_text(s["ring"])
+        # Link the same slot history as production, sized for ENT_STUBS.
+        size = re.search(r"#define MAX_EDICTS (\d+)", ENT_STUBS)[1]
+        layout = "mod server_client_h2 { pub mod map { pub const MAX_EDICTS: i32 = " + size + "; } }\n"
+        layout += "mod cl_storage { pub struct Client { pub time: f64 } #[allow(non_upper_case_globals)] pub static mut cl: Client = Client { time: 0.0 }; }\n"
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
+                        "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.o"), "-"],
+                       input=layout + s["ring"],
+                       text=True, check=True)
     return run_fixture(cc, s, td) or run_runtime(cc, s, td)
 
 
@@ -3211,15 +3224,13 @@ MUTANTS = [
      "\tif (m->state == MZ_PENDING)\n\t\treturn -1;\n", "", 1),
     ("the HexenWorld shot is judged from the camera now", "muzzle",
      "\t\t\t\teye = s->eye;\n", "", 1),
-    # the firing eye, cl_muzzle_math.h
-    ("the firing eye ignores the ack (the camera now)", "math",
-     "\t\tif (s->seq < 0 || s->seq > ack || ack - s->seq >= MZ_HW_RING)\n",
-     "\t\tif (s->seq < 0 || ack < 0)\n", 1),
-    ("the firing eye is the oldest acknowledged", "math",
-     "\t\tif (!best || s->seq > best->seq)\n", "\t\tif (!best || s->seq < best->seq)\n", 1),
-    ("an exact sequence matches any slot", "math",
-     "\treturn (seq >= 0 && s->seq == seq) ? s : 0;\n",
-     "\treturn (seq >= 0) ? s : 0;\n", 1),
+    # the firing eye, cl_muzzle.rs
+    ("the firing eye ignores the ack (the camera now)", "ring",
+     "MZ_HW_Sent(ring, ack - age)", "MZ_HW_Sent(ring, ack + 1 - age)", 1),
+    ("the firing eye is the oldest acknowledged", "ring",
+     "for age in 0..RING as i32 {", "for age in (0..RING as i32).rev() {", 1),
+    ("an exact sequence matches any slot", "ring",
+     "seq >= 0 && (*slot).seq == seq", "seq >= 0", 1),
     ("the slide length counts the eye shift", "math",
      "\t\trest[i] = offset[i] - eyeshift[i];\n\treturn MZ_OffsetTooLong (rest);\n",
      "\t\trest[i] = offset[i] + 0 * eyeshift[i];\n\treturn MZ_OffsetTooLong (rest);\n", 1),
@@ -3527,14 +3538,6 @@ def main():
         sys.exit("FAIL: no C compiler")
     srcs = {k: (ROOT / v).read_text() for k, v in FILES.items()}
     with tempfile.TemporaryDirectory() as td:
-        # Link the same slot history as production, sized for ENT_STUBS.
-        size = re.search(r"#define MAX_EDICTS (\d+)", ENT_STUBS)[1]
-        layout = "mod server_client_h2 { pub mod map { pub const MAX_EDICTS: i32 = " + size + "; } }\n"
-        layout += "mod cl_storage { pub struct Client { pub time: f64 } #[allow(non_upper_case_globals)] pub static mut cl: Client = Client { time: 0.0 }; }\n"
-        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
-                        "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.o"), "-"],
-                       input=layout + (ROOT / "engine/rust/src/cl_muzzle.rs").read_text(),
-                       text=True, check=True)
         err = check(cc, srcs, td)
         if err:
             sys.exit("FAIL: cl_muzzle in HexenWorld (#574):\n" + err)

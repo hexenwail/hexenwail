@@ -120,7 +120,7 @@ extern void CL_Muzzle_ResetRemoved (void);
 /* HexenWorld, cl_muzzle_hw: the attack time the last slid shot took
  * (MZ_HW_AttackFresh), and the round trip measured off the netchan, each
  * outgoing sequence's send time against the ack that comes back for it. */
-static mz_hwsent_t	mz_hw_ring[MZ_HW_RING];	/* and the camera, MZ_HW_FiringEye */
+extern mz_hwsent_t mz_hw_ring[MZ_HW_RING];
 /* The temp-entity shot the last part started, for MZ_HW_TEntJoins. */
 static int		mz_hw_tegroup;
 static vec3_t		mz_hw_teorg;

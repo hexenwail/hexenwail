@@ -6,6 +6,74 @@ use core::ffi::{c_char, CStr};
 
 use crate::server_client_h2::map::MAX_EDICTS;
 
+const RING: usize = 64;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Sent {
+    seq: i32,
+    time: f64,
+    eye: [f32; 3],
+    angles: [f32; 3],
+}
+
+#[no_mangle]
+pub static mut mz_hw_ring: [Sent; RING] = [Sent {
+    seq: -1,
+    time: 0.0,
+    eye: [0.0; 3],
+    angles: [0.0; 3],
+}; RING];
+
+#[no_mangle]
+pub unsafe extern "C" fn MZ_HW_RingClear(ring: *mut Sent) {
+    for i in 0..RING {
+        (*ring.add(i)).seq = -1;
+    }
+}
+
+// A choked tick may be stamped again when the packet actually goes out.
+#[no_mangle]
+pub unsafe extern "C" fn MZ_HW_Record(
+    ring: *mut Sent,
+    seq: i32,
+    time: f64,
+    eye: *const [f32; 3],
+    angles: *const [f32; 3],
+) {
+    ring.add(seq as usize % RING).write(Sent {
+        seq,
+        time,
+        eye: *eye,
+        angles: *angles,
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn MZ_HW_Sent(ring: *const Sent, seq: i32) -> *const Sent {
+    let slot = ring.add(seq as usize % RING);
+    if seq >= 0 && (*slot).seq == seq {
+        slot
+    } else {
+        core::ptr::null()
+    }
+}
+
+// Search newest first: the ordinary exact ack needs just one probe. Never
+// use an unacknowledged camera or one a full ring behind the ack.
+#[no_mangle]
+pub unsafe extern "C" fn MZ_HW_FiringEye(ring: *const Sent, ack: i32) -> *const Sent {
+    if ack < 0 {
+        return core::ptr::null();
+    }
+    for age in 0..RING as i32 {
+        let slot = MZ_HW_Sent(ring, ack - age);
+        if !slot.is_null() {
+            return slot;
+        }
+    }
+    core::ptr::null()
+}
+
 // Attack is recorded when the command is sent. The HW-only reset invalidates
 // the matching ack and volley clocks without discarding a pending local attack.
 #[no_mangle]

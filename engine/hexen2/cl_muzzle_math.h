@@ -1,9 +1,8 @@
 /*
  * cl_muzzle_math.h -- the arithmetic and the rules behind cl_muzzle.c
  *
- * Header-only and dependency-free, so
- * engine/tests/cl_muzzle_test.c can pin every decision cl_muzzle.c makes
- * without linking the client.  Vectors are plain float[3].
+ * The arithmetic is standalone for engine/tests/cl_muzzle_test.c. The
+ * packet history API links to cl_muzzle.rs. Vectors are plain float[3].
  */
 #ifndef H2_CL_MUZZLE_MATH_H
 #define H2_CL_MUZZLE_MATH_H
@@ -1059,58 +1058,10 @@ typedef struct
 	float	angles[3];
 } mz_hwsent_t;
 
-static inline void MZ_HW_RingClear (mz_hwsent_t *ring)
-{
-	int	i;
-
-	for (i = 0; i < MZ_HW_RING; i++)
-		ring[i].seq = -1;
-}
-
-/* A choked tick stamps its sequence again when the packet really goes out,
- * and the later stamp stands. */
-static inline void MZ_HW_Record (mz_hwsent_t *ring, int seq, double time,
-				 const float eye[3], const float angles[3])
-{
-	mz_hwsent_t	*s = &ring[seq & (MZ_HW_RING - 1)];
-	int		i;
-
-	s->seq = seq;
-	s->time = time;
-	for (i = 0; i < 3; i++)
-	{
-		s->eye[i] = eye[i];
-		s->angles[i] = angles[i];
-	}
-}
-
-/* The entry for exactly this sequence, or NULL. */
-static inline const mz_hwsent_t *MZ_HW_Sent (const mz_hwsent_t *ring, int seq)
-{
-	const mz_hwsent_t	*s = &ring[seq & (MZ_HW_RING - 1)];
-
-	return (seq >= 0 && s->seq == seq) ? s : 0;
-}
-
-/* The camera of the newest recorded packet the server had acknowledged
- * (sequence <= ack), or NULL for none: then the caller has only the camera
- * now. */
-static inline const mz_hwsent_t *MZ_HW_FiringEye (const mz_hwsent_t *ring, int ack)
-{
-	const mz_hwsent_t	*best = 0;
-	int			i;
-
-	for (i = 0; i < MZ_HW_RING; i++)
-	{
-		const mz_hwsent_t	*s = &ring[i];
-
-		if (s->seq < 0 || s->seq > ack || ack - s->seq >= MZ_HW_RING)
-			continue;
-		if (!best || s->seq > best->seq)
-			best = s;
-	}
-	return best;
-}
+void MZ_HW_RingClear (mz_hwsent_t *ring);
+void MZ_HW_Record (mz_hwsent_t *ring, int seq, double time, const float eye[3], const float angles[3]);
+const mz_hwsent_t *MZ_HW_Sent (const mz_hwsent_t *ring, int seq);
+const mz_hwsent_t *MZ_HW_FiringEye (const mz_hwsent_t *ring, int ack);
 
 /* A sliding effect's trail or particles, drawn this frame from `from` to `to`
  * (its real origins), moved onto the path it is drawn on: from last frame's
