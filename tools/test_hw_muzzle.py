@@ -760,7 +760,7 @@ static const int	entkinds[NENT] = {MZ_ENT_HAMMER, MZ_ENT_GRENADE, MZ_ENT_GRENADE
 					  MZ_ENT_SUPERRAVEN, MZ_ENT_SCARAB};
 static const float	entspawn[NENT][3] = {{2, 0, -6}, {8, 8, -6}, {8, 8, -6}, {10, 0, -6}, {12, 0, -6}};
 static const float	entvel[NENT][3] = {{800, 0, 0}, {500, 0, 200}, {1000, 0, 200}, {600, 0, 0}, {600, 0, 0}};
-/* each gun's muzzle (cl_muzzle.c mz_points), forward, right, up */
+/* each gun's muzzle (cl_muzzle.rs tips), forward, right, up */
 static const float	entmuzzle[NENT][3] = {{22, 2, -6}, {11, 19, -3}, {11, 19, -3}, {18, 0, -7}, {33, 0, -12}};
 
 /* Where shot e is, flown `t` seconds from a shooter's eye looking along
