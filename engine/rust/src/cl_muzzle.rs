@@ -104,13 +104,19 @@ pub unsafe extern "C" fn CL_Muzzle_FiringEye(eye: *mut *const f32, angles: *mut 
     }
 }
 
+static mut POOL_OFFSET: f64 = 0.0;
+
+// hwsv answers commands immediately. Use their send times so bunched or
+// delayed replies don't distort velocity. On a missing ack, advance on the
+// local clock with the last measured offset instead of jumping to realtime.
 #[no_mangle]
-pub unsafe extern "C" fn CL_Muzzle_AckTime() -> f64 {
+pub unsafe extern "C" fn CL_Muzzle_PoolClock(now: f64) -> f64 {
     let sent = MZ_HW_Sent((&raw const mz_hw_ring).cast(), mz_hw_lastack);
-    if sent.is_null() {
-        -1.0
-    } else {
+    if !sent.is_null() && (*sent).time >= 0.0 {
+        POOL_OFFSET = now - (*sent).time;
         (*sent).time
+    } else {
+        now - POOL_OFFSET
     }
 }
 
@@ -166,6 +172,7 @@ pub unsafe extern "C" fn CL_Muzzle_ResetClocks() {
     mz_hw_rtt = -1.0;
     mz_hw_lastack = -1;
     MZ_HW_RingClear((&raw mut mz_hw_ring).cast());
+    POOL_OFFSET = 0.0;
     mz_hw_tetype = -1;
     mz_hw_tetime = -1.0;
     mz_hw_pmtype = -1;

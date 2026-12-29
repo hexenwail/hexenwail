@@ -118,7 +118,7 @@ extern void CL_Muzzle_Remember (int num, const qmodel_t *model, double now);
 extern void CL_Muzzle_ResetHistory (void);
 extern void CL_Muzzle_ResetRemoved (void);
 extern void CL_Muzzle_FiringEye (const float **eye, const float **angles);
-extern double CL_Muzzle_AckTime (void);
+extern double CL_Muzzle_PoolClock (double now);
 /* The temp-entity shot the last part started, for MZ_HW_TEntJoins. */
 static int		mz_hw_tegroup;
 static vec3_t		mz_hw_teorg;
@@ -131,7 +131,6 @@ static mz_track_t	mz_pool[MZ_HW_POOL_TRACKS];
 static int		mz_pool_nextid;
 static int		mz_pool_of[MZ_HW_POOL_ENTRIES];
 static int		mz_pool_n;
-static double		mz_pool_offset;	/* MZ_HW_PoolClock's */
 static entity_t		mz_pool_ents[MZ_HW_POOL_TRACKS];
 static vec3_t		mz_hw_pmorg;
 
@@ -1044,7 +1043,6 @@ void MZ_HW_Reset (void)
 	CL_Muzzle_ResetClocks ();
 	memset (mz_pool, 0, sizeof(mz_pool));
 	mz_pool_n = 0;
-	mz_pool_offset = 0;
 }
 
 /* The explosion slot still holds the temp entity m was made for: not hit a
@@ -1175,7 +1173,7 @@ void CL_Muzzle_HWPool (const mz_hwpooled_t *pooled, int count)
 	}
 	MZ_HW_PoolUpdate (mz_pool, MZ_HW_POOL_TRACKS, &mz_pool_nextid,
 			  (const float (*)[3]) orgs, kinds, count,
-			  MZ_HW_PoolClock (CL_Muzzle_AckTime (), realtime, &mz_pool_offset), mz_pool_of);
+			  CL_Muzzle_PoolClock (realtime), mz_pool_of);
 	mz_pool_n = count;
 
 	/* the slides on the tracks: gone with theirs, dropped when another

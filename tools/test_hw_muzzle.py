@@ -1097,17 +1097,22 @@ int main (void)
         Check(mz_hw_lastack == -1 && mz_hw_rtt == -1, "disabled ack is ignored");
         acknowledge(1, 1, 1.125);
         Check(mz_hw_rtt == 0.125, "the first sample is the estimate");
+        Check(CL_Muzzle_PoolClock(1.125) == 1, "pool time uses exact command time");
         acknowledge(1, 1, 2);
         Check(mz_hw_rtt == 0.125, "duplicate ack is ignored");
         acknowledge(1 + MZ_HW_RING, 1, 2);
         Check(mz_hw_lastack == 1 + MZ_HW_RING && mz_hw_rtt == 0.125, "missing exact packet advances ack only");
         const float *eye = zero, *angles = zero;
         CL_Muzzle_FiringEye(&eye, &angles);
-        Check(eye == zero && angles == zero && CL_Muzzle_AckTime() == -1, "expired ack keeps current camera");
+        Check(eye == zero && angles == zero && CL_Muzzle_PoolClock(2) == 1.875, "expired ack keeps current camera");
         acknowledge(2, 1, 2);
         CL_Muzzle_FiringEye(&eye, &angles);
-        Check(eye[0] == 41 && angles[2] == -17 && CL_Muzzle_AckTime() == -1,
+        Check(eye[0] == 41 && angles[2] == -17 && CL_Muzzle_PoolClock(3) == 2.875,
               "camera falls back to earlier packet but pool time must match exactly");
+        CL_Muzzle_ResetClocks();
+        Check(CL_Muzzle_PoolClock(4) == 4, "reset drops both offset and packet history");
+        MZ_HW_Record(mz_hw_ring, 1, 1, zero, zero);
+        acknowledge(1, 1, 1.125);
         MZ_HW_Record(mz_hw_ring, 66, 3, zero, zero);
         acknowledge(66, 1, 2.5);
         Check(mz_hw_rtt == 0.125, "a negative sample is ignored");
@@ -3120,7 +3125,8 @@ const mz_hwsent_t *MZ_HW_FiringEye (const mz_hwsent_t *ring, int ack);
 extern mz_hwsent_t mz_hw_ring[MZ_HW_RING];
 extern int mz_hw_lastack;
 void CL_Muzzle_FiringEye(const float **eye, const float **angles);
-double CL_Muzzle_AckTime(void);
+double CL_Muzzle_PoolClock(double now);
+void CL_Muzzle_ResetClocks(void);
 static float packet_origin[3], packet_angles[3];
 float *const V_ViewOrigin = packet_origin, *const V_ViewAngles = packet_angles;
 int packet_enabled;
@@ -3494,10 +3500,9 @@ MUTANTS = [
      "\t\tpooled[n].nails = 0;\n", "\t\tpooled[n].nails = 1;\n", 1),
     # the audit: timing, the speed clamp, contested tracks
     ("the pool timed on the client's clock", "muzzle",
-     "MZ_HW_PoolClock (CL_Muzzle_AckTime (), realtime, &mz_pool_offset)",
-     "MZ_HW_PoolClock (-1, realtime, &mz_pool_offset)", 1),
-    ("the pool clock jumps on a ring miss", "math",
-     "\treturn now - *offset;\n", "\treturn now + 0 * *offset;\n", 1),
+     "CL_Muzzle_PoolClock (realtime)", "realtime", 1),
+    ("the pool clock jumps on a ring miss", "ring",
+     "now - POOL_OFFSET", "now", 1),
     ("drop the speed clamp", "math",
      "\t\t\t\tsample[k] = len2 > cap * cap ? d[k] * cap / (float)sqrt (len2) : d[k];\n",
      "\t\t\t\tsample[k] = d[k] + 0 * cap * len2;\n", 1),

@@ -504,7 +504,7 @@ static inline int MZ_HW_PoolSplits (int kind)
  * MZ_HW_POOL_LOST (a screenshot, a map's first draw) sees no update in
  * between, and its missiles are still where they were headed.  Past
  * MZ_HW_POOL_STALE a track is gone however it went.  `now` is the time the
- * server sent the message, not when the client read it (MZ_HW_PoolClock):
+ * server sent the message, not when the client read it (CL_Muzzle_PoolClock):
  * a speed sampled on the client's clock is off by however much the
  * network bunched or delayed the messages.
  */
@@ -752,23 +752,6 @@ static inline void MZ_HW_PoolUpdate (mz_track_t *tracks, int ntracks, int *nexti
 		t->time = t->movetime = now;
 		assign[i] = k;
 	}
-}
-
-/* The clock a pool update is timed on: when the client sent the command
- * the message answers (sent, from the packet history entry for the message's
- * ack; < 0 when the ring has none), which hwsv answers at once, so two
- * messages' times are as far apart as the server sent them, whatever the
- * network did on the way back.  With no entry, the client's clock less the
- * offset last seen between the two (*offset, kept here), so the clock
- * never jumps. */
-static inline double MZ_HW_PoolClock (double sent, double now, double *offset)
-{
-	if (sent >= 0)
-	{
-		*offset = now - sent;
-		return sent;
-	}
-	return now - *offset;
 }
 
 /* How far off the view axis a pooled shot lies, eye_dist from the eye and
