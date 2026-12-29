@@ -111,16 +111,14 @@ typedef struct
 static mzslide_t	mz_slides[MZ_MAX_SLIDES];
 static int		mz_count;
 extern double mz_attacktime, mz_hw_consumed, mz_hw_rtt, mz_hw_tetime, mz_hw_pmtime;
-extern int mz_hw_lastack, mz_hw_tetype, mz_hw_pmtype;
+extern int mz_hw_tetype, mz_hw_pmtype;
 extern void CL_Muzzle_ResetClocks (void);
 extern int CL_Muzzle_SameLife (int num, const qmodel_t *model, double now);
 extern void CL_Muzzle_Remember (int num, const qmodel_t *model, double now);
 extern void CL_Muzzle_ResetHistory (void);
 extern void CL_Muzzle_ResetRemoved (void);
-/* HexenWorld, cl_muzzle_hw: the attack time the last slid shot took
- * (MZ_HW_AttackFresh), and the round trip measured off the netchan, each
- * outgoing sequence's send time against the ack that comes back for it. */
-extern mz_hwsent_t mz_hw_ring[MZ_HW_RING];
+extern void CL_Muzzle_FiringEye (const float **eye, const float **angles);
+extern double CL_Muzzle_AckTime (void);
 /* The temp-entity shot the last part started, for MZ_HW_TEntJoins. */
 static int		mz_hw_tegroup;
 static vec3_t		mz_hw_teorg;
@@ -586,15 +584,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 		c.lead_accepted = m->follower && MZ_VolleyLead (m) != NULL;
 		c.rtt = mz_hw_rtt;
 		/* the eye the server fired from, not the camera now */
-		{
-			const mz_hwsent_t	*s = MZ_HW_FiringEye (mz_hw_ring, mz_hw_lastack);
-
-			if (s)
-			{
-				eye = s->eye;
-				angles = s->angles;
-			}
-		}
+		CL_Muzzle_FiringEye (&eye, &angles);
 	}
 	VectorSubtract (r_refdef.vieworg, eye, m->eyeshift);
 	VectorAdd (org, m->eyeshift, aim);	/* where it lies in the view now */
@@ -1055,7 +1045,6 @@ void MZ_HW_Reset (void)
 	memset (mz_pool, 0, sizeof(mz_pool));
 	mz_pool_n = 0;
 	mz_pool_offset = 0;
-	MZ_HW_RingClear (mz_hw_ring);
 }
 
 /* The explosion slot still holds the temp entity m was made for: not hit a
@@ -1184,13 +1173,9 @@ void CL_Muzzle_HWPool (const mz_hwpooled_t *pooled, int count)
 		VectorCopy (pooled[i].origin, orgs[i]);
 		kinds[i] = MZ_HW_PoolKind (pooled[i].nails, pooled[i].type);
 	}
-	{
-		const mz_hwsent_t	*s = MZ_HW_Sent (mz_hw_ring, mz_hw_lastack);
-
-		MZ_HW_PoolUpdate (mz_pool, MZ_HW_POOL_TRACKS, &mz_pool_nextid,
-				  (const float (*)[3]) orgs, kinds, count,
-				  MZ_HW_PoolClock (s ? s->time : -1, realtime, &mz_pool_offset), mz_pool_of);
-	}
+	MZ_HW_PoolUpdate (mz_pool, MZ_HW_POOL_TRACKS, &mz_pool_nextid,
+			  (const float (*)[3]) orgs, kinds, count,
+			  MZ_HW_PoolClock (CL_Muzzle_AckTime (), realtime, &mz_pool_offset), mz_pool_of);
 	mz_pool_n = count;
 
 	/* the slides on the tracks: gone with theirs, dropped when another

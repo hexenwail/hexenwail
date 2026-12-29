@@ -16,7 +16,7 @@ pub struct Sent {
     angles: [f32; 3],
 }
 
-#[no_mangle]
+#[cfg_attr(test, no_mangle)]
 pub static mut mz_hw_ring: [Sent; RING] = [Sent {
     seq: -1,
     time: 0.0,
@@ -24,7 +24,7 @@ pub static mut mz_hw_ring: [Sent; RING] = [Sent {
     angles: [0.0; 3],
 }; RING];
 
-#[no_mangle]
+#[cfg_attr(test, no_mangle)]
 pub unsafe extern "C" fn MZ_HW_RingClear(ring: *mut Sent) {
     for i in 0..RING {
         (*ring.add(i)).seq = -1;
@@ -32,7 +32,7 @@ pub unsafe extern "C" fn MZ_HW_RingClear(ring: *mut Sent) {
 }
 
 // A choked tick may be stamped again when the packet actually goes out.
-#[no_mangle]
+#[cfg_attr(test, no_mangle)]
 pub unsafe extern "C" fn MZ_HW_Record(
     ring: *mut Sent,
     seq: i32,
@@ -48,7 +48,7 @@ pub unsafe extern "C" fn MZ_HW_Record(
     });
 }
 
-#[no_mangle]
+#[cfg_attr(test, no_mangle)]
 pub unsafe extern "C" fn MZ_HW_Sent(ring: *const Sent, seq: i32) -> *const Sent {
     let slot = ring.add(seq as usize % RING);
     if seq >= 0 && (*slot).seq == seq {
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn MZ_HW_Sent(ring: *const Sent, seq: i32) -> *const Sent 
 
 // Search newest first: the ordinary exact ack needs just one probe. Never
 // use an unacknowledged camera or one a full ring behind the ack.
-#[no_mangle]
+#[cfg_attr(test, no_mangle)]
 pub unsafe extern "C" fn MZ_HW_FiringEye(ring: *const Sent, ack: i32) -> *const Sent {
     if ack < 0 {
         return core::ptr::null();
@@ -82,7 +82,7 @@ pub static mut mz_attacktime: f64 = -1.0;
 pub static mut mz_hw_consumed: f64 = -1.0;
 #[no_mangle]
 pub static mut mz_hw_rtt: f64 = -1.0;
-#[no_mangle]
+#[cfg_attr(test, no_mangle)]
 pub static mut mz_hw_lastack: i32 = -1;
 #[no_mangle]
 pub static mut mz_hw_tetype: i32 = -1;
@@ -92,6 +92,27 @@ pub static mut mz_hw_tetime: f64 = -1.0;
 pub static mut mz_hw_pmtype: i32 = -1;
 #[no_mangle]
 pub static mut mz_hw_pmtime: f64 = -1.0;
+
+// Prediction drew the firing camera a round trip ago. Leave both current
+// view pointers untouched if no acknowledged camera survives in the ring.
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_FiringEye(eye: *mut *const f32, angles: *mut *const f32) {
+    let sent = MZ_HW_FiringEye((&raw const mz_hw_ring).cast(), mz_hw_lastack);
+    if !sent.is_null() {
+        *eye = (&raw const (*sent).eye).cast();
+        *angles = (&raw const (*sent).angles).cast();
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_AckTime() -> f64 {
+    let sent = MZ_HW_Sent((&raw const mz_hw_ring).cast(), mz_hw_lastack);
+    if sent.is_null() {
+        -1.0
+    } else {
+        (*sent).time
+    }
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn CL_Muzzle_HWSent(sequence: i32) {
@@ -144,6 +165,7 @@ pub unsafe extern "C" fn CL_Muzzle_ResetClocks() {
     mz_hw_consumed = -1.0;
     mz_hw_rtt = -1.0;
     mz_hw_lastack = -1;
+    MZ_HW_RingClear((&raw mut mz_hw_ring).cast());
     mz_hw_tetype = -1;
     mz_hw_tetime = -1.0;
     mz_hw_pmtype = -1;

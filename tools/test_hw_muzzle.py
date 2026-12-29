@@ -1078,8 +1078,6 @@ int main (void)
 	/* the round trip estimate */
 	{
         extern void acknowledge(int ack, _Bool enabled, double now);
-        extern mz_hwsent_t mz_hw_ring[MZ_HW_RING];
-        extern int mz_hw_lastack;
         extern double mz_hw_rtt;
         float zero[3] = {0};
         packet_now = 0.5;
@@ -1103,6 +1101,13 @@ int main (void)
         Check(mz_hw_rtt == 0.125, "duplicate ack is ignored");
         acknowledge(1 + MZ_HW_RING, 1, 2);
         Check(mz_hw_lastack == 1 + MZ_HW_RING && mz_hw_rtt == 0.125, "missing exact packet advances ack only");
+        const float *eye = zero, *angles = zero;
+        CL_Muzzle_FiringEye(&eye, &angles);
+        Check(eye == zero && angles == zero && CL_Muzzle_AckTime() == -1, "expired ack keeps current camera");
+        acknowledge(2, 1, 2);
+        CL_Muzzle_FiringEye(&eye, &angles);
+        Check(eye[0] == 41 && angles[2] == -17 && CL_Muzzle_AckTime() == -1,
+              "camera falls back to earlier packet but pool time must match exactly");
         MZ_HW_Record(mz_hw_ring, 66, 3, zero, zero);
         acknowledge(66, 1, 2.5);
         Check(mz_hw_rtt == 0.125, "a negative sample is ignored");
@@ -2930,7 +2935,7 @@ def runtime_source(mz, fx, hw, mzh, proj, clock):
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"
-    out += "".join(re.findall(r"^(?:static|extern)\s+(?:int|double|vec3_t|mz_hwsent_t)\s+mz_hw_\w+\b.*\n|^extern double mz_attacktime,.*\n",
+    out += "".join(re.findall(r"^(?:static|extern)\s+(?:int|double|vec3_t)\s+mz_hw_\w+\b.*\n|^extern double mz_attacktime,.*\n",
                               mz, re.M))
     out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
@@ -3018,7 +3023,7 @@ def source_checks(s):
                      "if (c.hexenworld && !c.follower)\n\t\tmz_hw_consumed = mz_attacktime;"):
             if need not in judge:
                 errs.append("MZ_Judge_Shot lacks %r" % need)
-        for need in ("MZ_HW_FiringEye (mz_hw_ring, mz_hw_lastack)", "eye = s->eye;", "angles = s->angles;",
+        for need in ("CL_Muzzle_FiringEye (&eye, &angles);",
                      "MZ_ShotFromEye (org, eye, angles, &c.eye_dist, &c.front, d);",
                      "VectorSubtract (r_refdef.vieworg, eye, m->eyeshift);",
                      "MZ_AngleVectors (angles, fwd, right, up);",
@@ -3098,6 +3103,24 @@ def source_checks(s):
 
 
 CAMERA = r"""
+#define MZ_HW_RING		64
+
+typedef struct
+{
+	int	seq;		/* netchan outgoing sequence; < 0 empty */
+	double	time;		/* realtime it went out */
+	float	eye[3];		/* the camera then */
+	float	angles[3];
+} mz_hwsent_t;
+
+void MZ_HW_RingClear (mz_hwsent_t *ring);
+void MZ_HW_Record (mz_hwsent_t *ring, int seq, double time, const float eye[3], const float angles[3]);
+const mz_hwsent_t *MZ_HW_Sent (const mz_hwsent_t *ring, int seq);
+const mz_hwsent_t *MZ_HW_FiringEye (const mz_hwsent_t *ring, int ack);
+extern mz_hwsent_t mz_hw_ring[MZ_HW_RING];
+extern int mz_hw_lastack;
+void CL_Muzzle_FiringEye(const float **eye, const float **angles);
+double CL_Muzzle_AckTime(void);
 static float packet_origin[3], packet_angles[3];
 float *const V_ViewOrigin = packet_origin, *const V_ViewAngles = packet_angles;
 int packet_enabled;
@@ -3161,7 +3184,7 @@ def check(cc, s, td):
         layout += 'mod host_frame { extern "C" { #[link_name="packet_now"] pub static realtime: f64; } }\n'
         layout += 'mod cl_init { #[repr(C)] pub struct Cvar { pub integer:i32 } extern "C" { #[link_name="packet_enabled"] pub static cl_muzzle_hw:Cvar; } }\n'
         layout += '#[no_mangle] pub unsafe extern "C" fn acknowledge(ack:i32, enabled:bool, now:f64) { engine::acknowledge(ack,enabled,now); }\n'
-        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", '--cfg=feature="cl_hw_serverdata"',
+        subprocess.run(["rustc", "--cfg=test", "--edition=2021", "--crate-type=lib", "--emit=obj", '--cfg=feature="cl_hw_serverdata"',
                         "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.o"), "-"],
                        input=layout + "mod engine {\n" + s["ring"] + "\n}",
                        text=True, check=True)
@@ -3259,7 +3282,7 @@ MUTANTS = [
     ("a slide not yet judged trails from the eye", "muzzle",
      "\tif (m->state == MZ_PENDING)\n\t\treturn -1;\n", "", 1),
     ("the HexenWorld shot is judged from the camera now", "muzzle",
-     "\t\t\t\teye = s->eye;\n", "", 1),
+     "\t\tCL_Muzzle_FiringEye (&eye, &angles);\n", "", 1),
     # the firing eye, cl_muzzle.rs
     ("the firing eye ignores the ack (the camera now)", "ring",
      "MZ_HW_Sent(ring, ack - age)", "MZ_HW_Sent(ring, ack + 1 - age)", 1),
@@ -3471,8 +3494,8 @@ MUTANTS = [
      "\t\tpooled[n].nails = 0;\n", "\t\tpooled[n].nails = 1;\n", 1),
     # the audit: timing, the speed clamp, contested tracks
     ("the pool timed on the client's clock", "muzzle",
-     "MZ_HW_PoolClock (s ? s->time : -1, realtime, &mz_pool_offset)",
-     "MZ_HW_PoolClock (s ? -1 : -1, realtime, &mz_pool_offset)", 1),
+     "MZ_HW_PoolClock (CL_Muzzle_AckTime (), realtime, &mz_pool_offset)",
+     "MZ_HW_PoolClock (-1, realtime, &mz_pool_offset)", 1),
     ("the pool clock jumps on a ring miss", "math",
      "\treturn now - *offset;\n", "\treturn now + 0 * *offset;\n", 1),
     ("drop the speed clamp", "math",

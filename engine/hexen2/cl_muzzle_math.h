@@ -755,7 +755,7 @@ static inline void MZ_HW_PoolUpdate (mz_track_t *tracks, int ntracks, int *nexti
 }
 
 /* The clock a pool update is timed on: when the client sent the command
- * the message answers (sent, from the MZ_HW_RING entry for the message's
+ * the message answers (sent, from the packet history entry for the message's
  * ack; < 0 when the ring has none), which hwsv answers at once, so two
  * messages' times are as far apart as the server sent them, whatever the
  * network did on the way back.  With no entry, the client's clock less the
@@ -1025,30 +1025,6 @@ static inline int MZ_HW_AttackFresh (double attacktime, double consumed, double 
 		consumed = -1;
 	return attacktime > consumed;
 }
-
-/*
- * The eye a HexenWorld shot left from.  The server fires from where it has
- * us after running our command, which prediction drew a round trip ago, not
- * from the camera now: moving at 300 u/s on a 100 ms trip, that is 60 units
- * back.  So each packet's sequence is recorded with the camera as it went
- * out, and a shot is judged from the eye of the newest command the server
- * had acknowledged when it sent the shot (the packet's ack, read just before
- * the shot is judged).  The round trip is measured off the same ring.
- */
-#define MZ_HW_RING		64
-
-typedef struct
-{
-	int	seq;		/* netchan outgoing sequence; < 0 empty */
-	double	time;		/* realtime it went out */
-	float	eye[3];		/* the camera then */
-	float	angles[3];
-} mz_hwsent_t;
-
-void MZ_HW_RingClear (mz_hwsent_t *ring);
-void MZ_HW_Record (mz_hwsent_t *ring, int seq, double time, const float eye[3], const float angles[3]);
-const mz_hwsent_t *MZ_HW_Sent (const mz_hwsent_t *ring, int seq);
-const mz_hwsent_t *MZ_HW_FiringEye (const mz_hwsent_t *ring, int ack);
 
 /* A sliding effect's trail or particles, drawn this frame from `from` to `to`
  * (its real origins), moved onto the path it is drawn on: from last frame's
