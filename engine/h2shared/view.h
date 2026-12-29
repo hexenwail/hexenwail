@@ -43,7 +43,6 @@ extern	unsigned short	ramps[3][256];
 void V_Init (void);
 void V_RenderView (void);
 void V_CalcBlend (void);
-void V_CalcViewRoll (vec3_t angles);
 float V_GunFovScale (void);
 void V_GunOffset (const vec3_t scale, float fovscale, vec3_t offset);
 void V_UpdatePalette (void);
