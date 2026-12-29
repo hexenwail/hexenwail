@@ -171,11 +171,11 @@ derived_map() {
 	engine/rust/src/client_static.rs        engine/hexen2/client.h
 	engine/rust/src/cl_storage.rs           engine/hexen2/render.h
 	engine/rust/src/cl_storage.rs           engine/hexen2/client.h
-	engine/rust/src/cl_view.rs              engine/hexen2/view.c
+	engine/rust/src/cl_view.rs              engine/hexen2/view.notice
 	engine/rust/src/cl_view.rs              engine/h2shared/mathlib.h
-	engine/rust/src/cl_punch.rs             engine/hexen2/view.c
-	engine/rust/src/cl_gun.rs               engine/hexen2/view.c
-	engine/rust/src/cl_palette.rs           engine/hexen2/view.c
+	engine/rust/src/cl_punch.rs             engine/hexen2/view.notice
+	engine/rust/src/cl_gun.rs               engine/hexen2/view.notice
+	engine/rust/src/cl_palette.rs           engine/hexen2/view.notice
 	engine/rust/src/cl_effect.rs            engine/hexen2/cl_effect.notice
 	engine/rust/src/cl_effect.rs            engine/hexen2/effects.h
 	engine/rust/src/effect_seed.rs          engine/hexen2/cl_effect.notice
