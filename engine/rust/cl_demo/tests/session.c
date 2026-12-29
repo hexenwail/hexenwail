@@ -101,12 +101,14 @@ void Host_Propagate(int failed)
 void Sys_Error(const char *fmt, ...)
 {
 	va_list ap;
-	if ((expected_error == 1 && !strcmp(fmt, "Demo message > MAX_MSGLEN")) ||
-	    (expected_error == 2 && strstr(fmt, "keyframe read")))
-		longjmp(fatal_escape, 1);
+	char message[1024];
 	va_start(ap, fmt);
-	vfprintf(stderr, fmt, ap);
+	vsnprintf(message, sizeof(message), fmt, ap);
 	va_end(ap);
+	if ((expected_error == 1 && !strcmp(message, "Demo message > MAX_MSGLEN")) ||
+	    (expected_error == 2 && strstr(message, "keyframe read")))
+		longjmp(fatal_escape, 1);
+	fputs(message, stderr);
 	abort();
 }
 
