@@ -59,7 +59,9 @@ rust_gate_engine_build() {
 	fi
 	local root
 	root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+	# Ownership checks count definitions even when no current caller needs them.
 	if ! cmake -B "$work/build" -S "$root/engine" \
+			-DRUST_SYMBOL_AUDIT=ON \
 			-DBUILD_DEDICATED=ON -DBUILD_HEXENWORLD=ON >"$work/build.log" 2>&1 ||
 		! cmake --build "$work/build" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" >>"$work/build.log" 2>&1; then
 		echo "error: engine build failed; see $work/build.log" >&2
