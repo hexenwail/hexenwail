@@ -572,6 +572,47 @@ pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
 }
 unsafe fn coords() -> Vec3 { [coord(), coord(), coord()] }
 
+// Both clients consume the same payload. HW maps the effect after reading it.
+#[export_name = "CL_ReadParticleEffect"]
+unsafe extern "C" fn particle(origin: *mut Vec3, direction: *mut Vec3, color: *mut i32) -> i32 {
+    origin.write(coords());
+    direction.write(core::array::from_fn(|_| signed() as f32 / 16.0));
+    let count = byte();
+    color.write(byte());
+    if count == 255 { 1024 } else { count }
+}
+
+unsafe fn particle_tail(color: *mut i32, count: *mut i32, effect: *mut i32) {
+    color.write(short());
+    count.write(byte());
+    effect.write(byte());
+}
+
+#[export_name = "CL_ReadParticleEffect2"]
+unsafe extern "C" fn particle2(origin: *mut Vec3, min: *mut Vec3, max: *mut Vec3,
+                               color: *mut i32, count: *mut i32, effect: *mut i32) {
+    origin.write(coords());
+    min.write([float(), float(), float()]);
+    max.write([float(), float(), float()]);
+    particle_tail(color, count, effect);
+}
+
+#[export_name = "CL_ReadParticleEffect3"]
+unsafe extern "C" fn particle3(origin: *mut Vec3, bounds: *mut Vec3,
+                               color: *mut i32, count: *mut i32, effect: *mut i32) {
+    origin.write(coords());
+    bounds.write(core::array::from_fn(|_| byte() as f32));
+    particle_tail(color, count, effect);
+}
+
+#[export_name = "CL_ReadParticleEffect4"]
+unsafe extern "C" fn particle4(origin: *mut Vec3, radius: *mut f32,
+                               color: *mut i32, count: *mut i32, effect: *mut i32) {
+    origin.write(coords());
+    radius.write(byte() as f32);
+    particle_tail(color, count, effect);
+}
+
 // Retain Raven's two-stage wrapping: adding and subtracting a turn even
 // for small positive angles affects rounding in the eight-step interpolation.
 fn half_turn(mut a: f32) -> f32 {
@@ -1042,36 +1083,37 @@ impl Packet {
     }
 
     unsafe fn particles(&mut self) -> Action {
-        self.origin = coords();
         match self.cmd {
             svc::PARTICLE => {
-                self.a = core::array::from_fn(|_| signed() as f32 / 16.0);
-                self.y = byte();
-                if self.y == 255 { self.y = 1024; }
-                self.x = byte();
+                self.y = particle(&mut self.origin, &mut self.a, &mut self.x);
                 Particle
             }
-            svc::EXPLOSION => { self.x = short(); self.y = short(); self.z = short(); Explosion }
+            svc::PARTICLE2 => {
+                particle2(&mut self.origin, &mut self.a, &mut self.b, &mut self.x, &mut self.y, &mut self.z);
+                Particle2
+            }
+            svc::PARTICLE3 => {
+                particle3(&mut self.origin, &mut self.a, &mut self.x, &mut self.y, &mut self.z);
+                Particle3
+            }
+            svc::PARTICLE4 => {
+                particle4(&mut self.origin, &mut self.a[0], &mut self.x, &mut self.y, &mut self.z);
+                Particle4
+            }
+            svc::EXPLOSION => {
+                self.origin = coords();
+                self.x = short(); self.y = short(); self.z = short();
+                Explosion
+            }
             svc::RAIN_EFFECT => {
+                self.origin = coords();
                 self.a = coords();
                 self.x = angle() as i32;
                 self.y = angle() as i32;
                 self.z = short(); self.w = short();
                 Rain
             }
-            _ => {
-                let action = match self.cmd {
-                    svc::PARTICLE2 => {
-                        self.a = [float(), float(), float()];
-                        self.b = [float(), float(), float()];
-                        Particle2
-                    }
-                    svc::PARTICLE3 => { self.a = core::array::from_fn(|_| byte() as f32); Particle3 }
-                    _ => { self.a[0] = byte() as f32; Particle4 }
-                };
-                self.x = short(); self.y = byte(); self.z = byte();
-                action
-            }
+            _ => unreachable!(),
         }
     }
 }

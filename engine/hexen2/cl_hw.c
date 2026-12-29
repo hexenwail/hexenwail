@@ -9,7 +9,6 @@
 #include "cl_hw_entities.h"
 #include "cl_inventory.h"
 #include "cl_world_fx.h"
-#include "cl_particles.h"
 #include "cl_plaque.h"
 #include "cl_static_sound.h"
 #include "cl_hw.h"
@@ -18,6 +17,13 @@
 #include "../hexenworld/shared/huffman.h"
 #include "../hexenworld/shared/pmove.h"
 #include "hw_particle_mapping.h"
+
+/* Shared Rust payload readers. HW owns type translation and bad-read policy. */
+extern int CL_ReadParticleEffect (vec3_t origin, vec3_t direction, int *color);
+extern void CL_ReadParticleEffect2 (vec3_t origin, vec3_t dmin, vec3_t dmax,
+		int *color, int *count, int *effect);
+extern void CL_ReadParticleEffect3 (vec3_t origin, vec3_t box, int *color, int *count, int *effect);
+extern void CL_ReadParticleEffect4 (vec3_t origin, float *radius, int *color, int *count, int *effect);
 
 _Static_assert(MAX_QPATH == 64 && sizeof(hwcl_serverdata_t) == 1096,
 		"cl_hw_serverdata.rs wire scratch layout");
