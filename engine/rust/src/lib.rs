@@ -592,7 +592,7 @@ pub mod brush_types;
 pub mod snd_types;
 #[cfg(feature = "render_frame")]
 pub mod render_frame;
-#[cfg(feature = "render_frame")]
+#[cfg(any(feature = "render_frame", all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target"))))]
 mod cl_palette;
 #[cfg(feature = "render_frame")]
 mod cl_gun;

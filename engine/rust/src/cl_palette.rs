@@ -5,18 +5,16 @@
 // Palette sources shared by the GL and software clients (hexen2/view.c).
 
 type Shift = [i32; 4];
-const BONUS: usize = 2;
+pub(crate) const BONUS: usize = 2;
 const POWERUP: usize = 3;
 
 #[no_mangle]
-pub unsafe extern "C" fn V_ContentsShift(
-    out: &mut Shift,
-    contents: i32,
-    water: f32,
-    empty: &Shift,
-) {
+pub(crate) static mut cshift_empty: Shift = [130, 80, 50, 0];
+
+#[no_mangle]
+pub unsafe extern "C" fn V_ContentsShift(out: &mut Shift, contents: i32, water: f32) {
     *out = match contents {
-        -1 | -2 => *empty,
+        -1 | -2 => cshift_empty,
         -5 => [255, 80, 0, 150],
         -4 => [0, 25, 5, 150],
         _ => match water as i32 {
