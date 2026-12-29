@@ -5,7 +5,6 @@ name: Windows paths
 on:
   workflow_dispatch:
   pull_request:
-    branches: [master]
     paths:
       - '.github/workflows/windows-paths.yml'
       - 'tools/test_windows_paths.py'

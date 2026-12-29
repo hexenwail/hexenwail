@@ -1530,6 +1530,13 @@ elseif(WIN32)
         target_include_directories(${EXECUTABLE_NAME} PRIVATE ${OPUS_INCLUDE_DIRS})
     endif()
 elseif(UNIX)
+    # The audio staticlib includes Rust std and multiple codec backends.
+    # Keep only reachable sections of the linked archive members.
+    option(RUST_SYMBOL_AUDIT "Retain unreferenced linked symbols for Rust ownership checks" OFF)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT RUST_SYMBOL_AUDIT)
+        target_link_options(${EXECUTABLE_NAME} PRIVATE "LINKER:--gc-sections")
+    endif()
+
     # OpenGL, or GLESv2 for the ES tier (see USE_GLES above)
     if(USE_GLES)
         target_link_libraries(${EXECUTABLE_NAME} PRIVATE ${GLESV2_LIBRARIES})
