@@ -394,6 +394,7 @@ _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 
 		SCALE_TYPE_XYONLY == 8, "cl_tent.rs flash styles");
 extern void HWCL_InitCrossbowHit (hwcl_explosion_t *ex, double now, const vec3_t pos,
 		const vec3_t direction, const vec3_t angles, int (*spin_draw)(void));
+extern int HWCL_ReadHitVariant (int type, vec3_t pos, int (*point)(vec3_t), int (*byte_read)(void));
 #ifdef GLQUAKE
 _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 &&
 		DECAL_BLOOD == 1, "cl_tent.rs projectile decals");
@@ -1088,19 +1089,6 @@ static void HWCL_TEntEffect (int type)
 		return;
 	}
 
-	case HWTE_HWBONEPOWER2:
-		cnt2 = MSG_ReadByte ();		/* did it hit? changes sound */
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
-			return;
-#ifdef GLQUAKE
-		HWCL_AddProjectileDecal (pos, type, cnt2, 0);
-#endif
-		HWCL_NewImpactSprite (HWM_WHTSMK1, pos, NULL);
-		HWCL_PlayEffectSound (type, cnt2, pos);
-		HWCL_EmitBoneParticles (pos, type, 0);
-		return;
-
 	case HWTE_HWRAVENDIE:
 	case HWTE_HWRAVENEXPLODE:
 	{
@@ -1113,28 +1101,37 @@ static void HWCL_TEntEffect (int type)
 		return;
 	}
 
+	case HWTE_HWBONEPOWER2:
 	case HWTE_ICEHIT:
-		HWCL_ReadCoords (pos);
-		cnt2 = MSG_ReadByte ();		/* 0 for person, 1 for wall, 2 shatter */
-		if (msg_badread)
+	{
+		vec3_t hit = {0};
+		int variant = HWCL_ReadHitVariant (type, hit, HWCL_ReadTEntPoint, MSG_ReadByte);
+		if (variant < 0)
 			return;
 #ifdef GLQUAKE
-		HWCL_AddProjectileDecal (pos, type, cnt2, 0);
+		HWCL_AddProjectileDecal (hit, type, variant, 0);
 #endif
-		if (cnt2)
-			HWCL_ImpactChunks (pos, THINGTYPE_ICE, cnt2 == 2,
+		if (type == HWTE_HWBONEPOWER2)
+		{
+			HWCL_NewImpactSprite (HWM_WHTSMK1, hit, NULL);
+			HWCL_PlayEffectSound (type, variant, hit);
+			HWCL_EmitBoneParticles (hit, type, 0);
+			return;
+		}
+		if (variant)
+			HWCL_ImpactChunks (hit, THINGTYPE_ICE, variant == 2,
 					HWCL_BlastBudget (type, host_frametime).before);
 		else
 		{
 			vec3_t	dmin = {-10, -10, -10};
 			vec3_t	dmax = {10, 10, 10};
-			R_ColoredParticleExplosion (pos, 14, 10, 10);
-			R_RunParticleEffect2 (pos, dmin, dmax, 145, pt_explode, 14);
+			R_ColoredParticleExplosion (hit, 14, 10, 10);
+			R_RunParticleEffect2 (hit, dmin, dmax, 145, pt_explode, 14);
 		}
-		/* make the actual explosion */
-		HWCL_NewImpactSprite (HWM_ICEHIT, pos, NULL);
-		HWCL_PlayEffectSound (type, cnt2, pos);
+		HWCL_NewImpactSprite (HWM_ICEHIT, hit, NULL);
+		HWCL_PlayEffectSound (type, variant, hit);
 		return;
+	}
 
 	case HWTE_ICESTORM:
 	{
