@@ -1531,6 +1531,14 @@ static void test_effects (void)
 					"blast jitter and outward velocity", type);
 			}
 			pick = rand ();
+			int model;
+			if (type == HWTE_AXE_EXPLODE)
+				model = pick % 6 < 4 ? HWM_XPSPBLUE : HWM_SPARK0;
+			else if (pick % 4 == 2)
+				model = HWM_BG_EXPLD;
+			else
+				model = pick % 4 <= rapid ? HWM_SM_EXPLD : HWM_GEN_EXPL;
+			expect (ex->model == HWCL_TEntModel (model), "weighted blast model", type);
 			if (type == HWTE_AXE_EXPLODE && pick % 6 < 2) flags = MLS_ABSLIGHT;
 			light = 160 + rand () % (rapid ? 64 : 24);
 			scale = 80 + rand () % 40;
@@ -1694,9 +1702,16 @@ static void test_effects (void)
 		run_exact (type, "acid impact");
 		expect (live_explosions () == bursts + chunks && rand () == next,
 				"acid impact budget and RNG cursor", type);
+		srand (42);
 		for (n = 0; n < bursts; ++n)
 		{
 			ex = &hwcl_explosions[n];
+			for (int axis = 0; axis < 3; ++axis) (void)rand ();
+			int pick = rand (); /* model for blobs, light for balls */
+			int model = !blob || pick % 4 == 0 ? HWM_AXPLSN_2 : pick % 4 == 1 ? HWM_AXPLSN_1 : HWM_AXPLSN_5;
+			expect (ex->model == HWCL_TEntModel (model), "weighted acid model", type);
+			(void)rand ();
+			(void)rand ();
 			expect (ex->flags == (slow ? 0 : (MLS_ABSLIGHT | DRF_TRANSLUCENT)) &&
 					(blob ? ex->abslight == 1 : (ex->abslight >= 160 && ex->abslight < 184)) &&
 					ex->velocity[0] == (ex->origin[0] - 10) * (blob ? 25 : 6) &&

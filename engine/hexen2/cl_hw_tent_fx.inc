@@ -9,7 +9,7 @@
  * CL_AllocExplosion, CL_UpdateExplosions and the think functions after it.
  * Models, sounds, timings, counts and colours are the original's, and so
  * is the order of the rand() draws that feed each effect -- including the
- * ones that pick a model last (HWCL_PlaceExplosion, HWCL_TEntBurstPiece).
+ * ones that pick a model last (HWCL_PlaceExplosion, HWCL_BurstSprites).
  * The exception: a few draws whose result the original computed and never
  * used (an ftemp in the grenade thinks, a teleport flash's avel with no
  * rotate flag) are dropped.  Where this file departs from the original in
@@ -952,29 +952,23 @@ static void HWCL_Shock (const vec3_t pos, int animation)
 	HWCL_InitShock (ex, cl.time, animation, animation == HWANIM_ZAP ? rand() & 1 : 0);
 }
 
-extern void HWCL_PlaceBurst (hwcl_explosion_t *ex, const vec3_t centre, int jitter,
-		float spread, const int rolls[3]);
+_Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
+		HWM_XPSPBLUE == 54 && HWM_SPARK0 == 55 && HWM_AXPLSN_1 == 66 &&
+		HWM_AXPLSN_2 == 67 && HWM_AXPLSN_5 == 68, "cl_tent.rs burst model slots");
+typedef struct { vec3_t origin; float spread; int model, flags; } hwcl_burst_t;
+extern hwcl_burst_t HWCL_PlanBurst (int type, const vec3_t pos, int full, int (*draw)(void));
+extern void HWCL_InitBlastSprite (hwcl_explosion_t *ex, const hwcl_burst_t *burst,
+		const vec3_t pos, int type, double now, int frames, int (*draw)(void));
 
-/* The "spray of sprites around pos" explosions (METEORHIT's blast,
- * AXE_EXPLODE, TIME_BOMB, PURIFY2_EXPLODE, ACIDBALL, ACIDBLOB) share this
- * placement: jitter the origin by +-jitter, fly outward at spread times
- * the jitter.  The model is then drawn from models[] -- after the jitter,
- * as the original drew it -- unless there is only one; *pick says which. */
-static hwcl_explosion_t *HWCL_TEntBurstPiece (const int *models, int count,
-		vec3_t pos, int jitter, float spread, int *pick)
+static void HWCL_BurstSprites (int type, const vec3_t pos, hwcl_blast_budget_t budget)
 {
-	hwcl_explosion_t	*ex;
-	int rolls[3], n;
-
-	for (int j = 0; j < 3; j++)
-		rolls[j] = rand();
-	n = (count > 1) ? rand() % count : 0;
-	if (pick)
-		*pick = n;
-	ex = HWCL_NewExplosion (models[n]);
-	if (ex)
-		HWCL_PlaceBurst (ex, pos, jitter, spread, rolls);
-	return ex;
+	while (budget.sprites--)
+	{
+		hwcl_burst_t burst = HWCL_PlanBurst (type, pos, budget.full, rand);
+		hwcl_explosion_t *ex = HWCL_NewExplosion (burst.model);
+		if (ex)
+			HWCL_InitBlastSprite (ex, &burst, pos, type, cl.time, ex->model->numframes, rand);
+	}
 }
 
 _Static_assert (HWANIM_FIREBALL == 5 && HWANIM_SUNBALL == 6, "cl_tent.rs spell animations");
@@ -1000,58 +994,12 @@ static void HWCL_SpellImpact (vec3_t pos, int sunstaff)
 	HWCL_TEntSound (HWS_FIREBALL, pos);
 }
 
-extern void HWCL_InitBlastSprite (hwcl_explosion_t *ex, double now, int frames,
-		int flags, int rapid, const int rolls[3]);
-
-static void HWCL_BlastSprites (int type, vec3_t pos)
+static void HWCL_BlastImpact (int type, vec3_t pos)
 {
-	static const int axe[] = {HWM_XPSPBLUE, HWM_XPSPBLUE, HWM_XPSPBLUE,
-			HWM_XPSPBLUE, HWM_SPARK0, HWM_SPARK0};
-	static const int bomb[] = {HWM_SM_EXPLD, HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_GEN_EXPL};
-	static const int rapid[] = {HWM_SM_EXPLD, HWM_SM_EXPLD, HWM_BG_EXPLD, HWM_GEN_EXPL};
 	hwcl_blast_budget_t budget = HWCL_BlastBudget (type, host_frametime);
-	const int *models;
-	int jitter, spread;
-
-	switch (type)
-	{
-	case HWTE_AXE_EXPLODE:
-		models = axe;
-		jitter = 3;
-		spread = 15;
-		break;
-	case HWTE_TIME_BOMB:
-		models = bomb;
-		jitter = 3;
-		spread = 40;
-		break;
-	case HWTE_METEORHIT:
-	case HWTE_PURIFY2_EXPLODE:
-		models = rapid;
-		jitter = type == HWTE_METEORHIT ? 5 : 10;
-		spread = 12;
-		break;
-	default:
-		return;
-	}
 	if (budget.chunks)
 		HWCL_ImpactChunks (pos, THINGTYPE_METEOR, false, budget.chunks);
-	while (budget.sprites--)
-	{
-		int pick, rolls[3], flags = MLS_ABSLIGHT | DRF_TRANSLUCENT;
-		hwcl_explosion_t *ex = HWCL_TEntBurstPiece (models, models == axe ? 6 : 4,
-				pos, jitter, spread, &pick);
-		if (!ex)
-			continue;
-		/* Only the first two blue axe slots are opaque. */
-		if (models == axe && pick < 2)
-			flags = MLS_ABSLIGHT;
-		if (models == rapid && !budget.full)
-			flags = 0;
-		for (int j = 0; j < 3; j++)
-			rolls[j] = rand();
-		HWCL_InitBlastSprite (ex, cl.time, ex->model->numframes, flags, models == rapid, rolls);
-	}
+	HWCL_BurstSprites (type, pos, budget);
 }
 
 /* For blasts whose final field is their origin. One mark at the centre,
@@ -1089,9 +1037,6 @@ extern void HWCL_AcidBurst (hwcl_explosion_t *ex, double now, int frames,
 
 static void HWCL_AcidImpact (vec3_t pos, int type)
 {
-	/* A ball uses just the first model, without a model-selection draw. */
-	static const int models[] = {HWM_AXPLSN_2, HWM_AXPLSN_1, HWM_AXPLSN_5, HWM_AXPLSN_5};
-	const int blob = type == HWTE_ACIDBLOB;
 	hwcl_blast_budget_t budget = HWCL_BlastBudget (type, host_frametime);
 
 	while (budget.sprites--)
@@ -1345,7 +1290,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_TIME_BOMB:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		HWCL_BlastSprites (type, pos);
+		HWCL_BlastImpact (type, pos);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 
@@ -1380,7 +1325,7 @@ static void HWCL_TEntEffect (int type)
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		HWCL_LitImpact (HWM_XPLOD29, pos);
-		HWCL_BlastSprites (type, pos);
+		HWCL_BlastImpact (type, pos);
 		HWCL_TEntSound (HWS_PURIFY2, pos);
 		return;
 

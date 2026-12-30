@@ -857,14 +857,37 @@ fn burst_velocity(ex: &mut ExplosionMotion, centre: &Vec3, spread: f32) {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PlaceBurst"]
-extern "C" fn place_burst(
-    ex: &mut ExplosionMotion, centre: &Vec3, jitter: i32, spread: f32, rolls: &[i32; 3],
-) {
-    for i in 0..3 {
-        ex.origin[i] = centre[i] + (rolls[i] % (2 * jitter) - jitter) as f32;
-    }
-    burst_velocity(ex, centre, spread);
+#[repr(C)]
+struct Burst {
+    origin: Vec3,
+    spread: f32,
+    model: i32,
+    flags: i32,
+}
+
+// Jitter precedes model selection. Even a missing model consumes these
+// draws, but never the lighting, scale or delay draws below.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PlanBurst"]
+extern "C" fn plan_burst(kind: i32, centre: &Vec3, full: i32, draw: extern "C" fn() -> i32) -> Burst {
+    let (jitter, spread, models): (i32, f32, &[i32]) = match kind {
+        37 => (5, 12.0, &[1, 1, 2, 0]),     // meteor
+        52 => (3, 15.0, &[54, 54, 54, 54, 55, 55]), // axe
+        53 => (3, 40.0, &[1, 0, 2, 0]),      // time bomb
+        56 => (10, 12.0, &[1, 1, 2, 0]),     // Purify
+        63 => (3, 6.0, &[67]),                // acid ball
+        64 => (3, 25.0, &[67, 66, 68, 68]),  // acid blob
+        _ => unreachable!(),
+    };
+    let origin = centre.map(|v| v + (draw() % (2 * jitter) - jitter) as f32);
+    let pick = if models.len() == 1 { 0 } else { draw() as usize % models.len() };
+    let flags = match kind {
+        52 if pick < 2 => 7, // only the first two blue axe slots are opaque
+        52 | 53 => TRANSLUCENT | 7,
+        _ if full == 0 => 0,
+        _ => TRANSLUCENT | 7,
+    };
+    Burst { origin, spread, model: models[pick], flags }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1347,11 +1370,18 @@ unsafe extern "C" fn alloc_explosion_slot(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_InitBlastSprite"]
 extern "C" fn init_blast_sprite(
-    ex: &mut ExplosionMotion, now: f64, frames: i32, flags: i32, rapid: i32, rolls: &[i32; 3],
+    ex: &mut ExplosionMotion, burst: &Burst, centre: &Vec3, kind: i32, now: f64, frames: i32,
+    draw: extern "C" fn() -> i32,
 ) {
-    let (lights, interval) = if rapid != 0 { (64, 0.04) } else { (24, 0.05) };
-    ex.flags |= flags;
-    burst_sprite(ex, now, frames, interval, 160 + rolls[0] % lights, rolls[1] % 40, rolls[2] % 50);
+    ex.origin = burst.origin;
+    burst_velocity(ex, centre, burst.spread);
+    ex.flags |= burst.flags;
+    let (light, interval) = match kind {
+        37 | 56 => (160 + draw() % 64, 0.04),
+        64 => (1, 0.05), // acid blobs skip the brightness roll
+        _ => (160 + draw() % 24, 0.05),
+    };
+    burst_sprite(ex, now, frames, interval, light, draw() % 40, draw() % 50);
 }
 
 // Private Quake copies are cached first. The last two have no Hexen II
