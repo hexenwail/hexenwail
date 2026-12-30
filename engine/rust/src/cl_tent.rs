@@ -95,6 +95,36 @@ pub(crate) fn sound(
     }
 }
 
+type Vec3 = [f32; 3];
+
+extern "C" {
+    static mut vec3_origin: Vec3;
+    static r_partscript_live: i32;
+    fn R_RunParticleEffect(org: *mut Vec3, dir: *mut Vec3, color: i32, count: i32);
+    fn R_PartScript_Effect(name: Text, pos: *const Vec3, dir: *const Vec3, count: f32, color: i32) -> i32;
+    #[cfg(not(feature = "platform_web_soft"))]
+    fn R_AddDecal(origin: &Vec3, kind: i32);
+}
+
+// A script gets the number of impacts, not the fallback particle count.
+// A zero-count HW impact still reaches the script, but leaves no decal.
+#[export_name = "CL_EmitImpact"]
+unsafe extern "C" fn emit_impact(
+    pos: *mut Vec3, script: Text, impacts: i32, color: i32, particles: i32, blood: i32,
+) {
+    #[cfg(not(feature = "platform_web_soft"))]
+    if impacts != 0 {
+        R_AddDecal(&*pos, blood); // DECAL_IMPACT = 0, DECAL_BLOOD = 1
+    }
+    #[cfg(feature = "platform_web_soft")]
+    let _ = blood;
+    if r_partscript_live == 0
+        || R_PartScript_Effect(script, pos, ptr::null(), impacts as f32, -1) == 0
+    {
+        R_RunParticleEffect(pos, &raw mut vec3_origin, color, particles);
+    }
+}
+
 #[cfg(feature = "engine_storage")]
 mod live {
     use super::*;
@@ -102,18 +132,8 @@ mod live {
         cl_storage::{cl, cl_entities},
         vm_callback::{status, VmResult},
     };
-    type Vec3 = [f32; 3];
     extern "C" {
         fn CON_Printf(flags: u32, fmt: Text, ...);
-        fn R_RunParticleEffect(org: *mut Vec3, dir: *mut Vec3, color: i32, count: i32);
-        fn R_PartScript_Effect(
-            name: Text,
-            pos: *const Vec3,
-            dir: *const Vec3,
-            count: f32,
-            color: i32,
-        ) -> i32;
-        static r_partscript_live: i32;
         fn R_BlobExplosion(org: *mut Vec3);
         fn R_ParticleExplosion(org: *const Vec3);
         fn R_LavaSplash(org: *mut Vec3);
@@ -127,8 +147,6 @@ mod live {
             volume: f32,
             attenuation: f32,
         ) -> i32;
-        #[cfg(not(feature = "platform_web_soft"))]
-        fn R_AddDecal(origin: &Vec3, kind: i32);
         fn rand() -> i32;
     }
     crate::vm_export!(CL_ParseTEnt, CL_TryParseTEnt, parse());
@@ -142,15 +160,7 @@ mod live {
         let mut e = Effect::default();
         match decode(wire, &mut e) {
             Skip => return Ok(()),
-            Impact => {
-                #[cfg(not(feature = "platform_web_soft"))]
-                R_AddDecal(&e.pos, 0);
-                if r_partscript_live == 0
-                    || R_PartScript_Effect(e.script, &e.pos, ptr::null(), 1.0, -1) == 0
-                {
-                    R_RunParticleEffect(&mut e.pos, &raw mut crate::vec3_origin, e.color, e.count);
-                }
-            }
+            Impact => emit_impact(&mut e.pos, e.script, 1, e.color, e.count, 0),
             Blob => R_BlobExplosion(&mut e.pos),
             Blast => {
                 #[cfg(not(feature = "platform_web_soft"))]
