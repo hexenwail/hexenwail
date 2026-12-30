@@ -1844,17 +1844,18 @@ static void test_effects (void)
 		}
 	}
 
-	for (r = 0; r < 3; ++r)
+	for (r = 0; r < 4; ++r)
 	{
 		int roll, spin, scale;
 		reset_world ();
+		cl.time = 12.375;
 		models_missing = r == 1;
 		host_status = 0;
 		cancel_model = r == 2 ? 3 : 0;
 		begin (HWTE_HWMISSILEFLASH);
 		put_coord3 (1, 2, 3);
-		put_short (-81);
-		put_short (161);
+		put_short (r == 3 ? -32768 : -81);
+		put_short (r == 3 ? 32767 : 161);
 		srand (42);
 		roll = rand () % 360;
 		spin = (rand () & 0x7fff) * 360 + 360;
@@ -1864,7 +1865,7 @@ static void test_effects (void)
 		run_exact (HWTE_HWMISSILEFLASH, "missile flash");
 		expect (host_status == cancel_model, "missile propagates only cancelled loads", r);
 		cancel_model = 0;
-		if (r)
+		if (r == 1 || r == 2)
 		{
 			int next = rand ();
 			srand (42);
@@ -1876,7 +1877,8 @@ static void test_effects (void)
 		expect (ex->origin[0] == 1 && ex->origin[1] == 2 && ex->origin[2] == 3 &&
 			ex->startTime == cl.time && ex->endTime == cl.time + 2 && ex->animation == HWANIM_MISSILE,
 			"missile flash origin and animation clock", r);
-		expect (ex->angles[0] == -10.125f && ex->angles[1] == 20.125f && ex->angles[2] == roll &&
+		expect (ex->angles[0] == (r == 3 ? -4096.f : -10.125f) &&
+			ex->angles[1] == (r == 3 ? 4095.875f : 20.125f) && ex->angles[2] == roll &&
 			ex->flags == (MLS_ABSLIGHT | DRF_TRANSLUCENT) && ex->abslight == 128 &&
 				ex->avel[2] == spin && ex->exflags == HWEX_ROTATE && ex->scale == scale && rand () == n,
 				"missile preserves wire angles and bounded spin", -1);

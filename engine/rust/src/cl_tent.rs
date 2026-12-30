@@ -227,6 +227,7 @@ extern "C" fn rain_flight(
 // state stay in C and are not borrowed during the motion step.
 #[cfg(feature = "cl_hw_serverdata")]
 #[repr(C)]
+#[derive(Default)]
 struct ExplosionMotion {
     origin: Vec3,
     previous: Vec3,
@@ -1275,9 +1276,9 @@ fn init_flash(ex: &mut ExplosionMotion, pos: &Vec3, now: f64, animation: i32) {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadMissileFlash"]
 extern "C" fn try_read_missile_flash(
-    point: extern "C" fn(&mut Vec3) -> i32, coord: extern "C" fn(&mut f32) -> i32,
+    now: f64, point: extern "C" fn(&mut Vec3) -> i32, coord: extern "C" fn(&mut f32) -> i32,
     draw: extern "C" fn() -> i32, resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, &Vec3, &Vec3),
+    emit: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
     let mut pos = [0.0; 3];
     let mut angles = [0.0; 3];
@@ -1289,20 +1290,14 @@ extern "C" fn try_read_missile_flash(
     angles[2] = (draw() % 360) as f32;
     let mut model = core::ptr::null_mut();
     let status = resolve(49, &mut model);
-    if status == 0 && !model.is_null() { emit(model, &pos, &angles); }
-    status
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_MissileFlash"]
-extern "C" fn missile_flash(
-    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, angles: &Vec3, draw: extern "C" fn() -> i32,
-) {
-    init_flash(ex, pos, now, MISSILE);
-    ex.angles = *angles;
+    if status != 0 || model.is_null() { return status; }
+    let mut flash = ExplosionMotion { angles, ..Default::default() };
+    init_flash(&mut flash, &pos, now, MISSILE);
     // Preserve the original 15-bit spin range even on 31-bit rand() hosts.
-    spinning_flash(ex, (draw() & 0x7fff) as f32 * 360.0 + 360.0);
-    ex.scale = 80 + draw() % 40;
+    spinning_flash(&mut flash, (draw() & 0x7fff) as f32 * 360.0 + 360.0);
+    flash.scale = 80 + draw() % 40;
+    emit(model, &flash);
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
