@@ -201,9 +201,9 @@ mutants=(
 	'entities from the map name|s~\QED_TryLoadFromFile, brush::entities(worldmodel())\E~ED_TryLoadFromFile, (&raw mut sv.name).cast::<c_char>()~'
 	# activation, settle frames, baselines, serverinfo
 	'not marked active|s~\Q    sv.active = 1;\E~    sv.active = 0;~'
-	'left loading|s~\Qsv.map.state = SS_ACTIVE;\E~sv.map.state = SS_LOADING;~'
-	'settle frametime 0.2|s~\Qhost_frametime = 0.1;\E~host_frametime = 0.2;~'
-	'one settle frame|s~\Qphysics_frame()?;\E\n\s*\Qphysics_frame()?;\E~physics_frame()?;~'
+	'left loading|s~\Q        SS_ACTIVE,\E~        SS_LOADING,~'
+	'settle frametime 0.2|s~\Q        0.1,\E~        0.2,~'
+	'shared: one settle frame|s~\Qfor _ in 0..2 {\E~for _ in 0..1 {~'
 	'SV_CreateBaseline dropped|s~\Qlet error = SvMain_TryCreateBaseline();\E~let error = core::ptr::null::<c_char>();~'
 	'signon total counts one buffer too many|s~\Qwhile i < sv.map.num_signon_buffers {\E~while i <= sv.map.num_signon_buffers {~'
 	'signon total without the open buffer|s~\Qtotal = total.wrapping_add(sv.map.signon.cursize);\E~~'

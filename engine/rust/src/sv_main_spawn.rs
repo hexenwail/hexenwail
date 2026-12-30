@@ -1066,14 +1066,14 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, brush::entities(worldmodel()))?;
 
     sv.active = 1;
-
-    // all setup is completed, any further precache statements are errors
-    sv.map.state = SS_ACTIVE;
-
-    // run two frames to allow everything to settle
-    host_frametime = 0.1;
-    physics_frame()?;
-    physics_frame()?;
+    edicts::activate_and_settle(
+        &raw mut sv.map.state,
+        SS_ACTIVE,
+        &raw mut host_frametime,
+        0.1,
+        None,
+        || physics_frame(),
+    )?;
 
     // create a baseline for more efficient communications
     let error = SvMain_TryCreateBaseline();
