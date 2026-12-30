@@ -1271,6 +1271,32 @@ static void check_debris (void)
 	}
 }
 
+static void check_chunk_pool (void)
+{
+	reset_world ();
+	fill_pool ();
+	/* Three tied oldest tenants: two pieces displace the first two even
+	 * with no room to draw. No group reservation or rollback as in H2. */
+	for (int i = 8; i <= 10; ++i)
+		hwcl_explosions[i].startTime = cl.time - 90;
+	cl_numvisedicts = MAX_VISEDICTS;
+	begin (HWTE_CHUNK);
+	put_coord3 (1, 2, 3);
+	put_coord3 (0, 0, 0);
+	put_byte (THINGTYPE_WOOD);
+	put_byte (2);
+	run_exact (HWTE_CHUNK, "two chunks under pool pressure");
+	expect (hwcl_explosions[8].origin[0] == 1 && hwcl_explosions[9].origin[0] == 1 &&
+			hwcl_explosions[10].origin[0] == 0, "oldest ties broken in slot order", HWTE_CHUNK);
+	expect (run_frame (3.75) == HWCL_MAX_EXPLOSIONS && visedicts_intact (),
+			"both pieces live just before expiry", HWTE_CHUNK);
+	expect (run_frame (0.25) == HWCL_MAX_EXPLOSIONS - 2 &&
+			!hwcl_explosions[8].model && !hwcl_explosions[9].model,
+			"chunks released at exactly four seconds", HWTE_CHUNK);
+	expect (HWCL_NewExplosion (HWM_GEN_EXPL) == &hwcl_explosions[8],
+			"expired hole beats the surviving oldest", HWTE_CHUNK);
+}
+
 int main (void)
 {
 	size_t i;
@@ -1342,6 +1368,7 @@ int main (void)
 	run_exact (HWTE_BIGGRENADE, "big grenade");
 	expect (h2_calls == n, "HW 33 is NOT Hexen II's TE_LIGHT_PULSE", 33);
 
+	check_chunk_pool ();
 	test_impacts ();
 
 	/* 7. packet survival: a reliable temp entity followed by the

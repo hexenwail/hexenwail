@@ -4,6 +4,12 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // Persistent renderer entities from hexen2/cl_effect.c. A single effect can
 // own several slots, so this is independent of the client's active effects.
+// Both clients replace a wire index by freeing its old children first.
+// If the pool or visedict list is full, release any children acquired
+// for the new effect and leave that index empty; never evict another
+// effect. HW multi-effects try each of three indices independently.
+// In contrast, HW temporary debris in cl_hw_tent_fx.inc can evict a live
+// explosion per piece. Neither policy applies to keyed streams (cl_stream.rs).
 
 type Slots = [u32; 8];
 
@@ -1294,6 +1300,8 @@ mod live {
         extern "C" {
             fn rand() -> i32;
         }
+        // H2 keeps the group through exactly 12 seconds of simulation;
+        // HWTE_CHUNK pieces expire individually at their absolute deadline.
         c.time = 12.0;
         c.scale = 30.0 + 2.5 * c.count as f32;
         let requested = c.count.min(16);
