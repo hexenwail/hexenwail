@@ -222,6 +222,22 @@ nix build .#wasm             # WebAssembly/WebGL2 client
 nix develop                  # dev shell, incl. the shader toolchain
 ```
 
+For quick local checks, use the tools pinned in `nix develop` (also in
+`nix develop .#fast-tools`). Run these examples from the repository root:
+
+- Prefer Carnage for incremental Rust checks, e.g.
+  `nix develop -c carnage check -w engine/rust/cl_predict_hw`. Point `-w` at
+  the affected crate. The optional nightly driver is not required.
+- Prefer FTLC for standalone C tests, e.g.
+  `nix develop -c ftlc run -Iengine/hexen2 engine/tests/hw_particle_map_test.c`.
+  FTLC uses its own runtime and cannot link prebuilt libraries. Do not set it
+  as `CC` for engine builds or Rust-linked harnesses.
+
+If either tool is incompatible, fall back to Cargo or GCC under Nix. For
+final verification, run the affected project checks with the pinned Cargo
+and GCC toolchain, including the relevant C/Rust differential harnesses.
+Fast checks do not replace those gates.
+
 `CONTRIBUTING.md` has the full target list and what CI checks.
 
 ## Architecture Overview
