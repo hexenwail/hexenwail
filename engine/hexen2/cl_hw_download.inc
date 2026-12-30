@@ -33,19 +33,21 @@ typedef enum
 	hwcl_dl_skin
 } hwcl_dltype_t;
 
-static hwcl_dltype_t hwcl_download_type;
-static int hwcl_download_number;
 static FILE *hwcl_download;
-/* File state ends on refusal or completion; the list cursor survives both. */
+/* The list and cursor survive file retirement until the walk is canceled. */
 typedef struct
 {
 	char name[MAX_QPATH], tempname[MAX_QPATH + 4];
 	int percent;
 	long bytes;
+	hwcl_dltype_t list;
+	int cursor;
 } hwcl_transfer_t;
 static hwcl_transfer_t hwcl_transfer;
 
-extern void HWCL_ResetTransfer (hwcl_transfer_t *transfer);
+typedef enum { HWCL_ABANDON, HWCL_CANCEL, HWCL_FINISH } hwcl_retirement_t;
+extern void HWCL_RetireDownload (hwcl_transfer_t *transfer, hwcl_retirement_t why,
+		hwcl_player_presentation_t *players);
 extern void HWCL_DownloadProgress (hwcl_transfer_t *transfer, int reported,
 		const char *status, char line[64], char plaque[64]);
 
@@ -94,8 +96,7 @@ static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 	return !err;
 }
 
-/* Drop the current file (partial or refused) and keep the list walk alive. */
-static void HWCL_AbandonCurrentDownload (void)
+static void HWCL_DiscardDownload (hwcl_retirement_t why)
 {
 	char path[MAX_OSPATH];
 
@@ -106,15 +107,13 @@ static void HWCL_AbandonCurrentDownload (void)
 		if (HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname))
 			Sys_unlink (path);
 	}
-	HWCL_ResetTransfer (&hwcl_transfer);
+	HWCL_RetireDownload (&hwcl_transfer, why, hwcl_player_presentation);
 }
 
 static void HWCL_CancelDownload (void)
 {
 	HWCL_EndDownloadProgress ("canceled");
-	HWCL_AbandonCurrentDownload ();
-	hwcl_download_type = hwcl_dl_none;
-	hwcl_download_number = 0;
+	HWCL_DiscardDownload (HWCL_CANCEL);
 }
 
 /* True when the file is present (or must not be fetched); false once a
@@ -142,7 +141,7 @@ static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 }
 
 extern const char *HWCL_NextPrecacheFile (const char names[][MAX_QPATH], int count,
-		int models, int *cursor, char *sound);
+		hwcl_dltype_t type, hwcl_transfer_t *transfer, char *sound);
 
 /* Yield to the filesystem only after the cursor has advanced past the file. */
 static qboolean HWCL_StartNextPrecacheFile (hwcl_dltype_t type)
@@ -151,9 +150,8 @@ static qboolean HWCL_StartNextPrecacheFile (hwcl_dltype_t type)
 	const char *name;
 	qboolean models = type == hwcl_dl_model;
 
-	hwcl_download_type = type;
 	while ((name = HWCL_NextPrecacheFile (models ? hwcl_model_names : hwcl_sound_names,
-			models ? hwcl_model_count : hwcl_sound_count, models, &hwcl_download_number, sound)))
+			models ? hwcl_model_count : hwcl_sound_count, type, &hwcl_transfer, sound)))
 	{
 		if (!HWCL_CheckOrDownloadFile (name))
 			return true;
@@ -210,7 +208,7 @@ static void HWCL_ModelNextDownload (void)
 }
 
 extern int HWCL_NextSkinFile (const scoreboard_t *scores, const hwcl_player_presentation_t *players,
-		int *cursor, char *path);
+		hwcl_transfer_t *transfer, char *path);
 
 /* svc_stufftext "skins" follows the model list during signon.  Keep skin
  * fetches in the existing download walker: HWCL_CheckOrDownloadFile remains
@@ -219,11 +217,10 @@ static void HWCL_SkinNextDownload (void)
 {
 	char path[MAX_QPATH + sizeof("skins/.pcx") - 1] = {0};
 
-	if (hwcl_download_number == 0)
+	if (hwcl_transfer.cursor == 0)
 		Con_Printf ("Checking HexenWorld player skins...\n");
 	SCR_SetLoadingStatus ("Checking player skins");
-	hwcl_download_type = hwcl_dl_skin;
-	while (HWCL_NextSkinFile (cl.scores, hwcl_player_presentation, &hwcl_download_number, path))
+	while (HWCL_NextSkinFile (cl.scores, hwcl_player_presentation, &hwcl_transfer, path))
 	{
 		if (!HWCL_CheckOrDownloadFile (path))
 			return;
@@ -235,7 +232,7 @@ static void HWCL_SkinNextDownload (void)
 
 static void HWCL_RequestNextDownload (void)
 {
-	switch (hwcl_download_type)
+	switch (hwcl_transfer.list)
 	{
 	case hwcl_dl_sound:
 		HWCL_SoundNextDownload ();
@@ -266,14 +263,14 @@ typedef struct
 } hwcl_download_packet_t;
 
 extern hwcl_download_packet_t HWCL_DownloadBlock (const hwcl_transfer_t *transfer,
-		int walking, int packet_size, long limit);
+		int packet_size, long limit);
 
 static void HWCL_ParseDownload (void)
 {
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
 	hwcl_download_packet_t packet = HWCL_DownloadBlock (&hwcl_transfer,
-			hwcl_download_type != hwcl_dl_none, hw_net_message.cursize, HWCL_DOWNLOAD_MAX_BYTES);
+			hw_net_message.cursize, HWCL_DOWNLOAD_MAX_BYTES);
 	hwcl_block_t block = packet.kind;
 
 	if (msg_badread)
@@ -288,7 +285,7 @@ static void HWCL_ParseDownload (void)
 	{
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Server cannot send %s.\n", hwcl_transfer.name);
-		HWCL_AbandonCurrentDownload ();
+		HWCL_DiscardDownload (HWCL_ABANDON);
 		HWCL_RequestNextDownload ();
 		return;
 	}
@@ -306,7 +303,7 @@ static void HWCL_ParseDownload (void)
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Server sent an empty %s; skipping it.\n",
 				hwcl_transfer.name);
-		HWCL_AbandonCurrentDownload ();
+		HWCL_DiscardDownload (HWCL_ABANDON);
 		HWCL_RequestNextDownload ();
 		return;
 	}
@@ -320,7 +317,7 @@ static void HWCL_ParseDownload (void)
 			HWCL_EndDownloadProgress ("failed");
 			Con_Printf ("Unable to open %s for writing.\n",
 					hwcl_transfer.tempname);
-			HWCL_AbandonCurrentDownload ();
+			HWCL_DiscardDownload (HWCL_ABANDON);
 			HWCL_RequestNextDownload ();
 			return;
 		}
@@ -331,7 +328,7 @@ static void HWCL_ParseDownload (void)
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("%s exceeds the %ld MB download limit; abandoned.\n",
 				hwcl_transfer.name, HWCL_DOWNLOAD_MAX_BYTES / (1024L * 1024L));
-		HWCL_AbandonCurrentDownload ();
+		HWCL_DiscardDownload (HWCL_ABANDON);
 		HWCL_RequestNextDownload ();
 		return;
 	}
@@ -341,7 +338,7 @@ static void HWCL_ParseDownload (void)
 	{
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Write error while downloading %s.\n", hwcl_transfer.name);
-		HWCL_AbandonCurrentDownload ();
+		HWCL_DiscardDownload (HWCL_ABANDON);
 		HWCL_RequestNextDownload ();
 		return;
 	}
@@ -385,12 +382,6 @@ static void HWCL_ParseDownload (void)
 		FS_LookupBatchInvalidate ();
 		HWCL_PrintDownloadProgress (100, "complete");
 	}
-	/* Even the GL path currently translates the class base skin, not the
-	 * downloaded PCX, but make the presentation state retryable when a skin
-	 * becomes available so a later skin source can consume the same state. */
-	if (hwcl_download_type == hwcl_dl_skin && hwcl_download_number > 0 &&
-			hwcl_download_number <= HWCL_MAX_CLIENTS)
-		hwcl_player_presentation[hwcl_download_number - 1].translation_dirty = true;
-	HWCL_ResetTransfer (&hwcl_transfer);
+	HWCL_RetireDownload (&hwcl_transfer, HWCL_FINISH, hwcl_player_presentation);
 	HWCL_RequestNextDownload ();
 }

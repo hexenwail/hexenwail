@@ -387,8 +387,8 @@ static int checks;
 static void begin_download (const char *name)
 {
 	HWCL_CancelDownload ();
-	hwcl_download_type = hwcl_dl_model;
-	hwcl_download_number = 1;
+	hwcl_transfer.list = hwcl_dl_model;
+	hwcl_transfer.cursor = 1;
 	q_strlcpy (hwcl_transfer.name, name, sizeof(hwcl_transfer.name));
 	q_snprintf (hwcl_transfer.tempname, sizeof(hwcl_transfer.tempname), "%s.tmp", name);
 	hwcl_transfer.bytes = 0;
@@ -653,7 +653,7 @@ static void test_unsolicited (void)
 	/* A type is set but no name: the half-state left by an abandon. */
 	rec_reset ();
 	HWCL_CancelDownload ();
-	hwcl_download_type = hwcl_dl_model;
+	hwcl_transfer.list = hwcl_dl_model;
 	hwcl_transfer.name[0] = 0;
 	feed_block (sizeof(payload), 100, payload, sizeof(payload));
 	CHECK (msg_readcount == 3 + (int) sizeof(payload),
@@ -1050,7 +1050,7 @@ static void test_walk_requests (void)
 	HWCL_CancelDownload ();
 	CHECK (!exists ("models/thing.mdl.tmp") && !hwcl_transfer.name[0] &&
 		!hwcl_transfer.tempname[0] && !hwcl_transfer.percent && !hwcl_transfer.bytes &&
-		hwcl_download_type == hwcl_dl_none && !hwcl_download_number,
+		hwcl_transfer.list == hwcl_dl_none && !hwcl_transfer.cursor,
 		"cancel did not retire the transfer and its walk");
 
 	/* Inline brush models have no file to fetch: asking hwsv for "*1" gets a
@@ -1168,13 +1168,17 @@ static void test_skin_walk (void)
 	q_strlcpy (test_scores[3].name, "long skin", sizeof(test_scores[3].name));
 	memset (hwcl_player_presentation[3].skin, 'x', MAX_QPATH - 1);
 	q_strlcpy (test_scores[31].name, "default skin", sizeof(test_scores[31].name));
-	HWCL_RequestNextDownload ();
+	feed_block (-1, 0, NULL, 0);
+	CHECK (!hwcl_player_presentation[2].translation_dirty, "refusal invalidated skin translation");
 	CHECK (console_said ("Refusing to download unsafe path"), "overlong skin was truncated");
 	CHECK (rec_stringcmd_count == 1 && sent_cmd ("download skins/base.pcx"),
 		"skin walk did not resume at the final player's default skin");
-	CHECK (hwcl_download_number == 32, "skin cursor lost the final player");
+	CHECK (hwcl_transfer.cursor == 32, "skin cursor lost the final player");
 	rec_reset ();
-	HWCL_RequestNextDownload ();
+	feed_block (1, 100, (const byte *)"s", 1);
+	CHECK (hwcl_player_presentation[31].translation_dirty && !hwcl_player_presentation[30].translation_dirty,
+		"skin completion did not invalidate exactly the final slot");
+	unlink (tmppath ("skins/base.pcx"));
 	CHECK (rec_signon_finishes == 1 && !rec_stringcmd_count, "skin walk restarted at the end");
 	rec_reset ();
 	cl.scores = NULL;
