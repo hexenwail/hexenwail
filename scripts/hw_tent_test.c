@@ -356,6 +356,7 @@ int Host_TryPrecacheSound (const char *name, sfx_t **out)
 	return 0;
 }
 static int cancel_sound, host_status, sound_channel;
+static int skip_sound_exits;
 static void Host_Propagate (int status) { host_status = status; }
 int Host_TrySound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
 {
@@ -363,6 +364,11 @@ int Host_TrySound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
 	impact.sample = sfx ? sfx->name : NULL;
 	impact.channel = e;
 	sound_channel = ch;
+	if (skip_sound_exits)
+	{
+		--skip_sound_exits;
+		return 0;
+	}
 	return cancel_sound;
 }
 
@@ -397,7 +403,8 @@ static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 }
 static void R_ColoredParticleExplosion (vec3_t o, int c, int r, int n)
 { (void)o; (void)c; (void)r; (void)n; }
-static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; }
+static int sun_trails;
+static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; ++sun_trails; }
 
 /* cl_tent.c's CL_CreateStream: records every call, and flags any entity
  * number that would have indexed cl_entities out of range. */
@@ -1279,6 +1286,36 @@ static void test_effects (void)
 		}
 	}
 
+	for (int bytes = 0; bytes < 4; ++bytes)
+	{
+		reset_world ();
+		state_calls = sun_trails = stream_calls = 0;
+		begin (HWTE_CUBEBEAM);
+		put_bytes (bytes, 1);
+		expect (HWCL_ParseTempEntity () && msg_badread && !state_calls && !impact.calls[0] &&
+				!sun_trails && !stream_calls, "short cube IDs skip both lookups", bytes);
+	}
+	for (int second = 0; second <= 1; ++second)
+	{
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "cube sound bank", second);
+		sun_trails = stream_calls = host_status = 0;
+		begin (HWTE_CUBEBEAM);
+		put_short (5);
+		put_short (6);
+		srand (123);
+		int next = rand ();
+		srand (123);
+		skip_sound_exits = second;
+		cancel_sound = 3;
+		run_exact (HWTE_CUBEBEAM, "cancel cube playback");
+		cancel_sound = skip_sound_exits = 0;
+		expect (host_status == 3 && !sound_channel &&
+				impact.sample == hwcl_tent_sfx[second ? HWS_SUNHIT : HWS_SUNSTAFF]->name &&
+				!sun_trails && !stream_calls && !mod_calls && rand () == next,
+				"cube mixer exit stops before trail and skin draw", second);
+	}
+
 	for (int mode = 0; mode < 3; ++mode)
 	{
 		reset_world ();
@@ -1299,12 +1336,13 @@ static void test_effects (void)
 	for (int mask = 0; mask < 4; ++mask)
 	{
 		reset_world ();
-		stream_calls = 0;
+		sun_trails = stream_calls = 0;
 		begin (HWTE_CUBEBEAM);
 		put_short ((mask & 1) ? 5 : 0);
 		put_short ((mask & 2) ? 5 : 0);
 		run_exact (HWTE_CUBEBEAM, "cube endpoint visibility");
-		expect (stream_calls == (mask != 0), "cube needs one endpoint", HWTE_CUBEBEAM);
+		expect (stream_calls == (mask != 0) && sun_trails == stream_calls,
+				"cube needs one endpoint for trail and stream", HWTE_CUBEBEAM);
 		if (mask)
 			expect (last_stream_source[2] == ((mask & 1) ? 30 : 40) &&
 				last_stream_dest[2] == ((mask & 2) ? 60 : 40), "cube fallback heights", HWTE_CUBEBEAM);

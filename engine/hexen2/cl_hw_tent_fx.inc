@@ -352,7 +352,7 @@ static void HWCL_TEntMuzzle (int type, hwcl_explosion_t *ex)
 
 /* FindState, range-checked.  Entity 0 is the world, which is never in a
  * packet, so the original never found it either. */
-static qboolean HWCL_TEntEntityOrigin (int ent, vec3_t origin)
+static int HWCL_TEntEntityOrigin (int ent, vec3_t origin)
 {
 	if (ent < 1 || ent >= HWCL_MAX_ENTITIES)
 		return false;
@@ -412,7 +412,14 @@ static void HWCL_AddProjectileDecal (const vec3_t pos, int type, int variant, in
 		R_AddDecal (pos, decal);
 }
 #endif
-extern int HWCL_CubeBeam (const vec3_t cube, const vec3_t target, vec3_t source, vec3_t dest);
+_Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
+extern int HWCL_TryCubeBeam (int cube, int target, vec3_t source, vec3_t dest,
+		int (*lookup)(int, vec3_t), int (*play)(int, vec3_t), int *ready);
+
+static int HWCL_CubeSound (int id, vec3_t pos)
+{
+	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
+}
 
 /* The byte-encoded direction every flying temp entity carries: angle and
  * pitch as 0..255 over a full turn (6.28, not 2*pi, as the gamecode
@@ -1472,20 +1479,18 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_CUBEBEAM:
 	{
-		int	ent2;
-		qboolean	have1, have2;
-		vec3_t org2, source = {0}, dest = {0};
+		int ent2, ready = 0;
+		vec3_t source = {0}, dest = {0};
 
 		ent = MSG_ReadShort ();
 		ent2 = MSG_ReadShort ();
 		if (msg_badread)
 			return;
-		have1 = HWCL_TEntEntityOrigin (ent, org);
-		have2 = HWCL_TEntEntityOrigin (ent2, org2);
-		if (!HWCL_CubeBeam (have1 ? org : NULL, have2 ? org2 : NULL, source, dest))
+		int status = HWCL_TryCubeBeam (ent, ent2, source, dest, HWCL_TEntEntityOrigin, HWCL_CubeSound, &ready);
+		if (status)
+			Host_Propagate (status);
+		if (!ready)
 			return;
-		HWCL_TEntSound (HWS_SUNSTAFF, source);
-		HWCL_TEntSound (HWS_SUNHIT, dest);
 		R_SunStaffTrail (dest, source);
 		HWCL_TEntStream (HWBEAM_CUBE, ent, 0, source, dest, NULL);
 		return;

@@ -84,20 +84,30 @@ struct Flight {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_CubeBeam"]
-extern "C" fn cube_beam(
-    cube: Option<&Vec3>, target: Option<&Vec3>, source: &mut Vec3, dest: &mut Vec3,
+#[export_name = "HWCL_TryCubeBeam"]
+extern "C" fn try_cube_beam(
+    cube_id: i32, target_id: i32, source: &mut Vec3, dest: &mut Vec3,
+    lookup: extern "C" fn(i32, &mut Vec3) -> i32,
+    play: extern "C" fn(i32, &mut Vec3) -> i32, ready: &mut i32,
 ) -> i32 {
+    *ready = 0;
+    let cube = lookup(cube_id, source) != 0;
+    let target = lookup(target_id, dest) != 0;
     // Only a visible endpoint supplies coordinates. With one endpoint
     // missing, Raven draws a short vertical beam at the other.
-    let Some(origin) = cube.or(target) else { return 0 };
-    *source = *origin;
-    if cube.is_none() {
+    if !cube && !target { return 0; }
+    if !cube {
+        *source = *dest;
         source[2] += 10.0;
     }
-    *dest = *target.unwrap_or(origin);
-    dest[2] += if target.is_some() { 30.0 } else { 10.0 };
-    1
+    if !target { *dest = *source; }
+    dest[2] += if target { 30.0 } else { 10.0 };
+
+    let status = play(14, source);
+    if status != 0 { return status; }
+    let status = play(15, dest);
+    if status == 0 { *ready = 1; }
+    status
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
